@@ -410,6 +410,7 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 				return false
 			}
 			z.doc = d
+			z.pdfsDone()
 			if final {
 				z.mark("page whole")
 			} else {
@@ -577,6 +578,10 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 	z.mu.Unlock()
 
 	// Read in the background; show what's come if it's slow.
+	most := MaxBody
+	if isPDF(r.ContentType) {
+		most = maxPDF
+	}
 	var mu sync.Mutex
 	var buf bytes.Buffer
 	done := make(chan error, 1)
@@ -592,7 +597,7 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 			n, err := cur.Read(chunk)
 			mu.Lock()
 			buf.Write(chunk[:n])
-			big := buf.Len() >= MaxBody
+			big := buf.Len() >= most
 			mu.Unlock()
 			if big {
 				err = io.EOF
@@ -642,6 +647,12 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 			}
 			tm.responseEnd, tm.size = time.Now(), buf.Len()
 			z.mark(fmt.Sprintf("HTML in (%d KB)", buf.Len()>>10))
+			if isPDF(r.ContentType) {
+				return finish(z.showPDF(ctx, buf.Bytes(), r.URL, w, h, dark, sheets, func(d *zeroDoc) bool {
+					finish(d, nil)
+					return publish(d, false)
+				}))
+			}
 			return finish(z.parseWith(ctx, bytes.NewReader(buf.Bytes()), r.URL, r.ContentType, r.Charset, w, h, dark, sheets))
 		case <-early.C:
 			mu.Lock()

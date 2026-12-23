@@ -53,6 +53,8 @@ type zeroImage struct {
 	// arrived, when z.imagesDone was waitedAt; drawn again once more have.
 	waiting  bool
 	waitedAt uint64
+
+	pdf *pdfPage // a PDF's page, drawn at the sizes it's shown at (sized)
 }
 
 type sizedImage struct {
@@ -305,6 +307,8 @@ func (z *Zero) painted(u string, w, h int) *zp.ImageData {
 	}
 	im.used = z.frames0
 	switch {
+	case im.pdf != nil:
+		return z.pdfPixels(im, w, h)
 	case im.svg != nil:
 		w, h = max(1, min(w, 4096)), max(1, min(h, 4096))
 		if im.waiting && im.waitedAt != z.imagesDone {

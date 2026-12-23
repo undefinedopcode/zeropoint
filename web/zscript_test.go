@@ -1266,7 +1266,7 @@ func TestScriptEventFields(t *testing.T) {
 func TestScriptPlatformInterfaces(t *testing.T) {
 	z := scripted(t, onePage(`<!doctype html><body><form name=f><input id=q name=q required></form><p class=c>a</p><p class=c>b</p>`), "https://e.com/")
 	for js, want := range map[string]string{
-		`[navigator instanceof Navigator, Object.getOwnPropertyNames(navigator).length, typeof Object.getOwnPropertyDescriptor(Navigator.prototype, "userAgent").get, String(navigator), navigator.plugins.length, navigator.pdfViewerEnabled].join()`: "true,0,function,[object Navigator],0,false",
+		`[navigator instanceof Navigator, Object.getOwnPropertyNames(navigator).length, typeof Object.getOwnPropertyDescriptor(Navigator.prototype, "userAgent").get, String(navigator), navigator.plugins.length, navigator.pdfViewerEnabled].join()`: "true,0,function,[object Navigator],5,true",
 		`Object.getOwnPropertyNames(Object.prototype).sort().join()`:                                       "__defineGetter__,__defineSetter__,__lookupGetter__,__lookupSetter__,__proto__,constructor,hasOwnProperty,isPrototypeOf,propertyIsEnumerable,toLocaleString,toString,valueOf",
 		`try { Navigator.prototype.userAgent } catch (e) { e.name }`:                                       "TypeError",
 		`try { new Navigator() } catch (e) { e.message.replace("Failed to construct 'Navigator': ", "") }`: "Illegal constructor",

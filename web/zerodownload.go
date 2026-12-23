@@ -132,7 +132,7 @@ func downloadable(r *Response) bool {
 	}
 	ct := r.ContentType
 	switch {
-	case ct == "", strings.Contains(ct, "html"), xmlType(ct), strings.HasPrefix(ct, "text/"),
+	case ct == "", isPDF(ct), strings.Contains(ct, "html"), xmlType(ct), strings.HasPrefix(ct, "text/"),
 		strings.HasPrefix(ct, "image/"), strings.Contains(ct, "json"):
 		return false
 	}

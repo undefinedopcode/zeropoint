@@ -117,6 +117,7 @@ func (z *Zero) SelectedText() string {
 
 // SelectAll selects all the page's text.
 func (z *Zero) SelectAll() {
+	z.wholePDF()
 	if z.page != nil {
 		z.setSelection(z.page.All())
 	}
@@ -154,6 +155,9 @@ func abs32(v float32) float32 {
 // are. An empty query clears the marks.
 func (z *Zero) Find(query string) int {
 	z.findQ = query
+	if query != "" {
+		z.wholePDF()
+	}
 	z.findMarks()
 	if z.page == nil || len(z.page.Marks) == 0 {
 		return 0

@@ -127,6 +127,8 @@ type Zero struct {
 	zoom                 float32
 	icon                 image.Image // the page's favicon (Icon)
 	downloadFn           func(*Download) string
+	pdfs                 []*pdfDoc // the PDFs shown (mu)
+	pdfSeq               int
 	iconsOn              bool
 	iconLinks            []string      // the icon links last loaded from (iconLinks)
 	zoomGen              atomic.Uint64 // counts zoom changes, for ControlsGen
@@ -346,6 +348,7 @@ func NewZero(o ZeroOptions) *Zero {
 var _ Engine = (*Zero)(nil)
 
 type zeroDoc struct {
+	pdf      *pdfText     // a PDF's, over its pages
 	sticky   bool         // the user has interacted with it (sticky activation)
 	histDoc  int          // the document number of its session history entries
 	referrer string       // document.referrer: the Referer its navigation sent
@@ -535,6 +538,7 @@ func (z *Zero) doClose() {
 		z.dropFonts(z.cur, z.viewTS)
 	}
 	z.closeScripts()
+	z.closePDF(nil)
 	// (a document with no runtime is a service worker client still)
 	for _, c := range []*swClient{z.swNav.Swap(nil), z.swDoc.Swap(nil)} {
 		if c != nil {
@@ -565,6 +569,7 @@ func (z *Zero) failed(u *url.URL, err error) {
 	z.mu.Lock()
 	defer z.mu.Unlock()
 	z.doc = d
+	z.pdfsDone()
 	if e, ok := z.hist.Current(); ok {
 		d.histDoc = e.Doc
 	}
@@ -937,6 +942,9 @@ func (z *Zero) layoutIn(ts *text.System, w, h float32) {
 	z.placed.view(w, h)
 	z.scriptsFor(d)
 	z.layoutDoc(d, ts, w, h, imgGen)
+	if z.revealPDF(d, ts) {
+		z.layoutDoc(d, ts, w, h, imgGen)
+	}
 	if !z.worksOutside() {
 		z.pumpScripts(d, ts, w, h, imgGen)
 	}

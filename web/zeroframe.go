@@ -146,7 +146,7 @@ func (z *Zero) scanFrames(d *zeroDoc) []*dom.Node {
 	if z.frameScan.doc != d || z.frameScan.shape != d.dom.Shape {
 		z.frameScan.doc, z.frameScan.shape, z.frameScan.els = d, d.dom.Shape, z.frameScan.els[:0]
 		d.dom.Root.Walk(func(n *dom.Node) bool {
-			if n.Type == dom.ElementNode && n.Is(atom.Iframe) && n.Namespace == "" {
+			if n.Framed() {
 				z.frameScan.els = append(z.frameScan.els, n)
 			}
 			return true
@@ -215,7 +215,7 @@ func (z *Zero) framesLoaded() bool {
 	if z.frameScan.doc != d || z.frameScan.shape != d.dom.Shape {
 		has := false
 		d.dom.Root.Walk(func(n *dom.Node) bool {
-			has = has || n.Type == dom.ElementNode && n.Is(atom.Iframe) && n.Namespace == ""
+			has = has || n.Framed()
 			return !has
 		})
 		return !has // (iframes not yet made into frames)
@@ -318,7 +318,11 @@ func (z *Zero) newFrame(n *dom.Node, depth int) *zframe {
 func (z *Zero) frameSource(f *zframe) {
 	n := f.el
 	src := ""
-	if n.HasAttr("srcdoc") {
+	if !n.Is(atom.Iframe) { // a PDF's <embed> or <object>
+		if s := strings.TrimSpace(n.Attr(map[bool]string{true: "data", false: "src"}[n.Is(atom.Object)])); s != "" {
+			src = z.resolve(s)
+		}
+	} else if n.HasAttr("srcdoc") {
 		src = "srcdoc:" + n.Attr("srcdoc")
 	} else if s := strings.TrimSpace(n.Attr("src")); s != "" {
 		src = z.resolve(s)

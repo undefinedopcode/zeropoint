@@ -48,26 +48,58 @@
     return C;
   }
 
-  // navigator: no plugins or PDF viewer here, so empty lists, as
-  // browsers without one give.
+  // navigator: the PDF viewer, as a plugin under the names HTML gives it.
   var nav = g.navigator;
-  function emptyList(name, itemName) {
-    var C = illegal(name);
-    var P = C.prototype;
-    Object.defineProperty(P, "length", { get: function length() { return 0; }, enumerable: true, configurable: true });
-    P.item = function item() { return null; };
-    P.namedItem = function namedItem() { return null; };
+  function fixed(o, k, v, shown) { Object.defineProperty(o, k, { value: v, enumerable: !!shown, configurable: true }); }
+  function listOf(name, key) {
+    var C = illegal(name), P = C.prototype;
+    var of = new WeakMap(); // each list's items
+    Object.defineProperty(P, "length", { get: function length() { return of.get(this).length; }, enumerable: true, configurable: true });
+    P.item = function item(index) { return of.get(this)[index >>> 0] || null; };
+    P.namedItem = function namedItem(name) {
+      name = String(name);
+      return of.get(this).find(function (x) { return x[key] === name; }) || null;
+    };
     if (name === "PluginArray") P.refresh = function refresh() {};
-    P[Symbol.iterator] = Array.prototype.values;
+    Object.defineProperty(P, Symbol.iterator, { value: Array.prototype.values, writable: true, configurable: true });
     define(name, C);
-    define(itemName, illegal(itemName));
-    return Object.create(P);
+    return function (o, items) {
+      o = o || Object.create(P);
+      of.set(o, items);
+      items.forEach(function (x, i) { fixed(o, i, x, true); });
+      items.forEach(function (x) { fixed(o, x[key], x); });
+      return o;
+    };
+  }
+  // valued gives objects of prototype P read-only attributes.
+  function valued(P, keys) {
+    var of = new WeakMap(); // each one's
+    keys.forEach(function (k) {
+      Object.defineProperty(P, k, { get: Object.getOwnPropertyDescriptor({ get [k]() { return of.get(this)[k]; } }, k).get, enumerable: true, configurable: true });
+    });
+    return function (vals) {
+      var o = Object.create(P);
+      of.set(o, vals);
+      return o;
+    };
   }
   if (nav) {
-    var plugins = emptyList("PluginArray", "Plugin"), mimes = emptyList("MimeTypeArray", "MimeType");
-    Object.defineProperty(nav, "plugins", { value: plugins, configurable: true, writable: true });
-    Object.defineProperty(nav, "mimeTypes", { value: mimes, configurable: true, writable: true });
-    if (!("pdfViewerEnabled" in nav)) Object.defineProperty(nav, "pdfViewerEnabled", { value: false, configurable: true, writable: true });
+    var pluginArray = listOf("PluginArray", "name"), mimeArray = listOf("MimeTypeArray", "type"), plugin = listOf("Plugin", "type");
+    var Mime = illegal("MimeType");
+    define("MimeType", Mime);
+    var newPlugin = valued(g.Plugin.prototype, ["name", "filename", "description"]);
+    var newMime = valued(Mime.prototype, ["type", "suffixes", "description", "enabledPlugin"]);
+    var about = "Portable Document Format";
+    var made = ["PDF Viewer", "Chrome PDF Viewer", "Chromium PDF Viewer", "Microsoft Edge PDF Viewer", "WebKit built-in PDF"].map(function (name) {
+      var p = newPlugin({ name: name, filename: "internal-pdf-viewer", description: about });
+      plugin(p, ["application/pdf", "text/pdf"].map(function (type) {
+        return newMime({ type: type, suffixes: "pdf", description: about, enabledPlugin: p });
+      }));
+      return p;
+    });
+    Object.defineProperty(nav, "plugins", { value: pluginArray(null, made), configurable: true, writable: true });
+    Object.defineProperty(nav, "mimeTypes", { value: mimeArray(null, [made[0][0], made[0][1]]), configurable: true, writable: true });
+    if (!("pdfViewerEnabled" in nav)) Object.defineProperty(nav, "pdfViewerEnabled", { value: true, configurable: true, writable: true });
     if (nav.userAgentData) iface("NavigatorUAData", null, nav.userAgentData);
     iface("Navigator", null, nav);
     define("clientInformation", nav);

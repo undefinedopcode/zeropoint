@@ -2,7 +2,6 @@ package layout
 
 import (
 	"cmp"
-	"golang.org/x/net/html/atom"
 	"math"
 	"slices"
 	"sort"
@@ -430,7 +429,44 @@ func (pt *painter) stacking(b *Box) {
 	if pt.grab != nil && pt.capture(b) {
 		return
 	}
+	if pt.away(b) {
+		return
+	}
 	pt.stackingIn(b)
+}
+
+// away says whether b, with all that's in it, is out of view: one that
+// contains its painting (contain: paint), and isn't turned.
+func (pt *painter) away(b *Box) bool {
+	s := b.Style
+	if b == pt.pg.Root || s == nil || s.Contain == "" || s.Contain == "none" || pt.cap != nil || !containsPaint(s.Contain) ||
+		b.Kind == Inline || len(s.Transforms) > 0 || len(s.Filters) > 0 || s.WillChange {
+		return false
+	}
+	var by float32 // how far past its box it paints
+	for _, w := range s.BoxShadow {
+		if !w.Inset {
+			by = max(by, max(w.X, -w.X, w.Y, -w.Y)+w.Spread+2*w.Blur)
+		}
+	}
+	if s.Outline.Visible() {
+		by = max(by, s.Outline.Width+s.OutlineOffset+4)
+	}
+	seen, ran := false, false
+	pt.frame(b, func() {
+		ran = true
+		seen = seen || pt.visible(b.X-by, b.Y-by, b.W+2*by, b.H+2*by)
+	})
+	return ran && !seen
+}
+
+func containsPaint(c string) bool {
+	for _, f := range strings.Fields(c) {
+		if f == "paint" || f == "strict" || f == "content" {
+			return true
+		}
+	}
+	return false
 }
 
 func (pt *painter) stackingIn(b *Box) {
@@ -1328,7 +1364,7 @@ func (pt *painter) replaced(b *Box) {
 		pt.alt(b, x, y, w, h)
 		return
 	}
-	if b.Node != nil && b.Node.Is(atom.Iframe) {
+	if b.Node != nil && b.Node.Framed() {
 		if f, ok := pt.images.(PaintFrames); ok {
 			pt.p.Within(x+pt.dx, y+pt.dy, w, h, func(p *zp.Painter) { f.PaintFrame(b.Node, p, x+pt.dx, y+pt.dy) })
 			return

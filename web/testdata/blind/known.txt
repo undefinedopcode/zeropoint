@@ -40,7 +40,6 @@ css.supports.group04
 dom.customElements.scopedRegistry
 dom.templateContent
 html.globalAttrs
-html.navigator
 html.scriptSupports
 html.unknownElements
 intl.dateTimeFormat.resolved

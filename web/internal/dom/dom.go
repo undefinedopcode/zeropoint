@@ -852,6 +852,30 @@ func (n *Node) attrChanged(name, old, value string) {
 	n.attrStyled(name, old, value)
 }
 
+// Framed says whether n shows a document of its own: an <iframe>, or an
+// <embed> or <object> for a PDF.
+func (n *Node) Framed() bool {
+	if n.Type != ElementNode || n.Namespace != "" {
+		return false
+	}
+	at := "src"
+	switch {
+	case n.Is(atom.Iframe):
+		return true
+	case n.Is(atom.Object):
+		at = "data"
+	case !n.Is(atom.Embed):
+		return false
+	}
+	u := strings.TrimSpace(n.Attr(at))
+	if t := strings.ToLower(strings.TrimSpace(n.Attr("type"))); t != "" || u == "" {
+		return u != "" && (t == "application/pdf" || t == "text/pdf")
+	}
+	u, _, _ = strings.Cut(u, "#")
+	u, _, _ = strings.Cut(u, "?")
+	return strings.HasSuffix(strings.ToLower(u), ".pdf")
+}
+
 // SetState sets or clears interactive state (hover, focus…).
 func (n *Node) SetState(s State, on bool) {
 	old := n.State

@@ -1,0 +1,28 @@
+%PDF-1.4
+1 0 obj<</Type/Catalog/Pages 2 0 R>> endobj
+2 0 obj<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2>> endobj
+3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 300]/Contents 5 0 R/Resources<</Font<</F 6 0 R>>>>/Annots[7 0 R 8 0 R]>> endobj
+4 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 300]/Rotate 90/Contents 5 0 R/Resources<</Font<</F 6 0 R>>>>>> endobj
+5 0 obj<</Length 85>>stream
+BT /F 20 Tf 20 250 Td (Hello PDF) Tj 0 -50 Td (second) Tj ET 1 0 0 rg 0 0 100 50 re f
+endstream endobj
+6 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>> endobj
+7 0 obj<</Type/Annot/Subtype/Link/Rect[20 200 120 220]/A<</S/URI/URI(https://e.com/x)>>>> endobj
+8 0 obj<</Type/Annot/Subtype/Link/Rect[20 100 120 120]/Dest[4 0 R/Fit]>> endobj
+9 0 obj<</Title(A test)>> endobj
+xref
+0 10
+0000000000 65535 f 
+0000000009 00000 n 
+0000000053 00000 n 
+0000000109 00000 n 
+0000000239 00000 n 
+0000000359 00000 n 
+0000000490 00000 n 
+0000000552 00000 n 
+0000000649 00000 n 
+0000000729 00000 n 
+trailer<</Size 10/Root 1 0 R/Info 9 0 R>>
+startxref
+762
+%%EOF

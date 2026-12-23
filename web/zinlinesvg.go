@@ -41,6 +41,10 @@ func (z *Zero) newImage(u string) *zeroImage {
 			}()
 		}
 	}
+	if strings.HasPrefix(u, pdfScheme) {
+		z.pdfImage(im, u)
+		return im
+	}
 	if !isDataSVG(u) {
 		go z.fetchImage(u, im, z.pageURL())
 		return im
