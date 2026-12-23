@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
@@ -152,7 +153,7 @@ func (z *Zero) motionOf(d *zeroDoc) *motion {
 				if a.ctl != nil {
 					a.ctl.a = anim{}
 				}
-				if old == nil || !reflect.DeepEqual(old.Keyframes[name], d.styler.Keyframes[name]) {
+				if old == nil || !old.SameRegistered(d.styler) || !reflect.DeepEqual(old.Keyframes[name], d.styler.Keyframes[name]) {
 					a.kf, a.kfBase, a.kfParent = nil, nil, nil
 				}
 			}
@@ -187,10 +188,13 @@ func (m *motion) joinPending() {
 	m.pending = out
 }
 
-// clock is the frame's time.
+// clock is the frame's time, or the script task's.
 func (z *Zero) clock() time.Time {
 	if !z.frameNow.IsZero() {
 		return z.frameNow
+	}
+	if !z.turnNow.IsZero() {
+		return z.turnNow
 	}
 	return time.Now()
 }
@@ -230,14 +234,24 @@ func (z *Zero) motionStyled(d *zeroDoc) {
 		}
 		base := c.New.Style
 		em.base = base
+		if oldBase == nil && !z.reduced && len(base.Transitions()) > 0 {
+			if s := d.styler.Starting(n); s != nil && s.Display.Kind != style.DisplayNone {
+				oldBase, shown = s, s
+			}
+		}
 		parent := parentStyle(n)
 		// Transitions.
 		if oldBase != nil && !m.quiet && !z.reduced {
 			want := map[string]style.Transition{}
 			for _, t := range base.Transitions() {
 				for _, p := range style.Longhands(t.Property) {
-					if style.Interpolable(p) {
+					if style.Interpolable(base, p) {
 						want[p] = t // (the last for a property)
+					}
+				}
+				if t.Property == "all" {
+					for _, p := range style.CustomsMoved(shown, base) {
+						want[p] = t
 					}
 				}
 			}
@@ -329,7 +343,7 @@ func (z *Zero) motionStyled(d *zeroDoc) {
 // frame to lay out.
 func (z *Zero) motionForScripts(d *zeroDoc) {
 	m := d.motion
-	if m == nil || m.st != d.styler || z.page == nil || d != z.cur {
+	if m == nil || z.page == nil || d != z.cur {
 		return
 	}
 	z.motionStyled(d)
@@ -473,6 +487,17 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 				props = append(props, p)
 			}
 		}
+		moved := (applied || running) && !style.SameCustoms(&s, em.base)
+		if moved {
+			// What reads the custom properties stepped goes along.
+			w := *m.st.WithCustoms(n, s.Custom)
+			for _, p := range props {
+				if !strings.HasPrefix(p, "--") {
+					style.Interpolate(&w, &s, &s, p, 0)
+				}
+			}
+			s = w
+		}
 		style.OverTries(&s, over)
 		shown := c.Style
 		next := em.base
@@ -498,7 +523,13 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 		c.Style = next
 		ch := style.Change{Node: n, Old: &style.Computed{Style: shown, Before: c.Before, After: c.After, Marker: c.Marker},
 			New: &style.Computed{Style: next, Before: c.Before, After: c.After, Marker: c.Marker}}
-		if (running || applied) && em.steppedOver(shown) {
+		customs := !style.SameCustoms(shown, next)
+		if customs {
+			c.Before, c.After, c.Marker = m.st.Pseudos(n, c, next)
+			ch.New.Before, ch.New.After, ch.New.Marker = c.Before, c.After, c.Marker
+			em.last = nil
+		}
+		if !customs && (running || applied) && em.steppedOver(shown) {
 			// From the last step (or the base it was made over), only
 			// what's stepped changed.
 			ch.Props = props
@@ -509,7 +540,7 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 		} else {
 			changes = append(changes, ch)
 		}
-		inh := false
+		inh := customs && !style.SameCustomsBelow(shown, next)
 		if ch.Props != nil {
 			for _, p := range ch.Props {
 				if inheritedMotion[p] && !style.Same(shown, next, p) {

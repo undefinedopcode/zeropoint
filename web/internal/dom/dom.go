@@ -197,6 +197,9 @@ type Document struct {
 	Root      *Node // the document node
 	// Adopted are document.adoptedStyleSheets' texts, in order.
 	Adopted []string
+	// Registered are the custom properties CSS.registerProperty
+	// registered.
+	Registered []Property
 	// CSSOM are <style> elements' sheets as scripts changed them
 	// (insertRule…): what the element's text was then, and the sheet's.
 	// The sheet's text is used while the element's is unchanged.
@@ -205,6 +208,9 @@ type Document struct {
 	// a <style>'s text, a <link>'s href or a style attribute, as it was;
 	// StyleOK those allowed as they are (set by CSSOM).
 	NoStyle, StyleOK map[StyleOf]string
+	// Nonces are the nonces scripts gave elements, which their attribute
+	// doesn't show: a nonce, and the attribute it stood in for.
+	Nonces map[*Node][2]string
 	// KeptStyle is the style an element whose attribute is refused has:
 	// what it had before.
 	KeptStyle map[*Node]string
@@ -1110,4 +1116,36 @@ func (d *Document) Refused(n *Node, attr bool, v string) bool {
 	}
 	x, ok := d.NoStyle[StyleOf{n, attr}]
 	return ok && x == v
+}
+
+// Nonce is element n's nonce: its attribute's, or what a script made it
+// since.
+func (n *Node) Nonce() string {
+	v := n.Attr("nonce")
+	if d := n.Doc(); d != nil {
+		if x, ok := d.Nonces[n]; ok && x[1] == v {
+			return x[0]
+		}
+	}
+	return v
+}
+
+// SetNonce makes element n's nonce v, its attribute left as it is.
+func (n *Node) SetNonce(v string) {
+	d := n.Doc()
+	if d == nil {
+		n.SetAttr("nonce", v)
+		return
+	}
+	if d.Nonces == nil {
+		d.Nonces = map[*Node][2]string{}
+	}
+	d.Nonces[n] = [2]string{v, n.Attr("nonce")}
+}
+
+// Property is a custom property's registration.
+type Property struct {
+	Name, Syntax string
+	Inherits     bool
+	Initial      *string
 }

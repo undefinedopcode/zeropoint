@@ -20,6 +20,10 @@ type Customs struct {
 	// computed), hiding the parent's.
 	gone  map[string]bool
 	depth int
+	// reg are the registered properties. local marks a layer of those
+	// that don't inherit: children see what's under it.
+	reg   registry
+	local bool
 }
 
 // customsFlatten is how deep layers go before one holds all of them
@@ -64,7 +68,7 @@ func (c *Customs) Len() int {
 
 // flat is c as one layer.
 func (c *Customs) flat() *Customs {
-	out := &Customs{own: map[string][]css.Token{}}
+	out := &Customs{own: map[string][]css.Token{}, reg: c.registered()}
 	c.Each(func(k string, v []css.Token) { out.own[k] = v })
 	return out
 }
@@ -121,7 +125,7 @@ func customsDiff(a, b *Customs, memo customDiffs) map[string]bool {
 // layerSame says whether a and b set the same (their own layers, not
 // their parents').
 func layerSame(a, b *Customs) bool {
-	if len(a.gone) != len(b.gone) || !tokenMapsSame(a.own, b.own) {
+	if a.local != b.local || len(a.gone) != len(b.gone) || !tokenMapsSame(a.own, b.own) {
 		return false
 	}
 	for k := range a.gone {

@@ -1,6 +1,7 @@
 package style
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
@@ -66,6 +67,19 @@ func (st *Styler) Restyles(old *Styler, doc *dom.Document) bool {
 		}
 		return keys
 	}
+	if !st.regs.same(old.regs) {
+		return false
+	}
+	if !slices.Equal(st.imported, old.imported) {
+		return false // (one that had yet to come has)
+	}
+	for _, ls := range [][]loadedSheet{old.loaded, st.loaded} {
+		for _, l := range ls {
+			if l.sh.Implicit {
+				return false // (its @scope is where its element is)
+			}
+		}
+	}
 	a, b := same(old.loaded), same(st.loaded)
 	if len(a) != len(b) {
 		return false
@@ -87,7 +101,7 @@ func (st *Styler) Restyles(old *Styler, doc *dom.Document) bool {
 			frames[k.Name] = true
 		}
 		for _, r := range sh.Rules {
-			if r.Layer >= 0 {
+			if r.Layer >= 0 || r.Scope != nil {
 				return false
 			}
 			for _, sel := range r.Selectors {

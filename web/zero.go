@@ -70,6 +70,9 @@ type Zero struct {
 	// frameNow is the frame's time (UI thread; zero outside a paint), and
 	// moving says transitions or animations want the next frame.
 	frameNow time.Time
+	// turnNow is when the script task that runs began: animations stand
+	// still within one (zero outside).
+	turnNow time.Time
 	// stepDue: animation frame callbacks are about to run: animations
 	// step to now for them.
 	stepDue bool
@@ -1019,7 +1022,12 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 	}
 	z.cur, z.laidW, z.laidH, z.laidImg = d, w, h, imgGen
 	t := time.Now()
-	d.styler.SetEnv(z.env(w, h, dark))
+	if env := z.env(w, h, dark); d.styler.EnvMoves(env) {
+		d.styler = z.newStyler(d, w, h, dark, d.sheets.arrived().get)
+		z.mergeFonts(d, env)
+	} else {
+		d.styler.SetEnv(env)
+	}
 	z.motionOf(d)
 	z.checkedStates(d)
 	d.styler.Compute(d.dom)

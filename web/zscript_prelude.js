@@ -329,7 +329,7 @@
     });
     return d;
   }
-  var $$src = host.priv("src"), $$cache = host.priv("cache"), $$shown = host.priv("shown"), $$head = host.priv("head"), $$nest = host.priv("nest");
+  var $$src = host.priv("src"), $$cache = host.priv("cache"), $$shown = host.priv("shown"), $$head = host.priv("head"), $$nest = host.priv("nest"), $$decls = host.priv("decls"), $$sel = host.priv("sel");
   // CSSStyleDeclaration's attributes, on its prototype as WebIDL puts
   // them: one per CSS name the engine takes, camel-cased and as written
   // (host.cssNames). A style answers its names itself (own properties,
@@ -449,13 +449,20 @@
     var parts = nest ? splitBody(body) : splitRules(body).map(function (t) { return { rule: t }; });
     if (skipFirstDecls && parts.length && parts[0].decls !== undefined) parts.shift();
     rule.cssRules = parts.map(function (p) { return p.rule !== undefined ? makeRule(p.rule, sheet, rule) : nestedDecls(p.decls, sheet, rule); }).filter(isRule);
+    ruleList(rule.cssRules);
     rule.insertRule = function (t, i) {
       i = i === undefined ? 0 : Number(i);
       if (!(i >= 0 && i <= rule.cssRules.length)) throw new DOMException("Failed to execute 'insertRule' on '" + rule.constructor.name + "': The index provided (" + i + ") is larger than the maximum index (" + rule.cssRules.length + ").", "IndexSizeError");
       t = String(t).trim();
+      if (nest && t.indexOf("{") < 0 && t.charAt(0) !== "@") {
+        var bare = nestedDecls(t, sheet, rule);
+        if (bare.style.length) { rule.cssRules.splice(i, 0, bare); ruleChanged(rule); return i; }
+      }
       if (t.indexOf("{") < 0) throw new DOMException("Failed to execute 'insertRule' on '" + rule.constructor.name + "': Failed to parse the rule '" + t + "'.", "SyntaxError");
       checkSelector(t, true);
-      rule.cssRules.splice(i, 0, makeRule(t, sheet, rule));
+      var made = makeRule(t, sheet, rule);
+      if (!made) throw new DOMException("Failed to execute 'insertRule' on '" + rule.constructor.name + "': Failed to parse the rule '" + t + "'.", "SyntaxError");
+      rule.cssRules.splice(i, 0, made);
       ruleChanged(rule);
       return i;
     };
@@ -479,17 +486,55 @@
     if (!host.selectorText || !t) return t;
     return kind ? host.queryText(t, kind === "media") : host.selectorText(t);
   }
+  // blockAt is where a rule's block starts (not a { in a string), or -1.
+  function blockAt(text) {
+    for (var i = 0, q = null; i < text.length; i++) {
+      var c = text[i];
+      if (c === "\\") i++;
+      else if (q) { if (c === q) q = null; }
+      else if (c === '"' || c === "'") q = c;
+      else if (c === "{") return i;
+    }
+    return -1;
+  }
+  // importCond says whether a supports() condition in an @import is one a
+  // browser reads (display: foo is; foo: bar, a declaration of nothing
+  // known, isn't).
+  function importCond(s) { return /^(?:not\b|\(|[-\w]+\()/i.test(s) || host.cssSupports("(" + s + ")"); }
+  // importedSheet is an @import's sheet.
+  function importedSheet(rule, parent, im) {
+    var sh = Object.create(CSSStyleSheet.prototype), rules;
+    CSSStyleSheet.call(sh);
+    sh.ownerRule = rule; sh.parentStyleSheet = parent; sh.href = im[5]; sh.media = rule.media;
+    Object.defineProperty(sh, "cssRules", { configurable: true, enumerable: true, get: function () { return rules || (rules = ruleList(sheetRules(im[4], sh))); }, set: function (v) { rules = ruleList(v); } });
+    return sh;
+  }
+  Object.defineProperty(CSSStyleRule.prototype, "selectorText", {
+    configurable: true, enumerable: true,
+    get: function () { return this[$$sel]; },
+    set: function (v) {
+      v = String(v).trim();
+      if (!v || host.ruleSelector && !host.ruleSelector(v, !!this[$$nest] || !!this.parentRule)) return; // (kept as it is)
+      v = norm(v);
+      this[$$sel] = this[$$nest] ? nestSel(v) : v;
+      ruleChanged(this);
+    },
+  });
+  // ruleList gives an array of rules CSSRuleList's item.
+  function ruleList(a) { if (!a.item) def(a, "item", function item(i) { return a[i >>> 0] || null; }); return a; }
   function makeRule(text, sheet, parent) {
     text = noComments(text).trim();
-    var at = /^@([-\w]+)\s*/.exec(text), open = text.indexOf("{"), r;
+    var at = /^@([-\w]+)\s*/.exec(text), open = at && at[1].toLowerCase() === "import" ? -1 : blockAt(text), r;
     var head = (open < 0 ? text : text.slice(0, open)).trim(), body = open < 0 ? "" : text.slice(open + 1, text.lastIndexOf("}"));
     var name = at ? at[1].toLowerCase().replace(/^-\w+-(?=keyframes$)/, "") : "";
     var prelude = at ? head.slice(at[0].length).replace(/;$/, "").trim() : head;
     var nest = !!parent && (parent instanceof CSSStyleRule || !!parent[$$nest]);
-    var nested = function (rule) { rule[$$nest] = nest; childRules(rule, body, sheet, nest, false); };
+    var inDecls = nest || !!parent && !!parent[$$decls];
+    var ok = function (kind, a, b) { return !host.ruleOK || host.ruleOK(kind, prelude, a, b); };
+    var nested = function (rule, decls) { rule[$$nest] = decls ? false : nest; rule[$$decls] = decls || inDecls; childRules(rule, body, sheet, decls || inDecls, false); };
     switch (name) {
       case "": {
-        r = Object.create(CSSStyleRule.prototype); prelude = norm(prelude); r.selectorText = nest ? nestSel(prelude) : prelude;
+        r = Object.create(CSSStyleRule.prototype); prelude = norm(prelude); r[$$sel] = nest ? nestSel(prelude) : prelude; r[$$nest] = nest;
         var parts = splitBody(body);
         r.style = ruleStyle(parts.length && parts[0].decls !== undefined ? parts[0].decls : "", r);
         childRules(r, body, sheet, true, true);
@@ -503,25 +548,35 @@
         r.containerName = cn ? cn[1] : ""; r.containerQuery = cn ? prelude.slice(cn[0].length) : prelude;
         r.conditionText = prelude; nested(r); break;
       }
-      case "layer": r = Object.create(open < 0 ? CSSLayerStatementRule.prototype : CSSLayerBlockRule.prototype); if (open < 0) r.nameList = prelude.split(",").map(function (s) { return s.trim(); }); else { r.name = prelude; nested(r); } break;
+      case "layer": if (!ok(open < 0 ? "layer" : "layer-block")) return null; r = Object.create(open < 0 ? CSSLayerStatementRule.prototype : CSSLayerBlockRule.prototype); if (open < 0) r.nameList = prelude.split(",").map(function (s) { return s.trim(); }); else { r.name = prelude; nested(r); } break;
       case "scope": {
+        if (!ok("scope") || open < 0) return null;
         r = Object.create(CSSScopeRule.prototype);
         // [(start)] [to (end)]
         var sm = /^(?:\(([^]*?)\)\s*)?(?:to\s*\(([^]*)\))?$/i.exec(prelude) || [];
         r.start = sm[1] ? norm(sm[1].trim()) : null; r.end = sm[2] ? norm(sm[2].trim()) : null;
         head = "@scope" + (r.start !== null ? " (" + r.start + ")" : "") + (r.end !== null ? " to (" + r.end + ")" : "");
-        nested(r); break;
+        nested(r, true); break;
       }
       case "starting-style": r = Object.create(CSSStartingStyleRule.prototype); nested(r); break;
       case "property": {
         var pr = descriptors(body), sy = /^(["'])([^]*)\1$/.exec(pr.syntax || "");
-        if (!/^--./.test(prelude) || !sy || !/^(true|false)$/i.test(pr.inherits || "") || sy[2].trim() !== "*" && !pr["initial-value"]) return null;
+        if (!/^--./.test(prelude) || !sy || !/^(true|false)$/i.test(pr.inherits || "") || sy[2].trim() !== "*" && !pr["initial-value"] || !ok("property", sy[2], pr["initial-value"] === undefined ? null : pr["initial-value"])) return null;
         r = Object.create(CSSPropertyRule.prototype); r.name = prelude; r.syntax = sy[2]; r.inherits = pr.inherits.toLowerCase() === "true";
         r.initialValue = pr["initial-value"] === undefined ? null : pr["initial-value"];
         text = "@property " + prelude + " { syntax: " + JSON.stringify(r.syntax) + "; inherits: " + r.inherits + "; " + (r.initialValue !== null ? "initial-value: " + r.initialValue + "; " : "") + "}";
         break;
       }
-      case "import": r = Object.create(CSSImportRule.prototype); r.href = (/^(?:url\()?\s*["']?([^"')\s]*)/.exec(prelude) || [])[1] || ""; r.media = { mediaText: "" }; r.styleSheet = null; break;
+      case "import": {
+        if (parent) return null;
+        var im = host.importParts ? host.importParts(prelude, sheet && sheet.href || "") : [(/^(?:url\()?\s*["']?([^"')\s]*)/.exec(prelude) || [])[1] || "", null, null, "", null, ""];
+        if (!im || im[2] !== null && !importCond(im[2])) return null;
+        r = Object.create(CSSImportRule.prototype); r.href = im[0]; r.layerName = im[1]; r.supportsText = im[2];
+        r.media = { mediaText: im[3], length: im[3] ? im[3].split(",").length : 0 };
+        text = "@import url(" + JSON.stringify(im[0]) + ")" + (im[1] === null ? "" : im[1] ? " layer(" + im[1] + ")" : " layer") + (im[2] === null ? "" : " supports(" + im[2] + ")") + (im[3] ? " " + im[3] : "") + ";";
+        r.styleSheet = im[4] === null ? null : importedSheet(r, sheet, im);
+        break;
+      }
       case "font-face": r = Object.create(CSSFontFaceRule.prototype); r.style = ruleStyle(body, r, false); break;
       case "page": r = Object.create(CSSPageRule.prototype); r.selectorText = prelude; r.style = ruleStyle(body, r, false); break;
       case "keyframes":
@@ -615,7 +670,9 @@
     if (index < 0 || index > this.cssRules.length) throw new DOMException("The index provided is outside the list.", "IndexSizeError");
     rule = String(rule).trim();
     checkSelector(rule, false);
-    this.cssRules.splice(index, 0, makeRule(rule, this));
+    var made = makeRule(rule, this);
+    if (!made) throw new DOMException("Failed to execute 'insertRule' on 'CSSStyleSheet': Failed to parse the rule '" + rule + "'.", "SyntaxError");
+    this.cssRules.splice(index, 0, made);
     changed(this);
     return index;
   };
@@ -681,7 +738,7 @@
     // hundreds of sheets made into rules each time one comes took
     // seconds.
     var own = function (v) {
-      Object.defineProperty(sh, "cssRules", { configurable: true, enumerable: true, writable: true, value: v });
+      Object.defineProperty(sh, "cssRules", { configurable: true, enumerable: true, writable: true, value: ruleList(v) });
       return v;
     };
     Object.defineProperty(sh, "cssRules", {
@@ -9458,6 +9515,16 @@
       if (u < 32 || u === 127 || u >= 48 && u <= 57 && (i === 0 || i === 1 && s[0] === "-")) return "\\" + u.toString(16) + " ";
       return u >= 128 || /[-\w]/.test(c) && !(c === "-" && s.length === 1) ? c : "\\" + c;
     });
+  }, registerProperty: function registerProperty(definition) {
+    var bad = "Failed to execute 'registerProperty' on 'CSS': ";
+    if (!arguments.length) throw new TypeError(bad + "1 argument required, but only 0 present.");
+    if (definition === null || typeof definition !== "object" && typeof definition !== "function") throw new TypeError(bad + "The provided value is not of type 'PropertyDefinition'.");
+    var inh = definition.inherits, init = definition.initialValue, name = definition.name, syntax = definition.syntax;
+    ["inherits", "name"].forEach(function (k) { if ((k === "name" ? name : inh) === undefined) throw new TypeError(bad + "Failed to read the '" + k + "' property from 'PropertyDefinition': Required member is undefined."); });
+    name = String(name); syntax = syntax === undefined ? "*" : String(syntax);
+    var no = host.registerProperty ? host.registerProperty(name, syntax, !!inh, init === undefined ? null : String(init)) : "";
+    if (no === "registered") throw new DOMException(bad + "The name provided has already been registered.", "InvalidModificationError");
+    if (no) throw new DOMException(bad + (no === "name" ? "Custom property names must start with '--'." : no === "syntax" ? "The syntax provided is not a valid custom property syntax." : no === "missing" ? "An initial value must be provided if the syntax is not '*'" : "The initial value provided does not parse for the given syntax."), "SyntaxError");
   } });
 
   // ------------------------------------------------------ Web Crypto --

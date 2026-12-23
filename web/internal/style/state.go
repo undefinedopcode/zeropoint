@@ -34,6 +34,11 @@ func (st *Styler) StateReach(n *dom.Node, s dom.State) (self, desc, sib, all, up
 			if r.sel.UsesState() {
 				st.reach.note(r.sel)
 			}
+			if r.scope.UsesState() {
+				for _, c := range r.scoping() {
+					st.reach.note(c)
+				}
+			}
 		}
 	}
 	ri := st.reach

@@ -32,7 +32,7 @@ var end = ''; setTimeout(function () { end = o.join('|'); }, 50);</script>`,
 	if got := till(t, z, "end"); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
-	want = "error |error s1|error s2|style-src-attr inline|style-src-attr inline|style-src-attr inline|style-src-elem https://other.test/imp.css|" +
+	want = "error |error |error s1|error s2|style-src-attr inline|style-src-attr inline|style-src-attr inline|style-src-elem https://other.test/imp.css|" +
 		"style-src-elem https://other.test/no.css|style-src-elem inline|style-src-elem inline"
 	if got := eval(t, z, `log.sort().join('|')`); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)

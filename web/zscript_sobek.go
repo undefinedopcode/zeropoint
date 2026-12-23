@@ -69,6 +69,7 @@ type scriptEnv struct {
 	// loadAsked is when the window's load was first due; loadWait says it
 	// waits for frames (loadWhenFramesLoaded).
 	loadAsked          time.Time
+	sheetsComing       int // sheets on their way, which hold it back
 	loadWait           bool
 	loadTimer          bool                      // (a timer for the longest it waits is set)
 	isTrustedGet       sobek.Value               // every event's own isTrusted

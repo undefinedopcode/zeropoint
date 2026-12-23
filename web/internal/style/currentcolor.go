@@ -46,7 +46,7 @@ func (s *Style) noteCurrentColor(name, k string, p *prop, parent *Style) {
 		cur = true
 	case k == "inherit" || k == "unset" && p.inherited:
 		cur = parent.currentColors&(1<<b) != 0
-	case k == "initial" || k == "unset" || k == "revert" || k == "revert-layer":
+	case k == "initial" || k == "unset" || reverting(k):
 		cur = kw(p.initial) == "currentcolor"
 	}
 	if cur {

@@ -170,6 +170,9 @@ func (z *Zero) scriptSheets(d *zeroDoc) {
 	defer e.spend(&e.cost.sheets, time.Now())
 	d.sheets.prefetch(d.dom, d.base)
 	d.styler = z.newStyler(d, z.viewW, z.viewH, z.dark, d.sheets.arrived().get)
+	if d.motion != nil {
+		z.motionOf(d) // (told of what it styles)
+	}
 	e.importsReport()
 	z.mergeFonts(d, z.env(z.viewW, z.viewH, z.dark))
 	if d.sheets.pending() {

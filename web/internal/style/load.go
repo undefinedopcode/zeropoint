@@ -2,7 +2,10 @@ package style
 
 import (
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
 
 	"golang.org/x/net/html/atom"
 
@@ -63,11 +66,19 @@ func (st *Styler) LoadDocument(doc *dom.Document, docURL *url.URL, fetch Fetch) 
 	for _, src := range doc.Adopted {
 		sh := st.parseCached(src)
 		st.loaded = append(st.loaded, loadedSheet{sheetText{"adopted", "", "", src}, sh})
+		st.owner = doc.Root
 		st.AddSheet(sh, Author, base, "")
+	}
+	slices.SortStableFunc(st.FontFaces, func(a, b FontFaceRule) int {
+		return st.layerRank(a.rank, false, false) - st.layerRank(b.rank, false, false)
+	})
+	for _, p := range doc.Registered {
+		st.register(p)
 	}
 	for _, r := range doc.Root.ShadowRoots() {
 		st.loadTree(r, base, fetch, r)
 		for _, src := range r.ShadowInfo().Adopted {
+			st.owner = r
 			st.AddScopedSheet(st.parseCached(src), base, r)
 		}
 	}
@@ -122,6 +133,7 @@ func (st *Styler) loadTree(root *dom.Node, base *url.URL, fetch Fetch, scope *do
 			default:
 				sh = st.parseCached(text)
 			}
+			st.owner = n
 			st.addWithImports(sh, base, media, "", fetch, 0, map[string]bool{}, scope)
 			return false
 		case n.Is(atom.Link):
@@ -156,6 +168,7 @@ func (st *Styler) loadTree(root *dom.Node, base *url.URL, fetch Fetch, scope *do
 			if scope == nil {
 				st.loaded = append(st.loaded, loadedSheet{sheetText{"link", u.String(), n.Attr("media"), src}, sh})
 			}
+			st.owner = n
 			st.addWithImports(sh, u, mediaAttr(n), "", fetch, 0, map[string]bool{u.String(): true}, scope)
 			return false
 		case n.Is(atom.Template), n.Is(atom.Noscript):
@@ -175,6 +188,10 @@ func (st *Styler) copySheet(sh *css.Sheet) *css.Sheet {
 		c.Rules[i] = &rc
 	}
 	c.PositionTry = append([]css.PositionTry(nil), sh.PositionTry...)
+	c.Named = append([]css.LayerName(nil), sh.Named...)
+	c.Properties = append([]css.Property(nil), sh.Properties...)
+	c.Keyframes = append([]css.Keyframes(nil), sh.Keyframes...)
+	c.FontFaces = append([]css.FontFace(nil), sh.FontFaces...)
 	return &c
 }
 
@@ -189,7 +206,24 @@ func mediaAttr(n *dom.Node) []css.MediaList {
 // addWithImports adds a sheet after the sheets it imports, under media
 // conditions and a layer.
 func (st *Styler) addWithImports(sh *css.Sheet, base *url.URL, media []css.MediaList, layer string, fetch Fetch, depth int, seen map[string]bool, scope *dom.Node) {
+	holds := func(media []css.MediaList) bool {
+		for _, m := range media {
+			if !m.Matches(st.env) {
+				return false
+			}
+		}
+		return true
+	}
 	for _, imp := range sh.Imports {
+		for _, l := range sh.Named[:imp.After] {
+			// (layers named before it come before its)
+			if name := sh.Layers[l.Layer]; holds(l.Media) && !strings.Contains(name, "\x00") {
+				if layer != "" {
+					name = layer + "." + name
+				}
+				st.layer(name)
+			}
+		}
 		if fetch == nil || depth >= maxImportDepth || base == nil {
 			break
 		}
@@ -202,15 +236,21 @@ func (st *Styler) addWithImports(sh *css.Sheet, base *url.URL, media []css.Media
 			continue
 		}
 		seen[u.String()] = true
+		st.imported = append(st.imported, sheetText{"import", u.String(), "", src})
 		m := media
 		if !imp.Media.Empty() {
 			m = append(media[:len(media):len(media)], imp.Media)
+		}
+		st.conds = append(st.conds, m)
+		if !holds(m) {
+			continue
 		}
 		l := layer
 		if imp.Layer != "" {
 			name := imp.Layer
 			if name == "\x00import" {
-				name = "\x00import:" + u.String()
+				st.sheetSeq++
+				name = "\x00import" + strconv.Itoa(st.sheetSeq)
 			}
 			if l != "" {
 				l += "." + name
@@ -225,9 +265,27 @@ func (st *Styler) addWithImports(sh *css.Sheet, base *url.URL, media []css.Media
 		for _, r := range sh.Rules {
 			r.Media = append(media[:len(media):len(media)], r.Media...)
 		}
+		under := func(m *[]css.MediaList) { *m = append(media[:len(media):len(media)], *m...) }
 		for i := range sh.PositionTry {
-			sh.PositionTry[i].Media = append(media[:len(media):len(media)], sh.PositionTry[i].Media...)
+			under(&sh.PositionTry[i].Media)
+		}
+		for i := range sh.Named {
+			under(&sh.Named[i].Media)
+		}
+		for i := range sh.Properties {
+			under(&sh.Properties[i].Media)
+		}
+		for i := range sh.Keyframes {
+			under(&sh.Keyframes[i].Media)
+		}
+		for i := range sh.FontFaces {
+			under(&sh.FontFaces[i].Media)
 		}
 	}
 	st.addSheet(sh, Author, base, layer, scope)
 }
+
+var importParser = sync.OnceValue(func() *Styler { return New(css.Env{}) })
+
+// Imports are what a sheet's text imports.
+func Imports(src string) []css.Import { return importParser().ParseSheet(src).Imports }

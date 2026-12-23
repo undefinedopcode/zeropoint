@@ -4,6 +4,7 @@ package web
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -1361,6 +1362,7 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 		v, _ := attrValue(n, "action")
 		return e.resolveFor(n, v)
 	}, func(n *dom.Node, v js.Value) { n.SetAttr("action", v.String()) })
+	e.acc(html, "nonce", func(n *dom.Node) any { return n.Nonce() }, func(n *dom.Node, v js.Value) { n.SetNonce(v.String()) })
 	e.acc(html, "tabIndex", func(n *dom.Node) any {
 		if v, ok := attrValue(n, "tabindex"); ok {
 			if i, ok := parseHTMLInt(v); ok && i >= math.MinInt32 && i <= maxLong {
@@ -2006,6 +2008,9 @@ type computedStyle struct {
 	typed bool
 	// extra are its other properties (set by the page)
 	extra map[string]js.Value
+	// all are its names (with customs' in them)
+	all     []string
+	customs *style.Customs
 }
 
 func (cs *computedStyle) value(prop string) string {
@@ -2165,6 +2170,24 @@ func (cs *computedStyle) cbWidth() (float32, bool) {
 
 func px32(f float32) string { return style.Num(float64(f)) + "px" }
 
+// names are the properties it lists: every one with a name, and the
+// custom properties the element has.
+func (cs *computedStyle) names() []string {
+	all := style.ComputedNames()
+	c := style.Of(cs.n)
+	if c == nil || c.Custom == nil || cs.pseudo != "" {
+		return all
+	}
+	if cs.customs != c.Custom {
+		cs.customs = c.Custom
+		var own []string
+		c.Custom.Each(func(k string, _ []css.Token) { own = append(own, k) })
+		slices.Sort(own)
+		cs.all = append(all[:len(all):len(all)], own...)
+	}
+	return cs.all
+}
+
 func (cs *computedStyle) Get(k string) (js.Value, bool) {
 	v, ok := cs.get(k)
 	if ok && styleMethodArgs[k] > 0 {
@@ -2185,12 +2208,18 @@ func (cs *computedStyle) get(k string) (js.Value, bool) {
 	case "toString":
 		return vm.ToValue(func() string { return "[object CSSStyleDeclaration]" }), true
 	case "getPropertyValue":
-		return vm.ToValue(func(p string) string { return cs.value(cssName(p)) }), true
+		return vm.ToValue(func(p string) string {
+			if name, ok := strings.CutPrefix(p, "\x00syntax"); ok && cs.typed { // (the typed map's)
+				s, _ := cs.e.envOf(cs.n).d.styler.CustomSyntax(name)
+				return s
+			}
+			return cs.value(cssName(p))
+		}), true
 	case "length":
-		return vm.ToValue(len(style.ComputedNames())), true
+		return vm.ToValue(len(cs.names())), true
 	case "item":
 		return vm.ToValue(func(i int) string {
-			if ns := style.ComputedNames(); i >= 0 && i < len(ns) {
+			if ns := cs.names(); i >= 0 && i < len(ns) {
 				return ns[i]
 			}
 			return ""
@@ -2201,7 +2230,7 @@ func (cs *computedStyle) get(k string) (js.Value, bool) {
 		return vm.ToValue(""), true
 	}
 	if i, ok := styleIndex(k); ok {
-		if ns := style.ComputedNames(); i < len(ns) {
+		if ns := cs.names(); i < len(ns) {
 			return vm.ToValue(ns[i]), true
 		}
 		return js.Undefined, false
@@ -2233,7 +2262,7 @@ func (cs *computedStyle) Set(k string, v js.Value) bool {
 
 func (cs *computedStyle) Has(k string) bool {
 	if i, ok := styleIndex(k); ok {
-		return i < len(style.ComputedNames())
+		return i < len(cs.names())
 	}
 	_, extra := cs.extra[k]
 	_, css := styleProp(k)
@@ -2251,7 +2280,7 @@ func (cs *computedStyle) Delete(k string) bool {
 // Keys are its indices, as a CSSStyleDeclaration's own properties are
 // (and what else the page put on it).
 func (cs *computedStyle) Keys() []string {
-	return styleOwnKeys(len(style.ComputedNames()), cs.extra)
+	return styleOwnKeys(len(cs.names()), cs.extra)
 }
 
 // offsetParent is n's offsetParent: the nearest positioned ancestor, or

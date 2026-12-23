@@ -1303,6 +1303,7 @@ func (e *scriptEnv) setupElement(el, html *sobek.Object) {
 		v, _ := attrValue(n, "action")
 		return e.resolve(v)
 	}, func(n *dom.Node, v sobek.Value) { n.SetAttr("action", v.String()) })
+	e.acc(html, "nonce", func(n *dom.Node) any { return n.Nonce() }, func(n *dom.Node, v sobek.Value) { n.SetNonce(v.String()) })
 	e.acc(html, "tabIndex", func(n *dom.Node) any {
 		if v, ok := attrValue(n, "tabindex"); ok {
 			if i, ok := parseHTMLInt(v); ok && i >= math.MinInt32 && i <= maxLong {

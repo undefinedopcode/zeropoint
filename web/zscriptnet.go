@@ -27,6 +27,7 @@ import (
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
 )
 
 // The network as scripts have it: fetch and XMLHttpRequest (the prelude
@@ -575,6 +576,71 @@ func (e *scriptEnv) setupNet() {
 			o.SetHTMLDDA()
 		}
 		return js.Undefined
+	})
+	// registerProperty(name, syntax, inherits, initial): what's wrong
+	// with it, or "".
+	host.SetOperation("registerProperty", 0, func(c js.Call) js.Value {
+		if e.d == nil || e.d.dom == nil {
+			return vm.ToValue("")
+		}
+		p := dom.Property{Name: c.Arg(0).String(), Syntax: c.Arg(1).String(), Inherits: c.Arg(2).Truthy()}
+		if v := c.Arg(3); v != js.Null {
+			s := v.String()
+			p.Initial = &s
+		}
+		if no := style.CanRegister(p); no != "" {
+			return vm.ToValue(no)
+		}
+		for _, x := range e.d.dom.Registered {
+			if x.Name == p.Name {
+				return vm.ToValue("registered")
+			}
+		}
+		e.d.dom.Registered = append(e.d.dom.Registered, p)
+		e.sheetsDirty, e.domDirty = true, true
+		return vm.ToValue("")
+	})
+	// ruleOK(name, prelude, syntax, initial): whether an at-rule can be
+	// one.
+	host.SetOperation("ruleOK", 0, func(c js.Call) js.Value {
+		p := c.Arg(1).String()
+		if c.Arg(0).String() != "property" {
+			return js.Bool(css.RuleOK(c.Arg(0).String(), p))
+		}
+		pr := dom.Property{Name: p, Syntax: c.Arg(2).String()}
+		if v := c.Arg(3); v != js.Null {
+			s := v.String()
+			pr.Initial = &s
+		}
+		return js.Bool(style.CanRegister(pr) == "")
+	})
+	// importParts(prelude): an @import's URL, layer (null none), supports
+	// (null none), media, its sheet's text (null: none), and where it is.
+	host.SetOperation("importParts", 0, func(c js.Call) js.Value {
+		p, ok := css.ImportText(c.Arg(0).String())
+		if !ok {
+			return js.Null
+		}
+		at := func(s *string) any {
+			if s == nil {
+				return nil
+			}
+			return *s
+		}
+		out := []any{p.URL, at(p.Layer), at(p.Supports), p.Media, nil, ""}
+		base := e.fontBase()
+		if b, err := url.Parse(c.Arg(1).String()); err == nil && b.IsAbs() {
+			base = b
+		}
+		if u, err := base.Parse(p.URL); err == nil {
+			out[5] = u.String()
+			if e.d.sheets != nil && (p.Supports == nil || css.SupportsCondition(*p.Supports, css.Options{Supports: e.d.styler.Supports})) {
+				if src, ok := e.d.sheets.has(u.String()); ok {
+					out[4] = src
+				}
+			}
+		}
+		return vm.ToValue(out)
 	})
 	host.SetOperation("cssNames", 0, func(js.Call) js.Value { return vm.ToValue(styleKeys()) })
 	// cssSupports(prop, value) or cssSupports(condition): CSS.supports,

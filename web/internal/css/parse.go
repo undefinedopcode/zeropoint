@@ -8,15 +8,28 @@ import (
 // conditional blocks resolved into each rule's conditions), and the other
 // at-rules the engine uses.
 type Sheet struct {
-	Rules     []*StyleRule
-	Imports   []Import
-	FontFaces []FontFace
-	Keyframes []Keyframes
+	// Implicit says it has an @scope without a start: its owner's parent.
+	Implicit bool
+	// Properties are the @property rules, in order.
+	Properties []Property
+	Rules      []*StyleRule
+	Imports    []Import
+	FontFaces  []FontFace
+	Keyframes  []Keyframes
 	// PositionTry are the @position-try rules, in order.
 	PositionTry []PositionTry
 	// Layers are layer names in the order they were first named, which
 	// orders them in the cascade.
 	Layers []string
+	// Named are where layers are named, in order: under conditions that
+	// don't hold, one isn't made.
+	Named []LayerName
+}
+
+// LayerName is a place naming a layer (its index in Sheet.Layers).
+type LayerName struct {
+	Layer int
+	Media []MediaList
 }
 
 // Decl is a declaration: a property and its value's tokens.
@@ -36,6 +49,10 @@ type StyleRule struct {
 	// hold for an element.
 	Media     []MediaList
 	Container []ContainerQuery
+	// Scope is the @scope it's in (nil: none).
+	Scope *Scope
+	// Starting says it's in @starting-style.
+	Starting bool
 	// Layer is its cascade layer's index in Sheet.Layers, or -1 for none.
 	Layer int
 }
@@ -45,6 +62,8 @@ type Import struct {
 	URL   string
 	Media MediaList
 	Layer string
+	// After is how many of Sheet.Named come before it.
+	After int
 	// Cond are the conditions of where it was (an @import is only valid
 	// at the top, so none, but kept for symmetry).
 }
@@ -53,12 +72,15 @@ type Import struct {
 type FontFace struct {
 	Decls []Decl
 	Media []MediaList
+	Layer int
 }
 
 // Keyframes is an @keyframes rule.
 type Keyframes struct {
 	Name   string
 	Frames []Keyframe
+	Media  []MediaList
+	Layer  int
 }
 
 // PositionTry is an @position-try rule: a position option's name, and
@@ -137,6 +159,8 @@ type parser struct {
 	opt      Options
 	layerIdx map[string]int
 	anon     int
+	// imported: an @import has been; begun: a rule has that none may follow.
+	imported, begun bool
 }
 
 // ctx is where rules are: under which conditions, layer and parent
@@ -144,6 +168,8 @@ type parser struct {
 type ctx struct {
 	media     []MediaList
 	container []ContainerQuery
+	scope     *Scope
+	starting  bool
 	layer     int
 	layerName string
 	parent    []*Complex
@@ -153,14 +179,20 @@ type ctx struct {
 
 // maxNesting is how deep blocks go: those deeper are left out (only a
 // page out to break things nests that far).
-const maxNesting = 32
+const maxNesting = 128
 
 func (c ctx) withMedia(m MediaList) ctx {
 	c.media = append(c.media[:len(c.media):len(c.media)], m)
 	return c
 }
 
-func (p *parser) layer(name string) int {
+func (p *parser) layer(name string, media []MediaList) int {
+	i := p.layerOf(name)
+	p.sheet.Named = append(p.sheet.Named, LayerName{Layer: i, Media: media})
+	return i
+}
+
+func (p *parser) layerOf(name string) int {
 	if i, ok := p.layerIdx[name]; ok {
 		return i
 	}
@@ -218,6 +250,7 @@ func (p *parser) qualified(ts []Token, i int, c ctx) int {
 	if sels == nil {
 		return next // an invalid selector drops the rule
 	}
+	p.begun = true
 	rc := c
 	rc.parent = sels
 	if rc.depth++; rc.depth > maxNesting {
@@ -225,7 +258,7 @@ func (p *parser) qualified(ts []Token, i int, c ctx) int {
 	}
 	decls, nested := p.block(body, rc, nil)
 	if len(decls) > 0 {
-		p.sheet.Rules = append(p.sheet.Rules, &StyleRule{Selectors: sels, Decls: decls, Media: c.media, Container: c.container, Layer: c.layer})
+		p.sheet.Rules = append(p.sheet.Rules, &StyleRule{Selectors: sels, Decls: decls, Media: c.media, Container: c.container, Scope: c.scope, Starting: c.starting, Layer: c.layer})
 	}
 	for _, n := range nested {
 		n()
@@ -258,6 +291,7 @@ func (p *parser) selectors(pre []Token, c ctx) []*Complex {
 func (p *parser) block(ts []Token, c ctx, _ any) ([]Decl, []func()) {
 	var decls []Decl
 	var nested []func()
+	var run *StyleRule // the declarations since the last nested rule
 	for i := 0; i < len(ts); {
 		t := ts[i]
 		switch t.Kind {
@@ -266,6 +300,7 @@ func (p *parser) block(ts []Token, c ctx, _ any) ([]Decl, []func()) {
 			continue
 		case AtKeyword:
 			start := i
+			run = nil
 			end, isBlock := prelude(ts, i)
 			next := min(end+1, len(ts)) // cut off at the end: to it
 			if isBlock {
@@ -279,6 +314,7 @@ func (p *parser) block(ts []Token, c ctx, _ any) ([]Decl, []func()) {
 		end, isBlock := prelude(ts, i)
 		if isBlock {
 			// A nested style rule.
+			run = nil
 			start := i
 			_, next := Block(ts, end)
 			nc := c
@@ -289,7 +325,17 @@ func (p *parser) block(ts []Token, c ctx, _ any) ([]Decl, []func()) {
 			continue
 		}
 		if d, ok := declaration(ts[i:end]); ok {
-			decls = append(decls, d)
+			switch {
+			case len(nested) == 0 || c.parent == nil:
+				decls = append(decls, d)
+			case run != nil:
+				run.Decls = append(run.Decls, d)
+			default:
+				// After a nested rule, declarations come after it.
+				r := &StyleRule{Selectors: c.parent, Decls: []Decl{d}, Media: c.media, Container: c.container, Scope: c.scope, Starting: c.starting, Layer: c.layer}
+				run = r
+				nested = append(nested, func() { p.sheet.Rules = append(p.sheet.Rules, r) })
+			}
 		}
 		i = end + 1
 	}
@@ -348,6 +394,15 @@ func (p *parser) atRule(ts []Token, i int, c ctx) int {
 		body, next = Block(ts, end)
 	}
 	switch name {
+	case "layer":
+		p.begun = p.begun || isBlock || p.imported
+	case "namespace":
+		p.begun = true
+	case "media", "supports", "container", "scope", "starting-style", "property", "font-face", "position-try", "keyframes", "-webkit-keyframes",
+		"page", "counter-style", "font-feature-values", "font-palette-values", "view-transition":
+		p.begun = p.begun || isBlock
+	}
+	switch name {
 	case "namespace":
 		// @namespace [prefix] url: only the default (no prefix) is used.
 		if len(pre) == 1 && (pre[0].Kind == String || pre[0].Kind == URL) {
@@ -377,28 +432,53 @@ func (p *parser) atRule(ts []Token, i int, c ctx) int {
 	case "layer":
 		if !isBlock {
 			for _, part := range SplitTop(pre, Comma) {
-				p.layer(c.qualify(layerName(part)))
+				if n, ok := layerNameOK(part); ok {
+					p.layer(c.qualify(n), c.media)
+				}
 			}
 			break
 		}
-		lname := layerName(pre)
+		lname, ok := layerNameOK(pre)
+		if !ok && len(pre) > 0 {
+			break
+		}
 		if lname == "" {
 			p.anon++
 			lname = "\x00anon" + string(rune('0'+p.anon%10)) + strings.Repeat("_", p.anon/10)
 		}
 		nc := c
 		nc.layerName = c.qualify(lname)
-		nc.layer = p.layer(nc.layerName)
+		nc.layer = p.layer(nc.layerName, c.media)
 		p.rulesOrBlock(body, nc)
-	case "scope", "document", "-moz-document", "starting-style":
-		if isBlock && name != "starting-style" {
+	case "scope":
+		if isBlock {
+			if s, ok := parseScope(pre, c.parent, c.scope); ok {
+				p.sheet.Implicit = p.sheet.Implicit || s.Start == nil
+				nc := c
+				nc.scope, nc.parent = s, scopeSelf
+				p.rulesOrBlock(body, nc)
+			}
+		}
+	case "starting-style":
+		if isBlock {
+			nc := c
+			nc.starting = true
+			p.rulesOrBlock(body, nc)
+		}
+	case "property":
+		if isBlock && (c.parent == nil || isScopeSelf(c.parent)) && len(pre) == 1 && pre[0].Kind == Ident && len(pre[0].Value) > 2 && strings.HasPrefix(pre[0].Value, "--") {
+			p.sheet.Properties = append(p.sheet.Properties, property(pre[0].Value, body, c.media, c.layer))
+		}
+	case "document", "-moz-document":
+		if isBlock {
 			p.rulesOrBlock(body, c)
 		}
 	case "import":
-		if len(pre) == 0 || c.parent != nil {
+		if len(pre) == 0 || c.parent != nil || isBlock || p.begun {
 			break
 		}
-		imp := Import{}
+		p.imported = true
+		imp := Import{After: len(p.sheet.Named)}
 		after := 1
 		switch pre[0].Kind {
 		case String, URL:
@@ -427,7 +507,11 @@ func (p *parser) atRule(ts []Token, i int, c ctx) int {
 		}
 		if len(rest) > 0 && rest[0].Kind == Function && rest[0].Value == "supports" {
 			arg, n := Block(rest, 0)
-			if !p.supports([]Token{{Kind: LParen}}) || !p.supportsCond(arg) {
+			cond := TrimWS(arg)
+			if len(cond) > 1 && cond[0].Kind == Ident && !cond[0].IsIdent("not") {
+				cond = append(append([]Token{{Kind: LParen}}, cond...), Token{Kind: RParen}) // (a declaration)
+			}
+			if !p.supports(cond) {
 				break
 			}
 			rest = TrimWS(rest[n:])
@@ -439,7 +523,7 @@ func (p *parser) atRule(ts []Token, i int, c ctx) int {
 	case "font-face":
 		if isBlock {
 			decls, _ := p.block(body, ctx{layer: -1}, nil)
-			p.sheet.FontFaces = append(p.sheet.FontFaces, FontFace{Decls: decls, Media: c.media})
+			p.sheet.FontFaces = append(p.sheet.FontFaces, FontFace{Decls: decls, Media: c.media, Layer: c.layer})
 		}
 	case "position-try":
 		if isBlock && len(pre) == 1 && pre[0].Kind == Ident && strings.HasPrefix(pre[0].Value, "--") {
@@ -454,7 +538,9 @@ func (p *parser) atRule(ts []Token, i int, c ctx) int {
 		}
 	case "keyframes", "-webkit-keyframes", "-moz-keyframes":
 		if isBlock && len(pre) > 0 && (pre[0].Kind == Ident || pre[0].Kind == String) {
-			p.sheet.Keyframes = append(p.sheet.Keyframes, p.keyframes(pre[0].Value, body))
+			k := p.keyframes(pre[0].Value, body)
+			k.Media, k.Layer = c.media, c.layer
+			p.sheet.Keyframes = append(p.sheet.Keyframes, k)
 		}
 	}
 	return next
@@ -466,6 +552,18 @@ func (c ctx) qualify(name string) string {
 		return name
 	}
 	return c.layerName + "." + name
+}
+
+// layerNameOK is a layer's name, if ts is one: identifiers with dots
+// between and nothing else.
+func layerNameOK(ts []Token) (string, bool) {
+	ts = TrimWS(ts)
+	for i, t := range ts {
+		if i%2 == 0 && t.Kind != Ident || i%2 == 1 && !t.Is('.') {
+			return "", false
+		}
+	}
+	return layerName(ts), len(ts)%2 == 1
 }
 
 func layerName(ts []Token) string {
@@ -484,7 +582,7 @@ func (p *parser) rulesOrBlock(body []Token, c ctx) {
 	}
 	decls, nested := p.block(body, c, nil)
 	if len(decls) > 0 {
-		p.sheet.Rules = append(p.sheet.Rules, &StyleRule{Selectors: c.parent, Decls: decls, Media: c.media, Container: c.container, Layer: c.layer})
+		p.sheet.Rules = append(p.sheet.Rules, &StyleRule{Selectors: c.parent, Decls: decls, Media: c.media, Container: c.container, Scope: c.scope, Starting: c.starting, Layer: c.layer})
 	}
 	for _, n := range nested {
 		n()

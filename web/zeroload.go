@@ -22,6 +22,7 @@ import (
 
 	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
 )
 
 // Loading, as browsers do it: the page shows as soon as some of its HTML
@@ -51,7 +52,8 @@ type sheetLoader struct {
 	csp    []*cspPolicy // the response's policies
 	quirks bool         // the document's in quirks mode (see styleType)
 	sheets map[string]*sheetFetch
-	late   bool // one was given up on: apply it when it comes
+	from   *sheetLoader // what fetches the sheets that haven't come (arrived's)
+	late   bool         // one was given up on: apply it when it comes
 }
 
 type sheetFetch struct {
@@ -69,6 +71,11 @@ func (l *sheetLoader) start(u string) *sheetFetch {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if f, ok := l.sheets[u]; ok {
+		return f
+	}
+	if l.from != nil {
+		f := l.from.start(u)
+		l.sheets[u] = f
 		return f
 	}
 	f := &sheetFetch{done: make(chan struct{})}
@@ -116,6 +123,40 @@ func (l *sheetLoader) start(u string) *sheetFetch {
 		f.src, f.err = string(b), err
 	}()
 	return f
+}
+
+// imports waits for what the sheet src (from base) imports, and what they
+// do; ok says they all came, waited that some hadn't yet.
+func (l *sheetLoader) imports(ctx context.Context, src string, base *url.URL, allow func(*url.URL) bool, depth int) (ok, waited bool) {
+	ok = true
+	if base == nil || depth > 8 || !strings.Contains(src, "@") {
+		return
+	}
+	for _, imp := range style.Imports(src) {
+		u, err := base.Parse(imp.URL)
+		if err != nil || allow != nil && !allow(u) {
+			ok = false
+			continue
+		}
+		f := l.start(u.String())
+		select {
+		case <-f.done:
+		default:
+			waited = true
+			select {
+			case <-f.done:
+			case <-ctx.Done():
+				return false, waited
+			}
+		}
+		if f.err != nil {
+			ok = false
+			continue
+		}
+		o, w := l.imports(ctx, f.src, u, allow, depth+1)
+		ok, waited = ok && o, waited || w
+	}
+	return
 }
 
 // styleType says whether a response may be a style sheet: not if its type
@@ -644,6 +685,7 @@ func (l *sheetLoader) pending() bool {
 // arrived is a loader with the sheets l has fetched, waiting for none.
 func (l *sheetLoader) arrived() *sheetLoader {
 	n := newSheetLoader(l.ctx, l.fetch, l.ref, 0)
+	n.from = l // (an @import only now known of is l's to fetch)
 	l.mu.Lock()
 	for u, f := range l.sheets {
 		n.sheets[u] = f

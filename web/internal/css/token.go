@@ -47,6 +47,7 @@ type Token struct {
 	Value string  // ident, function and at-keyword names, strings, hashes, delims
 	Num   float64 // numbers, percentages and dimensions
 	Int   bool    // the number was written as an integer
+	Sign  bool    // a number written with a +
 	Unit  string  // a dimension's unit, lower case
 	ID    bool    // a hash that is a valid identifier (#id, not #123)
 }
@@ -306,15 +307,16 @@ func (t *tokenizer) number() (float64, bool) {
 }
 
 func (t *tokenizer) numeric() Token {
+	sign := t.peek(0) == '+'
 	f, isInt := t.number()
 	if t.startsIdent(0) {
-		return Token{Kind: Dimension, Num: f, Int: isInt, Unit: strings.ToLower(t.name())}
+		return Token{Kind: Dimension, Num: f, Int: isInt, Sign: sign, Unit: strings.ToLower(t.name())}
 	}
 	if t.peek(0) == '%' {
 		t.read()
-		return Token{Kind: Percentage, Num: f, Int: isInt}
+		return Token{Kind: Percentage, Num: f, Int: isInt, Sign: sign}
 	}
-	return Token{Kind: Number, Num: f, Int: isInt}
+	return Token{Kind: Number, Num: f, Int: isInt, Sign: sign}
 }
 
 func (t *tokenizer) str(quote rune) Token {

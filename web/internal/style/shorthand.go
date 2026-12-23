@@ -198,7 +198,7 @@ func expand(name string, v []css.Token, dir string) []longhand {
 
 func isWide(k string) bool {
 	switch k {
-	case "inherit", "initial", "unset", "revert", "revert-layer":
+	case "inherit", "initial", "unset", "revert", "revert-layer", "revert-rule":
 		return true
 	}
 	return false

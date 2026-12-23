@@ -122,6 +122,9 @@ func (st *Styler) index() *invIndex {
 	for _, r := range st.rules {
 		ix.subj = subjectOf(r.sel)
 		ix.note(r.sel, 0, false)
+		for _, c := range r.scoping() {
+			ix.note(c, 0, false)
+		}
 	}
 	st.inv, st.invFor = ix, len(st.rules)
 	return ix

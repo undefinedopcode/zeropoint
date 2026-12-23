@@ -18,7 +18,7 @@ func init() {
 		switch k := strings.ToLower(v[0].Value); k {
 		case "none", "auto", "match-element":
 			return k, true
-		case "initial", "inherit", "unset", "default", "revert", "revert-layer":
+		case "initial", "inherit", "unset", "default", "revert", "revert-layer", "revert-rule":
 			return "", false
 		}
 		return v[0].Value, true
@@ -34,7 +34,7 @@ func init() {
 				return "", false
 			}
 			switch strings.ToLower(w[0].Value) {
-			case "none", "initial", "inherit", "unset", "default", "revert", "revert-layer":
+			case "none", "initial", "inherit", "unset", "default", "revert", "revert-layer", "revert-rule":
 				return "", false
 			}
 			out = append(out, w[0].Value)

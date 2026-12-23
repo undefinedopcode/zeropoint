@@ -212,7 +212,11 @@ func (s *Style) Transitions() []Transition {
 		if len(p) != 1 || p[0].Kind != css.Ident || strings.EqualFold(p[0].Value, "none") {
 			continue
 		}
-		t := Transition{Property: strings.ToLower(p[0].Value), Duration: max(0, seconds(at(durs, i))), Delay: seconds(at(delays, i))}
+		name := p[0].Value
+		if !strings.HasPrefix(name, "--") {
+			name = strings.ToLower(name)
+		}
+		t := Transition{Property: name, Duration: max(0, seconds(at(durs, i))), Delay: seconds(at(delays, i))}
 		t.Ease, _ = parseEasing(at(eases, i))
 		out = append(out, t)
 	}
@@ -811,6 +815,9 @@ func Expand(p string) []string {
 // Longhands are the properties a transition-property or keyframe
 // property names, as Interpolate takes them: all is every one it blends.
 func Longhands(p string) []string {
+	if strings.HasPrefix(p, "--") {
+		return []string{p}
+	}
 	p = strings.ToLower(p)
 	if p == "all" {
 		out := make([]string, 0, len(blenders))
@@ -845,6 +852,9 @@ func Longhands(p string) []string {
 
 // Same says whether two styles have the same value of p.
 func Same(a, b *Style, p string) bool {
+	if strings.HasPrefix(p, "--") {
+		return sameCustom(a.Custom, b.Custom, p)
+	}
 	if bl, ok := blenders[p]; ok {
 		return reflect.DeepEqual(bl.val(a), bl.val(b))
 	}
@@ -869,11 +879,22 @@ func SameStyle(a, b *Style) bool {
 
 // Interpolable says whether p blends, rather than switching halfway (a
 // transition of one that doesn't isn't run).
-func Interpolable(p string) bool { _, ok := blenders[p]; return ok }
+func Interpolable(s *Style, p string) bool {
+	if strings.HasPrefix(p, "--") {
+		r := s.Custom.registered()[p]
+		return r != nil && r.syntax != nil
+	}
+	_, ok := blenders[p]
+	return ok
+}
 
 // Blendable says whether p's values in a and b blend (a transition
 // between values that don't doesn't run).
 func Blendable(a, b *Style, p string) bool {
+	if strings.HasPrefix(p, "--") {
+		_, ok := blendCustom(a.Custom, b.Custom, p, 0.5)
+		return ok
+	}
 	bl, ok := blenders[p]
 	if !ok {
 		return false
@@ -886,6 +907,10 @@ func Blendable(a, b *Style, p string) bool {
 // Interpolate sets dst's p to a step t (0 to 1, eased: it may go past
 // either) from a's to b's.
 func Interpolate(dst, a, b *Style, p string, t float64) {
+	if strings.HasPrefix(p, "--") {
+		stepCustom(dst, a, b, p, t)
+		return
+	}
 	if bl, ok := blenders[p]; ok && bl.blend(dst, a, b, t) {
 		return
 	}
@@ -966,7 +991,10 @@ func (st *Styler) Frames(k css.Keyframes) *Frames {
 		var ps []string
 		var ease *Easing
 		for _, d := range kf.Decls {
-			n := strings.ToLower(d.Name)
+			n := d.Name
+			if !strings.HasPrefix(n, "--") {
+				n = strings.ToLower(n)
+			}
 			if n == "animation-timing-function" || n == "-webkit-animation-timing-function" {
 				if e, ok := ParseEasing(css.Serialize(css.TrimWS(d.Value))); ok {
 					ease = &e
@@ -982,9 +1010,7 @@ func (st *Styler) Frames(k css.Keyframes) *Frames {
 				}
 			}
 			for _, l := range Longhands(n) {
-				if !strings.HasPrefix(l, "--") {
-					ps = append(ps, l)
-				}
+				ps = append(ps, l)
 			}
 		}
 		f.Offsets = append(f.Offsets, kf.Offsets)
@@ -1022,6 +1048,47 @@ type kfMatch struct {
 }
 
 func (st *Styler) Keyframe(n *dom.Node, f *Frames, i int) *Style {
+	es := st.kfMatched(n)
+	for j := range f.decls[i] {
+		es = append(es, entry{d: &f.decls[i][j], origin: Author, rank: 3, layer: 1 << 20, order: 1<<30 + j})
+	}
+	sort.SliceStable(es, func(a, b int) bool { return less(&es[a], &es[b]) })
+	return st.over(n, es)
+}
+
+// WithCustoms is n's style with custom properties cs, not its cascade's
+// (it animates some: what else reads them goes along).
+func (st *Styler) WithCustoms(n *dom.Node, cs *Customs) *Style {
+	st.forced = cs
+	defer func() { st.forced = nil }()
+	return st.over(n, st.kfMatched(n))
+}
+
+// Starting is the style n, not shown before, starts its transitions
+// from: its own with the @starting-style rules (nil: there are none).
+func (st *Styler) Starting(n *dom.Node) *Style {
+	if !st.starts || n.Pseudo != nil {
+		return nil
+	}
+	st.starting = true
+	defer func() { st.starting = false }()
+	es := append([]entry(nil), st.matched(n, "")...)
+	for i := range es {
+		if es[i].start {
+			return st.over(n, es)
+		}
+	}
+	return nil
+}
+
+// Pseudos are n's ::before, ::after and ::marker over its style s.
+func (st *Styler) Pseudos(n *dom.Node, c *Computed, s *Style) (before, after, marker *Style) {
+	before, after = st.pseudoStyle(n, "before", s), st.pseudoStyle(n, "after", s)
+	return before, after, c.Marker
+}
+
+// over is n's style of es over its parent's.
+func (st *Styler) over(n *dom.Node, es []entry) *Style {
 	parent := st.initial
 	var parentEl *Computed
 	if fp := dom.FlatParentElement(n); fp != nil {
@@ -1029,11 +1096,6 @@ func (st *Styler) Keyframe(n *dom.Node, f *Frames, i int) *Style {
 			parent, parentEl = p.Style, p
 		}
 	}
-	es := st.kfMatched(n)
-	for j := range f.decls[i] {
-		es = append(es, entry{d: &f.decls[i][j], origin: Author, rank: 3, layer: 1 << 20, order: 1<<30 + j})
-	}
-	sort.SliceStable(es, func(a, b int) bool { return less(&es[a], &es[b]) })
 	root := n.Parent != nil && n.Parent.Type == dom.DocumentNode
 	s := st.compute(n, es, parent, root)
 	if parentEl != nil {

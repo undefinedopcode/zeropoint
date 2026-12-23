@@ -61,11 +61,7 @@ css.color.group4.relHsl
 css.color.specifiedSerialize
 css.computed.group10.position-visibility
 css.highlights
-css.property.initial
-css.property.registerProperty
 css.property.registered
-css.property.transitionable
-css.scope.basic
 css.sel.langList
 css.supports.conditionString
 css.supports.group03

@@ -115,7 +115,7 @@ func parsePT(ts []Token) (PTArg, error) {
 		ts = ts[1:]
 	case t.Kind == Ident:
 		switch strings.ToLower(t.Value) {
-		case "default", "initial", "inherit", "unset", "revert", "revert-layer":
+		case "default", "initial", "inherit", "unset", "revert", "revert-layer", "revert-rule":
 			return a, errSel
 		}
 		a.Any, a.Name, ts = false, t.Value, ts[1:]
@@ -327,6 +327,9 @@ func parseList(ts []Token, relative bool, parent []*Complex) ([]*Complex, error)
 
 // nestSimple is & as a simple selector: the parent's selectors.
 func nestSimple(parent []*Complex) Simple {
+	if isScopeSelf(parent) {
+		return Simple{Kind: SelPseudo, Name: "where", Args: parent}
+	}
 	return Simple{Kind: SelPseudo, Name: "is", Args: parent}
 }
 
@@ -447,7 +450,7 @@ func parseComplex(ts []Token, relative bool, parent []*Complex) (*Complex, error
 		}
 		c.Combinators = append(c.Combinators, comb)
 	}
-	if relative && parent != nil && !p.nested {
+	if relative && parent != nil && !p.nested && (c.Lead != 0 || !isScopeSelf(parent) || !usesScope(c)) {
 		// No &: relative to the parent, as a descendant (or by the
 		// leading combinator).
 		lead := c.Lead
@@ -955,6 +958,9 @@ func matchFrom(c *Complex, i int, e *dom.Node, scope *dom.Node, host bool) bool 
 		if x.Parent != nil && x.Parent.IsShadowRoot() {
 			return x.Parent.Host(), true
 		}
+		if scope != nil && x.Parent == scope && scope.Type == dom.DocumentNode {
+			return scope, false
+		}
 		return nil, false
 	}
 	switch c.Combinators[i-1] {
@@ -962,7 +968,7 @@ func matchFrom(c *Complex, i int, e *dom.Node, scope *dom.Node, host bool) bool 
 		p, h := up(e)
 		return p != nil && matchFrom(c, i-1, p, scope, h)
 	case ' ':
-		for p, h := up(e); p != nil; p, h = up(p) {
+		for p, h := up(e); p != nil && p != e; p, h = up(p) {
 			if scope != nil && p == scope && c.Lead != 0 {
 				break // a relative selector stays below its anchor
 			}
@@ -1011,13 +1017,26 @@ func related(comb byte, anchor, e *dom.Node) bool {
 }
 
 func (cp *Compound) matches(e *dom.Node, scope *dom.Node, host bool) bool {
+	if e.Type == dom.DocumentNode {
+		// (the scoping root of an @scope with none, in a sheet the
+		// document adopted: only :scope is it)
+		if cp.Tag != "" || len(cp.Simple) == 0 {
+			return false
+		}
+		for i := range cp.Simple {
+			if !featureless(e, &cp.Simple[i], scope) {
+				return false
+			}
+		}
+		return true
+	}
 	if host {
 		// Featureless: :host and its kin, and nothing else.
 		if cp.Tag != "" || len(cp.Simple) == 0 {
 			return false
 		}
 		for i := range cp.Simple {
-			if !hostMatches(e, &cp.Simple[i]) {
+			if !hostMatches(e, &cp.Simple[i]) && !featureless(e, &cp.Simple[i], scope) {
 				return false
 			}
 		}
@@ -1035,6 +1054,25 @@ func (cp *Compound) matches(e *dom.Node, scope *dom.Node, host bool) bool {
 		}
 	}
 	return true
+}
+
+// featureless matches :scope (and it in :is(), :where()) against e, a
+// scoping root that has no name, class or place where it's seen from.
+func featureless(e *dom.Node, s *Simple, scope *dom.Node) bool {
+	if scope != e || s.Kind != SelPseudo {
+		return false
+	}
+	switch s.Name {
+	case "scope":
+		return true
+	case "is", "where":
+		for _, c := range s.Args {
+			if len(c.Compounds) == 1 && c.Compounds[0].matches(e, scope, e.Type != dom.DocumentNode) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // hostMatches matches :host, :host() and :host-context() against host e.
@@ -1176,7 +1214,7 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 		return false
 	case "not":
 		for _, c := range s.Args {
-			if c.Matches(e) {
+			if matchFrom(c, len(c.Compounds)-1, e, scope, false) {
 				return false
 			}
 		}

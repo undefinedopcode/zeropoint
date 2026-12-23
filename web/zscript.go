@@ -69,6 +69,7 @@ type scriptEnv struct {
 	// loadAsked is when the window's load was first due; loadWait says it
 	// waits for frames (loadWhenFramesLoaded).
 	loadAsked          time.Time
+	sheetsComing       int // sheets on their way, which hold it back
 	loadWait           bool
 	loadTimer          bool                   // (a timer for the longest it waits is set)
 	isTrustedGet       js.Value               // every event's own isTrusted
@@ -501,9 +502,12 @@ func (e *scriptEnv) pump(frame bool) {
 		e.queue = e.queue[1:]
 		e.mu.Unlock()
 		t := time.Now()
+		had := e.z.turnNow
+		e.z.turnNow = t
 		f()
 		e.rejections()
 		e.afterTask()
+		e.z.turnNow = had
 		e.z.tl.span("task", e.z.frameName(), t)
 	}
 	if e.pending() {
@@ -969,6 +973,7 @@ func (e *scriptEnv) changed(n *dom.Node) {
 		for x := n; x != nil && !e.sheetsDirty; x = x.Parent {
 			if x.Is(atom.Style) {
 				e.sheetsDirty = true
+				e.linkSheet(x)
 			}
 		}
 	}
@@ -1092,6 +1097,9 @@ func (e *scriptEnv) startScripts() {
 		}
 		if n.Is(atom.Link) {
 			// (its load event, not before the scripts above it have run)
+			list = append(list, &scriptSource{n: n, link: true})
+		}
+		if n.Is(atom.Style) && e.linkURLs[n] == nil {
 			list = append(list, &scriptSource{n: n, link: true})
 		}
 		if n.Is(atom.Iframe) && n.Namespace == "" {
@@ -1355,7 +1363,7 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 		if x.Connected() {
 			e.cspMeta(x)
 		}
-		if x.Is(atom.Link) && x.Connected() {
+		if (x.Is(atom.Link) || x.Is(atom.Style)) && x.Connected() {
 			e.linkSheet(x)
 			return true
 		}
@@ -1563,15 +1571,59 @@ type linkLoad struct{ key string }
 // linksGone forgets what the links in n, taken out, had loaded: they tell
 // of no load, and put in again they load again.
 func (e *scriptEnv) linksGone(n *dom.Node) {
-	if len(e.linkURLs) == 0 || !n.Is(atom.Link) && n.FirstChild == nil {
+	if len(e.linkURLs) == 0 || !n.Is(atom.Link) && !n.Is(atom.Style) && n.FirstChild == nil {
 		return
 	}
 	n.Walk(func(x *dom.Node) bool {
-		if x.Is(atom.Link) {
+		if x.Is(atom.Link) || x.Is(atom.Style) {
 			delete(e.linkURLs, x)
 		}
 		return true
 	})
+}
+
+// styleSheetLoad fires a connected <style>'s load once what it imports
+// has come (error if some couldn't).
+func (e *scriptEnv) styleSheetLoad(x *dom.Node) {
+	if t := strings.TrimSpace(x.Attr("type")); t != "" && !strings.EqualFold(t, "text/css") {
+		return
+	}
+	src := x.TextContent()
+	if l := e.linkURLs[x]; l != nil && l.key == src {
+		return
+	}
+	load := &linkLoad{src}
+	e.linkURLs[x] = load
+	if e.d.dom.Refused(x, false, src) {
+		return // (cspstyle.go tells of it)
+	}
+	done := func(ok, waited bool) {
+		if waited {
+			e.sheetsDirty, e.domDirty = true, true
+			e.z.restyled()
+		}
+		if e.linkURLs[x] != load {
+			return
+		}
+		if ok {
+			e.fireOn(x, "load", false)
+		} else {
+			e.fireOn(x, "error", false)
+		}
+	}
+	if !strings.Contains(strings.ToLower(src), "@import") {
+		e.post(func() { done(true, false) })
+		return
+	}
+	base, allow := e.fontBase(), allowsImport(e.csp, e.d.url)
+	e.sheetsComing++
+	go func() {
+		ok, _ := e.d.sheets.imports(e.ctx, src, base, allow, 0)
+		if e.ctx.Err() == nil {
+			// (the page may have been styled while it was coming)
+			e.post(func() { e.sheetsComing--; done(ok, true) })
+		}
+	}()
 }
 
 // linkSheet loads a connected stylesheet <link>'s sheet, as it's inserted
@@ -1581,6 +1633,10 @@ func (e *scriptEnv) linksGone(n *dom.Node) {
 // changes.
 func (e *scriptEnv) linkSheet(x *dom.Node) {
 	if !x.Connected() || e.d.sheets == nil {
+		return
+	}
+	if x.Is(atom.Style) {
+		e.styleSheetLoad(x)
 		return
 	}
 	rels := strings.Fields(strings.ToLower(x.Attr("rel")))
@@ -1620,13 +1676,23 @@ func (e *scriptEnv) linkSheet(x *dom.Node) {
 	default:
 		late = !preload
 	}
+	allow, holds := allowsImport(e.csp, e.d.url), 0
+	if !preload {
+		holds = 1
+	}
+	e.sheetsComing += holds
 	go func() {
 		select {
 		case <-f.done:
 		case <-e.ctx.Done():
 			return
 		}
+		if pu, err := url.Parse(u); err == nil && f.err == nil && !preload {
+			_, w := e.d.sheets.imports(e.ctx, f.src, pu, allow, 0)
+			late = late || w
+		}
 		e.post(func() {
+			e.sheetsComing -= holds
 			if late { // (styled without it till now)
 				e.sheetsDirty, e.domDirty = true, true
 				e.z.restyled()

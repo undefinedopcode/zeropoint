@@ -83,7 +83,7 @@ func TestInterpolate(t *testing.T) {
 	if bg := d.Background.Color; bg.R != 1 || bg.G != 0 || bg.A != 0.25 {
 		t.Errorf("background %+v", bg)
 	}
-	if !Same(a, a, "width") || Same(a, b, "width") || Interpolable("display") {
+	if !Same(a, a, "width") || Same(a, b, "width") || Interpolable(a, "display") {
 		t.Error("Same / Interpolable")
 	}
 	if l := Longhands("border-color"); len(l) != 4 || l[0] != "border-top-color" {

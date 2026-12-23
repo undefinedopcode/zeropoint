@@ -292,7 +292,7 @@ func (e *scriptEnv) cspScript(n *dom.Node, src, text string, parser bool) (bool,
 	if len(e.csp) == 0 {
 		return true, func() {}
 	}
-	nonce := n.Attr("nonce")
+	nonce := n.Nonce()
 	// ('strict-dynamic': what a script trusted inserts is trusted too)
 	dynamic := func(l []string) bool { return !parser && hasKeyword(l, "'strict-dynamic'") }
 	if src == "" {
@@ -320,7 +320,7 @@ func (e *scriptEnv) cspSheetOK(n *dom.Node, src string) bool {
 	if err != nil {
 		return false
 	}
-	nonce := n.Attr("nonce")
+	nonce := n.Nonce()
 	ok, vs := e.cspCheck(func(l []string) bool { return styleURLOK(l, u, e.d.url, nonce) }, "style-src-elem", src, "")
 	e.cspReport(vs, n, "load the stylesheet '"+src+"'")
 	return ok

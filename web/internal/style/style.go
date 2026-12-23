@@ -553,6 +553,7 @@ var initialOnce = sync.OnceValue(initialStyle)
 // inherited properties, the rest initial, with display d.
 func Anonymous(parent *Style, d DisplayKind) *Style {
 	s := &Style{Inherited: parent.Inherited, Reset: initialOnce().Reset}
+	s.Custom = s.Custom.inherited()
 	s.Display = Display{Kind: d}
 	return s
 }

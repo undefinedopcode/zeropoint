@@ -55,16 +55,13 @@ func styleURLOK(list []string, u, self *url.URL, nonce string) bool {
 // for a page at self; base is what its addresses are relative to.
 func checkStyles(ps []*cspPolicy, n *dom.Node, self, base *url.URL) []styleCheck {
 	var out []styleCheck
-	nonce := n.Attr("nonce")
+	nonce := n.Nonce()
 	switch {
 	case n.Tag == "style" && n.Type == dom.ElementNode:
 		if t := strings.TrimSpace(n.Attr("type")); t != "" && !strings.EqualFold(t, "text/css") {
 			break
 		}
 		text := n.TextContent()
-		if text == "" {
-			break
-		}
 		c := styleCheck{what: "apply inline style", val: text, elem: true}
 		c.ok, c.vs = checkCSP(ps, func(l []string) bool {
 			return nonceOK(l, nonce) || hashOK(l, text) || hasKeyword(l, "'unsafe-inline'") && !hasNonceOrHash(l)
@@ -149,6 +146,18 @@ func (d *zeroDoc) importOK(ps []*cspPolicy, addr string) bool {
 		d.importsBad = append(d.importsBad, styleCheck{vs: vs, what: "load the stylesheet '" + addr + "'"})
 	}
 	return ok
+}
+
+// allowsImport is importOK for ps, without noting anything (any
+// goroutine).
+func allowsImport(ps []*cspPolicy, self *url.URL) func(*url.URL) bool {
+	if !governsStyle(ps) {
+		return nil
+	}
+	return func(u *url.URL) bool {
+		ok, _ := checkCSP(ps, func(l []string) bool { return styleURLOK(l, u, self, "") }, "style-src-elem", u.String(), "")
+		return ok
+	}
 }
 
 // importsReport reports the @imports refused since it last did.

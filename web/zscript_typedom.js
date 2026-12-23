@@ -688,7 +688,11 @@
   var numeric = /^(width|height|(min|max)-(width|height)|(margin|padding|inset|border-(top|right|bottom|left)-width|scroll-(margin|padding))(-.*)?|top|right|bottom|left|opacity|font-size|font-weight|line-height|z-index|order|flex-grow|flex-shrink|flex-basis|gap|row-gap|column-gap|column-width|column-count|letter-spacing|word-spacing|text-indent|outline-width|outline-offset|border-radius|border-.*-radius|tab-size|zoom|perspective|block-size|inline-size|(min|max)-(block|inline)-size|stroke-width|fill-opacity|stroke-opacity|shape-margin|aspect-ratio)$/;
   function valueFor(prop, s, computed) {
     s = String(s).trim();
-    if (/^--/.test(prop)) return unparsed(s);
+    if (/^--/.test(prop)) {
+      var syn = computed ? computed.getPropertyValue("\u0000syntax" + prop) : "";
+      if (!syn || syn.trim() === "*") return unparsed(s);
+      return parseNumeric(s) || (/transform/.test(syn) && parseTransform(s)) || (/^-?[a-zA-Z][\w-]*$/.test(s) ? make(CSSKeywordValue, { kind: "kw", value: s }) : make(CSSStyleValue, { text: s, prop: prop }));
+    }
     if (/var\(/i.test(s)) return unparsed(s);
     if (prop === "transform" && s !== "none") {
       var t = parseTransform(s);
@@ -734,7 +738,7 @@
     if (!known(prop)) throw new TypeError("Failed to execute 'get' on 'StylePropertyMapReadOnly': Invalid propertyName: " + prop);
     var v = d.getPropertyValue(prop);
     if (v === "") return s.computed && !/^--/.test(prop) ? make(CSSStyleValue, { text: "" }) : undefined;
-    return valueFor(prop, v, s.computed);
+    return valueFor(prop, v, s.computed && d);
   }
   def(StylePropertyMapReadOnly.prototype, "get", function get(prop) { return getOne(this, prop); });
   def(StylePropertyMapReadOnly.prototype, "getAll", function getAll(prop) { var v = getOne(this, prop); return v === undefined ? [] : [v]; });

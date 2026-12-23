@@ -173,7 +173,7 @@ func customIdent(v []css.Token, not ...string) (string, bool) {
 		return "", false
 	}
 	switch k := strings.ToLower(v[0].Value); k {
-	case "initial", "inherit", "unset", "default", "revert", "revert-layer":
+	case "initial", "inherit", "unset", "default", "revert", "revert-layer", "revert-rule":
 		return "", false
 	default:
 		for _, x := range not {

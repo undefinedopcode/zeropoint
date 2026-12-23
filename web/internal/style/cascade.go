@@ -45,6 +45,9 @@ type rule struct {
 	order     int
 	media     []css.MediaList
 	container []css.ContainerQuery
+	scope     *css.Scope
+	implicit  *dom.Node // the scoping root of an @scope that names none
+	starting  bool      // @starting-style's
 	base      *url.URL
 	active    bool
 	// anc are hashes of what its selector's ancestors must have (the
@@ -55,6 +58,16 @@ type rule struct {
 // Styler computes the styles of a document's elements.
 type Styler struct {
 	cont containers
+	// owner is what the sheet being added belongs to (an element, or a
+	// tree's root for those it adopted).
+	owner *dom.Node
+	// starts: there are @starting-style rules; starting: they apply now.
+	starts, starting bool
+	regs             registry
+	regRoot          *Customs
+	// forced are the custom properties of the element being computed, if
+	// not its cascade's (it animates some).
+	forced *Customs
 	// ImportOK, if set, says whether an @import may load (a page's
 	// policies').
 	ImportOK func(u string) bool
@@ -71,6 +84,8 @@ type Styler struct {
 	// loaded are the document's sheets LoadDocument took in, in order
 	// (Restyles compares them).
 	loaded []loadedSheet
+	// imported are the sheets they imported.
+	imported []sheetText
 	// prepared are rules' checked declarations, by their declarations
 	// (a sheet's rules, the same in the Stylers a page's sheets
 	// changing makes one after another).
@@ -81,7 +96,13 @@ type Styler struct {
 	sheetSets map[sheetKey]*ruleSet
 	layers    []string
 	layerIdx  map[string]int
-	order     int
+	layerOrd  []int
+	conds     [][]css.MediaList // of at-rules other than style rules (EnvMoves)
+	sheetSeq  int
+	// defined are the layers of the at-rules that define names
+	// (@keyframes, @property), by both.
+	defined map[string]int
+	order   int
 
 	// Keyframes and FontFaces are the sheets' at-rules, for animation
 	// and font loading.
@@ -140,6 +161,7 @@ type Change struct {
 type FontFaceRule struct {
 	css.FontFace
 	Base *url.URL
+	rank int
 }
 
 // Computed is an element's computed style, with its pseudo-elements'.
@@ -215,9 +237,41 @@ func (st *Styler) layer(name string) int {
 	if i, ok := st.layerIdx[name]; ok {
 		return i
 	}
+	if i := strings.LastIndexByte(name, '.'); i > 0 {
+		st.layer(name[:i]) // (what it's in, named with it)
+	}
 	st.layerIdx[name] = len(st.layers)
 	st.layers = append(st.layers, name)
+	st.layerOrd = nil
 	return len(st.layers) - 1
+}
+
+// layerOrder is where each layer comes: those in a layer before it
+// (its own rules are stronger), in the order they were named.
+func (st *Styler) layerOrder() []int {
+	if st.layerOrd != nil {
+		return st.layerOrd
+	}
+	kids := map[string][]int{}
+	for i, name := range st.layers {
+		up := ""
+		if j := strings.LastIndexByte(name, '.'); j > 0 {
+			up = name[:j]
+		}
+		kids[up] = append(kids[up], i)
+	}
+	ord, n := make([]int, len(st.layers)), 0
+	var walk func(up string)
+	walk = func(up string) {
+		for _, i := range kids[up] {
+			walk(st.layers[i])
+			ord[i] = n
+			n++
+		}
+	}
+	walk("")
+	st.layerOrd = ord
+	return ord
 }
 
 // ruleSet is rules indexed for matching: by key, by pseudo-element,
@@ -251,8 +305,9 @@ type scopedSheet struct {
 }
 
 type sheetKey struct {
-	sh   *css.Sheet
-	base string
+	sh       *css.Sheet
+	base     string
+	implicit *dom.Node
 }
 
 func (st *Styler) scopeOf(scope *dom.Node) *scopeRules {
@@ -311,7 +366,7 @@ func (st *Styler) AddSheet(sh *css.Sheet, origin Origin, base *url.URL, layer st
 func (st *Styler) addSheet(sh *css.Sheet, origin Origin, base *url.URL, layer string, scope *dom.Node) {
 	if scope == nil {
 		set := &ruleSet{byKey: st.byKey, pseudo: st.pseudo}
-		st.build(sh, origin, base, layer, false, set, func() int { st.order++; return st.order })
+		st.build(sh, origin, base, layer, nil, set, func() int { st.order++; return st.order })
 		if len(set.parts) > 0 {
 			sc := st.scopeOf(nil)
 			sc.parts = append(sc.parts, set.parts...)
@@ -325,10 +380,13 @@ func (st *Styler) addSheet(sh *css.Sheet, origin Origin, base *url.URL, layer st
 	if base != nil {
 		k.base = base.String()
 	}
+	if sh.Implicit {
+		k.implicit = st.implicitRoot(scope)
+	}
 	set := st.sheetSets[k]
 	if set == nil {
 		set = newRuleSet()
-		st.build(sh, origin, base, layer, true, set, func() int { set.n++; return set.n - 1 })
+		st.build(sh, origin, base, layer, scope, set, func() int { set.n++; return set.n - 1 })
 		if st.sheetSets == nil {
 			st.sheetSets = map[sheetKey]*ruleSet{}
 		}
@@ -340,24 +398,80 @@ func (st *Styler) addSheet(sh *css.Sheet, origin Origin, base *url.URL, layer st
 	st.stale = true
 }
 
+// EnvMoves says whether env changes more than which rules apply: which
+// @keyframes, @property or @font-face rules count, or the layers' order.
+func (st *Styler) EnvMoves(env css.Env) bool {
+	if env == st.env {
+		return false
+	}
+	for _, m := range st.conds {
+		for _, q := range m {
+			if q.Matches(env) != q.Matches(st.env) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // build adds sh's rules to st.rules and indexes them in set, each's
 // order from next. (A shadow tree's sheet is scoped: its ::slotted()
 // and :host rules are kept apart.)
-func (st *Styler) build(sh *css.Sheet, origin Origin, base *url.URL, layer string, scoped bool, set *ruleSet, next func() int) {
-	return2 := func(name string) string {
-		if layer == "" {
+func (st *Styler) build(sh *css.Sheet, origin Origin, base *url.URL, layer string, scope *dom.Node, set *ruleSet, next func() int) {
+	scoped := scope != nil
+	st.sheetSeq++
+	anon := "\x00anon" + strconv.Itoa(st.sheetSeq) + "-" // (each sheet's own)
+	full := func(name string) string {
+		name = strings.ReplaceAll(name, "\x00anon", anon)
+		switch {
+		case layer == "":
 			return name
-		}
-		if name == "" {
+		case name == "":
 			return layer
 		}
 		return layer + "." + name
 	}
+	holds := func(media []css.MediaList) bool {
+		for _, m := range media {
+			if !m.Matches(st.env) {
+				return false
+			}
+		}
+		return true
+	}
+	// layerAt is a rule's layer (its index in the sheet's).
+	layerAt := func(i int) int {
+		if i >= 0 {
+			return st.layer(full(sh.Layers[i]))
+		} else if layer != "" {
+			return st.layer(layer)
+		}
+		return -1
+	}
+	cond := func(m []css.MediaList) {
+		if len(m) > 0 {
+			st.conds = append(st.conds, m)
+		}
+	}
+	for _, x := range sh.Named {
+		cond(x.Media)
+	}
+	for _, x := range sh.Properties {
+		cond(x.Media)
+	}
+	for _, x := range sh.Keyframes {
+		cond(x.Media)
+	}
+	for _, x := range sh.FontFaces {
+		cond(x.Media)
+	}
 	if layer != "" {
 		st.layer(layer)
 	}
-	for _, l := range sh.Layers {
-		st.layer(return2(l))
+	for _, l := range sh.Named {
+		if holds(l.Media) {
+			st.layer(full(sh.Layers[l.Layer]))
+		}
 	}
 	for _, sr := range sh.Rules {
 		decls := st.prepareRule(sr)
@@ -365,10 +479,8 @@ func (st *Styler) build(sh *css.Sheet, origin Origin, base *url.URL, layer strin
 			continue
 		}
 		li := -1
-		if sr.Layer >= 0 {
-			li = st.layer(return2(sh.Layers[sr.Layer]))
-		} else if layer != "" {
-			li = st.layer(layer)
+		if holds(sr.Media) {
+			li = layerAt(sr.Layer)
 		}
 		for _, q := range sr.Container {
 			st.cont.rules = true
@@ -376,7 +488,11 @@ func (st *Styler) build(sh *css.Sheet, origin Origin, base *url.URL, layer strin
 		}
 		for _, sel := range sr.Selectors {
 			r := &rule{sel: sel, decls: decls, origin: origin, layer: li, order: next(), media: sr.Media,
-				container: sr.Container, base: base}
+				container: sr.Container, scope: sr.Scope, starting: sr.Starting, base: base}
+			if r.scope != nil && sh.Implicit {
+				r.implicit = st.implicitRoot(scope)
+			}
+			st.starts = st.starts || r.starting
 			r.active = st.mediaMatch(r)
 			r.anc = ancestors(sel)
 			st.rules = append(st.rules, r)
@@ -392,6 +508,8 @@ func (st *Styler) build(sh *css.Sheet, origin Origin, base *url.URL, layer strin
 			case scoped && forHost(sel):
 				set.host = append(set.host, r)
 				continue
+			case scoped && r.scope != nil:
+				set.host = append(set.host, r) // (the host can be its scoping root)
 			}
 			key := sel.Key()
 			if sel.Pseudo != "" {
@@ -406,8 +524,31 @@ func (st *Styler) build(sh *css.Sheet, origin Origin, base *url.URL, layer strin
 			}
 		}
 	}
+	// Of at-rules defining one name, the last in the strongest layer
+	// counts.
+	wins := func(kind, name string, li int) bool {
+		k := kind + name
+		if old, ok := st.defined[k]; ok && st.layerRank(li, false, false) < st.layerRank(old, false, false) {
+			return false
+		}
+		if st.defined == nil {
+			st.defined = map[string]int{}
+		}
+		st.defined[k] = li
+		return true
+	}
+	for _, p := range sh.Properties {
+		if holds(p.Media) {
+			if r, ok := propertyRule(p); ok && wins("@property ", p.Name, layerAt(p.Layer)) {
+				st.addReg(p.Name, r)
+			}
+		}
+	}
 	for _, k := range sh.Keyframes {
-		st.Keyframes[k.Name] = k
+		if holds(k.Media) && wins("@keyframes ", k.Name, layerAt(k.Layer)) {
+			k.Media, k.Layer = nil, 0
+			st.Keyframes[k.Name] = k
+		}
 	}
 	for _, pt := range sh.PositionTry {
 		ok := true
@@ -417,12 +558,7 @@ func (st *Styler) build(sh *css.Sheet, origin Origin, base *url.URL, layer strin
 		if !ok {
 			continue
 		}
-		li := -1
-		if pt.Layer >= 0 {
-			li = st.layer(return2(sh.Layers[pt.Layer]))
-		} else if layer != "" {
-			li = st.layer(layer)
-		}
+		li := layerAt(pt.Layer)
 		if st.tries == nil {
 			st.tries = map[string]*tryRule{}
 		}
@@ -432,7 +568,9 @@ func (st *Styler) build(sh *css.Sheet, origin Origin, base *url.URL, layer strin
 		}
 	}
 	for _, f := range sh.FontFaces {
-		st.FontFaces = append(st.FontFaces, FontFaceRule{f, base})
+		if holds(f.Media) {
+			st.FontFaces = append(st.FontFaces, FontFaceRule{f, base, layerAt(f.Layer)})
+		}
 	}
 }
 
@@ -553,7 +691,10 @@ type entry struct {
 	spec   css.Specificity
 	order  int
 	base   *url.URL
-	state  bool // from a rule that asks for interactive state (:hover…)
+	hops   int   // to its @scope's root (unscoped: none)
+	rule   *decl // its rule's first
+	start  bool  // @starting-style's
+	state  bool  // from a rule that asks for interactive state (:hover…)
 	// own marks a declaration of the element's own (style attribute,
 	// presentational hint): its style isn't shared.
 	own bool
@@ -582,9 +723,9 @@ func (st *Styler) layerRank(layer int, important bool, hint bool) int {
 		}
 		return n + 1
 	case important:
-		return n - layer
+		return n - st.layerOrder()[layer]
 	}
-	return layer + 1
+	return st.layerOrder()[layer] + 1
 }
 
 func less(a, b *entry) bool {
@@ -603,6 +744,9 @@ func less(a, b *entry) bool {
 	if a.spec != b.spec {
 		return a.spec.Less(b.spec)
 	}
+	if a.hops != b.hops {
+		return a.hops > b.hops // (the nearer scoping root wins)
+	}
 	return a.order < b.order
 }
 
@@ -615,8 +759,8 @@ func (st *Styler) matched(n *dom.Node, pseudo string) []entry {
 	}
 	out := st.ebuf[:0]
 	defer func() { st.ebuf = out[:0] }()
-	emit := func(r *rule, ctx, base int) {
-		if r.sel.PT.Given() && !r.sel.PT.Matches(st.pt) || r.container != nil && !st.inContainer(n, r.container) {
+	emit := func(r *rule, ctx, base, hops int) {
+		if r.starting && !st.starting || r.sel.PT.Given() && !r.sel.PT.Matches(st.pt) || r.container != nil && !st.inContainer(n, r.container) {
 			return
 		}
 		for i := range r.decls {
@@ -627,15 +771,17 @@ func (st *Styler) matched(n *dom.Node, pseudo string) []entry {
 			}
 			out = append(out, entry{d: d, origin: r.origin, rank: st.rank(r.origin, d.important), ctx: c,
 				layer: st.layerRank(r.layer, d.important, false), spec: r.sel.Spec, order: base + r.order, base: r.base,
-				state: r.sel.UsesState()})
+				state: r.sel.UsesState() || r.scope.UsesState(), hops: hops, start: r.starting, rule: &r.decls[0]})
 		}
 	}
 	add := func(rs []*rule, base int) {
 		for _, r := range rs {
-			if !r.active || !r.mayMatch(&st.filter) || !r.sel.Matches(n) {
+			if !r.active || !r.mayMatch(&st.filter) {
 				continue
 			}
-			emit(r, 1, base)
+			if hops, ok := r.matches(n); ok {
+				emit(r, 1, base, hops)
+			}
 		}
 	}
 	// The UA's and user's rules apply in every tree.
@@ -644,7 +790,7 @@ func (st *Styler) matched(n *dom.Node, pseudo string) []entry {
 			if r.origin == Author || !r.active || !r.sel.Matches(n) {
 				continue
 			}
-			emit(r, 1, 0)
+			emit(r, 1, 0, unscoped)
 		}
 	}
 	// Shadow trees: rules from n's own tree, then those that reach into
@@ -690,14 +836,14 @@ func (st *Styler) matched(n *dom.Node, pseudo string) []entry {
 		for _, d := range hints(n) {
 			for _, cd := range st.prepare([]css.Decl{d}) {
 				cd := cd
-				out = append(out, entry{d: &cd, origin: Author, rank: st.rank(Author, false), ctx: 1, layer: st.layerRank(0, false, true), own: true})
+				out = append(out, entry{d: &cd, origin: Author, rank: st.rank(Author, false), ctx: 1, layer: st.layerRank(0, false, true), own: true, hops: unscoped})
 			}
 		}
 		if src := n.InlineStyle(); src != "" {
 			for _, cd := range st.prepare(css.ParseDecls(src)) {
 				cd := cd
 				out = append(out, entry{d: &cd, origin: Author, rank: st.rank(Author, cd.important), ctx: 1, inline: true,
-					layer: st.layerRank(-1, cd.important, false), own: true})
+					layer: st.layerRank(-1, cd.important, false), own: true, hops: unscoped})
 			}
 		}
 	}
@@ -708,13 +854,20 @@ func (st *Styler) matched(n *dom.Node, pseudo string) []entry {
 // crossScope adds the rules from other trees than n's own that match n:
 // its shadow tree's :host rules, ::slotted() from the slots it's in, and
 // ::part() from the trees its parts are exported to.
-func (st *Styler) crossScope(n *dom.Node, pseudo string, own *dom.Node, emit func(r *rule, ctx, base int)) {
+func (st *Styler) crossScope(n *dom.Node, pseudo string, own *dom.Node, emit func(r *rule, ctx, base, hops int)) {
 	if r := n.Shadow(); r != nil {
 		if sc := st.scopes[r]; sc != nil {
 			sc.each(func(set *ruleSet, base int) {
 				for _, ru := range set.host {
-					if ru.active && ru.sel.Pseudo == pseudo && ru.sel.MatchesHost(n) {
-						emit(ru, 0, base)
+					if !ru.active || ru.sel.Pseudo != pseudo {
+						continue
+					}
+					if ru.scope != nil {
+						if hops, ok := ru.scope.MatchesHost(ru.sel, n, ru.implicit); ok {
+							emit(ru, 0, base, hops)
+						}
+					} else if ru.sel.MatchesHost(n) {
+						emit(ru, 0, base, unscoped)
 					}
 				}
 			})
@@ -733,8 +886,8 @@ func (st *Styler) crossScope(n *dom.Node, pseudo string, own *dom.Node, emit fun
 		if sc := st.scopes[dom.ShadowRootOf(slot)]; sc != nil {
 			sc.each(func(set *ruleSet, base int) {
 				for _, ru := range set.slotted {
-					if ru.active && ru.sel.Matches(slot) && css.MatchesAny(ru.sel.PseudoArgs, n) {
-						emit(ru, 0, base)
+					if hops, ok := ru.matches(slot); ok && ru.active && css.MatchesAny(ru.sel.PseudoArgs, n) {
+						emit(ru, 0, base, hops)
 					}
 				}
 			})
@@ -751,8 +904,11 @@ func (st *Styler) crossScope(n *dom.Node, pseudo string, own *dom.Node, emit fun
 		if sc := st.scopes[outer]; sc != nil {
 			sc.each(func(set *ruleSet, base int) {
 				for _, ru := range set.parts {
-					if ru.active && hasAll(names, ru.sel.Parts) && ru.sel.Matches(host) && (ru.sel.PartState == nil || ru.sel.PartState.Matches(n)) {
-						emit(ru, 2, base)
+					if !ru.active || !hasAll(names, ru.sel.Parts) || ru.sel.PartState != nil && !ru.sel.PartState.Matches(n) {
+						continue
+					}
+					if hops, ok := ru.matches(host); ok {
+						emit(ru, 2, base, hops)
 					}
 				}
 			})
@@ -1052,15 +1208,20 @@ type layerID struct {
 	ctx    int
 	layer  int
 	inline bool
+	rule   *decl // the rule it's of (its first declaration)
 }
 
 func (st *Styler) layerOf(e *entry) layerID {
-	id := layerID{e.origin, e.ctx, e.layer, e.inline}
+	id := layerID{e.origin, e.ctx, e.layer, e.inline, e.rule}
 	if e.d.important {
 		id.ctx, id.layer = 2-e.ctx, len(st.layers)+1-e.layer
 	}
 	return id
 }
+
+// reverting says whether keyword k takes a property back to what it was
+// before a rule, layer or origin.
+func reverting(k string) bool { return k == "revert" || k == "revert-layer" || k == "revert-rule" }
 
 // reverted says whether revert (or revert-layer) in a declaration of
 // layer from takes away one in layer id too.
@@ -1068,13 +1229,18 @@ func (from layerID) reverted(id layerID, k string) bool {
 	if k == "revert" {
 		return id.origin >= from.origin
 	}
+	if k == "revert-layer" {
+		id.rule = from.rule
+	}
 	return id == from
 }
 
 func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *Style {
 	s := &Style{Inherited: parent.Inherited, Reset: st.initial.Reset}
+	s.Custom = st.customParent(parent.Custom).inherited()
 
 	// Custom properties first: other values use them.
+	fontCycle := false // the font size goes by one that goes by it
 	var own map[string][]css.Token
 	var reverts []int
 	for i := range es {
@@ -1086,7 +1252,7 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 			own = map[string][]css.Token{}
 		}
 		own[d.name] = d.value
-		if k := kw(d.value); k == "revert" || k == "revert-layer" {
+		if k := kw(d.value); reverting(k) {
 			reverts = append(reverts, i)
 		}
 	}
@@ -1094,13 +1260,13 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 		// (one that won: the value of what it takes the property back to)
 		name := es[i].d.name
 		v := own[name]
-		if k := kw(v); k != "revert" && k != "revert-layer" {
+		if k := kw(v); !reverting(k) {
 			continue
 		}
 		j := len(es) - 1
 		for ; j >= 0 && es[j].d.name != name; j-- {
 		}
-		for k := kw(v); j >= 0 && (k == "revert" || k == "revert-layer"); k = kw(v) {
+		for k := kw(v); j >= 0 && (reverting(k)); k = kw(v) {
 			from := st.layerOf(&es[j])
 			for j--; j >= 0 && (es[j].d.name != name || from.reverted(st.layerOf(&es[j]), k)); j-- {
 			}
@@ -1116,7 +1282,12 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 		}
 	}
 	if own != nil {
-		s.Custom = st.customsOnce(own, parent.Custom)
+		env := &customEnv{st: st, n: n, es: es, parent: parent, root: root}
+		s.Custom = st.customsOnce(own, st.customParent(parent.Custom), env)
+		fontCycle = env.cycle
+	}
+	if st.forced != nil {
+		s.Custom = st.forced
 	}
 
 	// Direction and writing mode, for logical properties.
@@ -1188,8 +1359,13 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 		}
 	}
 
+	if fontCycle && win["font-size"] != nil {
+		win["font-size"] = &winner{value: unset}
+	}
+
 	c := &computer{s: s, parent: parent, root: root}
-	c.u = units{em: float64(parent.Font.Size), rem: float64(st.rootSize(root)), vw: st.env.Width / 100, vh: st.env.Height / 100}
+	pch, pex := st.metrics(&parent.Font)
+	c.u = units{em: float64(parent.Font.Size), ch: float64(pch), ex: float64(pex), rem: float64(st.rootSize(root)), vw: st.env.Width / 100, vh: st.env.Height / 100}
 	c.u.cq = func() (float64, float64) { return st.containerUnits(n) }
 	// lh and rlh in font-size and line-height are the parent's (the
 	// initial values', for the root).
@@ -1211,7 +1387,7 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 		k := kw(v)
 		defer s.noteCurrentColor(name, k, p, parent)
 		c.base = w.base
-		for k == "revert" || k == "revert-layer" {
+		for reverting(k) {
 			from := w.layer
 			for w = w.prev; w != nil && from.reverted(w.layer, k); {
 				w = w.prev
@@ -1473,7 +1649,7 @@ type customEntry struct {
 // customsOnce is customs, kept: the same declarations over the same
 // parent's give the same map, so a restyle that changes nothing leaves
 // them the same (and comparing them is quick).
-func (st *Styler) customsOnce(own map[string][]css.Token, parent *Customs) *Customs {
+func (st *Styler) customsOnce(own map[string][]css.Token, parent *Customs, env *customEnv) *Customs {
 	names := make([]string, 0, len(own))
 	for k := range own {
 		names = append(names, k)
@@ -1499,7 +1675,10 @@ func (st *Styler) customsOnce(own map[string][]css.Token, parent *Customs) *Cust
 	for _, v := range own {
 		keep = append(keep, v)
 	}
-	m := st.customs(own, parent)
+	m := st.customs(own, parent, env)
+	if env.used {
+		return m // (by the element's font too)
+	}
 	if st.customMemo == nil || len(st.customMemo) > 4096 {
 		st.customMemo = map[string]customEntry{}
 	}
@@ -1507,10 +1686,27 @@ func (st *Styler) customsOnce(own map[string][]css.Token, parent *Customs) *Cust
 	return m
 }
 
-func (st *Styler) customs(own map[string][]css.Token, parent *Customs) *Customs {
-	out := &Customs{parent: parent, own: make(map[string][]css.Token, len(own))}
-	if parent != nil {
-		out.depth = parent.depth + 1
+func (st *Styler) customs(own map[string][]css.Token, parent *Customs, env *customEnv) *Customs {
+	reg := parent.registered()
+	up := parent.inherited() // what's inherited, without being asked for
+	out := &Customs{parent: up, own: make(map[string][]css.Token, len(own)), reg: reg}
+	if up != nil {
+		out.depth = up.depth + 1
+	}
+	// local are its registered properties that don't inherit.
+	local := map[string][]css.Token{}
+	set := func(k string, v []css.Token) {
+		if r := reg[k]; r != nil && !r.inherits {
+			local[k] = v
+		} else {
+			out.own[k] = v
+		}
+	}
+	get := func(k string) ([]css.Token, bool) {
+		if v, ok := local[k]; ok {
+			return v, true
+		}
+		return out.Get(k)
 	}
 	gone := func(k string) {
 		if out.gone == nil {
@@ -1519,46 +1715,83 @@ func (st *Styler) customs(own map[string][]css.Token, parent *Customs) *Customs 
 		out.gone[k] = true
 	}
 	// CSS-wide keywords first.
+	done := map[string]bool{}
 	for k, v := range own {
+		r := reg[k]
 		switch kw(v) {
 		case "initial":
-			gone(k)
-			delete(own, k)
-		case "inherit", "unset", "revert", "revert-layer":
-			delete(own, k) // the parent's
+			switch {
+			case r == nil || r.inherits && !r.has:
+				gone(k)
+			case r.inherits:
+				out.own[k] = r.initial
+			}
+			done[k] = true
+		case "inherit":
+			if r != nil && !r.inherits {
+				if pv, ok := parent.Get(k); ok {
+					local[k] = pv
+				}
+			}
+			done[k] = true
+		case "unset", "revert", "revert-layer", "revert-rule":
+			done[k] = true // the parent's, or the initial one
 		}
 	}
 	state := map[string]uint8{} // 1 resolving, 2 done
+	var stack []string
+	cyclic := map[string]bool{}
 	var resolve func(name string) ([]css.Token, bool)
 	resolve = func(name string) ([]css.Token, bool) {
 		v, mine := own[name]
-		if !mine {
-			return out.Get(name)
+		if !mine || done[name] {
+			return get(name)
 		}
 		switch state[name] {
 		case 1:
-			return nil, false // a cycle
+			// A cycle: all those in it are invalid.
+			for i := len(stack) - 1; i >= 0; i-- {
+				cyclic[stack[i]] = true
+				if stack[i] == name {
+					break
+				}
+			}
+			return nil, false
 		case 2:
-			return out.Get(name)
+			return get(name)
 		}
 		state[name] = 1
+		stack = append(stack, name)
 		r, ok := substituteWith(v, func(ref string) ([]css.Token, bool) { return resolve(ref) }, nil, 0)
-		state[name] = 2
-		if !ok {
-			gone(name)
-			return nil, false
+		ok = ok && !cyclic[name]
+		rg := reg[name]
+		if ok && rg != nil && rg.syntax != nil {
+			env.lookup = resolve
+			r, ok = rg.compute(r, env)
+			ok = ok && !cyclic[name] // (its font size goes by it)
 		}
-		out.own[name] = r
+		state[name] = 2
+		stack = stack[:len(stack)-1]
+		if !ok {
+			if rg == nil || rg.syntax == nil && !rg.has {
+				gone(name)
+				return nil, false
+			}
+			return get(name) // (as unset)
+		}
+		set(name, r)
 		return r, true
 	}
 	for name := range own {
 		resolve(name)
 	}
 	if len(out.own) == 0 && len(out.gone) == 0 {
-		return parent // nothing of its own
+		out = up // nothing of its own
+	} else if out.depth >= customsFlatten {
+		out = out.flat()
 	}
-	if out.depth >= customsFlatten {
-		return out.flat()
+	if len(local) > 0 {
+		out = &Customs{parent: out, own: local, local: true, reg: reg}
 	}
 	return out
 }
@@ -1567,6 +1800,10 @@ func (st *Styler) customs(own map[string][]css.Token, parent *Customs) *Customs 
 func substitute(v []css.Token, custom *Customs, sx *substCtx, depth int) ([]css.Token, bool) {
 	return substituteWith(v, custom.Get, sx, depth)
 }
+
+// maxSubstituted is how many tokens a value may become: values that each
+// have the last one twice double every time.
+const maxSubstituted = 1 << 17
 
 // substituteWith replaces var() and env() in v, var()'s from lookup; and
 // with sx (an element's), if(), typed attr() and the sibling functions.
@@ -1579,6 +1816,9 @@ func substituteWith(v []css.Token, lookup func(string) ([]css.Token, bool), sx *
 	}
 	var out []css.Token
 	for i := 0; i < len(v); i++ {
+		if len(out) > maxSubstituted {
+			return nil, false
+		}
 		t := v[i]
 		if t.Kind != css.Function {
 			out = append(out, t)

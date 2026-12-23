@@ -417,3 +417,22 @@ func TestParseKeepsOnlyValues(t *testing.T) {
 		}
 	}
 }
+
+// An @import is only one before all other rules but @layer's statements,
+// and those only before the first.
+func TestImportPlace(t *testing.T) {
+	for src, want := range map[string]int{
+		`@import "a"; @import "b"; p { color: red }`: 2,
+		`@layer a; @import "a";`:                     1,
+		`@import "a"; @layer a; @import "b";`:        1,
+		`p { color: red } @import "a";`:              0,
+		`123 {} @unknown x; @import "a";`:            1,
+		`@layer a {} @import "a";`:                   0,
+		`@media print { @import "a"; }`:              0,
+		`@namespace "x"; @import "a";`:               0,
+	} {
+		if got := len(Parse(src, Options{}).Imports); got != want {
+			t.Errorf("%s: %d imports, want %d", src, got, want)
+		}
+	}
+}
