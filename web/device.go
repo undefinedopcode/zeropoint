@@ -89,9 +89,13 @@ var scriptDeviceJS string
 
 // deviceInfo is what the device script asks: the machine's memory, the
 // origin's storage quota and usage, and the network's quality.
-func (e *scriptEnv) devStorage() [2]float64 {
+func (e *scriptEnv) devStorage() [3]float64 {
 	key, _ := e.idbOrigin()
-	return [2]float64{originQuota(e.z.storageDir), idbUsage(key)}
+	files := 0.0
+	if dir, k, ok := strings.Cut(key, "\x00"); ok {
+		files = opfsUsage(dir, k)
+	}
+	return [3]float64{originQuota(e.z.storageDir), idbUsage(key), files}
 }
 
 func (e *scriptEnv) devNet() []any {

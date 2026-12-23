@@ -248,6 +248,9 @@ func (e *scriptEnv) blobOut(o *js.Object) (any, bool, error) {
 	if r, ok := e.excOut(o); ok {
 		return r, true, nil
 	}
+	if r, ok := e.fsOut(o); ok {
+		return r, true, nil
+	}
 	blob := e.vm.Global().Get("Blob").Object()
 	if blob == nil || !e.vm.InstanceOf(o.Value(), blob) {
 		return nil, false, nil
@@ -300,6 +303,8 @@ func (e *scriptEnv) unpack(pk *packet) (js.Value, js.Value, error) {
 			return e.canvasIn(r)
 		case excRef:
 			return e.excIn(r), nil
+		case fsRef:
+			return e.fsIn(r)
 		case blobRef:
 			opts := vm.NewObject()
 			opts.Set("type", js.Str(r.ctype))

@@ -37,7 +37,8 @@
       if (this !== storage) return Promise.reject(new TypeError("Illegal invocation"));
       var q = host.devStorage(), details = {};
       if (q[1] > 0) details.indexedDB = q[1];
-      return Promise.resolve({ quota: q[0], usage: q[1], usageDetails: details });
+      if (q[2] > 0) details.fileSystem = q[2];
+      return Promise.resolve({ quota: q[0], usage: q[1] + q[2], usageDetails: details });
     });
     // (Kept as best effort: what's kept may go if the disk fills.)
     def(SP, "persisted", function persisted() { return Promise.resolve(false); });

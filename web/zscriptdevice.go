@@ -15,7 +15,7 @@ func (e *scriptEnv) setupDevice() {
 	host.SetOperation("devMemory", 0, func(c js.Call) js.Value { return js.Float(deviceMemory()) })
 	host.SetOperation("devStorage", 0, func(c js.Call) js.Value {
 		q := e.devStorage()
-		return vm.ToValue([]any{q[0], q[1]})
+		return vm.ToValue([]any{q[0], q[1], q[2]})
 	})
 	host.SetOperation("devNet", 0, func(c js.Call) js.Value { return vm.ToValue(e.devNet()) })
 	e.vm.Global().Set("__host", host.Value())

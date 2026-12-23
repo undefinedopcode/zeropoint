@@ -15,7 +15,7 @@ func (e *scriptEnv) setupDevice() {
 	host.Set("devMemory", func(c sobek.FunctionCall) sobek.Value { return vm.ToValue(deviceMemory()) })
 	host.Set("devStorage", func(c sobek.FunctionCall) sobek.Value {
 		q := e.devStorage()
-		return vm.ToValue([]any{q[0], q[1]})
+		return vm.ToValue([]any{q[0], q[1], q[2]})
 	})
 	host.Set("devNet", func(c sobek.FunctionCall) sobek.Value { return vm.ToValue(e.devNet()) })
 	e.vm.GlobalObject().Set("__host", host)

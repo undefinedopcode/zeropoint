@@ -27,7 +27,7 @@
     "WritableStreamDefaultController", "WritableStreamDefaultWriter", "XMLHttpRequest", "XMLHttpRequestEventTarget",
     "XMLHttpRequestUpload",
     "AudioData", "AudioDecoder", "AudioEncoder", "OffscreenCanvas", "OffscreenCanvasRenderingContext2D", "EncodedAudioChunk", "EncodedVideoChunk", "VideoColorSpace", "VideoDecoder", "VideoEncoder", "VideoFrame",
-    "ImageBitmap", "createImageBitmap", "FontFace", "FontFaceSet", "FontFaceSetLoadEvent", "Notification", "StorageManager", "LockManager", "Lock", "NetworkInformation", "caches", "CacheStorage", "Cache",
+    "ImageBitmap", "createImageBitmap", "FontFace", "FontFaceSet", "FontFaceSetLoadEvent", "Notification", "StorageManager", "FileSystemHandle", "FileSystemFileHandle", "FileSystemDirectoryHandle", "FileSystemWritableFileStream", "FileSystemSyncAccessHandle", "LockManager", "Lock", "NetworkInformation", "caches", "CacheStorage", "Cache",
     "WebAssembly", "atob", "btoa", "clearInterval", "clearTimeout", "console", "crypto", "fetch", "isSecureContext", "navigator",
     "origin", "performance", "queueMicrotask", "reportError", "setInterval", "setTimeout", "structuredClone"
   ]));

@@ -720,6 +720,7 @@ func (e *scriptEnv) setup() {
 	e.setupTracks()
 	e.setupAnim()
 	e.setupDevice()
+	e.setupOPFS()
 	e.setupSW()
 	e.setupSVG()
 	e.setupCapture() // (before Web Audio, whose stream nodes need MediaStream)

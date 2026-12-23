@@ -2012,6 +2012,10 @@ func (e *scriptEnv) cloneHost(o *js.Object) (js.Value, bool, error) {
 	if r, ok := e.excOut(o); ok {
 		return e.excIn(r), true, nil
 	}
+	if r, ok := e.fsOut(o); ok {
+		v, err := e.fsIn(r)
+		return v, true, err
+	}
 	vm := e.vm
 	for _, name := range unserializable {
 		if c := vm.Global().Get(name).Object(); c != nil && vm.InstanceOf(o.Value(), c) {
