@@ -57,6 +57,9 @@ type rule struct {
 
 // Styler computes the styles of a document's elements.
 type Styler struct {
+	// docBase resolves URLs in style attributes.
+	docBase *url.URL
+
 	cont containers
 	// owner is what the sheet being added belongs to (an element, or a
 	// tree's root for those it adopted).
@@ -112,9 +115,15 @@ type Styler struct {
 	// later layer, unlayered last, then the later rule).
 	tries map[string]*tryRule
 
-	// Metrics gives a font's "0" advance and x-height, for ch and ex;
-	// nil uses estimates.
-	Metrics func(f *Font) (ch, ex float32)
+	// Metrics measures a font, for the units that are of it (ch, ex…);
+	// nil, or not ok, uses estimates. MetricsUsed says it was asked: what
+	// was styled depends on the fonts there are.
+	Metrics     func(f *Font) (FontUnits, bool)
+	MetricsUsed bool
+
+	// rootFont and rootLH are the root element's font and line height.
+	rootFont Font
+	rootLH   LineHeight
 
 	initial *Style
 	rootFS  float32
@@ -842,7 +851,7 @@ func (st *Styler) matched(n *dom.Node, pseudo string) []entry {
 		if src := n.InlineStyle(); src != "" {
 			for _, cd := range st.prepare(css.ParseDecls(src)) {
 				cd := cd
-				out = append(out, entry{d: &cd, origin: Author, rank: st.rank(Author, cd.important), ctx: 1, inline: true,
+				out = append(out, entry{d: &cd, origin: Author, rank: st.rank(Author, cd.important), ctx: 1, inline: true, base: st.docBase,
 					layer: st.layerRank(-1, cd.important, false), own: true, hops: unscoped})
 			}
 		}
@@ -1032,7 +1041,7 @@ func (st *Styler) walk(n *dom.Node, parent *Style, parentEl *Computed, force boo
 	if n.Parent != nil && n.Parent.Type == dom.DocumentNode {
 		// What rem is of below, restyled now or not (a Styler made anew
 		// for a sheet added hasn't styled the root itself).
-		st.rootFS = old.Font.Size
+		st.rootFS, st.rootFont, st.rootLH = old.Font.Size, old.Font, old.LineHeight
 		st.rootZoom = old.EffectiveZoom()
 	}
 	if st.depth >= dom.MaxDepth {
@@ -1129,7 +1138,7 @@ func (st *Styler) computeElement(n *dom.Node, parent *Style, parentEl *Computed)
 		}
 	}
 	if n.Parent != nil && n.Parent.Type == dom.DocumentNode {
-		st.rootFS = s.Font.Size
+		st.rootFS, st.rootFont, st.rootLH = s.Font.Size, s.Font, s.LineHeight
 		st.rootZoom = s.EffectiveZoom()
 	}
 	return c
@@ -1364,16 +1373,11 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 	}
 
 	c := &computer{s: s, parent: parent, root: root}
-	pch, pex := st.metrics(&parent.Font)
-	c.u = units{em: float64(parent.Font.Size), ch: float64(pch), ex: float64(pex), rem: float64(st.rootSize(root)), vw: st.env.Width / 100, vh: st.env.Height / 100}
+	c.u = units{em: float64(parent.Font.Size), fu: st.fontUnits(&parent.Font, root), rem: float64(st.rootSize(root)), vw: st.env.Width / 100, vh: st.env.Height / 100}
 	c.u.cq = func() (float64, float64) { return st.containerUnits(n) }
 	// lh and rlh in font-size and line-height are the parent's (the
 	// initial values', for the root).
-	c.u.lh = float64(parent.LineHeightPx())
-	c.u.rlh = c.u.lh
-	if !root {
-		c.u.rlh = float64(st.initial.LineHeight.Px(st.rootSize(false)))
-	}
+	st.lines(&c.u, parent.LineHeight, parent.Font.Size, root)
 	c.cc = colorCtx{current: parent.Color, dark: st.env.Dark}
 
 	s.currentColors = parent.currentColors & inheritedCurrentColors()
@@ -1470,13 +1474,8 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 	c.cc.dark = usedDark(s.ColorScheme, st.env.Dark)
 	apply("color")
 	c.cc.current = s.Color
-	c.u.lh = float64(s.LineHeightPx())
-	c.u.rlh = c.u.lh
-	if !root {
-		c.u.rlh = float64(st.initial.LineHeight.Px(st.rootSize(false)))
-	}
-	ch, ex := st.metrics(&s.Font)
-	c.u.ch, c.u.ex = float64(ch), float64(ex)
+	st.lines(&c.u, s.LineHeight, s.Font.Size, root)
+	c.u.fu = st.fontUnits(&s.Font, root)
 
 	// The rest, in a fixed order: display before what depends on it,
 	// background-image before its placement.
@@ -1531,9 +1530,17 @@ func (st *Styler) rootSize(root bool) float32 {
 	return st.rootFS
 }
 
-func (st *Styler) metrics(f *Font) (float32, float32) {
+// FontUnits are a font's measures at its size, in px: the advance of
+// "0", its x- and cap-height, the advance of an ideograph, and its normal
+// line height.
+type FontUnits struct{ Ch, Ex, Cap, Ic, Normal float32 }
+
+func (st *Styler) metrics(f *Font) FontUnits {
 	if st.Metrics != nil {
-		return st.Metrics(f)
+		st.MetricsUsed = true
+		if u, ok := st.Metrics(f); ok {
+			return u
+		}
 	}
 	ch := f.Size * 0.5
 	for _, fam := range f.Families {
@@ -1543,7 +1550,41 @@ func (st *Styler) metrics(f *Font) (float32, float32) {
 		}
 		break
 	}
-	return ch, f.Size * 0.5
+	return FontUnits{Ch: ch, Ex: f.Size * 0.5, Cap: f.Size * 0.7, Ic: f.Size, Normal: f.Size * 1.2}
+}
+
+// fontUnits is a units' font: f's (own), or the root's, measured when
+// it's first asked for.
+func (st *Styler) fontUnits(f *Font, root bool) func(ofRoot bool) FontUnits {
+	var got [2]*FontUnits
+	return func(ofRoot bool) FontUnits {
+		i, g := 0, f
+		if ofRoot && !root {
+			i = 1
+			if g = &st.rootFont; g.Size == 0 {
+				g = &st.initial.Font
+			}
+		}
+		if got[i] == nil {
+			u := st.metrics(g)
+			got[i] = &u
+		}
+		return *got[i]
+	}
+}
+
+// lines sets u's line heights: lh's (with a font size of em), and the
+// root's (root: the same).
+func (st *Styler) lines(u *units, lh LineHeight, em float32, root bool) {
+	u.lh, u.lhNormal = float64(lh.Px(em)), lh.Kind == LineNormal
+	u.rlh, u.rlhNormal = u.lh, u.lhNormal
+	if !root {
+		r := st.rootLH
+		if st.rootFS == 0 {
+			r = st.initial.LineHeight
+		}
+		u.rlh, u.rlhNormal = float64(r.Px(st.rootSize(false))), r.Kind == LineNormal
+	}
 }
 
 // fixup applies the rules between properties: borders of no style have

@@ -25,6 +25,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -63,6 +64,9 @@ type Box struct {
 	foreign *Box
 	// Tracks are a grid container's column and row sizes as laid out.
 	Tracks [2][]float32
+	// lines are a grid container's lines, across and down, if it has
+	// absolutely positioned children to put by them.
+	lines *[2]gridLines
 	// sub are a subgrid's tracks, columns and rows, from its parent
 	// grid's layout (nil: none given; see subgrid).
 	sub [2]*subgridTracks
@@ -132,7 +136,10 @@ type Box struct {
 	// In a flex or grid container, an absolute box's static position is
 	// aligned in the content box (staticSpace) by these fractions.
 	staticAlign, staticSpace [2]float32
-	forced                   *[2]float32 // content width and height set by positioning (-1: not)
+	// roomH is the content height an absolutely positioned box's insets
+	// leave it, while it's laid out.
+	roomH  *float32
+	forced *[2]float32 // content width and height set by positioning (-1: not)
 	// fullAt is the width, containing block and height a flex or grid
 	// item was last laid out at in full while measuring it (nil if not,
 	// or it has been since).
@@ -172,6 +179,8 @@ type Replaced struct {
 	// Ratio is an aspect ratio without a natural size (an <svg>'s
 	// viewBox): it fills the line's width when nothing sizes it.
 	Ratio float32
+	// NoRatio: its default size says nothing of its shape (an iframe's).
+	NoRatio bool
 	// Failed: the image couldn't be loaded; its alt text is shown
 	// instead.
 	Failed bool
@@ -218,7 +227,8 @@ type Images func(url string) (w, h int, ok bool)
 
 // builder makes the box tree.
 type builder struct {
-	pics     map[*dom.Node]*Picture // (BuildPseudo's)
+	valueOf  func(*dom.Node) (string, bool) // BuildWith's
+	pics     map[*dom.Node]*Picture         // (BuildPseudo's)
 	counters map[string][]counter
 	quotes   int // open-quote depth
 	resolve  func(string) string
@@ -240,6 +250,13 @@ func Build(doc *dom.Document, resolve func(string) string) *Box {
 // BuildIn is Build for a viewport and device as env says, which images'
 // srcsets choose from.
 func BuildIn(doc *dom.Document, resolve func(string) string, env css.Env) *Box {
+	return BuildWith(doc, resolve, env, nil)
+}
+
+// BuildWith is BuildIn with the form controls' values: value is what a
+// control shows now, if that's not what its markup says (nil: none do).
+// Only those sized by what's in them (field-sizing: content) are asked.
+func BuildWith(doc *dom.Document, resolve func(string) string, env css.Env, value func(*dom.Node) (string, bool)) *Box {
 	root := doc.DocumentElement()
 	if root == nil {
 		return nil
@@ -247,7 +264,7 @@ func BuildIn(doc *dom.Document, resolve func(string) string, env css.Env) *Box {
 	if resolve == nil {
 		resolve = func(s string) string { return s }
 	}
-	b := &builder{counters: map[string][]counter{}, resolve: resolve, env: env}
+	b := &builder{counters: map[string][]counter{}, resolve: resolve, env: env, valueOf: value}
 	boxes := b.element(root, nil)
 	if len(boxes) == 0 {
 		return nil
@@ -356,7 +373,7 @@ func (b *builder) children(n *dom.Node, deco []Deco) []*Box {
 	ps := style.Of(n)
 	// A closed <details> shows only its summary (its first <summary>).
 	closed, summary := n.Namespace == "" && n.Is(atom.Details) && !n.HasAttr("open"), (*dom.Node)(nil)
-	if closed {
+	if n.Is(atom.Details) && n.Namespace == "" {
 		for ch := n.FirstChild; ch != nil; ch = ch.Next {
 			if ch.Type == dom.ElementNode && ch.Namespace == "" && ch.Is(atom.Summary) {
 				summary = ch
@@ -365,9 +382,12 @@ func (b *builder) children(n *dom.Node, deco []Deco) []*Box {
 		}
 	}
 	// By the flat tree: a shadow host's shadow tree, slots' assignees.
+	var skipped []*Box // a closed <details>' contents
 	dom.FlatChildren(n, func(ch *dom.Node) {
 		if closed && ch != summary {
-			return
+			shown := out
+			out = skipped
+			defer func() { skipped, out = out, shown }()
 		}
 		switch ch.Type {
 		case dom.TextNode:
@@ -390,6 +410,24 @@ func (b *builder) children(n *dom.Node, deco []Deco) []*Box {
 			out = append(out, b.element(ch, deco)...)
 		}
 	})
+	if n.Is(atom.Details) && n.Namespace == "" && ps != nil && summary == nil {
+		// (a summary of the browser's own)
+		mark := "▾ "
+		if closed {
+			mark = "▸ "
+		}
+		sum := &Box{Kind: Block, Anonymous: true, Style: style.Anonymous(ps.Style, style.DisplayBlock)}
+		sum.Children = []*Box{{Kind: Text, Anonymous: true, Style: ps.Style, Text: mark + "Details", Deco: deco, Parent: sum}}
+		out = append([]*Box{sum}, out...)
+	}
+	if len(skipped) > 0 {
+		in := &Box{Kind: Block, Anonymous: true, Style: style.Anonymous(ps.Style, style.DisplayBlock), Children: skipped}
+		in.Style.ContentVisibility = "hidden"
+		for _, k := range skipped {
+			k.Parent = in
+		}
+		out = append(out, in)
+	}
 	return out
 }
 
@@ -541,7 +579,7 @@ func (b *builder) replaced(n *dom.Node, s *style.Style) *Replaced {
 	case atom.Video:
 		// Its frames, once it has one; until then its poster, if it has
 		// one, is what's shown, and sizes it.
-		r := &Replaced{DefaultW: 300, DefaultH: 150, Media: true}
+		r := &Replaced{DefaultW: 300, DefaultH: 150, Media: true, NoRatio: true}
 		if p := strings.TrimSpace(n.Attr("poster")); p != "" {
 			r.URL = b.resolve(p)
 		}
@@ -554,7 +592,7 @@ func (b *builder) replaced(n *dom.Node, s *style.Style) *Replaced {
 		w, h := CanvasSize(n)
 		return &Replaced{URL: CanvasURL(n), DefaultW: float32(w), DefaultH: float32(h)}
 	case atom.Iframe, atom.Embed, atom.Object:
-		return &Replaced{DefaultW: 300, DefaultH: 150}
+		return &Replaced{DefaultW: 300, DefaultH: 150, NoRatio: true}
 	case atom.Input:
 		t := strings.ToLower(n.Attr("type"))
 		switch t {
@@ -579,6 +617,9 @@ func (b *builder) replaced(n *dom.Node, s *style.Style) *Replaced {
 			return &Replaced{Control: t, DefaultW: 50, DefaultH: 27}
 		}
 		r := &Replaced{Control: "input", Label: n.Attr("value")}
+		if v, ok := b.shown(n, s); ok {
+			r.Label = v
+		}
 		if r.Label == "" && n.Attr("placeholder") != "" {
 			r.Label, r.Placeholder = n.Attr("placeholder"), true
 		}
@@ -588,36 +629,58 @@ func (b *builder) replaced(n *dom.Node, s *style.Style) *Replaced {
 		return r
 	case atom.Textarea:
 		r := &Replaced{Control: "textarea", Label: n.TextContent()}
+		if v, ok := b.shown(n, s); ok {
+			r.Label = v
+		}
 		if r.Label == "" && n.Attr("placeholder") != "" {
 			r.Label, r.Placeholder = n.Attr("placeholder"), true
 		}
 		return r
 	case atom.Select:
 		r := &Replaced{Control: "select"}
-		var first, sel string
+		var labels []string
+		seen, longest, sel, chosen := map[string]bool{}, 0, "", false
+		now, live := b.shown(n, s)
 		n.Walk(func(o *dom.Node) bool {
-			if o.Is(atom.Option) {
-				t := strings.Join(strings.Fields(o.TextContent()), " ")
-				if first == "" {
-					first = t
-				}
-				if o.HasAttr("selected") && sel == "" {
-					sel = t
-				}
-				if len(t) > len(r.Label) {
-					r.Label = t // the widest sizes it
-				}
+			if !o.Is(atom.Option) {
+				return true
+			}
+			t := strings.Join(strings.Fields(o.TextContent()), " ")
+			value := t
+			if l := o.Attr("label"); l != "" {
+				t = l
+			}
+			if o.HasAttr("value") {
+				value = o.Attr("value")
+			}
+			if len(labels) == 0 {
+				sel = t
+			}
+			if live && value == now || !live && !chosen && o.HasAttr("selected") {
+				sel, chosen, live = t, true, false
+			}
+			if !seen[t] {
+				seen[t] = true
+				labels = append(labels, t)
+				longest = max(longest, utf8.RuneCountInString(t))
 			}
 			return true
 		})
-		r.Placeholder = false
-		if sel == "" {
-			sel = first
-		}
-		r.Label = sel + "\x00" + r.Label
+		// The widest sizes it: one of the longer ones.
+		labels = slices.DeleteFunc(labels, func(t string) bool { return utf8.RuneCountInString(t)*2 < longest })
+		r.Label = sel + "\x00" + strings.Join(labels, "\x00")
 		return r
 	}
 	return nil
+}
+
+// shown is what a control sized by its contents shows now, if that's not
+// what its markup says.
+func (b *builder) shown(n *dom.Node, s *style.Style) (string, bool) {
+	if b.valueOf == nil || !fieldSized(s) {
+		return "", false
+	}
+	return b.valueOf(n)
 }
 
 // ------------------------------------------------------------ counters --
@@ -965,6 +1028,13 @@ func fontStyleWith(f style.Font, web func(string) string) text.Style {
 	st.Weight = fontWeight(f.Weight)
 	st.NoSynth = f.NoSynth & (style.NoSynthWeight | style.NoSynthStyle) // (the same bits)
 	return st
+}
+
+// FontUnits measures a font with ts (web: the page's web fonts, as in
+// fontStyleWith).
+func FontUnits(ts *text.System, f style.Font, web func(string) string) style.FontUnits {
+	m := ts.Metrics(fontStyleWith(f, web))
+	return style.FontUnits{Ch: m.Zero, Ex: m.XHeight, Cap: m.CapHeight, Ic: f.Size, Normal: round(m.Ascent) + round(m.Descent) + round(m.Gap)}
 }
 
 func isSpace(r rune) bool { return r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '\f' }

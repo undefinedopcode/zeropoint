@@ -73,6 +73,16 @@ var noscriptOnce = sync.OnceValue(func() *css.Sheet { return css.Parse("noscript
 // scripts run) and the page's.
 func (z *Zero) newStyler(d *zeroDoc, w, h float32, dark bool, get style.Fetch) *style.Styler {
 	st := style.New(z.env(w, h, dark))
+	st.Metrics = func(f *style.Font) (style.FontUnits, bool) {
+		if z.viewTS == nil {
+			return style.FontUnits{}, false
+		}
+		var web func(string) string
+		if d.fonts != nil {
+			web = d.fonts.webFont
+		}
+		return layout.FontUnits(z.viewTS, *f, web), true
+	}
 	if z.scripts {
 		st.AddSheet(noscriptOnce(), style.UA, nil, "")
 	}
@@ -82,6 +92,7 @@ func (z *Zero) newStyler(d *zeroDoc, w, h float32, dark bool, get style.Fetch) *
 	old := d.styler
 	if old != nil && d.dom.Styles == old {
 		st.Reuse(old) // (the same document's, its sheets changed)
+		st.MetricsUsed = old.MetricsUsed
 	} else {
 		old = nil
 	}
@@ -245,7 +256,7 @@ func (z *Zero) scriptLayout() {
 	}
 	d := z.cur
 	// (styled since, by scriptStyled: what changed is in Changes)
-	if !e.domDirty && !d.fontsDue() && !d.motion.unshown() && d.dom.Root.Dirty&dom.ChildStyleDirty == 0 && (z.page == nil || z.page.Restyle(d.styler.Changes)) {
+	if !e.domDirty && z.laidW >= 0 && !d.fontsDue() && !d.motion.unshown() && d.dom.Root.Dirty&dom.ChildStyleDirty == 0 && (z.page == nil || z.page.Restyle(d.styler.Changes)) {
 		clear(d.styler.Changes)
 		d.styler.Changes = d.styler.Changes[:0]
 		return

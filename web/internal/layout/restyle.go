@@ -175,9 +175,9 @@ func paintOnly(a, b *style.Style) bool {
 		s.Background, s.BoxShadow, s.Outline, s.OutlineOffset = style.Background{}, nil, style.BorderSide{}, 0
 		s.TextDecoration = style.TextDecoration{}
 		s.Opacity, s.ZIndex, s.ZAuto = 0, 0, false
-		// Transforms and filters make containing blocks for what's fixed
-		// inside: having one or not counts.
-		if len(s.Transforms) > 0 || len(s.Filters) > 0 || s.Perspective > 0 || s.Preserve3D {
+		// Holding what's fixed inside, or not, counts (transforms,
+		// filters).
+		if HoldsFixed(s) {
 			s.Custom = transformed
 		}
 		s.Transforms, s.Transform, s.Translate, s.Rotate, s.Scale, s.TransformOwn, s.Individual = nil, nil, nil, nil, nil, 0, [3]*style.TransformFn{}
@@ -221,7 +221,7 @@ func paintProps(props []string, a, b *style.Style) (deco, ok bool) {
 		}
 	}
 	// Having a transform or a filter or not counts (paintOnly).
-	if (len(a.Transforms) > 0 || len(a.Filters) > 0) != (len(b.Transforms) > 0 || len(b.Filters) > 0) {
+	if HoldsFixed(a) != HoldsFixed(b) {
 		return false, false
 	}
 	return deco, true

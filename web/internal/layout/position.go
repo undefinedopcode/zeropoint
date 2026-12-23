@@ -1,6 +1,11 @@
 package layout
 
-import "github.com/undefinedopcode/zeropoint/web/internal/style"
+import (
+	"strings"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
+)
 
 // Positioning. Relatively positioned boxes are moved by their insets as
 // they're placed; absolutely positioned ones are laid out once the
@@ -57,20 +62,97 @@ func inlineShift(x *Box, cbW float32) (dx, dy float32) {
 }
 
 // containingBlock is the box an absolutely positioned box is placed in:
-// the nearest positioned ancestor (nil: the viewport).
+// the nearest ancestor that's positioned (for a fixed one, no matter) or
+// holds what's fixed in it (nil: the viewport).
 func containingBlock(b *Box) *Box {
 	if b.foreign != nil {
 		return b.foreign
 	}
-	if b.Style.Position == "fixed" {
-		return nil
+	if b.Node != nil && b.Node.State&(dom.Modal|dom.PopoverOpen|dom.Fullscreen) != 0 && !b.Anonymous {
+		return nil // (in the top layer: whatever it's in)
 	}
+	fixed := b.Style.Position == "fixed"
 	for a := b.Parent; a != nil; a = a.Parent {
-		if a.Style != nil && a.Style.Positioned() && !a.Anonymous {
+		if a.Style == nil || a.Anonymous && !skips(a) {
+			continue
+		}
+		if !fixed && a.Style.Positioned() || a.Kind != Inline && HoldsFixed(a.Style) && !(a.Parent == nil && len(a.Style.Transforms) == 0) {
 			return a
 		}
 	}
 	return nil
+}
+
+// viewFixed says whether b is fixed in the viewport (not in an ancestor
+// that holds what's fixed).
+func viewFixed(b *Box) bool {
+	return b.Style != nil && b.Style.Position == "fixed" && b.Kind != Inline && containingBlock(b) == nil
+}
+
+// HoldsFixed says whether a box styled s (not an inline one) is the
+// containing block of what's fixed, or absolutely positioned, in it: as
+// transformed boxes are, and filtered, contained ones.
+func HoldsFixed(s *style.Style) bool {
+	if len(s.Transforms) > 0 || s.Perspective > 0 || s.Preserve3D || len(s.Filters) > 0 || hasBackdrop(s) ||
+		containContext(s.Contain) || s.ContentVisibility == "auto" || s.ContentVisibility == "hidden" {
+		return true
+	}
+	if s.WillChange {
+		for _, p := range strings.Split(s.WillChangeText, ",") {
+			switch strings.TrimSpace(strings.ToLower(p)) {
+			case "transform", "translate", "rotate", "scale", "filter", "backdrop-filter", "perspective",
+				"transform-style", "contain", "offset-path":
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasBackdrop(s *style.Style) bool {
+	return len(s.BackdropFilter) > 0 && !strings.EqualFold(s.BackdropFilter[0].Value, "none")
+}
+
+// cbRect is the rectangle an absolutely positioned box is placed in, in
+// a view w by h: its containing block's padding box, or, in a grid
+// container that's its parent, the grid area it says (whose edges, where
+// it doesn't, are the padding box's).
+func cbRect(b *Box, w, h float32) (cx, cy, cw, ch float32) {
+	cb := containingBlock(b)
+	if cb == nil {
+		cw, ch = w, h
+	} else {
+		cx, cy, cw, ch = paddingBox(cb)
+		if g := cb.lines; g != nil && b.Parent == cb {
+			cx, cw = g[0].span(b, 0, cb.X, cx, cw)
+			cy, ch = g[1].span(b, 1, cb.Y, cy, ch)
+		}
+	}
+	if b.vstyle != nil {
+		cx, cy, cw, ch = rectIn(b.Parent, cb, cx, cy, cw, ch)
+	}
+	return cx, cy, cw, ch
+}
+
+// rectIn is a rectangle in box to's coordinates (nil: the page's) in
+// those of a, in it, inside the turned blocks (vertical.go) between.
+func rectIn(a, to *Box, x, y, w, h float32) (float32, float32, float32, float32) {
+	for a != nil && a != to && !a.vwrap {
+		a = a.Parent
+	}
+	if a == nil || a == to {
+		return x, y, w, h
+	}
+	x, y, w, h = rectIn(a.Parent, to, x, y, w, h)
+	if a.clockwise() {
+		return a.X + y - a.Y, a.Y + a.W - (x + w - a.X), h, w
+	}
+	return a.X + a.H - (y + h - a.Y), a.Y + x - a.X, h, w
+}
+
+// clockwise says which way turned block b is turned.
+func (b *Box) clockwise() bool {
+	return b.Style == nil || len(b.Style.Transforms) == 0 || b.Style.Transforms[0].N[0] > 0
 }
 
 // paddingBox is a placed box's padding box; an inline box's is round its
@@ -139,10 +221,7 @@ func (l *Layout) positioned(p *Page) {
 		if b.foreign != nil {
 			placeForeign(b)
 		}
-		cx, cy, cw, ch := float32(0), float32(0), p.W, p.H
-		if cb := containingBlock(b); cb != nil {
-			cx, cy, cw, ch = paddingBox(cb)
-		}
+		cx, cy, cw, ch := cbRect(b, p.W, p.H)
 		l.absolute(b, cx, cy, max(0, cw), max(0, ch))
 	}
 }
@@ -150,6 +229,10 @@ func (l *Layout) positioned(p *Page) {
 // absolute lays out an absolutely positioned box in a containing block
 // (cx, cy, cw, ch), from its static position, and places it.
 func (l *Layout) absolute(b *Box, cx, cy, cw, ch float32) {
+	if p := b.Parent; p != nil && p.lines != nil && containingBlock(b) == p {
+		// (from its grid area, not the content box)
+		b.sx, b.sy, b.staticSpace = cx, cy, [2]float32{cw, ch}
+	}
 	if anchored(b.Style) {
 		l.anchoredAbsolute(b, cx, cy, cw, ch)
 		return
@@ -181,40 +264,83 @@ func (l *Layout) absoluteIn(b *Box, cx, cy, cw, ch float32) {
 		top, tok = b.sy-cy, true
 	}
 
-	// The width, and the horizontal margins left auto.
-	var w float32
-	switch {
+	// How it's aligned in the room its insets leave, if they say both.
+	cbRTL := false
+	if cb := containingBlock(b); cb != nil && cb.Style != nil {
+		cbRTL = cb.Style.Direction == "rtl"
+	}
+	lr := inLR(b)
+	var at [2]float32
+	var says, unsafe [2]bool
+	if lok && rok {
+		at[0], says[0], unsafe[0] = selfAlign(s.JustifySelf, cbRTL, s.Direction == "rtl")
+	}
+	if tok && bok {
+		at[1], says[1], unsafe[1] = selfAlign(s.AlignSelf, lr, lr)
+	}
+	stretch := func(v string) bool { return lastWord(v) == "stretch" }
+	room := cw - left - right - b.M[1] - b.M[3] - hz
+	roomH := max(0, ch-top-bottom-b.M[0]-b.M[2]-vt)
+	b.roomH = &roomH
+	defer func() { b.roomH = nil }()
+	fillW := lok && rok && s.Width.IsAuto() && !s.Width.IsCalcSize() && !says[0] && (!isTable(b) || stretch(s.JustifySelf))
+
+	// The height, if it's known before the content.
+	fh := float32(-1)
+	ratio := b.Replaced == nil && s.AspectRatio > 0
+	switch v := usedHeight(b, s.Height, ch); {
 	case b.Replaced != nil:
-		w, _ = l.replacedSize(b, cw, ch)
-	case s.Width.Kind == style.Fixed:
-		w = contentSize(b, s.Width, cw, true)
-	case lok && rok && s.Width.IsAuto():
-		w = cw - left - right - b.M[1] - b.M[3] - hz
-	default:
-		mn, mx := l.preferred(b)
-		avail := cw - b.M[1] - b.M[3] - hz
-		if lok {
-			avail -= left
-		}
-		if rok {
-			avail -= right
-		}
-		switch s.Width.Kind {
-		case style.MinContent:
-			w = mn
-		case style.MaxContent:
-			w = mx
-		default:
-			w = min(max(mn, avail), mx)
+	case definite(v, ch):
+		fh = contentSize(b, v, ch, false)
+	case tok && bok && s.Height.IsAuto() && !s.Height.IsCalcSize() && !says[1] && (!isTable(b) || stretch(s.AlignSelf)) &&
+		(!ratio || stretch(s.AlignSelf) || !fillW && s.Width.IsAuto()):
+		fh = roomH
+	}
+	if tok && bok && !says[1] && s.Height.Kind == style.Auto && s.Height.IsCalcSize() {
+		// (calc-size(auto, …): auto is the room)
+		if v, ok := s.Height.CalcSize(roomH+boxAdd(b, false), ch); ok {
+			fh = max(0, v-boxAdd(b, false))
 		}
 	}
-	if b.Replaced == nil {
-		if s.MaxWidth.Kind == style.Fixed {
-			w = min(w, contentSize(b, s.MaxWidth, cw, true))
+	if fh >= 0 {
+		fh = l.clampH(b, fh, ch)
+	}
+	if b.Replaced != nil && (lok && rok && fillW && stretch(s.JustifySelf) || tok && bok && s.Height.IsAuto() && stretch(s.AlignSelf)) {
+		// (stretched, it fills the room; otherwise it's its own size)
+		st := *s
+		if lok && rok && fillW && stretch(s.JustifySelf) {
+			st.Width = style.Px(max(0, room) + boxAdd(b, true))
 		}
-		if s.MinWidth.Kind == style.Fixed {
-			w = max(w, contentSize(b, s.MinWidth, cw, true))
+		if tok && bok && s.Height.IsAuto() && stretch(s.AlignSelf) {
+			st.Height = style.Px(roomH + boxAdd(b, false))
 		}
+		own := b.Style
+		b.Style = &st
+		defer func() { b.Style = own }()
+	}
+
+	// The width, and the horizontal margins left auto.
+	var w float32
+	if b.Replaced != nil {
+		w, _ = l.replacedSize(b, cw, ch)
+	} else {
+		v := l.usedWidth(b, s.Width, cw, room, true)
+		if lok && rok && !says[0] && s.Width.Kind == style.Auto {
+			if c, ok := s.Width.CalcSize(max(0, room)+boxAdd(b, true), cw); ok {
+				v = style.Px(c)
+			}
+		}
+		switch {
+		case v.Kind == style.Fixed:
+			w = contentSize(b, v, cw, true)
+		case fillW:
+			w = ratioLimits(b, room, ch)
+		case ratio && fh >= 0:
+			w = l.ratioFloor(b, ratioWidth(b, fh))
+		default:
+			w = ratioLimits(b, l.fitWidth(b, cw, room), ch)
+		}
+		w = l.clampW(b, w, cw, room)
 	}
 	w = max(0, w)
 	if lok && rok {
@@ -224,6 +350,8 @@ func (l *Layout) absoluteIn(b *Box, cx, cy, cw, ch float32) {
 		case la && ra:
 			if free >= 0 {
 				b.M[3], b.M[1] = free/2, free/2
+			} else if cbRTL {
+				b.M[3] = free
 			} else {
 				b.M[1] = free
 			}
@@ -231,6 +359,8 @@ func (l *Layout) absoluteIn(b *Box, cx, cy, cw, ch float32) {
 			b.M[3] = free
 		case ra:
 			b.M[1] = free
+		default:
+			left += alignIn(free, at[0], unsafe[0], left, right, cbRTL)
 		}
 	}
 	if !lok {
@@ -240,18 +370,6 @@ func (l *Layout) absoluteIn(b *Box, cx, cy, cw, ch float32) {
 		left += (b.staticSpace[0] - (w + hz + b.M[1] + b.M[3])) * b.staticAlign[0]
 	}
 
-	// The height, if it's known before the content.
-	fh := float32(-1)
-	switch {
-	case b.Replaced != nil:
-	case definite(s.Height, ch):
-		fh = contentSize(b, s.Height, ch, false)
-	case tok && bok && s.Height.IsAuto():
-		fh = max(0, ch-top-bottom-b.M[0]-b.M[2]-vt)
-	}
-	if fh >= 0 {
-		fh = l.clampH(b, fh, ch)
-	}
 	b.forced = &[2]float32{-1, fh}
 	if b.Replaced == nil {
 		b.forced[0] = w
@@ -274,6 +392,8 @@ func (l *Layout) absoluteIn(b *Box, cx, cy, cw, ch float32) {
 			b.M[0] = free
 		case ba:
 			b.M[2] = free
+		default:
+			top += alignIn(free, at[1], unsafe[1], top, bottom, lr)
 		}
 	}
 	if !tok {
@@ -286,6 +406,34 @@ func (l *Layout) absoluteIn(b *Box, cx, cy, cw, ch float32) {
 	place(b, 0, 0)
 }
 
+// inLR says whether absolutely positioned b is in a vertical-lr flow
+// (turned, its start is at the bottom: what's in the flow is flipped
+// before b is laid out).
+func inLR(b *Box) bool {
+	for q := b.Parent; q != nil; q = q.Parent {
+		if q.vwrap {
+			return q.Parent != nil && q.Parent.Style != nil && q.Parent.Style.WritingMode == "vertical-lr"
+		}
+	}
+	return false
+}
+
+// alignIn is how far along a box goes in the room its insets (before and
+// after) leave it, free of it left over: at says where. Unless it may
+// overflow, it's kept in the containing block, its start edge (the far
+// one if rev) at the least.
+func alignIn(free, at float32, unsafe bool, before, after float32, rev bool) float32 {
+	d := free * at
+	if unsafe || free >= 0 {
+		return d
+	}
+	lo, hi := min(0, -before), max(free, free+after)
+	if rev {
+		return min(max(d, lo), hi)
+	}
+	return max(min(d, hi), lo)
+}
+
 // UsedInsets are absolutely positioned box b's insets as laid out (top,
 // right, bottom, left: from its containing block's padding box to its
 // margin box), for an auto inset's resolved value. Not ok for a box
@@ -294,11 +442,25 @@ func (pg *Page) UsedInsets(b *Box) ([4]float32, bool) {
 	if b == nil || b.Style == nil || !isAbs(b) {
 		return [4]float32{}, false
 	}
-	cx, cy, cw, ch := float32(0), float32(0), pg.W, pg.H
-	if cb := containingBlock(b); cb != nil {
-		cx, cy, cw, ch = paddingBox(cb)
-	}
+	cx, cy, cw, ch := cbRect(b, pg.W, pg.H)
 	x0, y0 := b.X-b.M[3], b.Y-b.M[0]
 	x1, y1 := b.X+b.W+b.M[1], b.Y+b.H+b.M[2]
-	return [4]float32{y0 - cy, cx + cw - x1, cy + ch - y1, x0 - cx}, true
+	in := [4]float32{y0 - cy, cx + cw - x1, cy + ch - y1, x0 - cx}
+	if b.vstyle != nil {
+		// (as its own style has the sides: swapStyle)
+		for a := b.Parent; a != nil; a = a.Parent {
+			if a.vwrap {
+				by := 3
+				if a.clockwise() {
+					by = 1
+				}
+				got := in
+				for i := range 4 {
+					in[(i+by)%4] = got[i]
+				}
+				break
+			}
+		}
+	}
+	return in, true
 }

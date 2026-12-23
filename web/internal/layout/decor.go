@@ -658,6 +658,9 @@ func (pt *painter) borders(x, y, w, h float32, b *Box, start, end bool) {
 			sd[1] = side{}
 		}
 	}
+	if s.BorderImage != nil && w > 0 && h > 0 && pt.borderImage(x, y, w, h, b, sd) {
+		return
+	}
 	if !any || w <= 0 || h <= 0 {
 		return
 	}

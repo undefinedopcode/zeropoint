@@ -15,7 +15,7 @@ import (
 
 // nSaid and nSaidInh are how many slots Style.Said and SaidInh have.
 const (
-	nSaid    = 64
+	nSaid    = 80
 	nSaidInh = 16
 )
 
@@ -749,6 +749,13 @@ func init() {
 // longhands' (get).
 func saidShorthand(p string, get func(string) string) (string, bool) {
 	switch p {
+	case "border-image":
+		return borderImageText(get, true), true
+	case "-webkit-mask-box-image":
+		if get(boxLongs[0]) == "none" {
+			return "none", true
+		}
+		return borderImageText(func(l string) string { return get(strings.Replace(l, "border-image", p, 1)) }, false), true
 	case "container":
 		n, t := get("container-name"), get("container-type")
 		if t == "normal" {

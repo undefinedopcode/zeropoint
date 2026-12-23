@@ -1034,38 +1034,25 @@ func init() {
 	}, field(func(s *Style) *int { return &s.Order }))
 	align := func(name, init string, get func(*Style) *string) {
 		reg(name, false, init, func(c *computer, v []css.Token) bool {
-			// Keep the keywords, minus overflow safety and "legacy".
-			var ks []string
-			for _, t := range v {
-				switch {
-				case t.Kind == css.Whitespace:
-				case t.Kind == css.Ident:
-					k := strings.ToLower(t.Value)
-					if k == "safe" || k == "unsafe" || k == "legacy" {
-						continue
-					}
-					ks = append(ks, k)
-				default:
-					return false
-				}
-			}
-			if len(ks) == 0 {
-				if kw(v) == "legacy" {
-					*get(c.s) = "normal"
-					return true
-				}
+			k, ok := alignValue(name, v)
+			if !ok {
 				return false
 			}
-			k := strings.Join(ks, " ")
-			switch k {
-			case "first baseline":
-				k = "baseline"
-			case "-webkit-box", "-webkit-center":
-				k = "center"
+			if k == "legacy" {
+				k = "normal"
 			}
 			*get(c.s) = k
 			return true
 		}, field(get))
+		canonical[name] = func(v []css.Token) (string, bool) {
+			k, ok := alignValue(name, v)
+			for _, t := range v {
+				if strings.HasPrefix(kw([]css.Token{t}), "flow-") {
+					k = strings.Replace(k, "flex-", "flow-", 1)
+				}
+			}
+			return k, ok
+		}
 	}
 	align("justify-content", "normal", func(s *Style) *string { return &s.JustifyContent })
 	align("justify-items", "normal", func(s *Style) *string { return &s.JustifyItems })

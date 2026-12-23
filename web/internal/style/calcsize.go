@@ -6,10 +6,11 @@ import (
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
 )
 
-// calcSize reads calc-size(basis, calculation). Layout takes it as its
-// basis (a keyword's size, as for calc-size(auto, size)), its computed
-// value as written, the calculation's terms in canonical order; with a
-// length for its basis, size is that length and it's a calc().
+// calcSize reads calc-size(basis, calculation): a length of its basis's
+// kind (for a keyword), what's calculated from the basis's size (layout's
+// to know: CalcSize) being its expr. Its computed value is as written,
+// the calculation's terms in canonical order; with a length for its basis,
+// size is that length and it's a calc().
 func (u *units) calcSize(ts []css.Token, o lengthOpts) (Length, bool) {
 	args, end := css.Block(ts, 0)
 	if len(css.TrimWS(ts[end:])) != 0 {
@@ -28,7 +29,7 @@ func (u *units) calcSize(ts []css.Token, o lengthOpts) (Length, bool) {
 	switch k := kw(basis); k {
 	case "any":
 		b, bText = Length{Kind: Auto}, "any"
-	case "auto", "min-content", "max-content", "fit-content", "content":
+	case "auto", "min-content", "max-content", "fit-content", "content", "stretch":
 		if k == "auto" && o&allowAuto == 0 {
 			return Length{}, false // (max-width's and the like: no auto)
 		}
@@ -40,6 +41,8 @@ func (u *units) calcSize(ts []css.Token, o lengthOpts) (Length, bool) {
 			b.Kind = MaxContent
 		case "fit-content":
 			b.Kind = FitContent
+		case "stretch":
+			b.Kind = Stretch
 		}
 	default:
 		if len(basis) > 0 && basis[0].Kind == css.Function && strings.EqualFold(basis[0].Value, "calc-size") {
@@ -56,41 +59,71 @@ func (u *units) calcSize(ts []css.Token, o lengthOpts) (Length, bool) {
 			b, bText = l, l.String()
 		}
 	}
-	// The calculation: size stands for the basis. Checked as a calc()
-	// with size as 0px (any: size isn't allowed).
-	sub := make([]css.Token, 0, len(calc))
-	for _, t := range calc {
-		if t.Kind == css.Ident && strings.EqualFold(t.Value, "size") {
-			if bText == "any" {
-				return Length{}, false
-			}
-			t = css.Token{Kind: css.Dimension, Num: 0, Unit: "px"}
-		}
-		sub = append(sub, t)
+	// The calculation: size stands for the basis (any: it isn't allowed).
+	var size *expr
+	switch {
+	case bText == "any":
+	case b.Kind != Fixed && b.expr != nil:
+		size = b.expr.args[0] // (another calc-size(): its calculation)
+	case b.Kind != Fixed:
+		size = &expr{op: 'S'}
+	case b.expr != nil:
+		size = b.expr
+	default:
+		size = &expr{op: 'v', v: val{kind: kLength, px: float64(b.Px), pct: float64(b.Pct)}}
 	}
-	calcFn := append([]css.Token{{Kind: css.Function, Value: "calc"}}, sub...)
-	calcFn = append(calcFn, css.Token{Kind: css.RParen})
-	if _, ok := u.parseLength(calcFn, allowPct|allowNeg); !ok {
-		return Length{}, false
+	p := &mathParser{u: u, size: size}
+	e, ok := p.sum(calc)
+	if !ok || e.kind() != kLength {
+		if v, fok := e.foldOK(ok); !fok || v.kind != kNumber || v.n != 0 {
+			return Length{}, false
+		}
+		e = &expr{op: 'v', v: val{kind: kLength}}
 	}
 	text := "calc-size(" + bText + ", " + sizeTerms(calc) + ")"
-	if b.Kind == Fixed && b.expr == nil {
+	if b.Kind == Fixed && b.expr == nil && b.Pct == 0 {
 		// size is the length: the calculation's value.
-		calc = append([]css.Token(nil), calc...) // (the value's own are kept)
-		for i, t := range calc {
-			if t.Kind == css.Ident && strings.EqualFold(t.Value, "size") {
-				calc[i] = css.Token{Kind: css.Dimension, Num: float64(b.Px), Unit: "px"}
-				if b.Pct != 0 {
-					return Length{}, false // (a percentage basis: not folded)
-				}
-			}
+		if v, ok := e.fold(); ok && v.pct == 0 {
+			return Px(max(0, float32(v.px))), true
 		}
-		calcFn = append([]css.Token{{Kind: css.Function, Value: "calc"}}, calc...)
-		calcFn = append(calcFn, css.Token{Kind: css.RParen})
-		return u.parseLength(calcFn, allowPct|allowNeg)
 	}
-	b.expr = &expr{op: 'z', step: text}
+	b.expr = &expr{op: 'z', step: text, args: []*expr{e}}
 	return b, true
+}
+
+func (e *expr) foldOK(ok bool) (val, bool) {
+	if !ok {
+		return val{}, false
+	}
+	return e.fold()
+}
+
+// CalcSize is calc-size() l's calculation, size being what its basis
+// came to and percentages of base; not ok if l isn't one of a keyword.
+func (l Length) CalcSize(size, base float32) (float32, bool) {
+	if l.Kind == Fixed || l.expr == nil || l.expr.op != 'z' {
+		return 0, false
+	}
+	v, ok := l.expr.args[0].withSize(size).eval(max(0, base))
+	return max(0, float32(v.px)), ok
+}
+
+// IsCalcSize says whether l is a calc-size() of a keyword.
+func (l Length) IsCalcSize() bool { return l.Kind != Fixed && l.expr != nil && l.expr.op == 'z' }
+
+func (e *expr) withSize(size float32) *expr {
+	if e.op == 'S' {
+		return &expr{op: 'v', v: val{kind: kLength, px: float64(size)}}
+	}
+	if len(e.args) == 0 {
+		return e
+	}
+	c := *e
+	c.args = make([]*expr, len(e.args))
+	for i, a := range e.args {
+		c.args[i] = a.withSize(size)
+	}
+	return &c
 }
 
 // sizeTerms is a calc-size() calculation as computed: a sum's terms with

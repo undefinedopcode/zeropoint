@@ -1510,6 +1510,9 @@ func (e *scriptEnv) setupElement(el, html *sobek.Object) {
 		return sobek.Undefined()
 	})
 	e.acc(html, "offsetParent", func(n *dom.Node) any {
+		if _, ok := e.rect(n); !ok {
+			return nil // (not shown)
+		}
 		if p := offsetParent(n); p != nil {
 			return p
 		}
@@ -1922,16 +1925,8 @@ func (cs *computedStyle) value(prop string) string {
 			cs.e.rect(cs.n) // laid out
 			if z := cs.e.envOf(cs.n).z; z.page != nil {
 				if b := z.page.BoxOf(cs.n); b != nil {
-					ts := b.Tracks[0]
-					if prop == "grid-template-rows" {
-						ts = b.Tracks[1]
-					}
-					if len(ts) > 0 {
-						out := make([]string, len(ts))
-						for i, t := range ts {
-							out[i] = zpx(t)
-						}
-						return strings.Join(out, " ")
+					if v := b.TrackText(prop == "grid-template-rows", zpx); v != "" {
+						return v
 					}
 				}
 			}
@@ -2100,28 +2095,6 @@ func (cs *computedStyle) Delete(k string) bool {
 // (and what else the page put on it).
 func (cs *computedStyle) Keys() []string {
 	return styleOwnKeys(len(style.ComputedNames()), cs.extra)
-}
-
-// offsetParent is n's offsetParent: the nearest positioned ancestor, or
-// table cell or table when n's not positioned, or body; nil for a fixed
-// element (or one out of the tree).
-func offsetParent(n *dom.Node) *dom.Node {
-	if c := style.Of(n); c != nil && c.Position == "fixed" {
-		return nil
-	}
-	static := true
-	if c := style.Of(n); c != nil && c.Position != "static" {
-		static = false
-	}
-	for p := n.Parent; p != nil && p.Type == dom.ElementNode; p = p.Parent {
-		if c := style.Of(p); c != nil && c.Position != "static" || p.Is(atom.Body) {
-			return p
-		}
-		if static && (p.Is(atom.Td) || p.Is(atom.Th) || p.Is(atom.Table)) {
-			return p
-		}
-	}
-	return nil
 }
 
 // equalNodes is isEqualNode: the same kind of node, name, namespace,

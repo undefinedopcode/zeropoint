@@ -21,6 +21,7 @@ const (
 	MinContent
 	MaxContent
 	FitContent
+	Stretch // stretch, -webkit-fill-available: fills its containing block
 	// Normal is gaps' and line-height's normal.
 	Normal
 )
@@ -84,6 +85,11 @@ func (l Length) String() string {
 		return "max-content"
 	case FitContent:
 		return "fit-content"
+	case Stretch:
+		if l.pct {
+			return "-webkit-fill-available"
+		}
+		return "stretch"
 	case Normal:
 		return "normal"
 	}
@@ -121,6 +127,12 @@ type units struct {
 	ch, ex  float64 // the width of "0" and the height of "x"
 	lh      float64 // line height in px
 	rlh     float64
+	// lhNormal and rlhNormal: they're of line-height: normal, the font's
+	// own (fu's; lh and rlh are estimates).
+	lhNormal, rlhNormal bool
+	// fu, if set, measures the element's font, or the root's (else ch and
+	// ex say, and estimates do).
+	fu func(root bool) FontUnits
 	// cq are a hundredth of the width and height container units are of
 	// (nil: the viewport's).
 	cq   func() (w, h float64)
@@ -135,6 +147,35 @@ func (u *units) z(n float64) float64 {
 	return n
 }
 
+// font is n of a unit that's of a font.
+func (u *units) font(n float64, unit string) float64 {
+	of, root := strings.CutPrefix(unit, "r")
+	switch {
+	case unit == "lh" && (u.fu == nil || !u.lhNormal):
+		return n * u.lh
+	case unit == "rlh" && (u.fu == nil || !u.rlhNormal):
+		return n * u.rlh
+	}
+	f := FontUnits{Ch: float32(u.ch), Ex: float32(u.ex), Cap: float32(u.em * 0.7), Ic: float32(u.em)}
+	if u.fu != nil {
+		f = u.fu(root)
+	} else if root {
+		k := float32(u.rem / max(u.em, 1))
+		f.Ch, f.Ex, f.Cap, f.Ic = f.Ch*k, f.Ex*k, f.Cap*k, f.Ic*k
+	}
+	switch of {
+	case "ex":
+		return n * float64(f.Ex)
+	case "ch":
+		return n * float64(f.Ch)
+	case "cap":
+		return n * float64(f.Cap)
+	case "ic":
+		return n * float64(f.Ic)
+	}
+	return n * float64(f.Normal)
+}
+
 func (u *units) abs(n float64, unit string) (float64, bool) {
 	switch unit {
 	case "px":
@@ -143,24 +184,8 @@ func (u *units) abs(n float64, unit string) (float64, bool) {
 		return n * u.em, true
 	case "rem":
 		return n * u.rem, true
-	case "ex":
-		return n * u.ex, true
-	case "rex":
-		return n * u.ex * u.rem / max(u.em, 1), true
-	case "ch":
-		return n * u.ch, true
-	case "rch":
-		return n * u.ch * u.rem / max(u.em, 1), true
-	case "cap":
-		return n * u.em * 0.7, true
-	case "rcap":
-		return n * u.rem * 0.7, true
-	case "ic", "ric":
-		return n * u.em, true
-	case "lh":
-		return n * u.lh, true
-	case "rlh":
-		return n * u.rlh, true
+	case "ex", "rex", "ch", "rch", "cap", "rcap", "ic", "ric", "lh", "rlh":
+		return u.font(n, unit), true
 	case "vw", "svw", "lvw", "dvw", "vi", "svi", "lvi", "dvi":
 		return n * u.vw, true
 	case "vh", "svh", "lvh", "dvh", "vb", "svb", "lvb", "dvb":
@@ -238,12 +263,14 @@ func (u *units) parseLength(ts []css.Token, o lengthOpts) (Length, bool) {
 			return Length{Kind: Normal}, true
 		case o&allowContent != 0:
 			switch kw {
-			case "min-content", "-webkit-min-content", "-moz-min-content":
+			case "min-content", "-webkit-min-content":
 				return Length{Kind: MinContent}, true
-			case "max-content", "-webkit-max-content", "-moz-max-content", "intrinsic":
+			case "max-content", "-webkit-max-content":
 				return Length{Kind: MaxContent}, true
-			case "fit-content", "-webkit-fit-content", "-moz-fit-content", "-moz-available", "-webkit-fill-available", "stretch":
+			case "fit-content", "-webkit-fit-content":
 				return Length{Kind: FitContent}, true
+			case "stretch", "-webkit-fill-available":
+				return Length{Kind: Stretch, pct: kw != "stretch"}, true // (pct: by its old name)
 			}
 		}
 		return Length{}, false
@@ -376,7 +403,7 @@ type val struct {
 
 // expr is a parsed math function.
 type expr struct {
-	op   byte // 'v' a value, '+', '*', '/', 'm' min, 'M' max, 'c' clamp, 'n' negate, 's' a stepped function, 'z' calc-size() (step its text)
+	op   byte // 'v' a value, '+', '*', '/', 'm' min, 'M' max, 'c' clamp, 'n' negate, 's' a stepped function, 'z' calc-size() (step its text, args its calculation), 'S' the size in that
 	v    val
 	args []*expr
 	// step is a stepped function's name and, for round(), its strategy
@@ -388,6 +415,11 @@ type expr struct {
 }
 
 // hasPct says whether e has a percentage in it.
+// hasSize says whether e is of calc-size()'s size.
+func (e *expr) hasSize() bool {
+	return e.op == 'S' || slices.ContainsFunc(e.args, (*expr).hasSize)
+}
+
 func (e *expr) hasPct() bool {
 	if e.op == 'v' {
 		return e.v.pct != 0
@@ -427,7 +459,7 @@ func (e *expr) kind() valKind {
 		return kBad
 	case 'n':
 		return e.args[0].kind()
-	case 'a':
+	case 'a', 'S':
 		return kLength
 	}
 	k := e.args[0].kind()
@@ -445,7 +477,7 @@ func (e *expr) fold() (val, bool) {
 	switch e.op {
 	case 'v':
 		return e.v, true
-	case 'a':
+	case 'a', 'S':
 		return val{}, false // (resolved in layout)
 	case 'n':
 		v, ok := e.args[0].fold()
@@ -573,6 +605,9 @@ func (e *expr) eval(base float32) (val, bool) {
 		}
 		return e.args[0].eval(base) // (not anchored: its fallback)
 	}
+	if e.op == 'S' {
+		return val{}, false
+	}
 	if e.op == 'v' {
 		v := e.v
 		if v.kind == kLength {
@@ -625,6 +660,8 @@ func (e *expr) String() string {
 		return e.args[0].String() + " " + string(e.op) + " " + e.args[1].String()
 	case 'a':
 		return e.anc.String(e.args)
+	case 'S':
+		return "size"
 	}
 	name := map[byte]string{'m': "min", 'M': "max", 'c': "clamp"}[e.op]
 	if e.op == 's' {
@@ -665,6 +702,8 @@ type mathParser struct {
 	depth int
 	// anchors are the anchor functions allowed (allowAnchor…).
 	anchors lengthOpts
+	// size is what size stands for, in calc-size().
+	size *expr
 }
 
 func (p *mathParser) skip() {
@@ -675,7 +714,7 @@ func (p *mathParser) skip() {
 
 // sum parses a sum of products.
 func (p *mathParser) sum(ts []css.Token) (*expr, bool) {
-	sub := &mathParser{u: p.u, ts: css.TrimWS(ts), depth: p.depth + 1, anchors: p.anchors}
+	sub := &mathParser{u: p.u, ts: css.TrimWS(ts), depth: p.depth + 1, anchors: p.anchors, size: p.size}
 	if sub.depth > 32 {
 		return nil, false
 	}
@@ -790,6 +829,8 @@ func (p *mathParser) term() (*expr, bool) {
 	case css.Ident:
 		p.i++
 		switch strings.ToLower(t.Value) {
+		case "size":
+			return p.size, p.size != nil
 		case "pi":
 			return &expr{op: 'v', v: val{kind: kNumber, n: math.Pi}}, true
 		case "e":
@@ -900,7 +941,7 @@ func (p *mathParser) function(name string, inner []css.Token) (*expr, bool) {
 		if v, ok := e.fold(); ok {
 			return &expr{op: 'v', v: v}, true
 		}
-		if !e.hasPct() {
+		if !e.hasPct() && !e.hasSize() {
 			return nil, false // a step of 0
 		}
 		// round(nearest, 100% + .2px, 1px): once the percentage's base

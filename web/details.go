@@ -13,6 +13,9 @@ import (
 // <summary> child), or nil.
 func summaryDetails(n *dom.Node) *dom.Node {
 	for x := element(n); x != nil && x.Type == dom.ElementNode; x = dom.FlatParentElement(x) {
+		if x == n && x.Is(atom.Details) && x.Namespace == "" && !x.HasAttr("open") && !hasSummary(x) {
+			return x // (closed, all that shows of it is the browser's own)
+		}
 		if !x.Is(atom.Summary) || x.Namespace != "" {
 			continue
 		}
@@ -30,6 +33,16 @@ func summaryDetails(n *dom.Node) *dom.Node {
 		}
 	}
 	return nil
+}
+
+// hasSummary says whether <details> d has a summary.
+func hasSummary(d *dom.Node) bool {
+	for ch := d.FirstChild; ch != nil; ch = ch.Next {
+		if ch.Type == dom.ElementNode && ch.Is(atom.Summary) && ch.Namespace == "" {
+			return true
+		}
+	}
+	return false
 }
 
 // toggleDetails opens d, or closes it.

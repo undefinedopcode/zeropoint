@@ -1,0 +1,10 @@
+<!doctype html><style>body{margin:0;font:10px/10px monospace}#w{position:absolute;left:0;top:0;width:400px}i{display:block;font-style:normal}</style><pre id=o></pre><div id=w></div><script>
+var L=[],n=x=>+x.toFixed(2),R=(e,b)=>{var r=e.getBoundingClientRect(),q=b.getBoundingClientRect();return [r.left-q.left,r.top-q.top,r.width,r.height].map(n).join()};
+function T(name,h,all){w.innerHTML=h;var c=w.firstElementChild;L.push(name+' = '+[...c.querySelectorAll(all||'.x')].map(e=>R(e,c)).join(' ; '))}
+var X=(s,t)=>'<i class=x style="position:absolute;'+s+'">'+(t||'')+'</i>';
+for(const v of ['center','end','stretch','self-start','safe center','unsafe end','baseline','last baseline','flex-end','anchor-center','auto','normal']){
+ for(const d of ['','direction:rtl;','writing-mode:vertical-rl;'])T(v+' '+d,'<div style="position:relative;width:100px;height:60px;padding:5px;'+d+'"><div style="padding:3px">'+X('place-self:'+v,'abc')+X('place-self:'+v+';width:10px;height:6px')+X('inset:0;place-self:'+v,'abc')+X('inset:0 5px 7px 2px;place-self:'+v+';width:10px;height:6px')+X('inset:0;margin:auto;place-self:'+v+';width:10px;height:6px')+X('inset:0;margin:1px 2px 3px 4px;place-self:'+v+';width:10px;height:6px')+X('left:0;place-self:'+v+';width:10px;height:6px')+X('inset:0;width:200px;height:100px;place-self:'+v)+X('left:3px;right:4px;place-self:'+v,'abc')+X('inset:0;aspect-ratio:2;place-self:'+v)+X('inset:0;width:20px;aspect-ratio:2;place-self:'+v)+X('inset:0;direction:rtl;width:20px;place-self:'+v)+'</div></div>');
+ T('img '+v,'<div style="position:relative;width:100px;height:60px">'+'<img class=x src="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2220%22 height=%2210%22/>" style="position:absolute;inset:0;place-self:'+v+'"><button class=x style="position:absolute;inset:0;padding:0;border:0;font:inherit;place-self:'+v+'">ok</button><div class=x style="display:table;position:absolute;inset:0;place-self:'+v+'">abc</div></div>');
+}
+T('items','<div style="position:relative;width:100px;height:60px;place-items:center">'+X('inset:0','abc')+X('inset:0;width:10px;height:10px')+'</div>');
+o.textContent=L.join('\n');</script>

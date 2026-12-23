@@ -240,7 +240,7 @@ func (z *Zero) scriptLayout() {
 	}
 	d := z.cur
 	// (styled since, by scriptStyled: what changed is in Changes)
-	if !e.domDirty && !d.fontsDue() && !d.motion.unshown() && d.dom.Root.Dirty&dom.ChildStyleDirty == 0 && (z.page == nil || z.page.Restyle(d.styler.Changes)) {
+	if !e.domDirty && z.laidW >= 0 && !d.fontsDue() && !d.motion.unshown() && d.dom.Root.Dirty&dom.ChildStyleDirty == 0 && (z.page == nil || z.page.Restyle(d.styler.Changes)) {
 		clear(d.styler.Changes)
 		d.styler.Changes = d.styler.Changes[:0]
 		return

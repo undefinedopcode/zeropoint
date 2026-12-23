@@ -1,0 +1,12 @@
+border-image: linear-gradient(red, blue)
+border-image: 10 / 2 / 3 round linear-gradient(red, blue)
+border-image: calc(5 + 5)
+border-image-width: calc(1px + 5%)
+border-image-width: calc(1px - 5px)
+border-image-outset: calc(2 * 1)
+border-image-source: linear-gradient(red, blue)
+border-image-source: image-set("a.png" 1x)
+border-image-source: conic-gradient(red, blue)
+txt5 border: 1px solid red;
+mb -webkit-mask-box-image-source: url("a.png"); -webkit-mask-box-image-slice: 10 fill; -webkit-mask-box-image-width: initial; -webkit-mask-box-image-outset: initial; -webkit-mask-box-image-repeat: initial; | -webkit-mask-box-image-source,-webkit-mask-box-image-slice,-webkit-mask-box-image-width,-webkit-mask-box-image-outset,-webkit-mask-box-image-repeat | url("https://w.test/a.png") 10 fill / auto / 0 stretch
+an borderImageSource linear-gradient(red, blue) linear-gradient(blue, red) cross-fade(linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255)) 70%, linear-gradient(rgb(0, 0, 255), rgb(255, 0, 0)))

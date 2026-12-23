@@ -385,6 +385,8 @@ type Node struct {
 	// time it was laid out (not just measured), and Gutters the spaces
 	// between them.
 	Tracks, Gutters [2][]float32
+	// TrackStarts are where the tracks start, in the border box.
+	TrackStarts [2][]float32
 	// sub are a subgrid's tracks, from its parent (Style.Subgrid).
 	sub [2]*subTracks
 
@@ -595,7 +597,8 @@ func computeChild(n *Node, in input) output {
 		hide(n)
 	case len(n.Children) > 0 && n.Style.Display == Flex:
 		out = flexLayout(n, in)
-	case len(n.Children) > 0 && n.Style.Display == Grid:
+	case n.Style.Display == Grid && (len(n.Children) > 0 || n.Measure == nil && len(n.Style.Columns)+len(n.Style.Rows) > 0):
+		// (its tracks have sizes with nothing in them)
 		out = gridLayout(n, in)
 	default:
 		out = leafLayout(n, in)

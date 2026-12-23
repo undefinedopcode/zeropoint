@@ -266,6 +266,32 @@ func (fm *zform) value(f *zfield) *zvalue {
 	return v
 }
 
+// shownValue is what the field n shows now (layout.BuildWith).
+func (z *Zero) shownValue(n *dom.Node) (string, bool) {
+	if f := z.fieldAt(n); f != nil {
+		switch v := z.form.value(f); f.kind {
+		case fieldText, fieldTextArea, fieldPassword:
+			return v.text, true
+		case fieldSelect:
+			return v.choice, v.picked
+		}
+		return "", false
+	}
+	if e := z.scriptsOn(); e != nil {
+		v, ok := e.dirtyVals[n]
+		return v, ok
+	}
+	return "", false
+}
+
+// valueMoved has the page laid out again if n's sized by its value,
+// which changed.
+func (z *Zero) valueMoved(n *dom.Node) {
+	if c := style.Of(n); c != nil && c.SaidValue("field-sizing") == "content" {
+		z.laidW = -1
+	}
+}
+
 // pick picks a radio button, unpicking the others of its group.
 func (fm *zform) pick(f *zfield) {
 	for _, o := range fm.fields {
@@ -699,6 +725,7 @@ func (z *Zero) fieldEvent(e zp.Event) {
 	case zp.TextChanged:
 		if !f.readOnly && v.text != e.Text {
 			v.text = e.Text
+			z.valueMoved(f.n)
 			z.fieldChanged(f)
 		}
 		return // the field has it already
@@ -717,6 +744,7 @@ func (z *Zero) fieldEvent(e zp.Event) {
 			v.chosen[e.Value] = !v.chosen[e.Value]
 		default:
 			v.choice, v.picked = e.Value, true
+			z.valueMoved(f.n)
 		}
 	case zp.ValueChanged:
 		v.num = e.Value

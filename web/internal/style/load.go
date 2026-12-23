@@ -58,6 +58,7 @@ func DocumentBase(doc *dom.Document, docURL *url.URL) *url.URL {
 // browsers do.
 func (st *Styler) LoadDocument(doc *dom.Document, docURL *url.URL, fetch Fetch) {
 	base := DocumentBase(doc, docURL)
+	st.docBase = base
 	if doc.Quirks && !st.quirks {
 		st.quirks = true
 		st.AddSheet(quirksOnce(), UA, nil, "")

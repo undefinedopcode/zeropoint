@@ -1,0 +1,15 @@
+<!doctype html><style>body{margin:0;font:10px/10px monospace}#w{position:absolute;left:0;top:0;width:400px}i{display:block;font-style:normal}</style><pre id=o></pre><div id=w></div><script>
+var L=[],n=x=>+x.toFixed(2),R=(e,b)=>{var r=e.getBoundingClientRect(),q=b.getBoundingClientRect();return [r.left-q.left,r.top-q.top,r.width,r.height].map(n).join()};
+function T(name,h,all){w.innerHTML=h;var c=w.firstElementChild;L.push(name+' = '+[...c.querySelectorAll(all||'.x')].map(e=>R(e,c)).join(' ; '))}
+var t='aaa bbbb cc';
+for(const v of ['stretch','-webkit-fill-available','min-content','max-content','fit-content','fit-content(50px)','calc-size(auto,size - 5px)','calc-size(max-content,size + 5px)','calc-size(50%,size + 5px)','calc-size(any,33px)','-webkit-fit-content','-webkit-min-content','intrinsic','calc-size(stretch, size - 5px)','calc-size(calc-size(min-content,size + 1px), size * 2)'])for(const p of ['width','min-width','max-width','height','min-height','max-height']){
+ var q=p+':'+v;
+ T(q,'<div style="width:50px;height:80px;'+(p[0]=='m'?'':'')+'">'+['','box-sizing:border-box;padding:3px;margin:2px','float:left','position:absolute','display:inline-block','display:flex','display:table','display:grid;margin:1px 4px'].map(s=>'<div class=x style="'+s+';'+q+'">'+t+'</div>').join('')+'</div>');
+ T('it '+q,'<div style="width:90px;height:80px;display:flex;align-items:start"><div class=x style="'+q+'">'+t+'</div><div class=x style="margin:3px;'+q+'">'+t+'</div></div>');
+ T('co '+q,'<div style="width:90px;height:80px;display:flex;flex-direction:column;align-items:start"><div class=x style="'+q+'">'+t+'</div><div class=x style="margin:3px;'+q+'">'+t+'</div></div>');
+ T('gr '+q,'<div style="width:90px;height:80px;display:grid;grid-template-columns:40px 50px;place-items:start"><div class=x style="'+q+'">'+t+'</div><div class=x style="margin:3px;'+q+'">'+t+'</div></div>');
+ T('re '+q,'<div style="width:90px;height:80px"><canvas width=20 height=10 class=x style="'+q+'"></canvas><input class=x style="border:0;padding:0;font:inherit;'+q+'" size=5><button class=x style="border:0;padding:0;font:inherit;'+q+'">abc</button></div>');
+ T('abs '+q,'<div style="width:90px;height:80px;position:relative"><div class=x style="position:absolute;left:5px;top:3px;'+q+'">'+t+'</div><div class=x style="position:absolute;inset:5px;'+q+'">'+t+'</div></div>');
+ T('sh '+q,'<div style="width:90px;height:80px"><div class=x style="float:left"><div class=x style="'+q+'">'+t+'</div></div></div>');
+}
+o.textContent=L.join('\n');</script>

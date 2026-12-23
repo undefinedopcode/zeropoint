@@ -322,9 +322,8 @@ func (e *customEnv) units() (*units, bool) {
 	st, p := e.st, e.parent
 	f := p.Font
 	c := &computer{s: &Style{Inherited: p.Inherited, Reset: st.initial.Reset}, parent: p, root: e.root}
-	pch, pex := st.metrics(&p.Font)
-	c.u = units{em: float64(p.Font.Size), ch: float64(pch), ex: float64(pex), rem: float64(st.rootSize(e.root)), vw: st.env.Width / 100, vh: st.env.Height / 100, zoom: 1,
-		lh: float64(p.LineHeightPx()), rlh: float64(st.initial.LineHeight.Px(st.rootSize(false)))}
+	c.u = units{em: float64(p.Font.Size), fu: st.fontUnits(&p.Font, e.root), rem: float64(st.rootSize(e.root)), vw: st.env.Width / 100, vh: st.env.Height / 100, zoom: 1}
+	st.lines(&c.u, p.LineHeight, p.Font.Size, false)
 	c.u.cq = func() (float64, float64) { return st.containerUnits(e.n) }
 	size := false
 	lh := p.LineHeight
@@ -374,12 +373,8 @@ func (e *customEnv) units() (*units, bool) {
 	if e.root {
 		u.rem = u.em
 	}
-	u.lh = float64(lh.Px(f.Size))
-	if e.root {
-		u.rlh = u.lh
-	}
-	ch, ex := st.metrics(&f)
-	u.ch, u.ex = float64(ch), float64(ex)
+	st.lines(&u, lh, f.Size, e.root)
+	u.fu = st.fontUnits(&f, e.root)
 	e.u = &u
 	return e.u, true
 }

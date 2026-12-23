@@ -43,7 +43,7 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 	sides := [4]string{"top", "right", "bottom", "left"}
 	corners := [4]string{"top-left", "top-right", "bottom-right", "bottom-left"}
 	get := func(q string) string { v, _ := valueIn(s, q, w, h, sized); return v }
-	if v, ok := saidShorthand(p, get); ok {
+	if v, ok := saidShorthand(p, get); ok && p != "border-image" {
 		return v, true
 	}
 	four := func(f func(i int) string) string { return sides4(f(0), f(1), f(2), f(3)) }
@@ -114,6 +114,13 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 				return radius(s.Radius[i]), true
 			}
 		}
+	case "border-image-source":
+		return image(s.BorderImage), true
+	case "border-image", "-webkit-border-image":
+		if s.BorderImage == nil {
+			return "none", true
+		}
+		return borderImageText(get, false), true
 	case "border-radius":
 		hs := four(func(i int) string { return s.Radius[i][0].String() })
 		vs := four(func(i int) string { return s.Radius[i][1].String() })
@@ -292,7 +299,7 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 		}
 		return r + " " + c, true
 	case "align-content", "align-self", "justify-items", "justify-self":
-		return orInitial(*strField(s, p), p), true
+		return alignText(orInitial(*strField(s, p), p)), true
 	case "place-items", "place-self", "place-content":
 		part := strings.TrimPrefix(p, "place-")
 		a, j := get("align-"+part), get("justify-"+part)

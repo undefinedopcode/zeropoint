@@ -271,6 +271,9 @@ type Reset struct {
 	AspectRatioText string
 	// Said are the said properties' computed values (said.go), interned.
 	Said [nSaid]uint16
+	// BorderImage is border-image-source (nil: none); the rest of
+	// border-image is said (BorderImageParts).
+	BorderImage *Image
 
 	// TransformOwn is how many of Transforms are transform's own (the
 	// last ones: translate, rotate and scale's come first).

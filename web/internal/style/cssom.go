@@ -243,6 +243,7 @@ func cssomInit() {
 					parts = append(parts, "border-"+side+"-"+kind)
 				}
 			}
+			parts = append(parts, borderImageLongs...)
 		}
 		cssomLong[name] = parts
 	}
@@ -531,6 +532,36 @@ func (b *Block) shorthand(name string, lh []string, exact bool) (string, bool) {
 		return vals[0] + " " + vals[1], true
 	case "background-position", "mask-position":
 		return vals[0] + " " + vals[1], true
+	}
+	switch name {
+	case "border":
+		// (one border all round, and no border-image)
+		for i := range 12 {
+			if vals[i] != vals[i/4*4] {
+				return "", false
+			}
+		}
+		for i, l := range borderImageLongs {
+			if vals[12+i] != serial(initial(l)) {
+				return "", false
+			}
+		}
+		out := ""
+		for i, l := range []string{"border-top-width", "border-top-style", "border-top-color"} {
+			if v := vals[i*4]; v != serial(initial(l)) {
+				out += " " + v
+			}
+		}
+		if out == "" {
+			out = " " + vals[0]
+		}
+		return out[1:], true
+	case "-webkit-border-image":
+		if g := b.groups[group]; g.name != name {
+			return borderImageText(func(l string) string { return vals[slices.Index(lh, l)] }, true), !exact
+		}
+	case "border-image":
+		return borderImageText(func(l string) string { return vals[slices.Index(lh, l)] }, true), true
 	}
 	if len(lh) == 2 && logicalAxis(name) != "" {
 		if vals[0] == vals[1] {

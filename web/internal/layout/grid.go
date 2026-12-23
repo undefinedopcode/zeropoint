@@ -2,6 +2,7 @@ package layout
 
 import (
 	"slices"
+	"strings"
 
 	zl "github.com/undefinedopcode/zeropoint/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
@@ -81,8 +82,15 @@ func fixedSize(t style.TrackSize, base float32) float32 {
 }
 
 // expand is a track list with its auto repeat counted out in avail
-// (< 0: indefinite: once), with n items to fill (for auto-fit).
+// (< 0: indefinite: once), with n items to fill (for auto-fit; < 0: it
+// isn't known).
 func expand(tl style.TrackList, avail, gap float32, n int) ([]zl.Track, [][]string) {
+	tracks, names, _ := expandReps(tl, avail, gap, n)
+	return tracks, names
+}
+
+// expandReps is expand, and how many times the auto repeat was repeated.
+func expandReps(tl style.TrackList, avail, gap float32, n int) ([]zl.Track, [][]string, int) {
 	var tracks []zl.Track
 	names := [][]string{nil}
 	add := func(ts []style.TrackSize, ns [][]string) {
@@ -100,7 +108,7 @@ func expand(tl style.TrackList, avail, gap float32, n int) ([]zl.Track, [][]stri
 	}
 	if tl.AutoAt < 0 {
 		add(tl.Tracks, tl.Names)
-		return tracks, names
+		return tracks, names, 0
 	}
 	reps := 1
 	if avail >= 0 {
@@ -117,11 +125,11 @@ func expand(tl style.TrackList, avail, gap float32, n int) ([]zl.Track, [][]stri
 		if unit > 0 {
 			reps = max(1, int((avail-fixed+gap)/per))
 		}
-		if tl.AutoFit && n > 0 {
-			// Empty repeated tracks collapse: as many as there are items.
-			reps = max(1, min(reps, (n+len(tl.Auto)-1)/len(tl.Auto)))
-		}
 		reps = min(reps, 1000)
+	}
+	if tl.AutoFit && n >= 0 {
+		// Empty repeated tracks collapse: as many as there are items.
+		reps = min(reps, (n+len(tl.Auto)-1)/len(tl.Auto))
 	}
 	before := tl.Tracks[:tl.AutoAt]
 	after := tl.Tracks[tl.AutoAt:]
@@ -130,9 +138,9 @@ func expand(tl style.TrackList, avail, gap float32, n int) ([]zl.Track, [][]stri
 		add(tl.Auto, tl.AutoNames)
 	}
 	// The lines after the repeat: the template's from there on.
-	names[len(names)-1] = append(names[len(names)-1], tl.Names[tl.AutoAt]...)
+	names[len(names)-1] = append(names[len(names)-1], tl.AutoAfter...)
 	add(after, append([][]string{nil}, tl.Names[tl.AutoAt+1:]...))
-	return tracks, names
+	return tracks, names, reps
 }
 
 func newGridSetup(b *Box, w, h float32) *gridSetup {
@@ -144,7 +152,7 @@ func newGridSetup(b *Box, w, h float32) *gridSetup {
 	gs.flowColumn, gs.dense = g.FlowColumn, g.Dense
 	n := len(items(b))
 	gs.cols, gs.colNames = expand(g.Columns, w, gapOf(b.Style.ColumnGap, w), n)
-	gs.rows, gs.rowNames = expand(g.Rows, h, gapOf(b.Style.RowGap, h), 0)
+	gs.rows, gs.rowNames = expand(g.Rows, h, gapOf(b.Style.RowGap, h), rowItems(n))
 	for _, t := range g.AutoColumns {
 		gs.autoCols = append(gs.autoCols, gridTrack(t, w))
 	}
@@ -291,4 +299,187 @@ func resolvePlacement(start, end style.GridLine, names [][]string) zl.Placement 
 		p.Span = max(start.Span, end.Span)
 	}
 	return p
+}
+
+// gridLines are a grid's lines in an axis: where each track starts and
+// how big it is (from the container's border box), in the order they're
+// numbered in, and their names. back: they go from right to left, or up.
+type gridLines struct {
+	starts, sizes []float32
+	names         [][]string
+	back          bool
+	rows          bool // these are the grid's rows
+}
+
+// linesOf are grid container b's lines, laid out as root with a content
+// box w by ownH, if it has absolutely positioned children (else nil).
+func linesOf(b *Box, root *zl.Node, w, ownH float32) *[2]gridLines {
+	if !slices.ContainsFunc(b.Children, isAbs) {
+		return nil
+	}
+	turned := gridTurned(b)
+	gw, gh := w, ownH
+	if turned {
+		gw, gh = ownH, w
+	}
+	gs := newGridSetup(b, gw, gh)
+	mx, my := mirrored(b)
+	out := &[2]gridLines{}
+	for a := range 2 {
+		g := &out[a]
+		g.rows = (a == 1) != turned
+		g.names = gs.colNames
+		if g.rows {
+			g.names = gs.rowNames
+		}
+		g.sizes = slices.Clone(root.Tracks[a])
+		org, size := b.B[3]+b.P[3], w
+		g.back = mx
+		if a == 1 {
+			org, size, g.back = b.B[0]+b.P[0], root.Layout.H, my
+		}
+		for i, s := range root.TrackStarts[a] {
+			if g.back {
+				s = size - s - g.sizes[i]
+			}
+			g.starts = append(g.starts, org+s)
+		}
+	}
+	return out
+}
+
+// span is where absolutely positioned child c goes in an axis (0: across)
+// of a grid container at org, whose padding box is there from at, size
+// long: from its start line to its end line, those it doesn't say (or
+// that aren't there) being the padding box's edges.
+func (g *gridLines) span(c *Box, axis int, org, at, size float32) (float32, float32) {
+	cg := c.Style.Grid
+	if cg == nil || len(g.starts) == 0 {
+		return at, size
+	}
+	from, to := cg.ColumnStart, cg.ColumnEnd
+	if g.rows {
+		from, to = cg.RowStart, cg.RowEnd
+	}
+	s, e := 0, 0
+	if !from.Auto && from.Span == 0 {
+		s = line(from, g.names, false)
+	}
+	if !to.Auto && to.Span == 0 {
+		e = line(to, g.names, true)
+	}
+	switch {
+	case s > 0 && e > 0 && s == e:
+		e = s + 1
+	case s > 0 && e > 0 && e < s:
+		s, e = e, s
+	case s > 0 && e == 0 && to.Span > 0:
+		e = s + to.Span
+	case e > 0 && s == 0 && from.Span > 0:
+		s = e - from.Span
+	}
+	n := len(g.starts)
+	x0, x1 := at, at+size
+	// near is track i's edge towards line 1, far its other.
+	near := func(i int) float32 {
+		if g.back {
+			return org + g.starts[i] + g.sizes[i]
+		}
+		return org + g.starts[i]
+	}
+	far := func(i int) float32 {
+		if g.back {
+			return org + g.starts[i]
+		}
+		return org + g.starts[i] + g.sizes[i]
+	}
+	if g.back {
+		x0, x1 = x1, x0
+	}
+	if s >= 1 && s <= n+1 {
+		if s <= n {
+			x0 = near(s - 1)
+		} else {
+			x0 = far(n - 1)
+		}
+	}
+	if e >= 1 && e <= n+1 {
+		if e >= 2 {
+			x1 = far(e - 2)
+		} else {
+			x1 = near(0)
+		}
+	}
+	if g.back {
+		x0, x1 = x1, x0
+	}
+	return x0, max(0, x1-x0)
+}
+
+// rowItems is how many of a grid's n items its rows are to fit (expand),
+// if that's known: they go across first.
+func rowItems(n int) int {
+	if n > 0 {
+		return -1
+	}
+	return 0
+}
+
+// TrackText is grid container b's grid-template-columns (or -rows) as laid
+// out: its tracks' sizes, with their lines' names ("" if it has none).
+func (b *Box) TrackText(rows bool, px func(float32) string) string {
+	ts, g := b.Tracks[0], b.Style.Grid
+	if rows {
+		ts = b.Tracks[1]
+	}
+	if g == nil {
+		g = &style.Grid{Columns: style.TrackList{AutoAt: -1}, Rows: style.TrackList{AutoAt: -1}}
+	}
+	tl, gap, avail, n := g.Columns, b.Style.ColumnGap, b.W-boxEdges(b, true), len(items(b))
+	if rows {
+		tl, gap, avail, n = g.Rows, b.Style.RowGap, b.H-boxEdges(b, false), rowItems(n)
+		if b.Style.Height.IsAuto() {
+			avail = -1
+		}
+	}
+	_, names, all := expandReps(tl, avail, gapOf(gap, avail), -1)
+	gone0, gone1 := 0, 0 // the collapsed tracks
+	if tl.AutoAt >= 0 {
+		_, _, kept := expandReps(tl, avail, gapOf(gap, avail), n)
+		gone0, gone1 = tl.AutoAt+kept*len(tl.Auto), tl.AutoAt+all*len(tl.Auto)
+	}
+	if len(ts)+gone1-gone0 < len(names)-1 || tl.Subgrid {
+		names, gone0, gone1 = nil, 0, 0 // (not the tracks it says)
+	}
+	var out []string
+	line := func(i int) {
+		if i < len(names) && len(names[i]) > 0 {
+			out = append(out, "["+strings.Join(names[i], " ")+"]")
+		}
+	}
+	at := 0
+	for i := 0; i < gone1 || at < len(ts); i++ {
+		line(i)
+		if i >= gone0 && i < gone1 {
+			out = append(out, px(0))
+			continue
+		}
+		if at == len(ts) {
+			break
+		}
+		out = append(out, px(ts[at]))
+		at++
+	}
+	if len(out) > 0 {
+		line(at + gone1 - gone0)
+	}
+	return strings.Join(out, " ")
+}
+
+// boxEdges is the size of b's borders and padding across (or down).
+func boxEdges(b *Box, across bool) float32 {
+	if across {
+		return b.B[1] + b.B[3] + b.P[1] + b.P[3]
+	}
+	return b.B[0] + b.B[2] + b.P[0] + b.P[2]
 }

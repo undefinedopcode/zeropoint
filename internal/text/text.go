@@ -207,6 +207,7 @@ type System struct {
 	synthOf   map[*font.Face]uint8             // and how
 	instances map[*font.Font][]font.Variation  // added variable faces' axes
 	metrics   map[Style]Metrics
+	tables    map[*font.Font]fontTables // fonttables.go
 	lang      language.Language
 
 	rasterizer Rasterizer
@@ -1093,6 +1094,7 @@ type Metrics struct {
 	XHeight, CapHeight   float32
 	Zero                 float32 // the advance of "0"
 	Space                float32 // the advance of " "
+	Avg, Max             float32 // the average character's width, and the widest's (0: not known)
 	UnderlinePos         float32 // below the baseline: positive
 	UnderlineThickness   float32
 	StrikePos            float32 // above the baseline: positive
@@ -1125,6 +1127,9 @@ func (s *System) Metrics(st Style) Metrics {
 			}
 			if g, ok := face.NominalGlyph(' '); ok {
 				m.Space = face.HorizontalAdvance(g) * scale
+			}
+			if t, ok := s.fontTables(face.Font, fm.FontLocation(face.Font)); ok {
+				m.Avg, m.Max = t.avg*scale, t.width*scale
 			}
 			m.UnderlinePos = -face.LineMetric(font.UnderlinePosition) * scale
 			m.UnderlineThickness = face.LineMetric(font.UnderlineThickness) * scale

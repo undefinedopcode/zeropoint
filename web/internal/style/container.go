@@ -69,6 +69,9 @@ func abs32(v float32) float32 {
 // Containment says which of its sizes don't depend on what's in it: its
 // inline size, its block size.
 func (s *Style) Containment() (inline, block bool) {
+	if s.ContentVisibility == "hidden" {
+		return true, true
+	}
 	if t := s.ContainerType; t != "" && t != "normal" {
 		inline = strings.Contains(t, "size")
 		block = inline && !strings.Contains(t, "inline-size")
@@ -235,9 +238,8 @@ func (st *Styler) sizeFeature(s *Style, size [2]float32, in []css.Token) css.Tri
 			}
 		} else {
 			// (relative lengths are the container's)
-			ch, ex := st.metrics(&s.Font)
-			u := units{em: float64(s.Font.Size), rem: float64(st.rootSize(false)), vw: st.env.Width / 100, vh: st.env.Height / 100,
-				ch: float64(ch), ex: float64(ex), lh: float64(s.LineHeightPx())}
+			u := units{fu: st.fontUnits(&s.Font, false), em: float64(s.Font.Size), rem: float64(st.rootSize(false)), vw: st.env.Width / 100, vh: st.env.Height / 100}
+			st.lines(&u, s.LineHeight, s.Font.Size, false)
 			l, ok := u.parseLength(c.Value, allowNeg)
 			if !ok {
 				return css.Unknown

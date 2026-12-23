@@ -1,0 +1,12 @@
+cv content-visibility:auto;contain-intrinsic-size:40px 30px
+cv content-visibility:hidden;display:inline
+cb container-type:inline-size
+cb position:relative
+cb overflow:hidden
+cb opacity:.5
+cb clip-path:inset(0)
+cb offset-path:none
+cb mask:linear-gradient(red,red)
+cb isolation:isolate
+cb contain:style
+rlh

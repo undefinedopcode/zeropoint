@@ -365,7 +365,7 @@ func makesContext(b *Box) bool {
 	}
 	s := b.Style
 	return zApplies(b) && !s.ZAuto || s.Opacity < 1 || s.Position == "fixed" || s.Position == "sticky" ||
-		len(s.Transforms) > 0 || s.Perspective > 0 || s.Preserve3D || len(s.Filters) > 0 || s.ClipInset != nil || s.ClipShape != nil || s.Isolation == "isolate" || len(s.Mask) > 0 ||
+		len(s.Transforms) > 0 || s.Perspective > 0 || s.Preserve3D || len(s.Filters) > 0 || hasBackdrop(s) || s.ClipInset != nil || s.ClipShape != nil || s.Isolation == "isolate" || len(s.Mask) > 0 ||
 		s.MixBlendMode != "" && s.MixBlendMode != "normal" || willChangeContext(s) || containContext(s.Contain) ||
 		s.ViewTransitionName != "" && s.ViewTransitionName != "none"
 }
@@ -516,6 +516,9 @@ func (pt *painter) collect(b *Box, neg, mid, pos *[]*Box) {
 		}
 	}
 	eachBlock(b, visit)
+	if skips(b) {
+		return
+	}
 	for _, ln := range b.Lines {
 		for i := range ln.Frags {
 			if f := &ln.Frags[i]; f.Kind == FragAtomic {
@@ -533,7 +536,7 @@ func (pt *painter) frame(b *Box, f func()) {
 	var chain []*Box
 	fixed := false
 	for cur := b; ; {
-		if cur.Style.Position == "fixed" && cur.Kind != Inline {
+		if viewFixed(cur) {
 			fixed = true
 			break
 		}
@@ -806,7 +809,7 @@ func (pt *painter) sticky(b *Box) (dx, dy float32) {
 	var top, bottom float32
 	sc, fixed := b.Parent, false
 	for sc != nil && !pt.clips(sc) {
-		fixed = fixed || sc.Style != nil && sc.Style.Position == "fixed"
+		fixed = fixed || viewFixed(sc)
 		sc = sc.Parent
 	}
 	switch {
@@ -846,6 +849,9 @@ func (pt *painter) sticky(b *Box) (dx, dy float32) {
 // eachBlock calls f for the block-level boxes among b's children (and
 // those split out of its inline boxes).
 func eachBlock(b *Box, f func(*Box)) {
+	if skips(b) {
+		return
+	}
 	kids := b.Children
 	if isFlex(b) || isGrid(b) {
 		kids = byOrder(kids)
@@ -888,6 +894,9 @@ func overflows(b *Box) bool {
 
 // lines paints a block's line boxes.
 func (pt *painter) lines(b *Box) {
+	if skips(b) {
+		return
+	}
 	for _, ln := range b.Lines {
 		if ln.Empty || !pt.visible(ln.X-1e4, ln.Y-ln.H, 2e4, ln.H*3) {
 			// Fragments can stick out of short lines; give them room.

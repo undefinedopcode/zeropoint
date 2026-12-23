@@ -41,7 +41,10 @@ type TrackList struct {
 	Tracks []TrackSize
 	Names  [][]string // len(Tracks)+1
 	// The auto repeat goes before Tracks[AutoAt] (-1: none).
-	AutoAt    int
+	AutoAt int
+	// AutoAfter names the line after the auto repeat (Names[AutoAt] is the
+	// one before it).
+	AutoAfter []string
 	AutoFit   bool
 	Auto      []TrackSize
 	AutoNames [][]string // len(Auto)+1
@@ -256,6 +259,10 @@ func (c *computer) trackList(ts []css.Token) TrackList {
 	for _, comp := range comps {
 		switch {
 		case comp[0].Kind == css.LBracket:
+			if tl.AutoAt == len(tl.Tracks) {
+				tl.AutoAfter = append(tl.AutoAfter, names(comp)...)
+				continue
+			}
 			addNames(&tl.Names, names(comp))
 		case comp[0].Kind == css.Function && strings.EqualFold(comp[0].Value, "repeat"):
 			a := args(comp)
@@ -291,7 +298,11 @@ func (c *computer) trackList(ts []css.Token) TrackList {
 				return TrackList{AutoAt: -1}
 			}
 			for range min(int(n.Num), 10000) {
-				addNames(&tl.Names, rn[0])
+				if tl.AutoAt == len(tl.Tracks) {
+					tl.AutoAfter = append(tl.AutoAfter, rn[0]...)
+				} else {
+					addNames(&tl.Names, rn[0])
+				}
 				for i, t := range rt {
 					tl.Tracks = append(tl.Tracks, t)
 					tl.Names = append(tl.Names, append([]string(nil), rn[i+1]...))

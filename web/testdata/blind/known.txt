@@ -60,7 +60,6 @@ css.supports.group04
 dom.customElements.scopedRegistry
 dom.selection
 dom.templateContent
-html.details.contentHidden
 html.globalAttrs
 html.navigator
 html.scriptSupports
@@ -87,13 +86,6 @@ js.structuredClone.domTypes
 js.suppressedError
 js.temporal
 js.temporal.zoned
-layout.absInGrid
-layout.aspectRatio
-layout.calcSize
 layout.caretPositionFromPoint
 layout.clientRects
-layout.containIntrinsicSize
-layout.fieldSizing
-layout.fieldSizingTextarea
 layout.interpolateSizeKeyword
-layout.units.relative

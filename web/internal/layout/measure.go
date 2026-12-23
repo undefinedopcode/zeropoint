@@ -85,10 +85,7 @@ func (l *Layout) Measure(p *Page, n *dom.Node, resolve func(string) string) (sub
 		}
 	}
 	l.prepVertical(b, in)
-	cx, cy, cw, ch := float32(0), float32(0), p.W, p.H
-	if cb := containingBlock(b); cb != nil {
-		cx, cy, cw, ch = paddingBox(cb)
-	}
+	cx, cy, cw, ch := cbRect(b, p.W, p.H)
 	l.absolute(b, cx, cy, max(0, cw), max(0, ch))
 	sub = &Page{Root: b, W: p.W, H: p.H, Current: -1}
 	l.positioned(sub)

@@ -456,12 +456,14 @@ func (e *scriptEnv) setupForms() {
 					e.dirtyVals = map[*dom.Node]string{}
 				}
 				e.dirtyVals[n] = s
+				z.valueMoved(n)
 			default:
 				n.SetAttr("value", s)
 			}
 			return
 		}
 		setFieldValue(fm, f, s)
+		z.valueMoved(n)
 		changed(fm)
 	})
 	e.acc(html, "defaultValue", func(n *dom.Node) any {
@@ -2028,7 +2030,7 @@ func (e *scriptEnv) cloneHost(o *js.Object) (js.Value, bool, error) {
 func (e *scriptEnv) measured(n *dom.Node) (r [4]float32, ok, done bool) {
 	z := e.z
 	d := z.cur
-	if z.page == nil || d != e.d || z.laying || z.viewTS == nil || e.sheetsDirty || e.flowOver || d.fontsDue() || d.motion.unshown() ||
+	if z.page == nil || z.laidW < 0 || d != e.d || z.laying || z.viewTS == nil || e.sheetsDirty || e.flowOver || d.fontsDue() || d.motion.unshown() ||
 		z.laidW != z.viewW || z.laidH != z.viewH || z.laidImg != z.lastImg {
 		return
 	}

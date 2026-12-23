@@ -203,7 +203,7 @@ func overflowOf(v string) zl.Overflow {
 
 // itemStyle is an item's style for the engine, in a container whose
 // content box is cw by ch (ch < 0: unknown).
-func itemStyle(c *Box, cw, ch float32, flex bool) zl.Style {
+func (l *Layout) itemStyle(c *Box, cw, ch float32, flex bool) zl.Style {
 	s := c.Style
 	edges(c, max(cw, 0))
 	hz := c.B[1] + c.B[3] + c.P[1] + c.P[3]
@@ -225,17 +225,40 @@ func itemStyle(c *Box, cw, ch float32, flex bool) zl.Style {
 		st.Margin.Top, st.Margin.Bottom = st.Margin.Bottom, st.Margin.Top
 		st.MarginAuto[2], st.MarginAuto[3] = st.MarginAuto[3], st.MarginAuto[2]
 	}
-	st.Size = [2]zl.Dimension{dim(s.Width, cw, ah), dim(s.Height, ch, av)}
-	st.MinSize = [2]zl.Dimension{dim(s.MinWidth, cw, ah), dim(s.MinHeight, ch, av)}
-	st.MaxSize = [2]zl.Dimension{dim(s.MaxWidth, cw, ah), dim(s.MaxHeight, ch, av)}
+	room := cw - hz - c.M[1] - c.M[3]
+	ws := [3]style.Length{s.Width, s.MinWidth, s.MaxWidth}
+	for i := range ws {
+		if c.Replaced == nil || ws[i].Kind == style.Stretch {
+			ws[i] = l.usedWidth(c, ws[i], cw, room, i == 0)
+		}
+	}
+	height := usedHeight(c, s.Height, ch)
+	st.Size = [2]zl.Dimension{dim(ws[0], cw, ah), dim(height, ch, av)}
+	st.MinSize = [2]zl.Dimension{dim(ws[1], cw, ah), dim(usedHeight(c, s.MinHeight, ch), ch, av)}
+	st.MaxSize = [2]zl.Dimension{dim(ws[2], cw, ah), dim(usedHeight(c, s.MaxHeight, ch), ch, av)}
+	if s.Width.IsAuto() && !s.Width.IsCalcSize() && s.AspectRatio > 0 && c.Replaced == nil {
+		// Its width by its ratio, if its height is known (a row's item
+		// stretched across it too) and it isn't stretched across.
+		p := c.Parent
+		row := flex && !flexColumn(p)
+		across := !flex && lastWord(s.JustifySelf) == "stretch" || flex && !row && stretchedIn(p, c, 1, 3)
+		if !across {
+			if w, ok := l.byRatio(c, ch); ok {
+				st.Size[0] = zl.Length(w + hz)
+			} else if row && ch >= 0 && p.Style.FlexWrap != "wrap" && p.Style.FlexWrap != "wrap-reverse" && s.Height.IsAuto() && stretched(p, c) {
+				h := l.clampH(c, max(0, ch-vt-c.M[0]-c.M[2]), ch)
+				st.Size[0] = zl.Length(l.ratioFloor(c, ratioWidth(c, h)) + hz)
+			}
+		}
+	}
 	if c.Replaced != nil {
 		// A replaced element's size comes from it, through the measure.
 		st.Size = [2]zl.Dimension{zl.Auto, zl.Auto}
-		if definite(s.Width, cw) {
-			st.Size[0] = dim(s.Width, cw, ah)
+		if definite(ws[0], cw) {
+			st.Size[0] = dim(ws[0], cw, ah)
 		}
-		if definite(s.Height, ch) {
-			st.Size[1] = dim(s.Height, ch, av)
+		if definite(height, ch) {
+			st.Size[1] = dim(height, ch, av)
 		}
 	}
 	if !flex {
@@ -246,6 +269,12 @@ func itemStyle(c *Box, cw, ch float32, flex bool) zl.Style {
 			d *zl.Dimension
 			l style.Length
 		}{{&st.Size[0], s.Width}, {&st.MinSize[0], s.MinWidth}, {&st.MaxSize[0], s.MaxWidth}} {
+			if v := p.l; cw >= 0 && (v.Kind == style.Stretch || v.Kind == style.FitContent) && (c.Replaced == nil || v.Kind == style.Stretch) {
+				*p.d = zl.Dimension{Kind: zl.DimPercent, Of: func(b float32) float32 {
+					return l.usedWidth(c, v, b, b-hz-c.M[1]-c.M[3], false).Px
+				}, Add: ah}
+				continue
+			}
 			if p.d.Kind == zl.DimAuto || p.l.Kind != style.Fixed || !p.l.HasPct() {
 				continue
 			}
@@ -254,6 +283,15 @@ func itemStyle(c *Box, cw, ch float32, flex bool) zl.Style {
 			} else {
 				l := p.l
 				*p.d = zl.Dimension{Kind: zl.DimPercent, Of: func(b float32) float32 { return max(0, l.Resolve(b)) }, Add: ah}
+			}
+		}
+	}
+	if !flex && ch < 0 {
+		// (as tall as its grid area)
+		for i, v := range []style.Length{s.Height, s.MinHeight, s.MaxHeight} {
+			if v.Kind == style.Stretch {
+				d := []*zl.Dimension{&st.Size[1], &st.MinSize[1], &st.MaxSize[1]}[i]
+				*d = zl.Dimension{Kind: zl.DimPercent, Of: func(b float32) float32 { return usedHeight(c, v, b).Px }, Add: av}
 			}
 		}
 	}
@@ -559,6 +597,7 @@ func (l *Layout) flexGrid(b *Box, w, ownH, pct, cbH float32) float32 {
 		if gridTurned(b) {
 			b.Tracks[0], b.Tracks[1] = b.Tracks[1], b.Tracks[0]
 		}
+		b.lines = linesOf(b, root, w, ownH)
 	}
 	left, top := b.B[3]+b.P[3], b.B[0]+b.P[0]
 	pctH := pct
@@ -630,9 +669,13 @@ func (l *Layout) flexGrid(b *Box, w, ownH, pct, cbH float32) float32 {
 // stretched says whether a flex or grid item is stretched across its
 // container (align-self stretch, or normal, and no height or auto
 // margins).
-func stretched(b, c *Box) bool {
+func stretched(b, c *Box) bool { return c.Style.Height.IsAuto() && stretchedIn(b, c, 0, 2) }
+
+// stretchedIn is stretched but for its size, its margins on the sides
+// given.
+func stretchedIn(b, c *Box, m0, m1 int) bool {
 	cs := c.Style
-	if !cs.Height.IsAuto() || cs.Margin[0].IsAuto() || cs.Margin[2].IsAuto() {
+	if cs.Margin[m0].IsAuto() || cs.Margin[m1].IsAuto() {
 		return false
 	}
 	a := cs.AlignSelf
@@ -777,7 +820,7 @@ func (l *Layout) engineTree(b *Box, w, ownH, pct, cbH float32) (*zl.Node, []*Box
 		}
 	}
 	for _, c := range kids {
-		st := itemStyle(c, w, pct, flex)
+		st := l.itemStyle(c, w, pct, flex)
 		if g != nil {
 			g.place(c, &st)
 		}
@@ -807,7 +850,7 @@ func (l *Layout) subgridNode(c *Box, n *zl.Node, w, pct float32) {
 	cg.apply(st)
 	st.Subgrid = subgrid(c)
 	for _, cc := range items(c) {
-		cst := itemStyle(cc, w, pct, false)
+		cst := l.itemStyle(cc, w, pct, false)
 		cg.place(cc, &cst)
 		n.Children = append(n.Children, &zl.Node{Style: cst, Measure: l.measureItem(cc, w, pct), MeasureWidth: l.measureWidth(cc, w, pct),
 			WidthFree: cc.Replaced == nil})

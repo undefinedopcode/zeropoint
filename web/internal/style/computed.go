@@ -142,9 +142,9 @@ func valueIn(s *Style, p string, w, h float32, sized bool) (string, bool) {
 	case "flex-basis":
 		return s.FlexBasis.String(), true
 	case "justify-content":
-		return s.JustifyContent, true
+		return alignText(s.JustifyContent), true
 	case "align-items":
-		return s.AlignItems, true
+		return alignText(s.AlignItems), true
 	case "border-collapse":
 		if s.BorderCollapse {
 			return "collapse", true

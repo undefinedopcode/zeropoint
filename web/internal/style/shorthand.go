@@ -309,7 +309,19 @@ func init() {
 			return out
 		}}
 	}
-	shorthands["border"] = borderParts(func(string) []string { return sideNames[:] })
+	// (border resets border-image too)
+	all := borderParts(func(string) []string { return sideNames[:] })
+	shorthands["border"] = shorthand{func(dir string) []string { return append(all.parts(dir), borderImageLongs...) },
+		func(v []css.Token, dir string) []longhand {
+			out := all.expand(v, dir)
+			if out == nil {
+				return nil
+			}
+			for _, p := range borderImageLongs {
+				out = append(out, longhand{p, initial(p)})
+			}
+			return out
+		}}
 
 	for _, s := range sideNames {
 		s := s
@@ -557,15 +569,32 @@ func init() {
 			if len(ws) == 0 {
 				return nil
 			}
-			// "first baseline" and the like are two words for one value.
-			if len(ws) == 1 {
-				return []longhand{{a, ws[0]}, {b, ws[0]}}
+			// (two words for one value: first baseline, safe center)
+			n := 1
+			switch kw(ws[0]) {
+			case "first", "last", "safe", "unsafe", "legacy":
+				n = min(2, len(ws))
 			}
-			if len(ws) == 2 && (kw(ws[0]) == "first" || kw(ws[0]) == "last" || kw(ws[0]) == "safe" || kw(ws[0]) == "unsafe") {
-				return []longhand{{a, v}, {b, v}}
+			if n < len(ws) {
+				return []longhand{{a, join(ws[:n])}, {b, join(ws[n:])}}
 			}
-			return []longhand{{a, ws[0]}, {b, join(ws[1:])}}
+			if b == "justify-content" && kw(ws[n-1]) == "baseline" {
+				return []longhand{{a, v}, {b, css.Tokenize("start")}}
+			}
+			return []longhand{{a, v}, {b, v}}
 		}}
+	}
+	for _, p := range []string{"content", "items", "self"} {
+		canonical["place-"+p] = func(v []css.Token) (string, bool) {
+			var out []string
+			for _, l := range shorthands["place-"+p].expand(v, "") {
+				out = append(out, Normalize(l.name, l.value))
+			}
+			if len(out) == 2 && out[0] == out[1] {
+				out = out[:1]
+			}
+			return strings.Join(out, " "), len(out) > 0
+		}
 	}
 	place("place-content", "align-content", "justify-content")
 	place("place-items", "align-items", "justify-items")

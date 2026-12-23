@@ -103,7 +103,7 @@ func TestAspectRatio(t *testing.T) {
 <div style="display:flex;width:400px"><input id="f" style="flex:1;height:20px;box-sizing:border-box"><input id="g" style="flex:1;box-sizing:border-box;border:0;padding:0;font:16px/20px monospace"></div>`, 800,
 		[]box{{"a", 0, 0, 320, 180}, {"b", 0, 180, 200, 100}, {"c", 0, 280, 100, 50},
 			{"d", 0, 380, 300, 100}, {"d2", 0, 480, 300, 300}, {"e", 0, 780, 100, 30},
-			{"f", 0, 810, 204, 20}, {"g", 204, 810, 196, 20}}) // (basis 0: f's padding and border on top)
+			{"f", 0, 810, 165, 20}, {"g", 165, 810, 235, 22}}) // (g's automatic minimum is its width by its font, 235 in Chrome)
 }
 
 // An absolutely positioned child of a flex or grid container beside its

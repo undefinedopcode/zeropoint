@@ -48,6 +48,9 @@ func (pg *Page) texts() []textFrag {
 	pg.textIdx = map[*Frag]int{}
 	var walk func(b *Box)
 	walk = func(b *Box) {
+		if skips(b) {
+			return
+		}
 		for li := range b.Lines {
 			ln := b.Lines[li]
 			for i := range ln.Frags {

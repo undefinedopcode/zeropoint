@@ -111,7 +111,7 @@ func (l *Layout) swapStyle(b *Box) {
 	if p := b.Parent; p != nil {
 		for q := p; q != nil; q = q.Parent {
 			if q.vwrap {
-				cw = q.Style == nil || len(q.Style.Transforms) == 0 || q.Style.Transforms[0].N[0] > 0
+				cw = q.clockwise()
 				break
 			}
 		}
@@ -152,6 +152,9 @@ func (l *Layout) swapStyle(b *Box) {
 	s.MaxWidth, s.MaxHeight = orig.MaxHeight, orig.MaxWidth
 	s.OverflowX, s.OverflowY = orig.OverflowY, orig.OverflowX
 	s.WritingMode = "horizontal-tb"
+	if s.AspectRatio > 0 {
+		s.AspectRatio = 1 / s.AspectRatio
+	}
 	for i := range 4 {
 		// (corners from the top left, as they're painted: vertical-lr's
 		// are where vertical-rl's are, once turned over)
@@ -186,7 +189,7 @@ func (l *Layout) orthogonal(b *Box, cbW, cbH float32) {
 	}
 	blk := float32(-1)
 	if !s.Width.IsAuto() {
-		blk = l.widthOf(b, cbW)
+		blk = l.widthOf(b, cbW, cbH)
 	}
 	if b.forced != nil && b.forced[0] >= 0 {
 		blk = b.forced[0]

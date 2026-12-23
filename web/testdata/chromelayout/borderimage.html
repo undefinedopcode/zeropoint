@@ -1,0 +1,28 @@
+<!doctype html><pre id=o></pre><div id=w style="border:4px solid red"></div><script>
+var L=[],P=['border-image','border-image-source','border-image-slice','border-image-width','border-image-outset','border-image-repeat'];
+var e=w;
+function T(p,v){e.style.cssText='border:4px solid red';var b=e.style.length;e.style.setProperty(p,v);L.push(p+': '+v+' = '+e.style.getPropertyValue(p)+' | '+P.map(x=>e.style.getPropertyValue(x)).join(' ; ')+' || '+P.map(x=>getComputedStyle(e).getPropertyValue(x)).join(' ; '))}
+var G='linear-gradient(red, blue)';
+for(const v of ['none',G,'url(a.png)','url(a.png) 10','url(a.png) 10 fill','url(a.png) fill 10 20%','10','10 / 2','10 / / 3','10 / 2 / 3px','url(a.png) 10 20 30 40 / 1px 2 auto 10% / 1 2px round stretch','round','round space','url(a.png) 30 / 10px repeat','stretch stretch url(a.png)','fill','10 fill 20','initial','inherit','var(--x)','red','10 / 2 / 3 round '+G,'-1','url(a.png) 10 / -1','calc(5 + 5)','none 10','10%','100% fill','url(a.png) 10 fill / 2','round 10 none','none none','10 url(a.png) / 2'])T('border-image',v);
+for(const v of ['10','10%','10 20','10 20 10 20','10 20 30','10 20 30 40','fill','fill 10','10 fill','10 fill 20','10px','-1','1.5','calc(1 + 2%)','calc(10%)','calc(-5)','1 2 3 4 5','10 10 fill','fill 10 10 fill'])T('border-image-slice',v);
+for(const v of ['1','auto','10px','10%','1em','1 2','1 2 1 2','1 auto 10px 5%','-1','-1px','calc(1px + 5%)','calc(1px - 5px)','1 2 3 4 5','none','0','2.5'])T('border-image-width',v);
+for(const v of ['1','0','1px','1em 2','10%','-1','auto','1 1 1 1','1 2 3','calc(2 * 1)'])T('border-image-outset',v);
+for(const v of ['stretch','repeat','round','space','round space','round round','a','round round round'])T('border-image-repeat',v);
+for(const v of ['none',G,'url(a.png)','image-set("a.png" 1x)','red','none, none','url("a.png"), url(b.png)','conic-gradient(red, blue)'])T('border-image-source',v);
+e.style.cssText='border-image:url(a.png) 10;border:1px solid red';L.push('reset '+e.style.cssText+' | '+getComputedStyle(e).borderImage);
+e.style.cssText='border-image:url(a.png) 10';L.push('txt '+e.style.cssText+' | '+[...e.style].join());
+e.style.cssText='border:1px solid red;border-image:url(a.png) 10';L.push('txt2 '+e.style.cssText+' | '+e.style.border+' | '+[...e.style].join());
+e.style.cssText='border:1px solid red';L.push('txt3 '+[...e.style].join());
+e.style.cssText='border:1px solid red;border-image-slice:3';L.push('txt4 '+e.style.cssText+' | '+e.style.border);
+e.style.cssText='border:1px solid red;border-top-image:url(a.png)';L.push('txt5 '+e.style.cssText);
+e.style.cssText='border-top:1px solid red;border-right:1px solid red;border-bottom:1px solid red;border-left:1px solid red';L.push('txt6 '+e.style.cssText);
+e.style.cssText='border-width:1px;border-style:solid;border-color:red';L.push('txt7 '+e.style.cssText+' | '+e.style.border);
+e.style.cssText='border-width:1px;border-style:solid;border-color:red;border-image:none';L.push('txt8 '+e.style.cssText+' | '+e.style.border);
+e.style.cssText='-webkit-border-image:url(a.png) 10';L.push('wk '+e.style.cssText+' | '+getComputedStyle(e).webkitBorderImage+' | '+getComputedStyle(e).borderImage+' | '+getComputedStyle(e).borderTopWidth);
+e.style.cssText='-webkit-border-image:url(a.png) 10 / 5px round';L.push('wk2 '+e.style.cssText+' | '+getComputedStyle(e).borderTopWidth+' '+getComputedStyle(e).borderTopStyle);
+e.style.cssText='-webkit-mask-box-image:url(a.png) 10';L.push('mb '+e.style.cssText+' | '+[...e.style].join()+' | '+getComputedStyle(e).webkitMaskBoxImage);
+L.push('init '+getComputedStyle(o).borderImage+' / '+getComputedStyle(o).webkitMaskBoxImage+' / '+getComputedStyle(o).border);
+L.push('sup '+['border-image:none','-webkit-border-image:none','-webkit-mask-box-image:none','mask-border:none','-webkit-mask-box-image-slice:1'].map(x=>CSS.supports(x)));
+var A=(a,b,p)=>{e.style.cssText='border:4px solid';var an=e.animate({[p]:[a,b]},{duration:100});an.pause();an.currentTime=30;L.push('an '+p+' '+a+' '+b+' '+getComputedStyle(e)[p]);an.cancel()};
+A('10','20 fill','borderImageSlice');A('10','20','borderImageSlice');A('10%','20','borderImageSlice');A('10px','20px','borderImageWidth');A('1','3','borderImageWidth');A('1','3px','borderImageWidth');A('auto','3px','borderImageWidth');A('1','3','borderImageOutset');A('1px 2','3px 4','borderImageOutset');A('none',G,'borderImageSource');A('stretch','round','borderImageRepeat');A(G,'linear-gradient(blue, red)','borderImageSource');
+o.textContent=L.join('\n');</script>

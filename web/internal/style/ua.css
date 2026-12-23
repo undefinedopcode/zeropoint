@@ -124,7 +124,7 @@ td[nowrap], th[nowrap] { white-space: nowrap; }
 /* Form controls, as Chrome's. */
 input, select, button, textarea { letter-spacing: initial; word-spacing: initial; line-height: initial;
   text-transform: initial; text-indent: initial; text-shadow: initial; appearance: auto; text-align: start;
-  display: inline-block; font: -webkit-small-control; font-size: 13.333px; font-family: system-ui;
+  display: inline-block; font: -webkit-small-control; font-size: 13.3333px; font-family: Arial;
   color: fieldtext; }
 input, select { overflow: clip; }
 input { background-color: field; border: 2px inset light-dark(#767676, #858585); padding: 1px 2px; cursor: text; }

@@ -857,10 +857,11 @@ func gridLayout(n *Node, in input) output {
 	}
 	if in.run == performLayout {
 		for i, ts := range [2][]gridTrack{columns, rows} {
-			n.Tracks[i], n.Gutters[i] = n.Tracks[i][:0], n.Gutters[i][:0]
+			n.Tracks[i], n.Gutters[i], n.TrackStarts[i] = n.Tracks[i][:0], n.Gutters[i][:0], n.TrackStarts[i][:0]
 			for j, t := range ts {
 				if !t.gutter {
 					n.Tracks[i] = append(n.Tracks[i], float32(t.base))
+					n.TrackStarts[i] = append(n.TrackStarts[i], float32(t.offset))
 				} else if j > 0 && j < len(ts)-1 {
 					n.Gutters[i] = append(n.Gutters[i], float32(t.base))
 				}

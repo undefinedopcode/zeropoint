@@ -1,0 +1,23 @@
+<!doctype html><style>body{margin:0;font:10px/10px monospace}#w{position:absolute;left:0;top:0;width:400px}i{display:block;font-style:normal}</style><pre id=o></pre><div id=w></div><script>
+var L=[],n=x=>+x.toFixed(2),R=(e,b)=>{var r=e.getBoundingClientRect(),q=b.getBoundingClientRect();return [r.left-q.left,r.top-q.top,r.width,r.height].map(n).join()};
+function T(name,h,all){w.innerHTML=h;var c=w.firstElementChild;L.push(name+' = '+n(c.getBoundingClientRect().width)+'x'+n(c.getBoundingClientRect().height)+' '+[...c.querySelectorAll(all||'.x')].map(e=>R(e,c)).join(' ; '))}
+var X=(s,t)=>'<i class=x style="position:absolute;'+s+'">'+(t||'')+'</i>';
+var G='<div style="display:grid;padding:5px;border:2px solid;grid-template-columns:30px 70px;grid-template-rows:20px 40px;gap:4px;width:200px;height:100px;';
+T('nocb',G+'">'+X('width:5px;height:6px')+X('width:5px;height:6px;grid-column:2')+X('width:5px;height:6px;place-self:end')+'</div>');
+T('cbauto',G+'position:relative">'+X('width:5px;height:6px')+X('width:5px;height:6px;place-self:end')+X('','abc')+X('place-self:center','abc')+X('grid-column:2;left:0;right:0','abc')+'</div>');
+T('items',G+'position:relative"><i class=x></i><i class=x></i>'+X('grid-area:2/2;inset:2px')+'<i class=x></i><i class=x>z</i><i class=x>y</i>'+X('grid-row:4;inset:0')+X('grid-row:3;inset:0')+X('grid-row:-1;inset:0')+X('grid-row:-2;inset:0')+'</div>');
+T('selfabs','<div style="position:relative;width:100px;height:60px">'+['start','center','end','stretch','left','right','self-end','normal'].map(v=>X('inset:0;width:10px;height:10px;justify-self:'+v)+X('inset:0;width:10px;height:10px;align-self:'+v)).join('')+X('inset:0;place-self:center','abc')+X('left:0;right:0;place-self:center','abc')+X('left:0;top:0;bottom:0;align-self:end','abc')+X('inset:5px;place-self:start','abc')+X('left:5px;width:4px;justify-self:end')+'</div>');
+T('gridselfabs',G+'position:relative">'+X('grid-area:2/2;inset:0;width:10px;height:10px;place-self:center')+X('grid-area:2/2;inset:0;place-self:end','ab')+'</div>');
+T('flexselfabs','<div style="display:flex;position:relative;width:100px;height:60px;align-items:center;justify-content:center">'+X('inset:0;width:10px;height:10px')+X('inset:0;width:10px;height:10px;align-self:center')+X('top:0;width:5px')+'</div>');
+T('emptygrid','<div style="display:inline-grid;grid-template:10px 20px/30px 1fr 20px;gap:3px">'+X('inset:0')+'</div>');
+T('emptygrid2','<div style="display:grid;grid-template:10px 20px/30px 1fr 20px;gap:3px"></div>');
+T('emptygrid3','<div style="display:grid;grid-template-rows:repeat(auto-fit,10px);height:50px"></div>');
+T('emptygrid4','<div><div class=x style="display:grid;grid-template-columns:30px;float:left"></div><div class=x style="display:grid;grid-template-rows:1fr 7px;padding:1px"></div></div>');
+T('areas','<div style="position:relative;display:grid;width:100px;grid-template:\'a a b\' 10px \'c d d\' 20px/10px 1fr 20px">'+X('grid-area:a;inset:0')+X('grid-area:d;inset:0')+X('grid-column:a-start/d-end;inset:0')+X('grid-column:b;height:3px;right:0;width:2px')+'</div>');
+T('rep','<div style="position:relative;display:grid;width:100px;grid-template-columns:[s] repeat(auto-fill,[m] 20px [n]) [e]">'+X('grid-column:m 2/n 3;inset:0')+X('grid-column:s/e;inset:0')+X('grid-column:n -1;inset:0')+X('grid-column:m -2/m -1;inset:0')+'</div>');
+T('vert','<div style="position:relative;writing-mode:vertical-rl;display:grid;width:100px;height:90px;grid-template:10px 20px/30px 40px">'+X('grid-area:2/2;inset:0')+X('grid-area:1/1/2/2;inset:0')+'</div>');
+T('vertlr','<div style="position:relative;writing-mode:vertical-lr;display:grid;width:100px;height:90px;grid-template:10px 20px/30px 40px">'+X('grid-area:2/2;inset:0')+X('grid-area:1/1/2/2;inset:0')+'</div>');
+T('sub','<div style="position:relative;display:grid;width:100px;grid-template:10px 20px/10px 20px 30px"><div style="display:grid;grid-area:1/2/3/4;grid-template:subgrid/subgrid;position:relative"><i class=x></i>'+X('grid-area:2/2;inset:0')+X('grid-area:1/1/2/2;inset:0')+'</div></div>');
+var op=(h)=>{w.innerHTML=h;var a=w.querySelector('.a');var p=a.offsetParent;L.push('op '+h.slice(5,60)+' '+(p?p.className||p.tagName:p)+' '+a.offsetLeft+','+a.offsetTop)};
+for(const s of ['transform:scale(1)','filter:blur(1px)','contain:paint','will-change:transform','container-type:size','content-visibility:auto','display:inline;transform:scale(1)'])for(const p of ['fixed','absolute','static','relative'])op('<div style="'+s+';margin:3px" class=T><div style="padding:2px"><b class=a style="position:'+p+'">x</b></div></div>');
+o.textContent=L.join('\n');</script>

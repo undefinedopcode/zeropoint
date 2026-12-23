@@ -968,6 +968,9 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 	}
 	if d == z.cur && z.addFonts(d, ts) {
 		z.laidW = -1 // a font came: lay the text out again
+		if d.styler != nil && d.styler.MetricsUsed {
+			d.dom.Root.MarkStyle(true) // (what's sized in ch is another size)
+		}
 		d.memo.Reset()
 	}
 	if d == z.cur {
@@ -1053,7 +1056,7 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 	z.tl.span(z.forced("style"), "", t)
 	t = time.Now()
 	if z.page = settled; settled == nil {
-		root := layout.BuildIn(d.dom, d.resolveSrc, z.imageEnv(d))
+		root := layout.BuildWith(d.dom, d.resolveSrc, z.imageEnv(d), z.shownValue)
 		z.page = z.newLayout(d, ts).Run(root, w, h)
 	}
 	z.tl.span(z.forced("layout"), "", t)
@@ -1068,7 +1071,7 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 	}
 	z.page.Scroll = z.scrolls
 	z.settleProgress(d, func() {
-		z.page = z.newLayout(d, ts).Run(layout.BuildIn(d.dom, d.resolveSrc, z.imageEnv(d)), w, h)
+		z.page = z.newLayout(d, ts).Run(layout.BuildWith(d.dom, d.resolveSrc, z.imageEnv(d), z.shownValue), w, h)
 		z.page.Scroll = z.scrolls
 		if e := z.scriptsOn(); e != nil && e.d == d {
 			e.topTo(z.page)
@@ -1123,7 +1126,7 @@ func (z *Zero) settleContainers(d *zeroDoc, ts *text.System, w, h float32) *layo
 		pend = len(d.motion.pending)
 	}
 	for i := 0; ; i++ {
-		root := layout.BuildIn(d.dom, d.resolveSrc, z.imageEnv(d))
+		root := layout.BuildWith(d.dom, d.resolveSrc, z.imageEnv(d), z.shownValue)
 		page := z.newLayout(d, ts).Run(root, w, h)
 		if i == containerRounds || !st.ContainersLaid(page.Containers()) {
 			if d.motion != nil && i > 0 && pend < len(d.motion.pending) {

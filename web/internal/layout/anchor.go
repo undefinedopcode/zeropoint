@@ -75,6 +75,9 @@ func anchored(s *style.Style) bool {
 	if s.PositionArea != "" && s.PositionArea != "none" || s.PositionTryFallbacks != "" && s.PositionTryFallbacks != "none" {
 		return true // (fallbacks: any absolutely positioned box has them)
 	}
+	if lastWord(s.JustifySelf) == "anchor-center" || lastWord(s.AlignSelf) == "anchor-center" {
+		return true
+	}
 	for _, x := range []style.Length{s.Inset[0], s.Inset[1], s.Inset[2], s.Inset[3], s.Width, s.Height,
 		s.MinWidth, s.MinHeight, s.MaxWidth, s.MaxHeight, s.Margin[0], s.Margin[1], s.Margin[2], s.Margin[3]} {
 		if x.HasAnchor() {
@@ -235,6 +238,21 @@ func tryOption(s *style.Style, opt string) (*style.Style, bool) {
 			c.MinWidth, c.MinHeight = c.MinHeight, c.MinWidth
 			c.MaxWidth, c.MaxHeight = c.MaxHeight, c.MaxWidth
 		}
+		switch t {
+		case "flip-x", "flip-inline":
+			c.JustifySelf = flipSelf(c.JustifySelf)
+		case "flip-y", "flip-block":
+			c.AlignSelf = flipSelf(c.AlignSelf)
+		case "flip-start":
+			switch ltr := c.Direction != "rtl"; lastWord(c.JustifySelf) {
+			case "left", "right":
+				c.JustifySelf = "self-end"
+				if ltr == (lastWord(s.JustifySelf) == "left") {
+					c.JustifySelf = "self-start"
+				}
+			}
+			c.JustifySelf, c.AlignSelf = c.AlignSelf, c.JustifySelf
+		}
 		for _, p := range pairs {
 			c.Inset[p[0]], c.Inset[p[1]] = c.Inset[p[1]], c.Inset[p[0]]
 			c.Margin[p[0]], c.Margin[p[1]] = c.Margin[p[1]], c.Margin[p[0]]
@@ -380,6 +398,32 @@ func (l *Layout) anchoredTry(b *Box, orig *style.Style, cx, cy, cw, ch float32) 
 			}
 		}
 	}
+	if !area {
+		// anchor-center: centred on the anchor, in the containing block
+		// as far as it fits.
+		if ax, ay, aw, ah, ok := rect(""); ok {
+			mid := [2]bool{lastWord(s.JustifySelf) == "anchor-center", lastWord(s.AlignSelf) == "anchor-center"}
+			if mid[0] || mid[1] {
+				b.Style = &s
+				l.absoluteIn(b, cx, cy, cw, ch)
+				own := func(size float32, across bool) style.Length {
+					if s.BoxSizing != "border-box" {
+						size -= boxEdges(b, across)
+					}
+					return style.Px(max(0, size))
+				}
+				if mid[0] {
+					w := b.W + b.M[1] + b.M[3]
+					s.Inset[3], s.Inset[1] = style.Px(centredOn(ax+aw/2, w, cx, cw, s.Inset[3], s.Inset[1])), auto
+					s.Width = own(b.W, true)
+				}
+				if mid[1] {
+					h := b.H + b.M[0] + b.M[2]
+					s.Inset[0], s.Inset[2] = style.Px(centredOn(ay+ah/2, h, cy, ch, s.Inset[0], s.Inset[2])), auto
+				}
+			}
+		}
+	}
 	// The inset-modified containing block's size (position-try-order).
 	inset := func(v style.Length, base float32) float32 {
 		if v.IsAuto() {
@@ -442,6 +486,20 @@ func (l *Layout) anchoredTry(b *Box, orig *style.Style, cx, cy, cw, ch float32) 
 		b.X+b.W+b.M[1] <= cx+cw+slack && b.Y+b.H+b.M[2] <= cy+ch+slack, imcb
 }
 
+// centredOn is the inset, from its containing block's start c0 (size
+// long), that puts a box w long in the middle of at, kept in what its
+// insets leave it as far as it fits.
+func centredOn(at, w, c0, size float32, before, after style.Length) float32 {
+	lo, hi := float32(0), size
+	if !before.IsAuto() {
+		lo = before.Resolve(size)
+	}
+	if !after.IsAuto() {
+		hi = size - after.Resolve(size)
+	}
+	return max(lo, min(at-w/2-c0, hi-w))
+}
+
 // AnchorStyle is b's style with its anchor functions resolved, as it was
 // laid out (nil if it wasn't anchor positioned).
 func (b *Box) AnchorStyle() *style.Style { return b.anchorStyle }
@@ -468,3 +526,14 @@ func areaRange(k string, c0, c1, a0, a1 float32) (float32, float32, float32) {
 
 // anchorCenter is the alignment of a box centred on its anchor.
 const anchorCenter = -2
+
+// flipSelf is justify-self or align-self v, turned over.
+func flipSelf(v string) string {
+	w := lastWord(v)
+	o := map[string]string{"start": "end", "end": "start", "self-start": "self-end", "self-end": "self-start",
+		"flex-start": "flex-end", "flex-end": "flex-start", "left": "right", "right": "left"}[w]
+	if o == "" {
+		return v
+	}
+	return v[:len(v)-len(w)] + o
+}

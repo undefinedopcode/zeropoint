@@ -121,6 +121,7 @@ func (s *System) addFont(family string, sfnt []byte, faces []FontFace) error {
 	if err != nil {
 		return err
 	}
+	tables, tok := readFontTables(bytes.NewReader(sfnt), 0)
 	name := font.NormalizeFamily(family)
 	if s.added == nil {
 		s.added = map[string][]addedFace{}
@@ -150,6 +151,9 @@ func (s *System) addFont(family string, sfnt []byte, faces []FontFace) error {
 					s.instances[fc.Font] = append(s.instances[fc.Font], font.Variation{Tag: t, Value: coords[i]})
 				}
 			}
+		}
+		if tok {
+			s.keepTables(fc.Font, tables)
 		}
 		st := font.StyleNormal
 		if f.Italic {

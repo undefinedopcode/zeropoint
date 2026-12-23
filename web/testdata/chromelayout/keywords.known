@@ -1,0 +1,26 @@
+min-height:stretch
+min-height:-webkit-fill-available
+width:min-content
+max-width:min-content
+gr width:calc-size(auto,size - 5px)
+re width:calc-size(auto,size - 5px)
+co height:calc-size(auto,size - 5px)
+re width:calc-size(max-content,size + 5px)
+re min-width:calc-size(max-content,size + 5px)
+re min-height:calc-size(max-content,size + 5px)
+min-height:calc-size(50%,size + 5px)
+re min-width:calc-size(any,33px)
+re max-width:calc-size(any,33px)
+height:calc-size(any,33px)
+min-height:calc-size(any,33px)
+re min-height:calc-size(any,33px)
+width:-webkit-min-content
+max-width:-webkit-min-content
+it width:calc-size(stretch, size - 5px)
+re width:calc-size(stretch, size - 5px)
+co height:calc-size(stretch, size - 5px)
+sh height:calc-size(stretch, size - 5px)
+min-height:calc-size(stretch, size - 5px)
+re width:calc-size(calc-size(min-content,size + 1px), size * 2)
+re min-width:calc-size(calc-size(min-content,size + 1px), size * 2)
+re min-height:calc-size(calc-size(min-content,size + 1px), size * 2)

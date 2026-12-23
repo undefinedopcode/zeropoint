@@ -28,6 +28,24 @@ func (l *Layout) preferred(b *Box) (mn, mx float32) {
 
 // measurePreferred is preferred's measuring.
 func (l *Layout) measurePreferred(b *Box) (mn, mx float32) {
+	if b.Style != nil && b.Style.AspectRatio > 0 && b.Replaced == nil {
+		// By its height, if it says.
+		edges(b, 0)
+		if w, ok := l.byRatio(b, -1); ok {
+			l.intrinsic[b] = [2]float32{w, w}
+			return w, w
+		}
+		mn, mx = l.contentWidths(b)
+		mn, mx = ratioLimits(b, mn, -1), ratioLimits(b, mx, -1)
+	} else {
+		mn, mx = l.contentWidths(b)
+	}
+	l.intrinsic[b] = [2]float32{mn, mx}
+	return mn, mx
+}
+
+// contentWidths is measurePreferred by what's in b alone.
+func (l *Layout) contentWidths(b *Box) (mn, mx float32) {
 	cw, _ := contained(b)
 	switch {
 	case cw && b.Replaced == nil:
@@ -100,9 +118,7 @@ func (l *Layout) measurePreferred(b *Box) (mn, mx float32) {
 			}
 		}
 	}
-	mx = max(mn, mx)
-	l.intrinsic[b] = [2]float32{mn, mx}
-	return mn, mx
+	return mn, max(mn, mx)
 }
 
 func indentIf(ok bool, v float32) float32 {
@@ -130,6 +146,21 @@ func (l *Layout) contribution(b *Box) (mn, mx float32) {
 		return w + margins, w + margins
 	}
 	mn, mx = l.preferred(b)
+	if b.Replaced == nil && keyword(s.Width) {
+		switch s.Width.Kind {
+		case style.MinContent:
+			mx = mn
+		case style.MaxContent:
+			mn = mx
+		}
+		add := boxAdd(b, true)
+		if v, ok := s.Width.CalcSize(mn+add, 0); ok {
+			mn = max(0, v-add)
+		}
+		if v, ok := s.Width.CalcSize(mx+add, 0); ok {
+			mx = max(0, v-add)
+		}
+	}
 	full := b.B[1] + b.B[3] + b.P[1] + b.P[3]
 	mn, mx = mn+full, mx+full
 	if b.Replaced != nil && (s.Width.HasPct() || s.MaxWidth.HasPct()) {
@@ -140,12 +171,12 @@ func (l *Layout) contribution(b *Box) (mn, mx float32) {
 		// width.
 		mn = full
 	}
-	if s.MaxWidth.Kind == style.Fixed && !s.MaxWidth.HasPct() {
-		m := s.MaxWidth.Resolve(0) + hz
+	if v := l.usedWidth(b, s.MaxWidth, -1, 0, false); v.Kind == style.Fixed && !v.HasPct() {
+		m := v.Resolve(0) + hz
 		mn, mx = min(mn, m), min(mx, m)
 	}
-	if s.MinWidth.Kind == style.Fixed && !s.MinWidth.HasPct() {
-		m := s.MinWidth.Resolve(0) + hz
+	if v := l.usedWidth(b, s.MinWidth, -1, 0, false); v.Kind == style.Fixed && !v.HasPct() {
+		m := v.Resolve(0) + hz
 		mn, mx = max(mn, m), max(mx, m)
 	}
 	return mn + margins, mx + margins

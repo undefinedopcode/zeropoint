@@ -30,7 +30,7 @@ func (z *Zero) TimeLayout(n int) LayoutTimes {
 		}
 		d.styler.Compute(d.dom)
 		t1 := time.Now()
-		root := layout.BuildIn(d.dom, d.resolveSrc, z.imageEnv(d))
+		root := layout.BuildWith(d.dom, d.resolveSrc, z.imageEnv(d), z.shownValue)
 		t2 := time.Now()
 		z.newLayout(d, ts).Run(root, z.viewW, z.viewH)
 		t3 := time.Now()

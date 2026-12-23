@@ -1,0 +1,13 @@
+img center
+img end
+img self-start
+img safe center
+img unsafe end
+img baseline
+img last baseline
+img flex-end
+img anchor-center
+auto writing-mode:vertical-rl;
+img auto
+normal writing-mode:vertical-rl;
+img normal

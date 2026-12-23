@@ -197,11 +197,11 @@ func reach(b, from *Box) (top, right, bottom, left float32) {
 		}
 		for _, c := range x.Children {
 			switch {
-			case c.Kind == Block && c.Style.Position != "fixed":
+			case c.Kind == Block && !viewFixed(c):
 				walk(c, false)
 			case c.Kind == Inline:
 				for _, k := range c.Children {
-					if k.Kind == Block && k.Style.Position != "fixed" {
+					if k.Kind == Block && !viewFixed(k) {
 						walk(k, false)
 					}
 				}
@@ -307,7 +307,7 @@ func (pg *Page) Moved(b *Box, inside bool, sx, sy, vh float32) (dx, dy float32) 
 		}
 		x, y := pt.sticky(b)
 		dx, dy = dx+x, dy+y
-		if b.Style.Position == "fixed" && b.Kind != Inline {
+		if viewFixed(b) {
 			return dx + sx, dy + sy
 		}
 	}

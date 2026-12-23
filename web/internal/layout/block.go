@@ -191,6 +191,9 @@ func hidesAcross(b *Box) bool {
 // extentLeft is how far left what's in b reaches.
 func extentLeft(b *Box) float32 {
 	x := b.X
+	if skips(b) {
+		return x
+	}
 	if b.Style != nil && (b.Style.OverflowX == "hidden" || b.Style.OverflowX == "clip" || b.Style.OverflowX == "auto" || b.Style.OverflowX == "scroll") {
 		return x // (a scroll container's own)
 	}
@@ -198,7 +201,7 @@ func extentLeft(b *Box) float32 {
 		return x // (turned: its box is what's in it)
 	}
 	for _, c := range b.Children {
-		if c.Kind == Block && c.Style.Position != "fixed" {
+		if c.Kind == Block && !viewFixed(c) {
 			x = min(x, extentLeft(c))
 		}
 	}
@@ -214,6 +217,9 @@ func extentLeft(b *Box) float32 {
 // down.
 func extentX(b *Box) float32 {
 	x := b.X + b.W
+	if skips(b) {
+		return x
+	}
 	if b.Style != nil && (b.Style.OverflowX == "hidden" || b.Style.OverflowX == "clip" || b.Style.OverflowX == "auto" || b.Style.OverflowX == "scroll") {
 		return x // (a scroll container's own)
 	}
@@ -221,7 +227,7 @@ func extentX(b *Box) float32 {
 		return x // (turned: its box is what's in it)
 	}
 	for _, c := range b.Children {
-		if c.Kind == Block && c.Style.Position != "fixed" {
+		if c.Kind == Block && !viewFixed(c) {
 			x = max(x, extentX(c))
 		}
 	}
@@ -292,14 +298,14 @@ func bfcRoot(b *Box, root bool) bool {
 		style.DisplayInlineTable:
 		return true
 	}
-	return containContext(s.Contain) || strings.Contains(s.ContainerType, "size")
+	return containContext(s.Contain) || s.ContentVisibility == "hidden" || strings.Contains(s.ContainerType, "size")
 }
 
 // contained says which of b's sizes don't depend on what's in it: not a
 // table's, nor its parts'.
 func contained(b *Box) (w, h bool) {
 	s := b.Style
-	if s == nil || b.Kind == Inline || b.Kind == Text || (s.Contain == "" || s.Contain == "none") && (s.ContainerType == "" || s.ContainerType == "normal") {
+	if s == nil || b.Kind == Inline || b.Kind == Text || s.ContentVisibility != "hidden" && (s.Contain == "" || s.Contain == "none") && (s.ContainerType == "" || s.ContainerType == "normal") {
 		return false, false
 	}
 	if isTable(b) || strings.HasPrefix(s.Display.String(), "table") {
@@ -368,34 +374,27 @@ func definite(l style.Length, base float32) bool {
 
 // widthOf is the content width of a block-level box in a containing block
 // cbW wide, after min and max, with auto margins resolved.
-func (l *Layout) widthOf(b *Box, cbW float32) float32 {
+func (l *Layout) widthOf(b *Box, cbW, cbH float32) float32 {
 	s := b.Style
 	hz := b.B[1] + b.B[3] + b.P[1] + b.P[3]
+	avail := cbW - b.M[1] - b.M[3] - hz
 	var w float32
-	switch {
-	case b.Replaced != nil:
-		w, _ = l.replacedSize(b, cbW, -1)
-	case s.Width.Kind == style.Fixed:
-		w = contentSize(b, s.Width, cbW, true)
-	case s.Width.Kind == style.MinContent || s.Width.Kind == style.MaxContent || s.Width.Kind == style.FitContent || shrinks(b):
-		mn, mx := l.preferred(b)
-		avail := cbW - b.M[1] - b.M[3] - hz
-		switch s.Width.Kind {
-		case style.MinContent:
-			w = mn
-		case style.MaxContent:
-			w = mx
-		default:
-			w = min(max(mn, avail), mx)
+	if b.Replaced != nil {
+		w, _ = l.replacedSize(b, cbW, cbH)
+	} else if v := l.usedWidth(b, s.Width, cbW, avail, true); v.Kind == style.Fixed {
+		w = contentSize(b, v, cbW, true)
+	} else if rw, ok := l.byRatio(b, cbH); ok {
+		w = rw
+	} else {
+		if shrinks(b) {
+			w = l.fitWidth(b, cbW, avail)
+		} else {
+			w = max(0, avail)
 		}
-	default:
-		w = max(0, cbW-b.M[1]-b.M[3]-hz)
+		w = ratioLimits(b, w, cbH)
 	}
-	if s.MaxWidth.Kind == style.Fixed {
-		w = min(w, contentSize(b, s.MaxWidth, cbW, true))
-	}
-	if s.MinWidth.Kind == style.Fixed {
-		w = max(w, contentSize(b, s.MinWidth, cbW, true))
+	if b.Replaced == nil {
+		w = l.clampW(b, w, cbW, avail)
 	}
 	// Auto margins share what's left.
 	if b.Kind == Block && !s.OutOfFlow() && !isFloat(b) {
@@ -443,7 +442,7 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 	b.cols = nil
 	edges(b, cbW)
 	s := b.Style
-	w := l.widthOf(b, cbW)
+	w := l.widthOf(b, cbW, cbH)
 	if b.forced != nil && b.forced[0] >= 0 {
 		w = b.forced[0]
 	}
@@ -471,8 +470,8 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 	if b.Replaced != nil {
 		_, h := l.replacedSize(b, cbW, cbH)
 		ownH = h
-	} else if definite(s.Height, cbH) {
-		ownH = contentSize(b, s.Height, cbH, false)
+	} else if v := usedHeight(b, s.Height, cbH); definite(v, cbH) {
+		ownH = contentSize(b, v, cbH, false)
 	} else if s.AspectRatio > 0 && !(b.forced != nil && b.forced[1] >= 0) {
 		ownH, ratioH = ratioHeight(b, w), true
 	} else if root && s.Height.IsAuto() && l.Quirks {
@@ -481,8 +480,12 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 	if ownH >= 0 {
 		ownH = l.clampH(b, ownH, cbH)
 	}
-	// What percentages in it are of: its height, if that's definite.
+	// What percentages in it are of: its height, if that's definite (an
+	// anonymous block's: what it's in's).
 	pct := ownH
+	if b.Anonymous && b.Pseudo == "" && !b.vwrap && b.Kind == Block && b.Replaced == nil && s.Display.Kind == style.DisplayBlock {
+		pct = cbH
+	}
 	if b.forced != nil && b.forced[1] >= 0 {
 		ownH = b.forced[1]
 		if !b.indefH {
@@ -552,6 +555,7 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 		b.selfCollapse = false
 	}
 	if b.Replaced == nil && !isTable(b) {
+		nat := contentH
 		if ratioH && s.OverflowY == "visible" && s.MinHeight.IsAuto() {
 			// Its automatic minimum: what's in it, which can make it
 			// taller than its ratio.
@@ -560,6 +564,11 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 			contentH = ownH
 		} else {
 			contentH = l.clampH(b, contentH, cbH)
+		}
+		if keyword(s.Height) || keyword(s.MinHeight) || keyword(s.MaxHeight) {
+			if b.forced == nil || b.forced[1] < 0 || isAbs(b) && !keyword(s.Height) {
+				contentH = contentHeights(b, contentH, nat, cbH)
+			}
 		}
 	}
 	b.H = contentH + vt
@@ -594,13 +603,24 @@ func ratioHeight(b *Box, w float32) float32 {
 	return w / r
 }
 
-func (l *Layout) clampH(b *Box, h, cbH float32) float32 {
-	s := b.Style
-	if definite(s.MaxHeight, cbH) {
-		h = min(h, contentSize(b, s.MaxHeight, cbH, false))
+// clampW is content width w within b's min- and max-width, in a
+// containing block cbW wide that leaves it avail.
+func (l *Layout) clampW(b *Box, w, cbW, avail float32) float32 {
+	if m := l.usedWidth(b, b.Style.MaxWidth, cbW, avail, false); m.Kind == style.Fixed {
+		w = min(w, contentSize(b, m, cbW, true))
 	}
-	if definite(s.MinHeight, cbH) {
-		h = max(h, contentSize(b, s.MinHeight, cbH, false))
+	if m := l.usedWidth(b, b.Style.MinWidth, cbW, avail, false); m.Kind == style.Fixed {
+		w = max(w, contentSize(b, m, cbW, true))
+	}
+	return w
+}
+
+func (l *Layout) clampH(b *Box, h, cbH float32) float32 {
+	if m := usedHeight(b, b.Style.MaxHeight, cbH); definite(m, cbH) {
+		h = min(h, contentSize(b, m, cbH, false))
+	}
+	if m := usedHeight(b, b.Style.MinHeight, cbH); definite(m, cbH) {
+		h = max(h, contentSize(b, m, cbH, false))
 	}
 	return h
 }
@@ -823,8 +843,16 @@ func abs32(v float32) float32 {
 // wide), at its right if b goes right to left.
 func staticRTL(b, c *Box, w float32) {
 	c.staticAlign, c.staticSpace = [2]float32{}, [2]float32{}
-	if b.Style.Direction == "rtl" {
+	rtl := b.Style.Direction == "rtl"
+	if rtl {
 		c.staticAlign[0], c.staticSpace[0] = 1, w
+	}
+	// Aligned by itself: across b's content box, and about where it is.
+	if at, says, _ := selfAlign(c.Style.JustifySelf, rtl, c.Style.Direction == "rtl"); says {
+		c.staticAlign[0], c.staticSpace[0] = at, w
+	}
+	if at, says, _ := selfAlign(c.Style.AlignSelf, false, false); says {
+		c.staticAlign[1] = at
 	}
 }
 
@@ -840,9 +868,19 @@ func (l *Layout) outOfFlowChildren(b *Box, w, ownH, y float32) {
 				if c.staticLine == nil {
 					staticRTL(b, c, w)
 				} else {
+					x := c.staticX
 					c.staticX, c.staticY = c.staticLine.X+c.lineX, c.staticLine.Y
 					if c.staticBelow {
 						c.staticY += c.staticLine.H
+					}
+					if !c.Style.WasInline && (c.Style.JustifySelf != "auto" || c.Style.AlignSelf != "auto") {
+						// (a block's: aligned by itself across the content box)
+						at := c.staticX
+						c.staticX = x
+						staticRTL(b, c, w)
+						if c.staticSpace[0] == 0 {
+							c.staticX = at
+						}
 					}
 				}
 			case c.Kind == Inline:
@@ -858,16 +896,21 @@ func (l *Layout) outOfFlowChildren(b *Box, w, ownH, y float32) {
 func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 	r, s := b.Replaced, b.Style
 	nw, nh, ok := r.DefaultW, r.DefaultH, r.DefaultW > 0
-	wSet := s.Width.Kind == style.Fixed && (!s.Width.HasPct() || cbW >= 0)
-	hSet := definite(s.Height, cbH)
+	noRatio := r.NoRatio
+	sw, sh := s.Width, usedHeight(b, s.Height, cbH)
+	if sw.Kind == style.Stretch && cbW >= 0 {
+		sw = l.usedWidth(b, sw, cbW, cbW-b.M[1]-b.M[3]-b.B[1]-b.B[3]-b.P[1]-b.P[3], true)
+	}
+	wSet := sw.Kind == style.Fixed && (!sw.HasPct() || cbW >= 0)
+	hSet := definite(sh, cbH)
 	// An image's natural size is asked for only if it matters: the
 	// engine lays the page out again when it arrives.
 	if vw, vh, vok := l.videoSize(b); vok && vw > 0 && vh > 0 {
-		nw, nh, ok = float32(vw), float32(vh), true // (a video's frames size it, not its poster)
+		nw, nh, ok, noRatio = float32(vw), float32(vh), true, false // (a video's frames size it, not its poster)
 	} else if r.URL != "" && l.Images != nil && !(wSet && hSet) && !IsCanvasURL(r.URL) {
 		iw, ih, loaded := l.Images(r.URL)
 		if loaded {
-			nw, nh, ok = float32(iw), float32(ih), true
+			nw, nh, ok, noRatio = float32(iw), float32(ih), true, false
 			if r.Density > 0 {
 				nw, nh = nw/r.Density, nh/r.Density
 			}
@@ -902,7 +945,7 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 		// (what's in it has no say in its shape either)
 	case r.Ratio > 0:
 		ratio = r.Ratio
-	case ok && nh > 0 && r.Control == "" && !(r.Media && b.Node.Is(atom.Audio)):
+	case ok && nh > 0 && r.Control == "" && !noRatio && !(r.Media && b.Node.Is(atom.Audio)):
 		// A control has a natural size but no natural ratio: a textarea
 		// given a width keeps its rows' height (and an audio's controls
 		// theirs).
@@ -914,15 +957,15 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 	}
 	switch {
 	case wSet && hSet:
-		w, h = contentSize(b, s.Width, cbW, true), contentSize(b, s.Height, cbH, false)
+		w, h = contentSize(b, sw, cbW, true), contentSize(b, sh, cbH, false)
 	case wSet:
-		w = contentSize(b, s.Width, cbW, true)
+		w = contentSize(b, sw, cbW, true)
 		h = nh
 		if ratio > 0 {
 			h = w / ratio
 		}
 	case hSet:
-		h = contentSize(b, s.Height, cbH, false)
+		h = contentSize(b, sh, cbH, false)
 		w = nw
 		if ratio > 0 {
 			w = h * ratio
@@ -934,19 +977,58 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 	default:
 		w, h = nw, nh
 	}
-	if s.MaxWidth.Kind == style.Fixed && cbW >= 0 {
-		if mw := contentSize(b, s.MaxWidth, cbW, true); w > mw {
+	if r.Control == "textarea" && !hSet && !ch && fieldSized(s) {
+		// (as tall as its text, in the width it gets)
+		defer func() {
+			if h == nh {
+				h = l.textRows(b, w)
+			}
+		}()
+	}
+	if v, ok := s.Width.CalcSize(w+boxAdd(b, true), cbW); ok {
+		w, wSet = max(0, v-boxAdd(b, true)), true
+		if !hSet && ratio > 0 {
+			h = w / ratio
+		}
+	}
+	if v, ok := s.Height.CalcSize(h+boxAdd(b, false), cbH); ok && !hSet {
+		h, hSet = max(0, v-boxAdd(b, false)), true
+		if !wSet && ratio > 0 {
+			w = h * ratio
+		}
+	}
+	limit := func(v style.Length) style.Length {
+		if v.Kind == style.Stretch && cbW >= 0 {
+			return l.usedWidth(b, v, cbW, cbW-b.M[1]-b.M[3]-b.B[1]-b.B[3]-b.P[1]-b.P[3], false)
+		}
+		return v
+	}
+	if m := limit(s.MaxWidth); m.Kind == style.Fixed && cbW >= 0 {
+		if mw := contentSize(b, m, cbW, true); w > mw {
 			w = mw
 			if !hSet && ratio > 0 {
 				h = w / ratio
 			}
 		}
 	}
-	if s.MinWidth.Kind == style.Fixed {
-		w = max(w, contentSize(b, s.MinWidth, cbW, true))
+	if m := limit(s.MinWidth); m.Kind == style.Fixed {
+		if mw := contentSize(b, m, cbW, true); w < mw {
+			w = mw
+			if !hSet && ratio > 0 {
+				h = w / ratio
+			}
+		}
 	}
-	if definite(s.MaxHeight, cbH) {
-		if mh := contentSize(b, s.MaxHeight, cbH, false); h > mh {
+	if m := usedHeight(b, s.MinHeight, cbH); definite(m, cbH) {
+		if mh := contentSize(b, m, cbH, false); h < mh {
+			h = mh
+			if !wSet && ratio > 0 {
+				w = h * ratio
+			}
+		}
+	}
+	if m := usedHeight(b, s.MaxHeight, cbH); definite(m, cbH) {
+		if mh := contentSize(b, m, cbH, false); h > mh {
 			h = mh
 			if !wSet && ratio > 0 {
 				w = h * ratio
@@ -954,30 +1036,6 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 		}
 	}
 	return max(0, w), max(0, h)
-}
-
-// controlSize is a form control's content size, as Chrome sizes them
-// before they're styled.
-func (l *Layout) controlSize(b *Box) (w, h float32) {
-	r, s := b.Replaced, b.Style
-	m := l.metrics(s)
-	lh := m.lineHeight(s)
-	avg := l.Text.Metrics(l.font(s)).Zero
-	switch r.Control {
-	case "button":
-		return l.measure(r.Label, s), lh
-	case "select":
-		_, widest, _ := cut(r.Label, "\x00")
-		if rows := ListRows(b.Node); rows > 1 {
-			return l.measure(widest, s) + 20, float32(rows) * lh
-		}
-		return l.measure(widest, s) + 20, lh
-	case "textarea":
-		cols, rows := attrInt(b.Node, "cols", 20), attrInt(b.Node, "rows", 2)
-		return float32(cols) * avg, float32(rows) * lh
-	}
-	size := attrInt(b.Node, "size", 20)
-	return float32(size)*avg*0.95 + 1, lh
 }
 
 func attrInt(n *dom.Node, name string, def int) int {
@@ -1130,6 +1188,9 @@ func place(b *Box, ox, oy float32) {
 // extent is how far down the content reaches.
 func extent(b *Box) float32 {
 	y := b.Y + b.H
+	if skips(b) {
+		return y
+	}
 	if b.Style != nil && (b.Style.OverflowY == "hidden" || b.Style.OverflowY == "clip") || b.cols != nil {
 		return y // (columns: what's in it is moved up into them)
 	}
@@ -1137,7 +1198,7 @@ func extent(b *Box) float32 {
 		return y // (turned: its box is what's in it)
 	}
 	for _, c := range b.Children {
-		if c.Kind == Block && c.Style.Position != "fixed" {
+		if c.Kind == Block && !viewFixed(c) {
 			y = max(y, extent(c))
 		}
 	}
@@ -1145,6 +1206,13 @@ func extent(b *Box) float32 {
 		y = max(y, ln.Y+ln.H)
 	}
 	return y
+}
+
+// skips says whether b's contents are skipped: laid out, but not in its
+// size, nor painted or hit (content-visibility: hidden, a closed
+// <details>' contents).
+func skips(b *Box) bool {
+	return b.Style != nil && b.Style.ContentVisibility == "hidden" && b.Kind != Inline && b.Kind != Text && b.Replaced == nil
 }
 
 func round(v float32) float32 { return float32(math.Round(float64(v))) }
