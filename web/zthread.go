@@ -34,8 +34,9 @@ type pageThread struct {
 	ts       *text.System
 	theme    *zp.Theme
 	reduced  bool
-	frameReq bool // the window asks for a frame (an animation)
-	moved    bool // the wheel moved the page in a yield, not yet recorded
+	frameReq bool          // the window asks for a frame (an animation)
+	moved    bool          // the wheel moved the page in a yield, not yet recorded
+	scroll   *zp.WebScroll // the wheel's turn posted last, not yet the page's
 	// rafReq: the page asked for an animation frame (requestAnimationFrame),
 	// which isn't a change to show: if its callbacks change nothing,
 	// they're run again a frame's time later without recording the page
@@ -371,8 +372,9 @@ func (z *Zero) threadYield() {
 	for _, p := range now {
 		p.f()
 	}
+	gliding := z.gliding()
 	th.mu.Lock()
-	th.moved = th.moved || len(now) > 0
+	th.moved = th.moved || len(now) > 0 || gliding
 	ts, ready := th.ts, th.painted && th.moved
 	if ready && ts != nil {
 		th.painted, th.moved = false, false
@@ -568,14 +570,6 @@ func (z *Zero) Pointer(e zp.WebPointer) {
 		return
 	}
 	z.post(func() { z.doPointer(e) })
-}
-
-func (z *Zero) Wheel(dx, dy float32, mods zp.Mods) bool {
-	if z.th == nil {
-		return z.doWheel(dx, dy, mods)
-	}
-	z.postAs(func() { z.doWheel(dx, dy, mods) }, true)
-	return true
 }
 
 func (z *Zero) Key(e zp.WebKey) bool {

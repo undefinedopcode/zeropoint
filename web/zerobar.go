@@ -133,11 +133,13 @@ func (z *Zero) setBarHot(h barHot) {
 // its range.
 func (z *Zero) barScroll(node *dom.Node, y, rng float32) {
 	y = max(0, min(y, rng))
+	z.stopGlide(node)
 	if node == nil {
 		z.scrollTo(y)
 		return
 	}
 	if z.page != nil && z.page.SetScrollY(node, y) {
+		z.scrolledIn(node)
 		z.redraw()
 	}
 }

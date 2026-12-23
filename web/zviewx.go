@@ -70,5 +70,8 @@ func (z *Zero) scrollViewX(x float32) bool {
 	if z.rightOrigin() {
 		x += z.maxX()
 	}
+	if z.smoothing {
+		return z.glideTo(nil, [2]float32{x, z.bound(nil)[1]}, smoothTime)
+	}
 	return z.scrollToX(x)
 }

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"maps"
 	"time"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
@@ -26,13 +27,40 @@ type snapGesture struct {
 // (directional: to the next snap position the way it went, as a key
 // goes).
 func (z *Zero) scrollPageTo(y float32, directional bool) bool {
+	if !z.smoothing {
+		z.stopGlide(nil)
+	}
 	if z.page != nil {
 		most := max(0, z.page.Height-z.laidH)
 		if s, ok := z.page.SnapViewport(z.scrollY, max(0, min(y, most)), most, directional); ok {
 			y = s
 		}
 	}
-	return z.scrollTo(y)
+	if z.smoothing {
+		return z.glideTo(nil, [2]float32{z.bound(nil)[0], y}, smoothTime)
+	}
+	if !z.scrollTo(y) {
+		return false
+	}
+	z.scrollEnded(nil)
+	return true
+}
+
+// keyScroll scrolls the viewport by (dx, dy), as a key does: on from
+// where it's going.
+func (z *Zero) keyScroll(dx, dy float32) {
+	if z.page == nil {
+		return
+	}
+	to := z.bound(nil)
+	from := to[1]
+	to = z.inReach(nil, [2]float32{to[0] + dx, to[1] + dy})
+	if dy != 0 {
+		if s, ok := z.page.SnapViewport(from, to[1], max(0, z.page.Height-z.laidH), true); ok {
+			to[1] = s
+		}
+	}
+	z.glideTo(nil, to, glideTime)
 }
 
 // scrollElTo scrolls element n's box to (x, y), as a script does,
@@ -40,6 +68,9 @@ func (z *Zero) scrollPageTo(y float32, directional bool) bool {
 func (z *Zero) scrollElTo(n *dom.Node, x, y float32, directional bool) {
 	if z.scrolls == nil {
 		return
+	}
+	if !z.smoothing {
+		z.stopGlide(n)
 	}
 	from := z.scrolls[n]
 	z.scriptLayout()
@@ -60,6 +91,14 @@ func (z *Zero) scrollElTo(n *dom.Node, x, y float32, directional bool) {
 	if z.page != nil && z.page.SnapType(n).Axis != "" {
 		z.page.SnapScroll(n, from, directional)
 	}
+	if to := z.scrolls[n]; z.smoothing {
+		z.scrolls[n] = from
+		z.glideTo(n, to, smoothTime)
+		return
+	} else if to != from {
+		z.scrolledIn(n)
+		z.scrollEnded(n)
+	}
 	z.restyled()
 }
 
@@ -70,10 +109,49 @@ func (z *Zero) intoView(n *dom.Node, block, inline string) {
 	if z.page == nil {
 		return
 	}
-	if y, ok := z.page.IntoView(n, block, inline, z.scrollY); ok {
-		z.scrollTo(y)
-		z.restyled()
+	was := maps.Clone(z.scrolls)
+	y, ok := z.page.IntoView(n, block, inline, z.scrollY)
+	if !ok {
+		return
 	}
+	for c, to := range z.scrolls {
+		if from := was[c]; from != to {
+			if z.smoothing {
+				z.scrolls[c] = from
+				z.glideTo(c, to, smoothTime)
+				continue
+			}
+			z.stopGlide(c)
+			z.scrolledIn(c)
+			z.scrollEnded(c)
+		}
+	}
+	if z.smoothing {
+		z.glideTo(nil, [2]float32{z.scrollX, y}, smoothTime)
+	} else if z.stopGlide(nil); z.scrollTo(y) {
+		z.scrollEnded(nil)
+	}
+	z.restyled()
+}
+
+// scrolling runs f, a script's scrolling of container n (nil: the
+// viewport), which takes its time if behavior says so, or (auto) its
+// scroll-behavior does.
+func (z *Zero) scrolling(n *dom.Node, behavior string, f func()) {
+	if behavior == "" || behavior == "auto" {
+		behavior = ""
+		z.scriptLayout() // (as it's styled now)
+		if n == nil && z.cur != nil {
+			n = z.cur.dom.DocumentElement()
+		}
+		if c := style.Of(n); c != nil {
+			behavior = c.ScrollBehavior
+		}
+	}
+	was := z.smoothing
+	z.smoothing = behavior == "smooth" && z.eases()
+	f()
+	z.smoothing = was
 }
 
 // wheeled notes a wheel's scrolling container n (nil: the viewport) from
@@ -110,16 +188,23 @@ func (z *Zero) endSnap(gen int) {
 	if gen != z.snapGen || g == nil || z.page == nil {
 		return
 	}
+	if z.glideOf(g.n) != nil {
+		z.wheeled(g.n, g.from) // (still on its way)
+		return
+	}
 	z.snapping = nil
 	if g.n == nil {
 		most := max(0, z.page.Height-z.laidH)
 		if y, ok := z.page.SnapViewport(g.from[1], z.scrollY, most, true); ok {
-			z.scrollTo(y)
+			z.glideTo(nil, [2]float32{z.scrollX, y}, glideTime)
 		}
 		return
 	}
+	was := z.offsetOf(g.n)
 	if z.page.SnapScroll(g.n, g.from, true) {
-		z.restyled()
+		to := z.offsetOf(g.n)
+		z.page.ScrollPut(g.n, was)
+		z.glideTo(g.n, to, glideTime)
 	}
 }
 

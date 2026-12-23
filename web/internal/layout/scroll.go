@@ -216,13 +216,19 @@ func reach(b, from *Box) (top, right, bottom, left float32) {
 // move by (dx, dy), and reports whether one did (if not, the page
 // scrolls).
 func (pg *Page) ScrollBy(b *Box, dx, dy float32) bool {
-	_, _, ok := pg.ScrollWith(b, dx, dy)
-	return ok
+	n := pg.ScrollFor(b, dx, dy)
+	if n == nil {
+		return false
+	}
+	at := pg.ScrollAt(n)
+	pg.ScrollPut(n, [2]float32{at[0] + dx, at[1] + dy})
+	return true
 }
 
-// ScrollWith is ScrollBy, giving the element whose box scrolled and its
-// offset before.
-func (pg *Page) ScrollWith(b *Box, dx, dy float32) (*dom.Node, [2]float32, bool) {
+// ScrollFor is the element whose box a scroll by (dx, dy) over box b is
+// for: the innermost round it that can go that way, or that's at its end
+// but keeps it (overscroll-behavior). nil: the page.
+func (pg *Page) ScrollFor(b *Box, dx, dy float32) *dom.Node {
 	for ; b != nil; b = b.Parent {
 		if b.Node == nil || b == pg.Root {
 			continue
@@ -232,22 +238,47 @@ func (pg *Page) ScrollWith(b *Box, dx, dy float32) (*dom.Node, [2]float32, bool)
 			continue
 		}
 		x, y := pg.scrollOf(b)
-		nx, ny := Within(x+dx, mx), Within(y+dy, my)
-		if nx == x && ny == y {
-			// At its end: what's round it scrolls, unless its
-			// overscroll-behavior keeps it here.
-			if dy != 0 && my > 0 && b.Style.Contains(1) || dx != 0 && mx != 0 && b.Style.Contains(0) {
-				return b.Node, [2]float32{x, y}, true
-			}
-			continue
+		if Within(x+dx, mx) != x || Within(y+dy, my) != y ||
+			dy != 0 && my > 0 && b.Style.Contains(1) || dx != 0 && mx != 0 && b.Style.Contains(0) {
+			return b.Node
 		}
-		if pg.Scroll == nil {
-			pg.Scroll = map[*dom.Node][2]float32{}
-		}
-		pg.Scroll[b.Node] = [2]float32{nx, ny}
-		return b.Node, [2]float32{x, y}, true
 	}
-	return nil, [2]float32{}, false
+	return nil
+}
+
+// ScrollAt is how far element n's box is scrolled, across and down.
+func (pg *Page) ScrollAt(n *dom.Node) [2]float32 {
+	b := pg.BoxOf(n)
+	if b == nil {
+		return [2]float32{}
+	}
+	x, y := pg.scrollOf(b)
+	return [2]float32{x, y}
+}
+
+// ScrollIn is offset o kept to how far the user can scroll element n's
+// box.
+func (pg *Page) ScrollIn(n *dom.Node, o [2]float32) [2]float32 {
+	b := pg.BoxOf(n)
+	if b == nil {
+		return [2]float32{}
+	}
+	mx, my := pg.ScrollRange(b)
+	return [2]float32{Within(o[0], mx), Within(o[1], my)}
+}
+
+// ScrollPut scrolls element n's box to o; it reports whether that moved
+// it.
+func (pg *Page) ScrollPut(n *dom.Node, o [2]float32) bool {
+	was := pg.ScrollAt(n)
+	if o = pg.ScrollIn(n, o); o == was {
+		return false
+	}
+	if pg.Scroll == nil {
+		pg.Scroll = map[*dom.Node][2]float32{}
+	}
+	pg.Scroll[n] = o
+	return true
 }
 
 // SetScrollY scrolls an element's box down to y (0 at least; its range

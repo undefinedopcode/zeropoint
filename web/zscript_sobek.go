@@ -312,6 +312,7 @@ type listener struct {
 	fn      sobek.Value // a function, or an object with handleEvent
 	capture bool
 	once    bool
+	passive bool // preventDefault does nothing in it
 	removed bool
 }
 

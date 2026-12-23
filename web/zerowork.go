@@ -49,6 +49,7 @@ func (z *Zero) work() {
 	if d := z.cur; d != nil && z.viewTS != nil {
 		z.pumpScripts(d, z.viewTS, z.viewW, z.viewH, z.lastImg)
 	}
+	z.workGesture()
 	for _, f := range z.frames {
 		f.child.work()
 	}

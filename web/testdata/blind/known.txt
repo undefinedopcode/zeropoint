@@ -29,7 +29,6 @@ api.response.formDataMultipart
 api.sanitizer
 api.sanitizer.config
 api.scheduler.yield
-api.scrollend
 api.speculationRules.present
 api.speechSynthesis.present
 api.streams.from

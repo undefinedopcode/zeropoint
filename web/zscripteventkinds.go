@@ -83,7 +83,7 @@ var eventKinds = []evKind{
 	{name: "MouseEvent", parent: "UIEvent", fields: withMods(ef("screenX", 0.0), ef("screenY", 0.0), ef("clientX", 0.0), ef("clientY", 0.0),
 		ef("button", 0.0), ef("buttons", 0.0), ef("relatedTarget", nil), ef("movementX", 0.0), ef("movementY", 0.0),
 		derived("pageX", sameAs("clientX")), derived("pageY", sameAs("clientY")), derived("x", sameAs("clientX")),
-		derived("y", sameAs("clientY")), derived("offsetX", sameAs("clientX")), derived("offsetY", sameAs("clientY")),
+		derived("y", sameAs("clientY")), derived("offsetX", inTarget(0)), derived("offsetY", inTarget(1)),
 		derived("layerX", sameAs("clientX")), derived("layerY", sameAs("clientY")),
 		derived("fromElement", func(e *scriptEnv, x *jsEvent) any {
 			if x.typ == "mouseover" || x.typ == "mouseenter" {

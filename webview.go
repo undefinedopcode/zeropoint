@@ -37,7 +37,7 @@ type WebContent interface {
 	// held, outside it).
 	Pointer(e WebPointer)
 	// Wheel scrolls by logical pixels; it reports whether the page used
-	// it (if not, what's round the view scrolls).
+	// it (if not, what's round the view scrolls). See WebScroller.
 	Wheel(dx, dy float32, mods Mods) bool
 	// Key handles a key while the view has the focus; it reports whether
 	// the page used it (if not, the window does: Tab moves the focus on).
@@ -45,6 +45,32 @@ type WebContent interface {
 	// Focus tells the page the view has the focus, or lost it.
 	Focus(focused bool)
 }
+
+// WebScroller is a WebContent that's told how it's scrolled: by a wheel,
+// whose steps it eases, or a touchpad, which it follows. It's given
+// Scroll rather than Wheel.
+type WebScroller interface {
+	// Scroll takes a turn of the wheel or a touchpad's drag; it reports
+	// whether the page used it (if not, what's round the view scrolls).
+	Scroll(s WebScroll) bool
+}
+
+// WebScroll is a turn of the wheel, or a touchpad's drag.
+type WebScroll struct {
+	// DX and DY are how far, in logical pixels: a wheel's notch is
+	// WebNotch.
+	DX, DY float32
+	Mods   Mods
+	// Wheel: it's a wheel's, in steps.
+	Wheel bool
+	// Lift: the fingers left the touchpad, going at VX and VY logical
+	// pixels a second (0: at rest).
+	Lift   bool
+	VX, VY float32
+}
+
+// WebNotch is how far a wheel's notch scrolls a page, as browsers have it.
+const WebNotch = 120
 
 // WebWorker is a WebContent with work of its own on the UI thread, a
 // page's scripts say: the toolkit calls Work before painting a frame of
@@ -166,6 +192,13 @@ type WebLinkHovered struct {
 	ID, URL string
 }
 
+// WebZoomAsked reports the wheel turned a notch with Ctrl held, which the
+// page left to the browser: to zoom it in, or out.
+type WebZoomAsked struct {
+	ID string
+	In bool
+}
+
 // WebOpenRequested reports the page asking to open URL where the engine
 // doesn't: in a new window or tab (NewWindow), or with another program
 // (a mailto: link). The app decides.
@@ -226,12 +259,14 @@ func (WebTitleChanged) isEvent()   {}
 func (WebLoaded) isEvent()         {}
 func (WebLinkHovered) isEvent()    {}
 func (WebOpenRequested) isEvent()  {}
+func (WebZoomAsked) isEvent()      {}
 func (WebCloseRequested) isEvent() {}
 
 func (e WebNavigated) withWebID(id string) Event      { e.ID = id; return e }
 func (e WebTitleChanged) withWebID(id string) Event   { e.ID = id; return e }
 func (e WebLoaded) withWebID(id string) Event         { e.ID = id; return e }
 func (e WebLinkHovered) withWebID(id string) Event    { e.ID = id; return e }
+func (e WebZoomAsked) withWebID(id string) Event      { e.ID = id; return e }
 func (e WebOpenRequested) withWebID(id string) Event  { e.ID = id; return e }
 func (e WebCloseRequested) withWebID(id string) Event { e.ID = id; return e }
 
@@ -642,9 +677,15 @@ func (w *Window) work() {
 
 // webWheel offers the wheel to the WebView on the hover path, if any; it
 // reports whether the page used it.
-func (n *node) webWheel(dx, dy float32, mods Mods) bool {
+func (n *node) webWheel(s WebScroll) bool {
 	ws := n.web
-	return ws != nil && ws.content.Wheel(dx, dy, mods)
+	if ws == nil {
+		return false
+	}
+	if c, ok := ws.content.(WebScroller); ok {
+		return c.Scroll(s)
+	}
+	return !s.Lift && ws.content.Wheel(s.DX, s.DY, s.Mods)
 }
 
 // isPasteKey says whether a key pastes: Ctrl+V, Shift+Insert.

@@ -518,15 +518,6 @@ func (z *Zero) framePointer(e zp.WebPointer) bool {
 	return true
 }
 
-// frameWheel gives the wheel to the frame under the pointer; it reports
-// whether it scrolled.
-func (z *Zero) frameWheel(dx, dy float32, mods zp.Mods) bool {
-	if f := z.frameAt(z.px, z.py); f != nil {
-		return f.child.Wheel(dx, dy, mods)
-	}
-	return false
-}
-
 // frameKey gives a key to the frame with the focus. handled: it used
 // it; ok: a frame has the focus (the page itself doesn't hear the key).
 func (z *Zero) frameKey(e zp.WebKey) (handled, ok bool) {

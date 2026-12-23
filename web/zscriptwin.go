@@ -280,10 +280,10 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 			y *= zoomOf(n)
 		}
 		if n.Is(atom.Html) || n.Is(atom.Body) {
-			zn(n).scrollPageTo(y, false)
+			zn(n).scrolling(nil, "", func() { zn(n).scrollPageTo(y, false) })
 			return
 		}
-		zn(n).scrollElTo(n, zn(n).scrolls[n][0], y, false)
+		zn(n).scrolling(n, "", func() { zn(n).scrollElTo(n, zn(n).sent(n)[0], y, false) })
 	})
 	e.acc(el, "scrollLeft", func(n *dom.Node) any {
 		if n.Is(atom.Html) || n.Is(atom.Body) {
@@ -292,16 +292,18 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 		return zn(n).scrolls[n][0] / zoomOf(n)
 	}, func(n *dom.Node, v js.Value) {
 		if n.Is(atom.Html) || n.Is(atom.Body) {
-			zn(n).scrollViewX(float32(v.ToNumber()))
+			zn(n).scrolling(nil, "", func() { zn(n).scrollViewX(float32(v.ToNumber())) })
 			return
 		}
 		if zn(n).scrolls != nil {
-			zn(n).scrollElTo(n, float32(v.ToNumber())*zoomOf(n), zn(n).scrolls[n][1], false)
+			x := float32(v.ToNumber()) * zoomOf(n)
+			zn(n).scrolling(n, "", func() { zn(n).scrollElTo(n, x, zn(n).sent(n)[1], false) })
 		}
 	})
 	e.method(el, "scrollIntoView", func(n *dom.Node, c js.Call) any {
 		block, inline := intoViewArgs(c)
-		zn(n).intoView(n, block, inline)
+		z := zn(n)
+		z.scrolling(nil, scrollBehavior(c), func() { z.intoView(n, block, inline) })
 		return js.Undefined
 	})
 	for _, name := range []string{"scrollTo", "scroll", "scrollBy"} {
@@ -320,8 +322,11 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 						y = zn(n).scrollY
 					}
 				}
-				zn(n).scrollViewX(x)
-				zn(n).scrollPageTo(y, by)
+				z := zn(n)
+				z.scrolling(nil, scrollBehavior(c), func() {
+					z.scrollViewX(x)
+					z.scrollPageTo(y, by)
+				})
 				return js.Undefined
 			}
 			if zn(n).scrolls != nil {
@@ -338,7 +343,8 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 						y = s[1]
 					}
 				}
-				zn(n).scrollElTo(n, x, y, by)
+				z := zn(n)
+				z.scrolling(n, scrollBehavior(c), func() { z.scrollElTo(n, x, y, by) })
 			}
 			return js.Undefined
 		})
@@ -357,6 +363,16 @@ func scrollArgs(c js.Call) (x, y float32, hx, hy bool) {
 		return
 	}
 	return float32(c.Arg(0).ToNumber()), float32(c.Arg(1).ToNumber()), true, true
+}
+
+// scrollBehavior is the behavior in a scroll's options.
+func scrollBehavior(c js.Call) string {
+	if o := c.Arg(0).Object(); o != nil && len(c.Args) == 1 {
+		if v := o.Get("behavior"); !v.IsUndefined() {
+			return v.String()
+		}
+	}
+	return ""
 }
 
 // intoViewArgs reads scrollIntoView's alignToTop or {block, inline}.
@@ -1611,8 +1627,10 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 					y = z.scrollY
 				}
 			}
-			z.scrollViewX(x)
-			z.scrollPageTo(y, by)
+			z.scrolling(nil, scrollBehavior(c), func() {
+				z.scrollViewX(x)
+				z.scrollPageTo(y, by)
+			})
 			return js.Undefined
 		}))
 	}

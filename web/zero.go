@@ -149,16 +149,29 @@ type Zero struct {
 	// counts its turns; snapDue is the turn a timer found it stopped at,
 	// for the UI thread to snap without a page thread).
 	snapping *snapGesture
-	snapGen  int
-	snapDue  atomic.Int64
-	px, py   float32   // the pointer, in the view
-	tl       *Timeline // nil: no timings kept
-	held     int       // the buttons held down, as MouseEvent.buttons has them
-	bar      *barHold  // the scrollbar the pointer holds
-	barHot   barHot    // the one it's on
-	hover    string
-	pressed  string
-	hoverEl  *dom.Node // under the pointer (:hover)
+	// The wheel's gesture and what's scrolling on its way (zwheel.go,
+	// zglide.go).
+	gesture    *gesture
+	gestureGen int
+	gestureDue atomic.Int64
+	glides     []*glide
+	zoomBy     float32 // Ctrl and the wheel, not yet a notch
+	smoothing  bool    // a script's scrolling takes its time
+	moveX      float32 // how far the pointer's last move went
+	moveY      float32
+	tellsMove  bool               // that's what the page is being told of
+	still      bool               // the pointer's told of again where it was
+	scrollTold map[*dom.Node]bool // scroll is on its way to them
+	snapGen    int
+	snapDue    atomic.Int64
+	px, py     float32   // the pointer, in the view
+	tl         *Timeline // nil: no timings kept
+	held       int       // the buttons held down, as MouseEvent.buttons has them
+	bar        *barHold  // the scrollbar the pointer holds
+	barHot     barHot    // the one it's on
+	hover      string
+	pressed    string
+	hoverEl    *dom.Node // under the pointer (:hover)
 	// statusDodge is where the pointer moves the link's status, as it
 	// was last painted (statusDodges).
 	statusDodge [2]float32
@@ -1025,6 +1038,7 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 		if z.cur == nil || d.nav == 0 || d.nav != z.cur.nav {
 			z.scrollY, z.scrollX, z.fromRight = 0, 0, 0
 			z.scrolls = map[*dom.Node][2]float32{}
+			z.glides, z.gesture = nil, nil
 			z.pending = d.url.Fragment
 			z.restoreY, z.restoreSet = d.restore, d.restoreSet
 		}
@@ -1167,6 +1181,10 @@ func (z *Zero) paint(p *zp.Painter) {
 	if g := z.snapDue.Swap(0); g != 0 {
 		z.endSnap(int(g))
 	}
+	if !z.worksOutside() {
+		z.workGesture()
+	}
+	z.stepGlides(p.Now())
 	z.mu.Lock()
 	z.frames0++
 	z.mu.Unlock()
@@ -1201,7 +1219,7 @@ func (z *Zero) paint(p *zp.Painter) {
 		z.paintLog = append(z.paintLog, t0)
 	}
 	z.mu.Unlock()
-	if z.animating || z.moving {
+	if z.animating || z.moving || len(z.glides) > 0 {
 		p.Animate()
 	}
 	_, h := p.Size()
@@ -1257,6 +1275,9 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 		z.afterYield(func() { z.Pointer(e) })
 		return
 	}
+	if z.keepsBack(e) {
+		return
+	}
 	z.mu.Lock()
 	k := z.zoomed()
 	z.mu.Unlock()
@@ -1264,6 +1285,7 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 	if z.hover != "" && z.statusDodges(z.px, z.py) != z.statusDodges(e.X, e.Y) {
 		z.redraw() // the link's status moves
 	}
+	z.moveX, z.moveY = e.X-z.px, e.Y-z.py
 	z.px, z.py = e.X, e.Y
 	if e.Action == zp.WebPress || e.Action == zp.WebRelease {
 		z.userActivated()
@@ -1287,8 +1309,10 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 	z.mu.Unlock()
 	switch e.Action {
 	case zp.WebMove:
-		if js := z.scriptsOn(); js != nil && js.wants("mousemove") {
+		if js := z.scriptsOn(); js != nil && js.wants("mousemove") && !z.top().still {
+			z.tellsMove = true
 			z.mouse(z.hoverEl, "mousemove", e.X, e.Y, zp.ButtonLeft, e.Mods) // (a move's button is 0)
+			z.tellsMove = false
 		}
 		if e.Held && e.Button == zp.ButtonLeft {
 			z.selectDrag(e.X, e.Y)
@@ -1429,41 +1453,7 @@ func (z *Zero) scrollToID(id string) {
 	if n == nil {
 		return
 	}
-	z.scriptLayout() // (where it is now, if a script just put it there)
-	if z.page == nil {
-		return
-	}
-	if y, ok := z.page.IntoView(n, "start", "nearest", z.scrollY); ok {
-		z.scrollTo(y)
-		z.restyled()
-	}
-}
-
-// Wheel scrolls the innermost scroll container under the pointer that
-// can scroll that way, or else the page.
-func (z *Zero) doWheel(dx, dy float32, mods zp.Mods) bool {
-	z.mu.Lock()
-	k := z.zoomed()
-	z.mu.Unlock()
-	dx, dy = dx/k, dy/k
-	if z.frameWheel(dx, dy, mods) {
-		return true
-	}
-	if z.page != nil {
-		if _, b := z.hitAt(z.px, z.py); b != nil {
-			if n, from, ok := z.page.ScrollWith(b, dx, dy); ok {
-				z.wheeled(n, from)
-				return true
-			}
-		}
-	}
-	from := z.scrollY
-	movedX := dx != 0 && z.scrollToX(z.scrollX+dx)
-	if !z.scrollTo(z.scrollY + dy) {
-		return movedX
-	}
-	z.wheeled(nil, [2]float32{0, from})
-	return true
+	z.scrolling(nil, "", func() { z.intoView(n, "start", "nearest") })
 }
 
 func (z *Zero) scrollTo(y float32) bool {
@@ -1614,26 +1604,26 @@ func (z *Zero) doKey(e zp.WebKey) bool {
 	page := max(40, z.laidH-40)
 	switch e.Key {
 	case zp.KeyDown:
-		z.scrollPageTo(z.scrollY+40, true)
+		z.keyScroll(0, 40)
 	case zp.KeyUp:
-		z.scrollPageTo(z.scrollY-40, true)
+		z.keyScroll(0, -40)
 	case zp.KeyRight:
-		z.scrollToX(z.scrollX + 40)
+		z.keyScroll(40, 0)
 	case zp.KeyLeft:
-		z.scrollToX(z.scrollX - 40)
+		z.keyScroll(-40, 0)
 	case zp.KeyPageDown, zp.Key(' '):
 		if e.Mods&zp.ModShift != 0 {
-			z.scrollPageTo(z.scrollY-page, true)
+			z.keyScroll(0, -page)
 		} else {
-			z.scrollPageTo(z.scrollY+page, true)
+			z.keyScroll(0, page)
 		}
 	case zp.KeyPageUp:
-		z.scrollPageTo(z.scrollY-page, true)
+		z.keyScroll(0, -page)
 	case zp.KeyHome:
-		z.scrollTo(0)
+		z.glideTo(nil, [2]float32{z.scrollX, 0}, glideTime)
 	case zp.KeyEnd:
 		if z.page != nil {
-			z.scrollTo(z.page.Height)
+			z.glideTo(nil, [2]float32{z.scrollX, z.page.Height}, glideTime)
 		}
 	default:
 		return false

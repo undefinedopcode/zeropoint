@@ -1,6 +1,8 @@
 package web
 
 import (
+	"math"
+
 	"github.com/undefinedopcode/zeropoint/internal/icon"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
@@ -231,4 +233,41 @@ func (e *scriptEnv) rangeRects(r *dom.Range) [][4]float32 {
 		}
 	}
 	return out
+}
+
+// paddingEdge is the left and top of n's padding box in its window's
+// view.
+func (e *scriptEnv) paddingEdge(n *dom.Node) (at [2]float64, ok bool) {
+	r, ok := e.viewRect(n)
+	if !ok {
+		return at, false
+	}
+	at = [2]float64{float64(r[0]), float64(r[1])}
+	if pg := e.envOf(n).layoutOf(n); pg != nil {
+		if b := pg.BoxOf(n); b != nil {
+			w := layout.Borders(b)
+			at[0], at[1] = at[0]+float64(w[3]), at[1]+float64(w[0])
+		}
+	}
+	return at, true
+}
+
+// edgeOf is paddingEdge, for eventKinds (which layout's own events refer
+// to: set in init, or it'd be a cycle).
+var edgeOf func(*scriptEnv, *dom.Node) ([2]float64, bool)
+
+func init() { edgeOf = (*scriptEnv).paddingEdge }
+
+// inTarget is a mouse event's offsetX (axis 0) or offsetY: where it is in
+// its target's padding box.
+func inTarget(axis int) func(*scriptEnv, *jsEvent) any {
+	return func(e *scriptEnv, x *jsEvent) any {
+		at := evNum(x, [2]string{"clientX", "clientY"}[axis])
+		if n, ok := seenTarget(x).(*dom.Node); ok && n != nil && n.Type == dom.ElementNode {
+			if edge, ok := edgeOf(e, n); ok {
+				return math.Round(at - edge[axis])
+			}
+		}
+		return at
+	}
 }

@@ -29,6 +29,7 @@ type jsEvent struct {
 	prevented            bool
 	stop, stopNow        bool
 	dispatching, trusted bool
+	passive              bool  // in a passive listener
 	composed             bool  // crosses shadow roots
 	path                 []any // while dispatching: composedPath()
 	parents              []any // an IndexedDB request's: its transaction, its connection
@@ -264,6 +265,11 @@ func (e *scriptEnv) fireOn(n *dom.Node, typ string, bubbles bool) bool {
 // target, 3 bubbling), then its on<type> handler.
 func (e *scriptEnv) invoke(t any, ev *jsEvent, obj *js.Object, phase int) {
 	ev.current = t
+	if ev.trusted && ev.typ == "wheel" && len(e.listeners[t]["wheel"]) == 0 && !e.handles(t, "wheel") {
+		// (what listens for the old name hears it by that)
+		ev.typ = "mousewheel"
+		defer func() { ev.typ = "wheel" }()
+	}
 	this := e.targetValue(t)
 	if o, ok := t.(*js.Object); ok {
 		this = o.Value()
@@ -288,7 +294,9 @@ func (e *scriptEnv) invoke(t any, ev *jsEvent, obj *js.Object, phase int) {
 			e.calls++
 			prev := e.curEvent
 			e.curEvent = obj.Value() // (window.event, while it runs)
+			ev.passive = l.passive
 			e.call(l.fn, this, obj.Value())
+			ev.passive = false
 			e.curEvent = prev
 			if ev.stopNow {
 				return
@@ -440,7 +448,7 @@ func isWindowEvent(typ string) bool {
 	return false
 }
 
-func (e *scriptEnv) addListener(t any, typ string, fn js.Value, capture, once bool) {
+func (e *scriptEnv) addListener(t any, typ string, fn js.Value, capture, once, passive bool) {
 	if fn.IsUndefined() || fn.IsNull() || fn.IsUndefined() {
 		return
 	}
@@ -452,7 +460,7 @@ func (e *scriptEnv) addListener(t any, typ string, fn js.Value, capture, once bo
 			return
 		}
 	}
-	e.listeners[t][typ] = append(e.listeners[t][typ], &listener{fn: fn, capture: capture, once: once})
+	e.listeners[t][typ] = append(e.listeners[t][typ], &listener{fn: fn, capture: capture, once: once, passive: passive})
 	e.types[typ]++
 	e.noteTarget(t)
 }
@@ -565,7 +573,7 @@ func (e *scriptEnv) setupEvents(target *js.Object) {
 		}))
 	}
 	method(ev, "preventDefault", func(x *jsEvent, _ js.Call) js.Value {
-		if x.cancelable {
+		if x.cancelable && !x.passive {
 			x.prevented = true
 		}
 		return js.Undefined
@@ -666,11 +674,17 @@ func (e *scriptEnv) setupEvents(target *js.Object) {
 					}
 					if st := e.targetOf(sv); st != nil && !fn.IsNull() && !fn.IsUndefined() {
 						// (aborted, it's taken out)
-						e.addListener(st, "abort", vm.ToValue(func() { e.removeListener(t, typ, fn, capture) }), false, true)
+						e.addListener(st, "abort", vm.ToValue(func() { e.removeListener(t, typ, fn, capture) }), false, true, false)
 					}
 				}
 			}
-			e.addListener(t, typ, fn, capture, once)
+			passive := rootPassive(t, typ)
+			if o := c.Arg(2).Object(); o != nil {
+				if p := o.Get("passive"); !p.IsUndefined() {
+					passive = p.Truthy()
+				}
+			}
+			e.addListener(t, typ, fn, capture, once, passive)
 		}
 		return js.Undefined
 	})

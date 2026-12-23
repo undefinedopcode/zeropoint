@@ -854,7 +854,10 @@ func (w *Window) scroll(e platform.PointerEvent) {
 		} else if e.Source == platform.SourceFinger || e.Source == platform.SourceUnknown {
 			vx, vy := f.velocity(e.Time)
 			sc := w.scale
-			if math.Hypot(float64(vx), float64(vy)) > 3*kineticMin {
+			if n.el.web != nil {
+				n.webWheel(WebScroll{Lift: true, VX: vx, VY: vy, Mods: appMods(Mods(w.app.sys.Mods()))})
+				w.dirty = true
+			} else if math.Hypot(float64(vx), float64(vy)) > 3*kineticMin {
 				f.node.fling(vx*sc, vy*sc, time.Now())
 				w.flung, w.dirty = f.node, true
 			}
@@ -891,7 +894,11 @@ func (w *Window) scroll(e platform.PointerEvent) {
 			n.termWheel(dy)
 			return
 		}
-		if n.el.web != nil && n.webWheel(webWheel(e.Source, dx), webWheel(e.Source, dy), appMods(Mods(w.app.sys.Mods()))) {
+		if n.el.web != nil && n.webWheel(WebScroll{DX: webWheel(e.Source, dx), DY: webWheel(e.Source, dy),
+			Wheel: isWheel(e.Source, dx) || isWheel(e.Source, dy), Mods: appMods(Mods(w.app.sys.Mods()))}) {
+			if e.Source == platform.SourceFinger {
+				w.fling.add(n, scrollSample{e.Time, dx, dy})
+			}
 			w.dirty = true
 			return
 		}
@@ -1313,15 +1320,20 @@ func (w *Window) key(k Key, text string, mods Mods, repeat bool) {
 }
 
 // webWheelScale is how much further a mouse wheel's notch scrolls a web
-// page than the rest of the UI (15px): pages are made for browsers',
-// whose notch goes further (Chrome's is about 50px on Linux).
-const webWheelScale = 2
+// page than the rest of the UI (15px): as far as in browsers.
+const webWheelScale = WebNotch / 15
 
 // webWheel is a scroll's distance for a web page: a wheel's scaled by
 // webWheelScale; a touchpad's as the fingers moved.
 func webWheel(src platform.ScrollSource, d float32) float32 {
-	if src == platform.SourceWheel {
+	if isWheel(src, d) {
 		return d * webWheelScale
 	}
 	return d
+}
+
+// isWheel says whether a scroll by d is a wheel's: it says so, or doesn't
+// say what it is and goes as far as a wheel's steps do.
+func isWheel(src platform.ScrollSource, d float32) bool {
+	return src == platform.SourceWheel || src == platform.SourceUnknown && (d >= 10 || d <= -10)
 }

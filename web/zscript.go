@@ -341,6 +341,7 @@ type listener struct {
 	fn      js.Value // a function, or an object with handleEvent
 	capture bool
 	once    bool
+	passive bool // preventDefault does nothing in it
 	removed bool
 }
 

@@ -481,9 +481,12 @@ func (z *Zero) mouseInit(x, y float32, button zp.MouseButton, mods zp.Mods, deta
 		b = 2
 	}
 	m := map[string]any{"clientX": x, "clientY": y, "x": x, "y": y, "pageX": x + z.viewX(), "pageY": y + z.scrollY,
-		"screenX": x, "screenY": y, "offsetX": x, "offsetY": y, "button": b, "buttons": z.held, "which": b + 1, "detail": detail,
+		"screenX": x, "screenY": y, "button": b, "buttons": z.held, "which": b + 1, "detail": detail,
 		"ctrlKey": mods&zp.ModCtrl != 0, "shiftKey": mods&zp.ModShift != 0, "altKey": mods&zp.ModAlt != 0,
 		"metaKey": mods&zp.ModSuper != 0, "relatedTarget": nil}
+	if z.tellsMove {
+		m["movementX"], m["movementY"] = z.moveX, z.moveY
+	}
 	return m
 }
 
@@ -744,8 +747,9 @@ func (z *Zero) scrolled() {
 	if e == nil || !e.wants("scroll") {
 		return
 	}
-	if z.inYield() {
-		// Scrolled in a task's yield: the event's a task of its own.
+	if z.inYield() || !z.frameNow.IsZero() {
+		// Scrolled in a task's yield, or by a frame: the event's a task
+		// of its own.
 		if !z.scrollQueued {
 			z.scrollQueued = true
 			e.post(func() {

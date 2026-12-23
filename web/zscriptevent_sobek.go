@@ -29,6 +29,7 @@ type jsEvent struct {
 	prevented            bool
 	stop, stopNow        bool
 	dispatching, trusted bool
+	passive              bool  // in a passive listener
 	composed             bool  // crosses shadow roots
 	path                 []any // while dispatching: composedPath()
 	parents              []any // an IndexedDB request's: its transaction, its connection
@@ -263,6 +264,11 @@ func (e *scriptEnv) fireOn(n *dom.Node, typ string, bubbles bool) bool {
 // target, 3 bubbling), then its on<type> handler.
 func (e *scriptEnv) invoke(t any, ev *jsEvent, obj *sobek.Object, phase int) {
 	ev.current = t
+	if ev.trusted && ev.typ == "wheel" && len(e.listeners[t]["wheel"]) == 0 && !e.handles(t, "wheel") {
+		// (what listens for the old name hears it by that)
+		ev.typ = "mousewheel"
+		defer func() { ev.typ = "wheel" }()
+	}
 	this := e.targetValue(t)
 	if o, ok := t.(*sobek.Object); ok {
 		this = o
@@ -286,7 +292,9 @@ func (e *scriptEnv) invoke(t any, ev *jsEvent, obj *sobek.Object, phase int) {
 			e.calls++
 			prev := e.curEvent
 			e.curEvent = obj // (window.event, while it runs)
+			ev.passive = l.passive
 			e.call(l.fn, this, obj)
+			ev.passive = false
 			e.curEvent = prev
 			if ev.stopNow {
 				return
@@ -436,7 +444,7 @@ func isWindowEvent(typ string) bool {
 	return false
 }
 
-func (e *scriptEnv) addListener(t any, typ string, fn sobek.Value, capture, once bool) {
+func (e *scriptEnv) addListener(t any, typ string, fn sobek.Value, capture, once, passive bool) {
 	if fn == nil || sobek.IsNull(fn) || sobek.IsUndefined(fn) {
 		return
 	}
@@ -448,7 +456,7 @@ func (e *scriptEnv) addListener(t any, typ string, fn sobek.Value, capture, once
 			return
 		}
 	}
-	e.listeners[t][typ] = append(e.listeners[t][typ], &listener{fn: fn, capture: capture, once: once})
+	e.listeners[t][typ] = append(e.listeners[t][typ], &listener{fn: fn, capture: capture, once: once, passive: passive})
 	e.types[typ]++
 	e.noteTarget(t)
 }
@@ -561,7 +569,7 @@ func (e *scriptEnv) setupEvents(target *sobek.Object) {
 		})
 	}
 	method(ev, "preventDefault", func(x *jsEvent, _ sobek.FunctionCall) sobek.Value {
-		if x.cancelable {
+		if x.cancelable && !x.passive {
 			x.prevented = true
 		}
 		return sobek.Undefined()
@@ -647,7 +655,14 @@ func (e *scriptEnv) setupEvents(target *sobek.Object) {
 	target.Set("addEventListener", func(c sobek.FunctionCall) sobek.Value {
 		capture, once := listenerOpts(c.Argument(2))
 		if t := e.targetOf(c.This); t != nil {
-			e.addListener(t, c.Argument(0).String(), c.Argument(1), capture, once)
+			typ := c.Argument(0).String()
+			passive := rootPassive(t, typ)
+			if o, ok := c.Argument(2).(*sobek.Object); ok {
+				if p := o.Get("passive"); p != nil && !sobek.IsUndefined(p) {
+					passive = p.ToBoolean()
+				}
+			}
+			e.addListener(t, typ, c.Argument(1), capture, once, passive)
 		}
 		return sobek.Undefined()
 	})
