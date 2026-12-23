@@ -103,6 +103,9 @@ type Zero struct {
 	images              map[string]*zeroImage
 	// lazyImages wait for images not asked for yet (imageWhen)
 	lazyImages map[string][]func(w, h int, ok bool)
+	// corsImages are the images a crossorigin <img> may have (its server let
+	// it), and whether with credentials: got as CORS requests.
+	corsImages map[string]bool
 	// frames0 counts frames painted, forgot is the one SVGs were last
 	// forgotten in, and svgDrawn are the SVGs drawn lately (zinlinesvg.go).
 	frames0, forgot uint64

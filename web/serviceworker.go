@@ -161,10 +161,11 @@ func (e *scriptEnv) swClientLater(id string, f func()) bool {
 // promises fulfilled), the response's metadata and body, or what went
 // wrong.
 type swAnswer struct {
-	ok   bool
-	err  string
-	meta *swResponseMeta
-	body []byte
+	ok     bool
+	err    string
+	meta   *swResponseMeta
+	hidden *hiddenBody // an opaque one's
+	body   []byte
 }
 
 type swResponseMeta struct {
@@ -177,6 +178,8 @@ type swResponseMeta struct {
 	// (an opaque redirect's)
 	Location       string `json:"location,omitempty"`
 	RedirectStatus int    `json:"redirectStatus,omitempty"`
+	// (an opaque one's: hiddenBody's id)
+	Hidden         string `json:"hidden,omitempty"`
 	RedirectPolicy string `json:"redirectPolicy,omitempty"` // (its Referrer-Policy: the internal response's)
 }
 
@@ -1167,11 +1170,11 @@ func (r *swRegistration) fetchEvent(ctx context.Context, q *Request, client, res
 // only in no-cors mode).
 func (e *scriptEnv) swReply(r *Response, mode string) (*hostReply, io.ReadCloser, error) {
 	if r.swType == "opaque" {
-		r.Body.Close()
 		if mode != "no-cors" {
+			r.Body.Close()
 			return nil, nil, errors.New("TypeError: Failed to fetch (the service worker's answer was opaque)")
 		}
-		return &hostReply{Status: 0, Type: "opaque"}, io.NopCloser(strings.NewReader("")), nil
+		return opaqueReply(r)
 	}
 	typ := r.swType
 	if typ == "default" {
@@ -1244,8 +1247,11 @@ func (r *swRegistration) dispatchFetch(ctx context.Context, v *swVersion, q *Req
 		}
 		return resp, true, nil
 	case "opaque":
-		// (What an opaque response holds isn't kept where it was made:
-		// what it's for comes from the network.)
+		if a.hidden != nil {
+			resp, err := a.hidden.response()
+			return resp, true, err
+		}
+		// (With nothing kept of it, what it's for comes from the network.)
 		if rm.URL != "" {
 			if u, err := url.Parse(rm.URL); err == nil && u.String() != q.URL.String() {
 				nq := *q
@@ -1579,7 +1585,11 @@ func (e *scriptEnv) swOp(name string, arg []byte, body []byte, reply func(res an
 
 	// (a service worker's)
 	case "done", "respond":
-		e.swVer.answered(a.ID, swAnswer{ok: a.OK, err: a.Err, meta: a.Meta, body: body})
+		an := swAnswer{ok: a.OK, err: a.Err, meta: a.Meta, body: body}
+		if a.Meta != nil {
+			an.hidden = hiddenByID(a.Meta.Hidden)
+		}
+		e.swVer.answered(a.ID, an)
 	case "skipWaiting":
 		v := e.swVer
 		swState.Lock()

@@ -210,6 +210,11 @@ func fromCache(key string, name *string, m *swRequestMeta) *Response {
 
 // response is a cached response as a fetch's.
 func (en *cacheItem) response(m *swRequestMeta) *Response {
+	if en.hidden != nil {
+		if r, err := en.hidden.response(); err == nil {
+			return r
+		}
+	}
 	rm := en.resp
 	u, _ := url.Parse(m.URL)
 	if rm.URL != "" {

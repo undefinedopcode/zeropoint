@@ -96,6 +96,8 @@ type hostReply struct {
 	Location       string `json:"location"`
 	RedirectStatus int    `json:"redirectStatus"`
 	RedirectPolicy string `json:"redirectPolicy"`
+	// hidden is what an opaque one is of.
+	hidden *hiddenBody
 }
 
 func (e *scriptEnv) setupNet() {
@@ -499,6 +501,13 @@ func (e *scriptEnv) setupNet() {
 		return sobek.Undefined()
 	})
 	vm.GlobalObject().Set("__host", host)
+}
+
+// opaqueReply is an opaque response's reply (this engine doesn't keep
+// what's in it).
+func opaqueReply(r *Response) (*hostReply, io.ReadCloser, error) {
+	r.Body.Close()
+	return &hostReply{Status: 0, Type: "opaque"}, io.NopCloser(strings.NewReader("")), nil
 }
 
 // request makes a script's request (off the UI thread).

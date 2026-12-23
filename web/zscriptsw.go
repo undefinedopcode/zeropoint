@@ -49,6 +49,8 @@ func (e *scriptEnv) setupSW() {
 		})
 		return js.Undefined
 	})
+	// hiddenHold(id): a handle to a hidden response, for a Response of it.
+	host.SetOperation("hiddenHold", 0, func(c js.Call) js.Value { return e.hiddenHandle(hiddenByID(c.Arg(0).String())) })
 	// swGone: whether its window's gone (its frame removed)
 	host.SetOperation("swGone", 0, func(c js.Call) js.Value { return js.Bool(e.worker == nil && e.gone()) })
 	host.SetOperation("swHooks", 0, func(c js.Call) js.Value {

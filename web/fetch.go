@@ -466,6 +466,12 @@ func (f *NetFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
 			resp.retryHints = false
 		}
 	}
+	if err == nil {
+		if cerr := corpCheck(r, resp.URL, resp.Header); cerr != nil {
+			resp.Body.Close()
+			return nil, cerr
+		}
+	}
 	return resp, err
 }
 
@@ -555,6 +561,11 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 			}
 			if r.rec != nil {
 				r.rec.redirect(req, via)
+			}
+			if len(via) > 0 && req.Response != nil {
+				if err := corpCheck(r, via[len(via)-1].URL, req.Response.Header); err != nil {
+					return err
+				}
 			}
 			hs.redirect(req)
 			hs.save()

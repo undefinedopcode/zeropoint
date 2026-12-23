@@ -468,6 +468,9 @@ func (e *scriptEnv) corsImage(u string, cred bool, then func(bool)) {
 		}
 		e.post(func() {
 			c.done, c.ok = true, ok
+			if ok {
+				e.z.corsLet(u, cred)
+			}
 			ws := c.waiters
 			c.waiters = nil
 			for _, f := range ws {

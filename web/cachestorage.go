@@ -9,6 +9,7 @@ package web
 import (
 	"encoding/json"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -34,6 +35,8 @@ type cacheItem struct {
 	req  swRequestMeta
 	resp swResponseMeta
 	body []byte
+	// hidden is an opaque response's own.
+	hidden *hiddenBody
 }
 
 type cacheQuery struct {
@@ -173,7 +176,7 @@ func (e *scriptEnv) cacheOp(name string, arg, body []byte, reply func(res any, b
 		news := make([]*cacheItem, len(a.Requests))
 		off := 0
 		for i := range a.Requests {
-			en := &cacheItem{req: a.Requests[i], resp: a.Responses[i]}
+			en := &cacheItem{req: a.Requests[i], resp: a.Responses[i], hidden: hiddenByID(a.Responses[i].Hidden)}
 			if n := a.Lengths[i]; n >= 0 {
 				if off+n > len(body) {
 					reply(nil, nil, swError("TypeError", "a malformed put"))
@@ -199,7 +202,26 @@ func (e *scriptEnv) cacheOp(name string, arg, body []byte, reply func(res any, b
 			}
 			c.entries = append(keep, en)
 		}
-		reply(nil, nil, nil)
+		go func() {
+			// (an opaque one's body may be on its way still: it's put once
+			// it's here, or not at all)
+			var failed error
+			for _, en := range news {
+				if en.hidden != nil {
+					if <-en.hidden.done; en.hidden.err != nil {
+						failed = en.hidden.err
+					}
+				}
+			}
+			if failed == nil {
+				reply(nil, nil, nil)
+				return
+			}
+			cacheState.Lock()
+			c.entries = slices.DeleteFunc(c.entries, func(en *cacheItem) bool { return slices.Contains(news, en) })
+			cacheState.Unlock()
+			reply(nil, nil, swError("TypeError", "Failed to fetch"))
+		}()
 	case "cache.delete":
 		c := st.caches[a.Name]
 		if c == nil || a.Request == nil {

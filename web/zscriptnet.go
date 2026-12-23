@@ -101,6 +101,8 @@ type hostReply struct {
 	Location       string `json:"location"`
 	RedirectStatus int    `json:"redirectStatus"`
 	RedirectPolicy string `json:"redirectPolicy"`
+	// hidden is what an opaque one is of.
+	hidden *hiddenBody
 }
 
 func (e *scriptEnv) setupNet() {
@@ -209,11 +211,14 @@ func (e *scriptEnv) setupNet() {
 				return
 			}
 			defer rc.Close()
-			e.post(func() { say(vm.ToValue("head"), vm.ToValue(reply)) })
+			e.post(func() { say(vm.ToValue("head"), vm.ToValue(reply), e.hiddenHandle(reply.hidden)) })
 			buf := make([]byte, 64<<10)
 			total := 0
 			var kept []byte // (for ZEROPOINT_WEB_SAVE)
-			for {
+			if h := reply.hidden; h != nil {
+				total, err = h.fill() // (the script hears no more than that it's done)
+			}
+			for err == nil {
 				n, rerr := rc.Read(buf)
 				if n > 0 {
 					total += n
@@ -820,6 +825,27 @@ func (e *scriptEnv) setupNet() {
 	vm.Global().Set("__host", host.Value())
 }
 
+// opaqueReply is an opaque response's reply: nothing of it, and what it
+// is, hidden (its caller fills it, or closes it).
+func opaqueReply(r *Response) (*hostReply, io.ReadCloser, error) {
+	return &hostReply{Status: 0, Type: "opaque", hidden: hide(r)}, io.NopCloser(strings.NewReader("")), nil
+}
+
+// hiddenKey is where a handle keeps its hidden response.
+var hiddenKey = js.NewSlotKey("hidden response")
+
+// hiddenHandle is what a script's Response has of a hidden one: it keeps
+// it, and has its id.
+func (e *scriptEnv) hiddenHandle(h *hiddenBody) js.Value {
+	if h == nil {
+		return js.Undefined
+	}
+	o := e.vm.NewObject()
+	o.SetSlot(hiddenKey, h)
+	o.Set("id", js.Str(h.id))
+	return o.Value()
+}
+
 // request makes a script's request (off the UI thread).
 func (e *scriptEnv) request(req hostRequest, body []byte) (*hostReply, []byte, error) {
 	reply, rc, err := e.open(e.ctx, req, body)
@@ -827,6 +853,9 @@ func (e *scriptEnv) request(req hostRequest, body []byte) (*hostReply, []byte, e
 		return nil, nil, err
 	}
 	defer rc.Close()
+	if reply.hidden != nil {
+		reply.hidden.src.Close() // (nothing here may read it)
+	}
 	data, err := io.ReadAll(io.LimitReader(rc, scriptBodyMax))
 	if err != nil {
 		return nil, nil, errors.New("TypeError: Failed to fetch (" + err.Error() + ")")
@@ -907,9 +936,8 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 	// with no CORS checks of its own)
 	sw := e.swControlled()
 	if cross {
-		if req.Mode == "no-cors" && !sw {
-			// The page can't read it anyway: don't send it.
-			return &hostReply{Status: 0, Type: "opaque"}, none, nil
+		if req.Mode == "no-cors" && req.Redirect != "" && req.Redirect != "follow" {
+			return nil, nil, errors.New("TypeError: Failed to fetch (another origin, in no-cors mode, its redirects not followed)")
 		}
 		if req.Mode == "same-origin" {
 			return nil, nil, errors.New("TypeError: Failed to fetch (another origin, in same-origin mode)")
@@ -951,9 +979,8 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 	if r.swType == "opaque" || r.swType != "" && cross {
 		return e.swReply(r, req.Mode)
 	}
-	if cross && req.Mode == "no-cors" {
-		r.Body.Close()
-		return &hostReply{Status: 0, Type: "opaque"}, none, nil
+	if req.Mode == "no-cors" && (cross || r.URL != nil && origin(r.URL) != page && (req.Redirect == "" || req.Redirect == "follow")) {
+		return opaqueReply(r)
 	}
 	// (redirected to another origin, it's checked as one; by the Origin
 	// its last hop sent: "null" once the redirects crossed origins)
@@ -1340,7 +1367,7 @@ func (e *scriptEnv) logRequest(req hostRequest, reply *hostReply, n int, took ti
 	case err != nil:
 		e.log("error", fmt.Sprintf("%s %s failed: %s (%v)", method, link, strings.TrimPrefix(err.Error(), "TypeError: "), ms))
 	case reply.Type == "opaque":
-		e.log("net", fmt.Sprintf("%s %s (no-cors: not sent)", method, link))
+		e.log("net", fmt.Sprintf("%s %s (no-cors: its answer hidden from the page; %d bytes, %v)", method, link, n, ms))
 	case reply.Status >= 400:
 		e.log("error", fmt.Sprintf("%s %s %d %s (%d bytes, %v)", method, link, reply.Status, reply.StatusText, n, ms))
 	default:

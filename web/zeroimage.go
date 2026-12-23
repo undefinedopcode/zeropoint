@@ -7,6 +7,7 @@ import (
 	"image/draw"
 	"image/gif"
 	"io"
+	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -120,6 +121,22 @@ func (z *Zero) imageWhen(u string, f func(w, h int, ok bool)) {
 	z.mu.Unlock()
 }
 
+// corsLet notes that the server lets a crossorigin <img> have the image at
+// u: one that couldn't be had without CORS is asked for again.
+func (z *Zero) corsLet(u string, cred bool) {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	if z.corsImages == nil {
+		z.corsImages = map[string]bool{}
+	}
+	z.corsImages[u] = cred
+	if im := z.images[u]; im != nil && im.done && im.w <= 0 {
+		delete(z.images, u)
+		z.imgGen++
+		z.paintGen++
+	}
+}
+
 // imagesCome has layout count the images that have come since the last
 // frame, for scripts told of one to see its size.
 func (z *Zero) imagesCome() {
@@ -189,7 +206,25 @@ func (z *Zero) fetchImage(s string, im *zeroImage, ref *url.URL) {
 			by = "img"
 		}
 		z.mu.Unlock()
-		r, err = fetchVia(ctx, z.fetch, &Request{URL: u, Referrer: ref, Dest: "image", by: by})
+		ask := func() (cors bool) {
+			q := &Request{URL: u, Referrer: ref, Dest: "image", by: by}
+			z.mu.Lock()
+			cred, cors := z.corsImages[s]
+			z.mu.Unlock()
+			if cors && ref != nil {
+				q.Mode, q.Anonymous, q.Header = "cors", !cred, http.Header{"Origin": {origin(ref)}}
+			}
+			r, err = fetchVia(ctx, z.fetch, q)
+			return cors
+		}
+		if !ask() && err != nil {
+			z.mu.Lock()
+			_, let := z.corsImages[s] // (since it was asked for)
+			z.mu.Unlock()
+			if let {
+				ask()
+			}
+		}
 		if err == nil {
 			data, err = io.ReadAll(io.LimitReader(r.Body, 32<<20))
 			r.Body.Close()

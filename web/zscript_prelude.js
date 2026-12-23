@@ -7985,6 +7985,7 @@
       s.headers[$$map] = (m.headers || []).map(function (p) { return [String(p[0]).toLowerCase(), String(p[1])]; });
       s.url = m.url || ""; s.type = m.type || "default"; s.redirected = !!m.redirected;
       if (s.type === "opaqueredirect") { s.location = m.location || ""; s.redirectStatus = m.redirectStatus || 0; s.redirectPolicy = m.redirectPolicy || ""; }
+      if (s.type === "opaque" && m.hidden && host.hiddenHold) s.hidden = host.hiddenHold(String(m.hidden));
       r[$$none] = buf === null || buf === undefined || s.type === "opaque" || s.type === "opaqueredirect";
       r[$$buf] = r[$$none] ? null : buf;
       return r;
@@ -7998,7 +7999,7 @@
     responseMeta: function (r) {
       var s = r[$$slot];
       return { status: s.status, statusText: s.statusText, headers: pairs(s.headers), url: s.url, type: s.type, redirected: s.redirected,
-        location: s.location || "", redirectStatus: s.redirectStatus || 0, redirectPolicy: s.redirectPolicy || "" };
+        location: s.location || "", redirectStatus: s.redirectStatus || 0, redirectPolicy: s.redirectPolicy || "", hidden: s.hidden ? s.hidden.id : undefined };
     },
     // used: whether its body's been read (or is being); take: all of it
     // (null for none, or one scripts can't see: an opaque response's).
@@ -8041,7 +8042,7 @@
         fail(req.signal.reason === undefined ? abortError() : req.signal.reason);
       });
       id = host.fetch({ method: req.method, url: req.url, headers: req.headers[$$map], mode: req.mode, referrerPolicy: req.referrerPolicy, credentials: req.credentials, redirect: req.redirect, nav: req.mode === "navigate" && req[$$slot].nav || "" }, body,
-        function (kind, a) {
+        function (kind, a, hidden) {
           if (state === "done") return;
           switch (kind) {
           case "head":
@@ -8056,7 +8057,11 @@
             r[$$slot].type = a.type;
             r[$$slot].redirected = a.redirected;
             if (a.type === "opaqueredirect") { r[$$slot].location = a.location || ""; r[$$slot].redirectStatus = a.redirectStatus || 0; r[$$slot].redirectPolicy = a.redirectPolicy || ""; }
-            if (a.type === "opaque" || a.type === "opaqueredirect") r[$$none] = true;
+            if (a.type === "opaque" || a.type === "opaqueredirect") {
+              // (no body to scripts, not even an empty one)
+              r[$$none] = true; r[$$stream] = null; ctrl = null;
+              r[$$slot].hidden = hidden;
+            }
             state = "body";
             if (req.integrity && host.sriAsks && host.sriAsks(req.integrity)) {
               held = { r: r, parts: [], size: 0 }; // (till it's known to be what it should)
