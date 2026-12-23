@@ -1,5 +1,7 @@
 package gles
 
+import "github.com/undefinedopcode/zeropoint/internal/render"
+
 // Every primitive is an instance of a 4-vertex strip; the vertex shader
 // places the corners from gl_VertexID. Fragment shaders work in physical
 // pixels and antialias with signed distances, so edges stay crisp at any
@@ -310,13 +312,18 @@ void main() {
 }
 `
 
-const imageFrag = fragCommon + `
+const imageFrag = fragCommon + render.BlendShader + `
 uniform sampler2D uImage;
 uniform vec2 uTexSize;
 uniform vec2 uTexOrigin; // where the used region starts, in texels
 uniform float uTopDown;  // rows stored top first (uploads), not GL's bottom first (layers)
 uniform vec2 uColor;     // saturation, brightness (1, 1: as it is)
 uniform vec2 uRepeat;    // repeat the source rectangle across x, y
+// What's drawn over, for mixing colours with it: a copy of the target
+// whose bottom left was at uBackAt. uBlend is a render.Blend.
+uniform sampler2D uBack;
+uniform ivec2 uBackAt;
+uniform int uBlend;
 in vec2 vPos;
 in vec3 vWinH;
 flat in vec4 vRect, vRadii, vClip, vParams, vSrc;
@@ -346,6 +353,10 @@ void main() {
 	float r = p.x < 0.0 ? (p.y < 0.0 ? vRadii.x : vRadii.w) : (p.y < 0.0 ? vRadii.y : vRadii.z);
 	float mask = clamp(0.5 - sdRoundBox(p, half_, r), 0.0, 1.0);
 	fragColor = c * vParams.x * mask * clipAlpha(vWin, vClip, vParams.y);
+	if (uBlend != 0) {
+		ivec2 at = clamp(ivec2(gl_FragCoord.xy) - uBackAt, ivec2(0), textureSize(uBack, 0) - 1);
+		fragColor = blendOver(uBlend, fragColor, texelFetch(uBack, at, 0));
+	}
 }
 `
 

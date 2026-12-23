@@ -52,8 +52,10 @@ void mr_bind(mr *r, void *tex, int w, int h, int clear);
 void mr_draw(mr *r, int pipe, int w, int h, float ox, float oy, long offset, int count);
 // mr_image draws one image instance (20 floats: rect, radii, clip,
 // params, src) from tex (tw x th), its used region from (tox, toy).
+// blend, if not 0, is how its colours mix with back's, a copy of what's
+// in the target from (bx, by).
 void mr_image(mr *r, int pipe, void *tex, int tw, int th, float tox, float toy, float sat, float bright, int rx, int ry,
-              const float *xf, const float *inst, int w, int h, float ox, float oy);
+              const float *xf, const float *inst, int w, int h, float ox, float oy, int blend, void *back, int bx, int by);
 // mr_copy copies sx, sy, sw, sh of src (NULL: the window) to the top
 // left dw x dh of dst, filtered when it's scaled.
 void mr_copy(mr *r, void *src, int sx, int sy, int sw, int sh, void *dst, int dw, int dh);

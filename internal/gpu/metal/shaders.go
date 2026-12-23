@@ -2,6 +2,8 @@
 
 package metal
 
+import "github.com/undefinedopcode/zeropoint/internal/render"
+
 // The GL renderer's shaders (internal/gpu/gles/shaders.go) in Metal's
 // language, line for line where they can be: every primitive an instance
 // of a 4-vertex strip, signed-distance antialiasing in physical pixels,
@@ -328,14 +330,21 @@ vertex ImgV image_vs(uint vid [[vertex_id]], constant Img *in [[buffer(0)]], con
 	return o;
 }
 
+typedef float3 vec3;
+typedef float4 vec4;
+` + render.BlendShader + `
 struct ImgU {
 	float2 texSize;
 	float2 texOrigin; // where the used region starts, in texels
 	float2 color;     // saturation, brightness (1, 1: as it is)
 	float2 repeat;    // repeat the source rectangle across x, y
+	// A render.Blend, and where the top left of back (a copy of what's in
+	// the target, to mix colours with) was there.
+	float blend, backX, backY, pad;
 };
 
-fragment float4 image_fs(ImgV v [[stage_in]], texture2d<float> img [[texture(0)]], constant ImgU &u [[buffer(0)]]) {
+fragment float4 image_fs(ImgV v [[stage_in]], texture2d<float> img [[texture(0)]], texture2d<float> back [[texture(1)]],
+		constant ImgU &u [[buffer(0)]]) {
 	constexpr sampler s(filter::linear, mip_filter::linear, address::clamp_to_edge);
 	float2 local = v.pos - v.src.xy;
 	// The unrepeated coordinate's derivatives pick the mipmap level, so
@@ -356,7 +365,13 @@ fragment float4 image_fs(ImgV v [[stage_in]], texture2d<float> img [[texture(0)]
 	float2 p = v.pos - v.rect.xy - half_;
 	float r = p.x < 0.0 ? (p.y < 0.0 ? v.radii.x : v.radii.w) : (p.y < 0.0 ? v.radii.y : v.radii.z);
 	float mask = clamp(0.5 - sdRoundBox(p, half_, r), 0.0, 1.0);
-	return c * v.params.x * mask * clipAlpha(v.winh.xy / v.winh.z, v.clip, v.params.y);
+	c *= v.params.x * mask * clipAlpha(v.winh.xy / v.winh.z, v.clip, v.params.y);
+	if (u.blend > 0.5) {
+		int2 most = int2(back.get_width(), back.get_height()) - 1;
+		int2 at = clamp(int2(v.position.xy) - int2(int(u.backX), int(u.backY)), int2(0), most);
+		c = blendOver(int(u.blend + 0.5), c, back.read(uint2(at)));
+	}
+	return c;
 }
 
 // ------------------------------------------------------- blur and copy --

@@ -147,3 +147,33 @@ func TestPlus(t *testing.T) {
 		t.Errorf("two halves added: %v, want opaque red", px)
 	}
 }
+
+// A layer's colours are mixed with what's there by its Blend.
+func TestBlend(t *testing.T) {
+	r, err := New()
+	if err != nil {
+		t.Skip(err)
+	}
+	r.SetSurface(newLayer())
+	all := render.Rect{W: 40, H: 40}
+	for _, c := range []struct {
+		mode render.Blend
+		want [3]int
+	}{{render.BlendMultiply, [3]int{128, 0, 0}}, {render.BlendScreen, [3]int{255, 128, 255}}, {render.BlendDifference, [3]int{127, 128, 255}}} {
+		var l render.List
+		l.AddQuad(render.Quad{Rect: all, Fill: render.Color{R: 1, G: 0.5, A: 1}, Opacity: 1})
+		ly := l.BeginLayer(render.Rect{X: 10, Y: 10, W: 20, H: 20})
+		l.AddQuad(render.Quad{Rect: all, Fill: render.Color{R: 0.5, B: 1, A: 1}, Opacity: 1})
+		l.EndLayer(ly, 1)
+		l.Layers[ly].Blend = c.mode
+		r.Draw(&l, nil, 40, 40)
+		px := r.ReadPixels(20, 20, 1, 1, 40)
+		r.Present()
+		for i, w := range c.want {
+			if d := int(px[i]) - w; d < -2 || d > 2 {
+				t.Errorf("mode %d: %v, want %v", c.mode, px[:3], c.want)
+				break
+			}
+		}
+	}
+}

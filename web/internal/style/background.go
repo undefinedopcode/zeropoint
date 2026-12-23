@@ -2,6 +2,7 @@ package style
 
 import (
 	"strings"
+	"sync/atomic"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
 )
@@ -89,6 +90,10 @@ func plainText(v []css.Token) string {
 	n.tokens(css.TrimWS(v))
 	return strings.TrimSpace(n.sb.String())
 }
+
+// Blends is set once a page has mix-blend-mode: until then there's no
+// need to look for what mixes with what's under it.
+var Blends atomic.Bool
 
 // bgFirst is a background or mask list's initial value.
 func bgFirst(name string) string {

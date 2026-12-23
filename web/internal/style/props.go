@@ -1204,7 +1204,19 @@ func init() {
 			return true
 		}, field(get))
 	}
-	anyKw("mix-blend-mode", "normal", func(s *Style) *string { return &s.MixBlendMode })
+	mixBlend := field(func(s *Style) *string { return &s.MixBlendMode })
+	reg("mix-blend-mode", false, "normal", func(c *computer, v []css.Token) bool {
+		k, ok := bgBlend(v)
+		if !ok {
+			if k = kw(v); k != "plus-lighter" {
+				return false
+			}
+		}
+		if c.s.MixBlendMode = k; k != "normal" {
+			Blends.Store(true)
+		}
+		return true
+	}, mixBlend)
 	anyKw("isolation", "auto", func(s *Style) *string { return &s.Isolation })
 	anyKw("user-select", "auto", func(s *Style) *string { return &s.UserSelect })
 	anyKw("appearance", "none", func(s *Style) *string { return &s.Appearance })

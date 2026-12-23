@@ -346,6 +346,22 @@ func (pt *painter) background(x, y, w, h float32, b *Box, text func()) {
 		return
 	}
 	c := cornersOf(b, w, h)
+	// (background-blend-mode: the layers mix with each other and the
+	// colour, not with what's under the box)
+	var modes []string
+	if m := b.Style.SaidValue("background-blend-mode"); m != "" && len(bg.Layers) > 0 && m != "normal" {
+		modes = strings.Split(m, ", ")
+	}
+	l := pt.t.List
+	var area render.Rect
+	group := -1
+	if modes != nil {
+		r, ok := pt.shown(x, y, w, h)
+		if !ok {
+			return
+		}
+		area, group = r, l.BeginLayer(r)
+	}
 	if bg.Color.A > 0 {
 		pt.clipped(x, y, w, h, b, bg.Clip, text, func() {
 			cx, cy, cw, ch := edgeBox(b, x, y, w, h, bg.Clip)
@@ -353,7 +369,20 @@ func (pt *painter) background(x, y, w, h float32, b *Box, text func()) {
 		})
 	}
 	for i := len(bg.Layers) - 1; i >= 0; i-- {
-		pt.clipped(x, y, w, h, b, bg.Layers[i].Clip, text, func() { pt.bgLayer(&bg.Layers[i], b, x, y, w, h, c) })
+		draw := func() {
+			pt.clipped(x, y, w, h, b, bg.Layers[i].Clip, text, func() { pt.bgLayer(&bg.Layers[i], b, x, y, w, h, c) })
+		}
+		if modes == nil || blendOf(modes[i%len(modes)]) == render.BlendNormal {
+			draw()
+			continue
+		}
+		ly := l.BeginLayer(area)
+		draw()
+		l.EndLayer(ly, 1)
+		l.Layers[ly].Blend = blendOf(modes[i%len(modes)])
+	}
+	if group >= 0 {
+		l.EndLayer(group, 1)
 	}
 }
 
@@ -369,25 +398,11 @@ func (pt *painter) clipped(x, y, w, h float32, b *Box, clip string, text, draw f
 	if !pt.visible(x, y, w, h) {
 		return
 	}
-	r := pt.dev(x, y, w, h)
-	x0, y0 := float32(math.Floor(float64(r.X))), float32(math.Floor(float64(r.Y)))
-	r = render.Rect{X: x0, Y: y0, W: float32(math.Ceil(float64(r.X+r.W))) - x0, H: float32(math.Ceil(float64(r.Y+r.H))) - y0}
-	l := pt.t.List
-	if c := l.Clip().Rect; !c.Empty() {
-		// (no more than what shows)
-		x1, y1 := float32(math.Ceil(float64(min(r.X+r.W, c.X+c.W)))), float32(math.Ceil(float64(min(r.Y+r.H, c.Y+c.H))))
-		r.X, r.Y = float32(math.Floor(float64(max(r.X, c.X)))), float32(math.Floor(float64(max(r.Y, c.Y))))
-		r.W, r.H = x1-r.X, y1-r.Y
-	}
-	if pt.cull == nil {
-		v := pt.t
-		x1, y1 := min(r.X+r.W, v.X+pt.vw*v.Scale+1), min(r.Y+r.H, v.Y+pt.vh*v.Scale+1)
-		r.X, r.Y = max(r.X, float32(math.Floor(float64(v.X)))), max(r.Y, float32(math.Floor(float64(v.Y))))
-		r.W, r.H = float32(math.Ceil(float64(x1)))-r.X, float32(math.Ceil(float64(y1)))-r.Y
-	}
-	if r.W <= 0 || r.H <= 0 {
+	r, ok := pt.shown(x, y, w, h)
+	if !ok {
 		return
 	}
+	l := pt.t.List
 	group := l.BeginLayer(r)
 	draw()
 	keep := l.BeginLayer(r)
@@ -408,6 +423,31 @@ func (pt *painter) clipped(x, y, w, h float32, b *Box, clip string, text, draw f
 	}
 	l.Layers[keep].In = true
 	l.EndLayer(group, 1)
+}
+
+// shown is the whole pixels of the window that x, y, w, h covers, of
+// what shows of it; false: none does.
+func (pt *painter) shown(x, y, w, h float32) (render.Rect, bool) {
+	r := pt.dev(x, y, w, h)
+	x0, y0 := float32(math.Floor(float64(r.X))), float32(math.Floor(float64(r.Y)))
+	r = render.Rect{X: x0, Y: y0, W: float32(math.Ceil(float64(r.X+r.W))) - x0, H: float32(math.Ceil(float64(r.Y+r.H))) - y0}
+	l := pt.t.List
+	if c := l.Clip().Rect; !c.Empty() {
+		// (no more than what shows)
+		x1, y1 := float32(math.Ceil(float64(min(r.X+r.W, c.X+c.W)))), float32(math.Ceil(float64(min(r.Y+r.H, c.Y+c.H))))
+		r.X, r.Y = float32(math.Floor(float64(max(r.X, c.X)))), float32(math.Floor(float64(max(r.Y, c.Y))))
+		r.W, r.H = x1-r.X, y1-r.Y
+	}
+	if pt.cull == nil {
+		v := pt.t
+		x1, y1 := min(r.X+r.W, v.X+pt.vw*v.Scale+1), min(r.Y+r.H, v.Y+pt.vh*v.Scale+1)
+		r.X, r.Y = max(r.X, float32(math.Floor(float64(v.X)))), max(r.Y, float32(math.Floor(float64(v.Y))))
+		r.W, r.H = float32(math.Ceil(float64(x1)))-r.X, float32(math.Ceil(float64(y1)))-r.Y
+	}
+	if r.W <= 0 || r.H <= 0 {
+		return r, false
+	}
+	return r, true
 }
 
 // borderArea paints the shape of box b's borders, opaque, whatever their

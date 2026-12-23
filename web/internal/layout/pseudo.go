@@ -91,15 +91,60 @@ func (pt *painter) picture(b *Box, pic *Picture, x, y, w, h float32) {
 
 func nearly(a, b float32) bool { return a-b < 1e-4 && b-a < 1e-4 }
 
-// addsIn says whether a child of b is added to what's under it
-// (mix-blend-mode: plus-lighter), so that b isolating it matters.
-func addsIn(b *Box) bool {
+// blendsIn says whether something in stacking context b mixes with what's
+// under it in b (mix-blend-mode), so that b is a group of its own.
+func blendsIn(b *Box) bool {
+	if !style.Blends.Load() {
+		return false
+	}
 	for _, c := range b.Children {
-		if c.Style != nil && c.Style.MixBlendMode == "plus-lighter" {
+		if !makesContext(c) {
+			if blendsIn(c) {
+				return true
+			}
+		} else if m := c.Style.MixBlendMode; m == "plus-lighter" || blendOf(m) != render.BlendNormal {
 			return true
 		}
 	}
 	return false
+}
+
+// blendOf is a mix-blend-mode or background-blend-mode, as the renderer
+// has it (plus-lighter is Layer.Plus).
+func blendOf(k string) render.Blend {
+	switch k {
+	case "multiply":
+		return render.BlendMultiply
+	case "screen":
+		return render.BlendScreen
+	case "overlay":
+		return render.BlendOverlay
+	case "darken":
+		return render.BlendDarken
+	case "lighten":
+		return render.BlendLighten
+	case "color-dodge":
+		return render.BlendColorDodge
+	case "color-burn":
+		return render.BlendColorBurn
+	case "hard-light":
+		return render.BlendHardLight
+	case "soft-light":
+		return render.BlendSoftLight
+	case "difference":
+		return render.BlendDifference
+	case "exclusion":
+		return render.BlendExclusion
+	case "hue":
+		return render.BlendHue
+	case "saturation":
+		return render.BlendSaturation
+	case "color":
+		return render.BlendColor
+	case "luminosity":
+		return render.BlendLuminosity
+	}
+	return render.BlendNormal
 }
 
 // Named is a named element in a view transition: where its border box is

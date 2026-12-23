@@ -140,8 +140,28 @@ func (pg *Page) Paint(p *zp.Painter, sy float32, images PaintImages) {
 	if pg.Controls != nil {
 		clear(pg.Placed)
 	}
-	pt.root()
+	// The page is a group of its own, over the canvas: with a background
+	// that's what's mixed with; with none there's nothing to mix with.
+	if pg.bare() && blendsIn(pg.Root) {
+		r := pt.dev(-pt.dx, -pt.dy, w, h)
+		group := pt.t.List.BeginLayer(r)
+		pt.root()
+		pt.t.List.EndLayer(group, 1)
+	} else {
+		pt.root()
+	}
 	pg.trimCache()
+}
+
+// bare says whether the page has no background: neither its root nor its
+// body has one.
+func (pg *Page) bare() bool {
+	for _, b := range []*Box{pg.Root, pg.body()} {
+		if b != nil && (b.Style.Background.Color.A > 0 || len(b.Style.Background.Layers) > 0) {
+			return false
+		}
+	}
+	return true
 }
 
 // rootImages paints the canvas's background images: the root's (or the

@@ -234,6 +234,9 @@ type Layer struct {
 	// within Rect: what's drawn before it in the layer it's in is kept
 	// only where the group is.
 	In bool
+	// Blend mixes the group's colours with what's there (in the layer
+	// it's in) as it's composited over it.
+	Blend Blend
 	// Mask, if not empty, multiplies the group by these images' alpha
 	// (where they're drawn, in window pixels; the rest is left as it
 	// is) before it's composited.

@@ -202,9 +202,21 @@ static void gp_image(GLuint prog, GLuint tex, int tw, int th, float ox, float oy
 	glUniform1f(glGetUniformLocation(prog, "uTopDown"), top_down ? 1.0f : 0.0f);
 	glUniform2f(glGetUniformLocation(prog, "uColor"), sat, bright);
 	glUniform2f(glGetUniformLocation(prog, "uRepeat"), 0, 0);
+	glUniform1i(glGetUniformLocation(prog, "uBlend"), 0);
+	glUniform1i(glGetUniformLocation(prog, "uBack"), 2);
 	glUniform3f(glGetUniformLocation(prog, "uXformX"), 1, 0, 0);
 	glUniform3f(glGetUniformLocation(prog, "uXformY"), 0, 1, 0);
 	glUniform3f(glGetUniformLocation(prog, "uXformW"), 0, 0, 1);
+	glActiveTexture(GL_TEXTURE0);
+}
+
+// gp_image_blend mixes what the image pipeline draws, by mode, with what's
+// there: back, a copy of it from (x, y) (after gp_image).
+static void gp_image_blend(GLuint prog, int mode, GLuint back, int x, int y) {
+	glActiveTexture(GL_TEXTURE2);
+	glBindTexture(GL_TEXTURE_2D, back);
+	glUniform1i(glGetUniformLocation(prog, "uBlend"), mode);
+	glUniform2i(glGetUniformLocation(prog, "uBackAt"), x, y);
 	glActiveTexture(GL_TEXTURE0);
 }
 
@@ -661,12 +673,12 @@ func cbool(b bool) C.int {
 // drawImageColor is drawImage through a color matrix: saturation and
 // brightness.
 func (r *Renderer) drawImageColor(cur target, t *rtarget, dst, src render.Rect, used [2]float32, radii render.Radii, clip render.Clip, opacity, sat, bright float32) {
-	r.drawImageXform(cur, t, dst, src, used, radii, clip, opacity, sat, bright, nil)
+	r.drawImageXform(cur, t, dst, src, used, radii, clip, opacity, sat, bright, nil, nil)
 }
 
 // drawImageXform is drawImageColor mapped by an affine transform (nil:
 // none).
-func (r *Renderer) drawImageXform(cur target, t *rtarget, dst, src render.Rect, used [2]float32, radii render.Radii, clip render.Clip, opacity, sat, bright float32, xf *[9]float32) {
+func (r *Renderer) drawImageXform(cur target, t *rtarget, dst, src render.Rect, used [2]float32, radii render.Radii, clip render.Clip, opacity, sat, bright float32, xf *[9]float32, bk *behind) {
 	p := &r.image
 	p.data = append(p.data[:0],
 		dst.X, dst.Y, dst.W, dst.H,
@@ -680,7 +692,37 @@ func (r *Renderer) drawImageXform(cur target, t *rtarget, dst, src render.Rect, 
 		C.gp_image_xform(p.prog, C.float(xf[0]), C.float(xf[1]), C.float(xf[2]), C.float(xf[3]), C.float(xf[4]), C.float(xf[5]),
 			C.float(xf[6]), C.float(xf[7]), C.float(xf[8]))
 	}
+	if bk != nil {
+		C.gp_image_blend(p.prog, C.int(bk.mode), bk.rt.tex, C.int(bk.x), C.int(bk.y))
+	}
 	C.gp_draw(p.prog, p.vao, p.vbo, p.viewport, p.origin, C.int(cur.w), C.int(cur.h), C.float(cur.ox), C.float(cur.oy), 0, 1, C.int(p.stride))
+}
+
+// behind is a copy of what's in a target where a layer goes, from (x, y)
+// (rows counting up), for mixing the layer's colours with it by mode.
+type behind struct {
+	rt   *rtarget
+	x, y int
+	mode render.Blend
+}
+
+// behind copies what of cur layer ly goes over; nil if it's normal, or
+// none of it shows.
+func (r *Renderer) behind(cur target, ly *render.Layer) *behind {
+	if ly.Blend == render.BlendNormal {
+		return nil
+	}
+	x, y, w, h := ly.Over(cur.ox, cur.oy, cur.w, cur.h)
+	if w <= 0 || h <= 0 {
+		return nil
+	}
+	t := r.get(w, h)
+	if t == nil {
+		return nil
+	}
+	y = cur.h - y - h
+	C.gp_blit(cur.fbo, C.int(x), C.int(y), C.int(x+w), C.int(y+h), t.fbo, C.int(w), C.int(h))
+	return &behind{t, x, y, ly.Blend}
 }
 
 // backdrop blurs what cur holds under b and draws it back, masked.
@@ -929,6 +971,7 @@ func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 					used = [2]float32{float32(tmp.uw), float32(tmp.uh)}
 				}
 			}
+			bk := r.behind(parent, &ly)
 			C.gp_bind(parent.fbo, C.int(parent.w), C.int(parent.h), 0)
 			clip, xf := render.NoClip, (*[9]float32)(nil)
 			if ly.Transform != [6]float32{} {
@@ -945,7 +988,10 @@ func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 				C.gp_blend_mask(1)
 			}
 			r.drawImageXform(parent, src, ly.Rect, ly.Rect, used, render.Radii{}, clip,
-				ly.Opacity, ly.Saturation, ly.Brightness, xf)
+				ly.Opacity, ly.Saturation, ly.Brightness, xf, bk)
+			if bk != nil {
+				bk.rt.busy = false
+			}
 			if ly.Plus || ly.In {
 				C.gp_blend_mask(0)
 			}

@@ -249,7 +249,7 @@ void mr_draw(mr *r, int pipe, int w, int h, float ox, float oy, long offset, int
 }
 
 void mr_image(mr *r, int pipe, void *tex, int tw, int th, float tox, float toy, float sat, float bright, int rx, int ry,
-              const float *xf, const float *inst, int w, int h, float ox, float oy) {
+              const float *xf, const float *inst, int w, int h, float ox, float oy, int blend, void *back, int bx, int by) {
 	@autoreleasepool {
 		id<MTLRenderCommandEncoder> e = enc(r);
 		[e setRenderPipelineState:r->p[pipe]];
@@ -264,9 +264,10 @@ void mr_image(mr *r, int pipe, void *tex, int tw, int th, float tox, float toy, 
 			x[8] = xf[6], x[9] = xf[7], x[10] = xf[8];
 		}
 		[e setVertexBytes:x length:sizeof x atIndex:2];
-		float f[8] = {tw, th, tox, toy, sat, bright, rx ? 1 : 0, ry ? 1 : 0};
+		float f[12] = {tw, th, tox, toy, sat, bright, rx ? 1 : 0, ry ? 1 : 0, blend, bx, by, 0};
 		[e setFragmentBytes:f length:sizeof f atIndex:0];
 		[e setFragmentTexture:(id<MTLTexture>)tex atIndex:0];
+		[e setFragmentTexture:(id<MTLTexture>)(blend ? back : tex) atIndex:1];
 		[e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4 instanceCount:1];
 	}
 }

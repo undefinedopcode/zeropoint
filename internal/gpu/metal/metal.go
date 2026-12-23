@@ -34,6 +34,7 @@ const (
 
 // Renderer draws render.Lists into a CAMetalLayer (SetSurface).
 type Renderer struct {
+	over    *behind // what the image being drawn mixes its colours with (nil: nothing)
 	r       *C.mr
 	layer   unsafe.Pointer
 	drawing bool // a frame's begun (Draw got a drawable)
@@ -223,8 +224,39 @@ func (r *Renderer) image(cur target, pipe C.int, tex unsafe.Pointer, tw, th int,
 	if xf != nil {
 		x = (*C.float)(unsafe.Pointer(&xf[0]))
 	}
+	mode, back, bx, by := C.int(0), unsafe.Pointer(nil), 0, 0
+	if b := r.over; b != nil {
+		mode, back, bx, by = C.int(b.mode), b.rt.tex, b.x, b.y
+	}
 	C.mr_image(r.r, pipe, tex, C.int(tw), C.int(th), C.float(tox), C.float(toy), C.float(sat), C.float(bright), cbool(rx), cbool(ry),
-		x, (*C.float)(unsafe.Pointer(&r.img[0])), C.int(cur.w), C.int(cur.h), C.float(cur.ox), C.float(cur.oy))
+		x, (*C.float)(unsafe.Pointer(&r.img[0])), C.int(cur.w), C.int(cur.h), C.float(cur.ox), C.float(cur.oy),
+		mode, back, C.int(bx), C.int(by))
+}
+
+// behind is a copy of what's in a target where a layer goes, from (x, y),
+// for mixing the layer's colours with it by mode.
+type behind struct {
+	rt   *rtarget
+	x, y int
+	mode render.Blend
+}
+
+// behind copies what of cur layer ly goes over; nil if it's normal, or
+// none of it shows.
+func (r *Renderer) behind(cur target, ly *render.Layer) *behind {
+	if ly.Blend == render.BlendNormal {
+		return nil
+	}
+	x, y, w, h := ly.Over(cur.ox, cur.oy, cur.w, cur.h)
+	if w <= 0 || h <= 0 {
+		return nil
+	}
+	t := r.get(w, h)
+	if t == nil {
+		return nil
+	}
+	C.mr_copy(r.r, cur.tex(), C.int(x), C.int(y), C.int(w), C.int(h), t.tex, C.int(w), C.int(h))
+	return &behind{t, x, y, ly.Blend}
 }
 
 // drawSource draws im from its source's texture, uploading it first if
@@ -512,6 +544,7 @@ func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 					used = [2]float32{float32(tmp.uw), float32(tmp.uh)}
 				}
 			}
+			r.over = r.behind(parent, &ly)
 			r.bind(parent, false)
 			clip, xf := render.NoClip, (*[9]float32)(nil)
 			if ly.Transform != [6]float32{} {
@@ -530,6 +563,10 @@ func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 			}
 			r.drawImage(parent, pipe, src.tex, src.w, src.h, ly.Rect, ly.Rect, used, render.Radii{}, clip,
 				ly.Opacity, ly.Saturation, ly.Brightness, xf)
+			if r.over != nil {
+				r.over.rt.busy = false
+				r.over = nil
+			}
 			if tmp != nil {
 				tmp.busy = false
 			}
