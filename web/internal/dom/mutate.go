@@ -1,6 +1,7 @@
 package dom
 
 import (
+	"bytes"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -34,7 +35,7 @@ func (d *Document) NewComment(s string) *Node {
 // Clone is a copy of n (deep: with its subtree), not in the tree.
 func (n *Node) Clone(deep bool) *Node {
 	c := &Node{Type: n.Type, Atom: n.Atom, Tag: n.Tag, Namespace: n.Namespace, Prefix: n.Prefix, Data: n.Data, CDATA: n.CDATA,
-		Attrs: append([]Attr(nil), n.Attrs...), doc: n.doc, Dirty: StyleDirty | LayoutDirty, Started: n.Started}
+		Attrs: append([]Attr(nil), n.Attrs...), doc: n.doc, Dirty: StyleDirty | LayoutDirty, Started: n.Started && n.Tag == "script"}
 	if deep {
 		for k := n.FirstChild; k != nil; k = k.Next {
 			c.appendRaw(k.Clone(true))
@@ -73,7 +74,7 @@ func (d *Document) ParseFragment(ctx *Node, s string) *Node {
 		hctx = &html.Node{Type: html.ElementNode, Data: ctx.Tag, DataAtom: ctx.Atom, Namespace: ns}
 	}
 	f := d.NewFragment()
-	nodes, err := html.ParseFragment(strings.NewReader(s), hctx)
+	nodes, err := html.ParseFragment(bytes.NewReader(markPIs([]byte(s))), hctx)
 	if err != nil {
 		return f
 	}
@@ -191,7 +192,7 @@ func serializeOpts(sb *strings.Builder, n *Node, o *shadowOpts) {
 	case CommentNode:
 		sb.WriteString("<!--" + n.Data + "-->")
 	case ProcessingInstructionNode:
-		sb.WriteString("<?" + n.Tag + " " + n.Data + ">")
+		sb.WriteString("<?" + n.Tag + " " + n.Data + "?>")
 	case DoctypeNode:
 		sb.WriteString("<!DOCTYPE " + n.Data + ">")
 	case DocumentNode, FragmentNode:

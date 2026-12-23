@@ -183,8 +183,20 @@ func (pg *Page) PointAt(x, y float32, accepts func(*dom.Node) bool) (*dom.Node, 
 func (pg *Page) TextPosOf(n *dom.Node, off int) (TextPos, bool) {
 	ts := pg.texts()
 	o := int32(off)
-	for i, t := range ts {
-		f := t.f
+	if pg.textOf == nil {
+		pg.textOf = map[*dom.Node]int{}
+		for i, t := range ts {
+			if _, ok := pg.textOf[t.f.Box.Node]; !ok {
+				pg.textOf[t.f.Box.Node] = i
+			}
+		}
+	}
+	first, ok := pg.textOf[n]
+	if !ok {
+		return TextPos{}, false
+	}
+	for i := first; i < len(ts); i++ {
+		f := ts[i].f
 		if f.Box.Node != n || len(f.Src) == 0 {
 			continue
 		}

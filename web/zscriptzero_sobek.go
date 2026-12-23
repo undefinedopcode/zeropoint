@@ -723,6 +723,7 @@ func (z *Zero) focusMoved(old, n *dom.Node) {
 		e.uiEvent(old, "FocusEvent", "focusout", true, false, map[string]any{"relatedTarget": nil})
 	}
 	if n != nil {
+		e.focusEditable(n)
 		e.uiEvent(n, "FocusEvent", "focus", false, false, map[string]any{"relatedTarget": nil})
 		e.uiEvent(n, "FocusEvent", "focusin", true, false, map[string]any{"relatedTarget": nil})
 	}

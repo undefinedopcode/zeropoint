@@ -59,7 +59,8 @@ type Complex struct {
 	// PartState is what pseudo-classes follow ::part() (::part(x):hover),
 	// for the part element to match; nil without any.
 	PartState *Compound
-	// PT is a view transition pseudo-element's argument.
+	// PT is a view transition pseudo-element's argument, or
+	// ::highlight()'s.
 	PT   PTArg
 	Spec Specificity
 }
@@ -70,6 +71,7 @@ type PTArg struct {
 	Name    string
 	Classes []string
 	Only    bool // it's followed by :only-child
+	Current bool // ::search-text:current (never there)
 }
 
 // Given says whether there's an argument.
@@ -231,7 +233,7 @@ var laterPseudos = map[string]bool{"picture-in-picture": true, "-webkit-full-scr
 	"has-slotted": true, "seeking": true, "buffering": true, "stalled": true, "muted": true, "volume-locked": true, "horizontal": true,
 	"vertical": true, "decrement": true, "increment": true, "start": true, "end": true, "double-button": true, "single-button": true,
 	"no-button": true, "corner-present": true, "window-inactive": true, "target-current": true, "target-before": true, "target-after": true,
-	"interest-source": true, "interest-target": true, "xr-overlay": true, "highlight": true, "-webkit-drag": true,
+	"interest-source": true, "interest-target": true, "xr-overlay": true, "-webkit-drag": true,
 	"-webkit-any-link": true, "-webkit-autofill-selected": true, "nth-col": true, "nth-last-col": true, "heading": true, "host-context": true}
 
 // ValidRuleSelector says whether s can be a style rule's selector (in a
@@ -257,6 +259,26 @@ func ValidRuleSelector(s string, nested bool) bool {
 		}
 	}
 	return true
+}
+
+// takesArgs says pseudo-element name is written with arguments (::cue
+// with or without).
+func takesArgs(name string) bool {
+	switch name {
+	case "slotted", "part", "cue", "cue-region", "highlight", "picker", "scroll-button":
+		return true
+	}
+	_, arg := ptPseudo(name)
+	return arg
+}
+
+// HighlightPseudo says pseudo-element name is a highlight's.
+func HighlightPseudo(name string) bool {
+	switch name {
+	case "selection", "highlight", "target-text", "search-text", "spelling-error", "grammar-error":
+		return true
+	}
+	return false
 }
 
 // knownPseudoElement says name is a pseudo-element browsers have (or a
@@ -408,7 +430,33 @@ func parseComplex(ts []Token, relative bool, parent []*Complex) (*Complex, error
 					return nil, errSel // (no other pseudo-class, nor anything after it)
 				}
 			}
+			if pseudo == "highlight" {
+				a := TrimWS(p.pseudoArgs)
+				if !p.pseudoFn || len(a) != 1 {
+					return nil, errSel
+				}
+				switch {
+				case a[0].Is('*'):
+					c.PT.Any = true
+				case a[0].Kind == Ident:
+					c.PT.Name = a[0].Value
+				default:
+					return nil, errSel
+				}
+			}
+			if p.pseudoFn != takesArgs(pseudo) && knownPseudoElement(pseudo) && !strings.HasPrefix(pseudo, "-") {
+				if p.pseudoFn || pseudo != "cue" && pseudo != "cue-region" {
+					return nil, errSel
+				}
+			}
 			p.skipWS()
+			if r := p.ts[p.i:]; pseudo == "search-text" && len(r) == 2 && r[0].Kind == Colon && r[1].Kind == Ident && strings.EqualFold(r[1].Value, "current") {
+				c.PT = PTArg{Name: "\x00current", Current: true}
+				p.i += 2
+			}
+			if HighlightPseudo(pseudo) && p.i < len(p.ts) {
+				return nil, errSel // (nothing follows one)
+			}
 			if pseudo == "part" && p.i < len(p.ts) {
 				// ::part() takes pseudo-classes, of the part element.
 				list, err := parseList(p.ts[p.i:], false, nil)
@@ -430,6 +478,8 @@ func parseComplex(ts []Token, relative bool, parent []*Complex) (*Complex, error
 					p.i++
 					if p.i < len(p.ts) {
 						p.i++
+					} else {
+						return nil, errSel
 					}
 				}
 				if p.i < len(p.ts) {
@@ -1599,11 +1649,16 @@ func (c *Complex) String() string {
 				sb.WriteString(" " + string(comb) + " ")
 			}
 		}
+		if c.Pseudo != "" && i == len(c.Compounds)-1 && cp.Any && len(cp.Simple) == 0 {
+			break // (*::before is ::before)
+		}
 		sb.WriteString(cp.String())
 	}
 	if c.Pseudo != "" {
 		sb.WriteString("::" + c.Pseudo)
-		if a := c.PT; a.Given() {
+		if a := c.PT; a.Current {
+			sb.WriteString(":current")
+		} else if a.Given() {
 			sb.WriteByte('(')
 			if !a.Any {
 				sb.WriteString(Token{Kind: Ident, Value: a.Name}.String())

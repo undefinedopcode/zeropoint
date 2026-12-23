@@ -10,6 +10,7 @@ package web
 import (
 	"strings"
 	"unicode"
+	"unicode/utf16"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
@@ -36,6 +37,7 @@ func rendered(n *dom.Node) bool {
 type textItem struct {
 	text   string
 	breaks int
+	flush  bool // (rangeEnd's) it's after the breaks before it
 }
 
 // collapsible marks white space its white-space collapses: a run of them
@@ -47,26 +49,56 @@ func innerText(n *dom.Node) string {
 	if n.Type != dom.ElementNode || !rendered(n) {
 		return n.TextContent()
 	}
-	var items []textItem
-	for k := n.FirstChild; k != nil; k = k.Next {
-		items = collectText(k, items)
-	}
-	// Runs of breaks are the most any asks for; none at the start or end.
+	var w textWalk
+	w.children(n)
+	return joinText(w.items, false)
+}
+
+// joinText is items' text: runs of breaks the most any asks for, none at
+// the start or end; white space collapsed. ranged says it's a range's.
+func joinText(items []textItem, ranged bool) string {
 	var sb strings.Builder
-	pending, started := 0, false
+	pending, started, start := 0, false, false
+	last := byte(0) // what's been written ends in
 	for _, it := range items {
 		if it.breaks > 0 {
 			pending = max(pending, it.breaks)
 			continue
 		}
-		if it.text == "" {
+		switch it.text {
+		case "":
 			continue
+		case rangeStart: // (it's at what comes next)
+			start = true
+			continue
+		case rangeEnd: // (and it's at what came before)
+			if start {
+				sb.WriteString(rangeStart)
+				start = false
+			}
+			if started && it.flush {
+				sb.WriteString(strings.Repeat("\n", pending))
+				pending = 0
+			}
+			sb.WriteString(rangeEnd)
+			continue
+		}
+		if (pending > 0 || !started) && strings.Trim(it.text, string(collapsible)) == "" {
+			continue // white space between blocks
+		}
+		if ranged && last == '\n' && pending > 0 {
+			pending-- // (the line's ended)
 		}
 		if started && pending > 0 {
 			sb.WriteString(strings.Repeat("\n", pending))
 		}
 		pending, started = 0, true
+		if start {
+			sb.WriteString(rangeStart)
+			start = false
+		}
 		sb.WriteString(it.text)
+		last = it.text[len(it.text)-1]
 	}
 	return collapseSpaces(sb.String())
 }
@@ -79,14 +111,23 @@ func collapseSpaces(s string) string {
 	}
 	var sb strings.Builder
 	space := false // a collapsible run waits
+	held := ""     // the range's ends after it
 	lineStart := true
 	for _, r := range s {
 		switch {
 		case r == collapsible:
 			space = true
 			continue
+		case r == rune(rangeStart[0]) || r == rune(rangeEnd[0]):
+			if space {
+				held += string(r)
+			} else {
+				sb.WriteRune(r)
+			}
+			continue
 		case r == '\n':
-			space = false
+			sb.WriteString(held)
+			space, held = false, ""
 			lineStart = true
 			sb.WriteRune(r)
 			continue
@@ -94,67 +135,230 @@ func collapseSpaces(s string) string {
 		if space && !lineStart && r != ' ' {
 			sb.WriteByte(' ')
 		}
-		space, lineStart = false, false
+		sb.WriteString(held)
+		space, lineStart, held = false, false, ""
 		sb.WriteRune(r)
 	}
+	sb.WriteString(held)
 	return sb.String()
 }
 
-// collectText adds what node n gives to items.
-func collectText(n *dom.Node, items []textItem) []textItem {
+// rangeStart and rangeEnd mark a range's ends in what's collected.
+const (
+	rangeStart = "\x01"
+	rangeEnd   = "\x02"
+)
+
+// textWalk collects rendered text: an element's (innerText's), or a
+// range's if r isn't nil, whose ends it marks.
+type textWalk struct {
+	items []textItem
+	r     *dom.Range
+	// hidden and fixed (a range's): in what isn't rendered, or can't be
+	// selected.
+	hidden, fixed bool
+}
+
+func (w *textWalk) add(it textItem) {
+	if !w.hidden {
+		w.items = append(w.items, it)
+	}
+}
+
+// ends marks the range's ends if they're before n's child i.
+func (w *textWalk) ends(n *dom.Node, i int) {
+	if w.r == nil {
+		return
+	}
+	if w.r.SC == n && w.r.SO == i {
+		w.items = append(w.items, textItem{text: rangeStart})
+	}
+	if w.r.EC == n && w.r.EO == i {
+		w.items = append(w.items, textItem{text: rangeEnd, flush: i == 0 && n.FirstChild != nil})
+	}
+}
+
+func (w *textWalk) children(n *dom.Node) {
+	i := 0
+	for k := n.FirstChild; k != nil; k = k.Next {
+		w.ends(n, i)
+		w.node(k)
+		i++
+	}
+	w.ends(n, i)
+}
+
+// text adds a text node's.
+func (w *textWalk) text(n *dom.Node) {
+	p := n.ParentElement()
+	var c *style.Computed
+	if p != nil {
+		c = style.Of(p)
+	}
+	if c == nil || c.Visibility != "" && c.Visibility != "visible" || w.hidden || w.fixed {
+		if w.r != nil && w.r.SC == n {
+			w.items = append(w.items, textItem{text: rangeStart})
+		}
+		if w.r != nil && w.r.EC == n {
+			w.items = append(w.items, textItem{text: rangeEnd})
+		}
+		return
+	}
+	data := n.Data
+	if w.r != nil && (w.r.SC == n || w.r.EC == n) {
+		u := utf16.Encode([]rune(data))
+		a, b := 0, len(u)
+		if w.r.EC == n {
+			b = min(w.r.EO, b)
+		}
+		if w.r.SC == n {
+			a = min(w.r.SO, b)
+		}
+		s := string(utf16.Decode(u[:a]))
+		if w.r.SC == n {
+			s += rangeStart
+		}
+		s += string(utf16.Decode(u[a:b]))
+		if w.r.EC == n {
+			s += rangeEnd
+		}
+		data = s + string(utf16.Decode(u[b:]))
+	}
+	w.add(textItem{text: transformText(whiteSpaced(data, c.WhiteSpaceCollapse), c.TextTransform)})
+}
+
+// node adds what node n gives.
+func (w *textWalk) node(n *dom.Node) {
 	switch n.Type {
 	case dom.TextNode:
-		p := n.ParentElement()
-		if p == nil {
-			return items
-		}
-		c := style.Of(p)
-		if c == nil || c.Visibility != "" && c.Visibility != "visible" {
-			return items
-		}
-		return append(items, textItem{text: transformText(whiteSpaced(n.Data, c.WhiteSpaceCollapse), c.TextTransform)})
+		w.text(n)
+		return
 	case dom.ElementNode:
 	default:
-		return items
+		w.ends(n, 0)
+		return
 	}
 	c := style.Of(n)
-	if c == nil || c.Display.Kind == style.DisplayNone {
-		return items
-	}
+	skip := c == nil || c.Display.Kind == style.DisplayNone
 	switch {
+	case skip:
 	case n.Is(atom.Br) && n.Namespace == "":
-		return append(items, textItem{text: "\n"})
+		if !w.fixed {
+			w.add(textItem{text: "\n"})
+		}
+		w.ends(n, 0)
+		return
 	case n.Namespace == "" && (n.Is(atom.Canvas) || n.Is(atom.Video) || n.Is(atom.Audio) || n.Is(atom.Iframe) ||
 		n.Is(atom.Object) || n.Is(atom.Embed) || n.Is(atom.Img) || n.Is(atom.Select) || n.Is(atom.Textarea) ||
 		n.Is(atom.Input) || n.Is(atom.Datalist) || n.Is(atom.Noscript) || n.Is(atom.Template)):
-		return items // replaced, or a control: no text of its children's
+		skip = true // replaced, or a control: no text of its children's
+	}
+	if skip {
+		if w.r != nil { // (its ends may be in there)
+			old := w.hidden
+			w.hidden = true
+			w.children(n)
+			w.hidden = old
+		}
+		return
+	}
+	if w.r != nil {
+		defer func(old bool) { w.fixed = old }(w.fixed)
+		w.fixed = unselectable(c, w.fixed)
 	}
 	before, after := 0, 0
 	if n.Is(atom.P) && n.Namespace == "" {
 		before, after = 2, 2
-	} else if blockLevel(c.Display.Kind) {
+		if w.r != nil {
+			before = 1 // (as Chrome has a selection's)
+		}
+	} else if blockLevel(c.Display.Kind) || w.r != nil && n.Namespace == "svg" && n.Tag == "text" {
 		before, after = 1, 1
 	}
 	if before > 0 {
-		items = append(items, textItem{breaks: before})
+		w.add(textItem{breaks: before})
 	}
-	for k := n.FirstChild; k != nil; k = k.Next {
-		items = collectText(k, items)
-	}
+	w.children(n)
 	switch c.Display.Kind {
 	case style.DisplayTableCell:
 		if !lastOf(n, style.DisplayTableCell) {
-			items = append(items, textItem{text: "\t"})
+			w.add(textItem{text: "\t"})
 		}
 	case style.DisplayTableRow:
 		if !lastOf(n, style.DisplayTableRow) {
-			items = append(items, textItem{text: "\n"})
+			w.add(textItem{text: "\n"})
 		}
 	}
 	if after > 0 {
-		items = append(items, textItem{breaks: after})
+		w.add(textItem{breaks: after})
 	}
-	return items
+}
+
+// unselectable says whether user-select keeps text styled c from being
+// selected, was having been so of its parent's.
+func unselectable(c *style.Computed, was bool) bool {
+	switch c.UserSelect {
+	case "none":
+		return true
+	case "", "auto":
+		return was
+	}
+	return false
+}
+
+// rangeText is the text in r as it's rendered (a selection's: its styles
+// up to date).
+func rangeText(r *dom.Range) string {
+	if r.SC == r.EC && r.SO == r.EO {
+		return ""
+	}
+	// The block it's all in, for what's around its ends to say which
+	// white space is seen.
+	top := r.SC
+	for top != nil && !top.Contains(r.EC) {
+		top = top.Parent
+	}
+	for ; top != nil && top.Parent != nil; top = top.Parent {
+		if c := style.Of(top); top.Type == dom.ElementNode && c != nil && (blockLevel(c.Display.Kind) || c.Display.Kind == style.DisplayTableCell) {
+			break
+		}
+	}
+	if top == nil {
+		return ""
+	}
+	w := textWalk{r: r}
+	if top.Type == dom.ElementNode {
+		if !rendered(top) {
+			return ""
+		}
+		var up []*style.Computed
+		for x := top; x != nil; x = x.ParentElement() {
+			if c := style.Of(x); c != nil {
+				up = append(up, c)
+			}
+		}
+		for i := len(up) - 1; i >= 0; i-- {
+			w.fixed = unselectable(up[i], w.fixed)
+		}
+	}
+	w.children(top)
+	_, s, ok := strings.Cut(joinText(w.items, true), rangeStart)
+	if !ok {
+		return ""
+	}
+	s, _, _ = strings.Cut(s, rangeEnd)
+	if r.EC.Type != dom.TextNode && r.EO > 0 {
+		s = strings.TrimSuffix(s, "\n") // (a last <br>'s)
+	}
+	return s
+}
+
+// selectionText is Selection's toString(): r's text, its page styled.
+func (e *scriptEnv) selectionText(r *dom.Range) string {
+	if o := e.envOf(r.SC); o != nil && o.z != nil {
+		o.z.scriptStyled()
+	}
+	return rangeText(r)
 }
 
 // blockLevel says a display makes a block-level box (or a table caption).
@@ -224,7 +428,7 @@ func transformText(s, t string) string {
 					r = unicode.ToTitle(r)
 				}
 				word = true
-			} else {
+			} else if r != rune(rangeStart[0]) && r != rune(rangeEnd[0]) {
 				word = false
 			}
 			sb.WriteRune(r)

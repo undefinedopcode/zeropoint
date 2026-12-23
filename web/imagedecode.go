@@ -28,6 +28,11 @@ func decodeImage(data []byte) (image.Image, string, error) {
 		return img, "jxl", err
 	}
 	img, format, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		if g, ok := decodeLooseGIF(data); ok {
+			return g, "gif", nil
+		}
+	}
 	if err != nil || format != "webp" {
 		return img, format, err
 	}

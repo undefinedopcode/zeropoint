@@ -26,6 +26,21 @@ func isDataSVG(u string) bool { return strings.HasPrefix(u, "data:image/svg+xml"
 func (z *Zero) newImage(u string) *zeroImage {
 	im := &zeroImage{used: z.frames0}
 	z.images[u] = im
+	if fs := z.lazyImages[u]; fs != nil {
+		delete(z.lazyImages, u)
+		im.waiters = fs
+		if isDataSVG(u) { // (done as this returns)
+			im.waiters = nil
+			go func() {
+				z.mu.Lock()
+				w, h := im.w, im.h
+				z.mu.Unlock()
+				for _, f := range fs {
+					f(w, h, w > 0)
+				}
+			}()
+		}
+	}
 	if !isDataSVG(u) {
 		go z.fetchImage(u, im, z.pageURL())
 		return im

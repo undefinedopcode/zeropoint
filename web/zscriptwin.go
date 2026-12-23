@@ -747,7 +747,10 @@ func (e *scriptEnv) setupForms() {
 	// Images and media: what scripts ask before drawing them.
 	e.acc(html, "complete", func(n *dom.Node) any {
 		_, loading := e.imgLoads[n]
-		return !loading
+		if u, _ := e.imgSource(n); u == "" && n.Is(atom.Img) {
+			return !imgAsks(n) || n.Attr("srcset") == ""
+		}
+		return !loading && (!e.parsing || n.Started || !n.Is(atom.Img) || e.imgArrived(n))
 	}, nil)
 	for i, k := range []string{"naturalWidth", "naturalHeight"} {
 		e.acc(html, k, func(n *dom.Node) any {
@@ -2216,14 +2219,26 @@ func (e *scriptEnv) imgLoad(n *dom.Node) {
 	if e.imgLoads == nil {
 		e.imgLoads = map[*dom.Node]int{}
 	}
-	if !n.HasAttr("src") && !n.HasAttr("srcset") {
+	n.Started = true
+	if !imgAsks(n) {
 		delete(e.imgLoads, n) // taken away: no load
 		return
 	}
 	e.imgSeq++
 	seq := e.imgSeq
 	e.imgLoads[n] = seq
+	then := e.z.imageThen
+	lazy := strings.EqualFold(n.Attr("loading"), "lazy")
+	if lazy {
+		then = e.z.imageWhen // (once it's shown)
+	} else {
+		e.imgsComing++
+	}
 	end := func(ok bool) {
+		if !lazy {
+			e.imgsComing--
+		}
+		e.z.imagesCome()
 		if e.imgLoads[n] != seq {
 			return // its src changed since
 		}
@@ -2236,12 +2251,19 @@ func (e *scriptEnv) imgLoad(n *dom.Node) {
 	}
 	u, _ := e.imgSource(n)
 	if u == "" {
+		if !n.HasAttr("src") && strings.TrimSpace(n.Attr("srcset")) == "" {
+			delete(e.imgLoads, n) // (none to load: no error either)
+			if !lazy {
+				e.imgsComing--
+			}
+			return
+		}
 		e.post(func() { end(false) })
 		return
 	}
 	cred, asks := imgCORS(n)
 	if !asks || !e.crossOrigin(u) {
-		e.z.imageThen(u, func(_, _ int, ok bool) {
+		then(u, func(_, _ int, ok bool) {
 			e.post(func() { end(ok) })
 		})
 		return
@@ -2252,10 +2274,60 @@ func (e *scriptEnv) imgLoad(n *dom.Node) {
 			end(false)
 			return
 		}
-		e.z.imageThen(u, func(_, _ int, ok bool) {
+		then(u, func(_, _ int, ok bool) {
 			e.post(func() { end(ok) })
 		})
 	})
+}
+
+// imgAsks says whether an <img> has an image to load: its own, or a
+// <picture>'s.
+func imgAsks(n *dom.Node) bool {
+	if n.HasAttr("src") || n.HasAttr("srcset") {
+		return true
+	}
+	if p := n.Parent; p != nil && p.Is(atom.Picture) {
+		for k := p.FirstChild; k != nil && k != n; k = k.Next {
+			if k.Is(atom.Source) && k.HasAttr("srcset") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// imgStart loads the images in n that haven't been, for their load
+// events: the page's, once it's parsed, and those in markup scripts give
+// (as it's parsed, wherever it goes).
+func (e *scriptEnv) imgStart(n *dom.Node) {
+	e.walkShadow(n, func(x *dom.Node) bool {
+		if x.Is(atom.Img) && !x.Started && imgAsks(x) {
+			e.imgLoad(x)
+		}
+		return !x.Is(atom.Template) || x.Namespace != ""
+	})
+}
+
+// markup is s parsed for a script to put in or by n, in the context of
+// ctx.
+func (e *scriptEnv) markup(n, ctx *dom.Node, s string) *dom.Node {
+	f := e.docOf(n).ParseFragment(ctx, s)
+	if o := e.envOf(n); o.docOf(n) == o.d.dom && !n.Is(atom.Template) && !o.inTemplate(n) {
+		o.imgStart(f)
+	}
+	return f
+}
+
+// imgArrived says whether an <img>'s image has come (or couldn't).
+func (e *scriptEnv) imgArrived(n *dom.Node) bool {
+	u, _ := e.imgSource(n)
+	if u == "" {
+		return !n.HasAttr("srcset") && n.Attr("src") == ""
+	}
+	e.z.mu.Lock()
+	defer e.z.mu.Unlock()
+	im := e.z.images[u]
+	return im != nil && im.done
 }
 
 // imgSource is the image an <img> shows (as its srcset picks it), made

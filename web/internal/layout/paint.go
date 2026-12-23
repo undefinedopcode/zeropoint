@@ -48,6 +48,8 @@ type painter struct {
 	cap  *Box
 	xf   homog
 
+	hlStyles style.HighlightCache // while this paint lasts
+
 	hit    *hitState
 	hclips []vrect // the clips in force, in the view (for hit testing, and Placed)
 }
@@ -1041,7 +1043,10 @@ func (pt *painter) text(f *Frag) {
 			pt.textShadow(f, sh)
 		}
 	}
-	pt.highlights(f)
+	if hs := pt.highlights(f); hs != nil {
+		pt.highlighted(f, c, hs)
+		return
+	}
 	pt.decorations(f, false, nil)
 	pt.glyphs(f, c, 0, 0)
 	pt.decorations(f, true, nil)
@@ -1096,76 +1101,74 @@ func (pt *painter) textShadow(f *Frag, sh style.Shadow) {
 
 // decorations draws a fragment's lines: underlines and overlines (over
 // false) or line-throughs (over true); in a shadow's colour, offset, if
-// sh isn't nil.
+// sh isn't nil. Where they go and how thick they are is as Chrome has it,
+// on whole pixels.
 func (pt *painter) decorations(f *Frag, over bool, sh *shadowOf) {
 	if len(f.Box.Deco) == 0 || f.W <= 0 {
 		return
 	}
-	m := f.Metrics
-	s := f.Box.Style
-	var ox, oy float32
-	if sh != nil {
-		ox, oy = sh.dx, sh.dy
+	k := float64(pt.t.Scale)
+	if k <= 0 {
+		k = 1
 	}
+	s := f.Box.Style
 	for _, d := range f.Box.Deco {
 		col := pt.readable(f.Box, d.Color)
 		if sh != nil {
 			col = sh.c
 		}
-		th := d.Thickness
-		if th < 0 {
-			th = max(1, round(m.UnderlineThickness))
+		// (from here to lines' drawing, in device pixels)
+		th := float64(d.Thickness) * k
+		if d.FromFont {
+			th = float64(f.Metrics.UnderlineThickness) * k
 		}
-		var ys []float32 // tops of the lines
-		if !over {
-			if d.Underline {
-				y := f.Baseline + float32(math.Floor(float64(m.UnderlinePos+0.5)))
-				if l := s.TextUnderlineOffset; !l.IsAuto() {
-					y = f.Baseline + l.Resolve(s.Font.Size)
-				}
-				ys = append(ys, y)
-			}
-			if d.Overline {
-				ys = append(ys, f.Baseline-f.Ascent)
-			}
-		} else if d.LineThrough {
-			if d.Thickness < 0 {
-				th = max(1, round(m.StrikeThickness))
-			}
-			ys = append(ys, f.Baseline-round(m.StrikePos)-th/2)
+		th = max(1, th)
+		draw := func(y float64, dbl float64) {
+			pt.decoLine(f, decoration{y: float32(y / k), th: float32(th / k), second: float32(dbl / k), style: d.Style, c: col, sh: sh,
+				skip: !over && s.SkipInk != "none"})
 		}
-		for _, y := range ys {
-			if over || s.SkipInk == "none" {
-				pt.decoLine(f.X+ox, y+oy, f.W, th, d.Style, col)
-				continue
+		if over {
+			if d.LineThrough {
+				draw(-math.Round(float64(f.Metrics.Ascent)*k)/3-th/2, -math.Floor(th+1))
 			}
-			// Skipping the ink it would cross (text-decoration-skip-ink).
-			at := f.X
-			for _, g := range pt.inkGaps(f, y-f.Baseline, th) {
-				if g[0] > at {
-					pt.decoLine(at+ox, y+oy, g[0]-at, th, d.Style, col)
-				}
-				at = max(at, g[1])
+			continue
+		}
+		if d.Underline {
+			y := max(1, math.Ceil(th/2))
+			if l := s.TextUnderlineOffset; !l.IsAuto() {
+				y = math.Round(float64(l.Resolve(s.Font.Size)) * k)
+			} else if s.TextUnderlinePosition == "from-font" {
+				y = float64(f.Metrics.UnderlinePos) * k
 			}
-			if end := f.X + f.W; end > at {
-				pt.decoLine(at+ox, y+oy, end-at, th, d.Style, col)
-			}
+			draw(y, th+1)
+		}
+		if d.Overline {
+			draw(-math.Round(float64(f.Metrics.Ascent)*k)-math.Floor(th), -(th + 1))
 		}
 	}
 }
 
-// inkGaps are where a decoration line th thick at y below fragment f's
-// baseline crosses its glyphs' ink, a thickness clear of it each side
-// (in the page, left to right).
-func (pt *painter) inkGaps(f *Frag, y, th float32) [][2]float32 {
+// decoration is a line to draw along a fragment: its top from the
+// baseline, its thickness, and where a double line's second is from it.
+type decoration struct {
+	y, th, second float32
+	style         string
+	c             style.Color
+	sh            *shadowOf
+	skip          bool // around the text's ink
+}
+
+// inkGaps are where a decoration line from y0 to y1 below fragment f's
+// baseline crosses its glyphs' ink, pad clear of it each side (in the
+// page, left to right).
+func (pt *painter) inkGaps(f *Frag, y0, y1, pad float32) [][2]float32 {
 	ts := pt.t.Text
 	if ts == nil || len(f.Glyphs) == 0 {
 		return nil
 	}
-	pad := max(1, th)
 	var ink [][2]float32
 	for _, g := range f.Glyphs {
-		if x0, x1, ok := ts.Ink(g, y-pad/2, y+th+pad/2); ok {
+		if x0, x1, ok := ts.Ink(g, y0, y1); ok {
 			ink = append(ink, [2]float32{f.X + g.X + x0 - pad, f.X + g.X + x1 + pad})
 		}
 	}
@@ -1181,55 +1184,126 @@ func (pt *painter) inkGaps(f *Frag, y, th float32) [][2]float32 {
 	return gaps
 }
 
-// decoLine draws one decoration line from x, y (its top), w long and th
-// thick, in a style.
-func (pt *painter) decoLine(x, y, w, th float32, st string, c style.Color) {
-	X, Y := x+pt.dx, y+pt.dy
-	col := zc(c)
-	switch st {
+// decoLine draws a decoration line along f, but where it's to skip ink.
+func (pt *painter) decoLine(f *Frag, d decoration) {
+	k := max(pt.t.Scale, 1e-3)
+	down := func(v float32) float32 { return float32(math.Floor(float64(v*k)+1e-4)) / k }
+	near := func(v float32) float32 { return float32(math.Floor(float64(v*k)+0.5)) / k }
+	var ox, oy float32
+	if d.sh != nil {
+		ox, oy = d.sh.dx, d.sh.dy
+	}
+	x, w := f.X+ox+pt.dx, f.W
+	base := f.Baseline + oy + pt.dy
+	y := base + d.y
+	solid := max(down(d.th), 1/k)
+	col := zc(d.c)
+	// line draws it whole; y0 to y1 is what it covers, from the baseline.
+	var line func()
+	y0, y1 := d.y, d.y+d.th
+	switch d.style {
 	case "double":
-		pt.p.Rect(X, Y, w, th, col)
-		pt.p.Rect(X, Y+2*th, w, th, col)
-	case "dotted", "dashed":
-		on, period := th, 2*th
-		if st == "dashed" {
-			on, period = 3*th, 5*th
+		if d.second > 0 {
+			y1 += d.second
+		} else {
+			y0 += d.second
 		}
-		// In step with the page, so neighbouring fragments' dashes line up.
-		start := float32(math.Floor(float64(x/period))) * period
-		for at := start; at < x+w; at += period {
-			a, b := max(at, x), min(at+on, x+w)
-			if b <= a {
-				continue
+		line = func() {
+			pt.p.Rect(x, near(y), w, solid, col)
+			pt.p.Rect(x, near(y+d.second), w, solid, col)
+		}
+	case "dotted", "dashed":
+		// (as many as fit, the space between them made even)
+		th := max(near(d.th), 1/k)
+		top := down(y+max(th/2, 0.5/k)) - down(th/2)
+		on, gap := 2*th, th
+		switch {
+		case d.style == "dotted":
+			on = th
+		case th*k < 3:
+			on, gap = 3*th, 2*th
+		}
+		gap = bestGap(w, on, gap)
+		dots := d.style == "dotted" && th*k > 3
+		line = func() {
+			for at := float32(0); at < w-0.01; at += on + gap {
+				l := min(on, w-at)
+				if dots {
+					r := th / 2
+					pt.p.Box(x+at, top, th, th, zp.BoxStyle{Fill: col, Radius: [4]float32{r, r, r, r}})
+				} else {
+					pt.p.Rect(x+at, top, l, th, col)
+				}
 			}
-			if st == "dotted" && b-a >= th*0.99 {
-				r := th / 2
-				pt.p.Box(a+pt.dx, Y, th, th, zp.BoxStyle{Fill: col, Radius: [4]float32{r, r, r, r}})
-				continue
-			}
-			pt.p.Rect(a+pt.dx, Y, b-a, th, col)
 		}
 	case "wavy":
-		// A zigzag (its round joins smooth it), a wave per 6 thicknesses.
-		amp := max(1.5*th, 1)
-		step := 2 * amp
-		start := float32(math.Floor(float64(x/(2*step)))) * 2 * step
-		var pts []float32
-		up := true
-		for at := start; at <= x+w+step; at += step {
-			yy := Y + th/2 + amp/2
-			if up {
-				yy = Y + th/2 - amp/2
-			}
-			pts = append(pts, at+pt.dx, yy)
-			up = !up
+		// A cubic Bézier a wave: its control points bend above and below
+		// the axis, more the thicker it is.
+		th := d.th * k
+		bend := (0.5 + float32(math.Floor(float64(3*th+1)))) / k
+		step := (0.5 + float32(math.Floor(float64(2*th+1)))) / k
+		mid := y
+		if d.second > 0 {
+			mid += d.second
+			y0, y1 = y0+d.second, y1+d.second
 		}
-		pt.p.Clip(X, Y-amp-th, w, 2*amp+3*th, 0, func() {
-			pt.p.Polyline(pts, th, col)
-		})
+		y0, y1 = y0-0.3*bend-d.th/2, y1+0.3*bend-d.th/2
+		line = func() {
+			var pts []float32
+			const n = 12
+			for at := float32(0); at < w; at += 2 * step {
+				for i := range n {
+					t := float32(i) / n
+					q := 1 - t
+					pts = append(pts, x+at+3*q*q*t*step+3*q*t*t*step+t*t*t*2*step, mid+3*q*t*(q-t)*bend)
+				}
+			}
+			pts = append(pts, x+float32(len(pts)/(2*n))*2*step, mid)
+			pt.p.Clip(x, mid-bend-d.th, w, 2*(bend+d.th), 0, func() { pt.p.Polyline(pts, solid, col) })
+		}
 	default:
-		pt.p.Rect(X, Y, w, th, col)
+		line = func() { pt.p.Rect(x, near(y), w, solid, col) }
 	}
+	var gaps [][2]float32
+	if d.skip {
+		gaps = pt.inkGaps(f, y0, y1, min(d.th, 13))
+	}
+	if len(gaps) == 0 {
+		line()
+		return
+	}
+	at := f.X
+	piece := func(a, b float32) {
+		if b > a {
+			pt.p.Clip(a+ox+pt.dx, base+y0-2, b-a, y1-y0+4, 0, line)
+		}
+	}
+	for _, g := range gaps {
+		piece(at, g[0])
+		at = max(at, g[1])
+	}
+	piece(at, f.X+f.W)
+}
+
+// bestGap is the gap nearest gap that fits a whole number of dashes in
+// length w, one at each end.
+func bestGap(w, on, gap float32) float32 {
+	n := float32(math.Floor(float64((w + gap) / (on + gap))))
+	if n < 1 {
+		return gap
+	}
+	most := (w - (n+1)*on) / n
+	if n < 2 {
+		if most <= 0 {
+			return w
+		}
+		return most
+	}
+	least := (w - n*on) / (n - 1)
+	if most <= 0 || math.Abs(float64(least-gap)) < math.Abs(float64(most-gap)) {
+		return least
+	}
+	return most
 }
 
 // replaced paints an image or a control.

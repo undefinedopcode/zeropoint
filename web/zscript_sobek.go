@@ -105,7 +105,9 @@ type scriptEnv struct {
 	// imgLoads are the images loading for scripts (src set), each with
 	// its latest load's number: an earlier one's end is no event.
 	imgLoads map[*dom.Node]int
-	imgSeq   int
+	// imgsComing are how many images the window's load waits for
+	imgsComing int
+	imgSeq     int
 	// corsImgs are whether servers let the page read images that
 	// <img crossorigin> asked for, by credentials mode and URL.
 	corsImgs map[string]*corsImage
@@ -284,6 +286,7 @@ type scriptEnv struct {
 	// ed is the document's selection and editing (editing.go); editFn
 	// zscript_editing.js's function that edits as the user does.
 	ed             editState
+	hl             highlightState
 	fs             fsState        // fullscreen.go
 	pop            popState       // popover.go
 	popHook        sobek.Callable // the prelude's popover invoker activation
@@ -646,6 +649,16 @@ func (e *scriptEnv) runBuiltin(name, src string) (sobek.Value, error) {
 
 // builtin is run for one of the engine's own scripts.
 func (e *scriptEnv) builtin(name, src string) { e.run(name, src) }
+
+// hostBuiltin is builtin for a script that takes the host's operations,
+// as __host (it deletes it).
+func (e *scriptEnv) hostBuiltin(name, src string) {
+	if e.hostObj == nil {
+		return
+	}
+	e.vm.Set("__host", e.hostObj)
+	e.builtin(name, src)
+}
 
 // run runs a script's source.
 func (e *scriptEnv) run(name, src string) {

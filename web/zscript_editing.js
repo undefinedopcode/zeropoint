@@ -54,12 +54,24 @@
     } catch (e) {}
   }
   function set(r, back) { sel.range = r; sel.back = !!(r && back); host.selSet(r, sel.back); }
-  function range0() { sync(); return sel.range; }
+  function range0() {
+    sync();
+    // (a range moved out of the document is no longer the selection's)
+    if (sel.range && !inDoc(sel.range.startContainer)) set(null, false);
+    return sel.range;
+  }
 
   function Selection() { throw new TypeError("Illegal constructor"); }
   var S = Selection.prototype;
-  function acc(name, f) { Object.defineProperty(S, name, { get: { ["get " + name]: f }["get " + name], enumerable: true, configurable: true }); }
-  function method(name, f) { Object.defineProperty(S, name, { value: f, writable: true, enumerable: true, configurable: true }); }
+  // (each works on the document's selection alone)
+  function mine(name, f) {
+    var w = function () { if (this !== theSelection) throw new TypeError("Illegal invocation"); return f.apply(this, arguments); };
+    Object.defineProperty(w, "name", { value: name, configurable: true });
+    Object.defineProperty(w, "length", { value: f.length, configurable: true });
+    return w;
+  }
+  function acc(name, f) { Object.defineProperty(S, name, { get: mine("get " + name, f), enumerable: true, configurable: true }); }
+  function method(name, f) { Object.defineProperty(S, name, { value: mine(name, f), writable: true, enumerable: true, configurable: true }); }
   acc("anchorNode", function () { var x = range0(); return x ? (sel.back ? x.endContainer : x.startContainer) : null; });
   acc("anchorOffset", function () { var x = range0(); return x ? (sel.back ? x.endOffset : x.startOffset) : 0; });
   acc("focusNode", function () { var x = range0(); return x ? (sel.back ? x.startContainer : x.endContainer) : null; });
@@ -155,7 +167,7 @@
     node(n, "selectAllChildren", 1);
     if (n.nodeType === 10) throw err("selectAllChildren", "The node provided is of type 'DocumentType'.", "InvalidNodeTypeError");
     if (!inDoc(n)) return;
-    var r = newRange(); r.selectNodeContents(n);
+    var r = newRange(); r.setStart(n, 0); r.setEnd(n, n.childNodes.length);
     set(r, false);
   });
   method("deleteFromDocument", function deleteFromDocument() { var x = range0(); if (x) x.deleteContents(); });
@@ -185,7 +197,7 @@
     var x = range0();
     return x ? [new g.StaticRange({ startContainer: x.startContainer, startOffset: x.startOffset, endContainer: x.endContainer, endOffset: x.endOffset })] : [];
   });
-  method("toString", function toString() { var x = range0(); return x ? x.toString() : userText ? String(userText()) : ""; });
+  method("toString", function toString() { var x = range0(); return x ? host.selText(x) : userText ? String(userText()) : ""; });
   Object.defineProperty(g, "Selection", { value: Selection, writable: true, configurable: true });
   Object.defineProperty(Selection, "prototype", { writable: false });
   var theSelection = Object.create(S);
@@ -389,7 +401,7 @@
   // [canceled, what the page put in (or null), the selection's text].
   var DT = g.DataTransfer;
   host.setClipFn(function (kind, text) {
-    var x = range0(), selText = x ? x.toString() : "";
+    var x = range0(), selText = x ? host.selText(x) : "";
     var target = document.activeElement || document.body || document.documentElement;
     if (x) {
       var n = x.startContainer;

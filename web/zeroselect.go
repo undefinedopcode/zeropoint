@@ -5,6 +5,7 @@ import (
 	"time"
 
 	zp "github.com/undefinedopcode/zeropoint"
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 )
 
@@ -103,7 +104,15 @@ func (z *Zero) SelectedText() string {
 	if z.page == nil || z.page.Selected.Empty() {
 		return ""
 	}
-	return z.page.Text(z.page.Selected)
+	sel := z.page.Selected.Ordered()
+	sc, so, ok1 := z.page.DOMPointOf(sel.From)
+	ec, eo, ok2 := z.page.DOMPointOf(sel.To)
+	if ok1 && ok2 {
+		if t := rangeText(&dom.Range{SC: sc, SO: so, EC: ec, EO: eo}); t != "" {
+			return t
+		}
+	}
+	return z.page.Text(sel)
 }
 
 // SelectAll selects all the page's text.

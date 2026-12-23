@@ -10,6 +10,7 @@ import (
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
+	"golang.org/x/net/html/atom"
 )
 
 // Editing: editing hosts (contenteditable, designMode), the document's
@@ -136,10 +137,82 @@ func (z *Zero) editing() (*scriptEnv, *dom.Node) {
 	return nil, nil
 }
 
+// focusEditable puts the caret at the start of n, an editing host given
+// the focus, unless the selection's in it already.
+func (e *scriptEnv) focusEditable(n *dom.Node) {
+	if n.Is(atom.Input) || n.Is(atom.Textarea) || editingHostOf(n) != n {
+		return
+	}
+	if r := e.ed.sel; r != nil && n.Contains(r.SC) && n.Contains(r.EC) {
+		return
+	}
+	e.z.scriptStyled()
+	at, off := editStart(n)
+	r := dom.NewRange(at)
+	r.Set(at, off, at, off)
+	e.ed.sel, e.ed.back, e.ed.pending, e.ed.fromScript = r, false, true, true
+	e.selectionChanged()
+}
+
+// editStart is the first place in editing host n for a caret: before its
+// first text that's rendered, line break or replaced element, or before
+// what in it can't be edited; else its start.
+func editStart(n *dom.Node) (*dom.Node, int) {
+	var find func(p *dom.Node) (*dom.Node, int, bool)
+	var stop *dom.Node // where something that can't be edited is
+	find = func(p *dom.Node) (*dom.Node, int, bool) {
+		i := 0
+		for k := p.FirstChild; k != nil && stop == nil; k, i = k.Next, i+1 {
+			switch k.Type {
+			case dom.TextNode:
+				keep := false
+				if c := style.Of(p); c != nil {
+					w := c.WhiteSpaceCollapse
+					keep = w == "preserve" || w == "break-spaces" || w == "preserve-breaks" && strings.Contains(k.Data, "\n")
+				}
+				if keep && k.Data != "" {
+					return k, 0, true
+				}
+				if t := strings.TrimLeft(k.Data, " \t\n\r\f"); t != "" {
+					return k, len(k.Data) - len(t), true
+				}
+			case dom.ElementNode:
+				if strings.EqualFold(k.Attr("contenteditable"), "false") {
+					stop = p // (nor what's after it)
+					return nil, 0, false
+				}
+				switch {
+				case k.Is(atom.Br), k.Is(atom.Img), k.Is(atom.Input), k.Is(atom.Textarea), k.Is(atom.Select), k.Is(atom.Button),
+					k.Is(atom.Video), k.Is(atom.Canvas), k.Is(atom.Iframe), k.Is(atom.Hr):
+					return p, i, true
+				}
+				if a, o, ok := find(k); ok {
+					return a, o, true
+				}
+			}
+		}
+		return nil, 0, false
+	}
+	if a, o, ok := find(n); ok {
+		return a, o
+	}
+	for ; stop != nil && stop != n; stop = stop.Parent {
+		if c := style.Of(stop); c != nil && blockLevel(c.Display.Kind) {
+			return stop, 0
+		}
+	}
+	return n, 0
+}
+
 // selectionSet is scripts' selection set: r (nil: none), its direction.
 func (e *scriptEnv) selectionSet(r *dom.Range, back bool) {
+	old := e.ed.sel
+	same := old == r || old != nil && r != nil && old.SC == r.SC && old.SO == r.SO && old.EC == r.EC && old.EO == r.EO
+	same = same && e.ed.back == back
 	e.ed.sel, e.ed.back, e.ed.pending, e.ed.fromScript = r, back, false, true
-	e.selectionChanged()
+	if !same {
+		e.selectionChanged()
+	}
 }
 
 // userSelection makes the user's selection the document's: (sc, so) to

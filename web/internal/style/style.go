@@ -370,6 +370,7 @@ type TextDecoration struct {
 	Style                            string
 	Color                            Color
 	Thickness                        Length // Auto, or a length
+	FromFont                         bool   // the font's thickness
 }
 
 // None says whether no lines are drawn.

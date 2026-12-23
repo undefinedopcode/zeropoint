@@ -194,7 +194,7 @@ func (z *Zero) framesLoaded() bool {
 }
 
 // loadWhenFramesLoaded fires the window's load (it's complete) once its
-// frames, and the sheets and fonts it's fetching, have loaded, or they've had frameLoadWait to.
+// frames, and the images, sheets and fonts it's fetching, have loaded, or they've had frameLoadWait to.
 func (e *scriptEnv) loadWhenFramesLoaded() {
 	if e.closed || e.ready == "complete" {
 		return
@@ -202,8 +202,8 @@ func (e *scriptEnv) loadWhenFramesLoaded() {
 	if e.loadAsked.IsZero() {
 		e.loadAsked = time.Now()
 	}
-	if time.Since(e.loadAsked) < frameLoadWait && (e.sheetsComing > 0 || e.d.fonts != nil && e.d.fonts.loading()) {
-		// (sheets and fonts on their way hold it back too)
+	if time.Since(e.loadAsked) < frameLoadWait && (e.sheetsComing > 0 || e.imgsComing > 0 || e.d.fonts != nil && e.d.fonts.loading()) {
+		// (images, sheets and fonts on their way hold it back too)
 		time.AfterFunc(10*time.Millisecond, func() { e.post(e.loadWhenFramesLoaded) })
 		return
 	}
@@ -219,6 +219,7 @@ func (e *scriptEnv) loadWhenFramesLoaded() {
 	}
 	e.loadWait = false
 	e.ready = "complete"
+	e.z.imagesCome()
 	e.milestones["domComplete"] = e.now()
 	e.fireOn(e.d.dom.Root, "readystatechange", false)
 	e.milestones["loadEventStart"] = e.now()

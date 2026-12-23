@@ -1,0 +1,84 @@
+package web
+
+// Custom highlights (CSS.highlights): the ranges scripts registered, by
+// name, made text places for the page to paint as ::highlight(name) says.
+
+import (
+	_ "embed"
+	"sort"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/layout"
+)
+
+// scriptHighlights is their script.
+//
+//go:embed zscript_highlight.js
+var scriptHighlights string
+
+// customHighlight is a registered highlight. Its ranges are scripts'
+// live ones, or copies of static ones.
+type customHighlight struct {
+	name     string
+	priority int
+	ranges   []*dom.Range
+}
+
+// highlightState is a document's highlights; gen counts their changes.
+type highlightState struct {
+	list []customHighlight
+	has  map[*dom.Range]bool
+	gen  int
+}
+
+// setHighlights makes list (in the order registered) the document's.
+func (e *scriptEnv) setHighlights(list []customHighlight) {
+	sort.SliceStable(list, func(i, j int) bool { return list[i].priority < list[j].priority })
+	has := map[*dom.Range]bool{}
+	for _, h := range list {
+		for _, r := range h.ranges {
+			has[r] = true
+		}
+	}
+	e.hl.list, e.hl.has = list, has
+	e.hl.gen++
+	e.z.restyled()
+}
+
+// rangeMoved is told a script set range r.
+func (e *scriptEnv) rangeMoved(r *dom.Range) {
+	if r == e.ed.sel {
+		e.ed.fromScript = true
+		e.selectionChanged()
+	}
+	if e.hl.has[r] {
+		e.hl.gen++
+		e.z.restyled()
+	}
+}
+
+// customHighlights gives the page the highlights, where they are in it.
+func (z *Zero) customHighlights() {
+	e := z.scriptsOn()
+	if e == nil || z.page == nil || e.hl.gen == z.page.HighlightGen {
+		return
+	}
+	z.page.HighlightGen = e.hl.gen
+	var hs []layout.Highlight
+	for _, h := range e.hl.list {
+		l := layout.Highlight{Name: h.name}
+		for _, r := range h.ranges {
+			if r.SC == r.EC && r.SO == r.EO || !r.SC.Connected() || !r.EC.Connected() ||
+				r.SO > dom.Length(r.SC) || r.EO > dom.Length(r.EC) {
+				continue
+			}
+			a, ok1 := z.boundaryText(r.SC, r.SO, true)
+			b, ok2 := z.boundaryText(r.EC, r.EO, false)
+			if ok1 && ok2 && a.Before(b) {
+				l.Ranges = append(l.Ranges, layout.TextRange{From: a, To: b})
+			}
+		}
+		hs = append(hs, l)
+	}
+	z.page.SetHighlights(hs)
+}

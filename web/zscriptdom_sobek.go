@@ -697,6 +697,8 @@ func (e *scriptEnv) finishInterfaces(builtins sobek.Value) {
 	if e.worker == nil {
 		e.builtin("typedom", scriptTypedOM)
 		e.builtin("webapis", scriptWebAPIs)
+		e.hostBuiltin("highlight", scriptHighlights)
+		e.hostBuiltin("sanitizer", scriptSanitizer)
 	}
 	if o, ok := made.(*sobek.Object); ok {
 		e.rectCtor, e.rectList = o.Get("DOMRect"), o.Get("rectList")

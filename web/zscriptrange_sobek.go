@@ -110,10 +110,7 @@ func (e *scriptEnv) rangeOps(host *sobek.Object) {
 			panic(vm.NewTypeError("Illegal invocation"))
 		}
 		r.Set(sc, int(c.Argument(2).ToInteger()), ec, int(c.Argument(4).ToInteger()))
-		if r == e.ed.sel {
-			e.ed.fromScript = true
-			e.selectionChanged()
-		}
+		e.rangeMoved(r)
 		return sobek.Undefined()
 	})
 }

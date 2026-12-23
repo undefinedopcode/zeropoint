@@ -211,6 +211,14 @@ func (e *scriptEnv) setupCustomElements() {
 		if (name == "src" || name == "srcset" || name == "sizes") && n.Is(atom.Img) {
 			e.imgLoad(n)
 		}
+		if n.Is(atom.Source) && n.Parent != nil && n.Parent.Is(atom.Picture) && e.docOf(n) == e.d.dom &&
+			(name == "srcset" || name == "sizes" || name == "media" || name == "type") {
+			for k := n.Next; k != nil; k = k.Next {
+				if k.Is(atom.Img) {
+					e.imgLoad(k) // (its image may be another now)
+				}
+			}
+		}
 		if (name == "width" || name == "height") && n.Is(atom.Canvas) {
 			e.canvasResized(n)
 		}
@@ -717,7 +725,7 @@ func (e *scriptEnv) setupShadow(el *js.Object) {
 		return nil
 	}, nil)
 	e.acc(sr, "innerHTML", func(n *dom.Node) any { return n.HTML(false) }, func(n *dom.Node, v js.Value) {
-		f := e.docOf(n).ParseFragment(n.Host(), v.String())
+		f := e.markup(n, n.Host(), v.String())
 		for n.FirstChild != nil {
 			n.RemoveChild(n.FirstChild)
 		}
@@ -725,8 +733,8 @@ func (e *scriptEnv) setupShadow(el *js.Object) {
 	})
 	e.method(sr, "setHTMLUnsafe", func(n *dom.Node, c js.Call) any {
 		d := e.docOf(n)
-		f := d.ParseFragment(n.Host(), c.Arg(0).String())
-		d.Declarative(f)
+		f := e.markup(n, n.Host(), c.Arg(0).String())
+		d.Declarative(f, nil)
 		for n.FirstChild != nil {
 			n.RemoveChild(n.FirstChild)
 		}

@@ -96,6 +96,8 @@ type Zero struct {
 	doc                 *zeroDoc
 	effects             []zp.WebEffect
 	images              map[string]*zeroImage
+	// lazyImages wait for images not asked for yet (imageWhen)
+	lazyImages map[string][]func(w, h int, ok bool)
 	// frames0 counts frames painted, forgot is the one SVGs were last
 	// forgotten in, and svgDrawn are the SVGs drawn lately (zinlinesvg.go).
 	frames0, forgot uint64
@@ -1205,6 +1207,7 @@ func (z *Zero) paint(p *zp.Painter) {
 	t0 := time.Now()
 	pt := time.Now()
 	z.scriptHighlight()
+	z.customHighlights()
 	z.paintPage(p)
 	z.paintCaret(p)
 	z.tl.span("paint", "", pt)

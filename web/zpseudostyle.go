@@ -47,6 +47,9 @@ func parsePseudo(s string) (string, bool) {
 	if strings.HasPrefix(c.Pseudo, "view-transition") {
 		return (&dom.PseudoElement{Name: c.Pseudo, Arg: c.PT.Name}).Selector(), true
 	}
+	if c.Pseudo == "highlight" {
+		return "highlight(" + c.PT.Name + ")", true
+	}
 	return c.Pseudo, true
 }
 

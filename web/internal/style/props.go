@@ -1006,7 +1006,7 @@ func init() {
 		field(func(s *Style) *Color { return &s.TextDecoration.Color }))
 	reg("text-decoration-thickness", false, "auto", func(c *computer, v []css.Token) bool {
 		if kw(v) == "from-font" {
-			c.s.TextDecoration.Thickness = Length{Kind: Auto}
+			c.s.TextDecoration.Thickness, c.s.TextDecoration.FromFont = Length{Kind: Auto}, true
 			return true
 		}
 		l, ok := c.u.parseLength(v, allowAuto|allowPct)
@@ -1014,10 +1014,12 @@ func init() {
 			if l.HasPct() {
 				l = Px(l.Resolve(c.s.Font.Size))
 			}
-			c.s.TextDecoration.Thickness = l
+			c.s.TextDecoration.Thickness, c.s.TextDecoration.FromFont = l, false
 		}
 		return ok
-	}, field(func(s *Style) *Length { return &s.TextDecoration.Thickness }))
+	}, func(d, s *Style) {
+		d.TextDecoration.Thickness, d.TextDecoration.FromFont = s.TextDecoration.Thickness, s.TextDecoration.FromFont
+	})
 
 	// Flexbox and alignment.
 	str := func(name, init string, get func(*Style) *string, allowed ...string) {

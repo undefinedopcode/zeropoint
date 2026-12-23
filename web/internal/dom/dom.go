@@ -105,7 +105,8 @@ type Node struct {
 	// false, when the document's ordered ones run in the order they were
 	// put in.
 	ForceAsync bool
-	// Started is a <script>'s "already started": one that ran, or that
+	// Started is a <script>'s "already started" (for an <img>, that its
+	// load has begun, which copies don't keep): one that ran, or that
 	// came from markup parsed as a fragment (innerHTML and the like) or
 	// for a document without a window, never runs. Cloning keeps it.
 	Started bool
@@ -326,6 +327,8 @@ func ParseScripting(r io.Reader, scripting bool) (*Document, error) {
 	if err != nil {
 		return nil, err
 	}
+	src := data
+	data = markPIs(data)
 	root, err := html.ParseWithOptions(bytes.NewReader(data), html.ParseOptionEnableScripting(scripting))
 	// The parser won't nest elements more than 512 deep; browsers put
 	// those deeper beside the last ones instead. Here they're left out
@@ -341,9 +344,9 @@ func ParseScripting(r io.Reader, scripting bool) (*Document, error) {
 	}
 	d := &Document{ids: map[string]*Node{}}
 	d.Root = d.convert(root)
-	d.declarative(d.Root)
+	d.declarative(d.Root, nil)
 	d.Quirks = quirks(root)
-	d.ScriptPos = scriptPositions(d.Root, data)
+	d.ScriptPos = scriptPositions(d.Root, src)
 	return d, nil
 }
 
@@ -459,6 +462,9 @@ func (d *Document) convert(h *html.Node) *Node {
 		n.Type, n.Data = TextNode, h.Data
 	case html.CommentNode:
 		n.Type, n.Data = CommentNode, h.Data
+		if t, rest, ok := markedPI(h.Data); ok {
+			n.Type, n.Tag, n.Data = ProcessingInstructionNode, t, rest
+		}
 	case html.DoctypeNode:
 		n.Type, n.Data = DoctypeNode, h.Data
 		for _, a := range h.Attr { // its public and system identifiers

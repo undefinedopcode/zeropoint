@@ -39,7 +39,7 @@ v.textTracks.onaddtrack = function (e) { log.push("add:" + e.track.kind); };
 	if got := html(`a.track.cues[1]`); got != `<span title="Bob">Hi &amp; <b>there</b></span>` {
 		t.Errorf("as HTML: %s", got)
 	}
-	if got := html(`a.track.cues[0]`); got != `<i>first</i><?timestamp 00:00:01.000> later` {
+	if got := html(`a.track.cues[0]`); got != `<i>first</i><?timestamp 00:00:01.000?> later` {
 		t.Errorf("as HTML: %s", got)
 	}
 	// Scripts' tracks and cues, kept in cue order.

@@ -339,18 +339,19 @@ func (n *Node) ShadowRoots() []*Node {
 
 // Declarative attaches the shadow roots of <template shadowrootmode>
 // elements under n, a fragment setHTMLUnsafe parsed (n's own children
-// aren't given to it: they have no host there).
-func (d *Document) Declarative(n *Node) { d.declarative(n) }
+// aren't given to it: they have no host there), but for the templates in
+// not, which stay templates.
+func (d *Document) Declarative(n *Node, not map[*Node]bool) { d.declarative(n, not) }
 
 // declarative attaches the shadow roots of <template shadowrootmode>
 // elements under n (in parsed markup): the template's content becomes
 // its parent's shadow root, and the template goes.
-func (d *Document) declarative(n *Node) {
+func (d *Document) declarative(n *Node, not map[*Node]bool) {
 	for c := n.FirstChild; c != nil; {
 		next := c.Next
 		if c.Type == ElementNode {
-			d.declarative(c)
-			if c.Tag == "template" && c.Namespace == "" && ShadowHostOK(n) && n.shadow == nil {
+			d.declarative(c, not)
+			if c.Tag == "template" && c.Namespace == "" && ShadowHostOK(n) && n.shadow == nil && !not[c] {
 				if mode := strings.ToLower(c.Attr("shadowrootmode")); mode == "open" || mode == "closed" {
 					r := &Node{Type: FragmentNode, doc: d, host: n,
 						sr: &ShadowRoot{Mode: mode, DelegatesFocus: c.HasAttr("shadowrootdelegatesfocus"),

@@ -162,7 +162,8 @@ type Deco struct {
 	Underline, Overline, LineThrough bool
 	Color                            style.Color
 	Style                            string
-	Thickness                        float32 // px; < 0: the font's
+	Thickness                        float32 // px
+	FromFont                         bool    // it's the font's
 }
 
 // Replaced is what a replaced element shows: an image's natural size (0
@@ -1042,12 +1043,12 @@ func isSpace(r rune) bool { return r == ' ' || r == '\t' || r == '\n' || r == '\
 // decoOf is the decoration a text-decoration gives text, for a font size
 // (what percentage thicknesses are of).
 func decoOf(td style.TextDecoration, size float32) Deco {
-	th := float32(-1)
-	if td.Thickness.Kind == style.Fixed {
-		th = td.Thickness.Resolve(size)
+	th := size / 10
+	if !td.Thickness.IsAuto() {
+		th = round(td.Thickness.Resolve(size))
 	}
 	return Deco{Underline: td.Underline, Overline: td.Overline, LineThrough: td.LineThrough,
-		Color: td.Color, Style: td.Style, Thickness: th}
+		Color: td.Color, Style: td.Style, Thickness: th, FromFont: td.FromFont}
 }
 
 // FontFamily is the family list text in style s is drawn in.

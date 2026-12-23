@@ -29,6 +29,46 @@ func (e *scriptEnv) setupEditing() {
 		e.selectionSet(rangeOf(c.Arg(0)), c.Arg(1).Truthy())
 		return js.Undefined
 	})
+	host.SetOperation("selText", 1, func(c js.Call) js.Value {
+		if r := rangeOf(c.Arg(0)); r != nil {
+			return vm.ToValue(e.selectionText(r))
+		}
+		return vm.ToValue("")
+	})
+	// hlSet([[name, priority, [range or [sc, so, ec, eo]…]]…])
+	host.SetOperation("hlSet", 1, func(c js.Call) js.Value {
+		var list []customHighlight
+		l := c.Arg(0).Object()
+		for i := range l.Len() {
+			o := l.GetIndex(i).Object()
+			h := customHighlight{name: o.GetIndex(0).String(), priority: int(o.GetIndex(1).ToInteger())}
+			rs := o.GetIndex(2).Object()
+			for k := range rs.Len() {
+				v := rs.GetIndex(k)
+				if r := rangeOf(v); r != nil {
+					h.ranges = append(h.ranges, r)
+				} else if p := v.Object(); p != nil && p.IsArray() {
+					sc, ec := e.nodeOf(p.GetIndex(0)), e.nodeOf(p.GetIndex(2))
+					if sc != nil && ec != nil {
+						h.ranges = append(h.ranges, &dom.Range{SC: sc, SO: int(p.GetIndex(1).ToInteger()), EC: ec, EO: int(p.GetIndex(3).ToInteger())})
+					}
+				}
+			}
+			list = append(list, h)
+		}
+		e.setHighlights(list)
+		return js.Undefined
+	})
+	host.SetOperation("htmlInto", 6, func(c js.Call) js.Value {
+		if n := e.nodeOf(c.Arg(0)); n != nil && !(c.Arg(5).Truthy() && n.Tag == "script") {
+			e.htmlInto(n, c.Arg(1).String(), c.Arg(2).String(), c.Arg(3).String(), c.Arg(4).Truthy())
+		}
+		return js.Undefined
+	})
+	host.SetOperation("sanitizeDoc", 2, func(c js.Call) js.Value {
+		e.sanitizeDoc(e.nodeOf(c.Arg(0)), c.Arg(1).String())
+		return js.Undefined
+	})
 	host.SetOperation("selAdopt", 1, func(c js.Call) js.Value {
 		if r := rangeOf(c.Arg(0)); r != nil {
 			e.ed.sel = r

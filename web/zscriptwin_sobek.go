@@ -2023,6 +2023,10 @@ func (e *scriptEnv) imgLoad(n *dom.Node) {
 	})
 }
 
+// imgStart does nothing here: images in markup have no load events with
+// the old engine.
+func (e *scriptEnv) imgStart(n *dom.Node) {}
+
 // imgSource is the image an <img> shows (as its srcset picks it), made
 // absolute ("" if none), and that image's pixels per CSS pixel.
 func (e *scriptEnv) imgSource(n *dom.Node) (string, float64) {

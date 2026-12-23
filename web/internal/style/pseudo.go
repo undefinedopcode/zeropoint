@@ -64,22 +64,127 @@ func (c *Computed) GeneratedStyle(name string) *Style {
 			return c.Marker
 		}
 	}
-	es := c.st.matched(c.el, name)
-	switch name {
-	case "selection", "highlight", "target-text", "search-text", "spelling-error", "grammar-error":
-		// Highlights take only what doesn't move the text.
-		var keep []entry
-		for _, e := range es {
-			switch n := e.d.name; {
-			case n == "color", n == "background-color", n == "background", n == "text-shadow", n == "fill", n == "stroke",
-				strings.HasPrefix(n, "text-decoration"), strings.HasPrefix(n, "text-underline"), strings.HasPrefix(n, "text-emphasis"),
-				strings.HasPrefix(n, "-webkit-text-"), strings.HasPrefix(n, "stroke-"), strings.HasPrefix(n, "--"):
-				keep = append(keep, e)
-			}
+	if highlightPseudo(name) {
+		h := c.Highlight(name, nil)
+		if h == nil {
+			return c.st.compute(c.el, nil, c.Style, false)
 		}
-		es = keep
+		return h.Style
 	}
-	return c.st.compute(c.el, es, c.Style, false)
+	return c.st.compute(c.el, c.st.matched(c.el, name), c.Style, false)
+}
+
+// highlightPseudo says name is a highlight's pseudo-element:
+// "selection", "highlight(name)"…
+func highlightPseudo(name string) bool {
+	switch name {
+	case "selection", "target-text", "search-text", "spelling-error", "grammar-error":
+		return true
+	}
+	return strings.HasPrefix(name, "highlight(")
+}
+
+// HighlightStyle is a highlight pseudo-element's style, and what of it
+// is given: by the element's rules, or inherited from its parent's (as
+// highlights inherit, whatever the property).
+type HighlightStyle struct {
+	*Style
+	Color, Fill, Background, Decoration, Shadow bool
+}
+
+// HighlightCache keeps highlight styles (while no style changes).
+type HighlightCache map[highlightKey]*HighlightStyle
+
+type highlightKey struct {
+	n    *dom.Node
+	name string
+}
+
+// Highlight is c's highlight pseudo-element name's style ("selection",
+// "highlight(foo)"…), nil if no rule gives it any.
+func (c *Computed) Highlight(name string, cache HighlightCache) *HighlightStyle {
+	if c.el == nil || c.st == nil {
+		return nil
+	}
+	k := highlightKey{c.el, name}
+	if h, ok := cache[k]; ok {
+		return h
+	}
+	var up *HighlightStyle
+	if p := c.el.ParentElement(); p != nil {
+		if pc := Of(p); pc != nil {
+			up = pc.Highlight(name, cache)
+		}
+	}
+	h := c.highlight(name, up)
+	if cache != nil {
+		cache[k] = h
+	}
+	return h
+}
+
+func (c *Computed) highlight(name string, up *HighlightStyle) *HighlightStyle {
+	st, pseudo := c.st, name
+	if base, arg, ok := strings.Cut(strings.TrimSuffix(name, ")"), "("); ok {
+		pseudo = base
+		old := st.pt
+		st.pt = &dom.PseudoElement{Of: c.el, Name: base, Arg: arg}
+		defer func() { st.pt = old }()
+	}
+	// Highlights take only what doesn't move the text.
+	var keep []entry
+	var own HighlightStyle
+	for _, e := range st.matched(c.el, pseudo) {
+		switch n := e.d.name; {
+		case n == "color":
+			own.Color = true
+		case n == "background-color", n == "background":
+			own.Background = true
+		case n == "text-shadow":
+			own.Shadow = true
+		case strings.HasPrefix(n, "text-decoration"):
+			own.Decoration = true
+		case n == "-webkit-text-fill-color":
+			own.Fill = true
+		case n == "fill", n == "stroke", strings.HasPrefix(n, "text-underline"), strings.HasPrefix(n, "text-emphasis"),
+			strings.HasPrefix(n, "-webkit-text-"), strings.HasPrefix(n, "stroke-"), strings.HasPrefix(n, "--"):
+		default:
+			continue
+		}
+		keep = append(keep, e)
+	}
+	if len(keep) == 0 && up == nil {
+		return nil
+	}
+	parent := c.Style
+	if up != nil && up.Color && !own.Color {
+		// (currentcolor is the highlight's)
+		p := *c.Style
+		p.Color = up.Style.Color
+		parent = &p
+	}
+	own.Style = st.compute(c.el, keep, parent, false)
+	if up != nil {
+		s := own.Style
+		if !own.Background {
+			s.Background = up.Style.Background
+		}
+		if !own.Decoration {
+			s.TextDecoration = up.Style.TextDecoration
+		}
+		if !own.Shadow {
+			s.TextShadow = up.Style.TextShadow
+		}
+		if !own.Fill {
+			s.FillColor = up.Style.FillColor
+		}
+		own.Color = own.Color || up.Color
+		own.Background = own.Background || up.Background
+		own.Decoration = own.Decoration || up.Decoration
+		own.Shadow = own.Shadow || up.Shadow
+		own.Fill = own.Fill || up.Fill
+	}
+	return &own
 }
 
 // Initial is the style with every property at its initial value.

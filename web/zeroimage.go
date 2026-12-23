@@ -102,6 +102,30 @@ func (z *Zero) imageThen(u string, f func(w, h int, ok bool)) {
 	z.mu.Unlock()
 }
 
+// imageWhen is imageThen for an image to load only when it's shown
+// (loading=lazy): it's not fetched for this.
+func (z *Zero) imageWhen(u string, f func(w, h int, ok bool)) {
+	z.mu.Lock()
+	if z.images[u] != nil {
+		z.mu.Unlock()
+		z.imageThen(u, f)
+		return
+	}
+	if z.lazyImages == nil {
+		z.lazyImages = map[string][]func(w, h int, ok bool){}
+	}
+	z.lazyImages[u] = append(z.lazyImages[u], f)
+	z.mu.Unlock()
+}
+
+// imagesCome has layout count the images that have come since the last
+// frame, for scripts told of one to see its size.
+func (z *Zero) imagesCome() {
+	z.mu.Lock()
+	z.lastImg = z.imgGen
+	z.mu.Unlock()
+}
+
 // natural is the image at u's natural size, if it's loaded.
 func (z *Zero) natural(u string) (w, h int, ok bool) {
 	z.mu.Lock()

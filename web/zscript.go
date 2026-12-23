@@ -112,7 +112,9 @@ type scriptEnv struct {
 	// imgLoads are the images loading for scripts (src set), each with
 	// its latest load's number: an earlier one's end is no event.
 	imgLoads map[*dom.Node]int
-	imgSeq   int
+	// imgsComing are how many images the window's load waits for
+	imgsComing int
+	imgSeq     int
 	// corsImgs are whether servers let the page read images that
 	// <img crossorigin> asked for, by credentials mode and URL.
 	corsImgs map[string]*corsImage
@@ -310,6 +312,7 @@ type scriptEnv struct {
 	// ed is the document's selection and editing (editing.go); editFn
 	// zscript_editing.js's function that edits as the user does.
 	ed       editState
+	hl       highlightState
 	fs       fsState  // fullscreen.go
 	pop      popState // popover.go
 	popHook  callable // the prelude's popover invoker activation
@@ -907,6 +910,16 @@ func (e *scriptEnv) builtin(name, src string) {
 	})
 }
 
+// hostBuiltin is builtin for a script that takes the host's operations,
+// as __host (it deletes it).
+func (e *scriptEnv) hostBuiltin(name, src string) {
+	if e.hostObj == nil {
+		return
+	}
+	e.vm.Global().Set("__host", e.hostObj.Value())
+	e.builtin(name, src)
+}
+
 // run runs a script's source.
 func (e *scriptEnv) run(name, src string) { e.runAt(name, src, [2]int{}) }
 
@@ -1267,6 +1280,7 @@ func (e *scriptEnv) startScripts() {
 				})
 			}
 			e.parsing = false
+			e.imgStart(e.d.dom.Root)
 			e.mediaParsed()
 			e.ready = "interactive"
 			e.z.mark("DOMContentLoaded")
@@ -1361,6 +1375,12 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 		}
 	}()
 	n.Walk(func(x *dom.Node) bool {
+		if x.Is(atom.Template) && x.Namespace == "" {
+			return false // (its content's inert)
+		}
+		if x.Is(atom.Img) && !x.Started && imgAsks(x) && e.docOf(x) == e.d.dom {
+			e.imgLoad(x)
+		}
 		if blankIframe(x) && x.Connected() {
 			blank = append(blank, x)
 		}
@@ -1484,7 +1504,7 @@ func (e *scriptEnv) setTimer(fn js.Value, ms float64, args []js.Value, repeat bo
 func (e *scriptEnv) arm(id int, t *jsTimer) {
 	t.due = time.Now().Add(t.interval)
 	if t.interval <= 0 { // due now: queued now, not by a goroutine after the frame's tasks
-		e.post(func() { e.runTimer(e.nextTimer()) })
+		e.post(func() { e.runNow(t) })
 		return
 	}
 	t.t = time.AfterFunc(t.interval, func() {
@@ -1492,13 +1512,28 @@ func (e *scriptEnv) arm(id int, t *jsTimer) {
 	})
 }
 
-// nextTimer is the timer whose turn it is (each firing runs one: every
-// timer's comes, though another's firing may run it), or nil.
+// runNow runs t, a timer that didn't wait, in the task queued as it was
+// set (what was queued before it has run); those due before it first.
+func (e *scriptEnv) runNow(t *jsTimer) {
+	if n := e.nextTimer(); n != nil && n.due.Before(t.due) {
+		e.mu.Lock()
+		e.queue = append([]func(){func() { e.runNow(t) }}, e.queue...)
+		e.mu.Unlock()
+		e.runTimer(n)
+		return
+	}
+	if !t.gone {
+		e.runTimer(t)
+	}
+}
+
+// nextTimer is the timer that waited whose turn it is (each firing runs
+// one: every timer's comes, though another's firing may run it), or nil.
 func (e *scriptEnv) nextTimer() *jsTimer {
 	var next *jsTimer
 	now := time.Now()
 	for _, t := range e.timers {
-		if t.gone || t.due.After(now) {
+		if t.gone || t.interval <= 0 || t.due.After(now) {
 			continue
 		}
 		if next == nil || t.due.Before(next.due) || t.due.Equal(next.due) && t.id < next.id {

@@ -129,7 +129,7 @@ func TestZeroSelectFindCopy(t *testing.T) {
 	_, qy := centre(t, z, "q")
 	z.Pointer(zp.WebPointer{Action: zp.WebMove, Held: true, Button: zp.ButtonLeft, X: 790, Y: qy})
 	z.Pointer(zp.WebPointer{Action: zp.WebRelease, Button: zp.ButtonLeft, X: 790, Y: qy})
-	if got := z.SelectedText(); got != "The quick brown fox jumps\nover the lazy dog, the end" {
+	if got := z.SelectedText(); got != "The quick brown fox jumps\n\nover the lazy dog, the end" {
 		t.Errorf("dragged: %q", got)
 	}
 	if !z.Key(zp.WebKey{Key: zp.Key('c'), Mods: zp.ModCtrl, Pressed: true}) {

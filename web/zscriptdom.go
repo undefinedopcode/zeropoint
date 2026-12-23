@@ -756,6 +756,8 @@ func (e *scriptEnv) finishInterfaces(builtins js.Value) {
 	if e.worker == nil {
 		e.builtin("typedom", scriptTypedOM)
 		e.builtin("webapis", scriptWebAPIs)
+		e.hostBuiltin("highlight", scriptHighlights)
+		e.hostBuiltin("sanitizer", scriptSanitizer)
 	}
 	e.setupWasm()
 	if o := made.Object(); o != nil {
@@ -885,6 +887,7 @@ func (e *scriptEnv) setupNode(node, chars *js.Object) {
 		e.stylesCloned(n, y)
 		if !e.inTemplate(n) { // (a template's contents are an inert document's)
 			e.upgradeCloned(y)
+			e.imgStart(y)
 		}
 		return y
 	})
@@ -1428,7 +1431,7 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 		}
 		return n.HTML(false)
 	}, func(n *dom.Node, v js.Value) {
-		f := e.docOf(n).ParseFragment(n, v.String())
+		f := e.markup(n, n, v.String())
 		if n.Is(atom.Template) {
 			n = e.templateContent(n) // a template's markup is its content's
 		}
@@ -1441,8 +1444,8 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 	// don't run either).
 	e.method(el, "setHTMLUnsafe", func(n *dom.Node, c js.Call) any {
 		d := e.docOf(n)
-		f := d.ParseFragment(n, c.Arg(0).String())
-		d.Declarative(f) // (its <template shadowrootmode>s attach)
+		f := e.markup(n, n, c.Arg(0).String())
+		d.Declarative(f, nil) // (its <template shadowrootmode>s attach)
 		if n.Is(atom.Template) {
 			n = e.templateContent(n)
 		}
@@ -1454,7 +1457,7 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 	})
 	e.acc(el, "outerHTML", func(n *dom.Node) any { return n.HTML(true) }, func(n *dom.Node, v js.Value) {
 		if p := n.Parent; p != nil {
-			f := e.docOf(n).ParseFragment(p, v.String())
+			f := e.markup(n, p, v.String())
 			next := n.Next
 			p.RemoveChild(n)
 			p.InsertBefore(f, next)
@@ -1521,7 +1524,7 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 		if w := strings.ToLower(c.Arg(0).String()); (w == "beforebegin" || w == "afterend") && n.Parent != nil {
 			ctx = n.Parent
 		}
-		f := e.docOf(n).ParseFragment(ctx, c.Arg(1).String())
+		f := e.markup(n, ctx, c.Arg(1).String())
 		before := map[*dom.Node]bool{}
 		f.Walk(func(x *dom.Node) bool { before[x] = true; return true })
 		// Scripts from markup don't run: mark them as having run.
@@ -2206,6 +2209,9 @@ func px32(f float32) string { return style.Num(float64(f)) + "px" }
 // names are the properties it lists: every one with a name, and the
 // custom properties the element has.
 func (cs *computedStyle) names() []string {
+	if cs.pseudo == noPseudo {
+		return nil
+	}
 	all := style.ComputedNames()
 	c := style.Of(cs.n)
 	if c == nil || c.Custom == nil || cs.pseudo != "" {

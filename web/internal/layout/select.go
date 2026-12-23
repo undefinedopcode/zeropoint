@@ -1,9 +1,11 @@
 package layout
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 )
 
@@ -351,48 +353,209 @@ var (
 	currentColor = style.Color{R: 1, G: 150 / 255.0, B: 50 / 255.0, A: 0.8}
 )
 
-// highlights paints the selection and find's marks behind a fragment's
-// text.
-func (pt *painter) highlights(f *Frag) {
+// Highlight is what a custom highlight marks: the text in Ranges, by its
+// name's ::highlight().
+type Highlight struct {
+	Name   string
+	Ranges []TextRange
+}
+
+// hlSpan is part of a text fragment that's highlighted: glyphs a to b,
+// by a pseudo-element's style.
+type hlSpan struct {
+	a, b int
+	name string // "selection", "highlight(name)"
+	s    *style.HighlightStyle
+}
+
+// SetHighlights sets the custom highlights.
+func (pg *Page) SetHighlights(hs []Highlight) {
+	pg.Highlighted, pg.hlSpans = hs, nil
+	ts := pg.texts()
+	for _, h := range hs {
+		name := "highlight(" + h.Name + ")"
+		for _, r := range h.Ranges {
+			r = r.Ordered()
+			if r.Empty() {
+				continue
+			}
+			for i := max(0, r.From.F); i <= r.To.F && i < len(ts); i++ {
+				if a, b := r.in(i, ts[i].f); a < b {
+					if pg.hlSpans == nil {
+						pg.hlSpans = map[int][]hlSpan{}
+					}
+					pg.hlSpans[i] = append(pg.hlSpans[i], hlSpan{a: a, b: b, name: name})
+				}
+			}
+		}
+	}
+}
+
+// in is what of fragment f, the i'th, is in r: glyphs a to b.
+func (r TextRange) in(i int, f *Frag) (a, b int) {
+	if i < r.From.F || i > r.To.F || r.Empty() {
+		return 0, 0
+	}
+	b = glyphEnd(f)
+	if i == r.From.F {
+		a = r.From.G
+	}
+	if i == r.To.F {
+		b = min(b, r.To.G)
+	}
+	return a, b
+}
+
+// glyphSpan is where f's glyphs a to b are, across it.
+func glyphSpan(f *Frag, a, b int) (x0, x1 float32) {
+	if len(f.Glyphs) == 0 {
+		return 0, f.W
+	}
+	x0, x1 = glyphX(f, a), glyphX(f, b)
+	return min(x0, x1), max(x0, x1)
+}
+
+// highlights paints the selection, custom highlights and find's marks
+// behind a fragment's text, and is those with styles of their own (nil:
+// the text's drawn as it is).
+func (pt *painter) highlights(f *Frag) []hlSpan {
 	pg := pt.pg
-	if pg.Selected.Empty() && len(pg.Marks) == 0 {
-		return
+	if pg.Selected.Empty() && len(pg.Marks) == 0 && pg.hlSpans == nil {
+		return nil
 	}
 	pg.texts()
 	i, ok := pg.textIdx[f]
 	if !ok {
-		return
+		return nil
 	}
-	span := func(r TextRange, c style.Color) {
-		r = r.Ordered()
-		if i < r.From.F || i > r.To.F || r.Empty() {
-			return
+	fill := func(a, b int, c style.Color) {
+		if a < b && c.A > 0 {
+			x0, x1 := glyphSpan(f, a, b)
+			pt.p.Rect(f.X+x0+pt.dx, f.Y+pt.dy, x1-x0, f.H, zc(c))
 		}
-		a, b := 0, glyphEnd(f)
-		if i == r.From.F {
-			a = r.From.G
+	}
+	var styled []hlSpan
+	styles := func(sp hlSpan) bool {
+		if sp.a >= sp.b || f.Box.Node == nil {
+			return false
 		}
-		if i == r.To.F {
-			b = r.To.G
+		el := f.Box.Node
+		if el.Type != dom.ElementNode {
+			el = el.ParentElement()
 		}
-		if a >= b {
-			return
+		if el == nil {
+			return false
 		}
-		x0, x1 := glyphX(f, a), glyphX(f, b)
-		if len(f.Glyphs) == 0 {
-			x0, x1 = 0, f.W
+		c := style.Of(el)
+		if c == nil {
+			return false
 		}
-		x0, x1 = min(x0, x1), max(x0, x1)
-		pt.p.Rect(f.X+x0+pt.dx, f.Y+pt.dy, x1-x0, f.H, zc(c))
+		if pt.hlStyles == nil {
+			pt.hlStyles = style.HighlightCache{}
+		}
+		if sp.s = c.Highlight(sp.name, pt.hlStyles); sp.s == nil {
+			return false
+		}
+		fill(sp.a, sp.b, sp.s.Style.Background.Color)
+		styled = append(styled, sp)
+		return true
+	}
+	for _, sp := range pg.hlSpans[i] {
+		styles(sp)
 	}
 	for k, m := range pg.Marks {
 		c := markColor
 		if k == pg.Current {
 			c = currentColor
 		}
-		span(m, c)
+		a, b := m.Ordered().in(i, f)
+		fill(a, b, c)
 	}
-	span(pg.Selected, selColor)
+	if a, b := pg.Selected.Ordered().in(i, f); a < b {
+		if sp := (hlSpan{a: a, b: b, name: "selection"}); !styles(sp) {
+			fill(a, b, selColor)
+		} else if s := styled[len(styled)-1].s; !s.Color && !s.Background {
+			fill(a, b, selColor)
+		}
+	}
+	return styled
+}
+
+// highlighted draws a fragment's text, in c but for its highlighted
+// parts, with their colours, shadows and lines.
+func (pt *painter) highlighted(f *Frag, c style.Color, spans []hlSpan) {
+	cuts := []int{0, glyphEnd(f)}
+	for _, sp := range spans {
+		cuts = append(cuts, sp.a, sp.b)
+	}
+	slices.Sort(cuts)
+	cuts = slices.Compact(cuts)
+	type part struct {
+		f  Frag
+		c  style.Color
+		on []*style.HighlightStyle
+	}
+	var parts []part
+	for i := 1; i < len(cuts); i++ {
+		a, b := cuts[i-1], cuts[i]
+		p := part{f: *f, c: c}
+		for _, sp := range spans {
+			if sp.a > a || sp.b < b {
+				continue
+			}
+			p.on = append(p.on, sp.s)
+			if sp.s.Color {
+				p.c = sp.s.Style.Color
+			}
+			if sp.s.Fill && sp.s.Style.FillColor != nil {
+				p.c = *sp.s.Style.FillColor
+			}
+		}
+		x0, x1 := glyphSpan(f, a, b)
+		p.f.X, p.f.W = f.X+x0, x1-x0
+		if len(f.Glyphs) > 0 {
+			p.f.Glyphs = slices.Clone(f.Glyphs[a:b])
+			for k := range p.f.Glyphs {
+				p.f.Glyphs[k].X -= x0
+			}
+		}
+		parts = append(parts, p)
+	}
+	// (each part's own lines, its highlights', then its text)
+	lines := func(p *part, over bool) {
+		pt.decorations(&p.f, over, nil)
+		for _, s := range p.on {
+			if td := s.Style.TextDecoration; s.Decoration && !td.None() {
+				box := *f.Box
+				st := *f.Box.Style
+				st.TextUnderlineOffset = s.Style.TextUnderlineOffset
+				box.Style, box.Deco = &st, []Deco{decoOf(td, st.Font.Size)}
+				g := p.f
+				g.Box = &box
+				pt.decorations(&g, over, nil)
+			}
+		}
+	}
+	for i := range parts {
+		p := &parts[i]
+		for _, s := range p.on {
+			if !s.Shadow {
+				continue
+			}
+			for k := len(s.Style.TextShadow) - 1; k >= 0; k-- {
+				if sh := s.Style.TextShadow[k]; sh.Color.A > 0 {
+					pt.textShadow(&p.f, sh)
+				}
+			}
+		}
+		lines(p, false)
+	}
+	for i := range parts {
+		pt.glyphs(&parts[i].f, parts[i].c, 0, 0)
+	}
+	for i := range parts {
+		lines(&parts[i], true)
+	}
 }
 
 // BlockAt is the text of the block p is in (for a triple click).

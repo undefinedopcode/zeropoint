@@ -254,6 +254,7 @@ func (e *scriptEnv) setupInput() {
 			start, end = min(max(start, 0), len(v)), min(max(end, 0), len(v))
 			out := append(append(append([]uint16{}, v[:start]...), repl...), v[end:]...)
 			setValue(n, string(utf16.Decode(out)))
+			e.textSels[n] = &textSel{s.start, s.end, s.dir, false} // (where it was: what's told of is a change from that)
 			newEnd := start + len(repl)
 			ss, se := s.start, s.end
 			switch mode {

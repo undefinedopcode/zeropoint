@@ -174,6 +174,9 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 	case "text-decoration-color":
 		return s.TextDecoration.Color.String(), true
 	case "text-decoration-thickness":
+		if s.TextDecoration.FromFont {
+			return "from-font", true
+		}
 		return s.TextDecoration.Thickness.String(), true
 	case "text-decoration":
 		// What isn't initial (the colour: the text's).

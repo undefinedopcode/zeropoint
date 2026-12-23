@@ -3,6 +3,8 @@
 package web
 
 import (
+	"strconv"
+
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/sobek"
 )
@@ -23,6 +25,47 @@ func (e *scriptEnv) setupEditing() {
 	}
 	host.Set("selSet", func(c sobek.FunctionCall) sobek.Value {
 		e.selectionSet(rangeOf(c.Argument(0)), c.Argument(1).ToBoolean())
+		return sobek.Undefined()
+	})
+	host.Set("selText", func(c sobek.FunctionCall) sobek.Value {
+		if r := rangeOf(c.Argument(0)); r != nil {
+			return vm.ToValue(e.selectionText(r))
+		}
+		return vm.ToValue("")
+	})
+	host.Set("hlSet", func(c sobek.FunctionCall) sobek.Value {
+		var list []customHighlight
+		at := func(o *sobek.Object, i int) sobek.Value { return o.Get(strconv.Itoa(i)) }
+		n := func(o *sobek.Object) int { return int(o.Get("length").ToInteger()) }
+		l := c.Argument(0).ToObject(vm)
+		for i := range n(l) {
+			o := at(l, i).ToObject(vm)
+			h := customHighlight{name: at(o, 0).String(), priority: int(at(o, 1).ToInteger())}
+			rs := at(o, 2).ToObject(vm)
+			for k := range n(rs) {
+				v := at(rs, k)
+				if r := rangeOf(v); r != nil {
+					h.ranges = append(h.ranges, r)
+				} else if p := v.ToObject(vm); p.ClassName() == "Array" {
+					sc, ec := e.nodeOf(at(p, 0)), e.nodeOf(at(p, 2))
+					if sc != nil && ec != nil {
+						h.ranges = append(h.ranges, &dom.Range{SC: sc, SO: int(at(p, 1).ToInteger()), EC: ec, EO: int(at(p, 3).ToInteger())})
+					}
+				}
+			}
+			list = append(list, h)
+		}
+		e.setHighlights(list)
+		return sobek.Undefined()
+	})
+	host.Set("htmlInto", func(c sobek.FunctionCall) sobek.Value {
+		if n := e.nodeOf(c.Argument(0)); n != nil && !(c.Argument(5).ToBoolean() && n.Tag == "script") {
+			e.htmlInto(n, c.Argument(1).String(), c.Argument(2).String(), c.Argument(3).String(), c.Argument(4).ToBoolean())
+		}
+		return sobek.Undefined()
+	})
+	host.Set("sanitizeDoc", func(c sobek.FunctionCall) sobek.Value {
+		e.sanitizeDoc(e.nodeOf(c.Argument(0)), c.Argument(1).String())
 		return sobek.Undefined()
 	})
 	host.Set("selAdopt", func(c sobek.FunctionCall) sobek.Value {

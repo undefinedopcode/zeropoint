@@ -17,8 +17,6 @@ api.observable
 api.opfs
 api.performance.observer
 api.permissions.query
-api.sanitizer
-api.sanitizer.config
 api.scheduler.yield
 api.speculationRules.present
 api.speechSynthesis.present
@@ -35,14 +33,12 @@ api.webgl.present
 api.webgpu.present
 api.windowControls
 css.computed.group10.position-visibility
-css.highlights
 css.property.registered
 css.sel.langList
 css.supports.conditionString
 css.supports.group03
 css.supports.group04
 dom.customElements.scopedRegistry
-dom.selection
 dom.templateContent
 html.globalAttrs
 html.navigator

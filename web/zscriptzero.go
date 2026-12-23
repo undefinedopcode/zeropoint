@@ -258,7 +258,7 @@ func (z *Zero) scriptLayout() {
 	}
 	d := z.cur
 	// (styled since, by scriptStyled: what changed is in Changes)
-	if !e.domDirty && z.laidW >= 0 && !d.fontsDue() && !d.motion.unshown() && d.dom.Root.Dirty&dom.ChildStyleDirty == 0 && (z.page == nil || z.page.Restyle(d.styler.Changes)) {
+	if !e.domDirty && z.laidW >= 0 && z.laidImg == z.lastImg && !d.fontsDue() && !d.motion.unshown() && d.dom.Root.Dirty&dom.ChildStyleDirty == 0 && (z.page == nil || z.page.Restyle(d.styler.Changes)) {
 		clear(d.styler.Changes)
 		d.styler.Changes = d.styler.Changes[:0]
 		return
@@ -812,6 +812,7 @@ func (z *Zero) focusMoved(old, n *dom.Node) {
 		e.uiEvent(old, "FocusEvent", "focusout", true, false, map[string]any{"relatedTarget": nil})
 	}
 	if n != nil {
+		e.focusEditable(n)
 		e.uiEvent(n, "FocusEvent", "focus", false, false, map[string]any{"relatedTarget": nil})
 		e.uiEvent(n, "FocusEvent", "focusin", true, false, map[string]any{"relatedTarget": nil})
 	}

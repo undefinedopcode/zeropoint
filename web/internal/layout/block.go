@@ -110,9 +110,15 @@ type Page struct {
 	Selected TextRange
 	Marks    []TextRange
 	Current  int
+	// Highlighted is what custom highlights (CSS.highlights) mark, the
+	// topmost last; HighlightGen is the caller's, 0 in a new page.
+	Highlighted  []Highlight
+	HighlightGen int
+	hlSpans      map[int][]hlSpan // by text fragment
 
 	textList []textFrag
 	textIdx  map[*Frag]int
+	textOf   map[*dom.Node]int // a text node's first fragment
 
 	// What painting drew on the CPU, kept between paints.
 	cache      map[string]*cached
