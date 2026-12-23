@@ -6,6 +6,7 @@ import (
 	"math/bits"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/libm"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/object"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/value"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/value/ftoa"
@@ -30,14 +31,14 @@ func f16round(x float64) float64 {
 
 // setupMathMore adds the rest of Math's functions to m.
 func (rt *Runtime) setupMathMore(m *object.Object, one func(string, func(float64) float64)) {
-	one("acosh", math.Acosh)
-	one("asinh", math.Asinh)
-	one("atanh", math.Atanh)
-	one("cosh", math.Cosh)
-	one("sinh", math.Sinh)
-	one("tanh", math.Tanh)
-	one("expm1", math.Expm1)
-	one("log1p", math.Log1p)
+	one("acosh", libm.Acosh)
+	one("asinh", libm.Asinh)
+	one("atanh", libm.Atanh)
+	one("cosh", libm.Cosh)
+	one("sinh", libm.Sinh)
+	one("tanh", libm.Tanh)
+	one("expm1", libm.Expm1)
+	one("log1p", libm.Log1p)
 	one("fround", func(x float64) float64 { return float64(float32(x)) })
 	one("f16round", f16round)
 	one("clz32", func(x float64) float64 { return float64(bits.LeadingZeros32(value.ToUint32(x))) })
@@ -61,26 +62,7 @@ func (rt *Runtime) setupMathMore(m *object.Object, one func(string, func(float64
 			}
 			xs[i] = f
 		}
-		nan, big := false, 0.0
-		for _, x := range xs {
-			if math.IsInf(x, 0) {
-				return value.Number(math.Inf(1)), nil
-			}
-			nan = nan || math.IsNaN(x)
-			big = math.Max(big, math.Abs(x))
-		}
-		if nan {
-			return value.Number(math.NaN()), nil
-		}
-		if big == 0 {
-			return value.Int(0), nil
-		}
-		sum := 0.0
-		for _, x := range xs {
-			r := x / big
-			sum += r * r
-		}
-		return value.Number(math.Sqrt(sum) * big), nil
+		return value.Number(libm.Hypot(xs...)), nil
 	})
 	rt.method(m, "sumPrecise", 1, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
 		v := arg(args, 0)

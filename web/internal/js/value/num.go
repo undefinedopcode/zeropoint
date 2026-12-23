@@ -1,6 +1,10 @@
 package value
 
-import "math"
+import (
+	"math"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/js/libm"
+)
 
 // The arithmetic helpers take two number values (callers convert other
 // kinds first) and never allocate. Ints stay ints while results fit,
@@ -112,10 +116,7 @@ func Dec(a Value) Value {
 // Exp is a ** b.
 func Exp(a, b Value) Value {
 	x, y := a.Float64(), b.Float64()
-	if math.IsNaN(y) || ((x == 1 || x == -1) && math.IsInf(y, 0)) {
-		return NaN
-	}
-	return Number(math.Pow(x, y))
+	return Number(libm.Pow(x, y))
 }
 
 func add32(x, y int32) (int32, bool) {

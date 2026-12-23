@@ -284,6 +284,10 @@ func storeNum(k taKind, p []byte, f float64, little bool) {
 	case taFloat32:
 		bo.PutUint32(p, math.Float32bits(float32(f)))
 	default:
+		if f != f {
+			bo.PutUint64(p, 0x7ff8<<48) // (Go's own NaN has another bit set)
+			break
+		}
 		bo.PutUint64(p, math.Float64bits(f))
 	}
 }

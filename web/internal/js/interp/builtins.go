@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/libm"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/object"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/value"
 )
@@ -1300,18 +1301,18 @@ func (rt *Runtime) setupMath() {
 	one("floor", math.Floor)
 	one("ceil", math.Ceil)
 	one("sqrt", math.Sqrt)
-	one("sin", math.Sin)
-	one("cos", math.Cos)
-	one("tan", math.Tan)
-	one("asin", math.Asin)
-	one("acos", math.Acos)
-	one("atan", math.Atan)
-	one("exp", math.Exp)
-	one("log", math.Log)
-	one("log2", math.Log2)
-	one("log10", math.Log10)
+	one("sin", libm.Sin)
+	one("cos", libm.Cos)
+	one("tan", libm.Tan)
+	one("asin", libm.Asin)
+	one("acos", libm.Acos)
+	one("atan", libm.Atan)
+	one("exp", libm.Exp)
+	one("log", libm.Log)
+	one("log2", libm.Log2)
+	one("log10", libm.Log10)
 	one("trunc", math.Trunc)
-	one("cbrt", math.Cbrt)
+	one("cbrt", libm.Cbrt)
 	one("sign", func(x float64) float64 {
 		switch {
 		case x > 0:
@@ -1348,7 +1349,7 @@ func (rt *Runtime) setupMath() {
 		})
 	}
 	two("pow", func(x, y float64) float64 { return value.Exp(value.Float(x), value.Float(y)).Float64() })
-	two("atan2", math.Atan2)
+	two("atan2", libm.Atan2)
 	rt.setupMathMore(m, one)
 	minmax := func(name string, isMax bool) {
 		rt.method(m, name, 2, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
