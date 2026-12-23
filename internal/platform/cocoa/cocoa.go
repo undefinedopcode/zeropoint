@@ -404,7 +404,7 @@ var _ platform.MenuBar = (*Window)(nil)
 // Screen is the screen the window's on (platform.ScreenWindow).
 func (w *Window) Screen() (platform.ScreenInfo, bool) {
 	var o [7]C.int
-	if C.cp_window_screen(w.w, &o[0]) == 0 {
+	if C.cp_screen_info(w.w, &o[0]) == 0 {
 		return platform.ScreenInfo{}, false
 	}
 	return platform.ScreenInfo{W: int(o[0]), H: int(o[1]), AvailX: int(o[2]), AvailY: int(o[3]), AvailW: int(o[4]), AvailH: int(o[5]), Count: int(o[6])}, true

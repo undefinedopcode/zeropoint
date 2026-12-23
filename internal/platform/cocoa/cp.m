@@ -1212,7 +1212,7 @@ void cp_window_set_title(cp_window *w, const char *title) {
 	}
 }
 
-int cp_window_screen(cp_window *w, int *out) {
+int cp_screen_info(cp_window *w, int *out) {
 	@autoreleasepool {
 		NSScreen *s = w->win.screen ?: NSScreen.mainScreen;
 		if (!s) return 0;
