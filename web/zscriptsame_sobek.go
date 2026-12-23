@@ -97,6 +97,9 @@ func (e *scriptEnv) sameOrigin(x *Zero) bool {
 	if x == nil {
 		return false
 	}
+	if x != e.z && x.cur != nil && x.cur.pdf != nil && x.cur.pdf.locked != nil {
+		return false // (a PDF's password is between the user and us)
+	}
 	o := e.z.docOrigin()
 	return o != "null" && o == x.docOrigin()
 }

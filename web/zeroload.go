@@ -321,6 +321,8 @@ type navOpts struct {
 	// detach takes the navigation's context from it, for a download to
 	// keep: the context's cancel, the navigation no longer cancelling it.
 	detach func() context.CancelFunc
+	// pdf is a PDF fetched already, to show with its password.
+	pdf *givenPDF
 }
 
 // navTiming is when a navigation's parts happened (Navigation Timing):
@@ -473,6 +475,17 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 				fail(err)
 				return
 			}
+			final = d
+		} else if o.pdf != nil {
+			d, err := z.showPDF(ctx, u, o.pdf, w, h, dark, sheets, func(d *zeroDoc) bool {
+				z.docMeta(d)
+				return publish(d, false)
+			})
+			if err != nil {
+				fail(err)
+				return
+			}
+			z.docMeta(d)
 			final = d
 		} else {
 			d, err := z.fetchPage(ctx, u, o, sheets, w, h, dark, publish)
@@ -648,7 +661,7 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 			tm.responseEnd, tm.size = time.Now(), buf.Len()
 			z.mark(fmt.Sprintf("HTML in (%d KB)", buf.Len()>>10))
 			if isPDF(r.ContentType) {
-				return finish(z.showPDF(ctx, buf.Bytes(), r.URL, w, h, dark, sheets, func(d *zeroDoc) bool {
+				return finish(z.showPDF(ctx, r.URL, &givenPDF{data: buf.Bytes()}, w, h, dark, sheets, func(d *zeroDoc) bool {
 					finish(d, nil)
 					return publish(d, false)
 				}))

@@ -129,6 +129,7 @@ type Zero struct {
 	downloadFn           func(*Download) string
 	pdfs                 []*pdfDoc // the PDFs shown (mu)
 	pdfSeq               int
+	pdfShown             pdfView
 	iconsOn              bool
 	iconLinks            []string      // the icon links last loaded from (iconLinks)
 	zoomGen              atomic.Uint64 // counts zoom changes, for ControlsGen
@@ -942,8 +943,8 @@ func (z *Zero) layoutIn(ts *text.System, w, h float32) {
 	z.placed.view(w, h)
 	z.scriptsFor(d)
 	z.layoutDoc(d, ts, w, h, imgGen)
-	if z.revealPDF(d, ts) {
-		z.layoutDoc(d, ts, w, h, imgGen)
+	if d.pdf != nil {
+		z.layoutPDF(d, ts, w, h, imgGen)
 	}
 	if !z.worksOutside() {
 		z.pumpScripts(d, ts, w, h, imgGen)
@@ -1118,7 +1119,7 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 		z.pending = ""
 	case z.pending != "":
 		if n := d.dom.ByID(z.pending); n != nil {
-			if y, ok := z.page.Top(n); ok {
+			if y, ok := z.page.IntoView(n, "start", "nearest", z.scrollY); ok {
 				z.scrollY = y
 				z.pending = ""
 			}
@@ -1312,10 +1313,14 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 		link = z.linkAt(e.X, e.Y)
 	}
 	z.hoverAt(e.X, e.Y, e.Action == zp.WebLeave)
+	over := link
+	if z.cur != nil && z.cur.pdf != nil && strings.HasPrefix(link, pdfAct) {
+		over = "" // (a PDF's bar's: not an address to show)
+	}
 	z.mu.Lock()
-	if link != z.hover {
-		z.hover = link
-		z.effects = append(z.effects, zp.WebLinkHovered{URL: link})
+	if over != z.hover {
+		z.hover = over
+		z.effects = append(z.effects, zp.WebLinkHovered{URL: over})
 	}
 	z.mu.Unlock()
 	switch e.Action {
@@ -1389,7 +1394,7 @@ func (z *Zero) follow(link string, newWindow bool) { z.followNav(link, newWindow
 
 // followNav is follow; quiet: the page has had the navigate event.
 func (z *Zero) followNav(link string, newWindow, quiet bool) {
-	if z.jsLink(link) {
+	if z.jsLink(link) || z.pdfDo(link) {
 		return
 	}
 	if h, ok := protocolHandled(z.protoHandlers, link); ok {

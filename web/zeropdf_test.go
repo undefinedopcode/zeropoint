@@ -139,3 +139,101 @@ func TestPDFLink(t *testing.T) {
 		}
 	}
 }
+
+// The bar over a PDF: its page number and zoom follow the view, and say
+// where to go.
+func TestPDFBar(t *testing.T) {
+	z := NewZero(ZeroOptions{Fetcher: pdfSite(t)})
+	defer z.Close()
+	z.Load("https://v.test/two.pdf")
+	if !z.WaitLoaded(20 * time.Second) {
+		t.Fatal("not loaded")
+	}
+	z.layoutIn(testText, 800, 300)
+	page := func() string { return z.form.value(z.fieldAt(z.cur.pdf.page)).text }
+	width := func() int { return int(z.page.BoxOf(z.cur.dom.ByID("page=1")).W + 0.5) }
+	say := func(what, pg, zoom string, w int) {
+		t.Helper()
+		z.layoutIn(testText, 800, 300)
+		if s := z.page.Text(z.page.All()); !strings.Contains(s, zoom) {
+			t.Errorf("%s: the bar shows %q", what, s)
+		}
+		if page() != pg || z.cur.pdf.zoomIs != zoom || width() != w {
+			t.Errorf("%s: page %s at %s, %d wide; want %s at %s, %d", what, page(), z.cur.pdf.zoomIs, width(), pg, zoom, w)
+		}
+	}
+	say("first", "1", "100%", 267)
+	z.follow("pdf-do:in", false)
+	say("in", "1", "110%", 293)
+	z.follow("pdf-do:out", false)
+	z.follow("pdf-do:out", false)
+	z.layoutIn(testText, 800, 300)
+	z.follow("pdf-do:out", false)
+	say("out", "1", "90%", 240)
+	f := z.fieldAt(z.cur.pdf.page)
+	z.form.value(f).text = "2"
+	z.submitNow(f, nil)
+	say("page 2", "2", "90%", 240)
+	z.follow("pdf-do:fit", false)
+	say("fit", "2", "194%", 517) // the widest, page 2, is 400 of 800-24
+	z.form.value(f).text = "99"
+	z.submitNow(f, nil)
+	say("page 99", "2", "194%", 517)
+	if u := z.Status().URL; !strings.HasPrefix(u, "https://v.test/two.pdf") {
+		t.Errorf("gone to %s", u)
+	}
+	// on another page, such links do nothing here
+	z.Load("https://v.test/")
+	z.WaitLoaded(5 * time.Second)
+	z.relayout()
+	if z.pdfDo("pdf-do:in") {
+		t.Error("a web page's link was taken")
+	}
+}
+
+func TestPDFLocked(t *testing.T) {
+	b, err := os.ReadFile("testdata/locked.pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &site{pages: map[string]string{"https://v.test/l.pdf": string(b)}, heads: map[string]http.Header{"https://v.test/l.pdf": {"Content-Type": {"application/pdf"}}}}
+	z := NewZero(ZeroOptions{Fetcher: s})
+	defer z.Close()
+	z.Load("https://v.test/l.pdf")
+	try := func(pass string) {
+		t.Helper()
+		if !z.WaitLoaded(20 * time.Second) {
+			t.Fatal("not loaded")
+		}
+		z.relayout()
+		if pass == "" {
+			return
+		}
+		if z.cur.pdf == nil || z.cur.pdf.locked == nil {
+			t.Fatal("not asking for a password")
+		}
+		for _, f := range z.form.fields {
+			if f.kind == fieldPassword {
+				z.form.value(f).text = pass
+				z.submitNow(f, nil)
+			}
+		}
+	}
+	try("wrong")
+	try("")
+	z.SelectAll()
+	if s := z.SelectedText(); !strings.Contains(s, "isn't right") {
+		t.Errorf("a wrong password: %q", s)
+	}
+	try("opensesame")
+	try("")
+	if n := z.Find("hello pdf"); n != 2 {
+		t.Errorf("unlocked, found %d", n)
+	}
+	if len(s.asked) != 1 {
+		t.Errorf("%d requests", len(s.asked))
+	}
+	if u := z.Status().URL; u != "https://v.test/l.pdf" || z.hist.CanBack() {
+		t.Errorf("at %s, back %v", u, z.hist.CanBack())
+	}
+}

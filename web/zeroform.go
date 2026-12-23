@@ -862,6 +862,9 @@ func (z *Zero) submitNow(f, submitter *zfield) {
 
 // submitGo navigates (the target it names) to a form's submission.
 func (z *Zero) submitGo(u *url.URL, post *formPost, link, target string) {
+	if z.pdfForm(u, post) {
+		return
+	}
 	if e := z.scriptsOn(); e != nil && e.trace {
 		how := "GET"
 		if post != nil {
