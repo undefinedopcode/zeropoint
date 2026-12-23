@@ -50,6 +50,7 @@ type Token struct {
 	Sign  bool    // a number written with a +
 	Unit  string  // a dimension's unit, lower case
 	ID    bool    // a hash that is a valid identifier (#id, not #123)
+	Taint bool    // from an attribute (attr()): not for a URL to fetch
 }
 
 // Is says whether t is the delim c.

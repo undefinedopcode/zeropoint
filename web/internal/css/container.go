@@ -80,6 +80,20 @@ func EvalCondition(ts []Token, leaf func(fn string, inner []Token) Tri) Tri {
 		return Unknown
 	}
 	if ts[0].IsIdent("not") {
+		// (of one thing in parentheses)
+		depth := 0
+		for _, t := range ts[1:] {
+			switch t.Kind {
+			case Function, LParen, LBracket:
+				depth++
+			case RParen, RBracket:
+				depth--
+			case Ident:
+				if depth == 0 {
+					return Unknown
+				}
+			}
+		}
 		return -EvalCondition(ts[1:], leaf)
 	}
 	var parts [][]Token
@@ -129,7 +143,10 @@ func EvalCondition(ts []Token, leaf func(fn string, inner []Token) Tri) Tri {
 		if !isQueryFn(fn) {
 			return Unknown
 		}
-		if nested {
+		if fn == "media" || fn == "supports" {
+			return leaf(fn, inner) // (conditions of their own kinds)
+		}
+		if nested && inner[0].Kind != Function {
 			return EvalCondition(inner, func(_ string, in []Token) Tri { return leaf(fn, in) })
 		}
 		return leaf(fn, inner)
@@ -141,7 +158,7 @@ func EvalCondition(ts []Token, leaf func(fn string, inner []Token) Tri) Tri {
 }
 
 func isQueryFn(s string) bool {
-	return strings.EqualFold(s, "style") || strings.EqualFold(s, "scroll-state")
+	return strings.EqualFold(s, "style") || strings.EqualFold(s, "media") || strings.EqualFold(s, "supports") || strings.EqualFold(s, "scroll-state")
 }
 
 // min3 is the least of two truth values (false, unknown, true).

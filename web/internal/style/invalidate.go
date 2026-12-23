@@ -441,6 +441,9 @@ func (st *Styler) AttrChanged(n *dom.Node, name, old, value string) {
 		use(ix.ids[strings.ToLower(value)])
 	}
 	use(ix.attrs[name])
+	if st.attrsRead[strings.ToLower(name)] {
+		n.MarkStyle(false) // (an attr() may read it)
+	}
 }
 
 // ChildrenChanged marks what a child of p coming or going (c), or a text
@@ -474,6 +477,14 @@ func (st *Styler) ChildrenChanged(p, prev, next, c *dom.Node) {
 	}
 	if c.Type != dom.ElementNode {
 		return // text has no position among elements
+	}
+	if st.sibRead {
+		// sibling-index() and sibling-count()
+		for k := p.FirstChild; k != nil; k = k.Next {
+			if k.Type == dom.ElementNode {
+				k.MarkStyle(false)
+			}
+		}
 	}
 	// Siblings after: their positions, and what + and ~ join; before.
 	for _, dir := range []struct {

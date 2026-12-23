@@ -32,7 +32,7 @@ func (st *Styler) shareKeyOf(n *dom.Node, es []entry, parent *Style, root bool) 
 		k.cw, k.ch = st.unitContainers(n)
 	}
 	for i := range es {
-		if es[i].own {
+		if es[i].own || es[i].d.perEl {
 			return k, false
 		}
 		k.h = (k.h ^ uint64(uintptr(unsafe.Pointer(es[i].d)))) * 1099511628211

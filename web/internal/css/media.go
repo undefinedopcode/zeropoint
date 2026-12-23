@@ -70,6 +70,9 @@ func (m MediaList) Matches(env Env) bool {
 func (m MediaList) UsesViewport() bool {
 	for _, q := range m.queries {
 		for _, t := range q {
+			if t.Kind == Dimension && strings.HasPrefix(strings.TrimLeft(strings.ToLower(t.Unit), "sld"), "v") {
+				return true
+			}
 			if t.Kind == Ident {
 				switch v := strings.ToLower(t.Value); {
 				case strings.Contains(v, "width"), strings.Contains(v, "height"),
@@ -266,7 +269,7 @@ func rangeCmp(name, op string, value []Token, flipped bool, env Env) (bool, bool
 	if !ok {
 		return false, false
 	}
-	want, ok := mediaNumber(name, value)
+	want, ok := mediaNumber(name, viewLengths(value, env))
 	if !ok {
 		return false, false
 	}
@@ -601,7 +604,17 @@ func (e *mcalc) term() (float64, bool) {
 // SourceSize evaluates a source size (one of an <img>'s sizes) in env:
 // a length, in CSS px, which may be in viewport units or a calc().
 func SourceSize(ts []Token, env Env) (float64, bool) {
-	ts = append([]Token(nil), TrimWS(ts)...)
+	ts = viewLengths(TrimWS(ts), env)
+	if len(ts) == 1 && ts[0].Kind == Number && ts[0].Num != 0 {
+		return 0, false // a length needs a unit (only 0 doesn't)
+	}
+	v, ok := mediaNumber("width", ts)
+	return v, ok && v >= 0
+}
+
+// viewLengths is ts with lengths of the viewport's in px.
+func viewLengths(ts []Token, env Env) []Token {
+	copied := false
 	for i, t := range ts {
 		if t.Kind != Dimension {
 			continue
@@ -612,9 +625,9 @@ func SourceSize(ts []Token, env Env) (float64, bool) {
 		}
 		var v float64
 		switch u {
-		case "vw":
+		case "vw", "vi":
 			v = env.Width
-		case "vh":
+		case "vh", "vb":
 			v = env.Height
 		case "vmin":
 			v = min(env.Width, env.Height)
@@ -623,11 +636,10 @@ func SourceSize(ts []Token, env Env) (float64, bool) {
 		default:
 			continue
 		}
+		if !copied {
+			ts, copied = append([]Token(nil), ts...), true
+		}
 		ts[i].Num, ts[i].Unit = t.Num*v/100, "px"
 	}
-	if len(ts) == 1 && ts[0].Kind == Number && ts[0].Num != 0 {
-		return 0, false // a length needs a unit (only 0 doesn't)
-	}
-	v, ok := mediaNumber("width", ts)
-	return v, ok && v >= 0
+	return ts
 }

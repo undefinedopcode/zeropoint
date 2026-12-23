@@ -43,7 +43,7 @@ func blendLengths(a, b Length, t float64) Length {
 	ca, cb := weights(t)
 	e := weighted(a.lengthExpr(), b.lengthExpr(), ca, cb)
 	if v, ok := e.fold(); ok {
-		return Length{Px: float32(v.px), Pct: float32(v.pct), pct: v.pct != 0 || a.pct || b.pct}
+		return Length{Px: float32(used(v.px, farthest)), Pct: float32(v.pct), pct: v.pct != 0 || a.pct || b.pct}
 	}
 	return Length{expr: e}
 }

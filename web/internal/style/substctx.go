@@ -30,10 +30,116 @@ func substFn(v []css.Token, i int) bool {
 	return false
 }
 
+// hasAttrFn says whether v has an attr().
+func hasAttrFn(v []css.Token) bool {
+	for _, t := range v {
+		if t.Kind == css.Function && t.Value == "attr" {
+			return true
+		}
+	}
+	return false
+}
+
+// perElement says whether v goes by the element itself (its attributes,
+// its place among its siblings): elements alike otherwise may differ.
+func perElement(v []css.Token) bool {
+	for _, t := range v {
+		if t.Kind == css.Function {
+			switch t.Value {
+			case "attr", "sibling-index", "sibling-count", "random":
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // substCtx is what an element's substitution functions read.
 type substCtx struct {
-	n  *dom.Node
-	st *Styler
+	n   *dom.Node
+	st  *Styler
+	env *customEnv // for lengths compared in if()
+	// parent are the parent's custom properties, reg the registered.
+	parent *Customs
+	reg    registry
+	// used: a value went by the element (or the view).
+	used bool
+	// taint: a condition went by an attribute.
+	taint bool
+	// g tracks what's being resolved.
+	g guard
+}
+
+// guard finds cycles: names of custom properties, and "@" and an
+// attribute's for its text, being resolved.
+type guard struct {
+	stack  []string
+	cyclic map[string]bool
+}
+
+func (g *guard) push(name string) { g.stack = append(g.stack, name) }
+func (g *guard) pop()             { g.stack = g.stack[:len(g.stack)-1] }
+
+// cycle marks name and what was reached from it as in a cycle, if it's
+// being resolved.
+func (g *guard) cycle(name string) bool {
+	for i := len(g.stack) - 1; i >= 0; i-- {
+		if g.stack[i] != name {
+			continue
+		}
+		if g.cyclic == nil {
+			g.cyclic = map[string]bool{}
+		}
+		for _, k := range g.stack[i:] {
+			g.cyclic[k] = true
+		}
+		return true
+	}
+	return false
+}
+
+func tainted(v []css.Token) bool {
+	for _, t := range v {
+		if t.Taint {
+			return true
+		}
+	}
+	return false
+}
+
+func taint(v []css.Token) []css.Token {
+	out := make([]css.Token, len(v))
+	for i, t := range v {
+		t.Taint = true
+		out[i] = t
+	}
+	return out
+}
+
+// fetchesTaint says whether v has a URL that's from an attribute, or
+// that one's text is part of.
+func fetchesTaint(v []css.Token) bool {
+	for i, t := range v {
+		if t.Kind == css.URL && t.Taint {
+			return true
+		}
+		if t.Kind == css.Function && hasURL(v[i:i+1]) {
+			if t.Taint {
+				return true
+			}
+			inner, _ := css.Block(v, i)
+			for j := 0; j < len(inner); j++ {
+				x := inner[j]
+				if x.Kind == css.Function && strings.HasSuffix(strings.ToLower(x.Value), "gradient") {
+					_, next := css.Block(inner, j) // (fetches nothing)
+					j = next - 1
+				} else if x.Taint {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // hasURL says whether v has a URL or a function that fetches one (an
@@ -53,12 +159,13 @@ func hasURL(v []css.Token) bool {
 	return false
 }
 
-// substFor is element n's substitution context.
-func (st *Styler) substFor(n *dom.Node, _ *Customs) *substCtx {
-	if n == nil {
+// substFor is element n's substitution context, for values other than
+// custom properties'.
+func (st *Styler) substFor(env *customEnv) *substCtx {
+	if env.n == nil {
 		return nil
 	}
-	return &substCtx{n: n, st: st}
+	return &substCtx{n: env.n, st: st, env: env, parent: st.customParent(env.parent.Custom), reg: st.regs}
 }
 
 // call substitutes function name(inner), if it's one of sx's: handled
@@ -69,6 +176,7 @@ func (sx *substCtx) call(name string, inner []css.Token, lookup func(string) ([]
 		if len(css.TrimWS(inner)) != 0 {
 			return nil, true, false
 		}
+		sx.used, sx.st.sibRead = true, true
 		idx, count := 0, 0
 		if p := sx.n.Parent; p != nil {
 			for k := p.FirstChild; k != nil; k = k.Next {
@@ -86,7 +194,7 @@ func (sx *substCtx) call(name string, inner []css.Token, lookup func(string) ([]
 		if name == "sibling-count" {
 			idx = count
 		}
-		return []css.Token{{Kind: css.Number, Num: float64(idx), Value: strconv.Itoa(idx)}}, true, true
+		return []css.Token{{Kind: css.Number, Int: true, Num: float64(idx), Value: strconv.Itoa(idx)}}, true, true
 	case "attr":
 		v, ok := sx.attr(inner, lookup, depth)
 		return v, true, ok
@@ -98,21 +206,44 @@ func (sx *substCtx) call(name string, inner []css.Token, lookup func(string) ([]
 }
 
 // attr substitutes attr(name type, fallback): the attribute's value
-// parsed as the type (or a number with the unit), else the fallback.
+// parsed as the type (or a number with the unit; without a type, as a
+// string), else the fallback.
 func (sx *substCtx) attr(inner []css.Token, lookup func(string) ([]css.Token, bool), depth int) ([]css.Token, bool) {
 	var first, fallback []css.Token
 	hasFallback := false
-	for j, x := range inner {
-		if x.Kind == css.Comma {
-			first, fallback, hasFallback = inner[:j], css.TrimWS(inner[j+1:]), true
-			break
+	for j, d := 0, 0; j < len(inner); j++ {
+		switch inner[j].Kind {
+		case css.Function, css.LParen:
+			d++
+		case css.RParen:
+			d--
+		case css.Comma:
+			if d == 0 {
+				first, fallback, hasFallback = inner[:j], css.TrimWS(inner[j+1:]), true
+				j = len(inner)
+			}
 		}
 	}
 	if !hasFallback {
 		first = inner
 	}
-	ws := words(css.TrimWS(first))
-	if len(ws) != 2 || len(ws[0]) != 1 || ws[0][0].Kind != css.Ident {
+	if hasSubst(first) || hasAttrFn(first) {
+		var ok bool
+		if first, ok = substituteWith(first, lookup, sx, depth+1); !ok {
+			return nil, false
+		}
+		for _, t := range first {
+			if t.Kind == css.Comma {
+				return nil, false
+			}
+		}
+	}
+	first = css.TrimWS(first)
+	if len(first) > 1 && first[0].Is('|') {
+		first = first[1:] // (no namespace)
+	}
+	ws := words(first)
+	if len(ws) == 0 || len(ws[0]) != 1 || ws[0][0].Kind != css.Ident {
 		return nil, false
 	}
 	name := ws[0][0].Value
@@ -122,107 +253,111 @@ func (sx *substCtx) attr(inner []css.Token, lookup func(string) ([]css.Token, bo
 		}
 		return substituteWith(fallback, lookup, sx, depth+1)
 	}
-	if !sx.n.HasAttr(name) {
+	if len(ws) > 2 {
 		return fall()
 	}
-	raw := sx.n.Attr(name)
+	sx.used = true
+	if sx.st.attrsRead == nil {
+		sx.st.attrsRead = map[string]bool{}
+	}
+	sx.st.attrsRead[strings.ToLower(name)] = true
+	has, raw := sx.n.HasAttr(name), sx.n.Attr(name)
+	str := func() ([]css.Token, bool) {
+		if !has {
+			if hasFallback {
+				return fall()
+			}
+			return []css.Token{{Kind: css.String}}, len(ws) == 1
+		}
+		return []css.Token{{Kind: css.String, Value: raw, Taint: true}}, true
+	}
+	if len(ws) == 1 {
+		// (its text isn't read as CSS, but an attribute's own is no
+		// string of itself)
+		for i := len(sx.g.stack) - 1; i >= 0 && sx.g.stack[i][0] == '@'; i-- {
+			if sx.g.stack[i] == "@"+name {
+				sx.g.cycle("@" + name)
+				return nil, false
+			}
+		}
+		return str()
+	}
 	typ := ws[1]
-	switch {
-	case len(typ) == 1 && typ[0].Kind == css.Ident && strings.EqualFold(typ[0].Value, "raw-string"):
-		return []css.Token{{Kind: css.String, Value: raw}}, true
-	case len(typ) == 1 && typ[0].Kind == css.Ident:
-		// A unit (attr(x px)), or % (a Delim).
-		n, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
-		if err != nil {
-			return fall()
-		}
-		return []css.Token{{Kind: css.Dimension, Num: n, Unit: strings.ToLower(typ[0].Value), Value: strings.TrimSpace(raw)}}, true
-	case len(typ) == 1 && typ[0].Kind == css.Delim && typ[0].Value == "%":
-		n, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
-		if err != nil {
-			return fall()
-		}
-		return []css.Token{{Kind: css.Percentage, Num: n, Value: strings.TrimSpace(raw)}}, true
-	case len(typ) > 0 && typ[0].Kind == css.Function && strings.EqualFold(typ[0].Value, "type"):
+	if len(typ) == 1 && typ[0].Kind == css.Ident && strings.EqualFold(typ[0].Value, "raw-string") {
+		return str()
+	}
+	if !has {
+		return fall()
+	}
+	if len(typ) > 0 && typ[0].Kind == css.Function && strings.EqualFold(typ[0].Value, "type") {
 		syn, _ := css.Block(typ, 0)
-		v := css.TrimWS(css.Tokenize(raw))
-		if hasSubst(v) || hasURL(v) || !syntaxOK(strings.TrimSpace(css.Serialize(syn)), v) {
-			return fall() // (an attribute's text is never a URL to fetch)
+		alts, ok := attrSyntax(syn)
+		if !ok {
+			return fall()
 		}
-		return v, true
+		node := "@" + name
+		if sx.g.cycle(node) {
+			return nil, false
+		}
+		sx.g.push(node)
+		v, ok := css.TrimWS(css.Tokenize(raw)), true
+		if hasSubst(v) || hasAttrFn(v) {
+			v, ok = substituteWith(v, lookup, sx, depth+1)
+		} else if unclosed(v) {
+			ok = false
+		}
+		sx.g.pop()
+		if ok = ok && !sx.g.cyclic[node]; !ok {
+			return fall()
+		}
+		if alts != nil {
+			v = css.TrimWS(v)
+			r := &propReg{syntax: alts}
+			env := sx.env
+			if env == nil {
+				env = &customEnv{}
+			}
+			if _, ok = r.compute(v, env); !ok || hasURL(v) {
+				return fall()
+			}
+		}
+		return taint(v), true
 	}
-	return nil, false
+	v := css.TrimWS(css.Tokenize(raw))
+	if len(typ) != 1 || typ[0].Kind != css.Ident && !typ[0].Is('%') {
+		return nil, false
+	}
+	if len(v) != 1 || v[0].Kind != css.Number {
+		return fall()
+	}
+	t := css.Token{Kind: css.Dimension, Num: v[0].Num, Unit: strings.ToLower(typ[0].Value), Value: v[0].Value, Taint: true}
+	switch {
+	case typ[0].Kind == css.Delim:
+		t.Kind, t.Unit = css.Percentage, ""
+	case t.Unit == "number":
+		t = v[0]
+		t.Taint = true
+	}
+	return []css.Token{t}, true
 }
 
-// syntaxOK says whether v is of the syntax (<length>, <color>, *, a
-// | of them, ...), as attr()'s type() has it.
-func syntaxOK(syntax string, v []css.Token) bool {
-	if syntax == "*" {
-		return true
-	}
-	if len(v) == 0 {
-		return false
-	}
-	for _, alt := range strings.Split(syntax, "|") {
-		alt = strings.TrimSpace(alt)
-		if one := strings.TrimSuffix(strings.TrimSuffix(alt, "+"), "#"); one != alt {
-			var parts [][]css.Token
-			if strings.HasSuffix(alt, "#") {
-				parts = css.SplitTop(v, css.Comma)
-			} else {
-				parts = words(v)
-			}
-			all := len(parts) > 0
-			for _, p := range parts {
-				all = all && syntaxOK(one, css.TrimWS(p))
-			}
-			if all {
-				return true
-			}
-			continue
-		}
-		if syntaxOne(alt, v) {
-			return true
-		}
-	}
-	return false
+// attrSyntax reads type()'s syntax (nil: anything).
+func attrSyntax(syn []css.Token) ([]synAlt, bool) {
+	return parseSyntax(css.Serialize(syn))
 }
 
-func syntaxOne(t string, v []css.Token) bool {
-	u := units{em: 16, rem: 16, ch: 8, ex: 8, lh: 19.2, rlh: 19.2, vw: 8, vh: 6}
-	one := len(v) == 1
-	switch t {
-	case "<length>":
-		_, ok := u.parseLength(v, allowNeg)
-		return ok
-	case "<length-percentage>":
-		_, ok := u.parseLength(v, allowNeg|allowPct)
-		return ok
-	case "<percentage>":
-		return one && v[0].Kind == css.Percentage
-	case "<number>":
-		return one && v[0].Kind == css.Number
-	case "<integer>":
-		return one && v[0].Kind == css.Number && v[0].Num == float64(int64(v[0].Num))
-	case "<color>":
-		_, ok := parseColor(v, colorCtx{})
-		return ok
-	case "<angle>":
-		return one && v[0].Kind == css.Dimension && angleUnit(v[0].Unit)
-	case "<time>":
-		return one && v[0].Kind == css.Dimension && (strings.EqualFold(v[0].Unit, "s") || strings.EqualFold(v[0].Unit, "ms"))
-	case "<custom-ident>":
-		_, ok := customIdent(v)
-		return ok
-	case "<string>":
-		return one && v[0].Kind == css.String
-	case "<url>":
-		return one && v[0].Kind == css.URL
+// unclosed says whether v has a block that isn't closed.
+func unclosed(v []css.Token) bool {
+	d := 0
+	for _, t := range v {
+		switch t.Kind {
+		case css.Function, css.LParen, css.LBracket, css.LBrace:
+			d++
+		case css.RParen, css.RBracket, css.RBrace:
+			d--
+		}
 	}
-	if !strings.HasPrefix(t, "<") { // a keyword
-		return one && v[0].Kind == css.Ident && v[0].Value == t
-	}
-	return false
+	return d > 0
 }
 
 func angleUnit(u string) bool {
@@ -234,130 +369,312 @@ func angleUnit(u string) bool {
 }
 
 // ifFn substitutes if(cond: value; ...; else: value): the first branch
-// whose condition holds (nothing if none does).
+// whose condition holds (invalid if none does).
 func (sx *substCtx) ifFn(inner []css.Token, lookup func(string) ([]css.Token, bool), depth int) ([]css.Token, bool) {
-	for _, branch := range css.SplitTop(inner, css.Semicolon) {
-		branch = css.TrimWS(branch)
-		if len(branch) == 0 {
+	type branch struct{ cond, value []css.Token }
+	var bs []branch
+	for _, b := range css.SplitTop(inner, css.Semicolon) {
+		if len(css.TrimWS(b)) == 0 {
 			continue
 		}
-		colon := -1
-		d := 0
-		for j, t := range branch {
+		colon, d := -1, 0
+		for j, t := range b {
 			switch t.Kind {
-			case css.Function, css.LParen:
+			case css.Function, css.LParen, css.LBracket, css.LBrace:
 				d++
-			case css.RParen:
+			case css.RParen, css.RBracket, css.RBrace:
 				d--
 			case css.Colon:
 				if d == 0 && colon < 0 {
 					colon = j
 				}
 			}
+			if d == 0 && t.Is('!') {
+				return nil, false
+			}
 		}
-		if colon < 0 {
+		if colon < 0 || len(css.TrimWS(b[:colon])) == 0 {
 			return nil, false
 		}
-		holds, ok := sx.cond(css.TrimWS(branch[:colon]), lookup, depth)
-		if !ok {
-			return nil, false
+		v := b[colon+1:]
+		for len(v) > 0 && v[0].Kind == css.Whitespace {
+			v = v[1:]
 		}
-		if holds {
-			return substituteWith(css.TrimWS(branch[colon+1:]), lookup, sx, depth+1)
-		}
+		bs = append(bs, branch{css.TrimWS(b[:colon]), v})
 	}
-	return nil, true
+	outer := sx.taint
+	sx.taint = false
+	defer func() { sx.taint = outer }()
+	for _, b := range bs {
+		if !sx.holds(b.cond, lookup, depth) {
+			continue
+		}
+		v, ok := substituteWith(b.value, lookup, sx, depth+1)
+		if ok && sx.taint {
+			v = taint(v)
+			outer = true
+		}
+		return v, ok
+	}
+	return nil, false
 }
 
-// cond evaluates an if() condition: else, style(), media(), supports(),
+// holds evaluates an if() condition: else, style(), media(), supports(),
 // with not, and, or.
-func (sx *substCtx) cond(v []css.Token, lookup func(string) ([]css.Token, bool), depth int) (bool, bool) {
-	ws := words(v)
-	if len(ws) == 0 {
-		return false, false
-	}
-	if len(ws) == 1 && kw(ws[0]) == "else" {
-		return true, true
-	}
-	if kw(ws[0]) == "not" {
-		r, ok := sx.cond(join(ws[1:]), lookup, depth)
-		return !r, ok
-	}
-	// a [and|or b]...
-	r, ok := sx.test(ws[0], lookup, depth)
-	if !ok {
-		return false, false
-	}
-	for i := 1; i+1 < len(ws); i += 2 {
-		b, ok := sx.test(ws[i+1], lookup, depth)
-		if !ok {
-			return false, false
-		}
-		switch kw(ws[i]) {
-		case "and":
-			r = r && b
-		case "or":
-			r = r || b
-		default:
-			return false, false
+func (sx *substCtx) holds(v []css.Token, lookup func(string) ([]css.Token, bool), depth int) bool {
+	d := 0
+	for _, t := range v {
+		switch t.Kind {
+		case css.Function:
+			if d == 0 && (t.Value == "var" || t.Value == "env" || t.Value == "attr" || t.Value == "if") {
+				var ok bool
+				if v, ok = substituteWith(v, lookup, sx, depth+1); !ok {
+					return false
+				}
+			}
+			d++
+		case css.LParen:
+			d++
+		case css.RParen:
+			d--
 		}
 	}
-	return r, len(ws)%2 == 1
+	if kw(v) == "else" {
+		return true
+	}
+	return css.EvalCondition(v, func(fn string, in []css.Token) css.Tri {
+		switch fn {
+		case "style":
+			return sx.styleLeaf(in, lookup, depth)
+		case "media":
+			sx.used = true
+			return css.TriOf(mediaTest(in).Matches(sx.st.env))
+		case "supports":
+			return css.TriOf(css.SupportsCondition(css.Serialize(in), css.Options{Supports: sx.st.Supports}))
+		}
+		return css.Unknown
+	}) == css.True
 }
 
-// test evaluates one if() test.
-func (sx *substCtx) test(w []css.Token, lookup func(string) ([]css.Token, bool), depth int) (bool, bool) {
-	if len(w) == 0 {
-		return false, false
+// mediaTest is media()'s query: a feature (width > 100px) may be bare.
+func mediaTest(inner []css.Token) css.MediaList {
+	paren := func() {
+		inner = append(append([]css.Token{{Kind: css.LParen}}, inner...), css.Token{Kind: css.RParen})
 	}
-	if w[0].Kind == css.LParen {
-		inner, _ := css.Block(w, 0)
-		return sx.cond(css.TrimWS(inner), lookup, depth)
+	if len(inner) > 0 && inner[0].Kind != css.LParen && len(words(inner)) != 1 && kw(inner[:1]) != "not" && kw(inner[:1]) != "only" {
+		paren()
 	}
-	if w[0].Kind != css.Function {
-		return false, false
+	if len(inner) > 0 && inner[0].Kind == css.Ident && len(words(inner)) == 1 {
+		switch kw(inner) {
+		case "screen", "print", "all":
+		default:
+			paren() // (a boolean feature)
+		}
 	}
-	inner, _ := css.Block(w, 0)
-	inner = css.TrimWS(inner)
-	switch strings.ToLower(w[0].Value) {
-	case "style":
-		name, want := inner, []css.Token(nil)
-		for j, t := range inner {
-			if t.Kind == css.Colon {
-				name, want = css.TrimWS(inner[:j]), css.TrimWS(inner[j+1:])
-				break
+	return css.ParseMediaList(inner)
+}
+
+// styleLeaf is what one feature of style() is: a custom property alone,
+// with a value, or a range.
+func (sx *substCtx) styleLeaf(in []css.Token, lookup func(string) ([]css.Token, bool), depth int) css.Tri {
+	in = css.TrimWS(in)
+	name := func(v []css.Token) string {
+		if v = css.TrimWS(v); len(v) == 1 && v[0].Kind == css.Ident && strings.HasPrefix(v[0].Value, "--") {
+			return v[0].Value
+		}
+		return ""
+	}
+	get := func(k string) ([]css.Token, bool) {
+		v, ok := lookup(k)
+		if tainted(v) {
+			sx.taint = true
+		}
+		return css.TrimWS(v), ok
+	}
+	same := func(a []css.Token, aok bool, b []css.Token, bok bool) css.Tri {
+		return css.TriOf(aok == bok && (!aok || serial(a) == serial(b)))
+	}
+	if k := name(in); k != "" {
+		v, ok := get(k)
+		if r := sx.reg[k]; r != nil && r.has && ok {
+			return -same(v, ok, r.initial, true)
+		}
+		return css.TriOf(ok)
+	}
+	if len(in) > 1 && name(in[:1]) != "" {
+		rest := css.TrimWS(in[1:])
+		if len(rest) > 0 && rest[0].Kind == css.Colon {
+			k, want := in[0].Value, css.TrimWS(rest[1:])
+			d := 0
+			for _, t := range want {
+				switch t.Kind {
+				case css.Function, css.LParen:
+					d++
+				case css.RParen:
+					d--
+				}
+				if d == 0 && t.Is('!') {
+					return css.Unknown
+				}
+			}
+			got, ok := get(k)
+			want, wok := substituteWith(want, lookup, sx, depth+1)
+			if !wok {
+				return css.False
+			}
+			if tainted(want) {
+				sx.taint = true
+			}
+			want = css.TrimWS(want)
+			r := sx.reg[k]
+			switch w := kw(want); w {
+			case "revert", "revert-layer", "revert-rule":
+				return css.False
+			case "inherit", "unset", "initial":
+				if w == "inherit" || w == "unset" && (r == nil || r.inherits) {
+					pv, pok := sx.parent.Get(k)
+					return same(got, ok, css.TrimWS(pv), pok)
+				}
+				if r != nil && r.has {
+					return same(got, ok, r.initial, true)
+				}
+				return css.TriOf(!ok)
+			}
+			if !ok {
+				return css.False
+			}
+			if r != nil && r.syntax != nil {
+				if want, wok = r.compute(want, sx.lengths()); !wok {
+					return css.False
+				}
+			}
+			return same(got, true, want, true)
+		}
+	}
+	// A range: a op b, or a op b op c.
+	var parts [][]css.Token
+	var ops []string
+	start, d := 0, 0
+	for i := 0; i < len(in); i++ {
+		switch t := in[i]; {
+		case t.Kind == css.Function || t.Kind == css.LParen:
+			d++
+		case t.Kind == css.RParen:
+			d--
+		case d == 0 && (t.Is('<') || t.Is('>') || t.Is('=')):
+			parts = append(parts, in[start:i])
+			o := t.Value
+			if o != "=" && i+1 < len(in) && in[i+1].Is('=') {
+				o += "="
+				i++
+			}
+			ops = append(ops, o)
+			start = i + 1
+		}
+	}
+	parts = append(parts, in[start:])
+	if len(ops) == 0 || len(ops) > 2 || len(ops) == 2 && (ops[0] == "=" || ops[0][0] != ops[1][0]) {
+		return css.Unknown
+	}
+	if hasRandom(in) {
+		// (each its own)
+		n := 0
+		for i, p := range parts {
+			parts[i] = append([]css.Token(nil), p...)
+			for j := range parts[i] {
+				if t := &parts[i][j]; t.Kind == css.Function && t.Value == "random" {
+					n++
+					t.Unit = "early-" + sx.prop() + "-" + strconv.Itoa(n)
+				}
 			}
 		}
-		if len(name) != 1 || name[0].Kind != css.Ident || !strings.HasPrefix(name[0].Value, "--") {
-			return false, false
+		sx.used = true
+	}
+	vals := make([]rangeVal, len(parts))
+	for i, p := range parts {
+		var ok bool
+		if k := name(p); k != "" {
+			p, ok = get(k)
+		} else if p, ok = substituteWith(css.TrimWS(p), lookup, sx, depth+1); tainted(p) {
+			sx.taint = true
 		}
-		got, ok := lookup(name[0].Value)
-		if ok {
-			got, ok = substituteWith(got, lookup, sx, depth+1)
+		if !ok {
+			return css.Unknown
 		}
-		if want == nil {
-			return ok && len(css.TrimWS(got)) > 0, true
+		if vals[i], ok = sx.rangeVal(css.TrimWS(p)); !ok {
+			return css.Unknown
 		}
-		want, wok := substituteWith(want, lookup, sx, depth+1)
-		if !ok || !wok {
-			return false, true
-		}
-		return serial(css.TrimWS(got)) == serial(want), true
-	case "media":
-		// A feature (width > 100px) is bare; a query has its parentheses.
-		if len(inner) > 0 && inner[0].Kind != css.LParen && len(words(inner)) != 1 && kw(inner[:1]) != "not" && kw(inner[:1]) != "only" {
-			inner = append(append([]css.Token{{Kind: css.LParen}}, inner...), css.Token{Kind: css.RParen})
-		}
-		if len(inner) > 0 && inner[0].Kind == css.Ident && len(words(inner)) == 1 {
-			switch kw(inner) {
-			case "screen", "print", "all":
-			default:
-				inner = append(append([]css.Token{{Kind: css.LParen}}, inner...), css.Token{Kind: css.RParen}) // (a boolean feature)
+	}
+	for i, o := range ops {
+		a, b := vals[i], vals[i+1]
+		if a.kind != b.kind {
+			// (0 is a length too)
+			if !(a.kind == kNumber && a.n == 0 && b.kind == kLength || b.kind == kNumber && b.n == 0 && a.kind == kLength) {
+				return css.Unknown
 			}
 		}
-		return css.ParseMediaList(inner).Matches(sx.st.env), true
-	case "supports":
-		return css.SupportsCondition(css.Serialize(inner), css.Options{Supports: sx.st.Supports}), true
+		if !css.Compare(a.n, o, b.n) {
+			return css.False
+		}
 	}
-	return false, false
+	return css.True
+}
+
+// rangeVal is a value in a range, a resolution's kind kBad.
+type rangeVal struct {
+	kind valKind
+	n    float64
+}
+
+func (sx *substCtx) rangeVal(v []css.Token) (rangeVal, bool) {
+	if len(v) == 0 {
+		return rangeVal{}, false
+	}
+	u := &units{em: 16, rem: 16, ch: 8, ex: 8, lh: 19, rlh: 19, vw: 8, vh: 6}
+	if n, _, ok := measure("<resolution>", v, u); ok {
+		return rangeVal{kBad, n}, true
+	}
+	if len(v) == 1 && v[0].Kind == css.Percentage {
+		return rangeVal{kPercent, v[0].Num}, true
+	}
+	if relative(v) {
+		env := sx.lengths()
+		env.used = true
+		var ok bool
+		if u, ok = env.units(); !ok {
+			return rangeVal{}, false
+		}
+	}
+	u.el = sx.n
+	e, ok := u.parseMath(v)
+	if !ok && len(v) == 1 && v[0].Kind == css.Ident {
+		return rangeVal{}, false
+	}
+	if !ok {
+		return rangeVal{}, false
+	}
+	x, ok := e.fold()
+	if !ok || x.kind == kLength && x.pct != 0 {
+		return rangeVal{}, false
+	}
+	if x.kind == kLength {
+		return rangeVal{kLength, x.px}, true
+	}
+	return rangeVal{x.kind, x.n}, true
+}
+
+// prop is the property being resolved.
+func (sx *substCtx) prop() string {
+	if n := len(sx.g.stack); n > 0 {
+		return sx.g.stack[n-1]
+	}
+	return sx.env.prop
+}
+
+// lengths is what computes relative lengths compared.
+func (sx *substCtx) lengths() *customEnv {
+	if sx.env == nil {
+		sx.env = &customEnv{}
+	}
+	return sx.env
 }

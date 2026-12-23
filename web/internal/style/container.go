@@ -176,10 +176,26 @@ func (st *Styler) containerQuery(n *dom.Node, q *css.ContainerQuery) bool {
 		switch fn {
 		case "":
 			if laid {
+				if perElement(in) {
+					v, ok := substitute(in, s.Custom, &substCtx{n: c, st: st}, 0)
+					if !ok {
+						return css.Unknown
+					}
+					in = v
+				}
 				return st.sizeFeature(s, size, in)
 			}
 		case "style":
-			return styleFeature(s, in)
+			if hasRandom(in) {
+				return css.Unknown
+			}
+			env := &customEnv{st: st, n: c, parent: s}
+			env.lookup = s.Custom.Get
+			sx := st.substFor(env)
+			if p, _ := c.Parent.Style.(*Computed); p != nil {
+				sx.parent = p.Custom
+			}
+			return sx.styleLeaf(in, s.Custom.Get, 0)
 		}
 		return css.Unknown
 	}) == css.True
@@ -253,27 +269,6 @@ func (st *Styler) sizeFeature(s *Style, size [2]float32, in []css.Token) css.Tri
 		all = all && css.Compare(v, c.Op, x)
 	}
 	return css.TriOf(all)
-}
-
-// styleFeature is what a style() feature, of a custom property, is of an
-// element of style s.
-func styleFeature(s *Style, in []css.Token) css.Tri {
-	f, ok := css.ParseFeature(in)
-	if !ok || !strings.HasPrefix(f.Name, "--") || len(f.Cmps) > 1 {
-		return css.Unknown
-	}
-	v, has := s.Custom.Get(f.Name)
-	if len(f.Cmps) == 0 {
-		return css.TriOf(has)
-	}
-	if f.Cmps[0].Op != "=" {
-		return css.Unknown
-	}
-	want := css.TrimWS(f.Cmps[0].Value)
-	if kw(want) == "initial" {
-		return css.TriOf(!has)
-	}
-	return css.TriOf(has && css.Serialize(css.TrimWS(v)) == css.Serialize(want))
 }
 
 // containerUnits are a hundredth of n's containers' width and height, for

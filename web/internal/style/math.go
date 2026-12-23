@@ -147,14 +147,24 @@ func (e *expr) dims() (dims, bool) {
 		}
 		return d.plus(o, 1), ok
 	}
-	for _, a := range e.args[1:] {
+	args := e.args
+	if e.step == "random" {
+		// (the fraction, then what it's between)
+		if args = args[1:]; len(args) == 0 {
+			return d, false
+		}
+		if d, ok = args[0].dims(); !ok {
+			return d, false
+		}
+	}
+	for _, a := range args[1:] {
 		if o, ok := a.dims(); !ok || o != d {
 			return d, false
 		}
 	}
 	if e.op == 'f' {
 		switch e.step {
-		case "abs", "hypot":
+		case "abs", "hypot", "random":
 			return d, true
 		case "sign":
 			return dims{}, d[3] == 0 // (a percentage of who knows what may be negative)
@@ -302,6 +312,8 @@ func workOut(name string, x []float64) float64 {
 		return math.Max(x[0], math.Min(x[1], x[2]))
 	case "abs":
 		return math.Abs(x[0])
+	case "random":
+		return workRandom(x)
 	case "sign":
 		if x[0] == 0 {
 			return x[0]
@@ -332,6 +344,9 @@ func workOut(name string, x []float64) float64 {
 	case "exp":
 		return math.Exp(x[0])
 	case "pow":
+		if math.Abs(x[0]) == 1 && math.IsInf(x[1], 0) {
+			return math.NaN()
+		}
 		return math.Pow(x[0], x[1])
 	case "log":
 		if len(x) == 2 {
@@ -484,10 +499,20 @@ func (e *expr) node() *mnode {
 			o.args = append(o.args, &mnode{op: 'x', name: how})
 		}
 	}
-	for _, a := range e.args {
-		o.args = append(o.args, a.node())
+	for i, a := range e.args {
+		m := a.node()
+		if i == 0 && e.step == "random" {
+			m = &mnode{op: 'x', name: "fixed " + Num(e.args[0].fraction())}
+		}
+		o.args = append(o.args, m)
 	}
 	return o
+}
+
+// fraction is a random()'s, from its first argument.
+func (e *expr) fraction() float64 {
+	v, _ := e.fold()
+	return min(max(v.n, 0), math.Nextafter(1, 0))
 }
 
 func (e *expr) String() string { return e.node().inner() }
@@ -639,7 +664,7 @@ func (p *mathParser) term() (*expr, bool) {
 	case css.Function:
 		inner, next := css.Block(p.ts, p.i)
 		p.i = next
-		return p.function(t.Value, inner)
+		return p.function(t.Value, inner, t.Unit)
 	}
 	return nil, false
 }
@@ -649,19 +674,21 @@ var mathArgs = map[string][2]int{
 	"calc": {1, 1}, "min": {1, 0}, "max": {1, 0}, "clamp": {3, 3}, "hypot": {1, 0}, "abs": {1, 1}, "sign": {1, 1},
 	"round": {1, 2}, "mod": {2, 2}, "rem": {2, 2}, "sqrt": {1, 1}, "exp": {1, 1}, "pow": {2, 2}, "log": {1, 2},
 	"sin": {1, 1}, "cos": {1, 1}, "tan": {1, 1}, "asin": {1, 1}, "acos": {1, 1}, "atan": {1, 1}, "atan2": {2, 2},
-	"progress": {3, 3},
+	"progress": {3, 3}, "random": {2, 4},
 }
 
 // isMath says whether fn is a math function.
 func isMath(fn string) bool { return mathArgs[strings.ToLower(fn)] != [2]int{} }
 
-func (p *mathParser) function(name string, inner []css.Token) (*expr, bool) {
+func (p *mathParser) function(name string, inner []css.Token, where string) (*expr, bool) {
 	name = strings.ToLower(name)
 	switch name {
 	case "anchor", "anchor-size":
 		return p.anchorFn(name, inner)
 	case "-webkit-calc", "-moz-calc":
 		name = "calc"
+	case "random":
+		return p.random(inner, where)
 	}
 	count := mathArgs[name]
 	if count == [2]int{} {

@@ -81,7 +81,7 @@ func newReg(syntax string, inherits bool, initial []css.Token, has bool) (*propR
 		return r, alts == nil
 	}
 	initial = css.TrimWS(initial)
-	if hasSubstDeep(initial) {
+	if hasSubstDeep(initial) || hasRandom(initial) {
 		return nil, false
 	}
 	switch kw(initial) {
@@ -297,8 +297,10 @@ type customEnv struct {
 	lookup func(string) ([]css.Token, bool)
 	u      *units
 	making bool
-	cycle  bool // the font size goes by a value that goes by it
-	view   bool // no element: only the view counts
+	sx     *substCtx
+	prop   string // the property being substituted
+	cycle  bool   // the font size goes by a value that goes by it
+	view   bool   // no element: only the view counts
 }
 
 // units are the element's: its font size is worked out ahead of the rest
@@ -335,7 +337,7 @@ func (e *customEnv) units() (*units, bool) {
 		size = true
 		ls := d.ltr
 		if d.pending {
-			v, ok := substituteWith(d.value, e.lookup, st.substFor(e.n, nil), 0)
+			v, ok := substituteWith(d.value, e.lookup, e.sx, 0)
 			if !ok {
 				e.cycle = true
 				break
@@ -406,6 +408,9 @@ func (r *propReg) compute(v []css.Token, env *customEnv) ([]css.Token, bool) {
 		if u, ok = env.units(); !ok {
 			return nil, false
 		}
+	}
+	if hasRandom(v) {
+		env.used, u.el = true, env.n
 	}
 	for _, a := range r.syntax {
 		parts := a.split(v)

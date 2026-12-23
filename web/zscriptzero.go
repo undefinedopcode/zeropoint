@@ -252,6 +252,7 @@ func (z *Zero) reform(d *zeroDoc) {
 // scriptLayout lays the page out now if scripts changed it (a script
 // asking where something is).
 func (z *Zero) scriptLayout() {
+	z.frameSized()
 	e := z.scriptsOn()
 	if e == nil || z.laying || z.viewTS == nil {
 		return
@@ -272,6 +273,7 @@ func (z *Zero) scriptLayout() {
 // scriptStyled styles the page now if scripts changed it
 // (getComputedStyle).
 func (z *Zero) scriptStyled() {
+	z.frameSized()
 	// Styles only: a tree changed since the last frame needs no layout
 	// for them (reading styles between changes, as React does, would lay
 	// the page out each time).

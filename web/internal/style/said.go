@@ -318,18 +318,24 @@ func init() {
 			return "normal", true
 		}
 		ws := words(v)
-		if len(ws) < 1 || len(ws) > 2 || len(ws[0]) != 1 || ws[0][0].Kind != css.Number || ws[0][0].Num < 1 {
+		if len(ws) < 1 || len(ws) > 2 {
 			return "", false
 		}
-		out := css.Serialize(ws[0])
+		size, ok := c.u.parseNumber(ws[0])
+		if !ok || size < 1 {
+			return "", false
+		}
+		out := Num(size)
 		if len(ws) == 2 {
 			switch k := kw(ws[1]); {
 			case k == "drop" || k == "raise":
 				out += " " + k
-			case len(ws[1]) == 1 && ws[1][0].Kind == css.Number && ws[1][0].Num >= 1:
-				out += " " + css.Serialize(ws[1])
 			default:
-				return "", false
+				n, ok := c.u.parseInteger(ws[1])
+				if !ok || n < 1 {
+					return "", false
+				}
+				out += " " + strconv.Itoa(n)
 			}
 		}
 		return out, true

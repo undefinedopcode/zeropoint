@@ -740,11 +740,11 @@ func init() {
 			c.s.ZIndex, c.s.ZAuto = 0, true
 			return true
 		}
-		n, ok := c.u.parseNumber(v)
-		if !ok || n != math.Trunc(n) && css.TrimWS(v)[0].Kind == css.Number {
+		n, ok := c.u.parseInteger(v)
+		if !ok {
 			return false
 		}
-		c.s.ZIndex, c.s.ZAuto = int(math.Floor(n+0.5)), false // (a calculated one's rounded)
+		c.s.ZIndex, c.s.ZAuto = n, false
 		return true
 	}, func(d, s *Style) { d.ZIndex, d.ZAuto = s.ZIndex, s.ZAuto })
 	reg("opacity", false, "1", func(c *computer, v []css.Token) bool {
@@ -1046,9 +1046,9 @@ func init() {
 		return length(func(s *Style) *Length { return &s.FlexBasis }, allowPct|allowAuto|allowContent|allowBasis)(c, v)
 	}, field(func(s *Style) *Length { return &s.FlexBasis }))
 	reg("order", false, "0", func(c *computer, v []css.Token) bool {
-		n, ok := c.u.parseNumber(v)
+		n, ok := c.u.parseInteger(v)
 		if ok {
-			c.s.Order = int(n)
+			c.s.Order = n
 		}
 		return ok
 	}, field(func(s *Style) *int { return &s.Order }))
@@ -1087,15 +1087,39 @@ func init() {
 	tok := func(name, init string, get func(*Style) *[]css.Token) {
 		reg(name, false, init, tokens(get, true), field(get))
 	}
-	tok("grid-template-columns", "none", func(s *Style) *[]css.Token { return &s.GridTemplateColumns })
-	tok("grid-template-rows", "none", func(s *Style) *[]css.Token { return &s.GridTemplateRows })
+	tracks := func(name string, get func(*Style) *[]css.Token) {
+		set := tokens(get, true)
+		reg(name, false, "none", func(c *computer, v []css.Token) bool {
+			for i, t := range v {
+				if t.Kind == css.Function && strings.EqualFold(t.Value, "repeat") {
+					if in, _ := css.Block(v, i); len(css.TrimWS(in)) == 0 || css.TrimWS(in)[0].Kind == css.Number && !css.TrimWS(in)[0].Int {
+						return false
+					}
+				}
+			}
+			return set(c, v)
+		}, field(get))
+	}
+	tracks("grid-template-columns", func(s *Style) *[]css.Token { return &s.GridTemplateColumns })
+	tracks("grid-template-rows", func(s *Style) *[]css.Token { return &s.GridTemplateRows })
 	tok("grid-template-areas", "none", func(s *Style) *[]css.Token { return &s.GridTemplateAreas })
 	tok("grid-auto-columns", "auto", func(s *Style) *[]css.Token { return &s.GridAutoColumns })
 	tok("grid-auto-rows", "auto", func(s *Style) *[]css.Token { return &s.GridAutoRows })
-	tok("grid-column-start", "auto", func(s *Style) *[]css.Token { return &s.GridColumnStart })
-	tok("grid-column-end", "auto", func(s *Style) *[]css.Token { return &s.GridColumnEnd })
-	tok("grid-row-start", "auto", func(s *Style) *[]css.Token { return &s.GridRowStart })
-	tok("grid-row-end", "auto", func(s *Style) *[]css.Token { return &s.GridRowEnd })
+	line := func(name string, get func(*Style) *[]css.Token) {
+		set := tokens(get, true)
+		reg(name, false, "auto", func(c *computer, v []css.Token) bool {
+			for _, w := range words(v) {
+				if w[0].Kind == css.Number && !w[0].Int {
+					return false
+				}
+			}
+			return set(c, v)
+		}, field(get))
+	}
+	line("grid-column-start", func(s *Style) *[]css.Token { return &s.GridColumnStart })
+	line("grid-column-end", func(s *Style) *[]css.Token { return &s.GridColumnEnd })
+	line("grid-row-start", func(s *Style) *[]css.Token { return &s.GridRowStart })
+	line("grid-row-end", func(s *Style) *[]css.Token { return &s.GridRowEnd })
 	reg("grid-auto-flow", false, "row", func(c *computer, v []css.Token) bool {
 		var ks []string
 		for _, t := range v {
@@ -1135,7 +1159,18 @@ func init() {
 				return true
 			}
 			var out []Counter
-			for _, t := range v {
+			for i := 0; i < len(v); i++ {
+				t := v[i]
+				if t.Kind == css.Function && isMath(t.Value) {
+					_, next := css.Block(v, i)
+					n, ok := c.u.parseNumber(v[i:next])
+					if !ok || len(out) == 0 {
+						return false
+					}
+					out[len(out)-1].Value = int(math.Floor(n + 0.5))
+					i = next - 1
+					continue
+				}
 				switch t.Kind {
 				case css.Whitespace:
 				case css.Ident:
@@ -1179,7 +1214,13 @@ func init() {
 		return tokens(func(s *Style) *[]css.Token { return &s.Transform }, true)(c, v)
 	}, field(func(s *Style) *[]css.Token { return &s.Transform }))
 	tok("transform-origin", "50% 50%", func(s *Style) *[]css.Token { return &s.TransformOrigin })
-	tok("translate", "none", func(s *Style) *[]css.Token { return &s.Translate })
+	move := tokens(func(s *Style) *[]css.Token { return &s.Translate }, true)
+	reg("translate", false, "none", func(c *computer, v []css.Token) bool {
+		if hasRandom(v) {
+			v = plainMath(&c.u, v)
+		}
+		return move(c, v)
+	}, field(func(s *Style) *[]css.Token { return &s.Translate }))
 	for name, get := range map[string]func(s *Style) *[]css.Token{
 		"rotate": func(s *Style) *[]css.Token { return &s.Rotate },
 		"scale":  func(s *Style) *[]css.Token { return &s.Scale },
@@ -1189,7 +1230,7 @@ func init() {
 			if kw(v) != "none" && c.individual(name, v) == nil {
 				return false
 			}
-			return set(c, v)
+			return set(c, plainMath(&c.u, v))
 		}, field(get))
 	}
 	tok("filter", "none", func(s *Style) *[]css.Token { return &s.Filter })

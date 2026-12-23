@@ -1349,8 +1349,8 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 	// event: the one whose listener runs; [Replaceable]: set, it's the
 	// window's own.
 	wacc("event", func() any { return e.curEvent }, func(v js.Value) { g.Define("event", v, js.Writable|js.Enumerable|js.Configurable) })
-	wacc("innerWidth", func() any { return int(z.viewW) }, nil)
-	wacc("innerHeight", func() any { return int(z.viewH) }, nil)
+	wacc("innerWidth", func() any { z.frameSized(); return int(z.viewW) }, nil)
+	wacc("innerHeight", func() any { z.frameSized(); return int(z.viewH) }, nil)
 	wacc("outerWidth", func() any { return z.screen().OuterW }, nil)
 	wacc("outerHeight", func() any { return z.screen().OuterH }, nil)
 	wacc("devicePixelRatio", func() any { return max(z.scale, 1) }, nil)

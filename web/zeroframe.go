@@ -105,6 +105,41 @@ func (z *Zero) syncFrames(ts *text.System) {
 	z.loadIfFramesLoaded()
 }
 
+// frameSized gives a frame a script reads its size in its parent's layout
+// as it is now, laying its document out if it's another (or never was): a
+// frame just made, or resized, by the script. (One its parent may reach.)
+func (z *Zero) frameSized() {
+	h := z.host
+	if h == nil || h.parent == nil || z.laying || z.js == nil || z.js.closed {
+		return
+	}
+	p := h.parent
+	if p.laying || p.viewTS == nil || p.scriptsOn() == nil || !p.js.sameOrigin(z) {
+		return
+	}
+	p.scriptLayout()
+	f := p.frames[h.el]
+	if f == nil || f.child != z || p.page == nil {
+		return
+	}
+	b := p.page.BoxOf(h.el)
+	if b == nil {
+		return
+	}
+	_, _, fw, fh := b.ContentBox()
+	zoom := b.Style.EffectiveZoom()
+	fw, fh = fw/zoom, fh/zoom
+	if fw <= 0 || fh <= 0 || fw == f.w && fh == f.h && zoom == f.zoomOr1() && z.cur != nil {
+		return
+	}
+	f.w, f.h, f.zoom = fw, fh, zoom
+	z.Resize(fw, fh, max(1, p.scale)*zoom)
+	z.viewW, z.viewH, z.viewTS = fw, fh, p.viewTS
+	z.laying = true
+	defer func() { z.laying = false }()
+	z.layoutDoc(z.js.d, z.viewTS, fw, fh, z.lastImg)
+}
+
 // scanFrames is d's iframes, in tree order (found again only when its
 // tree changed).
 func (z *Zero) scanFrames(d *zeroDoc) []*dom.Node {

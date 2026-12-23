@@ -553,7 +553,7 @@ func parseEasing(w []css.Token) (Easing, bool) {
 		if len(args[0]) > 1 {
 			n = math.Floor(n + 0.5) // (calculated)
 		}
-		if !ok || n < 1 || n != math.Trunc(n) {
+		if !ok || n < 1 || n != math.Trunc(n) || len(args[0]) == 1 && !args[0][0].Int {
 			return ease, false
 		}
 		e := Easing{kind: 1, steps: int(n), jump: "end"}

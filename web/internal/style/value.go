@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 )
 
 // LengthKind is what a Length is.
@@ -146,7 +147,10 @@ type units struct {
 	pctOwn bool
 	// pctTurn: they're of a turn (conic gradients' stops).
 	pctTurn bool
-	zoom    float64 // the effective zoom absolute lengths are multiplied by (0: 1)
+	// el is the element random() is for; random says one was read.
+	el     *dom.Node
+	random bool
+	zoom   float64 // the effective zoom absolute lengths are multiplied by (0: 1)
 }
 
 // z is n zoomed.
@@ -295,7 +299,7 @@ func (u *units) parseLength(ts []css.Token, o lengthOpts) (Length, bool) {
 		if !ok {
 			return Length{}, false
 		}
-		l = Px(float32(v))
+		l = Px(float32(used(v, farthest)))
 	case css.Percentage:
 		if o&allowPct == 0 {
 			return Length{}, false
@@ -357,6 +361,17 @@ func (u *units) parseNumber(ts []css.Token) (float64, bool) {
 		}
 	}
 	return 0, false
+}
+
+// parseInteger reads an integer: one written as such, or a calculation,
+// rounded.
+func (u *units) parseInteger(ts []css.Token) (int, bool) {
+	ts = css.TrimWS(ts)
+	n, ok := u.parseNumber(ts)
+	if !ok || len(ts) == 1 && !ts[0].Int {
+		return 0, false
+	}
+	return int(math.Floor(n + 0.5)), true
 }
 
 // parseAngle reads an angle, in degrees.

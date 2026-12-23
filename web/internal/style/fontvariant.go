@@ -131,6 +131,9 @@ func fontSettings(v []css.Token, features bool, u *units) ([]FontSetting, bool) 
 			s.Value = 0
 		default:
 			n, ok := u.parseNumber(ws[1])
+			if features && len(ws[1]) > 1 {
+				n = math.Floor(n + 0.5)
+			}
 			if !ok || features && (n < 0 || n != math.Trunc(n) || len(ws[1]) == 1 && !ws[1][0].Int) {
 				return nil, false
 			}

@@ -34,6 +34,8 @@ type decl struct {
 	// pending); logical says they depend on the direction.
 	ltr     []longhand
 	logical bool
+	// perEl: its value goes by the element itself (perElement).
+	perEl bool
 }
 
 // rule is one selector of a style rule, with its declarations.
@@ -67,7 +69,11 @@ type Styler struct {
 	// starts: there are @starting-style rules; starting: they apply now.
 	starts, starting bool
 	regs             registry
-	regRoot          *Customs
+	// attrsRead are the attributes attr() has read (lower case), sibRead
+	// that sibling-index() or sibling-count() was: what goes by them.
+	attrsRead map[string]bool
+	sibRead   bool
+	regRoot   *Customs
 	// forced are the custom properties of the element being computed, if
 	// not its cascade's (it animates some).
 	forced *Customs
@@ -618,22 +624,23 @@ func (st *Styler) prepare(in []css.Decl) []decl {
 	c := st.scratch()
 	for _, d := range in {
 		if strings.HasPrefix(d.Name, "--") {
-			out = append(out, decl{name: d.Name, value: d.Value, important: d.Important})
+			out = append(out, decl{name: d.Name, value: d.Value, important: d.Important, perEl: perElement(d.Value)})
 			continue
 		}
 		d.Value = meant.exact(d.Name, d.Value)
-		if hasSubst(d.Value) {
+		if hasSubst(d.Value) || d.Name != "content" && hasAttrFn(d.Value) {
 			if d.Name != "all" && expand(d.Name, css.Tokenize("initial"), "ltr") == nil {
 				continue // not a property we know
 			}
-			out = append(out, decl{name: d.Name, value: d.Value, important: d.Important, pending: true})
+			out = append(out, decl{name: d.Name, value: d.Value, important: d.Important, pending: true, perEl: perElement(d.Value)})
 			continue
 		}
+		d.Value = nameRandom(d.Name, d.Value)
 		ls, ok := st.check(c, d.Name, d.Value, "ltr")
 		if !ok {
 			continue
 		}
-		out = append(out, decl{name: d.Name, value: d.Value, important: d.Important, ltr: ls, logical: isLogical(d.Name)})
+		out = append(out, decl{name: d.Name, value: d.Value, important: d.Important, ltr: ls, logical: isLogical(d.Name), perEl: hasRandom(d.Value)})
 	}
 	return out
 }
@@ -1291,8 +1298,10 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 			own[name] = v
 		}
 	}
+	var env *customEnv
 	if own != nil {
-		env := &customEnv{st: st, n: n, es: es, parent: parent, root: root}
+		env = &customEnv{st: st, n: n, es: es, parent: parent, root: root}
+		env.sx = st.substFor(env)
 		s.Custom = st.customsOnce(own, st.customParent(parent.Custom), env)
 		fontCycle = env.cycle
 	}
@@ -1330,6 +1339,8 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 		dir += "/" + wm // (logical properties map by it too)
 	}
 
+	var sx *substCtx // (made when a value needs it)
+
 	// The winning value of each longhand.
 	win := map[string]*winner{}
 	set := func(name string, v []css.Token, e *entry) {
@@ -1344,14 +1355,23 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 		}
 		ls := d.ltr
 		if d.pending {
-			v, ok := substitute(d.value, s.Custom, st.substFor(n, s.Custom), 0)
-			if !ok {
+			if sx == nil {
+				if env == nil {
+					env = &customEnv{st: st, n: n, es: es, parent: parent, root: root}
+				}
+				env.lookup = s.Custom.Get
+				sx = st.substFor(env)
+			}
+			sx.env.prop = d.name
+			v, ok := substitute(d.value, s.Custom, sx, 0)
+			if !ok || tainted(v) && fetchesTaint(v) {
 				for _, name := range longhandsOf(d.name, dir) {
 					set(name, unset, e)
 				}
 				continue
 			}
 			c := st.scratch()
+			v = nameRandom(d.name, v)
 			if ls, ok = st.check(c, d.name, v, dir); !ok {
 				for _, name := range longhandsOf(d.name, dir) {
 					set(name, unset, e)
@@ -1375,6 +1395,7 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 
 	c := &computer{s: s, parent: parent, root: root}
 	c.u = units{em: float64(parent.Font.Size), fu: st.fontUnits(&parent.Font, root), rem: float64(st.rootSize(root)), vw: st.env.Width / 100, vh: st.env.Height / 100}
+	c.u.el = n
 	c.u.cq = func() (float64, float64) { return st.containerUnits(n) }
 	// lh and rlh in font-size and line-height are the parent's (the
 	// initial values', for the root).
@@ -1718,8 +1739,8 @@ func (st *Styler) customsOnce(own map[string][]css.Token, parent *Customs, env *
 		keep = append(keep, v)
 	}
 	m := st.customs(own, parent, env)
-	if env.used {
-		return m // (by the element's font too)
+	if env.used || env.sx != nil && env.sx.used {
+		return m // (by the element's font too, or its attributes)
 	}
 	if st.customMemo == nil || len(st.customMemo) > 4096 {
 		st.customMemo = map[string]customEntry{}
@@ -1781,8 +1802,11 @@ func (st *Styler) customs(own map[string][]css.Token, parent *Customs, env *cust
 		}
 	}
 	state := map[string]uint8{} // 1 resolving, 2 done
-	var stack []string
-	cyclic := map[string]bool{}
+	sx := env.sx
+	if sx == nil {
+		sx = &substCtx{}
+	}
+	g := &sx.g
 	var resolve func(name string) ([]css.Token, bool)
 	resolve = func(name string) ([]css.Token, bool) {
 		v, mine := own[name]
@@ -1792,28 +1816,46 @@ func (st *Styler) customs(own map[string][]css.Token, parent *Customs, env *cust
 		switch state[name] {
 		case 1:
 			// A cycle: all those in it are invalid.
-			for i := len(stack) - 1; i >= 0; i-- {
-				cyclic[stack[i]] = true
-				if stack[i] == name {
-					break
-				}
-			}
+			g.cycle(name)
 			return nil, false
 		case 2:
 			return get(name)
 		}
 		state[name] = 1
-		stack = append(stack, name)
-		r, ok := substituteWith(v, func(ref string) ([]css.Token, bool) { return resolve(ref) }, nil, 0)
-		ok = ok && !cyclic[name]
+		g.push(name)
 		rg := reg[name]
+		r, ok := substituteWith(v, func(ref string) ([]css.Token, bool) { return resolve(ref) }, env.sx, 0)
+		ok = ok && !g.cyclic[name]
+		if ok && isWide(kw(r)) && hasSubstCustom(v) {
+			// (a keyword once substituted: as if it were written)
+			g.pop()
+			state[name] = 2
+			if k := kw(r); k == "initial" && (rg == nil || rg.inherits) {
+				if rg == nil || !rg.has {
+					gone(name)
+					return nil, false
+				}
+				out.own[name] = rg.initial
+			} else if k == "inherit" && rg != nil && !rg.inherits {
+				if pv, ok := parent.Get(name); ok {
+					local[name] = pv
+				}
+			}
+			return get(name)
+		}
 		if ok && rg != nil && rg.syntax != nil {
 			env.lookup = resolve
-			r, ok = rg.compute(r, env)
-			ok = ok && !cyclic[name] // (its font size goes by it)
+			t := tainted(r)
+			if ok = !t || !fetchesTaint(r); ok {
+				r, ok = rg.compute(nameRandom(name, r), env)
+			}
+			if t {
+				r = taint(r)
+			}
+			ok = ok && !g.cyclic[name] // (its font size goes by it)
 		}
 		state[name] = 2
-		stack = stack[:len(stack)-1]
+		g.pop()
 		if !ok {
 			if rg == nil || rg.syntax == nil && !rg.has {
 				gone(name)
@@ -1853,7 +1895,7 @@ func substituteWith(v []css.Token, lookup func(string) ([]css.Token, bool), sx *
 	if depth > 32 {
 		return nil, false
 	}
-	if !hasSubstDeep(v) {
+	if !hasSubst(v) && (sx == nil || !hasAttrFn(v)) {
 		return v, true
 	}
 	var out []css.Token
@@ -1928,7 +1970,11 @@ func substituteWith(v []css.Token, lookup func(string) ([]css.Token, bool), sx *
 	return out, true
 }
 
-func hasSubstDeep(v []css.Token) bool { return hasSubst(v) }
+func hasSubstDeep(v []css.Token) bool { return hasSubstCustom(v) }
+
+// hasSubstCustom is hasSubst for a custom property's value, where any
+// attr() is substituted.
+func hasSubstCustom(v []css.Token) bool { return hasSubst(v) || hasAttrFn(v) }
 
 // envValue answers env(): no safe-area insets on a desktop.
 func envValue(name string) ([]css.Token, bool) {

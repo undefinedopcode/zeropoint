@@ -718,7 +718,7 @@ func (p *parser) supportsCond(ts []Token) bool {
 	case t.Kind == LParen:
 		inner, _ := Block(ts, 0)
 		inner = TrimWS(inner)
-		if len(inner) > 0 && (inner[0].Kind == LParen || inner[0].IsIdent("not")) {
+		if len(inner) > 0 && (inner[0].Kind == LParen || inner[0].Kind == Function || inner[0].IsIdent("not")) {
 			return p.supportsCond(inner)
 		}
 		d, ok := declaration(inner)

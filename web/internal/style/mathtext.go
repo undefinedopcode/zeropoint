@@ -55,6 +55,9 @@ func (p *mparser) function() *mnode {
 	inner, end := css.Block(p.ts, p.i)
 	fn := strings.ToLower(t.Value)
 	p.i = end
+	if fn == "random" && t.Kind == css.Function {
+		return p.random(inner, t.Unit)
+	}
 	if t.Kind != css.LParen && !isMath(fn) {
 		switch fn {
 		case "sibling-index", "sibling-count", "anchor", "anchor-size":
@@ -419,4 +422,34 @@ func (e *mnode) text() string {
 		odd += " * 1" + e.unit
 	}
 	return odd
+}
+
+// plainMath is v with its calculations that come to a number, or an
+// angle, as that number.
+func plainMath(u *units, v []css.Token) []css.Token {
+	var out []css.Token
+	for i := 0; i < len(v); i++ {
+		t := v[i]
+		if t.Kind != css.Function || !isMath(t.Value) {
+			out = append(out, t)
+			continue
+		}
+		_, next := css.Block(v, i)
+		e, ok := u.parseMath(v[i:next])
+		if x, fok := e.foldOK(ok); fok && x.kind == kNumber {
+			out = append(out, numToks(used(x.n, math.MaxFloat32), "")...)
+		} else if fok && x.kind == kAngle {
+			out = append(out, numToks(turn(x.n), "deg")...)
+		} else if ok && hasRandom(v[i:next]) {
+			if fok {
+				out = append(out, css.Tokenize(Length{Px: float32(x.px), Pct: float32(x.pct), pct: x.pct != 0}.String())...)
+			} else {
+				out = append(out, css.Tokenize(e.String())...)
+			}
+		} else {
+			out = append(out, v[i:next]...)
+		}
+		i = next - 1
+	}
+	return out
 }
