@@ -403,11 +403,8 @@ func init() {
 	}, nil)
 	reg("border-spacing", true, "0", func(c *computer, v []css.Token) bool {
 		var ls []float32
-		for _, t := range v {
-			if t.Kind == css.Whitespace {
-				continue
-			}
-			l, ok := c.u.parseLength([]css.Token{t}, 0)
+		for _, w := range components(v) {
+			l, ok := c.u.parseLength(w, 0)
 			if !ok {
 				return false
 			}
@@ -610,11 +607,8 @@ func init() {
 	for i, corner := range cornerNames {
 		reg("border-"+corner+"-radius", false, "0", func(c *computer, v []css.Token) bool {
 			var ls []Length
-			for _, t := range v {
-				if t.Kind == css.Whitespace {
-					continue
-				}
-				l, ok := c.u.parseLength([]css.Token{t}, allowPct)
+			for _, w := range components(v) {
+				l, ok := c.u.parseLength(w, allowPct)
 				if !ok {
 					return false
 				}
@@ -1230,7 +1224,11 @@ func init() {
 			if kw(v) != "none" && c.individual(name, v) == nil {
 				return false
 			}
-			return set(c, plainMath(&c.u, v))
+			v = plainMath(&c.u, v)
+			if name == "rotate" {
+				v = inDegrees(v)
+			}
+			return set(c, v)
 		}, field(get))
 	}
 	tok("filter", "none", func(s *Style) *[]css.Token { return &s.Filter })
@@ -1865,4 +1863,20 @@ func init() {
 			dst.SVG = m
 		})
 	}
+}
+
+// inDegrees is v with its angles in deg, as they're computed.
+func inDegrees(v []css.Token) []css.Token {
+	out := v
+	for i, t := range v {
+		if t.Kind == css.Dimension && angleUnit(t.Unit) && !strings.EqualFold(t.Unit, "deg") {
+			if &out[0] == &v[0] {
+				out = append([]css.Token(nil), v...)
+			}
+			if d, ok := parseAngle(t); ok {
+				out[i].Num, out[i].Unit = d, "deg"
+			}
+		}
+	}
+	return out
 }

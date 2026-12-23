@@ -131,6 +131,7 @@ func fmtF(f float32) string {
 type units struct {
 	em, rem float64 // font sizes
 	vw, vh  float64 // a hundredth of the viewport
+	upright bool    // the lines are vertical: vi is of its height, vb of its width
 	ch, ex  float64 // the width of "0" and the height of "x"
 	lh      float64 // line height in px
 	rlh     float64
@@ -149,6 +150,7 @@ type units struct {
 	pctTurn bool
 	// el is the element random() is for; random says one was read.
 	el     *dom.Node
+	elKey  string // which call of a custom function it's in
 	random bool
 	zoom   float64 // the effective zoom absolute lengths are multiplied by (0: 1)
 }
@@ -191,6 +193,14 @@ func (u *units) font(n float64, unit string) float64 {
 }
 
 func (u *units) abs(n float64, unit string) (float64, bool) {
+	if u.upright {
+		switch unit {
+		case "vi", "svi", "lvi", "dvi":
+			return n * u.vh, true
+		case "vb", "svb", "lvb", "dvb":
+			return n * u.vw, true
+		}
+	}
 	switch unit {
 	case "px":
 		return u.z(n), true

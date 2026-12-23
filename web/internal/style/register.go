@@ -297,10 +297,30 @@ type customEnv struct {
 	lookup func(string) ([]css.Token, bool)
 	u      *units
 	making bool
+	// fontAt, if set, is how much was being resolved (and one) when the
+	// font size began to be: its em is the parent's.
+	fontAt int
 	sx     *substCtx
 	prop   string // the property being substituted
-	cycle  bool   // the font size goes by a value that goes by it
-	view   bool   // no element: only the view counts
+	// trees are the trees its custom properties are from, those not from its
+	// own.
+	trees map[string]*dom.Node
+	elKey string
+	cycle bool // the font size goes by a value that goes by it
+	view  bool // no element: only the view counts
+}
+
+// parentUnits are what the font size goes by: the parent's.
+func (e *customEnv) parentUnits() *computer {
+	st, p := e.st, e.parent
+	f := &p.Font
+	c := &computer{s: &Style{Inherited: p.Inherited, Reset: st.initial.Reset}, parent: p, root: e.root}
+	c.u = units{em: float64(p.Font.Size), fu: st.fontUnits(f, e.root), rem: float64(st.rootSize(e.root)), vw: st.env.Width / 100, vh: st.env.Height / 100, zoom: 1}
+	st.lines(&c.u, p.LineHeight, p.Font.Size, false)
+	c.u.cq = func() (float64, float64) { return st.containerUnits(e.n) }
+	wm := writingMode(e.es, p)
+	c.u.upright = wm != "" && wm != "horizontal-tb"
+	return c
 }
 
 // units are the element's: its font size is worked out ahead of the rest
@@ -313,20 +333,21 @@ func (e *customEnv) units() (*units, bool) {
 		w, h := e.st.env.Width, e.st.env.Height
 		return &units{em: 16, rem: 16, ch: 8, ex: 8, lh: 19, rlh: 19, vw: w / 100, vh: h / 100}, true
 	}
+	if e.fontAt > 0 && e.sx != nil && !slices.ContainsFunc(e.sx.g.stack[e.fontAt-1:], func(k string) bool { return strings.HasPrefix(k, "--") }) {
+		return &e.parentUnits().u, true
+	}
 	if e.u != nil {
 		return e.u, true
 	}
 	if e.making {
+		e.cycle = true
 		return nil, false // the font size goes by the value: a cycle
 	}
 	e.making = true
 	defer func() { e.making = false }()
 	st, p := e.st, e.parent
 	f := p.Font
-	c := &computer{s: &Style{Inherited: p.Inherited, Reset: st.initial.Reset}, parent: p, root: e.root}
-	c.u = units{em: float64(p.Font.Size), fu: st.fontUnits(&p.Font, e.root), rem: float64(st.rootSize(e.root)), vw: st.env.Width / 100, vh: st.env.Height / 100, zoom: 1}
-	st.lines(&c.u, p.LineHeight, p.Font.Size, false)
-	c.u.cq = func() (float64, float64) { return st.containerUnits(e.n) }
+	c := e.parentUnits()
 	size := false
 	lh := p.LineHeight
 	for i := len(e.es) - 1; i >= 0 && !size; i-- {
@@ -337,9 +358,19 @@ func (e *customEnv) units() (*units, bool) {
 		size = true
 		ls := d.ltr
 		if d.pending {
+			was := e.fontAt
+			var stack []string
+			if e.sx != nil {
+				// (custom functions being called may be again, for it)
+				stack = e.sx.g.stack
+				e.sx.g.stack = slices.DeleteFunc(slices.Clone(stack), func(k string) bool { return strings.Contains(k, " ") })
+				e.fontAt = len(e.sx.g.stack) + 1
+			}
 			v, ok := substituteWith(d.value, e.lookup, e.sx, 0)
-			if !ok {
-				e.cycle = true
+			if e.fontAt = was; e.sx != nil {
+				e.sx.g.stack = stack
+			}
+			if e.cycle = e.cycle || !ok; e.cycle {
 				break
 			}
 			if ls, ok = st.check(st.scratch(), d.name, v, "ltr"); !ok {
@@ -410,7 +441,7 @@ func (r *propReg) compute(v []css.Token, env *customEnv) ([]css.Token, bool) {
 		}
 	}
 	if hasRandom(v) {
-		env.used, u.el = true, env.n
+		env.used, u.el, u.elKey = true, env.n, env.elKey
 	}
 	for _, a := range r.syntax {
 		parts := a.split(v)

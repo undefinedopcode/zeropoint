@@ -26,6 +26,9 @@ func (st *Styler) Supports(prop string, value []css.Token) bool {
 		return true
 	}
 	if hasSubst(value) {
+		if !fnsOK(value) {
+			return false
+		}
 		return expand(prop, css.Tokenize("initial"), "ltr") != nil
 	}
 	_, ok := st.check(st.scratch(), prop, value, "ltr")
@@ -189,6 +192,7 @@ func (st *Styler) copySheet(sh *css.Sheet) *css.Sheet {
 		c.Rules[i] = &rc
 	}
 	c.PositionTry = append([]css.PositionTry(nil), sh.PositionTry...)
+	c.Functions = append([]css.CustomFunction(nil), sh.Functions...)
 	c.Named = append([]css.LayerName(nil), sh.Named...)
 	c.Properties = append([]css.Property(nil), sh.Properties...)
 	c.Keyframes = append([]css.Keyframes(nil), sh.Keyframes...)
@@ -269,6 +273,9 @@ func (st *Styler) addWithImports(sh *css.Sheet, base *url.URL, media []css.Media
 		under := func(m *[]css.MediaList) { *m = append(media[:len(media):len(media)], *m...) }
 		for i := range sh.PositionTry {
 			under(&sh.PositionTry[i].Media)
+		}
+		for i := range sh.Functions {
+			under(&sh.Functions[i].Media)
 		}
 		for i := range sh.Named {
 			under(&sh.Named[i].Media)

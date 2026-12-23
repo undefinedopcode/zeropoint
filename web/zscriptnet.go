@@ -622,6 +622,23 @@ func (e *scriptEnv) setupNet() {
 		}
 		return js.Bool(style.CanRegister(pr) == "")
 	})
+	// functionHead(prelude): an @function's name, its parameters ([name,
+	// type, default or null]), return type, and text; null if it isn't one.
+	host.SetOperation("functionHead", 0, func(c js.Call) js.Value {
+		name, params, returns, text, ok := style.FunctionHead(c.Arg(0).String())
+		if !ok {
+			return js.Null
+		}
+		ps := []any{}
+		for _, p := range params {
+			var d any
+			if p.Default != nil {
+				d = *p.Default
+			}
+			ps = append(ps, []any{p.Name, p.Type, d})
+		}
+		return e.value([]any{name, ps, returns, text})
+	})
 	// importParts(prelude): an @import's URL, layer (null none), supports
 	// (null none), media, its sheet's text (null: none), and where it is.
 	host.SetOperation("importParts", 0, func(c js.Call) js.Value {

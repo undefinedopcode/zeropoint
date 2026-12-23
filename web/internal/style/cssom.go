@@ -115,7 +115,7 @@ func splitDecls(s string) []rawDecl {
 				v, imp = strings.TrimSpace(v[:i]), true
 			}
 		}
-		if v == "" && !strings.HasPrefix(name, "--") {
+		if v == "" && !strings.HasPrefix(name, "--") || name == "--" {
 			return
 		}
 		out = append(out, rawDecl{name, v, imp})
@@ -407,7 +407,7 @@ func (b *Block) set(name, raw string, important bool, valid Valid) bool {
 
 func hasVar(ts []css.Token) bool {
 	for _, t := range ts {
-		if t.Kind == css.Function && (strings.EqualFold(t.Value, "var") || strings.EqualFold(t.Value, "env") || strings.EqualFold(t.Value, "attr")) {
+		if t.Kind == css.Function && (strings.EqualFold(t.Value, "var") || strings.EqualFold(t.Value, "env") || strings.EqualFold(t.Value, "attr") || strings.EqualFold(t.Value, "if") || dashedFn(t.Value)) {
 			return true
 		}
 	}
@@ -607,6 +607,9 @@ func (b *Block) Text() string {
 	done := make([]bool, len(b.Decls))
 	var parts []string
 	emit := func(name, v string, imp bool) {
+		if strings.HasPrefix(name, "--") {
+			name = css.Token{Kind: css.Ident, Value: name}.String()
+		}
 		s := name + ": " + v
 		if imp {
 			s += " !important"
@@ -891,7 +894,7 @@ func (n *normalizer) tokens(ts []css.Token) {
 					n.word(fn + "(")
 				} else {
 					name := fn
-					if n.keepCase || fn == "var" {
+					if n.keepCase || fn == "var" || dashedFn(t.Value) {
 						name = t.Value
 					} else if c := camelFns[fn]; c != "" {
 						name = c
@@ -902,7 +905,7 @@ func (n *normalizer) tokens(ts []css.Token) {
 				n.word(t.String())
 			}
 			keep := n.keepCase
-			if t.Kind == css.Function && fn == "var" {
+			if t.Kind == css.Function && (fn == "var" || dashedFn(t.Value)) {
 				n.keepCase = true // (custom property names, fallbacks as written)
 			}
 			inner = css.TrimWS(inner)
@@ -989,6 +992,27 @@ func (b *Block) Item(i int) string {
 }
 
 func init() {
+	canonical["object-position"] = func(v []css.Token) (string, bool) {
+		ws := words(v)
+		if len(ws) == 1 {
+			ws = append(ws, css.Tokenize("center"))
+		}
+		up := func(w []css.Token) bool { k := kw(w); return k == "top" || k == "bottom" }
+		across := func(w []css.Token) bool { k := kw(w); return k == "left" || k == "right" }
+		switch {
+		case len(ws) == 2 && (up(ws[0]) || across(ws[1])):
+			ws = [][]css.Token{ws[1], ws[0]}
+		case len(ws) == 4 && up(ws[0]):
+			ws = [][]css.Token{ws[2], ws[3], ws[0], ws[1]}
+		}
+		var out []string
+		for _, w := range ws {
+			var n normalizer
+			n.tokens(w)
+			out = append(out, strings.TrimSpace(n.sb.String()))
+		}
+		return strings.Join(out, " "), true
+	}
 	canonical["animation-name"] = func(v []css.Token) (string, bool) {
 		n := normalizer{keepCase: true}
 		n.tokens(animationNames(v))
@@ -1002,4 +1026,15 @@ func init() {
 			return "", false
 		}
 	}
+}
+
+// PlainDecls is declarations text without those that are !important.
+func PlainDecls(text string) string {
+	var sb strings.Builder
+	for _, d := range splitDecls(text) {
+		if !d.important {
+			sb.WriteString(css.Token{Kind: css.Ident, Value: d.name}.String() + ": " + d.value + "; ")
+		}
+	}
+	return sb.String()
 }

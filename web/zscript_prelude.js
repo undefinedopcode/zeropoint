@@ -292,12 +292,15 @@
   }
   function splitRules(text) {
     text = noComments(text);
-    var out = [], depth = 0, start = 0, q = null;
+    var out = [], depth = 0, start = 0, q = null, open = 0;
     for (var i = 0; i < text.length; i++) {
       var c = text[i];
       if (q) { if (c === "\\") i++; else if (c === q) q = null; continue; }
       if (c === '"' || c === "'") q = c;
       else if (c === "/" && text[i + 1] === "*") { var e = text.indexOf("*/", i + 2); i = e < 0 ? text.length : e + 1; }
+      else if (depth === 0 && c === "\\") i++;
+      else if (depth === 0 && (c === "(" || c === "[" || c === "{" && open > 0)) open++;
+      else if (open > 0) { if (c === ")" || c === "]" || c === "}") open--; }
       else if (c === "{") depth++;
       else if (c === "}" && depth > 0 && --depth === 0) { out.push(text.slice(start, i + 1).trim()); start = i + 1; }
       else if (c === ";" && depth === 0) { var r = text.slice(start, i + 1).trim(); if (r.charAt(0) === "@") out.push(r); start = i + 1; }
@@ -329,6 +332,7 @@
     CSSNestedDeclarations = ruleKind("CSSNestedDeclarations", 0),
     CSSViewTransitionRule = ruleKind("CSSViewTransitionRule", 0), CSSPositionTryRule = ruleKind("CSSPositionTryRule", 0),
     CSSFontPaletteValuesRule = ruleKind("CSSFontPaletteValuesRule", 0), CSSCounterStyleRule = ruleKind("CSSCounterStyleRule", 11),
+    CSSFunctionRule = ruleKind("CSSFunctionRule", 0, CSSGroupingRule), CSSFunctionDeclarations = ruleKind("CSSFunctionDeclarations", 0),
     CSSScopeRule = ruleKind("CSSScopeRule", 0, CSSGroupingRule), CSSPropertyRule = ruleKind("CSSPropertyRule", 0), CSSStartingStyleRule = ruleKind("CSSStartingStyleRule", 0, CSSGroupingRule);
   // descriptors is an at-rule's body's descriptors, by name, their values
   // with whitespace collapsed.
@@ -342,7 +346,7 @@
     });
     return d;
   }
-  var $$src = host.priv("src"), $$cache = host.priv("cache"), $$shown = host.priv("shown"), $$head = host.priv("head"), $$nest = host.priv("nest"), $$decls = host.priv("decls"), $$sel = host.priv("sel");
+  var $$src = host.priv("src"), $$cache = host.priv("cache"), $$shown = host.priv("shown"), $$head = host.priv("head"), $$nest = host.priv("nest"), $$decls = host.priv("decls"), $$sel = host.priv("sel"), $$fn = host.priv("fn");
   // CSSStyleDeclaration's attributes, on its prototype as WebIDL puts
   // them: one per CSS name the engine takes, camel-cased and as written
   // (host.cssNames). A style answers its names itself (own properties,
@@ -373,8 +377,15 @@
   Object.defineProperty(CSSPositionTryDescriptors, "name", { value: "CSSPositionTryDescriptors" });
   CSSPositionTryDescriptors.prototype = Object.create(g.CSSStyleDeclaration.prototype, { constructor: { value: CSSPositionTryDescriptors, writable: true, configurable: true } });
   Object.defineProperty(g, "CSSPositionTryDescriptors", { value: CSSPositionTryDescriptors, writable: true, configurable: true });
+  // CSSFunctionDescriptors: an @function's local variables and result.
+  var CSSFunctionDescriptors = function () { throw new TypeError("Illegal constructor"); };
+  Object.defineProperty(CSSFunctionDescriptors, "name", { value: "CSSFunctionDescriptors" });
+  CSSFunctionDescriptors.prototype = Object.create(g.CSSStyleDeclaration.prototype, { constructor: { value: CSSFunctionDescriptors, writable: true, configurable: true } });
+  Object.defineProperty(CSSFunctionDescriptors.prototype, "result", { configurable: true, enumerable: true,
+    get: { result() { return this.getPropertyValue("result"); } }.result, set: { result(v) { this.setProperty("result", v); } }.result });
+  Object.defineProperty(g, "CSSFunctionDescriptors", { value: CSSFunctionDescriptors, writable: true, configurable: true });
   function ruleStyle(body, r, check) {
-    return host.styleDecl(body, check !== false, function () { ruleChanged(r); }, r);
+    return host.styleDecl(body, typeof check === "string" ? check : check !== false, function () { ruleChanged(r); }, r);
   }
   // splitBody: a nested context's block (a style rule's, or a group
   // rule's within one) in order: runs of declarations ({decls}) and
@@ -386,10 +397,13 @@
       var last = out[out.length - 1];
       if (last && last.decls !== undefined) last.decls += " " + t; else out.push({ decls: t });
     }
-    for (var i = 0; i < body.length; i++) {
+    for (var i = 0, open = 0; i < body.length; i++) {
       var c = body[i];
       if (q) { if (c === "\\") i++; else if (c === q) q = null; continue; }
       if (c === '"' || c === "'") q = c;
+      // (a {} in parentheses, or a custom property's value, isn't a rule)
+      else if (depth === 0 && (c === "(" || c === "[" || c === "{" && (open > 0 || /^\s*--[-\w]*\s*:/.test(body.slice(start, i))))) open++;
+      else if (open > 0) { if (c === ")" || c === "]" || c === "}") open--; }
       else if (c === "/" && body[i + 1] === "*") { var e = body.indexOf("*/", i + 2); i = e < 0 ? body.length : e + 1; }
       else if (c === "{") depth++;
       else if (c === "}" && depth > 0 && --depth === 0) { out.push({ rule: body.slice(start, i + 1).trim() }); start = i + 1; }
@@ -419,6 +433,7 @@
       return "@keyframes " + r.name + " { \n" + r.cssRules.map(function (k) { return "  " + k.cssText + "\n"; }).join("") + "}";
     }
     if (r instanceof CSSPageRule) return "@page " + (r.selectorText ? r.selectorText + " " : "") + "{ " + (r.style.cssText ? r.style.cssText + " " : "") + "}";
+    if (r instanceof CSSFunctionRule) return ruleText0(r, true);
     if (r instanceof CSSGroupingRule) {
       if (r[$$shown] === undefined) r[$$shown] = ruleText0(r, true);
       return r[$$shown];
@@ -426,7 +441,7 @@
     return ruleText(r);
   }
   function ruleText(r) {
-    if (r instanceof CSSNestedDeclarations) return r.cssText;
+    if (r instanceof CSSNestedDeclarations || r instanceof CSSFunctionDeclarations) return r.cssText;
     if (r[$$src] !== null) return r[$$src];
     if (r[$$cache] === undefined) r[$$cache] = ruleText0(r);
     return r[$$cache];
@@ -436,6 +451,7 @@
     var lines = [], decls = r.style ? r.style.cssText : "";
     var head = r instanceof CSSStyleRule ? r.selectorText : r[$$head];
     var style = r instanceof CSSStyleRule;
+    if (r instanceof CSSFunctionRule) return head + " { " + r.cssRules.map(function (k) { return (shown ? k.cssText : ruleText(k)) + " "; }).join("") + "}";
     if (r instanceof CSSPositionTryRule) return "@position-try " + r.name + " { " + (decls ? decls + " " : "") + "}";
     if (!(r.cssRules && r.cssRules.length)) return style ? head + " { " + (decls ? decls + " " : "") + "}" : head + " {\n}";
     if (decls) lines.push(decls);
@@ -487,9 +503,10 @@
     };
   }
   function nestedDecls(text, sheet, parent) {
-    var r = Object.create(CSSNestedDeclarations.prototype);
+    var fn = parent && parent[$$fn], r = Object.create((fn ? CSSFunctionDeclarations : CSSNestedDeclarations).prototype);
     r.parentStyleSheet = sheet; r.parentRule = parent;
-    r.style = ruleStyle(text, r);
+    r.style = ruleStyle(text, r, fn ? "function" : undefined);
+    if (fn) Object.setPrototypeOf(r.style, CSSFunctionDescriptors.prototype);
     Object.defineProperty(r, "cssText", { configurable: true, enumerable: true, get: function () { return r.style.cssText; }, set: function () {} });
     return r;
   }
@@ -501,11 +518,13 @@
   }
   // blockAt is where a rule's block starts (not a { in a string), or -1.
   function blockAt(text) {
-    for (var i = 0, q = null; i < text.length; i++) {
+    for (var i = 0, q = null, open = 0; i < text.length; i++) {
       var c = text[i];
       if (c === "\\") i++;
       else if (q) { if (c === q) q = null; }
       else if (c === '"' || c === "'") q = c;
+      else if (c === "(" || c === "[" || c === "{" && open > 0) open++;
+      else if (open > 0) { if (c === ")" || c === "]" || c === "}") open--; }
       else if (c === "{") return i;
     }
     return -1;
@@ -544,7 +563,7 @@
     var nest = !!parent && (parent instanceof CSSStyleRule || !!parent[$$nest]);
     var inDecls = nest || !!parent && !!parent[$$decls];
     var ok = function (kind, a, b) { return !host.ruleOK || host.ruleOK(kind, prelude, a, b); };
-    var nested = function (rule, decls) { rule[$$nest] = decls ? false : nest; rule[$$decls] = decls || inDecls; childRules(rule, body, sheet, decls || inDecls, false); };
+    var nested = function (rule, decls) { rule[$$nest] = decls ? false : nest; rule[$$decls] = decls || inDecls; if (parent && parent[$$fn]) rule[$$fn] = true; childRules(rule, body, sheet, decls || inDecls, false); };
     switch (name) {
       case "": {
         r = Object.create(CSSStyleRule.prototype); prelude = norm(prelude); r[$$sel] = nest ? nestSel(prelude) : prelude; r[$$nest] = nest;
@@ -602,6 +621,17 @@
         var vd = descriptors(body);
         r.navigation = vd.navigation || "";
         r.types = vd.types && vd.types !== "none" ? vd.types.split(" ") : [];
+        break;
+      }
+      case "function": {
+        var fh = host.functionHead && open >= 0 && !(parent && !(parent instanceof CSSGroupingRule)) ? host.functionHead(prelude) : null;
+        if (!fh) return null;
+        r = Object.create(CSSFunctionRule.prototype); r[$$fn] = true;
+        r.name = fh[0]; r.returnType = fh[2]; head = "@function " + fh[3];
+        def(r, "getParameters", function getParameters() {
+          return fh[1].map(function (p) { var o = { name: p[0], type: p[1] }; if (p[2] !== null) o.defaultValue = p[2]; return o; });
+        });
+        nested(r, true);
         break;
       }
       case "position-try":

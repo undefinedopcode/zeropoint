@@ -620,7 +620,7 @@ func viewLengths(ts []Token, env Env) []Token {
 			continue
 		}
 		u := strings.ToLower(t.Unit)
-		if len(u) == 3 && (u[0] == 's' || u[0] == 'l' || u[0] == 'd') {
+		if len(u) > 2 && u[1] == 'v' && (u[0] == 's' || u[0] == 'l' || u[0] == 'd') {
 			u = u[1:] // svw, lvw, dvw…: the viewport doesn't change here
 		}
 		var v float64

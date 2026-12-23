@@ -21,9 +21,11 @@ type styleSrc struct {
 	// only, if set, are the properties it takes (an @position-try
 	// rule's).
 	only func(string) bool
-	text string
-	blk  *style.Block
-	ok   bool
+	// plain: none may be !important (an @function's).
+	plain bool
+	text  string
+	blk   *style.Block
+	ok    bool
 }
 
 // inlineSrc is element n's style attribute.
@@ -59,9 +61,16 @@ func memSrc(text string, check bool, changed func(string)) styleSrc {
 
 func (s *styleSrc) block(e *scriptEnv) *style.Block {
 	if t := s.read(); !s.ok || t != s.text {
-		s.text, s.blk, s.ok = t, style.ParseBlock(t, s.valid(e)), true
+		s.text, s.blk, s.ok = t, s.parse(e, t), true
 	}
 	return s.blk
+}
+
+func (s *styleSrc) parse(e *scriptEnv, t string) *style.Block {
+	if s.plain {
+		t = style.PlainDecls(t)
+	}
+	return style.ParseBlock(t, s.valid(e))
 }
 
 // commit writes the block back as its text.
@@ -72,13 +81,19 @@ func (s *styleSrc) commit() {
 
 // setText replaces the declarations (cssText).
 func (s *styleSrc) setText(e *scriptEnv, t string) {
-	s.blk, s.ok = style.ParseBlock(t, s.valid(e)), true
+	s.blk, s.ok = s.parse(e, t), true
 	s.commit()
 }
 
 // set sets a property (an empty value removes it), as setProperty.
 func (s *styleSrc) set(e *scriptEnv, prop, value, prio string) {
 	b := s.block(e)
+	if prop == "" || prop == "--" || strings.TrimLeft(prop, " \t\r\n\f") != prop {
+		return // (no property's name)
+	}
+	if s.plain && prio == "important" {
+		return
+	}
 	if strings.TrimSpace(value) == "" {
 		if b.Get(prop) == "" && b.Priority(prop) == "" && !hasDecl(b, prop) {
 			return
@@ -109,16 +124,19 @@ func hasDecl(b *style.Block, prop string) bool {
 // valid is whether prop takes a value, as the page's styler parses it:
 // one it doesn't know is taken as it is (custom ones too).
 func (s *styleSrc) valid(e *scriptEnv) style.Valid {
+	only := s.only
 	if !s.check || e.d == nil || e.d.styler == nil {
+		if only != nil {
+			return func(prop string, _ []css.Token) bool { return only(prop) }
+		}
 		return nil
 	}
 	sty := e.d.styler
-	only := s.only
 	return func(prop string, v []css.Token) bool {
 		if only != nil && !only(prop) {
 			return false
 		}
-		if strings.HasPrefix(prop, "--") || !sty.Supports(prop, css.Tokenize("initial")) {
+		if strings.HasPrefix(prop, "--") || prop == "result" && only != nil || !sty.Supports(prop, css.Tokenize("initial")) {
 			return true
 		}
 		return sty.Supports(prop, v)

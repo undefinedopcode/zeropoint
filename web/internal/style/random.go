@@ -14,7 +14,6 @@ import (
 	"unsafe"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
-	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 )
 
 var randomSeed = maphash.MakeSeed()
@@ -132,7 +131,8 @@ func randomArgs(inner []css.Token, where string) (k randomKey, args [][]css.Toke
 }
 
 // base is the fraction (0 to 1, not 1) k is for element n.
-func (k randomKey) base(n *dom.Node) float64 {
+func (k randomKey) base(u *units) float64 {
+	n := u.el
 	var h maphash.Hash
 	h.SetSeed(randomSeed)
 	ptr := func(p unsafe.Pointer) {
@@ -144,6 +144,7 @@ func (k randomKey) base(n *dom.Node) float64 {
 		ptr(unsafe.Pointer(n.Doc()))
 		if k.element {
 			ptr(unsafe.Pointer(n))
+			h.WriteString(u.elKey)
 		}
 	}
 	h.WriteString(k.name)
@@ -170,7 +171,7 @@ func (p *mathParser) random(inner []css.Token, where string) (*expr, bool) {
 			return nil, false
 		}
 	} else {
-		base = &expr{op: 'v', v: val{kind: kNumber, n: k.base(p.u.el)}}
+		base = &expr{op: 'v', v: val{kind: kNumber, n: k.base(p.u)}}
 		p.u.random = true
 	}
 	es := []*expr{base}

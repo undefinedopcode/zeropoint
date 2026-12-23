@@ -1279,6 +1279,7 @@ func reapply(dst, src *Style, p string) {
 
 // Frames are a @keyframes rule's declarations, checked, for Keyframe.
 type Frames struct {
+	tree    *dom.Node // the shadow tree they're from (nil: the document)
 	Offsets [][]float64
 	// Named are those along a view timeline (HasNamed: there are some).
 	Named    [][]css.NamedOffset
@@ -1387,7 +1388,7 @@ type kfMatch struct {
 func (st *Styler) Keyframe(n *dom.Node, f *Frames, i int) *Style {
 	es := st.kfMatched(n)
 	for j := range f.decls[i] {
-		es = append(es, entry{d: &f.decls[i][j], origin: Author, rank: 3, layer: 1 << 20, order: 1<<30 + j})
+		es = append(es, entry{d: &f.decls[i][j], origin: Author, rank: 3, tree: f.tree, layer: 1 << 20, order: 1<<30 + j})
 	}
 	sort.SliceStable(es, func(a, b int) bool { return less(&es[a], &es[b]) })
 	return st.over(n, es)

@@ -94,7 +94,7 @@ func (st *Styler) Restyles(old *Styler, doc *dom.Document) bool {
 	var any []cand              // (keyless: tried on every element)
 	frames := map[string]bool{} // @keyframes: what animates by them
 	for _, sh := range diff {
-		if len(sh.Imports) > 0 || len(sh.Layers) > 0 {
+		if len(sh.Imports) > 0 || len(sh.Layers) > 0 || len(sh.Functions) > 0 {
 			return false
 		}
 		for _, k := range sh.Keyframes {

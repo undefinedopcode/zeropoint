@@ -289,7 +289,7 @@ func (z *Zero) cssAnimFrames(d *zeroDoc, id int) []cssKeyframe {
 	if em == nil || em.base == nil {
 		return nil
 	}
-	if !m.framesFor(a) {
+	if !m.framesFor(c.n, a) {
 		return nil
 	}
 	type key struct {
@@ -366,16 +366,11 @@ func (z *Zero) cssAnimFrames(d *zeroDoc, id int) []cssKeyframe {
 
 // framesFor has a's keyframes ready to step; false if there are none of
 // its name.
-func (m *motion) framesFor(a *anim) bool {
+func (m *motion) framesFor(n *dom.Node, a *anim) bool {
 	if a.frames == nil {
-		k, ok := m.st.Keyframes[a.a.Name]
+		f, ok := m.st.FramesFor(n, a.a.Name, m.frames)
 		if !ok {
 			return false
-		}
-		f := m.frames[a.a.Name]
-		if f == nil {
-			f = m.st.Frames(k)
-			m.frames[a.a.Name] = f
 		}
 		a.frames, a.tracks = f, nil
 	}

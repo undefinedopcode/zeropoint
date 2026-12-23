@@ -16,6 +16,9 @@ import (
 // value time: var(), env(), if(), sibling-index(), sibling-count(), and
 // attr() with a type or unit (attr() for a string is content's own).
 func substFn(v []css.Token, i int) bool {
+	if dashedFn(v[i].Value) {
+		return true
+	}
 	switch v[i].Value {
 	case "var", "env", "if":
 		return true
@@ -45,6 +48,9 @@ func hasAttrFn(v []css.Token) bool {
 func perElement(v []css.Token) bool {
 	for _, t := range v {
 		if t.Kind == css.Function {
+			if dashedFn(t.Value) {
+				return true
+			}
 			switch t.Value {
 			case "attr", "sibling-index", "sibling-count", "random":
 				return true
@@ -66,6 +72,14 @@ type substCtx struct {
 	used bool
 	// taint: a condition went by an attribute.
 	taint bool
+	// saw: a value read had something of an attribute's.
+	saw bool
+	// tree is the tree the value being resolved is from (nil: the
+	// document), where custom functions are looked for; calls count those
+	// called, by property.
+	tree  *dom.Node
+	calls map[string]int
+	frame *fnFrame // the custom function's it's in
 	// g tracks what's being resolved.
 	g guard
 }
@@ -165,12 +179,16 @@ func (st *Styler) substFor(env *customEnv) *substCtx {
 	if env.n == nil {
 		return nil
 	}
-	return &substCtx{n: env.n, st: st, env: env, parent: st.customParent(env.parent.Custom), reg: st.regs}
+	return &substCtx{tree: st.treeOf(env.n), n: env.n, st: st, env: env, parent: st.customParent(env.parent.Custom), reg: st.regs}
 }
 
 // call substitutes function name(inner), if it's one of sx's: handled
 // says it was; ok that it has a value.
 func (sx *substCtx) call(name string, inner []css.Token, lookup func(string) ([]css.Token, bool), depth int) (val []css.Token, handled, ok bool) {
+	if dashedFn(name) {
+		v, ok := sx.callFn(name, inner, lookup, depth)
+		return v, true, ok
+	}
 	switch name {
 	case "sibling-index", "sibling-count":
 		if len(css.TrimWS(inner)) != 0 {
@@ -197,6 +215,7 @@ func (sx *substCtx) call(name string, inner []css.Token, lookup func(string) ([]
 		return []css.Token{{Kind: css.Number, Int: true, Num: float64(idx), Value: strconv.Itoa(idx)}}, true, true
 	case "attr":
 		v, ok := sx.attr(inner, lookup, depth)
+		sx.saw = sx.saw || tainted(v)
 		return v, true, ok
 	case "if":
 		v, ok := sx.ifFn(inner, lookup, depth)
@@ -426,7 +445,7 @@ func (sx *substCtx) holds(v []css.Token, lookup func(string) ([]css.Token, bool)
 	for _, t := range v {
 		switch t.Kind {
 		case css.Function:
-			if d == 0 && (t.Value == "var" || t.Value == "env" || t.Value == "attr" || t.Value == "if") {
+			if d == 0 && (t.Value == "var" || t.Value == "env" || t.Value == "attr" || t.Value == "if" || dashedFn(t.Value)) {
 				var ok bool
 				if v, ok = substituteWith(v, lookup, sx, depth+1); !ok {
 					return false
@@ -496,7 +515,7 @@ func (sx *substCtx) styleLeaf(in []css.Token, lookup func(string) ([]css.Token, 
 	}
 	if k := name(in); k != "" {
 		v, ok := get(k)
-		if r := sx.reg[k]; r != nil && r.has && ok {
+		if r := sx.regOf(k); r != nil && r.has && ok {
 			return -same(v, ok, r.initial, true)
 		}
 		return css.TriOf(ok)
@@ -526,11 +545,20 @@ func (sx *substCtx) styleLeaf(in []css.Token, lookup func(string) ([]css.Token, 
 				sx.taint = true
 			}
 			want = css.TrimWS(want)
-			r := sx.reg[k]
+			r := sx.regOf(k)
 			switch w := kw(want); w {
 			case "revert", "revert-layer", "revert-rule":
 				return css.False
 			case "inherit", "unset", "initial":
+				if f := sx.frame; f != nil && f.has(k) {
+					// (the function's parameters and variables have
+					// their caller's to inherit)
+					x := f.initial[k]
+					if w != "initial" {
+						x.v, x.ok = f.outer(k)
+					}
+					return same(got, ok, css.TrimWS(x.v), x.ok)
+				}
 				if w == "inherit" || w == "unset" && (r == nil || r.inherits) {
 					pv, pok := sx.parent.Get(k)
 					return same(got, ok, css.TrimWS(pv), pok)

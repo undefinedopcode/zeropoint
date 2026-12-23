@@ -359,7 +359,10 @@ func (t *tokenizer) identLike() Token {
 	}
 	if t.peek(0) == '(' {
 		t.read()
-		return Token{Kind: Function, Value: strings.ToLower(name)}
+		if !strings.HasPrefix(name, "--") {
+			name = strings.ToLower(name)
+		}
+		return Token{Kind: Function, Value: name}
 	}
 	return Token{Kind: Ident, Value: name}
 }

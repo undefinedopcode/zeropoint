@@ -3,6 +3,8 @@
 package web
 
 import (
+	"strings"
+
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
@@ -80,6 +82,10 @@ func (e *scriptEnv) rangeOps(host *js.Object) {
 		})
 		if c.Arg(1).String() == "position-try" {
 			st.src.only = css.PositionTryProp
+		}
+		if c.Arg(1).String() == "function" {
+			st.src.plain = true
+			st.src.only = func(p string) bool { return p == "result" || strings.HasPrefix(p, "--") }
 		}
 		return e.branded(vm.NewDynamicObject(st, nil), "CSSStyleDeclaration").Value()
 	})

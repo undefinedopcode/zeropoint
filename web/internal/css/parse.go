@@ -16,6 +16,8 @@ type Sheet struct {
 	Imports    []Import
 	FontFaces  []FontFace
 	Keyframes  []Keyframes
+	// Functions are the @function rules, in order.
+	Functions []CustomFunction
 	// PositionTry are the @position-try rules, in order.
 	PositionTry []PositionTry
 	// Layers are layer names in the order they were first named, which
@@ -233,7 +235,7 @@ func prelude(ts []Token, i int) (end int, isBlock bool) {
 		switch ts[j].Kind {
 		case Function, LParen, LBracket:
 			depth++
-		case RParen, RBracket:
+		case RParen, RBracket, RBrace:
 			depth = max(0, depth-1)
 		case LBrace:
 			if depth == 0 {
@@ -321,6 +323,12 @@ func (p *parser) block(ts []Token, c ctx, _ any) ([]Decl, []func()) {
 			continue
 		}
 		end, isBlock := prelude(ts, i)
+		if isBlock && strings.HasPrefix(ts[i].Value, "--") {
+			// (a custom property's value may have a {} in it)
+			if e := declEnd(ts, i); e > 0 {
+				end, isBlock = e, false
+			}
+		}
 		if isBlock {
 			// A nested style rule.
 			run = nil
@@ -407,7 +415,7 @@ func (p *parser) atRule(ts []Token, i int, c ctx) int {
 		p.begun = p.begun || isBlock || p.imported
 	case "namespace":
 		p.begun = true
-	case "media", "supports", "container", "scope", "starting-style", "property", "font-face", "position-try", "keyframes", "-webkit-keyframes",
+	case "media", "supports", "container", "scope", "starting-style", "property", "font-face", "position-try", "function", "keyframes", "-webkit-keyframes",
 		"page", "counter-style", "font-feature-values", "font-palette-values", "view-transition":
 		p.begun = p.begun || isBlock
 	}
@@ -477,6 +485,10 @@ func (p *parser) atRule(ts []Token, i int, c ctx) int {
 	case "property":
 		if isBlock && (c.parent == nil || isScopeSelf(c.parent)) && len(pre) == 1 && pre[0].Kind == Ident && len(pre[0].Value) > 2 && strings.HasPrefix(pre[0].Value, "--") {
 			p.sheet.Properties = append(p.sheet.Properties, property(pre[0].Value, body, c.media, c.layer))
+		}
+	case "function":
+		if isBlock && (c.parent == nil || isScopeSelf(c.parent)) && len(pre) > 0 {
+			p.sheet.Functions = append(p.sheet.Functions, CustomFunction{Prelude: pre, Body: p.functionBody(body, ctx{layer: -1}), Media: c.media, Layer: c.layer})
 		}
 	case "document", "-moz-document":
 		if isBlock {
@@ -767,7 +779,7 @@ func (p *parser) supportsCond(ts []Token) bool {
 		switch strings.ToLower(inner[0].Value) {
 		case "media", "supports", "container", "layer", "scope", "starting-style", "import", "font-face",
 			"keyframes", "namespace", "page", "property", "counter-style", "font-palette-values",
-			"position-try", "view-transition", "charset":
+			"position-try", "view-transition", "function", "charset":
 			return true
 		}
 		return false

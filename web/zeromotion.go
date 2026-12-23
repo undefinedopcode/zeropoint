@@ -28,7 +28,7 @@ type motion struct {
 	st      *style.Styler // the one frames are of
 	els     map[*dom.Node]*elMotion
 	pending []style.Change // styled since the last frame (Old nil: the first time)
-	frames  map[string]*style.Frames
+	frames  map[style.FramesKey]*style.Frames
 	// shared are keyframes' styles made, for elements alike: those
 	// sharing a style (the styler shares one only between elements with
 	// the same rules and the same parent style) and a parent's get the
@@ -169,21 +169,26 @@ func (z *Zero) motionOf(d *zeroDoc) *motion {
 		// keyframe): the element's own restyle, as the new styler styles
 		// everything again, drops them if its style changed.
 		old := m.st
-		m.st, m.frames, m.quiet = d.styler, map[string]*style.Frames{}, m.st != nil
+		m.st, m.frames, m.quiet = d.styler, map[style.FramesKey]*style.Frames{}, m.st != nil
 		m.shared = nil
 		for _, as := range m.scripts {
 			for _, sa := range as {
 				sa.a = anim{} // (its frames made again by the new styler)
 			}
 		}
-		for _, em := range m.els {
+		for n, em := range m.els {
 			for _, a := range em.anims {
-				name := a.a.Name
+				same := false
+				if old != nil && old.SameRegistered(d.styler) && !old.HasFunctions() && !d.styler.HasFunctions() {
+					was, _, _ := old.KeyframesFor(n, a.a.Name)
+					now, _, _ := d.styler.KeyframesFor(n, a.a.Name)
+					same = reflect.DeepEqual(was, now)
+				}
 				a.frames, a.tracks = nil, nil
 				if a.ctl != nil {
 					a.ctl.a = anim{}
 				}
-				if old == nil || !old.SameRegistered(d.styler) || !reflect.DeepEqual(old.Keyframes[name], d.styler.Keyframes[name]) {
+				if !same {
 					a.kf, a.kfBase, a.kfParent = nil, nil, nil
 				}
 			}
@@ -859,7 +864,7 @@ const motionFrame = time.Second / 60
 // whether it set them, and whether it is running (needs frames: not
 // ended, nor paused).
 func (z *Zero) animate(m *motion, n *dom.Node, a *anim, s *style.Style, now time.Time) (applied, running bool) {
-	if !m.framesFor(a) {
+	if !m.framesFor(n, a) {
 		return false, false
 	}
 	if a.ctl != nil {

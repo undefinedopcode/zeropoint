@@ -1,6 +1,7 @@
 package style
 
 import (
+	"fmt"
 	"net/url"
 	"reflect"
 	"slices"
@@ -51,6 +52,7 @@ type rule struct {
 	implicit  *dom.Node // the scoping root of an @scope that names none
 	starting  bool      // @starting-style's
 	base      *url.URL
+	tree      *dom.Node // the shadow tree it's from (nil: the document)
 	active    bool
 	// anc are hashes of what its selector's ancestors must have (the
 	// ancestor filter's).
@@ -72,8 +74,14 @@ type Styler struct {
 	// attrsRead are the attributes attr() has read (lower case), sibRead
 	// that sibling-index() or sibling-count() was: what goes by them.
 	attrsRead map[string]bool
-	sibRead   bool
-	regRoot   *Customs
+	// treeFrames are the shadow trees' @keyframes, and docFrames the
+	// document's (Keyframes has any tree's).
+	treeFrames map[*dom.Node]map[string]css.Keyframes
+	docFrames  map[string]css.Keyframes
+	// fns are the custom functions, by the tree they're defined in.
+	fns     map[*dom.Node]map[string]*fnRule
+	sibRead bool
+	regRoot *Customs
 	// forced are the custom properties of the element being computed, if
 	// not its cascade's (it animates some).
 	forced *Customs
@@ -477,6 +485,9 @@ func (st *Styler) build(sh *css.Sheet, origin Origin, base *url.URL, layer strin
 	for _, x := range sh.Keyframes {
 		cond(x.Media)
 	}
+	for _, x := range sh.Functions {
+		cond(x.Media)
+	}
 	for _, x := range sh.FontFaces {
 		cond(x.Media)
 	}
@@ -503,7 +514,7 @@ func (st *Styler) build(sh *css.Sheet, origin Origin, base *url.URL, layer strin
 		}
 		for _, sel := range sr.Selectors {
 			r := &rule{sel: sel, decls: decls, origin: origin, layer: li, order: next(), media: sr.Media,
-				container: sr.Container, scope: sr.Scope, starting: sr.Starting, base: base}
+				container: sr.Container, scope: sr.Scope, starting: sr.Starting, base: base, tree: scope}
 			if r.scope != nil && sh.Implicit {
 				r.implicit = st.implicitRoot(scope)
 			}
@@ -559,10 +570,31 @@ func (st *Styler) build(sh *css.Sheet, origin Origin, base *url.URL, layer strin
 			}
 		}
 	}
+	for _, f := range sh.Functions {
+		if holds(f.Media) {
+			st.addFn(f, scope, func(name string) bool {
+				return wins(fmt.Sprintf("@function %p ", scope), name, layerAt(f.Layer))
+			})
+		}
+	}
 	for _, k := range sh.Keyframes {
-		if holds(k.Media) && wins("@keyframes ", k.Name, layerAt(k.Layer)) {
+		if holds(k.Media) && wins(fmt.Sprintf("@keyframes %p ", scope), k.Name, layerAt(k.Layer)) {
 			k.Media, k.Layer = nil, 0
 			st.Keyframes[k.Name] = k
+			if scope != nil {
+				if st.treeFrames == nil {
+					st.treeFrames = map[*dom.Node]map[string]css.Keyframes{}
+				}
+				if st.treeFrames[scope] == nil {
+					st.treeFrames[scope] = map[string]css.Keyframes{}
+				}
+				st.treeFrames[scope][k.Name] = k
+			} else {
+				if st.docFrames == nil {
+					st.docFrames = map[string]css.Keyframes{}
+				}
+				st.docFrames[k.Name] = k
+			}
 		}
 	}
 	for _, pt := range sh.PositionTry {
@@ -631,6 +663,9 @@ func (st *Styler) prepare(in []css.Decl) []decl {
 		if hasSubst(d.Value) || d.Name != "content" && hasAttrFn(d.Value) {
 			if d.Name != "all" && expand(d.Name, css.Tokenize("initial"), "ltr") == nil {
 				continue // not a property we know
+			}
+			if !fnsOK(d.Value) {
+				continue
 			}
 			out = append(out, decl{name: d.Name, value: d.Value, important: d.Important, pending: true, perEl: perElement(d.Value)})
 			continue
@@ -708,10 +743,11 @@ type entry struct {
 	spec   css.Specificity
 	order  int
 	base   *url.URL
-	hops   int   // to its @scope's root (unscoped: none)
-	rule   *decl // its rule's first
-	start  bool  // @starting-style's
-	state  bool  // from a rule that asks for interactive state (:hover…)
+	tree   *dom.Node // the shadow tree it's from (nil: the document)
+	hops   int       // to its @scope's root (unscoped: none)
+	rule   *decl     // its rule's first
+	start  bool      // @starting-style's
+	state  bool      // from a rule that asks for interactive state (:hover…)
 	// own marks a declaration of the element's own (style attribute,
 	// presentational hint): its style isn't shared.
 	own bool
@@ -787,7 +823,7 @@ func (st *Styler) matched(n *dom.Node, pseudo string) []entry {
 				c = 2 - ctx
 			}
 			out = append(out, entry{d: d, origin: r.origin, rank: st.rank(r.origin, d.important), ctx: c,
-				layer: st.layerRank(r.layer, d.important, false), spec: r.sel.Spec, order: base + r.order, base: r.base,
+				layer: st.layerRank(r.layer, d.important, false), spec: r.sel.Spec, order: base + r.order, base: r.base, tree: r.tree,
 				state: r.sel.UsesState() || r.scope.UsesState(), hops: hops, start: r.starting, rule: &r.decls[0]})
 		}
 	}
@@ -853,14 +889,14 @@ func (st *Styler) matched(n *dom.Node, pseudo string) []entry {
 		for _, d := range hints(n) {
 			for _, cd := range st.prepare([]css.Decl{d}) {
 				cd := cd
-				out = append(out, entry{d: &cd, origin: Author, rank: st.rank(Author, false), ctx: 1, layer: st.layerRank(0, false, true), own: true, hops: unscoped})
+				out = append(out, entry{d: &cd, origin: Author, rank: st.rank(Author, false), ctx: 1, layer: st.layerRank(0, false, true), tree: own, own: true, hops: unscoped})
 			}
 		}
 		if src := n.InlineStyle(); src != "" {
 			for _, cd := range st.prepare(css.ParseDecls(src)) {
 				cd := cd
 				out = append(out, entry{d: &cd, origin: Author, rank: st.rank(Author, cd.important), ctx: 1, inline: true, base: st.docBase,
-					layer: st.layerRank(-1, cd.important, false), own: true, hops: unscoped})
+					layer: st.layerRank(-1, cd.important, false), tree: own, own: true, hops: unscoped})
 			}
 		}
 	}
@@ -1280,18 +1316,8 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 		if k := kw(v); !reverting(k) {
 			continue
 		}
-		j := len(es) - 1
-		for ; j >= 0 && es[j].d.name != name; j-- {
-		}
-		for k := kw(v); j >= 0 && (reverting(k)); k = kw(v) {
-			from := st.layerOf(&es[j])
-			for j--; j >= 0 && (es[j].d.name != name || from.reverted(st.layerOf(&es[j]), k)); j-- {
-			}
-			if j < 0 {
-				break
-			}
-			v = es[j].d.value
-		}
+		j := len(es)
+		v, j = st.revertTo(es, name, v, j)
 		if j < 0 {
 			delete(own, name) // (unset: the parent's)
 		} else {
@@ -1302,6 +1328,19 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 	if own != nil {
 		env = &customEnv{st: st, n: n, es: es, parent: parent, root: root}
 		env.sx = st.substFor(env)
+		if st.fns != nil && env.sx != nil {
+			for i := range es {
+				if d := es[i].d; strings.HasPrefix(d.name, "--") && (env.trees != nil || es[i].tree != env.sx.tree) {
+					if env.trees == nil {
+						env.trees = map[string]*dom.Node{}
+						for _, e := range es[:i] {
+							env.trees[e.d.name] = env.sx.tree
+						}
+					}
+					env.trees[d.name] = es[i].tree
+				}
+			}
+		}
 		s.Custom = st.customsOnce(own, st.customParent(parent.Custom), env)
 		fontCycle = env.cycle
 	}
@@ -1319,22 +1358,7 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 			break
 		}
 	}
-	wm := parent.WritingMode
-	for i := len(es) - 1; i >= 0; i-- {
-		if d := es[i].d; d.name == "writing-mode" || d.name == "-webkit-writing-mode" {
-			switch k := kw(d.value); k {
-			case "horizontal-tb", "vertical-rl", "vertical-lr", "sideways-rl", "sideways-lr":
-				wm = k
-			case "initial":
-				wm = "horizontal-tb"
-			case "tb", "tb-rl":
-				wm = "vertical-rl"
-			case "lr", "lr-tb", "rl", "rl-tb":
-				wm = "horizontal-tb"
-			}
-			break
-		}
-	}
+	wm := writingMode(es, parent)
 	if wm != "" && wm != "horizontal-tb" {
 		dir += "/" + wm // (logical properties map by it too)
 	}
@@ -1362,7 +1386,10 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 				env.lookup = s.Custom.Get
 				sx = st.substFor(env)
 			}
-			sx.env.prop = d.name
+			sx.env.prop, sx.tree, sx.env.fontAt = d.name, e.tree, 0
+			if d.name == "font-size" || d.name == "font" {
+				sx.env.fontAt = 1
+			}
 			v, ok := substitute(d.value, s.Custom, sx, 0)
 			if !ok || tainted(v) && fetchesTaint(v) {
 				for _, name := range longhandsOf(d.name, dir) {
@@ -1395,7 +1422,7 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 
 	c := &computer{s: s, parent: parent, root: root}
 	c.u = units{em: float64(parent.Font.Size), fu: st.fontUnits(&parent.Font, root), rem: float64(st.rootSize(root)), vw: st.env.Width / 100, vh: st.env.Height / 100}
-	c.u.el = n
+	c.u.el, c.u.upright = n, wm != "" && wm != "horizontal-tb"
 	c.u.cq = func() (float64, float64) { return st.containerUnits(n) }
 	// lh and rlh in font-size and line-height are the parent's (the
 	// initial values', for the root).
@@ -1701,6 +1728,24 @@ func longhandsOf(name, dir string) []string {
 
 // ------------------------------------------------------------ var() --
 
+// revertTo is what v, a revert keyword name has from the last of its
+// declarations before es[j], takes it back to, and where that is (-1:
+// nowhere).
+func (st *Styler) revertTo(es []entry, name string, v []css.Token, j int) ([]css.Token, int) {
+	for j--; j >= 0 && es[j].d.name != name; j-- {
+	}
+	for k := kw(v); j >= 0 && reverting(k); k = kw(v) {
+		from := st.layerOf(&es[j])
+		for j--; j >= 0 && (es[j].d.name != name || from.reverted(st.layerOf(&es[j]), k)); j-- {
+		}
+		if j < 0 {
+			break
+		}
+		v = es[j].d.value
+	}
+	return v, j
+}
+
 // customs computes custom properties: the parent's, with the element's
 // own, var() substituted. A cycle or a missing reference without a
 // fallback makes a property invalid (absent).
@@ -1823,8 +1868,28 @@ func (st *Styler) customs(own map[string][]css.Token, parent *Customs, env *cust
 		}
 		state[name] = 1
 		g.push(name)
+		if st.fns != nil {
+			tree, frame := sx.tree, sx.frame
+			defer func() { sx.tree, sx.frame = tree, frame }()
+			sx.frame = nil
+			if sx.tree = env.trees[name]; env.trees == nil {
+				sx.tree = st.treeOf(env.n)
+			}
+		}
 		rg := reg[name]
 		r, ok := substituteWith(v, func(ref string) ([]css.Token, bool) { return resolve(ref) }, env.sx, 0)
+		for j := len(env.es); ok && reverting(kw(r)) && hasSubst(v) && env.es != nil; {
+			// (as if it were written: back to what it was before)
+			var to []css.Token
+			if to, j = st.revertTo(env.es, name, r, j); j < 0 {
+				break
+			}
+			v = to
+			if env.trees != nil {
+				sx.tree = env.es[j].tree
+			}
+			r, ok = substituteWith(v, func(ref string) ([]css.Token, bool) { return resolve(ref) }, env.sx, 0)
+		}
 		ok = ok && !g.cyclic[name]
 		if ok && isWide(kw(r)) && hasSubstCustom(v) {
 			// (a keyword once substituted: as if it were written)
@@ -1999,4 +2064,78 @@ func boxProp(name string) bool {
 	return strings.HasPrefix(name, "background") || strings.HasPrefix(name, "border-") &&
 		!strings.HasPrefix(name, "border-collapse") && !strings.HasPrefix(name, "border-spacing") ||
 		name == "appearance"
+}
+
+// FramesFor are KeyframesFor's, ready to animate n.
+func (st *Styler) FramesFor(n *dom.Node, name string, made map[FramesKey]*Frames) (*Frames, bool) {
+	k, tree, ok := st.KeyframesFor(n, name)
+	if !ok {
+		return nil, false
+	}
+	key := FramesKey{tree, name}
+	f := made[key]
+	if f == nil {
+		f = st.Frames(k)
+		f.tree = tree
+		made[key] = f
+	}
+	return f, true
+}
+
+// FramesKey is which @keyframes: in tree, of a name.
+type FramesKey struct {
+	tree *dom.Node
+	name string
+}
+
+// HasFunctions says whether custom functions are defined.
+func (st *Styler) HasFunctions() bool { return st.fns != nil }
+
+// KeyframesFor are the @keyframes name is for n: its tree's, or those of
+// the nearest tree it's in; or else its own shadow tree's (whose :host
+// may have animated it). tree is where they're from.
+func (st *Styler) KeyframesFor(n *dom.Node, name string) (k css.Keyframes, tree *dom.Node, ok bool) {
+	if st.treeFrames == nil || n == nil {
+		k, ok = st.Keyframes[name]
+		return k, nil, ok
+	}
+	for t := dom.ShadowRootOf(n); t != nil; t = dom.ShadowRootOf(t.Host()) {
+		if k, ok = st.treeFrames[t][name]; ok {
+			return k, t, true
+		}
+		if t.Host() == nil {
+			break
+		}
+	}
+	if k, ok = st.docFrames[name]; ok {
+		return k, nil, true
+	}
+	if t := n.Shadow(); t != nil {
+		if k, ok = st.treeFrames[t][name]; ok {
+			return k, t, true
+		}
+	}
+	k, ok = st.Keyframes[name]
+	return k, nil, ok
+}
+
+// writingMode is the writing mode es give, over parent.
+func writingMode(es []entry, parent *Style) string {
+	wm := parent.WritingMode
+	for i := len(es) - 1; i >= 0; i-- {
+		if d := es[i].d; d.name == "writing-mode" || d.name == "-webkit-writing-mode" {
+			switch k := kw(d.value); k {
+			case "horizontal-tb", "vertical-rl", "vertical-lr", "sideways-rl", "sideways-lr":
+				wm = k
+			case "initial":
+				wm = "horizontal-tb"
+			case "tb", "tb-rl":
+				wm = "vertical-rl"
+			case "lr", "lr-tb", "rl", "rl-tb":
+				wm = "horizontal-tb"
+			}
+			break
+		}
+	}
+	return wm
 }
