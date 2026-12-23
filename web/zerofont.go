@@ -3,6 +3,7 @@ package web
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -68,6 +69,7 @@ type fontSet struct {
 
 type fontSrc struct {
 	url    string
+	local  string // an installed font's name, in place of url
 	format string
 }
 
@@ -94,6 +96,7 @@ type webFace struct {
 	key    string            // the rule, as written
 	script bool              // a script's, not a rule's
 	in     bool              // in document.fonts
+	under  bool              // a later face of the same family, weight, style and characters takes its place
 
 	state     int
 	sfnt      []byte
@@ -153,6 +156,19 @@ func (fs *fontSet) rules(rules []style.FontFaceRule, env css.Env) {
 		fs.faces = append(fs.faces, f)
 	}
 	fs.faces = append(fs.faces, scripts...)
+	last := map[string]bool{}
+	for i := len(fs.faces) - 1; i >= 0; i-- {
+		f := fs.faces[i]
+		k := fmt.Sprint(f.family, "\x00", f.weight, f.italic, f.stretch, f.rangeKey())
+		if under := last[k]; under != f.under {
+			f.under = under
+			if f.state == faceAdded {
+				fs.stale = true
+			}
+			fs.due.Store(true)
+		}
+		last[k] = true
+	}
 	for _, h := range had {
 		for _, f := range h {
 			fs.gone(f)
@@ -209,13 +225,16 @@ func trimWS(ts []css.Token) []css.Token {
 	return out
 }
 
-// parseFontSrc reads src: url(…) format(…), …; local() and formats the
+// parseFontSrc reads src: url(…) format(…), local(…), …; formats the
 // engine can't read are left out.
 func parseFontSrc(ts []css.Token, base *url.URL) []fontSrc {
 	var out []fontSrc
 	var cur fontSrc
-	inFormat, inURL, skip := false, false, false
+	inFormat, inURL, inLocal, skip := false, false, false, false
 	flush := func() {
+		if cur.local != "" {
+			out = append(out, fontSrc{local: cur.local})
+		}
 		if cur.url != "" && !skip && readableFont(cur) {
 			if base != nil {
 				if u, err := base.Parse(cur.url); err == nil {
@@ -237,11 +256,14 @@ func parseFontSrc(ts []css.Token, base *url.URL) []fontSrc {
 		case t.Kind == css.Function && strings.EqualFold(t.Value, "format"):
 			inFormat = true
 		case t.Kind == css.Function && strings.EqualFold(t.Value, "local"):
-			skip = true
+			inLocal = true
+		case inLocal && (t.Kind == css.String || t.Kind == css.Ident):
+			// (a name that isn't quoted is its words)
+			cur.local = strings.TrimSpace(cur.local + " " + t.Value)
 		case t.Kind == css.Function && strings.EqualFold(t.Value, "tech"):
 			skip = true // color fonts and the like: not yet
 		case t.Kind == css.RParen:
-			inFormat, inURL = false, false
+			inFormat, inURL, inLocal = false, false, false
 		case t.Kind == css.String && inURL:
 			cur.url = t.Value
 		case (t.Kind == css.String || t.Kind == css.Ident) && inFormat && cur.format == "":
@@ -483,6 +505,9 @@ func (fs *fontSet) loading() bool {
 func (f *webFace) srcKey() string {
 	var b strings.Builder
 	for _, s := range f.srcs {
+		if s.local != "" {
+			b.WriteString("local " + s.local)
+		}
 		b.WriteString(s.url + "\n")
 	}
 	return b.String()
@@ -495,6 +520,13 @@ func (z *Zero) fetchFont(fs *fontSet, ref *url.URL, faces []*webFace) {
 	defer cancel()
 	var sfnt []byte
 	for _, s := range faces[0].srcs {
+		if s.local != "" {
+			if sfnt = text.LocalFont(s.local); sfnt != nil && readsFont(sfnt) {
+				break
+			}
+			sfnt = nil
+			continue
+		}
 		b, err := fetchFontFile(ctx, z.fetch, s.url, ref)
 		if err != nil {
 			continue
@@ -575,7 +607,7 @@ func (z *Zero) addFonts(d *zeroDoc, ts *text.System) bool {
 		fs.drop(ts)
 	}
 	for _, f := range fs.faces {
-		if f.state != faceReady {
+		if f.state != faceReady || f.under {
 			continue
 		}
 		late := f.at.Sub(f.began)

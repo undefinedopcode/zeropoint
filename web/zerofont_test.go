@@ -149,7 +149,7 @@ func TestFontFaceRules(t *testing.T) {
 	if f == nil {
 		t.Fatal("no face")
 	}
-	if f.family != "ab" || len(f.srcs) != 1 || f.srcs[0].url != "https://e.com/css/a.ttf" || f.weight != [2]float32{700, 700} ||
+	if f.family != "ab" || len(f.srcs) != 2 || f.srcs[0].local != "A" || f.srcs[1].url != "https://e.com/css/a.ttf" || f.weight != [2]float32{700, 700} ||
 		!f.italic || f.stretch != 75 || f.display != "swap" || len(f.ranges) != 2 || f.ranges[1] != [2]rune{0x400, 0x4ff} {
 		t.Errorf("%+v", f)
 	}

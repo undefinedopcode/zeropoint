@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/undefinedopcode/zeropoint/internal/text"
 )
 
 // fontPage is a page with fonts to load.
@@ -101,6 +103,30 @@ func TestCloneDOMException(t *testing.T) {
 var w = new Worker(URL.createObjectURL(new Blob(["fonts.load('bogus').catch(function (e) { postMessage(e); })"])));
 w.onmessage = function (m) { var d = m.data; end = [c instanceof DOMException, c.name, c.message, c.code, d instanceof DOMException, d.name, d.message].join('|'); };</script>`)
 	if got, want := till(t, z, "end"), "true|NotFoundError|no such|8|true|SyntaxError|Could not resolve 'bogus' as a font."; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+// local() is an installed font, by its full name or its PostScript one
+// (how pages find which fonts there are).
+func TestFontFaceLocal(t *testing.T) {
+	name := ""
+	for _, n := range []string{"DejaVu Sans", "Arial", "Noto Sans Regular", "Helvetica"} {
+		if text.LocalFont(n) != nil {
+			name = n
+			break
+		}
+	}
+	if name == "" {
+		t.Skip("none of the fonts looked for is installed")
+	}
+	z := scripted(t, onePage(`<!doctype html><body><script>
+var log = [];
+Promise.allSettled(["`+name+`", "No Such Font"].map(function (n) {
+  return new FontFace(n, 'local("' + n + '")').load();
+})).then(function (r) { log = r.map(function (x) { return x.value ? x.value.status : x.reason.name; }); });
+</script>`), "https://e.com/")
+	if got, want := till(t, z, "log.join()"), "loaded,NetworkError"; got != want {
 		t.Errorf("got %s, want %s", got, want)
 	}
 }

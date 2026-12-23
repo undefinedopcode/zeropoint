@@ -37,7 +37,7 @@ func (f *webFace) describe(name, v string) bool {
 }
 
 // fontWide are the words no family's name is, unquoted.
-var fontWide = map[string]bool{"inherit": true, "initial": true, "unset": true, "revert": true, "revert-layer": true, "default": true,
+var fontWide = map[string]bool{"inherit": true, "initial": true, "unset": true, "revert": true, "revert-layer": true, "revert-rule": true, "default": true,
 	"serif": true, "sans-serif": true, "monospace": true, "cursive": true, "fantasy": true, "system-ui": true, "math": true,
 	"ui-serif": true, "ui-sans-serif": true, "ui-monospace": true, "ui-rounded": true, "emoji": true, "fangsong": true}
 
