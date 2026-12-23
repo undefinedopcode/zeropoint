@@ -1,5 +1,3 @@
-//go:build !sobek
-
 package web
 
 // Named access, the DOM's oldest shortcuts:

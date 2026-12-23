@@ -8,7 +8,7 @@ import (
 
 // engines are the engines whose kernels are all checked, and
 // benchmarked.
-var engines = []Engine{Fork{}, New{}}
+var engines = []Engine{New{}}
 
 func TestKernels(t *testing.T) {
 	for _, e := range engines {

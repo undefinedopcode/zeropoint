@@ -1,11 +1,8 @@
-//go:build !sobek
-
 package web
 
 import (
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 	"github.com/undefinedopcode/zeropoint/web/internal/wurl"
@@ -1995,9 +1992,6 @@ func (e *scriptEnv) navigateNav(s string, replace, quiet bool) {
 	z := e.z
 	e.post(func() { z.scriptNavigate(to, replace) })
 }
-
-// String renders an error for logs.
-func (d *domError) String() string { return fmt.Sprint(d.name, ": ", d.msg) }
 
 // clone is the HTML structured clone of v (structuredClone, history
 // state): a DataCloneError for what it can't copy, DOM nodes among them.

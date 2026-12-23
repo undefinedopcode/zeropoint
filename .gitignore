@@ -1,4 +1,4 @@
 /zeropoint-demo
 /bin/
 /.build/
-/web/internal/sobek/testdata/test262/
+/web/internal/js/test262/testdata/

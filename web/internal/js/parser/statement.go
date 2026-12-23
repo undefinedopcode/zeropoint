@@ -1580,8 +1580,7 @@ func (self *_parser) parseImportedBinding() *ast.Identifier {
 }
 
 func (self *_parser) parseBindingIdentifier() *ast.Identifier {
-	// FIXME: Ecma 262 defines yield and await as permitted binding identifier,
-	// but sobek does not support async/await nor generators yet?
+	// FIXME: Ecma 262 defines yield and await as permitted binding identifiers.
 	return self.parseIdentifier()
 }
 

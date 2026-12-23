@@ -102,8 +102,6 @@ type Zero struct {
 	doc                 *zeroDoc
 	effects             []zp.WebEffect
 	images              map[string]*zeroImage
-	// lazyImages wait for images not asked for yet (imageWhen)
-	lazyImages map[string][]func(w, h int, ok bool)
 	// corsImages are the images a crossorigin <img> may have (its server let
 	// it), and whether with credentials: got as CORS requests.
 	corsImages map[string]bool

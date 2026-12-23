@@ -1,5 +1,3 @@
-//go:build !sobek
-
 package web
 
 // Same-origin windows' objects, across runtimes. Each window has its own

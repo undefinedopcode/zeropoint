@@ -3,7 +3,6 @@ module github.com/undefinedopcode/zeropoint
 go 1.27.4
 
 require (
-	github.com/Masterminds/semver/v3 v3.5.0
 	github.com/alecthomas/chroma/v2 v2.24.1
 	github.com/andybalholm/brotli v1.1.1
 	github.com/creack/pty v1.1.24
@@ -13,7 +12,6 @@ require (
 	github.com/go-avkit/h265 v0.24.2
 	github.com/go-sourcemap/sourcemap v2.1.4+incompatible
 	github.com/go-text/typesetting v0.3.5
-	github.com/goccy/go-yaml v1.19.2
 	github.com/godbus/dbus/v5 v5.2.2
 	github.com/google/pprof v0.0.0-20261207092506-5fc685c84086
 	github.com/gtsteffaniak/go-vpx v1.0.1

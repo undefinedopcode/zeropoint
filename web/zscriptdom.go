@@ -1,5 +1,3 @@
-//go:build !sobek
-
 package web
 
 import (
@@ -408,10 +406,6 @@ func plainSelectors(cs []*css.Complex) bool {
 	}
 	return true
 }
-
-type domError struct{ name, msg string }
-
-func (d *domError) Error() string { return d.name + ": " + d.msg }
 
 // insert puts c in n before ref, as a script does (running any script it
 // brings, and noting the change).

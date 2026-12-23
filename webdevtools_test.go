@@ -54,29 +54,21 @@ setTimeout(function () { null.x; }, 0);
 	for _, l := range z.ConsoleSince(0) {
 		got = append(got, l.Level+"|"+l.Text+"|"+l.Source)
 	}
-	// Each line as either engine has it: a call where its ( is (sobek's)
-	// or its method's name (V8's, the js package's).
-	want := [][]string{
-		{"nav|Navigated to https://e.com/page.html|"},
-		// (an inline script's source: the page, as V8 names it, or "(inline)"
-		// with its lines counted from its start, as sobek)
-		{`log|hello {a: 1, b: (2) [1, 2]} <p id="p" class="a b">|page.html (inline):2:12`, `log|hello {a: 1, b: (2) [1, 2]} <p id="p" class="a b">|page.html (inline):2:9`, `log|hello {a: 1, b: (2) [1, 2]} <p id="p" class="a b">|page.html:2:12`, `log|hello {a: 1, b: (2) [1, 2]} <p id="p" class="a b">|page.html:2:9`},
-		{"warn|careful|page.html (inline):3:13", "warn|careful|page.html (inline):3:9", "warn|careful|page.html:3:13", "warn|careful|page.html:3:9"},
-		{"info|default: 1|page.html (inline):4:14", "info|default: 1|page.html (inline):4:9", "info|default: 1|page.html:4:14", "info|default: 1|page.html:4:9"},
-		{"info|default: 2|page.html (inline):4:31", "info|default: 2|page.html (inline):4:26", "info|default: 2|page.html:4:31", "info|default: 2|page.html:4:26"},
-		{"input|document.title + 1|"},
-		{`result|"Ducks1"|`},
-		{"error|Uncaught TypeError: Cannot read property 'x' of null", "error|Uncaught TypeError: Cannot read properties of null (reading 'x')"},
-		{"|page.html (inline):5:31", "|page.html:5:31"},
+	want := []string{
+		"nav|Navigated to https://e.com/page.html|",
+		`log|hello {a: 1, b: (2) [1, 2]} <p id="p" class="a b">|page.html:2:9`,
+		"warn|careful|page.html:3:9",
+		"info|default: 1|page.html:4:9",
+		"info|default: 2|page.html:4:26",
+		"input|document.title + 1|",
+		`result|"Ducks1"|`,
+		"error|Uncaught TypeError: Cannot read properties of null (reading 'x')",
+		"|page.html:5:31",
 	}
 	all := strings.Join(got, "\n")
-	for _, ws := range want {
-		found := false
-		for _, w := range ws {
-			found = found || strings.Contains(all, w)
-		}
-		if !found {
-			t.Errorf("the console lacks %q; it has:\n%s", ws[0], all)
+	for _, w := range want {
+		if !strings.Contains(all, w) {
+			t.Errorf("the console lacks %q; it has:\n%s", w, all)
 		}
 	}
 	if h.Text("dev.prompt") != "" {

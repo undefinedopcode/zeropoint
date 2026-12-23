@@ -11,12 +11,11 @@ import (
 	"time"
 )
 
-const root = "../../sobek/testdata/test262"
+const root = "testdata/test262"
 
 // TestES5Language runs the ES5-era tests of test/language (those with
-// an es5id) on the fork and the new engine, and compares them by
-// directory. Set ZP_TEST262=1 to run it; ZP_TEST262_OUT=dir writes the
-// comparison and the new engine's failures there. ZP_TEST262_DIRS=a,b
+// an es5id) and counts them by directory. Set ZP_TEST262=1 to run it;
+// ZP_TEST262_OUT=dir writes the counts and the failures there. ZP_TEST262_DIRS=a,b
 // runs every test in those directories (relative to the test262 root)
 // instead, ES5-era or not.
 func TestES5Language(t *testing.T) {
@@ -58,53 +57,34 @@ func TestES5Language(t *testing.T) {
 		tests = keep
 	}
 	n := runtime.GOMAXPROCS(0)
-	fork := r.RunAll(forkEngine{}, tests, n)
-	nw := r.RunAll(newEngine{}, tests, n)
-	fd, nd := ByDir(fork), ByDir(nw)
+	results := r.RunAll(newEngine{}, tests, n)
+	by := ByDir(results)
 	var dirs []string
-	for d := range fd {
+	for d := range by {
 		dirs = append(dirs, d)
 	}
 	sort.Strings(dirs)
 	var b strings.Builder
-	var ft, nt Tally
-	behind := 0
-	fmt.Fprintf(&b, "# ES5-era test262 language tests (es5id): passes, fork vs new\n# fork\tnew\tnew unsupported\tdirectory\n")
+	var sum Tally
+	b.WriteString("# passes\tfails\tunsupported\tdirectory\n")
 	for _, d := range dirs {
-		f, x := fd[d], nd[d]
-		fmt.Fprintf(&b, "%d\t%d\t%d\t%s\n", f.Pass, x.Pass, x.Unsup, strings.TrimPrefix(d, "test/language/"))
-		ft.Pass += f.Pass
-		ft.Fail += f.Fail
-		nt.Pass += x.Pass
-		nt.Fail += x.Fail
-		nt.Unsup += x.Unsup
-		if x.Pass < f.Pass {
-			behind++
-		}
+		x := by[d]
+		fmt.Fprintf(&b, "%d\t%d\t%d\t%s\n", x.Pass, x.Fail, x.Unsup, strings.TrimPrefix(d, "test/language/"))
+		sum.Pass += x.Pass
+		sum.Fail += x.Fail
+		sum.Unsup += x.Unsup
 	}
-	summary := fmt.Sprintf("%d tests: fork %d pass, %d fail; new %d pass, %d fail (%d unsupported); new behind in %d of %d directories",
-		len(tests), ft.Pass, ft.Fail, nt.Pass, nt.Fail, nt.Unsup, behind, len(dirs))
+	summary := fmt.Sprintf("%d tests: %d pass, %d fail (%d unsupported)", len(tests), sum.Pass, sum.Fail, sum.Unsup)
 	t.Log(summary)
 	if out := os.Getenv("ZP_TEST262_OUT"); out != "" {
 		os.MkdirAll(out, 0o755)
-		os.WriteFile(filepath.Join(out, "compare.txt"), []byte("# "+summary+"\n"+b.String()), 0o644)
+		os.WriteFile(filepath.Join(out, "dirs.txt"), []byte("# "+summary+"\n"+b.String()), 0o644)
 		var fails strings.Builder
-		for i, res := range nw {
+		for _, res := range results {
 			if !res.Pass && res.Skip == "" {
-				mark := ""
-				if fork[i].Pass {
-					mark = " [fork passes]"
-				}
-				fmt.Fprintf(&fails, "%s%s\n\t%s\n", res.Path, mark, res.Error)
+				fmt.Fprintf(&fails, "%s\n\t%s\n", res.Path, res.Error)
 			}
 		}
-		os.WriteFile(filepath.Join(out, "new-failures.txt"), []byte(fails.String()), 0o644)
-		var ff strings.Builder
-		for _, res := range fork {
-			if !res.Pass && res.Skip == "" {
-				fmt.Fprintf(&ff, "%s\n\t%s\n", res.Path, res.Error)
-			}
-		}
-		os.WriteFile(filepath.Join(out, "fork-failures.txt"), []byte(ff.String()), 0o644)
+		os.WriteFile(filepath.Join(out, "failures.txt"), []byte(fails.String()), 0o644)
 	}
 }

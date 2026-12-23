@@ -1,8 +1,6 @@
 // Command zpbrowse is a small web browser on zeropoint's own engine, for
 // trying pages by hand: an address bar, back, forward and reload, the
-// devtools (F12), and the link under the pointer in a status line. Built
-// with -tags sobek, pages' scripts run on sobek instead of zeropoint's
-// own engine (the status line says which).
+// devtools (F12), and the link under the pointer in a status line.
 //
 //	zpbrowse [-nojs] [-dark] [-devtools] [-shot out.png] [URL-or-path]
 //
@@ -212,9 +210,9 @@ func (b *browser) load(u string) {
 // show puts the window's tree up as the state stands.
 func (b *browser) show() {
 	t := &b.t
-	title := "zpbrowse (" + jsEngine + ")"
+	title := "zpbrowse"
 	if os.Getenv("ZP_PAGE_THREAD") == "1" {
-		title = "zpbrowse (" + jsEngine + ", page thread)"
+		title = "zpbrowse (page thread)"
 	}
 	if b.title != "" {
 		title = b.title + " – " + title
@@ -243,7 +241,7 @@ func (b *browser) show() {
 	b.win.Show(zp.Col(
 		bar,
 		page.Grow(1),
-		zp.Row(zp.Text(status).Fg(t.TextDim).Size(12), zp.Spacer(), zp.Text("JS: "+jsEngine).Fg(t.TextDim).Size(12)).Padding(3, 8),
+		zp.Row(zp.Text(status).Fg(t.TextDim).Size(12), zp.Spacer()).Padding(3, 8),
 	).ID("root").Grow(1))
 }
 

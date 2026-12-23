@@ -2,7 +2,7 @@
 // so the new engine can be compared with the fork on the same tests,
 // harness and rules.
 //
-// The tests are the fork's checkout (web/internal/sobek/testdata/test262).
+// The tests are the checkout in testdata/test262.
 // A test runs in a fresh instance: the harness's assert.js and sta.js,
 // its includes, then the test, once sloppy and once strict unless its
 // flags say otherwise. It passes when every run does what it expects:

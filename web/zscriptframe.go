@@ -1,5 +1,3 @@
-//go:build !sobek
-
 package web
 
 // Windows and the messages between them (docs/iframe-design.md, phase

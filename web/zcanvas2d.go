@@ -1,5 +1,3 @@
-//go:build !sobek
-
 package web
 
 // CanvasRenderingContext2D's members, and CanvasGradient, CanvasPattern,

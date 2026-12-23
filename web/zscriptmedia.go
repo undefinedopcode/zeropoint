@@ -1,5 +1,3 @@
-//go:build !sobek
-
 package web
 
 // The host operations the prelude's HTMLMediaElement drives its player

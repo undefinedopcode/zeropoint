@@ -1,10 +1,8 @@
-//go:build !sobek
-
 package web
 
 import "testing"
 
-// What the new engine has that sobek's baseline doesn't: elements in no
+// Elements in no
 // namespace (|div finds them), and new Document() a Document.
 func TestDOMConformanceZero(t *testing.T) {
 	s := &site{pages: map[string]string{"https://i.test/": `<!doctype html><div id=p></div>`}}

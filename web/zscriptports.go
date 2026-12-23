@@ -1,5 +1,3 @@
-//go:build !sobek
-
 package web
 
 // MessagePorts and BroadcastChannels across runtimes (each window has

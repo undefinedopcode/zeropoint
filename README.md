@@ -28,8 +28,7 @@ go run ./cmd/zeropoint-demo
 
 To try web pages on zeropoint's own engine, `zpbrowse` is a small browser
 (address bar, back and forward, devtools on F12). Pages' scripts run on
-zeropoint's JavaScript engine (`web/internal/js`); `-tags sobek` builds them
-on sobek, the engine before it, while it's still kept:
+zeropoint's JavaScript engine (`web/internal/js`):
 
 ```sh
 go run ./cmd/zpbrowse https://example.com

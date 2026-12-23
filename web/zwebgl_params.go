@@ -1,4 +1,4 @@
-//go:build linux && !sobek
+//go:build linux
 
 package web
 

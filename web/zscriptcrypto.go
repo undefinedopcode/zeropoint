@@ -1,5 +1,3 @@
-//go:build !sobek
-
 package web
 
 // Web Crypto's glue: host.subtle, which does zscript_crypto.js's

@@ -609,8 +609,7 @@ web/                    web engines behind one interface: Engine, Fetcher, Histo
                         Back and Forward, follows <base> and meta refresh, and has a
                         reader view (Readability-style article finding). Scripts
                         (ZeroOptions.Scripts) run on zeropoint's own engine
-                        (web/internal/js, pure Go; -tags sobek builds them on sobek,
-                        the engine before it, for now): a DOM over the engine's own tree, events (capture,
+                        (web/internal/js, pure Go): a DOM over the engine's own tree, events (capture,
                         bubble, on<type>, default actions a page can prevent), timers
                         and requestAnimationFrame on the frame clock, fetch and XHR
                         through the Fetcher (CORS, no files), localStorage per origin,
@@ -643,13 +642,6 @@ web/                    web engines behind one interface: Engine, Fetcher, Histo
                         is the user's ($LANG, or NetFetcher.Languages), as are
                         navigator.languages and Accept-Language. TestIntlChrome
                         compares 9,000 cases with Chrome's results.
-                        sobek (with -tags sobek) is carried in-tree (web/internal/sobek;
-                        PATCHES.md lists the changes): async generators, regexp d and v flags,
-                        WeakRef and FinalizationRegistry on Go weak pointers (callbacks
-                        come as tasks), structuredClone (also history.state) in Go,
-                        and "." under the i flag compiled as a class (regexp2 takes
-                        ~13ms otherwise). The prelude adds Array.fromAsync. Missing:
-                        Atomics and SharedArrayBuffer (no threads to share with).
                         Light scripting: apps built by script are Backend B's
                         (ScriptHeavy says which). Web fonts: @font-face (TTF, OTF,
                         WOFF, WOFF2) fetched for the families and unicode-ranges a page

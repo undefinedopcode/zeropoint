@@ -108,11 +108,16 @@ multiplying ticks.
 the gamepads. `zero.go` appears in 99 commits this month, more than twice
 any other file in these packages.
 
-### 5. Two script engines
+### 5. Form controls are drawn over the picture, not in it
 
-`web` has 60 `_sobek.go` files, 23,000 lines. Changes to the pipeline that
-touch scripts are made twice. That isn't a rendering problem, but it taxes
-every step below.
+A page's text fields and buttons are the toolkit's own, painted by the
+window after the page's picture. They were also placed from a later or
+earlier moment than the picture, so they juddered as the page scrolled.
+That's fixed: a window frame now takes one frame of the page, and picture,
+controls, places and scrolling all come from it.
+
+What's left is that they're on top of everything: a fixed header doesn't
+cover a field scrolled under it, and `overflow: hidden` doesn't cut one.
 
 ## What to do
 
@@ -184,10 +189,12 @@ Do 1 first and measure. 2 and 3 may not be needed after it.
 
 ## To decide
 
-1. **Does the sobek build stay?** Dropping it, or freezing it where it is,
-   makes steps 3 and 4 noticeably smaller.
-2. **Is it worth pausing conformance work for steps 1 to 4?** Steps 1 to 3
-   can be mixed with it. Step 4 is better done in one go.
+1. **Is it worth pausing conformance work for steps 1 to 4?** Steps 1 to 3
+   can be mixed with it. Step 4 is better done in one go. (Decided: the
+   conformance work is finished first.)
+
+The build on the sobek engine, which doubled the work of every change that
+touched scripts, went on 2026-12-24.
 
 ## Not covered
 

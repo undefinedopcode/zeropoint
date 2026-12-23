@@ -1,5 +1,3 @@
-//go:build !sobek
-
 package web
 
 // IndexedDB's host calls (idbstore.go has the databases): host.idb(op,

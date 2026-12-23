@@ -1,6 +1,6 @@
 // Package bench runs JS benchmark kernels through any engine behind the
-// Engine interface, so a new engine can be measured against the fork
-// (web/internal/sobek) on the same code. Run them with
+// Engine interface, so engines can be measured on the same code. Run
+// them with
 //
 //	go test -bench . ./web/internal/js/bench
 //
@@ -28,7 +28,8 @@ type Engine interface {
 type Run func(n int) (string, error)
 
 // A Kernel is one benchmark: run(N) should take about a millisecond or
-// more on the fork, and returns Want, its checksum on the fork.
+// more on sobek (the engine before this one, which they were set by),
+// and returns Want, a checksum.
 type Kernel struct {
 	Name string // also its file, kernels/Name.js
 	N    int

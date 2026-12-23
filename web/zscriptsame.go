@@ -1,5 +1,3 @@
-//go:build !sobek
-
 package web
 
 // Same-origin documents (docs/iframe-design.md, phase 3). A page and its

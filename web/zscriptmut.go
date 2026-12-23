@@ -1,5 +1,3 @@
-//go:build !sobek
-
 package web
 
 // MutationObserver, as the DOM spec has it: registrations on nodes (kept

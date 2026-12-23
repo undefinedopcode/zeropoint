@@ -1,5 +1,3 @@
-//go:build !sobek
-
 package web
 
 // blob: URLs (URL.createObjectURL): a Blob's contents under a URL of its

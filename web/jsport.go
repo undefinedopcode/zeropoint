@@ -1,5 +1,3 @@
-//go:build !sobek
-
 package web
 
 import "github.com/undefinedopcode/zeropoint/web/internal/js"
@@ -91,20 +89,4 @@ func (e *scriptEnv) hostProxy(o *js.Object, get func(t *js.Object, k string) (js
 		})
 	}
 	return e.vm.NewProxy(o, h)
-}
-
-// jsonOf is JSON.stringify(o) (ok false if it throws or gives nothing).
-func jsonOf(o *js.Object) (s string, ok bool) {
-	r := o.Runtime()
-	ex := r.Try(func() {
-		f := r.Global().Get("JSON").Object()
-		if f == nil {
-			return
-		}
-		v, err := r.Call(f.Get("stringify"), f.Value(), o.Value())
-		if err == nil && v.IsString() {
-			s, ok = v.String(), true
-		}
-	})
-	return s, ok && ex == nil
 }

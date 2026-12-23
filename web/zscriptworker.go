@@ -1,5 +1,3 @@
-//go:build !sobek
-
 package web
 
 // Dedicated workers (new Worker(url)). Each is a runtime of its own, on a

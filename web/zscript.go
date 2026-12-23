@@ -1,5 +1,3 @@
-//go:build !sobek
-
 package web
 
 import (
@@ -26,10 +24,8 @@ import (
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 )
 
-// Scripts, on zeropoint's own JavaScript engine (web/internal/js; with
-// -tags sobek, the _sobek.go files run them on sobek, the engine before
-// it, until that goes). A document gets a scriptEnv when
-// it's shown whole; everything in it runs on the UI thread, from the
+// Scripts, on zeropoint's own JavaScript engine (web/internal/js).
+// A document gets a scriptEnv when it's shown whole; everything in it runs on the UI thread, from the
 // engine's layout, as tasks from a queue with a time budget per frame, so
 // a busy page can't hold the app up. Promise jobs (microtasks) run as
 // each task's call returns, as in browsers. Network replies, timers and the
@@ -165,7 +161,6 @@ type scriptEnv struct {
 	closed    bool
 
 	// UI thread only.
-	nodeSym    *js.SlotKey
 	wrappers   map[*dom.Node]*js.Object
 	protos     map[string]*js.Object
 	protoNames map[*js.Object]string // protos' keys, by prototype (sameMethod)
@@ -415,9 +410,6 @@ func envShell(z *Zero) *scriptEnv {
 		taskLimit: scriptTaskLimit, runLimit: scriptRunLimit, agent: &agent{envs: map[int]*scriptEnv{}}}
 }
 
-// scriptCallDepth is how deep pages' JS calls go.
-const scriptCallDepth = 10000
-
 // begin gives e its runtime, for d (on the thread it runs on).
 func (e *scriptEnv) begin(d *zeroDoc) {
 	z := e.z
@@ -426,9 +418,6 @@ func (e *scriptEnv) begin(d *zeroDoc) {
 	if e.worker == nil { // (a worker's goroutine isn't the UI's)
 		e.vm.SetYield(e.yielded)
 	}
-	// (Calls go as deep as a browser's, scriptCallDepth, about Chrome's,
-	// past which a RangeError: some scripts end a recursion by catching
-	// it. The engine's limit is that.)
 	// FinalizationRegistry callbacks come as tasks.
 	e.vm.SetFinalizationScheduler(func(job func() error) {
 		e.post(func() { e.guard("FinalizationRegistry callback", job) })
@@ -836,8 +825,6 @@ type spent struct {
 	n int
 	d time.Duration
 }
-
-func (s *spent) since(t time.Time) { s.n++; s.d += time.Since(t) }
 
 // spend counts the work begun at t in s, and as the engine's, not the
 // script's, for its time limit.

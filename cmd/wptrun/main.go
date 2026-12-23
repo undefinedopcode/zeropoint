@@ -1,5 +1,5 @@
 // Command wptrun runs web-platform-tests' testharness.js tests on
-// zeropoint's engine (or, built with -tags sobek, on sobek's) and says
+// zeropoint's engine and says
 // how many of their subtests pass, by directory.
 //
 // It needs a checkout of the tests (-wpt, with its MANIFEST.json: run

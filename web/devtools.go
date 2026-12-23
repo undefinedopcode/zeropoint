@@ -7,7 +7,6 @@ package web
 // events, and lays the page out with View.
 
 import (
-	"regexp"
 	"strings"
 	"time"
 
@@ -298,11 +297,7 @@ func consoleRow(t *zp.Theme, l ConsoleEntry) *zp.El {
 	return row.Tooltip(l.Time.Format(time.TimeOnly))
 }
 
-// stackPC is the program counter sobek puts after a stack frame's place.
-var stackPC = regexp.MustCompile(`(:\d+:\d+)\(\d+\)`)
-
-// tidyStack is a line's text without trailing blank lines, and its stack
-// frames without sobek's program counters ("app.js:3:9(12)").
+// tidyStack is a line's text without trailing blank lines.
 func tidyStack(s string) string {
-	return strings.TrimRight(stackPC.ReplaceAllString(s, "$1"), " \n\t")
+	return strings.TrimRight(s, " \n\t")
 }

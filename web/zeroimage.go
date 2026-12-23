@@ -105,22 +105,6 @@ func (z *Zero) imageThen(u string, f func(w, h int, ok bool)) {
 	z.mu.Unlock()
 }
 
-// imageWhen is imageThen for an image to load only when it's shown
-// (loading=lazy): it's not fetched for this.
-func (z *Zero) imageWhen(u string, f func(w, h int, ok bool)) {
-	z.mu.Lock()
-	if z.images[u] != nil {
-		z.mu.Unlock()
-		z.imageThen(u, f)
-		return
-	}
-	if z.lazyImages == nil {
-		z.lazyImages = map[string][]func(w, h int, ok bool){}
-	}
-	z.lazyImages[u] = append(z.lazyImages[u], f)
-	z.mu.Unlock()
-}
-
 // corsLet notes that the server lets a crossorigin <img> have the image at
 // u: one that couldn't be had without CORS is asked for again.
 func (z *Zero) corsLet(u string, cred bool) {

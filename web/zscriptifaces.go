@@ -1,5 +1,3 @@
-//go:build !sobek
-
 package web
 
 // More of the platform's interfaces, for objects the DOM hands out:
