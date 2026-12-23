@@ -35,6 +35,9 @@ type Length struct {
 	// pct marks a percentage that happens to be zero (0% is not 0px
 	// for flex-basis in an indefinite container).
 	pct bool
+	// sized marks a length written as a calc-size(), which blends with a
+	// keyword's size.
+	sized bool
 	// expr is a min(), max() or clamp() that mixes percentages and
 	// lengths, which can't be folded until the percentage's base is known.
 	expr *expr
@@ -241,6 +244,7 @@ const (
 	allowAuto
 	allowNone
 	allowContent // min-content, max-content, fit-content
+	allowBasis   // content, in a calc-size()
 	allowNeg
 	allowNormal
 	// unitless allows a plain number as pixels (quirks, SVG attributes).

@@ -938,12 +938,15 @@ func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 					clip = ly.Clip
 				}
 			}
-			if ly.Plus {
+			switch {
+			case ly.Plus:
 				C.gp_blend_plus()
+			case ly.In:
+				C.gp_blend_mask(1)
 			}
 			r.drawImageXform(parent, src, ly.Rect, ly.Rect, used, render.Radii{}, clip,
 				ly.Opacity, ly.Saturation, ly.Brightness, xf)
-			if ly.Plus {
+			if ly.Plus || ly.In {
 				C.gp_blend_mask(0)
 			}
 			if tmp != nil {

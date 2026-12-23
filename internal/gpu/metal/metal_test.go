@@ -98,6 +98,30 @@ func TestPerspective(t *testing.T) {
 	}
 }
 
+// A layer with In keeps what's before it only where it is.
+func TestIn(t *testing.T) {
+	r, err := New()
+	if err != nil {
+		t.Skip(err)
+	}
+	r.SetSurface(newLayer())
+	var l render.List
+	all := render.Rect{W: 40, H: 40}
+	group := l.BeginLayer(all)
+	l.AddQuad(render.Quad{Rect: all, Fill: render.Color{R: 1, A: 1}, Opacity: 1})
+	ly := l.BeginLayer(all)
+	l.AddQuad(render.Quad{Rect: render.Rect{W: 20, H: 40}, Fill: render.Color{A: 1}, Opacity: 1})
+	l.EndLayer(ly, 1)
+	l.Layers[ly].In = true
+	l.EndLayer(group, 1)
+	r.Draw(&l, nil, 40, 40)
+	in, out := r.ReadPixels(10, 20, 1, 1, 40), r.ReadPixels(30, 20, 1, 1, 40)
+	r.Present()
+	if len(in) < 4 || in[0] < 250 || in[3] < 250 || out[0] > 5 || out[3] > 5 {
+		t.Errorf("inside %v, want red; outside %v, want nothing", in, out)
+	}
+}
+
 // Layers with Plus are added to what's there: two halves of the same
 // opaque colour in a group make it whole.
 func TestPlus(t *testing.T) {

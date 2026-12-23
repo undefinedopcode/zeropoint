@@ -230,6 +230,10 @@ type Layer struct {
 	// (mix-blend-mode: plus-lighter), not over it: a cross-fade's two
 	// halves sum to what they have in common.
 	Plus bool
+	// In multiplies what's there by the group's alpha as it's composited,
+	// within Rect: what's drawn before it in the layer it's in is kept
+	// only where the group is.
+	In bool
 	// Mask, if not empty, multiplies the group by these images' alpha
 	// (where they're drawn, in window pixels; the rest is left as it
 	// is) before it's composited.

@@ -1095,7 +1095,7 @@ func Longhands(p string) []string {
 		p = a
 	}
 	if p == "background" {
-		return []string{"background-color"}
+		return []string{"background-color", "background-position-x", "background-position-y", "background-size"}
 	}
 	if sh, ok := shorthands[p]; ok {
 		var out []string
@@ -1122,7 +1122,7 @@ func Discretes(p string) []string {
 		if strings.HasPrefix(p, "animation") || strings.HasPrefix(p, "transition") {
 			return nil
 		}
-		return Longhands(p)
+		return slices.DeleteFunc(slices.Clone(Longhands(p)), func(l string) bool { return undirected[l] })
 	}
 	discretesOnce.Do(func() {
 		for n := range props {
@@ -1142,7 +1142,8 @@ var (
 	discretesOnce sync.Once
 	// undirected are the properties not animatable at all.
 	undirected = map[string]bool{"will-change": true, "direction": true, "unicode-bidi": true, "writing-mode": true, "contain": true,
-		"container-type": true, "container-name": true, "position-try-fallbacks": true, "view-transition-name": true}
+		"container-type": true, "container-name": true, "position-try-fallbacks": true, "view-transition-name": true,
+		"interpolate-size": true}
 )
 
 // Same says whether two styles have the same value of p.
@@ -1333,7 +1334,7 @@ func (st *Styler) Frames(k css.Keyframes) *Frames {
 					comp = &x
 				}
 			}
-			if d.Important || strings.HasPrefix(n, "animation") || strings.HasPrefix(n, "transition") {
+			if d.Important || strings.HasPrefix(n, "animation") || strings.HasPrefix(n, "transition") || n == "interpolate-size" {
 				continue
 			}
 			ds = append(ds, d)

@@ -170,3 +170,33 @@ func TestFlexPercentFieldGivesWay(t *testing.T) {
 		t.Errorf("auto width: %v wide, want its default", r[2])
 	}
 }
+
+// A flex-basis that's a keyword or a calc-size() is of the item's content
+// (or, for auto, of its width or height), as Chrome sizes it.
+func TestFlexBasisKeywords(t *testing.T) {
+	for _, c := range []struct {
+		dir, basis string
+		want       float32
+	}{
+		{"row", "min-content", 40}, {"row", "max-content", 80}, {"row", "auto", 25},
+		{"row", "calc-size(any, 57px)", 57}, {"row", "calc-size(max-content, 20%)", 40},
+		{"row", "calc-size(auto, size * 2)", 50},
+		{"column", "min-content", 30}, {"column", "calc-size(auto, size + 5px)", 55},
+		{"column", "calc-size(max-content, size * 2)", 60}, {"column", "calc-size(stretch, size / 2)", 100},
+	} {
+		size := "width: 25px"
+		if c.dir == "column" {
+			size = "height: 50px"
+		}
+		p, doc := lay(t, `<!doctype html><body style="margin:0"><div style="display:flex;width:200px;height:200px;flex-direction:`+c.dir+
+			`"><div id=t style="flex:0 0 auto;`+size+`;flex-basis:`+c.basis+`"><i style="float:left;width:40px;height:30px"></i><i style="float:left;width:40px;height:30px"></i></div></div>`, 800)
+		r := rect(t, p, doc, "t")
+		got := r[2]
+		if c.dir == "column" {
+			got = r[3]
+		}
+		if !near(got, c.want) {
+			t.Errorf("%s, flex-basis: %s: %v, want %v", c.dir, c.basis, got, c.want)
+		}
+	}
+}

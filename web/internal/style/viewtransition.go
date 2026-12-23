@@ -58,4 +58,5 @@ func init() {
 		}
 		return "", false
 	})
+	props["interpolate-size"].inherited = true
 }

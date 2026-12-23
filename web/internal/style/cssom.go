@@ -532,7 +532,11 @@ func (b *Block) shorthand(name string, lh []string, exact bool) (string, bool) {
 		}
 		return vals[0] + " " + vals[1], true
 	case "background-position", "mask-position":
-		return vals[0] + " " + vals[1], true
+		return positionsText(vals[0], vals[1])
+	case "background":
+		return backgroundText(func(l string) string { return vals[slices.Index(lh, l)] })
+	case "mask":
+		return maskText(func(l string) string { return vals[slices.Index(lh, l)] })
 	}
 	switch name {
 	case "border":

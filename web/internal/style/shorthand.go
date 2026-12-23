@@ -1,6 +1,7 @@
 package style
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
@@ -127,11 +128,27 @@ var aliases = map[string]string{
 	"-webkit-padding-start": "padding-inline-start", "-webkit-padding-end": "padding-inline-end",
 	"-webkit-padding-before": "padding-block-start", "-webkit-padding-after": "padding-block-end",
 	"-webkit-box-ordinal-group": "order", "-webkit-writing-mode": "writing-mode", "-webkit-aspect-ratio": "aspect-ratio",
+	"-webkit-background-clip": "background-clip", "-webkit-background-origin": "background-origin",
+	"-webkit-background-size": "background-size", "-webkit-border-top-left-radius": "border-top-left-radius",
+	"-webkit-border-top-right-radius": "border-top-right-radius", "-webkit-border-bottom-left-radius": "border-bottom-left-radius",
+	"-webkit-border-bottom-right-radius": "border-bottom-right-radius", "-webkit-opacity": "opacity",
+	"-webkit-border-after": "border-block-end", "-webkit-border-before": "border-block-start",
+	"-webkit-border-start": "border-inline-start", "-webkit-border-end": "border-inline-end",
+	"-webkit-app-region": "app-region", "-webkit-column-rule": "column-rule", "-webkit-column-rule-color": "column-rule-color",
+	"-webkit-column-rule-style": "column-rule-style", "-webkit-column-rule-width": "column-rule-width",
+	"-webkit-column-span": "column-span", "-webkit-column-width": "column-width",
+	"-webkit-column-break-after": "break-after", "-webkit-column-break-before": "break-before",
+	"-webkit-column-break-inside": "break-inside", "-webkit-hyphenate-character": "hyphenate-character",
+	"-webkit-logical-height": "height", "-webkit-logical-width": "width", "-webkit-max-logical-height": "max-height",
+	"-webkit-max-logical-width": "max-width", "-webkit-min-logical-height": "min-height", "-webkit-min-logical-width": "min-width",
+	"-webkit-mask-clip": "mask-clip", "-webkit-mask-origin": "mask-origin", "-webkit-mask-composite": "mask-composite",
+	"-webkit-print-color-adjust": "print-color-adjust", "-webkit-text-orientation": "text-orientation",
+	"-webkit-ruby-position": "ruby-position", "-webkit-line-break": "line-break",
 	"inline-size": "width", "block-size": "height", "min-inline-size": "min-width", "min-block-size": "min-height",
 	"max-inline-size": "max-width", "max-block-size": "max-height",
 	"overflow-inline": "overflow-x", "overflow-block": "overflow-y",
 	"-webkit-text-size-adjust": "", "text-size-adjust": "", "-ms-text-size-adjust": "", "-moz-text-size-adjust": "",
-	"-webkit-font-smoothing": "", "-moz-osx-font-smoothing": "", "text-rendering": "", "-webkit-tap-highlight-color": "",
+	"-moz-osx-font-smoothing": "", "text-rendering": "", "-webkit-tap-highlight-color": "",
 }
 
 // expand turns a declaration into longhands: itself, or a shorthand's
@@ -143,6 +160,15 @@ func expand(name string, v []css.Token, dir string) []longhand {
 		// (in vertical writing, inline sizes are heights)
 		if a, ok := verticalSizes[name]; ok {
 			name = a
+		}
+	}
+	if name == "mask-position" {
+		// (three words are a position to -webkit-mask-position and the
+		// shorthand, but not to it)
+		for _, layer := range css.SplitTop(v, css.Comma) {
+			if len(words(layer)) == 3 {
+				return nil
+			}
 		}
 	}
 	if a, ok := aliases[name]; ok {
@@ -784,12 +810,24 @@ func init() {
 		}
 		return []longhand{{"mask-position-x", commaJoin(xs)}, {"mask-position-y", commaJoin(ys)}}
 	}}
-	// mask: background's syntax, near enough (mask-mode and the like are
-	// dropped as if colours).
-	shorthands["mask"] = shorthand{fixed("mask-image", "mask-position-x", "mask-position-y", "mask-size", "mask-repeat"), func(v []css.Token, n string) []longhand {
-		var out []longhand
-		for _, l := range expandBackground(v, n) {
+	// mask: background's syntax, and its own (maskParts).
+	shorthands["mask"] = shorthand{fixed("mask-image", "mask-position-x", "mask-position-y", "mask-size", "mask-repeat",
+		"mask-origin", "mask-clip", "mask-composite", "mask-mode"), func(v []css.Token, n string) []longhand {
+		v, more := maskParts(v)
+		if v == nil {
+			return nil
+		}
+		bg := expandBackground(v, n)
+		if bg == nil {
+			return nil
+		}
+		out := more
+		for _, l := range bg {
 			switch l.name {
+			case "background-color":
+				if k := kw(l.value); k != "transparent" && k != "initial" {
+					return nil
+				}
 			case "background-image", "background-position-x", "background-position-y", "background-size", "background-repeat":
 				out = append(out, longhand{"mask" + strings.TrimPrefix(l.name, "background"), l.value})
 			}
@@ -888,7 +926,7 @@ func splitPosition(ws [][]css.Token) (x, y []css.Token, ok bool) {
 			case isY(k):
 				cur = &ys
 			case k == "center":
-				if xs == nil {
+				if xs == nil && !slices.ContainsFunc(ws, func(w []css.Token) bool { return isX(kw(w)) }) {
 					cur = &xs
 				} else {
 					cur = &ys
@@ -909,15 +947,16 @@ func splitPosition(ws [][]css.Token) (x, y []css.Token, ok bool) {
 	return nil, nil, false
 }
 
-func expandBackground(v []css.Token, _ string) []longhand {
+func expandBackground(v []css.Token, name string) []longhand {
 	layers := css.SplitTop(v, css.Comma)
 	cols := map[string][][]css.Token{}
 	color := css.Tokenize("transparent")
 	for li, layer := range layers {
 		ws := words(layer)
 		var img, posx, posy, size, repeat, attach []css.Token
-		var boxes [][]css.Token
+		var boxes, inks [][]css.Token
 		var pos [][]css.Token
+		placed, colored := -1, false // (where its position ends)
 		for i := 0; i < len(ws); i++ {
 			w := ws[i]
 			k := kw(w)
@@ -929,10 +968,15 @@ func expandBackground(v []css.Token, _ string) []longhand {
 				repeat = append(repeat, w...)
 			case k == "scroll" || k == "fixed" || k == "local":
 				attach = w
-			case k == "border-box" || k == "padding-box" || k == "content-box" || k == "text":
+			case k == "border-box" || k == "padding-box" || k == "content-box":
 				boxes = append(boxes, w)
+			case k == "text" || k == "border-area":
+				inks = append(inks, w)
 			case len(w) == 1 && w[0].Is('/'):
 				// A size follows the position.
+				if placed != i || size != nil {
+					return nil
+				}
 				var sz [][]css.Token
 				for i+1 < len(ws) && len(sz) < 2 {
 					n := ws[i+1]
@@ -951,12 +995,16 @@ func expandBackground(v []css.Token, _ string) []longhand {
 				}
 				size = join(sz)
 			case k == "left" || k == "right" || k == "top" || k == "bottom" || k == "center" || isLengthish(w):
-				pos = append(pos, w)
-			default:
-				if li != len(layers)-1 {
+				if pos != nil && placed != i {
 					return nil
 				}
-				color = w
+				pos = append(pos, w)
+				placed = i + 1
+			default:
+				if li != len(layers)-1 || colored && name == "background" {
+					return nil
+				}
+				color, colored = w, true
 			}
 		}
 		if pos != nil {
@@ -978,6 +1026,14 @@ func expandBackground(v []css.Token, _ string) []longhand {
 			origin, clip = boxes[0], boxes[0]
 		case 2:
 			origin, clip = boxes[0], boxes[1]
+		}
+		if len(inks) > 0 {
+			if len(boxes) > 1 {
+				return nil
+			}
+			if clip = join(inks); len(boxes) == 0 && (kw(inks[0]) == "border-area" || len(inks) > 1) {
+				origin = css.Tokenize("border-box")
+			}
 		}
 		cols["background-image"] = append(cols["background-image"], def(img, "none"))
 		cols["background-position-x"] = append(cols["background-position-x"], def(posx, "0%"))

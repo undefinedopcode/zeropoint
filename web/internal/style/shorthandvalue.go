@@ -1,6 +1,9 @@
 package style
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // ShorthandValue is shorthand p's computed value, from its longhands'
 // (val gives each's, as getComputedStyle does), for direction dir: as
@@ -36,8 +39,12 @@ func ShorthandValue(p, dir string, val func(longhand string) string) (string, bo
 		return synthesisValue(vals), true
 	case "page-break-before", "page-break-after", "page-break-inside":
 		return LegacyBreak(vals[0]), true
+	case "mask", "-webkit-mask":
+		return maskText(func(l string) string { return vals[slices.Index(parts, l)] })
+	case "column-rule", "border-block-start", "border-block-end", "border-inline-start", "border-inline-end":
+		return strings.Join(vals, " "), true
 	case "mask-position", "-webkit-mask-position":
-		return vals[0] + " " + vals[1], true
+		return positionsText(vals[0], vals[1])
 	case "-webkit-box-orient":
 		if strings.HasPrefix(vals[0], "column") {
 			return "vertical", true

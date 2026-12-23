@@ -305,9 +305,27 @@ func (l *Layout) itemStyle(c *Box, cw, ch float32, flex bool) zl.Style {
 			main = ch
 		}
 		switch b := s.FlexBasis; {
-		case b.Kind == style.MaxContent:
+		case b.IsCalcSize() && !b.OfSize():
+			// (what it's of doesn't matter)
+			if v, ok := b.CalcSize(0, main); ok {
+				add := ah
+				if flexColumn(c.Parent) {
+					add = av
+				}
+				st.Basis = zl.Length(v + add)
+			}
+		case !flexColumn(c.Parent) && c.Replaced == nil && (keyword(b) || b.IsAuto() && s.Width.IsCalcSize()):
+			st.Basis = zl.Length(l.basis(c, b, cw, room, ah))
+		case flexColumn(c.Parent) && c.Replaced == nil && (keyword(b) || b.IsAuto() && s.Height.IsCalcSize()):
+			st.Basis = zl.Length(l.basisDown(c, b, cw, ch, room, av))
+		case b.Kind == style.MinContent || b.Kind == style.MaxContent || b.Kind == style.FitContent:
+			// content: size from what's in it
 			st.Basis = zl.Auto
-			st.Size[0] = zl.Auto // content: size from what's in it
+			if flexColumn(c.Parent) {
+				st.Size[1] = zl.Auto
+			} else {
+				st.Size[0] = zl.Auto
+			}
 		case b.Kind == style.Fixed:
 			if b.HasPct() && main < 0 {
 				st.Basis = zl.Auto
@@ -877,4 +895,69 @@ func (l *Layout) flexGridPreferred(b *Box) (mn, mx float32) {
 		}
 	}
 	return mn, max(mn, mx)
+}
+
+// basis is the flex base size (its border box's, add being what its
+// box-sizing box lacks of that) of c, a row's item whose flex-basis b is
+// a keyword or a calc-size(), or auto with a width that's one.
+func (l *Layout) basis(c *Box, b style.Length, cw, room, add float32) float32 {
+	if b.Kind != style.Auto {
+		return max(0, l.usedWidth(c, b, cw, room, false).Px) + add
+	}
+	// auto: its width, or what its content makes it.
+	_, w := l.preferred(c)
+	w += boxAdd(c, true)
+	switch v := c.Style.Width; {
+	case v.Kind == style.Auto:
+		if x, ok := v.CalcSize(w, cw); ok {
+			w = x
+		}
+	case keyword(v):
+		w = l.usedWidth(c, v, cw, room, false).Px
+	case !v.HasPct() || cw >= 0:
+		w = v.Resolve(cw)
+	}
+	if x, ok := b.CalcSize(w, cw); ok {
+		w = x
+	}
+	return max(0, w) + add
+}
+
+// basisDown is basis for a column's item, in ch of height (< 0: auto):
+// its content's height as wide as it'll be.
+func (l *Layout) basisDown(c *Box, b style.Length, cw, ch, room, add float32) float32 {
+	s := c.Style
+	w := room
+	switch v := l.usedWidth(c, s.Width, cw, room, true); {
+	case !v.IsAuto() && definite(v, cw):
+		w = v.Resolve(cw) - boxAdd(c, true)
+	case cw < 0 || !stretchedIn(c.Parent, c, 1, 3):
+		w = l.fitWidth(c, cw, room)
+	}
+	own := boxAdd(c, false)
+	nat := l.contentHeight(c, max(0, w), cw, ch) + own
+	// of is what v makes of size, what auto comes to for it.
+	of := func(v style.Length, size float32) float32 {
+		switch {
+		case v.Kind == style.Stretch:
+			u := usedHeight(c, style.Length{Kind: style.Stretch}, ch)
+			if u.IsAuto() {
+				return nat
+			}
+			size = u.Px
+		case v.Kind != style.Auto && keyword(v):
+			size = nat
+		case !keyword(v) && definite(v, ch):
+			return v.Resolve(ch)
+		}
+		if x, ok := v.CalcSize(size, ch); ok {
+			return x
+		}
+		return size
+	}
+	h := nat
+	if b.Kind == style.Auto {
+		h = of(s.Height, nat)
+	}
+	return max(0, of(b, h)) + add
 }

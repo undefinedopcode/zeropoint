@@ -33,11 +33,14 @@ func (u *units) calcSize(ts []css.Token, o lengthOpts) (Length, bool) {
 		if k == "auto" && o&allowAuto == 0 {
 			return Length{}, false // (max-width's and the like: no auto)
 		}
+		if k == "content" && o&allowBasis == 0 {
+			return Length{}, false
+		}
 		b, bText = Length{Kind: Auto}, k
 		switch k {
 		case "min-content":
 			b.Kind = MinContent
-		case "max-content":
+		case "max-content", "content":
 			b.Kind = MaxContent
 		case "fit-content":
 			b.Kind = FitContent
@@ -53,7 +56,7 @@ func (u *units) calcSize(ts []css.Token, o lengthOpts) (Length, bool) {
 			b, bText = l, l.String()
 		} else {
 			l, ok := u.parseLength(basis, allowPct)
-			if !ok || l.Kind != Fixed {
+			if !ok || l.Kind != Fixed || basis[0].Kind == css.Number {
 				return Length{}, false
 			}
 			b, bText = l, l.String()
@@ -73,6 +76,9 @@ func (u *units) calcSize(ts []css.Token, o lengthOpts) (Length, bool) {
 		size = &expr{op: 'v', v: val{kind: kLength, px: float64(b.Px), pct: float64(b.Pct)}}
 	}
 	p := &mathParser{u: u, size: size}
+	if len(calc) == 1 && calc[0].Kind == css.Number {
+		return Length{}, false // (0 is no length here)
+	}
 	e, ok := p.sum(calc)
 	if !ok || e.kind() != kLength {
 		if v, fok := e.foldOK(ok); !fok || v.kind != kNumber || v.n != 0 {
@@ -84,7 +90,7 @@ func (u *units) calcSize(ts []css.Token, o lengthOpts) (Length, bool) {
 	if b.Kind == Fixed && b.expr == nil && b.Pct == 0 {
 		// size is the length: the calculation's value.
 		if v, ok := e.fold(); ok && v.pct == 0 {
-			return Px(max(0, float32(v.px))), true
+			return Length{Px: max(0, float32(v.px)), sized: true}, true
 		}
 	}
 	b.expr = &expr{op: 'z', step: text, args: []*expr{e}}
@@ -152,3 +158,6 @@ func calcSizeText(ts []css.Token) (string, bool) {
 	}
 	return "calc-size(" + b + ", " + sizeTerms(css.TrimWS(parts[1])) + ")", b != ""
 }
+
+// OfSize says whether l, a calc-size(), depends on the size it's of.
+func (l Length) OfSize() bool { return l.IsCalcSize() && l.expr.args[0].hasSize() }

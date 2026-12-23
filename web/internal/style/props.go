@@ -820,11 +820,11 @@ func init() {
 			slot := newSlot(name, false)
 			bgSaid[name] = true
 			part := strings.TrimPrefix(name, pre+"-")
-			reg(name, false, bgInitial["background"+strings.TrimPrefix(name, pre)], func(c *computer, v []css.Token) bool {
+			reg(name, false, bgFirst(name), func(c *computer, v []css.Token) bool {
 				parts := css.SplitTop(v, css.Comma)
-				if len(*get(c.s)) == 0 {
-					// No images: nothing to place, but the value's kept
-					// (as getComputedStyle has it).
+				if len(*get(c.s)) != len(parts) {
+					// Not one for each image: the value's kept (as
+					// getComputedStyle has it).
 					var out []string
 					for _, p := range parts {
 						var l BgLayer
@@ -834,6 +834,10 @@ func init() {
 						out = append(out, layers([]BgLayer{l}, part, name, ""))
 					}
 					c.s.Said[slot] = saidIntern(strings.Join(out, ", "))
+				} else {
+					c.s.Said[slot] = 0
+				}
+				if len(*get(c.s)) == 0 {
 					return true
 				}
 				// A copy: the slice may be the parent's.
@@ -844,7 +848,6 @@ func init() {
 					}
 				}
 				*get(c.s) = ls
-				c.s.Said[slot] = 0
 				return true
 			}, func(dst, src *Style) { *get(dst) = *get(src); dst.Said[slot] = src.Said[slot] })
 		}
@@ -865,11 +868,8 @@ func init() {
 				return true
 			}
 			var ls []Length
-			for _, t := range v {
-				if t.Kind == css.Whitespace {
-					continue
-				}
-				x, ok := c.u.parseLength([]css.Token{t}, allowPct|allowAuto)
+			for _, w := range words(css.TrimWS(v)) {
+				x, ok := c.u.parseLength(w, allowPct|allowAuto)
 				if !ok {
 					return false
 				}
@@ -889,68 +889,50 @@ func init() {
 			return true
 		})
 		bgList(pre+"-repeat", func(c *computer, l *BgLayer, v []css.Token) bool {
-			var ks []string
-			for _, t := range v {
-				if t.Kind == css.Ident {
-					ks = append(ks, strings.ToLower(t.Value))
-				}
-			}
-			switch {
-			case len(ks) == 1 && ks[0] == "repeat-x":
-				l.RepeatX, l.RepeatY = "repeat", "no-repeat"
-			case len(ks) == 1 && ks[0] == "repeat-y":
-				l.RepeatX, l.RepeatY = "no-repeat", "repeat"
-			case len(ks) == 1:
-				l.RepeatX, l.RepeatY = ks[0], ks[0]
-			case len(ks) == 2:
-				l.RepeatX, l.RepeatY = ks[0], ks[1]
-			default:
+			x, y, ok := bgRepeat(v)
+			l.RepeatX, l.RepeatY = x, y
+			return ok
+		})
+		if pre == "mask" {
+			bgList("mask-origin", func(c *computer, l *BgLayer, v []css.Token) (ok bool) {
+				l.Origin, ok = maskBox(v)
+				return ok && l.Origin != "no-clip"
+			})
+			bgList("mask-clip", func(c *computer, l *BgLayer, v []css.Token) (ok bool) {
+				l.Clip, ok = maskBox(v)
+				return ok
+			})
+			continue
+		}
+		bgList("background-attachment", func(c *computer, l *BgLayer, v []css.Token) (ok bool) {
+			l.Attachment, ok = bgAttachment(v)
+			return ok
+		})
+		bgList("background-origin", func(c *computer, l *BgLayer, v []css.Token) (ok bool) {
+			l.Origin, ok = bgOrigin(v)
+			return ok
+		})
+		bgList("background-clip", func(c *computer, l *BgLayer, v []css.Token) (ok bool) {
+			l.Clip, ok = bgClip(v)
+			return ok
+		})
+		// (and the last says where the colour goes)
+		clip := props["background-clip"]
+		apply, cp := clip.apply, clip.copy
+		clip.apply = func(c *computer, v []css.Token) bool {
+			if !apply(c, v) {
 				return false
 			}
-			return true
-		})
-	}
-	bgList := func(name string, one func(c *computer, l *BgLayer, v []css.Token) bool) {
-		reg(name, false, bgInitial[name], func(c *computer, v []css.Token) bool {
 			parts := css.SplitTop(v, css.Comma)
-			if len(c.s.Background.Layers) == 0 {
-				return true // no images: nothing to place
+			i := len(parts) - 1
+			if n := len(c.s.Background.Layers); n > 0 {
+				i = (n - 1) % len(parts)
 			}
-			// A copy: the slice may be the parent's.
-			ls := append([]BgLayer(nil), c.s.Background.Layers...)
-			for i := range ls {
-				if !one(c, &ls[i], parts[i%len(parts)]) {
-					return false
-				}
-			}
-			c.s.Background.Layers = ls
+			c.s.Background.Clip, _ = bgClip(parts[i])
 			return true
-		}, field(func(s *Style) *[]BgLayer { return &s.Background.Layers }))
+		}
+		clip.copy = func(dst, src *Style) { cp(dst, src); dst.Background.Clip = src.Background.Clip }
 	}
-	bgList("background-attachment", func(c *computer, l *BgLayer, v []css.Token) bool {
-		l.Attachment = kw(v)
-		return l.Attachment != ""
-	})
-	bgList("background-origin", func(c *computer, l *BgLayer, v []css.Token) bool {
-		l.Origin = kw(v)
-		return l.Origin != ""
-	})
-	reg("background-clip", false, "border-box", func(c *computer, v []css.Token) bool {
-		parts := css.SplitTop(v, css.Comma)
-		last := kw(parts[len(parts)-1])
-		if last == "" {
-			return false
-		}
-		c.s.Background.Clip = last
-		if len(c.s.Background.Layers) > 0 {
-			ls := append([]BgLayer(nil), c.s.Background.Layers...)
-			for i := range ls {
-				ls[i].Clip = kw(parts[i%len(parts)])
-			}
-			c.s.Background.Layers = ls
-		}
-		return true
-	}, field(func(s *Style) *string { return &s.Background.Clip }))
 	reg("box-shadow", false, "none", func(c *computer, v []css.Token) bool {
 		sh, ok := c.shadows(v, true)
 		if ok {
@@ -1059,7 +1041,7 @@ func init() {
 			c.s.FlexBasis = Length{Kind: MaxContent}
 			return true
 		}
-		return length(func(s *Style) *Length { return &s.FlexBasis }, allowPct|allowAuto|allowContent)(c, v)
+		return length(func(s *Style) *Length { return &s.FlexBasis }, allowPct|allowAuto|allowContent|allowBasis)(c, v)
 	}, field(func(s *Style) *Length { return &s.FlexBasis }))
 	reg("order", false, "0", func(c *computer, v []css.Token) bool {
 		n, ok := c.u.parseNumber(v)
@@ -1277,6 +1259,7 @@ func init() {
 var bgInitial = map[string]string{
 	"background-position-x": "0%", "background-position-y": "0%", "background-size": "auto",
 	"background-repeat": "repeat", "background-attachment": "scroll", "background-origin": "padding-box",
+	"background-clip": "border-box",
 }
 
 // layers is the background's layers, n of them, copied so the parent's
@@ -1484,22 +1467,28 @@ func (c *computer) shadows(v []css.Token, box bool) ([]Shadow, bool) {
 	for _, part := range css.SplitTop(v, css.Comma) {
 		sh := Shadow{Color: c.s.Color}
 		var ls []float32
-		colorSet := false
+		colorSet, after := false, false // (after: something's followed the lengths, which are together)
 		part = css.TrimWS(part)
 		for i := 0; i < len(part); i++ {
 			t := part[i]
 			switch {
 			case t.Kind == css.Whitespace:
 			case t.IsIdent("inset") && box:
-				sh.Inset = true
+				if sh.Inset {
+					return nil, false
+				}
+				sh.Inset, after = true, len(ls) > 0
 			case t.Kind == css.Dimension || t.Kind == css.Number && t.Num == 0 || t.Kind == css.Function && isMathFn(t.Value):
 				end := i + 1
 				if t.Kind == css.Function {
 					_, end = css.Block(part, i)
 				}
 				l, ok := c.u.parseLength(part[i:end], allowNeg)
-				if !ok {
+				if !ok || after {
 					return nil, false
+				}
+				if t.Kind == css.Function && len(ls) == 2 {
+					l.Px = max(0, l.Px) // (a calculated blur's kept in range)
 				}
 				ls = append(ls, l.Px)
 				i = end - 1
@@ -1512,7 +1501,7 @@ func (c *computer) shadows(v []css.Token, box bool) ([]Shadow, bool) {
 				if !ok || colorSet {
 					return nil, false
 				}
-				sh.Color, colorSet = col, true
+				sh.Color, colorSet, after = col, true, len(ls) > 0
 				i = end - 1
 			}
 		}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"math"
+	"strings"
 
 	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/internal/canvasx"
@@ -337,19 +338,117 @@ func edgeCorners(b *Box, c corners, which string) corners {
 }
 
 // background paints a box's background: its colour, then its images
-// from the bottom layer up.
-func (pt *painter) background(x, y, w, h float32, b *Box) {
+// from the bottom layer up. text paints the text in it, for a background
+// clipped to that.
+func (pt *painter) background(x, y, w, h float32, b *Box, text func()) {
 	bg := b.Style.Background
 	if bg.Color.A == 0 && len(bg.Layers) == 0 || w <= 0 || h <= 0 {
 		return
 	}
 	c := cornersOf(b, w, h)
 	if bg.Color.A > 0 {
-		cx, cy, cw, ch := edgeBox(b, x, y, w, h, bg.Clip)
-		pt.fillShape(cx, cy, cw, ch, edgeCorners(b, c, bg.Clip), bg.Color)
+		pt.clipped(x, y, w, h, b, bg.Clip, text, func() {
+			cx, cy, cw, ch := edgeBox(b, x, y, w, h, bg.Clip)
+			pt.fillShape(cx, cy, cw, ch, edgeCorners(b, c, bg.Clip), bg.Color)
+		})
 	}
 	for i := len(bg.Layers) - 1; i >= 0; i-- {
-		pt.bgLayer(&bg.Layers[i], b, x, y, w, h, c)
+		pt.clipped(x, y, w, h, b, bg.Layers[i].Clip, text, func() { pt.bgLayer(&bg.Layers[i], b, x, y, w, h, c) })
+	}
+}
+
+// clipped runs draw, which paints a background of the border box x, y,
+// w, h, with what it paints kept only where background-clip's border-area
+// (the borders' shape) and text (what text paints) are, if clip says so.
+func (pt *painter) clipped(x, y, w, h float32, b *Box, clip string, text, draw func()) {
+	area, ink := strings.Contains(clip, "border-area"), strings.Contains(clip, "text")
+	if !area && !ink {
+		draw()
+		return
+	}
+	if !pt.visible(x, y, w, h) {
+		return
+	}
+	r := pt.dev(x, y, w, h)
+	x0, y0 := float32(math.Floor(float64(r.X))), float32(math.Floor(float64(r.Y)))
+	r = render.Rect{X: x0, Y: y0, W: float32(math.Ceil(float64(r.X+r.W))) - x0, H: float32(math.Ceil(float64(r.Y+r.H))) - y0}
+	l := pt.t.List
+	if c := l.Clip().Rect; !c.Empty() {
+		// (no more than what shows)
+		x1, y1 := float32(math.Ceil(float64(min(r.X+r.W, c.X+c.W)))), float32(math.Ceil(float64(min(r.Y+r.H, c.Y+c.H))))
+		r.X, r.Y = float32(math.Floor(float64(max(r.X, c.X)))), float32(math.Floor(float64(max(r.Y, c.Y))))
+		r.W, r.H = x1-r.X, y1-r.Y
+	}
+	if pt.cull == nil {
+		v := pt.t
+		x1, y1 := min(r.X+r.W, v.X+pt.vw*v.Scale+1), min(r.Y+r.H, v.Y+pt.vh*v.Scale+1)
+		r.X, r.Y = max(r.X, float32(math.Floor(float64(v.X)))), max(r.Y, float32(math.Floor(float64(v.Y))))
+		r.W, r.H = float32(math.Ceil(float64(x1)))-r.X, float32(math.Ceil(float64(y1)))-r.Y
+	}
+	if r.W <= 0 || r.H <= 0 {
+		return
+	}
+	group := l.BeginLayer(r)
+	draw()
+	keep := l.BeginLayer(r)
+	if area {
+		pt.borderArea(x, y, w, h, b)
+	}
+	if ink {
+		was, op, outlines := pt.ink, pt.t.Opacity, pt.outlines
+		pt.ink, pt.t.Opacity = true, 1
+		text()
+		pt.ink, pt.t.Opacity, pt.outlines = was, op, outlines
+	}
+	n := len(l.Batches)
+	l.EndLayer(keep, 1)
+	if len(l.Batches) < n { // (nothing to keep it to)
+		l.EndLayer(group, 0)
+		return
+	}
+	l.Layers[keep].In = true
+	l.EndLayer(group, 1)
+}
+
+// borderArea paints the shape of box b's borders, opaque, whatever their
+// colours.
+func (pt *painter) borderArea(x, y, w, h float32, b *Box) {
+	var sd [4]side
+	any := false
+	for i := range 4 {
+		bs := b.Style.Border[i]
+		if b.flipped && i%2 == 0 {
+			bs = b.Style.Border[2-i]
+		}
+		if bs.Width > 0 && bs.Style != "none" && bs.Style != "hidden" {
+			st := bs.Style
+			switch st {
+			case "inset", "outset", "groove", "ridge":
+				st = "solid"
+			}
+			sd[i], any = side{st, bs.Width, style.Color{A: 1}}, true
+		}
+	}
+	if any && w > 0 && h > 0 {
+		pt.drawBorder(x, y, w, h, sd, cornersOf(b, w, h))
+	}
+}
+
+// lineText paints the text of inline box b on line ln.
+func (pt *painter) lineText(ln *Line, b *Box) {
+	for i := range ln.Frags {
+		f := &ln.Frags[i]
+		if f.Box != b && !within(f.Box, b) {
+			continue
+		}
+		switch f.Kind {
+		case FragText:
+			pt.text(f)
+		case FragAtomic:
+			if !layer(f.Box) {
+				pt.atomic(f.Box)
+			}
+		}
 	}
 }
 

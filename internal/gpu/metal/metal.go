@@ -522,8 +522,11 @@ func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 				}
 			}
 			pipe := C.int(C.MR_IMAGE)
-			if ly.Plus {
+			switch {
+			case ly.Plus:
 				pipe = C.MR_IMAGE_PLUS
+			case ly.In:
+				pipe = C.MR_IMAGE_MASK
 			}
 			r.drawImage(parent, pipe, src.tex, src.w, src.h, ly.Rect, ly.Rect, used, render.Radii{}, clip,
 				ly.Opacity, ly.Saturation, ly.Brightness, xf)

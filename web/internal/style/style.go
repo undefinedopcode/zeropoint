@@ -31,6 +31,8 @@ type Inherited struct {
 	ImageRendering, SkipInk string
 	// TextOrientation is text-orientation (kept as said).
 	TextOrientation string
+	// InterpolateSize is interpolate-size ("": numeric-only).
+	InterpolateSize string
 	// Zoom is the effective zoom (its own zoom times its parent's; 0 is
 	// 1): lengths in absolute units and images' natural sizes are
 	// multiplied by it.
@@ -265,8 +267,8 @@ type Reset struct {
 	// its fallbacks name applied (by name; a name no rule has isn't
 	// there).
 	PositionTries map[string]*Style
-	// View transitions' (viewtransition.go), and interpolate-size.
-	ViewTransitionName, ViewTransitionClass, InterpolateSize string
+	// View transitions' (viewtransition.go).
+	ViewTransitionName, ViewTransitionClass string
 	// AspectRatioText is aspect-ratio as it's written ("16 / 9"), or "".
 	AspectRatioText string
 	// Said are the said properties' computed values (said.go), interned.

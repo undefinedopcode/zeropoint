@@ -55,7 +55,11 @@ func (l Length) basis() (string, *expr, bool) {
 	case l.Kind == Fixed:
 		return "", l.lengthExpr(), true
 	case l.IsCalcSize():
-		s, _, _ := strings.Cut(strings.TrimPrefix(l.expr.step, "calc-size("), ",")
+		s := l.expr.step // (one of another's: its calculation has that's in it)
+		for strings.HasPrefix(s, "calc-size(") {
+			s = s[len("calc-size("):]
+		}
+		s, _, _ = strings.Cut(s, ",")
 		return s, l.expr.args[0], true
 	case l.Kind == None || l.Kind == Normal:
 		return "", nil, false
@@ -63,15 +67,25 @@ func (l Length) basis() (string, *expr, bool) {
 	return l.String(), &expr{op: 'S'}, true
 }
 
+// calcSized says whether l was written as a calc-size().
+func (l Length) calcSized() bool { return l.sized || l.expr != nil && l.expr.op == 'z' }
+
 // blendSize is blendLength for a size: keywords says whether it may be of a
 // keyword that isn't in a calc-size() (interpolate-size: allow-keywords).
 func blendSize(a, b Length, t float64, keywords bool) (Length, bool) {
 	if a.Kind == Fixed && b.Kind == Fixed {
 		return blendLength(a, b, t)
 	}
+	if a == b && !math.IsInf(t, 1) {
+		return a, true
+	}
+	// (a percentage's calc-size() isn't of a keyword's size)
+	if a.Kind == Fixed && a.calcSized() && a.HasPct() || b.Kind == Fixed && b.calcSized() && b.HasPct() {
+		return b, false
+	}
 	x, ex, ok1 := a.basis()
 	y, ey, ok2 := b.basis()
-	if !ok1 || !ok2 || !keywords && !a.IsCalcSize() && !b.IsCalcSize() {
+	if !ok1 || !ok2 || !keywords && !a.calcSized() && !b.calcSized() {
 		return b, false
 	}
 	base, from := x, a

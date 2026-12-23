@@ -228,7 +228,11 @@ func (c *computer) gradientShape(g *Gradient, ws [][]css.Token, fn string) bool 
 			if len(w) != 1 || w[0].Kind != css.Ident {
 				return false
 			}
-			switch strings.ToLower(w[0].Value) {
+			k := strings.ToLower(w[0].Value)
+			if across := k == "left" || k == "right"; across && dx != 0 || !across && dy != 0 {
+				return false
+			}
+			switch k {
 			case "left":
 				dx = -1
 			case "right":
@@ -276,6 +280,11 @@ func (c *computer) gradientShape(g *Gradient, ws [][]css.Token, fn string) bool 
 	// Radial: [shape || size] [at position].
 	ok := false
 	explicit := 0
+	ellipse, named, pct := false, false, false
+	// A circle has one radius (not a percentage), an ellipse two.
+	fits := func() bool {
+		return !(explicit > 0 && named || explicit > 2 || g.Circle && (explicit > 1 || pct) || explicit == 1 && (ellipse || pct))
+	}
 	for i := 0; i < len(ws); i++ {
 		w := ws[i]
 		if len(w) == 1 && w[0].Kind == css.Ident {
@@ -284,7 +293,7 @@ func (c *computer) gradientShape(g *Gradient, ws [][]css.Token, fn string) bool 
 				g.Circle, ok = true, true
 				continue
 			case "ellipse":
-				ok = true
+				ellipse, ok = true, true
 				continue
 			case "closest-side", "closest-corner", "farthest-side", "farthest-corner", "contain", "cover":
 				switch k {
@@ -293,12 +302,18 @@ func (c *computer) gradientShape(g *Gradient, ws [][]css.Token, fn string) bool 
 				case "cover":
 					k = "farthest-corner"
 				}
-				g.Size, ok = k, true
+				g.Size, ok, named = k, true, true
 				continue
 			case "at":
 				x, y, good := c.exactly(joinWords(ws[i+1:]))
 				if !good {
 					return false
+				}
+				if !fits() {
+					return false
+				}
+				if explicit == 1 {
+					g.Circle = true
 				}
 				g.PosX, g.PosY = x, y
 				return true
@@ -316,6 +331,10 @@ func (c *computer) gradientShape(g *Gradient, ws [][]css.Token, fn string) bool 
 			}
 			return false
 		}
+		pct = pct || l.HasPct()
+		if l.Kind == Fixed && !l.HasPct() {
+			l.Px = max(0, l.Px) // (a calc()'s)
+		}
 		if explicit == 0 {
 			g.RX, g.RY = l, l
 		} else {
@@ -323,6 +342,9 @@ func (c *computer) gradientShape(g *Gradient, ws [][]css.Token, fn string) bool 
 		}
 		explicit++
 		g.Size, ok = "", true
+	}
+	if !fits() {
+		return false
 	}
 	if explicit == 1 && !g.Circle {
 		g.Circle = true

@@ -874,7 +874,7 @@ func TestNeverPanics(t *testing.T) {
 func TestMask(t *testing.T) {
 	doc, _ := styled(t, `<style>
 	#a { -webkit-mask: url(a.svg) no-repeat center / 20px; }
-	#b { mask-image: url(b.svg); mask-size: contain; mask-repeat: no-repeat; mask-position: right 2px top; }
+	#b { mask-image: url(b.svg); mask-size: contain; mask-repeat: no-repeat; -webkit-mask-position: right 2px top; }
 	#c { background: url(c.png); }
 	</style><div id=a></div><div id=b></div><div id=c></div>`, css.Env{Width: 800, Height: 600})
 	a := sel(t, doc, "#a").Style

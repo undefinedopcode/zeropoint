@@ -34,6 +34,9 @@ type painter struct {
 	vw, vh float32
 	images PaintImages
 	canvas style.Color
+	// ink: only the shape of the text is painted, opaque (a background
+	// clipped to it: clipped).
+	ink bool
 	// outlines are drawn after the stacking context they're in.
 	outlines []func()
 
@@ -685,7 +688,7 @@ func (pt *painter) own(b *Box) {
 	if b.Node != nil && !b.Anonymous {
 		pt.record(b.X, b.Y, b.W, b.H, b.Node, b)
 	}
-	if pt.hit != nil {
+	if pt.hit != nil || pt.ink {
 		return
 	}
 	ctl := ControlMode(0)
@@ -706,7 +709,7 @@ func (pt *painter) own(b *Box) {
 	}
 	pt.shadows(x, y, w, h, b, false)
 	if !propagated {
-		pt.background(x, y, w, h, b)
+		pt.background(x, y, w, h, b, func() { pt.inside(b, func() { pt.flow(b) }) })
 	}
 	pt.shadows(x, y, w, h, b, true)
 	if o := b.Style.Outline; o.Visible() {
@@ -739,7 +742,7 @@ func (pt *painter) own(b *Box) {
 // scrollbar shows where a scrolled box's view is in what's in it; in a
 // hit test for bars, it notes the bar if it's at the point.
 func (pt *painter) scrollbar(b *Box) {
-	if pt.hit != nil && !pt.hit.bars || b.Node == nil || !pt.clips(b) || b.Style.Hidden() || b.Style.ScrollbarWidth == "none" {
+	if pt.ink || pt.hit != nil && !pt.hit.bars || b.Node == nil || !pt.clips(b) || b.Style.Hidden() || b.Style.ScrollbarWidth == "none" {
 		return
 	}
 	s := b.Style
@@ -912,8 +915,8 @@ func (pt *painter) lines(b *Box) {
 				if f.Box.Node != nil && !f.Box.Anonymous && f.Box.Pseudo == "" {
 					pt.record(f.X, f.Y, f.W, f.H, f.Box.Node, f.Box)
 				}
-				if pt.hit == nil {
-					pt.background(f.X, f.Y, f.W, f.H, f.Box)
+				if pt.hit == nil && !pt.ink {
+					pt.background(f.X, f.Y, f.W, f.H, f.Box, func() { pt.lineText(ln, f.Box) })
 					pt.borders(f.X, f.Y, f.W, f.H, f.Box, f.Start, f.End)
 				}
 			}
@@ -998,6 +1001,13 @@ func lighten(c style.Color) style.Color {
 func (pt *painter) text(f *Frag) {
 	s := f.Box.Style
 	if s.Hidden() || !pt.visible(f.X-20, f.Y-20, f.W+40, f.H+40) {
+		return
+	}
+	if pt.ink {
+		so := &shadowOf{c: style.Color{A: 1}}
+		pt.decorations(f, false, so)
+		pt.glyphs(f, so.c, 0, 0)
+		pt.decorations(f, true, so)
 		return
 	}
 	c := s.Color

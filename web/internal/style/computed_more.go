@@ -359,7 +359,14 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 	case "column-width":
 		return s.ColumnWidth.String(), true
 	case "columns":
-		return get("column-width") + " " + get("column-count"), true
+		w, n := get("column-width"), get("column-count")
+		switch {
+		case w == "auto":
+			return n, true
+		case n == "auto":
+			return w, true
+		}
+		return w + " " + n, true
 
 	// --------------------------------------------------------- effects --
 	case "transform":
@@ -396,29 +403,48 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 	// ------------------------------------------------------ background --
 	case "background-image", "background-position-x", "background-position-y", "background-size",
 		"background-repeat", "background-attachment", "background-origin", "background-clip":
-		if len(s.Background.Layers) == 0 {
-			if v := s.SaidValue(p); v != "" {
-				return v, true // (no images: as said)
-			}
+		if v := s.SaidValue(p); v != "" {
+			return v, true // (not one for each image: as said)
 		}
 		return layers(s.Background.Layers, strings.TrimPrefix(p, "background-"), p, s.Background.Clip), true
 	case "background-position":
-		x, y := strings.Split(get("background-position-x"), ", "), strings.Split(get("background-position-y"), ", ")
+		x, y := commaList(get("background-position-x")), commaList(get("background-position-y"))
 		var out []string
-		for i := range x {
-			if i < len(y) {
-				out = append(out, x[i]+" "+y[i])
-			}
+		for i := range max(len(x), len(y)) {
+			out = append(out, x[i%len(x)]+" "+y[i%len(y)])
 		}
 		return strings.Join(out, ", "), true
+	case "mask":
+		return maskText(get)
 	case "background":
-		if len(s.Background.Layers) > 1 {
-			return "", true
+		if n := len(s.Background.Layers); n > 1 {
+			var lists [7][]string
+			for i, p := range []string{"image", "repeat", "attachment", "position", "size", "origin", "clip"} {
+				if lists[i] = commaList(get("background-" + p)); len(lists[i]) != n {
+					return "", true
+				}
+			}
+			var out []string
+			for i := range n {
+				at := func(l int) string { return lists[l][i] }
+				t := at(0) + " " + at(1) + " " + at(2) + " " + at(3) + " / " + at(4) + " " + at(5) + " " + at(6)
+				if i == n-1 {
+					t = get("background-color") + " " + t
+				}
+				out = append(out, t)
+			}
+			return strings.Join(out, ", "), true
 		}
 		return get("background-color") + " " + get("background-image") + " " + get("background-repeat") + " " +
 			get("background-attachment") + " " + get("background-position") + " / " + get("background-size") + " " +
 			get("background-origin") + " " + get("background-clip"), true
-	case "mask-image", "mask-position-x", "mask-position-y", "mask-size", "mask-repeat":
+	case "mask-image", "mask-position-x", "mask-position-y", "mask-size", "mask-repeat", "mask-origin", "mask-clip":
+		if v := s.SaidValue(p); v != "" {
+			return v, true
+		}
+		if len(s.Mask) == 0 && p != "mask-image" {
+			return bgFirst(p), true
+		}
 		return layers(s.Mask, strings.TrimPrefix(p, "mask-"), p, ""), true
 
 	// ---------------------------------------------- motion (as written) --
@@ -776,17 +802,7 @@ func layers(ls []BgLayer, part, p, colourClip string) string {
 				v = l.SizeW.String() + " " + l.SizeH.String()
 			}
 		case "repeat":
-			x, y := orDef(l.RepeatX, "repeat"), orDef(l.RepeatY, "repeat")
-			switch {
-			case x == y:
-				v = x
-			case x == "repeat" && y == "no-repeat":
-				v = "repeat-x"
-			case x == "no-repeat" && y == "repeat":
-				v = "repeat-y"
-			default:
-				v = x + " " + y
-			}
+			v = repeatText(orDef(l.RepeatX, "repeat"), orDef(l.RepeatY, "repeat"))
 		case "attachment":
 			v = orDef(l.Attachment, "scroll")
 		case "origin":

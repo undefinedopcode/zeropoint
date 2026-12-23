@@ -15,8 +15,8 @@ import (
 
 // nSaid and nSaidInh are how many slots Style.Said and SaidInh have.
 const (
-	nSaid    = 80
-	nSaidInh = 16
+	nSaid    = 92
+	nSaidInh = 24
 )
 
 // saidSlot is each said property's slot: in Said, or in SaidInh if
@@ -26,8 +26,8 @@ var (
 	saidInh  = map[string]bool{}
 )
 
-// bgSaid are the background and mask lists, said only when there are no
-// layers (no images) to hold them.
+// bgSaid are the background and mask lists, said only when they aren't
+// one value for each layer (image).
 var bgSaid = map[string]bool{}
 
 // A said value is interned: Style.Said holds each one's index in
@@ -247,6 +247,12 @@ func init() {
 		{"print-color-adjust", "economy", true, []string{"exact"}},
 		{"scroll-initial-target", "none", false, []string{"nearest"}},
 		{"interactivity", "auto", true, []string{"inert"}},
+		{"line-break", "auto", true, []string{"loose", "normal", "strict", "anywhere", "after-white-space"}},
+		{"-webkit-text-security", "none", true, []string{"disc", "circle", "square"}},
+		{"-webkit-user-drag", "auto", false, []string{"none", "element"}},
+		{"-webkit-user-modify", "read-only", true, []string{"read-write", "read-write-plaintext-only"}},
+		{"-webkit-font-smoothing", "auto", true, []string{"none", "antialiased", "subpixel-antialiased"}},
+		{"app-region", "none", false, []string{"drag", "no-drag"}},
 		{"text-autospace", "normal", true, []string{"no-autospace", "auto"}},
 	}
 	for _, p := range kwProps {

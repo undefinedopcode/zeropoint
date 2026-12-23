@@ -433,7 +433,15 @@ func blendText(p string, a, b []css.Token, t float64, whole bool) ([]css.Token, 
 	}
 	x, y := css.SplitTop(a, css.Comma), css.SplitTop(b, css.Comma)
 	if repeats[p] {
-		return blendLists(x, y, t, whole, true)
+		v, ok := blendLists(x, y, t, whole, true)
+		if strings.HasSuffix(p, "-size") {
+			for i := range v {
+				if v[i].Kind == css.Dimension || v[i].Kind == css.Percentage {
+					v[i].Num = max(0, v[i].Num) // (past the end: no less than nothing)
+				}
+			}
+		}
+		return v, ok
 	}
 	return blendLists(x, y, t, whole, false)
 }
