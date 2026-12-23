@@ -89,11 +89,16 @@ func (e *scriptEnv) setupIntl() {
 	vm.Global().Set("__tz", vm.ToValue(func(ms float64, zone string) js.Value {
 		loc, name := time.Local, localZone()
 		if zone != "" {
-			l, err := loadZone(zone)
+			l, n, err := loadZone(zone)
 			if err != nil {
 				return js.Null
 			}
-			loc, name = l, l.String()
+			loc, name = l, n
+		}
+		if zone == "" {
+			if n := zoneNames().names[strings.ToLower(name)]; n != "" {
+				name = n
+			}
 		}
 		t := time.UnixMilli(int64(ms)).In(loc)
 		abbr, off := t.Zone()
@@ -111,6 +116,7 @@ func (e *scriptEnv) setupIntl() {
 	native.Set("collator", vm.ToValue(func(loc, sensitivity string, numeric bool, caseFirst string, ignorePunct bool) js.Value {
 		return vm.ToValue(newCollator(loc, sensitivity, numeric, caseFirst, ignorePunct))
 	}))
+	native.Set("zones", vm.ToValue(zonesOf))
 	native.Set("segment", vm.ToValue(func(s, granularity string) js.Value {
 		return vm.ToValue(segmentUTF16(s, granularity))
 	}))
@@ -228,16 +234,6 @@ func segmentUTF16(s, granularity string) []int {
 // width joiners, variation selectors, skin tones).
 func isExtend(r rune) bool {
 	return unicode.In(r, unicode.Mn, unicode.Me) || r == 0x200d || (r >= 0xfe00 && r <= 0xfe0f) || (r >= 0x1f3fb && r <= 0x1f3ff)
-}
-
-// loadZone is a time zone by IANA name (UTC's aliases too), case as given
-// or canonical.
-func loadZone(z string) (*time.Location, error) {
-	switch strings.ToUpper(z) {
-	case "UTC", "ETC/UTC", "GMT", "ETC/GMT", "Z":
-		return time.UTC, nil
-	}
-	return time.LoadLocation(z)
 }
 
 var localZoneOnce = sync.OnceValue(func() string {

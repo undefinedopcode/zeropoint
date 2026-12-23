@@ -14,7 +14,6 @@ api.imageDecoder
 api.mediaCapabilities
 api.misc.present
 api.observable
-api.opfs
 api.performance.observer
 api.permissions.query
 api.scheduler.yield
@@ -44,15 +43,7 @@ html.globalAttrs
 html.navigator
 html.scriptSupports
 html.unknownElements
-intl.dateTimeFormat
 intl.dateTimeFormat.resolved
-intl.displayNames
-intl.durationFormat
-intl.locale.info
-intl.numberFormat.rangeParts
-intl.numberFormat.v3
-intl.timeZoneCanonical
-intl.toLocaleString
 js.disposableStack
 js.ermAwaitUsing
 js.error.isError

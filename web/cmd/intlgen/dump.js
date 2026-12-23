@@ -8,7 +8,10 @@
   var CURRENCIES = ["USD", "EUR", "GBP", "JPY", "CNY", "INR", "AUD", "CAD", "KRW", "BRL", "MXN", "CHF", "SEK", "RUB", "EGP", "PLN", "TRY", "HKD", "NZD"];
   var UNITS = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte", "bit", "kilobit", "megabit", "millisecond", "second", "minute", "hour", "day", "week", "month", "year",
     "meter", "kilometer", "centimeter", "millimeter", "mile", "foot", "inch", "kilogram", "gram", "pound", "liter", "milliliter", "percent", "celsius", "fahrenheit",
-    "kilometer-per-hour", "mile-per-hour", "megabyte-per-second"];
+    "kilometer-per-hour", "mile-per-hour", "megabyte-per-second", "microsecond", "nanosecond", "acre", "degree", "fluid-ounce", "gallon", "gigabit", "hectare", "mile-scandinavian",
+    "ounce", "petabyte", "stone", "terabit", "yard", "meter-per-second", "liter-per-kilometer", "mile-per-gallon"];
+  var CALENDARS = ["buddhist", "chinese", "coptic", "dangi", "ethioaa", "ethiopic", "gregory", "hebrew", "indian", "islamic", "islamic-civil", "islamic-rgsa", "islamic-tbla", "islamic-umalqura", "iso8601", "japanese", "persian", "roc"];
+  var DTFIELDS = ["era", "year", "quarter", "month", "weekOfYear", "weekday", "day", "dayPeriod", "hour", "minute", "second", "timeZoneName"];
   var RUNITS = ["year", "quarter", "month", "week", "day", "hour", "minute", "second"];
   var LANGS = ["en", "fr", "de", "es", "it", "pt", "ja", "zh", "ko", "ru", "ar", "hi", "nl", "pl", "sv", "tr", "uk", "he", "el", "cs", "da", "fi", "no", "nb", "hu", "ro", "th", "vi", "id", "ms", "fa", "bn", "ta", "en-US", "en-GB", "fr-CA", "pt-BR", "pt-PT", "es-MX", "zh-Hans", "zh-Hant"];
   var REGIONS = ["US", "GB", "AU", "CA", "NZ", "IE", "IN", "DE", "AT", "CH", "FR", "BE", "NL", "ES", "MX", "AR", "BR", "PT", "IT", "JP", "CN", "TW", "HK", "KR", "RU", "UA", "PL", "SE", "NO", "DK", "FI", "TR", "EG", "SA", "AE", "IL", "ZA", "NG", "KE", "SG", "MY", "ID", "TH", "VN", "PH", "GR", "CZ", "HU", "RO", "001", "150", "419"];
@@ -108,6 +111,17 @@
       if (dp && dp.value !== D.ampm[hh < 12 ? 0 : 1]) flex = true;
     }
     if (flex) D.periods = per;
+    // What the dayPeriod option shows, by hour and width, and at noon.
+    D.dayPeriods = {}; D.noon = {};
+    ["long", "short", "narrow"].forEach(function (w) {
+      var f = dtf({ hour: "numeric", minute: "numeric", dayPeriod: w, hour12: true }), alone = dtf({ dayPeriod: w });
+      var at = function (h, m) {
+        var t = Date.UTC(2001, 1, 3, h, m), x = f.formatToParts(t).concat(alone.formatToParts(t)).filter(function (x) { return x.type === "dayPeriod"; })[0];
+        return x ? x.value : "";
+      };
+      D.dayPeriods[w] = Array.from({ length: 24 }, function (_, h) { return at(h, 30); });
+      D.noon[w] = at(12, 0);
+    });
 
     // Patterns: a template for each combination of options.
     function tok(o, f) {
@@ -133,7 +147,7 @@
           case "minute": return [localDigits(loc, v).length === 2 ? "mm" : "m"];
           case "second": return [localDigits(loc, v).length === 2 ? "ss" : "s"];
           case "fractionalSecond": return ["S", v.length];
-          case "dayPeriod": return [p.value === D.ampm[0] || p.value === D.ampm[1] ? "a" : "B"];
+          case "dayPeriod": return o.dayPeriod ? ["B", o.dayPeriod] : [p.value === D.ampm[0] || p.value === D.ampm[1] ? "a" : "B"];
           case "timeZoneName": return ["z", o.timeZoneName || (o.timeStyle === "full" ? "long" : "short")];
           case "relatedYear": return ["r"];
           case "yearName": return ["U"];
@@ -161,6 +175,14 @@
       add(clean({ year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric", hour12: c }));
       add(clean({ hour: "numeric", minute: "numeric", second: "numeric", hour12: c }));
       add(clean({ year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", hour12: c }));
+    });
+    ["long", "short", "narrow"].forEach(function (w) {
+      add({ dayPeriod: w });
+      [undefined, true, false].forEach(function (c) {
+        add(clean({ hour: "numeric", dayPeriod: w, hour12: c }));
+        add(clean({ hour: "numeric", minute: "2-digit", dayPeriod: w, hour12: c }));
+        add(clean({ hour: "numeric", minute: "2-digit", second: "2-digit", dayPeriod: w, hour12: c }));
+      });
     });
     // Each style's date and time glue, from dateStyle X with timeStyle short.
     D.glue = {};
@@ -268,7 +290,7 @@
   }
   function clean(o) { var r = {}; for (var k in o) if (o[k] !== undefined) r[k] = o[k]; return r; }
   function key(o) {
-    return ["dateStyle", "timeStyle", "weekday", "era", "year", "month", "day", "hour", "minute", "second", "fractionalSecondDigits", "hour12", "timeZoneName"]
+    return ["dateStyle", "timeStyle", "weekday", "era", "year", "month", "day", "dayPeriod", "hour", "minute", "second", "fractionalSecondDigits", "hour12", "timeZoneName"]
       .filter(function (k) { return o[k] !== undefined; }).map(function (k) { return k + "=" + o[k]; }).join(",");
   }
   function glue(whole, date, time) {
@@ -365,6 +387,9 @@
       }
       N.compact[cd] = ks;
     });
+    var rg = new Intl.NumberFormat(loc).formatRangeToParts(1, 5).filter(function (p) { return p.source === "shared"; });
+    N.range = rg.map(function (p) { return p.value; }).join("");
+    N.approx = first(new Intl.NumberFormat(loc).formatRangeToParts(1, 1), "approximatelySign");
     N.units = {};
     UNITS.forEach(function (u) {
       var x = {};
@@ -421,6 +446,12 @@
     REGIONS.forEach(function (r) { try { out.region[r] = dn("region").of(r); } catch (e) {} });
     SCRIPTS.forEach(function (s) { try { out.script[s] = dn("script").of(s); } catch (e) {} });
     CURRENCIES.forEach(function (c) { try { out.currency[c] = dn("currency").of(c); } catch (e) {} });
+    out.calendar = {}; out.dateTimeField = {};
+    CALENDARS.forEach(function (c) { try { out.calendar[c] = dn("calendar").of(c); } catch (e) {} });
+    ["long", "short", "narrow"].forEach(function (w) {
+      var f = new Intl.DisplayNames(loc, { type: "dateTimeField", style: w }), x = out.dateTimeField[w] = {};
+      DTFIELDS.forEach(function (k) { x[k] = f.of(k); });
+    });
     return out;
   }
 

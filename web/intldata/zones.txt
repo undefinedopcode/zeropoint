@@ -1,0 +1,450 @@
+Africa/Abidjan +CI
+Africa/Accra +GH
+Africa/Addis_Ababa +ET
+Africa/Algiers +DZ
+Africa/Asmera +ER Africa/Asmara
+Africa/Bamako +ML Africa/Timbuktu
+Africa/Bangui +CF
+Africa/Banjul +GM
+Africa/Bissau +GW
+Africa/Blantyre +MW
+Africa/Brazzaville +CG
+Africa/Bujumbura +BI
+Africa/Cairo +EG Egypt
+Africa/Casablanca +MA
+Africa/Ceuta +ES
+Africa/Conakry +GN
+Africa/Dakar +SN
+Africa/Dar_es_Salaam +TZ
+Africa/Djibouti +DJ
+Africa/Douala +CM
+Africa/El_Aaiun +EH
+Africa/Freetown +SL
+Africa/Gaborone +BW
+Africa/Harare +RH,ZW
+Africa/Johannesburg +ZA
+Africa/Juba +SS
+Africa/Kampala +UG
+Africa/Khartoum +SD
+Africa/Kigali +RW
+Africa/Kinshasa +CD,ZR
+Africa/Lagos +NG
+Africa/Libreville +GA
+Africa/Lome +TG
+Africa/Luanda +AO
+Africa/Lubumbashi +CD,ZR
+Africa/Lusaka +ZM
+Africa/Malabo +GQ
+Africa/Maputo +MZ
+Africa/Maseru +LS
+Africa/Mbabane +SZ
+Africa/Mogadishu +SO
+Africa/Monrovia +LR
+Africa/Nairobi +KE
+Africa/Ndjamena +TD
+Africa/Niamey +NE
+Africa/Nouakchott +MR
+Africa/Ouagadougou +BF,HV
+Africa/Porto-Novo +BJ,DY
+Africa/Sao_Tome +ST
+Africa/Tripoli +LY Libya
+Africa/Tunis +TN
+Africa/Windhoek +NA
+America/Adak +US America/Atka US/Aleutian
+America/Anchorage +US US/Alaska
+America/Anguilla +AI
+America/Antigua +AG
+America/Araguaina +BR
+America/Argentina/La_Rioja +AR
+America/Argentina/Rio_Gallegos +AR
+America/Argentina/Salta +AR
+America/Argentina/San_Juan +AR
+America/Argentina/San_Luis +AR
+America/Argentina/Tucuman +AR
+America/Argentina/Ushuaia +AR
+America/Aruba +AW
+America/Asuncion +PY
+America/Bahia +BR
+America/Bahia_Banderas +MX
+America/Barbados +BB
+America/Belem +BR
+America/Belize +BZ
+America/Blanc-Sablon +CA
+America/Boa_Vista +BR
+America/Bogota +CO
+America/Boise +US
+America/Buenos_Aires +AR America/Argentina/Buenos_Aires
+America/Cambridge_Bay +CA
+America/Campo_Grande +BR
+America/Cancun +MX
+America/Caracas +VE
+America/Catamarca +AR America/Argentina/Catamarca America/Argentina/ComodRivadavia
+America/Cayenne +GF
+America/Cayman +KY
+America/Chicago +US US/Central
+America/Chihuahua +MX
+America/Ciudad_Juarez +MX
+America/Coral_Harbour +CA America/Atikokan
+America/Cordoba +AR America/Argentina/Cordoba America/Rosario
+America/Costa_Rica +CR
+America/Coyhaique +CL
+America/Creston +CA
+America/Cuiaba +BR
+America/Curacao +AN,CW
+America/Danmarkshavn +GL
+America/Dawson +CA
+America/Dawson_Creek +CA
+America/Denver +US America/Shiprock Navajo US/Mountain
+America/Detroit +US US/Michigan
+America/Dominica +DM
+America/Edmonton +CA America/Yellowknife Canada/Mountain
+America/Eirunepe +BR
+America/El_Salvador +SV
+America/Fort_Nelson +CA
+America/Fortaleza +BR
+America/Glace_Bay +CA
+America/Godthab +GL America/Nuuk
+America/Goose_Bay +CA
+America/Grand_Turk +TC
+America/Grenada +GD
+America/Guadeloupe +GP
+America/Guatemala +GT
+America/Guayaquil +EC
+America/Guyana +GY
+America/Halifax +CA Canada/Atlantic
+America/Havana +CU Cuba
+America/Hermosillo +MX
+America/Indiana/Knox +US America/Knox_IN US/Indiana-Starke
+America/Indiana/Marengo +US
+America/Indiana/Petersburg +US
+America/Indiana/Tell_City +US
+America/Indiana/Vevay +US
+America/Indiana/Vincennes +US
+America/Indiana/Winamac +US
+America/Indianapolis +US America/Fort_Wayne America/Indiana/Indianapolis US/East-Indiana
+America/Inuvik +CA
+America/Iqaluit +CA America/Pangnirtung
+America/Jamaica +JM Jamaica
+America/Jujuy +AR America/Argentina/Jujuy
+America/Juneau +US
+America/Kentucky/Monticello +US
+America/Kralendijk +BQ
+America/La_Paz +BO
+America/Lima +PE
+America/Los_Angeles +US US/Pacific
+America/Louisville +US America/Kentucky/Louisville
+America/Lower_Princes +SX
+America/Maceio +BR
+America/Managua +NI
+America/Manaus +BR Brazil/West
+America/Marigot +MF
+America/Martinique +MQ
+America/Matamoros +MX
+America/Mazatlan +MX Mexico/BajaSur
+America/Mendoza +AR America/Argentina/Mendoza
+America/Menominee +US
+America/Merida +MX
+America/Metlakatla +US
+America/Mexico_City +MX Mexico/General
+America/Miquelon +PM
+America/Moncton +CA
+America/Monterrey +MX
+America/Montevideo +UY
+America/Montserrat +MS
+America/Nassau +BS
+America/New_York +US US/Eastern
+America/Nome +US
+America/Noronha +BR Brazil/DeNoronha
+America/North_Dakota/Beulah +US
+America/North_Dakota/Center +US
+America/North_Dakota/New_Salem +US
+America/Ojinaga +MX
+America/Panama +PA,PZ EST
+America/Paramaribo +SR
+America/Phoenix +US MST US/Arizona
+America/Port-au-Prince +HT
+America/Port_of_Spain +TT
+America/Porto_Velho +BR
+America/Puerto_Rico +PR
+America/Punta_Arenas +CL
+America/Rankin_Inlet +CA
+America/Recife +BR
+America/Regina +CA Canada/Saskatchewan
+America/Resolute +CA
+America/Rio_Branco +BR America/Porto_Acre Brazil/Acre
+America/Santarem +BR
+America/Santiago +CL Chile/Continental
+America/Santo_Domingo +DO
+America/Sao_Paulo +BR Brazil/East
+America/Scoresbysund +GL
+America/Sitka +US
+America/St_Barthelemy +BL
+America/St_Johns +CA Canada/Newfoundland
+America/St_Kitts +KN
+America/St_Lucia +LC
+America/St_Thomas +VI America/Virgin
+America/St_Vincent +VC
+America/Swift_Current +CA
+America/Tegucigalpa +HN
+America/Thule +GL
+America/Tijuana +MX America/Ensenada America/Santa_Isabel Mexico/BajaNorte
+America/Toronto +CA America/Montreal America/Nipigon America/Thunder_Bay Canada/Eastern
+America/Tortola +VG
+America/Vancouver +CA Canada/Pacific
+America/Whitehorse +CA Canada/Yukon
+America/Winnipeg +CA America/Rainy_River Canada/Central
+America/Yakutat +US
+Antarctica/Casey +AQ,FQ,NQ
+Antarctica/Davis +AQ,FQ,NQ
+Antarctica/DumontDUrville +AQ,FQ,NQ
+Antarctica/Macquarie +AU
+Antarctica/Mawson +AQ,FQ,NQ
+Antarctica/McMurdo +AQ,FQ,NQ Antarctica/South_Pole
+Antarctica/Palmer +AQ,FQ,NQ
+Antarctica/Rothera +AQ,FQ,NQ
+Antarctica/Syowa +AQ,FQ,NQ
+Antarctica/Troll +AQ,FQ,NQ
+Antarctica/Vostok +AQ,FQ,NQ
+Arctic/Longyearbyen +SJ Atlantic/Jan_Mayen
+Asia/Aden +YD,YE
+Asia/Almaty +KZ
+Asia/Amman +JO
+Asia/Anadyr +RU,SU
+Asia/Aqtau +KZ
+Asia/Aqtobe +KZ
+Asia/Ashgabat +TM Asia/Ashkhabad
+Asia/Atyrau +KZ
+Asia/Baghdad +IQ
+Asia/Bahrain +BH
+Asia/Baku +AZ
+Asia/Bangkok +TH
+Asia/Barnaul +RU,SU
+Asia/Beirut +LB
+Asia/Bishkek +KG
+Asia/Brunei +BN
+Asia/Calcutta +IN Asia/Kolkata
+Asia/Chita +RU,SU
+Asia/Colombo +LK
+Asia/Damascus +SY
+Asia/Dhaka +BD Asia/Dacca
+Asia/Dili +TL,TP
+Asia/Dubai +AE
+Asia/Dushanbe +TJ
+Asia/Famagusta +CY
+Asia/Gaza +PS
+Asia/Hebron +PS
+Asia/Hong_Kong +HK Hongkong
+Asia/Hovd +MN
+Asia/Irkutsk +RU,SU
+Asia/Jakarta +ID
+Asia/Jayapura +ID
+Asia/Jerusalem +IL Asia/Tel_Aviv Israel
+Asia/Kabul +AF
+Asia/Kamchatka +RU,SU
+Asia/Karachi +PK
+Asia/Katmandu +NP Asia/Kathmandu
+Asia/Khandyga +RU,SU
+Asia/Krasnoyarsk +RU,SU
+Asia/Kuala_Lumpur +MY
+Asia/Kuching +MY
+Asia/Kuwait +KW
+Asia/Macau +MO Asia/Macao
+Asia/Magadan +RU,SU
+Asia/Makassar +ID Asia/Ujung_Pandang
+Asia/Manila +PH
+Asia/Muscat +OM
+Asia/Nicosia +CY Europe/Nicosia
+Asia/Novokuznetsk +RU,SU
+Asia/Novosibirsk +RU,SU
+Asia/Omsk +RU,SU
+Asia/Oral +KZ
+Asia/Phnom_Penh +KH
+Asia/Pontianak +ID
+Asia/Pyongyang +KP
+Asia/Qatar +QA
+Asia/Qostanay +KZ
+Asia/Qyzylorda +KZ
+Asia/Rangoon +BU,MM Asia/Yangon
+Asia/Riyadh +NT,SA
+Asia/Saigon +VD,VN Asia/Ho_Chi_Minh
+Asia/Sakhalin +RU,SU
+Asia/Samarkand +UZ
+Asia/Seoul +KR ROK
+Asia/Shanghai +CN Asia/Chongqing Asia/Chungking Asia/Harbin PRC
+Asia/Singapore +SG Singapore
+Asia/Srednekolymsk +RU,SU
+Asia/Taipei +TW ROC
+Asia/Tashkent +UZ
+Asia/Tbilisi +GE
+Asia/Tehran +IR Iran
+Asia/Thimphu +BT Asia/Thimbu
+Asia/Tokyo +JP Japan
+Asia/Tomsk +RU,SU
+Asia/Ulaanbaatar +MN Asia/Choibalsan Asia/Ulan_Bator
+Asia/Urumqi +CN Asia/Kashgar
+Asia/Ust-Nera +RU,SU
+Asia/Vientiane +LA
+Asia/Vladivostok +RU,SU
+Asia/Yakutsk +RU,SU
+Asia/Yekaterinburg +RU,SU
+Asia/Yerevan +AM
+Atlantic/Azores +PT
+Atlantic/Bermuda +BM
+Atlantic/Canary +ES
+Atlantic/Cape_Verde +CV
+Atlantic/Faeroe +FO Atlantic/Faroe
+Atlantic/Madeira +PT
+Atlantic/Reykjavik +IS Iceland
+Atlantic/South_Georgia +GS
+Atlantic/St_Helena +SH
+Atlantic/Stanley +FK
+Australia/Adelaide +AU Australia/South
+Australia/Brisbane +AU Australia/Queensland
+Australia/Broken_Hill +AU Australia/Yancowinna
+Australia/Darwin +AU Australia/North
+Australia/Eucla +AU
+Australia/Hobart +AU Australia/Currie Australia/Tasmania
+Australia/Lindeman +AU
+Australia/Lord_Howe +AU Australia/LHI
+Australia/Melbourne +AU Australia/Victoria
+Australia/Perth +AU Australia/West
+Australia/Sydney +AU Australia/ACT Australia/Canberra Australia/NSW
+CST6CDT -
+EST5EDT -
+Etc/GMT+1 -
+Etc/GMT+10 -
+Etc/GMT+11 -
+Etc/GMT+12 -
+Etc/GMT+2 -
+Etc/GMT+3 -
+Etc/GMT+4 -
+Etc/GMT+5 -
+Etc/GMT+6 -
+Etc/GMT+7 -
+Etc/GMT+8 -
+Etc/GMT+9 -
+Etc/GMT-1 -
+Etc/GMT-10 -
+Etc/GMT-11 -
+Etc/GMT-12 -
+Etc/GMT-13 -
+Etc/GMT-14 -
+Etc/GMT-2 -
+Etc/GMT-3 -
+Etc/GMT-4 -
+Etc/GMT-5 -
+Etc/GMT-6 -
+Etc/GMT-7 -
+Etc/GMT-8 -
+Etc/GMT-9 -
+Europe/Amsterdam +NL
+Europe/Andorra +AD
+Europe/Astrakhan +RU,SU
+Europe/Athens +GR EET
+Europe/Belgrade +CS,RS,YU
+Europe/Berlin +DD,DE
+Europe/Bratislava +SK
+Europe/Brussels +BE CET MET
+Europe/Bucharest +RO
+Europe/Budapest +HU
+Europe/Busingen +DD,DE
+Europe/Chisinau +MD Europe/Tiraspol
+Europe/Copenhagen +DK
+Europe/Dublin +IE Eire
+Europe/Gibraltar +GI
+Europe/Guernsey +GG
+Europe/Helsinki +FI
+Europe/Isle_of_Man +IM
+Europe/Istanbul +TR Asia/Istanbul Turkey
+Europe/Jersey +JE
+Europe/Kaliningrad +RU,SU
+Europe/Kiev +UA Europe/Kyiv Europe/Uzhgorod Europe/Zaporozhye
+Europe/Kirov +RU,SU
+Europe/Lisbon +PT Portugal WET
+Europe/Ljubljana +SI
+Europe/London +GB,UK Europe/Belfast GB GB-Eire
+Europe/Luxembourg +LU
+Europe/Madrid +ES
+Europe/Malta +MT
+Europe/Mariehamn +AX
+Europe/Minsk +BY
+Europe/Monaco +MC
+Europe/Moscow +RU,SU W-SU
+Europe/Oslo +NO
+Europe/Paris +FR,FX
+Europe/Podgorica +ME
+Europe/Prague +CZ
+Europe/Riga +LV
+Europe/Rome +IT
+Europe/Samara +RU,SU
+Europe/San_Marino +SM
+Europe/Sarajevo +BA
+Europe/Saratov +RU,SU
+Europe/Simferopol +UA
+Europe/Skopje +MK
+Europe/Sofia +BG
+Europe/Stockholm +SE
+Europe/Tallinn +EE
+Europe/Tirane +AL
+Europe/Ulyanovsk +RU,SU
+Europe/Vaduz +LI
+Europe/Vatican +VA
+Europe/Vienna +AT
+Europe/Vilnius +LT
+Europe/Volgograd +RU,SU
+Europe/Warsaw +PL Poland
+Europe/Zagreb +HR
+Europe/Zurich +CH
+Factory -
+Indian/Antananarivo +MG
+Indian/Chagos +IO
+Indian/Christmas +CX
+Indian/Cocos +CC
+Indian/Comoro +KM
+Indian/Kerguelen +TF
+Indian/Mahe +SC
+Indian/Maldives +MV
+Indian/Mauritius +MU
+Indian/Mayotte +YT
+Indian/Reunion +RE
+MST7MDT -
+PST8PDT -
+Pacific/Apia +WS
+Pacific/Auckland +NZ NZ
+Pacific/Bougainville +PG
+Pacific/Chatham +NZ NZ-CHAT
+Pacific/Easter +CL Chile/EasterIsland
+Pacific/Efate +NH,VU
+Pacific/Enderbury +CT,KI Pacific/Kanton
+Pacific/Fakaofo +TK
+Pacific/Fiji +FJ
+Pacific/Funafuti +TV
+Pacific/Galapagos +EC
+Pacific/Gambier +PF
+Pacific/Guadalcanal +SB
+Pacific/Guam +GU
+Pacific/Honolulu +US HST Pacific/Johnston US/Hawaii
+Pacific/Kiritimati +CT,KI
+Pacific/Kosrae +FM,PC
+Pacific/Kwajalein +MH Kwajalein
+Pacific/Majuro +MH
+Pacific/Marquesas +PF
+Pacific/Midway +JT,MI,PU,UM,WK
+Pacific/Nauru +NR
+Pacific/Niue +NU
+Pacific/Norfolk +NF
+Pacific/Noumea +NC
+Pacific/Pago_Pago +AS Pacific/Samoa US/Samoa
+Pacific/Palau +PW
+Pacific/Pitcairn +PN
+Pacific/Ponape +FM,PC Pacific/Pohnpei
+Pacific/Port_Moresby +PG
+Pacific/Rarotonga +CK
+Pacific/Saipan +MP
+Pacific/Tahiti +PF
+Pacific/Tarawa +CT,KI
+Pacific/Tongatapu +TO
+Pacific/Truk +FM,PC Pacific/Chuuk Pacific/Yap
+Pacific/Wake +JT,MI,PU,UM,WK
+Pacific/Wallis +WF
+UTC - Etc/GMT Etc/GMT+0 Etc/GMT-0 Etc/GMT0 Etc/Greenwich Etc/UCT Etc/UTC Etc/Universal Etc/Zulu GMT GMT+0 GMT-0 GMT0 Greenwich UCT Universal Zulu

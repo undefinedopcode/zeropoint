@@ -189,6 +189,10 @@
   }
 
   // ----------------------------------------------------------- numbers --
+  var INCREMENTS = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000];
+  var UNITS = ("acre bit byte celsius centimeter day degree fahrenheit fluid-ounce foot gallon gigabit gigabyte gram hectare hour inch kilobit " +
+    "kilobyte kilogram kilometer liter megabit megabyte meter microsecond mile mile-scandinavian milliliter millimeter millisecond minute month " +
+    "nanosecond ounce percent petabyte pound second stone terabit terabyte week yard year").split(" ");
   function NumberFormat(locales, o) {
     owner = "Intl.NumberFormat";
     if (!(this instanceof NumberFormat)) return new NumberFormat(locales, o);
@@ -213,24 +217,55 @@
       r.unit = String(o.unit);
       r.unitDisplay = opt(o, "unitDisplay", ["short", "narrow", "long"], "short");
     }
+    if (r.style === "unit" && !r.unit.split("-per-").every(function (u, i, a) { return a.length < 3 && UNITS.indexOf(u) >= 0; })) throw new RangeError("Invalid unit argument for Intl.NumberFormat() '" + r.unit + "'");
     r.notation = opt(o, "notation", ["standard", "scientific", "engineering", "compact"], "standard");
     if (r.notation === "compact") r.compactDisplay = opt(o, "compactDisplay", ["short", "long"], "short");
     r.minimumIntegerDigits = num(o, "minimumIntegerDigits", 1, 21, 1);
-    var minF = num(o, "minimumFractionDigits", 0, 100, undefined);
-    var maxF = num(o, "maximumFractionDigits", 0, 100, undefined);
-    var defMax = r.style === "currency" ? Math.max(curD, minF || 0) : r.style === "percent" ? Math.max(0, minF || 0) : Math.max(3, minF || 0);
-    r.minimumFractionDigits = minF !== undefined ? minF : Math.min(curD, maxF !== undefined ? maxF : curD);
-    r.maximumFractionDigits = maxF !== undefined ? Math.max(maxF, r.minimumFractionDigits) : Math.max(defMax, r.minimumFractionDigits);
-    if (minF !== undefined && maxF !== undefined && minF > maxF) throw new RangeError("maximumFractionDigits value is out of range.");
-    this._fracSet = minF !== undefined || maxF !== undefined;
-    if (o.minimumSignificantDigits !== undefined || o.maximumSignificantDigits !== undefined) {
+    var minF = o.minimumFractionDigits, maxF = o.maximumFractionDigits, minS = o.minimumSignificantDigits, maxS = o.maximumSignificantDigits;
+    var inc = num(o, "roundingIncrement", 1, 5000, 1);
+    if (INCREMENTS.indexOf(inc) < 0) throw new RangeError("roundingIncrement value is out of range.");
+    var mode = opt(o, "roundingMode", ["ceil", "floor", "expand", "trunc", "halfCeil", "halfFloor", "halfExpand", "halfTrunc", "halfEven"], "halfExpand");
+    var priority = opt(o, "roundingPriority", ["auto", "morePrecision", "lessPrecision"], "auto");
+    var zeros = opt(o, "trailingZeroDisplay", ["auto", "stripIfInteger"], "auto");
+    var isCur = r.style === "currency" && r.notation === "standard";
+    var defMin = isCur ? curD : 0, defMax = isCur ? curD : r.style === "percent" ? 0 : 3;
+    var hasS = minS !== undefined || maxS !== undefined, hasF = minF !== undefined || maxF !== undefined;
+    var needS = true, needF = true;
+    if (priority === "auto") { needS = hasS; if (needS || !hasF && r.notation === "compact") needF = false; }
+    if (needS && hasS) {
       r.minimumSignificantDigits = num(o, "minimumSignificantDigits", 1, 21, 1);
       r.maximumSignificantDigits = num(o, "maximumSignificantDigits", r.minimumSignificantDigits, 21, 21);
+    } else if (needS) { r.minimumSignificantDigits = 1; r.maximumSignificantDigits = 21; }
+    if (needF && hasF) {
+      minF = num(o, "minimumFractionDigits", 0, 100, undefined);
+      maxF = num(o, "maximumFractionDigits", 0, 100, undefined);
+      if (minF === undefined) minF = Math.min(defMin, maxF);
+      else if (maxF === undefined) maxF = Math.max(defMax, minF);
+      else if (minF > maxF) throw new RangeError("maximumFractionDigits value is out of range.");
+      r.minimumFractionDigits = minF;
+      r.maximumFractionDigits = maxF;
+    } else if (needF) { r.minimumFractionDigits = defMin; r.maximumFractionDigits = defMax; }
+    if (!needS && !needF) {
+      r.minimumFractionDigits = r.maximumFractionDigits = 0;
+      r.minimumSignificantDigits = 1;
+      r.maximumSignificantDigits = 2;
+      priority = "morePrecision";
+    }
+    if (inc !== 1) {
+      if (priority !== "auto" || needS) throw new TypeError("RoundingType is not fractionDigits");
+      if (r.minimumFractionDigits !== r.maximumFractionDigits) throw new RangeError("maximumFractionDigits value is out of range.");
     }
     var ug = o.useGrouping;
-    r.useGrouping = ug === undefined ? (r.notation === "compact" ? "min2" : "auto") : ug === false || ug === "false" ? false : String(ug === true ? "always" : ug);
+    var ugDef = r.notation === "compact" ? "min2" : "auto";
+    if (ug === undefined || ug === "true" || ug === "false") r.useGrouping = ugDef;
+    else if (ug === true) r.useGrouping = "always";
+    else if (!ug) r.useGrouping = false;
+    else r.useGrouping = opt(o, "useGrouping", ["min2", "auto", "always"], ugDef);
     r.signDisplay = opt(o, "signDisplay", ["auto", "never", "always", "exceptZero", "negative"], "auto");
-    r.roundingMode = "halfExpand";
+    r.roundingIncrement = inc;
+    r.roundingMode = mode;
+    r.roundingPriority = priority;
+    r.trailingZeroDisplay = zeros;
   }
   // group: an integer's digits in groups, as the locale groups them.
   function group(s, mode, N) {
@@ -242,76 +277,122 @@
     if (s) out.unshift(s);
     return out;
   }
-  function digits(x, r, compact) {
-    // x ≥ 0: integer and fraction digit strings.
-    var s;
-    if (compact) {
-      s = x >= 100 || x === 0 ? Math.round(x).toFixed(0) : String(Number(x.toPrecision(2)));
-      if (s.indexOf("e") >= 0) s = Number(s).toFixed(0);
-    } else if (r.maximumSignificantDigits !== undefined) {
-      // The shortest digits (toFixed(20) would show 8.8 as 8.80000000000000071054).
-      var v = x === 0 ? 0 : Number(x.toPrecision(r.maximumSignificantDigits));
-      s = String(v);
-      if (s.indexOf("e") >= 0) s = v < 1 ? v.toFixed(20) : BigInt(v).toString();
-      if (s.indexOf(".") >= 0) s = s.replace(/\.?0+$/, "");
-      var sig = s.replace(".", "").replace(/^0+/, "").length;
-      if (sig < r.minimumSignificantDigits) {
-        var need = r.minimumSignificantDigits - sig;
-        s += (s.indexOf(".") < 0 ? "." : "") + pad("", need).replace(/ /g, "0");
-      }
-    } else {
-      s = x < 1e21 ? (Math.round(x * Math.pow(10, Math.min(r.maximumFractionDigits, 20))) / Math.pow(10, Math.min(r.maximumFractionDigits, 20))).toFixed(Math.min(r.maximumFractionDigits, 100)) : String(x);
-      if (s.indexOf(".") >= 0) {
-        var i = s.indexOf("."), f = s.slice(i + 1);
-        while (f.length > r.minimumFractionDigits && f[f.length - 1] === "0") f = f.slice(0, -1);
-        s = s.slice(0, i) + (f ? "." + f : "");
-      }
-    }
-    var p = s.split(".");
-    return { int: pad(p[0], r.minimumIntegerDigits), frac: p[1] || "" };
+  // Numbers are formatted from their exact decimal digits, {neg, int,
+  // frac} (as a Number's shortest, a BigInt's or a string's own), or
+  // {neg, nan} or {neg, inf}.
+  function plain(t) {
+    var m = /^([+-]?)(\d*)\.?(\d*)(?:e([+-]?\d+))?$/i.exec(t);
+    var x = { neg: m[1] === "-", int: m[2], frac: m[3] };
+    return shift(x, Number(m[4] || 0));
   }
-  // compactEntry: the compact pattern for a ≥ 1000 ({div, t}), or null.
-  function compactEntry(N, display, a) {
-    var ks = N.compact[display] || N.compact.short, k = Math.floor(Math.log10(a)) - 3;
-    if (k < 0) return null;
+  // shift is x with its point k places on.
+  function shift(x, k) {
+    var i = x.int, f = x.frac;
+    if (k > 0) { f = f.padEnd(k, "0"); i += f.slice(0, k); f = f.slice(k); }
+    if (k < 0) { i = i.padStart(-k + 1, "0"); f = i.slice(k) + f; i = i.slice(0, k); }
+    return { neg: x.neg, int: i.replace(/^0+/, "") || "0", frac: f.replace(/0+$/, "") };
+  }
+  function decimal(v) {
+    if (typeof v === "object" && v !== null || typeof v === "function") {
+      var prim = v[Symbol.toPrimitive];
+      v = prim !== undefined && prim !== null ? prim.call(v, "number") : typeof v.valueOf() !== "object" ? v.valueOf() : v.toString();
+    }
+    if (typeof v === "bigint") return plain(String(v));
+    if (typeof v === "string") {
+      var t = v.trim();
+      if (/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(t) && Math.abs(Number((/e(.*)$/i.exec(t) || [0, 0])[1])) < 10000) return plain(t);
+    }
+    var n = Number(v);
+    if (isNaN(n)) return { neg: false, nan: true };
+    if (!isFinite(n)) return { neg: n < 0, inf: true };
+    var d = plain(String(Math.abs(n)));
+    d.neg = n < 0 || Object.is(n, -0);
+    return d;
+  }
+  function isZero(x) { return x.int === "0" && !/[1-9]/.test(x.frac); }
+  // magnitude: the power of ten of x's first digit.
+  function magnitude(x) { return x.int !== "0" ? x.int.length - 1 : -/[1-9]|$/.exec(x.frac).index - 1; }
+  // roundTo rounds x (not its sign) to a multiple of inc in the place of
+  // 10^-places.
+  function roundTo(x, places, inc, mode) {
+    var y = shift(x, places), n = BigInt(y.int), I = BigInt(inc), rem = n % I, down = n - rem;
+    if (rem !== 0n || y.frac) {
+      var twice = rem * 2n, half = twice > I || twice === I && y.frac ? 1 : twice === I ? 0 : -1;
+      if (half < 0 && twice + 1n === I && y.frac) half = y.frac[0] > "5" || y.frac[0] === "5" && y.frac.length > 1 ? 1 : y.frac === "5" ? 0 : -1;
+      var up;
+      switch (mode) {
+        case "ceil": up = !x.neg; break;
+        case "floor": up = x.neg; break;
+        case "expand": up = true; break;
+        case "trunc": up = false; break;
+        case "halfCeil": up = half > 0 || half === 0 && !x.neg; break;
+        case "halfFloor": up = half > 0 || half === 0 && x.neg; break;
+        case "halfTrunc": up = half > 0; break;
+        case "halfEven": up = half > 0 || half === 0 && (down / I) % 2n === 1n; break;
+        default: up = half >= 0;
+      }
+      if (up) down += I;
+    }
+    return shift({ neg: x.neg, int: String(down), frac: "" }, -places);
+  }
+  // rounded: x as r's digit options round it, with the zeros they want.
+  function rounded(x, r) {
+    var bySig, byFrac;
+    if (r.maximumSignificantDigits !== undefined) {
+      var places = r.maximumSignificantDigits - 1 - magnitude(x);
+      bySig = isZero(x) ? { neg: x.neg, int: "0", frac: "" } : roundTo(x, places, 1, r.roundingMode);
+      var want = r.minimumSignificantDigits - 1 - (isZero(bySig) ? 0 : magnitude(bySig));
+      if (want > 0) bySig.frac = bySig.frac.padEnd(want, "0");
+      bySig.to = places;
+    }
+    if (r.maximumFractionDigits !== undefined) {
+      byFrac = roundTo(x, r.maximumFractionDigits, r.roundingIncrement, r.roundingMode);
+      byFrac.frac = byFrac.frac.padEnd(r.minimumFractionDigits, "0");
+      byFrac.to = r.maximumFractionDigits;
+    }
+    var y = !byFrac ? bySig : !bySig ? byFrac : (r.roundingPriority === "lessPrecision") === (bySig.to > byFrac.to) ? byFrac : bySig;
+    if (r.trailingZeroDisplay === "stripIfInteger" && !/[1-9]/.test(y.frac)) y.frac = "";
+    return { neg: x.neg, int: y.int, frac: y.frac };
+  }
+  // compactEntry: the compact pattern for a number of magnitude k ({div,
+  // t}), or null.
+  function compactEntry(N, display, k) {
+    var ks = N.compact[display] || N.compact.short;
+    if ((k -= 3) < 0) return null;
     var e = ks[Math.min(k, ks.length - 1)];
     return e && e.div > 1 ? e : null;
   }
-  NumberFormat.prototype.formatToParts = function (x) {
-    var r = this._r, N = this._d.numbers, D = this._digits, self = this;
-    x = Number(x);
-    var neg = x < 0 || (x === 0 && 1 / x < 0);
-    var a = Math.abs(x);
-    if (r.style === "percent") a *= 100;
-    if (isNaN(x)) neg = false;
+  NumberFormat.prototype.formatToParts = function (x) { return numberParts(this, decimal(x)); };
+  // numberParts: x formatted; approx gives it an approximately sign.
+  function numberParts(self, x, approx, plural) {
+    var r = self._r, N = self._d.numbers, D = self._digits;
+    var neg = x.neg, finite = !x.nan && !x.inf, a = x;
+    if (finite && r.style === "percent") a = shift(a, 2);
 
     // The number itself: its digits, group and decimal separators, and
     // a compact form's pattern or an exponent.
-    var core = [], compact = null, exp = 0, shown = a;
+    var core = [], compact = null, exp = 0, shown = NaN, d;
     function push(list, t, v) { list.push({ type: t, value: v }); }
-    if (isNaN(x)) push(core, "nan", N.nan);
-    else if (!isFinite(a)) push(core, "infinity", N.inf);
+    if (x.nan) push(core, "nan", N.nan);
+    else if (x.inf) push(core, "infinity", N.inf);
     else {
-      var useCompact = r.notation === "compact" && r.minimumSignificantDigits === undefined && !this._fracSet;
-      if (r.notation === "compact" && a >= 1000) {
-        compact = compactEntry(N, r.compactDisplay, a);
-        if (compact) {
-          var scaled = a / compact.div;
-          var rounded = useCompact ? Number(digits(scaled, r, true).int + "." + digits(scaled, r, true).frac) : scaled;
-          var next = compactEntry(N, r.compactDisplay, rounded * compact.div);
-          if (next && next !== compact) { compact = next; scaled = a / compact.div; }
-          a = scaled;
-        }
-      } else if (r.notation === "scientific" || r.notation === "engineering") {
-        if (a !== 0) {
-          exp = Math.floor(Math.log10(a));
-          if (r.notation === "engineering") exp -= ((exp % 3) + 3) % 3;
-          a = a / Math.pow(10, exp);
-        }
+      // by: how far a number's point is moved, for its magnitude.
+      var zeroX = isZero(a), by = function (k) {
+        if (r.notation === "compact") { compact = compactEntry(N, r.compactDisplay, k); return compact ? Math.round(Math.log10(compact.div)) : 0; }
+        if (r.notation === "scientific") return exp = k;
+        if (r.notation === "engineering") return exp = Math.floor(k / 3) * 3;
+        return 0;
+      };
+      if (zeroX) d = rounded(a, r);
+      else {
+        var k0 = magnitude(a), s0 = by(k0);
+        d = rounded(shift(a, -s0), r);
+        // (rounded up to the next: 999,999 is 1M)
+        if (r.notation !== "standard" && !isZero(d) && magnitude(d) + s0 > k0) d = rounded(shift(a, -by(k0 + 1)), r);
       }
-      var d = digits(a, r, useCompact && r.notation === "compact");
-      shown = Number(d.int + (d.frac ? "." + d.frac : ""));
-      var gs = group(d.int, r.useGrouping === "auto" ? "auto" : r.useGrouping, N);
+      shown = Number(d.int + "." + d.frac);
+      d.int = pad(d.int, r.minimumIntegerDigits);
+      var gs = group(d.int, r.useGrouping, N);
       var isCur = r.style === "currency";
       gs.forEach(function (gp, i) { if (i) push(core, "group", isCur ? N.currencyGroup : N.group); push(core, "integer", localDigits(gp, D)); });
       if (d.frac) { push(core, "decimal", isCur ? N.currencyDecimal : N.decimal); push(core, "fraction", localDigits(d.frac, D)); }
@@ -321,7 +402,7 @@
         push(core, "exponentInteger", localDigits(String(Math.abs(exp)), D));
       }
     }
-    var zero = shown === 0;
+    var zero = shown === 0 || !!x.nan;
     var sign = "";
     switch (r.signDisplay) {
       case "auto": sign = neg ? "-" : ""; break;
@@ -329,7 +410,7 @@
       case "always": sign = neg ? "-" : "+"; break;
       case "exceptZero": sign = zero ? "" : neg ? "-" : "+"; break;
     }
-    var cat = this._plural(operands(d ? d.int.replace(/^0+(?=\d)/, "") + (d.frac ? "." + d.frac : "") : "0"));
+    var cat = plural || self._plural(operands(d ? d.int.replace(/^0+(?=\d)/, "") + (d.frac ? "." + d.frac : "") : "0"));
     if (compact) {
       var ct = (shown === 1 && compact.t["1"]) || compact.t[cat] || compact.t.other || compact.t[Object.keys(compact.t)[0]];
       var c2 = [];
@@ -379,10 +460,54 @@
       });
       out = o3;
     }
+    if (approx) {
+      var at = out.findIndex(function (p) { return p.type !== "literal"; });
+      out.splice(Math.max(at, 0), 0, { type: "approximatelySign", value: N.approx });
+    }
     return out;
+  }
+  var NUMBER_ORDER = ["locale", "numberingSystem", "style", "currency", "currencyDisplay", "currencySign", "unit", "unitDisplay", "minimumIntegerDigits",
+    "minimumFractionDigits", "maximumFractionDigits", "minimumSignificantDigits", "maximumSignificantDigits", "useGrouping", "notation", "compactDisplay",
+    "signDisplay", "roundingIncrement", "roundingMode", "roundingPriority", "trailingZeroDisplay"];
+  NumberFormat.prototype.resolvedOptions = function () {
+    var r = this._r, o = {};
+    NUMBER_ORDER.forEach(function (k) { if (r[k] !== undefined) o[k] = r[k]; });
+    return o;
   };
-  NumberFormat.prototype.resolvedOptions = function () { return Object.assign({}, this._r); };
-  NumberFormat.prototype.formatRange = function (a, b) { return this.format(a) + "–" + this.format(b); };
+  // A range: each end, what they share before or after (a unit, a symbol
+  // that comes last) once; ends that look alike are one, about.
+  function rangeParts(f, a, b) {
+    if (a === undefined) throw new TypeError("Invalid start : undefined");
+    if (b === undefined) throw new TypeError("Invalid end : undefined");
+    var x = decimal(a), y = decimal(b);
+    if (x.nan) throw new RangeError("Invalid start : NaN");
+    if (y.nan) throw new RangeError("Invalid end : NaN");
+    function src(l, s) { l.forEach(function (p) { p.source = s; }); return l; }
+    var p = numberParts(f, x), q = numberParts(f, y);
+    if (join(p) === join(q)) return src(numberParts(f, x, true), "shared");
+    // What's round the digits is said once when both ends have the same
+    // and it's more than a character; a unit always, as the last has it.
+    var isNum = function (t) { return /^(integer|fraction|group|decimal|nan|infinity)$/.test(t.type); };
+    var split = function (l) {
+      var a = l.findIndex(isNum), b = l.length;
+      if (a < 0) return null;
+      while (!isNum(l[b - 1])) b--;
+      return [l.slice(0, a), l.slice(a, b), l.slice(b)];
+    };
+    var unit = f._r.style === "unit", head = [], tail = [];
+    // (a dual's pattern has no digits: another's)
+    if (unit && !split(q)) q = numberParts(f, y, false, "other");
+    if (unit && !split(p)) p = numberParts(f, x, false, "other");
+    var P = split(p), Q = split(q), round = function (S) { return join(S[0]) + "\0" + join(S[2]); };
+    if (P && Q && (unit || round(P) === round(Q) && Array.from(round(P)).length > 2)) { head = Q[0]; tail = Q[2]; p = P[1]; q = Q[1]; }
+    // The dash has spaces round it when either end is more than digits.
+    var sep = f._d.numbers.range || "\u2013";
+    var digit = function (t) { return /^(integer|fraction|group|decimal)$/.test(t.type); };
+    if (!(p.every(digit) && q.every(digit)) && sep.trim() === sep) sep = " " + sep + " ";
+    return src(head, "shared").concat(src(p, "startRange"), [{ type: "literal", value: sep, source: "shared" }], src(q, "endRange"), src(tail, "shared"));
+  }
+  NumberFormat.prototype.formatRange = function (a, b) { return join(rangeParts(this, a, b)); };
+  NumberFormat.prototype.formatRangeToParts = function (a, b) { return rangeParts(this, a, b); };
   var formats = new WeakMap(); // (formatters' bound format functions)
   Object.defineProperty(NumberFormat.prototype, "format", {
     configurable: true,
@@ -390,7 +515,7 @@
       var f = this;
       if (!f || typeof f !== "object" || !f._r || !(f instanceof NumberFormat)) throw new TypeError("Method get Intl.NumberFormat.prototype.format called on incompatible receiver " + String(f));
       // (the same function each time, as the spec's [[BoundFormat]])
-      if (!formats.has(f)) formats.set(f, (x) => join(f.formatToParts(typeof x === "bigint" ? Number(x) : x)));
+      if (!formats.has(f)) formats.set(f, (x) => join(f.formatToParts(x)));
       return formats.get(f);
     } }, "format").get
   });
@@ -399,7 +524,7 @@
   // ------------------------------------------------------------- dates --
   var DATE_FIELDS = ["weekday", "era", "year", "month", "day"], TIME_FIELDS = ["hour", "minute", "second", "fractionalSecondDigits"];
   var FIELDS = DATE_FIELDS.concat(["dayPeriod"], TIME_FIELDS);
-  var KEY_ORDER = ["dateStyle", "timeStyle", "weekday", "era", "year", "month", "day", "hour", "minute", "second", "fractionalSecondDigits", "hour12", "timeZoneName"];
+  var KEY_ORDER = ["dateStyle", "timeStyle", "weekday", "era", "year", "month", "day", "dayPeriod", "hour", "minute", "second", "fractionalSecondDigits", "hour12", "timeZoneName"];
   function key(o) {
     return KEY_ORDER.filter(function (k) { return o[k] !== undefined; }).map(function (k) { return k + "=" + o[k]; }).join(",");
   }
@@ -410,8 +535,9 @@
     var res = resolve(locales), D = res.data.dates;
     o = Object.assign({}, o || {});
     var zone = o.timeZone === undefined ? "" : String(o.timeZone);
-    var info = tz(0, zone);
+    var info = tz(0, offsetZone(zone));
     if (!info) throw new RangeError("Invalid time zone specified: " + zone);
+    if (/^(GMT|Etc\/UTC|Etc\/GMT)$/.test(info[8])) info[8] = "UTC";
     this._d = res.data; this._digits = digitsFor(res);
     // Thai dates count years from the Buddha (as Chrome's do).
     var cal = res.u.ca === "gregory" || !D.calendar ? "gregory" : D.calendar;
@@ -419,8 +545,8 @@
     var r = this._r = { locale: res.locale, calendar: cal, numberingSystem: res.u.nu === "latn" ? "latn" : res.data.numbers.nu, timeZone: info[8] };
     var ds = opt(o, "dateStyle", ["full", "long", "medium", "short"]);
     var ts = opt(o, "timeStyle", ["full", "long", "medium", "short"]);
-    var anyField = FIELDS.some(function (k) { return o[k] !== undefined; }) || o.timeZoneName !== undefined;
-    if ((ds || ts) && anyField) throw new TypeError("Can't set option " + FIELDS.concat(["timeZoneName"]).filter(function (k) { return o[k] !== undefined; })[0] + " when " + (ds ? "dateStyle" : "timeStyle") + " is used");
+    var anyField = FIELDS.some(function (k) { return o[k] !== undefined; }), zoned = o.timeZoneName !== undefined;
+    if ((ds || ts) && (anyField || zoned)) throw new TypeError("Can't set option " + FIELDS.concat(["timeZoneName"]).filter(function (k) { return o[k] !== undefined; })[0] + " when " + (ds ? "dateStyle" : "timeStyle") + " is used");
     if (!ds && !ts && !anyField) {
       if (defaults === "time" || defaults === "all") o.hour = o.minute = o.second = "numeric";
       if (defaults !== "time") o.year = o.month = o.day = "numeric";
@@ -452,6 +578,20 @@
     this._q = q;
     this._t = pattern(D, q);
   }
+  // modern is the name D has zone by: Asia/Kolkata for Asia/Calcutta.
+  var MODERN = null;
+  function modern(D, zone) {
+    if (!MODERN) { MODERN = {}; Object.keys(D.zones).forEach(function (n) { var i = tz(0, n); if (i) MODERN[i[8]] = n; }); }
+    return MODERN[zone];
+  }
+  // offsetZone is a zone that's an offset (+0530, -08) as ±hh:mm; others
+  // are as they are.
+  function offsetZone(z) {
+    var m = /^([+-])([01]\d|2[0-3])(?::?([0-5]\d))?$/.exec(z);
+    if (!m) { if (/^[+-]/.test(z)) throw new RangeError("Invalid time zone specified: " + z); return z; }
+    var t = m[2] + ":" + (m[3] || "00");
+    return (t === "00:00" ? "+" : m[1]) + t;
+  }
   function pattern(D, q) {
     var p = D.patterns[key(q)];
     if (p) return p.t;
@@ -473,9 +613,12 @@
     // Its date part, time part and zone, each as Chrome has it.
     var dq = {}, tq2 = {}, hasD = false, hasT = false;
     DATE_FIELDS.forEach(function (k) { if (q[k] !== undefined) { dq[k] = q[k]; hasD = true; } });
+    if (q.dayPeriod !== undefined) { tq2.dayPeriod = q.dayPeriod; hasT = true; }
     ["hour", "minute", "second", "hour12"].forEach(function (k) { if (q[k] !== undefined) { tq2[k] = q[k]; hasT = hasT || k !== "hour12"; } });
     var d = hasD ? (D.patterns[key(dq)] || D.patterns[key(withoutEra(dq))] || { t: [] }).t : null;
     if (d && dq.era && !D.patterns[key(dq)]) d = d.concat([" ", ["G", dq.era]]);
+    // (minutes are always two digits by an hour: its patterns say so)
+    if (tq2.dayPeriod && tq2.hour) { ["minute", "second"].forEach(function (k) { if (tq2[k]) tq2[k] = "2-digit"; }); if (tq2.hour === "2-digit" && !D.patterns[key(tq2)]) tq2.hour = "numeric"; }
     var t = hasT ? (D.patterns[key(tq2)] || D.patterns[key(withoutH12(tq2))] || { t: [] }).t : null;
     if (t && q.fractionalSecondDigits) {
       var fs = D.patterns["hour=numeric,minute=2-digit,second=2-digit,fractionalSecondDigits=3"].t;
@@ -528,8 +671,9 @@
   function zoneName(D, t, w, digits) {
     if (w === "shortOffset" || w === "longOffset") return offsetName(D, t.off, w === "longOffset", digits);
     var long = w === "long" || w === "longGeneric";
+    if (/^[+-]/.test(t.zone)) { var on = offsetName(D, t.off, long, digits); return t.off ? on : on.replace(/[+-].*$/, ""); }
     if (/^(UTC|Etc\/UTC|Etc\/GMT|GMT)$/.test(t.zone)) return D.utc[long ? "long" : "short"];
-    var z = D.zones[t.zone], n = z && z[t.off];
+    var z = D.zones[t.zone] || D.zones[modern(D, t.zone)], n = z && z[t.off];
     if (n) return n[long ? "long" : "short"];
     return offsetName(D, t.off, long, digits);
   }
@@ -556,7 +700,8 @@
         case "d": push("day", n(t.d)); break;
         case "dd": push("day", n(pad(t.d, 2))); break;
         case "h": case "hh": case "H": case "HH":
-          var h = hc === "h11" ? t.h % 12 : hc === "h12" ? (t.h % 12 || 12) : hc === "h24" ? (t.h || 24) : t.h;
+          // (Japanese counts from 0 after a period's name: 夜中0時)
+          var h = hc === "h11" || hc === "h12" && r.dayPeriod && /^ja/.test(r.locale) ? t.h % 12 : hc === "h12" ? (t.h % 12 || 12) : hc === "h24" ? (t.h || 24) : t.h;
           push("hour", n(tk[0].length === 2 ? pad(h, 2) : h));
           break;
         case "m": push("minute", n(t.mi)); break;
@@ -565,7 +710,14 @@
         case "ss": push("second", n(pad(t.s, 2))); break;
         case "S": push("fractionalSecond", n(pad(t.ms, 3).slice(0, tk[1]))); break;
         case "a": push("dayPeriod", D.ampm[t.h < 12 ? 0 : 1]); break;
-        case "B": push("dayPeriod", D.periods ? D.periods[t.h] : D.ampm[t.h < 12 ? 0 : 1]); break;
+        case "B":
+          if (tk[1]) {
+            // (noon is only the hour's very start, if minutes show)
+            var noon = t.h === 12 && !(r.minute && t.mi) && !(r.second && t.s);
+            push("dayPeriod", noon && D.noon[tk[1]] || D.dayPeriods[tk[1]][t.h]);
+            break;
+          }
+          push("dayPeriod", D.periods ? D.periods[t.h] : D.ampm[t.h < 12 ? 0 : 1]); break;
         case "z": push("timeZoneName", zoneName(D, t, r.timeZoneName || tk[1], dg)); break;
       }
     });
@@ -626,7 +778,7 @@
     }
     var past = v < 0 || (v === 0 && 1 / v < 0), a = Math.abs(v);
     var n = this._nf.formatToParts(a).map(function (p) { p.unit = unit; return p; });
-    var d = digits(a, this._nf._r, false);
+    var d = rounded(decimal(a), this._nf._r);
     var cat = this._plural(operands(d.int + (d.frac ? "." + d.frac : "")));
     var byCat = R.units[unit][r.style][past ? "past" : "future"];
     var t = byCat[cat] || byCat.other, out = [];
@@ -646,7 +798,8 @@
     if (!(this instanceof PluralRules)) throw new TypeError("Constructor Intl.PluralRules requires 'new'");
     var res = resolve(locales);
     var type = opt(o, "type", ["cardinal", "ordinal"], "cardinal");
-    this._r = { locale: res.locale, type: type, minimumIntegerDigits: 1, minimumFractionDigits: num(o, "minimumFractionDigits", 0, 100, 0), maximumFractionDigits: num(o, "maximumFractionDigits", 0, 100, 3) };
+    this._r = { locale: res.locale, type: type, minimumIntegerDigits: 1, minimumFractionDigits: num(o, "minimumFractionDigits", 0, 100, 0), maximumFractionDigits: num(o, "maximumFractionDigits", 0, 100, 3),
+      roundingIncrement: 1, roundingMode: "halfExpand", roundingPriority: "auto", trailingZeroDisplay: "auto" };
     if (this._r.maximumFractionDigits < this._r.minimumFractionDigits) this._r.maximumFractionDigits = this._r.minimumFractionDigits;
     this._r.pluralCategories = (res.data.info.plurals[type] || ["other"]).slice();
     this._rule = pluralRule(res.locale, type);
@@ -654,8 +807,8 @@
   PluralRules.prototype.select = function (n) {
     n = Number(n);
     if (!isFinite(n)) return "other";
-    var d = digits(Math.abs(n), this._r, false);
-    return this._rule(operands(d.int.replace(/^0+(?=\d)/, "") + (d.frac ? "." + d.frac : "")));
+    var d = rounded(decimal(n), this._r);
+    return this._rule(operands(d.int + (d.frac ? "." + d.frac : "")));
   };
   PluralRules.prototype.selectRange = function (a, b) { return this.select(b); };
   PluralRules.prototype.resolvedOptions = function () { var o = Object.assign({}, this._r); o.pluralCategories = o.pluralCategories.slice(); return o; };
@@ -752,45 +905,69 @@
   def(Segmenter, "supportedLocalesOf", supported);
 
   // ----------------------------------------------------- locales, names --
+  var WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
   function Locale(tag, o) {
     owner = "Intl.Locale";
     if (!(this instanceof Locale)) throw new TypeError("Constructor Intl.Locale requires 'new'");
-    var t = parse(canonTag(String(tag)));
-    this.language = (o && o.language) || t.lang;
-    this.script = (o && o.script) || t.script || undefined;
-    this.region = (o && o.region) || t.region || undefined;
-    this.baseName = [this.language, this.script, this.region].filter(Boolean).join("-");
-    this.calendar = (o && o.calendar) || t.u.ca;
-    this.hourCycle = (o && o.hourCycle) || t.u.hc;
-    this.numberingSystem = (o && o.numberingSystem) || t.u.nu;
-    this.caseFirst = (o && o.caseFirst) || t.u.kf;
-    this.numeric = o && o.numeric !== undefined ? Boolean(o.numeric) : t.u.kn === "true";
+    if (typeof tag !== "string" && (typeof tag !== "object" || tag === null)) throw new TypeError("First argument to Intl.Locale constructor can't be empty or missing");
+    var c = canonTag(String(tag)), t = parse(c), pre = c.split(/-[a-z0-9]-/)[0].split("-").slice(1);
+    var get = function (k, re, bad) {
+      var v = o && o[k];
+      if (v === undefined) return undefined;
+      v = String(v);
+      if (!re.test(v)) throw new RangeError("Incorrect locale information provided");
+      return v;
+    };
+    var x = {
+      language: get("language", /^([a-z]{2,3}|[a-z]{5,8})$/i) || t.lang,
+      script: get("script", /^[a-z]{4}$/i) || t.script || undefined,
+      region: get("region", /^([a-z]{2}|\d{3})$/i) || t.region || undefined,
+      variants: get("variants", /^([a-z0-9]{5,8}|\d[a-z0-9]{3})(-([a-z0-9]{5,8}|\d[a-z0-9]{3}))*$/i) || pre.filter(function (p) { return /^([a-z0-9]{5,8}|\d[a-z0-9]{3})$/i.test(p); }).join("-") || undefined,
+    };
+    var type = /^[a-z0-9]{3,8}(-[a-z0-9]{3,8})*$/i, fw = o && o.firstDayOfWeek !== undefined ? String(o.firstDayOfWeek) : t.u.fw;
+    if (/^[0-7]$/.test(fw)) fw = WEEKDAYS[(Number(fw) + 6) % 7];
+    x.u = {
+      ca: get("calendar", type) || t.u.ca, co: get("collation", type) || t.u.co, fw: fw || undefined,
+      hc: opt(o, "hourCycle", ["h11", "h12", "h23", "h24"]) || t.u.hc, kf: opt(o, "caseFirst", ["upper", "lower", "false"]) || t.u.kf,
+      kn: o && o.numeric !== undefined ? Boolean(o.numeric) : t.u.kn === "true", nu: get("numberingSystem", type) || t.u.nu,
+    };
+    x.baseName = canonTag([x.language, x.script, x.region, x.variants].filter(Boolean).join("-"));
+    locales.set(this, x);
   }
+  var locales = new WeakMap();
+  function loc(l) { var x = l !== null && typeof l === "object" && locales.get(l); if (!x) throw new TypeError("Method Intl.Locale.prototype called on incompatible receiver " + String(l)); return x; }
   Locale.prototype.toString = function () {
-    var u = [];
-    if (this.calendar) u.push("ca-" + this.calendar);
-    if (this.hourCycle) u.push("hc-" + this.hourCycle);
-    if (this.caseFirst) u.push("kf-" + this.caseFirst);
-    if (this.numeric) u.push("kn");
-    if (this.numberingSystem) u.push("nu-" + this.numberingSystem);
-    return this.baseName + (u.length ? "-u-" + u.join("-") : "");
+    var x = loc(this), u = [];
+    ["ca", "co", "fw", "hc", "kf", "kn", "nu"].forEach(function (k) { var v = x.u[k]; if (v) u.push(k + (v === true ? "" : "-" + v)); });
+    return x.baseName + (u.length ? "-u-" + u.join("-") : "");
   };
-  function localeData(l) { var d = dataLocale(l.baseName); return d ? data(d) : null; }
+  function localeData(l) { var d = dataLocale(loc(l).baseName); return d ? data(d) : null; }
+  function relocated(l, base) { return new Locale(base + (/-u-.*/.exec(l.toString()) || [""])[0]); }
   Locale.prototype.maximize = function () {
-    var d = localeData(this);
+    var x = loc(this), d = localeData(this);
     if (!d) return new Locale(this.toString());
     var m = parse(d.info.max);
-    return new Locale([this.language, this.script || m.script, this.region || m.region].filter(Boolean).join("-"));
+    return relocated(this, [x.language, x.script || m.script, x.region || m.region, x.variants].filter(Boolean).join("-"));
   };
-  Locale.prototype.minimize = function () { return new Locale(this.language); };
-  Locale.prototype.getWeekInfo = function () { var d = localeData(this); return d && d.info.week ? Object.assign({ minimalDays: 1 }, d.info.week) : { firstDay: 7, weekend: [6, 7], minimalDays: 1 }; };
-  Locale.prototype.getTextInfo = function () { var d = localeData(this); return { direction: d && d.info.dir || "ltr" }; };
-  Locale.prototype.getHourCycles = function () { var d = localeData(this); return [this.hourCycle || (d ? d.dates.hourCycle : "h12")]; };
-  Locale.prototype.getCalendars = function () { return [this.calendar || "gregory"]; };
-  Locale.prototype.getNumberingSystems = function () { var d = localeData(this); return [this.numberingSystem || (d ? d.numbers.nu : "latn")]; };
-  ["weekInfo", "textInfo", "hourCycles", "calendars", "numberingSystems"].forEach(function (k) {
-    Object.defineProperty(Locale.prototype, k, { configurable: true, get: function () { return this["get" + k[0].toUpperCase() + k.slice(1)](); } });
+  Locale.prototype.minimize = function () {
+    // The shortest that maximizes to the same.
+    var x = loc(this.maximize()), want = x.baseName, l = x.language, self = this;
+    var got = [[l], [l, x.region], [l, x.script]].map(function (p) { return p.concat(x.variants).filter(Boolean).join("-"); }).find(function (t) { return loc(new Locale(t).maximize()).baseName === want; });
+    return relocated(this, got || want);
+  };
+  [["language"], ["script"], ["region"], ["variants"], ["baseName"], ["calendar", "ca"], ["caseFirst", "kf"], ["collation", "co"], ["firstDayOfWeek", "fw"], ["hourCycle", "hc"], ["numeric", "kn"], ["numberingSystem", "nu"]].forEach(function (p) {
+    Object.defineProperty(Locale.prototype, p[0], { configurable: true, get: { ["get " + p[0]]: function () { var x = loc(this); return p[1] ? x.u[p[1]] : x[p[0]]; } }["get " + p[0]] });
   });
+  Locale.prototype.getCalendars = function () { var u = loc(this).u, d = localeData(this), c = d && d.dates.calendar || "gregory"; return u.ca ? [u.ca] : c !== "gregory" ? [c, "gregory"] : /^ja/.test(loc(this).baseName) ? ["gregory", "japanese"] : ["gregory"]; };
+  Locale.prototype.getCollations = function () { var u = loc(this).u; return u.co ? [u.co] : ["emoji", "eor"]; };
+  Locale.prototype.getHourCycles = function () { var u = loc(this).u, d = localeData(this); return [u.hc || (d ? d.dates.hourCycle : "h12")]; };
+  Locale.prototype.getNumberingSystems = function () { var u = loc(this).u, d = localeData(this); return [u.nu || (d ? d.numbers.nu : "latn")]; };
+  Locale.prototype.getTimeZones = function () { var x = loc(this); return x.region ? Array.from(native.zones(x.region)).sort() : undefined; };
+  Locale.prototype.getTextInfo = function () { var d = localeData(this); return { direction: d && d.info.dir || "ltr" }; };
+  Locale.prototype.getWeekInfo = function () {
+    var d = localeData(this), w = d && d.info.week, fw = WEEKDAYS.indexOf(loc(this).u.fw);
+    return { firstDay: fw >= 0 ? fw + 1 : w ? w.firstDay : 7, weekend: w ? w.weekend.slice() : [6, 7] };
+  };
 
   function DisplayNames(locales, o) {
     owner = "Intl.DisplayNames";
@@ -799,13 +976,19 @@
     if (!o || !o.type) throw new TypeError("Required option 'type' is missing");
     this._d = res.data;
     this._r = { locale: res.locale, style: opt(o, "style", ["long", "short", "narrow"], "long"), type: opt(o, "type", ["language", "region", "script", "currency", "calendar", "dateTimeField"]), fallback: opt(o, "fallback", ["code", "none"], "code") };
+    var ld = opt(o, "languageDisplay", ["dialect", "standard"], "dialect");
+    if (this._r.type === "language") this._r.languageDisplay = ld;
   }
+  // What each type's codes look like.
+  var CODES = { region: /^([a-z]{2}|\d{3})$/i, script: /^[a-z]{4}$/i, currency: /^[a-z]{3}$/i, calendar: /^[a-z0-9]{3,8}([-_][a-z0-9]{3,8})*$/i,
+    dateTimeField: /^(era|year|quarter|month|weekOfYear|weekday|day|dayPeriod|hour|minute|second|timeZoneName)$/, language: /^[a-z]{2,8}(-[a-z0-9]{1,8})*$/i };
   DisplayNames.prototype.of = function (code) {
     code = String(code);
     var t = this._r.type, names = this._d.names, v;
+    if (!CODES[t].test(code)) throw new RangeError("invalid_argument");
     if (t === "language") {
       var c = canonTag(code);
-      v = names.language[c];
+      if (this._r.languageDisplay === "dialect") v = names.language[c];
       if (v === undefined) {
         var p = parse(c), base = names.language[p.lang];
         if (base !== undefined && p.region && names.region[p.region]) v = base + " (" + names.region[p.region] + ")";
@@ -814,26 +997,160 @@
     } else if (t === "region") v = names.region[code.toUpperCase()];
     else if (t === "script") v = names.script[code[0].toUpperCase() + code.slice(1).toLowerCase()];
     else if (t === "currency") v = names.currency[code.toUpperCase()];
+    else if (t === "calendar") v = names.calendar[code.toLowerCase()];
+    else v = names.dateTimeField[this._r.style][code];
     return v !== undefined ? v : this._r.fallback === "code" ? (t === "region" || t === "currency" ? code.toUpperCase() : code) : undefined;
   };
   DisplayNames.prototype.resolvedOptions = function () { return Object.assign({}, this._r); };
   def(DisplayNames, "supportedLocalesOf", supported);
 
+  // -------------------------------------------------------- durations --
+  var DUNITS = ["years", "months", "weeks", "days", "hours", "minutes", "seconds", "milliseconds", "microseconds", "nanoseconds"];
+  var DWORDS = ["long", "short", "narrow"];
+  function DurationFormat() {
+    var locales = arguments[0], o = arguments[1];
+    owner = "Intl.DurationFormat";
+    if (!(this instanceof DurationFormat)) throw new TypeError("Constructor Intl.DurationFormat requires 'new'");
+    var res = resolve(locales);
+    if (o !== undefined && (o === null || typeof o !== "object" && typeof o !== "function")) throw new TypeError("Incorrect options information provided");
+    var nu = o && o.numberingSystem;
+    if (nu !== undefined && !/^[a-z0-9]{3,8}(-[a-z0-9]{3,8})*$/i.test(String(nu))) throw new RangeError("Invalid numberingSystem : " + nu);
+    var r = this._r = { locale: res.locale, numberingSystem: nu === "latn" || res.u.nu === "latn" ? "latn" : res.data.numbers.nu };
+    this._tag = res.locale + (r.numberingSystem === "latn" ? "-u-nu-latn" : "");
+    r.style = opt(o, "style", DWORDS.concat("digital"), "short");
+    var prev = "", base = r.style;
+    DUNITS.forEach(function (u, i) {
+      var styles = i < 4 ? DWORDS : i < 7 ? DWORDS.concat("numeric", "2-digit") : DWORDS.concat("numeric");
+      var st = opt(o, u, styles), dd = "always", sub = i > 6, after = /^(numeric|2-digit|fractional)$/.test(prev);
+      if (st === undefined) {
+        if (base === "digital") { if (i < 4 || i > 6) dd = "auto"; st = i < 4 ? "short" : "numeric"; }
+        else if (after) { if (i !== 5 && i !== 6) dd = "auto"; st = "numeric"; }
+        else { dd = "auto"; st = base; }
+      }
+      if (st === "numeric" && sub) { st = "fractional"; dd = "auto"; }
+      var disp = opt(o, u + "Display", ["auto", "always"], dd);
+      if (disp === "always" && st === "fractional" || prev === "fractional" && st !== "fractional" || after && prev !== "fractional" && !/^(numeric|2-digit|fractional)$/.test(st)) throw new RangeError("Invalid object : #<Object>");
+      if (after && (i === 5 || i === 6)) st = "2-digit";
+      r[u] = st;
+      r[u + "Display"] = disp;
+      prev = st;
+    });
+    var fd = num(o, "fractionalDigits", 0, 9, undefined);
+    if (fd !== undefined) r.fractionalDigits = fd;
+  }
+  function temporal(C, m) { return new C("Temporal error: " + m); }
+  // duration reads one: an object's fields or an ISO 8601 string's.
+  function duration(v) {
+    var d = {}, any = false, sign = 0;
+    if (typeof v === "string") {
+      var m = /^([+-\u2212]?)P(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)W)?(?:(\d+)D)?(?:T(?=\d)(?:(\d+)(?:[.,](\d{1,9}))?H)?(?:(\d+)(?:[.,](\d{1,9}))?M)?(?:(\d+)(?:[.,](\d{1,9}))?S)?)?$/i.exec(v);
+      if (!m || !/\d/.test(v) || m[7] !== undefined && (m[8] || m[10]) || m[9] !== undefined && m[10]) throw temporal(RangeError, "Invalid duration designator.");
+      var ns = 0n;
+      [[7, 3600n], [9, 60n], [11, 1n]].forEach(function (p) { if (m[p[0]]) ns += BigInt(m[p[0]].padEnd(9, "0")) * p[1]; });
+      var g1 = m[1] && m[1] !== "+" ? -1 : 1;
+      [m[2], m[3], m[4], m[5], m[6], m[8], m[10]].forEach(function (x, i) { d[DUNITS[i]] = Number(x || 0) * g1; });
+      if (m[7]) { d.minutes = Number(ns / 60000000000n) * g1; ns %= 60000000000n; }
+      if (m[7] || m[9]) { d.seconds = Number(ns / 1000000000n) * g1; ns %= 1000000000n; }
+      d.milliseconds = Number(ns / 1000000n) * g1; d.microseconds = Number(ns / 1000n % 1000n) * g1; d.nanoseconds = Number(ns % 1000n) * g1;
+    } else if (v === null || typeof v !== "object" && typeof v !== "function") throw temporal(TypeError, "Duration argument must be Duration or string.");
+    else {
+      DUNITS.slice().sort().forEach(function (u) {
+        var x = v[u];
+        if (x === undefined) return;
+        any = true;
+        x = Number(x);
+        if (!Number.isInteger(x)) throw temporal(RangeError, "Expected finite integer.");
+        d[u] = x + 0;
+      });
+      if (!any) throw temporal(TypeError, "Did not provide any valid Duration fields.");
+    }
+    var bad = false, secs = 0n;
+    DUNITS.forEach(function (u, i) {
+      var x = d[u] = d[u] || 0, g1 = Math.sign(x);
+      if (g1 && sign && g1 !== sign || i < 3 && Math.abs(x) >= 4294967296) bad = true;
+      sign = sign || g1;
+      if (i > 2) secs += BigInt(x) * [86400000000000n, 3600000000000n, 60000000000n, 1000000000n, 1000000n, 1000n, 1n][i - 3];
+    });
+    if (secs < 0n) secs = -secs;
+    if (bad || secs >= 9007199254740992000000000n) throw temporal(RangeError, "Duration was not valid.");
+    d.sign = sign;
+    return d;
+  }
+  // fraction: a unit's value with the smaller ones as its fraction, an
+  // exact decimal.
+  function fraction(d, i) {
+    var ns = 0n, w = [1000000000n, 1000000n, 1000n, 1n];
+    for (var k = i; k < 10; k++) ns += BigInt(d[DUNITS[k]]) * w[k - 6];
+    var neg = ns < 0n, t = String(neg ? -ns : ns).padStart(10, "0"), at = [9, 6, 3][i - 6];
+    return (neg ? "-" : "") + t.slice(0, t.length - at) + "." + t.slice(t.length - at);
+  }
+  function timeSep(D) {
+    var t = D.patterns["timeStyle=medium"].t, i = t.findIndex(function (k) { return k[0] === "mm"; });
+    return t[i - 1] === "." ? "." : ":";
+  }
+  DurationFormat.prototype.formatToParts = function (v) {
+    var self = this, r = this._r;
+    if (!r) throw new TypeError("Method Intl.DurationFormat.prototype.formatToParts called on incompatible receiver " + String(this));
+    var d = duration(v), groups = [], signed = d.sign < 0, clock = null, D = resolve(this._tag).data;
+    for (var i = 0; i < 10; i++) {
+      var u = DUNITS[i], st = r[u], unit = u.slice(0, -1), val = d[u], no = { numberingSystem: r.numberingSystem }, last = false;
+      if (st === "fractional") break;
+      if (i > 5 && i < 9 && r[DUNITS[i + 1]] === "fractional") {
+        val = fraction(d, i);
+        last = true;
+        no.maximumFractionDigits = r.fractionalDigits === undefined ? 9 : r.fractionalDigits;
+        no.minimumFractionDigits = r.fractionalDigits === undefined ? 0 : r.fractionalDigits;
+        no.roundingMode = "trunc";
+      }
+      var zero = Number(val) === 0;
+      var need = u === "minutes" && clock && (r.secondsDisplay === "always" || d.seconds || d.milliseconds || d.microseconds || d.nanoseconds);
+      if (!zero || r[u + "Display"] === "always" || need) {
+        // Only the first shown has the duration's sign.
+        if (signed) { if (zero) val = "-0"; signed = false; } else no.signDisplay = "never";
+        var isClock = st === "numeric" || st === "2-digit";
+        if (isClock) { no.useGrouping = false; if (st === "2-digit") no.minimumIntegerDigits = 2; }
+        else { no.style = "unit"; no.unit = unit; no.unitDisplay = st; }
+        var ps = new NumberFormat(self._tag, no).formatToParts(val).map(function (p) { return { type: p.type, value: p.value, unit: unit }; });
+        if (clock) { clock.push({ type: "literal", value: timeSep(D.dates) }); clock.push.apply(clock, ps); }
+        else {
+          groups.push(ps);
+          if (isClock || i > 3 && i < 6 && /^(numeric|2-digit)$/.test(r[DUNITS[i + 1]])) clock = ps;
+        }
+      }
+      if (last) break;
+    }
+    var ls = r.style === "digital" ? "short" : r.style;
+    var out = [], k = 0;
+    new ListFormat(r.locale, { type: "unit", style: ls }).formatToParts(groups.map(String)).forEach(function (p) {
+      if (p.type === "element") out = out.concat(groups[k++]);
+      else out.push({ type: "literal", value: p.value });
+    });
+    return out;
+  };
+  DurationFormat.prototype.format = function (v) { return join(this.formatToParts(v)); };
+  DurationFormat.prototype.resolvedOptions = function () {
+    var o = Object.assign({}, this._r);
+    DUNITS.forEach(function (u) { if (o[u] === "fractional") o[u] = "numeric"; });
+    return o;
+  };
+  ["resolvedOptions", "format", "formatToParts"].forEach(function (k) { var f = DurationFormat.prototype[k]; delete DurationFormat.prototype[k]; DurationFormat.prototype[k] = f; });
+  def(DurationFormat, "supportedLocalesOf", supported);
+
   var Intl = {};
-  [["NumberFormat", NumberFormat], ["DateTimeFormat", DateTimeFormat], ["RelativeTimeFormat", RelativeTimeFormat],
-    ["PluralRules", PluralRules], ["Collator", Collator], ["ListFormat", ListFormat], ["Segmenter", Segmenter],
-    ["Locale", Locale], ["DisplayNames", DisplayNames]].forEach(function (p) { def(Intl, p[0], p[1]); });
+  var ctors = [["DateTimeFormat", DateTimeFormat], ["NumberFormat", NumberFormat], ["Collator", Collator], ["PluralRules", PluralRules],
+    ["RelativeTimeFormat", RelativeTimeFormat], ["ListFormat", ListFormat], ["Locale", Locale], ["DisplayNames", DisplayNames], ["Segmenter", Segmenter], ["DurationFormat", DurationFormat]];
   def(Intl, "getCanonicalLocales", function (l) { return canon(l).filter(function (x, i, a) { return a.indexOf(x) === i; }); });
   def(Intl, "supportedValuesOf", function (k) {
     var en = data("en-US");
-    if (k === "timeZone") return Object.keys(en.dates.zones).concat(["UTC"]).sort();
-    if (k === "calendar") return ["gregory"];
+    if (k === "timeZone") return Array.from(native.zones(""));
+    if (k === "calendar") return Object.keys(en.names.calendar).sort();
     if (k === "numberingSystem") return ["arab", "latn"].concat(AVAIL.map(function (l) { return data(l).numbers.nu; })).filter(function (x, i, a) { return a.indexOf(x) === i; }).sort();
     if (k === "currency") return Object.keys(en.numbers.currencies).sort();
-    if (k === "unit") return Object.keys(en.numbers.units).sort();
-    if (k === "collation") return ["default"];
+    if (k === "unit") return UNITS.slice();
+    if (k === "collation") return ["compat", "emoji", "eor", "phonebk", "pinyin", "searchjl", "stroke", "trad", "unihan", "zhuyin"];
     throw new RangeError("Invalid key : " + k);
   });
+  ctors.forEach(function (p) { def(Intl, p[0], p[1]); });
   Object.defineProperty(Intl, Symbol.toStringTag, { value: "Intl", configurable: true });
   def(g, "Intl", Intl);
 
@@ -841,6 +1158,27 @@
   def(Date.prototype, "toLocaleDateString", function (l, o) { return new DateTimeFormat(l, o, "date").format(this); });
   def(Date.prototype, "toLocaleTimeString", function (l, o) { return new DateTimeFormat(l, o, "time").format(this); });
   def(Date.prototype, "toLocaleString", function (l, o) { return new DateTimeFormat(l, o, "all").format(this); });
+  // Casing, where a language's differs from Unicode's own: Turkish's and
+  // Azeri's dotless i, Lithuanian's dots kept, Greek capitals' accents.
+  ["toLocaleLowerCase", "toLocaleUpperCase"].forEach(function (name, up) {
+    var plainCase = String.prototype[up ? "toUpperCase" : "toLowerCase"];
+    def(String.prototype, name, { [name]: function (l) {
+      if (this === null || this === undefined) throw new TypeError("String.prototype." + name + " called on null or undefined");
+      var t = String(this), lang = canon(l === undefined ? undefined : l)[0];
+      lang = lang === undefined ? USER[0] || "en" : lang;
+      lang = lang.split("-")[0];
+      if (lang === "tr" || lang === "az") return plainCase.call(up ? t.replace(/i/g, "\u0130") : t.replace(/I\u0307/g, "i").replace(/\u0130/g, "i").replace(/I/g, "\u0131"));
+      if (lang === "lt") {
+        if (up) return plainCase.call(t.replace(/([ij\u012f])\u0307/g, "$1"));
+        return plainCase.call(t.replace(/[\u00cc\u00cd\u0128]/g, function (c) { return "i\u0307" + { "\u00cc": "\u0300", "\u00cd": "\u0301", "\u0128": "\u0303" }[c]; })
+          .replace(/([IJ\u012e])(?=[\u0300-\u036f])/g, "$1\u0307"));
+      }
+      if (lang === "el" && up) {
+        return plainCase.call(t.normalize("NFD").replace(/([\u03b1-\u03c9\u0391-\u03a9])([\u0300\u0301\u0313\u0314\u0342\u0345]*)(\u0308?)[\u0300\u0301\u0313\u0314\u0342\u0345]*/g, "$1$3").normalize("NFC"));
+      }
+      return plainCase.call(t);
+    } }[name]);
+  });
   def(Number.prototype, "toLocaleString", function (l, o) { return new NumberFormat(l, o).format(this); });
   if (typeof BigInt !== "undefined") def(BigInt.prototype, "toLocaleString", function (l, o) { return new NumberFormat(l, o).format(this); });
   def(String.prototype, "localeCompare", function (that, l, o) { return new Collator(l, o).compare(this, that); });
