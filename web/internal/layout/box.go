@@ -170,6 +170,7 @@ type Deco struct {
 // until it's known), or a control's.
 type Replaced struct {
 	URL         string // an image's, resolved
+	Held        bool   // not to be fetched yet (loading=lazy)
 	W, H        float32
 	Loaded      bool
 	DefaultW    float32 // size when there's none (300x150 for video, canvas…)
@@ -228,6 +229,7 @@ type Images func(url string) (w, h int, ok bool)
 
 // builder makes the box tree.
 type builder struct {
+	doc      *dom.Document
 	valueOf  func(*dom.Node) (string, bool) // BuildWith's
 	pics     map[*dom.Node]*Picture         // (BuildPseudo's)
 	counters map[string][]counter
@@ -265,7 +267,7 @@ func BuildWith(doc *dom.Document, resolve func(string) string, env css.Env, valu
 	if resolve == nil {
 		resolve = func(s string) string { return s }
 	}
-	b := &builder{counters: map[string][]counter{}, resolve: resolve, env: env, valueOf: value}
+	b := &builder{doc: doc, counters: map[string][]counter{}, resolve: resolve, env: env, valueOf: value}
 	boxes := b.element(root, nil)
 	if len(boxes) == 0 {
 		return nil
@@ -543,6 +545,9 @@ func (b *builder) marker(n *dom.Node, s, ms *style.Style) *Box {
 	return m
 }
 
+// Lazy says whether <img> n's image waits till it's near what shows.
+func Lazy(n *dom.Node) bool { return strings.EqualFold(n.Attr("loading"), "lazy") }
+
 // replaced is what a replaced element shows, or nil if n isn't one.
 func (b *builder) replaced(n *dom.Node, s *style.Style) *Replaced {
 	if n.Pseudo != nil {
@@ -574,6 +579,12 @@ func (b *builder) replaced(n *dom.Node, s *style.Style) *Replaced {
 			r.URL = b.resolve(src)
 			if density != 1 {
 				r.Density = float32(density)
+			}
+			if d := b.doc; d != nil && d.HoldLazy && !n.Near && Lazy(n) {
+				if r.Held = true; d.Held == nil {
+					d.Held = map[*dom.Node]bool{}
+				}
+				d.Held[n] = true
 			}
 		}
 		return r

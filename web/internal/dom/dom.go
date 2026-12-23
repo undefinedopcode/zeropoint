@@ -110,6 +110,12 @@ type Node struct {
 	// came from markup parsed as a fragment (innerHTML and the like) or
 	// for a document without a window, never runs. Cloning keeps it.
 	Started bool
+	// Near is that an <img loading=lazy>'s image isn't (or no longer) held
+	// back till it's near what shows (Document.Held).
+	Near bool
+	// AutoW is an <img sizes=auto>'s width in the layout, once AutoLaid.
+	AutoW    float32
+	AutoLaid bool
 
 	classes []string // cached split of the class attribute
 	clsSrc  string
@@ -177,6 +183,13 @@ func CustomName(tag string) bool {
 
 // Document is a document: its tree, and indexes into it.
 type Document struct {
+	// RemovedNext is, while Removed runs, what came after the node.
+	RemovedNext *Node
+
+	// HoldLazy: layout holds back images with loading=lazy, but for those
+	// that are Near; Held are those it did.
+	HoldLazy bool
+	Held     map[*Node]bool
 	// customStates are custom elements' custom state sets.
 	customStates map[*Node]map[string]bool
 	// Modal is the topmost modal dialog (nil: none): what isn't in it
@@ -1001,7 +1014,9 @@ func (n *Node) RemoveChild(c *Node) {
 	n.childrenChanged(prev, next, c, false)
 	n.observe(Mutation{Kind: MutChildren, Target: n, Node: c, Prev: prev, Next: next})
 	if d := n.doc; d != nil && d.Removed != nil {
+		d.RemovedNext = next
 		d.Removed(c, n)
+		d.RemovedNext = nil
 	}
 }
 

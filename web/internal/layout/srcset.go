@@ -6,6 +6,7 @@ import (
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
 	"golang.org/x/net/html/atom"
 )
 
@@ -36,7 +37,7 @@ func ImageSource(n *dom.Node, env css.Env) (src string, density float64) {
 			if t := c.Attr("type"); t != "" && !imageTypeShown(t) {
 				continue
 			}
-			cs := candidates(parseSrcset(c.Attr("srcset")), c.Attr("sizes"), "", env)
+			cs := candidates(parseSrcset(c.Attr("srcset")), sourceSizes(c, n), "", autoSize(n), env)
 			if len(cs) > 0 {
 				return pick(cs, env)
 			}
@@ -45,7 +46,7 @@ func ImageSource(n *dom.Node, env css.Env) (src string, density float64) {
 	if !n.HasAttr("srcset") {
 		return src, 1
 	}
-	cs := candidates(parseSrcset(n.Attr("srcset")), n.Attr("sizes"), src, env)
+	cs := candidates(parseSrcset(n.Attr("srcset")), n.Attr("sizes"), src, autoSize(n), env)
 	if len(cs) == 0 {
 		return src, 1
 	}
@@ -67,7 +68,8 @@ func imageTypeShown(t string) bool {
 type srcCandidate struct {
 	url     string
 	w       float64 // width descriptor, or 0
-	density float64 // density descriptor, or 0
+	density float64 // density descriptor (x: it has one), or 0
+	x       bool
 }
 
 // parseSrcset parses a srcset as HTML does: URLs (which may hold
@@ -129,60 +131,86 @@ func parseSrcset(s string) []srcCandidate {
 			continue
 		}
 		c := srcCandidate{url: u}
-		ok := true
+		ok, h := true, false
 		for _, d := range descs {
-			if len(d) < 2 {
-				ok = false
-				break
-			}
 			num, unit := d[:len(d)-1], d[len(d)-1]
 			switch unit {
 			case 'w':
-				v, err := strconv.Atoi(num)
-				if c.w != 0 || c.density != 0 || err != nil || v <= 0 {
+				v, err := strconv.ParseFloat(num, 64)
+				if c.w != 0 || c.x || !validInt(num) || err != nil || v <= 0 {
 					ok = false
 				}
-				c.w = float64(v)
+				c.w = v
 			case 'x':
 				v, err := strconv.ParseFloat(num, 64)
-				if c.w != 0 || c.density != 0 || err != nil || v <= 0 {
+				if c.w != 0 || c.x || h || !validFloat(num) || err != nil || v < 0 {
 					ok = false
 				}
-				c.density = v
-			case 'h': // (a future height descriptor: ignored)
+				c.density, c.x = v, true
+			case 'h': // (a future height descriptor: ignored, with a width)
+				if h || c.x || !validInt(num) || strings.Trim(num, "0") == "" {
+					ok = false
+				}
+				h = true
 			default:
 				ok = false
 			}
 		}
-		if ok {
+		if ok && (!h || c.w > 0) {
 			out = append(out, c)
 		}
 	}
 	return out
 }
 
+// validInt and validFloat are HTML's: digits, with neither a plus nor a
+// point without digits after it.
+func validInt(s string) bool {
+	return s != "" && strings.Trim(s, "0123456789") == ""
+}
+
+func validFloat(s string) bool {
+	s = strings.TrimPrefix(s, "-")
+	if i := strings.IndexAny(s, "eE"); i >= 0 {
+		if e := s[i+1:]; e == "" || !validInt(strings.TrimPrefix(strings.TrimPrefix(e, "+"), "-")) {
+			return false
+		}
+		s = s[:i]
+	}
+	if a, b, ok := strings.Cut(s, "."); ok {
+		return (a == "" || validInt(a)) && validInt(b)
+	}
+	return validInt(s)
+}
+
+// sourceSizes is <source> c's sizes for n: the image's own auto counts
+// for one without any.
+func sourceSizes(c, n *dom.Node) string {
+	if s := c.Attr("sizes"); s != "" || !AutoSized(n) {
+		return s
+	}
+	return "auto"
+}
+
 // candidates gives each candidate its density (a width descriptor's is
 // over the source size sizes picks), adding src as 1x if nothing else
 // is and no candidate has a width.
-func candidates(cs []srcCandidate, sizes, src string, env css.Env) []srcCandidate {
+func candidates(cs []srcCandidate, sizes, src string, auto float64, env css.Env) []srcCandidate {
 	hasW, has1x := false, false
 	for _, c := range cs {
 		hasW = hasW || c.w > 0
-		has1x = has1x || c.w == 0 && (c.density == 0 || c.density == 1)
+		has1x = has1x || c.w == 0 && (!c.x || c.density == 1)
 	}
 	var size float64
 	if hasW {
-		size = sourceSize(sizes, env)
+		size = sourceSize(sizes, auto, env)
 	}
 	out := cs[:0:0]
 	for _, c := range cs {
 		switch {
 		case c.w > 0:
-			if size <= 0 {
-				continue
-			}
 			c.density = c.w / size
-		case c.density == 0:
+		case !c.x:
 			c.density = 1
 		}
 		out = append(out, c)
@@ -194,47 +222,51 @@ func candidates(cs []srcCandidate, sizes, src string, env css.Env) []srcCandidat
 }
 
 // sourceSize is the width sizes gives the image: the first of its
-// sizes whose media condition matches (100vw if none does).
-func sourceSize(sizes string, env css.Env) float64 {
-	for _, part := range css.SplitTop(css.Tokenize(sizes), css.Comma) {
-		part = css.TrimWS(part)
-		if len(part) == 0 {
+// sizes whose media condition matches (100vw if none does). auto is what
+// "auto" is: the image's width as it's laid out (< 0: it means nothing).
+func sourceSize(sizes string, auto float64, env css.Env) float64 {
+	for i, part := range css.SplitTop(css.Tokenize(sizes), css.Comma) {
+		// The size is the last value; what's before it is the condition.
+		ws := style.Words(part)
+		if len(ws) == 0 {
 			continue
 		}
-		// The size is the last value; what's before it is the condition.
-		last := len(part) - 1
-		if part[last].Kind == css.RParen && last > 0 {
-			// a function (calc(…)): back to its start
-			depth := 0
-			for last >= 0 {
-				switch part[last].Kind {
-				case css.RParen:
-					depth++
-				case css.LParen, css.Function:
-					depth--
-				}
-				if depth == 0 {
-					break
-				}
-				last--
-			}
-			if last < 0 {
+		v := ws[len(ws)-1]
+		if len(ws) == 1 && i == 0 && auto >= 0 && len(v) == 1 && v[0].IsIdent("auto") {
+			return auto
+		}
+		px, ok := style.SourceSize(v, env)
+		if !ok {
+			continue
+		}
+		if len(ws) > 1 {
+			cond := css.TrimWS(part)
+			cond = css.TrimWS(cond[:len(cond)-len(v)])
+			if !css.MediaCondition(cond, env) {
 				continue
 			}
 		}
-		cond := css.TrimWS(part[:last])
-		if len(cond) > 0 && !css.ParseMediaList(cond).Matches(env) {
-			continue
-		}
-		v := part[last:]
-		if len(v) == 1 && v[0].Kind == css.Ident && strings.EqualFold(v[0].Value, "auto") {
-			continue // (auto, for lazy images, needs their layout: the next, or 100vw)
-		}
-		if px, ok := css.SourceSize(v, env); ok {
-			return px
-		}
+		return px
 	}
 	return env.Width
+}
+
+// autoSize is what sizes=auto is for the image n: its width, if it's
+// lazy and has been laid out (else -1).
+func autoSize(n *dom.Node) float64 {
+	if !n.AutoLaid || !AutoSized(n) {
+		return -1
+	}
+	return float64(n.AutoW)
+}
+
+// AutoSized says whether n's sizes ask for its width in the layout.
+func AutoSized(n *dom.Node) bool {
+	if !Lazy(n) {
+		return false
+	}
+	first, _, _ := strings.Cut(n.Attr("sizes"), ",")
+	return strings.EqualFold(strings.Trim(first, " \t\r\n\f"), "auto")
 }
 
 // pick is the candidate a device of env's scale shows: the least

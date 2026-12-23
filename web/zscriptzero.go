@@ -136,6 +136,7 @@ func (z *Zero) scriptsFor(d *zeroDoc) {
 			z.scriptStart = d.timing.start
 		}
 		z.js = newScriptEnv(z, d)
+		d.dom.HoldLazy = true
 		z.jsLive.Store(z.js)
 	}
 }
@@ -338,6 +339,7 @@ func (z *Zero) pumpScripts(d *zeroDoc, ts *text.System, w, h float32, imgGen int
 		}
 	}
 	z.layoutDoc(d, ts, w, h, imgGen)
+	e.nearImages()
 	if e.onSeen != nil && !e.closed {
 		e.guard("intersection observers", func() error {
 			_, err := e.onSeen(js.Undefined)

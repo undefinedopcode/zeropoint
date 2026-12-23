@@ -12,6 +12,7 @@ import (
 	"golang.org/x/net/html/atom"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 )
 
 // Custom elements: customElements.define and the rest, upgrades, and the
@@ -141,6 +142,7 @@ func (e *scriptEnv) setupCustomElements() {
 		if n.Is(atom.Link) {
 			e.z.iconLinksChanged(e.d)
 		}
+		e.pictureMoved(n, n.Parent)
 		e.flowNote(n.Parent, n)
 		e.slotWatch(n.Parent)
 		if len(r.defs) > 0 && e.connected(n) {
@@ -165,6 +167,7 @@ func (e *scriptEnv) setupCustomElements() {
 		for _, m := range mediaIn(n) {
 			e.mediaNudge(m, "remove")
 		}
+		e.pictureMoved(n, from)
 		e.trackMoved(n, from)
 		e.flowNote(from, n)
 		e.slotWatch(from)
@@ -210,6 +213,13 @@ func (e *scriptEnv) setupCustomElements() {
 		}
 		if (name == "src" || name == "srcset" || name == "sizes") && n.Is(atom.Img) {
 			e.imgLoad(n)
+		}
+		if n.Is(atom.Img) && imgAsks(n) && (name == "crossorigin" && corsState(old, had) != corsState(n.Attr(name), n.HasAttr(name)) ||
+			name == "referrerpolicy" && referrerState(old) != referrerState(n.Attr(name))) {
+			e.imgLoad(n)
+		}
+		if name == "loading" && e.lazyStart[n] != nil && !layout.Lazy(n) {
+			e.startLazy(n)
 		}
 		if n.Is(atom.Source) && n.Parent != nil && n.Parent.Is(atom.Picture) && e.docOf(n) == e.d.dom &&
 			(name == "srcset" || name == "sizes" || name == "media" || name == "type") {

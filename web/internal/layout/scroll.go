@@ -130,6 +130,16 @@ func Client(b *Box) (w, h float32) {
 	return w, h
 }
 
+// ContentSize is the size of b's content box, as it's seen.
+func ContentSize(b *Box) (w, h float32) {
+	w = max(0, b.W-b.B[1]-b.B[3]-b.P[1]-b.P[3])
+	h = max(0, b.H-b.B[0]-b.B[2]-b.P[0]-b.P[2])
+	if in, _ := turnedIn(b); in != 0 {
+		return h, w
+	}
+	return w, h
+}
+
 // Borders are b's border widths as they're seen: top, right, bottom,
 // left.
 func Borders(b *Box) [4]float32 {

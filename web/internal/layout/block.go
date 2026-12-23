@@ -913,7 +913,7 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 	// engine lays the page out again when it arrives.
 	if vw, vh, vok := l.videoSize(b); vok && vw > 0 && vh > 0 {
 		nw, nh, ok, noRatio = float32(vw), float32(vh), true, false // (a video's frames size it, not its poster)
-	} else if r.URL != "" && l.Images != nil && !(wSet && hSet) && !IsCanvasURL(r.URL) {
+	} else if r.URL != "" && !r.Held && l.Images != nil && !(wSet && hSet) && !IsCanvasURL(r.URL) {
 		iw, ih, loaded := l.Images(r.URL)
 		if loaded {
 			nw, nh, ok, noRatio = float32(iw), float32(ih), true, false

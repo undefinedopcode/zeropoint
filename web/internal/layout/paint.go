@@ -1321,6 +1321,9 @@ func (pt *painter) replaced(b *Box) {
 		pt.media(b, x, y, w, h)
 		return
 	}
+	if r.Held {
+		return
+	}
 	if r.Failed {
 		pt.alt(b, x, y, w, h)
 		return

@@ -90,66 +90,69 @@ func mediaQuery(q []Token, env Env) bool {
 	if len(q) == 0 {
 		return false // an empty query in a list (a,,b) is invalid: not all
 	}
-	not := false
-	i := 0
-	if q[0].IsIdent("not") && len(q) > 1 && q[1].Kind == Whitespace {
-		not, i = true, 2
-	} else if q[0].IsIdent("only") {
-		i = 2
+	i, not := 0, false
+	if q[0].IsIdent("not") || q[0].IsIdent("only") {
+		// (a "not" may be a condition's instead)
+		for i = 1; i < len(q) && q[i].Kind == Whitespace; i++ {
+		}
+		if i == len(q) {
+			return false
+		}
+		if not = q[0].IsIdent("not"); not && q[i].Kind != Ident {
+			return MediaCondition(q, env)
+		}
 	}
-	for i < len(q) && q[i].Kind == Whitespace {
-		i++
+	if q[i].Kind != Ident || q[i].IsIdent("not") {
+		return i == 0 && MediaCondition(q, env)
 	}
-	if i >= len(q) {
+	// A media type, maybe followed by "and <condition>".
+	ok := True
+	switch strings.ToLower(q[i].Value) {
+	case "all":
+	case "screen":
+		ok = TriOf(!env.Print)
+	case "print":
+		ok = TriOf(env.Print)
+	case "and", "or", "layer", "only":
 		return false
+	default:
+		ok = False // speech, tv, handheld…
 	}
-	ok := true
-	if q[i].Kind == Ident && !q[i].IsIdent("not") {
-		// A media type, maybe followed by "and <condition>".
-		switch strings.ToLower(q[i].Value) {
-		case "all":
-		case "screen":
-			ok = !env.Print
-		case "print":
-			ok = env.Print
-		default:
-			ok = false // speech, tv, handheld…
+	if rest := TrimWS(q[i+1:]); len(rest) > 0 {
+		if !rest[0].IsIdent("and") {
+			return false // invalid: not all, whatever "not" says
 		}
-		i++
-		for i < len(q) && q[i].Kind == Whitespace {
-			i++
-		}
-		if i < len(q) {
-			if !q[i].IsIdent("and") {
-				return false // invalid: not all, whatever "not" says
-			}
-			c, valid := condition(q[i+1:], env)
-			if !valid {
-				return false
-			}
-			ok = ok && c
-		}
-	} else {
-		c, valid := condition(q[i:], env)
+		c, valid := condition(rest[1:], env)
 		if !valid {
 			return false
 		}
-		ok = c
+		ok = min(ok, c)
 	}
-	return ok != not
+	if not {
+		ok = -ok
+	}
+	return ok == True
+}
+
+// MediaCondition says whether a media condition (a query without a type)
+// holds in env.
+func MediaCondition(ts []Token, env Env) bool {
+	v, ok := condition(ts, env)
+	return ok && v == True
 }
 
 // condition evaluates a media condition: features in parentheses joined
-// by and / or, maybe negated. valid is false for syntax it can't parse,
-// which makes the whole query false.
-func condition(ts []Token, env Env) (val, valid bool) {
+// by and / or, maybe negated. What's in parentheses (or a function) and
+// means nothing here is unknown; valid is false for syntax it can't
+// parse, which makes the whole query false.
+func condition(ts []Token, env Env) (val Tri, valid bool) {
 	ts = TrimWS(ts)
 	if len(ts) == 0 {
-		return false, false
+		return Unknown, false
 	}
 	if ts[0].IsIdent("not") {
 		v, ok := condition(ts[1:], env)
-		return !v, ok
+		return -v, ok
 	}
 	var parts [][]Token
 	op := ""
@@ -164,7 +167,7 @@ func condition(ts []Token, env Env) (val, valid bool) {
 			if depth == 0 && (t.IsIdent("and") || t.IsIdent("or")) {
 				o := strings.ToLower(t.Value)
 				if op != "" && op != o {
-					return false, false // and/or mixed without parentheses
+					return Unknown, false // and/or mixed without parentheses
 				}
 				op = o
 				parts = append(parts, ts[start:i])
@@ -174,32 +177,46 @@ func condition(ts []Token, env Env) (val, valid bool) {
 	}
 	parts = append(parts, ts[start:])
 	if len(parts) > 1 {
-		v := op == "and"
+		v := False
+		if op == "and" {
+			v = True
+		}
 		for _, p := range parts {
 			pv, ok := condition(p, env)
 			if !ok {
-				return false, false
+				return Unknown, false
 			}
 			if op == "and" {
-				v = v && pv
+				v = min(v, pv)
 			} else {
-				v = v || pv
+				v = max(v, pv)
 			}
 		}
 		return v, true
 	}
-	if ts[0].Kind != LParen {
-		return false, false
+	if ts[0].Kind != LParen && ts[0].Kind != Function {
+		return Unknown, false
 	}
 	inner, next := Block(ts, 0)
 	if len(TrimWS(ts[next:])) > 0 {
-		return false, false
+		return Unknown, false
+	}
+	if ts[0].Kind == Function {
+		return Unknown, true
 	}
 	inner = TrimWS(inner)
-	if len(inner) > 0 && (inner[0].Kind == LParen || inner[0].IsIdent("not")) {
-		return condition(inner, env)
+	if len(inner) > 0 && (inner[0].Kind == LParen || inner[0].Kind == Function || inner[0].IsIdent("not")) {
+		v, ok := condition(inner, env)
+		if !ok {
+			v = Unknown
+		}
+		return v, true
 	}
-	return feature(inner, env)
+	v, ok := feature(inner, env)
+	if !ok {
+		return Unknown, true
+	}
+	return TriOf(v), true
 }
 
 // feature evaluates (name), (name: value) or a range: (name op value),
@@ -599,17 +616,6 @@ func (e *mcalc) term() (float64, bool) {
 		}
 	}
 	return 0, false
-}
-
-// SourceSize evaluates a source size (one of an <img>'s sizes) in env:
-// a length, in CSS px, which may be in viewport units or a calc().
-func SourceSize(ts []Token, env Env) (float64, bool) {
-	ts = viewLengths(TrimWS(ts), env)
-	if len(ts) == 1 && ts[0].Kind == Number && ts[0].Num != 0 {
-		return 0, false // a length needs a unit (only 0 doesn't)
-	}
-	v, ok := mediaNumber("width", ts)
-	return v, ok && v >= 0
 }
 
 // viewLengths is ts with lengths of the viewport's in px.

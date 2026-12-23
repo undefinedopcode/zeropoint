@@ -126,6 +126,14 @@ func (z *Zero) imagesCome() {
 	z.mu.Unlock()
 }
 
+// sizeless says whether the image at u has no natural size of its own.
+func (z *Zero) sizeless(u string) bool {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	im := z.images[u]
+	return im != nil && im.done && im.sizeless
+}
+
 // natural is the image at u's natural size, if it's loaded.
 func (z *Zero) natural(u string) (w, h int, ok bool) {
 	z.mu.Lock()

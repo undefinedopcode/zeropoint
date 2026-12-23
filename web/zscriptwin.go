@@ -766,13 +766,24 @@ func (e *scriptEnv) setupForms() {
 			return js.Undefined
 		}
 		u, _ := e.imgSource(n)
+		if !n.Near && e.d.dom.HoldLazy && layout.Lazy(n) {
+			return "" // (none yet)
+		}
 		return u
 	}, nil)
 	for _, k := range []string{"width", "height"} {
 		k := k
 		e.acc(html, k, func(n *dom.Node) any {
+			if n.Is(atom.Img) {
+				// (as it's laid out, whatever its attributes say)
+				if _, ok := e.rect(n); ok {
+					if w, h, ok := e.imgBox(n); ok {
+						return []int{int(w + 0.5), int(h + 0.5)}[strings.Index("wh", k[:1])]
+					}
+				}
+			}
 			if v, ok := attrValue(n, strings.ToLower(k)); ok && (k == "width" || k == "height") {
-				if i, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+				if i, ok := dimension(v); ok {
 					return i
 				}
 			}
@@ -2223,7 +2234,17 @@ func (e *scriptEnv) imgLoad(n *dom.Node) {
 	if e.imgLoads == nil {
 		e.imgLoads = map[*dom.Node]int{}
 	}
+	if n.Started {
+		n.Near = false // (another image: as far as it's from)
+	}
 	n.Started = true
+	delete(e.lazyStart, n)
+	if layout.AutoSized(n) {
+		if e.autoSized == nil {
+			e.autoSized = map[*dom.Node]bool{}
+		}
+		e.autoSized[n] = true
+	}
 	if !imgAsks(n) {
 		delete(e.imgLoads, n) // taken away: no load
 		return
@@ -2232,10 +2253,8 @@ func (e *scriptEnv) imgLoad(n *dom.Node) {
 	seq := e.imgSeq
 	e.imgLoads[n] = seq
 	then := e.z.imageThen
-	lazy := strings.EqualFold(n.Attr("loading"), "lazy")
-	if lazy {
-		then = e.z.imageWhen // (once it's shown)
-	} else {
+	lazy := layout.Lazy(n) // (the page's load doesn't wait for it)
+	if !lazy {
 		e.imgsComing++
 	}
 	end := func(ok bool) {
@@ -2265,23 +2284,31 @@ func (e *scriptEnv) imgLoad(n *dom.Node) {
 		e.post(func() { end(false) })
 		return
 	}
-	cred, asks := imgCORS(n)
-	if !asks || !e.crossOrigin(u) {
-		then(u, func(_, _ int, ok bool) {
-			e.post(func() { end(ok) })
-		})
-		return
-	}
-	// With crossorigin, it loads only if the server lets the page have it.
-	e.corsImage(u, cred, func(allowed bool) {
-		if !allowed {
-			end(false)
+	start := func() {
+		u, _ := e.imgSource(n) // (by its size, now, for sizes=auto)
+		cred, asks := imgCORS(n)
+		if !asks || !e.crossOrigin(u) {
+			then(u, func(_, _ int, ok bool) {
+				e.post(func() { end(ok) })
+			})
 			return
 		}
-		then(u, func(_, _ int, ok bool) {
-			e.post(func() { end(ok) })
+		// With crossorigin, it loads only if the server lets the page have it.
+		e.corsImage(u, cred, func(allowed bool) {
+			if !allowed {
+				end(false)
+				return
+			}
+			then(u, func(_, _ int, ok bool) {
+				e.post(func() { end(ok) })
+			})
 		})
-	})
+	}
+	if e.holdImage(n, u, start) {
+		return
+	}
+	n.Near = true
+	start()
 }
 
 // imgAsks says whether an <img> has an image to load: its own, or a
@@ -2344,6 +2371,21 @@ func (e *scriptEnv) imgSource(n *dom.Node) (string, float64) {
 	return e.resolve(src), density
 }
 
+// imgBox is the size of an <img>'s content box, in its own CSS px.
+func (e *scriptEnv) imgBox(n *dom.Node) (w, h float32, ok bool) {
+	pg := e.layoutOf(n)
+	if pg == nil {
+		return 0, 0, false
+	}
+	b := pg.BoxOf(n)
+	if b == nil || b.Replaced == nil {
+		return 0, 0, false
+	}
+	w, h = layout.ContentSize(b)
+	z := zoomOf(n)
+	return w / float32(z), h / float32(z), true
+}
+
 // imgNatural is an <img>'s natural size, in CSS px (0×0 until loaded).
 func (e *scriptEnv) imgNatural(n *dom.Node) (w, h int) {
 	u, density := e.imgSource(n)
@@ -2351,7 +2393,7 @@ func (e *scriptEnv) imgNatural(n *dom.Node) (w, h int) {
 		return 0, 0
 	}
 	w, h, _ = e.z.natural(u)
-	if density > 0 && density != 1 {
+	if density > 0 && density != 1 && !e.z.sizeless(u) {
 		w, h = int(float64(w)/density), int(float64(h)/density)
 	}
 	return w, h
