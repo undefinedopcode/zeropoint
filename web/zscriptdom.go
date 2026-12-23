@@ -755,6 +755,7 @@ func (e *scriptEnv) finishInterfaces(builtins js.Value) {
 	e.setupClipboard()
 	if e.worker == nil {
 		e.builtin("typedom", scriptTypedOM)
+		e.builtin("webapis", scriptWebAPIs)
 	}
 	e.setupWasm()
 	if o := made.Object(); o != nil {

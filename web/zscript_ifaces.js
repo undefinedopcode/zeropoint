@@ -264,6 +264,28 @@
     get z() { return pt(this).z; } set z(v) { pt(this).z = +v; }
     get w() { return pt(this).w; } set w(v) { pt(this).w = +v; }
   }
+  // DOMQuad: four points, its own.
+  var quads = new WeakMap();
+  function qd(o) { var v = quads.get(o); if (!v) throw new TypeError("Illegal invocation"); return v; }
+  class DOMQuad {
+    constructor(p1, p2, p3, p4) { quads.set(this, [p1, p2, p3, p4].map(function (p) { return DOMPoint.fromPoint(p); })); }
+    static fromQuad(q) { q = q || {}; return new DOMQuad(q.p1, q.p2, q.p3, q.p4); }
+    static fromRect(o) {
+      o = o || {};
+      var x = or(o.x, 0), y = or(o.y, 0), w = or(o.width, 0), h = or(o.height, 0);
+      return new DOMQuad({ x: x, y: y }, { x: x + w, y: y }, { x: x + w, y: y + h }, { x: x, y: y + h });
+    }
+    get p1() { return qd(this)[0]; }
+    get p2() { return qd(this)[1]; }
+    get p3() { return qd(this)[2]; }
+    get p4() { return qd(this)[3]; }
+    getBounds() {
+      var q = qd(this), xs = q.map(function (p) { return p.x; }), ys = q.map(function (p) { return p.y; });
+      var l = Math.min.apply(null, xs), t = Math.min.apply(null, ys);
+      return new DOMRect(l, t, Math.max.apply(null, xs) - l, Math.max.apply(null, ys) - t);
+    }
+    toJSON() { var q = qd(this); return { p1: q[0], p2: q[1], p3: q[2], p4: q[3] }; }
+  }
   function transformed(m, p) {
     p = p || {};
     var x = or(p.x, 0), y = or(p.y, 0), z = or(p.z, 0), w = or(p.w, 1);
@@ -293,6 +315,14 @@
     var len = Math.sqrt(x * x + y * y + z * z);
     if (len === 0 || !deg) return IDENTITY;
     x /= len; y /= len; z /= len;
+    if (!x && !y) { // (about z: exactly, by quarter turns)
+      var q = ((deg % 360) + 360) % 360, r = q % 90, n = (q - r) / 90;
+      var s0 = r < 45 ? Math.sin(rad(r)) : Math.cos(rad(90 - r)), c0 = r <= 45 ? Math.cos(rad(r)) : Math.sin(rad(90 - r));
+      if (!r) { s0 = 0; c0 = 1; }
+      var sn = [s0, c0, -s0, -c0][n] || 0, cs = [c0, -s0, -c0, s0][n] || 0;
+      sn *= z;
+      return of2D(cs, sn, -sn || 0, cs, 0, 0);
+    }
     var half = rad(deg) / 2, sc = Math.sin(half) * Math.cos(half), sq = Math.sin(half) * Math.sin(half);
     return [1 - 2 * (y * y + z * z) * sq, 2 * (x * y * sq + z * sc), 2 * (x * z * sq - y * sc), 0,
       2 * (x * y * sq - z * sc), 1 - 2 * (x * x + z * z) * sq, 2 * (y * z * sq + x * sc), 0,
@@ -547,6 +577,7 @@
   });
   define("DOMPointReadOnly", DOMPointReadOnly);
   define("DOMPoint", DOMPoint);
+  define("DOMQuad", DOMQuad);
   define("DOMMatrixReadOnly", DOMMatrixReadOnly);
   define("DOMMatrix", DOMMatrix);
   define("WebKitCSSMatrix", DOMMatrix);

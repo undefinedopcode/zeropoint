@@ -3693,9 +3693,46 @@
       for (var i = modals.length - 1; i >= 0; i--) { if (host.isModal(modals[i])) return modals[i]; modals.splice(i, 1); }
       return null;
     }
+    // ---- CloseWatcher: Escape closes the last made (with those made
+    // without the user doing anything since), before the dialogs under it
+    var watchers = [], watching = new WeakMap();
+    function cw(o) { var s = watching.get(o); if (!s) throw new TypeError("Illegal invocation"); return s; }
+    function cwOut(s) { s.live = false; watchers.forEach(function (gr) { var i = gr.indexOf(s); if (i >= 0) gr.splice(i, 1); }); watchers = watchers.filter(function (gr) { return gr.length; }); }
+    function cwClose(s) { if (!s.live) return; cwOut(s); s.o.dispatchEvent(new Event("close")); }
+    function cwRequest(s, may) {
+      if (!s.live || s.asking) return true;
+      s.asking = true;
+      var go;
+      try { go = s.o.dispatchEvent(new Event("cancel", { cancelable: may })); } finally { s.asking = false; }
+      if (go) cwClose(s);
+      return go;
+    }
+    class CloseWatcher extends g.EventTarget {
+      constructor(options) {
+        super();
+        var s = { o: this, live: true, asking: false, under: modals.filter(host.isModal).length }, sig = options && options.signal;
+        if (sig !== undefined && !(sig instanceof AbortSignal)) throw new TypeError("Failed to construct 'CloseWatcher': Failed to read the 'signal' property from 'CloseWatcherOptions': Failed to convert value to 'AbortSignal'.");
+        watching.set(this, s);
+        if (sig && sig.aborted) { s.live = false; return; }
+        if (sig) sig.addEventListener("abort", function () { cwOut(s); });
+        var act = g.navigator.userActivation;
+        if (!watchers.length || act && act.isActive) watchers.push([s]); else watchers[watchers.length - 1].push(s);
+      }
+      requestClose() { cwRequest(cw(this), true); }
+      close() { cwClose(cw(this)); }
+      destroy() { cwOut(cw(this)); }
+    }
+    host.handlerProps(CloseWatcher.prototype, "cancel");
+    host.handlerProps(CloseWatcher.prototype, "close");
+    def(g, "CloseWatcher", CloseWatcher);
+
     g.addEventListener("keydown", function (ev) {
       if (!ev.isTrusted || ev.key !== "Escape" || ev.defaultPrevented || live(hints).length || live(autos).length) return;
-      var d = topDialog();
+      var d = topDialog(), last = watchers[watchers.length - 1];
+      if (last && (!d || last[last.length - 1].under >= modals.length)) {
+        for (var k = last.length - 1; k >= 0; k--) if (!cwRequest(last[k], !!(g.navigator.userActivation && g.navigator.userActivation.hasBeenActive))) break;
+        return;
+      }
       if (!d) { var o = g.document.querySelectorAll("dialog[open][closedby=any], dialog[open][closedby=closerequest]"); d = o.length ? o[o.length - 1] : null; }
       if (d && closedBy(d) !== "none") requestClose(d, null);
     });
@@ -5112,7 +5149,14 @@
     get: URLSearchParams.prototype.get,
     getAll: URLSearchParams.prototype.getAll,
     has: URLSearchParams.prototype.has,
-    set: function (k, v, name) { URLSearchParams.prototype.set.call(this, k, formValue(v, name)); },
+    set: function (k, v, name) {
+      // (in the first entry's place of that name, the others gone)
+      k = String(k); v = formValue(v, name);
+      var l = this[$$list], i = l.findIndex(function (p) { return p[0] === k; });
+      if (i < 0) { l.push([k, v]); return; }
+      l[i] = [k, v];
+      for (var j = l.length - 1; j > i; j--) if (l[j][0] === k) l.splice(j, 1);
+    },
     [$$changed]: function () {},
     forEach: URLSearchParams.prototype.forEach,
     keys: URLSearchParams.prototype.keys,
@@ -7499,6 +7543,38 @@
     }
     if (b.type && !this[$$slot].headers.has("content-type")) this[$$slot].headers[$$map].push(["content-type", b.type]);
   }
+  // multipart puts what multipart/form-data u says into f; false: it's
+  // malformed.
+  function multipart(u, boundary, f) {
+    var s = "", i, ch = 8192;
+    for (i = 0; i < u.length; i += ch) s += String.fromCharCode.apply(null, u.subarray(i, i + ch)); // (a byte a unit)
+    var utf8 = function (t) { var a = new Uint8Array(t.length); for (var j = 0; j < t.length; j++) a[j] = t.charCodeAt(j); return host.utf8(a.buffer); };
+    var name = function (t) { return utf8(t).replace(/%0A/gi, "\n").replace(/%0D/gi, "\r").replace(/%22/g, "\""); };
+    var mark = "--" + utf8bytes(boundary), at = s.indexOf(mark);
+    if (at < 0) return false;
+    for (at += mark.length; ; ) {
+      if (s.substr(at, 2) === "--") return true;
+      if (s.substr(at, 2) !== "\r\n") return false;
+      var end = s.indexOf("\r\n\r\n", at), next;
+      if (end < 0) return false;
+      var n = null, file = null, type = "text/plain";
+      if (!s.slice(at + 2, end).split("\r\n").every(function (h) {
+        var c = h.indexOf(":"), k = h.slice(0, c).trim().toLowerCase(), v = h.slice(c + 1).trim(), q;
+        if (c < 0) return false;
+        if (k === "content-type") type = v;
+        if (k !== "content-disposition") return true;
+        if (!/^form-data\s*;/i.test(v) || !(q = /;\s*name="([^"]*)"/i.exec(v))) return false;
+        n = name(q[1]);
+        if ((q = /;\s*filename="([^"]*)"/i.exec(v))) file = name(q[1]);
+        return true;
+      }) || n === null) return false;
+      if ((next = s.indexOf("\r\n" + mark, end + 2)) < 0) return false;
+      if (file === null) f.append(n, utf8(s.slice(end + 4, next)));
+      else f.append(n, new File([u.slice(end + 4, next)], file, { type: type }));
+      at = next + 2 + mark.length;
+    }
+  }
+  function utf8bytes(t) { return unescape(encodeURIComponent(t)); }
   Response.prototype = {
     // take: the whole body, once (from its stream, if it has one).
     [$$take]: function () {
@@ -7515,7 +7591,15 @@
     text: function () { return this[$$take]().then(function (b) { return host.utf8(b); }); },
     json: function () { return this.text().then(JSON.parse); },
     blob: function () { var t = this.headers.get("content-type") || ""; return this[$$take]().then(function (b) { return new Blob([b], { type: t }); }); },
-    formData: function () { return this.text().then(function (s) { var f = new FormData(); new URLSearchParams(s).forEach(function (v, k) { f.append(k, v); }); return f; }); },
+    formData: function () {
+      var t = this.headers.get("content-type") || "";
+      return this[$$take]().then(function (b) {
+        var f = new FormData(), kind = t.split(";")[0].trim().toLowerCase(), m = /;\s*boundary=(?:"([^"]*)"|([^;\s]+))/i.exec(t);
+        if (kind === "application/x-www-form-urlencoded") { new URLSearchParams(host.utf8(b)).forEach(function (v, k) { f.append(k, v); }); return f; }
+        if (kind !== "multipart/form-data" || !m || !multipart(new Uint8Array(b), m[1] || m[2], f)) throw new TypeError("Failed to fetch");
+        return f;
+      });
+    },
     clone: function () {
       if (this.bodyUsed || this[$$stream] && this[$$stream].locked) throw new TypeError("Failed to execute 'clone' on 'Response': Response body is already used");
       var r = Object.create(Response.prototype);
@@ -7841,7 +7925,8 @@
         if (t.done) return;
         t.queued = true;
         taskQueues[t.priority()][cont ? 0 : 1].push(t);
-        taskKick();
+        // (what yielded goes on before the timers that are due)
+        if (cont) host.task(function () { var x = taskPick(); if (x) x.run(); }); else taskKick();
       }
       if (delay > 0) g.setTimeout(enqueue, delay); else enqueue();
     });
