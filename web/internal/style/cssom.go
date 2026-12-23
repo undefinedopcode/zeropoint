@@ -617,7 +617,10 @@ func Normalize(name string, ts []css.Token) string {
 			return v
 		}
 	}
-	n := normalizer{keepCase: caseKept[name]}
+	if name == "box-shadow" || name == "text-shadow" {
+		ts = shadowOrder(ts)
+	}
+	n := normalizer{keepCase: caseKept[name], zero: zeroUnit(name)}
 	n.tokens(ts)
 	return strings.TrimSpace(n.sb.String())
 }
@@ -639,7 +642,87 @@ var caseKept = map[string]bool{
 	"view-timeline-name": true, "timeline-scope": true, "-webkit-locale": true, "quotes": true,
 }
 
+// numberProps are properties a plain 0 in is a number (or may be).
+var numberProps = map[string]bool{
+	"line-height": true, "z-index": true, "opacity": true, "order": true, "flex-grow": true, "flex-shrink": true, "flex": true,
+	"tab-size": true, "scale": true, "rotate": true, "font": true, "font-weight": true, "aspect-ratio": true, "orphans": true, "widows": true,
+	"fill-opacity": true, "stroke-opacity": true, "stop-opacity": true, "flood-opacity": true, "stroke-miterlimit": true,
+	"stroke-width": true, "stroke-dasharray": true, "stroke-dashoffset": true, "zoom": true, "font-size-adjust": true, "shape-image-threshold": true,
+	"animation-iteration-count": true, "column-count": true, "-webkit-line-clamp": true, "line-clamp": true, "initial-letter": true,
+	"font-feature-settings": true, "font-variation-settings": true, "reading-order": true,
+	"math-depth": true, "hyphenate-limit-chars": true, "flex-flow": true, "-webkit-box-flex": true, "-webkit-box-ordinal-group": true,
+}
+
+// zeroUnit says whether a plain 0 among name's words is a length, which
+// CSSOM writes 0px.
+func zeroUnit(name string) bool {
+	if strings.Contains(name, "inline") || strings.Contains(name, "block") || name == "offset-distance" {
+		return true // (the logical ones)
+	}
+	return !numberProps[name] && !caseKept[name] && !strings.HasPrefix(name, "border-image") && !strings.HasPrefix(name, "mask-border") &&
+		!strings.HasPrefix(name, "-webkit-mask-box") && !strings.HasPrefix(name, "-webkit-border-image") && props[name] != nil || shorthandLength[name] ||
+		name == "grid-template-columns" || name == "grid-template-rows"
+}
+
+// shorthandLength are the shorthands whose plain zeros are lengths.
+var shorthandLength = map[string]bool{
+	"margin": true, "padding": true, "inset": true, "gap": true, "border-radius": true, "border": true, "border-width": true,
+	"border-top": true, "border-right": true, "border-bottom": true, "border-left": true, "border-block": true, "border-inline": true,
+	"border-block-start": true, "border-block-end": true, "border-inline-start": true, "border-inline-end": true,
+	"border-block-width": true, "border-inline-width": true, "outline": true, "background": true, "background-position": true,
+	"mask-position": true, "column-rule": true, "columns": true, "scroll-margin": true, "scroll-padding": true,
+	"margin-inline": true, "margin-block": true, "padding-inline": true, "padding-block": true, "inset-inline": true, "inset-block": true,
+	"scroll-margin-inline": true, "scroll-margin-block": true, "scroll-padding-inline": true, "scroll-padding-block": true,
+	"contain-intrinsic-size": true, "text-decoration": true,
+}
+
+// zeroIn are what plain zeros are in functions: lengths, angles or (not
+// here) numbers. What's in the rest is as the property has it.
+var zeroIn = map[string]string{
+	"translate": "px", "translatex": "px", "translatey": "px", "translatez": "px", "translate3d": "px", "perspective": "px",
+	"blur": "px", "drop-shadow": "px", "minmax": "px", "fit-content": "px", "repeat": "px", "inset": "px", "rect": "px", "polygon": "px", "circle": "px",
+	"ellipse": "px", "xywh": "px", "rotate": "deg", "rotatex": "deg", "rotatey": "deg", "rotatez": "deg", "skew": "deg", "skewx": "deg",
+	"skewy": "deg", "hue-rotate": "deg",
+}
+
+// camelFns are the functions whose names CSSOM writes in mixed case.
+var camelFns = map[string]string{
+	"translatex": "translateX", "translatey": "translateY", "translatez": "translateZ", "scalex": "scaleX", "scaley": "scaleY",
+	"scalez": "scaleZ", "rotatex": "rotateX", "rotatey": "rotateY", "rotatez": "rotateZ", "skewx": "skewX", "skewy": "skewY",
+}
+
+// shadowOrder is a list of shadows with each one's colour first and inset
+// last.
+func shadowOrder(ts []css.Token) []css.Token {
+	var out []css.Token
+	for i, part := range css.SplitTop(ts, css.Comma) {
+		if i > 0 {
+			out = append(out, css.Token{Kind: css.Comma})
+		}
+		var color, inset, rest [][]css.Token
+		for _, w := range words(css.TrimWS(part)) {
+			switch _, isColor := parseColor(w, colorCtx{}); {
+			case kw(w) == "inset":
+				inset = append(inset, w)
+			case isColor && w[0].Kind != css.Number:
+				color = append(color, w)
+			default:
+				rest = append(rest, w)
+			}
+		}
+		for j, w := range append(append(color, rest...), inset...) {
+			if j > 0 {
+				out = append(out, css.Token{Kind: css.Whitespace})
+			}
+			out = append(out, w...)
+		}
+	}
+	return out
+}
+
 type normalizer struct {
+	zero     bool   // a plain 0 is a length
+	unit     string // what a plain 0 is of, in a function (over zero)
 	sb       strings.Builder
 	keepCase bool
 	space    bool // a space is due before the next word
@@ -697,7 +780,14 @@ func (n *normalizer) tokens(ts []css.Token) {
 		case css.URL:
 			n.word("url(" + quote(t.Value) + ")")
 		case css.Number:
-			n.word(num(t.Num))
+			switch {
+			case t.Num == 0 && n.unit != "" && n.unit != "-":
+				n.word("0" + n.unit)
+			case t.Num == 0 && n.unit == "" && n.zero:
+				n.word("0px")
+			default:
+				n.word(num(t.Num))
+			}
 		case css.Percentage:
 			n.word(num(t.Num) + "%")
 		case css.Dimension:
@@ -718,6 +808,8 @@ func (n *normalizer) tokens(ts []css.Token) {
 					name := fn
 					if n.keepCase || fn == "var" {
 						name = t.Value
+					} else if c := camelFns[fn]; c != "" {
+						name = c
 					}
 					n.word(css.Token{Kind: css.Function, Value: name}.String())
 				}
@@ -728,7 +820,29 @@ func (n *normalizer) tokens(ts []css.Token) {
 			if t.Kind == css.Function && fn == "var" {
 				n.keepCase = true // (custom property names, fallbacks as written)
 			}
-			n.tokens(css.TrimWS(inner))
+			inner = css.TrimWS(inner)
+			unit := n.unit
+			switch u := zeroIn[fn]; {
+			case t.Kind != css.Function:
+			case u != "":
+				n.unit = u
+			default:
+				n.unit = "-" // (a number, in calc(), scale(), a colour…)
+			}
+			if fn == "drop-shadow" {
+				inner = shadowOrder(inner)
+			}
+			if fn == "repeat" {
+				// (its count's a number)
+				if ps := css.SplitTop(inner, css.Comma); len(ps) > 1 {
+					n.unit = "-"
+					n.tokens(ps[0])
+					inner = inner[len(ps[0]):]
+					n.unit = "px"
+				}
+			}
+			n.tokens(inner)
+			n.unit = unit
 			n.keepCase = keep
 			if t.Kind == css.LBracket {
 				n.glue("]")

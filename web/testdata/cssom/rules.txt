@@ -1,0 +1,69 @@
+CSSLayerStatementRule ; type=0 ; nameList=la|lb
+  T @layer la, lb;
+CSSStyleRule ; type=1 ; selectorText=.nst
+  T .nst {⏎  width: 1px;⏎  & > .d { width: 2px; }⏎  &:is(.e) { height: 3px; }⏎  .f &, & i { width: 1px; }⏎}
+    CSSStyleRule ; type=1 ; selectorText=& > .d
+      T & > .d { width: 2px; }
+    CSSStyleRule ; type=1 ; selectorText=&:is(.e)
+      T &:is(.e) { height: 3px; }
+    CSSStyleRule ; type=1 ; selectorText=.f &, & i
+      T .f &, & i { width: 1px; }
+CSSLayerBlockRule ; type=0 ; name=
+  T @layer {⏎  a { }⏎}
+    CSSStyleRule ; type=1 ; selectorText=a
+      T a { }
+CSSLayerBlockRule ; type=0 ; name=x.y
+  T @layer x.y {⏎  a { }⏎}
+    CSSStyleRule ; type=1 ; selectorText=a
+      T a { }
+CSSScopeRule ; type=0 ; start=.scA ; end=.scB, .c
+  T @scope (.scA) to (.scB, .c) {⏎  .t { width: 1px; }⏎}
+    CSSStyleRule ; type=1 ; selectorText=.t
+      T .t { width: 1px; }
+CSSScopeRule ; type=0 ; start=null ; end=null
+  T @scope {⏎  b { width: 1px; }⏎}
+    CSSStyleRule ; type=1 ; selectorText=b
+      T b { width: 1px; }
+CSSScopeRule ; type=0 ; start=null ; end=.q
+  T @scope to (.q) {⏎}
+CSSContainerRule ; type=0 ; containerName=card ; containerQuery=(width > 100px) ; conditionText=card (width > 100px)
+  T @container card (width > 100px) {⏎  b { width: 1px; }⏎}
+    CSSStyleRule ; type=1 ; selectorText=b
+      T b { width: 1px; }
+CSSContainerRule ; type=0 ; containerName= ; containerQuery=style(--a: b) ; conditionText=style(--a: b)
+  T @container style(--a: b) {⏎  b { width: 1px; }⏎}
+    CSSStyleRule ; type=1 ; selectorText=b
+      T b { width: 1px; }
+CSSContainerRule ; type=0 ; containerName= ; containerQuery=(min-width: 10px) and (height > 1px) ; conditionText=(min-width: 10px) and (height > 1px)
+  T @container (min-width: 10px) and (height > 1px) {⏎}
+CSSPropertyRule ; type=0 ; name=--plen ; syntax=<length> ; inherits=false ; initialValue=5px
+  T @property --plen { syntax: "<length>"; inherits: false; initial-value: 5px; }
+CSSPropertyRule ; type=0 ; name=--any ; syntax=* ; inherits=true ; initialValue=null
+  T @property --any { syntax: "*"; inherits: true; }
+CSSStartingStyleRule ; type=0
+  T @starting-style {⏎  .ss { opacity: 0; }⏎}
+    CSSStyleRule ; type=1 ; selectorText=.ss
+      T .ss { opacity: 0; }
+CSSKeyframesRule ; type=7 ; name=k
+  T @keyframes k { ⏎  0% { left: 0px; }⏎  50%, 60.5% { left: 1px; }⏎  100% { left: 2px; }⏎}
+    CSSKeyframeRule ; type=8 ; keyText=0%
+      T 0% { left: 0px; }
+    CSSKeyframeRule ; type=8 ; keyText=50%, 60.5%
+      T 50%, 60.5% { left: 1px; }
+    CSSKeyframeRule ; type=8 ; keyText=100%
+      T 100% { left: 2px; }
+CSSMediaRule ; type=4 ; conditionText=screen and (min-width: 100px), print and (width >= 3px) ; media=screen and (min-width: 100px), print and (width >= 3px)#2
+  T @media screen and (min-width: 100px), print and (width >= 3px) {⏎  a { }⏎}
+    CSSStyleRule ; type=1 ; selectorText=a
+      T a { }
+CSSMediaRule ; type=4 ; conditionText=not all and (monochrome) ; media=not all and (monochrome)#1
+  T @media not all and (monochrome) {⏎}
+CSSSupportsRule ; type=12 ; conditionText=(display:grid) and (not (display:x))
+  T @supports (display:grid) and (not (display:x)) {⏎  b { }⏎}
+    CSSStyleRule ; type=1 ; selectorText=b
+      T b { }
+CSSStyleRule ; type=1 ; selectorText=:is(a, b) > c::before, d:nth-child(2n+1 of .x), e.F#g[h="i"] ~ * + k:not(.l, .m):hover, a:nth-child(2n+1), .\31 a
+  T :is(a, b) > c::before, d:nth-child(2n+1 of .x), e.F#g[h="i"] ~ * + k:not(.l, .m):hover, a:nth-child(2n+1), .\31 a { }
+CSSPageRule ; type=6 ; selectorText=:first
+  T @page :first { margin: 1px; }
+\31 a\ b\#c ~ \- ~ --a ~ -\31  ~ a�b ~ \1  ~ é ~ a\.b ~  ~ \30 

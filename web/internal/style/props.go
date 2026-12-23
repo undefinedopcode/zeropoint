@@ -1286,6 +1286,15 @@ func parseFamilies(v []css.Token) ([]string, bool) {
 			out = append(out, name)
 			continue
 		}
+		if part[0].Kind == css.Function && strings.EqualFold(part[0].Value, "generic") {
+			// generic(kai) and such: a script's own generic family.
+			in, end := css.Block(part, 0)
+			if g := strings.ToLower(kw(css.TrimWS(in))); end == len(part) && (g == "fangsong" || g == "kai" || g == "khmer-mul" || g == "nastaliq") {
+				out = append(out, "generic("+g+")")
+				continue
+			}
+			return nil, false
+		}
 		var words []string
 		for _, t := range part {
 			switch t.Kind {
@@ -1312,7 +1321,7 @@ func Generic(name string) bool {
 	case "emoji", "fangsong", "-apple-system", "blinkmacsystemfont":
 		return false // (names, as far as pages can tell)
 	default:
-		return genericFamilies[g]
+		return genericFamilies[g] || strings.HasPrefix(g, "generic(")
 	}
 }
 

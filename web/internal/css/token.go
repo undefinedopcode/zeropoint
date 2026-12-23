@@ -112,14 +112,21 @@ func (t Token) String() string {
 
 func fmtNum(f float64) string { return strconv.FormatFloat(f, 'f', -1, 64) }
 
+// escapeIdent writes an identifier as CSSOM does: control characters and
+// a digit it starts with by their codes, others that need it after a
+// backslash.
 func escapeIdent(s string) string {
 	var sb strings.Builder
 	for i, r := range s {
-		ok := r == '-' || r == '_' || r >= 0x80 || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || i > 0 && r >= '0' && r <= '9'
-		if ok {
-			sb.WriteRune(r)
-		} else {
+		switch {
+		case r == 0:
+			sb.WriteRune(0xfffd)
+		case r < 0x20, r == 0x7f, r >= '0' && r <= '9' && (i == 0 || i == 1 && s[0] == '-'):
 			sb.WriteString("\\" + strconv.FormatInt(int64(r), 16) + " ")
+		case r >= 0x80, r == '_', r >= '0' && r <= '9', r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r == '-' && len(s) > 1:
+			sb.WriteRune(r)
+		default:
+			sb.WriteString("\\" + string(r))
 		}
 	}
 	return sb.String()

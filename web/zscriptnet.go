@@ -462,6 +462,12 @@ func (e *scriptEnv) setupNet() {
 	host.SetOperation("ruleSelector", 2, func(c js.Call) js.Value {
 		return js.Bool(css.ValidRuleSelector(c.Arg(0).String(), c.Arg(1).Truthy()))
 	})
+	// selectorText and queryText: a selector's and a condition's text as
+	// CSSOM has it.
+	host.SetOperation("selectorText", 1, func(c js.Call) js.Value { return js.Str(css.SelectorText(c.Arg(0).String())) })
+	host.SetOperation("queryText", 2, func(c js.Call) js.Value {
+		return js.Str(css.ConditionText(c.Arg(0).String(), c.Arg(1).Truthy()))
+	})
 	host.SetOperation("vtActive", 0, func(c js.Call) js.Value { return js.Bool(e.z.vtActive()) })
 	host.SetOperation("vtEnd", 0, func(c js.Call) js.Value { e.z.vtDrop(); return js.Undefined })
 	host.SetOperation("isModal", 1, func(c js.Call) js.Value {

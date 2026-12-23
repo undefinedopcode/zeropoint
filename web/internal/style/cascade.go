@@ -953,7 +953,9 @@ func (st *Styler) computeElement(n *dom.Node, parent *Style, parentEl *Computed)
 				s.Display = s.Display.blockify()
 			}
 		}
-		st.share(n, es, parent, root, s)
+		if !attrContent(n, s) { // (its own attribute's text)
+			st.share(n, es, parent, root, s)
+		}
 	}
 	if s.PositionTryFallbacks != "none" && s.PositionTries == nil && st.tries != nil {
 		st.positionTries(n, es, parent, root, s)
@@ -977,6 +979,21 @@ func (st *Styler) computeElement(n *dom.Node, parent *Style, parentEl *Computed)
 	return c
 }
 
+// attrContent puts n's attributes' text for the attr()s in s's content; it
+// says whether there were any.
+func attrContent(n *dom.Node, s *Style) bool {
+	any := false
+	for i, it := range s.Content {
+		if it.Kind == "attr" {
+			if !any {
+				s.Content, any = append([]ContentItem(nil), s.Content...), true
+			}
+			s.Content[i] = ContentItem{Kind: "text", Text: n.Attr(it.Name)}
+		}
+	}
+	return any
+}
+
 // pseudoStyle is a pseudo-element's style, nil if no rules make one
 // (before and after need content).
 func (st *Styler) pseudoStyle(n *dom.Node, name string, el *Style) *Style {
@@ -992,11 +1009,7 @@ func (st *Styler) pseudoStyle(n *dom.Node, name string, el *Style) *Style {
 		if s.Content == nil || s.Display.Kind == DisplayNone {
 			return nil
 		}
-		for i, it := range s.Content {
-			if it.Kind == "attr" {
-				s.Content[i] = ContentItem{Kind: "text", Text: n.Attr(it.Name)}
-			}
-		}
+		attrContent(n, s)
 	case "marker":
 		st.fixMarker(s)
 	}

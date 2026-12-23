@@ -150,6 +150,8 @@ const (
 	// (:active-view-transition); its types are the document's
 	// ViewTransitionTypes.
 	ActiveViewTransition
+	// Indeterminate is a checkbox's indeterminate property.
+	Indeterminate
 )
 
 // CustomName says whether a tag is a valid custom element name: a

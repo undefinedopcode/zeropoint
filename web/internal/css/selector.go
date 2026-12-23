@@ -447,7 +447,7 @@ func parseComplex(ts []Token, relative bool, parent []*Complex) (*Complex, error
 		}
 		c.Combinators = append(c.Combinators, comb)
 	}
-	if parent != nil && !p.nested {
+	if relative && parent != nil && !p.nested {
 		// No &: relative to the parent, as a descendant (or by the
 		// leading combinator).
 		lead := c.Lead
@@ -639,6 +639,9 @@ func (p *selParser) pseudoFunc(name string, args []Token) (Simple, error) {
 		}
 		// :is() and :where() forgive invalid selectors in their lists.
 		var list []*Complex
+		for _, t := range args {
+			p.nested = p.nested || t.Is('&') && p.parent != nil
+		}
 		for _, part := range SplitTop(args, Comma) {
 			part = TrimWS(part)
 			c, err := parseComplex(part, false, p.parent)
@@ -1259,22 +1262,43 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 		})
 		return found
 	case "checked":
-		if e.State&dom.CheckedSet != 0 {
-			return e.State&dom.Checked != 0
-		}
+		return checked(e)
+	case "default":
+		// Boxes checked and options selected to begin with, and a form's
+		// first submit button.
 		switch {
-		case e.Is(atom.Input):
-			t := inputType(e)
-			return (t == "checkbox" || t == "radio") && e.HasAttr("checked")
 		case e.Is(atom.Option):
 			return e.HasAttr("selected")
+		case e.Is(atom.Input) && (inputType(e) == "checkbox" || inputType(e) == "radio"):
+			return e.HasAttr("checked")
+		case submits(e):
+			for f := e.Parent; f != nil; f = f.Parent {
+				if f.Is(atom.Form) {
+					return f.Find(submits) == e
+				}
+			}
 		}
 		return false
-	case "default":
-		// Checked boxes, selected options; a form's default button isn't
-		// tracked.
-		return e.HasAttr("checked") || e.HasAttr("selected")
 	case "indeterminate":
+		switch {
+		case e.Is(atom.Progress):
+			return !e.HasAttr("value")
+		case !e.Is(atom.Input):
+		case inputType(e) == "checkbox":
+			return e.State&dom.Indeterminate != 0
+		case inputType(e) == "radio":
+			// (none of its group is checked)
+			if e.Attr("name") == "" {
+				return !checked(e)
+			}
+			top := e
+			for top.Parent != nil && !top.Is(atom.Form) {
+				top = top.Parent
+			}
+			return top.Find(func(x *dom.Node) bool {
+				return x.Is(atom.Input) && inputType(x) == "radio" && x.Attr("name") == e.Attr("name") && checked(x)
+			}) == nil
+		}
 		return false
 	case "disabled":
 		return disabled(e)
@@ -1363,6 +1387,33 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 			p = up
 		}
 		return dir == s.Value
+	}
+	return false
+}
+
+// checked says whether a box is checked, or an option selected.
+func checked(e *dom.Node) bool {
+	if e.State&dom.CheckedSet != 0 {
+		return e.State&dom.Checked != 0
+	}
+	switch {
+	case e.Is(atom.Input):
+		t := inputType(e)
+		return (t == "checkbox" || t == "radio") && e.HasAttr("checked")
+	case e.Is(atom.Option):
+		return e.HasAttr("selected")
+	}
+	return false
+}
+
+// submits says whether e is a submit button.
+func submits(e *dom.Node) bool {
+	switch {
+	case e.Is(atom.Input):
+		return inputType(e) == "submit" || inputType(e) == "image"
+	case e.Is(atom.Button):
+		t := strings.ToLower(e.Attr("type"))
+		return t != "button" && t != "reset"
 	}
 	return false
 }
@@ -1476,7 +1527,7 @@ func (c *Complex) UsesState() bool {
 		for _, s := range cp.Simple {
 			if s.Kind == SelPseudo {
 				switch s.Name {
-				case "hover", "active", "focus", "focus-visible", "focus-within", "checked", "target", "has", "fullscreen", "popover-open", "modal", "active-view-transition", "active-view-transition-type":
+				case "hover", "active", "focus", "focus-visible", "focus-within", "checked", "indeterminate", "target", "has", "fullscreen", "popover-open", "modal", "active-view-transition", "active-view-transition-type":
 					return true
 				}
 				for _, a := range s.Args {

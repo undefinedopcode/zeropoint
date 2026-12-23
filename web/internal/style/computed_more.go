@@ -259,6 +259,9 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 		if s.ContentNone {
 			return "none", true
 		}
+		if v, ok := contentText(s.Content); ok {
+			return v, true
+		}
 		return "normal", true
 	case "counter-reset", "counter-increment", "counter-set":
 		cs := map[string][]Counter{"counter-reset": s.CounterReset, "counter-increment": s.CounterIncrement, "counter-set": s.CounterSet}[p]
@@ -908,4 +911,32 @@ func insetShape(v string) string {
 		out += " round " + round
 	}
 	return out + ")"
+}
+
+// contentText is generated content as getComputedStyle has it (false if
+// there's none, or some that isn't written yet: images).
+func contentText(items []ContentItem) (string, bool) {
+	var out []string
+	for _, it := range items {
+		switch it.Kind {
+		case "text":
+			out = append(out, css.Token{Kind: css.String, Value: it.Text}.String())
+		case "attr":
+			out = append(out, "attr("+it.Name+")")
+		case "counter", "counters":
+			v := it.Kind + "(" + it.Name
+			if it.Kind == "counters" {
+				v += ", " + css.Token{Kind: css.String, Value: it.Text}.String()
+			}
+			if it.Style != "" && it.Style != "decimal" {
+				v += ", " + it.Style
+			}
+			out = append(out, v+")")
+		case "open-quote", "close-quote", "no-open-quote", "no-close-quote":
+			out = append(out, it.Kind)
+		default:
+			return "", false
+		}
+	}
+	return strings.Join(out, " "), len(out) > 0
 }

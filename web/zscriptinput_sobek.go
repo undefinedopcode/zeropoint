@@ -346,13 +346,8 @@ func (e *scriptEnv) setupInput() {
 		})
 	}
 	// indeterminate is a state of the element's own, not an attribute.
-	indet := map[*dom.Node]bool{}
-	e.acc(in, "indeterminate", func(n *dom.Node) any { return indet[n] }, func(n *dom.Node, v sobek.Value) {
-		if v.ToBoolean() {
-			indet[n] = true
-		} else {
-			delete(indet, n)
-		}
+	e.acc(in, "indeterminate", func(n *dom.Node) any { return n.State&dom.Indeterminate != 0 }, func(n *dom.Node, v sobek.Value) {
+		e.z.setState(n, dom.Indeterminate, v.ToBoolean())
 	})
 	e.acc(in, "list", func(n *dom.Node) any {
 		id := n.Attr("list")

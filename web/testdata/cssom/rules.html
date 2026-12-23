@@ -1,0 +1,23 @@
+<!doctype html><style id=s>
+/* c */ @layer la, lb;
+/* x */ .nst { /* q */ width: 1px; > .d { width: 2px } &:is(.e) { height: 3px } .f & , i { width: 1px } }
+@layer { a {} } @layer x.y { a { } }
+@scope (.scA) to (.scB, .c) { .t { width: 1px } } @scope { b { width: 1px } } @scope to (.q) {}
+@container card (width>100px) { b { width: 1px } } @container style(--a: b) { b { width: 1px } } @container (min-width:10px) and (height > 1px) {}
+@property --plen { syntax: '<length>'; inherits: false; initial-value: 5px; }
+@property --any { syntax: "*"; inherits: true }
+@property --bad { syntax: "<length>"; inherits: true }
+@starting-style { .ss { opacity: 0 } }
+@keyframes k { from { left: 0 } 50%, 60.5% { left: 1px } to { left: 2px } }
+@media screen  and (min-width:100px) , PRINT and (WIDTH>=3px){ a {} }
+@media not all and (monochrome) {}
+@supports (display:grid) and (not (display:x)) { b {} }
+@import "x.css";
+:is(a,b)  >  c::before, d:nth-child(2n+1 of .x), E.F#g[h=i] ~ * + k:not( .l , .m ):hover , a:nth-child( odd ), .\31 a { }
+@page :first { margin: 1px }
+</style><div class=p style="width:10px"></div><pre id=out></pre><script>
+var L=[]; function d(r,i){ var o=[r.constructor.name]; ['type','name','nameList','start','end','containerName','containerQuery','conditionText','syntax','inherits','initialValue','selectorText','keyText'].forEach(function(k){ if (k in r) { var v=r[k]; o.push(k+'='+(v&&typeof v==='object'?Array.from(v).join('|'):v)); } }); if (r.media) o.push('media='+r.media.mediaText+'#'+r.media.length); L.push(i+o.join(' ; ')); L.push(i+'  T '+r.cssText.replace(/\n/g,'⏎')); if (r.cssRules) Array.from(r.cssRules).forEach(function(x){d(x,i+'    ');}); }
+Array.from(s.sheet.cssRules).forEach(function(r){d(r,'');});
+L.push(['1a b#c','-','--a','-1','a\u0000b','\u0001','é','a.b','','0'].map(function(x){return CSS.escape(x)}).join(' ~ '));
+out.textContent=L.join('\n');
+</script>

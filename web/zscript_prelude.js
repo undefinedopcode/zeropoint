@@ -263,7 +263,22 @@
   // CSSStyleSheet as scripts make them, for adoptedStyleSheets: their
   // rules kept as text, which documents and shadow roots that adopt them
   // are styled with (sent again whenever a sheet or the list changes).
+  // noComments is CSS without its comments.
+  function noComments(text) {
+    return text.indexOf("/*") < 0 ? text : text.replace(/"(?:[^"\\]|\\[^])*"|'(?:[^'\\]|\\[^])*'|\/\*[^]*?(?:\*\/|$)/g, function (m) { return m[0] === "/" ? " " : m; });
+  }
+  // sheetRules is a sheet's rules, from its text (an @import after any
+  // but @charset and @layer isn't one).
+  function sheetRules(text, sh) {
+    var started = false;
+    return splitRules(text).filter(function (r) {
+      if (/^@import\b/i.test(r)) return !started;
+      if (!/^@(?:charset\b|layer\b[^{]*$)/i.test(r)) started = true;
+      return !/^@charset\b/i.test(r);
+    }).map(function (r) { return makeRule(r, sh); }).filter(isRule);
+  }
   function splitRules(text) {
+    text = noComments(text);
     var out = [], depth = 0, start = 0, q = null;
     for (var i = 0; i < text.length; i++) {
       var c = text[i];
@@ -300,7 +315,8 @@
     CSSLayerStatementRule = ruleKind("CSSLayerStatementRule", 0), CSSContainerRule = ruleKind("CSSContainerRule", 0, CSSConditionRule),
     CSSNestedDeclarations = ruleKind("CSSNestedDeclarations", 0),
     CSSViewTransitionRule = ruleKind("CSSViewTransitionRule", 0), CSSPositionTryRule = ruleKind("CSSPositionTryRule", 0),
-    CSSFontPaletteValuesRule = ruleKind("CSSFontPaletteValuesRule", 0), CSSCounterStyleRule = ruleKind("CSSCounterStyleRule", 11);
+    CSSFontPaletteValuesRule = ruleKind("CSSFontPaletteValuesRule", 0), CSSCounterStyleRule = ruleKind("CSSCounterStyleRule", 11),
+    CSSScopeRule = ruleKind("CSSScopeRule", 0, CSSGroupingRule), CSSPropertyRule = ruleKind("CSSPropertyRule", 0), CSSStartingStyleRule = ruleKind("CSSStartingStyleRule", 0, CSSGroupingRule);
   // descriptors is an at-rule's body's descriptors, by name, their values
   // with whitespace collapsed.
   function descriptors(body) {
@@ -313,7 +329,7 @@
     });
     return d;
   }
-  var $$src = host.priv("src"), $$cache = host.priv("cache"), $$head = host.priv("head"), $$nest = host.priv("nest");
+  var $$src = host.priv("src"), $$cache = host.priv("cache"), $$shown = host.priv("shown"), $$head = host.priv("head"), $$nest = host.priv("nest");
   // CSSStyleDeclaration's attributes, on its prototype as WebIDL puts
   // them: one per CSS name the engine takes, camel-cased and as written
   // (host.cssNames). A style answers its names itself (own properties,
@@ -384,25 +400,38 @@
   }
   // A rule's cssText: its source until it has rules of its own or
   // changes, then serialized from its parts (which the engine is sent).
+  // cssText is of its parts always, but for the kinds without any read.
+  function cssText(r) {
+    if (r instanceof CSSKeyframesRule) {
+      return "@keyframes " + r.name + " { \n" + r.cssRules.map(function (k) { return "  " + k.cssText + "\n"; }).join("") + "}";
+    }
+    if (r instanceof CSSPageRule) return "@page " + (r.selectorText ? r.selectorText + " " : "") + "{ " + (r.style.cssText ? r.style.cssText + " " : "") + "}";
+    if (r instanceof CSSGroupingRule) {
+      if (r[$$shown] === undefined) r[$$shown] = ruleText0(r, true);
+      return r[$$shown];
+    }
+    return ruleText(r);
+  }
   function ruleText(r) {
+    if (r instanceof CSSNestedDeclarations) return r.cssText;
     if (r[$$src] !== null) return r[$$src];
     if (r[$$cache] === undefined) r[$$cache] = ruleText0(r);
     return r[$$cache];
   }
-  function ruleText0(r) {
-    if (r[$$src] !== null) return r[$$src];
+  function ruleText0(r, shown) {
+    if (!shown && r[$$src] !== null) return r[$$src];
     var lines = [], decls = r.style ? r.style.cssText : "";
     var head = r instanceof CSSStyleRule ? r.selectorText : r[$$head];
     var style = r instanceof CSSStyleRule;
     if (r instanceof CSSPositionTryRule) return "@position-try " + r.name + " { " + (decls ? decls + " " : "") + "}";
     if (!(r.cssRules && r.cssRules.length)) return style ? head + " { " + (decls ? decls + " " : "") + "}" : head + " {\n}";
     if (decls) lines.push(decls);
-    r.cssRules.forEach(function (k) { lines.push(k.cssText); });
+    r.cssRules.forEach(function (k) { lines.push(shown ? k.cssText : ruleText(k)); });
     // (each on a line of its own, indented; a child's own lines aren't)
     return head + " {\n" + lines.map(function (l) { return "  " + l; }).join("\n") + "\n}";
   }
   function ruleChanged(r) {
-    for (var a = r; a; a = a.parentRule) { a[$$src] = null; a[$$cache] = undefined; }
+    for (var a = r; a; a = a.parentRule) { a[$$src] = null; a[$$cache] = a[$$shown] = undefined; }
     if (r.parentStyleSheet && typeof changed === "function") changed(r.parentStyleSheet);
   }
   // checkSelector throws if style rule t (a rule put in a sheet, or in
@@ -416,9 +445,10 @@
   // A rule's child rules (cssRules, insertRule, deleteRule): in a
   // nested context, declarations among them are CSSNestedDeclarations.
   function childRules(rule, body, sheet, nest, skipFirstDecls) {
+    body = noComments(body);
     var parts = nest ? splitBody(body) : splitRules(body).map(function (t) { return { rule: t }; });
     if (skipFirstDecls && parts.length && parts[0].decls !== undefined) parts.shift();
-    rule.cssRules = parts.map(function (p) { return p.rule !== undefined ? makeRule(p.rule, sheet, rule) : nestedDecls(p.decls, sheet, rule); });
+    rule.cssRules = parts.map(function (p) { return p.rule !== undefined ? makeRule(p.rule, sheet, rule) : nestedDecls(p.decls, sheet, rule); }).filter(isRule);
     rule.insertRule = function (t, i) {
       i = i === undefined ? 0 : Number(i);
       if (!(i >= 0 && i <= rule.cssRules.length)) throw new DOMException("Failed to execute 'insertRule' on '" + rule.constructor.name + "': The index provided (" + i + ") is larger than the maximum index (" + rule.cssRules.length + ").", "IndexSizeError");
@@ -443,7 +473,14 @@
     Object.defineProperty(r, "cssText", { configurable: true, enumerable: true, get: function () { return r.style.cssText; }, set: function () {} });
     return r;
   }
+  // norm is a selector's, or (kind "media", "query") a condition's text
+  // as CSSOM has it.
+  function norm(t, kind) {
+    if (!host.selectorText || !t) return t;
+    return kind ? host.queryText(t, kind === "media") : host.selectorText(t);
+  }
   function makeRule(text, sheet, parent) {
+    text = noComments(text).trim();
     var at = /^@([-\w]+)\s*/.exec(text), open = text.indexOf("{"), r;
     var head = (open < 0 ? text : text.slice(0, open)).trim(), body = open < 0 ? "" : text.slice(open + 1, text.lastIndexOf("}"));
     var name = at ? at[1].toLowerCase().replace(/^-\w+-(?=keyframes$)/, "") : "";
@@ -452,23 +489,45 @@
     var nested = function (rule) { rule[$$nest] = nest; childRules(rule, body, sheet, nest, false); };
     switch (name) {
       case "": {
-        r = Object.create(CSSStyleRule.prototype); r.selectorText = nest ? nestSel(prelude) : prelude;
+        r = Object.create(CSSStyleRule.prototype); prelude = norm(prelude); r.selectorText = nest ? nestSel(prelude) : prelude;
         var parts = splitBody(body);
         r.style = ruleStyle(parts.length && parts[0].decls !== undefined ? parts[0].decls : "", r);
         childRules(r, body, sheet, true, true);
         break;
       }
-      case "media": r = Object.create(CSSMediaRule.prototype); r.conditionText = prelude; r.media = { mediaText: prelude, length: prelude ? prelude.split(",").length : 0 }; nested(r); break;
+      case "media": r = Object.create(CSSMediaRule.prototype); prelude = norm(prelude, "media"); head = "@media " + prelude; r.conditionText = prelude; r.media = { mediaText: prelude, length: prelude ? prelude.split(",").length : 0 }; nested(r); break;
       case "supports": r = Object.create(CSSSupportsRule.prototype); r.conditionText = prelude; nested(r); break;
-      case "container": r = Object.create(CSSContainerRule.prototype); r.conditionText = prelude; nested(r); break;
-      case "layer": r = Object.create(open < 0 ? CSSLayerStatementRule.prototype : CSSLayerBlockRule.prototype); r.name = prelude; if (open < 0) r.nameList = prelude.split(",").map(function (s) { return s.trim(); }); else nested(r); break;
+      case "container": {
+        r = Object.create(CSSContainerRule.prototype); prelude = norm(prelude, "query"); head = "@container " + prelude;
+        var cn = /^(?!not[\s(])([-\w\\\u0080-\uffff]+)(?![-\w(])\s*/.exec(prelude);
+        r.containerName = cn ? cn[1] : ""; r.containerQuery = cn ? prelude.slice(cn[0].length) : prelude;
+        r.conditionText = prelude; nested(r); break;
+      }
+      case "layer": r = Object.create(open < 0 ? CSSLayerStatementRule.prototype : CSSLayerBlockRule.prototype); if (open < 0) r.nameList = prelude.split(",").map(function (s) { return s.trim(); }); else { r.name = prelude; nested(r); } break;
+      case "scope": {
+        r = Object.create(CSSScopeRule.prototype);
+        // [(start)] [to (end)]
+        var sm = /^(?:\(([^]*?)\)\s*)?(?:to\s*\(([^]*)\))?$/i.exec(prelude) || [];
+        r.start = sm[1] ? norm(sm[1].trim()) : null; r.end = sm[2] ? norm(sm[2].trim()) : null;
+        head = "@scope" + (r.start !== null ? " (" + r.start + ")" : "") + (r.end !== null ? " to (" + r.end + ")" : "");
+        nested(r); break;
+      }
+      case "starting-style": r = Object.create(CSSStartingStyleRule.prototype); nested(r); break;
+      case "property": {
+        var pr = descriptors(body), sy = /^(["'])([^]*)\1$/.exec(pr.syntax || "");
+        if (!/^--./.test(prelude) || !sy || !/^(true|false)$/i.test(pr.inherits || "") || sy[2].trim() !== "*" && !pr["initial-value"]) return null;
+        r = Object.create(CSSPropertyRule.prototype); r.name = prelude; r.syntax = sy[2]; r.inherits = pr.inherits.toLowerCase() === "true";
+        r.initialValue = pr["initial-value"] === undefined ? null : pr["initial-value"];
+        text = "@property " + prelude + " { syntax: " + JSON.stringify(r.syntax) + "; inherits: " + r.inherits + "; " + (r.initialValue !== null ? "initial-value: " + r.initialValue + "; " : "") + "}";
+        break;
+      }
       case "import": r = Object.create(CSSImportRule.prototype); r.href = (/^(?:url\()?\s*["']?([^"')\s]*)/.exec(prelude) || [])[1] || ""; r.media = { mediaText: "" }; r.styleSheet = null; break;
       case "font-face": r = Object.create(CSSFontFaceRule.prototype); r.style = ruleStyle(body, r, false); break;
       case "page": r = Object.create(CSSPageRule.prototype); r.selectorText = prelude; r.style = ruleStyle(body, r, false); break;
       case "keyframes":
         r = Object.create(CSSKeyframesRule.prototype); r.name = prelude;
-        r.cssRules = splitRules(body).map(function (t) { var k = Object.create(CSSKeyframeRule.prototype), o = t.indexOf("{"); k.keyText = t.slice(0, o).trim(); k.parentStyleSheet = sheet; k.parentRule = r; k.style = ruleStyle(t.slice(o + 1, t.lastIndexOf("}")), k); Object.defineProperty(k, "cssText", { configurable: true, enumerable: true, get: function () { return k.keyText + " { " + (k.style.cssText ? k.style.cssText + " " : "") + "}"; }, set: function () {} }); return k; });
-        r.findRule = function (key) { for (var i = r.cssRules.length - 1; i >= 0; i--) if (r.cssRules[i].keyText === key) return r.cssRules[i]; return null; };
+        r.cssRules = splitRules(body).map(function (t) { var k = Object.create(CSSKeyframeRule.prototype), o = t.indexOf("{"); k.keyText = keyText(t.slice(0, o)); k.parentStyleSheet = sheet; k.parentRule = r; k.style = ruleStyle(t.slice(o + 1, t.lastIndexOf("}")), k); Object.defineProperty(k, "cssText", { configurable: true, enumerable: true, get: function () { return k.keyText + " { " + (k.style.cssText ? k.style.cssText + " " : "") + "}"; }, set: function () {} }); return k; });
+        r.findRule = function (key) { key = keyText(String(key)); for (var i = r.cssRules.length - 1; i >= 0; i--) if (r.cssRules[i].keyText === key) return r.cssRules[i]; return null; };
         break;
       case "view-transition": {
         r = Object.create(CSSViewTransitionRule.prototype);
@@ -501,15 +560,20 @@
     }
     r[$$src] = nest && r.cssRules || r instanceof CSSStyleRule || r instanceof CSSPositionTryRule ? null : text;
     r[$$head] = head;
-    Object.defineProperty(r, "cssText", { configurable: true, enumerable: true, get: function () { return ruleText(r); }, set: function () {} });
+    Object.defineProperty(r, "cssText", { configurable: true, enumerable: true, get: function () { return cssText(r); }, set: function () {} });
     r.parentStyleSheet = sheet;
     r.parentRule = parent || null;
     return r;
   }
+  // keyText is a keyframe's selector: percentages.
+  function keyText(t) {
+    return t.split(",").map(function (s) { s = s.trim().toLowerCase(); return s === "from" ? "0%" : s === "to" ? "100%" : s; }).join(", ");
+  }
+  function isRule(r) { return r !== null; }
   var owners = new WeakMap(); // sheet → Set of owners (document, shadow roots)
   var adoptedOf = new WeakMap(); // owner → its adoptedStyleSheets (a Proxy)
   function sheetText(sh) {
-    var t = sh.cssRules.map(function (r) { return r.cssText; }).join("\n");
+    var t = sh.cssRules.map(ruleText).join("\n");
     var m = typeof sh.media === "string" ? sh.media : (sh.media && sh.media.mediaText) || "";
     return m ? "@media " + m + " {\n" + t + "\n}" : t;
   }
@@ -519,7 +583,7 @@
   }
   function changed(sh) {
     if (sh[$$owner]) { // a <style>'s
-      host.styleSheet(sh[$$owner], sh[$$base], sh[$$disabled] ? "" : sh.cssRules.map(function (r) { return r.cssText; }).join("\n"));
+      host.styleSheet(sh[$$owner], sh[$$base], sh[$$disabled] ? "" : sh.cssRules.map(ruleText).join("\n"));
       return;
     }
     var os = owners.get(sh);
@@ -540,7 +604,7 @@
   });
   CSSStyleSheet.prototype.replaceSync = function (text) {
     var self = this;
-    this.cssRules = splitRules(String(text)).filter(function (r) { return !/^@import/i.test(r); }).map(function (r) { return makeRule(r, self); });
+    this.cssRules = splitRules(String(text)).filter(function (r) { return !/^@import/i.test(r); }).map(function (r) { return makeRule(r, self); }).filter(isRule);
     changed(this);
   };
   CSSStyleSheet.prototype.replace = function (text) {
@@ -641,7 +705,7 @@
       var text = el.textContent;
       if (c && c[$$base] === text) return c;
       c = ownSheet(el, text, function (sh) {
-        return splitRules(text).map(function (r) { return makeRule(r, sh); });
+        return sheetRules(text, sh);
       });
     } else {
       var rel = " " + (el.getAttribute("rel") || "").toLowerCase() + " ";
@@ -653,7 +717,7 @@
       if (c && c[$$href] === el.href) return c;
       c = ownSheet(el, src === false ? null : src, function (sh) {
         if (src === false) throw new DOMException("Failed to read the 'cssRules' property from 'CSSStyleSheet': Cannot access rules", "SecurityError");
-        return splitRules(src).map(function (r) { return makeRule(r, sh); });
+        return sheetRules(src, sh);
       });
       if (src === false || !host.sheetSrc) c[$$owner] = null;
       c[$$href] = c.href = el.href;
@@ -2354,7 +2418,7 @@
     class FontFaceSet extends EventTarget {
       constructor(t) { if (t !== made) throw new TypeError("Failed to construct 'FontFaceSet': Illegal constructor"); super(); }
       get status() { sync(); return loading ? "loading" : "loaded"; }
-      get ready() { sync(); return ready; }
+      get ready() { if (isReady) host.fontsSettled(); sync(); return ready; } // (laid out first: what changed may take more faces)
       get size() { return host.fontRules().length + added.size; }
       add(f) {
         needFace(f, "add");
@@ -9385,7 +9449,16 @@
   };
   def(g, "ResizeObserver", ResizeObserver);
 
-  def(g, "CSS", { supports: function supports(a, b) { return arguments.length > 1 ? host.cssSupports(String(a), String(b)) : host.cssSupports(String(a)); }, escape: function (s) { return String(s).replace(/([^\w-])/g, "\\$1"); } });
+  def(g, "CSS", { supports: function supports(a, b) { return arguments.length > 1 ? host.cssSupports(String(a), String(b)) : host.cssSupports(String(a)); }, escape: function escape(s) {
+    if (!arguments.length) throw new TypeError("Failed to execute 'escape' on 'CSS': 1 argument required, but only 0 present.");
+    s = String(s);
+    return s.replace(/[^]/g, function (c, i) {
+      var u = c.charCodeAt(0);
+      if (u === 0) return "\uFFFD";
+      if (u < 32 || u === 127 || u >= 48 && u <= 57 && (i === 0 || i === 1 && s[0] === "-")) return "\\" + u.toString(16) + " ";
+      return u >= 128 || /[-\w]/.test(c) && !(c === "-" && s.length === 1) ? c : "\\" + c;
+    });
+  } });
 
   // ------------------------------------------------------ Web Crypto --
   // Random values from the system's generator; SubtleCrypto over Go's
