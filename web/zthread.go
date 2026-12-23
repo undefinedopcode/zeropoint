@@ -56,6 +56,11 @@ type pageThread struct {
 	// its own, and by the page while it commits a new one.
 	frameMu sync.Mutex
 	latest  *threadFrame
+	// shown is the frame the window is painting with: what it reads of
+	// the page is all of this one, whatever the page commits meanwhile.
+	// taken: the window took it as it started its frame (TakeFrame).
+	shown *threadFrame
+	taken bool
 }
 
 // threadFrame is a frame the page committed: its picture, and what the
@@ -64,7 +69,21 @@ type threadFrame struct {
 	*pageFrame
 	ctls    []zp.WebControl
 	ctlGen  uint64
+	places  []zp.WebControlPlace
+	seq     uint64 // counts them
 	scrollY float32
+}
+
+// take makes the last frame committed the one shown. early: the window's
+// frame is starting, and this is to be the one it paints.
+func (th *pageThread) take(early bool) *threadFrame {
+	th.frameMu.Lock()
+	defer th.frameMu.Unlock()
+	if early || !th.taken || th.shown == nil {
+		th.shown = th.latest
+	}
+	th.taken = early
+	return th.shown
 }
 
 // threadPost is something posted to the page; inTask: it may run in a
@@ -76,6 +95,7 @@ type threadPost struct {
 
 // threadState is what Update hands the window.
 type threadState struct {
+	seq       uint64 // the frame it was handed over with
 	cursor    zp.Cursor
 	selReq    *zp.SelectionChanged
 	focusReq  string
@@ -409,7 +429,7 @@ func (z *Zero) threadFrame(ts *text.System) {
 	k := z.zoomed()
 	z.mu.Unlock()
 	tf := &threadFrame{pageFrame: f, scrollY: z.scrollY * k}
-	tf.ctlGen = z.controlsGenHere()
+	tf.ctlGen, tf.places = z.controlsGenHere(), z.placesHere()
 	if theme != nil {
 		if old := th.latest; old != nil && old.ctlGen == tf.ctlGen {
 			tf.ctls = old.ctls
@@ -434,10 +454,13 @@ func (z *Zero) threadFrame(ts *text.System) {
 	}
 	z.frameFocusReq = ""
 	th.frameMu.Lock()
+	if th.latest != nil {
+		tf.seq = th.latest.seq + 1
+	}
 	th.latest = tf
 	th.frameMu.Unlock()
 	th.mu.Lock()
-	th.state.cursor, th.state.committed = cursor, true
+	th.state.cursor, th.state.committed, th.state.seq = cursor, true, tf.seq
 	if sel != nil {
 		th.state.selReq = sel
 	}
@@ -461,8 +484,8 @@ func (z *Zero) threadPaint(p *zp.Painter) {
 	th.mu.Lock()
 	th.ts, th.reduced = t.Text, p.ReducedMotion()
 	th.mu.Unlock()
+	f := th.take(false)
 	th.frameMu.Lock()
-	f := th.latest
 	animate := false
 	stale := false
 	if f != nil {
@@ -520,12 +543,21 @@ func (z *Zero) threadUpdate(s *zp.WebState) {
 	z.effects = z.effects[:0]
 	z.mu.Unlock()
 	th := z.th
+	// What's asked of a control waits for the frame that has the control
+	// (that frame's commit wakes the window).
+	seq := ^uint64(0)
+	th.frameMu.Lock()
+	if th.taken && th.shown != nil {
+		seq = th.shown.seq
+	}
+	th.frameMu.Unlock()
 	th.mu.Lock()
 	s.Cursor = th.state.cursor
-	if th.state.selReq != nil {
+	due := th.state.seq <= seq
+	if due && th.state.selReq != nil {
 		s.SelectControl, th.state.selReq = th.state.selReq, nil
 	}
-	if th.state.focusReq != "" {
+	if due && th.state.focusReq != "" {
 		s.FocusControl, th.state.focusReq = th.state.focusReq, ""
 	}
 	th.mu.Unlock()
@@ -543,7 +575,7 @@ func (z *Zero) threadControls(t *zp.Theme) ([]zp.WebControl, uint64) {
 	}
 	th.frameMu.Lock()
 	defer th.frameMu.Unlock()
-	if f := th.latest; f != nil {
+	if f := th.shown; f != nil {
 		return f.ctls, f.ctlGen
 	}
 	return nil, 0

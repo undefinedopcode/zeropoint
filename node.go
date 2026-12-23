@@ -1033,8 +1033,10 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 	kx, ky := r.X, r.Y
 	if wc, ok := n.el.web.(WebControls); ok && len(n.kids) > 0 {
 		ox, oy := wc.ControlsOffset()
-		kx -= float32(math.Round(float64(ox * sc)))
-		ky -= float32(math.Round(float64(oy * sc)))
+		// (Not rounded: the page's own boxes aren't, and a control has to
+		// land where its box does.)
+		kx -= ox * sc
+		ky -= oy * sc
 	}
 	if n.el.role == roleScroll {
 		n.measureScroll(r, sc)

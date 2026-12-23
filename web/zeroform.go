@@ -540,16 +540,21 @@ func (fm *zform) controlModes(pg *layout.Page) {
 	}
 }
 
-// moved notes where painting placed the controls; it reports whether
-// they need building again.
+// outOfSight says whether a control placed at p is wholly clipped away.
+func outOfSight(p layout.Placed) bool {
+	return p.X >= p.Clip[0]+p.Clip[2] || p.X+p.W <= p.Clip[0] || p.Y >= p.Clip[1]+p.Clip[3] || p.Y+p.H <= p.Clip[1]
+}
+
+// moved reports whether painting placed the controls so that they need
+// building again: others are in sight, or their sizes changed. (Only
+// being somewhere else, controlPlaces says.)
 func (fm *zform) moved(placed map[*dom.Node]layout.Placed) bool {
 	if len(placed) != len(fm.built) {
 		return true
 	}
 	for n, p := range placed {
 		b, ok := fm.built[n]
-		if !ok || math.Abs(float64(b.X-p.X)) > 0.25 || math.Abs(float64(b.Y-p.Y)) > 0.25 ||
-			math.Abs(float64(b.W-p.W)) > 0.25 || math.Abs(float64(b.H-p.H)) > 0.25 || b.Clip != p.Clip {
+		if !ok || math.Abs(float64(b.W-p.W)) > 0.25 || math.Abs(float64(b.H-p.H)) > 0.25 || outOfSight(b) != outOfSight(p) {
 			return true
 		}
 	}
@@ -594,10 +599,8 @@ func (fm *zform) controls(t *zp.Theme, pg *layout.Page) []zp.WebControl {
 		}
 		fm.built[f.n] = p
 		// Wholly clipped away: nothing to show.
-		if p.X >= p.Clip[0]+p.Clip[2] || p.X+p.W <= p.Clip[0] || p.Y >= p.Clip[1]+p.Clip[3] || p.Y+p.H <= p.Clip[1] {
-			if fm.focused != f {
-				continue
-			}
+		if outOfSight(p) && fm.focused != f {
+			continue
 		}
 		mode := pg.Controls[f.n]
 		x, y, w, h := p.X, p.Y, p.W, p.H
@@ -605,8 +608,25 @@ func (fm *zform) controls(t *zp.Theme, pg *layout.Page) []zp.WebControl {
 			x, y, w, h = p.CX, p.CY, p.CW, p.CH
 		}
 		if el := fm.control(t, f, mode); el != nil {
-			out = append(out, zp.WebControl{El: el, X: x, Y: y, W: w, H: h})
+			out = append(out, zp.WebControl{Key: f.id, El: el, X: x, Y: y, W: w, H: h})
 		}
+	}
+	return out
+}
+
+// places are where painting last put the controls.
+func (fm *zform) places(pg *layout.Page) []zp.WebControlPlace {
+	var out []zp.WebControlPlace
+	for _, f := range fm.fields {
+		p, ok := pg.Placed[f.n]
+		if !ok {
+			continue
+		}
+		at := zp.WebControlPlace{Key: f.id, X: p.X, Y: p.Y}
+		if pg.Controls[f.n] == layout.ControlContent {
+			at.X, at.Y = p.CX, p.CY
+		}
+		out = append(out, at)
 	}
 	return out
 }
@@ -1091,11 +1111,62 @@ func (z *Zero) controlsHere(t *zp.Theme) ([]zp.WebControl, uint64) {
 	}
 	if z.form != nil {
 		if bar, ok := z.findBar(t); ok { // the browser's: not zoomed
-			bar.X, bar.Y = z.laidW*k-bar.W-8, z.scrollY*k+8
+			bar.X, bar.Y, bar.W = z.findBarAt(k)
 			ctls = append(ctls, bar)
 		}
 	}
 	return ctls, gen
+}
+
+// TakeFrame has the window's calls be of the last frame the page
+// committed, till the next call (zp.WebFrames).
+func (z *Zero) TakeFrame() {
+	if z.th != nil {
+		z.th.take(true)
+	}
+}
+
+// ControlPlaces are where the controls were in the last picture
+// (zp.WebFrames).
+func (z *Zero) ControlPlaces() []zp.WebControlPlace {
+	if th := z.th; th != nil {
+		th.frameMu.Lock()
+		defer th.frameMu.Unlock()
+		if th.shown != nil {
+			return th.shown.places
+		}
+		return nil
+	}
+	return z.placesHere()
+}
+
+// placesHere is ControlPlaces, on the page's goroutine.
+func (z *Zero) placesHere() []zp.WebControlPlace {
+	if z.page == nil {
+		return nil
+	}
+	z.mu.Lock()
+	k := z.zoomed()
+	z.mu.Unlock()
+	var out []zp.WebControlPlace
+	if z.form != nil {
+		out = z.form.places(z.page)
+	}
+	for _, f := range z.childFrames() {
+		_, sy := f.child.ControlsOffset()
+		for _, p := range f.child.ControlPlaces() {
+			p.X, p.Y = p.X+f.at[0], p.Y+f.at[1]-sy
+			out = append(out, p)
+		}
+	}
+	for i := range out {
+		out[i].X, out[i].Y = out[i].X*k, out[i].Y*k
+	}
+	if z.form != nil && z.finding {
+		x, y, _ := z.findBarAt(k)
+		out = append(out, zp.WebControlPlace{Key: findBarKey, X: x, Y: y})
+	}
+	return out
 }
 
 // ControlsGen counts changes to the controls (the page's and its frames').
@@ -1103,8 +1174,8 @@ func (z *Zero) ControlsGen() uint64 {
 	if th := z.th; th != nil {
 		th.frameMu.Lock()
 		defer th.frameMu.Unlock()
-		if th.latest != nil {
-			return th.latest.ctlGen
+		if th.shown != nil {
+			return th.shown.ctlGen
 		}
 		return 0
 	}
@@ -1120,7 +1191,7 @@ func (z *Zero) controlsGenHere() uint64 {
 	for _, f := range z.frames {
 		g += f.child.ControlsGen()
 	}
-	return g + z.frameMoves + z.zoomGen.Load()
+	return g + z.zoomGen.Load()
 }
 
 // ControlsOffset is how far the page is scrolled.
@@ -1128,8 +1199,8 @@ func (z *Zero) ControlsOffset() (x, y float32) {
 	if th := z.th; th != nil {
 		th.frameMu.Lock()
 		defer th.frameMu.Unlock()
-		if th.latest != nil {
-			return 0, th.latest.scrollY
+		if th.shown != nil {
+			return 0, th.shown.scrollY
 		}
 		return 0, 0
 	}

@@ -305,10 +305,32 @@ type WebMenu interface {
 }
 
 // WebControl is a control in a page, and its place: X, Y, W and H in
-// logical pixels in the page.
+// logical pixels in the page. Key is what ControlPlaces calls it.
 type WebControl struct {
 	El         *El
 	X, Y, W, H float32
+	Key        string
+}
+
+// WebFrames is a WebControls whose controls move without being built
+// again, and which may move on (on a goroutine of its own) while the
+// window paints. The window takes one of its frames for each of its own:
+// what's painted and where the controls go are then of the same moment.
+type WebFrames interface {
+	WebControls
+	// TakeFrame is called as the window starts a frame: until the next
+	// call, Paint and the methods of WebControls are of the page as it is
+	// now. (A page that's laid out as it's painted may do nothing.)
+	TakeFrame()
+	// ControlPlaces are where the controls were in what Paint last
+	// painted. One that's left out stays where it was.
+	ControlPlaces() []WebControlPlace
+}
+
+// WebControlPlace is where the control called Key is now, in the page.
+type WebControlPlace struct {
+	Key  string
+	X, Y float32
 }
 
 // WebFocusView, as WebState.FocusControl, asks for the focus to go to the
@@ -340,16 +362,55 @@ func (n *node) syncWebControls(e *El, wc WebControls) {
 		if c.El == nil {
 			continue
 		}
-		c.El.webPlace = &[4]float32{c.X, c.Y, c.W, c.H}
+		c.El.webPlace, c.El.webKey = &[4]float32{c.X, c.Y, c.W, c.H}, c.Key
 		kids = append(kids, c.El)
 	}
 	e.kids = kids
+}
+
+// placeWebControls moves a WebView's controls to where they are in the
+// picture just painted.
+func (n *node) placeWebControls(wf WebFrames, scale float32) {
+	if len(n.kids) == 0 {
+		return
+	}
+	places := wf.ControlPlaces()
+	at := make(map[string]WebControlPlace, len(places))
+	for _, p := range places {
+		at[p.Key] = p
+	}
+	for _, k := range n.kids {
+		p, ok := at[k.el.webKey]
+		if !ok || k.el.webPlace == nil || k.ln == nil {
+			continue
+		}
+		k.el.webPlace[0], k.el.webPlace[1] = p.X, p.Y
+		k.ln.Layout.X, k.ln.Layout.Y = p.X*scale, p.Y*scale
+	}
+}
+
+// takeWebFrames takes a frame of each page shown, for the frame the
+// window's starting; if one's controls have changed, the tree is to be
+// built with them.
+func (w *Window) takeWebFrames() {
+	for _, n := range w.webFrames {
+		wf, ok := n.el.web.(WebFrames)
+		if !ok {
+			continue
+		}
+		wf.TakeFrame()
+		if wf.ControlsGen() != n.webGen {
+			w.treeDirty = true
+		}
+	}
 }
 
 // noteWebControls maps the IDs in each WebView's controls to the view,
 // for routing their events.
 func (w *Window) noteWebControls() {
 	clear(w.webCtls)
+	clear(w.webFrames)
+	w.webFrames = w.webFrames[:0]
 	var visit func(n *node)
 	visit = func(n *node) {
 		if _, ok := n.el.web.(WebControls); ok {
@@ -357,6 +418,7 @@ func (w *Window) noteWebControls() {
 				w.webCtls = map[string]*node{}
 			}
 			view := n
+			w.webFrames = append(w.webFrames, n)
 			var mark func(k *node)
 			mark = func(k *node) {
 				if k.el.id != "" {
@@ -599,6 +661,9 @@ func (n *node) paintWeb(l *render.List, c *frameCtx, content, padBox render.Rect
 		c.wantFrame = true
 	}
 	// Painting places the page's controls: they may have moved.
+	if wf, ok := ws.content.(WebFrames); ok {
+		n.placeWebControls(wf, c.scale)
+	}
 	if wc, ok := ws.content.(WebControls); ok && wc.ControlsGen() != n.webGen && c.win != nil {
 		c.win.treeDirty, c.win.dirty = true, true
 	}

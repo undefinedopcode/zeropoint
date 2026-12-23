@@ -121,6 +121,7 @@ type El struct {
 	term           TermEngine
 	web            WebContent  // WebView
 	webPlace       *[4]float32 // a WebView's control: x, y, w, h in its page (logical)
+	webKey         string      // and what the page calls it (WebControlPlace)
 	masked         bool        // a password field
 	termPreview    TermEngine  // TerminalPreview
 	previewTail    int         // PreviewTail

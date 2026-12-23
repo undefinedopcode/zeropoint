@@ -75,6 +75,7 @@ type Window struct {
 	termsStale    bool
 	webOver       *node            // the WebView the pointer was last over
 	webCtls       map[string]*node // the WebView whose controls have each ID
+	webFrames     []*node          // the WebViews with controls
 	pendingSheet  *StyleSheet
 	sheetDirty    bool
 	pendingTheme  *Theme      // SetTheme's
@@ -699,6 +700,7 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 		bufH = int(math.Round(float64(float32(surfH) * scale)))
 	}
 
+	w.takeWebFrames()
 	if w.treeDirty {
 		w.tree = reconcile(w.tree, w.chrome())
 		w.treeDirty, w.styleDirty, w.termsStale = false, true, true

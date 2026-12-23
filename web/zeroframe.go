@@ -32,7 +32,7 @@ type zframe struct {
 	vx, vy  float32    // where it was last painted in the view
 	cursor  zp.Cursor  // the child's, while the pointer's over it
 	label   string     // for traces: the frame's URL
-	at      [3]float32 // where its controls were: in the page, and the frame's scroll
+	at      [2]float32 // where it was last painted in the page
 	loaded  bool       // its first load event has fired
 	loadDue bool       // its document loaded; the iframe's load waits for its window's
 }
@@ -85,6 +85,7 @@ func (z *Zero) syncFrames(ts *text.System) {
 			x, y, w, h = b.ContentBox()
 			if f.vx == 0 && f.vy == 0 {
 				f.vx, f.vy = x-z.scrollX, y-z.scrollY // until it's painted (painting knows scrolled boxes)
+				f.at = [2]float32{f.vx, y}
 			}
 			// A zoomed iframe's page has its unzoomed size as its viewport,
 			// and is drawn zoomed.
@@ -489,13 +490,7 @@ func (p zeroPaint) PaintFrame(n *dom.Node, pt *zp.Painter, x, y float32) {
 		return
 	}
 	f.vx, f.vy = x, y
-	if at := [3]float32{x, y + p.z.scrollY, f.child.scrollY}; at != f.at {
-		f.at = at
-		if f.child.ControlsGen() != 0 {
-			p.z.frameMoves++ // its controls move with it
-			p.z.restyled()
-		}
-	}
+	f.at = [2]float32{x, y + p.z.scrollY}
 	if zm := f.zoomOr1(); zm != 1 {
 		canvasx.Zoomed(pt, zm, func(p any) { f.child.Paint(p.(*zp.Painter)) })
 		return
@@ -643,8 +638,8 @@ func (z *Zero) frameControls(t *zp.Theme) []zp.WebControl {
 		cs, _ := f.child.Controls(t)
 		_, sy := f.child.ControlsOffset()
 		for _, c := range cs {
-			c.X += f.vx
-			c.Y += f.vy + z.scrollY - sy
+			c.X += f.at[0]
+			c.Y += f.at[1] - sy
 			out = append(out, c)
 		}
 	}

@@ -414,8 +414,17 @@ func (z *Zero) findBar(t *zp.Theme) (zp.WebControl, bool) {
 		zp.IconButton(t, id(findClose), zp.IconClose).Tooltip("Close"),
 	).Gap(4).Align(zp.Center).Padding(6).Bg(t.Surface).Border(1, t.Border).Radius(8).
 		Shadow(zp.Shadow{Y: 2, Blur: 10, Color: zp.Hex("#000000").WithAlpha(0.25)})
-	w := min(400, z.laidW-16)
-	return zp.WebControl{El: bar, X: z.laidW - w - 8, Y: z.scrollY + 8, W: w, H: 44}, true
+	return zp.WebControl{Key: findBarKey, El: bar, H: 44}, true
+}
+
+// findBarKey is what the find bar is called among the controls.
+const findBarKey = "\x00find-bar"
+
+// findBarAt is where the find bar goes, and its width: at the top of the
+// view, the page zoomed k times (it isn't).
+func (z *Zero) findBarAt(k float32) (x, y, w float32) {
+	w = min(400, z.laidW-16)
+	return z.laidW*k - w - 8, z.scrollY*k + 8, w
 }
 
 // findEvent handles the find bar's events; it reports whether e was one.

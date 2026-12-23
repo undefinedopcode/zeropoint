@@ -226,7 +226,6 @@ type Zero struct {
 	handle         uint64                   // its window's, for other windows' scripts (zscriptframe.go)
 	popup                                   // the windows window.open made, and the one it is (zeropopup.go)
 	frameFocusReq  string                   // a frame's control to give the focus to
-	frameMoves     uint64                   // counts frames moving (their controls do)
 	frameScan      struct {
 		doc   *zeroDoc
 		shape uint64
@@ -1514,9 +1513,6 @@ func (z *Zero) scrollTo(y float32) bool {
 		return false
 	}
 	z.scrollY = y
-	if z.finding && z.form != nil {
-		z.form.gen++ // the find bar stays at the top
-	}
 	z.scrolled()
 	z.mu.Lock()
 	wake := z.wake
