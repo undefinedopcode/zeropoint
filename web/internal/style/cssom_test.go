@@ -22,7 +22,7 @@ func TestCSSOMBlock(t *testing.T) {
 		{"border", "1px solid red", "1px solid red", "border: 1px solid red;"},
 		{"padding", "var(--p)", "var(--p)", "padding: var(--p);"},
 		{"color", "hsl(120, 50%, 50%)", "rgb(64, 191, 64)", ""},
-		{"color", "oklch(50% 0.1 120)", "oklch(50% 0.1 120)", ""},
+		{"color", "oklch(50% 0.1 120)", "oklch(0.5 0.1 120)", ""},
 	} {
 		b := &Block{}
 		b.Set(c.name, c.value, false, nil)

@@ -627,7 +627,7 @@ func (fm *zform) control(t *zp.Theme, f *zfield, mode layout.ControlMode) *zp.El
 			// In the page's own box, in its font.
 			e.Bare()
 			if c := style.Of(f.n); c != nil {
-				e.Fg(zp.Color(c.Color)).Font(layout.FontFamily(c.Style)).Size(c.Font.Size * fm.zoomed())
+				e.Fg(zpColor(c.Color)).Font(layout.FontFamily(c.Style)).Size(c.Font.Size * fm.zoomed())
 			}
 		}
 	case fieldCheck:

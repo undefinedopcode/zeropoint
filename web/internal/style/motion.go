@@ -71,6 +71,32 @@ func init() {
 			whole := set
 			set = func(c *computer, v []css.Token) bool { return whole(c, animationNames(v)) }
 		}
+		if name == "transition-property" || strings.HasSuffix(name, "timing-function") {
+			whole := set
+			set = func(c *computer, v []css.Token) bool {
+				items := list(v)
+				for _, it := range items {
+					if name != "transition-property" {
+						if !isEasing(it) {
+							return false
+						}
+						continue
+					}
+					k := kw(it)
+					if k == "" || len(items) > 1 && k == "none" || isWide(k) || k == "default" {
+						return false
+					}
+				}
+				return whole(c, v)
+			}
+		}
+		if strings.HasSuffix(name, "duration") || strings.HasSuffix(name, "delay") || name == "animation-iteration-count" {
+			whole := set
+			set = func(c *computer, v []css.Token) bool {
+				v, ok := c.workedOut(v)
+				return ok && whole(c, v)
+			}
+		}
 		reg(name, false, initial[name], set, field(get))
 		aliases["-webkit-"+name] = name
 	}
@@ -212,9 +238,55 @@ func motionItems(v []css.Token, parts []string, initial map[string]string, which
 	return out
 }
 
+// workedOut is v, a list of times or numbers, with its calculations done.
+func (c *computer) workedOut(v []css.Token) ([]css.Token, bool) {
+	if !slices.ContainsFunc(v, func(t css.Token) bool { return t.Kind == css.Function }) {
+		return v, true
+	}
+	var out []css.Token
+	for i, it := range css.SplitTop(v, css.Comma) {
+		if i > 0 {
+			out = append(out, css.Token{Kind: css.Comma})
+		}
+		it = css.TrimWS(it)
+		if len(it) > 0 && it[0].Kind == css.Function {
+			e, ok := c.u.parseMath(it)
+			if !ok {
+				return nil, false
+			}
+			switch n, ok := e.fold(); {
+			case ok && n.kind == kTime:
+				it = []css.Token{{Kind: css.Dimension, Num: used(n.n, math.MaxFloat32), Unit: "s"}}
+			case ok && n.kind == kNumber:
+				it = []css.Token{{Kind: css.Number, Num: used(n.n, math.MaxFloat32)}}
+			default:
+				return nil, false
+			}
+		}
+		out = append(out, it...)
+	}
+	return out, true
+}
+
+// timeOf reads a time, or a calculation of one (a calculated one is never
+// too small: it's taken to what's allowed).
+func timeOf(w []css.Token) (float64, bool) {
+	if len(w) == 1 {
+		return parseTime(w[0])
+	}
+	if len(w) == 0 || w[0].Kind != css.Function || !isMath(strings.ToLower(w[0].Value)) {
+		return 0, false
+	}
+	e, ok := (&units{zoom: 1}).parseMath(w)
+	if !ok || e.kind() != kTime {
+		return 0, false
+	}
+	return 0, true
+}
+
 func isTime(w []css.Token) bool {
-	_, ok := parseTime(w[0])
-	return len(w) == 1 && ok
+	_, ok := timeOf(w)
+	return ok
 }
 
 func isEasing(w []css.Token) bool {
@@ -225,7 +297,7 @@ func isEasing(w []css.Token) bool {
 func transitionWord(w []css.Token, have []bool) int {
 	switch {
 	case isTime(w):
-		if t, _ := parseTime(w[0]); !have[1] && t >= 0 {
+		if t, _ := timeOf(w); !have[1] && t >= 0 {
 			return 1
 		}
 		return 3
@@ -247,7 +319,7 @@ func animationWord(w []css.Token, have []bool) int {
 	}
 	switch {
 	case isTime(w), k == "auto" && !have[partDuration]:
-		if t, _ := parseTime(w[0]); !have[partDuration] && t >= 0 {
+		if t, _ := timeOf(w); !have[partDuration] && t >= 0 {
 			return partDuration
 		}
 		return partDelay
@@ -454,10 +526,7 @@ func parseEasing(w []css.Token) (Easing, bool) {
 		args[i] = css.TrimWS(args[i])
 	}
 	num := func(a []css.Token) (float64, bool) {
-		if len(a) == 1 && a[0].Kind == css.Number {
-			return a[0].Num, true
-		}
-		return 0, false
+		return (&units{zoom: 1}).parseNumber(a)
 	}
 	switch strings.ToLower(w[0].Value) {
 	case "cubic-bezier":
@@ -481,6 +550,9 @@ func parseEasing(w []css.Token) (Easing, bool) {
 			return ease, false
 		}
 		n, ok := num(args[0])
+		if len(args[0]) > 1 {
+			n = math.Floor(n + 0.5) // (calculated)
+		}
 		if !ok || n < 1 || n != math.Trunc(n) {
 			return ease, false
 		}
@@ -650,20 +722,37 @@ func lerp32(a, b float32, t float64) float32 {
 }
 
 func blendLength(a, b Length, t float64) (Length, bool) {
-	if a.Kind != Fixed || b.Kind != Fixed || a.expr != nil || b.expr != nil {
+	if a.Kind != Fixed || b.Kind != Fixed || a.HasAnchor() || b.HasAnchor() {
 		return b, false
+	}
+	if a.expr != nil || b.expr != nil {
+		return blendLengths(a, b, t), true
 	}
 	return Length{Px: lerp32(a.Px, b.Px, t), Pct: lerp32(a.Pct, b.Pct, t), pct: a.pct || b.pct}, true
 }
 
 func blendColor(a, b Color, t float64) Color {
+	if p, wa := a.spaced(); true {
+		if q, wb := b.spaced(); wa || wb {
+			// (not both of the old syntaxes: in Oklab)
+			if t != adding {
+				return lerpSpaced(p, q, t, spOklab, "").color()
+			}
+			p, q = p.to(spOklab), q.to(spOklab)
+			for i := range p.v {
+				p.v[i] += q.v[i]
+			}
+			p.a = min(1, p.a+q.a)
+			return p.color()
+		}
+	}
 	// In premultiplied alpha: from transparent, only the alpha changes.
 	al := min(1, lerp32(a.A, b.A, t))
 	if al <= 0 {
 		return Color{}
 	}
 	c := func(x, y float32) float32 { return lerp32(x*a.A, y*b.A, t) / al }
-	return Color{c(a.R, b.R), c(a.G, b.G), c(a.B, b.B), al}
+	return Color{R: c(a.R, b.R), G: c(a.G, b.G), B: c(a.B, b.B), A: al}
 }
 
 func blendShadows(a, b []Shadow, t float64) ([]Shadow, bool) {
@@ -865,6 +954,13 @@ func init() {
 		"text-underline-offset": func(s *Style) *Length { return &s.TextUnderlineOffset },
 	} {
 		blenders[name] = length(get)
+		if name == "flex-basis" || strings.HasSuffix(name, "width") || strings.HasSuffix(name, "height") {
+			blenders[name] = blender{func(s *Style) any { return *get(s) }, func(dst, a, b *Style, t float64) bool {
+				l, ok := blendSize(*get(a), *get(b), t, dst.InterpolateSize == "allow-keywords")
+				*get(dst) = l
+				return ok
+			}}
+		}
 	}
 	blenders["color"] = color(func(s *Style) *Color { return &s.Color })
 	blenders["background-color"] = color(func(s *Style) *Color { return &s.Background.Color })

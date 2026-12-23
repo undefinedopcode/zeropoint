@@ -134,22 +134,52 @@ func (c *computer) image(v []css.Token) (*Image, bool) {
 				}
 			}
 		case strings.HasSuffix(t.Value, "gradient"):
-			return &Image{Gradient: append([]css.Token(nil), v[:next]...), Grad: c.gradient(v[:next])}, true
+			text, _ := gradientText(v[:next], c)
+			g := c.gradient(v[:next])
+			if g == nil && !strings.HasPrefix(strings.ToLower(t.Value), "-") {
+				return nil, false
+			}
+			return &Image{Gradient: append([]css.Token(nil), v[:next]...), Grad: g, text: text}, true
+		case t.Value == "image":
+			col, ok := parseColor(inner, c.cc)
+			if !ok {
+				return nil, false
+			}
+			return &Image{Gradient: append([]css.Token(nil), v[:next]...), text: "image(" + col.String() + ")",
+				Grad: &Gradient{Kind: "linear", Stops: []Stop{{Color: col}, {Color: col}}}}, true
+		case t.Value == "light-dark":
+			if args := css.SplitTop(inner, css.Comma); len(args) == 2 {
+				a, ok1 := c.image(css.TrimWS(args[0]))
+				b, ok2 := c.image(css.TrimWS(args[1]))
+				if !ok1 || !ok2 {
+					return nil, false
+				}
+				if c.cc.dark {
+					return b, true
+				}
+				return a, true
+			}
 		case t.Value == "image-set" || t.Value == "-webkit-image-set":
 			// The first candidate.
+			text, ok := imageSetText(v[:next], c)
+			if !ok {
+				return nil, false
+			}
 			for _, part := range css.SplitTop(inner, css.Comma) {
 				part = css.TrimWS(part)
 				for _, a := range part {
 					if a.Kind == css.String {
-						return &Image{URL: c.resolveURL(a.Value)}, true
+						return &Image{URL: c.resolveURL(a.Value), text: text}, true
 					}
 				}
 				if im, ok := c.image(part[:1]); ok && im != nil {
+					im.text = text
 					return im, true
 				}
 				if len(part) > 0 && part[0].Kind == css.Function {
 					_, n := css.Block(part, 0)
-					if im, ok := c.image(part[:n]); ok {
+					if im, ok := c.image(part[:n]); ok && im != nil {
+						im.text = text
 						return im, true
 					}
 				}
@@ -711,10 +741,10 @@ func init() {
 			return true
 		}
 		n, ok := c.u.parseNumber(v)
-		if !ok || n != math.Trunc(n) {
+		if !ok || n != math.Trunc(n) && css.TrimWS(v)[0].Kind == css.Number {
 			return false
 		}
-		c.s.ZIndex, c.s.ZAuto = int(n), false
+		c.s.ZIndex, c.s.ZAuto = int(math.Floor(n+0.5)), false // (a calculated one's rounded)
 		return true
 	}, func(d, s *Style) { d.ZIndex, d.ZAuto = s.ZIndex, s.ZAuto })
 	reg("opacity", false, "1", func(c *computer, v []css.Token) bool {
@@ -724,6 +754,12 @@ func init() {
 			return true
 		}
 		n, ok := c.u.parseNumber(v)
+		if !ok {
+			// (calc(50%))
+			if p, isPct := component(v, nil, &c.u); isPct && p.unit == '%' {
+				n, ok = p.n/100, true
+			}
+		}
 		if ok {
 			c.s.Opacity = clamp01(float32(n))
 		}
@@ -1145,18 +1181,33 @@ func init() {
 
 	str("object-fit", "fill", func(s *Style) *string { return &s.ObjectFit }, "fill", "contain", "cover", "none", "scale-down")
 	reg("object-position", false, "50% 50%", func(c *computer, v []css.Token) bool {
-		x, y, ok := c.position(v)
+		x, y, ok := c.exactly(v)
 		if ok {
 			c.s.ObjectPosition = [2]Length{x, y}
 		}
 		return ok
 	}, field(func(s *Style) *[2]Length { return &s.ObjectPosition }))
 
-	tok("transform", "none", func(s *Style) *[]css.Token { return &s.Transform })
+	reg("transform", false, "none", func(c *computer, v []css.Token) bool {
+		if kw(v) != "none" && c.transforms(v) == nil {
+			return false
+		}
+		return tokens(func(s *Style) *[]css.Token { return &s.Transform }, true)(c, v)
+	}, field(func(s *Style) *[]css.Token { return &s.Transform }))
 	tok("transform-origin", "50% 50%", func(s *Style) *[]css.Token { return &s.TransformOrigin })
 	tok("translate", "none", func(s *Style) *[]css.Token { return &s.Translate })
-	tok("rotate", "none", func(s *Style) *[]css.Token { return &s.Rotate })
-	tok("scale", "none", func(s *Style) *[]css.Token { return &s.Scale })
+	for name, get := range map[string]func(s *Style) *[]css.Token{
+		"rotate": func(s *Style) *[]css.Token { return &s.Rotate },
+		"scale":  func(s *Style) *[]css.Token { return &s.Scale },
+	} {
+		set := tokens(get, true)
+		reg(name, false, "none", func(c *computer, v []css.Token) bool {
+			if kw(v) != "none" && c.individual(name, v) == nil {
+				return false
+			}
+			return set(c, v)
+		}, field(get))
+	}
 	tok("filter", "none", func(s *Style) *[]css.Token { return &s.Filter })
 	tok("backdrop-filter", "none", func(s *Style) *[]css.Token { return &s.BackdropFilter })
 	tok("clip-path", "none", func(s *Style) *[]css.Token { return &s.ClipPath })
@@ -1541,6 +1592,16 @@ func (c *computer) position1(v []css.Token, low, high string) (Length, bool) {
 	return Length{}, false
 }
 
+// exactly is position for a <position>: three values are only the
+// background's.
+func (c *computer) exactly(v []css.Token) (Length, Length, bool) {
+	if ws := words(css.TrimWS(v)); len(ws) == 3 || len(ws) > 4 ||
+		len(ws) == 4 && (kw(ws[1]) != "" || kw(ws[3]) != "" || (kw(ws[0]) == "left" || kw(ws[0]) == "right") == (kw(ws[2]) == "left" || kw(ws[2]) == "right")) {
+		return Length{}, Length{}, false
+	}
+	return c.position(v)
+}
+
 // position reads a two-axis position (background-position,
 // object-position).
 func (c *computer) position(v []css.Token) (Length, Length, bool) {
@@ -1576,6 +1637,9 @@ func (c *computer) position(v []css.Token) (Length, Length, bool) {
 		return x, center, ok
 	case 2:
 		a, b := kw(parts[0]), kw(parts[1])
+		if isY(a) && b == "" || isX(b) && a == "" {
+			return Length{}, Length{}, false // (a length first is across)
+		}
 		if isY(a) || isX(b) {
 			parts[0], parts[1] = parts[1], parts[0]
 		}

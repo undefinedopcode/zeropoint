@@ -45,11 +45,6 @@ api.webgl.clearReadPixels
 api.webgl.present
 api.webgpu.present
 api.windowControls
-css.color.group1.oklch
-css.color.group2.rgbSpace
-css.color.group3.mixSrgb
-css.color.group4.relHsl
-css.color.specifiedSerialize
 css.computed.group10.position-visibility
 css.highlights
 css.property.registered
@@ -88,4 +83,3 @@ js.temporal
 js.temporal.zoned
 layout.caretPositionFromPoint
 layout.clientRects
-layout.interpolateSizeKeyword

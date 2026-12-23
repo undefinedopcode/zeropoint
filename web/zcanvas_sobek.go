@@ -512,25 +512,6 @@ func canvasColor(s string) (style.Color, bool) {
 	return style.ParseColor(s)
 }
 
-// colorText is a colour as a canvas serialises it: #rrggbb when opaque,
-// else rgba().
-func colorText(c style.Color) string {
-	b := func(f float32) int { return int(math.Round(float64(max(0, min(1, f))) * 255)) }
-	if c.A >= 1 {
-		const hex = "0123456789abcdef"
-		out := []byte{'#'}
-		for _, v := range []int{b(c.R), b(c.G), b(c.B)} {
-			out = append(out, hex[v>>4], hex[v&15])
-		}
-		return string(out)
-	}
-	a := strconv.FormatFloat(math.Round(float64(c.A)*1e6)/1e6, 'f', -1, 64)
-	if c.A <= 0 {
-		a = "0"
-	}
-	return "rgba(" + strconv.Itoa(b(c.R)) + ", " + strconv.Itoa(b(c.G)) + ", " + strconv.Itoa(b(c.B)) + ", " + a + ")"
-}
-
 func premul(c style.Color) canvas2d.Color { return canvas2d.Straight(c.R, c.G, c.B, c.A) }
 
 // matrixOf is a DOMMatrix2DInit's transform (a..f, or m11..m42).

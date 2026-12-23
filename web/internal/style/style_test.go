@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unique"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
@@ -164,7 +165,7 @@ func TestLengths(t *testing.T) {
 		{"max(10px, 2em)", 0, "40px"},
 		{"clamp(1rem, 50vw, 300px)", 0, "300px"},
 		{"clamp(10px, 1vw, 100px)", 0, "10.24px"},
-		{"min(100%, 800px)", allowPct, "calc(min(100%, 800px))"},
+		{"min(100%, 800px)", allowPct, "min(100%, 800px)"},
 		{"calc(-10px)", 0, "0px"}, // clamped, not rejected
 		{"calc(round(up, 13px, 5px))", 0, "15px"},
 		{"calc(mod(17px, 5px))", 0, "2px"},
@@ -185,7 +186,7 @@ func TestLengths(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"10", "-5px", "50%", "auto", "10qq", "calc(10px + 5)", "calc(10px+5px)", "calc(1px * 2px)",
-		"calc(1px / 0)", "calc(", "red", "10px 20px"} {
+		"calc(0)", "calc(", "red", "10px 20px"} {
 		if l, ok := u.parseLength(css.Tokenize(bad), 0); ok {
 			t.Errorf("%s accepted as %s", bad, l)
 		}
@@ -252,11 +253,30 @@ func TestColors(t *testing.T) {
 			t.Errorf("%s: rejected", in)
 			continue
 		}
+		c.wide = unique.Handle[wide]{} // (as painted)
 		if got := c.String(); got != want {
 			t.Errorf("%s = %s, want %s", in, got, want)
 		}
 	}
-	for _, bad := range []string{"bogus", "#12", "#12345", "rgb(1 2)", "rgb(1, 2 3, 4, 5)", "hsl(x 1% 1%)", "color-mix(red, blue)", "12px"} {
+	// What the page reads keeps its space, as Chrome 159 has it.
+	for in, want := range map[string]string{
+		"color-mix(red, blue)":                             "oklab(0.539974 0.0962087 -0.0928316)",
+		"color-mix(in srgb, red 30%, blue)":                "color(srgb 0.3 0 0.7)",
+		"color-mix(in hsl, white, red)":                    "color(srgb 0.875 0.625 0.625)",
+		"color-mix(in srgb, red 25%, blue 25%)":            "color(srgb 0.5 0 0.5 / 0.5)",
+		"rgb(none 2 3)":                                    "color(srgb none 0.00784314 0.0117647)",
+		"rgb(from red r g 255)":                            "color(srgb 1 0 1)",
+		"hsl(from gray h s l)":                             "hsl(none 0% 50.1961%)",
+		"oklch(50% 50% -20)":                               "oklch(0.5 0.2 340)",
+		"lab(from red l a b)":                              "lab(54.29 80.8198 69.8997)",
+		"color(from red xyz x y z)":                        "color(xyz-d65 0.412426 0.212648 0.0193173)",
+		"color(from color(srgb-linear .5 0 0) srgb r g b)": "color(srgb 0.735394 0 0)",
+	} {
+		if c, ok := parseColor(css.Tokenize(in), cc); !ok || c.String() != want {
+			t.Errorf("%s reads %s, want %s", in, c, want)
+		}
+	}
+	for _, bad := range []string{"bogus", "#12", "#12345", "rgb(1 2)", "rgb(1, 2 3, 4, 5)", "hsl(x 1% 1%)", "color-mix(red)", "color-mix(in srgb hue, red, blue)", "alpha(from red)", "lch(from red calc(l + 10%) c h)", "12px"} {
 		if c, ok := parseColor(css.Tokenize(bad), cc); ok {
 			t.Errorf("%s accepted as %s", bad, c)
 		}
@@ -651,7 +671,7 @@ func TestCorpusValues(t *testing.T) {
 		}
 		return true
 	})
-	want := "rgb(200, 80, 40)|rgb(51, 128, 204)|rgba(51, 170, 119, 0.8)|rgb(102, 51, 153)|rgb(128, 0, 128)"
+	want := "rgb(200, 80, 40)|rgb(51, 128, 204)|rgba(51, 170, 119, 0.8)|rgb(102, 51, 153)|color(srgb 0.5 0 0.5)"
 	if strings.Join(swatches, "|") != want {
 		t.Errorf("swatches:\n%s\nwant\n%s", strings.Join(swatches, "|"), want)
 	}

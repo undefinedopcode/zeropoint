@@ -548,9 +548,12 @@ func (z *Zero) paintPage(p *zp.Painter) {
 		l.Append(rest, 0, 0)
 	} else {
 		w, h := p.Size()
-		p.Rect(0, 0, w, h, zp.Color(z.page.Base()))
+		p.Rect(0, 0, w, h, zpColor(z.page.Base()))
 	}
 	if pg, _, y := z.vtPage(); pg != nil {
 		pg.Paint(p, -y, nil)
 	}
 }
+
+// zpColor is a page's colour as one to draw with.
+func zpColor(c style.Color) zp.Color { return zp.Color{R: c.R, G: c.G, B: c.B, A: c.A} }

@@ -22,7 +22,8 @@ type gstop struct {
 // (CSS Images 3 §3.4.3): unplaced ends at 0 and the length, positions
 // kept in order, unplaced ones spaced evenly between placed ones; hints
 // become the next gap's midpoint.
-func resolveStops(stops []style.Stop, length float64) []gstop {
+func resolveStops(grad *style.Gradient, length float64) []gstop {
+	stops := grad.Stops
 	type st struct {
 		pos     float64
 		has     bool
@@ -85,7 +86,9 @@ func resolveStops(stops []style.Stop, length float64) []gstop {
 		}
 		i = j
 	}
+	legacy := grad.Legacy()
 	var out []gstop
+	var last style.Color
 	for i, s := range ss {
 		if s.hint {
 			continue
@@ -97,9 +100,34 @@ func resolveStops(stops []style.Stop, length float64) []gstop {
 				prev.hint = math.Max(0, math.Min(1, (ss[i-1].pos-prev.pos)/gap))
 			}
 		}
+		if n := len(out); !legacy && n > 0 && s.pos > out[n-1].pos {
+			// Blended in another space: in short straight steps.
+			const steps = 32
+			prev := out[n-1]
+			out[n-1].hint = -1
+			for k := 1; k < steps; k++ {
+				u := float64(k) / steps
+				out = append(out, gstop{pos: prev.pos + u*(s.pos-prev.pos), c: premulColor(grad.Mix(last, s.c, hinted(u, prev.hint))), hint: -1})
+			}
+		}
+		last = s.c
 		out = append(out, g)
 	}
 	return out
+}
+
+// hinted is how far the colour has gone u of the way between two stops,
+// halfway being at hint (<0: in the middle).
+func hinted(u, hint float64) float64 {
+	switch {
+	case hint < 0:
+		return u
+	case hint == 0:
+		return 1
+	case hint >= 1:
+		return 0
+	}
+	return math.Pow(u, math.Log(0.5)/math.Log(hint))
 }
 
 func premulColor(c style.Color) [4]float64 {
@@ -121,16 +149,7 @@ func colorAt(stops []gstop, t float64) [4]float64 {
 			return b.c
 		}
 		u := (t - a.pos) / (b.pos - a.pos)
-		if a.hint >= 0 {
-			switch {
-			case a.hint <= 0:
-				u = 1
-			case a.hint >= 1:
-				u = 0
-			default:
-				u = math.Pow(u, math.Log(0.5)/math.Log(a.hint))
-			}
-		}
+		u = hinted(u, a.hint)
 		var c [4]float64
 		for k := range 4 {
 			c[k] = a.c[k] + (b.c[k]-a.c[k])*u
@@ -188,7 +207,7 @@ func gradientPixels(g *style.Gradient, w, h float64, pw, ph int) []byte {
 	default:
 		return pix
 	}
-	stops := resolveStops(g.Stops, length)
+	stops := resolveStops(g, length)
 	if len(stops) == 0 {
 		return pix
 	}

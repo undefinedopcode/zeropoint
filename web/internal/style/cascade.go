@@ -621,6 +621,7 @@ func (st *Styler) prepare(in []css.Decl) []decl {
 			out = append(out, decl{name: d.Name, value: d.Value, important: d.Important})
 			continue
 		}
+		d.Value = meant.exact(d.Name, d.Value)
 		if hasSubst(d.Value) {
 			if d.Name != "all" && expand(d.Name, css.Tokenize("initial"), "ltr") == nil {
 				continue // not a property we know
@@ -1378,7 +1379,7 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 	// lh and rlh in font-size and line-height are the parent's (the
 	// initial values', for the root).
 	st.lines(&c.u, parent.LineHeight, parent.Font.Size, root)
-	c.cc = colorCtx{current: parent.Color, dark: st.env.Dark}
+	c.cc = colorCtx{current: parent.Color, dark: st.env.Dark, u: &c.u}
 
 	s.currentColors = parent.currentColors & inheritedCurrentColors()
 	apply := func(name string) {

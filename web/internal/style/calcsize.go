@@ -126,63 +126,29 @@ func (e *expr) withSize(size float32) *expr {
 	return &c
 }
 
-// sizeTerms is a calc-size() calculation as computed: a sum's terms with
-// size last; anything else as written.
+// sizeTerms is a calc-size() calculation, simplified.
 func sizeTerms(calc []css.Token) string {
-	var terms []string
-	var signs []bool // negative
-	var sizeTerm []int
-	neg := false
-	start := 0
-	flush := func(end int) bool {
-		t := strings.TrimSpace(serial(calc[start:end]))
-		if t == "" {
-			return false
-		}
-		if strings.EqualFold(t, "size") {
-			sizeTerm = append(sizeTerm, len(terms))
-		}
-		terms, signs = append(terms, t), append(signs, neg)
-		return true
+	p := mparser{ts: calc}
+	if e := p.sum(); e != nil && p.i == len(calc) {
+		return e.inner()
 	}
-	depth := 0
-	for i, t := range calc {
-		switch t.Kind {
-		case css.Function, css.LParen:
-			depth++
-		case css.RParen:
-			depth--
-		case css.Delim:
-			if depth == 0 && (t.Value == "+" || t.Value == "-") && i > 0 && calc[i-1].Kind == css.Whitespace {
-				if !flush(i) {
-					return serial(calc)
-				}
-				neg, start = t.Value == "-", i+1
-			}
-		}
+	return serial(calc)
+}
+
+// calcSizeText is calc-size() (ts) as said.
+func calcSizeText(ts []css.Token) (string, bool) {
+	inner, end := css.Block(ts, 0)
+	parts := css.SplitTop(inner, css.Comma)
+	if end != len(ts) || len(parts) != 2 || later(ts) {
+		return "", false
 	}
-	if !flush(len(calc)) || len(terms) < 2 || len(sizeTerm) == 0 {
-		return serial(calc)
+	basis := css.TrimWS(parts[0])
+	if len(basis) == 0 {
+		return "", false
 	}
-	var order []int
-	for i := range terms {
-		if !strings.EqualFold(terms[i], "size") {
-			order = append(order, i)
-		}
+	b := said(basis)
+	if basis[0].Kind == css.Function && strings.EqualFold(basis[0].Value, "calc-size") {
+		b, _ = calcSizeText(basis)
 	}
-	order = append(order, sizeTerm...)
-	var sb strings.Builder
-	for n, i := range order {
-		switch {
-		case n == 0 && signs[i]:
-			sb.WriteString("-1 * " + terms[i])
-		case n == 0:
-			sb.WriteString(terms[i])
-		case signs[i]:
-			sb.WriteString(" - " + terms[i])
-		default:
-			sb.WriteString(" + " + terms[i])
-		}
-	}
-	return sb.String()
+	return "calc-size(" + b + ", " + sizeTerms(css.TrimWS(parts[1])) + ")", b != ""
 }

@@ -179,7 +179,7 @@ func (c *computer) individual(name string, v []css.Token) *TransformFn {
 		// either end.
 		ang := ws[len(ws)-1]
 		axis := ws[:len(ws)-1]
-		if _, ok := parseAngle(ang[0]); !ok || ang[0].Kind == css.Ident {
+		if _, ok := c.angle(ang); !ok {
 			ang, axis = ws[0], ws[1:]
 		}
 		var xyz []css.Token
@@ -391,7 +391,7 @@ func setText(dst *Style, p string, v []css.Token) bool {
 	c := &computer{s: dst, parent: &parent}
 	em := float64(dst.Font.Size)
 	c.u = units{em: em, rem: em, ch: em / 2, ex: em / 2, lh: em * 1.2, rlh: em * 1.2, zoom: float64(dst.EffectiveZoom())}
-	c.cc = colorCtx{current: dst.Color}
+	c.cc = colorCtx{current: dst.Color, u: &c.u}
 	if !pr.apply(c, v) {
 		return false
 	}
@@ -681,9 +681,50 @@ func insetSides(v []css.Token) []css.Token {
 	return out
 }
 
+// worked is v with its calculations done, but of percentages.
+func (c *computer) worked(v []css.Token) []css.Token {
+	if !slices.ContainsFunc(v, func(t css.Token) bool { return t.Kind == css.Function && isMath(t.Value) }) {
+		return v
+	}
+	var out []css.Token
+	for i := 0; i < len(v); i++ {
+		if v[i].Kind != css.Function || !isMath(v[i].Value) {
+			out = append(out, v[i])
+			continue
+		}
+		_, end := css.Block(v, i)
+		done := false
+		if e, ok := c.u.parseMath(v[i:end]); ok {
+			n, ok := e.fold()
+			if ok && n.pct != 0 && n.px == 0 {
+				done = true
+				out = append(out, css.Token{Kind: css.Percentage, Num: used(n.pct, farthest)})
+			} else if ok && n.pct == 0 {
+				done = true
+				switch n.kind {
+				case kNumber:
+					out = append(out, css.Token{Kind: css.Number, Num: used(n.n, math.MaxFloat32)})
+				case kAngle:
+					out = append(out, css.Token{Kind: css.Dimension, Num: turn(n.n), Unit: "deg"})
+				case kLength:
+					out = append(out, css.Token{Kind: css.Dimension, Num: used(n.px, farthest) / float64(c.u.z(1)), Unit: "px"})
+				default:
+					done = false
+				}
+			}
+		}
+		if !done {
+			out = append(out, v[i:end]...)
+		}
+		i = end - 1
+	}
+	return out
+}
+
 // absolute is v with its font- and viewport-relative lengths in px (as
 // computed values have them).
 func (c *computer) absolute(v []css.Token) []css.Token {
+	v = c.worked(v)
 	out := v
 	shape := len(v) > 0 && v[0].Kind == css.Function && (strings.EqualFold(v[0].Value, "inset") || strings.EqualFold(v[0].Value, "polygon") ||
 		strings.EqualFold(v[0].Value, "circle") || strings.EqualFold(v[0].Value, "ellipse"))

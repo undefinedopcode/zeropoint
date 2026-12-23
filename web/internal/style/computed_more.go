@@ -731,6 +731,8 @@ func image(im *Image) string {
 	switch {
 	case im == nil:
 		return "none"
+	case im.text != "":
+		return im.text
 	case im.URL != "":
 		return "url(" + strconv.Quote(im.URL) + ")"
 	case len(im.Gradient) > 0:

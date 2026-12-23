@@ -919,7 +919,7 @@ func (pt *painter) shadows(x, y, w, h float32, b *Box, inset bool) {
 		if !inset {
 			bx := pt.dev(x, y, w, h)
 			r := pt.dev(x+s.X-s.Spread, y+s.Y-s.Spread, w+2*s.Spread, h+2*s.Spread)
-			t.List.AddShadow(render.Shadow{Rect: r, Radius: max(0, rad+s.Spread) * k, Color: render.Color(s.Color),
+			t.List.AddShadow(render.Shadow{Rect: r, Radius: max(0, rad+s.Spread) * k, Color: rc(s.Color),
 				Sigma: s.Blur * k / 2, Opacity: t.Opacity, Box: bx, BoxRadius: rad * k})
 			continue
 		}
@@ -934,7 +934,7 @@ func (pt *painter) shadows(x, y, w, h float32, b *Box, inset bool) {
 		if r.H < 0 {
 			r.H = 0
 		}
-		t.List.AddShadow(render.Shadow{Rect: r, Radius: max(0, prad-s.Spread) * k, Color: render.Color(s.Color),
+		t.List.AddShadow(render.Shadow{Rect: r, Radius: max(0, prad-s.Spread) * k, Color: rc(s.Color),
 			Sigma: s.Blur * k / 2, Opacity: t.Opacity, Inset: true, Box: box, BoxRadius: prad * k})
 	}
 }

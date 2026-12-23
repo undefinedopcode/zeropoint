@@ -122,7 +122,7 @@ func (pg *Page) Paint(p *zp.Painter, sy float32, images PaintImages) {
 	pt.canvas = c
 	pt.grab, pt.xf = pg.Grab, identityH
 	if !pg.Clear {
-		p.Rect(0, 0, w, h, zp.Color(c))
+		p.Rect(0, 0, w, h, zc(c))
 	}
 	if pg.Root == nil {
 		return
@@ -232,7 +232,9 @@ func (pg *Page) BarAt(x, y, sy float32) (Bar, bool) {
 	return *pt.hit.bar, true
 }
 
-func zc(c style.Color) zp.Color { return zp.Color(c) }
+func zc(c style.Color) zp.Color { return zp.Color{R: c.R, G: c.G, B: c.B, A: c.A} }
+
+func rc(c style.Color) render.Color { return render.Color{R: c.R, G: c.G, B: c.B, A: c.A} }
 
 // visible says whether a rectangle in the document is in the view.
 func (pt *painter) visible(x, y, w, h float32) bool {
@@ -1023,7 +1025,7 @@ func (pt *painter) glyphs(f *Frag, c style.Color, ox, oy float32) {
 	t := pt.t
 	x := t.X + (f.X+ox+pt.dx)*t.Scale
 	y := t.Y + (f.Baseline+oy+pt.dy)*t.Scale
-	t.Text.DrawGlyphs(t.List, f.Glyphs, x, y, t.Scale, render.Color(c), t.Opacity)
+	t.Text.DrawGlyphs(t.List, f.Glyphs, x, y, t.Scale, rc(c), t.Opacity)
 }
 
 // shadowOf is a shadow's colour and offset, for drawing decorations as

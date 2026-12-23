@@ -179,7 +179,7 @@ func rezoomStyle(s *Style, own float32) {
 	c := &computer{s: s, parent: &parent}
 	c.u = units{em: float64(s.Font.Size), rem: float64(s.Font.Size), ch: float64(s.Font.Size) / 2, ex: float64(s.Font.Size) / 2,
 		lh: float64(s.Font.Size) * 1.2, rlh: float64(s.Font.Size) * 1.2, zoom: float64(nz)}
-	c.cc = colorCtx{current: s.Color}
+	c.cc = colorCtx{current: s.Color, u: &c.u}
 	for _, r := range redos {
 		props[r.name].apply(c, r.v)
 	}

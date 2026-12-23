@@ -35,15 +35,15 @@ func TestCorners(t *testing.T) {
 
 func TestGradientStops(t *testing.T) {
 	red, blue := style.RGB8(255, 0, 0), style.RGB8(0, 0, 255)
-	stops := resolveStops([]style.Stop{
+	stops := resolveStops(&style.Gradient{Stops: []style.Stop{
 		{Color: red}, {Color: red}, {Color: blue, Pos: style.Pct(80), HasPos: true}, {Color: blue, Pos: style.Px(10), HasPos: true},
-	}, 100)
+	}}, 100)
 	got := []float64{stops[0].pos, stops[1].pos, stops[2].pos, stops[3].pos}
 	if want := []float64{0, 40, 80, 80}; got[0] != want[0] || got[1] != want[1] || got[2] != want[2] || got[3] != want[3] {
 		t.Errorf("stop positions %v, want %v (unplaced spaced evenly, a smaller one moved up)", got, want)
 	}
 	// A hint at 20% of 0..100 puts the halfway colour there.
-	h := resolveStops([]style.Stop{{Color: red}, {Pos: style.Pct(20), HasPos: true, Hint: true}, {Color: blue}}, 100)
+	h := resolveStops(&style.Gradient{Stops: []style.Stop{{Color: red}, {Pos: style.Pct(20), HasPos: true, Hint: true}, {Color: blue}}}, 100)
 	if c := colorAt(h, 20); math.Abs(c[0]-0.5) > 0.01 || math.Abs(c[2]-0.5) > 0.01 {
 		t.Errorf("at the hint: %v", c)
 	}

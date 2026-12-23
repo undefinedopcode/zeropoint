@@ -2,6 +2,7 @@ package style
 
 import (
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
@@ -28,6 +29,51 @@ type Gradient struct {
 	RX, RY     Length
 	PosX, PosY Length
 	Stops      []Stop
+	// The space it's blended in, and which way hues go (method: said).
+	space  space
+	hue    string
+	method bool
+}
+
+// Legacy says whether g is blended in sRGB, as gradients of the old
+// colour syntaxes are unless they say otherwise.
+func (g *Gradient) Legacy() bool {
+	if g.method {
+		return g.space == spRGB
+	}
+	for _, s := range g.Stops {
+		if _, wide := s.Color.spaced(); wide && !s.Hint {
+			return false
+		}
+	}
+	return true
+}
+
+// Mix is t of the way from a to b, as g blends them.
+func (g *Gradient) Mix(a, b Color, t float64) Color {
+	sp, how := g.space, g.hue
+	if !g.method {
+		sp = spOklab
+	}
+	p, _ := a.spaced()
+	q, _ := b.spaced()
+	return lerpSpaced(p, q, t, sp, how).legacy()
+}
+
+// angle reads an angle: a dimension, a plain 0 or a calculation.
+func (c *computer) angle(w []css.Token) (float64, bool) {
+	if len(w) == 1 {
+		return parseAngle(w[0])
+	}
+	if len(w) == 0 || w[0].Kind != css.Function {
+		return 0, false
+	}
+	e, ok := c.u.parseMath(w)
+	if !ok || e.kind() != kAngle {
+		return 0, false
+	}
+	v, ok := e.fold()
+	return turn(v.n), ok
 }
 
 // Stop is a colour stop: a colour and maybe where it is (along the
@@ -106,14 +152,15 @@ func (c *computer) gradient(v []css.Token) *Gradient {
 			g.Stops = append(g.Stops, Stop{Color: col, Pos: l, HasPos: true})
 		}
 	}
-	colors := 0
-	for _, s := range g.Stops {
-		if !s.Hint {
-			colors++
-		}
-	}
-	if colors < 1 {
+	// (a hint goes between two colours)
+	n := len(g.Stops)
+	if n == 0 || g.Stops[0].Hint || g.Stops[n-1].Hint {
 		return nil
+	}
+	for i := 1; i < n; i++ {
+		if g.Stops[i].Hint && g.Stops[i-1].Hint {
+			return nil
+		}
 	}
 	return g
 }
@@ -121,8 +168,10 @@ func (c *computer) gradient(v []css.Token) *Gradient {
 // stopPos reads a colour stop's position: a length or percentage (or for
 // conic gradients an angle, as a percentage of a turn).
 func (c *computer) stopPos(w []css.Token, kind string) (Length, bool) {
-	if kind == "conic" && len(w) == 1 {
-		if a, ok := parseAngle(w[0]); ok && w[0].Kind == css.Dimension {
+	if kind == "conic" {
+		turns := *c
+		turns.u.pctTurn = true
+		if a, ok := turns.angle(w); ok {
 			return Pct(float32(a / 360 * 100)), true
 		}
 	}
@@ -137,10 +186,30 @@ func (c *computer) gradientShape(g *Gradient, ws [][]css.Token, fn string) bool 
 		return false
 	}
 	legacy := strings.HasPrefix(strings.ToLower(fn), "-webkit-")
+	// Its interpolation method, before or after the rest.
+	for i, w := range ws {
+		if kw(w) != "in" || legacy {
+			continue
+		}
+		n := min(2, len(ws)-i)
+		if i+3 < len(ws) && kw(ws[i+3]) == "hue" {
+			n = 4
+		}
+		sp, how, ok := mixMethod(ws[i : i+n])
+		if !ok || i > 0 && i+n < len(ws) {
+			return false
+		}
+		g.space, g.hue, g.method = sp, how, true
+		ws = append(ws[:i:i], ws[i+n:]...)
+		if len(ws) == 0 {
+			return true
+		}
+		break
+	}
 	switch g.Kind {
 	case "linear":
-		if len(ws) == 1 && len(ws[0]) == 1 {
-			if a, ok := parseAngle(ws[0][0]); ok {
+		if len(ws) == 1 {
+			if a, ok := c.angle(ws[0]); ok {
 				if legacy {
 					a = 90 - a
 				}
@@ -184,15 +253,15 @@ func (c *computer) gradientShape(g *Gradient, ws [][]css.Token, fn string) bool 
 		ok := false
 		for i := 0; i < len(ws); i++ {
 			switch {
-			case ws[i][0].IsIdent("from") && i+1 < len(ws) && len(ws[i+1]) == 1:
-				a, good := parseAngle(ws[i+1][0])
+			case ws[i][0].IsIdent("from") && i+1 < len(ws):
+				a, good := c.angle(ws[i+1])
 				if !good {
 					return false
 				}
 				g.Angle, ok = a*math.Pi/180, true
 				i++
 			case ws[i][0].IsIdent("at"):
-				x, y, good := c.position(joinWords(ws[i+1:]))
+				x, y, good := c.exactly(joinWords(ws[i+1:]))
 				if !good {
 					return false
 				}
@@ -227,7 +296,7 @@ func (c *computer) gradientShape(g *Gradient, ws [][]css.Token, fn string) bool 
 				g.Size, ok = k, true
 				continue
 			case "at":
-				x, y, good := c.position(joinWords(ws[i+1:]))
+				x, y, good := c.exactly(joinWords(ws[i+1:]))
 				if !good {
 					return false
 				}
@@ -284,6 +353,14 @@ type TransformFn struct {
 	Skew string
 }
 
+// transformArgs are the most arguments each takes.
+var transformArgs = map[string]int{
+	"translate": 2, "translatex": 1, "translatey": 1, "translatez": 1, "translate3d": 3,
+	"scale": 2, "scalex": 1, "scaley": 1, "scalez": 1, "scale3d": 3,
+	"rotate": 1, "rotatex": 1, "rotatey": 1, "rotatez": 1, "rotate3d": 4,
+	"skew": 2, "skewx": 1, "skewy": 1, "matrix": 6, "matrix3d": 16, "perspective": 1,
+}
+
 // transforms parses transform's functions (nil for none, or any it
 // doesn't know).
 func (c *computer) transforms(v []css.Token) []TransformFn {
@@ -300,6 +377,9 @@ func (c *computer) transforms(v []css.Token) []TransformFn {
 		for i := range args {
 			args[i] = css.TrimWS(args[i])
 		}
+		if n := transformArgs[strings.ToLower(w[0].Value)]; len(args) > n || len(args) == 0 || slices.ContainsFunc(args, func(a []css.Token) bool { return len(a) == 0 }) {
+			return nil
+		}
 		num := func(i int, def float64) (float64, bool) {
 			if i >= len(args) {
 				return def, true
@@ -307,16 +387,19 @@ func (c *computer) transforms(v []css.Token) []TransformFn {
 			if len(args[i]) == 1 && args[i][0].Kind == css.Percentage {
 				return args[i][0].Num / 100, true
 			}
-			return c.u.parseNumber(args[i])
+			if n, ok := c.u.parseNumber(args[i]); ok {
+				return n, true
+			}
+			if l, ok := c.u.parseLength(args[i], allowPct|allowNeg); ok && l.HasPct() && l.Px == 0 && l.expr == nil {
+				return float64(l.Pct) / 100, true // (a percentage, calculated)
+			}
+			return 0, false
 		}
 		ang := func(i int) (float64, bool) {
 			if i >= len(args) {
 				return 0, true
 			}
-			if len(args[i]) != 1 {
-				return 0, false
-			}
-			a, ok := parseAngle(args[i][0])
+			a, ok := c.angle(args[i])
 			return a * math.Pi / 180, ok
 		}
 		ln := func(i int) (Length, bool) {
@@ -735,6 +818,7 @@ func (c *computer) clips() {
 // paintValues parses the painting effects kept as tokens.
 func (c *computer) paintValues() {
 	s := c.s
+	s.Rotate, s.Scale = c.worked(s.Rotate), c.worked(s.Scale)
 	s.Translate, s.Filter, s.BackdropFilter, s.ClipPath = c.absolute(s.Translate), c.absolute(s.Filter), c.absolute(s.BackdropFilter), c.absolute(s.ClipPath)
 	s.Individual = [3]*TransformFn{c.individual("translate", s.Translate), c.individual("rotate", s.Rotate), c.individual("scale", s.Scale)}
 	s.setOwnTransforms(c.transforms(s.Transform))

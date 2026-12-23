@@ -379,6 +379,7 @@ type Image struct {
 	URL      string
 	Gradient []css.Token
 	Grad     *Gradient // parsed (nil if it couldn't be)
+	text     string    // as computed, for one that isn't just its URL
 }
 
 // Background is the background properties.

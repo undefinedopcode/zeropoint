@@ -214,7 +214,7 @@ func (e *scriptEnv) setupContext2D(fname func(js.Value, string) js.Value, argErr
 				}
 			}
 			if col, ok := canvasColor(v.String()); ok {
-				*st = canvas2d.Style{Color: premul(col), Text: colorText(col)}
+				*st = canvas2d.Style{Color: premul(col), Text: col.CanvasText()}
 			}
 		})
 	}
@@ -273,7 +273,7 @@ func (e *scriptEnv) setupContext2D(fname func(js.Value, string) js.Value, argErr
 	})
 	cacc("shadowColor", func(ce *canvasEl) js.Value { return vm.ToValue(ce.ctx.S.ShadowColor.Text) }, func(ce *canvasEl, v js.Value) {
 		if col, ok := canvasColor(v.String()); ok {
-			ce.ctx.S.ShadowColor = canvas2d.Style{Color: premul(col), Text: colorText(col)}
+			ce.ctx.S.ShadowColor = canvas2d.Style{Color: premul(col), Text: col.CanvasText()}
 		}
 	})
 

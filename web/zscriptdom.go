@@ -2128,13 +2128,12 @@ func (cs *computedStyle) value(prop string) string {
 		"padding-top", "padding-right", "padding-bottom", "padding-left":
 		// A percentage is of the containing block's width: in px.
 		v, _ := style.Value(c.Style, prop)
-		if strings.HasSuffix(v, "%") || strings.HasPrefix(v, "calc(") {
+		l := c.Margin
+		if strings.HasPrefix(prop, "padding") {
+			l = c.Padding
+		}
+		if i := map[byte]int{'t': 0, 'r': 1, 'b': 2, 'l': 3}[prop[strings.IndexByte(prop, '-')+1]]; l[i].HasPct() {
 			if cw, ok := cs.cbWidth(); ok {
-				l := c.Margin
-				if strings.HasPrefix(prop, "padding") {
-					l = c.Padding
-				}
-				i := map[byte]int{'t': 0, 'r': 1, 'b': 2, 'l': 3}[prop[strings.IndexByte(prop, '-')+1]]
 				return zpx(l[i].Resolve(cw))
 			}
 		}

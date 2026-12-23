@@ -4,7 +4,6 @@ import (
 	"strings"
 	"unicode"
 
-	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 )
 
@@ -384,7 +383,7 @@ func (pt *painter) highlights(f *Frag) {
 			x0, x1 = 0, f.W
 		}
 		x0, x1 = min(x0, x1), max(x0, x1)
-		pt.p.Rect(f.X+x0+pt.dx, f.Y+pt.dy, x1-x0, f.H, zp.Color(c))
+		pt.p.Rect(f.X+x0+pt.dx, f.Y+pt.dy, x1-x0, f.H, zc(c))
 	}
 	for k, m := range pg.Marks {
 		c := markColor

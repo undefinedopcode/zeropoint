@@ -2,21 +2,28 @@ package style
 
 import (
 	"math"
+	"strconv"
 	"strings"
+	"unique"
 
 	zcss "github.com/undefinedopcode/zeropoint/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
 )
 
 // Color is a straight-alpha sRGB colour, components from 0 to 1.
-type Color struct{ R, G, B, A float32 }
+type Color struct {
+	R, G, B, A float32
+	// wide is the colour in the space it was said in, for one that isn't
+	// of the old syntaxes (names, #rgb, rgb(), hsl(), hwb()).
+	wide unique.Handle[wide]
+}
 
 // Transparent is no colour.
 var Transparent = Color{}
 
 // RGB8 is a colour from 8-bit components.
 func RGB8(r, g, b uint8) Color {
-	return Color{float32(r) / 255, float32(g) / 255, float32(b) / 255, 1}
+	return Color{R: float32(r) / 255, G: float32(g) / 255, B: float32(b) / 255, A: 1}
 }
 
 // Opaque says whether c covers what's under it.
@@ -27,19 +34,48 @@ func (c Color) Invisible() bool { return c.A <= 0 }
 
 // String writes c as CSS.
 func (c Color) String() string {
-	b := func(f float32) string {
-		return fmtF(float32(math.Round(float64(clamp01(f)) * 255)))
+	if w, ok := c.spaced(); ok {
+		return w.String()
 	}
-	if c.A >= 1 {
+	b := func(f float32) string {
+		return strconv.Itoa(int(float64(clamp01(f))*255 + 0.5 + nudge))
+	}
+	a := math.Round(float64(clamp01(c.A)) * 255)
+	if a >= 255 {
 		return "rgb(" + b(c.R) + ", " + b(c.G) + ", " + b(c.B) + ")"
 	}
-	return "rgba(" + b(c.R) + ", " + b(c.G) + ", " + b(c.B) + ", " + fmtF(float32(math.Round(float64(c.A)*1000)/1000)) + ")"
+	// (two digits, if they say which of the 256 it is)
+	al := math.Round(a/255*100) / 100
+	if math.Round(al*255) != a {
+		al = math.Round(a/255*1000) / 1000
+	}
+	return "rgba(" + b(c.R) + ", " + b(c.G) + ", " + b(c.B) + ", " + strconv.FormatFloat(al, 'f', -1, 64) + ")"
 }
+
+// CanvasText is c as a canvas's fillStyle says it: #rrggbb for an opaque
+// one of the old syntaxes.
+func (c Color) CanvasText() string {
+	if w, ok := c.spaced(); c.A < 1 || ok && !(w.old && w.none != 0) {
+		return c.String()
+	}
+	const hex = "0123456789abcdef"
+	out := []byte{'#'}
+	for _, f := range []float32{c.R, c.G, c.B} {
+		v := int(float64(clamp01(f))*255 + 0.5 + nudge)
+		out = append(out, hex[v>>4], hex[v&15])
+	}
+	return string(out)
+}
+
+// nudge makes up for halves lost to float32.
+const nudge = 2e-3
 
 func clamp01(f float32) float32 { return max(0, min(1, f)) }
 
 // colorCtx is what resolving a colour needs: currentcolor and the scheme.
 type colorCtx struct {
+	u       *units // (nil: none in particular)
+	raw     bool   // to be mixed, or relative to: hsl() and hwb() as they are
 	current Color
 	dark    bool
 }
@@ -110,6 +146,9 @@ func parseColor(ts []css.Token, cc colorCtx) (Color, bool) {
 		switch t.Kind {
 		case css.Ident:
 			kw := strings.ToLower(t.Value)
+			if len(kw) != len(t.Value) {
+				return Color{}, false // (a K that's Kelvin's isn't a k)
+			}
 			if kw == "currentcolor" {
 				return cc.current, true
 			}
@@ -120,10 +159,10 @@ func parseColor(ts []css.Token, cc colorCtx) (Color, bool) {
 				return sc[0], true
 			}
 			c, ok := zcss.ParseColor(kw)
-			return Color(c), ok
+			return Color{R: c.R, G: c.G, B: c.B, A: c.A}, ok
 		case css.Hash:
 			c, ok := zcss.ParseColor("#" + t.Value)
-			return Color(c), ok
+			return Color{R: c.R, G: c.G, B: c.B, A: c.A}, ok
 		}
 		return Color{}, false
 	}
@@ -135,10 +174,10 @@ func parseColor(ts []css.Token, cc colorCtx) (Color, bool) {
 		return Color{}, false
 	}
 	switch t.Value {
-	case "rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch":
+	case "rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch", "color":
 		return colorFunc(t.Value, inner, cc)
-	case "color":
-		return colorSpace(inner, cc)
+	case "alpha":
+		return alphaFunc(inner, cc)
 	case "color-mix":
 		return colorMix(inner, cc)
 	case "contrast-color":
@@ -173,430 +212,382 @@ func parseColor(ts []css.Token, cc colorCtx) (Color, bool) {
 	return Color{}, false
 }
 
-// colorArgs splits a colour function's arguments: three channels and an
-// alpha, comma or space separated (with / before the alpha). from is the
-// origin colour of relative syntax (rgb(from x r g b)), or nil.
-func colorArgs(inner []css.Token) (chans []css.Token, alpha *css.Token, from []css.Token, ok bool) {
-	var toks []css.Token
-	inner = css.TrimWS(inner)
-	if len(inner) > 0 && inner[0].IsIdent("from") {
-		// from <color> then channels: take the colour's tokens up to the
-		// channel keywords' start; good enough for a single-token or a
-		// function colour.
-		i := 1
-		for i < len(inner) && inner[i].Kind == css.Whitespace {
-			i++
+// colorArgs are a colour function's arguments: its components (each a
+// token, or a function's), its alpha (nil: none said), and the origin
+// colour of relative syntax (rgb(from x r g b)). commas: they were
+// separated by commas, as the old syntax had them.
+func colorArgs(inner []css.Token) (ch [][]css.Token, alpha, from []css.Token, commas, ok bool) {
+	if parts := css.SplitTop(inner, css.Comma); len(parts) > 1 {
+		for _, p := range parts {
+			ws := words(p)
+			if len(ws) != 1 {
+				return nil, nil, nil, true, false
+			}
+			ch = append(ch, ws[0])
 		}
-		if i >= len(inner) {
-			return nil, nil, nil, false
+		if len(ch) == 4 {
+			ch, alpha = ch[:3], ch[3]
 		}
-		end := i + 1
-		if inner[i].Kind == css.Function {
-			_, end = css.Block(inner, i)
-		}
-		from = inner[i:end]
-		inner = inner[end:]
+		return ch, alpha, nil, true, len(ch) == 3
 	}
-	commas := false
-	for _, x := range inner {
-		if x.Kind == css.Comma {
-			commas = true
-		}
+	ws := words(inner)
+	if len(ws) > 1 && kw(ws[0]) == "from" {
+		from, ws = ws[1], ws[2:]
 	}
-	slash := -1
-	for _, x := range inner {
-		switch {
-		case x.Kind == css.Whitespace:
-		case x.Kind == css.Comma:
-		case x.Is('/'):
-			slash = len(toks)
-		default:
-			toks = append(toks, x)
-		}
+	if n := len(ws); n == 5 && len(ws[3]) == 1 && ws[3][0].Is('/') {
+		ws, alpha = ws[:3], ws[4]
 	}
-	switch {
-	case len(toks) == 3:
-	case len(toks) == 4 && (commas || slash == 3):
-		alpha = &toks[3]
-	default:
-		return nil, nil, nil, false
-	}
-	return toks[:3], alpha, from, true
+	return ws, alpha, from, false, len(ws) == 3
 }
 
-// channel reads a channel: a number, scaled by full for percentages (a
-// percentage of pct), or none.
-func channel(t css.Token, full float64) (float64, bool) {
+// component reads a colour's component: a number, a percentage (n of
+// 100), an angle, or none; or one of vars, or a sum of them.
+func component(w []css.Token, vars map[string]component1, u *units) (component1, bool) {
+	t := w[0]
+	if t.Kind == css.Function {
+		if vars != nil {
+			sub := append([]css.Token(nil), w...)
+			for i, x := range sub {
+				if x.Kind == css.Ident {
+					if v, ok := vars[strings.ToLower(x.Value)]; ok {
+						sub[i] = css.Token{Kind: css.Number, Num: v.n}
+					}
+				}
+			}
+			w = sub
+		}
+		own := units{em: 16, rem: 16, vw: 8, vh: 6, ch: 8, ex: 8, lh: 19.2, rlh: 19.2}
+		if u != nil {
+			own = *u
+		}
+		own.pctOwn = true
+		e, ok := own.parseMath(w)
+		if !ok {
+			return component1{}, false
+		}
+		v, ok := e.fold()
+		if math.IsNaN(v.n) {
+			v.n = 0
+		}
+		switch {
+		case !ok:
+		case v.kind == kPercent:
+			return component1{n: v.n, unit: '%'}, true
+		case v.kind == kAngle:
+			return component1{n: v.n, unit: 'd'}, true
+		case v.kind == kNumber:
+			return component1{n: v.n}, true
+		}
+		return component1{}, false
+	}
+	if len(w) != 1 {
+		return component1{}, false
+	}
 	switch t.Kind {
 	case css.Number:
-		return t.Num, true
+		return component1{n: t.Num}, true
 	case css.Percentage:
-		return t.Num / 100 * full, true
+		return component1{n: t.Num, unit: '%'}, true
+	case css.Dimension:
+		a, ok := parseAngle(t)
+		return component1{n: a, unit: 'd'}, ok
 	case css.Ident:
-		if t.IsIdent("none") {
-			return 0, true
+		k := strings.ToLower(t.Value)
+		if k == "none" {
+			return component1{none: true}, true
 		}
+		v, ok := vars[k]
+		return v, ok
 	}
-	return 0, false
+	return component1{}, false
 }
 
-func hue(t css.Token) (float64, bool) {
-	if t.Kind == css.Number {
-		return t.Num, true
-	}
-	if t.IsIdent("none") {
-		return 0, true
-	}
-	return parseAngle(t)
+// component1 is a component's value: its unit is '%', 'd' (degrees) or 0.
+type component1 struct {
+	n    float64
+	unit byte
+	none bool
 }
 
-func alphaOf(t *css.Token) (float32, bool) {
-	if t == nil {
-		return 1, true
-	}
-	a, ok := channel(*t, 1)
-	return clamp01(float32(a)), ok
+// colorFuncs are the colour functions' spaces, their components' names
+// and what 100% of each is.
+var colorFuncs = map[string]struct {
+	sp    space
+	names string
+	full  [3]float64
+}{
+	"rgb": {spRGB, "rgb", [3]float64{255, 255, 255}}, "rgba": {spRGB, "rgb", [3]float64{255, 255, 255}},
+	"hsl": {spHSL, "hsl", [3]float64{0, 100, 100}}, "hsla": {spHSL, "hsl", [3]float64{0, 100, 100}},
+	"hwb": {spHWB, "hwb", [3]float64{0, 100, 100}},
+	"lab": {spLab, "lab", [3]float64{100, 125, 125}}, "oklab": {spOklab, "lab", [3]float64{1, 0.4, 0.4}},
+	"lch": {spLCH, "lch", [3]float64{100, 150, 0}}, "oklch": {spOklch, "lch", [3]float64{1, 0.4, 0}},
 }
 
+// colorFunc reads one of the functions with components: rgb() to
+// oklch(), and color().
 func colorFunc(fn string, inner []css.Token, cc colorCtx) (Color, bool) {
-	ch, at, from, ok := colorArgs(inner)
-	if !ok {
-		return Color{}, false
-	}
-	if from != nil {
-		return relativeColor(fn, from, ch, at, cc)
-	}
-	a, ok := alphaOf(at)
-	if !ok {
-		return Color{}, false
-	}
-	var c Color
-	switch fn {
-	case "rgb", "rgba":
-		var v [3]float64
-		for i, t := range ch {
-			x, ok := channel(t, 255)
-			if !ok {
-				return Color{}, false
-			}
-			v[i] = x / 255
-		}
-		c = Color{float32(v[0]), float32(v[1]), float32(v[2]), a}
-	case "hsl", "hsla":
-		h, ok1 := hue(ch[0])
-		s, ok2 := channel(ch[1], 100)
-		l, ok3 := channel(ch[2], 100)
-		if !ok1 || !ok2 || !ok3 {
-			return Color{}, false
-		}
-		r, g, b := hslRGB(h, s/100, l/100)
-		c = Color{float32(r), float32(g), float32(b), a}
-	case "hwb":
-		h, ok1 := hue(ch[0])
-		w, ok2 := channel(ch[1], 100)
-		bk, ok3 := channel(ch[2], 100)
-		if !ok1 || !ok2 || !ok3 {
-			return Color{}, false
-		}
-		w, bk = w/100, bk/100
-		if w+bk >= 1 {
-			g := w / (w + bk)
-			c = Color{float32(g), float32(g), float32(g), a}
-			break
-		}
-		r, g, b := hslRGB(h, 1, 0.5)
-		f := func(x float64) float32 { return float32(x*(1-w-bk) + w) }
-		c = Color{f(r), f(g), f(b), a}
-	case "lab", "oklab":
-		lmax := 100.0
-		abmax := 125.0
-		if fn == "oklab" {
-			lmax, abmax = 1, 0.4
-		}
-		l, ok1 := channel(ch[0], lmax)
-		x, ok2 := channel(ch[1], abmax)
-		y, ok3 := channel(ch[2], abmax)
-		if !ok1 || !ok2 || !ok3 {
-			return Color{}, false
-		}
-		c = labColor(fn == "oklab", l, x, y, a)
-	case "lch", "oklch":
-		lmax, cmax := 100.0, 150.0
-		if fn == "oklch" {
-			lmax, cmax = 1, 0.4
-		}
-		l, ok1 := channel(ch[0], lmax)
-		chroma, ok2 := channel(ch[1], cmax)
-		h, ok3 := hue(ch[2])
-		if !ok1 || !ok2 || !ok3 {
-			return Color{}, false
-		}
-		hr := h * math.Pi / 180
-		c = labColor(fn == "oklch", l, chroma*math.Cos(hr), chroma*math.Sin(hr), a)
-	}
-	c.R, c.G, c.B = clamp01(c.R), clamp01(c.G), clamp01(c.B)
-	return c, true
-}
-
-// relativeColor handles rgb(from <color> r g b) and the like, for rgb
-// and hsl with channel keywords or numbers.
-func relativeColor(fn string, from, ch []css.Token, at *css.Token, cc colorCtx) (Color, bool) {
-	base, ok := parseColor(from, cc)
-	if !ok {
-		return Color{}, false
-	}
-	vars := map[string]float64{"alpha": float64(base.A)}
-	switch fn {
-	case "rgb", "rgba":
-		vars["r"], vars["g"], vars["b"] = float64(base.R)*255, float64(base.G)*255, float64(base.B)*255
-	case "hsl", "hsla":
-		h, s, l := rgbHSL(float64(base.R), float64(base.G), float64(base.B))
-		vars["h"], vars["s"], vars["l"] = h, s*100, l*100
-	default:
-		return Color{}, false
-	}
-	sub := func(t css.Token) css.Token {
-		if t.Kind == css.Ident {
-			if v, ok := vars[strings.ToLower(t.Value)]; ok {
-				return css.Token{Kind: css.Number, Num: v}
-			}
-		}
-		return t
-	}
-	var toks []css.Token
-	for i, t := range ch {
-		if i > 0 {
-			toks = append(toks, css.Token{Kind: css.Whitespace})
-		}
-		toks = append(toks, sub(t))
-	}
-	if at != nil {
-		toks = append(toks, css.Token{Kind: css.Delim, Value: "/"}, sub(*at))
-	} else {
-		toks = append(toks, css.Token{Kind: css.Delim, Value: "/"}, css.Token{Kind: css.Number, Num: vars["alpha"]})
-	}
-	return colorFunc(fn, toks, cc)
-}
-
-func hslRGB(h, s, l float64) (float64, float64, float64) {
-	h = math.Mod(h, 360)
-	if h < 0 {
-		h += 360
-	}
-	s, l = math.Max(0, math.Min(1, s)), math.Max(0, math.Min(1, l))
-	f := func(n float64) float64 {
-		k := math.Mod(n+h/30, 12)
-		a := s * math.Min(l, 1-l)
-		return l - a*math.Max(-1, math.Min(math.Min(k-3, 9-k), 1))
-	}
-	return f(0), f(8), f(4)
-}
-
-func rgbHSL(r, g, b float64) (h, s, l float64) {
-	mx, mn := math.Max(r, math.Max(g, b)), math.Min(r, math.Min(g, b))
-	l = (mx + mn) / 2
-	d := mx - mn
-	if d == 0 {
-		return 0, 0, l
-	}
-	if l > 0.5 {
-		s = d / (2 - mx - mn)
-	} else {
-		s = d / (mx + mn)
-	}
-	switch mx {
-	case r:
-		h = (g - b) / d
-		if g < b {
-			h += 6
-		}
-	case g:
-		h = (b-r)/d + 2
-	default:
-		h = (r-g)/d + 4
-	}
-	return h * 60, s, l
-}
-
-// labColor converts CIE Lab (D50) or Oklab to sRGB.
-func labColor(ok bool, l, a, b float64, alpha float32) Color {
-	var lr, lg, lb float64 // linear sRGB
-	if ok {
-		l_ := l + 0.3963377774*a + 0.2158037573*b
-		m_ := l - 0.1055613458*a - 0.0638541728*b
-		s_ := l - 0.0894841775*a - 1.2914855480*b
-		L, M, S := l_*l_*l_, m_*m_*m_, s_*s_*s_
-		lr = 4.0767416621*L - 3.3077115913*M + 0.2309699292*S
-		lg = -1.2684380046*L + 2.6097574011*M - 0.3413193965*S
-		lb = -0.0041960863*L - 0.7034186147*M + 1.7076147010*S
-	} else {
-		const k, e = 24389.0 / 27, 216.0 / 24389
-		fy := (l + 16) / 116
-		fx := fy + a/500
-		fz := fy - b/200
-		inv := func(f float64) float64 {
-			if f*f*f > e {
-				return f * f * f
-			}
-			return (116*f - 16) / k
-		}
-		x, y, z := inv(fx)*0.3457/0.3585, inv(fy), inv(fz)*(1-0.3457-0.3585)/0.3585
-		if l <= k*e {
-			y = l / k
-		}
-		// D50 XYZ to linear sRGB (with Bradford adaptation to D65).
-		lr = 3.1341359569958707*x - 1.6173863321612538*y - 0.4906619460083532*z
-		lg = -0.978795502912089*x + 1.916254567259524*y + 0.03344273116131949*z
-		lb = 0.07195537988411677*x - 0.2289768264158322*y + 1.405386058324125*z
-	}
-	return Color{gammaEncode(lr), gammaEncode(lg), gammaEncode(lb), alpha}
-}
-
-func gammaEncode(v float64) float32 {
-	s := 1.0
-	if v < 0 {
-		s, v = -1, -v
-	}
-	if v <= 0.0031308 {
-		return clamp01(float32(s * 12.92 * v))
-	}
-	return clamp01(float32(s * (1.055*math.Pow(v, 1/2.4) - 0.055)))
-}
-
-func gammaDecode(v float32) float64 {
-	f := float64(v)
-	if f <= 0.04045 {
-		return f / 12.92
-	}
-	return math.Pow((f+0.055)/1.055, 2.4)
-}
-
-// colorSpace handles color(<space> c1 c2 c3 [/ a]) for the sRGB family.
-func colorSpace(inner []css.Token, cc colorCtx) (Color, bool) {
 	inner = css.TrimWS(inner)
-	if len(inner) == 0 || inner[0].Kind != css.Ident {
-		return Color{}, false
-	}
-	space := strings.ToLower(inner[0].Value)
-	ch, at, _, ok := colorArgs(inner[1:])
-	if !ok {
-		return Color{}, false
-	}
-	a, ok := alphaOf(at)
-	if !ok {
-		return Color{}, false
-	}
-	var v [3]float64
-	for i, t := range ch {
-		x, ok := channel(t, 1)
+	f := colorFuncs[fn]
+	if fn == "color" {
+		// color([from x] space c1 c2 c3 [/ a])
+		ws := words(inner)
+		at := 0
+		if len(ws) > 2 && kw(ws[0]) == "from" {
+			at = 2
+		}
+		if at >= len(ws) {
+			return Color{}, false
+		}
+		sp, ok := spaceOf(kw(ws[at]), false)
 		if !ok {
 			return Color{}, false
 		}
-		v[i] = x
+		f.sp, f.names, f.full = sp, "rgb", [3]float64{1, 1, 1}
+		if sp == spXYZ50 || sp == spXYZ65 {
+			f.names = "xyz"
+		}
+		inner = join(append(ws[:at:at], ws[at+1:]...))
 	}
-	switch space {
-	case "srgb", "display-p3", "a98-rgb", "prophoto-rgb", "rec2020":
-		// Wide-gamut spaces are shown as if sRGB: close for in-gamut
-		// colours, which is what pages use.
-		return Color{clamp01(float32(v[0])), clamp01(float32(v[1])), clamp01(float32(v[2])), a}, true
-	case "srgb-linear":
-		return Color{gammaEncode(v[0]), gammaEncode(v[1]), gammaEncode(v[2]), a}, true
-	case "xyz", "xyz-d65":
-		r := 3.2409699419045226*v[0] - 1.537383177570094*v[1] - 0.4986107602930034*v[2]
-		g := -0.9692436362808796*v[0] + 1.8759675015077202*v[1] + 0.04155505740717559*v[2]
-		b := 0.05563007969699366*v[0] - 0.20397695888897652*v[1] + 1.0569715142428786*v[2]
-		return Color{gammaEncode(r), gammaEncode(g), gammaEncode(b), a}, true
-	}
-	return Color{}, false
-}
-
-// colorMix handles color-mix(in <space>, c1 [p1], c2 [p2]), mixing in
-// sRGB, linear sRGB or Oklab (other spaces mix as Oklab).
-func colorMix(inner []css.Token, cc colorCtx) (Color, bool) {
-	args := css.SplitTop(inner, css.Comma)
-	if len(args) != 3 {
+	ch, at, from, commas, ok := colorArgs(inner)
+	if !ok || commas && f.sp != spRGB && f.sp != spHSL || commas && fn == "color" {
 		return Color{}, false
 	}
-	method := css.TrimWS(args[0])
-	if len(method) < 3 || !method[0].IsIdent("in") {
-		return Color{}, false
+	old := f.sp == spHSL || f.sp == spHWB || fn == "rgb" || fn == "rgba"
+	// How a component is said, of how it's kept.
+	scale := [3]float64{1, 1, 1}
+	switch {
+	case fn == "rgb" || fn == "rgba":
+		scale = [3]float64{255, 255, 255}
+	case f.sp == spHSL || f.sp == spHWB:
+		scale = [3]float64{1, 100, 100}
 	}
-	space := ""
-	for _, t := range method[1:] {
-		if t.Kind == css.Ident {
-			space = strings.ToLower(t.Value)
-			break
+	var vars map[string]component1
+	if from != nil {
+		cc := cc
+		cc.raw = true
+		base, ok := parseColor(from, cc)
+		if !ok {
+			return Color{}, false
+		}
+		b, _ := base.spaced()
+		b = b.to(f.sp)
+		vars = map[string]component1{"alpha": {n: b.a, none: b.none&alphaNone != 0}}
+		for i := range 3 {
+			vars[f.names[i:i+1]] = component1{n: b.v[i] * scale[i], none: b.none&(1<<i) != 0}
 		}
 	}
-	type part struct {
-		c   Color
-		pct float64
-		set bool
-	}
-	read := func(ts []css.Token) (part, bool) {
-		ts = css.TrimWS(ts)
-		var p part
-		// The percentage may be before or after the colour.
-		if n := len(ts); n > 0 && ts[n-1].Kind == css.Percentage {
-			p.pct, p.set = ts[n-1].Num, true
-			ts = ts[:n-1]
-		} else if n > 0 && ts[0].Kind == css.Percentage {
-			p.pct, p.set = ts[0].Num, true
-			ts = ts[1:]
+	s := spaced{sp: f.sp, a: 1, old: old}
+	hue := f.sp.hue()
+	unit := byte(1)
+	for i, w := range ch {
+		c, ok := component(w, vars, cc.u)
+		switch {
+		case !ok, commas && c.none, c.unit == 'd' && i != hue, c.unit == '%' && i == hue:
+			return Color{}, false
+		case commas && f.sp == spRGB:
+			// (all numbers, or all percentages)
+			if unit != 1 && c.unit != unit {
+				return Color{}, false
+			}
+			unit = c.unit
+		case commas && f.sp == spHSL && i > 0 && c.unit != '%':
+			return Color{}, false
 		}
-		c, ok := parseColor(ts, cc)
-		p.c = c
-		return p, ok
-	}
-	a, ok1 := read(args[1])
-	b, ok2 := read(args[2])
-	if !ok1 || !ok2 {
-		return Color{}, false
+		switch {
+		case c.none:
+			s.none |= 1 << i
+			continue
+		case c.unit == '%':
+			c.n *= f.full[i] / 100
+		}
+		s.v[i] = f.sp.limit(i, c.n/scale[i], old && from == nil)
 	}
 	switch {
-	case !a.set && !b.set:
-		a.pct, b.pct = 50, 50
-	case !a.set:
-		a.pct = 100 - b.pct
-	case !b.set:
-		b.pct = 100 - a.pct
-	}
-	total := a.pct + b.pct
-	if total <= 0 {
-		return Color{}, false
-	}
-	alphaMul := math.Min(total, 100) / 100
-	wa, wb := a.pct/total, b.pct/total
-	// Premultiplied interpolation.
-	aa, ab := float64(a.c.A), float64(b.c.A)
-	alpha := aa*wa + ab*wb
-	mix := func(x, y float64) float64 {
-		if alpha == 0 {
-			return 0
+	case at != nil:
+		if s.a, ok = alphaOf(at, vars, &s.none, cc.u); !ok || commas && s.none != 0 {
+			return Color{}, false
 		}
-		return (x*aa*wa + y*ab*wb) / alpha
+	case from != nil:
+		if a := vars["alpha"]; a.none {
+			s.none |= alphaNone
+		} else {
+			s.a = a.n
+		}
 	}
-	var out Color
-	switch space {
-	case "srgb":
-		out = Color{float32(mix(float64(a.c.R), float64(b.c.R))), float32(mix(float64(a.c.G), float64(b.c.G))), float32(mix(float64(a.c.B), float64(b.c.B))), 0}
-	case "srgb-linear":
-		out = Color{gammaEncode(mix(gammaDecode(a.c.R), gammaDecode(b.c.R))), gammaEncode(mix(gammaDecode(a.c.G), gammaDecode(b.c.G))), gammaEncode(mix(gammaDecode(a.c.B), gammaDecode(b.c.B))), 0}
-	default: // oklab, oklch, lab, lch, xyz…: Oklab
-		la, xa, ya := toOklab(a.c)
-		lb, xb, yb := toOklab(b.c)
-		out = labColor(true, mix(la, lb), mix(xa, xb), mix(ya, yb), 0)
+	switch {
+	case old && s.none == 0 && from == nil && cc.raw && f.sp != spRGB:
+		// (to be mixed, or taken from, as it is)
+	case old && s.none == 0 && from == nil:
+		return s.legacy(), true
+	case old && s.none == 0:
+		s = s.to(spRGB)
 	}
-	out.A = float32(alpha * alphaMul)
-	return out, true
+	return s.color(), true
 }
 
-func toOklab(c Color) (float64, float64, float64) {
-	r, g, b := gammaDecode(c.R), gammaDecode(c.G), gammaDecode(c.B)
-	l := math.Cbrt(0.4122214708*r + 0.5363325363*g + 0.0514459929*b)
-	m := math.Cbrt(0.2119034982*r + 0.6806995451*g + 0.1073969566*b)
-	s := math.Cbrt(0.0883024619*r + 0.2817188376*g + 0.6299787005*b)
-	return 0.2104542553*l + 0.7936177850*m - 0.0040720468*s,
-		1.9779984951*l - 2.4285922050*m + 0.4505937099*s,
-		0.0259040371*l + 0.7827717662*m - 0.8086757660*s
+// limit is component i as a colour in s can have it. An old syntax's
+// (clamp) are kept within sRGB.
+func (s space) limit(i int, v float64, clamp bool) float64 {
+	switch {
+	case math.IsNaN(v):
+		return 0
+	case i == s.hue():
+		if math.IsInf(v, 0) {
+			return 0
+		}
+		return degrees(v)
+	case i == 0 && (s == spLab || s == spLCH):
+		return max(0, min(100, v))
+	case i == 0 && (s == spOklab || s == spOklch):
+		return max(0, min(1, v))
+	case i == 1 && (s == spLCH || s == spOklch || s == spHSL && !clamp):
+		return max(0, v)
+	case clamp && s == spHWB:
+		return max(0, v)
+	case clamp:
+		return max(0, min(1, v))
+	}
+	return v
+}
+
+// alphaOf reads an alpha: 0 to 1, its bit put in none if it's none.
+func alphaOf(w []css.Token, vars map[string]component1, none *uint8, u *units) (float64, bool) {
+	c, ok := component(w, vars, u)
+	switch {
+	case !ok || c.unit == 'd':
+		return 0, false
+	case c.none:
+		*none |= alphaNone
+		return 0, true
+	case c.unit == '%':
+		c.n /= 100
+	}
+	return max(0, min(1, c.n)), true
+}
+
+// alphaFunc is alpha(from <color> / alpha).
+func alphaFunc(inner []css.Token, cc colorCtx) (Color, bool) {
+	ws := words(inner)
+	if len(ws) != 4 || len(ws[2]) != 1 || !ws[2][0].Is('/') || kw(ws[0]) != "from" {
+		return Color{}, false
+	}
+	raw := cc
+	raw.raw = true
+	c, ok := parseColor(ws[1], raw)
+	if !ok {
+		return Color{}, false
+	}
+	s, _ := c.spaced()
+	if s.none == 0 && (s.sp == spHSL || s.sp == spHWB) {
+		s = s.to(spRGB)
+	}
+	vars := map[string]component1{"alpha": {n: s.a, none: s.none&alphaNone != 0}}
+	s.none &^= alphaNone
+	if s.a, ok = alphaOf(ws[3], vars, &s.none, cc.u); !ok {
+		return Color{}, false
+	}
+	return s.color(), true
+}
+
+// mixMethod reads an interpolation method, "in <space> [<how> hue]".
+func mixMethod(ws [][]css.Token) (sp space, how string, ok bool) {
+	if len(ws) < 2 || kw(ws[0]) != "in" {
+		return 0, "", false
+	}
+	if sp, ok = spaceOf(kw(ws[1]), true); !ok {
+		return 0, "", false
+	}
+	switch len(ws) {
+	case 2:
+		return sp, "shorter", true
+	case 4:
+		switch how = kw(ws[2]); how {
+		case "shorter", "longer", "increasing", "decreasing":
+			return sp, how, sp.hue() >= 0 && kw(ws[3]) == "hue"
+		}
+	}
+	return 0, "", false
+}
+
+// mixPart is one of color-mix()'s colours: its tokens, and how much of it
+// (pct: said).
+type mixPart struct {
+	color []css.Token
+	share []css.Token // its percentage as said
+	n     float64
+	pct   bool
+}
+
+// mixArgs reads color-mix()'s arguments.
+func mixArgs(inner []css.Token) (sp space, how string, parts [2]mixPart, ok bool) {
+	args := css.SplitTop(inner, css.Comma)
+	sp, how = spOklab, "shorter"
+	if len(args) == 3 {
+		if sp, how, ok = mixMethod(words(args[0])); !ok {
+			return
+		}
+		args = args[1:]
+	}
+	if len(args) != 2 {
+		return sp, how, parts, false
+	}
+	for i, a := range args {
+		ws, p := words(a), &parts[i]
+		for j, w := range ws {
+			if w[0].Kind != css.Percentage && !(w[0].Kind == css.Function && isMath(w[0].Value)) {
+				continue
+			}
+			c, isPct := component(w, nil, nil)
+			if !isPct || c.unit != '%' || c.n < 0 || c.n > 100 || len(ws) != 2 {
+				return sp, how, parts, false
+			}
+			p.share, p.n, p.pct = w, c.n, true
+			ws = [][]css.Token{ws[1-j]}
+			break
+		}
+		if len(ws) != 1 {
+			return sp, how, parts, false
+		}
+		p.color = ws[0]
+	}
+	return sp, how, parts, true
+}
+
+// colorMix handles color-mix([in <space>,] c1 [p1], c2 [p2]).
+func colorMix(inner []css.Token, cc colorCtx) (Color, bool) {
+	sp, how, parts, ok := mixArgs(inner)
+	if !ok {
+		return Color{}, false
+	}
+	cc.raw = true
+	var cs [2]spaced
+	for i, p := range parts {
+		c, ok := parseColor(p.color, cc)
+		if !ok {
+			return Color{}, false
+		}
+		cs[i], _ = c.spaced()
+	}
+	a, b := parts[0], parts[1]
+	switch {
+	case !a.pct && !b.pct:
+		a.n, b.n = 50, 50
+	case !a.pct:
+		a.n = 100 - b.n
+	case !b.pct:
+		b.n = 100 - a.n
+	}
+	total := a.n + b.n
+	t := 0.5
+	if total > 0 {
+		t = b.n / total
+	}
+	s := lerpSpaced(cs[0], cs[1], t, sp, how)
+	s.a *= min(total, 100) / 100
+	if sp == spHSL || sp == spHWB {
+		if s.old = true; s.none&^alphaNone == 0 {
+			s = s.to(spRGB)
+		}
+	}
+	return s.color(), true
 }

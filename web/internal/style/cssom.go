@@ -346,6 +346,7 @@ func (b *Block) set(name, raw string, important bool, valid Valid) bool {
 		v := raw
 		if !pending {
 			v = Normalize(name, ts)
+			meant.note(name, v, ts)
 		}
 		b.put(Decl{Name: name, Value: v, Important: important})
 		return true
@@ -862,7 +863,20 @@ func (n *normalizer) tokens(ts []css.Token) {
 			inner, end := css.Block(ts, i)
 			fn := strings.ToLower(t.Value)
 			if t.Kind == css.Function {
-				if c, ok := legacyColor(fn, ts[i:end]); ok {
+				c, ok := colorText(fn, ts[i:end])
+				if !ok && isMath(fn) && !later(ts[i:end]) {
+					c, ok = mathText(ts[i:end])
+				}
+				if !ok && fn == "calc-size" {
+					c, ok = calcSizeText(ts[i:end])
+				}
+				if !ok && strings.HasSuffix(fn, "gradient") {
+					c, ok = gradientText(ts[i:end], nil)
+				}
+				if !ok && (fn == "image-set" || fn == "-webkit-image-set") {
+					c, ok = imageSetText(ts[i:end], nil)
+				}
+				if ok {
 					n.word(c)
 					i = end - 1
 					continue
@@ -922,28 +936,6 @@ func (n *normalizer) tokens(ts []css.Token) {
 	}
 }
 
-// legacyColor is an rgb(), rgba(), hsl(), hsla() or hwb() colour with
-// literal arguments, as rgb() or rgba() (Chrome's serialization of
-// them); ok is false for others.
-func legacyColor(fn string, ts []css.Token) (string, bool) {
-	switch fn {
-	case "rgb", "rgba", "hsl", "hsla", "hwb":
-	default:
-		return "", false
-	}
-	for _, t := range ts[1:] {
-		switch {
-		case t.Kind == css.Function, t.Kind == css.Ident:
-			return "", false // (var(), calc(), from, none)
-		}
-	}
-	c, ok := parseColor(ts, colorCtx{})
-	if !ok {
-		return "", false
-	}
-	return c.String(), true
-}
-
 // num writes a number as CSS serializes one: at most six significant
 // digits, without exponent or needless zeros.
 func num(f float64) string {
@@ -996,5 +988,13 @@ func init() {
 		n := normalizer{keepCase: true}
 		n.tokens(animationNames(v))
 		return strings.TrimSpace(n.sb.String()), true
+	}
+	for _, p := range []string{"opacity", "fill-opacity", "stroke-opacity", "stop-opacity", "flood-opacity"} {
+		canonical[p] = func(v []css.Token) (string, bool) {
+			if len(v) == 1 && v[0].Kind == css.Percentage {
+				return num(v[0].Num / 100), true
+			}
+			return "", false
+		}
 	}
 }

@@ -146,7 +146,7 @@ func init() {
 				case css.Number, css.Percentage, css.Dimension:
 					return true
 				case css.Function:
-					return isLengthish(w) || mathName(w[0].Value)
+					return isLengthish(w) || isMath(w[0].Value)
 				}
 				return false
 			}
@@ -271,14 +271,6 @@ func init() {
 		}
 		return out
 	}}
-}
-
-func mathName(f string) bool {
-	switch strings.ToLower(f) {
-	case "calc", "min", "max", "clamp", "round", "mod", "rem", "abs", "sign", "sqrt", "pow", "hypot", "exp", "log":
-		return true
-	}
-	return false
 }
 
 // sliceFill takes fill, first or last in v, out of a border-image-slice

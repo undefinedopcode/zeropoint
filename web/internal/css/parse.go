@@ -546,7 +546,7 @@ func (p *parser) atRule(ts []Token, i int, c ctx) int {
 			p.sheet.PositionTry = append(p.sheet.PositionTry, PositionTry{Name: pre[0].Value, Decls: kept, Media: c.media, Layer: c.layer})
 		}
 	case "keyframes", "-webkit-keyframes", "-moz-keyframes":
-		if isBlock && len(pre) > 0 && (pre[0].Kind == Ident || pre[0].Kind == String) {
+		if isBlock && keyframesName(TrimWS(pre)) {
 			k := p.keyframes(pre[0].Value, body)
 			k.Media, k.Layer = c.media, c.layer
 			p.sheet.Keyframes = append(p.sheet.Keyframes, k)
@@ -561,6 +561,19 @@ func (c ctx) qualify(name string) string {
 		return name
 	}
 	return c.layerName + "." + name
+}
+
+// keyframesName says whether ts can name an @keyframes: a string, or an
+// identifier that isn't a keyword everything has.
+func keyframesName(ts []Token) bool {
+	if len(ts) != 1 || ts[0].Value == "" {
+		return false
+	}
+	switch strings.ToLower(ts[0].Value) {
+	case "none", "default", "initial", "inherit", "unset", "revert", "revert-layer":
+		return ts[0].Kind == String
+	}
+	return ts[0].Kind == String || ts[0].Kind == Ident
 }
 
 // layerNameOK is a layer's name, if ts is one: identifiers with dots
