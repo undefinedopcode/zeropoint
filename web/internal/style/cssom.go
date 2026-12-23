@@ -684,7 +684,7 @@ next:
 func Normalize(name string, ts []css.Token) string {
 	ts = css.TrimWS(ts)
 	if strings.HasPrefix(name, "--") {
-		return css.Serialize(ts)
+		return css.SerializeCustom(ts)
 	}
 	ts = nameRandom(name, ts)
 	if f, ok := canonical[name]; ok {

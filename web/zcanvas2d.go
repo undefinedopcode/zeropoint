@@ -6,7 +6,9 @@ package web
 // Path2D, ImageData and TextMetrics.
 
 import (
+	"cmp"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -128,8 +130,12 @@ func (e *scriptEnv) setupContext2D(fname func(js.Value, string) js.Value, argErr
 	m("getContextAttributes", 0, false, func(ce *canvasEl, c js.Call) js.Value {
 		o := vm.NewObject()
 		o.Set("alpha", js.Bool(!ce.opaque))
-		o.Set("colorSpace", js.Str("srgb"))
+		o.Set("colorSpace", js.Str(colorSpaceName(ce.p3)))
+		o.Set("colorType", js.Str("unorm8"))
 		o.Set("desynchronized", js.Bool(false))
+		tone := vm.NewObject()
+		tone.Set("mode", js.Str("standard"))
+		o.Set("toneMapping", tone.Value())
 		o.Set("willReadFrequently", js.Bool(ce.willRead))
 		return o.Value()
 	})
@@ -314,25 +320,45 @@ func (e *scriptEnv) setupContext2D(fname func(js.Value, string) js.Value, argErr
 		if !ok {
 			return
 		}
-		ce.ctx.S.Font = f
-		ce.ctx.S.Text["font"] = f.CanvasString()
+		ce.setFont(f)
 	})
 	enum("textAlign", "start", "start", "end", "left", "right", "center")
 	enum("textBaseline", "alphabetic", "top", "hanging", "middle", "alphabetic", "ideographic", "bottom")
 	enum("direction", "inherit", "ltr", "rtl", "inherit")
 	enum("fontKerning", "auto", "auto", "normal", "none")
-	enum("fontStretch", "normal", "ultra-condensed", "extra-condensed", "condensed", "semi-condensed", "normal",
-		"semi-expanded", "expanded", "extra-expanded", "ultra-expanded")
-	enum("fontVariantCaps", "normal", "normal", "small-caps", "all-small-caps", "petite-caps", "all-petite-caps", "unicase", "titling-caps")
+	cacc("fontStretch", func(ce *canvasEl) js.Value {
+		for _, x := range canvasStretches {
+			if x.pct == ce.fontOf().Stretch {
+				return js.Str(x.name)
+			}
+		}
+		return js.Str("normal")
+	}, func(ce *canvasEl, v js.Value) {
+		for _, x := range canvasStretches {
+			if x.name == v.String() {
+				f := ce.fontOf()
+				f.Stretch = x.pct
+				ce.setFont(f)
+			}
+		}
+	})
+	cacc("fontVariantCaps", func(ce *canvasEl) js.Value { return js.Str(cmp.Or(ce.fontOf().Caps, "normal")) }, func(ce *canvasEl, v js.Value) {
+		switch s := v.String(); s {
+		case "normal", "small-caps", "all-small-caps", "petite-caps", "all-petite-caps", "unicase", "titling-caps":
+			f := ce.fontOf()
+			f.Caps = map[bool]string{false: s}[s == "normal"]
+			ce.setFont(f)
+		}
+	})
+	cacc("lang", func(ce *canvasEl) js.Value { return js.Str(textState(ce, "lang", "inherit")) }, func(ce *canvasEl, v js.Value) {
+		ce.ctx.S.Text["lang"] = v.String()
+	})
 	enum("textRendering", "auto", "auto", "optimizeSpeed", "optimizeLegibility", "geometricPrecision")
 	for _, k := range []string{"letterSpacing", "wordSpacing"} {
 		k := k
 		cacc(k, func(ce *canvasEl) js.Value { return vm.ToValue(textState(ce, k, "0px")) }, func(ce *canvasEl, v js.Value) {
-			s := strings.TrimSpace(v.String())
-			if strings.HasSuffix(s, "px") {
-				if f, err := strconv.ParseFloat(strings.TrimSuffix(s, "px"), 64); err == nil {
-					ce.ctx.S.Text[k] = strconv.FormatFloat(f, 'f', -1, 64) + "px"
-				}
+			if s, ok := spacingOf(v.String()); ok {
+				ce.ctx.S.Text[k] = s
 			}
 		})
 	}
@@ -498,6 +524,9 @@ func (e *scriptEnv) setupContext2D(fname func(js.Value, string) js.Value, argErr
 	})
 	m("clearRect", 4, true, func(ce *canvasEl, c js.Call) js.Value {
 		ce.ctx.ClearRect(num(c, 0), num(c, 1), num(c, 2), num(c, 3))
+		if ce.opaque { // (to black)
+			ce.fresh()
+		}
 		return js.Undefined
 	})
 	m("drawFocusIfNeeded", 1, false, func(ce *canvasEl, c js.Call) js.Value { return js.Undefined })
@@ -654,13 +683,14 @@ func (e *scriptEnv) setupContext2D(fname func(js.Value, string) js.Value, argErr
 	m("createImageData", 1, false, func(ce *canvasEl, c js.Call) js.Value {
 		if o := c.Arg(0).Object(); o != nil && len(c.Args) == 1 {
 			if d := imageDataOf(o); d != nil {
-				return e.newImageData(d.w, d.h, nil).Value()
+				return e.newImageData(d.w, d.h, nil, d.p3).Value()
 			}
 		}
 		need(c, "createImageData", 2)
 		sw, sh := math.Trunc(num(c, 0)), math.Trunc(num(c, 1))
 		area("createImageData", sw, sh)
-		return e.newImageData(int(math.Abs(sw)), int(math.Abs(sh)), nil).Value()
+		p3, said := e.colorSpaceOf(c.Arg(2), "Failed to execute 'createImageData' on 'CanvasRenderingContext2D'", "ImageDataSettings")
+		return e.newImageData(int(math.Abs(sw)), int(math.Abs(sh)), nil, p3 || !said && ce.p3).Value()
 	})
 	m("getImageData", 4, false, func(ce *canvasEl, c js.Call) js.Value {
 		sx, sy, sw, sh := math.Trunc(num(c, 0)), math.Trunc(num(c, 1)), math.Trunc(num(c, 2)), math.Trunc(num(c, 3))
@@ -677,8 +707,14 @@ func (e *scriptEnv) setupContext2D(fname func(js.Value, string) js.Value, argErr
 		if sw*sh > 1<<28 {
 			panic(e.domErr("IndexSizeError", "Failed to execute 'getImageData' on 'CanvasRenderingContext2D': Out of memory at ImageData creation"))
 		}
+		p3, said := e.colorSpaceOf(c.Arg(4), "Failed to execute 'getImageData' on 'CanvasRenderingContext2D'", "ImageDataSettings")
+		p3 = p3 || !said && ce.p3
 		w, h := int(sw), int(sh)
-		return e.newImageData(w, h, ce.bmp.Get(int(sx), int(sy), w, h)).Value()
+		pix := ce.bmp.Get(int(sx), int(sy), w, h)
+		if p3 {
+			convertPixels(pix, &toP3)
+		}
+		return e.newImageData(w, h, pix, p3).Value()
 	})
 	m("putImageData", 3, true, func(ce *canvasEl, c js.Call) js.Value {
 		o := c.Arg(0).Object()
@@ -692,6 +728,9 @@ func (e *scriptEnv) setupContext2D(fname func(js.Value, string) js.Value, argErr
 		pix := e.imageBytes(d)
 		if len(pix) < 4*d.w*d.h {
 			return js.Undefined
+		}
+		if d.p3 {
+			pix = convertPixels(slices.Clone(pix), &fromP3)
 		}
 		dx, dy := int(math.Trunc(num(c, 1))), int(math.Trunc(num(c, 2)))
 		x, y, w, h := 0, 0, d.w, d.h
@@ -837,7 +876,8 @@ func (e *scriptEnv) setupImageData(def func(*js.Object, string, func(js.Call) js
 			if len(c.Args) > 2 && !c.Arg(2).IsUndefined() && int(c.Arg(2).ToInteger()) != h {
 				bad("The input data length is not equal to (4 * width * height).")
 			}
-			c.This.Object().SetSlot(imgDSym, &imageData{w, h, o})
+			p3, _ := e.colorSpaceOf(c.Arg(3), "Failed to construct 'ImageData'", "ImageDataSettings")
+			c.This.Object().SetSlot(imgDSym, &imageData{w, h, o, p3})
 			return nil
 		}
 		w, h := c.Arg(0).ToInteger(), c.Arg(1).ToInteger()
@@ -847,7 +887,8 @@ func (e *scriptEnv) setupImageData(def func(*js.Object, string, func(js.Call) js
 		if w*h > 1<<28 {
 			bad("Out of memory at ImageData creation")
 		}
-		d := e.newImageData(int(w), int(h), nil)
+		p3, _ := e.colorSpaceOf(c.Arg(2), "Failed to construct 'ImageData'", "ImageDataSettings")
+		d := e.newImageData(int(w), int(h), nil, p3)
 		c.This.Object().SetSlot(imgDSym, d.Slot(imgDSym))
 		return nil
 	}).Object()
@@ -863,7 +904,7 @@ func (e *scriptEnv) setupImageData(def func(*js.Object, string, func(js.Call) js
 	acc(p, "width", func(c js.Call) js.Value { return vm.ToValue(get(c).w) }, nil)
 	acc(p, "height", func(c js.Call) js.Value { return vm.ToValue(get(c).h) }, nil)
 	acc(p, "data", func(c js.Call) js.Value { return get(c).data.Value() }, nil)
-	acc(p, "colorSpace", func(c js.Call) js.Value { get(c); return vm.ToValue("srgb") }, nil)
+	acc(p, "colorSpace", func(c js.Call) js.Value { return js.Str(colorSpaceName(get(c).p3)) }, nil)
 	acc(p, "pixelFormat", func(c js.Call) js.Value { get(c); return vm.ToValue("rgba-unorm8") }, nil)
 }
 
@@ -921,7 +962,7 @@ func (e *scriptEnv) canvasText(ce *canvasEl, s string) textRun {
 	r.left, r.right, r.top, r.bottom = math.Inf(1), math.Inf(-1), math.Inf(-1), math.Inf(1)
 	// letterSpacing after each character, wordSpacing after each space:
 	// what comes before a character moves it on.
-	ls, ws := spacingPx(ce.ctx.S.Text["letterSpacing"]), spacingPx(ce.ctx.S.Text["wordSpacing"])
+	ls, ws := e.spacingPx(ce.ctx.S.Text["letterSpacing"], f), e.spacingPx(ce.ctx.S.Text["wordSpacing"], f)
 	rs := []rune(s)
 	before := make([]float64, len(rs)+1)
 	for i, c := range rs {
@@ -996,8 +1037,8 @@ func (e *scriptEnv) setupTextMetrics(acc func(*js.Object, string, func(js.Call) 
 	vm := e.vm
 	p := e.ctor("TextMetrics", nil)
 	for _, k := range []string{"width", "actualBoundingBoxLeft", "actualBoundingBoxRight", "fontBoundingBoxAscent",
-		"fontBoundingBoxDescent", "actualBoundingBoxAscent", "actualBoundingBoxDescent", "emHeightAscent",
-		"emHeightDescent", "hangingBaseline", "alphabeticBaseline", "ideographicBaseline"} {
+		"fontBoundingBoxDescent", "actualBoundingBoxAscent", "actualBoundingBoxDescent",
+		"hangingBaseline", "alphabeticBaseline", "ideographicBaseline"} {
 		k := k
 		acc(p, k, func(c js.Call) js.Value {
 			if o := c.This.Object(); o != nil {
@@ -1026,8 +1067,6 @@ func (e *scriptEnv) textMetrics(r textRun) js.Value {
 		// metrics are)
 		"fontBoundingBoxAscent":  math.Round(r.ascent) - s,
 		"fontBoundingBoxDescent": math.Round(r.descent) + s,
-		"emHeightAscent":         r.ascent - s,
-		"emHeightDescent":        r.descent + s,
 		"hangingBaseline":        r.ascent*0.8 - s,
 		"alphabeticBaseline":     -s,
 		"ideographicBaseline":    -r.descent - s,
@@ -1048,13 +1087,4 @@ func canvasFilters(fs []style.FilterFn) []canvas2d.Filter {
 		}
 	}
 	return out
-}
-
-// spacingPx is a letterSpacing or wordSpacing as kept ("1.5px"), in px.
-func spacingPx(v string) float64 {
-	f, err := strconv.ParseFloat(strings.TrimSuffix(v, "px"), 64)
-	if err != nil {
-		return 0
-	}
-	return f
 }

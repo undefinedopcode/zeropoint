@@ -22,19 +22,22 @@ func (rt *Runtime) setupJSON() {
 			return value.Undefined, th
 		}
 		var v value.Value
+		var node *jsonNode // (what was read, for a reviver to be told of)
+		r := arg(args, 1)
+		revive := fnOfValue(r) != nil
 		if s.IsLatin1() {
 			l := s.Latin1()
-			v, th = jsonParse(rt, unsafe.Slice(unsafe.StringData(l), len(l)))
+			v, node, th = jsonParse(rt, unsafe.Slice(unsafe.StringData(l), len(l)), revive)
 		} else {
-			v, th = jsonParse(rt, s.UTF16())
+			v, node, th = jsonParse(rt, s.UTF16(), revive)
 		}
 		if th != nil {
 			return value.Undefined, th
 		}
-		if r := arg(args, 1); fnOfValue(r) != nil {
+		if revive {
 			root := rt.NewObject()
 			root.DefineOwnProperty(rt.Atoms.Intern(atom.Empty), object.Property{Value: v, Flags: object.Default})
-			return rt.jsonRevive(root, rt.Atoms.Intern(atom.Empty), r)
+			return rt.jsonRevive(root, rt.Atoms.Intern(atom.Empty), r, node)
 		}
 		return v, nil
 	})
@@ -44,17 +47,20 @@ func (rt *Runtime) setupJSON() {
 			return value.Undefined, th
 		}
 		bad := func(c uint16) bool { return c == '\t' || c == '\n' || c == '\r' || c == ' ' }
-		if s.Len() == 0 || bad(s.At(0)) || bad(s.At(s.Len()-1)) {
+		if s.Len() == 0 {
 			return value.Undefined, rt.syntaxError("Invalid value for JSON.rawJSON")
 		}
-		if c := s.At(0); c == '[' || c == '{' {
-			return value.Undefined, rt.syntaxError("Invalid value for JSON.rawJSON")
+		for _, i := range []int{0, s.Len() - 1} {
+			if c := s.At(i); bad(c) || i == 0 && (c == '[' || c == '{') {
+				p := &jsonParser[uint16]{rt: rt, s: s.UTF16(), i: i}
+				return value.Undefined, p.unexpected()
+			}
 		}
 		if s.IsLatin1() {
 			l := s.Latin1()
-			_, th = jsonParse(rt, unsafe.Slice(unsafe.StringData(l), len(l)))
+			_, _, th = jsonParse(rt, unsafe.Slice(unsafe.StringData(l), len(l)), false)
 		} else {
-			_, th = jsonParse(rt, s.UTF16())
+			_, _, th = jsonParse(rt, s.UTF16(), false)
 		}
 		if th != nil {
 			return value.Undefined, th
@@ -85,20 +91,33 @@ type jsonParser[T byte | uint16] struct {
 	s   []T
 	i   int
 	buf []uint16
+
+	// rec: what's read is kept as nodes, the last one here.
+	rec  bool
+	node *jsonNode
 }
 
-func jsonParse[T byte | uint16](rt *Runtime, s []T) (value.Value, *Throw) {
-	p := &jsonParser[T]{rt: rt, s: s}
+// jsonNode is a value as it was read: a primitive's source, or what's in
+// an array or object.
+type jsonNode struct {
+	val  value.Value
+	src  *atom.String
+	list []*jsonNode
+	keys map[atom.Atom]*jsonNode
+}
+
+func jsonParse[T byte | uint16](rt *Runtime, s []T, rec bool) (value.Value, *jsonNode, *Throw) {
+	p := &jsonParser[T]{rt: rt, s: s, rec: rec}
 	p.ws()
 	v, th := p.value()
 	if th != nil {
-		return value.Undefined, th
+		return value.Undefined, nil, th
 	}
 	p.ws()
 	if p.i < len(p.s) {
-		return value.Undefined, p.expected("Unexpected non-whitespace character after JSON")
+		return value.Undefined, nil, p.expected("Unexpected non-whitespace character after JSON")
 	}
-	return v, nil
+	return v, p.node, nil
 }
 
 func (p *jsonParser[T]) ws() {
@@ -192,6 +211,18 @@ func (p *jsonParser[T]) lit(w string, v value.Value) (value.Value, *Throw) {
 }
 
 func (p *jsonParser[T]) value() (value.Value, *Throw) {
+	if !p.rec {
+		return p.read()
+	}
+	start := p.i
+	v, th := p.read()
+	if th == nil && object.Of(v) == nil {
+		p.node = &jsonNode{val: v, src: p.mk(p.s[start:p.i])}
+	}
+	return v, th
+}
+
+func (p *jsonParser[T]) read() (value.Value, *Throw) {
 	if p.i >= len(p.s) {
 		return value.Undefined, p.unexpected()
 	}
@@ -390,8 +421,11 @@ func (p *jsonParser[T]) array() (value.Value, *Throw) {
 	p.ws()
 	if p.i < len(p.s) && p.s[p.i] == ']' {
 		p.i++
-		return object.NewArray(p.rt.Realm, p.rt.ArrayProto).Value(), nil
+		a := object.NewArray(p.rt.Realm, p.rt.ArrayProto).Value()
+		p.node = &jsonNode{val: a}
+		return a, nil
 	}
+	var nodes []*jsonNode
 	for {
 		p.ws()
 		v, th := p.value()
@@ -399,6 +433,9 @@ func (p *jsonParser[T]) array() (value.Value, *Throw) {
 			return value.Undefined, th
 		}
 		vals = append(vals, v)
+		if p.rec {
+			nodes = append(nodes, p.node)
+		}
 		p.ws()
 		if p.i >= len(p.s) {
 			return value.Undefined, p.expected("Expected ',' or ']' after array element")
@@ -408,7 +445,11 @@ func (p *jsonParser[T]) array() (value.Value, *Throw) {
 			p.i++
 		case ']':
 			p.i++
-			return object.NewArrayOf(p.rt.Realm, p.rt.ArrayProto, vals).Value(), nil
+			a := object.NewArrayOf(p.rt.Realm, p.rt.ArrayProto, vals).Value()
+			if p.rec {
+				p.node = &jsonNode{val: a, list: nodes}
+			}
+			return a, nil
 		default:
 			return value.Undefined, p.expected("Expected ',' or ']' after array element")
 		}
@@ -421,7 +462,12 @@ func (p *jsonParser[T]) object() (value.Value, *Throw) {
 	p.ws()
 	if p.i < len(p.s) && p.s[p.i] == '}' {
 		p.i++
+		p.node = &jsonNode{val: o.Value()}
 		return o.Value(), nil
+	}
+	var nodes map[atom.Atom]*jsonNode
+	if p.rec {
+		nodes = map[atom.Atom]*jsonNode{}
 	}
 	for first := true; ; first = false {
 		p.ws()
@@ -446,6 +492,9 @@ func (p *jsonParser[T]) object() (value.Value, *Throw) {
 			return value.Undefined, th
 		}
 		o.DefineOwnProperty(p.rt.Atoms.Intern(k), object.Property{Value: v, Flags: object.Default})
+		if p.rec {
+			nodes[p.rt.Atoms.Intern(k)] = p.node
+		}
 		p.ws()
 		if p.i >= len(p.s) || p.s[p.i] != ',' && p.s[p.i] != '}' {
 			return value.Undefined, p.expected("Expected ',' or '}' after property value")
@@ -455,16 +504,27 @@ func (p *jsonParser[T]) object() (value.Value, *Throw) {
 			p.i++
 		case '}':
 			p.i++
+			if p.rec {
+				p.node = &jsonNode{val: o.Value(), keys: nodes}
+			}
 			return o.Value(), nil
 		}
 	}
 }
 
-// jsonRevive is InternalizeJSONProperty.
-func (rt *Runtime) jsonRevive(holder *object.Object, key atom.Atom, reviver value.Value) (value.Value, *Throw) {
+// jsonRevive is InternalizeJSONProperty: node is what was read there, if
+// it's still what's there.
+func (rt *Runtime) jsonRevive(holder *object.Object, key atom.Atom, reviver value.Value, node *jsonNode) (value.Value, *Throw) {
 	v, th := rt.Get(holder.Value(), key)
 	if th != nil {
 		return value.Undefined, th
+	}
+	if node != nil && !atom.SameValue(node.val, v) {
+		node = nil
+	}
+	context := rt.NewObject()
+	if node != nil && node.src != nil {
+		context.DefineOwnProperty(rt.key("source"), object.Property{Value: node.src.Value(), Flags: object.Default})
 	}
 	if o := object.Of(v); o != nil {
 		isArr, th := rt.isArrayV(v)
@@ -486,8 +546,14 @@ func (rt *Runtime) jsonRevive(holder *object.Object, key atom.Atom, reviver valu
 				return value.Undefined, th
 			}
 		}
-		for _, k := range keys {
-			nv, th := rt.jsonRevive(o, k, reviver)
+		for i, k := range keys {
+			var sub *jsonNode
+			if node != nil && isArr && i < len(node.list) {
+				sub = node.list[i]
+			} else if node != nil {
+				sub = node.keys[k]
+			}
+			nv, th := rt.jsonRevive(o, k, reviver, sub)
 			if th != nil {
 				return value.Undefined, th
 			}
@@ -500,7 +566,7 @@ func (rt *Runtime) jsonRevive(holder *object.Object, key atom.Atom, reviver valu
 			}
 		}
 	}
-	return rt.Call(reviver, holder.Value(), []value.Value{rt.keyString(key).Value(), v})
+	return rt.Call(reviver, holder.Value(), []value.Value{rt.keyString(key).Value(), v, context.Value()})
 }
 
 // keyString is a string or index key as a string.

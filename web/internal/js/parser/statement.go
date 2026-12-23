@@ -1298,8 +1298,9 @@ func (self *_parser) parseImportDeclaration() *ast.ImportDeclaration {
 
 	if self.token == token.STRING {
 		moduleSpecifier := self.parseModuleSpecifier()
+		typ := self.parseImportAttributes()
 		self.semicolon()
-		return &ast.ImportDeclaration{Idx: idx, ModuleSpecifier: moduleSpecifier}
+		return &ast.ImportDeclaration{Idx: idx, ModuleSpecifier: moduleSpecifier, Type: typ}
 	}
 
 	return &ast.ImportDeclaration{
@@ -1345,11 +1346,58 @@ func (self *_parser) nextStatement() {
 func (self *_parser) parseFromClause() *ast.FromClause {
 	if self.literal == "from" {
 		self.next()
-		return &ast.FromClause{
-			ModuleSpecifier: self.parseModuleSpecifier(),
-		}
+		spec := self.parseModuleSpecifier()
+		return &ast.FromClause{ModuleSpecifier: spec, Type: self.parseImportAttributes()}
 	}
 	return nil
+}
+
+// parseImportAttributes is an import's with {…}, if it has one: its
+// type, the only one there is.
+func (self *_parser) parseImportAttributes() (typ string) {
+	if self.token != token.WITH {
+		return ""
+	}
+	self.next()
+	self.expect(token.LEFT_BRACE)
+	seen := map[string]bool{}
+	for self.token != token.RIGHT_BRACE && self.token != token.EOF {
+		idx, key := self.idx, ""
+		switch {
+		case self.token == token.STRING:
+			key = self.parsedLiteral.String()
+		case token.IsId(self.token):
+			key = self.literal
+			if self.parsedLiteral != "" {
+				key = self.parsedLiteral.String()
+			}
+		default:
+			self.errorUnexpectedToken(self.token)
+			return ""
+		}
+		self.next()
+		self.expect(token.COLON)
+		if self.token != token.STRING {
+			self.errorUnexpectedToken(self.token)
+			return ""
+		}
+		val := self.parsedLiteral.String()
+		self.next()
+		switch {
+		case seen[key]:
+			self.error(idx, "Import attributes has a duplicate key '%s'", key)
+		case key != "type":
+			self.error(idx, "Invalid attribute key \"%s\".", key)
+		}
+		seen[key] = true
+		typ = val
+		if self.token != token.COMMA {
+			break
+		}
+		self.next()
+	}
+	self.expect(token.RIGHT_BRACE)
+	return typ
 }
 
 func (self *_parser) parseExportFromClause() *ast.ExportFromClause {

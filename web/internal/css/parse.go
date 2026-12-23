@@ -758,14 +758,14 @@ func (p *parser) supportsCond(ts []Token) bool {
 		}
 		return false
 	case t.Kind == Function && t.Value == "font-tech":
-		// The font technologies it renders (no colour font tables).
+		// The font technologies it renders (colour bitmaps, not COLR).
 		inner, _ := Block(ts, 0)
 		inner = TrimWS(inner)
 		if len(inner) != 1 || inner[0].Kind != Ident {
 			return false
 		}
 		switch strings.ToLower(inner[0].Value) {
-		case "features-opentype", "variations":
+		case "features-opentype", "features-aat", "variations", "color-cbdt", "color-sbix":
 			return true
 		}
 		return false

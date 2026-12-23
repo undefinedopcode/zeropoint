@@ -51,7 +51,15 @@ func ParseModule(name, src string) (*ParsedModule, error) {
 	return &ParsedModule{name, prg}, nil
 }
 
-// Requests are the specifiers the module imports from, in source order,
+// SplitRequest is a module request's specifier and the type its import
+// asks for ("" for a script's): what Requests has, and what resolvers and
+// importers are given.
+func SplitRequest(req string) (spec, typ string) { return compiler.SplitRequest(req) }
+
+// IsSyntaxError says whether err is of a module that didn't parse.
+func IsSyntaxError(err error) bool { return interp.IsSyntaxError(err) }
+
+// Requests are the modules' requests the module makes, in source order,
 // each once.
 func (p *ParsedModule) Requests() []string { return compiler.ModuleRequests(p.prg) }
 

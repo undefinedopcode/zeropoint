@@ -1270,6 +1270,7 @@ func (rt *Runtime) setupErrors() {
 			case *errorTag:
 				return value.Bool(true), nil
 			}
+			return value.Bool(o.SlotValue(errorLike) != nil), nil
 		}
 		return value.Bool(false), nil
 	})

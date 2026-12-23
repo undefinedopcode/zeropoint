@@ -1620,6 +1620,8 @@ func (pg *Page) rectWalk(put func(n *dom.Node, x, y, w, h float32), text func(f 
 					if f.Box.Pseudo == "" && f.Box.Node != nil && !f.Box.Anonymous {
 						add(f.Box.Node, f.X, f.Y, f.W, f.H)
 					}
+				case FragBreak:
+					add(f.Box.Node, f.X, f.Y, 0, f.H)
 				case FragText:
 					if text != nil {
 						var dx, dy float32

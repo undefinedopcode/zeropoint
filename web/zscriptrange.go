@@ -26,6 +26,32 @@ func (e *scriptEnv) rangeOps(host *js.Object) {
 	}
 	// rangeRects(range): its rectangles (getClientRects).
 	host.SetOperation("rangeRects", 1, func(c js.Call) js.Value { return e.rectsOf(e.rangeRects(of(c.Arg(0)))) })
+	// caretAt(document, x, y): the place in it at a point of the view, a
+	// node and an offset (null: none).
+	host.SetOperation("caretAt", 3, func(c js.Call) js.Value {
+		n := e.nodeOf(c.Arg(0))
+		if n == nil {
+			panic(vm.TypeError("Illegal invocation"))
+		}
+		z := e.envOf(n).z
+		z.scriptLayout()
+		x, y := float32(c.Arg(1).ToNumber()), float32(c.Arg(2).ToNumber())
+		if z.page == nil || !(x >= 0 && y >= 0 && x <= z.viewW && y <= z.viewH) {
+			return js.Null
+		}
+		at := func(n *dom.Node, off int) js.Value {
+			return vm.NewArray(e.wrap(n), vm.ToValue(off)).Value()
+		}
+		if p, ok := z.page.TextAt(x, y, z.scrollY); ok {
+			if n, off, ok := z.page.DOMPointOf(p); ok {
+				return at(n, off)
+			}
+		}
+		if hit, _ := z.hitAt(x, y); hit != nil {
+			return at(hit, 0)
+		}
+		return js.Null
+	})
 	host.SetOperation("rangeNew", 2, func(c js.Call) js.Value {
 		o, n := c.Arg(0).Object(), e.nodeOf(c.Arg(1))
 		if o == nil || n == nil {

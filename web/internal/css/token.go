@@ -580,6 +580,29 @@ func Serialize(ts []Token) string {
 	return sb.String()
 }
 
+// SerializeCustom writes a custom property's tokens back, as near to what
+// was written as they say: signs are kept, and what a comment (or
+// substitution) kept apart is by one.
+func SerializeCustom(ts []Token) string {
+	var sb strings.Builder
+	for i, t := range ts {
+		num := t.Kind == Number || t.Kind == Dimension || t.Kind == Percentage
+		signed := num && (t.Sign || t.Num < 0)
+		if i > 0 {
+			a := ts[i-1]
+			if needsSpace(a, t) && !signed || num && !signed && a.Kind == Delim && strings.Contains("+-.", a.Value) ||
+				a.Kind == Delim && a.Value == "/" && t.Is('*') {
+				sb.WriteString("/**/")
+			}
+		}
+		if t.Sign {
+			sb.WriteByte('+')
+		}
+		sb.WriteString(t.String())
+	}
+	return sb.String()
+}
+
 func needsSpace(a, b Token) bool {
 	// (A function's name ends with its bracket: nothing runs into it.)
 	wordy := func(k Kind) bool {

@@ -13,8 +13,25 @@ import (
 // whichever HEIF brand it's under, HEIC, or JPEG XL). A WebP's
 // VP8 picture is BT.601 studio-range YCbCr, which image's YCbCr colour
 // model (JPEG's: full range) would show washed out; it's converted as
-// browsers do.
+// browsers do. Colours by a profile are turned to sRGB (icc.go).
 func decodeImage(data []byte) (image.Image, string, error) {
+	img, format, err := decodePixels(data)
+	if err == nil && img != nil {
+		if icc := iccOf(data, format); icc != nil {
+			if p := parseICC(icc); p != nil && !p.plain() {
+				switch img.(type) {
+				case *image.CMYK, *image.Gray, *image.Gray16: // (not RGB)
+				default:
+					img = p.toSRGB(img)
+				}
+			}
+		}
+	}
+	return img, format, err
+}
+
+// decodePixels is an image's pixels, as they are in it.
+func decodePixels(data []byte) (image.Image, string, error) {
 	if avif.Is(data) {
 		img, err := avif.DecodeBytes(data)
 		return img, "avif", err

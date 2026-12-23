@@ -62,6 +62,13 @@ func (e *scriptEnv) setupFonts(host *js.Object) {
 		return e.fontSet()
 	}
 
+	// markError(o): o is an error, by Error.isError.
+	host.SetOperation("markError", 1, func(c js.Call) js.Value {
+		if o := c.Arg(0).Object(); o != nil {
+			o.MarkError()
+		}
+		return js.Undefined
+	})
 	// excMaker(fn): fn(message, name, stack) is a DOMException just so.
 	host.SetOperation("excMaker", 0, func(c js.Call) js.Value {
 		e.excFn = c.Arg(0)

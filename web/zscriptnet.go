@@ -345,6 +345,17 @@ func (e *scriptEnv) setupNet() {
 	})
 	// styleSheet: a <style>'s sheet as a script changed it, made when the
 	// element's text was base.
+	// sriAsks(integrity): whether it's something to check; sriOK(integrity,
+	// buffer): whether a body's what it says.
+	host.SetOperation("sriAsks", 1, func(c js.Call) js.Value {
+		alg, _ := sriHashes(c.Arg(0).String())
+		return js.Bool(alg != "")
+	})
+	host.SetOperation("sriOK", 2, func(c js.Call) js.Value {
+		var b []byte
+		_ = vm.ExportTo(c.Arg(1), &b)
+		return js.Bool(sriOK(c.Arg(0).String(), b))
+	})
 	// sheetRefused(el): whether a <style> or link's sheet is refused.
 	host.SetOperation("sheetRefused", 0, func(c js.Call) js.Value {
 		n := e.nodeOf(c.Arg(0))
@@ -725,7 +736,13 @@ func (e *scriptEnv) setupNet() {
 	// the frame it was posted in).
 	host.SetOperation("task", 0, func(c js.Call) js.Value {
 		f := c.Arg(0)
-		e.post(func() { e.call(f, js.Undefined) })
+		run := func() { e.call(f, js.Undefined) }
+		switch p := c.Arg(1); { // (a scheduler's: 1 before other tasks, -1 after them)
+		case p.IsUndefined():
+			e.post(run)
+		default:
+			e.postAs(run, p.ToInteger() > 0)
+		}
 		return js.Undefined
 	})
 	// handlerProps(proto, types): the prelude's interfaces' on<type>s.

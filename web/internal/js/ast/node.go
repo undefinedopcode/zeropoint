@@ -529,6 +529,7 @@ type (
 		ImportClause    *ImportClause
 		FromClause      *FromClause
 		ModuleSpecifier unistring.String
+		Type            string // with {type: …}'s
 	}
 
 	ImportClause struct {
@@ -565,6 +566,7 @@ type (
 
 	FromClause struct {
 		ModuleSpecifier unistring.String
+		Type            string // with {type: …}'s
 	}
 	ExportFromClause struct {
 		IsWildcard   bool

@@ -2,7 +2,11 @@
 
 package web
 
-import "github.com/undefinedopcode/zeropoint/web/internal/js"
+import (
+	"slices"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/js"
+)
 
 // Platform objects that builtin scripts make, in structured clones and
 // messages: host.cloneKit(kind, C, out, in) has C's objects go as what
@@ -35,6 +39,9 @@ func (e *scriptEnv) setupCloneKits(host *js.Object) {
 
 // kitOut is o as a kit has it go.
 func (e *scriptEnv) kitOut(o *js.Object) (kitRef, bool) {
+	if d := imageDataOf(o); d != nil {
+		return kitRef{kind: "ImageData", vals: []any{slices.Clone(e.imageBytes(d)), d.w, d.h, d.p3}}, true
+	}
 	for p := o.Proto(); p != nil; p = p.Proto() {
 		for kind, k := range e.cloneKits {
 			if k.proto != p {
@@ -55,6 +62,12 @@ func (e *scriptEnv) kitOut(o *js.Object) (kitRef, bool) {
 }
 
 func (e *scriptEnv) kitIn(r kitRef) (js.Value, error) {
+	if r.kind == "ImageData" {
+		if e.protos["ImageData"] == nil {
+			return js.Undefined, &js.CloneError{What: "An ImageData"}
+		}
+		return e.newImageData(r.vals[1].(int), r.vals[2].(int), slices.Clone(r.vals[0].([]byte)), r.vals[3].(bool)).Value(), nil
+	}
 	k := e.cloneKits[r.kind]
 	if k == nil {
 		return js.Undefined, &js.CloneError{What: "A " + r.kind}

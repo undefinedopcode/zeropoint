@@ -3,6 +3,7 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -42,13 +44,17 @@ type modLoader struct {
 	e *scriptEnv
 
 	mu   sync.Mutex
-	mods map[string]*modEntry // by URL
+	mods map[string]*modEntry // by key: the URL and type (js.SplitRequest)
+	json js.Value             // JSON.parse, as the page finds it
 	imap importMap
 	n    int // inline modules so far
 }
 
 type modEntry struct {
-	url    string
+	url    string // (where it came from, after redirects)
+	inline bool
+	typ    string           // what it was imported as, if not a script ("json", "css", "text")
+	src    string           // (then) its text
 	parsed *js.ParsedModule // (parsed off the UI thread)
 	mod    *js.Module       // compiled, on the UI thread, when first linked
 	deps   []string         // what it imports, resolved
@@ -59,7 +65,12 @@ type modEntry struct {
 func newModLoader(e *scriptEnv) *modLoader {
 	l := &modLoader{e: e, mods: map[string]*modEntry{}}
 	vm := e.vm
+	l.json = vm.Global().Get("JSON").Object().Get("parse")
 	vm.SetImportMeta(func(m *js.Module, meta *js.Object) {
+		if v, ok := m.HostData.(js.Value); ok { // (valueModule's)
+			meta.Set("value", v)
+			return
+		}
 		u := m.Name
 		shown, _, _ := strings.Cut(u, "#module-") // an inline one's is the page's
 		meta.Set("url", js.Str(shown))
@@ -73,12 +84,25 @@ func newModLoader(e *scriptEnv) *modLoader {
 	})
 	vm.SetModuleResolver(l.resolveHost)
 	vm.SetDynamicImporter(func(ref *js.Module, spec string, done func(*js.Module, error)) {
+		if e.worker != nil && e.worker.service {
+			e.post(func() {
+				e.guard("import()", func() error {
+					done(nil, errors.New("import() is disallowed on ServiceWorkerGlobalScope by the HTML specification. See https://github.com/w3c/ServiceWorker/issues/1356."))
+					return vm.RunJobs()
+				})
+			})
+			return
+		}
 		base := l.baseOf(ref)
-		u, err := l.resolve(spec, base)
+		var from *url.URL
+		if ref != nil && !strings.Contains(ref.Name, "#module-") {
+			from, _ = url.Parse(ref.Name)
+		}
+		u, err := l.request(spec, base)
 		finish := func(err error) {
 			e.guard("import()", func() error {
 				if err != nil {
-					done(nil, fmt.Errorf("Failed to fetch dynamically imported module: %v", err))
+					done(nil, err)
 				} else {
 					done(l.compiled(u))
 				}
@@ -91,8 +115,15 @@ func newModLoader(e *scriptEnv) *modLoader {
 			return
 		}
 		go func() {
-			err := l.graph(u, l.cors(nil))
-			e.post(func() { finish(err) })
+			err := l.graph(u, fetchOpts{from: from})
+			e.post(func() {
+				if err != nil && !js.IsSyntaxError(err) {
+					e.log("error", err.Error())
+					shown, _ := js.SplitRequest(u)
+					err = fmt.Errorf("Failed to fetch dynamically imported module: %s", shown)
+				}
+				finish(err)
+			})
 		}()
 	})
 	return l
@@ -135,7 +166,12 @@ func (l *modLoader) compiled(u string) (*js.Module, error) {
 		return nil, err
 	}
 	if m.mod == nil {
-		mod, err := l.e.vm.CompileParsed(m.parsed)
+		var mod *js.Module
+		if m.typ != "" {
+			mod, err = l.valueModule(m)
+		} else {
+			mod, err = l.e.vm.CompileParsed(m.parsed)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -144,23 +180,78 @@ func (l *modLoader) compiled(u string) (*js.Module, error) {
 	return m.mod, nil
 }
 
+// valueModule is a module that isn't a script: its one export, default,
+// is what m's text is (JSON's value, a style sheet, or the text).
+func (l *modLoader) valueModule(m *modEntry) (*js.Module, error) {
+	vm := l.e.vm
+	v := js.Str(m.src)
+	switch m.typ {
+	case "json":
+		p, err := vm.Call(l.json, js.Undefined, v)
+		if err != nil {
+			return nil, err
+		}
+		v = p
+	case "css":
+		c := vm.Global().Get("CSSStyleSheet")
+		o, err := vm.Construct(c)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := vm.Call(o.Get("replaceSync"), o.Value(), v); err != nil {
+			return nil, err
+		}
+		v = o.Value()
+	}
+	mod, err := vm.CompileModule(m.url, "export default import.meta.value;")
+	if err == nil {
+		mod.HostData = v
+	}
+	return mod, err
+}
+
 // resolveHost is the runtime's resolver (on the UI thread): modules
 // already fetched, by the specifier resolved against the one importing
 // it.
 func (l *modLoader) resolveHost(ref *js.Module, spec string) (*js.Module, error) {
-	u, err := l.resolve(spec, l.baseOf(ref))
+	u, err := l.request(spec, l.baseOf(ref))
 	if err != nil {
 		return nil, err
 	}
 	return l.compiled(u)
 }
 
-// fetchOpts is how a module graph is fetched: a crossorigin attribute's
-// say.
-type fetchOpts struct{ credentials bool }
+// request is the key of the module that a request (js.SplitRequest) from
+// the module at base asks for.
+func (l *modLoader) request(req, base string) (string, error) {
+	spec, typ := js.SplitRequest(req)
+	u, err := l.resolve(spec, base)
+	if err != nil || req == spec {
+		return u, err
+	}
+	if typ == "css" && l.e.worker != nil {
+		return "", errors.New("CSS modules can't be loaded in a worker")
+	}
+	switch typ {
+	case "json", "css", "text":
+		return u + req[len(spec):], nil
+	}
+	return "", fmt.Errorf("%q is not a valid module type.", typ)
+}
 
-func (l *modLoader) cors(n *dom.Node) fetchOpts {
-	return fetchOpts{credentials: n != nil && strings.EqualFold(strings.TrimSpace(n.Attr("crossorigin")), "use-credentials")}
+// fetchOpts is how a script or module graph is fetched: a crossorigin attribute's
+// say (cors: it has one; a module's always are), its referrerpolicy's and
+// its integrity's.
+type fetchOpts struct {
+	cors, credentials bool
+	policy, integrity string
+	from              *url.URL // the module that imports it (nil: the page)
+}
+
+// scriptOpts are <script> n's.
+func scriptOpts(n *dom.Node) fetchOpts {
+	cred, cors := imgCORS(n)
+	return fetchOpts{cors: cors, credentials: cred, policy: parseReferrerPolicy([]string{n.Attr("referrerpolicy")}), integrity: n.Attr("integrity")}
 }
 
 // graph fetches the module at u and all it imports (from any goroutine),
@@ -168,8 +259,8 @@ func (l *modLoader) cors(n *dom.Node) fetchOpts {
 func (l *modLoader) graph(u string, o fetchOpts) error {
 	defer l.e.z.tl.span("modules", u, time.Now())
 	seen := map[string]bool{}
-	var walk func(u string) error
-	walk = func(u string) error {
+	var walk func(u string, o fetchOpts) error
+	walk = func(u string, o fetchOpts) error {
 		if seen[u] {
 			return nil
 		}
@@ -184,18 +275,22 @@ func (l *modLoader) graph(u string, o fetchOpts) error {
 			return m.err
 		}
 		// Start them all, then wait for each.
+		o.integrity = ""
+		if !m.inline {
+			o.from, _ = url.Parse(m.url)
+		}
 		for _, d := range m.deps {
 			l.start(d, "", o)
 		}
 		for _, d := range m.deps {
-			if err := walk(d); err != nil {
+			if err := walk(d, o); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
 	// (Parsed here, off the UI thread; compiled and linked on it.)
-	return walk(u)
+	return walk(u, o)
 }
 
 // inline parses an inline module and fetches what it imports.
@@ -219,7 +314,8 @@ func (l *modLoader) start(u, src string, o fetchOpts) *modEntry {
 		l.mu.Unlock()
 		return m
 	}
-	m := &modEntry{url: u, done: make(chan struct{})}
+	m := &modEntry{done: make(chan struct{}), inline: src != ""}
+	m.url, m.typ = js.SplitRequest(u)
 	l.mods[u] = m
 	tooMany := len(l.mods) > moduleCount
 	l.mu.Unlock()
@@ -230,18 +326,26 @@ func (l *modLoader) start(u, src string, o fetchOpts) *modEntry {
 			return
 		}
 		if src == "" {
-			src, m.err = l.fetch(u, o)
+			src, m.url, m.err = l.fetch(m.url, m.typ, o)
 			if m.err != nil {
+				// (asked for again, it's fetched again)
+				l.mu.Lock()
+				delete(l.mods, u)
+				l.mu.Unlock()
 				return
 			}
 		}
-		pm, err := js.ParseModule(u, src)
+		if m.typ != "" {
+			m.src = strings.TrimPrefix(src, "\ufeff")
+			return
+		}
+		pm, err := js.ParseModule(m.url, src)
 		if err != nil {
 			m.err = err
 			return
 		}
 		for _, spec := range pm.Requests() {
-			d, err := l.resolve(spec, u)
+			d, err := l.request(spec, m.url)
 			if err != nil {
 				m.err = err
 				return
@@ -256,44 +360,70 @@ func (l *modLoader) start(u, src string, o fetchOpts) *modEntry {
 }
 
 // fetch fetches a module's text.
-func (l *modLoader) fetch(us string, o fetchOpts) (string, error) {
+func (l *modLoader) fetch(us, typ string, o fetchOpts) (src, at string, err error) {
 	u, err := url.Parse(us)
 	if err != nil {
-		return "", err
+		return "", us, err
 	}
 	if u.Scheme == "file" && (l.e.d.url == nil || l.e.d.url.Scheme != "file") {
-		return "", errors.New("pages can't load files")
+		return "", us, errors.New("pages can't load files")
 	}
 	page := origin(l.e.d.url)
 	cross := origin(u) != page
-	h := http.Header{"Accept": {"*/*"}}
+	h := http.Header{"Accept": {cmp.Or(map[string]string{"json": "application/json,*/*;q=0.5", "css": "text/css,*/*;q=0.1"}[typ], "*/*")}}
 	if cross {
 		h.Set("Origin", page)
 	}
 	ctx, cancel := context.WithTimeout(l.e.ctx, loadLimit)
 	defer cancel()
-	r, err := fetchVia(ctx, l.e.z.fetch, &Request{URL: u, Header: h, Referrer: l.e.d.url, Anonymous: cross && !o.credentials, Dest: "script", Mode: "cors"})
+	r, err := fetchVia(ctx, l.e.z.fetch, &Request{URL: u, Header: h, Referrer: cmp.Or(o.from, l.e.d.url), Initiator: l.e.d.url, ReferrerPolicy: o.policy, Anonymous: cross && !o.credentials, Dest: cmp.Or(map[string]string{"css": "style"}[typ], typ, "script"), Mode: "cors"})
 	if err != nil {
-		return "", err
+		return "", us, err
 	}
 	defer r.Body.Close()
 	if r.Status < 200 || r.Status >= 300 {
-		return "", fmt.Errorf("%s: status %d", us, r.Status)
+		return "", us, fmt.Errorf("%s: status %d", us, r.Status)
 	}
-	if cross && u.Scheme != "data" && !corsOK(r.Header, page) {
-		return "", fmt.Errorf("%s: the server didn't allow it (CORS)", us)
+	if cross && u.Scheme != "data" && !corsAllowed(r.Header, page, o.credentials) {
+		return "", us, fmt.Errorf("%s: the server didn't allow it (CORS)", us)
 	}
-	if !jsType(r.ContentType) {
-		return "", fmt.Errorf("%s: served as %q, not JavaScript", us, r.ContentType)
+	if !moduleType(typ, r.ContentType) {
+		return "", us, fmt.Errorf("Failed to load module script: Expected a %s module script but the server responded with a MIME type of %q. Strict MIME type checking is enforced for module scripts per HTML spec. (%s)",
+			map[string]string{"": "JavaScript", "json": "JSON", "css": "CSS"}[typ], r.ContentType, us)
 	}
 	b, err := io.ReadAll(io.LimitReader(r.Body, moduleMax+1))
 	if err != nil {
-		return "", err
+		return "", us, err
 	}
 	if len(b) > moduleMax {
-		return "", fmt.Errorf("%s: too big", us)
+		return "", us, fmt.Errorf("%s: too big", us)
 	}
-	return string(b), nil
+	if !sriOK(o.integrity, b) {
+		return "", us, errIntegrity
+	}
+	at = us
+	if r.URL != nil && r.URL.Scheme != "data" && r.URL.Scheme != "blob" {
+		x := *r.URL
+		x.Fragment, x.RawFragment = u.Fragment, u.RawFragment
+		at = x.String()
+	}
+	return string(b), at, nil
+}
+
+var jsonMIME = regexp.MustCompile("^\\s*[-!#$%&'*+.^_`|~0-9a-z]+/[-!#$%&'*+.^_`|~0-9a-z]*\\+json\\s*(;|$)")
+
+// moduleType says whether a module of type typ may be served as ct.
+func moduleType(typ, ct string) bool {
+	t, _, _ := mime.ParseMediaType(ct)
+	switch typ {
+	case "json":
+		return t == "application/json" || t == "text/json" || jsonMIME.MatchString(strings.ToLower(ct))
+	case "css":
+		return t == "text/css"
+	case "text":
+		return true
+	}
+	return jsType(ct)
 }
 
 // jsType says whether a MIME type is JavaScript's (an empty one passes,
@@ -307,11 +437,11 @@ func jsType(ct string) bool {
 		return false
 	}
 	switch t {
-	case "text/javascript", "application/javascript", "application/x-javascript", "text/ecmascript",
-		"application/ecmascript", "text/jscript", "module", "text/plain":
+	case "application/ecmascript", "application/javascript", "application/x-ecmascript", "application/x-javascript",
+		"text/ecmascript", "text/jscript", "text/livescript", "text/x-ecmascript", "text/x-javascript":
 		return true
 	}
-	return false
+	return strings.HasPrefix(t, "text/javascript")
 }
 
 // run links and evaluates the module at u (already fetched), on the UI
@@ -474,7 +604,7 @@ func (l *modLoader) resolve(spec, base string) (string, error) {
 		}
 	}
 	if asURL == "" {
-		return "", fmt.Errorf("can't resolve the bare specifier %q (no import map has it)", spec)
+		return "", fmt.Errorf("Failed to resolve module specifier '%s'", spec)
 	}
 	return asURL, nil
 }

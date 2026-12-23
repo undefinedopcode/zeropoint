@@ -161,6 +161,9 @@ func (st *Styler) loadTree(root *dom.Node, base *url.URL, fetch Fetch, scope *do
 				return false
 			}
 			if d := n.Doc(); d != nil {
+				if d.SheetOK != nil && !d.SheetOK(n, u, src) {
+					return false
+				}
 				if o, ok := d.CSSOM[n]; ok && o[0] == src {
 					src = o[1] // as a script changed it
 				}

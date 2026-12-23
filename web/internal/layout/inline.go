@@ -42,6 +42,9 @@ const (
 	FragBox
 	// FragAtomic is an atomic inline, laid out as Box.
 	FragAtomic
+	// FragBreak is a <br>, where its line ends: no width, and nothing to
+	// draw.
+	FragBreak
 )
 
 // Frag is a piece of a line.
@@ -1319,6 +1322,16 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 			if p.rtl || rtl && b.staticBelow {
 				b.staticAlign[0] = 1 // (its right edge is there)
 			}
+		}
+	}
+	if lr.forced && lr.to > lr.from {
+		if un := it.units[lr.to-1]; un.kind == uBreak && it.items[un.it].box.Kind == Break {
+			b, bx := it.items[un.it].box, &boxes[cur]
+			m, at := l.metrics(b.Style), width+shift+extra
+			if rtl {
+				at = shift
+			}
+			frags = append(frags, Frag{Kind: FragBreak, Box: b, X: at, Y: baseline + bx.shift - m.a, H: m.a + m.d})
 		}
 	}
 	ln.Frags = frags

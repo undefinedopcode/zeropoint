@@ -2073,7 +2073,7 @@ func (cs *computedStyle) value(prop string) string {
 	}
 	if strings.HasPrefix(prop, "--") {
 		v, _ := c.Custom.Get(prop)
-		return strings.TrimSpace(css.Serialize(v))
+		return strings.TrimSpace(css.SerializeCustom(v))
 	}
 	prop = style.Physical(prop, c.LogicalDir()) // (a logical one's side's, an alias's)
 	// Lengths from the layout read back unzoomed, as the style's do.

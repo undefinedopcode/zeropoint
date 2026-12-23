@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -152,9 +153,11 @@ type scriptEnv struct {
 	wsSeq   int64
 	cancel  context.CancelFunc
 
-	mu     sync.Mutex
-	queue  []func() // tasks, in order
-	closed bool
+	mu        sync.Mutex
+	queue     []func() // tasks, in order
+	urgent    int      // how many of queue's first go before others (postAs)
+	idleTasks []func() // run once queue is empty (postAs)
+	closed    bool
 
 	// UI thread only.
 	nodeSym    *js.SlotKey
@@ -463,7 +466,7 @@ func (e *scriptEnv) close() {
 	e.wasmClose()
 	e.mu.Lock()
 	e.closed = true
-	e.queue = nil
+	e.queue, e.idleTasks, e.urgent = nil, nil, 0
 	e.mu.Unlock()
 	e.cancel()
 	e.gpStop()
@@ -492,11 +495,49 @@ func (e *scriptEnv) post(f func()) {
 	e.z.wakeForWork()
 }
 
+// postAs is post for a task that goes before the others waiting (urgent),
+// or once there are none.
+func (e *scriptEnv) postAs(f func(), urgent bool) {
+	e.mu.Lock()
+	if e.closed {
+		e.mu.Unlock()
+		return
+	}
+	if urgent {
+		e.queue = slices.Insert(e.queue, e.urgent, f)
+		e.urgent++
+	} else {
+		e.idleTasks = append(e.idleTasks, f)
+	}
+	e.mu.Unlock()
+	e.z.wakeForWork()
+}
+
+// take is the next task to run (nil: none).
+func (e *scriptEnv) take() func() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed {
+		return nil
+	}
+	q := &e.queue
+	if len(*q) == 0 {
+		q = &e.idleTasks
+	}
+	if len(*q) == 0 {
+		return nil
+	}
+	f := (*q)[0]
+	*q = (*q)[1:]
+	e.urgent = max(e.urgent-1, 0)
+	return f
+}
+
 // pending says whether tasks wait.
 func (e *scriptEnv) pending() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return len(e.queue) > 0
+	return len(e.queue)+len(e.idleTasks) > 0
 }
 
 // pump runs queued tasks until the queue's empty or the frame's budget is
@@ -505,14 +546,10 @@ func (e *scriptEnv) pump(frame bool) {
 	defer e.yieldTicks()()
 	start := time.Now()
 	for time.Since(start) < scriptFrameBudget {
-		e.mu.Lock()
-		if len(e.queue) == 0 || e.closed {
-			e.mu.Unlock()
+		f := e.take()
+		if f == nil {
 			break
 		}
-		f := e.queue[0]
-		e.queue = e.queue[1:]
-		e.mu.Unlock()
 		t := time.Now()
 		had := e.z.turnNow
 		e.z.turnNow = t
@@ -1060,6 +1097,7 @@ type scriptSource struct {
 	// refused: the page's CSP refused it (this reports it, in its turn);
 	// report: reports what it violated of report-only policies
 	refused, report func()
+	fetchOpts
 }
 
 // Kinds of <script>.
@@ -1148,7 +1186,7 @@ func (e *scriptEnv) startScripts() {
 				list = append(list, &scriptSource{n: n, later: true, refused: report, url: e.resolveIf(n.Attr("src"))})
 				return true
 			}
-			s := &scriptSource{n: n, module: true, later: true, done: make(chan struct{}), report: report}
+			s := &scriptSource{n: n, fetchOpts: scriptOpts(n), module: true, later: true, done: make(chan struct{}), report: report}
 			if src := strings.TrimSpace(n.Attr("src")); src != "" {
 				s.url = e.resolve(src)
 			} else {
@@ -1162,7 +1200,7 @@ func (e *scriptEnv) startScripts() {
 				list = append(list, &scriptSource{n: n, later: n.HasAttr("src") && (n.HasAttr("defer") || n.HasAttr("async")), refused: report, url: e.resolveIf(n.Attr("src"))})
 				return true
 			}
-			s := &scriptSource{n: n, report: report}
+			s := &scriptSource{n: n, fetchOpts: scriptOpts(n), report: report}
 			if src := strings.TrimSpace(n.Attr("src")); src != "" {
 				s.url = e.resolve(src)
 				s.done = make(chan struct{})
@@ -1323,7 +1361,17 @@ func (e *scriptEnv) fetchScript(s *scriptSource) {
 		s.err = err
 		return
 	}
-	r, err := fetchVia(e.ctx, e.z.fetch, &Request{URL: u, Referrer: e.d.url, Dest: "script", Header: http.Header{"Accept": {"*/*"}}})
+	req := &Request{URL: u, Referrer: e.d.url, ReferrerPolicy: s.policy, Dest: "script", Header: http.Header{"Accept": {"*/*"}}}
+	page := origin(e.d.url)
+	foreign := u.Scheme != "data" && u.Scheme != "blob" && origin(u) != page
+	if s.cors {
+		req.Mode = "cors"
+		if foreign {
+			req.Header.Set("Origin", page)
+			req.Anonymous = !s.credentials
+		}
+	}
+	r, err := fetchVia(e.ctx, e.z.fetch, req)
 	if err != nil {
 		s.err = err
 		return
@@ -1333,13 +1381,20 @@ func (e *scriptEnv) fetchScript(s *scriptSource) {
 		s.err = fmt.Errorf("status %d", r.Status)
 		return
 	}
+	if s.cors && foreign && !r.fromSW && !corsAllowed(r.Header, page, s.credentials) {
+		s.err = fmt.Errorf("Access to script at '%s' from origin '%s' has been blocked by CORS policy", s.url, page)
+		return
+	}
 	s.src, s.err = readScript(r.Body)
+	if alg, _ := sriHashes(s.integrity); s.err == nil && alg != "" && (foreign && !s.cors || !sriOK(s.integrity, []byte(s.src))) {
+		s.src, s.err = "", errIntegrity
+	}
 }
 
 // fetchModule fetches a module script's graph.
 func (e *scriptEnv) fetchModule(s *scriptSource) {
 	defer close(s.done)
-	o := e.mods.cors(s.n)
+	o := s.fetchOpts
 	if s.url != "" {
 		s.modURL = s.url
 		s.err = e.mods.graph(s.url, o)
@@ -1418,7 +1473,7 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 			e.inOrder = append(e.inOrder, turn)
 		}
 		if scriptKind(x) == scriptModule {
-			s := &scriptSource{n: x, module: true, done: make(chan struct{})}
+			s := &scriptSource{n: x, fetchOpts: scriptOpts(x), module: true, done: make(chan struct{})}
 			if src := strings.TrimSpace(x.Attr("src")); src != "" {
 				s.url = e.resolve(src)
 			} else {
@@ -1443,7 +1498,7 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 			return true
 		}
 		if src := strings.TrimSpace(x.Attr("src")); src != "" {
-			s := &scriptSource{n: x, url: e.resolve(src), done: make(chan struct{})}
+			s := &scriptSource{n: x, fetchOpts: scriptOpts(x), url: e.resolve(src), done: make(chan struct{})}
 			go func() {
 				e.fetchScript(s)
 				e.post(func() {
@@ -1523,6 +1578,7 @@ func (e *scriptEnv) runNow(t *jsTimer) {
 	if n := e.nextTimer(); n != nil && n.due.Before(t.due) {
 		e.mu.Lock()
 		e.queue = append([]func(){func() { e.runNow(t) }}, e.queue...)
+		e.urgent++
 		e.mu.Unlock()
 		e.runTimer(n)
 		return
@@ -1734,7 +1790,8 @@ func (e *scriptEnv) linkSheet(x *dom.Node) {
 		case <-e.ctx.Done():
 			return
 		}
-		if pu, err := url.Parse(u); err == nil && f.err == nil && !preload {
+		pu, err := url.Parse(u)
+		if err == nil && f.err == nil && !preload {
 			_, w := e.d.sheets.imports(e.ctx, f.src, pu, allow, 0)
 			late = late || w
 		}
@@ -1747,7 +1804,10 @@ func (e *scriptEnv) linkSheet(x *dom.Node) {
 			if e.linkURLs[x] != load {
 				return // (its href changed meanwhile: that load fires; or it's gone)
 			}
-			if f.err != nil {
+			if f.err == nil && !preload && !sheetIntact(x, e.d.url, pu, f.src) {
+				e.log("error", u+": "+errIntegrity.Error())
+				e.fireOn(x, "error", false)
+			} else if f.err != nil {
 				e.fireOn(x, "error", false)
 			} else {
 				e.fireOn(x, "load", false)

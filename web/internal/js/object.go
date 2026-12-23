@@ -249,6 +249,9 @@ func (o *Object) ProxyTarget() *Object { return (*Object)(interp.ProxyTarget(o.r
 // SetSlot sets o's value for k.
 func (o *Object) SetSlot(k *SlotKey, v any) { o.raw().SetSlot(k, v) }
 
+// MarkError has o be an error by Error.isError (a DOMException).
+func (o *Object) MarkError() { interp.MarkError(o.raw()) }
+
 // SetAccessor defines an accessor written in Go (set nil: read-only),
 // with flags f (WebIDL attributes are Enumerable|Configurable).
 func (o *Object) SetAccessor(name string, get, set Func, f Flags) {

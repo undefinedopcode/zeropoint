@@ -22,7 +22,8 @@ import (
 // its context; an import reads the exporter's slot through a cell.
 
 // ModuleResolver gives the module that referrer (nil: a script) imports
-// as specifier: the same Module for the same module each time.
+// as specifier (and a type, if it asks for one: compiler.SplitRequest): the
+// same Module for the same module each time.
 type ModuleResolver func(referrer *Module, specifier string) (*Module, error)
 
 // DynamicImporter is the host's half of import(): it loads specifier
@@ -185,13 +186,18 @@ func (rt *Runtime) loadError(err error) *Throw {
 	if errors.As(err, &e) {
 		return &Throw{Value: e.Value}
 	}
-	var se *compiler.SyntaxError
-	var pl parser.ErrorList
-	var pe *parser.Error
-	if errors.As(err, &se) || errors.As(err, &pl) || errors.As(err, &pe) || strings.HasPrefix(err.Error(), "SyntaxError") {
+	if IsSyntaxError(err) || strings.HasPrefix(err.Error(), "SyntaxError") {
 		return rt.compileError(err)
 	}
 	return rt.typeError("%s", err.Error())
+}
+
+// IsSyntaxError says whether err is of source that didn't parse.
+func IsSyntaxError(err error) bool {
+	var se *compiler.SyntaxError
+	var pl parser.ErrorList
+	var pe *parser.Error
+	return errors.As(err, &se) || errors.As(err, &pl) || errors.As(err, &pe)
 }
 
 // ---- linking
@@ -286,10 +292,11 @@ func (rt *Runtime) initEnvironment(m *Module) *Throw {
 }
 
 func (rt *Runtime) resolveError(m *Module, req int, name string, ambiguous bool) *Throw {
+	spec, _ := compiler.SplitRequest(m.info.Requests[req])
 	if ambiguous {
-		return rt.syntaxError("The requested module '%s' contains conflicting star exports for name '%s'", m.info.Requests[req], name)
+		return rt.syntaxError("The requested module '%s' contains conflicting star exports for name '%s'", spec, name)
 	}
-	return rt.syntaxError("The requested module '%s' does not provide an export named '%s'", m.info.Requests[req], name)
+	return rt.syntaxError("The requested module '%s' does not provide an export named '%s'", spec, name)
 }
 
 // resolved is ResolveExport's result: a binding (slot of mod's context),

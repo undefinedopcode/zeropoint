@@ -187,14 +187,10 @@ func (w *worker) run() {
 		case <-w.wake:
 		}
 		for !w.isGone() {
-			e.mu.Lock()
-			if len(e.queue) == 0 || e.closed {
-				e.mu.Unlock()
+			f := e.take()
+			if f == nil {
 				break
 			}
-			f := e.queue[0]
-			e.queue = e.queue[1:]
-			e.mu.Unlock()
 			f()
 			e.rejections()
 			e.afterTask()

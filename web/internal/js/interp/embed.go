@@ -120,6 +120,13 @@ func (rt *Runtime) NewProxy(target, handler *object.Object) (*object.Object, *Th
 	return rt.proxyCreate(target.Value(), handler.Value())
 }
 
+// errorLike marks a host's objects that are errors too.
+var errorLike = new(byte)
+
+// MarkError has o, a host's object, be an error by Error.isError (a
+// DOMException).
+func MarkError(o *object.Object) { o.SetSlot(errorLike, true) }
+
 // IsError reports whether v is an error object (Error.isError).
 func (rt *Runtime) IsError(v value.Value) bool {
 	if o := object.Of(v); o != nil {

@@ -1,18 +1,12 @@
 # blind.sh: checks that differ from Chrome (scripts/blind.sh -update)
 api.canvas.contextAttributes
-api.canvas.imageData
-api.canvas.measureText
-api.canvas.textProps
 api.compressionStream.formats
 api.documentPiP.present
-api.geolocation.present
 api.imageDecoder
-api.mediaCapabilities
 api.misc.present
 api.observable
 api.performance.observer
 api.permissions.query
-api.scheduler.yield
 api.speculationRules.present
 api.speechSynthesis.present
 api.streams.from
@@ -28,7 +22,6 @@ api.webgl.present
 api.webgpu.present
 api.windowControls
 css.computed.group10.position-visibility
-css.property.registered
 css.sel.langList
 css.supports.conditionString
 css.supports.group03
@@ -41,15 +34,8 @@ html.unknownElements
 intl.dateTimeFormat.resolved
 js.disposableStack
 js.ermAwaitUsing
-js.error.isError
 js.explicitResourceManagement
-js.import.cssModule
-js.import.jsonAttributes
-js.import.syntaxErrorRejects
-js.json.parseSource
-js.sab.present
 js.suppressedError
 js.temporal
 js.temporal.zoned
-layout.caretPositionFromPoint
 layout.clientRects

@@ -4098,6 +4098,7 @@
   function excInit(o, message, name) {
     var x = { message: message === undefined ? "" : host.failMsg(String(message)), name: name === undefined ? "Error" : String(name) };
     excs.set(o, x);
+    if (host.markError) host.markError(o);
     var st = new Error(x.message).stack;
     if (typeof st === "string") {
       var nl = st.indexOf("\n");
@@ -4109,6 +4110,7 @@
   function exception(message, name, stack) {
     var o = Object.create(DOMException.prototype);
     excs.set(o, { message: message, name: name });
+    if (host.markError) host.markError(o);
     Object.defineProperty(o, "stack", { value: stack === undefined ? name + ": " + message : stack, writable: true, configurable: true });
     return o;
   }
@@ -4156,12 +4158,15 @@
   Object.defineProperty(QuotaExceededError, "prototype", { writable: false });
   Object.defineProperty(QuotaExceededError, "length", { value: 0, configurable: true });
   def(g, "QuotaExceededError", QuotaExceededError);
+  // (what's isolated from other origins may share memory: nothing is, here)
+  Object.defineProperty(g, "crossOriginIsolated", { get: Object.getOwnPropertyDescriptor({ get crossOriginIsolated() { return false; } }, "crossOriginIsolated").get, enumerable: true, configurable: true });
   if (host.cloneKit) host.cloneKit("QuotaExceededError", QuotaExceededError, function (o) {
     var x = excs.get(o);
     return x && [x.message, x.quota, x.requested, o.stack];
   }, function (message, quota, requested, stack) {
     var o = Object.create(QuotaExceededError.prototype);
     excs.set(o, { message: message, name: "QuotaExceededError", quota: quota, requested: requested });
+    host.markError(o);
     Object.defineProperty(o, "stack", { value: stack, writable: true, configurable: true });
     return o;
   });
@@ -7804,9 +7809,9 @@
       if (req.signal && req.signal.aborted) { reject(req.signal.reason === undefined ? abortError() : req.signal.reason); return; }
       // It resolves with the headers; the body's stream fills as the
       // network gives it.
-      var state = "waiting", ctrl = null, id;
+      var state = "waiting", ctrl = null, held = null, id;
       function fail(e) {
-        if (state === "waiting") reject(e);
+        if (state === "waiting" || held && state === "body") reject(e);
         else if (state === "body" && ctrl) { try { ctrl.error(e); } catch (x) {} }
         state = "done";
       }
@@ -7833,12 +7838,28 @@
             if (a.type === "opaqueredirect") { r[$$slot].location = a.location || ""; r[$$slot].redirectStatus = a.redirectStatus || 0; r[$$slot].redirectPolicy = a.redirectPolicy || ""; }
             if (a.type === "opaque" || a.type === "opaqueredirect") r[$$none] = true;
             state = "body";
+            if (req.integrity && host.sriAsks && host.sriAsks(req.integrity)) {
+              held = { r: r, parts: [], size: 0 }; // (till it's known to be what it should)
+              return;
+            }
             resolve(r);
             return;
           case "data":
+            if (held) { held.parts.push(new Uint8Array(a)); held.size += a.byteLength; return; }
             if (ctrl) try { ctrl.enqueue(new Uint8Array(a)); } catch (x) {}
             return;
           case "end":
+            if (held) {
+              var all = new Uint8Array(held.size), at = 0;
+              held.parts.forEach(function (p) { all.set(p, at); at += p.length; });
+              if (held.r.type === "opaque" || !host.sriOK(req.integrity, all.buffer)) {
+                state = "done";
+                reject(new TypeError("Failed to fetch"));
+                return;
+              }
+              if (all.length) ctrl.enqueue(all);
+              resolve(held.r);
+            }
             // A BYOB read waiting as the body ends is answered with no bytes
             // (closing doesn't settle it: the source must respond).
             if (ctrl) try { ctrl.close(); if (ctrl.byobRequest) ctrl.byobRequest.respond(0); } catch (x) {}
@@ -7940,7 +7961,7 @@
     sl.priority = p;
     try { this.signal.dispatchEvent(new TaskPriorityChangeEvent("prioritychange", { previousPriority: was })); } finally { sl.changing = false; }
   };
-  var taskQueues = { "user-blocking": [[], []], "user-visible": [[], []], "background": [[], []] }, taskRunQueued = false;
+  var taskQueues = { "user-blocking": [[], []], "user-visible": [[], []], "background": [[], []] };
   function taskPick() {
     for (var i = 0; i < 3; i++) {
       var qs = taskQueues[taskPriorities[i]];
@@ -7948,28 +7969,24 @@
     }
     return null;
   }
-  function tasksWaiting() {
-    for (var i = 0; i < 3; i++) { var qs = taskQueues[taskPriorities[i]]; if (qs[0].length || qs[1].length) return true; }
-    return false;
-  }
   function taskMove(t) { // its signal's priority changed
     for (var i = 0; i < 3; i++) {
       var qs = taskQueues[taskPriorities[i]];
       for (var j = 0; j < 2; j++) {
         var k = qs[j].indexOf(t);
-        if (k >= 0) { qs[j].splice(k, 1); taskQueues[t.priority()][t.cont ? 0 : 1].push(t); return; }
+        if (k >= 0) { qs[j].splice(k, 1); taskQueues[t.priority()][t.cont ? 0 : 1].push(t); taskKick(t); return; }
       }
     }
   }
-  function taskKick() {
-    if (taskRunQueued) return;
-    taskRunQueued = true;
-    g.setTimeout(function () {
-      taskRunQueued = false;
-      var t = taskPick();
-      if (t) t.run();
-      if (tasksWaiting()) taskKick();
-    }, 0);
+  // (a task's turn, which the best waiting then takes: what's
+  // user-blocking, and what yielded, goes before other tasks; what's in
+  // the background after them)
+  function taskKick(t) {
+    var p = t.priority();
+    function turn() { var x = taskPick(); if (x) x.run(); }
+    if (p === "background") host.task(turn, -1);
+    else if (t.cont || p === "user-blocking") host.task(turn, 1);
+    else host.task(turn);
   }
   function taskPost(run, opts, cont, what) {
     return new Promise(function (resolve, reject) {
@@ -7996,8 +8013,7 @@
         if (t.done) return;
         t.queued = true;
         taskQueues[t.priority()][cont ? 0 : 1].push(t);
-        // (what yielded goes on before the timers that are due)
-        if (cont) host.task(function () { var x = taskPick(); if (x) x.run(); }); else taskKick();
+        taskKick(t);
       }
       if (delay > 0) g.setTimeout(enqueue, delay); else enqueue();
     });
@@ -8577,6 +8593,58 @@
   };
   if (g.Document && g.Document.prototype) def(g.Document.prototype, "createRange", createRange);
   def(document, "createRange", createRange);
+  // The caret's place at a point of the view.
+  (function () {
+    if (!host.caretAt || !g.Document) return;
+    var made = {}, places = new WeakMap();
+    function CaretPosition(token, node, offset) {
+      if (token !== made) throw new TypeError("Illegal constructor");
+      places.set(this, { node: node, offset: offset });
+    }
+    function placeOf(o) { var p = places.get(o); if (!p) throw new TypeError("Illegal invocation"); return p; }
+    Object.defineProperties(CaretPosition.prototype, {
+      offsetNode: { get: Object.getOwnPropertyDescriptor({ get offsetNode() { return placeOf(this).node; } }, "offsetNode").get, enumerable: true, configurable: true },
+      offset: { get: Object.getOwnPropertyDescriptor({ get offset() { return placeOf(this).offset; } }, "offset").get, enumerable: true, configurable: true },
+      getClientRect: { value: { getClientRect() {
+        var p = placeOf(this), r = rangeAt(p.node, p.offset);
+        return r.getClientRects()[0] || (p.node.nodeType === 1 ? p.node.getBoundingClientRect() : null);
+      } }.getClientRect, writable: true, enumerable: true, configurable: true },
+    });
+    Object.defineProperty(CaretPosition.prototype, Symbol.toStringTag, { value: "CaretPosition", configurable: true });
+    Object.defineProperty(CaretPosition, "length", { value: 0, configurable: true });
+    def(g, "CaretPosition", CaretPosition);
+    function rangeAt(node, offset) {
+      var r = document.createRange();
+      r.setStart(node, offset);
+      return r;
+    }
+    // place is the point's, said from outside the shadow trees that aren't
+    // among roots.
+    function place(name, args, roots) {
+      if (args.length < 2) throw new TypeError("Failed to execute '" + name + "' on 'Document': 2 arguments required, but only " + args.length + " present.");
+      var xy = [0, 1].map(function (i) {
+        var v = Number(args[i]);
+        if (!isFinite(v)) throw new TypeError("Failed to execute '" + name + "' on 'Document': The provided double value is non-finite.");
+        return v;
+      });
+      var at = host.caretAt(this, xy[0], xy[1]);
+      if (!at) return null;
+      for (;;) {
+        var root = at[0].getRootNode();
+        if (!(g.ShadowRoot && root instanceof g.ShadowRoot) || roots.indexOf(root) >= 0) return at;
+        var h = root.host;
+        at = [h.parentNode, Array.prototype.indexOf.call(h.parentNode.childNodes, h)];
+      }
+    }
+    def(g.Document.prototype, "caretPositionFromPoint", { caretPositionFromPoint(x, y) {
+      var o = arguments[2], at = place.call(this, "caretPositionFromPoint", arguments, o && o.shadowRoots ? Array.from(o.shadowRoots) : []);
+      return at && new CaretPosition(made, at[0], at[1]);
+    } }.caretPositionFromPoint);
+    def(g.Document.prototype, "caretRangeFromPoint", { caretRangeFromPoint() {
+      var at = place.call(this, "caretRangeFromPoint", arguments.length ? arguments : [0, 0], []);
+      return at && rangeAt(at[0], at[1]);
+    } }.caretRangeFromPoint);
+  })();
 
   // -------------------------------------- messages: postMessage, channels --
   // Ports are the engine's (web/zscriptports.go): a port can go to
@@ -9504,10 +9572,85 @@
     clearWatch() {}
   }
   def(g, "Geolocation", Geolocation);
+  // (a position is never given: their interfaces, for what's asked of them)
+  [["GeolocationCoordinates", "latitude longitude altitude accuracy altitudeAccuracy heading speed"], ["GeolocationPosition", "coords timestamp"]].forEach(function (d) {
+    var C = { [d[0]]: class { constructor() { throw new TypeError("Illegal constructor"); } } }[d[0]];
+    d[1].split(" ").forEach(function (k) {
+      Object.defineProperty(C.prototype, k, { get: Object.getOwnPropertyDescriptor({ get [k]() { throw new TypeError("Illegal invocation"); } }, k).get, enumerable: true, configurable: true });
+    });
+    Object.defineProperty(C.prototype, "toJSON", { value: { toJSON() { throw new TypeError("Illegal invocation"); } }.toJSON, writable: true, enumerable: true, configurable: true });
+    Object.defineProperty(C.prototype, Symbol.toStringTag, { value: d[0], configurable: true });
+    def(g, d[0], C);
+  });
   (function () {
     var perms = new Permissions($$make), geo = new Geolocation($$make);
     Object.defineProperty(g.navigator, "permissions", { get: function () { return perms; }, configurable: true, enumerable: true });
     Object.defineProperty(g.navigator, "geolocation", { get: function () { return geo; }, configurable: true, enumerable: true });
+  })();
+
+  // navigator.mediaCapabilities: what's played (and sent) as the media
+  // elements, MediaSource and WebRTC say. Nothing's decoded in hardware.
+  (function () {
+    if (!g.document) return;
+    class MediaCapabilities { constructor() { throw new TypeError("Illegal constructor"); } }
+    var MC = MediaCapabilities.prototype, theMC = Object.create(MC);
+    function read(cfg, dict, enumName, types) {
+      function member(o, k, of) {
+        if (o[k] === undefined) throw new TypeError("Failed to read the '" + k + "' property from '" + of + "': Required member is undefined.");
+        return o[k];
+      }
+      if (cfg === null || cfg === undefined || typeof cfg !== "object" && typeof cfg !== "function") throw new TypeError("parameter 1 is not of type '" + dict + "'.");
+      var out = {};
+      [["audio", "AudioConfiguration", []], ["video", "VideoConfiguration", ["bitrate", "framerate", "height", "width"]]].forEach(function (d) {
+        var c = cfg[d[0]];
+        if (c === undefined) return;
+        try {
+          out[d[0]] = { type: String(member(c, "contentType", d[1])) };
+          d[2].forEach(function (k) { out[d[0]][k] = Number(member(c, k, d[1])); });
+        } catch (e) { throw new TypeError("Failed to read the '" + d[0] + "' property from 'MediaConfiguration': " + e.message); }
+      });
+      var type = String(member(cfg, "type", dict));
+      if (types.indexOf(type) < 0) throw new TypeError("The provided value '" + type + "' is not a valid enum value of type " + enumName + ".");
+      if (!out.audio && !out.video) throw new TypeError("The configuration dictionary has neither |video| nor |audio| specified and needs at least one of them.");
+      ["audio", "video"].forEach(function (k) {
+        var c = out[k];
+        if (!c) return;
+        if (!/^(audio|video|application)\/[^\s;]+/i.test(c.type) || k === "video" && !(c.framerate > 0 && isFinite(c.framerate))) throw new TypeError("The " + k + " configuration dictionary is not valid.");
+      });
+      out.kind = type;
+      return out;
+    }
+    function rtc(C, k, type) {
+      var caps = C && C.getCapabilities(k), mime = type.split(";")[0].trim().toLowerCase();
+      return Boolean(caps && caps.codecs.some(function (c) { return c.mimeType.toLowerCase() === mime; }));
+    }
+    function plays(kind, k, type) {
+      if (kind === "webrtc") return rtc(g.RTCRtpReceiver, k, type);
+      if (kind === "media-source") return Boolean(g.MediaSource && g.MediaSource.isTypeSupported(type));
+      return document.createElement(k).canPlayType(type) === "probably";
+    }
+    function info(name, ok, more) {
+      var out = { powerEfficient: false, smooth: ok, supported: ok };
+      return more ? Object.assign(out, more) : out;
+    }
+    function method(name, dict, enumName, types, can, more) {
+      var f = { [name](configuration) {
+        try {
+          if (this !== theMC) throw new TypeError("Illegal invocation");
+          if (!arguments.length) throw new TypeError("1 argument required, but only 0 present.");
+          var c = read(configuration, dict, enumName, types);
+          return Promise.resolve(info(name, ["audio", "video"].every(function (k) { return !c[k] || can(c.kind, k, c[k].type); }), more));
+        } catch (e) {
+          return Promise.reject(new TypeError(e.message === "Illegal invocation" ? e.message : "Failed to execute '" + name + "' on 'MediaCapabilities': " + e.message));
+        }
+      } }[name];
+      Object.defineProperty(MC, name, { value: f, writable: true, enumerable: true, configurable: true });
+    }
+    method("decodingInfo", "MediaDecodingConfiguration", "MediaDecodingType", ["file", "media-source", "webrtc"], plays, { keySystemAccess: null });
+    method("encodingInfo", "MediaEncodingConfiguration", "MediaEncodingType", ["webrtc"], function (kind, k, type) { return rtc(g.RTCRtpSender, k, type); });
+    Object.defineProperty(MC, Symbol.toStringTag, { value: "MediaCapabilities", configurable: true });
+    def(g, "MediaCapabilities", MediaCapabilities);
+    Object.defineProperty(g.navigator, "mediaCapabilities", { get: function () { return theMC; }, configurable: true, enumerable: true });
   })();
 
   // --------------------------------------------- the rest, simply stood --

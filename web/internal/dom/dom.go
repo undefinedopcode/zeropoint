@@ -8,6 +8,7 @@ package dom
 import (
 	"bytes"
 	"io"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"weak"
@@ -222,6 +223,9 @@ type Document struct {
 	// a <style>'s text, a <link>'s href or a style attribute, as it was;
 	// StyleOK those allowed as they are (set by CSSOM).
 	NoStyle, StyleOK map[StyleOf]string
+	// SheetOK says whether what a stylesheet <link> loaded, src from u, is
+	// for it (its integrity); nil: all is.
+	SheetOK func(link *Node, u *url.URL, src string) bool
 	// Nonces are the nonces scripts gave elements, which their attribute
 	// doesn't show: a nonce, and the attribute it stood in for.
 	Nonces map[*Node][2]string

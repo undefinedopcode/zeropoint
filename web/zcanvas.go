@@ -40,6 +40,7 @@ type canvasEl struct {
 	tainted  bool
 	opaque   bool // getContext's {alpha: false}
 	willRead bool
+	p3       bool // its colorSpace is display-p3
 	// bitmapMode: its context is a bitmap renderer (bitmaprenderer.go).
 	bitmapMode bool
 	asked      bool      // a frame's been asked for since it was last shown
@@ -213,6 +214,7 @@ func (e *scriptEnv) setupCanvas() {
 				if v := o.Get("alpha"); !v.IsUndefined() {
 					ce.opaque = !v.Truthy()
 				}
+				ce.p3, _ = e.colorSpaceOf(c.Arg(1), "Failed to execute 'getContext' on 'HTMLCanvasElement'", "CanvasContextCreationAttributesModule")
 				if v := o.Get("willReadFrequently"); !v.IsUndefined() {
 					ce.willRead = v.Truthy()
 				}
@@ -480,6 +482,7 @@ func (e *scriptEnv) corsImage(u string, cred bool, then func(bool)) {
 type imageData struct {
 	w, h int
 	data *js.Object // a Uint8ClampedArray
+	p3   bool       // display-p3
 }
 
 func imageDataOf(o *js.Object) *imageData {
@@ -493,7 +496,7 @@ func imageDataOf(o *js.Object) *imageData {
 
 // newImageData is an ImageData of w×h straight pixels (zeroed if pix is
 // nil).
-func (e *scriptEnv) newImageData(w, h int, pix []byte) *js.Object {
+func (e *scriptEnv) newImageData(w, h int, pix []byte, p3 bool) *js.Object {
 	vm := e.vm
 	if pix == nil {
 		pix = make([]byte, 4*w*h)
@@ -503,7 +506,7 @@ func (e *scriptEnv) newImageData(w, h int, pix []byte) *js.Object {
 		panic(err)
 	}
 	o := vm.NewObjectWithProto(e.protos["ImageData"])
-	o.SetSlot(imgDSym, &imageData{w, h, arr})
+	o.SetSlot(imgDSym, &imageData{w, h, arr, p3})
 	return o
 }
 

@@ -676,6 +676,7 @@ func (z *Zero) parseWith(ctx context.Context, body io.Reader, u *url.URL, ctype,
 		d.title = pathBase(u)
 	}
 	d.stylePolicies = guardStyles(doc, l.csp, u, d.base)
+	doc.SheetOK = func(n *dom.Node, at *url.URL, src string) bool { return sheetIntact(n, u, at, src) }
 	l.prefetch(doc, d.base)
 	d.styler, d.sheets = z.newStyler(d, w, h, dark, l.get), l
 	d.fonts = newFontSet(d.styler.FontFaces, z.env(w, h, dark))

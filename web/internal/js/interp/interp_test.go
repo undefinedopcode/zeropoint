@@ -812,6 +812,8 @@ func TestNumberMathURI(t *testing.T) {
 func TestBuiltinGaps(t *testing.T) {
 	for _, c := range []struct{ src, want string }{
 		{`var a = []; Object.defineProperty(a, "0", {writable: true, configurable: false}); a[0] = 5; [delete a[0], a[0]].join()`, "false,5"},
+		{`var l = []; JSON.parse('{"a":1.0,"b":["x",-0,{}],"a":2}', function (k, v, c) { l.push(k + ":" + c.source); return v }); l.join()`, `a:2,0:"x",1:-0,2:undefined,b:undefined,:undefined`},
+		{`var l = []; JSON.parse("[1,2,3]", function (k, v, c) { if (k === "0") this[1] = 9; l.push(c.source); return v }); l.join()`, "1,,3,"},
 		{`[new Error("m", {cause: 1}).cause, "cause" in new Error("m"), Error.isError(new TypeError), Error.isError({})].join()`, "1,false,true,false"},
 		{`[Object.getPrototypeOf(AggregateError) === Error, Object.getPrototypeOf(AggregateError.prototype) === Error.prototype].join()`, "true,true"},
 		{`var O = { [Symbol.hasInstance](v) { return v === 1 } }; [1 instanceof O, 2 instanceof O, [] instanceof Array, Function.prototype[Symbol.hasInstance].call(Array, [])].join()`, "true,false,true,true"},

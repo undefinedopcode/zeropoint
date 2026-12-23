@@ -1,6 +1,8 @@
 package compiler
 
 import (
+	"strings"
+
 	"github.com/undefinedopcode/zeropoint/web/internal/js/ast"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/file"
@@ -15,7 +17,7 @@ import (
 // Its top-level bindings live in its context (NSlots slots), made when
 // it's linked, which its body's closure runs in.
 type ModuleInfo struct {
-	Requests        []string         // the modules it imports from, in source order
+	Requests        []string         // the modules it imports from (as Request makes them), in source order
 	Imports         []ImportEntry    // its imported bindings, by cell (OpGetImport's B)
 	NSImports       []NSImport       // its namespace imports (import * as)
 	LocalExports    []LocalExport    // its exports of its own bindings
@@ -79,13 +81,29 @@ func ParseModule(name, src string) (*ast.Program, error) {
 	return parser.ParseFile(nil, name, src, 0, parser.WithDisableSourceMaps, parser.IsModule)
 }
 
-// ModuleRequests are the specifiers a parsed module imports from, in
-// source order, each once.
+// Request is a module request: a specifier, and the type its import asks
+// for (with {type: "json"}), if it does. SplitRequest takes it apart.
+func Request(spec, typ string) string {
+	if typ == "" {
+		return spec
+	}
+	return spec + "\x00" + typ
+}
+
+func SplitRequest(req string) (spec, typ string) {
+	if i := strings.LastIndexByte(req, 0); i >= 0 {
+		return req[:i], req[i+1:]
+	}
+	return req, ""
+}
+
+// ModuleRequests are the requests of a parsed module, in source order,
+// each once.
 func ModuleRequests(prg *ast.Program) []string {
 	var out []string
 	seen := map[string]bool{}
-	add := func(s unistring.String) {
-		if x := s.String(); !seen[x] {
+	add := func(s unistring.String, typ string) {
+		if x := Request(s.String(), typ); !seen[x] {
 			seen[x] = true
 			out = append(out, x)
 		}
@@ -94,13 +112,13 @@ func ModuleRequests(prg *ast.Program) []string {
 		switch st := st.(type) {
 		case *ast.ImportDeclaration:
 			if st.FromClause != nil {
-				add(st.FromClause.ModuleSpecifier)
+				add(st.FromClause.ModuleSpecifier, st.FromClause.Type)
 			} else {
-				add(st.ModuleSpecifier)
+				add(st.ModuleSpecifier, st.Type)
 			}
 		case *ast.ExportDeclaration:
 			if st.FromClause != nil && (st.ExportFromClause != nil || st.NamedExports != nil) {
-				add(st.FromClause.ModuleSpecifier)
+				add(st.FromClause.ModuleSpecifier, st.FromClause.Type)
 			}
 		}
 	}
@@ -125,8 +143,8 @@ func CompileModuleProgram(tab *atom.Table, g Globals, name string, prg *ast.Prog
 	}()
 	info := &ModuleInfo{ThisSlot: -1, HasTLA: prg.HasTLA}
 	reqs := map[string]int{}
-	req := func(spec unistring.String) int {
-		s := spec.String()
+	req := func(spec unistring.String, typ string) int {
+		s := Request(spec.String(), typ)
 		if i, ok := reqs[s]; ok {
 			return i
 		}
@@ -162,11 +180,11 @@ func CompileModuleProgram(tab *atom.Table, g Globals, name string, prg *ast.Prog
 	for _, st := range prg.Body {
 		switch st := st.(type) {
 		case *ast.ImportDeclaration:
-			spec := st.ModuleSpecifier
+			spec, typ := st.ModuleSpecifier, st.Type
 			if st.FromClause != nil {
-				spec = st.FromClause.ModuleSpecifier
+				spec, typ = st.FromClause.ModuleSpecifier, st.FromClause.Type
 			}
-			r := req(spec)
+			r := req(spec, typ)
 			cl := st.ImportClause
 			if cl == nil {
 				continue
@@ -189,7 +207,7 @@ func CompileModuleProgram(tab *atom.Table, g Globals, name string, prg *ast.Prog
 		case *ast.ExportDeclaration:
 			switch {
 			case st.ExportFromClause != nil:
-				r := req(st.FromClause.ModuleSpecifier)
+				r := req(st.FromClause.ModuleSpecifier, st.FromClause.Type)
 				efc := st.ExportFromClause
 				switch {
 				case efc.IsWildcard && efc.Alias == "":
@@ -208,7 +226,7 @@ func CompileModuleProgram(tab *atom.Table, g Globals, name string, prg *ast.Prog
 					}
 				}
 			case st.NamedExports != nil && st.FromClause != nil:
-				r := req(st.FromClause.ModuleSpecifier)
+				r := req(st.FromClause.ModuleSpecifier, st.FromClause.Type)
 				for _, s := range st.NamedExports.ExportsList {
 					n := s.Alias
 					if n == "" {
