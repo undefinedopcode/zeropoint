@@ -78,8 +78,11 @@ func TestTransitions(t *testing.T) {
 	near(t, "opacity back", float64(styleOf(z, "o").Opacity), 0.6)
 	z.cur.dom.ByID("o").SetAttr("class", "on")
 	at(z, t0.Add(2500*time.Millisecond))
-	at(z, t0.Add(3*time.Second))
+	// (as long as it had got: half a second)
+	at(z, t0.Add(2750*time.Millisecond))
 	near(t, "reversed halfway", float64(styleOf(z, "o").Opacity), 0.8)
+	at(z, t0.Add(3010*time.Millisecond))
+	near(t, "reversed", float64(styleOf(z, "o").Opacity), 1)
 }
 
 func TestAnimations(t *testing.T) {

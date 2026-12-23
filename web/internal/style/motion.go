@@ -1,11 +1,14 @@
 package style
 
 import (
+	"maps"
 	"math"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
@@ -24,7 +27,7 @@ type Motion struct {
 	AnimationIterationCount, AnimationDirection, AnimationFillMode, AnimationPlayState []css.Token
 }
 
-var transitionParts = []string{"transition-property", "transition-duration", "transition-timing-function", "transition-delay"}
+var transitionParts = []string{"transition-property", "transition-duration", "transition-timing-function", "transition-delay", "transition-behavior"}
 
 var animationParts = []string{"animation-name", "animation-duration", "animation-timing-function", "animation-delay",
 	"animation-iteration-count", "animation-direction", "animation-fill-mode", "animation-play-state"}
@@ -46,7 +49,7 @@ func init() {
 		"animation-play-state":       func(s *Style) *[]css.Token { return &m(s).AnimationPlayState },
 	}
 	initial := map[string]string{"transition-property": "all", "transition-duration": "0s", "transition-timing-function": "ease",
-		"transition-delay": "0s", "animation-name": "none", "animation-duration": "0s", "animation-timing-function": "ease",
+		"transition-delay": "0s", "transition-behavior": "normal", "animation-name": "none", "animation-duration": "0s", "animation-timing-function": "ease",
 		"animation-delay": "0s", "animation-iteration-count": "1", "animation-direction": "normal",
 		"animation-fill-mode": "none", "animation-play-state": "running"}
 	for name, get := range fields {
@@ -117,7 +120,7 @@ func transitionWord(w []css.Token, have []bool) int {
 		return 2
 	case len(w) == 1 && w[0].Kind == css.Ident:
 		if strings.EqualFold(w[0].Value, "allow-discrete") || strings.EqualFold(w[0].Value, "normal") {
-			return -2 // transition-behavior: not kept
+			return 4
 		}
 		return 0
 	}
@@ -198,6 +201,7 @@ type Transition struct {
 	Property        string // a longhand, a shorthand or all
 	Duration, Delay float64
 	Ease            Easing
+	Discrete        bool // transition-behavior: allow-discrete
 }
 
 // Transitions are the element's transitions, in order: those that
@@ -207,6 +211,7 @@ func (s *Style) Transitions() []Transition {
 	m := &s.Motion
 	props := list(m.TransitionProperty)
 	durs, eases, delays := list(m.TransitionDuration), list(m.TransitionTimingFunction), list(m.TransitionDelay)
+	behaviors := strings.Split(s.SaidValue("transition-behavior"), ", ")
 	var out []Transition
 	for i, p := range props {
 		if len(p) != 1 || p[0].Kind != css.Ident || strings.EqualFold(p[0].Value, "none") {
@@ -218,6 +223,7 @@ func (s *Style) Transitions() []Transition {
 		}
 		t := Transition{Property: name, Duration: max(0, seconds(at(durs, i))), Delay: seconds(at(delays, i))}
 		t.Ease, _ = parseEasing(at(eases, i))
+		t.Discrete = behaviors[i%len(behaviors)] == "allow-discrete"
 		out = append(out, t)
 	}
 	return out
@@ -232,12 +238,14 @@ type Animation struct {
 	Direction       string  // normal reverse alternate alternate-reverse
 	Fill            string  // none forwards backwards both
 	Paused          bool
+	Comp            Composite
 }
 
 // Animations are the element's animations, by name.
 func (s *Style) Animations() []Animation {
 	m := &s.Motion
 	names := list(m.AnimationName)
+	comps := strings.Split(s.SaidValue("animation-composition"), ", ")
 	var out []Animation
 	for i, n := range names {
 		if len(n) != 1 || n[0].Kind != css.Ident && n[0].Kind != css.String || n[0].Kind == css.Ident && strings.EqualFold(n[0].Value, "none") {
@@ -260,6 +268,7 @@ func (s *Style) Animations() []Animation {
 		if f := kw(at(list(m.AnimationFillMode), i)); f == "forwards" || f == "backwards" || f == "both" {
 			a.Fill = f
 		}
+		a.Comp = CompositeOf(comps[i%len(comps)])
 		a.Paused = kw(at(list(m.AnimationPlayState), i)) == "paused"
 		out = append(out, a)
 	}
@@ -506,7 +515,12 @@ type blender struct {
 
 var blenders = map[string]blender{}
 
-func lerp32(a, b float32, t float64) float32 { return a + float32(t)*(b-a) }
+func lerp32(a, b float32, t float64) float32 {
+	if t == adding {
+		return a + b
+	}
+	return a + float32(t)*(b-a)
+}
 
 func blendLength(a, b Length, t float64) (Length, bool) {
 	if a.Kind != Fixed || b.Kind != Fixed || a.expr != nil || b.expr != nil {
@@ -517,7 +531,7 @@ func blendLength(a, b Length, t float64) (Length, bool) {
 
 func blendColor(a, b Color, t float64) Color {
 	// In premultiplied alpha: from transparent, only the alpha changes.
-	al := lerp32(a.A, b.A, t)
+	al := min(1, lerp32(a.A, b.A, t))
 	if al <= 0 {
 		return Color{}
 	}
@@ -615,7 +629,21 @@ func blendTransforms(a, b []TransformFn, t float64) ([]TransformFn, bool) {
 			f.L[j] = l
 		}
 		for j := range 16 {
-			f.N[j] = a[i].N[j] + t*(b[i].N[j]-a[i].N[j])
+			f.N[j] = mix(a[i].N[j], b[i].N[j], t)
+		}
+		if f.Name == "perspective" {
+			// By how much nearer it brings things: 0, at no distance.
+			far := func(d float64) float64 {
+				if d == 0 {
+					return 0
+				}
+				return 1 / max(d, 1)
+			}
+			if f.N[0] = mix(far(a[i].N[0]), far(b[i].N[0]), t); f.N[0] > 0 {
+				f.N[0] = 1 / f.N[0]
+			} else {
+				f.N[0] = 0
+			}
 		}
 		out[i] = f
 	}
@@ -623,16 +651,33 @@ func blendTransforms(a, b []TransformFn, t float64) ([]TransformFn, bool) {
 }
 
 func blendFilters(a, b []FilterFn, t float64) ([]FilterFn, bool) {
-	if len(a) != len(b) {
-		return nil, false
-	}
-	out := make([]FilterFn, len(a))
-	for i := range a {
+	for i := range min(len(a), len(b)) {
 		if a[i].Name != b[i].Name {
 			return nil, false
 		}
-		s, _ := blendShadows([]Shadow{a[i].Shadow}, []Shadow{b[i].Shadow}, t)
-		out[i] = FilterFn{Name: a[i].Name, Amount: a[i].Amount + t*(b[i].Amount-a[i].Amount), Shadow: s[0]}
+	}
+	// The longer list's last ones blend with doing nothing.
+	n := max(len(a), len(b))
+	out := make([]FilterFn, n)
+	for i := range n {
+		var x, y FilterFn
+		switch {
+		case i >= len(a):
+			x, y = filterNone(b[i]), b[i]
+		case i >= len(b):
+			x, y = a[i], filterNone(a[i])
+		default:
+			x, y = a[i], b[i]
+		}
+		s, _ := blendShadows([]Shadow{x.Shadow}, []Shadow{y.Shadow}, t)
+		f := FilterFn{Name: x.Name, Amount: mix(x.Amount, y.Amount, t), Shadow: s[0]}
+		if t == adding {
+			f.Amount -= filterNone(x).Amount
+		}
+		if f.Name != "hue-rotate" {
+			f.Amount = max(0, f.Amount)
+		}
+		out[i] = f
 	}
 	return out, true
 }
@@ -657,12 +702,24 @@ func init() {
 			return true
 		}}
 	}
+	// Borders' widths are whole pixels, at least one if any.
+	line := func(get func(*Style) *float32, low float32) blender {
+		return blender{func(s *Style) any { return *get(s) }, func(dst, a, b *Style, t float64) bool {
+			w := max(low, lerp32(*get(a), *get(b), t))
+			if w > 0 && w < 1 {
+				w = 1
+			}
+			// (a hair over: 6.9999995 is 7 rounded wrong)
+			*get(dst) = float32(math.Trunc(float64(w) + math.Copysign(1e-4, float64(w))))
+			return true
+		}}
+	}
 	for i, side := range sideNames {
 		blenders["margin-"+side] = length(func(s *Style) *Length { return &s.Margin[i] })
 		blenders["padding-"+side] = length(func(s *Style) *Length { return &s.Padding[i] })
 		blenders[side] = length(func(s *Style) *Length { return &s.Inset[i] })
 		blenders["border-"+side+"-color"] = color(func(s *Style) *Color { return &s.Border[i].Color })
-		blenders["border-"+side+"-width"] = float(func(s *Style) *float32 { return &s.Border[i].Width }, 0)
+		blenders["border-"+side+"-width"] = line(func(s *Style) *float32 { return &s.Border[i].Width }, 0)
 	}
 	for i, corner := range cornerNames {
 		blenders["border-"+corner+"-radius"] = blender{func(s *Style) any { return s.Radius[i] }, func(dst, a, b *Style, t float64) bool {
@@ -690,22 +747,23 @@ func init() {
 		dst.Opacity = min(1, max(0, lerp32(a.Opacity, b.Opacity, t)))
 		return true
 	}}
-	blenders["outline-width"] = float(func(s *Style) *float32 { return &s.Outline.Width }, 0)
-	blenders["outline-offset"] = float(func(s *Style) *float32 { return &s.OutlineOffset }, -1e9)
+	blenders["outline-width"] = line(func(s *Style) *float32 { return &s.Outline.Width }, 0)
+	blenders["outline-offset"] = line(func(s *Style) *float32 { return &s.OutlineOffset }, -1e9)
 	blenders["letter-spacing"] = float(func(s *Style) *float32 { return &s.LetterSpacing }, -1e9)
 	blenders["word-spacing"] = float(func(s *Style) *float32 { return &s.WordSpacing }, -1e9)
 	blenders["flex-grow"] = float(func(s *Style) *float32 { return &s.FlexGrow }, 0)
 	blenders["flex-shrink"] = float(func(s *Style) *float32 { return &s.FlexShrink }, 0)
 	blenders["font-size"] = float(func(s *Style) *float32 { return &s.Font.Size }, 0)
 	blenders["font-weight"] = blender{func(s *Style) any { return s.Font.Weight }, func(dst, a, b *Style, t float64) bool {
-		dst.Font.Weight = min(1000, max(1, int(math.Round(float64(a.Font.Weight)+t*float64(b.Font.Weight-a.Font.Weight)))))
+		dst.Font.Weight = min(1000, max(1, int(math.Round(mix(float64(a.Font.Weight), float64(b.Font.Weight), t)))))
 		return true
 	}}
 	blenders["z-index"] = blender{func(s *Style) any { return [2]any{s.ZIndex, s.ZAuto} }, func(dst, a, b *Style, t float64) bool {
 		if a.ZAuto || b.ZAuto {
 			return false
 		}
-		dst.ZIndex = int(math.Round(float64(a.ZIndex) + t*float64(b.ZIndex-a.ZIndex)))
+		dst.ZAuto = false
+		dst.ZIndex = int(math.Floor(mix(float64(a.ZIndex), float64(b.ZIndex), t) + 0.5))
 		return true
 	}}
 	blenders["line-height"] = blender{func(s *Style) any { return s.LineHeight }, func(dst, a, b *Style, t float64) bool {
@@ -718,7 +776,7 @@ func init() {
 	}}
 	blenders["visibility"] = blender{func(s *Style) any { return s.Visibility }, func(dst, a, b *Style, t float64) bool {
 		// Visible all the way when either end is.
-		if a.Visibility != "visible" && b.Visibility != "visible" {
+		if t == adding || a.Visibility != "visible" && b.Visibility != "visible" {
 			return false
 		}
 		switch {
@@ -741,22 +799,17 @@ func init() {
 		dst.TextShadow = sh
 		return ok
 	}}
-	blenders["transform"] = blender{func(s *Style) any { return s.Transforms }, func(dst, a, b *Style, t float64) bool {
-		tf, ok := blendTransforms(a.Transforms, b.Transforms, t)
-		dst.Transforms = tf
-		// What's of the individual properties (translate, rotate, scale)
-		// and what's transform's own, as the nearer end has them: the
-		// computed values scripts read.
-		src := a
+	blenders["transform"] = blender{func(s *Style) any { return s.ownTransforms() }, func(dst, a, b *Style, t float64) bool {
+		tf, ok := blendTransforms(a.ownTransforms(), b.ownTransforms(), t)
+		if !ok {
+			return false
+		}
+		dst.Transform = a.Transform // (as the nearer end has it, for what isn't modelled)
 		if t >= 0.5 {
-			src = b
+			dst.Transform = b.Transform
 		}
-		dst.Transform, dst.Translate, dst.Rotate, dst.Scale = src.Transform, src.Translate, src.Rotate, src.Scale
-		dst.TransformOwn = src.TransformOwn
-		if len(tf) != len(src.Transforms) {
-			dst.TransformOwn, dst.Translate, dst.Rotate, dst.Scale = len(tf), nil, nil, nil // (blended as one matrix)
-		}
-		return ok
+		dst.setOwnTransforms(tf)
+		return true
 	}}
 	blenders["transform-origin"] = blender{func(s *Style) any { return [2]Length{s.TransformOriginX, s.TransformOriginY} },
 		func(dst, a, b *Style, t float64) bool {
@@ -767,7 +820,9 @@ func init() {
 		}}
 	blenders["filter"] = blender{func(s *Style) any { return s.Filters }, func(dst, a, b *Style, t float64) bool {
 		f, ok := blendFilters(a.Filters, b.Filters, t)
-		dst.Filters = f
+		if ok {
+			dst.Filters, dst.Filter = f, filterToks(f)
+		}
 		return ok
 	}}
 	blenders["fill"] = blender{func(s *Style) any { return s.FillColor }, func(dst, a, b *Style, t float64) bool {
@@ -778,16 +833,6 @@ func init() {
 		dst.FillColor = &c
 		return true
 	}}
-}
-
-// motionName is the name motion keys a longhand by: translate, rotate and
-// scale go into the transform.
-func motionName(p string) string {
-	switch p {
-	case "translate", "rotate", "scale":
-		return "transform"
-	}
-	return p
 }
 
 // Expand is the longhands property p sets (itself if it is one), as
@@ -820,11 +865,8 @@ func Longhands(p string) []string {
 	}
 	p = strings.ToLower(p)
 	if p == "all" {
-		out := make([]string, 0, len(blenders))
-		for n := range blenders {
-			out = append(out, n)
-		}
-		return out
+		blendersOnce.Do(func() { blenderNames = slices.Sorted(maps.Keys(blenders)) })
+		return blenderNames
 	}
 	if a, ok := aliases[p]; ok {
 		p = a
@@ -835,20 +877,50 @@ func Longhands(p string) []string {
 	if sh, ok := shorthands[p]; ok {
 		var out []string
 		for _, l := range sh.longhands("ltr") {
-			if l = motionName(l); !strings.HasPrefix(l, "transition") && !strings.HasPrefix(l, "animation") {
+			if !strings.HasPrefix(l, "transition") && !strings.HasPrefix(l, "animation") {
 				out = append(out, l)
 			}
 		}
 		return out
 	}
 	if _, ok := props[p]; ok || blenders[p].val != nil {
-		return []string{motionName(p)}
+		return []string{p}
 	}
 	if ph := Physical(p, "ltr"); ph != p && (props[ph] != nil || blenders[ph].val != nil) {
-		return []string{motionName(ph)} // (a logical property: its physical one, in horizontal text)
+		return []string{ph} // (a logical property: its physical one, in horizontal text)
 	}
 	return nil
 }
+
+// Discretes are the longhands transition-property p names, with
+// transition-behavior: allow-discrete: those that don't blend too.
+func Discretes(p string) []string {
+	if p != "all" {
+		if strings.HasPrefix(p, "animation") || strings.HasPrefix(p, "transition") {
+			return nil
+		}
+		return Longhands(p)
+	}
+	discretesOnce.Do(func() {
+		for n := range props {
+			if _, short := shorthands[n]; !short && !strings.HasPrefix(n, "animation") && !strings.HasPrefix(n, "transition") && !undirected[n] {
+				discretes = append(discretes, n)
+			}
+		}
+		sort.Strings(discretes)
+	})
+	return discretes
+}
+
+var (
+	blenderNames  []string // the properties that blend
+	blendersOnce  sync.Once
+	discretes     []string
+	discretesOnce sync.Once
+	// undirected are the properties not animatable at all.
+	undirected = map[string]bool{"will-change": true, "direction": true, "unicode-bidi": true, "writing-mode": true, "contain": true,
+		"container-type": true, "container-name": true, "position-try-fallbacks": true, "view-transition-name": true}
+)
 
 // Same says whether two styles have the same value of p.
 func Same(a, b *Style, p string) bool {
@@ -860,6 +932,9 @@ func Same(a, b *Style, p string) bool {
 	}
 	if pr, ok := props[p]; ok {
 		x, y := *a, *b
+		if pr.copy == nil {
+			return textOf(a, p) == textOf(b, p)
+		}
 		var cx, cy Style
 		pr.copy(&cx, &x)
 		pr.copy(&cy, &y)
@@ -920,13 +995,40 @@ func Interpolate(dst, a, b *Style, p string, t float64) {
 	}
 	switch p {
 	case "transform":
-		dst.Transforms, dst.Transform, dst.Translate, dst.Rotate, dst.Scale = src.Transforms, src.Transform, src.Translate, src.Rotate, src.Scale
+		dst.Transform = src.Transform
+		dst.setOwnTransforms(src.ownTransforms())
+	case "display":
+		// Shown all the way, if either end is.
+		switch none := a.Display.Kind == DisplayNone; {
+		case t <= 0:
+			src = a
+		case t >= 1:
+			src = b
+		case none != (b.Display.Kind == DisplayNone):
+			if src = a; none {
+				src = b
+			}
+		}
+		dst.Display = src.Display
+	case "content-visibility":
+		switch hid := a.ContentVisibility == "hidden"; {
+		case t <= 0:
+			src = a
+		case t >= 1:
+			src = b
+		case hid != (b.ContentVisibility == "hidden"):
+			if src = a; hid {
+				src = b
+			}
+		}
+		dst.ContentVisibility = src.ContentVisibility
 	case "filter":
 		dst.Filters, dst.Filter = src.Filters, src.Filter
 	default:
-		if bl, ok := blenders[p]; ok {
-			bl.blend(dst, src, src, 0)
-		} else if pr, ok := props[p]; ok {
+		if bl, ok := blenders[p]; ok && bl.blend(dst, src, src, 0) {
+			return
+		}
+		if pr, ok := props[p]; ok {
 			if pr.copy != nil {
 				pr.copy(dst, src)
 			} else {
@@ -946,12 +1048,7 @@ func reapply(dst, src *Style, p string) {
 	if !ok {
 		return
 	}
-	parent := *dst
-	c := &computer{s: dst, parent: &parent}
-	em := float64(dst.Font.Size)
-	c.u = units{em: em, rem: em, ch: em / 2, ex: em / 2, lh: em * 1.2, rlh: em * 1.2, zoom: float64(dst.EffectiveZoom())}
-	c.cc = colorCtx{current: dst.Color}
-	pr.apply(c, css.Tokenize(v))
+	setText(dst, p, css.Tokenize(v))
 }
 
 // ---------------------------------------------------------- keyframes --
@@ -961,7 +1058,10 @@ type Frames struct {
 	Offsets [][]float64
 	// Ease are the frames' own timing functions (to the next frame), nil
 	// for the animation's.
-	Ease  []*Easing
+	Ease []*Easing
+	// Comp are the frames' own animation-composition, nil for the
+	// animation's.
+	Comp  []*Composite
 	decls [][]decl
 	// Props are the longhands each frame sets.
 	Props [][]string
@@ -982,14 +1082,15 @@ func (f *Frames) SameParent(a, b *Style) bool {
 	return a == b || a.Display == b.Display && inheritedSame(&a.Inherited, &b.Inherited, nil)
 }
 
-// Frames checks a @keyframes rule's declarations (those of animation,
-// transition and display aren't animated, nor !important ones).
+// Frames checks a @keyframes rule's declarations (those of animation and
+// transition aren't animated, nor !important ones).
 func (st *Styler) Frames(k css.Keyframes) *Frames {
 	f := &Frames{}
 	for _, kf := range k.Frames {
 		var ds []css.Decl
 		var ps []string
 		var ease *Easing
+		var comp *Composite
 		for _, d := range kf.Decls {
 			n := d.Name
 			if !strings.HasPrefix(n, "--") {
@@ -1000,7 +1101,13 @@ func (st *Styler) Frames(k css.Keyframes) *Frames {
 					ease = &e
 				}
 			}
-			if d.Important || n == "display" || strings.HasPrefix(n, "animation") || strings.HasPrefix(n, "transition") {
+			if n == "animation-composition" {
+				if k := kw(d.Value); k == "replace" || k == "add" || k == "accumulate" {
+					x := CompositeOf(k)
+					comp = &x
+				}
+			}
+			if d.Important || strings.HasPrefix(n, "animation") || strings.HasPrefix(n, "transition") {
 				continue
 			}
 			ds = append(ds, d)
@@ -1017,6 +1124,7 @@ func (st *Styler) Frames(k css.Keyframes) *Frames {
 		f.decls = append(f.decls, st.prepare(ds))
 		f.Props = append(f.Props, ps)
 		f.Ease = append(f.Ease, ease)
+		f.Comp = append(f.Comp, comp)
 	}
 	return f
 }

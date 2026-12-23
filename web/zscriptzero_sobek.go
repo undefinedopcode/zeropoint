@@ -3,8 +3,10 @@
 package web
 
 import (
+	"cmp"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -238,7 +240,7 @@ func (z *Zero) scriptLayout() {
 	}
 	d := z.cur
 	// (styled since, by scriptStyled: what changed is in Changes)
-	if !e.domDirty && !d.fontsDue() && d.dom.Root.Dirty&dom.ChildStyleDirty == 0 && (z.page == nil || z.page.Restyle(d.styler.Changes)) {
+	if !e.domDirty && !d.fontsDue() && !d.motion.unshown() && d.dom.Root.Dirty&dom.ChildStyleDirty == 0 && (z.page == nil || z.page.Restyle(d.styler.Changes)) {
 		clear(d.styler.Changes)
 		d.styler.Changes = d.styler.Changes[:0]
 		return
@@ -291,12 +293,14 @@ func (z *Zero) pumpScripts(d *zeroDoc, ts *text.System, w, h float32, imgGen int
 	if m := d.motion; m != nil && len(m.events) > 0 && e.ready != "loading" {
 		evs := m.events
 		m.events = nil
+		// (by when they were due)
+		slices.SortStableFunc(evs, func(a, b motionEvent) int { return cmp.Compare(a.at, b.at) })
 		for _, ev := range evs {
-			if !e.wants(ev.typ) || ev.n.Parent == nil {
+			if !e.wants(ev.typ) || ev.n.Parent == nil && !strings.HasSuffix(ev.typ, "cancel") {
 				continue
 			}
 			kind, key := "AnimationEvent", "animationName"
-			if ev.typ == "transitionend" {
+			if strings.HasPrefix(ev.typ, "transition") {
 				kind, key = "TransitionEvent", "propertyName"
 			}
 			n, pseudo := ev.n, ""

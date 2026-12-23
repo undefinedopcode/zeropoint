@@ -645,7 +645,7 @@ func (a synAlt) blend(x, y []css.Token, t float64, u *units) ([]css.Token, bool)
 	if _, ok := a.one(y, u); !ok {
 		return nil, false
 	}
-	lerp := func(p, q float64) float64 { return p + (q-p)*t }
+	lerp := func(p, q float64) float64 { return mix(p, q, t) }
 	switch a.typ {
 	case "<length>", "<length-percentage>", "<percentage>":
 		p, _ := u.parseLength(x, allowNeg|allowPct)

@@ -1,0 +1,51 @@
+add margin-left: 20px
+add opacity: 0.55
+add transform: matrix(0.707107, 0.707107, -0.707107, 0.707107, 10, 0)
+add transform: matrix(1, 0, 0, 1, 25, 0)
+add color: rgb(140, 25, 35)
+add filter: blur(2px) blur(2px)
+add box-shadow: rgb(255, 0, 0) 1px 1px 0px 0px, rgb(0, 0, 255) 3px 3px 0px 0px
+add display: flex
+add z-index: 5
+add translate: 20px
+add rotate: 20deg
+add scale: 6
+add font-weight: 600
+add line-height: 35px
+add border-top-left-radius: 5px
+add transform-origin: 12px 12px
+add clip-path: inset(3px)
+add background-position: 3px 3px
+accumulate margin-left: 20px
+accumulate opacity: 0.55
+accumulate transform: matrix(0.707107, 0.707107, -0.707107, 0.707107, 10, 0)
+accumulate transform: matrix(1, 0, 0, 1, 25, 0)
+accumulate color: rgb(140, 25, 35)
+accumulate filter: blur(4px)
+accumulate box-shadow: rgb(255, 0, 255) 4px 4px 0px 0px
+accumulate display: flex
+accumulate z-index: 5
+accumulate translate: 20px
+accumulate rotate: 20deg
+accumulate scale: 6
+accumulate font-weight: 600
+accumulate line-height: 35px
+accumulate border-top-left-radius: 5px
+accumulate transform-origin: 12px 12px
+accumulate clip-path: inset(3px)
+accumulate background-position: 3px 3px
+mixed: 15px
+iterComposite: undefined replace
+stack: 22px
+css comp: 60px add [{"offset":0,"easing":"linear","composite":"auto","marginLeft":"0px","computedOffset":0},{"offset":1,"easing":"linear","composite":"auto","marginLeft":"100px","computedOffset":1}]add
+behav: allow-discrete, normal|display 1s allow-discrete, opacity 1s|transition: display 1s allow-discrete, opacity 1s;|allow-discrete, normal|true
+behav2: display 1s allow-discrete|transition-property: display; transition-duration: 1s; transition-behavior: allow-discrete;
+disp none: 1blockdisplay[{"offset":0,"easing":"linear","composite":"auto","display":"block","computedOffset":0},{"offset":1,"easing":"linear","composite":"auto","display":"none","computedOffset":1}]
+disp end: blocknone
+disp in: 0flex
+disc float: left,left,right,right
+disc all: float,width
+disc no: 0
+kf display: block0.4
+kf display w: none,block,block,block
+overall: [0,0.3,0,1,0,null]

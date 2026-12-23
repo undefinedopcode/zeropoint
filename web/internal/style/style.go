@@ -275,6 +275,8 @@ type Reset struct {
 	// TransformOwn is how many of Transforms are transform's own (the
 	// last ones: translate, rotate and scale's come first).
 	TransformOwn int
+	// Individual are translate, rotate and scale as functions (nil: none).
+	Individual [3]*TransformFn
 }
 
 // Font is the font properties.

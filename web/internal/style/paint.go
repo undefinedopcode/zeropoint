@@ -717,27 +717,9 @@ func (c *computer) clipInset(v []css.Token) *ClipInset {
 	return ci
 }
 
-// paintValues parses the painting effects kept as tokens.
-func (c *computer) paintValues() {
+// clips parses clip-path (and clip).
+func (c *computer) clips() {
 	s := c.s
-	own := c.transforms(s.Transform)
-	s.TransformOwn = len(own)
-	// translate, rotate and scale come before transform, in that order.
-	var pre []TransformFn
-	if len(s.Translate) > 0 && kw(s.Translate) != "none" {
-		pre = append(pre, c.transforms(append(css.Tokenize("translate("), append(commas(s.Translate), css.Token{Kind: css.RParen})...))...)
-	}
-	if len(s.Rotate) > 0 && kw(s.Rotate) != "none" {
-		pre = append(pre, c.transforms(append(css.Tokenize("rotate("), append(s.Rotate, css.Token{Kind: css.RParen})...))...)
-	}
-	if len(s.Scale) > 0 && kw(s.Scale) != "none" {
-		pre = append(pre, c.transforms(append(css.Tokenize("scale("), append(commas(s.Scale), css.Token{Kind: css.RParen})...))...)
-	}
-	s.Transforms = own
-	if pre != nil {
-		s.Transforms = append(pre, own...)
-	}
-	s.Filters = c.filters(s.Filter)
 	s.ClipInset, s.ClipShape = nil, nil
 	if len(s.ClipPath) > 0 {
 		s.ClipInset = c.clipInset(s.ClipPath)
@@ -748,6 +730,16 @@ func (c *computer) paintValues() {
 	if s.ClipInset == nil && len(s.Clip) > 0 && s.OutOfFlow() {
 		s.ClipInset = c.clipRect(s.Clip)
 	}
+}
+
+// paintValues parses the painting effects kept as tokens.
+func (c *computer) paintValues() {
+	s := c.s
+	s.Translate, s.Filter, s.BackdropFilter, s.ClipPath = c.absolute(s.Translate), c.absolute(s.Filter), c.absolute(s.BackdropFilter), c.absolute(s.ClipPath)
+	s.Individual = [3]*TransformFn{c.individual("translate", s.Translate), c.individual("rotate", s.Rotate), c.individual("scale", s.Scale)}
+	s.setOwnTransforms(c.transforms(s.Transform))
+	s.Filters = c.filters(s.Filter)
+	c.clips()
 	s.TransformOriginX, s.TransformOriginY = Pct(50), Pct(50)
 	if len(s.TransformOrigin) > 0 {
 		ws := words(css.TrimWS(s.TransformOrigin))

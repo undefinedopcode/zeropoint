@@ -420,7 +420,11 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 		"animation-iteration-count", "animation-direction", "animation-fill-mode", "animation-play-state":
 		return timeList(motionField(&s.Motion, p), p), true
 	case "transition":
-		return zip(get, []string{"transition-property", "transition-duration", "transition-timing-function", "transition-delay"}, 0), true
+		parts := []string{"transition-property", "transition-duration", "transition-timing-function", "transition-delay"}
+		if s.SaidValue("transition-behavior") != "" {
+			parts = append(parts, "transition-behavior")
+		}
+		return zip(get, parts, 0), true
 	case "animation":
 		return zip(get, []string{"animation-duration", "animation-timing-function", "animation-delay", "animation-iteration-count",
 			"animation-direction", "animation-fill-mode", "animation-play-state", "animation-name"}, 7), true
@@ -429,11 +433,26 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 	// SVG's paint properties: as set, or their initial values.
 	if init, ok := svgInitial[p]; ok {
 		if v, ok := s.SVG[p]; ok {
+			if p == "stroke-width" || p == "stroke-dashoffset" || p == "stroke-dasharray" {
+				return svgLengths(v), true
+			}
 			return v, true
 		}
 		return init, true
 	}
 	return "", false
+}
+
+// svgLengths is a list of lengths, which may be plain numbers, in px.
+func svgLengths(v string) string {
+	var out []string
+	for _, w := range listItems(css.Tokenize(v)) {
+		if len(w) == 1 && w[0].Kind == css.Number {
+			w = numToks(w[0].Num, "px")
+		}
+		out = append(out, css.Serialize(w))
+	}
+	return strings.Join(out, ", ")
 }
 
 var svgInitial = map[string]string{

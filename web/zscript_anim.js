@@ -23,6 +23,8 @@
   function accessors(C, props) {
     for (var k in props) {
       var d = props[k];
+      if (d[0]) Object.defineProperty(d[0], "name", { value: "get " + k, configurable: true });
+      if (d[1]) Object.defineProperty(d[1], "name", { value: "set " + k, configurable: true });
       Object.defineProperty(C.prototype, k, { get: d[0], set: d[1], enumerable: true, configurable: true });
     }
   }
@@ -198,8 +200,8 @@
     return c;
   }
   // animatable says whether IDL name k is a property keyframes animate:
-  // a CSS property (custom ones too), but not animation's, transition's
-  // or display's.
+  // a CSS property (custom ones too), but not animation's or
+  // transition's.
   var styleProto = g.CSSStyleDeclaration && g.CSSStyleDeclaration.prototype;
   var notAnimated = { contain: 1, direction: 1, textCombineUpright: 1, textOrientation: 1, unicodeBidi: 1, willChange: 1,
     writingMode: 1, float: 1 };
@@ -361,15 +363,16 @@
         if (comp === "auto") throw new TypeError("Invalid composite");
       }
       var pseudo = options && typeof options === "object" && options.pseudoElement != null ? pseudoOf(options.pseudoElement) : null;
-      self[$$e] = { target: target || null, pseudo: pseudo, frames: keyframes(frames), timing: t, composite: comp, anim: null,
-        iterationComposite: "replace" };
+      self[$$e] = { target: target || null, pseudo: pseudo, frames: keyframes(frames), timing: t, composite: comp, anim: null };
       return self;
     }
     getKeyframes() {
       var e = slot(this, $$e), offs = computedOffsets(e.frames);
       return e.frames.map(function (f, i) {
-        var o = { offset: f.offset, computedOffset: offs[i], easing: f.easing, composite: f.composite };
+        var css = e.anim && e.anim[$$s].css, o = { offset: f.offset, easing: f.easing, composite: f.composite };
+        if (!css) o.computedOffset = offs[i];
         for (var p in f.props) o[p] = f.props[p];
+        if (css) o.computedOffset = offs[i];
         return o;
       });
     }
@@ -388,10 +391,6 @@
       e.target = t;
       if (e.anim) changed(e.anim);
     }],
-    iterationComposite: [function () { return slot(this, $$e).iterationComposite || "replace"; }, function (v) {
-      v = String(v);
-      if (v === "replace" || v === "accumulate") slot(this, $$e).iterationComposite = v;
-    }],
     pseudoElement: [function () { return slot(this, $$e).pseudo; }, function (v) {
       var e = slot(this, $$e), p = pseudoOf(v);
       if (e.anim && e.target && e.pseudo !== p) host.animDrop(e.target, e.pseudo || "", e.anim[$$s].id);
@@ -400,7 +399,10 @@
     }],
     composite: [function () { return slot(this, $$e).composite; }, function (v) {
       v = String(v);
-      if (v === "replace" || v === "add" || v === "accumulate") slot(this, $$e).composite = v;
+      var e = slot(this, $$e);
+      if (v !== "replace" && v !== "add" && v !== "accumulate") return;
+      e.composite = v;
+      if (e.anim) changed(e.anim);
     }],
   });
 
@@ -485,6 +487,12 @@
       s.rate = Number(v);
       if (prev !== null) setCurrent(this, prev);
       else changed(this);
+    }],
+    overallProgress: [function () {
+      var s = slot(this, $$s), ct = currentTime(this), end = endTime(this);
+      if (!s.effect || ct === null) return null;
+      if (end === 0) return ct < 0 ? 0 : 1;
+      return end === Infinity ? 0 : Math.min(1, Math.max(0, ct / end));
     }],
     playState: [function () { slot(this, $$s); return playState(this); }],
     replaceState: [function () { return slot(this, $$s).replace; }],
@@ -757,12 +765,13 @@
     var eff = new KeyframeEffect(target, null), e = eff[$$e];
     e.pseudo = info.pseudo || null;
     e.timing = cssTiming(info.timing);
+    e.composite = info.timing.composite || "replace";
     Object.defineProperty(e, "frames", { configurable: true, enumerable: true,
       get: function () {
         var fs = (JSON.parse(host.cssAnimFrames(info.id)) || []).map(function (f) {
           var props = {};
           for (var p in f.props) props[p === "float" ? "cssFloat" : p.slice(0, 2) === "--" ? p : p.replace(/^-/, "").replace(/-([a-z])/g, function (m, c) { return c.toUpperCase(); })] = f.props[p];
-          return { offset: f.offset, easing: f.easing, composite: "auto", props: props };
+          return { offset: f.offset, easing: f.easing, composite: f.composite, props: props };
         });
         Object.defineProperty(e, "frames", { value: fs, writable: true, configurable: true, enumerable: true });
         return fs;
@@ -846,11 +855,11 @@
       frames: s.css && !e.framed ? [] : e.frames.map(function (f, i) {
         var css = [];
         for (var p in f.props) css.push(cssProp(p) + ": " + f.props[p]);
-        return { offset: offs[i], easing: f.easing, css: css.join("; ") };
+        return { offset: offs[i], easing: f.easing, css: css.join("; "), composite: f.composite };
       }),
       timing: { delay: t.delay, endDelay: t.endDelay, duration: durOf(t), iterations: t.iterations === Infinity ? 0 : t.iterations,
         infinite: t.iterations === Infinity, iterationStart: t.iterationStart, direction: t.direction, fill: t.fill, easing: t.easing },
-      start: s.start, hold: s.hold, rate: s.rate,
+      start: s.timeline ? s.start : null, hold: s.hold, rate: s.rate, composite: e.composite,
     };
   }
 

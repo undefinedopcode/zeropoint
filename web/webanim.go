@@ -44,7 +44,9 @@ type animSpec struct {
 		Offset float64 `json:"offset"`
 		Easing string  `json:"easing"`
 		CSS    string  `json:"css"`
+		Comp   string  `json:"composite"` // "auto": the effect's
 	} `json:"frames"`
+	Comp   string `json:"composite"`
 	Timing struct {
 		Delay          float64 `json:"delay"`
 		EndDelay       float64 `json:"endDelay"`
@@ -72,6 +74,21 @@ func (z *Zero) timelineNow() float64 {
 func (z *Zero) animTarget(n *dom.Node, pseudo string) *dom.Node {
 	if n == nil || pseudo == "" {
 		return n
+	}
+	if pseudo == "::before" || pseudo == "::after" {
+		if z.cur == nil {
+			return nil
+		}
+		g := z.motionOf(z.cur).genNode(n, pseudo[2:])
+		if g.Style == nil {
+			// (n not styled yet: genStyled gives it its style)
+			gc := &style.Computed{Style: notShown}
+			if c := style.Of(n); c != nil && *generatedOf(c, pseudo[2:]) != nil {
+				gc.Style = *generatedOf(c, pseudo[2:])
+			}
+			g.Style = gc
+		}
+		return g
 	}
 	return z.vtNode(n, pseudo)
 }
@@ -125,6 +142,7 @@ func (z *Zero) animDrop(d *zeroDoc, n *dom.Node, pseudo string, id int) {
 // animMoved has n stepped at the next frame (or a script's next read of
 // its style), with its animations as they are now.
 func (z *Zero) animMoved(m *motion, n *dom.Node) {
+	m.moved = true
 	em := m.els[n]
 	if em == nil {
 		c, _ := n.Style.(*style.Computed)
@@ -165,6 +183,21 @@ func (m *motion) scriptAnims(n *dom.Node) []*scriptAnim {
 	return out
 }
 
+// scriptFrames has sa's keyframes ready to step.
+func (m *motion) scriptFrames(sa *scriptAnim) {
+	a, sp := &sa.a, &sa.spec
+	if a.frames == nil {
+		var k css.Keyframes
+		for _, f := range sp.Frames {
+			k.Frames = append(k.Frames, css.Keyframe{Offsets: []float64{f.Offset}, Decls: css.ParseDecls(f.CSS)})
+		}
+		a.frames, a.tracks, a.kf = m.st.Frames(k), nil, nil
+	}
+	if a.tracks == nil {
+		a.tracks = tracks(a.frames)
+	}
+}
+
 // stepScript sets s's properties sa animates to their step now; it
 // reports whether it set them, and whether it's running (its time moves).
 func (z *Zero) stepScript(m *motion, n *dom.Node, em *elMotion, sa *scriptAnim, s *style.Style) (applied, moving bool) {
@@ -178,16 +211,7 @@ func (z *Zero) stepScript(m *motion, n *dom.Node, em *elMotion, sa *scriptAnim, 
 		return false, running
 	}
 	a := &sa.a
-	if a.frames == nil {
-		var k css.Keyframes
-		for _, f := range sp.Frames {
-			k.Frames = append(k.Frames, css.Keyframe{Offsets: []float64{f.Offset}, Decls: css.ParseDecls(f.CSS)})
-		}
-		a.frames, a.tracks, a.kf = m.st.Frames(k), nil, nil
-	}
-	if a.tracks == nil {
-		a.tracks = tracks(a.frames)
-	}
+	m.scriptFrames(sa)
 	// Its keyframes' styles stand while the element's style and its
 	// parent's are as they were made over.
 	parent := parentStyle(n)
@@ -202,42 +226,17 @@ func (z *Zero) stepScript(m *motion, n *dom.Node, em *elMotion, sa *scriptAnim, 
 		a.kf = make([]*style.Style, len(a.frames.Offsets))
 		a.kfBase, a.kfParent = em.base, parent
 	}
-	frame := func(i int) *style.Style {
-		if a.kf[i] == nil {
-			a.kf[i] = m.keyframe(n, a, i)
+	m.stepTracks(n, a, s, p, func(i int) *style.Easing {
+		if i >= 0 && i < len(sa.ease) {
+			return &sa.ease[i]
 		}
-		return a.kf[i]
-	}
-	own := *s
-	for prop, pts := range a.tracks {
-		j := sort.Search(len(pts), func(i int) bool { return pts[i].off > p })
-		var x, y kfPoint
-		switch {
-		case j == 0:
-			x, y = pts[0], pts[min(1, len(pts)-1)]
-		case j == len(pts):
-			x, y = pts[max(0, len(pts)-2)], pts[len(pts)-1]
-		default:
-			x, y = pts[j-1], pts[j]
+		return &style.Linear
+	}, func(i int) style.Composite {
+		if i < len(sp.Frames) && sp.Frames[i].Comp != "" && sp.Frames[i].Comp != "auto" {
+			return style.CompositeOf(sp.Frames[i].Comp)
 		}
-		fx, fy := &own, &own
-		if x.frame >= 0 {
-			fx = frame(x.frame)
-		}
-		if y.frame >= 0 {
-			fy = frame(y.frame)
-		}
-		t := 1.0
-		if y.off > x.off {
-			t = (p - x.off) / (y.off - x.off)
-			if x.frame >= 0 && x.frame < len(sa.ease) {
-				t = sa.ease[x.frame].At(t)
-			}
-		} else if p < x.off {
-			t = 0
-		}
-		style.Interpolate(s, fx, fy, prop, t)
-	}
+		return style.CompositeOf(sp.Comp)
+	})
 	return true, running
 }
 

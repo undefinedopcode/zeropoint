@@ -1,0 +1,14 @@
+1px
+0
+::beforepadding-left
+transitionrun::beforepadding-left
+transitionstart::beforepadding-left
+transitionend::beforepadding-left
+10px
+50px
+animationcancel::afterk
+10px
+1px
+rgb(0, 0, 255)
+100px
+rgb(0, 0, 255)

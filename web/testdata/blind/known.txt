@@ -35,14 +35,8 @@ api.speechSynthesis.present
 api.streams.from
 api.textFormat.present
 api.trustedTypes
-api.waapi.basic
-api.waapi.composite
-api.waapi.discreteTransition
-api.waapi.overallProgress
 api.waapi.scrollTimeline
 api.waapi.timeline
-api.waapi.transformInterp
-api.waapi.transitionEvents
 api.wasm.exceptions
 api.wasm.jspi.present
 api.wasm.objects

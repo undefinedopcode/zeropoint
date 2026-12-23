@@ -41,6 +41,7 @@ type cssAnimTiming struct {
 	Direction  string  `json:"direction"`
 	Fill       string  `json:"fill"`
 	Easing     string  `json:"easing"`
+	Comp       string  `json:"composite,omitempty"`
 }
 
 // cssAnimState is how one goes: on the document's timeline, in ms.
@@ -99,6 +100,13 @@ func (z *Zero) cssAnims(d *zeroDoc) (ns []*dom.Node, infos []cssAnimInfo) {
 	d.dom.Root.WalkShadow(func(n *dom.Node) bool { order[n] = len(order) * 1000; return true })
 	k := 0
 	z.vtNodes(func(n *dom.Node) { k++; order[n] = order[n.Pseudo.Of] + k })
+	for of, g := range m.gen {
+		for i, n := range g {
+			if at, in := order[of]; in && n != nil {
+				order[n] = at + i + 1
+			}
+		}
+	}
 	var els []*dom.Node
 	for n := range m.els {
 		if _, in := order[n]; in {
@@ -167,7 +175,7 @@ func (z *Zero) cssAnimInfo(m *motion, c *cssAnim) (*dom.Node, cssAnimInfo) {
 
 func timingOf(a style.Animation) cssAnimTiming {
 	t := cssAnimTiming{Delay: a.Delay * 1000, Duration: a.Duration * 1000, Iterations: a.Iterations, Direction: a.Direction,
-		Fill: a.Fill, Easing: "linear"}
+		Fill: a.Fill, Easing: "linear", Comp: a.Comp.String()}
 	if math.IsInf(t.Iterations, 1) {
 		t.Iterations = -1
 	}
@@ -238,6 +246,7 @@ func (z *Zero) cssAnimSet(d *zeroDoc, id int, data string) {
 type cssKeyframe struct {
 	Offset float64           `json:"offset"`
 	Easing string            `json:"easing"`
+	Comp   string            `json:"composite"`
 	Props  map[string]string `json:"props"` // by CSS name
 }
 
@@ -253,8 +262,8 @@ func (z *Zero) cssAnimFrames(d *zeroDoc, id int) []cssKeyframe {
 		return v
 	}
 	if tr := c.tr; tr != nil {
-		return []cssKeyframe{{0, "linear", map[string]string{tr.prop: value(tr.from, tr.prop)}},
-			{1, "linear", map[string]string{tr.prop: value(tr.to, tr.prop)}}}
+		return []cssKeyframe{{0, "linear", "auto", map[string]string{tr.prop: value(tr.from, tr.prop)}},
+			{1, "linear", "auto", map[string]string{tr.prop: value(tr.to, tr.prop)}}}
 	}
 	a, em := c.a, m.els[c.n]
 	if em == nil || em.base == nil {
@@ -266,29 +275,37 @@ func (z *Zero) cssAnimFrames(d *zeroDoc, id int) []cssKeyframe {
 	type key struct {
 		off  float64
 		ease string
+		comp string
 	}
 	at := map[key]*cssKeyframe{}
+	first := map[*cssKeyframe]int{} // the first rule in each
 	var out []*cssKeyframe
 	for p, pts := range a.tracks {
 		for _, pt := range pts {
-			s, k := em.base, key{pt.off, a.a.Ease.String()}
+			s, k := em.base, key{pt.off, a.a.Ease.String(), "auto"}
 			if pt.frame >= 0 {
 				s = m.keyframe(c.n, a, pt.frame)
 				if e := a.frames.Ease[pt.frame]; e != nil {
 					k.ease = e.String()
 				}
+				if c := a.frames.Comp[pt.frame]; c != nil {
+					k.comp = c.String()
+				}
 			}
 			f := at[k]
 			if f == nil {
-				f = &cssKeyframe{pt.off, k.ease, map[string]string{}}
+				f = &cssKeyframe{pt.off, k.ease, k.comp, map[string]string{}}
 				at[k] = f
 				out = append(out, f)
+				first[f] = pt.frame
 			}
+			first[f] = min(first[f], pt.frame)
 			f.Props[p] = value(s, p)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
-		return out[i].Offset < out[j].Offset || out[i].Offset == out[j].Offset && out[i].Easing < out[j].Easing
+		a, b := out[i], out[j]
+		return a.Offset < b.Offset || a.Offset == b.Offset && first[a] < first[b]
 	})
 	fs := make([]cssKeyframe, len(out))
 	for i, f := range out {

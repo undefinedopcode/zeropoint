@@ -2028,7 +2028,7 @@ func (e *scriptEnv) cloneHost(o *js.Object) (js.Value, bool, error) {
 func (e *scriptEnv) measured(n *dom.Node) (r [4]float32, ok, done bool) {
 	z := e.z
 	d := z.cur
-	if z.page == nil || d != e.d || z.laying || z.viewTS == nil || e.sheetsDirty || e.flowOver || d.fontsDue() ||
+	if z.page == nil || d != e.d || z.laying || z.viewTS == nil || e.sheetsDirty || e.flowOver || d.fontsDue() || d.motion.unshown() ||
 		z.laidW != z.viewW || z.laidH != z.viewH || z.laidImg != z.lastImg {
 		return
 	}

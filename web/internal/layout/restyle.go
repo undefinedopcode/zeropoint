@@ -180,7 +180,7 @@ func paintOnly(a, b *style.Style) bool {
 		if len(s.Transforms) > 0 || len(s.Filters) > 0 || s.Perspective > 0 || s.Preserve3D {
 			s.Custom = transformed
 		}
-		s.Transforms, s.Transform, s.Translate, s.Rotate, s.Scale = nil, nil, nil, nil, nil
+		s.Transforms, s.Transform, s.Translate, s.Rotate, s.Scale, s.TransformOwn, s.Individual = nil, nil, nil, nil, nil, 0, [3]*style.TransformFn{}
 		s.TransformOriginX, s.TransformOriginY, s.TransformOrigin = style.Length{}, style.Length{}, nil
 		s.TransformOriginZ, s.Perspective, s.PerspectiveOrigin, s.Preserve3D, s.BackfaceHidden, s.TransformBox = 0, 0, nil, false, false, ""
 		s.Multicol.Rule = style.BorderSide{}
