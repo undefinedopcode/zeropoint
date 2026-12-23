@@ -150,7 +150,7 @@ func (e *scriptEnv) mediaChanges() {
 
 // invokeGuests runs the listeners and handlers other windows' runtimes
 // have at t (a node of e's document) for ev.
-func (e *scriptEnv) invokeGuests(t any, ev *jsEvent, phase int) {
+func (e *scriptEnv) invokeGuests(t any, ev *jsEvent, capture bool) {
 	n, ok := t.(*dom.Node)
 	if !ok || len(e.guests) == 0 {
 		return
@@ -168,12 +168,12 @@ func (e *scriptEnv) invokeGuests(t any, ev *jsEvent, phase int) {
 		}
 		ls := g.listeners[t][ev.typ]
 		h, hasH := g.handlers[t][ev.typ]
-		if len(ls) == 0 && (!hasH || phase == 1) {
+		if len(ls) == 0 && (!hasH || capture) {
 			continue
 		}
 		this, obj := g.wrap(n), g.eventObj(ev)
 		for _, l := range append([]*listener(nil), ls...) {
-			if l.removed || phase == 1 && !l.capture || phase == 3 && l.capture {
+			if l.removed || l.capture != capture {
 				continue
 			}
 			if l.once {
@@ -185,7 +185,7 @@ func (e *scriptEnv) invokeGuests(t any, ev *jsEvent, phase int) {
 				return
 			}
 		}
-		if phase != 1 && hasH && !h.IsUndefined() && !h.IsNull() {
+		if !capture && hasH && h.IsFunction() {
 			g.calls++
 			r := g.call(h, this, obj.Value())
 			if b, ok := r.AsBool(); ok && !b && ev.cancelable {

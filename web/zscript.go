@@ -319,11 +319,19 @@ type scriptEnv struct {
 	// swClient is the window's document as service workers see it; swVer
 	// the service worker a service worker's runtime runs; swEmitFn
 	// zscript_sw.js's hook for what's sent it (serviceworker.go).
-	swClient    *swClient
-	swVer       *swVersion
-	swEmitFn    js.Value
-	langGlobals []string
-	hostObj     *js.Object
+	swClient      *swClient
+	swVer         *swVersion
+	swEmitFn      js.Value
+	seq           int // listeners' and handlers' order
+	handlerSeq    map[any]map[string]int
+	winAttrs      map[string]*dom.Node // the body whose attribute, set since it was parsed, is the window's handler
+	preBody       map[string]bool      // window handlers set before there was a body
+	scriptsComing int                  // scripts put in that are being fetched
+	winErrFn      js.Value             // fires an error event at the window (zscripterr.go)
+	muted         map[string]bool      // the scripts whose errors the page may not read
+	onAbortFn     js.Value             // onAbort(signal, f): f run when it aborts
+	langGlobals   []string
+	hostObj       *js.Object
 	// ed is the document's selection and editing (editing.go); editFn
 	// zscript_editing.js's function that edits as the user does.
 	ed       editState
@@ -361,6 +369,7 @@ type listener struct {
 	once    bool
 	passive bool // preventDefault does nothing in it
 	removed bool
+	seq     int // its place among the target's listeners and handler
 }
 
 type jsTimer struct {
@@ -676,32 +685,33 @@ func (e *scriptEnv) guard(what string, f func() error) {
 // module's top level gets longer than a callback (big bundles take a
 // while, once).
 func (e *scriptEnv) guardFor(limit time.Duration, what string, f func() error) {
-	if err := e.guardErr(limit, f); err != nil {
+	held := e.vm.HoldJobs(true)
+	err := e.guardErr(limit, f)
+	e.vm.HoldJobs(held)
+	if err != nil {
+		if !e.vm.Running() {
+			// (the jobs run once it's been told of, as in browsers)
+			defer e.guardFor(limit, "a microtask", e.vm.RunJobs)
+		}
 		if e.worker != nil && e.worker.isGone() {
 			return // stopped by terminate(), not by the script
 		}
 		if ex, ok := err.(*js.Exception); ok && ex.Interrupted() {
 			return // an outer guard's stop: that guard reports it
 		}
+		if ex, ok := err.(*js.Exception); ok {
+			file, line, col := thrownAt(ex)
+			e.reportEx(ex, what, file, line, col)
+			return
+		}
 		e.errors++
 		msg := err.Error()
-		en := ConsoleEntry{Source: what}
+		en := ConsoleEntry{Source: what, Text: "Uncaught " + msg}
 		if tl, ok := err.(*tooLong); ok {
 			if short, full := frameSource(tl.at); short != "" {
 				en.Source, en.SourceURL = short, full
 			}
 		}
-		if ex, ok := err.(*js.Exception); ok {
-			if s := ex.Stack(); s != "" {
-				msg = s
-			} else if p := e.thrownPreview(ex.Value()); p != "" {
-				msg = p
-			}
-			if short, full := frameSource(ex.Frames()); short != "" {
-				en.Source, en.SourceURL = short, full
-			}
-		}
-		en.Text = "Uncaught " + msg
 		e.logEntry("error", what+": "+msg, en)
 		if e.worker != nil {
 			e.workerUncaught(err)
@@ -710,37 +720,6 @@ func (e *scriptEnv) guardFor(limit time.Duration, what string, f func() error) {
 			e.afterStop()
 		}
 	}
-}
-
-// thrownPreview is a thrown object that isn't the engine's Error, as a
-// console shows it: its stack if it has one (a DOMException's), its name
-// and message if it has those, else its properties ({code: 3, …}); "" if
-// it isn't an object. What reading it throws is ignored.
-func (e *scriptEnv) thrownPreview(v js.Value) string {
-	o := v.Object()
-	if o == nil {
-		return ""
-	}
-	if _, isFn := assertFunction(o.Value()); isFn {
-		return ""
-	}
-	out := ""
-	e.vm.Try(func() {
-		if st, ok := o.Get("stack").Export().(string); ok && st != "" {
-			out = st
-			return
-		}
-		if msg, ok := o.Get("message").Export().(string); ok {
-			name, _ := o.Get("name").Export().(string)
-			if name == "" {
-				name = "Error"
-			}
-			out = name + ": " + msg
-			return
-		}
-		out = e.inspect(v, 0, true)
-	})
-	return out
 }
 
 // afterStop runs the promise jobs a stopped task left queued (other
@@ -1106,6 +1085,7 @@ type scriptSource struct {
 	// refused: the page's CSP refused it (this reports it, in its turn);
 	// report: reports what it violated of report-only policies
 	refused, report func()
+	muted           bool // another origin's, without CORS: its errors aren't the page's to read
 	blocks          bool // the parser waits for it, in the head
 	fetchOpts
 }
@@ -1239,6 +1219,7 @@ func (e *scriptEnv) startScripts() {
 				s.url = e.resolve(src)
 				s.done = make(chan struct{})
 				s.later = n.HasAttr("defer") || n.HasAttr("async")
+				n.Started = true // (its fetch, wherever it's moved)
 				s.blocks = !s.later && n.Parent != nil && n.Parent.Is(atom.Head)
 				go e.fetchScript(s)
 			} else {
@@ -1279,7 +1260,10 @@ func (e *scriptEnv) startScripts() {
 				if e.ran[s.n] {
 					continue
 				}
-				e.ran[s.n] = true
+				e.ran[s.n], s.n.Started = true, true
+				if s.n.Doc() != e.d.dom {
+					continue // (moved to another document: it runs in neither)
+				}
 				if s.report != nil {
 					s.report()
 				}
@@ -1306,7 +1290,15 @@ func (e *scriptEnv) startScripts() {
 				}
 				if s.err != nil {
 					e.log("error", "can't load "+cmp.Or(s.url, "a module")+": "+s.err.Error())
+					// (what its onerror writes is parsed here)
+					e.running = s.n
+					restore := func(func(*dom.Node)) {}
+					if !s.later {
+						restore = s.n.HoldAfter()
+					}
 					e.fireOn(s.n, "error", false)
+					e.running = nil
+					restore(func(*dom.Node) {})
 					continue
 				}
 				if s.module {
@@ -1332,6 +1324,7 @@ func (e *scriptEnv) startScripts() {
 				if !s.later {
 					restore = s.n.HoldAfter()
 				}
+				e.mute(s)
 				e.runAt(name, s.src, s.at)
 				e.running = nil
 				if s.url != "" {
@@ -1388,6 +1381,16 @@ func (e *scriptEnv) parsedRecords(n, limit *dom.Node) bool {
 	return done
 }
 
+// mute notes s, about to run, if its errors aren't the page's to read.
+func (e *scriptEnv) mute(s *scriptSource) {
+	if s.muted {
+		if e.muted == nil {
+			e.muted = map[string]bool{}
+		}
+		e.muted[s.url] = true
+	}
+}
+
 // fetchScript fetches an external script's text.
 func (e *scriptEnv) fetchScript(s *scriptSource) {
 	defer close(s.done)
@@ -1419,6 +1422,9 @@ func (e *scriptEnv) fetchScript(s *scriptSource) {
 	if s.cors && foreign && !r.fromSW && !corsAllowed(r.Header, page, s.credentials) {
 		s.err = fmt.Errorf("Access to script at '%s' from origin '%s' has been blocked by CORS policy", s.url, page)
 		return
+	}
+	if ru := cmp.Or(r.URL, u); ru.Scheme != "data" && ru.Scheme != "blob" {
+		s.muted = r.swType == "opaque" || !s.cors && r.swType == "" && origin(ru) != page
 	}
 	s.src, s.err = readScript(r.Body)
 	if alg, _ := sriHashes(s.integrity); s.err == nil && alg != "" && (foreign && !s.cors || !sriOK(s.integrity, []byte(s.src))) {
@@ -1514,10 +1520,12 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 			} else {
 				s.src = x.TextContent()
 			}
+			e.scriptsComing++ // (the window's load waits for it)
 			go func() {
 				e.fetchModule(s)
 				e.post(func() {
 					e.whenTurn(turn, func() {
+						defer func() { e.scriptsComing-- }()
 						if s.err != nil {
 							e.log("error", "can't load "+cmp.Or(s.url, "a module")+": "+s.err.Error())
 							e.fireOn(x, "error", false)
@@ -1534,15 +1542,18 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 		}
 		if src := strings.TrimSpace(x.Attr("src")); src != "" {
 			s := &scriptSource{n: x, fetchOpts: scriptOpts(x), url: e.resolve(src), done: make(chan struct{})}
+			e.scriptsComing++
 			go func() {
 				e.fetchScript(s)
 				e.post(func() {
 					e.whenTurn(turn, func() {
+						defer func() { e.scriptsComing-- }()
 						if s.err != nil {
 							e.fireOn(x, "error", false)
 							return
 						}
 						e.running = x
+						e.mute(s)
 						e.run(s.url, s.src)
 						e.running = nil
 						e.fireOn(x, "load", false)

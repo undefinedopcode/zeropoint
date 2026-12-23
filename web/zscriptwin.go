@@ -889,7 +889,7 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 	}
 	e.acc(doc, "documentElement", func(n *dom.Node) any { return of(n).DocumentElement() }, nil)
 	e.acc(doc, "head", func(n *dom.Node) any { return of(n).Head() }, nil)
-	e.acc(doc, "body", func(n *dom.Node) any { return of(n).Body() }, nil)
+	e.acc(doc, "body", func(n *dom.Node) any { return bodyOf(of(n)) }, nil)
 	e.acc(doc, "doctype", func(n *dom.Node) any {
 		// The document's own child (Find matches elements only).
 		for x := of(n).Root.FirstChild; x != nil; x = x.Next {
@@ -1228,7 +1228,7 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		if kind == "" {
 			panic(e.domErr("NotSupportedError", "The provided event type ('"+c.Arg(0).String()+"') is invalid."))
 		}
-		x := &jsEvent{kind: kind}
+		x := &jsEvent{kind: kind, uninit: true}
 		return e.eventObj(x)
 	})
 	e.method(doc, "importNode", func(n *dom.Node, c js.Call) any {
@@ -1364,6 +1364,7 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 	e.setupNamed(wproto)
 	// event: the one whose listener runs; [Replaceable]: set, it's the
 	// window's own.
+	wproto = g // (event is the window's own)
 	wacc("event", func() any { return e.curEvent }, func(v js.Value) { g.Define("event", v, js.Writable|js.Enumerable|js.Configurable) })
 	wacc("innerWidth", func() any { z.frameSized(); return int(z.viewW) }, nil)
 	wacc("innerHeight", func() any { z.frameSized(); return int(z.viewH) }, nil)

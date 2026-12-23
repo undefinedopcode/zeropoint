@@ -186,6 +186,9 @@ func (e *scriptEnv) setupCustomElements() {
 		}
 	}
 	d.AttrChanged = func(n *dom.Node, name, old string, had bool) {
+		if strings.HasPrefix(name, "on") {
+			e.handlerAttr(n, name[2:], had)
+		}
 		if name == "style" && len(e.csp) > 0 {
 			if e.cssom {
 				e.styleSet(n, n.Attr("style"))

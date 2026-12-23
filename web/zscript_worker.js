@@ -12,7 +12,7 @@
   // What a worker has of a window's: the language's own globals, and
   // these.
   var keep = new Set(info.lang.concat([
-    "AbortController", "AbortSignal", "Blob", "BroadcastChannel", "ByteLengthQueuingStrategy", "CloseEvent",
+    "AbortController", "AbortSignal", "Observable", "Subscriber", "Blob", "BroadcastChannel", "ByteLengthQueuingStrategy", "CloseEvent",
     "CountQueuingStrategy", "Crypto", "QuotaExceededError", "CryptoKey", "CustomEvent", "DOMException", "DOMMatrix", "DOMMatrixReadOnly", "DOMPoint",
     "DOMPointReadOnly", "DOMQuad", "DOMRect", "DOMRectReadOnly", "DOMStringList",
     "IDBCursor", "IDBCursorWithValue", "IDBDatabase", "IDBFactory", "IDBIndex", "IDBKeyRange", "IDBObjectStore",
@@ -42,7 +42,11 @@
   var Navigator = g.Navigator;
   var fonts = g.document && g.document.fonts;
   var winProto = Object.getPrototypeOf(g);
-  function handler(k) { return Object.getOwnPropertyDescriptor(winProto, k); }
+  var handlers = {};
+  ["onerror", "onlanguagechange", "onoffline", "ononline", "onrejectionhandled", "onunhandledrejection", "onmessage", "onmessageerror"].forEach(function (k) {
+    handlers[k] = Object.getOwnPropertyDescriptor(g, k) || Object.getOwnPropertyDescriptor(winProto, k);
+  });
+  function handler(k) { return handlers[k]; }
   Object.getOwnPropertyNames(g).forEach(function (k) {
     if (!keep.has(k)) { try { delete g[k]; } catch (e) { host.workerStuck(k); } }
   });

@@ -885,7 +885,7 @@ var b = document.getElementById("b");
 	z.held = 0
 	z.mouse(b, "mouseup", 5, 40, 0, 0)
 	z.mouse(b, "click", 5, 40, 0, 0)
-	want := "ro:100x20/114@5,ro:150x20/164@5,pointerdown:mouse0/1,cap:true,pointerup:mouse0/0,click"
+	want := "ro:100x20/114@5,ro:150x20/164@5,pointerdown:mouse0/1,cap:true,pointerup:mouse0/0,click:mouse0/0"
 	if got := eval(t, z, `log.join() + ",cap:" + b.hasPointerCapture(1)`); got != want+",cap:false" {
 		t.Errorf("got  %s\nwant %s", got, want+",cap:false")
 	}

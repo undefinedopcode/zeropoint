@@ -51,6 +51,15 @@ func (e *scriptEnv) setupSW() {
 	})
 	// hiddenHold(id): a handle to a hidden response, for a Response of it.
 	host.SetOperation("hiddenHold", 0, func(c js.Call) js.Value { return e.hiddenHandle(hiddenByID(c.Arg(0).String())) })
+	host.SetOperation("isPromise", 0, func(c js.Call) js.Value {
+		o := c.Arg(0).Object()
+		if o == nil {
+			return js.False
+		}
+		st, _ := vm.PromiseState(o)
+		return js.Bool(st != "")
+	})
+	host.SetOperation("isTarget", 0, func(c js.Call) js.Value { return js.Bool(e.targetOf(c.Arg(0)) != nil) })
 	// swGone: whether its window's gone (its frame removed)
 	host.SetOperation("swGone", 0, func(c js.Call) js.Value { return js.Bool(e.worker == nil && e.gone()) })
 	host.SetOperation("swHooks", 0, func(c js.Call) js.Value {
@@ -99,6 +108,8 @@ func (e *scriptEnv) setupSW() {
 	e.vm.Global().Set("__host", host.Value())
 	e.vm.MarkBuiltin("urlpattern")
 	e.builtin("urlpattern", scriptURLPatternJS) // (which leaves the host what a static route's pattern is)
+	e.vm.MarkBuiltin("observable")
+	e.builtin("observable", scriptObservableJS)
 	e.vm.MarkBuiltin("sw")
 	e.builtin("sw", scriptSWJS)
 }

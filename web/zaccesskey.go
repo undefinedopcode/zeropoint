@@ -55,7 +55,7 @@ func (z *Zero) accessKeyPressed(e zp.WebKey) bool {
 	if ok, _ := focusable(target); ok {
 		z.scriptFocus(target)
 	}
-	z.scriptClick(target)
+	z.clickOn(target, true)
 	return true
 }
 

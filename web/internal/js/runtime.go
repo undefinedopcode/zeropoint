@@ -33,6 +33,8 @@ type Runtime struct {
 
 // shared is what a runtime's realms have in common.
 type shared struct {
+	holdJobs    bool // HoldJobs
+	holdAll     bool // JobsHeld
 	hookMu      sync.Mutex
 	onInterrupt []func()      // AddInterruptHook's
 	dynamic     *object.Class // NewDynamicObject's
@@ -238,6 +240,7 @@ func (r *Runtime) CompileShared(key, name, src string) (*Program, error) {
 // message the parser's or compiler's alone, its stack where it is.
 func (r *Runtime) compileError(err error) *Exception {
 	msg, at := err.Error(), ""
+	var src func() (string, int, int)
 	var pe *parser.Error
 	var list parser.ErrorList
 	var ce *compiler.SyntaxError
@@ -252,6 +255,7 @@ func (r *Runtime) compileError(err error) *Exception {
 		msg = pe.Message
 		if pe.File != nil {
 			p := pe.File.Position(pe.Offset)
+			src = func() (string, int, int) { return pe.File.Name(), p.Line, p.Column }
 			at = fmt.Sprintf("\n    at %s:%d:%d", pe.File.Name(), p.Line, p.Column)
 		}
 	}
@@ -259,7 +263,7 @@ func (r *Runtime) compileError(err error) *Exception {
 	if at != "" {
 		o.DefineOwnProperty(r.rt.Atoms.InternString("stack"), object.Property{Value: atom.New("SyntaxError: " + msg + at).Value(), Flags: object.Writable | object.Configurable})
 	}
-	return &Exception{val: o.Value(), r: r}
+	return &Exception{val: o.Value(), src: src, r: r}
 }
 
 // RunProgram runs a compiled script, and then the jobs it queued.
@@ -272,6 +276,19 @@ func (r *Runtime) RunProgram(p *Program) (Value, error) {
 		return Undefined, r.exception(err)
 	}
 	return Value(v), nil
+}
+
+// CompileHandler is Compile for the script making an event handler
+// attribute's function, whose code doesn't see the function by its name.
+func (r *Runtime) CompileHandler(name, src string) (*Program, error) {
+	if r.foreign() {
+		return inRealm2(r, func() (*Program, error) { return r.CompileHandler(name, src) })
+	}
+	f, err := r.rt.CompileHandler(name, src)
+	if err != nil {
+		return nil, r.compileError(err)
+	}
+	return &Program{f}, nil
 }
 
 // RunScript compiles and runs a script, and then the jobs it queued.
@@ -395,6 +412,32 @@ func (r *Runtime) SetFinalizationScheduler(schedule func(job func() error)) {
 // print as native code.
 func (r *Runtime) MarkBuiltin(name string) { r.rt.MarkBuiltin(name) }
 
+// IsBuiltin says whether name is a script MarkBuiltin marked.
+func (r *Runtime) IsBuiltin(name string) bool { return r.rt.IsBuiltin(name) }
+
+// HoldJobs says whether a call that throws leaves the promise jobs waiting
+// (for RunJobs, once the exception's been reported, as browsers do) rather
+// than running them before it returns. It returns what it was.
+func (r *Runtime) HoldJobs(on bool) bool {
+	was := r.sh.holdJobs
+	r.sh.holdJobs = on
+	return was
+}
+
+// JobsHeld runs f, whose calls leave all promise jobs waiting.
+func (r *Runtime) JobsHeld(f func()) {
+	was := r.sh.holdAll
+	r.sh.holdAll = true
+	defer func() { r.sh.holdAll = was }()
+	f()
+}
+
+// Running says whether script is.
+func (r *Runtime) Running() bool { return r.rt.Running() }
+
+// ExceptionOf is v as an exception, as if it had been thrown.
+func (r *Runtime) ExceptionOf(v Value) *Exception { return &Exception{val: v.raw(), r: r} }
+
 // NativizeBuiltins makes the builtin scripts' functions on interfaces'
 // prototypes (and their statics, and global functions) as natives are:
 // not constructors, without prototype properties. It's for once the
@@ -421,6 +464,7 @@ type Exception struct {
 	stack       string
 	interrupted bool
 	at          []StackFrame // an interrupt's frames
+	src         func() (string, int, int)
 	r           *Runtime
 }
 
@@ -522,6 +566,16 @@ func (e *Exception) Frames() []StackFrame {
 	return e.r.rt.ErrorFrames(e.val)
 }
 
+// Thrown is where it was thrown (or, a script that didn't parse, where it
+// doesn't): the script's name ("" if that's not known, or eval's code),
+// the line and the column (0 if not known).
+func (e *Exception) Thrown() (file string, line, col int) {
+	if e.src == nil {
+		return "", 0, 0
+	}
+	return e.src()
+}
+
 // Stack is the thrown error's stack ("" if it isn't an error).
 func (e *Exception) Stack() string {
 	if e.stack == "" && e.r != nil {
@@ -535,13 +589,13 @@ func (e *Exception) Stack() string {
 func (r *Runtime) exception(err error) error {
 	var ie *interp.Error
 	if errors.As(err, &ie) {
-		return &Exception{val: ie.Value, interrupted: ie.Interrupted(), at: ie.At(), r: r}
+		return &Exception{val: ie.Value, interrupted: ie.Interrupted(), at: ie.At(), src: ie.Thrown, r: r}
 	}
 	return err
 }
 
 func (r *Runtime) exceptionOf(th *interp.Throw) *Exception {
-	return &Exception{val: th.Value, interrupted: th.Uncatchable(), at: th.At(), r: r}
+	return &Exception{val: th.Value, interrupted: th.Uncatchable(), at: th.At(), src: r.rt.ThrownBy(th), r: r}
 }
 
 // Throw throws v (from a native function: it panics).
@@ -792,12 +846,13 @@ func (r *Runtime) Call(fn Value, this Value, args ...Value) (Value, error) {
 	outer := !r.rt.Running()
 	v, th := r.rt.Call(fn.raw(), this.raw(), raws(args))
 	if th != nil {
-		if outer {
+		ex := r.exceptionOf(th) // (where it was thrown is known till the next one is)
+		if outer && !r.sh.holdJobs && !r.sh.holdAll {
 			r.rt.RunJobs()
 		}
-		return Undefined, r.exceptionOf(th)
+		return Undefined, ex
 	}
-	if outer {
+	if outer && !r.sh.holdAll {
 		if err := r.RunJobs(); err != nil {
 			return Value(v), err
 		}
@@ -816,12 +871,12 @@ func (r *Runtime) Construct(fn Value, args ...Value) (*Object, error) {
 	outer := !r.rt.Running()
 	v, th := r.rt.Construct(fn.raw(), raws(args), nil)
 	if th != nil {
-		if outer {
+		if outer && !r.sh.holdJobs && !r.sh.holdAll {
 			r.rt.RunJobs()
 		}
 		return nil, r.exceptionOf(th)
 	}
-	if outer {
+	if outer && !r.sh.holdAll {
 		if err := r.RunJobs(); err != nil {
 			return (*Object)(object.Of(v)), err
 		}

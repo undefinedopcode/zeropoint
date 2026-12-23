@@ -143,6 +143,7 @@ func syntaxError(at file.Idx, format string, args ...any) {
 }
 
 type analyzer struct {
+	handler bool       // CompileHandler's
 	file    *file.File // the source's
 	classes map[*ast.ClassLiteral]*classInfo
 	// (the next function: a constructor of a class with instance
@@ -659,7 +660,7 @@ func (a *analyzer) function(node ast.Node, name *ast.Identifier, params *ast.Par
 		}
 		a.pattern(s, params.Rest, patAssign)
 	}
-	if ownName && name != nil {
+	if ownName && name != nil && !a.handler {
 		// A named function expression's own name, unless something in
 		// it declares that name.
 		if n := name.Name.String(); s.vars[n] == nil && n != "arguments" {

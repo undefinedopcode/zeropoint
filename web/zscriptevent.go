@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"fmt"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
+	"math"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
@@ -35,6 +36,7 @@ type jsEvent struct {
 	parents              []any // an IndexedDB request's: its transaction, its connection
 	ts                   float64
 	init                 map[string]any // its other fields: clientX, key, detail…
+	uninit               bool           // createEvent's, not initialized yet
 	kind                 string         // its interface: Event, MouseEvent…
 	obj                  *js.Object
 	objEnv               *scriptEnv                // obj's runtime
@@ -172,8 +174,21 @@ func (e *scriptEnv) fire(target any, ev *jsEvent) bool {
 	default:
 		path = append([]any{target}, ev.parents...)
 	}
+	if rel := e.relatedNode(ev); rel != nil && rel != target {
+		// (moving about inside a shadow tree isn't seen outside it)
+		if n, ok := target.(*dom.Node); ok {
+			for i, p := range path {
+				if x, ok := p.(*dom.Node); ok && retarget(rel, x) == retarget(n, x) {
+					path = path[:i]
+					break
+				}
+			}
+			if len(path) == 0 {
+				return !ev.prevented
+			}
+		}
+	}
 	ev.target, ev.dispatching, ev.path = target, true, path
-	ev.stop, ev.stopNow = false, false
 	if _, ok := target.(windowKey); ok && ev.trusted && e.d != nil && e.d.dom != nil {
 		switch ev.typ {
 		case "load", "pageshow", "pagehide", "beforeunload", "unload":
@@ -181,30 +196,77 @@ func (e *scriptEnv) fire(target any, ev *jsEvent) bool {
 		}
 	}
 	obj := e.eventObj(ev)
-	at := func(t any, phase int) {
-		ev.phase = phase
-		e.invoke(t, ev, obj, phase)
+	at := func(i int, capture bool) {
+		t := path[i]
+		switch {
+		case i == 0 || atHost(target, t):
+			ev.phase = 2
+		case capture:
+			ev.phase = 1
+		case !ev.bubbles:
+			return
+		default:
+			ev.phase = 3
+		}
+		e.invoke(t, ev, obj, capture)
 		if !ev.stopNow {
-			e.invokeGuests(t, ev, phase)
+			e.invokeGuests(t, ev, capture)
 		}
 	}
-	for i := len(path) - 1; i > 0 && !ev.stop; i-- {
-		at(path[i], 1)
+	// (one whose tree is a shadow one's, that the event stays in, is no
+	// longer the event's afterwards)
+	hidden := false
+	if n, ok := target.(*dom.Node); ok && !ev.composed {
+		hidden = n.RootOf().IsShadowRoot()
 	}
-	if !ev.stop {
-		at(path[0], 2)
+	for i := len(path) - 1; i >= 0 && !ev.stop; i-- {
+		at(i, true)
 	}
-	if ev.bubbles {
-		for i := 1; i < len(path) && !ev.stop; i++ {
-			at(path[i], 3)
-		}
+	for i := 0; i < len(path) && !ev.stop; i++ {
+		at(i, false)
 	}
 	ev.phase, ev.current, ev.dispatching, ev.path = 0, nil, false, nil
+	ev.stop, ev.stopNow = false, false
 	// Seen from outside afterwards: retargeted to the outermost host.
 	if n, ok := target.(*dom.Node); ok {
 		ev.target = retarget(n, nil)
+		if hidden {
+			ev.target = nil
+		}
+	}
+	if rel := e.relatedNode(ev); rel != nil {
+		// (as the target's: nothing in a shadow tree is let out)
+		if ev.init["relatedTarget"] = any(retarget(rel, nil)); hidden {
+			ev.init["relatedTarget"] = nil
+		}
+	} else if hidden && ev.init["relatedTarget"] != nil {
+		ev.init["relatedTarget"] = nil
 	}
 	return !ev.prevented
+}
+
+// relatedNode is ev's relatedTarget, if that's a node.
+func (e *scriptEnv) relatedNode(ev *jsEvent) *dom.Node {
+	switch v := ev.init["relatedTarget"].(type) {
+	case *dom.Node:
+		return v
+	case js.Value:
+		return e.nodeOf(v)
+	}
+	return nil
+}
+
+// atHost says whether t, on the path of an event at target, is a shadow
+// host target's in the tree of: the event's at its target there too.
+func atHost(target, t any) bool {
+	n, ok := target.(*dom.Node)
+	h, ok2 := t.(*dom.Node)
+	return ok && ok2 && h.Type == dom.ElementNode && n.RootOf().IsShadowRoot() && retarget(n, h) == h
+}
+
+// reinit is what initEvent and its kin do besides.
+func (x *jsEvent) reinit() {
+	x.uninit, x.prevented, x.trusted, x.stop, x.stopNow, x.target = false, false, false, false, false, nil
 }
 
 // composedTypes are the UA's events that cross shadow boundaries.
@@ -278,10 +340,20 @@ func (e *scriptEnv) fireOn(n *dom.Node, typ string, bubbles bool) bool {
 	return e.fire(n, newEvent(typ, bubbles, false))
 }
 
-// invoke calls t's listeners for ev in a phase (1 capturing, 2 at the
-// target, 3 bubbling), then its on<type> handler.
-func (e *scriptEnv) invoke(t any, ev *jsEvent, obj *js.Object, phase int) {
+// invoke calls t's listeners for ev (the capturing ones or the others),
+// its on<type> handler among the latter, where it was first set.
+func (e *scriptEnv) invoke(t any, ev *jsEvent, obj *js.Object, capture bool) {
 	ev.current = t
+	if old := prefixed[ev.typ]; old != "" && ev.trusted && len(e.listeners[t][ev.typ]) == 0 && !e.handled(t, ev.typ) {
+		// (what listens for the old name hears it by that)
+		typ := ev.typ
+		ev.typ = old
+		defer func() { ev.typ = typ }()
+	}
+	on := ev.typ // (its handler's name)
+	if strings.HasPrefix(on, "webkit") {
+		on = prefixedHandlers[on]
+	}
 	if ev.trusted && ev.typ == "wheel" && len(e.listeners[t]["wheel"]) == 0 && !e.handles(t, "wheel") {
 		// (what listens for the old name hears it by that)
 		ev.typ = "mousewheel"
@@ -291,79 +363,284 @@ func (e *scriptEnv) invoke(t any, ev *jsEvent, obj *js.Object, phase int) {
 	if o, ok := t.(*js.Object); ok {
 		this = o.Value()
 	}
+	// (window.event, while each runs: not what's in a shadow tree)
+	cur := obj.Value()
+	if n, ok := t.(*dom.Node); ok && n.RootOf().IsShadowRoot() {
+		cur = js.Undefined
+	}
+	call := func(fn js.Value, args ...js.Value) js.Value {
+		// (in its own window: that one's window.event, and errors)
+		x := e.ownerOf(fn)
+		x.calls++
+		prev := x.curEvent
+		x.curEvent = cur
+		defer func() { x.curEvent = prev }()
+		return x.call(fn, this, args...)
+	}
 	// (the listeners as they were when the event got here: a handler
 	// set by one of them, or by a promise one settled, waits for the
 	// next event)
-	// (looked up once: an attribute's is compiled, and CSP told, each time)
-	h0 := js.Undefined
-	if phase != 1 {
-		h0 = e.handler(t, ev.typ)
+	// (an attribute's compiled only as its turn comes)
+	due, at := !capture && e.handled(t, on), 0
+	if due {
+		var ok bool
+		if at, ok = e.handlerSeq[t][on]; !ok {
+			if _, isWin := t.(windowKey); isWin {
+				at = math.MaxInt // (its body's attribute: parsed after most)
+			}
+		}
 	}
-	ls := e.listeners[t][ev.typ]
-	if len(ls) > 0 {
+	handle := func() {
+		due = false
+		h := e.handler(t, on)
+		if !h.IsFunction() || e.deaf(ev, h) {
+			return
+		}
+		if _, isWin := t.(windowKey); isWin && ev.typ == "error" && ev.kind == "ErrorEvent" {
+			// (onerror's own way: true cancels)
+			r := call(h, obj.Get("message"), obj.Get("filename"), obj.Get("lineno"), obj.Get("colno"), obj.Get("error"))
+			if b, ok := r.AsBool(); ok && b && ev.cancelable {
+				ev.prevented = true
+			}
+			return
+		}
+		r := call(h, obj.Value())
+		// (a handler returning false cancels; not Export: what it returns
+		// may be a window, whose graph Export would walk)
+		if b, ok := r.AsBool(); ok && !b && ev.typ != "beforeunload" && ev.cancelable {
+			ev.prevented = true
+		}
+	}
+	if ls := e.listeners[t][ev.typ]; len(ls) > 0 {
 		for _, l := range append([]*listener(nil), ls...) {
-			if l.removed || phase == 1 && !l.capture || phase == 3 && l.capture {
+			if l.capture != capture {
+				continue
+			}
+			if due && l.seq > at {
+				handle()
+				if ev.stopNow {
+					return
+				}
+			}
+			if l.removed || e.deaf(ev, l.fn) {
 				continue
 			}
 			if l.once {
 				e.removeListener(t, ev.typ, l.fn, l.capture)
 			}
-			e.calls++
-			prev := e.curEvent
-			e.curEvent = obj.Value() // (window.event, while it runs)
 			ev.passive = l.passive
-			e.call(l.fn, this, obj.Value())
+			call(l.fn, obj.Value())
 			ev.passive = false
-			e.curEvent = prev
 			if ev.stopNow {
 				return
 			}
 		}
 	}
-	if phase == 1 {
-		return
+	if due {
+		handle()
 	}
-	h := h0
-	if p, ok := e.handlers[t][ev.typ]; ok && !h0.IsUndefined() {
-		h = p // (set since: the new one runs)
+}
+
+// prefixed are the old names trusted events have where only those are
+// listened for; prefixedHandlers, those names' on<type>s.
+var (
+	prefixed = map[string]string{"animationstart": "webkitAnimationStart", "animationend": "webkitAnimationEnd",
+		"animationiteration": "webkitAnimationIteration", "transitionend": "webkitTransitionEnd"}
+	prefixedHandlers = map[string]string{"webkitAnimationStart": "webkitanimationstart", "webkitAnimationEnd": "webkitanimationend",
+		"webkitAnimationIteration": "webkitanimationiteration", "webkitTransitionEnd": "webkittransitionend"}
+)
+
+// deaf says whether fn, listening for ev, isn't to hear it: its window,
+// or this one, has gone (a frame that was taken out).
+func (e *scriptEnv) deaf(ev *jsEvent, fn js.Value) bool {
+	if e.worker != nil {
+		return false
 	}
-	if !h.IsUndefined() && !h.IsNull() {
-		e.calls++
-		prev := e.curEvent
-		e.curEvent = obj.Value()
-		r := e.call(h, this, obj.Value())
-		e.curEvent = prev
-		// (a handler returning false cancels; not Export: what it returns
-		// may be a window, whose graph Export would walk)
-		if b, ok := r.AsBool(); ok && !b && ev.typ != "beforeunload" {
-			if ev.cancelable {
-				ev.prevented = true
+	if ev.trusted {
+		switch ev.typ {
+		case "beforeunload", "pagehide", "unload", "visibilitychange":
+			return false // (its going)
+		}
+	}
+	if e.z.host != nil && e.gone() {
+		return true
+	}
+	if o := fn.Object(); o != nil {
+		if r, ok := e.vm.RealmOf(o); ok && r != e.vm {
+			x := e.agent.envs[r.Realm()]
+			return x == nil || x.worker == nil && x.z.host != nil && x.gone()
+		}
+	}
+	return false
+}
+
+// ownerOf is the runtime of the window fn was made in: e's, if that's not
+// known.
+func (e *scriptEnv) ownerOf(fn js.Value) *scriptEnv {
+	if o := fn.Object(); o != nil && e.worker == nil && len(e.agent.envs) > 1 {
+		if r, ok := e.vm.RealmOf(o); ok && r != e.vm {
+			if x := e.agent.envs[r.Realm()]; x != nil && !x.closed {
+				return x
 			}
 		}
+	}
+	return e
+}
+
+// windowBody says whether n is a <body> or <frameset>, whose handlers for
+// windowsEvents are its window's.
+func windowBody(n *dom.Node, typ string) bool {
+	return n != nil && n.Type == dom.ElementNode && (n.Is(bodyAtom) || n.Is(atom.Frameset)) && isWindowEvent(typ)
+}
+
+// bodyOf is document.body: the first <body> or <frameset>.
+func bodyOf(d *dom.Document) *dom.Node {
+	if h := d.DocumentElement(); h != nil {
+		for c := h.FirstChild; c != nil; c = c.Next {
+			if c.Is(bodyAtom) || c.Is(atom.Frameset) {
+				return c
+			}
+		}
+	}
+	return nil
+}
+
+// winOf is the window of the document n is in, nil if that has none (one
+// DOMParser made, a template's).
+func (e *scriptEnv) winOf(n *dom.Node) *scriptEnv {
+	d := n.Doc()
+	if d == nil || d == e.d.dom {
+		return e
+	}
+	return e.docOwner(d)
+}
+
+// setHandler sets t's on<type> handler to v, an object or null.
+func (e *scriptEnv) setHandler(t any, typ string, v js.Value) {
+	if e.handlers[t] == nil {
+		e.handlers[t] = map[string]js.Value{}
+	}
+	if _, isWin := t.(windowKey); isWin && e.worker == nil {
+		if bodyOf(e.d.dom) == nil {
+			if e.preBody == nil {
+				e.preBody = map[string]bool{}
+			}
+			e.preBody[typ] = true
+		} else {
+			delete(e.preBody, typ)
+		}
+	}
+	if v.Object() == nil {
+		e.handlers[t][typ] = js.Null
+		delete(e.handlerSeq[t], typ)
+		return
+	}
+	if !e.handled(t, typ) {
+		e.placeHandler(t, typ)
+	}
+	if _, had := e.handlers[t][typ]; !had {
+		e.types[typ]++
+	}
+	e.handlers[t][typ] = v
+	e.noteTarget(t)
+}
+
+// handled says whether t has an on<type> handler (one that compiles or
+// not).
+func (e *scriptEnv) handled(t any, typ string) bool {
+	if h, ok := e.handlers[t][typ]; ok {
+		return !h.IsNull()
+	}
+	if _, isWin := t.(windowKey); isWin {
+		if e.worker != nil {
+			return false
+		}
+		b := bodyOf(e.d.dom)
+		return e.winAttrs[typ] != nil || b != nil && isWindowEvent(typ) && b.HasAttr("on"+typ)
+	}
+	n, ok := t.(*dom.Node)
+	return ok && n.Type == dom.ElementNode && n.HasAttr("on"+typ)
+}
+
+// placeHandler puts t's on<type> handler after the listeners it has.
+func (e *scriptEnv) placeHandler(t any, typ string) {
+	if e.handlerSeq == nil {
+		e.handlerSeq = map[any]map[string]int{}
+	}
+	if e.handlerSeq[t] == nil {
+		e.handlerSeq[t] = map[string]int{}
+	}
+	e.seq++
+	e.handlerSeq[t][typ] = e.seq
+}
+
+// handlerAttr is told an on<type> attribute was set or removed: what it
+// says is the handler now, whatever a property said.
+func (e *scriptEnv) handlerAttr(n *dom.Node, typ string, had bool) {
+	var t any = n
+	has := n.HasAttr("on" + typ)
+	if windowBody(n, typ) {
+		o := e.winOf(n)
+		if o == nil {
+			return
+		}
+		e, t = o, windowKey{}
+		if e.winAttrs == nil {
+			e.winAttrs = map[string]*dom.Node{}
+		}
+		if h, ok := e.handlers[t][typ]; ok && h.IsNull() || !ok && !had && e.winAttrs[typ] == nil {
+			e.placeHandler(t, typ)
+		}
+		if has {
+			e.winAttrs[typ] = n
+		} else {
+			delete(e.winAttrs, typ)
+		}
+		delete(e.preBody, typ)
+	} else if h, ok := e.handlers[t][typ]; has && (ok && h.IsNull() || !ok && !had) {
+		e.placeHandler(t, typ)
+	}
+	if !has {
+		delete(e.handlerSeq[t], typ)
+	}
+	for _, x := range e.agent.envs {
+		if _, isWin := t.(windowKey); !isWin || x == e {
+			delete(x.handlers[t], typ)
+		}
+		delete(x.attrFns[n], typ)
 	}
 }
 
 // handler is t's on<type> handler: the property set, else the attribute
-// compiled.
+// compiled (null if it doesn't compile; undefined if there's neither).
 func (e *scriptEnv) handler(t any, typ string) js.Value {
-	if h, ok := e.handlers[t][typ]; ok {
-		return h
-	}
-	n, ok := t.(*dom.Node)
-	if !ok || n.Type != dom.ElementNode {
-		if n != nil && n.Type == dom.DocumentNode {
-			return js.Undefined
-		}
-		if _, isWin := t.(windowKey); isWin {
+	h, ok := e.handlers[t][typ]
+	n, isNode := t.(*dom.Node)
+	if !isNode {
+		if _, isWin := t.(windowKey); isWin && e.worker == nil && isWindowEvent(typ) {
 			// <body onload=…> is the window's.
-			if b := e.d.dom.Body(); b != nil && isWindowEvent(typ) {
+			b, pre := e.winAttrs[typ], false
+			if b == nil {
+				b, pre = bodyOf(e.d.dom), e.preBody[typ]
+			}
+			if b != nil && b.HasAttr("on"+typ) && (!ok || pre) {
+				if ok { // (parsed since the property was set)
+					delete(e.handlers[t], typ)
+					delete(e.preBody, typ)
+				}
 				return e.attrHandler(b, typ)
 			}
 		}
+		if ok {
+			return h
+		}
 		return js.Undefined
 	}
-	if n.Is(bodyAtom) && isWindowEvent(typ) {
-		return js.Undefined // the window has it
+	if ok {
+		return h
+	}
+	if n.Type != dom.ElementNode || windowBody(n, typ) {
+		return js.Undefined
 	}
 	return e.attrHandler(n, typ)
 }
@@ -376,6 +653,16 @@ func (e *scriptEnv) attrHandler(n *dom.Node, typ string) js.Value {
 	src, ok := attrValue(n, "on"+typ)
 	if !ok {
 		return js.Undefined
+	}
+	win := e.winOf(n)
+	if typ == "readystatechange" || typ == "visibilitychange" {
+		return js.Undefined // (the document's alone)
+	}
+	if win != nil && win != e && !win.closed {
+		return win.attrHandler(n, typ) // (a function of its document's window)
+	}
+	if e.inTemplate(n) || win == nil || win.z.host != nil && win.gone() {
+		return js.Undefined // (no script runs in a document with no window)
 	}
 	if !e.cspAttrOK(n, src) {
 		return js.Undefined
@@ -398,22 +685,31 @@ func (e *scriptEnv) attrHandler(n *dom.Node, typ string) js.Value {
 	}
 	scopes = append(scopes, e.elementScope(n))
 	head += ",$zpE){"
-	body += "with($zpE)return function(event){\n" + src + "\n}})"
-	var fn js.Value
+	params := "event"
+	if typ == "error" && windowBody(n, typ) {
+		params = "event, source, lineno, colno, error" // (the window's)
+	}
+	body += "with($zpE)return function on" + typ + "(" + params + ") {\n" + src + "\n}})"
+	if e.attrFns == nil {
+		e.attrFns = map[*dom.Node]map[string]attrFn{}
+	}
+	if e.attrFns[n] == nil {
+		e.attrFns[n] = map[string]attrFn{}
+	}
+	fn := js.Null
+	e.attrFns[n][typ] = attrFn{src, fn} // (it not compiling is told once)
 	e.guard("an on"+typ+" attribute", func() error {
-		mk, err := e.vm.RunScript("", head+body)
+		p, err := e.vm.CompileHandler("", head+body)
+		if err != nil {
+			return err
+		}
+		mk, err := e.vm.RunProgram(p)
 		if err != nil {
 			return err
 		}
 		call, _ := assertFunction(mk)
 		fn, err = call(js.Undefined, scopes...)
 		if err == nil {
-			if e.attrFns == nil {
-				e.attrFns = map[*dom.Node]map[string]attrFn{}
-			}
-			if e.attrFns[n] == nil {
-				e.attrFns[n] = map[string]attrFn{}
-			}
 			e.attrFns[n][typ] = attrFn{src, fn}
 		}
 		return err
@@ -458,11 +754,7 @@ func attrValue(n *dom.Node, name string) (string, bool) {
 }
 
 func isWindowEvent(typ string) bool {
-	switch typ {
-	case "load", "unload", "beforeunload", "resize", "scroll", "hashchange", "popstate", "pageshow", "pagehide":
-		return true
-	}
-	return false
+	return windowTypes[typ]
 }
 
 func (e *scriptEnv) addListener(t any, typ string, fn js.Value, capture, once, passive bool) {
@@ -477,10 +769,12 @@ func (e *scriptEnv) addListener(t any, typ string, fn js.Value, capture, once, p
 			return
 		}
 	}
-	e.listeners[t][typ] = append(e.listeners[t][typ], &listener{fn: fn, capture: capture, once: once, passive: passive})
+	e.listeners[t][typ] = append(e.listeners[t][typ], &listener{fn: fn, capture: capture, once: once, passive: passive, seq: e.nextSeq()})
 	e.types[typ]++
 	e.noteTarget(t)
 }
+
+func (e *scriptEnv) nextSeq() int { e.seq++; return e.seq }
 
 func (e *scriptEnv) removeListener(t any, typ string, fn js.Value, capture bool) {
 	ls := e.listeners[t][typ]
@@ -509,6 +803,9 @@ func listenerOpts(v js.Value) (capture, once bool) {
 // needn't make events nobody hears, a pointer's moves say).
 func (e *scriptEnv) wants(typ string) bool {
 	if e.types[typ] > 0 || e.guestsWant(typ) {
+		return true
+	}
+	if old := prefixed[typ]; old != "" && (e.wants(old) || e.wants(prefixedHandlers[old])) {
 		return true
 	}
 	// The on<type> attributes in the page, found again when it changes.
@@ -576,7 +873,7 @@ func (e *scriptEnv) setupEvents(target *js.Object) {
 		x := eventOf(c.This)
 		return vm.ToValue(x == nil || !x.prevented)
 	}).Object(), vm.ToValue(func(c js.Call) js.Value {
-		if x := eventOf(c.This); x != nil && !c.Arg(0).Truthy() && x.cancelable {
+		if x := eventOf(c.This); x != nil && !c.Arg(0).Truthy() && x.cancelable && !x.passive {
 			x.prevented = true
 		}
 		return js.Undefined
@@ -622,6 +919,7 @@ func (e *scriptEnv) setupEvents(target *js.Object) {
 	method(ev, "initEvent", func(x *jsEvent, c js.Call) js.Value {
 		if !x.dispatching {
 			x.typ, x.bubbles, x.cancelable = c.Arg(0).String(), c.Arg(1).Truthy(), c.Arg(2).Truthy()
+			x.reinit()
 		}
 		return js.Undefined
 	})
@@ -683,15 +981,15 @@ func (e *scriptEnv) setupEvents(target *js.Object) {
 			if o := c.Arg(2).Object(); o != nil {
 				if sv := o.Get("signal"); !sv.IsUndefined() {
 					sig := sv.Object()
-					if sig == nil || sig.Get("aborted").IsUndefined() {
+					if sig == nil || e.agent.privs["abort"] == nil || !sig.GetProperty(e.agent.privs["abort"].Value(), sv).Truthy() {
 						panic(vm.TypeError("Failed to execute 'addEventListener' on 'EventTarget': Failed to read the 'signal' property from 'AddEventListenerOptions': Failed to convert value to 'AbortSignal'."))
 					}
 					if sig.Get("aborted").Truthy() {
 						return js.Undefined
 					}
-					if st := e.targetOf(sv); st != nil && !fn.IsNull() && !fn.IsUndefined() {
+					if !fn.IsNull() && !fn.IsUndefined() {
 						// (aborted, it's taken out)
-						e.addListener(st, "abort", vm.ToValue(func() { e.removeListener(t, typ, fn, capture) }), false, true, false)
+						e.call(e.onAbortFn, js.Undefined, sv, vm.ToValue(func() { e.removeListener(t, typ, fn, capture) }))
 					}
 				}
 			}
@@ -715,10 +1013,28 @@ func (e *scriptEnv) setupEvents(target *js.Object) {
 	target.SetOperation("dispatchEvent", 0, func(c js.Call) js.Value {
 		x := eventOf(c.Arg(0))
 		t := e.targetOf(c.This)
-		if x == nil || t == nil || x.dispatching {
+		if x == nil || t == nil {
 			panic(vm.TypeError("parameter 1 is not of type 'Event'."))
 		}
-		x.prevented, x.trusted = false, false
+		if x.uninit {
+			panic(e.domErr("InvalidStateError", "The event provided is uninitialized."))
+		}
+		if x.dispatching {
+			panic(e.domErr("InvalidStateError", "The event is already being dispatched."))
+		}
+		x.trusted = false
+		n, ok := t.(*dom.Node)
+		if ok && x.typ == "click" && (x.kind == "MouseEvent" || x.kind == "PointerEvent") && n.Type == dom.ElementNode && (x.bubbles || activates(n)) {
+			// (a script's own click does what a click does)
+			if o := e.winOf(n); o != nil && !o.gone() {
+				on := activated(n)
+				ok, done := o.z.clickThen(n, func() bool { return e.fire(t, x) })
+				if ok && !done && on != nil {
+					o.z.activate(on)
+				}
+				return vm.ToValue(ok)
+			}
+		}
 		return vm.ToValue(e.fire(t, x))
 	})
 	// The on<type> properties are the interfaces' that have them
@@ -730,7 +1046,7 @@ func (e *scriptEnv) setupEvents(target *js.Object) {
 // events: HTMLElement, SVGElement, Document and Window have on<type>
 // properties for them (Window's own and the body's too).
 const globalHandlers = `abort animationcancel animationend animationiteration animationstart auxclick beforeinput beforematch
-	beforetoggle blur cancel canplay canplaythrough change click close contextlost contextmenu contextrestored
+	beforetoggle blur cancel canplay canplaythrough change click close command contextlost contextmenu contextrestored
 	cuechange dblclick drag dragend dragenter dragleave dragover dragstart drop durationchange emptied
 	ended error focus formdata gotpointercapture input invalid keydown keypress keyup load loadeddata
 	loadedmetadata loadstart lostpointercapture mousedown mouseenter mouseleave mousemove mouseout mouseover
@@ -739,6 +1055,21 @@ const globalHandlers = `abort animationcancel animationend animationiteration an
 	seeked seeking select selectionchange selectstart slotchange stalled submit suspend timeupdate toggle
 	transitioncancel transitionend transitionrun transitionstart volumechange waiting webkitanimationend
 	webkitanimationiteration webkitanimationstart webkittransitionend wheel`
+
+// windowTypes is bodyHandlers, as a set.
+var windowTypes = func() map[string]bool {
+	m := map[string]bool{}
+	for _, t := range strings.Fields(bodyHandlers) {
+		m[t] = true
+	}
+	return m
+}()
+
+// bodyHandlers are the events <body>'s and <frameset>'s on<type>s are the
+// window's for.
+const bodyHandlers = `blur error focus load resize scroll afterprint beforeprint beforeunload hashchange languagechange
+	message messageerror offline online pagehide pageshow popstate rejectionhandled storage unhandledrejection unload
+	gamepadconnected gamepaddisconnected`
 
 // elementHandlers are DocumentAndElementEventHandlers' (not windows').
 const elementHandlers = "copy cut paste"
@@ -756,31 +1087,17 @@ func (e *scriptEnv) handlerProps(proto *js.Object, types ...string) {
 		for _, typ := range strings.Fields(list) {
 			typ := typ
 			proto.DefineAccessor("on"+typ, vm.ToValue(func(c js.Call) js.Value {
-				t := e.targetOf(c.This)
-				if h, ok := e.handlers[t][typ]; ok {
-					return h
+				t, e := e.handlerTarget(c.This, typ)
+				if t == nil {
+					return js.Null
 				}
 				if h := e.handler(t, typ); !h.IsUndefined() {
 					return h
 				}
 				return js.Null
 			}).Object(), vm.ToValue(func(c js.Call) js.Value {
-				t := e.targetOf(c.This)
-				if t == nil {
-					return js.Undefined
-				}
-				if e.handlers[t] == nil {
-					e.handlers[t] = map[string]js.Value{}
-				}
-				v := c.Arg(0)
-				if _, ok := assertFunction(v); ok {
-					if _, had := e.handlers[t][typ]; !had {
-						e.types[typ]++
-					}
-					e.handlers[t][typ] = v
-					e.noteTarget(t)
-				} else {
-					e.handlers[t][typ] = js.Null
+				if t, e := e.handlerTarget(c.This, typ); t != nil {
+					e.setHandler(t, typ, c.Arg(0))
 				}
 				return js.Undefined
 			}).Object(), js.Enumerable|js.Configurable)
@@ -914,4 +1231,17 @@ func describeNode(n *dom.Node) string {
 		s += fmt.Sprintf(" %q", t)
 	}
 	return s
+}
+
+// handlerTarget is what this's on<type> is the handler of, and whose
+// runtime has it: a <body>'s may be its window's (nil if it has none).
+func (e *scriptEnv) handlerTarget(this js.Value, typ string) (any, *scriptEnv) {
+	t := e.targetOf(this)
+	if n, ok := t.(*dom.Node); ok && windowBody(n, typ) {
+		if o := e.winOf(n); o != nil {
+			return windowKey{}, o
+		}
+		return nil, e
+	}
+	return t, e
 }

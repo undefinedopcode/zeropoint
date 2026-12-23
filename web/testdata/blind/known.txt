@@ -4,7 +4,6 @@ api.compressionStream.formats
 api.documentPiP.present
 api.imageDecoder
 api.misc.present
-api.observable
 api.performance.observer
 api.permissions.query
 api.speculationRules.present

@@ -346,24 +346,11 @@ func (z *Zero) scriptFocus(n *dom.Node) {
 	}
 }
 
-// scriptClick is element.click(): the event, then what a click does.
-func (z *Zero) scriptClick(n *dom.Node) {
-	e := z.js // (a frame's first document runs before it's laid out)
-	if e == nil || e.closed || n.Doc() != e.d.dom || e.clicking[n] {
-		return
-	}
-	e.clicking[n] = true
-	defer delete(e.clicking, n)
-	ev := &jsEvent{typ: "click", kind: "MouseEvent", bubbles: true, cancelable: true, composed: true,
-		init: map[string]any{"button": 0, "detail": 1}}
-	if !e.fire(n, ev) {
-		return
-	}
-	z.activate(n)
-}
-
 // activate does what clicking n does when no script prevents it.
 func (z *Zero) activate(n *dom.Node) {
+	if n.HasAttr("disabled") && (n.Is(atom.Button) || n.Is(atom.Input)) {
+		return
+	}
 	z.formFresh(n)
 	// Up the event path: out of shadow trees to their hosts.
 	for x := n; x != nil && (x.Type == dom.ElementNode || x.IsShadowRoot()); x = eventParent(x, nil, true) {
@@ -545,7 +532,12 @@ func (z *Zero) mouse(n *dom.Node, typ string, x, y float32, button zp.MouseButto
 			return true // its mouse events are withheld; defaults go ahead
 		}
 	}
-	return e.uiEvent(n, "MouseEvent", typ, bubbles, bubbles, init)
+	kind := "MouseEvent"
+	switch typ {
+	case "click", "auxclick", "contextmenu":
+		kind, init["pointerId"], init["pointerType"] = "PointerEvent", 1, "mouse"
+	}
+	return e.uiEvent(n, kind, typ, bubbles, bubbles, init)
 }
 
 // pointerTypes are the pointer events that go before mouse events.
@@ -698,11 +690,12 @@ func (z *Zero) fieldChanged(f *zfield) {
 		return
 	}
 	validityChanged(f.n)
-	e.uiEvent(f.n, "InputEvent", "input", true, false, map[string]any{"inputType": "insertText", "data": nil})
 	switch f.kind {
 	case fieldText, fieldPassword, fieldTextArea:
+		e.uiEvent(f.n, "InputEvent", "input", true, false, map[string]any{"inputType": "insertText", "data": nil})
 		e.edited[f.n] = true
 	default:
+		e.uiEvent(f.n, "Event", "input", true, false, nil)
 		e.uiEvent(f.n, "Event", "change", true, false, nil)
 	}
 }

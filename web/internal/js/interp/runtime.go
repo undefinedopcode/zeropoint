@@ -8,6 +8,7 @@ package interp
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -229,6 +230,8 @@ type Runtime struct {
 	stackGet, stackSet *Function // errors' stack accessors
 	yieldFn            func()
 	throwHook          func(value.Value)
+	thrown             thrownAt // the last throw unwound
+	caught             thrownAt // the last a handler took
 	rejectionTracker   func(value.Value, RejectionOp)
 	compileGuard       func(src string) error // HostEnsureCanCompileStrings (nil: always)
 	finScheduler       func(job func() error)
@@ -390,6 +393,7 @@ type Error struct {
 	msg         string
 	uncatchable bool // an interrupt
 	at          []StackFrame
+	src         thrownAt
 }
 
 // Interrupted reports whether the script was stopped by Interrupt.
@@ -400,12 +404,65 @@ func (e *Error) At() []StackFrame { return e.at }
 
 func (e *Error) Error() string { return e.msg }
 
+// Thrown is where an uncaught exception was thrown: its script's name and
+// the line and column ("" and 0s if that's not known, or code eval made).
+func (e *Error) Thrown() (file string, line, col int) { return e.src.place() }
+
+// ThrownBy is Thrown for th, just out of a run.
+func (rt *Runtime) ThrownBy(th *Throw) func() (file string, line, col int) {
+	if rt.thrown.th != th {
+		return nil
+	}
+	src := rt.thrown
+	return src.place
+}
+
+func (t thrownAt) place() (file string, line, col int) {
+	f := t.f
+	if f == nil || f.File == nil {
+		return "", 0, 0
+	}
+	if f.File.Origin() == "" {
+		file = f.File.Name()
+	}
+	p := f.Position(int(t.pc))
+	return file, p.Line, p.Column
+}
+
+// thrownAt is where a throw was: the code and its pc, in the innermost
+// frame that isn't a builtin script's.
+type thrownAt struct {
+	th *Throw
+	f  *compiler.Func
+	pc int32
+}
+
+// placeThrow notes where th, new, is thrown.
+func (rt *Runtime) placeThrow(th *Throw) {
+	rt.thrown = thrownAt{th: th}
+	for i := len(rt.frames) - 1; i >= 0; i-- {
+		fr := &rt.frames[i]
+		if fr.f.File != nil && rt.builtinFiles[fr.f.File.Name()] {
+			continue
+		}
+		rt.thrown.f, rt.thrown.pc = fr.f, fr.pc-1
+		if len(fr.f.Rethrows) > 0 && slices.Contains(fr.f.Rethrows, fr.pc-1) && rt.caught.th != nil && rt.caught.th.Value == th.Value {
+			rt.thrown.f, rt.thrown.pc = rt.caught.f, rt.caught.pc
+		}
+		return
+	}
+}
+
 // errorOf is th as a Go error.
 func (rt *Runtime) errorOf(th *Throw) error {
 	if th.uncatchable {
 		return &Error{Value: th.Value, msg: "interrupted", uncatchable: true, at: th.at}
 	}
-	return &Error{Value: th.Value, msg: rt.uncaughtText(th.Value)}
+	var src thrownAt
+	if rt.thrown.th == th {
+		src = rt.thrown
+	}
+	return &Error{Value: th.Value, msg: rt.uncaughtText(th.Value), src: src}
 }
 
 // uncaughtText is v as an uncaught exception's message: an error's
@@ -450,6 +507,16 @@ func (rt *Runtime) describe(v value.Value) string {
 // Compile compiles a script for this runtime.
 func (rt *Runtime) Compile(name, src string) (*compiler.Func, error) {
 	f, err := compiler.CompileScript(rt.Atoms, rt, name, src, false)
+	if err == nil {
+		rt.tagRealm(f)
+	}
+	return f, err
+}
+
+// CompileHandler is Compile for the script making an event handler
+// attribute's function (compiler.CompileHandler).
+func (rt *Runtime) CompileHandler(name, src string) (*compiler.Func, error) {
+	f, err := compiler.CompileHandler(rt.Atoms, rt, name, src)
 	if err == nil {
 		rt.tagRealm(f)
 	}
@@ -726,6 +793,9 @@ func (rt *Runtime) sloppyThis(this value.Value) value.Value {
 // pc-1), popping frames that have none, down to entry. It's false if
 // none has one: the frames above entry are gone.
 func (rt *Runtime) unwind(th *Throw, entry int) bool {
+	if rt.thrown.th != th {
+		rt.placeThrow(th)
+	}
 	if rt.throwHook != nil && !th.told && !th.uncatchable {
 		th.told = true
 		rt.throwHook(th.Value)
@@ -738,6 +808,7 @@ func (rt *Runtime) unwind(th *Throw, entry int) bool {
 				if at >= h.Start && at < h.End {
 					rt.stack[int(fr.base)+int(h.Reg)] = th.Value
 					fr.pc = h.Target
+					rt.caught, rt.thrown = rt.thrown, thrownAt{}
 					for ; int32(fr.depth) > h.Depth; fr.depth-- {
 						fr.ctx = fr.ctx.parent
 					}

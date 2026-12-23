@@ -91,11 +91,11 @@
         reject(err);
       }
       var onAbort = function () { stop(signal.reason); };
+      var off = signal ? host.abort.on(signal, onAbort) : null;
       p.cleanup = function () {
         if (timer) g.clearTimeout(timer);
-        if (signal) signal.removeEventListener("abort", onAbort);
+        if (off) off();
       };
-      if (signal) signal.addEventListener("abort", onAbort);
       if (timeout) timer = later(function () { stop(dom("NotAllowedError", "The operation either timed out or was not allowed.")); }, timeout);
       pending.set(id, p);
       start(id);
@@ -331,15 +331,18 @@
   // ------------------------------------------------------------- container --
   class CredentialsContainer { constructor() { if (arguments[0] !== make) illegal(); } }
   var CC = CredentialsContainer.prototype;
+  function badSignal(what, W) {
+    return new TypeError("Failed to execute '" + what + "' on 'CredentialsContainer': Failed to read the 'signal' property from 'Credential" + W + "Options': Failed to convert value to 'AbortSignal'.");
+  }
   // refuse is a rejection with err, a task from now, unless signal
   // aborts first (as browsers' are: the request's settled after it's
   // started).
   function refuse(err, signal) {
     return new P(function (resolve, reject) {
       var onAbort = function () { reject(signal.reason); };
-      if (signal) signal.addEventListener("abort", onAbort, { once: true });
+      var off = signal ? host.abort.on(signal, onAbort) : null;
       later(function () {
-        if (signal) signal.removeEventListener("abort", onAbort);
+        if (off) off();
         reject(err);
       }, 0);
     });
@@ -360,6 +363,7 @@
       options = dict(options, "CredentialRequestOptions");
       var mediation = oneOf(options.mediation, ["silent", "optional", "conditional", "required"], "optional");
       var signal = options.signal;
+      if (signal !== undefined && !host.abort.of(signal)) return P.reject(badSignal("get", "Request"));
       if (signal && signal.aborted) return P.reject(signal.reason);
       if (kindsOf(options) !== 1) return refuse(dom("NotSupportedError", "Failed to execute 'get' on 'CredentialsContainer': Only exactly one of 'password', 'federated', and 'publicKey' (or another kind) is supported."), signal);
       if (options.password && opaque()) throw dom("SecurityError", "Failed to execute 'get' on 'CredentialsContainer': The document's origin is opaque.");
@@ -396,6 +400,7 @@
     try {
       st(this, "container");
       options = dict(options, "CredentialCreationOptions");
+      if (options.signal !== undefined && !host.abort.of(options.signal)) return P.reject(badSignal("create", "Creation"));
       if (options.signal && options.signal.aborted) return P.reject(options.signal.reason);
       var kinds = ["password", "federated", "publicKey"].filter(function (k) { return options[k] !== undefined; });
       if (kinds.length !== 1) return refuse(dom("NotSupportedError", "Failed to execute 'create' on 'CredentialsContainer': Exactly one credential type is needed."), options.signal);

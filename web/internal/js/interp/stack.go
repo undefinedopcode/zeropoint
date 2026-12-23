@@ -532,3 +532,6 @@ func (rt *Runtime) nativeFnName() string {
 	}
 	return ""
 }
+
+// IsBuiltin says whether name is a script MarkBuiltin marked.
+func (rt *Runtime) IsBuiltin(name string) bool { return rt.builtinFiles[name] }

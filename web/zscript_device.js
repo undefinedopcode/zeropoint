@@ -112,6 +112,7 @@
       if (steal && ifAvailable) return Promise.reject(err("request", "NotSupportedError", "The 'steal' and 'ifAvailable' options cannot be used together."));
       if (steal && mode !== "exclusive") return Promise.reject(err("request", "NotSupportedError", "The 'steal' option may only be used with 'exclusive' locks."));
       if (signal != null && (steal || ifAvailable)) return Promise.reject(err("request", "NotSupportedError", "The 'signal' option may not be used with the 'steal' or 'ifAvailable' options."));
+      if (signal != null && !host.abort.of(signal)) return Promise.reject(new TypeError("Failed to execute 'request' on 'LockManager': Failed to read the 'signal' property from 'LockOptions': Failed to convert value to 'AbortSignal'."));
       if (signal != null && signal.aborted) return Promise.reject(signal.reason);
       return new Promise(function (resolve, reject) {
         var r = { name: name, mode: mode, cb: cb, resolve: resolve, reject: reject };
@@ -134,7 +135,7 @@
           }, 0);
           return;
         }
-        if (signal != null) signal.addEventListener("abort", function () {
+        if (signal != null) host.abort.on(signal, function () {
           var i = queue.indexOf(r);
           if (i >= 0) { queue.splice(i, 1); reject(signal.reason); }
         });

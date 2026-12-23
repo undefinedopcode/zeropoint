@@ -278,20 +278,21 @@ func (e *scriptEnv) toOwner(f func(o *scriptEnv)) {
 // script didn't catch (an ErrorEvent at self), and, if that doesn't
 // handle it, the Worker object in its owner.
 func (e *scriptEnv) workerUncaught(err error) {
-	if e.inUncaught || e.selfErrFn.IsUndefined() {
+	if ex, ok := err.(*js.Exception); ok {
+		file, line, col := thrownAt(ex)
+		e.workerUncaughtAt(ex, file, line, col)
 		return
 	}
-	msg, file, line, col := err.Error(), "", 0, 0
-	var thrown js.Value = js.Undefined
-	if ex, ok := err.(*js.Exception); ok {
-		thrown = ex.Value()
-		msg = consoleString(thrown)
-		for _, f := range ex.Frames() {
-			if n := f.File; n != "" && n != "<native>" && n != "prelude" && n != "worker" {
-				file, line, col = n, f.Line, f.Col
-				break
-			}
-		}
+	e.workerTell(err.Error(), "", 0, 0, js.Undefined)
+}
+
+func (e *scriptEnv) workerUncaughtAt(ex *js.Exception, file string, line, col int) {
+	e.workerTell(e.thrownText(ex.Value()), e.errorFile(file), line, col, ex.Value())
+}
+
+func (e *scriptEnv) workerTell(msg, file string, line, col int, thrown js.Value) {
+	if e.inUncaught || e.selfErrFn.IsUndefined() {
+		return
 	}
 	if i := strings.IndexByte(msg, '\n'); i >= 0 {
 		msg = msg[:i]
@@ -300,9 +301,10 @@ func (e *scriptEnv) workerUncaught(err error) {
 		msg = rest // a compile error says its kind twice
 	}
 	msg = "Uncaught " + msg
-	e.inUncaught = true
-	handled := e.call(e.selfErrFn, js.Undefined, e.vm.ToValue(msg), e.vm.ToValue(file), e.vm.ToValue(line), e.vm.ToValue(col), thrown).Truthy()
-	e.inUncaught = false
+	handled := false
+	e.reporting(func() {
+		handled = e.call(e.selfErrFn, js.Undefined, e.vm.ToValue(msg), e.vm.ToValue(file), e.vm.ToValue(line), e.vm.ToValue(col), thrown).Truthy()
+	})
 	if handled || e.worker.shared || e.worker.service {
 		return // (a shared worker's go to the console only)
 	}

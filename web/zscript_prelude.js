@@ -29,6 +29,7 @@
   }
   // The prelude's own state on its objects: private symbols, never
   // among the objects' keys (a page would see "_list" and the like).
+  var $$ab = host.priv("abort"), $$ctl = host.priv("controller");
   var mediaSourceURL = null, mediaSourceRevoke = null; // (MediaSource's object URLs)
   var $$apply = host.priv("apply"), $$base = host.priv("base"), $$body = host.priv("body"), $$buf = host.priv("buf"), $$cb = host.priv("cb"), $$changed = host.priv("changed"), $$closed = host.priv("closed"), $$contents = host.priv("contents"), $$disabled = host.priv("disabled"), $$fire = host.priv("fire"), $$flush = host.priv("flush"), $$frames = host.priv("frames"), $$gen = host.priv("gen"), $$h = host.priv("h"), $$headers = host.priv("headers"), $$href = host.priv("href"), $$list = host.priv("list"), $$map = host.priv("map"), $$method = host.priv("method"), $$mime = host.priv("mime"), $$onmessage = host.priv("onmessage"), $$other = host.priv("other"), $$owner = host.priv("owner"), $$query = host.priv("query"), $$queue = host.priv("queue"), $$rej = host.priv("rej"), $$replace = host.priv("replace"), $$reply = host.priv("reply"), $$res = host.priv("res"), $$reset = host.priv("reset"), $$resolve = host.priv("resolve"), $$scheduled = host.priv("scheduled"), $$search = host.priv("search"), $$sent = host.priv("sent"), $$special = host.priv("special"), $$started = host.priv("started"), $$state = host.priv("state"), $$sync = host.priv("sync"), $$take = host.priv("take"), $$targets = host.priv("targets"), $$text = host.priv("text"), $$timing = host.priv("timing"), $$url = host.priv("url"), $$stream = host.priv("stream"), $$used = host.priv("used"), $$none = host.priv("none");
 
@@ -53,9 +54,10 @@
   }
 
   // ------------------------------------------------------- microtasks --
+  var microtask = Promise.prototype.then, settled = Promise.resolve();
   def(g, "queueMicrotask", function queueMicrotask(f) {
-    if (typeof f !== "function") throw new TypeError("parameter 1 is not of type 'Function'.");
-    Promise.resolve().then(f);
+    if (typeof f !== "function") throw new TypeError("Failed to execute 'queueMicrotask' on 'Window': parameter 1 is not of type 'Function'.");
+    microtask.call(settled, host.callback ? function () { host.callback(f); } : f);
   });
   // (an idle period of 50 ms at most, from when the callback runs)
   function IdleDeadline() { throw new TypeError("Illegal constructor"); }
@@ -75,7 +77,14 @@
     }, 1);
   });
   def(g, "cancelIdleCallback", function (id) { g.clearTimeout(id); });
-  def(g, "reportError", function (err) {
+  if (host.errorHook) host.errorHook(function (message, filename, lineno, colno, error) {
+    return !host.fireTrusted(g, new g.ErrorEvent("error", { message: message, filename: filename, lineno: lineno, colno: colno, error: error, cancelable: true }));
+  });
+  if (host.reportException) def(g, "reportError", function reportError(e) {
+    if (!arguments.length) throw new TypeError("Failed to execute 'reportError' on 'Window': 1 argument required, but only 0 present.");
+    host.reportException(e);
+  });
+  else def(g, "reportError", function (err) {
     var ev;
     try {
       ev = new g.ErrorEvent("error", { cancelable: true, error: err, message: "Uncaught " + String(err) });
@@ -3949,10 +3958,10 @@
       constructor(options) {
         super();
         var s = { o: this, live: true, asking: false, under: modals.filter(host.isModal).length }, sig = options && options.signal;
-        if (sig !== undefined && !(sig instanceof AbortSignal)) throw new TypeError("Failed to construct 'CloseWatcher': Failed to read the 'signal' property from 'CloseWatcherOptions': Failed to convert value to 'AbortSignal'.");
+        if (sig !== undefined && !signalOf(sig)) throw new TypeError("Failed to construct 'CloseWatcher': Failed to read the 'signal' property from 'CloseWatcherOptions': Failed to convert value to 'AbortSignal'.");
         watching.set(this, s);
         if (sig && sig.aborted) { s.live = false; return; }
-        if (sig) sig.addEventListener("abort", function () { cwOut(s); });
+        if (sig) onAbort(sig, function () { cwOut(s); });
         var act = g.navigator.userActivation;
         if (!watchers.length || act && act.isActive) watchers.push([s]); else watchers[watchers.length - 1].push(s);
       }
@@ -6523,7 +6532,7 @@
     function pipeTo(source, dest, preventClose, preventAbort, preventCancel, signal) {
       var reader = acquireDefaultReader(source), writer = acquireWriter(dest);
       source.disturbed = true;
-      var shuttingDown = false, currentWrite = resolvedWith(undefined), result = newPromise(), abortAlgorithm;
+      var shuttingDown = false, currentWrite = resolvedWith(undefined), result = newPromise(), abortAlgorithm, offAbort = null;
       if (signal !== undefined) {
         abortAlgorithm = function () {
           var error = signal.reason, actions = [];
@@ -6532,7 +6541,7 @@
           shutdownWithAction(function () { return P.all(actions.map(function (a) { return a(); })); }, true, error);
         };
         if (signal.aborted) { abortAlgorithm(); return result.promise; }
-        signal.addEventListener("abort", abortAlgorithm);
+        offAbort = onAbort(signal, abortAlgorithm);
       }
       function pipeStep() {
         if (shuttingDown) return resolvedWith(true);
@@ -6606,7 +6615,7 @@
       function finalize(isError, error) {
         writerRelease(writer);
         defaultReaderRelease(reader);
-        if (signal !== undefined) signal.removeEventListener("abort", abortAlgorithm);
+        if (offAbort) offAbort();
         if (isError) result.reject(error); else result.resolve(undefined);
       }
       return result.promise;
@@ -6789,7 +6798,7 @@
       var d = dict(options, "The options");
       var preventAbort = !!member(d, "preventAbort"), preventCancel = !!member(d, "preventCancel"), preventClose = !!member(d, "preventClose");
       var signal = member(d, "signal");
-      if (signal !== undefined && !(signal instanceof AbortSignal && Object.prototype.hasOwnProperty.call(signal, "aborted"))) throw new TypeError("The options' signal is not an AbortSignal.");
+      if (signal !== undefined && !signalOf(signal)) throw new TypeError("The options' signal is not an AbortSignal.");
       return { preventAbort: preventAbort, preventCancel: preventCancel, preventClose: preventClose, signal: signal };
     }
 
@@ -7654,17 +7663,7 @@
     return v;
   }
   var policies = ["", "no-referrer", "no-referrer-when-downgrade", "same-origin", "origin", "strict-origin", "origin-when-cross-origin", "strict-origin-when-cross-origin", "unsafe-url"];
-  function followSignal(from) {
-    var s = new AbortSignal();
-    if (!from) return s;
-    if (from.aborted) { s.aborted = true; s.reason = from.reason; return s; }
-    from.addEventListener("abort", function () {
-      if (s.aborted) return;
-      s.aborted = true; s.reason = from.reason;
-      s.dispatchEvent(new Event("abort"));
-    });
-    return s;
-  }
+  function followSignal(from) { return from ? dependentSignal([from]) : newSignal(); }
   // (a Request of any realm's: its state is the agent's private slot,
   // a request's, not a response's)
   function isRequestObj(x) {
@@ -7729,7 +7728,7 @@
       // (an AbortSignal of this realm or another's: a frame's fetch may
       // follow its parent's)
       var sg = init.signal;
-      if (sg !== null && !(sg instanceof AbortSignal || sg && typeof sg === "object" && typeof sg.aborted === "boolean" && typeof sg.addEventListener === "function"))
+      if (sg !== null && !signalOf(sg))
         throw new TypeError("Failed to construct 'Request': member signal is not of type AbortSignal.");
       sig = init.signal;
     }
@@ -7972,7 +7971,7 @@
         isReloadNavigation: !!m.reload, nav: m.nav || "" };
       st.headers = makeHeaders("immutable");
       st.headers[$$map] = (m.headers || []).map(function (p) { return [String(p[0]).toLowerCase(), String(p[1])]; });
-      st.signal = new AbortSignal();
+      st.signal = newSignal();
       r[$$slot] = st;
       r[$$body] = null;
       r[$$buf] = buf && buf.byteLength ? buf : null;
@@ -8016,7 +8015,7 @@
     Object.defineProperty(Request.prototype, k, { value: Response.prototype[k], writable: true, configurable: true, enumerable: typeof k === "string" });
   });
 
-  function abortError() { return new DOMException("The operation was aborted.", "AbortError"); }
+  function abortError() { return new DOMException("signal is aborted without reason", "AbortError"); }
 
   // ------------------------------------------------------------ fetch --
   def(g, "fetch", function (input, init) {
@@ -8036,7 +8035,7 @@
         else if (state === "body" && ctrl) { try { ctrl.error(e); } catch (x) {} }
         state = "done";
       }
-      if (req.signal) req.signal.addEventListener("abort", function () {
+      if (req.signal) onAbort(req.signal, function () {
         if (state === "done") return;
         host.fetchCancel(id);
         fail(req.signal.reason === undefined ? abortError() : req.signal.reason);
@@ -8098,39 +8097,126 @@
   });
 
   // ---------------------------------------------- AbortController etc. --
-  function AbortSignal() { this.aborted = false; this.reason = undefined; }
-  AbortSignal.prototype = Object.create(EventTarget.prototype);
+  // A signal's state, in a private slot (any realm's of the agent): whether
+  // it's aborted, and why; its abort algorithms (what the browser does then,
+  // before its abort event); the signals it depends on (AbortSignal.any's),
+  // and those that depend on it (which are never each other's sources).
+  function AbortSignal() { throw new TypeError("Illegal constructor"); }
+  AbortSignal.prototype = Object.create(EventTarget.prototype, { constructor: { value: AbortSignal, writable: true, configurable: true } });
+  Object.setPrototypeOf(AbortSignal, EventTarget);
   host.handlerProps(AbortSignal.prototype, "abort");
-  AbortSignal.prototype.throwIfAborted = function () { if (this.aborted) throw this.reason; };
-  AbortSignal.abort = function (r) { var s = new AbortSignal(); s.aborted = true; s.reason = r === undefined ? abortError() : r; return s; };
-  AbortSignal.timeout = function (ms) { var c = new AbortController(); g.setTimeout(function () { c.abort(new DOMException("timed out", "TimeoutError")); }, ms); return c.signal; };
-  // AbortSignal.any: a signal that aborts with the first of its sources
-  // (sources of a dependent signal are its own: dependents don't chain).
-  var $$sources = host.priv("sources"), $$dependents = host.priv("dependents");
-  AbortSignal.any = function (signals) {
-    if (signals == null || typeof signals[Symbol.iterator] !== "function") throw new TypeError("Failed to execute 'any' on 'AbortSignal': The provided value cannot be converted to a sequence.");
-    var list = Array.from(signals), r = new AbortSignal();
-    list.forEach(function (x) { if (!(x instanceof AbortSignal)) throw new TypeError("Failed to execute 'any' on 'AbortSignal': Failed to convert value to 'AbortSignal'."); });
-    for (var i = 0; i < list.length; i++) if (list[i].aborted) { r.aborted = true; r.reason = list[i].reason; return r; }
-    var srcs = [];
-    list.forEach(function (x) { (x[$$sources] || [x]).forEach(function (src) { if (srcs.indexOf(src) < 0 && !src.aborted) srcs.push(src); }); });
-    r[$$sources] = srcs;
-    srcs.forEach(function (src) { (src[$$dependents] || (src[$$dependents] = [])).push(r); });
-    return r;
-  };
-  // signalAbort: the signal and its dependents aborted, then their abort
-  // events, the signal's first.
-  function signalAbort(sig, r) {
-    if (sig.aborted) return;
-    sig.aborted = true;
-    sig.reason = r === undefined ? abortError() : r;
-    var deps = (sig[$$dependents] || []).filter(function (d) { if (d.aborted) return false; d.aborted = true; d.reason = sig.reason; return true; });
-    sig[$$dependents] = null;
-    sig.dispatchEvent(new Event("abort"));
-    deps.forEach(function (d) { d.dispatchEvent(new Event("abort")); });
+  function signalOf(x) { return x !== null && typeof x === "object" ? x[$$ab] : undefined; }
+  function newSignal(proto) {
+    var s = Object.create(proto || AbortSignal.prototype);
+    s[$$ab] = { sig: s, aborted: false, reason: undefined, algos: [], sources: null, deps: [] };
+    return s;
   }
-  function AbortController() { this.signal = new AbortSignal(); }
-  AbortController.prototype.abort = function (r) { signalAbort(this.signal, r); };
+  function abortedSignal(r) {
+    var s = newSignal();
+    s[$$ab].aborted = true;
+    s[$$ab].reason = r;
+    return s;
+  }
+  // onAbort has f run when signal x aborts (which it hasn't yet); what it
+  // returns takes it back.
+  function onAbort(x, f) {
+    var st = signalOf(x);
+    st.algos.push(f);
+    return function () { var i = st.algos.indexOf(f); if (i >= 0) st.algos.splice(i, 1); };
+  }
+  // dependentSignal is a signal that aborts with the first of list.
+  function dependentSignal(list, proto) {
+    var r = newSignal(proto), st = r[$$ab], i;
+    for (i = 0; i < list.length; i++) {
+      var x = signalOf(list[i]);
+      if (x.aborted) { st.aborted = true; st.reason = x.reason; return r; }
+    }
+    st.sources = [];
+    list.forEach(function (y) {
+      (signalOf(y).sources || [signalOf(y)]).forEach(function (src) {
+        if (st.sources.indexOf(src) >= 0) return;
+        st.sources.push(src);
+        src.deps.push(st);
+      });
+    });
+    return r;
+  }
+  // signalAbort: the signal and its dependents aborted, then what each does
+  // and its abort event, the signal's first.
+  function signalAbort(sig, r) {
+    var st = signalOf(sig);
+    if (st.aborted) return;
+    st.aborted = true;
+    st.reason = r === undefined ? abortError() : r;
+    var all = [st];
+    st.deps.forEach(function (d) { if (!d.aborted) { d.aborted = true; d.reason = st.reason; all.push(d); } });
+    st.deps = [];
+    var threw = null;
+    all.forEach(function (d) {
+      var algos = d.algos;
+      d.algos = [];
+      algos.forEach(function (f) { try { f(); } catch (e) { threw = threw || { e: e }; } });
+      var ev = new Event("abort");
+      if (host.fireTrusted) host.fireTrusted(d.sig, ev); else EventTarget.prototype.dispatchEvent.call(d.sig, ev);
+    });
+    if (threw) throw threw.e; // (an iterator's return(), an Observable's source)
+  }
+  // dropSignal has a dependent signal follow its sources no more.
+  function dropSignal(sig) {
+    var st = signalOf(sig);
+    (st.sources || []).forEach(function (src) { var i = src.deps.indexOf(st); if (i >= 0) src.deps.splice(i, 1); });
+  }
+  // host.abort: the same, for the scripts after this.
+  host.abort = { of: signalOf, make: newSignal, on: onAbort, any: dependentSignal, signal: signalAbort, drop: dropSignal };
+  if (host.abortHook) host.abortHook(onAbort);
+  function signalAcc(k) {
+    Object.defineProperty(AbortSignal.prototype, k, { get: { ["get " + k]: function () {
+      var st = signalOf(this);
+      if (!st) throw new TypeError("Illegal invocation");
+      return st[k];
+    } }["get " + k], enumerable: true, configurable: true });
+  }
+  signalAcc("aborted");
+  signalAcc("reason");
+  AbortSignal.prototype.throwIfAborted = function throwIfAborted() {
+    var st = signalOf(this);
+    if (!st) throw new TypeError("Illegal invocation");
+    if (st.aborted) throw st.reason;
+  };
+  AbortSignal.abort = { abort(reason) { return abortedSignal(reason === undefined ? abortError() : reason); } }.abort;
+  Object.defineProperty(AbortSignal.abort, "length", { value: 0, configurable: true });
+  AbortSignal.timeout = { timeout(milliseconds) {
+    if (!arguments.length) throw new TypeError("Failed to execute 'timeout' on 'AbortSignal': 1 argument required, but only 0 present.");
+    var ms = Math.trunc(Number(milliseconds));
+    if (ms !== ms || ms < 0 || ms > 9007199254740991) throw new TypeError("Failed to execute 'timeout' on 'AbortSignal': Value is outside the 'unsigned long long' value range.");
+    var s = newSignal();
+    g.setTimeout(function () { signalAbort(s, new DOMException("signal timed out", "TimeoutError")); }, ms);
+    return s;
+  } }.timeout;
+  // signalList is AbortSignal.any's and TaskSignal.any's argument.
+  function signalList(signals, what) {
+    if (signals === null || typeof signals !== "object" && typeof signals !== "function" || typeof signals[Symbol.iterator] !== "function")
+      throw new TypeError("Failed to execute 'any' on '" + what + "': The provided value cannot be converted to a sequence.");
+    var list = Array.from(signals);
+    list.forEach(function (x) { if (!signalOf(x)) throw new TypeError("Failed to execute 'any' on '" + what + "': Failed to convert value to 'AbortSignal'."); });
+    return list;
+  }
+  AbortSignal.any = { any(signals) { return dependentSignal(signalList(signals, "AbortSignal")); } }.any;
+  function AbortController() {
+    if (new.target === undefined) throw new TypeError("Failed to construct 'AbortController': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    this[$$ctl] = newSignal();
+  }
+  function controlled(c) {
+    var s = c !== null && typeof c === "object" ? c[$$ctl] : undefined;
+    if (!s) throw new TypeError("Illegal invocation");
+    return s;
+  }
+  Object.defineProperty(AbortController.prototype, "signal", { get: { ["get signal"]: function () { return controlled(this); } }["get signal"], enumerable: true, configurable: true });
+  AbortController.prototype.abort = { abort(reason) { signalAbort(controlled(this), reason); } }.abort;
+  Object.defineProperty(AbortController.prototype.abort, "length", { value: 0, configurable: true });
+  [AbortSignal, AbortController].forEach(function (C) {
+    Object.defineProperty(C.prototype, Symbol.toStringTag, { value: C.name, configurable: true });
+  });
   def(g, "AbortSignal", AbortSignal);
   def(g, "AbortController", AbortController);
 
@@ -8148,19 +8234,38 @@
   Object.setPrototypeOf(TaskSignal, AbortSignal);
   host.handlerProps(TaskSignal.prototype, "prioritychange");
   Object.defineProperty(TaskSignal.prototype, "priority", { get: function () { return this[$$slot].priority; }, configurable: true, enumerable: true });
-  TaskSignal.any = function (signals, init) {
-    var c = new TaskController({ priority: init && init.priority !== undefined && !(init.priority instanceof TaskSignal) ? init.priority : "user-visible" });
-    Array.prototype.forEach.call(signals, function (x) {
-      if (x.aborted) c.abort(x.reason);
-      else x.addEventListener("abort", function () { c.abort(x.reason); });
-    });
-    return c.signal;
-  };
-  function newTaskSignal(priority) {
-    var sig = new AbortSignal();
-    Object.setPrototypeOf(sig, TaskSignal.prototype);
-    sig[$$slot] = { priority: priority, changing: false };
+  // A task signal's own state: its priority, whether it's changing, what's
+  // done when it does (algos), the signal it takes it from (source) and
+  // those that take it from it (deps).
+  TaskSignal.any = { any(signals, init) {
+    var list = signalList(signals, "TaskSignal"), p = init === undefined || init === null ? undefined : init.priority;
+    var from = p !== null && typeof p === "object" && p[$$slot] && p[$$slot].taskSignal ? p[$$slot] : null;
+    if (!from && p !== undefined) p = checkPriority(String(p), "any");
+    var s = taskState(dependentSignal(list, TaskSignal.prototype), from ? from.priority : p === undefined ? "user-visible" : p);
+    if (from && (from = from.source || from)) {
+      s[$$slot].source = from;
+      if (!from.fixed) from.deps.push(s[$$slot]);
+    } else s[$$slot].fixed = true;
+    return s;
+  } }.any;
+  Object.defineProperty(TaskSignal.any, "length", { value: 1, configurable: true });
+  function taskState(sig, priority) {
+    sig[$$slot] = { taskSignal: sig, priority: priority, changing: false, fixed: false, source: null, deps: [], algos: [] };
     return sig;
+  }
+  function newTaskSignal(priority) { return taskState(newSignal(TaskSignal.prototype), priority); }
+  function priorityChange(sl, p) {
+    if (sl.changing) throw new DOMException("Failed to execute 'setPriority': The priority is already being changed.", "NotAllowedError");
+    if (sl.priority === p) return;
+    var was = sl.priority;
+    sl.changing = true;
+    sl.priority = p;
+    try {
+      sl.algos.slice().forEach(function (f) { f(); });
+      var ev = new TaskPriorityChangeEvent("prioritychange", { previousPriority: was });
+      if (host.fireTrusted) host.fireTrusted(sl.taskSignal, ev); else sl.taskSignal.dispatchEvent(ev);
+    } finally { sl.changing = false; }
+    sl.deps.forEach(function (d) { priorityChange(d, p); });
   }
   function TaskPriorityChangeEvent(type, init) {
     var e = new Event(type, init);
@@ -8172,19 +8277,13 @@
   TaskPriorityChangeEvent.prototype = Object.create(Event.prototype, { constructor: { value: TaskPriorityChangeEvent, writable: true, configurable: true } });
   function TaskController(init) {
     var p = init && init.priority !== undefined ? checkPriority(String(init.priority), "TaskController") : "user-visible";
-    this.signal = newTaskSignal(p);
+    this[$$ctl] = newTaskSignal(p);
   }
   TaskController.prototype = Object.create(AbortController.prototype, { constructor: { value: TaskController, writable: true, configurable: true } });
   Object.setPrototypeOf(TaskController, AbortController);
   TaskController.prototype.setPriority = function (p) {
     p = checkPriority(String(p), "setPriority");
-    var sl = this.signal[$$slot];
-    if (sl.changing) throw new DOMException("Failed to execute 'setPriority': The priority is already being changed.", "NotAllowedError");
-    if (sl.priority === p) return;
-    var was = sl.priority;
-    sl.changing = true;
-    sl.priority = p;
-    try { this.signal.dispatchEvent(new TaskPriorityChangeEvent("prioritychange", { previousPriority: was })); } finally { sl.changing = false; }
+    priorityChange(controlled(this)[$$slot], p);
   };
   var taskQueues = { "user-blocking": [[], []], "user-visible": [[], []], "background": [[], []] };
   function taskPick() {
@@ -8216,11 +8315,12 @@
   function taskPost(run, opts, cont, what) {
     return new Promise(function (resolve, reject) {
       var sig = opts && opts.signal, fixed = opts && opts.priority !== undefined ? checkPriority(String(opts.priority), what) : null;
-      if (sig != null && !(sig instanceof AbortSignal)) throw new TypeError("Failed to execute '" + what + "' on 'Scheduler': member signal is not of type AbortSignal.");
+      if (sig != null && !signalOf(sig)) throw new TypeError("Failed to execute '" + what + "' on 'Scheduler': member signal is not of type AbortSignal.");
       if (sig && sig.aborted) { reject(sig.reason); return; }
+      var tsig = sig && sig[$$slot] && sig[$$slot].taskSignal ? sig[$$slot] : null;
       var delay = opts && opts.delay !== undefined ? Math.max(0, Number(opts.delay) || 0) : 0;
       var t = { cont: cont, done: false, queued: false };
-      t.priority = function () { return fixed || (sig instanceof TaskSignal ? sig.priority : "user-visible"); };
+      t.priority = function () { return fixed || (tsig ? tsig.priority : "user-visible"); };
       function unqueue() {
         var qs = taskQueues[t.priority()];
         for (var j = 0; j < 2; j++) { var k = qs[j].indexOf(t); if (k >= 0) qs[j].splice(k, 1); }
@@ -8231,8 +8331,8 @@
         try { resolve(run()); } catch (e) { reject(e); }
       };
       if (sig) {
-        sig.addEventListener("abort", function () { if (t.done) return; t.done = true; unqueue(); reject(sig.reason); });
-        if (sig instanceof TaskSignal && !fixed) sig.addEventListener("prioritychange", function () { if (!t.done && t.queued) taskMove(t); });
+        onAbort(sig, function () { if (t.done) return; t.done = true; unqueue(); reject(signalOf(sig).reason); });
+        if (tsig && !fixed) tsig.algos.push(function () { if (!t.done && t.queued) taskMove(t); });
       }
       function enqueue() {
         if (t.done) return;
@@ -9427,7 +9527,7 @@
     function (w, message, filename, lineno, colno) {
       // message null: its script didn't load (a plain error event).
       var ev = message === null ? new Event("error") :
-        new ErrorEvent("error", { message: message, filename: filename, lineno: lineno, colno: colno, cancelable: true });
+        new ErrorEvent("error", { message: message, filename: filename, lineno: lineno, colno: colno, error: null, cancelable: true });
       w.dispatchEvent(ev);
     });
   // targetOrigin, from postMessage's second argument.

@@ -452,42 +452,11 @@ func focusDelegate(n *dom.Node) *dom.Node {
 	return first
 }
 
-// interactive reports HTML's interactive content, whose clicks aren't the
-// label's around it.
-func interactive(n *dom.Node) bool {
-	switch n.Tag {
-	case "a":
-		return n.HasAttr("href")
-	case "audio", "video":
-		return n.HasAttr("controls")
-	case "img", "object":
-		return n.HasAttr("usemap")
-	case "input":
-		return !strings.EqualFold(n.Attr("type"), "hidden")
-	case "button", "details", "embed", "iframe", "label", "select", "textarea":
-		return true
-	}
-	return false
-}
-
-// scriptClick is element.click(): the event, then what a click does.
-func (z *Zero) scriptClick(n *dom.Node) {
-	e := z.js // (a frame's first document runs before it's laid out)
-	if e == nil || e.closed || n.Doc() != e.d.dom || e.clicking[n] {
-		return
-	}
-	e.clicking[n] = true
-	defer delete(e.clicking, n)
-	ev := &jsEvent{typ: "click", kind: "MouseEvent", bubbles: true, cancelable: true, composed: true,
-		init: map[string]any{"button": 0, "detail": 1}}
-	if !e.fire(n, ev) {
-		return
-	}
-	z.activate(n)
-}
-
 // activate does what clicking n does when no script prevents it.
 func (z *Zero) activate(n *dom.Node) {
+	if n.HasAttr("disabled") && (n.Is(atom.Button) || n.Is(atom.Input)) {
+		return
+	}
 	z.formFresh(n)
 	// Up the event path: out of shadow trees to their hosts.
 	for x := n; x != nil && (x.Type == dom.ElementNode || x.IsShadowRoot()); x = eventParent(x, nil, true) {
@@ -620,11 +589,19 @@ func (z *Zero) mouseInit(x, y float32, button zp.MouseButton, mods zp.Mods, deta
 	m := map[string]any{"clientX": x, "clientY": y, "x": x, "y": y, "pageX": x + z.viewX(), "pageY": y + z.scrollY,
 		"screenX": x, "screenY": y, "button": b, "buttons": z.held, "which": b + 1, "detail": detail,
 		"ctrlKey": mods&zp.ModCtrl != 0, "shiftKey": mods&zp.ModShift != 0, "altKey": mods&zp.ModAlt != 0,
-		"metaKey": mods&zp.ModSuper != 0, "relatedTarget": nil}
+		"metaKey": mods&zp.ModSuper != 0, "relatedTarget": nodeOrNil(z.related)}
 	if z.tellsMove {
 		m["movementX"], m["movementY"] = z.moveX, z.moveY
 	}
 	return m
+}
+
+// nodeOrNil is n as an event's field: null if it's nil.
+func nodeOrNil(n *dom.Node) any {
+	if n == nil {
+		return nil
+	}
+	return n
 }
 
 // buttonBit is a button's bit in MouseEvent.buttons.
@@ -682,7 +659,12 @@ func (z *Zero) mouse(n *dom.Node, typ string, x, y float32, button zp.MouseButto
 			return true // its mouse events are withheld; defaults go ahead
 		}
 	}
-	return e.uiEvent(n, "MouseEvent", typ, bubbles, bubbles, init)
+	kind := "MouseEvent"
+	switch typ {
+	case "click", "auxclick", "contextmenu":
+		kind, init["pointerId"], init["pointerType"] = "PointerEvent", 1, "mouse"
+	}
+	return e.uiEvent(n, kind, typ, bubbles, bubbles, init)
 }
 
 // pointerTypes are the pointer events that go before mouse events.
@@ -696,11 +678,16 @@ func (z *Zero) hovered(old, n *dom.Node) {
 	if e == nil || old == n {
 		return
 	}
+	tell := func(at, related *dom.Node, typ string) {
+		z.related = related
+		z.mouse(at, typ, z.px, z.py, 0, 0)
+		z.related = nil
+	}
 	if old != nil && old.Connected() {
-		z.mouse(old, "mouseout", z.px, z.py, 0, 0)
+		tell(old, n, "mouseout")
 	}
 	if n != nil {
-		z.mouse(n, "mouseover", z.px, z.py, 0, 0)
+		tell(n, old, "mouseover")
 	}
 	if !e.wants("mouseenter") && !e.wants("mouseleave") {
 		return
@@ -713,7 +700,7 @@ func (z *Zero) hovered(old, n *dom.Node) {
 	for x := old; x != nil && x.Type == dom.ElementNode; x = x.Parent {
 		was[x] = true
 		if !in[x] {
-			z.mouse(x, "mouseleave", z.px, z.py, 0, 0)
+			tell(x, n, "mouseleave")
 		}
 	}
 	var enter []*dom.Node
@@ -723,7 +710,7 @@ func (z *Zero) hovered(old, n *dom.Node) {
 		}
 	}
 	for i := len(enter) - 1; i >= 0; i-- {
-		z.mouse(enter[i], "mouseenter", z.px, z.py, 0, 0)
+		tell(enter[i], old, "mouseenter")
 	}
 }
 
@@ -835,11 +822,12 @@ func (z *Zero) fieldChanged(f *zfield) {
 		return
 	}
 	validityChanged(f.n)
-	e.uiEvent(f.n, "InputEvent", "input", true, false, map[string]any{"inputType": "insertText", "data": nil})
 	switch f.kind {
 	case fieldText, fieldPassword, fieldTextArea:
+		e.uiEvent(f.n, "InputEvent", "input", true, false, map[string]any{"inputType": "insertText", "data": nil})
 		e.edited[f.n] = true
 	default:
+		e.uiEvent(f.n, "Event", "input", true, false, nil)
 		e.uiEvent(f.n, "Event", "change", true, false, nil)
 	}
 }
@@ -856,13 +844,13 @@ func (z *Zero) focusMoved(old, n *dom.Node) {
 			delete(e.edited, old)
 			e.uiEvent(old, "Event", "change", true, false, nil)
 		}
-		e.uiEvent(old, "FocusEvent", "blur", false, false, map[string]any{"relatedTarget": nil})
-		e.uiEvent(old, "FocusEvent", "focusout", true, false, map[string]any{"relatedTarget": nil})
+		e.uiEvent(old, "FocusEvent", "blur", false, false, map[string]any{"relatedTarget": nodeOrNil(n)})
+		e.uiEvent(old, "FocusEvent", "focusout", true, false, map[string]any{"relatedTarget": nodeOrNil(n)})
 	}
 	if n != nil {
 		e.focusEditable(n)
-		e.uiEvent(n, "FocusEvent", "focus", false, false, map[string]any{"relatedTarget": nil})
-		e.uiEvent(n, "FocusEvent", "focusin", true, false, map[string]any{"relatedTarget": nil})
+		e.uiEvent(n, "FocusEvent", "focus", false, false, map[string]any{"relatedTarget": nodeOrNil(old)})
+		e.uiEvent(n, "FocusEvent", "focusin", true, false, map[string]any{"relatedTarget": nodeOrNil(old)})
 	}
 }
 
@@ -885,9 +873,9 @@ func (z *Zero) scrolled() {
 	if e == nil || !e.wants("scroll") {
 		return
 	}
-	if z.inYield() || !z.frameNow.IsZero() {
-		// Scrolled in a task's yield, or by a frame: the event's a task
-		// of its own.
+	if z.inYield() || !z.frameNow.IsZero() || e.vm.Running() {
+		// Scrolled by a script, in a task's yield, or by a frame: the
+		// event's a task of its own.
 		if !z.scrollQueued {
 			z.scrollQueued = true
 			e.post(func() {

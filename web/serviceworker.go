@@ -41,6 +41,9 @@ var scriptSWJS string
 //go:embed zscript_urlpattern.js
 var scriptURLPatternJS string
 
+//go:embed zscript_observable.js
+var scriptObservableJS string
+
 // swInit is what e's zscript_sw.js starts with, as JSON: a window's, its
 // client's controller and registration; a service worker's, its own
 // version and registration.

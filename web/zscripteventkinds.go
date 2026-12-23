@@ -9,6 +9,7 @@ package web
 import (
 	"math"
 
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
 )
 
@@ -115,18 +116,19 @@ var eventKinds = []evKind{
 	{name: "InputEvent", parent: "UIEvent", fields: []evField{ef("data", nil), ef("inputType", ""), ef("isComposing", false), ef("dataTransfer", nil)},
 		methods: []string{"getTargetRanges"}},
 	{name: "CompositionEvent", parent: "UIEvent", fields: []evField{ef("data", "")}},
+	{name: "TextEvent", parent: "UIEvent", fields: []evField{ef("data", "")}, methods: []string{"initTextEvent"}},
 	{name: "TouchEvent", parent: "UIEvent", fields: withMods(ef("touches", nil), ef("targetTouches", nil), ef("changedTouches", nil))},
 	{name: "HashChangeEvent", parent: "Event", fields: []evField{ef("oldURL", ""), ef("newURL", "")}},
 	{name: "PopStateEvent", parent: "Event", fields: []evField{ef("state", nil), ef("hasUAVisualTransition", false)}},
 	{name: "ProgressEvent", parent: "Event", fields: []evField{ef("lengthComputable", false), ef("loaded", 0.0), ef("total", 0.0)}},
 	{name: "SubmitEvent", parent: "Event", fields: []evField{ef("submitter", nil)}},
-	{name: "ErrorEvent", parent: "Event", fields: []evField{ef("message", ""), ef("filename", ""), ef("lineno", 0.0), ef("colno", 0.0), ef("error", nil)}},
+	{name: "ErrorEvent", parent: "Event", fields: []evField{ef("message", ""), ef("filename", ""), ef("lineno", 0.0), ef("colno", 0.0), ef("error", js.Undefined)}},
 	{name: "AnimationEvent", parent: "Event", fields: []evField{ef("animationName", ""), ef("elapsedTime", 0.0), ef("pseudoElement", ""), ef("animation", nil)}},
 	{name: "TransitionEvent", parent: "Event", fields: []evField{ef("propertyName", ""), ef("elapsedTime", 0.0), ef("pseudoElement", ""), ef("animation", nil)}},
 	{name: "PageTransitionEvent", parent: "Event", fields: []evField{ef("persisted", false)}},
 	{name: "TrackEvent", parent: "Event", fields: []evField{ef("track", nil)}},
 	{name: "IDBVersionChangeEvent", parent: "Event", fields: []evField{ef("oldVersion", 0.0), ef("newVersion", nil)}},
-	{name: "PromiseRejectionEvent", parent: "Event", fields: []evField{ef("promise", nil), ef("reason", nil)}},
+	{name: "PromiseRejectionEvent", parent: "Event", fields: []evField{ef("promise", nil), ef("reason", js.Undefined)}},
 	{name: "StorageEvent", parent: "Event", fields: []evField{ef("key", nil), ef("oldValue", nil), ef("newValue", nil), ef("url", ""), ef("storageArea", nil)}},
 	{name: "BeforeUnloadEvent", parent: "Event"},
 	{name: "CloseEvent", parent: "Event", fields: []evField{ef("wasClean", false), ef("code", 0.0), ef("reason", "")}},
@@ -194,6 +196,12 @@ func (e *scriptEnv) fieldGetter(fl evField) js.Value {
 				v = later()
 				x.init[fl.name] = v
 			}
+			if fl.name == "relatedTarget" && x.dispatching {
+				if n := e.relatedNode(x); n != nil {
+					cur, _ := x.current.(*dom.Node)
+					return e.value(retarget(n, cur))
+				}
+			}
 			return e.value(v)
 		}
 		if fl.derive != nil {
@@ -248,6 +256,7 @@ func (e *scriptEnv) eventMethod(kind, name string) func(js.Call) js.Value {
 				return js.Undefined
 			}
 			x.typ, x.bubbles, x.cancelable = c.Arg(0).String(), c.Arg(1).Truthy(), c.Arg(2).Truthy()
+			x.reinit()
 			fs := kindFields(x.kind)
 			for i, k := range fields {
 				if fl, ok := fs[k]; ok && i+3 < len(c.Args) {
@@ -272,6 +281,8 @@ func (e *scriptEnv) eventMethod(kind, name string) func(js.Call) js.Value {
 		return func(c js.Call) js.Value { this(c); return vm.NewArray().Value() }
 	case "initCustomEvent":
 		return legacyInit("detail")
+	case "initTextEvent":
+		return legacyInit("view", "data")
 	case "initUIEvent":
 		return legacyInit("view", "detail")
 	case "initMouseEvent":

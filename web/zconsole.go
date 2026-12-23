@@ -272,6 +272,14 @@ func (e *scriptEnv) inspect(v js.Value, depth int, top bool) string {
 // isErrorObject says whether o is an Error (or a DOMException): it has
 // a message and a stack, or is named like one.
 func isErrorObject(o *js.Object) bool {
+	if o.IsError() {
+		return true
+	}
+	for _, k := range []string{"stack", "message"} {
+		if _, data := o.OwnData(k); !data && o.HasOwn(k) {
+			return false // (a getter of a page's: not run to show it)
+		}
+	}
 	st, msg := o.Get("stack"), o.Get("message")
 	return !st.IsUndefined() && !msg.IsUndefined()
 }

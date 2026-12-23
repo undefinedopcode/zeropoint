@@ -770,6 +770,12 @@ func (e *scriptEnv) setupNet() {
 	// priv(name): the prelude's private key name, one for the engine's
 	// realms (internal slots: a port or blob of another same-origin
 	// window's is one here too).
+	e.setupErrors(host)
+	// abortHook(f): f(signal, g) has g run when signal aborts.
+	host.SetOperation("abortHook", 0, func(c js.Call) js.Value {
+		e.onAbortFn = c.Arg(0)
+		return js.Undefined
+	})
 	host.SetOperation("priv", 0, func(c js.Call) js.Value {
 		name := c.Arg(0).String()
 		if p := e.agent.privs[name]; p != nil {

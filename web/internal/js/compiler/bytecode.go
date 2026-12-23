@@ -268,6 +268,7 @@ type Func struct {
 	RegExps   []*RegExpSite
 	Inner     []*Func
 	Handlers  []Handler
+	Rethrows  []int32    // where a finally throws again what it interrupted (its throws keep their place)
 	NParams   int        // its parameters' registers: 0..NParams-1
 	Length    int        // its length property
 	NRegs     int        // registers in its frame

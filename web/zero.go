@@ -47,6 +47,7 @@ type Zero struct {
 	// firingSubmit are the forms whose submit event is being fired;
 	// plannedSubmit a form.submit() made in one (field, submitter).
 	firingSubmit  map[*dom.Node]bool
+	inClick       int // click events being told: a form.submit() in one is planned too
 	plannedSubmit map[*dom.Node]func()
 	// navDoc is the document whose navigation was last logged.
 	navDoc *zeroDoc
@@ -207,6 +208,7 @@ type Zero struct {
 	// swNav is the service worker client its navigation's made; swDoc its
 	// document's (serviceworker.go).
 	swNav, swDoc   atomic.Pointer[swClient]
+	related        *dom.Node                // the pointer's going there, or came from there (hovered)
 	activeUntil    time.Time                // transient user activation
 	audioOut       *audio.Mixer             // (ZeroOptions.Audio)
 	capture        CaptureDevices           // (ZeroOptions.Capture)
@@ -1388,14 +1390,18 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 		if pressed != nil && !clicked {
 			z.traceNote("pressed " + describeNode(pressed) + ", released on " + describeNode(z.hoverEl) + ": no click")
 		}
-		if clicked && e.Button == zp.ButtonLeft && !z.mouse(pressed, "click", e.X, e.Y, e.Button, e.Mods) {
-			z.pressed = ""
-			return // the page handled it
+		done := false
+		if clicked && e.Button == zp.ButtonLeft {
+			var ok bool
+			if ok, done = z.clickThen(pressed, func() bool { return z.mouse(pressed, "click", e.X, e.Y, e.Button, e.Mods) }); !ok {
+				z.pressed = ""
+				return // the page handled it
+			}
 		}
 		if clicked && e.Button == zp.ButtonMiddle {
 			z.mouse(pressed, "auxclick", e.X, e.Y, e.Button, e.Mods)
 		}
-		if e.Button == zp.ButtonLeft && link == "" && clicked && !(isMediaEl(pressed) && z.mediaClick(pressed)) {
+		if e.Button == zp.ButtonLeft && link == "" && clicked && !done && !(isMediaEl(pressed) && z.mediaClick(pressed)) {
 			z.pageClick(pressed)
 		}
 		if link != "" && link == z.pressed {

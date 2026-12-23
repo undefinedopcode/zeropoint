@@ -98,7 +98,7 @@ func (e *scriptEnv) detailsToggled(d *dom.Node, wasOpen bool) {
 // event, then what a click does.
 func (z *Zero) keyClick(n *dom.Node) {
 	if z.scriptsOn() != nil {
-		z.scriptClick(n)
+		z.clickOn(n, true)
 		return
 	}
 	z.pageClick(n)

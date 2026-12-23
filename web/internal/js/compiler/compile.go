@@ -34,7 +34,19 @@ type Globals interface {
 // CompileScript compiles a script. Its top-level vars and functions are
 // global object properties; its lets, consts and classes go in g. The
 // compiled function returns the script's completion value.
-func CompileScript(tab *atom.Table, g Globals, name, src string, strict bool) (f *Func, err error) {
+func CompileScript(tab *atom.Table, g Globals, name, src string, strict bool) (*Func, error) {
+	return compileScript(tab, g, name, src, strict, false)
+}
+
+// CompileHandler compiles the script that makes an event handler
+// attribute's function: a function expression in it is called what it's
+// called, but its code doesn't see it by that name (onclick, there, is the
+// element's).
+func CompileHandler(tab *atom.Table, g Globals, name, src string) (*Func, error) {
+	return compileScript(tab, g, name, src, false, true)
+}
+
+func compileScript(tab *atom.Table, g Globals, name, src string, strict, handler bool) (f *Func, err error) {
 	prg, err := parser.ParseFile(nil, name, src, 0, parser.WithDisableSourceMaps)
 	if err != nil {
 		return nil, err
@@ -53,7 +65,7 @@ func CompileScript(tab *atom.Table, g Globals, name, src string, strict bool) (f
 		}
 	}()
 	a := newAnalyzer()
-	a.file = prg.File
+	a.file, a.handler = prg.File, handler
 	fi := a.newFunc(prg, nil)
 	fi.script = true
 	fi.strict = strict || directiveStrict(prg.Body)
@@ -3132,7 +3144,9 @@ func (c *fc) stmt(st ast.Statement) {
 	case *ast.BranchStatement:
 		c.branch(st)
 	case *ast.ThrowStatement:
-		c.emitOp(OpThrow, c.operand(st.Argument))
+		v := c.operand(st.Argument)
+		c.at(st.Idx0()) // (what's uncaught is said to be from here)
+		c.emitOp(OpThrow, v)
 	case *ast.TryStatement:
 		c.try(st)
 	case *ast.SwitchStatement:
@@ -3553,6 +3567,7 @@ func (c *fc) forOf(st *ast.ForOfStatement, labels []string) {
 
 	c.f.Handlers = append(c.f.Handlers, Handler{Start: start, End: end, Target: c.here(), Reg: fin.val, Depth: int32(depth)})
 	c.iterClose(it, true, st.Await)
+	c.f.Rethrows = append(c.f.Rethrows, int32(c.here()))
 	c.emitOp(OpThrow, fin.val)
 	for _, j := range fin.entries {
 		c.patch(j)
@@ -3750,6 +3765,7 @@ func (c *fc) try(st *ast.TryStatement) {
 	}
 	c.completion = saveCompletion
 	j := c.emitOp(OpJnseq, 0, fin.kind, c.konst(value.Int(1)))
+	c.f.Rethrows = append(c.f.Rethrows, int32(c.here()))
 	c.emitOp(OpThrow, fin.val)
 	c.patch(j)
 	for i, x := range fin.exits {

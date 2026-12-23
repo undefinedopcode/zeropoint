@@ -310,6 +310,19 @@ func (fm *zform) reset(form *dom.Node) {
 	}
 }
 
+// formReset is a reset button's click: the form's reset event, and, if
+// that's not cancelled, its fields as the page has them.
+func (z *Zero) formReset(form *dom.Node) {
+	if e := z.scriptsOn(); e != nil && form != nil {
+		if !e.uiEvent(form, "Event", "reset", true, true, nil) {
+			return
+		}
+	}
+	if z.form != nil {
+		z.form.reset(form)
+	}
+}
+
 // formPost is a form's POST: its body and content type, and the page it
 // came from.
 type formPost struct {
@@ -710,10 +723,14 @@ func (z *Zero) fieldEvent(e zp.Event) {
 	}
 	v := fm.value(f)
 	switch e.(type) {
-	case zp.Toggled, zp.Click:
+	case zp.Toggled, zp.Click, zp.Selected:
+		if _, sel := e.(zp.Selected); sel && f.kind != fieldRadio {
+			break
+		}
 		// The page hears the click first, and may stop what it does.
-		if !z.mouse(f.n, "click", z.px, z.py, zp.ButtonLeft, 0) {
-			fm.gen++ // the control shows the value it had
+		ok, done := z.clickThen(f.n, func() bool { return z.mouse(f.n, "click", z.px, z.py, zp.ButtonLeft, 0) })
+		if !ok || done {
+			fm.gen++ // the control shows the value it has
 			z.restyled()
 			return
 		}
@@ -734,12 +751,8 @@ func (z *Zero) fieldEvent(e zp.Event) {
 			z.submit(f, nil)
 		}
 		return
-	case zp.Toggled:
-		v.checked = e.On
 	case zp.Selected:
 		switch {
-		case f.kind == fieldRadio:
-			fm.pick(f)
 		case f.multiple:
 			v.chosen[e.Value] = !v.chosen[e.Value]
 		default:
@@ -764,11 +777,11 @@ func (z *Zero) fieldEvent(e zp.Event) {
 			z.submit(f, f)
 			return
 		case fieldReset:
-			fm.reset(f.form)
+			z.formReset(f.form)
 		}
 	}
 	switch e.(type) {
-	case zp.Toggled, zp.Selected, zp.ValueChanged, zp.ColorChanged:
+	case zp.Selected, zp.ValueChanged, zp.ColorChanged:
 		z.fieldChanged(f)
 	}
 	fm.gen++
@@ -847,7 +860,7 @@ func (z *Zero) submitNow(f, submitter *zfield) {
 	if submitter != nil && submitter.n != nil && submitter.n.HasAttr("formtarget") {
 		target = submitter.n.Attr("formtarget")
 	}
-	if z.firingSubmit[f.form] {
+	if z.firingSubmit[f.form] || z.inClick > 0 {
 		// (form.submit() in the form's submit event: planned, with the
 		// form's data now, and the submission the event is for replaces
 		// it unless the event is cancelled)
@@ -957,7 +970,7 @@ func (z *Zero) pageClick(n *dom.Node) bool {
 				z.submit(f, f)
 				return true
 			case fieldReset:
-				fm.reset(f.form)
+				z.formReset(f.form)
 				fm.gen++
 				z.restyled()
 				return true
@@ -967,6 +980,9 @@ func (z *Zero) pageClick(n *dom.Node) bool {
 		if x.Is(atom.Label) {
 			return z.labelClick(x)
 		}
+		if interactive(x) {
+			return false // (its click isn't the label's around it)
+		}
 	}
 	return false
 }
@@ -975,6 +991,25 @@ func (z *Zero) pageClick(n *dom.Node) bool {
 // gives it the focus.
 func (z *Zero) labelClick(l *dom.Node) bool {
 	fm := z.form
+	if e := z.scriptsOn(); e != nil {
+		// (the control's click is one the page hears, as the label's was)
+		c := labelControl(l)
+		if c == nil || c.HasAttr("disabled") {
+			return false
+		}
+		z.setFocus(c, false)
+		if f := fm.byNode[c]; f != nil {
+			if f.disabled {
+				return false
+			}
+			if z.page != nil && z.page.Controls[c] != 0 {
+				fm.focusReq = f.id
+			}
+		}
+		z.clickOn(c, true)
+		z.restyled()
+		return true
+	}
 	var f *zfield
 	if id := l.Attr("for"); id != "" {
 		f = fm.byNode[z.cur.dom.ByID(id)]
