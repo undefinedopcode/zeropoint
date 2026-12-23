@@ -29,6 +29,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/undefinedopcode/zeropoint/internal/text"
@@ -348,9 +349,25 @@ type workerFetcher struct {
 	f    Fetcher
 	w    *worker
 	once sync.Once
+	// asked is set once the worker's script has been: that's in the
+	// timeline of the page that made it, the rest in the worker's.
+	asked atomic.Bool
 }
 
 func (wf *workerFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
+	if r.URL.String() == wf.w.url.String() && !wf.asked.Swap(true) {
+		r.by = "other"
+		return wf.fetch(ctx, r)
+	}
+	l, rec := wf.w.env.z.timed(r)
+	resp, err := wf.fetch(ctx, r)
+	if rec != nil {
+		l.timing(rec, resp, err)
+	}
+	return resp, err
+}
+
+func (wf *workerFetcher) fetch(ctx context.Context, r *Request) (*Response, error) {
 	if r.NoSW || r.Upgrade || r.URL.Scheme != "http" && r.URL.Scheme != "https" {
 		r.NoSW = true
 		return wf.f.Fetch(ctx, r)

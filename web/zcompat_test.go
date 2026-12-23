@@ -39,7 +39,7 @@ performance.mark("m1");
 var s = document.createElement("script"), out = [log.sort().join(" | ")];
 out.push(s.fetchPriority); s.fetchPriority = "HIGH"; out.push(s.fetchPriority, s.getAttribute("fetchpriority")); s.setAttribute("fetchpriority", "x"); out.push(s.fetchPriority);
 out.push(threw(function () { new CompressionStream("zip"); }), threw(function () { new DecompressionStream(); }));
-out.push(PerformanceObserver.supportedEntryTypes.join(","), threw(function () { po.observe({}); }), threw(function () { po.observe({entryTypes: ["mark"]}); }));
+out.push(PerformanceObserver.supportedEntryTypes.filter(function (t) { return /^(l.*paint|mark|measure|navigation|paint)$/.test(t); }).join(","), threw(function () { po.observe({}); }), threw(function () { po.observe({entryTypes: ["mark"]}); }));
 performance.mark("m2"); out.push(po.takeRecords().map(function (e) { return e.name; }).join(","));
 out.push(paints.join(","), performance.getEntriesByType("paint").length, lcp.join(","));
 var dt = new DataTransfer(); dt.setData("text", "a"); dt.setData("URL", "# c\nhttps://x.test/\nhttps://y.test/"); dt.items.add(new File(["f"], "f.txt", {type: "text/plain"}));

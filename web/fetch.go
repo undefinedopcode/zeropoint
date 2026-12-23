@@ -86,6 +86,9 @@ type Request struct {
 	// "manual" does): a navigation's, at one a service worker's to hear
 	// of.
 	StopAt func(*url.URL) bool
+	// integrity is what it's to be (an element's integrity): what was
+	// preloaded without being held to the same isn't used for it.
+	integrity string
 	// NoSW says no service worker hears of it: a CORS preflight, or one
 	// a worker's own fetcher has had a service worker see already.
 	NoSW bool
@@ -97,6 +100,14 @@ type Request struct {
 	// per-host limit, and with no time limit once it's open. A 101
 	// answer's Body is the connection, an io.ReadWriteCloser.
 	Upgrade bool
+	// by is what asked for it, as its Resource Timing entry says
+	// (initiatorType: "css", "xmlhttprequest"; "" goes by Dest, "-" has
+	// no entry); blocking that the page isn't shown till it's come; rec
+	// its timing, once it's being kept.
+	by       string
+	blocking bool
+	rec      *resource
+	preload  bool // it's a preload: not to be answered by one
 }
 
 // Response is what a fetch got. Close its Body.
@@ -500,6 +511,9 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 				tl.update(func() {
 					rt.Cached, rt.Status, rt.Bytes, rt.End = true, cached.Status, int64(len(cached.body)), time.Now()
 				})
+				if r.rec != nil {
+					r.rec.cached = true
+				}
 				return cached.response(&Response{URL: r.URL}), nil
 			}
 			if et := cached.Header.Get("ETag"); et != "" {
@@ -534,6 +548,9 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 			}
 			if rj != nil {
 				rj.redirected(req)
+			}
+			if r.rec != nil {
+				r.rec.redirect(req, via)
 			}
 			hs.redirect(req)
 			hs.save()
@@ -579,6 +596,9 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 			}
 		},
 	}))
+	if r.rec != nil {
+		req = req.WithContext(httptrace.WithClientTrace(req.Context(), r.rec.trace()))
+	}
 	sent := time.Now()
 	if tl != nil {
 		tl.update(func() { rt.Slot = sent })
@@ -631,6 +651,10 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 	}
 	if sampled && !firstByte.IsZero() {
 		resp.Body = &throughputReader{ReadCloser: resp.Body, from: firstByte, q: &f.net}
+	}
+	if r.rec != nil {
+		r.rec.coding = strings.ToLower(resp.Header.Get("Content-Encoding"))
+		resp.Body = &wireBody{ReadCloser: resp.Body, r: r.rec}
 	}
 	body, err := decoded(resp)
 	if err != nil {

@@ -233,6 +233,7 @@ func (z *Zero) blankNow(base string) {
 	}
 	z.mu.Lock()
 	z.doc = d
+	d.initial = !z.hadPage
 	z.loading = false
 	z.hist.Push("about:blank") // (its URL; its origin and base URL are base's)
 	if e, ok := z.hist.Current(); ok {

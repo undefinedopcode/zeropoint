@@ -19,7 +19,8 @@
     "IDBOpenDBRequest", "IDBRecord", "IDBRequest", "IDBTransaction", "IDBVersionChangeEvent", "indexedDB",
     "ErrorEvent", "Event", "EventTarget", "File", "FileList", "FileReader", "FormData", "Headers", "ImageData", "Intl",
     "MessageChannel", "MessageEvent", "MessagePort", "Origin", "Performance", "PerformanceEntry", "PerformanceMark",
-    "PerformanceMeasure", "PerformanceObserver", "PerformanceResourceTiming", "PermissionStatus", "Permissions",
+    "PerformanceMeasure", "PerformanceObserver", "PerformanceResourceTiming", "PerformanceServerTiming", "PermissionStatus", "Permissions",
+    "MediaCapabilities", "Scheduler", "scheduler", "TaskController", "TaskPriorityChangeEvent", "TaskSignal",
     "ProgressEvent", "PromiseRejectionEvent", "ReadableByteStreamController", "ReadableStream",
     "ReadableStreamBYOBReader", "ReadableStreamBYOBRequest", "ReadableStreamDefaultController", "ReadableStreamDefaultReader", "Request",
     "CompressionStream", "DecompressionStream", "Response", "SubtleCrypto", "TextDecoder", "TextDecoderStream", "TextEncoder", "TextEncoderStream",
@@ -28,6 +29,13 @@
     "XMLHttpRequestUpload",
     "AudioData", "AudioDecoder", "AudioEncoder", "OffscreenCanvas", "OffscreenCanvasRenderingContext2D", "EncodedAudioChunk", "EncodedVideoChunk", "VideoColorSpace", "VideoDecoder", "VideoEncoder", "VideoFrame",
     "ImageBitmap", "createImageBitmap", "FontFace", "FontFaceSet", "FontFaceSetLoadEvent", "Notification", "StorageManager", "FileSystemHandle", "FileSystemFileHandle", "FileSystemDirectoryHandle", "FileSystemWritableFileStream", "FileSystemSyncAccessHandle", "LockManager", "Lock", "NetworkInformation", "caches", "CacheStorage", "Cache",
+    "NavigatorUAData", "PerformanceObserverEntryList", "TextMetrics", "CanvasGradient", "CanvasPattern", "ImageBitmapRenderingContext", "Path2D",
+    "SecurityPolicyViolationEvent", "ReportingObserver", "TrustedHTML", "TrustedScript", "TrustedScriptURL", "TrustedTypePolicy",
+    "TrustedTypePolicyFactory", "trustedTypes", "CSSKeywordValue", "CSSMathClamp", "CSSMathInvert", "CSSMathMax", "CSSMathMin",
+    "CSSMathNegate", "CSSMathProduct", "CSSMathSum", "CSSMathValue", "CSSNumericArray", "CSSNumericValue", "CSSSkewX", "CSSSkewY",
+    "CSSStyleValue", "CSSUnitValue", "CSSUnparsedValue", "WebGL2RenderingContext", "WebGLActiveInfo", "WebGLBuffer", "WebGLContextEvent",
+    "WebGLFramebuffer", "WebGLObject", "WebGLProgram", "WebGLQuery", "WebGLRenderbuffer", "WebGLRenderingContext", "WebGLSampler",
+    "WebGLShader", "WebGLShaderPrecisionFormat", "WebGLSync", "WebGLTexture", "WebGLTransformFeedback", "WebGLUniformLocation", "WebGLVertexArrayObject",
     "WebAssembly", "atob", "btoa", "clearInterval", "clearTimeout", "console", "crypto", "fetch", "isSecureContext", "navigator",
     "origin", "performance", "queueMicrotask", "reportError", "setInterval", "setTimeout", "structuredClone"
   ]));

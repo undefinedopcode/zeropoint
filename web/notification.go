@@ -210,7 +210,7 @@ func (z *Zero) noteIcon(s string, ref *url.URL) image.Image {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var r *Response
-		r, err = fetchVia(ctx, z.fetch, &Request{URL: u, Referrer: ref, Dest: "image"})
+		r, err = fetchVia(ctx, z.fetch, &Request{URL: u, Referrer: ref, Dest: "image", by: "-"})
 		if err == nil {
 			if r.Status/100 == 2 {
 				data, err = io.ReadAll(io.LimitReader(r.Body, 8<<20))

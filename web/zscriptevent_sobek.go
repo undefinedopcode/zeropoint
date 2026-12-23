@@ -45,6 +45,9 @@ func newEvent(typ string, bubbles, cancelable bool) *jsEvent {
 	return &jsEvent{typ: typ, bubbles: bubbles, cancelable: cancelable, trusted: true, kind: "Event"}
 }
 
+// transitionEvent is a pageshow or pagehide.
+func transitionEvent(typ string) *jsEvent { return newEvent(typ, false, false) }
+
 // eventSym holds an Event object's Go event.
 var eventSym = sobek.NewPrivateSymbol("event")
 

@@ -119,7 +119,11 @@ func (z *Zero) scriptsFor(d *zeroDoc) {
 		return
 	}
 	if z.js != nil {
-		z.js.fire(windowKey{}, newEvent("pagehide", false, false))
+		from, t0 := z.js.d.url, time.Now()
+		z.leavePage()
+		if d.timing != nil && from != nil && d.url != nil && sameOrigin(from, d.url) && from.Scheme != "about" && d.url.Scheme != "about" {
+			d.timing.unload0, d.timing.unload1 = t0, time.Now()
+		}
 		z.closeScripts()
 	}
 	if z.host == nil && d.url != nil && d != z.navDoc && (z.navDoc == nil || d.nav == 0 || d.nav != z.navDoc.nav) {
@@ -129,16 +133,47 @@ func (z *Zero) scriptsFor(d *zeroDoc) {
 		z.navDoc = d
 		z.addConsole(ConsoleEntry{Level: "nav", Text: "Navigated to " + d.url.String()})
 	}
+	z.hadPage = z.hadPage || !d.initial && d.url != nil && (d.url.Scheme != "about" || d.url.Opaque != "blank")
 	if scriptable(d) {
 		// The time origin is the navigation's start, as a browser's is.
 		z.scriptStart = time.Now()
 		if d.timing != nil && !d.timing.start.IsZero() {
 			z.scriptStart = d.timing.start
 		}
+		z.preloads.clear()
 		z.js = newScriptEnv(z, d)
 		d.dom.HoldLazy = true
 		z.jsLive.Store(z.js)
 	}
+}
+
+// leavePage tells the page it's going: pagehide, then that it's hidden.
+// (No unload: Chrome's stopped sending it.)
+func (z *Zero) leavePage() {
+	e := z.js
+	if e == nil || e.hidden || e.closed {
+		return
+	}
+	e.fire(windowKey{}, transitionEvent("pagehide"))
+	e.hidden = true
+	e.fire(e.d.dom.Root, newEvent("visibilitychange", true, false))
+}
+
+// beforeUnload tells the page it may be going. (What it says to that is
+// for a prompt, which there's none of.)
+func (z *Zero) beforeUnload() {
+	if e := z.scriptsOn(); e != nil && !e.gone() && !e.leaving {
+		e.leaving = true // (one that navigates in its beforeunload)
+		e.fire(windowKey{}, &jsEvent{typ: "beforeunload", cancelable: true, trusted: true, kind: "BeforeUnloadEvent"})
+		e.leaving = false
+	}
+}
+
+// leavingNow says whether the page is being told beforeunload: it can't
+// go elsewhere in the midst of that.
+func (z *Zero) leavingNow() bool {
+	e := z.scriptsOn()
+	return e != nil && e.leaving
 }
 
 func (z *Zero) closeScripts() {

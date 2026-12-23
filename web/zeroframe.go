@@ -258,10 +258,15 @@ func (e *scriptEnv) loadWhenFramesLoaded() {
 	e.milestones["domComplete"] = e.now()
 	e.fireOn(e.d.dom.Root, "readystatechange", false)
 	e.milestones["loadEventStart"] = e.now()
+	if u := e.d.url; !e.opened && !e.z.hadPage && (e.d.initial || u != nil && u.Scheme == "about" && u.Opaque == "blank") {
+		// (the blank a window begins with isn't told; its iframe is)
+		e.milestones["loadEventEnd"] = e.now()
+		return
+	}
 	e.fire(windowKey{}, newEvent("load", false, false))
 	e.z.mark("load event")
 	e.milestones["loadEventEnd"] = e.now()
-	e.fire(windowKey{}, newEvent("pageshow", false, false))
+	e.fire(windowKey{}, transitionEvent("pageshow"))
 }
 
 // windowLoaded says whether z's window has had its load event (or has no
@@ -348,12 +353,12 @@ func (z *Zero) frameSource(f *zframe) {
 			f.child.LoadHTML("", z.docURL())
 			return
 		}
-		f.child.loadFrom(src, z.pageURL(), frameRefPolicy(f.el, z.docPolicy()))
+		f.child.loadFrom(src, z.pageURL(), frameRefPolicy(f.el, z.docPolicy()), f.el.Tag)
 	}
 }
 
 // loadFrom loads loc in the engine as a navigation from page from.
-func (z *Zero) loadFrom(loc string, from *url.URL, policy string) {
+func (z *Zero) loadFrom(loc string, from *url.URL, policy, by string) {
 	u, err := ParseLocation(loc)
 	if err != nil {
 		z.failed(&url.URL{Scheme: "about", Opaque: "blank"}, err)
@@ -366,7 +371,7 @@ func (z *Zero) loadFrom(loc string, from *url.URL, policy string) {
 		z.hist.Push(u.String())
 	}
 	z.mu.Unlock()
-	z.navigate(u, "", false, navOpts{from: from, policy: policy})
+	z.navigate(u, "", false, navOpts{from: from, policy: policy, by: by})
 }
 
 // docURL is the shown document's URL, or "".
@@ -470,6 +475,7 @@ func (z *Zero) closeFrames(keep map[*dom.Node]bool) {
 		if z.frameFocus == f {
 			z.frameFocus = nil
 		}
+		f.child.leavePage()
 		f.child.closeFrames(nil)
 		f.child.Close()
 		delete(z.frames, n)

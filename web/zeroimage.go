@@ -182,7 +182,14 @@ func (z *Zero) fetchImage(s string, im *zeroImage, ref *url.URL) {
 		ctx, cancel := context.WithTimeout(context.Background(), loadLimit)
 		defer cancel()
 		var r *Response
-		r, err = fetchVia(ctx, z.fetch, &Request{URL: u, Referrer: ref, Dest: "image"})
+		// (an element's, laid out or waited for, or a background's)
+		by := "css"
+		z.mu.Lock()
+		if im.layout || len(im.waiters) > 0 {
+			by = "img"
+		}
+		z.mu.Unlock()
+		r, err = fetchVia(ctx, z.fetch, &Request{URL: u, Referrer: ref, Dest: "image", by: by})
 		if err == nil {
 			data, err = io.ReadAll(io.LimitReader(r.Body, 32<<20))
 			r.Body.Close()

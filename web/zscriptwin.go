@@ -949,8 +949,13 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		}
 		return "CSS1Compat"
 	}, nil)
-	e.acc(doc, "hidden", func(*dom.Node) any { return false }, nil)
-	e.acc(doc, "visibilityState", func(*dom.Node) any { return "visible" }, nil)
+	e.acc(doc, "hidden", func(*dom.Node) any { return e.hidden }, nil)
+	e.acc(doc, "visibilityState", func(*dom.Node) any {
+		if e.hidden {
+			return "hidden"
+		}
+		return "visible"
+	}, nil)
 	e.acc(doc, "defaultView", func(n *dom.Node) any {
 		if windowless(n) {
 			return nil
@@ -1969,6 +1974,9 @@ func (e *scriptEnv) navigate(s string, replace bool) { e.navigateNav(s, replace,
 
 // navigateNav is navigate; quiet: the page has had the navigate event.
 func (e *scriptEnv) navigateNav(s string, replace, quiet bool) {
+	if e.leaving {
+		return // (being told beforeunload: it can't go elsewhere in the midst)
+	}
 	to := e.resolve(s)
 	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(s)), "javascript:") {
 		if e.z.ownScriptsOff {

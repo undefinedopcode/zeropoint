@@ -143,6 +143,7 @@ type scriptEnv struct {
 
 	mu     sync.Mutex
 	queue  []func() // tasks, in order
+	opened bool     // (its document was, to be written: the new engine's)
 	closed bool
 
 	// UI thread only.

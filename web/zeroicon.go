@@ -167,7 +167,7 @@ func (z *Zero) fetchIcon(d *zeroDoc, s string) image.Image {
 	} else {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		r, err := fetchVia(ctx, z.fetch, &Request{URL: u, Referrer: d.url, Dest: "image"})
+		r, err := fetchVia(ctx, z.fetch, &Request{URL: u, Referrer: d.url, Dest: "image", by: "-"})
 		if err != nil {
 			return nil
 		}

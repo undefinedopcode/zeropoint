@@ -205,7 +205,8 @@ func (e *scriptEnv) setupCustomElements() {
 		if n.Is(atom.Link) && (name == "href" || name == "rel" || name == "sizes" || name == "type") {
 			e.z.iconLinksChanged(e.d)
 		}
-		if n.Is(atom.Link) && (name == "href" || name == "rel" || name == "as" || name == "type" || name == "disabled") {
+		if n.Is(atom.Link) && (name == "href" || name == "rel" || name == "as" || name == "type" || name == "disabled" ||
+			name == "media" || name == "imagesrcset" || name == "imagesizes") {
 			e.linkSheet(n)
 		}
 		if dom.Shapes(name) {

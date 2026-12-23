@@ -51,15 +51,16 @@ type modLoader struct {
 }
 
 type modEntry struct {
-	url    string // (where it came from, after redirects)
-	inline bool
-	typ    string           // what it was imported as, if not a script ("json", "css", "text")
-	src    string           // (then) its text
-	parsed *js.ParsedModule // (parsed off the UI thread)
-	mod    *js.Module       // compiled, on the UI thread, when first linked
-	deps   []string         // what it imports, resolved
-	err    error
-	done   chan struct{}
+	url     string // (where it came from, after redirects)
+	inline  bool
+	typ     string           // what it was imported as, if not a script ("json", "css", "text")
+	src     string           // (then) its text
+	parsed  *js.ParsedModule // (parsed off the UI thread)
+	mod     *js.Module       // compiled, on the UI thread, when first linked
+	deps    []string         // what it imports, resolved
+	err     error
+	missing bool // (the error: it couldn't be fetched)
+	done    chan struct{}
 }
 
 func newModLoader(e *scriptEnv) *modLoader {
@@ -327,7 +328,7 @@ func (l *modLoader) start(u, src string, o fetchOpts) *modEntry {
 		}
 		if src == "" {
 			src, m.url, m.err = l.fetch(m.url, m.typ, o)
-			if m.err != nil {
+			if m.missing = m.err != nil; m.missing {
 				// (asked for again, it's fetched again)
 				l.mu.Lock()
 				delete(l.mods, u)
@@ -376,7 +377,7 @@ func (l *modLoader) fetch(us, typ string, o fetchOpts) (src, at string, err erro
 	}
 	ctx, cancel := context.WithTimeout(l.e.ctx, loadLimit)
 	defer cancel()
-	r, err := fetchVia(ctx, l.e.z.fetch, &Request{URL: u, Header: h, Referrer: cmp.Or(o.from, l.e.d.url), Initiator: l.e.d.url, ReferrerPolicy: o.policy, Anonymous: cross && !o.credentials, Dest: cmp.Or(map[string]string{"css": "style"}[typ], typ, "script"), Mode: "cors"})
+	r, err := fetchVia(ctx, l.e.z.fetch, &Request{URL: u, Header: h, Referrer: cmp.Or(o.from, l.e.d.url), Initiator: l.e.d.url, ReferrerPolicy: o.policy, Anonymous: cross && !o.credentials, Dest: cmp.Or(map[string]string{"css": "style"}[typ], typ, "script"), Mode: "cors", integrity: o.integrity})
 	if err != nil {
 		return "", us, err
 	}

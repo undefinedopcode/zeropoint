@@ -18,6 +18,20 @@ type frameFetcher struct {
 }
 
 func (ff *frameFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
+	if r.rec == nil { // (not a worker's)
+		if resp, err, ok := ff.z.usePreload(ctx, r); ok {
+			return resp, err
+		}
+	}
+	l, rec := ff.z.timed(r)
+	resp, err := ff.fetch(ctx, r)
+	if rec != nil {
+		l.timing(rec, resp, err)
+	}
+	return resp, err
+}
+
+func (ff *frameFetcher) fetch(ctx context.Context, r *Request) (*Response, error) {
 	z := ff.z
 	if r.ReferrerPolicy == "" {
 		r.ReferrerPolicy = z.docPolicy()

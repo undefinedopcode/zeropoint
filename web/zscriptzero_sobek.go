@@ -984,3 +984,8 @@ func (e *scriptEnv) gone() bool {
 	z := e.z
 	return closed || z.handle != 0 && engineOf(z.handle) == nil || z.host != nil && !z.host.el.Connected()
 }
+
+// (only the new engine's pages are told)
+func (z *Zero) leavePage()       {}
+func (z *Zero) beforeUnload()    {}
+func (z *Zero) leavingNow() bool { return false }

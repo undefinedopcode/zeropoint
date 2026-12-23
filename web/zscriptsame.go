@@ -16,7 +16,9 @@ import (
 	"context"
 	"net/url"
 	"strings"
+	"time"
 
+	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
 )
@@ -224,6 +226,7 @@ func (z *Zero) blankNow(base string) {
 	}
 	z.mu.Lock()
 	z.doc = d
+	d.initial = !z.hadPage
 	z.loading = false
 	z.hist.Push("about:blank") // (its URL; its origin and base URL are base's)
 	if e, ok := z.hist.Current(); ok {
@@ -368,6 +371,14 @@ func (e *scriptEnv) docOpen(d *dom.Document) {
 		o.writeBufs = map[*dom.Document]*dom.Writer{}
 	}
 	o.writeBufs[d] = d.NewWriter() // (emptied)
+	if d == o.d.dom {
+		// (opened, it's rid of who waited for what was there to load)
+		o.opened = true
+		for _, k := range []string{"load", "pageshow"} {
+			delete(o.listeners[windowKey{}], k)
+			delete(o.handlers[windowKey{}], k)
+		}
+	}
 }
 
 // docWrite is document.write: while the page's own scripts run, in after
@@ -440,6 +451,14 @@ func (e *scriptEnv) docClose(d *dom.Document) {
 	if o.d.dom == d {
 		o.inserted(d.Root)
 		o.z.restyled()
+		if o.ready == "complete" {
+			// (what was written loads, as a page of its own does)
+			o.ready, o.loadAsked = "interactive", time.Time{}
+			o.post(o.loadWhenFramesLoaded)
+			o.z.mu.Lock()
+			o.z.effects = append(o.z.effects, zp.WebLoaded{URL: "about:blank"})
+			o.z.mu.Unlock()
+		}
 	}
 }
 

@@ -2647,8 +2647,10 @@
   (function (perf) {
     var entries = [];
     function PerformanceEntry() { throw new TypeError("Illegal constructor"); }
-    PerformanceEntry.prototype.toJSON = function () {
-      return { name: this.name, entryType: this.entryType, startTime: this.startTime, duration: this.duration, detail: this.detail };
+    // (which navigation of the page they're of: it has one)
+    var navId = 100 + Math.floor(Math.random() * 9900);
+    PerformanceEntry.prototype.toJSON = function toJSON() {
+      return { name: this.name, entryType: this.entryType, startTime: this.startTime, duration: this.duration, navigationId: this.navigationId };
     };
     function entry(proto, name, type, start, dur, detail) {
       var o = Object.create(proto);
@@ -2657,14 +2659,21 @@
     }
     function PerformanceMark(name, opts) {
       if (!(this instanceof PerformanceMark)) throw new TypeError("Failed to construct 'PerformanceMark': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+      if (opts !== undefined && opts !== null && typeof opts !== "object" && typeof opts !== "function") throw new TypeError("Failed to construct 'PerformanceMark': The provided value is not of type 'PerformanceMarkOptions'.");
+      if (legacy && !host.inWorker && Object.prototype.hasOwnProperty.call(legacy, String(name))) throw new DOMException("Failed to construct 'PerformanceMark': '" + name + "' is part of the PerformanceTiming interface, and cannot be used as a mark name.", "SyntaxError");
       var start = opts && opts.startTime !== undefined ? Number(opts.startTime) : perf.now();
+      if (!isFinite(start)) throw new TypeError("Failed to construct 'PerformanceMark': Failed to read the 'startTime' property from 'PerformanceMarkOptions': The provided double value is non-finite.");
       if (start < 0) throw new TypeError("Failed to construct 'PerformanceMark': '" + start + "' cannot have a negative start time.");
-      return entry(PerformanceMark.prototype, name, "mark", start, 0, opts && opts.detail);
+      return entry(PerformanceMark.prototype, name, "mark", start, 0, copied(opts && opts.detail));
     }
-    PerformanceMark.prototype = Object.create(PerformanceEntry.prototype, { constructor: { value: PerformanceMark } });
+    // (an entry's detail is its own copy)
+    function copied(d) { return d === undefined || d === null ? null : typeof d === "object" || typeof d === "symbol" || typeof d === "function" ? g.structuredClone(d) : d; }
+    PerformanceMark.prototype = Object.create(PerformanceEntry.prototype, { constructor: { value: PerformanceMark, writable: true, configurable: true } });
     function PerformanceMeasure() { throw new TypeError("Illegal constructor"); }
-    PerformanceMeasure.prototype = Object.create(PerformanceEntry.prototype, { constructor: { value: PerformanceMeasure } });
+    PerformanceMeasure.prototype = Object.create(PerformanceEntry.prototype, { constructor: { value: PerformanceMeasure, writable: true, configurable: true } });
     slots(PerformanceEntry, ["name", "entryType", "startTime", "duration"]);
+    Object.defineProperty(PerformanceEntry.prototype, "navigationId", { enumerable: true, configurable: true,
+      get: { "get navigationId": function () { if (!(this instanceof PerformanceEntry) || !this[$$slot]) throw new TypeError("Illegal invocation"); return host.inWorker ? 0 : navId; } }["get navigationId"] });
     slots(PerformanceMark, ["detail"]);
     slots(PerformanceMeasure, ["detail"]);
     def(g, "PerformanceEntry", PerformanceEntry);
@@ -2681,7 +2690,13 @@
       for (var i = entries.length - 1; i >= 0; i--) {
         if (entries[i].entryType === "mark" && entries[i].name === name) return entries[i].startTime;
       }
-      if (name === "navigationStart" || name === "fetchStart") return 0;
+      if (Object.prototype.hasOwnProperty.call(legacy, name)) {
+        if (host.inWorker) throw new TypeError("Failed to execute 'measure' on 'Performance': When converting '" + name + "' to a timestamp, the global object has to be the window object.");
+        if (name === "navigationStart") return 0;
+        var at = perf.timing[name];
+        if (!at) throw new DOMException("Failed to execute 'measure' on 'Performance': '" + name + "' is empty: either the event hasn't happened yet, or it would provide cross-origin timing information.", "InvalidAccessError");
+        return at - perf.timing.navigationStart;
+      }
       throw new DOMException("Failed to execute 'measure' on 'Performance': The mark '" + name + "' does not exist.", "SyntaxError");
     }
     def(perf, "mark", function mark(name, opts) {
@@ -2693,18 +2708,19 @@
     def(perf, "measure", function measure(name, start, end) {
       if (arguments.length < 1) throw new TypeError("Failed to execute 'measure' on 'Performance': 1 argument required, but only 0 present.");
       var s = 0, e = perf.now(), detail = null;
-      if (start !== null && typeof start === "object") {
-        var o = start;
+      var o = start !== null && typeof start === "object" && ["start", "end", "duration", "detail"].some(function (k) { return start[k] !== undefined; }) ? start : null;
+      if (o) {
         if (end !== undefined) throw new TypeError("Failed to execute 'measure' on 'Performance': If a non-empty PerformanceMeasureOptions object was passed, |end_mark| must not be passed.");
         if (o.start !== undefined && o.duration !== undefined && o.end !== undefined) throw new TypeError("Failed to execute 'measure' on 'Performance': If a non-empty PerformanceMeasureOptions object was passed, it must not have all of its 'start', 'duration', and 'end' properties defined");
-        detail = o.detail === undefined ? null : o.detail;
+        if (o.start === undefined && o.end === undefined) throw new TypeError("Failed to execute 'measure' on 'Performance': If a non-empty PerformanceMeasureOptions object was passed, at least one of its 'start' or 'end' properties must be present.");
+        detail = copied(o.detail);
         if (o.end !== undefined) e = timeOf(o.end, "end");
         else if (o.start !== undefined && o.duration !== undefined) e = timeOf(o.start, "start") + Number(o.duration);
         if (o.start !== undefined) s = timeOf(o.start, "start");
         else if (o.duration !== undefined && o.end !== undefined) s = e - Number(o.duration);
       } else {
-        if (start !== undefined) s = timeOf(start, "start");
-        if (end !== undefined) e = timeOf(end, "end");
+        if (end !== undefined) e = timeOf(String(end), "end");
+        if (start !== undefined && start !== null && typeof start !== "object") s = timeOf(String(start), "start");
       }
       var m = entry(PerformanceMeasure.prototype, name, "measure", s, e - s, detail);
       add(m);
@@ -2717,14 +2733,64 @@
     }
     def(perf, "clearMarks", clear("mark"));
     def(perf, "clearMeasures", clear("measure"));
-    def(perf, "clearResourceTimings", function clearResourceTimings() {});
-    def(perf, "setResourceTimingBufferSize", function setResourceTimingBufferSize() {});
+    // Resource Timing: the engine's fetches, taken as they're asked for
+    // (or, watched by an observer or with the buffer full, as they come).
+    var resMax = 250, resCount = 0, resDropped = 0, resOver = [], resFull = false;
+    function room(e) {
+      if (resCount >= resMax) return false;
+      entries.push(e);
+      resCount++;
+      return true;
+    }
+    function pump() {
+      if (!host.resources) return;
+      host.resources().forEach(function (f) {
+        var e = resourceEntry(f);
+        if (resFull || !room(e)) {
+          resOver.push(e);
+          if (!resFull) { resFull = true; host.task(bufferFull); }
+        }
+        tell(e);
+      });
+      watchResources();
+    }
+    function bufferFull() {
+      while (resOver.length) {
+        var before = resOver.length;
+        if (resCount >= resMax) perf.dispatchEvent(new Event("resourcetimingbufferfull"));
+        while (resOver.length && room(resOver[0])) resOver.shift();
+        if (resOver.length >= before) { resDropped += resOver.length; resOver = []; }
+      }
+      resFull = false;
+      watchResources();
+    }
+    if (host.resources) host.handlerProps(perf, "resourcetimingbufferfull");
+    var watching = -1;
+    function watchResources() {
+      var n = Math.max(0, resMax - resCount);
+      observers.forEach(function (o) { if (o[$$slot].types.has("resource")) n = 0; });
+      if (host.resourceWatch && n !== watching) { watching = n; host.resourceWatch(n, pump); }
+    }
+    def(perf, "clearResourceTimings", function clearResourceTimings() {
+      pump();
+      entries = entries.filter(function (x) { return x.entryType !== "resource"; });
+      resCount = 0;
+      watchResources();
+    });
+    def(perf, "setResourceTimingBufferSize", function setResourceTimingBufferSize(n) {
+      if (!arguments.length) throw new TypeError("Failed to execute 'setResourceTimingBufferSize' on 'Performance': 1 argument required, but only 0 present.");
+      pump();
+      resMax = n >>> 0;
+      watchResources();
+    });
     function sorted(list) { return list.slice().sort(function (a, b) { return a.startTime - b.startTime; }); }
-    def(perf, "getEntries", function getEntries() { return sorted(entries); });
+    def(perf, "getEntries", function getEntries() { pump(); return sorted(entries); });
     def(perf, "getEntriesByType", function getEntriesByType(type) {
+      pump();
       return sorted(entries.filter(function (x) { return x.entryType === String(type); }));
     });
     def(perf, "getEntriesByName", function getEntriesByName(name, type) {
+      pump();
       return sorted(entries.filter(function (x) { return x.name === String(name) && (type === undefined || x.entryType === String(type)); }));
     });
 
@@ -2732,10 +2798,21 @@
     // they're added, in a task; with buffered, those there already.
     var observers = new Set();
     // (a worker's timeline has no navigation, paints or LCP)
-    var supported = Object.freeze(g.document ? ["largest-contentful-paint", "mark", "measure", "navigation", "paint"] : ["mark", "measure"]);
+    var supported = Object.freeze(g.document && !host.inWorker ? host.resources ? ["event", "first-input", "largest-contentful-paint", "longtask", "mark", "measure", "navigation", "paint", "resource", "visibility-state"]
+      : ["largest-contentful-paint", "mark", "measure", "navigation", "paint"] : host.resources ? ["mark", "measure", "resource"] : ["mark", "measure"]);
     function add(e) {
       if (e.entryType !== "largest-contentful-paint") entries.push(e); // (only observers see those)
-      observers.forEach(function (o) { var s = o[$$slot]; if (s.types.has(e.entryType)) { s.buf.push(e); deliver(o); } });
+      tell(e);
+    }
+    function tell(e) {
+      observers.forEach(function (o) { var s = o[$$slot]; if (s.types.has(e.entryType) && (e.entryType !== "event" || e.duration >= s.least)) { s.buf.push(e); deliver(o); } });
+    }
+    if (host.resources) watchResources();
+    // What only observers are told of, kept for those with buffered.
+    var watched = { event: [], "first-input": [], longtask: [] };
+    function watch(e, most) {
+      if (watched[e.entryType].length < most) watched[e.entryType].push(e);
+      tell(e);
     }
     function deliver(o) {
       var s = o[$$slot];
@@ -2747,8 +2824,10 @@
         var list = Object.create(PerformanceObserverEntryList.prototype);
         list[$$slot] = s.buf;
         s.buf = [];
-        var opts = { droppedEntriesCount: s.dropped };
-        s.dropped = 0;
+        // (how many there was no room for: said once an observe())
+        var opts = {};
+        if (s.fresh) opts.droppedEntriesCount = s.types.has("resource") ? resDropped : 0;
+        s.fresh = false;
         try { s.cb.call(o, list, o, opts); } catch (err) { g.reportError(err); }
       }, 0);
     }
@@ -2765,7 +2844,7 @@
     function PerformanceObserver(cb) {
       if (!(this instanceof PerformanceObserver)) throw new TypeError("Failed to construct 'PerformanceObserver': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
       if (typeof cb !== "function") throw new TypeError("Failed to construct 'PerformanceObserver': parameter 1 is not of type 'Function'.");
-      this[$$slot] = { cb: cb, types: new Set(), buf: [], mode: "", due: false, dropped: 0 };
+      this[$$slot] = { cb: cb, types: new Set(), buf: [], mode: "", due: false, fresh: true, least: 104 };
     }
     function obsOf(x) { var s = x && x[$$slot]; if (!s || !s.types) throw new TypeError("Illegal invocation"); return s; }
     def(PerformanceObserver.prototype, "observe", function observe(opts) {
@@ -2779,7 +2858,9 @@
       if (s.mode === "multiple" && one) throw new DOMException(fail + "This observer has already been registered with entryTypes.", "InvalidModificationError");
       if (s.mode === "single" && many) throw new DOMException(fail + "This observer has already been registered with type.", "InvalidModificationError");
       if (many) {
-        var types = Array.from(opts.entryTypes, String).filter(function (t) { return supported.indexOf(t) >= 0; });
+        var list = opts.entryTypes;
+        if (list === null || typeof list !== "object" && typeof list !== "function" || typeof list[Symbol.iterator] !== "function") throw new TypeError(fail + "Failed to read the 'entryTypes' property from 'PerformanceObserverInit': The provided value cannot be converted to a sequence.");
+        var types = Array.from(list, String).filter(function (t) { return supported.indexOf(t) >= 0; });
         if (!types.length) { g.console.warn("The entry types given to PerformanceObserver.observe() are all unsupported: ignored."); return; }
         s.mode = "multiple";
         s.types = new Set(types);
@@ -2788,20 +2869,27 @@
         if (supported.indexOf(type) < 0) { g.console.warn("The entry type '" + type + "' isn't supported: ignored."); return; }
         s.mode = "single";
         s.types.add(type);
+        if (type === "event") s.least = Math.max(16, opts.durationThreshold === undefined ? 104 : Number(opts.durationThreshold) || 0);
         if (opts.buffered) {
-          var had = type === "largest-contentful-paint" ? lcpEntries : entries.filter(function (x) { return x.entryType === type; });
+          if (type === "resource") pump();
+          var had = type === "largest-contentful-paint" ? lcpEntries : watched[type] ? watched[type].filter(function (x) { return type !== "event" || x.duration >= s.least; }) : entries.filter(function (x) { return x.entryType === type; });
           if (had.length) { s.buf = s.buf.concat(had); deliver(this); }
         }
       }
+      if (s.types.has("resource")) pump(); // (what's here already isn't new)
       observers.add(this);
+      s.fresh = true;
+      watchResources();
       if (s.types.has("largest-contentful-paint")) watchLCP();
     });
     def(PerformanceObserver.prototype, "disconnect", function disconnect() {
       var s = obsOf(this);
       observers.delete(this);
       s.buf = []; s.types = new Set(); s.mode = "";
+      watchResources();
     });
     def(PerformanceObserver.prototype, "takeRecords", function takeRecords() {
+      if (obsOf(this).types.has("resource")) pump();
       var s = obsOf(this), b = s.buf;
       s.buf = [];
       return b;
@@ -2900,7 +2988,7 @@
       if (fcp) g.setTimeout(function () { if (!lcpDone) checkLCP(perf.now()); }, 0);
       layoutHook(paintHook, true);
     }
-    if (g.document) layoutHook(paintHook, true);
+    if (g.document && !host.inWorker) layoutHook(paintHook, true);
     // Navigation Timing: the document's own entry, and the legacy
     // performance.timing and performance.navigation, all read live from
     // when its fetch and loading happened (0 for what hasn't yet).
@@ -2913,16 +3001,17 @@
     function PerformanceNavigationTiming() { throw new TypeError("Illegal constructor"); }
     sub(PerformanceResourceTiming, PerformanceEntry, "PerformanceResourceTiming");
     sub(PerformanceNavigationTiming, PerformanceResourceTiming, "PerformanceNavigationTiming");
-    var resFields = ["initiatorType", "deliveryType", "nextHopProtocol", "renderBlockingStatus", "contentType", "workerStart", "redirectStart",
-      "redirectEnd", "fetchStart", "domainLookupStart", "domainLookupEnd", "connectStart", "connectEnd", "secureConnectionStart",
-      "requestStart", "responseStart", "responseEnd", "transferSize", "encodedBodySize", "decodedBodySize", "responseStatus", "serverTiming"];
+    var resFields = ["initiatorType", "deliveryType", "nextHopProtocol", "renderBlockingStatus", "contentType", "contentEncoding",
+      "workerStart", "workerRouterEvaluationStart", "workerCacheLookupStart", "workerMatchedRouterSource", "workerFinalRouterSource",
+      "workerMatchedSourceType", "workerFinalSourceType", "redirectStart",
+      "redirectEnd", "fetchStart", "domainLookupStart", "domainLookupEnd", "connectStart", "secureConnectionStart", "connectEnd",
+      "requestStart", "responseStart", "firstInterimResponseStart", "finalResponseHeadersStart", "responseEnd", "transferSize", "encodedBodySize", "decodedBodySize", "responseStatus", "serverTiming"];
     var navFields = ["unloadEventStart", "unloadEventEnd", "domInteractive", "domContentLoadedEventStart", "domContentLoadedEventEnd",
-      "domComplete", "loadEventStart", "loadEventEnd", "type", "redirectCount", "activationStart"];
+      "domComplete", "loadEventStart", "loadEventEnd", "type", "redirectCount", "activationStart", "criticalCHRestart", "notRestoredReasons", "confidence"];
     slots(PerformanceResourceTiming, resFields);
     slots(PerformanceNavigationTiming, navFields);
     PerformanceResourceTiming.prototype.toJSON = function toJSON() {
       var o = PerformanceEntry.prototype.toJSON.call(this), self = this;
-      delete o.detail;
       resFields.forEach(function (k) { o[k] = self[k]; });
       return o;
     };
@@ -2931,13 +3020,52 @@
       navFields.forEach(function (k) { o[k] = self[k]; });
       return o;
     };
+    // PerformanceServerTiming: a Server-Timing header's metrics.
+    function PerformanceServerTiming() { throw new TypeError("Illegal constructor"); }
+    slots(PerformanceServerTiming, ["name", "duration", "description"]);
+    PerformanceServerTiming.prototype.toJSON = function toJSON() { return { name: this.name, duration: this.duration, description: this.description }; };
+    if (host.resources) def(g, "PerformanceServerTiming", PerformanceServerTiming);
+    var texts = new Set(["initiatorType", "deliveryType", "nextHopProtocol", "contentType", "contentEncoding", "workerMatchedRouterSource",
+      "workerFinalRouterSource", "workerMatchedSourceType", "workerFinalSourceType"]);
+    function serverEntries(list) {
+      return Object.freeze((list || []).map(function (m) {
+        var t = Object.create(PerformanceServerTiming.prototype);
+        t[$$slot] = { name: m[0], duration: m[1], description: m[2] };
+        return t;
+      }));
+    }
+    function resourceEntry(f) {
+      var e = Object.create(PerformanceResourceTiming.prototype), s = { name: f.name, entryType: "resource", startTime: f.startTime, duration: f.duration };
+      resFields.forEach(function (k) { s[k] = f[k] !== undefined ? f[k] : texts.has(k) ? "" : 0; });
+      s.serverTiming = serverEntries(f.serverTiming);
+      e[$$slot] = s;
+      return e;
+    }
+    // VisibilityStateEntry: when the page was shown and hidden.
+    if (host.resources && !host.inWorker) (function () {
+      function VisibilityStateEntry() { throw new TypeError("Illegal constructor"); }
+      sub(VisibilityStateEntry, PerformanceEntry, "VisibilityStateEntry");
+      Object.defineProperty(VisibilityStateEntry.prototype, Symbol.toStringTag, { value: "VisibilityStateEntry", configurable: true });
+      function note(at) { add(entry(VisibilityStateEntry.prototype, g.document.visibilityState, "visibility-state", at, 0)); }
+      note(0);
+      g.document.addEventListener("visibilitychange", function (ev) { if (ev.isTrusted) note(perf.now()); }, true);
+    })();
     function nav() { return host.navTiming(); }
     function at(k) { return nav()[k] || 0; }
-    var navSlot = {};
-    var fixed = { initiatorType: "navigation", deliveryType: "", renderBlockingStatus: "non-blocking",
-      workerStart: 0, redirectStart: 0, redirectEnd: 0, fetchStart: 0, domainLookupStart: 0, domainLookupEnd: 0, connectStart: 0,
-      connectEnd: 0, secureConnectionStart: 0, requestStart: 0, unloadEventStart: 0, unloadEventEnd: 0, redirectCount: 0,
-      activationStart: 0, entryType: "navigation", startTime: 0 };
+    // PerformanceTimingConfidence: how far the times are the page's doing,
+    // not the browser's just starting.
+    function PerformanceTimingConfidence() { throw new TypeError("Illegal constructor"); }
+    slots(PerformanceTimingConfidence, ["randomizedTriggerRate", "value"]);
+    Object.defineProperty(PerformanceTimingConfidence.prototype, Symbol.toStringTag, { value: "PerformanceTimingConfidence", configurable: true });
+    PerformanceTimingConfidence.prototype.toJSON = function toJSON() { return { randomizedTriggerRate: this.randomizedTriggerRate, value: this.value }; };
+    if (host.resources) def(g, "PerformanceTimingConfidence", PerformanceTimingConfidence);
+    var confidence = Object.create(PerformanceTimingConfidence.prototype);
+    confidence[$$slot] = { randomizedTriggerRate: 0.4994798, value: "high" };
+    var navSlot = {}, navServer = null;
+    var fixed = { initiatorType: "navigation", renderBlockingStatus: "non-blocking",
+      activationStart: 0, workerRouterEvaluationStart: 0, workerCacheLookupStart: 0, workerMatchedRouterSource: "",
+      workerFinalRouterSource: "", workerMatchedSourceType: "", workerFinalSourceType: "",
+      criticalCHRestart: 0, notRestoredReasons: null, confidence: confidence, entryType: "navigation", startTime: 0 };
     var live = {
       name: function () { return g.document.URL; },
       duration: function () { return at("loadEventEnd"); },
@@ -2945,10 +3073,10 @@
       nextHopProtocol: function () { return nav().nextHopProtocol || ""; },
       type: function () { return nav().type; },
       transferSize: function () { return at("transferSize"); },
-      encodedBodySize: function () { return at("transferSize"); },
-      decodedBodySize: function () { return at("transferSize"); },
+      deliveryType: function () { return nav().deliveryType || ""; },
+      contentEncoding: function () { return nav().contentEncoding || ""; },
       responseStatus: function () { return at("responseStatus"); },
-      serverTiming: function () { return []; },
+      serverTiming: function () { return navServer || (navServer = serverEntries(nav().serverTiming)); },
     };
     resFields.concat(navFields, ["name", "entryType", "startTime", "duration"]).forEach(function (k) {
       var f = live[k] || (k in fixed ? function () { return fixed[k]; } : function () { return at(k); });
@@ -2956,15 +3084,18 @@
     });
     var navEntry = Object.create(PerformanceNavigationTiming.prototype);
     navEntry[$$slot] = navSlot;
-    entries.push(navEntry);
+    if (!host.inWorker) {
+      entries.unshift(navEntry);
+      if (host.resources) g.addEventListener("load", function () { g.setTimeout(function () { tell(navEntry); }, 0); });
+    }
 
     function PerformanceTiming() { throw new TypeError("Illegal constructor"); }
     function PerformanceNavigation() { throw new TypeError("Illegal constructor"); }
     def(g, "PerformanceTiming", PerformanceTiming);
     def(g, "PerformanceNavigation", PerformanceNavigation);
-    var legacy = { navigationStart: "", unloadEventStart: null, unloadEventEnd: null, redirectStart: null, redirectEnd: null,
-      fetchStart: "", domainLookupStart: "", domainLookupEnd: "", connectStart: "", connectEnd: "", secureConnectionStart: null,
-      requestStart: "", responseStart: "responseStart", responseEnd: "responseEnd", domLoading: "responseEnd",
+    var legacy = { navigationStart: "", unloadEventStart: "unloadEventStart", unloadEventEnd: "unloadEventEnd", redirectStart: "redirectStart",
+      redirectEnd: "redirectEnd", fetchStart: "fetchStart", domainLookupStart: "domainLookupStart", domainLookupEnd: "domainLookupEnd",
+      connectStart: "connectStart", connectEnd: "connectEnd", secureConnectionStart: "secureConnectionStart", requestStart: "requestStart", responseStart: "responseStart", responseEnd: "responseEnd", domLoading: "responseEnd",
       domInteractive: "domInteractive", domContentLoadedEventStart: "domContentLoadedEventStart",
       domContentLoadedEventEnd: "domContentLoadedEventEnd", domComplete: "domComplete", loadEventStart: "loadEventStart",
       loadEventEnd: "loadEventEnd" };
@@ -2974,7 +3105,7 @@
         if (this !== timing) throw new TypeError("Illegal invocation");
         if (src === null) return 0;
         var v = src === "" ? 0 : at(src);
-        return src !== "" && !v ? 0 : Math.round(perf.timeOrigin + v);
+        return src !== "" && !v && !/^(fetch|domainLookup|connect|request)/.test(k) ? 0 : Math.round(perf.timeOrigin + v);
       } }["get " + k] });
     });
     PerformanceTiming.prototype.toJSON = function toJSON() { var o = {}; for (var k in legacy) o[k] = this[k]; return o; };
@@ -2987,13 +3118,90 @@
     var navigation = Object.create(PerformanceNavigation.prototype);
     Object.defineProperties(PerformanceNavigation.prototype, {
       type: { enumerable: true, configurable: true, get: function type() { if (this !== navigation) throw new TypeError("Illegal invocation"); return navTypes[nav().type] || 0; } },
-      redirectCount: { enumerable: true, configurable: true, get: function redirectCount() { if (this !== navigation) throw new TypeError("Illegal invocation"); return 0; } },
+      redirectCount: { enumerable: true, configurable: true, get: function redirectCount() { if (this !== navigation) throw new TypeError("Illegal invocation"); return at("redirectCount"); } },
     });
-    PerformanceNavigation.prototype.toJSON = function toJSON() { return { type: this.type, redirectCount: 0 }; };
+    PerformanceNavigation.prototype.toJSON = function toJSON() { return { type: this.type, redirectCount: this.redirectCount }; };
     def(perf, "timing", timing);
     def(perf, "navigation", navigation);
-    def(perf, "eventCounts", new Map());
+    if (!host.eventTimings) def(perf, "eventCounts", new Map());
+    else if (!host.inWorker) (function () {
+      function tag(C) { Object.defineProperty(C.prototype, Symbol.toStringTag, { value: C.name, configurable: true }); }
+      // Event Timing.
+      function PerformanceEventTiming() { throw new TypeError("Illegal constructor"); }
+      sub(PerformanceEventTiming, PerformanceEntry, "PerformanceEventTiming");
+      slots(PerformanceEventTiming, ["processingStart", "processingEnd", "cancelable", "target", "interactionId"]);
+      tag(PerformanceEventTiming);
+      PerformanceEventTiming.prototype.toJSON = function toJSON() {
+        var o = PerformanceEntry.prototype.toJSON.call(this), self = this;
+        ["processingStart", "processingEnd", "cancelable", "interactionId"].forEach(function (k) { o[k] = self[k]; });
+        return o;
+      };
+      function timed(n, type) {
+        var e = Object.create(PerformanceEventTiming.prototype), dur = Math.round((n[7] - n[1]) / 8) * 8;
+        e[$$slot] = { name: n[0], entryType: type, startTime: n[1], duration: dur, processingStart: n[2], processingEnd: n[3], cancelable: n[4],
+          get target() { return n[5] && n[5].isConnected ? n[5] : null; }, interactionId: n[6] };
+        return e;
+      }
+      var first = false, press = null;
+      host.eventTimings(function (notes) {
+        notes.forEach(function (n) {
+          if (!first) {
+            var f = null;
+            if (n[0] === "pointerdown") press = n;
+            else if (n[0] === "pointercancel") press = null;
+            else if (n[0] === "pointerup") f = press;
+            else if (n[0] === "click" || n[0] === "keydown" || n[0] === "mousedown") f = n;
+            if (f) { first = true; watch(timed(f, "first-input"), 1); }
+          }
+          var e = timed(n, "event");
+          if (e.duration >= 104) watch(e, 150); else if (e.duration >= 16) tell(e);
+        });
+      });
+      // How many of each there have been: a read-only map.
+      function EventCounts() { throw new TypeError("Illegal constructor"); }
+      var EC = EventCounts.prototype, types = host.timedEvents, counts = Object.create(EC);
+      function own(o) { if (o !== counts) throw new TypeError("Illegal invocation"); }
+      function asMap() { return new Map(types.map(function (t) { return [t, host.eventCount(t)]; })); }
+      Object.defineProperty(EC, "size", { get: { "get size": function () { own(this); return types.length; } }["get size"], enumerable: true, configurable: true });
+      var ops = { entries() { own(this); return asMap().entries(); }, forEach(callback) { own(this); var self = this, to = arguments[1]; asMap().forEach(function (v, k) { callback.call(to, v, k, self); }); },
+        get(key) { own(this); return types.indexOf(String(key)) < 0 ? undefined : host.eventCount(String(key)); }, has(key) { own(this); return types.indexOf(String(key)) >= 0; },
+        keys() { own(this); return asMap().keys(); }, values() { own(this); return asMap().values(); } };
+      Object.keys(ops).forEach(function (k) { Object.defineProperty(EC, k, { value: ops[k], writable: true, enumerable: true, configurable: true }); });
+      Object.defineProperty(EC, Symbol.iterator, { value: EC.entries, writable: true, configurable: true });
+      tag(EventCounts);
+      def(g, "EventCounts", EventCounts);
+      def(perf, "eventCounts", counts);
+      Object.defineProperty(perf, "interactionCount", { get: { "get interactionCount": function () { return host.interactionCount(); } }["get interactionCount"], enumerable: true, configurable: true });
+      // Long Tasks.
+      function PerformanceLongTaskTiming() { throw new TypeError("Illegal constructor"); }
+      function TaskAttributionTiming() { throw new TypeError("Illegal constructor"); }
+      sub(PerformanceLongTaskTiming, PerformanceEntry, "PerformanceLongTaskTiming");
+      sub(TaskAttributionTiming, PerformanceEntry, "TaskAttributionTiming");
+      slots(PerformanceLongTaskTiming, ["attribution"]);
+      slots(TaskAttributionTiming, ["containerType", "containerSrc", "containerId", "containerName"]);
+      tag(PerformanceLongTaskTiming); tag(TaskAttributionTiming);
+      PerformanceLongTaskTiming.prototype.toJSON = function toJSON() { var o = PerformanceEntry.prototype.toJSON.call(this); o.attribution = this.attribution; return o; };
+      TaskAttributionTiming.prototype.toJSON = function toJSON() {
+        var o = PerformanceEntry.prototype.toJSON.call(this), self = this;
+        ["containerType", "containerSrc", "containerId", "containerName"].forEach(function (k) { o[k] = self[k]; });
+        return o;
+      };
+      host.longTasks(function (start, dur) {
+        var a = Object.create(TaskAttributionTiming.prototype), e = Object.create(PerformanceLongTaskTiming.prototype);
+        a[$$slot] = { name: "unknown", entryType: "taskattribution", startTime: 0, duration: 0, containerType: "window", containerSrc: "", containerId: "", containerName: "" };
+        e[$$slot] = { name: "self", entryType: "longtask", startTime: start, duration: dur, attribution: Object.freeze([a]) };
+        watch(e, 200);
+      });
+    })();
     def(perf, "toJSON", function toJSON() { return { timeOrigin: perf.timeOrigin, timing: timing, navigation: perf.navigation }; });
+    // (Performance's, not to be called on anything else.)
+    ["mark", "measure", "clearMarks", "clearMeasures", "clearResourceTimings", "setResourceTimingBufferSize", "getEntries", "getEntriesByType",
+      "getEntriesByName", "toJSON"].forEach(function (k) {
+      var f = perf[k];
+      var w = { [k]() { if (this !== perf) throw new TypeError("Illegal invocation"); return f.apply(perf, arguments); } }[k];
+      Object.defineProperty(w, "length", { value: f.length, configurable: true });
+      def(perf, k, w);
+    });
   })(g.performance);
 
   // ----------------------------------------------------------- canvas --
@@ -8165,7 +8373,7 @@
     // that parse a reply progressively read it then).
     var parts = [], got = 0, dec = null, partial = "";
     var plainType = function () { return self.responseType === "" || self.responseType === "text"; };
-    var id = host.fetch({ via: "xhr", method: req.method, url: req.url, headers: req.headers, mode: "cors", referrerPolicy: "", credentials: req.credentials, redirect: "follow", nav: "" }, b.body,
+    var id = host.fetch({ via: "xhr", by: "xmlhttprequest", method: req.method, url: req.url, headers: req.headers, mode: "cors", referrerPolicy: "", credentials: req.credentials, redirect: "follow", nav: "" }, b.body,
       function (kind, a) {
         if (gen !== self[$$gen]) { host.fetchCancel(id); return; } // aborted, or opened again
         switch (kind) {
@@ -9165,7 +9373,7 @@
       }
       buf += text.slice(i);
     }
-    st.id = host.fetch({ method: "GET", url: st.url, headers: headers, mode: "cors", referrerPolicy: "", credentials: st.creds ? "include" : "same-origin", redirect: "follow", cache: "no-store", lastEventID: st.last }, "",
+    st.id = host.fetch({ by: "other", method: "GET", url: st.url, headers: headers, mode: "cors", referrerPolicy: "", credentials: st.creds ? "include" : "same-origin", redirect: "follow", cache: "no-store", lastEventID: st.last }, "",
       function (kind, a) {
         if (!live || st.readyState === 2) return;
         switch (kind) {
@@ -9593,7 +9801,7 @@
   (function () {
     if (!g.document) return;
     class MediaCapabilities { constructor() { throw new TypeError("Illegal constructor"); } }
-    var MC = MediaCapabilities.prototype, theMC = Object.create(MC);
+    var MC = MediaCapabilities.prototype, doc = g.document, theMC = Object.create(MC);
     function read(cfg, dict, enumName, types) {
       function member(o, k, of) {
         if (o[k] === undefined) throw new TypeError("Failed to read the '" + k + "' property from '" + of + "': Required member is undefined.");
@@ -9627,7 +9835,7 @@
     function plays(kind, k, type) {
       if (kind === "webrtc") return rtc(g.RTCRtpReceiver, k, type);
       if (kind === "media-source") return Boolean(g.MediaSource && g.MediaSource.isTypeSupported(type));
-      return document.createElement(k).canPlayType(type) === "probably";
+      return doc.createElement(k).canPlayType(type) === "probably";
     }
     function info(name, ok, more) {
       var out = { powerEfficient: false, smooth: ok, supported: ok };

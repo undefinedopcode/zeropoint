@@ -34,7 +34,7 @@ func ImageSource(n *dom.Node, env css.Env) (src string, density float64) {
 			if m := strings.TrimSpace(c.Attr("media")); m != "" && !css.ParseMediaList(css.Tokenize(m)).Matches(env) {
 				continue
 			}
-			if t := c.Attr("type"); t != "" && !imageTypeShown(t) {
+			if t := c.Attr("type"); t != "" && !ImageTypeShown(t) {
 				continue
 			}
 			cs := candidates(parseSrcset(c.Attr("srcset")), sourceSizes(c, n), "", autoSize(n), env)
@@ -53,9 +53,20 @@ func ImageSource(n *dom.Node, env css.Env) (src string, density float64) {
 	return pick(cs, env)
 }
 
-// imageTypeShown says whether a <source>'s type is one images are
+// PreloadSource is the image an <img> with those attributes would show in
+// env.
+func PreloadSource(srcset, sizes, src string, env css.Env) string {
+	cs := candidates(parseSrcset(srcset), sizes, src, -1, env)
+	if len(cs) == 0 {
+		return src
+	}
+	u, _ := pick(cs, env)
+	return u
+}
+
+// ImageTypeShown says whether a <source>'s type is one images are
 // decoded from here.
-func imageTypeShown(t string) bool {
+func ImageTypeShown(t string) bool {
 	t, _, _ = strings.Cut(strings.ToLower(strings.TrimSpace(t)), ";")
 	switch strings.TrimSpace(t) {
 	case "image/jpeg", "image/jpg", "image/pjpeg", "image/png", "image/apng", "image/gif",

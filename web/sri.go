@@ -42,7 +42,7 @@ func sriHashes(meta string) (alg string, digests []string) {
 // base64url. (Metadata that isn't is ignored, not failed.)
 func base64ish(d string) bool {
 	n := strings.TrimRight(d, "=")
-	return n != "" && len(d)-len(n) <= 2 && strings.Trim(n, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/-_") == ""
+	return n != "" && strings.Trim(n, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/-_") == ""
 }
 
 // sriOK says whether body is what integrity metadata meta says.

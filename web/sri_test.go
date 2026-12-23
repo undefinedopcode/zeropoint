@@ -9,7 +9,7 @@ func TestIntegrityMetadata(t *testing.T) {
 		ok   bool
 	}{
 		{"", true}, {good, true}, {"sha256-ungWv48Bz-pBQUDeXa4iI7ADYaOWF3qctBD_YfIAFa0", true}, {good + "?opt", true},
-		{"sha256-AAAA", false}, {"sha256-AAAA " + good, true}, {good + " sha512-AAAA", false},
+		{"sha256-AAAA", false}, {"sha256-AAAA====", false}, {"sha256-AAAA " + good, true}, {good + " sha512-AAAA", false},
 		{"sha256-...", true}, {"sha256-", true}, {"sha256", true}, {"-", true}, {"?-=", true}, {"md5-AAAA", true},
 		{"sha256-a b", false}, {good + " sha512-...", true},
 	} {

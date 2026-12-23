@@ -50,6 +50,7 @@ type sheetLoader struct {
 
 	mu     sync.Mutex
 	csp    []*cspPolicy // the response's policies
+	links  []string     // its Link headers
 	quirks bool         // the document's in quirks mode (see styleType)
 	sheets map[string]*sheetFetch
 	from   *sheetLoader // what fetches the sheets that haven't come (arrived's)
@@ -67,15 +68,19 @@ func newSheetLoader(ctx context.Context, f Fetcher, ref *url.URL, wait time.Dura
 	return &sheetLoader{ctx: ctx, fetch: f, ref: ref, deadline: time.Now().Add(wait), sheets: map[string]*sheetFetch{}}
 }
 
-// start begins fetching a sheet (once).
-func (l *sheetLoader) start(u string) *sheetFetch {
+// start begins fetching a sheet (once) a link asks for.
+func (l *sheetLoader) start(u string) *sheetFetch { return l.startBy(u, "link", false) }
+
+// startBy is start for by, a link or a sheet's import ("css"): blocking,
+// one the parser met, which the page waits for.
+func (l *sheetLoader) startBy(u, by string, blocking bool) *sheetFetch {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if f, ok := l.sheets[u]; ok {
 		return f
 	}
 	if l.from != nil {
-		f := l.from.start(u)
+		f := l.from.startBy(u, by, blocking)
 		l.sheets[u] = f
 		return f
 	}
@@ -102,7 +107,7 @@ func (l *sheetLoader) start(u string) *sheetFetch {
 		// loaded, and sheets scripts add come after.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(l.ctx), loadLimit)
 		defer cancel()
-		r, err := l.fetch.Fetch(ctx, &Request{URL: pu, Referrer: l.ref, Dest: "style", Header: http.Header{"Accept": {"text/css,*/*;q=0.1"}}})
+		r, err := l.fetch.Fetch(ctx, &Request{URL: pu, Referrer: l.ref, Dest: "style", by: by, blocking: blocking, Header: http.Header{"Accept": {"text/css,*/*;q=0.1"}}})
 		if err != nil {
 			f.err = err
 			return
@@ -126,6 +131,9 @@ func (l *sheetLoader) start(u string) *sheetFetch {
 	return f
 }
 
+// overdue says whether the page is shown without what hasn't come.
+func (l *sheetLoader) overdue() bool { return time.Now().After(l.deadline) }
+
 // imports waits for what the sheet src (from base) imports, and what they
 // do; ok says they all came, waited that some hadn't yet.
 func (l *sheetLoader) imports(ctx context.Context, src string, base *url.URL, allow func(*url.URL) bool, depth int) (ok, waited bool) {
@@ -139,7 +147,7 @@ func (l *sheetLoader) imports(ctx context.Context, src string, base *url.URL, al
 			ok = false
 			continue
 		}
-		f := l.start(u.String())
+		f := l.startBy(u.String(), "css", !l.overdue())
 		select {
 		case <-f.done:
 		default:
@@ -160,6 +168,8 @@ func (l *sheetLoader) imports(ctx context.Context, src string, base *url.URL, al
 	return
 }
 
+var errSheetType = errors.New("not a style sheet")
+
 // styleType says whether a response may be a style sheet: not if its type
 // is another's (an error page given as 200, say), but a quirks mode
 // page's own server may be wrong about it; nor if it has none and says
@@ -170,12 +180,12 @@ func styleType(h http.Header, lax bool) error {
 	if t == "text/css" || !nosniff && (lax || !strings.Contains(t, "/")) {
 		return nil
 	}
-	return fmt.Errorf("not a style sheet: its type is %q", t)
+	return fmt.Errorf("%w: its type is %q", errSheetType, t)
 }
 
 // get is a sheet's text, waiting until the deadline at most (a style.Fetch).
 func (l *sheetLoader) get(u string) (string, error) {
-	f := l.start(u)
+	f := l.startBy(u, "css", !l.overdue()) // (the links' have begun: prefetch)
 	wait := time.Until(l.deadline)
 	if wait <= 0 {
 		select {
@@ -235,7 +245,7 @@ func (l *sheetLoader) prefetch(doc *dom.Document, base *url.URL) {
 			rels := strings.Fields(strings.ToLower(n.Attr("rel")))
 			if has(rels, "stylesheet") && !has(rels, "alternate") && !n.HasAttr("disabled") && !doc.Refused(n, false, n.Attr("href")) {
 				if u, err := base.Parse(strings.TrimSpace(n.Attr("href"))); err == nil && n.Attr("href") != "" {
-					l.start(u.String())
+					l.startBy(u.String(), "link", true)
 				}
 			}
 		}
@@ -316,6 +326,9 @@ type navOpts struct {
 	// policy is the referrer policy it goes by: a link's own (rel=
 	// noreferrer, referrerpolicy); "": its page's.
 	policy string
+	// by is the element that asked for it, a frame's own ("iframe"): it's
+	// in its page's resource timeline.
+	by string
 	// timing is filled in as the page is fetched.
 	timing *navTiming
 	// detach takes the navigation's context from it, for a download to
@@ -334,6 +347,10 @@ type navTiming struct {
 	status                            int
 	size                              int
 	contentType                       string
+	// rec is its fetch's timing; unload0 and unload1 when the page before,
+	// of the same origin, was told it's going.
+	rec              *resource
+	unload0, unload1 time.Time
 	// proto is the HTTP version, as nextHopProtocol names it: h2, http/1.1.
 	proto string
 }
@@ -350,6 +367,9 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 		// origin the page that sent it there has)
 		z.failed(u, errors.New("about:srcdoc is only a frame's"))
 		return
+	}
+	if !o.srcdoc || z.cur != nil {
+		z.beforeUnload()
 	}
 	z.mark("navigate")
 	o.ancestors = nil
@@ -516,7 +536,7 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 	if z.host != nil {
 		dest = "iframe"
 	}
-	req := &Request{URL: u, Dest: dest, Mode: "navigate", Referrer: o.from, User: o.user, Frames: o.ancestors, ReferrerPolicy: o.policy}
+	req := &Request{URL: u, Dest: dest, Mode: "navigate", Referrer: o.from, User: o.user, Frames: o.ancestors, ReferrerPolicy: o.policy, by: o.by}
 	if o.post != nil {
 		req.Method, req.Body = "POST", bytes.NewReader(o.post.body)
 		req.Header = http.Header{"Content-Type": {o.post.ctype}}
@@ -538,6 +558,7 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 	if tm == nil {
 		tm = &navTiming{}
 	}
+	tm.rec = req.rec
 	tm.responseStart, tm.status, tm.contentType = time.Now(), r.Status, r.ContentType
 	if tm.proto = strings.ToLower(r.Proto); strings.HasPrefix(tm.proto, "http/2") {
 		tm.proto = "h2"
@@ -571,6 +592,7 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 	z.setPolicy(parseReferrerPolicy(r.Header.Values("Referrer-Policy")))
 	z.setFeaturePolicy(r.Header.Values("Permissions-Policy"))
 	sheets.csp = headerCSP(r.Header)
+	sheets.links = r.Header.Values("Link")
 	finish := func(d *zeroDoc, err error) (*zeroDoc, error) {
 		if d != nil {
 			d.referrer = ref

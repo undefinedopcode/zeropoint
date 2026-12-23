@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -63,6 +64,7 @@ func origin(u *url.URL) string {
 type hostRequest struct {
 	// Via is the API that made it ("xhr"; "" fetch), for ZEROPOINT_WEB_SAVE.
 	Via     string     `json:"via"`
+	By      string     `json:"by"` // Resource Timing's initiatorType ("": fetch)
 	Method  string     `json:"method"`
 	URL     string     `json:"url"`
 	Headers [][]string `json:"headers"`
@@ -695,6 +697,40 @@ func (e *scriptEnv) setupNet() {
 		}
 		return vm.ToValue(css.SupportsCondition(c.Arg(0).String(), css.Options{Supports: st.Supports}))
 	})
+	e.setupEventTiming(host)
+	host.Set("inWorker", js.Bool(e.worker != nil))
+	// resources(): what's been fetched since the last call, as Resource
+	// Timing entries' fields. resourceWatch(n, f): f's called in a task
+	// once there are more than n.
+	host.SetOperation("resources", 0, func(js.Call) js.Value {
+		out := []any{}
+		for _, r := range e.z.resources.take() {
+			if !r.start.Before(e.z.scriptStart) { // (not the last page's)
+				out = append(out, r.entry(e.since))
+			}
+		}
+		return e.value(out)
+	})
+	host.SetOperation("resourceWatch", 0, func(c js.Call) js.Value {
+		l, n, fn := &e.z.resources, int(c.Arg(0).ToInteger()), c.Arg(1)
+		var due atomic.Bool
+		wake := func() {
+			if !due.Swap(true) {
+				e.post(func() {
+					due.Store(false)
+					e.call(fn, js.Undefined)
+				})
+			}
+		}
+		l.mu.Lock()
+		l.keep, l.wake = n, wake
+		over := len(l.list) > n
+		l.mu.Unlock()
+		if over {
+			wake()
+		}
+		return js.Undefined
+	})
 	// navTiming(): the document's navigation, in page time (zeros for
 	// what hasn't happened or isn't known): Navigation Timing's entry.
 	host.Set("navTiming", vm.ToValue(func() js.Value {
@@ -711,8 +747,14 @@ func (e *scriptEnv) setupNet() {
 			if !tm.responseEnd.IsZero() {
 				o["responseEnd"] = e.since(tm.responseEnd)
 			}
+			if tm.rec != nil && e.d.url != nil {
+				tm.rec.navigation(o, e.d.url, func(t time.Time) float64 { return max(0, e.since(t)) })
+			}
+			if !tm.unload0.IsZero() {
+				o["unloadEventStart"], o["unloadEventEnd"] = e.since(tm.unload0), e.since(tm.unload1)
+			}
 		}
-		return vm.ToValue(o)
+		return e.value(o)
 	}))
 	// priv(name): a private symbol, for the prelude's own state on its
 	// objects (never among their keys).
@@ -898,7 +940,7 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 	if len(body) > 0 && method != http.MethodGet && method != http.MethodHead {
 		rd = strings.NewReader(string(body))
 	}
-	r, err := e.z.fetch.Fetch(ctx, &Request{URL: u, Method: method, Header: h, Body: rd, Referrer: e.d.url, ReferrerPolicy: policy, Anonymous: !creds, Mode: mode, Redirect: req.Redirect})
+	r, err := e.z.fetch.Fetch(ctx, &Request{URL: u, Method: method, Header: h, Body: rd, Referrer: e.d.url, ReferrerPolicy: policy, Anonymous: !creds, Mode: mode, Redirect: req.Redirect, by: req.By})
 	if err != nil {
 		return nil, nil, errors.New("TypeError: Failed to fetch (" + err.Error() + ")")
 	}

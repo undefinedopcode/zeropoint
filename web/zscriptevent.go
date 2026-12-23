@@ -45,6 +45,11 @@ func newEvent(typ string, bubbles, cancelable bool) *jsEvent {
 	return &jsEvent{typ: typ, bubbles: bubbles, cancelable: cancelable, trusted: true, kind: "Event"}
 }
 
+// transitionEvent is a pageshow or pagehide.
+func transitionEvent(typ string) *jsEvent {
+	return &jsEvent{typ: typ, bubbles: true, cancelable: true, trusted: true, kind: "PageTransitionEvent", init: map[string]any{"persisted": false}}
+}
+
 // eventSym holds an Event object's Go event.
 var eventSym = js.NewSlotKey("event")
 
@@ -129,6 +134,12 @@ func (e *scriptEnv) targetOf(v js.Value) any {
 		return n
 	}
 	if o := v.Object(); o != nil {
+		// (another window's proxy for this one is this one)
+		for _, x := range e.agent.envs {
+			if z := x.links.winProxies[o]; z != nil && z == e.z {
+				return windowKey{}
+			}
+		}
 		return o // an XHR or another object that's a target
 	}
 	return nil
@@ -163,6 +174,12 @@ func (e *scriptEnv) fire(target any, ev *jsEvent) bool {
 	}
 	ev.target, ev.dispatching, ev.path = target, true, path
 	ev.stop, ev.stopNow = false, false
+	if _, ok := target.(windowKey); ok && ev.trusted && e.d != nil && e.d.dom != nil {
+		switch ev.typ {
+		case "load", "pageshow", "pagehide", "beforeunload", "unload":
+			ev.target = e.d.dom.Root // (the page's, told at its window)
+		}
+	}
 	obj := e.eventObj(ev)
 	at := func(t any, phase int) {
 		ev.phase = phase
@@ -774,6 +791,7 @@ func (e *scriptEnv) handlerProps(proto *js.Object, types ...string) {
 // uiEvent fires an event the user made (a click, a key) at a node, with
 // its fields; it reports whether the default action may go ahead.
 func (e *scriptEnv) uiEvent(n *dom.Node, kind, typ string, bubbles, cancelable bool, init map[string]any) bool {
+	defer e.timeEvent(n, typ, cancelable)()
 	traced := e.trace && n != nil && tracedEvents[typ]
 	if n == nil || !e.wants(typ) {
 		if traced {

@@ -241,6 +241,9 @@ func (e *scriptEnv) setupWindows(host *js.Object) {
 		if link == "" {
 			panic(e.domErr("SyntaxError", "'"+c.Arg(1).String()+"' is not a valid URL."))
 		}
+		if x.leavingNow() {
+			return js.Undefined
+		}
 		if !z.mayNavigate(x) {
 			e.log("trace", "navigation of another frame refused: "+link)
 			return js.Undefined
@@ -336,7 +339,7 @@ func (z *Zero) mayNavigate(x *Zero) bool {
 // followFrom follows link in z as a navigation started by page from.
 func (z *Zero) followFrom(link string, from *url.URL, user, replace bool) {
 	u, err := url.Parse(link)
-	if err != nil || z.recursiveFrame(link) {
+	if err != nil || z.recursiveFrame(link) || z.leavingNow() {
 		return
 	}
 	z.mu.Lock()

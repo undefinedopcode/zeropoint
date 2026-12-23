@@ -82,6 +82,8 @@ type scriptEnv struct {
 	z                  *Zero
 	d                  *zeroDoc
 	winProxyFn         js.Value                      // the prelude's proxy for a window, by handle
+	opened             bool                          // its document was opened, to be written
+	hidden, leaving    bool                          // told it's hidden, as it goes; being told beforeunload
 	guests             []*scriptEnv                  // other windows' runtimes listening at its nodes
 	writeBufs          map[*dom.Document]*dom.Writer // document.write's, for the documents open (other windows')
 	vm                 *js.Runtime
@@ -177,6 +179,8 @@ type scriptEnv struct {
 	timers    map[int]*jsTimer
 	timerID   int
 	rafs      []rafCall
+	events    eventTiming
+	longFn    js.Value    // told of long tasks
 	mqls      []*mediaRef // the MediaQueryLists with change listeners
 	rafID     int
 	running   *dom.Node // the <script> running (document.currentScript)
@@ -557,6 +561,7 @@ func (e *scriptEnv) pump(frame bool) {
 		e.rejections()
 		e.afterTask()
 		e.z.turnNow = had
+		e.longTask(t)
 		e.z.tl.span("task", e.z.frameName(), t)
 	}
 	if e.pending() {
@@ -580,6 +585,7 @@ func (e *scriptEnv) pump(frame bool) {
 			}
 		}
 		e.afterTask()
+		e.longTask(t)
 		e.z.tl.span("animation frame", e.z.frameName(), t)
 	}
 	if e.pending() {
@@ -1097,6 +1103,7 @@ type scriptSource struct {
 	// refused: the page's CSP refused it (this reports it, in its turn);
 	// report: reports what it violated of report-only policies
 	refused, report func()
+	blocks          bool // the parser waits for it, in the head
 	fetchOpts
 }
 
@@ -1108,31 +1115,51 @@ const (
 	scriptImportMap
 )
 
+// jsEssence are the MIME types that are JavaScript's.
+var jsEssence = map[string]bool{"application/ecmascript": true, "application/javascript": true, "application/x-ecmascript": true,
+	"application/x-javascript": true, "text/ecmascript": true, "text/javascript": true, "text/javascript1.0": true,
+	"text/javascript1.1": true, "text/javascript1.2": true, "text/javascript1.3": true, "text/javascript1.4": true,
+	"text/javascript1.5": true, "text/jscript": true, "text/livescript": true, "text/x-ecmascript": true, "text/x-javascript": true}
+
 // scriptKind says what a <script> is to the engine.
 func scriptKind(n *dom.Node) int {
 	if !n.Is(atom.Script) {
 		return scriptNone
 	}
-	t := strings.ToLower(strings.TrimSpace(n.Attr("type")))
+	t := n.Attr("type")
+	if t == "" {
+		// (none, or empty; without one, what language says)
+		if l := n.Attr("language"); l != "" && !n.HasAttr("type") && n.Namespace == "" {
+			t = "text/" + l
+		} else {
+			t = "text/javascript"
+		}
+	} else {
+		t = strings.Trim(t, " \t\r\n\f")
+	}
+	t = strings.ToLower(t)
 	switch t {
-	case "", "text/javascript", "application/javascript", "text/ecmascript", "application/ecmascript",
-		"application/x-javascript", "text/jscript":
-		if n.HasAttr("nomodule") {
+	case "module", "importmap":
+	default:
+		// (just the type: with parameters it's another)
+		if !jsEssence[t] {
+			return scriptNone // JSON, templates…
+		}
+		if n.HasAttr("nomodule") && n.Namespace == "" {
 			return scriptNone // for browsers without modules
 		}
 		return scriptClassic
-	case "module":
-		return scriptModule
-	case "importmap":
-		return scriptImportMap
 	}
-	return scriptNone // JSON, templates…
+	if t == "module" {
+		return scriptModule
+	}
+	return scriptImportMap
 }
 
 // blankIframe says n is an iframe with nothing to load (no src or
 // srcdoc): its about:blank is there at once.
 func blankIframe(n *dom.Node) bool {
-	return n.Is(atom.Iframe) && n.Namespace == "" && !n.HasAttr("srcdoc") && strings.TrimSpace(n.Attr("src")) == ""
+	return n.Is(atom.Iframe) && n.Namespace == "" && !n.HasAttr("srcdoc") && (strings.TrimSpace(n.Attr("src")) == "" || strings.EqualFold(strings.TrimSpace(n.Attr("src")), "about:blank"))
 }
 
 // runnable says whether a <script> is one to run.
@@ -1146,6 +1173,7 @@ func runnable(n *dom.Node) bool {
 func (e *scriptEnv) startScripts() {
 	var list []*scriptSource
 	e.csp = append([]*cspPolicy(nil), e.d.csp...)
+	e.headerHints()
 	e.d.dom.Root.Walk(func(n *dom.Node) bool {
 		if n.Is(atom.Template) {
 			return false
@@ -1159,6 +1187,9 @@ func (e *scriptEnv) startScripts() {
 			}
 		}
 		if n.Is(atom.Link) {
+			if rel := hintOf(strings.Fields(strings.ToLower(n.Attr("rel")))); rel != "" {
+				e.linkHint(n, rel, true)
+			}
 			// (its load event, not before the scripts above it have run)
 			list = append(list, &scriptSource{n: n, link: true})
 		}
@@ -1205,6 +1236,7 @@ func (e *scriptEnv) startScripts() {
 				s.url = e.resolve(src)
 				s.done = make(chan struct{})
 				s.later = n.HasAttr("defer") || n.HasAttr("async")
+				s.blocks = !s.later && n.Parent != nil && n.Parent.Is(atom.Head)
 				go e.fetchScript(s)
 			} else {
 				s.src = n.TextContent()
@@ -1361,7 +1393,7 @@ func (e *scriptEnv) fetchScript(s *scriptSource) {
 		s.err = err
 		return
 	}
-	req := &Request{URL: u, Referrer: e.d.url, ReferrerPolicy: s.policy, Dest: "script", Header: http.Header{"Accept": {"*/*"}}}
+	req := &Request{URL: u, Referrer: e.d.url, ReferrerPolicy: s.policy, Dest: "script", blocking: s.blocks, integrity: s.integrity, Header: http.Header{"Accept": {"*/*"}}}
 	page := origin(e.d.url)
 	foreign := u.Scheme != "data" && u.Scheme != "blob" && origin(u) != page
 	if s.cors {
@@ -1669,7 +1701,11 @@ func (e *scriptEnv) stop() {
 }
 
 // linkLoad is a <link>'s load of a sheet: its URL, and what for.
-type linkLoad struct{ key string }
+type linkLoad struct {
+	key  string
+	hint *hinted // a hint's (nil: it asks for nothing)
+	told bool    // (its load's to be told of)
+}
 
 // linksGone forgets what the links in n, taken out, had loaded: they tell
 // of no load, and put in again they load again.
@@ -1695,7 +1731,7 @@ func (e *scriptEnv) styleSheetLoad(x *dom.Node) {
 	if l := e.linkURLs[x]; l != nil && l.key == src {
 		return
 	}
-	load := &linkLoad{src}
+	load := &linkLoad{key: src}
 	e.linkURLs[x] = load
 	if e.d.dom.Refused(x, false, src) {
 		return // (cspstyle.go tells of it)
@@ -1744,30 +1780,23 @@ func (e *scriptEnv) linkSheet(x *dom.Node) {
 	}
 	rels := strings.Fields(strings.ToLower(x.Attr("rel")))
 	href := strings.TrimSpace(x.Attr("href"))
-	preload := has(rels, "preload") && strings.EqualFold(strings.TrimSpace(x.Attr("as")), "style")
-	preload = preload && !has(rels, "stylesheet")
-	if t := strings.TrimSpace(x.Attr("type")); preload && t != "" && !strings.EqualFold(t, "text/css") {
-		preload = false // (not a type it could use)
+	if rel := hintOf(rels); rel != "" {
+		e.linkHint(x, rel, false)
+		return
 	}
-	if !has(rels, "stylesheet") && !preload || href == "" || x.HasAttr("disabled") {
+	if !has(rels, "stylesheet") || href == "" || x.HasAttr("disabled") {
 		delete(e.linkURLs, x) // (made one again, it loads again)
 		return
 	}
 	u := e.resolve(href)
-	key := u
-	if preload { // (made a stylesheet's link after, it loads again: from here)
-		key = "preload " + u
-	}
-	if l := e.linkURLs[x]; l != nil && l.key == key {
+	if l := e.linkURLs[x]; l != nil && l.key == u {
 		return
 	}
-	load := &linkLoad{key}
+	load := &linkLoad{key: u}
 	e.linkURLs[x] = load
-	if (preload || governsStyle(e.csp)) && !e.cspSheetOK(x, u) {
-		if !preload {
-			noStyle(e.d.dom, x, []styleCheck{{val: x.Attr("href"), elem: true}})
-			e.sheetsDirty = true
-		}
+	if governsStyle(e.csp) && !e.cspSheetOK(x, u) {
+		noStyle(e.d.dom, x, []styleCheck{{val: x.Attr("href"), elem: true}})
+		e.sheetsDirty = true
 		e.post(func() { e.fireOn(x, "error", false) })
 		return
 	}
@@ -1777,13 +1806,10 @@ func (e *scriptEnv) linkSheet(x *dom.Node) {
 	select {
 	case <-f.done:
 	default:
-		late = !preload
+		late = true
 	}
-	allow, holds := allowsImport(e.csp, e.d.url), 0
-	if !preload {
-		holds = 1
-	}
-	e.sheetsComing += holds
+	allow := allowsImport(e.csp, e.d.url)
+	e.sheetsComing++
 	go func() {
 		select {
 		case <-f.done:
@@ -1791,12 +1817,12 @@ func (e *scriptEnv) linkSheet(x *dom.Node) {
 			return
 		}
 		pu, err := url.Parse(u)
-		if err == nil && f.err == nil && !preload {
+		if err == nil && f.err == nil {
 			_, w := e.d.sheets.imports(e.ctx, f.src, pu, allow, 0)
 			late = late || w
 		}
 		e.post(func() {
-			e.sheetsComing -= holds
+			e.sheetsComing--
 			if late { // (styled without it till now)
 				e.sheetsDirty, e.domDirty = true, true
 				e.z.restyled()
@@ -1804,7 +1830,7 @@ func (e *scriptEnv) linkSheet(x *dom.Node) {
 			if e.linkURLs[x] != load {
 				return // (its href changed meanwhile: that load fires; or it's gone)
 			}
-			if f.err == nil && !preload && !sheetIntact(x, e.d.url, pu, f.src) {
+			if f.err == nil && !sheetIntact(x, e.d.url, pu, f.src) {
 				e.log("error", u+": "+errIntegrity.Error())
 				e.fireOn(x, "error", false)
 			} else if f.err != nil {

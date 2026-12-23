@@ -49,12 +49,17 @@ type Zero struct {
 	firingSubmit  map[*dom.Node]bool
 	plannedSubmit map[*dom.Node]func()
 	// navDoc is the document whose navigation was last logged.
-	navDoc  *zeroDoc
+	navDoc *zeroDoc
+	// hadPage: it's shown a page, not just the blank it began with.
+	hadPage bool
 	con     consoleBuf // the console's lines (zconsole.go)
 	fetch   Fetcher
-	dark    bool
-	theme   *layout.Theme
-	uiTheme *zp.Theme // the app's, for what the engine draws itself
+	// resources are what the page has fetched (Resource Timing).
+	resources resourceLog
+	preloads  preloads
+	dark      bool
+	theme     *layout.Theme
+	uiTheme   *zp.Theme // the app's, for what the engine draws itself
 	// Paints counted, and the time they took (for benchmarks).
 	paints    int64
 	paintTime time.Duration
@@ -351,6 +356,7 @@ var _ Engine = (*Zero)(nil)
 type zeroDoc struct {
 	pdf      *pdfText     // a PDF's, over its pages
 	sticky   bool         // the user has interacted with it (sticky activation)
+	initial  bool         // the blank a window or frame begins with
 	histDoc  int          // the document number of its session history entries
 	referrer string       // document.referrer: the Referer its navigation sent
 	csp      []*cspPolicy // its response's Content Security Policies
@@ -380,6 +386,7 @@ type zeroDoc struct {
 	// say in styles; importsBad the @imports refused, to report, and
 	// importsTold those that were.
 	stylePolicies []*cspPolicy
+	links         []string // its response's Link headers
 	importsBad    []styleCheck
 	importsTold   map[string]bool
 	// motion is its transitions and animations.
@@ -501,6 +508,9 @@ func (z *Zero) doReload() { z.reloadNav(false) }
 
 // reloadNav is doReload; quiet: the page has had the navigate event.
 func (z *Zero) reloadNav(quiet bool) {
+	if z.leavingNow() {
+		return
+	}
 	z.mu.Lock()
 	e, ok := z.hist.Current()
 	z.mu.Unlock()
@@ -675,6 +685,7 @@ func (z *Zero) parseWith(ctx context.Context, body io.Reader, u *url.URL, ctype,
 	if d.title == "" {
 		d.title = pathBase(u)
 	}
+	d.links = l.links
 	d.stylePolicies = guardStyles(doc, l.csp, u, d.base)
 	doc.SheetOK = func(n *dom.Node, at *url.URL, src string) bool { return sheetIntact(n, u, at, src) }
 	l.prefetch(doc, d.base)
@@ -1185,6 +1196,7 @@ func (z *Zero) Paint(p *zp.Painter) {
 // paint is what Paint did before it recorded: the page laid out (if it
 // must be) and drawn into p.
 func (z *Zero) paint(p *zp.Painter) {
+	defer z.eventsPainted()
 	if r := p.ReducedMotion(); r != z.reduced {
 		z.reduced, z.laidW = r, -1 // prefers-reduced-motion changed
 		z.prefReduced.Store(r)
@@ -1403,6 +1415,9 @@ func (z *Zero) followNav(link string, newWindow, quiet bool) {
 	}
 	u, err := url.Parse(link)
 	if err != nil {
+		return
+	}
+	if !newWindow && z.leavingNow() {
 		return
 	}
 	if !newWindow && !quiet && z.navFire(navEv{kind: "push", url: link, user: z.activated(), source: z.linkEl}) != "" {

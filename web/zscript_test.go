@@ -1023,13 +1023,14 @@ c.toBlob(function (b) { log.push("blob:" + b); });
 // clears its hydration marks; a missing clearMarks blanked a page).
 func TestScriptUserTiming(t *testing.T) {
 	z := scripted(t, onePage(`<!doctype html><body><script>
+function all() { return performance.getEntries().filter(function (e) { return e.entryType !== "visibility-state"; }).length; }
 var a = performance.mark("a", { startTime: 5, detail: { x: 1 } }), b = performance.mark("b", { startTime: 12 });
 var m = performance.measure("a-b", "a", "b"), o = performance.measure("o", { start: 2, duration: 3 });
 var log = [a instanceof PerformanceMark, a.entryType, a.detail.x, m.duration, m instanceof PerformanceMeasure, o.startTime, o.duration,
-  performance.getEntriesByType("mark").length, performance.getEntriesByName("a-b")[0] === m, performance.getEntries().length];
+  performance.getEntriesByType("mark").length, performance.getEntriesByName("a-b")[0] === m, all()];
 try { performance.measure("bad", "nope"); } catch (err) { log.push(err.name); }
 performance.clearMarks("a"); log.push(performance.getEntriesByType("mark").length);
-performance.clearMarks(); performance.clearMeasures(); log.push(performance.getEntries().length, typeof performance.timing.navigationStart);
+performance.clearMarks(); performance.clearMeasures(); log.push(all(), typeof performance.timing.navigationStart);
 </script>`), "https://e.com/")
 	want := "true,mark,1,7,true,2,3,2,true,5,SyntaxError,1,1,number" // the navigation entry stays
 	if got := eval(t, z, `log.join()`); got != want {
