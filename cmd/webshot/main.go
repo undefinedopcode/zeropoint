@@ -26,7 +26,7 @@ import (
 var engines = map[string]func() web.Engine{
 	"basic": func() web.Engine { return web.NewBasic(web.BasicOptions{}) },
 	"zero": func() web.Engine {
-		o := web.ZeroOptions{Dark: darkFlag, Scripts: jsFlag}
+		o := web.ZeroOptions{Dark: darkFlag, Scripts: jsFlag, Fetcher: &web.NetFetcher{Cookies: web.NewCookieJar("")}}
 		if cacheDir != "" {
 			// Kept between runs, as a browser's profile is: responses
 			// (and the WebAssembly compiled from them), cookies and

@@ -654,7 +654,23 @@ func (e *scriptEnv) setupEvents(target *js.Object) {
 	target.SetOperation("addEventListener", 0, func(c js.Call) js.Value {
 		capture, once := listenerOpts(c.Arg(2))
 		if t := e.targetOf(c.This); t != nil {
-			e.addListener(t, c.Arg(0).String(), c.Arg(1), capture, once)
+			typ, fn := c.Arg(0).String(), c.Arg(1)
+			if o := c.Arg(2).Object(); o != nil {
+				if sv := o.Get("signal"); !sv.IsUndefined() {
+					sig := sv.Object()
+					if sig == nil || sig.Get("aborted").IsUndefined() {
+						panic(vm.TypeError("Failed to execute 'addEventListener' on 'EventTarget': Failed to read the 'signal' property from 'AddEventListenerOptions': Failed to convert value to 'AbortSignal'."))
+					}
+					if sig.Get("aborted").Truthy() {
+						return js.Undefined
+					}
+					if st := e.targetOf(sv); st != nil && !fn.IsNull() && !fn.IsUndefined() {
+						// (aborted, it's taken out)
+						e.addListener(st, "abort", vm.ToValue(func() { e.removeListener(t, typ, fn, capture) }), false, true)
+					}
+				}
+			}
+			e.addListener(t, typ, fn, capture, once)
 		}
 		return js.Undefined
 	})
@@ -682,7 +698,7 @@ func (e *scriptEnv) setupEvents(target *js.Object) {
 // globalHandlers are GlobalEventHandlers' and WindowEventHandlers'
 // events: HTMLElement, SVGElement, Document and Window have on<type>
 // properties for them (Window's own and the body's too).
-const globalHandlers = `abort animationcancel animationend animationiteration animationstart auxclick beforeinput
+const globalHandlers = `abort animationcancel animationend animationiteration animationstart auxclick beforeinput beforematch
 	beforetoggle blur cancel canplay canplaythrough change click close contextlost contextmenu contextrestored
 	cuechange dblclick drag dragend dragenter dragleave dragover dragstart drop durationchange emptied
 	ended error focus formdata gotpointercapture input invalid keydown keypress keyup load loadeddata

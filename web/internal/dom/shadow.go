@@ -1,6 +1,7 @@
 package dom
 
 import (
+	"slices"
 	"strings"
 )
 
@@ -18,9 +19,10 @@ type ShadowRoot struct {
 	DelegatesFocus bool
 	Serializable   bool // getHTML({serializableShadowRoots}) writes it out
 	Clonable       bool // cloneNode copies it with its host
-	// Manual is slotAssignment "manual" (asked for: slots are still
-	// assigned by name, as slot.assign isn't supported).
+	// Manual is slotAssignment "manual": slots have what slot.assign gave
+	// them (Given).
 	Manual bool
+	Given  map[*Node][]*Node
 	// Adopted are adoptedStyleSheets' texts, in order.
 	Adopted []string
 
@@ -173,7 +175,38 @@ func AssignedSlot(n *Node) *Node {
 	if p == nil || p.shadow == nil || !slottable(n) {
 		return nil
 	}
+	if p.shadow.sr.Manual {
+		for s, ns := range p.shadow.sr.Given {
+			if slices.Contains(ns, n) && s.RootOf() == p.shadow {
+				return s
+			}
+		}
+		return nil
+	}
 	return slotsOf(p.shadow)[SlotName(n)]
+}
+
+// Assign gives slot s the nodes ns, taken from slots that had them
+// (slot.assign): shown if it's in a shadow root with manual slots, and
+// they're its host's children.
+func Assign(s *Node, ns []*Node) {
+	r := ShadowRootOf(s)
+	if r == nil {
+		return
+	}
+	if r.sr.Given == nil {
+		r.sr.Given = map[*Node][]*Node{}
+	}
+	for x, had := range r.sr.Given {
+		r.sr.Given[x] = slices.DeleteFunc(slices.Clone(had), func(n *Node) bool { return slices.Contains(ns, n) })
+	}
+	r.sr.Given[s] = ns
+	r.host.MarkStyle(true)
+	r.host.MarkLayout()
+	if d := s.doc; d != nil {
+		d.Version++
+		d.Shape++
+	}
 }
 
 // IsSlot says whether n is a <slot> in a shadow tree.
@@ -186,11 +219,19 @@ func Assigned(s *Node) []*Node {
 	if r == nil {
 		return nil
 	}
+	var out []*Node
+	if r.sr.Manual {
+		for _, n := range r.sr.Given[s] {
+			if n.Parent == r.host && slottable(n) {
+				out = append(out, n)
+			}
+		}
+		return out
+	}
 	name := s.Attr("name")
 	if slotsOf(r)[name] != s {
 		return nil
 	}
-	var out []*Node
 	for c := r.host.FirstChild; c != nil; c = c.Next {
 		if slottable(c) && SlotName(c) == name {
 			out = append(out, c)

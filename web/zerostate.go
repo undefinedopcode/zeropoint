@@ -197,6 +197,17 @@ func (z *Zero) setFocus(n *dom.Node, visible bool) {
 		z.setState(n, dom.Focus, true)
 		z.setState(n, dom.FocusVisible, visible)
 	}
+	for _, x := range []*dom.Node{old, n} {
+		for x != nil {
+			r := dom.ShadowRootOf(x)
+			if r == nil {
+				break
+			}
+			if x = r.Host(); r.ShadowInfo().DelegatesFocus {
+				x.MarkStyle(true) // (:focus)
+			}
+		}
+	}
 	z.restyled()
 	z.focusMoved(old, n)
 }

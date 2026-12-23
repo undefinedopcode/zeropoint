@@ -343,13 +343,66 @@ func (e *scriptEnv) resized(w, h float32) bool {
 func (z *Zero) scriptFocus(n *dom.Node) {
 	if n != nil {
 		if ok, _ := focusable(n); !ok {
-			return
+			if n = focusDelegate(n); n == nil {
+				return
+			}
 		}
 	}
 	z.setFocus(n, true)
 	if f := z.fieldAt(n); f != nil && z.page != nil && z.page.Controls[n] != 0 {
 		z.form.focusReq = f.id
 	}
+}
+
+// focusDelegate is what focusing n focuses in its place, if its shadow
+// root delegates focus: the first thing in it that can be, one with
+// autofocus before others.
+func focusDelegate(n *dom.Node) *dom.Node {
+	r := n.Shadow()
+	if r == nil || !r.ShadowInfo().DelegatesFocus {
+		return nil
+	}
+	var first, auto *dom.Node
+	r.Walk(func(x *dom.Node) bool {
+		if x.Type != dom.ElementNode || auto != nil {
+			return auto == nil
+		}
+		to := x
+		if ok, _ := focusable(x); !ok {
+			to = focusDelegate(x)
+		}
+		if to != nil {
+			if first == nil {
+				first = to
+			}
+			if x.HasAttr("autofocus") {
+				auto = to
+			}
+		}
+		return true
+	})
+	if auto != nil {
+		return auto
+	}
+	return first
+}
+
+// interactive reports HTML's interactive content, whose clicks aren't the
+// label's around it.
+func interactive(n *dom.Node) bool {
+	switch n.Tag {
+	case "a":
+		return n.HasAttr("href")
+	case "audio", "video":
+		return n.HasAttr("controls")
+	case "img", "object":
+		return n.HasAttr("usemap")
+	case "input":
+		return !strings.EqualFold(n.Attr("type"), "hidden")
+	case "button", "details", "embed", "iframe", "label", "select", "textarea":
+		return true
+	}
+	return false
 }
 
 // scriptClick is element.click(): the event, then what a click does.
@@ -395,6 +448,19 @@ func (z *Zero) activate(n *dom.Node) {
 			z.form.pick(f)
 			z.fieldChanged(f)
 			return
+		}
+	}
+	// (a label's click is one of its control's, for scripts to see)
+	for x := n; x != nil && x.Type == dom.ElementNode; x = x.Parent {
+		if x.Is(atom.Label) {
+			if c := labelControl(x); c != nil && c != n && !c.HasAttr("disabled") && z.js != nil {
+				z.scriptClick(c)
+				return
+			}
+			break
+		}
+		if ok, _ := focusable(x); ok || interactive(x) {
+			break // (something in the label with a click of its own)
 		}
 	}
 	z.pageClick(n)

@@ -411,7 +411,7 @@ func (z *Zero) loadSrcdoc(src, base string) {
 		z.mu.Lock()
 		z.hist.Push("about:srcdoc")
 		z.mu.Unlock()
-		z.start(u, src, true)
+		z.navigate(u, src, true, navOpts{srcdoc: true})
 	})
 }
 
@@ -645,6 +645,9 @@ func (z *Zero) parseWith(ctx context.Context, body io.Reader, u *url.URL, ctype,
 	if doc.ContentType == "" && ctype != "" && ctype != "text/html" {
 		doc.ContentType = ctype // (an image or text, shown in a page)
 	}
+	if l.srcdoc {
+		doc.Quirks = false
+	}
 	d := &zeroDoc{url: u, dom: doc}
 	d.base = style.DocumentBase(doc, u)
 	d.title = doc.Title()
@@ -738,7 +741,7 @@ func xmlType(ctype string) bool {
 func (z *Zero) env(w, h float32, dark bool) css.Env {
 	sg := z.screen()
 	return css.Env{Width: float64(max(w, 1)), Height: float64(max(h, 1)), DeviceWidth: float64(sg.W), DeviceHeight: float64(sg.H),
-		Scale: 1, Dark: dark, ReducedMotion: z.reduced}
+		Scale: 1, Dark: dark, ReducedMotion: z.reduced, Scripting: z.scripts && !z.ownScriptsOff}
 }
 
 // imageEnv is what d's images choose their sources (srcset) for: its

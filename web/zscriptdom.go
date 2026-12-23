@@ -1228,6 +1228,8 @@ func (e *scriptEnv) setupParent(p *js.Object) {
 		if child == node {
 			child = node.Next
 		}
+		e.moving = e.connected(node) && e.connected(n) // (custom elements that ask are told of a move)
+		defer func() { e.moving = false }()
 		if node.Parent != nil {
 			node.Parent.RemoveChild(node)
 		}
@@ -1348,7 +1350,10 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 			if strings.EqualFold(n.Attr("loading"), "lazy") {
 				return "lazy"
 			}
-			return "eager"
+			if strings.EqualFold(n.Attr("loading"), "eager") {
+				return "eager"
+			}
+			return "auto"
 		}, func(n *dom.Node, v js.Value) { n.SetAttr("loading", v.String()) })
 		e.acc(ifr, "sandbox", func(n *dom.Node) any {
 			o := vm.NewObjectWithProto(e.protos["DOMTokenList:sandbox"])
@@ -1454,17 +1459,11 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 			p.InsertBefore(f, next)
 		}
 	})
-	e.acc(html, "innerText", func(n *dom.Node) any { return e.renderedText(n) }, func(n *dom.Node, v js.Value) {
-		setText(n, v.String())
-	})
-	e.acc(html, "outerText", func(n *dom.Node) any { return e.renderedText(n) }, func(n *dom.Node, v js.Value) {
-		p := n.Parent
-		if p == nil {
-			panic(e.domErr("NoModificationAllowedError", "Failed to set the 'outerText' property on 'HTMLElement': The element has no parent."))
-		}
-		// Its text in its place, line breaks as <br>s.
+	// lines is text as a fragment, its line breaks as <br>s.
+	lines := func(n *dom.Node, v string) *dom.Node {
 		f := n.Doc().NewFragment()
-		for i, line := range strings.Split(strings.ReplaceAll(v.String(), "\r\n", "\n"), "\n") {
+		v = strings.ReplaceAll(strings.ReplaceAll(v, "\r\n", "\n"), "\r", "\n")
+		for i, line := range strings.Split(v, "\n") {
 			if i > 0 {
 				f.AppendChild(n.Doc().NewElement("br"))
 			}
@@ -1472,6 +1471,28 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 				f.AppendChild(n.Doc().NewText(line))
 			}
 		}
+		return f
+	}
+	e.acc(html, "innerText", func(n *dom.Node) any { return e.renderedText(n) }, func(n *dom.Node, v js.Value) {
+		s := v.String()
+		if v.IsNull() {
+			s = ""
+		}
+		if !strings.ContainsAny(s, "\r\n") {
+			setText(n, s)
+			return
+		}
+		f := lines(n, s)
+		setText(n, "")
+		n.AppendChild(f)
+	})
+	e.acc(html, "outerText", func(n *dom.Node) any { return e.renderedText(n) }, func(n *dom.Node, v js.Value) {
+		p := n.Parent
+		if p == nil {
+			panic(e.domErr("NoModificationAllowedError", "Failed to set the 'outerText' property on 'HTMLElement': The element has no parent."))
+		}
+		// Its text in its place, line breaks as <br>s.
+		f := lines(n, v.String())
 		next := n.Next
 		p.RemoveChild(n)
 		p.InsertBefore(f, next)
@@ -1574,6 +1595,23 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 	// Where it is (laid out first, if need be).
 	e.setupGeometry(el, html)
 	// Focus and clicks.
+	// hidden is "until-found" too.
+	e.acc(html, "hidden", func(n *dom.Node) any {
+		v, ok := attrValue(n, "hidden")
+		if strings.EqualFold(v, "until-found") {
+			return "until-found"
+		}
+		return ok
+	}, func(n *dom.Node, v js.Value) {
+		switch {
+		case v.IsString() && strings.EqualFold(v.String(), "until-found"):
+			n.SetAttr("hidden", "until-found")
+		case v.Truthy():
+			n.SetAttr("hidden", "")
+		default:
+			n.RemoveAttr("hidden")
+		}
+	})
 	e.method(html, "focus", func(n *dom.Node, _ js.Call) any { e.envOf(n).z.scriptFocus(n); return js.Undefined })
 	e.method(html, "blur", func(n *dom.Node, _ js.Call) any {
 		if z := e.envOf(n).z; z.focusEl == n {

@@ -267,6 +267,9 @@ type Document struct {
 	// Observe, if set, is told of each change as MutationObserver sees
 	// it, before the hooks above.
 	Observe func(m Mutation)
+	// Left is called for a node (and what's in it) that another document
+	// has taken, once it's where it's going.
+	Left func(n *Node, to *Document)
 	// Styles, if set, marks what changes can restyle (see Invalidator).
 	Styles Invalidator
 	// Script is the script engine's record for the document (the
@@ -934,6 +937,7 @@ func (n *Node) InsertBefore(c, ref *Node) {
 		c.Parent.RemoveChild(c)
 	}
 	c.Parent = n
+	from := c.doc
 	c.setDoc(n.doc)
 	if ref == nil {
 		c.Prev = n.LastChild
@@ -958,6 +962,9 @@ func (n *Node) InsertBefore(c, ref *Node) {
 	n.rangesInserted(c)
 	n.childrenChanged(c.Prev, c.Next, c, true)
 	n.observe(Mutation{Kind: MutChildren, Target: n, Node: c, Prev: c.Prev, Next: c.Next, Added: true})
+	if from != nil && from != n.doc && from.Left != nil {
+		from.Left(c, n.doc)
+	}
 	if d := n.doc; d != nil && d.Inserted != nil {
 		d.Inserted(c)
 	}

@@ -462,3 +462,12 @@ func (z *Zero) framesUpdate(now bool) {
 		e.post(tell)
 	}
 }
+
+// ownOrigin is the origin of e's document (as docOrigin, of the document
+// itself: the window may not show it yet).
+func (e *scriptEnv) ownOrigin() string {
+	if e.z.sandboxed("allow-same-origin") {
+		return "null"
+	}
+	return origin(e.d.url)
+}

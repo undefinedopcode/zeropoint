@@ -32,6 +32,7 @@ type ceDef struct {
 	name, extends string
 	ctor, proto   *js.Object
 	connected     js.Value
+	moved         js.Value
 	disconnected  js.Value
 	adopted       js.Value
 	attrChanged   js.Value
@@ -118,6 +119,22 @@ func (e *scriptEnv) setupCustomElements() {
 	vm.Global().Set("customElements", ce.Value())
 
 	d := e.d.dom
+	d.Left = func(n *dom.Node, to *dom.Document) {
+		if len(r.defs) == 0 {
+			return
+		}
+		e.walkShadow(n, func(x *dom.Node) bool {
+			if def := e.defOf(x); def != nil && x.State&dom.Custom != 0 {
+				if !def.adopted.IsUndefined() {
+					e.call(def.adopted, e.wrap(x), e.wrap(d.Root), e.wrap(to.Root))
+				}
+				if to.Inserted == nil && !def.connected.IsUndefined() && x.Connected() {
+					e.call(def.connected, e.wrap(x)) // (a document without a window has no more to tell it)
+				}
+			}
+			return !x.Is(atom.Template)
+		})
+	}
 	d.Inserted = func(n *dom.Node) {
 		e.stylesIn(n)
 		e.sheetsMoved(n)
@@ -157,7 +174,7 @@ func (e *scriptEnv) setupCustomElements() {
 		if len(r.defs) > 0 && e.connected(from) {
 			e.walkShadow(n, func(x *dom.Node) bool {
 				if x.State&dom.Custom != 0 {
-					if def := e.defOf(x); def != nil && !def.disconnected.IsUndefined() {
+					if def := e.defOf(x); def != nil && !def.disconnected.IsUndefined() && (!e.moving || def.moved.IsUndefined()) {
 						e.call(def.disconnected, e.wrap(x))
 					}
 				}
@@ -283,6 +300,7 @@ func (e *scriptEnv) define(name string, ctorV, opts js.Value) {
 	}
 	def.connected = cb("connectedCallback")
 	def.disconnected = cb("disconnectedCallback")
+	def.moved = cb("connectedMoveCallback")
 	def.adopted = cb("adoptedCallback")
 	def.attrChanged = cb("attributeChangedCallback")
 	def.formAssoc = ctor.Get("formAssociated").Truthy()
@@ -384,6 +402,8 @@ func (e *scriptEnv) connectAll(n *dom.Node) {
 		}
 		if x.State&dom.Custom == 0 {
 			e.upgrade(x, def)
+		} else if e.moving && !def.moved.IsUndefined() {
+			e.call(def.moved, e.wrap(x))
 		} else if !def.connected.IsUndefined() && e.connected(x) {
 			e.call(def.connected, e.wrap(x))
 		}
@@ -614,6 +634,26 @@ func (e *scriptEnv) setupShadow(el *js.Object) {
 		}
 		return vm.ToValue(out)
 	})
+	// assign(...nodes): a manual slot's.
+	if p := e.protos["HTMLSlotElement"]; p != nil {
+		e.method(p, "assign", func(n *dom.Node, c js.Call) any {
+			var ns []*dom.Node
+			for i := range c.Args {
+				x := e.nodeOf(c.Arg(i))
+				if x == nil || x.Type != dom.ElementNode && x.Type != dom.TextNode {
+					panic(vm.TypeError("Failed to execute 'assign' on 'HTMLSlotElement': parameter " + strconv.Itoa(i+1) + " is not of type 'Element' or 'Text'."))
+				}
+				if !slices.Contains(ns, x) {
+					ns = append(ns, x)
+				}
+			}
+			dom.Assign(n, ns)
+			if r := dom.ShadowRootOf(n); r != nil {
+				e.slotWatch(r.Host())
+			}
+			return js.Undefined
+		})
+	}
 	e.method(el, "assignedElements", func(n *dom.Node, c js.Call) any {
 		var out []any
 		for _, x := range assigned(n, c) {
@@ -801,9 +841,6 @@ func (e *scriptEnv) slotWatch(parent *dom.Node) {
 	if root == nil || !e.wants("slotchange") {
 		return
 	}
-	if root.ShadowInfo().Manual {
-		return // (its slots get nothing assigned without slot.assign, which isn't here)
-	}
 	if e.slotSeen == nil {
 		e.slotSeen = map[*dom.Node]slotSeen{}
 	}
@@ -826,7 +863,13 @@ func (e *scriptEnv) slotWatch(parent *dom.Node) {
 			check(s)
 		}
 	}
-	for _, s := range dom.Slots(root) {
+	slots := dom.Slots(root)
+	for s := range root.ShadowInfo().Given {
+		if !slices.Contains(slots, s) {
+			slots = append(slots, s)
+		}
+	}
+	for _, s := range slots {
 		if _, had := e.slotSeen[s]; !had {
 			check(s)
 		}

@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -172,7 +173,8 @@ self.addEventListener("fetch", e => {
 	}
 	// (preload's, and the worker's own: a Request made of another has no
 	// destination)
-	if strings.Join(pass, ",") != "navigate document,navigate " {
+	slices.Sort(pass) // (both at once, in either order)
+	if strings.Join(pass, ",") != "navigate ,navigate document" {
 		t.Errorf("pass asked: %q", pass)
 	}
 	if strings.Join(pre, ",") != "navigate document yes" {

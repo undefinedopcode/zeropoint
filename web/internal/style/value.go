@@ -2,6 +2,7 @@ package style
 
 import (
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
@@ -420,6 +421,9 @@ func (e *expr) kind() valKind {
 		if b == kNumber {
 			return a
 		}
+		if a == b {
+			return kNumber // (how many times one goes into the other)
+		}
 		return kBad
 	case 'n':
 		return e.args[0].kind()
@@ -469,6 +473,9 @@ func (e *expr) fold() (val, bool) {
 	case '/':
 		a, ok1 := e.args[0].fold()
 		b, ok2 := e.args[1].fold()
+		if ok1 && ok2 && b.kind != kNumber && a.kind == b.kind && a.pct == 0 && b.pct == 0 && b.num() != 0 {
+			return val{kind: kNumber, n: a.num() / b.num()}, true
+		}
 		if !ok1 || !ok2 || b.kind != kNumber || b.n == 0 {
 			return val{}, false
 		}
@@ -593,6 +600,9 @@ func (e *expr) eval(base float32) (val, bool) {
 		}
 		return scale(vs[0], vs[1].n), true
 	case '/':
+		if vs[1].kind != kNumber && vs[0].kind == vs[1].kind && vs[1].num() != 0 {
+			return val{kind: kNumber, n: vs[0].num() / vs[1].num()}, true
+		}
 		if vs[1].n == 0 {
 			return val{}, false
 		}
@@ -706,25 +716,50 @@ func (p *mathParser) product() (*expr, bool) {
 	if !ok {
 		return nil, false
 	}
+	num, den := []*expr{e}, []*expr(nil)
 	for {
 		save := p.i
 		p.skip()
 		if p.i >= len(p.ts) || !(p.ts[p.i].Is('*') || p.ts[p.i].Is('/')) {
 			p.i = save
-			return e, true
+			break
 		}
-		op := p.ts[p.i].Value[0]
+		over := p.ts[p.i].Is('/')
 		p.i++
 		p.skip()
 		r, ok := p.term()
 		if !ok {
 			return nil, false
 		}
-		e = &expr{op: op, args: []*expr{e, r}}
-		if e.kind() == kBad {
-			return nil, false
+		// (plain numbers as they come; what has units waits for what
+		// cancels it: 1px * 45deg / 1deg)
+		last := &num[len(num)-1]
+		switch {
+		case over && (r.kind() == kNumber || len(den) == 0 && (*last).kind() == r.kind()):
+			*last = &expr{op: '/', args: []*expr{*last, r}}
+		case over:
+			den = append(den, r)
+		case r.kind() == kNumber || (*last).kind() == kNumber:
+			*last = &expr{op: '*', args: []*expr{*last, r}}
+		default:
+			num = append(num, r)
 		}
 	}
+	for _, d := range den {
+		k := slices.IndexFunc(num, func(n *expr) bool { return n.kind() == d.kind() })
+		if k < 0 {
+			return nil, false
+		}
+		num[k] = &expr{op: '/', args: []*expr{num[k], d}}
+	}
+	e = num[0]
+	for _, r := range num[1:] {
+		e = &expr{op: '*', args: []*expr{e, r}}
+	}
+	if e.kind() == kBad {
+		return nil, false
+	}
+	return e, true
 }
 
 func (p *mathParser) term() (*expr, bool) {

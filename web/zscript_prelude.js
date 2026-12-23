@@ -57,15 +57,28 @@
     if (typeof f !== "function") throw new TypeError("parameter 1 is not of type 'Function'.");
     Promise.resolve().then(f);
   });
-  def(g, "requestIdleCallback", function (f) {
-    return g.setTimeout(function () { f({ didTimeout: false, timeRemaining: function () { return 10; } }); }, 1);
+  // (an idle period of 50 ms at most, from when the callback runs)
+  function IdleDeadline() { throw new TypeError("Illegal constructor"); }
+  var idleOf = new WeakMap(), idleNow = function () { return g.performance ? g.performance.now() : Date.now(); };
+  function idle(o) { var x = idleOf.get(o); if (!x) throw new TypeError("Illegal invocation"); return x; }
+  def(IdleDeadline.prototype, "constructor", IdleDeadline);
+  Object.defineProperty(IdleDeadline.prototype, Symbol.toStringTag, { value: "IdleDeadline", configurable: true });
+  Object.defineProperty(IdleDeadline.prototype, "didTimeout", { get: function didTimeout() { return idle(this).out; }, enumerable: true, configurable: true });
+  Object.defineProperty(IdleDeadline.prototype, "timeRemaining", { value: function timeRemaining() { return Math.max(0, idle(this).end - idleNow()); }, writable: true, enumerable: true, configurable: true });
+  def(g, "IdleDeadline", IdleDeadline);
+  def(g, "requestIdleCallback", function requestIdleCallback(f) {
+    if (typeof f !== "function") throw new TypeError("Failed to execute 'requestIdleCallback' on 'Window': parameter 1 is not of type 'Function'.");
+    return g.setTimeout(function () {
+      var d = Object.create(IdleDeadline.prototype);
+      idleOf.set(d, { out: false, end: idleNow() + 49.9 });
+      f(d);
+    }, 1);
   });
   def(g, "cancelIdleCallback", function (id) { g.clearTimeout(id); });
   def(g, "reportError", function (err) {
     var ev;
     try {
-      ev = new g.ErrorEvent("error", { cancelable: true, error: err,
-        message: err && err.message !== undefined ? String(err.message) : String(err) });
+      ev = new g.ErrorEvent("error", { cancelable: true, error: err, message: "Uncaught " + String(err) });
     } catch (e) { ev = null; }
     if (!ev || g.dispatchEvent(ev)) console.error("Uncaught " + (err && err.stack ? err.stack : err));
   });
@@ -4918,6 +4931,90 @@
     };
     def(g.HTMLInputElement.prototype, "showPicker", picker("HTMLInputElement"));
     if (g.HTMLSelectElement) def(g.HTMLSelectElement.prototype, "showPicker", picker("HTMLSelectElement"));
+  }
+  // The classes with labels but no more of a control's: labels are the
+  // <label>s for them.
+  ["HTMLMeterElement", "HTMLProgressElement", "HTMLOutputElement"].forEach(function (k) {
+    var from = g.HTMLInputElement && Object.getOwnPropertyDescriptor(g.HTMLInputElement.prototype, "labels");
+    if (g[k] && from && !Object.getOwnPropertyDescriptor(g[k].prototype, "labels")) Object.defineProperty(g[k].prototype, "labels", from);
+  });
+  ["HTMLOutputElement", "HTMLFieldSetElement", "HTMLObjectElement"].forEach(function (k) {
+    if (g[k] && !("willValidate" in g[k].prototype)) Object.defineProperty(g[k].prototype, "willValidate", { get: function willValidate() { return false; }, enumerable: true, configurable: true });
+  });
+  if (g.HTMLProgressElement) Object.defineProperty(g.HTMLProgressElement.prototype, "position", { enumerable: true, configurable: true,
+    get: function position() { return this.hasAttribute("value") ? this.value / this.max : -1; } });
+  if (g.HTMLElement && !("writingSuggestions" in g.HTMLElement.prototype)) Object.defineProperty(g.HTMLElement.prototype, "writingSuggestions", { enumerable: true, configurable: true,
+    get: function writingSuggestions() {
+      for (var el = this; el; el = el.parentElement) {
+        var v = el.getAttribute("writingsuggestions");
+        if (v !== null) return v.toLowerCase() === "false" ? "false" : "true";
+      }
+      return "true";
+    },
+    set: function writingSuggestions(v) { this.setAttribute("writingsuggestions", v); } });
+  if (g.HTMLIFrameElement && !("credentialless" in g.HTMLIFrameElement.prototype)) {
+    Object.defineProperty(g.HTMLIFrameElement.prototype, "credentialless", { enumerable: true, configurable: true,
+      get: function credentialless() { return this.hasAttribute("credentialless"); },
+      set: function credentialless(v) { if (v) this.setAttribute("credentialless", ""); else this.removeAttribute("credentialless"); } });
+  }
+  if (g.HTMLScriptElement) {
+    Object.defineProperty(g.HTMLScriptElement, "supports", { writable: true, enumerable: true, configurable: true, value: function supports(type) {
+      if (!arguments.length) throw new TypeError("Failed to execute 'supports' on 'HTMLScriptElement': 1 argument required, but only 0 present.");
+      return ["classic", "module", "importmap"].indexOf(String(type)) >= 0;
+    } });
+  }
+  // The attributes that name elements by id, as elements: one set so is
+  // kept as such (its attribute left empty) while it's in a tree the
+  // element can see, until the attribute's set again.
+  if (g.Element) (function () {
+    var given = new WeakMap();
+    function sees(el, x) {
+      for (var r = el.getRootNode(); ; r = r.host.getRootNode()) {
+        if (x.getRootNode() === r) return true;
+        if (!r.host) return false;
+      }
+    }
+    function find(el, id) { var r = el.getRootNode(); return id && r.getElementById ? r.getElementById(id) : null; }
+    function reflect(name, attr, many) {
+      function mine(el) {
+        var m = given.get(el), x = m && m[attr];
+        return x && el.getAttribute(attr) === "" ? x : null;
+      }
+      Object.defineProperty(g.Element.prototype, name, { enumerable: true, configurable: true,
+        get: { ["get " + name]: function () {
+          var el = this, x = mine(el);
+          if (!many) return x ? (sees(el, x[0]) ? x[0] : null) : find(el, el.getAttribute(attr));
+          if (!x && !el.hasAttribute(attr)) return null;
+          var out = x ? x.filter(function (y) { return sees(el, y); }) :
+            el.getAttribute(attr).split(/[ \t\n\f\r]+/).map(function (id) { return find(el, id); }).filter(Boolean);
+          var m = given.get(el) || {}, was = m["=" + attr];
+          if (was && was.length === out.length && was.every(function (y, i) { return y === out[i]; })) return was; // (the same array while it's the same)
+          m["=" + attr] = Object.freeze(out); given.set(el, m);
+          return m["=" + attr];
+        } }["get " + name],
+        set: { ["set " + name]: function (v) {
+          var m = given.get(this) || {};
+          if (v === null || v === undefined) { delete m[attr]; this.removeAttribute(attr); return; }
+          var xs = many ? Array.from(v) : [v];
+          if (!xs.every(function (x) { return x instanceof g.Element; })) throw new TypeError("Failed to set the '" + name + "' property on 'Element': Failed to convert value to 'Element'.");
+          this.setAttribute(attr, "");
+          m[attr] = xs; given.set(this, m);
+        } }["set " + name] });
+    }
+    reflect("ariaActiveDescendantElement", "aria-activedescendant", false);
+    ["Controls", "DescribedBy", "Details", "ErrorMessage", "FlowTo", "LabelledBy", "Owns"].forEach(function (k) {
+      reflect("aria" + k + "Elements", "aria-" + k.toLowerCase(), true);
+    });
+  })();
+  if (g.navigator && host.userActive) {
+    var UserActivation = function UserActivation() { throw new TypeError("Illegal constructor"); };
+    Object.defineProperty(UserActivation.prototype, Symbol.toStringTag, { value: "UserActivation", configurable: true });
+    ["hasBeenActive", "isActive"].forEach(function (k, i) {
+      Object.defineProperty(UserActivation.prototype, k, { get: { ["get " + k]: function () { return host.userActive(i === 1); } }["get " + k], enumerable: true, configurable: true });
+    });
+    def(g, "UserActivation", UserActivation);
+    var activation = Object.create(UserActivation.prototype);
+    Object.defineProperty(Object.getPrototypeOf(g.navigator), "userActivation", { get: function userActivation() { return activation; }, enumerable: true, configurable: true });
   }
   // <output>: its value is its text; its default value what it had before
   // a script set one (what reset gives back).

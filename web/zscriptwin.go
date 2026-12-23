@@ -965,7 +965,13 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		}
 		e.navigate(v.String(), false)
 	})
-	e.acc(doc, "cookie", func(*dom.Node) any { return e.z.scriptCookies(e.d.url) }, func(_ *dom.Node, v js.Value) {
+	cookieOK := func(how string) {
+		if e.z.sandboxed("allow-same-origin") {
+			panic(e.domErr("SecurityError", "Failed to "+how+" the 'cookie' property "+map[bool]string{true: "from", false: "on"}[how == "read"]+" 'Document': The document is sandboxed and lacks the 'allow-same-origin' flag."))
+		}
+	}
+	e.acc(doc, "cookie", func(*dom.Node) any { cookieOK("read"); return e.z.scriptCookies(e.d.url) }, func(_ *dom.Node, v js.Value) {
+		cookieOK("set")
 		e.z.setScriptCookie(e.d.url, v.String())
 	})
 	coll := func(name string, f func(*dom.Node) bool) {
@@ -1305,7 +1311,11 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 	g.Set("length", js.Int(0))
 	g.Set("closed", js.Bool(false))
 	g.Set("isSecureContext", js.Bool(e.secureContext()))
-	g.Set("origin", js.Str(urlPart(e.d.url, "origin")))
+	if e.z.sandboxed("allow-same-origin") {
+		g.Set("origin", js.Str("null"))
+	} else {
+		g.Set("origin", js.Str(urlPart(e.d.url, "origin")))
+	}
 	wacc := func(name string, get func() any, set func(js.Value)) {
 		gv := vm.ToValue(func(js.Call) js.Value { return e.value(get()) })
 		var sv js.Value

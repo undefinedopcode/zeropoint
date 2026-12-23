@@ -278,7 +278,11 @@ func (n *Node) Adopt(d *Document) {
 	if n.Parent != nil {
 		n.Parent.RemoveChild(n)
 	}
+	from := n.doc
 	n.setDoc(d)
+	if from != nil && from != d && from.Left != nil {
+		from.Left(n, d)
+	}
 }
 
 // HoldAfter takes what follows n in tree order out of the tree, as a

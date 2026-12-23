@@ -54,6 +54,7 @@ type sheetLoader struct {
 	sheets map[string]*sheetFetch
 	from   *sheetLoader // what fetches the sheets that haven't come (arrived's)
 	late   bool         // one was given up on: apply it when it comes
+	srcdoc bool         // the page is an iframe's srcdoc: never in quirks mode
 }
 
 type sheetFetch struct {
@@ -299,6 +300,7 @@ func (l *sheetLoader) come(ctx context.Context, limit time.Duration) bool {
 
 // navOpts are how a navigation goes.
 type navOpts struct {
+	srcdoc     bool // an iframe's srcdoc
 	post       *formPost
 	reload     bool    // ask the server again, past the cache's fresh copies
 	restore    float32 // where to scroll to, with restoreSet
@@ -464,6 +466,7 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 		var final *zeroDoc
 		if given || u.Scheme == "about" {
 			// (text, not bytes: UTF-8, whatever a meta says)
+			sheets.srcdoc = o.srcdoc
 			d, err := z.parseWith(ctx, strings.NewReader(src), u, "text/html", "utf-8", w, h, dark, sheets)
 			if err != nil {
 				fail(err)

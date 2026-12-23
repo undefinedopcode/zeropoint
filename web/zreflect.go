@@ -71,7 +71,7 @@ type reflAttr struct {
 // with one default given it's both. $RP, $CORS and $ENC are the
 // referrer policy, CORS settings and form encoding enumerations.
 var reflSpecs = map[string]string{
-	"HTMLElement": `title lang dir:e(ltr|rtl|auto) accessKey autofocus:b hidden:b inert:b
+	"HTMLElement": `title lang dir:e(ltr|rtl|auto) accessKey autofocus:b inert:b
 		enterKeyHint:e(enter|done|go|next|previous|search|send) inputMode:e(none|text|tel|url|email|numeric|decimal|search)`,
 	"HTMLAnchorElement": `href:u target download ping rel hreflang type referrerPolicy:$RP coords charset name rev shape`,
 	"HTMLAreaElement":   `href:u alt coords shape target download ping rel referrerPolicy:$RP hreflang type noHref:b`,

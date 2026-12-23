@@ -46,6 +46,9 @@ func (z *Zero) scrollElTo(n *dom.Node, x, y float32, directional bool) {
 	if z.page != nil {
 		if b := z.page.BoxOf(n); b != nil && b.Kind != layout.Inline && b.Replaced == nil {
 			// As far as it goes (a script scrolls overflow: hidden too).
+			if s := style.Of(n); s != nil && s.OverflowX == "clip" && s.OverflowY == "clip" {
+				return // (overflow: clip isn't scrolled)
+			}
 			mx, my := layout.Reach(b)
 			x, y = layout.Within(x, mx), layout.Within(y, my)
 		}

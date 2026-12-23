@@ -650,6 +650,9 @@ func labelable(n *dom.Node) bool {
 
 // willValidate says whether n is a candidate for constraint validation.
 func willValidate(n *dom.Node) bool {
+	if n.Is(atom.Output) || n.Is(atom.Fieldset) || n.Is(atom.Object) {
+		return false
+	}
 	if n.HasAttr("disabled") || n.HasAttr("readonly") && !n.Is(atom.Select) {
 		return false
 	}

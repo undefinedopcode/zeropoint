@@ -10,6 +10,8 @@ type Env struct {
 	Width, Height float64
 	// DeviceWidth and DeviceHeight are the screen's (0: the viewport's).
 	DeviceWidth, DeviceHeight float64
+	// Scripting: the page's scripts run.
+	Scripting bool
 	// Scale is device pixels per CSS pixel.
 	Scale         float64
 	Dark          bool
@@ -443,7 +445,7 @@ func plainFeature(name string, value []Token, env Env) (bool, bool) {
 		land := env.Width >= env.Height
 		return (kw == "landscape") == land && (kw == "landscape" || kw == "portrait"), kw != ""
 	case "scripting":
-		return kw == "none", kw != ""
+		return kw == "enabled" && env.Scripting || kw == "none" && !env.Scripting, kw != ""
 	case "update":
 		return kw == "fast", kw != ""
 	case "display-mode":

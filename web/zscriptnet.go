@@ -332,7 +332,7 @@ func (e *scriptEnv) setupNet() {
 	host.Set("encode", vm.ToValue(func(s string) js.Value { return vm.ToValue(vm.NewArrayBuffer([]byte(s))) }))
 	host.Set("resolve", vm.ToValue(func(s string) string { return e.resolve(s) }))
 	host.Set("parses", vm.ToValue(func(s string) bool { return e.parses(s) }))
-	host.Set("origin", js.Str(origin(e.d.url)))
+	host.Set("origin", js.Str(e.ownOrigin()))
 	host.SetOperation("adopt", 0, func(c js.Call) js.Value {
 		var texts []string
 		if o := c.Arg(1).Object(); o != nil {
@@ -576,6 +576,14 @@ func (e *scriptEnv) setupNet() {
 			o.SetHTMLDDA()
 		}
 		return js.Undefined
+	})
+	// userActive(now): whether the user has pressed something, lately if
+	// now.
+	host.SetOperation("userActive", 0, func(c js.Call) js.Value {
+		if c.Arg(0).Truthy() {
+			return js.Bool(e.z.activated())
+		}
+		return js.Bool(e.z.stickyActivated() || e.z.activated())
 	})
 	// registerProperty(name, syntax, inherits, initial): what's wrong
 	// with it, or "".
@@ -1220,6 +1228,13 @@ func (e *scriptEnv) setupStorage(g *js.Object) {
 		}
 	}
 	for name, s := range map[string]*webStorage{"localStorage": e.storage, "sessionStorage": e.session} {
+		if e.z.sandboxed("allow-same-origin") {
+			// (an opaque origin has no storage)
+			g.DefineAccessor(name, vm.ToValue(func(js.Call) js.Value {
+				panic(e.domErr("SecurityError", "Failed to read the '"+name+"' property from 'Window': The document is sandboxed and lacks the 'allow-same-origin' flag."))
+			}).Object(), nil, js.Enumerable|js.Configurable)
+			continue
+		}
 		o := vm.NewDynamicObject(&storageObject{e, s}, nil)
 		o.SetProto(p)
 		objs[o] = s
