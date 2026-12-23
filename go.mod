@@ -34,6 +34,7 @@ require (
 	github.com/tphakala/go-opus v1.4.0
 	github.com/yuin/goldmark v1.8.7
 	go.mitchellh.com/libghostty v0.0.0-20261123035439-5bbe1d0d0990
+	golang.org/x/crypto v0.61.0
 	golang.org/x/image v0.48.0
 	golang.org/x/net v0.65.0
 	golang.org/x/sys v0.51.0
@@ -62,6 +63,5 @@ require (
 	github.com/pion/turn/v5 v5.1.4 // indirect
 	github.com/tphakala/simd v1.14.0 // indirect
 	github.com/wlynxg/anet v0.0.5 // indirect
-	golang.org/x/crypto v0.61.0 // indirect
 	golang.org/x/time v0.14.0 // indirect
 )

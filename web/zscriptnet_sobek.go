@@ -958,7 +958,7 @@ func (e *scriptEnv) setupStorage(g *sobek.Object) {
 	})
 	p.Set("setItem", func(c sobek.FunctionCall) sobek.Value {
 		if !this(c).set(c.Argument(0).String(), c.Argument(1).String()) {
-			panic(e.domErr("QuotaExceededError", "the quota has been exceeded"))
+			panic(e.domErr("QuotaExceededError", "Setting the value of '"+c.Argument(0).String()+"' exceeded the quota."))
 		}
 		return sobek.Undefined()
 	})

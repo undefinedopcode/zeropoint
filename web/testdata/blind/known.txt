@@ -4,10 +4,6 @@ api.canvas.imageData
 api.canvas.measureText
 api.canvas.textProps
 api.compressionStream.formats
-api.crypto.digestSha3
-api.crypto.errors
-api.crypto.wrapKey
-api.crypto.x25519
 api.documentPiP.present
 api.geolocation.present
 api.imageDecoder
@@ -52,7 +48,6 @@ js.import.jsonAttributes
 js.import.syntaxErrorRejects
 js.json.parseSource
 js.sab.present
-js.structuredClone.domTypes
 js.suppressedError
 js.temporal
 js.temporal.zoned

@@ -267,7 +267,14 @@ func (e *scriptEnv) setupCustomElements() {
 
 // domErr is a DOMException-like error to throw or reject with.
 func (e *scriptEnv) domErr(name, msg string) *js.Object {
-	msg = e.vm.WithHostPrefix(msg) // (a binding's: what failed first)
+	msg = e.vm.WithHostPrefix(msg)    // (a binding's: what failed first)
+	if name == "QuotaExceededError" { // (an interface of its own)
+		if c := e.vm.Global().Get(name).Object(); c != nil {
+			if o, err := e.vm.Construct(c.Value(), e.vm.ToValue(msg)); err == nil {
+				return o
+			}
+		}
+	}
 	if c := e.vm.Global().Get("DOMException").Object(); c != nil {
 		if o, err := e.vm.Construct(c.Value(), e.vm.ToValue(msg), e.vm.ToValue(name)); err == nil {
 			return o

@@ -753,6 +753,9 @@ func (e *scriptEnv) finishInterfaces(builtins js.Value) {
 	e.setupSpeech()
 	e.setupRecognition()
 	e.setupCredentials()
+	e.vm.MarkBuiltin("crypto")
+	e.hostBuiltin("crypto", scriptCrypto)
+	e.hostBuiltin("geometry clones", scriptGeometryClones)
 	e.setupClipboard()
 	if e.worker == nil {
 		e.builtin("typedom", scriptTypedOM)

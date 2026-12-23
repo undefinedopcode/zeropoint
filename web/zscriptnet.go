@@ -1215,7 +1215,7 @@ func (e *scriptEnv) setupStorage(g *js.Object) {
 	})
 	p.SetOperation("setItem", 0, func(c js.Call) js.Value {
 		if !this(c).set(c.Arg(0).String(), c.Arg(1).String()) {
-			panic(e.domErr("QuotaExceededError", "the quota has been exceeded"))
+			panic(e.domErr("QuotaExceededError", "Setting the value of '"+c.Arg(0).String()+"' exceeded the quota."))
 		}
 		return js.Undefined
 	})

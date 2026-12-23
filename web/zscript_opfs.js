@@ -16,7 +16,7 @@
   // op does one of the host's operations, throwing what it says failed.
   function op() {
     var r = host.opfs.apply(host, arguments);
-    if (r && r.failed) throw r.failed === "TypeError" ? new TypeError(r.message) : r.failed === "QuotaExceededError" && g.QuotaExceededError ? new g.QuotaExceededError(r.message) : new DOMException(r.message, r.failed);
+    if (r && r.failed) throw r.failed === "TypeError" ? new TypeError(r.message) : r.failed === "QuotaExceededError" ? new g.QuotaExceededError(r.message) : new DOMException(r.message, r.failed);
     return r;
   }
   // later settles with v in a task of its own: what's asked of the file

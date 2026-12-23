@@ -2020,6 +2020,10 @@ func (e *scriptEnv) cloneHost(o *js.Object) (js.Value, bool, error) {
 	if e.nodeOf(o.Value()) != nil {
 		return js.Undefined, false, &js.CloneError{What: "A DOM node"}
 	}
+	if r, ok := e.kitOut(o); ok {
+		v, err := e.kitIn(r)
+		return v, true, err
+	}
 	if r, ok := e.excOut(o); ok {
 		return e.excIn(r), true, nil
 	}

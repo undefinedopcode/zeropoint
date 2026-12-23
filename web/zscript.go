@@ -193,6 +193,7 @@ type scriptEnv struct {
 	// messages waiting at one, one's other end closed), broadcast
 	// channels' messages, and a Blob's contents.
 	portMsgFn, portMakeFn, portTakeFn, portCloseFn, bcMsgFn, blobBytesFn, streamInFn, excFn, fsOutFn, fsInFn js.Value
+	cloneKits                                                                                                map[string]*cloneKit
 	canvasInFn                                                                                               js.Value      // (zscriptoffscreen.go)
 	offscreen                                                                                                []*canvasLink // OffscreenCanvases here drawing for placeholders
 	// IndexedDB's: the key its databases are kept under ("" an opaque

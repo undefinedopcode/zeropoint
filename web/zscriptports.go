@@ -245,6 +245,9 @@ func (e *scriptEnv) blobOut(o *js.Object) (any, bool, error) {
 	if e.nodeOf(o.Value()) != nil {
 		return nil, false, &js.CloneError{What: "A DOM node"}
 	}
+	if r, ok := e.kitOut(o); ok {
+		return r, true, nil
+	}
 	if r, ok := e.excOut(o); ok {
 		return r, true, nil
 	}
@@ -303,6 +306,8 @@ func (e *scriptEnv) unpack(pk *packet) (js.Value, js.Value, error) {
 			return e.canvasIn(r)
 		case excRef:
 			return e.excIn(r), nil
+		case kitRef:
+			return e.kitIn(r)
 		case fsRef:
 			return e.fsIn(r)
 		case blobRef:

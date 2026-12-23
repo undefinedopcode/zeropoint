@@ -693,6 +693,7 @@ func (e *scriptEnv) finishInterfaces(builtins sobek.Value) {
 	e.setupSpeech()
 	e.setupRecognition()
 	e.setupCredentials()
+	e.hostBuiltin("crypto", scriptCrypto)
 	e.setupClipboard()
 	if e.worker == nil {
 		e.builtin("typedom", scriptTypedOM)
