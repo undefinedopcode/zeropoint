@@ -43,8 +43,12 @@ type pageThread struct {
 	// (rafTicks of them since it was last recorded).
 	rafReq   bool
 	rafTicks int
-	told     told       // (the page's goroutine's)
-	verify   *pageFrame // what verifyFrame records into
+	// ticking: the next frame's time, with nothing recorded, is timed
+	// (the window painting meanwhile, for something else, doesn't bring
+	// it on).
+	ticking bool
+	told    told       // (the page's goroutine's)
+	verify  *pageFrame // what verifyFrame records into
 	// What the window is told (Update), handed over at each commit.
 	state threadState
 
@@ -199,7 +203,7 @@ func (z *Zero) threadLoop() {
 			th.dirty, th.frameReq, th.painted, th.rafReq, th.rafTicks = false, false, false, false, 0
 		}
 		if tick {
-			th.painted, th.rafReq = false, false
+			th.painted, th.rafReq, th.ticking = false, false, true
 			th.rafTicks++
 		}
 		skipped := !ready && !tick && th.painted
@@ -214,7 +218,7 @@ func (z *Zero) threadLoop() {
 		if tick {
 			time.AfterFunc(time.Second/60, func() {
 				th.mu.Lock()
-				th.painted = true
+				th.painted, th.ticking = true, false
 				th.mu.Unlock()
 				th.kick(false)
 			})
@@ -471,7 +475,7 @@ func (z *Zero) threadPaint(p *zp.Painter) {
 	}
 	th.frameMu.Unlock()
 	th.mu.Lock()
-	th.painted = true
+	th.painted = th.painted || !th.ticking
 	if animate {
 		th.frameReq = true
 	}

@@ -1039,11 +1039,16 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 				changes = append(d.motion.unlaid, changes...)
 				d.motion.unlaid = nil
 			}
-			if len(changes) > 0 {
-				z.changed()
-				z.rects, z.pieces = nil, nil // (they move what's animated)
+			if len(changes) > 0 && movesBoxes(changes) {
+				z.rects, z.pieces = nil, nil
 			}
+			// (seen as it was, or as it is now)
+			seen := z.showsAny(changes)
 			if len(changes) == 0 || z.page.Restyle(changes) {
+				if seen || z.showsAny(changes) {
+					z.changed()
+				}
+				z.motionWants()
 				return
 			}
 		}
@@ -1250,8 +1255,10 @@ func (z *Zero) paint(p *zp.Painter) {
 		z.paintLog = append(z.paintLog, t0)
 	}
 	z.mu.Unlock()
-	if z.animating || z.moving || len(z.glides) > 0 {
+	if z.animating || len(z.glides) > 0 || z.moving && (!z.ticks() || z.motionShows()) {
 		p.Animate()
+	} else {
+		z.motionWants()
 	}
 	_, h := p.Size()
 	if rs := z.page.RootStyle(); z.page.Height > h && (rs == nil || rs.ScrollbarWidth != "none") { // where the view is in the page

@@ -53,6 +53,14 @@ func (pg *Page) Restyle(changes []style.Change) bool {
 	// step gives b its element's new style; it reports whether b's
 	// style changed.
 	step := func(b *Box, parentSwapped bool) (swapped bool) {
+		if b.Style != nil {
+			l, c, z := layer(b), makesContext(b), zOf(b)
+			defer func() {
+				if swapped && (l != layer(b) || c != makesContext(b) || z != zOf(b)) {
+					pg.orders = nil // (it paints elsewhere in the order)
+				}
+			}()
+		}
 		// An element restyled more than once since the layout has a
 		// chain of changes: its box takes the last.
 		for k, i := boxKey(b), 0; i <= len(changes); i++ {
@@ -61,6 +69,7 @@ func (pg *Page) Restyle(changes []style.Change) bool {
 				break
 			}
 			b.Style, swapped = s, true
+			pg.restyled(b)
 			k.s = s
 		}
 		if !swapped && parentSwapped && b.Anonymous && b.Pseudo == "" && b.Kind != Text && b.Parent != nil && b.Style != nil {
@@ -68,6 +77,7 @@ func (pg *Page) Restyle(changes []style.Change) bool {
 			ns := *b.Style
 			ns.Inherited = b.Parent.Style.Inherited
 			b.Style, swapped = &ns, true
+			pg.restyled(b)
 		}
 		return swapped
 	}

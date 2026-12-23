@@ -3,6 +3,7 @@ package layout
 import (
 	"cmp"
 	"math"
+	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -23,7 +24,9 @@ type painter struct {
 	// cull, in a turned layer, is the view's rectangle (x0, y0, x1, y1)
 	// as what's in the layer is before it's turned: what's outside it
 	// isn't painted (nil: the view).
-	cull   *[4]float32
+	cull *[4]float32
+	// culls: layers wholly out of view are passed over (inReach).
+	culls  bool
 	p      *zp.Painter
 	t      canvasx.Target
 	pg     *Page
@@ -118,6 +121,10 @@ func (pg *Page) body() *Box {
 	return nil
 }
 
+// noCull ($ZP_NOCULL) has painting visit every layer, in view or not: to
+// see that passing over those that aren't changes nothing.
+var noCull = os.Getenv("ZP_NOCULL") != ""
+
 // Paint draws the page with the document's y = sy at the top of p.
 func (pg *Page) Paint(p *zp.Painter, sy float32, images PaintImages) {
 	w, h := p.Size()
@@ -125,6 +132,7 @@ func (pg *Page) Paint(p *zp.Painter, sy float32, images PaintImages) {
 	c := pg.Canvas()
 	pt.canvas = c
 	pt.grab, pt.xf = pg.Grab, identityH
+	pt.culls = pg.Grab == nil && !noCull
 	if !pg.Clear {
 		p.Rect(0, 0, w, h, zc(c))
 	}
@@ -375,7 +383,10 @@ func willChangeContext(s *style.Style) bool {
 // containContext says whether contain makes a stacking context (layout
 // and paint containment do).
 func containContext(c string) bool {
-	for _, f := range strings.Fields(c) {
+	if c == "" || c == "none" {
+		return false
+	}
+	for f := range strings.FieldsSeq(c) {
 		switch f {
 		case "paint", "layout", "strict", "content":
 			return true
@@ -403,17 +414,25 @@ func zOf(b *Box) int {
 	return 0
 }
 
-// clips says whether a box clips what's in it to its padding box.
-func (pt *painter) clips(b *Box) bool {
+// clips says whether a box clips what's in it to its padding box: by its
+// overflow, or containing its painting.
+func (pt *painter) clips(b *Box) bool { return pt.pg.clips(b) }
+
+func (pg *Page) clips(b *Box) bool {
+	return pg.cutsOff(b) || b != pg.Root && b.Kind != Inline && b.Replaced == nil && containsPaint(b.Style.Contain)
+}
+
+// cutsOff says whether a box's overflow clips what's in it.
+func (pg *Page) cutsOff(b *Box) bool {
 	s := b.Style
 	if b.Kind == Inline || b.Replaced != nil || s.OverflowX == "visible" && s.OverflowY == "visible" {
 		return false
 	}
-	if b == pt.pg.Root {
+	if b == pg.Root {
 		return false // the viewport's
 	}
-	if b.Node != nil && b.Node.Tag == "body" && b.Parent == pt.pg.Root {
-		r := pt.pg.Root.Style
+	if b.Node != nil && b.Node.Tag == "body" && b.Parent == pg.Root {
+		r := pg.Root.Style
 		return r.OverflowX != "visible" || r.OverflowY != "visible" // else body's is the viewport's
 	}
 	return true
@@ -435,9 +454,16 @@ func (pt *painter) stacking(b *Box) {
 	pt.stackingIn(b)
 }
 
-// away says whether b, with all that's in it, is out of view: one that
-// contains its painting (contain: paint), and isn't turned.
+// away says whether b, with all that's in it, is out of view: when
+// painting, any whose extent is (extent.go); else one that contains its
+// painting (contain: paint), and isn't turned.
 func (pt *painter) away(b *Box) bool {
+	if pt.culls && b != pt.pg.Root {
+		return !pt.inReach(b)
+	}
+	if noCull {
+		return false
+	}
 	s := b.Style
 	if b == pt.pg.Root || s == nil || s.Contain == "" || s.Contain == "none" || pt.cap != nil || !containsPaint(s.Contain) ||
 		b.Kind == Inline || len(s.Transforms) > 0 || len(s.Filters) > 0 || s.WillChange {
@@ -461,7 +487,10 @@ func (pt *painter) away(b *Box) bool {
 }
 
 func containsPaint(c string) bool {
-	for _, f := range strings.Fields(c) {
+	if c == "" || c == "none" {
+		return false
+	}
+	for f := range strings.FieldsSeq(c) {
 		if f == "paint" || f == "strict" || f == "content" {
 			return true
 		}
@@ -480,10 +509,8 @@ func (pt *painter) stackingIn(b *Box) {
 		}
 		pt.outlines = outlines
 	}()
-	var neg, mid, pos []*Box
-	pt.collect(b, &neg, &mid, &pos)
-	sort.SliceStable(neg, func(i, j int) bool { return zOf(neg[i]) < zOf(neg[j]) })
-	sort.SliceStable(pos, func(i, j int) bool { return zOf(pos[i]) < zOf(pos[j]) })
+	ls := pt.layersOf(b)
+	neg, mid, pos := ls.neg, ls.mid, ls.pos
 	pt.frame(b, func() {
 		pt.own(b)
 	})
@@ -501,6 +528,9 @@ func (pt *painter) stackingIn(b *Box) {
 		}
 		// Positioned with z-index auto: painted whole, as if it were a
 		// stacking context, but what's positioned in it is this one's.
+		if pt.culls && !pt.inReach(c) {
+			continue
+		}
 		pt.frame(c, func() { pt.atomic(c) })
 	}
 	for _, c := range pos {
@@ -551,6 +581,31 @@ func (pt *painter) topBox(n *dom.Node) *Box {
 		return nil
 	}
 	return b
+}
+
+// layers are a stacking context's, in the order they paint: below its
+// content, at 0, and above.
+type layers struct{ neg, mid, pos []*Box }
+
+// layersOf is b's layers, kept till a restyle changes what's a layer, or
+// where.
+func (pt *painter) layersOf(b *Box) *layers {
+	keep := len(pt.pg.TopLayer) == 0
+	if ls := pt.pg.orders[b]; ls != nil && keep {
+		return ls
+	}
+	ls := &layers{}
+	pt.collect(b, &ls.neg, &ls.mid, &ls.pos)
+	for _, l := range [][]*Box{ls.neg, ls.pos} {
+		sort.SliceStable(l, func(i, j int) bool { return zOf(l[i]) < zOf(l[j]) })
+	}
+	if keep {
+		if pt.pg.orders == nil {
+			pt.pg.orders = map[*Box]*layers{}
+		}
+		pt.pg.orders[b] = ls
+	}
+	return ls
 }
 
 // collect sorts the layers in a stacking context by z-index: those below
@@ -771,11 +826,13 @@ func (pt *painter) own(b *Box) {
 	}
 	pt.shadows(x, y, w, h, b, true)
 	if o := b.Style.Outline; o.Visible() {
-		dx, dy := pt.dx, pt.dy
+		dx, dy, clip := pt.dx, pt.dy, pt.t.List.Clip()
 		pt.outlines = append(pt.outlines, func() {
 			odx, ody := pt.dx, pt.dy
 			pt.dx, pt.dy = dx, dy
+			pt.t.List.ResetClip(clip) // (what b's in clips it still)
 			pt.outline(x, y, w, h, b)
+			pt.t.List.PopClip()
 			pt.dx, pt.dy = odx, ody
 		})
 	}
@@ -800,7 +857,7 @@ func (pt *painter) own(b *Box) {
 // scrollbar shows where a scrolled box's view is in what's in it; in a
 // hit test for bars, it notes the bar if it's at the point.
 func (pt *painter) scrollbar(b *Box) {
-	if pt.ink || pt.hit != nil && !pt.hit.bars || b.Node == nil || !pt.clips(b) || b.Style.Hidden() || b.Style.ScrollbarWidth == "none" {
+	if pt.ink || pt.hit != nil && !pt.hit.bars || b.Node == nil || !pt.pg.cutsOff(b) || b.Style.Hidden() || b.Style.ScrollbarWidth == "none" {
 		return
 	}
 	s := b.Style
@@ -871,7 +928,7 @@ func (pt *painter) sticky(b *Box) (dx, dy float32) {
 	}
 	var top, bottom float32
 	sc, fixed := b.Parent, false
-	for sc != nil && !pt.clips(sc) {
+	for sc != nil && !pt.pg.cutsOff(sc) {
 		fixed = fixed || viewFixed(sc)
 		sc = sc.Parent
 	}

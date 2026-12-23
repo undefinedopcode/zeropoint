@@ -154,3 +154,23 @@ pre two</pre></body>`, 400)
 		t.Errorf("first line by points: %q", s)
 	}
 }
+
+// A restyle that makes a layer of a box, or moves one, is painted in its
+// new order (the order's kept between paints).
+func TestRestyleOrder(t *testing.T) {
+	p, doc := lay(t, page+`<style>div{width:50px;height:50px;position:absolute;left:0;top:0}</style>
+<div id="a" style="z-index:1"></div><div id="b" style="z-index:2"></div>`, 800)
+	a, b := boxOf(t, p, doc, "a"), boxOf(t, p, doc, "b")
+	if n := p.HitTest(20, 20); n != b.Node {
+		t.Fatalf("hit %v first", n)
+	}
+	old := a.Style
+	s := *old
+	s.ZIndex = 3
+	if !p.Restyle([]style.Change{{Node: a.Node, Old: &style.Computed{Style: old}, New: &style.Computed{Style: &s}, Props: []string{"z-index"}}}) {
+		t.Fatal("not restyled")
+	}
+	if n := p.HitTest(20, 20); n != a.Node {
+		t.Errorf("raised, it's not on top: %v", n)
+	}
+}

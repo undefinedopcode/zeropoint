@@ -85,6 +85,10 @@ type Page struct {
 	// byStyleOf are the boxes by the element whose style they have
 	// (restyleBoxes).
 	byStyleOf map[*dom.Node][]*Box
+	// extents are how far boxes paint (extent.go), as they're wanted.
+	extents map[*Box]inkBox
+	// orders are stacking contexts' layers, sorted (layersOf).
+	orders map[*Box]*layers
 
 	// Theme, if set, colours what the page leaves to the browser: the
 	// canvas, when nothing gives it a colour, and text in the browser's

@@ -91,6 +91,9 @@ type elMotion struct {
 	// settled: nothing runs, its animations holding their ends (held):
 	// till it's restyled, there's nothing to step.
 	settled bool
+	// live: its last step changed how it looks (one waiting for its
+	// delay, or between two steps(), doesn't).
+	live bool
 	// rev is the timelines' progressRev it was last stepped at.
 	rev int
 }
@@ -781,9 +784,14 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 		}
 		moving = moving || running
 		if next == shown {
-			em.last = next
+			em.last, em.live = next, false
 			continue
 		}
+		if running && em.steppedOver(shown) && shown == em.last && sameProps(shown, next, props) {
+			em.live = false
+			continue // (as it is)
+		}
+		em.live = true
 		c.Style = next
 		if generated(n) {
 			em.last = next
@@ -1140,6 +1148,94 @@ func hiddenAbove(n *dom.Node) bool {
 // steps are made over: what's stepped is then all that changes from it.
 func (em *elMotion) steppedOver(shown *style.Style) bool {
 	return shown != nil && (shown == em.last || shown == em.base)
+}
+
+// sameProps says whether two styles are the same in props.
+func sameProps(a, b *style.Style, props []string) bool {
+	for _, p := range props {
+		if !style.Same(a, b, p) {
+			return false
+		}
+	}
+	return true
+}
+
+// movesBoxes says whether steps may move where boxes are drawn (what
+// getBoundingClientRect gives).
+func movesBoxes(changes []style.Change) bool {
+	for _, c := range changes {
+		if c.Props == nil {
+			return true
+		}
+		for _, p := range c.Props {
+			switch p {
+			case "opacity", "color", "fill", "visibility", "box-shadow", "text-shadow", "filter", "backdrop-filter", "outline-color":
+			default:
+				if !strings.HasPrefix(p, "background-") {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// shows says whether n, or what's in it, may be seen: in the page, and
+// the page in what it's a frame of.
+func (z *Zero) shows(n *dom.Node) bool {
+	if n.Pseudo != nil {
+		if !generated(n) {
+			return true // (a view transition's)
+		}
+		n = n.Pseudo.Of
+	}
+	if z.page == nil || !z.page.Shows(n, z.scrollY) {
+		return z.page == nil
+	}
+	h := z.host
+	return h == nil || h.parent == nil || h.el == nil || h.parent.shows(h.el)
+}
+
+func (z *Zero) showsAny(changes []style.Change) bool {
+	for _, c := range changes {
+		if z.shows(c.Node) {
+			return true
+		}
+	}
+	return false
+}
+
+// motionShows says whether anything in motion that changes how it looks
+// may be seen: the page is painted each frame for it.
+func (z *Zero) motionShows() bool {
+	d := z.cur
+	if d == nil || d.motion == nil {
+		return false
+	}
+	for n, em := range d.motion.els {
+		if em.live && z.shows(n) {
+			return true
+		}
+	}
+	return false
+}
+
+// ticks says whether animations can step without the page being painted:
+// on its own thread, with scripts (whose tasks lay it out).
+func (z *Zero) ticks() bool {
+	return z.top().th != nil && z.scriptsOn() != nil
+}
+
+// motionWants asks for the next step's time if anything's in motion, as
+// requestAnimationFrame does: what it changes is painted, if it's seen.
+func (z *Zero) motionWants() {
+	if !z.moving || !z.ticks() {
+		return
+	}
+	th := z.top().th
+	th.mu.Lock()
+	th.rafReq = true // (the page's goroutine looks when its work's done)
+	th.mu.Unlock()
 }
 
 func parentStyle(n *dom.Node) *style.Style {
