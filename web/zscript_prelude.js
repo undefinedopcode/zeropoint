@@ -169,7 +169,7 @@
     setFormValue: function setFormValue(value, state) {
       var d = idata(this, "setFormValue");
       if (value instanceof FormData) { var c = new FormData(); c[$$list] = value[$$list].slice(); value = c; }
-      else if (value !== null && value !== undefined && !(value instanceof Blob)) value = String(value);
+      else if (value !== null && value !== undefined && !(isBlob(value))) value = String(value);
       else if (value === undefined) value = null;
       faceValues.set(d.el, value);
     },
@@ -4960,7 +4960,7 @@
     var chunks = [], n = 0;
     for (var p of (parts || [])) {
       var c;
-      if (p instanceof Blob) c = p[$$bytes];
+      if (isBlob(p)) c = p[$$bytes];
       else if (isArrayBuffer(p)) c = new Uint8Array(p);
       else if (ArrayBuffer.isView(p)) c = new Uint8Array(p.buffer, p.byteOffset, p.byteLength);
       else c = new Uint8Array(host.encode(String(p)));
@@ -4975,6 +4975,12 @@
     this[$$slot].size = n;
   }
   // blobBuffer is a copy of a Blob's bytes, as an ArrayBuffer.
+  // What an object is by its slots, not its realm: another window's Blob,
+  // form or parameters are as good as this one's.
+  function isBlob(x) { return x instanceof Blob || slotted(x, $$bytes); }
+  function isParams(x) { return x instanceof URLSearchParams || slotted(x, $$list) && slotted(x, $$url); }
+  function isForm(x) { return x instanceof FormData || slotted(x, $$list) && !slotted(x, $$url); }
+  function slotted(x, k) { return x !== null && typeof x === "object" && Object.prototype.hasOwnProperty.call(x, k); }
   function blobBuffer(b) { return b[$$bytes].slice().buffer; }
   Blob.prototype.text = function text() { return Promise.resolve(new TextDecoder().decode(this[$$bytes])); };
   Blob.prototype.arrayBuffer = function arrayBuffer() { return Promise.resolve(blobBuffer(this)); };
@@ -5030,7 +5036,7 @@
     return new TextDecoder().decode(u);
   }
   function blobArg(b, what, iface) {
-    if (!(b instanceof Blob)) throw new TypeError("Failed to execute '" + what + "' on '" + iface + "': parameter 1 is not of type 'Blob'.");
+    if (!(isBlob(b))) throw new TypeError("Failed to execute '" + what + "' on '" + iface + "': parameter 1 is not of type 'Blob'.");
   }
   var $$fr = host.priv("fr"), $$progress = host.priv("progress");
   class FileReader extends EventTarget {
@@ -5451,7 +5457,7 @@
   // formValue is an entry's value: a string, or a File (a Blob that isn't
   // one becomes one, named "blob" or as given).
   function formValue(v, name) {
-    if (!(v instanceof Blob)) return String(v);
+    if (!(isBlob(v))) return String(v);
     if (v instanceof File && name === undefined) return v;
     return new File([v], name === undefined ? (v instanceof File ? v.name : "blob") : String(name), { type: v.type, lastModified: v instanceof File ? v.lastModified : undefined });
   }
@@ -5461,26 +5467,32 @@
   function bodyOf(b) {
     if (b === undefined || b === null) return { body: "", type: null };
     if (typeof b === "string") return { body: b, type: "text/plain;charset=UTF-8" };
-    if (b instanceof URLSearchParams) return { body: b.toString(), type: "application/x-www-form-urlencoded;charset=UTF-8" };
-    if (b instanceof FormData) {
+    if (isParams(b)) return { body: b.toString(), type: "application/x-www-form-urlencoded;charset=UTF-8" };
+    if (isForm(b)) {
       // multipart/form-data, files' bytes as they are.
       var bd = "----zeropoint" + Math.random().toString(36).slice(2);
       var esc = function (x) { return String(x).replace(/"/g, "%22").replace(/\r/g, "%0D").replace(/\n/g, "%0A"); };
       var parts = [];
       b[$$list].forEach(function (p) {
         var head = "--" + bd + "\r\nContent-Disposition: form-data; name=\"" + esc(p[0]) + "\"";
-        if (p[1] instanceof Blob) {
+        if (isBlob(p[1])) {
           parts.push(head + "; filename=\"" + esc(p[1].name || "blob") + "\"\r\nContent-Type: " + (p[1].type || "application/octet-stream") + "\r\n\r\n", p[1], "\r\n");
         } else parts.push(head + "\r\n\r\n" + String(p[1]).replace(/\r?\n|\r/g, "\r\n") + "\r\n");
       });
       parts.push("--" + bd + "--\r\n");
       return { body: blobBuffer(new Blob(parts)), type: "multipart/form-data; boundary=" + bd };
     }
-    if (b instanceof Blob) return { body: blobBuffer(b), type: b.type || null };
+    if (isBlob(b)) return { body: blobBuffer(b), type: b.type || null };
     if (isArrayBuffer(b)) return { body: b, type: null };
     if (ArrayBuffer.isView(b)) return { body: b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength), type: null };
     return { body: String(b), type: "text/plain;charset=UTF-8" };
   }
+
+  if (host.beaconHook) host.beaconHook(function (b) {
+    if (b instanceof g.ReadableStream) throw new TypeError("Failed to execute 'sendBeacon' on 'Navigator': sendBeacon cannot have a ReadableStream body.");
+    var x = bodyOf(b);
+    return [x.body, x.type];
+  });
 
   // ---------------------------------------------------------- Headers --
   // The Fetch standard's Headers: names and values checked, values

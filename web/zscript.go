@@ -83,6 +83,9 @@ type scriptEnv struct {
 	d                  *zeroDoc
 	winProxyFn         js.Value                      // the prelude's proxy for a window, by handle
 	opened             bool                          // its document was opened, to be written
+	beaconBody         callable                      // the prelude's: a beacon's body and its type
+	beacons            atomic.Int64                  // bytes of beacons on their way
+	goingPolicy        *string                       // its referrer policy, once a navigation's begun
 	hidden, leaving    bool                          // told it's hidden, as it goes; being told beforeunload
 	guests             []*scriptEnv                  // other windows' runtimes listening at its nodes
 	writeBufs          map[*dom.Document]*dom.Writer // document.write's, for the documents open (other windows')

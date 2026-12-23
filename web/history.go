@@ -6,6 +6,9 @@ type History struct {
 	entries []HistoryEntry
 	at      int // the current entry; -1 with none
 	docs    int // the last document number given
+	// left is the URL each document had when it was last navigated from:
+	// its own till the page it's going to is there.
+	left map[int]string
 }
 
 // HistoryEntry is a page in a History.
@@ -36,6 +39,7 @@ func NewHistory() *History { return &History{at: -1} }
 // Push adds url after the current entry, dropping those forward of it:
 // a new document's.
 func (h *History) Push(url string) {
+	h.leave()
 	h.docs++
 	h.entries = append(h.entries[:h.at+1], HistoryEntry{URL: url, Doc: h.docs, Key: navKey(), ID: navKey()})
 	h.at = len(h.entries) - 1
@@ -84,6 +88,7 @@ func (h *History) Go(delta int) *HistoryEntry {
 	if h.at < 0 || to < 0 || to >= len(h.entries) {
 		return nil
 	}
+	h.leave()
 	h.at = to
 	return &h.entries[h.at]
 }
@@ -95,6 +100,36 @@ func (h *History) Replace(url string) {
 		return
 	}
 	h.entries[h.at].URL = url
+}
+
+// ReplaceDoc puts another document, at url, in the current entry's place.
+func (h *History) ReplaceDoc(url string) {
+	if h.at >= 0 {
+		h.leave()
+		h.docs++
+		h.entries[h.at].Doc = h.docs
+	}
+	h.Replace(url)
+}
+
+// leave notes the current document's URL, as it's navigated from.
+func (h *History) leave() {
+	if h.at < 0 {
+		return
+	}
+	if h.left == nil {
+		h.left = map[int]string{}
+	}
+	h.left[h.entries[h.at].Doc] = h.entries[h.at].URL
+}
+
+// docURL is document doc's URL ("": it's had none): its entry's, if
+// that's the current one, else what it was when it was left.
+func (h *History) docURL(doc int) string {
+	if h.at >= 0 && h.entries[h.at].Doc == doc {
+		return h.entries[h.at].URL
+	}
+	return h.left[doc]
 }
 
 // Current is the current entry, and whether there is one.
@@ -113,6 +148,7 @@ func (h *History) Back() *HistoryEntry {
 	if !h.CanBack() {
 		return nil
 	}
+	h.leave()
 	h.at--
 	return &h.entries[h.at]
 }
@@ -122,6 +158,7 @@ func (h *History) Forward() *HistoryEntry {
 	if !h.CanForward() {
 		return nil
 	}
+	h.leave()
 	h.at++
 	return &h.entries[h.at]
 }

@@ -344,7 +344,7 @@ func (z *Zero) followFrom(link string, from *url.URL, user, replace bool) {
 	}
 	z.mu.Lock()
 	if replace {
-		z.hist.Replace(link)
+		z.hist.ReplaceDoc(link)
 	} else {
 		if e, ok := z.hist.Current(); ok {
 			e.ScrollY = z.scrollY

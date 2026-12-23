@@ -391,6 +391,7 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 	if o.policy == "" {
 		o.policy = z.docPolicy()
 	}
+	z.goingFrom()
 	z.refPolicy.Store(nil)
 	z.mu.Lock()
 	if z.cancel != nil {
@@ -442,14 +443,11 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 				if d.url.String() != u.String() {
 					z.hist.Replace(d.url.String())
 				}
-				if e, ok := z.hist.Current(); ok {
-					d.histDoc = e.Doc
-				}
 				z.effects = append(z.effects, zp.WebNavigated{URL: d.url.String()})
 				shown = true
 			}
 			if e, ok := z.hist.Current(); ok {
-				e.Title = d.title
+				d.histDoc, e.Title = e.Doc, d.title
 			}
 			z.effects = append(z.effects, zp.WebTitleChanged{Title: d.title})
 			if final {
@@ -837,7 +835,7 @@ func (z *Zero) refreshDue() {
 	}
 	// A quick redirect replaces the page in the history.
 	if quick && cur != nil {
-		z.hist.Replace(to)
+		z.hist.ReplaceDoc(to)
 	} else {
 		z.hist.Push(to)
 	}

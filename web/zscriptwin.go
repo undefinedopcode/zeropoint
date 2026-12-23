@@ -1424,12 +1424,7 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 			})
 		}
 	}
-	nav.SetOperation("sendBeacon", 1, func(c js.Call) js.Value {
-		if u := c.Arg(0).String(); !e.parses(u) {
-			panic(vm.TypeError("Failed to execute 'sendBeacon' on 'Navigator': Invalid URL '" + u + "'"))
-		}
-		return js.True
-	})
+	nav.SetOperation("sendBeacon", 1, e.sendBeacon)
 	// User-Agent client hints, as Sec-CH-UA sends them (fetchheaders.go).
 	// (each brand's keys in order, brand then version, as Chrome has them)
 	brands := func(full bool) js.Value {
@@ -1831,16 +1826,7 @@ func consoleJSON(v js.Value, depth int, sb *strings.Builder) bool {
 func (e *scriptEnv) setupLocation(g *js.Object) {
 	vm := e.vm
 	z := e.z
-	cur := func() *url.URL {
-		z.mu.Lock()
-		defer z.mu.Unlock()
-		if h, ok := z.hist.Current(); ok {
-			if u, err := url.Parse(h.URL); err == nil {
-				return u
-			}
-		}
-		return e.d.url
-	}
+	cur := e.docURL
 	loc := vm.NewObject()
 	for _, part := range []string{"href", "protocol", "host", "hostname", "port", "pathname", "search", "hash", "origin"} {
 		part := part

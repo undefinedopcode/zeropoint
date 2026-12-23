@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptrace"
@@ -47,11 +48,12 @@ type resource struct {
 	wire, body int64 // its body's bytes, as they came and decoded
 	cached     bool  // it came from the cache
 	sw         bool
-	server     []string // Server-Timing
-	told       bool     // its times and sizes may be told (its own origin's, or Timing-Allow-Origin)
-	refused    bool     // its CORS check failed
-	creds      bool     // asked for with cookies
-	opaque     bool     // nothing of it may be: another origin's, asked for with no CORS
+	server     []string        // Server-Timing
+	told       bool            // its times and sizes may be told (its own origin's, or Timing-Allow-Origin)
+	life       context.Context // its page's, if it may outlive it
+	refused    bool            // its CORS check failed
+	creds      bool            // asked for with cookies
+	opaque     bool            // nothing of it may be: another origin's, asked for with no CORS
 	failed     bool
 }
 
@@ -72,7 +74,7 @@ type resourceLog struct {
 }
 
 func (l *resourceLog) add(r *resource) {
-	if l == nil { // (a page's own)
+	if l == nil || r.life != nil && r.life.Err() != nil { // (a page's own; one whose page has gone)
 		return
 	}
 	l.mu.Lock()
@@ -141,7 +143,7 @@ func (z *Zero) timed(r *Request) (*resourceLog, *resource) {
 	if page == nil {
 		page = r.Referrer
 	}
-	r.rec = &resource{url: u.String(), by: by, blocking: r.blocking, page: page, start: time.Now(),
+	r.rec = &resource{life: r.life, url: u.String(), by: by, blocking: r.blocking, page: page, start: time.Now(),
 		creds: !r.Anonymous, cors: r.Mode != "" && r.Mode != "no-cors" && r.Mode != "navigate"}
 	return &to.resources, r.rec
 }

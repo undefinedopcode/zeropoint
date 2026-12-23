@@ -159,6 +159,15 @@ func (z *Zero) leavePage() {
 	e.fire(e.d.dom.Root, newEvent("visibilitychange", true, false))
 }
 
+// goingFrom keeps the page's referrer policy for what it sends as it
+// goes: the engine's is about to be the next page's.
+func (z *Zero) goingFrom() {
+	if e := z.js; e != nil && z.refPolicy.Load() != nil {
+		p := z.docPolicy()
+		e.goingPolicy = &p
+	}
+}
+
 // beforeUnload tells the page it may be going. (What it says to that is
 // for a prompt, which there's none of.)
 func (z *Zero) beforeUnload() {
@@ -589,7 +598,7 @@ func (z *Zero) scriptNavigate(link string, replace bool) {
 	}
 	if replace {
 		z.mu.Lock()
-		z.hist.Replace(link)
+		z.hist.ReplaceDoc(link)
 		z.mu.Unlock()
 		z.navigate(u, "", false, navOpts{from: z.pageURL(), user: z.activated()})
 		return
@@ -1033,10 +1042,14 @@ func (e *scriptEnv) docURL() *url.URL {
 	z := e.z
 	z.mu.Lock()
 	defer z.mu.Unlock()
-	if h, ok := z.hist.Current(); ok && z.doc == e.d {
-		if u, err := url.Parse(h.URL); err == nil {
-			return u
-		}
+	s := ""
+	if e.d.histDoc != 0 {
+		s = z.hist.docURL(e.d.histDoc) // (not where it's going)
+	} else if h, ok := z.hist.Current(); ok && z.doc == e.d {
+		s = h.URL
+	}
+	if u, err := url.Parse(s); err == nil && s != "" {
+		return u
 	}
 	return e.d.url
 }

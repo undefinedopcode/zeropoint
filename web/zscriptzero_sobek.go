@@ -986,6 +986,7 @@ func (e *scriptEnv) gone() bool {
 }
 
 // (only the new engine's pages are told)
+func (z *Zero) goingFrom()       {}
 func (z *Zero) leavePage()       {}
 func (z *Zero) beforeUnload()    {}
 func (z *Zero) leavingNow() bool { return false }

@@ -503,6 +503,10 @@ func (e *scriptEnv) setupNet() {
 		e.faceHook, _ = assertFunction(c.Arg(0))
 		return js.Undefined
 	})
+	host.SetOperation("beaconHook", 1, func(c js.Call) js.Value {
+		e.beaconBody, _ = assertFunction(c.Arg(0))
+		return js.Undefined
+	})
 	host.SetOperation("customState", 3, func(c js.Call) js.Value {
 		if n := e.nodeOf(c.Arg(0)); n != nil {
 			n.SetCustomState(c.Arg(1).String(), c.Arg(2).Truthy())

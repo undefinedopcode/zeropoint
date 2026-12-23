@@ -541,6 +541,7 @@ func (z *Zero) Stop() {
 }
 
 func (z *Zero) doClose() {
+	z.leavePage()
 	z.leavePopups()
 	z.closeFrames(nil)
 	z.dropHandle()
@@ -1465,7 +1466,7 @@ func (z *Zero) followNav(link string, newWindow, quiet bool) {
 		e.ScrollY = z.scrollY
 	}
 	if z.hist.initialBlank() {
-		z.hist.Replace(link) // (a frame's first document gives way)
+		z.hist.ReplaceDoc(link) // (a frame's first document gives way)
 	} else {
 		z.hist.Push(link)
 	}

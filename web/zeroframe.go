@@ -366,7 +366,7 @@ func (z *Zero) loadFrom(loc string, from *url.URL, policy, by string) {
 	}
 	z.mu.Lock()
 	if z.hist.initialBlank() {
-		z.hist.Replace(u.String())
+		z.hist.ReplaceDoc(u.String())
 	} else {
 		z.hist.Push(u.String())
 	}

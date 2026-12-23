@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -89,6 +90,9 @@ type Request struct {
 	// integrity is what it's to be (an element's integrity): what was
 	// preloaded without being held to the same isn't used for it.
 	integrity string
+	// life, if set, is its page's: gone, the page the engine shows next
+	// isn't told of it (a beacon outlives its page).
+	life context.Context
 	// NoSW says no service worker hears of it: a CORS preflight, or one
 	// a worker's own fetcher has had a service worker see already.
 	NoSW bool
@@ -554,8 +558,7 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 			}
 			hs.redirect(req)
 			hs.save()
-			corsRedirect(r, req, via)
-			return nil
+			return corsRedirect(r, req, via)
 		}
 		c = &cc
 	}
@@ -876,10 +879,27 @@ func fileURL(p string) (*url.URL, error) {
 // corsRedirect sets the Origin a CORS request's redirect to req sends:
 // its page's where req goes to another origin, and "null" once a hop
 // from an origin not the page's went elsewhere (Fetch's tainted origin).
-func corsRedirect(r *Request, req *http.Request, via []*http.Request) {
+//
+// A redirect from another origin has to allow the page itself, as an
+// answer does: an error if it doesn't.
+func corsRedirect(r *Request, req *http.Request, via []*http.Request) error {
 	if r.Mode != "cors" || r.Referrer == nil || len(via) == 0 {
-		return
+		return nil
 	}
+	crossed := slices.ContainsFunc(via, func(v *http.Request) bool { return !sameOrigin(v.URL, r.Referrer) })
+	if crossed && req.Response != nil {
+		// (begun at its own origin, it may be one without cookies elsewhere:
+		// then only the answer's check is as strict)
+		creds := !r.Anonymous && !sameOrigin(via[0].URL, r.Referrer)
+		from := via[len(via)-1].Header.Get("Origin")
+		if from == "" {
+			from = origin(r.Referrer)
+		}
+		if !corsAllowed(req.Response.Header, from, creds) {
+			return errors.New("the server didn't allow it to be redirected: CORS")
+		}
+	}
+
 	page, prev, next := origin(r.Referrer), origin(via[len(via)-1].URL), origin(req.URL)
 	switch {
 	case via[len(via)-1].Header.Get("Origin") == "null":
@@ -889,4 +909,5 @@ func corsRedirect(r *Request, req *http.Request, via []*http.Request) {
 	case next != page:
 		req.Header.Set("Origin", page)
 	}
+	return nil
 }
