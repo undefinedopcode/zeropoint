@@ -1,6 +1,9 @@
 package layout
 
-import "testing"
+import (
+	"runtime"
+	"testing"
+)
 
 // box is an expected border box, by id.
 type box struct {
@@ -95,6 +98,10 @@ func TestInlineFlexBaseline(t *testing.T) {
 // (overflow visible). An input stretched in a flex row keeps its own
 // height: a control has no ratio of its own.
 func TestAspectRatio(t *testing.T) {
+	f, g := float32(165), float32(235)
+	if runtime.GOOS != "linux" {
+		f, g = 200, 200 // (its fonts' fields are narrower than half)
+	}
 	checkBoxes(t, `<div id="a" style="width:320px;aspect-ratio:16/9"></div>
 <div id="b" style="width:200px;aspect-ratio:2;padding:10px;box-sizing:border-box"></div>
 <div style="width:100px;aspect-ratio:1"><div id="c" style="height:50%"></div></div>
@@ -103,7 +110,7 @@ func TestAspectRatio(t *testing.T) {
 <div style="display:flex;width:400px"><input id="f" style="flex:1;height:20px;box-sizing:border-box"><input id="g" style="flex:1;box-sizing:border-box;border:0;padding:0;font:16px/20px monospace"></div>`, 800,
 		[]box{{"a", 0, 0, 320, 180}, {"b", 0, 180, 200, 100}, {"c", 0, 280, 100, 50},
 			{"d", 0, 380, 300, 100}, {"d2", 0, 480, 300, 300}, {"e", 0, 780, 100, 30},
-			{"f", 0, 810, 165, 20}, {"g", 165, 810, 235, 22}}) // (g's automatic minimum is its width by its font, 235 in Chrome)
+			{"f", 0, 810, f, 20}, {"g", f, 810, g, 22}}) // (g's automatic minimum is its width by its font, 235 in Chrome)
 }
 
 // An absolutely positioned child of a flex or grid container beside its

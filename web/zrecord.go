@@ -1,6 +1,7 @@
 package web
 
 import (
+	"slices"
 	"time"
 
 	zp "github.com/undefinedopcode/zeropoint"
@@ -23,6 +24,21 @@ type pageFrame struct {
 	// atlas is the glyph atlas's generation the glyphs were placed in:
 	// if the atlas has been cleared since, they're gone.
 	atlas int
+	// srcs are the pictures' versions as it was recorded (a canvas's
+	// source goes on changing).
+	srcs []uint64
+}
+
+// same says whether f shows just what g does (what's drawn by a function
+// can't be told: no).
+func (f *pageFrame) same(g *pageFrame) bool {
+	a, b := &f.list, &g.list
+	return f.atlas == g.atlas &&
+		len(a.Customs)+len(b.Customs)+len(a.Drop)+len(b.Drop) == 0 &&
+		slices.Equal(a.Batches, b.Batches) && slices.Equal(a.Quads, b.Quads) && slices.Equal(a.Glyphs, b.Glyphs) &&
+		slices.Equal(a.Shadows, b.Shadows) && slices.Equal(a.Images, b.Images) && slices.Equal(f.srcs, g.srcs) &&
+		slices.Equal(a.Slots, b.Slots) && slices.Equal(a.Kepts, b.Kepts) && slices.Equal(a.Backdrops, b.Backdrops) &&
+		eqList(a.Layers, b.Layers)
 }
 
 // record lays the page out if it must, and draws it into a new frame,
@@ -45,6 +61,11 @@ func (z *Zero) recordInto(f *pageFrame, ts *text.System, w, h, scale float32, no
 	f.atlas = ts.AtlasGeneration()
 	z.paint(p)
 	f.animate = canvasx.Animated(p)
+	f.srcs = f.srcs[:0]
+	for i := range f.list.Images {
+		s := f.list.Images[i].Src
+		f.srcs = append(f.srcs, s.ID, s.Version)
+	}
 }
 
 // put draws the frame into t, its top left at t's origin.

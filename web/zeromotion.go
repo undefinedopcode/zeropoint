@@ -496,6 +496,18 @@ func (z *Zero) motionGone(m *motion, n *dom.Node) {
 	delete(m.els, n)
 }
 
+// takenOut says whether n, animated by its style, is in what was taken
+// out of the document (one a script animates may go on).
+func (z *Zero) takenOut(m *motion, n *dom.Node) bool {
+	if n.Pseudo != nil {
+		if !generated(n) {
+			return false // (a view transition's: in no tree)
+		}
+		n = n.Pseudo.Of
+	}
+	return len(m.scripts[n]) == 0 && !n.Connected()
+}
+
 // cancelTransition ends n's transition of p before its time.
 func (z *Zero) cancelTransition(m *motion, n *dom.Node, em *elMotion, p string) {
 	tr := em.trans[p]
@@ -653,7 +665,7 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 	}
 	for n, em := range m.els {
 		c, _ := n.Style.(*style.Computed)
-		if c == nil || n.Parent == nil || generated(n) && n.Parent.Parent == nil {
+		if c == nil || n.Parent == nil || generated(n) && n.Parent.Parent == nil || z.takenOut(m, n) {
 			z.motionGone(m, n) // gone from the tree
 			delete(m.scripts, n)
 			if generated(n) {

@@ -190,7 +190,7 @@ func (w *threadWindow) peek(f func()) {
 // recorded is how many times the page has been recorded.
 func (w *threadWindow) recorded() int {
 	got := make(chan int)
-	w.peek(func() { got <- w.z.recN })
+	w.peek(func() { got <- w.z.recN + int(w.z.th.dropped.Load()) })
 	return <-got
 }
 

@@ -1,7 +1,9 @@
 package web
 
 import (
+	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	zp "github.com/undefinedopcode/zeropoint"
@@ -50,6 +52,10 @@ type pageThread struct {
 	// (the window painting meanwhile, for something else, doesn't bring
 	// it on).
 	ticking bool
+	// gave is when the window was last given a frame, and dropped counts
+	// those it wasn't (for tests): nothing on them had changed.
+	gave    time.Time
+	dropped atomic.Int64
 	crashes int        // panics since a frame was last recorded (the page's goroutine's)
 	told    told       // (the page's goroutine's)
 	verify  *pageFrame // what verifyFrame records into
@@ -73,6 +79,7 @@ type threadFrame struct {
 	*pageFrame
 	ctls    []zp.WebControl
 	ctlGen  uint64
+	theme   *zp.Theme // the controls'
 	places  []zp.WebControlPlace
 	seq     uint64 // counts them
 	scrollY float32
@@ -257,13 +264,11 @@ func (z *Zero) threadTurns() (closed bool) {
 		}
 		skipped := !ready && !tick && th.painted && !hidden
 		th.mu.Unlock()
-		if ready && ts != nil {
-			z.threadFrame(ts)
-		}
+		gave := ready && ts != nil && z.threadFrame(ts)
 		if verifyFrames && skipped && ts != nil {
 			z.verifyFrame(ts)
 		}
-		z.tellWindow(ready && ts != nil && !hidden)
+		z.tellWindow(gave && !hidden)
 		if tick {
 			time.AfterFunc(time.Second/60, func() {
 				th.mu.Lock()
@@ -470,34 +475,72 @@ func (z *Zero) threadYield() {
 	}
 }
 
-// threadFrame records the page and commits it, and wakes the window.
-func (z *Zero) threadFrame(ts *text.System) {
+// sameFor is how long a page whose picture doesn't change is recorded
+// without the window having a frame of it: then it does, to see that it
+// still shows the page.
+const sameFor = time.Second
+
+// drop leaves out f, recorded and just as the last frame: the window
+// has nothing to paint, and the next comes a frame's time from now.
+func (th *pageThread) drop(f *pageFrame) {
+	th.frameMu.Lock()
+	th.latest.animate = false // (this keeps the time, not the window)
+	th.frameMu.Unlock()
+	th.dropped.Add(1)
+	th.mu.Lock()
+	th.ticking = true
+	th.mu.Unlock()
+	time.AfterFunc(motionFrame, func() {
+		th.mu.Lock()
+		th.painted, th.ticking = true, false
+		th.frameReq = th.frameReq || f.animate
+		th.mu.Unlock()
+		th.kick(false)
+	})
+}
+
+// sameControls says whether the page's controls are the same in f and g:
+// none, or nothing's touched them (each layout counts as touching).
+func (f *threadFrame) sameControls(g *threadFrame) bool {
+	return len(f.ctls)+len(g.ctls) == 0 || f.ctlGen == g.ctlGen && f.theme == g.theme
+}
+
+// threadFrame records the page and commits it, and wakes the window; it
+// reports whether it did (not if nothing on it changed).
+func (z *Zero) threadFrame(ts *text.System) bool {
 	th := z.th
 	z.mu.Lock()
 	w, h, scale := z.w, z.h, z.scale
 	z.mu.Unlock()
 	th.mu.Lock()
-	reduced, theme := th.reduced, th.theme
+	reduced, theme, hidden := th.reduced, th.theme, th.hidden
 	th.mu.Unlock()
 	if w <= 0 || h <= 0 {
 		th.mu.Lock()
 		th.painted = true
 		th.mu.Unlock()
-		return
+		return false
 	}
 	f := z.record(ts, w, h, max(scale, 1), time.Now(), reduced)
 	z.mu.Lock()
 	k := z.zoomed()
 	z.mu.Unlock()
-	tf := &threadFrame{pageFrame: f, scrollY: z.scrollY * k}
+	tf := &threadFrame{pageFrame: f, scrollY: z.scrollY * k, theme: theme}
 	tf.ctlGen, tf.places = z.controlsGenHere(), z.placesHere()
 	if theme != nil {
-		if old := th.latest; old != nil && old.ctlGen == tf.ctlGen {
+		if old := th.latest; old != nil && old.ctlGen == tf.ctlGen && old.theme == theme {
 			tf.ctls = old.ctls
 		} else {
 			tf.ctls, _ = z.controlsHere(theme)
 		}
 	}
+	if old := th.latest; old != nil && !hidden && time.Since(th.gave) < sameFor && old.sameControls(tf) &&
+		old.scrollY == tf.scrollY && slices.Equal(old.places, tf.places) && f.same(old.pageFrame) {
+		z.recN-- // (its buffer's free again)
+		th.drop(f)
+		return false
+	}
+	th.gave = time.Now()
 	// What the window's told.
 	cursor := z.cursor
 	if fo := z.frameOver; fo != nil {
@@ -536,6 +579,7 @@ func (z *Zero) threadFrame(ts *text.System) {
 	if wake != nil {
 		wake()
 	}
+	return true
 }
 
 // ----------------------------------------- the window's side, threaded --
