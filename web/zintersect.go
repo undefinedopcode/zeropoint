@@ -86,7 +86,7 @@ func (e *scriptEnv) seen(target, root *dom.Node, margin, scroll [4]ioMargin) see
 	if o.z == nil || o.z.page == nil {
 		return s
 	}
-	view := func(z *Zero) [4]float32 { return [4]float32{0, 0, z.viewW, z.viewH} }
+	view := func(z *Zero) [4]float32 { return [4]float32{0, 0, z.viewed.w, z.viewed.h} }
 	// The root's rectangle, if the target's window may know it: its own
 	// document's, or one of the same origin.
 	elRoot := root != nil && root.Type == dom.ElementNode

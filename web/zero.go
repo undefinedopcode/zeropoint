@@ -156,9 +156,8 @@ type Zero struct {
 	zoomGen              atomic.Uint64 // counts zoom changes, for ControlsGen
 	cur                  *zeroDoc      // the document laid out
 	page                 *layout.Page
-	laidW                float32
-	laidH                float32
-	laidImg              int
+	laid                 laidFor // what page was laid out for
+	viewed               laidFor // the view as the last frame had it: what a script's layout is for
 	scrollY              float32
 	// scrollX is how far the viewport's scrolled across (from the
 	// left); fromRight, on a page whose start is at the right
@@ -569,7 +568,7 @@ func (z *Zero) doClose() {
 	z.dropHandle()
 	z.Stop()
 	if z.cur != nil {
-		z.dropFonts(z.cur, z.viewTS)
+		z.dropFonts(z.cur, z.viewed.ts)
 	}
 	z.closeScripts()
 	z.closePDF(nil)
@@ -717,7 +716,7 @@ func (z *Zero) parseWith(ctx context.Context, body io.Reader, u *url.URL, ctype,
 	doc.SheetOK = func(n *dom.Node, at *url.URL, src string) bool { return sheetIntact(n, u, at, src) }
 	l.prefetch(doc, d.base, z.env(w, h, dark))
 	d.styler, d.sheets = z.newStyler(d, w, h, dark, l.get), l
-	d.fonts = newFontSet(d.styler.FontFaces, z.env(w, h, dark))
+	d.fonts = newFontSet(&d.needs, d.styler.FontFaces, z.env(w, h, dark))
 	return d, nil
 }
 
@@ -978,27 +977,27 @@ func (z *Zero) layoutIn(ts *text.System, w, h float32) {
 		z.page = nil
 		return
 	}
-	if w == z.laidW && h == z.laidH && !late {
-		var wait time.Duration
-		if imgGen, wait = z.imagesDue(d, imgGen); wait > 0 {
-			z.wakeForImages(wait)
-		}
-	}
+	v := laidFor{ts, w, h, imgGen}
 	if late {
 		// The sheets that came late: style it again with all of them.
 		d.styler = z.newStyler(d, w, h, dark, d.sheets.arrived().get)
 		z.mergeFonts(d, z.env(w, h, dark))
 		d.needs.add(dueLayout)
+	} else if w == z.laid.w && h == z.laid.h {
+		var wait time.Duration
+		if v.img, wait = z.imagesDue(d, imgGen); wait > 0 {
+			z.wakeForImages(wait)
+		}
 	}
-	z.viewW, z.viewH, z.viewTS, z.lastImg = w, h, ts, imgGen
+	z.viewed = v
 	z.placed.view(w, h)
 	z.scriptsFor(d)
-	z.layoutDoc(d, ts, w, h, imgGen)
+	z.layoutDoc(d, v)
 	if d.pdf != nil {
-		z.layoutPDF(d, ts, w, h, imgGen)
+		z.layoutPDF(d, v)
 	}
 	if !z.worksOutside() {
-		z.pumpScripts(d, ts, w, h, imgGen)
+		z.pumpScripts(d, v)
 	}
 	z.syncFrames(ts)
 	if len(z.popups) > 0 {
@@ -1032,89 +1031,130 @@ func (z *Zero) mark(name string) {
 	}
 }
 
-// layoutDoc styles and lays out d if it, the view or the images changed
-// (or a script changed the tree).
-func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) {
+// layoutDoc brings d's page up to date with all it needs (due): what's
+// said of the document first, then its styles, and its layout if they
+// can't be taken into the page laid out.
+func (z *Zero) layoutDoc(d *zeroDoc, v laidFor) {
+	afresh := z.takeNeeds(d, v.ts)
+	if !afresh && z.due(d, v)&dueOther == 0 && z.restyleDoc(d) {
+		return
+	}
+	z.changed() // laid out afresh
+	if d != z.cur {
+		z.turnTo(d, v.ts)
+	}
 	z.mu.Lock()
-	dark := z.dark
+	v.img = z.imgGen // (it's laid out with all that have come)
 	z.mu.Unlock()
-	again := z.scriptDirty(d)
-	again = d.needs.take(dueLayout) || again
-	if d == z.cur && z.addFonts(d, ts) {
-		again = true // a font came: lay the text out again
+	z.cur, z.laid, z.viewed.img = d, v, v.img
+	t := time.Now()
+	page := z.styleDoc(d, v)
+	z.tl.span(z.forced("style"), "", t)
+	t1 := time.Now()
+	if page == nil {
+		page = z.lay(d, v.ts, v.w, v.h)
+	}
+	z.page = page
+	z.tl.span(z.forced("layout"), "", t1)
+	z.laidOut(d, v)
+	z.laidAt = time.Now()
+	z.laidTook = z.laidAt.Sub(t)
+}
+
+// takeNeeds does what's said to be needed of d itself: its sheets, its
+// fields and its fonts brought up to date with it. It reports whether d
+// must then be laid out.
+func (z *Zero) takeNeeds(d *zeroDoc, ts *text.System) (afresh bool) {
+	afresh = z.scriptDirty(d)
+	afresh = d.needs.take(dueLayout) || afresh
+	if d != z.cur {
+		return afresh // (turnTo)
+	}
+	if z.addFonts(d, ts) {
+		afresh = true // a font came: lay the text out again
 		if d.styler != nil && d.styler.MetricsUsed {
 			d.dom.Root.MarkStyle(true) // (what's sized in ch is another size)
 		}
 		d.memo.Reset()
 	}
-	if d == z.cur {
-		z.checkedStates(d)
-	}
-	if d == z.cur && d.fonts != nil && d.fonts.scan && !d.partial {
+	z.checkedStates(d)
+	if d.fonts != nil && d.fonts.scan && !d.partial {
 		z.startFonts(d, false)
 	}
-	if d == z.cur && z.page != nil && !again && w == z.laidW && h == z.laidH && imgGen <= z.laidImg {
-		defer z.tl.span("restyle", "", time.Now())
-		if d.dom.Root.Dirty&dom.ChildStyleDirty != 0 || len(d.styler.Changes) > 0 {
-			z.changed() // (restyled: perhaps to the same, but shown again)
-		}
-		ok := z.restyle(d)
-		z.motionStyled(d)
-		if ok {
-			if !z.laying {
-				z.takeProgress(d)
-			}
-			changes, moving := z.motionTick(d)
-			z.moving = moving
-			if d.motion != nil && len(d.motion.unlaid) > 0 {
-				// (steps scripts read since the last frame, first)
-				changes = append(d.motion.unlaid, changes...)
-				d.motion.unlaid = nil
-			}
-			// (seen as it was, or as it is now)
-			seen := z.showsAny(changes)
-			if len(changes) == 0 || z.page.Restyle(changes) {
-				if seen || z.showsAny(changes) {
-					z.changed()
-				}
-				z.motionWants()
-				return
-			}
-		}
+	return afresh
+}
+
+// restyleDoc styles what's marked in d, the page laid out, steps its
+// animations, and takes both into the page: false if it must be laid out
+// for them.
+func (z *Zero) restyleDoc(d *zeroDoc) bool {
+	defer z.tl.span("restyle", "", time.Now())
+	if d.dom.Root.Dirty&dom.ChildStyleDirty != 0 || len(d.styler.Changes) > 0 {
+		z.changed() // (restyled: perhaps to the same, but shown again)
 	}
-	z.changed() // laid out afresh
-	if d != z.cur {
-		if z.cur != nil {
-			z.dropFonts(z.cur, ts)
-		}
-		z.addFonts(d, ts) // those it had, shown again
-		d.memo.Reset()
-		z.reader = d.readerOf != nil
-		z.hoverEl, z.activeEl, z.focusEl = nil, nil, nil
-		gen := uint64(0)
-		if z.form != nil {
-			gen = z.form.gen + 1 // the toolkit's controls go
-		}
-		z.form = parseForm(d)
-		z.form.gen = gen
-		// The whole page after what had come of it keeps the place.
-		if z.cur == nil || d.nav == 0 || d.nav != z.cur.nav {
-			z.docFrame, z.oldImages = z.frames0, z.cur != nil
-			z.scrollY, z.scrollX, z.fromRight = 0, 0, 0
-			z.scrolls = map[*dom.Node][2]float32{}
-			z.glides, z.gesture = nil, nil
-			z.pending = d.url.Fragment
-			z.restoreY, z.restoreSet = d.restore, d.restoreSet
-		}
+	ok := z.restyle(d)
+	z.motionStyled(d)
+	if !ok {
+		return false
 	}
+	if !z.laying {
+		z.takeProgress(d)
+	}
+	changes, moving := z.motionTick(d)
+	z.moving = moving
+	if d.motion != nil && len(d.motion.unlaid) > 0 {
+		// (steps scripts read since the last frame, first)
+		changes = append(d.motion.unlaid, changes...)
+		d.motion.unlaid = nil
+	}
+	// (seen as it was, or as it is now)
+	seen := z.showsAny(changes)
+	if len(changes) > 0 && !z.page.Restyle(changes) {
+		return false
+	}
+	if seen || z.showsAny(changes) {
+		z.changed()
+	}
+	z.motionWants()
+	return true
+}
+
+// turnTo makes d the document shown, in place of the one that is: its
+// fonts and fields, and where it's scrolled.
+func (z *Zero) turnTo(d *zeroDoc, ts *text.System) {
+	if z.cur != nil {
+		z.dropFonts(z.cur, ts)
+	}
+	z.addFonts(d, ts) // those it had, shown again
+	d.memo.Reset()
+	z.reader = d.readerOf != nil
+	z.hoverEl, z.activeEl, z.focusEl = nil, nil, nil
+	gen := uint64(0)
+	if z.form != nil {
+		gen = z.form.gen + 1 // the toolkit's controls go
+	}
+	z.form = parseForm(d)
+	z.form.gen = gen
+	// The whole page after what had come of it keeps the place.
+	if z.cur == nil || d.nav == 0 || d.nav != z.cur.nav {
+		z.docFrame, z.oldImages = z.frames0, z.cur != nil
+		z.scrollY, z.scrollX, z.fromRight = 0, 0, 0
+		z.scrolls = map[*dom.Node][2]float32{}
+		z.glides, z.gesture = nil, nil
+		z.pending = d.url.Fragment
+		z.restoreY, z.restoreSet = d.restore, d.restoreSet
+	}
+}
+
+// styleDoc styles d for v, its animations stepped. A page styled by its
+// containers' sizes is laid out to know them: it's returned, if that's
+// how it's to be shown.
+func (z *Zero) styleDoc(d *zeroDoc, v laidFor) *layout.Page {
 	z.mu.Lock()
-	imgGen = z.imgGen // (it's laid out with all that have come)
+	dark := z.dark
 	z.mu.Unlock()
-	z.cur, z.laidW, z.laidH, z.laidImg, z.lastImg = d, w, h, imgGen, imgGen
-	t := time.Now()
-	defer func(from time.Time) { z.laidAt = time.Now(); z.laidTook = z.laidAt.Sub(from) }(t)
-	if env := z.env(w, h, dark); d.styler.EnvMoves(env) {
-		d.styler = z.newStyler(d, w, h, dark, d.sheets.arrived().get)
+	if env := z.env(v.w, v.h, dark); d.styler.EnvMoves(env) {
+		d.styler = z.newStyler(d, v.w, v.h, dark, d.sheets.arrived().get)
 		z.mergeFonts(d, env)
 	} else {
 		d.styler.SetEnv(env)
@@ -1123,24 +1163,24 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 	z.checkedStates(d)
 	d.styler.Compute(d.dom)
 	z.vtStyle(d)
-	settled := z.settleContainers(d, ts, w, h)
+	page := z.settleContainers(d, v)
 	clear(d.styler.Changes) // restyling scripts asked for: laid out now
 	d.styler.Changes = d.styler.Changes[:0]
 	z.motionStyled(d)
 	var moved []style.Change
 	moved, z.moving = z.motionTick(d)
 	if len(moved) > 0 || z.moving {
-		settled = nil // (moved since)
+		page = nil // (moved since)
 	}
 	if d.motion != nil {
 		d.motion.unlaid = nil // (laid out afresh)
 	}
-	z.tl.span(z.forced("style"), "", t)
-	t = time.Now()
-	if z.page = settled; settled == nil {
-		z.page = z.lay(d, ts, w, h)
-	}
-	z.tl.span(z.forced("layout"), "", t)
+	return page
+}
+
+// laidOut brings what goes by where things are up to date with d's page,
+// just laid out: scripts, timelines, controls, and where it's scrolled.
+func (z *Zero) laidOut(d *zeroDoc, v laidFor) {
 	d.dom.Root.ClearLayout() // laid out: changes from here on are new
 	if e := z.scriptsOn(); e != nil && e.d == d {
 		e.flow, e.flowOver, e.measure = nil, false, nil
@@ -1152,7 +1192,7 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 	}
 	z.page.Scroll = z.scrolls
 	z.settleProgress(d, func() {
-		z.page = z.lay(d, ts, w, h)
+		z.page = z.lay(d, v.ts, v.w, v.h)
 		z.page.Scroll = z.scrolls
 		if e := z.scriptsOn(); e != nil && e.d == d {
 			e.topTo(z.page)
@@ -1167,6 +1207,13 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 	if z.findQ != "" {
 		z.findMarks()
 	}
+	z.placeScroll(d, v.h)
+}
+
+// placeScroll scrolls the page to where it's to be, now that it's laid
+// out: where it was left, the address's fragment, or where it is, if
+// it's still that long.
+func (z *Zero) placeScroll(d *zeroDoc, h float32) {
 	switch {
 	case z.restoreSet:
 		if z.page.Height-h >= z.restoreY || !d.partial {
@@ -1196,7 +1243,7 @@ const containerRounds = 8
 // settleContainers lays d out, and styles and lays it out again, until
 // its query containers have the sizes it was styled with: the page as it
 // was last laid out (nil: no style asks about containers).
-func (z *Zero) settleContainers(d *zeroDoc, ts *text.System, w, h float32) *layout.Page {
+func (z *Zero) settleContainers(d *zeroDoc, v laidFor) *layout.Page {
 	st := d.styler
 	if !st.UsesContainers() {
 		return nil
@@ -1207,7 +1254,7 @@ func (z *Zero) settleContainers(d *zeroDoc, ts *text.System, w, h float32) *layo
 		pend = len(d.motion.pending)
 	}
 	for i := 0; ; i++ {
-		page := z.lay(d, ts, w, h)
+		page := z.lay(d, v.ts, v.w, v.h)
 		if i == containerRounds || !st.ContainersLaid(page.Containers()) {
 			if d.motion != nil && i > 0 && pend < len(d.motion.pending) {
 				d.motion.joinPending()
@@ -1295,14 +1342,14 @@ func (z *Zero) paint(p *zp.Painter) {
 	}
 	_, h := p.Size()
 	if rs := z.page.RootStyle(); z.page.Height > h && (rs == nil || rs.ScrollbarWidth != "none") { // where the view is in the page
-		w := z.laidW
+		w := z.laid.w
 		th := max(24, h*h/z.page.Height)
 		ty := (h - th) * z.scrollY / (z.page.Height - h)
 		bw, c := layout.BarLook(rs, z.barHot.on && z.barHot.node == nil, z.page.Canvas())
 		p.Box(w-2-bw, ty+2, bw, th-4, zp.BoxStyle{Fill: c, Radius: [4]float32{bw / 2, bw / 2, bw / 2, bw / 2}})
 	}
-	if rs := z.page.RootStyle(); (z.page.Width > z.laidW || z.page.Left > 0) && (rs == nil || rs.ScrollbarWidth != "none") { // and across
-		w := z.laidW
+	if rs := z.page.RootStyle(); (z.page.Width > z.laid.w || z.page.Left > 0) && (rs == nil || rs.ScrollbarWidth != "none") { // and across
+		w := z.laid.w
 		all, left := z.page.Width+z.page.Left, z.page.Left
 		tw := max(24, w*w/all)
 		tx := (w - tw) * (z.scrollX + left) / (all - w)
@@ -1548,7 +1595,7 @@ func (z *Zero) scrollTo(y float32) bool {
 	if z.page == nil {
 		return false
 	}
-	y = max(0, min(y, z.page.Height-z.laidH))
+	y = max(0, min(y, z.page.Height-z.laid.h))
 	if y == z.scrollY {
 		return false
 	}
@@ -1686,7 +1733,7 @@ func (z *Zero) doKey(e zp.WebKey) bool {
 			return true
 		}
 	}
-	page := max(40, z.laidH-40)
+	page := max(40, z.laid.h-40)
 	switch e.Key {
 	case zp.KeyDown:
 		z.keyScroll(0, 40)

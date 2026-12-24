@@ -120,7 +120,7 @@ func (e *scriptEnv) makeWorker(obj *js.Object, u *url.URL, module bool, name str
 	wz.workerOf, wz.workerSrc = e.z, u.String()
 	// It shares its owner's text (canvas text), storage, permissions,
 	// and, through its owner, notifications.
-	wz.viewTS, wz.storageDir, wz.perms = e.z.viewTS, e.z.storageDir, e.z.perms
+	wz.viewed.ts, wz.storageDir, wz.perms = e.z.viewed.ts, e.z.storageDir, e.z.perms
 	wz.wake = func() {
 		select {
 		case w.wake <- struct{}{}:

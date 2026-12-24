@@ -364,9 +364,9 @@ func (z *Zero) layoutStale() bool {
 	stale := d != nil && (d != z.cur || z.page == nil || d.needs.has(dueLate))
 	imgGen := z.imgGen
 	z.mu.Unlock()
-	if !stale && d != nil && imgGen != z.laidImg {
+	if !stale && d != nil && imgGen != z.laid.img {
 		gen, wait := z.imagesDue(d, imgGen)
-		if stale = gen != z.laidImg; !stale {
+		if stale = gen != z.laid.img; !stale {
 			z.wakeForImages(wait)
 		}
 	}

@@ -34,7 +34,7 @@ func (e *scriptEnv) rangeOps(host *js.Object) {
 		z := e.envOf(n).z
 		z.scriptLayout()
 		x, y := float32(c.Arg(1).ToNumber()), float32(c.Arg(2).ToNumber())
-		if z.page == nil || !(x >= 0 && y >= 0 && x <= z.viewW && y <= z.viewH) {
+		if z.page == nil || !(x >= 0 && y >= 0 && x <= z.viewed.w && y <= z.viewed.h) {
 			return js.Null
 		}
 		at := func(n *dom.Node, off int) js.Value {

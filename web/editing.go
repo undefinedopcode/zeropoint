@@ -784,8 +784,8 @@ func (z *Zero) scrollCaretIntoView(y, h float32) {
 	switch {
 	case y < z.scrollY:
 		z.scrollTo(y - 8)
-	case y+h > z.scrollY+z.laidH:
-		z.scrollTo(y + h + 8 - z.laidH)
+	case y+h > z.scrollY+z.laid.h:
+		z.scrollTo(y + h + 8 - z.laid.h)
 	}
 }
 

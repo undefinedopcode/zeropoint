@@ -321,8 +321,8 @@ func (z *Zero) reveal(n *dom.Node) {
 	switch {
 	case top < z.scrollY:
 		z.scrollTo(top - 20)
-	case top+h > z.scrollY+z.laidH:
-		z.scrollTo(top + h - z.laidH + 20)
+	case top+h > z.scrollY+z.laid.h:
+		z.scrollTo(top + h - z.laid.h + 20)
 	}
 }
 

@@ -18,7 +18,7 @@ type LayoutTimes struct {
 // page is laid out again as usual afterwards). Call it where the page is
 // laid out (the window's goroutine).
 func (z *Zero) TimeLayout(n int) LayoutTimes {
-	d, ts := z.cur, z.viewTS
+	d, ts := z.cur, z.viewed.ts
 	var t LayoutTimes
 	if d == nil || ts == nil || n <= 0 {
 		return t
@@ -32,7 +32,7 @@ func (z *Zero) TimeLayout(n int) LayoutTimes {
 		t1 := time.Now()
 		root := layout.BuildWith(d.dom, d.resolveSrc, z.imageEnv(d), z.shownValue)
 		t2 := time.Now()
-		z.newLayout(d, ts).Run(root, z.viewW, z.viewH)
+		z.newLayout(d, ts).Run(root, z.viewed.w, z.viewed.h)
 		t3 := time.Now()
 		t.Style += t1.Sub(t0)
 		t.Build += t2.Sub(t1)

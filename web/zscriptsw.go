@@ -148,7 +148,7 @@ func startServiceWorker(v *swVersion) *worker {
 	wz.scripts = true
 	wz.consoleFn = b.console.consoleFn
 	wz.workerOf, wz.workerSrc = b.console, v.scriptURL.String()
-	wz.viewTS, wz.storageDir, wz.perms = b.viewTS, b.storageDir, b.perms
+	wz.viewed.ts, wz.storageDir, wz.perms = b.viewTS, b.storageDir, b.perms
 	wz.setPolicy(v.policy) // (its script's response's)
 	wz.wake = func() {
 		select {

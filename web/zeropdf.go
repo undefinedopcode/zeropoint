@@ -366,7 +366,7 @@ func (z *Zero) revealPDF(d *zeroDoc, ts *text.System) bool {
 	d.pdf.sheets = slices.DeleteFunc(d.pdf.sheets, func(s pdfSheet) bool {
 		if !d.pdf.all {
 			b := z.page.BoxOf(s.node.Parent)
-			if b == nil || b.Y > z.scrollY+2*z.laidH || b.Y+b.H < z.scrollY-z.laidH {
+			if b == nil || b.Y > z.scrollY+2*z.laid.h || b.Y+b.H < z.scrollY-z.laid.h {
 				return false
 			}
 		}
@@ -415,8 +415,8 @@ func (z *Zero) pdfScale(d *zeroDoc, w float32) float32 {
 
 // layoutPDF lays d, a PDF's, out as large as it's to be, keeping the
 // place in it, with the text of the pages near and its bar's numbers.
-func (z *Zero) layoutPDF(d *zeroDoc, ts *text.System, w, h float32, imgGen int) {
-	if k := z.pdfScale(d, w); k != d.pdf.scale {
+func (z *Zero) layoutPDF(d *zeroDoc, v laidFor) {
+	if k := z.pdfScale(d, v.w); k != d.pdf.scale {
 		at, down := -1, float32(0)
 		if d == z.cur && z.page != nil {
 			at, down = z.pdfPageAt(d)
@@ -427,7 +427,7 @@ func (z *Zero) layoutPDF(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 			css = "--z:" + strconv.FormatFloat(float64(k), 'f', 4, 32) + ";--m:none;--b:max-content"
 		}
 		d.dom.DocumentElement().SetAttr("style", css)
-		z.layoutDoc(d, ts, w, h, imgGen)
+		z.layoutDoc(d, v)
 		if at >= 0 {
 			if b := z.page.BoxOf(d.dom.ByID("page=" + strconv.Itoa(at+1))); b != nil {
 				z.scrollTo(b.Y + down*b.H - pdfBar)
@@ -438,7 +438,7 @@ func (z *Zero) layoutPDF(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 	if z.page == nil || d != z.cur || len(d.pdf.sizes) == 0 {
 		return
 	}
-	more := z.revealPDF(d, ts)
+	more := z.revealPDF(d, v.ts)
 	at, _ := z.pdfPageAt(d)
 	if f := z.fieldAt(d.pdf.page); f != nil && d.pdf.pageIs != at+1 && z.focusEl != d.pdf.page {
 		d.pdf.pageIs = at + 1
@@ -454,7 +454,7 @@ func (z *Zero) layoutPDF(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 	}
 	if more {
 		z.need(dueLayout)
-		z.layoutDoc(d, ts, w, h, imgGen)
+		z.layoutDoc(d, v)
 	}
 }
 
@@ -523,9 +523,9 @@ func (z *Zero) pdfForm(u *url.URL, post *formPost) bool {
 
 // wholePDF shows the text of all a PDF's pages, to look through.
 func (z *Zero) wholePDF() {
-	if d := z.cur; d != nil && d.pdf != nil && len(d.pdf.sheets) > 0 && z.viewTS != nil {
+	if d := z.cur; d != nil && d.pdf != nil && len(d.pdf.sheets) > 0 && z.viewed.ts != nil {
 		d.pdf.all = true
-		z.layoutIn(z.viewTS, z.viewW, z.viewH)
+		z.layoutIn(z.viewed.ts, z.viewed.w, z.viewed.h)
 	}
 }
 

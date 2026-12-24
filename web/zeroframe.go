@@ -115,7 +115,7 @@ func (z *Zero) frameSized() {
 		return
 	}
 	p := h.parent
-	if p.laying || p.viewTS == nil || p.scriptsOn() == nil || !p.js.sameOrigin(z) {
+	if p.laying || p.viewed.ts == nil || p.scriptsOn() == nil || !p.js.sameOrigin(z) {
 		return
 	}
 	p.scriptLayout()
@@ -135,10 +135,10 @@ func (z *Zero) frameSized() {
 	}
 	f.w, f.h, f.zoom = fw, fh, zoom
 	z.Resize(fw, fh, max(1, p.scale)*zoom)
-	z.viewW, z.viewH, z.viewTS = fw, fh, p.viewTS
+	z.viewed.w, z.viewed.h, z.viewed.ts = fw, fh, p.viewed.ts
 	z.laying = true
 	defer func() { z.laying = false }()
-	z.layoutDoc(z.js.d, z.viewTS, fw, fh, z.lastImg)
+	z.layoutDoc(z.js.d, z.viewed)
 }
 
 // scanFrames is d's iframes, in tree order (found again only when its

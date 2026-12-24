@@ -312,7 +312,7 @@ func (z *Zero) vtOrigin() (x, y, w, h float32) {
 			}
 		}
 	}
-	return 0, 0, z.viewW, z.viewH
+	return 0, 0, z.viewed.w, z.viewed.h
 }
 
 // vtPlace is n's size and place, as a group's declarations.
@@ -412,13 +412,13 @@ func (z *Zero) vtMoved() {
 // view; nil without any.
 func (z *Zero) vtPage() (pg *layout.Page, x, y float32) {
 	v := &z.vt
-	if v.tree == nil || z.cur == nil || style.Of(v.tree) == nil || z.viewTS == nil {
+	if v.tree == nil || z.cur == nil || style.Of(v.tree) == nil || z.viewed.ts == nil {
 		return nil, 0, 0
 	}
 	x, y, w, h := z.vtOrigin()
 	if v.page == nil {
 		root := layout.BuildPseudo(v.tree, z.cur.styler.Initial(), v.pics)
-		v.page = (&layout.Layout{Text: z.viewTS}).Run(root, w, h)
+		v.page = (&layout.Layout{Text: z.viewed.ts}).Run(root, w, h)
 		v.page.Clear, v.page.SX = true, -x
 	}
 	return v.page, x, y

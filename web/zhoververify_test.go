@@ -113,3 +113,27 @@ func TestThreadHoverStatus(t *testing.T) {
 		}
 	}
 }
+
+// A hover style taken into the page by a script's questions (a style,
+// then a place) is still a change to show.
+func TestThreadHoverAskedAbout(t *testing.T) {
+	was := verifyFrames
+	verifyFrames = true
+	t.Cleanup(func() { verifyFrames = was })
+	misses := verifyMisses.Load()
+	w := newThreadWindow(t, `<!doctype html><title>h</title><style>body { margin: 0 } div { height: 40px } div:hover { background: gold }</style>
+<div id=a></div><div id=b></div><script>
+document.onmousemove = function () { getComputedStyle(a).color; a.getBoundingClientRect() }
+</script>`)
+	w.until(t, 5*time.Second, "loaded", func() bool { return w.state.Title == "h" })
+	w.settle()
+	for i := range 12 {
+		n := w.recorded()
+		w.z.Pointer(zp.WebPointer{Action: zp.WebMove, X: 9, Y: float32(20 + 40*(i%3)), Time: time.Now()})
+		w.until(t, 5*time.Second, "the hover shown", func() bool { return w.recorded() > n })
+		w.settle()
+	}
+	if m := verifyMisses.Load() - misses; m > 0 {
+		t.Errorf("%d changes weren't recorded", m)
+	}
+}

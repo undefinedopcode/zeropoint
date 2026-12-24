@@ -14,7 +14,7 @@ import (
 // glyphs' outlines.
 func (z *Zero) svgShape(s string, f svg.Font) svg.TextRun {
 	var r svg.TextRun
-	ts := z.viewTS
+	ts := z.viewed.ts
 	if ts == nil || f.Size <= 0 {
 		return r
 	}

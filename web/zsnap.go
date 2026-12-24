@@ -31,7 +31,7 @@ func (z *Zero) scrollPageTo(y float32, directional bool) bool {
 		z.stopGlide(nil)
 	}
 	if z.page != nil {
-		most := max(0, z.page.Height-z.laidH)
+		most := max(0, z.page.Height-z.laid.h)
 		if s, ok := z.page.SnapViewport(z.scrollY, max(0, min(y, most)), most, directional); ok {
 			y = s
 		}
@@ -56,7 +56,7 @@ func (z *Zero) keyScroll(dx, dy float32) {
 	from := to[1]
 	to = z.inReach(nil, [2]float32{to[0] + dx, to[1] + dy})
 	if dy != 0 {
-		if s, ok := z.page.SnapViewport(from, to[1], max(0, z.page.Height-z.laidH), true); ok {
+		if s, ok := z.page.SnapViewport(from, to[1], max(0, z.page.Height-z.laid.h), true); ok {
 			to[1] = s
 		}
 	}
@@ -194,7 +194,7 @@ func (z *Zero) endSnap(gen int) {
 	}
 	z.snapping = nil
 	if g.n == nil {
-		most := max(0, z.page.Height-z.laidH)
+		most := max(0, z.page.Height-z.laid.h)
 		if y, ok := z.page.SnapViewport(g.from[1], z.scrollY, most, true); ok {
 			z.glideTo(nil, [2]float32{z.scrollX, y}, glideTime)
 		}

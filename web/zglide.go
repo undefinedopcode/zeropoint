@@ -137,7 +137,7 @@ func (z *Zero) inReach(n *dom.Node, o [2]float32) [2]float32 {
 	if n != nil {
 		return z.page.ScrollIn(n, o)
 	}
-	return [2]float32{max(-z.page.Left, min(o[0], z.maxX())), max(0, min(o[1], z.page.Height-z.laidH))}
+	return [2]float32{max(-z.page.Left, min(o[0], z.maxX())), max(0, min(o[1], z.page.Height-z.laid.h))}
 }
 
 // putAt scrolls container n to o; it reports whether that moved it.

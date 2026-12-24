@@ -65,10 +65,10 @@ func (z *Zero) selectDrag(x, y float32) {
 	switch {
 	case y < 0:
 		z.scrollTo(z.scrollY + max(y, -40))
-	case y > z.laidH:
-		z.scrollTo(z.scrollY + min(y-z.laidH, 40))
+	case y > z.laid.h:
+		z.scrollTo(z.scrollY + min(y-z.laid.h, 40))
 	}
-	p, ok := z.page.TextAt(x, max(0, min(y, z.laidH-1)), z.scrollY)
+	p, ok := z.page.TextAt(x, max(0, min(y, z.laid.h-1)), z.scrollY)
 	if !ok {
 		return
 	}
@@ -207,8 +207,8 @@ func (z *Zero) revealMark() {
 	if pg.Current < 0 || pg.Current >= len(pg.Marks) {
 		return
 	}
-	if y, ok := pg.PosTop(pg.Marks[pg.Current].From); ok && (y < z.scrollY || y > z.scrollY+z.laidH-40) {
-		z.scrollTo(y - z.laidH/3)
+	if y, ok := pg.PosTop(pg.Marks[pg.Current].From); ok && (y < z.scrollY || y > z.scrollY+z.laid.h-40) {
+		z.scrollTo(y - z.laid.h/3)
 	}
 	z.restyled()
 }
@@ -428,8 +428,8 @@ const findBarKey = "\x00find-bar"
 // findBarAt is where the find bar goes, and its width: at the top of the
 // view, the page zoomed k times (it isn't).
 func (z *Zero) findBarAt(k float32) (x, y, w float32) {
-	w = min(400, z.laidW-16)
-	return z.laidW*k - w - 8, z.scrollY*k + 8, w
+	w = min(400, z.laid.w-16)
+	return z.laid.w*k - w - 8, z.scrollY*k + 8, w
 }
 
 // findEvent handles the find bar's events; it reports whether e was one.

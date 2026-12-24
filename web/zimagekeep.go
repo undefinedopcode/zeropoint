@@ -138,13 +138,13 @@ const (
 // till that's long enough ago (three times what it took), when those
 // that came meanwhile are laid out together. (wait: how long till then.)
 func (z *Zero) imagesDue(d *zeroDoc, imgGen int) (gen int, wait time.Duration) {
-	if d != z.cur || z.page == nil || d.needs.has(dueLayout) || imgGen == z.laidImg || z.laidTook < quickLayout || z.settling {
+	if d != z.cur || z.page == nil || d.needs.has(dueLayout) || imgGen == z.laid.img || z.laidTook < quickLayout || z.settling {
 		return imgGen, 0
 	}
 	if wait = min(3*z.laidTook, imagesWait) - time.Since(z.laidAt); wait <= 0 {
 		return imgGen, 0
 	}
-	return z.laidImg, wait
+	return z.laid.img, wait
 }
 
 // wakeForImages has the page laid out in a while, for images that wait.

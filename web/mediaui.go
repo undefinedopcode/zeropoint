@@ -69,10 +69,7 @@ func (e *scriptEnv) mediaShown(n *dom.Node, m mediaUI) {
 			if w, _ := p.videoSize(); w > 0 {
 				// Its size is known: it's laid out again, by it.
 				m.sized = true
-				z := e.z
-				z.mu.Lock()
-				z.imgGen++
-				z.mu.Unlock()
+				e.d.needs.add(dueLayout)
 			}
 		}
 	}

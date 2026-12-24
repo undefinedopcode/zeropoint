@@ -20,7 +20,7 @@ func TestPageScrollbar(t *testing.T) {
 	if !ok {
 		t.Fatal("no scrollbar on a long page")
 	}
-	x := z.laidW - 3
+	x := z.laid.w - 3
 	y := b.ThumbY + b.ThumbH/2
 	z.Pointer(zp.WebPointer{Action: zp.WebMove, X: x, Y: y})
 	if !z.barHot.on || z.barHot.node != nil {

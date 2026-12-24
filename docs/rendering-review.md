@@ -171,8 +171,22 @@ document, and `layoutDoc` is what takes from it; `laidW = -1`, `domDirty`,
 `sheetsDirty`, `lateSheets` and `paintGen` are gone. A wake no longer costs a
 painted window either: a frame that's recorded and is just the last one is
 dropped (`threadFrame`), so a call too many of `restyled()` costs a recording
-at most. Still to do: `layoutDoc` as a list of stages, and `imgGen`,
-`moving` and the fonts' own flags.
+at most.
+
+**Done 2026-12-25.** `Zero.due` answers what a page still needs, all of it:
+what was said (now with the fonts' flag), and what's found by comparing with
+what the page was laid out for (`laidFor`: the view, its text system, the
+images come). The frame, a script's question about a place and the
+measuring of boxes off-screen each had a condition of their own for that.
+`layoutDoc` is a list of stages: `takeNeeds`, then `restyleDoc`, or `turnTo`
+(a new document), `styleDoc`, `lay` and `laidOut`. It can still lay out more
+than once, but only where the page asks for it: container queries
+(`settleContainers`) and scroll timelines (`settleProgress`). `moving` stays:
+it says that frames are wanted, not that something's out of date. `TestDueAll`
+goes through every need.
+
+It found one fault: a hover style that a script's questions (a style, then a
+place) had brought into the page wasn't shown till something else changed.
 
 ### Step 4: incremental layout (large)
 

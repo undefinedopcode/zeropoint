@@ -104,7 +104,7 @@ func (e *scriptEnv) spacingPx(v string, f style.Font) float64 {
 	if k > 0 {
 		return n * k
 	}
-	size, w, h := float64(f.Size), float64(e.z.viewW)/100, float64(e.z.viewH)/100
+	size, w, h := float64(f.Size), float64(e.z.viewed.w)/100, float64(e.z.viewed.h)/100
 	switch unit := v[i:]; unit {
 	case "em", "ic":
 		k = size

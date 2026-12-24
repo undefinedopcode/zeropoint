@@ -56,11 +56,11 @@ type fontSet struct {
 	news   []*webFace        // whose state changed since scripts were told
 	tell   func()            // tells them there's news
 
-	// due: a face has come, or one in use has gone or changed: the page is
+	// needs is the document's: dueFonts is a face come, or one in use has gone or changed: the page is
 	// to be laid out for it. stale: the text system's are to be added
 	// anew. scan: faces the page's text takes are to be looked for, which
 	// took scanCost last time, at scanned.
-	due      atomic.Bool
+	needs    *needs
 	stale    bool
 	scan     bool
 	scanCost time.Duration
@@ -106,8 +106,8 @@ type webFace struct {
 
 // newFontSet reads a document's @font-face rules (those whose media
 // match).
-func newFontSet(rules []style.FontFaceRule, env css.Env) *fontSet {
-	fs := &fontSet{id: fontDocs.Add(1), names: map[string]string{}}
+func newFontSet(n *needs, rules []style.FontFaceRule, env css.Env) *fontSet {
+	fs := &fontSet{needs: n, id: fontDocs.Add(1), names: map[string]string{}}
 	fs.rules(rules, env)
 	return fs
 }
@@ -165,7 +165,7 @@ func (fs *fontSet) rules(rules []style.FontFaceRule, env css.Env) {
 			if f.state == faceAdded {
 				fs.stale = true
 			}
-			fs.due.Store(true)
+			fs.needs.add(dueFonts)
 		}
 		last[k] = true
 	}
@@ -181,7 +181,7 @@ func (fs *fontSet) gone(f *webFace) {
 	f.in = false
 	if f.state == faceAdded {
 		fs.stale = true
-		fs.due.Store(true)
+		fs.needs.add(dueFonts)
 	}
 }
 
@@ -562,7 +562,7 @@ func (fs *fontSet) came(f *webFace, font *text.WebFont, axes []woff.Axis) {
 	f.font, f.axes, f.at = font, axes, time.Now()
 	fs.turn(f, faceReady)
 	if f.in {
-		fs.due.Store(true)
+		fs.needs.add(dueFonts)
 	}
 }
 
@@ -605,7 +605,7 @@ func (z *Zero) addFonts(d *zeroDoc, ts *text.System) bool {
 	}
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
-	if !fs.due.Swap(false) {
+	if !fs.needs.take(dueFonts) {
 		return false
 	}
 	added := false
@@ -730,7 +730,7 @@ func (fs *fontSet) drop(ts *text.System) {
 	for _, f := range fs.faces {
 		if f.state == faceAdded {
 			f.state, f.at = faceReady, f.began
-			fs.due.Store(true)
+			fs.needs.add(dueFonts)
 		}
 	}
 }
@@ -742,7 +742,3 @@ func (z *Zero) mergeFonts(d *zeroDoc, env css.Env) {
 		d.fonts.rules(d.styler.FontFaces, env)
 	}
 }
-
-// fontsDue says whether faces have come or gone since the page was laid
-// out.
-func (d *zeroDoc) fontsDue() bool { return d.fonts != nil && d.fonts.due.Load() }

@@ -13,7 +13,7 @@ import (
 // fontSet is the fonts of e's document, or worker.
 func (e *scriptEnv) fontSet() *fontSet {
 	if e.d.fonts == nil {
-		e.d.fonts = newFontSet(nil, css.Env{})
+		e.d.fonts = newFontSet(&e.d.needs, nil, css.Env{})
 	}
 	return e.d.fonts
 }
@@ -106,7 +106,7 @@ func (e *scriptEnv) setupFonts(host *js.Object) {
 		if f.in {
 			fs.scan = true
 			fs.stale = true
-			fs.due.Store(true)
+			fs.needs.add(dueFonts)
 			e.z.restyled()
 		}
 		return true
@@ -173,7 +173,7 @@ func (e *scriptEnv) setupFonts(host *js.Object) {
 			f.in, fs.scan = true, true
 			fs.faces = append(fs.faces, f)
 			if f.state == faceReady {
-				fs.due.Store(true)
+				fs.needs.add(dueFonts)
 			}
 		} else if !on && f.in {
 			fs.faces = slices.DeleteFunc(fs.faces, func(x *webFace) bool { return x == f })
@@ -209,7 +209,7 @@ func (e *scriptEnv) setupFonts(host *js.Object) {
 	// fetched: 1; 0, one is being; -1, the page isn't all there yet.
 	op("fontsSettled", func(c js.Call) any {
 		z, fs := e.z, fresh()
-		if e.worker == nil && z.viewTS != nil {
+		if e.worker == nil && z.viewed.ts != nil {
 			if z.cur != e.d || e.d.partial || e.d.sheets != nil && e.d.sheets.pending() {
 				return -1
 			}

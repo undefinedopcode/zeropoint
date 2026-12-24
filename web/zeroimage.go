@@ -134,7 +134,7 @@ func (z *Zero) corsLet(u string, cred bool) {
 // frame, for scripts told of one to see its size.
 func (z *Zero) imagesCome() {
 	z.mu.Lock()
-	z.lastImg = z.imgGen
+	z.viewed.img = z.imgGen
 	z.mu.Unlock()
 }
 

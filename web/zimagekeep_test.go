@@ -94,8 +94,8 @@ func TestImagesLaidOutTogether(t *testing.T) {
 	d := z.cur
 	due := func(took, ago time.Duration) bool {
 		z.laidTook, z.laidAt = took, time.Now().Add(-ago)
-		gen, wait := z.imagesDue(d, z.laidImg+1)
-		if (gen == z.laidImg) != (wait > 0) {
+		gen, wait := z.imagesDue(d, z.laid.img+1)
+		if (gen == z.laid.img) != (wait > 0) {
 			t.Errorf("gen %d, wait %v", gen, wait)
 		}
 		return wait == 0
@@ -109,7 +109,7 @@ func TestImagesLaidOutTogether(t *testing.T) {
 	z.imgGen++
 	z.mu.Unlock()
 	eval(t, z, `document.body.append("x"); document.body.offsetHeight`)
-	if z.laidImg != z.imgGen || z.lastImg != z.imgGen {
-		t.Errorf("laid out with %d of %d", z.laidImg, z.imgGen)
+	if z.laid.img != z.imgGen || z.viewed.img != z.imgGen {
+		t.Errorf("laid out with %d of %d", z.laid.img, z.imgGen)
 	}
 }

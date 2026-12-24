@@ -41,14 +41,8 @@ type zscript struct {
 	// ahead is what the preload scan found of the page being loaded.
 	ahead       atomic.Pointer[preloads]
 	scriptStart time.Time
-	// What the last layout had: the view's size and text system, for a
-	// layout a script asks for.
-	viewW, viewH float32
-	viewTS       *text.System
-	laying       bool
-	stepping     bool // stepping motion for a script reading styles (motionForScripts)
-	// lastImg is the image generation laid out (for a script's layout).
-	lastImg int
+	laying      bool
+	stepping    bool // stepping motion for a script reading styles (motionForScripts)
 	// workerOf is the engine a worker's own one (its runtime's, never
 	// shown) puts its console lines in, marked as workerSrc's.
 	workerOf  *Zero
@@ -62,14 +56,14 @@ var noscriptOnce = sync.OnceValue(func() *css.Sheet { return css.Parse("noscript
 func (z *Zero) newStyler(d *zeroDoc, w, h float32, dark bool, get style.Fetch) *style.Styler {
 	st := style.New(z.env(w, h, dark))
 	st.Metrics = func(f *style.Font) (style.FontUnits, bool) {
-		if z.viewTS == nil {
+		if z.viewed.ts == nil {
 			return style.FontUnits{}, false
 		}
 		var web func(string) string
 		if d.fonts != nil {
 			web = d.fonts.webFont
 		}
-		return layout.FontUnits(z.viewTS, *f, web), true
+		return layout.FontUnits(z.viewed.ts, *f, web), true
 	}
 	if z.scripts {
 		st.AddSheet(noscriptOnce(), style.UA, nil, "")
@@ -216,15 +210,15 @@ func (z *Zero) scriptSheets(d *zeroDoc) {
 		return
 	}
 	defer e.spend(&e.cost.sheets, time.Now())
-	d.sheets.prefetch(d.dom, d.base, z.env(z.viewW, z.viewH, z.dark))
-	d.styler = z.newStyler(d, z.viewW, z.viewH, z.dark, d.sheets.arrived().get)
+	d.sheets.prefetch(d.dom, d.base, z.env(z.viewed.w, z.viewed.h, z.dark))
+	d.styler = z.newStyler(d, z.viewed.w, z.viewed.h, z.dark, d.sheets.arrived().get)
 	if m := d.motion; m != nil {
 		was := m.quiet
 		z.motionOf(d) // (told of what it styles)
 		m.quiet = was // (a script's own sheet, changes with it moving)
 	}
 	e.importsReport()
-	z.mergeFonts(d, z.env(z.viewW, z.viewH, z.dark))
+	z.mergeFonts(d, z.env(z.viewed.w, z.viewed.h, z.dark))
 	if d.sheets.pending() {
 		go func(l *sheetLoader) {
 			l.come(e.ctx, loadLimit)
@@ -294,12 +288,19 @@ func (z *Zero) reform(d *zeroDoc) {
 func (z *Zero) scriptLayout() {
 	z.frameSized()
 	e := z.scriptsOn()
-	if e == nil || z.laying || z.viewTS == nil {
+	if e == nil || z.laying || z.viewed.ts == nil {
 		return
 	}
 	d := z.cur
 	// (styled since, by scriptStyled: what changed is in Changes)
-	if !d.needs.has(dueTree|dueSheets|dueLayout) && z.laidImg == z.lastImg && !d.fontsDue() && !d.motion.unshown() && d.dom.Root.Dirty&dom.ChildStyleDirty == 0 && (z.page == nil || z.page.Restyle(d.styler.Changes)) {
+	n := z.due(d, z.viewed) &^ dueLate // (those, a frame takes in)
+	if z.page == nil {
+		n &^= dueDoc // (nothing shown: laid out if it's changed)
+	}
+	if n == 0 && (z.page == nil || z.page.Restyle(d.styler.Changes)) {
+		if len(d.styler.Changes) > 0 {
+			z.changed() // (in the page now, and still to be shown)
+		}
 		clear(d.styler.Changes)
 		d.styler.Changes = d.styler.Changes[:0]
 		return
@@ -307,7 +308,7 @@ func (z *Zero) scriptLayout() {
 	z.laying = true
 	defer func() { z.laying = false }()
 	defer e.spend(&e.cost.layouts, time.Now())
-	z.layoutDoc(d, z.viewTS, z.viewW, z.viewH, z.lastImg)
+	z.layoutDoc(d, z.viewed)
 }
 
 // scriptStyled styles the page now if scripts changed it
@@ -337,7 +338,7 @@ func (z *Zero) scriptStyled() {
 
 // pumpScripts runs the shown document's tasks for this frame, and lays
 // out what they changed.
-func (z *Zero) pumpScripts(d *zeroDoc, ts *text.System, w, h float32, imgGen int) {
+func (z *Zero) pumpScripts(d *zeroDoc, v laidFor) {
 	e := z.scriptsOn()
 	if e == nil {
 		if d.motion != nil {
@@ -345,7 +346,7 @@ func (z *Zero) pumpScripts(d *zeroDoc, ts *text.System, w, h float32, imgGen int
 		}
 		return
 	}
-	resized := e.resized(w, h)
+	resized := e.resized(v.w, v.h)
 	if resized {
 		e.fire(windowKey{}, &jsEvent{typ: "resize", kind: "UIEvent", trusted: true})
 	}
@@ -377,7 +378,7 @@ func (z *Zero) pumpScripts(d *zeroDoc, ts *text.System, w, h float32, imgGen int
 					"animation": func() any { return e.animObject(m, ev.of) }}})
 		}
 	}
-	z.layoutDoc(d, ts, w, h, imgGen)
+	z.layoutDoc(d, v)
 	e.nearImages()
 	if e.onSeen != nil && !e.closed {
 		e.guard("intersection observers", func() error {

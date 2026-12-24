@@ -46,8 +46,8 @@ func (z *Zero) Work(yield func()) {
 
 // work runs z's tasks, then its frames'.
 func (z *Zero) work() {
-	if d := z.cur; d != nil && z.viewTS != nil {
-		z.pumpScripts(d, z.viewTS, z.viewW, z.viewH, z.lastImg)
+	if d := z.cur; d != nil && z.viewed.ts != nil {
+		z.pumpScripts(d, z.viewed)
 	}
 	z.workGesture()
 	for _, f := range z.frames {

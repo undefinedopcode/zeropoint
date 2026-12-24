@@ -177,13 +177,13 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 	}
 	dim(el, "clientWidth", func(n *dom.Node, r [4]float32) float32 {
 		if n.Is(atom.Html) {
-			return zn(n).viewW
+			return zn(n).viewed.w
 		}
 		return client(n, r, 0)
 	})
 	dim(el, "clientHeight", func(n *dom.Node, r [4]float32) float32 {
 		if n.Is(atom.Html) {
-			return zn(n).viewH
+			return zn(n).viewed.h
 		}
 		return client(n, r, 1)
 	})
@@ -239,7 +239,7 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 			whole(n)
 		}
 		if (n.Is(atom.Html) || n.Is(atom.Body)) && zn(n).page != nil {
-			return max(zn(n).laidW, zn(n).page.Width+zn(n).page.Left)
+			return max(zn(n).laid.w, zn(n).page.Width+zn(n).page.Left)
 		}
 		return scroll(n, r, 0)
 	})
@@ -1351,8 +1351,8 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 	// window's own.
 	wproto = g // (event is the window's own)
 	wacc("event", func() any { return e.curEvent }, func(v js.Value) { g.Define("event", v, js.Writable|js.Enumerable|js.Configurable) })
-	wacc("innerWidth", func() any { z.frameSized(); return int(z.viewW) }, nil)
-	wacc("innerHeight", func() any { z.frameSized(); return int(z.viewH) }, nil)
+	wacc("innerWidth", func() any { z.frameSized(); return int(z.viewed.w) }, nil)
+	wacc("innerHeight", func() any { z.frameSized(); return int(z.viewed.h) }, nil)
 	wacc("outerWidth", func() any { return z.screen().OuterW }, nil)
 	wacc("outerHeight", func() any { return z.screen().OuterH }, nil)
 	wacc("devicePixelRatio", func() any { return max(z.scale, 1) }, nil)
@@ -1651,7 +1651,7 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 		q := c.Arg(0).String()
 		ml := css.ParseMediaList(css.Tokenize(q))
 		o := vm.NewObjectWithProto(e.protos["MediaQueryList"])
-		o.SetSlot(mediaSym, &mediaRef{q: q, matches: func() bool { return ml.Matches(z.env(z.viewW, z.viewH, z.dark)) }, obj: o.Value()})
+		o.SetSlot(mediaSym, &mediaRef{q: q, matches: func() bool { return ml.Matches(z.env(z.viewed.w, z.viewed.h, z.dark)) }, obj: o.Value()})
 		return o.Value()
 	})
 	g.Set("getSelection", vm.ToValue(func(js.Call) js.Value {
@@ -2047,12 +2047,11 @@ func (e *scriptEnv) cloneHost(o *js.Object) (js.Value, bool, error) {
 func (e *scriptEnv) measured(n *dom.Node) (r [4]float32, ok, done bool) {
 	z := e.z
 	d := z.cur
-	if z.page == nil || d != e.d || d.needs.has(dueLayout|dueSheets) || z.laying || z.viewTS == nil || e.flowOver || d.fontsDue() || d.motion.unshown() ||
-		z.laidW != z.viewW || z.laidH != z.viewH || z.laidImg != z.lastImg {
+	if d != e.d || z.laying || z.viewed.ts == nil || e.flowOver {
 		return
 	}
-	if !d.needs.has(dueTree) && d.dom.Root.Dirty&dom.ChildStyleDirty == 0 {
-		return // laid out already
+	if n := z.due(d, z.viewed) &^ dueLate; n&^(dueTree|dueStyle) != 0 || n == 0 {
+		return // (it must be, or already is)
 	}
 	z.scriptStyled()
 	if m := e.measure; m != nil && m.version == d.dom.Version && m.page == z.page {
@@ -2151,7 +2150,7 @@ func (m *measurement) answer(z *Zero, n *dom.Node) (r [4]float32, ok, done bool)
 	if x := at; x != nil {
 		rects := m.boxes[x]
 		if rects == nil {
-			sub, laid := z.newLayout(z.cur, z.viewTS).Measure(z.page, x, z.cur.resolveSrc)
+			sub, laid := z.newLayout(z.cur, z.viewed.ts).Measure(z.page, x, z.cur.resolveSrc)
 			if !laid {
 				m.failed = true
 				return

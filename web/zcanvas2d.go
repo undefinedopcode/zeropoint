@@ -936,7 +936,7 @@ type textImage struct {
 // canvasText shapes s in ce's font, as fillText and measureText take it.
 func (e *scriptEnv) canvasText(ce *canvasEl, s string) textRun {
 	var r textRun
-	ts := e.z.viewTS
+	ts := e.z.viewed.ts
 	f, ok := ce.ctx.S.Font.(style.Font)
 	if !ok {
 		f = defaultCanvasFont

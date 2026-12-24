@@ -31,7 +31,7 @@ type barHot struct {
 
 // pageBar is the page's own scrollbar, if it has one, in the view.
 func (z *Zero) pageBar() (layout.Bar, bool) {
-	h := z.laidH
+	h := z.laid.h
 	if z.page == nil || h <= 0 || z.page.Height <= h {
 		return layout.Bar{}, false
 	}
@@ -49,7 +49,7 @@ func (z *Zero) barAt(x, y float32) (layout.Bar, bool) {
 	if z.page == nil {
 		return layout.Bar{}, false
 	}
-	if b, ok := z.pageBar(); ok && x >= z.laidW-layout.BarGrab && x <= z.laidW && y >= 0 && y <= b.H {
+	if b, ok := z.pageBar(); ok && x >= z.laid.w-layout.BarGrab && x <= z.laid.w && y >= 0 && y <= b.H {
 		return b, true
 	}
 	h := z.hitThere(x, y)

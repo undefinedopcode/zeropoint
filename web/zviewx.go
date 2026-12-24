@@ -13,7 +13,7 @@ func (z *Zero) maxX() float32 {
 	if z.page == nil {
 		return 0
 	}
-	return max(0, z.page.Width-z.laidW)
+	return max(0, z.page.Width-z.laid.w)
 }
 
 // rightOrigin says whether the page is scrolled from its right end.
