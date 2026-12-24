@@ -33,6 +33,7 @@ type schedule struct {
 	start   float64 // seconds
 	stop    float64 // seconds (Inf: none)
 	ended   bool
+	endedAt int64 // (the frame of the quantum it did)
 }
 
 func (s *schedule) Start(when float64) { s.started, s.start = true, when; s.stop = math.Inf(1) }
@@ -61,10 +62,13 @@ func (s *schedule) span(g *Graph, t int64) (a, b int, done bool) {
 
 func (s *schedule) end(n *Node) {
 	if !s.ended {
-		s.ended = true
+		s.ended, s.endedAt = true, n.g.Frame
 		n.g.emit(n, "ended")
 	}
 }
+
+// playing says whether it's got something to play in the quantum at t.
+func (s *schedule) playing(t int64) bool { return s.started && (!s.ended || s.endedAt == t) }
 
 func (s *schedule) Done() bool { return s.ended || !s.started }
 

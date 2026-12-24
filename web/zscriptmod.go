@@ -46,6 +46,9 @@ type modLoader struct {
 	json js.Value             // JSON.parse, as the page finds it
 	imap importMap
 	n    int // inline modules so far
+	// allow says whether a module may be fetched from an address (a
+	// worklet's: by its page's policies; nil: any)
+	allow func(u *url.URL) bool
 }
 
 type modEntry struct {
@@ -367,6 +370,9 @@ func (l *modLoader) fetch(us, typ string, o fetchOpts) (src, at string, err erro
 	if u.Scheme == "file" && (l.e.d.url == nil || l.e.d.url.Scheme != "file") {
 		return "", us, errors.New("pages can't load files")
 	}
+	if l.allow != nil && !l.allow(u) {
+		return "", us, fmt.Errorf("%s: refused by the page's Content Security Policy", us)
+	}
 	page := origin(l.e.d.url)
 	cross := origin(u) != page
 	h := http.Header{"Accept": {cmp.Or(map[string]string{"json": "application/json,*/*;q=0.5", "css": "text/css,*/*;q=0.1"}[typ], "*/*")}}
@@ -380,6 +386,9 @@ func (l *modLoader) fetch(us, typ string, o fetchOpts) (src, at string, err erro
 		return "", us, err
 	}
 	defer r.Body.Close()
+	if l.allow != nil && r.URL != nil && r.URL.String() != u.String() && !l.allow(r.URL) {
+		return "", us, fmt.Errorf("%s: redirected to what the page's Content Security Policy refuses", us)
+	}
 	if r.Status < 200 || r.Status >= 300 {
 		return "", us, fmt.Errorf("%s: status %d", us, r.Status)
 	}

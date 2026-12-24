@@ -79,9 +79,19 @@ AudioParam.setTargetAtTime 3
 AudioParam.setValueAtTime 2
 AudioParam.setValueCurveAtTime 3
 AudioParam ctor 0
+AudioParamMap.entries 0
+AudioParamMap.forEach 1
+AudioParamMap.get 1
+AudioParamMap.has 1
+AudioParamMap.keys 0
+AudioParamMap.values 0
+AudioParamMap ctor 0
+AudioProcessingEvent ctor 2
 AudioScheduledSourceNode.start 0
 AudioScheduledSourceNode.stop 0
 AudioScheduledSourceNode ctor 0
+AudioWorklet ctor 0
+AudioWorkletNode ctor 2
 BarProp ctor 0
 BaseAudioContext.createAnalyser 0
 BaseAudioContext.createBiquadFilter 0
@@ -1418,6 +1428,7 @@ Screen ctor 0
 ScreenOrientation.lock 1 promise
 ScreenOrientation.unlock 0
 ScreenOrientation ctor 0
+ScriptProcessorNode ctor 0
 SecurityPolicyViolationEvent ctor 1
 Selection.addRange 1
 Selection.collapse 1
@@ -1985,6 +1996,8 @@ Window ctor 0
 Worker.postMessage 1
 Worker.terminate 0
 Worker ctor 1
+Worklet.addModule 1 promise
+Worklet ctor 0
 WritableStream.abort 0 promise
 WritableStream.close 0 promise
 WritableStream.getWriter 0

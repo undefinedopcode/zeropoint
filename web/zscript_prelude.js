@@ -4401,6 +4401,7 @@
   // Promise rejections nothing caught (and ones caught later): told of
   // at the global as PromiseRejectionEvents.
   if (host.rejectionHook && g.PromiseRejectionEvent) host.rejectionHook(function (p, reason, type) {
+    if (!g.PromiseRejectionEvent) return true; // (a worklet's scope hears of none)
     return g.dispatchEvent(new g.PromiseRejectionEvent(type, { promise: p, reason: reason, cancelable: type === "unhandledrejection" }));
   });
   // View transitions: startViewTransition (on documents, and scoped to an

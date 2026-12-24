@@ -35,6 +35,13 @@ type audioCtx struct {
 	stops  []int64
 	resume chan bool
 	closed bool
+	// (an offline render waiting for a page's audioprocess handlers: the
+	// blocks they have, one done with, and what the time's ahead by)
+	scripts bool
+	worklet *audioWorklet // its AudioWorklet, once used
+	asked   int
+	made    chan struct{}
+	ahead   int64
 	// its MediaStreamAudioDestinationNodes' tracks, by node
 	streamTracks map[int]int
 }
@@ -163,14 +170,23 @@ func (e *scriptEnv) audioOp(op string, a audioArgs) any {
 		}
 		st.seq++
 		c := &audioCtx{id: st.seq, g: webaudio.NewGraph(rate, max(1, a.int(1))), offline: a.bool(2), waves: map[int]*webaudio.Wave{}}
+		id := c.id
+		c.g.OnBlock = func(b webaudio.Block) {
+			c.asked++
+			data := []any{b.Time}
+			for _, ch := range b.In {
+				data = append(data, f32bytes(ch))
+			}
+			e.audioNotify(id, b.Node, "process", data)
+		}
 		if c.offline {
+			c.g.Waits, c.made = true, make(chan struct{}, 1)
 			c.chans = make([][]float32, max(1, a.int(1)))
 			for i := range c.chans {
 				c.chans[i] = make([]float32, a.int(3))
 			}
 		} else {
 			c.out = webaudio.NewOutput(c.g, e.audioMixer())
-			id := c.id
 			c.out.OnEvents = func(evs []webaudio.Event) {
 				for _, ev := range evs {
 					e.audioNotify(id, ev.Node, ev.Kind, nil)
@@ -204,12 +220,23 @@ func (e *scriptEnv) audioOp(op string, a audioArgs) any {
 			c.out.Run(false)
 		}
 		c.closed = true
+		if c.worklet != nil {
+			c.worklet.w.terminate()
+		}
 		if c.resume != nil {
 			close(c.resume)
 			c.resume = nil
 		}
 		delete(st.ctxs, c.id)
 		return nil
+	case "addModule":
+		// addModule(ctx, request, url, credentials): "module" comes when
+		// it's done
+		e.workletOf(c).addModule(a.int(1), a.str(2), a.bool(3))
+		return nil
+	case "worklet":
+		// worklet(ctx): its worker's id
+		return float64(e.workletOf(c).w.id)
 	case "render":
 		e.audioRender(c, a[1:])
 		return nil
@@ -232,7 +259,24 @@ func (e *scriptEnv) audioOp(op string, a audioArgs) any {
 	defer g.Mu.Unlock()
 	switch op {
 	case "time":
-		return float64(g.Frame) / g.Rate
+		return float64(g.Frame-c.ahead) / g.Rate
+	case "processed":
+		// processed(ctx, node, channels...): what an audioprocess handler
+		// made
+		if n := g.Node(a.int(1)); n != nil {
+			made := make([][]float32, 0, len(a))
+			for i := 2; i < len(a); i++ {
+				made = append(made, f32s(a.bytes(i)))
+			}
+			webaudio.Processed(n, made)
+		}
+		if c.asked--; c.asked == 0 && c.made != nil {
+			select {
+			case c.made <- struct{}{}:
+			default:
+			}
+		}
+		return nil
 	case "create":
 		return e.audioCreate(c, a.str(1), a[2:])
 	}
@@ -375,6 +419,25 @@ func (e *scriptEnv) audioCreate(c *audioCtx, kind string, a audioArgs) any {
 		n = g.NewAnalyser()
 	case "convolver":
 		n = g.NewConvolver()
+	case "script":
+		// script(input channels, output channels, frames)
+		n = g.NewScript(a.int(0), a.int(1), a.int(2))
+		c.scripts = true
+	case "worklet":
+		// worklet(inputs, outputs, their channels or null, params: name,
+		// default, min, max, a-rate each)
+		var chans []int
+		if l, ok := a[2].([]any); ok {
+			for i := range l {
+				chans = append(chans, audioArgs(l).int(i))
+			}
+		}
+		var ps []webaudio.WorkletParam
+		l, _ := a[3].([]any)
+		for p := audioArgs(l); len(p) >= 5; p = p[5:] {
+			ps = append(ps, webaudio.WorkletParam{Name: p.str(0), Def: float32(p.num(1)), Min: float32(p.num(2)), Max: float32(p.num(3)), ARate: p.bool(4)})
+		}
+		n = g.NewWorklet(a.int(0), a.int(1), chans, ps, e.workletOf(c).run)
 	case "compressor":
 		n = g.NewCompressor()
 	case "mediaelement":
@@ -479,8 +542,24 @@ func (e *scriptEnv) audioRender(c *audioCtx, stops audioArgs) {
 				}
 				g.Mu.Lock()
 				// (a while at a time, so scripts' calls get in)
-				g.RenderOffline(c.chans, min(stop, g.Frame+8*webaudio.Quantum))
+				some := int64(8 * webaudio.Quantum)
+				if c.scripts {
+					some = webaudio.Quantum
+				}
+				g.RenderOffline(c.chans, min(stop, g.Frame+some))
 				evs := g.TakeEvents()
+				if c.asked > 0 {
+					// (as if within the quantum)
+					c.ahead = webaudio.Quantum
+					g.Mu.Unlock()
+					select {
+					case <-c.made:
+					case <-e.ctx.Done():
+						return
+					}
+					g.Mu.Lock()
+					c.ahead = 0
+				}
 				g.Mu.Unlock()
 				for _, ev := range evs {
 					e.audioNotify(c.id, ev.Node, ev.Kind, nil)
@@ -608,6 +687,9 @@ func (e *scriptEnv) dropAudio() {
 		if c.resume != nil {
 			close(c.resume)
 			c.resume = nil
+		}
+		if c.worklet != nil {
+			c.worklet.w.terminate()
 		}
 	}
 	e.audio = audioState{}

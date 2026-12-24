@@ -58,6 +58,8 @@ type worker struct {
 	clients sharedClients
 	// service: a service worker's (serviceworker.go): no owner at all.
 	service bool
+	// worklet: a context's AudioWorklet's (audioworklet.go).
+	worklet *audioWorklet
 	// killed says its owner terminated it (or is gone): what it sent
 	// and hasn't arrived is dropped. (A worker that closes itself, or
 	// ends, still has what it sent delivered.)
@@ -103,6 +105,13 @@ func (w *worker) end() {
 // newWorker makes a worker of e's, for its script at u, and starts it
 // (e's thread). What its goroutine needs of e's engine is read here.
 func (e *scriptEnv) newWorker(obj *js.Object, u *url.URL, module bool, name string) *worker {
+	w := e.makeWorker(obj, u, module, name)
+	go w.run()
+	return w
+}
+
+// makeWorker is newWorker, not started.
+func (e *scriptEnv) makeWorker(obj *js.Object, u *url.URL, module bool, name string) *worker {
 	w := &worker{id: workerSeq.Add(1), owner: e, obj: obj, url: u, module: module, name: name,
 		wake: make(chan struct{}, 1), quit: make(chan struct{})}
 	wz := &Zero{fetch: e.z.fetch, hist: NewHistory(), images: map[string]*zeroImage{}}
@@ -132,7 +141,6 @@ func (e *scriptEnv) newWorker(obj *js.Object, u *url.URL, module bool, name stri
 	w.env.taskLimit, w.env.runLimit = workerTaskLimit, workerTaskLimit
 	e.swWorkerClient(w)
 	e.workers[w.id] = w
-	go w.run()
 	return w
 }
 
@@ -159,11 +167,17 @@ func (w *worker) run() {
 		return
 	}
 	e.setup()
-	e.workerScope()
+	if w.worklet != nil {
+		e.workletScope()
+	} else {
+		e.workerScope()
+	}
 	if w.isGone() {
 		return
 	}
-	if w.service {
+	if w.worklet != nil {
+		// (its modules come as they're added)
+	} else if w.service {
 		err := e.swMain()
 		e.swVer.evaluated(w, err)
 		if err != nil {
@@ -473,6 +487,10 @@ func (e *scriptEnv) setupWorkers(host *js.Object) {
 			data, ports, err := o.unpack(pk)
 			if err != nil {
 				o.log("error", "a message from a worker couldn't be read: "+err.Error())
+				return
+			}
+			if w.worklet != nil {
+				o.audioTell(w.worklet.ctx, 0, "registered", data)
 				return
 			}
 			o.call(o.workerMsgFn, js.Undefined, w.obj.Value(), data, ports)

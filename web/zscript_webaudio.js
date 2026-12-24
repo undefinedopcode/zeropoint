@@ -93,7 +93,8 @@
   function initContext(self, rate, channels, offline, length) {
     var r = call("new", rate, channels, offline, length || 0);
     var c = { id: r[0], rate: r[2], destId: r[3], offline: offline, state: "suspended", nodes: new Map(), length: length || 0, self: self,
-      rendering: false, ops: [], suspends: new Map(), started: false, resumes: [], closing: null };
+      rendering: false, ops: [], suspends: new Map(), started: false, resumes: [], closing: null,
+      processors: new Map(), worklet: null };
     self[$] = c;
     contexts.set(c.id, c);
     c.destination = makeNode(AudioDestinationNode, c, 0, { inputs: 1, outputs: offline ? 1 : 1, cc: channels, ccm: "explicit", cci: "speakers" });
@@ -182,6 +183,25 @@
     createAnalyser: function () { return new AnalyserNode(this); },
     createConvolver: function () { return new ConvolverNode(this); },
     createDynamicsCompressor: function () { return new DynamicsCompressorNode(this); },
+    createScriptProcessor: function (size, ins, outs) {
+      size = size === undefined ? 0 : enforced(size);
+      ins = ins === undefined ? 2 : enforced(ins);
+      outs = outs === undefined ? 2 : enforced(outs);
+      var bad = function (why) { return err("IndexSizeError", "Failed to execute 'createScriptProcessor' on 'BaseAudioContext': " + why); };
+      if (ins === 0 && outs === 0) throw bad("number of input channels and output channels cannot both be zero.");
+      if (ins > 32) throw bad("number of input channels (" + ins + ") exceeds maximum (32).");
+      if (outs > 32) throw bad("number of output channels (" + outs + ") exceeds maximum (32).");
+      if (size !== 0 && (size < 256 || size > 16384 || size & size - 1)) throw bad("buffer size (" + size + ") must be 0 or a power of two between 256 and 16384.");
+      var c = st(this);
+      if (!size) size = c.offline ? 256 : 2048;
+      var self = makeNode(ScriptProcessorNode, c, "script", layout({ cc: ins, ccm: "explicit", rules: { fixedCount: "NotSupportedError", fixedMode: "NotSupportedError" } }), [ins, outs, size]);
+      var s = self[$];
+      s.size = size;
+      s.ins = ins;
+      s.outs = outs;
+      c.nodes.set(s.id, self); // (its handler's called as long as it plays)
+      return self;
+    },
     createChannelSplitter: function (n) { return new ChannelSplitterNode(this, n === undefined ? {} : { numberOfOutputs: n }); },
     createChannelMerger: function (n) { return new ChannelMergerNode(this, n === undefined ? {} : { numberOfInputs: n }); },
     createPeriodicWave: function (real, imag, constraints) {
@@ -401,9 +421,30 @@
       p.resolve(b);
       return;
     }
+    if (kind === "module") {
+      var add = pending.get("module " + nodeId);
+      pending.delete("module " + nodeId);
+      if (add) {
+        if (data[0] === "") add.resolve();
+        else add.reject(data[0] === "SyntaxError" ? new SyntaxError(data[1].replace(/^.*?Line \d+:\d+ /, "")) : err(data[0], data[1]));
+      }
+      return;
+    }
     var c = contexts.get(ctxId);
     if (!c) return;
-    if (kind === "ended") {
+    if (kind === "registered") {
+      c.processors.set(data[0], data[1]);
+    } else if (kind === "processorerror") {
+      var wn = c.nodes.get(nodeId);
+      if (wn) fire(wn, new g.ErrorEvent("processorerror", { message: data[0], filename: data[1], lineno: data[2], colno: data[3] }));
+    } else if (kind === "process") {
+      var sp = c.nodes.get(nodeId), made = [];
+      try {
+        if (sp) made = process(sp, data[0], data.slice(1).map(fromBytes));
+      } finally {
+        call.apply(null, ["processed", c.id, nodeId].concat(made));
+      }
+    } else if (kind === "ended") {
       var n = c.nodes.get(nodeId);
       if (n) {
         c.nodes.delete(nodeId);
@@ -467,12 +508,12 @@
     return self;
   }
   function checkCount(rules, v, was) {
-    if (rules.fixedCount) { if (v !== was) throw err(rules.fixedCount, "The channelCount can't be changed from " + was + "."); return v; }
+    if (rules.fixedCount) { if (v !== was) throw err(rules.fixedCount, "Failed to set the 'channelCount' property on 'AudioNode': channelCount cannot be changed from " + was + " to " + v); return v; }
     if (v === 0 || v > (rules.maxCount || 32)) throw err(rules.countErr || "NotSupportedError", "The channelCount provided (" + v + ") is outside the range [1, " + (rules.maxCount || 32) + "].");
     return v;
   }
   function checkMode(rules, v, was) {
-    if (rules.fixedMode) { if (v !== was) throw err(rules.fixedMode, "The channelCountMode can't be changed from '" + was + "'."); return v; }
+    if (rules.fixedMode) { if (v !== was) throw err(rules.fixedMode, "Failed to set the 'channelCountMode' property on 'AudioNode': channelCountMode cannot be changed from '" + was + "' to '" + v + "'"); return v; }
     if (rules.noMax && v === "max") throw err("NotSupportedError", "The channelCountMode can't be 'max'.");
     return v;
   }
@@ -525,6 +566,7 @@
     if (d.ctx !== s.ctx) throw err("InvalidAccessError", "Failed to execute 'connect' on 'AudioNode': cannot connect to an AudioNode belonging to a different audio context.");
     if (output >= s.outputs) throw err("IndexSizeError", "Failed to execute 'connect' on 'AudioNode': output index (" + output + ") exceeds number of outputs (" + s.outputs + ").");
     if (input >= d.inputs) throw err("IndexSizeError", "Failed to execute 'connect' on 'AudioNode': input index (" + input + ") exceeds number of inputs (" + d.inputs + ").");
+    if (s.size && !s.outs) throw err("InvalidAccessError", "Failed to execute 'connect' on 'AudioNode': cannot connect a ScriptProcessorNode with 0 output channels to any destination node.");
     call("connect", s.ctx.id, s.id, output, d.id, input, "");
     return dest;
   });
@@ -1132,6 +1174,160 @@
       layout({ inputs: n, cc: 1, ccm: "explicit", rules: { fixedCount: "InvalidStateError", fixedMode: "InvalidStateError" } }), [n]);
   }
   iface("ChannelMergerNode", ChannelMergerNode, AudioNode);
+
+  // AudioParamMap: a worklet node's params, by name.
+  function AudioParamMap() { noCtor(); }
+  iface("AudioParamMap", AudioParamMap);
+  var PM = AudioParamMap.prototype;
+  ro(PM, "size", function () { return st(this, "map").map.size; });
+  def(PM, "entries", function entries() { return st(this, "map").map.entries(); });
+  def(PM, "forEach", function forEach(f) {
+    var self = this, m = st(this, "map").map, that = arguments[1];
+    if (typeof f !== "function") throw new TypeError("Failed to execute 'forEach' on 'AudioParamMap': parameter 1 is not of type 'Function'.");
+    m.forEach(function (v, k) { f.call(that, v, k, self); });
+  });
+  def(PM, "get", function get(name) { return st(this, "map").map.get(String(name)); });
+  def(PM, "has", function has(name) { return st(this, "map").map.has(String(name)); });
+  def(PM, "keys", function keys() { return st(this, "map").map.keys(); });
+  def(PM, "values", function values() { return st(this, "map").map.values(); });
+  Object.defineProperty(PM, Symbol.iterator, { value: PM.entries, writable: true, configurable: true, enumerable: false });
+
+  // AudioWorklet: processors of the page's own, run where the sound's made
+  // (web/audioworklet.go).
+  if (g.isSecureContext) {
+    var Worklet = function Worklet() { noCtor(); };
+    iface("Worklet", Worklet);
+    var modules = 0;
+    def(Worklet.prototype, "addModule", function addModule(url, options) {
+      try {
+        var c = st(this, "worklet").ctx;
+        if (arguments.length < 1) throw new TypeError("Failed to execute 'addModule' on 'Worklet': 1 argument required, but only 0 present.");
+        url = String(url);
+        var cred = dict(options, "Worklet").credentials;
+        cred = cred === undefined ? "same-origin" : oneOf(cred, ["omit", "same-origin", "include"], "RequestCredentials");
+        var u;
+        try { u = new URL_(url, g.document.baseURI).href; } catch (x) { throw err("SyntaxError", "'" + url + "' is not a valid URL."); }
+        if (c.state === "closed") throw err("InvalidStateError", "The context is closed.");
+      } catch (x) { return Promise.reject(x); }
+      return new Promise(function (resolve, reject) {
+        var id = ++modules;
+        pending.set("module " + id, { resolve: function () { c.scope = true; resolve(); }, reject: reject });
+        call("addModule", c.id, id, u, cred === "include");
+      });
+    });
+    var URL_ = g.URL;
+    var AudioWorklet = function AudioWorklet() { noCtor(); };
+    iface("AudioWorklet", AudioWorklet, Worklet);
+    ro(BC, "audioWorklet", function () {
+      var c = st(this);
+      if (!c.worklet) {
+        c.worklet = Object.create(AudioWorklet.prototype);
+        c.worklet[$] = { worklet: true, ctx: c };
+      }
+      return c.worklet;
+    });
+
+    var AudioWorkletNode = function AudioWorkletNode(ctx, name, options) {
+      needNew(new.target, "AudioWorkletNode");
+      var why = "Failed to construct 'AudioWorkletNode': ", cant = why + "AudioWorkletNode cannot be created: ";
+      if (arguments.length < 2) throw new TypeError(why + "2 arguments required, but only " + arguments.length + " present.");
+      if (!(ctx instanceof BaseAudioContext)) throw new TypeError(why + "parameter 1 is not of type 'BaseAudioContext'.");
+      name = String(name);
+      var o = dict(options, "AudioWorkletNode"), c = st(ctx), opts = {};
+      ["channelCount", "channelCountMode", "channelInterpretation"].forEach(function (k) { if (o[k] !== undefined) opts[k] = o[k]; });
+      var ins = opts.numberOfInputs = o.numberOfInputs === undefined ? 1 : enforced(o.numberOfInputs);
+      var outs = opts.numberOfOutputs = o.numberOfOutputs === undefined ? 1 : enforced(o.numberOfOutputs);
+      var chans = null, data = null;
+      if (o.outputChannelCount !== undefined) {
+        if (o.outputChannelCount === null || typeof o.outputChannelCount !== "object" || typeof o.outputChannelCount[Symbol.iterator] !== "function") throw new TypeError(why + "Failed to read the 'outputChannelCount' property from 'AudioWorkletNodeOptions': The provided value cannot be converted to a sequence.");
+        chans = opts.outputChannelCount = Array.from(o.outputChannelCount, function (x) { return enforced(x); });
+      }
+      if (o.parameterData !== undefined) {
+        if (o.parameterData === null || typeof o.parameterData !== "object" && typeof o.parameterData !== "function") throw new TypeError(why + "Failed to read the 'parameterData' property from 'AudioWorkletNodeOptions': Only objects can be converted to record<K,V> types");
+        data = opts.parameterData = {};
+        Object.keys(o.parameterData).forEach(function (k) { data[k] = double(o.parameterData[k], k); });
+      }
+      if (o.processorOptions !== undefined) opts.processorOptions = o.processorOptions;
+      if (ins === 0 && outs === 0) throw err("NotSupportedError", cant + "Number of inputs and number of outputs cannot be both zero.");
+      if (chans) {
+        if (chans.length !== outs) throw err("IndexSizeError", cant + "Length of specified 'outputChannelCount' (" + chans.length + ") does not match the given number of outputs (" + outs + ").");
+        chans.forEach(function (n) { if (n < 1 || n > 32) throw err("NotSupportedError", why + "The channel count provided (" + n + ") is outside the range [1, 32]."); });
+      }
+      if (!c.scope && !c.processors.size) throw err("InvalidStateError", cant + "AudioWorklet does not have a valid AudioWorkletGlobalScope. Load a script via audioWorklet.addModule() first.");
+      var ds = c.processors.get(name);
+      if (!ds) throw err("InvalidStateError", cant + "The node name '" + name + "' is not defined in AudioWorkletGlobalScope.");
+      if (c.state === "closed") throw err("InvalidStateError", cant + "The context is closed.");
+      var flat = [];
+      ds.forEach(function (d) { flat.push(d[0], d[1], d[2], d[3], d[4] === "a-rate"); });
+      var self = construct(new.target, "AudioWorkletNode", ctx, o, "worklet", layout({ inputs: ins, outputs: outs }), [ins, outs, chans, flat]);
+      var s = self[$], m = new Map();
+      ds.forEach(function (d) {
+        m.set(d[0], s.params[d[0]] = makeParam(c, s.id, d[0], d[1], d[2], d[3], d[4]));
+        if (data && Object.prototype.hasOwnProperty.call(data, d[0])) call("param", c.id, s.id, d[0], "set", Math.fround(data[d[0]]));
+      });
+      s.map = Object.create(PM);
+      s.map[$] = { map: m };
+      var ch = new MessageChannel_();
+      s.port = ch.port1;
+      var tl = host.messaging.transferList([ch.port2], null, "AudioWorkletNode");
+      host.workerPostTo(call("worklet", c.id), { id: s.id, name: name, options: opts, frame: Math.round(call("time", c.id) * c.rate) }, tl.objs, tl.ids);
+      host.messaging.transferred(tl);
+      c.nodes.set(s.id, self); // (its processor may have something to say)
+      return self;
+    };
+    var MessageChannel_ = g.MessageChannel;
+    iface("AudioWorkletNode", AudioWorkletNode, AudioNode);
+    var WN = AudioWorkletNode.prototype;
+    ro(WN, "parameters", function () { return st(this, "port").map; });
+    ro(WN, "port", function () { return st(this, "port").port; });
+    handler(WN, "processorerror");
+  }
+
+  // ScriptProcessorNode: the page's handler makes its sound, a buffer at a
+  // time (old, and still what many programs play by).
+  function ScriptProcessorNode() { noCtor(); }
+  iface("ScriptProcessorNode", ScriptProcessorNode, AudioNode);
+  handler(ScriptProcessorNode.prototype, "audioprocess");
+  ro(ScriptProcessorNode.prototype, "bufferSize", function () { return st(this, "size").size; });
+  function AudioProcessingEvent(type, init) {
+    needNew(new.target, "AudioProcessingEvent");
+    if (arguments.length < 2) throw new TypeError("Failed to construct 'AudioProcessingEvent': 2 arguments required, but only " + arguments.length + " present.");
+    var o = dict(init, "AudioProcessingEvent");
+    ["inputBuffer", "outputBuffer", "playbackTime"].forEach(function (k) {
+      var why = "Failed to construct 'AudioProcessingEvent': Failed to read the '" + k + "' property from 'AudioProcessingEventInit': ";
+      if (o[k] === undefined) throw new TypeError(why + "Required member is undefined.");
+      if (k !== "playbackTime" && !(o[k] instanceof AudioBuffer)) throw new TypeError(why + "Failed to convert value to 'AudioBuffer'.");
+    });
+    var e = Reflect.construct(Event, [type, init], new.target);
+    e[$] = { input: o.inputBuffer, output: o.outputBuffer, time: double(o.playbackTime, "playbackTime") };
+    return e;
+  }
+  iface("AudioProcessingEvent", AudioProcessingEvent, Event);
+  ro(AudioProcessingEvent.prototype, "playbackTime", function () { return st(this).time; });
+  ro(AudioProcessingEvent.prototype, "inputBuffer", function () { return st(this).input; });
+  ro(AudioProcessingEvent.prototype, "outputBuffer", function () { return st(this).output; });
+  // process has a node's handler make its next buffer: what it made. (The
+  // buffers it's given are the same ones each time.)
+  function process(self, time, input) {
+    var s = self[$];
+    function filled(b, n, from) {
+      if (!n) return null;
+      if (!b) b = new AudioBuffer({ numberOfChannels: n, length: s.size, sampleRate: s.ctx.rate });
+      var chans = b[$].chans;
+      for (var i = 0; i < n; i++) {
+        if (chans[i].length !== s.size) chans[i] = new F32(s.size); // (detached)
+        if (from) chans[i].set(from[i]); else chans[i].fill(0);
+      }
+      return b;
+    }
+    s.input = filled(s.input, s.ins, input);
+    s.output = filled(s.output, s.outs, null);
+    var ev = new Event("audioprocess", { bubbles: true });
+    Object.setPrototypeOf(ev, AudioProcessingEvent.prototype);
+    ev[$] = { input: s.input, output: s.output, time: time };
+    fire(self, ev);
+    return s.output ? s.output[$].chans.map(bytesOf) : [];
+  }
 
   function ConvolverNode(ctx, options) {
     var o = dict(options, "ConvolverNode");

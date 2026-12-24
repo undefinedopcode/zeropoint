@@ -59,9 +59,6 @@ func (e *scriptEnv) audioValue(v any) js.Value {
 // graph.
 func (e *scriptEnv) audioNotify(ctx, node int, kind string, data any) {
 	e.post(func() {
-		if e.audioHookFn.IsUndefined() {
-			return
-		}
-		e.call(e.audioHookFn, js.Undefined, e.vm.ToValue(ctx), e.vm.ToValue(node), js.Str(kind), e.audioValue(data))
+		e.audioTell(ctx, node, kind, data)
 	})
 }

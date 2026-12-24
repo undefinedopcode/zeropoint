@@ -58,6 +58,9 @@ type Graph struct {
 	pass     int64
 	events   []Event
 
+	OnBlock func(Block) // (a ScriptProcessorNode's, for its page)
+	Waits   bool        // it waits for what pages make of them (offline)
+
 	topo     int     // (bumped as connections and nodes change)
 	cyclesAt int     // (the topo cycles is of)
 	cycles   []*Node // the delays in cycles
@@ -87,6 +90,9 @@ type Node struct {
 	inputs   [][]conn // each input's connections
 	outs     []conn   // where its outputs go (input or param)
 	released bool     // the script side's done with it
+
+	heardAt int  // (the topo isHeard is of)
+	isHeard bool // its output gets to the destination
 
 	pass  int64
 	busy  bool
