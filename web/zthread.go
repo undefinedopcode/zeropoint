@@ -30,6 +30,9 @@ type pageThread struct {
 	dirty    bool // something happened: record the page again
 	painted  bool // the window has painted the last frame committed
 	closed   bool
+	hidden   bool      // the page isn't seen (SetVisible)
+	hidAt    time.Time // when it was last laid out, hidden
+	hidWait  bool      // it's to be again, once hiddenFrame has passed
 	uiWake   func()
 	ts       *text.System
 	theme    *zp.Theme
@@ -229,6 +232,9 @@ func (z *Zero) threadTurns() (closed bool) {
 			f()
 		}
 		stale := z.layoutStale()
+		z.mu.Lock()
+		other := z.doc != z.cur
+		z.mu.Unlock()
 		th.mu.Lock()
 		th.dirty = th.dirty || stale
 		ts, ready := th.ts, th.painted && (th.dirty || th.frameReq)
@@ -236,8 +242,12 @@ func (z *Zero) threadTurns() (closed bool) {
 		// it's been a while (a second) since the page was recorded, which
 		// it then is: a page shown goes on (the window paints it, and asks
 		// for the next), one not shown stops there (it doesn't).
-		tick := !ready && th.painted && th.rafReq && ts != nil && th.rafTicks < rafTicksMax
+		hidden := th.hidden
+		tick := !ready && !hidden && th.painted && th.rafReq && ts != nil && th.rafTicks < rafTicksMax
 		ready = ready || th.painted && th.rafReq && ts != nil && !tick
+		if hidden {
+			ready = stale && ts != nil && th.hiddenDue(other)
+		}
 		if ready && ts != nil {
 			th.dirty, th.frameReq, th.painted, th.rafReq, th.rafTicks = false, false, false, false, 0
 		}
@@ -245,7 +255,7 @@ func (z *Zero) threadTurns() (closed bool) {
 			th.painted, th.rafReq, th.ticking = false, false, true
 			th.rafTicks++
 		}
-		skipped := !ready && !tick && th.painted
+		skipped := !ready && !tick && th.painted && !hidden
 		th.mu.Unlock()
 		if ready && ts != nil {
 			z.threadFrame(ts)
@@ -253,7 +263,7 @@ func (z *Zero) threadTurns() (closed bool) {
 		if verifyFrames && skipped && ts != nil {
 			z.verifyFrame(ts)
 		}
-		z.tellWindow(ready && ts != nil)
+		z.tellWindow(ready && ts != nil && !hidden)
 		if tick {
 			time.AfterFunc(time.Second/60, func() {
 				th.mu.Lock()
@@ -391,11 +401,32 @@ func (z *Zero) frameWanted() {
 func (z *Zero) frameDue() bool {
 	th := z.top().th
 	if th == nil {
-		return true
+		return !z.top().unseen
 	}
 	th.mu.Lock()
 	defer th.mu.Unlock()
-	return th.painted
+	return th.painted && !th.hidden
+}
+
+// hiddenDue says whether a page that isn't seen is to be laid out now
+// (it needs it): what its scripts wait for is, though not at every image
+// that comes; other: it's another document (th.mu held).
+func (th *pageThread) hiddenDue(other bool) bool {
+	wait := hiddenFrame - time.Since(th.hidAt)
+	if other || wait <= 0 {
+		th.hidAt = time.Now()
+		return true
+	}
+	if !th.hidWait {
+		th.hidWait = true
+		time.AfterFunc(wait, func() {
+			th.mu.Lock()
+			th.hidWait = false
+			th.mu.Unlock()
+			th.kick(false)
+		})
+	}
+	return false
 }
 
 // threadYield is a long task's yield, on the page's goroutine: what may
@@ -422,7 +453,7 @@ func (z *Zero) threadYield() {
 	gliding := z.gliding()
 	th.mu.Lock()
 	th.moved = th.moved || len(now) > 0 || gliding
-	ts, ready := th.ts, th.painted && th.moved
+	ts, ready := th.ts, th.painted && th.moved && !th.hidden
 	if ready && ts != nil {
 		th.painted, th.moved = false, false
 	}
@@ -491,6 +522,9 @@ func (z *Zero) threadFrame(ts *text.System) {
 		th.state.focusReq = focus
 	}
 	wake := th.uiWake
+	if th.hidden {
+		wake = nil
+	}
 	th.mu.Unlock()
 	if wake != nil {
 		wake()

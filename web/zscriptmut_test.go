@@ -98,18 +98,19 @@ function watch(n, opts) {
 
 // A message (MessageChannel, postMessage) or a setTimeout(0) is a task
 // queued at once: a chain of them runs within one frame's budget, as
-// React's scheduler needs (each step had waited for a frame).
+// React's scheduler needs (each step had waited for a frame); timers till
+// they're five deep, when each waits 4 ms.
 func TestScriptMessageTasksSameFrame(t *testing.T) {
 	z := scripted(t, onePage(`<!doctype html><body>`), "https://e.com/")
-	for _, c := range []struct{ name, js string }{
-		{"MessageChannel", `var ch = new MessageChannel(); ch.port1.onmessage = function () { if (++n < 20) ch.port2.postMessage(0); }; ch.port2.postMessage(0);`},
-		{"postMessage", `window.onmessage = function () { if (++n < 20) window.postMessage(0, "*"); }; window.postMessage(0, "*");`},
-		{"setTimeout", `(function f() { setTimeout(function () { if (++n < 20) f(); }, 0); })();`},
+	for _, c := range []struct{ name, want, js string }{
+		{"MessageChannel", "20", `var ch = new MessageChannel(); ch.port1.onmessage = function () { if (++n < 20) ch.port2.postMessage(0); }; ch.port2.postMessage(0);`},
+		{"postMessage", "20", `window.onmessage = function () { if (++n < 20) window.postMessage(0, "*"); }; window.postMessage(0, "*");`},
+		{"setTimeout", "5", `(function f() { setTimeout(function () { if (++n < 20) f(); }, 0); })();`},
 	} {
 		eval(t, z, `var n = 0; window.onmessage = null; `+c.js)
 		z.js.pump(false)
-		if got := eval(t, z, `n`); got != "20" {
-			t.Errorf("%s: %s of 20 ran in one pump", c.name, got)
+		if got := eval(t, z, `n`); got != c.want {
+			t.Errorf("%s: %s of 20 ran in one pump, not %s", c.name, got, c.want)
 		}
 	}
 }

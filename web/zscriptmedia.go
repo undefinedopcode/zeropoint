@@ -144,7 +144,11 @@ func (e *scriptEnv) newPlayer(open func(notify func(string, float64)) *mediaPlay
 	if e.media == nil {
 		e.media = map[uint64]*mediaPlayer{}
 	}
-	e.media[id] = open(notify)
+	p := open(notify)
+	if e.z.top().unseen {
+		p.setUnseen(true)
+	}
+	e.media[id] = p
 	return id
 }
 

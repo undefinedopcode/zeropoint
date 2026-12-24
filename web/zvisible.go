@@ -1,0 +1,145 @@
+package web
+
+import (
+	"time"
+)
+
+// A page that isn't seen (a tab behind another) does less, as in
+// browsers: it's told so (document.hidden, visibilitychange), its
+// animation frames stop, its timers run once a second (once a minute
+// after a while), its videos' pictures aren't decoded, and it's laid out
+// only as what waits for that needs.
+
+const (
+	hiddenTimers = time.Second      // how often a hidden page's timers run
+	hiddenLong   = 5 * time.Minute  // hidden for this long, those that set each other
+	longTimers   = time.Minute      // run this often
+	longNest     = 5                // (from this many deep)
+	soundTail    = 30 * time.Second // a page that was heard has its timers for this long
+	// hiddenFrame is how long after a hidden page's last frame another
+	// may be laid out (what came of images, mostly).
+	hiddenFrame = 250 * time.Millisecond
+)
+
+// SetVisible tells the page whether it's seen: false, for a tab that
+// isn't the one in front. (From any goroutine, as often as it suits; a
+// page is seen until told otherwise.)
+func (z *Zero) SetVisible(on bool) {
+	if z.unseenSet.Swap(!on) != !on {
+		z.post(func() { z.setUnseen(!on) })
+	}
+}
+
+// setUnseen is SetVisible on the page's goroutine.
+func (z *Zero) setUnseen(un bool) {
+	if z.unseen == un {
+		return
+	}
+	z.unseen, z.unseenAt = un, time.Now()
+	if th := z.th; th != nil {
+		th.mu.Lock()
+		th.hidden = un
+		if !un { // (show what's become of it)
+			th.dirty, th.painted = true, th.painted || !th.ticking
+		}
+		th.mu.Unlock()
+		th.kick(false)
+	}
+	var envs []*scriptEnv
+	z.eachEnv(func(e *scriptEnv) { envs = append(envs, e) })
+	for _, e := range envs {
+		for _, p := range e.media {
+			p.setUnseen(un)
+		}
+		if !un {
+			e.wakeTimers()
+		}
+	}
+	for _, e := range envs {
+		if !e.left && !e.closed {
+			e.fire(e.d.dom.Root, newEvent("visibilitychange", true, false))
+		}
+	}
+	if !un && z.th == nil {
+		z.restyled()
+	}
+}
+
+// eachEnv calls f with the page's scripts, and its frames'.
+func (z *Zero) eachEnv(f func(*scriptEnv)) {
+	if z.js != nil {
+		f(z.js)
+	}
+	for _, fr := range z.childFrames() {
+		fr.child.eachEnv(f)
+	}
+}
+
+// isHidden is document.hidden.
+func (e *scriptEnv) isHidden() bool { return e.left || e.z.top().unseen }
+
+// heard says the page makes a sound, or has a call on: its timers aren't
+// held back.
+func (e *scriptEnv) heard() bool {
+	if len(e.rtc.pcs) > 0 || len(e.audio.ctxs) > 0 {
+		return true
+	}
+	for _, p := range e.media {
+		if p.heard() {
+			return true
+		}
+	}
+	return false
+}
+
+// timerWait is how long t, due at t.due, waits: longer than till then on
+// a page that isn't seen.
+func (e *scriptEnv) timerWait(t *jsTimer, now time.Time) (d time.Duration, held bool) {
+	d = max(t.due.Sub(now), 0)
+	z := e.z.top()
+	if !z.unseen || e.loading() {
+		return d, false
+	}
+	loud := false
+	z.eachEnv(func(e *scriptEnv) { loud = loud || e.heard() })
+	if loud {
+		z.heardAt = now
+	}
+	if now.Sub(z.heardAt) < soundTail {
+		return d, false
+	}
+	every := hiddenTimers
+	if t.nest >= longNest && now.Sub(z.unseenAt) > hiddenLong {
+		every = longTimers
+	}
+	// (all at once, so that the page wakes once for them)
+	since := t.due.Sub(z.unseenAt)
+	at := z.unseenAt.Add((since + every - 1) / every * every)
+	return max(at.Sub(now), 0), true
+}
+
+// wakeTimers has the timers held back while the page wasn't seen run
+// when they're due.
+func (e *scriptEnv) wakeTimers() {
+	now := time.Now()
+	for _, t := range e.timers {
+		if t.held && !t.gone && t.t != nil && t.t.Stop() {
+			e.waitTimer(t, now)
+		}
+	}
+}
+
+// setUnseen has a video's pictures left alone while they aren't seen.
+func (p *mediaPlayer) setUnseen(un bool) {
+	p.mu.Lock()
+	p.unseen = un
+	p.cond.Broadcast()
+	p.mu.Unlock()
+}
+
+// heard says it's playing with sound.
+func (p *mediaPlayer) heard() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.playing && p.vol > 0 && !p.audioOff
+}

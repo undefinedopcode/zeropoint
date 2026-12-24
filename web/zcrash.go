@@ -35,7 +35,7 @@ func (z *Zero) crashed(x any, rest []threadPost) {
 	}
 	z.mu.Unlock()
 	if z.js != nil {
-		z.js.hidden = true // (it isn't told it's going)
+		z.js.left = true // (it isn't told it's going)
 	}
 	if th.crashes > 1 {
 		// (leaving the page did it: it's dropped as it is)

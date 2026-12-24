@@ -79,7 +79,7 @@ func (e *scriptEnv) sendBeacon(c js.Call) js.Value {
 	page, z := origin(e.d.url), e.z
 	cross := origin(u) != page
 	r := &Request{URL: u, Method: http.MethodPost, Header: h, Body: bytes.NewReader(body), Referrer: e.d.url, ReferrerPolicy: z.docPolicy(),
-		Mode: "no-cors", by: "beacon", life: e.ctx, NoSW: e.hidden}
+		Mode: "no-cors", by: "beacon", life: e.ctx, NoSW: e.left}
 	if e.goingPolicy != nil {
 		r.ReferrerPolicy = *e.goingPolicy
 	}

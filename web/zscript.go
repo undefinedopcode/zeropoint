@@ -82,7 +82,7 @@ type scriptEnv struct {
 	beaconBody         callable                      // the prelude's: a beacon's body and its type
 	beacons            atomic.Int64                  // bytes of beacons on their way
 	goingPolicy        *string                       // its referrer policy, once a navigation's begun
-	hidden, leaving    bool                          // told it's hidden, as it goes; being told beforeunload
+	left, leaving      bool                          // told it's hidden, as it goes; being told beforeunload
 	guests             []*scriptEnv                  // other windows' runtimes listening at its nodes
 	writeBufs          map[*dom.Document]*dom.Writer // document.write's, for the documents open (other windows')
 	vm                 *js.Runtime
@@ -176,6 +176,7 @@ type scriptEnv struct {
 	types     map[string]int // listeners by event type (to skip dispatching)
 	timers    map[int]*jsTimer
 	timerID   int
+	timerNest int // how many timers deep what runs was set
 	rafs      []rafCall
 	events    eventTiming
 	longFn    js.Value    // told of long tasks
@@ -379,6 +380,8 @@ type jsTimer struct {
 	due      time.Time
 	gone     bool
 	id       int
+	nest     int  // how many timers deep it was set
+	held     bool // it waits longer than it said: the page isn't seen
 }
 
 type rafCall struct {
@@ -1482,14 +1485,19 @@ func (e *scriptEnv) resolveFor(n *dom.Node, s string) string {
 
 // ------------------------------------------------------------- timers --
 
+// clampNest is how deep timers that set each other are before they wait
+// 4 ms at least, as in browsers: a page that goes on by setTimeout(f, 0)
+// leaves time for its frames.
+const clampNest = 5
+
 func (e *scriptEnv) setTimer(fn js.Value, ms float64, args []js.Value, repeat bool) int {
 	e.timerID++
 	id := e.timerID
 	d := time.Duration(max(ms, 0) * float64(time.Millisecond))
-	if repeat {
+	if repeat || e.timerNest >= clampNest {
 		d = max(d, 4*time.Millisecond)
 	}
-	t := &jsTimer{fn: fn, args: args, interval: d, repeat: repeat, id: id}
+	t := &jsTimer{fn: fn, args: args, interval: d, repeat: repeat, id: id, nest: e.timerNest + 1}
 	if s, ok := fn.Export().(string); ok {
 		t.refused = e.cspEvalOK(s) != nil
 	}
@@ -1503,14 +1511,24 @@ func (e *scriptEnv) setTimer(fn js.Value, ms float64, args []js.Value, repeat bo
 // set first (timers fire from their own goroutines, in no order of
 // their own; browsers run two set for the same time in the order set).
 func (e *scriptEnv) arm(id int, t *jsTimer) {
-	t.due = time.Now().Add(t.interval)
-	if t.interval <= 0 { // due now: queued now, not by a goroutine after the frame's tasks
-		e.post(func() { e.runNow(t) })
-		return
+	now := time.Now()
+	t.due = now.Add(t.interval)
+	e.waitTimer(t, now)
+}
+
+// waitTimer has t run when it's due (later, on a page that isn't seen).
+func (e *scriptEnv) waitTimer(t *jsTimer, now time.Time) {
+	d, held := e.timerWait(t, now)
+	t.held = held
+	run := func() { e.runTimer(e.nextTimer()) }
+	if t.interval <= 0 {
+		run = func() { e.runNow(t) }
+		if !held { // due now: queued now, not by a goroutine after the frame's tasks
+			e.post(run)
+			return
+		}
 	}
-	t.t = time.AfterFunc(t.interval, func() {
-		e.post(func() { e.runTimer(e.nextTimer()) })
-	})
+	t.t = time.AfterFunc(d, func() { e.post(run) })
 }
 
 // runNow runs t, a timer that didn't wait, in the task queued as it was
@@ -1553,6 +1571,8 @@ func (e *scriptEnv) runTimer(t *jsTimer) {
 		t.gone = true
 		delete(e.timers, t.id)
 	}
+	was := e.timerNest
+	e.timerNest = t.nest
 	if s, ok := t.fn.Export().(string); ok {
 		if !t.refused {
 			e.run("a timer", s)
@@ -1560,7 +1580,9 @@ func (e *scriptEnv) runTimer(t *jsTimer) {
 	} else {
 		e.call(t.fn, js.Undefined, t.args...)
 	}
+	e.timerNest = was
 	if t.repeat && !t.gone {
+		t.nest++
 		e.arm(t.id, t)
 	}
 }

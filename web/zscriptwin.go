@@ -939,9 +939,9 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		}
 		return "CSS1Compat"
 	}, nil)
-	e.acc(doc, "hidden", func(*dom.Node) any { return e.hidden }, nil)
+	e.acc(doc, "hidden", func(*dom.Node) any { return e.isHidden() }, nil)
 	e.acc(doc, "visibilityState", func(*dom.Node) any {
-		if e.hidden {
+		if e.isHidden() {
 			return "hidden"
 		}
 		return "visible"

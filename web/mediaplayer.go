@@ -102,6 +102,7 @@ type mediaPlayer struct {
 	// nothing's decoded, buffered or sought; liveHeld is the picture
 	// it's showing.
 	live     *liveFeed
+	unseen   bool // the page isn't: its pictures aren't decoded
 	liveHeld *videoFrame
 }
 
@@ -801,8 +802,14 @@ func (p *mediaPlayer) decodeVideo(v media.Video, gen0 int, from float64) {
 	}
 	for {
 		p.mu.Lock()
-		for !p.closed && gen0 == p.vidGen && math.IsNaN(from) && p.vSeekDid == p.seekGen && (p.vEOS || p.framesAhead() >= 3) {
+		held := false
+		for !p.closed && gen0 == p.vidGen && math.IsNaN(from) && p.vSeekDid == p.seekGen &&
+			(p.vEOS || p.framesAhead() >= 3 || p.unseen && len(p.frames) > 0) {
+			held = held || p.unseen
 			p.cond.Wait()
+		}
+		if n := len(p.frames); held && n > 0 && !p.vEOS && math.IsNaN(from) && p.now > p.frames[n-1].t {
+			from = p.now // (seen again: on from where the sound is)
 		}
 		if p.closed || gen0 != p.vidGen {
 			p.mu.Unlock()

@@ -151,12 +151,15 @@ func (z *Zero) scriptsFor(d *zeroDoc) {
 // (No unload: Chrome's stopped sending it.)
 func (z *Zero) leavePage() {
 	e := z.js
-	if e == nil || e.hidden || e.closed {
+	if e == nil || e.left || e.closed {
 		return
 	}
 	e.fire(windowKey{}, transitionEvent("pagehide"))
-	e.hidden = true
-	e.fire(e.d.dom.Root, newEvent("visibilitychange", true, false))
+	was := e.isHidden()
+	e.left = true
+	if !was {
+		e.fire(e.d.dom.Root, newEvent("visibilitychange", true, false))
+	}
 }
 
 // goingFrom keeps the page's referrer policy for what it sends as it
