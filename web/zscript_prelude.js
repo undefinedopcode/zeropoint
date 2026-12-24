@@ -4336,6 +4336,7 @@
     return o;
   }
   if (host.excMaker) host.excMaker(exception);
+  host.bareException = exception;
   function excOf(o) { var x = excs.get(o); if (!x) throw new TypeError("Illegal invocation"); return x; }
   DOMException.prototype = Object.create(Error.prototype, { constructor: { value: DOMException, writable: true, configurable: true } });
   Object.defineProperty(DOMException.prototype, "name", { get: function name() { return excOf(this).name; }, enumerable: true, configurable: true });

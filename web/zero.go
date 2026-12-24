@@ -114,7 +114,7 @@ type Zero struct {
 	imgGen          int // counts images arriving: they change the layout
 	// paintGen counts what changes the picture but not the layout
 	// (images arriving); animating says an animated image was painted, at
-	// now, since animStart.
+	// now.
 	paintGen  int
 	animating bool
 	// A meta refresh: where to, when, and whether it's a redirect.
@@ -122,7 +122,6 @@ type Zero struct {
 	refreshAt    time.Time
 	refreshQuick bool
 	now          time.Time
-	animStart    time.Time
 
 	placed placement // where the view is (Place)
 
@@ -1228,9 +1227,6 @@ func (z *Zero) paint(p *zp.Painter) {
 		return
 	}
 	z.now, z.animating = p.Now(), false
-	if z.animStart.IsZero() {
-		z.animStart = z.now
-	}
 	z.mu.Lock()
 	z.page.Theme = z.theme
 	z.mu.Unlock()

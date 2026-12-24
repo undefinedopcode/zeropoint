@@ -14,6 +14,10 @@ import (
 // it has a frame).
 func VideoURL(n *dom.Node) string { return fmt.Sprintf("video:%p", n) }
 
+// AsIs starts the URL of an image that's shown as it is in its file
+// (image-orientation: none), not turned as its EXIF says.
+const AsIs = "asis:"
+
 // IsVideoURL says whether u is a video's.
 func IsVideoURL(u string) bool { return strings.HasPrefix(u, "video:") }
 

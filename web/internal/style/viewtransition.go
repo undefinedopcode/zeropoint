@@ -59,4 +59,12 @@ func init() {
 		return "", false
 	})
 	props["interpolate-size"].inherited = true
+	strProp("image-orientation", "from-image", func(s *Style) *string { return &s.ImageOrientation }, func(v []css.Token) (string, bool) {
+		switch k := kw(css.TrimWS(v)); k {
+		case "from-image", "none":
+			return k, true
+		}
+		return "", false
+	})
+	props["image-orientation"].inherited = true
 }

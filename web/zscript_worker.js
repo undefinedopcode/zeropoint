@@ -28,6 +28,7 @@
     "WritableStreamDefaultController", "WritableStreamDefaultWriter", "XMLHttpRequest", "XMLHttpRequestEventTarget",
     "XMLHttpRequestUpload",
     "AudioData", "AudioDecoder", "AudioEncoder", "OffscreenCanvas", "OffscreenCanvasRenderingContext2D", "EncodedAudioChunk", "EncodedVideoChunk", "VideoColorSpace", "VideoDecoder", "VideoEncoder", "VideoFrame",
+    "ImageDecoder", "ImageTrack", "ImageTrackList",
     "ImageBitmap", "createImageBitmap", "FontFace", "FontFaceSet", "FontFaceSetLoadEvent", "Notification", "StorageManager", "FileSystemHandle", "FileSystemFileHandle", "FileSystemDirectoryHandle", "FileSystemWritableFileStream", "FileSystemSyncAccessHandle", "LockManager", "Lock", "NetworkInformation", "caches", "CacheStorage", "Cache",
     "NavigatorUAData", "PerformanceObserverEntryList", "TextMetrics", "CanvasGradient", "CanvasPattern", "ImageBitmapRenderingContext", "Path2D",
     "SecurityPolicyViolationEvent", "ReportingObserver", "TrustedHTML", "TrustedScript", "TrustedScriptURL", "TrustedTypePolicy",

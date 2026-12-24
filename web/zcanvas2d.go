@@ -533,6 +533,11 @@ func (e *scriptEnv) setupContext2D(fname func(js.Value, string) js.Value, argErr
 		if !ok {
 			return js.Undefined
 		}
+		if r := frameOf(c.Arg(0)); r != nil && (r.rotation != 0 || r.flip) {
+			if cs := style.Of(ce.n); cs != nil && cs.ImageOrientation == "none" {
+				img = r.unturned()
+			}
+		}
 		if len(img.Pix) > 0 && len(ce.bmp.Pix) > 0 && &img.Pix[0] == &ce.bmp.Pix[0] {
 			img.Pix = append([]byte(nil), img.Pix...) // drawing a canvas onto itself
 		}

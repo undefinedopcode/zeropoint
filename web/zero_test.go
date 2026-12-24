@@ -247,10 +247,10 @@ func TestZeroSVGAndAnimatedImages(t *testing.T) {
 		t.Errorf("painting's view of it: %v %v", w, ok)
 	}
 	// The frame shown is the one for the time since animation started.
-	z.animStart = time.Unix(100, 0)
-	z.now = z.animStart.Add(50 * time.Millisecond)
+	start := time.Unix(100, 0)
+	z.now = start
 	first := z.painted("https://e.com/a.gif", 4, 3)
-	z.now = z.animStart.Add(200 * time.Millisecond)
+	z.now = start.Add(150 * time.Millisecond)
 	second := z.painted("https://e.com/a.gif", 4, 3)
 	if first == nil || second == nil || first == second || !z.animating {
 		t.Errorf("animated GIF frames: %p %p animating %v", first, second, z.animating)

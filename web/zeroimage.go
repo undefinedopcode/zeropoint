@@ -1,11 +1,8 @@
 package web
 
 import (
-	"bytes"
 	"context"
 	"image"
-	"image/draw"
-	"image/gif"
 	"io"
 	"net/http"
 	"net/url"
@@ -14,10 +11,11 @@ import (
 
 	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
+	"github.com/undefinedopcode/zeropoint/web/internal/pics"
 	"github.com/undefinedopcode/zeropoint/web/internal/svg"
 )
 
-// zeroImage is an image a page shows: a bitmap (or an animated GIF's
+// zeroImage is an image a page shows: a bitmap (or an animation's
 // frames), or an SVG drawn at the sizes it's shown at.
 type zeroImage struct {
 	w, h int
@@ -37,6 +35,10 @@ type zeroImage struct {
 	frames []*zp.ImageData
 	delays []time.Duration
 	total  time.Duration
+	// plays is how many times the frames are shown (0: for ever), since
+	// start: when it was first painted.
+	plays int
+	start time.Time
 
 	svg   *svg.Doc
 	sized []sizedImage // the latest sizes it was drawn at
@@ -50,6 +52,8 @@ type zeroImage struct {
 	waiters []func(w, h int, ok bool)
 	// used is the frame (z.frames0) it was last asked for in.
 	used uint64
+	// orient is how it was turned to be shown (EXIF's: 0 or 1, not).
+	orient int
 	// waiting: an SVG's drawn without an image of its that hadn't
 	// arrived, when z.imagesDone was waitedAt; drawn again once more have.
 	waiting  bool
@@ -135,6 +139,54 @@ func (z *Zero) sizeless(u string) bool {
 	defer z.mu.Unlock()
 	im := z.images[u]
 	return im != nil && im.done && im.sizeless
+}
+
+// asIsImage has im be the image at u, once it's come, not turned as its
+// EXIF says (z.mu held). One from another origin is as it's always
+// shown: it isn't said that it's turned.
+func (z *Zero) asIsImage(im *zeroImage, u string) {
+	page := z.pageURL()
+	take := func(of *zeroImage) {
+		used, asked, waiters := im.used, im.layout, im.waiters
+		*im = *of
+		im.used, im.layout, im.waiters, im.sized = used, asked, waiters, nil
+		if of.data != nil && of.orient > 1 && (of.from == nil || page == nil || sameOrigin(of.from, page)) {
+			w, h, pix := of.data.Pixels()
+			w, h, pix = unturn(w, h, pix, of.orient)
+			im.data, im.w, im.h = zp.NewImageRGBA(w, h, pix), w, h
+		}
+	}
+	of := z.images[u]
+	if of == nil {
+		of = z.newImage(u)
+	}
+	if of.done {
+		take(of)
+		return
+	}
+	of.waiters = append(of.waiters, func(int, int, bool) {
+		z.mu.Lock()
+		defer z.mu.Unlock()
+		take(of)
+		if im.layout {
+			z.imgGen++
+		}
+		z.paintGen++
+		z.notify()
+	})
+}
+
+// unturn is w×h RGBA pixels turned as an orientation says, as they were
+// before.
+func unturn(w, h int, pix []byte, orient int) (int, int, []byte) {
+	switch orient {
+	case 6:
+		orient = 8
+	case 8:
+		orient = 6
+	}
+	m := pics.NRGBA(pics.Turn(&image.NRGBA{Pix: pix, Stride: 4 * w, Rect: image.Rect(0, 0, w, h)}, orient))
+	return m.Rect.Dx(), m.Rect.Dy(), m.Pix
 }
 
 // natural is the image at u's natural size, if it's loaded.
@@ -231,19 +283,14 @@ func (z *Zero) fetchImage(s string, im *zeroImage, ref *url.URL) {
 		finish(func() { im.setSVG(doc, z.svgShape, z.svgPictures(im, false)) })
 		return
 	}
-	if g, err := gif.DecodeAll(bytes.NewReader(data)); err == nil && len(g.Image) > 1 {
-		frames, delays := gifFrames(g)
+	if frames, delays, plays := animation(data); len(frames) > 1 {
 		finish(func() {
-			im.frames, im.delays = frames, delays
+			im.frames, im.delays, im.plays = frames, delays, plays
 			for _, d := range delays {
 				im.total += d
 			}
 			im.data = frames[0]
-			im.w, im.h = g.Config.Width, g.Config.Height
-			if im.w == 0 || im.h == 0 {
-				b := g.Image[0].Bounds()
-				im.w, im.h = b.Dx(), b.Dy()
-			}
+			im.w, im.h = frames[0].Size()
 		})
 		return
 	}
@@ -255,6 +302,7 @@ func (z *Zero) fetchImage(s string, im *zeroImage, ref *url.URL) {
 	finish(func() {
 		b := img.Bounds()
 		im.data = zp.NewImage(img)
+		im.orient = pics.Orientation(data)
 		im.w, im.h = b.Dx(), b.Dy()
 	})
 }
@@ -275,47 +323,50 @@ func isSVG(ctype, path string, data []byte) bool {
 		strings.Contains(string(data[:min(len(data), 4096)]), "<svg")
 }
 
-// gifFrames composes an animated GIF's frames (each drawn over the last
-// as its disposal says) and their delays.
-func gifFrames(g *gif.GIF) ([]*zp.ImageData, []time.Duration) {
-	w, h := g.Config.Width, g.Config.Height
-	if w == 0 || h == 0 {
-		b := g.Image[0].Bounds()
-		w, h = b.Max.X, b.Max.Y
+// maxAnimation bounds an animation's frames, in pixels: one with more is
+// shown still.
+const maxAnimation = 1 << 27
+
+// animation is an animated GIF, PNG, WebP or AVIF's frames, as they're
+// shown, how long each is, and how many times they're played (0: for
+// ever). None: it isn't one, or it can't be read.
+func animation(data []byte) (frames []*zp.ImageData, delays []time.Duration, plays int) {
+	kind := pics.Sniff(data)
+	switch kind {
+	case "gif", "png", "webp", "avif":
+	default:
+		return nil, nil, 0
 	}
-	canvas := image.NewRGBA(image.Rect(0, 0, w, h))
-	var frames []*zp.ImageData
-	var delays []time.Duration
-	for i, fr := range g.Image {
-		var prev *image.RGBA
-		disposal := byte(0)
-		if i < len(g.Disposal) {
-			disposal = g.Disposal[i]
+	f, err := pics.Parse(kind, data, true)
+	if err != nil {
+		return nil, nil, 0
+	}
+	t := f.Tracks[f.Prefer]
+	if !t.Animated || len(t.Frames) < 2 {
+		return nil, nil, 0
+	}
+	profile := parseICC(iccOf(data, kind))
+	for i, d := range t.Frames {
+		p, err := f.Decode(f.Prefer, i, false, false)
+		if err != nil {
+			break // (as far as it goes)
 		}
-		if disposal == gif.DisposalPrevious {
-			prev = image.NewRGBA(canvas.Bounds())
-			copy(prev.Pix, canvas.Pix)
+		img := p.Img
+		b := img.Rect
+		if b.Dx()*b.Dy()*len(t.Frames) > maxAnimation {
+			return nil, nil, 0
 		}
-		draw.Draw(canvas, fr.Bounds(), fr, fr.Bounds().Min, draw.Over)
-		snap := image.NewRGBA(canvas.Bounds())
-		copy(snap.Pix, canvas.Pix)
-		frames = append(frames, zp.NewImage(snap))
-		d := time.Duration(0)
-		if i < len(g.Delay) {
-			d = time.Duration(g.Delay[i]) * 10 * time.Millisecond
+		if profile != nil && !profile.plain() {
+			frames = append(frames, zp.NewImage(profile.toSRGB(img)))
+		} else {
+			frames = append(frames, zp.NewImage(img))
 		}
-		if d < 20*time.Millisecond {
+		if d <= 10*time.Millisecond {
 			d = 100 * time.Millisecond // as browsers treat 0 and 1
 		}
 		delays = append(delays, d)
-		switch disposal {
-		case gif.DisposalBackground:
-			draw.Draw(canvas, fr.Bounds(), image.Transparent, image.Point{}, draw.Src)
-		case gif.DisposalPrevious:
-			copy(canvas.Pix, prev.Pix)
-		}
 	}
-	return frames, delays
+	return frames, delays, t.Repeat + 1
 }
 
 // painted is an image's pixels for painting at about w×h device pixels
@@ -358,8 +409,15 @@ func (z *Zero) painted(u string, w, h int) *zp.ImageData {
 		}
 		return d
 	case len(im.frames) > 0:
+		if im.start.IsZero() {
+			im.start = z.now
+		}
+		t := z.now.Sub(im.start)
+		if im.plays > 0 && t >= time.Duration(im.plays)*im.total {
+			return im.frames[len(im.frames)-1] // (it's done)
+		}
 		z.animating = true
-		t := time.Duration(z.now.Sub(z.animStart)) % im.total
+		t %= im.total
 		for i, d := range im.delays {
 			if t < d {
 				return im.frames[i]

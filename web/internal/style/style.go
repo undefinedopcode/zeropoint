@@ -33,6 +33,9 @@ type Inherited struct {
 	TextOrientation string
 	// InterpolateSize is interpolate-size ("": numeric-only).
 	InterpolateSize string
+	// ImageOrientation is image-orientation ("": from-image; "none": a
+	// photo isn't turned as its EXIF says).
+	ImageOrientation string
 	// Zoom is the effective zoom (its own zoom times its parent's; 0 is
 	// 1): lengths in absolute units and images' natural sizes are
 	// multiplied by it.

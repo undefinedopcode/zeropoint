@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/svg"
 )
 
@@ -28,6 +29,10 @@ func (z *Zero) newImage(u string) *zeroImage {
 	z.images[u] = im
 	if strings.HasPrefix(u, pdfScheme) {
 		z.pdfImage(im, u)
+		return im
+	}
+	if of, ok := strings.CutPrefix(u, layout.AsIs); ok {
+		z.asIsImage(im, of)
 		return im
 	}
 	if !isDataSVG(u) {

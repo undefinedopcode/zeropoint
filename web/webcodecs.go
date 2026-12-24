@@ -32,6 +32,7 @@ type codecState struct {
 	adecs   map[int]*audioWorker
 	encs    map[int]*encWorker
 	snaps   map[int]*encSnap
+	imgs    map[int]*imageWorker
 }
 
 // ------------------------------------------------------------ frames --
@@ -44,7 +45,7 @@ type vframe struct {
 	planes  [][]byte
 	foreign bool // (from another origin's image)
 	// how YUV converts to RGB
-	matrix    string // "bt709", "bt470bg", "smpte170m", "bt2020-ncl"
+	matrix    string // "bt709", "bt470bg", "smpte170m", "bt2020-ncl" (or "rgb": the planes are G, B and R)
 	fullRange bool
 }
 
@@ -183,6 +184,22 @@ func (f *vframe) rgba(x, y, w, h int) []byte {
 	}
 	kg := 1 - kr - kb
 	nv12 := f.format == "NV12"
+	if f.matrix == "rgb" && !nv12 {
+		for r := range h {
+			for i := range w {
+				d := out[(r*w+i)*4:]
+				for k, pl := range [3]int{2, 0, 1} {
+					v := f.sample(pl, 0, x+i, y+r, ps, shift)
+					if !f.fullRange {
+						v = max(0, min(255, (v-16)*255/219))
+					}
+					d[k] = byte(v)
+				}
+				d[3] = 255
+			}
+		}
+		return out
+	}
 	alpha := len(ps) == 4
 	for r := range h {
 		for i := range w {
@@ -258,6 +275,15 @@ func (r *frameRef) image() canvas2d.Image {
 	img := canvas2d.Image{W: out.W, H: out.H, Pix: out.Pix}
 	r.img = &img
 	return img
+}
+
+// unturned is r as image gives it, but not rotated or flipped.
+func (r *frameRef) unturned() canvas2d.Image {
+	u := &frameRef{f: r.f, vx: r.vx, vy: r.vy, vw: r.vw, vh: r.vh, dw: r.dw, dh: r.dh}
+	if r.rotation == 90 || r.rotation == 270 {
+		u.dw, u.dh = r.dh, r.dw
+	}
+	return u.image()
 }
 
 // newFrame keeps f for a VideoFrame object to take (frameBind): its id.
@@ -432,6 +458,9 @@ func (e *scriptEnv) codecOp(op string, a audioArgs) any {
 		return nil
 	}
 	if v, ok := e.encOp(op, a); ok {
+		return v
+	}
+	if v, ok := e.imageOp(op, a); ok {
 		return v
 	}
 	return &audioErr{"NotSupportedError", "No such operation: " + op}
@@ -624,9 +653,13 @@ func (w *audioWorker) flush(id int) {
 // dropCodecs stops a page's decoders (it's going).
 func (e *scriptEnv) dropCodecs() {
 	e.codecs.mu.Lock()
-	vs, as, es := e.codecs.vdecs, e.codecs.adecs, e.codecs.encs
+	vs, as, es, is := e.codecs.vdecs, e.codecs.adecs, e.codecs.encs, e.codecs.imgs
+	e.codecs.imgs = nil
 	e.codecs.vdecs, e.codecs.adecs, e.codecs.pending, e.codecs.encs, e.codecs.snaps = nil, nil, nil, nil, nil
 	e.codecs.mu.Unlock()
+	for _, w := range is {
+		close(w.jobs)
+	}
 	for _, w := range es {
 		close(w.jobs)
 	}

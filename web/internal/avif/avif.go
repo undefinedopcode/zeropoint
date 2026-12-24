@@ -1,7 +1,7 @@
 // Package avif decodes AVIF and HEIC still images (HEIF's, with AV1 or
 // H.265 pictures): the primary item (a picture, or a grid of them), its
 // alpha plane, and its rotation and mirroring, as NRGBA. Image
-// sequences show their primary item.
+// sequences show their primary item (ParseSequence has their frames).
 package avif
 
 import (
@@ -11,8 +11,6 @@ import (
 	"io"
 
 	"github.com/go-avkit/av1"
-	"github.com/go-avkit/av1/header"
-	"github.com/go-avkit/av1/obu"
 	"github.com/undefinedopcode/zeropoint/web/internal/heif"
 )
 
@@ -99,15 +97,7 @@ func DecodeBytes(data []byte) (img image.Image, err error) {
 		if err != nil || ap.w != pic.w || ap.h != pic.h {
 			break // (no alpha, rather than no picture)
 		}
-		for y := range ap.h {
-			for x := range ap.w {
-				v := ap.y[y*ap.w+x]
-				if !ap.full { // (limited range alpha)
-					v = byte(max(0, min(255, (int(v)-16)*255/219)))
-				}
-				out.Pix[y*out.Stride+4*x+3] = v
-			}
-		}
+		ap.alphaTo(out)
 		break
 	}
 	// (cropped to its clean aperture, then turned and mirrored)
@@ -218,11 +208,15 @@ func av01(f *heif.File, it *heif.Item) (p *plane, err error) {
 	if len(pics) == 0 {
 		return nil, errors.New("avif: no picture")
 	}
-	pic := pics[len(pics)-1]
+	return planeOf(pics[len(pics)-1], matrix, full)
+}
+
+// planeOf is a decoded AV1 picture.
+func planeOf(pic av1.Picture, matrix int, full bool) (*plane, error) {
 	if pic.Width*pic.Height > maxPixels || pic.Width <= 0 || pic.Height <= 0 {
 		return nil, heif.ErrFormat
 	}
-	p = &plane{w: pic.Width, h: pic.Height, subX: pic.SubX, subY: pic.SubY, mono: pic.NumPlanes < 3, matrix: matrix, full: full}
+	p := &plane{w: pic.Width, h: pic.Height, subX: pic.SubX, subY: pic.SubY, mono: pic.NumPlanes < 3, matrix: matrix, full: full}
 	shift := uint(pic.BitDepth - 8)
 	px := func(v uint16) byte {
 		if shift > 0 {
@@ -249,20 +243,24 @@ func av01(f *heif.File, it *heif.Item) (p *plane, err error) {
 	return p, nil
 }
 
+// alphaTo makes p, an alpha plane, img's alpha.
+func (p *plane) alphaTo(img *image.NRGBA) {
+	for y := range p.h {
+		for x := range p.w {
+			v := p.y[y*p.w+x]
+			if !p.full { // (limited range alpha)
+				v = byte(max(0, min(255, (int(v)-16)*255/219)))
+			}
+			img.Pix[y*img.Stride+4*x+3] = v
+		}
+	}
+}
+
 // seqColor is the sequence header's matrix and range (BT.601 limited,
 // if none).
 func seqColor(data []byte) (int, bool) {
-	units, err := obu.ParseSection5(data, obu.Limits{})
-	if err == nil {
-		for _, u := range units {
-			if u.Type != obu.TypeSequenceHeader {
-				continue
-			}
-			var hd header.Decoder
-			if res, err := hd.Decode(u); err == nil && res.Seq != nil {
-				return int(res.Seq.Color.MatrixCoefficients), res.Seq.Color.ColorRange
-			}
-		}
+	if s := sequence(data); s != nil {
+		return int(s.Color.MatrixCoefficients), s.Color.ColorRange
 	}
 	return 6, false
 }

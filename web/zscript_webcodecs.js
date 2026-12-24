@@ -1,5 +1,5 @@
 // WebCodecs (https://w3c.github.io/webcodecs/): the decoders and
-// encoders, VideoFrame and AudioData, the encoded chunks and
+// encoders, ImageDecoder, VideoFrame and AudioData, the encoded chunks and
 // VideoColorSpace; and OffscreenCanvas, which is drawn to make frames. A VideoFrame's pixels are the engine's (web/
 // webcodecs.go), reached through webcodec(op, ...args): this side has its
 // metadata. Decoders decode on the engine's side; what they give comes
@@ -162,7 +162,7 @@
   });
   def(CS, "toJSON", function toJSON() {
     var s = st(this, "cs");
-    return { primaries: s.primaries, transfer: s.transfer, matrix: s.matrix, fullRange: s.fullRange };
+    return { fullRange: s.fullRange, matrix: s.matrix, primaries: s.primaries, transfer: s.transfer };
   });
   function colorSpace(o) { return new VideoColorSpace(o || {}); }
   var srgb = { primaries: "bt709", transfer: "iec61966-2-1", matrix: "rgb", fullRange: true };
@@ -1256,8 +1256,299 @@
   var VideoDecoder = decoderClass("VideoDecoder", "v");
   var AudioDecoder = decoderClass("AudioDecoder", "a");
 
+  // ----------------------------------------------------- ImageDecoder --
+  // The engine's side reads the file as it comes ("imeta" tells its
+  // tracks) and decodes a frame at a time ("iframe"): decodes are done in
+  // the order they're asked for, each once its frame's come.
+  var RS = g.ReadableStream, imageDecoders = new Map(), imageReq = 0;
+  var streamLocked = RS && Object.getOwnPropertyDescriptor(RS.prototype, "locked").get;
+  var getReader = RS && RS.prototype.getReader;
+  var readerRead = RS && g.ReadableStreamDefaultReader.prototype.read;
+  var readerCancel = RS && g.ReadableStreamDefaultReader.prototype.cancel;
+  var then = Promise.prototype.then;
+  // (their messages say what's wrong, not what failed)
+  function bare(name, msg) { return host.bareException(msg, name); }
+  function bareRange(msg) {
+    var x = new RangeError(msg);
+    var was = x.message;
+    x.message = msg;
+    if (typeof x.stack === "string") x.stack = x.stack.replace(was, function () { return msg; });
+    return x;
+  }
+  function illegal(name) { return function () { throw new TypeError("Failed to construct '" + name + "': Illegal constructor"); }; }
+  // (a promise whose rejection's no error of the page's)
+  function deferred() {
+    var d = {};
+    d.promise = new Promise(function (a, b) { d.resolve = a; d.reject = b; });
+    then.call(d.promise, undefined, function () {});
+    return d;
+  }
+  var ImageTrack = illegal("ImageTrack"), ImageTrackList = illegal("ImageTrackList");
+
+  function ImageDecoder(init) {
+    needNew(new.target, "ImageDecoder");
+    var fail = "Failed to construct 'ImageDecoder': ";
+    if (arguments.length < 1) throw new TypeError(fail + "1 argument required, but only 0 present.");
+    if (init !== null && init !== undefined && typeof init !== "object" && typeof init !== "function") throw new TypeError(fail + "The provided value is not of type 'ImageDecoderInit'.");
+    var o = init || {};
+    function member(k) { return fail + "Failed to read the '" + k + "' property from 'ImageDecoderInit': "; }
+    var csc = o.colorSpaceConversion;
+    if (csc !== undefined && (csc = String(csc)) !== "none" && csc !== "default") throw new TypeError(member("colorSpaceConversion") + "The provided value '" + csc + "' is not a valid enum value of type ColorSpaceConversion.");
+    var data = o.data;
+    if (data === undefined) throw new TypeError(member("data") + "Required member is undefined.");
+    var stream = RS && data instanceof RS;
+    var buffer = data instanceof AB || g.SharedArrayBuffer && data instanceof g.SharedArrayBuffer || AB.isView(data);
+    if (!stream && !buffer) throw new TypeError(member("data") + "The provided value is not of type '(ReadableStream or [AllowShared] ArrayBuffer or [AllowShared] ArrayBufferView)'.");
+    var dw = o.desiredWidth === undefined ? undefined : ulong(o.desiredWidth, "desiredWidth");
+    var dh = o.desiredHeight === undefined ? undefined : ulong(o.desiredHeight, "desiredHeight");
+    var prefer = o.preferAnimation === undefined ? "" : o.preferAnimation ? "yes" : "no";
+    var list = transferList(o);
+    if (o.type === undefined) throw new TypeError(member("type") + "Required member is undefined.");
+    var type = String(o.type).toLowerCase();
+    var b = buffer ? isDetached(AB.isView(data) ? data.buffer : data) ? new U8(0) : bytes(data, "data") : null;
+    if (stream && streamLocked.call(data)) throw new TypeError(fail + "ImageDecoder can only accept readable streams that are not yet locked to a reader");
+    if (b && b.length === 0) throw new TypeError(fail + "No image data provided");
+
+    var tracks = Object.create(ImageTrackList.prototype);
+    var s = this[$] = { imgdec: true, self: this, type: type, complete: false, closed: false, failed: null, id: 0, reader: null,
+      done: false, known: false, more: false, busy: null, pending: [], ready: deferred(), completed: deferred(), tracks: tracks };
+    tracks[$] = { imgtracks: true, dec: s, list: [], selected: -1 };
+    if (!call("isupports", type)) {
+      list.forEach(detach);
+      s.failed = bare("NotSupportedError", "The provided image type (" + type + ") is not supported");
+      s.ready.reject(s.failed);
+      return;
+    }
+    s.id = call("iopen", type, !stream, csc === "none", dw && dh ? dw : 0, dw && dh ? dh : 0, prefer);
+    imageDecoders.set(s.id, s);
+    if (b) {
+      s.complete = true;
+      s.completed.resolve(undefined);
+      call("idata", s.id, b.slice().buffer, true);
+      list.forEach(detach);
+      return;
+    }
+    list.forEach(detach);
+    s.reader = getReader.call(data);
+    pull(s);
+  }
+  iface("ImageDecoder", ImageDecoder);
+  iface("ImageTrackList", ImageTrackList);
+  iface("ImageTrack", ImageTrack);
+  var ID = ImageDecoder.prototype, TL = ImageTrackList.prototype, IT = ImageTrack.prototype;
+
+  function pull(s) {
+    then.call(readerRead.call(s.reader), function (r) {
+      if (s.closed) return;
+      if (r.done) {
+        call("idata", s.id, new AB(0), true);
+        return;
+      }
+      var v = r.value, b;
+      if (v instanceof AB || AB.isView(v)) b = bytes(v, "data").slice().buffer;
+      else {
+        var reader = s.reader;
+        broken(s);
+        then.call(readerCancel.call(reader), undefined, function () {});
+        return;
+      }
+      if (b.byteLength) call("idata", s.id, b, false);
+      pull(s);
+    }, function () { if (!s.closed) broken(s); });
+  }
+
+  // shut has s let go of all it has.
+  function shut(s) {
+    s.closed = true;
+    s.type = "";
+    s.busy = null;
+    var t = s.tracks[$];
+    for (var i = 0; i < t.list.length; i++) delete s.tracks[i];
+    t.list.forEach(function (x) { x[$].list = null; });
+    t.list = [];
+    t.selected = -1;
+    if (s.id) { imageDecoders.delete(s.id); call("iclose", s.id); s.id = 0; }
+  }
+  // broken ends s: its file can't be read, or a frame of it decoded.
+  function broken(s) {
+    var p = s.pending;
+    s.pending = [];
+    s.complete = true;
+    s.completed.resolve(undefined);
+    if (!s.known) s.ready.reject(bare("InvalidStateError", "Failed to retrieve track metadata."));
+    shut(s);
+    p.forEach(function (r) { r.reject(bare("EncodingError", "Failed to decode frame at index " + r.index)); });
+  }
+  function abortAll(s, why) {
+    var p = s.pending;
+    s.pending = [];
+    s.busy = null;
+    p.forEach(function (r) { r.reject(bare("AbortError", why)); });
+  }
+
+  // next has the first decode that's waiting done.
+  function next(s) {
+    if (s.closed || !s.known || s.busy) return;
+    while (s.pending.length) {
+      var r = s.pending[0], t = s.tracks[$];
+      if (t.selected < 0) {
+        s.pending.shift();
+        r.reject(bare("InvalidStateError", "No selected track."));
+        continue;
+      }
+      var tr = t.list[t.selected][$];
+      if (r.index >= tr.count) {
+        if (!s.done) return; // (it may come)
+        s.pending.shift();
+        r.reject(bareRange("The frame index provided (" + r.index + ") is outside the range [0, " + tr.count + ")."));
+        continue;
+      }
+      s.busy = r;
+      s.more = false;
+      call("iframe", s.id, r.id, t.selected, r.index, !r.whole);
+      return;
+    }
+  }
+
+  function imageMeta(s, m) {
+    var done = m[1];
+    s.more = true;
+    if (m[0] === "bad") { broken(s); return; }
+    if (done) { s.done = s.complete = true; s.completed.resolve(undefined); }
+    if (m[0] !== "ok") return;
+    var t = s.tracks[$];
+    for (var i = 0, k = 3; k < m.length; i++, k += 3) {
+      var x = t.list[i];
+      if (!x) {
+        x = Object.create(IT);
+        x[$] = { imgtrack: true, list: t, index: i, seen: i === m[2] };
+        t.list.push(x);
+        Object.defineProperty(s.tracks, i, { value: x, writable: false, enumerable: true, configurable: true });
+      }
+      var y = x[$];
+      y.animated = m[k]; y.count = m[k + 1]; y.repeat = m[k + 2];
+    }
+    if (!s.known) {
+      s.known = true;
+      t.selected = m[2];
+      s.ready.resolve(undefined);
+    }
+    next(s);
+  }
+
+  function imageFrame(s, m) {
+    var r = s && s.busy;
+    if (!r || r.id !== m[0]) { // (it's no longer wanted)
+      if (m[1] === "ok") call("fdrop", m[2]);
+      if (s) next(s);
+      return;
+    }
+    s.busy = null;
+    switch (m[1]) {
+      case "more":
+        if (s.more) next(s); // (some came meanwhile)
+        return;
+      case "bad":
+        broken(s);
+        return;
+      case "end":
+        s.pending.shift();
+        r.reject(bareRange("Unexpected end of image. Request for frame index " + r.index + " can't be satisfied."));
+        break;
+      case "ok": {
+        s.pending.shift();
+        var t = s.tracks[$];
+        if (t.selected >= 0) t.list[t.selected][$].seen = true;
+        var w = m[4], h = m[5], rot = m[13];
+        var f = bind(Object.create(VF), m[2], { format: m[3], cw: w, ch: h, vr: { x: 0, y: 0, width: w, height: h },
+          dw: rot % 180 ? h : w, dh: rot % 180 ? w : h, rotation: rot, flip: m[14], timestamp: m[7], duration: m[8] === undefined ? null : m[8],
+          cs: { primaries: m[9] || null, transfer: m[10] || null, matrix: m[11] || null, fullRange: m[9] || m[10] || m[11] ? m[12] : null }, metadata: {} });
+        r.resolve({ complete: m[6], image: f });
+      }
+    }
+    next(s);
+  }
+
+  ro(ID, "type", function () { return st(this, "imgdec").type; });
+  ro(ID, "complete", function () { return st(this, "imgdec").complete; });
+  ro(ID, "completed", function () { return st(this, "imgdec").completed.promise; });
+  ro(ID, "tracks", function () { return st(this, "imgdec").tracks; });
+  def(ID, "close", function close() {
+    var s = st(this, "imgdec");
+    if (s.closed) return;
+    var reader = s.reader;
+    var streaming = reader && !s.done;
+    abortAll(s, "Aborted by failure.");
+    s.ready.reject(bare("AbortError", "Aborted by failure."));
+    s.completed.reject(bare("AbortError", "Aborted by failure."));
+    s.complete = true;
+    shut(s);
+    if (streaming) then.call(readerCancel.call(reader), undefined, function () {});
+  });
+  def(ID, "decode", function decode(options) {
+    var s;
+    try {
+      s = st(this, "imgdec");
+      var fail = "Failed to execute 'decode' on 'ImageDecoder': ";
+      if (options !== undefined && options !== null && typeof options !== "object" && typeof options !== "function") throw new TypeError(fail + "The provided value is not of type 'ImageDecodeOptions'.");
+      var o = options || {};
+      var whole = o.completeFramesOnly === undefined ? true : !!o.completeFramesOnly;
+      var index = o.frameIndex === undefined ? 0 : +o.frameIndex;
+      if (!isFinite(index)) throw new TypeError(fail + "Failed to read the 'frameIndex' property from 'ImageDecodeOptions': Value is " + (index !== index ? "not a finite number." : "infinite."));
+      index = Math.trunc(index) + 0;
+      if (index < 0 || index > 4294967295) throw new TypeError(fail + "Failed to read the 'frameIndex' property from 'ImageDecodeOptions': Value is outside the 'unsigned long' value range.");
+      if (s.closed) throw bare("InvalidStateError", "The decoder has been closed.");
+      if (s.failed) throw s.failed;
+      if (s.known && s.tracks[$].selected < 0) throw bare("InvalidStateError", "No selected track.");
+    } catch (x) {
+      return Promise.reject(x);
+    }
+    return new Promise(function (resolve, reject) {
+      s.pending.push({ id: ++imageReq, index: index, whole: whole, resolve: resolve, reject: reject });
+      next(s);
+    });
+  });
+  def(ID, "reset", function reset() {
+    var s = st(this, "imgdec");
+    if (!s.closed) abortAll(s, "Aborted by reset.");
+  });
+  def(ImageDecoder, "isTypeSupported", function isTypeSupported(type) {
+    if (arguments.length < 1) return Promise.reject(new TypeError("Failed to execute 'isTypeSupported' on 'ImageDecoder': 1 argument required, but only 0 present."));
+    try { return Promise.resolve(call("isupports", String(type).toLowerCase())); } catch (x) { return Promise.reject(x); }
+  });
+
+  ro(TL, "length", function () { return st(this, "imgtracks").list.length; });
+  ro(TL, "selectedIndex", function () { return st(this, "imgtracks").selected; });
+  ro(TL, "selectedTrack", function () { var t = st(this, "imgtracks"); return t.selected < 0 ? null : t.list[t.selected]; });
+  ro(TL, "ready", function () { return st(this, "imgtracks").dec.ready.promise; });
+  Object.defineProperty(TL, Symbol.iterator, { value: Array.prototype[Symbol.iterator], writable: true, configurable: true, enumerable: false });
+
+  // (a track not shown yet has only been counted if it's a still)
+  ro(IT, "frameCount", function () { var t = st(this, "imgtrack"); return t.seen || !t.animated ? t.count : 0; });
+  ro(IT, "animated", function () { return st(this, "imgtrack").animated; });
+  ro(IT, "repetitionCount", function () { var t = st(this, "imgtrack"); return t.seen || !t.animated ? t.repeat : 0; });
+  acc(IT, "selected", function () { var t = st(this, "imgtrack"); return !!t.list && t.list.selected === t.index; }, function (v) {
+    var t = st(this, "imgtrack");
+    v = !!v;
+    if (!t.list || v === (t.list.selected === t.index)) return;
+    t.list.selected = v ? t.index : -1;
+    abortAll(t.list.dec, "Aborted by track change");
+  });
+
+  [ID, TL, IT].forEach(function (p) { // (after its members, as Chrome's)
+    var c = p.constructor;
+    delete p.constructor;
+    Object.defineProperty(p, "constructor", { value: c, writable: true, configurable: true, enumerable: false });
+  });
+
   // What the engine's decoders give.
   host.codecHook(function (what, id, data) {
+    if (what === "imeta" || what === "iframe") {
+      var im = imageDecoders.get(id);
+      if (what === "iframe") imageFrame(im, data);
+      else if (im) imageMeta(im, data);
+      return;
+    }
     var s = decoders.get(id);
     if (!s) {
       // (a frame for a decoder that's gone: let go of it)

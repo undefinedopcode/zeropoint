@@ -577,6 +577,9 @@ func (b *builder) replaced(n *dom.Node, s *style.Style) *Replaced {
 		r := &Replaced{}
 		if src != "" {
 			r.URL = b.resolve(src)
+			if s.ImageOrientation == "none" {
+				r.URL = AsIs + r.URL
+			}
 			if density != 1 {
 				r.Density = float32(density)
 			}

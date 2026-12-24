@@ -2,7 +2,6 @@
 api.canvas.contextAttributes
 api.compressionStream.formats
 api.documentPiP.present
-api.imageDecoder
 api.misc.present
 api.performance.observer
 api.permissions.query
@@ -15,7 +14,6 @@ api.wasm.jspi.present
 api.wasm.objects
 api.webSocket.constants
 api.webauthn.present
-api.webcodecs.present
 api.webgl.clearReadPixels
 api.webgl.present
 api.webgpu.present

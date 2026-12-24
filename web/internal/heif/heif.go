@@ -73,8 +73,8 @@ func box(b []byte) (typ string, body, rest []byte, err error) {
 	return typ, b[hdr:size], b[size:], nil
 }
 
-// boxes calls f with each box in b.
-func boxes(b []byte, f func(typ string, body []byte) error) error {
+// Boxes calls f with each box in b.
+func Boxes(b []byte, f func(typ string, body []byte) error) error {
 	for len(b) > 0 {
 		typ, body, rest, err := box(b)
 		if err != nil {
@@ -118,7 +118,7 @@ func (r *reader) u32() uint32 { return uint32(r.n(4)) }
 func Parse(data []byte) (*File, error) {
 	f := &File{Items: map[uint32]*Item{}, data: data}
 	var meta []byte
-	err := boxes(data, func(typ string, body []byte) error {
+	err := Boxes(data, func(typ string, body []byte) error {
 		switch typ {
 		case "ftyp":
 			if len(body) < 8 {
@@ -138,7 +138,7 @@ func Parse(data []byte) (*File, error) {
 	}
 	var props []Prop
 	var assoc []func()
-	err = boxes(meta[4:], func(typ string, body []byte) error {
+	err = Boxes(meta[4:], func(typ string, body []byte) error {
 		switch typ {
 		case "pitm":
 			r := &reader{b: body}
@@ -161,10 +161,10 @@ func Parse(data []byte) (*File, error) {
 		case "idat":
 			f.idat = body
 		case "iprp":
-			return boxes(body, func(typ string, body []byte) error {
+			return Boxes(body, func(typ string, body []byte) error {
 				switch typ {
 				case "ipco":
-					return boxes(body, func(typ string, body []byte) error {
+					return Boxes(body, func(typ string, body []byte) error {
 						props = append(props, Prop{typ, body})
 						return nil
 					})
@@ -213,7 +213,7 @@ func (f *File) iinf(body []byte) error {
 	if r.bad {
 		return ErrFormat
 	}
-	return boxes(r.b, func(typ string, body []byte) error {
+	return Boxes(r.b, func(typ string, body []byte) error {
 		if typ != "infe" {
 			return nil
 		}
@@ -297,7 +297,7 @@ func (f *File) iref(body []byte) error {
 		return ErrFormat
 	}
 	v := body[0]
-	return boxes(body[4:], func(typ string, body []byte) error {
+	return Boxes(body[4:], func(typ string, body []byte) error {
 		r := &reader{b: body}
 		id := func() uint32 {
 			if v == 0 {

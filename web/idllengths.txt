@@ -828,6 +828,12 @@ ImageBitmap ctor 0
 ImageBitmapRenderingContext.transferFromImageBitmap 1
 ImageBitmapRenderingContext ctor 0
 ImageData ctor 2
+ImageDecoder.close 0
+ImageDecoder.decode 0 promise
+ImageDecoder.reset 0
+ImageDecoder ctor 1
+ImageTrack ctor 0
+ImageTrackList ctor 0
 InputEvent.getTargetRanges 0
 InputEvent ctor 1
 IntersectionObserver.disconnect 0

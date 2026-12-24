@@ -8,6 +8,9 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"math"
+	"strings"
+
+	"golang.org/x/net/html/atom"
 
 	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/web/internal/canvas2d"
@@ -41,6 +44,7 @@ type bitmapCrop struct {
 	rw, rh         int // resizeWidth and resizeHeight (0: not given)
 	flip           bool
 	smooth         bool // resizeQuality isn't pixelated
+	asIs           bool // imageOrientation "none": a photo isn't turned as its EXIF says
 }
 
 // apply makes the bitmap's pixels from a source's.
@@ -163,8 +167,9 @@ func (e *scriptEnv) setupImageBitmap() {
 			if !ok1 || !ok2 {
 				return fail(e.domErr("InvalidStateError", "Failed to execute 'createImageBitmap' on 'Window': The resize width or height is 0."))
 			}
-			if v := o.Get("imageOrientation"); !v.IsUndefined() && v.String() == "flipY" {
-				bc.flip = true
+			if v := o.Get("imageOrientation"); !v.IsUndefined() {
+				s := v.String()
+				bc.flip, bc.asIs = s == "flipY", s == "none"
 			}
 			if v := o.Get("resizeQuality"); !v.IsUndefined() && v.String() == "pixelated" {
 				bc.smooth = false
@@ -183,7 +188,11 @@ func (e *scriptEnv) setupImageBitmap() {
 			if blob := vm.Global().Get("Blob").Object(); blob != nil && vm.InstanceOf(o.Value(), blob) && !e.blobBytesFn.IsUndefined() {
 				data := bufferBytes(e.call(e.blobBytesFn, js.Undefined, o.Value()))
 				go func() {
-					img, _, err := decodeImage(data)
+					decode := decodeImage
+					if bc.asIs {
+						decode = decodeUnturned
+					}
+					img, _, err := decode(data)
 					var pix canvas2d.Image
 					if err == nil {
 						w, h, px := zp.NewImage(img).Pixels()
@@ -225,6 +234,17 @@ func (e *scriptEnv) setupImageBitmap() {
 				}
 			}()
 			img, foreign, ok = e.imageSource(src, what)
+			if n := e.nodeOf(src); bc.asIs && ok && !foreign && n != nil && (n.Is(atom.Img) || n.Is(atom.Image)) {
+				e.z.mu.Lock()
+				orient := 0
+				if im := e.z.images[e.z.resolve(strings.TrimSpace(n.Attr("src")))]; im != nil {
+					orient = im.orient
+				}
+				e.z.mu.Unlock()
+				if orient > 1 {
+					img.W, img.H, img.Pix = unturn(img.W, img.H, img.Pix, orient)
+				}
+			}
 		}()
 		switch {
 		case img.W < 0:
