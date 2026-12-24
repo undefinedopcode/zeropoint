@@ -599,6 +599,10 @@ func (z *Zero) closeThread() {
 
 // ------------------------------------------------- the calls, routed --
 
+// Async reports that input's answered on the page's own thread, which
+// wakes the window if anything changes (zp.WebAsync).
+func (z *Zero) Async() bool { return z.th != nil }
+
 func (z *Zero) Pointer(e zp.WebPointer) {
 	if e.Action == zp.WebMove && !e.Held {
 		// (hovering: what it changes says so, a hover style, the cursor)
@@ -630,11 +634,20 @@ func (z *Zero) ControlKey(id string, e zp.WebKey) bool {
 }
 
 // ContextMenu, threaded, waits a little for the page (it needs to know
-// what's under the pointer): if it's busy, there's no menu.
+// what's under the pointer): if it's busy, the menu has only what goes
+// for any page.
 func (z *Zero) ContextMenu(t *zp.Theme) *zp.El {
-	var el *zp.El
-	z.call(150*time.Millisecond, func() { el = z.doContextMenu(t) })
-	return el
+	if z.th == nil {
+		return z.doContextMenu(t)
+	}
+	got := make(chan *zp.El, 1)
+	z.post(func() { got <- z.doContextMenu(t) })
+	select {
+	case el := <-got:
+		return el
+	case <-time.After(150 * time.Millisecond):
+		return zp.Menu(t, z.pageMenuItems(t)...)
+	}
 }
 
 func (z *Zero) Load(loc string)           { z.navPost(func() { z.doLoad(loc) }) }
@@ -642,8 +655,13 @@ func (z *Zero) LoadHTML(src, base string) { z.navPost(func() { z.doLoadHTML(src,
 func (z *Zero) Back()                     { z.navPost(z.doBack) }
 func (z *Zero) Forward()                  { z.navPost(z.doForward) }
 func (z *Zero) Reload()                   { z.navPost(z.doReload) }
-func (z *Zero) SetDark(dark bool)         { z.post(func() { z.doSetDark(dark) }) }
-func (z *Zero) SetReader(on bool)         { z.post(func() { z.doSetReader(on) }) }
+
+// ReloadPastCache is Reload with nothing taken from the HTTP cache, for
+// the page or what it uses: a browser's hard reload.
+func (z *Zero) ReloadPastCache() { z.navPost(func() { z.reloadNav(false, true) }) }
+
+func (z *Zero) SetDark(dark bool) { z.post(func() { z.doSetDark(dark) }) }
+func (z *Zero) SetReader(on bool) { z.post(func() { z.doSetReader(on) }) }
 
 // navPost posts a navigation; threaded, the page's script running now
 // (if one is) is stopped first, as a browser leaving a page does.

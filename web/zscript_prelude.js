@@ -8076,7 +8076,7 @@
         host.fetchCancel(id);
         fail(req.signal.reason === undefined ? abortError() : req.signal.reason);
       });
-      id = host.fetch({ method: req.method, url: req.url, headers: req.headers[$$map], mode: req.mode, referrerPolicy: req.referrerPolicy, credentials: req.credentials, redirect: req.redirect, nav: req.mode === "navigate" && req[$$slot].nav || "" }, body,
+      id = host.fetch({ method: req.method, url: req.url, headers: req.headers[$$map], mode: req.mode, referrerPolicy: req.referrerPolicy, credentials: req.credentials, redirect: req.redirect, cache: req.cache, nav: req.mode === "navigate" && req[$$slot].nav || "" }, body,
         function (kind, a, hidden) {
           if (state === "done") return;
           switch (kind) {

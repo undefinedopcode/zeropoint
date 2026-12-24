@@ -642,7 +642,7 @@ func (e *scriptEnv) setupNet() {
 			delta := int(c.Arg(1).ToInteger())
 			e.post(func() { z.navPost(func() { z.goQuiet(delta) }) })
 		case "reload":
-			e.post(func() { z.navPost(func() { z.reloadNav(true) }) })
+			e.post(func() { z.navPost(func() { z.reloadNav(true, false) }) })
 		}
 		return js.Undefined
 	})
@@ -1020,6 +1020,9 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 			h.Set("Pragma", "no-cache")
 		}
 	}
+	if req.Cache == "no-cache" && h.Get("Cache-Control") == "" {
+		h.Set("Cache-Control", "max-age=0")
+	}
 	mode := req.Mode
 	if mode == "" || mode == "navigate" {
 		mode = "cors"
@@ -1032,7 +1035,7 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 	if len(body) > 0 && method != http.MethodGet && method != http.MethodHead {
 		rd = strings.NewReader(string(body))
 	}
-	r, err := e.z.fetch.Fetch(ctx, &Request{URL: u, Method: method, Header: h, Body: rd, Referrer: e.d.url, ReferrerPolicy: policy, Anonymous: !creds, Mode: mode, Redirect: req.Redirect, by: req.By})
+	r, err := e.z.fetch.Fetch(ctx, &Request{URL: u, Method: method, Header: h, Body: rd, Referrer: e.d.url, ReferrerPolicy: policy, Anonymous: !creds, Mode: mode, Redirect: req.Redirect, CacheMode: req.Cache, by: req.By})
 	if err != nil {
 		return nil, nil, errors.New("TypeError: Failed to fetch (" + err.Error() + ")")
 	}

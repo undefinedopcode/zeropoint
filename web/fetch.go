@@ -2,7 +2,6 @@ package web
 
 import (
 	"bufio"
-	"bytes"
 	"compress/flate"
 	"compress/gzip"
 	"compress/zlib"
@@ -54,6 +53,9 @@ type Request struct {
 	// Anonymous sends no cookies and keeps none it's sent (a script's
 	// request to another origin).
 	Anonymous bool
+	// CacheMode is its cache mode, as Fetch has them: "" (or "default"),
+	// "no-store", "reload", "no-cache", "force-cache" or "only-if-cached".
+	CacheMode string
 	// Dest is what it's for, as Fetch's request destination:
 	// "document", "iframe", "image", "script", "style", "font", or
 	// "empty" (a script's fetch or XHR, and ""). Mode is its mode:
@@ -523,9 +525,17 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 		return err
 	}
 	var cached *cacheEntry
-	if f.Cache != nil && method == http.MethodGet && req.Header.Get("Authorization") == "" && !r.Anonymous {
-		if cached = f.Cache.get(key); cached != nil {
-			if cached.fresh(f.Cache.now()) && r.Header.Get("Cache-Control") != "no-cache" {
+	cacheMode, asked := requestCacheMode(r, req), req.Header.Clone()
+	if f.Cache != nil && cacheMode != "no-store" && cacheMode != "reload" {
+		if cached = f.Cache.get(key); cached != nil && !cached.suits(asked) {
+			cached = nil
+		}
+		if cached == nil && cacheMode == "only-if-cached" {
+			return nil, failed(errors.New("not in the cache"))
+		}
+		if cached != nil {
+			if cacheMode == "force-cache" || cacheMode == "only-if-cached" ||
+				cacheMode != "no-cache" && cached.fresh(f.Cache.now()) {
 				tl.update(func() {
 					rt.Cached, rt.Status, rt.Bytes, rt.End = true, cached.Status, int64(len(cached.body)), time.Now()
 				})
@@ -653,6 +663,17 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 		resp.Body = &stallBody{ReadCloser: resp.Body, w: stall}
 	}
 	tl.update(func() { rt.Head, rt.Proto, rt.Status = time.Now(), resp.Proto, resp.StatusCode })
+	if f.Cache != nil && method != http.MethodGet && method != http.MethodHead && method != http.MethodOptions && resp.StatusCode < 400 {
+		// It's changed what's there, likely, and where it says.
+		f.Cache.drop(key)
+		for _, k := range []string{"Location", "Content-Location"} {
+			if u, err := r.URL.Parse(resp.Header.Get(k)); err == nil && resp.Header.Get(k) != "" && origin(u) == origin(r.URL) {
+				at := *r
+				at.URL = u
+				f.Cache.drop(cacheKey(&at))
+			}
+		}
+	}
 	if resp.ProtoMajor == 2 && canonicalHost(resp.Request.URL.Host) == host {
 		f.spokeH2(host)
 	}
@@ -662,13 +683,16 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 		resp.Body.Close()
 		release()
 		// Still good: what came is the head to keep now.
+		now := *cached
+		now.Header = cached.Header.Clone()
 		for k, v := range resp.Header {
 			if k != "Content-Length" && k != "Content-Encoding" {
-				cached.Header[k] = v
+				now.Header[k] = v
 			}
 		}
-		cached.Stored, cached.Request = time.Now(), sent
-		f.Cache.put(cached)
+		now.Stored, now.Request = time.Now(), sent
+		cached = &now
+		f.Cache.touch(cached)
 		return cached.response(out), nil
 	}
 	if sampled && !firstByte.IsZero() {
@@ -690,41 +714,44 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 	out.Header.Del("Content-Encoding")
 	out.Header.Del("Content-Length")
 	out.ContentType, out.Charset = mediaType(resp.Header.Get("Content-Type"))
-	if f.Cache != nil && storable(req, resp.StatusCode, resp.Header) && resp.ContentLength <= cacheMax {
-		// Read it all (it's small), keep it, and hand over the bytes.
-		data, err := io.ReadAll(io.LimitReader(body, cacheMax+1))
-		if err != nil {
-			resp.Body.Close()
-			release()
-			return nil, err
-		}
-		if len(data) <= cacheMax {
-			resp.Body.Close()
-			release()
-			if resp.Request.URL.String() == r.URL.String() {
-				f.Cache.put(&cacheEntry{URL: key, Status: resp.StatusCode, Header: out.Header.Clone(),
-					Stored: time.Now(), Request: sent, body: data})
-			}
-			out.Body = io.NopCloser(bytes.NewReader(data))
-			return out, nil
-		}
-		// Bigger decoded than its Content-Length said (it came
-		// compressed): what's read so far comes first, then the rest.
-		body = io.MultiReader(bytes.NewReader(data), body)
-	}
-	if cached != nil && method == http.MethodGet {
+	if cached != nil {
 		f.Cache.drop(key) // changed (kept again below, if it's to be)
 	}
-	if f.Cache != nil && storable(req, resp.StatusCode, resp.Header) && resp.ContentLength <= f.Cache.entryMax() &&
+	if f.Cache != nil && cacheMode != "no-store" && storable(req, resp.StatusCode, resp.Header) && resp.ContentLength <= f.Cache.entryMax() &&
 		resp.Request.URL.String() == r.URL.String() {
-		// Big (or of unknown size): kept as it's read, if it all is.
-		c, head := f.Cache, out.Header.Clone()
+		// Kept as it's read, if it all is.
+		c, head, vary := f.Cache, out.Header.Clone(), varied(asked, resp.Header)
 		body = &cacheTee{r: body, max: c.entryMax(), store: func(b []byte) {
-			c.put(&cacheEntry{URL: key, Status: resp.StatusCode, Header: head, Stored: time.Now(), Request: sent, body: b})
+			c.put(&cacheEntry{URL: key, Status: resp.StatusCode, Header: head, Stored: time.Now(), Request: sent, Vary: vary, body: b})
 		}}
 	}
 	out.Body = &releaser{ReadCloser: readCloser{body, resp.Body}, release: release}
 	return out, nil
+}
+
+// requestCacheMode is how a request, sent as req, is to use the cache
+// (Request.CacheMode).
+func requestCacheMode(r *Request, req *http.Request) string {
+	h := req.Header
+	if req.Method != http.MethodGet || h.Get("Authorization") != "" {
+		return "no-store"
+	}
+	// (a part of a response, or a page asking what's changed itself)
+	for _, k := range []string{"Range", "If-None-Match", "If-Modified-Since", "If-Match", "If-Unmodified-Since", "If-Range"} {
+		if h.Get(k) != "" {
+			return "no-store"
+		}
+	}
+	if r.CacheMode == "" || r.CacheMode == "default" {
+		// (a page's own headers mean what Chrome takes them to)
+		switch {
+		case h.Get("Cache-Control") == "no-cache", h.Get("Pragma") == "no-cache":
+			return "reload"
+		case h.Get("Cache-Control") == "max-age=0":
+			return "no-cache"
+		}
+	}
+	return r.CacheMode
 }
 
 // upgrade sends a request for the connection (Request.Upgrade).

@@ -745,9 +745,18 @@ func runChild() {
 	enc := json.NewEncoder(os.Stdout)
 	for in.Scan() {
 		url, isLong, _ := strings.Cut(in.Text(), "\t")
-		// (each test with cookies of its own, as a browser keeps them)
+		// (each test with cookies and a cache of its own, as a browser
+		// keeps them)
 		fetch := &web.NetFetcher{Cookies: web.NewCookieJar("")}
+		dir, err := os.MkdirTemp("", "wptrun-cache")
+		if err == nil {
+			fetch.Cache = web.NewHTTPCache(dir)
+		}
 		enc.Encode(runOne(ts, fetch, url, isLong == "true"))
+		if err == nil {
+			fetch.Cache.Flush()
+			os.RemoveAll(dir)
+		}
 	}
 }
 

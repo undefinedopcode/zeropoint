@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"net/http"
 	"net/url"
 	"strings"
 
@@ -51,6 +52,16 @@ func (ff *frameFetcher) fetch(ctx context.Context, r *Request) (*Response, error
 			}
 			r.Frames = append([]*url.URL{page}, anc...)
 		}
+	}
+	if r.CacheMode == "" && z.fsTop().pastCache.Load() {
+		r.CacheMode = "reload"
+		h := r.Header.Clone()
+		if h == nil {
+			h = http.Header{}
+		}
+		h.Set("Cache-Control", "no-cache")
+		h.Set("Pragma", "no-cache")
+		r.Header = h
 	}
 	// (A page's service worker hears of what it asks for: its
 	// navigations, and its requests once it's controlled.)

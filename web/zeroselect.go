@@ -258,17 +258,22 @@ func (z *Zero) doContextMenu(t *zp.Theme) *zp.El {
 	if fwd {
 		items = append(items, zp.MenuItem(t, id(menuForward), "Forward", "Alt+Right"))
 	}
-	items = append(items, zp.MenuItem(t, id(menuReload), "Reload", ""),
-		zp.MenuItem(t, id(menuSelectAll), "Select All", "Ctrl+A"),
-		zp.MenuItem(t, id(menuCopyAddress), "Copy Page Address", ""))
-	return zp.Menu(t, items...)
+	return zp.Menu(t, append(items, z.pageMenuItems(t)...)...)
+}
+
+// pageMenuItems are the items any page's menu has.
+func (z *Zero) pageMenuItems(t *zp.Theme) []*zp.El {
+	p := z.menuPrefix()
+	return []*zp.El{zp.MenuItem(t, p+menuReload, "Reload", ""),
+		zp.MenuItem(t, p+menuSelectAll, "Select All", "Ctrl+A"),
+		zp.MenuItem(t, p+menuCopyAddress, "Copy Page Address", "")}
 }
 
 // menuPrefix makes the menu's IDs this page's.
 func (z *Zero) menuPrefix() string {
-	if z.menuID == "" {
+	z.menuOnce.Do(func() { // (the window's thread may ask, or the page's)
 		z.menuID = "\x00zero-menu\x00" + strconv.FormatUint(formInstances.Add(1), 10) + "\x00"
-	}
+	})
 	return z.menuID
 }
 

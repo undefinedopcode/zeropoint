@@ -31,8 +31,8 @@ var engines = map[string]func() web.Engine{
 			// Kept between runs, as a browser's profile is: responses
 			// (and the WebAssembly compiled from them), cookies and
 			// storage.
-			o.Fetcher = &web.NetFetcher{Cookies: web.NewCookieJar(filepath.Join(cacheDir, "cookies.json")),
-				Cache: web.NewHTTPCache(filepath.Join(cacheDir, "http"))}
+			httpCache = web.NewHTTPCache(filepath.Join(cacheDir, "http"))
+			o.Fetcher = &web.NetFetcher{Cookies: web.NewCookieJar(filepath.Join(cacheDir, "cookies.json")), Cache: httpCache}
 			o.StorageDir = filepath.Join(cacheDir, "storage")
 		}
 		if timeline != nil {
@@ -66,6 +66,7 @@ var engines = map[string]func() web.Engine{
 var (
 	darkFlag, jsFlag bool
 	cacheDir         string
+	httpCache        *web.HTTPCache // cacheDir's
 	timeline         *web.Timeline
 )
 
@@ -250,6 +251,9 @@ func main() {
 	page.Close()
 	for _, f := range atExit {
 		f()
+	}
+	if httpCache != nil {
+		httpCache.Flush()
 	}
 	os.Exit(status)
 }

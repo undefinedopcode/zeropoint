@@ -276,7 +276,7 @@ func TestBrowserFetcherPaths(t *testing.T) {
 // A compressed response that's small on the wire but bigger decoded than
 // the cache keeps comes whole, not cut off at the cache's limit.
 func TestCompressedBiggerThanCacheMax(t *testing.T) {
-	body := bytes.Repeat([]byte("0123456789abcdef"), (cacheMax+4096)/16)
+	body := bytes.Repeat([]byte("0123456789abcdef"), ((8<<20)+4096)/16)
 	var buf bytes.Buffer
 	z := brotli.NewWriter(&buf)
 	z.Write(body)

@@ -313,6 +313,7 @@ type navOpts struct {
 	srcdoc     bool // an iframe's srcdoc
 	post       *formPost
 	reload     bool    // ask the server again, past the cache's fresh copies
+	hard       bool    // ReloadPastCache
 	restore    float32 // where to scroll to, with restoreSet
 	restoreSet bool
 	// from is the page that started it (its referrer and Sec-Fetch-Site);
@@ -372,6 +373,7 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 		z.beforeUnload()
 	}
 	z.mark("navigate")
+	z.pastCache.Store(o.hard)
 	o.ancestors = nil
 	o.timing = &navTiming{start: time.Now(), kind: "navigate"}
 	switch {
@@ -540,11 +542,12 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 		req.Header = http.Header{"Content-Type": {o.post.ctype}}
 		req.Referrer = o.post.from
 	}
-	if o.reload {
+	if o.reload && !o.hard { // (hard: the fetcher sees to it, for all the page asks for)
 		if req.Header == nil {
 			req.Header = http.Header{}
 		}
-		req.Header.Set("Cache-Control", "no-cache")
+		req.Header.Set("Cache-Control", "max-age=0")
+		req.CacheMode = "no-cache"
 	}
 	r, err := z.fetch.Fetch(ctx, req)
 	if err != nil {

@@ -200,6 +200,7 @@ type Zero struct {
 	refPolicy                        atomic.Pointer[string]              // its page's referrer policy ("" the default)
 	featPolicy                       atomic.Pointer[map[string][]string] // its page's Permissions-Policy (capture.go's features')
 	prefDark, prefReduced            atomic.Bool                         // dark and reduced motion, for client hints
+	pastCache                        atomic.Bool                         // a hard reload is loading (ReloadPastCache)
 	linkEl                           *dom.Node                           // the link last found under the pointer (its rel and referrerpolicy)
 	frameAnc                         atomic.Pointer[[]*url.URL]          // the pages its frame's in, nearest first (frameFetcher)
 	// swNav is the service worker client its navigation's made; swDoc its
@@ -234,6 +235,7 @@ type Zero struct {
 	finding  bool   // the find bar is open
 	menuLink string // the link the context menu was opened on
 	menuID   string // its items' IDs' prefix
+	menuOnce sync.Once
 	cursor   zp.Cursor
 	pending  string // a #fragment to scroll to once laid out
 	// recs are the page's pictures recorded (zrecord.go), recN counts
@@ -505,10 +507,11 @@ func (z *Zero) loadingNow() bool {
 	return z.loading
 }
 
-func (z *Zero) doReload() { z.reloadNav(false) }
+func (z *Zero) doReload() { z.reloadNav(false, false) }
 
-// reloadNav is doReload; quiet: the page has had the navigate event.
-func (z *Zero) reloadNav(quiet bool) {
+// reloadNav is doReload; quiet: the page has had the navigate event;
+// hard: ReloadPastCache.
+func (z *Zero) reloadNav(quiet, hard bool) {
 	if z.leavingNow() {
 		return
 	}
@@ -523,7 +526,7 @@ func (z *Zero) reloadNav(quiet bool) {
 	}
 	if u, err := url.Parse(e.URL); err == nil {
 		// (the user's: Sec-Fetch-User, as Chrome's reload button)
-		z.navigate(u, "", false, navOpts{reload: true, restore: z.scrollY, restoreSet: true, user: true})
+		z.navigate(u, "", false, navOpts{reload: true, hard: hard, restore: z.scrollY, restoreSet: true, user: true})
 	}
 }
 

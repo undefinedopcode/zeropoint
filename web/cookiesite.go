@@ -163,7 +163,11 @@ func requestTop(r *Request) (top string, cross bool) {
 // which others were visited.
 func cacheKey(r *Request) string {
 	top, cross := requestTop(r)
-	return partitionKey(top, cross) + " " + r.URL.String()
+	k := partitionKey(top, cross) + " "
+	if r.Anonymous { // (what's sent without cookies may differ)
+		k += "anonymous "
+	}
+	return k + r.URL.String()
 }
 
 // requestJar is the jar as a request sees it, hop by hop through its

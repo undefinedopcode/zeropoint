@@ -465,7 +465,9 @@ func (e *scriptEnv) wasmCacheDir() string {
 		return ""
 	}
 	if nf := z.fsTop().netFetcher(); nf != nil && nf.Cache != nil && nf.Cache.dir != "" {
-		return nf.Cache.dir + "-wasm"
+		dir := nf.Cache.wasmDir()
+		pruneWasm(dir, nf.Cache.limit())
+		return dir
 	}
 	return ""
 }

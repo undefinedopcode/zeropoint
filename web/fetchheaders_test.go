@@ -101,7 +101,7 @@ func TestReloadBackAreUserNavigations(t *testing.T) {
 	next("load b")
 	z.WaitLoaded(5e9)
 	z.Reload()
-	if h := next("reload"); h.Get("Sec-Fetch-User") != "?1" || h.Get("Cache-Control") != "no-cache" {
+	if h := next("reload"); h.Get("Sec-Fetch-User") != "?1" || h.Get("Cache-Control") != "max-age=0" {
 		t.Errorf("reload: Sec-Fetch-User %q, Cache-Control %q", h.Get("Sec-Fetch-User"), h.Get("Cache-Control"))
 	}
 	z.WaitLoaded(5e9)
