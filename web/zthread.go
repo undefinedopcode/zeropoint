@@ -42,6 +42,12 @@ type pageThread struct {
 	frameReq bool          // the window asks for a frame (an animation)
 	moved    bool          // the wheel moved the page in a yield, not yet recorded
 	scroll   *zp.WebScroll // the wheel's turn posted last, not yet the page's
+	// move is the pointer's moves the page hasn't had (Pointer); movedAt
+	// is when it last had some (the page's goroutine's), and moveTimed
+	// says it's to be woken when it may have more.
+	move      []zp.WebPointer
+	movedAt   time.Time
+	moveTimed bool
 	// rafReq: the page asked for an animation frame (requestAnimationFrame),
 	// which isn't a change to show: if its callbacks change nothing,
 	// they're run again a frame's time later without recording the page
@@ -171,6 +177,7 @@ func (z *Zero) postIn(f func(), inTask, dirty bool) {
 		th.mu.Unlock()
 		return
 	}
+	th.flushMove(z)
 	th.queue = append(th.queue, threadPost{f, inTask})
 	th.dirty = th.dirty || dirty
 	th.mu.Unlock()
@@ -218,6 +225,19 @@ func (z *Zero) threadTurns() (closed bool) {
 	}()
 	for range th.kickc {
 		th.mu.Lock()
+		if th.move != nil {
+			if wait := moveEvery - time.Since(th.movedAt); wait <= 0 {
+				th.flushMove(z)
+			} else if !th.moveTimed {
+				th.moveTimed = true
+				time.AfterFunc(wait, func() {
+					th.mu.Lock()
+					th.moveTimed = false
+					th.mu.Unlock()
+					th.kick(false)
+				})
+			}
+		}
 		q = th.queue
 		th.queue = nil
 		th.mu.Unlock()
@@ -712,12 +732,47 @@ func (z *Zero) closeThread() {
 func (z *Zero) Async() bool { return z.th != nil }
 
 func (z *Zero) Pointer(e zp.WebPointer) {
-	if e.Action == zp.WebMove && !e.Held {
-		// (hovering: what it changes says so, a hover style, the cursor)
-		z.postQuiet(func() { z.doPointer(e) })
+	if th := z.th; th != nil && e.Action == zp.WebMove {
+		th.mu.Lock()
+		if m := th.move; m != nil && (m[0].Held != e.Held || m[0].Button != e.Button || m[0].Mods != e.Mods) {
+			th.flushMove(z)
+		}
+		th.move = append(th.move, e)
+		th.mu.Unlock()
+		th.kick(false)
 		return
 	}
 	z.post(func() { z.doPointer(e) })
+}
+
+// moveEvery is how often the page has the pointer's moves at most. As in
+// browsers, one that's rested has the first at once, and those that come
+// before the next is due are one (they come 125 to 8000 a second, by the
+// mouse); a press, a key or anything else posted has them go before it.
+const moveEvery = time.Second / 120
+
+// flushMove queues the pointer's moves waiting, as one (th.mu held).
+func (th *pageThread) flushMove(z *Zero) {
+	if ms := th.move; ms != nil {
+		th.move = nil
+		th.queue = append(th.queue, threadPost{f: func() { z.doMoves(ms) }})
+	}
+}
+
+// doMoves gives the page the pointer's moves as one, to the last.
+func (z *Zero) doMoves(ms []zp.WebPointer) {
+	th := z.th
+	th.movedAt = time.Now()
+	e := ms[len(ms)-1]
+	if e.Held {
+		// (Hovering, what it changes says so: a hover style, the cursor.)
+		th.mu.Lock()
+		th.dirty = true
+		th.mu.Unlock()
+	}
+	z.merged = ms
+	z.doPointer(e)
+	z.merged = nil
 }
 
 func (z *Zero) Key(e zp.WebKey) bool {

@@ -127,6 +127,11 @@ type Zero struct {
 	imgGen      int // counts images arriving: they change the layout
 	// animating says an animated image was painted, at now.
 	animating bool
+	// What the pointer's event found under it (hitThere).
+	hitKept  *hitHere
+	hitKeeps bool
+	// merged are the moves the pointer's event is of (doMoves).
+	merged []zp.WebPointer
 	// A meta refresh: where to, when, and whether it's a redirect.
 	refreshTo    string
 	refreshAt    time.Time
@@ -1356,6 +1361,8 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 	if e.Action == zp.WebPress || e.Action == zp.WebRelease {
 		z.userActivated()
 	}
+	z.keepHits(true) // (till the page's told: hoverAt)
+	defer z.keepHits(false)
 	if z.barPointer(e) {
 		return
 	}
@@ -1372,14 +1379,18 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 		over = "" // (a PDF's bar's: not an address to show)
 	}
 	z.mu.Lock()
-	if over != z.hover {
+	told := over != z.hover
+	if told {
 		z.hover = over
 		z.effects = append(z.effects, zp.WebLinkHovered{URL: over})
 	}
 	z.mu.Unlock()
+	if told {
+		z.redraw() // (its address is shown: paintStatus)
+	}
 	switch e.Action {
 	case zp.WebMove:
-		if js := z.scriptsOn(); js != nil && js.wants("mousemove") && !z.top().still {
+		if js := z.scriptsOn(); js != nil && js.wantsMouse("mousemove") && !z.top().still {
 			z.tellsMove = true
 			z.mouse(z.hoverEl, "mousemove", e.X, e.Y, zp.ButtonLeft, e.Mods) // (a move's button is 0)
 			z.tellsMove = false

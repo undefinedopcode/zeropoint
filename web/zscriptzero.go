@@ -591,6 +591,42 @@ func (z *Zero) mouseInit(x, y float32, button zp.MouseButton, mods zp.Mods, deta
 	return m
 }
 
+// coalescedKey is where a pointermove's init has the moves it's of (not a
+// name a script can ask for).
+const coalescedKey = "(coalesced)"
+
+// coalesced are the fields of the moves a pointermove at (x, y) is of
+// (getCoalescedEvents): the last is it.
+func (z *Zero) coalesced(init map[string]any, x, y float32) []map[string]any {
+	z.mu.Lock()
+	k := z.zoomed()
+	z.mu.Unlock()
+	last := map[string]any{}
+	for f, v := range init {
+		last[f] = v
+	}
+	ms := z.merged
+	if len(ms) < 2 {
+		return []map[string]any{last}
+	}
+	end := ms[len(ms)-1]
+	px, py := x-z.moveX, y-z.moveY // where the last event left it
+	out := make([]map[string]any, len(ms))
+	for i, m := range ms {
+		in := map[string]any{}
+		for f, v := range last {
+			in[f] = v
+		}
+		mx, my := x+(m.X-end.X)/k, y+(m.Y-end.Y)/k
+		in["clientX"], in["clientY"], in["x"], in["y"], in["screenX"], in["screenY"] = mx, my, mx, my, mx, my
+		in["pageX"], in["pageY"] = mx+z.viewX(), my+z.scrollY
+		in["movementX"], in["movementY"] = mx-px, my-py
+		px, py = mx, my
+		out[i] = in
+	}
+	return out
+}
+
 // nodeOrNil is n as an event's field: null if it's nil.
 func nodeOrNil(n *dom.Node) any {
 	if n == nil {
@@ -639,6 +675,9 @@ func (z *Zero) mouse(n *dom.Node, typ string, x, y float32, button zp.MouseButto
 		if typ == "mousedown" {
 			pinit["pressure"] = 0.5
 		}
+		if ptyp == "pointermove" && z.tellsMove {
+			pinit[coalescedKey] = z.coalesced(pinit, x, y)
+		}
 		cancelable := ptyp != "pointerenter" && ptyp != "pointerleave"
 		ok := e.uiEvent(pn, "PointerEvent", ptyp, bubbles, cancelable, pinit)
 		switch typ {
@@ -666,6 +705,9 @@ func (z *Zero) mouse(n *dom.Node, typ string, x, y float32, button zp.MouseButto
 var pointerTypes = map[string]string{"mousemove": "pointermove", "mousedown": "pointerdown", "mouseup": "pointerup",
 	"mouseover": "pointerover", "mouseout": "pointerout", "mouseenter": "pointerenter", "mouseleave": "pointerleave"}
 
+// wantsMouse is wants for a mouse event or the pointer event before it.
+func (e *scriptEnv) wantsMouse(typ string) bool { return e.wants(typ) || e.wants(pointerTypes[typ]) }
+
 // hovered dispatches mouseout and mouseover (and leave and enter) as the
 // pointer moves from one element to another.
 func (z *Zero) hovered(old, n *dom.Node) {
@@ -684,7 +726,7 @@ func (z *Zero) hovered(old, n *dom.Node) {
 	if n != nil {
 		tell(n, old, "mouseover")
 	}
-	if !e.wants("mouseenter") && !e.wants("mouseleave") {
+	if !e.wantsMouse("mouseenter") && !e.wantsMouse("mouseleave") {
 		return
 	}
 	in := map[*dom.Node]bool{}

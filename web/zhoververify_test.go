@@ -98,3 +98,18 @@ func TestThreadHoverPlain(t *testing.T) {
 		t.Errorf("%d recordings for moves over elements nothing hovers", r)
 	}
 }
+
+// A link's address is shown, and gone, though no style changes with it.
+func TestThreadHoverStatus(t *testing.T) {
+	w := newThreadWindow(t, `<!doctype html><title>s</title><style>body,p{margin:0}p{height:40px}</style><p><a href="https://e.com/x">a link</a><p>text`)
+	w.until(t, 5*time.Second, "loaded", func() bool { return w.state.Title == "s" })
+	w.settle()
+	for _, y := range []float32{8, 60} {
+		recs := w.recorded()
+		w.z.Pointer(zp.WebPointer{Action: zp.WebMove, X: 5, Y: y, Time: time.Now()})
+		w.settle()
+		if w.recorded() == recs {
+			t.Errorf("the pointer at y %v: nothing recorded", y)
+		}
+	}
+}

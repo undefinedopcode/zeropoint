@@ -163,10 +163,11 @@ type Styler struct {
 	// (nil the first time) and after (for transitions and animations).
 	OnStyle func(n *dom.Node, old, new *Computed)
 
-	reach    *reachInfo
-	reachFor int       // the rule count reach was worked out for
-	inv      *invIndex // what changes can restyle (invalidate.go)
-	invFor   int       // the rule count inv was worked out for
+	within *within
+	// withinFor is the rule count within was worked out for.
+	withinFor int
+	inv       *invIndex // what changes can restyle (invalidate.go)
+	invFor    int       // the rule count inv was worked out for
 }
 
 // Change is an element restyled: its computed style before and after.

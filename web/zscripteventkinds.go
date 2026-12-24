@@ -275,7 +275,21 @@ func (e *scriptEnv) eventMethod(kind, name string) func(js.Call) js.Value {
 			}
 			return vm.ToValue(b)
 		}
-	case "getCoalescedEvents", "getPredictedEvents", "getTargetRanges":
+	case "getCoalescedEvents":
+		return func(c js.Call) js.Value {
+			x := this(c)
+			if x.coalescedEvs == nil {
+				for _, in := range x.coalesced {
+					x.coalescedEvs = append(x.coalescedEvs, &jsEvent{typ: x.typ, kind: x.kind, trusted: x.trusted, target: x.target, ts: x.ts, init: in})
+				}
+			}
+			var out []js.Value
+			for _, ev := range x.coalescedEvs {
+				out = append(out, e.eventObj(ev).Value())
+			}
+			return vm.NewArray(out...).Value()
+		}
+	case "getPredictedEvents", "getTargetRanges":
 		return func(c js.Call) js.Value { this(c); return vm.NewArray().Value() }
 	case "initCustomEvent":
 		return legacyInit("detail")

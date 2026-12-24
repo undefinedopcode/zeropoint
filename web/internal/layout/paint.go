@@ -2,6 +2,7 @@ package layout
 
 import (
 	"cmp"
+	"fmt"
 	"math"
 	"os"
 	"slices"
@@ -70,8 +71,10 @@ func (r vrect) and(o vrect) vrect {
 // hitState is a hit test's point and what's topmost there so far.
 type hitState struct {
 	x, y float32
-	node *dom.Node
-	box  *Box
+	// vx, vy is the point in the view (x, y may be it in what's turned).
+	vx, vy float32
+	node   *dom.Node
+	box    *Box
 	// texts asks for the text fragments near the point, in frags; all
 	// for every one in the page, wherever it is.
 	texts, all bool
@@ -199,17 +202,40 @@ func (pg *Page) HitTest(x, y float32) *dom.Node {
 // page scrolled down by sy (scrolled boxes, fixed and sticky ones where
 // they're shown).
 func (pg *Page) Hit(x, y, sy float32) (*dom.Node, *Box) {
+	n, b, _ := pg.At(x, y, sy)
+	return n, b
+}
+
+// At is Hit, and the scrollbar there, if one is (over all else).
+func (pg *Page) At(x, y, sy float32) (*dom.Node, *Box, *Bar) {
 	if pg.Root == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
-	pt := &painter{pg: pg, sy: sy, dy: -sy, sx: pg.SX, dx: -pg.SX, vw: pg.W, vh: pg.H, hit: &hitState{x: x, y: y}}
-	pt.root()
-	if pt.hit.node == nil && pg.inView(x, y) {
+	h := pg.hitFor(&hitState{x: x, y: y, bars: true}, sy)
+	if h.node == nil && pg.inView(x, y) {
 		// (the canvas, past the content: the root element's, as in
 		// browsers, which send clicks there to <html>)
-		return pg.Root.Node, pg.Root
+		return pg.Root.Node, pg.Root, h.bar
 	}
-	return pt.hit.node, pt.hit.box
+	return h.node, h.box, h.bar
+}
+
+// hitFor is h, hit tested: what's nowhere near the point is passed over
+// (inReach), as painting passes over what's out of view.
+func (pg *Page) hitFor(h *hitState, sy float32) *hitState {
+	run := func(h hitState, culls bool) *hitState {
+		h.vx, h.vy = h.x, h.y
+		pt := &painter{pg: pg, sy: sy, dy: -sy, sx: pg.SX, dx: -pg.SX, vw: pg.W, vh: pg.H, hit: &h, culls: culls}
+		pt.root()
+		return pt.hit
+	}
+	got := run(*h, !noCull)
+	if pg.check {
+		if all := run(*h, false); all.node != got.node || all.box != got.box || (all.bar == nil) != (got.bar == nil) || !slices.Equal(all.stack, got.stack) {
+			mismatch("hit", cmp.Or(all.box, pg.Root), fmt.Sprint(h.x, ",", h.y, " ", all.node), fmt.Sprint(got.node))
+		}
+	}
+	return got
 }
 
 // inView reports whether (x, y) is in the view.
@@ -223,15 +249,14 @@ func (pg *Page) HitAll(x, y, sy float32) []*dom.Node {
 	if pg.Root == nil {
 		return nil
 	}
-	pt := &painter{pg: pg, sy: sy, dy: -sy, sx: pg.SX, dx: -pg.SX, vw: pg.W, vh: pg.H, hit: &hitState{x: x, y: y, every: true}}
-	pt.root()
-	if len(pt.hit.stack) == 0 && pg.inView(x, y) && pg.Root.Node != nil {
+	h := pg.hitFor(&hitState{x: x, y: y, every: true}, sy)
+	if len(h.stack) == 0 && pg.inView(x, y) && pg.Root.Node != nil {
 		return []*dom.Node{pg.Root.Node} // (the canvas: as Hit)
 	}
-	out := make([]*dom.Node, 0, len(pt.hit.stack))
+	out := make([]*dom.Node, 0, len(h.stack))
 	seen := map[*dom.Node]bool{}
-	for i := len(pt.hit.stack) - 1; i >= 0; i-- {
-		if n := pt.hit.stack[i]; !seen[n] {
+	for i := len(h.stack) - 1; i >= 0; i-- {
+		if n := h.stack[i]; !seen[n] {
 			seen[n] = true
 			out = append(out, n)
 		}
@@ -257,12 +282,10 @@ func (pg *Page) BarAt(x, y, sy float32) (Bar, bool) {
 	if pg.Root == nil {
 		return Bar{}, false
 	}
-	pt := &painter{pg: pg, sy: sy, dy: -sy, sx: pg.SX, dx: -pg.SX, vw: pg.W, vh: pg.H, hit: &hitState{x: x, y: y, bars: true}}
-	pt.root()
-	if pt.hit.bar == nil {
-		return Bar{}, false
+	if _, _, b := pg.At(x, y, sy); b != nil {
+		return *b, true
 	}
-	return *pt.hit.bar, true
+	return Bar{}, false
 }
 
 func zc(c style.Color) zp.Color { return zp.Color{R: c.R, G: c.G, B: c.B, A: c.A} }
@@ -799,7 +822,7 @@ func (pt *painter) near(c *Box) bool {
 	if !overflows(c) {
 		return false
 	}
-	if !pt.culls || pt.hit != nil {
+	if !pt.culls {
 		return true
 	}
 	e := pt.pg.extentOf(c)

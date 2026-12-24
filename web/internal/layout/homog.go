@@ -41,7 +41,7 @@ func (a homog) mul(b homog) homog {
 }
 
 func (a homog) inv() homog {
-	d := a[0]*(a[4]*a[8]-a[5]*a[7]) - a[1]*(a[3]*a[8]-a[5]*a[6]) + a[2]*(a[3]*a[7]-a[4]*a[6])
+	d := a.det()
 	if d == 0 || math.IsNaN(d) {
 		return identityH
 	}
@@ -50,6 +50,12 @@ func (a homog) inv() homog {
 		(a[5]*a[6] - a[3]*a[8]) / d, (a[0]*a[8] - a[2]*a[6]) / d, (a[2]*a[3] - a[0]*a[5]) / d,
 		(a[3]*a[7] - a[4]*a[6]) / d, (a[1]*a[6] - a[0]*a[7]) / d, (a[0]*a[4] - a[1]*a[3]) / d,
 	}
+}
+
+// det is the map's determinant: 0 if it leaves no area (scale(0)), and
+// has no inverse.
+func (a homog) det() float64 {
+	return a[0]*(a[4]*a[8]-a[5]*a[7]) - a[1]*(a[3]*a[8]-a[5]*a[6]) + a[2]*(a[3]*a[7]-a[4]*a[6])
 }
 
 // project maps a point as rectangles' corners are (as browsers map them:

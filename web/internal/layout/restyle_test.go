@@ -29,8 +29,7 @@ li:hover + li { outline: 1px solid blue }
 
 	hover := func(id string, on bool) ([]style.Change, bool) {
 		n := doc.ByID(id)
-		self, desc, sib, all, up := st.StateReach(n, dom.Hover)
-		n.SetStateReach(dom.Hover, on, self, desc, sib, up, all)
+		st.SetState(n, dom.Hover, on)
 		st.Track, st.Changes, st.Restyled = true, nil, 0
 		st.Compute(doc)
 		st.Track = false

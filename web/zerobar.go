@@ -52,7 +52,8 @@ func (z *Zero) barAt(x, y float32) (layout.Bar, bool) {
 	if b, ok := z.pageBar(); ok && x >= z.laidW-layout.BarGrab && x <= z.laidW && y >= 0 && y <= b.H {
 		return b, true
 	}
-	return z.page.BarAt(x, y, z.scrollY)
+	h := z.hitThere(x, y)
+	return h.bar, h.onBar
 }
 
 // barPointer gives the pointer to a scrollbar if it's on one (or holds

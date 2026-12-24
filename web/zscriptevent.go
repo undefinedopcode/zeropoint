@@ -33,9 +33,11 @@ type jsEvent struct {
 	path                 []any // while dispatching: composedPath()
 	parents              []any // an IndexedDB request's: its transaction, its connection
 	ts                   float64
-	init                 map[string]any // its other fields: clientX, key, detail…
-	uninit               bool           // createEvent's, not initialized yet
-	kind                 string         // its interface: Event, MouseEvent…
+	init                 map[string]any   // its other fields: clientX, key, detail…
+	coalesced            []map[string]any // a pointermove's moves (getCoalescedEvents), or
+	coalescedEvs         []*jsEvent       // as events, once asked for
+	uninit               bool             // createEvent's, not initialized yet
+	kind                 string           // its interface: Event, MouseEvent…
 	obj                  *js.Object
 	objEnv               *scriptEnv                // obj's runtime
 	objs                 map[*scriptEnv]*js.Object // in other windows' runtimes
@@ -1115,6 +1117,10 @@ func (e *scriptEnv) uiEvent(n *dom.Node, kind, typ string, bubbles, cancelable b
 		return true
 	}
 	ev := &jsEvent{typ: typ, kind: kind, bubbles: bubbles, cancelable: cancelable, trusted: true, init: init}
+	if ms, ok := init[coalescedKey].([]map[string]any); ok {
+		ev.coalesced = ms
+		delete(init, coalescedKey)
+	}
 	c0 := e.calls
 	ok := e.fire(n, ev)
 	if traced {

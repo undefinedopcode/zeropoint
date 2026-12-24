@@ -42,6 +42,7 @@ type dep struct {
 	pos        bool // positions in it: p's children
 	empty      bool // :empty or :blank in it: p
 	structural bool // nested :has(): anything
+	outside    bool // :is(.a .b) and the like in it: .a may be out of the anchor, so the anchor is anywhere
 }
 
 // posDep is a compound that siblings matching it differently (another
@@ -61,14 +62,17 @@ type posDep struct {
 }
 
 type invIndex struct {
-	attrs   map[string][]dep // by attribute name: [attr] and the pseudo-classes reading it
-	classes map[string][]dep // by lower-cased class
-	ids     map[string][]dep // by lower-cased id
-	later   []posDep         // + and ~, :first-child, :nth-child()…: later siblings'
-	earlier []posDep         // :last-child, :nth-last-child()…: earlier siblings'
-	has     []dep            // :has() anchors (a child added or removed below or beside them)
-	empty   []dep            // :empty and :blank (only those reaching more than the element)
-	subj    *css.Compound    // (the subject of the rule being indexed)
+	attrs   map[string][]dep    // by attribute name: [attr] and the pseudo-classes reading it
+	classes map[string][]dep    // by lower-cased class
+	ids     map[string][]dep    // by lower-cased id
+	states  map[dom.State][]dep // by interactive state (:hover, :focus…)
+	quiet   bool                // (indexing a compound in one whose states are noted: inSame)
+	host    bool                // (in :host()'s argument)
+	later   []posDep            // + and ~, :first-child, :nth-child()…: later siblings'
+	earlier []posDep            // :last-child, :nth-last-child()…: earlier siblings'
+	has     []dep               // :has() anchors (a child added or removed below or beside them)
+	empty   []dep               // :empty and :blank (only those reaching more than the element)
+	subj    *css.Compound       // (the subject of the rule being indexed)
 }
 
 // pseudoAttrs are the attributes pseudo-classes read (css's
@@ -118,7 +122,7 @@ func (st *Styler) index() *invIndex {
 	if st.inv != nil && st.invFor == len(st.rules) {
 		return st.inv
 	}
-	ix := &invIndex{attrs: map[string][]dep{}, classes: map[string][]dep{}, ids: map[string][]dep{}}
+	ix := &invIndex{attrs: map[string][]dep{}, classes: map[string][]dep{}, ids: map[string][]dep{}, states: map[dom.State][]dep{}}
 	for _, r := range st.rules {
 		ix.subj = subjectOf(r.sel)
 		ix.note(r.sel, 0, false)
@@ -196,13 +200,22 @@ func (ix *invIndex) note(c *css.Complex, ctx reach, flat bool) {
 		ix.note(a, ctx, flat) // ::slotted()'s: the slotted element's own
 	}
 	if c.PartState != nil {
+		q := ix.quiet
+		if !q {
+			ix.state(c.PartState, dep{cp: c.PartState, r: ctx}) // (the part's own)
+		}
+		ix.quiet = true
 		ix.compound(c.PartState, ctx|rDesc)
+		ix.quiet = q
 	}
 }
 
 // compound indexes what cp reads, a change to which reaches r.
 func (ix *invIndex) compound(cp *css.Compound, r reach) {
 	add := func(m map[string][]dep, k string, d dep) { m[k] = append(m[k], d) }
+	if !ix.quiet {
+		ix.state(cp, dep{cp: cp, subj: ix.subj, r: r})
+	}
 	for si := range cp.Simple {
 		s := &cp.Simple[si]
 		switch s.Kind {
@@ -227,6 +240,9 @@ func (ix *invIndex) compound(cp *css.Compound, r reach) {
 					sib = sib || a.Lead == '+' || a.Lead == '~'
 					child = child && a.Lead == '>' && len(a.Compounds) == 1
 				}
+				if ix.host || isHost(cp) {
+					hr = rAll // (it's outside the tree of what's in it)
+				}
 				hd := dep{anchor: cp, subj: ix.subj, r: hr, sib: sib, child: child}
 				for _, a := range s.Args {
 					ix.noteHas(a, cp, hr, sib, child)
@@ -243,9 +259,13 @@ func (ix *invIndex) compound(cp *css.Compound, r reach) {
 				}
 			case len(s.Args) > 0:
 				// :is(), :where(), :not(), :host(): where the compound is.
+				q, h := ix.quiet, ix.host
+				ix.host = h || strings.HasPrefix(name, "host")
 				for _, a := range s.Args {
+					ix.quiet = q || inSame(s, a)
 					ix.note(a, r, false)
 				}
+				ix.quiet, ix.host = q, h
 			}
 			if pa, ok := pseudoAttrs[s.Name]; ok {
 				pr := r
@@ -280,6 +300,51 @@ func (ix *invIndex) compound(cp *css.Compound, r reach) {
 	}
 }
 
+// isHost says whether cp is the shadow host's (:host, :host(…)).
+func isHost(cp *css.Compound) bool {
+	for i := range cp.Simple {
+		if s := &cp.Simple[i]; s.Kind == css.SelPseudo && strings.HasPrefix(s.Name, "host") {
+			return true
+		}
+	}
+	return false
+}
+
+// inSame says whether a, an argument of s, is one compound, of the
+// element s is of itself: its states are then noted with the compound s
+// is in, which fewer elements match (.x:is(:hover, :focus)).
+func inSame(s *css.Simple, a *css.Complex) bool {
+	switch s.Name {
+	case "is", "where", "not", "matches", "-webkit-any", "-moz-any":
+		return len(a.Compounds) == 1 && a.Pseudo == ""
+	}
+	return false
+}
+
+// state notes d by the states cp asks for.
+func (ix *invIndex) state(cp *css.Compound, d dep) {
+	var in func(cp *css.Compound)
+	seen := dom.State(0)
+	in = func(cp *css.Compound) {
+		for i := range cp.Simple {
+			s := &cp.Simple[i]
+			if s.Kind != css.SelPseudo {
+				continue
+			}
+			if f, ok := stateNames[s.Name]; ok && seen&f == 0 {
+				seen |= f
+				ix.states[f] = append(ix.states[f], d)
+			}
+			for _, a := range s.Args {
+				if inSame(s, a) {
+					in(&a.Compounds[0])
+				}
+			}
+		}
+	}
+	in(cp)
+}
+
 // noteHas indexes a :has() argument: whatever in it changes reaches the
 // anchors (hr: rHas, or rAll).
 func (ix *invIndex) noteHas(c *css.Complex, anchor *css.Compound, hr reach, sib, child bool) {
@@ -292,6 +357,9 @@ func (ix *invIndex) noteHas(c *css.Complex, anchor *css.Compound, hr reach, sib,
 func (ix *invIndex) hasCompound(cp *css.Compound, anchor *css.Compound, hr reach, sib, child bool) {
 	add := func(m map[string][]dep, k string) {
 		m[k] = append(m[k], dep{cp: cp, subj: ix.subj, anchor: anchor, r: hr, sib: sib, child: child})
+	}
+	if !ix.quiet {
+		ix.state(cp, dep{cp: cp, subj: ix.subj, anchor: anchor, r: hr, sib: sib, child: child})
 	}
 	for si := range cp.Simple {
 		s := &cp.Simple[si]
@@ -308,9 +376,20 @@ func (ix *invIndex) hasCompound(cp *css.Compound, anchor *css.Compound, hr reach
 					add(ix.attrs, a)
 				}
 			}
+			q := ix.quiet
 			for _, a := range s.Args {
+				ix.quiet = q || inSame(s, a)
+				if n := len(a.Compounds) - 1; n > 0 {
+					// (.x:has(.y:is(.a .b)): .a may be out of .x: any)
+					for i := range a.Compounds[:n] {
+						ix.hasCompound(&a.Compounds[i], anchor, rAll, sib, false)
+					}
+					ix.hasCompound(&a.Compounds[n], anchor, hr, sib, false)
+					continue
+				}
 				ix.noteHas(a, anchor, hr, sib, false) // nested: anywhere below
 			}
+			ix.quiet = q
 		}
 	}
 }
@@ -332,6 +411,10 @@ func (st *Styler) apply(e *dom.Node, r reach, subj, anchor *css.Compound, flags 
 			}
 			return true
 		})
+	}
+	if r&rAll == 0 && r&rHas != 0 {
+		st.anchors(e.Parent, e.Prev, anchor, r&^rHas, subj, len(flags) > 0 && flags[0], len(flags) > 1 && flags[1])
+		return
 	}
 	if r&rAll != 0 {
 		if d := e.Doc(); d != nil && d.Root != nil {
@@ -363,9 +446,6 @@ func (st *Styler) apply(e *dom.Node, r reach, subj, anchor *css.Compound, flags 
 				mark(s)
 			}
 		}
-	}
-	if r&rHas != 0 {
-		st.anchors(e.Parent, e.Prev, anchor, r&^rHas, subj, len(flags) > 0 && flags[0], len(flags) > 1 && flags[1])
 	}
 }
 
@@ -446,6 +526,36 @@ func (st *Styler) AttrChanged(n *dom.Node, name, old, value string) {
 	}
 }
 
+// SetState sets or clears n's interactive state s (dom.Hover, Active,
+// Focus, FocusVisible, Checked, Indeterminate), and marks what that can
+// restyle.
+func (st *Styler) SetState(n *dom.Node, s dom.State, on bool) {
+	was := n.State
+	var up, all bool
+	if s == dom.Focus {
+		up, all = st.FocusWithin()
+	}
+	n.SetStateReach(s, on, false, false, false, up, all)
+	if n.State != was && !all {
+		st.StateChanged(n, s)
+	}
+}
+
+// StateChanged marks what n's state s having changed can restyle.
+func (st *Styler) StateChanged(n *dom.Node, s dom.State) {
+	for _, d := range st.index().states[s] {
+		if !d.cp.MayMatch(n) {
+			continue
+		}
+		if d.r&rHas == 0 {
+			n.MarkStyle(false)
+		}
+		if d.r != 0 {
+			st.apply(n, d.r, d.subj, d.anchor, d.sib, d.child)
+		}
+	}
+}
+
 // ChildrenChanged marks what a child of p coming or going (c), or a text
 // child's text changing (c nil), can restyle: siblings by position, p
 // by :empty, and :has() anchors.
@@ -468,9 +578,20 @@ func (st *Styler) ChildrenChanged(p, prev, next, c *dom.Node) {
 	if c == nil {
 		return
 	}
+	if up, _ := st.FocusWithin(); up && c.Type == dom.ElementNode && c.Find(func(x *dom.Node) bool { return x.State&dom.Focus != 0 }) != nil {
+		for x := p; x != nil; x = x.HostParent() { // (the focus went, or came, with it)
+			if x.Type == dom.ElementNode {
+				x.MarkStyle(false)
+			}
+		}
+	}
 	if c.Type == dom.ElementNode {
 		for _, d := range ix.has {
 			if d.touches(p, prev, next, c) {
+				if d.outside {
+					st.apply(p, rAll, d.subj, nil)
+					continue
+				}
 				st.anchors(p, prev, d.anchor, d.r&^rHas, d.subj, d.sib, d.child)
 			}
 		}
@@ -590,6 +711,12 @@ func (d *dep) flags(ss []css.Simple) {
 			d.structural = true
 		}
 		for _, a := range sm.Args {
+			if len(a.Compounds) > 1 {
+				d.outside = true
+				for i := range a.Compounds {
+					d.args = append(d.args, &a.Compounds[i])
+				}
+			}
 			for _, comb := range a.Combinators {
 				switch comb {
 				case '+':

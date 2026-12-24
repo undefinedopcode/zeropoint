@@ -386,6 +386,9 @@ func (pt *painter) inReach(b *Box) bool {
 			return true
 		}
 	}
+	if h := pt.hit; h != nil {
+		return e.x1 >= h.vx-by && e.y1 >= h.vy-by && e.x0 <= h.vx+by && e.y0 <= h.vy+by
+	}
 	return e.x1 >= -by && e.y1 >= -by && e.x0 <= pt.vw+by && e.y0 <= pt.vh+by
 }
 

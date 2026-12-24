@@ -530,6 +530,7 @@ func (z *Zero) framePointer(e zp.WebPointer) bool {
 		f = z.frameAt(e.X, e.Y)
 	}
 	if o := z.frameOver; o != nil && o != f {
+		z.keepHits(false)
 		o.child.Pointer(zp.WebPointer{Action: zp.WebLeave, Time: e.Time})
 		z.frameOver = nil
 	}

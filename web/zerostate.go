@@ -23,8 +23,7 @@ func (z *Zero) setState(n *dom.Node, s dom.State, on bool) {
 	if z.cur == nil || n == nil {
 		return
 	}
-	self, desc, sib, all, up := z.cur.styler.StateReach(n, s)
-	n.SetStateReach(s, on, self, desc, sib, up, all)
+	z.cur.styler.SetState(n, s, on)
 }
 
 // setChecked gives n's :checked from its field (not its attribute, from
@@ -33,9 +32,12 @@ func (z *Zero) setChecked(n *dom.Node, on bool) {
 	if z.cur == nil {
 		return
 	}
-	self, desc, sib, all, up := z.cur.styler.StateReach(n, dom.Checked)
-	n.SetStateReach(dom.CheckedSet, true, self, desc, sib, up, all)
-	n.SetStateReach(dom.Checked, on, self, desc, sib, up, all)
+	was := n.State
+	n.SetStateReach(dom.CheckedSet, true, false, false, false, false, false)
+	z.cur.styler.SetState(n, dom.Checked, on)
+	if n.State != was {
+		z.cur.styler.StateChanged(n, dom.Checked) // (it may be the same, by its field now)
+	}
 }
 
 // setChain sets s on n and its ancestors, clearing it from those of old
@@ -78,6 +80,7 @@ func (z *Zero) hoverAt(x, y float32, leave bool) {
 		n, b = z.hitAt(x, y)
 		n = element(n)
 	}
+	z.keepHits(false) // (scripts may run now)
 	if n != z.hoverEl {
 		old := z.hoverEl
 		z.setChain(z.hoverEl, n, dom.Hover)

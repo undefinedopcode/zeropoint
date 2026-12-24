@@ -22,7 +22,7 @@ func (pg *Page) Restyle(changes []style.Change) bool {
 	deco, pseudo := false, false
 	var svgs map[*dom.Node]bool // those to draw again
 	for _, c := range changes {
-		if c.Node.Namespace == "svg" && c.Node.Pseudo == nil {
+		if c.Node.Namespace == "svg" && c.Node.Pseudo == nil && !unchanged(c) {
 			root, inner := pg.svgOf(c.Node)
 			if root == nil {
 				return false
@@ -155,6 +155,15 @@ func (pg *Page) Restyle(changes []style.Change) bool {
 	}
 	walk(pg.Root, nil, false)
 	return true
+}
+
+// unchanged says whether c came to the style there was (a rule reached
+// the element, and gave it nothing new).
+func unchanged(c style.Change) bool {
+	if c.Props != nil {
+		return len(c.Props) == 0
+	}
+	return reflect.DeepEqual(c.Old.Style, c.New.Style)
 }
 
 // unlayered forgets whether there are layers in inline box b, and in

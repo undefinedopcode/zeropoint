@@ -433,9 +433,10 @@ func (pt *painter) hitTurned(b *Box) func() {
 	pt.frame(b, func() { fdx, fdy = pt.dx, pt.dy })
 	t := homog{1, 0, float64(fdx), 0, 1, float64(fdy), 0, 0, 1}
 	ti := homog{1, 0, -float64(fdx), 0, 1, -float64(fdy), 0, 0, 1}
-	x, y, ok := t.mul(m).mul(ti).inv().apply(float64(pt.hit.x), float64(pt.hit.y))
+	h := t.mul(m).mul(ti)
+	x, y, ok := h.inv().apply(float64(pt.hit.x), float64(pt.hit.y))
 	ox, oy, clips := pt.hit.x, pt.hit.y, pt.hclips
-	if !ok || len(clips) > 0 && !clips[len(clips)-1].has(ox, oy) {
+	if !ok || h.det() == 0 || math.IsNaN(x) || math.IsNaN(y) || len(clips) > 0 && !clips[len(clips)-1].has(ox, oy) {
 		x, y = math.Inf(1), math.Inf(1) // (nothing in it is hit)
 	}
 	pt.hit.x, pt.hit.y, pt.hclips = float32(x), float32(y), nil

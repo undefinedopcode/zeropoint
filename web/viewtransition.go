@@ -428,12 +428,46 @@ func (z *Zero) vtPage() (pg *layout.Page, x, y float32) {
 // view transition's pseudo-elements are over the page, and their
 // originating element's.
 func (z *Zero) hitAt(x, y float32) (*dom.Node, *layout.Box) {
-	z.page.Unhit = z.vtNames()
-	if of := z.vtHit(x, y); of != nil {
-		return of, z.page.BoxOf(of)
-	}
-	return z.page.Hit(x, y, z.scrollY)
+	h := z.hitThere(x, y)
+	return h.n, h.b
 }
+
+// hitHere is what's at a point of the view: the node, its box, and the
+// scrollbar.
+type hitHere struct {
+	page  *layout.Page
+	x, y  float32
+	n     *dom.Node
+	b     *layout.Box
+	bar   layout.Bar
+	onBar bool
+}
+
+// hitThere is hitAt, with the scrollbar there. A pointer's event asks
+// several times of one point: it's kept (z.hitKept) till a script may
+// run.
+func (z *Zero) hitThere(x, y float32) hitHere {
+	if h := z.hitKept; h != nil && h.page == z.page && h.x == x && h.y == y {
+		return *h
+	}
+	h := hitHere{page: z.page, x: x, y: y}
+	z.page.Unhit = z.vtNames()
+	var bar *layout.Bar
+	h.n, h.b, bar = z.page.At(x, y, z.scrollY)
+	if bar != nil {
+		h.bar, h.onBar = *bar, true
+	}
+	if of := z.vtHit(x, y); of != nil {
+		h.n, h.b = of, z.page.BoxOf(of)
+	}
+	if z.hitKeeps {
+		z.hitKept = &h
+	}
+	return h
+}
+
+// keepHits has hitThere keep its answer, or not.
+func (z *Zero) keepHits(on bool) { z.hitKeeps, z.hitKept = on, nil }
 
 // hitAllAt is every node of the page's at (x, y) in the view, as hitAt
 // has it, topmost first.

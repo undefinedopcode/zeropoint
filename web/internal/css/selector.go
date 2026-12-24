@@ -1351,7 +1351,7 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 		return e.State&dom.FocusVisible != 0
 	case "focus-within":
 		found := false
-		e.Walk(func(x *dom.Node) bool {
+		e.WalkShadow(func(x *dom.Node) bool {
 			if found {
 				return false
 			}
@@ -1776,10 +1776,6 @@ func namespaceName(url string) string {
 	return "\x00other"
 }
 
-// MatchesAssumingState says whether e matches the compound with its
-// interactive-state pseudo-classes (:hover, :active, :focus,
-// :focus-visible, :focus-within) taken as matching: whether a change of
-// e's state could make it match.
 // MayMatch says whether e could match the compound whatever its state
 // and position: its type, ids, classes and attributes match, and its
 // pseudo-classes are taken as matching.
@@ -1824,30 +1820,6 @@ func (cp *Compound) TagMayMatch(e *dom.Node) bool {
 // Matches says whether element e matches the compound alone.
 func (cp *Compound) Matches(e *dom.Node) bool {
 	return e != nil && e.Type == dom.ElementNode && cp.matches(e, nil, false)
-}
-
-func (cp *Compound) MatchesAssumingState(e *dom.Node) bool {
-	if cp.Tag != "" && !strings.EqualFold(e.Tag, cp.Tag) {
-		return false
-	}
-	if cp.NS != "" && cp.NS != elementNS(e) {
-		return false
-	}
-	for i := range cp.Simple {
-		s := &cp.Simple[i]
-		if s.Kind == SelPseudo {
-			switch s.Name {
-			case "hover", "active", "focus", "focus-visible", "focus-within", "-moz-focusring", "checked", "fullscreen", "popover-open", "modal", "active-view-transition", "active-view-transition-type":
-				continue
-			case "is", "where", "matches", "-webkit-any", "not", "has", "host", "host-context":
-				continue // may hold state: assume it can match
-			}
-		}
-		if !s.matches(e, nil) {
-			return false
-		}
-	}
-	return true
 }
 
 // validMatch says whether e matches :valid (want true) or :invalid: a
