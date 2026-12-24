@@ -809,9 +809,10 @@ func (w *Window) render() error {
 	if err := w.native.Prepare(f); err != nil {
 		return err
 	}
-	if err := a.draw(w.native, &w.list, f.BufferW, f.BufferH); err != nil {
+	if err := a.draw(w.native, &w.list, f.BufferW, f.BufferH, len(w.capturing) > 0 || w.dragImage != nil); err != nil {
 		return err
 	}
+	w.dirty = w.dirty || a.renderer.Late()
 	if frameTiming {
 		a.renderer.Finish()
 		w.timing.add(time.Since(t0))

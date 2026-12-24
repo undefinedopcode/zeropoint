@@ -22,6 +22,7 @@ import (
 	"math"
 	"unsafe"
 
+	"github.com/undefinedopcode/zeropoint/internal/gpu/upload"
 	"github.com/undefinedopcode/zeropoint/internal/render"
 )
 
@@ -46,6 +47,7 @@ type Renderer struct {
 	atlasW        int
 	atlasSubpixel bool
 	atlasH        int
+	pace          upload.Pace
 	images        map[uint64]*imageTex
 	white         unsafe.Pointer // 1 x 1 opaque white: what punches draw
 	img           [20]float32
@@ -79,7 +81,77 @@ type imageTex struct {
 	version uint64
 	last    int
 	live    bool // no mipmaps: a partial upload leaves nothing stale
+	next    *nextTex
 }
+
+// nextTex is a picture being uploaded over more than one frame (gles's
+// has the details).
+type nextTex struct {
+	tex     unsafe.Pointer
+	small   unsafe.Pointer // its upload.Preview, or nil
+	sw, sh  int            // its size
+	w, h    int
+	version uint64
+	rows    int
+}
+
+func (n *nextTex) free() {
+	C.mr_release(n.tex)
+	if n.small != nil {
+		C.mr_release(n.small)
+	}
+}
+
+// upload uploads src over as many frames as it takes, and returns what to
+// draw for now, or nil if it's to be uploaded at once.
+func (r *Renderer) upload(t *imageTex, src *render.ImageSource) unsafe.Pointer {
+	n := t.next
+	if n == nil && (r.pace.Whole || src.W*src.H*4 <= upload.Small) ||
+		n != nil && (n.version != src.Version || n.w != src.W || n.h != src.H) {
+		return nil
+	}
+	if n == nil {
+		tex := C.mr_texture(r.r, C.int(src.W), C.int(src.H), 1)
+		if tex == nil {
+			return nil
+		}
+		n = &nextTex{tex: tex, w: src.W, h: src.H, version: src.Version}
+		t.next = n
+	}
+	n.rows = r.pace.Rows(n.rows, src.H, src.W*4, func(y, k int) {
+		C.mr_replace(n.tex, C.int(src.W), (*C.uchar)(unsafe.Pointer(&src.Pix[0])), 0, C.int(y), C.int(src.W), C.int(k))
+	})
+	if n.rows == src.H {
+		C.mr_mipmaps(r.r, n.tex)
+		if t.tex != nil {
+			C.mr_release(t.tex)
+		}
+		if n.small != nil {
+			C.mr_release(n.small)
+		}
+		t.tex, t.next = n.tex, nil
+		t.w, t.h, t.version, t.live = src.W, src.H, src.Version, false
+		return t.tex
+	}
+	if t.tex != nil && t.w == src.W && t.h == src.H {
+		return t.tex // as it was
+	}
+	if n.small == nil {
+		w, h, pix := upload.Preview(src.W, src.H, src.Pix)
+		if n.small = C.mr_texture(r.r, C.int(w), C.int(h), 0); n.small != nil {
+			C.mr_replace(n.small, C.int(w), (*C.uchar)(unsafe.Pointer(&pix[0])), 0, 0, C.int(w), C.int(h))
+		}
+	}
+	return n.small
+}
+
+// SetWhole says whether the frames drawn next are to have their pictures
+// whole, however long that takes: they'll be read back.
+func (r *Renderer) SetWhole(on bool) { r.pace.Whole = on }
+
+// Late reports whether a picture in the last frame is still being
+// uploaded: another frame's needed.
+func (r *Renderer) Late() bool { return r.pace.Late }
 
 // imageKeep is how many frames an image's texture outlives its last use.
 const imageKeep = 120
@@ -191,7 +263,12 @@ func (r *Renderer) trim() {
 func (r *Renderer) dropImages() {
 	for id, t := range r.images {
 		if r.frame-t.last > imageKeep {
-			C.mr_release(t.tex)
+			if t.tex != nil {
+				C.mr_release(t.tex)
+			}
+			if t.next != nil {
+				t.next.free()
+			}
 			delete(r.images, id)
 		}
 	}
@@ -209,14 +286,13 @@ func (r *Renderer) SyncAtlas(a *render.Atlas) {
 		}
 		r.atlas = C.mr_texture(r.r, C.int(a.W), C.int(a.H), 0)
 		r.atlasW, r.atlasH = a.W, a.H
-		a.Dirty = render.Rect{W: float32(a.W), H: float32(a.H)}
+		a.MarkAll()
 		C.mr_set_atlas(r.r, r.atlas)
 	}
-	if !a.Dirty.Empty() {
-		d := a.Dirty
+	for _, d := range a.Dirty {
 		C.mr_replace(r.atlas, C.int(a.W), (*C.uchar)(unsafe.Pointer(&a.Pix[0])), C.int(d.X), C.int(d.Y), C.int(d.W), C.int(d.H))
-		a.Dirty = render.Rect{}
 	}
+	a.Dirty = a.Dirty[:0]
 }
 
 // image draws tex (tw x th), its used region from (tox, toy), with the
@@ -272,14 +348,22 @@ func (r *Renderer) drawSource(cur target, im render.Image, pipe C.int) {
 	if r.images == nil {
 		r.images = map[uint64]*imageTex{}
 	}
-	t := r.images[src.ID]
+	t, tex := r.images[src.ID], unsafe.Pointer(nil)
 	if t == nil || t.version != src.Version || t.w != src.W || t.h != src.H {
 		if t == nil {
 			t = &imageTex{}
 			r.images[src.ID] = t
 		}
 		pix := (*C.uchar)(unsafe.Pointer(&src.Pix[0]))
+		if !src.Live {
+			tex = r.upload(t, src)
+		}
+		if tex == nil && t.next != nil {
+			t.next.free()
+			t.next = nil
+		}
 		switch {
+		case tex != nil:
 		case t.tex != nil && t.live && src.Live && src.Dirty != nil && t.version+1 == src.Version && t.w == src.W && t.h == src.H:
 			for _, d := range src.Dirty { // just what changed
 				x0, y0 := max(0, int(d.X)), max(0, int(d.Y))
@@ -300,7 +384,12 @@ func (r *Renderer) drawSource(cur target, im render.Image, pipe C.int) {
 				C.mr_mipmaps(r.r, t.tex)
 			}
 		}
-		t.w, t.h, t.version, t.live = src.W, src.H, src.Version, src.Live
+		if tex == nil {
+			t.w, t.h, t.version, t.live = src.W, src.H, src.Version, src.Live
+		}
+	}
+	if tex == nil {
+		tex = t.tex
 	}
 	t.last = r.frame
 	sr := im.SrcRect
@@ -320,7 +409,7 @@ func (r *Renderer) drawSource(cur target, im render.Image, pipe C.int) {
 		im.Opacity, clip.Radius, sr.W, sr.H,
 		at.X, at.Y, at.W, at.H,
 	}
-	r.image(cur, pipe, t.tex, t.w, t.h, sr.X, sr.Y, 1, 1, tiled && im.RepeatX, tiled && im.RepeatY, nil)
+	r.image(cur, pipe, tex, src.W, src.H, sr.X, sr.Y, 1, 1, tiled && im.RepeatX, tiled && im.RepeatY, nil)
 }
 
 // drawImage draws target t, which holds the window region src (scaled
@@ -435,6 +524,7 @@ func (r *Renderer) Present() {
 // Draw clears the w x h surface to transparent and draws l.
 func (r *Renderer) Draw(l *render.List, w, h int) {
 	r.frame++
+	r.pace.Begin()
 	defer r.trim()
 	defer r.dropImages()
 	defer r.drop(l.Drop)

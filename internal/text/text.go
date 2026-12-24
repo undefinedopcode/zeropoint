@@ -991,7 +991,7 @@ func (s *System) BeginFrame() {
 	clear(s.masks)
 	s.pack = shelfPacker{w: s.Atlas.W, h: s.Atlas.H}
 	s.Atlas.Generation++
-	s.Atlas.Dirty = render.Rect{W: float32(s.Atlas.W), H: float32(s.Atlas.H)}
+	s.Atlas.MarkAll()
 }
 
 // Overflowed reports whether glyphs were dropped this frame because the
@@ -1194,9 +1194,8 @@ func (s *System) DrawMask(l *render.List, id any, x, y float32, w, h int, draw f
 		if s.full {
 			return
 		}
-		ax, ay, fits := s.pack.alloc(w+1, h+1)
+		ax, ay, fits := s.place(w+1, h+1)
 		if !fits {
-			s.full = true
 			return
 		}
 		a := &s.Atlas
@@ -1252,12 +1251,40 @@ func (s *System) rasterize(k glyphKey) (glyphSlot, bool) {
 	return s.pack1(bm)
 }
 
+// atlasGrows is how many times as high as it was made the atlas may
+// become before it's cleared.
+const atlasGrows = 4
+
+// place finds room for w x h in the atlas, making it higher if there's
+// none: what's in it stays where it is, so what's been drawn is still
+// right. If it's as high as it may be, it's full (BeginFrame clears it),
+// unless nothing so big would ever fit.
+func (s *System) place(w, h int) (x, y int, ok bool) {
+	a := &s.Atlas
+	for {
+		if x, y, ok = s.pack.alloc(w, h); ok {
+			return x, y, true
+		}
+		if w > a.W || h > a.W*atlasGrows {
+			return 0, 0, false
+		}
+		if a.H >= a.W*atlasGrows {
+			s.full = true
+			return 0, 0, false
+		}
+		a.H *= 2
+		s.pack.h = a.H
+		pix := make([]byte, a.W*a.H*4)
+		copy(pix, a.Pix)
+		a.Pix = pix // (the renderer uploads all of it: its size changed)
+	}
+}
+
 // pack1 copies a bitmap into the atlas.
 func (s *System) pack1(bm Bitmap) (glyphSlot, bool) {
-	ax, ay, fits := s.pack.alloc(bm.W+1, bm.H+1) // 1px gutter
+	ax, ay, fits := s.place(bm.W+1, bm.H+1) // 1px gutter
 	if !fits {
-		s.full = true
-		return glyphSlot{}, false
+		return glyphSlot{}, !s.full // (too big for any atlas: not drawn)
 	}
 	a := &s.Atlas
 	row := bm.W * 4

@@ -66,7 +66,8 @@ func (s *System) loadSystemUI() bool {
 			if err != nil {
 				continue
 			}
-			if s.addFont(systemUI, b, weightFaces(b, f.italic)) == nil {
+			if wf, err := ParseFont(b); err == nil {
+				s.addFont(systemUI, wf, weightFaces(b, f.italic))
 				s.sysUI = 1
 			}
 		}

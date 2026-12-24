@@ -274,6 +274,24 @@ static void gp_update_rect(GLuint tex, int stride, const unsigned char *pix, int
 	glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
 }
 
+// gp_image_texture is an empty w x h texture like gp_upload_image's.
+static GLuint gp_image_texture(int w, int h) {
+	GLuint tex;
+	glGenTextures(1, &tex);
+	glBindTexture(GL_TEXTURE_2D, tex);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+	return tex;
+}
+
+static void gp_mipmaps(GLuint tex) {
+	glBindTexture(GL_TEXTURE_2D, tex);
+	glGenerateMipmap(GL_TEXTURE_2D);
+}
+
 static void gp_delete_texture(GLuint tex) { glDeleteTextures(1, &tex); }
 
 static GLuint gp_atlas_texture(int w, int h) {
@@ -346,6 +364,7 @@ import (
 	"strings"
 	"unsafe"
 
+	"github.com/undefinedopcode/zeropoint/internal/gpu/upload"
 	"github.com/undefinedopcode/zeropoint/internal/render"
 )
 
@@ -369,6 +388,7 @@ type Renderer struct {
 	atlasTex            C.GLuint
 	channelLoc          C.GLint
 	atlasW, atlasH      int
+	pace                upload.Pace
 	atlasSubpixel       bool
 	atlasGen            int
 	images              map[uint64]*imageTex
@@ -401,10 +421,67 @@ type imageTex struct {
 	// live: made without mipmaps, so a partial upload leaves nothing
 	// stale.
 	live bool
+	next *nextTex // a version on its way
+}
+
+// nextTex is a picture being uploaded over more than one frame.
+type nextTex struct {
+	tex     C.GLuint
+	small   C.GLuint // its upload.Preview, to draw meanwhile, if it's needed
+	w, h    int
+	version uint64
+	rows    int // how many are uploaded
+}
+
+func (n *nextTex) free() {
+	C.gp_delete_texture(n.tex)
+	C.gp_delete_texture(n.small)
 }
 
 // imageKeep is how many frames an image's texture outlives its last use.
 const imageKeep = 120
+
+// upload uploads src over as many frames as it takes, and returns what to
+// draw for now, or 0 if it's to be uploaded at once: it's small, or it's
+// changing faster than it's uploaded, or the frame's to be kept.
+func (r *Renderer) upload(t *imageTex, src *render.ImageSource) C.GLuint {
+	n := t.next
+	if n == nil && (r.pace.Whole || src.W*src.H*4 <= upload.Small) ||
+		n != nil && (n.version != src.Version || n.w != src.W || n.h != src.H) {
+		return 0
+	}
+	if n == nil {
+		n = &nextTex{tex: C.gp_image_texture(C.int(src.W), C.int(src.H)), w: src.W, h: src.H, version: src.Version}
+		t.next = n
+	}
+	n.rows = r.pace.Rows(n.rows, src.H, src.W*4, func(y, k int) {
+		C.gp_update_rect(n.tex, C.int(src.W), (*C.uchar)(unsafe.Pointer(&src.Pix[0])), 0, C.int(y), C.int(src.W), C.int(k))
+	})
+	if n.rows == src.H {
+		C.gp_mipmaps(n.tex)
+		C.gp_delete_texture(t.tex)
+		C.gp_delete_texture(n.small)
+		t.tex, t.next = n.tex, nil
+		t.w, t.h, t.version, t.live = src.W, src.H, src.Version, false
+		return t.tex
+	}
+	if t.tex != 0 && t.w == src.W && t.h == src.H {
+		return t.tex // as it was
+	}
+	if n.small == 0 {
+		w, h, pix := upload.Preview(src.W, src.H, src.Pix)
+		n.small = C.gp_upload_live(0, C.int(w), C.int(h), unsafe.Pointer(&pix[0]))
+	}
+	return n.small
+}
+
+// SetWhole says whether the frames drawn next are to have their pictures
+// whole, however long that takes: they'll be read back.
+func (r *Renderer) SetWhole(on bool) { r.pace.Whole = on }
+
+// Late reports whether a picture in the last frame is still being
+// uploaded: another frame's needed.
+func (r *Renderer) Late() bool { return r.pace.Late }
 
 // drawSource draws im from its source's texture, uploading it first if
 // it's new or changed.
@@ -416,13 +493,21 @@ func (r *Renderer) drawSource(cur target, im render.Image) {
 	if r.images == nil {
 		r.images = map[uint64]*imageTex{}
 	}
-	t := r.images[src.ID]
+	t, tex := r.images[src.ID], C.GLuint(0)
 	if t == nil || t.version != src.Version || t.w != src.W || t.h != src.H {
 		if t == nil {
 			t = &imageTex{}
 			r.images[src.ID] = t
 		}
+		if !src.Live {
+			tex = r.upload(t, src)
+		}
+		if tex == 0 && t.next != nil {
+			t.next.free()
+			t.next = nil
+		}
 		switch {
+		case tex != 0:
 		case t.tex != 0 && t.live && src.Live && src.Dirty != nil && t.version+1 == src.Version && t.w == src.W && t.h == src.H:
 			for _, d := range src.Dirty { // just what changed
 				x0, y0 := max(0, int(d.X)), max(0, int(d.Y))
@@ -436,7 +521,12 @@ func (r *Renderer) drawSource(cur target, im render.Image) {
 		default:
 			t.tex = C.gp_upload_image(t.tex, C.int(src.W), C.int(src.H), unsafe.Pointer(&src.Pix[0]))
 		}
-		t.w, t.h, t.version, t.live = src.W, src.H, src.Version, src.Live
+		if tex == 0 {
+			t.w, t.h, t.version, t.live = src.W, src.H, src.Version, src.Live
+		}
+	}
+	if tex == 0 {
+		tex = t.tex
 	}
 	t.last = r.frame
 	sr := im.SrcRect
@@ -457,7 +547,7 @@ func (r *Renderer) drawSource(cur target, im render.Image) {
 		im.Opacity, clip.Radius, sr.W, sr.H,
 		at.X, at.Y, at.W, at.H)
 	C.gp_upload(p.vbo, unsafe.Pointer(&p.data[0]), C.int(len(p.data)*4))
-	C.gp_image(p.prog, t.tex, C.int(t.w), C.int(t.h), C.float(sr.X), C.float(sr.Y), 1, 1, 1)
+	C.gp_image(p.prog, tex, C.int(src.W), C.int(src.H), C.float(sr.X), C.float(sr.Y), 1, 1, 1)
 	if tiled {
 		C.gp_image_repeat(p.prog, cbool(im.RepeatX), cbool(im.RepeatY))
 	}
@@ -469,6 +559,9 @@ func (r *Renderer) dropImages() {
 	for id, t := range r.images {
 		if r.frame-t.last > imageKeep {
 			C.gp_delete_texture(t.tex)
+			if t.next != nil {
+				t.next.free()
+			}
 			delete(r.images, id)
 		}
 	}
@@ -558,14 +651,13 @@ func (r *Renderer) SyncAtlas(a *render.Atlas) {
 		}
 		r.atlasTex = C.gp_atlas_texture(C.int(a.W), C.int(a.H))
 		r.atlasW, r.atlasH = a.W, a.H
-		a.Dirty = render.Rect{W: float32(a.W), H: float32(a.H)}
+		a.MarkAll()
 	}
-	if !a.Dirty.Empty() {
-		d := a.Dirty
+	for _, d := range a.Dirty {
 		C.gp_atlas_upload(r.atlasTex, C.int(a.W), (*C.uchar)(unsafe.Pointer(&a.Pix[0])),
 			C.int(d.X), C.int(d.Y), C.int(d.W), C.int(d.H))
-		a.Dirty = render.Rect{}
 	}
+	a.Dirty = a.Dirty[:0]
 }
 
 // rtarget is a pooled offscreen texture with its framebuffer.
@@ -913,6 +1005,7 @@ func (r *Renderer) Draw(l *render.List, w, h int) {
 	r.glyph.data = g
 
 	r.frame++
+	r.pace.Begin()
 	defer r.trim()
 	defer r.dropImages()
 	defer r.drop(l.Drop)

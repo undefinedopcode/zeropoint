@@ -1,6 +1,7 @@
 package zeropoint
 
 import (
+	"slices"
 	"unsafe"
 
 	"github.com/undefinedopcode/zeropoint/internal/platform"
@@ -14,6 +15,11 @@ type gpuRenderer interface {
 	// SyncAtlas uploads what's new in the glyph atlas, for Draw.
 	SyncAtlas(atlas *render.Atlas)
 	Draw(l *render.List, w, h int)
+	// SetWhole says whether the frames to come are to have their pictures
+	// whole; otherwise big ones are uploaded over some frames, and Late
+	// says the last one needs another after it.
+	SetWhole(on bool)
+	Late() bool
 	Finish()
 	ReadPixels(x, y, w, h, bufH int) []byte
 }
@@ -27,8 +33,8 @@ type surfaceRenderer interface {
 }
 
 // draw draws l into native (prepared for a w x h frame), making the
-// renderer first.
-func (a *App) draw(native any, l *render.List, w, h int) error {
+// renderer first. whole is SetWhole's.
+func (a *App) draw(native any, l *render.List, w, h int, whole bool) error {
 	if a.renderer == nil {
 		r, err := newRenderer(native)
 		if err != nil {
@@ -46,6 +52,9 @@ func (a *App) draw(native any, l *render.List, w, h int) error {
 	a.text.Lock() // (a web page's thread may be drawing glyphs into it)
 	a.renderer.SyncAtlas(&a.text.Atlas)
 	a.text.Unlock() // (only for that: a page needn't wait for the drawing)
+	// (A layer that's kept is drawn again as it is: it's to have its
+	// pictures too.)
+	a.renderer.SetWhole(whole || slices.ContainsFunc(l.Layers, func(y render.Layer) bool { return y.Keep != 0 }))
 	a.renderer.Draw(l, w, h)
 	return nil
 }

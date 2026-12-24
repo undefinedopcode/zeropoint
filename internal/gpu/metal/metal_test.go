@@ -23,7 +23,7 @@ func TestDraw(t *testing.T) {
 	l.EndLayer(ly, 0.5)
 	l.AddQuad(render.Quad{Rect: render.Rect{X: 0, Y: 30, W: 40, H: 10}, Fill: render.Color{G: 1, A: 1}, Opacity: 1})
 	l.AddBackdrop(render.Backdrop{Rect: render.Rect{X: 0, Y: 20, W: 40, H: 20}, Sigma: 3, Opacity: 1, Clip: render.NoClip})
-	r.Draw(&l, nil, 40, 40)
+	r.Draw(&l, 40, 40)
 	px := r.ReadPixels(0, 0, 40, 40, 40)
 	r.Present()
 	if px == nil {
@@ -58,7 +58,7 @@ func TestDraw(t *testing.T) {
 		t.Errorf("(10, 28) = %v: not blurred", g)
 	}
 	// A second frame draws too (the first one's waited for).
-	r.Draw(&l, nil, 40, 40)
+	r.Draw(&l, 40, 40)
 	if r.ReadPixels(10, 10, 1, 1, 40) == nil {
 		t.Error("no second frame")
 	}
@@ -79,7 +79,7 @@ func TestPerspective(t *testing.T) {
 	l.EndLayer(ly, 1)
 	l.Layers[ly].Transform = [6]float32{1, 0, 0, 1, 0, 0}
 	l.Layers[ly].Persp = [3]float32{0.01, 0, 1} // w = 1 + x/100
-	r.Draw(&l, nil, 40, 40)
+	r.Draw(&l, 40, 40)
 	px := r.ReadPixels(0, 0, 40, 40, 40)
 	r.Present()
 	if px == nil {
@@ -114,7 +114,7 @@ func TestIn(t *testing.T) {
 	l.EndLayer(ly, 1)
 	l.Layers[ly].In = true
 	l.EndLayer(group, 1)
-	r.Draw(&l, nil, 40, 40)
+	r.Draw(&l, 40, 40)
 	in, out := r.ReadPixels(10, 20, 1, 1, 40), r.ReadPixels(30, 20, 1, 1, 40)
 	r.Present()
 	if len(in) < 4 || in[0] < 250 || in[3] < 250 || out[0] > 5 || out[3] > 5 {
@@ -140,7 +140,7 @@ func TestPlus(t *testing.T) {
 		l.Layers[ly].Plus = plus
 	}
 	l.EndLayer(group, 1)
-	r.Draw(&l, nil, 40, 40)
+	r.Draw(&l, 40, 40)
 	px := r.ReadPixels(20, 20, 1, 1, 40)
 	r.Present()
 	if len(px) < 4 || px[0] < 250 || px[3] < 250 || px[1] > 5 {
@@ -166,7 +166,7 @@ func TestBlend(t *testing.T) {
 		l.AddQuad(render.Quad{Rect: all, Fill: render.Color{R: 0.5, B: 1, A: 1}, Opacity: 1})
 		l.EndLayer(ly, 1)
 		l.Layers[ly].Blend = c.mode
-		r.Draw(&l, nil, 40, 40)
+		r.Draw(&l, 40, 40)
 		px := r.ReadPixels(20, 20, 1, 1, 40)
 		r.Present()
 		for i, w := range c.want {

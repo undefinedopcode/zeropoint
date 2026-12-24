@@ -688,20 +688,42 @@ type Atlas struct {
 	// Subpixel says glyphs carry per-channel coverage, so the backend
 	// must blend each color channel separately.
 	Subpixel bool
-	Dirty    Rect // region changed since the last upload
+	Dirty    []Rect // the regions changed since the last upload
 	// Generation changes when the atlas is cleared and repacked.
 	Generation int
 }
 
-// MarkDirty adds r to the dirty region.
+// maxDirty is how many regions an atlas's changes are kept as.
+const maxDirty = 24
+
+// MarkDirty notes that r changed. What changed near each other is one
+// region; far apart, they're separate ones, so that a few glyphs in two
+// corners aren't the whole atlas to upload.
 func (a *Atlas) MarkDirty(r Rect) {
-	if a.Dirty.Empty() {
-		a.Dirty = r
+	best, extra := -1, float32(0)
+	for i, d := range a.Dirty {
+		u := d.union(r)
+		if e := u.W*u.H - d.W*d.H - r.W*r.H; best < 0 || e < extra {
+			best, extra = i, e
+		}
+	}
+	if best >= 0 && (extra <= 8192 || len(a.Dirty) >= maxDirty) {
+		a.Dirty[best] = a.Dirty[best].union(r)
 		return
 	}
-	x0, y0 := min(a.Dirty.X, r.X), min(a.Dirty.Y, r.Y)
-	x1, y1 := max(a.Dirty.X+a.Dirty.W, r.X+r.W), max(a.Dirty.Y+a.Dirty.H, r.Y+r.H)
-	a.Dirty = Rect{x0, y0, x1 - x0, y1 - y0}
+	a.Dirty = append(a.Dirty, r)
+}
+
+// MarkAll notes that all of it changed.
+func (a *Atlas) MarkAll() {
+	a.Dirty = append(a.Dirty[:0], Rect{W: float32(a.W), H: float32(a.H)})
+}
+
+// union is the least that holds r and o.
+func (r Rect) union(o Rect) Rect {
+	x0, y0 := min(r.X, o.X), min(r.Y, o.Y)
+	x1, y1 := max(r.X+r.W, o.X+o.W), max(r.Y+r.H, o.Y+o.H)
+	return Rect{x0, y0, x1 - x0, y1 - y0}
 }
 
 // AddImage draws im (clipped by the current clip).

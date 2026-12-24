@@ -199,7 +199,7 @@ func (w *Window) renderPopups(scale float32, intScale int) error {
 		if err := ps.native.Prepare(f); err != nil {
 			return err
 		}
-		if err := a.draw(ps.native, &ps.list, f.BufferW, f.BufferH); err != nil {
+		if err := a.draw(ps.native, &ps.list, f.BufferW, f.BufferH, true); err != nil {
 			return err
 		}
 		a.present()

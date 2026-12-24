@@ -39,7 +39,7 @@ func TestSystemThreads(t *testing.T) {
 			s.Draw(&l, s.Shape(fmt.Sprintf("window %d", i), Style{Size: 13}), 0, 0, render.Color{A: 1}, 1)
 			s.Lock()
 			_ = len(s.Atlas.Pix)
-			s.Atlas.Dirty = render.Rect{}
+			s.Atlas.Dirty = s.Atlas.Dirty[:0]
 			s.Unlock()
 			l.Reset()
 		}
