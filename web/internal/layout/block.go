@@ -31,6 +31,7 @@ type Layout struct {
 	// popover's invoker), or nil.
 	ImplicitAnchor func(n *dom.Node) *dom.Node
 
+	turned bool    // something in the tree's turned (vertical.go)
 	signed bool    // the tree's boxes have their signatures
 	vh     float32 // the viewport's height (the initial containing block's)
 	// anchors are the tree's anchors (anchor.go), found once a layout.
@@ -50,6 +51,7 @@ type Layout struct {
 	lnPieces  []linePiece
 	lnFragBox []int
 	lnBoxOf   map[int]int
+	lnKids    []*Box // (inlineKids)
 }
 
 // Page is a laid-out document.
@@ -163,6 +165,7 @@ func (l *Layout) Run(root *Box, w, h float32) *Page {
 	}
 	l.vh = h
 	l.anchors, l.roots = nil, []*Box{root}
+	l.turned = false
 	l.prepVertical(root, false)
 	if l.Memo != nil {
 		l.Memo.turn(root, w, h)

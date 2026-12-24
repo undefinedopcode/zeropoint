@@ -166,6 +166,7 @@ func (l *Layout) swapStyle(b *Box) {
 	}
 	b.flipped, b.lr = false, lr
 	b.vorig, b.vstyle, b.Style = orig, &s, &s
+	l.turned = true
 }
 
 // orthogonal lays out vertical flow root b: its inline size (its
@@ -173,6 +174,7 @@ func (l *Layout) swapStyle(b *Box) {
 // what's there (its containing block's height, or the viewport's); its
 // block size (its width) is its width if set, or else its content's.
 func (l *Layout) orthogonal(b *Box, cbW, cbH float32) {
+	l.turned = true
 	b.fullAt = nil
 	b.cols = nil
 	edges(b, cbW)

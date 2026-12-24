@@ -33,6 +33,8 @@ type Memo struct {
 	heights, oldHeights map[memoKey]float32
 	widths, oldWidths   map[uint64][2]float32
 	styles, oldStyles   map[*style.Style]uint64 // styles' hashes
+	lines, oldLines     map[lineKey]*keptLines  // (keeplines.go)
+	lineHits            int
 	tree, oldTree       *Box
 	vw, vh              float32 // the viewport they were measured in
 	hits                int     // measures found (for tests)
@@ -54,6 +56,7 @@ func (m *Memo) Reset() {
 	if m != nil {
 		m.heights, m.oldHeights, m.widths, m.oldWidths, m.tree, m.oldTree = nil, nil, nil, nil, nil, nil
 		m.styles, m.oldStyles = nil, nil
+		m.lines, m.oldLines = nil, nil
 	}
 }
 
@@ -66,6 +69,7 @@ func (m *Memo) turn(tree *Box, vw, vh float32) {
 	}
 	m.oldHeights, m.heights = m.heights, map[memoKey]float32{}
 	m.oldWidths, m.widths = m.widths, map[uint64][2]float32{}
+	m.oldLines, m.lines = m.lines, map[lineKey]*keptLines{}
 	m.oldTree, m.tree = m.tree, tree
 	m.oldStyles, m.styles = m.styles, map[*style.Style]uint64{}
 }

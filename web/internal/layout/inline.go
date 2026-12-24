@@ -661,6 +661,12 @@ func (it *ifc) rangeWidth(lr lineRange, indent float32) float32 {
 // height. fc are the floats beside it, its content box at cx, cy among
 // them.
 func (l *Layout) inline(b *Box, w, ownH float32, fc *floats, cx, cy float32) float32 {
+	k, keep := l.lineKeyOf(b, w)
+	if keep && !l.Memo.Check {
+		if h, ok := l.reuseLines(k, b, ownH, fc, cx, cy); ok {
+			return h
+		}
+	}
 	it := l.ifcOf(b, false)
 	lines := l.lines(it, w, ownH, fc, cx, cy)
 	var y float32
@@ -668,6 +674,15 @@ func (l *Layout) inline(b *Box, w, ownH float32, fc *floats, cx, cy float32) flo
 		y = max(y, ln.Y+ln.H)
 	}
 	b.Lines = lines
+	if keep && l.Memo.Check {
+		if h, ok := l.reuseLines(k, b, ownH, fc, cx, cy); ok {
+			checkLines(b, b.Lines, lines, l.measuring == 0)
+			return h
+		}
+	}
+	if keep && l.measuring == 0 {
+		l.keepLines(k, b, y, fc, cx, cy)
+	}
 	return y
 }
 
@@ -688,31 +703,36 @@ func (l *Layout) atomics(it *ifc, w, cbH float32, minContent bool) {
 			}
 			continue
 		}
-		if b.Replaced != nil {
-			edges(b, w)
-			cw, ch := l.replacedSize(b, w, cbH) // (percentages of a definite height resolve)
-			b.W = cw + b.B[1] + b.B[3] + b.P[1] + b.P[3]
-			b.H = ch + b.B[0] + b.B[2] + b.P[0] + b.P[2]
-			b.Baseline, b.LastBaseline = -1, -1
-			if b.Replaced.Control != "" && b.Replaced.Control != "checkbox" && b.Replaced.Control != "radio" &&
-				b.Replaced.Control != "range" && b.Replaced.Control != "color" || b.Replaced.Failed && altText(b) != "" {
-				// Text controls' baseline is their text's.
-				m := l.metrics(b.Style)
-				lh := m.lineHeight(b.Style)
-				b.LastBaseline = b.B[0] + b.P[0] + (ch-lh)/2 + (lh-(m.a+m.d))/2 + m.a
-				b.Baseline = b.LastBaseline
-			}
-		} else {
-			l.block(b, w, cbH, false, nil, 0, 0)
-		}
-		if b.lr {
-			flipAtomic(b)
-		}
-		// Relatively positioned, it moves by percentages of its
-		// containing block's height too, when that's definite.
-		b.rel[0], b.rel[1] = relOffset(b.Style, w, cbH)
+		l.atomic(b, w, cbH)
 		in.aw = b.W + b.M[1] + b.M[3]
 	}
+}
+
+// atomic lays out an atomic inline in lines w wide.
+func (l *Layout) atomic(b *Box, w, cbH float32) {
+	if b.Replaced != nil {
+		edges(b, w)
+		cw, ch := l.replacedSize(b, w, cbH) // (percentages of a definite height resolve)
+		b.W = cw + b.B[1] + b.B[3] + b.P[1] + b.P[3]
+		b.H = ch + b.B[0] + b.B[2] + b.P[0] + b.P[2]
+		b.Baseline, b.LastBaseline = -1, -1
+		if b.Replaced.Control != "" && b.Replaced.Control != "checkbox" && b.Replaced.Control != "radio" &&
+			b.Replaced.Control != "range" && b.Replaced.Control != "color" || b.Replaced.Failed && altText(b) != "" {
+			// Text controls' baseline is their text's.
+			m := l.metrics(b.Style)
+			lh := m.lineHeight(b.Style)
+			b.LastBaseline = b.B[0] + b.P[0] + (ch-lh)/2 + (lh-(m.a+m.d))/2 + m.a
+			b.Baseline = b.LastBaseline
+		}
+	} else {
+		l.block(b, w, cbH, false, nil, 0, 0)
+	}
+	if b.lr {
+		flipAtomic(b)
+	}
+	// Relatively positioned, it moves by percentages of its
+	// containing block's height too, when that's definite.
+	b.rel[0], b.rel[1] = relOffset(b.Style, w, cbH)
 }
 
 // lines breaks and builds the line boxes of content w wide, each as
