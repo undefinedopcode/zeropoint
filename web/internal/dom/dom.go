@@ -234,6 +234,7 @@ type Document struct {
 	// classes and states, which restyling takes care of.
 	Version uint64
 	Shape   uint64
+	texts   uint64 // the changes in Shape that Elements leaves out
 	// Names counts changes to ids and name attributes (with Shape, for
 	// the indexes of named things).
 	Names uint64
@@ -988,6 +989,29 @@ func (n *Node) SetStateReach(s State, on, self, desc, sib, up, all bool) {
 	}
 }
 
+// Elements counts the changes in Shape but for those of text alone (that's
+// in no <textarea>, <select> or <option>): while it's the same, so are the
+// elements, and what form controls say.
+func (d *Document) Elements() uint64 { return d.Shape - d.texts }
+
+// shaped counts a change of n, in p, in Shape.
+func (d *Document) shaped(n, p *Node) {
+	if d == nil {
+		return
+	}
+	d.Shape++
+	if n.Type != TextNode && n.Type != CommentNode {
+		return
+	}
+	for ; p != nil; p = p.Parent {
+		switch p.Atom {
+		case atom.Textarea, atom.Select, atom.Option:
+			return
+		}
+	}
+	d.texts++
+}
+
 // SetData sets a text or comment node's text (the DOM's replace data,
 // of all of it).
 func (n *Node) SetData(s string) {
@@ -1003,9 +1027,7 @@ func (n *Node) setData(s string, off, count, add int) {
 		return
 	}
 	n.Data = s
-	if n.doc != nil {
-		n.doc.Shape++
-	}
+	n.doc.shaped(n, n.Parent)
 	if p := n.Parent; p != nil {
 		if p.styles() != nil {
 			p.childrenChanged(n.Prev, n.Next, nil, false) // :empty
@@ -1059,7 +1081,7 @@ func (n *Node) InsertBefore(c, ref *Node) {
 		ref.Prev = c
 	}
 	if n.doc != nil {
-		n.doc.Shape++
+		n.doc.shaped(c, n)
 		n.doc.idsIn(c)
 	}
 	n.rangesInserted(c)
@@ -1092,9 +1114,7 @@ func (n *Node) RemoveChild(c *Node) {
 		n.LastChild = c.Prev
 	}
 	c.Parent, c.Prev, c.Next = nil, nil, nil
-	if n.doc != nil {
-		n.doc.Shape++
-	}
+	n.doc.shaped(c, n)
 	n.childrenChanged(prev, next, c, false)
 	n.observe(Mutation{Kind: MutChildren, Target: n, Node: c, Prev: prev, Next: next})
 	if d := n.doc; d != nil && d.Removed != nil {

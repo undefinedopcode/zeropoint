@@ -653,4 +653,7 @@ func (l *Layout) checkLay(pg *Page, fresh *Box) {
 	if s := Differ(pg, l.Run(fresh, pg.W, pg.H), 0.02); s != "" {
 		mismatch(fmt.Sprintf("page %d (%d boxes kept)", m.round, m.reused), pg.Root, s, "")
 	}
+	if s := pg.stale(); s != "" {
+		mismatch(fmt.Sprintf("page %d, painting (%d boxes kept)", m.round, m.reused), pg.Root, s, "")
+	}
 }

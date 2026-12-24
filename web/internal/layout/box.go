@@ -164,8 +164,15 @@ type Box struct {
 	// placed: what's in it is in the document's coordinates (place), the
 	// box's border box then at px, py. rx, ry are X and Y as they were
 	// before, relative to the parent.
-	placed         bool
-	px, py, rx, ry float32
+	placed                 bool
+	px, py, pw, ph, rx, ry float32
+	// Kept till it, or something in it, moves or is restyled (unseen):
+	// how far it paints (extentOf), how far its content reaches (far),
+	// whether there are layers in it (hasLayers).
+	ink          inkBox
+	inked, farOK bool
+	reach        sides
+	layers       uint8
 	// What's in it, as signed (about): absolutely positioned boxes,
 	// negative margins, floats that reach out of it, tables; how many
 	// boxes (it included).

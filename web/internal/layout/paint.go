@@ -616,7 +616,9 @@ func (pt *painter) collect(b *Box, neg, mid, pos *[]*Box) {
 			return // (painted last: root)
 		}
 		if !layer(c) {
-			pt.collect(c, neg, mid, pos)
+			if hasLayers(c) || noCull {
+				pt.collect(c, neg, mid, pos)
+			}
 			return
 		}
 		if !makesContext(c) {
@@ -790,7 +792,17 @@ func (pt *painter) content(b *Box) {
 
 // near says whether a box, or what overflows it, may be in view.
 func (pt *painter) near(c *Box) bool {
-	return pt.visible(c.X, c.Y, c.W, c.H) || overflows(c)
+	if pt.visible(c.X, c.Y, c.W, c.H) {
+		return true
+	}
+	if !overflows(c) {
+		return false
+	}
+	if !pt.culls || pt.hit != nil {
+		return true
+	}
+	e := pt.pg.extentOf(c)
+	return e.all || e.any && pt.visible(e.x0, e.y0, e.x1-e.x0, e.y1-e.y0)
 }
 
 // own paints a box's own background, borders and replaced content.

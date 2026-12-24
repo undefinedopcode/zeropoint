@@ -250,6 +250,11 @@ func (z *Zero) scriptSheets(d *zeroDoc) {
 // the user has put in those still there.
 func (z *Zero) reform(d *zeroDoc) {
 	old := z.form
+	if old != nil && old.doc == d && old.parsed == formShape(d) {
+		old.shape = d.dom.Shape
+		old.gen++
+		return // (only text changed: they're as they were)
+	}
 	nf := parseForm(d)
 	if old != nil {
 		nf.gen = old.gen + 1

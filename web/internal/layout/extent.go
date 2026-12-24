@@ -1,7 +1,10 @@
 package layout
 
 import (
+	"fmt"
 	"math"
+
+	"golang.org/x/net/html/atom"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
@@ -111,21 +114,59 @@ func filterRoom(s *style.Style) float32 {
 // extentOf is b's extent, its own transform and sticking left out (kept
 // till b, or what's in it, is restyled).
 func (pg *Page) extentOf(b *Box) inkBox {
-	if e, ok := pg.extents[b]; ok {
-		return e
+	if b.inked {
+		return b.ink
 	}
-	e := pg.measureExtent(b)
-	if pg.extents == nil {
-		pg.extents = map[*Box]inkBox{}
+	b.ink = pg.measureExtent(b)
+	// (what clips the body goes by the root; an inline box isn't placed)
+	b.inked = b != pg.Root && b.Parent != pg.Root && b.Kind != Inline
+	return b.ink
+}
+
+// isControl says whether b may be a form control the toolkit draws (as
+// Page.Controls says, which isn't known yet as the page is laid out):
+// where it is, is wanted out of view too.
+func isControl(b *Box) bool {
+	if b.Node == nil {
+		return false
 	}
-	pg.extents[b] = e
-	return e
+	switch b.Node.Atom {
+	case atom.Input, atom.Textarea, atom.Select:
+		return true
+	}
+	return b.Replaced != nil && b.Replaced.Control != ""
+}
+
+// unseen forgets what's kept of how b, and all it's in, is painted.
+func unseen(b *Box) {
+	for ; b != nil; b = b.Parent {
+		b.inked, b.farOK = false, false
+	}
+}
+
+const (
+	layersNone = 1 + iota
+	layersSome
+)
+
+// hasLayers says whether anything in b is painted as a layer of its own.
+func hasLayers(b *Box) bool {
+	if b.layers == 0 {
+		b.layers = layersNone
+		for _, c := range b.Children {
+			if c.Kind != Text && c.Kind != Break && (c.Kind != Inline && layer(c) || hasLayers(c)) {
+				b.layers = layersSome
+				break
+			}
+		}
+	}
+	return b.layers == layersSome
 }
 
 func (pg *Page) measureExtent(b *Box) inkBox {
 	s := b.Style
 	if s == nil || b.cols != nil || b.foreign != nil || b.vwrap || b.vstyle != nil || s.BorderImage != nil ||
-		b.Node != nil && pg.Controls[b.Node] != 0 || b.Replaced != nil && s.OverflowX == "visible" && isSVG(b) {
+		isControl(b) || b.Replaced != nil && s.OverflowX == "visible" && isSVG(b) {
 		return inkBox{all: true}
 	}
 	var e inkBox
@@ -133,6 +174,9 @@ func (pg *Page) measureExtent(b *Box) inkBox {
 		e.add(b.X, b.Y, b.W, b.H, inkRoom(s))
 	}
 	if skips(b) {
+		if b.Marker != nil { // (it's painted)
+			pg.extentLines(b.Marker, &e)
+		}
 		return e.grown(filterRoom(s))
 	}
 	var in inkBox
@@ -219,13 +263,61 @@ func (pg *Page) extentIn(b, c *Box, e *inkBox) {
 
 func isSVG(b *Box) bool { return b.Node != nil && b.Node.Namespace == "svg" }
 
+// stale says which box, if any, is kept an extent, reach or layers other
+// than it has (a check: checkLay).
+func (pg *Page) stale() string {
+	type was struct {
+		b            *Box
+		ink          inkBox
+		reach        sides
+		inked, farOK bool
+		layers       uint8
+	}
+	var all []was
+	var walk func(b *Box)
+	walk = func(b *Box) {
+		all = append(all, was{b, b.ink, b.reach, b.inked, b.farOK, b.layers})
+		b.inked, b.farOK, b.layers = false, false, 0
+		for _, c := range b.Children {
+			walk(c)
+		}
+	}
+	walk(pg.Root)
+	off := func(a, b float32) bool { return abs32(a-b) > 0.01 }
+	for _, w := range all {
+		if b := w.b; b.Kind != Inline && b.Kind != Text && (!b.placed || b.X != b.px || b.Y != b.py) {
+			continue // (what it's in left it out this time: it isn't shown)
+		}
+		what := ""
+		if w.inked {
+			if e, o := pg.extentOf(w.b), w.ink; e.all != o.all || !e.all && e.any != o.any ||
+				!e.all && e.any && (off(e.x0, o.x0) || off(e.y0, o.y0) || off(e.x1, o.x1) || off(e.y1, o.y1)) {
+				what = fmt.Sprintf("paints in %+v, kept %+v", e, o)
+			}
+		}
+		if w.farOK {
+			if r, o := reachOf(w.b), w.reach; off(r.left, o.left) || off(r.right, o.right) || off(r.bottom, o.bottom) {
+				what = fmt.Sprintf("reaches %+v, kept %+v", r, o)
+			}
+		}
+		if hasLayers(w.b); w.layers != 0 && w.layers != w.b.layers {
+			what = "has layers, or none, kept otherwise"
+		}
+		if what != "" {
+			if n := w.b.Element(); n != nil {
+				what = n.Tag + "#" + n.Attr("id") + "." + n.Attr("class") + " " + what
+			}
+			return what
+		}
+	}
+	return ""
+}
+
 // restyled forgets b's extent, and those of all it's in.
 func (pg *Page) restyled(b *Box) {
-	if pg.extents == nil {
-		return
-	}
+	unseen(b)
 	for ; b != nil; b = b.Parent {
-		delete(pg.extents, b)
+		b.layers = 0
 	}
 }
 
@@ -245,6 +337,10 @@ func (pt *painter) inReach(b *Box) bool {
 			e = e.moved(pt.sticky(b))
 		}
 	}
+	holds := func(b *Box) bool { return !b.Anonymous && (b.Style.Positioned() || HoldsFixed(b.Style)) }
+	// (loose: something in b may be placed by a box further out than
+	// those come to so far, which don't clip or scroll it)
+	loose := (b.abs || b.sig == 0) && !holds(b)
 	e = e.turned(b)
 	stick(b)
 	for cur := b; ; {
@@ -266,8 +362,15 @@ func (pt *painter) inReach(b *Box) bool {
 		if a.cols != nil || a.vwrap {
 			return true
 		}
+		loose = loose && !holds(a)
 		if pt.clips(a) {
 			ox, oy := pt.pg.scrollOf(a)
+			if loose {
+				if ox != 0 || oy != 0 {
+					return true
+				}
+				continue // (it neither turns nor sticks, not holding what's placed)
+			}
 			x, y, w, h := paddingBox(a)
 			e = e.moved(-ox, -oy).clipped(x, y, w, h)
 			if !e.any {

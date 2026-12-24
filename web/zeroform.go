@@ -98,14 +98,18 @@ type zform struct {
 	focusReq  string               // a control to give the focus to (WebState.FocusControl)
 	selReq    *zp.SelectionChanged // a caret for a control (WebState.SelectControl)
 	shape     uint64               // the document's Shape when its fields were found
+	parsed    [2]uint64            // formShape then
 }
 
 var formInstances atomic.Uint64
 
+// formShape counts the changes to d that may change its fields.
+func formShape(d *zeroDoc) [2]uint64 { return [2]uint64{d.dom.Elements(), d.dom.Names} }
+
 // parseForm finds the document's form controls, in document order.
 func parseForm(d *zeroDoc) *zform {
 	inst := formInstances.Add(1)
-	f := &zform{doc: d, byNode: map[*dom.Node]*zfield{}, byID: map[string]*zfield{}, vals: map[*zfield]*zvalue{}, shape: d.dom.Shape}
+	f := &zform{doc: d, byNode: map[*dom.Node]*zfield{}, byID: map[string]*zfield{}, vals: map[*zfield]*zvalue{}, shape: d.dom.Shape, parsed: formShape(d)}
 	forms := map[string]*dom.Node{}
 	d.dom.Root.Walk(func(n *dom.Node) bool {
 		if n.Is(atom.Form) && n.ID() != "" {

@@ -144,8 +144,8 @@ func (z *Zero) frameSized() {
 // scanFrames is d's iframes, in tree order (found again only when its
 // tree changed).
 func (z *Zero) scanFrames(d *zeroDoc) []*dom.Node {
-	if z.frameScan.doc != d || z.frameScan.shape != d.dom.Shape {
-		z.frameScan.doc, z.frameScan.shape, z.frameScan.els = d, d.dom.Shape, z.frameScan.els[:0]
+	if z.frameScan.doc != d || z.frameScan.shape != d.dom.Elements() {
+		z.frameScan.doc, z.frameScan.shape, z.frameScan.els = d, d.dom.Elements(), z.frameScan.els[:0]
 		d.dom.Root.Walk(func(n *dom.Node) bool {
 			if n.Framed() {
 				z.frameScan.els = append(z.frameScan.els, n)

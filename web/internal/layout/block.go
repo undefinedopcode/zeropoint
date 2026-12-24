@@ -93,8 +93,6 @@ type Page struct {
 	// byStyleOf are the boxes by the element whose style they have
 	// (restyleBoxes).
 	byStyleOf map[*dom.Node][]*Box
-	// extents are how far boxes paint (extent.go), as they're wanted.
-	extents map[*Box]inkBox
 	// orders are stacking contexts' layers, sorted (layersOf).
 	orders map[*Box]*layers
 
@@ -222,55 +220,60 @@ func hidesAcross(b *Box) bool {
 	return o == "hidden" || o == "clip"
 }
 
-// extentLeft is how far left what's in b reaches.
-func extentLeft(b *Box) float32 {
-	x := b.X
-	if skips(b) {
-		return x
-	}
-	if b.Style != nil && (b.Style.OverflowX == "hidden" || b.Style.OverflowX == "clip" || b.Style.OverflowX == "auto" || b.Style.OverflowX == "scroll") {
-		return x // (a scroll container's own)
-	}
-	if len(b.Children) == 1 && b.Children[0].vwrap {
-		return x // (turned: its box is what's in it)
-	}
-	for _, c := range b.Children {
-		if c.Kind == Block && !viewFixed(c) {
-			x = min(x, extentLeft(c))
-		}
-	}
-	for _, ln := range b.Lines {
-		for _, f := range ln.Frags {
-			x = min(x, f.X)
-		}
-	}
-	return x
-}
+// sides is how far what's in a box goes: left, right and down.
+type sides struct{ left, right, bottom float32 }
 
-// extentX is how far right what's in b reaches, as extent is how far
-// down.
-func extentX(b *Box) float32 {
-	x := b.X + b.W
-	if skips(b) {
-		return x
+// extentLeft, extentX and extent are how far left, right and down what's
+// in b reaches.
+func extentLeft(b *Box) float32 { return reachOf(b).left }
+func extentX(b *Box) float32    { return reachOf(b).right }
+func extent(b *Box) float32     { return reachOf(b).bottom }
+
+func reachOf(b *Box) sides {
+	if b.farOK {
+		return b.reach
 	}
-	if b.Style != nil && (b.Style.OverflowX == "hidden" || b.Style.OverflowX == "clip" || b.Style.OverflowX == "auto" || b.Style.OverflowX == "scroll") {
-		return x // (a scroll container's own)
+	r := sides{b.X, b.X + b.W, b.Y + b.H}
+	b.reach = r
+	// (what's fixed in the view, or not, goes by more than b)
+	b.farOK = b.sig != 0 && !b.abs && b.Kind != Inline
+	if skips(b) || len(b.Children) == 1 && b.Children[0].vwrap {
+		return r // (turned: its box is what's in it)
 	}
-	if len(b.Children) == 1 && b.Children[0].vwrap {
-		return x // (turned: its box is what's in it)
+	// Across a scroll container's own, what's in it isn't the page's; nor
+	// down, but for one that scrolls down.
+	across, down := true, b.cols == nil // (columns: what's in it is moved up into them)
+	if s := b.Style; s != nil {
+		across = s.OverflowX != "hidden" && s.OverflowX != "clip" && s.OverflowX != "auto" && s.OverflowX != "scroll"
+		down = down && s.OverflowY != "hidden" && s.OverflowY != "clip"
+	}
+	if !across && !down {
+		return r
 	}
 	for _, c := range b.Children {
 		if c.Kind == Block && !viewFixed(c) {
-			x = max(x, extentX(c))
+			k := reachOf(c)
+			if across {
+				r.left, r.right = min(r.left, k.left), max(r.right, k.right)
+			}
+			if down {
+				r.bottom = max(r.bottom, k.bottom)
+			}
 		}
 	}
 	for _, ln := range b.Lines {
-		for _, f := range ln.Frags {
-			x = max(x, f.X+f.W) // (placed: in the page)
+		if down {
+			r.bottom = max(r.bottom, ln.Y+ln.H)
+		}
+		if across {
+			for i := range ln.Frags {
+				f := &ln.Frags[i]
+				r.left, r.right = min(r.left, f.X), max(r.right, f.X+f.W) // (placed: in the page)
+			}
 		}
 	}
-	return x
+	b.reach = r
+	return r
 }
 
 // mstrut is a set of adjoining margins: the most positive and most
@@ -1188,15 +1191,21 @@ func (l *Layout) placeMarker(b *Box) {
 // positioned ones only note their static position (they're laid out
 // after). What b holds may be placed already, from a layout before: then
 // it's moved from where that says it is in b, if b has moved.
-func place(b *Box, ox, oy float32) {
+// It says whether anything moved, or is another size.
+func place(b *Box, ox, oy float32) bool {
 	b.rx, b.ry = b.X, b.Y
 	b.X += ox + b.rel[0]
 	b.Y += oy + b.rel[1]
 	again := b.placed
 	if again && b.px == b.X && b.py == b.Y {
-		return
+		same := b.pw == b.W && b.ph == b.H
+		if !same { // (a table's cell, taller with its row)
+			b.pw, b.ph, b.inked, b.farOK = b.W, b.H, false, false
+		}
+		return !same
 	}
-	b.placed, b.px, b.py = true, b.X, b.Y
+	b.placed, b.px, b.py, b.pw, b.ph = true, b.X, b.Y, b.W, b.H
+	b.inked, b.farOK = false, false
 	cbW := b.W - b.B[1] - b.B[3] - b.P[1] - b.P[3]
 	lines := func(ls []*Line, own bool) {
 		for _, ln := range ls {
@@ -1246,29 +1255,7 @@ func place(b *Box, ox, oy float32) {
 		}
 	}
 	kids(b)
-}
-
-// extent is how far down the content reaches.
-func extent(b *Box) float32 {
-	y := b.Y + b.H
-	if skips(b) {
-		return y
-	}
-	if b.Style != nil && (b.Style.OverflowY == "hidden" || b.Style.OverflowY == "clip") || b.cols != nil {
-		return y // (columns: what's in it is moved up into them)
-	}
-	if len(b.Children) == 1 && b.Children[0].vwrap {
-		return y // (turned: its box is what's in it)
-	}
-	for _, c := range b.Children {
-		if c.Kind == Block && !viewFixed(c) {
-			y = max(y, extent(c))
-		}
-	}
-	for _, ln := range b.Lines {
-		y = max(y, ln.Y+ln.H)
-	}
-	return y
+	return true
 }
 
 // skips says whether b's contents are skipped: laid out, but not in its

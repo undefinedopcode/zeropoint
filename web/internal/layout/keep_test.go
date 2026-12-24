@@ -6,7 +6,11 @@ import (
 	"os"
 	"strconv"
 	"testing"
+	"time"
 
+	zp "github.com/undefinedopcode/zeropoint"
+	"github.com/undefinedopcode/zeropoint/internal/canvasx"
+	"github.com/undefinedopcode/zeropoint/internal/render"
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
@@ -20,7 +24,8 @@ func (p *randPage) keepStyle() string {
 		"display:inline-block;width:45%", "display:grid;grid-template-columns:1fr 2fr;gap:3px", "display:grid;grid-template-columns:subgrid;grid-column:span 2", "display:flex;flex-wrap:wrap;gap:4px;align-items:center",
 		"display:flex;flex-direction:column;height:200px", "display:list-item;margin-left:20px;list-style:decimal", "counter-increment:c", "counter-reset:c 4", "display:flow-root", "overflow:hidden;max-height:50px",
 		"text-align:-webkit-center", "color:red", "text-decoration:underline", "aspect-ratio:2;width:30%", "content-visibility:hidden", "transform:rotate(3deg)", "contain:size;height:20px",
-		"border-collapse:collapse;display:table;border:2px solid", "margin:auto;width:fit-content", "direction:rtl", "position:sticky;top:0", "columns:3", "display:inline")
+		"border-collapse:collapse;display:table;border:2px solid", "margin:auto;width:fit-content", "direction:rtl", "position:sticky;top:0", "columns:3", "display:inline",
+		"box-shadow:0 0 30px red", "outline:9px solid", "position:relative;z-index:-1", "position:relative;z-index:2", "opacity:.5", "filter:blur(4px)", "position:relative;overflow:auto;height:60px")
 }
 
 const keepCSS = `body{font:14px sans-serif;margin:8px} .c{padding:4px;font-size:17px} .d::before{content:counter(c) ". ";counter-increment:c} .d{border:1px solid}
@@ -135,6 +140,9 @@ func TestKeptBoxes(t *testing.T) {
 					}
 				}
 			}
+			if page != nil { // (as painting it does)
+				seen(page.Root, page)
+			}
 			if n != nil {
 				log = append(log, fmt.Sprintf("%d: #%s %s", step, n.Attr("id"), what))
 			}
@@ -143,6 +151,13 @@ func TestKeptBoxes(t *testing.T) {
 				page.Restyle(st.Changes) // (taken in, or not)
 			}
 			st.Changes = nil
+			if page != nil {
+				if s := page.stale(); s != "" {
+					bad++
+					t.Errorf("seed %d, restyled: %s\n%v", seed, s, log)
+					break
+				}
+			}
 			page = (&Layout{Text: sys, Images: images, Memo: memo}).Lay(doc, nil, env, nil, 600, 500)
 			fresh := (&Layout{Text: sys, Images: images}).Run(BuildIn(doc, nil, env), 600, 500)
 			reused += memo.reused
@@ -154,12 +169,99 @@ func TestKeptBoxes(t *testing.T) {
 				}
 				break
 			}
+			s := page.stale()
+			for _, sy := range []float32{0, 150, page.Height - 100} {
+				if s == "" {
+					s = shownApart(shown(page, sy, false), shown(fresh, sy, true))
+				}
+			}
+			if s != "" {
+				bad++
+				t.Errorf("seed %d, painted: %s\n%v", seed, s, log)
+				break
+			}
 		}
 	}
 	if reused < seeds*30 {
 		t.Errorf("only %d boxes kept", reused)
 	}
 	t.Logf("%d boxes kept", reused)
+}
+
+// seen has all that painting keeps of b, and what's in it, kept.
+func seen(b *Box, pg *Page) {
+	pg.extentOf(b)
+	reachOf(b)
+	hasLayers(b)
+	for _, c := range b.Children {
+		seen(c, pg)
+	}
+}
+
+type mark struct {
+	kind render.Kind
+	r    render.Rect
+	uv   [4]float32
+	c    render.Color
+}
+
+// shown is what a 600 by 200 view of pg at sy shows, in order: what's
+// drawn in view (all: with nothing passed over in the painting).
+func shown(pg *Page, sy float32, all bool) []mark {
+	was := noCull
+	noCull = all
+	defer func() { noCull = was }()
+	var l render.List
+	pg.Paint(canvasx.NewPainter(&l, sys, 600, 200, 1, time.Time{}, false).(*zp.Painter), sy, nil)
+	var out []mark
+	var in []*render.Layer
+	add := func(k render.Kind, r render.Rect, clip render.Clip, uv [4]float32, c render.Color) {
+		v := r
+		if clip != (render.Clip{}) {
+			v = v.Intersect(clip.Rect)
+		}
+		for i := len(in) - 1; i >= 0 && !v.Empty(); i-- {
+			y := *in[i]
+			y.Rect = v.Intersect(y.Rect)
+			if v = y.Transformed(); y.Clip != (render.Clip{}) {
+				v = v.Intersect(y.Clip.Rect)
+			}
+		}
+		if v.Empty() || v.X+v.W <= 0 || v.Y+v.H <= 0 || v.X >= 600 || v.Y >= 200 {
+			return
+		}
+		out = append(out, mark{k, r, uv, c})
+	}
+	for _, b := range l.Batches {
+		for i := b.Start; i < b.End; i++ {
+			switch b.Kind {
+			case render.KindQuad:
+				add(b.Kind, l.Quads[i].Rect, l.Quads[i].Clip, [4]float32{}, l.Quads[i].Fill)
+			case render.KindShadow:
+				add(b.Kind, l.Shadows[i].Bounds(), l.Shadows[i].Clip, [4]float32{}, l.Shadows[i].Color)
+			case render.KindGlyph:
+				add(b.Kind, l.Glyphs[i].Rect, l.Glyphs[i].Clip, l.Glyphs[i].UV, l.Glyphs[i].Color)
+			case render.KindLayerBegin:
+				in = append(in, &l.Layers[i])
+			case render.KindLayerEnd:
+				in = in[:len(in)-1]
+			}
+		}
+	}
+	return out
+}
+
+func shownApart(a, b []mark) string {
+	for i := range max(len(a), len(b)) {
+		if i >= len(a) || i >= len(b) {
+			return fmt.Sprintf("%d things shown, not %d", len(a), len(b))
+		}
+		x, y := a[i], b[i]
+		if x.kind != y.kind || x.uv != y.uv || x.c != y.c || differ([]float32{x.r.X, x.r.Y, x.r.W, x.r.H}, []float32{y.r.X, y.r.Y, y.r.W, y.r.H}, 1.01) != "" {
+			return fmt.Sprintf("%d: %+v, not %+v (of %d, %d)", i, x, y, len(a), len(b))
+		}
+	}
+	return ""
 }
 
 // Changes whose effect is on boxes that aren't changed themselves.
@@ -188,6 +290,18 @@ func TestKeptBoxesBeside(t *testing.T) {
 			[]func(*dom.Document){set("r", "width", "9"), set("r", "width", "10")}},
 		{"in a table's ancestors", `<div id=o style="float:left"><div><table><tr><td width="30%">a<td>b b b</table></div></div>`,
 			[]func(*dom.Document){set("o", "style", "display:flex"), set("o", "style", "width:300px")}},
+		{"placed out of what clips", `<div style="height:300px"></div><div style="overflow:hidden;height:20px"><div style="opacity:.5">In<p style="position:absolute;top:40px">Placed</p></div></div>`, nil},
+		{"placed, moving out of view and in", `<div><div style="height:20px"><p id=p style="position:absolute;top:900px">Placed</p></div></div><p>More</p>`,
+			[]func(*dom.Document){set("p", "style", "position:absolute;top:30px"), set("p", "style", "position:absolute;top:900px"), set("p", "style", "position:absolute;top:100px")}},
+		{"placed by one that grows", `<div style="position:relative"><section style="opacity:.5"><div style="height:20px"><p style="position:absolute;bottom:0;margin:0">Placed</p></div></section><div id=g style="height:20px"></div></div>`,
+			[]func(*dom.Document){set("g", "style", "height:350px"), set("g", "style", "height:80px"), set("g", "style", "height:900px")}},
+		{"a cell taller with its row", `<table><tr><td style="background:red;vertical-align:top;position:relative"><div>a</div><td><p id=t>b</table>`,
+			[]func(*dom.Document){set("t", "style", "height:900px"), set("t", "style", "height:20px")}},
+		{"a layer, or not", `<div style="height:20px"><section><div><p id=p style="color:red">Text</p></div></section></div><p style="margin-top:-20px">Over</p>`,
+			[]func(*dom.Document){set("p", "style", "color:red;opacity:.5"), set("p", "style", "color:red"), set("p", "style", "color:red;opacity:.4")}},
+		{"a shadow reaching into view", `<div style="height:260px"></div><section><div><p id=p style="height:20px">Text</p></div></section>`,
+			[]func(*dom.Document){set("p", "style", "height:20px;box-shadow:0 -100px red"), set("p", "style", "height:20px")}},
+		{"a marker of what's hidden", `<ul style="margin:0"><li style="content-visibility:hidden;height:0;font-size:30px">Text</ul><p>More</p>`, nil},
 	} {
 		doc, err := dom.ParseString("<!doctype html><body style='font:14px sans-serif'>" + c.src)
 		if err != nil {
@@ -197,15 +311,32 @@ func TestKeptBoxesBeside(t *testing.T) {
 		st := style.New(env)
 		st.LoadDocument(doc, nil, nil)
 		doc.Styles = st
+		st.Track = true
 		memo := NewMemo()
+		var page *Page
+		// (as a page restyled, where that does, and laid out each time)
 		for i, do := range append([]func(*dom.Document){func(*dom.Document) {}}, c.do...) {
+			shape := doc.Shape
 			do(doc)
 			st.Compute(doc)
-			page := (&Layout{Text: sys, Memo: memo}).Lay(doc, nil, env, nil, 600, 500)
-			if s := Differ(page, (&Layout{Text: sys}).Run(BuildIn(doc, nil, env), 600, 500), 0); s != "" {
-				t.Errorf("%s, step %d: %s", c.name, i, s)
-				break
+			fresh := (&Layout{Text: sys}).Run(BuildIn(doc, nil, env), 600, 500)
+			same := func(how string) {
+				s := Differ(page, fresh, 0)
+				for _, sy := range []float32{0, 5, 11, 17, 100, 310} {
+					if s == "" {
+						s = shownApart(shown(page, sy, false), shown(fresh, sy, true))
+					}
+				}
+				if s != "" {
+					t.Errorf("%s, step %d, %s: %s", c.name, i, how, s)
+				}
 			}
+			if page != nil && doc.Shape == shape && page.Restyle(st.Changes) {
+				same("restyled")
+			}
+			st.Changes = nil
+			page = (&Layout{Text: sys, Memo: memo}).Lay(doc, nil, env, nil, 600, 500)
+			same("laid out")
 		}
 	}
 }

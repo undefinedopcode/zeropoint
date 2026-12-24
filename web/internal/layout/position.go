@@ -393,7 +393,9 @@ func (l *Layout) absoluteIn(b *Box, cx, cy, cw, ch float32) {
 		top += (b.staticSpace[1] - (b.H + b.M[0] + b.M[2])) * b.staticAlign[1]
 	}
 	b.X, b.Y = cx+left+b.M[3], cy+top+b.M[0]
-	place(b, 0, 0)
+	if place(b, 0, 0) {
+		unseen(b)
+	}
 }
 
 // inLR says whether absolutely positioned b is in a vertical-lr flow
