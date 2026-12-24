@@ -185,6 +185,9 @@ func (e *scriptEnv) acc(o *js.Object, name string, get getter, set setter) {
 				panic(vm.TypeError("Illegal invocation"))
 			}
 			e.mutOp++
+			if e.agent.ceOn {
+				defer e.react()()
+			}
 			set(n, c.Arg(0))
 			return js.Undefined
 		})
@@ -202,6 +205,9 @@ func (e *scriptEnv) method(o *js.Object, name string, f func(n *dom.Node, c js.C
 			return v
 		}
 		e.mutOp++
+		if e.agent.ceOn {
+			defer e.react()()
+		}
 		return e.value(f(n, c))
 	}))
 }
@@ -581,6 +587,12 @@ func (e *scriptEnv) ctor(name string, parent *js.Object) *js.Object {
 			}
 			d.Plain = true
 			return e.wrap(madeBy(d.Root, e)).Object()
+		case "CustomElementRegistry":
+			if c.NewTarget == nil {
+				panic(vm.TypeError("Failed to construct 'CustomElementRegistry': Please use the 'new' operator, this DOM object constructor cannot be called as a function."))
+			}
+			e.agent.ceOn = true
+			return e.newRegistry(c.This.Object(), true).obj
 		case "EventTarget":
 			return c.This.Object() // its prototype new.target's: subclasses keep theirs
 		}
@@ -589,7 +601,7 @@ func (e *scriptEnv) ctor(name string, parent *js.Object) *js.Object {
 				// (new HTMLElement(), even with HTMLElement defined)
 				panic(vm.TypeError("Illegal constructor"))
 			}
-			return e.construct(c) // super() from a custom element's
+			return e.construct(c, name) // super() from a custom element's
 		}
 		panic(vm.TypeError("Illegal constructor"))
 	}).Object()
@@ -883,12 +895,15 @@ func (e *scriptEnv) setupNode(node, chars *js.Object) {
 	})
 	e.method(node, "cloneNode", func(n *dom.Node, c js.Call) any {
 		y := n.Clone(c.Arg(0).Truthy())
+		if y.Type == dom.DocumentNode {
+			madeBy(y, e.realmFor(n))
+		}
 		e.cloneValues(n, y)
 		e.stylesCloned(n, y)
 		if !e.inTemplate(n) { // (a template's contents are an inert document's)
-			e.upgradeCloned(y)
 			e.imgStart(y)
 		}
+		e.upgradeAll(y)
 		return y
 	})
 	e.method(node, "contains", func(n *dom.Node, c js.Call) any { return n.Contains(e.nodeOf(c.Arg(0))) })

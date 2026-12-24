@@ -54,6 +54,22 @@ func toggleDetails(d *dom.Node) {
 	}
 }
 
+// detailsInserted closes the open <details> in n, just inserted (or
+// named), that are in a group with one that's open already.
+func (e *scriptEnv) detailsInserted(n *dom.Node) {
+	n.Walk(func(d *dom.Node) bool {
+		if !d.Is(atom.Details) || d.Namespace != "" || !d.HasAttr("open") || d.Attr("name") == "" {
+			return true
+		}
+		if d.RootOf().Find(func(x *dom.Node) bool {
+			return x != d && x.Is(atom.Details) && x.Namespace == "" && x.HasAttr("open") && x.Attr("name") == d.Attr("name")
+		}) != nil {
+			d.RemoveAttr("open")
+		}
+		return true
+	})
+}
+
 // detailsToggled: d's open attribute came (or went; wasOpen says which
 // it was).
 func (e *scriptEnv) detailsToggled(d *dom.Node, wasOpen bool) {

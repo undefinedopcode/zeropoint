@@ -107,6 +107,11 @@ func (w *Writer) merge(n, p *Node, live map[*Node]*Node, made *[]*Node) {
 				}
 			} else {
 				w.merge(c, match, live, made)
+				if c.content != nil && c.Type == ElementNode {
+					live[c.content] = x.Content()
+					var none []*Node // (nothing runs in one)
+					w.merge(c.content, match.Content(), live, &none)
+				}
 			}
 			prev, pc = x, match.Next
 			continue
@@ -114,7 +119,7 @@ func (w *Writer) merge(n, p *Node, live map[*Node]*Node, made *[]*Node) {
 		// new: made, and put in after the node before it, or before the
 		// next that was there (a table's foster-parented content goes in
 		// before it)
-		x := c.CloneInto(w.d, true)
+		x := c.CloneInto(w.d, true, w.d.Reg)
 		mapTree(c, x, live)
 		switch {
 		case prev != nil && prev.Parent == parent:
@@ -149,6 +154,9 @@ func alike(new, old *Node) bool {
 // mapTree maps each node of a to its copy in b.
 func mapTree(a, b *Node, live map[*Node]*Node) {
 	live[a] = b
+	if a.content != nil && a.Type == ElementNode {
+		mapTree(a.content, b.Content(), live)
+	}
 	for x, y := a.FirstChild, b.FirstChild; x != nil && y != nil; x, y = x.Next, y.Next {
 		mapTree(x, y, live)
 	}

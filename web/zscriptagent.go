@@ -27,6 +27,14 @@ type agent struct {
 	// idbCleaning: it's deactivating them (a transaction still
 	// dispatching is armed again, for the next checkpoint).
 	idbCleaning bool
+	// ceOn: it has custom elements, or scoped registries for them.
+	ceOn bool
+	// reacting is the elements with reactions the DOM operation running
+	// is to run when it ends (nil: none is, and they run at once).
+	reacting *reactions
+	// constructing are the constructors running for an element, and the
+	// registry that is of.
+	constructing map[*js.Object]*dom.Registry
 }
 
 // nodeObject is a node's object (dom.Node.Script): one per node in an

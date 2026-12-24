@@ -68,6 +68,9 @@ func (d *Document) NewElementNS(ns, prefix, local string) *Node {
 	if n.Namespace == "" {
 		n.Atom = atom.Lookup([]byte(local))
 	}
+	if d.Reg != nil && d.Reg.Scoped {
+		n.SetRegistry(d.Reg)
+	}
 	return n
 }
 

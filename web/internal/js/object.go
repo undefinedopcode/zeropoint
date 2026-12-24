@@ -218,7 +218,11 @@ func (o *Object) SetMethod(name string, length int, f Func) *Object {
 // SetOperation defines a WebIDL operation written in Go (writable,
 // enumerable, configurable), and returns its function.
 func (o *Object) SetOperation(name string, length int, f Func) *Object {
-	fn := o.Runtime().NewFunction(name, length, f)
+	r := o.Runtime()
+	if x, ok := r.RealmOf(o); ok {
+		r = x // (it's of o's realm, whichever is current)
+	}
+	fn := r.NewFunction(name, length, f)
 	o.Define(name, fn.Value(), Default)
 	return fn
 }

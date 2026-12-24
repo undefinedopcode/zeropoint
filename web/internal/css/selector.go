@@ -1207,7 +1207,7 @@ func isFormControl(e *dom.Node) bool {
 	case atom.Button, atom.Input, atom.Select, atom.Textarea, atom.Optgroup, atom.Option, atom.Fieldset:
 		return true
 	}
-	return false
+	return e.State&dom.FormAssociated != 0
 }
 
 func disabled(e *dom.Node) bool {
@@ -1223,9 +1223,22 @@ func disabled(e *dom.Node) bool {
 		}
 	}
 	// Inside a disabled fieldset (but not its first legend).
-	for p := e.ParentElement(); p != nil; p = p.ParentElement() {
-		if p.Is(atom.Fieldset) && p.HasAttr("disabled") {
+	if e.Atom == atom.Option || e.Atom == atom.Optgroup {
+		return false
+	}
+	for c, p := e, e.ParentElement(); p != nil; c, p = p, p.ParentElement() {
+		if p.Is(atom.Fieldset) && p.HasAttr("disabled") && !firstLegend(p, c) {
 			return true
+		}
+	}
+	return false
+}
+
+// firstLegend says whether c is fieldset p's first <legend>.
+func firstLegend(p, c *dom.Node) bool {
+	for k := p.FirstChild; k != nil; k = k.Next {
+		if k.Is(atom.Legend) && k.Namespace == "" {
+			return k == c
 		}
 	}
 	return false
@@ -1410,7 +1423,11 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 		return !(textField(e) && !e.HasAttr("readonly") && !disabled(e) || editable(e))
 	case "defined":
 		// Built-in elements are; custom ones once a script defines them.
-		return e.Namespace != "" || !dom.CustomName(e.Tag) || e.State&dom.Custom != 0
+		if e.Namespace != "" || e.State&dom.Custom != 0 {
+			return true
+		}
+		_, is := e.IsValue()
+		return !is && !dom.CustomName(e.Tag)
 	case "valid", "invalid":
 		return validMatch(e, s.Name == "valid")
 	case "in-range", "out-of-range":

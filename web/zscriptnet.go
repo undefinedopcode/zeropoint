@@ -146,13 +146,18 @@ func (e *scriptEnv) setupNet() {
 		out.Set("buf", vm.NewArrayBuffer(data).Value())
 		return out.Value()
 	})
-	// scriptsRunnable(node): createContextualFragment's scripts run when
-	// inserted (unlike innerHTML's, which it's made with).
-	host.SetOperation("scriptsRunnable", 1, func(c js.Call) js.Value {
-		if n := e.nodeOf(c.Arg(0)); n != nil {
-			n.Unstart()
+	// contextFragment(el, html) is createContextualFragment's: html parsed
+	// in the context of el, its scripts to run when they're inserted
+	// (unlike innerHTML's).
+	host.SetOperation("contextFragment", 2, func(c js.Call) js.Value {
+		n := e.nodeOf(c.Arg(0))
+		if n == nil {
+			return js.Null
 		}
-		return js.Undefined
+		f := e.markup(n, n, c.Arg(1).String())
+		f.Unstart()
+		e.upgradeAll(f)
+		return e.wrap(f)
 	})
 	host.SetOperation("request", 0, func(c js.Call) js.Value {
 		req, body := args(c)
@@ -505,6 +510,57 @@ func (e *scriptEnv) setupNet() {
 	host.SetOperation("faceHook", 1, func(c js.Call) js.Value {
 		e.faceHook, _ = assertFunction(c.Arg(0))
 		return js.Undefined
+	})
+	// ceInternals(el): why attachInternals refuses el ("": it doesn't).
+	// ceForm(el, name): its class's form callback of that name.
+	// ceNull(el): whether it's written with a customelementregistry
+	// attribute it hasn't.
+	host.SetOperation("ceInternals", 1, func(c js.Call) js.Value {
+		return e.vm.ToValue(e.internalsRefused(e.nodeOf(c.Arg(0))))
+	})
+	host.SetOperation("ceForm", 2, func(c js.Call) js.Value {
+		if n := e.nodeOf(c.Arg(0)); n != nil {
+			if d := ceOf(n); d != nil && d.form != nil {
+				return d.form[c.Arg(1).String()]
+			}
+		}
+		return js.Undefined
+	})
+	// ceCall(el, fn, args) runs a callback of a custom element's as its
+	// reactions run; ceShadow(el) is its shadow root, closed or not;
+	// ceValid(el, ok) whether setValidity left it valid.
+	host.SetOperation("ceCall", 3, func(c js.Call) js.Value {
+		if n := e.nodeOf(c.Arg(0)); n != nil {
+			fn, args := c.Arg(1), e.vm.IDLSequence(c.Arg(2))
+			e.agent.reaction(n, func() { e.homeOf(fn.Object()).call(fn, e.wrap(n), args...) })
+		}
+		return js.Undefined
+	})
+	host.SetOperation("ceShadow", 1, func(c js.Call) js.Value {
+		if n := e.nodeOf(c.Arg(0)); n != nil && n.Shadow() != nil && n.Shadow().ShadowInfo().Internals {
+			return e.wrap(n.Shadow())
+		}
+		return js.Null
+	})
+	host.SetOperation("ceValid", 2, func(c js.Call) js.Value {
+		n := e.nodeOf(c.Arg(0))
+		if n == nil {
+			return js.Undefined
+		}
+		if c.Arg(1).Truthy() {
+			delete(e.faceBad, n)
+		} else {
+			if e.faceBad == nil {
+				e.faceBad = map[*dom.Node]bool{}
+			}
+			e.faceBad[n] = true
+		}
+		validityChanged(n)
+		return js.Undefined
+	})
+	host.SetOperation("ceNull", 1, func(c js.Call) js.Value {
+		n := e.nodeOf(c.Arg(0))
+		return js.Bool(n != nil && n.WritesNull())
 	})
 	host.SetOperation("beaconHook", 1, func(c js.Call) js.Value {
 		e.beaconBody, _ = assertFunction(c.Arg(0))
@@ -1467,7 +1523,9 @@ func (e *scriptEnv) faceNudge(n *dom.Node) {
 		e.faceOn = true
 		arg = e.wrap(n)
 	}
+	reacting := e.agent.reacting
 	e.guard("a form-associated custom element", func() error {
+		e.agent.reacting = reacting // (it's part of the operation running)
 		_, err := f(js.Undefined, arg)
 		return err
 	})

@@ -96,9 +96,9 @@
   // labels, and the callbacks for their form, a reset and being disabled.
   var faceValues = new WeakMap(), faceElements = new WeakSet(), faceRefs = [], faceState = new WeakMap(), internalsOf = new WeakMap();
   function faceCall(el, name, args) {
-    var f = el[name];
+    var f = host.ceForm(el, name);
     if (typeof f !== "function") return;
-    try { f.apply(el, args); } catch (e) { if (typeof g.reportError === "function") g.reportError(e); else console.error(e); }
+    host.ceCall(el, f, args);
   }
   function isFace(el) { return faceElements.has(el) || !!(el.constructor && el.constructor.formAssociated === true); }
   function faceOwner(el) {
@@ -121,9 +121,9 @@
     return false;
   }
   function faceNudge() {
-    for (var i = faceRefs.length - 1; i >= 0; i--) {
+    for (var i = 0; i < faceRefs.length; i++) {
       var el = faceRefs[i].deref();
-      if (!el) { faceRefs.splice(i, 1); continue; }
+      if (!el) { faceRefs.splice(i--, 1); continue; }
       var st = faceState.get(el), owner = faceOwner(el), dis = faceDisabled(el);
       if (owner !== st.owner) { st.owner = owner; faceCall(el, "formAssociatedCallback", [owner]); }
       if (dis !== st.disabled) { st.disabled = dis; faceCall(el, "formDisabledCallback", [dis]); }
@@ -187,7 +187,8 @@
       flags = flags === undefined ? {} : Object(flags);
       for (var k in noFlags) { f[k] = !!flags[k]; if (f[k]) any = true; }
       if (any && (message === undefined || String(message) === "")) throw new TypeError("Failed to execute 'setValidity' on 'ElementInternals': The second argument should not be empty if one or more flags in the first argument are true.");
-      d.flags = f; d.valid = !any; d.message = any ? String(message) : "";
+      d.flags = f; d.valid = !any; d.message = any ? String(message).replace(/\r\n?/g, "\n") : "";
+      host.ceValid(d.el, !any);
     },
     checkValidity: function checkValidity() { return faceCheck(idata(this, "checkValidity").el, false); },
     reportValidity: function reportValidity() { return faceCheck(idata(this, "reportValidity").el, true); },
@@ -209,10 +210,12 @@
     },
     get validationMessage() { var d = idata(this, "validationMessage"); return d.message || ""; },
     get states() { return intData.get(this) ? intData.get(this).states : idata(this); },
-    get shadowRoot() { var d = idata(this); var sr = d.el.shadowRoot; return sr; }
+    get shadowRoot() { var d = idata(this); return host.ceShadow(d.el); }
   };
   def(g, "ElementInternals", ElementInternals);
   def(g.HTMLElement.prototype, "attachInternals", function attachInternals() {
+    var why = host.ceInternals(this);
+    if (why) throw new DOMException("Failed to execute 'attachInternals' on 'HTMLElement': " + why, "NotSupportedError");
     if (internalsOf.has(this)) throw new DOMException("Failed to execute 'attachInternals' on 'HTMLElement': ElementInternals for the specified element was already attached.", "NotSupportedError");
     var i = Object.create(ElementInternals.prototype);
     intData.set(i, { el: this, states: stateSet(this), valid: true, flags: null, message: "" });
@@ -249,6 +252,7 @@
         var declared = false, attrs = n.attributes || [];
         for (var i = 0; i < attrs.length; i++) if (attrs[i].name === "xmlns") declared = true;
         if (nns !== ns && !declared) out.push(' xmlns="' + xmlEsc(nns || "", true) + '"');
+        if (html && host.ceNull(n)) out.push(' customelementregistry=""');
         for (var j = 0; j < attrs.length; j++) out.push(" " + attrs[j].name + '="' + xmlEsc(attrs[j].value, true) + '"');
         var kids = n.localName === "template" && html && n.content ? n.content.childNodes : n.childNodes;
         if (!kids.length && (!html || voids.test(tag))) { out.push(html ? " />" : "/>"); return; }
@@ -5341,6 +5345,36 @@
     ["Controls", "DescribedBy", "Details", "ErrorMessage", "FlowTo", "LabelledBy", "Owns"].forEach(function (k) {
       reflect("aria" + k + "Elements", "aria-" + k.toLowerCase(), true);
     });
+    // ElementInternals have them too, kept apart from the attributes: the
+    // element's defaults.
+    function own(name, get, set) {
+      Object.defineProperty(ElementInternals.prototype, name, { enumerable: true, configurable: true,
+        get: { ["get " + name]: function () { return get(idata(this)); } }["get " + name],
+        set: { ["set " + name]: function (v) { set(idata(this), v); } }["set " + name] });
+    }
+    "role ariaAtomic ariaAutoComplete ariaBrailleLabel ariaBrailleRoleDescription ariaBusy ariaChecked ariaColCount ariaColIndex ariaColIndexText ariaColSpan ariaCurrent ariaDescription ariaDisabled ariaExpanded ariaHasPopup ariaHidden ariaInvalid ariaKeyShortcuts ariaLabel ariaLevel ariaLive ariaModal ariaMultiLine ariaMultiSelectable ariaOrientation ariaPlaceholder ariaPosInSet ariaPressed ariaReadOnly ariaRelevant ariaRequired ariaRoleDescription ariaRowCount ariaRowIndex ariaRowIndexText ariaRowSpan ariaSelected ariaSetSize ariaSort ariaValueMax ariaValueMin ariaValueNow ariaValueText".split(" ").forEach(function (name) {
+      own(name, function (d) { var v = d.aria && d.aria[name]; return v === undefined ? null : v; },
+        function (d, v) { (d.aria = d.aria || {})[name] = v === null || v === undefined ? null : String(v); });
+    });
+    function near(el, x) { return x.getRootNode({ composed: true }) === el.getRootNode({ composed: true }); }
+    function el1(name, x) {
+      if (!(x instanceof g.Element)) throw new TypeError("Failed to set the '" + name + "' property on 'ElementInternals': Failed to convert value to 'Element'.");
+      return x;
+    }
+    own("ariaActiveDescendantElement", function (d) { var x = d.aria && d.aria.active; return x && near(d.el, x) ? x : null; },
+      function (d, v) { (d.aria = d.aria || {}).active = v === null || v === undefined ? null : el1("ariaActiveDescendantElement", v); });
+    ["Controls", "DescribedBy", "Details", "ErrorMessage", "FlowTo", "LabelledBy", "Owns"].forEach(function (k) {
+      var name = "aria" + k + "Elements";
+      own(name, function (d) {
+        var xs = d.aria && d.aria[name];
+        if (!xs) return null;
+        var out = xs.filter(function (y) { return near(d.el, y); }), was = d.aria["=" + name];
+        if (was && was.length === out.length && was.every(function (y, i) { return y === out[i]; })) return was;
+        return d.aria["=" + name] = Object.freeze(out);
+      }, function (d, v) {
+        (d.aria = d.aria || {})[name] = v === null || v === undefined ? null : Array.from(v).map(function (x) { return el1(name, x); });
+      });
+    });
   })();
   if (g.navigator && host.userActive) {
     var UserActivation = function UserActivation() { throw new TypeError("Illegal constructor"); };
@@ -8869,13 +8903,7 @@
     var sc = bound(this, 0), el = sc.nodeType === 1 ? sc : sc.parentElement;
     var doc = docOf(sc);
     if (!el || el.localName === "html" && el.namespaceURI === "http://www.w3.org/1999/xhtml") el = doc.createElement("body");
-    var t = doc.createElement("template");
-    t.innerHTML = String(html);
-    var frag = doc.createDocumentFragment();
-    var c = t.content;
-    while (c.firstChild) frag.appendChild(c.firstChild);
-    host.scriptsRunnable(frag);
-    return frag;
+    return host.contextFragment(el, String(html));
   });
   method("toString", 0, function () {
     var sc = bound(this, 0), so = bound(this, 1), ec = bound(this, 2), eo = bound(this, 3);

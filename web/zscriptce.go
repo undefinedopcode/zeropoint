@@ -22,118 +22,33 @@ import (
 // change that causes them; what they throw is logged. Customized built-ins
 // (extends, is=) are upgraded too.
 //
-// Shadow roots: attachShadow makes one scripts can build in and query,
-// and what's in it counts as connected when its host is; but it isn't
-// shown: the host shows its own children, as if its shadow tree were a
-// <slot> (pages' components mostly have their content there too).
+// Which registry an element's definition is in: zscriptregistry.go.
 
-type ceDef struct {
-	name, extends string
-	ctor, proto   *js.Object
-	connected     js.Value
-	moved         js.Value
-	disconnected  js.Value
-	adopted       js.Value
-	attrChanged   js.Value
-	formAssoc     bool // its class's static formAssociated
-	observed      map[string]bool
-}
-
-type ceRegistry struct {
-	defs    map[string]*ceDef
-	byCtor  map[*js.Object]*ceDef
-	waiting map[string][]func(js.Value) // whenDefined's resolvers
-	// building is the elements being upgraded, innermost last; super()
-	// takes the last one (once).
-	building []*ceBuild
-}
-
-type ceBuild struct {
-	n    *dom.Node
-	def  *ceDef
-	used bool
-}
-
-// defOf is the definition an element is upgraded by, if any.
-func (e *scriptEnv) defOf(n *dom.Node) *ceDef {
-	r := e.ce
-	if n.Type != dom.ElementNode || n.Namespace != "" || len(r.defs) == 0 {
-		return nil
-	}
-	if d := r.defs[n.Tag]; d != nil && d.extends == "" {
-		return d
-	}
-	if is := n.Attr("is"); is != "" {
-		if d := r.defs[is]; d != nil && d.extends == n.Tag {
-			return d
-		}
-	}
-	return nil
-}
-
-func (e *scriptEnv) setupCustomElements() {
-	vm := e.vm
-	r := &ceRegistry{defs: map[string]*ceDef{}, byCtor: map[*js.Object]*ceDef{}, waiting: map[string][]func(js.Value){}}
-	e.ce = r
-	reg := e.ctor("CustomElementRegistry", nil)
-	reg.SetOperation("define", 0, func(c js.Call) js.Value {
-		e.define(c.Arg(0).String(), c.Arg(1), c.Arg(2))
-		return js.Undefined
-	})
-	reg.SetOperation("get", 0, func(c js.Call) js.Value {
-		if d := r.defs[c.Arg(0).String()]; d != nil {
-			return d.ctor.Value()
-		}
-		return js.Undefined
-	})
-	reg.SetOperation("getName", 0, func(c js.Call) js.Value {
-		if o := c.Arg(0).Object(); o != nil {
-			if d := r.byCtor[o]; d != nil {
-				return vm.ToValue(d.name)
+// watchElements tells custom elements what happens to them in d: e's
+// document, or one no window shows that they (or elements that may be)
+// were put in. In e's, it's also where the rest hears of its changes.
+func (e *scriptEnv) watchElements(d *dom.Document) {
+	if d != e.d.dom {
+		if d.Inserted == nil && e.docOwner(d) == nil {
+			d.Left = func(n *dom.Node, to *dom.Document) { e.elementsLeft(d, n, to) }
+			d.Inserted = func(n *dom.Node) {
+				e.elementsInserted(n)
+				e.detailsInserted(n)
+			}
+			d.Removed = e.elementsRemoved
+			d.AttrChanged = func(n *dom.Node, name, old string, had bool) {
+				if name == "open" && n.Is(atom.Details) && n.Namespace == "" {
+					e.detailsToggled(n, had)
+				}
+				if name == "name" && n.Is(atom.Details) {
+					e.detailsInserted(n)
+				}
+				e.elementAttr(n, name, old, had)
 			}
 		}
-		return js.Null
-	})
-	reg.SetOperation("whenDefined", 0, func(c js.Call) js.Value {
-		name := c.Arg(0).String()
-		p, resolve, reject := vm.NewPromise()
-		switch {
-		case !dom.CustomName(name):
-			reject(e.domErr("SyntaxError", "'"+name+"' is not a valid custom element name").Value())
-		case r.defs[name] != nil:
-			resolve(r.defs[name].ctor.Value())
-		default:
-			r.waiting[name] = append(r.waiting[name], resolve)
-		}
-		return vm.ToValue(p)
-	})
-	reg.SetOperation("upgrade", 0, func(c js.Call) js.Value {
-		if n := e.nodeOf(c.Arg(0)); n != nil {
-			e.upgradeAll(n, false)
-		}
-		return js.Undefined
-	})
-	ce := vm.NewObjectWithProto(reg)
-	e.window.Set("customElements", ce.Value())
-	vm.Global().Set("customElements", ce.Value())
-
-	d := e.d.dom
-	d.Left = func(n *dom.Node, to *dom.Document) {
-		if len(r.defs) == 0 {
-			return
-		}
-		e.walkShadow(n, func(x *dom.Node) bool {
-			if def := e.defOf(x); def != nil && x.State&dom.Custom != 0 {
-				if !def.adopted.IsUndefined() {
-					e.call(def.adopted, e.wrap(x), e.wrap(d.Root), e.wrap(to.Root))
-				}
-				if to.Inserted == nil && !def.connected.IsUndefined() && x.Connected() {
-					e.call(def.connected, e.wrap(x)) // (a document without a window has no more to tell it)
-				}
-			}
-			return !x.Is(atom.Template)
-		})
+		return
 	}
+	d.Left = func(n *dom.Node, to *dom.Document) { e.elementsLeft(d, n, to) }
 	d.Inserted = func(n *dom.Node) {
 		e.stylesIn(n)
 		e.sheetsMoved(n)
@@ -143,9 +58,11 @@ func (e *scriptEnv) setupCustomElements() {
 		e.pictureMoved(n, n.Parent)
 		e.flowNote(n.Parent, n)
 		e.slotWatch(n.Parent)
-		if len(r.defs) > 0 && e.connected(n) {
-			e.connectAll(n)
+		if e.agent.ceOn && e.agent.reacting == nil {
+			defer e.react()()
 		}
+		e.elementsInserted(n)
+		e.detailsInserted(n)
 		if e.faceOn {
 			e.faceNudge(nil)
 		}
@@ -169,18 +86,9 @@ func (e *scriptEnv) setupCustomElements() {
 		e.trackMoved(n, from)
 		e.flowNote(from, n)
 		e.slotWatch(from)
-		if e.faceOn {
+		e.elementsRemoved(n, from)
+		if e.faceOn && !e.moving {
 			e.faceNudge(nil)
-		}
-		if len(r.defs) > 0 && e.connected(from) {
-			e.walkShadow(n, func(x *dom.Node) bool {
-				if x.State&dom.Custom != 0 {
-					if def := e.defOf(x); def != nil && !def.disconnected.IsUndefined() && (!e.moving || def.moved.IsUndefined()) {
-						e.call(def.disconnected, e.wrap(x))
-					}
-				}
-				return !x.Is(atom.Template)
-			})
 		}
 	}
 	d.AttrChanged = func(n *dom.Node, name, old string, had bool) {
@@ -249,22 +157,72 @@ func (e *scriptEnv) setupCustomElements() {
 		if name == "open" && n.Is(atom.Details) && n.Namespace == "" {
 			e.detailsToggled(n, had)
 		}
-		if n.State&dom.Custom == 0 {
-			return
+		if name == "name" && n.Is(atom.Details) {
+			e.detailsInserted(n)
 		}
-		def := e.defOf(n)
-		if def == nil || def.attrChanged.IsUndefined() || !def.observed[name] {
-			return
-		}
-		oldV, newV := js.Null, js.Null
-		if had {
-			oldV = vm.ToValue(old)
-		}
-		if n.HasAttr(name) {
-			newV = vm.ToValue(n.Attr(name))
-		}
-		e.call(def.attrChanged, e.wrap(n), vm.ToValue(name), oldV, newV, js.Null)
+		e.elementAttr(n, name, old, had)
 	}
+}
+
+// elementsLeft tells the custom elements in n, which went from one
+// document to another.
+func (e *scriptEnv) elementsLeft(from *dom.Document, n *dom.Node, to *dom.Document) {
+	if !e.agent.ceOn {
+		return
+	}
+	e.walkShadow(n, func(x *dom.Node) bool {
+		if def := ceOf(x); def != nil {
+			e.watchElements(to)
+			def.call(def.adopted, x, e.wrap(from.Root), e.wrap(to.Root))
+		} else if x.Type == dom.ElementNode {
+			if r := e.registryOf(x.Registry()); r != nil && r.dom.Scoped {
+				e.watchElements(to)
+			}
+		}
+		return true
+	})
+}
+
+// elementsInserted connects and upgrades the custom elements in n, just
+// inserted.
+func (e *scriptEnv) elementsInserted(n *dom.Node) {
+	if e.agent.ceOn && e.connected(n) {
+		e.connectAll(n)
+	}
+}
+
+// elementsRemoved tells the custom elements in n, taken out of from.
+func (e *scriptEnv) elementsRemoved(n, from *dom.Node) {
+	if !e.agent.ceOn || !e.connected(from) {
+		return
+	}
+	e.walkShadow(n, func(x *dom.Node) bool {
+		if def := ceOf(x); def != nil && (!e.moving || def.moved.IsUndefined()) {
+			def.call(def.disconnected, x)
+		}
+		return true
+	})
+}
+
+// elementAttr tells custom element n of an attribute that changed.
+func (e *scriptEnv) elementAttr(n *dom.Node, name, old string, had bool) {
+	def, ns := ceOf(n), n.Doc().AttrNS
+	if def == nil || def.attrChanged.IsUndefined() {
+		return
+	}
+	at := dom.Attr{Name: name, NS: ns}
+	if !def.observed[at.Local()] {
+		return
+	}
+	vm := def.reg.e.vm
+	oldV, newV := js.Null, js.Null
+	if had {
+		oldV = vm.ToValue(old)
+	}
+	if i := n.AttrIndexNS(ns, at.Local()); i >= 0 {
+		newV = vm.ToValue(n.Attrs[i].Value)
+	}
+	def.call(def.attrChanged, n, vm.ToValue(at.Local()), oldV, newV, def.reg.e.value(nsValue(ns)))
 }
 
 // domErr is a DOMException-like error to throw or reject with.
@@ -285,127 +243,201 @@ func (e *scriptEnv) domErr(name, msg string) *js.Object {
 	return e.vm.NewError("Error", name+": "+msg)
 }
 
-// define is customElements.define.
-func (e *scriptEnv) define(name string, ctorV, opts js.Value) {
-	vm, r := e.vm, e.ce
+// define is CustomElementRegistry.define, called in e's window.
+func (r *ceRegistry) define(e *scriptEnv, name string, ctorV, opts js.Value) {
+	vm := e.vm
 	ctor := ctorV.Object()
 	if ctor == nil || !ctor.IsConstructor() {
 		panic(vm.TypeError("parameter 2 is not of type 'Function'."))
+	}
+	extends := ""
+	extended := false
+	if o := opts.Object(); o != nil {
+		if x := o.Get("extends"); !x.IsUndefined() {
+			extends, extended = vm.ToString(x), true
+		}
 	}
 	if !dom.CustomName(name) {
 		panic(e.domErr("SyntaxError", "\""+name+"\" is not a valid custom element name"))
 	}
 	if r.defs[name] != nil {
-		panic(e.domErr("NotSupportedError", "'"+name+"' has already been defined"))
+		panic(e.domErr("NotSupportedError", "the name \""+name+"\" has already been used with this registry"))
 	}
 	if r.byCtor[ctor] != nil {
 		panic(e.domErr("NotSupportedError", "this constructor has already been used with this registry"))
 	}
-	def := &ceDef{name: name, ctor: ctor, observed: map[string]bool{}}
-	if o := opts.Object(); o != nil {
-		if x := o.Get("extends"); !x.IsUndefined() {
-			def.extends = strings.ToLower(x.String())
-			if dom.CustomName(def.extends) {
-				panic(e.domErr("NotSupportedError", "a custom element can't extend another"))
-			}
+	if extended {
+		switch {
+		case r.dom.Scoped:
+			panic(e.domErr("NotSupportedError", "a scoped registry can't extend a built-in element"))
+		case dom.CustomName(extends):
+			panic(e.domErr("NotSupportedError", "\""+extends+"\" is a valid custom element name"))
+		case unknownTag(extends):
+			panic(e.domErr("NotSupportedError", "\""+extends+"\" is the tag name of an unknown element"))
 		}
 	}
-	proto := ctor.Get("prototype").Object()
-	if proto == nil {
-		panic(vm.TypeError("customElements.define: the prototype isn't an object"))
+	if r.defining {
+		panic(e.domErr("NotSupportedError", "an element definition is already being processed"))
 	}
-	def.proto = proto
+	def := &ceDef{reg: r, name: name, extends: extends, ctor: ctor, observed: map[string]bool{}}
+	r.defining = true
+	func() {
+		defer func() { r.defining = false }()
+		def.read(e)
+	}()
+	r.defs[name] = def
+	r.byCtor[ctor] = def
+	e.agent.ceOn = true
+	// Those in its documents already, in order.
+	docs := []*dom.Document{r.e.d.dom}
+	if r.dom.Scoped {
+		docs = append([]*dom.Document(nil), r.docs...)
+	}
+	for _, d := range docs {
+		var todo []*dom.Node
+		e.walkShadow(d.Root, func(x *dom.Node) bool {
+			if x.Type == dom.ElementNode && x.CEState() == dom.CEUndefined && x.Registry() == r.dom && e.defOf(x) == def {
+				todo = append(todo, x)
+			}
+			return true
+		})
+		func() {
+			defer e.react()()
+			for _, x := range todo {
+				e.toUpgrade(x)
+			}
+		}()
+	}
+	if w := r.waiting[name]; w != nil {
+		delete(r.waiting, name)
+		w.resolve(ctor.Value())
+	}
+}
+
+// read is what def's class says of it.
+func (def *ceDef) read(e *scriptEnv) {
+	vm := e.vm
+	proto := def.ctor.Get("prototype").Object()
+	if proto == nil {
+		panic(vm.TypeError("constructor prototype is not an object"))
+	}
 	cb := func(k string) js.Value {
 		v := proto.Get(k)
 		if v.IsUndefined() {
 			return js.Undefined
 		}
 		if _, ok := assertFunction(v); !ok {
-			panic(vm.TypeError("customElements.define: " + k + " isn't a function"))
+			panic(vm.TypeError("\"" + k + "\" is not a callable object"))
 		}
 		return v
+	}
+	list := func(k string) []string {
+		v := def.ctor.Get(k)
+		if v.IsUndefined() {
+			return nil
+		}
+		var out []string
+		for _, x := range vm.IDLSequence(v) {
+			out = append(out, vm.ToString(x))
+		}
+		return out
 	}
 	def.connected = cb("connectedCallback")
 	def.disconnected = cb("disconnectedCallback")
 	def.moved = cb("connectedMoveCallback")
 	def.adopted = cb("adoptedCallback")
 	def.attrChanged = cb("attributeChangedCallback")
-	def.formAssoc = ctor.Get("formAssociated").Truthy()
 	if !def.attrChanged.IsUndefined() {
-		if oa := ctor.Get("observedAttributes"); !oa.IsUndefined() {
-			from, _ := assertFunction(vm.Global().Get("Array").Object().Get("from"))
-			arr, err := from(js.Undefined, oa)
-			if err != nil {
-				panic(err)
-			}
-			var names []any
-			if err := vm.ExportTo(arr, &names); err == nil {
-				for _, x := range names {
-					if s, ok := x.(string); ok {
-						def.observed[s] = true
-					}
-				}
-			}
+		for _, s := range list("observedAttributes") {
+			def.observed[s] = true
 		}
 	}
-	r.defs[name] = def
-	r.byCtor[ctor] = def
-	// Those in the document already, in order.
-	var todo []*dom.Node
-	e.walkShadow(e.d.dom.Root, func(x *dom.Node) bool {
-		if x.Is(atom.Template) {
-			return false
+	off := list("disabledFeatures")
+	def.noInternals, def.noShadow = slices.Contains(off, "internals"), slices.Contains(off, "shadow")
+	if def.formAssoc = def.ctor.Get("formAssociated").Truthy(); def.formAssoc {
+		def.form = map[string]js.Value{}
+		for _, k := range []string{"formAssociatedCallback", "formResetCallback", "formDisabledCallback", "formStateRestoreCallback"} {
+			def.form[k] = cb(k)
 		}
-		if x.State&dom.Custom == 0 && e.defOf(x) == def {
-			todo = append(todo, x)
+	}
+}
+
+// building runs f with new ctor() giving elements of registry reg
+// (super(), before the element's known).
+func (a *agent) building(ctor *js.Object, reg *dom.Registry, f func()) {
+	was, had := a.constructing[ctor]
+	if a.constructing == nil {
+		a.constructing = map[*js.Object]*dom.Registry{}
+	}
+	if reg == nil {
+		delete(a.constructing, ctor)
+	} else {
+		a.constructing[ctor] = reg
+	}
+	defer func() {
+		if had {
+			a.constructing[ctor] = was
+		} else {
+			delete(a.constructing, ctor)
 		}
-		return true
-	})
-	for _, x := range todo {
-		e.upgrade(x, def)
+	}()
+	f()
+}
+
+// toUpgrade has n upgraded, by the definition it has.
+func (e *scriptEnv) toUpgrade(n *dom.Node) {
+	if def := e.defOf(n); def != nil {
+		e.agent.reaction(n, func() { e.upgrade(n, def) })
 	}
-	for _, res := range r.waiting[name] {
-		res(ctor.Value())
-	}
-	delete(r.waiting, name)
 }
 
 // upgrade runs def's constructor for n, then its callbacks for the
 // attributes it has and being in the document.
 func (e *scriptEnv) upgrade(n *dom.Node, def *ceDef) {
-	if n.State&dom.Custom != 0 {
+	if def == nil || n.CEState() != dom.CEUndefined {
 		return
 	}
-	o := e.wrap(n).Object()
-	o.SetProto(def.proto)
-	r := e.ce
-	r.building = append(r.building, &ceBuild{n: n, def: def})
-	ok := true
-	e.guard("<"+def.name+">'s constructor", func() error {
-		_, err := e.vm.Construct(def.ctor.Value())
-		if err != nil {
-			ok = false
-		}
-		return err
-	})
-	r.building = r.building[:len(r.building)-1]
-	if !ok {
-		return // failed: stays undefined
-	}
-	n.SetState(dom.Custom, true)
-	if def.formAssoc {
-		n.SetState(dom.FormAssociated, true)
-		e.faceNudge(n)
-	}
+	e = def.reg.e
+	n.SetDefinition(dom.CEFailed, def)
+	o := e.wrap(n)
+	done := e.react() // (what follows is told it once it's constructed)
+	defer done()
 	if !def.attrChanged.IsUndefined() {
-		for _, a := range append([]dom.Attr(nil), n.Attrs...) {
-			if def.observed[a.Name] {
-				e.call(def.attrChanged, o.Value(), e.vm.ToValue(a.Name), js.Null, e.vm.ToValue(a.Value), js.Null)
+		for _, a := range n.Attrs {
+			if def.observed[a.Local()] {
+				def.call(def.attrChanged, n, e.vm.ToValue(a.Local()), js.Null, e.vm.ToValue(a.Value), def.reg.e.value(nsValue(a.NS)))
 			}
 		}
 	}
-	if !def.connected.IsUndefined() && e.connected(n) {
-		e.call(def.connected, o.Value())
+	if e.connected(n) {
+		def.call(def.connected, n)
+	}
+	def.building = append(def.building, &ceBuild{n: n})
+	ok := false
+	e.agent.building(def.ctor, n.Registry(), func() {
+		e.homeOf(def.ctor).guard("<"+def.name+">'s constructor", func() error {
+			if def.noShadow && n.Shadow() != nil {
+				return e.vm.ExceptionOf(e.domErr("NotSupportedError", "The element already has a ShadowRoot though it is disabled by disabledFeatures static field.").Value())
+			}
+			n.SetDefinition(dom.CEPrecustomized, def)
+			made, err := e.vm.Construct(def.ctor.Value())
+			if err == nil && !made.Value().SameValue(o) {
+				return e.vm.TypeError("The result must be the element being upgraded: the custom element constructor made another.")
+			}
+			ok = err == nil
+			return err
+		})
+	})
+	def.building = def.building[:len(def.building)-1]
+	if !ok {
+		n.SetDefinition(n.CEState(), nil)
+		n.DropReactions()
+		return // failed: stays undefined
+	}
+	n.SetDefinition(dom.CECustom, def)
+	if def.formAssoc {
+		n.SetState(dom.FormAssociated, true)
+		e.faceNudge(n)
 	}
 }
 
@@ -414,157 +446,219 @@ func (e *scriptEnv) upgrade(n *dom.Node, def *ceDef) {
 func (e *scriptEnv) connectAll(n *dom.Node) {
 	var todo []*dom.Node
 	e.walkShadow(n, func(x *dom.Node) bool {
-		if x.Is(atom.Template) {
-			return false
-		}
 		if x.Type == dom.ElementNode {
-			todo = append(todo, x)
+			if r := x.Registry(); r != nil && r.Scoped {
+				if r := e.registryOf(r); r != nil {
+					r.in(e, x.Doc())
+				}
+			}
+			if x.State&dom.Custom != 0 || x.CEState() == dom.CEUndefined && e.defOf(x) != nil {
+				todo = append(todo, x)
+			}
 		}
 		return true
 	})
 	for _, x := range todo {
-		def := e.defOf(x)
-		if def == nil {
-			continue
-		}
-		if x.State&dom.Custom == 0 {
-			e.upgrade(x, def)
-		} else if e.moving && !def.moved.IsUndefined() {
-			e.call(def.moved, e.wrap(x))
-		} else if !def.connected.IsUndefined() && e.connected(x) {
-			e.call(def.connected, e.wrap(x))
+		def := ceOf(x)
+		switch {
+		case def == nil:
+			e.toUpgrade(x)
+		case e.moving && !def.moved.IsUndefined():
+			def.call(def.moved, x)
+		case e.connected(x):
+			def.call(def.connected, x)
 		}
 	}
 }
 
-// upgradeCloned upgrades the custom elements in x, just cloned, if it's
-// in the page's document: cloning creates them (as a document with a
-// browsing context does) and upgrades them before the call returns, so
-// a template's clone has them constructed before it's put anywhere (Lit
-// sets their properties then). A clone in an inert document (a
-// template's) waits till it's adopted and connected.
-func (e *scriptEnv) upgradeCloned(x *dom.Node) {
-	if e.ce != nil && len(e.ce.defs) > 0 && x != nil && x.Doc() == e.d.dom {
-		e.upgradeAll(x, false)
+// upgradeAll upgrades what in x can be: as cloning, which creates
+// elements and upgrades them before it returns, so a template's clone
+// has them constructed before it's put anywhere (Lit sets their
+// properties then), and the parser do. (What's in an inert document, as
+// a template's contents are, has no registry.)
+func (e *scriptEnv) upgradeAll(x *dom.Node) { e.upgradeIn(x, nil) }
+
+// upgradeIn upgrades what in n can be, of registry reg's (nil: any).
+func (e *scriptEnv) upgradeIn(n *dom.Node, reg *dom.Registry) {
+	if n == nil || !e.agent.ceOn {
+		return
+	}
+	var todo []*dom.Node
+	e.walkShadow(n, func(x *dom.Node) bool {
+		if x.Type == dom.ElementNode && x.CEState() == dom.CEUndefined && (reg == nil || x.Registry() == reg) && e.defOf(x) != nil {
+			todo = append(todo, x)
+		}
+		return true
+	})
+	defer e.react()()
+	for _, x := range todo {
+		e.toUpgrade(x)
 	}
 }
 
 // inTemplate reports whether n is in a template's contents.
 func (e *scriptEnv) inTemplate(n *dom.Node) bool {
-	if len(e.templates) == 0 {
-		return false
-	}
-	for n.Parent != nil {
-		n = n.Parent
-	}
-	if n.Type != dom.FragmentNode {
-		return false
-	}
-	for _, f := range e.templates {
-		if f == n {
-			return true
-		}
-	}
-	return false
+	d := n.Doc()
+	return d != nil && d.IsInert()
 }
 
-// upgradeAll upgrades what in n can be (customElements.upgrade).
-func (e *scriptEnv) upgradeAll(n *dom.Node, _ bool) {
-	var todo []*dom.Node
-	e.walkShadow(n, func(x *dom.Node) bool {
-		if x.Type == dom.ElementNode && x.State&dom.Custom == 0 && e.defOf(x) != nil {
-			todo = append(todo, x)
-		}
-		return !x.Is(atom.Template)
-	})
-	for _, x := range todo {
-		e.upgrade(x, e.defOf(x))
+// construct is the constructor of iface, HTMLElement or one of its
+// kinds: super() from a definition's, giving the element being upgraded
+// or a new one.
+func (e *scriptEnv) construct(c js.Call, iface string) *js.Object {
+	reg, on := e.agent.constructing[c.NewTarget]
+	if !on {
+		reg = e.d.dom.Reg
 	}
-}
-
-// construct is HTMLElement's constructor (and its kinds'): super() from a
-// definition's, giving the element being upgraded or a new one.
-func (e *scriptEnv) construct(c js.Call) *js.Object {
-	r := e.ce
 	var def *ceDef
-	if r != nil && c.NewTarget != nil {
+	if r := e.registryOf(reg); r != nil && c.NewTarget != nil {
 		def = r.byCtor[c.NewTarget]
 	}
 	if def == nil {
 		panic(e.vm.TypeError("Illegal constructor"))
 	}
-	if k := len(r.building); k > 0 && r.building[k-1].def == def && !r.building[k-1].used {
-		b := r.building[k-1]
-		b.used = true
-		o := e.wrap(b.n).Object()
-		if p := c.NewTarget.Get("prototype").Object(); p != nil {
-			o.SetProto(p)
-		}
-		return o
-	}
-	// new X(), or createElement: a new element.
 	tag := def.name
 	if def.extends != "" {
 		tag = def.extends
 	}
+	if want := htmlInterface(tag); want != iface {
+		panic(e.vm.TypeError("Illegal constructor: a <" + tag + "> is an " + want + ", not an " + iface))
+	}
+	if k := len(def.building); k > 0 {
+		b := def.building[k-1]
+		if b.used {
+			panic(e.vm.TypeError("This instance is already constructed"))
+		}
+		o := e.wrap(b.n).Object()
+		p := c.NewTarget.Get("prototype").Object()
+		if p == nil {
+			p = e.protos[iface]
+		}
+		b.used = true
+		o.SetProto(p)
+		return o
+	}
+	// new X(), or createElement: a new element.
 	n := e.d.dom.NewElement(tag)
+	n.SetRegistry(reg)
 	if def.extends != "" {
-		n.Attrs = append(n.Attrs, dom.Attr{Name: "is", Value: def.name})
+		n.SetIsValue(def.name)
 	}
 	o := c.This.Object()
 	e.bindNode(o, n)
 	e.setWrapper(n, o)
-	n.SetState(dom.Custom, true)
+	n.SetDefinition(dom.CECustom, def)
+	if def.formAssoc {
+		n.SetState(dom.FormAssociated, true)
+		e.faceNudge(n)
+	}
 	return o
 }
 
-// createElement makes an element as document.createElement does: a
-// defined custom one constructed.
-// It's made in d (nil: e's): another window's document's are that
-// window's to make (its registry); a document no window shows has no
-// custom elements.
-func (e *scriptEnv) createElement(d *dom.Document, tag string, is string) *dom.Node {
-	if d == nil {
-		d = e.d.dom
+// htmlInterface is the interface of HTML's elements of that name.
+func htmlInterface(tag string) string {
+	if k, ok := htmlKinds[tag]; ok {
+		return k
 	}
-	if d != e.d.dom {
-		if o := e.docOwner(d); o != nil && o != e && o.agent == e.agent {
-			return o.createElement(d, tag, is)
-		}
+	return "HTMLElement"
+}
+
+// elementOptions is what createElement's options say of the element made
+// in d: its registry and its is value.
+func (e *scriptEnv) elementOptions(v js.Value, d *dom.Document) (reg *dom.Registry, is *string) {
+	reg = d.Reg
+	o := v.Object()
+	if o == nil {
+		return
 	}
-	if d.IsXML {
-		ns := ""
-		if d.ContentType == "application/xhtml+xml" {
-			ns = dom.NSHTML
-		}
-		return d.NewElementNS(ns, "", tag)
+	r, given := e.registryArg(o, true)
+	if x := o.Get("is"); !x.IsUndefined() {
+		s := e.vm.ToString(x)
+		is = &s
 	}
-	tag = asciiLower(tag)
-	if e.ce != nil && d == e.d.dom {
-		name := tag
-		if is != "" {
-			name = is
+	if given {
+		if is != nil {
+			panic(e.domErr("NotSupportedError", "is and customElementRegistry can't both be given"))
 		}
-		if def := e.ce.defs[name]; def != nil && (def.extends == "" && name == tag || def.extends == tag) {
-			var made *dom.Node
-			e.guard("<"+def.name+">'s constructor", func() error {
-				o, err := e.vm.Construct(def.ctor.Value())
-				if err == nil {
-					made = e.nodeOf(o.Value())
-				}
+		reg = r
+	}
+	e.registryFits(reg, d)
+	return
+}
+
+// createElement makes an element in d as document.createElement does, of
+// registry reg: a defined custom one constructed.
+func (e *scriptEnv) createElement(d *dom.Document, ns, prefix, local string, is *string, reg *dom.Registry) *dom.Node {
+	plain := func() *dom.Node {
+		n := d.NewElementNS(ns, prefix, local)
+		n.SetRegistry(reg)
+		if is != nil {
+			n.SetIsValue(*is)
+		}
+		n.ForceAsync = n.Is(atom.Script) && n.Namespace == ""
+		return n
+	}
+	r := e.registryOf(reg)
+	if r == nil || ns != dom.NSHTML {
+		return plain()
+	}
+	if r.dom.Scoped {
+		e.watchElements(d)
+	}
+	isv := ""
+	if is != nil {
+		isv = *is
+	}
+	def := r.find(local, isv)
+	if def == nil {
+		return plain()
+	}
+	if def.extends != "" {
+		n := plain()
+		e.upgrade(n, def)
+		return n
+	}
+	var made *dom.Node
+	x := r.e
+	e.agent.building(def.ctor, reg, func() {
+		e.homeOf(def.ctor).guard("<"+def.name+">'s constructor", func() error {
+			o, err := x.vm.Construct(def.ctor.Value())
+			if err != nil {
 				return err
-			})
-			if made != nil {
-				return made
 			}
-		}
+			n := x.nodeOf(o.Value())
+			if n == nil || n.Type != dom.ElementNode || n.Namespace != "" {
+				return x.vm.TypeError("The result must implement HTMLElement interface")
+			}
+			why := ""
+			switch {
+			case len(n.Attrs) > 0:
+				why = "The result must not have attributes"
+			case n.FirstChild != nil:
+				why = "The result must not have children"
+			case n.Parent != nil:
+				why = "The result must not have a parent"
+			case n.Doc() != d:
+				why = "The result must be in the same document"
+			case n.Tag != local:
+				why = "The result must have the same localName"
+			}
+			if why != "" {
+				return x.vm.ExceptionOf(x.domErr("NotSupportedError", why).Value())
+			}
+			made = n
+			return nil
+		})
+	})
+	if made == nil {
+		n := plain()
+		e.wrap(n).Object().SetProto(e.protos["HTMLUnknownElement"])
+		n.SetDefinition(dom.CEFailed, nil)
+		return n
 	}
-	n := d.NewElementNS(dom.NSHTML, "", tag)
-	n.ForceAsync = tag == "script"
-	if is != "" {
-		n.Attrs = append(n.Attrs, dom.Attr{Name: "is", Value: is})
-	}
-	return n
+	made.Prefix = prefix
+	made.SetRegistry(reg)
+	return made
 }
 
 // connected says whether n is in the document, through shadow roots'
@@ -587,7 +681,11 @@ func (e *scriptEnv) setupShadow(el *js.Object) {
 			panic(e.domErr("NotSupportedError", "the element already has a shadow root"))
 		}
 		mode, focus, manual, ser, clon := "", false, false, false, false
+		reg := e.docOf(n).Reg
 		if o := c.Arg(0).Object(); o != nil {
+			if r, given := e.registryArg(o, true); given {
+				reg = r
+			}
 			ser, clon = o.Get("serializable").Truthy(), o.Get("clonable").Truthy()
 			if m := o.Get("mode"); !m.IsUndefined() {
 				mode = m.String()
@@ -608,9 +706,15 @@ func (e *scriptEnv) setupShadow(el *js.Object) {
 		if mode != "open" && mode != "closed" {
 			panic(vm.TypeError("Failed to read the 'mode' property from 'ShadowRootInit': The provided value '" + mode + "' is not a valid enum value of type ShadowRootMode."))
 		}
+		e.registryFits(reg, e.docOf(n))
+		if def := e.defOf(n); def != nil && def.noShadow {
+			panic(e.domErr("NotSupportedError", "attachShadow() is disabled by disabledFeatures static field."))
+		}
 		r := n.AttachShadow(mode, focus)
+		r.SetRegistry(reg)
 		si := r.ShadowInfo()
 		si.Manual, si.Serializable, si.Clonable = manual, ser, clon
+		si.Internals = n.CEState() == dom.CECustom || n.CEState() == dom.CEPrecustomized
 		return r
 	})
 	e.acc(el, "shadowRoot", func(n *dom.Node) any {

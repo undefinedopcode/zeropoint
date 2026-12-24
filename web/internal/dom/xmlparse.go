@@ -95,7 +95,7 @@ func parseXML(r io.Reader, contentType string, charsetReader func(string, io.Rea
 			if !ok && t.Name.Space != "" {
 				return nil, fmt.Errorf("xml: unbound prefix %s", t.Name.Space)
 			}
-			n := d.NewElementNS(ns, t.Name.Space, t.Name.Local)
+			n := cur.doc.NewElementNS(ns, t.Name.Space, t.Name.Local)
 			for _, a := range t.Attr {
 				at := Attr{Name: a.Name.Local, Value: a.Value}
 				switch {
@@ -112,6 +112,14 @@ func parseXML(r io.Reader, contentType string, charsetReader func(string, io.Rea
 					return nil, fmt.Errorf("xml: attribute %s repeated", at.Name)
 				}
 				n.Attrs = append(n.Attrs, at)
+				if n.Namespace == "" && at.NS == "" {
+					switch at.Name {
+					case "is":
+						n.SetIsValue(at.Value)
+					case "customelementregistry":
+						d.ceAttrs = true
+					}
+				}
 			}
 			if id := n.Attr("id"); id != "" {
 				if _, dup := d.ids[id]; !dup {
@@ -120,12 +128,20 @@ func parseXML(r io.Reader, contentType string, charsetReader func(string, io.Rea
 			}
 			cur.appendRaw(n)
 			cur = n
+			if isTemplate(n) {
+				cur = n.Content()
+				cur.Parent = n // (till it ends)
+			}
 			depth++
 		case xml.EndElement:
 			// (RawToken doesn't check it matches)
 			q := t.Name.Local
 			if t.Name.Space != "" {
 				q = t.Name.Space + ":" + q
+			}
+			if t := cur.ContentOf(); t != nil {
+				cur.Parent = nil
+				cur = t
 			}
 			if depth == 0 || cur.QName() != q {
 				return nil, fmt.Errorf("xml: </%s> doesn't close an element", q)
@@ -143,15 +159,15 @@ func parseXML(r io.Reader, contentType string, charsetReader func(string, io.Rea
 			if l := cur.LastChild; l != nil && l.Type == TextNode {
 				l.Data += string(t)
 			} else {
-				cur.appendRaw(d.NewText(string(t)))
+				cur.appendRaw(cur.doc.NewText(string(t)))
 			}
 		case xml.Comment:
-			cur.appendRaw(d.NewComment(string(t)))
+			cur.appendRaw(cur.doc.NewComment(string(t)))
 		case xml.ProcInst:
 			if t.Target == "xml" {
 				continue
 			}
-			cur.appendRaw(d.NewProcessingInstruction(t.Target, strings.TrimLeft(string(t.Inst), " \t\r\n")))
+			cur.appendRaw(cur.doc.NewProcessingInstruction(t.Target, strings.TrimLeft(string(t.Inst), " \t\r\n")))
 		case xml.Directive:
 			// only a doctype, before the root element (<!CDATA[ is no
 			// CDATA section)
@@ -164,6 +180,10 @@ func parseXML(r io.Reader, contentType string, charsetReader func(string, io.Rea
 	}
 	if depth != 0 || d.DocumentElement() == nil {
 		return nil, errors.New("xml: no root element, or one not closed")
+	}
+	if d.ceAttrs {
+		d.Root.parsedRegistries()
+		d.ceAttrs = false
 	}
 	return d, nil
 }

@@ -18,7 +18,9 @@ type ShadowRoot struct {
 	Mode           string // "open" or "closed"
 	DelegatesFocus bool
 	Serializable   bool // getHTML({serializableShadowRoots}) writes it out
-	Clonable       bool // cloneNode copies it with its host
+	// Internals: its host's ElementInternals may give it.
+	Internals bool
+	Clonable  bool // cloneNode copies it with its host
 	// Manual is slotAssignment "manual": slots have what slot.assign gave
 	// them (Given).
 	Manual bool
@@ -57,6 +59,9 @@ func (n *Node) IsShadowRoot() bool { return n.host != nil }
 // AttachShadow gives n a shadow root (it hasn't one: callers check).
 func (n *Node) AttachShadow(mode string, delegatesFocus bool) *Node {
 	r := &Node{Type: FragmentNode, doc: n.doc, host: n, sr: &ShadowRoot{Mode: mode, DelegatesFocus: delegatesFocus}}
+	if d := n.doc; d != nil {
+		r.SetRegistry(d.Reg)
+	}
 	n.shadow = r
 	// What the host showed is now the shadow tree's to place.
 	n.MarkStyle(true)
@@ -351,19 +356,34 @@ func (d *Document) declarative(n *Node, not map[*Node]bool) {
 		next := c.Next
 		if c.Type == ElementNode {
 			d.declarative(c, not)
+			if c.content != nil {
+				c.content.doc.declarative(c.content, not)
+			}
 			if c.Tag == "template" && c.Namespace == "" && ShadowHostOK(n) && n.shadow == nil && !not[c] {
 				if mode := strings.ToLower(c.Attr("shadowrootmode")); mode == "open" || mode == "closed" {
 					r := &Node{Type: FragmentNode, doc: d, host: n,
 						sr: &ShadowRoot{Mode: mode, DelegatesFocus: c.HasAttr("shadowrootdelegatesfocus"),
-							Serializable: c.HasAttr("shadowrootserializable"), Clonable: c.HasAttr("shadowrootclonable")}}
+							Serializable: c.HasAttr("shadowrootserializable"), Clonable: c.HasAttr("shadowrootclonable"), Internals: true}}
 					n.shadow = r
-					for k := c.FirstChild; k != nil; {
-						kn := k.Next
-						k.Parent, k.Prev, k.Next = nil, nil, nil
-						r.appendRaw(k)
-						k = kn
+					if in := c.Content(); in != nil {
+						for k := in.FirstChild; k != nil; {
+							kn := k.Next
+							k.Parent, k.Prev, k.Next = nil, nil, nil
+							k.setDoc(d)
+							r.appendRaw(k)
+							k = kn
+						}
+						in.FirstChild, in.LastChild = nil, nil
 					}
-					c.FirstChild, c.LastChild = nil, nil
+					if c.HasAttr("shadowrootcustomelementregistry") {
+						r.SetKeepsNull(true)
+						r.info().reg, r.ce.own = nil, true
+					} else {
+						r.SetRegistry(d.Reg)
+					}
+					if r.ce != nil || c.ce != nil {
+						r.parsedRegistries()
+					}
 					n.unlink(c)
 				}
 			}

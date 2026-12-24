@@ -16,7 +16,7 @@ func scriptPositions(root *Node, data []byte) map[*Node][2]int {
 	var src string
 	var pos map[*Node][2]int
 	from, line, lineStart := 0, 1, 0 // (the line counted to from)
-	root.Walk(func(n *Node) bool {
+	root.walkAll(func(n *Node) bool {
 		if !n.Is(atom.Script) || n.FirstChild == nil {
 			return true
 		}

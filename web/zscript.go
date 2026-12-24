@@ -295,7 +295,6 @@ type scriptEnv struct {
 	// change"), with the mutation observers.
 	slotSeen    map[*dom.Node]slotSeen
 	slotSignals []*dom.Node
-	templates   map[*dom.Node]*dom.Node // <template>s' content
 	storage     *webStorage
 	session     *webStorage
 	console     []string
@@ -331,11 +330,12 @@ type scriptEnv struct {
 	// zscript_editing.js's function that edits as the user does.
 	ed       editState
 	hl       highlightState
-	fs       fsState  // fullscreen.go
-	pop      popState // popover.go
-	popHook  callable // the prelude's popover invoker activation
-	faceHook callable // the prelude's form-associated custom elements' (faceNudge)
-	faceOn   bool     // there are some
+	fs       fsState            // fullscreen.go
+	pop      popState           // popover.go
+	popHook  callable           // the prelude's popover invoker activation
+	faceBad  map[*dom.Node]bool // form-associated custom elements setValidity made invalid
+	faceHook callable           // the prelude's form-associated custom elements' (faceNudge)
+	faceOn   bool               // there are some
 	// dirtyVals are the values scripts gave inputs the form doesn't have
 	// (not in the document): their value, not their value attribute.
 	dirtyVals      map[*dom.Node]string
@@ -765,6 +765,10 @@ func (e *scriptEnv) guardErr(limit time.Duration, f func() error) error {
 	})
 	mu.Unlock()
 	e.agent.depth++
+	// (what the script does to custom elements is told them as it does it,
+	// not when what ran it ends)
+	reacting := e.agent.reacting
+	e.agent.reacting = nil
 	if e.depth == 0 {
 		e.cost = taskCost{}
 		e.stopMu.Lock()
@@ -775,6 +779,7 @@ func (e *scriptEnv) guardErr(limit time.Duration, f func() error) error {
 	err := f()
 	e.depth--
 	e.agent.depth--
+	e.agent.reacting = reacting
 	t.Stop()
 	defer e.agent.retireDue()
 	mu.Lock()
@@ -1329,8 +1334,8 @@ func (e *scriptEnv) startScripts() {
 				}
 				parsedTo := e.mutRegs == 0 // (no observers: nothing to tell)
 				restore(func(n *dom.Node) {
-					if e.ce != nil && len(e.ce.defs) > 0 {
-						e.upgradeAll(n, false) // (as the parser makes them)
+					if e.agent.ceOn {
+						e.upgradeAll(n) // (as the parser makes them)
 					}
 					if !parsedTo {
 						parsedTo = e.parsedRecords(n, next)

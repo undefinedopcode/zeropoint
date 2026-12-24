@@ -125,6 +125,10 @@ type Node struct {
 	// and details (shadow.go).
 	shadow, host *Node
 	sr           *ShadowRoot
+	ce           *ceInfo // custom elements' (registry.go)
+	// content is a <template>'s contents, or for those the template
+	// (template.go).
+	content *Node
 }
 
 // State is an element's interactive state.
@@ -162,28 +166,16 @@ const (
 	Indeterminate
 )
 
-// CustomName says whether a tag is a valid custom element name: a
-// lowercase letter first, a hyphen in it, and not one of the names SVG
-// and MathML have.
-func CustomName(tag string) bool {
-	if tag == "" || tag[0] < 'a' || tag[0] > 'z' || !strings.Contains(tag, "-") {
-		return false
-	}
-	switch tag {
-	case "annotation-xml", "color-profile", "font-face", "font-face-src", "font-face-uri", "font-face-format",
-		"font-face-name", "missing-glyph":
-		return false
-	}
-	for _, r := range tag {
-		if r >= 'A' && r <= 'Z' {
-			return false
-		}
-	}
-	return true
-}
-
 // Document is a document: its tree, and indexes into it.
 type Document struct {
+	// Reg is the document's custom element registry (nil: none).
+	Reg *Registry
+	// ceAttrs: markup parsed had customelementregistry attributes.
+	ceAttrs bool
+	// AttrNS is the namespace of the attribute AttrChanged is told of.
+	AttrNS string
+	inert  *Document // see Inert
+
 	// RemovedNext is, while Removed runs, what came after the node.
 	RemovedNext *Node
 
@@ -361,6 +353,10 @@ func ParseScripting(r io.Reader, scripting bool) (*Document, error) {
 	}
 	d := &Document{ids: map[string]*Node{}}
 	d.Root = d.convert(root)
+	if d.ceAttrs {
+		d.Root.parsedRegistries()
+		d.ceAttrs = false
+	}
 	d.declarative(d.Root, nil)
 	d.Quirks = quirks(root)
 	d.ScriptPos = scriptPositions(d.Root, src)
@@ -465,6 +461,10 @@ func (d *Document) convert(h *html.Node) *Node {
 				case "xmlns":
 					ns = NSXMLNS
 				}
+			} else if a.Key == "is" && n.Namespace == "" {
+				n.SetIsValue(a.Val)
+			} else if a.Key == "customelementregistry" {
+				d.ceAttrs = true
 			} else if a.Key == "xmlns" && n.Namespace != "" {
 				ns = NSXMLNS
 			}
@@ -490,9 +490,15 @@ func (d *Document) convert(h *html.Node) *Node {
 	default:
 		n.Type = CommentNode
 	}
+	in, id := n, d
+	if h.FirstChild != nil && isTemplate(n) {
+		in, id = n.Content(), d.Inert()
+	}
 	for k := h.FirstChild; k != nil; k = k.NextSibling {
-		c := d.convert(k)
-		n.appendRaw(c)
+		in.appendRaw(id.convert(k))
+	}
+	if id.ceAttrs {
+		d.ceAttrs = true
 	}
 	if n.FirstChild != nil {
 		n.Dirty |= ChildStyleDirty | ChildLayoutDirty
@@ -673,7 +679,25 @@ func (d *Document) Head() *Node {
 	return nil
 }
 
-// ByID is the element with the id, or nil.
+// idsIn takes in the ids in c, just inserted: one another element has is
+// whichever's first in the tree.
+func (d *Document) idsIn(c *Node) {
+	if len(d.ids) == 0 || c.Type != ElementNode {
+		return
+	}
+	c.Walk(func(x *Node) bool {
+		if x.Type == ElementNode && len(x.Attrs) > 0 {
+			if id := x.ID(); id != "" {
+				if o := d.ids[id]; o != nil && o != x {
+					delete(d.ids, id)
+				}
+			}
+		}
+		return true
+	})
+}
+
+// ByID is the first element with the id, or nil.
 func (d *Document) ByID(id string) *Node {
 	if n, ok := d.ids[id]; ok && n.doc == d && n.attached() && n.ID() == id {
 		return n
@@ -823,6 +847,7 @@ func (n *Node) SetAttr(name, value string) {
 func (n *Node) attrHook(name, ns, old string, had bool) {
 	n.observe(Mutation{Kind: MutAttr, Target: n, Name: name, Old: old, Had: had, NS: ns})
 	if d := n.doc; d != nil && d.AttrChanged != nil {
+		d.AttrNS = ns
 		d.AttrChanged(n, name, old, had)
 	}
 }
@@ -850,7 +875,11 @@ func (n *Node) attrChanged(name, old, value string) {
 	}
 	if name == "id" && n.doc != nil {
 		if id := n.ID(); id != "" {
-			n.doc.ids[id] = n
+			if o := n.doc.ids[id]; o != nil && o != n {
+				delete(n.doc.ids, id) // (whichever's first)
+			} else if n.attached() {
+				n.doc.ids[id] = n
+			}
 		}
 	}
 	n.attrStyled(name, old, value)
@@ -985,7 +1014,9 @@ func (n *Node) InsertBefore(c, ref *Node) {
 	}
 	c.Parent = n
 	from := c.doc
-	c.setDoc(n.doc)
+	if from != n.doc {
+		c.setDoc(n.doc)
+	}
 	if ref == nil {
 		c.Prev = n.LastChild
 		if n.LastChild != nil {
@@ -1005,6 +1036,7 @@ func (n *Node) InsertBefore(c, ref *Node) {
 	}
 	if n.doc != nil {
 		n.doc.Shape++
+		n.doc.idsIn(c)
 	}
 	n.rangesInserted(c)
 	n.childrenChanged(c.Prev, c.Next, c, true)
@@ -1062,12 +1094,23 @@ func shapes(name string) bool {
 	return !strings.HasPrefix(name, "data-") && !strings.HasPrefix(name, "aria-") && !strings.HasPrefix(name, "on")
 }
 
+// setDoc makes n, and what's in it (its shadow trees too), d's.
 func (n *Node) setDoc(d *Document) {
-	n.Walk(func(x *Node) bool {
-		if x.Script == nil && x.doc != nil && x.doc != d {
-			x.Script = x.doc.Script // (see Document.Script)
+	n.WalkShadow(func(x *Node) bool {
+		from := x.doc
+		if from == d {
+			return true
+		}
+		if x.content != nil && x.Type == ElementNode && d != nil {
+			x.content.setDoc(d.Inert())
+		}
+		if x.Script == nil && from != nil {
+			x.Script = from.Script // (see Document.Script)
 		}
 		x.doc = d
+		if from != nil && d != nil {
+			x.adoptRegistry(from, d, x == n)
+		}
 		return true
 	})
 }
@@ -1092,7 +1135,11 @@ func LowerASCII(s string) string {
 // NewElement is a new HTML element, not yet in the tree.
 func (d *Document) NewElement(tag string) *Node {
 	tag = LowerASCII(tag)
-	return &Node{Type: ElementNode, Atom: atom.Lookup([]byte(tag)), Tag: tag, doc: d, Dirty: StyleDirty | LayoutDirty}
+	n := &Node{Type: ElementNode, Atom: atom.Lookup([]byte(tag)), Tag: tag, doc: d, Dirty: StyleDirty | LayoutDirty}
+	if d.Reg != nil && d.Reg.Scoped {
+		n.SetRegistry(d.Reg)
+	}
+	return n
 }
 
 // NewText is a new text node.

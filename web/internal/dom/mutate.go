@@ -33,21 +33,50 @@ func (d *Document) NewComment(s string) *Node {
 }
 
 // Clone is a copy of n (deep: with its subtree), not in the tree.
-func (n *Node) Clone(deep bool) *Node {
+func (n *Node) Clone(deep bool) *Node { return n.clone(n.doc, deep, nil) }
+
+func (n *Node) clone(d *Document, deep bool, fallback *Registry) *Node {
+	if n.Type == DocumentNode && n.doc != nil {
+		// A document's is a document, without a window.
+		o := n.doc
+		d = &Document{ids: map[string]*Node{}, IsXML: o.IsXML, ContentType: o.ContentType, URL: o.URL, Quirks: o.Quirks, Plain: o.Plain}
+		if o.Reg != nil && o.Reg.Scoped {
+			d.Reg = o.Reg
+		}
+	}
 	c := &Node{Type: n.Type, Atom: n.Atom, Tag: n.Tag, Namespace: n.Namespace, Prefix: n.Prefix, Data: n.Data, CDATA: n.CDATA,
-		Attrs: append([]Attr(nil), n.Attrs...), doc: n.doc, Dirty: StyleDirty | LayoutDirty, Started: n.Started && n.Tag == "script"}
+		Attrs: append([]Attr(nil), n.Attrs...), doc: d, Dirty: StyleDirty | LayoutDirty, Started: n.Started && n.Tag == "script"}
+	if n.Type == DocumentNode {
+		d.Root = c
+	}
+	if n.Type == ElementNode && (n.ce != nil || d != n.doc) {
+		n.cloneRegistry(c, d, fallback)
+		if is, ok := n.IsValue(); ok {
+			c.SetIsValue(is)
+		}
+		if n.Registry() == nil && n.KeepsNull() {
+			fallback = nil // (its children's too)
+		}
+	}
 	if deep {
 		for k := n.FirstChild; k != nil; k = k.Next {
-			c.appendRaw(k.Clone(true))
+			c.appendRaw(k.clone(d, true, fallback))
+		}
+		if n.content != nil && n.Type == ElementNode {
+			cc := c.Content()
+			for k := n.content.FirstChild; k != nil; k = k.Next {
+				cc.appendRaw(k.clone(cc.doc, true, nil))
+			}
 		}
 	}
 	// A clonable shadow root comes too, with its tree (deep or not).
 	if r := n.shadow; r != nil && r.sr.Clonable {
 		sr := *r.sr
 		sr.ver, sr.slots, sr.Adopted = 0, nil, append([]string(nil), r.sr.Adopted...)
-		cr := &Node{Type: FragmentNode, doc: n.doc, host: c, sr: &sr}
+		cr := &Node{Type: FragmentNode, doc: d, host: c, sr: &sr}
+		r.cloneRegistry(cr, d, nil)
 		for k := r.FirstChild; k != nil; k = k.Next {
-			cr.appendRaw(k.Clone(true))
+			cr.appendRaw(k.clone(d, true, nil))
 		}
 		c.shadow = cr
 	}
@@ -56,15 +85,15 @@ func (n *Node) Clone(deep bool) *Node {
 
 // CloneInto is a copy of n (with its subtree, if deep) made in d, as
 // importNode makes one: d's from the start, not adopted from n's.
-func (n *Node) CloneInto(d *Document, deep bool) *Node {
-	c := n.Clone(deep)
-	c.WalkShadow(func(x *Node) bool { x.doc = d; return true })
-	return c
+// Elements with no custom element registry get fallback.
+func (n *Node) CloneInto(d *Document, deep bool, fallback *Registry) *Node {
+	return n.clone(d, deep, fallback)
 }
 
 // ParseFragment parses s as HTML in the context of element ctx (as
-// innerHTML does), returning the nodes made, in a fragment.
-func (d *Document) ParseFragment(ctx *Node, s string) *Node {
+// innerHTML does), returning the nodes made, in a fragment. Their custom
+// element registry is root's (nil: ctx's).
+func (d *Document) ParseFragment(ctx *Node, s string, root *Node) *Node {
 	hctx := &html.Node{Type: html.ElementNode, Data: "body", DataAtom: atom.Body}
 	if ctx != nil && ctx.Type == ElementNode {
 		ns := ctx.Namespace
@@ -81,8 +110,26 @@ func (d *Document) ParseFragment(ctx *Node, s string) *Node {
 	for _, h := range nodes {
 		f.appendRaw(d.convert(h))
 	}
+	if root == nil {
+		root = ctx
+	}
+	reg := d.Reg
+	switch {
+	case root == nil || root.fragment():
+	case isTemplate(root):
+		reg = nil // (it's for its contents)
+	default:
+		reg = root.Registry()
+	}
+	if reg != d.global() {
+		f.ce = &ceInfo{reg: reg, own: true} // (what's parsed is in it)
+	}
+	if d.ceAttrs || f.ce != nil {
+		f.parsedRegistries()
+		d.ceAttrs, f.ce = false, nil
+	}
 	// Scripts parsed as a fragment don't run (but see Unstart).
-	f.Walk(func(x *Node) bool {
+	f.walkAll(func(x *Node) bool {
 		if x.Type == ElementNode && x.Tag == "script" {
 			x.Started = true
 		}
@@ -95,7 +142,7 @@ func (d *Document) ParseFragment(ctx *Node, s string) *Node {
 // fragments whose scripts do run (createContextualFragment,
 // document.write).
 func (n *Node) Unstart() {
-	n.Walk(func(x *Node) bool {
+	n.walkAll(func(x *Node) bool {
 		if x.Type == ElementNode && x.Tag == "script" {
 			x.Started = false
 		}
@@ -116,7 +163,7 @@ func (n *Node) HTML(outer bool) string {
 	if outer {
 		serialize(&sb, n)
 	} else {
-		for k := n.FirstChild; k != nil; k = k.Next {
+		for k := n.inside().FirstChild; k != nil; k = k.Next {
 			serialize(&sb, k)
 		}
 	}
@@ -132,7 +179,7 @@ func (n *Node) ShadowHTML(serializable bool, roots []*Node) string {
 	if n.Type == ElementNode {
 		o.root(&sb, n)
 	}
-	for k := n.FirstChild; k != nil; k = k.Next {
+	for k := n.inside().FirstChild; k != nil; k = k.Next {
 		serializeOpts(&sb, k, o)
 	}
 	return sb.String()
@@ -165,6 +212,9 @@ func (o *shadowOpts) root(sb *strings.Builder, n *Node) {
 	}
 	if r.sr.Clonable {
 		sb.WriteString(` shadowrootclonable=""`)
+	}
+	if n.doc != nil && !(n.doc.Reg == nil && r.Registry() == nil) && !(n.doc.global() != nil && globalOf(r.Registry()) != nil) {
+		sb.WriteString(` shadowrootcustomelementregistry=""`)
 	}
 	sb.WriteString(">")
 	for k := r.FirstChild; k != nil; k = k.Next {
@@ -201,6 +251,12 @@ func serializeOpts(sb *strings.Builder, n *Node, o *shadowOpts) {
 		}
 	case ElementNode:
 		sb.WriteString("<" + n.QName())
+		if n.writesNull() {
+			sb.WriteString(` customelementregistry=""`)
+		}
+		if is, ok := n.IsValue(); ok && !n.HasAttr("is") {
+			sb.WriteString(` is="` + attrEsc.Replace(is) + `"`)
+		}
 		for _, a := range n.Attrs {
 			sb.WriteString(" " + a.Name + `="` + attrEsc.Replace(a.Value) + `"`)
 		}
@@ -211,7 +267,7 @@ func serializeOpts(sb *strings.Builder, n *Node, o *shadowOpts) {
 		if o != nil {
 			o.root(sb, n)
 		}
-		for k := n.FirstChild; k != nil; k = k.Next {
+		for k := n.inside().FirstChild; k != nil; k = k.Next {
 			serializeOpts(sb, k, o)
 		}
 		sb.WriteString("</" + n.QName() + ">")

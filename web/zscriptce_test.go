@@ -51,7 +51,7 @@ customElements.whenDefined("x-later").then(c => { whenLater = c.name; });
 		{`log = []; document.body.append(n); log.join(",")`, "connected:made"},
 		// innerHTML: upgraded when in the document.
 		{`log = []; var d = document.createElement("div"); d.innerHTML = "<x-greet id=inner name=Cy></x-greet>"; var before = log.length; document.body.appendChild(d); before + ":" + log.join(",")`,
-			"0:ctor:inner,attr:inner:name:null>Cy,connected:inner"},
+			"2:ctor:inner,attr:inner:name:null>Cy,connected:inner"},
 		{`try { customElements.define("x-greet", class extends HTMLElement {}); "no" } catch (e) { String(e).includes("NotSupportedError") }`, "true"},
 		{`try { customElements.define("nodash", class extends HTMLElement {}); "no" } catch (e) { String(e).includes("SyntaxError") }`, "true"},
 		// As catalyst checks, to let a second define go.

@@ -165,6 +165,8 @@ func hostIncludes(a, b *dom.Node) bool {
 			x = x.Parent
 		} else if x.IsShadowRoot() {
 			x = x.Host()
+		} else if t := x.ContentOf(); t != nil {
+			x = t
 		} else {
 			return false
 		}

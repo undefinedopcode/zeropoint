@@ -455,6 +455,9 @@ func validationMessage(n *dom.Node, f validityFlags, custom string) string {
 // document's Validity): from what the engine has (its value, its
 // checkedness), running none of the page's script.
 func (e *scriptEnv) selectorValidity(n *dom.Node) (candidate, valid bool, rng int) {
+	if n.State&dom.FormAssociated != 0 && n.Type == dom.ElementNode {
+		return willValidate(n), !e.faceBad[n], 0
+	}
 	if n.Type != dom.ElementNode || n.Namespace != "" ||
 		!(n.Is(atom.Input) || n.Is(atom.Select) || n.Is(atom.Textarea) || n.Is(atom.Button)) || !willValidate(n) {
 		return false, false, 0

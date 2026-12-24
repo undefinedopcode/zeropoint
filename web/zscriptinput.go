@@ -644,7 +644,7 @@ func labelable(n *dom.Node) bool {
 	case n.Is(atom.Button), n.Is(atom.Meter), n.Is(atom.Output), n.Is(atom.Progress), n.Is(atom.Select), n.Is(atom.Textarea):
 		return true
 	}
-	return false
+	return n.State&dom.FormAssociated != 0
 }
 
 // willValidate says whether n is a candidate for constraint validation.

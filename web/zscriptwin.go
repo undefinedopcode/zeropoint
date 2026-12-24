@@ -25,20 +25,13 @@ import (
 // templateContent is a <template>'s content: one fragment, which what was
 // parsed in the template moves into (scripts change it, and clone it).
 func (e *scriptEnv) templateContent(n *dom.Node) *dom.Node {
-	if f := e.templates[n]; f != nil {
-		return f
+	c := n.Content()
+	if c != nil && c.Doc().Script == nil {
+		x := e.realmFor(n)
+		c.Doc().Script = x
+		x.watchElements(c.Doc())
 	}
-	f := e.d.dom.NewFragment()
-	for n.FirstChild != nil {
-		k := n.FirstChild
-		n.RemoveChild(k)
-		f.AppendChild(k)
-	}
-	if e.templates == nil {
-		e.templates = map[*dom.Node]*dom.Node{}
-	}
-	e.templates[n] = f
-	return f
+	return c
 }
 
 // ------------------------------------------------------------ geometry --
@@ -1145,41 +1138,24 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		})
 	})
 	e.method(doc, "createElement", func(n *dom.Node, c js.Call) any {
-		is := ""
-		if o := c.Arg(1).Object(); o != nil {
-			if v := o.Get("is"); !v.IsUndefined() {
-				is = v.String()
-			}
-		}
-		name := c.Arg(0).String()
+		d, name := of(n), c.Arg(0).String()
+		reg, is := e.elementOptions(c.Arg(1), d)
 		if !validElementName(name) {
 			panic(e.domErr("InvalidCharacterError", "Failed to execute 'createElement' on 'Document': The tag name provided ('"+name+"') is not a valid name."))
 		}
-		x := e.createElement(of(n), name, is)
-		if x != nil && x.Doc() != of(n) {
-			x.Adopt(of(n)) // (another engine's window's document)
+		ns := dom.NSHTML
+		if !d.IsXML {
+			name = asciiLower(name)
+		} else if d.ContentType != "application/xhtml+xml" {
+			ns = ""
 		}
-		return x
+		return e.createElement(d, ns, "", name, is, reg)
 	})
 	e.method(doc, "createElementNS", func(n *dom.Node, c js.Call) any {
 		ns, prefix, local := e.validateNS("'createElementNS' on 'Document'", nsArg(c.Arg(0)), c.Arg(1).String(), false)
 		d := of(n)
-		var x *dom.Node
-		if ns == dom.NSHTML && prefix == "" && !d.IsXML && local == asciiLower(local) {
-			is := ""
-			if o := c.Arg(2).Object(); o != nil {
-				if v := o.Get("is"); !v.IsUndefined() {
-					is = v.String()
-				}
-			}
-			x = e.createElement(d, local, is)
-		} else {
-			x = d.NewElementNS(ns, prefix, local)
-		}
-		if x != nil && x.Doc() != d {
-			x.Adopt(d) // (another engine's window's document)
-		}
-		return x
+		reg, is := e.elementOptions(c.Arg(2), d)
+		return e.createElement(d, ns, prefix, local, is, reg)
 	})
 	e.method(doc, "createTextNode", func(n *dom.Node, c js.Call) any { return of(n).NewText(c.Arg(0).String()) })
 	e.method(doc, "createComment", func(n *dom.Node, c js.Call) any { return of(n).NewComment(c.Arg(0).String()) })
@@ -1233,9 +1209,24 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		if x.Type == dom.DocumentNode {
 			panic(e.domErr("NotSupportedError", "The node provided is a document, which may not be imported."))
 		}
-		y := x.CloneInto(of(n), c.Arg(1).Truthy())
+		if x.IsShadowRoot() {
+			panic(e.domErr("NotSupportedError", "The node provided is a shadow root, which may not be imported."))
+		}
+		d := of(n)
+		deep, reg := c.Arg(1).Truthy(), d.Reg
+		if o := c.Arg(1).Object(); o != nil {
+			if r, given := e.registryArg(o, false); given {
+				reg = r
+				e.registryFits(reg, d)
+				if reg.Scoped {
+					e.watchElements(d)
+				}
+			}
+			deep = !o.Get("selfOnly").Truthy()
+		}
+		y := x.CloneInto(d, deep, reg)
 		e.cloneValues(x, y)
-		e.upgradeCloned(y)
+		e.upgradeAll(y)
 		return y
 	})
 	e.method(doc, "adoptNode", func(n *dom.Node, c js.Call) any {
@@ -1318,7 +1309,7 @@ func (e *scriptEnv) write(s string) {
 		e.log("warn", "document.write after the page loaded is ignored")
 		return
 	}
-	f := e.d.dom.ParseFragment(at.Parent, s)
+	f := e.d.dom.ParseFragment(at.Parent, s, nil)
 	f.Unstart() // (written scripts run)
 	added := children(f)
 	at.Parent.InsertBefore(f, nil)
@@ -2335,9 +2326,22 @@ func (e *scriptEnv) imgStart(n *dom.Node) {
 // markup is s parsed for a script to put in or by n, in the context of
 // ctx.
 func (e *scriptEnv) markup(n, ctx *dom.Node, s string) *dom.Node {
-	f := e.docOf(n).ParseFragment(ctx, s)
+	root := ctx
+	if n.IsShadowRoot() {
+		root = n
+	}
+	f := e.docOf(n).ParseFragment(ctx, s, root)
 	if o := e.envOf(n); o.docOf(n) == o.d.dom && !n.Is(atom.Template) && !o.inTemplate(n) {
 		o.imgStart(f)
+	}
+	if a := e.agent; a.ceOn && a.reacting != nil && !n.Is(atom.Template) {
+		// (once it's in, wherever that is)
+		e.walkShadow(f, func(x *dom.Node) bool {
+			if x.Type == dom.ElementNode {
+				e.toUpgrade(x)
+			}
+			return true
+		})
 	}
 	return f
 }

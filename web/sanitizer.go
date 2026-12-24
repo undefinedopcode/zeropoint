@@ -126,7 +126,7 @@ func (e *scriptEnv) sanitize(n *dom.Node, c *sanitizeConfig) {
 				e.sanitize(r, c)
 			}
 			e.sanitize(k, c)
-			if f := e.templates[k]; f != nil {
+			if f := k.Content(); f != nil {
 				e.sanitize(f, c)
 			}
 		}
@@ -185,6 +185,9 @@ func (e *scriptEnv) sanitizeAttrs(n *dom.Node, c *sanitizeConfig, i int) {
 			drop = scriptNavigates(n, name, a.Value)
 		}
 		if drop {
+			if name == (sanitizeName{"", "is"}) {
+				n.DropIsValue()
+			}
 			n.RemoveAttrAt(k)
 		}
 	}
@@ -241,13 +244,14 @@ func (e *scriptEnv) htmlInto(n *dom.Node, where, markup, conf string, run bool) 
 		}
 		ctx = at
 	}
+	root := ctx
 	if h := ctx.Host(); ctx.Type == dom.FragmentNode && h != nil {
 		ctx = h
 	}
 	if ctx.Type != dom.ElementNode {
 		ctx = nil
 	}
-	f := d.ParseFragment(ctx, markup)
+	f := d.ParseFragment(ctx, markup, root)
 	var plain map[*dom.Node]bool
 	if conf != "" {
 		c := parseSanitizeConfig(conf)
@@ -294,7 +298,7 @@ func (e *scriptEnv) htmlInto(n *dom.Node, where, markup, conf string, run bool) 
 	}
 	if d == e.d.dom {
 		for _, k := range kids {
-			e.upgradeAll(k, false)
+			e.upgradeAll(k)
 		}
 	}
 }
