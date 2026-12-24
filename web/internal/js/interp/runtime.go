@@ -513,6 +513,15 @@ func (rt *Runtime) Compile(name, src string) (*compiler.Func, error) {
 	return f, err
 }
 
+// CompileParsed is Compile for a script parsed already.
+func (rt *Runtime) CompileParsed(p *compiler.Parsed) (*compiler.Func, error) {
+	f, err := p.Compile(rt.Atoms, rt)
+	if err == nil {
+		rt.tagRealm(f)
+	}
+	return f, err
+}
+
 // CompileHandler is Compile for the script making an event handler
 // attribute's function (compiler.CompileHandler).
 func (rt *Runtime) CompileHandler(name, src string) (*compiler.Func, error) {

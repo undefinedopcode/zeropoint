@@ -320,6 +320,8 @@ type scriptEnv struct {
 	handlerSeq    map[any]map[string]int
 	winAttrs      map[string]*dom.Node // the body whose attribute, set since it was parsed, is the window's handler
 	preBody       map[string]bool      // window handlers set before there was a body
+	scripts       []*scriptSource      // the page's still to run (runScripts)
+	noWrite       bool                 // the script running can't document.write (it isn't the parser's)
 	scriptsComing int                  // scripts put in that are being fetched
 	winErrFn      js.Value             // fires an error event at the window (zscripterr.go)
 	muted         map[string]bool      // the scripts whose errors the page may not read
@@ -947,12 +949,17 @@ func (e *scriptEnv) run(name, src string) { e.runAt(name, src, [2]int{}) }
 
 // runAt is run of a script whose source starts at line at[0], column
 // at[1] of the page's (0: its own).
-func (e *scriptEnv) runAt(name, src string, at [2]int) {
+func (e *scriptEnv) runAt(name, src string, at [2]int) { e.runParsed(name, src, at, nil) }
+
+// runParsed is runAt for a script that may have been parsed.
+func (e *scriptEnv) runParsed(name, src string, at [2]int, parsed *js.ParsedScript) {
 	e.guardFor(e.runLimit, name, func() error {
 		t := time.Now()
 		var p *js.Program
 		var err error
-		if at[0] > 0 {
+		if parsed != nil {
+			p, err = e.vm.CompileParsedScript(parsed, at[0], at[1])
+		} else if at[0] > 0 {
 			p, err = e.vm.CompileAt(name, src, at[0], at[1])
 		} else {
 			p, err = e.vm.Compile(name, src)
@@ -1065,6 +1072,10 @@ type scriptSource struct {
 	module bool
 	modURL string
 	later  bool
+	// async: it runs when it's come, whatever others do; waited: its turn
+	// came before it did (late: it took too long).
+	async, waited, late bool
+	parsed              *js.ParsedScript // a classic one's, once done
 	// blank: not a script but an iframe with no src or srcdoc, whose
 	// about:blank load fires where the parser makes it (before the
 	// scripts after it run)
@@ -1192,7 +1203,7 @@ func (e *scriptEnv) startScripts() {
 				list = append(list, &scriptSource{n: n, later: true, refused: report, url: e.resolveIf(n.Attr("src"))})
 				return true
 			}
-			s := &scriptSource{n: n, fetchOpts: scriptOpts(n), module: true, later: true, done: make(chan struct{}), report: report}
+			s := &scriptSource{n: n, fetchOpts: scriptOpts(n), module: true, later: true, async: n.HasAttr("async"), done: make(chan struct{}), report: report}
 			if src := strings.TrimSpace(n.Attr("src")); src != "" {
 				s.url = e.resolve(src)
 			} else {
@@ -1203,158 +1214,43 @@ func (e *scriptEnv) startScripts() {
 		case scriptClassic:
 			ok, report := e.cspScript(n, e.resolveIf(n.Attr("src")), n.TextContent(), true)
 			if !ok {
-				list = append(list, &scriptSource{n: n, later: n.HasAttr("src") && (n.HasAttr("defer") || n.HasAttr("async")), refused: report, url: e.resolveIf(n.Attr("src"))})
+				list = append(list, &scriptSource{n: n, later: n.HasAttr("src") && (n.HasAttr("defer") || n.HasAttr("async")), async: n.HasAttr("async"), refused: report, url: e.resolveIf(n.Attr("src"))})
 				return true
 			}
 			s := &scriptSource{n: n, fetchOpts: scriptOpts(n), report: report}
 			if src := strings.TrimSpace(n.Attr("src")); src != "" {
 				s.url = e.resolve(src)
 				s.done = make(chan struct{})
-				s.later = n.HasAttr("defer") || n.HasAttr("async")
+				s.async = n.HasAttr("async")
+				s.later = n.HasAttr("defer") || s.async
 				n.Started = true // (its fetch, wherever it's moved)
 				s.blocks = !s.later && n.Parent != nil && n.Parent.Is(atom.Head)
 				go e.fetchScript(s)
 			} else {
 				s.src = n.TextContent()
 				s.at = e.d.dom.ScriptPos[n]
+				if len(s.src) > parseAside {
+					s.done = make(chan struct{})
+					go func(name string) {
+						defer close(s.done)
+						s.parsed = parseScript(name, s.src)
+					}(e.scriptName(s))
+				}
 			}
 			list = append(list, s)
 		}
 		return true
 	})
-	// The parser's scripts, then deferred ones and modules, each in order.
-	sort.SliceStable(list, func(i, j int) bool { return !list[i].later && list[j].later })
-	waitFrom := time.Now()
-	go func() {
-		defer func() {
-			e.z.tl.span("scripts wait", "", waitFrom)
-			e.z.mark("scripts all arrived")
-		}()
-		for _, s := range list {
-			if s.done != nil {
-				select {
-				case <-s.done:
-				case <-time.After(15 * time.Second):
-					s.err = fmt.Errorf("took too long")
-				case <-e.ctx.Done():
-					return
-				}
-			}
-		}
-		e.post(func() {
-			e.parsing = true
-			e.importsReport()
-			for i, s := range list {
-				if s.note != nil {
-					s.note()
-					continue
-				}
-				if e.ran[s.n] {
-					continue
-				}
-				e.ran[s.n], s.n.Started = true, true
-				if s.n.Doc() != e.d.dom {
-					continue // (moved to another document: it runs in neither)
-				}
-				if s.report != nil {
-					s.report()
-				}
-				if s.refused != nil {
-					// (refused by the page's Content Security Policy)
-					s.refused()
-					if s.url != "" {
-						e.fireOn(s.n, "error", false)
-					}
-					continue
-				}
-				if s.link {
-					e.linkSheet(s.n)
-					continue
-				}
-				if s.blank {
-					if s.n.Connected() && e.z.ensureFrame(s.n) != nil {
-						e.z.framesUpdate(true)
-					}
-					if blankIframe(s.n) && s.n.Connected() {
-						e.fireOn(s.n, "load", false)
-					}
-					continue
-				}
-				if s.err != nil {
-					e.log("error", "can't load "+cmp.Or(s.url, "a module")+": "+s.err.Error())
-					// (what its onerror writes is parsed here)
-					e.running = s.n
-					restore := func(func(*dom.Node)) {}
-					if !s.later {
-						restore = s.n.HoldAfter()
-					}
-					e.fireOn(s.n, "error", false)
-					e.running = nil
-					restore(func(*dom.Node) {})
-					continue
-				}
-				if s.module {
-					e.mods.run(s.modURL)
-					if s.url != "" {
-						e.fireOn(s.n, "load", false)
-					}
-					continue
-				}
-				e.running = s.n
-				name := s.url
-				if name == "" {
-					// (an inline one's code is the page's, where it is in
-					// it, as a browser says)
-					name = e.d.url.String()
-					if s.at[0] == 0 {
-						name += " (inline)"
-					}
-				}
-				// A parser-blocking script runs where the parser is: what
-				// follows it isn't made yet. (Deferred ones run after.)
-				restore := func(func(*dom.Node)) {}
-				if !s.later {
-					restore = s.n.HoldAfter()
-				}
-				e.mute(s)
-				e.runAt(name, s.src, s.at)
-				e.running = nil
-				if s.url != "" {
-					e.fireOn(s.n, "load", false)
-				}
-				// What the parser makes from here to the next blocking
-				// script is new to observers then (records as it inserts
-				// each node); what's after that comes with that script's.
-				var next *dom.Node
-				for _, t := range list[i+1:] {
-					if !t.later && !t.module && !t.blank && !t.link && !e.ran[t.n] {
-						next = t.n
-						break
-					}
-				}
-				parsedTo := e.mutRegs == 0 // (no observers: nothing to tell)
-				restore(func(n *dom.Node) {
-					if e.agent.ceOn {
-						e.upgradeAll(n) // (as the parser makes them)
-					}
-					if !parsedTo {
-						parsedTo = e.parsedRecords(n, next)
-					}
-				})
-			}
-			e.parsing = false
-			e.imgStart(e.d.dom.Root)
-			e.mediaParsed()
-			e.ready = "interactive"
-			e.z.mark("DOMContentLoaded")
-			e.milestones["domInteractive"] = e.now()
-			e.fireOn(e.d.dom.Root, "readystatechange", false)
-			e.milestones["domContentLoadedEventStart"] = e.now()
-			e.fire(e.d.dom.Root, newEvent("DOMContentLoaded", true, false))
-			e.milestones["domContentLoadedEventEnd"] = e.now()
-			e.post(e.loadWhenFramesLoaded)
-		})
-	}()
+	// The parser's scripts, then deferred ones and modules, each in order
+	// (an async one's place is where the parser finds it).
+	deferred := func(s *scriptSource) bool { return s.later && !s.async }
+	sort.SliceStable(list, func(i, j int) bool { return !deferred(list[i]) && deferred(list[j]) })
+	e.scripts = list
+	e.post(func() {
+		e.parsing = true
+		e.importsReport()
+		e.runScripts()
+	})
 }
 
 // parsedRecords queues the mutation records a parser makes inserting n
@@ -1421,6 +1317,9 @@ func (e *scriptEnv) fetchScript(s *scriptSource) {
 	s.src, s.err = readScript(r.Body)
 	if alg, _ := sriHashes(s.integrity); s.err == nil && alg != "" && (foreign && !s.cors || !sriOK(s.integrity, []byte(s.src))) {
 		s.src, s.err = "", errIntegrity
+	}
+	if s.err == nil {
+		s.parsed = parseScript(s.url, s.src)
 	}
 }
 
@@ -1544,10 +1443,10 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 							e.fireOn(x, "error", false)
 							return
 						}
-						e.running = x
+						e.running, e.noWrite = x, true
 						e.mute(s)
-						e.run(s.url, s.src)
-						e.running = nil
+						e.runParsed(s.url, s.src, [2]int{}, s.parsed)
+						e.running, e.noWrite = nil, false
 						e.fireOn(x, "load", false)
 					})
 				})

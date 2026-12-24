@@ -203,6 +203,56 @@ func (r *Runtime) CompileAt(name, src string, line, col int) (*Program, error) {
 		return inRealm2(r, func() (*Program, error) { return r.CompileAt(name, src, line, col) })
 	}
 	f, err := r.rt.Compile(name, src)
+	return r.placed(f, err, line, col)
+}
+
+// ParsedScript is a script parsed (ParseScript), to compile in a runtime
+// once.
+type ParsedScript struct {
+	name, src string
+	p         *compiler.Parsed
+	err       error
+}
+
+// ParseScript parses a script, on any goroutine: a long script's parsing
+// needn't hold up its runtime's. What's wrong with it is said when it's
+// compiled.
+func ParseScript(name, src string) (s *ParsedScript) {
+	s = &ParsedScript{name: name, src: src}
+	defer func() {
+		if recover() != nil { // (compiling it does it again, where that's seen to)
+			s.p, s.err = nil, nil
+		}
+	}()
+	s.p, s.err = compiler.ParseScript(name, src)
+	return s
+}
+
+// CompileParsedScript is CompileAt for a parsed script (line 0: it
+// isn't in another).
+func (r *Runtime) CompileParsedScript(p *ParsedScript, line, col int) (*Program, error) {
+	if r.foreign() {
+		return inRealm2(r, func() (*Program, error) { return r.CompileParsedScript(p, line, col) })
+	}
+	f, err := (*compiler.Func)(nil), p.err
+	switch {
+	case p.p != nil:
+		f, err = r.rt.CompileParsed(p.p)
+	case err == nil:
+		f, err = r.rt.Compile(p.name, p.src)
+	}
+	return r.placed(f, err, line, col)
+}
+
+// placed is a compilation's outcome, as a program of a script that
+// starts at line and col of another (line 0: its own).
+func (r *Runtime) placed(f *compiler.Func, err error, line, col int) (*Program, error) {
+	if line == 0 {
+		if err != nil {
+			return nil, r.compileError(err)
+		}
+		return &Program{f}, nil
+	}
 	if err != nil {
 		var pe *parser.Error
 		var list parser.ErrorList

@@ -1305,6 +1305,10 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 // later it's ignored, rather than blanking the page as browsers would.
 func (e *scriptEnv) write(s string) {
 	at := e.running
+	if e.noWrite {
+		e.log("warn", "Failed to execute 'write' on 'Document': It isn't possible to write into a document from an asynchronously-loaded external script unless it is explicitly opened.")
+		return
+	}
 	if !e.parsing || at == nil || at.Parent == nil {
 		e.log("warn", "document.write after the page loaded is ignored")
 		return

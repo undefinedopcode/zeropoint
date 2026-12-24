@@ -48,7 +48,10 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 		}
 		return
 	}
-	d.Left = func(n *dom.Node, to *dom.Document) { e.elementsLeft(d, n, to) }
+	d.Left = func(n *dom.Node, to *dom.Document) {
+		e.scriptsLeft(n)
+		e.elementsLeft(d, n, to)
+	}
 	d.Inserted = func(n *dom.Node) {
 		e.stylesIn(n)
 		e.sheetsMoved(n)

@@ -79,6 +79,7 @@ type mediaPlayer struct {
 	frames   []videoFrame
 	vSeekDid int
 	vEOS     bool
+	awaited  bool // the first picture was, and didn't come (firstFrame)
 	frameSeq atomic.Int64
 	img      *zp.ImageData // what paint shows (the UI thread's)
 	imgSeq   int
@@ -882,6 +883,24 @@ func (p *mediaPlayer) frame() *videoFrame {
 	}
 	f := p.frames[0]
 	return &f
+}
+
+// firstFrame is frame for a script that draws the video: told there's
+// something to show, it finds it, though the first picture's still being
+// decoded (which takes a moment: it's waited for, once).
+func (p *mediaPlayer) firstFrame() *videoFrame {
+	for end := time.Now().Add(100 * time.Millisecond); ; time.Sleep(time.Millisecond) {
+		if f := p.frame(); f != nil || p.live != nil {
+			return f
+		}
+		p.mu.Lock()
+		none := p.awaited || p.videoOff || p.vEOS || p.closed || p.img != nil
+		p.awaited = p.awaited || time.Now().After(end)
+		p.mu.Unlock()
+		if none {
+			return nil
+		}
+	}
 }
 
 // picture is the picture showing, as paint draws it (on the UI thread).

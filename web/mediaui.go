@@ -298,7 +298,7 @@ func (e *scriptEnv) videoImage(n *dom.Node) (img canvas2d.Image, foreign, ok boo
 	if p == nil {
 		return img, false, false
 	}
-	f := p.frame()
+	f := p.firstFrame()
 	if f == nil || f.w <= 0 || f.h <= 0 {
 		return img, false, false
 	}

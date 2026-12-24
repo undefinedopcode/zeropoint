@@ -47,23 +47,45 @@ func CompileHandler(tab *atom.Table, g Globals, name, src string) (*Func, error)
 }
 
 func compileScript(tab *atom.Table, g Globals, name, src string, strict, handler bool) (f *Func, err error) {
+	p, err := parseScript(name, src, strict, handler)
+	if err != nil {
+		return nil, err
+	}
+	return p.Compile(tab, g)
+}
+
+// Parsed is a script parsed and its names worked out: all of compiling
+// it that needs no runtime, so any goroutine may. It's compiled once.
+type Parsed struct {
+	src string
+	prg *ast.Program
+	a   *analyzer
+	fi  *funcInfo
+}
+
+// ParseScript parses a script, for Parsed.Compile.
+func ParseScript(name, src string) (*Parsed, error) { return parseScript(name, src, false, false) }
+
+// caught makes a syntax error thrown while compiling its error.
+func caught(err *error) {
+	if r := recover(); r != nil {
+		switch e := r.(type) {
+		case *SyntaxError:
+			*err = e
+		case *Unsupported:
+			*err = e
+		default:
+			panic(r)
+		}
+	}
+}
+
+func parseScript(name, src string, strict, handler bool) (p *Parsed, err error) {
 	prg, err := parser.ParseFile(nil, name, src, 0, parser.WithDisableSourceMaps)
 	if err != nil {
 		return nil, err
 	}
-	defer func() {
-		if r := recover(); r != nil {
-			switch e := r.(type) {
-			case *SyntaxError:
-				err = e
-			case *Unsupported:
-				err = e
-			default:
-				panic(r)
-			}
-			f = nil
-		}
-	}()
+	defer caught(&err)
 	a := newAnalyzer()
 	a.file, a.handler = prg.File, handler
 	fi := a.newFunc(prg, nil)
@@ -73,6 +95,19 @@ func compileScript(tab *atom.Table, g Globals, name, src string, strict, handler
 	a.hoistList(s, prg.Body)
 	a.lexical(s, prg.Body)
 	a.stmts(s, prg.Body)
+	return &Parsed{src, prg, a, fi}, nil
+}
+
+// Compile compiles the script for a runtime (its atoms and globals).
+func (p *Parsed) Compile(tab *atom.Table, g Globals) (f *Func, err error) {
+	defer func() {
+		if err != nil {
+			f = nil
+		}
+	}()
+	defer caught(&err)
+	src, prg, a, fi := p.src, p.prg, p.a, p.fi
+	s := fi.scope
 
 	// Top-level declarations: global object properties (vars and
 	// functions) or global lexical cells. (GlobalDeclarationInstantiation
