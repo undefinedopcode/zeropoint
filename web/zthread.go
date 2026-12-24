@@ -336,8 +336,15 @@ func (z *Zero) tellWindow(recorded bool) {
 func (z *Zero) layoutStale() bool {
 	z.mu.Lock()
 	d := z.doc
-	stale := d != nil && (d != z.cur || z.page == nil || d.lateSheets || z.imgGen != z.laidImg)
+	stale := d != nil && (d != z.cur || z.page == nil || d.lateSheets)
+	imgGen := z.imgGen
 	z.mu.Unlock()
+	if !stale && d != nil && imgGen != z.laidImg {
+		gen, wait := z.imagesDue(d, imgGen)
+		if stale = gen != z.laidImg; !stale {
+			z.wakeForImages(wait)
+		}
+	}
 	if stale || z.page == nil || z.reader {
 		return stale
 	}

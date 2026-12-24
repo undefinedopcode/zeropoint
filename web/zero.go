@@ -109,9 +109,22 @@ type Zero struct {
 	// forgotten in, and svgDrawn are the SVGs drawn lately (zinlinesvg.go).
 	frames0, forgot uint64
 	imagesDone      uint64 // images loaded (or not), counted
-	svgDrawn        []svgDrawn
-	svgParts        int // SVGs drawn in parts (for tests)
-	imgGen          int // counts images arriving: they change the layout
+	// (zimagekeep.go) docFrame is the frame the document shown was first
+	// laid out in: images not used since are the page before's, to be
+	// dropped (oldImages); imagesTidy is imagesDone when they were last
+	// looked over; imagesMax is for tests.
+	docFrame    uint64
+	oldImages   bool
+	imagesTidy  uint64
+	imagesMax   int
+	imagesTimer atomic.Bool   // a layout's coming for images that wait
+	laidAt      time.Time     // when the page was last laid out afresh
+	laidTook    time.Duration // and how long that took (its styles too)
+	settling    bool          // Settle's at it: nothing waits
+	painting    bool          // the page is being painted
+	svgDrawn    []svgDrawn
+	svgParts    int // SVGs drawn in parts (for tests)
+	imgGen      int // counts images arriving: they change the layout
 	// paintGen counts what changes the picture but not the layout
 	// (images arriving); animating says an animated image was painted, at
 	// now.
@@ -967,6 +980,12 @@ func (z *Zero) layoutIn(ts *text.System, w, h float32) {
 		z.page = nil
 		return
 	}
+	if w == z.laidW && h == z.laidH && !late {
+		var wait time.Duration
+		if imgGen, wait = z.imagesDue(d, imgGen); wait > 0 {
+			z.wakeForImages(wait)
+		}
+	}
 	if late {
 		// The sheets that came late: style it again with all of them.
 		d.styler = z.newStyler(d, w, h, dark, d.sheets.arrived().get)
@@ -1037,7 +1056,7 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 	if d == z.cur && d.fonts != nil && d.fonts.scan && !d.partial {
 		z.startFonts(d, false)
 	}
-	if d == z.cur && z.page != nil && w == z.laidW && h == z.laidH && imgGen == z.laidImg {
+	if d == z.cur && z.page != nil && w == z.laidW && h == z.laidH && imgGen <= z.laidImg {
 		defer z.tl.span("restyle", "", time.Now())
 		if d.dom.Root.Dirty&dom.ChildStyleDirty != 0 || len(d.styler.Changes) > 0 {
 			z.changed() // (restyled: perhaps to the same, but shown again)
@@ -1086,6 +1105,7 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 		z.form.gen = gen
 		// The whole page after what had come of it keeps the place.
 		if z.cur == nil || d.nav == 0 || d.nav != z.cur.nav {
+			z.docFrame, z.oldImages = z.frames0, z.cur != nil
 			z.scrollY, z.scrollX, z.fromRight = 0, 0, 0
 			z.scrolls = map[*dom.Node][2]float32{}
 			z.glides, z.gesture = nil, nil
@@ -1093,8 +1113,12 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 			z.restoreY, z.restoreSet = d.restore, d.restoreSet
 		}
 	}
-	z.cur, z.laidW, z.laidH, z.laidImg = d, w, h, imgGen
+	z.mu.Lock()
+	imgGen = z.imgGen // (it's laid out with all that have come)
+	z.mu.Unlock()
+	z.cur, z.laidW, z.laidH, z.laidImg, z.lastImg = d, w, h, imgGen, imgGen
 	t := time.Now()
+	defer func(from time.Time) { z.laidAt = time.Now(); z.laidTook = z.laidAt.Sub(from) }(t)
 	if env := z.env(w, h, dark); d.styler.EnvMoves(env) {
 		d.styler = z.newStyler(d, w, h, dark, d.sheets.arrived().get)
 		z.mergeFonts(d, env)
@@ -1240,6 +1264,7 @@ func (z *Zero) paint(p *zp.Painter) {
 	z.frames0++
 	z.mu.Unlock()
 	z.layout(p)
+	z.tidyImages()
 	z.frameNow = time.Time{}
 	if z.page == nil {
 		w, h := p.Size()
@@ -1254,7 +1279,9 @@ func (z *Zero) paint(p *zp.Painter) {
 	pt := time.Now()
 	z.scriptHighlight()
 	z.customHighlights()
+	z.painting = true
 	z.paintPage(p)
+	z.painting = false
 	z.paintCaret(p)
 	z.tl.span("paint", "", pt)
 	z.mark("first paint")

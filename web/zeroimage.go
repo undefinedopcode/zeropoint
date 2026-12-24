@@ -25,6 +25,10 @@ type zeroImage struct {
 	layout bool
 
 	data *zp.ImageData
+	// raw is what data was decoded from, if data may be let go of (and
+	// coming: it's being decoded again; zimagekeep.go).
+	raw    []byte
+	coming bool
 
 	// from is where it came from (after redirects, or the URL of a
 	// service worker's answer); swType, that answer's type: both say
@@ -100,11 +104,13 @@ func (z *Zero) imageThen(u string, f func(w, h int, ok bool)) {
 		im = z.newImage(u)
 	}
 	if im.done {
+		im.used = z.frames0
 		w, h := im.w, im.h
 		z.mu.Unlock()
 		f(w, h, w > 0)
 		return
 	}
+	im.used = z.frames0
 	im.waiters = append(im.waiters, f)
 	z.mu.Unlock()
 }
@@ -148,7 +154,9 @@ func (z *Zero) asIsImage(im *zeroImage, u string) {
 	page := z.pageURL()
 	take := func(of *zeroImage) {
 		used, asked, waiters := im.used, im.layout, im.waiters
+		z.bring(of, false)
 		*im = *of
+		im.raw, im.coming = nil, false
 		im.used, im.layout, im.waiters, im.sized = used, asked, waiters, nil
 		if of.data != nil && of.orient > 1 && (of.from == nil || page == nil || sameOrigin(of.from, page)) {
 			w, h, pix := of.data.Pixels()
@@ -274,6 +282,8 @@ func (z *Zero) fetchImage(s string, im *zeroImage, ref *url.URL) {
 		finish(nil)
 		return
 	}
+	decoding <- struct{}{}
+	defer func() { <-decoding }()
 	if isSVG(ctype, u.Path, data) {
 		doc, err := svg.Parse(data)
 		if err != nil {
@@ -299,9 +309,13 @@ func (z *Zero) fetchImage(s string, im *zeroImage, ref *url.URL) {
 		finish(nil)
 		return
 	}
+	pix := zp.NewImage(img)
 	finish(func() {
 		b := img.Bounds()
-		im.data = zp.NewImage(img)
+		im.data = pix
+		if b.Dx()*b.Dy()*4 >= rawPixels {
+			im.raw = data
+		}
 		im.orient = pics.Orientation(data)
 		im.w, im.h = b.Dx(), b.Dy()
 	})
@@ -425,6 +439,9 @@ func (z *Zero) painted(u string, w, h int) *zp.ImageData {
 			t -= d
 		}
 		return im.frames[len(im.frames)-1]
+	}
+	if im.data == nil {
+		z.bring(im, z.painting)
 	}
 	return im.data
 }

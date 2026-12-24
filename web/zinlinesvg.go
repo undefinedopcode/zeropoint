@@ -157,7 +157,7 @@ func (z *Zero) svgPictures(im *zeroImage, fetch bool) func(string) *svg.Picture 
 		if pic.svg != nil && pic != im {
 			return &svg.Picture{Doc: pic.svg, Key: fmt.Sprintf("%p", pic.svg)}
 		}
-		if pic.data == nil {
+		if z.bring(pic, false); pic.data == nil {
 			return nil
 		}
 		w, h, pix := pic.data.Pixels()

@@ -971,6 +971,8 @@ func (z *Zero) EvalScript(src string) (string, error) {
 // tools that take one picture of a page (UI thread, no frames running).
 func (z *Zero) Settle(ts *text.System, w, h float32, d time.Duration) {
 	end := time.Now().Add(d)
+	z.settling = true
+	defer func() { z.settling = false }()
 	for time.Now().Before(end) {
 		z.layoutIn(ts, w, h)
 		e := z.scriptsOn()
