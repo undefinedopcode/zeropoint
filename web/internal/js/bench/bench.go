@@ -46,6 +46,7 @@ var Kernels = []Kernel{
 	{"json", 200, "240200"},
 	{"scheduler", 200, "3674"},
 	{"dom", 20, "578020"},
+	{"typed", 50000, "-322841"},
 }
 
 // Source is a kernel's JS.

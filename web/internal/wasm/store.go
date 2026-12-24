@@ -63,7 +63,8 @@ type Store struct {
 	base context.Context
 	n    atomic.Int64
 
-	// The call in progress (from the realm), and how to stop it.
+	// The calls' context (from the realm), and how to stop the one in
+	// progress.
 	mu     sync.Mutex
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -95,7 +96,7 @@ func (s *Store) name(kind string) string {
 // it was running in are closed (they can't be called again).
 func (s *Store) Interrupt() {
 	s.mu.Lock()
-	if s.cancel != nil {
+	if s.depth > 0 {
 		s.cancel()
 	}
 	s.mu.Unlock()
@@ -107,7 +108,7 @@ func (s *Store) Interrupt() {
 func (s *Store) enter() context.Context {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.depth == 0 {
+	if s.ctx == nil { // (one does for all the calls till one's stopped)
 		s.ctx, s.cancel = context.WithCancel(s.base)
 	}
 	s.depth++
@@ -117,8 +118,7 @@ func (s *Store) enter() context.Context {
 func (s *Store) leave() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.depth--; s.depth == 0 {
-		s.cancel()
+	if s.depth--; s.depth == 0 && s.ctx.Err() != nil {
 		s.ctx, s.cancel = nil, nil
 	}
 }

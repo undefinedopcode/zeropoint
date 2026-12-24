@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 
 	"github.com/tetratelabs/wazero/api"
@@ -646,13 +647,19 @@ func (e *scriptEnv) wasmTableFunc(w *wasmState, t *wasm.Table, i uint32, ft wasm
 // arguments (results in place, or in w.tableRet).
 func (e *scriptEnv) wasmFuncObj(w *wasmState, name string, t wasm.FuncType, call func([]uint64) error) *js.Object {
 	vm := e.vm
+	vec, size := hasVector(t), max(len(t.Params), len(t.Results))
+	kept := make([]uint64, size) // the stack, between calls (nil in one)
 	return vm.NewFunction(name, len(t.Params), func(c js.Call) js.Value {
-		for _, p := range append(t.Params, t.Results...) {
-			if p == wasm.V128 {
-				panic(vm.TypeError("type incompatibility when transforming from/to JS"))
-			}
+		if vec {
+			panic(vm.TypeError("type incompatibility when transforming from/to JS"))
 		}
-		stack := make([]uint64, max(len(t.Params), len(t.Results)))
+		stack := kept
+		if kept = nil; stack == nil { // (it's called from within itself)
+			stack = make([]uint64, size)
+		}
+		clear(stack)
+		mine := stack
+		defer func() { kept = mine }()
 		for i, p := range t.Params {
 			stack[i] = e.wasmToValue(w, c.Arg(i), p)
 		}
@@ -675,6 +682,11 @@ func (e *scriptEnv) wasmFuncObj(w *wasmState, name string, t wasm.FuncType, call
 		}
 		return vm.NewArray(vals...).Value()
 	})
+}
+
+// hasVector says whether t takes or gives a v128, which no script can.
+func hasVector(t wasm.FuncType) bool {
+	return slices.Contains(t.Params, wasm.V128) || slices.Contains(t.Results, wasm.V128)
 }
 
 // wasmExported is an Exported Function's module function: one mod
@@ -891,12 +903,11 @@ func sameType(a, b wasm.FuncType) bool {
 // wasmHostFunc is a script's function, imported by a module as type t.
 func (e *scriptEnv) wasmHostFunc(w *wasmState, fn *js.Object, t wasm.FuncType) wasm.HostFunc {
 	vm := e.vm
+	vec := hasVector(t)
 	return func(ctx context.Context, stack []uint64) {
 		ex := vm.Try(func() {
-			for _, p := range append(t.Params, t.Results...) {
-				if p == wasm.V128 {
-					panic(vm.TypeError("type incompatibility when transforming from/to JS"))
-				}
+			if vec {
+				panic(vm.TypeError("type incompatibility when transforming from/to JS"))
 			}
 			args := make([]js.Value, len(t.Params))
 			for i, p := range t.Params {

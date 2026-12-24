@@ -297,6 +297,9 @@ func (o *Object) Realm() *Realm { return o.shape.realm }
 // Shape is o's current shape.
 func (o *Object) Shape() *Shape { return o.shape }
 
+// Classed says whether o has a class (Class isn't nil).
+func (o *Object) Classed() bool { return o.flags&classed != 0 }
+
 // Class is o's class (nil: ordinary).
 func (o *Object) Class() *Class {
 	if o.flags&classed == 0 {

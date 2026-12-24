@@ -477,6 +477,68 @@ func (rt *Runtime) taSet(o *object.Object, key atom.Atom, v, receiver value.Valu
 	return rt.setOnReceiver(key, v, receiver)
 }
 
+// taGetAt is o[i] for a typed array's element that's there (false: the
+// long way has to say).
+func taGetAt(o *object.Object, i int) (value.Value, bool) {
+	t, ok := o.Host().(*typedArray)
+	if !ok {
+		return value.Undefined, false
+	}
+	if n, _ := t.length(); i >= n {
+		return value.Undefined, false
+	}
+	p := t.buf.data[t.offset:]
+	switch t.kind {
+	case taInt8:
+		return value.Int(int32(int8(p[i]))), true
+	case taUint8, taUint8C:
+		return value.Int(int32(p[i])), true
+	case taInt16:
+		return value.Int(int32(int16(binary.LittleEndian.Uint16(p[i*2:])))), true
+	case taUint16:
+		return value.Int(int32(binary.LittleEndian.Uint16(p[i*2:]))), true
+	case taInt32:
+		return value.Int(int32(binary.LittleEndian.Uint32(p[i*4:]))), true
+	case taFloat32:
+		return value.Number(float64(math.Float32frombits(binary.LittleEndian.Uint32(p[i*4:])))), true
+	case taFloat64:
+		return value.Number(math.Float64frombits(binary.LittleEndian.Uint64(p[i*8:]))), true
+	}
+	return t.get(i), true
+}
+
+// taPutAt is o[i] = v for a typed array's element that's there and a
+// number that needs no script run to convert it (false: the long way).
+func taPutAt(o *object.Object, i int, v value.Value) bool {
+	t, ok := o.Host().(*typedArray)
+	if !ok || !v.IsNumber() || t.kind.big() {
+		return false
+	}
+	if n, _ := t.length(); i >= n {
+		return false
+	}
+	p := t.buf.data[t.offset:]
+	if v.IsInt() {
+		k := v.AsInt()
+		switch t.kind {
+		case taInt8, taUint8:
+			p[i] = byte(k)
+			return true
+		case taUint8C:
+			p[i] = byte(min(max(k, 0), 255))
+			return true
+		case taInt16, taUint16:
+			binary.LittleEndian.PutUint16(p[i*2:], uint16(k))
+			return true
+		case taInt32, taUint32:
+			binary.LittleEndian.PutUint32(p[i*4:], uint32(k))
+			return true
+		}
+	}
+	t.store(i, v.Float64())
+	return true
+}
+
 // taRecord is ValidateTypedArray(v): the typed array and its length.
 func (rt *Runtime) taRecord(v value.Value) (*typedArray, int, *Throw) {
 	t := rt.taOf(v)

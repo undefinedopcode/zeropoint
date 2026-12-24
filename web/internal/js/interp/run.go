@@ -588,6 +588,12 @@ outer:
 				ov, k := ld(code[pc+1]), ld(code[pc+2])
 				pc += 3
 				if o := object.Of(ov); o != nil && k.IsInt() && k.AsInt() >= 0 {
+					if o.Classed() {
+						if v, ok := taGetAt(o, int(k.AsInt())); ok {
+							regs[a] = v
+							continue
+						}
+					}
 					if v, ok := o.GetIndex(uint32(k.AsInt())); ok && v.HeapKind() != value.KindAccessor {
 						regs[a] = v
 						continue
@@ -601,8 +607,14 @@ outer:
 				v := ld(uint32(a))
 				ov, k := ld(code[pc+1]), ld(code[pc+2])
 				pc += 3
-				if o := object.Of(ov); o != nil && k.IsInt() && k.AsInt() >= 0 && o.PutIndex(uint32(k.AsInt()), v) {
-					continue
+				if o := object.Of(ov); o != nil && k.IsInt() && k.AsInt() >= 0 {
+					if o.Classed() {
+						if taPutAt(o, int(k.AsInt()), v) {
+							continue
+						}
+					} else if o.PutIndex(uint32(k.AsInt()), v) {
+						continue
+					}
 				}
 				fr.pc = int32(pc)
 				th = rt.SetElem(ov, k, v, f.Strict)
