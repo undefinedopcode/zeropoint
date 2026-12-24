@@ -421,7 +421,7 @@ func (pg *Page) Shows(n *dom.Node, sy float32) bool {
 // clear0 says whether b is at opacity 0, or in what is.
 func clear0(pg *Page, b *Box) bool {
 	for ; b != nil && b != pg.Root; b = b.Parent {
-		if s := b.Style; s != nil && b.Kind != Inline && b.Kind != Text && s.Opacity <= 0 {
+		if s := b.Style; s != nil && b.Kind != Text && s.Opacity <= 0 {
 			return true
 		}
 	}

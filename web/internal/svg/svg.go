@@ -244,10 +244,11 @@ func defaultState() state {
 }
 
 type renderer struct {
-	d    *Doc
-	c    *icon.Canvas
-	vp   [2]float64 // the nearest viewport's size, for percentages
-	used map[*node]bool
+	still *node // drawn without its transform (stillBox)
+	d     *Doc
+	c     *icon.Canvas
+	vp    [2]float64 // the nearest viewport's size, for percentages
+	used  map[*node]bool
 	// measure, if not nil, is told what would be painted, and nothing is
 	// (zdiff.go).
 	measure *measurer
@@ -432,9 +433,7 @@ func (r *renderer) draw(n *node, m icon.Affine, st state) {
 	}
 	pm, pst := m, st // (its parent's)
 	st = r.inherit(st, p)
-	if t, ok := p["transform"]; ok {
-		m = m.Mul(parseTransform(t))
-	}
+	m = r.turned(n, p, m, st, pst)
 	op := 1.0
 	if v, ok := p["opacity"]; ok {
 		op = opacity(v)
@@ -621,9 +620,7 @@ func (r *renderer) pushClip(cp *node, m icon.Affine, st state) {
 			continue
 		}
 		km := cm
-		if t, ok := p["transform"]; ok {
-			km = km.Mul(parseTransform(t))
-		}
+		km = r.turned(k, p, km, st, st)
 		segs := r.shape(k.name, p)
 		if k.name == "use" {
 			if ref := r.d.ids[strings.TrimPrefix(p["href"], "#")]; ref != nil {

@@ -341,7 +341,7 @@ func filterToks(fs []FilterFn) []css.Token {
 var byText = map[string]bool{
 	"background-position-x": false, "background-position-y": false, "background-size": false,
 	"object-position": false, "clip-path": false, "backdrop-filter": false, "perspective": false, "perspective-origin": false,
-	"stroke": false, "stroke-width": false, "stroke-dashoffset": false, "stroke-dasharray": false, "stroke-miterlimit": false,
+	"fill": false, "stroke": false, "stroke-width": false, "stroke-dashoffset": false, "stroke-dasharray": false, "stroke-miterlimit": false,
 	"fill-opacity": false, "stroke-opacity": false, "stop-color": false, "stop-opacity": false, "flood-color": false,
 	"flood-opacity": false, "lighting-color": false,
 	"aspect-ratio": false, "order": true, "column-count": true, "column-width": false, "tab-size": false,

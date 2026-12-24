@@ -150,6 +150,9 @@ type Box struct {
 	rel    [2]float32 // a relatively positioned box's offset
 	// inInline are the inline elements a block was split out of.
 	inInline []*dom.Node
+	// inPieces are the pieces of inline boxes it was split out of, those
+	// just before it.
+	inPieces []*Box
 	// tg is a table's grid; coll a cell's collapsed borders.
 	tg   *tgrid
 	coll *[4]style.BorderSide
@@ -990,6 +993,7 @@ func split(b *Box) []*Box {
 				if b.Node != nil && b.Pseudo == "" {
 					p.inInline = append(p.inInline, b.Node)
 				}
+				p.inPieces = append(p.inPieces, cur)
 				cur.NoEnd = true
 				out = append(out, cur, p)
 				cur = piece()
@@ -1178,6 +1182,9 @@ func svgStyle(x, n *dom.Node, s, up *style.Style) string {
 		}
 		if c.Opacity < 1 {
 			fmt.Fprintf(&b, ";opacity:%g", c.Opacity)
+		}
+		if t := style.SVGTransform(c.Style); t != "" {
+			b.WriteString(";-zp-transform:" + t)
 		}
 	}
 	if (c.Visibility == "hidden" || c.Visibility == "collapse") && (up == nil || up.Visibility != c.Visibility) {

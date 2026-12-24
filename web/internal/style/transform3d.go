@@ -50,6 +50,26 @@ func (m Mat4) Is2D() bool {
 
 // Matrix4 is the transform functions fs as one matrix, for a box w x h
 // (what percentages are of).
+// SVGTransform is s's transforms as an SVG's drawing takes them (the
+// svg package's -zp-transform), for an element in one: the matrix, what a
+// reference box a pixel wider and one a pixel taller add to its last
+// column, the origin (pixels, and parts of the box), and which box that
+// is ("": it has none).
+func SVGTransform(s *Style) string {
+	if len(s.Transforms) == 0 {
+		return ""
+	}
+	m, w, h := Matrix4(s.Transforms, 0, 0), Matrix4(s.Transforms, 1, 0), Matrix4(s.Transforms, 0, 1)
+	x, y := s.TransformOriginX, s.TransformOriginY
+	x0, y0 := x.Resolve(0), y.Resolve(0)
+	var b strings.Builder
+	for _, v := range []float64{m[0], m[4], m[1], m[5], m[3], m[7], w[3] - m[3], w[7] - m[7], h[3] - m[3], h[7] - m[7],
+		float64(x0), float64(x.Resolve(1) - x0), float64(y0), float64(y.Resolve(1) - y0)} {
+		b.WriteString(strconv.FormatFloat(v, 'g', 9, 64) + " ")
+	}
+	return b.String() + orDefault(s.TransformBox, "view-box")
+}
+
 func Matrix4(fs []TransformFn, w, h float32) Mat4 {
 	m := Identity4
 	for _, f := range fs {

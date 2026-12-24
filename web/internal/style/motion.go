@@ -1048,7 +1048,7 @@ func init() {
 		}
 		return ok
 	}}
-	blenders["fill"] = blender{func(s *Style) any { return s.FillColor }, func(dst, a, b *Style, t float64) bool {
+	blenders["-webkit-text-fill-color"] = blender{func(s *Style) any { return s.FillColor }, func(dst, a, b *Style, t float64) bool {
 		if a.FillColor == nil || b.FillColor == nil {
 			return false
 		}

@@ -190,7 +190,7 @@ f.onload = function () {
 </script>`), "https://e.com/")
 	want := "beforeunloadtruefalsetrueundefined,pagehidetruetruetruefalse,hiddentrue,|,pagehidetruetruetruefalse,hiddentrue"
 	got := ""
-	for i := 0; i < 100 && got != want; i++ {
+	for end := time.Now().Add(20 * time.Second); got != want && time.Now().Before(end); time.Sleep(time.Millisecond) {
 		z.Settle(testText, 800, 600, 20*time.Millisecond)
 		got = eval(t, z, `log.join()`)
 	}

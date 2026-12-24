@@ -42,12 +42,15 @@ func TestThreadUnseenMotion(t *testing.T) {
 				w.frame()
 				time.Sleep(16 * time.Millisecond)
 			}
-			recs := w.recorded()
+			recs, given := w.recorded(), w.given()
 			for range 40 {
 				w.frame()
 				time.Sleep(16 * time.Millisecond)
 			}
 			r := w.recorded() - recs
+			if c.seen {
+				r = int(w.given() - given) // (each showing it moved)
+			}
 			if c.seen && r < 12 {
 				t.Errorf("%d recordings in 40 frames of an animation in view", r)
 			}

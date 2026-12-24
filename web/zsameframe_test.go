@@ -5,6 +5,13 @@ import (
 	"time"
 )
 
+// given counts the frames the window was given.
+func (w *threadWindow) given() uint64 {
+	w.z.th.frameMu.Lock()
+	defer w.z.th.frameMu.Unlock()
+	return w.z.th.latest.seq
+}
+
 // A page that's recorded and shows just what it did gives the window no
 // frame to paint, but now and then; its scripts' frames go on; and what
 // does change is given.
@@ -13,11 +20,6 @@ func TestThreadSameFrames(t *testing.T) {
 <script>var n = 0, on = true, draw = false, x = c.getContext("2d");
 (function f() { n++; if (on) far.textContent = n; if (draw) { x.fillStyle = "rgb(" + n % 255 + ",0,0)"; x.fillRect(0, 0, 20, 20) } requestAnimationFrame(f) })()</script>`)
 	w.until(t, 5*time.Second, "loaded", func() bool { return w.state.Title == "x" })
-	given := func() uint64 {
-		w.z.th.frameMu.Lock()
-		defer w.z.th.frameMu.Unlock()
-		return w.z.th.latest.seq
-	}
 	run := func(d time.Duration) (frames uint64, ticks int) {
 		n := func() (n int) {
 			w.z.call(time.Second, func() {
@@ -28,7 +30,7 @@ func TestThreadSameFrames(t *testing.T) {
 			})
 			return n
 		}
-		g, n0 := given(), n()
+		g, n0 := w.given(), n()
 		for end := time.Now().Add(d); time.Now().Before(end); {
 			w.frame()
 			select {
@@ -36,7 +38,7 @@ func TestThreadSameFrames(t *testing.T) {
 			case <-time.After(16 * time.Millisecond):
 			}
 		}
-		return given() - g, n() - n0
+		return w.given() - g, n() - n0
 	}
 	run(500 * time.Millisecond)
 	if f, n := run(1500 * time.Millisecond); f > 6 || n < 30 {

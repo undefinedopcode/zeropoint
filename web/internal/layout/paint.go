@@ -402,7 +402,7 @@ func makesContext(b *Box) bool {
 		return false
 	}
 	s := b.Style
-	return zApplies(b) && !s.ZAuto || s.Opacity < 1 || s.Position == "fixed" || s.Position == "sticky" ||
+	return zApplies(b) && !s.ZAuto || s.Opacity < 1 || faded(b) || s.Position == "fixed" || s.Position == "sticky" ||
 		len(s.Transforms) > 0 || s.Perspective > 0 || s.Preserve3D || len(s.Filters) > 0 || hasBackdrop(s) || s.ClipInset != nil || s.ClipShape != nil || s.Isolation == "isolate" || len(s.Mask) > 0 ||
 		s.MixBlendMode != "" && s.MixBlendMode != "normal" || willChangeContext(s) || containContext(s.Contain) ||
 		s.ViewTransitionName != "" && s.ViewTransitionName != "none"
@@ -1042,44 +1042,94 @@ func (pt *painter) lines(b *Box) {
 				continue
 			}
 		}
-		for i := range ln.Frags {
-			f := &ln.Frags[i]
-			if f.Kind == FragBox && !f.Box.Style.Hidden() {
-				if f.Box.Node != nil && !f.Box.Anonymous && f.Box.Pseudo == "" {
-					pt.record(f.X, f.Y, f.W, f.H, f.Box.Node, f.Box)
-				}
-				if pt.hit == nil && !pt.ink {
-					pt.background(f.X, f.Y, f.W, f.H, f.Box, func() { pt.lineText(ln, f.Box) })
-					pt.borders(f.X, f.Y, f.W, f.H, f.Box, f.Start, f.End)
-				}
+		fd := false
+		if pt.hit == nil && !pt.ink {
+			for i := range ln.Frags {
+				f := &ln.Frags[i]
+				fd = fd || f.Kind == FragBox && fades(f.Box.Style)
 			}
 		}
+		pt.line(ln, nil, fd)
+	}
+}
+
+// line paints what's on a line, or in inline box in's part of it. faded:
+// an inline box on it fades what's in it, which is painted together,
+// where it comes.
+func (pt *painter) line(ln *Line, in *Box, faded bool) {
+	var apart []*Box // for each fragment, what fades it
+	if faded {
+		apart = make([]*Box, len(ln.Frags))
 		for i := range ln.Frags {
 			f := &ln.Frags[i]
-			switch f.Kind {
-			case FragText:
-				if pt.hit != nil {
-					if !f.Box.Style.Hidden() {
-						n := f.Box.Node
-						if n == nil {
-							n = f.Box.Element()
-						}
-						y0, y1 := min(f.Y, ln.Y), max(f.Y+f.H, ln.Y+ln.H)
-						pt.record(f.X, y0, f.W, y1-y0, n, f.Box)
-						if pt.hit.texts && (pt.hit.all || len(pt.hclips) == 0 || pt.hclips[len(pt.hclips)-1].has(pt.hit.x, pt.hit.y)) {
-							pt.hit.frags = append(pt.hit.frags, hitFrag{f, f.X + pt.dx, y0 + pt.dy, y1 + pt.dy})
-						}
-					}
-					continue
-				}
-				pt.text(f)
-			case FragAtomic:
-				if !layer(f.Box) {
-					pt.atomic(f.Box)
-				}
+			if in != nil && !fragIn(f, in) {
+				apart[i] = in // (not in it: not now)
+				continue
+			}
+			apart[i] = fadeOf(f, in)
+		}
+	}
+	for i := range ln.Frags {
+		f := &ln.Frags[i]
+		if faded && apart[i] != nil {
+			continue
+		}
+		if f.Kind == FragBox && !f.Box.Style.Hidden() {
+			if f.Box.Node != nil && !f.Box.Anonymous && f.Box.Pseudo == "" {
+				pt.record(f.X, f.Y, f.W, f.H, f.Box.Node, f.Box)
+			}
+			if pt.hit == nil && !pt.ink {
+				pt.background(f.X, f.Y, f.W, f.H, f.Box, func() { pt.lineText(ln, f.Box) })
+				pt.borders(f.X, f.Y, f.W, f.H, f.Box, f.Start, f.End)
 			}
 		}
 	}
+	for i := range ln.Frags {
+		f := &ln.Frags[i]
+		if faded && apart[i] != nil {
+			if g := apart[i]; g != in && slices.Index(apart, g) == i {
+				end := pt.fade(g.Style)
+				pt.line(ln, g, true)
+				end()
+			}
+			continue
+		}
+		switch f.Kind {
+		case FragText:
+			if pt.hit != nil {
+				if !f.Box.Style.Hidden() {
+					n := f.Box.Node
+					if n == nil {
+						n = f.Box.Element()
+					}
+					y0, y1 := min(f.Y, ln.Y), max(f.Y+f.H, ln.Y+ln.H)
+					pt.record(f.X, y0, f.W, y1-y0, n, f.Box)
+					if pt.hit.texts && (pt.hit.all || len(pt.hclips) == 0 || pt.hclips[len(pt.hclips)-1].has(pt.hit.x, pt.hit.y)) {
+						pt.hit.frags = append(pt.hit.frags, hitFrag{f, f.X + pt.dx, y0 + pt.dy, y1 + pt.dy})
+					}
+				}
+				continue
+			}
+			pt.text(f)
+		case FragAtomic:
+			if !layer(f.Box) {
+				pt.atomic(f.Box)
+			}
+		}
+	}
+}
+
+// fragIn says whether fragment f is inline box in's, or in it.
+func fragIn(f *Frag, in *Box) bool {
+	for b := f.Box; b != nil; b = b.Parent {
+		if b == in {
+			return true
+		}
+		if b.Kind != Inline && b != f.Box {
+			break
+		}
+	}
+	return false
 }
 
 // collapsed paints a cell's collapsed borders, each centred on the grid

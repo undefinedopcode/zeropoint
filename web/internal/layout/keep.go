@@ -414,7 +414,7 @@ func (b *builder) kept(n *dom.Node, c *style.Computed, deco []Deco) *Box {
 	}
 	o.made.round = b.keep.round
 	// As a box just made is, to what puts it in its parent.
-	o.Parent, o.inInline, o.staticLine = nil, nil, nil
+	o.Parent, o.inInline, o.inPieces, o.staticLine = nil, nil, nil, nil
 	o.X, o.Y, o.sub = 0, 0, [2]*subgridTracks{}
 	o.setOut(&layOut{})
 	b.keep.reused++

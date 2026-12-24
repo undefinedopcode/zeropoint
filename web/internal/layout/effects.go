@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"iter"
 	"math"
 
 	"github.com/undefinedopcode/zeropoint/internal/render"
@@ -116,18 +117,9 @@ func shift(b *Box) (dx, dy float32) {
 	return 0, 0
 }
 
-// effects starts b's effects, returning what ends them.
-func (pt *painter) effects(b *Box) func() {
-	none := func() {}
-	if b == pt.pg.Root || b.Style == nil || b.Kind == Inline || b.Kind == Text {
-		return none
-	}
-	if pt.hit != nil {
-		return pt.hitTurned(b)
-	}
-	s := b.Style
-	op := s.Opacity
-	sat, bright, blur := float32(1), float32(1), float32(0)
+// look is what a style's opacity and filters do to what it's of.
+func look(s *style.Style) (op, sat, bright, blur float32) {
+	op, sat, bright = s.Opacity, 1, 1
 	for _, f := range s.Filters {
 		a := float32(f.Amount)
 		switch f.Name {
@@ -142,6 +134,90 @@ func (pt *painter) effects(b *Box) func() {
 		case "blur":
 			blur = max(blur, a)
 		}
+	}
+	return op, sat, bright, blur
+}
+
+// fades says whether an inline box of style s has an opacity or filters:
+// what's in it is drawn as a group.
+func fades(s *style.Style) bool { return s != nil && (s.Opacity < 1 || len(s.Filters) > 0) }
+
+// fadesOver are the styles of the inline boxes b, a box of another kind,
+// is in that fade what's in them.
+func fadesOver(b *Box) iter.Seq[*style.Style] {
+	return func(yield func(*style.Style) bool) {
+		for p := b.Parent; p != nil && p.Kind == Inline; p = p.Parent {
+			if fades(p.Style) && !yield(p.Style) {
+				return
+			}
+		}
+		for _, p := range b.inPieces {
+			if fades(p.Style) && !yield(p.Style) {
+				return
+			}
+		}
+	}
+}
+
+// faded says whether b's in an inline box that fades it.
+func faded(b *Box) bool {
+	if b.inPieces == nil && (b.Parent == nil || b.Parent.Kind != Inline) {
+		return false
+	}
+	for range fadesOver(b) {
+		return true
+	}
+	return false
+}
+
+// fadeOf is the outermost inline box in box in (nil: in the line) that
+// fades fragment f, or nil.
+func fadeOf(f *Frag, in *Box) (out *Box) {
+	b := f.Box
+	if f.Kind == FragText || f.Kind == FragAtomic {
+		b = b.Parent
+	}
+	for ; b != nil && b != in && b.Kind == Inline; b = b.Parent {
+		if fades(b.Style) {
+			out = b
+		}
+	}
+	return out
+}
+
+// fade starts what a style's opacity and filters do to what's drawn till
+// what it returns is called.
+func (pt *painter) fade(s *style.Style) func() {
+	op, sat, bright, blur := look(s)
+	l, k := pt.t.List, pt.t.Scale
+	mark := l.Mark()
+	ly := l.BeginLayer(render.Rect{})
+	return func() {
+		rect := l.Bounds(mark)
+		if !rect.Empty() {
+			pad := float32(math.Ceil(float64(3 * blur * k)))
+			g := &l.Layers[ly]
+			g.Rect = render.Rect{X: rect.X - pad, Y: rect.Y - pad, W: rect.W + 2*pad, H: rect.H + 2*pad}
+			g.Saturation, g.Brightness, g.Blur = sat, bright, blur*k
+		}
+		l.EndLayer(ly, op)
+	}
+}
+
+// effects starts b's effects, returning what ends them.
+func (pt *painter) effects(b *Box) func() {
+	none := func() {}
+	if b == pt.pg.Root || b.Style == nil || b.Kind == Inline || b.Kind == Text {
+		return none
+	}
+	if pt.hit != nil {
+		return pt.hitTurned(b)
+	}
+	s := b.Style
+	op, sat, bright, blur := look(s)
+	for up := range fadesOver(b) {
+		o, a, r, l := look(up)
+		op, sat, bright, blur = op*o, sat*a, bright*r, max(blur, l)
 	}
 	m, translate, hasXf := transformOf(b)
 	turn := hasXf && !translate && b != pt.cap // (a captured one's is its group's)

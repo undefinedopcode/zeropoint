@@ -20,7 +20,7 @@ import (
 func (r *renderer) bboxOf(n *node, pm icon.Affine, st state, m icon.Affine) ([4]float64, bool) {
 	ms := &measurer{boxing: true, inv: m.Invert(), keys: map[*node]string{},
 		box: [4]float64{math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)}}
-	(&renderer{d: r.d, vp: r.vp, used: r.used, measure: ms, ctx: r.ctx, self: n}).draw(n, pm, st)
+	(&renderer{d: r.d, vp: r.vp, used: r.used, measure: ms, ctx: r.ctx, self: n, still: r.still}).draw(n, pm, st)
 	if math.IsInf(ms.box[0], 0) {
 		return [4]float64{}, false
 	}

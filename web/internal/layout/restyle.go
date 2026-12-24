@@ -20,7 +20,20 @@ func (pg *Page) Restyle(changes []style.Change) bool {
 	// Elements may share a style: what changes is an element's.
 	swap := map[swapKey]*style.Style{}
 	deco, pseudo := false, false
+	var svgs map[*dom.Node]bool // those to draw again
 	for _, c := range changes {
+		if c.Node.Namespace == "svg" && c.Node.Pseudo == nil {
+			root, inner := pg.svgOf(c.Node)
+			if root == nil {
+				return false
+			}
+			if svgs == nil {
+				svgs = map[*dom.Node]bool{}
+			}
+			if svgs[root] = true; inner {
+				continue // (it has no box: it's in the picture)
+			}
+		}
 		if c.Props != nil {
 			// What changed is known: no comparing whole styles.
 			d, ok := paintProps(c.Props, c.Old.Style, c.New.Style)
@@ -50,13 +63,28 @@ func (pg *Page) Restyle(changes []style.Change) bool {
 			}
 		}
 	}
+	defer func() {
+		for n := range svgs {
+			for _, b := range pg.styledBy(n) {
+				if r := b.Replaced; r != nil {
+					nr := *r
+					nr.URL, b.svgRefs = inlineSVG(n, b.Style)
+					b.Replaced = &nr
+					pg.restyled(b)
+				}
+			}
+		}
+	}()
 	// step gives b its element's new style; it reports whether b's
 	// style changed.
 	step := func(b *Box, parentSwapped bool) (swapped bool) {
 		if b.Style != nil {
-			l, c, z := layer(b), makesContext(b), zOf(b)
+			l, c, z, fd := layer(b), makesContext(b), zOf(b), b.Kind == Inline && fades(b.Style)
 			defer func() {
-				if swapped && (l != layer(b) || c != makesContext(b) || z != zOf(b)) {
+				if swapped && fd != (b.Kind == Inline && fades(b.Style)) {
+					unlayered(b)
+				}
+				if swapped && (l != layer(b) || c != makesContext(b) || z != zOf(b) || fd != (b.Kind == Inline && fades(b.Style))) {
 					pg.orders = nil // (it paints elsewhere in the order)
 				}
 			}()
@@ -127,6 +155,38 @@ func (pg *Page) Restyle(changes []style.Change) bool {
 	}
 	walk(pg.Root, nil, false)
 	return true
+}
+
+// unlayered forgets whether there are layers in inline box b, and in
+// those in it: what they hold is a layer if one of them fades it.
+func unlayered(b *Box) {
+	b.layers = 0
+	for _, c := range b.Children {
+		if c.Kind == Inline {
+			unlayered(c)
+		}
+	}
+}
+
+// svgOf is the <svg> with a box that n, in it, is drawn in, and whether
+// n's only drawn (not that <svg> itself). nil: n may be drawn elsewhere
+// too, or has boxes in it.
+func (pg *Page) svgOf(n *dom.Node) (root *dom.Node, inner bool) {
+	for x := n; x != nil && x.Namespace == "svg"; x = x.Parent {
+		if root = x; x.HasAttr("id") && x.Tag != "svg" {
+			return nil, false // (something may refer to it)
+		}
+	}
+	bs := pg.styledBy(root)
+	if len(bs) == 0 || root.Tag != "svg" {
+		return nil, false
+	}
+	for _, b := range bs {
+		if b.Replaced == nil || len(b.Children) > 0 {
+			return nil, false
+		}
+	}
+	return root, n != root
 }
 
 type swapKey struct {
