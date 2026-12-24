@@ -8,10 +8,12 @@ import (
 	"compress/zlib"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
 	"mime"
+	"net"
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
@@ -278,7 +280,7 @@ func (s *switchTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		t = s.ct
 	} else {
 		if s.gt == nil {
-			s.gt = goTransport()
+			s.gt = goTransport(nil)
 		}
 		t = s.gt
 	}
@@ -324,10 +326,16 @@ func (s *switchTransport) closeIdle() {
 
 // goTransport is Go's transport (HTTP/2, proxies from the environment)
 // with TLS sessions kept, so connections to a server resume their
-// sessions as browsers' do.
-func goTransport() http.RoundTripper {
+// sessions as browsers' do. roots are the certificates trusted (nil: the
+// system's).
+func goTransport(roots *x509.CertPool) http.RoundTripper {
 	t := http.DefaultTransport.(*http.Transport).Clone()
-	t.TLSClientConfig = &tls.Config{ClientSessionCache: tls.NewLRUClientSessionCache(512)}
+	t.TLSClientConfig = &tls.Config{RootCAs: roots, ClientSessionCache: tls.NewLRUClientSessionCache(512)}
+	direct := t.TLSClientConfig.Clone()
+	direct.NextProtos = []string{"h2", "http/1.1"}
+	t.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) { // (not through proxies)
+		return dialTLS(ctx, network, addr, direct)
+	}
 	healthy(t)
 	return t
 }
