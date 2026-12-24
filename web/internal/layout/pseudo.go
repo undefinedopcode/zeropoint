@@ -191,27 +191,16 @@ func (pg *Page) Named(within *dom.Node, sy float32) []Named {
 
 // shownAt maps b's border box to where it's shown in the view.
 func (pg *Page) shownAt(b *Box, sy float32) [6]float64 {
-	pt := &painter{pg: pg, sy: sy, dy: -sy, sx: pg.SX, dx: -pg.SX, vw: pg.W, vh: pg.H, hit: &hitState{all: true}}
-	at := func(b *Box) (dx, dy float64) {
-		pt.frame(b, func() { dx, dy = float64(pt.dx), float64(pt.dy) })
-		return dx, dy
+	pt := &painter{pg: pg, sy: sy, sx: pg.SX, vw: pg.W, vh: pg.H}
+	at := pt.where(b, false, b.Y)
+	if !at.turned {
+		return [6]float64{1, 0, 0, 1, float64(at.dx + b.X), float64(at.dy + b.Y)}
 	}
-	xf := identityH
-	var up []*Box
-	for a := b; a != nil && a != pg.Root; a = a.Parent {
-		up = append(up, a)
+	m := at.m.mul(homog{1, 0, float64(b.X), 0, 1, float64(b.Y), 0, 0, 1}).norm()
+	if !m.affine() {
+		r := at.rect(b.X, b.Y, b.W, b.H)
+		return [6]float64{1, 0, 0, 1, float64(r[0]), float64(r[1])}
 	}
-	for i := len(up) - 1; i >= 0; i-- {
-		if m, translate, ok := transformOf(up[i]); ok && !translate {
-			dx, dy := at(up[i])
-			xf = xf.mul(homog{1, 0, dx, 0, 1, dy, 0, 0, 1}).mul(m).mul(homog{1, 0, -dx, 0, 1, -dy, 0, 0, 1}).norm()
-		}
-	}
-	dx, dy := at(b)
-	xf = xf.mul(homog{1, 0, dx + float64(b.X), 0, 1, dy + float64(b.Y), 0, 0, 1}).norm()
-	if !xf.affine() {
-		return [6]float64{1, 0, 0, 1, dx + float64(b.X), dy + float64(b.Y)}
-	}
-	s := xf[8]
-	return [6]float64{xf[0] / s, xf[3] / s, xf[1] / s, xf[4] / s, xf[2] / s, xf[5] / s}
+	k := m[8]
+	return [6]float64{m[0] / k, m[3] / k, m[1] / k, m[4] / k, m[2] / k, m[5] / k}
 }

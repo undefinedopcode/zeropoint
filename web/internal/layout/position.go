@@ -167,7 +167,15 @@ func paddingBox(b *Box) (x, y, w, h float32) {
 	}
 	first := true
 	var x0, y0, x1, y1 float32
-	if blk != nil {
+	in := []*Box{blk}
+	if (b.NoStart || b.NoEnd) && blk != nil && blk.Anonymous && blk.Parent != nil {
+		// (split by blocks in it: from its first piece to its last)
+		in = blk.Parent.Children
+	}
+	for _, blk := range in {
+		if blk == nil || len(in) > 1 && !blk.Anonymous {
+			continue
+		}
 		for _, ln := range blk.Lines {
 			for i := range ln.Frags {
 				f := &ln.Frags[i]

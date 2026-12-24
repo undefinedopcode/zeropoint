@@ -288,7 +288,7 @@ func (pg *Page) IntoView(n *dom.Node, block, inline string, scrollY float32) (fl
 	x, y, w, h := area(b)
 	if b.Kind == Inline {
 		// (its lines' extent)
-		r, ok := pg.Rects()[n]
+		r, ok := pg.RectOf(n)
 		if !ok {
 			return 0, false
 		}

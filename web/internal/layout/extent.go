@@ -350,6 +350,9 @@ func (pt *painter) inReach(b *Box) bool {
 		a := cur.Parent
 		if isAbs(cur) {
 			a = containingBlock(cur)
+			if way, _ := turnedIn(cur); way != 0 {
+				return true // (vertical text turns it, not holding it)
+			}
 		}
 		if a == nil {
 			e = e.moved(-pt.sx, -pt.sy)
@@ -393,10 +396,10 @@ func (pg *Page) Shows(n *dom.Node, sy float32) bool {
 	if pg.Root == nil || pg.Grab != nil || len(pg.TopLayer) > 0 {
 		return true
 	}
-	bs := pg.restyleBoxes()[n]
+	bs := pg.styledBy(n)
 	for len(bs) == 0 && n != nil && n.Namespace == "svg" {
 		n = n.Parent // (drawn in the <svg>'s box)
-		bs = pg.restyleBoxes()[n]
+		bs = pg.styledBy(n)
 	}
 	if len(bs) == 0 {
 		return true

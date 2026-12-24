@@ -41,18 +41,6 @@ type zscript struct {
 	// ahead is what the preload scan found of the page being loaded.
 	ahead       atomic.Pointer[preloads]
 	scriptStart time.Time
-	// rects are the page's boxes, for scripts asking (rectsOf the page
-	// they're of).
-	rects   map[*dom.Node][4]float32
-	rectsOf *layout.Page
-	// pieces are its text and inline boxes, piece by piece (piecesOf the
-	// page they're of).
-	pieces   *layout.Pieces
-	piecesOf *layout.Page
-	// places are where the boxes are laid out, untransformed (placesOf
-	// the page they're of).
-	places   map[*dom.Node]layout.Place
-	placesOf *layout.Page
 	// What the last layout had: the view's size and text system, for a
 	// layout a script asks for.
 	viewW, viewH float32

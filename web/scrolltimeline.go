@@ -120,7 +120,7 @@ func (z *Zero) measureProgress(p *progress) {
 	if p.key.view {
 		x, y, w, h := box.X, box.Y, box.W, box.H
 		if box.Kind == layout.Inline {
-			r, ok := pg.Rects()[of]
+			r, ok := pg.RectOf(of)
 			if !ok {
 				return
 			}

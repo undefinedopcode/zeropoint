@@ -141,6 +141,19 @@ Scrolling changes one node, rather than being applied on every walk.
 Browsers settled on this design for the same reason. It fixes the class of
 bug in 3, and step 5 can't be done well without it.
 
+**Done 2026-12-24, without the trees** (`web/internal/layout/geometry.go`).
+Step 4 came first and left each box knowing its parent, so where a box is on
+screen is worked out by going up from it: columns, scrolling, transforms,
+sticky and fixed positions, in one function (`painter.where`). Scripts,
+ranges, observers, scroll snapping and scroll timelines all ask that, for one
+element at a time, where they used to have maps of the whole page made after
+each layout: measuring 8 elements a frame on the page of 900 results went from
+14 ms to 0.3. Painting, the off-screen check and hit testing still go down the
+tree by themselves; `TestShownWhereDrawn` compares the answers with what's
+painted, on random pages, and `ZEROPOINT_LAYOUT_CHECK=1` compares them with
+the whole-page maps. Known gap: what's positioned from outside a vertical
+block it's in is painted turned about elsewhere.
+
 ### Step 3: one place for invalidation (medium)
 
 - A `pipeline` type, taken out of `Zero`, that owns the stages and what each

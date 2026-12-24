@@ -85,7 +85,6 @@ func (pg *Page) Restyle(changes []style.Change) bool {
 		// Only the restyled elements' boxes change (and the anonymous
 		// wrappers in them): those, found by element, not the whole tree
 		// (an animation's step restyles one element of thousands).
-		byNode := pg.restyleBoxes()
 		var down func(b *Box)
 		down = func(b *Box) {
 			for _, k := range b.Children {
@@ -95,7 +94,7 @@ func (pg *Page) Restyle(changes []style.Change) bool {
 			}
 		}
 		for _, c := range changes {
-			for _, b := range byNode[c.Node] {
+			for _, b := range pg.styledBy(c.Node) {
 				if step(b, false) {
 					down(b)
 				}
@@ -128,25 +127,6 @@ func (pg *Page) Restyle(changes []style.Change) bool {
 	}
 	walk(pg.Root, nil, false)
 	return true
-}
-
-// restyleBoxes are the boxes by the element whose style they have
-// (boxKey's), as Restyle walks them (made once a layout).
-func (pg *Page) restyleBoxes() map[*dom.Node][]*Box {
-	if pg.byStyleOf == nil {
-		pg.byStyleOf = map[*dom.Node][]*Box{}
-		var walk func(b *Box)
-		walk = func(b *Box) {
-			if k := boxKey(b); k.n != nil {
-				pg.byStyleOf[k.n] = append(pg.byStyleOf[k.n], b)
-			}
-			for _, c := range b.Children {
-				walk(c)
-			}
-		}
-		walk(pg.Root)
-	}
-	return pg.byStyleOf
 }
 
 type swapKey struct {

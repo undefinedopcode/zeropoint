@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
+	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"golang.org/x/net/html/atom"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
@@ -2100,9 +2101,16 @@ func (cs *computedStyle) value(prop string) string {
 		// The used size: the box's (its transforms left out), less its
 		// padding and borders unless its box-sizing says they're in it.
 		w, h, ok := cs.e.size(cs.n)
+		if ok && c.Display.Kind == style.DisplayInline {
+			// (an inline box's lines have the size they have, whatever it says)
+			if pg := cs.e.layoutOf(cs.n); pg != nil {
+				b := pg.BoxOf(cs.n)
+				ok = b == nil || b.Kind != layout.Inline
+			}
+		}
 		if !ok {
-			// No box (display: none, or not in the document): the
-			// computed value.
+			// No box (display: none, or not in the document), or an
+			// inline one: the computed value.
 			v, _ := style.Value(c.Style, prop)
 			return v
 		}

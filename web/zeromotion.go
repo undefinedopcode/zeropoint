@@ -1161,26 +1161,6 @@ func sameProps(a, b *style.Style, props []string) bool {
 	return true
 }
 
-// movesBoxes says whether steps may move where boxes are drawn (what
-// getBoundingClientRect gives).
-func movesBoxes(changes []style.Change) bool {
-	for _, c := range changes {
-		if c.Props == nil {
-			return true
-		}
-		for _, p := range c.Props {
-			switch p {
-			case "opacity", "color", "fill", "visibility", "box-shadow", "text-shadow", "filter", "backdrop-filter", "outline-color":
-			default:
-				if !strings.HasPrefix(p, "background-") {
-					return true
-				}
-			}
-		}
-	}
-	return false
-}
-
 // shows says whether n, or what's in it, may be seen: in the page, and
 // the page in what it's a frame of.
 func (z *Zero) shows(n *dom.Node) bool {

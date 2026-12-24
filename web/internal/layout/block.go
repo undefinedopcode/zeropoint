@@ -89,10 +89,11 @@ type Page struct {
 
 	ranges  map[*Box][2]float32
 	reaches map[*Box][2]float32 // (what scripts can scroll, hidden or not)
-	boxes   map[*dom.Node]*Box  // by element (BoxOf)
-	// byStyleOf are the boxes by the element whose style they have
-	// (restyleBoxes).
-	byStyleOf map[*dom.Node][]*Box
+	// nodes says the elements' own boxes are on their nodes (Lay), and
+	// index is the page by element, where that won't do (geometry.go).
+	nodes bool
+	index indexes
+	check bool // compare the two ($ZEROPOINT_LAYOUT_CHECK)
 	// orders are stacking contexts' layers, sorted (layersOf).
 	orders map[*Box]*layers
 
@@ -251,7 +252,7 @@ func reachOf(b *Box) sides {
 		return r
 	}
 	for _, c := range b.Children {
-		if c.Kind == Block && !viewFixed(c) {
+		if c.Kind == Block && !viewFixed(c) && !hollow(c) {
 			k := reachOf(c)
 			if across {
 				r.left, r.right = min(r.left, k.left), max(r.right, k.right)

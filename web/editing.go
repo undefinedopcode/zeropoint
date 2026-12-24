@@ -417,9 +417,9 @@ func (z *Zero) caretPlace(host, n *dom.Node, off int) (x, y, h float32, ok bool)
 	if el.Type != dom.ElementNode {
 		el = host
 	}
-	pl, found := pg.Places()[el]
+	pl, found := pg.PlaceOf(el)
 	if !found {
-		pl, found = pg.Places()[host]
+		pl, found = pg.PlaceOf(host)
 		el = host
 	}
 	if !found {

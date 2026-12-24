@@ -169,7 +169,10 @@ func TestKeptBoxes(t *testing.T) {
 				}
 				break
 			}
-			s := page.stale()
+			s := answersApart(page, doc)
+			if s == "" {
+				s = page.stale()
+			}
 			for _, sy := range []float32{0, 150, page.Height - 100} {
 				if s == "" {
 					s = shownApart(shown(page, sy, false), shown(fresh, sy, true))
@@ -186,6 +189,40 @@ func TestKeptBoxes(t *testing.T) {
 		t.Errorf("only %d boxes kept", reused)
 	}
 	t.Logf("%d boxes kept", reused)
+}
+
+// answersApart asks pg about each of doc's nodes, from their own boxes and
+// from maps of the whole page.
+func answersApart(pg *Page, doc *dom.Document) (bad string) {
+	all := *pg
+	all.nodes, all.index = false, indexes{}
+	doc.Root.WalkShadow(func(n *dom.Node) bool {
+		say := func(what string, a, b any) {
+			if x, y := fmt.Sprint(a), fmt.Sprint(b); x != y && bad == "" {
+				bad = fmt.Sprintf("%s of %s#%s: %s, not %s (direct %v)", what, n.Tag, n.Attr("id"), x, y, pg.direct())
+			}
+		}
+		pg.index = indexes{}
+		if a, b := pg.BoxOf(n), all.BoxOf(n); a != b {
+			say("the box", fmt.Sprintf("%p", a), fmt.Sprintf("%p", b))
+		}
+		if a, b := pg.styledBy(n), all.styledBy(n); !sameBoxes(a, b) {
+			say("boxes styled", len(a), fmt.Sprint(len(b), " others"))
+		}
+		r, ok := pg.RectOf(n)
+		r2, ok2 := all.RectOf(n)
+		say("the rectangle", fmt.Sprint(r, ok), fmt.Sprint(r2, ok2))
+		v, v2 := pg.View(pg, 5, 60, 300), all.View(&all, 5, 60, 300)
+		say("the pieces", v.Boxes(n), v2.Boxes(n))
+		if n.Type == dom.TextNode {
+			say("the text", v.Text(n, 1, 9), v2.Text(n, 1, 9))
+		}
+		p, ok := pg.PlaceOf(n)
+		p2, ok2 := all.PlaceOf(n)
+		say("the place", fmt.Sprint(p, ok), fmt.Sprint(p2, ok2))
+		return bad == ""
+	})
+	return bad
 }
 
 // seen has all that painting keeps of b, and what's in it, kept.

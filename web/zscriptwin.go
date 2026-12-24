@@ -50,11 +50,7 @@ func (e *scriptEnv) rect(n *dom.Node) ([4]float32, bool) {
 	if z.page == nil {
 		return [4]float32{}, false
 	}
-	if z.rects == nil || z.rectsOf != z.page {
-		z.rects, z.rectsOf = z.page.Rects(), z.page
-	}
-	r, ok := z.rects[n]
-	return r, ok
+	return z.page.RectOf(n)
 }
 
 // size is n's border box as laid out, its transforms left out (offsetWidth,
@@ -67,14 +63,11 @@ func (e *scriptEnv) size(n *dom.Node) (w, h float32, ok bool) {
 	if !ok {
 		return 0, 0, false
 	}
-	z, pg := e.z, e.layoutOf(n)
+	pg := e.layoutOf(n)
 	if c := style.Of(n); pg == nil || r[2] == 0 && r[3] == 0 || c == nil || c.Display.Kind == style.DisplayInline {
 		return r[2], r[3], true // nothing laid out, or round an inline's fragments
 	}
-	if z.places == nil || z.placesOf != pg {
-		z.places, z.placesOf = pg.Places(), pg
-	}
-	if p, ok := z.places[n]; ok {
+	if p, ok := pg.PlaceOf(n); ok {
 		return p.W, p.H, true
 	}
 	return r[2], r[3], true
@@ -2092,7 +2085,7 @@ func (e *scriptEnv) unmoved(n *dom.Node) bool {
 	if n.Type != dom.ElementNode || c == nil || c.Before != nil || c.After != nil || c.Marker != nil {
 		return false
 	}
-	b := pg.BoxOf(n)
+	b := pg.BoxBefore(n, n.Parent)
 	if b == nil || b.Generated() || !reflect.DeepEqual(b.Style, c.Style) {
 		return false
 	}
@@ -2104,11 +2097,11 @@ func (e *scriptEnv) unmoved(n *dom.Node) bool {
 			if absElement(k) != k {
 				return false
 			}
-			if old := pg.BoxOf(k); old != nil && !old.Out() {
+			if old := pg.BoxBefore(k, n); old != nil && !old.Out() {
 				return false
 			}
 		default: // taken out (or moved): laid out in flow here?
-			if old := pg.BoxOf(k); old != nil && !old.Out() {
+			if old := pg.BoxBefore(k, n); old != nil && !old.Out() {
 				return false
 			}
 		}
@@ -2173,10 +2166,7 @@ func (m *measurement) answer(z *Zero, n *dom.Node) (r [4]float32, ok, done bool)
 		return // not in the document (or in a shadow tree)
 	}
 	// Outside them: as the last layout had it.
-	if z.rects == nil || z.rectsOf != z.page {
-		z.rects, z.rectsOf = z.page.Rects(), z.page
-	}
-	r, ok = z.rects[n]
+	r, ok = z.page.RectOf(n)
 	return r, ok, true
 }
 

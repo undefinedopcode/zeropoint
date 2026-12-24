@@ -1074,9 +1074,6 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 				changes = append(d.motion.unlaid, changes...)
 				d.motion.unlaid = nil
 			}
-			if len(changes) > 0 && movesBoxes(changes) {
-				z.rects, z.pieces = nil, nil
-			}
 			// (seen as it was, or as it is now)
 			seen := z.showsAny(changes)
 			if len(changes) == 0 || z.page.Restyle(changes) {

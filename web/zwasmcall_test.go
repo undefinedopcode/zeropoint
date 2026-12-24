@@ -21,7 +21,7 @@ func wasmCallPage(t testing.TB) *Zero {
 	t.Cleanup(z.Close)
 	z.Load("https://e.com/")
 	z.WaitLoaded(2 * time.Second)
-	for range 200 {
+	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
 		z.Settle(testText, 800, 600, 20*time.Millisecond)
 		if s, _ := z.js.evalString("String(!!inst)"); s == "true" {
 			return z

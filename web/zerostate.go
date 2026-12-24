@@ -233,7 +233,6 @@ func (z *Zero) tabOrder() []*dom.Node {
 		idx int
 	}
 	var pos, zero []ent
-	places := z.page.Places()
 	z.cur.dom.Root.WalkShadow(func(x *dom.Node) bool {
 		if x.Type != dom.ElementNode {
 			return true
@@ -248,7 +247,7 @@ func (z *Zero) tabOrder() []*dom.Node {
 		if c := style.Of(x); c == nil || c.Visibility != "visible" && c.Visibility != "" {
 			return true
 		}
-		if _, laid := places[x]; !laid {
+		if _, laid := z.page.PlaceOf(x); !laid {
 			return true
 		}
 		if i > 0 {
@@ -311,7 +310,7 @@ func (z *Zero) reveal(n *dom.Node) {
 	if z.page == nil {
 		return
 	}
-	p, ok := z.page.Places()[n]
+	p, ok := z.page.PlaceOf(n)
 	if !ok {
 		return
 	}
@@ -338,9 +337,6 @@ func (z *Zero) restyle(d *zeroDoc) bool {
 	st.Track = false
 	z.vtStyle(d)
 	ok := z.page.Restyle(st.Changes)
-	if len(st.Changes) > 0 {
-		z.rects, z.pieces = nil, nil // boxes may have moved (a transform)
-	}
 	clear(st.Changes)
 	st.Changes = st.Changes[:0]
 	return ok

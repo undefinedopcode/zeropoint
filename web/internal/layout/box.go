@@ -356,7 +356,7 @@ func (b *builder) make(n *dom.Node, c *style.Computed, deco []Deco) []*Box {
 		// of its own, sized as the page says, with its ::before and
 		// ::after: an inline-block, as a control is.
 		box.Kind = Atomic
-	case s.Display.Kind == style.DisplayInline:
+	case s.Display.Kind == style.DisplayInline && !n.Is(atom.Fieldset): // (that's an inline-block, whatever it says)
 		box.Kind = Inline
 	case s.Display.InlineLevel():
 		box.Kind = Atomic
@@ -925,9 +925,10 @@ func normalize(b *Box) {
 				inline = append(inline, c)
 			}
 		}
-		if len(inline) == 0 || collapsible(inline) {
+		if len(inline) == 0 || collapsible(inline) && !slices.ContainsFunc(inline, func(c *Box) bool { return c.Kind == Inline }) {
 			// Floats and positioned boxes between blocks, with nothing
-			// but white space round them, are children of b.
+			// but white space round them, are children of b. (An inline
+			// box, empty, still has a place; and there may be such in it.)
 			for _, c := range run {
 				if c.Kind == Block {
 					c.Parent = b

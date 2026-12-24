@@ -188,6 +188,9 @@ func reach(b, from *Box) (top, right, bottom, left float32) {
 	}
 	var walk func(x *Box, top bool)
 	walk = func(x *Box, top bool) {
+		if !top && hollow(x) {
+			return
+		}
 		if !top {
 			take(x.Y-x.M[0], x.X+x.W+x.M[1], x.Y+x.H+x.M[2], x.X-max(0, x.M[3])) // (sticking out on the left: a margin below 0)
 			cs := x.Style
@@ -220,6 +223,34 @@ func reach(b, from *Box) (top, right, bottom, left float32) {
 	}
 	walk(from, true)
 	return y0 - t, r - x1, bt - y1, x0 - l
+}
+
+// hollow says whether b is only there for empty inline boxes between
+// blocks: it's nothing to scroll to.
+func hollow(b *Box) bool {
+	if !b.Anonymous || b.Kind != Block || b.H != 0 || len(b.Lines) == 0 {
+		return false
+	}
+	for _, ln := range b.Lines {
+		if !ln.Empty {
+			return false
+		}
+	}
+	for _, c := range b.Children {
+		if c.Kind != Text && (c.Kind != Inline || holdsOut(c)) {
+			return false
+		}
+	}
+	return true
+}
+
+func holdsOut(b *Box) bool {
+	for _, c := range b.Children {
+		if c.Kind != Text && (c.Kind != Inline || holdsOut(c)) {
+			return true
+		}
+	}
+	return false
 }
 
 // ScrollBy scrolls the innermost scroll container round box b that can
@@ -325,32 +356,4 @@ func Clips(b *Box) (x, y, scrolls bool) {
 	clip := func(v string) bool { return v != "" && v != "visible" }
 	ox, oy := b.Style.OverflowX, b.Style.OverflowY
 	return clip(ox), clip(oy), clip(ox) && ox != "clip" || clip(oy) && oy != "clip"
-}
-
-// Moved is how far b is drawn from its place in the document as laid out
-// (Rects), with the page scrolled to (sx, sy) in a view vh tall: by the
-// scrolled boxes it's in, and by it or them being stuck or fixed. inside
-// says it's for what's in b, which b's own scrolling moves too.
-func (pg *Page) Moved(b *Box, inside bool, sx, sy, vh float32) (dx, dy float32) {
-	pt := painter{pg: pg, sx: sx, sy: sy, vh: vh}
-	for ; b != nil; b, inside = Holder(b), true {
-		if b.Style == nil {
-			continue
-		}
-		if inside && pt.clips(b) {
-			ox, oy := pg.scrollOf(b)
-			dx, dy = dx-ox, dy-oy
-		}
-		if dx != 0 || dy != 0 {
-			if m, moves, ok := transformOf(b); ok && !moves {
-				dx, dy = float32(m[0])*dx+float32(m[1])*dy, float32(m[3])*dx+float32(m[4])*dy
-			}
-		}
-		x, y := pt.sticky(b)
-		dx, dy = dx+x, dy+y
-		if viewFixed(b) {
-			return dx + sx, dy + sy
-		}
-	}
-	return dx, dy
 }

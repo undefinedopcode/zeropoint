@@ -371,6 +371,7 @@ func (l *Layout) Lay(doc *dom.Document, resolve func(string) string, env css.Env
 		o.Parent, m.olds[i] = nil, nil // (it would hold on to the tree it was in)
 	}
 	m.olds = m.olds[:0]
+	pg.nodes, pg.check = !l.turned && pg.Root != nil, check
 	if check {
 		l.checkLay(pg, BuildWith(doc, resolve, env, value))
 	}

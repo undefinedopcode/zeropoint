@@ -9,44 +9,18 @@ import (
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 )
 
-// pieces are the page's text and inline boxes piece by piece, once the
-// document's laid out as it is now (nil: it isn't shown).
-func (e *scriptEnv) pieces() *layout.Pieces {
+// inView is z's page as it's scrolled now, for asking where n shows (nil:
+// there's none). The page is laid out.
+func (e *scriptEnv) inView(n *dom.Node) *layout.View {
 	z := e.z
-	z.scriptLayout()
 	if z.page == nil {
 		return nil
-	}
-	if z.pieces == nil || z.piecesOf != z.page {
-		z.pieces, z.piecesOf = z.page.Pieces(), z.page
-	}
-	return z.pieces
-}
-
-// moved is how far n is drawn in the view from its place in the document
-// as laid out (rect): the window's scrolling, and that of the boxes it's
-// in, and its (or theirs) being stuck or fixed. The page is laid out.
-func (e *scriptEnv) moved(n *dom.Node) (dx, dy float32) {
-	z := e.z
-	if z.page == nil {
-		return -z.scrollX, -z.scrollY
 	}
 	pg := e.layoutOf(n)
 	if pg == nil {
 		pg = z.page
 	}
-	inside := false
-	var b *layout.Box
-	for p := n; p != nil; p, inside = p.Parent, true {
-		if b = pg.BoxOf(p); b == nil && pg != z.page {
-			b = z.page.BoxOf(p)
-		}
-		if b != nil {
-			break
-		}
-	}
-	dx, dy = z.page.Moved(b, inside, z.scrollX, z.scrollY, z.viewH)
-	return dx - z.scrollX, dy - z.scrollY
+	return z.page.View(pg, z.scrollX, z.scrollY, z.viewH)
 }
 
 // viewRect is n's border box in its window's view, as it's drawn
@@ -62,8 +36,11 @@ func (e *scriptEnv) viewRect(n *dom.Node) ([4]float32, bool) {
 	if !ok {
 		return r, false
 	}
-	dx, dy := e.moved(n)
-	r[0], r[1] = r[0]+dx, r[1]+dy
+	if v := e.inView(n); v != nil {
+		if at, ok := v.Rect(n); ok {
+			return at, true
+		}
+	}
 	return r, true
 }
 
@@ -109,26 +86,13 @@ func (e *scriptEnv) clientRects(n *dom.Node) [][4]float32 {
 	}
 	out := [][4]float32{r}
 	if c := style.Of(n); c != nil && c.Display.Kind == style.DisplayInline {
-		if ps := e.pieces(); ps != nil {
-			if rs := ps.Boxes(n); len(rs) > 1 {
-				out = e.inView(n, append([][4]float32(nil), rs...))
+		if v := e.inView(n); v != nil {
+			if rs := v.Boxes(n); len(rs) > 1 {
+				out = rs
 			}
 		}
 	}
 	return out
-}
-
-// inView moves n's rectangles in the document into the view.
-func (e *scriptEnv) inView(n *dom.Node, rs [][4]float32) [][4]float32 {
-	if len(rs) == 0 {
-		return rs
-	}
-	dx, dy := e.moved(n)
-	for i := range rs {
-		rs[i][0] += dx
-		rs[i][1] += dy
-	}
-	return rs
 }
 
 // rangeRects are a range's rectangles in the viewport (Range's
@@ -138,10 +102,11 @@ func (e *scriptEnv) rangeRects(r *dom.Range) [][4]float32 {
 	if o := e.envOf(r.SC); o != e {
 		return o.rangeRects(r)
 	}
-	ps := e.pieces()
-	if ps == nil {
+	e.z.scriptLayout()
+	if e.z.page == nil {
 		return nil
 	}
+	v := e.z.page.View(e.z.page, e.z.scrollX, e.z.scrollY, e.z.viewH)
 	text := func(n *dom.Node, a, b int) [][4]float32 {
 		if p := n.Parent; p != nil && p.Namespace == "svg" {
 			// (an <svg>'s text: all of its element's, whichever part)
@@ -150,7 +115,7 @@ func (e *scriptEnv) rangeRects(r *dom.Range) [][4]float32 {
 			}
 			return nil
 		}
-		return e.inView(n, ps.Text(n, a, b))
+		return v.Text(n, a, b)
 	}
 	if r.SC == r.EC && r.SC.Type == dom.TextNode {
 		return text(r.SC, r.SO, r.EO)

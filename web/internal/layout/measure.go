@@ -16,7 +16,7 @@ import (
 // of its own whose Rects, Places and BoxOf answer for n and what's in it;
 // ok is false when it can't. p is left as it was.
 func (l *Layout) Measure(p *Page, n *dom.Node, resolve func(string) string) (sub *Page, ok bool) {
-	old := p.BoxOf(n)
+	old := p.BoxBefore(n, n.Parent)
 	if old != nil && !isAbs(old) {
 		return nil, false // it was in flow: what follows it moves
 	}
@@ -24,7 +24,7 @@ func (l *Layout) Measure(p *Page, n *dom.Node, resolve func(string) string) (sub
 	if old != nil {
 		parent = old.Parent
 	} else if n.Parent != nil {
-		parent = p.BoxOf(n.Parent)
+		parent = p.BoxBefore(n.Parent, nil)
 	}
 	if parent == nil {
 		return nil, false
@@ -90,41 +90,6 @@ func (l *Layout) Measure(p *Page, n *dom.Node, resolve func(string) string) (sub
 	sub = &Page{Root: b, W: p.W, H: p.H, Current: -1}
 	l.positioned(sub)
 	return sub, true
-}
-
-// BoxOf is the box element n made in p (its first, for an inline split
-// across lines), or nil.
-func (p *Page) BoxOf(n *dom.Node) *Box {
-	if p.boxes == nil {
-		p.boxes = map[*dom.Node]*Box{}
-		seen := map[*Box]bool{}
-		var walk func(b *Box)
-		walk = func(b *Box) {
-			if seen[b] {
-				return
-			}
-			seen[b] = true
-			if b.Node != nil && !b.Anonymous && b.Pseudo == "" {
-				if _, ok := p.boxes[b.Node]; !ok {
-					p.boxes[b.Node] = b
-				}
-			}
-			for _, c := range b.Children {
-				walk(c)
-			}
-			for _, ln := range b.Lines {
-				for i := range ln.Frags {
-					if f := &ln.Frags[i]; f.Kind == FragAtomic {
-						walk(f.Box)
-					}
-				}
-			}
-		}
-		if p.Root != nil {
-			walk(p.Root)
-		}
-	}
-	return p.boxes[n]
 }
 
 // Out says whether b is out of flow: absolutely or fixed positioned.

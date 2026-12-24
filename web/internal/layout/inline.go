@@ -1327,6 +1327,9 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 			}
 			f.Y = baseline + bx.shift - bx.m.a - pt - bt
 			f.H = bx.m.a + bx.m.d + pt + pb + bt + bb
+			if ln.Empty { // (no height, nor its text's)
+				f.Y, f.H = -pt-bt, pt+pb+bt+bb
+			}
 		}
 	}
 	for _, p := range pieces {
