@@ -574,10 +574,14 @@ func (z *Zero) notify() {
 func (z *Zero) start(u *url.URL, src string, given bool) { z.load(u, src, given, nil) }
 
 // failed shows why a page couldn't load.
-func (z *Zero) failed(u *url.URL, err error) {
-	src := fmt.Sprintf(`<!doctype html><title>Can't load the page</title><body style="font-family:sans-serif;margin:3em">
-<h1 style="font-size:1.4em">Can't load the page</h1><p style="color:#555">%s</p><p>%s</p>`,
-		html.EscapeString(u.String()), html.EscapeString(err.Error()))
+func (z *Zero) failed(u *url.URL, err error) { z.showFailure(u, "Can't load the page", err) }
+
+// showFailure shows a page saying what (in a few words) went wrong with
+// u, and err, in its place.
+func (z *Zero) showFailure(u *url.URL, what string, err error) {
+	src := fmt.Sprintf(`<!doctype html><title>%[1]s</title><body style="font-family:sans-serif;margin:3em">
+<h1 style="font-size:1.4em">%[1]s</h1><p style="color:#555">%[2]s</p><p>%[3]s</p>`,
+		html.EscapeString(what), html.EscapeString(u.String()), html.EscapeString(err.Error()))
 	z.mu.Lock()
 	w, h, dark := z.w, z.h, z.dark // Resize can run meanwhile
 	z.mu.Unlock()

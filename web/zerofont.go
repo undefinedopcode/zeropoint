@@ -99,7 +99,7 @@ type webFace struct {
 	under  bool              // a later face of the same family, weight, style and characters takes its place
 
 	state     int
-	sfnt      []byte
+	font      *text.WebFont
 	axes      []woff.Axis
 	began, at time.Time // when it was asked for, and came
 }
@@ -519,40 +519,47 @@ func (z *Zero) fetchFont(fs *fontSet, ref *url.URL, faces []*webFace) {
 	ctx, cancel := context.WithTimeout(context.Background(), loadLimit)
 	defer cancel()
 	var sfnt []byte
+	var font *text.WebFont
 	for _, s := range faces[0].srcs {
 		if s.local != "" {
-			if sfnt = text.LocalFont(s.local); sfnt != nil && readsFont(sfnt) {
-				break
+			if sfnt = text.LocalFont(s.local); sfnt != nil {
+				if font = readFont(sfnt); font != nil {
+					break
+				}
 			}
-			sfnt = nil
 			continue
 		}
 		b, err := fetchFontFile(ctx, z.fetch, s.url, ref)
 		if err != nil {
 			continue
 		}
-		if sfnt, err = woff.Decode(b); err == nil && readsFont(sfnt) {
-			break
+		if sfnt, err = woff.Decode(b); err == nil {
+			if font = readFont(sfnt); font != nil {
+				break
+			}
 		}
-		sfnt = nil
+	}
+	var axes []woff.Axis
+	if font != nil {
+		axes = woff.Axes(sfnt)
 	}
 	fs.mu.Lock()
 	for _, f := range faces {
-		if sfnt == nil {
+		if font == nil {
 			fs.turn(f, faceFailed)
 		} else {
-			fs.came(f, sfnt)
+			fs.came(f, font, axes)
 		}
 	}
 	fs.mu.Unlock()
-	if sfnt != nil {
+	if font != nil {
 		z.restyled() // a frame, to add it
 	}
 }
 
 // came is a face's font come (fs.mu held).
-func (fs *fontSet) came(f *webFace, sfnt []byte) {
-	f.sfnt, f.axes, f.at = sfnt, woff.Axes(sfnt), time.Now()
+func (fs *fontSet) came(f *webFace, font *text.WebFont, axes []woff.Axis) {
+	f.font, f.axes, f.at = font, axes, time.Now()
 	fs.turn(f, faceReady)
 	if f.in {
 		fs.due.Store(true)
@@ -628,10 +635,7 @@ func (z *Zero) addFonts(d *zeroDoc, ts *text.System) bool {
 			fs.groups[key] = g
 		}
 		name := "zpwf" + strconv.FormatUint(fs.id, 10) + "-" + strconv.Itoa(g) + "-" + f.family
-		if err := ts.AddFont(name, f.sfnt, f.textFaces()); err != nil {
-			fs.turn(f, faceFailed)
-			continue
-		}
+		ts.AddFont(name, f.font, f.textFaces())
 		f.state = faceAdded
 		if !slices.Contains(fs.added, name) {
 			fs.added = append(fs.added, name)

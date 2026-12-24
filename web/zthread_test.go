@@ -22,7 +22,16 @@ type threadWindow struct {
 
 func newThreadWindow(t *testing.T, src string) *threadWindow {
 	t.Helper()
-	z := NewZero(ZeroOptions{Scripts: true, Thread: true})
+	w := openThreadWindow(t, nil)
+	w.z.LoadHTML(src, "https://e.com/")
+	return w
+}
+
+// openThreadWindow is newThreadWindow with nothing loaded yet, its pages
+// fetched by f.
+func openThreadWindow(t *testing.T, f Fetcher) *threadWindow {
+	t.Helper()
+	z := NewZero(ZeroOptions{Scripts: true, Thread: true, Fetcher: f})
 	t.Cleanup(z.Close)
 	w := &threadWindow{z: z, wakes: make(chan struct{}, 1)}
 	z.Notify(func() {
@@ -32,7 +41,6 @@ func newThreadWindow(t *testing.T, src string) *threadWindow {
 		}
 	})
 	z.Resize(400, 300, 1)
-	z.LoadHTML(src, "https://e.com/")
 	return w
 }
 

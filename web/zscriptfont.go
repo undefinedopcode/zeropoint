@@ -81,9 +81,11 @@ func (e *scriptEnv) setupFonts(host *js.Object) {
 		ok := false
 		if b := c.Arg(2); b.IsNull() || b.IsUndefined() {
 			f.srcs, ok = fontSource(c.Arg(1).String(), e.fontBase())
-		} else if sfnt, err := woff.Decode(bufferBytes(b)); err == nil && readsFont(sfnt) {
-			f.sfnt, f.axes, f.state, f.at = sfnt, woff.Axes(sfnt), faceReady, time.Now()
-			f.began, ok = f.at, true
+		} else if sfnt, err := woff.Decode(bufferBytes(b)); err == nil {
+			if f.font = readFont(sfnt); f.font != nil {
+				f.axes, f.state, f.at = woff.Axes(sfnt), faceReady, time.Now()
+				f.began, ok = f.at, true
+			}
 		}
 		if !ok {
 			f.state = faceFailed

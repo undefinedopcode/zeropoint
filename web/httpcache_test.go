@@ -39,7 +39,7 @@ func TestHTTPCacheStreams(t *testing.T) {
 		io.WriteString(w, "after")
 	}))
 	defer srv.Close()
-	f := &NetFetcher{Cache: NewHTTPCache(t.TempDir())}
+	f := &NetFetcher{Cache: testCache(t)}
 	u, _ := url.Parse(srv.URL + "/")
 	r, err := f.Fetch(context.Background(), &Request{URL: u})
 	if err != nil {
@@ -80,7 +80,7 @@ func TestHTTPCacheModes(t *testing.T) {
 		fmt.Fprint(w, n.Add(1))
 	}))
 	defer srv.Close()
-	f := &NetFetcher{Cache: NewHTTPCache(t.TempDir())}
+	f := &NetFetcher{Cache: testCache(t)}
 	h := func(kv ...string) http.Header { return http.Header{kv[0]: {kv[1]}} }
 	for i, c := range []struct {
 		path string
@@ -174,7 +174,7 @@ func TestHTTPCacheDisk(t *testing.T) {
 
 // Many at once, for the race detector, within what memory may hold.
 func TestHTTPCacheConcurrent(t *testing.T) {
-	c := NewHTTPCache(t.TempDir())
+	c := testCache(t)
 	done := make(chan bool)
 	for g := range 8 {
 		go func() {
@@ -227,7 +227,7 @@ func TestReloadPastCache(t *testing.T) {
 		io.WriteString(w, `<link rel=stylesheet href=/s.css><p>hi<script>1</script>`)
 	}))
 	defer srv.Close()
-	z := NewZero(ZeroOptions{Scripts: true, Fetcher: &NetFetcher{Cache: NewHTTPCache(t.TempDir())}})
+	z := NewZero(ZeroOptions{Scripts: true, Fetcher: &NetFetcher{Cache: testCache(t)}})
 	defer z.Close()
 	load := func(what string, f func(), wantPage, wantCSS int32, h string) {
 		t.Helper()
@@ -244,4 +244,12 @@ func TestReloadPastCache(t *testing.T) {
 	load("reload", z.Reload, 2, 1, "max-age=0")
 	load("hard reload", z.ReloadPastCache, 3, 2, "no-cache")
 	load("reload", z.Reload, 4, 2, "max-age=0")
+}
+
+// testCache is a cache in a directory of its own, done writing before
+// that's removed.
+func testCache(t *testing.T) *HTTPCache {
+	c := NewHTTPCache(t.TempDir())
+	t.Cleanup(c.Flush)
+	return c
 }

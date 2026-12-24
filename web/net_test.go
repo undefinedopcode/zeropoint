@@ -155,7 +155,7 @@ func TestHTTPCache(t *testing.T) {
 		fmt.Fprintf(w, "body %s", r.URL.Path)
 	}))
 	defer srv.Close()
-	f := &NetFetcher{Cache: NewHTTPCache(t.TempDir())}
+	f := &NetFetcher{Cache: testCache(t)}
 	for range 3 {
 		if _, body := get(t, f, srv.URL+"/fresh"); body != "body /fresh" {
 			t.Fatalf("fresh: %q", body)
@@ -289,7 +289,7 @@ func TestCompressedBiggerThanCacheMax(t *testing.T) {
 		w.Write(buf.Bytes())
 	}))
 	defer srv.Close()
-	f := &NetFetcher{Cache: NewHTTPCache(t.TempDir())}
+	f := &NetFetcher{Cache: testCache(t)}
 	for i := range 2 {
 		_, got := get(t, f, srv.URL+"/big.js")
 		if got != string(body) {
@@ -323,7 +323,7 @@ func TestHTTPCacheBig(t *testing.T) {
 	defer srv.Close()
 	for _, path := range []string{"/sized.wasm", "/chunked.wasm"} {
 		full, revalidated = 0, 0
-		f := &NetFetcher{Cache: NewHTTPCache(t.TempDir())}
+		f := &NetFetcher{Cache: testCache(t)}
 		for i := range 2 {
 			if _, got := get(t, f, srv.URL+path); got != string(body) {
 				t.Fatalf("%s fetch %d: got %d bytes, want %d", path, i, len(got), len(body))

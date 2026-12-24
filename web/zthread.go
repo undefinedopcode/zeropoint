@@ -47,6 +47,7 @@ type pageThread struct {
 	// (the window painting meanwhile, for something else, doesn't bring
 	// it on).
 	ticking bool
+	crashes int // panics since a frame was last recorded (the page's goroutine's)
 	told    told       // (the page's goroutine's)
 	verify  *pageFrame // what verifyFrame records into
 	// What the window is told (Update), handed over at each commit.
@@ -186,22 +187,40 @@ func (z *Zero) call(d time.Duration, f func()) bool {
 // threadLoop is the page's goroutine: it runs what's posted, the page's
 // scripts, and records a frame when something's changed and the window
 // has painted the last one.
+//
+// A panic in it (a bug of ours) ends the page, not the program: the page
+// is replaced by one that says so (crashed).
 func (z *Zero) threadLoop() {
+	defer close(z.th.done)
+	for !z.threadTurns() {
+	}
+}
+
+// threadTurns is threadLoop's loop; it returns whether the thread's
+// closed (false: the page crashed, and the loop goes on with another).
+func (z *Zero) threadTurns() (closed bool) {
 	th := z.th
-	defer close(th.done)
+	var q []threadPost
+	defer func() {
+		if x := recover(); x != nil {
+			z.crashed(x, q)
+		}
+	}()
 	for range th.kickc {
 		th.mu.Lock()
-		q := th.queue
+		q = th.queue
 		th.queue = nil
 		th.mu.Unlock()
-		for _, p := range q {
+		for len(q) > 0 {
+			p := q[0]
+			q = q[1:]
 			p.f()
 		}
 		th.mu.Lock()
 		closed := th.closed
 		th.mu.Unlock()
 		if closed {
-			return
+			return true
 		}
 		z.work()
 		later := z.later
@@ -243,7 +262,11 @@ func (z *Zero) threadLoop() {
 				th.kick(false)
 			})
 		}
+		if ready && ts != nil {
+			th.crashes = 0
+		}
 	}
+	return true
 }
 
 // tellWindow wakes the window if what it's told of the page (its address,

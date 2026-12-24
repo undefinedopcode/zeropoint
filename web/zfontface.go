@@ -1,7 +1,6 @@
 package web
 
 import (
-	"bytes"
 	"fmt"
 	"net/url"
 	"slices"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/go-text/typesetting/font"
 
+	"github.com/undefinedopcode/zeropoint/internal/text"
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
 )
 
@@ -230,10 +230,13 @@ func fontSource(src string, base *url.URL) ([]fontSrc, bool) {
 	return parseFontSrc(trimWS(ds[0].Value), base), len(parts) > 0
 }
 
-// readsFont says whether a font's tables can be read.
-func readsFont(sfnt []byte) bool {
-	_, err := font.ParseTTF(bytes.NewReader(sfnt))
-	return err == nil
+// readFont parses a font (nil: its tables can't be read).
+func readFont(sfnt []byte) *text.WebFont {
+	f, err := text.ParseFont(sfnt)
+	if err != nil {
+		return nil
+	}
+	return f
 }
 
 // fontLook is a font as faces are matched to it.

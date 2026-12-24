@@ -10,11 +10,22 @@ func TestAddFont(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	wf, err := ParseFont(data)
+	if err != nil {
+		t.Fatal(err)
+	}
 	s := New(1024, nil)
 	st := Style{Family: "Page Font,sans-serif", Size: 16, Weight: 400}
 	before := s.Shape("Hello", st)
-	if err := s.AddFont("Page Font", data, []FontFace{{Weight: 400}}); err != nil {
-		t.Fatal(err)
+	other := Style{Family: "serif", Size: 16, Weight: 400}
+	kept, rich := s.Shape("Other", other), s.ShapeRich("Other", []Run{{End: 2, Style: other}, {End: 5, Style: other}}, Wrap{})
+	mixed := s.ShapeRich("Other", []Run{{End: 2, Style: other}, {End: 5, Style: st}}, Wrap{})
+	s.AddFont("Page Font", wf, []FontFace{{Weight: 400}})
+	if s.Shape("Other", other) != kept || s.ShapeRich("Other", []Run{{End: 2, Style: other}, {End: 5, Style: other}}, Wrap{}) != rich {
+		t.Error("text without the font was shaped again")
+	}
+	if s.ShapeRich("Other", []Run{{End: 2, Style: other}, {End: 5, Style: st}}, Wrap{}) == mixed {
+		t.Error("text with the font in a part wasn't")
 	}
 	after := s.Shape("Hello Ж", st)
 	var added *Glyph
@@ -31,7 +42,7 @@ func TestAddFont(t *testing.T) {
 	if last.Face.Font == added.Face.Font || last.ID == 0 {
 		t.Errorf("Ж: face %v, glyph %d", last.Face == added.Face, last.ID)
 	}
-	if bad := s.AddFont("x", []byte("not a font"), []FontFace{{Weight: 400}}); bad == nil {
+	if _, err := ParseFont([]byte("not a font")); err == nil {
 		t.Error("garbage was taken")
 	}
 }
@@ -42,10 +53,12 @@ func TestAddFontRanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := New(1024, nil)
-	if err := s.AddFont("Lower", data, []FontFace{{Weight: 400, Ranges: [][2]rune{{'a', 'z'}}}}); err != nil {
+	wf, err := ParseFont(data)
+	if err != nil {
 		t.Fatal(err)
 	}
+	s := New(1024, nil)
+	s.AddFont("Lower", wf, []FontFace{{Weight: 400, Ranges: [][2]rune{{'a', 'z'}}}})
 	b := s.Shape("Hello", Style{Family: "Lower,sans-serif", Size: 16, Weight: 400})
 	g := b.Lines[0].Glyphs
 	if g[0].Face.Font == g[1].Face.Font || g[1].Face.Describe().Family != "Roboto" {

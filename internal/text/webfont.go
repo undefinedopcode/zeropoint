@@ -2,6 +2,7 @@ package text
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 
 	"github.com/go-text/typesetting/font"
@@ -91,42 +92,84 @@ type addedFace struct {
 // AddFont adds faces of a font (TrueType or OpenType) as family; text
 // styled with family uses them first, then the families after it, then the
 // system's fonts. Shaped text and font maps cached for family are dropped.
-func (s *System) AddFont(family string, sfnt []byte, faces []FontFace) error {
+func (s *System) AddFont(family string, f *WebFont, faces []FontFace) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.addFont(family, sfnt, faces); err != nil {
-		return err
+	s.addFont(family, f, faces)
+	s.forget(font.NormalizeFamily(family))
+}
+
+// WebFont is a font file parsed, for AddFont. It holds no System's lock,
+// so a page can parse its fonts while others are drawn.
+type WebFont struct {
+	font   font.Font
+	tables fontTables
+	hasTab bool
+}
+
+// ParseFont reads a font (TrueType or OpenType).
+func ParseFont(sfnt []byte) (*WebFont, error) {
+	ft, err := font.ParseTTF(bytes.NewReader(sfnt))
+	if err != nil {
+		return nil, err
 	}
-	name := font.NormalizeFamily(family)
-	// What used the family before it was added goes.
+	f := &WebFont{font: *ft.Font}
+	f.tables, f.hasTab = readFontTables(bytes.NewReader(sfnt), 0)
+	return f, nil
+}
+
+// forget drops what's cached of text in a family (normalized) that's come
+// or gone; what other text needs, other pages' among it, stays.
+func (s *System) forget(name string) {
+	known := map[string]bool{} // (few lists of families, much text)
+	uses := func(families string) bool {
+		u, ok := known[families]
+		if !ok {
+			for fam := range strings.SplitSeq(families, ",") {
+				if font.NormalizeFamily(fam) == name {
+					u = true
+					break
+				}
+			}
+			known[families] = u
+		}
+		return u
+	}
 	for k, m := range s.maps {
-		for _, fam := range strings.Split(k, ",") {
-			if font.NormalizeFamily(fam) == name {
-				delete(s.fonts.scripts, m.fm)
-				delete(s.maps, k)
-				break
+		if uses(k) {
+			delete(s.fonts.scripts, m.fm)
+			delete(s.maps, k)
+		}
+	}
+	for _, m := range []map[blockKey]*Block{s.blocks, s.blocksOld} {
+		for k := range m {
+			if uses(k.style.Family) {
+				delete(m, k)
 			}
 		}
 	}
-	clear(s.blocks)
-	clear(s.blocksOld)
-	clear(s.rich)
-	clear(s.metrics)
-	return nil
+	for k, r := range s.rich {
+		if slices.ContainsFunc(r.families, uses) {
+			delete(s.rich, k)
+		}
+	}
+	for k := range s.metrics {
+		if uses(k.Family) {
+			delete(s.metrics, k)
+		}
+	}
 }
 
 // addFont adds faces of a font as family, leaving the caches be.
-func (s *System) addFont(family string, sfnt []byte, faces []FontFace) error {
-	ft, err := font.ParseTTF(bytes.NewReader(sfnt))
-	if err != nil {
-		return err
-	}
-	tables, tok := readFontTables(bytes.NewReader(sfnt), 0)
+func (s *System) addFont(family string, wf *WebFont, faces []FontFace) {
+	// (a copy: shapers cache by font, and ranges are each adding's own)
+	parsed := wf.font
+	cp := parsed
+	ft := font.NewFace(&cp)
 	name := font.NormalizeFamily(family)
 	if s.added == nil {
 		s.added = map[string][]addedFace{}
 	}
-	parsed := *ft.Font
 	if len(faces) > 0 {
 		limit(ft, faces[0].Ranges)
 	}
@@ -152,8 +195,8 @@ func (s *System) addFont(family string, sfnt []byte, faces []FontFace) error {
 				}
 			}
 		}
-		if tok {
-			s.keepTables(fc.Font, tables)
+		if wf.hasTab {
+			s.keepTables(fc.Font, wf.tables)
 		}
 		st := font.StyleNormal
 		if f.Italic {
@@ -167,7 +210,6 @@ func (s *System) addFont(family string, sfnt []byte, faces []FontFace) error {
 		s.added[name] = append(s.added[name], addedFace{face: fc, loc: fontscan.Location{Index: uint16(s.addedN)},
 			desc: font.Description{Family: family, Aspect: font.Aspect{Style: st, Weight: font.Weight(f.Weight), Stretch: stretch}}})
 	}
-	return nil
 }
 
 // addFaces gives a new font map the added faces of its families.
@@ -188,17 +230,5 @@ func (s *System) RemoveFont(family string) {
 		return
 	}
 	delete(s.added, name)
-	for k, m := range s.maps {
-		for _, fam := range strings.Split(k, ",") {
-			if font.NormalizeFamily(fam) == name {
-				delete(s.fonts.scripts, m.fm)
-				delete(s.maps, k)
-				break
-			}
-		}
-	}
-	clear(s.blocks)
-	clear(s.blocksOld)
-	clear(s.rich)
-	clear(s.metrics)
+	s.forget(name)
 }

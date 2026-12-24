@@ -119,6 +119,11 @@ type familyMap struct {
 	aspect font.Aspect
 }
 
+type richBlock struct {
+	b        *Block
+	families []string // its runs'
+}
+
 type blockKey struct {
 	s     string
 	style Style
@@ -194,7 +199,7 @@ type System struct {
 	// blocksOld is the blocks before blocks last filled up: what's used
 	// again comes back, the rest goes at the next.
 	blocksOld map[blockKey]*Block
-	rich      map[string]*Block // ShapeRich's
+	rich      map[string]richBlock // ShapeRich's
 	glyphs    map[glyphKey]glyphSlot
 	masks     map[maskKey]glyphSlot
 	pack      shelfPacker
@@ -235,7 +240,7 @@ func New(size int, r Rasterizer) *System {
 	s := &System{
 		maps:       map[string]*familyMap{},
 		blocks:     map[blockKey]*Block{},
-		rich:       map[string]*Block{},
+		rich:       map[string]richBlock{},
 		glyphs:     map[glyphKey]glyphSlot{},
 		masks:      map[maskKey]glyphSlot{},
 		mono:       map[*font.Font]bool{},
@@ -404,8 +409,8 @@ func (s *System) shapeRich(str string, runs []Run, w Wrap) *Block {
 	}
 	fmt.Fprintf(&key, "\x00%v", w)
 	k := key.String()
-	if b := s.rich[k]; b != nil {
-		return b
+	if r := s.rich[k]; r.b != nil {
+		return r.b
 	}
 	if len(s.rich) > 2048 {
 		clear(s.rich)
@@ -453,7 +458,13 @@ func (s *System) shapeRich(str string, runs []Run, w Wrap) *Block {
 	}
 	b.Height = b.LineHeight * float32(len(b.Lines))
 	b.Ascent = b.Lines[0].Ascent
-	s.rich[k] = b
+	r := richBlock{b: b}
+	for _, run := range runs {
+		if !slices.Contains(r.families, run.Style.Family) {
+			r.families = append(r.families, run.Style.Family)
+		}
+	}
+	s.rich[k] = r
 	return b
 }
 
@@ -1292,6 +1303,9 @@ func (s *System) Lock() { s.mu.Lock() }
 
 // Unlock lets them go on.
 func (s *System) Unlock() { s.mu.Unlock() }
+
+// TryLock locks it if no one has it.
+func (s *System) TryLock() bool { return s.mu.TryLock() }
 
 // AtlasGeneration is the atlas's Generation, read safely from any
 // goroutine: when it changes, glyphs placed before are gone.
