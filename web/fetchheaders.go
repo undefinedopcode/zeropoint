@@ -175,7 +175,6 @@ func (s *headerState) first(h http.Header, acceptLang string) {
 	}
 	if s.mode() == "navigate" {
 		set("Upgrade-Insecure-Requests", "1")
-		set("Priority", "u=0, i") // RFC 9218: the most urgent, shown as it arrives
 	}
 	s.hop(h, s.r.URL)
 }
@@ -205,6 +204,11 @@ func (s *headerState) redirect(req *http.Request) {
 
 // hop sets the headers that hang on the hop's URL u.
 func (s *headerState) hop(h http.Header, u *url.URL) {
+	if h.Del("Priority"); u.Scheme == "https" && !s.r.Upgrade {
+		if p := s.r.priorityHeader(); p != "" {
+			h.Set("Priority", p)
+		}
+	}
 	h.Del("Referer")
 	if ref := referrerFor(s.r.Referrer, u, s.policy); ref != "" {
 		h.Set("Referer", ref)

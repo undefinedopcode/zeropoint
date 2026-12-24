@@ -260,6 +260,7 @@ func (e *scriptEnv) loadWhenFramesLoaded() {
 	e.fireOn(e.d.dom.Root, "readystatechange", false)
 	e.milestones["loadEventStart"] = e.now()
 	e.z.pastCache.Store(false) // (a hard reload's over)
+	e.z.ahead.Store(nil)       // (what nothing's asked for by now)
 	if u := e.d.url; !e.opened && !e.z.hadPage && (e.d.initial || u != nil && u.Scheme == "about" && u.Opaque == "blank") {
 		// (the blank a window begins with isn't told; its iframe is)
 		e.milestones["loadEventEnd"] = e.now()

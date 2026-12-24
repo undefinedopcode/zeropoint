@@ -697,7 +697,7 @@ func (z *Zero) parseWith(ctx context.Context, body io.Reader, u *url.URL, ctype,
 	d.links = l.links
 	d.stylePolicies = guardStyles(doc, l.csp, u, d.base)
 	doc.SheetOK = func(n *dom.Node, at *url.URL, src string) bool { return sheetIntact(n, u, at, src) }
-	l.prefetch(doc, d.base)
+	l.prefetch(doc, d.base, z.env(w, h, dark))
 	d.styler, d.sheets = z.newStyler(d, w, h, dark, l.get), l
 	d.fonts = newFontSet(d.styler.FontFaces, z.env(w, h, dark))
 	return d, nil
@@ -784,6 +784,15 @@ func (z *Zero) env(w, h float32, dark bool) css.Env {
 	sg := z.screen()
 	return css.Env{Width: float64(max(w, 1)), Height: float64(max(h, 1)), DeviceWidth: float64(sg.W), DeviceHeight: float64(sg.H),
 		Scale: 1, Dark: dark, ReducedMotion: z.reduced, Scripting: z.scripts && !z.ownScriptsOff}
+}
+
+// scanEnv is imageEnv for a page not parsed yet.
+func (z *Zero) scanEnv(w, h float32, dark bool) css.Env {
+	env := z.env(w, h, dark)
+	z.mu.Lock()
+	env.Scale = float64(max(z.scale, 1))
+	z.mu.Unlock()
+	return env
 }
 
 // imageEnv is what d's images choose their sources (srcset) for: its

@@ -62,24 +62,40 @@ func preloadKeyOf(r *Request) preloadKey {
 // One that isn't what its integrity says fails, and what uses it; blind:
 // it can't be checked, which is the same.
 func (z *Zero) preload(ctx context.Context, r *Request, blind, keep bool) *preloaded {
+	if a := z.ahead.Load(); a != nil && keep && !blind {
+		if had := a.use(r); had != nil { // (the scan found it: the page's own now)
+			z.preloads.mu.Lock()
+			defer z.preloads.mu.Unlock()
+			if z.preloads.m == nil {
+				z.preloads.m = map[preloadKey]*preloaded{}
+			}
+			z.preloads.m[preloadKeyOf(r)] = had
+			return had
+		}
+	}
+	return z.preloads.start(ctx, z.fetch, r, blind, keep)
+}
+
+// start is preload, with f.
+func (ps *preloads) start(ctx context.Context, f Fetcher, r *Request, blind, keep bool) *preloaded {
 	p := &preloaded{done: make(chan struct{}), integrity: r.integrity}
 	r.preload = true
 	if keep {
 		k := preloadKeyOf(r)
-		z.preloads.mu.Lock()
-		if had := z.preloads.m[k]; had != nil {
-			z.preloads.mu.Unlock()
+		ps.mu.Lock()
+		if had := ps.m[k]; had != nil {
+			ps.mu.Unlock()
 			return had
 		}
-		if z.preloads.m == nil {
-			z.preloads.m = map[preloadKey]*preloaded{}
+		if ps.m == nil {
+			ps.m = map[preloadKey]*preloaded{}
 		}
-		z.preloads.m[k] = p
-		z.preloads.mu.Unlock()
+		ps.m[k] = p
+		ps.mu.Unlock()
 	}
 	go func() {
 		defer close(p.done)
-		resp, err := fetchVia(ctx, z.fetch, r)
+		resp, err := fetchVia(ctx, f, r)
 		if err != nil {
 			p.err = err
 			return
@@ -108,19 +124,10 @@ func (z *Zero) usePreload(ctx context.Context, r *Request) (*Response, error, bo
 		r.Header.Get("Range") != "" || r.Header.Get("Cache-Control") != "" {
 		return nil, nil, false
 	}
-	z.preloads.mu.Lock()
-	if len(z.preloads.m) == 0 {
-		z.preloads.mu.Unlock()
-		return nil, nil, false
+	p := z.preloads.use(r)
+	if a := z.ahead.Load(); p == nil && a != nil {
+		p = a.use(r)
 	}
-	k := preloadKeyOf(r)
-	p := z.preloads.m[k]
-	if p != nil && !sameIntegrity(r.integrity, p.integrity) {
-		p = nil
-	} else {
-		delete(z.preloads.m, k)
-	}
-	z.preloads.mu.Unlock()
 	if p == nil {
 		return nil, nil, false
 	}
@@ -136,6 +143,22 @@ func (z *Zero) usePreload(ctx context.Context, r *Request) (*Response, error, bo
 	resp.Header = resp.Header.Clone()
 	resp.Body = io.NopCloser(bytes.NewReader(p.body))
 	return &resp, nil, true
+}
+
+// use takes what was preloaded for r (nil: nothing).
+func (ps *preloads) use(r *Request) *preloaded {
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	if len(ps.m) == 0 {
+		return nil
+	}
+	k := preloadKeyOf(r)
+	p := ps.m[k]
+	if p != nil && !sameIntegrity(r.integrity, p.integrity) {
+		return nil
+	}
+	delete(ps.m, k)
+	return p
 }
 
 // sameIntegrity says whether what was held to had will do for what's to

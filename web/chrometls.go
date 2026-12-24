@@ -100,6 +100,7 @@ func newChromeTransport(roots *x509.CertPool) *chromeTransport {
 		x := http.DefaultTransport.(*http.Transport).Clone()
 		x.Proxy = nil
 		x.TLSHandshakeTimeout = 30 * time.Second
+		keepIdle(x)
 		p := new(http.Protocols)
 		p.SetHTTP1(true)
 		x.Protocols = p
@@ -132,6 +133,7 @@ func newChromeTransport(roots *x509.CertPool) *chromeTransport {
 		return chromeDial(ctx, network, addr, h1only, roots)
 	}
 	t.plain = http.DefaultTransport.(*http.Transport).Clone()
+	keepIdle(t.plain)
 	t.plain.TLSClientConfig = &tls.Config{RootCAs: roots}
 	return t
 }
@@ -155,14 +157,14 @@ func (t *chromeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	t.mu.Unlock()
 	if h1 {
-		resp, err := t.h1.RoundTrip(req)
+		resp, err := t.h1.RoundTrip(withoutPriority(req))
 		if !errors.Is(err, errChoseH2) {
 			return resp, err
 		}
 	}
 	resp, err := t.h2.RoundTrip(req)
 	if errors.Is(err, errChoseH1) {
-		return t.h1.RoundTrip(req)
+		return t.h1.RoundTrip(withoutPriority(req))
 	}
 	return resp, err
 }

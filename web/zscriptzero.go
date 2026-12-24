@@ -37,7 +37,9 @@ type zscript struct {
 	memStores  map[string]*webStorage
 	js         *scriptEnv // the shown document's (UI thread)
 	// jsLive is js, for stopping its task from another goroutine.
-	jsLive      atomic.Pointer[scriptEnv]
+	jsLive atomic.Pointer[scriptEnv]
+	// ahead is what the preload scan found of the page being loaded.
+	ahead       atomic.Pointer[preloads]
 	scriptStart time.Time
 	// rects are the page's boxes, for scripts asking (rectsOf the page
 	// they're of).
@@ -224,7 +226,7 @@ func (z *Zero) scriptSheets(d *zeroDoc) {
 	}
 	e.sheetsDirty = false
 	defer e.spend(&e.cost.sheets, time.Now())
-	d.sheets.prefetch(d.dom, d.base)
+	d.sheets.prefetch(d.dom, d.base, z.env(z.viewW, z.viewH, z.dark))
 	d.styler = z.newStyler(d, z.viewW, z.viewH, z.dark, d.sheets.arrived().get)
 	if m := d.motion; m != nil {
 		was := m.quiet

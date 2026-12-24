@@ -116,6 +116,7 @@ type Request struct {
 	blocking bool
 	rec      *resource
 	preload  bool // it's a preload: not to be answered by one
+	prio     priority
 }
 
 // Response is what a fetch got. Close its Body.
@@ -347,12 +348,20 @@ func goTransport(roots *x509.CertPool) http.RoundTripper {
 // pinged, and given up if it doesn't answer, rather than requests waiting
 // on it; TLS handshakes may be slow.
 func healthy(t *http.Transport) {
+	keepIdle(t)
 	t.TLSHandshakeTimeout = 30 * time.Second
 	if t.HTTP2 == nil {
 		t.HTTP2 = &http.HTTP2Config{}
 	}
 	t.HTTP2.SendPingTimeout = 15 * time.Second
 	t.HTTP2.PingTimeout = 15 * time.Second
+}
+
+// keepIdle has t keep as many connections to a host open as it makes:
+// Go's two would have it make the others again for each burst of
+// requests.
+func keepIdle(t *http.Transport) {
+	t.MaxIdleConns, t.MaxIdleConnsPerHost = 256, h1PerHost
 }
 
 // checkRedirect stops after ten redirects, as browsers about do.
@@ -369,76 +378,9 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 // the server's limit, opening another connection past it).
 const h2PerHost = 128
 
-// hostGate is a host's turns: how many requests are out, and whether it
-// speaks HTTP/2. wake is closed (and made again) when a turn comes free
-// or the limit rises, so those waiting look again.
-type hostGate struct {
-	busy int
-	h2   bool
-	wake chan struct{}
-}
-
-// gate is host's (f.mu held).
-func (f *NetFetcher) gate(host string) *hostGate {
-	if f.hosts == nil {
-		f.hosts = map[string]*hostGate{}
-	}
-	g := f.hosts[host]
-	if g == nil {
-		g = &hostGate{wake: make(chan struct{})}
-		f.hosts[host] = g
-	}
-	return g
-}
-
-// slot waits for a turn at host; release gives it back.
-func (f *NetFetcher) slot(ctx context.Context, host string) (release func(), err error) {
-	n := f.PerHost
-	if n <= 0 {
-		n = 6
-	}
-	for {
-		f.mu.Lock()
-		g := f.gate(host)
-		limit := n
-		if g.h2 {
-			limit = max(n, h2PerHost)
-		}
-		if g.busy < limit {
-			g.busy++
-			f.mu.Unlock()
-			var once sync.Once
-			return func() {
-				once.Do(func() {
-					f.mu.Lock()
-					g.busy--
-					close(g.wake)
-					g.wake = make(chan struct{})
-					f.mu.Unlock()
-				})
-			}, nil
-		}
-		wake := g.wake
-		f.mu.Unlock()
-		select {
-		case <-wake:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}
-}
-
-// spokeH2 notes that host answered over HTTP/2: more requests may go to
-// it at once, those waiting too.
-func (f *NetFetcher) spokeH2(host string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if g := f.gate(host); !g.h2 {
-		g.h2 = true
-		close(g.wake)
-		g.wake = make(chan struct{})
-	}
-}
+// h1PerHost is how many go to it at once otherwise, a connection each
+// (as in browsers).
+const h1PerHost = 6
 
 // Fetch gets r.URL.
 func (f *NetFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
@@ -592,7 +534,7 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 		c = &cc
 	}
 	host := canonicalHost(r.URL.Host)
-	release, err := f.slot(ctx, host)
+	release, err := f.slot(ctx, host, r.urgency())
 	if err != nil {
 		return nil, failed(err)
 	}

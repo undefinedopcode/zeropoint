@@ -47,7 +47,7 @@ type pageThread struct {
 	// (the window painting meanwhile, for something else, doesn't bring
 	// it on).
 	ticking bool
-	crashes int // panics since a frame was last recorded (the page's goroutine's)
+	crashes int        // panics since a frame was last recorded (the page's goroutine's)
 	told    told       // (the page's goroutine's)
 	verify  *pageFrame // what verifyFrame records into
 	// What the window is told (Update), handed over at each commit.

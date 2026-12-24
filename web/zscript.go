@@ -1091,6 +1091,7 @@ type scriptSource struct {
 	muted           bool // another origin's, without CORS: its errors aren't the page's to read
 	blocks          bool // the parser waits for it, in the head
 	fetchOpts
+	prio priority
 }
 
 // Kinds of <script>.
@@ -1160,10 +1161,12 @@ func (e *scriptEnv) startScripts() {
 	var list []*scriptSource
 	e.csp = append([]*cspPolicy(nil), e.d.csp...)
 	e.headerHints()
+	seenImg := false
 	e.d.dom.Root.Walk(func(n *dom.Node) bool {
 		if n.Is(atom.Template) {
 			return false
 		}
+		seenImg = seenImg || n.Is(atom.Img)
 		e.cspMeta(n)
 		if governsStyle(e.csp) && n.Type == dom.ElementNode {
 			for _, c := range checkStyles(e.csp, n, e.d.url, e.fontBase()) {
@@ -1225,6 +1228,7 @@ func (e *scriptEnv) startScripts() {
 				s.later = n.HasAttr("defer") || s.async
 				n.Started = true // (its fetch, wherever it's moved)
 				s.blocks = !s.later && n.Parent != nil && n.Parent.Is(atom.Head)
+				s.prio = scriptPriority(s.later, seenImg, n.Attr("fetchpriority"))
 				go e.fetchScript(s)
 			} else {
 				s.src = n.TextContent()
@@ -1287,7 +1291,7 @@ func (e *scriptEnv) fetchScript(s *scriptSource) {
 		s.err = err
 		return
 	}
-	req := &Request{URL: u, Referrer: e.d.url, ReferrerPolicy: s.policy, Dest: "script", blocking: s.blocks, integrity: s.integrity, Header: http.Header{"Accept": {"*/*"}}}
+	req := &Request{URL: u, Referrer: e.d.url, ReferrerPolicy: s.policy, Dest: "script", blocking: s.blocks, prio: s.prio, integrity: s.integrity, Header: http.Header{"Accept": {"*/*"}}}
 	page := origin(e.d.url)
 	foreign := u.Scheme != "data" && u.Scheme != "blob" && origin(u) != page
 	if s.cors {
@@ -1432,7 +1436,7 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 			return true
 		}
 		if src := strings.TrimSpace(x.Attr("src")); src != "" {
-			s := &scriptSource{n: x, fetchOpts: scriptOpts(x), url: e.resolve(src), done: make(chan struct{})}
+			s := &scriptSource{n: x, fetchOpts: scriptOpts(x), url: e.resolve(src), done: make(chan struct{}), prio: scriptPriority(true, false, x.Attr("fetchpriority"))}
 			e.scriptsComing++
 			go func() {
 				e.fetchScript(s)

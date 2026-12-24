@@ -21,6 +21,7 @@ import (
 	"golang.org/x/net/html/atom"
 
 	zp "github.com/undefinedopcode/zeropoint"
+	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 )
@@ -54,6 +55,7 @@ type sheetLoader struct {
 	quirks bool         // the document's in quirks mode (see styleType)
 	sheets map[string]*sheetFetch
 	from   *sheetLoader // what fetches the sheets that haven't come (arrived's)
+	ahead  *preloads    // what the preload scan's asked for
 	late   bool         // one was given up on: apply it when it comes
 	srcdoc bool         // the page is an iframe's srcdoc: never in quirks mode
 }
@@ -65,7 +67,7 @@ type sheetFetch struct {
 }
 
 func newSheetLoader(ctx context.Context, f Fetcher, ref *url.URL, wait time.Duration) *sheetLoader {
-	return &sheetLoader{ctx: ctx, fetch: f, ref: ref, deadline: time.Now().Add(wait), sheets: map[string]*sheetFetch{}}
+	return &sheetLoader{ctx: ctx, fetch: f, ref: ref, deadline: time.Now().Add(wait), sheets: map[string]*sheetFetch{}, ahead: &preloads{}}
 }
 
 // start begins fetching a sheet (once) a link asks for.
@@ -74,13 +76,18 @@ func (l *sheetLoader) start(u string) *sheetFetch { return l.startBy(u, "link", 
 // startBy is start for by, a link or a sheet's import ("css"): blocking,
 // one the parser met, which the page waits for.
 func (l *sheetLoader) startBy(u, by string, blocking bool) *sheetFetch {
+	return l.startAs(u, by, blocking, prioAuto)
+}
+
+// startAs is startBy with the request's priority.
+func (l *sheetLoader) startAs(u, by string, blocking bool, prio priority) *sheetFetch {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if f, ok := l.sheets[u]; ok {
 		return f
 	}
 	if l.from != nil {
-		f := l.from.startBy(u, by, blocking)
+		f := l.from.startAs(u, by, blocking, prio)
 		l.sheets[u] = f
 		return f
 	}
@@ -107,7 +114,7 @@ func (l *sheetLoader) startBy(u, by string, blocking bool) *sheetFetch {
 		// loaded, and sheets scripts add come after.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(l.ctx), loadLimit)
 		defer cancel()
-		r, err := l.fetch.Fetch(ctx, &Request{URL: pu, Referrer: l.ref, Dest: "style", by: by, blocking: blocking, Header: http.Header{"Accept": {"text/css,*/*;q=0.1"}}})
+		r, err := l.fetch.Fetch(ctx, &Request{URL: pu, Referrer: l.ref, Dest: "style", by: by, blocking: blocking, prio: prio, Header: http.Header{"Accept": {"text/css,*/*;q=0.1"}}})
 		if err != nil {
 			f.err = err
 			return
@@ -233,19 +240,21 @@ func (l *sheetLoader) has(u string) (string, bool) {
 }
 
 // prefetch starts fetching the document's linked sheets, all at once.
-func (l *sheetLoader) prefetch(doc *dom.Document, base *url.URL) {
+func (l *sheetLoader) prefetch(doc *dom.Document, base *url.URL, env css.Env) {
 	l.mu.Lock()
 	l.quirks = doc.Quirks
 	l.mu.Unlock()
 	if base == nil {
 		return
 	}
+	down := false
 	doc.Root.WalkShadow(func(n *dom.Node) bool {
+		down = down || n.Is(atom.Img)
 		if n.Is(atom.Link) {
 			rels := strings.Fields(strings.ToLower(n.Attr("rel")))
 			if has(rels, "stylesheet") && !has(rels, "alternate") && !n.HasAttr("disabled") && !doc.Refused(n, false, n.Attr("href")) {
 				if u, err := base.Parse(strings.TrimSpace(n.Attr("href"))); err == nil && n.Attr("href") != "" {
-					l.startBy(u.String(), "link", true)
+					l.startAs(u.String(), "link", true, l.sheetPriority(n.Attr("media"), n.Attr("fetchpriority"), down, env))
 				}
 			}
 		}
@@ -435,6 +444,7 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 				return false
 			}
 			z.doc = d
+			z.ahead.Store(sheets.ahead)
 			z.pdfsDone()
 			if final {
 				z.mark("page whole")
@@ -613,7 +623,12 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 	z.notify()
 	z.mu.Unlock()
 
-	// Read in the background; show what's come if it's slow.
+	// Read in the background, asking for what it needs as it's seen; show
+	// what's come if it's slow.
+	var scan *pageScan
+	if html {
+		scan = z.newPageScan(ctx, r.URL, z.scanEnv(w, h, dark), r.Charset, sheets)
+	}
 	most := MaxBody
 	if isPDF(r.ContentType) {
 		most = maxPDF
@@ -633,8 +648,12 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 			n, err := cur.Read(chunk)
 			mu.Lock()
 			buf.Write(chunk[:n])
+			all := buf.Bytes() // (only this goroutine adds to it)
 			big := buf.Len() >= most
 			mu.Unlock()
+			if scan != nil && n > 0 {
+				scan.scan(all)
+			}
 			if big {
 				err = io.EOF
 			}
