@@ -11,7 +11,9 @@ import (
 // gles's, into the GL context the platform made current; or, on macOS,
 // Metal's, into the surface the platform gives (surfaceRenderer).
 type gpuRenderer interface {
-	Draw(l *render.List, atlas *render.Atlas, w, h int)
+	// SyncAtlas uploads what's new in the glyph atlas, for Draw.
+	SyncAtlas(atlas *render.Atlas)
+	Draw(l *render.List, w, h int)
 	Finish()
 	ReadPixels(x, y, w, h, bufH int) []byte
 }
@@ -42,8 +44,9 @@ func (a *App) draw(native any, l *render.List, w, h int) error {
 		sr.SetSurface(s)
 	}
 	a.text.Lock() // (a web page's thread may be drawing glyphs into it)
-	a.renderer.Draw(l, &a.text.Atlas, w, h)
-	a.text.Unlock()
+	a.renderer.SyncAtlas(&a.text.Atlas)
+	a.text.Unlock() // (only for that: a page needn't wait for the drawing)
+	a.renderer.Draw(l, w, h)
 	return nil
 }
 

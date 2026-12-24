@@ -33,8 +33,10 @@ func (n *node) syncContextMenu(e *El) {
 		n.ctxOpen, n.ctxEl = false, nil
 		return
 	}
-	if n.ctxOpen {
-		n.ctxEl = e.ctxMenu()
+	// (A page's menu is as it was when it opened: asking the page takes
+	// a while if it's busy.)
+	if n.ctxOpen && (e.web == nil || n.ctxEl == nil || n.ctxNew) {
+		n.ctxEl, n.ctxNew = e.ctxMenu(), false
 	}
 	if n.ctxEl != nil {
 		e.PopoverAt(n.ctxOpen, n.ctxX, n.ctxY, n.ctxEl)
@@ -75,7 +77,7 @@ func (w *Window) openContext(n *node, pointer bool) bool {
 // keyboard in it.
 func (w *Window) showMenu(h *node, atPointer, focus bool) {
 	sc := w.scale
-	h.ctxOpen, h.ctxFocus = true, focus
+	h.ctxOpen, h.ctxFocus, h.ctxNew = true, focus, true
 	h.ctxX, h.ctxY = 0, h.abs.H/sc
 	if atPointer {
 		h.ctxX, h.ctxY = (w.ptrX*sc-h.abs.X)/sc, (w.ptrY*sc-h.abs.Y)/sc

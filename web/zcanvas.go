@@ -33,6 +33,9 @@ type canvasEl struct {
 	ctx *canvas2d.Context
 	obj *js.Object    // its context's object (nil: none yet)
 	img *zp.ImageData // what paint shows
+	// copies: the page's on its own thread, so img is of copies of bmp.
+	copies bool
+	shown  frameCopies
 	// tainted: a cross-origin image was drawn on it; its pixels can't be
 	// read.
 	tainted  bool
@@ -63,7 +66,7 @@ func (e *scriptEnv) canvas(n *dom.Node, make bool) *canvasEl {
 		e.canvases, e.canvasURLs = map[*dom.Node]*canvasEl{}, map[string]*canvasEl{}
 	}
 	w, h := layout.CanvasSize(n)
-	ce := &canvasEl{n: n, bmp: canvas2d.NewBitmap(w, h)}
+	ce := &canvasEl{n: n, bmp: canvas2d.NewBitmap(w, h), copies: e.z != nil && e.z.top().th != nil}
 	e.canvases[n] = ce
 	e.canvasURLs[layout.CanvasURL(n)] = ce
 	return ce
@@ -132,20 +135,67 @@ func (ce *canvasEl) pixels() *zp.ImageData {
 	if b.W == 0 || b.H == 0 {
 		return nil
 	}
+	all := image.Rect(0, 0, b.W, b.H)
+	dirty := b.Dirty
 	if ce.img == nil {
-		ce.img = &zp.ImageData{}
-		ce.img.UpdateRGBA(b.W, b.H, b.Pix, nil)
-		b.Dirty = image.Rectangle{}
+		ce.img, dirty = &zp.ImageData{}, all
+	} else if w, h := ce.img.Size(); w != b.W || h != b.H {
+		dirty = all
+	}
+	if dirty.Empty() {
 		return ce.img
 	}
-	if w, h := ce.img.Size(); w != b.W || h != b.H {
-		ce.img.UpdateRGBA(b.W, b.H, b.Pix, nil)
-		b.Dirty = image.Rectangle{}
-	} else if !b.Dirty.Empty() {
-		ce.img.UpdateRGBA(b.W, b.H, b.Pix, []image.Rectangle{b.Dirty})
-		b.Dirty = image.Rectangle{}
+	b.Dirty = image.Rectangle{}
+	pix := b.Pix
+	if ce.copies {
+		pix = ce.shown.copy(b.Pix, b.W, b.H, dirty)
+	}
+	if dirty == all {
+		ce.img.UpdateRGBA(b.W, b.H, pix, nil)
+	} else {
+		ce.img.UpdateRGBA(b.W, b.H, pix, []image.Rectangle{dirty})
 	}
 	return ce.img
+}
+
+// frameCopies are copies of a canvas's pixels for the window to draw
+// while a script, on the page's thread, draws the next. Three take turns:
+// the window may be drawing the last, or the one before if the page
+// recorded another while it drew.
+type frameCopies struct {
+	w, h int
+	next int
+	bufs [3]struct {
+		pix   []byte
+		stale image.Rectangle // what's changed since it was last filled
+	}
+}
+
+// copy is the next copy, made as pix is (w×h, RGBA), changed in dirty
+// since the last call.
+func (f *frameCopies) copy(pix []byte, w, h int, dirty image.Rectangle) []byte {
+	all := image.Rect(0, 0, w, h)
+	if f.w != w || f.h != h {
+		*f = frameCopies{w: w, h: h}
+	}
+	for i := range f.bufs {
+		f.bufs[i].stale = f.bufs[i].stale.Union(dirty)
+	}
+	b := &f.bufs[f.next]
+	f.next = (f.next + 1) % len(f.bufs)
+	if b.pix == nil {
+		b.pix, b.stale = make([]byte, 4*w*h), all
+	}
+	if r := b.stale.Intersect(all); r == all {
+		copy(b.pix, pix)
+	} else {
+		for y := r.Min.Y; y < r.Max.Y; y++ {
+			i, j := 4*(y*w+r.Min.X), 4*(y*w+r.Max.X)
+			copy(b.pix[i:j], pix[i:j])
+		}
+	}
+	b.stale = image.Rectangle{}
+	return b.pix
 }
 
 // canvasImage is the canvas shown under u, if a script has drawn on it.

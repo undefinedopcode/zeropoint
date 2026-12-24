@@ -34,20 +34,21 @@ const (
 
 // Renderer draws render.Lists into a CAMetalLayer (SetSurface).
 type Renderer struct {
-	over    *behind // what the image being drawn mixes its colours with (nil: nothing)
-	r       *C.mr
-	layer   unsafe.Pointer
-	drawing bool // a frame's begun (Draw got a drawable)
-	inst    []float32
-	targets []*rtarget
-	kept    map[uint64]keptTex
-	frame   int
-	atlas   unsafe.Pointer
-	atlasW  int
-	atlasH  int
-	images  map[uint64]*imageTex
-	white   unsafe.Pointer // 1 x 1 opaque white: what punches draw
-	img     [20]float32
+	over          *behind // what the image being drawn mixes its colours with (nil: nothing)
+	r             *C.mr
+	layer         unsafe.Pointer
+	drawing       bool // a frame's begun (Draw got a drawable)
+	inst          []float32
+	targets       []*rtarget
+	kept          map[uint64]keptTex
+	frame         int
+	atlas         unsafe.Pointer
+	atlasW        int
+	atlasSubpixel bool
+	atlasH        int
+	images        map[uint64]*imageTex
+	white         unsafe.Pointer // 1 x 1 opaque white: what punches draw
+	img           [20]float32
 }
 
 // New compiles the shaders for the system's Metal device.
@@ -196,10 +197,12 @@ func (r *Renderer) dropImages() {
 	}
 }
 
-func (r *Renderer) syncAtlas(a *render.Atlas) {
+// SyncAtlas uploads what's changed in the glyph atlas since the last.
+func (r *Renderer) SyncAtlas(a *render.Atlas) {
 	if a == nil || len(a.Pix) == 0 {
 		return
 	}
+	r.atlasSubpixel = a.Subpixel
 	if r.atlas == nil || r.atlasW != a.W || r.atlasH != a.H {
 		if r.atlas != nil {
 			C.mr_release(r.atlas)
@@ -430,7 +433,7 @@ func (r *Renderer) Present() {
 }
 
 // Draw clears the w x h surface to transparent and draws l.
-func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
+func (r *Renderer) Draw(l *render.List, w, h int) {
 	r.frame++
 	defer r.trim()
 	defer r.dropImages()
@@ -439,7 +442,6 @@ func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 	if !r.drawing {
 		return
 	}
-	r.syncAtlas(atlas)
 	l.Merge()
 
 	q := r.inst[:0] // quads, then shadows, then glyphs
@@ -503,7 +505,7 @@ func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 		C.mr_upload(r.r, unsafe.Pointer(&q[0]), C.long(len(q)*4))
 	}
 
-	subpixel := atlas != nil && atlas.Subpixel
+	subpixel := r.atlasSubpixel
 	stack := []target{{w: w, h: h}}
 	for _, b := range l.Batches {
 		cur := stack[len(stack)-1]

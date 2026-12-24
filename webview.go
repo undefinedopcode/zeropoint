@@ -96,6 +96,19 @@ type WebPlacement struct {
 	WindowW, WindowH               int
 }
 
+// WebAsync is content that runs on a thread of its own: input's passed
+// on to it, and it wakes the window (Notify) if that changes anything,
+// so the window needn't paint again what it's showing.
+type WebAsync interface{ Async() bool }
+
+// inputDirty notes that content was given input, which may have changed
+// its picture.
+func (w *Window) inputDirty(c WebContent) {
+	if a, ok := c.(WebAsync); !ok || !a.Async() {
+		w.dirty = true
+	}
+}
+
 // WebPlaced is a WebContent told where it is: the toolkit calls Place
 // (on the UI thread) when the placement changes.
 type WebPlaced interface {
@@ -764,7 +777,7 @@ func (w *Window) webHover() {
 		ws.over = true
 		w.webOver = t
 		ws.content.Pointer(w.webPointer(t, WebMove, ButtonLeft, false))
-		w.dirty = true
+		w.inputDirty(ws.content)
 	}
 }
 
@@ -825,6 +838,6 @@ func (w *Window) webKey(k Key, text string, mods Mods, pressed, repeat bool) boo
 	if !ws.content.Key(ev) {
 		return false
 	}
-	w.dirty = true
+	w.inputDirty(ws.content)
 	return true
 }

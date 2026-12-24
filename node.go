@@ -102,6 +102,7 @@ type node struct {
 	ctxX, ctxY        float32
 	ctxEl             *El
 	ctxClosed         time.Time
+	ctxNew            bool       // opened since ctxEl was built
 	comboOpen         bool       // a Combobox's suggestions are showing
 	tblTop, tblView   float32    // a DataTable's body: scrolled to, and its height (logical), as painted
 	tblFrom, tblTo    int        // and the rows built

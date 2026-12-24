@@ -385,7 +385,7 @@ func (w *Window) dragMove() {
 	case dragWeb:
 		if ws := d.node.web; ws != nil {
 			ws.content.Pointer(w.webPointer(d.node, WebMove, d.button, true))
-			w.dirty = true
+			w.inputDirty(ws.content)
 		}
 	case dragDivider:
 		split := d.parent
@@ -899,7 +899,7 @@ func (w *Window) scroll(e platform.PointerEvent) {
 			if e.Source == platform.SourceFinger {
 				w.fling.add(n, scrollSample{e.Time, dx, dy})
 			}
-			w.dirty = true
+			w.inputDirty(n.el.web)
 			return
 		}
 		if e := n.edit; n.el.role == roleInput && e.multiline && n.block != nil {

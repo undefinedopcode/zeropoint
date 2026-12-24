@@ -369,6 +369,7 @@ type Renderer struct {
 	atlasTex            C.GLuint
 	channelLoc          C.GLint
 	atlasW, atlasH      int
+	atlasSubpixel       bool
 	atlasGen            int
 	images              map[uint64]*imageTex
 	// noBlur: a software rasterizer, too slow to blur backdrops at a
@@ -545,10 +546,12 @@ func clipVec(c render.Clip) []float32 {
 	return []float32{c.Rect.X, c.Rect.Y, c.Rect.W, c.Rect.H}
 }
 
-func (r *Renderer) syncAtlas(a *render.Atlas) {
+// SyncAtlas uploads what's changed in the glyph atlas since the last.
+func (r *Renderer) SyncAtlas(a *render.Atlas) {
 	if a == nil {
 		return
 	}
+	r.atlasSubpixel = a.Subpixel
 	if r.atlasTex == 0 || r.atlasW != a.W || r.atlasH != a.H {
 		if r.atlasTex != 0 {
 			C.glDeleteTextures(1, &r.atlasTex)
@@ -843,8 +846,7 @@ func (r *Renderer) custom(cur target, c render.Custom) {
 }
 
 // Draw clears the w x h framebuffer to transparent and draws l.
-func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
-	r.syncAtlas(atlas)
+func (r *Renderer) Draw(l *render.List, w, h int) {
 	l.Merge()
 
 	q := r.quad.data[:0]
@@ -923,7 +925,7 @@ func (r *Renderer) Draw(l *render.List, atlas *render.Atlas, w, h int) {
 	if r.atlasTex != 0 {
 		C.gp_bind_atlas(r.glyph.prog, r.atlasTex)
 	}
-	subpixel := atlas != nil && atlas.Subpixel
+	subpixel := r.atlasSubpixel
 	stack := []target{{w: w, h: h}}
 	for _, b := range l.Batches {
 		cur := stack[len(stack)-1]
