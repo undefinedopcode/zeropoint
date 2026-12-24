@@ -63,3 +63,8 @@ require (
 	github.com/wlynxg/anet v0.0.5 // indirect
 	golang.org/x/time v0.14.0 // indirect
 )
+
+// WebAssembly loops look whether to stop every 10,000 iterations, not each
+// one (see the fork's FORK.md). A module using this one needs the line too:
+// without it all works, but WebAssembly and PDFs are several times slower.
+replace github.com/tetratelabs/wazero => github.com/undefinedopcode/wazero v1.12.0-zp.2

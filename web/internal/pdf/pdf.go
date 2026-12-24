@@ -54,7 +54,10 @@ func start(cacheDir string) (pdfium.Pool, error) {
 	if engine != nil {
 		return engine, nil
 	}
-	cfg := wazero.NewRuntimeConfig().WithMemoryLimitPages(maxMemory).
+	// (WithCloseOnContextDone for its returns to Go from loops, not to stop
+	// them: a garbage collection has to wait for compiled code to return,
+	// and everything else waits for the collection)
+	cfg := wazero.NewRuntimeConfig().WithMemoryLimitPages(maxMemory).WithCloseOnContextDone(true).
 		WithCoreFeatures(api.CoreFeaturesV2 | experimental.CoreFeaturesExceptionHandling)
 	if cacheDir != "" {
 		if c, err := wazero.NewCompilationCacheWithDir(cacheDir); err == nil {
