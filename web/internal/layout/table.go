@@ -723,6 +723,7 @@ func widths(cols []colw, avail float32) []float32 {
 func (l *Layout) table(b *Box, w, ownH float32) float32 {
 	l.tables++
 	defer func() { l.tables-- }()
+	b.unlayParts()
 	tg := tableGrid(b)
 	hs, vs := spacing(b)
 	hz := b.B[1] + b.B[3] + b.P[1] + b.P[3]
@@ -1039,6 +1040,8 @@ func valign(c *Box) string {
 
 // shiftContent moves what's in a block down by dy.
 func shiftContent(b *Box, dy float32) {
+	b.unplace()
+	forget(b)
 	for _, ln := range b.Lines {
 		ln.Y += dy
 	}
@@ -1068,12 +1071,14 @@ func shiftContent(b *Box, dy float32) {
 func contentBottom(b *Box) float32 {
 	y := b.B[0] + b.P[0]
 	for _, ln := range b.Lines {
-		y = max(y, ln.Y+ln.H)
+		_, ly := b.lineAt(ln)
+		y = max(y, ly+ln.H)
 	}
 	for _, c := range b.Children {
 		if c.Kind == Block && !isAbs(c) {
 			// Its bottom margin, with what collapsed through it.
-			y = max(y, c.Y+c.H+max(c.M[2], c.bottom.v()))
+			_, cy := b.kidAt(c)
+			y = max(y, cy+c.H+max(c.M[2], c.bottom.v()))
 		}
 	}
 	return y

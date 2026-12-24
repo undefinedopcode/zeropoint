@@ -29,6 +29,8 @@ type Line struct {
 	// Forced marks a line that ends at a forced break (a new line kept,
 	// a <br>), not where its text wrapped.
 	Forced bool
+
+	rx, ry float32 // X and Y in the block, once it's placed
 }
 
 // FragKind is what a fragment shows.
@@ -69,6 +71,8 @@ type Frag struct {
 	RTL     bool
 	Ascent  float32 // text: its font's, and the decorations' metrics
 	Metrics text.Metrics
+
+	rx, ry, rb float32 // X, Y and Baseline on the line, once it's placed
 }
 
 // lm are a font's line metrics as browsers round them.
@@ -274,6 +278,7 @@ func (l *Layout) ifcOf(b *Box, self bool) *ifc {
 	it.findBreaks()
 	l.bidi(it)
 	b.ifc = it
+	l.ifcs = append(l.ifcs, b)
 	return it
 }
 

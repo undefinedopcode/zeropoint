@@ -1079,6 +1079,7 @@ func (st *Styler) walk(n *dom.Node, parent *Style, parentEl *Computed, force boo
 			st.OnStyle(n, old, c)
 		}
 		n.Style = c
+		n.MarkBox()
 		old = c
 	}
 	n.Dirty &^= dom.StyleDirty

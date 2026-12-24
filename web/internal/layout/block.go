@@ -44,8 +44,14 @@ type Layout struct {
 	// measuring > 0: laying out only to measure (in heightAt); what's
 	// laid out will be laid out again, so text's glyphs are left out.
 	measuring int
-	lms       map[*style.Style]lm
-	sizes     map[*Box]int
+	// laying: in Lay. whole > 0: laying out something that goes on to
+	// change what's deep in it (columns, clamped lines), so none of it's
+	// left as it was. ifcs are the boxes with one.
+	laying bool
+	whole  int
+	ifcs   []*Box
+	lms    map[*style.Style]lm
+	sizes  map[*Box]int
 	// buildLine's scratch.
 	lnBoxes   []lbox
 	lnPieces  []linePiece
@@ -135,6 +141,30 @@ type Page struct {
 	paints     int
 }
 
+// holdImages has one answer for an image until what it gives is called:
+// one loading meanwhile (on another goroutine) is laid out at the next
+// layout, and the signatures (Memo) are of what's laid out.
+func (l *Layout) holdImages() func() {
+	live := l.Images
+	if live == nil {
+		return func() {}
+	}
+	seen := map[string][3]int{}
+	l.Images = func(u string) (int, int, bool) {
+		a, ok := seen[u]
+		if !ok {
+			w, h, loaded := live(u)
+			a = [3]int{w, h, 0}
+			if loaded {
+				a[2] = 1
+			}
+			seen[u] = a
+		}
+		return a[0], a[1], a[2] == 1
+	}
+	return func() { l.Images = live }
+}
+
 // Run lays out root in a viewport w by h.
 func (l *Layout) Run(root *Box, w, h float32) *Page {
 	l.intrinsic = map[*Box][2]float32{}
@@ -144,25 +174,7 @@ func (l *Layout) Run(root *Box, w, h float32) *Page {
 	if root == nil {
 		return p
 	}
-	if live := l.Images; live != nil {
-		// One answer for an image the whole layout through: one loading
-		// meanwhile (on another goroutine) is laid out at the next, and
-		// the signatures (Memo) are of what's laid out.
-		seen := map[string][3]int{}
-		l.Images = func(u string) (int, int, bool) {
-			a, ok := seen[u]
-			if !ok {
-				w, h, loaded := live(u)
-				a = [3]int{w, h, 0}
-				if loaded {
-					a[2] = 1
-				}
-				seen[u] = a
-			}
-			return a[0], a[1], a[2] == 1
-		}
-		defer func() { l.Images = live }()
-	}
+	defer l.holdImages()()
 	l.vh = h
 	l.anchors, l.roots = nil, []*Box{root}
 	l.turned = false
@@ -173,6 +185,12 @@ func (l *Layout) Run(root *Box, w, h float32) *Page {
 		l.signed = true
 		defer func() { l.signed = false }()
 	}
+	defer func() {
+		for i, b := range l.ifcs {
+			b.ifc, l.ifcs[i] = nil, nil
+		}
+		l.ifcs = l.ifcs[:0]
+	}()
 	l.block(root, w, h, true, nil, 0, 0)
 	root.X, root.Y = root.M[3], root.M[0]
 	if p.RightOrigin() {
@@ -455,6 +473,12 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 		return
 	}
 	b.fullAt = nil // whatever it was laid out as before, it isn't now
+	key, keep := l.layKeyOf(b, cbW, cbH, root, fc, by)
+	if keep && l.recall(b, key) {
+		return
+	}
+	forget(b)
+	b.unlay()
 	b.cols = nil
 	edges(b, cbW)
 	s := b.Style
@@ -509,6 +533,12 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 		}
 	}
 
+	clamped := s.Clamped() && b.Replaced == nil && !isTable(b)
+	if clamped || ncols > 0 {
+		l.whole++
+		defer func() { l.whole-- }()
+	}
+
 	collapseTop := !isRoot && b.B[0] == 0 && b.P[0] == 0
 	collapseBottom := !isRoot && b.B[2] == 0 && b.P[2] == 0 && s.Height.IsAuto()
 
@@ -558,7 +588,7 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 	if ncols > 0 {
 		contentH = l.balance(b, contentH, ownH, ncols, lw, colGap)
 	}
-	if s.Clamped() && b.Replaced == nil && !isTable(b) {
+	if clamped {
 		contentH = l.lineClamp(b, contentH)
 	}
 	// A formatting context's root holds its floats.
@@ -605,6 +635,9 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 	}
 	l.placeMarker(b)
 	b.rel[0], b.rel[1] = relOffset(s, cbW, cbH)
+	if keep {
+		l.remember(b, key)
+	}
 }
 
 // ratioHeight is the content height a box w wide has by its
@@ -1112,7 +1145,8 @@ func (l *Layout) placeMarker(b *Box) {
 		if len(x.Lines) > 0 {
 			for _, fl := range x.Lines {
 				if !fl.Empty {
-					bx, base = ox+fl.X, oy+fl.Y+fl.Baseline
+					lx, ly := x.lineAt(fl)
+					bx, base = ox+lx, oy+ly+fl.Baseline
 					if rtl {
 						bx += fl.W
 					}
@@ -1122,8 +1156,10 @@ func (l *Layout) placeMarker(b *Box) {
 			return false
 		}
 		for _, c := range x.Children {
-			if c.Kind == Block && !outOfFlow(c) && find(c, ox+c.X, oy+c.Y) {
-				return true
+			if c.Kind == Block && !outOfFlow(c) {
+				if cx, cy := x.kidAt(c); find(c, ox+cx, oy+cy) {
+					return true
+				}
 			}
 		}
 		return false
@@ -1150,40 +1186,48 @@ func (l *Layout) placeMarker(b *Box) {
 // X, Y are relative to (ox, oy), and its lines' and children's to b.
 // Relatively positioned boxes move by their offsets; absolutely
 // positioned ones only note their static position (they're laid out
-// after).
+// after). What b holds may be placed already, from a layout before: then
+// it's moved from where that says it is in b, if b has moved.
 func place(b *Box, ox, oy float32) {
+	b.rx, b.ry = b.X, b.Y
 	b.X += ox + b.rel[0]
 	b.Y += oy + b.rel[1]
-	cbW := b.W - b.B[1] - b.B[3] - b.P[1] - b.P[3]
-	for _, ln := range b.Lines {
-		for i := range ln.Frags {
-			f := &ln.Frags[i]
-			var dx, dy float32
-			if f.Kind == FragAtomic {
-				dx, dy = inlineShift(f.Box.Parent, cbW)
-				f.Box.X, f.Box.Y = ln.X+f.X, ln.Y+f.Y
-				place(f.Box, b.X+dx, b.Y+dy)
-			} else {
-				dx, dy = inlineShift(f.Box, cbW)
-			}
-			f.X += ln.X + b.X + dx
-			f.Y += ln.Y + b.Y + dy
-			f.Baseline += ln.Y + b.Y + dy
-		}
-		ln.X += b.X
-		ln.Y += b.Y
+	again := b.placed
+	if again && b.px == b.X && b.py == b.Y {
+		return
 	}
-	if b.Marker != nil {
-		for _, ln := range b.Marker.Lines {
+	b.placed, b.px, b.py = true, b.X, b.Y
+	cbW := b.W - b.B[1] - b.B[3] - b.P[1] - b.P[3]
+	lines := func(ls []*Line, own bool) {
+		for _, ln := range ls {
+			if !again {
+				ln.rx, ln.ry = ln.X, ln.Y
+			}
 			for i := range ln.Frags {
 				f := &ln.Frags[i]
-				f.X += ln.X + b.X
-				f.Y += ln.Y + b.Y
-				f.Baseline += ln.Y + b.Y
+				if !again {
+					f.rx, f.ry, f.rb = f.X, f.Y, f.Baseline
+				}
+				var dx, dy float32
+				switch {
+				case !own: // (a marker's)
+				case f.Kind == FragAtomic:
+					dx, dy = inlineShift(f.Box.Parent, cbW)
+					f.Box.X, f.Box.Y = ln.rx+f.rx, ln.ry+f.ry
+					place(f.Box, b.X+dx, b.Y+dy)
+				default:
+					dx, dy = inlineShift(f.Box, cbW)
+				}
+				f.X = f.rx + (ln.rx + b.X + dx)
+				f.Y = f.ry + (ln.ry + b.Y + dy)
+				f.Baseline = f.rb + (ln.ry + b.Y + dy)
 			}
-			ln.X += b.X
-			ln.Y += b.Y
+			ln.X, ln.Y = ln.rx+b.X, ln.ry+b.Y
 		}
+	}
+	lines(b.Lines, true)
+	if b.Marker != nil {
+		lines(b.Marker.Lines, false)
 	}
 	var kids func(p *Box)
 	kids = func(p *Box) {
@@ -1192,6 +1236,9 @@ func place(b *Box, ox, oy float32) {
 			case isAbs(c):
 				c.sx, c.sy = b.X+c.staticX, b.Y+c.staticY
 			case c.Kind == Block:
+				if again {
+					c.X, c.Y = c.rx, c.ry
+				}
 				place(c, b.X, b.Y)
 			case c.Kind == Inline:
 				kids(c)

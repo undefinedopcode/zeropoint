@@ -48,6 +48,9 @@ func (l *Layout) prepVertical(b *Box, in bool) {
 	if !in && b.Node != nil && b.Node.Is(atom.Html) && b.Parent == nil {
 		principal(b)
 	}
+	if l.laying && !in && b.sig != 0 {
+		return // (kept: nothing in it's turned)
+	}
 	if !in && len(b.Children) == 1 && b.Children[0].vwrap && (b.Style == nil || turn(b.Style.WritingMode) == 0) {
 		unwrapVertical(b) // (no longer vertical)
 	}

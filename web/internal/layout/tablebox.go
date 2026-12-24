@@ -81,7 +81,7 @@ func tableFixup(b *Box) {
 		wrapRuns(b, func(c *Box) bool {
 			ck := dk(c)
 			return c.Kind == Block && (isRowGroup(ck) || ck == style.DisplayTableRow || ck == style.DisplayTableCaption || isColumn(ck)) ||
-				outOfFlow(c) && c.Kind == Block
+				isAbs(c) // (a float's no part of a table: it's in a cell made for it)
 		}, style.DisplayTableRow, true)
 	case isRowGroup(k):
 		wrapRuns(b, func(c *Box) bool {

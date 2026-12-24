@@ -41,6 +41,13 @@ type Memo struct {
 	// Check measures again whatever it finds, and says where that
 	// differs (ZEROPOINT_LAYOUT_CHECK=1 sets it).
 	Check bool
+
+	// The boxes kept (keep.go): those of era, as of the round'th Lay;
+	// watched are the replaced ones that can change unmarked, olds those
+	// it did without.
+	era           *era
+	round, reused int
+	watched, olds []*Box
 }
 
 type memoKey struct {
@@ -57,6 +64,7 @@ func (m *Memo) Reset() {
 		m.heights, m.oldHeights, m.widths, m.oldWidths, m.tree, m.oldTree = nil, nil, nil, nil, nil, nil
 		m.styles, m.oldStyles = nil, nil
 		m.lines, m.oldLines = nil, nil
+		m.era, m.watched = nil, nil
 	}
 }
 
@@ -224,6 +232,9 @@ var layoutAttrs = map[string]bool{"alt": true, "cols": true, "rows": true, "size
 // parent's style's: an anonymous wrapper's style is made afresh each
 // time the tree is, from its parent's.
 func (l *Layout) sign(b *Box, parentStyle uint64) uint64 {
+	if l.laying && b.sig != 0 && !l.turned {
+		return b.sig // (kept)
+	}
 	var st uint64
 	if b.Anonymous && b.Pseudo == "" && b.Kind != Text && b.Style != nil {
 		st = mix(mix(parentStyle, 0xa), uint64(b.Style.Display.Kind)+1)
@@ -263,6 +274,10 @@ func (l *Layout) sign(b *Box, parentStyle uint64) uint64 {
 		h = mix(h, l.sign(c, st))
 	}
 	h = mix(h, uint64(len(b.Children)))
+	b.about()
+	if b.made != nil && b.Replaced != nil {
+		b.made.images = l.imageSizes(b)
+	}
 	b.sig = h
 	return h
 }

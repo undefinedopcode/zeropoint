@@ -10,7 +10,18 @@ func (l *Layout) preferred(b *Box) (mn, mx float32) {
 		return v[0], v[1]
 	}
 	if l.signed && !isSubgrid(b) {
-		if v, ok := l.Memo.width(b.sig); ok {
+		if r := b.kept; r != nil && r.prefOK && !b.tabs && !l.turned {
+			l.intrinsic[b] = r.pref
+			return r.pref[0], r.pref[1]
+		}
+		sig := tableCtx(b, b.sig)
+		defer func() {
+			if b.kept == nil {
+				b.kept = &kept{}
+			}
+			b.kept.pref, b.kept.prefOK = [2]float32{mn, mx}, true
+		}()
+		if v, ok := l.Memo.width(sig); ok {
 			if l.Memo.Check {
 				if mn, mx := l.measurePreferred(b); abs32(mn-v[0]) > 0.01 || abs32(mx-v[1]) > 0.01 {
 					mismatch("widths", b, v, [2]float32{mn, mx})
@@ -20,7 +31,7 @@ func (l *Layout) preferred(b *Box) (mn, mx float32) {
 			return v[0], v[1]
 		}
 		mn, mx = l.measurePreferred(b)
-		l.Memo.widths[b.sig] = [2]float32{mn, mx}
+		l.Memo.widths[sig] = [2]float32{mn, mx}
 		return mn, mx
 	}
 	return l.measurePreferred(b)
@@ -28,6 +39,7 @@ func (l *Layout) preferred(b *Box) (mn, mx float32) {
 
 // measurePreferred is preferred's measuring.
 func (l *Layout) measurePreferred(b *Box) (mn, mx float32) {
+	forget(b) // (measuring sets the edges of what's in it)
 	if b.Style != nil && b.Style.AspectRatio > 0 && b.Replaced == nil {
 		// By its height, if it says.
 		edges(b, 0)

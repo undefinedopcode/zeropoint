@@ -170,6 +170,17 @@ be on in the tests, and stay.
 
 On the test page, the target is under 3 ms for the first three rows.
 
+**Done 2026-12-24** (`web/internal/layout/keep.go`). An element nothing
+marked has the box it had, with all that's in it; a box asked for the same
+layout again returns at once; and what hasn't moved isn't placed again. A box
+keeps its positions relative to its parent beside those in the document, so
+this didn't have to wait for step 2. Changing one paragraph of a page of 900
+results went from 70 ms to 2.4. Pages with vertical writing modes are still
+made afresh. `ZEROPOINT_LAYOUT_CHECK=1` and `TestKeptBoxes` compare every box
+with a layout from nothing. What's still as big as the page: `Run`'s walks
+for how far the content reaches, and what painting and scripts look up by box
+or element, made again for each layout.
+
 ### Step 5: retained painting (large)
 
 1. Keep each stacking context's piece of the display list, and record only

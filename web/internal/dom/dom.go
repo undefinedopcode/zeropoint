@@ -61,6 +61,10 @@ const (
 	LayoutDirty
 	// ChildLayoutDirty: something below has LayoutDirty.
 	ChildLayoutDirty
+	// BoxDirty: the node's box, or one below it, isn't what the node and
+	// its style would make now (layout keeps the others from one layout
+	// to the next). What has it has it on all its ancestors.
+	BoxDirty
 )
 
 // Node is a node in a document.
@@ -760,18 +764,38 @@ func (n *Node) TextContent() string {
 // MarkStyle marks n's style (and, with subtree, everything under it) for
 // recomputing, and its ancestors as having work below.
 func (n *Node) MarkStyle(subtree bool) {
-	n.Dirty |= StyleDirty | LayoutDirty
+	n.Dirty |= StyleDirty | LayoutDirty | BoxDirty
 	if subtree {
 		// Shadow trees too (:host() rules), and slots (what they show).
 		n.WalkShadow(func(x *Node) bool {
-			x.Dirty |= StyleDirty | LayoutDirty
+			x.Dirty |= StyleDirty | LayoutDirty | BoxDirty
 			if x.FirstChild != nil || x.shadow != nil || isSlotEl(x) {
 				x.Dirty |= ChildStyleDirty | ChildLayoutDirty
 			}
 			return true
 		})
 	}
-	markUp(n, ChildStyleDirty|ChildLayoutDirty, 0)
+	markUp(n, ChildStyleDirty|ChildLayoutDirty, BoxDirty)
+}
+
+// MarkBox marks n's box for making again: its style's another, or
+// something else its box is made of.
+func (n *Node) MarkBox() {
+	n.Dirty |= BoxDirty
+	markUp(n, BoxDirty, 0)
+}
+
+// ClearBoxes clears the BoxDirty marks in and under n, telling f of each
+// node that had one.
+func (n *Node) ClearBoxes(f func(*Node)) {
+	n.WalkShadow(func(x *Node) bool {
+		if x.Dirty&BoxDirty == 0 {
+			return x.host != nil // (a shadow root isn't marked for what's in it)
+		}
+		x.Dirty &^= BoxDirty
+		f(x)
+		return true
+	})
 }
 
 // markUp marks n's ancestors with bits (and extra), stopping at one that
@@ -802,8 +826,8 @@ func markUp(n *Node, bits, extra Dirty) {
 
 // MarkLayout marks n's box for laying out again.
 func (n *Node) MarkLayout() {
-	n.Dirty |= LayoutDirty
-	markUp(n, ChildLayoutDirty, LayoutDirty)
+	n.Dirty |= LayoutDirty | BoxDirty
+	markUp(n, ChildLayoutDirty, LayoutDirty|BoxDirty)
 }
 
 // changed records a change to the tree at n: its own style and what

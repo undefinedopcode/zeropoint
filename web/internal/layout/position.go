@@ -193,27 +193,16 @@ func paddingBox(b *Box) (x, y, w, h float32) {
 // (the ones in them are laid out with them, then placed in turn).
 func (l *Layout) positioned(p *Page) {
 	var abs []*Box
-	// An atomic inline is both a child and in a line: once each (twice
-	// would be twice at each level it's nested in).
-	seen := map[*Box]bool{}
 	var walk func(b *Box)
 	walk = func(b *Box) {
-		if seen[b] {
-			return
+		if b.sig != 0 && !b.abs {
+			return // (none in it)
 		}
-		seen[b] = true
 		for _, c := range b.Children {
 			if isAbs(c) {
 				abs = append(abs, c)
 			}
 			walk(c)
-		}
-		for _, ln := range b.Lines {
-			for i := range ln.Frags {
-				if f := &ln.Frags[i]; f.Kind == FragAtomic {
-					walk(f.Box)
-				}
-			}
 		}
 	}
 	walk(p.Root)
@@ -229,6 +218,7 @@ func (l *Layout) positioned(p *Page) {
 // absolute lays out an absolutely positioned box in a containing block
 // (cx, cy, cw, ch), from its static position, and places it.
 func (l *Layout) absolute(b *Box, cx, cy, cw, ch float32) {
+	b.anchorStyle = nil
 	if p := b.Parent; p != nil && p.lines != nil && containingBlock(b) == p {
 		// (from its grid area, not the content box)
 		b.sx, b.sy, b.staticSpace = cx, cy, [2]float32{cw, ch}

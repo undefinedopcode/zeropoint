@@ -1144,8 +1144,7 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 	z.tl.span(z.forced("style"), "", t)
 	t = time.Now()
 	if z.page = settled; settled == nil {
-		root := layout.BuildWith(d.dom, d.resolveSrc, z.imageEnv(d), z.shownValue)
-		z.page = z.newLayout(d, ts).Run(root, w, h)
+		z.page = z.lay(d, ts, w, h)
 	}
 	z.tl.span(z.forced("layout"), "", t)
 	d.dom.Root.ClearLayout() // laid out: changes from here on are new
@@ -1159,7 +1158,7 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 	}
 	z.page.Scroll = z.scrolls
 	z.settleProgress(d, func() {
-		z.page = z.newLayout(d, ts).Run(layout.BuildWith(d.dom, d.resolveSrc, z.imageEnv(d), z.shownValue), w, h)
+		z.page = z.lay(d, ts, w, h)
 		z.page.Scroll = z.scrolls
 		if e := z.scriptsOn(); e != nil && e.d == d {
 			e.topTo(z.page)
@@ -1214,8 +1213,7 @@ func (z *Zero) settleContainers(d *zeroDoc, ts *text.System, w, h float32) *layo
 		pend = len(d.motion.pending)
 	}
 	for i := 0; ; i++ {
-		root := layout.BuildWith(d.dom, d.resolveSrc, z.imageEnv(d), z.shownValue)
-		page := z.newLayout(d, ts).Run(root, w, h)
+		page := z.lay(d, ts, w, h)
 		if i == containerRounds || !st.ContainersLaid(page.Containers()) {
 			if d.motion != nil && i > 0 && pend < len(d.motion.pending) {
 				d.motion.joinPending()
@@ -1761,6 +1759,12 @@ func (d *zeroDoc) resolveSrc(s string) string {
 }
 
 // newLayout is a layout of d's boxes with ts.
+// lay lays d out as it's styled now, in a viewport w by h. The page
+// before is of no use after.
+func (z *Zero) lay(d *zeroDoc, ts *text.System, w, h float32) *layout.Page {
+	return z.newLayout(d, ts).Lay(d.dom, d.resolveSrc, z.imageEnv(d), z.shownValue, w, h)
+}
+
 func (z *Zero) newLayout(d *zeroDoc, ts *text.System) *layout.Layout {
 	if d.memo == nil {
 		d.memo = layout.NewMemo()

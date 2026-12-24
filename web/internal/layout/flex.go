@@ -467,6 +467,9 @@ func (l *Layout) big(b *Box) bool {
 	if n, ok := l.sizes[b]; ok {
 		return n >= bigBoxes
 	}
+	if l.signed && b.sig != 0 {
+		return b.count >= bigBoxes
+	}
 	n := 0
 	var count func(x *Box) bool
 	count = func(x *Box) bool {
@@ -511,7 +514,7 @@ func (l *Layout) heightAt(c *Box, w, cw, ch float32) float32 {
 	if !l.signed || isSubgrid(c) {
 		return l.measureHeight(c, w, cw, ch, k)
 	}
-	mk := memoKey{c.sig, w, kcw, kch}
+	mk := memoKey{tableCtx(c, c.sig), w, kcw, kch}
 	if h, ok := l.Memo.height(mk); ok {
 		if l.Memo.Check {
 			if now := l.measureHeight(c, w, cw, ch, k); abs32(now-h) > 0.01 {
@@ -588,7 +591,9 @@ func (l *Layout) measureHeight(c *Box, w, cw, ch float32, k hkey) float32 {
 			a.fullAt = nil
 		}
 	}
+	m := c.M
 	l.block(c, cw, ch, true, nil, 0, 0)
+	c.M = m // (not what's left over given to its auto margins: its container's to do)
 	if !full {
 		l.measuring--
 	}
@@ -624,6 +629,7 @@ func (l *Layout) flexGrid(b *Box, w, ownH, pct, cbH float32) float32 {
 	b.Baseline, b.LastBaseline = -1, -1
 	for i, c := range kids {
 		n := root.Children[i].Layout
+		edges(c, max(w, 0)) // (measuring it may have made something of its auto margins)
 		hz := c.B[1] + c.B[3] + c.P[1] + c.P[3]
 		vt := c.B[0] + c.B[2] + c.P[0] + c.P[2]
 		m := c.M

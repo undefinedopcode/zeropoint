@@ -97,6 +97,7 @@ func genStep(g *dom.Node, shown, next *style.Style) (ch style.Change, ok bool) {
 	}
 	ch = style.Change{Node: of, Old: whole()}
 	*at = next
+	of.MarkBox()
 	ch.New = whole()
 	return ch, true
 }

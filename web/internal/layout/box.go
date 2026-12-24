@@ -155,6 +155,24 @@ type Box struct {
 	coll *[4]style.BorderSide
 	// sig is the box's signature (Memo), as the tree is laid out.
 	sig uint64
+
+	// Kept from layout to layout (keep.go): what it was made of, what it
+	// was laid out as, and that it's been normalized.
+	made   *origin
+	kept   *kept
+	normal bool
+	// placed: what's in it is in the document's coordinates (place), the
+	// box's border box then at px, py. rx, ry are X and Y as they were
+	// before, relative to the parent.
+	placed         bool
+	px, py, rx, ry float32
+	// What's in it, as signed (about): absolutely positioned boxes,
+	// negative margins, floats that reach out of it, tables; how many
+	// boxes (it included).
+	abs, neg, leaks, tabs bool
+	count                 int
+	// svgRefs: an inline <svg> that refers to elements by id.
+	svgRefs bool
 }
 
 // Deco is a text decoration a box gives its text.
@@ -237,6 +255,9 @@ type builder struct {
 	resolve  func(string) string
 	depth    int
 	env      css.Env // (for <img>s' srcset)
+	keep     *Memo   // the boxes kept (Lay), or nil
+	l        *Layout // (Lay's)
+	svgRefs  bool    // the last inline <svg> refers to elements
 }
 
 type counter struct {
@@ -268,16 +289,7 @@ func BuildWith(doc *dom.Document, resolve func(string) string, env css.Env, valu
 		resolve = func(s string) string { return s }
 	}
 	b := &builder{doc: doc, counters: map[string][]counter{}, resolve: resolve, env: env, valueOf: value}
-	boxes := b.element(root, nil)
-	if len(boxes) == 0 {
-		return nil
-	}
-	r := boxes[0]
-	if r.Kind != Block {
-		r.Kind = Block
-	}
-	normalize(r)
-	return r
+	return b.root(root)
 }
 
 // element makes the boxes an element generates (none, one, or for
@@ -287,6 +299,20 @@ func (b *builder) element(n *dom.Node, deco []Deco) []*Box {
 	if c == nil || c.Display.Kind == style.DisplayNone {
 		return nil
 	}
+	if b.keep == nil {
+		return b.make(n, c, deco)
+	}
+	if o := b.kept(n, c, deco); o != nil {
+		return []*Box{o}
+	}
+	in := b.counts()
+	out := b.make(n, c, deco)
+	b.note(n, c, deco, in, out)
+	return out
+}
+
+// make is element, made afresh.
+func (b *builder) make(n *dom.Node, c *style.Computed, deco []Deco) []*Box {
 	s := c.Style
 	b.depth++
 	defer func() { b.depth-- }()
@@ -341,6 +367,7 @@ func (b *builder) element(n *dom.Node, deco []Deco) []*Box {
 	}
 	if rep != nil {
 		if n.Namespace == "svg" && n.Tag == "svg" {
+			box.svgRefs = b.svgRefs
 			box.Children = b.foreignObjects(n, box)
 		}
 		return []*Box{box}
@@ -557,7 +584,8 @@ func (b *builder) replaced(n *dom.Node, s *style.Style) *Replaced {
 		return nil
 	}
 	if n.Namespace == "svg" && n.Tag == "svg" {
-		r := &Replaced{DefaultW: 300, DefaultH: 150, URL: inlineSVG(n, s)}
+		r := &Replaced{DefaultW: 300, DefaultH: 150}
+		r.URL, b.svgRefs = inlineSVG(n, s)
 		// The viewBox gives it an aspect ratio, if not a size.
 		if f := strings.FieldsFunc(n.Attr("viewBox"), func(r rune) bool { return r == ' ' || r == ',' || r == '\t' || r == '\n' }); len(f) == 4 {
 			w, err1 := strconv.ParseFloat(f[2], 32)
@@ -842,6 +870,10 @@ func alpha(v int, first rune, n int) string {
 // block-level and inline-level boxes wraps runs of the inline ones in
 // anonymous blocks.
 func normalize(b *Box) {
+	if b.normal {
+		return // (kept: it was)
+	}
+	b.normal = true
 	if b.Replaced != nil {
 		for _, c := range b.Children {
 			normalize(c) // (an <svg>'s foreignObjects)
@@ -1072,11 +1104,11 @@ func FontFamily(s *style.Style) string { return fontStyle(s.Font).Family }
 // markup), drawn as an SVG file would be. Each element carries what the
 // page's style sheets made of its paint properties (fill, stroke…) and
 // its color (for currentColor), in its style attribute.
-func inlineSVG(n *dom.Node, s *style.Style) string {
+func inlineSVG(n *dom.Node, s *style.Style) (url string, refs bool) {
 	markup := n.XML(func(x *dom.Node) string { return svgStyle(x, n, s, nil) })
 	head, rest, ok := strings.Cut(markup, ">")
 	if !ok {
-		return ""
+		return "", false
 	}
 	if !strings.Contains(head, "xmlns=") {
 		head += ` xmlns="http://www.w3.org/2000/svg"`
@@ -1090,7 +1122,7 @@ func inlineSVG(n *dom.Node, s *style.Style) string {
 		}
 		rest = strings.TrimSuffix(rest, "</"+n.QName()+">") + "<defs>" + defs + "</defs></" + n.QName() + ">"
 	}
-	return "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(head+">"+rest))
+	return "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(head+">"+rest)), svgRefs.MatchString(markup)
 }
 
 // svgStyle is what the page's style sheets made of x, an element of <svg>

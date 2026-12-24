@@ -38,7 +38,7 @@ func BenchmarkRelayout(b *testing.B) {
 	st.LoadDocument(doc, nil, nil)
 	st.Compute(doc)
 	memo := NewMemo()
-	l := func() { (&Layout{Text: sys, Memo: memo}).Run(Build(doc, nil), 1000, 800) }
+	l := func() { (&Layout{Text: sys, Memo: memo}).Lay(doc, nil, css.Env{}, nil, 1000, 800) }
 	l()
 	b.ReportAllocs()
 	for i := 0; b.Loop(); i++ {

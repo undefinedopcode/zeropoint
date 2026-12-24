@@ -793,6 +793,7 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 		}
 		em.live = true
 		c.Style = next
+		n.MarkBox()
 		if generated(n) {
 			em.last = next
 			if ch, ok := genStep(n, shown, next); ok {
