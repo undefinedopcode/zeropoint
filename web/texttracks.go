@@ -84,7 +84,6 @@ func (e *scriptEnv) mediaCuesSet(n *dom.Node, data string) {
 	}
 	z := e.z
 	z.mu.Lock()
-	z.paintGen++
 	z.mu.Unlock()
 	z.restyled()
 }

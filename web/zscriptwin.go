@@ -2047,11 +2047,11 @@ func (e *scriptEnv) cloneHost(o *js.Object) (js.Value, bool, error) {
 func (e *scriptEnv) measured(n *dom.Node) (r [4]float32, ok, done bool) {
 	z := e.z
 	d := z.cur
-	if z.page == nil || z.laidW < 0 || d != e.d || z.laying || z.viewTS == nil || e.sheetsDirty || e.flowOver || d.fontsDue() || d.motion.unshown() ||
+	if z.page == nil || d != e.d || d.needs.has(dueLayout|dueSheets) || z.laying || z.viewTS == nil || e.flowOver || d.fontsDue() || d.motion.unshown() ||
 		z.laidW != z.viewW || z.laidH != z.viewH || z.laidImg != z.lastImg {
 		return
 	}
-	if !e.domDirty && d.dom.Root.Dirty&dom.ChildStyleDirty == 0 {
+	if !d.needs.has(dueTree) && d.dom.Root.Dirty&dom.ChildStyleDirty == 0 {
 		return // laid out already
 	}
 	z.scriptStyled()

@@ -840,6 +840,12 @@
   }
   var sheetProp = { configurable: true, enumerable: true, get: function () { return sheetOf(this); } };
   if (g.HTMLStyleElement) Object.defineProperty(g.HTMLStyleElement.prototype, "sheet", sheetProp);
+  // style.disabled: its sheet's (none: false, and nothing's set).
+  if (g.HTMLStyleElement) Object.defineProperty(g.HTMLStyleElement.prototype, "disabled", {
+    enumerable: true, configurable: true,
+    get: function () { var s = this.sheet; return s ? s.disabled : false; },
+    set: function (v) { var s = this.sheet; if (s) s.disabled = v; }
+  });
   if (g.HTMLLinkElement) Object.defineProperty(g.HTMLLinkElement.prototype, "sheet", sheetProp);
   var styleSheetsProp = {
     configurable: true, enumerable: true,

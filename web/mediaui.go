@@ -72,7 +72,6 @@ func (e *scriptEnv) mediaShown(n *dom.Node, m mediaUI) {
 				z := e.z
 				z.mu.Lock()
 				z.imgGen++
-				z.paintGen++
 				z.mu.Unlock()
 			}
 		}

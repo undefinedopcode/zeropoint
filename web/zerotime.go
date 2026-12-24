@@ -51,6 +51,6 @@ func (z *Zero) TimeLayout(n int) LayoutTimes {
 	t.Style /= time.Duration(n)
 	t.Build /= time.Duration(n)
 	t.Layout /= time.Duration(n)
-	z.laidW = -1 // the next frame lays it out as usual
+	z.need(dueLayout) // the next frame lays it out as usual
 	return t
 }

@@ -453,7 +453,7 @@ func (z *Zero) layoutPDF(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 		}
 	}
 	if more {
-		z.laidW = -1
+		z.need(dueLayout)
 		z.layoutDoc(d, ts, w, h, imgGen)
 	}
 }
@@ -491,7 +491,7 @@ func (z *Zero) pdfDo(link string) bool {
 		}
 	}
 	z.pdfShown = v
-	z.laidW = -1
+	z.need(dueLayout)
 	z.restyled()
 	return true
 }
@@ -610,7 +610,6 @@ func (z *Zero) drawPDF(im *zeroImage, w, h int, ahead bool) {
 	}
 	im.sized = []sizedImage{{w, h, zp.NewImage(pic)}}
 	z.dropPDFPictures()
-	z.paintGen++
 	z.notify()
 	if !ahead || im.pdf.next == "" {
 		return

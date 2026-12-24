@@ -197,10 +197,10 @@ func (z *Zero) scriptsOn() *scriptEnv {
 // be laid out again.
 func (z *Zero) scriptDirty(d *zeroDoc) bool {
 	e := z.js
-	if e == nil || e.d != d || !e.domDirty {
+	if e == nil || e.d != d || !d.needs.has(dueTree|dueSheets) {
 		return false
 	}
-	e.domDirty = false
+	d.needs.take(dueTree)
 	e.shape = d.dom.Shape
 	z.scriptSheets(d)
 	if z.cur == d {
@@ -212,10 +212,9 @@ func (z *Zero) scriptDirty(d *zeroDoc) bool {
 // scriptSheets takes in the sheets scripts added or removed, if they did.
 func (z *Zero) scriptSheets(d *zeroDoc) {
 	e := z.js
-	if e == nil || e.d != d || !e.sheetsDirty {
+	if e == nil || e.d != d || !d.needs.take(dueSheets) {
 		return
 	}
-	e.sheetsDirty = false
 	defer e.spend(&e.cost.sheets, time.Now())
 	d.sheets.prefetch(d.dom, d.base, z.env(z.viewW, z.viewH, z.dark))
 	d.styler = z.newStyler(d, z.viewW, z.viewH, z.dark, d.sheets.arrived().get)
@@ -300,7 +299,7 @@ func (z *Zero) scriptLayout() {
 	}
 	d := z.cur
 	// (styled since, by scriptStyled: what changed is in Changes)
-	if !e.domDirty && z.laidW >= 0 && z.laidImg == z.lastImg && !d.fontsDue() && !d.motion.unshown() && d.dom.Root.Dirty&dom.ChildStyleDirty == 0 && (z.page == nil || z.page.Restyle(d.styler.Changes)) {
+	if !d.needs.has(dueTree|dueSheets|dueLayout) && z.laidImg == z.lastImg && !d.fontsDue() && !d.motion.unshown() && d.dom.Root.Dirty&dom.ChildStyleDirty == 0 && (z.page == nil || z.page.Restyle(d.styler.Changes)) {
 		clear(d.styler.Changes)
 		d.styler.Changes = d.styler.Changes[:0]
 		return
@@ -502,7 +501,7 @@ func (z *Zero) scriptSubmit(form *dom.Node, request bool, submitter *dom.Node) {
 	z.traceNote("submit " + describeNode(form))
 	// The script may have built the form, or changed its fields, in this
 	// same task (sign-in pages post that way): find the fields again.
-	if e := z.scriptsOn(); e != nil && e.domDirty {
+	if e := z.scriptsOn(); e != nil && z.cur.needs.has(dueTree) {
 		z.reform(z.cur)
 	}
 	fm := z.form

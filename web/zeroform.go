@@ -292,7 +292,7 @@ func (z *Zero) shownValue(n *dom.Node) (string, bool) {
 // which changed.
 func (z *Zero) valueMoved(n *dom.Node) {
 	if c := style.Of(n); c != nil && c.SaidValue("field-sizing") == "content" {
-		z.laidW = -1
+		z.need(dueLayout)
 	}
 }
 
@@ -1319,7 +1319,7 @@ func (z *Zero) fieldAt(n *dom.Node) *zfield {
 // before the page was laid out again.
 func (z *Zero) formFresh(n *dom.Node) {
 	e := z.scriptsOn()
-	if e == nil || !e.domDirty || z.cur == nil {
+	if e == nil || z.cur == nil || !z.cur.needs.has(dueTree) {
 		return
 	}
 	for x := element(n); x != nil && x.Type == dom.ElementNode; x = dom.FlatParentElement(x) {

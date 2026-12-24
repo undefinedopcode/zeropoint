@@ -411,7 +411,7 @@ func (e *scriptEnv) docWrite(d *dom.Document, s string) {
 		e.parsedInert(o, made)
 	}
 	if d == o.d.dom {
-		o.sheetsDirty, o.domDirty = true, true // its head is new
+		o.d.needs.add(dueSheets | dueTree) // its head is new
 		o.z.restyled()
 	}
 }

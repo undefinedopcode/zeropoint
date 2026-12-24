@@ -125,10 +125,7 @@ type Zero struct {
 	svgDrawn    []svgDrawn
 	svgParts    int // SVGs drawn in parts (for tests)
 	imgGen      int // counts images arriving: they change the layout
-	// paintGen counts what changes the picture but not the layout
-	// (images arriving); animating says an animated image was painted, at
-	// now.
-	paintGen  int
+	// animating says an animated image was painted, at now.
 	animating bool
 	// A meta refresh: where to, when, and whether it's a redirect.
 	refreshTo    string
@@ -411,9 +408,8 @@ type zeroDoc struct {
 	importsTold   map[string]bool
 	// motion is its transitions and animations.
 	motion *motion
-	// lateSheets says sheets that came too late for it have now come:
-	// style it again (the UI thread, under the engine's lock).
-	lateSheets bool
+	// needs is what's to be done before it's shown again (zdue.go).
+	needs needs
 }
 
 // ------------------------------------------------------------ loading --
@@ -840,7 +836,7 @@ func (z *Zero) doSetDark(dark bool) {
 	z.dark = dark
 	z.mu.Unlock()
 	z.prefDark.Store(dark)
-	z.laidW = -1
+	z.need(dueLayout)
 }
 
 // ------------------------------------------------- zp.WebContent ------
@@ -971,10 +967,7 @@ func (z *Zero) layoutIn(ts *text.System, w, h float32) {
 	z.refreshDue()
 	z.mu.Lock()
 	d, imgGen, dark := z.doc, z.imgGen, z.dark
-	late := d != nil && d.lateSheets
-	if late {
-		d.lateSheets = false
-	}
+	late := d != nil && d.needs.take(dueLate)
 	z.mu.Unlock()
 	if d == nil {
 		z.page = nil
@@ -990,7 +983,7 @@ func (z *Zero) layoutIn(ts *text.System, w, h float32) {
 		// The sheets that came late: style it again with all of them.
 		d.styler = z.newStyler(d, w, h, dark, d.sheets.arrived().get)
 		z.mergeFonts(d, z.env(w, h, dark))
-		z.laidW = -1
+		d.needs.add(dueLayout)
 	}
 	z.viewW, z.viewH, z.viewTS, z.lastImg = w, h, ts, imgGen
 	z.placed.view(w, h)
@@ -1040,11 +1033,10 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 	z.mu.Lock()
 	dark := z.dark
 	z.mu.Unlock()
-	if z.scriptDirty(d) {
-		z.laidW = -1
-	}
+	again := z.scriptDirty(d)
+	again = d.needs.take(dueLayout) || again
 	if d == z.cur && z.addFonts(d, ts) {
-		z.laidW = -1 // a font came: lay the text out again
+		again = true // a font came: lay the text out again
 		if d.styler != nil && d.styler.MetricsUsed {
 			d.dom.Root.MarkStyle(true) // (what's sized in ch is another size)
 		}
@@ -1056,7 +1048,7 @@ func (z *Zero) layoutDoc(d *zeroDoc, ts *text.System, w, h float32, imgGen int) 
 	if d == z.cur && d.fonts != nil && d.fonts.scan && !d.partial {
 		z.startFonts(d, false)
 	}
-	if d == z.cur && z.page != nil && w == z.laidW && h == z.laidH && imgGen <= z.laidImg {
+	if d == z.cur && z.page != nil && !again && w == z.laidW && h == z.laidH && imgGen <= z.laidImg {
 		defer z.tl.span("restyle", "", time.Now())
 		if d.dom.Root.Dirty&dom.ChildStyleDirty != 0 || len(d.styler.Changes) > 0 {
 			z.changed() // (restyled: perhaps to the same, but shown again)
@@ -1244,7 +1236,8 @@ func (z *Zero) Paint(p *zp.Painter) {
 func (z *Zero) paint(p *zp.Painter) {
 	defer z.eventsPainted()
 	if r := p.ReducedMotion(); r != z.reduced {
-		z.reduced, z.laidW = r, -1 // prefers-reduced-motion changed
+		z.reduced = r // prefers-reduced-motion changed
+		z.need(dueLayout)
 		z.prefReduced.Store(r)
 	}
 	z.frameNow = p.Now()

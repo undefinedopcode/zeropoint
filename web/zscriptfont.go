@@ -54,7 +54,7 @@ func (e *scriptEnv) setupFonts(host *js.Object) {
 	}
 	// fresh is the set with the sheets' rules as they are now.
 	fresh := func() *fontSet {
-		if z := e.z; z.cur == e.d && e.sheetsDirty && !z.laying {
+		if z := e.z; z.cur == e.d && e.d.needs.has(dueSheets) && !z.laying {
 			z.scriptSheets(e.d)
 		}
 		return e.fontSet()

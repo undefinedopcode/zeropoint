@@ -903,7 +903,7 @@ func (e *scriptEnv) adopt(owner *dom.Node, texts []string) {
 	default:
 		return
 	}
-	e.sheetsDirty, e.domDirty = true, true
+	e.d.needs.add(dueSheets | dueTree)
 }
 
 // styleSheet takes in a <style>'s sheet as a script changed it, made
@@ -917,7 +917,7 @@ func (e *scriptEnv) styleSheet(n *dom.Node, base, text string) {
 		d.CSSOM = map[*dom.Node][2]string{}
 	}
 	d.CSSOM[n] = [2]string{base, text}
-	e.sheetsDirty, e.domDirty = true, true
+	e.d.needs.add(dueSheets | dueTree)
 	e.z.restyled()
 }
 

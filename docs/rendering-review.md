@@ -165,6 +165,15 @@ block it's in is painted turned about elsewhere.
 
 There's no change in behaviour here, so it can go in pieces.
 
+**Begun 2026-12-25** (`web/zdue.go`). What a document needs that no node's
+mark can say (its tree, its sheets, late sheets, a layout) is one set on the
+document, and `layoutDoc` is what takes from it; `laidW = -1`, `domDirty`,
+`sheetsDirty`, `lateSheets` and `paintGen` are gone. A wake no longer costs a
+painted window either: a frame that's recorded and is just the last one is
+dropped (`threadFrame`), so a call too many of `restyled()` costs a recording
+at most. Still to do: `layoutDoc` as a list of stages, and `imgGen`,
+`moving` and the fonts' own flags.
+
 ### Step 4: incremental layout (large)
 
 In the order that pays soonest:

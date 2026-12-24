@@ -732,7 +732,7 @@ func (z *Zero) restyleLate(d *zeroDoc) {
 	z.mu.Lock()
 	defer z.mu.Unlock()
 	if z.doc == d {
-		d.lateSheets = true
+		d.needs.add(dueLate)
 		z.notify()
 	}
 }

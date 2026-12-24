@@ -681,7 +681,7 @@ func (e *scriptEnv) setupNet() {
 			}
 		}
 		e.d.dom.Registered = append(e.d.dom.Registered, p)
-		e.sheetsDirty, e.domDirty = true, true
+		e.d.needs.add(dueSheets | dueTree)
 		return vm.ToValue("")
 	})
 	// ruleOK(name, prelude, syntax, initial): whether an at-rule can be

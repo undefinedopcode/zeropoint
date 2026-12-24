@@ -120,7 +120,6 @@ func (z *Zero) bring(im *zeroImage, later bool) {
 			im.data = d
 		}
 		z.imagesDone++
-		z.paintGen++
 		z.notify()
 	}()
 }
@@ -139,7 +138,7 @@ const (
 // till that's long enough ago (three times what it took), when those
 // that came meanwhile are laid out together. (wait: how long till then.)
 func (z *Zero) imagesDue(d *zeroDoc, imgGen int) (gen int, wait time.Duration) {
-	if d != z.cur || z.page == nil || z.laidW < 0 || imgGen == z.laidImg || z.laidTook < quickLayout || z.settling {
+	if d != z.cur || z.page == nil || d.needs.has(dueLayout) || imgGen == z.laidImg || z.laidTook < quickLayout || z.settling {
 		return imgGen, 0
 	}
 	if wait = min(3*z.laidTook, imagesWait) - time.Since(z.laidAt); wait <= 0 {

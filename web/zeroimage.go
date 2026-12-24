@@ -127,7 +127,6 @@ func (z *Zero) corsLet(u string, cred bool) {
 	if im := z.images[u]; im != nil && im.done && im.w <= 0 {
 		delete(z.images, u)
 		z.imgGen++
-		z.paintGen++
 	}
 }
 
@@ -179,7 +178,6 @@ func (z *Zero) asIsImage(im *zeroImage, u string) {
 		if im.layout {
 			z.imgGen++
 		}
-		z.paintGen++
 		z.notify()
 	})
 }
@@ -218,7 +216,6 @@ func (z *Zero) fetchImage(s string, im *zeroImage, ref *url.URL) {
 		if im.layout {
 			z.imgGen++ // laid out again
 		}
-		z.paintGen++
 		z.notify()
 		waiters, w, h := im.waiters, im.w, im.h
 		im.waiters = nil

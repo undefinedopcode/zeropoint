@@ -258,29 +258,26 @@ type scriptEnv struct {
 	glReads  atomic.Int32 // WebGL frames being read for painting (webglCtx.frameAsync)
 	// requests a script made that haven't answered yet (their answers not
 	// yet queued): Settle waits for them
-	netBusy atomic.Int32
-	// domDirty says the tree changed (lay out again); sheetsDirty that its
-	// style sheets did (style it again).
-	domDirty, sheetsDirty bool
-	shape                 uint64 // the tree's Shape when last laid out
-	sizeW, sizeH          float32
-	wasm                  *wasmState              // WebAssembly (setupWasm)
-	lastScreen            screenGeom              // as screenTick last saw it
-	screenHook            func(screen, view bool) // the prelude's (host.onScreen)
-	attrTypes             map[string]bool         // event types with on<type> attributes
-	attrAt                [2]uint64               // the Shape and onGen they're for
-	onGen                 uint64                  // counts on<type> attributes set by scripts
-	selCache              map[string][]*css.Complex
-	sameObjs              map[sameKey]*js.Object   // same's
-	implDocs              map[*js.Object]*dom.Node // each implementation's document
-	queries               map[queryKey][]*dom.Node // answers kept (queried)
-	queryDoc              *dom.Document            // the document they're for…
-	queryAt               uint64                   // …at its Version then
-	clicking              map[*dom.Node]bool       // click() running (no loops)
-	edited                map[*dom.Node]bool       // text fields typed in since focused (change on blur)
-	mods                  *modLoader
-	ce                    *ceRegistry
-	unhandled             map[*js.Object]bool // rejected, with nothing to catch it yet
+	netBusy      atomic.Int32
+	shape        uint64 // the tree's Shape when last laid out
+	sizeW, sizeH float32
+	wasm         *wasmState              // WebAssembly (setupWasm)
+	lastScreen   screenGeom              // as screenTick last saw it
+	screenHook   func(screen, view bool) // the prelude's (host.onScreen)
+	attrTypes    map[string]bool         // event types with on<type> attributes
+	attrAt       [2]uint64               // the Shape and onGen they're for
+	onGen        uint64                  // counts on<type> attributes set by scripts
+	selCache     map[string][]*css.Complex
+	sameObjs     map[sameKey]*js.Object   // same's
+	implDocs     map[*js.Object]*dom.Node // each implementation's document
+	queries      map[queryKey][]*dom.Node // answers kept (queried)
+	queryDoc     *dom.Document            // the document they're for…
+	queryAt      uint64                   // …at its Version then
+	clicking     map[*dom.Node]bool       // click() running (no loops)
+	edited       map[*dom.Node]bool       // text fields typed in since focused (change on blur)
+	mods         *modLoader
+	ce           *ceRegistry
+	unhandled    map[*js.Object]bool // rejected, with nothing to catch it yet
 	// reported are the rejections told of (unhandledrejection) with
 	// nothing catching them: one caught later is told of again
 	// (rejectionhandled).
@@ -595,7 +592,7 @@ func (e *scriptEnv) pump(frame bool) {
 		e.z.tl.span("animation frame", e.z.frameName(), t)
 	}
 	if e.pending() {
-		e.z.restyled() // the rest next frame
+		e.z.wakeForWork() // the rest next (what they change is shown)
 	}
 }
 
@@ -1004,7 +1001,7 @@ func (e *scriptEnv) changed(n *dom.Node) {
 		return // a class or a state: restyling sees to it
 	}
 	e.shape = e.d.dom.Shape
-	e.domDirty = true
+	e.d.needs.add(dueTree)
 	if governsStyle(e.csp) {
 		for x := n; x != nil; x = x.Parent {
 			if x.Is(atom.Style) {
@@ -1020,11 +1017,11 @@ func (e *scriptEnv) changed(n *dom.Node) {
 	// in.)
 	if e.connected(n) {
 		if n.Is(atom.Link) {
-			e.sheetsDirty = true
+			e.d.needs.add(dueSheets)
 		}
-		for x := n; x != nil && !e.sheetsDirty; x = x.Parent {
+		for x := n; x != nil && !e.d.needs.has(dueSheets); x = x.Parent {
 			if x.Is(atom.Style) {
-				e.sheetsDirty = true
+				e.d.needs.add(dueSheets)
 				e.linkSheet(x)
 			}
 		}
@@ -1035,11 +1032,11 @@ func (e *scriptEnv) changed(n *dom.Node) {
 // sheetsMoved notes n put in or taken out: if it is or holds what the
 // style sheets are made from, they're to be made again.
 func (e *scriptEnv) sheetsMoved(n *dom.Node) {
-	if e.sheetsDirty || n.Type != dom.ElementNode {
+	if e.d.needs.has(dueSheets) || n.Type != dom.ElementNode {
 		return
 	}
 	if n.Find(sheetish) != nil {
-		e.sheetsDirty = true
+		e.d.needs.add(dueSheets)
 	}
 }
 
@@ -1669,7 +1666,7 @@ func (e *scriptEnv) styleSheetLoad(x *dom.Node) {
 	}
 	done := func(ok, waited bool) {
 		if waited {
-			e.sheetsDirty, e.domDirty = true, true
+			e.d.needs.add(dueSheets | dueTree)
 			e.z.restyled()
 		}
 		if e.linkURLs[x] != load {
@@ -1727,7 +1724,7 @@ func (e *scriptEnv) linkSheet(x *dom.Node) {
 	e.linkURLs[x] = load
 	if governsStyle(e.csp) && !e.cspSheetOK(x, u) {
 		noStyle(e.d.dom, x, []styleCheck{{val: x.Attr("href"), elem: true}})
-		e.sheetsDirty = true
+		e.d.needs.add(dueSheets)
 		e.post(func() { e.fireOn(x, "error", false) })
 		return
 	}
@@ -1755,7 +1752,7 @@ func (e *scriptEnv) linkSheet(x *dom.Node) {
 		e.post(func() {
 			e.sheetsComing--
 			if late { // (styled without it till now)
-				e.sheetsDirty, e.domDirty = true, true
+				e.d.needs.add(dueSheets | dueTree)
 				e.z.restyled()
 			}
 			if e.linkURLs[x] != load {
