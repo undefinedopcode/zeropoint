@@ -44,14 +44,37 @@ func (f *pageFrame) same(g *pageFrame) bool {
 // record lays the page out if it must, and draws it into a new frame,
 // w by h logical pixels at scale.
 func (z *Zero) record(ts *text.System, w, h, scale float32, now time.Time, reduced bool) *pageFrame {
-	f := z.recs[z.recN%2]
-	if f == nil {
-		f = &pageFrame{}
-		z.recs[z.recN%2] = f
-	}
+	f := z.freeRec()
 	z.recN++
 	z.recordInto(f, ts, w, h, scale, now, reduced)
 	return f
+}
+
+// freeRec is a frame to record into: not the last one committed, which
+// the window may take at any time, nor the one it has taken, and may be
+// painting. (It can only take the last, so this one stays free.)
+func (z *Zero) freeRec() *pageFrame {
+	var latest, shown *pageFrame
+	if th := z.th; th != nil {
+		th.frameMu.Lock()
+		if th.latest != nil {
+			latest = th.latest.pageFrame
+		}
+		if th.shown != nil {
+			shown = th.shown.pageFrame
+		}
+		th.frameMu.Unlock()
+	}
+	for i, f := range z.recs {
+		if f == nil {
+			f = &pageFrame{}
+			z.recs[i] = f
+		}
+		if f != latest && f != shown {
+			return f
+		}
+	}
+	panic("web: no frame to record into") // (there are three)
 }
 
 // recordInto draws the page into f.

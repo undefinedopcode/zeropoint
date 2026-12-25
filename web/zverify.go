@@ -39,7 +39,10 @@ func (z *Zero) verifyFrame(ts *text.System) {
 		th.verify = &pageFrame{} // (not a frame the window may be showing)
 	}
 	f := th.verify
-	z.recordInto(f, ts, w, h, max(scale, 1), time.Now(), th.reduced)
+	th.mu.Lock()
+	reduced := th.reduced
+	th.mu.Unlock()
+	z.recordInto(f, ts, w, h, max(scale, 1), time.Now(), reduced)
 	a, b := &last.list, &f.list
 	same := eqList(a.Quads, b.Quads) && eqList(a.Glyphs, b.Glyphs) && eqList(a.Images, b.Images) &&
 		eqList(a.Layers, b.Layers) && eqList(a.Shadows, b.Shadows) && eqList(a.Kepts, b.Kepts) &&

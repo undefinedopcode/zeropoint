@@ -1,6 +1,7 @@
 package web
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -311,5 +312,41 @@ func TestThreadTasksRecordChanges(t *testing.T) {
 	w.until(t, 2*time.Second, "titled", func() bool { return w.state.Title == "y" })
 	if r := w.recorded() - recs; r > 1 {
 		t.Errorf("%d recordings for a title", r)
+	}
+}
+
+// The picture the window has taken to paint isn't recorded over, however
+// many the page records before it's painted: the window may paint an old
+// one while the page records, which has the page go on to the next.
+func TestTakenFrameKept(t *testing.T) {
+	w := newThreadWindow(t, `<!doctype html><div id=d style="height:50px;background:red;transform:rotate(5deg)">0</div><script>var n = 0</script>`)
+	th := w.z.th
+	w.until(t, 5*time.Second, "painted", func() bool { return len(w.l.Layers) > 0 })
+	w.settle()
+	shown := th.take(true)
+	var was render.List
+	was.Append(&shown.list, 0, 0)
+	for i := range 4 {
+		seq := w.given()
+		w.z.call(5*time.Second, func() {
+			w.z.js.evalString(`d.style.height = (100 + 10 * ++n) + "px"; d.textContent = "changed ".repeat(n)`)
+		})
+		th.mu.Lock()
+		th.painted, th.ticking = true, false
+		th.mu.Unlock()
+		th.kick(true)
+		for end := time.Now().Add(5 * time.Second); w.given() == seq; time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("change %d wasn't recorded", i)
+			}
+		}
+		var now render.List
+		now.Append(&shown.list, 0, 0)
+		if !reflect.DeepEqual(was.Quads, now.Quads) || !reflect.DeepEqual(was.Glyphs, now.Glyphs) || !reflect.DeepEqual(was.Layers, now.Layers) {
+			t.Fatalf("the page recorded over the taken frame, at change %d", i)
+		}
+	}
+	if f := th.take(true); f == shown {
+		t.Error("the next frame taken isn't the latest")
 	}
 }

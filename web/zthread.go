@@ -556,7 +556,7 @@ func (z *Zero) threadFrame(ts *text.System) bool {
 	}
 	if old := th.latest; old != nil && !hidden && time.Since(th.gave) < sameFor && old.sameControls(tf) &&
 		old.scrollY == tf.scrollY && slices.Equal(old.places, tf.places) && f.same(old.pageFrame) {
-		z.recN-- // (its buffer's free again)
+		z.recN-- // (it isn't committed: its buffer's free again)
 		th.drop(f)
 		return false
 	}

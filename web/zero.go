@@ -257,8 +257,9 @@ type Zero struct {
 	cursor   zp.Cursor
 	pending  string // a #fragment to scroll to once laid out
 	// recs are the page's pictures recorded (zrecord.go), recN counts
-	// them: one's recorded while the other may still be shown.
-	recs [2]*pageFrame
+	// them: one's recorded while the window may be painting another, and
+	// a third's the last committed (freeRec).
+	recs [3]*pageFrame
 	recN int
 	// th is the page's own goroutine, if it has one (zthread.go).
 	th *pageThread
