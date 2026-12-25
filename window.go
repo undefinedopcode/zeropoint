@@ -806,6 +806,7 @@ func (w *Window) render() error {
 	a := w.app
 	t0 := time.Now()
 	f := w.paintFrame(t0)
+	built := time.Since(t0)
 	if err := w.native.Prepare(f); err != nil {
 		return err
 	}
@@ -814,8 +815,9 @@ func (w *Window) render() error {
 	}
 	w.dirty = w.dirty || a.renderer.Late()
 	if frameTiming {
+		drawn := time.Since(t0)
 		a.renderer.Finish()
-		w.timing.add(time.Since(t0))
+		w.timing.add(built, drawn-built, time.Since(t0))
 	}
 	w.capture(f.BufferW, f.BufferH, scaleOf(f), a.renderer.ReadPixels)
 	if w.dragImage != nil {

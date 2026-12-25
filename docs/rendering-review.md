@@ -247,8 +247,24 @@ two walks that keeping pieces of the list wouldn't have saved:
 
 The article left alone takes 15% of a core, from 28% (at 80 frames a second).
 What keeping pieces could still save is under a millisecond a frame, for the
-risk of showing a stale one. 2 and 3 would save the GPU's work, which hasn't
-been measured: that comes before deciding on them.
+risk of showing a stale one.
+
+**Nor are 2 and 3, by the same day's measurements.** With
+`ZEROPOINT_FRAMETIME=1` each frame waits for the GPU and says where its time
+went. A 1500x1000 window, something on the page always moving, on a Radeon
+780M that stays at or near its lowest clock for this:
+
+| ms a frame | building (and recording) | giving it to GL | the GPU |
+|---|---|---|---|
+| a spinner alone | 0.11 | 0.04 | 1.5 |
+| a spinner on a page of text | 0.86 | 0.31 | 1.95 |
+| the same under a blurred, fixed bar | 0.85 | 0.31 | 2.0 |
+| a blurred block and 20 shadowed cards | 0.66 | 0.25 | 2.6 |
+| a long Wikipedia article | 1.2 | 0.18 | 2.5 |
+
+A frame at 60 Hz has 16.7 ms. The window with next to nothing on it takes
+the GPU 1.5 ms, so drawing only what's damaged could save about one. On a
+slower GPU, or a much bigger window, it may be worth measuring again.
 
 `TestRestyledPages` compares pages restyled in place with ones laid out
 afresh. It found old faults, now fixed: the colours of list markers, of the
