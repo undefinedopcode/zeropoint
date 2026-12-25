@@ -22,6 +22,10 @@ type containers struct {
 	rules bool // there are @container rules
 	units bool // container units have been used
 	style bool // rules ask about custom properties
+	// unlaid: a style went by the size of a container that has none yet.
+	unlaid bool
+	// rounds counts the times sizes changed.
+	rounds uint64
 	// inside is, while a pseudo-element of an element is styled, the
 	// element's style: the element may be its container.
 	inside *Style
@@ -29,6 +33,41 @@ type containers struct {
 
 // UsesContainers says whether any style depends on a container's size.
 func (st *Styler) UsesContainers() bool { return st.cont.rules || st.cont.units }
+
+// ContainersUnlaid says whether something was styled by the size of a
+// container that hasn't been laid out: the page must be, to know it,
+// whatever else its styles change.
+func (st *Styler) ContainersUnlaid() bool { return st.cont.unlaid }
+
+// ContainersSettled is told that the page is laid out, and what's in its
+// containers styled by the sizes they have (those without one have no
+// box).
+func (st *Styler) ContainersSettled() { st.cont.unlaid = false }
+
+// ContainerRounds is another number each time containers have other sizes,
+// for what's made of container units (zero: none have been used).
+func (st *Styler) ContainerRounds() uint64 {
+	if !st.cont.units {
+		return 0
+	}
+	return 1 + st.cont.rounds
+}
+
+// markFlat marks n and what's in it in the flat tree for restyling: what
+// slots in it show, too.
+func markFlat(n *dom.Node) {
+	n.MarkStyle(true)
+	n.WalkShadow(func(x *dom.Node) bool {
+		if dom.IsSlot(x) {
+			for _, c := range dom.Assigned(x) {
+				if c.Type == dom.ElementNode {
+					markFlat(c)
+				}
+			}
+		}
+		return true
+	})
+}
 
 // ContainersLaid takes the sizes containers have now they're laid out,
 // marks what's in those with another size than before for restyling, and
@@ -38,13 +77,13 @@ func (st *Styler) ContainersLaid(sizes map[*dom.Node][2]float32) bool {
 	st.cont.sizes = sizes
 	again := false
 	mark := func(n *dom.Node) {
-		if n.FirstChild == nil && n.Shadow() == nil {
+		if n.FirstChild == nil && n.Shadow() == nil && !dom.IsSlot(n) {
 			if c := Of(n); c == nil || c.Before == nil && c.After == nil && c.Marker == nil {
 				return
 			}
 		}
 		again = true
-		n.MarkStyle(true)
+		markFlat(n)
 	}
 	for n, s := range sizes {
 		if was, ok := old[n]; !ok || abs32(was[0]-s[0]) > 0.01 || abs32(was[1]-s[1]) > 0.01 {
@@ -55,6 +94,9 @@ func (st *Styler) ContainersLaid(sizes map[*dom.Node][2]float32) bool {
 		if _, ok := sizes[n]; !ok && n.Connected() {
 			mark(n)
 		}
+	}
+	if again {
+		st.cont.rounds++
 	}
 	return again
 }
@@ -172,6 +214,7 @@ func (st *Styler) containerQuery(n *dom.Node, q *css.ContainerQuery) bool {
 		return true
 	}
 	size, laid := st.cont.sizes[c]
+	st.cont.unlaid = st.cont.unlaid || !laid && (q.Width || q.Height || q.Inline || q.Block)
 	return css.EvalCondition(q.Cond, func(fn string, in []css.Token) css.Tri {
 		switch fn {
 		case "":
@@ -277,15 +320,16 @@ func (st *Styler) sizeFeature(s *Style, size [2]float32, in []css.Token) css.Tri
 func (st *Styler) containerUnits(n *dom.Node) (w, h float64) {
 	st.cont.units = true
 	w, h = st.env.Width/100, st.env.Height/100
-	if len(st.cont.sizes) == 0 {
-		return w, h
-	}
 	c, d := st.unitContainers(n)
 	if s, ok := st.cont.sizes[c]; ok {
 		w = float64(s[0]) / 100
+	} else if c != nil {
+		st.cont.unlaid = true
 	}
 	if s, ok := st.cont.sizes[d]; ok {
 		h = float64(s[1]) / 100
+	} else if d != nil {
+		st.cont.unlaid = true
 	}
 	return w, h
 }

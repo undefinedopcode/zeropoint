@@ -1,6 +1,7 @@
 package style
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
@@ -520,13 +521,53 @@ func (st *Styler) AttrChanged(n *dom.Node, name, old, value string) {
 		use(ix.ids[strings.ToLower(old)])
 		use(ix.ids[strings.ToLower(value)])
 	}
-	use(ix.attrs[name])
+	var flip []dep
+	for _, d := range ix.attrs[name] {
+		if d.cp == nil || attrFlips(d.cp, n, name, old, value) {
+			flip = append(flip, d)
+		}
+	}
+	use(flip)
 	if i := strings.IndexByte(name, ':'); i >= 0 {
 		use(ix.attrs[name[i+1:]]) // ([*|name] goes by it)
 	}
 	if st.attrsRead[strings.ToLower(name)] {
 		n.MarkStyle(false) // (an attr() may read it)
 	}
+}
+
+// attrFlips says whether n's attribute name going from old to value may
+// have cp match it where it didn't, or not where it did, as far as the
+// tests of that attribute in cp go: [class~=x] is the same of a class
+// that hasn't x before or after. (It's true if there are none.)
+func attrFlips(cp *css.Compound, n *dom.Node, name, old, value string) bool {
+	found := false
+	var flips func(cp *css.Compound) bool
+	flips = func(cp *css.Compound) bool {
+		for i := range cp.Simple {
+			switch s := &cp.Simple[i]; s.Kind {
+			case css.SelAttr:
+				if s.AnyNS || s.Name == name {
+					if found = true; s.AttrFlips(n, old, value) {
+						return true
+					}
+				}
+			case css.SelPseudo:
+				if pa, ok := pseudoAttrs[s.Name]; ok && slices.Contains(pa.attrs, name) {
+					return true
+				}
+				for _, a := range s.Args {
+					for j := range a.Compounds {
+						if flips(&a.Compounds[j]) {
+							return true
+						}
+					}
+				}
+			}
+		}
+		return false
+	}
+	return flips(cp) || !found
 }
 
 // SetState sets or clears n's interactive state s (dom.Hover, Active,
@@ -546,6 +587,11 @@ func (st *Styler) SetState(n *dom.Node, s dom.State, on bool) {
 
 // StateChanged marks what n's state s having changed can restyle.
 func (st *Styler) StateChanged(n *dom.Node, s dom.State) {
+	st.stateChanged(n, s)
+	n.Redo(func(dom.Invalidator) { st.stateChanged(n, s) })
+}
+
+func (st *Styler) stateChanged(n *dom.Node, s dom.State) {
 	for _, d := range st.index().states[s] {
 		if !d.cp.MayMatch(n) {
 			continue

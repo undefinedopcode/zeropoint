@@ -1096,7 +1096,7 @@ func (z *Zero) restyleDoc(d *zeroDoc) bool {
 	}
 	ok := z.restyle(d)
 	z.motionStyled(d)
-	if !ok {
+	if !ok || d.styler.ContainersUnlaid() {
 		return false
 	}
 	if !z.laying {
@@ -1111,7 +1111,7 @@ func (z *Zero) restyleDoc(d *zeroDoc) bool {
 	}
 	// (seen as it was, or as it is now)
 	seen := z.showsAny(changes)
-	if len(changes) > 0 && !z.page.Restyle(changes) {
+	if len(changes) > 0 && !z.page.Restyle(changes) || d.styler.ContainersUnlaid() {
 		return false
 	}
 	if seen || z.showsAny(changes) {
@@ -1171,6 +1171,12 @@ func (z *Zero) styleDoc(d *zeroDoc, v laidFor) *layout.Page {
 	z.motionStyled(d)
 	var moved []style.Change
 	moved, z.moving = z.motionTick(d)
+	if d.styler.ContainersUnlaid() { // (a keyframe's by a container's size)
+		z.settleContainers(d, v)
+		z.motionStyled(d)
+		m, moving := z.motionTick(d)
+		moved, z.moving = append(moved, m...), moving
+	}
 	if len(moved) > 0 || z.moving {
 		page = nil // (moved since)
 	}
@@ -1258,6 +1264,7 @@ func (z *Zero) settleContainers(d *zeroDoc, v laidFor) *layout.Page {
 	for i := 0; ; i++ {
 		page := z.lay(d, v.ts, v.w, v.h)
 		if i == containerRounds || !st.ContainersLaid(page.Containers()) {
+			st.ContainersSettled()
 			if d.motion != nil && i > 0 && pend < len(d.motion.pending) {
 				d.motion.joinPending()
 			}

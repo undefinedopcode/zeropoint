@@ -1,6 +1,9 @@
 package style
 
 import (
+	"fmt"
+	"math/rand"
+	"strings"
 	"testing"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
@@ -114,8 +117,21 @@ func TestRestylesFallsBack(t *testing.T) {
 	st2, _ := restyled(t, doc, st)
 	st2.Compute(doc)
 	doc.Head().InsertBefore(b, a) // the same two, swapped
-	if _, ok := restyled(t, doc, st2); ok {
+	if _, ok := restyled(t, doc, st2); !ok {
 		t.Error("sheets reordered")
+	}
+	if m := marked(doc); m != "p2 " {
+		t.Errorf("sheets reordered: marked %q", m)
+	}
+	doc.Head().InsertBefore(a, b)
+	none := addStyle(doc, " ")
+	st3, ok := restyled(t, doc, st2)
+	if !ok {
+		t.Error("an empty sheet")
+	}
+	doc.Head().InsertBefore(none, a)
+	if _, ok := restyled(t, doc, st3); !ok {
+		t.Error("an empty sheet moved")
 	}
 	moved := New(css.Env{Width: 500, Height: 768, Scale: 1})
 	moved.LoadDocument(doc, nil, nil)
@@ -153,4 +169,102 @@ func TestSheetAddedKeepsRootFontSize(t *testing.T) {
 	if v := value(t, doc, "p", "font-size"); v != "14px" {
 		t.Errorf("font-size %s, want 14px", v)
 	}
+}
+
+// Sheets come and go, in the document and in shadow trees in it and in
+// each other: what's restyled comes to what styling everything does, and
+// a shadow tree doesn't have the document restyled.
+func TestRestylesShadow(t *testing.T) {
+	sheets := []string{
+		`.a { color: red } .b b { margin-top: 1px }`, `:host { color: green; font-size: 20px } i { margin-left: 2px }`,
+		`::slotted(.a) { margin-right: 3px } .c { padding-top: 1px }`, `::part(p) { margin-bottom: 4px }`,
+		`:host(.b) .a { color: blue } * { line-height: 2 }`, `@layer x { .a { color: teal } } .b { font-size: 11px }`,
+		`@layer y, x; @layer y { .a { color: navy } }`, `:host > .a, .c > i { color: gray }`, `b { --v: 1px } .c { margin-left: var(--v, 9px) }`,
+		`@import url(none.css); .a { padding-left: 2px }`, `slot { color: maroon } .a:first-child { margin-top: 5px }`,
+	}
+	kept := 0
+	for seed := range int64(300) {
+		r := rand.New(rand.NewSource(seed))
+		var body func(d int) string
+		body = func(d int) string {
+			var b strings.Builder
+			for range 1 + r.Intn(3) {
+				tag := []string{"b", "i", "div"}[r.Intn(3)]
+				b.WriteString("<" + tag + ` class="` + []string{"a", "b", "c", "a c"}[r.Intn(4)] + `"` + []string{"", " part=p"}[r.Intn(2)] + ">")
+				if tag == "div" && d > 0 {
+					if r.Intn(2) == 0 {
+						b.WriteString("<template shadowrootmode=open>" + body(d-1) + "<slot></slot></template>")
+					}
+					b.WriteString(body(d - 1))
+				}
+				b.WriteString("x</" + tag + ">")
+			}
+			return b.String()
+		}
+		doc, st := styled(t, "<!doctype html><html><head></head><body>"+body(3)+"</body></html>", testEnv)
+		doc.Styles = st
+		var added []*dom.Node
+		for step := range 6 {
+			for range 1 + r.Intn(2) {
+				if len(added) > 1 && r.Intn(3) == 0 {
+					a, b := added[r.Intn(len(added))], added[r.Intn(len(added))]
+					if a != b {
+						b.Parent.InsertBefore(a, b) // (from tree to tree, too)
+					}
+					continue
+				}
+				if len(added) > 0 && r.Intn(3) == 0 {
+					i := r.Intn(len(added))
+					added[i].Parent.RemoveChild(added[i])
+					added = append(added[:i], added[i+1:]...)
+					continue
+				}
+				el := doc.NewElement("style")
+				el.AppendChild(doc.NewText(sheets[r.Intn(len(sheets))]))
+				at := doc.Head()
+				if rs := doc.Root.ShadowRoots(); len(rs) > 0 && r.Intn(3) > 0 {
+					at = rs[r.Intn(len(rs))]
+				}
+				at.AppendChild(el)
+				added = append(added, el)
+			}
+			var ok bool
+			if st, ok = restyled(t, doc, st); ok {
+				kept++
+			}
+			st.Compute(doc)
+			got := shadowLooks(doc)
+			fresh := New(testEnv)
+			fresh.LoadDocument(doc, nil, nil)
+			saved := map[*dom.Node]any{}
+			doc.Root.WalkShadow(func(n *dom.Node) bool { saved[n] = n.Style; n.Style = nil; return true })
+			fresh.Compute(doc)
+			want := shadowLooks(doc)
+			doc.Root.WalkShadow(func(n *dom.Node) bool {
+				if c, _ := saved[n].(*Computed); c != nil {
+					n.Style = c
+				}
+				return true
+			})
+			if got != want {
+				t.Fatalf("seed %d, step %d (told apart: %v):\n%s\nnot\n%s", seed, step, ok, got, want)
+			}
+		}
+	}
+	t.Logf("%d of 1800 changes didn't restyle everything", kept)
+	if kept < 600 {
+		t.Error("too few to have tested it")
+	}
+}
+
+func shadowLooks(doc *dom.Document) string {
+	var b strings.Builder
+	doc.Root.WalkShadow(func(n *dom.Node) bool {
+		if c := Of(n); c != nil {
+			v, _ := c.Custom.Get("--v")
+			fmt.Fprintln(&b, n.Tag, n.Classes(), c.Color, c.Font.Size, c.LineHeight, c.Margin, c.Padding, css.Serialize(v))
+		}
+		return true
+	})
+	return b.String()
 }

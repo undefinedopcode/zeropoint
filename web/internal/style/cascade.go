@@ -369,6 +369,7 @@ func newRuleSet() *ruleSet {
 type scopeRules struct {
 	ruleSet
 	sheets []scopedSheet
+	from   []sheetKey // what sheets are, for Restyles
 }
 
 // scopedSheet is a sheet's shared rules in one tree: their orders there
@@ -468,6 +469,7 @@ func (st *Styler) addSheet(sh *css.Sheet, origin Origin, base *url.URL, layer st
 	}
 	sc := st.scopeOf(scope)
 	sc.sheets = append(sc.sheets, scopedSheet{set: set, base: st.order + 1})
+	sc.from = append(sc.from, k)
 	st.order += set.n
 	st.stale = true
 }
@@ -1159,6 +1161,7 @@ func (st *Styler) walk(n *dom.Node, parent *Style, parentEl *Computed, force boo
 		}
 		n.Style = c
 		n.MarkBox()
+		n.Restyled(changed || force)
 		old = c
 	}
 	n.Dirty &^= dom.StyleDirty

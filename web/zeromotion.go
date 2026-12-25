@@ -145,6 +145,9 @@ type anim struct {
 	tracks           map[string][]kfPoint
 	kf               []*style.Style
 	kfBase, kfParent *style.Style
+	// kfRounds are the sizes of containers they were made by
+	// (Styler.ContainerRounds).
+	kfRounds uint64
 }
 
 // kfPoint is a property's keyframe: at off, frame (-1: the element's own
@@ -418,11 +421,11 @@ func (z *Zero) motionStyled(d *zeroDoc) {
 			// if its style and its parent's are as they were (a page's
 			// scripts restyle much that doesn't change, and making them
 			// again each time is a cascade per keyframe).
-			if have.kf != nil && !(style.SameStyle(have.kfBase, base) && sameParent(have, parent)) {
+			if have.kf != nil && !(have.kfRounds == m.st.ContainerRounds() && style.SameStyle(have.kfBase, base) && sameParent(have, parent)) {
 				have.kf = nil
 			}
 			if have.kf == nil {
-				have.kfBase, have.kfParent = base, parent
+				have.kfBase, have.kfParent, have.kfRounds = base, parent, m.st.ContainerRounds()
 			}
 			anims = append(anims, have)
 		}
@@ -1064,7 +1067,7 @@ type kfKey struct {
 // keyframe is frame i of a's keyframes on n: made, or one made for an
 // element alike.
 func (m *motion) keyframe(n *dom.Node, a *anim, i int) *style.Style {
-	if a.kfBase == nil {
+	if a.kfBase == nil || m.st.ContainerRounds() != 0 { // (its containers may not be theirs)
 		return m.st.Keyframe(n, a.frames, i)
 	}
 	k := kfKey{a.frames, i, a.kfBase, parentStyle(n)}

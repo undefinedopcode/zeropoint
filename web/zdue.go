@@ -100,7 +100,7 @@ func (z *Zero) due(d *zeroDoc, v laidFor) due {
 	if d.motion.unshown() {
 		n |= dueMotion
 	}
-	if d.dom.Root.Dirty&dom.ChildStyleDirty != 0 {
+	if d.dom.Root.Dirty&dom.ChildStyleDirty != 0 || d.styler != nil && d.styler.ContainersUnlaid() {
 		n |= dueStyle
 	}
 	return n

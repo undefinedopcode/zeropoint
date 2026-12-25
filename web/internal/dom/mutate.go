@@ -380,19 +380,31 @@ func (n *Node) HoldAfter() func(f func(*Node)) {
 			d.Names++
 		}
 	}
+	var mark *hold
 	if len(hs) > 0 {
 		treeChanged()
+		if d != nil {
+			mark = d.holding(n.Parent)
+		}
 	}
 	return func(f func(*Node)) {
 		if len(hs) == 0 {
 			return
 		}
+		var back []*Node
 		for _, h := range hs {
 			for _, k := range h.kids {
 				if k.Parent != nil || k.Prev != nil || k.Next != nil {
 					continue // a script put it somewhere
 				}
 				h.p.appendRaw(k)
+				back = append(back, k)
+			}
+		}
+		if mark != nil {
+			d.back(mark, back)
+		} else {
+			for _, k := range back {
 				k.MarkStyle(true)
 			}
 		}

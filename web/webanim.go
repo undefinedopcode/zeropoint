@@ -232,13 +232,16 @@ func (z *Zero) stepScript(m *motion, n *dom.Node, em *elMotion, sa *scriptAnim, 
 	if env := m.st.Env(); env.Width != sa.vw || env.Height != sa.vh {
 		a.kf, sa.vw, sa.vh = nil, env.Width, env.Height
 	}
+	if a.kf != nil && a.kfRounds != m.st.ContainerRounds() {
+		a.kf = nil
+	}
 	if a.kf != nil && (a.kfBase != em.base || a.kfParent != parent) &&
 		!(style.SameStyle(a.kfBase, em.base) && sameParent(a, parent)) {
 		a.kf = nil
 	}
 	if a.kf == nil {
 		a.kf = make([]*style.Style, len(a.frames.Offsets))
-		a.kfBase, a.kfParent = em.base, parent
+		a.kfBase, a.kfParent, a.kfRounds = em.base, parent, m.st.ContainerRounds()
 	}
 	m.stepTracks(n, a, s, p, func(i int) *style.Easing {
 		if i >= 0 && i < len(sa.ease) {

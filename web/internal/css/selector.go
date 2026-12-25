@@ -1174,6 +1174,16 @@ func attrMatches(e *dom.Node, s *Simple) bool {
 	return e.HasAttr(s.Name) && attrIs(e, s, e.Attr(s.Name))
 }
 
+// AttrFlips says whether e's attribute s is of (an attribute selector)
+// going from old to value may have it match where it didn't, or not where
+// it did. Either's "" for an attribute that isn't there, too.
+func (s *Simple) AttrFlips(e *dom.Node, old, value string) bool {
+	if s.Op == "" || s.Value == "" {
+		return old == "" || value == ""
+	}
+	return attrIs(e, s, old) != attrIs(e, s, value)
+}
+
 // attrIs says whether an attribute's value v is as s has it.
 func attrIs(e *dom.Node, s *Simple, v string) bool {
 	if s.Op == "" {

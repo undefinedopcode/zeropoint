@@ -179,6 +179,7 @@ type Document struct {
 	// AttrNS is the namespace of the attribute AttrChanged is told of.
 	AttrNS string
 	inert  *Document // see Inert
+	holds  []*hold   // HoldAfter's, begun and not ended
 
 	// RemovedNext is, while Removed runs, what came after the node.
 	RemovedNext *Node
@@ -767,6 +768,7 @@ func (n *Node) TextContent() string {
 func (n *Node) MarkStyle(subtree bool) {
 	n.Dirty |= StyleDirty | LayoutDirty | BoxDirty
 	if subtree {
+		n.heldIn()
 		// Shadow trees too (:host() rules), and slots (what they show).
 		n.WalkShadow(func(x *Node) bool {
 			x.Dirty |= StyleDirty | LayoutDirty | BoxDirty
@@ -789,6 +791,9 @@ func (n *Node) MarkBox() {
 // ClearBoxes clears the BoxDirty marks in and under n, telling f of each
 // node that had one.
 func (n *Node) ClearBoxes(f func(*Node)) {
+	if n.doc != nil {
+		n.doc.HeldStale()
+	}
 	n.WalkShadow(func(x *Node) bool {
 		if x.Dirty&BoxDirty == 0 {
 			return x.host != nil // (a shadow root isn't marked for what's in it)

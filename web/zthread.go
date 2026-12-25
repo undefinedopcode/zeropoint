@@ -510,10 +510,11 @@ func (th *pageThread) drop(f *pageFrame) {
 	th.mu.Lock()
 	th.ticking = true
 	th.mu.Unlock()
+	animate := f.animate // (f is recorded into again before then)
 	time.AfterFunc(motionFrame, func() {
 		th.mu.Lock()
 		th.painted, th.ticking = true, false
-		th.frameReq = th.frameReq || f.animate
+		th.frameReq = th.frameReq || animate
 		th.mu.Unlock()
 		th.kick(false)
 	})

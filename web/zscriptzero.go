@@ -211,6 +211,7 @@ func (z *Zero) scriptSheets(d *zeroDoc) {
 		return
 	}
 	defer e.spend(&e.cost.sheets, time.Now())
+	e.measure = nil // (by the sheets there were)
 	d.sheets.prefetch(d.dom, d.base, z.env(z.viewed.w, z.viewed.h, z.dark))
 	d.styler = z.newStyler(d, z.viewed.w, z.viewed.h, z.dark, d.sheets.arrived().get)
 	if m := d.motion; m != nil {
@@ -334,6 +335,10 @@ func (z *Zero) scriptStyled() {
 		st.Track = false
 		z.vtStyle(z.cur)
 		z.motionForScripts(z.cur)
+		if st.ContainersUnlaid() {
+			z.scriptLayout() // (by a container's size, it turns out)
+			z.motionForScripts(z.cur)
+		}
 	}
 }
 
