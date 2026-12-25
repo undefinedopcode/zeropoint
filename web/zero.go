@@ -229,6 +229,8 @@ type Zero struct {
 	audioOut       *audio.Mixer             // (ZeroOptions.Audio)
 	capture        CaptureDevices           // (ZeroOptions.Capture)
 	rtcLoopback    bool                     // (ZeroOptions.RTCLoopbackOnly)
+	noRTC          bool                     // (ZeroOptions.NoWebRTC)
+	noWindows      bool                     // (ZeroOptions.NoWindows)
 	perms          Permissions              // (ZeroOptions.Permissions)
 	notifier       Notifier                 // (ZeroOptions.Notifier)
 	gamepads       Gamepads                 // (ZeroOptions.Gamepads)
@@ -337,6 +339,14 @@ type ZeroOptions struct {
 	// shown: for tests (pages' peers otherwise see mDNS names, as
 	// browsers' do).
 	RTCLoopbackOnly bool
+	// NoWebRTC leaves WebRTC out of pages (they see no RTCPeerConnection):
+	// for an app that keeps a page to what its Fetcher lets it have, since
+	// WebRTC is the one way to the network that isn't the Fetcher's.
+	NoWebRTC bool
+	// NoWindows has window.open make no window of the page's: it gives
+	// null, and the app is asked to open the address (WebOpenRequested,
+	// with no Page).
+	NoWindows bool
 	// Thread runs the page on a goroutine of its own, the window
 	// painting the last picture it recorded (a prototype:
 	// docs/page-thread-design.md).
@@ -367,7 +377,7 @@ func NewZero(o ZeroOptions) *Zero {
 	}
 	z := &Zero{dark: o.Dark, followFn: o.Follow, hist: NewHistory(), images: map[string]*zeroImage{},
 		scripts: o.Scripts, consoleFn: o.Console, storageDir: o.StorageDir, tl: o.Timeline, audioOut: o.Audio, autoplay: o.Autoplay,
-		capture: o.Capture, perms: o.Permissions, notifier: o.Notifier, gamepads: o.Gamepads, speech: o.Speech, recognizer: o.Recognizer, credStore: o.Credentials, credPrompt: o.CredentialPrompt, protoHandlers: o.ProtocolHandlers, rtcLoopback: o.RTCLoopbackOnly, downloadFn: o.Download, iconsOn: o.Icons, blockerState: blockerState{blocker: o.Blocker}}
+		capture: o.Capture, perms: o.Permissions, notifier: o.Notifier, gamepads: o.Gamepads, speech: o.Speech, recognizer: o.Recognizer, credStore: o.Credentials, credPrompt: o.CredentialPrompt, protoHandlers: o.ProtocolHandlers, rtcLoopback: o.RTCLoopbackOnly, noRTC: o.NoWebRTC, noWindows: o.NoWindows, downloadFn: o.Download, iconsOn: o.Icons, blockerState: blockerState{blocker: o.Blocker}}
 	z.fetch = &frameFetcher{f: f, z: z}
 	z.prefDark.Store(o.Dark)
 	if o.Autoplay {
@@ -1451,7 +1461,11 @@ func (z *Zero) resolve(href string) string {
 		return href
 	}
 	if u, err := z.cur.base.Parse(href); err == nil {
-		return u.String()
+		s := u.String()
+		if u.Fragment == "" && strings.HasSuffix(href, "#") && !strings.Contains(s, "#") {
+			s += "#" // (href="#" is the page's top, not the page again; net/url drops it)
+		}
+		return s
 	}
 	return ""
 }
@@ -1604,14 +1618,20 @@ func (z *Zero) followNav(link string, newWindow, quiet bool) {
 		if cur, _ := url.Parse(e.URL); cur != nil && sameDoc(cur, u) && strings.Contains(link, "#") {
 			e.ScrollY = z.scrollY
 			old := e.URL
-			z.hist.PushSame(link)
+			how := "push"
+			if old == link { // (there already: no entry of its own)
+				how = "replace"
+				z.hist.Replace(link)
+			} else {
+				z.hist.PushSame(link)
+			}
 			z.effects = append(z.effects, zp.WebNavigated{URL: link})
 			z.mu.Unlock()
 			z.scrollToID(u.Fragment)
 			// (a fragment navigation: popstate, and hashchange if it's
-			// another fragment)
-			z.sameDocMoved(u, nil, nil, cur.Fragment != u.Fragment, old, link)
-			z.navCommitted("push")
+			// another fragment, or the first: "#")
+			z.sameDocMoved(u, nil, nil, cur.Fragment != u.Fragment || !strings.Contains(old, "#"), old, link)
+			z.navCommitted(how)
 			return
 		}
 	}

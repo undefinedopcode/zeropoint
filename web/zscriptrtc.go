@@ -6,6 +6,9 @@ import "github.com/undefinedopcode/zeropoint/web/internal/js"
 // (rtcOp) and rtcHook(f): f(kind, id, data) hears what connections and
 // channels do.
 func (e *scriptEnv) setupRTC() {
+	if e.z.noRTC {
+		return
+	}
 	host := e.hostObj
 	host.SetOperation("rtc", 1, func(c js.Call) js.Value {
 		args := make(audioArgs, 0, c.Len())

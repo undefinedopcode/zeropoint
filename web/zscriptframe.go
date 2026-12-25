@@ -178,6 +178,12 @@ func (e *scriptEnv) setupWindows(host *js.Object) {
 		if link != "" && snd.z.popupBlocked(link) {
 			return hv(nil)
 		}
+		if snd.z.noWindows {
+			if link != "" {
+				snd.z.top().scriptOpen(link)
+			}
+			return hv(nil)
+		}
 		return hv(snd.z.openPopup(link, c.Arg(1).String(), c.Arg(2).Truthy()))
 	})
 	// winCross(h): the window's there and of another origin than the

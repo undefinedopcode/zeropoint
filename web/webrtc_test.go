@@ -165,3 +165,13 @@ b.onicecandidate = function (e) { if (e.candidate) a.addIceCandidate(e.candidate
 		}
 	}
 }
+
+// NoWebRTC leaves it out, of frames too.
+func TestNoWebRTC(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><iframe id=f srcdoc="x"></iframe>`), "https://e.com/", func(o *ZeroOptions) { o.NoWebRTC = true })
+	for _, g := range []string{"window", "f.contentWindow"} {
+		if v := eval(t, z, `[typeof `+g+`.RTCPeerConnection, typeof `+g+`.RTCDataChannel, typeof `+g+`.fetch].join()`); v != "undefined,undefined,function" {
+			t.Errorf("%s: %s", g, v)
+		}
+	}
+}
