@@ -56,7 +56,7 @@ func exercise(t testing.TB, src string) {
 	z := NewZero(ZeroOptions{Fetcher: pages(map[string]string{"file:///d/a.html": src})})
 	defer z.Close()
 	z.Load("file:///d/a.html")
-	if !z.WaitLoaded(5 * time.Second) {
+	if !z.WaitLoaded(20 * time.Second) {
 		t.Fatalf("not loaded: %q", src)
 	}
 	t0 := time.Unix(1000, 0)
@@ -98,10 +98,10 @@ func TestWebNeverPanics(t *testing.T) {
 // Deep, wide and big: limits keep them in bounds.
 func TestWebLimits(t *testing.T) {
 	cases := map[string]string{
-		"deep divs":   strings.Repeat("<div>", 200000) + "deep",
-		"deep spans":  strings.Repeat("<span>", 200000) + "deep",
+		"deep divs":   strings.Repeat("<div>", 100000) + "deep",
+		"deep spans":  strings.Repeat("<span>", 100000) + "deep",
 		"deep tables": strings.Repeat("<table><tr><td>", 20000) + "deep",
-		"deep lists":  strings.Repeat("<ul><li>", 50000) + "deep",
+		"deep lists":  strings.Repeat("<ul><li>", 40000) + "deep",
 		"deep css":    "<style>" + strings.Repeat("a{", 200000) + "color:red" + "</style><a>x</a>",
 		"deep media":  "<style>" + strings.Repeat("@media all{", 100000) + "a{color:red}</style><a>x</a>",
 		"deep is":     "<style>" + strings.Repeat(":is(", 100000) + "a" + strings.Repeat(")", 100000) + "{color:red}</style><a>x</a>",

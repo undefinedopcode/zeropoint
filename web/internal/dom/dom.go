@@ -6,7 +6,6 @@
 package dom
 
 import (
-	"bytes"
 	"io"
 	"net/url"
 	"strings"
@@ -338,34 +337,10 @@ func Parse(r io.Reader) (*Document, error) { return ParseScripting(r, false) }
 // on or off: with them on, <noscript>'s content is text (left unshown);
 // off, it's markup and shown.
 func ParseScripting(r io.Reader, scripting bool) (*Document, error) {
-	data, err := io.ReadAll(r)
-	if err != nil {
+	d, b := NewBuilder()
+	if err := ParseStream(r, scripting, b.Add); err != nil {
 		return nil, err
 	}
-	src := data
-	data = markPIs(data)
-	root, err := html.ParseWithOptions(bytes.NewReader(data), html.ParseOptionEnableScripting(scripting))
-	// The parser won't nest elements more than 512 deep; browsers put
-	// those deeper beside the last ones instead. Here they're left out
-	// (their content kept) and the page parsed again.
-	for _, limit := range []int{400, 200, 50} {
-		if err == nil || !strings.Contains(err.Error(), "exceeds") {
-			break
-		}
-		root, err = html.ParseWithOptions(bytes.NewReader(capDepth(data, limit)), html.ParseOptionEnableScripting(scripting))
-	}
-	if err != nil {
-		return nil, err
-	}
-	d := &Document{ids: map[string]*Node{}}
-	d.Root = d.convert(root)
-	if d.ceAttrs {
-		d.Root.parsedRegistries()
-		d.ceAttrs = false
-	}
-	d.declarative(d.Root, nil)
-	d.Quirks = quirks(root)
-	d.ScriptPos = scriptPositions(d.Root, src)
 	return d, nil
 }
 
@@ -373,74 +348,22 @@ func ParseScripting(r io.Reader, scripting bool) (*Document, error) {
 // how deep the engine goes in one scripts make).
 const MaxDepth = 512
 
-// capDepth rewrites a document without the tags of elements nested
-// deeper than limit (counting as the tags say: the tree is no deeper).
-func capDepth(data []byte, limit int) []byte {
-	var out bytes.Buffer
-	out.Grow(len(data))
-	z := html.NewTokenizer(bytes.NewReader(data))
-	var open []string // the elements open, by name
-	skipped := map[string]int{}
-	for {
-		tt := z.Next()
-		if tt == html.ErrorToken {
-			return out.Bytes()
-		}
-		raw := z.Raw()
-		switch tt {
-		case html.StartTagToken:
-			name, _ := z.TagName()
-			n := string(name)
-			if voidElements[n] {
-				break
-			}
-			if len(open) >= limit {
-				skipped[n]++
-				continue
-			}
-			open = append(open, n)
-		case html.EndTagToken:
-			name, _ := z.TagName()
-			n := string(name)
-			if skipped[n] > 0 {
-				skipped[n]--
-				continue
-			}
-			for i := len(open) - 1; i >= 0; i-- {
-				if open[i] == n {
-					open = open[:i]
-					break
-				}
-			}
-		}
-		out.Write(raw)
-	}
-}
-
-var voidElements = map[string]bool{"area": true, "base": true, "br": true, "col": true, "embed": true, "hr": true,
-	"img": true, "input": true, "link": true, "meta": true, "param": true, "source": true, "track": true, "wbr": true}
-
 // ParseString reads an HTML document from a string.
 func ParseString(s string) (*Document, error) { return Parse(strings.NewReader(s)) }
 
-// quirks says whether a document is in quirks mode: no doctype, or one
-// from before HTML 4.01 strict.
-func quirks(root *html.Node) bool {
-	for n := root.FirstChild; n != nil; n = n.NextSibling {
-		if n.Type == html.DoctypeNode {
-			if !strings.EqualFold(n.Data, "html") {
-				return true
-			}
-			for _, a := range n.Attr {
-				if a.Key == "public" && a.Val != "" && !strings.Contains(strings.ToLower(a.Val), "strict") &&
-					!strings.Contains(strings.ToLower(a.Val), "xhtml") {
-					return true
-				}
-			}
-			return false
+// quirksDoctype says whether a document with doctype n is in quirks mode
+// (as one with none is): one from before HTML 4.01 strict.
+func quirksDoctype(n *Node) bool {
+	if !strings.EqualFold(n.Data, "html") {
+		return true
+	}
+	for _, a := range n.Attrs {
+		if a.Name == "public" && a.Value != "" && !strings.Contains(strings.ToLower(a.Value), "strict") &&
+			!strings.Contains(strings.ToLower(a.Value), "xhtml") {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 func (d *Document) convert(h *html.Node) *Node {

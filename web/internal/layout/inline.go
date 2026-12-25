@@ -1289,6 +1289,9 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 	}
 	for bi := range boxes {
 		bx := &boxes[bi]
+		if bx.aligned != "top" && bx.aligned != "bottom" {
+			continue
+		}
 		t, b := subtreeExtent(boxes, bi)
 		switch bx.aligned {
 		case "top":

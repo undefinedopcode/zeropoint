@@ -1,0 +1,133 @@
+// Copyright 2011 The Go Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package htmlstream
+
+import (
+	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
+)
+
+// The nodes and tokens are the html package's.
+type (
+	Node      = html.Node
+	Attribute = html.Attribute
+	Token     = html.Token
+	TokenType = html.TokenType
+	Tokenizer = html.Tokenizer
+)
+
+const (
+	ErrorToken          = html.ErrorToken
+	TextToken           = html.TextToken
+	StartTagToken       = html.StartTagToken
+	EndTagToken         = html.EndTagToken
+	SelfClosingTagToken = html.SelfClosingTagToken
+	CommentToken        = html.CommentToken
+	DoctypeToken        = html.DoctypeToken
+
+	TextNode     = html.TextNode
+	DocumentNode = html.DocumentNode
+	ElementNode  = html.ElementNode
+	CommentNode  = html.CommentNode
+	DoctypeNode  = html.DoctypeNode
+)
+
+// scopeMarker is what the list of active formatting elements has between
+// those of one scope and another.
+const scopeMarkerNode = html.NodeType(100)
+
+var scopeMarker = Node{Type: scopeMarkerNode}
+
+// reparentChildren reparents all of src's child nodes to dst.
+func reparentChildren(dst, src *Node) {
+	for {
+		child := src.FirstChild
+		if child == nil {
+			break
+		}
+		src.RemoveChild(child)
+		dst.AppendChild(child)
+	}
+}
+
+// clone is a new node with the same type, data and attributes.
+func clone(n *Node) *Node {
+	return &Node{Type: n.Type, DataAtom: n.DataAtom, Data: n.Data, Attr: append([]Attribute(nil), n.Attr...)}
+}
+
+// nodeStack is a stack of nodes.
+type nodeStack []*Node
+
+// pop pops the stack. It will panic if s is empty.
+func (s *nodeStack) pop() *Node {
+	i := len(*s)
+	n := (*s)[i-1]
+	*s = (*s)[:i-1]
+	return n
+}
+
+// top returns the most recently pushed node, or nil if s is empty.
+func (s *nodeStack) top() *Node {
+	if i := len(*s); i > 0 {
+		return (*s)[i-1]
+	}
+	return nil
+}
+
+// index returns the index of the top-most occurrence of n in the stack, or -1
+// if n is not present.
+func (s *nodeStack) index(n *Node) int {
+	for i := len(*s) - 1; i >= 0; i-- {
+		if (*s)[i] == n {
+			return i
+		}
+	}
+	return -1
+}
+
+// contains returns whether a is within s.
+func (s *nodeStack) contains(a atom.Atom) bool {
+	for _, n := range *s {
+		if n.DataAtom == a && n.Namespace == "" {
+			return true
+		}
+	}
+	return false
+}
+
+// insert inserts a node at the given index.
+func (s *nodeStack) insert(i int, n *Node) {
+	(*s) = append(*s, nil)
+	copy((*s)[i+1:], (*s)[i:])
+	(*s)[i] = n
+}
+
+// remove removes a node from the stack. It is a no-op if n is not present.
+func (s *nodeStack) remove(n *Node) {
+	i := s.index(n)
+	if i == -1 {
+		return
+	}
+	copy((*s)[i:], (*s)[i+1:])
+	j := len(*s) - 1
+	(*s)[j] = nil
+	*s = (*s)[:j]
+}
+
+type insertionModeStack []insertionMode
+
+func (s *insertionModeStack) pop() (im insertionMode) {
+	i := len(*s)
+	im = (*s)[i-1]
+	*s = (*s)[:i-1]
+	return im
+}
+
+func (s *insertionModeStack) top() insertionMode {
+	if i := len(*s); i > 0 {
+		return (*s)[i-1]
+	}
+	return nil
+}

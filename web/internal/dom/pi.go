@@ -50,6 +50,13 @@ func markPIs(data []byte) []byte {
 	return out.Bytes()
 }
 
+// instruction is the marked comment for the processing instruction raw
+// (from its <?, to its >) is, if it is one.
+func instruction(raw string) (string, bool) {
+	t, d, ok := splitPI(raw[2:])
+	return "?" + piMark + t + " " + d, ok
+}
+
 // splitPI is an instruction's target and data, of what's between <? and
 // the first >.
 func splitPI(s string) (target, data string, ok bool) {
