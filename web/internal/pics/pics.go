@@ -66,6 +66,7 @@ type File struct {
 	src  composed   // (GIF, PNG, WebP)
 	comp compositor // what it's shown last
 	seq  *avif.Sequence
+	jxl  []image.Image // (an animation's frames, once one's asked for)
 }
 
 // Kind is the kind of image a type's a name for ("": none that's read).
@@ -161,6 +162,16 @@ func (f *File) More(data []byte, done bool) (err error) {
 			return errBad
 		}
 		f.Tracks = still
+		if f.jxl != nil {
+			break
+		}
+		times, plays, err := jxl.Timing(data)
+		if err != nil {
+			return err
+		}
+		if len(times) > 1 {
+			f.Tracks = []Track{{Animated: true, Repeat: plays - 1, Frames: times}}
+		}
 	default:
 		return errBad
 	}
@@ -266,6 +277,17 @@ func (f *File) Decode(track, i int, partial, yuv bool) (p *Picture, err error) {
 		}
 		return whole(img, !opaque(img)), nil
 	case "jxl":
+		if f.Tracks[track].Animated {
+			if f.jxl == nil {
+				if f.jxl, err = jxl.Frames(f.data); err != nil {
+					return nil, err
+				}
+			}
+			if i >= len(f.jxl) {
+				return nil, errBad
+			}
+			return whole(f.jxl[i], !opaque(f.jxl[i])), nil
+		}
 		img, err := jxl.DecodeBytes(f.data)
 		if err != nil {
 			return nil, err

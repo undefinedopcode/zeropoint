@@ -327,8 +327,8 @@ func (z *Zero) fetchImage(s string, im *zeroImage, ref *url.URL) {
 	}
 	img, _, err := decodeImage(data)
 	if err != nil && jxl.Is(data) && again != nil {
-		// (one of the kinds of JPEG XL we can't read yet: a server that
-		// sends what's asked for may have it as something else)
+		// (a server that sends what's asked for may have it as something
+		// else)
 		if data = again(); data != nil {
 			img, _, err = decodeImage(data)
 		}
@@ -375,7 +375,7 @@ const maxAnimation = 1 << 27
 func animation(data []byte) (frames []*zp.ImageData, delays []time.Duration, plays int) {
 	kind := pics.Sniff(data)
 	switch kind {
-	case "gif", "png", "webp", "avif":
+	case "gif", "png", "webp", "avif", "jxl":
 	default:
 		return nil, nil, 0
 	}

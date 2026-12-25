@@ -46,10 +46,21 @@ img.src = "data:image/`+file[len(file)-4:]+`;base64,`+base64.StdEncoding.EncodeT
 	}
 }
 
-// A JPEG XL image of a kind we can't read is asked for again as something
-// else.
+// An animated JPEG XL image plays.
+func TestJXLAnimation(t *testing.T) {
+	data, err := os.ReadFile("internal/jxl/testdata/animation.jxl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	frames, delays, plays := animation(data)
+	if len(frames) != 3 || len(delays) != 3 || delays[1] != 120*time.Millisecond || plays != 0 {
+		t.Errorf("%d frames, %v, %d times", len(frames), delays, plays)
+	}
+}
+
+// A JPEG XL image we can't read is asked for again as something else.
 func TestJXLAgain(t *testing.T) {
-	const noisy = "/wpBBhAwgQSIAAAIMAABBRhwQALTT/ISxmZ7YZCQcMQYFxvfnMoQ8qCikgQ=" // (photon noise)
+	const cut = "/wpBBhAwgQSIAAAIMAABBRhwQALTT/ISxmZ7" // (its end's missing)
 	var asked []string
 	var mu sync.Mutex
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -59,7 +70,7 @@ func TestJXLAgain(t *testing.T) {
 			io.WriteString(w, `<!doctype html><img id=i src=/i>`)
 			return
 		case strings.Contains(r.Header.Get("Accept"), "image/jxl"):
-			b, _ := base64.StdEncoding.DecodeString(noisy)
+			b, _ := base64.StdEncoding.DecodeString(cut)
 			w.Header().Set("Content-Type", "image/jxl")
 			w.Write(b)
 		default:
