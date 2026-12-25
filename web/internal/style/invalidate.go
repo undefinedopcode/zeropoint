@@ -521,6 +521,9 @@ func (st *Styler) AttrChanged(n *dom.Node, name, old, value string) {
 		use(ix.ids[strings.ToLower(value)])
 	}
 	use(ix.attrs[name])
+	if i := strings.IndexByte(name, ':'); i >= 0 {
+		use(ix.attrs[name[i+1:]]) // ([*|name] goes by it)
+	}
 	if st.attrsRead[strings.ToLower(name)] {
 		n.MarkStyle(false) // (an attr() may read it)
 	}

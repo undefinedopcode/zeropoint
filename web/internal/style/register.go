@@ -358,11 +358,15 @@ func (e *customEnv) units() (*units, bool) {
 		size = true
 		ls := d.ltr
 		if d.pending {
-			was := e.fontAt
+			was, already := e.fontAt, false
 			var stack []string
+			looped := func() bool { // what asks is in a cycle
+				return len(stack) > 0 && e.sx.g.cyclic[stack[len(stack)-1]]
+			}
 			if e.sx != nil {
 				// (custom functions being called may be again, for it)
 				stack = e.sx.g.stack
+				already = looped()
 				e.sx.g.stack = slices.DeleteFunc(slices.Clone(stack), func(k string) bool { return strings.Contains(k, " ") })
 				e.fontAt = len(e.sx.g.stack) + 1
 			}
@@ -370,7 +374,8 @@ func (e *customEnv) units() (*units, bool) {
 			if e.fontAt = was; e.sx != nil {
 				e.sx.g.stack = stack
 			}
-			if e.cycle = e.cycle || !ok; e.cycle {
+			// (it's one with a fallback too: that isn't what it has)
+			if e.cycle = e.cycle || !ok || !already && looped(); e.cycle {
 				break
 			}
 			if ls, ok = st.check(st.scratch(), d.name, v, "ltr"); !ok {

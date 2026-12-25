@@ -161,6 +161,8 @@ type Simple struct {
 	Value string
 	// CaseI and CaseS are the i and s flags.
 	CaseI, CaseS bool
+	// AnyNS: the attribute's in any namespace, or none ([*|name]).
+	AnyNS bool
 	// Args are :not(), :is(), :where(), :has() (relative) and the "of S"
 	// of :nth-child() selectors; A and B :nth-*()'s An+B.
 	Args []*Complex
@@ -848,7 +850,7 @@ func parseAttr(ts []Token) (Simple, error) {
 	i := 0
 	// A namespace prefix: [ns|attr], [*|attr], [|attr].
 	if len(ts) > 1 && ts[1].Is('|') && (ts[0].Kind == Ident || ts[0].Is('*')) && !(len(ts) > 2 && ts[2].Is('=')) {
-		i = 2
+		i, s.AnyNS = 2, ts[0].Is('*')
 	} else if ts[0].Is('|') {
 		i = 1
 	}
@@ -1156,13 +1158,28 @@ func (s *Simple) matches(e *dom.Node, scope *dom.Node) bool {
 }
 
 func attrMatches(e *dom.Node, s *Simple) bool {
-	if !e.HasAttr(s.Name) {
+	if s.AnyNS {
+		for i := range e.Attrs {
+			a := &e.Attrs[i]
+			local := a.Name
+			if a.NS != "" {
+				local = local[strings.IndexByte(local, ':')+1:]
+			}
+			if local == s.Name && attrIs(e, s, a.Value) {
+				return true
+			}
+		}
 		return false
 	}
+	return e.HasAttr(s.Name) && attrIs(e, s, e.Attr(s.Name))
+}
+
+// attrIs says whether an attribute's value v is as s has it.
+func attrIs(e *dom.Node, s *Simple, v string) bool {
 	if s.Op == "" {
 		return true
 	}
-	v, want := e.Attr(s.Name), s.Value
+	want := s.Value
 	if s.CaseI || !s.CaseS && caseInsensitiveAttr[s.Name] && e.Namespace == "" {
 		v, want = strings.ToLower(v), strings.ToLower(want)
 	}
@@ -1627,6 +1644,52 @@ func (c *Complex) Key() string {
 	return cp.Tag
 }
 
+// maxKeys is the most keys a selector's indexed by: one with more is
+// tried on every element.
+const maxKeys = 24
+
+// Keys are what an element must have one of to match c, for indexing
+// rules by: Key's, or where that's "" what the alternatives of an :is()
+// or :where() must have, an attribute ("[name"), or a link's tags. None:
+// any element may match.
+func (c *Complex) Keys() []string {
+	if k := c.Key(); k != "" {
+		return []string{k}
+	}
+	cp := &c.Compounds[len(c.Compounds)-1]
+	for i := range cp.Simple {
+		s := &cp.Simple[i]
+		if s.Kind != SelPseudo || s.Name != "is" && s.Name != "where" || len(s.Args) == 0 {
+			continue
+		}
+		var keys []string
+		for _, a := range s.Args {
+			ks := a.Keys()
+			if len(ks) == 0 {
+				keys = nil
+				break
+			}
+			for _, k := range ks {
+				if !slices.Contains(keys, k) {
+					keys = append(keys, k)
+				}
+			}
+		}
+		if len(keys) > 0 && len(keys) <= maxKeys {
+			return keys
+		}
+	}
+	for i := range cp.Simple {
+		switch s := &cp.Simple[i]; {
+		case s.Kind == SelAttr && !s.AnyNS:
+			return []string{"[" + s.Name}
+		case s.Kind == SelPseudo && (s.Name == "link" || s.Name == "visited" || s.Name == "any-link" || s.Name == "-webkit-any-link"):
+			return []string{"a", "area"}
+		}
+	}
+	return nil
+}
+
 // UsesState says whether matching c may depend on interactive state
 // (:hover…), or :has() (a change below), for invalidation.
 func (c *Complex) UsesState() bool {
@@ -1704,7 +1767,11 @@ func (cp Compound) String() string {
 		case SelClass:
 			sb.WriteString("." + s.Name)
 		case SelAttr:
-			sb.WriteString("[" + s.Name)
+			sb.WriteString("[")
+			if s.AnyNS {
+				sb.WriteString("*|")
+			}
+			sb.WriteString(s.Name)
 			if s.Op != "" {
 				sb.WriteString(s.Op + strconv.Quote(s.Value))
 				if s.CaseI {

@@ -738,7 +738,10 @@ func (r *swRegistration) fetchScript(b *swBase, script *url.URL) ([]byte, string
 // headers.
 func (r *swRegistration) getScript(b *swBase, script *url.URL) ([]byte, http.Header, error) {
 	h := http.Header{"Service-Worker": {"script"}}
-	if r.updateViaCache != "all" {
+	swState.Lock()
+	cached := r.updateViaCache == "all"
+	swState.Unlock()
+	if !cached {
 		h.Set("Cache-Control", "no-cache")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

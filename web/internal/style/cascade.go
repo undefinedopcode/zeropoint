@@ -1,6 +1,7 @@
 package style
 
 import (
+	"encoding/binary"
 	"fmt"
 	"net/url"
 	"reflect"
@@ -8,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unsafe"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
@@ -41,6 +43,10 @@ type decl struct {
 
 // rule is one selector of a style rule, with its declarations.
 type rule struct {
+	// multi: it's indexed under several keys; tried is the last lookup it
+	// was tried in, so that it's tried once.
+	multi     bool
+	tried     uint64
 	sel       *css.Complex
 	decls     []decl
 	origin    Origin
@@ -132,8 +138,16 @@ type Styler struct {
 	// Metrics measures a font, for the units that are of it (ch, ex…);
 	// nil, or not ok, uses estimates. MetricsUsed says it was asked: what
 	// was styled depends on the fonts there are.
-	Metrics     func(f *Font) (FontUnits, bool)
+	Metrics func(f *Font) (FontUnits, bool)
+	// MetricsUsed is for those asked but for an element's own style, which
+	// says so itself (Style.measured).
 	MetricsUsed bool
+	// noting: styles being computed are elements', kept on them;
+	// measuring is the one being, to note what it measures.
+	noting    bool
+	measuring *Style
+	// Ahead, if set, is a sheet's text parsed ahead (ParseAhead), or nil.
+	Ahead func(src string) *Ahead
 
 	// rootFont and rootLH are the root element's font and line height.
 	rootFont Font
@@ -152,7 +166,12 @@ type Styler struct {
 	// Changes, for the engine to work out what to lay out or paint again.
 	Track      bool
 	Changes    []Change
+	trySeq     uint64 // counts the lookups in an index (rule.tried)
 	customMemo map[string]customEntry
+	// declMemo is the same by the declarations themselves (declKey), which
+	// is quick to ask; declBuf is where its keys are made.
+	declMemo   map[string]declEntry
+	declBuf    []byte
 	customDiff customDiffs // Compute's customsDiff answers
 	filter     ancFilter
 	shared     map[shareKey][]shareItem
@@ -308,6 +327,37 @@ type ruleSet struct {
 	slotted []*rule
 	parts   []*rule
 	n       int // (a sheet's: its rules, orders 0 to n-1)
+}
+
+var anyKey = []string{""}
+
+// eachKeyed calls f with the rules in byKey that n may match: those of
+// any element, and by its tag, its ID, its classes and its attributes.
+// One that's under several of them comes more than once (rule.multi).
+func eachKeyed(n *dom.Node, byKey map[string][]*rule, f func(rs []*rule)) {
+	if len(byKey) == 0 {
+		return
+	}
+	g := func(rs []*rule) {
+		if len(rs) > 0 {
+			f(rs)
+		}
+	}
+	g(byKey[""])
+	tag := n.Tag
+	if n.Namespace != "" {
+		tag = strings.ToLower(tag) // (linearGradient: as selectors have it)
+	}
+	g(byKey[tag])
+	if id := n.ID(); id != "" {
+		g(byKey["#"+id])
+	}
+	for _, c := range n.Classes() {
+		g(byKey["."+c])
+	}
+	for i := range n.Attrs {
+		g(byKey["["+n.Attrs[i].Name])
+	}
 }
 
 func newRuleSet() *ruleSet {
@@ -538,16 +588,20 @@ func (st *Styler) build(sh *css.Sheet, origin Origin, base *url.URL, layer strin
 			case scoped && r.scope != nil:
 				set.host = append(set.host, r) // (the host can be its scoping root)
 			}
-			key := sel.Key()
+			m := set.byKey
 			if sel.Pseudo != "" {
-				m := set.pseudo[sel.Pseudo]
-				if m == nil {
+				if m = set.pseudo[sel.Pseudo]; m == nil {
 					m = map[string][]*rule{}
 					set.pseudo[sel.Pseudo] = m
 				}
+			}
+			keys := sel.Keys()
+			if len(keys) == 0 {
+				keys = anyKey
+			}
+			r.multi = len(keys) > 1
+			for _, key := range keys {
 				m[key] = append(m[key], r)
-			} else {
-				set.byKey[key] = append(set.byKey[key], r)
 			}
 		}
 	}
@@ -828,9 +882,15 @@ func (st *Styler) matched(n *dom.Node, pseudo string) []entry {
 				state: r.sel.UsesState() || r.scope.UsesState(), hops: hops, start: r.starting, rule: &r.decls[0]})
 		}
 	}
+	// tried says whether r has been, under another of its keys.
+	tried := func(r *rule) bool {
+		was := r.multi && r.tried == st.trySeq
+		r.tried = st.trySeq
+		return was
+	}
 	add := func(rs []*rule, base int) {
 		for _, r := range rs {
-			if !r.active || !r.mayMatch(&st.filter) {
+			if !r.active || !r.mayMatch(&st.filter) || tried(r) {
 				continue
 			}
 			if hops, ok := r.matches(n); ok {
@@ -841,7 +901,7 @@ func (st *Styler) matched(n *dom.Node, pseudo string) []entry {
 	// The UA's and user's rules apply in every tree.
 	addUA := func(rs []*rule) {
 		for _, r := range rs {
-			if r.origin == Author || !r.active || !r.sel.Matches(n) {
+			if r.origin == Author || !r.active || tried(r) || !r.sel.Matches(n) {
 				continue
 			}
 			emit(r, 1, 0, unscoped)
@@ -853,19 +913,12 @@ func (st *Styler) matched(n *dom.Node, pseudo string) []entry {
 	if own != nil || len(st.scopes) > 0 {
 		st.crossScope(n, pseudo, own, emit)
 	}
-	id, classes := n.ID(), n.Classes()
 	addIndex := func(byKey map[string][]*rule, pindex map[string]map[string][]*rule, base int) {
 		if pseudo != "" {
 			byKey = pindex[pseudo] // nil maps read as empty
 		}
-		add(byKey[""], base)
-		add(byKey[n.Tag], base)
-		if id != "" {
-			add(byKey["#"+id], base)
-		}
-		for _, c := range classes {
-			add(byKey["."+c], base)
-		}
+		st.trySeq++ // (a sheet that's in a tree twice counts twice)
+		eachKeyed(n, byKey, func(rs []*rule) { add(rs, base) })
 	}
 	if own == nil {
 		addIndex(st.byKey, st.pseudo, 0)
@@ -874,14 +927,8 @@ func (st *Styler) matched(n *dom.Node, pseudo string) []entry {
 		if pseudo != "" {
 			ua = st.pseudo[pseudo]
 		}
-		addUA(ua[""])
-		addUA(ua[n.Tag])
-		if id != "" {
-			addUA(ua["#"+id])
-		}
-		for _, c := range classes {
-			addUA(ua["."+c])
-		}
+		st.trySeq++
+		eachKeyed(n, ua, addUA)
 		if sc := st.scopes[own]; sc != nil {
 			sc.each(func(set *ruleSet, base int) { addIndex(set.byKey, set.pseudo, base) })
 		}
@@ -901,8 +948,39 @@ func (st *Styler) matched(n *dom.Node, pseudo string) []entry {
 			}
 		}
 	}
-	sort.SliceStable(out, func(i, j int) bool { return less(&out[i], &out[j]) })
+	sortEntries(out)
 	return out
+}
+
+// sortEntries puts es in the cascade's order, those equal as they are.
+func sortEntries(es []entry) {
+	// (Few, and mostly in order: put in one by one.)
+	for i := 1; i < len(es); i++ {
+		if !less(&es[i], &es[i-1]) {
+			continue
+		}
+		if len(es) > 64 {
+			slices.SortStableFunc(es, func(a, b entry) int {
+				switch {
+				case less(&a, &b):
+					return -1
+				case less(&b, &a):
+					return 1
+				}
+				return 0
+			})
+			return
+		}
+		e := es[i]
+		j, _ := slices.BinarySearchFunc(es[:i], &e, func(x entry, e *entry) int {
+			if less(e, &x) {
+				return 1
+			}
+			return -1
+		})
+		copy(es[j+1:i+1], es[j:i])
+		es[j] = e
+	}
 }
 
 // crossScope adds the rules from other trees than n's own that match n:
@@ -1152,6 +1230,7 @@ func (st *Styler) ComputeOne(n *dom.Node) *Computed {
 
 func (st *Styler) computeElement(n *dom.Node, parent *Style, parentEl *Computed) *Computed {
 	st.Restyled++
+	defer st.note(true)()
 	root := n.Parent != nil && n.Parent.Type == dom.DocumentNode
 	es := st.matched(n, "")
 	s := st.sharedStyle(n, es, parent, root)
@@ -1169,7 +1248,9 @@ func (st *Styler) computeElement(n *dom.Node, parent *Style, parentEl *Computed)
 		}
 	}
 	if s.PositionTryFallbacks != "none" && s.PositionTries == nil && st.tries != nil {
+		back := st.note(false)
 		st.positionTries(n, es, parent, root, s)
+		back()
 	}
 	c := &Computed{Style: s, el: n, st: st}
 	if s.Display.Kind != DisplayNone {
@@ -1188,6 +1269,13 @@ func (st *Styler) computeElement(n *dom.Node, parent *Style, parentEl *Computed)
 		st.rootZoom = s.EffectiveZoom()
 	}
 	return c
+}
+
+// note sets noting, till what it returns is called.
+func (st *Styler) note(on bool) (back func()) {
+	was := st.noting
+	st.noting = on
+	return func() { st.noting = was }
 }
 
 // attrContent puts n's attributes' text for the attr()s in s's content; it
@@ -1243,7 +1331,9 @@ func (c *Computed) Pseudo(name string) *Style {
 	if s, ok := c.lazy[name]; ok {
 		return s
 	}
+	back := c.st.note(true)
 	s := c.st.pseudoStyle(c.el, name, c.Style)
+	back()
 	c.lazy[name] = s
 	return s
 }
@@ -1292,13 +1382,27 @@ func (from layerID) reverted(id layerID, k string) bool {
 
 func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *Style {
 	s := &Style{Inherited: parent.Inherited, Reset: st.initial.Reset}
+	was := st.measuring
+	if st.measuring = nil; st.noting {
+		st.measuring = s
+	}
+	defer func() { st.measuring = was }()
 	s.Custom = st.customParent(parent.Custom).inherited()
 
 	// Custom properties first: other values use them.
 	fontCycle := false // the font size goes by one that goes by it
 	var own map[string][]css.Token
 	var reverts []int
+	up := st.customParent(parent.Custom)
+	key := st.declKey(es, up)
+	known, kept := st.declMemo[string(key)]
+	if kept {
+		s.Custom = known.m
+	}
 	for i := range es {
+		if len(key) == 0 || kept {
+			break
+		}
 		d := es[i].d
 		if !strings.HasPrefix(d.name, "--") {
 			continue
@@ -1343,8 +1447,20 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 				}
 			}
 		}
-		s.Custom = st.customsOnce(own, st.customParent(parent.Custom), env)
+		s.Custom = st.customsOnce(own, up, env)
 		fontCycle = env.cycle
+		if st.fns == nil && len(reverts) == 0 && !env.used && !env.cycle && (env.sx == nil || !env.sx.used) {
+			if st.declMemo == nil || len(st.declMemo) > 4096 {
+				st.declMemo = map[string]declEntry{}
+			}
+			e := declEntry{m: s.Custom, parent: up}
+			for i := range es {
+				if d := es[i].d; strings.HasPrefix(d.name, "--") {
+					e.keep = append(e.keep, d)
+				}
+			}
+			st.declMemo[string(st.declKey(es, up))] = e
+		}
 	}
 	if st.forced != nil {
 		s.Custom = st.forced
@@ -1588,7 +1704,11 @@ type FontUnits struct{ Ch, Ex, Cap, Ic, Normal float32 }
 
 func (st *Styler) metrics(f *Font) FontUnits {
 	if st.Metrics != nil {
-		st.MetricsUsed = true
+		if st.measuring != nil {
+			st.measuring.measured = true
+		} else {
+			st.MetricsUsed = true
+		}
 		if u, ok := st.Metrics(f); ok {
 			return u
 		}
@@ -1754,6 +1874,31 @@ func (st *Styler) revertTo(es []entry, name string, v []css.Token, j int) ([]css
 type customEntry struct {
 	m, parent *Customs
 	keep      [][]css.Token
+}
+
+// declEntry is what some declarations of custom properties come to over
+// a parent's. It holds what its key has the addresses of, so they aren't
+// reused.
+type declEntry struct {
+	m, parent *Customs
+	keep      []*decl
+}
+
+// declKey is declMemo's key for es over parent: the declarations of
+// custom properties in it, in order. It's empty if there are none, and
+// good till the next is made.
+func (st *Styler) declKey(es []entry, parent *Customs) []byte {
+	key := st.declBuf[:0]
+	for i := range es {
+		if d := es[i].d; strings.HasPrefix(d.name, "--") {
+			if len(key) == 0 {
+				key = binary.NativeEndian.AppendUint64(key, uint64(uintptr(unsafe.Pointer(parent))))
+			}
+			key = binary.NativeEndian.AppendUint64(key, uint64(uintptr(unsafe.Pointer(d))))
+		}
+	}
+	st.declBuf = key
+	return key
 }
 
 // customsOnce is customs, kept: the same declarations over the same
@@ -1935,6 +2080,19 @@ func (st *Styler) customs(own map[string][]css.Token, parent *Customs, env *cust
 	}
 	for name := range own {
 		resolve(name)
+	}
+	// What it sets to what its parent has isn't its own: elements in each
+	// other a rule matches all of (*, say) share what the first has, and
+	// what's in them finds what's kept for that.
+	for k, v := range out.own {
+		if pv, ok := up.Get(k); ok && slices.Equal(v, pv) {
+			delete(out.own, k)
+		}
+	}
+	for k := range out.gone {
+		if _, ok := up.Get(k); !ok {
+			delete(out.gone, k)
+		}
 	}
 	if len(out.own) == 0 && len(out.gone) == 0 {
 		out = up // nothing of its own

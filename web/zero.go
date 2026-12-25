@@ -715,6 +715,7 @@ func (z *Zero) parseWith(ctx context.Context, body io.Reader, u *url.URL, ctype,
 	d.links = l.links
 	d.stylePolicies = guardStyles(doc, l.csp, u, d.base)
 	doc.SheetOK = func(n *dom.Node, at *url.URL, src string) bool { return sheetIntact(n, u, at, src) }
+	l.parseInline(doc)
 	l.prefetch(doc, d.base, z.env(w, h, dark))
 	d.styler, d.sheets = z.newStyler(d, w, h, dark, l.get), l
 	d.fonts = newFontSet(&d.needs, d.styler.FontFaces, z.env(w, h, dark))
@@ -1073,8 +1074,8 @@ func (z *Zero) takeNeeds(d *zeroDoc, ts *text.System) (afresh bool) {
 	}
 	if z.addFonts(d, ts) {
 		afresh = true // a font came: lay the text out again
-		if d.styler != nil && d.styler.MetricsUsed {
-			d.dom.Root.MarkStyle(true) // (what's sized in ch is another size)
+		if d.styler != nil {
+			d.styler.FontsCame(d.dom) // (what's sized in ch is another size)
 		}
 		d.memo.Reset()
 	}

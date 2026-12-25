@@ -97,7 +97,7 @@ func (st *Styler) parseCached(src string) *css.Sheet {
 	if st.parsed == nil {
 		st.parsed = map[string]*css.Sheet{}
 	}
-	sh := st.ParseSheet(src)
+	sh := st.parse(src)
 	st.parsed[src] = sh
 	return sh
 }
@@ -266,7 +266,11 @@ func (st *Styler) addWithImports(sh *css.Sheet, base *url.URL, media []css.Media
 				l = name
 			}
 		}
-		st.addWithImports(st.ParseSheet(src), u, m, l, fetch, depth+1, seen, scope)
+		ish := st.parseCached(src)
+		if len(m) > 0 {
+			ish = st.copySheet(ish) // takes the media
+		}
+		st.addWithImports(ish, u, m, l, fetch, depth+1, seen, scope)
 		delete(seen, u.String())
 	}
 	if len(media) > 0 {

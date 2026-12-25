@@ -57,13 +57,78 @@ type sheetLoader struct {
 	from   *sheetLoader // what fetches the sheets that haven't come (arrived's)
 	ahead  *preloads    // what the preload scan's asked for
 	late   bool         // one was given up on: apply it when it comes
-	srcdoc bool         // the page is an iframe's srcdoc: never in quirks mode
+	// inline are its <style>s, by their text, parsed ahead: set once.
+	inline map[string]*sheetFetch
+	srcdoc bool // the page is an iframe's srcdoc: never in quirks mode
 }
 
 type sheetFetch struct {
 	done chan struct{}
 	src  string
 	err  error
+	// parsed is src parsed, as soon as it came.
+	parsed *style.Ahead
+}
+
+// parse parses what came, for the page's thread not to.
+func (f *sheetFetch) parse() {
+	if f.err == nil && f.src != "" {
+		f.parsed = style.ParseAhead(f.src)
+	}
+}
+
+// longInline is how much text makes a <style> worth another goroutine.
+const longInline = 2 << 10
+
+// parseInline starts parsing the document's <style>s.
+func (l *sheetLoader) parseInline(doc *dom.Document) {
+	m := map[string]*sheetFetch{}
+	doc.Root.WalkShadow(func(n *dom.Node) bool {
+		if n.Tag != "style" {
+			return true
+		}
+		if src := n.TextContent(); len(src) >= longInline && m[src] == nil {
+			f := &sheetFetch{done: make(chan struct{}), src: src}
+			m[src] = f
+			go func() {
+				defer close(f.done)
+				f.parse()
+			}()
+		}
+		return false
+	})
+	l.mu.Lock()
+	l.inline = m
+	l.mu.Unlock()
+}
+
+// parsedAhead is src as it was parsed when it came (style.Styler's Ahead).
+func (l *sheetLoader) parsedAhead(src string) *style.Ahead {
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	f := l.inline[src]
+	if f == nil {
+		for _, o := range l.sheets {
+			select {
+			case <-o.done:
+				if o.parsed != nil && o.src == src {
+					f = o
+				}
+			default:
+			}
+			if f != nil {
+				break
+			}
+		}
+	}
+	l.mu.Unlock()
+	if f == nil {
+		return nil
+	}
+	<-f.done // (it's being parsed: no longer than doing it here)
+	return f.parsed
 }
 
 func newSheetLoader(ctx context.Context, f Fetcher, ref *url.URL, wait time.Duration) *sheetLoader {
@@ -95,6 +160,7 @@ func (l *sheetLoader) startAs(u, by string, blocking bool, prio priority) *sheet
 	l.sheets[u] = f
 	go func() {
 		defer close(f.done)
+		defer f.parse()
 		pu, err := url.Parse(u)
 		if err != nil {
 			f.err = err
@@ -148,7 +214,13 @@ func (l *sheetLoader) imports(ctx context.Context, src string, base *url.URL, al
 	if base == nil || depth > 8 || !strings.Contains(src, "@") {
 		return
 	}
-	for _, imp := range style.Imports(src) {
+	var imps []css.Import
+	if a := l.parsedAhead(src); a != nil {
+		imps = a.Imports()
+	} else {
+		imps = style.Imports(src)
+	}
+	for _, imp := range imps {
 		u, err := base.Parse(imp.URL)
 		if err != nil || allow != nil && !allow(u) {
 			ok = false

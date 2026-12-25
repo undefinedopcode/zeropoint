@@ -1067,6 +1067,7 @@ func sheetish(n *dom.Node) bool {
 type scriptSource struct {
 	n    *dom.Node
 	src  string
+	base string // an inline module's base URL, as it was when it was met
 	at   [2]int // an inline one's place in the page's source (line, column; 0: not known)
 	url  string
 	done chan struct{}
@@ -1214,7 +1215,7 @@ func (e *scriptEnv) startScripts() {
 			if src := strings.TrimSpace(n.Attr("src")); src != "" {
 				s.url = e.resolve(src)
 			} else {
-				s.src = n.TextContent()
+				s.src, s.base = n.TextContent(), e.resolve("")
 			}
 			go e.fetchModule(s)
 			list = append(list, s)
@@ -1340,7 +1341,7 @@ func (e *scriptEnv) fetchModule(s *scriptSource) {
 		s.err = e.mods.graph(s.url, o)
 		return
 	}
-	s.modURL, s.err = e.mods.inline(s.src, o)
+	s.modURL, s.err = e.mods.inline(s.src, s.base, o)
 }
 
 // inserted runs a <script> a script put in the document (not one from
@@ -1417,7 +1418,7 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 			if src := strings.TrimSpace(x.Attr("src")); src != "" {
 				s.url = e.resolve(src)
 			} else {
-				s.src = x.TextContent()
+				s.src, s.base = x.TextContent(), e.resolve("")
 			}
 			e.scriptsComing++ // (the window's load waits for it)
 			go func() {

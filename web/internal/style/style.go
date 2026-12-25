@@ -15,6 +15,8 @@ import (
 type Style struct {
 	Inherited
 	Reset
+	// measured: a value went by a font's measures (FontsCame).
+	measured bool
 }
 
 // Inherited are the inherited properties: a child starts with its

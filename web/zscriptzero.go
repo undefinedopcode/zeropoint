@@ -78,6 +78,7 @@ func (z *Zero) newStyler(d *zeroDoc, w, h float32, dark bool, get style.Fetch) *
 	} else {
 		old = nil
 	}
+	st.Ahead = d.sheets.parsedAhead
 	st.LoadDocument(d.dom, d.base, get)
 	st.Restyles(old, d.dom) // only what the sheets that changed reach
 	d.dom.Styles = st       // changes restyle what its rules say they reach

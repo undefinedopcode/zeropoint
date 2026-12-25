@@ -295,11 +295,12 @@ func (l *modLoader) graph(u string, o fetchOpts) error {
 	return walk(u, o)
 }
 
-// inline parses an inline module and fetches what it imports.
-func (l *modLoader) inline(src string, o fetchOpts) (string, error) {
+// inline parses an inline module and fetches what it imports, from any
+// goroutine: base is the document's then.
+func (l *modLoader) inline(src, base string, o fetchOpts) (string, error) {
 	l.mu.Lock()
 	l.n++
-	u := l.e.resolve("") + fmt.Sprintf("#module-%d", l.n)
+	u := base + fmt.Sprintf("#module-%d", l.n)
 	l.mu.Unlock()
 	m := l.start(u, src, o)
 	<-m.done
