@@ -161,14 +161,24 @@ func (p *parser) read(raw []byte) {
 	}
 }
 
-// waits has a parser tell its steps before it waits for more.
+// waits has a parser tell its steps before it waits for more. (Not that
+// an element whose text is what it does has begun: its text comes with
+// it.)
 type waits struct {
 	r io.Reader
 	p *parser
 }
 
 func (w *waits) Read(b []byte) (int, error) {
-	w.p.flush()
+	if t := w.p.top(); t.Namespace != "" {
+		w.p.flush()
+	} else {
+		switch t.DataAtom {
+		case atom.Script, atom.Style, atom.Title, atom.Textarea:
+		default:
+			w.p.flush()
+		}
+	}
 	return w.r.Read(b)
 }
 

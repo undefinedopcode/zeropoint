@@ -33,10 +33,7 @@ func (n *Node) styles() Invalidator {
 	if n.doc == nil {
 		return nil
 	}
-	if inv := n.doc.Styles; inv == nil || len(n.doc.holds) == 0 {
-		return inv
-	}
-	return heldStyles{n.doc.Styles}
+	return n.doc.Styles
 }
 
 // childrenChanged records a child inserted into or removed from n (c),

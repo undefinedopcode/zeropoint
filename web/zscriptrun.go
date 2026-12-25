@@ -58,26 +58,43 @@ func (e *scriptEnv) asyncScript(s *scriptSource) {
 		}
 		e.post(func() {
 			defer func() { e.scriptsComing-- }()
-			e.runScript(s, nil)
+			e.runScript(s)
 		})
 	}()
 }
 
-// runScripts runs the page's scripts (e.scripts) in turn, from the first that hasn't run: as far as one that hasn't come,
-// or till they've had their time, and goes on from there in a task of
-// its own. The parser's are first, then (the page being parsed)
-// deferred ones and modules; then come DOMContentLoaded and load.
+// runScripts runs the page's scripts (e.scripts) in turn, the parser
+// going on after them to the next (parseOn): as far as one that hasn't
+// come, or till they've had their time, and goes on from there in a task
+// of its own. Then, the page being parsed, come deferred ones and
+// modules, then DOMContentLoaded and load.
 func (e *scriptEnv) runScripts() {
 	start := time.Now()
-	for len(e.scripts) > 0 {
+	for {
+		if len(e.scripts) == 0 {
+			if f := e.d.feed; f != nil && len(f.rest) > 0 {
+				if time.Since(start) > scriptSlice {
+					e.post(e.runScripts)
+					return
+				}
+				e.parseOn()
+				continue
+			}
+			e.parsed()
+			if len(e.deferred) == 0 {
+				break
+			}
+			e.scripts, e.deferred = e.deferred, nil
+		}
 		s := e.scripts[0]
 		if s.async && s.done != nil {
 			e.scripts = e.scripts[1:]
 			e.asyncScript(s)
 			continue
 		}
-		if s.later && !s.async {
-			e.parsed()
+		if !s.link && !s.blank && s.note == nil && e.sheetsBlocking > 0 && time.Now().Before(e.sheetsTill) {
+			e.awaitSheets()
+			return
 		}
 		if s.done != nil && !s.waited {
 			select {
@@ -92,9 +109,8 @@ func (e *scriptEnv) runScripts() {
 			return
 		}
 		e.scripts = e.scripts[1:]
-		e.runScript(s, e.scripts)
+		e.runScript(s)
 	}
-	e.parsed()
 	e.z.mark("DOMContentLoaded")
 	e.milestones["domContentLoadedEventStart"] = e.now()
 	e.fire(e.d.dom.Root, newEvent("DOMContentLoaded", true, false))
@@ -131,6 +147,8 @@ func (e *scriptEnv) parsed() {
 		return
 	}
 	e.parsing = false
+	e.mods.mapMet(true)
+	e.fed()
 	e.imgStart(e.d.dom.Root)
 	e.mediaParsed()
 	e.ready = "interactive"
@@ -141,16 +159,18 @@ func (e *scriptEnv) parsed() {
 // scriptsLeft notes that n went to another document: the page's scripts
 // in it that haven't run never do, there or (should they come back) here.
 func (e *scriptEnv) scriptsLeft(n *dom.Node) {
-	for _, s := range e.scripts {
-		if runnable(s.n) && !e.ran[s.n] && n.Contains(s.n) {
-			e.ran[s.n], s.n.Started = true, true
+	for _, l := range [][]*scriptSource{e.scripts, e.deferred} {
+		for _, s := range l {
+			if runnable(s.n) && !e.ran[s.n] && n.Contains(s.n) {
+				e.ran[s.n], s.n.Started = true, true
+			}
 		}
 	}
 }
 
 // runScript runs one of the page's scripts, or does what's in its place
-// in their order; rest are those to come.
-func (e *scriptEnv) runScript(s *scriptSource, rest []*scriptSource) {
+// in their order.
+func (e *scriptEnv) runScript(s *scriptSource) {
 	if s.note != nil {
 		s.note()
 		return
@@ -174,7 +194,9 @@ func (e *scriptEnv) runScript(s *scriptSource, rest []*scriptSource) {
 		return
 	}
 	if s.link {
+		e.meeting = true
 		e.linkSheet(s.n)
+		e.meeting = false
 		return
 	}
 	if s.blank {
@@ -186,7 +208,7 @@ func (e *scriptEnv) runScript(s *scriptSource, rest []*scriptSource) {
 		}
 		return
 	}
-	e.noWrite = s.later
+	e.noWrite, e.written = s.later, 0
 	defer func() { e.noWrite = false }()
 	err := errScriptLate
 	if !s.late {
@@ -196,13 +218,8 @@ func (e *scriptEnv) runScript(s *scriptSource, rest []*scriptSource) {
 		e.log("error", "can't load "+cmp.Or(s.url, "a module")+": "+err.Error())
 		// (what its onerror writes is parsed here)
 		e.running = s.n
-		restore := func(func(*dom.Node)) {}
-		if !s.later {
-			restore = s.n.HoldAfter()
-		}
 		e.fireOn(s.n, "error", false)
 		e.running = nil
-		restore(func(*dom.Node) {})
 		return
 	}
 	if s.module {
@@ -213,12 +230,6 @@ func (e *scriptEnv) runScript(s *scriptSource, rest []*scriptSource) {
 		return
 	}
 	e.running = s.n
-	// A parser-blocking script runs where the parser is: what
-	// follows it isn't made yet. (Deferred ones run after.)
-	restore := func(func(*dom.Node)) {}
-	if !s.later {
-		restore = s.n.HoldAfter()
-	}
 	e.mute(s)
 	e.runParsed(e.scriptName(s), s.src, s.at, s.parsed)
 	s.parsed = nil
@@ -226,23 +237,4 @@ func (e *scriptEnv) runScript(s *scriptSource, rest []*scriptSource) {
 	if s.url != "" {
 		e.fireOn(s.n, "load", false)
 	}
-	// What the parser makes from here to the next blocking
-	// script is new to observers then (records as it inserts
-	// each node); what's after that comes with that script's.
-	var next *dom.Node
-	for _, t := range rest {
-		if !t.later && !t.module && !t.blank && !t.link && !e.ran[t.n] {
-			next = t.n
-			break
-		}
-	}
-	parsedTo := e.mutRegs == 0 // (no observers: nothing to tell)
-	restore(func(n *dom.Node) {
-		if e.agent.ceOn {
-			e.upgradeAll(n) // (as the parser makes them)
-		}
-		if !parsedTo {
-			parsedTo = e.parsedRecords(n, next)
-		}
-	})
 }

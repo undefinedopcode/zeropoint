@@ -60,7 +60,6 @@ func DocumentBase(doc *dom.Document, docURL *url.URL) *url.URL {
 // nil (linked sheets are skipped). Errors fetching a sheet skip it, as
 // browsers do.
 func (st *Styler) LoadDocument(doc *dom.Document, docURL *url.URL, fetch Fetch) {
-	doc.HeldStale()
 	base := DocumentBase(doc, docURL)
 	st.docBase = base
 	if doc.Quirks && !st.quirks {

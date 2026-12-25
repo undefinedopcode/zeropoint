@@ -49,6 +49,23 @@ type modLoader struct {
 	// allow says whether a module may be fetched from an address (a
 	// worklet's: by its page's policies; nil: any)
 	allow func(u *url.URL) bool
+	// mapsDone is closed once the import maps the parser has yet to come
+	// to (mapsLeft; of those looked ahead at) are in: modules asked for
+	// ahead of it wait for them to resolve what they import (UI thread;
+	// nil: none to come)
+	mapsDone chan struct{}
+	mapsLeft int
+}
+
+// mapMet notes that the parser came to an import map, or (all) to its end.
+func (l *modLoader) mapMet(all bool) {
+	if l.mapsDone == nil {
+		return
+	}
+	if l.mapsLeft--; all || l.mapsLeft <= 0 {
+		close(l.mapsDone)
+		l.mapsDone = nil
+	}
 }
 
 type modEntry struct {
@@ -247,7 +264,8 @@ func (l *modLoader) request(req, base string) (string, error) {
 type fetchOpts struct {
 	cors, credentials bool
 	policy, integrity string
-	from              *url.URL // the module that imports it (nil: the page)
+	from              *url.URL        // the module that imports it (nil: the page)
+	maps              <-chan struct{} // import maps to wait for (nil: none)
 }
 
 // scriptOpts are <script> n's.
@@ -346,6 +364,14 @@ func (l *modLoader) start(u, src string, o fetchOpts) *modEntry {
 		if err != nil {
 			m.err = err
 			return
+		}
+		if o.maps != nil && len(pm.Requests()) > 0 {
+			select {
+			case <-o.maps:
+			case <-l.e.ctx.Done():
+				m.err = l.e.ctx.Err()
+				return
+			}
 		}
 		for _, spec := range pm.Requests() {
 			d, err := l.request(spec, m.url)

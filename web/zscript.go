@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"os"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -65,27 +64,37 @@ type scriptEnv struct {
 	winMessageFn, framesFn js.Value
 	// loadAsked is when the window's load was first due; loadWait says it
 	// waits for frames (loadWhenFramesLoaded).
-	loadAsked          time.Time
-	moving             bool // moveBefore's at work
-	sheetsComing       int  // sheets on their way, which hold it back
-	loadWait           bool
-	loadTimer          bool                   // (a timer for the longest it waits is set)
-	isTrustedGet       js.Value               // every event's own isTrusted
-	storageNames       map[string]bool        // Storage's members, which items don't hide
-	attrs              map[attrKey]*js.Object // Attr objects, one per element's attribute
-	rectCtor, rectList js.Value               // DOMRect, and what makes a DOMRectList
-	framesSig          string
-	z                  *Zero
-	d                  *zeroDoc
-	winProxyFn         js.Value                      // the prelude's proxy for a window, by handle
-	opened             bool                          // its document was opened, to be written
-	beaconBody         callable                      // the prelude's: a beacon's body and its type
-	beacons            atomic.Int64                  // bytes of beacons on their way
-	goingPolicy        *string                       // its referrer policy, once a navigation's begun
-	left, leaving      bool                          // told it's hidden, as it goes; being told beforeunload
-	guests             []*scriptEnv                  // other windows' runtimes listening at its nodes
-	writeBufs          map[*dom.Document]*dom.Writer // document.write's, for the documents open (other windows')
-	vm                 *js.Runtime
+	loadAsked    time.Time
+	moving       bool // moveBefore's at work
+	sheetsComing int  // sheets on their way, which hold it back
+	// sheetsBlocking are those of them the parser's scripts wait for, till
+	// sheetsTill at most; sheetsAwaited: one does. meeting: the parser has
+	// come to one.
+	sheetsBlocking         int
+	sheetsTill             time.Time
+	sheetsAwaited, meeting bool
+	begun                  time.Time                   // when its document's scripts began
+	seenImg                bool                        // the parser's come to an <img>
+	written                int                         // how many of scripts the running one wrote
+	soon                   map[*dom.Node]*scriptSource // scripts asked for before the parser's there
+	loadWait               bool
+	loadTimer              bool                   // (a timer for the longest it waits is set)
+	isTrustedGet           js.Value               // every event's own isTrusted
+	storageNames           map[string]bool        // Storage's members, which items don't hide
+	attrs                  map[attrKey]*js.Object // Attr objects, one per element's attribute
+	rectCtor, rectList     js.Value               // DOMRect, and what makes a DOMRectList
+	framesSig              string
+	z                      *Zero
+	d                      *zeroDoc
+	winProxyFn             js.Value                      // the prelude's proxy for a window, by handle
+	opened                 bool                          // its document was opened, to be written
+	beaconBody             callable                      // the prelude's: a beacon's body and its type
+	beacons                atomic.Int64                  // bytes of beacons on their way
+	goingPolicy            *string                       // its referrer policy, once a navigation's begun
+	left, leaving          bool                          // told it's hidden, as it goes; being told beforeunload
+	guests                 []*scriptEnv                  // other windows' runtimes listening at its nodes
+	writeBufs              map[*dom.Document]*dom.Writer // document.write's, for the documents open (other windows')
+	vm                     *js.Runtime
 
 	// waiting is >0 while a script waits on the network (a synchronous
 	// XHR): the task's time limit waits too.
@@ -323,6 +332,7 @@ type scriptEnv struct {
 	winAttrs      map[string]*dom.Node // the body whose attribute, set since it was parsed, is the window's handler
 	preBody       map[string]bool      // window handlers set before there was a body
 	scripts       []*scriptSource      // the page's still to run (runScripts)
+	deferred      []*scriptSource      // deferred ones and modules, for when the page is parsed
 	noWrite       bool                 // the script running can't document.write (it isn't the parser's)
 	scriptsComing int                  // scripts put in that are being fetched
 	winErrFn      js.Value             // fires an error event at the window (zscripterr.go)
@@ -1160,101 +1170,23 @@ func runnable(n *dom.Node) bool {
 	return k == scriptClassic || k == scriptModule
 }
 
-// startScripts fetches the page's scripts at once, then runs them in order
-// as a task.
+// startScripts takes in the page as far as it's parsed, asks for the
+// scripts to come, and runs them in order as a task, the parser going on
+// between them.
 func (e *scriptEnv) startScripts() {
-	var list []*scriptSource
+	e.begun = time.Now()
 	e.csp = append([]*cspPolicy(nil), e.d.csp...)
 	e.headerHints()
-	seenImg := false
-	e.d.dom.Root.Walk(func(n *dom.Node) bool {
-		if n.Is(atom.Template) {
-			return false
+	e.walkShadow(e.d.dom.Root, func(n *dom.Node) bool {
+		if n.Type == dom.ElementNode {
+			e.met(n, false)
 		}
-		seenImg = seenImg || n.Is(atom.Img)
-		e.cspMeta(n)
-		if governsStyle(e.csp) && n.Type == dom.ElementNode {
-			for _, c := range checkStyles(e.csp, n, e.d.url, e.fontBase()) {
-				if len(c.vs) > 0 && !(c.elem && n.Is(atom.Link)) {
-					list = append(list, &scriptSource{n: n, note: func() { e.styleRefused(n, c) }})
-				}
-			}
-		}
-		if n.Is(atom.Link) {
-			if rel := hintOf(strings.Fields(strings.ToLower(n.Attr("rel")))); rel != "" {
-				e.linkHint(n, rel, true)
-			}
-			// (its load event, not before the scripts above it have run)
-			list = append(list, &scriptSource{n: n, link: true})
-		}
-		if n.Is(atom.Style) && e.linkURLs[n] == nil {
-			list = append(list, &scriptSource{n: n, link: true})
-		}
-		if n.Is(atom.Iframe) && n.Namespace == "" {
-			// (its window is there for the scripts after it)
-			list = append(list, &scriptSource{n: n, blank: true})
-			return true
-		}
-		k := scriptKind(n)
-		if e.z.ownScriptsOff {
-			k = scriptNone // (a sandbox without allow-scripts)
-		}
-		switch k {
-		case scriptImportMap:
-			e.ran[n] = true
-			if err := e.mods.addImportMap(n.TextContent(), e.resolve("")); err != nil {
-				e.log("error", "import map: "+err.Error())
-			}
-		case scriptModule:
-			ok, report := e.cspScript(n, e.resolveIf(n.Attr("src")), n.TextContent(), true)
-			if !ok {
-				list = append(list, &scriptSource{n: n, later: true, refused: report, url: e.resolveIf(n.Attr("src"))})
-				return true
-			}
-			s := &scriptSource{n: n, fetchOpts: scriptOpts(n), module: true, later: true, async: n.HasAttr("async"), done: make(chan struct{}), report: report}
-			if src := strings.TrimSpace(n.Attr("src")); src != "" {
-				s.url = e.resolve(src)
-			} else {
-				s.src, s.base = n.TextContent(), e.resolve("")
-			}
-			go e.fetchModule(s)
-			list = append(list, s)
-		case scriptClassic:
-			ok, report := e.cspScript(n, e.resolveIf(n.Attr("src")), n.TextContent(), true)
-			if !ok {
-				list = append(list, &scriptSource{n: n, later: n.HasAttr("src") && (n.HasAttr("defer") || n.HasAttr("async")), async: n.HasAttr("async"), refused: report, url: e.resolveIf(n.Attr("src"))})
-				return true
-			}
-			s := &scriptSource{n: n, fetchOpts: scriptOpts(n), report: report}
-			if src := strings.TrimSpace(n.Attr("src")); src != "" {
-				s.url = e.resolve(src)
-				s.done = make(chan struct{})
-				s.async = n.HasAttr("async")
-				s.later = n.HasAttr("defer") || s.async
-				n.Started = true // (its fetch, wherever it's moved)
-				s.blocks = !s.later && n.Parent != nil && n.Parent.Is(atom.Head)
-				s.prio = scriptPriority(s.later, seenImg, n.Attr("fetchpriority"))
-				go e.fetchScript(s)
-			} else {
-				s.src = n.TextContent()
-				s.at = e.d.dom.ScriptPos[n]
-				if len(s.src) > parseAside {
-					s.done = make(chan struct{})
-					go func(name string) {
-						defer close(s.done)
-						s.parsed = parseScript(name, s.src)
-					}(e.scriptName(s))
-				}
-			}
-			list = append(list, s)
-		}
-		return true
+		return !n.Is(atom.Template)
 	})
-	// The parser's scripts, then deferred ones and modules, each in order
-	// (an async one's place is where the parser finds it).
-	deferred := func(s *scriptSource) bool { return s.later && !s.async }
-	sort.SliceStable(list, func(i, j int) bool { return !deferred(list[i]) && deferred(list[j]) })
-	e.scripts = list
+	e.scriptsAhead()
+	if e.d.coming.Load() {
+		time.AfterFunc(sheetWait, e.z.restyled) // (holdsPicture's end)
+	}
 	e.post(func() {
 		e.parsing = true
 		e.importsReport()
@@ -1262,20 +1194,119 @@ func (e *scriptEnv) startScripts() {
 	})
 }
 
-// parsedRecords queues the mutation records a parser makes inserting n
-// and what's in it, in tree order, as far as limit (a script it stops
-// at); true if it got there.
-func (e *scriptEnv) parsedRecords(n, limit *dom.Node) bool {
-	done := false
-	n.Walk(func(x *dom.Node) bool {
-		if done {
-			return false
+// met takes in n, which the parser has made, and queues what's to be done
+// of it: in e.scripts, before the parser goes on, or in e.deferred, once
+// it's done. live: scripts have been running (what's put in the document
+// is looked at as such: scriptEnv's Inserted).
+func (e *scriptEnv) met(n *dom.Node, live bool) {
+	next := func(s *scriptSource) { e.scripts = append(e.scripts, s) }
+	e.seenImg = e.seenImg || n.Is(atom.Img)
+	e.cspMeta(n)
+	if live {
+		e.headMet(n)
+	} else if governsStyle(e.csp) {
+		for _, c := range checkStyles(e.csp, n, e.d.url, e.fontBase()) {
+			if len(c.vs) > 0 && !(c.elem && n.Is(atom.Link)) {
+				next(&scriptSource{n: n, note: func() { e.styleRefused(n, c) }})
+			}
 		}
-		e.mutation(dom.Mutation{Kind: dom.MutChildren, Target: x.Parent, Node: x, Prev: x.Prev, Added: true})
-		done = x == limit
-		return !done
-	})
-	return done
+	}
+	switch {
+	case n.Is(atom.Link):
+		if rel := hintOf(strings.Fields(strings.ToLower(n.Attr("rel")))); rel != "" {
+			e.linkHint(n, rel, true)
+		}
+		// (its load event, not before the scripts above it have run)
+		next(&scriptSource{n: n, link: true})
+	case n.Is(atom.Style) && e.linkURLs[n] == nil:
+		next(&scriptSource{n: n, link: true})
+	case n.Is(atom.Iframe) && n.Namespace == "":
+		// (its window is there for the scripts after it)
+		next(&scriptSource{n: n, blank: true})
+	default:
+		e.scriptMet(n)
+	}
+}
+
+// scriptMet is met for a <script> (or none).
+func (e *scriptEnv) scriptMet(n *dom.Node) {
+	k := scriptKind(n)
+	if k == scriptNone || n.Started || e.z.ownScriptsOff { // (a sandbox without allow-scripts)
+		return
+	}
+	src := strings.TrimSpace(n.Attr("src"))
+	switch k {
+	case scriptImportMap:
+		e.ran[n] = true
+		if err := e.mods.addImportMap(n.TextContent(), e.resolve("")); err != nil {
+			e.log("error", "import map: "+err.Error())
+		}
+		e.mods.mapMet(false)
+	case scriptModule:
+		ok, report := e.cspScript(n, e.resolveIf(n.Attr("src")), n.TextContent(), true)
+		if !ok {
+			e.deferred = append(e.deferred, &scriptSource{n: n, later: true, refused: report, url: e.resolveIf(n.Attr("src"))})
+			return
+		}
+		s := &scriptSource{n: n, fetchOpts: scriptOpts(n), module: true, later: true, async: n.HasAttr("async"), done: make(chan struct{}), report: report}
+		if src != "" {
+			s.url = e.resolve(src)
+		} else {
+			s.src, s.base = n.TextContent(), e.resolve("")
+		}
+		go e.fetchModule(s)
+		e.queue1(s)
+	case scriptClassic:
+		ok, report := e.cspScript(n, e.resolveIf(n.Attr("src")), n.TextContent(), true)
+		if !ok {
+			e.queue1(&scriptSource{n: n, later: n.HasAttr("src") && (n.HasAttr("defer") || n.HasAttr("async")), async: n.HasAttr("async"), refused: report, url: e.resolveIf(n.Attr("src"))})
+			return
+		}
+		s := e.soon[n]
+		delete(e.soon, n)
+		if src != "" {
+			if s == nil || s.url != e.resolve(src) {
+				s = e.classicSource(n)
+			}
+			n.Started = true // (its fetch, wherever it's moved)
+		} else if s == nil || s.src != n.TextContent() {
+			s = &scriptSource{n: n, fetchOpts: scriptOpts(n), src: n.TextContent(), at: e.d.dom.ScriptPos[n]}
+			if len(s.src) > parseAside {
+				e.parseInlineAside(s)
+			}
+		}
+		s.report = report
+		e.queue1(s)
+	}
+}
+
+// queue1 queues script s: a deferred one, or a module, runs after the
+// parser's others (an async one's place is where the parser finds it).
+func (e *scriptEnv) queue1(s *scriptSource) {
+	if s.later && !s.async {
+		e.deferred = append(e.deferred, s)
+	} else {
+		e.scripts = append(e.scripts, s)
+	}
+}
+
+// classicSource is n, a script with a src, being fetched.
+func (e *scriptEnv) classicSource(n *dom.Node) *scriptSource {
+	s := &scriptSource{n: n, fetchOpts: scriptOpts(n), url: e.resolve(strings.TrimSpace(n.Attr("src"))), done: make(chan struct{}), async: n.HasAttr("async")}
+	s.later = n.HasAttr("defer") || s.async
+	s.blocks = !s.later && n.Parent != nil && n.Parent.Is(atom.Head)
+	s.prio = scriptPriority(s.later, e.seenImg, n.Attr("fetchpriority"))
+	go e.fetchScript(s)
+	return s
+}
+
+// parseInlineAside parses s, a long inline script, off the page's thread.
+func (e *scriptEnv) parseInlineAside(s *scriptSource) {
+	s.done = make(chan struct{})
+	go func(name string) {
+		defer close(s.done)
+		s.parsed = parseScript(name, s.src)
+	}(e.scriptName(s))
 }
 
 // mute notes s, about to run, if its errors aren't the page's to read.
@@ -1638,6 +1669,8 @@ type linkLoad struct {
 	key  string
 	hint *hinted // a hint's (nil: it asks for nothing)
 	told bool    // (its load's to be told of)
+	// blocks: the scripts after it wait for it (sheetBlocks).
+	blocks bool
 }
 
 // linksGone forgets what the links in n, taken out, had loaded: they tell
@@ -1689,11 +1722,12 @@ func (e *scriptEnv) styleSheetLoad(x *dom.Node) {
 	}
 	base, allow := e.fontBase(), allowsImport(e.csp, e.d.url)
 	e.sheetsComing++
+	e.sheetBlocks(load, x)
 	go func() {
 		ok, _ := e.d.sheets.imports(e.ctx, src, base, allow, 0)
 		if e.ctx.Err() == nil {
 			// (the page may have been styled while it was coming)
-			e.post(func() { e.sheetsComing--; done(ok, true) })
+			e.post(func() { e.sheetsComing--; done(ok, true); e.sheetCame(load) })
 		}
 	}()
 }
@@ -1743,6 +1777,9 @@ func (e *scriptEnv) linkSheet(x *dom.Node) {
 	}
 	allow := allowsImport(e.csp, e.d.url)
 	e.sheetsComing++
+	if late || strings.Contains(f.src, "@import") {
+		e.sheetBlocks(load, x)
+	}
 	go func() {
 		select {
 		case <-f.done:
@@ -1756,6 +1793,7 @@ func (e *scriptEnv) linkSheet(x *dom.Node) {
 		}
 		e.post(func() {
 			e.sheetsComing--
+			defer e.sheetCame(load)
 			if late { // (styled without it till now)
 				e.d.needs.add(dueSheets | dueTree)
 				e.z.restyled()

@@ -1,0 +1,325 @@
+package web
+
+import (
+	"net/url"
+	"strings"
+	"time"
+
+	"golang.org/x/net/html/atom"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/css"
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
+)
+
+// A page's scripts run where its parser is when it comes to their end:
+// what follows them isn't there yet. The parser (dom.ParseStream) says
+// what it does part by part, each to a script's end; the document begins
+// with those up to the first script that holds the parser up, and the
+// page's thread puts in the rest, a part after each such script has run
+// (scriptEnv.runScripts).
+
+// docFeed is what's still to go in a document.
+type docFeed struct {
+	build *dom.Builder
+	rest  []*dom.Parsed
+}
+
+// holdsParser says whether script n is one the parser waits for.
+func holdsParser(n *dom.Node) bool {
+	return n != nil && scriptKind(n) == scriptClassic && !(n.HasAttr("src") && (n.HasAttr("async") || n.HasAttr("defer")))
+}
+
+// parseFeed parses a page, up to the first script that holds the parser
+// up; the rest is its feed (nil: that was all).
+func parseFeed(parse func(emit func(*dom.Parsed)) error) (*dom.Document, *docFeed, error) {
+	doc, b := dom.NewBuilder()
+	f := &docFeed{build: b}
+	held := false
+	err := parse(func(p *dom.Parsed) {
+		if held {
+			f.rest = append(f.rest, p)
+			return
+		}
+		b.Add(p)
+		held = holdsParser(p.Script)
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(f.rest) == 0 {
+		f = nil
+	}
+	return doc, f, nil
+}
+
+// scriptableURL says whether the scripts of a page at u run.
+func scriptableURL(u *url.URL) bool {
+	return u != nil && (u.Scheme == "http" || u.Scheme == "https" ||
+		u.Scheme == "file" || u.Scheme == "data" || u.Scheme == "about" && u.Opaque == "blank")
+}
+
+// ahead gives f the elements to come, for what can be asked for before
+// the parser's there: as far as one that changes what may be, or where
+// from (a policy, a <base>).
+func (fd *docFeed) ahead(f func(p *dom.Parsed, n *dom.Node)) {
+	if fd == nil {
+		return
+	}
+	stop := false
+	inert := map[*dom.Node]bool{} // templates, and what's in them
+	for _, p := range fd.rest {
+		p.Elements(func(n, parent *dom.Node) {
+			if isTemplate(parent) || inert[parent] || parent.Doc() != nil && parent.Doc().IsInert() {
+				inert[n] = true
+				return
+			}
+			stop = stop || n.Is(atom.Base) || n.Is(atom.Meta) && strings.EqualFold(strings.TrimSpace(n.Attr("http-equiv")), "content-security-policy")
+			if !stop {
+				f(p, n)
+			}
+		})
+	}
+}
+
+// isTemplate says whether what's parsed in n is a template's (not a shadow
+// root's).
+func isTemplate(n *dom.Node) bool {
+	return n.Is(atom.Template) && n.Namespace == "" && !n.HasAttr("shadowrootmode")
+}
+
+// titleAhead is the title that's to come ("": none).
+func (fd *docFeed) titleAhead() string {
+	if fd == nil {
+		return ""
+	}
+	t, found := "", false
+	for _, p := range fd.rest {
+		p.Elements(func(n, _ *dom.Node) {
+			if n.Is(atom.Title) && n.Namespace == "" && !found {
+				t, found = strings.Join(dom.ASCIIFields(p.TextIn(n)), " "), true
+			}
+		})
+	}
+	return t
+}
+
+// asks begins getting the style sheets to come (l.prefetch's for them).
+func (fd *docFeed) asks(l *sheetLoader, d *zeroDoc, env css.Env) {
+	if fd == nil {
+		return
+	}
+	inline := map[string]*sheetFetch{}
+	fd.ahead(func(p *dom.Parsed, n *dom.Node) {
+		switch {
+		case n.Tag == "style":
+			if src := p.TextIn(n); len(src) >= longInline && inline[src] == nil {
+				f := &sheetFetch{done: make(chan struct{}), src: src}
+				inline[src] = f
+				go func() {
+					defer close(f.done)
+					f.parse()
+				}()
+			}
+		case isSheetLink(n) && d.base != nil:
+			u, err := d.base.Parse(strings.TrimSpace(n.Attr("href")))
+			if err != nil {
+				return
+			}
+			for _, c := range checkStyles(d.stylePolicies, n, d.url, d.base) {
+				if c.elem && !c.ok {
+					return
+				}
+			}
+			l.startAs(u.String(), "link", true, l.sheetPriority(n.Attr("media"), n.Attr("fetchpriority"), false, env))
+		}
+	})
+	l.mu.Lock()
+	for src, f := range inline {
+		if l.inline[src] == nil {
+			l.inline[src] = f
+		}
+	}
+	l.mu.Unlock()
+}
+
+// scriptsAhead begins getting the scripts to come that hold the parser up,
+// or run when they're here.
+func (e *scriptEnv) scriptsAhead() {
+	e.d.feed.ahead(func(p *dom.Parsed, n *dom.Node) {
+		if n.Is(atom.Link) {
+			if rel := hintOf(strings.Fields(strings.ToLower(n.Attr("rel")))); rel != "" {
+				e.linkHint(n, rel, true) // (before the scripts that may be what it's for)
+			}
+		}
+		k := scriptKind(n)
+		if k == scriptImportMap && !e.z.ownScriptsOff {
+			if e.mods.mapsLeft++; e.mods.mapsDone == nil {
+				e.mods.mapsDone = make(chan struct{})
+			}
+		}
+		if k == scriptModule && n.HasAttr("src") && !e.z.ownScriptsOff {
+			if ok, _ := e.cspScript(n, e.resolveIf(n.Attr("src")), "", true); ok {
+				o := scriptOpts(n)
+				o.maps = e.mods.mapsDone // (what it imports goes by them)
+				go e.mods.graph(e.resolve(strings.TrimSpace(n.Attr("src"))), o)
+			}
+		}
+		if k != scriptClassic || e.z.ownScriptsOff {
+			return
+		}
+		src := strings.TrimSpace(n.Attr("src"))
+		if ok, _ := e.cspScript(n, e.resolveIf(src), p.TextIn(n), true); !ok {
+			return
+		}
+		var s *scriptSource
+		if src != "" {
+			s = e.classicSource(n)
+		} else if text := p.TextIn(n); len(text) > parseAside {
+			s = &scriptSource{n: n, fetchOpts: scriptOpts(n), src: text, at: p.At()}
+			e.parseInlineAside(s)
+		} else {
+			return
+		}
+		if e.soon == nil {
+			e.soon = map[*dom.Node]*scriptSource{}
+		}
+		e.soon[n] = s
+	})
+}
+
+// parseOn has the parser go on, to the end of the next script.
+func (e *scriptEnv) parseOn() {
+	f := e.d.feed
+	p := f.rest[0]
+	f.rest[0] = nil
+	f.rest = f.rest[1:]
+	f.build.Live = true
+	f.build.Add(p)
+	for _, n := range f.build.Made {
+		if n.Doc() == e.d.dom && n.Connected() && !n.Is(atom.Script) {
+			e.met(n, true)
+		}
+	}
+	if n := p.Script; n != nil && n.Doc() == e.d.dom && n.Connected() {
+		e.met(n, true) // (at its end tag)
+	}
+	clear(f.build.Made)
+}
+
+// fed is the end of the page's coming: what goes by all of it does now.
+func (e *scriptEnv) fed() {
+	z, d := e.z, e.d
+	if !d.coming.Load() {
+		return
+	}
+	d.coming.Store(false)
+	d.feed, e.soon = nil, nil
+	z.mu.Lock()
+	icons := z.iconsOn && z.host == nil && z.doc == d
+	if z.doc == d && z.refreshTo == "" {
+		z.scheduleRefresh(d)
+	}
+	z.mu.Unlock()
+	if icons {
+		go z.loadIcon(d, iconLinks(d))
+	}
+	z.restyled()
+}
+
+// headMet takes in what the parser put in that says something of the
+// whole document.
+func (e *scriptEnv) headMet(n *dom.Node) {
+	if n.Namespace != "" {
+		return
+	}
+	switch n.Atom {
+	case atom.Base:
+		e.d.base = style.DocumentBase(e.d.dom, e.d.url)
+	case atom.Meta:
+		e.z.metaMet(e.d, n)
+	case atom.Title:
+		if t := e.d.dom.Title(); t != "" && t != e.d.title {
+			e.z.scriptTitle(t)
+		}
+	}
+}
+
+// awaitSheets has runScripts go on once the style sheets the parser has
+// come to are here, or have been waited for long enough: a script may ask
+// what they make of the page.
+func (e *scriptEnv) awaitSheets() {
+	e.sheetsAwaited = true
+	time.AfterFunc(time.Until(e.sheetsTill), func() { e.post(e.sheetsHere) })
+}
+
+func (e *scriptEnv) sheetsHere() {
+	if e.sheetsAwaited && (e.sheetsBlocking == 0 || !time.Now().Before(e.sheetsTill)) {
+		e.sheetsAwaited = false
+		e.runScripts()
+	}
+}
+
+// sheetBlocks notes that load, of a sheet the parser has just come to,
+// holds up the scripts after it.
+func (e *scriptEnv) sheetBlocks(load *linkLoad, n *dom.Node) {
+	if !e.meeting || load.blocks {
+		return
+	}
+	if m := strings.TrimSpace(n.Attr("media")); m != "" &&
+		!css.ParseMediaList(css.Tokenize(m)).Matches(e.z.env(e.z.viewed.w, e.z.viewed.h, e.z.dark)) {
+		return
+	}
+	if has(strings.Fields(strings.ToLower(n.Attr("rel"))), "alternate") {
+		return
+	}
+	load.blocks = true
+	e.sheetsBlocking++
+	e.sheetsTill = time.Now().Add(sheetWait)
+}
+
+// sheetCame ends that.
+func (e *scriptEnv) sheetCame(load *linkLoad) {
+	if load.blocks {
+		load.blocks = false
+		e.sheetsBlocking--
+		e.sheetsHere()
+	}
+}
+
+// holdsPicture says whether the page isn't to be shown yet: its parser is
+// in its head still, or its style sheets are coming. The one before it is
+// till then (not for longer than its sheets may take).
+func (z *Zero) holdsPicture() bool {
+	e := z.scriptsOn()
+	return e != nil && e.d.coming.Load() && (e.d.dom.Body() == nil || e.sheetsBlocking > 0) && time.Since(e.begun) < sheetWait
+}
+
+// showsSomething says whether there's text or a picture in the page laid
+// out (and it's to be shown).
+func (z *Zero) showsSomething() bool {
+	b := z.cur.dom.Body()
+	return b != nil && !z.holdsPicture() && b.Find(func(n *dom.Node) bool {
+		if n.Type == dom.TextNode && strings.TrimSpace(n.Data) == "" || n.Type != dom.TextNode && !n.Is(atom.Img) {
+			return false
+		}
+		p := n
+		if n.Type == dom.TextNode {
+			p = n.Parent
+		}
+		bx := z.page.BoxOf(p)
+		if bx == nil {
+			return false
+		}
+		_, _, w, h := bx.ContentBox()
+		return w > 0 && h > 0
+	}) != nil
+}
+
+// Parsing says the page's parser isn't through it yet: it waits for a
+// script, say (safe from any goroutine).
+func (z *Zero) Parsing() bool {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	return z.doc != nil && z.doc.coming.Load()
+}

@@ -1294,7 +1294,8 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 
 // write is document.write: while the page's own scripts run, the markup
 // goes in where the parser is, the end of the script's parent (what
-// follows the script isn't parsed yet: HoldAfter), and its scripts run;
+// follows the script isn't parsed yet), and its scripts run, the parser
+// waiting for those it would (a fallback for a library that didn't load);
 // later it's ignored, rather than blanking the page as browsers would.
 func (e *scriptEnv) write(s string) {
 	at := e.running
@@ -1310,6 +1311,20 @@ func (e *scriptEnv) write(s string) {
 	f.Unstart() // (written scripts run)
 	added := children(f)
 	at.Parent.InsertBefore(f, nil)
+	was := e.scripts // (its first e.written the running script's, written before)
+	e.scripts = nil
+	for _, a := range added {
+		a.Walk(func(x *dom.Node) bool {
+			if x.Is(atom.Script) && holdsParser(x) && x.Connected() && !e.ran[x] && !x.Started && (e.written+len(e.scripts) > 0 || x.HasAttr("src")) {
+				e.scriptMet(x)
+				x.Started = true // (not inserted's)
+			}
+			return !x.Is(atom.Template)
+		})
+	}
+	made := e.scripts
+	e.scripts = slices.Insert(was, e.written, made...)
+	e.written += len(made)
 	for _, a := range added {
 		e.inserted(a)
 	}

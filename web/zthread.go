@@ -24,6 +24,10 @@ import (
 // pageThread is a page's goroutine and what passes between it and the
 // window.
 type pageThread struct {
+	framed    time.Time     // when the last frame was done, and what it
+	frameCost time.Duration // took (the page's goroutine's own)
+	parseWait bool          // a frame's put off till later (parseDue; likewise)
+
 	kickc chan struct{} // (buffered: one kick's enough)
 	done  chan struct{} // closed when the goroutine's ended
 
@@ -262,6 +266,7 @@ func (z *Zero) threadTurns() (closed bool) {
 		z.mu.Lock()
 		other := z.doc != z.cur
 		z.mu.Unlock()
+		putOff := !other && z.parseDue()
 		th.mu.Lock()
 		th.dirty = th.dirty || stale
 		ts, ready := th.ts, th.painted && (th.dirty || th.frameReq)
@@ -275,6 +280,9 @@ func (z *Zero) threadTurns() (closed bool) {
 		if hidden {
 			ready = stale && ts != nil && th.hiddenDue(other)
 		}
+		if putOff {
+			ready, tick = false, false
+		}
 		if ready && ts != nil {
 			th.dirty, th.frameReq, th.painted, th.rafReq, th.rafTicks = false, false, false, false, 0
 		}
@@ -282,9 +290,15 @@ func (z *Zero) threadTurns() (closed bool) {
 			th.painted, th.rafReq, th.ticking = false, false, true
 			th.rafTicks++
 		}
-		skipped := !ready && !tick && th.painted && !hidden
+		skipped := !ready && !tick && th.painted && !hidden && !putOff
 		th.mu.Unlock()
-		gave := ready && ts != nil && z.threadFrame(ts)
+		gave := false
+		if ready && ts != nil {
+			t := time.Now()
+			gave = z.threadFrame(ts)
+			th.framed = time.Now()
+			th.frameCost = th.framed.Sub(t)
+		}
 		if verifyFrames && skipped && ts != nil {
 			z.verifyFrame(ts)
 		}
@@ -300,6 +314,40 @@ func (z *Zero) threadTurns() (closed bool) {
 		if ready && ts != nil {
 			th.crashes = 0
 		}
+	}
+	return true
+}
+
+// parseShare is how many times as long as a frame took the page's parser
+// and scripts have before the next, while there's more to parse, and
+// parseWaitMost the longest that puts one off: each frame lays out and
+// styles what's come since the last, so the more there are the later the
+// page is whole.
+const (
+	parseShare    = 3
+	parseWaitMost = 300 * time.Millisecond
+)
+
+// parseDue says whether a frame of the page being parsed is to wait: it's
+// not to be shown yet, or the last was just now (it's woken for it then).
+func (z *Zero) parseDue() bool {
+	th := z.th
+	if z.cur == nil || !z.cur.coming.Load() {
+		return false
+	}
+	th.frameMu.Lock()
+	shown := th.latest != nil
+	th.frameMu.Unlock()
+	if shown && z.holdsPicture() {
+		return true // (its end wakes the page)
+	}
+	wait := min(parseShare*th.frameCost, parseWaitMost) - time.Since(th.framed)
+	if wait <= 0 {
+		return false
+	}
+	if !th.parseWait {
+		th.parseWait = true
+		time.AfterFunc(wait, func() { z.postQuiet(func() { th.parseWait = false }) })
 	}
 	return true
 }
@@ -543,6 +591,11 @@ func (z *Zero) threadFrame(ts *text.System) bool {
 		return false
 	}
 	f := z.record(ts, w, h, max(scale, 1), time.Now(), reduced)
+	if th.latest != nil && z.holdsPicture() {
+		z.recN--
+		th.drop(f)
+		return false
+	}
 	z.mu.Lock()
 	k := z.zoomed()
 	z.mu.Unlock()

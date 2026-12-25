@@ -88,8 +88,7 @@ func (z *Zero) newStyler(d *zeroDoc, w, h float32, dark bool, get style.Fetch) *
 // scriptable says whether d's scripts run: the whole page, not the
 // reader view of one, nor an error.
 func scriptable(d *zeroDoc) bool {
-	return !d.partial && d.readerOf == nil && d.url != nil && (d.url.Scheme == "http" || d.url.Scheme == "https" ||
-		d.url.Scheme == "file" || d.url.Scheme == "data" || d.url.Scheme == "about" && d.url.Opaque == "blank")
+	return !d.partial && d.readerOf == nil && scriptableURL(d.url)
 }
 
 // scriptsFor starts d's scripting when it's newly shown (closing the
@@ -983,7 +982,7 @@ func (z *Zero) ScriptHeavy() bool {
 	z.mu.Lock()
 	d := z.doc
 	z.mu.Unlock()
-	if d == nil || d.partial {
+	if d == nil || d.partial || d.coming.Load() {
 		return false
 	}
 	return scriptHeavy(d.dom)
@@ -1053,7 +1052,7 @@ func (z *Zero) Settle(ts *text.System, w, h float32, d time.Duration) {
 		if e == nil {
 			return
 		}
-		if !e.pending() && len(e.rafs) == 0 && !e.fsBusy() && !e.loading() && !z.framesBusy() && !z.popupsBusy() && e.encoding.Load() == 0 && e.netBusy.Load() == 0 && e.glReads.Load() == 0 {
+		if !e.d.coming.Load() && !e.pending() && len(e.rafs) == 0 && !e.fsBusy() && !e.loading() && !z.framesBusy() && !z.popupsBusy() && e.encoding.Load() == 0 && e.netBusy.Load() == 0 && e.glReads.Load() == 0 {
 			if !e.timersSoon(50 * time.Millisecond) {
 				return
 			}

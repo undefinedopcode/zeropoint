@@ -59,6 +59,8 @@ type sheetLoader struct {
 	late   bool         // one was given up on: apply it when it comes
 	// inline are its <style>s, by their text, parsed ahead: set once.
 	inline map[string]*sheetFetch
+	// live: the page's scripts are to run as it's parsed (docFeed).
+	live   bool
 	srcdoc bool // the page is an iframe's srcdoc: never in quirks mode
 }
 
@@ -538,7 +540,7 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 				z.loading, z.prog, z.cancel = false, 1, nil
 				z.effects = append(z.effects, zp.WebLoaded{URL: d.url.String()})
 				z.scheduleRefresh(d)
-				if z.iconsOn && z.host == nil {
+				if z.iconsOn && z.host == nil && !d.coming.Load() {
 					go z.loadIcon(d, iconLinks(d))
 				}
 			} else {
@@ -571,7 +573,7 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 		var final *zeroDoc
 		if given || u.Scheme == "about" {
 			// (text, not bytes: UTF-8, whatever a meta says)
-			sheets.srcdoc = o.srcdoc
+			sheets.srcdoc, sheets.live = o.srcdoc, true
 			d, err := z.parseWith(ctx, strings.NewReader(src), u, "text/html", "utf-8", w, h, dark, sheets)
 			if err != nil {
 				fail(err)
@@ -780,6 +782,7 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 					return publish(d, false)
 				}))
 			}
+			sheets.live = true
 			return finish(z.parseWith(ctx, bytes.NewReader(buf.Bytes()), r.URL, r.ContentType, r.Charset, w, h, dark, sheets))
 		case <-early.C:
 			mu.Lock()

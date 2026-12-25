@@ -68,16 +68,18 @@ func TestAsyncScriptsDontWait(t *testing.T) {
 <script async src=slow.js></script><script async src=quick.js></script>
 <p><script src=block.js></script><p id=after><script>L.push("inline:" + document.readyState)</script>
 <script defer src=defer.js></script><script type=module>L.push("module")</script>
-<script type=module async>L.push("amodule")</script>`,
+<script type=module async src=am.js></script>`,
 		map[string]string{"slow.js": `L.push("slow"); document.write("<b id=w>")`, "quick.js": `L.push("quick")`,
 			"block.js": `L.push("block:" + document.getElementById("after")); document.write("<i id=bw>")`,
-			"defer.js": `L.push("defer:" + document.readyState); document.write("<b id=w>")`},
-		"slow.js", "quick.js", "block.js")
+			"defer.js": `L.push("defer:" + document.readyState); document.write("<b id=w>")`, "am.js": `L.push("amodule")`},
+		"slow.js", "quick.js", "block.js", "am.js")
 	logged(t, z, "at first", "")
 	close(hold["https://e.com/quick.js"])
 	logged(t, z, "quick here", "quick")
 	close(hold["https://e.com/block.js"])
-	logged(t, z, "block here", "quick block:null inline:loading interactive defer:interactive module dcl amodule")
+	logged(t, z, "block here", "quick block:null inline:loading interactive defer:interactive module dcl")
+	close(hold["https://e.com/am.js"])
+	logged(t, z, "module here", "quick block:null inline:loading interactive defer:interactive module dcl amodule")
 	close(hold["https://e.com/slow.js"])
 	logged(t, z, "slow here", "quick block:null inline:loading interactive defer:interactive module dcl amodule slow complete load")
 	if got := eval(t, z, `[!!document.getElementById("bw"), !!document.getElementById("w"), document.currentScript].join()`); got != "true,false," {

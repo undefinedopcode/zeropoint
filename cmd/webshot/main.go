@@ -195,6 +195,10 @@ func main() {
 					return
 				}
 			case <-captureAt:
+				if p, ok := page.(interface{ Parsing() bool }); ok && p.Parsing() {
+					captureAt = time.After(*settle) // (until -wait's up)
+					continue
+				}
 				captureAt = nil
 				if *scroll > 0 || *click != "" || *typing != "" || *find != "" || *hover != "" || *selectAll || *reader || *evalJS != "" || *layouts > 0 {
 					go func() {

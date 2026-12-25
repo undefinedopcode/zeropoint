@@ -213,7 +213,7 @@ func (z *Zero) framesLoaded() bool {
 	if d == nil || z.page == nil || z.reader {
 		return true
 	}
-	if z.frameScan.doc != d || z.frameScan.shape != d.dom.Shape {
+	if z.frameScan.doc != d || z.frameScan.shape != d.dom.Elements() {
 		has := false
 		d.dom.Root.Walk(func(n *dom.Node) bool {
 			has = has || n.Framed()

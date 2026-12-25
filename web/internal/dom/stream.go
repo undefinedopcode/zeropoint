@@ -2,8 +2,10 @@ package dom
 
 import (
 	"io"
+	"strings"
 
 	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/htmlstream"
 )
@@ -18,6 +20,9 @@ type Parsed struct {
 	// ScriptPos).
 	Script *Node
 	at     [2]int
+	// cut are the scripts the document ends in the middle of: they don't
+	// run.
+	cut []*Node
 }
 
 // step is an htmlstream.Step in this package's nodes. (Text is a node of
@@ -44,6 +49,7 @@ func ParseStream(r io.Reader, scripting bool, emit func(*Parsed)) error {
 		}
 		return n
 	}
+	begun := map[*html.Node]bool{} // scripts, not ended
 	_, err := htmlstream.Parse(r, htmlstream.Options{Scripting: scripting, Instruction: instruction}, func(b htmlstream.Batch) {
 		p := &Parsed{steps: make([]step, len(b.Steps)), at: b.At}
 		for i, s := range b.Steps {
@@ -51,6 +57,9 @@ func ParseStream(r io.Reader, scripting bool, emit func(*Parsed)) error {
 			if s.Node.Type == html.TextNode {
 				t.n = parsedNode(s.Node)
 			} else {
+				if s.Node.DataAtom == atom.Script && nodes[s.Node] == nil {
+					begun[s.Node] = true
+				}
 				t.n = of(s.Node)
 			}
 			if s.Kind == htmlstream.Attrs {
@@ -60,9 +69,17 @@ func ParseStream(r io.Reader, scripting bool, emit func(*Parsed)) error {
 		}
 		if b.Script != nil {
 			p.Script = of(b.Script)
+			delete(begun, b.Script)
 		}
 		emit(p)
 	})
+	if err == nil && len(begun) > 0 {
+		p := &Parsed{}
+		for h := range begun {
+			p.cut = append(p.cut, of(h))
+		}
+		emit(p)
+	}
 	return err
 }
 
@@ -76,7 +93,40 @@ type Builder struct {
 	// moved: some have gone in before others that were there, or been put
 	// elsewhere; dups: some have the same id.
 	moved, dups bool
+	// Live: the document has scripts, and styles made of it: they're told
+	// of what's put in.
+	Live bool
+	// Made are the elements the last Add put in, in order.
+	Made []*Node
+	// fresh are what's been put in since scripts could last run: nothing
+	// has been styled in them.
+	fresh map[*Node]bool
 }
+
+// Elements gives f each element p makes, in order, not in the document
+// yet, with what they go in: what's to be asked for before they're come
+// to.
+func (p *Parsed) Elements(f func(n, parent *Node)) {
+	for i := range p.steps {
+		if s := &p.steps[i]; s.n != nil && s.n.Type == ElementNode && s.n.doc == nil && (s.kind == htmlstream.Append || s.kind == htmlstream.Foster) {
+			f(s.n, s.parent)
+		}
+	}
+}
+
+// TextIn is the text p puts in n.
+func (p *Parsed) TextIn(n *Node) string {
+	t := ""
+	for i := range p.steps {
+		if s := &p.steps[i]; s.parent == n && s.kind == htmlstream.Append && s.n.Type == TextNode {
+			t += s.n.Data
+		}
+	}
+	return t
+}
+
+// At is where its script's text is in the source.
+func (p *Parsed) At() [2]int { return p.at }
 
 // NewBuilder is for a document to be parsed.
 func NewBuilder() (*Document, *Builder) {
@@ -85,13 +135,30 @@ func NewBuilder() (*Document, *Builder) {
 	return d, &Builder{d: d, roots: map[*Node]*Node{}}
 }
 
-// Add does what p says. The document has no scripts yet, nor any styles or
-// layout made of it.
+// Add does what p says.
 func (b *Builder) Add(p *Parsed) {
-	for i := range p.steps {
+	b.Made = b.Made[:0]
+	if b.Live {
+		b.fresh = map[*Node]bool{}
+		defer func() {
+			b.fresh = nil
+			if d := b.d; d.Changed != nil && len(p.steps) > 0 {
+				d.Changed(d.Root) // (what's in fresh nodes wasn't told of)
+			}
+		}()
+	}
+	for i := 0; i < len(p.steps); i++ {
 		s := &p.steps[i]
 		switch s.kind {
 		case htmlstream.Append:
+			if i+1 < len(p.steps) && b.Live && wholeText(s.n) {
+				// (its text's in it as it's put in: it's what it does)
+				if t := &p.steps[i+1]; t.kind == htmlstream.Append && t.parent == s.n && t.n.Type == TextNode {
+					s.n.appendRaw(t.n)
+					s.n.Dirty |= ChildStyleDirty | ChildLayoutDirty
+					i++
+				}
+			}
 			b.put(b.in(s.parent), nil, s.n)
 		case htmlstream.Foster:
 			if t := s.table; t != nil && t.Parent != nil {
@@ -110,17 +177,31 @@ func (b *Builder) Add(p *Parsed) {
 			}
 		case htmlstream.Remove:
 			if s.n.Parent != nil {
-				s.n.Parent.unlink(s.n)
+				if b.Live {
+					s.n.Parent.RemoveChild(s.n)
+				} else {
+					s.n.Parent.unlink(s.n)
+				}
 			}
 		case htmlstream.Attrs:
 			for _, a := range s.attrs {
-				if !s.n.HasAttr(a.Name) {
+				if s.n.HasAttr(a.Name) {
+					continue
+				}
+				if b.Live {
+					s.n.SetAttr(a.Name, a.Value)
+				} else {
 					s.n.Attrs = append(s.n.Attrs, a)
 				}
 			}
-			b.moved = true // (it may come before others of its id)
-			b.named(s.n)
+			if !b.Live {
+				b.moved = true // (it may come before others of its id)
+				b.named(s.n)
+			}
 		}
+	}
+	for _, n := range p.cut {
+		n.Started = true
 	}
 	if p.Script != nil && p.at[0] != 0 {
 		if b.d.ScriptPos == nil {
@@ -138,7 +219,82 @@ func (b *Builder) in(n *Node) *Node {
 	case b.roots[n] != nil:
 		return b.roots[n]
 	}
-	return n.inside()
+	c := n.inside()
+	if c != n && b.fresh[n] {
+		b.fresh[c] = true
+	}
+	return c
+}
+
+// wholeText says whether n is an element whose text is what it does.
+func wholeText(n *Node) bool {
+	if n.Type != ElementNode || n.doc != nil || n.FirstChild != nil {
+		return false
+	}
+	switch n.Tag {
+	case "script", "style", "title", "textarea":
+		return true
+	}
+	return false
+}
+
+// putLive is put's end for a document that's told: n goes in parent,
+// before ref or at its end.
+func (b *Builder) putLive(parent, ref, n *Node, made bool) {
+	d := parent.doc
+	id := ""
+	if n.Type == ElementNode {
+		id = n.Attr("id")
+	}
+	text := n.FirstChild
+	if made && (b.fresh[parent] || d.Styles == nil) {
+		// Nothing's been styled in it: it's all to be, as it is.
+		n.setDoc(d)
+		if ref == nil {
+			parent.appendRaw(n)
+		} else {
+			n.linkBefore(parent, ref)
+		}
+		if up := ChildStyleDirty | ChildLayoutDirty; parent.Dirty&up != up {
+			parent.Dirty |= up
+			markUp(parent, up, 0)
+		}
+		d.Version++
+		d.shaped(n, parent)
+		d.idsIn(n)
+		parent.rangesInserted(n)
+		parent.observe(Mutation{Kind: MutChildren, Target: parent, Node: n, Prev: n.Prev, Next: n.Next, Added: true})
+		if d.Inserted != nil {
+			d.Inserted(n)
+		}
+	} else {
+		parent.InsertBefore(n, ref)
+	}
+	if id != "" && d.ids != nil && d.ids[id] == nil && !d.dupIDs && n.doc == d {
+		d.ids[id] = n
+	}
+	if made && text != nil && text.Parent == n {
+		n.observe(Mutation{Kind: MutChildren, Target: n, Node: text, Added: true})
+	}
+	if n.Type != ElementNode || !made {
+		return
+	}
+	if strings.Contains(n.Tag, "-") || n.HasAttr("is") {
+		clear(b.fresh) // (its constructor may have looked at any)
+	} else {
+		b.fresh[n] = true
+	}
+}
+
+// linkBefore links n into parent before ref.
+func (n *Node) linkBefore(parent, ref *Node) {
+	n.Parent, n.Prev, n.Next = parent, ref.Prev, ref
+	if ref.Prev != nil {
+		ref.Prev.Next = n
+	} else {
+		parent.FirstChild = n
+	}
+	ref.Prev = n
 }
 
 // put puts n in parent, before ref, or at its end.
@@ -149,7 +305,12 @@ func (b *Builder) put(parent, ref, n *Node) {
 			prev = ref.Prev
 		}
 		if prev != nil && prev.Type == TextNode {
-			prev.Data += n.Data
+			if b.Live {
+				at := Len16(prev.Data)
+				prev.setData(prev.Data+n.Data, at, 0, Len16(n.Data))
+			} else {
+				prev.Data += n.Data
+			}
 			return
 		}
 	}
@@ -160,11 +321,23 @@ func (b *Builder) put(parent, ref, n *Node) {
 		parent.doc = n.doc // (a clone, given what's in the one it's of)
 	}
 	d := parent.doc
+	fresh := n.doc == nil
+	if b.Live {
+		if fresh && n.Type == ElementNode {
+			b.registry(parent, n)
+			if b.shadow(parent, n) {
+				return
+			}
+			b.Made = append(b.Made, n)
+		}
+		b.putLive(parent, ref, n, fresh)
+		b.doctype(parent, n)
+		return
+	}
 	if n.Parent != nil {
 		n.Parent.unlink(n)
 	}
 	n.Parent, n.Prev, n.Next = nil, nil, nil
-	fresh := n.doc == nil
 	switch n.doc {
 	case d:
 	case nil:
@@ -183,17 +356,17 @@ func (b *Builder) put(parent, ref, n *Node) {
 	if ref == nil {
 		parent.appendRaw(n)
 	} else {
-		n.Parent, n.Prev, n.Next = parent, ref.Prev, ref
-		if ref.Prev != nil {
-			ref.Prev.Next = n
-		} else {
-			parent.FirstChild = n
-		}
-		ref.Prev = n
+		n.linkBefore(parent, ref)
 	}
 	parent.Dirty |= ChildStyleDirty | ChildLayoutDirty
 	b.moved = b.moved || ref != nil || !fresh
 	b.named(n)
+	b.doctype(parent, n)
+}
+
+// doctype has the document be in quirks mode or not, by the first thing in
+// it.
+func (b *Builder) doctype(parent, n *Node) {
 	if parent == b.d.Root && !b.root && (n.Type == DoctypeNode || n.Type == ElementNode) {
 		b.root = true
 		b.d.Quirks = n.Type != DoctypeNode || quirksDoctype(n)
@@ -208,7 +381,7 @@ func (b *Builder) named(n *Node) {
 	}
 	if id := n.Attr("id"); id != "" {
 		if o := n.doc.ids[id]; o != nil && o != n {
-			b.dups = true
+			b.dups, n.doc.dupIDs = true, true
 		} else if !b.moved || !b.dups {
 			n.doc.ids[id] = n
 		}
@@ -245,6 +418,12 @@ func (b *Builder) shadow(parent, n *Node) bool {
 			Serializable: n.HasAttr("shadowrootserializable"), Clonable: n.HasAttr("shadowrootclonable"), Internals: true}}
 	parent.shadow = r
 	parent.Dirty |= ChildStyleDirty | ChildLayoutDirty
+	if b.Live {
+		parent.MarkStyle(true)
+		parent.doc.Version++
+		parent.doc.Shape++
+		b.fresh[r] = true
+	}
 	if n.HasAttr("shadowrootcustomelementregistry") {
 		r.SetKeepsNull(true)
 		r.info().reg, r.ce.own = nil, true

@@ -59,7 +59,7 @@ func parseWhole(src string) (*Document, error) {
 }
 
 // treeText is all there is to a parsed document.
-func treeText(d *Document) string {
+func treeText(d *Document, marks Dirty) string {
 	var sb strings.Builder
 	fmt.Fprintln(&sb, "quirks", d.Quirks)
 	var dump func(n, parent *Node, in string)
@@ -80,14 +80,14 @@ func treeText(d *Document) string {
 		if n.Type == ProcessingInstructionNode {
 			// (it missed some, taking what's after an SVG's <script/> or a
 			// <noscript> for text)
-			fmt.Fprintf(&sb, "%s%d %q %q %v %q %x\n", in, CommentNode, "", "", []Attr{}, "?"+n.Tag+" "+n.Data+"?", n.Dirty)
+			fmt.Fprintf(&sb, "%s%d %q %q %v %q %x\n", in, CommentNode, "", "", []Attr{}, "?"+n.Tag+" "+n.Data+"?", n.Dirty&marks)
 			return
 		}
 		if n.Type == CommentNode && strings.HasPrefix(n.Data, "?") {
-			fmt.Fprintf(&sb, "%s%d %q %q %v %q %x\n", in, CommentNode, "", "", []Attr{}, strings.TrimSuffix(n.Data, "?")+"?", n.Dirty)
+			fmt.Fprintf(&sb, "%s%d %q %q %v %q %x\n", in, CommentNode, "", "", []Attr{}, strings.TrimSuffix(n.Data, "?")+"?", n.Dirty&marks)
 			return
 		}
-		dirty := n.Dirty
+		dirty := n.Dirty & marks
 		if n.FirstChild == nil && n.shadow == nil {
 			dirty &^= ChildStyleDirty | ChildLayoutDirty // (it may have had children)
 		}
@@ -103,7 +103,9 @@ func treeText(d *Document) string {
 		}
 		sb.WriteByte('\n')
 		if n.shadow != nil {
-			fmt.Fprintf(&sb, "%s shadow %+v %v\n", in, *n.shadow.sr, n.shadow.KeepsNull())
+			sr := *n.shadow.sr
+			sr.ver, sr.slots = 0, nil // (found meanwhile)
+			fmt.Fprintf(&sb, "%s shadow %+v %v\n", in, sr, n.shadow.KeepsNull())
 			kids(n.shadow, in+"  # ")
 		}
 		if n.content != nil && n.Type == ElementNode {
@@ -130,27 +132,80 @@ func badPos(d *Document, src string) string {
 	return bad
 }
 
+// noStyles is styles that go by nothing.
+type noStyles struct{ Invalidator }
+
+func (noStyles) AttrChanged(n *Node, name, old, value string) {}
+func (noStyles) ChildrenChanged(p, prev, next, c *Node)       {}
+
+// parseLive parses r, all but its first parts put in as for a document
+// that has scripts, or styles too.
+func parseLive(r io.Reader, first int, styles bool) (*Document, error) {
+	d, b := NewBuilder()
+	var bad error
+	parts := 0
+	err := ParseStream(r, true, func(p *Parsed) {
+		if parts == first {
+			b.Live = true
+			if styles {
+				d.Styles = noStyles{}
+			}
+		}
+		parts++
+		b.Add(p)
+	})
+	seen := map[string]bool{}
+	d.Root.Walk(func(n *Node) bool {
+		if id := n.ID(); n.Type == ElementNode && id != "" && !seen[id] {
+			seen[id] = true
+			if got := d.ByID(id); got != n && bad == nil {
+				bad = fmt.Errorf("the element with id %q is another", id)
+			}
+		}
+		if n.Dirty&StyleDirty == 0 || n.Dirty&ChildStyleDirty == 0 && n.FirstElement() != nil {
+			bad = fmt.Errorf("%s isn't marked for styling", n.Tag)
+		}
+		return true
+	})
+	if err == nil {
+		err = bad
+	}
+	return d, err
+}
+
 func sameParse(t *testing.T, name, src string) (ok bool) {
 	t.Helper()
 	old, err := parseWhole(src)
 	if err != nil {
 		return true // (too deep for it)
 	}
-	want := treeText(old)
+	all := StyleDirty | LayoutDirty | ChildStyleDirty | ChildLayoutDirty
+	want := treeText(old, all)
+	bare := treeText(old, 0)
 	if strings.Contains(want, `\x01pi`) {
 		return true // (its marks for instructions, left in text)
 	}
-	for _, r := range []io.Reader{strings.NewReader(src), iotest.OneByteReader(strings.NewReader(src))} {
-		d, err := ParseScripting(r, true)
+	for i, r := range []io.Reader{strings.NewReader(src), iotest.OneByteReader(strings.NewReader(src)), strings.NewReader(src), iotest.OneByteReader(strings.NewReader(src))} {
+		var d *Document
+		var err error
+		if i < 2 {
+			d, err = ParseScripting(r, true)
+		} else {
+			d, err = parseLive(r, len(src)%4, i == 2)
+		}
 		if err != nil {
-			t.Errorf("%s: %v", name, err)
+			t.Errorf("%s: %v in %q", name, err, src)
 			return false
 		}
 		if s := badPos(d, src); s != "" {
 			t.Errorf("%s: %s", name, s)
 			return false
 		}
-		if got := treeText(d); got != want {
+		want := want
+		if i >= 2 { // (parseLive looks at the marks)
+			want, all = bare, 0
+		}
+		if got := treeText(d, all); got != want {
 			g, w := strings.Split(got, "\n"), strings.Split(want, "\n")
 			for i := range g {
 				if i >= len(w) || g[i] != w[i] {

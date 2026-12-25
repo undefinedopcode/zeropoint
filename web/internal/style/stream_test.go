@@ -11,18 +11,18 @@ import (
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 )
 
-// What a blocking script changes while what follows it is out of the tree
-// (HoldAfter) restyles that too, once it's back: as styling everything
-// does. And what it doesn't reach isn't restyled.
-func TestHeldRestyled(t *testing.T) {
+// What the parser puts in a page that's styled already, scripts changing
+// it between, is styled with what it reaches: as styling everything does.
+// And what it doesn't reach isn't restyled.
+func TestStreamedRestyled(t *testing.T) {
 	seeds, from := 600, 0
-	if s, err := strconv.Atoi(os.Getenv("ZP_HOLD_SEEDS")); err == nil {
+	if s, err := strconv.Atoi(os.Getenv("ZP_STREAM_SEEDS")); err == nil {
 		seeds = s
 	}
-	if s, err := strconv.Atoi(os.Getenv("ZP_HOLD_FROM")); err == nil {
+	if s, err := strconv.Atoi(os.Getenv("ZP_STREAM_FROM")); err == nil {
 		from = s
 	}
-	styledAll, holds := 0, 0
+	styledAll, parts := 0, 0
 	for seed := from; seed < from+seeds; seed++ {
 		r := rand.New(rand.NewPCG(uint64(seed), 7))
 		pick := func(s ...string) string { return s[r.IntN(len(s))] }
@@ -56,11 +56,24 @@ func TestHeldRestyled(t *testing.T) {
 					b.WriteString(body(d - 1))
 				}
 				b.WriteString(pick("", "x") + "</" + tag + ">")
+				if r.IntN(6) == 0 {
+					b.WriteString("<script></script>" + pick("", "y"))
+				}
 			}
 			return b.String()
 		}
-		doc, st := styled(t, "<!doctype html><html><head><style>"+rules()+"</style></head><body>"+body(4)+"<div></div></body></html>", testEnv)
+		doc, build := dom.NewBuilder()
+		var rest []*dom.Parsed
+		if err := dom.ParseStream(strings.NewReader("<!doctype html><html><head><style>"+rules()+"</style></head><body><div></div><script></script>"+body(4)+"<div></div></body></html>"), true, func(p *dom.Parsed) { rest = append(rest, p) }); err != nil {
+			t.Fatal(err)
+		}
+		build.Add(rest[0])
+		rest = rest[1:]
+		build.Live = true
+		st := New(testEnv)
+		st.LoadDocument(doc, nil, nil)
 		doc.Styles = st
+		st.Compute(doc)
 		pickNode := func() *dom.Node {
 			var els []*dom.Node
 			doc.Body().Walk(func(n *dom.Node) bool {
@@ -86,12 +99,7 @@ func TestHeldRestyled(t *testing.T) {
 				st.Compute(doc)
 			}
 		}
-		for step := range 5 {
-			at := pickNode()
-			blur(doc.Root)
-			did = append(did, "hold after "+at.Tag+"."+at.Attr("class"))
-			nested := func(func(*dom.Node)) {}
-			back := at.HoldAfter()
+		for step := 0; len(rest) > 0; step++ {
 			for range r.IntN(4) {
 				n := pickNode()
 				switch r.IntN(13) {
@@ -137,18 +145,14 @@ func TestHeldRestyled(t *testing.T) {
 						blur(m)
 						n.AppendChild(m)
 					}
-				case 9:
-					did = append(did, "held again")
-					nested(nil)
-					blur(doc.Root)
-					nested = pickNode().HoldAfter()
 				}
 			}
-			nested(nil)
-			back(nil)
+			did = append(did, "parsed on")
+			build.Add(rest[0])
+			rest = rest[1:]
 			was := st.Restyled
 			compute()
-			holds++
+			parts++
 			if n := 0; true {
 				doc.Root.Walk(func(k *dom.Node) bool { n++; return true })
 				if st.Restyled-was > n/2 {
@@ -177,5 +181,5 @@ func TestHeldRestyled(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("%d holds, %d restyled most of the page", holds, styledAll)
+	t.Logf("%d parts, %d restyled most of the page", parts, styledAll)
 }

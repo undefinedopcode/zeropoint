@@ -108,7 +108,7 @@ func (z *Zero) iconLinksChanged(d *zeroDoc) {
 		return
 	}
 	z.mu.Lock()
-	ready := z.doc == d && !z.loading
+	ready := z.doc == d && !z.loading && !d.coming.Load()
 	z.mu.Unlock()
 	if !ready {
 		return

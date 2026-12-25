@@ -210,7 +210,7 @@ func (e *scriptEnv) setupFonts(host *js.Object) {
 	op("fontsSettled", func(c js.Call) any {
 		z, fs := e.z, fresh()
 		if e.worker == nil && z.viewed.ts != nil {
-			if z.cur != e.d || e.d.partial || e.d.sheets != nil && e.d.sheets.pending() {
+			if z.cur != e.d || e.d.partial || e.d.coming.Load() || e.d.sheets != nil && e.d.sheets.pending() {
 				return -1
 			}
 			z.scriptLayout()

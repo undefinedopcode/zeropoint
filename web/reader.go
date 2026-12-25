@@ -459,7 +459,7 @@ func (z *Zero) CanRead() bool {
 	if z.reader {
 		return true
 	}
-	if z.cur == nil || z.cur.partial || z.cur.readerOf != nil {
+	if z.cur == nil || z.cur.partial || z.cur.coming.Load() || z.cur.readerOf != nil {
 		return false
 	}
 	if z.cur != z.readChecked {

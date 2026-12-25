@@ -178,7 +178,6 @@ type Document struct {
 	// AttrNS is the namespace of the attribute AttrChanged is told of.
 	AttrNS string
 	inert  *Document // see Inert
-	holds  []*hold   // HoldAfter's, begun and not ended
 
 	// RemovedNext is, while Removed runs, what came after the node.
 	RemovedNext *Node
@@ -260,7 +259,8 @@ type Document struct {
 	// createDocument made), for one no window shows.
 	URL string
 
-	ids map[string]*Node
+	ids    map[string]*Node
+	dupIDs bool // several have had the same id: one moved may not be the first
 	// noID are ids no element had when Version was noIDAt.
 	noID   map[string]bool
 	noIDAt uint64
@@ -617,7 +617,8 @@ func (d *Document) idsIn(c *Node) {
 	c.Walk(func(x *Node) bool {
 		if x.Type == ElementNode && len(x.Attrs) > 0 {
 			if id := x.ID(); id != "" {
-				if o := d.ids[id]; o != nil && o != x {
+				if o := d.ids[id]; o != nil && (o != x || d.dupIDs) {
+					d.dupIDs = true
 					delete(d.ids, id)
 				}
 			}
@@ -691,7 +692,6 @@ func (n *Node) TextContent() string {
 func (n *Node) MarkStyle(subtree bool) {
 	n.Dirty |= StyleDirty | LayoutDirty | BoxDirty
 	if subtree {
-		n.heldIn()
 		// Shadow trees too (:host() rules), and slots (what they show).
 		n.WalkShadow(func(x *Node) bool {
 			x.Dirty |= StyleDirty | LayoutDirty | BoxDirty
@@ -714,9 +714,6 @@ func (n *Node) MarkBox() {
 // ClearBoxes clears the BoxDirty marks in and under n, telling f of each
 // node that had one.
 func (n *Node) ClearBoxes(f func(*Node)) {
-	if n.doc != nil {
-		n.doc.HeldStale()
-	}
 	n.WalkShadow(func(x *Node) bool {
 		if x.Dirty&BoxDirty == 0 {
 			return x.host != nil // (a shadow root isn't marked for what's in it)
@@ -829,8 +826,9 @@ func (n *Node) attrChanged(name, old, value string) {
 	if name == "id" && n.doc != nil {
 		if id := n.ID(); id != "" {
 			if o := n.doc.ids[id]; o != nil && o != n {
+				n.doc.dupIDs = true
 				delete(n.doc.ids, id) // (whichever's first)
-			} else if n.attached() {
+			} else if !n.doc.dupIDs && n.attached() {
 				n.doc.ids[id] = n
 			}
 		}

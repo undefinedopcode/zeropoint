@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"github.com/undefinedopcode/zeropoint/audio"
@@ -208,7 +209,8 @@ type Zero struct {
 	frames                           map[*dom.Node]*zframe
 	frameOver, frameHeld, frameFocus *zframe
 	host                             *frameHost
-	ownScriptsOff                    bool // (a frame sandboxed without allow-scripts: its own scripts don't run, but its window's there for its parent's)
+	seenDoc                          *zeroDoc // (the timeline's: the last document painted with something in it)
+	ownScriptsOff                    bool     // (a frame sandboxed without allow-scripts: its own scripts don't run, but its window's there for its parent's)
 	sessMu                           sync.Mutex
 	sessions                         map[string]*webStorage              // sessionStorage by storage key (the top level's)
 	refPolicy                        atomic.Pointer[string]              // its page's referrer policy ("" the default)
@@ -399,6 +401,10 @@ type zeroDoc struct {
 	readerOf *zeroDoc
 	// partial says it's what had come of the page so far.
 	partial bool
+	// feed is what its parser has still to put in (nil: nothing), on the
+	// page's thread; coming says there is some.
+	feed   *docFeed
+	coming atomic.Bool
 	// timing is when its navigation's parts happened (nil: not fetched,
 	// as a page given as text).
 	timing *navTiming
@@ -626,6 +632,7 @@ func (z *Zero) parse(ctx context.Context, body io.Reader, u *url.URL, ctype, cs 
 func (z *Zero) parseWith(ctx context.Context, body io.Reader, u *url.URL, ctype, cs string, w, h float32, dark bool, l *sheetLoader) (*zeroDoc, error) {
 	defer z.tl.span("parse", u.String(), time.Now())
 	var doc *dom.Document
+	var feed *docFeed
 	if xmlType(ctype) {
 		// XML: its own parser; one that's not well-formed is shown as
 		// before (XHTML as HTML, other XML as text).
@@ -693,7 +700,12 @@ func (z *Zero) parseWith(ctx context.Context, body io.Reader, u *url.URL, ctype,
 		case name != "utf-8":
 			rd = enc.NewDecoder().Reader(rd)
 		}
-		if doc, err = dom.ParseScripting(rd, z.scripts); err != nil {
+		if l.live && z.scripts && scriptableURL(u) {
+			doc, feed, err = parseFeed(func(emit func(*dom.Parsed)) error { return dom.ParseStream(rd, true, emit) })
+		} else {
+			doc, err = dom.ParseScripting(rd, z.scripts)
+		}
+		if err != nil {
 			return nil, err
 		}
 		doc.Charset = name
@@ -706,9 +718,10 @@ func (z *Zero) parseWith(ctx context.Context, body io.Reader, u *url.URL, ctype,
 	if l.srcdoc {
 		doc.Quirks = false
 	}
-	d := &zeroDoc{url: u, dom: doc}
+	d := &zeroDoc{url: u, dom: doc, feed: feed}
+	d.coming.Store(feed != nil)
 	d.base = style.DocumentBase(doc, u)
-	d.title = doc.Title()
+	d.title = cmp.Or(doc.Title(), feed.titleAhead())
 	if d.title == "" {
 		d.title = pathBase(u)
 	}
@@ -717,6 +730,7 @@ func (z *Zero) parseWith(ctx context.Context, body io.Reader, u *url.URL, ctype,
 	doc.SheetOK = func(n *dom.Node, at *url.URL, src string) bool { return sheetIntact(n, u, at, src) }
 	l.parseInline(doc)
 	l.prefetch(doc, d.base, z.env(w, h, dark))
+	feed.asks(l, d, z.env(w, h, dark))
 	d.styler, d.sheets = z.newStyler(d, w, h, dark, l.get), l
 	d.fonts = newFontSet(&d.needs, d.styler.FontFaces, z.env(w, h, dark))
 	return d, nil
@@ -1224,7 +1238,7 @@ func (z *Zero) laidOut(d *zeroDoc, v laidFor) {
 func (z *Zero) placeScroll(d *zeroDoc, h float32) {
 	switch {
 	case z.restoreSet:
-		if z.page.Height-h >= z.restoreY || !d.partial {
+		if z.page.Height-h >= z.restoreY || !d.partial && !d.coming.Load() {
 			z.scrollY, z.restoreSet = z.restoreY, false
 		}
 		z.pending = ""
@@ -1235,7 +1249,7 @@ func (z *Zero) placeScroll(d *zeroDoc, h float32) {
 				z.pending = ""
 			}
 		}
-		if !d.partial {
+		if !d.partial && !d.coming.Load() {
 			z.pending = ""
 		}
 	}
@@ -1333,7 +1347,10 @@ func (z *Zero) paint(p *zp.Painter) {
 	z.painting = false
 	z.paintCaret(p)
 	z.tl.span("paint", "", pt)
-	z.mark("first paint")
+	if z.tl != nil && z.host == nil && z.cur != z.seenDoc && z.showsSomething() {
+		z.seenDoc = z.cur
+		z.mark("first paint") // (of something to see)
+	}
 	if z.form != nil && z.form.moved(z.page.Placed) {
 		z.form.gen++
 	}

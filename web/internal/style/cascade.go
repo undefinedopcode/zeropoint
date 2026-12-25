@@ -1161,7 +1161,6 @@ func (st *Styler) walk(n *dom.Node, parent *Style, parentEl *Computed, force boo
 		}
 		n.Style = c
 		n.MarkBox()
-		n.Restyled(changed || force)
 		old = c
 	}
 	n.Dirty &^= dom.StyleDirty

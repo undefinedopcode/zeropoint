@@ -587,11 +587,6 @@ func (st *Styler) SetState(n *dom.Node, s dom.State, on bool) {
 
 // StateChanged marks what n's state s having changed can restyle.
 func (st *Styler) StateChanged(n *dom.Node, s dom.State) {
-	st.stateChanged(n, s)
-	n.Redo(func(dom.Invalidator) { st.stateChanged(n, s) })
-}
-
-func (st *Styler) stateChanged(n *dom.Node, s dom.State) {
 	for _, d := range st.index().states[s] {
 		if !d.cp.MayMatch(n) {
 			continue

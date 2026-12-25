@@ -147,25 +147,29 @@ func (z *Zero) docMeta(d *zeroDoc) {
 	if d.dom == nil || d.dom.Root == nil {
 		return
 	}
-	nf := z.netFetcher()
 	d.dom.Root.Walk(func(n *dom.Node) bool {
-		if n.Type != dom.ElementNode || !n.Is(atom.Meta) || n.Namespace != "" {
-			return true
-		}
-		if strings.EqualFold(n.Attr("name"), "referrer") {
-			if p := parseReferrerPolicy([]string{n.Attr("content")}); p != "" {
-				z.setPolicy(p)
-			}
-		}
-		if nf == nil || z.host != nil || d.url == nil || !trustworthy(d.url) {
-			return true
-		}
-		switch strings.ToLower(n.Attr("http-equiv")) {
-		case "accept-ch":
-			nf.hints.update(origin(d.url), hintTokens([]string{n.Attr("content")}), true, nil)
-		case "delegate-ch":
-			nf.hints.update(origin(d.url), nil, true, parseDelegateCH(n.Attr("content")))
+		if n.Type == dom.ElementNode && n.Is(atom.Meta) && n.Namespace == "" {
+			z.metaMet(d, n)
 		}
 		return true
 	})
+}
+
+// metaMet takes in what <meta> n says of what d asks for.
+func (z *Zero) metaMet(d *zeroDoc, n *dom.Node) {
+	nf := z.netFetcher()
+	if strings.EqualFold(n.Attr("name"), "referrer") {
+		if p := parseReferrerPolicy([]string{n.Attr("content")}); p != "" {
+			z.setPolicy(p)
+		}
+	}
+	if nf == nil || z.host != nil || d.url == nil || !trustworthy(d.url) {
+		return
+	}
+	switch strings.ToLower(n.Attr("http-equiv")) {
+	case "accept-ch":
+		nf.hints.update(origin(d.url), hintTokens([]string{n.Attr("content")}), true, nil)
+	case "delegate-ch":
+		nf.hints.update(origin(d.url), nil, true, parseDelegateCH(n.Attr("content")))
+	}
 }

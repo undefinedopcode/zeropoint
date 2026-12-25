@@ -10,6 +10,7 @@ import (
 	"time"
 
 	zp "github.com/undefinedopcode/zeropoint"
+	"github.com/undefinedopcode/zeropoint/web/internal/jxl"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/pics"
 	"github.com/undefinedopcode/zeropoint/web/internal/svg"
@@ -230,6 +231,7 @@ func (z *Zero) fetchImage(s string, im *zeroImage, ref *url.URL) {
 		return
 	}
 	var data []byte
+	var again func() []byte // the image, not as JPEG XL
 	ctype := ""
 	if u.Scheme == "data" {
 		data, err = dataURL(s)
@@ -247,6 +249,7 @@ func (z *Zero) fetchImage(s string, im *zeroImage, ref *url.URL) {
 			by = "img"
 		}
 		z.mu.Unlock()
+		noJXL := false
 		ask := func() (cors bool) {
 			q := &Request{URL: u, Referrer: ref, Dest: "image", by: by}
 			z.mu.Lock()
@@ -255,8 +258,29 @@ func (z *Zero) fetchImage(s string, im *zeroImage, ref *url.URL) {
 			if cors && ref != nil {
 				q.Mode, q.Anonymous, q.Header = "cors", !cred, http.Header{"Origin": {origin(ref)}}
 			}
+			if noJXL {
+				if q.Header == nil {
+					q.Header = http.Header{}
+				}
+				q.Header.Set("Accept", strings.Replace(acceptFor("image"), "image/jxl,", "", 1))
+				q.CacheMode = "reload"
+				r, err = z.fetch.Fetch(ctx, q)
+				return cors
+			}
 			r, err = fetchVia(ctx, z.fetch, q)
 			return cors
+		}
+		again = func() []byte {
+			noJXL = true
+			if ask(); err != nil {
+				return nil
+			}
+			defer r.Body.Close()
+			b, err := io.ReadAll(io.LimitReader(r.Body, 32<<20))
+			if err != nil {
+				return nil
+			}
+			return b
 		}
 		if !ask() && err != nil {
 			z.mu.Lock()
@@ -302,6 +326,13 @@ func (z *Zero) fetchImage(s string, im *zeroImage, ref *url.URL) {
 		return
 	}
 	img, _, err := decodeImage(data)
+	if err != nil && jxl.Is(data) && again != nil {
+		// (one of the kinds of JPEG XL we can't read yet: a server that
+		// sends what's asked for may have it as something else)
+		if data = again(); data != nil {
+			img, _, err = decodeImage(data)
+		}
+	}
 	if err != nil {
 		finish(nil)
 		return
