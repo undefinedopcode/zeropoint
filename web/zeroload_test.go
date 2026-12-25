@@ -72,7 +72,7 @@ func TestZeroProgressiveNavigatedOnce(t *testing.T) {
 	})})
 	z.Load("https://e.com/slow")
 	fmt.Fprintf(pw, "<p>%s</p>", strings.Repeat("first part ", 100))
-	eventually(t, "the first part shown", func() bool { d := z.docNow(); return d != nil && d.partial })
+	eventually(t, "the first part shown", func() bool { d := z.docNow(); return d != nil })
 	for range 5 {
 		z.relayout()
 	}

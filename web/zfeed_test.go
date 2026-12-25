@@ -3,8 +3,12 @@ package web
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
 	"strconv"
+	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -121,4 +125,125 @@ func (h *heldModule) Fetch(ctx context.Context, r *Request) (*Response, error) {
 		}
 	}
 	return h.site.Fetch(ctx, r)
+}
+
+// pipedSite sends a page in parts, each when it's let.
+type pipedSite struct {
+	*site
+	page *io.PipeReader
+}
+
+func (s *pipedSite) Fetch(ctx context.Context, r *Request) (*Response, error) {
+	if r.URL.Path == "/" {
+		body := struct {
+			io.Reader
+			io.Closer
+		}{s.page, s.page}
+		context.AfterFunc(ctx, func() { s.page.CloseWithError(ctx.Err()) })
+		return &Response{URL: r.URL, Status: 200, ContentType: "text/html", Charset: "utf-8", Header: http.Header{}, Body: body}, nil
+	}
+	return s.site.Fetch(ctx, r)
+}
+
+func pipedPage(t *testing.T, pages map[string]string) (*Zero, *io.PipeWriter) {
+	pr, pw := io.Pipe()
+	z := NewZero(ZeroOptions{Fetcher: &pipedSite{&site{pages: pages}, pr}, Scripts: true})
+	t.Cleanup(z.Close)
+	z.Load("https://v.test/")
+	return z, pw
+}
+
+// turnTill has the page go on till js is true.
+func turnTill(t *testing.T, z *Zero, js string) {
+	t.Helper()
+	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		z.Settle(testText, 800, 600, 10*time.Millisecond)
+		if z.scriptsOn() != nil && eval(t, z, js) == "true" {
+			return
+		}
+	}
+	t.Fatalf("never: %s", js)
+}
+
+// A page's scripts run while the rest of it is on its way.
+func TestScriptsWhileComing(t *testing.T) {
+	z, pw := pipedPage(t, map[string]string{"https://v.test/a.js": "log.push('a')"})
+	io.WriteString(pw, `<!doctype html><title>T</title><script>var log = ['first ' + document.readyState];
+addEventListener('DOMContentLoaded', function () { log.push('dcl') }); addEventListener('load', function () { log.push('load') })</script><p id=p>One</p> `)
+	turnTill(t, z, `log.length == 1 && !!document.getElementById('p')`)
+	if s := zupdate(z); !s.Loading || s.Title != "T" {
+		t.Errorf("while it comes: %+v", s)
+	}
+	io.WriteString(pw, `<script src=/a.js></script><script>log.push(document.querySelectorAll('p').length)</script><p>`)
+	turnTill(t, z, `log.length == 3`)
+	if got := eval(t, z, `document.readyState + performance.getEntriesByType('navigation')[0].responseEnd`); got != "loading0" {
+		t.Errorf("still coming: %s", got)
+	}
+	io.WriteString(pw, `Two<script>log.push('last')</script>`)
+	pw.Close()
+	turnTill(t, z, `document.readyState == 'complete' && log.length == 6`)
+	if got := eval(t, z, `log.join() + ' ' + (performance.getEntriesByType('navigation')[0].responseEnd > 0)`); got != "first loading,a,1,last,dcl,load true" {
+		t.Errorf("ran %s", got)
+	}
+	if s := zupdate(z); s.Loading {
+		t.Error("still loading")
+	}
+}
+
+// Stopped, a page ends as far as it's come; one it's leaving for doesn't
+// stop it till it's there.
+func TestStopWhileComing(t *testing.T) {
+	z, pw := pipedPage(t, map[string]string{"https://v.test/next": "<!doctype html><title>Next</title><p>next"})
+	io.WriteString(pw, `<!doctype html><script>var n = 0; addEventListener('hashchange', function () { n++ })</script><p id=p>One</p> `)
+	turnTill(t, z, `!!document.getElementById('p')`)
+	eval(t, z, `location.hash = 'x'`)
+	turnTill(t, z, `n == 1`) // (the same page, though it's coming)
+	z.Stop()
+	turnTill(t, z, `document.readyState == 'complete' && !!document.getElementById('p')`)
+	if _, err := io.WriteString(pw, "more"); err == nil {
+		t.Error("it's still being read")
+	}
+}
+
+// A page that breaks off goes on from where it was.
+func TestBrokenOffWhileComing(t *testing.T) {
+	const page = `<!doctype html><script>var n = 0</script><p id=a>One</p><script>n++</script> <p id=b>Two</p><script>n++</script>`
+	defer func(d time.Duration) { retryWait = d }(retryWait)
+	retryWait = 50 * time.Millisecond
+	tries := 0
+	z := NewZero(ZeroOptions{Scripts: true, Fetcher: FetcherFunc(func(ctx context.Context, r *Request) (*Response, error) {
+		var body io.Reader = strings.NewReader(page)
+		if tries++; tries == 1 {
+			body = io.MultiReader(strings.NewReader(page[:75]), iotest.ErrReader(io.ErrUnexpectedEOF))
+		}
+		return &Response{URL: r.URL, Status: 200, ContentType: "text/html", Charset: "utf-8", Header: http.Header{}, Body: io.NopCloser(body)}, nil
+	})})
+	t.Cleanup(z.Close)
+	z.Load("https://v.test/")
+	turnTill(t, z, `document.readyState == 'complete'`)
+	if got := eval(t, z, `n + ' ' + document.querySelectorAll('p').length + document.scripts.length`); got != "2 23" || tries != 2 {
+		t.Errorf("made %s in %d tries", got, tries)
+	}
+}
+
+// An empty hash is the page's own: it isn't loaded again for it.
+func TestEmptyHash(t *testing.T) {
+	s := &site{pages: map[string]string{"https://v.test/": `<!doctype html><script>var log = [];
+onhashchange = function () { log.push(location.href) }; location.hash = ''; log.push(location.href)</script><p>x`}}
+	z := scripted(t, s, "https://v.test/")
+	eval(t, z, `location.hash = 'a'`)
+	turnTill(t, z, `log.length == 2`)
+	eval(t, z, `location.hash = ''`)
+	turnTill(t, z, `log.length == 3`)
+	// (Chrome's last ends in #, which our addresses don't keep)
+	if got := eval(t, z, `log.join()`); got != "https://v.test/,https://v.test/#a,https://v.test/" {
+		t.Errorf("went %s", got)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, r := range s.asked[1:] {
+		if r.URL.Path == "/" {
+			t.Error("the page was loaded again")
+		}
+	}
 }

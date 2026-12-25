@@ -405,6 +405,8 @@ type zeroDoc struct {
 	// page's thread; coming says there is some.
 	feed   *docFeed
 	coming atomic.Bool
+	// body is what it's being read from (nil: it was all there).
+	body *pageBody
 	// timing is when its navigation's parts happened (nil: not fetched,
 	// as a page given as text).
 	timing *navTiming
@@ -490,7 +492,7 @@ func (z *Zero) goNav(delta int, user, quiet bool) {
 	z.mu.Lock()
 	if to := z.hist.Peek(delta); to != nil && !quiet {
 		ev := navEv{kind: "traverse", url: to.URL, user: user, key: to.Key, id: to.ID,
-			sameDoc: z.doc != nil && z.doc.histDoc == to.Doc && !z.loading}
+			sameDoc: z.doc != nil && z.doc.histDoc == to.Doc && z.settledIn()}
 		z.mu.Unlock()
 		if z.navFire(ev) == "cancel" && ev.sameDoc {
 			return
@@ -509,7 +511,7 @@ func (z *Zero) goNav(delta int, user, quiet bool) {
 	to, y, doc := e.URL, e.ScrollY, e.Doc
 	state, stateOf := e.State, e.StateOf
 	z.effects = append(z.effects, zp.WebNavigated{URL: to})
-	same := z.doc != nil && z.doc.histDoc == doc && !z.loading
+	same := z.doc != nil && z.doc.histDoc == doc && z.settledIn()
 	z.mu.Unlock()
 	u, err := url.Parse(to)
 	if err != nil {
@@ -523,6 +525,21 @@ func (z *Zero) goNav(delta int, user, quiet bool) {
 		return
 	}
 	z.navigate(u, "", false, navOpts{restore: y, restoreSet: true, user: user})
+}
+
+// settledIn says whether the document there is is the last navigation's,
+// if it's still coming too (z.mu held).
+func (z *Zero) settledIn() bool {
+	return !z.loading || z.doc != nil && z.doc.body != nil && z.doc.nav == z.gen
+}
+
+// setDoc makes d the document (z.mu held): the rest of the one before it
+// isn't waited for.
+func (z *Zero) setDoc(d *zeroDoc) {
+	if old := z.doc; old != nil && old != d && old.body != nil {
+		old.body.cancel()
+	}
+	z.doc = d
 }
 
 func (z *Zero) loadingNow() bool {
@@ -563,6 +580,9 @@ func (z *Zero) Stop() {
 	if z.cancel != nil {
 		z.cancel()
 		z.cancel = nil
+	}
+	if z.doc != nil && z.doc.body != nil {
+		z.doc.body.cancel() // (it ends as far as it's come)
 	}
 	z.loading = false
 	z.notify()
@@ -612,7 +632,7 @@ func (z *Zero) showFailure(u *url.URL, what string, err error) {
 	d, _ := z.parse(context.Background(), strings.NewReader(src), u, "text/html", "", w, h, dark)
 	z.mu.Lock()
 	defer z.mu.Unlock()
-	z.doc = d
+	z.setDoc(d)
 	z.pdfsDone()
 	if e, ok := z.hist.Current(); ok {
 		d.histDoc = e.Doc
@@ -718,6 +738,11 @@ func (z *Zero) parseWith(ctx context.Context, body io.Reader, u *url.URL, ctype,
 	if l.srcdoc {
 		doc.Quirks = false
 	}
+	return z.newDoc(doc, feed, u, w, h, dark, l), nil
+}
+
+// newDoc is the document doc, what's to come in its feed (nil: nothing).
+func (z *Zero) newDoc(doc *dom.Document, feed *docFeed, u *url.URL, w, h float32, dark bool, l *sheetLoader) *zeroDoc {
 	d := &zeroDoc{url: u, dom: doc, feed: feed}
 	d.coming.Store(feed != nil)
 	d.base = style.DocumentBase(doc, u)
@@ -733,7 +758,7 @@ func (z *Zero) parseWith(ctx context.Context, body io.Reader, u *url.URL, ctype,
 	feed.asks(l, d, z.env(w, h, dark))
 	d.styler, d.sheets = z.newStyler(d, w, h, dark, l.get), l
 	d.fonts = newFontSet(&d.needs, d.styler.FontFaces, z.env(w, h, dark))
-	return d, nil
+	return d
 }
 
 // metaRE finds a <meta> declaring a charset, as far as the prescan for
@@ -1559,7 +1584,7 @@ func (z *Zero) followNav(link string, newWindow, quiet bool) {
 	}
 	z.mu.Lock()
 	if e, ok := z.hist.Current(); ok && !newWindow {
-		if cur, _ := url.Parse(e.URL); cur != nil && sameDoc(cur, u) && u.Fragment != "" {
+		if cur, _ := url.Parse(e.URL); cur != nil && sameDoc(cur, u) && strings.Contains(link, "#") {
 			e.ScrollY = z.scrollY
 			old := e.URL
 			z.hist.PushSame(link)
@@ -1605,6 +1630,10 @@ func (z *Zero) followNav(link string, newWindow, quiet bool) {
 // scrollToID scrolls to the element with an id (or name).
 func (z *Zero) scrollToID(id string) {
 	if z.cur == nil || z.page == nil {
+		return
+	}
+	if id == "" {
+		z.scrollTo(0) // (the top of the document)
 		return
 	}
 	n := z.cur.dom.ByID(id)

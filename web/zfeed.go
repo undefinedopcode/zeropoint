@@ -3,6 +3,7 @@ package web
 import (
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/net/html/atom"
@@ -22,7 +23,76 @@ import (
 // docFeed is what's still to go in a document.
 type docFeed struct {
 	build *dom.Builder
+
+	mu    sync.Mutex
 	rest  []*dom.Parsed
+	ended bool   // no more comes
+	wake  func() // the page's thread waits for more: tells it (nil: it doesn't)
+
+	// How far scriptsAhead has looked: at the first looked of rest.
+	looked int
+	aheadState
+}
+
+// aheadState is what a look at what's to come goes by.
+type aheadState struct {
+	stop  bool               // what's further on isn't to be asked for yet
+	inert map[*dom.Node]bool // templates, and what's in them
+}
+
+// push adds p to what's to go in.
+func (f *docFeed) push(p *dom.Parsed) {
+	f.mu.Lock()
+	f.rest = append(f.rest, p)
+	wake := f.wake
+	f.wake = nil
+	f.mu.Unlock()
+	if wake != nil {
+		wake()
+	}
+}
+
+// end says that was all.
+func (f *docFeed) end() {
+	f.mu.Lock()
+	f.ended = true
+	wake := f.wake
+	f.wake = nil
+	f.mu.Unlock()
+	if wake != nil {
+		wake()
+	}
+}
+
+// next takes the next part. Without one, wait says there will be, and
+// wake's run once when there is (or it ends).
+func (f *docFeed) next(wake func()) (p *dom.Parsed, wait bool) {
+	if f == nil {
+		return nil, false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.rest) == 0 {
+		if !f.ended {
+			f.wake = wake
+		}
+		return nil, !f.ended
+	}
+	p = f.rest[0]
+	f.rest[0] = nil
+	f.rest = f.rest[1:]
+	f.looked = max(f.looked-1, 0)
+	return p, false
+}
+
+// parts is what's to go in, so far.
+func (f *docFeed) parts() []*dom.Parsed {
+	if f == nil {
+		return nil
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.rest[:len(f.rest):len(f.rest)]
 }
 
 // holdsParser says whether script n is one the parser waits for.
@@ -47,6 +117,7 @@ func parseFeed(parse func(emit func(*dom.Parsed)) error) (*dom.Document, *docFee
 	if err != nil {
 		return nil, nil, err
 	}
+	f.ended = true
 	if len(f.rest) == 0 {
 		f = nil
 	}
@@ -59,23 +130,21 @@ func scriptableURL(u *url.URL) bool {
 		u.Scheme == "file" || u.Scheme == "data" || u.Scheme == "about" && u.Opaque == "blank")
 }
 
-// ahead gives f the elements to come, for what can be asked for before
-// the parser's there: as far as one that changes what may be, or where
-// from (a policy, a <base>).
-func (fd *docFeed) ahead(f func(p *dom.Parsed, n *dom.Node)) {
-	if fd == nil {
-		return
+// ahead gives f the elements to come in parts, for what can be asked for
+// before the parser's there: as far as one that changes what may be, or
+// where from (a policy, a <base>).
+func (st *aheadState) ahead(parts []*dom.Parsed, f func(p *dom.Parsed, n *dom.Node)) {
+	if st.inert == nil {
+		st.inert = map[*dom.Node]bool{}
 	}
-	stop := false
-	inert := map[*dom.Node]bool{} // templates, and what's in them
-	for _, p := range fd.rest {
+	for _, p := range parts {
 		p.Elements(func(n, parent *dom.Node) {
-			if isTemplate(parent) || inert[parent] || parent.Doc() != nil && parent.Doc().IsInert() {
-				inert[n] = true
+			if isTemplate(parent) || st.inert[parent] || parent.Doc() != nil && parent.Doc().IsInert() {
+				st.inert[n] = true
 				return
 			}
-			stop = stop || n.Is(atom.Base) || n.Is(atom.Meta) && strings.EqualFold(strings.TrimSpace(n.Attr("http-equiv")), "content-security-policy")
-			if !stop {
+			st.stop = st.stop || n.Is(atom.Base) || n.Is(atom.Meta) && strings.EqualFold(strings.TrimSpace(n.Attr("http-equiv")), "content-security-policy")
+			if !st.stop {
 				f(p, n)
 			}
 		})
@@ -94,7 +163,7 @@ func (fd *docFeed) titleAhead() string {
 		return ""
 	}
 	t, found := "", false
-	for _, p := range fd.rest {
+	for _, p := range fd.parts() {
 		p.Elements(func(n, _ *dom.Node) {
 			if n.Is(atom.Title) && n.Namespace == "" && !found {
 				t, found = strings.Join(dom.ASCIIFields(p.TextIn(n)), " "), true
@@ -110,7 +179,7 @@ func (fd *docFeed) asks(l *sheetLoader, d *zeroDoc, env css.Env) {
 		return
 	}
 	inline := map[string]*sheetFetch{}
-	fd.ahead(func(p *dom.Parsed, n *dom.Node) {
+	new(aheadState).ahead(fd.parts(), func(p *dom.Parsed, n *dom.Node) {
 		switch {
 		case n.Tag == "style":
 			if src := p.TextIn(n); len(src) >= longInline && inline[src] == nil {
@@ -144,9 +213,16 @@ func (fd *docFeed) asks(l *sheetLoader, d *zeroDoc, env css.Env) {
 }
 
 // scriptsAhead begins getting the scripts to come that hold the parser up,
-// or run when they're here.
+// or run when they're here: of what's come since it last did.
 func (e *scriptEnv) scriptsAhead() {
-	e.d.feed.ahead(func(p *dom.Parsed, n *dom.Node) {
+	f := e.d.feed
+	parts := f.parts()
+	if f == nil || f.looked >= len(parts) {
+		return
+	}
+	from := f.looked
+	f.looked = len(parts)
+	f.ahead(parts[from:], func(p *dom.Parsed, n *dom.Node) {
 		if n.Is(atom.Link) {
 			if rel := hintOf(strings.Fields(strings.ToLower(n.Attr("rel")))); rel != "" {
 				e.linkHint(n, rel, true) // (before the scripts that may be what it's for)
@@ -188,12 +264,10 @@ func (e *scriptEnv) scriptsAhead() {
 	})
 }
 
-// parseOn has the parser go on, to the end of the next script.
-func (e *scriptEnv) parseOn() {
+// parseOn has the parser go on, with p: to the end of the next script, or
+// as far as the page has come.
+func (e *scriptEnv) parseOn(p *dom.Parsed) {
 	f := e.d.feed
-	p := f.rest[0]
-	f.rest[0] = nil
-	f.rest = f.rest[1:]
 	f.build.Live = true
 	f.build.Add(p)
 	for _, n := range f.build.Made {
@@ -201,8 +275,14 @@ func (e *scriptEnv) parseOn() {
 			e.met(n, true)
 		}
 	}
-	if n := p.Script; n != nil && n.Doc() == e.d.dom && n.Connected() {
-		e.met(n, true) // (at its end tag)
+	if n := p.Script; n != nil && n.Connected() {
+		if n.Doc() == e.d.dom {
+			e.met(n, true) // (at its end tag)
+		} else {
+			// (what it's in was moved to another document: it runs in
+			// neither, nor if it's moved back)
+			e.ran[n], n.Started = true, true
+		}
 	}
 	clear(f.build.Made)
 }

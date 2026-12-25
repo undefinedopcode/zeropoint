@@ -517,7 +517,13 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 			if gen != z.gen {
 				return false
 			}
-			z.doc = d
+			z.setDoc(d)
+			if d.body != nil {
+				d.partial = false
+				if !final {
+					z.cancel = nil // (the page is there: another's coming doesn't stop it, till that's there too)
+				}
+			}
 			z.ahead.Store(sheets.ahead)
 			z.pdfsDone()
 			if final {
@@ -548,6 +554,24 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 			}
 			z.notify()
 			return true
+		}
+		// arrived is the end of a page shown as it came.
+		arrived := func() {
+			z.mu.Lock()
+			defer z.mu.Unlock()
+			if gen != z.gen {
+				return
+			}
+			z.mark("page whole")
+			z.loading, z.prog = false, 1
+			z.effects = append(z.effects, zp.WebLoaded{URL: z.doc.url.String()})
+			if d := z.doc; !d.coming.Load() { // (else that's for when it's parsed: fed)
+				z.scheduleRefresh(d)
+				if z.iconsOn && z.host == nil {
+					go z.loadIcon(d, iconLinks(d))
+				}
+			}
+			z.notify()
 		}
 		fail := func(err error) {
 			z.mu.Lock()
@@ -592,14 +616,14 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 			z.docMeta(d)
 			final = d
 		} else {
-			d, err := z.fetchPage(ctx, u, o, sheets, w, h, dark, publish)
+			d, err := z.fetchPage(ctx, u, o, sheets, w, h, dark, publish, arrived)
 			if err != nil {
 				fail(err)
 				return
 			}
 			final = d
 		}
-		if !publish(final, true) {
+		if final.body == nil && !publish(final, true) {
 			return
 		}
 		// Sheets that came too late: style the page again with them.
@@ -615,7 +639,7 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 var traceLoads = os.Getenv("ZEROPOINT_WEB_TRACE") != ""
 
 func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *sheetLoader, w, h float32, dark bool,
-	publish func(*zeroDoc, bool) bool) (*zeroDoc, error) {
+	publish func(*zeroDoc, bool) bool, arrived func()) (*zeroDoc, error) {
 	dest := "document"
 	if z.host != nil {
 		dest = "iframe"
@@ -633,7 +657,8 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 		req.Header.Set("Cache-Control", "max-age=0")
 		req.CacheMode = "no-cache"
 	}
-	r, err := z.fetch.Fetch(ctx, req)
+	body := newPageBody(ctx)
+	r, err := z.fetch.Fetch(body.ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -707,8 +732,6 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 	if isPDF(r.ContentType) {
 		most = maxPDF
 	}
-	var mu sync.Mutex
-	var buf bytes.Buffer
 	done := make(chan error, 1)
 	go func() {
 		chunk := make([]byte, 32<<10)
@@ -720,38 +743,34 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 		}()
 		for {
 			n, err := cur.Read(chunk)
-			mu.Lock()
-			buf.Write(chunk[:n])
-			all := buf.Bytes() // (only this goroutine adds to it)
-			big := buf.Len() >= most
-			mu.Unlock()
+			all := body.add(chunk[:n]) // (only this goroutine adds to it)
+			big := len(all) >= most
 			if scan != nil && n > 0 {
 				scan.scan(all)
 			}
 			if big {
 				err = io.EOF
 			}
-			if err != nil && err != io.EOF && req.Body == nil && tries < fetchRetries && retryable(ctx, err) {
+			if err != nil && err != io.EOF && req.Body == nil && tries < fetchRetries && retryable(body.ctx, err) {
 				// Broken off (a network that drops connections): the
 				// page again, from the start, what's shown of it kept
 				// till it's in.
 				tries++
-				log.Printf("zeropoint: %s broke off after %d bytes (%v): again", r.URL, buf.Len(), err)
+				log.Printf("zeropoint: %s broke off after %d bytes (%v): again", r.URL, len(all), err)
 				select {
 				case <-time.After(wait):
-				case <-ctx.Done():
-					done <- ctx.Err()
+				case <-body.ctx.Done():
+					body.end(body.ctx.Err())
+					done <- body.ctx.Err()
 					return
 				}
 				wait *= 2
-				if again, err2 := z.fetch.Fetch(ctx, req); err2 == nil && again.Status == r.Status {
+				if again, err2 := z.fetch.Fetch(body.ctx, req); err2 == nil && again.Status == r.Status {
 					if cur != r.Body {
 						cur.Close()
 					}
 					cur = again.Body
-					mu.Lock()
-					buf.Reset()
-					mu.Unlock()
+					body.again()
 					continue
 				} else if err2 == nil {
 					again.Body.Close()
@@ -761,11 +780,33 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 				if err == io.EOF {
 					err = nil
 				}
+				body.end(err)
 				done <- err
 				return
 			}
 		}
 	}()
+	if html && z.streams(r.URL) {
+		sheets.live = true
+		var gone bool
+		d, ok, err := z.streamPage(body, r.URL, r.Charset, w, h, dark, sheets, func(d *zeroDoc) {
+			finish(d, nil)
+			gone = !publish(d, false)
+			if gone {
+				body.cancel()
+			}
+		}, func() {
+			z.mark(fmt.Sprintf("HTML in (%d KB)", len(body.all())>>10))
+			arrived()
+		})
+		if gone {
+			return nil, context.Canceled
+		}
+		if ok {
+			return d, err
+		}
+		sheets.live = false
+	}
 	early := time.NewTimer(earlyShow)
 	defer early.Stop()
 	for {
@@ -774,20 +815,18 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 			if err != nil {
 				return nil, err
 			}
-			tm.responseEnd, tm.size = time.Now(), buf.Len()
-			z.mark(fmt.Sprintf("HTML in (%d KB)", buf.Len()>>10))
+			tm.responseEnd, tm.size = time.Now(), len(body.all())
+			z.mark(fmt.Sprintf("HTML in (%d KB)", len(body.all())>>10))
 			if isPDF(r.ContentType) {
-				return finish(z.showPDF(ctx, r.URL, &givenPDF{data: buf.Bytes()}, w, h, dark, sheets, func(d *zeroDoc) bool {
+				return finish(z.showPDF(ctx, r.URL, &givenPDF{data: body.all()}, w, h, dark, sheets, func(d *zeroDoc) bool {
 					finish(d, nil)
 					return publish(d, false)
 				}))
 			}
 			sheets.live = true
-			return finish(z.parseWith(ctx, bytes.NewReader(buf.Bytes()), r.URL, r.ContentType, r.Charset, w, h, dark, sheets))
+			return finish(z.parseWith(ctx, bytes.NewReader(body.all()), r.URL, r.ContentType, r.Charset, w, h, dark, sheets))
 		case <-early.C:
-			mu.Lock()
-			part := bytes.Clone(buf.Bytes())
-			mu.Unlock()
+			part := body.all()
 			if !html || len(part) < 512 {
 				early.Reset(earlyShow)
 				continue

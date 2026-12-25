@@ -1840,8 +1840,11 @@ func (e *scriptEnv) setupLocation(g *js.Object) {
 					return js.Undefined
 				}
 				href, ok := setURLPartOf(cur().String(), part, v)
-				if !ok {
-					return js.Undefined
+				if !ok || part == "hash" && urlPart(parseOr(href, cur()), part) == urlPart(cur(), part) {
+					return js.Undefined // (nor for the hash it has)
+				}
+				if part == "hash" && !strings.Contains(href, "#") {
+					href += "#" // (an empty fragment, not none: that'd be the page again)
 				}
 				e.navigate(href, false)
 				return js.Undefined
@@ -2491,4 +2494,12 @@ func (e *scriptEnv) eventKind(name string) string {
 		}
 	}
 	return ""
+}
+
+// parseOr is s as a URL, or u if it isn't one.
+func parseOr(s string, u *url.URL) *url.URL {
+	if p, err := url.Parse(s); err == nil {
+		return p
+	}
+	return u
 }

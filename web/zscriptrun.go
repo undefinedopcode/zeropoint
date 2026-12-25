@@ -72,12 +72,17 @@ func (e *scriptEnv) runScripts() {
 	start := time.Now()
 	for {
 		if len(e.scripts) == 0 {
-			if f := e.d.feed; f != nil && len(f.rest) > 0 {
-				if time.Since(start) > scriptSlice {
-					e.post(e.runScripts)
-					return
-				}
-				e.parseOn()
+			e.scriptsAhead()
+			if time.Since(start) > scriptSlice && e.d.feed != nil {
+				e.post(e.runScripts)
+				return
+			}
+			p, wait := e.d.feed.next(func() { e.post(e.runScripts) })
+			if wait {
+				return // (till more of the page comes)
+			}
+			if p != nil {
+				e.parseOn(p)
 				continue
 			}
 			e.parsed()
@@ -148,6 +153,9 @@ func (e *scriptEnv) parsed() {
 	}
 	e.parsing = false
 	e.mods.mapMet(true)
+	if b := e.d.body; b != nil {
+		b.arrived(e.d.timing)
+	}
 	e.fed()
 	e.imgStart(e.d.dom.Root)
 	e.mediaParsed()

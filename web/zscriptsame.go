@@ -223,7 +223,7 @@ func (z *Zero) blankNow(base string) {
 		return
 	}
 	z.mu.Lock()
-	z.doc = d
+	z.setDoc(d)
 	d.initial = !z.hadPage
 	z.loading = false
 	z.hist.Push("about:blank") // (its URL; its origin and base URL are base's)
