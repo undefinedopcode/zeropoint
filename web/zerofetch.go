@@ -19,6 +19,11 @@ type frameFetcher struct {
 }
 
 func (ff *frameFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
+	if ff.z.blocker != nil {
+		if resp, err, ok := ff.z.blocking(r); ok {
+			return resp, err
+		}
+	}
 	if r.rec == nil { // (not a worker's)
 		if resp, err, ok := ff.z.usePreload(ctx, r); ok {
 			return resp, err
@@ -88,6 +93,9 @@ func (z *Zero) baseFetcher() Fetcher {
 	}
 	if ff, ok := f.(*frameFetcher); ok {
 		return ff.f
+	}
+	if bf, ok := f.(*blockedFetcher); ok {
+		return bf.f
 	}
 	return f
 }

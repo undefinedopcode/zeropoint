@@ -592,6 +592,10 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 				z.notify()
 				return
 			}
+			if z.host != nil && errors.Is(err, errBlocked) {
+				z.frameBlocked(u)
+				return
+			}
 			z.failed(u, err)
 		}
 		var final *zeroDoc
@@ -664,6 +668,7 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 	}
 	defer func() { r.Body.Close() }() // (the body then: a download takes it)
 	z.swCommit(r.URL, r.fromSW)
+	z.blockFor(r.URL)
 	tm := o.timing
 	if tm == nil {
 		tm = &navTiming{}

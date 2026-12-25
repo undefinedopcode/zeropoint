@@ -68,6 +68,7 @@ func (z *Zero) newStyler(d *zeroDoc, w, h float32, dark bool, get style.Fetch) *
 	if z.scripts {
 		st.AddSheet(noscriptOnce(), style.UA, nil, "")
 	}
+	z.hideIn(d, st)
 	if ps := z.stylePolicies(d); governsStyle(ps) {
 		st.ImportOK = func(u string) bool { return d.importOK(ps, u) }
 	}

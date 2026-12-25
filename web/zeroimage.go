@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"image"
 	"io"
 	"net/http"
@@ -282,7 +283,11 @@ func (z *Zero) fetchImage(s string, im *zeroImage, ref *url.URL) {
 			}
 			return b
 		}
-		if !ask() && err != nil {
+		if ask() || err == nil || errors.Is(err, errBlocked) {
+			if errors.Is(err, errBlocked) {
+				z.imageBlocked(s)
+			}
+		} else {
 			z.mu.Lock()
 			_, let := z.corsImages[s] // (since it was asked for)
 			z.mu.Unlock()

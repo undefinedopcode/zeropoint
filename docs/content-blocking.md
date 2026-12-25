@@ -1,7 +1,10 @@
 # Blocking ads and trackers
 
-Status: proposed (2026-12-26). Nothing is built; the numbers are from a
-throwaway hostname blocker compiled over `web/zerofetch.go`.
+Status: built (2026-12-26): the matcher and the lists' keeper in
+`web/block`, the engine's part in `web/zblock.go`, hiding in
+`web/internal/style/hider.go`. What follows is the design; "As built", at
+the end, says where it came out differently. The numbers under "What it
+would gain" are from a throwaway hostname blocker, before any of it.
 
 ## Recommendation
 
@@ -155,3 +158,48 @@ Blocker.
 [abr]: https://github.com/brave/adblock-rust
 [lb]: https://ladybird.org/newsletter/2026-05-31/
 [ff]: https://itsfoss.com/news/firefox-ships-brave-adblock-engine.md
+
+## As built
+
+- **Hiding isn't one style sheet.** Class and ID rules (most of them) are
+  looked up in sets, and rules for links' addresses (`a[href*="…"]`, 250 or
+  so, each of which would be tried on every link) by a word of what they
+  look for. Only what's left is a `User` origin sheet. Offline, a full
+  restyle of two saved pages cost about 1 ms more with everything as rules
+  but the classes and IDs.
+- **A change of class, ID or href** restyles the element only if it changes
+  whether it's hidden.
+- **Blocked images and frames** aren't shown at all (as if `display: none`).
+- **Service workers** have their requests checked too, as from the page
+  that registered them, but these aren't in the page's count.
+- **No compiled cache**: both lists (142,000 rules) are read in 32 ms. A
+  page that loads as the browser starts waits for that, never for the
+  network.
+- **A list that comes back wrong** (a hotel's sign-in page, one cut to
+  less than half) is refused, and the one there was is kept.
+- **Not done**: procedural rules (`:has-text()` and the like), scriptlets,
+  `$csp`, `$removeparam`, WebRTC. PJ has no setting for it yet. Verdicts
+  haven't been compared with another blocker's.
+
+Live pages, medians of 2 runs each on a machine in use, so only large
+differences mean anything (12 s at most; `-` never got there):
+
+| Page | | MB | CPU | Load event |
+|---|---|---|---|---|
+| theguardian.com | off | 10.2 | 7.7 s | 1.7 s |
+| | trackers | 8.1 | 10.5 s | 1.7 s |
+| | both | 5.7 | 4.3 s | 2.1 s |
+| nytimes.com | off | 20.7 | 8.1 s | 5.4 s |
+| | trackers | 20.2 | 11.0 s | 4.1 s |
+| | both | 18.9 | 11.3 s | 3.9 s |
+| cnn.com | off | 20.7 | 9.7 s | - |
+| | trackers | 26.4 | 13.3 s | - |
+| | both | 26.5 | 13.1 s | 5.2 s (1 of 2) |
+
+These were before links were looked up. First paint after it, 5 or 6 loads
+each, from the response: the Guardian 641 ms off, 559 ms with both;
+nytimes 443 ms and 485 ms. That's no difference either way.
+
+So "trackers" alone has yet to show a gain, and nytimes and CNN did more
+work, not less, in the time watched. Choosing a default still needs a
+quiet machine and more runs.

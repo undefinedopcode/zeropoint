@@ -182,6 +182,9 @@ type Styler struct {
 	// (nil the first time) and after (for transitions and animations).
 	OnStyle func(n *dom.Node, old, new *Computed)
 
+	// Hider, if set, says what the user has hidden (ads).
+	Hider Hider
+
 	within *within
 	// withinFor is the rule count within was worked out for.
 	withinFor int
@@ -936,6 +939,9 @@ func (st *Styler) matched(n *dom.Node, pseudo string) []entry {
 		}
 	}
 	if pseudo == "" {
+		if st.Hider != nil && st.hidden(n, own != nil) {
+			out = append(out, entry{d: hideDecl(), origin: User, rank: st.rank(User, true), ctx: 1, layer: st.layerRank(-1, true, false), hops: unscoped})
+		}
 		for _, d := range hints(n) {
 			for _, cd := range st.prepare([]css.Decl{d}) {
 				cd := cd

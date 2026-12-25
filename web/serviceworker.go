@@ -1737,7 +1737,7 @@ func swRegByID(id uint64) *swRegistration {
 // swBase is what a service worker e starts is made with.
 func (e *scriptEnv) swBase() *swBase {
 	key, _ := e.idbOrigin()
-	return &swBase{fetch: e.z.baseFetcher(), viewTS: e.z.viewed.ts, storageDir: e.z.storageDir, perms: e.z.perms, console: e.z, idbKey: key}
+	return &swBase{fetch: e.z.workerNet(), viewTS: e.z.viewed.ts, storageDir: e.z.storageDir, perms: e.z.perms, console: e.z, idbKey: key}
 }
 
 // swRegisterOp checks register()'s arguments and runs its job.

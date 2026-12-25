@@ -20,6 +20,7 @@ import (
 
 	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/web"
+	"github.com/undefinedopcode/zeropoint/web/block"
 )
 
 // engines makes each engine by name; files built with tags add more.
@@ -27,6 +28,17 @@ var engines = map[string]func() web.Engine{
 	"basic": func() web.Engine { return web.NewBasic(web.BasicOptions{}) },
 	"zero": func() web.Engine {
 		o := web.ZeroOptions{Dark: darkFlag, Scripts: jsFlag, Fetcher: &web.NetFetcher{Cookies: web.NewCookieJar("")}}
+		if blockLists != "" {
+			var lists []string
+			for _, f := range strings.Fields(blockLists) {
+				b, err := os.ReadFile(f)
+				if err != nil {
+					log.Fatal(err)
+				}
+				lists = append(lists, string(b))
+			}
+			o.Blocker = block.NewEngine(lists...)
+		}
 		if cacheDir != "" {
 			// Kept between runs, as a browser's profile is: responses
 			// (and the WebAssembly compiled from them), cookies and
@@ -57,15 +69,20 @@ var engines = map[string]func() web.Engine{
 		if darkFlag {
 			o.Theme = &zp.DarkTheme // as an app would: its colours for pages that set none
 		}
-		return web.NewZero(o)
+		z := web.NewZero(o)
+		if o.Blocker != nil {
+			atExit = append(atExit, func() { fmt.Printf("blocked: %d\n", z.Blocked()) })
+		}
+		return z
 	},
 }
 
 // darkFlag is -dark, jsFlag -js and cacheDir -cache, for engines that
-// take them when they're made; timeline is -timing's.
+// take them when they're made (blockLists -block); timeline is -timing's.
 var (
 	darkFlag, jsFlag bool
 	cacheDir         string
+	blockLists       string
 	httpCache        *web.HTTPCache // cacheDir's
 	timeline         *web.Timeline
 )
@@ -103,6 +120,7 @@ func main() {
 	selectAll := flag.Bool("select-all", false, "before capturing, select all the page's text (zero)")
 	layouts := flag.Int("layouts", 0, "before capturing, lay the page out this many times again and print how long that took (zero)")
 	evalJS := flag.String("eval", "", "before capturing, run this script in the page and print its value (zero, with -js)")
+	flag.StringVar(&blockLists, "block", "", "block what these filter lists (files, with spaces between) say (zero)")
 	flag.StringVar(&cacheDir, "cache", "", "keep responses (and WebAssembly compiled from them), cookies and storage in this directory between runs, as a browser profile does (zero; -timing still fetches afresh)")
 	timing := flag.Bool("timing", false, "fetch everything afresh (no cache) and print how the page loaded: its requests, and what the UI thread spent its time on (zero)")
 	flag.Parse()

@@ -30,6 +30,7 @@ import (
 	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/internal/canvasx"
 	"github.com/undefinedopcode/zeropoint/internal/text"
+	"github.com/undefinedopcode/zeropoint/web/block"
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
@@ -43,6 +44,7 @@ import (
 // tables) and painted, with the interaction the package doc describes.
 // It doesn't run scripts yet.
 type Zero struct {
+	blockerState
 	vt vtState // a view transition's frames (viewtransition.go)
 
 	// firingSubmit are the forms whose submit event is being fired;
@@ -345,6 +347,10 @@ type ZeroOptions struct {
 	// (to ask), and the app keeps d to show its progress. nil: no
 	// downloads (files the engine can't show are errors).
 	Download func(d *Download) (path string)
+	// Blocker decides what pages may ask for, and hides parts of them
+	// (ads and trackers: block.Lists); nil: nothing's blocked. What page
+	// the user goes to is never asked of it.
+	Blocker block.Blocker
 	// Icons fetches pages' icons (their favicons: Icon, and the
 	// WebIconChanged effect), as a browser's tabs show them.
 	Icons bool
@@ -361,7 +367,7 @@ func NewZero(o ZeroOptions) *Zero {
 	}
 	z := &Zero{dark: o.Dark, followFn: o.Follow, hist: NewHistory(), images: map[string]*zeroImage{},
 		scripts: o.Scripts, consoleFn: o.Console, storageDir: o.StorageDir, tl: o.Timeline, audioOut: o.Audio, autoplay: o.Autoplay,
-		capture: o.Capture, perms: o.Permissions, notifier: o.Notifier, gamepads: o.Gamepads, speech: o.Speech, recognizer: o.Recognizer, credStore: o.Credentials, credPrompt: o.CredentialPrompt, protoHandlers: o.ProtocolHandlers, rtcLoopback: o.RTCLoopbackOnly, downloadFn: o.Download, iconsOn: o.Icons}
+		capture: o.Capture, perms: o.Permissions, notifier: o.Notifier, gamepads: o.Gamepads, speech: o.Speech, recognizer: o.Recognizer, credStore: o.Credentials, credPrompt: o.CredentialPrompt, protoHandlers: o.ProtocolHandlers, rtcLoopback: o.RTCLoopbackOnly, downloadFn: o.Download, iconsOn: o.Icons, blockerState: blockerState{blocker: o.Blocker}}
 	z.fetch = &frameFetcher{f: f, z: z}
 	z.prefDark.Store(o.Dark)
 	if o.Autoplay {
@@ -379,6 +385,7 @@ var _ Engine = (*Zero)(nil)
 
 type zeroDoc struct {
 	pdf      *pdfText     // a PDF's, over its pages
+	hider    *pageHider   // what's hidden in it (nil: nothing, or it's not been asked)
 	sticky   bool         // the user has interacted with it (sticky activation)
 	initial  bool         // the blank a window or frame begins with
 	histDoc  int          // the document number of its session history entries
@@ -623,9 +630,13 @@ func (z *Zero) failed(u *url.URL, err error) { z.showFailure(u, "Can't load the 
 // showFailure shows a page saying what (in a few words) went wrong with
 // u, and err, in its place.
 func (z *Zero) showFailure(u *url.URL, what string, err error) {
-	src := fmt.Sprintf(`<!doctype html><title>%[1]s</title><body style="font-family:sans-serif;margin:3em">
+	z.showInstead(u, fmt.Sprintf(`<!doctype html><title>%[1]s</title><body style="font-family:sans-serif;margin:3em">
 <h1 style="font-size:1.4em">%[1]s</h1><p style="color:#555">%[2]s</p><p>%[3]s</p>`,
-		html.EscapeString(what), html.EscapeString(u.String()), html.EscapeString(err.Error()))
+		html.EscapeString(what), html.EscapeString(u.String()), html.EscapeString(err.Error())), err)
+}
+
+// showInstead shows the page src in the place of u, which failed with err.
+func (z *Zero) showInstead(u *url.URL, src string, err error) {
 	z.mu.Lock()
 	w, h, dark := z.w, z.h, z.dark // Resize can run meanwhile
 	z.mu.Unlock()
@@ -1017,6 +1028,9 @@ func (z *Zero) layoutIn(ts *text.System, w, h float32) {
 	if d == nil {
 		z.page = nil
 		return
+	}
+	if z.blocker != nil {
+		z.collapse(d)
 	}
 	v := laidFor{ts, w, h, imgGen}
 	if late {

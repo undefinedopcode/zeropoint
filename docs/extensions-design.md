@@ -2,6 +2,11 @@
 
 Status: proposed (2026-12-26). Nothing is built.
 
+**Decided (2026-12-26):** user scripts and WebExtensions are shelved.
+Blocking is in the engine (content-blocking.md), and what's wanted instead
+is small applets on zeroweb's home page, weather first. The rest of this
+is kept for reference.
+
 ## Recommendation
 
 Keep the engine whole and add three small ways to extend it, in this

@@ -175,6 +175,9 @@ func (e *scriptEnv) setupWindows(host *js.Object) {
 		if h := snd.z.host; h != nil && h.el.HasAttr("sandbox") && !hasToken(h.el.Attr("sandbox"), "allow-popups") {
 			return hv(nil)
 		}
+		if link != "" && snd.z.popupBlocked(link) {
+			return hv(nil)
+		}
 		return hv(snd.z.openPopup(link, c.Arg(1).String(), c.Arg(2).Truthy()))
 	})
 	// winCross(h): the window's there and of another origin than the

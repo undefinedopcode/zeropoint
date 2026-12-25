@@ -497,6 +497,9 @@ func (st *Styler) AttrChanged(n *dom.Node, name, old, value string) {
 			st.apply(n, d.r, d.subj, d.anchor, d.sib, d.child)
 		}
 	}
+	if st.Hider != nil && (name == "class" || name == "id" || name == "href") {
+		st.hiderAttr(n, name, old, value)
+	}
 	switch name {
 	case "class":
 		was := map[string]bool{}

@@ -91,6 +91,9 @@ type Request struct {
 	// "manual" does): a navigation's, at one a service worker's to hear
 	// of.
 	StopAt func(*url.URL) bool
+	// refuse, if set, is asked of each redirect: an error ends it there
+	// (one that's blocked).
+	refuse func(*url.URL) error
 	// integrity is what it's to be (an element's integrity): what was
 	// preloaded without being held to the same isn't used for it.
 	integrity string
@@ -512,6 +515,11 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 		cc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 			if r.Redirect == "manual" || r.Redirect == "error" || r.StopAt != nil && r.StopAt(req.URL) {
 				return http.ErrUseLastResponse
+			}
+			if r.refuse != nil {
+				if err := r.refuse(req.URL); err != nil {
+					return err
+				}
 			}
 			if err := check(req, via); err != nil {
 				return err
