@@ -80,6 +80,9 @@ type Page struct {
 	Unhit map[*dom.Node]string
 	// Clear: painting leaves what's under the page (no canvas colour).
 	Clear bool
+	// Host is the style of the element the page's frame is of, nil for
+	// a page that isn't in one: what's under it shows through (paintCanvas).
+	Host *style.Style
 	// Scroll are the scroll containers' offsets, by element: the
 	// engine's, kept across layouts.
 	Scroll map[*dom.Node][2]float32

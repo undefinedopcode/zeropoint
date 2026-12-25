@@ -1369,10 +1369,13 @@ func (z *Zero) paint(p *zp.Painter) {
 	z.tidyImages()
 	z.frameNow = time.Time{}
 	if z.page == nil {
-		w, h := p.Size()
-		p.Rect(0, 0, w, h, zp.RGB(255, 255, 255))
+		if z.host == nil {
+			w, h := p.Size()
+			p.Rect(0, 0, w, h, zp.RGB(255, 255, 255))
+		}
 		return
 	}
+	z.page.Host = z.hostStyle()
 	z.now, z.animating = p.Now(), false
 	z.mu.Lock()
 	z.page.Theme = z.theme

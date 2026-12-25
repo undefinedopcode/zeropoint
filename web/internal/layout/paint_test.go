@@ -2,6 +2,7 @@ package layout
 
 import (
 	"math"
+	"slices"
 	"testing"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
@@ -188,4 +189,33 @@ func boxOf(t *testing.T, p *Page, doc *dom.Document, id string) *Box {
 		t.Fatalf("no box for #%s", id)
 	}
 	return found
+}
+
+// What's painted under a page: a frame's shows what it's over, unless
+// their colour schemes differ.
+func TestCanvasFills(t *testing.T) {
+	white, dark := style.Color{R: 1, G: 1, B: 1, A: 1}, style.RGB8(0x12, 0x12, 0x12)
+	half := style.Color{A: 0.5}
+	light, darkHost := &style.Style{ColorScheme: "light"}, &style.Style{ColorScheme: "dark"}
+	for _, c := range []struct {
+		css  string
+		host *style.Style
+		want []style.Color
+	}{
+		{"", nil, []style.Color{white}},
+		{"", light, nil},
+		{"", darkHost, []style.Color{white}},
+		{"html{color-scheme:dark}", nil, []style.Color{dark}},
+		{"html{color-scheme:dark}", light, []style.Color{dark}},
+		{"html{color-scheme:dark}", darkHost, nil},
+		{"body{background:rgba(0,0,0,.5)}", nil, []style.Color{white, half}},
+		{"body{background:rgba(0,0,0,.5)}", light, []style.Color{half}},
+		{"html{background:#fff}", light, []style.Color{white}},
+	} {
+		p, _ := lay(t, "<!doctype html><style>"+c.css+"</style><body>x", 400)
+		p.Host = c.host
+		if got := p.fills(); !slices.Equal(got, c.want) {
+			t.Errorf("%q in %+v: %v, want %v", c.css, c.host != nil, got, c.want)
+		}
+	}
 }

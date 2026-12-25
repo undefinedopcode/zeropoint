@@ -14,6 +14,7 @@ import (
 	"github.com/undefinedopcode/zeropoint/internal/canvasx"
 	"github.com/undefinedopcode/zeropoint/internal/text"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
 	"golang.org/x/net/html/atom"
 )
 
@@ -498,6 +499,18 @@ func (p zeroPaint) PaintFrame(n *dom.Node, pt *zp.Painter, x, y float32) {
 		return
 	}
 	f.child.Paint(pt)
+}
+
+// hostStyle is the style of the element z's a frame of (nil: it isn't
+// one). It's asked for as z's painted, which its parent does.
+func (z *Zero) hostStyle() *style.Style {
+	if z.host == nil {
+		return nil
+	}
+	if c := style.Of(z.host.el); c != nil {
+		return c.Style
+	}
+	return &style.Style{}
 }
 
 // zoomOr1 is the frame's zoom (1 if none).

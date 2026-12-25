@@ -118,6 +118,28 @@ func (pg *Page) Base() style.Color {
 	return style.Color{R: 1, G: 1, B: 1, A: 1}
 }
 
+// fills are the colours painted under everything: the page's background,
+// on Base unless it covers it. A frame's page has no Base, so that what
+// it's over shows through, unless one's dark and the other isn't (its
+// text might not be readable there).
+func (pg *Page) fills() []style.Color {
+	if pg.Clear {
+		return nil
+	}
+	c, base := pg.Canvas(), pg.Base()
+	own := pg.Root != nil && (pg.Root.Style.Background.Color.A > 0 || pg.body() != nil && pg.body().Style.Background.Color.A > 0)
+	through := pg.Host != nil && (pg.Root == nil || (pg.Host.ColorScheme == "dark") == (pg.Root.Style.ColorScheme == "dark"))
+	switch {
+	case !own && through:
+		return nil
+	case !own:
+		return []style.Color{base}
+	case c.A >= 1 || through:
+		return []style.Color{c}
+	}
+	return []style.Color{base, c}
+}
+
 func (pg *Page) body() *Box {
 	for _, c := range pg.Root.Children {
 		if c.Node != nil && c.Node.Tag == "body" {
@@ -144,7 +166,7 @@ func (pg *Page) Paint(p *zp.Painter, sy float32, images PaintImages) {
 	pt.grab, pt.xf = pg.Grab, identityH
 	pt.culls = pg.Grab == nil && !noCull
 	pt.seen = paintings.Add(1)
-	if !pg.Clear {
+	for _, c := range pg.fills() {
 		p.Rect(0, 0, w, h, zc(c))
 	}
 	if pg.Root == nil {
