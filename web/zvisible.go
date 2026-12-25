@@ -137,6 +137,64 @@ func (p *mediaPlayer) setUnseen(un bool) {
 	p.mu.Unlock()
 }
 
+// askedFor is how long a video that's far from what shows has its
+// pictures decoded once one's been asked for, and catchUp how long a
+// script that draws it waits for the first.
+const (
+	askedFor = time.Second
+	catchUp  = 300 * time.Millisecond
+)
+
+// rests says whether the pictures are left alone: nobody sees them. (p.mu
+// held.)
+func (p *mediaPlayer) rests() bool {
+	return p.unseen || p.far && time.Since(p.asked) > askedFor
+}
+
+// setFar notes whether the video's far from what shows.
+func (p *mediaPlayer) setFar(far bool) {
+	p.mu.Lock()
+	if p.far != far {
+		p.far = far
+		p.cond.Broadcast()
+	}
+	p.mu.Unlock()
+}
+
+// ask notes that a picture's asked for.
+func (p *mediaPlayer) ask() {
+	p.mu.Lock()
+	was := p.rests()
+	p.asked = time.Now()
+	if was {
+		p.cond.Broadcast()
+	}
+	p.mu.Unlock()
+}
+
+// isBehind says whether the pictures are of before they were left alone,
+// and are being caught up with.
+func (p *mediaPlayer) isBehind() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	n := len(p.frames)
+	return p.behind && !p.unseen && !p.closed && !p.videoOff && !p.vEOS && n > 0 && p.now > p.frames[n-1].t
+}
+
+// farVideos has the videos that are far from what shows left alone, and
+// those that have come near (as near as lazy images are fetched) not.
+func (e *scriptEnv) farVideos() {
+	if e.z.page == nil || e.closed {
+		return
+	}
+	m := [4]ioMargin{{v: lazyNear}, {v: lazyNear}, {v: lazyNear}, {v: lazyNear}}
+	for n, u := range e.mediaUIs {
+		if p := e.media[u.id]; p != nil && p.video {
+			p.setFar(!n.Connected() || !e.seen(n, nil, [4]ioMargin{}, m).in)
+		}
+	}
+}
+
 // heard says it's playing with sound.
 func (p *mediaPlayer) heard() bool {
 	p.mu.Lock()

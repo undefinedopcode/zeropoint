@@ -118,6 +118,10 @@ type scriptEnv struct {
 	// shows (zlazy.go).
 	lazyStart map[*dom.Node]func()
 	autoSized map[*dom.Node]bool // images with sizes=auto
+	// lookedAt is when what shows was last looked at (look), and
+	// lookWaits that the page is to be woken to look again.
+	lookedAt  time.Time
+	lookWaits atomic.Bool
 	// imgsComing are how many images the window's load waits for
 	imgsComing int
 	imgSeq     int

@@ -352,7 +352,9 @@ func (z *Zero) pumpScripts(d *zeroDoc, v laidFor) {
 	}
 	e.screenTick(resized)
 	e.mediaChanges()
-	e.pump(z.frameDue())
+	due := z.frameDue()
+	ran := due && len(e.rafs) > 0
+	e.pump(due)
 	// While the page is still parsing, its animations' and transitions'
 	// events wait: a frame can lay it out (and start them) before its
 	// inline scripts have run to listen for them.
@@ -379,7 +381,38 @@ func (z *Zero) pumpScripts(d *zeroDoc, v laidFor) {
 		}
 	}
 	z.layoutDoc(d, v)
+	if e.lookDue(ran) {
+		e.look()
+	}
+}
+
+// lookEvery is how often what shows is looked at between frames.
+const lookEvery = time.Second / 60
+
+// lookDue says whether to look at what shows now: once a frame, however
+// often the page's tasks run. frame: animation frame callbacks have just
+// run. If it's too soon the page is woken when it's not.
+func (e *scriptEnv) lookDue(frame bool) bool {
+	z := e.z
+	wait := lookEvery - time.Since(e.lookedAt)
+	if frame || wait <= 0 || z.top().th == nil {
+		e.lookedAt = time.Now()
+		return true
+	}
+	if !e.lookWaits.Swap(true) {
+		time.AfterFunc(wait, func() {
+			e.lookWaits.Store(false)
+			z.wakeForWork()
+		})
+	}
+	return false
+}
+
+// look goes by what shows: the lazy images that have come near, the
+// videos that have or are far, and the intersection observers.
+func (e *scriptEnv) look() {
 	e.nearImages()
+	e.farVideos()
 	if e.onSeen != nil && !e.closed {
 		e.guard("intersection observers", func() error {
 			_, err := e.onSeen(js.Undefined)

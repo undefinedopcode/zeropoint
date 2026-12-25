@@ -101,9 +101,14 @@ type mediaPlayer struct {
 	// live is a MediaStream's tracks, if it plays them (capture.go):
 	// nothing's decoded, buffered or sought; liveHeld is the picture
 	// it's showing.
-	live     *liveFeed
-	unseen   bool // the page isn't: its pictures aren't decoded
-	liveHeld *videoFrame
+	live   *liveFeed
+	unseen bool // the page isn't: its pictures aren't decoded
+	// far says it's a long way from what shows: its pictures aren't
+	// decoded either, unless they've been asked for (at asked). behind:
+	// they weren't for a while, and frames are of before that.
+	far, behind bool
+	asked       time.Time
+	liveHeld    *videoFrame
 }
 
 // trackPick is a sound track and a video track: by their IDs, and (a
@@ -804,12 +809,15 @@ func (p *mediaPlayer) decodeVideo(v media.Video, gen0 int, from float64) {
 		p.mu.Lock()
 		held := false
 		for !p.closed && gen0 == p.vidGen && math.IsNaN(from) && p.vSeekDid == p.seekGen &&
-			(p.vEOS || p.framesAhead() >= 3 || p.unseen && len(p.frames) > 0) {
-			held = held || p.unseen
+			(p.vEOS || p.framesAhead() >= 3 || p.rests() && len(p.frames) > 0) {
+			held = held || p.rests()
+			p.behind = p.behind || held
 			p.cond.Wait()
 		}
 		if n := len(p.frames); held && n > 0 && !p.vEOS && math.IsNaN(from) && p.now > p.frames[n-1].t {
 			from = p.now // (seen again: on from where the sound is)
+		} else {
+			p.behind = false
 		}
 		if p.closed || gen0 != p.vidGen {
 			p.mu.Unlock()
@@ -841,7 +849,7 @@ func (p *mediaPlayer) decodeVideo(v media.Video, gen0 int, from float64) {
 			}
 			p.mu.Lock()
 			if gen == p.seekGen && gen0 == p.vidGen {
-				p.vSeekDid, p.frames, p.vEOS = gen, frames, eos
+				p.vSeekDid, p.frames, p.vEOS, p.behind = gen, frames, eos, false
 			}
 			p.mu.Unlock()
 			continue
@@ -895,7 +903,14 @@ func (p *mediaPlayer) frame() *videoFrame {
 // firstFrame is frame for a script that draws the video: told there's
 // something to show, it finds it, though the first picture's still being
 // decoded (which takes a moment: it's waited for, once).
+//
+// One whose pictures were left alone, being far from what shows, has the
+// one that's its time's decoded first.
 func (p *mediaPlayer) firstFrame() *videoFrame {
+	p.ask()
+	for end := time.Now().Add(catchUp); p.isBehind() && time.Now().Before(end); {
+		time.Sleep(time.Millisecond)
+	}
 	for end := time.Now().Add(100 * time.Millisecond); ; time.Sleep(time.Millisecond) {
 		if f := p.frame(); f != nil || p.live != nil {
 			return f
@@ -912,6 +927,7 @@ func (p *mediaPlayer) firstFrame() *videoFrame {
 
 // picture is the picture showing, as paint draws it (on the UI thread).
 func (p *mediaPlayer) picture() *zp.ImageData {
+	p.ask() // (it's painted, so it isn't far)
 	f := p.frame()
 	if f == nil {
 		if p.live == nil && p.isVideoOff() {

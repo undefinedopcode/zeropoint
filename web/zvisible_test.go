@@ -134,6 +134,82 @@ func TestHiddenVideo(t *testing.T) {
 	}
 }
 
+// A video far from what shows is as one nobody sees: till it's near, or a
+// script draws it.
+func TestFarVideo(t *testing.T) {
+	clip, err := os.ReadFile("internal/media/testdata/clip-vp8.webm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &site{pages: map[string]string{"https://m.test/": `<!doctype html><div style="height:5000px"></div><video id=v src="clip.webm" muted></video><div style="height:5000px"></div><canvas id=c></canvas>`,
+		"https://m.test/clip.webm": string(clip)}}
+	z := scripted(t, s, "https://m.test/")
+	waitJS(t, z, `v.readyState === 4`)
+	var p *mediaPlayer
+	for _, p = range z.js.media {
+	}
+	far := func(want bool) {
+		t.Helper()
+		waitJS(t, z, `true`)
+		waitUntil(t, func() bool { z.relayout(); p.mu.Lock(); defer p.mu.Unlock(); return p.far == want })
+	}
+	far(true)
+	if f := p.frame(); f == nil || f.t > 0.1 {
+		t.Fatalf("no first picture: %v", f)
+	}
+	seq := p.frameSeq.Load()
+	eval(t, z, `v.play()`)
+	waitJS(t, z, `v.currentTime > 0.5`)
+	eval(t, z, `v.pause()`)
+	if n := p.frameSeq.Load() - seq; n > 3 {
+		t.Errorf("%d pictures decoded, far away", n)
+	}
+	// (drawn, it's the picture of now, not the one from before)
+	eval(t, z, `c.getContext("2d").drawImage(v, 0, 0)`)
+	if f := p.frame(); f == nil || f.t < 0.4 {
+		t.Errorf("drew %v", f)
+	}
+	p.mu.Lock()
+	p.asked = time.Time{}
+	p.mu.Unlock()
+	eval(t, z, `v.currentTime = 0`)
+	waitUntil(t, func() bool { f := p.frame(); return f != nil && f.t < 0.1 })
+	eval(t, z, `v.play()`)
+	waitJS(t, z, `v.currentTime > 0.3`)
+	eval(t, z, `scrollTo(0, 3500)`)
+	far(false)
+	waitUntil(t, func() bool { f := p.frame(); return f != nil && f.t > 0.25 })
+	waitJS(t, z, `v.ended`)
+}
+
+// Intersection observers look once a frame, however busy the page is with
+// tasks, and don't miss what the last of them did.
+func TestLooksOnceAFrame(t *testing.T) {
+	w := newThreadWindow(t, `<!doctype html><div id=d style="height:10px"></div><script>
+var log = [], n = 0, ch = new MessageChannel();
+new IntersectionObserver(es => es.forEach(e => log.push(e.isIntersecting))).observe(d);
+ch.port1.onmessage = () => { if (++n < 3000) ch.port2.postMessage(0); else d.style.marginTop = "9000px"; };
+</script>`)
+	ask := func(js string) (s string) {
+		w.z.call(5*time.Second, func() {
+			if w.z.js != nil {
+				s, _ = w.z.js.evalString(js)
+			}
+		})
+		return s
+	}
+	w.until(t, 5*time.Second, "seen", func() bool { return ask(`log.join()`) == "true" })
+	w.z.call(5*time.Second, func() {
+		e := w.z.js
+		e.lookedAt = time.Time{}
+		if a, b, c := e.lookDue(false), e.lookDue(false), e.lookDue(true); !a || b || !c {
+			t.Errorf("due %v, again %v, in a frame %v", a, b, c)
+		}
+	})
+	ask(`ch.port2.postMessage(0)`)
+	w.until(t, 10*time.Second, "gone", func() bool { return ask(`log.join()`) == "true,false" })
+}
+
 // Timers that set each other wait 4 ms once they're five deep, so a page
 // that goes on by them has its frames too.
 func TestNestedTimers(t *testing.T) {
