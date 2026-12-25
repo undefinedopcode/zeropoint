@@ -68,16 +68,20 @@ func (e *scriptEnv) asyncScript(s *scriptSource) {
 // come, or till they've had their time, and goes on from there in a task
 // of its own. Then, the page being parsed, come deferred ones and
 // modules, then DOMContentLoaded and load.
+//
+// Its going on goes before the tasks waiting (all but a few, having had
+// its time): there may be many, an ad's say, and the rest of the page waits
+// for it.
 func (e *scriptEnv) runScripts() {
 	start := time.Now()
 	for {
 		if len(e.scripts) == 0 {
 			e.scriptsAhead()
 			if time.Since(start) > scriptSlice && e.d.feed != nil {
-				e.post(e.runScripts)
+				e.postTurn(e.runScripts)
 				return
 			}
-			p, wait := e.d.feed.next(func() { e.post(e.runScripts) })
+			p, wait := e.d.feed.next(func() { e.postAs(e.runScripts, true) })
 			if wait {
 				return // (till more of the page comes)
 			}
@@ -110,7 +114,7 @@ func (e *scriptEnv) runScripts() {
 			}
 		}
 		if time.Since(start) > scriptSlice {
-			e.post(e.runScripts)
+			e.postTurn(e.runScripts)
 			return
 		}
 		e.scripts = e.scripts[1:]
@@ -138,10 +142,10 @@ func (e *scriptEnv) awaitScript(s *scriptSource) {
 			return
 		}
 		e.z.tl.span("script wait", cmp.Or(s.url, "inline"), from)
-		e.post(func() {
+		e.postAs(func() {
 			s.waited, s.late = true, late
 			e.runScripts()
-		})
+		}, true)
 	}()
 }
 

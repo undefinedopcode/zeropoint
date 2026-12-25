@@ -247,3 +247,60 @@ onhashchange = function () { log.push(location.href) }; location.hash = ''; log.
 		}
 	}
 }
+
+// The timeline's first paint is of something to see.
+func TestShowsSomething(t *testing.T) {
+	for page, want := range map[string]bool{"<p>text</p>": true, "<div style='height:9px'></div> ": false, "<p style='display:none'>text</p>": false} {
+		z := scripted(t, &site{pages: map[string]string{"https://v.test/": "<!doctype html><body>" + page}}, "https://v.test/")
+		if got := z.showsSomething(); got != want {
+			t.Errorf("%s: %v", page, got)
+		}
+	}
+}
+
+// heldSheet sends /s.css once it's let.
+type heldSheet struct {
+	*site
+	let chan struct{}
+}
+
+func (h *heldSheet) Fetch(ctx context.Context, r *Request) (*Response, error) {
+	if r.URL.Path == "/s.css" {
+		select {
+		case <-h.let:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return h.site.Fetch(ctx, r)
+}
+
+// A page is shown once its head's style sheets are here; one in its body
+// holds up only the scripts after it.
+func TestShownBeforeBodySheets(t *testing.T) {
+	const link = `<link rel=stylesheet href=/s.css>`
+	for _, c := range []struct {
+		name, page string
+		shown      bool
+	}{
+		{"head", `<!doctype html><script>1</script>` + link + `<body><p>text</p><script>var ran = 1</script>`, false},
+		{"body", `<!doctype html><script>1</script><body><p>text</p>` + link + `<script>var ran = 1</script>`, true},
+	} {
+		h := &heldSheet{&site{pages: map[string]string{"https://v.test/": c.page, "https://v.test/s.css": "p { color: red }"}}, make(chan struct{})}
+		z := NewZero(ZeroOptions{Fetcher: h, Scripts: true})
+		t.Cleanup(z.Close)
+		z.Load("https://v.test/")
+		turnTill(t, z, `!!document.querySelector('p')`)
+		if got := !z.holdsPicture(); got != c.shown {
+			t.Errorf("%s: shown %v", c.name, got)
+		}
+		if got := eval(t, z, `typeof ran`); got != "undefined" {
+			t.Errorf("%s: the script after it ran", c.name)
+		}
+		close(h.let)
+		turnTill(t, z, `typeof ran == 'number'`)
+		if z.holdsPicture() {
+			t.Errorf("%s: still held", c.name)
+		}
+	}
+}

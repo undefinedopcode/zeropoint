@@ -297,7 +297,9 @@ func (z *Zero) threadTurns() (closed bool) {
 			t := time.Now()
 			gave = z.threadFrame(ts)
 			th.framed = time.Now()
-			th.frameCost = th.framed.Sub(t)
+			if th.frameCost = th.framed.Sub(t); other {
+				th.frameCost = 0 // (a document's first: starting its scripts, more than drawing it)
+			}
 		}
 		if verifyFrames && skipped && ts != nil {
 			z.verifyFrame(ts)

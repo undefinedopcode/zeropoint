@@ -330,7 +330,7 @@ func (e *scriptEnv) headMet(n *dom.Node) {
 // what they make of the page.
 func (e *scriptEnv) awaitSheets() {
 	e.sheetsAwaited = true
-	time.AfterFunc(time.Until(e.sheetsTill), func() { e.post(e.sheetsHere) })
+	time.AfterFunc(time.Until(e.sheetsTill), func() { e.postAs(e.sheetsHere, true) })
 }
 
 func (e *scriptEnv) sheetsHere() {
@@ -355,6 +355,10 @@ func (e *scriptEnv) sheetBlocks(load *linkLoad, n *dom.Node) {
 	}
 	load.blocks = true
 	e.sheetsBlocking++
+	if h := e.d.dom.Head(); h != nil && h.Contains(n) { // (the body may have come with it)
+		load.hides = true
+		e.sheetsHiding++
+	}
 	e.sheetsTill = time.Now().Add(sheetWait)
 }
 
@@ -363,37 +367,54 @@ func (e *scriptEnv) sheetCame(load *linkLoad) {
 	if load.blocks {
 		load.blocks = false
 		e.sheetsBlocking--
+		if load.hides {
+			load.hides = false
+			if e.sheetsHiding--; e.sheetsHiding == 0 {
+				e.z.restyled()
+			}
+		}
 		e.sheetsHere()
 	}
 }
 
 // holdsPicture says whether the page isn't to be shown yet: its parser is
-// in its head still, or its style sheets are coming. The one before it is
-// till then (not for longer than its sheets may take).
+// in its head still, or the style sheets there are coming. The one before
+// it is till then (not for longer than its sheets may take). Once shown it
+// stays so: sheets further on hold up only the scripts after them.
 func (z *Zero) holdsPicture() bool {
 	e := z.scriptsOn()
-	return e != nil && e.d.coming.Load() && (e.d.dom.Body() == nil || e.sheetsBlocking > 0) && time.Since(e.begun) < sheetWait
+	if e == nil || e.pictured {
+		return false
+	}
+	if e.d.coming.Load() && (e.d.dom.Body() == nil || e.sheetsHiding > 0) && time.Since(e.begun) < sheetWait {
+		return true
+	}
+	e.pictured = true
+	return false
 }
 
 // showsSomething says whether there's text or a picture in the page laid
 // out (and it's to be shown).
 func (z *Zero) showsSomething() bool {
 	b := z.cur.dom.Body()
-	return b != nil && !z.holdsPicture() && b.Find(func(n *dom.Node) bool {
-		if n.Type == dom.TextNode && strings.TrimSpace(n.Data) == "" || n.Type != dom.TextNode && !n.Is(atom.Img) {
-			return false
-		}
+	if b == nil || z.holdsPicture() {
+		return false
+	}
+	shows := false
+	b.Walk(func(n *dom.Node) bool {
 		p := n
-		if n.Type == dom.TextNode {
+		if n.Type == dom.TextNode && strings.TrimSpace(n.Data) != "" {
 			p = n.Parent
+		} else if !n.Is(atom.Img) {
+			return !shows
 		}
-		bx := z.page.BoxOf(p)
-		if bx == nil {
-			return false
+		if bx := z.page.BoxOf(p); bx != nil && !shows {
+			_, _, w, h := bx.ContentBox()
+			shows = w > 0 && h > 0
 		}
-		_, _, w, h := bx.ContentBox()
-		return w > 0 && h > 0
-	}) != nil
+		return !shows
+	})
+	return shows
 }
 
 // Parsing says the page's parser isn't through it yet: it waits for a

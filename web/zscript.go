@@ -71,6 +71,8 @@ type scriptEnv struct {
 	// sheetsTill at most; sheetsAwaited: one does. meeting: the parser has
 	// come to one.
 	sheetsBlocking         int
+	sheetsHiding           int  // of them, those in the head: the page isn't shown till they're here
+	pictured               bool // it has been shown (holdsPicture)
 	sheetsTill             time.Time
 	sheetsAwaited, meeting bool
 	begun                  time.Time                   // when its document's scripts began
@@ -530,6 +532,22 @@ func (e *scriptEnv) postAs(f func(), urgent bool) {
 	} else {
 		e.idleTasks = append(e.idleTasks, f)
 	}
+	e.mu.Unlock()
+	e.z.wakeForWork()
+}
+
+// turnsGiven is how many tasks waiting go before one that gave way.
+const turnsGiven = 4
+
+// postTurn is post for a task that goes on with one that gave way: the
+// next few waiting (after the urgent ones) go before it, no more.
+func (e *scriptEnv) postTurn(f func()) {
+	e.mu.Lock()
+	if e.closed {
+		e.mu.Unlock()
+		return
+	}
+	e.queue = slices.Insert(e.queue, min(e.urgent+turnsGiven, len(e.queue)), f)
 	e.mu.Unlock()
 	e.z.wakeForWork()
 }
@@ -1671,6 +1689,8 @@ type linkLoad struct {
 	told bool    // (its load's to be told of)
 	// blocks: the scripts after it wait for it (sheetBlocks).
 	blocks bool
+	// hides: the page isn't shown before it's here (holdsPicture).
+	hides bool
 }
 
 // linksGone forgets what the links in n, taken out, had loaded: they tell
@@ -1791,13 +1811,15 @@ func (e *scriptEnv) linkSheet(x *dom.Node) {
 			_, w := e.d.sheets.imports(e.ctx, f.src, pu, allow, 0)
 			late = late || w
 		}
-		e.post(func() {
-			e.sheetsComing--
-			defer e.sheetCame(load)
+		e.postAs(func() {
 			if late { // (styled without it till now)
 				e.d.needs.add(dueSheets | dueTree)
 				e.z.restyled()
 			}
+			e.sheetCame(load)
+		}, true)
+		e.post(func() {
+			e.sheetsComing--
 			if e.linkURLs[x] != load {
 				return // (its href changed meanwhile: that load fires; or it's gone)
 			}
