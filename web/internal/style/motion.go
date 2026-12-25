@@ -781,7 +781,7 @@ func blendShadows(a, b []Shadow, t float64) ([]Shadow, bool) {
 
 // identity is a transform function that does nothing, of f's kind.
 func identity(f TransformFn) TransformFn {
-	id := TransformFn{Name: f.Name, Skew: f.Skew}
+	id := TransformFn{Name: f.Name, Skew: f.Skew, In3D: f.In3D}
 	switch f.Name {
 	case "scale":
 		id.N[0], id.N[1], id.N[2] = 1, 1, 1
@@ -836,7 +836,7 @@ func blendTransforms(a, b []TransformFn, t float64) ([]TransformFn, bool) {
 		out = append(out, m)
 	}
 	for i := range n {
-		f := TransformFn{Name: a[i].Name, Skew: a[i].Skew}
+		f := TransformFn{Name: a[i].Name, Skew: a[i].Skew, In3D: a[i].In3D || b[i].In3D}
 		for j := range 2 {
 			l, ok := blendLength(a[i].L[j], b[i].L[j], t)
 			if !ok {

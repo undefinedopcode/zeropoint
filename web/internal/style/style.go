@@ -214,8 +214,10 @@ type Reset struct {
 	// used; images' alpha masks the element).
 	Mask       []BgLayer
 	Transforms []TransformFn
-	Filters    []FilterFn
-	ClipInset  *ClipInset
+	// VectorEffect is SVG's vector-effect.
+	VectorEffect string
+	Filters      []FilterFn
+	ClipInset    *ClipInset
 	// TransformOriginX, Y are transform-origin (in the border box), Z
 	// its z offset (px).
 	TransformOriginX, TransformOriginY Length

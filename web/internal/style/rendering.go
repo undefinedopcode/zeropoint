@@ -33,6 +33,9 @@ func init() {
 	reg("image-rendering", true, "auto", keywords(func(s *Style) *string { return &s.ImageRendering },
 		"auto", "smooth", "high-quality", "pixelated", "crisp-edges", "-webkit-optimize-contrast", "optimizespeed",
 		"optimizequality", "-moz-crisp-edges"), nil)
+	reg("vector-effect", false, "none", keywords(func(s *Style) *string { return &s.VectorEffect },
+		"none", "non-scaling-stroke", "non-scaling-size", "non-rotation", "fixed-position"),
+		func(dst, src *Style) { dst.VectorEffect = src.VectorEffect })
 	reg("text-decoration-skip-ink", true, "auto", keywords(func(s *Style) *string { return &s.SkipInk }, "auto", "none", "all"), nil)
 	reg("font-size-adjust", true, "none", func(c *computer, v []css.Token) bool {
 		ws := words(v)
@@ -104,6 +107,8 @@ func renderingValue(s *Style, p string) (string, bool) {
 	switch p {
 	case "image-rendering":
 		return orDefault(s.ImageRendering, "auto"), true
+	case "vector-effect":
+		return orDefault(s.VectorEffect, "none"), true
 	case "text-decoration-skip-ink":
 		return orDefault(s.SkipInk, "auto"), true
 	case "font-size-adjust":

@@ -275,7 +275,7 @@ void main() {
 	float luma = dot(straight, vec3(0.2126, 0.7152, 0.0722));
 	cov4 = pow(cov4, vec4(mix(1.0, lightTextGamma, luma)));
 	float clip = clipAlpha(vPos, vClip, vParams.x);
-	float cov = uChannel < 0 || uChannel == 3 ? cov4.a : cov4[uChannel];
+	float cov = uChannel < 0 || uChannel == 3 || vParams.z > 0.5 ? cov4.a : cov4[uChannel];
 	// vColor is premultiplied; with one coverage value per pass this is
 	// the usual premultiplied output, and the mask keeps the channel.
 	fragColor = vColor * cov * clip;

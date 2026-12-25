@@ -417,7 +417,8 @@ func (pt *painter) columnRules(b *Box) {
 				at = cs.right - at
 			}
 			cx := x + at - r.Width/2
-			pt.p.Rect(cx+pt.dx, b.Y+set.top+pt.dy, r.Width, set.h, zc(r.Color))
+			x, y, w, h := pt.snap(cx, b.Y+set.top, r.Width, set.h)
+			pt.p.Rect(x+pt.dx, y+pt.dy, w, h, zc(r.Color))
 		}
 	}
 }

@@ -216,6 +216,7 @@ type System struct {
 	lang      language.Language
 
 	rasterizer Rasterizer
+	outlines   Rasterizer // what draws the glyphs rasterizer can't
 
 	added  map[string][]addedFace // AddFont's, by normalized family
 	addedN int
@@ -251,6 +252,7 @@ func New(size int, r Rasterizer) *System {
 		metrics:    map[Style]Metrics{},
 		lang:       language.DefaultLanguage(),
 		rasterizer: r,
+		outlines:   fallbackFor(r),
 		faces:      fontscan.NewFaceCache(),
 	}
 	s.Atlas = render.Atlas{W: size, H: size, Pix: make([]byte, size*size*4), Subpixel: r.Subpixel()}
@@ -1240,7 +1242,7 @@ func (s *System) rasterize(k glyphKey) (glyphSlot, bool) {
 		Size: f26(k.size), SubX: float32(k.sub) / subpixelSteps,
 	})
 	if !ok && s.rasterizer != fallback {
-		bm, ok = fallback.Rasterize(GlyphRequest{Face: k.face, ID: k.id, Size: f26(k.size), SubX: float32(k.sub) / subpixelSteps})
+		bm, ok = s.outlines.Rasterize(GlyphRequest{Face: k.face, ID: k.id, Size: f26(k.size), SubX: float32(k.sub) / subpixelSteps})
 	}
 	if !ok || bm.W <= 0 || bm.H <= 0 {
 		return glyphSlot{}, true // blank, or a kind of glyph we can't draw yet

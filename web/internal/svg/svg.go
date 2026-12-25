@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -44,6 +45,37 @@ type Doc struct {
 	// Image, if not nil, is the picture an <image>'s href names, or nil
 	// (none, or not yet). Without it, images aren't drawn.
 	Image func(href string) *Picture
+	// room is how many pixels round the document are drawn too: top,
+	// right, bottom, left (Spilling).
+	room [4]int
+}
+
+// mostRoom is the most pixels a document spills to a side.
+const mostRoom = 1024
+
+// Spilling is the document drawn at w×h with room round it for what it
+// paints outside that, and how much: at the top, right, bottom and left.
+// It's drawn at w and h with those added.
+func (d *Doc) Spilling(w, h int) (*Doc, [4]int) {
+	ms := &measurer{w: w, h: h, keys: map[*node]string{}}
+	d.render(&renderer{d: d, used: map[*node]bool{}, measure: ms}, w, h)
+	var room [4]int
+	for _, it := range ms.items {
+		if !(it.box[0] < it.box[2] && it.box[1] < it.box[3]) {
+			continue
+		}
+		for i, by := range [4]float64{-it.box[1], it.box[2] - float64(w), it.box[3] - float64(h), -it.box[0]} {
+			if by > 1.01 { // (boxes are a pixel larger than what's in them)
+				room[i] = max(room[i], int(math.Min(math.Ceil(by), mostRoom)))
+			}
+		}
+	}
+	if room == [4]int{} {
+		return d, room
+	}
+	c := *d
+	c.room = room
+	return &c, room
 }
 
 type rule struct {
@@ -184,8 +216,12 @@ func (d *Doc) Render(w, h int) []byte {
 // render draws (or measures) the document at w×h with r.
 func (d *Doc) render(r *renderer, w, h int) {
 	// The root's own size is the image's: its view box fits into it.
-	vw, vh := float64(w), float64(h)
-	m := d.viewBoxXform(d.root, 0, 0, vw, vh)
+	vw, vh := float64(w-d.room[1]-d.room[3]), float64(h-d.room[0]-d.room[2])
+	m := d.viewBoxXform(d.root, float64(d.room[3]), float64(d.room[0]), vw, vh)
+	r.px = 1
+	if d.W > 0 {
+		r.px = vw / d.W
+	}
 	r.vp = [2]float64{vw, vh}
 	if d.ViewBox[2] > 0 {
 		r.vp = [2]float64{d.ViewBox[2], d.ViewBox[3]}
@@ -208,6 +244,7 @@ type state struct {
 	fill, stroke         paint
 	fillOp, strokeOp     float64
 	strokeW              float64
+	fixedStroke          bool // vector-effect: non-scaling-stroke
 	cap                  icon.Cap
 	join                 icon.Join
 	miter                float64
@@ -248,6 +285,7 @@ type renderer struct {
 	d     *Doc
 	c     *icon.Canvas
 	vp    [2]float64 // the nearest viewport's size, for percentages
+	px    float64    // a CSS pixel, in the picture's
 	used  map[*node]bool
 	// measure, if not nil, is told what would be painted, and nothing is
 	// (zdiff.go).
@@ -291,6 +329,7 @@ func (r *renderer) props(n *node) map[string]string {
 }
 
 func (r *renderer) inherit(st state, p map[string]string) state {
+	st.fixedStroke = p["vector-effect"] == "non-scaling-stroke" // (not inherited)
 	if v, ok := p["color"]; ok {
 		if c, ok := style.ParseColor(v); ok {
 			st.color = c
@@ -645,6 +684,13 @@ func (r *renderer) pushClip(cp *node, m icon.Affine, st state) {
 }
 
 func (r *renderer) paintShape(segs []icon.Seg, name string, m icon.Affine, st state) {
+	// A stroke as wide whatever the shape's scaled by is drawn along its
+	// outline as scaled.
+	px := max(r.px, 1e-6)
+	fixed := st.fixedStroke && m.Scale() > 0
+	if fixed && r.measure != nil {
+		st.strokeW *= px / m.Scale()
+	}
 	if r.measure != nil {
 		r.measure.shape(r, segs, name, m, st)
 		return
@@ -658,10 +704,30 @@ func (r *renderer) paintShape(segs []icon.Seg, name string, m icon.Affine, st st
 	}
 	if !st.stroke.none && st.strokeW > 0 {
 		if pt, ok := r.paintFor(st.stroke, st, st.strokeOp, segs, m); ok {
+			if fixed {
+				dashes := slices.Clone(st.dashes)
+				for i := range dashes {
+					dashes[i] *= px
+				}
+				r.c.Stroke(moved(segs, m), icon.Identity, icon.StrokeStyle{Width: st.strokeW * px, Cap: st.cap, Join: st.join,
+					MiterLimit: st.miter, Dashes: dashes, DashOffset: st.dashOff * px}, pt)
+				return
+			}
 			r.c.Stroke(segs, m, icon.StrokeStyle{Width: st.strokeW, Cap: st.cap, Join: st.join,
 				MiterLimit: st.miter, Dashes: st.dashes, DashOffset: st.dashOff}, pt)
 		}
 	}
+}
+
+// moved is segs in the space m takes them to.
+func moved(segs []icon.Seg, m icon.Affine) []icon.Seg {
+	out := slices.Clone(segs)
+	for i := range out {
+		for j := range out[i].P {
+			out[i].P[j] = m.Apply(out[i].P[j])
+		}
+	}
+	return out
 }
 
 func premul(c style.Color, op float64) icon.RGBA {

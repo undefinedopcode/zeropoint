@@ -43,14 +43,34 @@ type Rasterizer interface {
 // given or the other can't draw a glyph.
 var fallback Rasterizer = &VectorRasterizer{}
 
-// VectorRasterizer draws unhinted grayscale glyphs with x/image/vector.
-// It needs no C libraries.
+// LCD is how subpixel glyphs are drawn: the filter across five subpixels
+// (each of 256) that keeps their colours from showing, and whether the
+// screen's subpixels go blue to red.
+type LCD struct {
+	Filter [5]int
+	BGR    bool
+}
+
+// VectorRasterizer draws unhinted glyphs with x/image/vector, in
+// grayscale, or for subpixels as LCD says. It needs no C libraries.
 type VectorRasterizer struct {
+	LCD     *LCD
 	r       *vector.Rasterizer
 	scratch []byte
 }
 
-func (v *VectorRasterizer) Subpixel() bool { return false }
+func (v *VectorRasterizer) Subpixel() bool { return v.LCD != nil }
+
+// fallbackFor draws what r can't (fonts that came with a page, which have
+// no file), as r draws the rest.
+func fallbackFor(r Rasterizer) Rasterizer {
+	if l, ok := r.(interface{ LCD() *LCD }); ok {
+		if lcd := l.LCD(); lcd != nil {
+			return &VectorRasterizer{LCD: lcd}
+		}
+	}
+	return fallback
+}
 
 func (v *VectorRasterizer) Rasterize(q GlyphRequest) (Bitmap, bool) {
 	outline, ok := q.Face.GlyphData(q.ID).(font.GlyphOutline)
@@ -75,13 +95,21 @@ func (v *VectorRasterizer) Rasterize(q GlyphRequest) (Bitmap, bool) {
 	if w <= 0 || h <= 0 {
 		return Bitmap{}, true
 	}
+	// Subpixels: three across to a pixel, and a pixel more at each side
+	// for the filter.
+	across := float32(1)
+	if v.LCD != nil {
+		across = 3
+		left--
+		w = (w + 2) * 3
+	}
 	if v.r == nil {
 		v.r = vector.NewRasterizer(w, h)
 	}
 	r := v.r
 	r.Reset(w, h)
 	tx := func(p font.SegmentPoint) (float32, float32) {
-		return p.X*scale + dx - float32(left), float32(top) - p.Y*scale
+		return (p.X*scale + dx - float32(left)) * across, float32(top) - p.Y*scale
 	}
 	for _, seg := range outline.Segments {
 		switch seg.Op {
@@ -109,7 +137,34 @@ func (v *VectorRasterizer) Rasterize(q GlyphRequest) (Bitmap, bool) {
 	dst := &image.Alpha{Pix: v.scratch[:w*h], Stride: w, Rect: image.Rect(0, 0, w, h)}
 	clear(dst.Pix)
 	r.Draw(dst, dst.Rect, image.Opaque, image.Point{})
+	if v.LCD != nil {
+		return Bitmap{W: w / 3, H: h, Left: left, Top: top, Pix: v.LCD.texels(dst.Pix, w)}, true
+	}
 	return Bitmap{W: w, H: h, Left: left, Top: top, Pix: GrayToRGBA(dst.Pix, nil)}, true
+}
+
+// texels are the texels of the subpixels sub, w to a row.
+func (l *LCD) texels(sub []byte, w int) []byte {
+	out := make([]byte, 0, len(sub)/3*4)
+	for ; len(sub) >= w; sub = sub[w:] {
+		at := func(i int) byte {
+			sum := 0
+			for k, f := range l.Filter {
+				if j := i + k - 2; j >= 0 && j < w {
+					sum += int(sub[j]) * f
+				}
+			}
+			return byte(min(sum>>8, 255))
+		}
+		for x := 0; x < w; x += 3 {
+			r, g, b := at(x), at(x+1), at(x+2)
+			if l.BGR {
+				r, b = b, r
+			}
+			out = append(out, r, g, b, byte((int(r)+int(g)+int(b))/3))
+		}
+	}
+	return out
 }
 
 // GrayToRGBA expands coverage values into RGBA texels, appending to out.

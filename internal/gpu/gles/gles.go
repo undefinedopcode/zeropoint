@@ -1000,7 +1000,11 @@ func (r *Renderer) Draw(l *render.List, w, h int) {
 		if p.Colored {
 			colored = 1
 		}
-		g = append(g, p.Clip.Radius, colored, 0, 0)
+		gray := float32(0)
+		if p.Gray {
+			gray = 1
+		}
+		g = append(g, p.Clip.Radius, colored, gray, 0)
 	}
 	r.glyph.data = g
 

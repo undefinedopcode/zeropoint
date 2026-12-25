@@ -608,7 +608,7 @@ func (z *Zero) drawPDF(im *zeroImage, w, h int, ahead bool) {
 	if pic == nil { // (one it can't draw stays as it is)
 		pic = image.NewRGBA(image.Rect(0, 0, 1, 1))
 	}
-	im.sized = []sizedImage{{w, h, zp.NewImage(pic)}}
+	im.sized = []sizedImage{{w: w, h: h, data: zp.NewImage(pic)}}
 	z.dropPDFPictures()
 	z.notify()
 	if !ahead || im.pdf.next == "" {

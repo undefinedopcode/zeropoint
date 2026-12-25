@@ -30,6 +30,13 @@ type PaintImages interface {
 	Pixels(url string, w, h int) *zp.ImageData
 }
 
+// SpillImages, where painting's images have it, draws an SVG with
+// overflow: visible: w×h, with room pixels more at the top, right, bottom
+// and left for what's painted outside that (none: draw it as any other).
+type SpillImages interface {
+	Spill(url string, w, h int) (img *zp.ImageData, room [4]int)
+}
+
 // SizelessImages, where painting's images have it, says when an image
 // has no natural size of its own (an SVG with at most a view box), and
 // its ratio if it has one: Natural gives the default object size, which
@@ -88,6 +95,31 @@ func (pg *Page) trimCache() {
 func (pt *painter) dev(x, y, w, h float32) render.Rect {
 	t := pt.t
 	return render.Rect{X: t.X + (x+pt.dx)*t.Scale, Y: t.Y + (y+pt.dy)*t.Scale, W: w * t.Scale, H: h * t.Scale}
+}
+
+// snap is a box in the document moved onto whole device pixels, as
+// Chrome draws one: each edge goes to the nearest, so boxes that touch
+// still do, and what's in a picture stays sharp. What transforms move it
+// by isn't rounded: something sliding slides smoothly.
+func (pt *painter) snap(x, y, w, h float32) (float32, float32, float32, float32) {
+	k := float64(pt.t.Scale)
+	if k <= 0 {
+		return x, y, w, h
+	}
+	x, w = snapped(x, w, float64(pt.t.X)+float64(pt.dx-pt.tx)*k, k)
+	y, h = snapped(y, h, float64(pt.t.Y)+float64(pt.dy-pt.ty)*k, k)
+	return x, y, w, h
+}
+
+// snapped is snap along one axis, 0 being at o in device pixels.
+func snapped(at, size float32, o, k float64) (float32, float32) {
+	const eps = 1.0 / 128 // (floats a little under a half are one)
+	a := o + float64(at)*k
+	p0, p1 := math.Floor(a+0.5+eps), math.Floor(a+float64(size)*k+0.5+eps)
+	if p0 == p1 && float64(size)*k > 1.0/16 {
+		p1++ // (thin, not gone)
+	}
+	return float32((p0 - o) / k), float32((p1 - p0) / k)
 }
 
 // ------------------------------------------------------------- corners --

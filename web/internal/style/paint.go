@@ -373,6 +373,9 @@ type TransformFn struct {
 	// Skew is skewx or skewy for those (which don't interpolate with
 	// each other, nor with skew()).
 	Skew string
+	// In3D: it's one of the 3D functions (translateZ(), rotateX()…), if
+	// only to say so.
+	In3D bool
 }
 
 // transformArgs are the most arguments each takes.
@@ -430,9 +433,13 @@ func (c *computer) transforms(v []css.Token) []TransformFn {
 			}
 			return c.u.parseLength(args[i], allowPct|allowNeg)
 		}
-		f := TransformFn{}
+		f, name := TransformFn{}, strings.ToLower(w[0].Value)
+		switch name {
+		case "translatez", "translate3d", "scalez", "scale3d", "rotatex", "rotatey", "rotate3d", "matrix3d", "perspective":
+			f.In3D = true
+		}
 		ok := true
-		switch name := strings.ToLower(w[0].Value); name {
+		switch name {
 		case "translate", "translatex", "translatey", "translate3d":
 			f.Name = "translate"
 			var a, b Length

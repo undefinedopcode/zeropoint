@@ -37,6 +37,7 @@ type painter struct {
 	sy     float32 // the page's scroll
 	sx     float32 // the page\'s scroll across
 	dx, dy float32 // from the document to the view, here
+	tx, ty float32 // how much of dx, dy is transforms' (see snap)
 	vw, vh float32
 	images PaintImages
 	canvas style.Color
@@ -157,9 +158,21 @@ var noCull = os.Getenv("ZP_NOCULL") != ""
 // one to the next.
 var paintings atomic.Uint64
 
+// ScrollDrawn is where a page scrolled to sy is drawn: to a whole pixel,
+// so that all that's in it moves as one.
+func (pg *Page) ScrollDrawn(sy float32) float32 {
+	k := float64(pg.scale)
+	if k <= 0 {
+		k = 1
+	}
+	return float32(math.Round(float64(sy)*k) / k)
+}
+
 // Paint draws the page with the document's y = sy at the top of p.
 func (pg *Page) Paint(p *zp.Painter, sy float32, images PaintImages) {
 	w, h := p.Size()
+	pg.scale = p.Scale()
+	sy = pg.ScrollDrawn(sy)
 	pt := &painter{p: p, t: canvasx.Of(p), pg: pg, sy: sy, dy: -sy, sx: pg.SX, dx: -pg.SX, vw: w, vh: h, images: images}
 	c := pg.Canvas()
 	pt.canvas = c
@@ -362,6 +375,9 @@ func (pt *painter) record(x, y, w, h float32, n *dom.Node, b *Box) {
 // its inner border edge is: circularly, near enough).
 func (pt *painter) clipTo(b *Box) {
 	x, y, w, h := paddingBox(b)
+	if pt.hit == nil {
+		x, y, w, h = pt.snap(x, y, w, h)
+	}
 	r := float32(0)
 	if b.Kind != Inline {
 		c := cornersOf(b, b.W, b.H).inset(b.B[0], b.B[1], b.B[2], b.B[3])
@@ -431,6 +447,21 @@ func willChangeContext(s *style.Style) bool {
 		}
 	}
 	return false
+}
+
+// composited says whether Chrome would keep b in a texture of its own, to
+// move it about or fade it: text in one has no subpixels' colours.
+func composited(b *Box) bool {
+	s := b.Style
+	if s == nil {
+		return false
+	}
+	for _, f := range s.Transforms {
+		if f.In3D {
+			return true
+		}
+	}
+	return s.BackfaceHidden || s.WillChange && willChangeContext(s)
 }
 
 // containContext says whether contain makes a stacking context (layout
@@ -552,8 +583,16 @@ func containsPaint(c string) bool {
 }
 
 func (pt *painter) stackingIn(b *Box) {
-	end := pt.effects(b)
-	defer end()
+	if l := pt.t.List; l != nil {
+		gray, layers := l.Gray, len(l.Layers)
+		defer func() { l.Gray = gray }()
+		defer pt.effects(b)()
+		if len(l.Layers) > layers || composited(b) {
+			l.Gray = true
+		}
+	} else {
+		defer pt.effects(b)()
+	}
 	outlines := pt.outlines
 	pt.outlines = nil
 	defer func() {
@@ -732,8 +771,8 @@ func (pt *painter) frame(b *Box, f func()) {
 		chain = append(chain, a)
 		cur = a
 	}
-	dx, dy := pt.dx, pt.dy
-	pt.dx, pt.dy = -pt.sx, -pt.sy
+	dx, dy, tx0, ty0 := pt.dx, pt.dy, pt.tx, pt.ty
+	pt.dx, pt.dy, pt.tx, pt.ty = -pt.sx, -pt.sy, 0, 0
 	if fixed {
 		pt.dx, pt.dy = 0, 0
 	}
@@ -749,6 +788,7 @@ func (pt *painter) frame(b *Box, f func()) {
 			sx, sy := pt.sticky(a)
 			tx, ty := shift(a)
 			pt.dx, pt.dy = pt.dx+sx+tx, pt.dy+sy+ty
+			pt.tx, pt.ty = pt.tx+tx, pt.ty+ty
 			if pt.clips(a) {
 				if pt.cap == nil || within(a, pt.cap) {
 					pt.clipTo(a)
@@ -765,10 +805,11 @@ func (pt *painter) frame(b *Box, f func()) {
 		sx, sy := pt.sticky(b)
 		tx, ty := shift(b)
 		pt.dx, pt.dy = pt.dx+sx+tx, pt.dy+sy+ty
+		pt.tx, pt.ty = pt.tx+tx, pt.ty+ty
 		f()
 	}
 	from(len(chain) - 1)
-	pt.dx, pt.dy = dx, dy
+	pt.dx, pt.dy, pt.tx, pt.ty = dx, dy, tx0, ty0
 }
 
 // inside runs f clipped to b's padding box, and scrolled, if b clips.
@@ -893,20 +934,21 @@ func (pt *painter) own(b *Box) {
 		// A table's captions are outside its background and borders.
 		y, h = y+b.tg.top, b.tg.h
 	}
+	x, y, w, h = pt.snap(x, y, w, h)
 	pt.shadows(x, y, w, h, b, false)
 	if !propagated {
 		pt.background(x, y, w, h, b, func() { pt.inside(b, func() { pt.flow(b) }) })
 	}
 	pt.shadows(x, y, w, h, b, true)
 	if o := b.Style.Outline; o.Visible() {
-		dx, dy, clip := pt.dx, pt.dy, pt.t.List.Clip()
+		dx, dy, tx, ty, clip := pt.dx, pt.dy, pt.tx, pt.ty, pt.t.List.Clip()
 		pt.outlines = append(pt.outlines, func() {
-			odx, ody := pt.dx, pt.dy
-			pt.dx, pt.dy = dx, dy
+			odx, ody, otx, oty := pt.dx, pt.dy, pt.tx, pt.ty
+			pt.dx, pt.dy, pt.tx, pt.ty = dx, dy, tx, ty
 			pt.t.List.ResetClip(clip) // (what b's in clips it still)
 			pt.outline(x, y, w, h, b)
 			pt.t.List.PopClip()
-			pt.dx, pt.dy = odx, ody
+			pt.dx, pt.dy, pt.tx, pt.ty = odx, ody, otx, oty
 		})
 	}
 	switch k := dk(b); {
@@ -1138,8 +1180,9 @@ func (pt *painter) line(ln *Line, in *Box, faded bool) {
 				pt.record(f.X, f.Y, f.W, f.H, f.Box.Node, f.Box)
 			}
 			if pt.hit == nil && !pt.ink {
-				pt.background(f.X, f.Y, f.W, f.H, f.Box, func() { pt.lineText(ln, f.Box) })
-				pt.borders(f.X, f.Y, f.W, f.H, f.Box, f.Start, f.End)
+				x, y, w, h := pt.snap(f.X, f.Y, f.W, f.H)
+				pt.background(x, y, w, h, f.Box, func() { pt.lineText(ln, f.Box) })
+				pt.borders(x, y, w, h, f.Box, f.Start, f.End)
 			}
 		}
 	}
@@ -1200,6 +1243,9 @@ func (pt *painter) collapsed(b *Box) {
 	// Its content box is inside the lines' inner halves.
 	x0, x1 := x+b.B[3]-l, x+w-b.B[1]+r
 	y0, y1 := y+b.B[0]-t, y+h-b.B[2]+bt
+	x0, y0, x1, y1 = pt.snap(x0-pt.dx, y0-pt.dy, x1-x0, y1-y0)
+	x0, y0 = x0+pt.dx, y0+pt.dy
+	x1, y1 = x0+x1, y0+y1
 	col := func(i int) zp.Color { return zc(e[i].Color) }
 	if t > 0 {
 		pt.p.Rect(x0, y0, x1-x0, t, col(0))
@@ -1297,6 +1343,8 @@ func (pt *painter) textShadow(f *Frag, sh style.Shadow) {
 	ly := -1
 	var mark render.Mark
 	if sh.Blur > 0 {
+		defer func(gray bool) { l.Gray = gray }(l.Gray)
+		l.Gray = true
 		mark = l.Mark()
 		ly = l.BeginLayer(render.Rect{})
 	}
@@ -1532,6 +1580,8 @@ func (pt *painter) replaced(b *Box) {
 	if !pt.visible(x, y, w, h) || w <= 0 || h <= 0 {
 		return
 	}
+	fw, fh := w, h // (a frame's page is laid out this size)
+	x, y, w, h = pt.snap(x, y, w, h)
 	r := b.Replaced
 	if r.Pic != nil {
 		pt.picture(b, r.Pic, x, y, w, h)
@@ -1550,7 +1600,7 @@ func (pt *painter) replaced(b *Box) {
 	}
 	if b.Node != nil && b.Node.Framed() {
 		if f, ok := pt.images.(PaintFrames); ok {
-			pt.p.Within(x+pt.dx, y+pt.dy, w, h, func(p *zp.Painter) { f.PaintFrame(b.Node, p, x+pt.dx, y+pt.dy) })
+			pt.p.Within(x+pt.dx, y+pt.dy, fw, fh, func(p *zp.Painter) { f.PaintFrame(b.Node, p, x+pt.dx, y+pt.dy) })
 			return
 		}
 	}
@@ -1694,6 +1744,21 @@ func (pt *painter) image(b *Box, url string, x, y, w, h float32) {
 		dx, dy = x+px.Resolve(w-dw), y+py.Resolve(h-dh)
 	}
 	dr := pt.dev(dx, dy, dw, dh)
+	if s.OverflowX == "visible" && isSVG(b) {
+		if sp, ok := pt.images.(SpillImages); ok {
+			// It's drawn past its box, where it goes past it.
+			w, h := int(math.Ceil(float64(dr.W))), int(math.Ceil(float64(dr.H)))
+			if img, room := sp.Spill(url, w, h); room != [4]int{} && w > 0 && h > 0 {
+				if src := canvasx.Source(img); src != nil {
+					kx, ky := dr.W/float32(w), dr.H/float32(h)
+					dr.X, dr.Y = dr.X-float32(room[3])*kx, dr.Y-float32(room[0])*ky
+					dr.W, dr.H = dr.W+float32(room[1]+room[3])*kx, dr.H+float32(room[0]+room[2])*ky
+					pt.t.List.AddImage(render.Image{Rect: dr, Src: src, Opacity: pt.t.Opacity})
+				}
+				return
+			}
+		}
+	}
 	img := pt.images.Pixels(url, int(math.Ceil(float64(dr.W))), int(math.Ceil(float64(dr.H))))
 	src := canvasx.Source(img)
 	if src == nil {

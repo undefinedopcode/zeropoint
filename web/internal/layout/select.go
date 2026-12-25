@@ -431,7 +431,8 @@ func (pt *painter) highlights(f *Frag) []hlSpan {
 	fill := func(a, b int, c style.Color) {
 		if a < b && c.A > 0 {
 			x0, x1 := glyphSpan(f, a, b)
-			pt.p.Rect(f.X+x0+pt.dx, f.Y+pt.dy, x1-x0, f.H, zc(c))
+			x, y, w, h := pt.snap(f.X+x0, f.Y, x1-x0, f.H)
+			pt.p.Rect(x+pt.dx, y+pt.dy, w, h, zc(c))
 		}
 	}
 	var styled []hlSpan

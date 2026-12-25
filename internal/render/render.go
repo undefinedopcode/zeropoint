@@ -124,6 +124,9 @@ type Glyph struct {
 	// Colored glyphs (emoji) hold premultiplied colour, not coverage;
 	// Color is ignored.
 	Colored bool
+	// Gray draws a subpixel (LCD) glyph with its mean coverage in every
+	// channel (List.Gray).
+	Gray bool
 }
 
 // Kind tells which slice a Batch indexes.
@@ -305,6 +308,11 @@ type Batch struct {
 // List is a frame's primitives. Build it with the methods; a backend
 // draws Batches in order, each from its kind's slice.
 type List struct {
+	// Gray, while it's set, has glyphs added drawn without subpixels'
+	// colours, which are only right over what's behind them: not in a
+	// layer that's faded, blurred or moving about.
+	Gray bool
+
 	Quads     []Quad
 	Shadows   []Shadow
 	Glyphs    []Glyph
@@ -434,7 +442,7 @@ func (l *List) Reset() {
 	l.Quads, l.Shadows, l.Glyphs, l.Batches = l.Quads[:0], l.Shadows[:0], l.Glyphs[:0], l.Batches[:0]
 	l.Layers, l.Backdrops, l.Customs, l.Images = l.Layers[:0], l.Backdrops[:0], l.Customs[:0], l.Images[:0]
 	l.Kepts, l.Drop, l.Slots = l.Kepts[:0], l.Drop[:0], l.Slots[:0]
-	l.clips = l.clips[:0]
+	l.clips, l.Gray = l.clips[:0], false
 }
 
 // Mark is a position in a list: what has been added so far.
@@ -673,7 +681,7 @@ func (l *List) AddShadow(s Shadow) {
 }
 
 func (l *List) AddGlyph(g Glyph) {
-	g.Clip = l.Clip()
+	g.Clip, g.Gray = l.Clip(), l.Gray
 	l.Glyphs = append(l.Glyphs, g)
 	l.extend(KindGlyph, len(l.Glyphs))
 }

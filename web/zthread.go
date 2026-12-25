@@ -601,7 +601,7 @@ func (z *Zero) threadFrame(ts *text.System) bool {
 	z.mu.Lock()
 	k := z.zoomed()
 	z.mu.Unlock()
-	tf := &threadFrame{pageFrame: f, scrollY: z.scrollY * k, theme: theme}
+	tf := &threadFrame{pageFrame: f, scrollY: z.scrollDrawn() * k, theme: theme}
 	tf.ctlGen, tf.places = z.controlsGenHere(), z.placesHere()
 	if theme != nil {
 		if old := th.latest; old != nil && old.ctlGen == tf.ctlGen && old.theme == theme {

@@ -62,7 +62,8 @@ type Layout struct {
 
 // Page is a laid-out document.
 type Page struct {
-	Root *Box
+	Root  *Box
+	scale float32 // the device pixels to one of its, as last painted
 	// W, H are the viewport's size; Height is how tall the content is
 	// (at least the viewport), Width how wide (at least the viewport;
 	// just the viewport if the root or body hides what overflows across).

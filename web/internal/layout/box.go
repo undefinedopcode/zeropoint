@@ -1201,6 +1201,9 @@ func svgStyle(x, n *dom.Node, s, up *style.Style) string {
 	if (c.Visibility == "hidden" || c.Visibility == "collapse") && (up == nil || up.Visibility != c.Visibility) {
 		b.WriteString(";visibility:hidden")
 	}
+	if v := c.VectorEffect; v != "" && v != "none" {
+		b.WriteString(";vector-effect:" + v)
+	}
 	if x != n && len(c.Filter) > 0 {
 		// (The <svg>'s own is the page's to draw, as an element's.)
 		b.WriteString(";filter:" + css.Serialize(c.Filter))

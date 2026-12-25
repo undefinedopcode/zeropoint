@@ -124,6 +124,7 @@ type Rasterizer struct {
 	loadFlags  C.int
 	renderMode C.int
 	lcd, bgr   bool
+	filter     [5]int // lcd's
 	settings   Settings
 	pix        []byte
 }
@@ -165,17 +166,22 @@ func New(s Settings, mode Mode) (*Rasterizer, error) {
 	if r.lcd {
 		r.renderMode = C.FT_RENDER_MODE_LCD
 		filter := C.FT_LCD_FILTER_DEFAULT
+		r.filter = [5]int{0x08, 0x4d, 0x56, 0x4d, 0x08}
 		switch s.LCDFilter {
 		case 0:
 			filter = C.FT_LCD_FILTER_NONE
+			r.filter = [5]int{0, 0, 0x100, 0, 0}
 		case 2:
 			filter = C.FT_LCD_FILTER_LIGHT
+			r.filter = [5]int{0, 0x55, 0x56, 0x55, 0}
 		case 3:
 			filter = C.FT_LCD_FILTER_LEGACY
 		}
 		// Builds without ClearType-style filtering return an error here and
 		// use their own ("Harmony") subpixel rendering, which needs none.
-		C.FT_Library_SetLcdFilter(r.lib, C.FT_LcdFilter(filter))
+		if C.FT_Library_SetLcdFilter(r.lib, C.FT_LcdFilter(filter)) != 0 {
+			r.filter = [5]int{0, 0x55, 0x56, 0x55, 0} // (a pixel wide round each subpixel, as Harmony's)
+		}
 	} else if s.Antialias {
 		r.renderMode = C.FT_RENDER_MODE_NORMAL
 	}
@@ -187,6 +193,15 @@ func (r *Rasterizer) Settings() Settings { return r.settings }
 
 // Subpixel reports whether glyphs carry per-channel coverage.
 func (r *Rasterizer) Subpixel() bool { return r.lcd }
+
+// LCD is how it filters subpixel glyphs (nil: it draws none), for those
+// drawn another way to match.
+func (r *Rasterizer) LCD() *text.LCD {
+	if !r.lcd {
+		return nil
+	}
+	return &text.LCD{Filter: r.filter, BGR: r.bgr}
+}
 
 // Close frees the faces and the library.
 func (r *Rasterizer) Close() {

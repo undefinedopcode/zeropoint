@@ -271,7 +271,7 @@ func init() {
 					id := identity(*x)
 					y = &id
 				}
-				g := TransformFn{Name: x.Name, Skew: x.Skew}
+				g := TransformFn{Name: x.Name, Skew: x.Skew, In3D: x.In3D}
 				for j := range g.L {
 					l, ok := blendLength(x.L[j], y.L[j], t)
 					if !ok {

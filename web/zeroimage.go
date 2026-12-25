@@ -48,6 +48,12 @@ type zeroImage struct {
 
 	svg   *svg.Doc
 	sized []sizedImage // the latest sizes it was drawn at
+	// spill is svg with room for what it paints outside spillAt, the size
+	// it was last drawn at with overflow: visible.
+	spill     *svg.Doc
+	spillAt   [2]int
+	spillOf   *svg.Doc
+	spillRoom [4]int
 	// sizeless: it has no size of its own (an SVG with at most a view
 	// box), and w×h is the default; ratio is its ratio, if any.
 	sizeless bool
@@ -71,6 +77,7 @@ type zeroImage struct {
 type sizedImage struct {
 	w, h int
 	data *zp.ImageData
+	room [4]int // of w and h, what's round the picture (Spill)
 }
 
 // image is an image's natural size for layout, fetching it the first
@@ -435,26 +442,7 @@ func (z *Zero) painted(u string, w, h int) *zp.ImageData {
 		return z.pdfPixels(im, w, h)
 	case im.svg != nil:
 		w, h = max(1, min(w, 4096)), max(1, min(h, 4096))
-		if im.waiting && im.waitedAt != z.imagesDone {
-			im.sized, im.waiting = nil, false
-		}
-		for i, s := range im.sized {
-			if s.w == w && s.h == h {
-				if i > 0 { // most recent first
-					copy(im.sized[1:i+1], im.sized[:i])
-					im.sized[0] = s
-				}
-				return s.data
-			}
-		}
-		im.waiting = false // (until it's drawn without one)
-		d := zp.NewImageRGBA(w, h, z.renderSVG(im.svg, w, h))
-		im.waitedAt = z.imagesDone
-		im.sized = append([]sizedImage{{w, h, d}}, im.sized...)
-		if len(im.sized) > 4 {
-			im.sized = im.sized[:4]
-		}
-		return d
+		return z.svgPixels(im, im.svg, w, h, [4]int{})
 	case len(im.frames) > 0:
 		if im.start.IsZero() {
 			im.start = z.now
@@ -477,6 +465,53 @@ func (z *Zero) painted(u string, w, h int) *zp.ImageData {
 		z.bring(im, z.painting)
 	}
 	return im.data
+}
+
+// svgPixels is an SVG (im's, or that with room round it) drawn at w×h
+// (z.mu held).
+func (z *Zero) svgPixels(im *zeroImage, doc *svg.Doc, w, h int, room [4]int) *zp.ImageData {
+	if im.waiting && im.waitedAt != z.imagesDone {
+		im.sized, im.waiting = nil, false
+	}
+	for i, s := range im.sized {
+		if s.w == w && s.h == h && s.room == room {
+			if i > 0 { // most recent first
+				copy(im.sized[1:i+1], im.sized[:i])
+				im.sized[0] = s
+			}
+			return s.data
+		}
+	}
+	im.waiting = false // (until it's drawn without one)
+	d := zp.NewImageRGBA(w, h, z.renderSVG(doc, w, h))
+	im.waitedAt = z.imagesDone
+	im.sized = append([]sizedImage{{w, h, d, room}}, im.sized...)
+	if len(im.sized) > 4 {
+		im.sized = im.sized[:4]
+	}
+	return d
+}
+
+// Spill is an SVG drawn at w×h with what it paints outside that, and how
+// many pixels round it that takes (layout.SpillImages).
+func (p zeroPaint) Spill(u string, w, h int) (*zp.ImageData, [4]int) {
+	z := p.z
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	im := z.images[u]
+	if im == nil || im.svg == nil || w <= 0 || h <= 0 || w > 4096 || h > 4096 {
+		return nil, [4]int{}
+	}
+	if im.spillOf != im.svg || im.spillAt != [2]int{w, h} {
+		im.spill, im.spillRoom = im.svg.Spilling(w, h)
+		im.spillOf, im.spillAt = im.svg, [2]int{w, h}
+	}
+	r := im.spillRoom
+	if r == [4]int{} {
+		return nil, r
+	}
+	im.used = z.frames0
+	return z.svgPixels(im, im.spill, w+r[1]+r[3], h+r[0]+r[2], r), r
 }
 
 // ImagesPending says how many images are still loading.

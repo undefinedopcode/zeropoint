@@ -493,7 +493,7 @@ func (p zeroPaint) PaintFrame(n *dom.Node, pt *zp.Painter, x, y float32) {
 		return
 	}
 	f.vx, f.vy = x, y
-	f.at = [2]float32{x, y + p.z.scrollY}
+	f.at = [2]float32{x, y + p.z.scrollDrawn()}
 	if zm := f.zoomOr1(); zm != 1 {
 		canvasx.Zoomed(pt, zm, func(p any) { f.child.Paint(p.(*zp.Painter)) })
 		return

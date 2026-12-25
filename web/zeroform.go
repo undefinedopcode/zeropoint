@@ -1217,7 +1217,16 @@ func (z *Zero) ControlsOffset() (x, y float32) {
 	z.mu.Lock()
 	k := z.zoomed()
 	z.mu.Unlock()
-	return 0, z.scrollY * k
+	return 0, z.scrollDrawn() * k
+}
+
+// scrollDrawn is how far down the page is drawn from: scrollY, to a whole
+// pixel.
+func (z *Zero) scrollDrawn() float32 {
+	if z.page == nil {
+		return z.scrollY
+	}
+	return z.page.ScrollDrawn(z.scrollY)
 }
 
 // ControlEvent handles an event from a form control.
