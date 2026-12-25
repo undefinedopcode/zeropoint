@@ -30,7 +30,7 @@ func TestChromeLayout(t *testing.T) {
 			z := scripted(t, &site{pages: map[string]string{"https://w.test/": string(src)}}, "https://w.test/")
 			if !strings.Contains(string(src), "monospace") {
 				// (no text in it to measure)
-			} else if w := eval(t, z, `w.innerHTML = '<span>abc</span>'; String(w.firstChild.getBoundingClientRect().width)`); w[:2] != "18" {
+			} else if w := eval(t, z, `w.innerHTML = '<span>abc</span>'; var r = w.firstChild.getBoundingClientRect(); Math.floor(r.width) + "x" + Math.round(r.height)`); w != "18x14" {
 				t.Skip("not the monospace font Chrome's were recorded with")
 			}
 			got := strings.Split(eval(t, z, `o.textContent`), "\n")

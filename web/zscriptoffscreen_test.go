@@ -1,6 +1,7 @@
 package web
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -51,9 +52,10 @@ func TestTransferControlToOffscreen(t *testing.T) {
 			};`,
 	}}
 	z := scripted(t, s, "https://e.com/")
+	hasGL := runtime.GOOS == "linux" // (zwebgl_other.go)
 	for end := time.Now().Add(10 * time.Second); ; {
 		z.Settle(testText, 800, 600, 20*time.Millisecond)
-		if strings.Contains(eval(t, z, `log.join()`), "drew") && eval(t, z, `a.width`) == "160" && eval(t, z, `pixel(b, 5, 5)`) != "0,0,0,0" {
+		if strings.Contains(eval(t, z, `log.join()`), "drew") && eval(t, z, `a.width`) == "160" && (!hasGL || eval(t, z, `pixel(b, 5, 5)`) != "0,0,0,0") {
 			break
 		}
 		if time.Now().After(end) {
@@ -63,13 +65,16 @@ func TestTransferControlToOffscreen(t *testing.T) {
 	}
 	got := eval(t, z, `log.join(" | ")`)
 	want := "[object OffscreenCanvas] | 40 | 30 | InvalidStateError | InvalidStateError | InvalidStateError | sent 0 | DataCloneError | drew gl true true"
+	if !hasGL {
+		want = strings.Replace(want, "gl true", "nogl null", 1)
+	}
 	if got != want {
 		t.Errorf("log:\n%s\nwant\n%s", got, want)
 	}
 	if p := eval(t, z, `pixel(a, 150, 10)`); p != "0,0,255,255" {
 		t.Errorf("the 2D placeholder shows %s", p)
 	}
-	if p := eval(t, z, `pixel(b, 5, 5)`); p != "0,255,0,255" {
+	if p := eval(t, z, `pixel(b, 5, 5)`); hasGL && p != "0,255,0,255" {
 		t.Errorf("the WebGL placeholder shows %s", p)
 	}
 }
