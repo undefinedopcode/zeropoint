@@ -176,6 +176,10 @@ type Box struct {
 	inked, farOK bool
 	reach        sides
 	layers       uint8
+	// view is the part of what's in it that may be in view, in painting
+	// viewOf (viewIn).
+	view   inkBox
+	viewOf uint64
 	// What's in it, as signed (about): absolutely positioned boxes,
 	// negative margins, floats that reach out of it, tables; how many
 	// boxes (it included).
@@ -573,13 +577,20 @@ func (b *builder) marker(n *dom.Node, s, ms *style.Style) *Box {
 	if txt == "" {
 		return nil
 	}
+	ms = markerStyle(s, ms)
+	m := &Box{Kind: Inline, Node: n, Style: ms, Pseudo: "marker", Anonymous: true}
+	m.Children = []*Box{{Kind: Text, Style: ms, Text: txt, Parent: m, Anonymous: true}}
+	return m
+}
+
+// markerStyle is what the marker of an item styled s is styled, its own
+// style being ms.
+func markerStyle(s, ms *style.Style) *style.Style {
 	if s.Direction == "rtl" { // (on its own, before the item's text)
 		c := *ms
 		c.UnicodeBidi, ms = "isolate", &c
 	}
-	m := &Box{Kind: Inline, Node: n, Style: ms, Pseudo: "marker", Anonymous: true}
-	m.Children = []*Box{{Kind: Text, Style: ms, Text: txt, Parent: m, Anonymous: true}}
-	return m
+	return ms
 }
 
 // Lazy says whether <img> n's image waits till it's near what shows.

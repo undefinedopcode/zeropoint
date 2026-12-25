@@ -1,6 +1,10 @@
 package layout
 
 import (
+	"fmt"
+	"math/rand/v2"
+	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -172,4 +176,86 @@ func TestRestyleOrder(t *testing.T) {
 	if n := p.HitTest(20, 20); n != a.Node {
 		t.Errorf("raised, it's not on top: %v", n)
 	}
+}
+
+// Random pages whose elements change only in how they're painted, taken
+// into the page as it's laid out, look as they do laid out afresh.
+// ($ZP_RESTYLE_SEEDS: how many, $ZP_RESTYLE_FROM: from which.)
+func TestRestyledPages(t *testing.T) {
+	seeds := 60
+	from, _ := strconv.Atoi(os.Getenv("ZP_RESTYLE_FROM"))
+	if n, err := strconv.Atoi(os.Getenv("ZP_RESTYLE_SEEDS")); err == nil {
+		seeds = n
+	}
+	taken, bad := 0, 0
+	for seed := from; seed < from+seeds && bad < 5; seed++ {
+		p := &randPage{r: rand.New(rand.NewPCG(uint64(seed), 7))}
+		src := strings.Replace(p.keepPage(), "</style>", ` .d::after{content:"z"} .r{color:red} .u{text-decoration:underline} .t{text-decoration:line-through red}
+.b::before{color:blue;opacity:.5} .v::before{text-decoration:overline} .m::marker{color:green} .o{opacity:.4} .x{transform:translate(9px,40px)} .y{transform:rotate(20deg)} .y::after{transform:scale(1.5)}
+.z{z-index:3} .n{z-index:-1} .h{visibility:hidden} .g{background:gold} .s{box-shadow:0 0 9px blue}</style>`, 1)
+		doc, err := dom.ParseString(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		env := css.Env{Width: 600, Height: 500, Scale: 1}
+		st := style.New(env)
+		st.LoadDocument(doc, nil, nil)
+		doc.Styles = st
+		st.Track = true
+		for range 6 { // (some boxes placed, some split)
+			if n := doc.ByID(fmt.Sprintf("e%d", p.r.IntN(p.n))); n != nil {
+				n.SetAttr("style", p.keepStyle())
+			}
+		}
+		st.Compute(doc)
+		st.Changes = nil
+		page := (&Layout{Text: sys, Memo: NewMemo()}).Lay(doc, nil, env, nil, 600, 500)
+		page.check = true
+		var log []string
+		for range 12 {
+			for range 1 + p.r.IntN(3) {
+				if n := doc.ByID(fmt.Sprintf("e%d", p.r.IntN(p.n))); n != nil {
+					c := strings.Join([]string{p.pick("", "c", "d", "e"), p.pick("", "r", "u", "t", "g"), p.pick("", "b", "v", "m", "s", "h"), p.pick("", "o", "x", "y", "z", "n")}, " ")
+					if old := strings.Fields(n.Attr("class")); len(old) > 0 && len(old[0]) == 1 && strings.Contains("cde", old[0]) {
+						c = old[0] + " " + strings.TrimLeft(c, "cde ")
+					} else {
+						c = strings.TrimLeft(c, "cde ")
+					}
+					log = append(log, "#"+n.Attr("id")+" "+c)
+					n.SetAttr("class", c)
+				}
+			}
+			st.Compute(doc)
+			ok := page.Restyle(st.Changes)
+			st.Changes = nil
+			if !ok {
+				page = (&Layout{Text: sys, Memo: NewMemo()}).Lay(doc, nil, env, nil, 600, 500)
+				page.check = true
+				continue
+			}
+			taken++
+			fresh := (&Layout{Text: sys}).Run(BuildIn(doc, nil, env), 600, 500)
+			s := Differ(page, fresh, 0.001)
+			if s == "" {
+				s = page.stale()
+			}
+			for _, sy := range []float32{0, 150, page.Height - 100} {
+				if s == "" {
+					s = shownApart(shown(page, sy, os.Getenv("ZP_ALL") != ""), shown(fresh, sy, true))
+				}
+			}
+			if s != "" {
+				bad++
+				t.Errorf("seed %d: %s\n%v", seed, s, log)
+				if os.Getenv("ZP_KEEP_PAGE") != "" {
+					t.Log(doc.Root.HTML(true))
+				}
+				break
+			}
+		}
+	}
+	if taken < seeds*2 {
+		t.Errorf("only %d changes taken in", taken)
+	}
+	t.Logf("%d changes taken in", taken)
 }

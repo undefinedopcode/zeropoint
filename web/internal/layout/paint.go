@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 
 	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/internal/canvasx"
@@ -29,6 +30,7 @@ type painter struct {
 	cull *[4]float32
 	// culls: layers wholly out of view are passed over (inReach).
 	culls  bool
+	seen   uint64 // whose Box.view these are (viewIn)
 	p      *zp.Painter
 	t      canvasx.Target
 	pg     *Page
@@ -129,6 +131,10 @@ func (pg *Page) body() *Box {
 // see that passing over those that aren't changes nothing.
 var noCull = os.Getenv("ZP_NOCULL") != ""
 
+// paintings counts them, for Box.viewOf: of any page, as a box goes from
+// one to the next.
+var paintings atomic.Uint64
+
 // Paint draws the page with the document's y = sy at the top of p.
 func (pg *Page) Paint(p *zp.Painter, sy float32, images PaintImages) {
 	w, h := p.Size()
@@ -137,6 +143,7 @@ func (pg *Page) Paint(p *zp.Painter, sy float32, images PaintImages) {
 	pt.canvas = c
 	pt.grab, pt.xf = pg.Grab, identityH
 	pt.culls = pg.Grab == nil && !noCull
+	pt.seen = paintings.Add(1)
 	if !pg.Clear {
 		p.Rect(0, 0, w, h, zc(c))
 	}
@@ -534,7 +541,7 @@ func (pt *painter) stackingIn(b *Box) {
 		pt.outlines = outlines
 	}()
 	ls := pt.layersOf(b)
-	neg, mid, pos := ls.neg, ls.mid, ls.pos
+	neg, pos := ls.neg, ls.pos
 	pt.frame(b, func() {
 		pt.own(b)
 	})
@@ -545,8 +552,8 @@ func (pt *painter) stackingIn(b *Box) {
 		pt.inside(b, func() { pt.flow(b) })
 		pt.scrollbar(b)
 	})
-	for _, c := range mid {
-		if makesContext(c) {
+	for i, c := range ls.mid {
+		if ls.whole[i] {
 			pt.stacking(c)
 			continue
 		}
@@ -609,12 +616,15 @@ func (pt *painter) topBox(n *dom.Node) *Box {
 
 // layers are a stacking context's, in the order they paint: below its
 // content, at 0, and above.
-type layers struct{ neg, mid, pos []*Box }
+type layers struct {
+	neg, mid, pos []*Box
+	whole         []bool // which of mid make stacking contexts
+}
 
 // layersOf is b's layers, kept till a restyle changes what's a layer, or
 // where.
 func (pt *painter) layersOf(b *Box) *layers {
-	keep := len(pt.pg.TopLayer) == 0
+	keep := len(pt.pg.TopLayer) == 0 // (true of mid's too: Restyle)
 	if ls := pt.pg.orders[b]; ls != nil && keep {
 		return ls
 	}
@@ -622,6 +632,10 @@ func (pt *painter) layersOf(b *Box) *layers {
 	pt.collect(b, &ls.neg, &ls.mid, &ls.pos)
 	for _, l := range [][]*Box{ls.neg, ls.pos} {
 		sort.SliceStable(l, func(i, j int) bool { return zOf(l[i]) < zOf(l[j]) })
+	}
+	ls.whole = make([]bool, len(ls.mid))
+	for i, c := range ls.mid {
+		ls.whole[i] = makesContext(c)
 	}
 	if keep {
 		if pt.pg.orders == nil {

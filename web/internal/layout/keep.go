@@ -579,7 +579,7 @@ func boxDiffers(a, b *Box, by float32) string {
 	}
 	if a.Kind != b.Kind || a.Node != b.Node || a.Pseudo != b.Pseudo || a.Anonymous != b.Anonymous || a.Text != b.Text || len(a.Children) != len(b.Children) ||
 		len(a.inInline) != len(b.inInline) || !slices.Equal(a.Deco, b.Deco) {
-		return who(fmt.Sprintf("another box: kind %d, %d children, not %d", b.Kind, len(a.Children), len(b.Children)))
+		return who(fmt.Sprintf("another box: kind %d, %d children, not %d; decorations %v, not %v", b.Kind, len(a.Children), len(b.Children), a.Deco, b.Deco))
 	}
 	shows := func(r *Replaced) (v Replaced) {
 		if r != nil {

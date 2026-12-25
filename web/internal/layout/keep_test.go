@@ -181,6 +181,9 @@ func TestKeptBoxes(t *testing.T) {
 			if s != "" {
 				bad++
 				t.Errorf("seed %d, painted: %s\n%v", seed, s, log)
+				if os.Getenv("ZP_KEEP_PAGE") != "" {
+					t.Log(doc.Root.HTML(true))
+				}
 				break
 			}
 		}
@@ -267,12 +270,18 @@ func shown(pg *Page, sy float32, all bool) []mark {
 		if v.Empty() || v.X+v.W <= 0 || v.Y+v.H <= 0 || v.X >= 600 || v.Y >= 200 {
 			return
 		}
+		if turned(in) && !reaches(r, clip, in) {
+			return // (only the box round it is in view)
+		}
 		out = append(out, mark{k, r, uv, c})
 	}
 	for _, b := range l.Batches {
 		for i := b.Start; i < b.End; i++ {
 			switch b.Kind {
 			case render.KindQuad:
+				if q := &l.Quads[i]; q.Fill.A == 0 && q.BorderWidth == 0 {
+					continue
+				}
 				add(b.Kind, l.Quads[i].Rect, l.Quads[i].Clip, [4]float32{}, l.Quads[i].Fill)
 			case render.KindShadow:
 				add(b.Kind, l.Shadows[i].Bounds(), l.Shadows[i].Clip, [4]float32{}, l.Shadows[i].Color)
@@ -286,6 +295,47 @@ func shown(pg *Page, sy float32, all bool) []mark {
 		}
 	}
 	return out
+}
+
+// turned says whether any of the layers is.
+func turned(in []*render.Layer) bool {
+	for _, y := range in {
+		if y.Transform != [6]float32{} {
+			return y.Persp == [3]float32{}
+		}
+	}
+	return false
+}
+
+// reaches says whether any of r, in the layers in, is in view: it goes by
+// points of it.
+func reaches(r render.Rect, clip render.Clip, in []*render.Layer) bool {
+	holds := func(r render.Rect, x, y float32) bool { return x >= r.X && y >= r.Y && x <= r.X+r.W && y <= r.Y+r.H }
+	const n = 40
+	for i := range n + 1 {
+	next:
+		for j := range n + 1 {
+			x, y := r.X+r.W*float32(i)/n, r.Y+r.H*float32(j)/n
+			if clip != (render.Clip{}) && !holds(clip.Rect, x, y) {
+				continue
+			}
+			for l := len(in) - 1; l >= 0; l-- {
+				if !holds(in[l].Rect, x, y) {
+					continue next
+				}
+				if t := in[l].Transform; t != [6]float32{} {
+					x, y = t[0]*x+t[2]*y+t[4], t[1]*x+t[3]*y+t[5]
+				}
+				if in[l].Clip != (render.Clip{}) && !holds(in[l].Clip.Rect, x, y) {
+					continue next
+				}
+			}
+			if x >= 0 && y >= 0 && x <= 600 && y <= 200 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func shownApart(a, b []mark) string {
@@ -321,8 +371,16 @@ func TestKeptBoxesBeside(t *testing.T) {
 			[]func(*dom.Document){set("a", "style", "display:none"), func(d *dom.Document) { d.ByID("b").FirstChild.SetData("Other, longer text") }, set("a", "style", "")}},
 		{"a counter before", `<style>body{counter-reset:c}h2{counter-increment:c}h2::before{content:counter(c) ". "}</style><h2 id=a>One</h2><section><h2>Two</h2></section><section><h2>Three</h2></section>`,
 			[]func(*dom.Document){set("a", "style", "counter-increment:c 9"), set("a", "style", "display:none"), set("a", "style", "")}},
+		{"a marker's colour", `<ol id=a><li>One</li><li dir=rtl>Two</li><li style="list-style-position:inside">Three</li></ol><div style="height:9px;writing-mode:vertical-rl"></div>`,
+			[]func(*dom.Document){set("a", "style", "color:red"), set("a", "style", "")}},
+		{"the end of a line cut short", `<div id=a style="width:60px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">A line cut short</div>`,
+			[]func(*dom.Document){set("a", "style", "width:60px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:red")}},
+		{"decoration of what splits it", `<span id=a>Some <div>split</div> text</span>`,
+			[]func(*dom.Document){set("a", "style", "text-decoration:underline"), set("a", "style", "")}},
 		{"slotted", `<div id=h><template shadowrootmode=open><section><p>Before</p><slot></slot></section></template><p id=s>Slotted</p></div>`,
 			[]func(*dom.Document){func(d *dom.Document) { d.ByID("s").FirstChild.SetData("Slotted, with more text") }, set("s", "style", "padding:20px")}},
+		{"text slotted", `<style>#h{color:red}#h[c]{color:green}</style><div id=h><template shadowrootmode=open><section><slot></slot></section></template>Slotted</div>`,
+			[]func(*dom.Document){set("h", "c", ""), set("h", "c2", "")}},
 		{"in a picture", `<div><p>A picture <svg width=20 height=10><g><rect id=r width=5 height=5 /></g></svg></p></div>`,
 			[]func(*dom.Document){set("r", "width", "9"), set("r", "width", "10")}},
 		{"in a table's ancestors", `<div id=o style="float:left"><div><table><tr><td width="30%">a<td>b b b</table></div></div>`,
@@ -338,6 +396,7 @@ func TestKeptBoxesBeside(t *testing.T) {
 			[]func(*dom.Document){set("p", "style", "color:red;opacity:.5"), set("p", "style", "color:red"), set("p", "style", "color:red;opacity:.4")}},
 		{"a shadow reaching into view", `<div style="height:260px"></div><section><div><p id=p style="height:20px">Text</p></div></section>`,
 			[]func(*dom.Document){set("p", "style", "height:20px;box-shadow:0 -100px red"), set("p", "style", "height:20px")}},
+		{"turned in what's turned", `<div style="height:900px;transform:rotate(180deg)"><div style="height:700px;transform:rotate(180deg)"><p>One</p><p>Two</p><p>Three</p></div><p style="margin-top:120px">Last</p></div>`, nil},
 		{"a marker of what's hidden", `<ul style="margin:0"><li style="content-visibility:hidden;height:0;font-size:30px">Text</ul><p>More</p>`, nil},
 	} {
 		doc, err := dom.ParseString("<!doctype html><body style='font:14px sans-serif'>" + c.src)

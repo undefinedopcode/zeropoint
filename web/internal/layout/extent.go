@@ -324,7 +324,7 @@ func (pg *Page) restyled(b *Box) {
 // inReach says whether b, with all that's in it, may be in view: its
 // extent moved, scrolled and clipped by what it's in, as frame has it.
 func (pt *painter) inReach(b *Box) bool {
-	const by = 8 // (rounding, and edges' softness)
+	const by = reachBy
 	e := pt.pg.extentOf(b)
 	if e.all {
 		return true
@@ -332,12 +332,20 @@ func (pt *painter) inReach(b *Box) bool {
 	if !e.any {
 		return false
 	}
+	if pt.seen != 0 && (!b.abs && b.sig != 0 || holds(b)) {
+		// Painting asks of each layer: what each box they're in shows of
+		// them is worked out once.
+		e = e.turned(b)
+		if b.Style != nil && b.Style.Position == "sticky" {
+			e = e.moved(pt.sticky(b))
+		}
+		return e.meets(pt.viewRound(b))
+	}
 	stick := func(b *Box) {
 		if b.Style != nil && b.Style.Position == "sticky" {
 			e = e.moved(pt.sticky(b))
 		}
 	}
-	holds := func(b *Box) bool { return !b.Anonymous && (b.Style.Positioned() || HoldsFixed(b.Style)) }
 	// (loose: something in b may be placed by a box further out than
 	// those come to so far, which don't clip or scroll it)
 	loose := (b.abs || b.sig == 0) && !holds(b)
@@ -390,6 +398,88 @@ func (pt *painter) inReach(b *Box) bool {
 		return e.x1 >= h.vx-by && e.y1 >= h.vy-by && e.x0 <= h.vx+by && e.y0 <= h.vy+by
 	}
 	return e.x1 >= -by && e.y1 >= -by && e.x0 <= pt.vw+by && e.y0 <= pt.vh+by
+}
+
+const reachBy = 8 // (rounding, and edges' softness)
+
+// holds says whether b holds what's absolutely positioned in it.
+func holds(b *Box) bool { return !b.Anonymous && (b.Style.Positioned() || HoldsFixed(b.Style)) }
+
+// meets says whether e and o may overlap.
+func (e inkBox) meets(o inkBox) bool {
+	if e.all || o.all {
+		return e.all && (o.all || o.any) || o.all && e.any
+	}
+	return e.any && o.any && e.x1 >= o.x0 && e.y1 >= o.y0 && e.x0 <= o.x1 && e.y0 <= o.y1
+}
+
+// viewRound is the view, as what b's in (what it's placed by, if it's
+// positioned) is before that's moved, turned and clipped: what's of b
+// out of it isn't seen.
+func (pt *painter) viewRound(b *Box) inkBox {
+	view := inkBox{x0: -reachBy, y0: -reachBy, x1: pt.vw + reachBy, y1: pt.vh + reachBy, any: true}
+	if viewFixed(b) {
+		return view
+	}
+	a := b.Parent
+	if isAbs(b) {
+		a = containingBlock(b)
+		if way, _ := turnedIn(b); way != 0 {
+			return inkBox{all: true} // (vertical text turns it, not holding it)
+		}
+	}
+	if a == nil {
+		return view.moved(pt.sx, pt.sy)
+	}
+	return pt.viewIn(a)
+}
+
+// viewIn is viewRound for what's in b.
+func (pt *painter) viewIn(b *Box) inkBox {
+	if b.viewOf == pt.seen {
+		return b.view
+	}
+	v := inkBox{all: true}
+	switch {
+	case b.Kind == Inline || b.Style == nil:
+		v = pt.viewRound(b)
+	case b.cols != nil || b.vwrap:
+	default:
+		v = pt.viewRound(b)
+		if b.Style.Position == "sticky" && !v.all {
+			dx, dy := pt.sticky(b)
+			v = v.moved(-dx, -dy)
+		}
+		v = v.unturned(b).grown(filterRoom(b.Style))
+		if pt.clips(b) {
+			x, y, w, h := paddingBox(b)
+			ox, oy := pt.pg.scrollOf(b)
+			v = v.clipped(x, y, w, h).moved(ox, oy)
+		}
+	}
+	b.view, b.viewOf = v, pt.seen
+	return v
+}
+
+// unturned is where what b's transform puts in e comes from.
+func (e inkBox) unturned(b *Box) inkBox {
+	m, _, ok := transformOf(b)
+	if !ok || e.all || !e.any {
+		return e
+	}
+	if d := m.det(); !m.affine() || math.IsNaN(d) || math.Abs(d) < 1e-6 {
+		return inkBox{all: true}
+	}
+	m = m.inv()
+	x0, y0, x1, y1 := math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
+	for _, p := range [4][2]float32{{e.x0, e.y0}, {e.x1, e.y0}, {e.x0, e.y1}, {e.x1, e.y1}} {
+		x, y, ok := m.apply(float64(p[0]), float64(p[1]))
+		if !ok || math.IsNaN(x) || math.IsNaN(y) {
+			return inkBox{all: true}
+		}
+		x0, y0, x1, y1 = math.Min(x0, x), math.Min(y0, y), math.Max(x1, x), math.Max(y1, y)
+	}
+	return inkBox{x0: float32(x0), y0: float32(y0), x1: float32(x1), y1: float32(y1), any: true}
 }
 
 // Shows says whether any of n's box, or of what's in it, may be seen

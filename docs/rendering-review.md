@@ -227,6 +227,35 @@ or element, made again for each layout.
 
 Do 1 first and measure. 2 and 3 may not be needed after it.
 
+**Measured 2026-12-25: 1 isn't worth it.** Since steps 2 to 4 a recording
+costs little: 0.25 to 0.65 ms on GitHub, the BBC, Hacker News and
+Wikipedia's front page, and about 2 ms at worst. Merging and the rest after
+it are under 0.1 ms. The worst ones weren't slow for drawing much, but for
+two walks that keeping pieces of the list wouldn't have saved:
+
+- `Page.Restyle` went through every box if a step touched a `::before` or a
+  colour: 55% of each frame of Wikipedia's pulsing dot. It now goes to the
+  element's own boxes (`generatedIn`, `redecorate`).
+- Each layer worked out for itself, each frame, whether what it's in shows
+  it: 40% of the Guardian's. What a box shows of what's in it is now worked
+  out once a painting (`viewIn`).
+
+| to record | before | after |
+|---|---|---|
+| a long Wikipedia article, its dot pulsing | 2.1 ms | 0.48 ms |
+| the Guardian's front page | 1.6 ms | 0.94 ms |
+
+The article left alone takes 15% of a core, from 28% (at 80 frames a second).
+What keeping pieces could still save is under a millisecond a frame, for the
+risk of showing a stale one. 2 and 3 would save the GPU's work, which hasn't
+been measured: that comes before deciding on them.
+
+`TestRestyledPages` compares pages restyled in place with ones laid out
+afresh. It found old faults, now fixed: the colours of list markers, of the
+"…" of a line cut short, of slotted text and in vertical text stayed as they
+were when hovered; an underline didn't reach what splits an inline box; and
+what's turned in something turned was left out where it did show.
+
 ## What not to do
 
 - **Don't rewrite layout.** The conformance work is in its details, and

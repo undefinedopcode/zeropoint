@@ -101,7 +101,7 @@ func (pt *painter) capture(b *Box) bool {
 	// it, as it is before it's turned.
 	c := [4]float32{0, 0, pt.vw, pt.vh}
 	v := homog{1 / float64(k), 0, -float64(t.X / k), 0, 1 / float64(k), -float64(t.Y / k), 0, 0, 1} // device to view
-	if u, ok := unturnedView(v.mul(full).mul(v.inv()), 0, 0, pt.vw, pt.vh); ok {
+	if u, ok := unturnedView(v.mul(full).mul(v.inv()), 0, 0, [4]float32{0, 0, pt.vw, pt.vh}); ok {
 		c = u
 	}
 	c = [4]float32{c[0] - pt.vw, c[1] - pt.vh, c[2] + pt.vw, c[3] + pt.vh}

@@ -311,10 +311,16 @@ func (pt *painter) effects(b *Box) func() {
 		// far as the view and a screen round it, as what's in it is
 		// before it's turned).
 		x0, y0, x1, y1 := -pt.vw, -pt.vh, 2*pt.vw, 2*pt.vh
-		if c, ok := unturnedView(m, fdx, fdy, pt.vw, pt.vh); ok {
+		seen := [4]float32{0, 0, pt.vw, pt.vh}
+		if pt.cull != nil {
+			seen = *pt.cull // (in a turned one)
+		}
+		oldCull, culled = pt.cull, true
+		if c, ok := unturnedView(m, fdx, fdy, seen); ok {
 			x0, y0, x1, y1 = c[0]-pt.vw, c[1]-pt.vh, c[2]+pt.vw, c[3]+pt.vh
-			oldCull, culled = pt.cull, true
 			pt.cull = &[4]float32{c[0] - 1, c[1] - 1, c[2] + 1, c[3] + 1}
+		} else {
+			pt.cull = &[4]float32{-1e9, -1e9, 1e9, 1e9} // (it can't be told)
 		}
 		v := render.Rect{X: t.X + x0*k, Y: t.Y + y0*k, W: (x1 - x0) * k, H: (y1 - y0) * k}
 		l.ResetClip(render.Clip{Rect: v})
@@ -397,10 +403,10 @@ func (pt *painter) masks(b *Box) ([]render.Image, render.Rect) {
 	return out, area // none: masked by nothing, nothing shows
 }
 
-// unturnedView is the view (vw by vh) as what's in a layer turned by m
-// (in the document, painted offset by dx, dy) is before it's turned: the
-// box round where the view's corners come from.
-func unturnedView(m homog, dx, dy, vw, vh float32) ([4]float32, bool) {
+// unturnedView is the view v (x0, y0, x1, y1) as what's in a layer turned
+// by m (in the document, painted offset by dx, dy) is before it's turned:
+// the box round where the view's corners come from.
+func unturnedView(m homog, dx, dy float32, v [4]float32) ([4]float32, bool) {
 	t := homog{1, 0, float64(dx), 0, 1, float64(dy), 0, 0, 1}
 	ti := homog{1, 0, -float64(dx), 0, 1, -float64(dy), 0, 0, 1}
 	mv := t.mul(m).mul(ti)
@@ -410,7 +416,7 @@ func unturnedView(m homog, dx, dy, vw, vh float32) ([4]float32, bool) {
 	inv := mv.inv()
 	x0, y0 := math.Inf(1), math.Inf(1)
 	x1, y1 := math.Inf(-1), math.Inf(-1)
-	for _, p := range [4][2]float64{{0, 0}, {float64(vw), 0}, {0, float64(vh)}, {float64(vw), float64(vh)}} {
+	for _, p := range [4][2]float64{{float64(v[0]), float64(v[1])}, {float64(v[2]), float64(v[1])}, {float64(v[0]), float64(v[3])}, {float64(v[2]), float64(v[3])}} {
 		x, y, ok := inv.apply(p[0], p[1])
 		if !ok {
 			return [4]float32{}, false

@@ -2,7 +2,10 @@ package layout
 
 import (
 	"reflect"
+	"slices"
 	"strings"
+
+	"golang.org/x/net/html/atom"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
@@ -19,7 +22,7 @@ func (pg *Page) Restyle(changes []style.Change) bool {
 	}
 	// Elements may share a style: what changes is an element's.
 	swap := map[swapKey]*style.Style{}
-	deco, pseudo := false, false
+	deco := false
 	var svgs map[*dom.Node]bool // those to draw again
 	for _, c := range changes {
 		if c.Node.Namespace == "svg" && c.Node.Pseudo == nil && !unchanged(c) {
@@ -59,7 +62,15 @@ func (pg *Page) Restyle(changes []style.Change) bool {
 					return false
 				}
 				swap[swapKey{nil, p[0]}] = p[1]
-				pseudo = true
+			}
+		}
+	}
+	for _, c := range changes {
+		for _, b := range pg.styledBy(c.Node) {
+			// (Vertical text's boxes have styles made of their elements',
+			// and cells the borders of what's round them.)
+			if upright(b) || c.Old.BorderCollapse && c.Old.Border != c.New.Border && inTable(b) {
+				return false
 			}
 		}
 	}
@@ -107,54 +118,262 @@ func (pg *Page) Restyle(changes []style.Change) bool {
 			b.Style, swapped = &ns, true
 			pg.restyled(b)
 		}
+		if swapped {
+			for _, ln := range b.Lines {
+				for i := range ln.Frags {
+					if f := &ln.Frags[i]; f.Kind == FragText && f.Box.Node == nil && f.Text == "…" && f.Box.Parent == b {
+						f.Box.Style = b.Style // (what's cut short ends as b's text is)
+					}
+				}
+			}
+		}
 		return swapped
 	}
-	if !deco && !pseudo {
-		// Only the restyled elements' boxes change (and the anonymous
-		// wrappers in them): those, found by element, not the whole tree
-		// (an animation's step restyles one element of thousands).
-		var down func(b *Box)
-		down = func(b *Box) {
-			for _, k := range b.Children {
-				if step(k, true) {
-					down(k)
-				}
-			}
-		}
-		for _, c := range changes {
-			for _, b := range pg.styledBy(c.Node) {
-				if step(b, false) {
-					down(b)
-				}
-			}
-		}
+	if !pg.nodes {
+		pg.restyleAll(step, deco)
 		return true
 	}
-	var walk func(b *Box, d []Deco, parentSwapped bool)
-	walk = func(b *Box, d []Deco, parentSwapped bool) {
-		swapped := step(b, parentSwapped)
-		if b.Pseudo == "marker" {
-			d = nil
+	// Only the restyled elements' boxes change (and the anonymous
+	// wrappers in them), and those of what's generated in them: found by
+	// element, not in the whole tree (an animation's step restyles one
+	// element of thousands).
+	var down func(b *Box)
+	down = func(b *Box) {
+		for _, k := range b.Children {
+			if step(k, true) {
+				down(k)
+			}
 		}
-		if deco {
-			if b.Kind == Text {
-				b.Deco = d
-			} else if b.Style != nil && (!b.Anonymous || b.Pseudo != "") {
-				s := b.Style
-				if b.Pseudo == "" && (b.Kind == Atomic || s.OutOfFlow() || s.Float != "none") {
-					d = nil
+	}
+	var whole func(b *Box, swapped bool)
+	whole = func(b *Box, swapped bool) {
+		swapped = step(b, swapped)
+		for _, k := range b.Children {
+			whole(k, swapped)
+		}
+	}
+	var decos []*Box // that have text whose decorations may have changed
+	for _, c := range changes {
+		for _, b := range pg.styledBy(c.Node) {
+			if step(b, false) {
+				down(b)
+			}
+		}
+		generates := c.Props == nil && (c.Old.Before != nil || c.Old.After != nil || c.Old.Marker != nil)
+		if generates {
+			for _, b := range pg.generatedIn(c.Node) {
+				if c.New.Marker != nil && remark(b, markerStyle(c.New.Style, c.New.Marker)) {
+					pg.restyled(b)
+					continue
 				}
-				if !s.TextDecoration.None() {
-					d = append(d[:len(d):len(d)], decoOf(s.TextDecoration, s.Font.Size))
-				}
+				whole(b, false)
+			}
+		}
+		if deco && (decorates(c.Old.Style) || decorates(c.New.Style)) || generates &&
+			(decorates(c.Old.Before) || decorates(c.New.Before) || decorates(c.Old.After) || decorates(c.New.After)) {
+			if h := pg.holder(c.Node); h != nil {
+				decos = append(decos, h)
+			}
+		}
+	}
+	redecorate(decos)
+	if pg.check {
+		pg.checkRestyled(swap)
+	}
+	return true
+}
+
+// restyleAll is Restyle's going through all the boxes, where elements
+// don't have theirs noted.
+func (pg *Page) restyleAll(step func(b *Box, parentSwapped bool) bool, deco bool) {
+	ds := decorations{}
+	var walk func(b *Box, parentSwapped bool)
+	walk = func(b *Box, parentSwapped bool) {
+		swapped := step(b, parentSwapped)
+		if b.Pseudo == "marker" && b.Node != nil {
+			if c := style.Of(b.Node); c != nil && c.Marker != nil && c.Direction == "rtl" {
+				remark(b, markerStyle(c.Style, c.Marker)) // (it has one of its own)
+				pg.restyled(b)
+				return
+			}
+		}
+		if b.Marker != nil {
+			walk(b.Marker, false)
+		}
+		if deco && b.Kind == Text {
+			b.Deco = ds.of(b)
+		}
+		for _, k := range b.Children {
+			walk(k, swapped)
+		}
+	}
+	walk(pg.Root, false)
+}
+
+// decorates says whether style s decorates its text.
+func decorates(s *style.Style) bool { return s != nil && !s.TextDecoration.None() }
+
+// decorations are those of the text in elements, by element.
+type decorations map[*dom.Node][]Deco
+
+// in is the decorations of text in n (as builder.make has them): its own,
+// and those of what it's in.
+func (ds decorations) in(n *dom.Node) []Deco {
+	if n == nil {
+		return nil
+	}
+	if d, ok := ds[n]; ok {
+		return d
+	}
+	var d []Deco
+	switch c, _ := n.Style.(*style.Computed); {
+	case c == nil:
+	case c.Display.Kind == style.DisplayContents:
+		d = ds.in(dom.FlatParentElement(n))
+	default:
+		s := c.Style
+		atomic := s.Display.InlineLevel() && (s.Display.Kind != style.DisplayInline || n.Is(atom.Input) || n.Is(atom.Fieldset))
+		if !atomic && !s.OutOfFlow() && s.Float == "none" {
+			d = ds.in(dom.FlatParentElement(n))
+		}
+		if decorates(s) {
+			d = append(d[:len(d):len(d)], decoOf(s.TextDecoration, s.Font.Size))
+		}
+	}
+	ds[n] = d
+	return d
+}
+
+// of is text box t's.
+func (ds decorations) of(t *Box) []Deco {
+	if t.Node != nil {
+		return ds.in(dom.FlatParentElement(t.Node))
+	}
+	p := t.Parent
+	for p != nil && p.Node == nil {
+		p = p.Parent
+	}
+	switch {
+	case p == nil || p.Pseudo == "marker":
+		return nil
+	case p.Pseudo != "" && decorates(p.Style):
+		d := ds.in(p.Node)
+		return append(d[:len(d):len(d)], decoOf(p.Style.TextDecoration, p.Style.Font.Size))
+	}
+	return ds.in(p.Node)
+}
+
+// redecorate gives the text in boxes the decorations it has now.
+func redecorate(boxes []*Box) {
+	if len(boxes) == 0 {
+		return
+	}
+	in := make(map[*Box]bool, len(boxes))
+	for _, b := range boxes {
+		in[b] = true
+	}
+	ds := decorations{}
+	var walk func(b *Box)
+	walk = func(b *Box) {
+		if b.Kind == Text {
+			b.Deco = ds.of(b)
+		}
+		for _, k := range b.Children {
+			walk(k)
+		}
+	}
+next:
+	for b := range in {
+		for p := b.Parent; p != nil; p = p.Parent {
+			if in[p] {
+				continue next // (done with it)
+			}
+		}
+		walk(b)
+	}
+}
+
+// remark gives the marker b is, or holds, style s; false if there's none.
+func remark(b *Box, s *style.Style) (is bool) {
+	is = b.Pseudo == "marker"
+	if is {
+		b.Style = s
+	}
+	for _, k := range b.Children {
+		if is {
+			k.Style = s
+		} else if remark(k, s) {
+			return true
+		}
+	}
+	return is
+}
+
+// generatedIn are the boxes of n's ::before, ::after and ::marker.
+func (pg *Page) generatedIn(n *dom.Node) []*Box {
+	h := pg.holder(n)
+	if h == nil {
+		return nil
+	}
+	var out []*Box
+	asked := pg.index.asked // (there's no map of these to go to instead)
+	pg.inside(h, func(b *Box) bool {
+		if b.Node == n {
+			if b.Pseudo != "" {
+				out = append(out, b)
+			}
+			if b.Marker != nil {
+				out = append(out, b.Marker)
+			}
+		}
+		return false
+	})
+	pg.index.asked = asked
+	return out
+}
+
+// checkRestyled checks that no box was left with a style swap has
+// another for, nor text with decorations other than those round it.
+func (pg *Page) checkRestyled(swap map[swapKey]*style.Style) {
+	last := func(k swapKey) bool { // (nor what's swapped for something again)
+		_, again := swap[swapKey{k.n, swap[k]}]
+		return !again
+	}
+	ds := decorations{}
+	var walk func(b *Box)
+	walk = func(b *Box) {
+		if k := boxKey(b); swap[k] != nil && swap[k] != k.s && last(k) {
+			mismatch("Restyle", b, "its old style", "another")
+		}
+		if b.Marker != nil {
+			walk(b.Marker)
+		}
+		if b.Kind == Text && b.Parent.Kind != Text {
+			if d := ds.of(b); !slices.Equal(b.Deco, d) {
+				mismatch("Restyle's decorations", b.Parent, b.Deco, d)
 			}
 		}
 		for _, k := range b.Children {
-			walk(k, d, swapped)
+			walk(k)
 		}
 	}
-	walk(pg.Root, nil, false)
-	return true
+	walk(pg.Root)
+}
+
+// inTable says whether b is a table, or a part of one.
+func inTable(b *Box) bool {
+	k := dk(b)
+	return b.tg != nil || b.coll != nil || isRowGroup(k) || k == style.DisplayTableRow || k == style.DisplayTableCell || isColumn(k)
+}
+
+// upright says whether b is in vertical text.
+func upright(b *Box) bool {
+	for ; b != nil; b = b.Parent {
+		if b.vwrap || b.vstyle != nil || b.vprin != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // unchanged says whether c came to the style there was (a rule reached
@@ -203,14 +422,14 @@ type swapKey struct {
 	s *style.Style
 }
 
-// boxKey is whose style a box has: its element's (a text box, its
-// parent's), or a pseudo-element's (nil: theirs aren't shared).
+// boxKey is whose style a box has: its element's (a text box, that of
+// what it's in, its slot if it has one), or a pseudo-element's (nil: theirs aren't shared).
 func boxKey(b *Box) swapKey {
 	switch {
 	case b.Pseudo != "" || b.Node == nil:
 		return swapKey{nil, b.Style}
 	case b.Node.Type == dom.TextNode:
-		return swapKey{b.Node.Parent, b.Style}
+		return swapKey{dom.FlatParentElement(b.Node), b.Style}
 	}
 	return swapKey{b.Node, b.Style}
 }
