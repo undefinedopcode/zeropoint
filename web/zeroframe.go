@@ -98,9 +98,8 @@ func (z *Zero) syncFrames(ts *text.System) {
 			f.child.Resize(w, h, z.pixelRatio()*zoom)
 		}
 		z.frameSource(f)
-		if w > 0 && h > 0 {
-			f.child.layoutIn(ts, w, h)
-		}
+		// (one with no size runs all the same: widgets start so)
+		f.child.layoutIn(ts, w, h)
 		z.frameState(f)
 	}
 	z.framesChanged()
@@ -142,12 +141,12 @@ func (z *Zero) frameSized() {
 	z.layoutDoc(z.js.d, z.viewed)
 }
 
-// scanFrames is d's iframes, in tree order (found again only when its
+// scanFrames is d's iframes, those in shadow trees too, in tree order (found again only when its
 // tree changed).
 func (z *Zero) scanFrames(d *zeroDoc) []*dom.Node {
 	if z.frameScan.doc != d || z.frameScan.shape != d.dom.Elements() {
 		z.frameScan.doc, z.frameScan.shape, z.frameScan.els = d, d.dom.Elements(), z.frameScan.els[:0]
-		d.dom.Root.Walk(func(n *dom.Node) bool {
+		d.dom.Root.WalkShadow(func(n *dom.Node) bool {
 			if n.Framed() {
 				z.frameScan.els = append(z.frameScan.els, n)
 			}
@@ -216,14 +215,14 @@ func (z *Zero) framesLoaded() bool {
 	}
 	if z.frameScan.doc != d || z.frameScan.shape != d.dom.Elements() {
 		has := false
-		d.dom.Root.Walk(func(n *dom.Node) bool {
+		d.dom.Root.WalkShadow(func(n *dom.Node) bool {
 			has = has || n.Framed()
 			return !has
 		})
 		return !has // (iframes not yet made into frames)
 	}
 	for _, f := range z.frames {
-		if !f.loaded && f.w > 0 && f.h > 0 && f.source != "about:blank" { // (blank: at once)
+		if !f.loaded && f.source != "about:blank" { // (blank: at once)
 			return false
 		}
 	}
@@ -455,7 +454,7 @@ func (z *Zero) frameState(f *zframe) {
 	// The iframe's load comes after its window's (its scripts run, and
 	// its load event fired), as in browsers: the page's onload can talk
 	// to the frame's listeners.
-	if f.loadDue && (f.w <= 0 || f.h <= 0 || f.child.windowLoaded()) { // (an empty frame isn't run)
+	if f.loadDue && f.child.windowLoaded() {
 		f.loadDue, f.loaded = false, true
 		if x := f.child.js; x != nil {
 			x.toldClose = false

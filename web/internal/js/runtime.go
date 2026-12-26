@@ -474,6 +474,10 @@ func (r *Runtime) MarkBuiltin(name string) { r.rt.MarkBuiltin(name) }
 // IsBuiltin says whether name is a script MarkBuiltin marked.
 func (r *Runtime) IsBuiltin(name string) bool { return r.rt.IsBuiltin(name) }
 
+// CalledByBuiltin says whether what called the native function running is
+// one of the built-in scripts.
+func (r *Runtime) CalledByBuiltin() bool { return r.rt.CalledByBuiltin() }
+
 // IsBuiltinFunction says whether v is a function a script MarkBuiltin
 // marked defines.
 func (r *Runtime) IsBuiltinFunction(v Value) bool { return r.rt.IsBuiltinFunction(v.raw()) }

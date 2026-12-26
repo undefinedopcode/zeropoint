@@ -84,9 +84,19 @@ func (z *Zero) childFrames() []*zframe {
 	return out
 }
 
+// treeFrames are z's frames that its window counts (length, [0], [name]):
+// not those in shadow trees.
+func (z *Zero) treeFrames() []*zframe {
+	return slices.DeleteFunc(z.childFrames(), func(f *zframe) bool { return f.el.RootOf().IsShadowRoot() })
+}
+
 // namedFrame is the frame named name among z's, or (deep) those in it.
 func (z *Zero) namedFrame(name string, deep bool) *Zero {
-	for _, f := range z.childFrames() {
+	fs := z.treeFrames()
+	if deep {
+		fs = z.childFrames()
+	}
+	for _, f := range fs {
 		if f.el.Attr("name") == name {
 			return f.child
 		}
@@ -136,7 +146,7 @@ func (e *scriptEnv) setupWindows(host *js.Object) {
 	host.SetOperation("winFrames", 0, func(c js.Call) js.Value {
 		var hs []any
 		if x := handle(c, 0); x != nil {
-			for _, f := range x.childFrames() {
+			for _, f := range x.treeFrames() {
 				hs = append(hs, f.child.winHandle())
 			}
 		}
@@ -449,7 +459,7 @@ func (z *Zero) framesUpdate(now bool) {
 		return
 	}
 	var names []string
-	fs := z.childFrames()
+	fs := z.treeFrames()
 	for _, f := range fs {
 		names = append(names, f.el.Attr("name"))
 	}

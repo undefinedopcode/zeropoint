@@ -271,6 +271,14 @@ func (e *scriptEnv) setupNet() {
 	host.SetOperation("fireTrusted", 2, func(c js.Call) js.Value {
 		return vm.ToValue(e.idbFire(c.Arg(0), c.Arg(1), js.Undefined)&1 != 0)
 	})
+	// trust(event): the browser made it (for one a handler gets before
+	// it's dispatched).
+	host.SetOperation("trust", 1, func(c js.Call) js.Value {
+		if x := eventOf(c.Arg(0)); x != nil {
+			x.trusted = true
+		}
+		return js.Undefined
+	})
 	// parseDocument(text, mime, url): XMLHttpRequest's document
 	// response: an HTML or XML document of that type and URL, or null
 	// (XML that isn't well-formed).

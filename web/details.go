@@ -105,7 +105,7 @@ func (e *scriptEnv) detailsToggled(d *dom.Node, wasOpen bool) {
 			}
 			return "closed"
 		}
-		e.fire(d, &jsEvent{typ: "toggle", kind: "ToggleEvent",
+		e.fire(d, &jsEvent{typ: "toggle", kind: "ToggleEvent", trusted: true,
 			init: map[string]any{"oldState": state(was), "newState": state(d.HasAttr("open"))}})
 	})
 }

@@ -956,6 +956,9 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		return of(n).Body()
 	}, nil)
 	e.acc(doc, "currentScript", func(n *dom.Node) any {
+		if r := e.running; r != nil && r.RootOf().IsShadowRoot() {
+			return nil // (not told of a shadow tree's)
+		}
 		if windowless(n) {
 			return nil
 		}

@@ -354,6 +354,11 @@ fragment float4 image_fs(ImgV v [[stage_in]], texture2d<float> img [[texture(0)]
 	if (u.repeat.x > 0.5) local.x = modf_(local.x, v.src.z);
 	if (u.repeat.y > 0.5) local.y = modf_(local.y, v.src.w);
 	float2 t = local * v.params.zw / v.src.zw + u.texOrigin;
+	// Filtering at its edge mustn't reach what's past the used region: a
+	// pooled texture has what was last drawn there.
+	float2 lo = u.texOrigin + 0.5, hi = max(u.texOrigin + v.params.zw - 0.5, lo);
+	if (u.repeat.x < 0.5) t.x = clamp(t.x, lo.x, hi.x);
+	if (u.repeat.y < 0.5) t.y = clamp(t.y, lo.y, hi.y);
 	float4 c = img.sample(s, t / u.texSize, gradient2d(gx, gy));
 	if (any(u.color != float2(1.0))) {
 		// Linear in the color, so it works on premultiplied pixels.

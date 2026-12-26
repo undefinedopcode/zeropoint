@@ -1024,7 +1024,9 @@ func (e *scriptEnv) setupEvents(target *js.Object) {
 		if x.dispatching {
 			panic(e.domErr("InvalidStateError", "The event is already being dispatched."))
 		}
-		x.trusted = false
+		// (the browser's own events come through here too, from the
+		// engine's scripts: those are trusted)
+		x.trusted = vm.CalledByBuiltin()
 		n, ok := t.(*dom.Node)
 		if ok && x.typ == "click" && (x.kind == "MouseEvent" || x.kind == "PointerEvent") && n.Type == dom.ElementNode && (x.bubbles || activates(n)) {
 			// (a script's own click does what a click does)

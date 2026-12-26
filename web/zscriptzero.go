@@ -355,7 +355,7 @@ func (z *Zero) pumpScripts(d *zeroDoc, v laidFor) {
 	}
 	resized := e.resized(v.w, v.h)
 	if resized {
-		e.fire(windowKey{}, &jsEvent{typ: "resize", kind: "UIEvent", trusted: true})
+		e.fire(windowKey{}, &jsEvent{typ: "resize", kind: "Event", trusted: true})
 	}
 	e.screenTick(resized)
 	e.mediaChanges()

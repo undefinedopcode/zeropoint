@@ -340,6 +340,11 @@ void main() {
 	if (uRepeat.y > 0.5) local.y = mod(local.y, vSrc.w);
 	float ly = uTopDown > 0.5 ? local.y : vSrc.w - local.y;
 	vec2 t = vec2(local.x, ly) * vParams.zw / vSrc.zw + uTexOrigin;
+	// Filtering at its edge mustn't reach what's past the used region: a
+	// pooled texture has what was last drawn there.
+	vec2 lo = uTexOrigin + 0.5, hi = max(uTexOrigin + vParams.zw - 0.5, lo);
+	if (uRepeat.x < 0.5) t.x = clamp(t.x, lo.x, hi.x);
+	if (uRepeat.y < 0.5) t.y = clamp(t.y, lo.y, hi.y);
 	if (uTopDown < 0.5) { gx.y = -gx.y; gy.y = -gy.y; }
 	vec4 c = textureGrad(uImage, t / uTexSize, gx, gy);
 	if (uColor != vec2(1.0)) {

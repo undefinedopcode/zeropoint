@@ -452,7 +452,7 @@ func (z *Zero) layoutStale() bool {
 		return stale
 	}
 	for _, f := range z.frames {
-		if f.w > 0 && f.h > 0 && f.child.layoutStale() {
+		if f.child.layoutStale() {
 			return true
 		}
 	}

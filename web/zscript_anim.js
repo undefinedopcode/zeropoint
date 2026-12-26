@@ -1214,6 +1214,7 @@
     evs.forEach(function (x) {
       var a = x[0], typ = x[1];
       var ev = new AnimationPlaybackEvent(typ, { currentTime: x[2], timelineTime: timeOut(a[$$s], isProg(a[$$s].timeline) ? tlNow(a[$$s].timeline) : frameTime) });
+      if (host.trust) host.trust(ev);
       var h = a[$$s].handlers[typ];
       if (h) {
         try { h.call(a, ev); } catch (e) { g.reportError ? g.reportError(e) : setTimeout(function () { throw e; }); }

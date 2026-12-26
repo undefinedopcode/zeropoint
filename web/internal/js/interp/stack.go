@@ -541,3 +541,13 @@ func (rt *Runtime) nativeFnName() string {
 
 // IsBuiltin says whether name is a script MarkBuiltin marked.
 func (rt *Runtime) IsBuiltin(name string) bool { return rt.builtinFiles[name] }
+
+// CalledByBuiltin says whether what called the native function running is
+// a built-in script's code (not a page's, nor the host).
+func (rt *Runtime) CalledByBuiltin() bool {
+	if len(rt.frames) == 0 {
+		return false
+	}
+	f := rt.frames[len(rt.frames)-1].f
+	return f != nil && f.File != nil && rt.builtinFiles[f.File.Name()]
+}

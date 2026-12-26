@@ -1453,7 +1453,7 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 			}
 		}
 	}()
-	n.Walk(func(x *dom.Node) bool {
+	n.WalkShadow(func(x *dom.Node) bool {
 		if x.Is(atom.Template) && x.Namespace == "" {
 			return false // (its content's inert)
 		}
