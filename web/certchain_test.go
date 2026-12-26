@@ -7,14 +7,19 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/pem"
+	"errors"
 	"io"
 	"log"
 	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 	"time"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/distrust"
 )
 
 type testCert struct {
@@ -114,5 +119,58 @@ func TestMissingIntermediate(t *testing.T) {
 		}
 		srv.CloseClientConnections()
 		srv.Close()
+	}
+}
+
+// An authority browsers block is refused though the system trusts its
+// root; another way up from the same certificate still does.
+func TestBlockedAuthority(t *testing.T) {
+	root, other := makeCert(t, "root", nil, nil), makeCert(t, "other", nil, nil)
+	mid := makeCert(t, "mid", root, nil)
+	leaf := makeCert(t, "leaf", mid, func(c *x509.Certificate) {
+		c.IsCA, c.KeyUsage, c.DNSNames = false, x509.KeyUsageDigitalSignature, []string{"a.test"}
+	})
+	// mid's key, vouched for by other too.
+	der, err := x509.CreateCertificate(rand.Reader, mid.c, other.c, mid.c.PublicKey, other.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cross, _ := x509.ParseCertificate(der)
+	roots := x509.NewCertPool()
+	roots.AddCert(root.c)
+	roots.AddCert(other.c)
+	check := func(up ...*x509.Certificate) error {
+		return verifyChain(t.Context(), "a.test", append([]*x509.Certificate{leaf.c}, up...), roots)
+	}
+	if err := check(mid.c); err != nil {
+		t.Fatal(err)
+	}
+	defer distrust.Block(root.c)()
+	var e *distrust.Error
+	if err := check(mid.c); !errors.As(err, &e) || e.Name != "root" {
+		t.Errorf("its root blocked: %v", err)
+	}
+	if err := check(mid.c, cross); err != nil {
+		t.Errorf("with another way up: %v", err)
+	}
+	defer distrust.Block(mid.c)()
+	if err := check(mid.c, cross); !errors.As(err, &e) || e.Name != "mid" {
+		t.Errorf("itself blocked: %v", err)
+	}
+}
+
+// The compromised eMudhra intermediates are on the list.
+func TestEMudhraBlocked(t *testing.T) {
+	b, err := os.ReadFile("testdata/emudhra-g3c.pem")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ := pem.Decode(b)
+	c, err := x509.ParseCertificate(p.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if distrust.Check([]*x509.Certificate{c, c}) == nil {
+		t.Error("not refused")
 	}
 }

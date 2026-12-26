@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/distrust"
 )
 
 // Servers set up wrongly send their certificate without the intermediate
@@ -44,7 +46,7 @@ func verifyChain(ctx context.Context, host string, sent []*x509.Certificate, roo
 	for _, c := range sent[1:] {
 		opts.Intermediates.AddCert(c)
 	}
-	_, err := sent[0].Verify(opts)
+	chains, err := sent[0].Verify(opts)
 	have := append([]*x509.Certificate(nil), sent...)
 	for i := 0; i < aiaDepth; i++ {
 		var unknown x509.UnknownAuthorityError
@@ -57,7 +59,13 @@ func verifyChain(ctx context.Context, host string, sent []*x509.Certificate, roo
 		}
 		have = append(have, next)
 		opts.Intermediates.AddCert(next)
-		_, err = sent[0].Verify(opts)
+		chains, err = sent[0].Verify(opts)
+	}
+	// (one chain that browsers trust too is enough)
+	for _, c := range chains {
+		if err = distrust.Check(c); err == nil {
+			break
+		}
 	}
 	if err != nil {
 		return &tls.CertificateVerificationError{UnverifiedCertificates: sent, Err: err}
