@@ -1969,7 +1969,13 @@ func (e *scriptEnv) navigateNav(s string, replace, quiet bool) {
 		return
 	}
 	z := e.z
-	e.post(func() { z.scriptNavigate(to, replace) })
+	e.goings++
+	n := e.goings
+	e.post(func() {
+		if n > e.stayed {
+			z.scriptNavigate(to, replace)
+		}
+	})
 }
 
 // clone is the HTML structured clone of v (structuredClone, history

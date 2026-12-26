@@ -105,6 +105,15 @@ func (r *Runtime) Caller() *Runtime {
 	return r
 }
 
+// Entry is the Runtime of the script or callback the host began with (r if
+// none's running).
+func (r *Runtime) Entry() *Runtime {
+	if id, ok := r.rt.EntryRealm(); ok && id < len(r.sh.views) && r.sh.views[id] != nil {
+		return r.sh.views[id]
+	}
+	return r
+}
+
 // RealmOf is the Runtime of the realm o was made in (as far as can be
 // told: see interp's ObjectRealm), false if none can be.
 func (r *Runtime) RealmOf(o *Object) (*Runtime, bool) {

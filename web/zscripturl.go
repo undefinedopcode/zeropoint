@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"net/url"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
@@ -220,8 +221,8 @@ type baseMemo struct {
 // parse; else the fallback. It follows the tree as scripts change it.
 func (e *scriptEnv) baseOf(d *dom.Document) *wurl.URL {
 	var fallback *wurl.URL
-	if e.d.url != nil {
-		fallback, _ = wurl.Parse(e.d.url.String(), nil)
+	if u := cmp.Or(e.openedAt, e.d.url); u != nil {
+		fallback, _ = wurl.Parse(u.String(), nil)
 	}
 	if d == nil || d.Root == nil {
 		return fallback

@@ -112,6 +112,24 @@ func (h *History) ReplaceDoc(url string) {
 	h.Replace(url)
 }
 
+// Unleave takes back the going to another document from doc, which hadn't
+// come: the current entry is doc's again.
+func (h *History) Unleave(doc int) {
+	if h.at < 0 || doc == 0 || h.entries[h.at].Doc == doc {
+		return
+	}
+	u := h.left[doc]
+	if h.at > 0 && h.entries[h.at-1].Doc == doc {
+		h.entries = h.entries[:h.at]
+		h.at--
+		return
+	}
+	h.entries[h.at].Doc = doc
+	if u != "" {
+		h.entries[h.at].URL = u
+	}
+}
+
 // leave notes the current document's URL, as it's navigated from.
 func (h *History) leave() {
 	if h.at < 0 {

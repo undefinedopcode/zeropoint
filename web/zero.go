@@ -638,24 +638,40 @@ func (z *Zero) notify() {
 func (z *Zero) start(u *url.URL, src string, given bool) { z.load(u, src, given, nil) }
 
 // failed shows why a page couldn't load.
-func (z *Zero) failed(u *url.URL, err error) { z.showFailure(u, "Can't load the page", err) }
+func (z *Zero) failed(u *url.URL, err error) { z.failedAt(z.navNow(), u, err) }
+
+// failedAt is failed for navigation gen.
+func (z *Zero) failedAt(gen int, u *url.URL, err error) {
+	z.showFailure(gen, u, "Can't load the page", err)
+}
+
+// navNow is the last navigation's number.
+func (z *Zero) navNow() int {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	return z.gen
+}
 
 // showFailure shows a page saying what (in a few words) went wrong with
 // u, and err, in its place.
-func (z *Zero) showFailure(u *url.URL, what string, err error) {
-	z.showInstead(u, fmt.Sprintf(`<!doctype html><title>%[1]s</title><body style="font-family:sans-serif;margin:3em">
+func (z *Zero) showFailure(gen int, u *url.URL, what string, err error) {
+	z.showInstead(gen, u, fmt.Sprintf(`<!doctype html><title>%[1]s</title><body style="font-family:sans-serif;margin:3em">
 <h1 style="font-size:1.4em">%[1]s</h1><p style="color:#555">%[2]s</p><p>%[3]s</p>`,
 		html.EscapeString(what), html.EscapeString(u.String()), html.EscapeString(err.Error())), err)
 }
 
-// showInstead shows the page src in the place of u, which failed with err.
-func (z *Zero) showInstead(u *url.URL, src string, err error) {
+// showInstead shows the page src in the place of u, which failed with err,
+// if navigation gen, to it, is still the last.
+func (z *Zero) showInstead(gen int, u *url.URL, src string, err error) {
 	z.mu.Lock()
 	w, h, dark := z.w, z.h, z.dark // Resize can run meanwhile
 	z.mu.Unlock()
 	d, _ := z.parse(context.Background(), strings.NewReader(src), u, "text/html", "", w, h, dark)
 	z.mu.Lock()
 	defer z.mu.Unlock()
+	if z.gen != gen {
+		return // (gone elsewhere since, or told to stay)
+	}
 	z.setDoc(d)
 	z.pdfsDone()
 	if e, ok := z.hist.Current(); ok {

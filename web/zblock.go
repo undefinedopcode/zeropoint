@@ -293,8 +293,8 @@ func (z *Zero) imageBlocked(u string) {
 
 // frameBlocked has z, a frame whose page at u was blocked, show nothing,
 // and its element not be shown.
-func (z *Zero) frameBlocked(u *url.URL) {
-	z.showInstead(u, "<!doctype html>", errBlocked)
+func (z *Zero) frameBlocked(gen int, u *url.URL) {
+	z.showInstead(gen, u, "<!doctype html>", errBlocked)
 	p := z.parentEngine()
 	p.blockMu.Lock()
 	if p.noFrames == nil {

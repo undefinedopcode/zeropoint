@@ -46,7 +46,7 @@ func (e *scriptEnv) writeTarget(d *dom.Document) (from, o *scriptEnv) {
 // until it's closed. One being parsed, or written by a script of its own,
 // is left as it is.
 func (e *scriptEnv) docOpen(d *dom.Document) {
-	_, o := e.writeTarget(d)
+	from, o := e.writeTarget(d)
 	if wr := o.writeBufs[d]; d == o.d.dom && (o.parsing || o.aborted) || wr != nil && wr.running {
 		return
 	}
@@ -59,11 +59,69 @@ func (e *scriptEnv) docOpen(d *dom.Document) {
 	}
 	// It's rid of what listens to it, and of who waited for it to load.
 	o.opened = true
+	o.stay()
+	o.takeURL(from.entry())
 	o.pageGone()
 	o.writeBufs[d] = &docWriting{w: d.NewWriter()} // (emptied)
 	o.z.framesUpdate(true)
 	o.d.needs.add(dueSheets | dueTree)
 	o.z.restyled()
+}
+
+// stay calls off the window's going elsewhere: a navigation its scripts
+// asked for or that's on its way, with what the page is fetching, and a
+// refresh.
+func (e *scriptEnv) stay() {
+	z := e.z
+	asked := e.goings > e.stayed
+	e.stayed = e.goings
+	z.mu.Lock()
+	z.refreshTo = ""
+	come := z.js == e && z.doc != nil && z.doc != e.d // (there, but not the one shown yet)
+	going := come || z.loading && z.doc == e.d && z.gen != e.d.nav
+	if going {
+		e.kept = true
+		if z.cancel != nil {
+			z.cancel()
+			z.cancel = nil
+		}
+		z.gen++ // (what comes of it isn't wanted)
+		if come {
+			z.setDoc(e.d)
+			z.dropLoads()
+		}
+		z.loading = false
+		z.hist.Unleave(e.d.histDoc)
+		z.notify()
+	}
+	z.mu.Unlock()
+	if asked || going {
+		for _, cancel := range e.fetches {
+			cancel()
+		}
+	}
+}
+
+// dropLoads forgets the loads the app, or the page z's a frame of, hasn't
+// been told of yet (z.mu held).
+func (z *Zero) dropLoads() {
+	z.effects = slices.DeleteFunc(z.effects, func(e zp.WebEffect) bool { _, is := e.(zp.WebLoaded); return is })
+}
+
+// takeURL gives e's document the URL of x's, whose script opens it.
+func (e *scriptEnv) takeURL(x *scriptEnv) {
+	if x == e || e.gone() {
+		return
+	}
+	u := *x.docURL()
+	u.Fragment, u.RawFragment = "", ""
+	e.openedAt = &u
+	clear(e.bases)
+	e.z.mu.Lock()
+	if h, ok := e.z.hist.Current(); ok {
+		h.URL = u.String()
+	}
+	e.z.mu.Unlock()
 }
 
 // pageGone drops the page's listeners and handlers, at its window and all
@@ -188,6 +246,12 @@ func (e *scriptEnv) writeOn(wr *docWriting) {
 		return
 	}
 	delete(e.writeBufs, d)
+	if e.ready == "complete" || e.kept {
+		e.kept, e.toldClose = false, true
+		e.z.mu.Lock()
+		e.z.effects = append(e.z.effects, zp.WebLoaded{URL: e.d.url.String()}) // (once its window's load has been)
+		e.z.mu.Unlock()
+	}
 	if e.ready != "complete" {
 		return // (its load's still to come)
 	}
@@ -201,9 +265,6 @@ func (e *scriptEnv) writeOn(wr *docWriting) {
 		e.fire(d.Root, newEvent("DOMContentLoaded", true, false))
 		e.loadWhenFramesLoaded()
 	})
-	e.z.mu.Lock()
-	e.z.effects = append(e.z.effects, zp.WebLoaded{URL: e.d.url.String()})
-	e.z.mu.Unlock()
 }
 
 // writtenIn takes in what the writer made, but for its scripts.

@@ -44,7 +44,7 @@ func (z *Zero) crashed(x any, rest []threadPost) {
 	}
 	z.later = nil
 	z.frameNow = time.Time{}
-	z.showFailure(u, "This page crashed", errCrashed)
+	z.showFailure(z.navNow(), u, "This page crashed", errCrashed)
 	th.mu.Lock()
 	th.queue = append(rest, th.queue...)
 	th.dirty, th.painted = true, true

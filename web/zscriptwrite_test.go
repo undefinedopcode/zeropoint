@@ -135,3 +135,57 @@ func TestWriteWhileParsing(t *testing.T) {
 		}
 	}
 }
+
+// A document another window's script opens has that one's URL, and isn't
+// left for where it was going.
+func TestDocumentOpenStays(t *testing.T) {
+	z := framed(t, map[string]string{
+		"https://a.com/late":    `<!doctype html><p>late`,
+		"https://a.com/x/other": `<!doctype html><p>other<script>function own() { document.write("<b>o</b>"); document.close() }</script>`,
+		"https://a.com/refresh": `<!doctype html><meta http-equiv=refresh content="0.2;url=/late"><p>r`,
+		"https://a.com/": `<!doctype html><body><script>
+var out = {};
+var T = ms => new Promise(r => setTimeout(r, ms));
+var fr = a => { const f = document.createElement("iframe"); Object.assign(f, a || {}); document.body.append(f); return f };
+var load = f => new Promise(r => f.onload = () => { f.onload = null; r() });
+var at = u => u.replace(location.origin, "");
+var put = f => { f.contentDocument.open(); f.contentDocument.write("<a href=rel>w</a>"); f.contentDocument.close() };
+var show = f => { const d = f.contentDocument, a = d.querySelector("a"); return d.body.textContent.trim().slice(0, 5) + "|" + at(d.URL) + "|" + at(f.contentWindow.location.href) + "|" + (a ? at(a.href) : "") };
+(async () => {
+ location.hash = "h";
+ let f = fr(); put(f); out.blank = show(f);
+ f = fr({ src: "/x/other" }); await load(f); put(f); out.page = show(f);
+ f = fr({ src: "/x/other" }); await load(f); f.contentWindow.eval("setTimeout(own, 1)"); await T(100); out.own = show(f);
+ f = fr({ src: "/late" }); put(f); await T(400); out.coming = show(f);
+ f = fr({ src: "/x/other" }); await load(f); f.contentWindow.location.href = "/late"; put(f); await T(400); out.going = show(f);
+ f.src = "/late"; await load(f); await T(50); out.after = show(f);
+ f = fr({ src: "/refresh" }); await load(f); put(f); await T(600); out.refresh = show(f);
+ f = fr({ src: "/late" }); put(f); f.src = "/late"; await load(f); out.again = show(f);
+ f.src = "/late"; let n = 0; f.onload = () => n++; await T(300); out.same = String(n);
+ f = fr({ src: "javascript:'FAIL'" }); put(f); await T(100); out.js = show(f) + f.contentDocument.readyState;
+ f = fr(); let d = f.contentDocument; f.remove(); d.open(); out.gone = d.URL;
+ out.done = 1;
+})();
+</script>`,
+	})
+	for end := time.Now().Add(20 * time.Second); eval(t, z, `String(out.done)`) != "1" && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		z.Settle(testText, 800, 600, 50*time.Millisecond)
+	}
+	for k, want := range map[string]string{
+		"again":   "late|/late|/late|",
+		"same":    "1",
+		"js":      "w|/|/|/relcomplete",
+		"gone":    "about:blank",
+		"blank":   "w|/|/|/rel",
+		"page":    "w|/|/|/rel",
+		"own":     "o|/x/other|/x/other|",
+		"coming":  "w|/|/|/rel",
+		"going":   "w|/|/|/rel",
+		"after":   "late|/late|/late|",
+		"refresh": "w|/|/|/rel",
+	} {
+		if got := eval(t, z, `String(out.`+k+`)`); got != want {
+			t.Errorf("%s: got %s, want %s", k, got, want)
+		}
+	}
+}

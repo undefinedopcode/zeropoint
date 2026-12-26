@@ -343,6 +343,13 @@ func (z *Zero) frameSource(f *zframe) {
 		return
 	}
 	f.source = src
+	if x := f.child.js; x != nil && x.toldClose {
+		// (the load of what was written in it: a browser's is over by now)
+		x.toldClose, f.loadDue = false, false
+		f.child.mu.Lock()
+		f.child.dropLoads()
+		f.child.mu.Unlock()
+	}
 	switch {
 	case strings.HasPrefix(src, "srcdoc:"):
 		f.label = "about:srcdoc"
@@ -450,6 +457,9 @@ func (z *Zero) frameState(f *zframe) {
 	// to the frame's listeners.
 	if f.loadDue && (f.w <= 0 || f.h <= 0 || f.child.windowLoaded()) { // (an empty frame isn't run)
 		f.loadDue, f.loaded = false, true
+		if x := f.child.js; x != nil {
+			x.toldClose = false
+		}
 		if e := z.scriptsOn(); e != nil {
 			e.fireOn(f.el, "load", false)
 			if e.loadWait {

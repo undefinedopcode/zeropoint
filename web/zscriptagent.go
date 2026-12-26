@@ -208,6 +208,15 @@ func (e *scriptEnv) maker(d *dom.Document) *scriptEnv {
 	return nil
 }
 
+// entry is the window whose script or callback the engine began with, that
+// led to the native running now (e if it's no window of e's engine's).
+func (e *scriptEnv) entry() *scriptEnv {
+	if x := e.agent.envs[e.vm.Entry().Realm()]; x != nil {
+		return x
+	}
+	return e
+}
+
 // caller is the window whose script called the native running now (e
 // if it's no window of e's engine's).
 func (e *scriptEnv) caller() *scriptEnv {

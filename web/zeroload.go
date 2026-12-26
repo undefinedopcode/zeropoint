@@ -579,7 +579,9 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 				z.mu.Unlock()
 				return
 			}
-			z.loading, z.prog, z.cancel = false, 1, nil
+			// (loading, till what says it failed is there)
+			told := ctx.Err() == nil && !errors.Is(err, errDownloaded)
+			z.loading, z.prog, z.cancel = told, 1, nil
 			if errors.Is(err, errDownloaded) {
 				// saved, not shown: the page stays as it was
 				z.hist.Drop()
@@ -588,15 +590,15 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 				return
 			}
 			z.mu.Unlock()
-			if ctx.Err() != nil {
+			if !told {
 				z.notify()
 				return
 			}
 			if z.host != nil && errors.Is(err, errBlocked) {
-				z.frameBlocked(u)
+				z.frameBlocked(gen, u)
 				return
 			}
-			z.failed(u, err)
+			z.failedAt(gen, u, err)
 		}
 		var final *zeroDoc
 		if given || u.Scheme == "about" {

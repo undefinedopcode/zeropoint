@@ -315,6 +315,18 @@ func (rt *Runtime) ObjectRealm(o *object.Object) (int, bool) {
 	return 0, false
 }
 
+// EntryRealm is the realm of the outermost script frame running that
+// isn't a built-in's: of the script or callback the host began with (the
+// entry realm's stand-in). False when none is.
+func (rt *Runtime) EntryRealm() (int, bool) {
+	for i := range rt.frames {
+		if f := rt.frames[i].f; f != nil && (f.File == nil || !rt.builtinFiles[f.File.Name()]) {
+			return int(f.Realm), true
+		}
+	}
+	return 0, false
+}
+
 // CallerRealm is the realm of the innermost script frame running that
 // isn't a built-in's (MarkBuiltin): while a native runs, the realm of
 // the page's code that called it, through any of the host's JS (the

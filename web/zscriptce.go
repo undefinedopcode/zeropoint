@@ -121,6 +121,12 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 			name == "media" || name == "imagesrcset" || name == "imagesizes") {
 			e.linkSheet(n)
 		}
+		if name == "src" && had && n.Is(atom.Iframe) && old == n.Attr("src") && !n.HasAttr("srcdoc") {
+			if f := e.z.frames[n]; f != nil && f.source != "about:blank" {
+				f.source = "" // (set to what it was, it's loaded again)
+				e.z.restyled()
+			}
+		}
 		if dom.Shapes(name) {
 			e.flowNote(n, nil)
 		}

@@ -336,6 +336,11 @@ type scriptEnv struct {
 	scripts       []*scriptSource      // the page's still to run (runScripts)
 	deferred      []*scriptSource      // deferred ones and modules, for when the page is parsed
 	holdScripts   bool                 // inserted leaves scripts be: what puts them in runs them (docWriting)
+	goings        int                  // how many navigations its scripts asked for
+	stayed        int                  // those up to this were called off (stay)
+	kept          bool                 // stay stopped a page that was coming: its frame's load is this document's to give
+	toldClose     bool                 // a document written was closed, and its frame's load is still to be told of
+	openedAt      *url.URL             // the URL of the window that opened its document (document.open; nil: its own)
 	aborted       bool                 // window.stop ended the parsing: document.open does nothing
 	noWrite       bool                 // the script running can't document.write (it isn't the parser's)
 	scriptsComing int                  // scripts put in that are being fetched
