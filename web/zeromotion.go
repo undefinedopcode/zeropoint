@@ -65,6 +65,8 @@ type motion struct {
 	progress    map[int]*progress
 	told        map[int]bool
 	progressRev int
+	// vw and vh are the viewport's size, as last stepped in (viewMoved).
+	vw, vh float64
 }
 
 type motionEvent struct {
@@ -200,6 +202,7 @@ func (z *Zero) motionOf(d *zeroDoc) *motion {
 			}
 		}
 		d.styler.OnStyle = m.styled
+		d.styler.InMotion = func(n *dom.Node) bool { return m.els[n] != nil || len(m.scripts[n]) > 0 }
 	}
 	return m
 }
@@ -666,6 +669,7 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 	} else if !forced {
 		m.stepped = now
 	}
+	m.viewMoved()
 	for n, em := range m.els {
 		c, _ := n.Style.(*style.Computed)
 		if c == nil || n.Parent == nil || generated(n) && n.Parent.Parent == nil || z.takenOut(m, n) {
@@ -1053,6 +1057,24 @@ func (m *motion) stepTracks(n *dom.Node, a *anim, s *style.Style, p float64, eas
 			t = 0
 		}
 		style.Interpolate(s, frame(x, prop), frame(y, prop), prop, t)
+	}
+}
+
+// viewMoved has the keyframes that go by the viewport's size made again if
+// it's another than when they were (scripts' own are in stepScript).
+func (m *motion) viewMoved() {
+	env := m.st.Env()
+	if env.Width == m.vw && env.Height == m.vh {
+		return
+	}
+	m.vw, m.vh, m.shared = env.Width, env.Height, nil
+	for _, em := range m.els {
+		for _, a := range em.anims {
+			if slices.ContainsFunc(a.kf, func(s *style.Style) bool { return s != nil && s.GoesByView() }) {
+				a.kf = nil
+				em.held, em.settled, em.last = nil, false, nil
+			}
+		}
 	}
 }
 

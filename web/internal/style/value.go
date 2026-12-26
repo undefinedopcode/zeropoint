@@ -131,10 +131,12 @@ func fmtF(f float32) string {
 type units struct {
 	em, rem float64 // font sizes
 	vw, vh  float64 // a hundredth of the viewport
-	upright bool    // the lines are vertical: vi is of its height, vb of its width
-	ch, ex  float64 // the width of "0" and the height of "x"
-	lh      float64 // line height in px
-	rlh     float64
+	// seesView, if set, is told when they're asked for.
+	seesView func()
+	upright  bool    // the lines are vertical: vi is of its height, vb of its width
+	ch, ex   float64 // the width of "0" and the height of "x"
+	lh       float64 // line height in px
+	rlh      float64
 	// lhNormal and rlhNormal: they're of line-height: normal, the font's
 	// own (fu's; lh and rlh are estimates).
 	lhNormal, rlhNormal bool
@@ -192,13 +194,23 @@ func (u *units) font(n float64, unit string) float64 {
 	return n * float64(f.Normal)
 }
 
+// view is a hundredth of the viewport's width and height.
+func (u *units) view() (w, h float64) {
+	if u.seesView != nil {
+		u.seesView()
+	}
+	return u.vw, u.vh
+}
+
 func (u *units) abs(n float64, unit string) (float64, bool) {
 	if u.upright {
 		switch unit {
 		case "vi", "svi", "lvi", "dvi":
-			return n * u.vh, true
+			_, h := u.view()
+			return n * h, true
 		case "vb", "svb", "lvb", "dvb":
-			return n * u.vw, true
+			w, _ := u.view()
+			return n * w, true
 		}
 	}
 	switch unit {
@@ -211,17 +223,21 @@ func (u *units) abs(n float64, unit string) (float64, bool) {
 	case "ex", "rex", "ch", "rch", "cap", "rcap", "ic", "ric", "lh", "rlh":
 		return u.font(n, unit), true
 	case "vw", "svw", "lvw", "dvw", "vi", "svi", "lvi", "dvi":
-		return n * u.vw, true
+		w, _ := u.view()
+		return n * w, true
 	case "vh", "svh", "lvh", "dvh", "vb", "svb", "lvb", "dvb":
-		return n * u.vh, true
+		_, h := u.view()
+		return n * h, true
 	case "vmin", "svmin", "lvmin", "dvmin":
-		return n * min(u.vw, u.vh), true
+		return n * min(u.view()), true
 	case "vmax", "svmax", "lvmax", "dvmax":
-		return n * max(u.vw, u.vh), true
+		return n * max(u.view()), true
 	case "cqw", "cqi", "cqh", "cqb", "cqmin", "cqmax":
-		w, h := u.vw, u.vh
+		w, h := 0.0, 0.0
 		if u.cq != nil {
 			w, h = u.cq()
+		} else {
+			w, h = u.view()
 		}
 		switch unit {
 		case "cqw", "cqi":

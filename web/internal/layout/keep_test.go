@@ -25,7 +25,8 @@ func (p *randPage) keepStyle() string {
 		"display:flex;flex-direction:column;height:200px", "display:list-item;margin-left:20px;list-style:decimal", "counter-increment:c", "counter-reset:c 4", "display:flow-root", "overflow:hidden;max-height:50px",
 		"text-align:-webkit-center", "color:red", "text-decoration:underline", "aspect-ratio:2;width:30%", "content-visibility:hidden", "transform:rotate(3deg)", "contain:size;height:20px",
 		"border-collapse:collapse;display:table;border:2px solid", "margin:auto;width:fit-content", "direction:rtl", "position:sticky;top:0", "columns:3", "display:inline",
-		"box-shadow:0 0 30px red", "outline:9px solid", "position:relative;z-index:-1", "position:relative;z-index:2", "opacity:.5", "filter:blur(4px)", "position:relative;overflow:auto;height:60px")
+		"box-shadow:0 0 30px red", "outline:9px solid", "position:relative;z-index:-1", "position:relative;z-index:2", "opacity:.5", "filter:blur(4px)", "position:relative;overflow:auto;height:60px",
+		"width:50vw", "height:20vh;overflow:auto", "margin-left:-5vw", "position:fixed;bottom:2vh;right:0", "font-size:3vw")
 }
 
 const keepCSS = `body{font:14px sans-serif;margin:8px} .c{padding:4px;font-size:17px} .d::before{content:counter(c) ". ";counter-increment:c} .d{border:1px solid}
@@ -92,6 +93,7 @@ func TestKeptBoxes(t *testing.T) {
 		memo := NewMemo()
 		var page *Page
 		var log []string
+		vw, vh := float32(600), float32(500)
 		for step := range 16 {
 			n := doc.ByID(fmt.Sprintf("e%d", p.r.IntN(p.n)))
 			m := doc.ByID(fmt.Sprintf("e%d", p.r.IntN(p.n)))
@@ -146,20 +148,35 @@ func TestKeptBoxes(t *testing.T) {
 			if n != nil {
 				log = append(log, fmt.Sprintf("%d: #%s %s", step, n.Attr("id"), what))
 			}
+			// The window's another size, by itself or with the change.
+			sized := page != nil && p.r.IntN(3) == 0
+			if sized {
+				switch p.r.IntN(3) {
+				case 0:
+					vw = float32(300 + p.r.IntN(500))
+				case 1:
+					vh = float32(200 + p.r.IntN(500))
+				default:
+					vw, vh = 600, 500
+				}
+				env.Width, env.Height = float64(vw), float64(vh)
+				st.SetEnv(env)
+				log = append(log, fmt.Sprintf("%vx%v", vw, vh))
+			}
 			st.Compute(doc)
-			if page != nil && len(st.Changes) > 0 && p.r.IntN(2) == 0 {
+			if page != nil && !sized && len(st.Changes) > 0 && p.r.IntN(2) == 0 {
 				page.Restyle(st.Changes) // (taken in, or not)
 			}
 			st.Changes = nil
-			if page != nil {
+			if page != nil && !sized {
 				if s := page.stale(); s != "" {
 					bad++
 					t.Errorf("seed %d, restyled: %s\n%v", seed, s, log)
 					break
 				}
 			}
-			page = (&Layout{Text: sys, Images: images, Memo: memo}).Lay(doc, nil, env, nil, 600, 500)
-			fresh := (&Layout{Text: sys, Images: images}).Run(BuildIn(doc, nil, env), 600, 500)
+			page = (&Layout{Text: sys, Images: images, Memo: memo}).Lay(doc, nil, env, nil, vw, vh)
+			fresh := (&Layout{Text: sys, Images: images}).Run(BuildIn(doc, nil, env), vw, vh)
 			reused += memo.reused
 			if s := Differ(page, fresh, 0.001); s != "" {
 				bad++

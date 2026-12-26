@@ -467,7 +467,11 @@ func (sx *substCtx) holds(v []css.Token, lookup func(string) ([]css.Token, bool)
 			return sx.styleLeaf(in, lookup, depth)
 		case "media":
 			sx.used = true
-			return css.TriOf(mediaTest(in).Matches(sx.st.env))
+			m := mediaTest(in)
+			if m.UsesViewport() {
+				sx.st.sees(sawView)
+			}
+			return css.TriOf(m.Matches(sx.st.env))
 		case "supports":
 			return css.TriOf(css.SupportsCondition(css.Serialize(in), css.Options{Supports: sx.st.Supports}))
 		}

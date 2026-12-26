@@ -328,10 +328,7 @@ func (l *Layout) Lay(doc *dom.Document, resolve func(string) string, env css.Env
 	if m == nil || root == nil {
 		return l.Run(BuildWith(doc, resolve, env, value), w, h)
 	}
-	if w != m.vw || h != m.vh {
-		m.Reset()
-		m.vw, m.vh = w, h
-	}
+	m.resizing.lay(w)
 	check := m.Check
 	m.Check = false // (the whole is compared instead)
 	defer func() { m.Check = check }()

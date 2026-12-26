@@ -53,20 +53,22 @@ func (st *Styler) ContainerRounds() uint64 {
 	return 1 + st.cont.rounds
 }
 
-// markFlat marks n and what's in it in the flat tree for restyling: what
-// slots in it show, too.
-func markFlat(n *dom.Node) {
-	n.MarkStyle(true)
+// marksIn marks for restyling what went by a container's size of container
+// n and what's in it in the flat tree (what slots in it show, too), and
+// says whether there was any.
+func (st *Styler) marksIn(n *dom.Node) (any bool) {
+	any = st.marksWhatSaw(n, sawContainer)
 	n.WalkShadow(func(x *dom.Node) bool {
 		if dom.IsSlot(x) {
 			for _, c := range dom.Assigned(x) {
 				if c.Type == dom.ElementNode {
-					markFlat(c)
+					any = st.marksIn(c) || any
 				}
 			}
 		}
 		return true
 	})
+	return any
 }
 
 // ContainersLaid takes the sizes containers have now they're laid out,
@@ -75,15 +77,20 @@ func markFlat(n *dom.Node) {
 func (st *Styler) ContainersLaid(sizes map[*dom.Node][2]float32) bool {
 	old := st.cont.sizes
 	st.cont.sizes = sizes
-	again := false
+	again, moved := false, false
 	mark := func(n *dom.Node) {
 		if n.FirstChild == nil && n.Shadow() == nil && !dom.IsSlot(n) {
 			if c := Of(n); c == nil || c.Before == nil && c.After == nil && c.Marker == nil {
 				return
 			}
 		}
-		again = true
-		markFlat(n)
+		moved = true
+		if st.sawLoose&sawContainer != 0 {
+			n.MarkStyle(true)
+			again = true
+		}
+		// (with it: its pseudo-elements are in it)
+		again = st.marksIn(n) || again
 	}
 	for n, s := range sizes {
 		if was, ok := old[n]; !ok || abs32(was[0]-s[0]) > 0.01 || abs32(was[1]-s[1]) > 0.01 {
@@ -95,7 +102,7 @@ func (st *Styler) ContainersLaid(sizes map[*dom.Node][2]float32) bool {
 			mark(n)
 		}
 	}
-	if again {
+	if moved {
 		st.cont.rounds++
 	}
 	return again
@@ -213,6 +220,9 @@ func (st *Styler) containerQuery(n *dom.Node, q *css.ContainerQuery) bool {
 	if len(q.Cond) == 0 {
 		return true
 	}
+	if q.Width || q.Height || q.Inline || q.Block {
+		st.sees(sawContainer)
+	}
 	size, laid := st.cont.sizes[c]
 	st.cont.unlaid = st.cont.unlaid || !laid && (q.Width || q.Height || q.Inline || q.Block)
 	return css.EvalCondition(q.Cond, func(fn string, in []css.Token) css.Tri {
@@ -297,7 +307,7 @@ func (st *Styler) sizeFeature(s *Style, size [2]float32, in []css.Token) css.Tri
 			}
 		} else {
 			// (relative lengths are the container's)
-			u := units{fu: st.fontUnits(&s.Font, false), em: float64(s.Font.Size), rem: float64(st.rootSize(false)), vw: st.env.Width / 100, vh: st.env.Height / 100}
+			u := units{fu: st.fontUnits(&s.Font, false), em: float64(s.Font.Size), rem: float64(st.rootSize(false)), vw: st.env.Width / 100, vh: st.env.Height / 100, seesView: st.viewSeer()}
 			st.lines(&u, s.LineHeight, s.Font.Size, false)
 			l, ok := u.parseLength(c.Value, allowNeg)
 			if !ok {
@@ -319,8 +329,12 @@ func (st *Styler) sizeFeature(s *Style, size [2]float32, in []css.Token) css.Tri
 // out yet).
 func (st *Styler) containerUnits(n *dom.Node) (w, h float64) {
 	st.cont.units = true
+	st.sees(sawContainer)
 	w, h = st.env.Width/100, st.env.Height/100
 	c, d := st.unitContainers(n)
+	if c == nil || d == nil {
+		st.sees(sawView)
+	}
 	if s, ok := st.cont.sizes[c]; ok {
 		w = float64(s[0]) / 100
 	} else if c != nil {

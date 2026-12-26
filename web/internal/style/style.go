@@ -17,6 +17,8 @@ type Style struct {
 	Reset
 	// measured: a value went by a font's measures (FontsCame).
 	measured bool
+	saw      sight // what else its values went by (saw.go)
+	refs     refs  // the custom properties they, and its pseudo-elements', read (refs.go)
 }
 
 // Inherited are the inherited properties: a child starts with its

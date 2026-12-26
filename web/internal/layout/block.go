@@ -186,12 +186,16 @@ func (l *Layout) Run(root *Box, w, h float32) *Page {
 	l.turned = false
 	l.prepVertical(root, false)
 	if l.Memo != nil {
-		l.Memo.turn(root, w, h)
+		l.Memo.turn(root, h, l.turned)
 		l.sign(root, 0)
 		l.signed = true
 		defer func() { l.signed = false }()
 	}
 	defer func() {
+		if l.laying && !l.turned && l.Memo.keepsText(l.ifcs) {
+			l.ifcs = nil
+			return
+		}
 		for i, b := range l.ifcs {
 			b.ifc, l.ifcs[i] = nil, nil
 		}

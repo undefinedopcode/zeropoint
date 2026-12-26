@@ -22,8 +22,8 @@ import (
 // reads (its kind, element, style, text, replaced content and the
 // attributes layout looks at), and its children's. A box whose subtree
 // changed in any of these has another signature, and is measured again.
-// What the signatures can't see (the fonts, the viewport) is the
-// engine's to say: Reset.
+// What the signatures can't see (the fonts) is the engine's to say:
+// Reset.
 //
 // Entries are kept for a layout after the one that last used them; the
 // trees of those layouts are kept too, so the styles and nodes the
@@ -36,8 +36,10 @@ type Memo struct {
 	lines, oldLines     map[lineKey]*keptLines  // (keeplines.go)
 	lineHits            int
 	tree, oldTree       *Box
-	vw, vh              float32 // the viewport they were measured in
-	hits                int     // measures found (for tests)
+	vh                  float32 // the height of the viewport they were measured in
+	turned              bool    // with vertical text
+	resizing            resizing
+	hits                int // measures found (for tests)
 	// Check measures again whatever it finds, and says where that
 	// differs (ZEROPOINT_LAYOUT_CHECK=1 sets it).
 	Check bool
@@ -58,23 +60,86 @@ type memoKey struct {
 // NewMemo is an empty Memo.
 func NewMemo() *Memo { return &Memo{Check: os.Getenv("ZEROPOINT_LAYOUT_CHECK") != ""} }
 
-// Reset forgets everything: the fonts or the viewport changed.
+// Reset forgets everything: the fonts changed.
 func (m *Memo) Reset() {
 	if m != nil {
 		m.heights, m.oldHeights, m.widths, m.oldWidths, m.tree, m.oldTree = nil, nil, nil, nil, nil, nil
 		m.styles, m.oldStyles = nil, nil
 		m.lines, m.oldLines = nil, nil
 		m.era, m.watched = nil, nil
+		m.resizing.drop()
 	}
 }
 
-// turn starts a layout of tree in a viewport vw by vh: what the last
-// didn't use goes (and all of it, if the viewport changed: its units).
-func (m *Memo) turn(tree *Box, vw, vh float32) {
-	if vw != m.vw || vh != m.vh {
-		m.Reset()
-		m.vw, m.vh = vw, vh
+// resizing is what's kept between layouts while the viewport's width
+// changes from one to the next (a window being dragged): the inline content
+// of blocks (ifc), its text shaped and where it can break found, neither of
+// which goes by the width. It's a lot to keep, so it goes once the width
+// stays.
+type resizing struct {
+	vw    float32
+	moves int // the layouts it changed at, and those since that it didn't
+	still int
+	text  []*Box // those with their ifc
+	runes int    // in them
+}
+
+const (
+	resizeMoves = 2       // changes that are a drag, not a window maximized
+	resizeStill = 8       // (a page with containers is laid out some times over)
+	resizeRunes = 400_000 // the most text kept: some 100 bytes each
+)
+
+// lay is told of a layout in a viewport vw wide.
+func (r *resizing) lay(vw float32) {
+	if vw != r.vw {
+		r.vw, r.still = vw, 0
+		r.moves++
+	} else if r.still++; r.still >= resizeStill {
+		r.moves = 0
+		r.drop()
 	}
+}
+
+func (r *resizing) drop() {
+	for _, b := range r.text {
+		b.ifc = nil
+	}
+	r.text, r.runes = nil, 0
+}
+
+// keepsText says whether bs, the boxes a layout made inline content of,
+// have it for the next, too.
+func (m *Memo) keepsText(bs []*Box) bool {
+	if m == nil || m.resizing.moves < resizeMoves {
+		return false
+	}
+	r := &m.resizing
+	if r.runes > resizeRunes {
+		r.drop() // (boxes since gone among them)
+	}
+	for _, b := range bs {
+		if b.ifc == nil {
+			continue
+		}
+		if r.runes += len(b.ifc.runes); r.runes > resizeRunes {
+			b.ifc = nil
+			continue
+		}
+		r.text = append(r.text, b)
+	}
+	return true
+}
+
+// turn starts a layout of tree in a viewport vh tall: what the last didn't
+// use goes, and all of it if the tree's turned (vertical text goes by the
+// viewport's height) and that changed. (Other lengths of the viewport's
+// are in the styles.)
+func (m *Memo) turn(tree *Box, vh float32, turned bool) {
+	if vh != m.vh && (turned || m.turned) {
+		m.Reset()
+	}
+	m.vh, m.turned = vh, turned
 	m.oldHeights, m.heights = m.heights, map[memoKey]float32{}
 	m.oldWidths, m.widths = m.widths, map[uint64][2]float32{}
 	m.oldLines, m.lines = m.lines, map[lineKey]*keptLines{}

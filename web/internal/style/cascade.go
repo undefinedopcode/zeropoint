@@ -39,6 +39,7 @@ type decl struct {
 	logical bool
 	// perEl: its value goes by the element itself (perElement).
 	perEl bool
+	refs  refs // the custom properties a pending one reads
 }
 
 // rule is one selector of a style rule, with its declarations.
@@ -97,9 +98,20 @@ type Styler struct {
 
 	env    css.Env
 	envSet bool
-	rules  []*rule
-	byKey  map[string][]*rule
-	pseudo map[string]map[string][]*rule
+	// moved: the viewport has another size since the last Compute, and
+	// flipped are the rules it turned on or off.
+	moved   bool
+	flipped []*rule
+	// saw is what the style being computed has gone by, while seeing;
+	// sawLoose what else went by it, and apart styles kept elsewhere, by
+	// their elements (saw.go).
+	seeing        bool
+	saw, sawLoose sight
+	apart         map[*dom.Node]sight
+	seesView      func() // sees(sawView), made once
+	rules         []*rule
+	byKey         map[string][]*rule
+	pseudo        map[string]map[string][]*rule
 	// scopes are shadow trees' rules (and the document's ::part() and
 	// ::slotted() ones, under nil).
 	scopes map[*dom.Node]*scopeRules
@@ -181,6 +193,9 @@ type Styler struct {
 	// OnStyle, if set, is told of each element styled: its style before
 	// (nil the first time) and after (for transitions and animations).
 	OnStyle func(n *dom.Node, old, new *Computed)
+	// InMotion, if set, says whether n is animated: its styles are kept
+	// elsewhere too.
+	InMotion func(n *dom.Node) bool
 
 	// Hider, if set, says what the user has hidden (ads).
 	Hider Hider
@@ -258,14 +273,20 @@ func (st *Styler) SetEnv(env css.Env) {
 	if env == st.env {
 		return
 	}
+	if onlySize(env, st.env) {
+		st.moved = true
+	} else {
+		st.stale = true
+	}
 	st.env = env
-	st.refreshMedia()
-	st.stale = true
-}
-
-func (st *Styler) refreshMedia() {
 	for _, r := range st.rules {
-		r.active = st.mediaMatch(r)
+		if len(r.media) == 0 {
+			continue
+		}
+		if on := st.mediaMatch(r); on != r.active {
+			r.active = on
+			st.flipped = append(st.flipped, r)
+		}
 	}
 }
 
@@ -727,7 +748,7 @@ func (st *Styler) prepare(in []css.Decl) []decl {
 			if !fnsOK(d.Value) {
 				continue
 			}
-			out = append(out, decl{name: d.Name, value: d.Value, important: d.Important, pending: true, perEl: perElement(d.Value)})
+			out = append(out, decl{name: d.Name, value: d.Value, important: d.Important, pending: true, perEl: perElement(d.Value), refs: refsIn(d.Value)})
 			continue
 		}
 		d.Value = nameRandom(d.Name, d.Value)
@@ -1100,14 +1121,10 @@ func exported(host *dom.Node, names []string) []string {
 // ------------------------------------------------------------- compute --
 
 // inheritedSame says whether two elements' inherited values are the same
-// (what their children inherit). Custom properties are mostly the
-// parent's map, passed down: the same map is the same.
-func inheritedSame(a, b *Inherited, memo customDiffs) bool {
-	if len(customsDiff(a.Custom, b.Custom, memo)) != 0 {
-		return false
-	}
-	// The rest by reflection, without the maps (pages with thousands of
-	// custom properties would have it walk them).
+// (what their children inherit), but for their custom properties.
+func inheritedSame(a, b *Inherited) bool {
+	// (without the maps: pages with thousands of custom properties would
+	// have it walk them)
 	ca, cb := *a, *b
 	ca.Custom, cb.Custom = nil, nil
 	return reflect.DeepEqual(&ca, &cb)
@@ -1117,9 +1134,13 @@ func inheritedSame(a, b *Inherited, memo customDiffs) bool {
 // elements whose style is marked dirty, and of what inherits from a
 // style that changed.
 func (st *Styler) Compute(doc *dom.Document) {
+	root := doc.DocumentElement()
+	if st.moved && !st.stale && root != nil && !st.viewMoved(doc) {
+		st.stale = true
+	}
+	st.moved, st.flipped = false, nil
 	force := st.stale
 	st.stale = false
-	root := doc.DocumentElement()
 	if root == nil {
 		return
 	}
@@ -1127,36 +1148,51 @@ func (st *Styler) Compute(doc *dom.Document) {
 	clear(st.shared)
 	st.customDiff = customDiffs{}
 	defer func() { st.customDiff = nil }()
-	st.walk(root, st.initial, nil, force)
+	st.walk(root, st.initial, nil, force, refs{})
 	st.filter.on = false
 	doc.Root.Dirty &^= dom.ChildStyleDirty
 }
 
-func (st *Styler) walk(n *dom.Node, parent *Style, parentEl *Computed, force bool) {
+// walk is Compute for n and what's in it; moved are the custom properties
+// it inherits that have changed, if its parent's style is otherwise as it
+// was to it.
+func (st *Styler) walk(n *dom.Node, parent *Style, parentEl *Computed, force bool, moved refs) {
 	if n.Type != dom.ElementNode {
 		n.Dirty &^= dom.StyleDirty | dom.ChildStyleDirty
 		return
 	}
 	old, _ := n.Style.(*Computed)
-	changed := false
+	changed, inherit := false, false
+	if moved != (refs{}) && !force && old != nil && n.Dirty&dom.StyleDirty == 0 && !st.handed(n, old, parent, moved) {
+		n.Dirty |= dom.StyleDirty
+	}
 	if force || old == nil || n.Dirty&dom.StyleDirty != 0 {
 		c := st.computeElement(n, parent, parentEl)
 		// Unchanged custom properties keep their map: what inherits it
 		// then sees the same one (and its memo hits).
-		if old != nil && c.Custom != nil && len(customsDiff(old.Custom, c.Custom, st.customDiff)) == 0 {
-			c.Custom = old.Custom
-		}
-		if old == nil || !inheritedSame(&old.Inherited, &c.Inherited, st.customDiff) || old.Display != c.Display {
+		if old == nil {
 			changed = true
+		} else {
+			diff := customsDiff(old.Custom, c.Custom, st.customDiff)
+			if len(diff) == 0 && c.Custom != nil {
+				c.Custom = old.Custom
+			}
+			if old.Style.refs == allRefs {
+				moved = refs{} // (it sets some: what it had is in old)
+			}
+			moved = moved.with(refsNamed(diff))
+			// (style() queries ask about containers' own)
+			changed = moved != (refs{}) && st.cont.style || !inheritedSame(&old.Inherited, &c.Inherited) || old.Display != c.Display
 		}
 		// What it is as a container bears on anything below.
 		if old != nil && st.UsesContainers() && (old.ContainerType != c.ContainerType ||
 			old.SaidValue("container-name") != c.SaidValue("container-name") || st.cont.style && old.Custom != c.Custom) {
 			force = true
 		}
-		// The root's font size is what rem is of, anywhere below: a new one
-		// restyles them all, not only where inherited values change.
-		if old != nil && n.Parent != nil && n.Parent.Type == dom.DocumentNode && old.Font.Size != c.Font.Size {
+		// The root's font size and line height are what rem and rlh are of,
+		// anywhere below: new ones restyle them all, not only where inherited
+		// values change.
+		if old != nil && n.Parent != nil && n.Parent.Type == dom.DocumentNode && (old.Font.Size != c.Font.Size || old.LineHeight != c.LineHeight) {
 			force = true
 		}
 		if st.Track && old != nil {
@@ -1165,6 +1201,7 @@ func (st *Styler) walk(n *dom.Node, parent *Style, parentEl *Computed, force boo
 		if st.OnStyle != nil {
 			st.OnStyle(n, old, c)
 		}
+		inherit = old != nil && !changed
 		n.Style = c
 		n.MarkBox()
 		old = c
@@ -1182,7 +1219,16 @@ func (st *Styler) walk(n *dom.Node, parent *Style, parentEl *Computed, force boo
 		n.Dirty &^= dom.ChildStyleDirty
 		return
 	}
-	if changed || force || n.Dirty&dom.ChildStyleDirty != 0 {
+	if inherit && !force {
+		// What its children have by the inherit keyword.
+		dom.FlatChildren(n, func(k *dom.Node) {
+			if c := Of(k); c != nil && c.Style.saw&inheritsOwn != 0 {
+				k.Dirty |= dom.StyleDirty
+				n.Dirty |= dom.ChildStyleDirty
+			}
+		})
+	}
+	if changed || force || moved != (refs{}) || n.Dirty&dom.ChildStyleDirty != 0 {
 		st.depth++
 		defer func() { st.depth-- }()
 		st.filter.push(n, 1)
@@ -1197,7 +1243,7 @@ func (st *Styler) walk(n *dom.Node, parent *Style, parentEl *Computed, force boo
 			if changed && k.Type == dom.ElementNode {
 				k.Dirty |= dom.StyleDirty
 			}
-			st.walk(k, old.Style, lp, force)
+			st.walk(k, old.Style, lp, force, moved)
 		})
 	}
 	n.Dirty &^= dom.ChildStyleDirty
@@ -1239,6 +1285,8 @@ func (st *Styler) ComputeOne(n *dom.Node) *Computed {
 func (st *Styler) computeElement(n *dom.Node, parent *Style, parentEl *Computed) *Computed {
 	st.Restyled++
 	defer st.note(true)()
+	var c *Computed
+	defer st.seesFor(func(saw sight) { c.Style.saw |= saw })()
 	root := n.Parent != nil && n.Parent.Type == dom.DocumentNode
 	es := st.matched(n, "")
 	s := st.sharedStyle(n, es, parent, root)
@@ -1260,7 +1308,7 @@ func (st *Styler) computeElement(n *dom.Node, parent *Style, parentEl *Computed)
 		st.positionTries(n, es, parent, root, s)
 		back()
 	}
-	c := &Computed{Style: s, el: n, st: st}
+	c = &Computed{Style: s, el: n, st: st}
 	if s.Display.Kind != DisplayNone {
 		c.Before = st.pseudoStyle(n, "before", s)
 		c.After = st.pseudoStyle(n, "after", s)
@@ -1270,6 +1318,11 @@ func (st *Styler) computeElement(n *dom.Node, parent *Style, parentEl *Computed)
 				c.Marker = st.compute(n, nil, s, false)
 				st.fixMarker(c.Marker)
 			}
+		}
+	}
+	for _, p := range [...]*Style{c.Before, c.After, c.Marker} {
+		if p != nil {
+			s.refs = s.refs.with(p.refs)
 		}
 	}
 	if n.Parent != nil && n.Parent.Type == dom.DocumentNode {
@@ -1339,8 +1392,9 @@ func (c *Computed) Pseudo(name string) *Style {
 	if s, ok := c.lazy[name]; ok {
 		return s
 	}
-	back := c.st.note(true)
+	back, seen := c.st.note(true), c.st.seesFor(func(saw sight) { c.Style.saw |= saw })
 	s := c.st.pseudoStyle(c.el, name, c.Style)
+	seen()
 	back()
 	c.lazy[name] = s
 	return s
@@ -1396,6 +1450,7 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 	}
 	defer func() { st.measuring = was }()
 	s.Custom = st.customParent(parent.Custom).inherited()
+	s.refs = refsOf(es)
 
 	// Custom properties first: other values use them.
 	fontCycle := false // the font size goes by one that goes by it
@@ -1547,7 +1602,7 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 	}
 
 	c := &computer{s: s, parent: parent, root: root}
-	c.u = units{em: float64(parent.Font.Size), fu: st.fontUnits(&parent.Font, root), rem: float64(st.rootSize(root)), vw: st.env.Width / 100, vh: st.env.Height / 100}
+	c.u = units{em: float64(parent.Font.Size), fu: st.fontUnits(&parent.Font, root), rem: float64(st.rootSize(root)), vw: st.env.Width / 100, vh: st.env.Height / 100, seesView: st.viewSeer()}
 	c.u.el, c.u.upright = n, wm != "" && wm != "horizontal-tb"
 	c.u.cq = func() (float64, float64) { return st.containerUnits(n) }
 	// lh and rlh in font-size and line-height are the parent's (the
@@ -1581,9 +1636,13 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 		switch {
 		case k == "inherit" || k == "unset" && p.inherited:
 			if c.rezoom(name, parent) {
+				if !p.inherited {
+					st.sees(inheritsOwn)
+				}
 				break // (its lengths zoomed as this is, not as the parent is)
 			}
 			if !p.inherited {
+				st.sees(inheritsOwn)
 				p.copy(s, parent)
 			}
 			// Inherited properties already are.

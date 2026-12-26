@@ -32,7 +32,10 @@ func (st *Styler) matchedPseudo(p *dom.PseudoElement) []entry {
 // parent's style), telling OnStyle.
 func (st *Styler) StylePseudo(n *dom.Node, parent *Style) *Computed {
 	old := Of(n)
-	c := &Computed{Style: st.compute(n, st.matched(n, ""), parent, false), el: n, st: st}
+	c := &Computed{el: n, st: st}
+	seen := st.seesFor(func(saw sight) { c.Style.saw |= saw })
+	c.Style = st.compute(n, st.matched(n, ""), parent, false)
+	seen()
 	if st.OnStyle != nil {
 		st.OnStyle(n, old, c)
 	}
@@ -44,12 +47,14 @@ func (st *Styler) StylePseudo(n *dom.Node, parent *Style) *Computed {
 // PseudoStyle is pseudo-element node n's style as a child of one styled
 // parent, not kept.
 func (st *Styler) PseudoStyle(n *dom.Node, parent *Style) *Style {
+	defer st.seesApart(n)()
 	return st.compute(n, st.matched(n, ""), parent, false)
 }
 
 // GeneratedStyle is the style of n's pseudo-element name (::before…),
 // whether or not it makes a box.
 func (c *Computed) GeneratedStyle(name string) *Style {
+	defer c.st.seesApart(c.el)()
 	switch name {
 	case "before":
 		if c.Before != nil {
@@ -131,6 +136,7 @@ func (c *Computed) highlight(name string, up *HighlightStyle) *HighlightStyle {
 		st.pt = &dom.PseudoElement{Of: c.el, Name: base, Arg: arg}
 		defer func() { st.pt = old }()
 	}
+	defer st.seesFor(func(saw sight) { c.Style.saw |= saw })()
 	// Highlights take only what doesn't move the text.
 	var keep []entry
 	var own HighlightStyle

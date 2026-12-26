@@ -1173,7 +1173,13 @@ func SameStyle(a, b *Style) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
-	return a == b || reflect.DeepEqual(*a, *b)
+	if a == b {
+		return true
+	}
+	x, y := *a, *b
+	x.measured, x.saw, x.refs = false, 0, refs{}
+	y.measured, y.saw, y.refs = false, 0, refs{}
+	return reflect.DeepEqual(&x, &y)
 }
 
 // Interpolable says whether p blends, rather than switching halfway (a
@@ -1307,7 +1313,7 @@ func (f *Frames) SameParent(a, b *Style) bool {
 	if a == nil || b == nil || f.inherits {
 		return SameStyle(a, b)
 	}
-	return a == b || a.Display == b.Display && inheritedSame(&a.Inherited, &b.Inherited, nil)
+	return a == b || a.Display == b.Display && inheritedSame(&a.Inherited, &b.Inherited) && customsSame(a.Custom, b.Custom)
 }
 
 // Frames checks a @keyframes rule's declarations (those of animation and
@@ -1370,7 +1376,9 @@ func (st *Styler) kfMatched(n *dom.Node) []entry {
 	if m, ok := st.kfm[n]; ok && c != nil && m.c == c {
 		return append(make([]entry, 0, len(m.es)+8), m.es...)
 	}
+	seen := st.seesApart(n)
 	es := st.matched(n, "")
+	seen()
 	if c != nil {
 		if st.kfm == nil || len(st.kfm) > 4096 {
 			st.kfm = map[*dom.Node]kfMatch{}
@@ -1410,6 +1418,7 @@ func (st *Styler) Starting(n *dom.Node) *Style {
 	}
 	st.starting = true
 	defer func() { st.starting = false }()
+	defer st.seesApart(n)()
 	es := append([]entry(nil), st.matched(n, "")...)
 	for i := range es {
 		if es[i].start {
@@ -1421,6 +1430,7 @@ func (st *Styler) Starting(n *dom.Node) *Style {
 
 // Pseudos are n's ::before, ::after and ::marker over its style s.
 func (st *Styler) Pseudos(n *dom.Node, c *Computed, s *Style) (before, after, marker *Style) {
+	defer st.seesApart(n)()
 	before, after = st.pseudoStyle(n, "before", s), st.pseudoStyle(n, "after", s)
 	return before, after, c.Marker
 }
@@ -1435,6 +1445,7 @@ func (st *Styler) over(n *dom.Node, es []entry) *Style {
 		}
 	}
 	root := n.Parent != nil && n.Parent.Type == dom.DocumentNode
+	defer st.seesApart(n)()
 	s := st.compute(n, es, parent, root)
 	if parentEl != nil {
 		switch parentEl.Display.Kind {
@@ -1442,6 +1453,7 @@ func (st *Styler) over(n *dom.Node, es []entry) *Style {
 			s.Display = s.Display.blockify()
 		}
 	}
+	s.saw |= st.saw
 	return s
 }
 

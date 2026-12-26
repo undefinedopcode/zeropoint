@@ -202,6 +202,7 @@ type unit struct {
 // ifc is an inline formatting context's content.
 type ifc struct {
 	root  *Box
+	sig   uint64 // root's signature
 	self  bool
 	runes []rune
 	// src is where each rune is in its box's text, in UTF-16 units (as
@@ -218,10 +219,10 @@ type ifc struct {
 
 // ifcOf collects the inline content of b (or, self, b as an inline box).
 func (l *Layout) ifcOf(b *Box, self bool) *ifc {
-	if b.ifc != nil && b.ifc.self == self {
+	if b.ifc != nil && b.ifc.self == self && b.ifc.sig == b.sig {
 		return b.ifc
 	}
-	it := &ifc{root: b, self: self}
+	it := &ifc{root: b, self: self, sig: b.sig}
 	prevSpace := true
 	capNext := true
 	var add func(c *Box)

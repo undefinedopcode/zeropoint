@@ -315,7 +315,7 @@ func (e *customEnv) parentUnits() *computer {
 	st, p := e.st, e.parent
 	f := &p.Font
 	c := &computer{s: &Style{Inherited: p.Inherited, Reset: st.initial.Reset}, parent: p, root: e.root}
-	c.u = units{em: float64(p.Font.Size), fu: st.fontUnits(f, e.root), rem: float64(st.rootSize(e.root)), vw: st.env.Width / 100, vh: st.env.Height / 100, zoom: 1}
+	c.u = units{em: float64(p.Font.Size), fu: st.fontUnits(f, e.root), rem: float64(st.rootSize(e.root)), vw: st.env.Width / 100, vh: st.env.Height / 100, zoom: 1, seesView: st.viewSeer()}
 	st.lines(&c.u, p.LineHeight, p.Font.Size, false)
 	c.u.cq = func() (float64, float64) { return st.containerUnits(e.n) }
 	wm := writingMode(e.es, p)
@@ -331,6 +331,7 @@ func (e *customEnv) units() (*units, bool) {
 	}
 	if e.view {
 		w, h := e.st.env.Width, e.st.env.Height
+		e.st.sawLoose |= sawView // (kept for all)
 		return &units{em: 16, rem: 16, ch: 8, ex: 8, lh: 19, rlh: 19, vw: w / 100, vh: h / 100}, true
 	}
 	if e.fontAt > 0 && e.sx != nil && !slices.ContainsFunc(e.sx.g.stack[e.fontAt-1:], func(k string) bool { return strings.HasPrefix(k, "--") }) {

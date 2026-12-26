@@ -523,7 +523,11 @@ func (sx *substCtx) callFn(name string, inner []css.Token, lookup func(string) (
 
 // fnHolds says whether the conditions declaration d is under hold.
 func (sx *substCtx) fnHolds(d *css.FunctionDecl) bool {
+	sx.used = sx.used || len(d.Media)+len(d.Container) > 0
 	for _, m := range d.Media {
+		if m.UsesViewport() {
+			sx.st.sees(sawView)
+		}
 		if !m.Matches(sx.st.env) {
 			return false
 		}
