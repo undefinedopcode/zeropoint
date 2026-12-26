@@ -48,7 +48,7 @@ func TestComputedStyleEnumerates(t *testing.T) {
 	got := eval(t, z, `(function () {
 		var cs = getComputedStyle(document.getElementById("d")), names = [];
 		for (var i = 0; i < cs.length; i++) names.push(cs.item(i));
-		return [cs.length > 150, names.indexOf("order") >= 0, cs[0] === cs.item(0), Object.keys(cs).length === cs.length,
+		return [cs.length > 150, names.indexOf("order") >= 0, cs[0] === cs.item(0), Object.keys(cs).length > cs.length && Object.keys(cs).indexOf("alignContent") >= cs.length,
 			names.indexOf("align-content") < names.indexOf("z-index"), cs.item(cs.length - 1).charAt(0) === "-",
 			cs.order, cs.getPropertyValue("order"), cs.cssFloat, cs.getPropertyPriority("order") === ""].join(",");
 	})()`)

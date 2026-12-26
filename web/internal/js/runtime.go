@@ -509,7 +509,12 @@ func (r *Runtime) ExceptionOf(v Value) *Exception { return &Exception{val: v.raw
 // prototypes (and their statics, and global functions) as natives are:
 // not constructors, without prototype properties. It's for once the
 // builtin scripts have run.
-func (r *Runtime) NativizeBuiltins() { r.rt.NativizeBuiltins() }
+func (r *Runtime) NativizeBuiltins() {
+	if r.foreign() {
+		defer r.enter()()
+	}
+	r.rt.NativizeBuiltins()
+}
 
 // StackFrame is a script frame on the call stack.
 type StackFrame = interp.StackFrame
@@ -707,6 +712,10 @@ func (r *Runtime) SetIDL(fn *Object, method, ctor string, required int, promise,
 	}
 	return r.rt.SetIDL((*object.Object)(fn), method, ctor, required, promise, window)
 }
+
+// IsPlatform reports whether v is an object of a web API's interface (it
+// inherits from an interface's prototype, and isn't one itself).
+func IsPlatform(v Value) bool { return object.IsPlatform(v.raw()) }
 
 // CloneFunction is a new function doing what host function (or builtin
 // script function) fn does, with its name and length (nil if it's bound

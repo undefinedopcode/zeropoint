@@ -360,26 +360,9 @@
     return d;
   }
   var $$src = host.priv("src"), $$cache = host.priv("cache"), $$shown = host.priv("shown"), $$head = host.priv("head"), $$nest = host.priv("nest"), $$decls = host.priv("decls"), $$sel = host.priv("sel"), $$fn = host.priv("fn");
-  // CSSStyleDeclaration's attributes, on its prototype as WebIDL puts
-  // them: one per CSS name the engine takes, camel-cased and as written
-  // (host.cssNames). A style answers its names itself (own properties,
-  // read through the engine); these are for calling on one directly, and
-  // aren't for anything else (which, without the names, is no style).
-  (function () {
-    var C = g.CSSStyleDeclaration, gopd = Object.getOwnPropertyDescriptor, defs = {};
-    if (!C || !host.cssNames) return;
-    host.cssNames().forEach(function (k) {
-      if (k in C.prototype) return;
-      var m = {
-        ["get " + k]() { if (!this || !gopd(this, k)) throw new TypeError("Illegal invocation"); return this[k]; },
-        ["set " + k](v) { if (!this || !gopd(this, k)) throw new TypeError("Illegal invocation"); this[k] = v; },
-      };
-      defs[k] = { get: m["get " + k], set: m["set " + k], enumerable: true, configurable: true };
-    });
-    Object.defineProperties(C.prototype, defs);
-    // (an indexed getter makes it iterable, as WebIDL has it)
-    if (!C.prototype[Symbol.iterator]) Object.defineProperty(C.prototype, Symbol.iterator, { value: Array.prototype.values, writable: true, configurable: true });
-  })();
+  // (CSSStyleDeclaration's indexed getter makes it iterable, as WebIDL has it)
+  if (g.CSSStyleDeclaration && !g.CSSStyleDeclaration.prototype[Symbol.iterator])
+    Object.defineProperty(g.CSSStyleDeclaration.prototype, Symbol.iterator, { value: Array.prototype.values, writable: true, configurable: true });
   // ruleStyle is a rule's declarations as a CSSStyleDeclaration (the
   // engine's declaration block): changes to it change the rule, which
   // restyles the page. check: leave out values the styler rejects (not

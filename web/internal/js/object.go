@@ -397,13 +397,15 @@ func (r *Runtime) NewStrings(s []string) *Object {
 	return (*Object)(r.rt.NewArray(vals))
 }
 
-// NewProxy is new Proxy(target, handler).
+// NewProxy is new Proxy(target, handler), as the embedder's own: an
+// exotic platform object, to its interface's attributes.
 func (r *Runtime) NewProxy(target, handler *Object) *Object {
 	if r.foreign() {
 		return inRealm(r, func() *Object { return r.NewProxy(target, handler) })
 	}
 	p, th := r.rt.NewProxy(target.raw(), handler.raw())
 	r.must(th)
+	p.SetHostProxy()
 	return (*Object)(p)
 }
 

@@ -473,7 +473,6 @@ func (e *scriptEnv) setupNet() {
 	e.setupFonts(host)
 	e.setupPorts(host)
 	e.setupSameOrigin(host)
-	// cssNames are the names CSSStyleDeclaration has attributes for.
 	// Popovers (popover.go): popSet(el, showing), popShowing(el), and
 	// popHook(fn): fn(button) is a click's activation of a button, which
 	// returns whether it acted on a popover.
@@ -778,7 +777,6 @@ func (e *scriptEnv) setupNet() {
 		}
 		return vm.ToValue(out)
 	})
-	host.SetOperation("cssNames", 0, func(js.Call) js.Value { return vm.ToValue(styleKeys()) })
 	// cssSupports(prop, value) or cssSupports(condition): CSS.supports,
 	// by what the document's styler takes (as @supports is answered).
 	host.SetOperation("cssSupports", 0, func(c js.Call) js.Value {

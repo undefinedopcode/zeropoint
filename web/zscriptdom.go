@@ -684,6 +684,7 @@ func (e *scriptEnv) setup() {
 	e.setupLists()
 	e.ctor("DOMStringMap", nil)
 	e.ctor("CSSStyleDeclaration", nil)
+	e.setupStyleDecl()
 	e.ctor("MediaQueryList", target)
 	e.setupNode(node, chars)
 	e.setupParent(el)
@@ -1609,12 +1610,13 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 			return e.same(n, "dataset", func() *js.Object { return e.branded(vm.NewDynamicObject(&dataset{e, n}, nil), "DOMStringMap") })
 		}, nil)
 	}
-	e.acc(el, "style", func(n *dom.Node) any {
-		return e.same(n, "style", func() *js.Object {
-			return e.branded(vm.NewDynamicObject(&inlineStyle{e: e, src: inlineSrc(e, n), parent: js.Undefined}, nil), "CSSStyleDeclaration")
-		})
-	},
-		func(n *dom.Node, v js.Value) { n.SetAttr("style", v.String()) })
+	for _, p := range []*js.Object{html, e.protos["SVGElement"], e.protos["MathMLElement"]} {
+		e.acc(p, "style", func(n *dom.Node) any {
+			return e.same(n, "style", func() *js.Object {
+				return e.branded(vm.NewDynamicObject(&inlineStyle{e: e, src: inlineSrc(e, n), parent: js.Undefined}, nil), "CSSStyleDeclaration")
+			})
+		}, func(n *dom.Node, v js.Value) { n.SetAttr("style", v.String()) })
+	}
 	// Where it is (laid out first, if need be).
 	e.setupGeometry(el, html)
 	// Focus and clicks.
@@ -1877,10 +1879,7 @@ type inlineStyle struct {
 	src styleSrc
 	// parent is its rule (parentRule), or null.
 	parent js.Value
-	fns    map[string]js.Value // its methods, made once
-	// extra are its other properties (names that aren't CSS ones, set
-	// by the page: in browsers, ordinary properties of the object)
-	extra map[string]js.Value
+	extra  styleExtra
 }
 
 func (st *inlineStyle) blk() *style.Block { return st.src.block(st.e) }
@@ -1914,153 +1913,6 @@ func propName(k string) string {
 	return kebab(k)
 }
 
-func (st *inlineStyle) Get(k string) (js.Value, bool) {
-	vm := st.e.vm
-	switch k {
-	case "cssText":
-		return vm.ToValue(st.blk().Text()), true
-	case "length":
-		return vm.ToValue(st.blk().Len()), true
-	case "parentRule":
-		if st.parent.IsUndefined() {
-			return js.Null, true
-		}
-		return st.parent, true
-	case "getPropertyValue", "getPropertyPriority", "setProperty", "removeProperty", "item", "toString":
-		f := st.fns[k]
-		if f.IsUndefined() {
-			if st.fns == nil {
-				st.fns = map[string]js.Value{}
-			}
-			f = st.e.styleIDL(k, st.method(k))
-			st.fns[k] = f
-		}
-		return f, true
-	}
-	if i, ok := styleIndex(k); ok {
-		if b := st.blk(); i < b.Len() {
-			return vm.ToValue(b.Item(i)), true
-		}
-		return js.Undefined, false
-	}
-	if v, ok := st.extra[k]; ok {
-		return v, true
-	}
-	if p, ok := styleProp(k); ok {
-		return vm.ToValue(st.get(p)), true
-	}
-	return js.Undefined, false
-}
-
-// styleMethodArgs are CSSStyleDeclaration's methods' required arguments.
-var styleMethodArgs = map[string]int{"getPropertyValue": 1, "getPropertyPriority": 1, "setProperty": 2, "removeProperty": 1, "item": 1}
-
-// styleIDL is f, a CSSStyleDeclaration's method k, as a binding (its
-// length, and its arguments checked as Blink's are).
-func (e *scriptEnv) styleIDL(k string, f js.Value) js.Value {
-	if n, ok := styleMethodArgs[k]; ok {
-		e.vm.SetIDL(f.Object(), "Failed to execute '"+k+"' on 'CSSStyleDeclaration': ", "", n, false, false)
-	}
-	return f
-}
-
-// method makes the style's method k.
-func (st *inlineStyle) method(k string) js.Value {
-	vm := st.e.vm
-	switch k {
-	case "getPropertyValue":
-		return vm.ToValue(func(p string) string { return st.get(cssName(p)) })
-	case "getPropertyPriority":
-		return vm.ToValue(func(p string) string {
-			return st.blk().Priority(cssName(p))
-		})
-	case "setProperty":
-		return vm.ToValue(func(c js.Call) js.Value {
-			v := ""
-			if !c.Arg(1).IsNull() { // ([LegacyNullToEmptyString])
-				v = vm.ToString(c.Arg(1))
-			}
-			prio := ""
-			if strings.EqualFold(c.Arg(2).String(), "important") {
-				prio = "important"
-			}
-			st.set(cssName(c.Arg(0).String()), v, prio)
-			return js.Undefined
-		})
-	case "removeProperty":
-		return vm.ToValue(func(p string) string {
-			old := st.get(cssName(p))
-			st.set(cssName(p), "", "")
-			return old
-		})
-	case "item":
-		return vm.ToValue(func(i int) string {
-			return st.blk().Item(i)
-		})
-	}
-	return vm.ToValue(func() string { return "[object CSSStyleDeclaration]" }) // toString
-}
-
-func (st *inlineStyle) Set(k string, v js.Value) bool {
-	p, css := styleProp(k)
-	switch {
-	case k == "cssText":
-	case css:
-	case styleMethod(k):
-		return k != "length" // (read-only; the methods may be replaced)
-	default:
-		if _, ok := styleIndex(k); ok {
-			return false
-		}
-		if st.extra == nil {
-			st.extra = map[string]js.Value{}
-		}
-		st.extra[k] = v
-		return true
-	}
-	s := ""
-	if !v.IsNull() { // ([LegacyNullToEmptyString]: undefined is "undefined")
-		s = st.e.vm.ToString(v) // (throws for a symbol, or an object that won't convert)
-		if _, isNum := v.Export().(int64); isNum && s != "0" {
-			// Numbers without units are ignored, as browsers do (but z-index…).
-			switch p {
-			case "z-index", "opacity", "flex-grow", "flex-shrink", "order", "font-weight", "line-height", "flex":
-			default:
-				return true
-			}
-		}
-	}
-	if k == "cssText" {
-		st.src.setText(st.e, s)
-		return true
-	}
-	st.set(p, s, "")
-	return true
-}
-
-func (st *inlineStyle) Has(k string) bool {
-	if i, ok := styleIndex(k); ok {
-		return i < st.blk().Len()
-	}
-	_, extra := st.extra[k]
-	_, css := styleProp(k)
-	return extra || css || styleMethod(k)
-}
-
-func (st *inlineStyle) Delete(k string) bool {
-	if p, ok := styleProp(k); ok {
-		st.set(p, "", "")
-	}
-	delete(st.extra, k)
-	return true
-}
-
-// Keys are its indices (its attributes are its prototype's), and what
-// else the page put on it.
-func (st *inlineStyle) Keys() []string {
-	return styleOwnKeys(st.blk().Len(), st.extra)
-}
-
 // computedStyle is getComputedStyle's answer.
 type computedStyle struct {
 	e *scriptEnv
@@ -2070,8 +1922,7 @@ type computedStyle struct {
 	// typed: computedStyleMap's, which reads computed values (an auto
 	// inset is auto), not resolved ones
 	typed bool
-	// extra are its other properties (set by the page)
-	extra map[string]js.Value
+	extra styleExtra
 	// all are its names (with customs' in them)
 	all     []string
 	customs *style.Customs
@@ -2251,101 +2102,6 @@ func (cs *computedStyle) names() []string {
 		cs.all = append(all[:len(all):len(all)], own...)
 	}
 	return cs.all
-}
-
-func (cs *computedStyle) Get(k string) (js.Value, bool) {
-	v, ok := cs.get(k)
-	if ok && styleMethodArgs[k] > 0 {
-		v = cs.e.styleIDL(k, v)
-	}
-	return v, ok
-}
-
-func (cs *computedStyle) get(k string) (js.Value, bool) {
-	vm := cs.e.vm
-	switch k {
-	case "parentRule":
-		return js.Null, true
-	case "setProperty", "removeProperty":
-		return vm.ToValue(func(c js.Call) js.Value {
-			panic(cs.e.domErr("NoModificationAllowedError", "Failed to execute '"+k+"' on 'CSSStyleDeclaration': These styles are computed, and therefore the '"+c.Arg(0).String()+"' property is read-only."))
-		}), true
-	case "toString":
-		return vm.ToValue(func() string { return "[object CSSStyleDeclaration]" }), true
-	case "getPropertyValue":
-		return vm.ToValue(func(p string) string {
-			if name, ok := strings.CutPrefix(p, "\x00syntax"); ok && cs.typed { // (the typed map's)
-				s, _ := cs.e.envOf(cs.n).d.styler.CustomSyntax(name)
-				return s
-			}
-			return cs.value(cssName(p))
-		}), true
-	case "length":
-		return vm.ToValue(len(cs.names())), true
-	case "item":
-		return vm.ToValue(func(i int) string {
-			if ns := cs.names(); i >= 0 && i < len(ns) {
-				return ns[i]
-			}
-			return ""
-		}), true
-	case "getPropertyPriority":
-		return vm.ToValue(func(string) string { return "" }), true
-	case "cssText":
-		return vm.ToValue(""), true
-	}
-	if i, ok := styleIndex(k); ok {
-		if ns := cs.names(); i < len(ns) {
-			return vm.ToValue(ns[i]), true
-		}
-		return js.Undefined, false
-	}
-	if v, ok := cs.extra[k]; ok {
-		return v, true
-	}
-	if p, ok := styleProp(k); ok {
-		return vm.ToValue(cs.value(p)), true
-	}
-	return js.Undefined, false
-}
-
-// Set keeps what's not a CSS name, as an ordinary property; a CSS one is
-// read-only.
-func (cs *computedStyle) Set(k string, v js.Value) bool {
-	if _, ok := styleProp(k); ok || styleMethod(k) {
-		return false
-	}
-	if _, ok := styleIndex(k); ok {
-		return false
-	}
-	if cs.extra == nil {
-		cs.extra = map[string]js.Value{}
-	}
-	cs.extra[k] = v
-	return true
-}
-
-func (cs *computedStyle) Has(k string) bool {
-	if i, ok := styleIndex(k); ok {
-		return i < len(cs.names())
-	}
-	_, extra := cs.extra[k]
-	_, css := styleProp(k)
-	return extra || css || styleMethod(k)
-}
-
-func (cs *computedStyle) Delete(k string) bool {
-	if _, ok := styleProp(k); ok {
-		return false
-	}
-	delete(cs.extra, k)
-	return true
-}
-
-// Keys are its indices, as a CSSStyleDeclaration's own properties are
-// (and what else the page put on it).
-func (cs *computedStyle) Keys() []string {
-	return styleOwnKeys(len(cs.names()), cs.extra)
 }
 
 // equalNodes is isEqualNode: the same kind of node, name, namespace,

@@ -1695,22 +1695,29 @@ log.push(window.event);
 	}
 }
 
-// A CSSStyleDeclaration is as Blink's: its attributes (every CSS name
-// the engine takes, camel-cased and as written) on its prototype, names
+// A CSSStyleDeclaration is as Blink's (Chrome 159): the CSS names are its
+// own properties (listed camel-cased, answered to as written too), names
 // it doesn't take ordinary properties of the object, its items its
-// indices, and logical properties read from their physical sides.
+// indices, and logical properties read from their physical sides. Its
+// prototype has the interface's members alone, which refuse others.
 func TestStyleDeclarationNames(t *testing.T) {
 	z := scripted(t, onePage(`<!doctype html><body style="direction: rtl">`), "https://e.com/")
 	for _, c := range []struct{ src, want string }{
-		{`var P = CSSStyleDeclaration.prototype; ["color", "backgroundColor", "background-color", "cssFloat", "float", "webkitTransform", "-webkit-transform", "marginInlineStart", "src"].filter(function (k) { return !Object.getOwnPropertyDescriptor(P, k) }).join()`, ""},
+		{`var P = CSSStyleDeclaration.prototype, S = document.createElement("i").style; ["color", "backgroundColor", "background-color", "float", "webkitTransform", "-webkit-transform", "marginInlineStart", "src"].filter(function (k) { return !Object.getOwnPropertyDescriptor(S, k) || k in P }).join()`, ""},
+		{`Object.getOwnPropertyNames(P).join()`, "cssText,length,parentRule,cssFloat,getPropertyPriority,getPropertyValue,item,removeProperty,setProperty,constructor"},
+		{`["cssText", "length", "cssFloat"].map(function (k) { try { return P[k] } catch (e) { return e.message } }).concat(String(P.color), S.hasOwnProperty("cssFloat"), Object.keys(S).filter(function (k) { return /-/.test(k) }).length, Object.keys(S).length > 300).join()`,
+			"Illegal invocation,Illegal invocation,Illegal invocation,undefined,false,0,true"},
+		{`S.color = "red"; S.cssFloat = "left"; [delete S.color, S.color, delete S[0], S[0], S.float, Object.getOwnPropertyDescriptor(S, 0).writable].join()`, "true,red,false,color,left,false"},
+		{`Object.defineProperty(S, "color", { get: function () { return 7 }, configurable: true }); var a = S.color; Object.defineProperty(S, "color", { value: "blue" }); [a, S.color, S.cssText].join()`, "7,blue,color: blue; float: left;"},
+		{`try { getComputedStyle(document.body).color = "red" } catch (e) { e.name + ": " + e.message }`, "NoModificationAllowedError: Failed to set a named property 'color' on 'CSSStyleDeclaration': These styles are computed, and therefore the 'color' property is read-only."},
 		{`var cs = getComputedStyle(document.body); ["fooBar" in cs, "color" in cs, "--x" in cs, cs.fooBar, cs.constructor === CSSStyleDeclaration].join()`, "false,true,false,,true"},
 		{`var s = document.body.style; s.color = "red"; s.fooBar = 1; s.marginInlineStart = "3px";
-[s.cssText, s[1], s.fooBar, Object.keys(s).join(" "), s.length].join("|")`, "direction: rtl; color: red; margin-inline-start: 3px;|color|1|0 1 2 fooBar|3"},
+[s.cssText, s[1], s.fooBar, Object.keys(s).slice(0, 5).join(" "), s.length].join("|")`, "direction: rtl; color: red; margin-inline-start: 3px;|color|1|0 1 2 fooBar accentColor|3"},
 		{`var cs = getComputedStyle(document.body); [cs.marginInlineStart, cs.marginRight, cs.getPropertyValue("margin-inline-start")].join()`, "3px,3px,3px"},
 		{`var cs = getComputedStyle(document.body), ns = []; for (var i = 0; i < cs.length; i++) ns.push(cs[i]); ["inset-block-start", "border-inline-end-color", "inline-size", "border-start-start-radius"].filter(function (n) { return ns.indexOf(n) < 0 }).join()`, ""},
-		{`var o = []; try { Object.getOwnPropertyDescriptor(CSSStyleDeclaration.prototype, "color").get.call({}) } catch (e) { o.push(e.message) }
+		{`var o = []; try { Object.getOwnPropertyDescriptor(CSSStyleDeclaration.prototype, "cssText").get.call({}) } catch (e) { o.push(e.message) }
 try { getComputedStyle(document.body).setProperty("color", "red") } catch (e) { o.push(e.name) }
-o.push(Object.getOwnPropertyDescriptor(CSSStyleDeclaration.prototype, "color").get.call(document.body.style)); o.join()`, "Illegal invocation,NoModificationAllowedError,red"},
+o.push(Object.getOwnPropertyDescriptor(CSSStyleDeclaration.prototype, "length").get.call(document.body.style)); o.join()`, "Illegal invocation,NoModificationAllowedError,3"},
 	} {
 		if got := eval(t, z, c.src); got != c.want {
 			t.Errorf("%s:\n got %s\nwant %s", c.src, got, c.want)

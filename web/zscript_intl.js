@@ -678,13 +678,13 @@
     return offsetName(D, t.off, long, digits);
   }
   DateTimeFormat.prototype.formatToParts = function (date) {
-    return this._render(this._t, fields(date, this._r.timeZone));
+    return render(this, this._t, fields(date, this._r.timeZone));
   };
-  DateTimeFormat.prototype._render = function (tmpl, t) {
-    var r = this._r, D = this._d.dates, dg = this._digits, parts = [];
+  function render(dtf, tmpl, t) {
+    var r = dtf._r, D = dtf._d.dates, dg = dtf._digits, parts = [];
     function push(type, v) { parts.push({ type: type, value: String(v) }); }
     function n(v) { return localDigits(String(v), dg); }
-    var hc = r.hourCycle || D.hourCycle, yr = t.y + this._yoff;
+    var hc = r.hourCycle || D.hourCycle, yr = t.y + dtf._yoff;
     tmpl.forEach(function (tk) {
       if (typeof tk === "string") { parts.push({ type: "literal", value: tk }); return; }
       switch (tk[0]) {
@@ -722,7 +722,7 @@
       }
     });
     return parts;
-  };
+  }
   DateTimeFormat.prototype.resolvedOptions = function () {
     var o = Object.assign({}, this._r);
     if (o.hourCycle === undefined) { delete o.hourCycle; delete o.hour12; }
@@ -738,8 +738,8 @@
     var rg = this._d.dates.ranges[key(this._q)], hasTime = this._q.hour || this._q.minute || this._q.second || this._q.timeStyle;
     var p = rg && !hasTime ? rg[x.y !== y.y ? "y" : x.mo !== y.mo ? "M" : "d"] : null;
     if (p) {
-      return src(this._render(p.lead, x), "shared").concat(src(this._render(p.start, x), "startRange"),
-        [{ type: "literal", value: p.sep, source: "shared" }], src(this._render(p.end, y), "endRange"), src(this._render(p.tail, x), "shared"));
+      return src(render(this, p.lead, x), "shared").concat(src(render(this, p.start, x), "startRange"),
+        [{ type: "literal", value: p.sep, source: "shared" }], src(render(this, p.end, y), "endRange"), src(render(this, p.tail, x), "shared"));
     }
     return src(whole, "startRange").concat([{ type: "literal", value: this._d.dates.rangeSep, source: "shared" }], src(whole2, "endRange"));
   };

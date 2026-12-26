@@ -750,6 +750,12 @@ func (rt *Runtime) setupProxy() {
 		if th != nil {
 			return value.Undefined, th
 		}
+		if n := len(rt.frames); n > 0 {
+			// (a builtin script's: an exotic platform object, document.all say)
+			if f := rt.frames[n-1].f; f != nil && f.File != nil && rt.builtinFiles[f.File.Name()] {
+				o.SetHostProxy()
+			}
+		}
 		return o.Value(), nil
 	}, nil)
 	rt.hidden(rt.Global, "Proxy", P.Value())

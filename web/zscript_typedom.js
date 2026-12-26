@@ -789,14 +789,15 @@
   def(StylePropertyMap.prototype, "clear", function clear() { st(this, StylePropertyMap).decl().cssText = ""; });
 
   var attrMaps = new WeakMap();
-  acc(g.Element.prototype, "attributeStyleMap", function () {
+  // (each interface with a style has it, its own)
+  ["HTMLElement", "SVGElement", "MathMLElement"].forEach(function (n) { if (g[n]) acc(g[n].prototype, "attributeStyleMap", function () {
     var el = this, m = attrMaps.get(el);
     if (!m) {
       m = make(StylePropertyMap, { decl: function () { return el.style; } });
       attrMaps.set(el, m);
     }
     return m;
-  });
+  }); });
   def(g.Element.prototype, "computedStyleMap", function computedStyleMap() {
     var el = this;
     return make(StylePropertyMapReadOnly, { decl: function () { return g.getComputedStyle(el, null, "\u0000typed"); }, computed: true });

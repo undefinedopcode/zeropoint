@@ -104,15 +104,18 @@ func (o *Object) extra() *objExt {
 	return o.ext
 }
 
-type objFlags uint8
+type objFlags uint16
 
 const (
-	isProto  objFlags = 1 << iota // some shape's prototype: changes bump the epoch
-	callable                      // the runtime's function object, embedding this one
-	classed                       // ext.class is set
-	proxied                       // a Proxy: (classed too) Get and Set stop at it
-	noCtor                        // a function that isn't a constructor, though its code would be
-	htmlDDA                       // [[IsHTMLDDA]] (document.all): typeof "undefined", falsy, == null
+	isProto   objFlags = 1 << iota // some shape's prototype: changes bump the epoch
+	callable                       // the runtime's function object, embedding this one
+	classed                        // ext.class is set
+	proxied                        // a Proxy: (classed too) Get and Set stop at it
+	noCtor                         // a function that isn't a constructor, though its code would be
+	htmlDDA                        // [[IsHTMLDDA]] (document.all): typeof "undefined", falsy, == null
+	platform                       // a web API interface's prototype
+	hostProxy                      // a Proxy the embedder made (an exotic platform object: a form, by its controls' names)
+	branded                        // a function only for objects of such interfaces (an attribute's getter)
 )
 
 // SetHTMLDDA gives o the [[IsHTMLDDA]] internal slot (document.all's).
@@ -129,6 +132,37 @@ func IsHTMLDDA(v value.Value) bool {
 
 // SetNoConstruct marks o (a function) not a constructor.
 func (o *Object) SetNoConstruct() { o.flags |= noCtor }
+
+// SetPlatform marks o a web API interface's prototype.
+func (o *Object) SetPlatform() { o.flags |= platform }
+
+// SetHostProxy marks o, a Proxy, the embedder's: a platform object.
+func (o *Object) SetHostProxy() { o.flags |= hostProxy }
+
+// SetBranded marks o (a function) one that takes only platform objects
+// as its receiver.
+func (o *Object) SetBranded() { o.flags |= branded }
+
+// Branded reports whether SetBranded marked o.
+func (o *Object) Branded() bool { return o.flags&branded != 0 }
+
+// IsPlatform reports whether v is an object of a web API's interface: it
+// inherits from an interface's prototype, and isn't one itself.
+func IsPlatform(v value.Value) bool {
+	o := Of(v)
+	if o == nil || o.flags&platform != 0 {
+		return false
+	}
+	if o.flags&hostProxy != 0 {
+		return true
+	}
+	for p := o.Proto(); p != nil; p = p.Proto() {
+		if p.flags&platform != 0 {
+			return true
+		}
+	}
+	return false
+}
 
 // NoConstruct reports whether SetNoConstruct marked o.
 func (o *Object) NoConstruct() bool { return o.flags&noCtor != 0 }

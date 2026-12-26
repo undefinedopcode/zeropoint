@@ -974,6 +974,7 @@ func (e *scriptEnv) call(fn js.Value, this js.Value, args ...js.Value) js.Value 
 // like), compiled once for all the runtime's realms: a frame's window
 // doesn't compile them again.
 func (e *scriptEnv) runBuiltin(name, src string) (js.Value, error) {
+	e.vm.MarkBuiltin(name)
 	p, err := e.vm.CompileShared(src, name, src) // (by source: two can have a name)
 	if err != nil {
 		return js.Undefined, err

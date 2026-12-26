@@ -190,6 +190,9 @@ func (e *scriptEnv) setupNamed(wproto *js.Object) {
 		return
 	}
 	radios := func(c js.Call) []*dom.Node {
+		if !js.IsPlatform(c.This) {
+			panic(vm.TypeError("Illegal invocation"))
+		}
 		ns, _ := listNodes(c.This)
 		var out []*dom.Node
 		for _, n := range ns {

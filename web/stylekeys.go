@@ -2,7 +2,6 @@ package web
 
 import (
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -35,21 +34,19 @@ var (
 	styleNamesOnce sync.Once
 )
 
-// styleKeys are a style's attribute names for its CSS names: each one's
-// camel-cased name (webkitX for -webkit-x, cssFloat for float), and its
-// CSS name when that has a hyphen, as Blink names them.
+// styleKeys are the names a style lists for its CSS names, sorted: each
+// one camel-cased (webkitX for -webkit-x). It answers to the CSS names
+// too, but doesn't list them, as Blink's.
 func styleKeys() []string {
 	styleKeysOnce.Do(func() {
 		for _, n := range styleNames() {
-			switch {
-			case n == "float":
-				styleKeyList = append(styleKeyList, "cssFloat", "float")
-			case strings.Contains(n, "-"):
-				styleKeyList = append(styleKeyList, camel(strings.TrimPrefix(n, "-")), n)
-			default:
-				styleKeyList = append(styleKeyList, n)
+			if strings.Contains(n, "-") {
+				n = camel(strings.TrimPrefix(n, "-"))
 			}
+			styleKeyList = append(styleKeyList, n)
 		}
+		slices.Sort(styleKeyList)
+		styleKeyList = slices.Compact(styleKeyList)
 	})
 	return styleKeyList
 }
@@ -60,11 +57,16 @@ var (
 )
 
 // styleProp is the CSS name a style's property k is an attribute for
-// (backgroundColor, "background-color", cssFloat, webkitTransform), if
+// (backgroundColor, "background-color", webkitTransform; cssFloat is its
+// prototype's), if
 // it's one: not a custom property, nor a name the engine doesn't take
 // (which, as in browsers, is an ordinary property of the object).
 func styleProp(k string) (string, bool) {
-	if k == "" || strings.HasPrefix(k, "--") {
+	switch k {
+	case "", "cssFloat", "cssText", "length", "parentRule", "setProperty", "getPropertyValue", "removeProperty":
+		return "", false // (its prototype's: looked up on it first, often)
+	}
+	if strings.HasPrefix(k, "--") {
 		return "", false
 	}
 	p := k
@@ -73,16 +75,6 @@ func styleProp(k string) (string, bool) {
 	}
 	styleNames()
 	return p, styleNameSet[p]
-}
-
-// styleMethods are a style's own members but for its attributes.
-func styleMethod(k string) bool {
-	switch k {
-	case "cssText", "length", "parentRule", "getPropertyValue", "getPropertyPriority", "setProperty",
-		"removeProperty", "item", "toString":
-		return true
-	}
-	return false
 }
 
 // styleIndex is k as an array index (a style's items), if it's one.
@@ -98,20 +90,6 @@ func styleIndex(k string) (int, bool) {
 		n = n*10 + int(k[i]-'0')
 	}
 	return n, true
-}
-
-// styleOwnKeys are a style's own keys: its n indices, then its extras'.
-func styleOwnKeys[V any](n int, extra map[string]V) []string {
-	out := make([]string, 0, n+len(extra))
-	for i := range n {
-		out = append(out, strconv.Itoa(i))
-	}
-	ks := make([]string, 0, len(extra))
-	for k := range extra {
-		ks = append(ks, k)
-	}
-	slices.Sort(ks) // (in order, if not the order they were set in)
-	return append(out, ks...)
 }
 
 // borderUsed is a border side's used width (none if it doesn't draw a

@@ -275,13 +275,14 @@
   // animatable says whether IDL name k is a property keyframes animate:
   // a CSS property (custom ones too), but not animation's or
   // transition's.
-  var styleProto = g.CSSStyleDeclaration && g.CSSStyleDeclaration.prototype;
+  var aStyle = null; // (a style, for the names it has)
   var notAnimated = { contain: 1, direction: 1, textCombineUpright: 1, textOrientation: 1, unicodeBidi: 1, willChange: 1,
     writingMode: 1, float: 1 };
   function animatable(k) {
     if (k.slice(0, 2) === "--") return true;
     if (!/^[a-zA-Z]+$/.test(k) || /^(animation|transition)/.test(k) || notAnimated[k]) return false;
-    return !styleProto || k in styleProto;
+    if (!aStyle && g.document) aStyle = g.document.createElement("i").style;
+    return !aStyle || k in aStyle;
   }
   // valid says whether v is a value property k (an IDL name) takes.
   var supports = g.CSS && g.CSS.supports;

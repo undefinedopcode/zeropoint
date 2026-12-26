@@ -5,6 +5,7 @@ import (
 	"github.com/undefinedopcode/zeropoint/web/internal/js/interp"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/object"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/value"
+	"slices"
 )
 
 // ---- interfaces (WebIDL's: a constructor and its prototype)
@@ -109,6 +110,20 @@ type DynamicObject interface {
 	Keys() []string
 }
 
+// AttrObject is a DynamicObject whose properties are a platform
+// object's attributes (a CSSStyleDeclaration's): some are read-only, and
+// a page may define an accessor over one, which then is what's read.
+type AttrObject interface {
+	DynamicObject
+	ReadOnly(key string) bool
+}
+
+// Dynamic is the DynamicObject o was made of, or nil.
+func (o *Object) Dynamic() DynamicObject {
+	d, _ := o.raw().Host().(DynamicObject)
+	return d
+}
+
 // NewDynamicObject is an object whose string-keyed properties are d's,
 // with prototype proto (Object.prototype if nil).
 func (r *Runtime) NewDynamicObject(d DynamicObject, proto *Object) *Object {
@@ -146,18 +161,37 @@ func (r *Runtime) dynamicClass() *object.Class {
 			if tab.IsSymbol(k) {
 				return o.OrdinaryGetOwnProperty(k)
 			}
-			v, ok := dyn(o).Get(tab.Name(k).String())
+			d, name := dyn(o), tab.Name(k).String()
+			flags := object.Writable | object.Enumerable | object.Configurable
+			if a, ok := d.(AttrObject); ok {
+				if p, ok := o.OrdinaryGetOwnProperty(k); ok {
+					return p, true // (an accessor defined over it)
+				}
+				if a.ReadOnly(name) {
+					flags &^= object.Writable
+				}
+			}
+			v, ok := d.Get(name)
 			if !ok {
 				return object.Property{}, false
 			}
-			return object.Property{Value: v.raw(), Flags: object.Writable | object.Enumerable | object.Configurable}, true
+			return object.Property{Value: v.raw(), Flags: flags}, true
 		},
 		DefineOwnProperty: func(o *object.Object, k atom.Atom, p object.Property) (ok bool) {
 			if tab.IsSymbol(k) {
 				return o.OrdinaryDefineOwnProperty(k, p)
 			}
+			a, attrs := dyn(o).(AttrObject)
 			if p.IsAccessor() {
-				return false
+				if !attrs || a.ReadOnly(tab.Name(k).String()) {
+					return false
+				}
+				return o.OrdinaryDefineOwnProperty(k, p)
+			}
+			if attrs {
+				if _, over := o.OrdinaryGetOwnProperty(k); over && !o.OrdinaryDelete(k) {
+					return false
+				}
 			}
 			defer r.hostRecover(&ok)
 			return dyn(o).Set(tab.Name(k).String(), Value(p.Value))
@@ -165,6 +199,11 @@ func (r *Runtime) dynamicClass() *object.Class {
 		Delete: func(o *object.Object, k atom.Atom) (ok bool) {
 			if tab.IsSymbol(k) {
 				return o.OrdinaryDelete(k)
+			}
+			if _, attrs := dyn(o).(AttrObject); attrs {
+				if _, over := o.OrdinaryGetOwnProperty(k); over && !o.OrdinaryDelete(k) {
+					return false
+				}
 			}
 			defer r.hostRecover(&ok)
 			return dyn(o).Delete(tab.Name(k).String())
@@ -175,7 +214,8 @@ func (r *Runtime) dynamicClass() *object.Class {
 				ks = append(ks, tab.InternString(s))
 			}
 			for _, k := range o.OrdinaryOwnKeys() {
-				if tab.IsSymbol(k) {
+				// (a string's is an accessor's, over one of those or its own)
+				if tab.IsSymbol(k) || !slices.Contains(ks, k) {
 					ks = append(ks, k)
 				}
 			}

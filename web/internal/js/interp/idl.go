@@ -177,6 +177,12 @@ func (rt *Runtime) CloneFunction(o *object.Object) *object.Object {
 	if o.IsCallable() {
 		g.SetCallable()
 	}
+	if o.NoConstruct() {
+		g.SetNoConstruct()
+	}
+	if o.Branded() {
+		g.SetBranded()
+	}
 	return &g.Object
 }
 

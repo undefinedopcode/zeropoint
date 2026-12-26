@@ -839,12 +839,16 @@ func (e *scriptEnv) setupEvents(target *js.Object) {
 		}
 		return vm.ToValue(x.trusted)
 	})
+	this := func(c js.Call) *jsEvent {
+		x := eventOf(c.This)
+		if x == nil {
+			panic(vm.TypeError("Illegal invocation"))
+		}
+		return x
+	}
 	get := func(o *js.Object, name string, f func(*jsEvent) any) {
 		o.DefineAccessor(name, vm.ToValue(func(c js.Call) js.Value {
-			if x := eventOf(c.This); x != nil {
-				return vm.ToValue(f(x))
-			}
-			return js.Undefined
+			return vm.ToValue(f(this(c)))
 		}).Object(), nil, js.Configurable)
 	}
 	get(ev, "target", func(x *jsEvent) any { return e.targetValue(seenTarget(x)) })
@@ -862,30 +866,25 @@ func (e *scriptEnv) setupEvents(target *js.Object) {
 	get(ev, "composed", func(x *jsEvent) any { return x.composed })
 	get(ev, "timeStamp", func(x *jsEvent) any { return x.ts })
 	ev.DefineAccessor("cancelBubble", vm.ToValue(func(c js.Call) js.Value {
-		x := eventOf(c.This)
-		return vm.ToValue(x != nil && x.stop)
+		return vm.ToValue(this(c).stop)
 	}).Object(), vm.ToValue(func(c js.Call) js.Value {
-		if x := eventOf(c.This); x != nil && c.Arg(0).Truthy() {
+		if x := this(c); c.Arg(0).Truthy() {
 			x.stop = true
 		}
 		return js.Undefined
 	}).Object(), js.Enumerable|js.Configurable)
 	get(ev, "defaultPrevented", func(x *jsEvent) any { return x.prevented })
 	ev.DefineAccessor("returnValue", vm.ToValue(func(c js.Call) js.Value {
-		x := eventOf(c.This)
-		return vm.ToValue(x == nil || !x.prevented)
+		return vm.ToValue(!this(c).prevented)
 	}).Object(), vm.ToValue(func(c js.Call) js.Value {
-		if x := eventOf(c.This); x != nil && !c.Arg(0).Truthy() && x.cancelable && !x.passive {
+		if x := this(c); !c.Arg(0).Truthy() && x.cancelable && !x.passive {
 			x.prevented = true
 		}
 		return js.Undefined
 	}).Object(), js.Configurable)
 	method := func(o *js.Object, name string, f func(x *jsEvent, c js.Call) js.Value) {
 		o.Set(name, vm.ToValue(func(c js.Call) js.Value {
-			if x := eventOf(c.This); x != nil {
-				return f(x, c)
-			}
-			return js.Undefined
+			return f(this(c), c)
 		}))
 	}
 	method(ev, "preventDefault", func(x *jsEvent, _ js.Call) js.Value {
@@ -1087,10 +1086,26 @@ const windowHandlers = `afterprint beforeprint beforeunload hashchange languagec
 // listeners; anything else clears it.
 func (e *scriptEnv) handlerProps(proto *js.Object, types ...string) {
 	vm := e.vm
+	global := proto == vm.Global()
 	for _, list := range types {
 		for _, typ := range strings.Fields(list) {
 			typ := typ
+			// ([LegacyLenientThis]: these do nothing for another's receiver,
+			// where the others throw)
+			lenient := typ == "mouseenter" || typ == "mouseleave" || typ == "readystatechange" && proto == e.protos["Document"]
+			refused := func(c js.Call) bool {
+				if global || js.IsPlatform(c.This) {
+					return false
+				}
+				if !lenient {
+					panic(vm.TypeError("Illegal invocation"))
+				}
+				return true
+			}
 			proto.DefineAccessor("on"+typ, vm.ToValue(func(c js.Call) js.Value {
+				if refused(c) {
+					return js.Undefined
+				}
 				t, e := e.handlerTarget(c.This, typ)
 				if t == nil {
 					return js.Null
@@ -1100,6 +1115,9 @@ func (e *scriptEnv) handlerProps(proto *js.Object, types ...string) {
 				}
 				return js.Null
 			}).Object(), vm.ToValue(func(c js.Call) js.Value {
+				if refused(c) {
+					return js.Undefined
+				}
 				if t, e := e.handlerTarget(c.This, typ); t != nil {
 					e.setHandler(t, typ, c.Arg(0))
 				}

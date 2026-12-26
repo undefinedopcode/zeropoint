@@ -713,6 +713,9 @@ func (rt *Runtime) enter(fn *Function, this value.Value, args []value.Value, bas
 			return th
 		}
 	}
+	if fn.Branded() && !object.IsPlatform(this) {
+		return rt.typeError("Illegal invocation")
+	}
 	if f.Class != 0 {
 		if flags&frConstruct == 0 {
 			return rt.typeError("Class constructor %s cannot be invoked without 'new'", f.Name)
@@ -899,11 +902,19 @@ func (rt *Runtime) NativizeBuiltins() {
 		}
 	}
 	ours := rt.IsBuiltinFunction
+	named := map[*Function]string{} // attributes' functions, as they've been named
 	// members nativizes o's functions; with idl (a web API's interface,
 	// not the language's), its attributes and operations (named by
 	// strings, not symbols, nor "_" private) are enumerable, as WebIDL's
 	// are (a class's methods and accessors aren't, as written).
-	members := func(o *object.Object, skip atom.Atom, idl bool) {
+	members := func(o *object.Object, skip atom.Atom, idl bool, iface string) {
+		// (an interface's attributes refuse what isn't a platform object, its
+		// prototype too. The window's take none at all; an attribute that's
+		// a promise gives a rejected one: those see to it themselves)
+		brand := idl && skip == rt.atoms.constructor && iface != "Window" && !strings.HasSuffix(iface, "GlobalScope")
+		if brand {
+			o.SetPlatform()
+		}
 		for _, k := range o.OwnKeys() {
 			if k == skip {
 				continue
@@ -916,6 +927,31 @@ func (rt *Runtime) NativizeBuiltins() {
 			if p.Flags&object.IsAccessor != 0 {
 				nativize(p.Getter)
 				nativize(p.Setter)
+				if idl && !rt.Atoms.IsSymbol(k) {
+					get := rt.nameAttr(p.Getter, "get "+rt.Atoms.Name(k).String(), named)
+					set := rt.nameAttr(p.Setter, "set "+rt.Atoms.Name(k).String(), named)
+					if get != p.Getter || set != p.Setter {
+						p.Getter, p.Setter = get, set
+						o.DefineOwnProperty(k, p)
+					}
+				}
+				if brand && !promiseAttrs[rt.Atoms.Name(k).String()] {
+					for _, v := range [2]value.Value{p.Getter, p.Setter} {
+						if f := fnOfValue(v); f != nil && ours(v) {
+							f.SetBranded()
+						} else if f != nil && f.alt != nil && f.alt.api && f.alt.native != nil && (iface == "Screen" || iface == "History") {
+							// (single objects', which don't look at their
+							// receiver, being made for the one)
+							n := f.alt.native
+							f.alt.native = func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
+								if !object.IsPlatform(this) {
+									return value.Undefined, rt.typeError("Illegal invocation")
+								}
+								return n(rt, this, args)
+							}
+						}
+					}
+				}
 				mine = ours(p.Getter) || ours(p.Setter)
 			} else {
 				nativize(p.Value)
@@ -952,8 +988,8 @@ func (rt *Runtime) NativizeBuiltins() {
 								// errors, which are the language's)
 								idl := n.String() == "WebAssembly" && !strings.HasSuffix(rt.Atoms.Name(k).String(), "Error")
 								if pp, ok := f.GetOwnProperty(proto); ok && pp.Flags&object.IsAccessor == 0 && object.Of(pp.Value) != nil {
-									members(object.Of(pp.Value), rt.atoms.constructor, idl)
-									members(&f.Object, proto, idl)
+									members(object.Of(pp.Value), rt.atoms.constructor, idl, rt.Atoms.Name(k).String())
+									members(&f.Object, proto, idl, "")
 								} else {
 									nativize(p.Value)
 								}
@@ -971,13 +1007,37 @@ func (rt *Runtime) NativizeBuiltins() {
 			// (before the page's scripts, a constructor in JS is a builtin
 			// script's: a class's default one has no file of its own)
 			idl := f.code != nil || (f.alt != nil && (f.alt.api || f.alt.class))
-			members(po, rt.atoms.constructor, idl)
-			members(&f.Object, proto, idl)
+			members(po, rt.atoms.constructor, idl, rt.Atoms.Name(k).String())
+			members(&f.Object, proto, idl, "")
 		} else if n := rt.Atoms.Name(k); n != nil && n.String() != "" && n.String()[0] >= 'a' && n.String()[0] <= 'z' {
 			nativize(p.Value) // (a global function: fetch, say)
 		}
 	}
 }
+
+// nameAttr is v, an attribute's getter or setter (the host's or a
+// builtin script's), named as WebIDL does, however it was written: a
+// clone of it, if it's another attribute's too.
+func (rt *Runtime) nameAttr(v value.Value, name string, named map[*Function]string) value.Value {
+	f := fnOfValue(v)
+	if f == nil || !rt.IsBuiltinFunction(v) && (f.alt == nil || !f.alt.api) {
+		return v
+	}
+	if was, ok := named[f]; ok && was != name {
+		if o := rt.CloneFunction(&f.Object); o != nil {
+			f = fnOf(o)
+		}
+	}
+	named[f] = name
+	if p, ok := f.GetOwnProperty(rt.atoms.name); !ok || p.Value.Kind() != value.KindString || atom.StringOf(p.Value).String() != name {
+		f.DefineOwnProperty(rt.atoms.name, object.Property{Value: atom.New(name).Value(), Flags: object.Configurable})
+	}
+	return f.Value()
+}
+
+// promiseAttrs are the attributes of web APIs' that are promises.
+var promiseAttrs = map[string]bool{"finished": true, "ready": true, "loaded": true, "closed": true, "completed": true,
+	"committed": true, "updateCallbackDone": true, "opened": true, "draining": true, "lost": true, "userChoice": true}
 
 // MarkAPI marks a native the host's (a web API's), whose frames errors'
 // stacks leave out, as browsers' do.

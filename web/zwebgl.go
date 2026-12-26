@@ -696,7 +696,7 @@ func (e *scriptEnv) setupWebGL() {
 	}
 	// WebGLContextEvent: webglcontextlost, restored and creationerror.
 	if vm.Global().Get("Event").Object() != nil {
-		vm.RunScript("", `(function () {
+		e.runBuiltin("webgl", `(function () {
 			class WebGLContextEvent extends Event {
 				#sm;
 				constructor(type, init) { super(type, init); this.#sm = init && init.statusMessage !== undefined ? String(init.statusMessage) : ""; }
