@@ -406,6 +406,7 @@ type zeroDoc struct {
 	csp      []*cspPolicy // its response's Content Security Policies
 	memo     *layout.Memo // what its layouts measured, for the next
 	url      *url.URL
+	here     *url.URL // what history.pushState made its URL (nil: url)
 	base     *url.URL
 	title    string
 	dom      *dom.Document
@@ -570,6 +571,19 @@ func (z *Zero) loadingNow() bool {
 
 func (z *Zero) doReload() { z.reloadNav(false, false) }
 
+// pageReload is a reload the page's script asks for (location.reload,
+// history.go(0)).
+func (z *Zero) pageReload() {
+	z.navPost(func() {
+		z.mu.Lock()
+		e, ok := z.hist.Current()
+		z.mu.Unlock()
+		if ok && z.navFire(navEv{kind: "reload", url: e.URL}) == "" {
+			z.reloadNav(true, false)
+		}
+	})
+}
+
 // reloadNav is doReload; quiet: the page has had the navigate event;
 // hard: ReloadPastCache.
 func (z *Zero) reloadNav(quiet, hard bool) {
@@ -586,8 +600,13 @@ func (z *Zero) reloadNav(quiet, hard bool) {
 		return // (cancelled, or the page took it)
 	}
 	if u, err := url.Parse(e.URL); err == nil {
-		// (the user's: Sec-Fetch-User, as Chrome's reload button)
-		z.navigate(u, "", false, navOpts{reload: true, hard: hard, restore: z.scrollY, restoreSet: true, user: true})
+		o := navOpts{reload: true, hard: hard, restore: z.scrollY, restoreSet: true}
+		if quiet {
+			o.from = z.refURL() // the page's own (location.reload)
+		} else {
+			o.user = true // (Sec-Fetch-User, as Chrome's reload button)
+		}
+		z.navigate(u, "", false, o)
 	}
 }
 
@@ -1483,6 +1502,40 @@ func (z *Zero) linkAt(x, y float32) string {
 	return ""
 }
 
+// movedTo is d's URL changed to u within the document (pushState, or a
+// move to another of its history entries): what it asks for is asked
+// from there, and its links are relative to it.
+func (d *zeroDoc) movedTo(u *url.URL) {
+	if d == nil || u == nil || d.url == nil || u.Scheme != d.url.Scheme || u.Host != d.url.Host ||
+		u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "file" {
+		return
+	}
+	d.here = u
+	if d.dom != nil {
+		d.base = style.DocumentBase(d.dom, u)
+	}
+}
+
+// hereURL is d's URL now.
+func (d *zeroDoc) hereURL() *url.URL {
+	if d.here != nil {
+		return d.here
+	}
+	return d.url
+}
+
+// refURL is the shown document's URL as the referrer of what it asks for
+// (or nil), on the UI thread.
+func (z *Zero) refURL() *url.URL {
+	if z.js != nil && !z.js.closed && z.js.d != z.cur {
+		return z.js.d.hereURL()
+	}
+	if z.cur != nil {
+		return z.cur.hereURL()
+	}
+	return nil
+}
+
 // resolve is a link's address against the document's base, or "".
 func (z *Zero) resolve(href string) string {
 	href = strings.TrimSpace(href)
@@ -1690,7 +1743,7 @@ func (z *Zero) followNav(link string, newWindow, quiet bool) {
 		z.hist.Push(link)
 	}
 	z.mu.Unlock()
-	z.navigate(u, "", false, navOpts{from: z.pageURL(), user: z.activated(), policy: z.linkPolicy(link)})
+	z.navigate(u, "", false, navOpts{from: z.refURL(), user: z.activated(), policy: z.linkPolicy(link)})
 }
 
 // scrollToID scrolls to the element with an id (or name).

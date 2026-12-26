@@ -17,12 +17,14 @@ import (
 	"errors"
 	"io"
 	"math"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/undefinedopcode/zeropoint/audio"
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/media"
 	"github.com/undefinedopcode/zeropoint/web/internal/webaudio"
 )
@@ -856,12 +858,9 @@ func (e *scriptEnv) captureOrigin() string {
 }
 
 // setFeaturePolicy keeps a page's Permissions-Policy header's say over
-// what's captured.
+// what it and its frames may use.
 func (z *Zero) setFeaturePolicy(values []string) {
-	m := parsePolicy(values, func(k string) bool {
-		return k == "camera" || k == "microphone" || k == "fullscreen" || k == "gamepad" ||
-			k == "publickey-credentials-create" || k == "publickey-credentials-get"
-	})
+	m := parsePolicy(values, func(string) bool { return true })
 	z.featPolicy.Store(&m)
 }
 
@@ -889,7 +888,11 @@ func (z *Zero) policyAllows(feature string) bool {
 // "microphone"): if its Permissions-Policy lets it, and a frame of
 // another origin than its parent's only if its iframe's allow attribute
 // names it, and only if its parent may.
-func (z *Zero) captureAllowed(feature string) bool {
+func (z *Zero) captureAllowed(feature string) bool { return z.featureAllowed(feature, false) }
+
+// featureAllowed is captureAllowed; all says the feature's default is
+// every origin's frames, not its own origin's alone.
+func (z *Zero) featureAllowed(feature string, all bool) bool {
 	if !z.policyAllows(feature) {
 		return false
 	}
@@ -900,7 +903,31 @@ func (z *Zero) captureAllowed(feature string) bool {
 		mine, theirs := f.pageURL(), f.host.parent.pageURL()
 		same := mine != nil && theirs != nil && mine.Scheme == theirs.Scheme && mine.Host == theirs.Host
 		allow, said := allowAttr(f.host.el.Attr("allow"), feature)
-		if said && !allow || !said && !same {
+		if said && !allow || !said && !same && !all {
+			return false
+		}
+	}
+	return true
+}
+
+// frameFeature is featureAllowed for the document iframe n's src names
+// (what the iframe's featurePolicy says).
+func (e *scriptEnv) frameFeature(n *dom.Node, feature string, all bool) bool {
+	if !e.z.featureAllowed(feature, all) {
+		return false
+	}
+	if allow, said := allowAttr(n.Attr("allow"), feature); said {
+		return allow
+	}
+	u, err := url.Parse(e.resolve(n.Attr("src")))
+	return all || err != nil || !n.HasAttr("src") || n.HasAttr("srcdoc") || u.Host == "" || origin(u) == e.z.docOrigin()
+}
+
+// hasFocus is document.hasFocus(): a frame's says whether the focus is
+// in it.
+func (z *Zero) hasFocus() bool {
+	for f := z; f.host != nil; f = f.host.parent {
+		if o := f.host.parent.frameFocus; (o == nil || o.child != f) && f.focusEl == nil {
 			return false
 		}
 	}

@@ -39,6 +39,10 @@ var (
 	scriptFrameBudget = 8 * time.Millisecond
 	scriptTaskLimit   = 3 * time.Second
 	scriptRunLimit    = 5 * time.Second // a script's or module's top level
+	// A page on a goroutine of its own holds nobody else up: its scripts
+	// this many times as long, for what a browser would let them finish
+	// (the devtools can stop one).
+	threadLimits = time.Duration(10)
 )
 
 //go:embed zscript_prelude.js
@@ -428,12 +432,16 @@ func newScriptEnv(z *Zero, d *zeroDoc) *scriptEnv {
 // its own), to run once it's begun.
 func envShell(z *Zero) *scriptEnv {
 	ctx, cancel := context.WithCancel(context.Background())
+	task, run := scriptTaskLimit, scriptRunLimit
+	if z.top().th != nil {
+		task, run = task*threadLimits, run*threadLimits
+	}
 	return &scriptEnv{z: z, ctx: ctx, cancel: cancel, milestones: map[string]float64{},
 		wrappers: map[*dom.Node]*js.Object{}, protos: map[string]*js.Object{},
 		listeners: map[any]map[string][]*listener{}, handlers: map[any]map[string]js.Value{},
 		types: map[string]int{}, timers: map[int]*jsTimer{}, ran: map[*dom.Node]bool{}, linkURLs: map[*dom.Node]*linkLoad{}, ready: "loading",
 		clicking: map[*dom.Node]bool{}, edited: map[*dom.Node]bool{}, workers: map[uint64]*worker{},
-		taskLimit: scriptTaskLimit, runLimit: scriptRunLimit, agent: &agent{envs: map[int]*scriptEnv{}}}
+		taskLimit: task, runLimit: run, agent: &agent{envs: map[int]*scriptEnv{}}}
 }
 
 // begin gives e its runtime, for d (on the thread it runs on).
@@ -459,6 +467,10 @@ func (e *scriptEnv) begin(d *zeroDoc) {
 	e.mods = newModLoader(e)
 	e.unhandled = map[*js.Object]bool{}
 	e.vm.SetCompileGuard(e.cspEvalOK) // (CSP's 'unsafe-eval')
+	e.vm.SetCodeOf(func(o *js.Object) (string, bool) {
+		s, ok := o.Slot(trustedScriptSym).(string)
+		return s, ok
+	})
 	e.vm.SetRejectionTracker(func(p *js.Object, op js.RejectionOp) {
 		if op == js.RejectionReject {
 			e.unhandled[p] = true
@@ -1374,7 +1386,7 @@ func (e *scriptEnv) fetchScript(s *scriptSource) {
 		s.err = err
 		return
 	}
-	req := &Request{URL: u, Referrer: e.d.url, ReferrerPolicy: s.policy, Dest: "script", blocking: s.blocks, prio: s.prio, integrity: s.integrity, Header: http.Header{"Accept": {"*/*"}}}
+	req := &Request{URL: u, Referrer: e.d.hereURL(), ReferrerPolicy: s.policy, Dest: "script", blocking: s.blocks, prio: s.prio, integrity: s.integrity, Header: http.Header{"Accept": {"*/*"}}}
 	page := origin(e.d.url)
 	foreign := u.Scheme != "data" && u.Scheme != "blob" && origin(u) != page
 	if s.cors {
@@ -1570,7 +1582,13 @@ func (e *scriptEnv) resolveFor(n *dom.Node, s string) string {
 // leaves time for its frames.
 const clampNest = 5
 
+// trustedScriptSym holds a TrustedScript's code, for eval.
+var trustedScriptSym = js.NewSlotKey("trustedScript")
+
 func (e *scriptEnv) setTimer(fn js.Value, ms float64, args []js.Value, repeat bool) int {
+	if o := fn.Object(); (o == nil || !o.IsFunction()) && !fn.IsString() {
+		fn = js.Str(e.vm.ToString(fn)) // (code: a TrustedScript, say)
+	}
 	e.timerID++
 	id := e.timerID
 	d := time.Duration(max(ms, 0) * float64(time.Millisecond))

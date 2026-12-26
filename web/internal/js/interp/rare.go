@@ -760,6 +760,11 @@ type varEnvTag struct{}
 // (site nil) an indirect one.
 func (rt *Runtime) eval(src value.Value, site *compiler.EvalSite, ctx *Context, this value.Value) (value.Value, *Throw) {
 	s := atom.StringOf(src)
+	if s == nil && rt.codeOf != nil && isObject(src) {
+		if t, ok := rt.codeOf(object.Of(src)); ok {
+			s = atom.New(t)
+		}
+	}
 	if s == nil {
 		return src, nil
 	}
@@ -790,6 +795,10 @@ func (rt *Runtime) eval(src value.Value, site *compiler.EvalSite, ctx *Context, 
 // and the Function constructors may compile code from strings (its
 // error, an EvalError's message, when not).
 func (rt *Runtime) SetCompileGuard(f func(src string) error) { rt.compileGuard = f }
+
+// SetCodeOf sets HostGetCodeForEval: f gives the code an object eval is
+// given stands for (a TrustedScript), if it does.
+func (rt *Runtime) SetCodeOf(f func(o *object.Object) (string, bool)) { rt.codeOf = f }
 
 // canCompile is the guard's say on compiling src: an EvalError if not.
 func (rt *Runtime) canCompile(src string) *Throw {

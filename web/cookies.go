@@ -132,13 +132,13 @@ func (j *CookieJar) setCookies(u *url.URL, cookies []*http.Cookie, cx cookieCont
 		if c.Path == "" || c.Path[0] != '/' {
 			c.Path = defaultPath(u.Path)
 		}
-		if c.Secure && u.Scheme != "https" {
+		if c.Secure && !trustworthy(u) {
 			continue
 		}
 		if !prefixOK(c, hc.Domain) {
 			continue
 		}
-		if j.shadows(c, u.Scheme == "https", cx.script) {
+		if j.shadows(c, trustworthy(u), cx.script) {
 			continue
 		}
 		switch {
@@ -221,7 +221,7 @@ func (j *CookieJar) cookiesFor(u *url.URL, cx cookieContext) []*http.Cookie {
 			delete(j.cookies, k)
 			continue
 		}
-		if c.Secure && u.Scheme != "https" {
+		if c.Secure && !trustworthy(u) {
 			continue
 		}
 		if c.HostOnly && c.Domain != host || !c.HostOnly && !domainMatch(host, c.Domain) {

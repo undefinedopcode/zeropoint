@@ -220,7 +220,7 @@ func (c *countReader) Read(p []byte) (int, error) {
 // attribute, name its value), apart from any navigation.
 func (z *Zero) downloadLink(u *url.URL, name string) {
 	ctx, cancel := context.WithCancel(context.Background())
-	req := &Request{URL: u, Referrer: z.pageURL(), Dest: "document", Mode: "navigate", User: true}
+	req := &Request{URL: u, Referrer: z.refURL(), Dest: "document", Mode: "navigate", User: true}
 	go func() {
 		r, err := fetchVia(ctx, z.fetch, req)
 		if err != nil {

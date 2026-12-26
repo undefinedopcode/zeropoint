@@ -1,5 +1,7 @@
 package js
 
+import "github.com/undefinedopcode/zeropoint/web/internal/js/object"
+
 // The engine's hooks, each realm's own: a realm's Set... is its, and
 // the engine's one hook calls the realm's whose it is (a promise's, a
 // module's, or the realm running), or the first realm's if that realm
@@ -28,6 +30,12 @@ func (r *Runtime) SetCompileGuard(f func(src string) error) {
 		}
 		return nil
 	})
+}
+
+// SetCodeOf sets what an object given to eval stands for in place of
+// itself: f's code, if it says so (a TrustedScript's). Any realm's.
+func (r *Runtime) SetCodeOf(f func(o *Object) (string, bool)) {
+	r.rt.SetCodeOf(func(o *object.Object) (string, bool) { return f((*Object)(o)) })
 }
 
 // hooks are r's realm's.

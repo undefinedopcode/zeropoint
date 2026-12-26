@@ -653,7 +653,7 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 	req := &Request{URL: u, Dest: dest, Mode: "navigate", Referrer: o.from, User: o.user, Frames: o.ancestors, ReferrerPolicy: o.policy, by: o.by}
 	if o.post != nil {
 		req.Method, req.Body = "POST", bytes.NewReader(o.post.body)
-		req.Header = http.Header{"Content-Type": {o.post.ctype}}
+		req.Header = http.Header{"Content-Type": {o.post.ctype}, "Cache-Control": {"max-age=0"}}
 		req.Referrer = o.post.from
 	}
 	if o.reload && !o.hard { // (hard: the fetcher sees to it, for all the page asks for)
@@ -983,5 +983,5 @@ func (z *Zero) refreshDue() {
 		z.hist.Push(to)
 	}
 	z.mu.Unlock()
-	z.navigate(u, "", false, navOpts{from: z.pageURL()})
+	z.navigate(u, "", false, navOpts{from: z.refURL()})
 }

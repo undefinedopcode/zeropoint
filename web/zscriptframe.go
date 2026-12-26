@@ -202,6 +202,7 @@ func (e *scriptEnv) setupWindows(host *js.Object) {
 		x := handle(c, 0)
 		return vm.ToValue(x != nil && !e.caller().sameOrigin(x))
 	})
+	host.SetOperation("winOrigin", 0, func(js.Call) js.Value { return js.Str(e.caller().z.docOrigin()) })
 	host.SetOperation("winOpener", 0, func(c js.Call) js.Value {
 		if x := handle(c, 0); x != nil && x.opener != nil && !x.opener.closing {
 			return hv(x.opener)
@@ -234,7 +235,7 @@ func (e *scriptEnv) setupWindows(host *js.Object) {
 		if x := handle(c, 0); x != nil && x.docOrigin() == z.docOrigin() && x.pageURL() != nil {
 			return vm.ToValue(x.shownURL())
 		}
-		panic(e.domErr("SecurityError", "Blocked a frame from accessing a cross-origin frame."))
+		panic(e.domErr("SecurityError", "Blocked a frame with origin \""+e.caller().z.docOrigin()+"\" from accessing a cross-origin frame."))
 	})
 	// winPost(handle, data, targetOrigin, transferObjs, transferPortIds)
 	host.SetOperation("winPost", 0, func(c js.Call) js.Value {
@@ -265,7 +266,7 @@ func (e *scriptEnv) setupWindows(host *js.Object) {
 			e.log("trace", "navigation of another frame refused: "+link)
 			return js.Undefined
 		}
-		from, user, replace := z.pageURL(), z.activated(), c.Arg(2).Truthy()
+		from, user, replace := z.refURL(), z.activated(), c.Arg(2).Truthy()
 		e.post(func() { x.followFrom(link, from, user, replace) })
 		return js.Undefined
 	})
@@ -443,7 +444,7 @@ func (z *Zero) followTarget(link, target string) {
 		z.follow(link, false)
 		return
 	}
-	x.followFrom(link, z.pageURL(), z.activated(), false)
+	x.followFrom(link, z.refURL(), z.activated(), false)
 }
 
 // framesChanged tells the page its frames changed (window.length,

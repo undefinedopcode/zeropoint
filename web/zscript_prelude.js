@@ -9625,6 +9625,20 @@
   // script do to another window across origins: postMessage, location
   // (to navigate), closed, length, frames by index and name, parent, top.
   var winProxies = new Map();
+  // What another origin's window shows of itself, in Chrome's order, and
+  // what reading the rest of it (or its Location) throws.
+  var crossNames = ["window", "self", "location", "closed", "frames", "length", "top", "opener", "parent", "blur", "close", "focus", "postMessage", "then"];
+  var crossSyms = [Symbol.toStringTag, Symbol.hasInstance, Symbol.isConcatSpreadable];
+  function isIndex(k) { return typeof k === "string" && /^(0|[1-9]\d*)$/.test(k); }
+  function denied(op, k, iface) {
+    var m = "Blocked a frame with origin \"" + host.winOrigin() + "\" from accessing a cross-origin frame.";
+    if (op) {
+      var what = isIndex(k) ? "an indexed property [" + k + "]" : "a named property" +
+        (k === Symbol.toPrimitive ? "" : " '" + (typeof k === "symbol" ? "[" + k.description + "]" : k) + "'");
+      m = "Failed to " + op + " " + what + (op === "set" ? " on '" : " from '") + iface + "': " + m;
+    }
+    return new DOMException(m, "SecurityError");
+  }
   function winProxy(h) {
     if (!h) return null;
     if (h === winSelf) return g;
@@ -9644,12 +9658,13 @@
       toString: function toString() { return host.winHref(h); }
     };
     var locParts = { href: 1, origin: 1, protocol: 1, host: 1, hostname: 1, port: 1, pathname: 1, search: 1, hash: 1 };
-    function locDenied() { return new DOMException("Blocked a frame from accessing a cross-origin frame.", "SecurityError"); }
-    function hrefSet(v) { host.winNavigate(h, String(v), false); }
+    var hrefSet = { "set href": function (v) { host.winNavigate(h, String(v), false); } }["set href"];
+    function locDenied(op, k) { return denied(op, k, "Location"); }
     var loc = new Proxy(Object.create(null), {
       get: function (t, k) {
         if (k === "then" || k === Symbol.toStringTag || k === Symbol.hasInstance || k === Symbol.isConcatSpreadable) return undefined;
         if (k === "replace") return locFns.replace;
+        if (host.winCross(h)) throw locDenied("read", k);
         var href = host.winHref(h);
         if (k === "href") return href;
         if (locParts[k]) return new URL(href)[k];
@@ -9658,7 +9673,7 @@
       },
       set: function (t, k, v) {
         if (k === "href") { host.winNavigate(h, String(v), false); return true; }
-        if (!locParts[k] || k === "origin") throw locDenied();
+        if (!locParts[k] || k === "origin" || host.winCross(h)) throw locDenied("set", k);
         var u = new URL(host.winHref(h));
         u[k] = v;
         host.winNavigate(h, u.href, false);
@@ -9672,14 +9687,19 @@
         if (k === "href") return { get: undefined, set: hrefSet, enumerable: false, configurable: true };
         if (k === "replace") return { value: locFns.replace, writable: false, enumerable: false, configurable: true };
         if (k === "then" || k === Symbol.toStringTag || k === Symbol.hasInstance || k === Symbol.isConcatSpreadable) return { value: undefined, writable: false, enumerable: false, configurable: true };
+        throw locDenied("read", k);
+      },
+      has: function (t, k) {
+        if (k === "href" || k === "replace") return true;
+        if (k === "then" || k === Symbol.toStringTag || k === Symbol.hasInstance || k === Symbol.isConcatSpreadable) return false;
         throw locDenied();
       },
-      has: function (t, k) { return k === "href" || k === "replace"; },
       ownKeys: function () { return ["href", "replace", "then", Symbol.toStringTag, Symbol.hasInstance, Symbol.isConcatSpreadable]; }
     });
     var t = {
-      postMessage: function postMessage(data, a, b) {
-        var tl = transferList(a && typeof a === "object" ? a.transfer : b, null, "Window");
+      postMessage: function postMessage(data) {
+        if (!arguments.length) throw new TypeError("Failed to execute 'postMessage' on 'Window': 1 argument required, but only 0 present.");
+        var a = arguments[1], b = arguments[2], tl = transferList(a && typeof a === "object" ? a.transfer : b, null, "Window");
         host.winPost(h, data, targetOrigin(a), tl.objs, tl.ids);
         transferred(tl);
       },
@@ -9701,9 +9721,35 @@
     });
     // A same-origin window's own globals are reached through it too
     // (host.winGet and the rest: the engine carries what goes across).
-    function blocked() { return new DOMException("Blocked a frame from accessing a cross-origin frame.", "SecurityError"); }
+    function blocked(op, k) { return denied(op, k, "Window"); }
+    function crossDesc(k) {
+      var n;
+      if (isIndex(k)) {
+        var hs = host.winFrames(h);
+        if (+k >= hs.length) throw blocked("read", k);
+        return { value: winProxy(hs[+k]), writable: false, enumerable: true, configurable: true };
+      }
+      if (k === "then" && (n = host.winNamed(h, k))) return { value: winProxy(n), writable: false, enumerable: false, configurable: true };
+      if (k === "then" || crossSyms.indexOf(k) >= 0) return { value: undefined, writable: false, enumerable: false, configurable: true };
+      if (crossNames.indexOf(k) >= 0) return cross[k];
+      if (typeof k === "string" && (n = host.winNamed(h, k))) return { value: winProxy(n), writable: false, enumerable: false, configurable: true };
+      return undefined;
+    }
+    var cross = {};
+    crossNames.forEach(function (k) {
+      if (k === "then") return;
+      var own = Object.getOwnPropertyDescriptor(t, k); // (its getters aren't run)
+      if (own.value) { cross[k] = { value: own.value, writable: false, enumerable: false, configurable: true }; return; }
+      cross[k] = { get: { ["get " + k]: function () { return t[k]; } }["get " + k], set: undefined, enumerable: false, configurable: true };
+    });
+    cross.location.set = { "set location": function (v) { hrefSet(v); } }["set location"];
     p = new Proxy(t, {
       get: function (t, k) {
+        if (host.winCross(h)) {
+          var d = crossDesc(k);
+          if (!d) throw blocked("read", k);
+          return d.get ? t[k] : d.value;
+        }
         if (typeof k === "string" && /^(0|[1-9]\d*)$/.test(k)) { var hs = host.winFrames(h); return +k < hs.length ? winProxy(hs[+k]) : undefined; }
         // The window itself and the windows around it are the proxies;
         // the rest, if it's reachable in this engine (same origin), is its
@@ -9715,23 +9761,35 @@
         if (host.winHas(h, k)) return host.winGet(h, k);
         if (k === Symbol.toStringTag) return "Window";
         if (typeof k === "string") { var n = host.winNamed(h, k); if (n) return winProxy(n); }
-        // Of another origin, the rest is off limits (but what
-        // CrossOriginPropertyFallback gives undefined for).
-        if (host.winCross(h) && k !== "then" && k !== Symbol.hasInstance && k !== Symbol.isConcatSpreadable) throw blocked();
         return undefined;
       },
       set: function (t, k, v) {
         if (k === "location" && !host.winSame) { host.winNavigate(h, String(v), false); return true; }
         if (host.winSet(h, k, v)) return true;
         if (k === "location") { host.winNavigate(h, String(v), false); return true; }
-        throw blocked();
+        throw blocked("set", k);
       },
-      has: function (t, k) { return k in t || host.winHas(h, k); },
+      has: function (t, k) {
+        if (host.winCross(h)) { if (isIndex(k) && +k >= host.winFrames(h).length || !crossDesc(k)) throw blocked(); return true; }
+        return k in t || host.winHas(h, k);
+      },
+      getOwnPropertyDescriptor: function (t, k) {
+        if (!host.winCross(h)) return Reflect.getOwnPropertyDescriptor(t, k);
+        var d = crossDesc(k);
+        if (!d) throw blocked("read", k);
+        return d;
+      },
+      ownKeys: function (t) {
+        if (!host.winCross(h)) return Reflect.ownKeys(t);
+        return host.winFrames(h).map(function (x, i) { return String(i); }).concat(crossNames, crossSyms);
+      },
       defineProperty: function (t, k, d) { if (host.winDefine(h, k, d)) return true; throw blocked(); },
-      deleteProperty: function (t, k) { return host.winDelete(h, k); },
+      deleteProperty: function (t, k) { if (host.winCross(h)) throw blocked(); return host.winDelete(h, k); },
       getPrototypeOf: function () { return null; },
       // (a WindowProxy's prototype can't be changed, nor it made
       // non-extensible)
+      // (Chrome throws a SecurityError for both across origins; the
+      // spec, and we, don't)
       setPrototypeOf: function (t, v) { return v === null; },
       preventExtensions: function () { return false; }
     });

@@ -363,7 +363,7 @@ func (z *Zero) frameSource(f *zframe) {
 			f.child.LoadHTML("", z.docURL())
 			return
 		}
-		f.child.loadFrom(src, z.pageURL(), frameRefPolicy(f.el, z.docPolicy()), f.el.Tag)
+		f.child.loadFrom(src, z.refURL(), frameRefPolicy(f.el, z.docPolicy()), f.el.Tag)
 	}
 }
 

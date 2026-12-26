@@ -282,8 +282,12 @@ func (hs *hintStore) learnHints(r *Request, u *url.URL, h http.Header, sent http
 		return false
 	}
 	hs.update(origin(u), hints, false, allow)
+	had := map[string]bool{} // (their names as sent aren't canonical: sec-ch-ua)
+	for k, v := range sent {
+		had[strings.ToLower(k)] = len(v) > 0 && v[0] != ""
+	}
 	for _, c := range hintTokens(h.Values("Critical-CH")) {
-		if v, ok := hintValue(c, r); ok && v != "" && sent.Get(c) == "" {
+		if v, ok := hintValue(c, r); ok && v != "" && !had[c] {
 			for _, a := range hints {
 				if a == c {
 					return true

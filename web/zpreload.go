@@ -123,7 +123,7 @@ func (e *scriptEnv) startHint(rel string, attr func(string) string, given func(s
 		e.cspReport(vs, n, "load '"+u.String()+"'")
 		return ok
 	}
-	req := &Request{URL: u, Referrer: e.d.url, ReferrerPolicy: policy, by: "link", Header: http.Header{}}
+	req := &Request{URL: u, Referrer: e.d.hereURL(), ReferrerPolicy: policy, by: "link", Header: http.Header{}}
 	if cors {
 		req.Mode = "cors"
 		if origin(u) != origin(e.d.url) && u.Scheme != "data" {

@@ -218,6 +218,11 @@ func TestClientHints(t *testing.T) {
 	if n, h := hits("c.test/crit"), seen("c.test/crit"); n != 2 || h.Get("Sec-CH-UA-Bitness") == "" {
 		t.Errorf("Critical-CH: %d asks, bitness %q", n, h.Get("Sec-CH-UA-Bitness"))
 	}
+	// (and once from then on)
+	do(&Request{URL: mustURL("https://c.test/crit"), Dest: "document"})
+	if n := hits("c.test/crit"); n != 3 {
+		t.Errorf("Critical-CH, its hints sent: %d asks", n-2)
+	}
 }
 
 // An engine's requests go by its page's referrer policy (its header, or

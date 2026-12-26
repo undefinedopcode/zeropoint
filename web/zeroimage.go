@@ -159,7 +159,7 @@ func (z *Zero) sizeless(u string) bool {
 // EXIF says (z.mu held). One from another origin is as it's always
 // shown: it isn't said that it's turned.
 func (z *Zero) asIsImage(im *zeroImage, u string) {
-	page := z.pageURL()
+	page := z.refURL()
 	take := func(of *zeroImage) {
 		used, asked, waiters := im.used, im.layout, im.waiters
 		z.bring(of, false)

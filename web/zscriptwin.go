@@ -1233,7 +1233,9 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		x.Adopt(of(n))
 		return x
 	})
-	e.method(doc, "hasFocus", func(*dom.Node, js.Call) any { return true })
+	e.method(doc, "hasFocus", func(n *dom.Node, _ js.Call) any {
+		return !windowless(n) && own(n).z.hasFocus()
+	})
 	e.method(doc, "elementsFromPoint", func(n *dom.Node, c js.Call) any {
 		// (every element at the point, topmost first, with the root last
 		// as browsers have it)
@@ -1842,7 +1844,7 @@ func (e *scriptEnv) setupLocation(g *js.Object) {
 		if e.trace {
 			e.log("trace", "reload, by the page's script"+e.stackNow(4))
 		}
-		e.post(func() { z.Reload() })
+		e.post(z.pageReload)
 	}))
 	loc.Set("toString", vm.ToValue(func() string { return cur().String() }))
 	g.Set("location", loc.Value()) // (an accessor whose setter is href's, by zscript_ifaces.js)
@@ -1873,7 +1875,7 @@ func (e *scriptEnv) setupLocation(g *js.Object) {
 		active("execute 'go' on")
 		e.post(func() {
 			if delta == 0 {
-				z.Reload()
+				z.pageReload()
 			} else {
 				z.navPost(func() { z.go_(delta) })
 			}

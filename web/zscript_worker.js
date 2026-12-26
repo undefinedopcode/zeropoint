@@ -38,7 +38,7 @@
     "WebGLFramebuffer", "WebGLObject", "WebGLProgram", "WebGLQuery", "WebGLRenderbuffer", "WebGLRenderingContext", "WebGLSampler",
     "WebGLShader", "WebGLShaderPrecisionFormat", "WebGLSync", "WebGLTexture", "WebGLTransformFeedback", "WebGLUniformLocation", "WebGLVertexArrayObject",
     "WebAssembly", "atob", "btoa", "clearInterval", "clearTimeout", "console", "crypto", "fetch", "isSecureContext", "navigator",
-    "origin", "performance", "queueMicrotask", "reportError", "setInterval", "setTimeout", "structuredClone"
+    "origin", "crossOriginIsolated", "performance", "queueMicrotask", "reportError", "setInterval", "setTimeout", "structuredClone"
   ]));
   var Navigator = g.Navigator;
   var fonts = g.document && g.document.fonts;
@@ -159,4 +159,15 @@
       return ev.defaultPrevented;
     });
   if (info.service && host.swScope) host.swScope(g, DWGS);
+
+  // (what every worker's global has is its prototype's, as WebIDL has it)
+  ["atob", "btoa", "caches", "clearInterval", "clearTimeout", "createImageBitmap", "crossOriginIsolated", "crypto", "fetch", "importScripts",
+    "isSecureContext", "location", "navigator", "origin", "performance", "queueMicrotask", "reportError", "scheduler", "self", "setInterval",
+    "setTimeout", "structuredClone", "trustedTypes"].forEach(function (k) {
+    var d = Object.getOwnPropertyDescriptor(g, k);
+    if (!d || !d.configurable || !delete g[k]) return;
+    d.enumerable = true;
+    Object.defineProperty(WGS.prototype, k, d);
+  });
+  Object.defineProperty(g, "console", { enumerable: false });
 })(globalThis);

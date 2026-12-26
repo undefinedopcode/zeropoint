@@ -450,7 +450,7 @@ func (fm *zform) submission(f, submitter *zfield) (*url.URL, *formPost, bool) {
 		u.RawQuery = urlEncode(names, values, enc)
 		return &u, nil, true
 	}
-	p := &formPost{ctype: "application/x-www-form-urlencoded", from: fm.doc.url}
+	p := &formPost{ctype: "application/x-www-form-urlencoded", from: fm.doc.hereURL()}
 	switch strings.ToLower(strings.TrimSpace(formAttr("enctype"))) {
 	case "multipart/form-data":
 		var body bytes.Buffer
@@ -957,7 +957,7 @@ func (z *Zero) submitGo(u *url.URL, post *formPost, link, target string) {
 			return
 		}
 		if x != z {
-			x.submitFrom(u, post, z.pageURL(), z.activated())
+			x.submitFrom(u, post, z.refURL(), z.activated())
 			return
 		}
 	}
@@ -970,7 +970,7 @@ func (z *Zero) submitGo(u *url.URL, post *formPost, link, target string) {
 	}
 	z.hist.Push(link)
 	z.mu.Unlock()
-	z.navigate(u, "", false, navOpts{post: post, from: z.pageURL(), user: z.activated()})
+	z.navigate(u, "", false, navOpts{post: post, from: z.refURL(), user: z.activated()})
 }
 
 // submitFrom takes another window's form submission (its target is this

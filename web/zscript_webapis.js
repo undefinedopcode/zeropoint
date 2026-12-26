@@ -3,7 +3,8 @@
 // performance.memory.
 (function (g) {
   "use strict";
-  var priv = new WeakMap(), making = {};
+  var priv = new WeakMap(), making = {}, engine = g.__host;
+  delete g.__host;
   function st(o, C) {
     var s = priv.get(o);
     if (!s || !(o instanceof C)) throw new TypeError("Illegal invocation");
@@ -176,7 +177,7 @@
   // (Nothing's enforced: a page's Content-Security-Policy that asks for
   // them isn't. Sinks take them as the strings they are.)
   function trusted(name) {
-    var C = { [name]: class { constructor(k, s) { if (k !== making) throw new TypeError("Failed to construct '" + name + "': Illegal constructor"); priv.set(this, s); }
+    var C = { [name]: class { constructor(k, s) { if (k !== making) throw new TypeError("Failed to construct '" + name + "': Illegal constructor"); priv.set(this, s); if (name === "TrustedScript") engine.trustedScript(this, s); }
       toJSON() { return text(this); }
       toString() { return text(this); } } }[name];
     function text(o) { if (!(o instanceof C) || !priv.has(o)) throw new TypeError("Illegal invocation"); return priv.get(o); }
@@ -281,4 +282,67 @@
   }
   shown(ReportingObserver, ["disconnect", "observe", "takeRecords"]);
   def("ReportingObserver", ReportingObserver);
+
+  // ------------------------------------------------- Permissions Policy --
+  // document.featurePolicy and an iframe's: Chrome's features, those that
+  // frames of any origin have unless told otherwise marked *.
+  if (D && g.HTMLIFrameElement) (function () {
+    var star = {}, names = ("geolocation ch-ua-full-version-list cross-origin-isolated screen-wake-lock on-device-speech-recognition translator " +
+      "publickey-credentials-get ch-ua-arch compute-pressure focus-without-user-activation* ch-prefers-reduced-transparency deferred-fetch " +
+      "web-app-installation usb ch-save-data* publickey-credentials-create deferred-fetch-minimal* ch-downlink ch-ua-form-factors " +
+      "otp-credentials payment ch-ua* ch-ua-model ch-ect autoplay camera language-detector private-state-token-issuance* " +
+      "digital-credentials-get accelerometer ch-ua-platform-version idle-detection language-model speaker-selection ch-viewport-height " +
+      "captured-surface-control local-fonts ch-ua-platform* midi ch-ua-full-version xr-spatial-tracking clipboard-read gamepad* " +
+      "display-capture keyboard-map aria-notify* local-network ch-ua-high-entropy-values* ch-width ch-prefers-reduced-motion encrypted-media " +
+      "local-network-access gyroscope serial ch-rtt ch-ua-mobile* window-management unload- ch-dpr ch-prefers-color-scheme ch-ua-wow64 fullscreen " +
+      "identity-credentials-get private-state-token-redemption* hid summarizer ch-ua-bitness digital-credentials-create storage-access* sync-xhr* " +
+      "ch-device-memory ch-viewport-width picture-in-picture* loopback-network magnetometer clipboard-write media-playback-while-not-visible* microphone").split(" ").map(function (n) {
+      var m = /^(.*?)([*-]?)$/.exec(n);
+      star[m[1]] = m[2];
+      return m[1];
+    });
+    function may(p, f) { var s = st(p, PermissionsPolicy); return f in star && star[f] !== "-" && engine.feature(f, star[f] === "*", s.el); }
+    class PermissionsPolicy {
+      constructor(k, el) { if (k !== making) throw new TypeError("Failed to construct 'PermissionsPolicy': Illegal constructor"); priv.set(this, { el: el }); }
+      allowedFeatures() { var p = this; st(p, PermissionsPolicy); return names.filter(function (f) { return may(p, f); }); }
+      allowsFeature(feature) {
+        st(this, PermissionsPolicy);
+        need(1, arguments.length, "execute 'allowsFeature' on 'PermissionsPolicy'");
+        var ok = may(this, String(feature)), o = arguments[1];
+        if (!ok || o === undefined) return ok;
+        var l = this.getAllowlistForFeature(feature);
+        try { o = new URL(o).origin; } catch (e) { return false; }
+        return l.indexOf("*") >= 0 || l.indexOf(o) >= 0;
+      }
+      features() { st(this, PermissionsPolicy); return names.slice(); }
+      getAllowlistForFeature(feature) {
+        st(this, PermissionsPolicy);
+        need(1, arguments.length, "execute 'getAllowlistForFeature' on 'PermissionsPolicy'");
+        feature = String(feature);
+        if (!may(this, feature)) return [];
+        var l = engine.featureList(feature);
+        if (l === undefined) return [star[feature] === "*" ? "*" : g.origin];
+        return l.split(" ").filter(Boolean).map(function (o) { return o === "self" ? g.origin : o; });
+      }
+    }
+    shown(PermissionsPolicy, ["allowedFeatures", "allowsFeature", "features", "getAllowlistForFeature"]);
+    Object.defineProperty(PermissionsPolicy.prototype, "constructor", { value: PermissionsPolicy, writable: true, configurable: true });
+    def("PermissionsPolicy", PermissionsPolicy);
+    def("FeaturePolicy", PermissionsPolicy);
+    var ofs = new WeakMap();
+    function policy(o, el) { if (!ofs.has(o)) ofs.set(o, new PermissionsPolicy(making, el)); return ofs.get(o); }
+    acc(D, "featurePolicy", function () { if (!(this instanceof g.Document)) throw new TypeError("Illegal invocation"); return policy(this, null); });
+    acc(g.HTMLIFrameElement.prototype, "featurePolicy", function () { if (!(this instanceof g.HTMLIFrameElement)) throw new TypeError("Illegal invocation"); return policy(this, this); });
+
+    // ------------------------------------------------- Storage Access --
+    // A frame has its cookies whatever page it's in: only a document of an
+    // opaque origin has none to ask for.
+    var has = function () { return g.origin !== "null"; };
+    function op(name, f) { Object.defineProperty(D, name, { value: f, writable: true, configurable: true, enumerable: true }); }
+    op("hasStorageAccess", { hasStorageAccess() { return Promise.resolve(has()); } }.hasStorageAccess);
+    op("hasUnpartitionedCookieAccess", { hasUnpartitionedCookieAccess() { return Promise.resolve(has()); } }.hasUnpartitionedCookieAccess);
+    op("requestStorageAccess", { requestStorageAccess() {
+      return has() ? Promise.resolve() : Promise.reject(new DOMException("requestStorageAccess not allowed", "NotAllowedError"));
+    } }.requestStorageAccess);
+  })();
 })(globalThis);

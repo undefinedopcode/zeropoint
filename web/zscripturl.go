@@ -213,6 +213,7 @@ func hyperlinkPart(u *wurl.URL, part string) string {
 type baseMemo struct {
 	shape uint64
 	url   *wurl.URL
+	at    *url.URL // the document's hereURL
 }
 
 // baseOf is document d's base URL (the URL Standard's "document base
@@ -221,13 +222,13 @@ type baseMemo struct {
 // parse; else the fallback. It follows the tree as scripts change it.
 func (e *scriptEnv) baseOf(d *dom.Document) *wurl.URL {
 	var fallback *wurl.URL
-	if u := cmp.Or(e.openedAt, e.d.url); u != nil {
+	if u := cmp.Or(e.openedAt, e.d.hereURL()); u != nil {
 		fallback, _ = wurl.Parse(u.String(), nil)
 	}
 	if d == nil || d.Root == nil {
 		return fallback
 	}
-	if m, ok := e.bases[d]; ok && m.shape == d.Shape {
+	if m, ok := e.bases[d]; ok && m.shape == d.Shape && m.at == e.d.here {
 		return m.url
 	}
 	u := fallback
@@ -242,7 +243,7 @@ func (e *scriptEnv) baseOf(d *dom.Document) *wurl.URL {
 	if e.bases == nil {
 		e.bases = map[*dom.Document]baseMemo{}
 	}
-	e.bases[d] = baseMemo{d.Shape, u}
+	e.bases[d] = baseMemo{d.Shape, u, e.d.here}
 	return u
 }
 

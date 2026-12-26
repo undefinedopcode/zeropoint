@@ -279,6 +279,27 @@ func (e *scriptEnv) setupNet() {
 		}
 		return js.Undefined
 	})
+	// feature(name, all, iframe): whether the document (or an iframe's)
+	// may use it; all: every origin's may, unless told not.
+	host.SetOperation("feature", 3, func(c js.Call) js.Value {
+		if n := e.nodeOf(c.Arg(2)); n != nil {
+			return js.Bool(e.frameFeature(n, c.Arg(0).String(), c.Arg(1).Truthy()))
+		}
+		return js.Bool(e.z.featureAllowed(c.Arg(0).String(), c.Arg(1).Truthy()))
+	})
+	// featureList(name): the origins the page's header gives it to.
+	host.SetOperation("featureList", 1, func(c js.Call) js.Value {
+		if p := e.z.featPolicy.Load(); p != nil {
+			if l, ok := (*p)[c.Arg(0).String()]; ok {
+				return js.Str(strings.Join(l, " "))
+			}
+		}
+		return js.Undefined
+	})
+	host.SetOperation("trustedScript", 2, func(c js.Call) js.Value {
+		c.Arg(0).Object().SetSlot(trustedScriptSym, c.Arg(1).String())
+		return js.Undefined
+	})
 	// parseDocument(text, mime, url): XMLHttpRequest's document
 	// response: an HTML or XML document of that type and URL, or null
 	// (XML that isn't well-formed).
@@ -1049,7 +1070,7 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 	if len(body) > 0 && method != http.MethodGet && method != http.MethodHead {
 		rd = strings.NewReader(string(body))
 	}
-	r, err := e.z.fetch.Fetch(ctx, &Request{URL: u, Method: method, Header: h, Body: rd, Referrer: e.d.url, ReferrerPolicy: policy, Anonymous: !creds, Mode: mode, Redirect: req.Redirect, CacheMode: req.Cache, by: req.By})
+	r, err := e.z.fetch.Fetch(ctx, &Request{URL: u, Method: method, Header: h, Body: rd, Referrer: e.d.hereURL(), ReferrerPolicy: policy, Anonymous: !creds, Mode: mode, Redirect: req.Redirect, CacheMode: req.Cache, by: req.By})
 	if err != nil {
 		return nil, nil, errors.New("TypeError: Failed to fetch (" + err.Error() + ")")
 	}
@@ -1128,7 +1149,7 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 // preflight asks another origin whether a request that isn't simple may
 // be sent (with credentials or not).
 func (e *scriptEnv) preflight(u *url.URL, method string, h http.Header, page string, creds bool) bool {
-	r, err := e.z.fetch.Fetch(e.ctx, &Request{URL: u, Method: http.MethodOptions, Header: preflightHeaders(method, h, page), Anonymous: true, Mode: "cors", Referrer: e.d.url, NoSW: true})
+	r, err := e.z.fetch.Fetch(e.ctx, &Request{URL: u, Method: http.MethodOptions, Header: preflightHeaders(method, h, page), Anonymous: true, Mode: "cors", Referrer: e.d.hereURL(), NoSW: true})
 	if err != nil {
 		return false
 	}

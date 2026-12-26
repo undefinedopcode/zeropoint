@@ -605,7 +605,7 @@ func (z *Zero) scriptNavigate(link string, replace bool) {
 		z.mu.Lock()
 		z.hist.ReplaceDoc(link)
 		z.mu.Unlock()
-		z.navigate(u, "", false, navOpts{from: z.pageURL(), user: z.activated()})
+		z.navigate(u, "", false, navOpts{from: z.refURL(), user: z.activated()})
 		return
 	}
 	z.follow(link, false)
@@ -1089,6 +1089,7 @@ func (e *scriptEnv) historyState() js.Value {
 // history entries (to u): popstate with the entry's state, then (a task
 // later) hashchange if the fragment changed.
 func (z *Zero) sameDocMoved(u *url.URL, state, stateOf any, hash bool, oldURL, newURL string) {
+	z.cur.movedTo(u)
 	e := z.scriptsOn()
 	if e == nil {
 		return

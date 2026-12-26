@@ -125,5 +125,8 @@ func (z *Zero) pushURL(link string, replace bool, state any, d *zeroDoc, navStat
 	}
 	z.effects = append(z.effects, zp.WebNavigated{URL: link})
 	z.mu.Unlock()
+	if u, err := url.Parse(link); err == nil {
+		d.movedTo(u)
+	}
 	z.restyled()
 }

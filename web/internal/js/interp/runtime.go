@@ -233,7 +233,8 @@ type Runtime struct {
 	thrown             thrownAt // the last throw unwound
 	caught             thrownAt // the last a handler took
 	rejectionTracker   func(value.Value, RejectionOp)
-	compileGuard       func(src string) error // HostEnsureCanCompileStrings (nil: always)
+	compileGuard       func(src string) error              // HostEnsureCanCompileStrings (nil: always)
+	codeOf             func(*object.Object) (string, bool) // SetCodeOf's
 	finScheduler       func(job func() error)
 	builtinFiles       map[string]bool          // MarkBuiltin's
 	profiler           atomic.Pointer[profiler] // the profile a sample is due for

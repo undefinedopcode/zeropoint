@@ -768,7 +768,10 @@ func (e *scriptEnv) finishInterfaces(builtins js.Value) {
 	e.setupClipboard()
 	if e.worker == nil {
 		e.builtin("typedom", scriptTypedOM)
-		e.builtin("webapis", scriptWebAPIs)
+	}
+	e.vm.MarkBuiltin("webapis")
+	e.hostBuiltin("webapis", scriptWebAPIs)
+	if e.worker == nil {
 		e.hostBuiltin("highlight", scriptHighlights)
 		e.hostBuiltin("sanitizer", scriptSanitizer)
 	}
