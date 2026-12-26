@@ -66,6 +66,7 @@ func main() {
 		Thread: os.Getenv("ZP_PAGE_THREAD") == "1",
 	})
 	b.dev = web.NewDevTools("dev")
+	b.dev.Copy = app.SetClipboard
 	if *devOpen {
 		b.dev.Toggle()
 	}

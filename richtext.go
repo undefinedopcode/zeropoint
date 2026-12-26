@@ -443,18 +443,29 @@ func (n *node) richSelected() string {
 }
 
 // selectedText is the selection's text: its RichTexts' parts, a newline
-// between each.
+// between each (a tab, between two side by side).
 func (w *Window) selectedText() string {
 	if w.tsel == nil {
 		return ""
 	}
-	var parts []string
+	var sb strings.Builder
+	var last *node
 	for _, n := range w.tsel.nodes {
-		if s := n.richSelected(); s != "" {
-			parts = append(parts, s)
+		s := n.richSelected()
+		if s == "" {
+			continue
 		}
+		if last != nil {
+			if n.abs.X >= last.abs.X+last.abs.W && n.abs.Y < last.abs.Y+last.abs.H {
+				sb.WriteByte('\t')
+			} else {
+				sb.WriteByte('\n')
+			}
+		}
+		sb.WriteString(s)
+		last = n
 	}
-	return strings.Join(parts, "\n")
+	return sb.String()
 }
 
 // selectPress starts selecting text on a press: in the RichText under the

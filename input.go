@@ -1243,6 +1243,11 @@ func (w *Window) key(k Key, text string, mods Mods, repeat bool) {
 		f.el.role != roleTerminal && w.openContext(f, false) {
 		return
 	}
+	// (selecting text leaves the focus where it was: a page, which would
+	// take the Ctrl+C. A terminal has it: it's an interrupt.)
+	if f := w.focus; f != nil && f.el.web != nil && w.richCopy(k, mods) {
+		return
+	}
 	if f := w.focus; f != nil && w.controlKey(f, k, text, mods) {
 		return
 	}

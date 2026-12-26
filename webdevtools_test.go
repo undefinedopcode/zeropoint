@@ -90,3 +90,51 @@ setTimeout(function () { null.x; }, 0);
 		t.Error("still open")
 	}
 }
+
+// The console's text selects, across its lines, and Ctrl+C copies it
+// even if the page had the focus; the selection stays put as more lines
+// come.
+func TestWebDevToolsSelect(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	z := web.NewZero(web.ZeroOptions{Scripts: true})
+	z.LoadHTML(`<!doctype html><body><p>hi</p><script>
+console.log("one duck");
+console.error("two ducks");
+</script>`, "https://e.com/page.html")
+	if !z.WaitLoaded(2 * time.Second) {
+		t.Fatal("not loaded")
+	}
+	th := zp.DarkTheme
+	d := web.NewDevTools("dev")
+	d.Open = true
+	view := func() *zp.El { return d.View(&th, z, zp.WebView(&th, "page", z).Grow(1)) }
+	h := zp.NewHarness(t, view())
+	h.Frame()
+	h.Click("page")
+	if h.Focused() != "page" {
+		t.Fatalf("the focus is on %q", h.Focused())
+	}
+	time.Sleep(50 * time.Millisecond)
+	h.Show(view())
+	h.Frame()
+	h.SelectFrom("one duck", "two ducks")
+	const want = "one duck\tpage.html:2:9\ntwo ducks"
+	if got := h.Copied(); got != want {
+		t.Errorf("copied %q, want %q", got, want)
+	}
+	z.ConsoleEval("1 + 1")
+	time.Sleep(50 * time.Millisecond)
+	d.Shown["info"] = false // (the line it starts in goes)
+	h.Show(view())
+	h.Frame()
+	d.Shown["info"] = true
+	h.Show(view())
+	h.Frame()
+	h.SelectFrom("two ducks", "two ducks")
+	z.ConsoleEval("2 + 2")
+	h.Show(view())
+	h.Frame()
+	if got := h.Copied(); got != "two ducks" {
+		t.Errorf("after another line: %q", got)
+	}
+}

@@ -1,6 +1,7 @@
 package zeropoint
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/undefinedopcode/zeropoint/internal/platform"
@@ -77,3 +78,35 @@ func (x *Harness) Show(root *El) { x.h.show(root) }
 
 // TypeText types s, a key at a time.
 func (x *Harness) TypeText(s string) { x.h.typeText(s) }
+
+// SelectFrom drags from the start of the RichText holding text a to the
+// end of the one holding b.
+func (x *Harness) SelectFrom(a, b string) {
+	x.h.t.Helper()
+	find := func(s string) (n *node) {
+		x.h.w.tree.walk(func(m *node) bool {
+			if n == nil && m.el.rich != nil && strings.Contains(m.el.text, s) {
+				n = m
+			}
+			return n == nil
+		})
+		if n == nil {
+			x.h.t.Fatalf("no RichText has %q", s)
+		}
+		return n
+	}
+	sc := x.h.w.scale
+	from, to := find(a).abs, find(b).abs
+	x.h.at((from.X+0.5)/sc, (from.Y+2)/sc)
+	x.h.press()
+	x.h.at((to.X+to.W-0.5)/sc, (to.Y+to.H-2)/sc)
+	x.h.release()
+}
+
+// Copied is what Ctrl+C puts on the clipboard.
+func (x *Harness) Copied() string {
+	x.h.w.app.sys.SetClipboard("", false)
+	x.h.key(Key('c'), "", ModCtrl)
+	s, _ := x.h.w.app.sys.Clipboard(false)
+	return s
+}

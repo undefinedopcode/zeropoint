@@ -7,6 +7,7 @@ package web
 // events, and lays the page out with View.
 
 import (
+	"strconv"
 	"strings"
 	"time"
 
@@ -239,6 +240,7 @@ func (d *DevTools) Panel(t *zp.Theme, z *Zero) *zp.El {
 	if len(ls) == 0 {
 		rows = append(rows, zp.Text("Nothing logged.").Fg(t.TextDim).Padding(8))
 	}
+	// (its lines' text selects, across lines too: Ctrl+C copies it)
 	list := zp.Scroll(rows...).FollowEnd().Grow(1).SelectableText().ID(id + ".lines")
 
 	field := zp.TextInput(t, id+".prompt", d.prompt).Placeholder("Run JavaScript in the page").Mono().Grow(1)
@@ -257,9 +259,11 @@ var (
 	devWarnBg = zp.Hex("#e0b050").WithAlpha(0.10)
 )
 
-// consoleRow is one console line.
+// consoleRow is one console line. Its texts are RichTexts, which select.
 func consoleRow(t *zp.Theme, l ConsoleEntry) *zp.El {
 	fg, bg, mark := t.Text, zp.Color{}, " "
+	words := func(s string) *zp.El { return zp.RichText(t, "", zp.Span{Text: s}).Cursor(zp.CursorText) }
+	key := strconv.FormatUint(l.Seq, 10) // (a selection stays with its lines as others come and go)
 	switch l.Level {
 	case "error":
 		fg, bg, mark = t.Danger, t.Danger.WithAlpha(0.10), "✕"
@@ -272,8 +276,8 @@ func consoleRow(t *zp.Theme, l ConsoleEntry) *zp.El {
 	case "result":
 		fg, mark = t.TextDim, "←"
 	case "nav":
-		return zp.Row(zp.Text(l.Text).Fg(t.TextDim).Size(t.FontSize-2).Ellipsis()).
-			Padding(3, 8).Border(1, t.Border).Shrink(0)
+		return zp.Row(words(l.Text).Fg(t.TextDim).Size(t.FontSize-2).Ellipsis()).
+			Padding(3, 8).Border(1, t.Border).Shrink(0).Key(key)
 	}
 	text := tidyStack(l.Text)
 	if l.Frame != "" {
@@ -281,11 +285,11 @@ func consoleRow(t *zp.Theme, l ConsoleEntry) *zp.El {
 	}
 	row := zp.Row(
 		zp.Text(mark).Fg(fg).Mono().Shrink(0).W(zp.Px(12)),
-		zp.Text(text).Fg(fg).Mono().Wrap().Grow(1).MinW(zp.Px(0)),
-	).Gap(6).Padding(2, 8).Shrink(0)
+		words(text).Fg(fg).Mono().Wrap().Grow(1).MinW(zp.Px(0)),
+	).Gap(6).Padding(2, 8).Shrink(0).Key(key)
 	if l.Source != "" {
 		// (it gives way to the message: a name can be one long word)
-		src := zp.Text(l.Source).Fg(t.TextDim).Size(t.FontSize - 2).Ellipsis().Shrink(1).MinW(zp.Px(0)).MaxW(zp.Pct(35))
+		src := words(l.Source).Fg(t.TextDim).Size(t.FontSize - 2).Ellipsis().Shrink(1).MinW(zp.Px(0)).MaxW(zp.Pct(35))
 		if l.SourceURL != "" {
 			src.Tooltip(l.SourceURL)
 		}
