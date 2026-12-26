@@ -618,6 +618,8 @@ func (w *Window) controlKey(f *node, k Key, text string, mods Mods) bool {
 		return false
 	}
 	switch e.role {
+	case roleFieldBox:
+		return k != KeyTab && k != keyLeftTab && k != KeyEscape
 	case roleSelect:
 		if k == KeyDown || k == KeyUp {
 			w.setSelectOpen(f, true)
@@ -855,7 +857,7 @@ func (w *Window) focusChosen() {
 			for _, k := range menuOptions(n.pop) {
 				if k.el.optValue == n.el.optValue {
 					w.setFocus(k)
-					w.revealNext = k // once it's laid out
+					w.revealNext = append(w.revealNext, k) // once it's laid out
 				}
 			}
 		}

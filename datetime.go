@@ -27,6 +27,21 @@ type Calendar struct {
 	WeekStart time.Weekday // see LocaleWeekStart
 	Today     time.Time    // zero: now
 	Open      bool         // a DatePicker's calendar is showing
+
+	// Allow, if set, says whether a day can be picked, of those between
+	// Min and Max.
+	Allow func(day time.Time) bool
+	// AutoFocus gives the days the keyboard when the calendar appears.
+	AutoFocus bool
+	// Weeks picks whole weeks: the one Value's in is marked.
+	Weeks bool
+	// Title makes the month's name a button (Click with ID+".title"), for
+	// the app to offer months and years.
+	Title bool
+	// MonthName and WeekdayName are a month's name in the heading and a
+	// weekday's in the columns ("January 2006" and "Mo" if nil).
+	MonthName   func(month time.Time) string
+	WeekdayName func(d time.Weekday) string
 }
 
 // DateEventKind is what a DateEvent says.
@@ -92,7 +107,12 @@ func (c *Calendar) shown() (month, focus time.Time) {
 
 // allowed reports whether d is within c's limits.
 func (c *Calendar) allowed(d time.Time) bool {
-	return (c.Min.IsZero() || !d.Before(day(c.Min))) && (c.Max.IsZero() || !d.After(day(c.Max)))
+	return (c.Min.IsZero() || !d.Before(day(c.Min))) && (c.Max.IsZero() || !d.After(day(c.Max))) && (c.Allow == nil || c.Allow(d))
+}
+
+// weekOf is the first day of d's week.
+func (c *Calendar) weekOf(d time.Time) time.Time {
+	return day(d).AddDate(0, 0, -((int(d.Weekday()) - int(c.WeekStart) + 7) % 7))
 }
 
 // calSpec is what the toolkit needs of a Calendar, for its keys.
@@ -113,14 +133,28 @@ func CalendarView(t *Theme, c *Calendar) *El {
 	month, focus := c.shown()
 	prev := IconButton(t, c.ID+".prev", IconChevronLeft).Size(14).Tooltip("Previous month")
 	next := IconButton(t, c.ID+".next", IconChevronRight).Size(14).Tooltip("Next month")
-	head := Row(Text(month.Format("January 2006")).Bold().Grow(1), prev, next).Align(Center).Gap(2)
+	name := month.Format("January 2006")
+	if c.MonthName != nil {
+		name = c.MonthName(month)
+	}
+	title := Text(name).Bold()
+	if c.Title {
+		title = Row(title, Icon(IconChevronDown, 11).Fg(t.TextDim)).ID(c.ID+".title").Focusable().Gap(4).Align(Center).
+			Padding(3, 6).Margin(0, 0, 0, -6).Radius(t.ControlRadius).Cursor(CursorPointer).Transition(t.Transition).
+			Hover(func(s *Style) { s.Background = t.Hover }).FocusVisible(t.focusRing)
+	}
+	head := Row(title, Spacer(), prev, next).Align(Center).Gap(2)
 
 	grid := Grid([]Track{Fr(1), Fr(1), Fr(1), Fr(1), Fr(1), Fr(1), Fr(1)}).Gap(2).ID(c.ID).Focusable().
 		Padding(2).Radius(t.ControlRadius).Border(1, Transparent).Transition(t.Transition).
 		Focused(func(s *Style) { s.BorderColor = t.Accent.WithAlpha(0.5) }).widget("calendar-grid")
 	for i := range 7 {
 		wd := time.Weekday((int(c.WeekStart) + i) % 7)
-		grid.Kids(Text(wd.String()[:2]).Size(t.FontSize-2).Fg(t.TextDim).Self(Center).Padding(2, 0))
+		wn := wd.String()[:2]
+		if c.WeekdayName != nil {
+			wn = c.WeekdayName(wd)
+		}
+		grid.Kids(Text(wn).Size(t.FontSize-2).Fg(t.TextDim).Self(Center).Padding(2, 0))
 	}
 	start := month.AddDate(0, 0, -((int(month.Weekday()) - int(c.WeekStart) + 7) % 7))
 	today := c.today()
@@ -132,6 +166,8 @@ func CalendarView(t *Theme, c *Calendar) *El {
 		switch {
 		case !c.Value.IsZero() && sameDay(d, c.Value):
 			cell.Bg(t.Accent).Fg(t.OnAccent()).Bold()
+		case c.Weeks && !c.Value.IsZero() && sameDay(c.weekOf(d), c.weekOf(c.Value)):
+			cell.Bg(t.Accent.WithAlpha(0.3))
 		case other:
 			cell.Fg(t.TextDim.WithAlpha(0.55))
 		}
@@ -156,6 +192,9 @@ func CalendarView(t *Theme, c *Calendar) *El {
 			cell.Opacity(0.3)
 		}
 		grid.Kids(cell.widget("calendar-day"))
+	}
+	if c.AutoFocus {
+		grid.AutoFocus()
 	}
 	grid.role, grid.cal = roleCalendar, &calSpec{cal: *c, focus: focus}
 	return Col(head, grid).Gap(6).W(Px(260)).widget("calendar")

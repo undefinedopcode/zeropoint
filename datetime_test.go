@@ -183,3 +183,52 @@ func TestWeekStart(t *testing.T) {
 		}
 	}
 }
+
+// A FieldBox is one tab stop: a press on something in it gives it the
+// keyboard, and its keys are the app's.
+func TestFieldBox(t *testing.T) {
+	th, open := &DarkTheme, false
+	view := func() *El {
+		return Col(FieldBox(th, "f", Text("05").ID("f.d"), Text("/"), Text("2027").ID("f.y")).
+			Popover(open, Col(CalendarView(th, &Calendar{ID: "f.cal", Today: date(2026, 12, 1), Title: true, AutoFocus: open})).Padding(20).Bg(th.Surface)))
+	}
+	h := newHarness(t, view())
+	h.click(h.node("f.y"))
+	if f := h.w.focus; f == nil || f.el.id != "f" {
+		t.Fatalf("focus %v", f)
+	}
+	clicks := 0
+	count := func() {
+		for _, ev := range h.events() {
+			switch e := ev.(type) {
+			case Click:
+				if e.ID != "f.y" {
+					t.Errorf("click on %s", e.ID)
+				}
+				clicks++
+			case KeyPress:
+				t.Errorf("a key went on: %v", e)
+			}
+		}
+	}
+	count()
+	h.key(KeyEnter, "", 0)
+	h.key(Key(' '), " ", 0)
+	h.key(KeyDown, "", 0)
+	if count(); clicks != 1 {
+		t.Errorf("%d clicks", clicks)
+	}
+	// Its popover's: a day pressed gives the calendar the keyboard, and
+	// closed it's the field's again.
+	open = true
+	h.show(view())
+	h.click(h.node("f.cal\x002026-12-15"))
+	if f := h.w.focus; f == nil || f.el.id != "f.cal" {
+		t.Errorf("focus after a day: %v", f)
+	}
+	open = false
+	h.show(view())
+	if f := h.w.focus; f == nil || f.el.id != "f" {
+		t.Errorf("focus after it closed: %v", f)
+	}
+}

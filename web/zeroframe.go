@@ -629,7 +629,8 @@ func (z *Zero) framesBusy() bool {
 
 // ownsControl says whether control id is one of z's own (not its frames').
 func (z *Zero) ownsControl(id string) bool {
-	return z.form != nil && z.form.byID[id] != nil || strings.HasPrefix(id, z.menuPrefix())
+	field, _ := fieldID(id)
+	return z.form != nil && z.form.byID[field] != nil || strings.HasPrefix(id, z.menuPrefix())
 }
 
 // frameFor is the frame of z's that control id is in (or in a frame in
@@ -711,6 +712,8 @@ func controlID(e zp.Event) string {
 	case zp.ColorChanged:
 		return e.ID
 	case zp.Dismiss:
+		return e.ID
+	case zp.DateEvent:
 		return e.ID
 	}
 	return ""

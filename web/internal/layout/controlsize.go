@@ -88,16 +88,15 @@ func (l *Layout) controlSize(b *Box) (w, h float32) {
 		f.Family = "Arial"
 		bm := l.Text.Metrics(f)
 		return ceil(34 * m.tm.Zero), max(lh, round(bm.Ascent)+round(bm.Descent)+round(bm.Gap)+6)
-	case "date":
-		return 7.71*em + 9.9, max(h+2, em+4)
-	case "datetime-local":
-		return 10.72*em + 14.8, max(h+2, em+4)
-	case "month":
-		return 9.5*em + 9, max(h+2, em+4)
-	case "week":
-		return 8.79*em + 9.1, max(h+2, em+4)
-	case "time":
-		return 3.55*em + 19, max(h+2, 1.05*em+6)
+	case "date", "datetime-local", "month", "week", "time":
+		h = max(h+2, em+4)
+		if b.inputType() == "time" {
+			h = max(h, 1.05*em+6)
+		}
+		if l.DateWidth == nil {
+			return 8*em + 10, h
+		}
+		return l.DateWidth(b.Node, em, func(t string) float32 { return l.measure(t, s) }), h
 	case "number":
 		if fit {
 			return max(1, l.measure(r.Label, s)) + 15, h

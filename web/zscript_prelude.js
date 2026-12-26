@@ -5269,12 +5269,15 @@
         }
         inValue.set.call(this, v);
       } });
-    // showPicker: no picker to show from a script here; it checks what
-    // browsers check.
+    // showPicker opens a date's or a colour's; the rest have none a
+    // script can show here, and just check what browsers check.
     var picker = function (I) {
       return function showPicker() {
         if (this.disabled || this.readOnly && I === "HTMLInputElement")
           throw new DOMException("Failed to execute 'showPicker' on '" + I + "': HTMLInputElement::showPicker() cannot be used on immutable controls.", "InvalidStateError");
+        if (!host.userActive(true))
+          throw new DOMException("Failed to execute 'showPicker' on '" + I + "': " + I + "::showPicker() requires a user gesture.", "NotAllowedError");
+        host.showPicker(this);
       };
     };
     def(g.HTMLInputElement.prototype, "showPicker", picker("HTMLInputElement"));

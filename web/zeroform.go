@@ -66,6 +66,10 @@ type zfield struct {
 	chosen                    map[string]bool // a multiple <select>'s options selected first
 	lo, hi, step              float64
 	image                     bool // an <input type=image>
+	// date is a date or time field's type ("date", "time"…; its kind is
+	// fieldText), and secs how fine a time it was laid out for.
+	date string
+	secs int
 }
 
 // zvalue is a field's value as the user has left it.
@@ -79,11 +83,13 @@ type zvalue struct {
 	picked bool
 	num    float64
 	color  zp.Color
+	date   *dateState // a date or time field's (dateOf)
 }
 
 // zform is a document's fields and their values.
 type zform struct {
-	zoom   float32 // the page's zoom, for its controls' fonts (0: none)
+	dates  *dateLocale // how its date fields write dates
+	zoom   float32     // the page's zoom, for its controls' fonts (0: none)
 	doc    *zeroDoc
 	fields []*zfield
 	byNode map[*dom.Node]*zfield
@@ -220,6 +226,8 @@ func inputField(n *dom.Node) *zfield {
 		if f.hi < f.lo {
 			f.hi = f.lo
 		}
+	case "date", "month", "week", "time", "datetime-local":
+		f.date = t
 	case "color":
 		f.kind = fieldColor
 		if f.value == "" {
@@ -291,7 +299,7 @@ func (z *Zero) shownValue(n *dom.Node) (string, bool) {
 // valueMoved has the page laid out again if n's sized by its value,
 // which changed.
 func (z *Zero) valueMoved(n *dom.Node) {
-	if c := style.Of(n); c != nil && c.SaidValue("field-sizing") == "content" {
+	if c := style.Of(n); c != nil && c.SaidValue("field-sizing") == "content" || z.dateSecsMoved(n) {
 		z.need(dueLayout)
 	}
 }
@@ -651,6 +659,9 @@ func (fm *zform) zoomed() float32 {
 // control is a field's control.
 func (fm *zform) control(t *zp.Theme, f *zfield, mode layout.ControlMode) *zp.El {
 	v := fm.value(f)
+	if f.date != "" {
+		return fm.dateControl(t, f, mode)
+	}
 	var e *zp.El
 	switch f.kind {
 	case fieldText, fieldPassword, fieldTextArea:
@@ -703,7 +714,7 @@ func (fm *zform) control(t *zp.Theme, f *zfield, mode layout.ControlMode) *zp.El
 	case fieldSubmit, fieldReset, fieldButton:
 		e = zp.Button(t, f.id, f.label)
 	case fieldFile:
-		e = zp.Button(t, f.id, f.label).Dim(0.5)
+		e = zp.Button(t, f.id, f.label).Opacity(0.5)
 	case fieldRange:
 		e = zp.Slider(t, f.id, v.num, f.lo, f.hi, f.step)
 	case fieldColor:
@@ -711,8 +722,8 @@ func (fm *zform) control(t *zp.Theme, f *zfield, mode layout.ControlMode) *zp.El
 	default:
 		return nil
 	}
-	if f.disabled {
-		e.Dim(0.5)
+	if f.disabled && mode != layout.ControlContent { // (there its colours are the page's)
+		e.Opacity(0.5)
 	}
 	return e
 }
@@ -738,7 +749,12 @@ func (z *Zero) fieldEvent(e zp.Event) {
 		return
 	}
 	if e, ok := e.(zp.FocusMoved); ok {
-		f := fm.byID[e.ID]
+		id, _ := fieldID(e.ID) // (its picker's a part of it)
+		f := fm.byID[id]
+		if old := fm.focused; old != f && (old != nil && old.date != "" || f != nil && f.date != "") {
+			fm.gen++ // the part with the keyboard is marked
+			z.restyled()
+		}
 		fm.focused = f
 		if f != nil {
 			z.setFocus(f.n, true)
@@ -747,13 +763,21 @@ func (z *Zero) fieldEvent(e zp.Event) {
 		}
 		return
 	}
-	f := fm.byID[controlID(e)]
-	if f == nil || f.disabled {
+	id, sub := fieldID(controlID(e))
+	f := fm.byID[id]
+	if f == nil || f.disabled || sub != "" && f.date == "" {
 		return
+	}
+	picking := f.date != "" && (sub == ".clear" || sub == ".now" || strings.HasPrefix(sub, ".cal") || strings.HasPrefix(sub, ".t"))
+	if picking {
+		z.userActivated()
+		z.pickerEvent(f, sub, e)
+		return // (the page hears of it by the value)
 	}
 	v := fm.value(f)
 	switch e.(type) {
 	case zp.Toggled, zp.Click, zp.Selected:
+		z.userActivated()
 		if _, sel := e.(zp.Selected); sel && f.kind != fieldRadio {
 			break
 		}
@@ -767,6 +791,10 @@ func (z *Zero) fieldEvent(e zp.Event) {
 		if z.form != fm {
 			return // the page changed under it
 		}
+	}
+	if f.date != "" {
+		z.pickerEvent(f, sub, e)
+		return
 	}
 	switch e := e.(type) {
 	case zp.TextChanged:
@@ -1280,6 +1308,9 @@ func (z *Zero) doControlKey(id string, e zp.WebKey) bool {
 	if z.focusEl != f.n {
 		z.setFocus(f.n, true)
 	}
+	if e.Pressed {
+		z.userActivated()
+	}
 	fm := z.form
 	if !z.keyEvent(e) {
 		if z.form != nil {
@@ -1289,6 +1320,9 @@ func (z *Zero) doControlKey(id string, e zp.WebKey) bool {
 	}
 	if z.form != fm {
 		return true // the page went on (it submitted, or navigated): the control's gone
+	}
+	if f.date != "" && e.Pressed && z.dateKey(f, e) {
+		return true
 	}
 	if !e.Pressed || e.Key != zp.KeyTab || e.Mods&(zp.ModCtrl|zp.ModAlt|zp.ModSuper) != 0 {
 		return false
@@ -1567,6 +1601,9 @@ func setFieldValue(fm *zform, f *zfield, s string) {
 		v.color = zp.Hex(s)
 	default:
 		v.text = s
+		if v.date != nil {
+			v.date.from = "\x00" // its parts are s's, and no longer what was being typed
+		}
 	}
 }
 

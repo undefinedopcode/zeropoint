@@ -330,7 +330,9 @@ Done:
       the picker's popover takes the keyboard and closes on a pick;
       `Calendar.Event` and `Apply`), and `TimeInput` (24-hour parts
       that step with ↑↓ and the wheel, by a minute step, and take
-      typed digits; `TimeChanged`).
+      typed digits; `TimeChanged`). `FieldBox` is a text field's box with
+      the app's own content, whose keys the app handles: web pages' date
+      and time inputs (web/zerodate.go) are typed in parts in one.
       `$ZEROPOINT_POPUPS=off` keeps popovers in the window.
       The demo's Widgets page shows them
 - [x] Headless tests: `window_test.go` drives the real

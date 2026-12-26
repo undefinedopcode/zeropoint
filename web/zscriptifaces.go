@@ -507,6 +507,7 @@ func (e *scriptEnv) validity(n *dom.Node) validityFlags {
 	f.customError = e.custom[n] != ""
 	if n.Is(atom.Input) {
 		inputConstraints(&f, n, inputType(n), e.wrap(n).Object().Get("value").String(), e.patternMatches)
+		f.badInput = e.z.dateBad(n)
 	}
 	return f
 }

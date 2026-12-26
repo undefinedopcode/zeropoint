@@ -1208,6 +1208,7 @@ func (z *Zero) turnTo(d *zeroDoc, ts *text.System) {
 		gen = z.form.gen + 1 // the toolkit's controls go
 	}
 	z.form = parseForm(d)
+	z.form.dates = z.dateLocale()
 	z.form.gen = gen
 	// The whole page after what had come of it keeps the place.
 	if z.cur == nil || d.nav == 0 || d.nav != z.cur.nav {
@@ -1922,6 +1923,7 @@ func (z *Zero) newLayout(d *zeroDoc, ts *text.System) *layout.Layout {
 	if d.fonts != nil {
 		l.WebFont = d.fonts.webFont
 	}
+	l.DateWidth = z.dateWidth
 	l.ImplicitAnchor = func(n *dom.Node) *dom.Node {
 		if e := z.scriptsOn(); e != nil && e.d == d {
 			return e.implicitAnchor(n)

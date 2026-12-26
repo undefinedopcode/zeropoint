@@ -30,6 +30,9 @@ type Layout struct {
 	// ImplicitAnchor, if set, is an element's implicit anchor (a
 	// popover's invoker), or nil.
 	ImplicitAnchor func(n *dom.Node) *dom.Node
+	// DateWidth is a date or time input's content width, by its parts in
+	// the user's locale: em is its font's size, measure its text's width.
+	DateWidth func(n *dom.Node, em float32, measure func(string) float32) float32
 
 	turned bool    // something in the tree's turned (vertical.go)
 	signed bool    // the tree's boxes have their signatures

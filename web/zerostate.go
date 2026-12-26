@@ -304,6 +304,9 @@ func (z *Zero) tab(back bool) bool {
 	z.reveal(order[at])
 	if f := z.fieldAt(order[at]); f != nil && z.page.Controls[f.n] != 0 {
 		z.form.focusReq = f.id
+		if f.date != "" {
+			z.dateFocused(f, back)
+		}
 	}
 	return true
 }

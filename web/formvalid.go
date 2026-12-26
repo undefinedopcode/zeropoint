@@ -490,6 +490,7 @@ func (e *scriptEnv) selectorValidity(n *dom.Node) (candidate, valid bool, rng in
 	}
 	if n.Is(atom.Input) {
 		inputConstraints(&f, n, t, v, e.patternMatches)
+		f.badInput = v == "" && e.z.dateBad(n)
 		switch t {
 		case "range":
 			rng = 1

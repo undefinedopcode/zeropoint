@@ -79,6 +79,7 @@ type node struct {
 	barAlpha floatAnim
 	barHeld  bool
 	autoDone bool // an AutoFocus element has taken focus
+	viewDone bool // an InView element has been scrolled to
 	// Input.
 	edit    *textEdit
 	term    *termState    // Terminal

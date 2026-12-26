@@ -124,7 +124,7 @@ type Window struct {
 	webSelReq  map[string]SelectionChanged
 	webSelNode *node
 	webSelSeen [3]int
-	revealNext *node // to scroll into view after the next layout
+	revealNext []*node // to scroll into view after the next layout
 	closing    bool
 	// Accessibility (a11y.go): the last IDs given out, the elements by
 	// ID as last described, and the description last sent.
@@ -766,16 +766,17 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 	w.animating = w.animating || ctx.wantFrame
 
 	w.revealTabs()
-	if n := w.revealNext; n != nil {
+	next := w.revealNext
+	w.revealNext = nil
+	for _, n := range next {
 		// A popover's content may be laid out a frame later, in its own
 		// surface: wait for that.
 		switch path := pathTo(w.tree, n); {
 		case path == nil:
-			w.revealNext = nil
 		case n.abs.H > 0 && !slices.ContainsFunc(path, func(s *node) bool { return s.el.role == roleScroll && s.viewH <= 0 }):
-			w.revealNext = nil
 			w.reveal(n)
 		default:
+			w.revealNext = append(w.revealNext, n)
 			w.dirty = true
 		}
 	}

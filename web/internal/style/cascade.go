@@ -2227,6 +2227,11 @@ func usedDark(scheme string, prefersDark bool) bool {
 	return slices.Contains(f, "dark") && (prefersDark || !slices.Contains(f, "light"))
 }
 
+// UsedDark says whether c's element is in the dark colour scheme.
+func (c *Computed) UsedDark() bool {
+	return c.st != nil && usedDark(c.ColorScheme, c.st.env.Dark)
+}
+
 // boxProp says whether a longhand styles a control's box (AuthorBox).
 func boxProp(name string) bool {
 	return strings.HasPrefix(name, "background") || strings.HasPrefix(name, "border-") &&

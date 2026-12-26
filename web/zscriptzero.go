@@ -239,6 +239,7 @@ func (z *Zero) reform(d *zeroDoc) {
 		return // (only text changed: they're as they were)
 	}
 	nf := parseForm(d)
+	nf.dates = z.dateLocale()
 	if old != nil {
 		nf.gen = old.gen + 1
 		nf.built = old.built // where the controls were painted, till painted again
@@ -899,8 +900,8 @@ func (z *Zero) fieldChanged(f *zfield) {
 		return
 	}
 	validityChanged(f.n)
-	switch f.kind {
-	case fieldText, fieldPassword, fieldTextArea:
+	switch {
+	case f.date == "" && (f.kind == fieldText || f.kind == fieldPassword || f.kind == fieldTextArea):
 		e.uiEvent(f.n, "InputEvent", "input", true, false, map[string]any{"inputType": "insertText", "data": nil})
 		e.edited[f.n] = true
 	default:

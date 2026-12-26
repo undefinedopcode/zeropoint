@@ -342,10 +342,27 @@ func Alert(t *Theme, title, message string, buttons ...*El) *El {
 // clobber typing). An app that always passes the same value never resets
 // the field.
 func TextInput(t *Theme, id, value string) *El {
+	e := fieldBox(t, id).Cursor(CursorText)
+	e.role = roleInput
+	e.value = value
+	return e.widget("input")
+}
+
+// FieldBox is a TextInput's box with the app's own content in place of
+// the text: one tab stop, whose keys the app handles (the window does
+// nothing with them but Tab and Escape), as a date typed in parts. Bare
+// drops the box.
+func FieldBox(t *Theme, id string, kids ...*El) *El {
+	e := fieldBox(t, id).Kids(kids...).Align(Center)
+	e.role = roleFieldBox
+	return e.widget("field-box")
+}
+
+func fieldBox(t *Theme, id string) *El {
 	sp := t.spec()
 	e := Row().ID(id).Focusable().W(Px(220)).
 		Padding(sp.fieldPad[0], sp.fieldPad[1]).Radius(t.ControlRadius).Bg(t.Sunken()).Border(1, t.Border).
-		Cursor(CursorText).Transition(t.Transition)
+		Transition(t.Transition)
 	switch {
 	case sp.mac:
 		macField(t, &e.style)
@@ -357,9 +374,7 @@ func TextInput(t *Theme, id, value string) *El {
 		e.Hover(func(s *Style) { s.BorderColor = t.Raise(t.Border, 0.15) })
 		e.Focused(t.focusRing)
 	}
-	e.role = roleInput
-	e.value = value
-	return e.widget("input")
+	return e
 }
 
 // TextArea is a multi-line text field: Enter starts a new line and

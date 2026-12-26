@@ -75,6 +75,7 @@ type El struct {
 	dragStep       [2]float32      // DragStep
 	block          bool            // clicks inside don't reach ancestors
 	trap           bool            // keyboard focus stays inside
+	inView         bool            // scrolled to when it appears
 	autofocus      bool            // focused when its focus trap opens
 	cancel         string          // a focus trap: Escape inside sends Click with this ID
 	clickAs        string          // clicks report this ID in place of the element's
@@ -196,6 +197,7 @@ const (
 	roleCalendar
 	roleCalDay
 	roleTimePart
+	roleFieldBox
 	roleSelect
 	roleSlider
 	roleStep // a NumberInput's step button
@@ -375,6 +377,10 @@ func (e *El) TrapFocus(on bool) *El { e.trap = on; return e }
 // bar's field), and when the focus trap it's in (a Modal's dialog) opens,
 // in place of the trap's first focusable.
 func (e *El) AutoFocus() *El { e.autofocus = true; return e }
+
+// InView scrolls what the element's in to show it when it appears: the
+// row picked, in a list that opens.
+func (e *El) InView() *El { e.inView = true; return e }
 
 // Titlebar puts el in the window's title bar, between the title and the
 // window buttons. Set it on the root given to Window.Show. Parts of el

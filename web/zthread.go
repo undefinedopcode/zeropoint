@@ -888,6 +888,9 @@ func (z *Zero) ControlKey(id string, e zp.WebKey) bool {
 	if z.th == nil {
 		return z.doControlKey(id, e)
 	}
+	if _, sub := fieldID(id); sub != "" {
+		return false // a picker's: the toolkit's own
+	}
 	z.post(func() { z.doControlKey(id, e) })
 	return e.Key == zp.KeyTab && e.Mods&(zp.ModCtrl|zp.ModAlt|zp.ModSuper) == 0
 }

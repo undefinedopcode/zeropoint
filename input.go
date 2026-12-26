@@ -226,6 +226,16 @@ func (w *Window) target() *node {
 	return nil
 }
 
+// fieldBoxAt is the FieldBox under the pointer, on it or something in it.
+func (w *Window) fieldBoxAt() *node {
+	for i := len(w.hoverPath) - 1; i >= 0; i-- {
+		if n := w.hoverPath[i]; n.el.role == roleFieldBox && !n.el.style.Inert {
+			return n
+		}
+	}
+	return nil
+}
+
 // parentOf is n's parent on the hover path.
 func (w *Window) parentOf(n *node) *node {
 	for i := 1; i < len(w.hoverPath); i++ {
@@ -616,7 +626,7 @@ func (w *Window) press(b uint32) {
 		w.dismissedAnchor = nil
 		// The compositor just closed this anchor's popup because of this
 		// very press: don't let it reopen the popup.
-		if time.Since(w.dismissedAt) < 300*time.Millisecond && w.target() == a {
+		if time.Since(w.dismissedAt) < 300*time.Millisecond && (w.target() == a || a.el.role == roleFieldBox && w.fieldBoxAt() == a) {
 			return
 		}
 	}
@@ -650,6 +660,9 @@ func (w *Window) press(b uint32) {
 	}
 	t := w.target()
 	if t == nil {
+		if n := len(w.hoverPath); n > 0 && w.overlayContaining(w.hoverPath[n-1]) != nil {
+			return // a popover's own space: what has the focus keeps it
+		}
 		w.setFocus(nil)
 		return
 	}
@@ -728,10 +741,13 @@ func (w *Window) press(b uint32) {
 		w.dirty = true
 		return
 	}
-	if t.el.focusable {
+	switch {
+	case t.el.focusable:
 		w.setFocus(t)
-	} else {
-		w.setFocus(nil)
+	case t.el.role == roleCalDay && w.byID(t.el.optOf) != nil:
+		w.setFocus(w.byID(t.el.optOf)) // its calendar
+	default:
+		w.setFocus(w.fieldBoxAt()) // (nil: none)
 	}
 	w.setPressed(t)
 	if (t.el.draggable || t.el.dragOut != nil || t.el.dragItem != nil) && t.el.id != "" {
@@ -1168,6 +1184,10 @@ func (w *Window) fixFocus() {
 	scope.walk(func(n *node) bool {
 		if n.el.style.Hidden || n.collapsed() || n.el.style.Inert || n.leaving {
 			return false
+		}
+		if n.el.inView && !n.viewDone {
+			n.viewDone = true
+			w.revealNext = append(w.revealNext, n)
 		}
 		if n.el.autofocus && !n.autoDone {
 			n.autoDone = true

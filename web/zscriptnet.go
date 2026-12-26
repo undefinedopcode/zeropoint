@@ -661,6 +661,12 @@ func (e *scriptEnv) setupNet() {
 		}
 		return js.Bool(e.z.stickyActivated() || e.z.activated())
 	})
+	host.SetOperation("showPicker", 1, func(c js.Call) js.Value {
+		if n := e.nodeOf(c.Arg(0)); n != nil {
+			e.z.showPicker(n)
+		}
+		return js.Undefined
+	})
 	// registerProperty(name, syntax, inherits, initial): what's wrong
 	// with it, or "".
 	host.SetOperation("registerProperty", 0, func(c js.Call) js.Value {
