@@ -357,8 +357,8 @@ func (s *captureSource) end() {
 // read resamples the sound at *pos (in the source's frames) into out
 // (stereo, at rate), as far as there is, and moves *pos on; a reader
 // that's fallen out of the ring, or not begun, starts just behind what's
-// newest.
-func (s *captureSource) read(pos *float64, out []float32, rate float64) {
+// newest. It gives how many frames there were.
+func (s *captureSource) read(pos *float64, out []float32, rate float64) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	frames := int64(len(s.ring) / s.ch)
@@ -373,7 +373,7 @@ func (s *captureSource) read(pos *float64, out []float32, rate float64) {
 	for i := 0; i+1 < len(out); i += 2 {
 		f := int64(*pos)
 		if f+1 >= s.wpos {
-			break // (it's not come yet)
+			return i / 2 // (it's not come yet)
 		}
 		k := float32(*pos - float64(f))
 		for c := 0; c < 2; c++ {
@@ -381,6 +381,7 @@ func (s *captureSource) read(pos *float64, out []float32, rate float64) {
 		}
 		*pos += step
 	}
+	return len(out) / 2
 }
 
 // ----------------------------------------------------------------- tracks --
@@ -409,10 +410,11 @@ func (t *captureTrack) source() *captureSource { return t.srcp.Load() }
 
 // captureState is a page's tracks.
 type captureState struct {
-	mu     sync.Mutex
-	seq    int
-	tracks map[int]*captureTrack
-	salt   string
+	mu        sync.Mutex
+	seq       int
+	tracks    map[int]*captureTrack
+	recorders map[int]*recorder
+	salt      string
 }
 
 func (e *scriptEnv) newTrack(src *captureSource, w, h int) *captureTrack {
@@ -978,6 +980,8 @@ func (e *scriptEnv) captureOp(op string, a audioArgs) any {
 	devs := e.z.capture
 	origin := e.captureOrigin()
 	switch op {
+	case "recGone", "recStart", "recPause", "recStop", "recTake", "recDrop":
+		return e.recordOp(op, a)
 	case "devices":
 		if devs == nil {
 			return []any{}
@@ -1149,7 +1153,12 @@ func (e *scriptEnv) dropCapture() {
 	for _, t := range e.mcap.tracks {
 		ts = append(ts, t)
 	}
+	rs := e.mcap.recorders
+	e.mcap.recorders = nil
 	e.mcap.mu.Unlock()
+	for _, r := range rs {
+		r.end()
+	}
 	for _, t := range ts {
 		t.stop()
 	}

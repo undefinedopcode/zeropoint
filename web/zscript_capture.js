@@ -41,9 +41,11 @@
   }
   function needNew(nt, name) { if (!nt) throw new TypeError("Failed to construct '" + name + "': Please use the 'new' operator, this DOM object constructor cannot be called as a function."); }
   function illegal() { throw new TypeError("Illegal constructor"); }
-  function handler(proto, name) {
+  // (kind: the brand this must have, if it's checked)
+  function handler(proto, name, kind) {
     var slot = host.priv("on" + name);
-    acc(proto, "on" + name, function () { return this[slot] || null; }, function (f) {
+    acc(proto, "on" + name, function () { if (kind) st(this, kind); return this[slot] || null; }, function (f) {
+      if (kind) st(this, kind);
       if (this[slot]) this.removeEventListener(name, this[slot]);
       this[slot] = typeof f === "function" || f !== null && typeof f === "object" ? f : null;
       if (this[slot]) this.addEventListener(name, this[slot]);
@@ -309,7 +311,7 @@
     if (!s.d.graph) capturing[s.d.kind]--;
     tracks.delete(s.id);
     call("stop", s.id);
-    if (s.streams) s.streams.forEach(function (ms) { checkEnded(ms); });
+    if (s.streams) s.streams.forEach(function (ms) { checkEnded(ms); recTracks(ms); });
   }
   ro(TP, "kind", function () { return st(this, "track").kind; });
   ro(TP, "id", function () { return st(this, "track").uuid; });
@@ -327,9 +329,9 @@
     var ok = s.kind === "video" ? ["", "motion", "detail", "text"] : ["", "speech", "speech-recognition", "music"];
     if (ok.indexOf(v) >= 0) s.hint = v;
   });
-  handler(TP, "mute");
-  handler(TP, "unmute");
-  handler(TP, "ended");
+  handler(TP, "mute", "track");
+  handler(TP, "unmute", "track");
+  handler(TP, "ended", "track");
   def(TP, "stop", function stop() { ended(st(this, "track")); });
   def(TP, "clone", function clone() {
     var s = st(this, "track");
@@ -388,6 +390,7 @@
   // the engine says a track's device has gone
   host.captureHook(function (kind, id, data) {
     if (kind === "perm") { var f = requests.get(id); if (f) { requests.delete(id); f(data); } return; }
+    if (kind.slice(0, 3) === "rec") { recorderHeard(kind, id); return; }
     if (kind === "ended") {
       var t = tracks.get(id);
       if (!t) return;
@@ -474,6 +477,7 @@
       if (add) s.tracks.push(t); else s.tracks.splice(i, 1);
       inStream(t, ms, add);
       retrack(ms);
+      recTracks(ms, add);
       ms.dispatchEvent(new MediaStreamTrackEvent(add ? "addtrack" : "removetrack", { track: t }));
       if (!add) checkEnded(ms);
     }
@@ -481,8 +485,8 @@
   function isActive(s) { return s.tracks.some(function (t) { return st(t).state === "live"; }); }
   ro(SP, "id", function () { return st(this, "stream").uuid; });
   ro(SP, "active", function () { return isActive(st(this, "stream")); });
-  handler(SP, "addtrack");
-  handler(SP, "removetrack");
+  handler(SP, "addtrack", "stream");
+  handler(SP, "removetrack", "stream");
   function kinds(ms, kind) { return st(ms, "stream").tracks.filter(function (t) { return !kind || st(t).kind === kind; }); }
   def(SP, "getTracks", function getTracks() { return kinds(this); });
   def(SP, "getAudioTracks", function getAudioTracks() { return kinds(this, "audio"); });
@@ -495,13 +499,13 @@
   def(SP, "addTrack", function addTrack(t) {
     var s = st(this, "stream");
     if (!(t instanceof MediaStreamTrack)) throw new TypeError("Failed to execute 'addTrack' on 'MediaStream': parameter 1 is not of type 'MediaStreamTrack'.");
-    if (s.tracks.indexOf(t) < 0) { s.tracks.push(t); inStream(t, this, true); retrack(this); }
+    if (s.tracks.indexOf(t) < 0) { s.tracks.push(t); inStream(t, this, true); retrack(this); recTracks(this, true); }
   });
   def(SP, "removeTrack", function removeTrack(t) {
     var s = st(this, "stream");
     if (!(t instanceof MediaStreamTrack)) throw new TypeError("Failed to execute 'removeTrack' on 'MediaStream': parameter 1 is not of type 'MediaStreamTrack'.");
     var i = s.tracks.indexOf(t);
-    if (i >= 0) { s.tracks.splice(i, 1); inStream(t, this, false); retrack(this); checkEnded(this); }
+    if (i >= 0) { s.tracks.splice(i, 1); inStream(t, this, false); retrack(this); checkEnded(this); recTracks(this, false); }
   });
   def(SP, "clone", function clone() {
     var s = st(this, "stream");
@@ -725,6 +729,210 @@
     var ps = st(ms).players;
     if (ps) ps.forEach(function (id) { call.apply(null, ["retrack", id].concat(liveIds(ms))); });
   }
+
+  // ----------------------------------------------------- MediaRecorder --
+  // (https://w3c.github.io/mediacapture-record/): the first live video
+  // and audio tracks of a stream, encoded by the engine (web/recorder.go)
+  // to WebM or Matroska. The messages, defaults and order of events are
+  // Chrome's.
+  var Blob = g.Blob, ErrorEvent = g.ErrorEvent;
+  var recorders = new Map(); // the engine's id → a MediaRecorder recording
+  var streamRecorders = new Map(); // a MediaStream → those recording it
+  // recType: a type a recording can be made in ({type, doc, audioOnly, v,
+  // a}: v and a its codecs, "" if it names none), or null
+  function recType(s) {
+    var i = s.indexOf(";"), type = (i < 0 ? s : s.slice(0, i)).trim(), r = { type: type, doc: "webm", audioOnly: false, v: "", a: "" };
+    if (s === "") return r;
+    var m = /^(audio|video)\/(webm|x-matroska|matroska)$/i.exec(type);
+    if (!m) return null;
+    r.audioOnly = m[1].toLowerCase() === "audio";
+    if (m[2].toLowerCase() !== "webm") r.doc = "matroska";
+    var c = i < 0 ? null : /;\s*codecs\s*=\s*("[^"]*"|'[^']*'|[^;]*)/i.exec(s);
+    if (!c) return r;
+    var list = c[1].trim().replace(/^["']|["']$/g, "").split(",");
+    for (var k = 0; k < list.length; k++) {
+      var n = list[k].trim().toLowerCase().split(".")[0];
+      if (n === "opus" || n === "pcm") r.a = n;
+      else if ((n === "vp8" || n === "vp9") && !r.audioOnly) r.v = n;
+      else if (n !== "" || list.length > 1) return null;
+    }
+    return r;
+  }
+  // lastCtor: constructor after a prototype's other members, as V8 has it
+  function lastCtor(C) { delete C.prototype.constructor; Object.defineProperty(C.prototype, "constructor", { value: C, writable: true, configurable: true }); }
+  function recState(r, what) {
+    var s = st(r, "recorder");
+    if (what && s.state === "inactive") throw new DOMException("Failed to execute '" + what + "' on 'MediaRecorder': The MediaRecorder's state is 'inactive'.", "InvalidStateError");
+    return s;
+  }
+  function MediaRecorder(stream) {
+    needNew(new.target, "MediaRecorder");
+    var no = "Failed to construct 'MediaRecorder': ";
+    if (arguments.length < 1) throw new TypeError(no + "1 argument required, but only 0 present.");
+    // (a stream of another window's will do, but isn't recorded: its
+    // tracks are that window's engine's)
+    if (stream === null || typeof stream !== "object" || !stream[$] || !stream[$].stream) throw new TypeError(no + "parameter 1 is not of type 'MediaStream'.");
+    var o = arguments[1];
+    if (o === undefined || o === null) o = {};
+    else if (typeof o !== "object" && typeof o !== "function") throw new TypeError(no + "The provided value is not of type 'MediaRecorderOptions'.");
+    var ulong = function (v) { return v === undefined ? undefined : v >>> 0; };
+    var mode = o.audioBitrateMode;
+    if (mode === undefined) mode = "variable";
+    else if ((mode = String(mode)) !== "variable" && mode !== "constant")
+      throw new TypeError(no + "Failed to read the 'audioBitrateMode' property from 'MediaRecorderOptions': The provided value '" + mode + "' is not a valid enum value of type BitrateMode.");
+    var a = ulong(o.audioBitsPerSecond), both = ulong(o.bitsPerSecond), mime = o.mimeType === undefined ? "" : String(o.mimeType),
+      v = ulong(o.videoBitsPerSecond), count = o.videoKeyFrameIntervalCount, every = o.videoKeyFrameIntervalDuration;
+    if (every !== undefined && !isFinite(every = +every))
+      throw new TypeError(no + "Failed to read the 'videoKeyFrameIntervalDuration' property from 'MediaRecorderOptions': The provided double value is non-finite.");
+    if (call("recGone")) throw new DOMException(no + "Execution context is detached.", "NotSupportedError");
+    if (every !== undefined && count !== undefined) throw new DOMException(no + "Both videoKeyFrameIntervalDuration and videoKeyFrameIntervalCount can't be specified.", "NotSupportedError");
+    var type = recType(mime);
+    if (!type) throw new DOMException(no + "Failed to initialize native MediaRecorder the type provided (" + mime + ") is not supported.", "NotSupportedError");
+    if (both !== undefined) {
+      a = Math.max(1, Math.floor(both / 10));
+      v = Math.max(1, both - a);
+    }
+    var self = Reflect.construct(EventTarget, [], new.target);
+    Object.defineProperty(self, $, { value: { recorder: true, stream: stream, mime: mime, type: type, state: "inactive", mode: mode,
+      a: a === undefined ? 128000 : a, v: v === undefined ? 2500000 : v, count: ulong(count) || 0, every: Math.max(0, every || 0), run: null } });
+    return self;
+  }
+  iface("MediaRecorder", MediaRecorder, EventTarget);
+  var RP = MediaRecorder.prototype;
+  ro(RP, "stream", function () { return st(this, "recorder").stream; });
+  ro(RP, "mimeType", function () { return st(this, "recorder").mime; });
+  ro(RP, "state", function () { return st(this, "recorder").state; });
+  ["start", "stop", "dataavailable", "pause", "resume", "error"].forEach(function (k) { handler(RP, k, "recorder"); });
+  ro(RP, "videoBitsPerSecond", function () { return st(this, "recorder").v; });
+  ro(RP, "audioBitsPerSecond", function () { return st(this, "recorder").a; });
+  ro(RP, "audioBitrateMode", function () { return st(this, "recorder").mode; });
+  // A run is a recording: {r: its MediaRecorder, id: the engine's, mime:
+  // its type, whole; started: start's been sent; first: when the first
+  // data was}.
+  function begun(run) {
+    if (run.started) return;
+    run.started = true;
+    st(run.r).mime = run.mime;
+    dispatch.call(run.r, new Event("start"));
+  }
+  // (empty: an event though there's nothing; early: it was asked for
+  // before the recording had started, so there is nothing)
+  function give(run, empty, early) {
+    var b = early ? null : call("recTake", run.id, empty);
+    if (!b && !empty) return;
+    begun(run);
+    var now = g.performance.now();
+    if (run.first === undefined) run.first = now;
+    dispatch.call(run.r, new BlobEvent("dataavailable", { data: new Blob(b ? [b] : [], { type: run.mime }), timecode: now - run.first }));
+  }
+  // finish ends a run: what's left of its data, and stop, come once
+  // the engine's done
+  function finish(run) {
+    var s = st(run.r), set = streamRecorders.get(s.stream);
+    if (s.run !== run) return;
+    s.run = null;
+    s.state = "inactive";
+    set.delete(run);
+    if (!set.size) streamRecorders.delete(s.stream);
+    call("recStop", run.id);
+  }
+  function recFail(run, name, message) {
+    finish(run);
+    dispatch.call(run.r, new ErrorEvent("error", { error: new DOMException(message, name), message: message }));
+  }
+  def(RP, "pause", function pause() {
+    var s = recState(this, "pause"), run = s.run;
+    if (s.state === "paused") return;
+    s.state = "paused";
+    call("recPause", run.id, true);
+    host.task(function () { dispatch.call(run.r, new Event("pause")); });
+  });
+  def(RP, "requestData", function requestData() {
+    var run = recState(this, "requestData").run, early = !run.started;
+    host.task(function () { if (recorders.has(run.id)) give(run, true, early); });
+  });
+  def(RP, "resume", function resume() {
+    var s = recState(this, "resume"), run = s.run;
+    if (s.state === "recording") return;
+    s.state = "recording";
+    call("recPause", run.id, false);
+    host.task(function () { dispatch.call(run.r, new Event("resume")); });
+  });
+  def(RP, "start", function start() {
+    var s = st(this, "recorder"), no = "Failed to execute 'start' on 'MediaRecorder': ", slice = arguments[0];
+    slice = slice === undefined ? -1 : slice >>> 0;
+    if (call("recGone")) throw new DOMException(no + "Execution context is detached.", "NotSupportedError");
+    if (s.state !== "inactive") throw new DOMException(no + "The MediaRecorder's state is '" + s.state + "'.", "InvalidStateError");
+    var all = kinds(s.stream).map(function (t) { return st(t); });
+    if (!all.length) throw new DOMException(no + "The MediaRecorder cannot start becausethere are no audio or video tracks available.", "NotSupportedError"); // (sic)
+    var has = function (k) { return all.some(function (t) { return t.kind === k; }); };
+    if (!has("video")) s.v = 0;
+    if (!has("audio")) s.a = 0;
+    var pick = function (k) { return all.filter(function (t) { return t.kind === k && t.state === "live"; })[0]; };
+    var v = pick("video"), a = pick("audio"), type = s.type, id = 0, vc = type.v || "vp8", ac = type.a || "opus";
+    if ((v || a) && s.stream instanceof MediaStream && !(type.audioOnly && has("video")))
+      id = call("recStart", type.doc, vc, ac, s.v, s.a, s.mode === "constant", s.every, s.count, slice, v ? v.id : 0, a ? a.id : 0);
+    if (!id) throw new DOMException(no + "There was an error starting the MediaRecorder.", "NotSupportedError");
+    var run = { r: this, id: id, started: false, first: undefined,
+      mime: (type.type || (v ? "video/webm" : "audio/webm")) + ";codecs=" + (v ? [vc] : []).concat(a ? [ac] : []).join(",") };
+    s.run = run;
+    s.state = "recording";
+    s.type = recType(run.mime);
+    recorders.set(id, run);
+    if (!streamRecorders.has(s.stream)) streamRecorders.set(s.stream, new Set());
+    streamRecorders.get(s.stream).add(run);
+    host.task(function () { begun(run); });
+  });
+  def(RP, "stop", function stop() {
+    var s = st(this, "recorder");
+    if (s.run) finish(s.run);
+  });
+  def(MediaRecorder, "isTypeSupported", function isTypeSupported(type) {
+    if (arguments.length < 1) throw new TypeError("Failed to execute 'isTypeSupported' on 'MediaRecorder': 1 argument required, but only 0 present.");
+    return recType(String(type)) !== null;
+  });
+  lastCtor(MediaRecorder);
+  function recorderHeard(kind, id) {
+    var run = recorders.get(id);
+    if (!run) return;
+    if (kind === "recdata") { if (st(run.r).run === run) give(run, false); }
+    else if (kind === "recerror") { if (st(run.r).run === run) recFail(run, "EncodingError", "The recording couldn't be encoded."); }
+    else {
+      give(run, true);
+      recorders.delete(id);
+      call("recDrop", id);
+      dispatch.call(run.r, new Event("stop"));
+    }
+  }
+  // recTracks: a stream's tracks changed (added: yes, no; undefined: one
+  // of them ended)
+  function recTracks(ms, added) {
+    var set = streamRecorders.get(ms);
+    if (!set) return;
+    var over = function (run) { if (st(run.r).run === run && !isActive(st(ms))) finish(run); };
+    Array.from(set).forEach(function (run) {
+      if (added === undefined) host.task(function () { over(run); });
+      else host.task(function () { if (st(run.r).run === run) recFail(run, "InvalidModificationError", "Tracks in MediaStream were " + (added ? "added." : "removed.")); });
+    });
+  }
+
+  function BlobEvent(type, init) {
+    needNew(new.target, "BlobEvent");
+    var no = "Failed to construct 'BlobEvent': ";
+    if (arguments.length < 2) throw new TypeError(no + "2 arguments required, but only " + arguments.length + " present.");
+    if (init !== undefined && init !== null && typeof init !== "object" && typeof init !== "function") throw new TypeError(no + "The provided value is not of type 'BlobEventInit'.");
+    var data = init ? init.data : undefined, time = init ? init.timecode : undefined;
+    if (data === undefined) throw new TypeError(no + "Failed to read the 'data' property from 'BlobEventInit': Required member is undefined.");
+    if (!(data instanceof Blob)) throw new TypeError(no + "Failed to read the 'data' property from 'BlobEventInit': Failed to convert value to 'Blob'.");
+    if (time !== undefined && !isFinite(time = +time)) throw new TypeError(no + "Failed to read the 'timecode' property from 'BlobEventInit': The provided double value is non-finite.");
+    var ev = Reflect.construct(Event, [type, init], new.target);
+    Object.defineProperty(ev, $, { value: { blob: true, data: data, time: time === undefined ? NaN : time } });
+    return ev;
+  }
+  iface("BlobEvent", BlobEvent, Event);
+  ro(BlobEvent.prototype, "data", function () { return st(this, "blob").data; });
+  ro(BlobEvent.prototype, "timecode", function () { return st(this, "blob").time; });
+  lastCtor(BlobEvent);
 
   // ---------------------------------------- device orientation and motion --
   // DeviceOrientationEvent and DeviceMotionEvent ([SecureContext]): the

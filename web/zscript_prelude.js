@@ -10052,6 +10052,14 @@
     if (!g.document) return;
     class MediaCapabilities { constructor() { throw new TypeError("Illegal constructor"); } }
     var MC = MediaCapabilities.prototype, doc = g.document, theMC = Object.create(MC);
+    var ENUMS = { colorGamut: ["ColorGamut", ["srgb", "p3", "rec2020"]], hdrMetadataType: ["HdrMetadataType", ["smpteSt2086", "smpteSt2094-10", "smpteSt2094-40"]],
+      scalabilityMode: ["", null], transferFunction: ["TransferFunction", ["srgb", "pq", "hlg"]] };
+    // mime: a type's one a configuration may have (WebRTC's parameters are its codec's own)
+    function mime(type, k, rtc) {
+      var m = /^(audio|video|application)\/[^\s;]+\s*(?:;(.*))?$/.exec(type);
+      if (!m || m[1] !== k && m[1] !== "application") return false;
+      return rtc || m[2] === undefined || /^\s*codecs=(?:"[^"]*"|[^\s;"]+)\s*$/.test(m[2]);
+    }
     function read(cfg, dict, enumName, types) {
       function member(o, k, of) {
         if (o[k] === undefined) throw new TypeError("Failed to read the '" + k + "' property from '" + of + "': Required member is undefined.");
@@ -10064,6 +10072,12 @@
         if (c === undefined) return;
         try {
           out[d[0]] = { type: String(member(c, "contentType", d[1])) };
+          if (d[0] === "video") Object.keys(ENUMS).sort().forEach(function (k) {
+            if (c[k] === undefined) return;
+            var v = String(c[k]);
+            if (ENUMS[k][1] && ENUMS[k][1].indexOf(v) < 0) throw new TypeError("Failed to read the '" + k + "' property from 'VideoConfiguration': The provided value '" + v + "' is not a valid enum value of type " + ENUMS[k][0] + ".");
+            out.video[k] = v;
+          });
           d[2].forEach(function (k) { out[d[0]][k] = Number(member(c, k, d[1])); });
         } catch (e) { throw new TypeError("Failed to read the '" + d[0] + "' property from 'MediaConfiguration': " + e.message); }
       });
@@ -10073,7 +10087,9 @@
       ["audio", "video"].forEach(function (k) {
         var c = out[k];
         if (!c) return;
-        if (!/^(audio|video|application)\/[^\s;]+/i.test(c.type) || k === "video" && !(c.framerate > 0 && isFinite(c.framerate))) throw new TypeError("The " + k + " configuration dictionary is not valid.");
+        var video = k === "video", rtc = type === "webrtc";
+        if (!mime(c.type, k, rtc) || video && (!(c.framerate > 0 && isFinite(c.framerate)) ||
+          c.scalabilityMode !== undefined && enumName !== "MediaEncodingType" || rtc && (c.colorGamut || c.transferFunction || c.hdrMetadataType))) throw new TypeError("The " + k + " configuration dictionary is not valid.");
       });
       out.kind = type;
       return out;
@@ -10084,6 +10100,11 @@
     }
     function plays(kind, k, type) {
       if (kind === "webrtc") return rtc(g.RTCRtpReceiver, k, type);
+      // (it must say one codec, of its own kind, and which: "vp9" hasn't a
+      // profile. Some containers have only one)
+      var m = /;\s*codecs="?([^"]*)"?/.exec(type);
+      if (m ? !/^[^,\s]+$/.test(m[1]) || m[1] === "vp9" || /^(opus|vorbis|flac|mp3|mp4a\..*|ac-3|ec-3|pcm|1)$/i.test(m[1]) !== (k === "audio")
+        : !/^audio\/(mpeg|mp3|x-mp3|flac|aac)$/.test(type)) return false;
       if (kind === "media-source") return Boolean(g.MediaSource && g.MediaSource.isTypeSupported(type));
       return doc.createElement(k).canPlayType(type) === "probably";
     }
@@ -10097,7 +10118,11 @@
           if (this !== theMC) throw new TypeError("Illegal invocation");
           if (!arguments.length) throw new TypeError("1 argument required, but only 0 present.");
           var c = read(configuration, dict, enumName, types);
-          return Promise.resolve(info(name, ["audio", "video"].every(function (k) { return !c[k] || can(c.kind, k, c[k].type); }), more));
+          return Promise.resolve(info(name, ["audio", "video"].every(function (k) {
+            var x = c[k];
+            // (HDR isn't shown as such; layers are only ever in time)
+            return !x || !x.hdrMetadataType && (x.scalabilityMode === undefined || /^L1T[123]$/.test(x.scalabilityMode)) && can(c.kind, k, x.type);
+          }), more));
         } catch (e) {
           return Promise.reject(new TypeError(e.message === "Illegal invocation" ? e.message : "Failed to execute '" + name + "' on 'MediaCapabilities': " + e.message));
         }
@@ -10105,7 +10130,7 @@
       Object.defineProperty(MC, name, { value: f, writable: true, enumerable: true, configurable: true });
     }
     method("decodingInfo", "MediaDecodingConfiguration", "MediaDecodingType", ["file", "media-source", "webrtc"], plays, { keySystemAccess: null });
-    method("encodingInfo", "MediaEncodingConfiguration", "MediaEncodingType", ["webrtc"], function (kind, k, type) { return rtc(g.RTCRtpSender, k, type); });
+    method("encodingInfo", "MediaEncodingConfiguration", "MediaEncodingType", ["webrtc"], function (kind, k, type) { return rtc(g.RTCRtpSender, k, type); }); // (as Chrome: not "record")
     Object.defineProperty(MC, Symbol.toStringTag, { value: "MediaCapabilities", configurable: true });
     def(g, "MediaCapabilities", MediaCapabilities);
     Object.defineProperty(g.navigator, "mediaCapabilities", { get: function () { return theMC; }, configurable: true, enumerable: true });
