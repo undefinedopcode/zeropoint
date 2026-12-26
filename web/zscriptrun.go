@@ -77,11 +77,25 @@ func (e *scriptEnv) runScripts() {
 	for {
 		if len(e.scripts) == 0 {
 			e.scriptsAhead()
+			if e.parseWritten() {
+				if time.Since(start) > scriptSlice {
+					e.postTurn(e.runScripts)
+					return
+				}
+				continue
+			}
 			if time.Since(start) > scriptSlice && e.d.feed != nil {
 				e.postTurn(e.runScripts)
 				return
 			}
-			p, wait := e.d.feed.next(func() { e.postAs(e.runScripts, true) })
+			more := func() { e.postAs(e.runScripts, true) }
+			var p *dom.Parsed
+			var wait bool
+			if w := e.pageWrite; w != nil && w.apart {
+				p, wait = w.next(e, more)
+			} else {
+				p, wait = e.d.feed.next(more)
+			}
 			if wait {
 				return // (till more of the page comes)
 			}
@@ -187,6 +201,9 @@ func (e *scriptEnv) runScript(s *scriptSource) {
 		s.note()
 		return
 	}
+	if w := e.pageWrite; w != nil && w.waits == s.n {
+		w.waits, w.at = nil, 0
+	}
 	if e.ran[s.n] {
 		return
 	}
@@ -220,7 +237,7 @@ func (e *scriptEnv) runScript(s *scriptSource) {
 		}
 		return
 	}
-	e.noWrite, e.written = s.later, 0
+	e.noWrite = s.later
 	defer func() { e.noWrite = false }()
 	err := errScriptLate
 	if !s.late {

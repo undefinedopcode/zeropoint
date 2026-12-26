@@ -1,6 +1,7 @@
 package web
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -8,10 +9,11 @@ import (
 
 	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/htmlstream"
 )
 
 // document.open, write and close. While the page's parser runs its
-// scripts, what they write goes in where it is (scriptEnv.write). Into a
+// scripts, what they write goes in where it is (pageWriting). Into a
 // document that's open (or one that has loaded, which writing opens, and
 // empties), what's written is parsed as it comes, as a browser's parser
 // does it: as far as a script's end; the script runs, what it writes going
@@ -101,7 +103,7 @@ func (e *scriptEnv) docWrite(d *dom.Document, s string) {
 				return
 			}
 			if o.parsing {
-				o.write(s)
+				o.pageWriteIn(s)
 				return
 			}
 		}
@@ -307,4 +309,189 @@ func scriptEnd(s string) int {
 		}
 		at++
 	}
+}
+
+// pageWriting is what the page's scripts write in it as it's parsed: it's
+// parsed there and then, as if it were in the page's source after the
+// script. The page's own parser is ahead by then (docFeed). If what's
+// written ends as it began, as most does, what that made of the rest holds;
+// if not (it left a tag open, or half of one), the rest is parsed again,
+// after what was written.
+type pageWriting struct {
+	fd   *dom.Feeder
+	off  int    // how much of the source fd has had
+	pend string // written, not parsed yet: it's after a script
+	at   int    // how much of pend the script running wrote
+	// waits is the script written that the parser waits for: it hasn't
+	// come.
+	waits *dom.Node
+	// began is where the parser was before what's been written since the
+	// source's last script; nil: nothing has.
+	began *htmlstream.State
+	apart bool   // the rest is fd's to parse
+	src   string // of the source, taken and not parsed
+	ended bool
+}
+
+// pageWriteIn is document.write by a script of the page's, being parsed.
+func (e *scriptEnv) pageWriteIn(s string) {
+	f := e.d.feed
+	if e.running == nil || f == nil {
+		e.log("warn", "document.write while the page is still loading, from no script of its, is ignored")
+		return
+	}
+	w := e.pageWrite
+	if w == nil {
+		w = &pageWriting{fd: f.build.Feeder(true)}
+		e.pageWrite = w
+	}
+	if w.waits != nil {
+		w.pend = w.pend[:w.at] + s + w.pend[w.at:]
+		w.at += len(s)
+		return
+	}
+	if w.began == nil && !w.apart {
+		end := f.build.End
+		if err := w.fd.Skip(string(f.text(w.off, end))); err != nil {
+			e.log("error", "document.write: "+err.Error())
+			return
+		}
+		w.off = end
+		st := w.fd.State()
+		w.began = &st
+	}
+	e.parseIn(w, s, w.pend[w.at:])
+}
+
+// text is the source from one place to another.
+func (f *docFeed) text(from, to int) []byte {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.src[from:to]
+}
+
+// parseIn parses s, written, and runs its scripts, what they write going in
+// after them. rest is what's to be parsed after it, later.
+func (e *scriptEnv) parseIn(w *pageWriting, s, rest string) {
+	for s != "" && !e.closed {
+		p, more, err := w.fd.Write(s, true, false)
+		if err != nil {
+			e.log("error", "document.write: "+err.Error())
+			break
+		}
+		w.pend, w.at = more+rest, 0
+		if p != nil {
+			e.putIn(p)
+			if p.Script != nil {
+				e.runPut(w, p.Script)
+			}
+		}
+		n := len(w.pend) - len(rest)
+		if w.waits != nil {
+			w.at = n
+			return
+		}
+		s = w.pend[:n]
+	}
+	w.pend, w.at = rest, 0
+}
+
+// putIn puts what p has, written, in the document, but doesn't run its
+// scripts.
+func (e *scriptEnv) putIn(p *dom.Parsed) {
+	b := e.d.feed.build
+	b.Live = true
+	b.Add(p)
+	was := e.holdScripts
+	e.holdScripts = true
+	made := slices.Clone(b.Made)
+	new := map[*dom.Node]bool{}
+	for _, n := range made {
+		new[n] = true
+	}
+	for _, n := range made {
+		if n.Doc() != e.d.dom || !n.Connected() {
+			continue
+		}
+		e.headMet(n)
+		if !new[n.Parent] {
+			e.inserted(n)
+		}
+	}
+	e.holdScripts = was
+}
+
+// runPut runs n, a script that was written, or has the parser wait for it.
+func (e *scriptEnv) runPut(w *pageWriting, n *dom.Node) {
+	if n.Doc() != e.d.dom || !n.Connected() {
+		e.ran[n], n.Started = true, true
+		return
+	}
+	had := len(e.scripts)
+	e.scriptMet(n)
+	if len(e.scripts) == had {
+		return
+	}
+	s := e.scripts[had]
+	if s.async {
+		return
+	}
+	if s.url != "" || e.sheetsBlocking > 0 && time.Now().Before(e.sheetsTill) {
+		w.waits = n
+		return
+	}
+	e.scripts = e.scripts[:had]
+	if s.done != nil {
+		<-s.done // (being parsed)
+	}
+	running, noWrite := e.running, e.noWrite
+	e.runScript(s)
+	e.running, e.noWrite = running, noWrite
+}
+
+// parseWritten has the parser go on with what's been written, if any's
+// left: it says whether there was. With none, it's back in the source.
+func (e *scriptEnv) parseWritten() bool {
+	w := e.pageWrite
+	if w == nil || w.waits != nil {
+		return false
+	}
+	if s := w.pend; s != "" {
+		w.pend, w.at = "", 0
+		e.parseIn(w, s, "")
+		return true
+	}
+	if w.began != nil {
+		w.apart = w.apart || !w.began.Same(w.fd.State())
+		w.began = nil
+	}
+	return false
+}
+
+// next is docFeed.next, of what w's parser makes of the source.
+func (w *pageWriting) next(e *scriptEnv, wake func()) (p *dom.Parsed, wait bool) {
+	f := e.d.feed
+	for p == nil && !w.ended {
+		last := false
+		if w.src == "" {
+			f.mu.Lock()
+			w.src, last = string(f.src[w.off:]), f.ended
+			w.off = len(f.src)
+			if w.src == "" && !last {
+				f.wake = wake
+			}
+			f.mu.Unlock()
+			if w.src == "" && !last {
+				return nil, true
+			}
+			last = last && w.src == ""
+		}
+		var err error
+		if p, w.src, err = w.fd.Write(w.src, false, last); err != nil {
+			e.log("error", "can't parse the rest: "+err.Error())
+			w.ended = true
+		}
+		w.ended = w.ended || last && (p == nil || p.Script == nil)
+	}
+	return p, false
 }

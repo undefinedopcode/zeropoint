@@ -20,6 +20,8 @@ type Parsed struct {
 	// ScriptPos).
 	Script *Node
 	at     [2]int
+	end    int     // how much of the source that's as far as
+	made   []*Node // its new nodes but for text, in the order the parser came to them
 	// cut are the scripts the document ends in the middle of: they don't
 	// run.
 	cut []*Node
@@ -33,55 +35,144 @@ type step struct {
 	attrs            []Attr
 }
 
+// maker makes Parseds of what the parser says.
+type maker struct {
+	nodes map[*html.Node]*Node
+	begun map[*html.Node]bool // scripts, not ended
+	made  []*Node             // since the last Parsed
+	// again: the nodes are had already, those are next.
+	again []*Node
+}
+
+func newMaker() *maker {
+	return &maker{nodes: map[*html.Node]*Node{}, begun: map[*html.Node]bool{}}
+}
+
+func (m *maker) of(h *html.Node) *Node {
+	if h == nil {
+		return nil
+	}
+	n := m.nodes[h]
+	if n == nil {
+		if len(m.again) > 0 {
+			n, m.again = m.again[0], m.again[1:]
+		} else {
+			n = parsedNode(h)
+			m.made = append(m.made, n)
+		}
+		m.nodes[h] = n
+	}
+	return n
+}
+
+func (m *maker) parsed(b htmlstream.Batch) *Parsed {
+	p := &Parsed{steps: make([]step, len(b.Steps)), at: b.At, end: b.End}
+	for i, s := range b.Steps {
+		t := step{kind: s.Kind, parent: m.of(s.Parent), table: m.of(s.Table)}
+		if s.Node.Type == html.TextNode {
+			t.n = parsedNode(s.Node)
+		} else {
+			if s.Node.DataAtom == atom.Script && m.nodes[s.Node] == nil {
+				m.begun[s.Node] = true
+			}
+			t.n = m.of(s.Node)
+		}
+		if s.Kind == htmlstream.Attrs {
+			t.attrs = parsedAttrs(s.Attr)
+		}
+		p.steps[i] = t
+	}
+	if b.Script != nil {
+		p.Script = m.of(b.Script)
+		delete(m.begun, b.Script)
+	}
+	p.made, m.made = m.made, nil
+	return p
+}
+
+// cut is the end of the document: the scripts it ends in the middle of.
+func (m *maker) cut(p *Parsed) *Parsed {
+	if len(m.begun) == 0 {
+		return p
+	}
+	if p == nil {
+		p = &Parsed{}
+	}
+	for h := range m.begun {
+		p.cut = append(p.cut, m.of(h))
+	}
+	clear(m.begun)
+	return p
+}
+
 // ParseStream parses the document r has as it comes, giving emit what
 // it's done at each script's end, before it waits for more, and at the
 // end. The error is r's, if any but its end.
 func ParseStream(r io.Reader, scripting bool, emit func(*Parsed)) error {
-	nodes := map[*html.Node]*Node{}
-	of := func(h *html.Node) *Node {
-		if h == nil {
-			return nil
+	m := newMaker()
+	_, err := htmlstream.Parse(r, htmlstream.Options{Scripting: scripting, Instruction: instruction}, func(b htmlstream.Batch) { emit(m.parsed(b)) })
+	if err == nil {
+		if p := m.cut(nil); p != nil {
+			emit(p)
 		}
-		n := nodes[h]
-		if n == nil {
-			n = parsedNode(h)
-			nodes[h] = n
-		}
-		return n
-	}
-	begun := map[*html.Node]bool{} // scripts, not ended
-	_, err := htmlstream.Parse(r, htmlstream.Options{Scripting: scripting, Instruction: instruction}, func(b htmlstream.Batch) {
-		p := &Parsed{steps: make([]step, len(b.Steps)), at: b.At}
-		for i, s := range b.Steps {
-			t := step{kind: s.Kind, parent: of(s.Parent), table: of(s.Table)}
-			if s.Node.Type == html.TextNode {
-				t.n = parsedNode(s.Node)
-			} else {
-				if s.Node.DataAtom == atom.Script && nodes[s.Node] == nil {
-					begun[s.Node] = true
-				}
-				t.n = of(s.Node)
-			}
-			if s.Kind == htmlstream.Attrs {
-				t.attrs = parsedAttrs(s.Attr)
-			}
-			p.steps[i] = t
-		}
-		if b.Script != nil {
-			p.Script = of(b.Script)
-			delete(begun, b.Script)
-		}
-		emit(p)
-	})
-	if err == nil && len(begun) > 0 {
-		p := &Parsed{}
-		for h := range begun {
-			p.cut = append(p.cut, of(h))
-		}
-		emit(p)
 	}
 	return err
 }
+
+// Feeder is a parser of the document a Builder is building, for what
+// document.write puts in the middle of its source. It begins where the
+// document does, is told of the source as far as the Builder has come
+// (Skip), and then parses what's written, and the rest if need be.
+type Feeder struct {
+	b    *Builder
+	m    *maker
+	x    *htmlstream.Parser
+	last *Parsed
+	used int // how many of b.order it has met
+}
+
+// Feeder is one for b's document.
+func (b *Builder) Feeder(scripting bool) *Feeder {
+	f := &Feeder{b: b, m: newMaker()}
+	f.x = htmlstream.NewParser(htmlstream.Options{Scripting: scripting, Instruction: instruction}, func(s htmlstream.Batch) { f.last = f.m.parsed(s) })
+	return f
+}
+
+// Skip goes past src, which the Builder has had from another parser: the
+// nodes it made are those.
+func (f *Feeder) Skip(src string) error {
+	all := f.b.order
+	f.m.again = all[f.used:]
+	var err error
+	for src != "" && err == nil {
+		src, err = f.x.Write(src, false, false)
+	}
+	f.used = len(all) - len(f.m.again)
+	f.m.again, f.m.made, f.last = nil, nil, nil
+	return err
+}
+
+// Write parses s as far as a script's end: rest is what's after it.
+// written says it isn't the source's, last that the document ends with it.
+// p is what to do, nil for nothing.
+func (f *Feeder) Write(s string, written, last bool) (p *Parsed, rest string, err error) {
+	f.last = nil
+	rest, err = f.x.Write(s, written, last)
+	p, f.last = f.last, nil
+	if p != nil {
+		p.made = nil // (not the other parser's)
+		if written {
+			p.at, p.end = [2]int{}, 0
+		}
+	}
+	if last && (p == nil || p.Script == nil) {
+		p = f.m.cut(p)
+	}
+	return p, rest, err
+}
+
+// State is where it is in the document.
+func (f *Feeder) State() htmlstream.State { return f.x.State() }
 
 // Builder does to a document what a parser did.
 type Builder struct {
@@ -101,6 +192,10 @@ type Builder struct {
 	// fresh are what's been put in since scripts could last run: nothing
 	// has been styled in them.
 	fresh map[*Node]bool
+	// order are the parser's nodes put in so far (Parsed.made), and End how
+	// much of the source it had read.
+	order []*Node
+	End   int
 }
 
 // Elements gives f each element p makes, in order, not in the document
@@ -138,6 +233,8 @@ func NewBuilder() (*Document, *Builder) {
 // Add does what p says.
 func (b *Builder) Add(p *Parsed) {
 	b.Made = b.Made[:0]
+	b.order = append(b.order, p.made...)
+	b.End = max(b.End, p.end)
 	if b.Live {
 		b.fresh = map[*Node]bool{}
 		defer func() {

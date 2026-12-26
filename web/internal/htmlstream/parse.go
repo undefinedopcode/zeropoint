@@ -636,7 +636,7 @@ func inHeadIM(p *parser) bool {
 			p.addElement()
 			p.im = inHeadNoscriptIM
 			// Don't let the tokenizer go into raw text mode when scripting is disabled.
-			p.tokenizer.NextIsNotRawText()
+			p.notRaw()
 			return true
 		case a.Script, a.Title:
 			p.addElement()
@@ -739,7 +739,7 @@ func inHeadNoscriptIM(p *parser) bool {
 		case a.Noscript:
 			// Don't let the tokenizer go into raw text mode even when a <noscript>
 			// tag is in "in head noscript" insertion mode.
-			p.tokenizer.NextIsNotRawText()
+			p.notRaw()
 			// Ignore the token.
 			return true
 		}
@@ -1088,7 +1088,7 @@ func inBodyIM(p *parser) bool {
 			p.reconstructActiveFormattingElements()
 			p.addElement()
 			// Don't let the tokenizer go into raw text mode when scripting is disabled.
-			p.tokenizer.NextIsNotRawText()
+			p.notRaw()
 		case a.Select:
 			if p.fragment && p.context.DataAtom == a.Select {
 				// Ignore the token.
@@ -2115,7 +2115,7 @@ func parseForeignContent(p *parser) bool {
 		if namespace != "" {
 			// Don't let the tokenizer go into raw text mode in foreign content
 			// (e.g. in an SVG <title> tag).
-			p.tokenizer.NextIsNotRawText()
+			p.notRaw()
 		}
 		if p.hasSelfClosingToken {
 			p.ended(p.oe.pop())

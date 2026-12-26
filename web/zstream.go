@@ -210,7 +210,7 @@ func (z *Zero) streamPage(body *pageBody, u *url.URL, cs string, w, h float32, d
 	start := func(ended bool) {
 		z.tl.span("parse", u.String(), parsing)
 		f.ended = ended
-		if ended && len(f.rest) == 0 {
+		if ended && len(f.rest) == 0 && !held {
 			d = z.newDoc(doc, nil, u, w, h, dark, l)
 		} else {
 			d = z.newDoc(doc, f, u, w, h, dark, l)
@@ -223,7 +223,7 @@ func (z *Zero) streamPage(body *pageBody, u *url.URL, cs string, w, h float32, d
 			start(false)
 		}
 	}
-	err = dom.ParseStream(rd, true, func(p *dom.Parsed) {
+	err = dom.ParseStream(f.reader(rd), true, func(p *dom.Parsed) {
 		if d != nil {
 			f.push(p)
 			return

@@ -52,6 +52,8 @@ type Batch struct {
 	// 1, the column in UTF-16 units; zero without text).
 	Script *html.Node
 	At     [2]int
+	// End is how much of the source has been parsed.
+	End int
 }
 
 // Options are how to parse.
@@ -80,6 +82,11 @@ type stream struct {
 	cr        bool
 	// starts is where the text of the script being read starts.
 	starts [2]int
+	end    int // how much of the source is read
+	// raw is the element whose text comes next, if it's one whose text has
+	// no markup (html's tokenizer's own rule).
+	raw     string
+	stopped bool // the end of a script has come (Parser)
 }
 
 func (p *parser) step(s Step) { p.batch.Steps = append(p.batch.Steps, s) }
@@ -88,6 +95,7 @@ func (p *parser) step(s Step) { p.batch.Steps = append(p.batch.Steps, s) }
 func (p *parser) flush() {
 	if len(p.batch.Steps) > 0 || p.batch.Script != nil {
 		b := p.batch
+		b.End = p.end
 		p.batch = Batch{}
 		p.emit(b)
 	}
@@ -131,7 +139,14 @@ func (p *parser) ended(n *Node) {
 			p.batch.At = p.starts
 		}
 		p.flush()
+		p.stopped = true
 	}
+}
+
+// notRaw says the tag just read has markup in it after all.
+func (p *parser) notRaw() {
+	p.raw = ""
+	p.tokenizer.NextIsNotRawText()
 }
 
 // read takes in where raw, the source of a token, ends.
@@ -139,6 +154,7 @@ func (p *parser) read(raw []byte) {
 	if len(raw) == 0 {
 		return
 	}
+	p.end += len(raw)
 	if p.cr && raw[0] == '\n' {
 		raw = raw[1:] // (the \r's)
 	}
@@ -170,16 +186,18 @@ type waits struct {
 }
 
 func (w *waits) Read(b []byte) (int, error) {
-	if t := w.p.top(); t.Namespace != "" {
-		w.p.flush()
-	} else {
+	w.p.tell()
+	return w.r.Read(b)
+}
+
+func (p *parser) tell() {
+	if t := p.top(); t.Namespace == "" {
 		switch t.DataAtom {
 		case atom.Script, atom.Style, atom.Title, atom.Textarea:
-		default:
-			w.p.flush()
+			return
 		}
 	}
-	return w.r.Read(b)
+	p.flush()
 }
 
 // Parse parses the document r has, telling emit what to do to one that's
@@ -193,37 +211,66 @@ func Parse(r io.Reader, o Options, emit func(Batch)) (doc *html.Node, err error)
 			err = fmt.Errorf("html: %v", e)
 		}
 	}()
-	p := &parser{doc: &Node{Type: DocumentNode}, scripting: o.Scripting, framesetOK: true, im: initialIM}
-	p.emit, p.line, p.col = emit, 1, 1
+	p := newParser(o, emit)
 	p.tokenizer = html.NewTokenizer(&waits{r, p})
 	for err != io.EOF {
-		// CDATA sections are allowed only in foreign content.
-		n := p.oe.top()
-		p.tokenizer.AllowCDATA(n != nil && n.Namespace != "")
-		tt := p.tokenizer.Next()
-		raw := p.tokenizer.Raw()
-		p.read(raw)
-		if tt == StartTagToken || tt == SelfClosingTagToken {
-			p.starts = [2]int{p.line, p.col}
+		tt := p.next()
+		p.read(p.tokenizer.Raw())
+		if err = p.take(tt, o); err != nil && err != io.EOF {
+			return nil, err
 		}
-		if tt == CommentToken && o.Instruction != nil && bytes.HasPrefix(raw, []byte("<?")) {
-			if text, ok := o.Instruction(string(bytes.TrimSuffix(raw, []byte(">")))); ok {
-				if raw[len(raw)-1] != '>' {
-					continue // (cut off by the end: nothing)
-				}
-				p.tok = Token{Type: CommentToken, Data: text}
-				p.parseCurrentToken()
-				continue
-			}
-		}
-		p.tok = p.tokenizer.Token()
-		if p.tok.Type == ErrorToken {
-			if err = p.tokenizer.Err(); err != nil && err != io.EOF {
-				return nil, err
-			}
-		}
-		p.parseCurrentToken()
 	}
 	p.flush()
 	return p.doc, nil
+}
+
+func newParser(o Options, emit func(Batch)) *parser {
+	p := &parser{doc: &Node{Type: DocumentNode}, scripting: o.Scripting, framesetOK: true, im: initialIM}
+	p.emit, p.line, p.col = emit, 1, 1
+	return p
+}
+
+// next reads a token.
+func (p *parser) next() TokenType {
+	// CDATA sections are allowed only in foreign content.
+	n := p.oe.top()
+	p.tokenizer.AllowCDATA(n != nil && n.Namespace != "")
+	return p.tokenizer.Next()
+}
+
+// take does what the token read, a tt, has it do. It gives the
+// tokenizer's error, if that's what it is.
+func (p *parser) take(tt TokenType, o Options) (err error) {
+	raw := p.tokenizer.Raw()
+	if tt == StartTagToken || tt == SelfClosingTagToken {
+		p.starts = [2]int{p.line, p.col}
+	}
+	if tt == CommentToken && o.Instruction != nil && bytes.HasPrefix(raw, []byte("<?")) {
+		if text, ok := o.Instruction(string(bytes.TrimSuffix(raw, []byte(">")))); ok {
+			if raw[len(raw)-1] == '>' { // (cut off by the end: nothing)
+				p.tok = Token{Type: CommentToken, Data: text}
+				p.parseCurrentToken()
+			}
+			return nil
+		}
+	}
+	p.tok = p.tokenizer.Token()
+	switch p.tok.Type {
+	case ErrorToken:
+		if err = p.tokenizer.Err(); err != nil && err != io.EOF {
+			return err
+		}
+	case StartTagToken, SelfClosingTagToken:
+		p.raw = ""
+		switch p.tok.DataAtom {
+		case atom.Iframe, atom.Noembed, atom.Noframes, atom.Noscript, atom.Plaintext, atom.Script, atom.Style, atom.Textarea, atom.Title, atom.Xmp:
+			p.raw = p.tok.Data
+		}
+	default:
+		if p.raw != "plaintext" {
+			p.raw = ""
+		}
+	}
+	p.parseCurrentToken()
+	return err
 }

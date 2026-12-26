@@ -96,3 +96,42 @@ func TestPopupWrite(t *testing.T) {
 		t.Errorf("the page itself: %s", got)
 	}
 }
+
+// What a page's scripts write while it's parsed goes in as if it were in
+// its source: half a tag goes on in the next write, or in the page.
+func TestWriteWhileParsing(t *testing.T) {
+	const S = "<script>"
+	for _, c := range []struct{ name, page, want string }{
+		{"half a tag, then half", S + `document.write("<i id="); document.write("'test'>Fil"); log.push(document.getElementById('test').textContent)</script>ler`, `<i id="test">Filler</i>|Fil`},
+		{"half a tag, then the page", `<p>a</p>` + S + `document.write("<i")</script> title=x>b</i><b>c</b>`, `<p>a</p><i title="x">b</i><b>c</b>|`},
+		{"an element left open", `<p>a</p>` + S + `document.write("<div class=w>")</script><p>b</p>` + S + `log.push(document.querySelector('.w').children.length); document.write("</div>")</script><p>c</p>`, `<p>a</p><div class="w"><p>b</p></div><p>c</p>|2`},
+		{"half a reference", `<p>` + S + `document.write("x&not")</script>in;y`, `<p>x∉y</p>|`},
+		{"a character at a time", `<p>a</p>` + S + `for (const c of "<textarea><b>") document.write(c)</script></b></textarea>d`, `<p>a</p><textarea>&lt;b&gt;&lt;/b&gt;</textarea>d|`},
+		{"files, in order", `<p>a</p>` + S + `document.write("<script src=/1.js></scr" + "ipt><i>i</i><script>log.push('in ' + document.querySelectorAll('i,u').length)</scr" + "ipt>"); log.push(document.querySelectorAll('i').length)</script>` + S + `log.push('next')</script><script src=/2.js></script><p>z</p>`,
+			`<p>a</p><u>1</u><i>i</i><p>z</p>|0,one,in 2,next,two`},
+		{"a file after half a tag", `<p>a</p>` + S + `document.write("<b")</script>><script src=/2.js></script>x</b><script src=/2.js></script>`, `<p>a</p><b>x</b>|two,two`},
+		{"a script gone from the page", S + `document.currentScript.remove(); document.write("<b>w</b>")</script><i>i</i>`, `<b>w</b><i>i</i>|`},
+		{"at the end", `<p>a</p>` + S + `document.write("<b>w")</script>`, `<p>a</p><b>w</b>|`},
+		{"nested", S + `document.write("<script>document.write('<i>1</i><script src=/1.js></scr'+'ipt><i>2</i>'); document.write('<i>3</i>')</scr" + "ipt><i>4</i>"); document.write("<i>5</i>")</script><i>6</i>`,
+			`<i>1</i><u>1</u><i>2</i><i>3</i><i>4</i><i>5</i><i>6</i>|one`},
+	} {
+		s := &site{pages: map[string]string{"https://e.com/": `<!doctype html><script>var log = []</script><body>` + c.page,
+			"https://e.com/1.js": `log.push('one'); document.write('<u>1</u>')`, "https://e.com/2.js": `log.push('two')`}}
+		z := scripted(t, s, "https://e.com/")
+		waitJS(t, z, `document.readyState == 'complete'`)
+		if got := eval(t, z, `document.querySelectorAll('script').forEach(x => x.remove()); document.body.innerHTML + '|' + log`); got != c.want {
+			t.Errorf("%s:\n got %s\nwant %s", c.name, got, c.want)
+		}
+		s.mu.Lock()
+		n := 0
+		for _, r := range s.asked {
+			if r.URL.Path == "/2.js" {
+				n++
+			}
+		}
+		s.mu.Unlock()
+		if n > strings.Count(c.page, "/2.js") {
+			t.Errorf("%s: asked for 2.js %d times", c.name, n)
+		}
+	}
+}

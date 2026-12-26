@@ -1,6 +1,7 @@
 package web
 
 import (
+	"io"
 	"net/url"
 	"strings"
 	"sync"
@@ -28,6 +29,7 @@ type docFeed struct {
 	rest  []*dom.Parsed
 	ended bool   // no more comes
 	wake  func() // the page's thread waits for more: tells it (nil: it doesn't)
+	src   []byte // the page's text, as far as it's been read
 
 	// How far scriptsAhead has looked: at the first looked of rest.
 	looked int
@@ -62,6 +64,30 @@ func (f *docFeed) end() {
 	if wake != nil {
 		wake()
 	}
+}
+
+// reader is r, what it reads kept.
+func (f *docFeed) reader(r io.Reader) io.Reader { return &keptReader{r, f} }
+
+type keptReader struct {
+	r io.Reader
+	f *docFeed
+}
+
+func (k *keptReader) Read(b []byte) (int, error) {
+	n, err := k.r.Read(b)
+	if n > 0 {
+		f := k.f
+		f.mu.Lock()
+		f.src = append(f.src, b[:n]...)
+		wake := f.wake
+		f.wake = nil
+		f.mu.Unlock()
+		if wake != nil {
+			wake()
+		}
+	}
+	return n, err
 }
 
 // next takes the next part. Without one, wait says there will be, and
@@ -102,11 +128,11 @@ func holdsParser(n *dom.Node) bool {
 
 // parseFeed parses a page, up to the first script that holds the parser
 // up; the rest is its feed (nil: that was all).
-func parseFeed(parse func(emit func(*dom.Parsed)) error) (*dom.Document, *docFeed, error) {
+func parseFeed(rd io.Reader) (*dom.Document, *docFeed, error) {
 	doc, b := dom.NewBuilder()
 	f := &docFeed{build: b}
 	held := false
-	err := parse(func(p *dom.Parsed) {
+	err := dom.ParseStream(f.reader(rd), true, func(p *dom.Parsed) {
 		if held {
 			f.rest = append(f.rest, p)
 			return
@@ -118,8 +144,8 @@ func parseFeed(parse func(emit func(*dom.Parsed)) error) (*dom.Document, *docFee
 		return nil, nil, err
 	}
 	f.ended = true
-	if len(f.rest) == 0 {
-		f = nil
+	if len(f.rest) == 0 && !held {
+		f = nil // (a script at the end may write more)
 	}
 	return doc, f, nil
 }
@@ -217,7 +243,7 @@ func (fd *docFeed) asks(l *sheetLoader, d *zeroDoc, env css.Env) {
 func (e *scriptEnv) scriptsAhead() {
 	f := e.d.feed
 	parts := f.parts()
-	if f == nil || f.looked >= len(parts) {
+	if f == nil || f.looked >= len(parts) { // (once e.pageWrite's apart, parts are only this)
 		return
 	}
 	from := f.looked
@@ -294,7 +320,7 @@ func (e *scriptEnv) fed() {
 		return
 	}
 	d.coming.Store(false)
-	d.feed, e.soon = nil, nil
+	d.feed, e.soon, e.pageWrite = nil, nil, nil
 	z.mu.Lock()
 	icons := z.iconsOn && z.host == nil && z.doc == d
 	if z.doc == d && z.refreshTo == "" {

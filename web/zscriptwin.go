@@ -1265,6 +1265,11 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		}
 		return nil
 	})
+	notXML := func(n *dom.Node, what string) {
+		if of(n).IsXML {
+			panic(e.domErr("InvalidStateError", "Failed to execute '"+what+"' on 'Document': Only HTML documents support "+what+"()."))
+		}
+	}
 	write := func(nl bool) func(n *dom.Node, c js.Call) any {
 		return func(n *dom.Node, c js.Call) any {
 			var sb strings.Builder
@@ -1274,6 +1279,7 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 			if nl {
 				sb.WriteString("\n")
 			}
+			notXML(n, "write")
 			e.docWrite(of(n), sb.String())
 			return js.Undefined
 		}
@@ -1281,48 +1287,17 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 	e.method(doc, "write", write(false))
 	e.method(doc, "writeln", write(true))
 	e.method(doc, "open", func(n *dom.Node, _ js.Call) any {
+		notXML(n, "open")
 		e.docOpen(of(n))
 		return e.wrap(of(n).Root)
 	})
 	e.method(doc, "close", func(n *dom.Node, _ js.Call) any {
+		notXML(n, "close")
 		e.docClose(of(n))
 		return js.Undefined
 	})
 	e.method(doc, "getSelection", func(*dom.Node, js.Call) any { return e.window.Get("getSelection").Export() })
 	vm.Global().Set("document", e.wrap(d.Root))
-}
-
-// write is document.write: while the page's own scripts run, the markup
-// goes in where the parser is, the end of the script's parent (what
-// follows the script isn't parsed yet), and its scripts run, the parser
-// waiting for those it would (a fallback for a library that didn't load).
-func (e *scriptEnv) write(s string) {
-	at := e.running
-	if at == nil || at.Parent == nil {
-		e.log("warn", "document.write while the page is still loading, from no script of its, is ignored")
-		return
-	}
-	f := e.d.dom.ParseFragment(at.Parent, s, nil)
-	f.Unstart() // (written scripts run)
-	added := children(f)
-	at.Parent.InsertBefore(f, nil)
-	was := e.scripts // (its first e.written the running script's, written before)
-	e.scripts = nil
-	for _, a := range added {
-		a.Walk(func(x *dom.Node) bool {
-			if x.Is(atom.Script) && holdsParser(x) && x.Connected() && !e.ran[x] && !x.Started && (e.written+len(e.scripts) > 0 || x.HasAttr("src")) {
-				e.scriptMet(x)
-				x.Started = true // (not inserted's)
-			}
-			return !x.Is(atom.Template)
-		})
-	}
-	made := e.scripts
-	e.scripts = slices.Insert(was, e.written, made...)
-	e.written += len(made)
-	for _, a := range added {
-		e.inserted(a)
-	}
 }
 
 // -------------------------------------------------------------- window --

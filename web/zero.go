@@ -745,7 +745,7 @@ func (z *Zero) parseWith(ctx context.Context, body io.Reader, u *url.URL, ctype,
 			rd = enc.NewDecoder().Reader(rd)
 		}
 		if l.live && z.scripts && scriptableURL(u) {
-			doc, feed, err = parseFeed(func(emit func(*dom.Parsed)) error { return dom.ParseStream(rd, true, emit) })
+			doc, feed, err = parseFeed(rd)
 		} else {
 			doc, err = dom.ParseScripting(rd, z.scripts)
 		}

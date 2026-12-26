@@ -185,6 +185,20 @@ func sameParse(t *testing.T, name, src string) (ok bool) {
 	if strings.Contains(want, `\x01pi`) {
 		return true // (its marks for instructions, left in text)
 	}
+	for after := 0; after < 4; after++ {
+		d, over, err := parseFed(src, after)
+		if err != nil {
+			t.Errorf("%s: fed after %d: %v in %q", name, after, err, src)
+			return false
+		}
+		if got := treeText(d, 0); got != bare {
+			t.Errorf("%s: fed after %d scripts, in %q:\n got\n%s\nwant\n%s", name, after, src, got, bare)
+			return false
+		}
+		if over {
+			break
+		}
+	}
 	for i, r := range []io.Reader{strings.NewReader(src), iotest.OneByteReader(strings.NewReader(src)), strings.NewReader(src), iotest.OneByteReader(strings.NewReader(src))} {
 		var d *Document
 		var err error
@@ -341,4 +355,50 @@ func TestStreamDeep(t *testing.T) {
 	if n != 6000 || deepest < 500 || deepest > MaxDepth+2 || d.ByID("p") == nil {
 		t.Errorf("%d divs, %d deep", n, deepest)
 	}
+}
+
+// parseFed parses src as ParseStream does, and after so many scripts' ends
+// has a Feeder go on, a byte at a time. over: it hasn't so many.
+func parseFed(src string, after int) (d *Document, over bool, err error) {
+	d, b := NewBuilder()
+	if after > 0 {
+		var ps []*Parsed
+		if err := ParseStream(strings.NewReader(src), true, func(p *Parsed) { ps = append(ps, p) }); err != nil {
+			return nil, false, err
+		}
+		n := 0
+		for _, p := range ps {
+			b.Add(p)
+			if p.Script != nil {
+				if n++; n == after {
+					break
+				}
+			}
+		}
+		if n < after {
+			return d, true, nil
+		}
+	}
+	f := b.Feeder(true)
+	if err := f.Skip(src[:b.End]); err != nil {
+		return nil, false, err
+	}
+	rest := ""
+	add := func(s string, last bool) bool {
+		p, more, e := f.Write(s, false, last)
+		err, rest = e, more
+		if p != nil {
+			b.Add(p)
+		}
+		return p != nil && p.Script != nil
+	}
+	for i := b.End; i < len(src) && err == nil; i++ {
+		add(src[i:i+1], false)
+		if rest != "" {
+			return nil, false, fmt.Errorf("%q is left", rest)
+		}
+	}
+	for err == nil && add(rest, true) {
+	}
+	return d, false, err
 }

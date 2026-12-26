@@ -77,7 +77,7 @@ type scriptEnv struct {
 	sheetsAwaited, meeting bool
 	begun                  time.Time                   // when its document's scripts began
 	seenImg                bool                        // the parser's come to an <img>
-	written                int                         // how many of scripts the running one wrote
+	pageWrite              *pageWriting                // what document.write puts in the page as it's parsed
 	soon                   map[*dom.Node]*scriptSource // scripts asked for before the parser's there
 	loadWait               bool
 	loadTimer              bool                   // (a timer for the longest it waits is set)
@@ -1282,8 +1282,7 @@ func (e *scriptEnv) scriptMet(n *dom.Node) {
 			e.queue1(&scriptSource{n: n, later: n.HasAttr("src") && (n.HasAttr("defer") || n.HasAttr("async")), async: n.HasAttr("async"), refused: report, url: e.resolveIf(n.Attr("src"))})
 			return
 		}
-		s := e.soon[n]
-		delete(e.soon, n)
+		s := e.soonFor(n, src)
 		if src != "" {
 			if s == nil || s.url != e.resolve(src) {
 				s = e.classicSource(n)
@@ -1308,6 +1307,24 @@ func (e *scriptEnv) queue1(s *scriptSource) {
 	} else {
 		e.scripts = append(e.scripts, s)
 	}
+}
+
+// soonFor is n's fetch, if it was begun ahead of the parser.
+func (e *scriptEnv) soonFor(n *dom.Node, src string) *scriptSource {
+	at, s := n, e.soon[n]
+	if s == nil && src != "" && e.pageWrite != nil && e.pageWrite.apart {
+		// (what's ahead was found by another parser: its nodes are others)
+		u := e.resolve(src)
+		for x, o := range e.soon {
+			if o.url == u && x.HasAttr("async") == n.HasAttr("async") && x.HasAttr("defer") == n.HasAttr("defer") && scriptOpts(x) == scriptOpts(n) {
+				at, s = x, o
+				s.n = n
+				break
+			}
+		}
+	}
+	delete(e.soon, at)
+	return s
 }
 
 // classicSource is n, a script with a src, being fetched.
