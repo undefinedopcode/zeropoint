@@ -3,6 +3,7 @@ package web
 import (
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	zp "github.com/undefinedopcode/zeropoint"
@@ -15,15 +16,16 @@ import (
 // browsing context group: their same-origin windows share an engine
 // (joinAgent). The app is given the engine (WebOpenRequested.Page) to
 // show; until a view shows it (Notify), the opener lays it out and runs
-// its scripts.
+// its scripts. The popup of a page with a thread has one too, taking
+// turns with its opener's (pageThread.turn), and runs itself.
 type popup struct {
-	opener   *Zero     // the window that opened it (nil: none, or noopener)
-	drivenBy *Zero     // the top-level engine running it till it's shown
-	popups   []*Zero   // the popups it runs (a top level's)
-	group    *ctxGroup // its browsing context group (a top level's)
-	bcName   string    // its browsing context's name (window.name)
-	opened   bool      // a script opened it: a script may close it
-	closing  bool      // closed, or closing
+	opener   *Zero                // the window that opened it (nil: none, or noopener)
+	drivenBy atomic.Pointer[Zero] // the top-level engine running it till it's shown
+	popups   []*Zero              // the popups it runs (a top level's)
+	group    *ctxGroup            // its browsing context group (a top level's)
+	bcName   string               // its browsing context's name (window.name)
+	opened   bool                 // a script opened it: a script may close it
+	closing  bool                 // closed, or closing
 }
 
 // A ctxGroup is the top-level windows that can reach each other: a page,
@@ -62,7 +64,10 @@ func (z *Zero) openPopup(link, name string, noopener bool) *Zero {
 	top := z.top()
 	o := ZeroOptions{Fetcher: z.baseFetcher(), Dark: z.dark, Theme: z.uiTheme, Follow: z.followFn,
 		Scripts: z.scripts, StorageDir: z.storageDir, Timeline: z.tl, Console: z.consoleFn, Audio: z.audioOut, Autoplay: z.autoplay, AutoplayPolicy: z.Autoplay(),
-		Capture: z.capture, Permissions: z.perms, Notifier: z.notifier, Gamepads: z.gamepads, Speech: z.speech, Recognizer: z.recognizer, Credentials: z.credStore, CredentialPrompt: z.credPrompt, ProtocolHandlers: z.protoHandlers, RTCLoopbackOnly: z.rtcLoopback, NoWebRTC: z.noRTC, NoWindows: z.noWindows, Blocker: z.blocker}
+		Capture: z.capture, Permissions: z.perms, Notifier: z.notifier, Gamepads: z.gamepads, Speech: z.speech, Recognizer: z.recognizer, Credentials: z.credStore, CredentialPrompt: z.credPrompt, ProtocolHandlers: z.protoHandlers, RTCLoopbackOnly: z.rtcLoopback, NoWebRTC: z.noRTC, NoWindows: z.noWindows, Thread: top.th != nil, Blocker: z.blocker}
+	if top.th != nil {
+		o.turn = top.th.turn
+	}
 	p := NewZero(o)
 	p.opened = true
 	if name != "" && !strings.EqualFold(name, "_blank") {
@@ -74,10 +79,12 @@ func (z *Zero) openPopup(link, name string, noopener bool) *Zero {
 		p.group = g
 		g.tops = append(g.tops, p)
 	}
-	p.drivenBy = top
+	p.drivenBy.Store(top)
 	top.popups = append(top.popups, p)
 	p.mu.Lock()
-	p.wake = top.notify
+	if p.th == nil {
+		p.wake = top.notify
+	}
 	p.mu.Unlock()
 	p.blankNow(z.docURL())
 	shown := "about:blank"
@@ -97,16 +104,26 @@ func (z *Zero) openPopup(link, name string, noopener bool) *Zero {
 // drivePopups lays out and runs the popups z runs (no view shows them
 // yet), at z's size.
 func (z *Zero) drivePopups(ts *text.System, w, h float32) {
-	z.popups = slices.DeleteFunc(z.popups, func(p *Zero) bool { return p.drivenBy != z || p.closing })
+	z.popups = slices.DeleteFunc(z.popups, func(p *Zero) bool { return p.drivenBy.Load() != z || p.closing })
 	for _, p := range slices.Clone(z.popups) {
-		p.layoutIn(ts, w, h)
+		if p.th == nil {
+			p.layoutIn(ts, w, h)
+		}
+	}
+}
+
+// runUnseen lays z out, on its own goroutine, if it's a popup no view
+// shows yet: as its opener is, so its scripts run.
+func (z *Zero) runUnseen() {
+	if d := z.drivenBy.Load(); d != nil && !z.closing && d.viewed.ts != nil {
+		z.layoutIn(d.viewed.ts, d.viewed.w, d.viewed.h)
 	}
 }
 
 // popupsBusy says whether a popup z runs is loading or has script work.
 func (z *Zero) popupsBusy() bool {
 	for _, p := range z.popups {
-		if p.drivenBy == z && !p.closing && p.busy() {
+		if p.drivenBy.Load() == z && !p.closing && p.busy() {
 			return true
 		}
 	}
@@ -125,8 +142,8 @@ func (z *Zero) closeWindow(by *Zero) {
 	if g := z.group; g != nil {
 		g.tops = slices.DeleteFunc(g.tops, func(x *Zero) bool { return x == z })
 	}
-	if d := z.drivenBy; d != nil {
-		d.inTask(z.Close) // (the opener's task: not one of the closing window's own)
+	if d := z.drivenBy.Load(); d != nil {
+		d.inTask(z.closeHere) // (the opener's task: not one of the closing window's own)
 		d.restyled()
 		return
 	}
@@ -200,8 +217,8 @@ func (z *Zero) leavePopups() {
 	ps := z.popups
 	z.popups = nil
 	for _, p := range ps {
-		if p.drivenBy == z && !p.closing {
-			p.Close()
+		if p.drivenBy.Load() == z && !p.closing {
+			p.closeHere()
 		}
 	}
 }

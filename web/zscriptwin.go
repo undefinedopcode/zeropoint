@@ -1370,7 +1370,7 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 	wacc("innerHeight", func() any { z.frameSized(); return int(z.viewed.h) }, nil)
 	wacc("outerWidth", func() any { return z.screen().OuterW }, nil)
 	wacc("outerHeight", func() any { return z.screen().OuterH }, nil)
-	wacc("devicePixelRatio", func() any { return max(z.scale, 1) }, nil)
+	wacc("devicePixelRatio", func() any { return z.pixelRatio() }, nil)
 	for _, k := range []string{"scrollY", "pageYOffset"} {
 		wacc(k, func() any { return z.scrollY }, nil)
 	}

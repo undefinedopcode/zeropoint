@@ -28,6 +28,13 @@ type pageThread struct {
 	frameCost time.Duration // took (the page's goroutine's own)
 	parseWait bool          // a frame's put off till later (parseDue; likewise)
 
+	// turn is held by the page's goroutine while it does anything: a page
+	// and the popups it opens, each with a goroutine of its own, share an
+	// engine (joinAgent) and reach into each other, so they have one turn
+	// between them. The window's side never waits for it, and what has it
+	// never waits for another page's goroutine.
+	turn *sync.Mutex
+
 	kickc chan struct{} // (buffered: one kick's enough)
 	done  chan struct{} // closed when the goroutine's ended
 
@@ -134,9 +141,13 @@ type told struct {
 	cursor     zp.Cursor
 }
 
-// startThread gives z a goroutine of its own.
-func (z *Zero) startThread() {
-	th := &pageThread{kickc: make(chan struct{}, 1), done: make(chan struct{}), painted: true}
+// startThread gives z a goroutine of its own; turn is its opener's (nil:
+// it has none).
+func (z *Zero) startThread(turn *sync.Mutex) {
+	if turn == nil {
+		turn = &sync.Mutex{}
+	}
+	th := &pageThread{turn: turn, kickc: make(chan struct{}, 1), done: make(chan struct{}), painted: true}
 	z.th = th
 	z.wake = func() { th.kick(true) }
 	z.hostWorks = true // scripts run in the loop, not in Paint
@@ -222,13 +233,30 @@ func (z *Zero) threadLoop() {
 func (z *Zero) threadTurns() (closed bool) {
 	th := z.th
 	var q []threadPost
+	held := false
+	defer func() {
+		if held {
+			th.turn.Unlock()
+		}
+	}()
 	defer func() {
 		if x := recover(); x != nil {
 			z.crashed(x, q)
 		}
 	}()
-	for range th.kickc {
+	for {
+		if held {
+			th.turn.Unlock()
+			held = false
+		}
+		<-th.kickc
+		th.turn.Lock()
+		held = true
 		th.mu.Lock()
+		if th.closed { // (with the page that opened it, or by it)
+			th.mu.Unlock()
+			return true
+		}
 		if th.move != nil {
 			if wait := moveEvery - time.Since(th.movedAt); wait <= 0 {
 				th.flushMove(z)
@@ -256,6 +284,7 @@ func (z *Zero) threadTurns() (closed bool) {
 		if closed {
 			return true
 		}
+		z.runUnseen()
 		z.work()
 		later := z.later
 		z.later = nil
@@ -317,7 +346,6 @@ func (z *Zero) threadTurns() (closed bool) {
 			th.crashes = 0
 		}
 	}
-	return true
 }
 
 // parseShare is how many times as long as a frame took the page's parser
@@ -487,7 +515,7 @@ func (z *Zero) frameDue() bool {
 	}
 	th.mu.Lock()
 	defer th.mu.Unlock()
-	return th.painted && !th.hidden
+	return th.painted && !th.hidden && th.ts != nil // (nil: a popup not shown yet)
 }
 
 // hiddenDue says whether a page that isn't seen is to be laid out now
@@ -763,6 +791,18 @@ func (z *Zero) threadControls(t *zp.Theme) ([]zp.WebControl, uint64) {
 		return f.ctls, f.ctlGen
 	}
 	return nil, 0
+}
+
+// closeHere closes z from its own page's goroutine, or that of a page it
+// takes turns with: without waiting.
+func (z *Zero) closeHere() {
+	z.doClose()
+	if th := z.th; th != nil {
+		th.mu.Lock()
+		th.closed = true
+		th.mu.Unlock()
+		th.kick(false)
+	}
 }
 
 // closeThread ends the page's goroutine, after it's closed the page.

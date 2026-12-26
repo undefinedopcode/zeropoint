@@ -95,7 +95,7 @@ func (z *Zero) syncFrames(ts *text.System) {
 		}
 		if w != f.w || h != f.h || zoom != f.zoomOr1() {
 			f.w, f.h, f.zoom = w, h, zoom
-			f.child.Resize(w, h, max(1, z.scale)*zoom)
+			f.child.Resize(w, h, z.pixelRatio()*zoom)
 		}
 		z.frameSource(f)
 		if w > 0 && h > 0 {

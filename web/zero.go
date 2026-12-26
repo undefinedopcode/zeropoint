@@ -351,6 +351,9 @@ type ZeroOptions struct {
 	// painting the last picture it recorded (a prototype:
 	// docs/page-thread-design.md).
 	Thread bool
+	// turn is the opener's, for a popup of a page with a thread (see
+	// pageThread).
+	turn *sync.Mutex
 	// Download is asked where to save a file the page downloads (see
 	// Download): a path (a file there is replaced), or "" not to save it.
 	// It's called on a goroutine of the engine's, and may take a moment
@@ -386,7 +389,7 @@ func NewZero(o ZeroOptions) *Zero {
 	z.autoplayPolicy.Store(int32(o.AutoplayPolicy))
 	z.SetTheme(o.Theme)
 	if o.Thread {
-		z.startThread()
+		z.startThread(o.turn)
 	}
 	return z
 }
@@ -868,17 +871,22 @@ func (z *Zero) env(w, h float32, dark bool) css.Env {
 // scanEnv is imageEnv for a page not parsed yet.
 func (z *Zero) scanEnv(w, h float32, dark bool) css.Env {
 	env := z.env(w, h, dark)
-	z.mu.Lock()
-	env.Scale = float64(max(z.scale, 1))
-	z.mu.Unlock()
+	env.Scale = float64(z.pixelRatio())
 	return env
+}
+
+// pixelRatio is the device's pixels per CSS pixel (the window sets it).
+func (z *Zero) pixelRatio() float32 {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	return max(z.scale, 1)
 }
 
 // imageEnv is what d's images choose their sources (srcset) for: its
 // viewport, and the device's pixels per CSS pixel.
 func (z *Zero) imageEnv(d *zeroDoc) css.Env {
 	env := d.styler.Env()
-	env.Scale = float64(max(z.scale, 1))
+	env.Scale = float64(z.pixelRatio())
 	return env
 }
 
@@ -912,12 +920,13 @@ func (z *Zero) Notify(wake func()) {
 		th.mu.Lock()
 		th.uiWake = wake
 		th.mu.Unlock()
+		z.drivenBy.Store(nil) // (as below)
 		return
 	}
 	z.mu.Lock()
 	z.wake = wake
 	z.mu.Unlock()
-	z.drivenBy = nil // a view shows it: no longer its opener's to run
+	z.drivenBy.Store(nil) // a view shows it: no longer its opener's to run
 }
 
 func (z *Zero) Update(s *zp.WebState) {

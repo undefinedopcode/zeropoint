@@ -263,8 +263,9 @@ func (e *scriptEnv) stylesCloned(n, y *dom.Node) {
 
 // stylePolicies are the policies d's styles are under now.
 func (z *Zero) stylePolicies(d *zeroDoc) []*cspPolicy {
-	if z.js != nil && z.js.d == d {
-		return z.js.csp
+	// (jsLive: a page being loaded asks too, on the loader's goroutine)
+	if e := z.jsLive.Load(); e != nil && e.d == d {
+		return e.csp
 	}
 	return d.stylePolicies
 }
