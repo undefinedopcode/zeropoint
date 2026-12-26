@@ -1295,16 +1295,11 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 // write is document.write: while the page's own scripts run, the markup
 // goes in where the parser is, the end of the script's parent (what
 // follows the script isn't parsed yet), and its scripts run, the parser
-// waiting for those it would (a fallback for a library that didn't load);
-// later it's ignored, rather than blanking the page as browsers would.
+// waiting for those it would (a fallback for a library that didn't load).
 func (e *scriptEnv) write(s string) {
 	at := e.running
-	if e.noWrite {
-		e.log("warn", "Failed to execute 'write' on 'Document': It isn't possible to write into a document from an asynchronously-loaded external script unless it is explicitly opened.")
-		return
-	}
-	if !e.parsing || at == nil || at.Parent == nil {
-		e.log("warn", "document.write after the page loaded is ignored")
+	if at == nil || at.Parent == nil {
+		e.log("warn", "document.write while the page is still loading, from no script of its, is ignored")
 		return
 	}
 	f := e.d.dom.ParseFragment(at.Parent, s, nil)
@@ -1610,7 +1605,10 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 	g.Set("focus", vm.ToValue(func() {}))
 	g.Set("blur", vm.ToValue(func() {}))
 	g.Set("close", vm.ToValue(func() {}))
-	g.Set("stop", vm.ToValue(func() { z.Stop() }))
+	g.Set("stop", vm.ToValue(func() {
+		e.aborted = e.aborted || e.parsing
+		z.Stop()
+	}))
 	g.Set("postMessage", vm.ToValue(func() {}))
 	g.SetOperation("structuredClone", 0, func(c js.Call) js.Value {
 		if len(c.Args) == 0 {

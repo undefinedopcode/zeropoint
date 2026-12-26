@@ -465,6 +465,10 @@ func (r *Runtime) MarkBuiltin(name string) { r.rt.MarkBuiltin(name) }
 // IsBuiltin says whether name is a script MarkBuiltin marked.
 func (r *Runtime) IsBuiltin(name string) bool { return r.rt.IsBuiltin(name) }
 
+// IsBuiltinFunction says whether v is a function a script MarkBuiltin
+// marked defines.
+func (r *Runtime) IsBuiltinFunction(v Value) bool { return r.rt.IsBuiltinFunction(v.raw()) }
+
 // HoldJobs says whether a call that throws leaves the promise jobs waiting
 // (for RunJobs, once the exception's been reported, as browsers do) rather
 // than running them before it returns. It returns what it was.

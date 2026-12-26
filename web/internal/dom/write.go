@@ -26,6 +26,7 @@ func (d *Document) NewWriter() *Writer {
 	for k := d.Root.FirstChild; k != nil; k = d.Root.FirstChild {
 		d.Root.RemoveChild(k)
 	}
+	d.Quirks = false // (till its beginning's been written)
 	return &Writer{d: d}
 }
 
@@ -50,6 +51,17 @@ func (w *Writer) parse(all bool) []*Node {
 	if err != nil {
 		return nil
 	}
+	if !all && preamble(text) {
+		// (its <html> isn't made before there's something to go in it)
+		for k := nd.Root.FirstChild; k != nil; {
+			next := k.Next
+			if k.Type == ElementNode {
+				nd.Root.RemoveChild(k)
+			}
+			k = next
+		}
+		nd.Quirks = nd.Quirks && nd.Root.FirstChild != nil && nd.Root.LastChild.Type == DoctypeNode
+	}
 	w.d.Quirks = nd.Quirks
 	live := map[*Node]*Node{nd.Root: w.d.Root}
 	var made []*Node
@@ -60,6 +72,28 @@ func (w *Writer) parse(all bool) []*Node {
 	w.merge(nd.Root, last, live, &made)
 	w.last, w.live = nd, live
 	return made
+}
+
+// preamble says whether text has nothing but what may come before a
+// document's elements: space, comments, a doctype.
+func preamble(text string) bool {
+	for {
+		text = strings.TrimLeft(text, " \t\n\f\r")
+		end := ">"
+		switch {
+		case text == "":
+			return true
+		case strings.HasPrefix(text, "<!--"):
+			text, end = text[4:], "-->"
+		case !strings.HasPrefix(text, "<!"):
+			return false
+		}
+		i := strings.Index(text, end)
+		if i < 0 {
+			return true
+		}
+		text = text[i+len(end):]
+	}
 }
 
 // finished is how much of text is markup that's whole: up to a tag or

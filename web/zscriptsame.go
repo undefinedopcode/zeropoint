@@ -14,9 +14,7 @@ import (
 	"context"
 	"net/url"
 	"strings"
-	"time"
 
-	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
 )
@@ -39,7 +37,15 @@ func (e *scriptEnv) docOwner(d *dom.Document) *scriptEnv {
 		}
 		return nil
 	}
-	return find(e.z.topEngine())
+	if o := find(e.z.topEngine()); o != nil {
+		return o
+	}
+	for _, t := range e.z.groupTops() { // (a popup's, its opener's)
+		if o := find(t); o != nil {
+			return o
+		}
+	}
+	return nil
 }
 
 // historyOwner is the window whose History h is, among the windows of
@@ -350,72 +356,6 @@ func (e *scriptEnv) setupSameOrigin(host *js.Object) {
 	}).Object(), nil, js.Enumerable|js.Configurable)
 }
 
-// ----------------------------------------------- document.open/write --
-
-// docOpen is document.open on d (another window's, or e's own after it
-// loaded): it empties d, and what's written goes in until close.
-func (e *scriptEnv) docOpen(d *dom.Document) {
-	e = e.caller() // (from the calling window's side: its own document is left alone)
-	o := e.docOwner(d)
-	if o == nil {
-		o = e
-	}
-	if d == e.d.dom || d == o.d.dom && (o.parsing || o.z.host == nil) {
-		// Its own document, or one being parsed, or a top page's: left
-		// alone (writes while it's parsed go in after the script).
-		return
-	}
-	if o.writeBufs == nil {
-		o.writeBufs = map[*dom.Document]*dom.Writer{}
-	}
-	o.writeBufs[d] = d.NewWriter() // (emptied)
-	if d == o.d.dom {
-		// (opened, it's rid of who waited for what was there to load)
-		o.opened = true
-		for _, k := range []string{"load", "pageshow"} {
-			delete(o.listeners[windowKey{}], k)
-			delete(o.handlers[windowKey{}], k)
-		}
-	}
-}
-
-// docWrite is document.write: while the page's own scripts run, in after
-// the running script; into a document opened for writing (or another
-// window's, which writing opens), what it says, added to what's there as
-// a parser streams (dom.Writer).
-// The page's own document after it loaded is left alone (browsers would
-// blank it).
-func (e *scriptEnv) docWrite(d *dom.Document, s string) {
-	e = e.caller() // (from the calling window's side: its own document is left alone)
-	o := e.docOwner(d)
-	if o == nil {
-		o = e
-	}
-	if o.writeBufs[d] == nil {
-		if d == e.d.dom {
-			e.write(s)
-			return
-		}
-		e.docOpen(d)
-		if o.writeBufs[d] == nil {
-			if d == o.d.dom {
-				o.write(s) // its own scripts are running as it's parsed
-			}
-			return
-		}
-	}
-	made := o.writeBufs[d].Write(s)
-	if d != o.d.dom {
-		// a document no window shows: its scripts don't run, not even
-		// once moved into one that does (they were "already started")
-		e.parsedInert(o, made)
-	}
-	if d == o.d.dom {
-		o.d.needs.add(dueSheets | dueTree) // its head is new
-		o.z.restyled()
-	}
-}
-
 // parsedInert marks the scripts in nodes a document without a window
 // was given as run, for e and o (the windows that may take them).
 func (e *scriptEnv) parsedInert(o *scriptEnv, made []*dom.Node) {
@@ -428,35 +368,6 @@ func (e *scriptEnv) parsedInert(o *scriptEnv, made []*dom.Node) {
 			}
 			return true
 		})
-	}
-}
-
-// docClose is document.close: what was written is done, and its scripts
-// run (in the document's window).
-func (e *scriptEnv) docClose(d *dom.Document) {
-	o := e.docOwner(d)
-	if o == nil {
-		o = e
-	}
-	if o.writeBufs[d] == nil {
-		return
-	}
-	made := o.writeBufs[d].Close()
-	delete(o.writeBufs, d)
-	if o.d.dom != d {
-		e.parsedInert(o, made)
-	}
-	if o.d.dom == d {
-		o.inserted(d.Root)
-		o.z.restyled()
-		if o.ready == "complete" {
-			// (what was written loads, as a page of its own does)
-			o.ready, o.loadAsked = "interactive", time.Time{}
-			o.post(o.loadWhenFramesLoaded)
-			o.z.mu.Lock()
-			o.z.effects = append(o.z.effects, zp.WebLoaded{URL: "about:blank"})
-			o.z.mu.Unlock()
-		}
 	}
 }
 

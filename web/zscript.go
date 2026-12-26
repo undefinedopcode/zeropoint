@@ -95,7 +95,7 @@ type scriptEnv struct {
 	goingPolicy            *string                       // its referrer policy, once a navigation's begun
 	left, leaving          bool                          // told it's hidden, as it goes; being told beforeunload
 	guests                 []*scriptEnv                  // other windows' runtimes listening at its nodes
-	writeBufs              map[*dom.Document]*dom.Writer // document.write's, for the documents open (other windows')
+	writeBufs              map[*dom.Document]*docWriting // the documents open for document.write
 	vm                     *js.Runtime
 
 	// waiting is >0 while a script waits on the network (a synchronous
@@ -335,6 +335,8 @@ type scriptEnv struct {
 	preBody       map[string]bool      // window handlers set before there was a body
 	scripts       []*scriptSource      // the page's still to run (runScripts)
 	deferred      []*scriptSource      // deferred ones and modules, for when the page is parsed
+	holdScripts   bool                 // inserted leaves scripts be: what puts them in runs them (docWriting)
+	aborted       bool                 // window.stop ended the parsing: document.open does nothing
 	noWrite       bool                 // the script running can't document.write (it isn't the parser's)
 	scriptsComing int                  // scripts put in that are being fetched
 	winErrFn      js.Value             // fires an error event at the window (zscripterr.go)
@@ -1444,7 +1446,7 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 			e.linkSheet(x)
 			return true
 		}
-		if !runnable(x) || e.ran[x] || x.Started || !x.Connected() || e.z.ownScriptsOff {
+		if !runnable(x) || e.holdScripts || e.ran[x] || x.Started || !x.Connected() || e.z.ownScriptsOff {
 			return true
 		}
 		e.ran[x] = true

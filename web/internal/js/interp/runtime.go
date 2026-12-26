@@ -868,6 +868,13 @@ func (rt *Runtime) NewNative(name string, length int, fn Native) *Function {
 	return f
 }
 
+// IsBuiltinFunction says whether v is a function a builtin script
+// (MarkBuiltin) defines.
+func (rt *Runtime) IsBuiltinFunction(v value.Value) bool {
+	f := fnOfValue(v)
+	return f != nil && f.code != nil && f.code.File != nil && rt.builtinFiles[f.code.File.Name()]
+}
+
 // NativizeBuiltins makes the functions the builtin scripts (MarkBuiltin)
 // put on interfaces' prototypes, and as their statics, as a browser's
 // natives are: not constructors, with no prototype property. (Pages
@@ -890,10 +897,7 @@ func (rt *Runtime) NativizeBuiltins() {
 			f.Delete(proto)
 		}
 	}
-	ours := func(v value.Value) bool { // (a builtin script's function)
-		f := fnOfValue(v)
-		return f != nil && f.code != nil && f.code.File != nil && rt.builtinFiles[f.code.File.Name()]
-	}
+	ours := rt.IsBuiltinFunction
 	// members nativizes o's functions; with idl (a web API's interface,
 	// not the language's), its attributes and operations (named by
 	// strings, not symbols, nor "_" private) are enumerable, as WebIDL's
