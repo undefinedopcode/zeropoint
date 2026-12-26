@@ -13,6 +13,7 @@ import (
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"golang.org/x/net/html/atom"
 )
 
 // Origin is where a style sheet comes from.
@@ -231,9 +232,23 @@ type Computed struct {
 	// Before, After and Marker are the generated boxes' styles, nil for
 	// none.
 	Before, After, Marker *Style
-	el                    *dom.Node
-	st                    *Styler
-	lazy                  map[string]*Style
+	// Check is a base-appearance option's ::checkmark, and Icon a
+	// base-appearance select's ::picker-icon.
+	Check, Icon *Style
+	el          *dom.Node
+	st          *Styler
+	lazy        map[string]*Style
+}
+
+// generated are the styles of the boxes c's element generates (nil for
+// those it doesn't).
+func (c *Computed) generated() [5]*Style {
+	return [...]*Style{c.Before, c.After, c.Marker, c.Check, c.Icon}
+}
+
+// With is a Computed of style s with c's generated boxes.
+func (c *Computed) With(s *Style) *Computed {
+	return &Computed{Style: s, Before: c.Before, After: c.After, Marker: c.Marker, Check: c.Check, Icon: c.Icon}
 }
 
 // New is a Styler with the UA style sheet.
@@ -1166,8 +1181,18 @@ func (st *Styler) walk(n *dom.Node, parent *Style, parentEl *Computed, force boo
 	if moved != (refs{}) && !force && old != nil && n.Dirty&dom.StyleDirty == 0 && !st.handed(n, old, parent, moved) {
 		n.Dirty |= dom.StyleDirty
 	}
+	sel := baseOf(n)
 	if force || old == nil || n.Dirty&dom.StyleDirty != 0 {
+		was := dom.State(0)
+		if sel != nil {
+			was = sel.State
+		}
 		c := st.computeElement(n, parent, parentEl)
+		if sel != nil {
+			if st.pickered(n, sel) || (was^sel.State)&dom.BasePicker != 0 {
+				force = true // (what's in it is styled otherwise)
+			}
+		}
 		// Unchanged custom properties keep their map: what inherits it
 		// then sees the same one (and its memo hits).
 		if old == nil {
@@ -1207,6 +1232,9 @@ func (st *Styler) walk(n *dom.Node, parent *Style, parentEl *Computed, force boo
 		old = c
 	}
 	n.Dirty &^= dom.StyleDirty
+	if p := pickerOf(n); p != nil {
+		p.Dirty |= n.Dirty & dom.ChildStyleDirty // (marks go by the tree)
+	}
 	if n.Parent != nil && n.Parent.Type == dom.DocumentNode {
 		// What rem is of below, restyled now or not (a Styler made anew
 		// for a sheet added hasn't styled the root itself).
@@ -1309,7 +1337,10 @@ func (st *Styler) computeElement(n *dom.Node, parent *Style, parentEl *Computed)
 		back()
 	}
 	c = &Computed{Style: s, el: n, st: st}
-	if s.Display.Kind != DisplayNone {
+	if st.based(n, s) {
+		return st.computeElement(n, parent, parentEl)
+	}
+	if s.Display.Kind != DisplayNone && n.Pseudo == nil {
 		c.Before = st.pseudoStyle(n, "before", s)
 		c.After = st.pseudoStyle(n, "after", s)
 		if s.Display.ListItem {
@@ -1319,8 +1350,14 @@ func (st *Styler) computeElement(n *dom.Node, parent *Style, parentEl *Computed)
 				st.fixMarker(c.Marker)
 			}
 		}
+		if n.Is(atom.Select) && n.State&dom.BaseSelect != 0 && !dom.ListBox(n) {
+			c.Icon = st.pseudoStyle(n, "picker-icon", s)
+		}
+		if n.Is(atom.Option) && inBasePicker(n) {
+			c.Check = st.pseudoStyle(n, "checkmark", s)
+		}
 	}
-	for _, p := range [...]*Style{c.Before, c.After, c.Marker} {
+	for _, p := range c.generated() {
 		if p != nil {
 			s.refs = s.refs.with(p.refs)
 		}
@@ -1364,8 +1401,9 @@ func (st *Styler) pseudoStyle(n *dom.Node, name string, el *Style) *Style {
 		return nil
 	}
 	s := st.compute(n, es, el, false)
+	itemized(s, el, name)
 	switch name {
-	case "before", "after":
+	case "before", "after", "checkmark", "picker-icon":
 		if s.Content == nil || s.Display.Kind == DisplayNone {
 			return nil
 		}
@@ -1374,6 +1412,26 @@ func (st *Styler) pseudoStyle(n *dom.Node, name string, el *Style) *Style {
 		st.fixMarker(s)
 	}
 	return s
+}
+
+// itemized blockifies s, pseudo-element name's of an element styled el,
+// where it's a flex or grid container's item.
+func itemized(s, el *Style, name string) {
+	switch name {
+	case "before", "after", "checkmark", "picker-icon":
+		if FlexOrGrid(el) {
+			s.Display = s.Display.blockify()
+		}
+	}
+}
+
+// FlexOrGrid says whether what's styled s is a flex or grid container.
+func FlexOrGrid(s *Style) bool {
+	switch s.Display.Kind {
+	case DisplayFlex, DisplayInlineFlex, DisplayGrid, DisplayInlineGrid:
+		return true
+	}
+	return false
 }
 
 func (st *Styler) fixMarker(s *Style) {

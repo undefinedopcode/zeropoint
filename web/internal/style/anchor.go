@@ -384,9 +384,9 @@ func tryFallbacks(v []css.Token) (string, bool) {
 func init() {
 	strProp("anchor-name", "none", func(s *Style) *string { return &s.AnchorName }, func(v []css.Token) (string, bool) { return identList(v, false) })
 	strProp("anchor-scope", "none", func(s *Style) *string { return &s.AnchorScope }, func(v []css.Token) (string, bool) { return identList(v, true) })
-	strProp("position-anchor", "none", func(s *Style) *string { return &s.PositionAnchor }, func(v []css.Token) (string, bool) {
+	strProp("position-anchor", "normal", func(s *Style) *string { return &s.PositionAnchor }, func(v []css.Token) (string, bool) {
 		v = css.TrimWS(v)
-		if k := kw(v); k == "auto" || k == "none" {
+		if k := kw(v); k == "normal" || k == "auto" || k == "none" {
 			return k, true
 		}
 		if len(v) == 1 && v[0].Kind == css.Ident && strings.HasPrefix(v[0].Value, "--") {
@@ -395,6 +395,19 @@ func init() {
 		return "", false
 	})
 	strProp("position-area", "none", func(s *Style) *string { return &s.PositionArea }, positionArea)
+	computedOf["position-area"] = func(v string) string {
+		// (of the block axis and the inline one, in that order: which
+		// they are goes without saying)
+		ks := strings.Fields(v)
+		if len(ks) != 2 || !strings.Contains(ks[0], "block-") || !strings.Contains(ks[1], "inline-") {
+			return v
+		}
+		ks[0], ks[1] = strings.Replace(ks[0], "block-", "", 1), strings.Replace(ks[1], "inline-", "", 1)
+		if ks[0] == ks[1] {
+			return ks[0]
+		}
+		return ks[0] + " " + ks[1]
+	}
 	// position-try: [position-try-order]? position-try-fallbacks.
 	shorthands["position-try"] = shorthand{fixed("position-try-order", "position-try-fallbacks"), func(v []css.Token, _ string) []longhand {
 		v = css.TrimWS(v)
@@ -440,6 +453,10 @@ func init() {
 		return strings.Join(out, " "), len(out) > 0
 	})
 }
+
+// computedOf are those of strProp's properties whose computed values are
+// written otherwise than they're given.
+var computedOf = map[string]func(string) string{}
 
 // computedStrings are properties kept as strings in a style, for
 // getComputedStyle (the initial value for "").
@@ -543,6 +560,9 @@ func strProp(name, initial string, get func(*Style) *string, parse func([]css.To
 	reg(name, false, initial, func(c *computer, v []css.Token) bool {
 		s, ok := parse(v)
 		if ok {
+			if f := computedOf[name]; f != nil {
+				s = f(s)
+			}
 			*get(c.s) = s
 		}
 		return ok

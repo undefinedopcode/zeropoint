@@ -17,6 +17,9 @@ func Value(s *Style, p string) (string, bool) { return ValueIn(s, p, 0, 0, false
 // Under a zoom, lengths read back unzoomed (as Chrome gives them).
 func ValueIn(s *Style, p string, w, h float32, sized bool) (string, bool) {
 	v, ok := valueIn(s, p, w, h, sized)
+	if p == "row-rule-color" && v == "currentcolor" { // (kept as said)
+		return s.Color.String(), true
+	}
 	if z := s.EffectiveZoom(); z != 1 && ok && !unzoomed[p] {
 		v = unzoom(v, z)
 	}

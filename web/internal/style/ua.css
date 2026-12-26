@@ -147,9 +147,9 @@ input:is([type=button i], [type=submit i], [type=reset i]) { white-space: pre; }
   border-color: light-dark(rgba(118, 118, 118, 0.3), rgba(195, 195, 195, 0.3)); }
 select { box-sizing: border-box; align-items: center; white-space: pre; border: 1px solid light-dark(#767676, #858585);
   border-radius: 0; background-color: buttonface; color: buttontext; cursor: default; }
-select:is([multiple], [size]:not([size="1"]):not([size="0"])) { overflow-x: hidden; overflow-y: scroll;
+select:where([multiple], [size]:not([size="1"]):not([size="0"])) { overflow-x: hidden; overflow-y: scroll;
   vertical-align: text-bottom; align-items: flex-start; background-color: field; color: fieldtext; white-space: nowrap; }
-select:is([multiple], [size]:not([size="1"]):not([size="0"])) option:checked { background-color: #cecece; color: #101010; }
+select:where([multiple], [size]:not([size="1"]):not([size="0"])) option:where(:checked) { background-color: #cecece; color: #101010; }
 option { display: block; padding: 0 2px 1px; min-height: 1.2em; white-space: nowrap; }
 optgroup { font-weight: bolder; }
 textarea { white-space: pre-wrap; overflow-wrap: break-word; resize: auto; font-family: monospace; cursor: text;
@@ -159,6 +159,44 @@ fieldset { margin-inline: 2px; border: 2px groove threedface; padding-block: 0.3
 legend { padding-inline: 2px; }
 label { cursor: default; }
 :is(input, textarea, select, button):disabled { color: light-dark(rgba(16, 16, 16, 0.3), rgba(255, 255, 255, 0.3)); }
+/* A select the page draws (appearance: base-select), and its picker, as
+   Chrome's. :-zp- pseudo-classes are ours: style/picker.go. */
+select > button:first-child { all: unset; display: contents; }
+select:-zp-list-box > button:first-child { display: none; }
+select:-zp-base-select > button:first-child { interactivity: inert; }
+select:-zp-base-select { font: inherit; letter-spacing: inherit; word-spacing: inherit; line-height: inherit;
+  text-shadow: inherit; color: inherit; text-align: initial; white-space: initial; background-color: transparent;
+  border: 1px solid currentColor; user-select: none; overflow: visible;
+  min-inline-size: calc-size(auto, max(size, 24px)); min-block-size: calc-size(auto, max(size, 24px, 1lh)); }
+select:-zp-base-select:not(:-zp-list-box) { display: inline-flex; align-items: initial; gap: 0.5em; border-radius: 0.5em;
+  padding-block: 0.25em; padding-inline: 0.5em; }
+select:-zp-base-select:-zp-list-box { display: inline-block; box-sizing: content-box; overflow: auto; vertical-align: baseline;
+  field-sizing: content; block-size: calc(attr(size type(<integer>), 4) * max(24px, 1lh)); }
+select:-zp-base-select:-zp-list-box[size="0"] { block-size: calc(4 * max(24px, 1lh)); }
+select:-zp-base-select:not(:-zp-list-box):enabled:hover { background-color: color-mix(in oklab, currentColor 10%, transparent); }
+select:-zp-base-select:not(:-zp-list-box):enabled:active { background-color: color-mix(in oklab, currentColor 20%, transparent); }
+select:-zp-base-select:disabled { color: color-mix(in oklab, currentColor 50%, transparent); cursor: not-allowed; }
+select::picker-icon { display: block; content: none; margin-inline-start: auto; }
+select:-zp-base-select::picker-icon { content: counter(fake-counter-name, disclosure-open); }
+select::picker(select) { -webkit-user-modify: read-only !important; box-sizing: border-box; position: fixed; width: fit-content; height: fit-content;
+  max-block-size: stretch; min-inline-size: anchor-size(self-inline); margin: 0; padding: 0; inset: auto; overflow: auto;
+  border: 1px solid; color: CanvasText; background-color: Canvas; position-area: self-end span-self-end;
+  position-try-order: most-block-size;
+  position-try-fallbacks: self-start span-self-end, self-end span-self-start, self-start span-self-start; }
+select:closed::picker(select) { display: none; }
+select:open::picker(select) { display: block; }
+select:-zp-base-picker::picker(select) { min-block-size: 1lh; }
+option::checkmark { content: "\2713" / ""; }
+option:not(:checked)::checkmark { visibility: hidden; }
+option:-zp-in-base-picker { min-inline-size: 24px; min-block-size: max(24px, 1lh); padding-block: 0; padding-inline: 0.5em;
+  display: flex; gap: 0.5em; align-items: center; white-space: nowrap; }
+option:-zp-in-base-picker:checked { background-color: transparent; color: inherit; }
+option:-zp-in-base-picker:enabled:hover { background-color: color-mix(in oklab, currentColor 10%, transparent); }
+option:-zp-in-base-picker:enabled:active { background-color: color-mix(in oklab, currentColor 20%, transparent); }
+option:-zp-in-base-picker:disabled, optgroup:-zp-in-base-picker:disabled { color: color-mix(in oklab, currentColor 50%, transparent); }
+optgroup:-zp-in-base-picker { display: block; }
+optgroup:-zp-in-base-picker option { font-weight: normal; }
+optgroup:-zp-in-base-picker > legend { display: block; min-block-size: 1lh; padding-inline: 0.5em; }
 meter { display: inline-block; width: 80px; height: 16px; vertical-align: -0.2em; }
 progress { display: inline-block; width: 160px; height: 16px; vertical-align: -0.2em; }
 

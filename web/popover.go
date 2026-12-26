@@ -61,6 +61,9 @@ func (e *scriptEnv) topSet(n *dom.Node, on bool, s dom.State) {
 		e.pop.open = append(e.pop.open, n) // (or still there as the other)
 	}
 	n.SetStateReach(s, on, false, false, false, false, true)
+	if on && (s != dom.PopoverOpen || !strings.EqualFold(n.Attr("popover"), "manual")) {
+		e.z.shownOver(n)
+	}
 	// The topmost modal dialog: the rest of the document is inert.
 	d := e.d.dom
 	d.Modal = nil
@@ -88,10 +91,7 @@ func (e *scriptEnv) popShowing(n *dom.Node) bool {
 // syncTop gives layout the top layer: fullscreen elements (on black),
 // then open popovers.
 func (e *scriptEnv) syncTop() {
-	if e.z.page != nil {
-		e.topTo(e.z.page)
-	}
-	e.z.restyled()
+	e.z.topSync()
 }
 
 // topTo puts the document's top layer in page pg.

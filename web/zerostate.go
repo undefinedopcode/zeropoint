@@ -41,20 +41,27 @@ func (z *Zero) setChecked(n *dom.Node, on bool) {
 }
 
 // setChain sets s on n and its ancestors, clearing it from those of old
-// that aren't among them.
+// that aren't among them. (What's in a select's picker is over the page:
+// its chain ends there.)
 func (z *Zero) setChain(old, n *dom.Node, s dom.State) {
 	in := map[*dom.Node]bool{}
-	for x := n; x != nil && x.Type == dom.ElementNode; x = dom.FlatParentElement(x) {
+	for x := n; x != nil && x.Type == dom.ElementNode && !dom.IsPicker(x); x = dom.FlatParentElement(x) {
 		in[x] = true
 	}
 	for x := old; x != nil && x.Type == dom.ElementNode; x = dom.FlatParentElement(x) {
-		if !in[x] {
+		if !in[x] && !dom.IsPicker(x) {
 			z.setState(x, s, false)
 		}
 	}
-	for x := n; x != nil && x.Type == dom.ElementNode; x = dom.FlatParentElement(x) {
+	for x := range in {
 		z.setState(x, s, true)
 	}
+}
+
+// setActive has what the pointer's on pressed (:active).
+func (z *Zero) setActive() {
+	z.setChain(z.activeHit, z.hoverHit, dom.Active)
+	z.activeEl, z.activeHit = z.hoverEl, z.hoverHit
 }
 
 // element is the element a hit node is (or is in), in the flat tree: a
@@ -81,9 +88,13 @@ func (z *Zero) hoverAt(x, y float32, leave bool) {
 		n = element(n)
 	}
 	z.keepHits(false) // (scripts may run now)
-	if n != z.hoverEl {
+	if n != z.hoverHit {
 		old := z.hoverEl
-		z.setChain(z.hoverEl, n, dom.Hover)
+		z.setChain(z.hoverHit, n, dom.Hover)
+		z.hoverHit = n
+		if n != nil && dom.IsPicker(n) {
+			n = n.Pseudo.Of // (whose events they are)
+		}
 		z.hoverEl = n
 		// (restyled where a :hover rule reaches, which says so)
 		z.wakeForWork()
@@ -149,6 +160,8 @@ func focusable(n *dom.Node) (ok bool, index int) {
 		}
 	}
 	switch n.Atom {
+	case atom.Option:
+		return !dom.OptionDisabled(n) && dom.PickerIn(n) != nil, -1
 	case atom.A, atom.Area:
 		return n.HasAttr("href"), 0
 	case atom.Input:
@@ -157,6 +170,9 @@ func focusable(n *dom.Node) (ok bool, index int) {
 		}
 		return !n.HasAttr("disabled"), 0
 	case atom.Select, atom.Textarea, atom.Button:
+		if p := n.Parent; n.Is(atom.Button) && p != nil && p.Is(atom.Select) && dom.SelectButton(p) == n {
+			return false, 0 // (its select's face)
+		}
 		return !n.HasAttr("disabled"), 0
 	case atom.Summary:
 		return true, 0
@@ -169,7 +185,7 @@ func focusable(n *dom.Node) (ok bool, index int) {
 
 // focusIn is the focusable element n is (or is in), or nil.
 func focusIn(n *dom.Node) *dom.Node {
-	for x := element(n); x != nil && x.Type == dom.ElementNode; x = dom.FlatParentElement(x) {
+	for x := element(n); x != nil && x.Type == dom.ElementNode && !dom.IsPicker(x); x = dom.FlatParentElement(x) {
 		if ok, _ := focusable(x); ok {
 			return x
 		}

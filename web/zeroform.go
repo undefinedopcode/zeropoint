@@ -259,6 +259,10 @@ func (z *Zero) shownValue(n *dom.Node) (string, bool) {
 // valueMoved has the page laid out again if n's sized by its value,
 // which changed.
 func (z *Zero) valueMoved(n *dom.Node) {
+	if n.State&dom.BaseSelect != 0 {
+		n.MarkBox() // (its option's text is its content)
+		z.need(dueLayout)
+	}
 	if c := style.Of(n); c != nil && c.SaidValue("field-sizing") == "content" || z.dateSecsMoved(n) {
 		z.need(dueLayout)
 	}
@@ -485,6 +489,9 @@ func (fm *zform) controlModes(pg *layout.Page) {
 		c := style.Of(f.n)
 		if c == nil {
 			continue
+		}
+		if f.n.State&dom.BaseSelect != 0 {
+			continue // (the page draws it)
 		}
 		styled := c.AuthorBox || c.Appearance == "none"
 		switch f.kind {

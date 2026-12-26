@@ -148,7 +148,7 @@ var aliases = map[string]string{
 	"max-inline-size": "max-width", "max-block-size": "max-height",
 	"overflow-inline": "overflow-x", "overflow-block": "overflow-y",
 	"-webkit-text-size-adjust": "", "text-size-adjust": "", "-ms-text-size-adjust": "", "-moz-text-size-adjust": "",
-	"-moz-osx-font-smoothing": "", "text-rendering": "", "-webkit-tap-highlight-color": "",
+	"-moz-osx-font-smoothing": "", "-webkit-tap-highlight-color": "",
 }
 
 // expand turns a declaration into longhands: itself, or a shorthand's

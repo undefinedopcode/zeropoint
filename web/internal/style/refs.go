@@ -74,7 +74,7 @@ func (st *Styler) handed(n *dom.Node, c *Computed, parent *Style, moved refs) bo
 		return false
 	}
 	s.Custom = st.customParent(parent.Custom).inherited()
-	for _, p := range [...]*Style{c.Before, c.After, c.Marker} {
+	for _, p := range c.generated() {
 		if p != nil {
 			p.Custom = st.customParent(s.Custom).inherited()
 		}

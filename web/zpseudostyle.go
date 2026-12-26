@@ -1,6 +1,7 @@
 package web
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
@@ -50,6 +51,9 @@ func parsePseudo(s string) (string, bool) {
 	if c.Pseudo == "highlight" {
 		return "highlight(" + c.PT.Name + ")", true
 	}
+	if c.Pseudo == "picker" {
+		return "picker(select)", true
+	}
 	return c.Pseudo, true
 }
 
@@ -65,7 +69,13 @@ func (cs *computedStyle) pseudoStyle() (*style.Style, *layout.Box) {
 	name, vt := strings.CutPrefix(cs.pseudo, "::")
 	if !vt {
 		s := c.GeneratedStyle(name)
-		if name != "before" && name != "after" || z.page == nil {
+		if !slices.Contains(generatedNames[:], name) && name != "picker(select)" || z.page == nil {
+			return s, nil
+		}
+		if name == "picker(select)" {
+			if p := dom.Picker(cs.n); p != nil {
+				return s, z.page.BoxOf(p)
+			}
 			return s, nil
 		}
 		if b := z.page.BoxOf(cs.n); b != nil {
@@ -101,6 +111,12 @@ func (cs *computedStyle) pseudoStyle() (*style.Style, *layout.Box) {
 }
 
 func (cs *computedStyle) pseudoValue(prop string) string {
+	switch prop {
+	case "width", "height", "inline-size", "block-size", "min-width", "min-height", "margin-left", "margin-right":
+		if slices.Contains(generatedNames[:], cs.pseudo) || cs.pseudo == "picker(select)" {
+			cs.e.rect(cs.n) // (laid out)
+		}
+	}
 	s, b := cs.pseudoStyle()
 	if s == nil {
 		return ""
@@ -125,9 +141,19 @@ func (cs *computedStyle) pseudoValue(prop string) string {
 				v = map[string]float32{"width": cw, "height": ch}[prop]
 			}
 			return px32(max(0, v) / s.EffectiveZoom())
+		case "margin-top", "margin-right", "margin-bottom", "margin-left":
+			// (what auto came to)
+			i := map[string]int{"margin-top": 0, "margin-right": 1, "margin-bottom": 2, "margin-left": 3}[prop]
+			if s.Margin[i].IsAuto() {
+				return px32(b.M[i] / s.EffectiveZoom())
+			}
 		}
 	}
 	v, _ := style.ValueIn(s, prop, w, h, b != nil)
+	if c := style.Of(cs.n); v == "auto" && (prop == "min-width" || prop == "min-height") &&
+		!(b != nil && c != nil && style.FlexOrGrid(c.Style) && s.Position != "absolute" && s.Position != "fixed") {
+		return "0px"
+	}
 	if v == "" {
 		v, _ = style.ShorthandValue(prop, s.LogicalDir(), cs.value)
 	}

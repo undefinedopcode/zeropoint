@@ -1413,7 +1413,7 @@ func (st *Styler) WithCustoms(n *dom.Node, cs *Customs) *Style {
 // Starting is the style n, not shown before, starts its transitions
 // from: its own with the @starting-style rules (nil: there are none).
 func (st *Styler) Starting(n *dom.Node) *Style {
-	if !st.starts || n.Pseudo != nil {
+	if !st.starts || n.Pseudo != nil && !dom.IsPicker(n) {
 		return nil
 	}
 	st.starting = true
@@ -1428,11 +1428,17 @@ func (st *Styler) Starting(n *dom.Node) *Style {
 	return nil
 }
 
-// Pseudos are n's ::before, ::after and ::marker over its style s.
-func (st *Styler) Pseudos(n *dom.Node, c *Computed, s *Style) (before, after, marker *Style) {
+// Pseudos gives c, n's, its generated boxes' styles over its style s (its
+// marker's stays).
+func (st *Styler) Pseudos(n *dom.Node, c *Computed, s *Style) {
 	defer st.seesApart(n)()
-	before, after = st.pseudoStyle(n, "before", s), st.pseudoStyle(n, "after", s)
-	return before, after, c.Marker
+	c.Before, c.After = st.pseudoStyle(n, "before", s), st.pseudoStyle(n, "after", s)
+	if c.Check != nil {
+		c.Check = st.pseudoStyle(n, "checkmark", s)
+	}
+	if c.Icon != nil {
+		c.Icon = st.pseudoStyle(n, "picker-icon", s)
+	}
 }
 
 // over is n's style of es over its parent's.

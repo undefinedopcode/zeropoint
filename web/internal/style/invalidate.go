@@ -102,6 +102,7 @@ var pseudoAttrs = map[string]struct {
 	"in-range":          {validAttrs, true},
 	"out-of-range":      {validAttrs, true},
 	"closed":            {[]string{"open"}, false},
+	"-zp-list-box":      {[]string{"multiple", "size"}, false},
 	"lang":              {[]string{"lang"}, true},
 	"dir":               {[]string{"dir"}, true},
 }
@@ -276,6 +277,11 @@ func (ix *invIndex) compound(cp *css.Compound, r reach) {
 				if pr != 0 {
 					for _, a := range pa.attrs {
 						add(ix.attrs, a, dep{cp: cp, subj: ix.subj, r: pr})
+						if pa.desc && cp.Tag != "" {
+							// (what it's an attribute of needn't be a cp:
+							// an optgroup's, for option:disabled)
+							add(ix.attrs, a, dep{subj: ix.subj, r: rDesc})
+						}
 					}
 				}
 			}

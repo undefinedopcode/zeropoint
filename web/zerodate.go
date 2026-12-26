@@ -11,6 +11,7 @@ import (
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
+	"golang.org/x/net/html/atom"
 )
 
 // Date and time inputs (date, month, week, time, datetime-local), as
@@ -526,6 +527,11 @@ func (z *Zero) openPicker(f *zfield, open bool) {
 
 // showPicker is a script's showPicker() on n.
 func (z *Zero) showPicker(n *dom.Node) {
+	if n.Is(atom.Select) {
+		z.scriptStyled()
+		z.openSelect(n, false)
+		return
+	}
 	f := z.fieldAt(n)
 	switch {
 	case f == nil:

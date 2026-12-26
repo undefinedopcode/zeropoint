@@ -90,6 +90,9 @@ type Box struct {
 	// anchorStyle is an anchor positioned box's style as laid out
 	// (anchor.go).
 	anchorStyle *style.Style
+	// areaIn is how far in from its containing block's sides its
+	// position-area is.
+	areaIn [4]float32
 
 	Kind     Kind
 	Node     *dom.Node // the element or text node; nil for anonymous boxes
@@ -399,12 +402,18 @@ func (b *builder) make(n *dom.Node, c *style.Computed, deco []Deco) []*Box {
 			}
 		}
 	}
+	if c.Check != nil {
+		kids = append(kids, b.generated(n, c.Check, "checkmark", deco)...)
+	}
 	if c.Before != nil {
 		kids = append(kids, b.generated(n, c.Before, "before", deco)...)
 	}
 	kids = append(kids, b.children(n, deco)...)
 	if c.After != nil {
 		kids = append(kids, b.generated(n, c.After, "after", deco)...)
+	}
+	if c.Icon != nil {
+		kids = append(kids, b.generated(n, c.Icon, "picker-icon", deco)...)
 	}
 	box.Children = kids
 	for _, k := range kids {
@@ -425,6 +434,21 @@ func (b *builder) children(n *dom.Node, deco []Deco) []*Box {
 				summary = ch
 				break
 			}
+		}
+	}
+	if p := dom.Picker(n); p != nil && ps != nil {
+		// A select the page draws, with no button of the page's: its
+		// option's text.
+		if dom.SelectButton(n) == nil {
+			if o := dom.SelectedOption(n); o != nil {
+				out = append(out, &Box{Kind: Text, Anonymous: true, Style: ps.Style, Text: optionLabel(o), Deco: deco})
+			}
+		}
+		p.Dirty |= n.Dirty & dom.BoxDirty // (marks go by the tree)
+	}
+	if n.Is(atom.Optgroup) && ps != nil && n.HasAttr("label") {
+		if l := b.groupLabel(n, ps.Style, deco); l != nil {
+			out = append(out, l)
 		}
 	}
 	// By the flat tree: a shadow host's shadow tree, slots' assignees.
@@ -477,7 +501,40 @@ func (b *builder) children(n *dom.Node, deco []Deco) []*Box {
 	return out
 }
 
-// generated makes a ::before or ::after box.
+// optionLabel is what option o shows as in a drop-down.
+func optionLabel(o *dom.Node) string {
+	if l := o.Attr("label"); l != "" {
+		return l
+	}
+	return strings.Join(strings.Fields(o.TextContent()), " ")
+}
+
+// groupLabel is the box of optgroup n's label, as a <legend>'s in it
+// would be: nil if it has one, or isn't in a select the page draws.
+func (b *builder) groupLabel(n *dom.Node, s *style.Style, deco []Deco) *Box {
+	var sel *dom.Node
+	for p := n.Parent; p != nil && sel == nil; p = p.Parent {
+		if p.Is(atom.Select) {
+			sel = p
+		}
+	}
+	if sel == nil || sel.State&dom.BasePicker == 0 {
+		return nil
+	}
+	for c := n.FirstChild; c != nil; c = c.Next {
+		if c.Is(atom.Legend) {
+			return nil
+		}
+	}
+	ls := style.Anonymous(s, style.DisplayBlock)
+	pad := style.Px(s.Font.Size / 2)
+	ls.Padding[1], ls.Padding[3] = pad, pad
+	l := &Box{Kind: Block, Anonymous: true, Style: ls}
+	l.Children = []*Box{{Kind: Text, Anonymous: true, Style: ls, Text: n.Attr("label"), Deco: deco, Parent: l}}
+	return l
+}
+
+// generated makes a ::before or ::after box (or a ::checkmark's…).
 func (b *builder) generated(n *dom.Node, s *style.Style, pseudo string, deco []Deco) []*Box {
 	b.depth++
 	b.countersFor(nil, s)
@@ -703,15 +760,15 @@ func (b *builder) replaced(n *dom.Node, s *style.Style) *Replaced {
 		}
 		return r
 	case atom.Select:
+		if s.Appearance == "base-select" {
+			return nil // the page draws it
+		}
 		r := &Replaced{Control: "select"}
 		var labels []string
 		seen, longest, sel := map[string]bool{}, 0, ""
 		cur := dom.SelectedOption(n)
 		for _, o := range dom.Options(n) {
-			t := strings.Join(strings.Fields(o.TextContent()), " ")
-			if l := o.Attr("label"); l != "" {
-				t = l
-			}
+			t := optionLabel(o)
 			if o == cur {
 				sel = t
 			}
@@ -820,6 +877,10 @@ func formatCounter(v int, t string) string {
 		return "◦"
 	case "square":
 		return "▪"
+	case "disclosure-open":
+		return "▾"
+	case "disclosure-closed":
+		return "▸"
 	case "decimal-leading-zero":
 		if v >= 0 && v < 10 {
 			return "0" + strconv.Itoa(v)

@@ -40,7 +40,7 @@ type era struct{ _ byte }
 type origin struct {
 	era    *era
 	round  int // the last Lay that made or used it
-	styles [4]*style.Style
+	styles [6]*style.Style
 	deco   []Deco
 	// in is the counters it was made among (hashed), and out what it left
 	// them as, if that's otherwise (left).
@@ -418,8 +418,8 @@ func (b *builder) kept(n *dom.Node, c *style.Computed, deco []Deco) *Box {
 	return o
 }
 
-func stylesOf(c *style.Computed) [4]*style.Style {
-	return [4]*style.Style{c.Style, c.Before, c.After, c.Marker}
+func stylesOf(c *style.Computed) [6]*style.Style {
+	return [...]*style.Style{c.Style, c.Before, c.After, c.Marker, c.Check, c.Icon}
 }
 
 // note keeps what n's made of for the next layout; in is what the

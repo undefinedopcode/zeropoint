@@ -57,7 +57,7 @@ type motion struct {
 	lastID int
 	seq    int // transitions started
 	// gen are the nodes ::before and ::after move by (genmotion.go).
-	gen map[*dom.Node]*[2]*dom.Node
+	gen map[*dom.Node]*[len(generatedNames)]*dom.Node
 	// moved: a script changed an animation since the last step.
 	moved bool
 	// progress are the scroll and view timelines (scrolltimeline.go), by
@@ -80,7 +80,10 @@ type motionEvent struct {
 
 // elMotion is an element's.
 type elMotion struct {
-	base  *style.Style // the cascade's
+	base *style.Style // the cascade's
+	// hid: it's in something that isn't shown, so nothing of its style's
+	// runs till that is; then it starts afresh.
+	hid   bool
 	trans map[string]*transition
 	anims []*anim
 	// inherited: the element moved something its children inherit.
@@ -281,8 +284,16 @@ func (z *Zero) motionStyled(d *zeroDoc) {
 		if em == nil {
 			em = &elMotion{trans: map[string]*transition{}}
 		}
+		if m.hiddenAbove(n) {
+			m.els[n] = em
+			em.base = c.New.Style
+			z.motionHid(m, n, em)
+			continue
+		}
 		oldBase, shown := (*style.Style)(nil), (*style.Style)(nil)
-		if c.Old != nil && c.Old.Display.Kind != style.DisplayNone {
+		if hid := em.hid; hid {
+			em.hid = false // (as if shown for the first time)
+		} else if c.Old != nil && c.Old.Display.Kind != style.DisplayNone {
 			// (a style that wasn't rendered is no style to move from)
 			oldBase, shown = c.Old.Style, c.Old.Style
 			if em.base != nil {
@@ -487,6 +498,42 @@ func (z *Zero) leaves(m *motion, c style.Change) bool {
 	return on
 }
 
+// motionHid stops what n's style has it do, as something it's in isn't
+// shown (what scripts animate goes on, unseen).
+func (z *Zero) motionHid(m *motion, n *dom.Node, em *elMotion) {
+	for _, p := range motionKeys(em.trans) {
+		z.cancelTransition(m, n, em, p)
+	}
+	for _, a := range em.anims {
+		z.cancelAnim(m, n, a)
+	}
+	em.hid, em.anims, em.held, em.last, em.settled, em.live = true, nil, nil, nil, false, false
+	if c := style.Of(n); c != nil && !generated(n) {
+		c.Style = em.base
+	}
+}
+
+// motionShown stops what's in motion in what's no longer shown, and
+// starts what's in what's shown again.
+func (z *Zero) motionShown(d *zeroDoc, m *motion) {
+	back := false
+	for n, em := range m.els {
+		switch hid := m.hiddenAbove(n); {
+		case hid == em.hid:
+		case hid:
+			z.motionHid(m, n, em)
+		default:
+			if c := style.Of(n); c != nil {
+				m.pending = append(m.pending, style.Change{Node: n, New: c})
+				back = true
+			}
+		}
+	}
+	if back {
+		z.motionStyled(d)
+	}
+}
+
 // motionGone ends what runs on n, no longer shown.
 func (z *Zero) motionGone(m *motion, n *dom.Node) {
 	em := m.els[n]
@@ -505,7 +552,7 @@ func (z *Zero) motionGone(m *motion, n *dom.Node) {
 // takenOut says whether n, animated by its style, is in what was taken
 // out of the document (one a script animates may go on).
 func (z *Zero) takenOut(m *motion, n *dom.Node) bool {
-	if n.Pseudo != nil {
+	if n.Pseudo != nil && !dom.IsPicker(n) {
 		if !generated(n) {
 			return false // (a view transition's: in no tree)
 		}
@@ -670,6 +717,7 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 		m.stepped = now
 	}
 	m.viewMoved()
+	z.motionShown(d, m)
 	for n, em := range m.els {
 		c, _ := n.Style.(*style.Computed)
 		if c == nil || n.Parent == nil || generated(n) && n.Parent.Parent == nil || z.takenOut(m, n) {
@@ -689,7 +737,7 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 		if c.Style != nil && (c.Style == em.last && forced && !newer || c.Style == em.held && em.settled) {
 			continue // as stepped, and not restyled since
 		}
-		if hiddenAbove(n) {
+		if em.hid || hiddenAbove(n) {
 			// Inside what isn't shown: nothing to step (as browsers,
 			// which don't run those). Shown again, the layout that
 			// takes it in steps it.
@@ -820,12 +868,11 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 			}
 			continue
 		}
-		ch := style.Change{Node: n, Old: &style.Computed{Style: shown, Before: c.Before, After: c.After, Marker: c.Marker},
-			New: &style.Computed{Style: next, Before: c.Before, After: c.After, Marker: c.Marker}}
+		ch := style.Change{Node: n, Old: c.With(shown), New: c.With(next)}
 		customs := !style.SameCustoms(shown, next)
 		if customs {
-			c.Before, c.After, c.Marker = m.st.Pseudos(n, c, next)
-			ch.New.Before, ch.New.After, ch.New.Marker = c.Before, c.After, c.Marker
+			m.st.Pseudos(n, c, next)
+			ch.New = c.With(next)
 			em.last = nil
 		}
 		if !customs && (running || applied) && em.steppedOver(shown) {
@@ -834,7 +881,7 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 			ch.Props = props
 		}
 		em.last = next
-		if n.Pseudo != nil {
+		if transitional(n) {
 			z.vt.page = nil // (no box of the page's)
 		} else {
 			changes = append(changes, ch)
@@ -855,24 +902,31 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 				}
 			}
 		}
-		if inh && !customs && (c.Before != nil || c.After != nil) && m.gen[n] == nil {
+		if inh && !customs && (c.Before != nil || c.After != nil || c.Check != nil || c.Icon != nil) && m.gen[n] == nil {
 			// (they inherit it too)
 			i := len(changes) - 1
-			c.Before, c.After, c.Marker = m.st.Pseudos(n, c, next)
+			m.st.Pseudos(n, c, next)
 			if i >= 0 && changes[i].Node == n {
 				changes[i].Props = nil
-				changes[i].New.Before, changes[i].New.After = c.Before, c.After
+				changes[i].New = c.With(next)
 			}
 		}
 		if inh || em.inherited {
 			// Children take the step at the next frame.
 			em.inherited = inh
 			marked := false
-			for k := n.FirstChild; k != nil; k = k.Next {
+			mark := func(k *dom.Node) {
 				if k.Type == dom.ElementNode {
 					k.Dirty |= dom.StyleDirty
 					marked = true
 				}
+			}
+			for k := n.FirstChild; k != nil; k = k.Next {
+				mark(k)
+			}
+			if dom.IsPicker(n) {
+				dom.FlatChildren(n, mark)
+				n.Pseudo.Of.Dirty |= dom.ChildStyleDirty
 			}
 			if marked {
 				for p := n; p != nil; p = p.Parent {
@@ -1182,6 +1236,19 @@ func hiddenAbove(n *dom.Node) bool {
 	return false
 }
 
+// hiddenAbove is hiddenAbove, one that goes on being shown while its
+// display transitions being shown.
+func (m *motion) hiddenAbove(n *dom.Node) bool {
+	for p := dom.FlatParentElement(n); p != nil; p = dom.FlatParentElement(p) {
+		if c, ok := p.Style.(*style.Computed); ok && c.Display.Kind == style.DisplayNone {
+			if em := m.els[p]; em == nil || em.hid || em.trans["display"] == nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // steppedOver says whether shown is em's last step, or the base its
 // steps are made over: what's stepped is then all that changes from it.
 func (em *elMotion) steppedOver(shown *style.Style) bool {
@@ -1201,7 +1268,7 @@ func sameProps(a, b *style.Style, props []string) bool {
 // shows says whether n, or what's in it, may be seen: in the page, and
 // the page in what it's a frame of.
 func (z *Zero) shows(n *dom.Node) bool {
-	if n.Pseudo != nil {
+	if n.Pseudo != nil && !dom.IsPicker(n) {
 		if !generated(n) {
 			return true // (a view transition's)
 		}

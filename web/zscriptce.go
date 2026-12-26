@@ -77,6 +77,9 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 	d.Removed = func(n, from *dom.Node) {
 		e.fsRemoved(n)
 		e.popRemoved(n)
+		if s := e.z.pick.sel; s != nil && !e.moving && !s.Connected() {
+			e.z.closeSelect(false)
+		}
 		if n.Is(atom.Link) {
 			e.z.iconLinksChanged(e.d)
 		}
@@ -107,6 +110,12 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 		}
 		if name == "popover" {
 			e.popoverAttrChanged(n, old, had)
+		}
+		if name == "open" && !had && n.Is(atom.Dialog) {
+			e.z.shownOver(n)
+		}
+		if (name == "multiple" || name == "size") && n == e.z.pick.sel {
+			e.z.checkPicker()
 		}
 		if name == "type" && n.Is(atom.Input) {
 			e.inputTypeChanged(n, old, had)

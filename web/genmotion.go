@@ -1,31 +1,44 @@
 package web
 
 import (
+	"slices"
+	"strings"
+
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 )
 
-// Motion of ::before and ::after: each that has any gets a node of its own
+// Motion of ::before and ::after (and ::checkmark and ::picker-icon): each that has any gets a node of its own
 // (a dom.PseudoElement's, which nothing walking the document finds), for
 // its transitions and animations to be kept and stepped by as elements'
 // are. Its steps go into its element's computed style.
 
 // generatedNames are the pseudo-elements that move, in the order their
 // animations are listed.
-var generatedNames = [2]string{"before", "after"}
+var generatedNames = [4]string{"before", "after", "checkmark", "picker-icon"}
 
 // notShown is the style of a pseudo-element that makes no box.
 var notShown = &style.Style{Display: style.Display{Kind: style.DisplayNone}}
 
-// generated says whether n is a ::before's or ::after's node.
+// generated says whether n is a generated box's (a ::before's…) node.
 func generated(n *dom.Node) bool {
-	return n.Pseudo != nil && (n.Pseudo.Name == "before" || n.Pseudo.Name == "after")
+	return n.Pseudo != nil && slices.Contains(generatedNames[:], n.Pseudo.Name)
+}
+
+// transitional says whether n is a view transition's pseudo-element's.
+func transitional(n *dom.Node) bool {
+	return n.Pseudo != nil && strings.HasPrefix(n.Pseudo.Name, "view-transition")
 }
 
 // generatedOf is where c has the style of its pseudo-element name.
 func generatedOf(c *style.Computed, name string) **style.Style {
-	if name == "before" {
+	switch name {
+	case "before":
 		return &c.Before
+	case "checkmark":
+		return &c.Check
+	case "picker-icon":
+		return &c.Icon
 	}
 	return &c.After
 }
@@ -33,16 +46,13 @@ func generatedOf(c *style.Computed, name string) **style.Style {
 // genNode is the node n's pseudo-element name moves by, made if there's
 // none yet.
 func (m *motion) genNode(n *dom.Node, name string) *dom.Node {
-	i := 0
-	if name == "after" {
-		i = 1
-	}
+	i := slices.Index(generatedNames[:], name)
 	if m.gen == nil {
-		m.gen = map[*dom.Node]*[2]*dom.Node{}
+		m.gen = map[*dom.Node]*[len(generatedNames)]*dom.Node{}
 	}
 	g := m.gen[n]
 	if g == nil {
-		g = &[2]*dom.Node{}
+		g = &[len(generatedNames)]*dom.Node{}
 		m.gen[n] = g
 	}
 	if g[i] == nil {
@@ -51,7 +61,7 @@ func (m *motion) genNode(n *dom.Node, name string) *dom.Node {
 	return g[i]
 }
 
-// genStyled is styled for n's ::before and ::after.
+// genStyled is styled for n's generated boxes.
 func (m *motion) genStyled(n *dom.Node, old, c *style.Computed) {
 	have := m.gen[n]
 	for i, name := range generatedNames {
@@ -92,12 +102,9 @@ func genStep(g *dom.Node, shown, next *style.Style) (ch style.Change, ok bool) {
 	if *at == nil {
 		return ch, false
 	}
-	whole := func() *style.Computed {
-		return &style.Computed{Style: c.Style, Before: c.Before, After: c.After, Marker: c.Marker}
-	}
-	ch = style.Change{Node: of, Old: whole()}
+	ch = style.Change{Node: of, Old: c.With(c.Style)}
 	*at = next
 	of.MarkBox()
-	ch.New = whole()
+	ch.New = c.With(c.Style)
 	return ch, true
 }

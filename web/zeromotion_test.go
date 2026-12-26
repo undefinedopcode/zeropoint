@@ -308,7 +308,9 @@ func TestHiddenNotAnimated(t *testing.T) {
 	}
 	z.cur.dom.ByID("w").SetAttr("class", "on")
 	at(z, t0.Add(400*time.Millisecond))
-	near(t, "shown, pulsing", float64(styleOf(z, "p").Opacity), 0.52)
+	near(t, "shown, from its start", float64(styleOf(z, "p").Opacity), 0.2)
+	at(z, t0.Add(500*time.Millisecond))
+	near(t, "pulsing", float64(styleOf(z, "p").Opacity), 0.28)
 	if !z.moving {
 		t.Error("shown, the animation doesn't run")
 	}

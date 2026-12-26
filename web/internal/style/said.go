@@ -253,6 +253,7 @@ func init() {
 		{"-webkit-user-modify", "read-only", true, []string{"read-write", "read-write-plaintext-only"}},
 		{"-webkit-font-smoothing", "auto", true, []string{"none", "antialiased", "subpixel-antialiased"}},
 		{"app-region", "none", false, []string{"drag", "no-drag"}},
+		{"text-rendering", "auto", true, []string{"optimizespeed", "optimizelegibility", "geometricprecision"}},
 		{"text-autospace", "normal", true, []string{"no-autospace", "auto"}},
 	}
 	for _, p := range kwProps {

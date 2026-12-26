@@ -4138,6 +4138,9 @@
       var p = n.parentNode;
       // (a closed details' content, all but its summary, is hidden)
       if (p && p.localName === "details" && p.namespaceURI === "http://www.w3.org/1999/xhtml" && !p.hasAttribute("open") && !(n.localName === "summary" && p.querySelector(":scope > summary") === n)) return false;
+      // (a drop-down's options are in its picker)
+      if (p && p.localName === "select" && p.namespaceURI === "http://www.w3.org/1999/xhtml" && p.type === "select-one" && !(p.size > 1) &&
+        !(n.localName === "button" && p.firstElementChild === n) && getComputedStyle(p, "::picker(select)").display === "none") return false;
       n = p && p.nodeType === 11 && p.host ? p.host : n.assignedSlot || p;
     }
     if (vis && cs.visibility !== "visible") return false;

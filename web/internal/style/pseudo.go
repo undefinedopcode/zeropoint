@@ -6,6 +6,7 @@ import (
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"golang.org/x/net/html/atom"
 )
 
 // Pseudo-elements with nodes of their own (dom.PseudoElement): a view
@@ -68,6 +69,23 @@ func (c *Computed) GeneratedStyle(name string) *Style {
 		if c.Marker != nil {
 			return c.Marker
 		}
+	case "checkmark":
+		if c.Check != nil {
+			return c.Check
+		}
+	case "picker-icon":
+		if c.Icon != nil {
+			return c.Icon
+		}
+	case "picker(select)":
+		if p := pickerOf(c.el); p != nil && Of(p) != nil {
+			return Of(p).Style
+		}
+		if c.el.Is(atom.Select) && dom.ListBox(c.el) {
+			return c.st.compute(c.el, nil, c.Style, false)
+		}
+		p := dom.NewPseudo(c.el, &dom.PseudoElement{Of: c.el, Name: "picker", Arg: "select"})
+		return c.st.compute(p, c.st.matched(p, ""), c.Style, false)
 	}
 	if highlightPseudo(name) {
 		h := c.Highlight(name, nil)
@@ -76,7 +94,9 @@ func (c *Computed) GeneratedStyle(name string) *Style {
 		}
 		return h.Style
 	}
-	return c.st.compute(c.el, c.st.matched(c.el, name), c.Style, false)
+	s := c.st.compute(c.el, c.st.matched(c.el, name), c.Style, false)
+	itemized(s, c.Style, name)
+	return s
 }
 
 // highlightPseudo says name is a highlight's pseudo-element:

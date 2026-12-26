@@ -33,6 +33,8 @@ type Inherited struct {
 	// ImageRendering and SkipInk are image-rendering's and
 	// text-decoration-skip-ink's.
 	ImageRendering, SkipInk string
+	// UserSelect is user-select ("": auto).
+	UserSelect string
 	// TextOrientation is text-orientation (kept as said).
 	TextOrientation string
 	// InterpolateSize is interpolate-size ("": numeric-only).
@@ -204,6 +206,7 @@ type Reset struct {
 	// normal.
 	Content          []ContentItem
 	ContentNone      bool
+	ContentAlt       string // its alternative text, as it's said (after a slash)
 	CounterReset     []Counter
 	CounterIncrement []Counter
 	CounterSet       []Counter
@@ -255,7 +258,6 @@ type Reset struct {
 	// element's color, and follows it without transitioning.
 	currentColors uint32
 
-	UserSelect string
 	Appearance string
 	// AuthorBox says the page styled the element's box itself: a
 	// background, border or appearance of its own (not just on :hover

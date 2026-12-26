@@ -270,6 +270,9 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 			return "none", true
 		}
 		if v, ok := contentText(s.Content); ok {
+			if s.ContentAlt != "" {
+				v += " / " + s.ContentAlt
+			}
 			return v, true
 		}
 		return "normal", true

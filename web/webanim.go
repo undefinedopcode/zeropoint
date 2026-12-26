@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 
@@ -86,7 +87,10 @@ func (z *Zero) animTarget(n *dom.Node, pseudo string) *dom.Node {
 	if n == nil || pseudo == "" {
 		return n
 	}
-	if pseudo == "::before" || pseudo == "::after" {
+	if pseudo == "::picker(select)" {
+		return dom.Picker(n)
+	}
+	if slices.Contains(generatedNames[:], pseudo[2:]) {
 		if z.cur == nil {
 			return nil
 		}

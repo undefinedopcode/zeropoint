@@ -71,7 +71,7 @@ func (z *Zero) cssState(m *motion, c *cssAnim) cssAnimState {
 	f := func(v float64) *float64 { return &v }
 	em := m.els[c.n]
 	cur := style.Of(c.n)
-	shown := em != nil && cur != nil && cur.Display.Kind != style.DisplayNone && c.n.Parent != nil && !hiddenAbove(c.n)
+	shown := em != nil && cur != nil && (cur.Display.Kind != style.DisplayNone || em.base != nil && em.base.Display.Kind != style.DisplayNone) && c.n.Parent != nil && !hiddenAbove(c.n)
 	if a := c.a; a != nil {
 		s.Gone = !shown || !slicesContains(em.anims, a)
 		s.Rev, s.Play, s.Pause = a.rev, a.plays, a.a.Paused
@@ -116,7 +116,13 @@ func (z *Zero) cssAnims(d *zeroDoc) (ns []*dom.Node, infos []cssAnimInfo) {
 		return nil, nil
 	}
 	order := map[*dom.Node]int{}
-	d.dom.Root.WalkShadow(func(n *dom.Node) bool { order[n] = len(order) * 1000; return true })
+	d.dom.Root.WalkShadow(func(n *dom.Node) bool {
+		order[n] = len(order) * 1000
+		if p := dom.Picker(n); p != nil {
+			order[p] = order[n] + 500
+		}
+		return true
+	})
 	k := 0
 	z.vtNodes(func(n *dom.Node) { k++; order[n] = order[n.Pseudo.Of] + k })
 	for of, g := range m.gen {

@@ -253,7 +253,7 @@ func animatedBy(n *dom.Node, frames map[string]bool) bool {
 	if c == nil {
 		return false
 	}
-	for _, s := range []*Style{c.Style, c.Before, c.After, c.Marker} {
+	for _, s := range []*Style{c.Style, c.Before, c.After, c.Marker, c.Check, c.Icon} {
 		if s == nil {
 			continue
 		}

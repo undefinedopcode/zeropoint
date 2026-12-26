@@ -68,8 +68,8 @@ func containingBlock(b *Box) *Box {
 	if b.foreign != nil {
 		return b.foreign
 	}
-	if b.Node != nil && b.Node.State&(dom.Modal|dom.PopoverOpen|dom.Fullscreen) != 0 && !b.Anonymous {
-		return nil // (in the top layer: whatever it's in)
+	if topmost(b) {
+		return nil // (whatever it's in)
 	}
 	fixed := b.Style.Position == "fixed"
 	for a := b.Parent; a != nil; a = a.Parent {
@@ -81,6 +81,11 @@ func containingBlock(b *Box) *Box {
 		}
 	}
 	return nil
+}
+
+// topmost says whether b is the box of something in the top layer.
+func topmost(b *Box) bool {
+	return b.Node != nil && (b.Node.State&(dom.Modal|dom.PopoverOpen|dom.Fullscreen) != 0 || dom.IsPicker(b.Node)) && !b.Anonymous
 }
 
 // viewFixed says whether b is fixed in the viewport (not in an ancestor
@@ -226,10 +231,13 @@ func (l *Layout) positioned(p *Page) {
 // absolute lays out an absolutely positioned box in a containing block
 // (cx, cy, cw, ch), from its static position, and places it.
 func (l *Layout) absolute(b *Box, cx, cy, cw, ch float32) {
-	b.anchorStyle = nil
+	b.anchorStyle, b.areaIn = nil, [4]float32{}
 	if p := b.Parent; p != nil && p.lines != nil && containingBlock(b) == p {
 		// (from its grid area, not the content box)
 		b.sx, b.sy, b.staticSpace = cx, cy, [2]float32{cw, ch}
+	}
+	if topmost(b) {
+		b.sx, b.sy = cx, cy // (as if it were the page's own)
 	}
 	if anchored(b.Style) {
 		l.anchoredAbsolute(b, cx, cy, cw, ch)
@@ -446,6 +454,9 @@ func (pg *Page) UsedInsets(b *Box) ([4]float32, bool) {
 	x0, y0 := b.X-b.M[3], b.Y-b.M[0]
 	x1, y1 := b.X+b.W+b.M[1], b.Y+b.H+b.M[2]
 	in := [4]float32{y0 - cy, cx + cw - x1, cy + ch - y1, x0 - cx}
+	for i := range in {
+		in[i] -= b.areaIn[i]
+	}
 	if b.vstyle != nil {
 		// (as its own style has the sides: swapStyle)
 		for a := b.Parent; a != nil; a = a.Parent {

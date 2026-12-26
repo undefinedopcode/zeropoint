@@ -446,6 +446,16 @@ func parseComplex(ts []Token, relative bool, parent []*Complex) (*Complex, error
 					return nil, errSel
 				}
 			}
+			if pseudo == "picker" {
+				// Of a select, it's all there is; of its states only its
+				// select's say anything.
+				if a := TrimWS(p.pseudoArgs); !p.pseudoFn || len(a) != 1 || !a[0].IsIdent("select") {
+					return nil, errSel
+				}
+				if r := p.ts[p.i:]; len(r) >= 2 && r[0].Kind == Colon && r[1].IsIdent("popover-open") {
+					return nil, errSel
+				}
+			}
 			if p.pseudoFn != takesArgs(pseudo) && knownPseudoElement(pseudo) && !strings.HasPrefix(pseudo, "-") {
 				if p.pseudoFn || pseudo != "cue" && pseudo != "cue-region" {
 					return nil, errSel
@@ -683,6 +693,9 @@ var knownPseudo = map[string]bool{
 	"user-invalid": true, "user-valid": true, "local-link": true, "target-within": true, "blank": true,
 	"-moz-focusring": true, "-webkit-any-link": true, "-moz-any-link": true, "host": true,
 	"active-view-transition": true,
+	// (the user agent's sheet's: a select, or its picker, with
+	// appearance: base-select, and what's in one)
+	"-zp-base-select": true, "-zp-base-picker": true, "-zp-in-base-picker": true, "-zp-list-box": true,
 }
 
 func (p *selParser) pseudoFunc(name string, args []Token) (Simple, error) {
@@ -1490,8 +1503,27 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 		"playing", "paused", "host", "host-context":
 		return false
 	case "open":
+		if e.Is(atom.Select) {
+			return e.State&dom.PickerOpen != 0
+		}
 		return (e.Is(atom.Details) || e.Is(atom.Dialog)) && e.HasAttr("open")
+	case "-zp-base-select":
+		return e.State&dom.BaseSelect != 0
+	case "-zp-base-picker":
+		return e.State&dom.BasePicker != 0
+	case "-zp-in-base-picker":
+		for p := e.Parent; p != nil; p = p.Parent {
+			if p.Is(atom.Select) {
+				return p.State&dom.BasePicker != 0
+			}
+		}
+		return false
+	case "-zp-list-box":
+		return e.Is(atom.Select) && dom.ListBox(e)
 	case "closed":
+		if e.Is(atom.Select) {
+			return e.State&dom.PickerOpen == 0
+		}
 		return (e.Is(atom.Details) || e.Is(atom.Dialog)) && !e.HasAttr("open")
 	case "lang":
 		lang := ""
@@ -1544,6 +1576,9 @@ func checked(e *dom.Node) bool {
 
 // submits says whether e is a submit button.
 func submits(e *dom.Node) bool {
+	if e.Parent != nil && e.Parent.Is(atom.Select) && dom.SelectButton(e.Parent) == e {
+		return false // (its select's face)
+	}
 	switch {
 	case e.Is(atom.Input):
 		return inputType(e) == "submit" || inputType(e) == "image"
@@ -1709,7 +1744,7 @@ func (c *Complex) UsesState() bool {
 		for _, s := range cp.Simple {
 			if s.Kind == SelPseudo {
 				switch s.Name {
-				case "hover", "active", "focus", "focus-visible", "focus-within", "checked", "indeterminate", "target", "has", "fullscreen", "popover-open", "modal", "active-view-transition", "active-view-transition-type":
+				case "hover", "active", "focus", "focus-visible", "focus-within", "checked", "indeterminate", "target", "has", "fullscreen", "popover-open", "modal", "open", "active-view-transition", "active-view-transition-type":
 					return true
 				}
 				for _, a := range s.Args {

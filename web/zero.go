@@ -200,10 +200,14 @@ type Zero struct {
 	hover      string
 	pressed    string
 	hoverEl    *dom.Node // under the pointer (:hover)
+	hoverHit   *dom.Node // hoverEl, or the select's picker that is
+	pick       pickState // the select picker that's open
+	keyDown    bool      // the last key's keydown wasn't cancelled
 	// statusDodge is where the pointer moves the link's status, as it
 	// was last painted (statusDodges).
 	statusDodge [2]float32
 	activeEl    *dom.Node // pressed (:active)
+	activeHit   *dom.Node // activeEl, as hoverHit is hoverEl
 	focusEl     *dom.Node // with the focus
 	// frames are the document's iframes' (zeroframe.go): the one the
 	// pointer's over, the one a button was pressed in, the one with the
@@ -1237,7 +1241,8 @@ func (z *Zero) turnTo(d *zeroDoc, ts *text.System) {
 	z.addFonts(d, ts) // those it had, shown again
 	d.memo.Reset()
 	z.reader = d.readerOf != nil
-	z.hoverEl, z.activeEl, z.focusEl = nil, nil, nil
+	z.hoverEl, z.hoverHit, z.activeEl, z.activeHit, z.focusEl = nil, nil, nil, nil, nil
+	z.pick = pickState{}
 	gen := uint64(0)
 	if z.form != nil {
 		gen = z.form.gen + 1 // the toolkit's controls go
@@ -1301,9 +1306,10 @@ func (z *Zero) laidOut(d *zeroDoc, v laidFor) {
 	d.dom.Root.ClearLayout() // laid out: changes from here on are new
 	if e := z.scriptsOn(); e != nil && e.d == d {
 		e.flow, e.flowOver, e.measure = nil, false, nil
-		e.topTo(z.page) // (fullscreen elements, popovers)
 		e.laidOut()
 	}
+	z.pickerLaid()
+	z.topTo(z.page) // (fullscreen elements, popovers, pickers)
 	if !d.partial {
 		z.startFonts(d, false)
 	}
@@ -1311,10 +1317,11 @@ func (z *Zero) laidOut(d *zeroDoc, v laidFor) {
 	z.settleProgress(d, func() {
 		z.page = z.lay(d, v.ts, v.w, v.h)
 		z.page.Scroll = z.scrolls
-		if e := z.scriptsOn(); e != nil && e.d == d {
-			e.topTo(z.page)
-		}
+		z.topTo(z.page)
 	})
+	if z.scriptsOn() == nil {
+		z.showOption()
+	}
 	if z.barHot.on {
 		z.page.HotBar = z.barHot.node
 	}
@@ -1613,11 +1620,10 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 	case zp.WebPress:
 		z.held |= buttonBit(e.Button)
 		z.pressed = link
+		z.pickerDismiss(z.hoverHit)
+		z.setActive()
 		if !z.mouse(z.hoverEl, "mousedown", e.X, e.Y, e.Button, e.Mods) {
-			// The page took it: no selecting or focusing.
-			z.setChain(z.activeEl, z.hoverEl, dom.Active)
-			z.activeEl = z.hoverEl
-			return
+			return // the page took it: no selecting or focusing
 		}
 		if e.Button == zp.ButtonLeft {
 			if link == "" {
@@ -1626,10 +1632,13 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 			} else {
 				z.setSelection(layout.TextRange{})
 			}
-			z.setChain(z.activeEl, z.hoverEl, dom.Active)
-			z.activeEl = z.hoverEl
-			f := focusIn(z.hoverEl)
-			z.setFocus(f, false)
+			if z.pickerPress(z.hoverHit) {
+				break
+			}
+			f := focusIn(z.hoverHit)
+			if f != nil || dom.PickerIn(z.hoverHit) == nil { // (a picker keeps it)
+				z.setFocus(f, false)
+			}
 			if fl := z.fieldAt(f); fl != nil && z.page.Controls[f] != 0 {
 				z.form.focusReq = fl.id // its control takes the focus
 			}
@@ -1639,11 +1648,14 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 		z.sel.dragging = false
 		pressed := z.activeEl
 		if pressed != nil {
-			z.setChain(z.activeEl, nil, dom.Active)
-			z.activeEl = nil
+			z.setChain(z.activeHit, nil, dom.Active)
+			z.activeEl, z.activeHit = nil, nil
 			z.restyled()
 		}
-		z.mouse(z.hoverEl, "mouseup", e.X, e.Y, e.Button, e.Mods)
+		on := z.hoverHit
+		if up := z.mouse(z.hoverEl, "mouseup", e.X, e.Y, e.Button, e.Mods); up && e.Button == zp.ButtonLeft {
+			z.pickerRelease(on, pressed)
+		}
 		clicked := pressed != nil && pressed == z.hoverEl
 		if pressed != nil && !clicked {
 			z.traceNote("pressed " + describeNode(pressed) + ", released on " + describeNode(z.hoverEl) + ": no click")
@@ -1805,12 +1817,15 @@ func (z *Zero) doKey(e zp.WebKey) bool {
 			return false
 		}
 	} else if !z.keyEvent(e) {
+		if e.Pressed && z.keyDown {
+			z.pickerKey(e) // (only the keypress was cancelled)
+		}
 		return true // the page took it
 	}
 	if !e.Pressed {
 		return false
 	}
-	if z.editKey(e) {
+	if z.pickerKey(e) || z.editKey(e) {
 		return true
 	}
 	if e.Pasting { // (not in an editing host: the page may still take it)
@@ -1998,6 +2013,9 @@ func (z *Zero) newLayout(d *zeroDoc, ts *text.System) *layout.Layout {
 	}
 	l.DateWidth = z.dateWidth
 	l.ImplicitAnchor = func(n *dom.Node) *dom.Node {
+		if dom.IsPicker(n) {
+			return n.Pseudo.Of
+		}
 		if e := z.scriptsOn(); e != nil && e.d == d {
 			return e.implicitAnchor(n)
 		}

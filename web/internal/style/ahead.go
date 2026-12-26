@@ -61,10 +61,16 @@ func (st *Styler) FontsCame(doc *dom.Document) {
 
 // measured says whether any of the element's styles measured a font.
 func (c *Computed) measured() bool {
-	for _, s := range [...]*Style{c.Style, c.Before, c.After, c.Marker} {
+	if c.Style.measured {
+		return true
+	}
+	for _, s := range c.generated() {
 		if s != nil && s.measured {
 			return true
 		}
+	}
+	if p := pickerOf(c.el); p != nil && Of(p) != nil && Of(p).measured() {
+		return true
 	}
 	for _, s := range c.lazy {
 		if s != nil && s.measured {

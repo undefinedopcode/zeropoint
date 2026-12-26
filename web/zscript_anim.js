@@ -1301,6 +1301,7 @@
       if (want(a)) css.push(a);
     });
     live.forEach(function (a) {
+      if (a[$$s].css) sync(a); // (one that's gone, say)
       if (want(a) && css.indexOf(a) < 0) out.push(a);
     });
     return css.concat(out.sort(function (x, y) { return x[$$s].id - y[$$s].id; }));

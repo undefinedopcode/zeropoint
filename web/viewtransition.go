@@ -233,7 +233,7 @@ func (z *Zero) vtActive() bool {
 		}
 	})
 	for _, ev := range m.events {
-		active = active || ev.n.Pseudo != nil
+		active = active || transitional(ev.n)
 	}
 	return active
 }
@@ -459,6 +459,9 @@ func (z *Zero) hitThere(x, y float32) hitHere {
 	}
 	if of := z.vtHit(x, y); of != nil {
 		h.n, h.b = of, z.page.BoxOf(of)
+	}
+	if sel := faceOf(h.n); sel != nil {
+		h.n, h.b = sel, z.page.BoxOf(sel)
 	}
 	if z.hitKeeps {
 		z.hitKept = &h

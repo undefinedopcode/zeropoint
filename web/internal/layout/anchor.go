@@ -96,8 +96,8 @@ func (l *Layout) anchorFor(b *Box, name string) *Box {
 		switch pa := b.Style.PositionAnchor; {
 		case strings.HasPrefix(pa, "--"):
 			name = pa
-		case pa != "auto":
-			return nil // (none: as Chrome has it, the initial value)
+		case pa != "auto" && !(pa == "normal" && b.Style.PositionArea != "" && b.Style.PositionArea != "none"):
+			return nil // (normal, the initial value, is auto with a position-area)
 		default:
 			if l.ImplicitAnchor == nil || b.Node == nil {
 				return nil
@@ -284,6 +284,7 @@ func tryOption(s *style.Style, opt string) (*style.Style, bool) {
 // block (the area, with one).
 func (l *Layout) anchoredTry(b *Box, orig *style.Style, cx, cy, cw, ch float32) (fits bool, imcb [2]float32) {
 	s := *orig
+	b.areaIn = [4]float32{}
 	ox, oy, ow, oh := cx, cy, cw, ch // (the containing block itself)
 	rect := func(name string) (x, y, w, h float32, ok bool) {
 		a := l.anchorFor(b, name)
@@ -361,20 +362,6 @@ func (l *Layout) anchoredTry(b *Box, orig *style.Style, cx, cy, cw, ch float32) 
 		}
 		return r
 	}
-	auto := style.Length{Kind: style.Auto}
-	for i := range 4 {
-		s.Inset[i] = resolve(s.Inset[i], i, i == 1 || i == 3, auto)
-		s.Margin[i] = resolve(s.Margin[i], -1, i == 1 || i == 3, style.Length{})
-	}
-	s.Width = resolve(s.Width, -1, true, auto)
-	s.Height = resolve(s.Height, -1, false, auto)
-	s.MinWidth = resolve(s.MinWidth, -1, true, auto)
-	s.MinHeight = resolve(s.MinHeight, -1, false, auto)
-	s.MaxWidth = resolve(s.MaxWidth, -1, true, style.Length{Kind: style.None})
-	s.MaxHeight = resolve(s.MaxHeight, -1, false, style.Length{Kind: style.None})
-
-	pre := s // (for getComputedStyle: before the area's zeroed insets)
-	defer func() { b.anchorStyle = &pre }()
 	// position-area: the containing block is the region of it the area
 	// names, round the default anchor; the box goes at the side of it
 	// that's toward the anchor (or in the middle).
@@ -390,16 +377,36 @@ func (l *Layout) anchoredTry(b *Box, orig *style.Style, cx, cy, cw, ch float32) 
 			y0, y1, align[1] = areaRange(ky, cy, cy+ch, ay, ay+ah)
 			cx, cw, cy, ch = x0, max(0, x1-x0), y0, max(0, y1-y0)
 			area = true
-			if s.Inset[1].IsAuto() && s.Inset[3].IsAuto() {
-				s.Inset[3] = style.Px(0)
-			} else {
-				align[0] = -1
+			b.areaIn = [4]float32{cy - oy, ox + ow - cx - cw, oy + oh - cy - ch, cx - ox}
+		}
+	}
+	auto := style.Length{Kind: style.Auto}
+	for i := range 4 {
+		s.Inset[i] = resolve(s.Inset[i], i, i == 1 || i == 3, auto)
+		s.Margin[i] = resolve(s.Margin[i], -1, i == 1 || i == 3, style.Length{})
+	}
+	s.Width = resolve(s.Width, -1, true, auto)
+	s.Height = resolve(s.Height, -1, false, auto)
+	s.MinWidth = resolve(s.MinWidth, -1, true, auto)
+	s.MinHeight = resolve(s.MinHeight, -1, false, auto)
+	s.MaxWidth = resolve(s.MaxWidth, -1, true, style.Length{Kind: style.None})
+	s.MaxHeight = resolve(s.MaxHeight, -1, false, style.Length{Kind: style.None})
+
+	pre := s // (for getComputedStyle: before the area's zeroed insets)
+	defer func() { b.anchorStyle = &pre }()
+	if area {
+		for i := range 2 { // (what's auto is 0, or it's the other's)
+			start, end, size := &s.Inset[3-3*i], &s.Inset[1+i], [2]float32{cw, ch}[i]
+			switch {
+			case start.IsAuto() && end.IsAuto():
+				*start = style.Px(0)
+				continue
+			case start.IsAuto():
+				*end = style.Px(min(end.Resolve(size), size))
+			case end.IsAuto():
+				*start = style.Px(min(start.Resolve(size), size))
 			}
-			if s.Inset[0].IsAuto() && s.Inset[2].IsAuto() {
-				s.Inset[0] = style.Px(0)
-			} else {
-				align[1] = -1
-			}
+			align[i] = -1
 		}
 	}
 	if !area {
@@ -474,15 +481,15 @@ func (l *Layout) anchoredTry(b *Box, orig *style.Style, cx, cy, cw, ch float32) 
 	}
 	// Its insets' and margins' percentages, for getComputedStyle: in px.
 	for i := range 4 {
-		base := ow
+		base := cw
 		if i == 0 || i == 2 {
-			base = oh
+			base = ch
 		}
 		if !pre.Inset[i].IsAuto() && pre.Inset[i].HasPct() {
 			pre.Inset[i] = style.Px(pre.Inset[i].Resolve(base))
 		}
 		if !pre.Margin[i].IsAuto() && pre.Margin[i].HasPct() {
-			pre.Margin[i] = style.Px(pre.Margin[i].Resolve(ow))
+			pre.Margin[i] = style.Px(pre.Margin[i].Resolve(cw))
 		}
 	}
 	const slack = 0.5

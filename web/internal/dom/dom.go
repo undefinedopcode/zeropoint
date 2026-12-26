@@ -121,6 +121,8 @@ type Node struct {
 	// (select.go).
 	opt optBits
 	sel *selectInfo
+	// picker is a <select>'s ::picker(select) (picker.go).
+	picker *Node
 	// AutoW is an <img sizes=auto>'s width in the layout, once AutoLaid.
 	AutoW    float32
 	AutoLaid bool
@@ -139,7 +141,7 @@ type Node struct {
 }
 
 // State is an element's interactive state.
-type State uint16
+type State uint32
 
 const (
 	Hover State = 1 << iota
@@ -171,6 +173,13 @@ const (
 	ActiveViewTransition
 	// Indeterminate is a checkbox's indeterminate property.
 	Indeterminate
+	// PickerOpen is a select's whose picker is open (:open).
+	PickerOpen
+	// BaseSelect is a select's with appearance: base-select, and
+	// BasePicker one's whose options are so styled: its picker has it, or
+	// it's a list box and has it itself. Styling sets them.
+	BaseSelect
+	BasePicker
 )
 
 // Document is a document: its tree, and indexes into it.
@@ -737,6 +746,10 @@ func (n *Node) ClearBoxes(f func(*Node)) {
 		}
 		x.Dirty &^= BoxDirty
 		f(x)
+		if p := x.picker; p != nil && p.Dirty&BoxDirty != 0 {
+			p.Dirty &^= BoxDirty
+			f(p)
+		}
 		return true
 	})
 }
@@ -1185,6 +1198,9 @@ func (n *Node) ClearLayout() {
 		}
 		below := x.Dirty&ChildLayoutDirty != 0
 		x.Dirty &^= LayoutDirty | ChildLayoutDirty
+		if x.picker != nil {
+			x.picker.Dirty &^= LayoutDirty | ChildLayoutDirty
+		}
 		return below
 	})
 }

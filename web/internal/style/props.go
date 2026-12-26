@@ -1147,7 +1147,7 @@ func init() {
 
 	// Generated content.
 	reg("content", false, "normal", func(c *computer, v []css.Token) bool { return c.content(v) },
-		func(d, s *Style) { d.Content, d.ContentNone = s.Content, s.ContentNone })
+		func(d, s *Style) { d.Content, d.ContentNone, d.ContentAlt = s.Content, s.ContentNone, s.ContentAlt })
 	counters := func(name string, def int, get func(*Style) *[]Counter) {
 		reg(name, false, "none", func(c *computer, v []css.Token) bool {
 			if kw(v) == "none" {
@@ -1261,7 +1261,14 @@ func init() {
 		return true
 	}, mixBlend)
 	anyKw("isolation", "auto", func(s *Style) *string { return &s.Isolation })
-	anyKw("user-select", "auto", func(s *Style) *string { return &s.UserSelect })
+	reg("user-select", true, "auto", func(c *computer, v []css.Token) bool {
+		switch k := kw(v); k {
+		case "auto", "none", "text", "all":
+			c.s.UserSelect = k
+			return true
+		}
+		return false
+	}, field(func(s *Style) *string { return &s.UserSelect }))
 	anyKw("appearance", "none", func(s *Style) *string { return &s.Appearance })
 	anyKw("resize", "none", func(s *Style) *string { return &s.Resize })
 	anyKw("content-visibility", "visible", func(s *Style) *string { return &s.ContentVisibility })
@@ -1746,6 +1753,7 @@ func (c *computer) position(v []css.Token) (Length, Length, bool) {
 
 // content reads the content property.
 func (c *computer) content(v []css.Token) bool {
+	alt := ""
 	switch kw(v) {
 	case "normal":
 		c.s.Content, c.s.ContentNone = nil, false
@@ -1754,9 +1762,12 @@ func (c *computer) content(v []css.Token) bool {
 		c.s.Content, c.s.ContentNone = nil, true
 		return true
 	}
-	// Alt text after a slash is dropped.
+	// Alt text after a slash is only kept as said.
 	for i, t := range v {
 		if t.Is('/') {
+			if alt = said(css.TrimWS(v[i+1:])); alt == "" {
+				return false
+			}
 			v = v[:i]
 			break
 		}
@@ -1831,7 +1842,7 @@ func (c *computer) content(v []css.Token) bool {
 			return false
 		}
 	}
-	c.s.Content, c.s.ContentNone = items, false
+	c.s.Content, c.s.ContentNone, c.s.ContentAlt = items, false, alt
 	return true
 }
 

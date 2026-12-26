@@ -65,7 +65,7 @@ func Options(sel *Node) []*Node {
 
 // SelectOf is the select that option o is one of, or nil.
 func SelectOf(o *Node) *Node {
-	group := false
+	group := o.Is(atom.Optgroup) // (or that an optgroup's in)
 	for p := o.Parent; p != nil; p = p.Parent {
 		switch {
 		case p.Is(atom.Select):

@@ -879,7 +879,8 @@ func (z *Zero) keyEvent(k zp.WebKey) bool {
 	if !k.Pressed {
 		return e.uiEvent(target, "KeyboardEvent", "keyup", true, true, init)
 	}
-	if !e.uiEvent(target, "KeyboardEvent", "keydown", true, true, init) {
+	z.keyDown = e.uiEvent(target, "KeyboardEvent", "keydown", true, true, init)
+	if !z.keyDown {
 		return false
 	}
 	if k.Text != "" && k.Mods&(zp.ModCtrl|zp.ModAlt|zp.ModSuper) == 0 || k.Key == zp.KeyEnter {

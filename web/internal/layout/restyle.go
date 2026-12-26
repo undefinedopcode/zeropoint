@@ -53,7 +53,8 @@ func (pg *Page) Restyle(changes []style.Change) bool {
 		swap[swapKey{c.Node, c.Old.Style}] = c.New.Style
 		deco = deco || !reflect.DeepEqual(c.Old.TextDecoration, c.New.TextDecoration) ||
 			c.Old.Color != c.New.Color || !reflect.DeepEqual(c.Old.Font, c.New.Font)
-		for _, p := range [][2]*style.Style{{c.Old.Before, c.New.Before}, {c.Old.After, c.New.After}, {c.Old.Marker, c.New.Marker}} {
+		for _, p := range [][2]*style.Style{{c.Old.Before, c.New.Before}, {c.Old.After, c.New.After}, {c.Old.Marker, c.New.Marker},
+			{c.Old.Check, c.New.Check}, {c.Old.Icon, c.New.Icon}} {
 			if (p[0] == nil) != (p[1] == nil) {
 				return false
 			}
@@ -159,7 +160,8 @@ func (pg *Page) Restyle(changes []style.Change) bool {
 				down(b)
 			}
 		}
-		generates := c.Props == nil && (c.Old.Before != nil || c.Old.After != nil || c.Old.Marker != nil)
+		generates := c.Props == nil && (c.Old.Before != nil || c.Old.After != nil || c.Old.Marker != nil ||
+			c.Old.Check != nil || c.Old.Icon != nil)
 		if generates {
 			for _, b := range pg.generatedIn(c.Node) {
 				if c.New.Marker != nil && remark(b, markerStyle(c.New.Style, c.New.Marker)) {

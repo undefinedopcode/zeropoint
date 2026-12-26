@@ -38,6 +38,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/internal/text"
@@ -543,7 +544,59 @@ type testInput struct {
 	mu   sync.Mutex
 	z    *web.Zero
 	jobs []func(z *web.Zero)
+
+	// What action_sequence holds down.
+	mods zp.Mods
+	held bool
+	btn  zp.MouseButton
 }
+
+// act is a step of action_sequence: what is keyDown, keyUp (v the key),
+// or pointerMove, pointerDown or pointerUp (v the button) at x, y.
+func (t *testInput) act(z *web.Zero, what, v string, x, y float32) {
+	switch what {
+	case "keyDown", "keyUp":
+		c, _ := utf8.DecodeRuneInString(v)
+		down := what == "keyDown"
+		if m, ok := webdriverMods[c]; ok {
+			if t.mods &^= m; down {
+				t.mods |= m
+			}
+			return
+		}
+		k, txt := zp.Key(c), string(c)
+		if wk, ok := webdriverKeys[c]; ok {
+			k, txt = wk, ""
+		}
+		if !down || t.mods&(zp.ModCtrl|zp.ModAlt|zp.ModSuper) != 0 {
+			txt = ""
+		}
+		z.Key(zp.WebKey{Key: k, Text: txt, Mods: t.mods, Pressed: down})
+		return
+	case "pointerMove":
+		z.Pointer(zp.WebPointer{Action: zp.WebMove, X: x, Y: y, Mods: t.mods, Held: t.held, Button: t.btn})
+		return
+	}
+	t.btn, t.held = zp.ButtonLeft, what == "pointerDown"
+	switch v {
+	case "1":
+		t.btn = zp.ButtonMiddle
+	case "2":
+		t.btn = zp.ButtonRight
+	}
+	do := zp.WebRelease
+	if t.held {
+		do = zp.WebPress
+	}
+	z.Pointer(zp.WebPointer{Action: do, Button: t.btn, X: x, Y: y, Mods: t.mods})
+	if !t.held {
+		t.btn = zp.ButtonLeft
+	}
+}
+
+// webdriverMods are WebDriver's codes for modifier keys.
+var webdriverMods = map[rune]zp.Mods{'\ue008': zp.ModShift, '\ue009': zp.ModCtrl, '\ue00a': zp.ModAlt, '\ue03d': zp.ModSuper,
+	'\ue050': zp.ModShift, '\ue051': zp.ModCtrl, '\ue052': zp.ModAlt, '\ue053': zp.ModSuper}
 
 func (t *testInput) zero() *web.Zero {
 	t.mu.Lock()
@@ -580,7 +633,7 @@ func (t *testInput) run(z *web.Zero) {
 // webdriverKeys are WebDriver's codes for keys that type nothing.
 var webdriverKeys = map[rune]zp.Key{'\ue003': zp.KeyBackspace, '\ue004': zp.KeyTab, '\ue006': zp.KeyEnter,
 	'\ue007': zp.KeyEnter, '\ue00c': zp.KeyEscape, '\ue012': zp.KeyLeft, '\ue013': zp.KeyUp, '\ue014': zp.KeyRight,
-	'\ue015': zp.KeyDown, '\ue011': zp.KeyHome, '\ue010': zp.KeyEnd, '\ue017': zp.KeyDelete}
+	'\ue015': zp.KeyDown, '\ue011': zp.KeyHome, '\ue010': zp.KeyEnd, '\ue00e': zp.KeyPageUp, '\ue00f': zp.KeyPageDown, '\ue017': zp.KeyDelete}
 
 func (f reportFetcher) Fetch(ctx context.Context, r *web.Request) (*web.Response, error) {
 	script := func(js string) *web.Response {
@@ -607,7 +660,7 @@ func (f reportFetcher) Fetch(ctx context.Context, r *web.Request) (*web.Response
 			status = 400
 		}
 		return &web.Response{URL: r.URL, Status: status, ContentType: "text/plain", Body: io.NopCloser(strings.NewReader(""))}, nil
-	case *driver && (r.URL.Path == "/__zp/click" || r.URL.Path == "/__zp/keys") && f.input != nil:
+	case *driver && (r.URL.Path == "/__zp/click" || r.URL.Path == "/__zp/keys" || r.URL.Path == "/__zp/act") && f.input != nil:
 		// (a press and release at a point in the page's view; or keys
 		// typed, to what has the focus)
 		z := f.input.zero()
@@ -619,6 +672,11 @@ func (f reportFetcher) Fetch(ctx context.Context, r *web.Request) (*web.Response
 		switch {
 		case z == nil:
 			status = 503
+		case r.URL.Path == "/__zp/act":
+			// (one step of action_sequence)
+			if !f.input.do(func(z *web.Zero) { f.input.act(z, q.Get("do"), q.Get("v"), float32(x), float32(y)) }) {
+				status = 503
+			}
 		case r.URL.Path == "/__zp/keys":
 			keys := q.Get("keys")
 			if !f.input.do(func(z *web.Zero) {
@@ -668,6 +726,40 @@ window.test_driver_internal.click = function (element, coords) {
   return fetch("/__zp/click?x=" + x + "&y=" + y).then(function (r) {
     if (!r.ok) throw new Error("unimplemented");
   });
+};
+// action_sequence: each tick's actions in turn, the pointers all a mouse.
+window.test_driver_internal.action_sequence = async function (actions, context) {
+  var ticks = Math.max.apply(null, actions.map(function (a) { return a.actions.length; }).concat(0));
+  var act = async function (q) {
+    var r = await fetch("/__zp/act?" + q);
+    if (!r.ok) throw new Error("unimplemented");
+  };
+  var at = {x: 0, y: 0};
+  for (var i = 0; i < ticks; i++) {
+    for (var src of actions) {
+      var a = src.actions[i];
+      if (!a || a.type === "pause") continue;
+      if (src.type === "key") { await act("do=" + a.type + "&v=" + encodeURIComponent(a.value)); continue; }
+      if (src.type !== "pointer") throw new Error("unimplemented");
+      if (a.type === "pointerMove") {
+        var x = a.x, y = a.y;
+        if (a.origin === "pointer") { x += at.x; y += at.y; }
+        else if (a.origin && typeof a.origin === "object") {
+          var el = a.origin, r = el.getClientRects()[0] || el.getBoundingClientRect(), w = el.ownerDocument.defaultView;
+          var left = Math.max(0, r.left), top = Math.max(0, r.top);
+          x += (left + Math.min(w.innerWidth, r.right)) / 2; y += (top + Math.min(w.innerHeight, r.bottom)) / 2;
+          while (w !== w.parent) {
+            var f = w.frameElement, fr = f.getBoundingClientRect();
+            x += fr.left + f.clientLeft; y += fr.top + f.clientTop;
+            w = w.parent;
+          }
+        }
+        at = {x: x, y: y};
+      } else if (a.type !== "pointerDown" && a.type !== "pointerUp") throw new Error("unimplemented");
+      await act("do=" + a.type + "&v=" + (a.button || 0) + "&x=" + at.x + "&y=" + at.y);
+    }
+    await new Promise(function (r) { requestAnimationFrame(r); });
+  }
 };
 window.test_driver_internal.send_keys = function (element, keys) {
   element.focus();

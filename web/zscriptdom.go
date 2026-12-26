@@ -2011,6 +2011,17 @@ func (cs *computedStyle) value(prop string) string {
 			if cw, ok := cs.cbWidth(); ok {
 				return zpx(l[i].Resolve(cw))
 			}
+		} else if v == "auto" && !cs.typed {
+			// What auto came to, for a box that isn't inline.
+			cs.e.rect(cs.n) // (laid out)
+			if pg := cs.e.layoutOf(cs.n); pg != nil {
+				if b := pg.BoxOf(cs.n); b != nil && b.Kind != layout.Inline && b.Kind != layout.Text {
+					if cw, ok := cs.cbWidth(); ok && i == 1 && b.W > cw && c.Position != "absolute" && c.Position != "fixed" {
+						return zpx(cw - b.W - b.M[3]) // (it overflows)
+					}
+					return zpx(b.M[i])
+				}
+			}
 		}
 		return v
 	case "margin", "padding":

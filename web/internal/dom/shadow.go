@@ -279,6 +279,20 @@ func FlatChildren(n *Node, f func(c *Node)) {
 			}
 			return
 		}
+	} else if n.picker != nil {
+		if b := SelectButton(n); b != nil {
+			f(b)
+		}
+		f(n.picker)
+		return
+	} else if IsPicker(n) {
+		b := SelectButton(n.Pseudo.Of)
+		for c := n.Pseudo.Of.FirstChild; c != nil; c = c.Next {
+			if c != b {
+				f(c)
+			}
+		}
+		return
 	}
 	for c := n.FirstChild; c != nil; c = c.Next {
 		f(c)
@@ -301,6 +315,9 @@ func FlatParent(n *Node) *Node {
 	}
 	if p.host != nil {
 		return p.host
+	}
+	if p.picker != nil && n != SelectButton(p) {
+		return p.picker
 	}
 	if isSlotEl(p) && len(Assigned(p)) > 0 {
 		return nil // fallback content, not shown

@@ -1,6 +1,8 @@
 package style
 
 import (
+	"math"
+	"slices"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
@@ -86,7 +88,7 @@ func (u *units) calcSize(ts []css.Token, o lengthOpts) (Length, bool) {
 		}
 		e = &expr{op: 'v', v: val{kind: kLength}}
 	}
-	text := "calc-size(" + bText + ", " + sizeTerms(calc) + ")"
+	text := "calc-size(" + bText + ", " + sizeTerms(u.computed(calc)) + ")"
 	if b.Kind == Fixed && b.expr == nil && b.Pct == 0 {
 		// size is the length: the calculation's value.
 		if v, ok := e.fold(); ok && v.pct == 0 {
@@ -130,6 +132,23 @@ func (e *expr) withSize(size float32) *expr {
 		c.args[i] = a.withSize(size)
 	}
 	return &c
+}
+
+// computed is a calculation with its lengths in px.
+func (u *units) computed(calc []css.Token) []css.Token {
+	out := slices.Clone(calc)
+	for i, t := range out {
+		if t.Kind != css.Dimension || t.Unit == "px" {
+			continue
+		}
+		if px, ok := u.abs(t.Num, t.Unit); ok {
+			if u.zoom > 0 {
+				px /= u.zoom
+			}
+			out[i].Num, out[i].Unit, out[i].Int = px, "px", px == math.Trunc(px)
+		}
+	}
+	return out
 }
 
 // sizeTerms is a calc-size() calculation, simplified.

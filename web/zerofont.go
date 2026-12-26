@@ -391,7 +391,7 @@ func (z *Zero) startFonts(d *zeroDoc, now bool) {
 			case atom.Input, atom.Textarea, atom.Select, atom.Button:
 				at(c.Style).add(asciiText + n.Attr("value") + n.Attr("placeholder")) // (what's typed in it)
 			}
-			for _, p := range []*style.Style{c.Before, c.After, c.Marker} {
+			for _, p := range []*style.Style{c.Before, c.After, c.Marker, c.Check, c.Icon} {
 				if p == nil {
 					continue
 				}
