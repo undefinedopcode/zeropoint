@@ -224,6 +224,13 @@ func (rt *Runtime) intrinsicIn(def *object.Object, id uint16) *object.Object {
 			if f.Pointer() == uintptr(unsafe.Pointer(def)) {
 				return (*object.Object)(unsafe.Pointer(other.Field(i).Pointer()))
 			}
+		case f.Kind() == reflect.Struct && f.Type() == reflect.TypeFor[temporalProtos]():
+			for j := range f.NumField() {
+				if p := f.Field(j); p.Type() == objType && p.Pointer() == uintptr(unsafe.Pointer(def)) {
+					rt.WithRealm(int(id), func() { rt.temporal() })
+					return (*object.Object)(unsafe.Pointer(other.Field(i).Field(j).Pointer()))
+				}
+			}
 		case f.Kind() == reflect.Array && f.Type().Elem() == objType:
 			for j := range f.Len() {
 				if f.Index(j).Pointer() == uintptr(unsafe.Pointer(def)) {

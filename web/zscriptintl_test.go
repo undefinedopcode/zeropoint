@@ -115,6 +115,7 @@ func TestIntlChrome(t *testing.T) {
 // intlKnown are cases where we differ from Chrome, and why.
 var intlKnown = map[string]string{
 	"nb-NO new Intl.NumberFormat(L).resolvedOptions().locale": "Chrome says nb: ICU's nb-NO is an alias",
+	"zh-CN Temporal.PlainDateTime.from('2024-03-05T14:07:09[u-ca=gregory]').toPlainDate().toPlainMonthDay().toLocaleString(L, {month: 'long', year: 'numeric'})": "its own pattern for Dates with a month is 三月",
 }
 
 func TestLanguagesFromEnv(t *testing.T) {

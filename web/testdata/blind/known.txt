@@ -22,5 +22,3 @@ html.globalAttrs
 html.scriptSupports
 html.unknownElements
 intl.dateTimeFormat.resolved
-js.temporal
-js.temporal.zoned

@@ -97,6 +97,7 @@ func (rt *Runtime) setup() {
 	rt.setupErrors()
 	rt.setupMath()
 	rt.setupJSON()
+	rt.setupTemporal()
 	rt.setupGlobals()
 	rt.shareParsers()
 	rt.setupURI()

@@ -482,9 +482,10 @@ func (o *Object) getOwn(key atom.Atom) (value.Value, bool) {
 		if o.flags&proxied != 0 {
 			return value.FromHeap(unsafe.Pointer(proxyMarker(o, key))), true
 		}
-		p, ok := o.ext.class.GetOwnProperty(o, key)
+		c := o.ext.class // (which a lazy object loses)
+		p, ok := c.GetOwnProperty(o, key)
 		if !ok {
-			return value.Undefined, o.ext.class.OwnsKey != nil && o.ext.class.OwnsKey(o, key)
+			return value.Undefined, c.OwnsKey != nil && c.OwnsKey(o, key)
 		}
 		if p.IsAccessor() {
 			return newAccessor(p.Getter, p.Setter), true
@@ -733,6 +734,9 @@ func (o *Object) SetProto(p *Object) bool {
 
 // PreventExtensions makes o non-extensible.
 func (o *Object) PreventExtensions() {
+	if c := o.Class(); c != nil && c.Fill != nil {
+		c.Fill(o)
+	}
 	if o.shape.nonExt {
 		return
 	}

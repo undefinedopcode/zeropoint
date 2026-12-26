@@ -6,8 +6,6 @@ import (
 	"embed"
 	"encoding/json"
 	"io"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +13,7 @@ import (
 
 	"github.com/go-text/typesetting/segmenter"
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/zones"
 	"golang.org/x/text/collate"
 	"golang.org/x/text/language"
 )
@@ -94,7 +93,7 @@ func (e *scriptEnv) setupIntl() {
 			loc, name = l, n
 		}
 		if zone == "" {
-			if n := zoneNames().names[strings.ToLower(name)]; n != "" {
+			if n := zones.Primary(name); n != "" {
 				name = n
 			}
 		}
@@ -115,6 +114,16 @@ func (e *scriptEnv) setupIntl() {
 		return vm.ToValue(newCollator(loc, sensitivity, numeric, caseFirst, ignorePunct))
 	}))
 	native.Set("zones", vm.ToValue(zonesOf))
+	// temporal is [kind, time, calendar, zone, a duration's fields] of one
+	// of Temporal's objects, or null.
+	native.Set("temporal", vm.ToValue(func(v js.Value) js.Value {
+		t, ok := js.TemporalInfoOf(v)
+		if !ok {
+			return js.Null
+		}
+		return vm.ToValue([]any{t.Kind, t.Ms, t.Calendar, t.Zone, t.Duration})
+	}))
+	native.Set("temporalLocale", vm.ToValue(vm.SetTemporalLocale))
 	native.Set("segment", vm.ToValue(func(s, granularity string) js.Value {
 		return vm.ToValue(segmentUTF16(s, granularity))
 	}))
@@ -234,22 +243,5 @@ func isExtend(r rune) bool {
 	return unicode.In(r, unicode.Mn, unicode.Me) || r == 0x200d || (r >= 0xfe00 && r <= 0xfe0f) || (r >= 0x1f3fb && r <= 0x1f3ff)
 }
 
-var localZoneOnce = sync.OnceValue(func() string {
-	if tz := os.Getenv("TZ"); tz != "" {
-		if _, err := time.LoadLocation(strings.TrimPrefix(tz, ":")); err == nil {
-			return strings.TrimPrefix(tz, ":")
-		}
-	}
-	if s := time.Local.String(); s != "Local" && s != "" {
-		return s
-	}
-	if p, err := filepath.EvalSymlinks("/etc/localtime"); err == nil {
-		if _, after, ok := strings.Cut(p, "zoneinfo/"); ok {
-			return after
-		}
-	}
-	return "UTC"
-})
-
 // localZone is the system's time zone's IANA name.
-func localZone() string { return localZoneOnce() }
+func localZone() string { return zones.Local() }

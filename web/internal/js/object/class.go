@@ -23,4 +23,28 @@ type Class struct {
 	// with a marker accessor naming o (Accessor.Proxy, not a Proxy)
 	// for the runtime to do the set.
 	OwnsKey func(o *Object, key atom.Atom) bool
+
+	// Fill makes the properties of a lazy object (see SetLazy).
+	Fill func(o *Object)
+}
+
+// Lazy reports that o's properties aren't made yet (see SetLazy).
+func (o *Object) Lazy() bool { c := o.Class(); return c != nil && c.Fill != nil }
+
+// SetLazy makes o an ordinary object whose own properties fill makes, the
+// first time anything looks at them.
+func (o *Object) SetLazy(fill func()) {
+	full := func(o *Object) {
+		if o.flags&classed != 0 {
+			o.SetClass(nil)
+			fill()
+		}
+	}
+	o.SetClass(&Class{
+		GetOwnProperty:    func(o *Object, key atom.Atom) (Property, bool) { full(o); return o.GetOwnProperty(key) },
+		DefineOwnProperty: func(o *Object, key atom.Atom, p Property) bool { full(o); return o.DefineOwnProperty(key, p) },
+		Delete:            func(o *Object, key atom.Atom) bool { full(o); return o.Delete(key) },
+		OwnKeys:           func(o *Object) []atom.Atom { full(o); return o.OwnKeys() },
+		Fill:              full,
+	})
 }

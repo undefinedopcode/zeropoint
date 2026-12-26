@@ -1,0 +1,29 @@
+<!doctype html><title>What Chrome makes of dates in each calendar</title><pre id=o></pre><script>
+// calendars.txt is this page's output:
+//   google-chrome-stable --headless=new --dump-dom calendars.html
+const cals = ["buddhist","chinese","coptic","dangi","ethioaa","ethiopic","gregory","hebrew","indian","islamic-civil","islamic-tbla","islamic-umalqura","japanese","persian","roc"];
+let seed = 12345;
+const rnd = n => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 65536) % n; };
+const out = [], epoch = new Temporal.PlainDate(1970, 1, 1);
+const day = i => epoch.add({ days: i % 4 == 0 ? (rnd(20000) - 10000) * 9999 + rnd(9999) : i % 4 == 1 ? rnd(30000) * 40 - 700000 : rnd(27000) + rnd(27000) - 25000 });
+const attempt = f => { try { return f(); } catch (e) { return e.name; } };
+for (const c of cals) {
+  for (let i = 0; i < 90; i++) {
+    const a = day(i), d = a.withCalendar(c);
+    out.push(["f", c, a, d.year, d.month, d.monthCode, d.day, d.era ?? "-", d.eraYear ?? "-", d.dayOfYear, d.daysInMonth, d.daysInYear, d.monthsInYear, d.inLeapYear].map(String).join(" "));
+  }
+  for (let i = 0; i < 160; i++) {
+    const a = day(2 + i % 2 + (i % 5 == 0 ? -1 : 0)), b = i % 3 ? a.add({ days: rnd(1600) - 800 }) : day(2), x = a.withCalendar(c), y = b.withCalendar(c);
+    const dur = { years: rnd(9), months: rnd(30), days: rnd(3) * 7 };
+    const over = i % 2 ? "constrain" : "reject";
+    const add = attempt(() => (i % 4 < 2 ? x.add(dur, { overflow: over }) : x.subtract(dur, { overflow: over })).withCalendar("iso8601"));
+    out.push(["u", c, a, b, x.until(y, { largestUnit: "years" }), x.until(y, { largestUnit: "months" }), x.until(y, { largestUnit: "weeks" }), i % 4 < 2 ? "+" : "-", dur.years, dur.months, dur.days, over, add].map(String).join(" "));
+  }
+  for (let m = 1; m <= 13; m++) for (const l of ["", "L"]) for (const d of [1, 29, 30, 31]) {
+    const code = "M" + String(m).padStart(2, 0) + l;
+    const r = o => attempt(() => Temporal.PlainMonthDay.from({ calendar: c, monthCode: code, day: d }, { overflow: o }).toString().slice(0, 10));
+    out.push(["m", c, code, d, r("constrain"), r("reject")].join(" "));
+  }
+}
+o.textContent = out.join("\n");
+</script>

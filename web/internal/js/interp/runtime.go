@@ -287,6 +287,8 @@ type realmState struct {
 
 	RegExpProto        *object.Object
 	DateProto          *object.Object
+	Temporal           temporalProtos
+	temporalLocale     value.Value // (see SetTemporalLocale)
 	regexpCtor, execFn *Function
 	hasInstanceFn      *Function      // Function.prototype[Symbol.hasInstance]
 	objectCtor         *object.Object // %Object%
@@ -978,7 +980,8 @@ func (rt *Runtime) NativizeBuiltins() {
 		}
 		f := fnOfValue(p.Value)
 		if f == nil {
-			if ns := object.Of(p.Value); ns != nil && !ns.IsProxy() && ns != g {
+			if ns := object.Of(p.Value); ns != nil && !ns.IsProxy() && ns != g && !ns.Lazy() {
+				// (a lazy one, Temporal, has only the engine's own)
 				if n := rt.Atoms.Name(k); n != nil && n.String() != "" && n.String()[0] >= 'A' && n.String()[0] <= 'Z' {
 					// (a namespace, Intl: its interfaces, and its functions)
 					for _, k := range ns.OwnKeys() {

@@ -129,7 +129,13 @@
       return function (p) {
         var v = p.value;
         switch (p.type) {
-          case "weekday": return D.days[o.weekday] && D.days[o.weekday].indexOf(v) >= 0 ? ["E", o.weekday || "long"] : ["c", o.weekday || "long"];
+          case "weekday":
+            var ww = o.weekday || "long";
+            if (D.days[ww].indexOf(v) < 0 && D.daysAlone[ww].indexOf(v) < 0) {
+              // A width other than asked.
+              for (var wk in D.days) if (D.days[wk].indexOf(v) >= 0) return ["E", wk];
+            }
+            return D.days[o.weekday] && D.days[o.weekday].indexOf(v) >= 0 ? ["E", o.weekday || "long"] : ["c", o.weekday || "long"];
           case "era": return ["G", o.era || "short"];
           case "year": return [v.length === 2 && o.year !== "numeric" ? "yy" : "y"];
           case "month":
@@ -230,30 +236,69 @@
     mixD.forEach(function (d) { mixT.forEach(function (t) { [undefined, true, false].forEach(function (c) {
       add(clean(Object.assign({}, d, t, { hour12: c })));
     }); }); });
-    // Ranges within a year (and within a month): what each end shows.
-    D.ranges = {};
-    var R1 = Date.UTC(2001, 1, 3, 4, 5), R2 = Date.UTC(2001, 4, 6, 4, 5), R3 = Date.UTC(2001, 1, 7, 4, 5), R4 = Date.UTC(2002, 4, 6, 4, 5);
-    [{ dateStyle: "full" }, { dateStyle: "long" }, { dateStyle: "medium" }, { dateStyle: "short" },
-      { year: "numeric", month: "long", day: "numeric" }, { year: "numeric", month: "short", day: "numeric" },
-      { year: "numeric", month: "numeric", day: "numeric" }, { month: "short", day: "numeric" }, { month: "long", day: "numeric" },
-      { weekday: "short", month: "short", day: "numeric" }, { year: "numeric", month: "short" }, { year: "numeric", month: "long" }].forEach(function (o) {
-      var f = dtf(o), x = {};
-      [["y", R4], ["M", R2], ["d", R3]].forEach(function (pr) {
-        var ps = f.formatRangeToParts(R1, pr[1]), by = { startRange: [], shared: [], endRange: [] };
-        ps.forEach(function (q) { by[q.source].push(q); });
-        // shared parts before or after the ends: a year after, say.
-        var lead = [], mid = [], tail = [], seen = false, ended = false;
-        ps.forEach(function (q) {
-          if (q.source === "startRange") seen = true;
-          if (q.source === "endRange") ended = true;
-          if (q.source !== "shared") return;
-          (!seen ? lead : ended ? tail : mid).push(q);
-        });
-        var t = tok(o, f);
-        x[pr[0]] = { lead: tmpl(lead, t), start: tmpl(by.startRange, t), sep: mid.map(function (q) { return q.value; }).join(""), end: tmpl(by.endRange, t), tail: tmpl(tail, t) };
+    // Dates and times with a zone (ZonedDateTime's toLocaleString, for one).
+    ["short", "long"].forEach(function (z) {
+      [undefined, true, false].forEach(function (c) {
+        add(clean({ year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric", hour12: c, timeZoneName: z }));
       });
-      D.ranges[key(o)] = x;
     });
+    // Ranges, by the largest field the ends differ in (y, M, d; a, the
+    // half of the day; h, m): what's before both, each end, what's
+    // between and what's after. A section of its own (see below).
+    var R = D.ranges = {}, R1 = Date.UTC(2001, 1, 3, 4, 5);
+    var DAYS = [["y", Date.UTC(2002, 4, 6, 4, 5)], ["M", Date.UTC(2001, 4, 6, 4, 5)], ["d", Date.UTC(2001, 1, 7, 4, 5)]];
+    var CLOCK = [["a", Date.UTC(2001, 1, 3, 17, 8)], ["h", Date.UTC(2001, 1, 3, 6, 8)], ["m", Date.UTC(2001, 1, 3, 4, 8)]];
+    function range(o, ends) {
+      var f = dtf(o), x = {};
+      ends.forEach(function (pr) {
+        var ps = f.formatRangeToParts(R1, pr[1]), start = [], end = [], lead = [], mid = [], tail = [], o2 = o;
+        ps.forEach(function (q) {
+          if (q.type === "timeZoneName" && (o.timeZoneName === "long" || o.timeStyle === "full") && q.value === "UTC") o2 = Object.assign({}, o, { timeZoneName: "short" });
+          if (q.source === "startRange") start.push(q);
+          else if (q.source === "endRange") end.push(q);
+          else (!start.length ? lead : end.length ? tail : mid).push(q);
+        });
+        if (!start.length || !end.length) return;
+        var t = tok(o2, f);
+        x[pr[0]] = [tmpl(lead, t), tmpl(start, t), mid.map(function (q) { return q.value; }).join(""), tmpl(end, t), tmpl(tail, t)];
+      });
+      R[key(o)] = x;
+    }
+    styles.forEach(function (d) { range({ dateStyle: d }, DAYS); });
+    W.forEach(function (w) { Y.forEach(function (y) { M.forEach(function (m) { Dd.forEach(function (d) {
+      if (w || y || m || d) range(clean({ weekday: w, year: y, month: m, day: d }), DAYS);
+    }); }); }); });
+    ["long", "short", "narrow"].forEach(function (w) {
+      range({ era: w, year: "numeric" }, DAYS);
+      range({ era: w, year: "numeric", month: "numeric", day: "numeric" }, DAYS);
+    });
+    ["numeric", "2-digit"].forEach(function (h) { [undefined, "2-digit"].forEach(function (mi) { [undefined, "short", "long"].forEach(function (z) {
+      [undefined, true, false].forEach(function (c) { range(clean({ hour: h, minute: mi, hour12: c, timeZoneName: z }), CLOCK); });
+    }); }); });
+    var ALL = DAYS.concat(CLOCK.slice(0, 2));
+    styles.forEach(function (d) { styles.forEach(function (t) { range({ dateStyle: d, timeStyle: t }, ALL); }); });
+    mixD.forEach(function (d) {
+      range(Object.assign({}, d, { hour: "numeric" }), ALL);
+      range(Object.assign({}, d, { hour: "numeric", minute: "2-digit" }), ALL);
+    });
+    // A day's times: how they follow its date.
+    (function () {
+      var ps = dtf({ year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" }).formatRangeToParts(R1, R1 + 7200e3);
+      var isT = function (q) { return /^(hour|minute|dayPeriod)$/.test(q.type); }, isD = function (q) { return /^(year|month|day)$/.test(q.type); };
+      var t0 = ps.findIndex(isT), d0 = ps.findIndex(isD), first = d0 < t0;
+      var from = 0, to = ps.length;
+      ps.forEach(function (q, i) { if (first ? isD(q) : isT(q)) from = i + 1; });
+      for (var i = from; i < ps.length; i++) if (first ? isT(ps[i]) : isD(ps[i])) { to = i; break; }
+      var lit = ps.slice(from, to).map(function (q) { return q.value; }).join("");
+      // (less what ends the date, or the time, anyway)
+      var own = D.patterns[key(first ? { year: "numeric", month: "numeric", day: "numeric" } : { hour: "numeric", minute: "2-digit" })].t;
+      own = own[own.length - 1];
+      if (typeof own === "string" && lit.indexOf(own) === 0) lit = lit.slice(own.length);
+      R.glue = { dateFirst: first, lit: lit };
+    })();
+    // What's between two times (or dates with times) in full.
+    R.sep = dtf({ year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" }).formatRangeToParts(R1, DAYS[0][1])
+      .filter(function (p) { return p.source === "shared"; }).map(function (p) { return p.value; }).join("");
     // The range separator.
     var rf = dtf({ year: "numeric", month: "numeric", day: "numeric" }).formatRangeToParts(REF, REF + 400 * 864e5);
     D.rangeSep = rf.filter(function (p) { return p.source === "shared"; }).map(function (p) { return p.value; }).join("");
@@ -266,20 +311,26 @@
       });
     });
     D.offsets = offs;
-    // Common zones' names, by offset (standard and summer time).
-    D.zones = {};
-    ZONES.forEach(function (zone) {
-      var x = {};
-      [Date.UTC(2001, 0, 15), Date.UTC(2001, 6, 15)].forEach(function (t) {
-        var off = Math.round((Date.parse(new Date(t).toLocaleString("en-US", { timeZone: zone })) - Date.parse(new Date(t).toLocaleString("en-US", { timeZone: "UTC" }))) / 60000);
-        var nm = {};
-        ["short", "long"].forEach(function (z) {
-          var p = new Intl.DateTimeFormat(loc, { timeZone: zone, timeZoneName: z }).formatToParts(t);
-          nm[z] = p.filter(function (q) { return q.type === "timeZoneName"; })[0].value;
-        });
-        x[off] = nm;
+    // Zones' names, by offset (standard and summer time, now and some time
+    // ago): those that have any but their offset, and the ones named as
+    // others are (zoneAlias).
+    D.zones = {}; D.zoneAlias = {};
+    var byNames = {};
+    ZONES.concat(Intl.supportedValuesOf("timeZone")).forEach(function (zone) {
+      if (D.zones[zone] || D.zoneAlias[zone]) return;
+      var x = {}, named = false;
+      var clock = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "longOffset" });
+      var fs = ["short", "long", "longOffset"].map(function (z) { return new Intl.DateTimeFormat(loc, { timeZone: zone, timeZoneName: z }); });
+      function name(f, t) { return f.formatToParts(t).filter(function (q) { return q.type === "timeZoneName"; })[0].value; }
+      [Date.UTC(2001, 0, 15), Date.UTC(2001, 6, 15), Date.UTC(2024, 0, 15), Date.UTC(2024, 6, 15)].forEach(function (t) {
+        var m = /([+-])(\d\d):(\d\d)$/.exec(name(clock, t)), off = m ? (m[1] === "-" ? -1 : 1) * (m[2] * 60 + +m[3]) : 0;
+        x[off] = { short: name(fs[0], t), long: name(fs[1], t) };
+        if (x[off].long !== name(fs[2], t)) named = true;
       });
-      D.zones[zone] = x;
+      if (!named && ZONES.indexOf(zone) < 0) return;
+      var j = JSON.stringify(x);
+      if (byNames[j] && ZONES.indexOf(zone) < 0) D.zoneAlias[zone] = byNames[j];
+      else { D.zones[zone] = x; byNames[j] = byNames[j] || zone; }
     });
     D.utc = {};
     ["short", "long"].forEach(function (z) {
@@ -464,7 +515,9 @@
 
   var out = {};
   LOCALES.forEach(function (loc) {
-    out[loc] = { info: info(loc), dates: dates(loc), numbers: numbers(loc), relative: relative(loc), lists: lists(loc), names: names(loc) };
+    var d = dates(loc), ranges = d.ranges;
+    delete d.ranges;
+    out[loc] = { info: info(loc), dates: d, ranges: ranges, numbers: numbers(loc), relative: relative(loc), lists: lists(loc), names: names(loc) };
   });
   document.documentElement.setAttribute("data-intl", JSON.stringify(out));
 })();

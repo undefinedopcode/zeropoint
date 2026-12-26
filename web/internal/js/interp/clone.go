@@ -218,6 +218,9 @@ func (c *serializer) ser(v value.Value) (*snode, error) {
 		n := c.keep(o, &snode{kind: sObject})
 		return n, c.props(o, n)
 	}
+	if t, ok := TemporalInfoOf(v); ok {
+		return nil, &CloneError{"[object Temporal." + t.Kind + "]"}
+	}
 	return nil, &CloneError{"#<" + rt.classOf(v) + ">"}
 }
 
