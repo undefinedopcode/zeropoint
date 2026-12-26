@@ -59,23 +59,157 @@
   function def(o, name, v) {
     Object.defineProperty(o, name, { value: v, writable: true, configurable: true, enumerable: false });
   }
-  var ALIASES = { iw: "he", in: "id", ji: "yi", jw: "jv", mo: "ro", tl: "fil" };
-  function canonTag(x) {
-    if (!/^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$/.test(x)) throw new RangeError("Invalid language tag: " + x);
-    var p = x.toLowerCase().split("-"), ext = false;
-    if (ALIASES[p[0]]) p[0] = ALIASES[p[0]];
-    for (var i = 1; i < p.length; i++) {
-      if (p[i].length === 1) ext = true;
-      if (ext) continue;
-      if (p[i].length === 2 && /^[a-z]+$/.test(p[i])) p[i] = p[i].toUpperCase();
-      else if (p[i].length === 4 && /^[a-z]+$/.test(p[i])) p[i] = p[i][0].toUpperCase() + p[i].slice(1);
+  // Tags (UTS 35's locale identifiers). TAGS is what intlgen recorded of
+  // their aliases and likely subtags, read when first needed.
+  var TAGS = null;
+  function tags() {
+    if (!TAGS) {
+      TAGS = JSON.parse(native.tags());
+      var l = TAGS.likely;
+      TAGS.likely = { __proto__: null };
+      Object.keys(l).forEach(function (to) { l[to].split(" ").forEach(function (x) { TAGS.likely[x] = to; }); });
     }
-    return p.join("-");
+    return TAGS;
   }
-  // canon is a list of locales' tags (CanonicalizeLocaleList).
+  function badTag(x) { throw new RangeError("Invalid language tag: " + x); }
+  // USUAL are tags that are canonical as they stand but for case.
+  var USUAL = /^(en|de|fr|es|it|pt|nl|sv|da|nb|fi|pl|cs|tr|ru|uk|ja|zh|ko|ar|he|hi|id|th|vi)(-(Hans|Hant|Latn|Cyrl))?(-(US|GB|AU|CA|IN|DE|AT|CH|FR|BE|ES|MX|AR|CO|IT|BR|PT|NL|SE|DK|NO|FI|PL|CZ|TR|RU|UA|JP|CN|TW|HK|KR|EG|IL|ID|TH|VN|NZ|IE|ZA|SG))?$/;
+  var LANG = /^([a-z]{2,3}|[a-z]{5,8})$/, SCRIPT = /^[a-z]{4}$/, REGION = /^([a-z]{2}|\d{3})$/, VARIANT = /^([a-z0-9]{5,8}|\d[a-z0-9]{3})$/;
+  // read takes a tag apart: {lang, script, region, variants, u: {attrs,
+  // keys}, t: {lang, fields}, more (the other extensions), x}.
+  function read(tag) {
+    var p = tag.toLowerCase().split("-"), i = 0;
+    if (!/^[a-z0-9]+(-[a-z0-9]+)*$/i.test(tag) || p.some(function (q) { return q.length > 8; })) badTag(tag);
+    function names(t) {
+      if (i >= p.length || !LANG.test(p[i])) badTag(tag);
+      t.lang = p[i++]; t.script = t.region = ""; t.variants = [];
+      if (i < p.length && SCRIPT.test(p[i])) t.script = p[i][0].toUpperCase() + p[i++].slice(1);
+      if (i < p.length && REGION.test(p[i])) t.region = p[i++].toUpperCase();
+      while (i < p.length && VARIANT.test(p[i])) {
+        if (t.variants.indexOf(p[i]) >= 0) badTag(tag);
+        t.variants.push(p[i++]);
+      }
+      return t;
+    }
+    function values(re) { var v = []; while (i < p.length && re.test(p[i])) v.push(p[i++]); return v; }
+    var T = names({ u: null, t: null, more: [], x: "" }), seen = "";
+    while (i < p.length) {
+      var c = p[i++], from = i;
+      if (c.length !== 1 || seen.indexOf(c) >= 0) badTag(tag);
+      seen += c;
+      if (c === "x") { T.x = p.slice(i).join("-"); i = p.length; }
+      else if (c === "u") {
+        T.u = { attrs: values(/^.{3,8}$/).filter(function (a, k, l) { return l.indexOf(a) === k; }), keys: { __proto__: null } };
+        while (i < p.length && /^[a-z0-9][a-z]$/.test(p[i])) { var k = p[i++], v = values(/^.{3,8}$/).join("-"); if (!(k in T.u.keys)) T.u.keys[k] = v; }
+      } else if (c === "t") {
+        T.t = { lang: null, fields: { __proto__: null } };
+        if (i < p.length && LANG.test(p[i])) T.t.lang = names({});
+        while (i < p.length && /^[a-z]\d$/.test(p[i])) {
+          var f = p[i++], w = values(/^.{3,8}$/).join("-");
+          if (!w) badTag(tag);
+          if (!(f in T.t.fields)) T.t.fields[f] = w;
+        }
+      } else T.more.push([c].concat(values(/^.{2,8}$/)).join("-"));
+      if (i === from) badTag(tag);
+    }
+    return T;
+  }
+  function namesOf(t) { return [t.lang, t.script, t.region].concat(t.variants).filter(Boolean).join("-"); }
+  function write(T) {
+    var ext = T.more.slice(), k;
+    if (T.u) {
+      k = Object.keys(T.u.keys).sort().map(function (k) { return T.u.keys[k] ? k + "-" + T.u.keys[k] : k; });
+      if (k.length || T.u.attrs.length) ext.push(["u"].concat(T.u.attrs.slice().sort(), k).join("-"));
+    }
+    if (T.t) ext.push(["t"].concat(T.t.lang ? namesOf(T.t.lang).toLowerCase() : [], Object.keys(T.t.fields).sort().map(function (f) { return f + "-" + T.t.fields[f]; })).join("-"));
+    return [namesOf(T)].concat(ext.sort(), T.x ? "x-" + T.x : []).join("-");
+  }
+  // renamed puts what a language, script and so on are called now in t.
+  function renamed(t) {
+    var G = tags();
+    function become(to) {
+      var n = read(to);
+      t.lang = n.lang;
+      t.script = t.script || n.script;
+      t.region = t.region || n.region;
+    }
+    t.variants.sort();
+    t.variants.slice().forEach(function (v) {
+      var to = Object.hasOwn(G.tags, t.lang + "-" + v) && G.tags[t.lang + "-" + v];
+      if (to) { become(to); t.variants.splice(t.variants.indexOf(v), 1); }
+    });
+    if (t.lang === "sgn" && t.region && Object.hasOwn(G.tags, "sgn-" + t.region)) { t.lang = G.tags["sgn-" + t.region]; t.region = ""; }
+    if (Object.hasOwn(G.longer, t.lang) && namesOf(t) !== t.lang) t.lang = G.longer[t.lang];
+    if (Object.hasOwn(G.languages, t.lang)) become(G.languages[t.lang]);
+    if (Object.hasOwn(G.scripts, t.script)) t.script = G.scripts[t.script];
+    if (Object.hasOwn(G.regions, t.region)) {
+      // (of several, the one where the language is at home)
+      var to = G.split[t.region], home = to && likely(t.lang, t.script, "");
+      t.region = home && to.indexOf(home[2]) >= 0 ? home[2] : G.regions[t.region];
+    }
+    t.variants.slice().forEach(function (v) {
+      if (!Object.hasOwn(G.variants, v)) return;
+      var as = G.variants[v], at = t.variants.indexOf(v);
+      if (as.indexOf("u-") === 0) return;
+      if (!as || SCRIPT.test(as.toLowerCase())) { t.variants.splice(at, 1); t.script = t.script || as; return; }
+      t.variants[at] = as;
+      if (v === "heploc" && t.variants.indexOf("hepburn") >= 0) t.variants.splice(t.variants.indexOf("hepburn"), 1);
+    });
+    t.variants = t.variants.filter(function (v, i, l) { return l.indexOf(v) === i; }).sort();
+  }
+  function tidy(T) {
+    var G = tags(), k, v;
+    renamed(T);
+    if ((v = T.variants.indexOf("posix")) >= 0) {
+      T.variants.splice(v, 1);
+      T.u = T.u || { attrs: [], keys: { __proto__: null } };
+      if (!("va" in T.u.keys)) T.u.keys.va = "posix";
+    }
+    if (T.u) for (k in T.u.keys) {
+      v = T.u.keys[k];
+      var as = G.values[k === "rg" ? "sd" : k];
+      if (as && Object.hasOwn(as, v)) v = as[v];
+      T.u.keys[k] = v === "true" ? "" : v;
+    }
+    if (T.t) {
+      if (T.t.lang) renamed(T.t.lang);
+      for (k in T.t.fields) if (G.tvalues[k] && Object.hasOwn(G.tvalues[k], T.t.fields[k])) T.t.fields[k] = G.tvalues[k][T.t.fields[k]];
+    }
+    return T;
+  }
+  var KNOWN = new Map();
+  function canonTag(x) {
+    if (USUAL.test(x)) return x;
+    var c = KNOWN.get(x);
+    if (c === undefined) {
+      if (KNOWN.size > 200) KNOWN.clear();
+      KNOWN.set(x, c = write(tidy(read(x))));
+    }
+    return c;
+  }
+  // likely is a tag's likely language, script and region (AddLikelySubtags),
+  // null if there's no saying.
+  function likely(l, s, r) {
+    var G = tags(), d, a;
+    if (l && l !== "und") {
+      if (!(d = G.likely[l])) return s && r ? [l, s, r] : null;
+      d = d.split("-");
+      if (s && r) return [l, s, r];
+      if (s) return [l, s, Object.hasOwn(G.byScript, l + "-" + s) ? G.byScript[l + "-" + s] : d[1]];
+      if (r) return [l, Object.hasOwn(G.byRegion, l + "-" + r) ? G.byRegion[l + "-" + r] : d[0], r];
+      return [l, d[0], d[1]];
+    }
+    if (s) {
+      a = (Object.hasOwn(G.undScript, s) ? G.undScript[s] : "en-US").split("-");
+      return [r && Object.hasOwn(G.undBoth, s + "-" + r) ? G.undBoth[s + "-" + r] : a[0], s, r || a[1]];
+    }
+    if (!r) return ["en", "Latn", "US"];
+    if (!Object.hasOwn(G.undRegion, r)) return ["en", "Latn", r];
+    return G.undRegion[r] ? G.undRegion[r].split("-").concat(r) : null;
+  }
   function canon(l) {
     if (l === undefined) return [];
-    var out = [], add = function (t) { if (out.indexOf(t) < 0) out.push(t); };
+    var out = [], add = function (t) { if (out.indexOf(t) < 0) out[out.length] = t; };
     if (typeof l === "string") return [canonTag(l)];
     if (locales.has(l)) return [locales.get(l).tag];
     if (l === null) throw new TypeError("Cannot convert undefined or null to object");
@@ -91,10 +225,11 @@
   var locales = new WeakMap(); // (Intl.Locale's state)
   // parse: a tag's language, script, region and -u- keywords.
   function parse(tag) {
-    var p = tag.split("-"), t = { lang: p[0], script: "", region: "", u: {} }, i = 1;
-    if (p[i] && p[i].length === 4) t.script = p[i++];
+    var p = tag.split("-"), t = { lang: p[0], script: "", region: "", u: { __proto__: null } }, i = 1;
+    if (p[i] && /^[a-z]{4}$/i.test(p[i])) t.script = p[i++];
     if (p[i] && (p[i].length === 2 || /^\d{3}$/.test(p[i]))) t.region = p[i++];
-    var u = p.indexOf("u");
+    var u = p.indexOf("u"), x = p.indexOf("x");
+    if (x > 0) { p = p.slice(0, x); if (u > x) u = -1; }
     if (u > 0) {
       for (var k = u + 1; k < p.length && p[k].length > 1; k++) {
         if (p[k].length === 2) { var key = p[k], vals = []; while (p[k + 1] && p[k + 1].length > 2) vals.push(p[++k]); t.u[key] = vals.join("-") || "true"; }
@@ -149,7 +284,7 @@
     var x = Object.create(D), P = x.patterns = { __proto__: null }, R = { __proto__: null };
     var isDate = /dateStyle|weekday|era|year|month|day=/, own = function (from, to) { Object.keys(from).forEach(function (k) { if (!isDate.test(k.replace("dayPeriod", ""))) to[k] = from[k]; }); };
     own(D.patterns, P);
-    for (var k in C.times) P[k] = { t: C.times[k] };
+    Object.keys(C.times).forEach(function (k) { P[k] = { t: C.times[k] }; });
     var p = T[C.p];
     X.K.forEach(function (k, i) { P[k] = { t: T[p[i]] }; });
     x.months = C.months; x.monthsAlone = C.monthsAlone; x.monthsFull = C.monthsFull; x.eras = C.eras; x.leap = C.leap; x.years = C.years;
@@ -210,12 +345,12 @@
     var d, found = null, t;
     for (var i = 0; i < list.length && !found; i++) if ((d = dataLocale(list[i]))) found = parse(list[i]);
     for (i = 0; i < USER.length && !found; i++) {
-      try { if ((d = dataLocale(canonTag(USER[i])))) { found = parse(canonTag(USER[i])); found.u = {}; } } catch (e) {}
+      try { if ((d = dataLocale(canonTag(USER[i])))) { found = parse(canonTag(USER[i])); found.u = { __proto__: null }; } } catch (e) {}
     }
     if (!found) { d = "en-US"; found = parse(d); }
     d = data(d);
     var u = { __proto__: null }, kept = "";
-    for (var k in want || {}) {
+    for (var k in want || Object.create(null)) {
       var ok = KEYWORDS[k], v = found.u[k], w = want[k];
       if (k === "ca") { v = CALENDAR_ALIAS[v] || v; w = CALENDAR_ALIAS[w] || w; }
       if (v !== undefined && ok(v, d)) u[k] = v; else v = undefined;
@@ -1421,52 +1556,74 @@
     owner = "Intl.Locale";
     if (!new.target) throw new TypeError("Constructor Intl.Locale requires 'new'");
     if (typeof tag !== "string" && (typeof tag !== "object" || tag === null)) throw new TypeError("First argument to Intl.Locale constructor can't be empty or missing");
-    var c = canonTag(String(tag)), t = parse(c), pre = c.split(/-[a-z0-9]-/)[0].split("-").slice(1);
-    o = o === undefined ? Object.create(null) : coerce(o);
+    var T;
+    if (locales.has(tag)) T = locales.get(tag).tag;
+    else {
+      T = String(tag);
+      if (T === "") throw new RangeError("First argument to Intl.Locale constructor can't be empty or missing");
+      try { T = canonTag(T); } catch (e) { throw new RangeError("Incorrect locale information provided"); }
+    }
+    T = read(T);
+    o = o === undefined ? { __proto__: null } : coerce(o);
     var get = function (k, re) {
       var v = opt(o, k);
-      if (v === undefined) return undefined;
-      if (!re.test(v)) throw new RangeError("Incorrect locale information provided");
-      return v;
+      if (v !== undefined && !re.test(v)) throw new RangeError("Incorrect locale information provided");
+      return v === undefined ? undefined : v.toLowerCase();
     };
-    var x = {
-      language: get("language", /^([a-z]{2,3}|[a-z]{5,8})$/i) || t.lang,
-      script: get("script", /^[a-z]{4}$/i) || t.script || undefined,
-      region: get("region", /^([a-z]{2}|\d{3})$/i) || t.region || undefined,
-      variants: get("variants", /^([a-z0-9]{5,8}|\d[a-z0-9]{3})(-([a-z0-9]{5,8}|\d[a-z0-9]{3}))*$/i) || pre.filter(function (p) { return /^([a-z0-9]{5,8}|\d[a-z0-9]{3})$/i.test(p); }).join("-") || undefined,
-    };
-    var type = /^[a-z0-9]{3,8}(-[a-z0-9]{3,8})*$/i, fw = opt(o, "firstDayOfWeek", null, t.u.fw);
-    if (/^[0-7]$/.test(fw)) fw = WEEKDAYS[(Number(fw) + 6) % 7];
-    x.u = {
-      ca: get("calendar", type) || t.u.ca, co: get("collation", type) || t.u.co, fw: fw || undefined,
-      hc: opt(o, "hourCycle", ["h11", "h12", "h23", "h24"]) || t.u.hc, kf: opt(o, "caseFirst", ["upper", "lower", "false"]) || t.u.kf,
-      kn: bool(o, "numeric", t.u.kn === "true"), nu: get("numberingSystem", type) || t.u.nu,
-    };
-    x.baseName = canonTag([x.language, x.script, x.region, x.variants].filter(Boolean).join("-"));
-    x.tag = tagOf(x);
-    locales.set(this, x);
+    var v = get("language", /^([a-z]{2,3}|[a-z]{5,8})$/i);
+    if (v !== undefined) T.lang = v;
+    if ((v = get("script", /^[a-z]{4}$/i)) !== undefined) T.script = v[0].toUpperCase() + v.slice(1);
+    if ((v = get("region", /^([a-z]{2}|\d{3})$/i)) !== undefined) T.region = v.toUpperCase();
+    if ((v = get("variants", /^([a-z0-9]{5,8}|\d[a-z0-9]{3})(-([a-z0-9]{5,8}|\d[a-z0-9]{3}))*$/i)) !== undefined) {
+      T.variants = v.split("-");
+      if (new Set(T.variants).size < T.variants.length) throw new RangeError("Incorrect locale information provided");
+    }
+    var type = /^[a-z0-9]{3,8}(-[a-z0-9]{3,8})*$/i, u = { __proto__: null };
+    u.ca = get("calendar", type);
+    u.co = get("collation", type);
+    var fw = opt(o, "firstDayOfWeek");
+    if (fw !== undefined) {
+      if (/^[0-7]$/.test(fw)) fw = WEEKDAYS[(+fw + 6) % 7];
+      if (!type.test(fw)) throw new RangeError("Incorrect locale information provided");
+      u.fw = fw.toLowerCase();
+    }
+    u.hc = opt(o, "hourCycle", ["h11", "h12", "h23", "h24"]);
+    u.kf = opt(o, "caseFirst", ["upper", "lower", "false"]);
+    if ((v = bool(o, "numeric")) !== undefined) u.kn = String(v);
+    u.nu = get("numberingSystem", type);
+    for (var k in u) if (u[k] !== undefined) (T.u || (T.u = { attrs: [], keys: { __proto__: null } })).keys[k] = u[k];
+    keep(this, tidy(T));
+  }
+  // keep makes l the Locale of the canonical tag T.
+  function keep(l, T) {
+    var k = T.u ? T.u.keys : { __proto__: null };
+    var x = { language: T.lang, script: T.script || undefined, region: T.region || undefined, variants: T.variants.join("-") || undefined, baseName: namesOf(T), tag: write(T), u: { __proto__: null } };
+    for (var i in k) x.u[i] = k[i];
+    x.u.kn = "kn" in k && k.kn === "";
+    locales.set(l, x);
+    return l;
   }
   function loc(l, name) { var x = l !== null && typeof l === "object" && locales.get(l); if (!x) throw new TypeError("Method Intl.Locale.prototype" + (name ? "." + name : "") + " called on incompatible receiver " + shown(l)); return x; }
   var LOCALE = {};
   LOCALE.toString = function () { loc(this, "toString"); return loc(this).tag; };
-  function tagOf(x) {
-    var u = [];
-    ["ca", "co", "fw", "hc", "kf", "kn", "nu"].forEach(function (k) { var v = x.u[k]; if (v) u.push(k + (v === true ? "" : "-" + v)); });
-    return x.baseName + (u.length ? "-u-" + u.join("-") : "");
-  }
   function localeData(l) { var d = dataLocale(loc(l).baseName); return d ? data(d) : null; }
-  function relocated(l, base) { return new Locale(base + (/-u-.*/.exec(l.toString()) || [""])[0]); }
-  LOCALE.maximize = function () { loc(this, "maximize");
-    var x = loc(this), d = localeData(this);
-    if (!d) return new Locale(this.toString());
-    var m = parse(d.info.max);
-    return relocated(this, [x.language, x.script || m.script, x.region || m.region, x.variants].filter(Boolean).join("-"));
+  function relocated(l, p) {
+    var T = read(l.tag);
+    T.lang = p[0]; T.script = p[1]; T.region = p[2];
+    return keep(Object.create(Locale.prototype), T);
+  }
+  // (Zzzz and ZZ are an unknown script and region)
+  function known(v) { return v === "Zzzz" || v === "ZZ" ? "" : v || ""; }
+  LOCALE.maximize = function () {
+    var x = loc(this, "maximize");
+    var whole = x.language !== "und" && x.script && x.region;
+    return relocated(x, !whole && likely(x.language, known(x.script), known(x.region)) || [x.language, x.script || "", x.region || ""]);
   };
-  LOCALE.minimize = function () { loc(this, "minimize");
+  LOCALE.minimize = function () {
     // The shortest that maximizes to the same.
-    var x = loc(this.maximize()), want = x.baseName, l = x.language, self = this;
-    var got = [[l], [l, x.region], [l, x.script]].map(function (p) { return p.concat(x.variants).filter(Boolean).join("-"); }).find(function (t) { return loc(new Locale(t).maximize()).baseName === want; });
-    return relocated(this, got || want);
+    var x = loc(this, "minimize"), m = likely(x.language, known(x.script), known(x.region));
+    if (!m) return relocated(x, [x.language, x.script || "", x.region || ""]);
+    return relocated(x, [[m[0], "", ""], [m[0], "", m[2]], [m[0], m[1], ""]].find(function (p) { return String(likely(p[0], p[1], p[2])) === String(m); }) || m);
   };
   [["language"], ["script"], ["region"], ["variants"], ["baseName"], ["calendar", "ca"], ["caseFirst", "kf"], ["collation", "co"], ["firstDayOfWeek", "fw"], ["hourCycle", "hc"], ["numeric", "kn"], ["numberingSystem", "nu"]].forEach(function (p) {
     Object.defineProperty(LOCALE, p[0], { configurable: true, enumerable: true,

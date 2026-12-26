@@ -157,12 +157,38 @@ func TestIntlObjects(t *testing.T) {
 		{`new Intl.NumberFormat("en-u-nu-arab").format(-1234.5)`, "\u061c-\u0661\u066c\u0662\u0663\u0664\u066b\u0665"},
 		{`new Intl.NumberFormat("en", {numberingSystem: "beng"}).format(12)`, "\u09e7\u09e8"},
 		{`new Intl.DateTimeFormat("en-u-hc-h23-ca-bogus", {hour: "numeric"}).resolvedOptions().locale`, "en-u-hc-h23"},
+		{`Object.prototype.type = "ordinal"; var r = new Intl.PluralRules("en").resolvedOptions().type; delete Object.prototype.type; r`, "cardinal"},
 		{`["a.b", "ab"].sort(new Intl.Collator("en", {ignorePunctuation: true}).compare).join() + new Intl.Collator("th").compare("a", "b")`, "a.b,ab-1"},
 		{`Object.prototype.style = "percent"; Object.defineProperty(Object.prototype, "locale", {set() { throw 1 }, configurable: true}); var r = new Intl.NumberFormat("en", {__proto__: null}).format(5) + (5).toLocaleString("en"); delete Object.prototype.style; delete Object.prototype.locale; r`, "55"},
 		{`[1.005, 999.9995, 9999.995, -0, 0.995, 1e15].map(v => v.toLocaleString("en", {maximumFractionDigits: 2})).join(" ")`, "1.01 1,000 10,000 -0 1 1,000,000,000,000,000"},
 	} {
 		if got := eval(t, z, c.src); got != c.want {
 			t.Errorf("%s\n got %q\nwant %q", c.src, got, c.want)
+		}
+	}
+}
+
+// TestIntlTags compares locale tags' canonical forms and likely subtags
+// with Chrome's (testdata/intl/tags.js, tags.txt).
+func TestIntlTags(t *testing.T) {
+	src, err := os.ReadFile("testdata/intl/tags.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile("testdata/intl/tags.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	z := scripted(t, onePage(`<!doctype html><body>`), "https://e.com/")
+	got := strings.Split(eval(t, z, "(() => {"+string(src)+"\nreturn L.join('\\n')})()"), "\n")
+	lines := strings.Split(strings.TrimSpace(string(want)), "\n")
+	if len(got) != len(lines) {
+		t.Fatalf("%d lines, want %d", len(got), len(lines))
+	}
+	for i, w := range lines {
+		// (Chrome has posix, which becomes a keyword, for a variant too)
+		if got[i] != w && !strings.Contains(w, "posix") {
+			t.Errorf("got  %s\nwant %s", got[i], w)
 		}
 	}
 }

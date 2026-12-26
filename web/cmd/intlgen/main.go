@@ -28,6 +28,9 @@ import (
 //go:embed dump.js
 var dumpJS string
 
+//go:embed tags.js
+var tagsJS string
+
 //go:embed cases.js
 var casesJS string
 
@@ -51,6 +54,7 @@ func main() {
 	out := flag.String("o", "web/intldata", "output directory")
 	only := flag.String("locales", "", "comma-separated locales (default: all)")
 	cases := flag.String("cases", "", "instead, write Chrome's results for cases.js to this file")
+	tags := flag.Bool("tags", false, "instead, record locale tags' aliases and likely subtags")
 	flag.Parse()
 	if *profile == "" {
 		log.Fatal("-profile is required")
@@ -74,6 +78,14 @@ func main() {
 	}
 	if err := os.MkdirAll(*out, 0o755); err != nil {
 		log.Fatal(err)
+	}
+	if *tags {
+		b, err := run(chrome, *profile, tagsJS, nil)
+		if err != nil {
+			log.Fatal(err)
+		}
+		write(filepath.Join(*out, "locale", "tags.json.gz"), b)
+		return
 	}
 	if *cases != "" {
 		b, err := run(chrome, *profile, casesJS, CaseLocales)

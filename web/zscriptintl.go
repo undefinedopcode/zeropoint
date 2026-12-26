@@ -28,7 +28,7 @@ var scriptIntl string
 // intlData is each locale's data (web/cmd/intlgen makes it from Chrome's
 // Intl, which is ICU's CLDR data): names, patterns and symbols.
 //
-//go:embed intldata/*.json.gz intldata/calendars/*.json.gz
+//go:embed intldata/*.json.gz intldata/calendars/*.json.gz intldata/locale/tags.json.gz
 var intlData embed.FS
 
 var intlLocales = sync.OnceValue(func() []string {
@@ -123,6 +123,8 @@ func (e *scriptEnv) setupIntl() {
 	// calendars is a locale's data for the calendars it doesn't use by
 	// default.
 	native.Set("calendars", vm.ToValue(func(loc string) string { return string(intlFile("calendars/" + loc)) }))
+	// tags is what locale tags are canonicalized to, and likely subtags.
+	native.Set("tags", vm.ToValue(func() string { return string(intlFile("locale/tags")) }))
 	// calendarDate is a day (from 1970-01-01) in a calendar: [era, its
 	// year, year, month, day, the month's code (its number, "5L" a leap
 	// month's, "6+" Adar in a leap year)].
