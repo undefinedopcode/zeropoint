@@ -201,10 +201,10 @@ func (e *scriptEnv) inspect(v js.Value, depth int, top bool) string {
 	}
 	if fn, isFn := assertFunction(o.Value()); isFn && fn != nil {
 		name := ""
-		if n := o.Get("name"); !n.IsUndefined() {
+		if n := peek(o, "name"); n.IsString() {
 			name = n.String()
 		}
-		if strings.HasPrefix(o.Value().String(), "class ") {
+		if e.isClass(o) {
 			return "class " + name
 		}
 		return "ƒ " + name + "()"
@@ -240,13 +240,13 @@ func (e *scriptEnv) inspect(v js.Value, depth int, top bool) string {
 		}
 		return "(" + strconv.Itoa(n) + ") [" + strings.Join(parts, ", ") + "]"
 	case "Date", "RegExp":
-		return o.Value().String()
+		return e.intrinsicText(o)
 	case "Promise":
 		return "Promise {…}"
 	}
 	name := ""
-	if c := o.Get("constructor").Object(); c != nil {
-		if n := c.Get("name"); !n.IsUndefined() && n.String() != "Object" {
+	if c := peek(o, "constructor").Object(); c != nil {
+		if n := peek(c, "name"); n.IsString() && n.String() != "Object" {
 			name = n.String() + " "
 		}
 	}
@@ -273,12 +273,7 @@ func isErrorObject(o *js.Object) bool {
 	if o.IsError() {
 		return true
 	}
-	for _, k := range []string{"stack", "message"} {
-		if _, data := o.OwnData(k); !data && o.HasOwn(k) {
-			return false // (a getter of a page's: not run to show it)
-		}
-	}
-	st, msg := o.Get("stack"), o.Get("message")
+	st, msg := peek(o, "stack"), peek(o, "message") // (a page's getter isn't run to show it)
 	return !st.IsUndefined() && !msg.IsUndefined()
 }
 

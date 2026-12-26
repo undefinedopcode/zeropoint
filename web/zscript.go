@@ -345,6 +345,7 @@ type scriptEnv struct {
 	stayed        int                  // those up to this were called off (stay)
 	kept          bool                 // stay stopped a page that was coming: its frame's load is this document's to give
 	toldClose     bool                 // a document written was closed, and its frame's load is still to be told of
+	conTools      *consoleIntrinsics   // what the console shows values with
 	openedAt      *url.URL             // the URL of the window that opened its document (document.open; nil: its own)
 	aborted       bool                 // window.stop ended the parsing: document.open does nothing
 	noWrite       bool                 // the script running can't document.write (it isn't the parser's)

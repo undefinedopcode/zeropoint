@@ -1484,91 +1484,7 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 	g.Set("performance", perf.Value())
 
 	// Console.
-	con := vm.NewObject()
-	// say logs a console call's arguments at level: the log file's line
-	// as ever (values as JSON), the console's with values summarised.
-	group := 0
-	say := func(lv string, args []js.Value) {
-		parts := make([]string, len(args))
-		texts := make([]string, len(args))
-		for i, a := range args {
-			parts[i] = consoleString(a)
-			if a.IsString() { // (not Export: that would read an object through)
-				texts[i] = a.String()
-			} else {
-				texts[i] = e.inspect(a, 0, true)
-			}
-		}
-		// A first argument that's a string formats those after it.
-		if len(args) > 0 {
-			first := args[0].IsString()
-			num := func(i int) float64 { return args[i].ToNumber() }
-			parts = consoleFormatted(first, parts, num)
-			texts = consoleFormatted(first, texts, num)
-		}
-		short, full := e.callerSource()
-		text := strings.Repeat("  ", group) + strings.Join(texts, " ")
-		e.logEntry(lv, strings.Join(parts, " "), ConsoleEntry{Text: text, Source: short, SourceURL: full})
-	}
-	for _, lv := range []string{"log", "info", "warn", "error", "debug", "trace"} {
-		lv := lv
-		con.Set(lv, vm.ToValue(func(c js.Call) js.Value {
-			say(lv, c.Args)
-			return js.Undefined
-		}))
-	}
-	con.SetOperation("dir", 0, func(c js.Call) js.Value {
-		say("log", c.Args[:min(1, len(c.Args))])
-		return js.Undefined
-	})
-	con.SetOperation("table", 0, func(c js.Call) js.Value {
-		say("log", c.Args[:min(1, len(c.Args))])
-		return js.Undefined
-	})
-	con.SetOperation("assert", 0, func(c js.Call) js.Value {
-		if !c.Arg(0).Truthy() {
-			say("error", append([]js.Value{vm.ToValue("Assertion failed:")}, rest(c, 1)...))
-		}
-		return js.Undefined
-	})
-	for _, k := range []string{"group", "groupCollapsed"} {
-		con.Set(k, vm.ToValue(func(c js.Call) js.Value {
-			if len(c.Args) > 0 {
-				say("log", c.Args)
-			}
-			group = min(group+1, 8)
-			return js.Undefined
-		}))
-	}
-	con.Set("groupEnd", vm.ToValue(func() { group = max(group-1, 0) }))
-	counts, timers := map[string]int{}, map[string]float64{}
-	label := func(c js.Call) string {
-		if c.Arg(0).IsUndefined() {
-			return "default"
-		}
-		return c.Arg(0).String()
-	}
-	con.SetOperation("count", 0, func(c js.Call) js.Value {
-		l := label(c)
-		counts[l]++
-		say("info", []js.Value{vm.ToValue(l + ": " + strconv.Itoa(counts[l]))})
-		return js.Undefined
-	})
-	con.SetOperation("countReset", 0, func(c js.Call) js.Value { delete(counts, label(c)); return js.Undefined })
-	con.SetOperation("time", 0, func(c js.Call) js.Value { timers[label(c)] = e.now(); return js.Undefined })
-	for _, k := range []string{"timeEnd", "timeLog"} {
-		end := k == "timeEnd"
-		con.Set(k, vm.ToValue(func(c js.Call) js.Value {
-			l := label(c)
-			if t0, ok := timers[l]; ok {
-				say("info", []js.Value{vm.ToValue(l + ": " + strconv.FormatFloat(e.now()-t0, 'f', 3, 64) + " ms")})
-				if end {
-					delete(timers, l)
-				}
-			}
-			return js.Undefined
-		}))
-	}
+	con := e.newConsole()
 	g.Set("console", con.Value())
 
 	// Dialogs can't block the app: alert logs, confirm says no.
@@ -1710,25 +1626,23 @@ func consoleString(v js.Value) string {
 			return "function"
 		}
 		// Errors (theirs, and DOMExceptions): their stack, or name and
-		// message; JSON would give {}.
-		if st := o.Get("stack"); st.IsString() {
-			if msg := o.Get("message"); !msg.IsUndefined() {
-				s := st.String()
-				if !strings.Contains(s, msg.String()) {
-					s = o.Get("name").String() + ": " + msg.String() + "\n" + s
-				}
-				return s
+		// message; JSON would give {}. (No getter of the page's is run.)
+		msg := peek(o, "message")
+		if st := peek(o, "stack"); st.IsString() && !msg.IsUndefined() {
+			s := st.String()
+			if !strings.Contains(s, plain(msg)) {
+				s = plain(peek(o, "name")) + ": " + plain(msg) + "\n" + s
 			}
+			return s
 		}
-		if msg := o.Get("message"); !msg.IsUndefined() {
-			if n := o.Get("name"); !n.IsUndefined() {
-				return n.String() + ": " + msg.String()
-			}
+		if n := peek(o, "name"); !msg.IsUndefined() && !n.IsUndefined() {
+			return plain(n) + ": " + plain(msg)
 		}
 		var sb strings.Builder
 		if consoleJSON(v, 0, &sb) && sb.Len() < 400 {
 			return sb.String()
 		}
+		return "[object " + o.Class() + "]"
 	}
 	return v.String()
 }

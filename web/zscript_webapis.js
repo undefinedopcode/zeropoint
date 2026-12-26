@@ -265,6 +265,8 @@
     shown(MemoryInfo, ["totalJSHeapSize", "usedJSHeapSize", "jsHeapSizeLimit"]);
     Object.defineProperty(MemoryInfo.prototype, Symbol.toStringTag, { value: "MemoryInfo", configurable: true });
     acc(g.Performance ? g.Performance.prototype : g.performance, "memory", function () { return new MemoryInfo(); });
+    var conMemory = new MemoryInfo();
+    if (g.console) Object.defineProperty(g.console, "memory", { get: function () { return conMemory; }, set: function (v) { }, enumerable: true, configurable: true });
   }
 
   // --------------------------------------------------- ReportingObserver --
