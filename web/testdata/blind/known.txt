@@ -9,7 +9,6 @@ api.speculationRules.present
 api.speechSynthesis.present
 api.streams.from
 api.textFormat.present
-api.wasm.exceptions
 api.wasm.jspi.present
 api.wasm.objects
 api.webSocket.constants

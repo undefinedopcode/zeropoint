@@ -13,6 +13,7 @@ import (
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
 	"github.com/tetratelabs/wazero/experimental"
+	"github.com/tetratelabs/wazero/experimental/exception"
 	"github.com/tetratelabs/wazero/experimental/table"
 	"github.com/tetratelabs/wazero/sys"
 )
@@ -168,7 +169,13 @@ func (s *Store) Compile(b []byte) (m *Module, err error) {
 			m, err = nil, &CompileError{Msg: fmt.Sprint(r)}
 		}
 	}()
-	cm, err := s.rt.CompileModule(s.base, forWazero(b))
+	b = forWazero(b)
+	cm, err := s.rt.CompileModule(s.base, b)
+	if err != nil && strings.Contains(err.Error(), legacyError) {
+		if b, err = fromLegacy(b); err == nil {
+			cm, err = s.rt.CompileModule(s.base, b)
+		}
+	}
 	if err != nil {
 		return nil, &CompileError{Msg: err.Error()}
 	}
@@ -330,6 +337,23 @@ func (s *Store) NewGlobal(t GlobalType, bits uint64) (*Global, error) {
 		g.Set(bits)
 	}
 	return g, nil
+}
+
+// Tag is an exception tag, which T is, whoever has it.
+type Tag struct {
+	at   exported
+	T    *exception.Tag
+	Type FuncType
+}
+
+// NewTag makes a tag (WebAssembly.Tag).
+func (s *Store) NewTag(t FuncType) (*Tag, error) {
+	m := &module{tags: []FuncType{t}, exports: []Export{{Name: "e", Kind: KindTag}}}
+	mod, err := s.instantiateBytes(s.base, m.bytes(), s.name("e"))
+	if err != nil {
+		return nil, err
+	}
+	return &Tag{at: exported{mod, "e"}, T: exception.ExportedTag(mod, "e"), Type: t}, nil
 }
 
 // NewTable makes a table (WebAssembly.Table).
@@ -648,6 +672,11 @@ func (s *Store) provide(in *Info, idx []int, imports []Extern) (api.Module, erro
 					return nil, &LinkError{Msg: fmt.Sprintf("%s import %q.%q requires a WebAssembly.%s", im.Kind, im.Module, im.Name, kindClass(im.Kind))}
 				}
 				at = v.at
+			case *Tag:
+				if im.Kind != KindTag {
+					return nil, &LinkError{Msg: fmt.Sprintf("%s import %q.%q requires a WebAssembly.%s", im.Kind, im.Module, im.Name, kindClass(im.Kind))}
+				}
+				at = v.at
 			case *Table:
 				if im.Kind != KindTable {
 					return nil, &LinkError{Msg: fmt.Sprintf("%s import %q.%q requires a WebAssembly.%s", im.Kind, im.Module, im.Name, kindClass(im.Kind))}
@@ -757,6 +786,11 @@ func (inst *Instance) Table(name string, t TableType) *Table {
 	return &Table{at: exported{inst.Mod, name}, Elem: t.Elem, Limits: t.Limits, s: inst.s}
 }
 
+// Tag is the instance's exported tag name.
+func (inst *Instance) Tag(name string, t FuncType) *Tag {
+	return &Tag{at: exported{inst.Mod, name}, T: exception.ExportedTag(inst.Mod, name), Type: t}
+}
+
 // Func is the instance's exported function name.
 func (inst *Instance) Func(name string) api.Function { return inst.Mod.ExportedFunction(name) }
 
@@ -823,13 +857,37 @@ func (s *Store) Call(f api.Function, stack []uint64) error {
 }
 
 // Thrown is a script's exception, thrown from a host function through
-// the module's frames; Call gives it back.
+// the module's frames, which can't catch it (as they can an *Exception);
+// Call gives it back.
 type Thrown struct{ V any }
 
 func (t *Thrown) Error() string { return "a script's exception" }
 
 // Throw throws v (from a HostFunc), out through the module.
 func Throw(v any) { panic(&Thrown{V: v}) }
+
+// Exception is a WebAssembly exception: a HostFunc throws one by panicking
+// with it, and Call gives back one the module didn't catch.
+type Exception = exception.Exception
+
+// NewException is an exception of the tag t, with params as its type has
+// them (a v128 taking two), which goes back to a script as host.
+func NewException(t *exception.Tag, params []uint64, host any) *Exception {
+	x := exception.New(t, params...)
+	x.Host = host
+	return x
+}
+
+// ParamAt is where param i of an exception of type t is in its Params.
+func (t FuncType) ParamAt(i int) int {
+	at := 0
+	for _, p := range t.Params[:i] {
+		if at++; p == V128 {
+			at++
+		}
+	}
+	return at
+}
 
 func isTrap(err error) bool {
 	return strings.Contains(err.Error(), "wasm error:")
@@ -853,6 +911,10 @@ func (s *Store) callError(err error) error {
 	var th *Thrown
 	if errors.As(err, &th) {
 		return th
+	}
+	var x *Exception
+	if errors.As(err, &x) {
+		return x
 	}
 	var exit *sys.ExitError
 	if errors.As(err, &exit) {
@@ -905,3 +967,6 @@ func lookup(h api.Module, i uint32, t FuncType) (f api.Function, ok bool) {
 	}()
 	return table.LookupFunction(h, 0, i, apiTypes(t.Params), apiTypes(t.Results)), true
 }
+
+// NewTagType is a tag no module has: only a catch_all takes its exceptions.
+func NewTagType() *exception.Tag { return exception.NewTag() }

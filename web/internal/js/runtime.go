@@ -537,6 +537,9 @@ func (e *Exception) Value() Value { return Value(e.val) }
 // Interrupted reports whether it's Interrupt's.
 func (e *Exception) Interrupted() bool { return e.interrupted }
 
+// StackOverflow reports whether it's the engine's, for too deep a stack.
+func (e *Exception) StackOverflow() bool { return interp.StackOverflow(e.val) }
+
 // Error is the exception as an uncaught one's message ("TypeError: x is
 // not a function").
 func (e *Exception) Error() string {

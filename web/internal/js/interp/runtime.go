@@ -589,7 +589,7 @@ func (rt *Runtime) callFn(fn *Function, this value.Value, args []value.Value) (v
 		}
 		if rt.nativeDepth++; rt.nativeDepth > maxFrames {
 			rt.nativeDepth--
-			return value.Undefined, rt.rangeError("Maximum call stack size exceeded")
+			return value.Undefined, rt.stackOverflow()
 		}
 		rt.natives = append(rt.natives, nativeAt{fn: fn, this: this, frames: int32(len(rt.frames))})
 		v, th := fn.alt.native(rt, this, args)
@@ -641,7 +641,7 @@ func (rt *Runtime) construct(fn *Function, args []value.Value, newTarget *object
 		}
 		if rt.nativeDepth++; rt.nativeDepth > maxFrames {
 			rt.nativeDepth--
-			return value.Undefined, rt.rangeError("Maximum call stack size exceeded")
+			return value.Undefined, rt.stackOverflow()
 		}
 		rt.natives = append(rt.natives, nativeAt{fn: fn, frames: int32(len(rt.frames)), isNew: true})
 		v, th := fn.alt.ctor(rt, args, newTarget)
@@ -698,7 +698,7 @@ func (rt *Runtime) stackTop() int {
 // enter pushes a frame for fn, its registers at base.
 func (rt *Runtime) enter(fn *Function, this value.Value, args []value.Value, base int, ret int32, flags uint8) *Throw {
 	if len(rt.frames) >= maxFrames {
-		return rt.rangeError("Maximum call stack size exceeded")
+		return rt.stackOverflow()
 	}
 	if atomic.LoadUint32(&rt.interrupted) != 0 && rt.interruptNow() {
 		return &Throw{Value: atom.New("interrupted").Value(), uncatchable: true}

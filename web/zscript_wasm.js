@@ -246,8 +246,74 @@
     return t;
   }, true);
 
-  host.wasmSetup({ CompileError: CompileError, LinkError: LinkError, RuntimeError: RuntimeError,
+  // --------------------------------------------------------------- Tag --
+  function Tag(type) {
+    if (!new.target) throw new TypeError("WebAssembly.Tag(): WebAssembly.Tag must be invoked with 'new'");
+    var what = "WebAssembly.Tag(): Argument 0 ";
+    if (!isObject(type)) throw new TypeError(what + "must be a tag type");
+    var params = type.parameters;
+    if (!isObject(params)) throw new TypeError(what + "must be a tag type with 'parameters'");
+    var n = enforce(params.length, "WebAssembly.Tag()", "'parameters' length");
+    if (n > 1000) throw new TypeError(what + "contains too many parameters");
+    var list = [];
+    for (var i = 0; i < n; i++) {
+      var t = String(params[i]);
+      if (types.indexOf(t) < 0 && t !== "exnref") throw new TypeError(what + "parameter type at index #" + i + " must be a value type");
+      list.push(t);
+    }
+    host.wasmTagNew(this, list);
+  }
+  iface(WA, "Tag", Tag, 1);
+
+  // --------------------------------------------------------- Exception --
+  function Exception(tag, values) {
+    var what = "WebAssembly.Exception(): ";
+    if (!new.target) throw new TypeError(what + "WebAssembly.Exception must be invoked with 'new'");
+    if (host.wasmKind(tag) !== "tag") throw new TypeError(what + "Argument 0 must be a WebAssembly tag");
+    if (host.wasmIsJSTag(tag)) throw new TypeError(what + "Argument 0 cannot be WebAssembly.JSTag");
+    if (!isObject(values)) throw new TypeError(what + "Exception values must be an iterable object");
+    if (enforce(values.length, "WebAssembly.Exception()", "Exception values length") !== host.wasmExcArity(tag)) throw new TypeError(what + "Number of exception values does not match signature length");
+    host.wasmExcNew(this, tag, values);
+    var options = arguments[2];
+    if (options !== undefined) {
+      if (!isObject(options)) throw new TypeError(what + "Argument 2 is not an object");
+      if (options.traceStack) {
+        var stack = new Error().stack;
+        Object.defineProperty(this, "stack", { get: function () { return stack; }, set: undefined, enumerable: false, configurable: true });
+      }
+    }
+  }
+  iface(WA, "Exception", Exception, 2);
+  function exception(o, what) {
+    if (host.wasmKind(o) !== "exception") throw new TypeError(what + ": Receiver is not a WebAssembly.Exception");
+  }
+  function tagArg(tag, what) {
+    if (host.wasmKind(tag) !== "tag") throw new TypeError(what + ": Argument 0 must be a WebAssembly.Tag");
+  }
+  def(Exception.prototype, "getArg", function getArg(tag, index) {
+    var what = "WebAssembly.Exception.getArg()";
+    exception(this, what);
+    tagArg(tag, what);
+    var n = +index;
+    if (!isFinite(n)) throw new TypeError(what + ": Index must be convertible to a valid number");
+    n = Math.trunc(n);
+    if (n < 0) throw new TypeError(what + ": Index must be non-negative");
+    if (n > 0xffffffff) throw new TypeError(what + ": Index must be in the unsigned long range");
+    if (!host.wasmExcIs(this, tag)) throw new TypeError(what + ": First argument does not match the exception tag");
+    if (n >= host.wasmExcArity(tag)) throw new RangeError(what + ": Index out of range");
+    return host.wasmExcArg(this, tag, n);
+  }, true);
+  def(Exception.prototype, "is", function is(tag) {
+    var what = "WebAssembly.Exception.is()";
+    exception(this, what);
+    tagArg(tag, what);
+    return host.wasmExcIs(this, tag);
+  }, true);
+  acc(Exception.prototype, "stack", function () { return undefined; });
+
+  host.wasmSetup({ Tag: Tag, Exception: Exception, CompileError: CompileError, LinkError: LinkError, RuntimeError: RuntimeError,
     Module: Module, Memory: Memory, Global: Global, Table: Table });
+  Object.defineProperty(WA, "JSTag", { value: host.wasmJSTag(), writable: false, enumerable: false, configurable: true });
 
   // ------------------------------------------------- the namespace's own --
   def(WA, "validate", function validate(bytes) {
@@ -326,5 +392,13 @@
     }, true);
   }
 
+  // (in the order Chrome has them)
+  ["compile", "validate", "instantiate", "Module", "Instance", "Table", "Memory", "Global", "Tag", "JSTag", "Exception",
+    "CompileError", "LinkError", "RuntimeError", "compileStreaming", "instantiateStreaming"].forEach(function (name) {
+    var d = Object.getOwnPropertyDescriptor(WA, name);
+    if (!d) return;
+    delete WA[name];
+    Object.defineProperty(WA, name, d);
+  });
   def(g, "WebAssembly", WA);
 })(globalThis);

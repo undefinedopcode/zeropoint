@@ -23,6 +23,7 @@ const (
 	V128      ValType = 0x7b
 	FuncRef   ValType = 0x70
 	ExternRef ValType = 0x6f
+	ExnRef    ValType = 0x69
 )
 
 // Kind is what an import or export is.
@@ -88,7 +89,7 @@ type Limits struct {
 type Import struct {
 	Module, Name string
 	Kind         Kind
-	Func         FuncType // KindFunc
+	Func         FuncType // KindFunc, KindTag
 	Elem         ValType  // KindTable: the element type
 	Limits       Limits   // KindTable, KindMemory
 	Global       ValType  // KindGlobal
@@ -118,6 +119,8 @@ type Info struct {
 	Funcs []FuncType
 	// Globals is each global's type and mutability, imported first.
 	Globals []GlobalType
+	// Tags is each tag's type, imported first.
+	Tags []FuncType
 	// Memories and Tables are the module's own (not imported).
 	Memories []Limits
 	Tables   []TableType
@@ -237,7 +240,7 @@ func (r *reader) name() string {
 func (r *reader) valType() ValType {
 	c := r.byte()
 	switch ValType(c) {
-	case I32, I64, F32, F64, V128, FuncRef, ExternRef:
+	case I32, I64, F32, F64, V128, FuncRef, ExternRef, ExnRef:
 		return ValType(c)
 	case 0x63, 0x64: // (ref null ht), (ref ht): typed references
 		r.sleb()
@@ -381,9 +384,12 @@ func Parse(b []byte) (*Info, error) {
 				case KindTag:
 					s.byte()
 					ti := s.u32()
-					if int(ti) < len(in.Types) {
-						im.Func = in.Types[ti]
+					if int(ti) >= len(in.Types) {
+						s.fail("unknown type %d", ti)
+						break
 					}
+					im.Func = in.Types[ti]
+					in.Tags = append(in.Tags, im.Func)
 				default:
 					s.fail("invalid import kind %d", im.Kind)
 				}
@@ -419,6 +425,16 @@ func Parse(b []byte) (*Info, error) {
 		case 7:
 			for n := s.u32(); n > 0 && s.err == nil; n-- {
 				in.Exports = append(in.Exports, Export{Name: s.name(), Kind: Kind(s.byte()), Index: s.u32()})
+			}
+		case 13:
+			for n := s.u32(); n > 0 && s.err == nil; n-- {
+				s.byte()
+				ti := s.u32()
+				if int(ti) >= len(in.Types) {
+					s.fail("unknown type %d", ti)
+					break
+				}
+				in.Tags = append(in.Tags, in.Types[ti])
 			}
 		default:
 			s.pos = len(body) // (the rest: compiling checks them)
@@ -553,6 +569,7 @@ type module struct {
 	funcs   []uint32 // own functions' type indices
 	tables  []TableType
 	mems    []Limits
+	tags    []FuncType
 	globals []globalDef
 	exports []Export
 	code    [][]byte // own functions' bodies (locals and instructions)
@@ -576,9 +593,12 @@ func (m *module) typeIndex(t FuncType) uint32 {
 
 func (m *module) bytes() []byte {
 	for _, im := range m.imports { // (their types first: the type section's written first)
-		if im.Kind == KindFunc {
+		if im.Kind == KindFunc || im.Kind == KindTag {
 			m.typeIndex(im.Func)
 		}
+	}
+	for _, t := range m.tags {
+		m.typeIndex(t)
 	}
 	out := &enc{b: []byte("\x00asm\x01\x00\x00\x00")}
 	section := func(id byte, n int, f func(e *enc)) {
@@ -604,6 +624,9 @@ func (m *module) bytes() []byte {
 			e.b = append(e.b, byte(im.Kind))
 			switch im.Kind {
 			case KindFunc:
+				e.u32(m.typeIndex(im.Func))
+			case KindTag:
+				e.b = append(e.b, 0)
 				e.u32(m.typeIndex(im.Func))
 			case KindTable:
 				e.b = append(e.b, byte(im.Elem))
@@ -634,6 +657,12 @@ func (m *module) bytes() []byte {
 	section(5, len(m.mems), func(e *enc) {
 		for _, l := range m.mems {
 			e.limits(l)
+		}
+	})
+	section(13, len(m.tags), func(e *enc) {
+		for _, t := range m.tags {
+			e.b = append(e.b, 0)
+			e.u32(m.typeIndex(t))
 		}
 	})
 	section(6, len(m.globals), func(e *enc) {

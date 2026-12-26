@@ -31,9 +31,11 @@ type wasmState struct {
 	// objects made here.
 	compileErr, linkErr, runtimeErr   js.Value
 	memProto, globalProto, tableProto *js.Object
-	moduleProto                       *js.Object
+	moduleProto, tagProto, excProto   *js.Object
 	funcs                             map[any]*js.Object          // exported functions' objects
 	mems                              map[*wasm.Memory]*js.Object // memories' objects
+	tags                              map[any]*js.Object          // tags' objects
+	jsTag                             *wasm.Tag                   // JSTag, once a script uses it
 	refs                              []js.Value                  // externref values (index+1)
 	types                             []wasm.FuncType             // every type the realm's modules have (Table.get)
 	// tableRet is the stack a table's function's call gave its results
@@ -44,6 +46,7 @@ type wasmState struct {
 var (
 	wasmSlot     = js.NewSlotKey("wasm")
 	wasmFuncSlot = js.NewSlotKey("wasm function")
+	wasmTrapSlot = js.NewSlotKey("wasm trap") // an error for a trap: no module catches it
 )
 
 // wasmBuffer is a Memory's ArrayBuffer, while it's current.
@@ -58,7 +61,7 @@ func (e *scriptEnv) setupWasm() {
 		return
 	}
 	vm, host := e.vm, e.hostObj
-	w := &wasmState{funcs: map[any]*js.Object{}, mems: map[*wasm.Memory]*js.Object{}}
+	w := &wasmState{funcs: map[any]*js.Object{}, mems: map[*wasm.Memory]*js.Object{}, tags: map[any]*js.Object{}}
 	store := func() *wasm.Store {
 		if w.s == nil {
 			w.s = wasm.NewStore(e.wasmCacheDir())
@@ -91,9 +94,12 @@ func (e *scriptEnv) setupWasm() {
 		w.globalProto = o.Get("Global").Object().Get("prototype").Object()
 		w.tableProto = o.Get("Table").Object().Get("prototype").Object()
 		w.moduleProto = o.Get("Module").Object().Get("prototype").Object()
+		w.tagProto = o.Get("Tag").Object().Get("prototype").Object()
+		w.excProto = o.Get("Exception").Object().Get("prototype").Object()
 		return js.Undefined
 	})
-	// wasmKind(x): "module", "memory", "global", "table", "function" or "".
+	// wasmKind(x): "module", "memory", "global", "table", "tag",
+	// "exception", "function" or "".
 	host.SetOperation("wasmKind", 1, func(c js.Call) js.Value {
 		o := c.Arg(0).Object()
 		if o == nil {
@@ -111,6 +117,10 @@ func (e *scriptEnv) setupWasm() {
 			return js.Str("global")
 		case *wasm.Table:
 			return js.Str("table")
+		case *wasm.Tag, jsTagSlot:
+			return js.Str("tag")
+		case *wasm.Exception:
+			return js.Str("exception")
 		}
 		return js.Str("")
 	})
@@ -241,12 +251,68 @@ func (e *scriptEnv) setupWasm() {
 				o := vm.NewObjectWithProto(w.tableProto)
 				o.SetSlot(wasmSlot, inst.Table(x.Name, tableType(m.Info, x.Index)))
 				v = o.Value()
+			case wasm.KindTag:
+				v = e.wasmTag(w, inst.Tag(x.Name, m.Info.Tags[x.Index])).Value()
 			default:
 				continue
 			}
 			exports.Set(x.Name, v)
 		}
 		return exports.Value()
+	})
+
+	// ------------------------------------------------ Tag and Exception --
+	tagOf := func(v js.Value) *wasm.Tag { return e.wasmTagOf(w, v.Object()) }
+	excOf := func(v js.Value) *wasm.Exception { return v.Object().Slot(wasmSlot).(*wasm.Exception) }
+	// wasmTagNew(obj, types)
+	host.SetOperation("wasmTagNew", 2, func(c js.Call) js.Value {
+		var t wasm.FuncType
+		for _, p := range vm.IDLSequence(c.Arg(1)) {
+			t.Params = append(t.Params, valType(p.String()))
+		}
+		tag, err := store().NewTag(t)
+		if err != nil {
+			panic(vm.TypeError("WebAssembly.Tag(): %s", err.Error()))
+		}
+		o := c.Arg(0).Object()
+		o.SetSlot(wasmSlot, tag)
+		w.tags[tag.T] = o
+		return js.Undefined
+	})
+	// wasmJSTag() → JSTag, the tag of what scripts throw. wasmIsJSTag(tag)
+	host.SetOperation("wasmJSTag", 0, func(c js.Call) js.Value {
+		o := vm.NewObjectWithProto(w.tagProto)
+		o.SetSlot(wasmSlot, jsTagSlot{store})
+		return o.Value()
+	})
+	host.SetOperation("wasmIsJSTag", 1, func(c js.Call) js.Value {
+		_, unused := c.Arg(0).Object().Slot(wasmSlot).(jsTagSlot)
+		return js.Bool(unused || tagOf(c.Arg(0)) == w.jsTag)
+	})
+	// wasmExcArity(tag) is how many values a tag's exceptions have;
+	// wasmExcNew(obj, tag, values) makes obj one.
+	host.SetOperation("wasmExcArity", 1, func(c js.Call) js.Value {
+		return js.Int(len(tagOf(c.Arg(0)).Type.Params))
+	})
+	host.SetOperation("wasmExcNew", 3, func(c js.Call) js.Value {
+		o, tag := c.Arg(0).Object(), tagOf(c.Arg(1))
+		vals := c.Arg(2).Object()
+		var params []uint64
+		for i, p := range tag.Type.Params {
+			if p == wasm.V128 || p == wasm.ExnRef {
+				panic(vm.TypeError("WebAssembly.Exception(): Invalid type %s", valTypeName(p)))
+			}
+			params = append(params, e.wasmToValue(w, vals.Get(strconv.Itoa(i)), p))
+		}
+		o.SetSlot(wasmSlot, wasm.NewException(tag.T, params, o))
+		return js.Undefined
+	})
+	host.SetOperation("wasmExcIs", 2, func(c js.Call) js.Value {
+		return js.Bool(excOf(c.Arg(0)).Tag == tagOf(c.Arg(1)).T)
+	})
+	host.SetOperation("wasmExcArg", 3, func(c js.Call) js.Value {
+		x, t, i := excOf(c.Arg(0)), tagOf(c.Arg(1)).Type, int(c.Arg(2).ToNumber())
+		return e.wasmFromValue(w, x.Params[t.ParamAt(i)], t.Params[i])
 	})
 
 	// ----------------------------------------------------------- Memory --
@@ -531,6 +597,8 @@ func valType(s string) wasm.ValType {
 		return wasm.F64
 	case "v128":
 		return wasm.V128
+	case "exnref":
+		return wasm.ExnRef
 	case "externref":
 		return wasm.ExternRef
 	case "anyfunc", "funcref":
@@ -553,6 +621,8 @@ func valTypeName(t wasm.ValType) string {
 		return "v128"
 	case wasm.ExternRef:
 		return "externref"
+	case wasm.ExnRef:
+		return "exnref"
 	}
 	return "anyfunc"
 }
@@ -604,6 +674,41 @@ func (e *scriptEnv) wasmFromValue(w *wasmState, bits uint64, t wasm.ValType) js.
 		return js.Null // (a function's reference can't be had as a function here)
 	}
 	panic(e.vm.TypeError("type incompatibility when transforming from/to JS"))
+}
+
+// jsTagSlot is JSTag's before it's used: till then no module can have it,
+// and what scripts throw needn't be kept for one.
+type jsTagSlot struct{ store func() *wasm.Store }
+
+// wasmTagOf is the tag that's o (nil: it isn't one).
+func (e *scriptEnv) wasmTagOf(w *wasmState, o *js.Object) *wasm.Tag {
+	if o == nil {
+		return nil
+	}
+	switch t := o.Slot(wasmSlot).(type) {
+	case *wasm.Tag:
+		return t
+	case jsTagSlot:
+		tag, err := t.store().NewTag(wasm.FuncType{Params: []wasm.ValType{wasm.ExternRef}})
+		if err != nil {
+			panic(e.vm.TypeError("%s", err.Error()))
+		}
+		o.SetSlot(wasmSlot, tag)
+		w.tags[tag.T], w.jsTag = o, tag
+		return tag
+	}
+	return nil
+}
+
+// wasmTag is a tag's object: one, whichever module it's had from.
+func (e *scriptEnv) wasmTag(w *wasmState, t *wasm.Tag) *js.Object {
+	o := w.tags[t.T]
+	if o == nil {
+		o = e.vm.NewObjectWithProto(w.tagProto)
+		o.SetSlot(wasmSlot, t)
+		w.tags[t.T] = o
+	}
+	return o
 }
 
 // wasmFunc is f's object (Exported Function), which mod exports as
@@ -684,9 +789,11 @@ func (e *scriptEnv) wasmFuncObj(w *wasmState, name string, t wasm.FuncType, call
 	})
 }
 
-// hasVector says whether t takes or gives a v128, which no script can.
+// hasVector says whether t takes or gives a v128 or an exnref, which no
+// script can.
 func hasVector(t wasm.FuncType) bool {
-	return slices.Contains(t.Params, wasm.V128) || slices.Contains(t.Results, wasm.V128)
+	no := func(v wasm.ValType) bool { return v == wasm.V128 || v == wasm.ExnRef }
+	return slices.ContainsFunc(t.Params, no) || slices.ContainsFunc(t.Results, no)
 }
 
 // wasmExported is an Exported Function's module function: one mod
@@ -747,6 +854,10 @@ func (e *scriptEnv) wasmThrow(w *wasmState, err error, what string, throwErr fun
 	if errors.As(err, &th) {
 		panic(th.V)
 	}
+	var x *wasm.Exception
+	if errors.As(err, &x) {
+		e.wasmRaise(w, x)
+	}
 	prefix := ""
 	if what != "" {
 		prefix = what + ": "
@@ -754,12 +865,17 @@ func (e *scriptEnv) wasmThrow(w *wasmState, err error, what string, throwErr fun
 	var trap *wasm.Trap
 	if errors.As(err, &trap) {
 		if trap.Overflow {
-			panic(vm.RangeError("%s", trap.Msg))
+			ex := vm.Try(func() { panic(vm.RangeError("%s", trap.Msg)) })
+			if o := ex.Value().Object(); o != nil {
+				o.SetSlot(wasmTrapSlot, true)
+			}
+			panic(ex)
 		}
 		o, cerr := vm.Construct(w.runtimeErr, js.Str(trap.Msg))
 		if cerr != nil {
 			panic(cerr)
 		}
+		o.SetSlot(wasmTrapSlot, true)
 		panic(o)
 	}
 	var le *wasm.LinkError
@@ -775,6 +891,48 @@ func (e *scriptEnv) wasmThrow(w *wasmState, err error, what string, throwErr fun
 		panic(cerr)
 	}
 	panic(o)
+}
+
+// wasmRaise throws in the script an exception no module caught: what a
+// script threw, again; or the exception's object, always the same one.
+func (e *scriptEnv) wasmRaise(w *wasmState, x *wasm.Exception) {
+	switch h := x.Host.(type) {
+	case *js.Exception:
+		panic(h)
+	case *js.Object:
+		panic(h)
+	}
+	if w.jsTag != nil && x.Tag == w.jsTag.T {
+		panic(e.wasmFromValue(w, x.Params[0], wasm.ExternRef))
+	}
+	o := e.vm.NewObjectWithProto(w.excProto)
+	o.SetSlot(wasmSlot, x)
+	x.Host = o
+	panic(o)
+}
+
+// scriptTag is what scripts throw's tag while none has asked for JSTag:
+// only a catch_all takes it.
+var scriptTag = wasm.NewTagType()
+
+// wasmThrown throws ex, a script's, into the module that called it. A
+// module can't catch a trap, a stack overflow or the realm's interruption.
+func (e *scriptEnv) wasmThrown(w *wasmState, ex *js.Exception) {
+	if ex.Interrupted() || ex.StackOverflow() {
+		wasm.Throw(ex)
+	}
+	if o := ex.Value().Object(); o != nil {
+		if o.Slot(wasmTrapSlot) != nil {
+			wasm.Throw(ex)
+		}
+		if x, ok := o.Slot(wasmSlot).(*wasm.Exception); ok && x.Host == any(o) { // (not a proxy of one)
+			panic(x)
+		}
+	}
+	if w.jsTag == nil {
+		panic(wasm.NewException(scriptTag, nil, ex))
+	}
+	panic(wasm.NewException(w.jsTag.T, []uint64{e.wasmToValue(w, ex.Value(), wasm.ExternRef)}, ex))
 }
 
 // wasmImports is what the module in is given for its imports, from
@@ -876,8 +1034,17 @@ func (e *scriptEnv) wasmImports(w *wasmState, in *wasm.Info, importObj js.Value,
 				throwErr(w.linkErr, where+": "+err.Error())
 			}
 			out[i] = g
-		default:
-			throwErr(w.linkErr, where+": tag imports aren't supported")
+		case wasm.KindTag:
+			o := v.Object()
+			t := e.wasmTagOf(w, o)
+			if t == nil {
+				throwErr(w.linkErr, where+": tag import requires a WebAssembly.Tag")
+			}
+			if !sameType(t.Type, im.Func) {
+				throwErr(w.linkErr, where+": imported tag does not match the expected type")
+			}
+			objs[wasm.KindTag] = append(objs[wasm.KindTag], o)
+			out[i] = t
 		}
 	}
 	return out, objs
@@ -932,7 +1099,7 @@ func (e *scriptEnv) wasmHostFunc(w *wasmState, fn *js.Object, t wasm.FuncType) w
 			}
 		})
 		if ex != nil {
-			wasm.Throw(ex)
+			e.wasmThrown(w, ex)
 		}
 	}
 }

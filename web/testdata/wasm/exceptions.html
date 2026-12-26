@@ -1,0 +1,30 @@
+<!doctype html>
+<!-- Exceptions between scripts and WebAssembly modules. exceptions.txt is what Chrome 159 makes of it (TestWasmExceptions). -->
+<pre id=o></pre><script>
+var out=[];function show(e){return e instanceof WebAssembly.Exception?'WAE'+(e.is(T)?'T'+e.getArg(T,0):''):(e&&e.name?e.name+':'+e.message:String(e))}
+function t(n,f){var r;try{r=show(f())}catch(e){r='THROW '+show(e)}out.push(n+' => '+r)}
+var B="AGFzbQEAAAABNw9gAABgAX8AYAFvAGAAAGAAAGAAAX9gAAFvYAABf2AAAGAAAX9gAABgAX8AYAFvAGAAAGAAAX8CFQMBbQFmAAABbQF0BAABAW0BagQAAgMMCwQFBgcICQoLDA0OBQQBAQEBDQMBAAMHXwoGY2F0Y2hUAAIHY2F0Y2hKUwADCGNhdGNoQWxsAAQHcmV0aHJvdwAFCWNhdGNoVHJhcAAGBHRyYXAABwZ0aHJvd1QACAd0aHJvd0pTAAkGdGhyb3dMAAoEb3ZlcgALCmQLBAAQAQsLAAZ/EABBAQcACwsLAAZvEADQbwcBCwsMAAZ/EABBARlBAgsLCgAGQBAAGQkACwsJAAZ/ABlBAgsLAwAACwYAIAAIAAsGACAACAELBAAIAgsMAAZ/EAFBARlBAgsLAGEEbmFtZQFaCwEDcmVjAgZjYXRjaFQDB2NhdGNoSlMECGNhdGNoQWxsBQdyZXRocm93BgljYXRjaFRyYXAHBHRyYXAIBnRocm93VAkHdGhyb3dKUwoGdGhyb3dMCwRvdmVy",
+  B2="AGFzbQEAAAABDQNgAX8AYAF/AGAAAX8CDgIBbQFnAAABbQF0BAABAwIBAgcFAQFjAAEKDwENAAZ/QQkQAEEBBwALCwALBG5hbWUBBAEBAWM=",
+  B3="AGFzbQEAAAABCAJgAX8AYAAAAggBAW0BdAQAAAMCAQEIAQAKCAEGAEEICAALAAsEbmFtZQEEAQABcw==";
+function bytes(s){return Uint8Array.from(atob(s),c=>c.charCodeAt(0))}
+var W=WebAssembly,T=new W.Tag({parameters:['i32']}),fn=()=>{};
+var inst=new W.Instance(new W.Module(bytes(B)),{m:{f:()=>fn(),t:T,j:W.JSTag}}),x=inst.exports;
+var err=new Error('mine'),obj={toString(){return 'obj'}},we=new W.Exception(T,[42]);
+var fs={none:()=>{},err:()=>{throw err},num:()=>{throw 7},undef:()=>{throw undefined},nul:()=>{throw null},obj:()=>{throw obj},we:()=>{throw we},
+ trap:()=>x.trap(),throwT:()=>x.throwT(5),throwL:()=>x.throwL(),throwJS:()=>x.throwJS('v'),keptTrap:()=>{try{x.trap()}catch(e){throw e}},
+ newRT:()=>{throw new W.RuntimeError('made')},recurse:()=>{(function g(){g()})()},wrapped:()=>{try{x.throwT(6)}catch(e){fs.last=e;throw e}},nested:()=>{fn=fs.we;x.rethrow()},type:()=>{null.x}};
+for(const n of ['catchT','catchJS','catchAll','rethrow'])for(const k in fs){if(k==='last')continue;t(n+' '+k,()=>{fn=fs[k];return x[n]()})}
+t('same err',()=>{fn=fs.err;try{x.rethrow()}catch(e){return e===err}});
+t('same we',()=>{fn=fs.we;try{x.rethrow()}catch(e){return e===we}});
+t('same last',()=>{fn=fs.wrapped;try{x.rethrow()}catch(e){return e===fs.last}});
+t('same obj',()=>{fn=fs.obj;return x.catchJS()===obj});
+for(const n of ['catchTrap','trap','over'])t(n,()=>x[n]());
+t('throwT',()=>x.throwT(-3));t('throwJS',()=>x.throwJS(obj));t('throwJS err',()=>x.throwJS(err));t('throwL',()=>x.throwL());
+t('direct',()=>{
+ return new W.Instance(new W.Module(bytes(B2)),{m:{g:x.throwT,t:T}}).exports.c()});
+t('start',()=>{return new W.Instance(new W.Module(bytes(B3)),{m:{t:T}})});
+t('traced',()=>new W.Exception(T,[1],{traceStack:true}).stack.split('\n').length>1);
+onerror=(m)=>{out.push('onerror '+m)};
+setTimeout(()=>{x.throwT(3)});onunhandledrejection=e=>{out.push('unhandled '+show(e.reason));e.preventDefault()};Promise.resolve().then(()=>x.throwL());
+setTimeout(()=>{o.textContent=out.join('\n')},200);
+</script>

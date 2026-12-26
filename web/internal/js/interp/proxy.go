@@ -97,7 +97,7 @@ func (rt *Runtime) proxyCreate(target, handler value.Value) (*object.Object, *Th
 func (rt *Runtime) trap(d *proxyData, name string) (value.Value, *object.Object, *Throw) {
 	if rt.nativeDepth++; rt.nativeDepth > maxFrames {
 		rt.nativeDepth--
-		return value.Undefined, nil, rt.rangeError("Maximum call stack size exceeded")
+		return value.Undefined, nil, rt.stackOverflow()
 	}
 	m, t, th := rt.trap1(d, name)
 	if th != nil {

@@ -32,6 +32,25 @@ func (rt *Runtime) rangeError(format string, args ...any) *Throw {
 	return rt.throwError("RangeError", format, args...)
 }
 
+// overflowKey marks a stack overflow's error, which a WebAssembly module
+// can't catch (see StackOverflow).
+var overflowKey = new(struct{ _ byte })
+
+func (rt *Runtime) stackOverflow() *Throw {
+	th := rt.rangeError("Maximum call stack size exceeded")
+	if o := object.Of(th.Value); o != nil {
+		o.SetSlot(overflowKey, true)
+	}
+	return th
+}
+
+// StackOverflow says whether v is the error of a stack overflow (and not
+// one a script made).
+func StackOverflow(v value.Value) bool {
+	o := object.Of(v)
+	return o != nil && o.SlotValue(overflowKey) != nil
+}
+
 func (rt *Runtime) referenceError(format string, args ...any) *Throw {
 	return rt.throwError("ReferenceError", format, args...)
 }

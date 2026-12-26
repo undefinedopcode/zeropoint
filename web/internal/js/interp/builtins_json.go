@@ -924,7 +924,7 @@ func (js *jsonStringifier) enter(o *object.Object) *Throw {
 		}
 	}
 	if len(js.stack) > maxFrames {
-		return js.rt.rangeError("Maximum call stack size exceeded")
+		return js.rt.stackOverflow()
 	}
 	js.stack = append(js.stack, o)
 	return nil

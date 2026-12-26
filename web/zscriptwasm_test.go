@@ -209,3 +209,27 @@ func TestWasmGo(t *testing.T) {
 		t.Errorf("in the worker: %q, want %q", got, want)
 	}
 }
+
+// TestWasmExceptions has scripts and modules throw to each other, against
+// what Chrome makes of it.
+func TestWasmExceptions(t *testing.T) {
+	page, err := os.ReadFile("testdata/wasm/exceptions.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile("testdata/wasm/exceptions.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	z := scripted(t, &site{pages: map[string]string{"https://example.com/": string(page)}}, "https://example.com/")
+	waitJS(t, z, `o.textContent.includes("unhandled")`)
+	got, w := strings.Split(eval(t, z, `o.textContent`), "\n"), strings.Split(strings.TrimSpace(string(want)), "\n")
+	if len(got) != len(w) {
+		t.Errorf("%d lines, not %d", len(got), len(w))
+	}
+	for i := range min(len(got), len(w)) {
+		if got[i] != w[i] {
+			t.Errorf("%s\nnot %s", got[i], w[i])
+		}
+	}
+}

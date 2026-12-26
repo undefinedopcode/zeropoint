@@ -120,7 +120,7 @@ func (rt *Runtime) resume(this value.Value, mode int32, v value.Value) (value.Va
 // or returns.
 func (rt *Runtime) runGen(g *generator, mode int32, v value.Value) (value.Value, bool, *Throw) {
 	if len(rt.frames) >= maxFrames {
-		return value.Undefined, false, rt.rangeError("Maximum call stack size exceeded")
+		return value.Undefined, false, rt.stackOverflow()
 	}
 	f := g.fn.code
 	base := rt.stackTop()
