@@ -220,6 +220,11 @@
     "Temporal.PlainDateTime.from('2024-03-05T14:07:09[u-ca=gregory]').toPlainDate().toPlainMonthDay().toLocaleString(L, {month: 'long', year: 'numeric'})",
     "Temporal.Duration.from('P1Y2M3DT4H5M6.789S').toLocaleString(L, {style: 'long'})",
   ];
+  // Other calendars: several formats of two dates each.
+  ["buddhist", "chinese", "dangi", "coptic", "ethioaa", "ethiopic", "gregory", "hebrew", "indian", "islamic", "islamic-civil", "islamic-tbla", "islamic-umalqura", "iso8601", "japanese", "persian", "roc"].forEach(function (c) {
+    CASES.push("[{}, {dateStyle: 'full'}, {dateStyle: 'long'}, {dateStyle: 'medium', timeStyle: 'short'}, {month: 'long'}, {month: 'short', day: 'numeric'}, {era: 'long', year: 'numeric'}]" +
+      ".map(o => [Date.UTC(2024, 2, 5, 14, 7), Date.UTC(1995, 10, 24, 3, 7)].map(d => new Intl.DateTimeFormat(L, {calendar: '" + c + "', timeZone: 'UTC', ...o}).format(d)).join('; ')).join('; ')");
+  });
   var out = [];
   LOCALES.forEach(function (loc) {
     CASES.forEach(function (c) {

@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"compress/gzip"
 	"embed"
+	"encoding/base64"
 	"encoding/json"
 	"io"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -25,13 +28,16 @@ var scriptIntl string
 // intlData is each locale's data (web/cmd/intlgen makes it from Chrome's
 // Intl, which is ICU's CLDR data): names, patterns and symbols.
 //
-//go:embed intldata/*.json.gz
+//go:embed intldata/*.json.gz intldata/calendars/*.json.gz
 var intlData embed.FS
 
 var intlLocales = sync.OnceValue(func() []string {
 	ents, _ := intlData.ReadDir("intldata")
 	var out []string
 	for _, e := range ents {
+		if e.IsDir() {
+			continue
+		}
 		out = append(out, strings.TrimSuffix(e.Name(), ".json.gz"))
 	}
 	return out
@@ -46,18 +52,7 @@ func intlLocaleData(loc, section string) string {
 	if v, ok := intlCache.Load(loc); ok {
 		return v.(map[string]string)[section]
 	}
-	b, err := intlData.ReadFile("intldata/" + loc + ".json.gz")
-	if err != nil {
-		return ""
-	}
-	zr, err := gzip.NewReader(bytes.NewReader(b))
-	if err != nil {
-		return ""
-	}
-	j, err := io.ReadAll(zr)
-	if err != nil {
-		return ""
-	}
+	j := intlFile(loc)
 	var raw map[string]json.RawMessage
 	if json.Unmarshal(j, &raw) != nil {
 		return ""
@@ -68,6 +63,20 @@ func intlLocaleData(loc, section string) string {
 	}
 	intlCache.Store(loc, m)
 	return m[section]
+}
+
+// intlFile is one of intlData's files, "" when there is none.
+func intlFile(name string) []byte {
+	b, err := intlData.ReadFile("intldata/" + name + ".json.gz")
+	if err != nil {
+		return nil
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(b))
+	if err != nil {
+		return nil
+	}
+	j, _ := io.ReadAll(zr)
+	return j
 }
 
 // languages are the user's languages (navigator.languages' source).
@@ -111,6 +120,32 @@ func (e *scriptEnv) setupIntl() {
 		}
 		return js.Null
 	}))
+	// calendars is a locale's data for the calendars it doesn't use by
+	// default.
+	native.Set("calendars", vm.ToValue(func(loc string) string { return string(intlFile("calendars/" + loc)) }))
+	// calendarDate is a day (from 1970-01-01) in a calendar: [era, its
+	// year, year, month, day, the month's code (its number, "5L" a leap
+	// month's, "6+" Adar in a leap year)].
+	native.Set("calendarDate", vm.ToValue(func(cal string, day int) js.Value {
+		switch cal {
+		case "islamic", "islamic-rgsa":
+			if y, m, d, ok := islamicDate(day); ok {
+				return vm.ToValue([]any{"ah", y, y, m, d, strconv.Itoa(m)})
+			}
+			cal = "islamic-tbla"
+		}
+		d, ok := js.CalendarDate(cal, day)
+		if !ok {
+			return js.Null
+		}
+		code := strconv.Itoa(d.Code.N)
+		if d.Code.Leap {
+			code += "L"
+		} else if cal == "hebrew" && d.Code.N == 6 && d.InLeapYear {
+			code += "+"
+		}
+		return vm.ToValue([]any{d.Era, d.EraYear, d.Year, d.Month, d.Day, code})
+	}))
 	native.Set("collator", vm.ToValue(func(loc, sensitivity string, numeric bool, caseFirst string, ignorePunct bool, collation string) js.Value {
 		return vm.ToValue(newCollator(loc, sensitivity, numeric, caseFirst, ignorePunct, collation))
 	}))
@@ -133,6 +168,41 @@ func (e *scriptEnv) setupIntl() {
 	vm.Global().Set("__intl", native.Value())
 	e.vm.MarkBuiltin("intl")
 	e.builtin("intl", scriptIntl)
+}
+
+// islamicMonths are the lengths of the Islamic calendar's months as the
+// moon has them ("islamic", and "islamic-rgsa"), as Chrome's Intl (ICU)
+// works them out: a bit each, set for 30 days, else 29. The first is
+// Safar 1297, which starts on islamicFirst; the last ends in 2124.
+var islamicMonths, _ = base64.StdEncoding.DecodeString("1qltStpV0m6S7JbUrqltStaVtJukuyW5K6lbSraVbSrpLsluSupW0q2VWqq2S7JbkrqV1KulWqq1VWqW1K6ldSbpNsqtVVqltSupXUm6TdJdVNqptUtqVtJu" +
+	"kvSXZLalbUralbSrpL0l2S2pXUrWlW0raTdJdktyV1K2lWqq2k2yXZLcldStpVsqtVVql2S3JXUraVdKtVVqptUtqV1J6k3SbZVaqrVLaldStpN0m2S6pbVL" +
+	"WpXUraTdJekuqW1K2pW1K2k3SXpLsltStpWtKtlW0m6S7JbUrqVtKtVVqptkuyW5K6lbSrVVaqrVLqltSupW0m6VaqrVTapbUrqTtJuk2qa1VWqW1K6k7Sbp" +
+	"LsltS1qWtSupW0m6S9JdUtqVtStpVtJukvSXZLalbSrVVbKrpLsl2S2pXUrWVaqrVTbJdktqV1K2lWqq1U2qXVLaldSdpNqq1VVqm1S2pXUXaLdJtUtqltSt" +
+	"qV1J2i3RXVLalrUraVdStot0UA==")
+
+const (
+	islamicFirst = -32861 // days from 1970-01-01
+	islamicCount = 3029
+)
+
+var islamicStarts = sync.OnceValue(func() []int {
+	out := make([]int, islamicCount+1)
+	out[0] = islamicFirst
+	for i := range islamicCount {
+		out[i+1] = out[i] + 29 + int(islamicMonths[i/8]>>(7-i%8)&1)
+	}
+	return out
+})
+
+// islamicDate is a day in that calendar, if it's among those months.
+func islamicDate(day int) (y, m, d int, ok bool) {
+	st := islamicStarts()
+	if day < st[0] || day >= st[islamicCount] {
+		return 0, 0, 0, false
+	}
+	i := sort.SearchInts(st, day+1) - 1
+	n := i + 1 // months from Muharram 1297
+	return 1297 + n/12, n%12 + 1, day - st[i] + 1, true
 }
 
 // newCollator is a comparison as Intl.Collator's options ask, for loc

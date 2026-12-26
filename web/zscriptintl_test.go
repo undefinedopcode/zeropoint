@@ -112,9 +112,12 @@ func TestIntlChrome(t *testing.T) {
 	}
 }
 
+const hebrewCase = `[{}, {dateStyle: 'full'}, {dateStyle: 'long'}, {dateStyle: 'medium', timeStyle: 'short'}, {month: 'long'}, {month: 'short', day: 'numeric'}, {era: 'long', year: 'numeric'}].map(o => [Date.UTC(2024, 2, 5, 14, 7), Date.UTC(1995, 10, 24, 3, 7)].map(d => new Intl.DateTimeFormat(L, {calendar: 'hebrew', timeZone: 'UTC', ...o}).format(d)).join('; ')).join('; ')`
+
 // intlKnown are cases where we differ from Chrome, and why.
 var intlKnown = map[string]string{
 	"nb-NO new Intl.NumberFormat(L).resolvedOptions().locale": "Chrome says nb: ICU's nb-NO is an alias",
+	"he-IL " + hebrewCase: "its Hebrew dates are ICU's missing data's: 57840625 02:07 PM",
 	"zh-CN Temporal.PlainDateTime.from('2024-03-05T14:07:09[u-ca=gregory]').toPlainDate().toPlainMonthDay().toLocaleString(L, {month: 'long', year: 'numeric'})": "its own pattern for Dates with a month is 三月",
 }
 

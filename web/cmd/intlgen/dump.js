@@ -222,8 +222,7 @@
     });
     add({ hour: "numeric", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 3 });
     add({ minute: "2-digit", second: "2-digit", fractionalSecondDigits: 3 });
-    add({ era: "short", year: "numeric" }); add({ era: "long", year: "numeric", month: "long", day: "numeric" });
-    add({ year: "numeric", month: "numeric", day: "numeric", era: "short" });
+    eraOpts().forEach(add);
     // Common mixes of a date and a time, whole (ICU has patterns for them).
     var mixD = [{ month: "short", day: "numeric" }, { month: "long", day: "numeric" }, { month: "numeric", day: "numeric" },
       { year: "numeric", month: "short", day: "numeric" }, { year: "numeric", month: "long", day: "numeric" },
@@ -265,12 +264,11 @@
       R[key(o)] = x;
     }
     styles.forEach(function (d) { range({ dateStyle: d }, DAYS); });
+    eraOpts().forEach(function (o) { range(o, DAYS); });
     W.forEach(function (w) { Y.forEach(function (y) { M.forEach(function (m) { Dd.forEach(function (d) {
       if (w || y || m || d) range(clean({ weekday: w, year: y, month: m, day: d }), DAYS);
     }); }); }); });
     ["long", "short", "narrow"].forEach(function (w) {
-      range({ era: w, year: "numeric" }, DAYS);
-      range({ era: w, year: "numeric", month: "numeric", day: "numeric" }, DAYS);
     });
     ["numeric", "2-digit"].forEach(function (h) { [undefined, "2-digit"].forEach(function (mi) { [undefined, "short", "long"].forEach(function (z) {
       [undefined, true, false].forEach(function (c) { range(clean({ hour: h, minute: mi, hour12: c, timeZoneName: z }), CLOCK); });
@@ -339,6 +337,182 @@
     });
     return D;
   }
+  // The other calendars, each what differs from the locale's own: months'
+  // and eras' names, and the dates' patterns and ranges, as indexes into
+  // a table of templates (T), in the order of their keys (K).
+  function calendars(loc, D) {
+    var out = { T: [], K: [], C: {} }, seen = {}, sets = {};
+    function id(x) { var j = JSON.stringify(x); if (!(j in seen)) { seen[j] = out.T.length; out.T.push(x); } return seen[j]; }
+    // set is a list of indexes, shared by calendars that have the same.
+    function set(l) { return id(l); }
+    var W3 = ["long", "short", "narrow"], styles = ["full", "long", "medium", "short"];
+    var W = [undefined, "long", "short", "narrow"], Y = [undefined, "numeric", "2-digit"],
+      M = [undefined, "numeric", "2-digit", "long", "short", "narrow"], Dd = [undefined, "numeric", "2-digit"], opts = [];
+    styles.forEach(function (d) { opts.push({ dateStyle: d }); });
+    W.forEach(function (w) { Y.forEach(function (y) { M.forEach(function (m) { Dd.forEach(function (d) {
+      if (w || y || m || d) opts.push(clean({ weekday: w, year: y, month: m, day: d }));
+    }); }); }); });
+    opts = opts.concat(eraOpts());
+    styles.forEach(function (d) { styles.forEach(function (t) { opts.push({ dateStyle: d, timeStyle: t }); }); });
+    [undefined, true, false].forEach(function (c) {
+      ["numeric", undefined].forEach(function (s) { opts.push(clean({ year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: s, hour12: c })); });
+    });
+    var times = [{ timeStyle: "short" }, { timeStyle: "medium" }];
+    [undefined, true, false].forEach(function (c) { ["numeric", "2-digit"].forEach(function (h) {
+      times.push(clean({ hour: h, hour12: c }), clean({ hour: h, minute: "2-digit", hour12: c }), clean({ hour: h, minute: "2-digit", second: "2-digit", hour12: c }));
+    }); });
+    out.K = opts.map(key);
+    CALENDARS.filter(function (c) { return c !== D.calendar; }).forEach(function (cal) {
+      var tcal = { islamic: "islamic-tbla", "islamic-rgsa": "islamic-tbla" }[cal] || cal, C = out.C[cal] = {};
+      function dtf(o) { return new Intl.DateTimeFormat(loc, Object.assign({ timeZone: "UTC", calendar: cal }, o)); }
+      function at(o, off) { return Temporal.PlainDate.from(Object.assign({ calendar: tcal }, o)).toZonedDateTime("UTC").epochMilliseconds + (off || 0); }
+      function part(ps, t) { var x = ps.filter(function (q) { return q.type === t; })[0]; return x ? x.value : ""; }
+      var now = Temporal.PlainDate.from("2024-06-15").withCalendar(tcal).year, clock = 4 * 3600e3 + 5 * 60e3;
+      var lunar = cal === "chinese" || cal === "dangi", hebrew = cal === "hebrew";
+      if (cal === "japanese") now = 2024;
+      // Months, by their codes' numbers; "L" for leap ones, "+" for
+      // Adar in a leap year.
+      var codes = {};
+      for (var y = now - 3; y < now + 1; y++) {
+        var d = Temporal.PlainDate.from({ year: y, month: 1, day: 3, calendar: tcal });
+        for (var i = 1; i <= d.monthsInYear; i++) {
+          var x = d.with({ month: i }), n = String(+x.monthCode.slice(1, 3));
+          if (x.monthCode.length > 3) n += "L"; else if (hebrew && n === "6" && x.inLeapYear) n = "6+";
+          if (lunar && /L/.test(n) && !codes.leap) codes.leap = [n, x];
+          if (!(lunar && /L/.test(n)) && !codes[n]) codes[n] = x;
+        }
+      }
+      var leap = codes.leap; delete codes.leap;
+      var ms = function (x) { return x.toZonedDateTime("UTC").epochMilliseconds; };
+      C.months = {}; C.monthsAlone = {}; C.monthsFull = {};
+      W3.forEach(function (w) {
+        [["months", { month: w, day: "numeric" }], ["monthsAlone", { month: w }], ["monthsFull", { year: "numeric", month: w, day: "numeric" }]].forEach(function (k) {
+          var f = dtf(k[1]), r = {};
+          for (var n in codes) r[n] = part(f.formatToParts(ms(codes[n])), "month");
+          if (leap) {
+            var v = part(f.formatToParts(ms(leap[1])), "month"), base = r[parseInt(leap[0], 10)];
+            r.leap = v.indexOf(base) >= 0 ? v.replace(base, "{0}") : v;
+          }
+          C[k[0]][w] = r;
+        });
+      });
+      if (leap) {
+        var lv = localDigits(loc, part(dtf({ year: "numeric", month: "numeric", day: "numeric" }).formatToParts(ms(leap[1])), "month"));
+        C.leap = /\d/.test(lv) ? lv.replace(/\d+/, "{0}") : C.months.narrow.leap;
+        // The sixty years' names, from 1984.
+        var fy = dtf({ year: "numeric", month: "long", day: "numeric" });
+        C.years = Array.from({ length: 60 }, function (_, i) { return part(fy.formatToParts(Date.UTC(1984 + i, 6, 1)), "yearName"); });
+      }
+      // Eras.
+      var ERAS = { japanese: { reiwa: [2024], heisei: [2000], showa: [1960], taisho: [1920], meiji: [1890] }, roc: { roc: [2000], broc: [1900] }, gregory: { ce: [2000], bce: [-10] },
+        ethiopic: { am: [2000], aa: [-10] } }[cal] || { "": [2000] };
+      C.eras = {};
+      W3.forEach(function (w) {
+        var f = dtf({ era: w, year: "numeric" }), r = C.eras[w] = {};
+        for (var e in ERAS) { var t = new Date(0); t.setUTCFullYear(ERAS[e][0], 5, 15); r[e] = part(f.formatToParts(t), "era"); }
+        if (cal === "japanese") {
+          var g = new Intl.DateTimeFormat(loc, { timeZone: "UTC", calendar: "gregory", era: w, year: "numeric" });
+          r.ce = part(g.formatToParts(0), "era"); r.bce = part(g.formatToParts(new Date(Date.UTC(-10, 5, 5))), "era");
+        }
+      });
+      // Weekdays' and the day's parts' names, where they're its own.
+      [["days", { day: "numeric" }], ["daysAlone", {}]].forEach(function (k) {
+        var x = {};
+        W3.forEach(function (w) {
+          var f = dtf(Object.assign({ weekday: w }, k[1]));
+          x[w] = Array.from({ length: 7 }, function (_, i) { return part(f.formatToParts(Date.UTC(2001, 0, 7 + i)), "weekday"); });
+        });
+        if (JSON.stringify(x) !== JSON.stringify(D[k[0]])) C[k[0]] = x;
+      });
+      var ts12 = dtf({ timeStyle: "short", dateStyle: "medium", hour12: true });
+      var per = Array.from({ length: 24 }, function (_, h) { return part(ts12.formatToParts(Date.UTC(2001, 1, 3, h, 30)), "dayPeriod"); });
+      if (JSON.stringify(per) !== JSON.stringify(D.periods || D.ampm.map(function (a) { return Array(12).fill(a); }).flat())) C.periods = per;
+      // (a year, a month and a day of one digit, but for the year)
+      var base = Temporal.PlainDate.from(cal === "japanese" ? { year: 2024, month: 2, day: 3, calendar: tcal } : { year: now, month: 2, day: 3, calendar: tcal });
+      var R1 = ms(base) + clock, first = cal === "japanese" ? Date.UTC(2019, 5, 3) : 0;
+      function tok(o, f) {
+        var hc = f.resolvedOptions().hourCycle;
+        return function (p) {
+          var v = p.value, a = localDigits(loc, v), num = /^\d+$/.test(a);
+          // (Chinese numerals: as digits, or as the days are counted)
+          var alt = num ? null : /^[\u521d\u5eff\u5341]/.test(v) && p.type === "day" ? "hanidays" : /^[\u3007\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d]+$/.test(v) ? "hanidec" : null;
+          switch (p.type) {
+            case "weekday":
+              if (num) return ["e"]; // (Korean ranges, by number)
+              var ws = [o.weekday || "long", "long", "short", "narrow"], i;
+              for (i = 0; i < 4; i++) if ((C.days || D.days)[ws[i]].indexOf(v) >= 0) return ["E", ws[i]];
+              for (i = 0; i < 4; i++) if ((C.daysAlone || D.daysAlone)[ws[i]].indexOf(v) >= 0) return ["c", ws[i]];
+              return ["?", v];
+            case "era":
+              var es = [o.era || "short", "short", "long", "narrow"];
+              for (i = 0; i < 4; i++) for (var e in C.eras[es[i]]) if (C.eras[es[i]][e] === v) return ["G", es[i]];
+              return ["G", o.era || "short"];
+            case "year":
+              if (first && num && a.length < 3) return a.length === 2 ? ["yy"] : f.formatToParts(first).some(function (q) { return q.type === "year" && q.value === "\u5143"; }) ? ["y", "jpan"] : ["y"];
+              return alt ? ["y", alt] : [a.length === 2 && (o.year === "2-digit" || !lunar) ? "yy" : "y"];
+            case "relatedYear": return alt ? ["r", alt] : ["r"];
+            case "yearName": return ["U"];
+            case "month":
+              if (num && C.months[o.month] && C[o.day ? "months" : "monthsAlone"][o.month][2] === v) return [o.day ? "MMM" : "LLL", o.month];
+              if (num) return [a.length === 2 ? "MM" : "M"];
+              var mw = [o.month || (o.dateStyle === "medium" ? "short" : "long"), "long", "short", "narrow"];
+              for (i = 0; i < 4; i++) if (C.months[mw[i]]) for (var n in C.months[mw[i]]) if (C.months[mw[i]][n] === v) return ["MMM", mw[i]];
+              for (i = 0; i < 4; i++) if (C.monthsAlone[mw[i]]) for (n in C.monthsAlone[mw[i]]) if (C.monthsAlone[mw[i]][n] === v) return ["LLL", mw[i]];
+              for (i = 0; i < 4; i++) if (C.monthsFull[mw[i]]) for (n in C.monthsFull[mw[i]]) if (C.monthsFull[mw[i]][n] === v) return ["MMF", mw[i]];
+              return ["?", v];
+            case "day": return alt ? ["d", alt] : [a.length === 2 ? "dd" : "d"];
+            case "hour": var h = hc === "h11" || hc === "h12" ? "h" : "H"; return [a.length === 2 ? h + h : h];
+            case "minute": return [a.length === 2 ? "mm" : "m"];
+            case "second": return [a.length === 2 ? "ss" : "s"];
+            case "dayPeriod": return [v === D.ampm[0] || v === D.ampm[1] ? "a" : "B"];
+            case "timeZoneName": return ["z", o.timeStyle === "full" ? "long" : "short"];
+            default: return ["?", p.type + ":" + v];
+          }
+        };
+      }
+      C.p = set(opts.map(function (o) { var f = dtf(o); return id(tmpl(f.formatToParts(R1), tok(o, f))); }));
+      var later = [["y", base.add({ years: 1, months: 4, days: 3 })], ["M", base.add({ months: 4, days: 3 })], ["d", base.add({ days: 4 })]].map(function (q) { return [q[0], ms(q[1]) + clock]; });
+      C.r = set(opts.map(function (o) {
+        var f = dtf(o), x = {}, t = tok(o, f);
+        later.forEach(function (pr) {
+          var start = [], end = [], lead = [], mid = [], tail = [];
+          f.formatRangeToParts(R1, pr[1]).forEach(function (q) {
+            if (q.source === "startRange") start.push(q);
+            else if (q.source === "endRange") end.push(q);
+            else (!start.length ? lead : end.length ? tail : mid).push(q);
+          });
+          if (start.length && end.length) x[pr[0]] = [id(tmpl(lead, t)), id(tmpl(start, t)), id(mid.map(function (q) { return q.value; }).join("")), id(tmpl(end, t)), id(tmpl(tail, t))];
+        });
+        return id(x);
+      }));
+      // Its times, where they aren't the locale's usual.
+      C.times = {};
+      times.forEach(function (o) {
+        var f = dtf(o), t = tmpl(f.formatToParts(R1), tok(o, f)), k = key(o);
+        if (D.patterns[k] && JSON.stringify(D.patterns[k].t) !== JSON.stringify(t)) C.times[k] = t;
+      });
+      C.sep = dtf({ year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" }).formatRangeToParts(R1, later[0][1])
+        .filter(function (p) { return p.source === "shared"; }).map(function (p) { return p.value; }).join("");
+      C.glue = {};
+      styles.forEach(function (d) {
+        var o = { dateStyle: d, timeStyle: "short" }, f = dtf(o), whole = tmpl(f.formatToParts(R1), tok(o, f));
+        var g = glue(whole, out.T[out.T[C.p][styles.indexOf(d)]], C.times["timeStyle=short"] || D.patterns["timeStyle=short"].t);
+        if (g && JSON.stringify(g) !== JSON.stringify(D.glue[d])) C.glue[d] = g;
+      });
+    });
+    return out;
+  }
+  // eraOpts are the combinations with an era.
+  function eraOpts() {
+    var out = [];
+    ["long", "short", "narrow"].forEach(function (w) {
+      out.push({ era: w, year: "numeric" }, { era: w, year: "numeric", month: "2-digit", day: "2-digit" }, { weekday: "long", era: w, year: "numeric", month: "long", day: "numeric" },
+        { weekday: "short", era: w, year: "numeric", month: "short", day: "numeric" });
+      ["numeric", "2-digit", "long", "short"].forEach(function (m) { out.push({ era: w, year: "numeric", month: m }); });
+      ["numeric", "long", "short"].forEach(function (m) { out.push({ era: w, year: "numeric", month: m, day: "numeric" }); });
+    });
+    return out;
+  }
   function clean(o) { var r = {}; for (var k in o) if (o[k] !== undefined) r[k] = o[k]; return r; }
   function key(o) {
     return ["dateStyle", "timeStyle", "weekday", "era", "year", "month", "day", "dayPeriod", "hour", "minute", "second", "fractionalSecondDigits", "hour12", "timeZoneName"]
@@ -346,14 +520,22 @@
   }
   function glue(whole, date, time) {
     // whole is date, a literal, time (or time first): the literal, and the order.
-    var flat = function (t) { return JSON.stringify(t); };
-    var ds = flat(date).slice(1, -1), ts = flat(time).slice(1, -1), ws = flat(whole).slice(1, -1);
-    var i = ws.indexOf(ds), j = ws.indexOf(ts);
-    if (i < 0 || j < 0) return null;
-    var first = i < j;
-    var mid = first ? ws.slice(i + ds.length, j) : ws.slice(j + ts.length, i);
-    var lit = JSON.parse("[" + mid.replace(/^,|,$/g, "") + "]");
-    return { dateFirst: first, lit: lit.length ? lit[0] : "" };
+    // (a literal at the date's or the time's edge runs into it)
+    function after(whole, x) {
+      for (var i = 0; i < x.length; i++) {
+        if (JSON.stringify(whole[i]) === JSON.stringify(x[i])) continue;
+        if (i < x.length - 1 || typeof x[i] !== "string" || typeof whole[i] !== "string" || whole[i].indexOf(x[i]) !== 0) return null;
+        return [whole[i].slice(x[i].length)].concat(whole.slice(i + 1));
+      }
+      return whole.slice(x.length);
+    }
+    function back(x) { return x.map(function (t) { return typeof t === "string" ? Array.from(t).reverse().join("") : t; }).reverse(); }
+    for (var k = 0; k < 2; k++) {
+      var rest = after(whole, k ? time : date);
+      if (rest) rest = after(back(rest), back(k ? date : time));
+      if (rest && rest.length < 2 && (!rest.length || typeof rest[0] === "string")) return { dateFirst: !k, lit: rest.length ? back(rest)[0] : "" };
+    }
+    return null;
   }
   var DIGITS = {};
   function localDigits(loc, s) {
@@ -526,7 +708,7 @@
   LOCALES.forEach(function (loc) {
     var d = dates(loc), ranges = d.ranges;
     delete d.ranges;
-    out[loc] = { info: info(loc), dates: d, ranges: ranges, numbers: numbers(loc), relative: relative(loc), lists: lists(loc), names: names(loc) };
+    out[loc] = { calendars: calendars(loc, d), info: info(loc), dates: d, ranges: ranges, numbers: numbers(loc), relative: relative(loc), lists: lists(loc), names: names(loc) };
   });
   document.documentElement.setAttribute("data-intl", JSON.stringify(out));
 })();

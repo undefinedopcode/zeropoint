@@ -21,4 +21,3 @@ css.supports.group03
 html.globalAttrs
 html.scriptSupports
 html.unknownElements
-intl.dateTimeFormat.resolved

@@ -106,15 +106,33 @@ func main() {
 		if err != nil {
 			log.Fatalf("%s: %v", loc, err)
 		}
-		var buf bytes.Buffer
-		zw, _ := gzip.NewWriterLevel(&buf, gzip.BestCompression)
-		zw.Write(data)
-		zw.Close()
-		if err := os.WriteFile(filepath.Join(*out, loc+".json.gz"), buf.Bytes(), 0o644); err != nil {
+		// (the other calendars, seldom used, in a file of their own)
+		var all map[string]json.RawMessage
+		if err := json.Unmarshal(data, &all); err != nil {
 			log.Fatal(err)
 		}
-		fmt.Printf("%s: %d bytes, %d gzipped\n", loc, len(data), buf.Len())
+		cal := all["calendars"]
+		delete(all, "calendars")
+		if data, err = json.Marshal(all); err != nil {
+			log.Fatal(err)
+		}
+		write(filepath.Join(*out, loc+".json.gz"), data)
+		write(filepath.Join(*out, "calendars", loc+".json.gz"), cal)
 	}
+}
+
+func write(file string, data []byte) {
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		log.Fatal(err)
+	}
+	var buf bytes.Buffer
+	zw, _ := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+	zw.Write(data)
+	zw.Close()
+	if err := os.WriteFile(file, buf.Bytes(), 0o644); err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("%s: %d bytes, %d gzipped\n", file, len(data), buf.Len())
 }
 
 var attr = regexp.MustCompile(`data-intl="([^"]*)"`)
