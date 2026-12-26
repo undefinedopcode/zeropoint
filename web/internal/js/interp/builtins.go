@@ -1264,6 +1264,7 @@ func (rt *Runtime) setupErrors() {
 		mk(name, object.New(rt.Realm, ep), &errCtor.Object)
 	}
 	rt.setupAggregateError(errCtor)
+	rt.setupDispose(errCtor)
 	rt.method(&errCtor.Object, "isError", 1, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
 		if o := object.Of(arg(args, 0)); o != nil {
 			switch o.Host().(type) {

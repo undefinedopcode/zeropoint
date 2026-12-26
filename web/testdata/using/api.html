@@ -1,0 +1,60 @@
+<!doctype html>
+<!-- using, await using and the disposable stacks. api.txt is what Chrome 159 makes of it (TestUsing). -->
+<pre id=o></pre><script>
+var out=[];function p(n,f){var r;try{r=f()}catch(e){r='THROW '+e.name+': '+e.message}out.push(n+' => '+(typeof r=='symbol'?String(r):r))}
+function d(o){return Object.getOwnPropertyNames(o).concat(Object.getOwnPropertySymbols(o)).map(k=>{var x=Object.getOwnPropertyDescriptor(o,k);return String(k)+':'+(x.get?'get('+x.get.name+')'+(x.set?'set':''):typeof x.value+(typeof x.value=='function'?x.value.length+x.value.name:'='+String(x.value)))+(x.enumerable?'e':'')+(x.writable?'w':'')+(x.configurable?'c':'')}).join(' ')}
+for(const n of ['DisposableStack','AsyncDisposableStack','SuppressedError']){p(n,()=>d(self[n]));p(n+'.prototype',()=>d(self[n].prototype));p(n+' global',()=>JSON.stringify(Object.getOwnPropertyDescriptor(self,n)));p(n+' call',()=>{var r=self[n]();return Object.prototype.toString.call(r)})}
+p('same dispose',()=>DisposableStack.prototype.dispose===DisposableStack.prototype[Symbol.dispose]);
+p('same async',()=>AsyncDisposableStack.prototype.disposeAsync===AsyncDisposableStack.prototype[Symbol.asyncDispose]);
+var ai=Object.getPrototypeOf(Object.getPrototypeOf(Object.getPrototypeOf((async function*(){})())));p('asyncIter',()=>d(ai));
+
+var S=['using x=null','{using x}','{using {a}=b}','{using [a]=b}','{using x=null,{a}=1}','if(1) using x=null','switch(1){case 1:using x=null}','for(using x in {});','for(using x of []);','for(using of of []);','for(using of=null;;)break','for(using x=null;;)break','for(using x;;)break','{using let=null}','{using x=null;let x}','{using x=null;x=1}','{using\nx=null}','{using x=1}','{using x={}}','{using x={[Symbol.dispose]:1}}','{using x={[Symbol.dispose]:null}}','{using x="s"}','{using x=Symbol("q")}','{using x=()=>{}}','{using x=[1,2]}','{using x=class A{}}','{using x=new Date(0)}','{await using x=null}','async()=>{await using x}','async()=>{await using {a}=1}','async()=>{for(await using x in{});}','async()=>{for(await using x of[]);}','async()=>{for(await using of of[]);}','async()=>{for await(using x of[]);}','async()=>{for(await using x=null;;);}','async()=>{if(1)await using x=null}','async()=>{await using\nx=null}','async()=>{await using=null}','{var using=[5];using[0]}','{var using=[5],x=0;using\n[x]}','lbl:using x=null','{lbl:using x=null}','while(0)using x=null','{x;using x=null}','{using x=null;{let f=()=>x;f()}}','{using yield=null}','{using await=null}','{using static=null}','{"use strict";using x=y9}','{using x=0}','{using x=NaN}','{using x=false}','{using x=""}'];
+for(const s of S)p(JSON.stringify(s),()=>(0,eval)(s));
+for(const s of S)p('F '+JSON.stringify(s),()=>{new Function(s);return 'ok'});
+for(const s of ['using x=null','{using x=null}','export using x=null','await using x=null','{await using x=null}'])p('F '+JSON.stringify(s),()=>{new Function(s);return 'ok'});
+class R{constructor(n){this.n=n}[Symbol.dispose](){out.push('  dispose '+this.n);if(this.n>10)throw new Error('e'+this.n)}}
+function sup(e){return e instanceof SuppressedError?`S(${sup(e.error)},${sup(e.suppressed)};${e.message};${d(e)})`:String(e)}
+p('sup',()=>{try{using a=new R(11),b=new R(12);throw new Error('body')}catch(e){return sup(e)}});
+p('sup msg',()=>d(new SuppressedError(1,2,'m')));p('sup msg0',()=>d(new SuppressedError()));p('sup s',()=>String(new SuppressedError(1,2,'m')));
+var st=()=>new DisposableStack;
+p('use 1',()=>st().use(1));p('use {}',()=>st().use({}));p('use bad',()=>st().use({[Symbol.dispose]:3}));p('use null',()=>st().use(null));p('defer 1',()=>st().defer(1));p('adopt 1',()=>st().adopt(1,2));p('defer ()',()=>st().defer());
+var dd=st();dd.dispose();for(const m of ['use','adopt','defer','move','dispose'])p('disposed '+m,()=>dd[m](null,()=>{}));
+for(const m of ['use','adopt','defer','move','dispose'])p('recv '+m,()=>DisposableStack.prototype[m].call({},null,()=>{}));
+p('recv disposed',()=>Object.getOwnPropertyDescriptor(DisposableStack.prototype,'disposed').get.call({}));
+var as=()=>new AsyncDisposableStack;var ad=as();ad.disposeAsync();
+p('A use 1',()=>as().use(1));p('A use {}',()=>as().use({}));p('A defer',()=>as().defer(1));p('A adopt',()=>as().adopt(1,1));
+for(const m of ['use','adopt','defer','move'])p('A disposed '+m,()=>ad[m](null,()=>{}));
+for(const m of ['use','adopt','defer','move'])p('A recv '+m,()=>AsyncDisposableStack.prototype[m].call({},null,()=>{}));
+p('A recv disposed',()=>Object.getOwnPropertyDescriptor(AsyncDisposableStack.prototype,'disposed').get.call({}));
+AsyncDisposableStack.prototype.disposeAsync.call({}).then(0,e=>out.push('A recv dA '+e));
+p('stack trace',()=>{function ff(){using a=new R(13)}try{ff()}catch(e){return e.stack.replace(/\(?(file|https):[^)\n]*\//g,'')}});
+p('stack sup',()=>{function ff(){using a=new R(13),b=new R(14)}try{ff()}catch(e){return e.stack.replace(/\(?(file|https):[^)\n]*\//g,'')}});
+p('disposers',()=>Object.getOwnPropertyNames(self).filter(n=>{try{var P=self[n].prototype;return P&&(Object.hasOwn(P,Symbol.dispose)||Object.hasOwn(P,Symbol.asyncDispose))}catch(e){}}).join());
+p('clone',()=>{var c=structuredClone(new SuppressedError(1,2,'m'));return d(c)+Object.getPrototypeOf(c).name});
+p('inspect gens',()=>typeof Object.getPrototypeOf(function*(){}).prototype[Symbol.dispose]);
+// order
+var log=[];const tick=async()=>{for(let i=0;i<12;i++){await 0;log.push(i)}};
+const A=(n,o={})=>({[Symbol.asyncDispose]:async()=>{log.push('a'+n);if(o.t)throw new Error('E'+n)}}),Y=(n,t)=>({[Symbol.dispose](){log.push('s'+n);if(t)throw new Error('Y'+n);return new Promise(()=>{})}});
+async function run(n,f){log=[];tick();try{log.push('r:'+await f())}catch(e){log.push('x:'+sup(e).replace(/;[^)]*/g,''))}log.push('END');await new Promise(r=>setTimeout(r,20));out.push('order '+n+' '+log.join(' '))}
+(async()=>{
+await run('one',async()=>{await using a=A(1);return 1});
+await run('two',async()=>{await using a=A(1),b=A(2)});
+await run('null',async()=>{await using a=null;return 2});
+await run('null,null',async()=>{await using a=null,b=null;return 2});
+await run('mix null sync',async()=>{using s=Y(1);await using a=null;return 2});
+await run('mix sync null',async()=>{await using a=null;using s=Y(1);return 2});
+await run('sync fallback',async()=>{await using s=Y(1);return 2});
+await run('sync fallback throw',async()=>{await using s=Y(1,1);return 2});
+await run('mix all',async()=>{await using a=A(1),n=null;using s=Y(1);await using y=Y(2);using s3=Y(3)});
+await run('errs',async()=>{await using a=A(1,{t:1});using s=Y(1,1);await using y=Y(2,1);throw new Error('body')});
+await run('not reached',async()=>{if(0){await using a=null}{ if(1)return 3; await using b=null}});
+await run('loop',async()=>{let r=0;for(await using a of [A(1),null,A(2)])r++;return r});
+await run('break',async()=>{for(await using a of [A(1),A(2)])break;return 'b'});
+await run('stack',async()=>{var s=as();s.use(A(1));s.use(null);s.use(Y(1));s.defer(()=>{log.push('d')});s.adopt(7,v=>{log.push('ad'+v)});await s.disposeAsync();return s.disposed});
+await run('stack empty',async()=>{var s=as();await s.disposeAsync();return s.disposed});
+await run('stack null',async()=>{var s=as();s.use(null);await s.disposeAsync()});
+await run('stack errs',async()=>{var s=as();s.use(A(1,{t:1}));s.use(Y(2,1));await s.disposeAsync()});
+await run('asyncgen',async()=>{async function*g(){await using a=A(1);yield 1;yield 2}var r=[];for await(const v of g()){r.push(v);break}return r});
+await run('asyncIter dispose',async()=>{async function*g(){try{yield 1}finally{log.push('f')}}{await using i=g();await i.next()}return 1});
+o.textContent=out.join('\n');window.done=true})();
+</script>

@@ -392,6 +392,9 @@ func (rt *Runtime) setupAsyncGenerators() {
 	rt.symMethod(aip, rt.sym.asyncIterator, 0, func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
 		return this, nil
 	})
+	rt.symMethod(aip, rt.sym.asyncDispose, 0, func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
+		return rt.asyncIterDispose(this)
+	})
 
 	// %AsyncGeneratorFunction.prototype% and %AsyncGeneratorPrototype%
 	afp := object.New(rt.Realm, rt.FunctionProto)

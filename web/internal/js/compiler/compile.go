@@ -202,6 +202,7 @@ type fc struct {
 	infer, inferPre string
 	assignOp        file.Idx // the assignment being compiled's operator (a const's TypeError is there, as V8's)
 	fins            []*finInfo
+	using           int32 // the register of what the innermost scope with usings has to dispose of
 	depth           int   // block contexts pushed
 	completion      int32 // a script's completion value's register (-1: none)
 	labels          []string
@@ -919,9 +920,7 @@ func (c *fc) body(list []ast.Statement) {
 		c.emitOp(OpGenInit, c.genReg)
 		c.emitOp(OpRet, c.genReg)
 	}
-	for _, st := range list {
-		c.stmt(st)
-	}
+	c.stmtList(list)
 }
 
 // initTDZ puts the hole in sc's variables that are checked for use
@@ -1368,18 +1367,22 @@ func (c *fc) storeBinding(b *binding, from *scope, src int32, init bool) {
 	if !init {
 		switch b.kind {
 		case vkImport:
-			c.emitOp(OpThrowConst, c.name(b.name))
+			c.emitOp(OpThrowConst, c.name(b.name), 0)
 			return
 		case vkConst:
 			if b.tdz {
 				c.load(b.name, -1, 0)
 			}
 			c.at(c.assignOp)
-			c.emitOp(OpThrowConst, c.name(b.name))
+			u := int32(0)
+			if b.using {
+				u = 1
+			}
+			c.emitOp(OpThrowConst, c.name(b.name), u)
 			return
 		case vkCallee:
 			if c.fi.strict {
-				c.emitOp(OpThrowConst, c.name(b.name))
+				c.emitOp(OpThrowConst, c.name(b.name), 0)
 			}
 			return
 		}
@@ -3072,7 +3075,11 @@ func (c *fc) stmt(st ast.Statement) {
 	case *ast.VariableStatement:
 		c.bindings(st.List, false)
 	case *ast.LexicalDeclaration:
-		c.bindings(st.List, true)
+		if st.Using != ast.NotUsing {
+			c.usings(st)
+		} else {
+			c.bindings(st.List, true)
+		}
 	case *ast.ExpressionStatement:
 		if c.completion >= 0 {
 			c.expr(st.Expression, c.completion)
@@ -3211,8 +3218,97 @@ func (c *fc) stmt(st ast.Statement) {
 }
 
 func (c *fc) stmtList(list []ast.Statement) {
+	using := ast.NotUsing
 	for _, st := range list {
-		c.stmt(st)
+		if d, ok := st.(*ast.LexicalDeclaration); ok {
+			using = max(using, d.Using)
+		}
+	}
+	c.disposing(using, func() {
+		for _, st := range list {
+			c.stmt(st)
+		}
+	})
+}
+
+// disposing compiles body, a scope's code with using declarations (or
+// NotUsing: with none), and what disposes of their values however it
+// ends:
+//
+//	        stack = undefined
+//	start:  body
+//	        kind = 0; goto fin
+//	thrown: (a throw in body) val = exception; kind = 1
+//	fin:    dispose of stack's (a throw: kind = 1, val = it)
+//	        by kind: on (0), throw val (1), or a jump out (2+)
+//
+// With an await using, fin is a loop, awaiting what a disposal gives.
+func (c *fc) disposing(using ast.UsingKind, body func()) {
+	if using == ast.NotUsing {
+		body()
+		return
+	}
+	outer := c.using
+	stack := int32(c.temp())
+	fin := &finInfo{kind: int32(c.temp()), val: int32(c.temp()), depth: c.depth}
+	c.using = stack
+	c.emitOp(OpMov, stack, c.konst(value.Undefined))
+	c.fins = append(c.fins, fin)
+	start := c.here()
+	body()
+	end := c.here()
+	c.fins = c.fins[:len(c.fins)-1]
+	c.using = outer
+	c.emitOp(OpMov, fin.kind, c.konst(value.Int(0)))
+	toFin := c.emitOp(OpJmp, 0)
+	c.f.Handlers = append(c.f.Handlers, Handler{Start: start, End: end, Target: c.here(), Reg: fin.val, Depth: int32(c.depth)})
+	c.emitOp(OpMov, fin.kind, c.konst(value.Int(1)))
+	c.patch(toFin)
+	for _, j := range fin.entries {
+		c.patch(j)
+	}
+	v := int32(c.temp())
+	loop := c.here()
+	done := c.emitOp(OpDispose, v, stack, 0)
+	if using == ast.AwaitUsing {
+		from := c.here()
+		c.await(v, v)
+		to := c.here()
+		c.emitOp(OpLoop, loop)
+		c.f.Handlers = append(c.f.Handlers, Handler{Start: from, End: to, Target: c.here(), Reg: v, Depth: int32(c.depth)})
+		c.emitOp(OpDisposeErr, v, stack)
+		c.emitOp(OpLoop, loop)
+	}
+	c.f.Code[done+2] = uint32(c.here())
+	j := c.emitOp(OpJnseq, 0, fin.kind, c.konst(value.Int(1)))
+	c.f.Rethrows = append(c.f.Rethrows, int32(c.here()))
+	c.emitOp(OpThrow, fin.val)
+	c.patch(j)
+	for i, x := range fin.exits {
+		j := c.emitOp(OpJnseq, 0, fin.kind, c.konst(value.Int(int32(2+i))))
+		c.jumpOut(x.target, x.cont, fin.val)
+		c.patch(j)
+	}
+}
+
+// addUsing adds v to what the scope of a using declaration disposes of.
+func (c *fc) addUsing(v int32, using ast.UsingKind) {
+	async := int32(0)
+	if using == ast.AwaitUsing {
+		async = 1
+	}
+	c.emitOp(OpUsing, v, c.using, async)
+}
+
+// usings are a using declaration's bindings.
+func (c *fc) usings(d *ast.LexicalDeclaration) {
+	for _, b := range d.List {
+		name := identName(b.Target)
+		t := int32(c.temp())
+		c.namedExpr(b.Initializer, t, name)
+		c.addUsing(t, d.Using)
+		c.store(name, t, true)
+		c.top--
 	}
 }
 
@@ -3444,12 +3540,26 @@ func (c *fc) forStmt(st *ast.ForStatement, labels []string) {
 	if hs != nil {
 		c.enterScope(hs)
 	}
-	perIter := hs != nil && hs.hasCtx
+	using := ast.NotUsing
+	if in, ok := st.Initializer.(*ast.ForLoopInitializerLexicalDecl); ok {
+		using = in.LexicalDeclaration.Using
+	}
+	c.disposing(using, func() { c.forLoop(st, labels, hs != nil && hs.hasCtx) })
+	if hs != nil {
+		c.leaveScope(hs)
+	}
+}
+
+func (c *fc) forLoop(st *ast.ForStatement, labels []string, perIter bool) {
 	switch in := st.Initializer.(type) {
 	case *ast.ForLoopInitializerVarDeclList:
 		c.bindings(in.List, false)
 	case *ast.ForLoopInitializerLexicalDecl:
-		c.bindings(in.LexicalDeclaration.List, true)
+		if in.LexicalDeclaration.Using != ast.NotUsing {
+			c.usings(&in.LexicalDeclaration)
+		} else {
+			c.bindings(in.LexicalDeclaration.List, true)
+		}
 	case *ast.ForLoopInitializerExpression:
 		c.expr(in.Expression, -1)
 	}
@@ -3485,9 +3595,6 @@ func (c *fc) forStmt(st *ast.ForStatement, labels []string) {
 		c.patch(exit)
 	}
 	c.patchBreaks(t)
-	if hs != nil {
-		c.leaveScope(hs)
-	}
 }
 
 // forIn is
@@ -3587,11 +3694,19 @@ func (c *fc) forOf(st *ast.ForOfStatement, labels []string) {
 	case *ast.ForIntoVar:
 		c.bindTarget(in.Binding.Target, v, false)
 	case *ast.ForDeclaration:
-		c.bindTarget(in.Target, v, true)
+		c.disposing(in.Using, func() {
+			if in.Using != ast.NotUsing {
+				c.addUsing(v, in.Using)
+			}
+			c.bindTarget(in.Target, v, true)
+			c.stmt(st.Body)
+		})
 	case *ast.ForIntoExpression:
 		c.bindTarget(in.Expression, v, false)
 	}
-	c.stmt(st.Body)
+	if _, ok := st.Into.(*ast.ForDeclaration); !ok {
+		c.stmt(st.Body)
+	}
 	if hs != nil {
 		c.leaveScope(hs)
 	}

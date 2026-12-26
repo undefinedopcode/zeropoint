@@ -26,10 +26,6 @@ html.globalAttrs
 html.scriptSupports
 html.unknownElements
 intl.dateTimeFormat.resolved
-js.disposableStack
-js.ermAwaitUsing
-js.explicitResourceManagement
-js.suppressedError
 js.temporal
 js.temporal.zoned
 layout.clientRects

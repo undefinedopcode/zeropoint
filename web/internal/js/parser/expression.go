@@ -994,17 +994,7 @@ func (self *_parser) parseUnaryExpression() ast.Expression {
 			if self.scope.inFuncParams {
 				self.error(idx, "Illegal await-expression in formal parameters of async function")
 			}
-			scope := self.scope
-			for scope != nil {
-				if scope.inFunction {
-					break
-				}
-				if scope.outer == nil {
-					scope.hasTLA = true
-					break
-				}
-				scope = scope.outer
-			}
+			self.noteAwait()
 			return &ast.AwaitExpression{
 				Await:    idx,
 				Argument: self.parseUnaryExpression(),
@@ -1013,6 +1003,16 @@ func (self *_parser) parseUnaryExpression() ast.Expression {
 	}
 
 	return self.parseUpdateExpression()
+}
+
+// noteAwait notes an await: a module's top level's, if it's not in a
+// function.
+func (self *_parser) noteAwait() {
+	for scope := self.scope; scope != nil && !scope.inFunction; scope = scope.outer {
+		if scope.outer == nil {
+			scope.hasTLA = true
+		}
+	}
 }
 
 func (self *_parser) parseExponentiationExpression() ast.Expression {

@@ -38,6 +38,7 @@ type binding struct {
 	kind     varKind
 	captured bool // an inner function uses it: it lives in its scope's context
 	tdz      bool // some use may come before it's initialized
+	using    bool // (a const) a using declaration's
 	catch    bool // a catch parameter (a var in its block may share its name)
 	plainFn  bool // a block's plain (not async, not generator) function: sloppy code may declare it twice
 	param    int  // its index, if a parameter
@@ -527,7 +528,7 @@ func (a *analyzer) lexical(s *scope, list []ast.Statement) bool {
 						if old := s.vars[name]; old != nil {
 							syntaxError(st.Idx, "Identifier '%s' has already been declared", name)
 						}
-						s.declare(name, kind, bindingEnd(b))
+						s.declare(name, kind, bindingEnd(b)).using = st.Using != ast.NotUsing
 					}
 				}
 			}
@@ -1158,7 +1159,7 @@ func (a *analyzer) stmt(s *scope, st ast.Statement) {
 					if hs.vars[name] != nil {
 						syntaxError(id.Idx, "Identifier '%s' has already been declared", name)
 					}
-					hs.declare(name, kind, bindingEnd(b))
+					hs.declare(name, kind, bindingEnd(b)).using = in.LexicalDeclaration.Using != ast.NotUsing
 				}
 			}
 			a.scopes[st] = hs
@@ -1301,7 +1302,8 @@ func (a *analyzer) forInOf(s *scope, node ast.Node, into ast.ForInto, src ast.Ex
 			if hs.vars[id.Name.String()] != nil {
 				syntaxError(id.Idx, "Identifier '%s' has already been declared", id.Name)
 			}
-			hs.declare(id.Name.String(), kind, 0).declEnd = 0
+			hb := hs.declare(id.Name.String(), kind, 0)
+			hb.declEnd, hb.using = 0, in.Using != ast.NotUsing
 		}
 		a.scopes[node] = hs
 		s = hs

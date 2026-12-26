@@ -506,6 +506,7 @@ type (
 		Idx   file.Idx
 		Token token.Token
 		List  []*Binding
+		Using UsingKind // (Token's CONST)
 	}
 
 	WhileStatement struct {
@@ -710,6 +711,7 @@ type (
 		Idx     file.Idx
 		IsConst bool
 		Target  BindingTarget
+		Using   UsingKind // (IsConst)
 	}
 
 	ForIntoExpression struct {
@@ -1025,3 +1027,16 @@ func (self *YieldExpression) Idx1() file.Idx {
 func (self *ForDeclaration) Idx1() file.Idx    { return self.Target.Idx1() }
 func (self *ForIntoVar) Idx1() file.Idx        { return self.Binding.Idx1() }
 func (self *ForIntoExpression) Idx1() file.Idx { return self.Expression.Idx1() }
+
+// UsingKind says whether a declaration is a using or an await using.
+type UsingKind uint8
+
+const (
+	NotUsing UsingKind = iota
+	Using
+	AwaitUsing
+)
+
+func (k UsingKind) String() string {
+	return [...]string{"const", "using", "await using"}[k]
+}

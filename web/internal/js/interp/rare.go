@@ -96,6 +96,9 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 		}
 		return k, -1, nil
 	case compiler.OpThrowConst:
+		if ops[0] == 1 {
+			return none, -1, rt.typeError("Assignment to using variable.")
+		}
 		return none, -1, rt.typeError("Assignment to constant variable.")
 	case compiler.OpThrowRef:
 		switch n := rt.Atoms.Name(f.Names[a]).String(); n {
@@ -416,6 +419,19 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 		return v, -1, th
 	case compiler.OpIterResult:
 		return rt.iterResultOp(ld(uint32(a)), ops[0], int32(ops[1]), ops[2] == 1)
+	case compiler.OpUsing:
+		return none, -1, rt.usingOp(ld(uint32(a)), regs[ops[0]], ops[0], ops[1] == 1)
+	case compiler.OpDispose:
+		b := ops[0]
+		v, pending, th := rt.disposeOp(b, regs[b], regs[b+1], regs[b+2])
+		if !pending {
+			return none, int32(ops[1]), th
+		}
+		return v, -1, th
+	case compiler.OpDisposeErr:
+		b := ops[0]
+		rt.disposeErrOp(b, ld(uint32(a)), regs[b+1], regs[b+2])
+		return none, -1, nil
 	case compiler.OpAsyncClose:
 		return rt.asyncCloseOp(ld(ops[0]), ops[1] == 1, int32(ops[2]))
 	case compiler.OpCheckObj:

@@ -1,0 +1,201 @@
+DisposableStack => length:number=0c name:string=DisposableStackc prototype:object=[object DisposableStack]
+DisposableStack.prototype => constructor:function0DisposableStackwc use:function1usewc dispose:function0disposewc adopt:function2adoptwc defer:function1deferwc move:function0movewc disposed:get(get disposed)c Symbol(Symbol.dispose):function0disposewc Symbol(Symbol.toStringTag):string=DisposableStackc
+DisposableStack global => {"writable":true,"enumerable":false,"configurable":true}
+DisposableStack call => THROW TypeError: Constructor DisposableStack requires 'new'
+AsyncDisposableStack => length:number=0c name:string=AsyncDisposableStackc prototype:object=[object AsyncDisposableStack]
+AsyncDisposableStack.prototype => constructor:function0AsyncDisposableStackwc use:function1usewc disposeAsync:function0disposeAsyncwc adopt:function2adoptwc defer:function1deferwc move:function0movewc disposed:get(get disposed)c Symbol(Symbol.asyncDispose):function0disposeAsyncwc Symbol(Symbol.toStringTag):string=AsyncDisposableStackc
+AsyncDisposableStack global => {"writable":true,"enumerable":false,"configurable":true}
+AsyncDisposableStack call => THROW TypeError: Constructor AsyncDisposableStack requires 'new'
+SuppressedError => length:number=3c name:string=SuppressedErrorc prototype:object=SuppressedError
+SuppressedError.prototype => constructor:function3SuppressedErrorwc name:string=SuppressedErrorwc message:string=wc
+SuppressedError global => {"writable":true,"enumerable":false,"configurable":true}
+SuppressedError call => [object Error]
+same dispose => true
+same async => true
+asyncIter => Symbol(Symbol.asyncIterator):function0[Symbol.asyncIterator]wc Symbol(Symbol.asyncDispose):function0[Symbol.asyncDispose]wc
+"using x=null" => THROW SyntaxError: Unexpected identifier 'x'
+"{using x}" => THROW SyntaxError: Missing initializer in using declaration
+"{using {a}=b}" => THROW SyntaxError: Unexpected token '{'
+"{using [a]=b}" => THROW ReferenceError: using is not defined
+"{using x=null,{a}=1}" => THROW SyntaxError: Missing initializer in using declaration
+"if(1) using x=null" => THROW SyntaxError: Unexpected identifier 'x'
+"switch(1){case 1:using x=null}" => THROW SyntaxError: Unexpected identifier 'x'
+"for(using x in {});" => THROW SyntaxError: Invalid 'using' in for-in loop
+"for(using x of []);" => undefined
+"for(using of of []);" => THROW SyntaxError: Unexpected token ']'
+"for(using of=null;;)break" => undefined
+"for(using x=null;;)break" => undefined
+"for(using x;;)break" => THROW SyntaxError: Missing initializer in using declaration
+"{using let=null}" => THROW SyntaxError: let is disallowed as a lexically bound name
+"{using x=null;let x}" => THROW SyntaxError: Identifier 'x' has already been declared
+"{using x=null;x=1}" => THROW TypeError: Assignment to using variable.
+"{using\nx=null}" => THROW ReferenceError: using is not defined
+"{using x=1}" => THROW TypeError: An object is expected with `using` declarations
+"{using x={}}" => THROW TypeError: Symbol(Symbol.dispose) is not a function
+"{using x={[Symbol.dispose]:1}}" => THROW TypeError: Symbol(Symbol.dispose) is not a function
+"{using x={[Symbol.dispose]:null}}" => THROW TypeError: Symbol(Symbol.dispose) is not a function
+"{using x=\"s\"}" => THROW TypeError: An object is expected with `using` declarations
+"{using x=Symbol(\"q\")}" => THROW TypeError: An object is expected with `using` declarations
+"{using x=()=>{}}" => THROW TypeError: Symbol(Symbol.dispose) is not a function
+"{using x=[1,2]}" => THROW TypeError: Symbol(Symbol.dispose) is not a function
+"{using x=class A{}}" => THROW TypeError: Symbol(Symbol.dispose) is not a function
+"{using x=new Date(0)}" => THROW TypeError: Symbol(Symbol.dispose) is not a function
+"{await using x=null}" => THROW SyntaxError: await is only valid in async functions and the top level bodies of modules
+"async()=>{await using x}" => THROW SyntaxError: Missing initializer in await using declaration
+"async()=>{await using {a}=1}" => THROW SyntaxError: Unexpected token '{'
+"async()=>{for(await using x in{});}" => THROW SyntaxError: Invalid 'using' in for-in loop
+"async()=>{for(await using x of[]);}" => async()=>{for(await using x of[]);}
+"async()=>{for(await using of of[]);}" => async()=>{for(await using of of[]);}
+"async()=>{for await(using x of[]);}" => async()=>{for await(using x of[]);}
+"async()=>{for(await using x=null;;);}" => async()=>{for(await using x=null;;);}
+"async()=>{if(1)await using x=null}" => THROW SyntaxError: Unexpected identifier 'x'
+"async()=>{await using\nx=null}" => async()=>{await using
+x=null}
+"async()=>{await using=null}" => THROW SyntaxError: Invalid left-hand side in assignment
+"{var using=[5];using[0]}" => 5
+"{var using=[5],x=0;using\n[x]}" => 5
+"lbl:using x=null" => THROW SyntaxError: Unexpected identifier 'x'
+"{lbl:using x=null}" => THROW SyntaxError: Unexpected identifier 'x'
+"while(0)using x=null" => THROW SyntaxError: Unexpected identifier 'x'
+"{x;using x=null}" => THROW ReferenceError: Cannot access 'x' before initialization
+"{using x=null;{let f=()=>x;f()}}" => null
+"{using yield=null}" => undefined
+"{using await=null}" => undefined
+"{using static=null}" => undefined
+"{\"use strict\";using x=y9}" => THROW ReferenceError: y9 is not defined
+"{using x=0}" => THROW TypeError: An object is expected with `using` declarations
+"{using x=NaN}" => THROW TypeError: An object is expected with `using` declarations
+"{using x=false}" => THROW TypeError: An object is expected with `using` declarations
+"{using x=\"\"}" => THROW TypeError: An object is expected with `using` declarations
+F "using x=null" => ok
+F "{using x}" => THROW SyntaxError: Missing initializer in using declaration
+F "{using {a}=b}" => THROW SyntaxError: Unexpected token '{'
+F "{using [a]=b}" => ok
+F "{using x=null,{a}=1}" => THROW SyntaxError: Missing initializer in using declaration
+F "if(1) using x=null" => THROW SyntaxError: Unexpected identifier 'x'
+F "switch(1){case 1:using x=null}" => THROW SyntaxError: Unexpected identifier 'x'
+F "for(using x in {});" => THROW SyntaxError: Invalid 'using' in for-in loop
+F "for(using x of []);" => ok
+F "for(using of of []);" => THROW SyntaxError: Unexpected token ']'
+F "for(using of=null;;)break" => ok
+F "for(using x=null;;)break" => ok
+F "for(using x;;)break" => THROW SyntaxError: Missing initializer in using declaration
+F "{using let=null}" => THROW SyntaxError: let is disallowed as a lexically bound name
+F "{using x=null;let x}" => THROW SyntaxError: Identifier 'x' has already been declared
+F "{using x=null;x=1}" => ok
+F "{using\nx=null}" => ok
+F "{using x=1}" => ok
+F "{using x={}}" => ok
+F "{using x={[Symbol.dispose]:1}}" => ok
+F "{using x={[Symbol.dispose]:null}}" => ok
+F "{using x=\"s\"}" => ok
+F "{using x=Symbol(\"q\")}" => ok
+F "{using x=()=>{}}" => ok
+F "{using x=[1,2]}" => ok
+F "{using x=class A{}}" => ok
+F "{using x=new Date(0)}" => ok
+F "{await using x=null}" => THROW SyntaxError: await is only valid in async functions and the top level bodies of modules
+F "async()=>{await using x}" => THROW SyntaxError: Missing initializer in await using declaration
+F "async()=>{await using {a}=1}" => THROW SyntaxError: Unexpected token '{'
+F "async()=>{for(await using x in{});}" => THROW SyntaxError: Invalid 'using' in for-in loop
+F "async()=>{for(await using x of[]);}" => ok
+F "async()=>{for(await using of of[]);}" => ok
+F "async()=>{for await(using x of[]);}" => ok
+F "async()=>{for(await using x=null;;);}" => ok
+F "async()=>{if(1)await using x=null}" => THROW SyntaxError: Unexpected identifier 'x'
+F "async()=>{await using\nx=null}" => ok
+F "async()=>{await using=null}" => THROW SyntaxError: Invalid left-hand side in assignment
+F "{var using=[5];using[0]}" => ok
+F "{var using=[5],x=0;using\n[x]}" => ok
+F "lbl:using x=null" => THROW SyntaxError: Unexpected identifier 'x'
+F "{lbl:using x=null}" => THROW SyntaxError: Unexpected identifier 'x'
+F "while(0)using x=null" => THROW SyntaxError: Unexpected identifier 'x'
+F "{x;using x=null}" => ok
+F "{using x=null;{let f=()=>x;f()}}" => ok
+F "{using yield=null}" => ok
+F "{using await=null}" => ok
+F "{using static=null}" => ok
+F "{\"use strict\";using x=y9}" => ok
+F "{using x=0}" => ok
+F "{using x=NaN}" => ok
+F "{using x=false}" => ok
+F "{using x=\"\"}" => ok
+F "using x=null" => ok
+F "{using x=null}" => ok
+F "export using x=null" => THROW SyntaxError: Unexpected token 'export'
+F "await using x=null" => THROW SyntaxError: await is only valid in async functions and the top level bodies of modules
+F "{await using x=null}" => THROW SyntaxError: await is only valid in async functions and the top level bodies of modules
+  dispose 12
+  dispose 11
+sup => S(Error: e11,S(Error: e12,Error: body;An error was suppressed during disposal;stack:get()setc message:string=An error was suppressed during disposalwc error:object=Error: e12wc suppressed:object=Error: bodywc);An error was suppressed during disposal;stack:get()setc message:string=An error was suppressed during disposalwc error:object=Error: e11wc suppressed:object=SuppressedError: An error was suppressed during disposalwc)
+sup msg => stack:get()setc message:string=mwc error:number=1wc suppressed:number=2wc
+sup msg0 => stack:get()setc error:undefined=undefinedwc suppressed:undefined=undefinedwc
+sup s => SuppressedError: m
+use 1 => THROW TypeError: An object is expected with `using` declarations
+use {} => THROW TypeError: Symbol(Symbol.dispose) is not a function
+use bad => THROW TypeError: Symbol(Symbol.dispose) is not a function
+use null => null
+defer 1 => THROW TypeError: 1 is not a function
+adopt 1 => THROW TypeError: 2 is not a function
+defer () => THROW TypeError: undefined is not a function
+disposed use => THROW ReferenceError: Cannot call DisposableStack.prototype.use on an already-disposed DisposableStack
+disposed adopt => THROW ReferenceError: Cannot call DisposableStack.prototype.adopt on an already-disposed DisposableStack
+disposed defer => THROW ReferenceError: Cannot call DisposableStack.prototype.defer on an already-disposed DisposableStack
+disposed move => THROW ReferenceError: Cannot call DisposableStack.prototype.move on an already-disposed DisposableStack
+disposed dispose => undefined
+recv use => THROW TypeError: Method DisposableStack.prototype.use called on incompatible receiver #<Object>
+recv adopt => THROW TypeError: Method DisposableStack.prototype.adopt called on incompatible receiver #<Object>
+recv defer => THROW TypeError: Method DisposableStack.prototype.defer called on incompatible receiver #<Object>
+recv move => THROW TypeError: Method DisposableStack.prototype.move called on incompatible receiver #<Object>
+recv dispose => THROW TypeError: Method DisposableStack.prototype.dispose called on incompatible receiver #<Object>
+recv disposed => THROW TypeError: Method get DisposableStack.prototype.disposed called on incompatible receiver #<Object>
+A use 1 => THROW TypeError: An object is expected with `using` declarations
+A use {} => THROW TypeError: Symbol(Symbol.dispose) is not a function
+A defer => THROW TypeError: 1 is not a function
+A adopt => THROW TypeError: 1 is not a function
+A disposed use => THROW ReferenceError: Cannot call AsyncDisposableStack.prototype.use on an already-disposed DisposableStack
+A disposed adopt => THROW ReferenceError: Cannot call AsyncDisposableStack.prototype.adopt on an already-disposed DisposableStack
+A disposed defer => THROW ReferenceError: Cannot call AsyncDisposableStack.prototype.defer on an already-disposed DisposableStack
+A disposed move => THROW ReferenceError: Cannot call AsyncDisposableStack.prototype.move on an already-disposed DisposableStack
+A recv use => THROW TypeError: Method AsyncDisposableStack.prototype.use called on incompatible receiver #<Object>
+A recv adopt => THROW TypeError: Method AsyncDisposableStack.prototype.adopt called on incompatible receiver #<Object>
+A recv defer => THROW TypeError: Method AsyncDisposableStack.prototype.defer called on incompatible receiver #<Object>
+A recv move => THROW TypeError: Method AsyncDisposableStack.prototype.move called on incompatible receiver #<Object>
+A recv disposed => THROW TypeError: Method get AsyncDisposableStack.prototype.disposed called on incompatible receiver #<Object>
+  dispose 13
+stack trace => Error: e13
+    at [Symbol.dispose] api.html:15:101)
+    at ff api.html:30:44)
+    at api.html:30:58
+    at p api.html:4:40)
+    at api.html:30:1
+  dispose 14
+  dispose 13
+stack sup => SuppressedError: An error was suppressed during disposal
+    at ff api.html:31:54)
+    at api.html:31:68
+    at p api.html:4:40)
+    at api.html:31:1
+disposers => Iterator,DisposableStack,AsyncDisposableStack
+clone => stack:get()setc message:string=mwcError
+inspect gens => function
+A recv dA TypeError: Receiver is not an AsyncDisposableStack
+order one a1 0 1 r:1 END 2 3 4 5 6 7 8 9 10 11
+order two a2 0 a1 1 2 r:undefined END 3 4 5 6 7 8 9 10 11
+order null 0 1 r:2 END 2 3 4 5 6 7 8 9 10 11
+order null,null 0 1 r:2 END 2 3 4 5 6 7 8 9 10 11
+order mix null sync 0 s1 1 r:2 END 2 3 4 5 6 7 8 9 10 11
+order mix sync null s1 0 1 r:2 END 2 3 4 5 6 7 8 9 10 11
+order sync fallback s1 0 1 r:2 END 2 3 4 5 6 7 8 9 10 11
+order sync fallback throw s1 0 1 x:Error: Y1 END 2 3 4 5 6 7 8 9 10 11
+order mix all s3 s2 0 s1 a1 1 2 r:undefined END 3 4 5 6 7 8 9 10 11
+order errs s2 0 s1 a1 1 2 x:S(Error: E1,S(Error: Y1,S(Error: Y2,Error: body)setc message:string=An error was suppressed during disposalwc error:object=Error: Y2wc suppressed:object=Error: bodywc))setc message:string=An error was suppressed during disposalwc error:object=Error: Y1wc suppressed:object=SuppressedError: An error was suppressed during disposalwc))setc message:string=An error was suppressed during disposalwc error:object=Error: E1wc suppressed:object=SuppressedError: An error was suppressed during disposalwc) END 3 4 5 6 7 8 9 10 11
+order not reached 0 r:3 END 1 2 3 4 5 6 7 8 9 10 11
+order loop a1 0 1 a2 2 3 r:3 END 4 5 6 7 8 9 10 11
+order break a1 0 1 r:b END 2 3 4 5 6 7 8 9 10 11
+order stack ad7 0 d 1 s1 2 a1 3 4 5 r:true END 6 7 8 9 10 11
+order stack empty 0 1 r:true END 2 3 4 5 6 7 8 9 10 11
+order stack null 0 1 2 r:undefined END 3 4 5 6 7 8 9 10 11
+order stack errs s2 0 a1 1 2 3 x:S(Error: E1,Error: Y2)setc message:string=An error was suppressed during disposalwc error:object=Error: E1wc suppressed:object=Error: Y2wc) END 4 5 6 7 8 9 10 11
+order asyncgen 0 1 2 a1 3 4 5 r:1 END 6 7 8 9 10 11
+order asyncIter dispose 0 1 2 f 3 4 5 r:1 END 6 7 8 9 10 11

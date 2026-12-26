@@ -31,7 +31,7 @@ func (self *_parser) parseStatementList() (list []ast.Statement) {
 	prologue := self.scope.prologue
 	self.scope.prologue = false
 	for self.token != token.RIGHT_BRACE && self.token != token.EOF {
-		self.scope.allowLet = true
+		self.scope.allowLet, self.scope.allowUsing = true, true
 		list = append(list, self.parseStatement())
 		prologue = prologue && self.directive(list[len(list)-1])
 	}
@@ -160,6 +160,12 @@ func (self *_parser) parseStatement() ast.Statement {
 
 				return imp
 			}
+		}
+	}
+
+	if self.scope.allowLet && self.scope.allowUsing {
+		if using := self.usingAhead(false); using != ast.NotUsing {
+			return self.parseUsingDeclaration(using)
 		}
 	}
 
@@ -663,7 +669,7 @@ func (self *_parser) parseCaseStatement() *ast.CaseStatement {
 			self.token == token.DEFAULT {
 			break
 		}
-		self.scope.allowLet = true
+		self.scope.allowLet, self.scope.allowUsing = true, false
 		node.Consequent = append(node.Consequent, self.parseStatement())
 
 	}
@@ -758,8 +764,16 @@ func (self *_parser) parseForOrForInStatement() ast.Statement {
 				tok = token.IDENTIFIER
 			}
 		}
+		using := self.usingAhead(true)
+		if using != ast.NotUsing {
+			tok = token.CONST
+		}
 		if tok == token.VAR || tok == token.LET || tok == token.CONST {
 			idx := self.idx
+			if using == ast.AwaitUsing {
+				self.next()
+				self.noteAwait()
+			}
 			self.next()
 			var list []*ast.Binding
 			if tok == token.VAR {
@@ -774,6 +788,13 @@ func (self *_parser) parseForOrForInStatement() ast.Statement {
 				} else if self.token == token.IDENTIFIER && self.literal == "of" {
 					self.next()
 					forOf = true
+				}
+			}
+			if using != ast.NotUsing {
+				if forIn {
+					self.error(idx, "Invalid 'using' in for-in loop")
+				} else if !forOf {
+					self.checkUsing(list, using)
 				}
 			}
 			if forIn || forOf {
@@ -796,6 +817,7 @@ func (self *_parser) parseForOrForInStatement() ast.Statement {
 						Idx:     idx,
 						IsConst: tok == token.CONST,
 						Target:  list[0].Target,
+						Using:   using,
 					}
 				}
 			} else {
@@ -810,6 +832,7 @@ func (self *_parser) parseForOrForInStatement() ast.Statement {
 							Idx:   idx,
 							Token: tok,
 							List:  list,
+							Using: using,
 						},
 					}
 				}
@@ -920,6 +943,65 @@ func (self *_parser) parseLexicalDeclaration(tok token.Token) *ast.LexicalDeclar
 	}
 }
 
+// usingAhead says whether a using declaration starts here (or an await
+// using): "using", then on the same line a name. In a for's head (forHead)
+// "using of" isn't one, but for (using of = …; …).
+func (self *_parser) usingAhead(forHead bool) ast.UsingKind {
+	isUsing := func() bool { return self.token == token.IDENTIFIER && self.literal == "using" }
+	if !isUsing() && (self.token != token.AWAIT || !self.scope.allowAwait || !self.scope.inAsync) {
+		return ast.NotUsing
+	}
+	var state parserState
+	self.mark(&state)
+	defer self.restore(&state)
+	// next goes to the next token, if it's on this line
+	next := func() bool {
+		self.next()
+		return !strings.ContainsAny(self.slice(self.prevTokenEnd, self.idx), "\n\r\u2028\u2029")
+	}
+	kind := ast.Using
+	if self.token == token.AWAIT {
+		kind = ast.AwaitUsing
+		if !next() || !isUsing() {
+			return ast.NotUsing
+		}
+	}
+	if !next() || !self.isBindingId(self.token) && self.token != token.AWAIT && self.token != token.YIELD {
+		return ast.NotUsing
+	}
+	if forHead && kind == ast.Using && self.token == token.IDENTIFIER && self.literal == "of" {
+		if self.next(); self.token != token.ASSIGN {
+			return ast.NotUsing
+		}
+	}
+	return kind
+}
+
+func (self *_parser) parseUsingDeclaration(using ast.UsingKind) *ast.LexicalDeclaration {
+	idx := self.idx
+	if using == ast.AwaitUsing {
+		self.next()
+		self.noteAwait()
+	}
+	self.next()
+	list := self.parseVariableDeclarationList()
+	self.checkUsing(list, using)
+	self.semicolon()
+
+	return &ast.LexicalDeclaration{Idx: idx, Token: token.CONST, List: list, Using: using}
+}
+
+// checkUsing checks a using declaration's bindings: names, each with an
+// initializer.
+func (self *_parser) checkUsing(list []*ast.Binding, using ast.UsingKind) {
+	for _, b := range list {
+		if _, ok := b.Target.(*ast.Identifier); !ok || b.Initializer == nil {
+			self.error(b.Target.Idx0(), "Missing initializer in %s declaration", using)
+			return
+		}
+	}
+}
+
 func (self *_parser) parseDoWhileStatement() ast.Statement {
 	inIteration := self.scope.inIteration
 	self.scope.inIteration = true
@@ -991,7 +1073,7 @@ func (self *_parser) parseSourceElements() (body []ast.Statement) {
 		self.scope.strict = true
 	}
 	for self.token != token.EOF {
-		self.scope.allowLet = true
+		self.scope.allowLet, self.scope.allowUsing = true, self.opts.module
 		if self.opts.module {
 			self.scope.allowImportExport = true
 			self.scope.allowAwait = true

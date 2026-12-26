@@ -9,6 +9,7 @@ type _scope struct {
 	outer             *_scope
 	allowIn           bool
 	allowLet          bool
+	allowUsing        bool // a using declaration may come here (not at a script's top, nor right in a case)
 	allowImportExport bool
 	inIteration       bool
 	inSwitch          bool

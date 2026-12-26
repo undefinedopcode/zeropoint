@@ -253,6 +253,12 @@ func (rt *Runtime) frame(p pcAt) StackFrame {
 	if f.Name != nil {
 		name = f.Name.String()
 	}
+	if name == "" && p.fn != nil {
+		// (a computed key's: known when it's made)
+		if n, ok := p.fn.GetOwnProperty(rt.atoms.name); ok && n.Flags&object.IsAccessor == 0 && n.Value.Kind() == value.KindString {
+			name = atom.StringOf(n.Value).String()
+		}
+	}
 	if name == "" {
 		name = f.Inferred
 	}
@@ -283,7 +289,7 @@ func (rt *Runtime) frame(p pcAt) StackFrame {
 		t := rt.receiverName(p.this)
 		sf.TypeName = t
 		switch {
-		case strings.HasPrefix(name, "get ") || strings.HasPrefix(name, "set "):
+		case strings.HasPrefix(name, "get ") || strings.HasPrefix(name, "set ") || strings.HasPrefix(name, "["):
 			sf.Func = name
 		case name == "":
 			sf.Func = t + ".<anonymous>"
@@ -348,7 +354,7 @@ func (rt *Runtime) evalOrigin() string {
 	}
 	fr := &rt.frames[len(rt.frames)-1]
 	f := fr.f
-	sf := rt.frame(pcAt{f: f, pc: fr.pc - 1, this: fr.this})
+	sf := rt.frame(pcAt{f: f, pc: fr.pc - 1, this: fr.this, fn: fr.fn})
 	loc := sf.File
 	if f.File != nil && f.File.Origin() == "" {
 		pos := f.File.Unshifted(f.Position(int(fr.pc - 1)))
@@ -400,7 +406,7 @@ func (rt *Runtime) setupStack() {
 	if rt.stackGet != nil {
 		return
 	}
-	rt.stackGet = rt.NewNative("stack", 0, func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
+	rt.stackGet = rt.NewNative("", 0, func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
 		o := object.Of(this)
 		if o == nil {
 			return value.Undefined, nil
@@ -419,7 +425,7 @@ func (rt *Runtime) setupStack() {
 		}
 		return t.text, nil
 	})
-	rt.stackSet = rt.NewNative("stack", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
+	rt.stackSet = rt.NewNative("", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
 		if o := object.Of(this); o != nil {
 			if t, ok := o.Host().(*errorTag); ok {
 				t.text, t.made, t.at = arg(args, 0), true, nil
