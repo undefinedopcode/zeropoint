@@ -65,3 +65,12 @@ func CalendarDate(cal string, day int) (r temporal.CalDate, ok bool) {
 // SetTemporalLocale makes fn the current realm's toLocaleString of
 // Temporal's objects: it gets the object, the locales and the options.
 func (rt *Runtime) SetTemporalLocale(fn value.Value) { rt.temporalLocale = fn }
+
+// localeArgs is what a list's toLocaleString gives its elements': the
+// locales and the options, if there's Intl.
+func (rt *Runtime) localeArgs(args []value.Value) []value.Value {
+	if rt.temporalLocale.IsUndefined() {
+		return nil
+	}
+	return []value.Value{arg(args, 0), arg(args, 1)}
+}

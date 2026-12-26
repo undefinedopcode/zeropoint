@@ -505,7 +505,7 @@ func (rt *Runtime) setupArrayMore(ctor *Function) {
 		}
 		return out.o.Value(), nil
 	})
-	rt.method(ap, "toLocaleString", 0, func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
+	rt.method(ap, "toLocaleString", 0, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
 		a, n, th := rt.arrayThis(this, "toLocaleString")
 		if th != nil {
 			return value.Undefined, th
@@ -527,7 +527,7 @@ func (rt *Runtime) setupArrayMore(ctor *Function) {
 			if v.IsNullish() {
 				continue
 			}
-			r, th := rt.invoke(v, "toLocaleString")
+			r, th := rt.invoke(v, "toLocaleString", rt.localeArgs(args)...)
 			if th != nil {
 				return value.Undefined, th
 			}

@@ -16,6 +16,7 @@ import (
 	"github.com/undefinedopcode/zeropoint/web/internal/js/zones"
 	"golang.org/x/text/collate"
 	"golang.org/x/text/language"
+	"golang.org/x/text/unicode/norm"
 )
 
 //go:embed zscript_intl.js
@@ -110,8 +111,8 @@ func (e *scriptEnv) setupIntl() {
 		}
 		return js.Null
 	}))
-	native.Set("collator", vm.ToValue(func(loc, sensitivity string, numeric bool, caseFirst string, ignorePunct bool) js.Value {
-		return vm.ToValue(newCollator(loc, sensitivity, numeric, caseFirst, ignorePunct))
+	native.Set("collator", vm.ToValue(func(loc, sensitivity string, numeric bool, caseFirst string, ignorePunct bool, collation string) js.Value {
+		return vm.ToValue(newCollator(loc, sensitivity, numeric, caseFirst, ignorePunct, collation))
 	}))
 	native.Set("zones", vm.ToValue(zonesOf))
 	// temporal is [kind, time, calendar, zone, a duration's fields] of one
@@ -124,6 +125,8 @@ func (e *scriptEnv) setupIntl() {
 		return vm.ToValue([]any{t.Kind, t.Ms, t.Calendar, t.Zone, t.Duration})
 	}))
 	native.Set("temporalLocale", vm.ToValue(vm.SetTemporalLocale))
+	// combining is a character's canonical combining class.
+	native.Set("combining", vm.ToValue(func(s string) int { return int(norm.NFD.PropertiesString(s).CCC()) }))
 	native.Set("segment", vm.ToValue(func(s, granularity string) js.Value {
 		return vm.ToValue(segmentUTF16(s, granularity))
 	}))
@@ -133,8 +136,25 @@ func (e *scriptEnv) setupIntl() {
 }
 
 // newCollator is a comparison as Intl.Collator's options ask, for loc
-// (caseFirst "": the locale's).
-func newCollator(loc, sensitivity string, numeric bool, caseFirst string, ignorePunct bool) func(a, b string) int {
+// (caseFirst "": the locale's; collation "": its usual one).
+func newCollator(loc, sensitivity string, numeric bool, caseFirst string, ignorePunct bool, collation string) func(a, b string) int {
+	cmp := collator(loc, sensitivity, numeric, caseFirst, collation)
+	if !ignorePunct {
+		return cmp
+	}
+	// (x/text's -ka-shifted finds everything equal)
+	strip := func(s string) string {
+		return strings.Map(func(r rune) rune {
+			if unicode.IsPunct(r) || unicode.IsSpace(r) {
+				return -1
+			}
+			return r
+		}, s)
+	}
+	return func(a, b string) int { return cmp(strip(a), strip(b)) }
+}
+
+func collator(loc, sensitivity string, numeric bool, caseFirst, collation string) func(a, b string) int {
 	tag, err := language.Parse(loc)
 	if err != nil {
 		tag = language.Und
@@ -150,8 +170,8 @@ func newCollator(loc, sensitivity string, numeric bool, caseFirst string, ignore
 		}
 	}
 	ext := ""
-	if ignorePunct {
-		ext += "-ka-shifted"
+	if collation != "" {
+		ext += "-co-" + collation
 	}
 	if ext != "" {
 		if t, err := language.Parse(tag.String() + "-u" + ext); err == nil {
@@ -203,7 +223,11 @@ func segmentUTF16(s, granularity string) []int {
 	if granularity != "word" {
 		it := seg.GraphemeIterator()
 		for it.Next() {
-			out = append(out, u16[it.Grapheme().Offset])
+			i := it.Grapheme().Offset
+			if i > 0 && rs[i-1] == 0x200d && rs[i] >= 0x1f9b0 && rs[i] <= 0x1f9b3 {
+				continue // (hair, joined to a person: go-text parts them)
+			}
+			out = append(out, u16[i])
 		}
 		return out
 	}

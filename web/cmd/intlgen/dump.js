@@ -366,7 +366,7 @@
     return Array.from(s).map(function (c) { var i = d.indexOf(c); return i >= 0 ? String(i) : c; }).join("");
   }
 
-  function numbers(loc) {
+  function numbers(loc, signs) {
     var N = {};
     var nf = new Intl.NumberFormat(loc, { maximumFractionDigits: 3 });
     var p = nf.formatToParts(-1234567.891);
@@ -384,6 +384,14 @@
     N.nan = new Intl.NumberFormat(loc).format(NaN); N.inf = new Intl.NumberFormat(loc).format(Infinity);
     N.exp = first(new Intl.NumberFormat(loc, { notation: "scientific" }).formatToParts(1234), "exponentSeparator");
     function t(o, v) { return tmpl(numberRun(new Intl.NumberFormat(loc, o).formatToParts(v)), numTok); }
+    // The signs and patterns of the other numbering systems that have
+    // their own: Arabic's two, and Latin's where the locale's is one.
+    N.sys = {};
+    if (loc.indexOf("-u-") < 0) ["arab", "arabext", "latn"].forEach(function (nu) {
+      if (nu === N.nu) return;
+      var x = numbers(loc + "-u-nu-" + nu, true), y = N.sys[nu] = {};
+      ["currencyGroup", "currencyDecimal", "group", "decimal", "minus", "plus", "nan", "exp", "decimalT", "percentT", "currencyT"].forEach(function (k) { y[k] = x[k]; });
+    });
     N.decimalT = [t({}, 1.5), t({}, -1.5)];
     N.percentT = [t({ style: "percent" }, 0.5), t({ style: "percent" }, -0.5)];
     N.sci = t({ notation: "scientific" }, 1234);
@@ -395,6 +403,7 @@
         N.currencyT[d + "/" + s] = [t(o, 1234.5), t(o, -1234.5)];
       });
     });
+    if (signs) return N;
     var cats = samples(loc, "cardinal");
     N.currencies = {};
     CURRENCIES.forEach(function (c) {
@@ -509,7 +518,7 @@
   function info(loc) {
     var l = new Intl.Locale(loc), wi = l.getWeekInfo ? l.getWeekInfo() : l.weekInfo, ti = l.getTextInfo ? l.getTextInfo() : l.textInfo;
     var max = l.maximize();
-    return { week: wi, dir: ti && ti.direction, max: max.toString(),
+    return { collations: l.getCollations(), collation: new Intl.Collator(loc).resolvedOptions().collation, week: wi, dir: ti && ti.direction, max: max.toString(),
       plurals: { cardinal: new Intl.PluralRules(loc).resolvedOptions().pluralCategories, ordinal: new Intl.PluralRules(loc, { type: "ordinal" }).resolvedOptions().pluralCategories } };
   }
 

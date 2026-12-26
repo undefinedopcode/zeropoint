@@ -1438,7 +1438,7 @@ func (rt *Runtime) setupTAProto(tap *object.Object) {
 		a, _, th := rt.taSpeciesCreate(this, t, ctorArgs)
 		return a, th
 	})
-	rt.method(tap, "toLocaleString", 0, func(rt *Runtime, this value.Value, _ []value.Value) (value.Value, *Throw) {
+	rt.method(tap, "toLocaleString", 0, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
 		t, n, th := rt.taRecord(this)
 		if th != nil {
 			return value.Undefined, th
@@ -1456,7 +1456,7 @@ func (rt *Runtime) setupTAProto(tap *object.Object) {
 			if th != nil {
 				return value.Undefined, th
 			}
-			r, th := rt.Call(m, v, nil)
+			r, th := rt.Call(m, v, rt.localeArgs(args))
 			if th != nil {
 				return value.Undefined, th
 			}

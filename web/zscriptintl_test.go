@@ -141,3 +141,25 @@ func TestLanguagesFromEnv(t *testing.T) {
 		t.Errorf("Accept-Language %q", got)
 	}
 }
+
+// TestIntlObjects checks what Intl's objects are like, apart from what
+// they format.
+func TestIntlObjects(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body>`), "https://e.com/")
+	for _, c := range []struct{ src, want string }{
+		{`Reflect.ownKeys(new Intl.NumberFormat()).length`, "0"},
+		{`String(new Intl.Collator()) + Object.keys(Intl.DateTimeFormat.prototype).length`, "[object Intl.Collator]0"},
+		{`try { Intl.ListFormat.prototype.format.call({}) } catch (e) { e.message }`, "Method Intl.ListFormat.prototype.format called on incompatible receiver #<Object>"},
+		{`"prototype" in Intl.DateTimeFormat.prototype.formatToParts`, "false"},
+		{`new Intl.NumberFormat("en-u-nu-arab").format(-1234.5)`, "\u061c-\u0661\u066c\u0662\u0663\u0664\u066b\u0665"},
+		{`new Intl.NumberFormat("en", {numberingSystem: "beng"}).format(12)`, "\u09e7\u09e8"},
+		{`new Intl.DateTimeFormat("en-u-hc-h23-ca-bogus", {hour: "numeric"}).resolvedOptions().locale`, "en-u-hc-h23"},
+		{`["a.b", "ab"].sort(new Intl.Collator("en", {ignorePunctuation: true}).compare).join() + new Intl.Collator("th").compare("a", "b")`, "a.b,ab-1"},
+		{`Object.prototype.style = "percent"; Object.defineProperty(Object.prototype, "locale", {set() { throw 1 }, configurable: true}); var r = new Intl.NumberFormat("en", {__proto__: null}).format(5) + (5).toLocaleString("en"); delete Object.prototype.style; delete Object.prototype.locale; r`, "55"},
+		{`[1.005, 999.9995, 9999.995, -0, 0.995, 1e15].map(v => v.toLocaleString("en", {maximumFractionDigits: 2})).join(" ")`, "1.01 1,000 10,000 -0 1 1,000,000,000,000,000"},
+	} {
+		if got := eval(t, z, c.src); got != c.want {
+			t.Errorf("%s\n got %q\nwant %q", c.src, got, c.want)
+		}
+	}
+}
