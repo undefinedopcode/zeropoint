@@ -689,6 +689,10 @@ func (e *scriptEnv) setupNet() {
 		}
 		return js.Bool(e.z.stickyActivated() || e.z.activated())
 	})
+	host.SetOperation("optionOn", 2, func(c js.Call) js.Value {
+		dom.InitSelected(e.nodeOf(c.Arg(0)), c.Arg(1).Truthy())
+		return js.Undefined
+	})
 	host.SetOperation("showPicker", 1, func(c js.Call) js.Value {
 		if n := e.nodeOf(c.Arg(0)); n != nil {
 			e.z.showPicker(n)

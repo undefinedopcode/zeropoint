@@ -69,7 +69,7 @@ func TestFormGet(t *testing.T) {
 	v.text = "a&b"
 	fm.value(field(fm, "c2")).checked = true
 	fm.pick(fm.fields[5]) // radio b
-	fm.value(field(fm, "s")).choice = "One"
+	dom.PickOption(field(fm, "s").n, options(field(fm, "s").n)[0])
 	u, _, _ = fm.submission(field(fm, "q"), nil)
 	q := u.Query()
 	if q.Get("q") != "a&b" || q.Get("c2") != "yes" || q.Get("r") != "b" || q.Get("s") != "One" {
@@ -133,9 +133,9 @@ func TestFormEvents(t *testing.T) {
 	c2, s, m, pw := field(fm, "c2"), field(fm, "s"), field(fm, "m"), field(fm, "pw")
 	gen := fm.gen
 	ev(zp.Toggled{ID: c2.id, On: true})
-	ev(zp.Selected{ID: s.id, Value: "One"})
-	ev(zp.Selected{ID: m.id, Value: "B"})
-	ev(zp.Selected{ID: m.id, Value: "A"})
+	ev(zp.Selected{ID: s.id, Value: "0"})
+	ev(zp.Selected{ID: m.id, Value: "1"})
+	ev(zp.Selected{ID: m.id, Value: "0"})
 	ev(zp.TextChanged{ID: pw.id, Text: "new"})
 	ev(zp.Selected{ID: fm.fields[5].id, Value: "on"})
 	if fm.gen == gen {

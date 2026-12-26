@@ -524,6 +524,7 @@ func (e *scriptEnv) close() {
 	if e.d != nil {
 		e.d.dom.Changed = nil
 		e.d.dom.Inserted, e.d.dom.Removed, e.d.dom.AttrChanged, e.d.dom.Observe = nil, nil, nil, nil
+		e.d.dom.QueueSelect = nil
 	}
 }
 

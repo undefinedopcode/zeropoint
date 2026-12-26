@@ -1243,6 +1243,7 @@ func (z *Zero) turnTo(d *zeroDoc, ts *text.System) {
 		gen = z.form.gen + 1 // the toolkit's controls go
 	}
 	z.form = parseForm(d)
+	z.watchSelects(d)
 	z.form.dates = z.dateLocale()
 	z.form.gen = gen
 	// The whole page after what had come of it keeps the place.

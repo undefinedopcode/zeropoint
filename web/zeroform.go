@@ -3,11 +3,9 @@ package web
 import (
 	"bytes"
 	"fmt"
-	"maps"
 	"math"
 	"mime/multipart"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -58,12 +56,11 @@ type zfield struct {
 	// box's value when ticked); label a button's text.
 	value, label, placeholder string
 	checked                   bool
-	options                   []zp.Option
-	selected                  string // the value of the option selected first
+	options                   []zp.Option // a <select>'s, by index
+	optionsAt                 uint64      // the document's Shape when they were
 	disabled, readOnly        bool
-	multiple                  bool            // a <select> choosing any number
-	rows                      int             // a <select>'s: more than 1 for a list box
-	chosen                    map[string]bool // a multiple <select>'s options selected first
+	multiple                  bool // a <select> choosing any number
+	rows                      int  // a <select>'s: more than 1 for a list box
 	lo, hi, step              float64
 	image                     bool // an <input type=image>
 	// date is a date or time field's type ("date", "time"…; its kind is
@@ -76,14 +73,9 @@ type zfield struct {
 type zvalue struct {
 	text    string
 	checked bool
-	choice  string
-	chosen  map[string]bool // a multiple <select>'s
-	// picked says a select's choice was made (by the user, or a script
-	// setting it): till then its options' selected attributes decide.
-	picked bool
-	num    float64
-	color  zp.Color
-	date   *dateState // a date or time field's (dateOf)
+	num     float64
+	color   zp.Color
+	date    *dateState // a date or time field's (dateOf)
 }
 
 // zform is a document's fields and their values.
@@ -142,35 +134,8 @@ func parseForm(d *zeroDoc) *zform {
 		case atom.Textarea:
 			fl = &zfield{kind: fieldTextArea, value: strings.TrimPrefix(n.TextContent(), "\n"), placeholder: n.Attr("placeholder")}
 		case atom.Select:
-			fl = &zfield{kind: fieldSelect, multiple: n.HasAttr("multiple"), rows: layout.ListRows(n), chosen: map[string]bool{}}
-			first := ""
-			n.Walk(func(o *dom.Node) bool {
-				if !o.Is(atom.Option) {
-					return true
-				}
-				label := strings.Join(strings.Fields(o.TextContent()), " ")
-				if l := o.Attr("label"); l != "" {
-					label = l
-				}
-				value := label
-				if o.HasAttr("value") {
-					value = o.Attr("value")
-				}
-				if len(fl.options) == 0 {
-					first = value
-				}
-				if o.HasAttr("selected") {
-					if fl.selected == "" {
-						fl.selected = value
-					}
-					fl.chosen[value] = true
-				}
-				fl.options = append(fl.options, zp.Option{Value: value, Label: label})
-				return false
-			})
-			if fl.selected == "" && fl.rows == 1 {
-				fl.selected = first // a drop-down always has one
-			}
+			fl = &zfield{kind: fieldSelect, multiple: n.HasAttr("multiple"), rows: layout.ListRows(n)}
+			fl.options = optionList(n)
 		default:
 			return true
 		}
@@ -252,10 +217,7 @@ func num(s string, def float64) float64 {
 
 // fresh is a field's value as the page sets it.
 func (f *zfield) fresh() *zvalue {
-	v := &zvalue{text: f.value, checked: f.checked, choice: f.selected}
-	if f.multiple {
-		v.chosen = maps.Clone(f.chosen)
-	}
+	v := &zvalue{text: f.value, checked: f.checked}
 	switch f.kind {
 	case fieldRange:
 		def := f.lo + (f.hi-f.lo)/2 // the default is halfway
@@ -284,8 +246,6 @@ func (z *Zero) shownValue(n *dom.Node) (string, bool) {
 		switch v := z.form.value(f); f.kind {
 		case fieldText, fieldTextArea, fieldPassword:
 			return v.text, true
-		case fieldSelect:
-			return v.choice, v.picked
 		}
 		return "", false
 	}
@@ -318,6 +278,9 @@ func (fm *zform) reset(form *dom.Node) {
 	for _, f := range fm.fields {
 		if f.form == form {
 			delete(fm.vals, f)
+			if f.kind == fieldSelect {
+				dom.ResetSelect(f.n)
+			}
 		}
 	}
 }
@@ -388,15 +351,10 @@ func (fm *zform) submission(f, submitter *zfield) (*url.URL, *formPost, bool) {
 				add(o.name, o.value)
 			}
 		case fieldSelect:
-			switch {
-			case o.multiple:
-				for _, p := range o.options {
-					if v.chosen[p.Value] {
-						add(o.name, p.Value)
-					}
+			for _, x := range options(o.n) {
+				if dom.Selected(x) && !dom.OptionDisabled(x) {
+					add(o.name, optionValue(x))
 				}
-			case slices.ContainsFunc(o.options, func(p zp.Option) bool { return p.Value == v.choice }):
-				add(o.name, v.choice)
 			}
 		case fieldRange:
 			add(o.name, strconv.FormatFloat(v.num, 'f', -1, 64))
@@ -693,20 +651,30 @@ func (fm *zform) control(t *zp.Theme, f *zfield, mode layout.ControlMode) *zp.El
 		}
 		e = centred(zp.RadioGroup(t, f.id, []zp.Option{{Value: "on"}}, val))
 	case fieldSelect:
+		if s := f.n.Doc().Shape; s != f.optionsAt {
+			f.options, f.optionsAt = optionList(f.n), s
+		}
+		chosen := map[string]bool{}
+		sel := ""
+		for i, o := range options(f.n) {
+			if dom.Selected(o) {
+				sel = strconv.Itoa(i)
+				chosen[sel] = true
+			}
+		}
 		if f.rows == 1 && !f.multiple {
 			// Compact: the page sized it for a browser's.
-			e = zp.Select(t, f.id, f.options, v.choice).Padding(0, 4).Gap(2)
+			e = zp.Select(t, f.id, f.options, sel).Padding(0, 4).Gap(2)
 			break
 		}
 		// A list box.
 		rows := make([]*zp.El, len(f.options))
 		for i, o := range f.options {
 			rows[i] = zp.Row(zp.Text(o.Label)).Key(o.Value).Padding(0, 4)
-			if f.multiple && v.chosen[o.Value] {
+			if f.multiple && chosen[o.Value] {
 				rows[i].Bg(t.Accent.WithAlpha(0.22))
 			}
 		}
-		sel := v.choice
 		if f.multiple {
 			sel = ""
 		}
@@ -810,12 +778,15 @@ func (z *Zero) fieldEvent(e zp.Event) {
 		}
 		return
 	case zp.Selected:
-		switch {
-		case f.multiple:
-			v.chosen[e.Value] = !v.chosen[e.Value]
-		default:
-			v.choice, v.picked = e.Value, true
-			z.valueMoved(f.n)
+		os := options(f.n)
+		i, err := strconv.Atoi(e.Value)
+		if err != nil || i < 0 || i >= len(os) || dom.OptionDisabled(os[i]) {
+			return
+		}
+		if f.multiple {
+			dom.SetSelected(os[i], !dom.Selected(os[i]))
+		} else {
+			dom.PickOption(f.n, os[i])
 		}
 	case zp.ValueChanged:
 		v.num = e.Value
@@ -1447,7 +1418,7 @@ func crlf(s string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
 }
 
-// optionText is an option's text: its text (scripts' aside), ASCII
+// optionText is an option's text: its text (scripts' and images' aside), ASCII
 // white space stripped and collapsed.
 func optionText(o *dom.Node) string {
 	var b strings.Builder
@@ -1457,7 +1428,7 @@ func optionText(o *dom.Node) string {
 			switch {
 			case c.Type == dom.TextNode:
 				b.WriteString(c.Data)
-			case c.Type == dom.ElementNode && !c.Is(atom.Script):
+			case c.Type == dom.ElementNode && (c.Tag != "script" || c.Namespace != "" && c.Namespace != "svg") && !c.Is(atom.Img):
 				walk(c)
 			}
 		}
@@ -1468,45 +1439,54 @@ func optionText(o *dom.Node) string {
 	}), " ")
 }
 
-// optionSelect is the select option o is in (directly, or in its
-// optgroup), or nil.
-func optionSelect(o *dom.Node) *dom.Node {
-	for p := o.Parent; p != nil; p = p.Parent {
-		if p.Is(atom.Select) {
-			return p
-		}
-		if !p.Is(atom.Optgroup) {
-			return nil
-		}
+// options are a <select>'s options, in order (a <datalist>'s too).
+func options(n *dom.Node) []*dom.Node {
+	if n.Is(atom.Datalist) {
+		return descendants(n, func(x *dom.Node) bool { return x.Is(atom.Option) })
 	}
-	return nil
+	return dom.Options(n)
 }
 
-// optionSelected says whether option o of select sel is selected: in a
-// multiple select, as the user and scripts left it (or its selected
-// attribute); in one that isn't, the first whose value is the select's.
-func (e *scriptEnv) optionSelected(sel, o *dom.Node) bool {
-	if fm, f := e.field(sel); f != nil && f.multiple {
-		v := fm.value(f)
-		if !sel.HasAttr("multiple") { // (no longer: the first chosen stays)
-			for _, x := range options(sel) {
-				if v.chosen[optionValue(x)] {
-					return x == o
-				}
-			}
+// optionValue is option o's value: its value attribute, or its text.
+func optionValue(o *dom.Node) string {
+	if i := o.AttrIndexNS("", "value"); i >= 0 {
+		return o.Attrs[i].Value
+	}
+	return optionText(o)
+}
+
+// optionLabel is option o's label: its label attribute, or its text.
+func optionLabel(o *dom.Node) string {
+	if i := o.AttrIndexNS("", "label"); i >= 0 {
+		return o.Attrs[i].Value
+	}
+	return optionText(o)
+}
+
+// optionList are select n's options for its control, their values their
+// indexes.
+func optionList(n *dom.Node) []zp.Option {
+	os := options(n)
+	out := make([]zp.Option, len(os))
+	for i, o := range os {
+		out[i] = zp.Option{Value: strconv.Itoa(i), Label: optionLabel(o)}
+		if out[i].Label == "" {
+			out[i].Label = optionText(o)
 		}
-		return v.chosen[optionValue(o)]
 	}
-	if sel.HasAttr("multiple") {
-		return o.HasAttr("selected")
-	}
-	v := e.rawValue(sel)
-	for _, x := range options(sel) {
-		if optionValue(x) == v {
-			return x == o
+	return out
+}
+
+// watchSelects has d's selects drawn again when what's selected in them
+// changes.
+func (z *Zero) watchSelects(d *zeroDoc) {
+	d.dom.SelectChanged = func(sel *dom.Node) {
+		if fm := z.form; fm != nil && fm.doc == d {
+			fm.gen++
 		}
+		z.valueMoved(sel)
+		z.restyled()
 	}
-	return false
 }
 
 // submitButton says whether n is a submit button: a button whose type
@@ -1592,7 +1572,14 @@ func setFieldValue(fm *zform, f *zfield, s string) {
 		f.n.SetAttr("value", s)
 		f.value = s
 	case fieldSelect:
-		v.choice, v.picked = s, true
+		var pick *dom.Node
+		for _, o := range options(f.n) {
+			if optionValue(o) == s {
+				pick = o
+				break
+			}
+		}
+		dom.PickOption(f.n, pick)
 	case fieldRange:
 		if x, err := strconv.ParseFloat(s, 64); err == nil {
 			v.num = x
@@ -1607,44 +1594,12 @@ func setFieldValue(fm *zform, f *zfield, s string) {
 	}
 }
 
-// domSelectValue is a select's value as its options' selected
-// attributes give it: the first selected one's, or the first option's.
-func domSelectValue(n *dom.Node) string {
-	os := options(n)
-	for _, o := range os {
-		if o.HasAttr("selected") {
-			return optionValue(o)
-		}
+// selectValue is a select's value: its (first) selected option's, or "".
+func selectValue(n *dom.Node) string {
+	if o := dom.SelectedOption(n); o != nil {
+		return optionValue(o)
 	}
-	if len(os) > 0 && !listBox(n) {
-		return optionValue(os[0])
-	}
-	return "" // (a list box has none selected till one is)
-}
-
-// listBox says whether select n shows as a list box (multiple, or a
-// size over 1), not a drop-down, which always has one selected.
-func listBox(n *dom.Node) bool {
-	if n.HasAttr("multiple") {
-		return true
-	}
-	sz, err := strconv.Atoi(strings.TrimSpace(n.Attr("size")))
-	return err == nil && sz > 1
-}
-
-// firstEnabledOption is select n's first option that isn't disabled
-// (itself or by its optgroup), or nil.
-func firstEnabledOption(n *dom.Node) *dom.Node {
-	for _, o := range options(n) {
-		if o.HasAttr("disabled") {
-			continue
-		}
-		if p := o.Parent; p != nil && p.Is(atom.Optgroup) && p.HasAttr("disabled") {
-			continue
-		}
-		return o
-	}
-	return nil
+	return ""
 }
 
 // dirtyValue is field f's value as a string, and whether it differs from

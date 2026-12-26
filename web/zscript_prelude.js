@@ -982,14 +982,12 @@
     if (src !== undefined) a.setAttribute("src", String(src));
     return a;
   }
-  // (an option made selected before it's in a select is, once added)
-  var pendingSelected = new WeakSet();
   function Option(text, value, defaultSelected, selected) {
     var o = g.document.createElement("option");
     if (text !== undefined) o.textContent = String(text);
     if (value !== undefined) o.setAttribute("value", String(value));
     if (defaultSelected) o.setAttribute("selected", "");
-    if (selected) { o.selected = true; if (!defaultSelected) pendingSelected.add(o); }
+    host.optionOn(o, !!selected);
     return o;
   }
   [[Image, "HTMLImageElement"], [Audio, "HTMLAudioElement"], [Option, "HTMLOptionElement"]].forEach(function (p) {
@@ -1000,10 +998,6 @@
   // no index is the element's).
   if (g.HTMLSelectElement) {
     var selAdd = function add(el, before) {
-      selAdd0.call(this, el, before);
-      if (pendingSelected.has(el)) { pendingSelected.delete(el); el.selected = true; }
-    };
-    var selAdd0 = function add(el, before) {
       if (before === null || before === undefined) { this.appendChild(el); return; }
       if (typeof before === "number") before = this.options[before];
       else if (!this.contains(before)) throw new DOMException("The node before which the new node is to be inserted is not a child of this node.", "NotFoundError");

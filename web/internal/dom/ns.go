@@ -71,6 +71,7 @@ func (d *Document) NewElementNS(ns, prefix, local string) *Node {
 	if d.Reg != nil && d.Reg.Scoped {
 		n.SetRegistry(d.Reg)
 	}
+	d.selectMade(n)
 	return n
 }
 

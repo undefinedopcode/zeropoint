@@ -80,6 +80,10 @@ func (n *Node) clone(d *Document, deep bool, fallback *Registry) *Node {
 		}
 		c.shadow = cr
 	}
+	d.selectMade(c)
+	if deep && c.Is(atom.Select) {
+		c.settle()
+	}
 	return c
 }
 

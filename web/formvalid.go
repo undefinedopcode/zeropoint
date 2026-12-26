@@ -486,6 +486,9 @@ func (e *scriptEnv) selectorValidity(n *dom.Node) (candidate, valid bool, rng in
 			}) == nil
 		default:
 			f.valueMissing = v == ""
+			if n.Is(atom.Select) {
+				f.valueMissing = nothingChosen(n)
+			}
 		}
 	}
 	if n.Is(atom.Input) {
@@ -506,6 +509,14 @@ func (e *scriptEnv) selectorValidity(n *dom.Node) (candidate, valid bool, rng in
 		}
 	}
 	return true, f.valid(), rng
+}
+
+// nothingChosen says whether select n has nothing selected, or its
+// placeholder: a drop-down's first option, if it has no value and is in
+// no optgroup.
+func nothingChosen(n *dom.Node) bool {
+	o := dom.SelectedOption(n)
+	return o == nil || !dom.ListBox(n) && optionValue(o) == "" && dom.OptionGroup(o) == nil && options(n)[0] == o
 }
 
 // nodeChecked is a checkbox's or radio button's checkedness.

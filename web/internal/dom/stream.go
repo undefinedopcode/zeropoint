@@ -2,6 +2,7 @@ package dom
 
 import (
 	"io"
+	"slices"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -196,6 +197,9 @@ type Builder struct {
 	// much of the source it had read.
 	order []*Node
 	End   int
+	// selects are those options (or anything, if it may be shown elsewhere
+	// too) went in, whose <selectedcontent>s are to be updated.
+	selects []*Node
 }
 
 // Elements gives f each element p makes, in order, not in the document
@@ -235,6 +239,24 @@ func (b *Builder) Add(p *Parsed) {
 	b.Made = b.Made[:0]
 	b.order = append(b.order, p.made...)
 	b.End = max(b.End, p.end)
+	b.d.parsing = true
+	defer func() {
+		b.d.parsing = false
+		if !b.Live {
+			parsedSelects(b.selects)
+			b.selects = b.selects[:0]
+			return
+		}
+		was := slices.Clone(b.selects)
+		b.selects = b.selects[:0]
+		for _, s := range was {
+			if p.Script != nil && s.Contains(p.Script) {
+				b.selects = append(b.selects, s) // (once it's run)
+				continue
+			}
+			s.UpdateSelectedContent()
+		}
+	}()
 	if b.Live {
 		b.fresh = map[*Node]bool{}
 		defer func() {
@@ -396,6 +418,27 @@ func (n *Node) linkBefore(parent, ref *Node) {
 
 // put puts n in parent, before ref, or at its end.
 func (b *Builder) put(parent, ref, n *Node) {
+	b.put1(parent, ref, n)
+	b.d.selectMade(n)
+	var sel *Node
+	switch {
+	case n.Is(atom.Select):
+		sel = n
+	case n.Is(atom.Option), b.d.selectedContents:
+		sel = parent.selectAbove()
+	}
+	if sel == nil {
+		return
+	}
+	if sel != n && sel.sel != nil && n.Type == ElementNode && n.Parent == parent {
+		n.selectInserted(sel) // (scripts or styling have seen it: it's settled)
+	}
+	if !slices.Contains(b.selects, sel) {
+		b.selects = append(b.selects, sel)
+	}
+}
+
+func (b *Builder) put1(parent, ref, n *Node) {
 	if n.Type == TextNode && n.Parent == nil {
 		prev := parent.LastChild
 		if ref != nil {

@@ -473,9 +473,7 @@ func setText(n *dom.Node, s string) {
 		n.SetData(s)
 		return
 	}
-	for n.FirstChild != nil {
-		n.RemoveChild(n.FirstChild)
-	}
+	n.RemoveChildren()
 	if s != "" {
 		n.AppendChild(n.Doc().NewText(s))
 	}
@@ -1253,7 +1251,9 @@ func (e *scriptEnv) setupParent(p *js.Object) {
 			child = node.Next
 		}
 		e.moving = e.connected(node) && e.connected(n) // (custom elements that ask are told of a move)
-		defer func() { e.moving = false }()
+		d := n.Doc()
+		d.Moving = e.moving
+		defer func() { e.moving, d.Moving = false, false }()
 		if node.Parent != nil {
 			node.Parent.RemoveChild(node)
 		}
@@ -1281,9 +1281,7 @@ func (e *scriptEnv) setupParent(p *js.Object) {
 			node.Parent.RemoveChild(node)
 		}
 		e.mutOp++
-		for n.FirstChild != nil {
-			n.RemoveChild(n.FirstChild)
-		}
+		n.RemoveChildren()
 		e.insert(n, node, nil)
 		return js.Undefined
 	})
@@ -1455,9 +1453,7 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 		if n.Is(atom.Template) {
 			n = e.templateContent(n) // a template's markup is its content's
 		}
-		for n.FirstChild != nil {
-			n.RemoveChild(n.FirstChild)
-		}
+		n.RemoveChildren()
 		n.InsertBefore(f, nil) // scripts in it don't run
 	})
 	// setHTMLUnsafe(html): innerHTML's setter, as a method (its scripts
@@ -1469,9 +1465,7 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 		if n.Is(atom.Template) {
 			n = e.templateContent(n)
 		}
-		for n.FirstChild != nil {
-			n.RemoveChild(n.FirstChild)
-		}
+		n.RemoveChildren()
 		n.InsertBefore(f, nil)
 		return js.Undefined
 	})

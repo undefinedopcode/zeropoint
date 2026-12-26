@@ -711,7 +711,7 @@ var o = new Option("One", "1", true); log.push(o.value + o.text + o.selected); 0
 			break
 		}
 	}
-	if got != strings.Join([]string{"1Onetrue", "a:1x1:true", "b:error", "decoded", "loading:false", "true,true,5,6"}, "|") {
+	if got != strings.Join([]string{"1Onefalse", "a:1x1:true", "b:error", "decoded", "loading:false", "true,true,5,6"}, "|") {
 		t.Errorf("images: %s", got)
 	}
 }

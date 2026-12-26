@@ -117,6 +117,10 @@ type Node struct {
 	// Near is that an <img loading=lazy>'s image isn't (or no longer) held
 	// back till it's near what shows (Document.Held).
 	Near bool
+	// opt is an <option>'s selectedness, sel a settled <select>'s
+	// (select.go).
+	opt optBits
+	sel *selectInfo
 	// AutoW is an <img sizes=auto>'s width in the layout, once AutoLaid.
 	AutoW    float32
 	AutoLaid bool
@@ -287,6 +291,15 @@ type Document struct {
 	Left func(n *Node, to *Document)
 	// Styles, if set, marks what changes can restyle (see Invalidator).
 	Styles Invalidator
+	// SelectChanged, if set, is told when what's selected in a <select>
+	// changes; QueueSelect runs f in a microtask (nil: at once).
+	SelectChanged func(sel *Node)
+	QueueSelect   func(f func())
+	// Moving: moveBefore is at work.
+	Moving bool
+	// parsing: a parser's putting nodes in; selectedContents: there have
+	// been <selectedcontent>s.
+	parsing, selectedContents bool
 	// Script is the script engine's record for the document (the
 	// window it's of, or that made it); dom doesn't look inside, but
 	// gives it to a node that leaves for another document before the
@@ -431,6 +444,10 @@ func (d *Document) convert(h *html.Node) *Node {
 	}
 	if n.FirstChild != nil {
 		n.Dirty |= ChildStyleDirty | ChildLayoutDirty
+	}
+	d.selectMade(n)
+	if n.Is(atom.Select) {
+		parsedSelects([]*Node{n})
 	}
 	return n
 }
@@ -795,6 +812,7 @@ func (n *Node) SetAttr(name, value string) {
 }
 
 func (n *Node) attrHook(name, ns, old string, had bool) {
+	defer n.selectAttr(name, had)
 	n.observe(Mutation{Kind: MutAttr, Target: n, Name: name, Old: old, Had: had, NS: ns})
 	if d := n.doc; d != nil && d.AttrChanged != nil {
 		d.AttrNS = ns
@@ -987,6 +1005,7 @@ func (n *Node) InsertBefore(c, ref *Node) {
 	if c.Parent != nil {
 		c.Parent.RemoveChild(c)
 	}
+	sel := n.selectInserting(c)
 	c.Parent = n
 	from := c.doc
 	if from != n.doc {
@@ -1022,6 +1041,9 @@ func (n *Node) InsertBefore(c, ref *Node) {
 	if d := n.doc; d != nil && d.Inserted != nil {
 		d.Inserted(c)
 	}
+	if sel == nil || c.Parent != nil && c.selectAbove0() == sel {
+		c.selectInserted(sel)
+	}
 }
 
 // RemoveChild takes c out of n.
@@ -1029,6 +1051,7 @@ func (n *Node) RemoveChild(c *Node) {
 	if c.Parent != n {
 		return
 	}
+	sel := n.selectInserting(c)
 	n.rangesRemoving(c)
 	n.itersRemoving(c)
 	prev, next := c.Prev, c.Next
@@ -1050,6 +1073,9 @@ func (n *Node) RemoveChild(c *Node) {
 		d.RemovedNext = next
 		d.Removed(c, n)
 		d.RemovedNext = nil
+	}
+	if sel != nil {
+		sel.selectRemoved()
 	}
 }
 
@@ -1081,6 +1107,7 @@ func (n *Node) setDoc(d *Document) {
 			x.Script = from.Script // (see Document.Script)
 		}
 		x.doc = d
+		d.selectMade(x)
 		if from != nil && d != nil {
 			x.adoptRegistry(from, d, x == n)
 		}
@@ -1112,6 +1139,7 @@ func (d *Document) NewElement(tag string) *Node {
 	if d.Reg != nil && d.Reg.Scoped {
 		n.SetRegistry(d.Reg)
 	}
+	d.selectMade(n)
 	return n
 }
 

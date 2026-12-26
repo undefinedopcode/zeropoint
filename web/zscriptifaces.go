@@ -444,6 +444,9 @@ func (e *scriptEnv) valueMissing(n *dom.Node) bool {
 			return ticked == nil
 		}
 	}
+	if n.Is(atom.Select) {
+		return nothingChosen(n)
+	}
 	return o.Get("value").String() == ""
 }
 

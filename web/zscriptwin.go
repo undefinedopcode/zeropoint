@@ -394,18 +394,6 @@ func (e *scriptEnv) field(n *dom.Node) (*zform, *zfield) {
 	return fm, f
 }
 
-// options are a <select>'s options, in order.
-func options(n *dom.Node) []*dom.Node {
-	return descendants(n, func(x *dom.Node) bool { return x.Is(atom.Option) })
-}
-
-func optionValue(o *dom.Node) string {
-	if v, ok := attrValue(o, "value"); ok {
-		return v
-	}
-	return strings.Join(strings.Fields(o.TextContent()), " ")
-}
-
 func (e *scriptEnv) setupForms() {
 	html := e.protos["HTMLElement"]
 	vm := e.vm
@@ -442,13 +430,14 @@ func (e *scriptEnv) setupForms() {
 			case n.Is(atom.Textarea):
 				setText(n, s)
 			case n.Is(atom.Select):
+				var pick *dom.Node
 				for _, o := range options(n) {
 					if optionValue(o) == s {
-						o.SetAttr("selected", "")
-					} else {
-						o.RemoveAttr("selected")
+						pick = o
+						break
 					}
 				}
+				dom.PickOption(n, pick)
 			case n.Is(atom.Input) && valueMode(inputType(n)) == "value":
 				// (its value, dirty: not its default)
 				if e.dirtyVals == nil {
@@ -529,63 +518,37 @@ func (e *scriptEnv) setupForms() {
 		return e.live(n, "HTMLOptionsCollection", "options", true, options)
 	}, nil)
 	e.acc(html, "selectedOptions", func(n *dom.Node) any {
-		return htmlColl(descendants(n, func(x *dom.Node) bool { return x.Is(atom.Option) && e.optionSelected(n, x) }))
+		on := []*dom.Node{}
+		for _, o := range options(n) {
+			if dom.Selected(o) {
+				on = append(on, o)
+			}
+		}
+		return htmlColl(on)
 	}, nil)
 	e.acc(html, "selectedIndex", func(n *dom.Node) any {
+		sel := dom.SelectedOption(n)
+		if sel == nil {
+			return -1
+		}
 		for i, o := range options(n) {
-			if e.optionSelected(n, o) {
+			if o == sel {
 				return i
 			}
 		}
 		return -1
 	}, func(n *dom.Node, v js.Value) {
 		os := options(n)
-		i := int(v.ToInteger())
-		switch {
-		case i >= 0 && i < len(os):
-			e.wrap(n).Object().Set("value", e.vm.ToValue(optionValue(os[i])))
-		default: // (none selected)
-			if fm, f := e.field(n); f != nil {
-				v := fm.value(f)
-				v.choice, v.picked = "", true
-				clear(v.chosen)
-				fm.gen++
-				z.restyled()
-			} else {
-				for _, o := range os {
-					o.RemoveAttr("selected")
-				}
-			}
+		var pick *dom.Node
+		if i := int(v.ToInteger()); i >= 0 && i < len(os) {
+			pick = os[i]
 		}
+		dom.PickOption(n, pick)
 	})
 	e.acc(html, "selected", func(n *dom.Node) any {
-		sel := optionSelect(n)
-		if sel == nil {
-			return n.HasAttr("selected")
-		}
-		return e.optionSelected(sel, n)
+		return dom.Selected(n)
 	}, func(n *dom.Node, v js.Value) {
-		sel := optionSelect(n)
-		if sel == nil {
-			return
-		}
-		if fm, f := e.field(sel); f != nil && f.multiple {
-			fm.value(f).chosen[optionValue(n)] = v.Truthy()
-			fm.gen++
-			z.restyled()
-			return
-		}
-		if v.Truthy() {
-			e.wrap(sel).Object().Set("value", e.vm.ToValue(optionValue(n)))
-		} else if e.optionSelected(sel, n) {
-			// (deselected: a drop-down asks for a reset, which selects its
-			// first enabled option)
-			if first := firstEnabledOption(sel); first != nil && !listBox(sel) {
-				e.wrap(sel).Object().Set("value", e.vm.ToValue(optionValue(first)))
-				return
-			}
-			e.wrap(sel).Object().Set("selectedIndex", e.vm.ToValue(-1))
-		}
+		dom.SetSelected(n, v.Truthy())
 	})
 	e.acc(html, "text", func(n *dom.Node) any {
 		if n.Is(atom.Option) {
@@ -593,15 +556,12 @@ func (e *scriptEnv) setupForms() {
 		}
 		return n.TextContent()
 	}, func(n *dom.Node, v js.Value) { setText(n, v.String()) })
+	e.acc(e.protos["HTMLOptionElement"], "label", func(n *dom.Node) any {
+		return optionLabel(n)
+	}, func(n *dom.Node, v js.Value) { n.SetAttr("label", v.String()) })
 	e.acc(html, "index", func(n *dom.Node) any {
-		for p := n.Parent; p != nil; p = p.Parent {
-			if p.Is(atom.Select) {
-				for i, o := range options(p) {
-					if o == n {
-						return i
-					}
-				}
-			}
+		if p := dom.SelectOf(n); p != nil {
+			return slices.Index(options(p), n)
 		}
 		return 0
 	}, nil)
@@ -618,11 +578,7 @@ func (e *scriptEnv) setupForms() {
 					c = p
 				}
 			default:
-				for p := n.Parent; p != nil && c == nil; p = p.Parent {
-					if p.Is(atom.Select) {
-						c = p
-					}
-				}
+				c = dom.SelectOf(n)
 			}
 			if c == nil {
 				return nil
@@ -2328,8 +2284,8 @@ func (e *scriptEnv) rawValue(n *dom.Node) any {
 	switch {
 	case n.Is(atom.Option):
 		return optionValue(n)
-	case f == nil && n.Is(atom.Select):
-		return domSelectValue(n)
+	case n.Is(atom.Select):
+		return selectValue(n)
 	case f == nil && n.Is(atom.Textarea):
 		return crlf(n.TextContent())
 	case f == nil && n.Is(atom.Input):
@@ -2355,14 +2311,6 @@ func (e *scriptEnv) rawValue(n *dom.Node) any {
 			return "on"
 		}
 		return f.value
-	case fieldSelect:
-		if !v.picked && !f.multiple {
-			return domSelectValue(n) // (its options may have changed)
-		}
-		if v.picked && v.choice != "" && !slices.ContainsFunc(options(n), func(o *dom.Node) bool { return optionValue(o) == v.choice }) {
-			return domSelectValue(n) // (the one picked has gone)
-		}
-		return v.choice
 	case fieldRange:
 		return strconv.FormatFloat(v.num, 'f', -1, 64)
 	case fieldColor:

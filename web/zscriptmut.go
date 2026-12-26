@@ -73,6 +73,7 @@ func (e *scriptEnv) setupMutations() {
 		e.microtask, _ = assertFunction(f)
 	}
 	e.d.dom.Observe = e.mutation
+	e.d.dom.QueueSelect = e.inMicrotask
 
 	p := vm.NewObject()
 	f := ctorFunc(vm, func(c js.Call) *js.Object {
@@ -410,6 +411,15 @@ func (e *scriptEnv) pend(o *mutObs) {
 		e.mutPending = append(e.mutPending, o)
 	}
 	e.queueMutations()
+}
+
+// inMicrotask runs f in a microtask (a task, when no script's running).
+func (e *scriptEnv) inMicrotask(f func()) {
+	if e.agent.depth == 0 || e.microtask == nil {
+		e.post(f)
+		return
+	}
+	e.microtask(js.Undefined, e.vm.ToValue(func(js.Call) js.Value { f(); return js.Undefined }))
 }
 
 // queueMutations asks for a mutation observer delivery: a microtask

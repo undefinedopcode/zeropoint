@@ -239,6 +239,7 @@ func (z *Zero) reform(d *zeroDoc) {
 		return // (only text changed: they're as they were)
 	}
 	nf := parseForm(d)
+	z.watchSelects(d)
 	nf.dates = z.dateLocale()
 	if old != nil {
 		nf.gen = old.gen + 1

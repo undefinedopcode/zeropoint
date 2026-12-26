@@ -705,33 +705,22 @@ func (b *builder) replaced(n *dom.Node, s *style.Style) *Replaced {
 	case atom.Select:
 		r := &Replaced{Control: "select"}
 		var labels []string
-		seen, longest, sel, chosen := map[string]bool{}, 0, "", false
-		now, live := b.shown(n, s)
-		n.Walk(func(o *dom.Node) bool {
-			if !o.Is(atom.Option) {
-				return true
-			}
+		seen, longest, sel := map[string]bool{}, 0, ""
+		cur := dom.SelectedOption(n)
+		for _, o := range dom.Options(n) {
 			t := strings.Join(strings.Fields(o.TextContent()), " ")
-			value := t
 			if l := o.Attr("label"); l != "" {
 				t = l
 			}
-			if o.HasAttr("value") {
-				value = o.Attr("value")
-			}
-			if len(labels) == 0 {
+			if o == cur {
 				sel = t
-			}
-			if live && value == now || !live && !chosen && o.HasAttr("selected") {
-				sel, chosen, live = t, true, false
 			}
 			if !seen[t] {
 				seen[t] = true
 				labels = append(labels, t)
 				longest = max(longest, utf8.RuneCountInString(t))
 			}
-			return true
-		})
+		}
 		// The widest sizes it: one of the longer ones.
 		labels = slices.DeleteFunc(labels, func(t string) bool { return utf8.RuneCountInString(t)*2 < longest })
 		r.Label = sel + "\x00" + strings.Join(labels, "\x00")

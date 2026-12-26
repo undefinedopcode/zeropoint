@@ -1245,13 +1245,11 @@ func disabled(e *dom.Node) bool {
 		return true
 	}
 	if e.Atom == atom.Option {
-		if p := e.ParentElement(); p != nil && p.Is(atom.Optgroup) && p.HasAttr("disabled") {
-			return true
-		}
+		return dom.OptionDisabled(e) || dom.SelectDisabled(e)
 	}
 	// Inside a disabled fieldset (but not its first legend).
-	if e.Atom == atom.Option || e.Atom == atom.Optgroup {
-		return false
+	if e.Atom == atom.Optgroup {
+		return dom.SelectDisabled(e)
 	}
 	for c, p := e, e.ParentElement(); p != nil; c, p = p, p.ParentElement() {
 		if p.Is(atom.Fieldset) && p.HasAttr("disabled") && !firstLegend(p, c) {
@@ -1539,7 +1537,7 @@ func checked(e *dom.Node) bool {
 		t := inputType(e)
 		return (t == "checkbox" || t == "radio") && e.HasAttr("checked")
 	case e.Is(atom.Option):
-		return e.HasAttr("selected")
+		return dom.Selected(e)
 	}
 	return false
 }
