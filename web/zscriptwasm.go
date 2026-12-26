@@ -53,6 +53,38 @@ var (
 type wasmMemObj struct {
 	m   *wasm.Memory
 	buf *js.Object
+	// resizable: buf is a resizable one, which stays as the memory grows.
+	resizable bool
+}
+
+// moved is told that the memory's bytes moved or grew: they're now b.
+func (mo *wasmMemObj) moved(b []byte) {
+	switch {
+	case mo.buf == nil:
+	case mo.resizable:
+		mo.buf.SetArrayBufferData(b[:len(b):len(b)])
+	default:
+		mo.drop()
+	}
+}
+
+// drop detaches the memory's buffer: it'll have another.
+func (mo *wasmMemObj) drop() {
+	if mo.buf != nil {
+		mo.buf.DetachArrayBuffer()
+		mo.buf = nil
+	}
+}
+
+// resize makes the memory n bytes long, if it can be: it only grows, by
+// whole pages.
+func (mo *wasmMemObj) resize(n int) bool {
+	now := len(mo.m.Bytes())
+	if n < now || n%65536 != 0 {
+		return false
+	}
+	_, ok := mo.m.Grow(uint32((n - now) / 65536))
+	return ok
 }
 
 // setupWasm runs zscript_wasm.js with its operations.
@@ -342,8 +374,22 @@ func (e *scriptEnv) setupWasm() {
 		if mo.buf == nil {
 			b := mo.m.Bytes()
 			mo.buf = vm.NewArrayBuffer(b[:len(b):len(b)])
+			if mo.resizable {
+				mo.buf.HoldArrayBuffer(int(mo.m.Limits.Max)*65536, mo.resize)
+			} else {
+				mo.buf.HoldArrayBuffer(0, nil)
+			}
 		}
 		return mo.buf.Value()
+	})
+	// wasmMemResizable(obj, whether): its buffer is a resizable one, or
+	// not, from now on.
+	host.SetOperation("wasmMemResizable", 2, func(c js.Call) js.Value {
+		if mo, to := memOf(c.Arg(0)), c.Arg(1).Truthy(); mo.resizable != to {
+			mo.drop()
+			mo.resizable = to
+		}
+		return js.Undefined
 	})
 	// wasmMemGrow(obj, delta) → the pages it had (-1: it can't grow so).
 	host.SetOperation("wasmMemGrow", 2, func(c js.Call) js.Value {
@@ -356,9 +402,8 @@ func (e *scriptEnv) setupWasm() {
 		if !ok {
 			return js.Int(-1)
 		}
-		if d == 0 && mo.buf != nil { // (grow(0) gives a new buffer too)
-			mo.buf.DetachArrayBuffer()
-			mo.buf = nil
+		if d == 0 && !mo.resizable { // (grow(0) gives a new buffer too)
+			mo.drop()
 		}
 		return js.Int(int(old))
 	})
@@ -549,12 +594,7 @@ func (e *scriptEnv) wasmClose() {
 
 func (e *scriptEnv) wasmAdoptMemory(w *wasmState, o *js.Object, m *wasm.Memory) {
 	mo := &wasmMemObj{m: m}
-	m.Moved = func() {
-		if mo.buf != nil {
-			mo.buf.DetachArrayBuffer()
-			mo.buf = nil
-		}
-	}
+	m.Moved = mo.moved
 	o.SetSlot(wasmSlot, mo)
 	w.mems[m] = o
 }

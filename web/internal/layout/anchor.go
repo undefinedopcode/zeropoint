@@ -149,15 +149,18 @@ func within(a, b *Box) bool {
 func (l *Layout) anchoredAbsolute(b *Box, cx, cy, cw, ch float32) {
 	orig := b.Style
 	defer func() { b.Style = orig }()
+	b.tried = ""
 	if fits, _ := l.anchoredTry(b, orig, cx, cy, cw, ch); fits || orig.PositionTryFallbacks == "" || orig.PositionTryFallbacks == "none" {
 		return
 	}
 	// It overflows: the first of its fallbacks it fits with (in
 	// position-try-order's order), or as it was.
 	var opts []*style.Style
+	names := map[*style.Style]string{}
 	for _, opt := range strings.Split(orig.PositionTryFallbacks, ", ") {
 		if s, ok := tryOption(orig, opt); ok {
 			opts = append(opts, s)
+			names[s] = opt
 		}
 	}
 	if axis := tryOrderAxis(orig); axis >= 0 && len(opts) > 1 {
@@ -170,6 +173,7 @@ func (l *Layout) anchoredAbsolute(b *Box, cx, cy, cw, ch float32) {
 	}
 	for _, s := range opts {
 		if fits, _ := l.anchoredTry(b, s, cx, cy, cw, ch); fits {
+			b.tried = names[s]
 			return
 		}
 	}

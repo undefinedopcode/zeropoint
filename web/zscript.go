@@ -195,6 +195,7 @@ type scriptEnv struct {
 	rafs      []rafCall
 	events    eventTiming
 	longFn    js.Value    // told of long tasks
+	frame     frameNote   // the frame under way (zlongframe.go)
 	mqls      []*mediaRef // the MediaQueryLists with change listeners
 	rafID     int
 	running   *dom.Node // the <script> running (document.currentScript)
@@ -599,11 +600,14 @@ func (e *scriptEnv) pump(frame bool) {
 		t := time.Now()
 		had := e.z.turnNow
 		e.z.turnNow = t
+		e.frame.inTask = true
 		f()
+		e.frame.inTask = false
 		e.rejections()
 		e.afterTask()
 		e.z.turnNow = had
 		e.longTask(t)
+		e.frameTask(t)
 		e.z.tl.span("task", e.z.frameName(), t)
 	}
 	if e.pending() {
@@ -617,13 +621,14 @@ func (e *scriptEnv) pump(frame bool) {
 	}
 	if frame && len(e.rafs) > 0 {
 		t := time.Now()
+		e.frameStep(false)
 		e.z.stepDue = true
 		calls := e.rafs
 		e.rafs = nil
 		now := e.vm.ToValue(e.now())
 		for _, c := range calls {
 			if !c.fn.IsUndefined() {
-				e.call(c.fn, js.Undefined, now)
+				e.timeScript("user-callback", func() string { return "FrameRequestCallback" }, c.fn, func() { e.call(c.fn, js.Undefined, now) })
 			}
 		}
 		e.afterTask()
@@ -1653,7 +1658,12 @@ func (e *scriptEnv) runTimer(t *jsTimer) {
 			e.run("a timer", s)
 		}
 	} else {
-		e.call(t.fn, js.Undefined, t.args...)
+		e.timeScript("user-callback", func() string {
+			if t.repeat {
+				return "TimerHandler:setInterval"
+			}
+			return "TimerHandler:setTimeout"
+		}, t.fn, func() { e.call(t.fn, js.Undefined, t.args...) })
 	}
 	e.timerNest = was
 	if t.repeat && !t.gone {

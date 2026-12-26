@@ -167,7 +167,7 @@ b.addEventListener("click", function () { busy(120); });
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 	if got, want := eval(t, z, `PerformanceObserver.supportedEntryTypes.join()`),
-		"event,first-input,largest-contentful-paint,longtask,mark,measure,navigation,paint,resource,visibility-state"; got != want {
+		"event,first-input,largest-contentful-paint,long-animation-frame,longtask,mark,measure,navigation,paint,resource,visibility-state"; got != want {
 		t.Errorf("entry types %s, want %s", got, want)
 	}
 }

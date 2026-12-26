@@ -591,6 +591,10 @@ func (it *ifc) breakLine(start int, avail, indent float32, minContent bool) line
 					end = lastOpp
 				} else {
 					end, forced = u+1, true
+					// (what closes right after it does so on its line)
+					for it.levels == nil && end < n && it.units[end].kind == uClose {
+						end++
+					}
 				}
 				break
 			}
@@ -931,10 +935,13 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 	x := indent
 	spaces := 0
 	hasContent := lr.forced
+	brk, brkX, brkBox := -1, float32(0), 0 // the forced break: its unit, where it is, what it's in
 	for u := lr.from; u < lr.to; u++ {
 		un := it.units[u]
 		in := &it.items[un.it]
 		switch un.kind {
+		case uBreak:
+			brk, brkX, brkBox = u, x, cur
 		case uOpen:
 			boxes = append(boxes, lbox{item: int(un.it), parent: cur, s: in.s, m: in.m, frag: -1, open: true})
 			cur = len(boxes) - 1
@@ -1356,10 +1363,10 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 			}
 		}
 	}
-	if lr.forced && lr.to > lr.from {
-		if un := it.units[lr.to-1]; un.kind == uBreak && it.items[un.it].box.Kind == Break {
-			b, bx := it.items[un.it].box, &boxes[cur]
-			m, at := l.metrics(b.Style), width+shift+extra
+	if lr.forced && brk >= 0 {
+		if un := it.units[brk]; it.items[un.it].box.Kind == Break {
+			b, bx := it.items[un.it].box, &boxes[brkBox]
+			m, at := l.metrics(b.Style), brkX+shift+extra
 			if rtl {
 				at = shift
 			}

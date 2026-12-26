@@ -1,6 +1,8 @@
 package interp
 
 import (
+	"strings"
+
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/object"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/value"
@@ -24,6 +26,47 @@ func (rt *Runtime) NewArrayBuffer(data []byte) *object.Object {
 	o := object.New(rt.Realm, rt.arrayBufferProto)
 	o.SetHost(&arrayBuffer{data: data, max: -1})
 	return o
+}
+
+// FunctionPlace is where function v is written: its script's name and the
+// offset there of its parameters (an arrow function's start), and its
+// name ("", "", -1 for one that isn't a script's).
+func (rt *Runtime) FunctionPlace(v value.Value) (file, name string, pos int) {
+	f := fnOfValue(v)
+	if f == nil || f.code == nil || f.code.File == nil || rt.builtinFiles[f.code.File.Name()] {
+		return "", "", -1
+	}
+	c := f.code
+	pos = c.SourceStart
+	if c.Source != nil && !c.Arrow && pos >= 0 && pos < len(*c.Source) {
+		if i := strings.IndexByte((*c.Source)[pos:], '('); i >= 0 {
+			pos += i
+		}
+	}
+	if c.Name != nil {
+		name = c.Name.String()
+	}
+	return c.File.Name(), name, pos
+}
+
+// HoldArrayBuffer makes v, an ArrayBuffer over a host's bytes, one that
+// scripts can't detach, and, if resize isn't nil, resizable up to max
+// bytes by it.
+func (rt *Runtime) HoldArrayBuffer(v value.Value, max int, resize func(n int) bool) {
+	if b := bufferOf(v); b != nil {
+		b.held = true
+		if resize != nil {
+			b.max, b.resize = max, resize
+		}
+	}
+}
+
+// SetArrayBufferData gives v, a resizable ArrayBuffer over a host's
+// bytes, those it has now.
+func (rt *Runtime) SetArrayBufferData(v value.Value, data []byte) {
+	if b := bufferOf(v); b != nil && !b.detached {
+		b.data = data
+	}
 }
 
 // ArrayBufferData is v's bytes if it's an ArrayBuffer (nil if it's

@@ -375,7 +375,9 @@ func (e *scriptEnv) invoke(t any, ev *jsEvent, obj *js.Object, capture bool) {
 		prev := x.curEvent
 		x.curEvent = cur
 		defer func() { x.curEvent = prev }()
-		return x.call(fn, this, args...)
+		var out js.Value
+		x.timeScript("event-listener", func() string { return x.listenerName(t, on) }, fn, func() { out = x.call(fn, this, args...) })
+		return out
 	}
 	// (the listeners as they were when the event got here: a handler
 	// set by one of them, or by a promise one settled, waits for the

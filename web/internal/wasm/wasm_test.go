@@ -63,7 +63,7 @@ func TestStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	moved := 0
-	mem.Moved = func() { moved++ }
+	mem.Moved = func([]byte) { moved++ }
 	g, err := s.NewGlobal(GlobalType{Type: I32}, 100)
 	if err != nil {
 		t.Fatal(err)

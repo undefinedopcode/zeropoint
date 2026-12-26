@@ -2817,7 +2817,7 @@
     // they're added, in a task; with buffered, those there already.
     var observers = new Set();
     // (a worker's timeline has no navigation, paints or LCP)
-    var supported = Object.freeze(g.document && !host.inWorker ? host.resources ? ["event", "first-input", "largest-contentful-paint", "longtask", "mark", "measure", "navigation", "paint", "resource", "visibility-state"]
+    var supported = Object.freeze(g.document && !host.inWorker ? host.resources ? ["event", "first-input", "largest-contentful-paint", "long-animation-frame", "longtask", "mark", "measure", "navigation", "paint", "resource", "visibility-state"]
       : ["largest-contentful-paint", "mark", "measure", "navigation", "paint"] : host.resources ? ["mark", "measure", "resource"] : ["mark", "measure"]);
     function add(e) {
       if (e.entryType !== "largest-contentful-paint") entries.push(e); // (only observers see those)
@@ -2828,7 +2828,7 @@
     }
     if (host.resources) watchResources();
     // What only observers are told of, kept for those with buffered.
-    var watched = { event: [], "first-input": [], longtask: [] };
+    var watched = { event: [], "first-input": [], longtask: [], "long-animation-frame": [] };
     function watch(e, most) {
       if (watched[e.entryType].length < most) watched[e.entryType].push(e);
       tell(e);
@@ -3209,6 +3209,42 @@
         var a = Object.create(TaskAttributionTiming.prototype), e = Object.create(PerformanceLongTaskTiming.prototype);
         a[$$slot] = { name: "unknown", entryType: "taskattribution", startTime: 0, duration: 0, containerType: "window", containerSrc: "", containerId: "", containerName: "" };
         e[$$slot] = { name: "self", entryType: "longtask", startTime: start, duration: dur, attribution: Object.freeze([a]) };
+        watch(e, 200);
+      });
+      // Long animation frames, and the scripts that took their time.
+      function PerformanceLongAnimationFrameTiming() { throw new TypeError("Illegal constructor"); }
+      function PerformanceScriptTiming() { throw new TypeError("Illegal constructor"); }
+      sub(PerformanceLongAnimationFrameTiming, PerformanceEntry, "PerformanceLongAnimationFrameTiming");
+      sub(PerformanceScriptTiming, PerformanceEntry, "PerformanceScriptTiming");
+      var LF = PerformanceLongAnimationFrameTiming.prototype, ST = PerformanceScriptTiming.prototype;
+      slots(PerformanceLongAnimationFrameTiming, ["renderStart", "styleAndLayoutStart", "firstUIEventTimestamp", "blockingDuration", "scripts", "styleDuration", "layoutDuration", "paintTime", "presentationTime"]);
+      slots(PerformanceScriptTiming, ["invokerType", "invoker", "executionStart", "forcedStyleAndLayoutDuration", "pauseDuration", "sourceURL", "sourceFunctionName", "sourceCharPosition", "forcedStyleDuration", "forcedLayoutDuration", "windowAttribution", "window"]);
+      tag(PerformanceLongAnimationFrameTiming); tag(PerformanceScriptTiming);
+      LF.toJSON = function toJSON() {
+        var o = PerformanceEntry.prototype.toJSON.call(this), self = this;
+        // (with nothing painted there's no time it was)
+        if (this.renderStart) { o.paintTime = this.paintTime; o.presentationTime = this.presentationTime; }
+        ["renderStart", "styleAndLayoutStart", "firstUIEventTimestamp", "blockingDuration", "styleDuration", "layoutDuration"].forEach(function (k) { o[k] = self[k]; });
+        o.scripts = this.scripts.map(function (s) { return s.toJSON(); });
+        return o;
+      };
+      ST.toJSON = function toJSON() {
+        var o = PerformanceEntry.prototype.toJSON.call(this), self = this;
+        ["invoker", "invokerType", "windowAttribution", "executionStart", "forcedStyleAndLayoutDuration", "forcedStyleDuration", "forcedLayoutDuration",
+          "pauseDuration", "sourceURL", "sourceFunctionName", "sourceCharPosition"].forEach(function (k) { o[k] = self[k]; });
+        return o;
+      };
+      host.longFrames(function (f) {
+        var e = Object.create(LF);
+        e[$$slot] = { name: "long-animation-frame", entryType: "long-animation-frame", startTime: f[0], duration: f[1], renderStart: f[2], styleAndLayoutStart: f[3],
+          firstUIEventTimestamp: f[4], blockingDuration: f[5], paintTime: f[6], presentationTime: f[6], styleDuration: 0, layoutDuration: 0,
+          scripts: Object.freeze((f[7] || []).map(function (s) {
+            var x = Object.create(ST);
+            x[$$slot] = { name: "script", entryType: "script", startTime: s[0], duration: s[1], invokerType: s[2], invoker: s[3], executionStart: s[0],
+              forcedStyleAndLayoutDuration: s[4], forcedStyleDuration: 0, forcedLayoutDuration: s[4], pauseDuration: 0, sourceURL: s[5], sourceFunctionName: s[6],
+              sourceCharPosition: s[7], windowAttribution: "self", window: g };
+            return x;
+          })) };
         watch(e, 200);
       });
     })();

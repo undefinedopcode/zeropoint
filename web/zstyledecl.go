@@ -136,6 +136,9 @@ func (s *styleSrc) valid(e *scriptEnv) style.Valid {
 		if only != nil && !only(prop) {
 			return false
 		}
+		if prop == "line-clamp" {
+			return false // (a name Chrome has, but takes no value for)
+		}
 		if strings.HasPrefix(prop, "--") || prop == "result" && only != nil || !sty.Supports(prop, css.Tokenize("initial")) {
 			return true
 		}

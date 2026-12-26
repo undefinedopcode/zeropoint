@@ -222,6 +222,93 @@ func (rt *Runtime) setupIteratorHelpers() {
 	})
 
 	// the lazy helpers
+	// the eager ones
+	eager := func(name string, body func(rt *Runtime, r iterRecord, fn value.Value) (value.Value, *Throw)) {
+		length := 1
+		if name == "toArray" {
+			length = 0
+		}
+		rt.method(ip, name, length, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
+			fn := arg(args, 0)
+			r, th := rt.iterHelperStart(this, fn, name, name != "toArray")
+			if th != nil {
+				return value.Undefined, th
+			}
+			return body(rt, r, fn)
+		})
+	}
+	rt.method(ip, "reduce", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
+		fn := arg(args, 0)
+		r, th := rt.iterHelperStart(this, fn, "reduce", true)
+		if th != nil {
+			return value.Undefined, th
+		}
+		counter := 0
+		acc := arg(args, 1)
+		if len(args) < 2 {
+			v, done, th := rt.iterStep(r.it, r.next)
+			if th != nil {
+				return value.Undefined, th
+			}
+			if done {
+				return value.Undefined, rt.typeError("Reduce of empty iterator with no initial value")
+			}
+			acc, counter = v, 1
+		}
+		for ; ; counter++ {
+			v, done, th := rt.iterStep(r.it, r.next)
+			if th != nil {
+				return value.Undefined, th
+			}
+			if done {
+				return acc, nil
+			}
+			if acc, th = rt.Call(fn, value.Undefined, []value.Value{acc, v, value.Number(float64(counter))}); th != nil {
+				return value.Undefined, rt.closeWith(r.it, th)
+			}
+		}
+	})
+
+	eager("toArray", func(rt *Runtime, r iterRecord, _ value.Value) (value.Value, *Throw) {
+		var out []value.Value
+		for {
+			v, done, th := rt.iterStep(r.it, r.next)
+			if th != nil {
+				return value.Undefined, th
+			}
+			if done {
+				return rt.NewArray(out).Value(), nil
+			}
+			out = append(out, v)
+		}
+	})
+	// each calls fn on every value, stopping (and closing) when stop
+	// says to, with what result says.
+	each := func(name string, stop func(v, r value.Value) bool, found func(v value.Value) value.Value, none value.Value) {
+		eager(name, func(rt *Runtime, r iterRecord, fn value.Value) (value.Value, *Throw) {
+			for counter := 0; ; counter++ {
+				v, done, th := rt.iterStep(r.it, r.next)
+				if th != nil {
+					return value.Undefined, th
+				}
+				if done {
+					return none, nil
+				}
+				res, th := rt.Call(fn, value.Undefined, []value.Value{v, value.Number(float64(counter))})
+				if th != nil {
+					return value.Undefined, rt.closeWith(r.it, th)
+				}
+				if stop != nil && stop(v, res) {
+					return found(v), rt.closeWith(r.it, nil)
+				}
+			}
+		})
+	}
+	each("forEach", nil, nil, value.Undefined)
+	each("some", func(_, r value.Value) bool { return truthy(r) }, func(value.Value) value.Value { return value.Bool(true) }, value.Bool(false))
+	each("every", func(_, r value.Value) bool { return !truthy(r) }, func(value.Value) value.Value { return value.Bool(false) }, value.Bool(true))
+	each("find", func(_, r value.Value) bool { return truthy(r) }, func(v value.Value) value.Value { return v }, value.Undefined)
+	// the lazy ones
 	rt.method(ip, "map", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
 		fn := arg(args, 0)
 		r, th := rt.iterHelperStart(this, fn, "map", true)
@@ -364,88 +451,78 @@ func (rt *Runtime) setupIteratorHelpers() {
 		}), nil
 	})
 
-	// the eager ones
-	eager := func(name string, body func(rt *Runtime, r iterRecord, fn value.Value) (value.Value, *Throw)) {
-		length := 1
-		if name == "toArray" {
-			length = 0
+	// (join and includes close the iterator on a bad argument, before
+	// they've read anything of it)
+	recv := func(this value.Value, name string) *Throw {
+		if !isObject(this) {
+			return rt.typeError("Iterator.prototype.%s called on non-object", name)
 		}
-		rt.method(ip, name, length, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
-			fn := arg(args, 0)
-			r, th := rt.iterHelperStart(this, fn, name, name != "toArray")
-			if th != nil {
-				return value.Undefined, th
-			}
-			return body(rt, r, fn)
-		})
+		return nil
 	}
-	eager("toArray", func(rt *Runtime, r iterRecord, _ value.Value) (value.Value, *Throw) {
-		var out []value.Value
-		for {
-			v, done, th := rt.iterStep(r.it, r.next)
-			if th != nil {
-				return value.Undefined, th
-			}
-			if done {
-				return rt.NewArray(out).Value(), nil
-			}
-			out = append(out, v)
+	rt.method(ip, "join", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
+		if th := recv(this, "join"); th != nil {
+			return value.Undefined, th
 		}
-	})
-	// each calls fn on every value, stopping (and closing) when stop
-	// says to, with what result says.
-	each := func(name string, stop func(v, r value.Value) bool, found func(v value.Value) value.Value, none value.Value) {
-		eager(name, func(rt *Runtime, r iterRecord, fn value.Value) (value.Value, *Throw) {
-			for counter := 0; ; counter++ {
-				v, done, th := rt.iterStep(r.it, r.next)
-				if th != nil {
-					return value.Undefined, th
-				}
-				if done {
-					return none, nil
-				}
-				res, th := rt.Call(fn, value.Undefined, []value.Value{v, value.Number(float64(counter))})
-				if th != nil {
-					return value.Undefined, rt.closeWith(r.it, th)
-				}
-				if stop != nil && stop(v, res) {
-					return found(v), rt.closeWith(r.it, nil)
-				}
+		sep := atom.New(",")
+		if a := arg(args, 0); !a.IsUndefined() {
+			s, th := rt.ToString(a)
+			if th != nil {
+				return value.Undefined, rt.closeWith(this, th)
 			}
-		})
-	}
-	each("forEach", nil, nil, value.Undefined)
-	each("some", func(_, r value.Value) bool { return truthy(r) }, func(value.Value) value.Value { return value.Bool(true) }, value.Bool(false))
-	each("every", func(_, r value.Value) bool { return !truthy(r) }, func(value.Value) value.Value { return value.Bool(false) }, value.Bool(true))
-	each("find", func(_, r value.Value) bool { return truthy(r) }, func(v value.Value) value.Value { return v }, value.Undefined)
-	rt.method(ip, "reduce", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
-		fn := arg(args, 0)
-		r, th := rt.iterHelperStart(this, fn, "reduce", true)
+			sep = s
+		}
+		r, th := rt.getIteratorDirect(this)
 		if th != nil {
 			return value.Undefined, th
 		}
-		counter := 0
-		acc := arg(args, 1)
-		if len(args) < 2 {
+		out := atom.Empty
+		for i := 0; ; i++ {
 			v, done, th := rt.iterStep(r.it, r.next)
 			if th != nil {
 				return value.Undefined, th
 			}
 			if done {
-				return value.Undefined, rt.typeError("Reduce of empty iterator with no initial value")
+				return out.Value(), nil
 			}
-			acc, counter = v, 1
+			if i > 0 {
+				out = atom.Concat(out, sep)
+			}
+			if !v.IsNullish() {
+				s, th := rt.ToString(v)
+				if th != nil {
+					return value.Undefined, rt.closeWith(r.it, th)
+				}
+				out = atom.Concat(out, s)
+			}
+			if out.Len() > 1<<29 {
+				return value.Undefined, rt.closeWith(r.it, rt.rangeError("Invalid string length"))
+			}
 		}
-		for ; ; counter++ {
+	})
+	rt.method(ip, "includes", 1, func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
+		if th := recv(this, "includes"); th != nil {
+			return value.Undefined, th
+		}
+		skip := 0.0
+		if a := arg(args, 1); !a.IsUndefined() {
+			if !a.IsNumber() || a.Float64() != math.Trunc(a.Float64()) {
+				return value.Undefined, rt.closeWith(this, rt.typeError("skippedElements argument must be undefined or an integer"))
+			}
+			if skip = a.Float64(); skip < 0 || skip > 1<<53-1 && !math.IsInf(skip, 1) {
+				return value.Undefined, rt.closeWith(this, rt.rangeError("%s must be positive", rt.shown(a)))
+			}
+		}
+		r, th := rt.getIteratorDirect(this)
+		if th != nil {
+			return value.Undefined, th
+		}
+		for ; ; skip-- {
 			v, done, th := rt.iterStep(r.it, r.next)
-			if th != nil {
-				return value.Undefined, th
+			if th != nil || done {
+				return value.Bool(false), th
 			}
-			if done {
-				return acc, nil
-			}
-			if acc, th = rt.Call(fn, value.Undefined, []value.Value{acc, v, value.Number(float64(counter))}); th != nil {
-				return value.Undefined, rt.closeWith(r.it, th)
+			if x := arg(args, 0); skip <= 0 && (atom.SameValue(v, x) || v.IsNumber() && x.IsNumber() && value.NumEquals(v, x)) {
+				return value.Bool(true), rt.closeWith(r.it, nil)
 			}
 		}
 	})

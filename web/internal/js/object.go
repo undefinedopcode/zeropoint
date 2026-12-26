@@ -455,6 +455,26 @@ func (o *Object) DetachArrayBuffer() bool {
 	return o.Runtime().rt.DetachArrayBuffer(o.raw().Value())
 }
 
+// FunctionPlace is where function o is written: its script's name and
+// the offset there of its parameters (an arrow function's start), and its
+// name ("", -1, "" for one that isn't a script's).
+func (o *Object) FunctionPlace() (file, name string, pos int) {
+	return o.Runtime().rt.FunctionPlace(o.raw().Value())
+}
+
+// HoldArrayBuffer makes o, an ArrayBuffer over a host's bytes, one that
+// scripts can't detach, and, if resize isn't nil, resizable up to max
+// bytes by it (it says whether it did, and gives o its bytes).
+func (o *Object) HoldArrayBuffer(max int, resize func(n int) bool) {
+	o.Runtime().rt.HoldArrayBuffer(o.raw().Value(), max, resize)
+}
+
+// SetArrayBufferData gives o, a resizable ArrayBuffer over a host's
+// bytes, those it has now.
+func (o *Object) SetArrayBufferData(data []byte) {
+	o.Runtime().rt.SetArrayBufferData(o.raw().Value(), data)
+}
+
 // ToInteger is ToIntegerOrInfinity(v), clamped to an int64.
 func (r *Runtime) ToInteger(v Value) int64 {
 	f := r.ToNumber(v)

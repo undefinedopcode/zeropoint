@@ -778,8 +778,8 @@ func (p *parser) supportsCond(ts []Token) bool {
 		}
 		switch strings.ToLower(inner[0].Value) {
 		case "media", "supports", "container", "layer", "scope", "starting-style", "import", "font-face",
-			"keyframes", "namespace", "page", "property", "counter-style", "font-palette-values",
-			"position-try", "view-transition", "function", "charset":
+			"keyframes", "-webkit-keyframes", "namespace", "page", "property", "counter-style", "font-palette-values",
+			"position-try", "view-transition", "function":
 			return true
 		}
 		return false

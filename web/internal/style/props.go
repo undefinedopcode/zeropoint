@@ -1,8 +1,10 @@
 package style
 
 import (
+	"cmp"
 	"math"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
@@ -1263,9 +1265,16 @@ func init() {
 	anyKw("appearance", "none", func(s *Style) *string { return &s.Appearance })
 	anyKw("resize", "none", func(s *Style) *string { return &s.Resize })
 	anyKw("content-visibility", "visible", func(s *Style) *string { return &s.ContentVisibility })
+	canonical["container-type"] = func(v []css.Token) (string, bool) {
+		ws := strings.Fields(strings.ToLower(css.Serialize(v)))
+		slices.SortStableFunc(ws, func(a, b string) int {
+			return cmp.Compare(slices.Index(containerTypes, a), slices.Index(containerTypes, b))
+		})
+		return strings.Join(ws, " "), true
+	}
 	reg("container-type", false, "normal", func(c *computer, v []css.Token) bool {
-		// normal | [size | inline-size] || scroll-state
-		size, scroll := "", false
+		// normal | [size | inline-size] || scroll-state || anchored
+		size, scroll, anchored := "", false, false
 		for _, w := range words(css.TrimWS(v)) {
 			switch k := kw(w); {
 			case k == "normal" && len(words(css.TrimWS(v))) == 1:
@@ -1275,21 +1284,21 @@ func init() {
 				size = k
 			case k == "scroll-state" && !scroll:
 				scroll = true
+			case k == "anchored" && !anchored:
+				anchored = true
 			default:
 				return false
 			}
 		}
-		switch {
-		case size != "" && scroll:
-			c.s.ContainerType = size + " scroll-state"
-		case scroll:
-			c.s.ContainerType = "scroll-state"
-		case size != "":
-			c.s.ContainerType = size
-		default:
-			return false
+		t := size
+		if scroll {
+			t += " scroll-state"
 		}
-		return true
+		if anchored {
+			t += " anchored"
+		}
+		c.s.ContainerType = strings.TrimSpace(t)
+		return t != ""
 	}, field(func(s *Style) *string { return &s.ContainerType }))
 	// contain: kept as said (getComputedStyle); nothing goes by it yet.
 	reg("contain", false, "none", func(c *computer, v []css.Token) bool {

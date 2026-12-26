@@ -11,6 +11,8 @@ type ContainerQuery struct {
 	Width, Height, Inline, Block bool
 	// Style says it asks about custom properties.
 	Style bool
+	// Anchored says it asks about position fallbacks.
+	Anchored bool
 	// Bad is a query that isn't one: never true.
 	Bad bool
 }
@@ -50,6 +52,7 @@ func parseContainer(ts []Token) ContainerQuery {
 			q.Style = true
 			return Unknown
 		}
+		q.Anchored = q.Anchored || strings.EqualFold(fn, "anchored")
 		if fn != "" {
 			return Unknown
 		}
@@ -158,7 +161,8 @@ func EvalCondition(ts []Token, leaf func(fn string, inner []Token) Tri) Tri {
 }
 
 func isQueryFn(s string) bool {
-	return strings.EqualFold(s, "style") || strings.EqualFold(s, "media") || strings.EqualFold(s, "supports") || strings.EqualFold(s, "scroll-state")
+	return strings.EqualFold(s, "style") || strings.EqualFold(s, "media") || strings.EqualFold(s, "supports") || strings.EqualFold(s, "scroll-state") ||
+		strings.EqualFold(s, "anchored")
 }
 
 // min3 is the least of two truth values (false, unknown, true).

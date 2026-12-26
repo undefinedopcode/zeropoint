@@ -24,6 +24,11 @@ type arrayBuffer struct {
 	data     []byte
 	detached bool
 	max      int // a resizable buffer's maxByteLength; -1: fixed-length
+	// held: it's over a host's bytes, and can't be detached by scripts
+	// (a WebAssembly.Memory's); resize is what resizes it, if it can be:
+	// it says whether it did.
+	held   bool
+	resize func(n int) bool
 }
 
 func bufferOf(v value.Value) *arrayBuffer {
@@ -1634,6 +1639,12 @@ func (rt *Runtime) setupArrayBuffer() {
 		if n > b.max {
 			return value.Undefined, rt.rangeError("ArrayBuffer.prototype.resize: Invalid length parameter")
 		}
+		if b.resize != nil {
+			if !b.resize(n) {
+				return value.Undefined, rt.rangeError("ArrayBuffer.prototype.resize: Invalid length parameter")
+			}
+			return value.Undefined, nil
+		}
 		if n <= cap(b.data) {
 			old := len(b.data)
 			b.data = b.data[:n]
@@ -1703,6 +1714,9 @@ func (rt *Runtime) setupArrayBuffer() {
 			}
 			if b.detached {
 				return value.Undefined, rt.typeError("Cannot perform ArrayBuffer.prototype.%s on a detached ArrayBuffer", name)
+			}
+			if b.held {
+				return value.Undefined, rt.typeError("ArrayBuffer is not detachable and could not be cloned.")
 			}
 			max := -1
 			if preserve {

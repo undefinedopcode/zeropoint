@@ -1352,7 +1352,7 @@ func (z *Zero) settleContainers(d *zeroDoc, v laidFor) *layout.Page {
 	}
 	for i := 0; ; i++ {
 		page := z.lay(d, v.ts, v.w, v.h)
-		if i == containerRounds || !st.ContainersLaid(page.Containers()) {
+		if i == containerRounds || !st.ContainersLaid(page.Containers(), page.Tried()) {
 			st.ContainersSettled()
 			if d.motion != nil && i > 0 && pend < len(d.motion.pending) {
 				d.motion.joinPending()
@@ -1401,6 +1401,9 @@ func (z *Zero) paint(p *zp.Painter) {
 	z.mu.Lock()
 	z.frames0++
 	z.mu.Unlock()
+	if z.js != nil {
+		z.js.frameStep(true)
+	}
 	z.layout(p)
 	z.tidyImages()
 	z.frameNow = time.Time{}

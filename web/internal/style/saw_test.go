@@ -56,7 +56,7 @@ func laidAs(st *Styler, doc *dom.Document, env css.Env) {
 			}
 			return true
 		})
-		if !st.ContainersLaid(sizes) {
+		if !st.ContainersLaid(sizes, nil) {
 			break
 		}
 		st.Compute(doc)
@@ -157,7 +157,7 @@ func TestResizedOnly(t *testing.T) {
 @media (width > 700px) { .m b { color: red } } @container (width > 5px) { .r { color: red } }</style>
 <body><div class=w><i class=k>1</i><p>2</div><div class=m><b>3</b><p>4</div><div class=c><b class=q>5</b><i>6</i><s class=r>7</s></div>`, nil)
 	c := doc.Root.Find(func(n *dom.Node) bool { return n.HasClass("c") })
-	st.ContainersLaid(map[*dom.Node][2]float32{c: {9, 9}})
+	st.ContainersLaid(map[*dom.Node][2]float32{c: {9, 9}}, nil)
 	st.Compute(doc)
 	var got []string
 	st.OnStyle = func(n *dom.Node, _, _ *Computed) { got = append(got, n.Tag) }
@@ -169,7 +169,7 @@ func TestResizedOnly(t *testing.T) {
 		got = nil
 		st.SetEnv(css.Env{Width: x.w, Height: x.h})
 		st.Compute(doc)
-		if st.ContainersLaid(map[*dom.Node][2]float32{c: {x.c, 9}}) {
+		if st.ContainersLaid(map[*dom.Node][2]float32{c: {x.c, 9}}, nil) {
 			st.Compute(doc)
 		}
 		if s := strings.Join(slices.Clip(got), " "); s != x.want {

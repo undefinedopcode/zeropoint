@@ -58,6 +58,8 @@ const (
 
 // Box is a box in the box tree, and, after layout, where it is.
 type Box struct {
+	// tried is the position fallback b was laid out with ("": none).
+	tried string
 	// cols are a multicol container's columns as laid out (multicol.go).
 	cols *columns
 	// foreign: a <foreignObject>'s box, the <svg>'s it's in (foreign.go).

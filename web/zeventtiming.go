@@ -84,8 +84,14 @@ func (e *scriptEnv) timeEvent(n *dom.Node, typ string, cancelable bool) func() {
 		t.counts = map[string]int{}
 	}
 	t.counts[typ]++
-	id, start := t.interaction(typ), e.now()
+	id, start, began := t.interaction(typ), e.now(), time.Now()
+	if e.frame.uiEvent == 0 {
+		e.frame.uiEvent = start
+	}
 	return func() {
+		if !e.frame.inTask {
+			e.frameTask(began)
+		}
 		if e.closed || !t.fn.IsObject() {
 			return
 		}
@@ -101,6 +107,9 @@ func (e *scriptEnv) timeEvent(n *dom.Node, typ string, cancelable bool) func() {
 // this one shows what they did (or, painted false, there's none).
 func (e *scriptEnv) eventsPainted(painted bool) {
 	t := &e.events
+	if painted {
+		e.frameOver(true)
+	}
 	if len(t.notes) == 0 {
 		return
 	}
@@ -141,6 +150,7 @@ func (e *scriptEnv) longTask(start time.Time) {
 func (e *scriptEnv) setupEventTiming(host *js.Object) {
 	host.SetOperation("eventTimings", 0, func(c js.Call) js.Value { e.events.fn = c.Arg(0); return js.Undefined })
 	host.SetOperation("longTasks", 0, func(c js.Call) js.Value { e.longFn = c.Arg(0); return js.Undefined })
+	host.SetOperation("longFrames", 0, func(c js.Call) js.Value { e.frame.fn = c.Arg(0); return js.Undefined })
 	host.SetOperation("eventCount", 0, func(c js.Call) js.Value { return js.Int(e.events.counts[c.Arg(0).String()]) })
 	host.SetOperation("interactionCount", 0, func(js.Call) js.Value { return js.Int(e.events.count) })
 	names := []any{}

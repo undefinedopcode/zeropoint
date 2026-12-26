@@ -227,9 +227,9 @@ var areaGroups = []struct {
 	either bool // (start/end: a keyword goes in either place)
 }{
 	{"xy", [2][]string{{"left", "right", "span-left", "span-right", "x-start", "x-end", "span-x-start", "span-x-end",
-		"x-self-start", "x-self-end", "span-x-self-start", "span-x-self-end"},
+		"self-x-start", "self-x-end", "span-self-x-start", "span-self-x-end"},
 		{"top", "bottom", "span-top", "span-bottom", "y-start", "y-end", "span-y-start", "span-y-end",
-			"y-self-start", "y-self-end", "span-y-self-start", "span-y-self-end"}}, false},
+			"self-y-start", "self-y-end", "span-self-y-start", "span-self-y-end"}}, false},
 	{"bi", [2][]string{{"block-start", "block-end", "span-block-start", "span-block-end"},
 		{"inline-start", "inline-end", "span-inline-start", "span-inline-end"}}, false},
 	{"self-bi", [2][]string{{"self-block-start", "self-block-end", "span-self-block-start", "span-self-block-end"},
@@ -419,7 +419,7 @@ func init() {
 		}
 		return "", false
 	})
-	strProp("position-visibility", "anchors-visible", func(s *Style) *string { return &s.PositionVisibility }, func(v []css.Token) (string, bool) {
+	strProp("position-visibility", "anchor-visible", func(s *Style) *string { return &s.PositionVisibility }, func(v []css.Token) (string, bool) {
 		ws := words(css.TrimWS(v))
 		if k := kw(css.TrimWS(v)); k == "always" {
 			return k, true
@@ -428,7 +428,10 @@ func init() {
 		var out []string
 		for _, w := range ws {
 			k := kw(w)
-			if k != "anchors-valid" && k != "anchors-visible" && k != "no-overflow" || seen[k] {
+			if k == "anchors-visible" {
+				k = "anchor-visible" // (its older name)
+			}
+			if k != "anchor-valid" && k != "anchor-visible" && k != "no-overflow" || seen[k] {
 				return "", false
 			}
 			seen[k] = true

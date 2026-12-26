@@ -19,6 +19,9 @@ import (
 type containers struct {
 	// sizes are their content boxes' sizes, as last laid out.
 	sizes map[*dom.Node][2]float32
+	// tried are the position fallbacks those that ask (container-type:
+	// anchored) were last laid out with, if any.
+	tried map[*dom.Node]string
 	rules bool // there are @container rules
 	units bool // container units have been used
 	style bool // rules ask about custom properties
@@ -74,9 +77,9 @@ func (st *Styler) marksIn(n *dom.Node) (any bool) {
 // ContainersLaid takes the sizes containers have now they're laid out,
 // marks what's in those with another size than before for restyling, and
 // says whether there's any.
-func (st *Styler) ContainersLaid(sizes map[*dom.Node][2]float32) bool {
-	old := st.cont.sizes
-	st.cont.sizes = sizes
+func (st *Styler) ContainersLaid(sizes map[*dom.Node][2]float32, tried map[*dom.Node]string) bool {
+	old, oldTried := st.cont.sizes, st.cont.tried
+	st.cont.sizes, st.cont.tried = sizes, tried
 	again, moved := false, false
 	mark := func(n *dom.Node) {
 		if n.FirstChild == nil && n.Shadow() == nil && !dom.IsSlot(n) {
@@ -104,6 +107,16 @@ func (st *Styler) ContainersLaid(sizes map[*dom.Node][2]float32) bool {
 	}
 	if moved {
 		st.cont.rounds++
+	}
+	for n, t := range tried {
+		if oldTried[n] != t {
+			mark(n)
+		}
+	}
+	for n := range oldTried {
+		if _, ok := tried[n]; !ok && n.Connected() {
+			mark(n)
+		}
 	}
 	return again
 }
@@ -212,7 +225,7 @@ func (st *Styler) containerQuery(n *dom.Node, q *css.ContainerQuery) bool {
 		} else {
 			w, h = w || q.Inline, h || q.Block
 		}
-		return s.isContainer(w, h)
+		return s.isContainer(w, h) && (!q.Anchored || strings.Contains(s.ContainerType, "anchored"))
 	})
 	if c == nil {
 		return false
@@ -220,7 +233,7 @@ func (st *Styler) containerQuery(n *dom.Node, q *css.ContainerQuery) bool {
 	if len(q.Cond) == 0 {
 		return true
 	}
-	if q.Width || q.Height || q.Inline || q.Block {
+	if q.Width || q.Height || q.Inline || q.Block || q.Anchored {
 		st.sees(sawContainer)
 	}
 	size, laid := st.cont.sizes[c]
@@ -250,8 +263,38 @@ func (st *Styler) containerQuery(n *dom.Node, q *css.ContainerQuery) bool {
 			}
 			return sx.styleLeaf(in, s.Custom.Get, 0)
 		}
+		if strings.EqualFold(fn, "anchored") {
+			return anchoredFeature(st.cont.tried[c], in)
+		}
 		return css.Unknown
 	}) == css.True
+}
+
+// anchoredFeature is what a feature of an anchored() query is of a
+// container laid out with position fallback tried ("": none).
+func anchoredFeature(tried string, in []css.Token) css.Tri {
+	name, val, colon := in, []css.Token(nil), false
+	for i, t := range in {
+		if t.Kind == css.Colon {
+			name, val, colon = in[:i], in[i+1:], true
+			break
+		}
+	}
+	if kw(css.TrimWS(name)) != "fallback" {
+		return css.Unknown
+	}
+	is := tried != ""
+	if colon {
+		v, ok := tryFallbacks(val)
+		if !ok || len(css.SplitTop(val, css.Comma)) != 1 {
+			return css.Unknown
+		}
+		is = v == tried || v == "none" && tried == ""
+	}
+	if is {
+		return css.True
+	}
+	return css.False
 }
 
 // sizeFeature is what a size feature is of a container of style s.
@@ -355,3 +398,7 @@ func (st *Styler) unitContainers(n *dom.Node) (w, h *dom.Node) {
 	h, _ = st.containerOf(n, func(s *Style) bool { return s.isContainer(false, true) })
 	return w, h
 }
+
+// containerTypes are container-type's keywords that others go after, in
+// the order they're written.
+var containerTypes = []string{"scroll-state", "anchored"}

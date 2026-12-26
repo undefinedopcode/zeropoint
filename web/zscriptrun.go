@@ -252,7 +252,7 @@ func (e *scriptEnv) runScript(s *scriptSource) {
 		return
 	}
 	if s.module {
-		e.mods.run(s.modURL)
+		e.timeScript("module-script", func() string { return s.modURL }, js.Undefined, func() { e.mods.run(s.modURL) })
 		if s.url != "" {
 			e.fireOn(s.n, "load", false)
 		}
@@ -260,7 +260,9 @@ func (e *scriptEnv) runScript(s *scriptSource) {
 	}
 	e.running = s.n
 	e.mute(s)
-	e.runParsed(e.scriptName(s), s.src, s.at, s.parsed)
+	e.timeScript("classic-script", func() string { return cmp.Or(s.url, e.d.url.String()) }, js.Undefined, func() {
+		e.runParsed(e.scriptName(s), s.src, s.at, s.parsed)
+	})
 	s.parsed = nil
 	e.running = nil
 	if s.url != "" {

@@ -137,10 +137,6 @@
     if (new.target !== Memory && isObject(new.target.prototype)) Object.setPrototypeOf(this, new.target.prototype);
   }
   iface(WA, "Memory", Memory, 1);
-  acc(Memory.prototype, "buffer", function () {
-    brand(this, "memory", "WebAssembly.Memory.buffer");
-    return host.wasmMemBuffer(this);
-  });
   def(Memory.prototype, "grow", function grow(delta) {
     brand(this, "memory", "WebAssembly.Memory.grow()");
     need(arguments.length, 1, "WebAssembly.Memory.grow()");
@@ -148,6 +144,21 @@
     var old = host.wasmMemGrow(this, d);
     if (old < 0) throw new RangeError("WebAssembly.Memory.grow(): Maximum memory size exceeded");
     return old;
+  }, true);
+  acc(Memory.prototype, "buffer", function () {
+    brand(this, "memory", "WebAssembly.Memory.buffer");
+    return host.wasmMemBuffer(this);
+  });
+  def(Memory.prototype, "toFixedLengthBuffer", function toFixedLengthBuffer() {
+    brand(this, "memory", "WebAssembly.Memory.toFixedLengthBuffer()");
+    host.wasmMemResizable(this, false);
+    return host.wasmMemBuffer(this);
+  }, true);
+  def(Memory.prototype, "toResizableBuffer", function toResizableBuffer() {
+    brand(this, "memory", "WebAssembly.Memory.toResizableBuffer()");
+    if (host.wasmMemShape(this)[1] < 0) throw new TypeError("WebAssembly.Memory.toResizableBuffer(): Memory must have a maximum");
+    host.wasmMemResizable(this, true);
+    return host.wasmMemBuffer(this);
   }, true);
   def(Memory.prototype, "type", function type() {
     brand(this, "memory", "WebAssembly.Memory.type()");

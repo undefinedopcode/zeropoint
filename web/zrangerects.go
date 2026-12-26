@@ -2,6 +2,7 @@ package web
 
 import (
 	"math"
+	"slices"
 
 	"github.com/undefinedopcode/zeropoint/internal/icon"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
@@ -90,7 +91,79 @@ func (e *scriptEnv) clientRects(n *dom.Node) [][4]float32 {
 			if rs := v.Boxes(n); len(rs) > 1 {
 				out = rs
 			}
+			if len(out) <= 64 && culled(n, c.Style) {
+				if rs := e.inlineRects(v, n, nil); len(rs) > 0 {
+					out = rs
+				}
+			}
 		}
+	}
+	return out
+}
+
+// culled says whether inline n's box is no box of its own in Blink:
+// nothing of it shows but what's in it, all in its font and on its
+// baseline. Its rectangles are then those of what's in it.
+func culled(n *dom.Node, s *style.Style) bool {
+	if s.Display.Kind != style.DisplayInline && s.Display.Kind != style.DisplayRuby ||
+		s.Position != "" && s.Position != "static" || s.Opacity != 1 || len(s.Filters) > 0 || len(s.ClipPath) > 0 ||
+		len(s.BoxShadow) > 0 || s.Outline.Visible() || !s.Background.Color.Invisible() || len(s.Background.Layers) > 0 || len(s.Mask) > 0 ||
+		s.ViewTransitionName != "" && s.ViewTransitionName != "none" || s.AnchorName != "" && s.AnchorName != "none" {
+		return false
+	}
+	for i := range 4 {
+		if s.Border[i].Width != 0 || s.Padding[i] != (style.Length{}) || s.Margin[i] != (style.Length{}) {
+			return false
+		}
+	}
+	for c := n.FirstChild; c != nil; c = c.Next {
+		cs := style.Of(c)
+		if c.Type != dom.ElementNode || cs == nil || cs.Display.Kind == style.DisplayNone || cs.OutOfFlow() || cs.Float != "" && cs.Float != "none" || c.Tag == "br" {
+			continue
+		}
+		switch cs.Display.Kind {
+		case style.DisplayInline, style.DisplayRuby, style.DisplayContents:
+			if !sameFont(&cs.Font, &s.Font) || cs.VerticalAlign != (style.VerticalAlign{}) && cs.VerticalAlign.Keyword != "baseline" || atomicInline(c) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// sameFont says whether text in a and b sits on a line alike.
+func sameFont(a, b *style.Font) bool {
+	return a.Size == b.Size && slices.Equal(a.Families, b.Families) // (bold and italic too)
+}
+
+// atomicInline says whether n is a thing on a line that text can't be in.
+func atomicInline(n *dom.Node) bool {
+	switch n.Tag {
+	case "img", "svg", "canvas", "video", "audio", "iframe", "object", "embed", "input", "textarea", "select", "button", "meter", "progress", "math":
+		return true
+	}
+	return false
+}
+
+// inlineRects adds to out the rectangles of what's in inline n, which is
+// culled.
+func (e *scriptEnv) inlineRects(v *layout.View, n *dom.Node, out [][4]float32) [][4]float32 {
+	for c := n.FirstChild; c != nil; c = c.Next {
+		if c.Type == dom.TextNode {
+			out = append(out, v.Text(c, 0, math.MaxInt32)...)
+			continue
+		}
+		cs := style.Of(c)
+		if c.Type != dom.ElementNode || cs == nil || cs.Display.Kind == style.DisplayNone || cs.OutOfFlow() || cs.Float != "" && cs.Float != "none" || c.Tag == "rt" {
+			continue
+		}
+		if c.Tag != "br" && c.FirstChild != nil && culled(c, cs.Style) {
+			out = e.inlineRects(v, c, out)
+			continue
+		}
+		out = append(out, v.Boxes(c)...)
 	}
 	return out
 }

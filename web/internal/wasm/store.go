@@ -209,7 +209,7 @@ type Memory struct {
 	lin *linMem
 	// Moved is called when the memory's bytes move or grow (the
 	// script's ArrayBuffer for it is out of date).
-	Moved  func()
+	Moved  func(now []byte)
 	Limits Limits
 }
 
@@ -256,7 +256,7 @@ type Table struct {
 type linMem struct {
 	buf   []byte
 	max   uint64
-	moved func()
+	moved func(now []byte)
 }
 
 func (l *linMem) Reallocate(size uint64) []byte {
@@ -272,7 +272,7 @@ func (l *linMem) Reallocate(size uint64) []byte {
 		l.buf = nb
 	}
 	if l.moved != nil {
-		l.moved()
+		l.moved(l.buf)
 	}
 	return l.buf
 }
@@ -300,9 +300,9 @@ func (s *Store) memoryOf(m api.Memory, at exported, lin *linMem, lim Limits) *Me
 	}
 	mm := &Memory{at: at, Mem: m, lin: lin, Limits: lim}
 	if lin != nil {
-		lin.moved = func() {
+		lin.moved = func(now []byte) {
 			if mm.Moved != nil {
-				mm.Moved()
+				mm.Moved(now)
 			}
 		}
 	}

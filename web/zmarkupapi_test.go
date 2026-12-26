@@ -122,13 +122,13 @@ setTimeout(function(){out.push("t0");document.addEventListener("selectionchange"
 // The smallest GIFs, which image/gif refuses, load as in browsers.
 func TestLooseGIFs(t *testing.T) {
 	z := scripted(t, onePage(`<!doctype html><body>`), "https://e.com/")
-	eval(t, z, `window.r=[];["R0lGODlhAQABAAAAACwAAAAAAQABAAACAkQBADs=","R0lGODlhAQABAAAAACw=","R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=","R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=="].forEach(function(s,i){
+	eval(t, z, `window.r=[];["R0lGODlhAQABAAAAACwAAAAAAQABAAACAkQBADs=","R0lGODlhAQABAAAAACw=","R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=","R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==","R0lGODlhAQABAAAAACwAAAAAAQABAAA=","R0lGODlhAgABAJEAAP8AAAD/AAAA/////ywAAAAAAgABAAACAgQ="].forEach(function(s,i){
 var m=new Image;m.onload=function(){var x=document.createElement("canvas").getContext("2d");x.drawImage(m,0,0);r[i]=m.width+":"+[].join.call(x.getImageData(0,0,1,1).data)};m.onerror=function(){r[i]="error"};m.src="data:image/gif;base64,"+s});1`)
-	for i := 0; i < 50 && eval(t, z, `r.filter(String).length`) != "4"; i++ {
+	for i := 0; i < 50 && eval(t, z, `r.filter(String).length`) != "6"; i++ {
 		time.Sleep(10 * time.Millisecond)
 		z.Settle(testText, 800, 600, 1e8)
 	}
-	if got := eval(t, z, `r.join(" ")`); got != "1:0,0,0,255 error 1:0,0,0,0 1:0,0,0,0" {
+	if got := eval(t, z, `r.join(" ")`); got != "1:0,0,0,255 error 1:0,0,0,0 1:0,0,0,0 1:0,0,0,0 2:255,0,0,255" {
 		t.Error(got)
 	}
 }

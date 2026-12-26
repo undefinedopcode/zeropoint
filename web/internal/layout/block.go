@@ -384,6 +384,27 @@ func (p *Page) Containers() map[*dom.Node][2]float32 {
 	return out
 }
 
+// Tried are the position fallbacks that boxes with container-type:
+// anchored are laid out with, those that have one.
+func (p *Page) Tried() (out map[*dom.Node]string) {
+	var walk func(b *Box)
+	walk = func(b *Box) {
+		if b.tried != "" && b.Node != nil && b.Style != nil && strings.Contains(b.Style.ContainerType, "anchored") {
+			if out == nil {
+				out = map[*dom.Node]string{}
+			}
+			out[b.Node] = b.tried
+		}
+		for _, c := range b.Children {
+			walk(c)
+		}
+	}
+	if p.Root != nil {
+		walk(p.Root)
+	}
+	return out
+}
+
 // shrinks says whether a block-level box's auto width shrinks to fit its
 // content instead of filling its containing block.
 func shrinks(b *Box) bool {
