@@ -90,6 +90,11 @@ func (l *Layout) metrics(s *style.Style) lm {
 	tm := l.Text.Metrics(l.font(s))
 	a, d := round(tm.Ascent), round(tm.Descent)
 	m := lm{a: a, d: d, normal: a + d + round(tm.Gap), tm: tm}
+	if s.Standing != "" { // (round the line's central baseline)
+		m.a, m.d = centred(a + d)
+		em := (tm.EmAscent + tm.EmDescent) / 2
+		m.tm.EmAscent, m.tm.EmDescent = em, em
+	}
 	if l.lms == nil {
 		l.lms = map[*style.Style]lm{}
 	}
@@ -114,6 +119,12 @@ func (l *Layout) font(s *style.Style) text.Style {
 		if metric > 0 {
 			f.Size = a.Value * f.Size * f.Size / metric
 		}
+	}
+	switch s.Standing {
+	case "mixed":
+		f.Vert = text.VertMixed
+	case "upright":
+		f.Vert = text.VertUpright
 	}
 	if l.fonts == nil {
 		l.fonts = map[*style.Style]text.Style{}
@@ -195,6 +206,13 @@ type tallRun struct {
 	up, down float32
 }
 
+// centred is what text h high (whole pixels) has above a vertical line's
+// central baseline and below it.
+func centred(h float32) (a, d float32) {
+	d = float32(math.Floor(float64(h / 2)))
+	return h - d, d
+}
+
 // tallRuns are those of in, shaped: what a line with them in it, of
 // normal height, is to have room for.
 func (l *Layout) tallRuns(in *item) []tallRun {
@@ -211,7 +229,11 @@ func (l *Layout) tallRuns(in *item) []tallRun {
 			face = g.Face
 			a, b, gap := l.Text.FaceBox(face, g.Size())
 			a, b = round(a), round(b)
-			u, d = leaded(a, b, a+b+round(gap))
+			lh := a + b + round(gap)
+			if in.s.Standing != "" {
+				a, b = centred(a + b)
+			}
+			u, d = leaded(a, b, lh)
 		}
 		if u <= up && d <= down || g.Cluster < 0 {
 			continue
@@ -519,6 +541,27 @@ func abs(v float32) float32 {
 	return v
 }
 
+// smallKana is it's text with ideographs for small kana and the long vowel
+// mark, which lines may start with but where line-break: strict says not
+// (Unicode's class CJ).
+func (it *ifc) smallKana() []rune {
+	rs := it.runes
+	own := true
+	for i, r := range it.runes {
+		if r < 0x3041 || r > 0xff70 || !strings.ContainsRune("ぁぃぅぇぉっゃゅょゎゕゖァィゥェォッャュョヮヵヶーｧｨｩｪｫｬｭｮｯｰ", r) && (r < 0x31f0 || r > 0x31ff) {
+			continue
+		}
+		if it.items[it.ritem[i]].s.SaidValue("line-break") == "strict" {
+			continue
+		}
+		if own {
+			rs, own = slices.Clone(rs), false
+		}
+		rs[i] = '一'
+	}
+	return rs
+}
+
 // findBreaks finds where lines may break (UAX #14).
 func (it *ifc) findBreaks() {
 	n := len(it.runes)
@@ -527,7 +570,7 @@ func (it *ifc) findBreaks() {
 		return
 	}
 	var seg segmenter.Segmenter
-	seg.Init(it.runes)
+	seg.Init(it.smallKana())
 	li := seg.LineIterator()
 	for li.Next() {
 		ln := li.Line()
@@ -944,7 +987,8 @@ type lbox struct {
 	shift    float32 // baseline below the root's
 	top, bot float32 // the box's extent around the root baseline
 	text     bool    // holds text directly
-	up, down float32 // what its text's other fonts have round the baseline, with their leading
+	tall     bool    // its text has fonts with more round the baseline than its own:
+	up, down float32 // what they have, with their leading
 	edges    bool    // has vertical padding or borders (quirks)
 	aligned  string  // top or bottom: placed after the line's height is known
 	frag     int     // its FragBox or FragAtomic, -1 for none
@@ -1196,7 +1240,7 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 			off := make([]float32, b-a+1) // the shift of each rune's glyphs
 			var run, w float32
 			for i := a; i < b; i++ {
-				off[i-a] = run - opens[in.from+i]
+				off[i-a] = run
 				d := p.ws[i-a] - in.nat[i]
 				if r := it.runes[in.from+i]; perSpace > 0 && (r == ' ' || r == '\u00a0') {
 					d += perSpace
@@ -1219,7 +1263,11 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 			for _, t := range in.tall {
 				if t.from < b && t.to > a {
 					bx := &boxes[p.box]
-					bx.up, bx.down = max(bx.up, t.up), max(bx.down, t.down)
+					if bx.tall {
+						bx.up, bx.down = max(bx.up, t.up), max(bx.down, t.down)
+					} else {
+						bx.tall, bx.up, bx.down = true, t.up, t.down
+					}
 				}
 			}
 			f := Frag{Kind: FragText, Box: in.box, X: px, W: w, RTL: in.rtl, Ascent: in.m.a, Metrics: in.m.tm}
@@ -1267,6 +1315,9 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 						continue
 					}
 					g.X = g.X - x0 + off[g.Cluster-a]
+					if d := opens[in.from+g.Cluster]; d > 0 {
+						g = g.Nudge(-d)
+					}
 					f.Glyphs = append(f.Glyphs, g)
 				}
 				if in.rtl {
@@ -1326,12 +1377,17 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 			base := mh
 			if b.LastBaseline >= 0 {
 				base = b.M[0] + b.LastBaseline
+			} else if rs.Standing != "" {
+				base = mh / 2 // (centred on a vertical line)
 			}
 			bx.top, bx.bot = -base, mh-base
 		} else {
 			bx.lh = bx.m.lineHeight(bx.s)
 			up, down := leaded(bx.m.a, bx.m.d, bx.lh)
-			bx.top, bx.bot = -max(up, bx.up), max(down, bx.down)
+			if bx.tall {
+				up, down = max(up, bx.up), max(down, bx.down)
+			}
+			bx.top, bx.bot = -up, down
 			if bi > 0 {
 				bx.edges = hasEdgesV(it.items[bx.item].box)
 			}
@@ -1611,11 +1667,11 @@ func (l *Layout) ellipsizeRTL(b *Box, ln *Line) bool {
 			var gs []text.Glyph
 			lo, hi := -1, -1
 			for _, g := range f.Glyphs {
-				if f.X+g.X < limit-eps {
+				if f.X+g.Start() < limit-eps {
 					continue
 				}
 				gs = append(gs, g)
-				from = min(from, g.X)
+				from = min(from, g.Start())
 				if lo < 0 {
 					lo, hi = g.Cluster, g.Cluster
 				}
@@ -1680,11 +1736,11 @@ func (l *Layout) ellipsizeLine(b *Box, ln *Line, w, x0 float32) bool {
 				var kw float32
 				first, last := -1, -1
 				for _, g := range f.Glyphs {
-					if f.X+g.X+g.Advance() > limit+eps {
+					if f.X+g.Start()+g.Advance() > limit+eps {
 						break
 					}
 					gs = append(gs, g)
-					kw = g.X + g.Advance()
+					kw = g.Start() + g.Advance()
 					if first < 0 {
 						first = g.Cluster
 					}

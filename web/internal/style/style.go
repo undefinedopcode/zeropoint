@@ -37,6 +37,10 @@ type Inherited struct {
 	UserSelect string
 	// TextOrientation is text-orientation (kept as said).
 	TextOrientation string
+	// Standing is how text stands in a vertical line, where the layout
+	// has it in one ("": it isn't, or it's all on its side; else
+	// "mixed" or "upright").
+	Standing string
 	// InterpolateSize is interpolate-size ("": numeric-only).
 	InterpolateSize string
 	// ImageOrientation is image-orientation ("": from-image; "none": a

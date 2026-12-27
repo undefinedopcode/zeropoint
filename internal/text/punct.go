@@ -45,6 +45,17 @@ func (s *System) Side(g Glyph) InkSide {
 		return InkNone
 	}
 	half := float32(g.Face.Upem()) / 2
+	if g.turn == turnUp {
+		// (along the line is down the glyph)
+		from := g.in/f26(g.size)*2*half - ext.YBearing
+		switch to := from - ext.Height; {
+		case to <= half:
+			return InkLeft
+		case from >= half:
+			return InkRight
+		}
+		return InkMiddle
+	}
 	switch {
 	case ext.XBearing+ext.Width <= half:
 		return InkLeft

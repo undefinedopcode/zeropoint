@@ -68,7 +68,12 @@ func (l *Layout) markOf(s *style.Style, m lm, b *Box) *emphasisMark {
 		if blk := l.Text.Shape(string(r), f); len(blk.Lines) > 0 {
 			tm := l.Text.Metrics(f)
 			e = &emphasisMark{glyphs: blk.Lines[0].Glyphs, w: blk.Lines[0].Width, dy: -m.a - round(tm.Descent)}
-			if marksUnder(s, mode) {
+			if s.Standing != "" {
+				half := (round(tm.Ascent) + round(tm.Descent)) / 2
+				if e.dy = -m.a - half; marksUnder(s, mode) {
+					e.dy = m.d + half
+				}
+			} else if marksUnder(s, mode) {
 				e.dy = m.d + round(tm.Ascent)
 			}
 		}

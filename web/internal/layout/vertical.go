@@ -90,12 +90,28 @@ func (l *Layout) wrapVertical(b *Box) {
 	}
 	ws := style.Anonymous(b.Style, style.DisplayBlock)
 	ws.WritingMode = "horizontal-tb"
+	ws.Standing = standing(b.Style)
 	ang := math.Pi / 2
 	if turn(b.Style.WritingMode) < 0 {
 		ang = -ang
 	}
 	ws.Transforms = []style.TransformFn{{Name: "rotate", N: [16]float64{ang}}}
 	wr.Style = ws
+}
+
+// standing is how s's text stands in its vertical lines ("" for on its side,
+// all of it, on its own baseline).
+func standing(s *style.Style) string {
+	if s.WritingMode != "vertical-rl" && s.WritingMode != "vertical-lr" {
+		return ""
+	}
+	switch s.TextOrientation {
+	case "":
+		return "mixed"
+	case "sideways":
+		return ""
+	}
+	return s.TextOrientation
 }
 
 // swapStyle gives b (in a turned block) its style with its physical
@@ -155,6 +171,7 @@ func (l *Layout) swapStyle(b *Box) {
 	s.MaxWidth, s.MaxHeight = orig.MaxHeight, orig.MaxWidth
 	s.OverflowX, s.OverflowY = orig.OverflowY, orig.OverflowX
 	s.WritingMode = "horizontal-tb"
+	s.Standing = standing(orig)
 	if s.AspectRatio > 0 {
 		s.AspectRatio = 1 / s.AspectRatio
 	}

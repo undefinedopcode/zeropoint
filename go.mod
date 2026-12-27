@@ -11,7 +11,7 @@ require (
 	github.com/go-avkit/av1 v0.9.4
 	github.com/go-avkit/h265 v0.24.2
 	github.com/go-sourcemap/sourcemap v2.1.4+incompatible
-	github.com/go-text/typesetting v0.3.5
+	github.com/go-text/typesetting v0.3.6-0.20261226135024-3ff6526bb861
 	github.com/godbus/dbus/v5 v5.2.2
 	github.com/google/pprof v0.0.0-20261207092506-5fc685c84086
 	github.com/gtsteffaniak/go-vpx v1.0.1

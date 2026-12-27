@@ -71,8 +71,11 @@ func edgesOf(face *font.Face, id font.GID) inkEdges {
 // pixels below its baseline, y down), across, relative to the glyph's X:
 // false if it doesn't.
 func (s *System) Ink(g Glyph, top, bottom float32) (x0, x1 float32, ok bool) {
-	if g.Face == nil {
+	if g.Face == nil || g.turn == turnUp {
 		return 0, 0, false
+	}
+	if g.turn == turnSide {
+		top, bottom = top-g.Y, bottom-g.Y // (its baseline's off the line's)
 	}
 	s.mu.Lock()
 	e, have := s.inks[inkKey{g.Face, g.ID}]

@@ -54,7 +54,7 @@ func runeX(f *Frag, i int) float32 {
 	left := f.W        // right to left: the left of the glyphs before
 	for _, g := range f.Glyphs {
 		c := g.Cluster - int(f.C0)
-		x := g.X
+		x := g.Start()
 		if f.RTL {
 			if x, left = left, min(left, x); c == c0 {
 				continue

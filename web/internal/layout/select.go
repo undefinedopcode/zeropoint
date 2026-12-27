@@ -109,7 +109,7 @@ func glyphX(f *Frag, g int) float32 {
 		case g >= len(f.Glyphs):
 			return 0
 		}
-		return f.Glyphs[g-1].X // (where the last ends: spacing is on glyphs' right)
+		return f.Glyphs[g-1].Start() // (where the last ends: spacing is on glyphs' right)
 	}
 	if g <= 0 {
 		return 0
@@ -117,7 +117,7 @@ func glyphX(f *Frag, g int) float32 {
 	if g >= len(f.Glyphs) {
 		return f.W
 	}
-	return f.Glyphs[g].X
+	return f.Glyphs[g].Start()
 }
 
 // Text is the text in r: lines of a paragraph joined by spaces, blocks by

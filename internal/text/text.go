@@ -57,6 +57,8 @@ type Style struct {
 	// Dir shapes all of the text in one direction, whatever its
 	// characters' own (a caller that has done the bidi algorithm).
 	Dir Dir
+	// Vert is how it stands in a vertical line (upright.go).
+	Vert Vert
 }
 
 // Dir is a direction to shape text in.
@@ -78,10 +80,21 @@ type Glyph struct {
 	size    fixed.Int26_6 // its run's size (rich text's differ)
 
 	pen, adv float32 // pen position and advance (X includes the offset)
+	in       float32 // how far X is past where the glyph's room starts, for one that's placed in it
+	turn     uint8   // in a vertical line (upright.go)
 }
 
 // Size is what it was shaped at, in pixels to the em.
 func (g Glyph) Size() float32 { return f26(g.size) }
+
+// Start is where g's room on its line starts.
+func (g Glyph) Start() float32 { return g.X - g.in }
+
+// Nudge is g moved by d in its room.
+func (g Glyph) Nudge(d float32) Glyph {
+	g.X, g.in = g.X+d, g.in+d
+	return g
+}
 
 // Advance is how far the glyph moves the pen.
 func (g Glyph) Advance() float32 { return g.adv }
@@ -177,6 +190,7 @@ type glyphKey struct {
 	// stroke is the width its outline is drawn in, in 64ths of a pixel
 	// (0: it's filled).
 	stroke fixed.Int26_6
+	up     bool // it's turned back, for a vertical line
 }
 
 type glyphSlot struct {
@@ -525,6 +539,8 @@ func (s *System) shapeRuns(runes []rune, styles []Run, w Wrap, linesLeft int, mo
 	var outs []shaping.Output
 	fm.prepare(runes)
 	var split []shaping.Input
+	var turns []uint8   // how each rune stands, in a vertical line
+	var above []float32 // and how far its line's centre is above its style's baseline
 	from := 0
 	for _, r := range styles {
 		end := min(r.End, len(runes))
@@ -547,14 +563,39 @@ func (s *System) shapeRuns(runes []rune, styles []Run, w Wrap, linesLeft int, mo
 			in.RunStart, in.RunEnd = 0, len(runes)
 		}
 		runs := fm.respace(s.segmenter.Split(in, fm), runes)
+		if rs.Vert != VertNone {
+			runs = stand(runs, runes, rs.Vert)
+		}
 		switch rs.Dir {
 		case DirLTR:
 			for i := range runs {
-				runs[i].Direction = di.DirectionLTR
+				if !upright(runs[i]) {
+					runs[i].Direction = di.DirectionLTR
+				}
 			}
 		case DirRTL:
 			for i := range runs {
-				runs[i].Direction = di.DirectionRTL
+				if !upright(runs[i]) {
+					runs[i].Direction = di.DirectionRTL
+				}
+			}
+		}
+		if rs.Vert != VertNone {
+			if turns == nil {
+				turns, above = make([]uint8, len(runes)), make([]float32, len(runes))
+			}
+			var centre float32
+			if own := tfm.ResolveFace('x'); own != nil {
+				centre = s.centre(own, rs.Size)
+			}
+			for _, r := range runs {
+				t := turnSide
+				if upright(r) {
+					t = turnUp
+				}
+				for i := r.RunStart; i < r.RunEnd; i++ {
+					turns[i], above[i] = t, centre
+				}
 			}
 		}
 		for i := range runs {
@@ -592,6 +633,9 @@ func (s *System) shapeRuns(runes []rune, styles []Run, w Wrap, linesLeft int, mo
 		out := s.shaper.Shape(run)
 		if run.Size != want {
 			scaleOutput(&out, want)
+		}
+		if upright(run) {
+			s.layDown(&out)
 		}
 		// Monospaced faces get whole-pixel advances, as in terminals: every
 		// glyph then sits at the same subpixel phase, so identical stems
@@ -655,7 +699,7 @@ func (s *System) shapeRuns(runes []rune, styles []Run, w Wrap, linesLeft int, mo
 		}
 		// A cut line holds the runes up to where the cut began.
 		end := min(wl.NextLine-wl.Truncated, len(runes))
-		lines = append(lines, s.buildLine(wl.Line, runes, start, max(end, start), size, cfg.Truncator, tabs, st.Tab, st.Dir))
+		lines = append(lines, s.buildLine(wl.Line, runes, start, max(end, start), size, cfg.Truncator, tabs, turns, above, st.Tab, st.Dir))
 		start = wl.NextLine
 		if done || wl.Truncated > 0 {
 			break
@@ -698,7 +742,7 @@ func (s *System) truncator(face *font.Face, size fixed.Int26_6) shaping.Output {
 //
 // tabs marks the runes that were tabs, to be widened to the next stop of
 // tab spaces (the space's advance each).
-func (s *System) buildLine(wl shaping.Line, para []rune, start, end int, size fixed.Int26_6, trunc shaping.Output, tabs []bool, tab int, dir Dir) *Line {
+func (s *System) buildLine(wl shaping.Line, para []rune, start, end int, size fixed.Int26_6, trunc shaping.Output, tabs []bool, turns []uint8, above []float32, tab int, dir Dir) *Line {
 	l := &Line{size: size, Runes: end - start}
 	order := visualOrder(wl, para, trunc, dir)
 	var pen float32
@@ -719,6 +763,15 @@ func (s *System) buildLine(wl shaping.Line, para []rune, start, end int, size fi
 		if isTrunc {
 			l.Truncated = true
 		}
+		turn, down := turnNone, float32(0)
+		if turns != nil && inText && o.Runes.Offset < len(turns) {
+			// (fonts fallen back to go by the style's own font's baseline:
+			// what's upright in them isn't quite in the middle)
+			turn, down = turns[o.Runes.Offset], above[o.Runes.Offset]
+			if turn == turnUp {
+				down -= s.centre(o.Face, f26(o.Size))
+			}
+		}
 		for _, g := range o.Glyphs {
 			cluster := -1
 			if inText {
@@ -729,11 +782,15 @@ func (s *System) buildLine(wl shaping.Line, para []rune, start, end int, size fi
 				stop := adv * float32(tab) // the space's advance, tab times
 				adv = (float32(math.Floor(float64(pen/stop+1e-3)))+1)*stop - pen
 			}
+			in := float32(0)
+			if turn == turnUp {
+				in = f26(g.XOffset)
+			}
 			l.Glyphs = append(l.Glyphs, Glyph{
 				Face: o.Face, ID: g.GlyphID,
-				X: pen + f26(g.XOffset), Y: -f26(g.YOffset),
+				X: pen + f26(g.XOffset), Y: down - f26(g.YOffset), turn: turn,
 				Cluster: cluster, size: o.Size,
-				pen: pen, adv: adv,
+				pen: pen, adv: adv, in: in,
 			})
 			pen += adv
 		}
@@ -1038,21 +1095,15 @@ func (s *System) drawLine(l *render.List, line *Line, x, y float32, color func(c
 		return
 	}
 	for _, g := range line.Glyphs {
-		px := x + g.X
-		ix := math.Floor(float64(px))
-		sub := int(math.Round((float64(px) - ix) * subpixelSteps))
-		if sub == subpixelSteps {
-			ix, sub = ix+1, 0
-		}
+		ix, gy, sub := spot(g.turn, x+g.X, baseline, g.Y)
 		gs := line.size
 		if g.size != 0 {
 			gs = g.size
 		}
-		slot, ok := s.glyph(glyphKey{face: g.Face, id: g.ID, size: gs, sub: uint8(sub)})
+		slot, ok := s.glyph(glyphKey{face: g.Face, id: g.ID, size: gs, sub: sub, up: g.turn == turnUp})
 		if !ok || slot.w == 0 {
 			continue
 		}
-		gy := float32(math.Round(float64(baseline + g.Y)))
 		gc := c
 		if color != nil && g.Cluster >= 0 {
 			gc = color(g.Cluster)
@@ -1061,7 +1112,7 @@ func (s *System) drawLine(l *render.List, line *Line, x, y float32, color func(c
 			gc = render.Color{R: 1, G: 1, B: 1, A: 1} // its own colours
 		}
 		l.AddGlyph(render.Glyph{
-			Rect:    render.Rect{X: float32(int(ix) + slot.left), Y: gy - float32(slot.top), W: float32(slot.w), H: float32(slot.h)},
+			Rect:    render.Rect{X: float32(ix + slot.left), Y: gy - float32(slot.top), W: float32(slot.w), H: float32(slot.h)},
 			UV:      [4]float32{float32(slot.x), float32(slot.y), float32(slot.w), float32(slot.h)},
 			Color:   gc,
 			Opacity: opacity,
@@ -1088,25 +1139,18 @@ func (s *System) StrokeGlyphs(l *render.List, gs []Glyph, x, y, scale, width flo
 func (s *System) drawGlyphs(l *render.List, gs []Glyph, x, y, scale float32, stroke fixed.Int26_6, c render.Color, opacity float32) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	baseline := float32(math.Round(float64(y)))
 	for _, g := range gs {
-		px := x + g.X*scale
-		ix := math.Floor(float64(px))
-		sub := int(math.Round((float64(px) - ix) * subpixelSteps))
-		if sub == subpixelSteps {
-			ix, sub = ix+1, 0
-		}
+		ix, gy, sub := spot(g.turn, x+g.X*scale, y, g.Y*scale)
 		size := fixed.Int26_6(float32(g.size)*scale + 0.5)
-		slot, ok := s.glyph(glyphKey{face: g.Face, id: g.ID, size: size, sub: uint8(sub), stroke: stroke})
+		slot, ok := s.glyph(glyphKey{face: g.Face, id: g.ID, size: size, sub: sub, stroke: stroke, up: g.turn == turnUp})
 		if !ok || slot.w == 0 {
 			continue
 		}
-		gy := float32(math.Round(float64(baseline + g.Y*scale)))
 		gc := c
 		if slot.color {
 			gc = render.Color{R: 1, G: 1, B: 1, A: 1}
 		}
-		r := render.Rect{X: float32(int(ix) + slot.left), Y: gy - float32(slot.top), W: float32(slot.w), H: float32(slot.h)}
+		r := render.Rect{X: float32(ix + slot.left), Y: gy - float32(slot.top), W: float32(slot.w), H: float32(slot.h)}
 		if l.Clipped(r) {
 			continue
 		}
@@ -1144,7 +1188,7 @@ func (s *System) Metrics(st Style) Metrics {
 	defer s.mu.Unlock()
 	st.Weight = cmp.Or(st.Weight, font.WeightNormal)
 	st.Family = cmp.Or(st.Family, fontscan.SansSerif)
-	st.Tab = 0
+	st.Tab, st.Vert = 0, VertNone
 	if m, ok := s.metrics[st]; ok {
 		return m
 	}
@@ -1273,18 +1317,26 @@ func (s *System) glyph(k glyphKey) (glyphSlot, bool) {
 
 // rasterize renders a glyph and packs it into the atlas.
 func (s *System) rasterize(k glyphKey) (glyphSlot, bool) {
+	bm, ok := s.bitmap(k)
+	if !ok {
+		return glyphSlot{}, true // blank, or a kind of glyph we can't draw yet
+	}
+	if k.up {
+		bm = turned(bm)
+	}
+	return s.pack1(bm)
+}
+
+// bitmap is glyph k's (false: it has none), as it stands.
+func (s *System) bitmap(k glyphKey) (Bitmap, bool) {
 	if k.stroke > 0 {
 		if _, ok := colorGlyph(k.face, k.id, f26(k.size)); ok {
-			return glyphSlot{}, true
+			return Bitmap{}, false
 		}
-		bm, ok := s.strokes.rasterize(k.face, k.id, f26(k.size), float32(k.sub)/subpixelSteps, f26(k.stroke), s.synthOf[k.face])
-		if !ok {
-			return glyphSlot{}, true
-		}
-		return s.pack1(bm)
+		return s.strokes.rasterize(k.face, k.id, f26(k.size), float32(k.sub)/subpixelSteps, f26(k.stroke), s.synthOf[k.face])
 	}
 	if bm, ok := colorGlyph(k.face, k.id, f26(k.size)); ok {
-		return s.pack1(bm)
+		return bm, true
 	}
 	bm, ok := s.rasterizer.Rasterize(GlyphRequest{
 		Face: k.face, Location: s.locs[k.face.Font], ID: k.id,
@@ -1294,12 +1346,12 @@ func (s *System) rasterize(k glyphKey) (glyphSlot, bool) {
 		bm, ok = s.outlines.Rasterize(GlyphRequest{Face: k.face, ID: k.id, Size: f26(k.size), SubX: float32(k.sub) / subpixelSteps})
 	}
 	if !ok || bm.W <= 0 || bm.H <= 0 {
-		return glyphSlot{}, true // blank, or a kind of glyph we can't draw yet
+		return Bitmap{}, false
 	}
 	if kind := s.synthOf[k.face]; kind != 0 && !bm.Color {
 		bm = synthesize(bm, kind, f26(k.size))
 	}
-	return s.pack1(bm)
+	return bm, true
 }
 
 // atlasGrows is how many times as high as it was made the atlas may

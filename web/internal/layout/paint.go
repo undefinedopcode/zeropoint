@@ -1424,13 +1424,17 @@ func (pt *painter) decorations(f *Frag, over bool, sh *shadowOf) {
 			th = float64(f.Metrics.UnderlineThickness) * k
 		}
 		th = max(1, th)
+		if s.Standing != "" {
+			pt.sideLines(f, d, over, th, k, col, sh)
+			continue
+		}
 		draw := func(y float64, dbl float64) {
 			pt.decoLine(f, decoration{y: float32(y / k), th: float32(th / k), second: float32(dbl / k), style: d.Style, c: col, sh: sh,
 				skip: !over && s.SkipInk != "none"})
 		}
 		if over {
 			if d.LineThrough {
-				draw(-math.Round(float64(f.Metrics.Ascent)*k)/3-th/2, -math.Floor(th+1))
+				draw(-math.Round(float64(f.Metrics.Ascent)*k)/3-th/2, math.Floor(th+1))
 			}
 			continue
 		}
@@ -1441,12 +1445,100 @@ func (pt *painter) decorations(f *Frag, over bool, sh *shadowOf) {
 			} else if s.TextUnderlinePosition == "from-font" {
 				y = float64(f.Metrics.UnderlinePos) * k
 			}
+			if underPosition(s) {
+				y = math.Floor(float64(f.Metrics.EmDescent+1+offsetOf(s)) * k)
+			}
 			draw(y, th+1)
 		}
 		if d.Overline {
 			draw(-math.Round(float64(f.Metrics.Ascent)*k)-math.Floor(th), -(th + 1))
 		}
 	}
+}
+
+// underPosition says whether underlines are to be clear of s's text
+// (text-underline-position: under).
+func underPosition(s *style.Style) bool {
+	return strings.Contains(s.TextUnderlinePosition, "under")
+}
+
+// offsetOf is s's text-underline-offset (auto: 0).
+func offsetOf(s *style.Style) float32 {
+	if o := s.TextUnderlineOffset; !o.IsAuto() {
+		return o.Resolve(s.Font.Size)
+	}
+	return 0
+}
+
+// sideLines draws what decorations does (th thick, k device pixels to one)
+// beside fragment f of a vertical line. Underlines go clear of its em box:
+// at its left, or its right for Japanese and Korean, or where
+// text-underline-position says; where they're at the right overlines
+// change places with them.
+func (pt *painter) sideLines(f *Frag, d Deco, over bool, th, k float64, col style.Color, sh *shadowOf) {
+	s := f.Box.Style
+	draw := func(y, second float64) {
+		pt.decoLine(f, decoration{y: float32(y / k), th: float32(th / k), second: float32(second / k), style: d.Style, c: col, sh: sh})
+	}
+	asc, desc := math.Round(float64(f.Metrics.Ascent)*k), math.Round(float64(f.Metrics.Descent)*k)
+	mid := math.Ceil((asc+desc)/2) - (asc+desc)/2 // how far the line's baseline is below its text's middle
+	thick := math.Floor(th)
+	if over {
+		if d.LineThrough {
+			draw((asc-desc)/2-mid-asc/3-th/2, math.Floor(th+1))
+		}
+		return
+	}
+	right := false
+	switch p := s.TextUnderlinePosition; {
+	case strings.Contains(p, "right"):
+		right = true
+	case strings.Contains(p, "left"):
+	default:
+		lang, _, _ := strings.Cut(langOf(f.Box), "-")
+		right = lang == "ja" || lang == "ko"
+	}
+	em := float64(s.Font.Size)/2 + 1
+	left := func(off float64) { draw(math.Floor((em+off)*k-mid), th+1) }
+	if d.Underline {
+		off := float64(offsetOf(s))
+		if right {
+			draw(math.Floor(-(em+off)*k-mid-thick), -(th + 1))
+		} else {
+			left(off)
+		}
+	}
+	if d.Overline {
+		if right {
+			left(0)
+		} else {
+			draw(math.Floor(-math.Ceil((asc+desc)/2)-mid-thick), -(th + 1))
+		}
+	}
+}
+
+// langOf is the language box b's content says it's in, in lower case (""
+// if it doesn't).
+func langOf(b *Box) string {
+	for ; b != nil; b = b.Parent {
+		if b.Node == nil {
+			continue
+		}
+		for n := b.Node; n != nil; n = n.Parent {
+			if n.HasAttr("lang") {
+				return strings.ToLower(n.Attr("lang"))
+			}
+		}
+		return ""
+	}
+	return ""
+}
+
+// noInk says whether underlines go straight through r, reaching it or not:
+// Chinese, Japanese and Korean.
+func noInk(r rune) bool {
+	return r >= 0x1100 && (r <= 0x11ff || r >= 0x2e80 && r <= 0x9fff || r >= 0xa960 && r <= 0xa97f || r >= 0xac00 && r <= 0xd7ff ||
+		r >= 0xf900 && r <= 0xfaff || r >= 0xfe30 && r <= 0xfe4f || r >= 0xff00 && r <= 0xffef || r >= 0x20000 && r <= 0x3ffff)
 }
 
 // decoration is a line to draw along a fragment: its top from the
@@ -1468,7 +1560,11 @@ func (pt *painter) inkGaps(f *Frag, y0, y1, pad float32) [][2]float32 {
 		return nil
 	}
 	var ink [][2]float32
+	rs := []rune(f.Text)
 	for _, g := range f.Glyphs {
+		if i := g.Cluster - int(f.C0); i >= 0 && i < len(rs) && noInk(rs[i]) {
+			continue
+		}
 		if x0, x1, ok := ts.Ink(g, y0, y1); ok {
 			ink = append(ink, [2]float32{f.X + g.X + x0 - pad, f.X + g.X + x1 + pad})
 		}
