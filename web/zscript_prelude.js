@@ -1703,6 +1703,9 @@
         } else if (ev === "ui-seek") {
           if (ns.duration > 0 && ns.duration < Infinity) node.currentTime = v * ns.duration;
           show(node);
+        } else if (ev === "ui-time") {
+          if (ns.duration > 0) node.currentTime = Math.max(0, ns.duration < Infinity ? Math.min(v, ns.duration) : v);
+          show(node);
         } else if (ev === "ui-mute") { node.muted = !node.muted; show(node); }
         else if (ev === "muted") {
           // (its muted attribute changed: what it plays at, while it

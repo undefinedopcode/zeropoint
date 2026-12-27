@@ -103,6 +103,8 @@
   } }.request);
   Object.defineProperty(WakeLock.prototype.request, "length", { value: 0 });
   [WakeLock, WakeLockSentinel].forEach(function (C) {
+    delete C.prototype.constructor; // (WebIDL's comes last)
+    Object.defineProperty(C.prototype, "constructor", { value: C, writable: true, configurable: true });
     Object.defineProperty(C.prototype, Symbol.toStringTag, { value: C.name, configurable: true });
     Object.defineProperty(C, "length", { value: 0 });
     Object.defineProperty(g, C.name, { value: C, writable: true, configurable: true });

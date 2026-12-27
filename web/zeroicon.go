@@ -151,6 +151,12 @@ func (z *Zero) loadIcon(d *zeroDoc, links []string) {
 }
 
 func (z *Zero) fetchIcon(d *zeroDoc, s string) image.Image {
+	return z.pictureAt(context.Background(), d.url, s, iconSize)
+}
+
+// pictureAt is the picture at s, for the page at from, at most size
+// pixels across (an SVG: that); nil if it doesn't come.
+func (z *Zero) pictureAt(ctx context.Context, from *url.URL, s string, size int) image.Image {
 	u, err := url.Parse(s)
 	if err != nil {
 		return nil
@@ -165,9 +171,9 @@ func (z *Zero) fetchIcon(d *zeroDoc, s string) image.Image {
 			ctype = u.Opaque[:i]
 		}
 	} else {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
-		r, err := fetchVia(ctx, z.fetch, &Request{URL: u, Referrer: d.url, Dest: "image", by: "-"})
+		r, err := fetchVia(ctx, z.fetch, &Request{URL: u, Referrer: from, Dest: "image", by: "-"})
 		if err != nil {
 			return nil
 		}
@@ -183,11 +189,11 @@ func (z *Zero) fetchIcon(d *zeroDoc, s string) image.Image {
 		if err != nil {
 			return nil
 		}
-		pix := doc.Render(iconSize, iconSize)
-		if len(pix) != 4*iconSize*iconSize {
+		pix := doc.Render(size, size)
+		if len(pix) != 4*size*size {
 			return nil
 		}
-		return &image.RGBA{Pix: pix, Stride: 4 * iconSize, Rect: image.Rect(0, 0, iconSize, iconSize)}
+		return &image.RGBA{Pix: pix, Stride: 4 * size, Rect: image.Rect(0, 0, size, size)}
 	}
 	img, _, err := decodeImage(data)
 	if err != nil || img == nil {
@@ -197,8 +203,8 @@ func (z *Zero) fetchIcon(d *zeroDoc, s string) image.Image {
 	if b.Dx() <= 0 || b.Dy() <= 0 {
 		return nil
 	}
-	if b.Dx() > iconSize || b.Dy() > iconSize {
-		k := float64(iconSize) / float64(max(b.Dx(), b.Dy()))
+	if b.Dx() > size || b.Dy() > size {
+		k := float64(size) / float64(max(b.Dx(), b.Dy()))
 		out := image.NewRGBA(image.Rect(0, 0, max(1, int(float64(b.Dx())*k)), max(1, int(float64(b.Dy())*k))))
 		draw.CatmullRom.Scale(out, out.Bounds(), img, b, draw.Src, nil)
 		img = out

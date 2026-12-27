@@ -679,6 +679,7 @@ func (e *scriptEnv) dropMedia() {
 	e.media = nil
 	e.mediaUIs = nil
 	e.z.mediaRects = nil
+	e.z.playingChanged()
 }
 
 // mediaMayPlay says whether a page's media may start playing (silent:

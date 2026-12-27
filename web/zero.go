@@ -235,30 +235,33 @@ type Zero struct {
 	// swNav is the service worker client its navigation's made; swDoc its
 	// document's (serviceworker.go).
 	swNav, swDoc   atomic.Pointer[swClient]
-	related        *dom.Node                // the pointer's going there, or came from there (hovered)
-	activeUntil    time.Time                // transient user activation
-	audioOut       *audio.Mixer             // (ZeroOptions.Audio)
-	capture        CaptureDevices           // (ZeroOptions.Capture)
-	rtcLoopback    bool                     // (ZeroOptions.RTCLoopbackOnly)
-	noRTC          bool                     // (ZeroOptions.NoWebRTC)
-	noWindows      bool                     // (ZeroOptions.NoWindows)
-	perms          Permissions              // (ZeroOptions.Permissions)
-	notifier       Notifier                 // (ZeroOptions.Notifier)
-	gamepads       Gamepads                 // (ZeroOptions.Gamepads)
-	speech         SpeechSynthesizer        // (ZeroOptions.Speech)
-	recognizer     SpeechRecognizer         // (ZeroOptions.Recognizer)
-	credStore      CredentialStore          // (ZeroOptions.Credentials)
-	credPrompt     CredentialPrompt         // (ZeroOptions.CredentialPrompt)
-	autoplay       bool                     // (ZeroOptions.Autoplay, for frames)
-	autoplayPolicy atomic.Int32             // an AutoplayPolicy (SetAutoplay)
-	mediaRects     map[*dom.Node][4]float32 // media elements' content boxes in the view, as last painted
-	handle         uint64                   // its window's, for other windows' scripts (zscriptframe.go)
-	popup                                   // the windows window.open made, and the one it is (zeropopup.go)
-	unseenSet      atomic.Bool              // SetVisible's last
-	unseen         bool                     // the page isn't seen (its goroutine's; the top's)
-	unseenAt       time.Time                // since when it's been so, or seen
-	heardAt        time.Time                // when it last made a sound, unseen
-	frameFocusReq  string                   // a frame's control to give the focus to
+	related        *dom.Node                 // the pointer's going there, or came from there (hovered)
+	activeUntil    time.Time                 // transient user activation
+	audioOut       *audio.Mixer              // (ZeroOptions.Audio)
+	capture        CaptureDevices            // (ZeroOptions.Capture)
+	rtcLoopback    bool                      // (ZeroOptions.RTCLoopbackOnly)
+	noRTC          bool                      // (ZeroOptions.NoWebRTC)
+	nowPlaying     func(*Zero, *Playing)     // (ZeroOptions.NowPlaying)
+	nowWas         *Playing                  // what it was last told
+	nowEnv         atomic.Pointer[scriptEnv] // the document that's playing it
+	noWindows      bool                      // (ZeroOptions.NoWindows)
+	perms          Permissions               // (ZeroOptions.Permissions)
+	notifier       Notifier                  // (ZeroOptions.Notifier)
+	gamepads       Gamepads                  // (ZeroOptions.Gamepads)
+	speech         SpeechSynthesizer         // (ZeroOptions.Speech)
+	recognizer     SpeechRecognizer          // (ZeroOptions.Recognizer)
+	credStore      CredentialStore           // (ZeroOptions.Credentials)
+	credPrompt     CredentialPrompt          // (ZeroOptions.CredentialPrompt)
+	autoplay       bool                      // (ZeroOptions.Autoplay, for frames)
+	autoplayPolicy atomic.Int32              // an AutoplayPolicy (SetAutoplay)
+	mediaRects     map[*dom.Node][4]float32  // media elements' content boxes in the view, as last painted
+	handle         uint64                    // its window's, for other windows' scripts (zscriptframe.go)
+	popup                                    // the windows window.open made, and the one it is (zeropopup.go)
+	unseenSet      atomic.Bool               // SetVisible's last
+	unseen         bool                      // the page isn't seen (its goroutine's; the top's)
+	unseenAt       time.Time                 // since when it's been so, or seen
+	heardAt        time.Time                 // when it last made a sound, unseen
+	frameFocusReq  string                    // a frame's control to give the focus to
 	frameScan      struct {
 		doc   *zeroDoc
 		shape uint64
@@ -378,6 +381,11 @@ type ZeroOptions struct {
 	// Icons fetches pages' icons (their favicons: Icon, and the
 	// WebIconChanged effect), as a browser's tabs show them.
 	Icons bool
+	// NowPlaying hears what the page is playing (sound, or video with it),
+	// for the desktop's player controls, when that changes: nil, nothing
+	// now. It's called on the page's goroutine and mustn't block, or call
+	// the engine but for MediaAction. (Package nowplaying has one.)
+	NowPlaying func(*Zero, *Playing)
 }
 
 // NewZero is a Zero engine showing nothing yet.
@@ -391,7 +399,7 @@ func NewZero(o ZeroOptions) *Zero {
 	}
 	z := &Zero{dark: o.Dark, followFn: o.Follow, hist: NewHistory(), images: map[string]*zeroImage{},
 		scripts: o.Scripts, consoleFn: o.Console, storageDir: o.StorageDir, tl: o.Timeline, audioOut: o.Audio, autoplay: o.Autoplay,
-		capture: o.Capture, perms: o.Permissions, notifier: o.Notifier, gamepads: o.Gamepads, speech: o.Speech, recognizer: o.Recognizer, credStore: o.Credentials, credPrompt: o.CredentialPrompt, protoHandlers: o.ProtocolHandlers, rtcLoopback: o.RTCLoopbackOnly, noRTC: o.NoWebRTC, noWindows: o.NoWindows, downloadFn: o.Download, iconsOn: o.Icons, blockerState: blockerState{blocker: o.Blocker}}
+		capture: o.Capture, perms: o.Permissions, notifier: o.Notifier, gamepads: o.Gamepads, speech: o.Speech, recognizer: o.Recognizer, credStore: o.Credentials, credPrompt: o.CredentialPrompt, protoHandlers: o.ProtocolHandlers, rtcLoopback: o.RTCLoopbackOnly, noRTC: o.NoWebRTC, noWindows: o.NoWindows, downloadFn: o.Download, iconsOn: o.Icons, nowPlaying: o.NowPlaying, blockerState: blockerState{blocker: o.Blocker}}
 	z.fetch = &frameFetcher{f: f, z: z}
 	z.prefDark.Store(o.Dark)
 	if o.Autoplay {

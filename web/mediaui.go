@@ -29,6 +29,8 @@ type mediaUI struct {
 	at            time.Time // when time was told
 	id            uint64    // its player, if any
 	played        bool      // it's played (a <video> shows its pictures, not its poster)
+	loud          bool      // it's played with its sound on
+	begun         time.Time // when it last started playing
 	sized         bool      // its pictures' size is known (and laid out by)
 }
 
@@ -58,6 +60,16 @@ func (e *scriptEnv) mediaShown(n *dom.Node, m mediaUI) {
 		m.played, m.sized = old.played, old.sized
 	}
 	m.played = m.played || !m.paused
+	if old := e.mediaUIs[n]; old != nil {
+		m.loud, m.begun = old.loud, old.begun
+		if old.paused && !m.paused {
+			m.begun = m.at
+		}
+	} else if !m.paused {
+		m.begun = m.at
+	}
+	m.loud = m.loud || !m.paused && !m.muted
+	defer e.z.playingChanged()
 	e.mediaUIs[n] = &m
 	if t := e.audio.taps[n]; t != nil {
 		if p := e.media[m.id]; p != nil {
