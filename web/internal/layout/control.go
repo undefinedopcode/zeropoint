@@ -76,12 +76,11 @@ func (pg *Page) Unseen(n *dom.Node) bool {
 		if s.Opacity <= 0 {
 			return true
 		}
-		if c := s.ClipInset; c != nil {
-			w := b.W - c.Inset[1].Resolve(b.W) - c.Inset[3].Resolve(b.W)
-			h := b.H - c.Inset[0].Resolve(b.H) - c.Inset[2].Resolve(b.H)
-			if w <= 0 || h <= 0 {
-				return true
-			}
+		if _, _, w, h, ok := cssClip(b); ok && (w <= 0 || h <= 0) {
+			return true
+		}
+		if _, _, w, h, _, ok := clipRect(b); ok && (w <= 0 || h <= 0) {
+			return true
 		}
 	}
 	return false

@@ -28,8 +28,8 @@ type Target struct {
 type hits struct {
 	w, h  int
 	items []*hitItem
-	clips []*hitClip // those being drawn in, outermost first
-	as    *node      // the <use> what's drawn is an instance of
+	clips []*Clip // those being drawn in, outermost first
+	as    *node   // the <use> what's drawn is an instance of
 }
 
 type hitItem struct {
@@ -40,7 +40,7 @@ type hitItem struct {
 	line  bool // a <line>: it has no fill
 	cell  bool // an image's box: as its fill
 	char  bool // a character's cell: as its fill and its stroke
-	clips []*hitClip
+	clips []*Clip
 
 	filled, stroked, visible bool
 
@@ -50,23 +50,6 @@ type hitItem struct {
 	stroke [][]icon.Point
 	filld  bool // fill is made
 	struck bool // stroke is made
-}
-
-// hitClip is a clip path: the shapes that are its inside.
-type hitClip struct{ shapes []hitArea }
-
-type hitArea struct {
-	polys [][]icon.Point
-	even  bool
-}
-
-func (c *hitClip) has(x, y float64) bool {
-	for _, a := range c.shapes {
-		if inPolygons(a.polys, x, y, a.even) {
-			return true
-		}
-	}
-	return false
 }
 
 // At is what's at (x, y) of the document drawn at w×h, topmost first.
@@ -87,7 +70,7 @@ next:
 			continue
 		}
 		for _, c := range it.clips {
-			if !c.has(x, y) {
+			if !c.Has(x, y) {
 				continue next
 			}
 		}
@@ -96,7 +79,7 @@ next:
 			if !it.filld {
 				it.fill, it.filld = icon.FillPolygons(it.segs, it.m), true
 			}
-			t.InFill = inPolygons(it.fill, x, y, it.even)
+			t.InFill = icon.Inside(it.fill, x, y, it.even)
 		}
 		if it.char {
 			t.InStroke = t.InFill
@@ -104,7 +87,7 @@ next:
 			if !it.struck {
 				it.stroke, it.struck = icon.StrokePolygons(it.segs, it.m, it.style), true
 			}
-			t.InStroke = inPolygons(it.stroke, x, y, false)
+			t.InStroke = icon.Inside(it.stroke, x, y, false)
 		}
 		if t.InFill || t.InStroke {
 			out = append(out, t)
@@ -163,48 +146,8 @@ func (it *hitItem) bound(by float64) {
 	it.box = [4]float64{b[0] - by, b[1] - by, b[2] + by, b[3] + by}
 }
 
-// clip begins a clip path's (what's listed till unclip is hit only in it).
-func (hs *hits) clip(r *renderer, cp *node, m icon.Affine, st state) {
-	c := &hitClip{}
-	r.clipShapes(cp, m, st, func(segs []icon.Seg, m icon.Affine, even bool) {
-		c.shapes = append(c.shapes, hitArea{icon.FillPolygons(segs, m), even})
-	})
-	hs.clips = append(hs.clips[:len(hs.clips):len(hs.clips)], c)
-}
-
+// unclip ends what's hit only in the last clip path.
 func (hs *hits) unclip() { hs.clips = hs.clips[:len(hs.clips)-1] }
-
-// onEdge is how close to an edge a point is on it.
-const onEdge = 1e-6
-
-// inPolygons says whether a point's in polygons (each closed), by the
-// nonzero rule or the even-odd one (on an edge: it is, as in Chrome).
-func inPolygons(polys [][]icon.Point, x, y float64, even bool) bool {
-	wind := 0
-	for _, p := range polys {
-		for i, a := range p {
-			b := p[(i+1)%len(p)]
-			if min(a.X, b.X)-onEdge <= x && x <= max(a.X, b.X)+onEdge && min(a.Y, b.Y)-onEdge <= y && y <= max(a.Y, b.Y)+onEdge &&
-				math.Abs((b.X-a.X)*(y-a.Y)-(b.Y-a.Y)*(x-a.X)) <= onEdge*math.Hypot(b.X-a.X, b.Y-a.Y) {
-				return true
-			}
-			if (a.Y <= y) == (b.Y <= y) {
-				continue
-			}
-			if at := a.X + (y-a.Y)/(b.Y-a.Y)*(b.X-a.X); at > x {
-				if a.Y < b.Y {
-					wind++
-				} else {
-					wind--
-				}
-			}
-		}
-	}
-	if even {
-		return wind%2 != 0
-	}
-	return wind != 0
-}
 
 // hitImage lists an <image>'s box, whatever its picture is (or if it's
 // not come yet).
@@ -253,7 +196,7 @@ func Inside(segs []icon.Seg, props map[string]string, w, h, x, y float64, stroke
 	r := &renderer{vp: [2]float64{w, h}}
 	st := r.inherit(defaultState(), props)
 	if !stroke {
-		return inPolygons(icon.FillPolygons(segs, icon.Identity), x, y, st.evenOdd)
+		return icon.Inside(icon.FillPolygons(segs, icon.Identity), x, y, st.evenOdd)
 	}
 	style := icon.StrokeStyle{Width: st.strokeW, Cap: st.cap, Join: st.join, MiterLimit: st.miter, Dashes: st.dashes, DashOffset: st.dashOff}
 	// (a stroke that doesn't scale is that much thinner here; a path with a
@@ -268,5 +211,5 @@ func Inside(segs []icon.Seg, props map[string]string, w, h, x, y float64, stroke
 			style.Dashes[i] *= k
 		}
 	}
-	return inPolygons(icon.StrokePolygons(segs, icon.Identity, style), x, y, false)
+	return icon.Inside(icon.StrokePolygons(segs, icon.Identity, style), x, y, false)
 }

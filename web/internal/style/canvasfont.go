@@ -88,6 +88,5 @@ func (st *Styler) CanvasFilter(v string, fontSize float32) (fs []FilterFn, ok bo
 	s := *st.initial
 	em := float64(fontSize)
 	c := &computer{s: &s, parent: st.initial, u: units{em: em, rem: 16, vw: 8, vh: 6, ch: em / 2, ex: em / 2, lh: em * 1.2, rlh: 19.2}}
-	fs = c.filters(ts)
-	return fs, fs != nil
+	return c.filters(ts)
 }

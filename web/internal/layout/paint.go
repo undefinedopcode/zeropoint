@@ -511,7 +511,7 @@ func makesContext(b *Box) bool {
 	}
 	s := b.Style
 	return zApplies(b) && !s.ZAuto || s.Opacity < 1 || faded(b) || s.Position == "fixed" || s.Position == "sticky" ||
-		len(s.Transforms) > 0 || s.Perspective > 0 || s.Preserve3D || len(s.Filters) > 0 || hasBackdrop(s) || s.ClipInset != nil || s.ClipShape != nil || s.Isolation == "isolate" || len(s.Mask) > 0 ||
+		len(s.Transforms) > 0 || s.Perspective > 0 || s.Preserve3D || len(s.Filters) > 0 || hasBackdrop(s) || s.ClipRect != nil || len(s.ClipPath) > 0 || s.Isolation == "isolate" || len(s.Mask) > 0 ||
 		s.MixBlendMode != "" && s.MixBlendMode != "normal" || willChangeContext(s) || containContext(s.Contain) ||
 		s.ViewTransitionName != "" && s.ViewTransitionName != "none"
 }

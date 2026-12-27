@@ -65,15 +65,11 @@ func Compose(dst, under, v *Style, p string, how Composite) {
 			dst.Transform = v.Transform
 			dst.setOwnTransforms(sum)
 			return
-		case "filter":
+		case "filter", "backdrop-filter":
 			if how == Add {
-				dst.Filters = append(slices.Clone(under.Filters), v.Filters...)
-				dst.Filter = filterToks(dst.Filters)
-				return
-			}
-		case "backdrop-filter":
-			if how == Add && kw(under.BackdropFilter) != "none" && kw(v.BackdropFilter) != "none" {
-				dst.BackdropFilter = append(append(slices.Clone(under.BackdropFilter), css.Token{Kind: css.Whitespace}), v.BackdropFilter...)
+				if a, b := *filtersOf(under, p), *filtersOf(v, p); true {
+					setFilters(dst, p, append(slices.Clone(a), b...))
+				}
 				return
 			}
 		case "box-shadow":
@@ -313,12 +309,41 @@ func filterNone(f FilterFn) FilterFn {
 	return n
 }
 
-func filterToks(fs []FilterFn) []css.Token {
+func filtersOf(s *Style, p string) *[]FilterFn {
+	if p == "filter" {
+		return &s.Filters
+	}
+	return &s.Backdrops
+}
+
+// setFilters sets filter or backdrop-filter to a computed value.
+func setFilters(s *Style, p string, fs []FilterFn) {
+	*filtersOf(s, p) = fs
+	var ts []css.Token
+	if len(fs) > 0 {
+		ts = css.Tokenize(unzoom(filterText(fs, true), s.EffectiveZoom()))
+	}
+	if p == "filter" {
+		s.Filter = ts
+	} else {
+		s.BackdropFilter = ts
+	}
+}
+
+// filterText is filters as computed; keep leaves the element's own colour
+// said so (for what inherits them).
+func filterText(fs []FilterFn, keep bool) string {
 	if len(fs) == 0 {
-		return css.Tokenize("none")
+		return "none"
 	}
 	var out []string
 	for _, f := range fs {
+		if f.Name != "hue-rotate" {
+			f.Amount = max(0, f.Amount)
+		}
+		if filterAll[f.Name] {
+			f.Amount = min(1, f.Amount)
+		}
 		v := Num(f.Amount)
 		switch f.Name {
 		case "blur":
@@ -327,11 +352,18 @@ func filterToks(fs []FilterFn) []css.Token {
 			v = Num(f.Amount*180/math.Pi) + "deg"
 		case "drop-shadow":
 			s := f.Shadow
-			v = s.Color.String() + " " + px(s.X) + " " + px(s.Y) + " " + px(s.Blur)
+			v = s.Color.String()
+			if keep && f.Current {
+				v = "currentcolor"
+			}
+			v += " " + px(s.X) + " " + px(s.Y) + " " + px(s.Blur)
+		case "url":
+			out = append(out, f.URL)
+			continue
 		}
 		out = append(out, f.Name+"("+v+")")
 	}
-	return css.Tokenize(strings.Join(out, " "))
+	return strings.Join(out, " ")
 }
 
 // ------------------------------------------------------------- by text --
@@ -340,7 +372,7 @@ func filterToks(fs []FilterFn) []css.Token {
 // whether they're whole numbers.
 var byText = map[string]bool{
 	"background-position-x": false, "background-position-y": false, "background-size": false,
-	"object-position": false, "clip-path": false, "backdrop-filter": false, "perspective": false, "perspective-origin": false,
+	"object-position": false, "clip": false, "perspective": false, "perspective-origin": false,
 	"fill": false, "stroke": false, "stroke-width": false, "stroke-dashoffset": false, "stroke-dasharray": false, "stroke-miterlimit": false,
 	"fill-opacity": false, "stroke-opacity": false, "stop-color": false, "stop-opacity": false, "flood-color": false,
 	"flood-opacity": false, "lighting-color": false,
@@ -393,7 +425,7 @@ func setText(dst *Style, p string, v []css.Token) bool {
 		return false
 	}
 	switch p {
-	case "clip-path":
+	case "clip-path", "clip":
 		c.clips()
 	case "grid-template-columns", "grid-template-rows":
 		dst.Grid = c.grid()
@@ -412,16 +444,10 @@ func blendText(p string, a, b []css.Token, t float64, whole bool) ([]css.Token, 
 			return nil, false
 		}
 		return css.Tokenize(Num(math.Exp(mix(math.Log(x), math.Log(y), t))) + " / 1"), true
-	case "backdrop-filter":
-		c := &computer{s: &Style{}, parent: &Style{}, u: units{em: 16, rem: 16, zoom: 1}}
-		x, y := c.filters(a), c.filters(b)
-		if x == nil && kw(a) != "none" || y == nil && kw(b) != "none" {
-			return nil, false
-		}
-		f, ok := blendFilters(x, y, t)
-		return filterToks(f), ok
 	case "d":
 		return blendPaths(a, b, t)
+	case "clip":
+		return blendClip(a, b, t)
 	case "stroke-dasharray":
 		// Each list over and over, till both end together.
 		x, y := listItems(a), listItems(b)

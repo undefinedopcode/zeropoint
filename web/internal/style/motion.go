@@ -872,6 +872,11 @@ func blendFilters(a, b []FilterFn, t float64) ([]FilterFn, bool) {
 			return nil, false
 		}
 	}
+	for _, f := range slices.Concat(a, b) {
+		if f.Name == "url" {
+			return nil, false
+		}
+	}
 	// The longer list's last ones blend with doing nothing.
 	n := max(len(a), len(b))
 	out := make([]FilterFn, n)
@@ -887,11 +892,16 @@ func blendFilters(a, b []FilterFn, t float64) ([]FilterFn, bool) {
 		}
 		s, _ := blendShadows([]Shadow{x.Shadow}, []Shadow{y.Shadow}, t)
 		f := FilterFn{Name: x.Name, Amount: mix(x.Amount, y.Amount, t), Shadow: s[0]}
-		if t == adding {
+		switch {
+		case t == adding: // (not kept in range till it's blended)
 			f.Amount -= filterNone(x).Amount
-		}
-		if f.Name != "hue-rotate" {
-			f.Amount = max(0, f.Amount)
+		default:
+			if f.Name != "hue-rotate" {
+				f.Amount = max(0, f.Amount)
+			}
+			if filterAll[f.Name] {
+				f.Amount = min(1, f.Amount)
+			}
 		}
 		out[i] = f
 	}
@@ -1041,13 +1051,15 @@ func init() {
 			dst.TransformOriginX, dst.TransformOriginY = x, y
 			return ok1 && ok2
 		}}
-	blenders["filter"] = blender{func(s *Style) any { return s.Filters }, func(dst, a, b *Style, t float64) bool {
-		f, ok := blendFilters(a.Filters, b.Filters, t)
-		if ok {
-			dst.Filters, dst.Filter = f, filterToks(f)
-		}
-		return ok
-	}}
+	for _, p := range []string{"filter", "backdrop-filter"} {
+		blenders[p] = blender{func(s *Style) any { return *filtersOf(s, p) }, func(dst, a, b *Style, t float64) bool {
+			f, ok := blendFilters(*filtersOf(a, p), *filtersOf(b, p), t)
+			if ok {
+				setFilters(dst, p, f)
+			}
+			return ok
+		}}
+	}
 	blenders["-webkit-text-fill-color"] = blender{func(s *Style) any { return s.FillColor }, func(dst, a, b *Style, t float64) bool {
 		if a.FillColor == nil || b.FillColor == nil {
 			return false
@@ -1254,6 +1266,8 @@ func Interpolate(dst, a, b *Style, p string, t float64) {
 		dst.ContentVisibility = src.ContentVisibility
 	case "filter":
 		dst.Filters, dst.Filter = src.Filters, src.Filter
+	case "backdrop-filter":
+		dst.Backdrops, dst.BackdropFilter = src.Backdrops, src.BackdropFilter
 	default:
 		if bl, ok := blenders[p]; ok && bl.blend(dst, src, src, 0) {
 			return

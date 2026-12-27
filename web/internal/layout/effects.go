@@ -211,7 +211,21 @@ func (pt *painter) effects(b *Box) func() {
 		return none
 	}
 	if pt.hit != nil {
-		return pt.hitTurned(b)
+		back := pt.hitTurned(b)
+		if pt.hit.all || len(b.Style.ClipPath) == 0 && b.Style.ClipRect == nil {
+			return back
+		}
+		var dx, dy float32
+		pt.frame(b, func() { dx, dy = pt.dx, pt.dy })
+		x, y := pt.hit.x, pt.hit.y
+		if !clippedOff(b, x-dx-b.X, y-dy-b.Y) {
+			return back
+		}
+		pt.hit.x, pt.hit.y = float32(math.Inf(1)), float32(math.Inf(1)) // (nothing in it is hit)
+		return func() {
+			pt.hit.x, pt.hit.y = x, y
+			back()
+		}
 	}
 	s := b.Style
 	op, sat, bright, blur := look(s)
@@ -224,7 +238,7 @@ func (pt *painter) effects(b *Box) func() {
 	if s.BackfaceHidden && facesAway(b) {
 		op = 0 // (its back: nothing shows)
 	}
-	clip := s.ClipInset
+	cx, cy, cw, ch, cr, boxed := clipRect(b)
 	var masks []render.Image
 	var maskArea render.Rect
 	if len(s.Mask) > 0 {
@@ -233,11 +247,15 @@ func (pt *painter) effects(b *Box) func() {
 			op = 0 // its mask isn't here yet (or never will be): nothing shows
 		}
 	}
-	shape := s.ClipShape
+	shape := s.ClipShape != nil && !boxed // (it's a mask)
+	if s.ClipShape == nil && len(s.ClipPath) > 0 {
+		cl, _ := svgClip(b)
+		shape = cl != nil
+	}
 	plus := s.MixBlendMode == "plus-lighter"
 	blend := blendOf(s.MixBlendMode)
 	group := makesContext(b) && blendsIn(b)
-	if op >= 1 && sat == 1 && bright == 1 && blur == 0 && !turn && clip == nil && len(s.Mask) == 0 && shape == nil && !plus && blend == 0 && !group {
+	if op >= 1 && sat == 1 && bright == 1 && blur == 0 && !turn && !boxed && s.ClipRect == nil && len(s.Mask) == 0 && !shape && !plus && blend == 0 && !group {
 		return none
 	}
 	if op <= 0 {
@@ -252,26 +270,23 @@ func (pt *painter) effects(b *Box) func() {
 		fdx, fdy, fclip = pt.dx, pt.dy, l.Clip()
 	})
 	clips := 0
-	if clip != nil {
-		x := b.X + clip.Inset[3].Resolve(b.W)
-		y := b.Y + clip.Inset[0].Resolve(b.H)
-		w := b.W - clip.Inset[1].Resolve(b.W) - clip.Inset[3].Resolve(b.W)
-		h := b.H - clip.Inset[0].Resolve(b.H) - clip.Inset[2].Resolve(b.H)
-		r := float32(0)
-		for _, cr := range clip.Radius {
-			r = max(r, cr[0].Resolve(w))
-		}
+	push := func(x, y, w, h, r float32) {
 		t := pt.t
-		dr := render.Rect{X: t.X + (x+fdx)*k, Y: t.Y + (y+fdy)*k, W: max(0, w) * k, H: max(0, h) * k}
-		l.PushClip(render.Clip{Rect: dr, Radius: r * k})
+		l.PushClip(render.Clip{Rect: render.Rect{X: t.X + (b.X+x+fdx)*k, Y: t.Y + (b.Y+y+fdy)*k, W: w * k, H: h * k}, Radius: r * k})
 		clips++
 	}
+	if x, y, w, h, ok := cssClip(b); ok {
+		push(x, y, w, h, 0)
+	}
+	if boxed {
+		push(cx, cy, cw, ch, cr)
+	}
 	var shapeArea render.Rect
-	if shape != nil {
+	if shape {
 		// Nothing shows outside the shape: its mask, and the box
 		// round it.
 		t := pt.t
-		im, ok := pt.shapeMask(shape, b, t.X+(b.X+fdx)*k, t.Y+(b.Y+fdy)*k, k)
+		im, ok := pt.shapeMask(b, t.X+(b.X+fdx)*k, t.Y+(b.Y+fdy)*k, k)
 		if !ok {
 			op = 0
 		} else {
@@ -279,7 +294,7 @@ func (pt *painter) effects(b *Box) func() {
 			shapeArea = im.Rect
 		}
 	}
-	needLayer := op < 1 || sat != 1 || bright != 1 || blur > 0 || turn || len(s.Mask) > 0 || shape != nil || plus || blend != 0 || group
+	needLayer := op < 1 || sat != 1 || bright != 1 || blur > 0 || turn || len(s.Mask) > 0 || shape || plus || blend != 0 || group
 	if !needLayer {
 		return func() {
 			for range clips {

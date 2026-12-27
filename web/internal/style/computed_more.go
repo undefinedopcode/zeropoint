@@ -380,12 +380,10 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 		return toks(s.Rotate, p), true
 	case "scale":
 		return toks(s.Scale, p), true
-	case "filter":
-		return toks(s.Filter, p), true
-	case "backdrop-filter":
-		return toks(s.BackdropFilter, p), true
+	case "filter", "backdrop-filter":
+		return unzoom(filterText(*filtersOf(s, p), false), s.EffectiveZoom()), true
 	case "clip-path":
-		return insetShape(toks(s.ClipPath, p)), true
+		return toks(s.ClipPath, p), true
 	case "clip":
 		return toks(s.Clip, p), true
 	case "will-change":
@@ -927,46 +925,6 @@ var (
 	allNames  []string
 	namesOnce sync.Once
 )
-
-// insetShape is a clip-path with its xywh() or rect() as the inset() it
-// computes to (lengths in px; others are left as they are).
-func insetShape(v string) string {
-	fn, rest, ok := strings.Cut(v, "(")
-	if !ok || fn != "xywh" && fn != "rect" || !strings.HasSuffix(v, ")") {
-		return v
-	}
-	args, round, _ := strings.Cut(strings.TrimSuffix(rest, ")"), " round ")
-	f := strings.Fields(args)
-	if len(f) != 4 {
-		return v
-	}
-	px := func(s string) (float64, bool) {
-		if !strings.HasSuffix(s, "px") {
-			return 0, false
-		}
-		n, err := strconv.ParseFloat(strings.TrimSuffix(s, "px"), 64)
-		return n, err == nil
-	}
-	var n [4]float64
-	for i, x := range f {
-		var ok bool
-		if n[i], ok = px(x); !ok {
-			return v
-		}
-	}
-	from := func(x float64) string { return "calc(100% - " + fmtF(float32(x)) + "px)" }
-	var t, r, b, l string
-	if fn == "xywh" { // x y w h
-		t, r, b, l = f[1], from(n[0]+n[2]), from(n[1]+n[3]), f[0]
-	} else { // top right bottom left, from the top-left
-		t, r, b, l = f[0], from(n[1]), from(n[2]), f[3]
-	}
-	out := "inset(" + t + " " + r + " " + b + " " + l
-	if round != "" {
-		out += " round " + round
-	}
-	return out + ")"
-}
 
 // contentText is generated content as getComputedStyle has it (false if
 // there's none, or some that isn't written yet: images).

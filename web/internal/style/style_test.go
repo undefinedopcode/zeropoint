@@ -902,18 +902,17 @@ func TestClipRect(t *testing.T) {
 #c { clip: rect(1px,1px,1px,1px) }
 #d { position: fixed; clip: rect(0, 10px, 5px, 0); clip-path: inset(3px) }
 </style></head><body><p id=a>a<p id=b>b<p id=c>c<p id=d>d`, testEnv)
-	inset := func(id string) string {
-		ci := sel(t, doc, id).ClipInset
-		if ci == nil {
-			return "none"
+	for id, want := range map[string]string{"#a": "[1px 1px 1px 1px]", "#b": "[2px 30px auto 4px]", "#c": "none", "#d": "[0px 10px 5px 0px]"} {
+		got := "none"
+		if r := sel(t, doc, id).ClipRect; r != nil {
+			got = fmt.Sprint(*r)
 		}
-		// The insets of a box 100x50.
-		return fmt.Sprintf("%g %g %g %g", ci.Inset[0].Resolve(50), ci.Inset[1].Resolve(100), ci.Inset[2].Resolve(50), ci.Inset[3].Resolve(100))
+		if got != want {
+			t.Errorf("%s: clip %s, want %s", id, got, want)
+		}
 	}
-	for id, want := range map[string]string{"#a": "1 99 49 1", "#b": "2 70 0 4", "#c": "none", "#d": "3 3 3 3"} {
-		if got := inset(id); got != want {
-			t.Errorf("%s: inset %s, want %s", id, got, want)
-		}
+	if sh := sel(t, doc, "#d").ClipShape; sh == nil || sh.Kind != "inset" {
+		t.Errorf("#d: clip-path %v", sh)
 	}
 }
 
@@ -1066,25 +1065,18 @@ func TestClipShape(t *testing.T) {
 		if cs == nil {
 			return "none"
 		}
-		// In a box 100x50.
 		s := cs.Kind
 		if cs.EvenOdd {
 			s += " evenodd"
 		}
-		for _, p := range cs.Points {
-			s += fmt.Sprintf(" %g,%g", p[0].Resolve(100), p[1].Resolve(50))
-		}
-		if cs.Kind != "polygon" {
-			s += fmt.Sprintf(" at %g,%g r %g/%s %g/%s", cs.At[0].Resolve(100), cs.At[1].Resolve(50), cs.Radius[0].Resolve(100), cs.Side[0], cs.Radius[1].Resolve(50), cs.Side[1])
-		}
-		return s
+		return s + " " + strings.TrimSpace(strings.ReplaceAll(cs.Path(100, 50, 1), ".0000", "")) // (in a box 100x50)
 	}
 	for id, want := range map[string]string{
-		"#a": "polygon 0,0 100,0 100,37.2 87.2,50 0,50", // (.8rem: 12.8px)
-		"#b": "polygon evenodd 0,0 10,0 0,10",
-		"#c": "circle at 30,12.5 r 20/ 20/",
-		"#d": "ellipse at 50,25 r 50/ 12.5/",
-		"#e": "circle at 50,25 r 0/closest-side 0/closest-side",
+		"#a": "polygon M 0 0 L 100 0 L 100 37.2000 L 87.2000 50 L 0 50 Z", // (.8rem: 12.8px)
+		"#b": "polygon evenodd M 0 0 L 10 0 L 0 10 Z",
+		"#c": "circle M 10 12.5000 A 20 20 0 0 1 50 12.5000 A 20 20 0 0 1 10 12.5000 Z",
+		"#d": "ellipse M 0 25 A 50 12.5000 0 0 1 100 25 A 50 12.5000 0 0 1 0 25 Z",
+		"#e": "circle M 25 25 A 25 25 0 0 1 75 25 A 25 25 0 0 1 25 25 Z",
 		"#f": "none",
 	} {
 		if got := shape(id); got != want {

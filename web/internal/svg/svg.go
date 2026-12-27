@@ -539,11 +539,15 @@ func (r *renderer) draw(n *node, m icon.Affine, st state) {
 	}
 	if clip != nil {
 		if r.hits != nil {
-			r.hits.clip(r, clip, m, st)
+			r.hits.clips = append(r.hits.clips[:len(r.hits.clips):len(r.hits.clips)], r.clip(clip, m, st, bbox))
 		} else if r.measure != nil {
-			r.measure.push(fmt.Sprint("clip ", r.measure.nodeKey(r, clip), m, st.clipEvenOdd))
+			if r.measure.boxing {
+				r.measure.push("clip")
+			} else {
+				r.measure.push(fmt.Sprint(append([]any{"clip "}, clip.key(r, m, st, bbox)...)...))
+			}
 		} else if !group {
-			r.pushClip(clip, m, st)
+			r.pushClip(clip, m, st, bbox)
 		}
 	}
 	switch n.name {
@@ -646,7 +650,7 @@ func (r *renderer) draw(n *node, m icon.Affine, st state) {
 				r.applyFilter(g, filter, m, region, st)
 			}
 			if clip != nil {
-				r.pushClip(clip, m, st)
+				r.pushClip(clip, m, st, bbox)
 			}
 			if mask != nil {
 				r.pushMask(mask, m, bbox)
@@ -662,64 +666,10 @@ func (r *renderer) draw(n *node, m icon.Affine, st state) {
 	}
 }
 
-func (r *renderer) clipOf(v string) *node {
-	if !strings.HasPrefix(v, "url(") {
-		return nil
-	}
-	end := strings.Index(v, ")")
-	if end < 0 {
-		return nil
-	}
-	id := strings.TrimPrefix(strings.Trim(strings.TrimSpace(v[4:end]), `'"`), "#")
-	if n := r.d.ids[id]; n != nil && n.name == "clipPath" {
-		return n
-	}
-	return nil
-}
-
-// pushClip narrows drawing to a clipPath's shapes (in the user space of
+// pushClip narrows drawing to a clip path's shapes (in the user space of
 // the element it clips).
-func (r *renderer) pushClip(cp *node, m icon.Affine, st state) {
-	cov := r.c.Mask()
-	r.clipShapes(cp, m, st, func(segs []icon.Seg, m icon.Affine, even bool) {
-		c := r.c.Mask()
-		r.c.CoverageInto(c, segs, m, even)
-		r.c.UnionInto(cov, c)
-		r.c.Release(c)
-	})
-	r.c.PushMask(cov)
-}
-
-// clipShapes calls each with a clipPath's shapes.
-func (r *renderer) clipShapes(cp *node, m icon.Affine, st state, each func(segs []icon.Seg, m icon.Affine, even bool)) {
-	cm := m
-	if t, ok := cp.attr["transform"]; ok {
-		cm = cm.Mul(parseTransform(t))
-	}
-	for _, k := range cp.kids {
-		p := r.props(k)
-		if p["display"] == "none" {
-			continue
-		}
-		km := cm
-		km = r.turned(k, p, km, st, st)
-		segs := r.shape(k.name, p)
-		if k.name == "use" {
-			if ref := r.d.ids[strings.TrimPrefix(p["href"], "#")]; ref != nil {
-				rp := r.props(ref)
-				segs = r.shape(ref.name, rp)
-				km = km.Mul(icon.Affine{1, 0, 0, 1, r.length(p["x"], r.vp[0]), r.length(p["y"], r.vp[1])})
-			}
-		}
-		if segs == nil {
-			continue
-		}
-		even := st.clipEvenOdd
-		if v, ok := p["clip-rule"]; ok {
-			even = v == "evenodd"
-		}
-		each(segs, km, even)
-	}
+func (r *renderer) pushClip(cs *clipSpec, m icon.Affine, st state, bbox func() ([4]float64, bool)) {
+	r.c.PushMask(r.clip(cs, m, st, bbox).Cover(r.c, icon.Identity))
 }
 
 func (r *renderer) paintShape(segs []icon.Seg, name string, m icon.Affine, st state) {

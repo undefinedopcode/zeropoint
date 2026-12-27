@@ -235,7 +235,10 @@ type Reset struct {
 	// VectorEffect is SVG's vector-effect.
 	VectorEffect string
 	Filters      []FilterFn
-	ClipInset    *ClipInset
+	Backdrops    []FilterFn // backdrop-filter's
+	// ClipRect is clip: rect()'s sides, if it clips (from the border box's
+	// top left; auto: the box's own edge).
+	ClipRect *[4]Length
 	// TransformOriginX, Y are transform-origin (in the border box), Z
 	// its z offset (px).
 	TransformOriginX, TransformOriginY Length
@@ -260,7 +263,7 @@ type Reset struct {
 	Filter          []css.Token
 	BackdropFilter  []css.Token
 	ClipPath        []css.Token
-	ClipShape       *ClipShape  // (computed from ClipPath: polygon(), circle(), ellipse())
+	ClipShape       *Shape      // (computed from ClipPath, but for a url())
 	Clip            []css.Token // clip: rect(), for absolutely positioned boxes
 	MixBlendMode    string
 	Isolation       string

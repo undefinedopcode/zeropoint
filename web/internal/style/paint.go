@@ -555,303 +555,103 @@ func (c *computer) transforms(v []css.Token) []TransformFn {
 }
 
 // FilterFn is one filter function: an amount (1: as it is, for the
-// colour ones), a blur in px, or a drop shadow.
+// colour ones), a blur in px, a drop shadow, or an SVG filter by its URL.
 type FilterFn struct {
-	Name   string // brightness contrast grayscale invert opacity saturate sepia hue-rotate blur drop-shadow
+	Name   string // brightness contrast grayscale invert opacity saturate sepia hue-rotate blur drop-shadow url
 	Amount float64
 	Shadow Shadow
+	// Current is a drop shadow of the element's own colour.
+	Current bool
+	URL     string // url: as CSS text
 }
 
-func (c *computer) filters(v []css.Token) []FilterFn {
-	if len(v) == 0 || kw(v) == "none" {
-		return nil
+// filters reads filter functions (none: none of them).
+func (c *computer) filters(v []css.Token) ([]FilterFn, bool) {
+	if v = css.TrimWS(v); len(v) == 0 || kw(v) == "none" {
+		return nil, true
 	}
 	var out []FilterFn
-	for _, w := range words(css.TrimWS(v)) {
+	for _, w := range words(v) {
+		if u, ok := svgURL(c, w); ok {
+			out = append(out, FilterFn{Name: "url", URL: u})
+			continue
+		}
 		if w[0].Kind != css.Function {
-			return nil // url() filters: none
+			return nil, false
 		}
 		inner, _ := css.Block(w, 0)
 		inner = css.TrimWS(inner)
-		f := FilterFn{Name: strings.ToLower(w[0].Value), Amount: 1}
+		if len(words(inner)) > 1 && !strings.EqualFold(w[0].Value, "drop-shadow") {
+			return nil, false
+		}
+		f := FilterFn{Name: strings.ToLower(w[0].Value)}
 		switch f.Name {
 		case "brightness", "contrast", "grayscale", "invert", "opacity", "saturate", "sepia":
-			if len(inner) == 1 && inner[0].Kind == css.Percentage {
-				f.Amount = inner[0].Num / 100
-			} else if len(inner) > 0 {
+			f.Amount = 1
+			if len(inner) > 0 {
 				n, ok := c.u.parseNumber(inner)
 				if !ok {
-					return nil
+					p, isPct := component(inner, nil, &c.u)
+					if !isPct || p.unit != '%' {
+						return nil, false
+					}
+					n = p.n / 100
 				}
-				f.Amount = n
+				if n < 0 && inner[0].Kind != css.Function {
+					return nil, false
+				}
+				if f.Amount = max(0, n); filterAll[f.Name] {
+					f.Amount = min(1, f.Amount)
+				}
 			}
 		case "hue-rotate":
-			f.Amount = 0
-			if len(inner) == 1 {
-				a, ok := parseAngle(inner[0])
+			if len(inner) > 0 {
+				a, ok := c.shapeAngle(inner)
 				if !ok {
-					return nil
+					return nil, false
 				}
 				f.Amount = a * math.Pi / 180
 			}
 		case "blur":
-			f.Amount = 0
 			if len(inner) > 0 {
 				l, ok := c.u.parseLength(inner, 0)
 				if !ok {
-					return nil
+					return nil, false
 				}
-				f.Amount = float64(l.Resolve(0))
+				f.Amount = max(0, float64(l.Resolve(0)))
 			}
 		case "drop-shadow":
 			sh, ok := c.shadows(inner, false)
 			if !ok || len(sh) != 1 {
-				return nil
+				return nil, false
 			}
 			f.Shadow = sh[0]
+			f.Current = !slices.ContainsFunc(words(inner), func(w []css.Token) bool {
+				_, ok := parseColor(w, c.cc)
+				return ok && kw(w) != "currentcolor"
+			})
 		default:
-			return nil
+			return nil, false
 		}
 		out = append(out, f)
 	}
-	return out
-}
-
-// ClipInset is clip-path: inset(): each side's inset and the corners'
-// radii, of the border box.
-type ClipInset struct {
-	Inset  [4]Length
-	Radius [4][2]Length
-}
-
-// ClipShape is clip-path's polygon(), circle() or ellipse(), in the
-// border box: Points a polygon's (x, y pairs), or the centre and radii.
-type ClipShape struct {
-	Kind    string // polygon circle ellipse
-	Points  [][2]Length
-	EvenOdd bool
-	// Centre and radii (circle: Radius[0] alone; a percentage of the
-	// box's diagonal over √2). Side, for closest-side and farthest-side
-	// (as radii), "" for a length.
-	At     [2]Length
-	Radius [2]Length
-	Side   [2]string
-}
-
-// clipShape parses clip-path's basic shapes other than inset().
-func (c *computer) clipShape(v []css.Token) *ClipShape {
-	ws := words(css.TrimWS(v))
-	if len(ws) == 0 || ws[0][0].Kind != css.Function {
-		return nil
-	}
-	name := strings.ToLower(ws[0][0].Value)
-	inner, _ := css.Block(ws[0], 0)
-	switch name {
-	case "polygon":
-		cs := &ClipShape{Kind: name}
-		for i, part := range css.SplitTop(css.TrimWS(inner), css.Comma) {
-			pw := words(css.TrimWS(part))
-			if i == 0 && len(pw) == 1 && (pw[0][0].IsIdent("evenodd") || pw[0][0].IsIdent("nonzero")) {
-				cs.EvenOdd = pw[0][0].IsIdent("evenodd")
-				continue
-			}
-			if len(pw) != 2 {
-				return nil
-			}
-			x, ok1 := c.u.parseLength(pw[0], allowPct|allowNeg)
-			y, ok2 := c.u.parseLength(pw[1], allowPct|allowNeg)
-			if !ok1 || !ok2 {
-				return nil
-			}
-			cs.Points = append(cs.Points, [2]Length{x, y})
-		}
-		if len(cs.Points) < 3 {
-			return nil
-		}
-		return cs
-	case "circle", "ellipse":
-		cs := &ClipShape{Kind: name, At: [2]Length{Pct(50), Pct(50)}}
-		pw := words(css.TrimWS(inner))
-		n := 0
-		for len(pw) > 0 && !pw[0][0].IsIdent("at") {
-			if n == 2 || name == "circle" && n == 1 {
-				return nil
-			}
-			switch {
-			case pw[0][0].IsIdent("closest-side") || pw[0][0].IsIdent("farthest-side"):
-				cs.Side[n] = strings.ToLower(pw[0][0].Value)
-			default:
-				l, ok := c.u.parseLength(pw[0], allowPct)
-				if !ok {
-					return nil
-				}
-				cs.Radius[n] = l
-			}
-			n++
-			pw = pw[1:]
-		}
-		if n == 0 {
-			cs.Side = [2]string{"closest-side", "closest-side"}
-		} else if name == "ellipse" && n != 2 {
-			return nil
-		}
-		if name == "circle" {
-			cs.Side[1], cs.Radius[1] = cs.Side[0], cs.Radius[0]
-		}
-		if len(pw) > 0 {
-			x, y, ok := c.position(join(pw[1:]))
-			if !ok {
-				return nil
-			}
-			cs.At = [2]Length{x, y}
-		}
-		return cs
-	}
-	return nil
-}
-
-// clipRect is clip: rect(top, right, bottom, left) as an inset of the
-// border box: right and bottom are from its left and top edges, and auto
-// is the edge itself. "Visually hidden" text (skip links) is clipped to
-// nothing so.
-func (c *computer) clipRect(v []css.Token) *ClipInset {
-	ws := words(css.TrimWS(v))
-	if len(ws) != 1 || ws[0][0].Kind != css.Function || !strings.EqualFold(ws[0][0].Value, "rect") {
-		return nil
-	}
-	inner, _ := css.Block(ws[0], 0)
-	// Its values, by commas or (as older pages write them) spaces.
-	var parts [][]css.Token
-	for _, w := range words(css.TrimWS(inner)) {
-		var cur []css.Token
-		for _, t := range w {
-			if t.Kind == css.Comma {
-				if len(cur) > 0 {
-					parts, cur = append(parts, cur), nil
-				}
-				continue
-			}
-			cur = append(cur, t)
-		}
-		if len(cur) > 0 {
-			parts = append(parts, cur)
-		}
-	}
-	if len(parts) != 4 {
-		return nil
-	}
-	ci := &ClipInset{}
-	for i, p := range parts {
-		if p[0].IsIdent("auto") {
-			continue // the edge: no inset
-		}
-		l, ok := c.u.parseLength(p, allowNeg)
-		if !ok {
-			return nil
-		}
-		switch i {
-		case 0, 3: // top, left: an inset already
-			ci.Inset[i] = l
-		case 1, 2: // right, bottom: from the left or top edge
-			ci.Inset[i] = Length{Px: -l.Px, Pct: 100}
-		}
-	}
-	return ci
-}
-
-func (c *computer) clipInset(v []css.Token) *ClipInset {
-	ws := words(css.TrimWS(v))
-	if len(ws) == 0 || ws[0][0].Kind != css.Function {
-		return nil
-	}
-	name := strings.ToLower(ws[0][0].Value)
-	if name != "inset" {
-		return nil
-	}
-	inner, _ := css.Block(ws[0], 0)
-	parts := words(css.TrimWS(inner))
-	var ins []Length
-	var rad [][]css.Token
-	for i, p := range parts {
-		if p[0].IsIdent("round") {
-			rad = parts[i+1:]
-			break
-		}
-		l, ok := c.u.parseLength(p, allowPct|allowNeg)
-		if !ok {
-			return nil
-		}
-		ins = append(ins, l)
-	}
-	if len(ins) == 0 || len(ins) > 4 {
-		return nil
-	}
-	ci := &ClipInset{}
-	switch len(ins) {
-	case 1:
-		ci.Inset = [4]Length{ins[0], ins[0], ins[0], ins[0]}
-	case 2:
-		ci.Inset = [4]Length{ins[0], ins[1], ins[0], ins[1]}
-	case 3:
-		ci.Inset = [4]Length{ins[0], ins[1], ins[2], ins[1]}
-	case 4:
-		ci.Inset = [4]Length{ins[0], ins[1], ins[2], ins[3]}
-	}
-	if len(rad) > 0 {
-		var rs []Length
-		for _, p := range rad {
-			if p[0].Is('/') {
-				break // elliptical radii: the horizontal ones for both
-			}
-			l, ok := c.u.parseLength(p, allowPct)
-			if !ok {
-				return nil
-			}
-			rs = append(rs, l)
-		}
-		var four [4]Length
-		switch len(rs) {
-		case 1:
-			four = [4]Length{rs[0], rs[0], rs[0], rs[0]}
-		case 2:
-			four = [4]Length{rs[0], rs[1], rs[0], rs[1]}
-		case 3:
-			four = [4]Length{rs[0], rs[1], rs[2], rs[1]}
-		case 4:
-			four = [4]Length{rs[0], rs[1], rs[2], rs[3]}
-		default:
-			return nil
-		}
-		for i := range 4 {
-			ci.Radius[i] = [2]Length{four[i], four[i]}
-		}
-	}
-	return ci
-}
-
-// clips parses clip-path (and clip).
-func (c *computer) clips() {
-	s := c.s
-	s.ClipInset, s.ClipShape = nil, nil
-	if len(s.ClipPath) > 0 {
-		s.ClipInset = c.clipInset(s.ClipPath)
-		if s.ClipInset == nil {
-			s.ClipShape = c.clipShape(s.ClipPath)
-		}
-	}
-	if s.ClipInset == nil && len(s.Clip) > 0 && s.OutOfFlow() {
-		s.ClipInset = c.clipRect(s.Clip)
-	}
+	return out, true
 }
 
 // paintValues parses the painting effects kept as tokens.
 func (c *computer) paintValues() {
 	s := c.s
 	s.Rotate, s.Scale = c.worked(s.Rotate), c.worked(s.Scale)
-	s.Translate, s.Filter, s.BackdropFilter, s.ClipPath = c.absolute(s.Translate), c.absolute(s.Filter), c.absolute(s.BackdropFilter), c.absolute(s.ClipPath)
+	s.Translate = c.absolute(s.Translate)
 	s.Individual = [3]*TransformFn{c.individual("translate", s.Translate), c.individual("rotate", s.Rotate), c.individual("scale", s.Scale)}
 	s.setOwnTransforms(c.transforms(s.Transform))
-	s.Filters = c.filters(s.Filter)
+	s.Filters, _ = c.filters(s.Filter)
+	if len(s.Filters) > 0 {
+		s.Filter = c.unzoomed(filterText(s.Filters, true))
+	}
+	if s.Backdrops, _ = c.filters(s.BackdropFilter); len(s.Backdrops) > 0 {
+		s.BackdropFilter = c.unzoomed(filterText(s.Backdrops, true))
+	}
 	c.clips()
 	s.TransformOriginX, s.TransformOriginY = Pct(50), Pct(50)
 	if len(s.TransformOrigin) > 0 {

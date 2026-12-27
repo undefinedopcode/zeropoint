@@ -4,13 +4,16 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"sync"
 
 	"github.com/undefinedopcode/zeropoint/internal/icon"
 	"github.com/undefinedopcode/zeropoint/internal/render"
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
+	"github.com/undefinedopcode/zeropoint/web/internal/svg"
 )
 
-// clip-path's polygon(), circle() and ellipse(): the box is drawn into a
+// clip-path: what's not a plain rectangle is a mask. The box is drawn into a
 // layer that's composited through the shape's coverage, drawn (and kept)
 // at device pixels as a mask over the part of the view the shape covers.
 
@@ -18,54 +21,137 @@ import (
 // a bigger one is cut to the view round it.
 const maxShapeMask = 8192
 
-// shapeMask is the mask for b's clip shape, its border box's top left at
+// clipBox is clip-path's reference box of b, from its border box's top
+// left.
+func clipBox(b *Box, which string) (x, y, w, h float32) {
+	switch which {
+	case "margin-box":
+		return -b.M[3], -b.M[0], b.W + b.M[1] + b.M[3], b.H + b.M[0] + b.M[2]
+	case "fill-box":
+		which = "content-box"
+	}
+	return edgeBox(b, 0, 0, b.W, b.H, which)
+}
+
+// clipRect is b's clip-path as a rectangle (from its border box's top left)
+// with corners of radius r, if it's one.
+func clipRect(b *Box) (x, y, w, h, r float32, ok bool) {
+	s := b.Style.ClipShape
+	if s == nil {
+		return
+	}
+	bx, by, bw, bh := clipBox(b, s.Box)
+	switch s.Kind {
+	case "box":
+		c := cornersOf(b, b.W, b.H)
+		return bx, by, bw, bh, 0, c.zero()
+	case "inset":
+		for a := range 2 {
+			base := [2]float32{bw, bh}[a]
+			for i, c := range s.Corners[a] {
+				v := max(0, c.Resolve(base))
+				if a+i > 0 && v != r {
+					return
+				}
+				r = v
+			}
+		}
+		x, y = bx+s.Sides[3].Resolve(bw), by+s.Sides[0].Resolve(bh)
+		w = max(0, bx+bw-s.Sides[1].Resolve(bw)-x)
+		h = max(0, by+bh-s.Sides[2].Resolve(bh)-y)
+		if r > 0 && 2*r > min(w, h) {
+			r = min(w, h) / 2
+		}
+		return x, y, w, h, r, true
+	}
+	return
+}
+
+// cssClip is clip: rect(), from b's border box's top left.
+func cssClip(b *Box) (x, y, w, h float32, ok bool) {
+	c := b.Style.ClipRect
+	if c == nil {
+		return
+	}
+	at := func(l style.Length, auto float32) float32 {
+		if l.IsAuto() {
+			return auto
+		}
+		return l.Resolve(0)
+	}
+	x, y = at(c[3], 0), at(c[0], 0)
+	return x, y, max(0, at(c[1], b.W)-x), max(0, at(c[2], b.H)-y), true
+}
+
+// clipOutline is b's clip-path, from its border box's top left (nothing in
+// it: nil).
+func clipOutline(b *Box) ([]icon.Seg, bool) {
+	s := b.Style.ClipShape
+	bx, by, bw, bh := clipBox(b, s.Box)
+	if s.Kind == "box" {
+		c := cornersOf(b, b.W, b.H)
+		if s.Box == "margin-box" {
+			c = c.inset(-b.M[0], -b.M[1], -b.M[2], -b.M[3])
+		} else {
+			c = edgeCorners(b, c, strings.Replace(s.Box, "fill-box", "content-box", 1))
+		}
+		s = &style.Shape{Kind: "inset"}
+		for i := range 4 {
+			s.Corners[0][i].Length, s.Corners[1][i].Length = style.Px(c[i][0]), style.Px(c[i][1])
+		}
+	}
+	segs, err := icon.ParsePath(s.Path(bw, bh, float64(b.Style.EffectiveZoom())))
+	if err != nil {
+		return nil, false
+	}
+	for i := range segs {
+		for j := range segs[i].P {
+			segs[i].P[j].X += float64(bx)
+			segs[i].P[j].Y += float64(by)
+		}
+	}
+	return segs, s.EvenOdd
+}
+
+// clippedOff says whether b's clip-path or clip cuts off (x, y), from its
+// border box's top left.
+func clippedOff(b *Box, x, y float32) bool {
+	in := func(cx, cy, cw, ch, r float32) bool {
+		if x < cx || y < cy || x >= cx+cw || y >= cy+ch {
+			return false
+		}
+		c := [2]float32{r, r}
+		return corners{c, c, c, c}.has(x-cx, y-cy, cw, ch)
+	}
+	if cx, cy, cw, ch, ok := cssClip(b); ok && !in(cx, cy, cw, ch, 0) {
+		return true
+	}
+	if b.Style.ClipShape == nil {
+		cl, _ := svgClip(b)
+		z := float64(b.Style.EffectiveZoom())
+		return cl != nil && !cl.Has(float64(x)/z, float64(y)/z)
+	}
+	if cx, cy, cw, ch, r, ok := clipRect(b); ok {
+		return !in(cx, cy, cw, ch, r)
+	}
+	segs, even := clipOutline(b)
+	return !icon.Inside(icon.FillPolygons(segs, icon.Affine{1, 0, 0, 1, 0, 0}), float64(x), float64(y), even)
+}
+
+// shapeMask is the mask for b's clip-path, its border box's top left at
 // ox, oy device pixels at scale k; ok false if it covers nothing (then
 // nothing of b shows).
-func (pt *painter) shapeMask(cs *style.ClipShape, b *Box, ox, oy, k float32) (im render.Image, ok bool) {
-	w, h := float64(b.W), float64(b.H)
+func (pt *painter) shapeMask(b *Box, ox, oy, k float32) (im render.Image, ok bool) {
+	cl, clKey := svgClip(b)
 	var segs []icon.Seg
-	switch cs.Kind {
-	case "polygon":
-		for i, p := range cs.Points {
-			pnt := icon.Point{X: float64(ox) + float64(p[0].Resolve(b.W)*k), Y: float64(oy) + float64(p[1].Resolve(b.H)*k)}
-			op := icon.LineTo
-			if i == 0 {
-				op = icon.MoveTo
-			}
-			segs = append(segs, icon.Seg{Op: op, P: [3]icon.Point{pnt}})
+	evenOdd := false
+	if cl == nil {
+		segs, evenOdd = clipOutline(b)
+	}
+	for i := range segs {
+		for j, p := range segs[i].P {
+			segs[i].P[j] = icon.Point{X: float64(ox) + p.X*float64(k), Y: float64(oy) + p.Y*float64(k)}
 		}
-		segs = append(segs, icon.Seg{Op: icon.Close})
-	default:
-		cx, cy := float64(cs.At[0].Resolve(b.W)), float64(cs.At[1].Resolve(b.H))
-		var r [2]float64
-		for a := range 2 {
-			c, size := cx, w
-			if a == 1 {
-				c, size = cy, h
-			}
-			near, far := math.Min(math.Abs(c), math.Abs(size-c)), math.Max(math.Abs(c), math.Abs(size-c))
-			if cs.Kind == "circle" {
-				near = math.Min(math.Min(math.Abs(cx), math.Abs(w-cx)), math.Min(math.Abs(cy), math.Abs(h-cy)))
-				far = math.Max(math.Max(math.Abs(cx), math.Abs(w-cx)), math.Max(math.Abs(cy), math.Abs(h-cy)))
-			}
-			switch cs.Side[a] {
-			case "closest-side":
-				r[a] = near
-			case "farthest-side":
-				r[a] = far
-			default:
-				base := float32(size)
-				if cs.Kind == "circle" {
-					base = float32(math.Hypot(w, h) / math.Sqrt2)
-				}
-				r[a] = float64(cs.Radius[a].Resolve(base))
-			}
-		}
-		if r[0] <= 0 || r[1] <= 0 {
-			return im, false
-		}
-		kk := float64(k)
-		segs = icon.EllipsePath(float64(ox)+cx*kk, float64(oy)+cy*kk, r[0]*kk, r[1]*kk)
 	}
 	// The pixels it covers, within the view and a screen round it.
 	x0, y0, x1, y1 := math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
@@ -80,6 +166,15 @@ func (pt *painter) shapeMask(cs *style.ClipShape, b *Box, ox, oy, k float32) (im
 			x0, y0, x1, y1 = math.Min(x0, p.X), math.Min(y0, p.Y), math.Max(x1, p.X), math.Max(y1, p.Y)
 		}
 	}
+	z := float64(k * b.Style.EffectiveZoom())
+	cm := icon.Affine{z, 0, 0, z, float64(ox), float64(oy)}
+	if cl != nil {
+		c, ok := cl.Box(cm)
+		if !ok {
+			return im, false
+		}
+		x0, y0, x1, y1 = c[0], c[1], c[2], c[3]
+	}
 	t := pt.t
 	vx0, vy0 := float64(t.X-pt.vw*k), float64(t.Y-pt.vh*k)
 	vx1, vy1 := vx0+float64(3*pt.vw*k), vy0+float64(3*pt.vh*k)
@@ -91,16 +186,25 @@ func (pt *painter) shapeMask(cs *style.ClipShape, b *Box, ox, oy, k float32) (im
 	}
 	W, H = min(W, maxShapeMask), min(H, maxShapeMask)
 	var key strings.Builder
-	fmt.Fprintf(&key, "clip %s %v %dx%d", cs.Kind, cs.EvenOdd, W, H)
+	fmt.Fprintf(&key, "clip %v %dx%d", evenOdd, W, H)
 	for _, s := range segs {
+		fmt.Fprintf(&key, " %d", s.Op)
 		for _, p := range s.P {
 			fmt.Fprintf(&key, " %.2f,%.2f", p.X-x0, p.Y-y0)
 		}
 	}
+	if cl != nil {
+		fmt.Fprintf(&key, " %.2f,%.2f %.4f %s", float64(ox)-x0, float64(oy)-y0, z, clKey)
+	}
 	src := pt.raster(key.String(), W, H, func() []byte {
 		c := icon.NewCanvas(W, H)
-		cov := c.Mask()
-		c.CoverageInto(cov, segs, icon.Affine{1, 0, 0, 1, -x0, -y0}, cs.EvenOdd)
+		var cov []float32
+		if by := (icon.Affine{1, 0, 0, 1, -x0, -y0}); cl != nil {
+			cov = cl.Cover(c, by.Mul(cm))
+		} else {
+			cov = c.Mask()
+			c.CoverageInto(cov, segs, by, evenOdd)
+		}
 		pix := make([]byte, 4*W*H)
 		for i, v := range cov {
 			a := byte(min(1, max(0, v))*255 + 0.5)
@@ -112,4 +216,72 @@ func (pt *painter) shapeMask(cs *style.ClipShape, b *Box, ox, oy, k float32) (im
 		return im, false
 	}
 	return render.Image{Rect: render.Rect{X: float32(x0), Y: float32(y0), W: float32(W), H: float32(H)}, Src: src, Opacity: 1, Clip: render.NoClip}, true
+}
+
+// svgClip is the <clipPath> b's clip-path names, as it clips b (in CSS
+// pixels, before zoom), and it as text; nil if there's none.
+func svgClip(b *Box) (*svg.Clip, string) {
+	if b.Style.ClipShape != nil || len(b.Style.ClipPath) == 0 || b.Node == nil {
+		return nil, ""
+	}
+	id := clipRef(b.Node)
+	doc := b.Node.Doc()
+	if id == "" || doc == nil {
+		return nil, ""
+	}
+	var sb strings.Builder
+	sb.WriteString(`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">`)
+	seen := map[string]bool{}
+	var add func(id string)
+	add = func(id string) {
+		n := doc.ByID(id)
+		if n == nil || seen[id] || n.Namespace != "svg" {
+			return
+		}
+		seen[id] = true
+		sb.WriteString(n.XML(nil))
+		n.Walk(func(e *dom.Node) bool { // (what it's itself of)
+			if e.Type != dom.ElementNode {
+				return true
+			}
+			if r := clipRef(e); r != "" {
+				add(r)
+			}
+			if e.Tag == "use" {
+				for _, k := range []string{"href", "xlink:href"} {
+					if h, ok := attrOK(e, k); ok && strings.HasPrefix(h, "#") {
+						add(h[1:])
+					}
+				}
+			}
+			return true
+		})
+	}
+	add(id)
+	if len(seen) == 0 {
+		return nil, ""
+	}
+	sb.WriteString("</svg>")
+	z := float64(b.Style.EffectiveZoom())
+	w, h := float64(b.W)/z, float64(b.H)/z
+	key := fmt.Sprintf("%s %g %g %s", id, w, h, sb.String())
+	clipDocs.Lock()
+	defer clipDocs.Unlock()
+	cl, ok := clipDocs.of[key]
+	if !ok {
+		if d, err := svg.Parse([]byte(sb.String())); err == nil {
+			cl = d.ClipOf(id, w, h)
+		}
+		if clipDocs.of == nil || len(clipDocs.of) >= 64 {
+			clipDocs.of = map[string]*svg.Clip{}
+		}
+		clipDocs.of[key] = cl
+	}
+	return cl, key
+}
+
+// clipDocs are the last <clipPath>s worked out.
+var clipDocs struct {
+	sync.Mutex
+	of map[string]*svg.Clip
 }

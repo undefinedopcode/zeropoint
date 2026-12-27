@@ -1,5 +1,7 @@
 package icon
 
+import "math"
+
 // Polygons for other rasterisers (the web engine's canvas): a path's
 // outline to fill, and a stroke's, in device space.
 
@@ -53,4 +55,36 @@ func StrokePolygons(segs []Seg, m Affine, st StrokeStyle) [][]Point {
 		out[i] = q
 	}
 	return out
+}
+
+// onEdge is how close to an edge a point is on it.
+const onEdge = 1e-6
+
+// Inside says whether a point's in polygons (each closed), by the nonzero
+// rule or the even-odd one (on an edge: it is, as in Chrome).
+func Inside(polys [][]Point, x, y float64, even bool) bool {
+	wind := 0
+	for _, p := range polys {
+		for i, a := range p {
+			b := p[(i+1)%len(p)]
+			if min(a.X, b.X)-onEdge <= x && x <= max(a.X, b.X)+onEdge && min(a.Y, b.Y)-onEdge <= y && y <= max(a.Y, b.Y)+onEdge &&
+				math.Abs((b.X-a.X)*(y-a.Y)-(b.Y-a.Y)*(x-a.X)) <= onEdge*math.Hypot(b.X-a.X, b.Y-a.Y) {
+				return true
+			}
+			if (a.Y <= y) == (b.Y <= y) {
+				continue
+			}
+			if at := a.X + (y-a.Y)/(b.Y-a.Y)*(b.X-a.X); at > x {
+				if a.Y < b.Y {
+					wind++
+				} else {
+					wind--
+				}
+			}
+		}
+	}
+	if even {
+		return wind%2 != 0
+	}
+	return wind != 0
 }
