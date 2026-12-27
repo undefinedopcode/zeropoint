@@ -350,6 +350,15 @@ func (r *renderer) text(n *node, m icon.Affine, st state) {
 		}
 		i = j
 	}
+	if r.hits != nil {
+		for i := range chars {
+			c := &chars[i]
+			if g, ok := c.place(); ok {
+				r.hits.cell(c.from.parent, true, 0, -c.ascent, max(c.adv/max(c.k, 1e-6), 0), c.ascent+c.descent, m.Mul(g), c.st)
+			}
+		}
+		return
+	}
 	// Drawn: each character data's glyphs together, in place.
 	for i := 0; i < len(chars); {
 		j := i + 1

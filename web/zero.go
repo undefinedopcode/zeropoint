@@ -1542,13 +1542,16 @@ func (z *Zero) linkAt(x, y float32) string {
 	}
 	n, _ := z.hitAt(x, y)
 	for n = element(n); n != nil; n = dom.FlatParentElement(n) {
-		if (n.Is(atom.A) || n.Is(atom.Area)) && n.HasAttr("href") {
+		if href, ok := n.Link(); ok {
 			z.linkEl = n
-			return z.resolve(n.Attr("href"))
+			return z.resolve(href)
 		}
 	}
 	return ""
 }
+
+// linkHref is where link n leads ("" if it's none).
+func linkHref(n *dom.Node) string { href, _ := n.Link(); return href }
 
 // movedTo is d's URL changed to u within the document (pushState, or a
 // move to another of its history entries): what it asks for is asked
@@ -2025,8 +2028,8 @@ func (z *Zero) doKey(e zp.WebKey) bool {
 	case zp.KeyTab:
 		return z.tab(e.Mods&zp.ModShift != 0)
 	case zp.KeyEnter:
-		if f := z.focusEl; f != nil && (f.Is(atom.A) || f.Is(atom.Area)) && f.HasAttr("href") {
-			if link := z.resolve(f.Attr("href")); link != "" {
+		if f := z.focusEl; f != nil && f.IsLink() {
+			if link := z.resolve(linkHref(f)); link != "" {
 				z.linkEl = f
 				z.follow(link, false)
 				return true

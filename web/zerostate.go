@@ -171,11 +171,25 @@ func focusable(n *dom.Node) (ok bool, index int) {
 	if n == nil || n.Type != dom.ElementNode || dom.Inert(n) {
 		return false, 0
 	}
+	if n.Namespace == "svg" {
+		// (nor is what's never drawn)
+		for p := n; p != nil && p.Namespace == "svg"; p = p.Parent {
+			if !svgRendered(p.Tag) {
+				return false, 0
+			}
+		}
+	}
 	if n.HasAttr("tabindex") {
 		v := n.Attr("tabindex")
 		if i, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
 			return !n.HasAttr("disabled"), i
 		}
+	}
+	if n.IsSVG("a") {
+		return n.IsLink(), 0
+	}
+	if n.IsSVG("svg") && n.Parent != nil && n.Parent.Type == dom.DocumentNode {
+		return true, -1 // (an SVG document's root)
 	}
 	switch n.Atom {
 	case atom.Option:

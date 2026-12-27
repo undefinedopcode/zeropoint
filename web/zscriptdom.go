@@ -1459,7 +1459,7 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 		case "false":
 			return false
 		}
-		return n.Is(atom.Img) || n.Is(atom.A) && n.HasAttr("href")
+		return n.Is(atom.Img) || n.Is(atom.A) && n.IsLink()
 	}, func(n *dom.Node, v js.Value) {
 		n.SetAttr("draggable", strconv.FormatBool(v.Truthy()))
 	})
@@ -1565,7 +1565,7 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 		f.Walk(func(x *dom.Node) bool { before[x] = true; return true })
 		// Scripts from markup don't run: mark them as having run.
 		f.Walk(func(x *dom.Node) bool {
-			if x.Is(atom.Script) {
+			if x.IsScript() {
 				e.ran[x] = true
 			}
 			return true

@@ -5,8 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/net/html/atom"
-
 	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/htmlstream"
@@ -293,8 +291,8 @@ func (e *scriptEnv) runWritten(wr *docWriting, x *dom.Node) {
 		f()
 		e.running, e.noWrite, wr.running, wr.at = running, noWrite, false, 0
 	}
-	src := strings.TrimSpace(x.Attr("src"))
-	if !holdsParser(x) || !x.HasAttr("src") {
+	src := strings.TrimSpace(scriptSrc(x))
+	if !holdsParser(x) || !givesSrc(x) {
 		run(func() { e.inserted(x) }) // (as one a script puts in: at once, or when it's come)
 		return
 	}
@@ -334,7 +332,7 @@ func unrun(e *scriptEnv, n *dom.Node) *dom.Node {
 	if e.z.ownScriptsOff {
 		return nil
 	}
-	return n.Find(func(x *dom.Node) bool { return x.Is(atom.Script) && runnable(x) && !e.ran[x] && !x.Started })
+	return n.Find(func(x *dom.Node) bool { return x.IsScript() && runnable(x) && !e.ran[x] && !x.Started })
 }
 
 // whole is how much of s, which has no script's end tag in it, is to be

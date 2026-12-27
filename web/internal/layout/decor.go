@@ -176,6 +176,27 @@ func (c corners) inset(t, r, b, l float32) corners {
 	return out
 }
 
+// has says whether a point of a w×h box is inside its corners.
+func (c corners) has(x, y, w, h float32) bool {
+	if c.zero() {
+		return true
+	}
+	for i, r := range c {
+		dx, dy := x, y // how far in from the corner
+		if i == 1 || i == 2 {
+			dx = w - x
+		}
+		if i >= 2 {
+			dy = h - y
+		}
+		if dx < r[0] && dy < r[1] {
+			u, v := (r[0]-dx)/r[0], (r[1]-dy)/r[1]
+			return u*u+v*v <= 1
+		}
+	}
+	return true
+}
+
 func (c corners) zero() bool { return c == corners{} }
 
 // ratio is the corners' common width-to-height ratio (0 if they have

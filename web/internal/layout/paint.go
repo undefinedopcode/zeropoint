@@ -361,6 +361,9 @@ func (pt *painter) record(x, y, w, h float32, n *dom.Node, b *Box) {
 	if !(vrect{x, y, w, h}).has(hx, hy) {
 		return
 	}
+	if b != nil && b.Kind != Inline && b.Style != nil && b.Node == n && x == b.X && y == b.Y && !cornersOf(b, w, h).has(hx-x, hy-y, w, h) {
+		return // (outside its rounded corner)
+	}
 	if len(pt.hclips) > 0 && !pt.hclips[len(pt.hclips)-1].has(pt.hit.x, pt.hit.y) {
 		return
 	}
@@ -368,6 +371,28 @@ func (pt *painter) record(x, y, w, h float32, n *dom.Node, b *Box) {
 	pt.hit.bar = nil
 	if pt.hit.every {
 		pt.hit.stack = append(pt.hit.stack, n)
+	}
+}
+
+// recordSVG is record for what's in the <svg> whose box b is, if it is
+// one's: its shapes and text, where they're drawn.
+func (pt *painter) recordSVG(b *Box) {
+	if pt.hit == nil || pt.hit.all || pt.hit.texts || pt.pg.HitSVG == nil || b.Replaced == nil || b.Replaced.URL == "" || !isSVG(b) {
+		return
+	}
+	hx, hy := pt.hit.x-pt.dx, pt.hit.y-pt.dy
+	if b.Style.OverflowX != "visible" && !(vrect{b.X, b.Y, b.W, b.H}).has(hx, hy) {
+		return
+	}
+	if len(pt.hclips) > 0 && !pt.hclips[len(pt.hclips)-1].has(pt.hit.x, pt.hit.y) {
+		return
+	}
+	x, y, w, h := b.ContentBox()
+	for _, n := range pt.pg.HitSVG(b, b.Replaced.URL, hx-x, hy-y, w, h) {
+		pt.hit.node, pt.hit.box, pt.hit.bar = n, b, nil
+		if pt.hit.every {
+			pt.hit.stack = append(pt.hit.stack, n)
+		}
 	}
 }
 
@@ -913,6 +938,7 @@ func (pt *painter) own(b *Box) {
 	}
 	if b.Node != nil && !b.Anonymous {
 		pt.record(b.X, b.Y, b.W, b.H, b.Node, b)
+		pt.recordSVG(b)
 	}
 	if pt.hit != nil || pt.ink {
 		return

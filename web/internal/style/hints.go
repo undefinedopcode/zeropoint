@@ -362,6 +362,15 @@ func svgHints(n *dom.Node) []css.Decl {
 	return out
 }
 
+// svgAttrs are CSS's own properties that are presentation attributes in
+// SVG too, and svgLengthAttrs those that are lengths.
+var svgAttrs = map[string]bool{"color": true, "cursor": true, "direction": true, "display": true, "font-stretch": true,
+	"font-variant": true, "image-rendering": true, "opacity": true, "overflow": true, "pointer-events": true,
+	"text-decoration": true, "text-overflow": true, "text-rendering": true, "unicode-bidi": true,
+	"vector-effect": true, "visibility": true, "white-space": true, "writing-mode": true}
+
+var svgLengthAttrs = map[string]bool{"letter-spacing": true, "word-spacing": true}
+
 // svgPaintHints are an SVG element's presentation attributes for its
 // paint and font properties (fill="none", font-size="12"…): author-level,
 // below every rule.
@@ -378,7 +387,14 @@ func svgPaintHints(n *dom.Node) []css.Decl {
 				continue
 			}
 		default:
-			if !SVGPaintProps[at.Name] {
+			if svgLengthAttrs[at.Name] {
+				// (user units too)
+				v := strings.TrimSpace(at.Value)
+				if _, err := strconv.ParseFloat(v, 64); err == nil {
+					out = append(out, css.Decl{Name: at.Name, Value: css.Tokenize(v + "px")})
+					continue
+				}
+			} else if !SVGPaintProps[at.Name] && !svgAttrs[at.Name] {
 				continue
 			}
 		}

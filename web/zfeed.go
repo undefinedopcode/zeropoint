@@ -123,7 +123,7 @@ func (f *docFeed) parts() []*dom.Parsed {
 
 // holdsParser says whether script n is one the parser waits for.
 func holdsParser(n *dom.Node) bool {
-	return n != nil && scriptKind(n) == scriptClassic && !(n.HasAttr("src") && (n.HasAttr("async") || n.HasAttr("defer")))
+	return n != nil && scriptKind(n) == scriptClassic && !(givesSrc(n) && (n.HasAttr("async") || n.HasAttr("defer")))
 }
 
 // parseFeed parses a page, up to the first script that holds the parser
@@ -260,17 +260,17 @@ func (e *scriptEnv) scriptsAhead() {
 				e.mods.mapsDone = make(chan struct{})
 			}
 		}
-		if k == scriptModule && n.HasAttr("src") && !e.z.ownScriptsOff {
-			if ok, _ := e.cspScript(n, e.resolveIf(n.Attr("src")), "", true); ok {
+		if k == scriptModule && givesSrc(n) && !e.z.ownScriptsOff {
+			if ok, _ := e.cspScript(n, e.resolveIf(scriptSrc(n)), "", true); ok {
 				o := scriptOpts(n)
 				o.maps = e.mods.mapsDone // (what it imports goes by them)
-				go e.mods.graph(e.resolve(strings.TrimSpace(n.Attr("src"))), o)
+				go e.mods.graph(e.resolve(strings.TrimSpace(scriptSrc(n))), o)
 			}
 		}
 		if k != scriptClassic || e.z.ownScriptsOff {
 			return
 		}
-		src := strings.TrimSpace(n.Attr("src"))
+		src := strings.TrimSpace(scriptSrc(n))
 		if ok, _ := e.cspScript(n, e.resolveIf(src), p.TextIn(n), true); !ok {
 			return
 		}
@@ -297,7 +297,7 @@ func (e *scriptEnv) parseOn(p *dom.Parsed) {
 	f.build.Live = true
 	f.build.Add(p)
 	for _, n := range f.build.Made {
-		if n.Doc() == e.d.dom && n.Connected() && !n.Is(atom.Script) {
+		if n.Doc() == e.d.dom && n.Connected() && !n.IsScript() {
 			e.met(n, true)
 		}
 	}

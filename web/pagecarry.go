@@ -82,7 +82,7 @@ func (z *Zero) gripAt(x, y float32, on []*dom.Node) *carrying {
 			c.n = n
 			return c
 		}
-		if !sel && drag != "none" && (n.Is(atom.Img) || (n.Is(atom.A) && n.HasAttr("href"))) {
+		if !sel && drag != "none" && (n.Is(atom.Img) || (n.IsLink())) {
 			c.n = n
 			return c
 		}
@@ -242,15 +242,19 @@ func (z *Zero) dragStrings(c *carrying) [][2]string {
 	case n.Is(atom.Img):
 		attr = "src"
 		for a := n; a != nil; a = dom.FlatParentElement(a) {
-			if a.Is(atom.A) && a.HasAttr("href") {
+			if a.IsLink() {
 				attr, link = "href", a
 				break
 			}
 		}
-	case !n.Is(atom.A) || !n.HasAttr("href"):
+	case !n.IsLink():
 		return nil
 	}
-	u := z.resolve(link.Attr(attr))
+	u := link.Attr(attr)
+	if attr == "href" {
+		u = linkHref(link)
+	}
+	u = z.resolve(u)
 	if u == "" {
 		return nil
 	}

@@ -840,7 +840,11 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 	}, nil)
 	e.acc(doc, "title", func(n *dom.Node) any { return of(n).Title() }, func(n *dom.Node, v js.Value) {
 		d := of(n)
-		t := d.Root.Find(func(x *dom.Node) bool { return x.Is(atom.Title) })
+		t := d.TitleElement()
+		if r := d.DocumentElement(); t == nil && r != nil && r.IsSVG("svg") {
+			t = d.NewElementNS(dom.NSSVG, "", "title")
+			r.InsertBefore(t, r.FirstChild)
+		}
 		if t == nil {
 			h := d.Head()
 			if h == nil {

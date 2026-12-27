@@ -179,6 +179,9 @@ func activated(n *dom.Node) *dom.Node {
 // activates says whether a click on n itself does something (a click
 // event that doesn't bubble is n's alone).
 func activates(n *dom.Node) bool {
+	if n.IsSVG("a") {
+		return true
+	}
 	switch n.Atom {
 	case atom.A, atom.Area, atom.Button, atom.Input, atom.Label, atom.Summary:
 		return true
@@ -191,7 +194,7 @@ func activates(n *dom.Node) bool {
 func interactive(n *dom.Node) bool {
 	switch n.Tag {
 	case "a":
-		return n.HasAttr("href")
+		return n.IsLink()
 	case "audio", "video":
 		return n.HasAttr("controls")
 	case "img", "object":

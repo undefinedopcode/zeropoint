@@ -83,6 +83,10 @@ type Page struct {
 	// Unhit are elements a hit test passes over, with what's in them (a
 	// view transition shows pictures of them instead).
 	Unhit map[*dom.Node]string
+	// HitSVG, if not nil, is the elements of the <svg> whose box b is (its
+	// picture at url) that are at x, y of its content box, w×h, bottom
+	// first: what a hit test of its box finds in it.
+	HitSVG func(b *Box, url string, x, y, w, h float32) []*dom.Node
 	// Clear: painting leaves what's under the page (no canvas colour).
 	Clear bool
 	// Host is the style of the element the page's frame is of, nil for

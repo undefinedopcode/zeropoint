@@ -128,7 +128,7 @@ func (z *Zero) setPolicy(p string) { z.refPolicy.Store(&p) }
 func (z *Zero) linkPolicy(link string) string {
 	n := z.linkEl
 	z.linkEl = nil
-	if n == nil || z.resolve(n.Attr("href")) != link {
+	if n == nil || z.resolve(linkHref(n)) != link {
 		return ""
 	}
 	for _, t := range strings.Fields(strings.ToLower(n.Attr("rel"))) {

@@ -695,11 +695,25 @@ func (n *Node) attached() bool {
 
 // Title is the document's title.
 func (d *Document) Title() string {
-	t := d.Root.Find(func(x *Node) bool { return x.Is(atom.Title) })
+	t := d.TitleElement()
 	if t == nil {
 		return ""
 	}
 	return strings.Join(ASCIIFields(t.TextContent()), " ")
+}
+
+// TitleElement is the element whose text is the document's title, or nil:
+// the first <title>, or an SVG document's root's.
+func (d *Document) TitleElement() *Node {
+	if r := d.DocumentElement(); r != nil && r.IsSVG("svg") {
+		for c := r.FirstChild; c != nil; c = c.Next {
+			if c.IsSVG("title") {
+				return c
+			}
+		}
+		return nil
+	}
+	return d.Root.Find(func(x *Node) bool { return x.Is(atom.Title) })
 }
 
 // TextContent is the text under n.

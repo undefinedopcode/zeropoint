@@ -497,8 +497,8 @@ func (z *Zero) activate(n *dom.Node) {
 	z.formFresh(n)
 	// Up the event path: out of shadow trees to their hosts.
 	for x := n; x != nil && (x.Type == dom.ElementNode || x.IsShadowRoot()); x = eventParent(x, nil, true) {
-		if (x.Is(atom.A) || x.Is(atom.Area)) && x.HasAttr("href") {
-			if link := z.resolve(x.Attr("href")); link != "" {
+		if href, ok := x.Link(); ok {
+			if link := z.resolve(href); link != "" {
 				z.linkEl = x
 				z.followTarget(link, x.Attr("target"))
 			}

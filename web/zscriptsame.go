@@ -361,7 +361,7 @@ func (e *scriptEnv) setupSameOrigin(host *js.Object) {
 func (e *scriptEnv) parsedInert(o *scriptEnv, made []*dom.Node) {
 	for _, n := range made {
 		n.Walk(func(x *dom.Node) bool {
-			if x.Type == dom.ElementNode && x.Tag == "script" && x.Namespace == "" {
+			if x.IsScript() {
 				e.ran[x] = true
 				o.ran[x] = true
 				x.Started = true
@@ -385,7 +385,7 @@ func (e *scriptEnv) winProxyOf(x *Zero) js.Value {
 func inertScripts(root *dom.Node) *dom.Node {
 	if root != nil {
 		root.Walk(func(x *dom.Node) bool {
-			if x.Type == dom.ElementNode && x.Tag == "script" {
+			if x.IsScript() {
 				x.Started = true
 			}
 			return true

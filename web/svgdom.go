@@ -280,8 +280,8 @@ func (e *scriptEnv) svgBBox(n *dom.Node) svgBounds {
 	switch n.Tag {
 	case "image", "foreignObject", "use":
 		x, y := svg.Length(n.Attr("x"), w), svg.Length(n.Attr("y"), h)
-		if n.Tag == "use" && n.Attr("width") == "" {
-			break
+		if n.Tag == "use" {
+			return e.svgUseBBox(n, x, y)
 		}
 		b.add(x, y)
 		b.add(x+svg.Length(n.Attr("width"), w), y+svg.Length(n.Attr("height"), h))
@@ -304,19 +304,51 @@ func (e *scriptEnv) svgBBox(n *dom.Node) svgBounds {
 			continue
 		}
 		cb := e.svgBBox(c)
-		if cb.empty() {
-			continue
-		}
 		m := svgOwnTransform(c)
 		if isSVGTag(c, "svg") {
 			m = e.svgViewportTransform(c)
 		}
-		for _, p := range [][2]float64{{cb[0], cb[1]}, {cb[2], cb[1]}, {cb[0], cb[3]}, {cb[2], cb[3]}} {
-			q := m.Apply(icon.Point{X: p[0], Y: p[1]})
-			b.add(q.X, q.Y)
-		}
+		b.addBox(cb, m)
 	}
 	return b
+}
+
+// svgUseBBox is a <use>'s: what it refers to, at x, y.
+func (e *scriptEnv) svgUseBBox(n *dom.Node, x, y float64) svgBounds {
+	b := emptyBounds()
+	href, _ := n.SVGHref()
+	id, ok := strings.CutPrefix(strings.TrimSpace(href), "#")
+	if !ok || id == "" || n.Doc() == nil || e.svgUsing > 8 {
+		return b
+	}
+	of := n.Doc().ByID(id)
+	if of == nil || of.Namespace != "svg" || of.Contains(n) {
+		return b
+	}
+	e.svgUsing++
+	defer func() { e.svgUsing-- }()
+	m := icon.Affine{1, 0, 0, 1, x, y}
+	switch of.Tag {
+	case "symbol", "svg":
+		vw, vh := e.svgViewport(n)
+		w, h := svg.Length(cmpOr(n.Attr("width"), cmpOr(of.Attr("width"), "100%")), vw), svg.Length(cmpOr(n.Attr("height"), cmpOr(of.Attr("height"), "100%")), vh)
+		m = svg.ViewBoxTransform(of.Attr("viewBox"), of.Attr("preserveAspectRatio"), x, y, w, h)
+	default:
+		m = m.Mul(svgOwnTransform(of))
+	}
+	b.addBox(e.svgBBox(of), m)
+	return b
+}
+
+// addBox takes in box o, through m.
+func (b *svgBounds) addBox(o svgBounds, m icon.Affine) {
+	if o.empty() {
+		return
+	}
+	for _, p := range [][2]float64{{o[0], o[1]}, {o[2], o[1]}, {o[0], o[3]}, {o[2], o[3]}} {
+		q := m.Apply(icon.Point{X: p[0], Y: p[1]})
+		b.add(q.X, q.Y)
+	}
 }
 
 // svgRendered says whether elements of a tag draw (and so count in their

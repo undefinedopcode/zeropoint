@@ -360,7 +360,9 @@ func init() {
 	}, nil)
 	reg("pointer-events", true, "auto", func(c *computer, v []css.Token) bool {
 		k := kw(v)
-		if k == "" {
+		switch k {
+		case "auto", "none", "visiblepainted", "visiblefill", "visiblestroke", "visible", "painted", "fill", "stroke", "all", "bounding-box":
+		default:
 			return false
 		}
 		c.s.PointerEvents = k

@@ -202,6 +202,7 @@ type scriptEnv struct {
 	frame     frameNote   // the frame under way (zlongframe.go)
 	mqls      []*mediaRef // the MediaQueryLists with change listeners
 	rafID     int
+	svgUsing  int       // how many <use>s deep a bounding box is being worked out
 	running   *dom.Node // the <script> running (document.currentScript)
 	ran       map[*dom.Node]bool
 	linkURLs  map[*dom.Node]*linkLoad    // the sheet each stylesheet <link> last loaded
@@ -1176,9 +1177,15 @@ var jsEssence = map[string]bool{"application/ecmascript": true, "application/jav
 	"text/javascript1.1": true, "text/javascript1.2": true, "text/javascript1.3": true, "text/javascript1.4": true,
 	"text/javascript1.5": true, "text/jscript": true, "text/livescript": true, "text/x-ecmascript": true, "text/x-javascript": true}
 
+// scriptSrc is the address a <script> gives ("" none: givesSrc says
+// whether it gives one).
+func scriptSrc(n *dom.Node) string { src, _ := n.ScriptSrc(); return src }
+
+func givesSrc(n *dom.Node) bool { _, ok := n.ScriptSrc(); return ok }
+
 // scriptKind says what a <script> is to the engine.
 func scriptKind(n *dom.Node) int {
-	if !n.Is(atom.Script) {
+	if !n.IsScript() {
 		return scriptNone
 	}
 	t := n.Attr("type")
@@ -1287,7 +1294,7 @@ func (e *scriptEnv) scriptMet(n *dom.Node) {
 	if k == scriptNone || n.Started || e.z.ownScriptsOff { // (a sandbox without allow-scripts)
 		return
 	}
-	src := strings.TrimSpace(n.Attr("src"))
+	src := strings.TrimSpace(scriptSrc(n))
 	switch k {
 	case scriptImportMap:
 		e.ran[n] = true
@@ -1296,9 +1303,9 @@ func (e *scriptEnv) scriptMet(n *dom.Node) {
 		}
 		e.mods.mapMet(false)
 	case scriptModule:
-		ok, report := e.cspScript(n, e.resolveIf(n.Attr("src")), n.TextContent(), true)
+		ok, report := e.cspScript(n, e.resolveIf(scriptSrc(n)), n.TextContent(), true)
 		if !ok {
-			e.deferred = append(e.deferred, &scriptSource{n: n, later: true, refused: report, url: e.resolveIf(n.Attr("src"))})
+			e.deferred = append(e.deferred, &scriptSource{n: n, later: true, refused: report, url: e.resolveIf(scriptSrc(n))})
 			return
 		}
 		s := &scriptSource{n: n, fetchOpts: scriptOpts(n), module: true, later: true, async: n.HasAttr("async"), done: make(chan struct{}), report: report}
@@ -1310,9 +1317,9 @@ func (e *scriptEnv) scriptMet(n *dom.Node) {
 		go e.fetchModule(s)
 		e.queue1(s)
 	case scriptClassic:
-		ok, report := e.cspScript(n, e.resolveIf(n.Attr("src")), n.TextContent(), true)
+		ok, report := e.cspScript(n, e.resolveIf(scriptSrc(n)), n.TextContent(), true)
 		if !ok {
-			e.queue1(&scriptSource{n: n, later: n.HasAttr("src") && (n.HasAttr("defer") || n.HasAttr("async")), async: n.HasAttr("async"), refused: report, url: e.resolveIf(n.Attr("src"))})
+			e.queue1(&scriptSource{n: n, later: givesSrc(n) && (n.HasAttr("defer") || n.HasAttr("async")), async: n.HasAttr("async"), refused: report, url: e.resolveIf(scriptSrc(n))})
 			return
 		}
 		s := e.soonFor(n, src)
@@ -1362,7 +1369,7 @@ func (e *scriptEnv) soonFor(n *dom.Node, src string) *scriptSource {
 
 // classicSource is n, a script with a src, being fetched.
 func (e *scriptEnv) classicSource(n *dom.Node) *scriptSource {
-	s := &scriptSource{n: n, fetchOpts: scriptOpts(n), url: e.resolve(strings.TrimSpace(n.Attr("src"))), done: make(chan struct{}), async: n.HasAttr("async")}
+	s := &scriptSource{n: n, fetchOpts: scriptOpts(n), url: e.resolve(strings.TrimSpace(scriptSrc(n))), done: make(chan struct{}), async: n.HasAttr("async")}
 	s.later = n.HasAttr("defer") || s.async
 	s.blocks = !s.later && n.Parent != nil && n.Parent.Is(atom.Head)
 	s.prio = scriptPriority(s.later, e.seenImg, n.Attr("fetchpriority"))
@@ -1501,8 +1508,8 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 		}
 		e.ran[x] = true
 		x.Started = true
-		if !e.cspScriptOK(x, e.resolveIf(x.Attr("src")), x.TextContent()) {
-			if x.HasAttr("src") {
+		if !e.cspScriptOK(x, e.resolveIf(scriptSrc(x)), x.TextContent()) {
+			if givesSrc(x) {
 				e.post(func() { e.fireOn(x, "error", false) })
 			}
 			return true
@@ -1510,13 +1517,13 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 		// a script made with async set false runs in turn with the others
 		// so made (Google's module loader counts on it)
 		var turn *orderedRun
-		if !x.ForceAsync && !x.HasAttr("async") && (x.HasAttr("src") || scriptKind(x) == scriptModule) {
+		if !x.ForceAsync && !x.HasAttr("async") && (givesSrc(x) || scriptKind(x) == scriptModule) {
 			turn = &orderedRun{}
 			e.inOrder = append(e.inOrder, turn)
 		}
 		if scriptKind(x) == scriptModule {
 			s := &scriptSource{n: x, fetchOpts: scriptOpts(x), module: true, done: make(chan struct{})}
-			if src := strings.TrimSpace(x.Attr("src")); src != "" {
+			if src := strings.TrimSpace(scriptSrc(x)); src != "" {
 				s.url = e.resolve(src)
 			} else {
 				s.src, s.base = x.TextContent(), e.resolve("")
@@ -1541,7 +1548,7 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 			}()
 			return true
 		}
-		if src := strings.TrimSpace(x.Attr("src")); src != "" {
+		if src := strings.TrimSpace(scriptSrc(x)); src != "" {
 			s := &scriptSource{n: x, fetchOpts: scriptOpts(x), url: e.resolve(src), done: make(chan struct{}), prio: scriptPriority(true, false, x.Attr("fetchpriority"))}
 			e.scriptsComing++
 			go func() {

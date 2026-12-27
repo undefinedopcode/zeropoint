@@ -451,7 +451,7 @@ func (z *Zero) hitThere(x, y float32) hitHere {
 		return *h
 	}
 	h := hitHere{page: z.page, x: x, y: y}
-	z.page.Unhit = z.vtNames()
+	z.page.Unhit, z.page.HitSVG = z.vtNames(), z.hitSVG
 	var bar *layout.Bar
 	h.n, h.b, bar = z.page.At(x, y, z.scrollY)
 	if bar != nil {
@@ -475,7 +475,7 @@ func (z *Zero) keepHits(on bool) { z.hitKeeps, z.hitKept = on, nil }
 // hitAllAt is every node of the page's at (x, y) in the view, as hitAt
 // has it, topmost first.
 func (z *Zero) hitAllAt(x, y float32) []*dom.Node {
-	z.page.Unhit = z.vtNames()
+	z.page.Unhit, z.page.HitSVG = z.vtNames(), z.hitSVG
 	all := z.page.HitAll(x, y, z.scrollY)
 	if of := z.vtHit(x, y); of != nil {
 		all = append([]*dom.Node{of}, all...)

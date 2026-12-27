@@ -243,7 +243,7 @@ func (z *Zero) downloadLink(u *url.URL, name string) {
 // its value), if the link last found is to link.
 func (z *Zero) linkDownload(link string) (string, bool) {
 	n := z.linkEl
-	if n == nil || !n.HasAttr("download") || z.resolve(n.Attr("href")) != link {
+	if n == nil || !n.HasAttr("download") || z.resolve(linkHref(n)) != link {
 		return "", false
 	}
 	return n.Attr("download"), true

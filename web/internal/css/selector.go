@@ -1368,7 +1368,7 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 		}
 		return anbMatches(s.A, s.B, idx)
 	case "link", "any-link", "-webkit-any-link", "-moz-any-link":
-		return (e.Is(atom.A) || e.Is(atom.Area)) && e.HasAttr("href") && (s.Name != "link" || e.State&dom.Visited == 0)
+		return e.IsLink() && (s.Name != "link" || e.State&dom.Visited == 0)
 	case "local-link":
 		return false
 	case "visited":

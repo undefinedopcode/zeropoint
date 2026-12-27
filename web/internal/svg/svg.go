@@ -27,6 +27,7 @@ type node struct {
 	attr   map[string]string
 	kids   []*node
 	parent *node
+	idx    int    // its place among the document's elements
 	text   string // a "#text" node's (in a <text>)
 }
 
@@ -48,6 +49,7 @@ type Doc struct {
 	// room is how many pixels round the document are drawn too: top,
 	// right, bottom, left (Spilling).
 	room [4]int
+	hit  *hits // for At
 }
 
 // mostRoom is the most pixels a document spills to a side.
@@ -98,7 +100,7 @@ func Parse(src []byte) (*Doc, error) {
 	d := &Doc{ids: map[string]*node{}}
 	var stack []*node
 	var styleText strings.Builder
-	inStyle, inText := 0, 0
+	inStyle, inText, count := 0, 0, 0
 	for {
 		tok, err := dec.Token()
 		if err == io.EOF {
@@ -112,7 +114,8 @@ func Parse(src []byte) (*Doc, error) {
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
-			n := &node{name: t.Name.Local, attr: map[string]string{}}
+			n := &node{name: t.Name.Local, attr: map[string]string{}, idx: count}
+			count++
 			for _, a := range t.Attr {
 				k := a.Name.Local
 				if a.Name.Space == "xlink" || strings.HasSuffix(a.Name.Space, "xlink") {
@@ -290,6 +293,9 @@ type renderer struct {
 	// measure, if not nil, is told what would be painted, and nothing is
 	// (zdiff.go).
 	measure *measurer
+	// hits, if not nil, is told of what could be hit, and nothing's
+	// painted (zsvghit.go).
+	hits *hits
 	// ctx is the shape whose marker's being drawn: context-fill and
 	// context-stroke are its.
 	ctx *state
@@ -477,13 +483,13 @@ func (r *renderer) draw(n *node, m icon.Affine, st state) {
 	if v, ok := p["opacity"]; ok {
 		op = opacity(v)
 	}
-	if op <= 0 {
+	if op <= 0 && r.hits == nil {
 		return
 	}
 	clip := r.clipOf(p["clip-path"])
 	var mask *node
 	var filter *filterSpec
-	if n != r.self {
+	if n != r.self && r.hits == nil {
 		mask = r.refNode(p["mask"], "mask")
 		filter = r.filterOf(p["filter"])
 	}
@@ -499,7 +505,7 @@ func (r *renderer) draw(n *node, m icon.Affine, st state) {
 	}
 	// A layer: drawn in apart, then filtered, clipped, masked and made
 	// translucent as one.
-	group := op < 1 && (len(n.kids) > 0 || n.name == "use") || mask != nil || filter != nil
+	group := r.hits == nil && op < 1 && (len(n.kids) > 0 || n.name == "use") || mask != nil || filter != nil
 	target := r.c
 	from := 0
 	var region [4]float64 // a filter's, in device pixels
@@ -522,7 +528,9 @@ func (r *renderer) draw(n *node, m icon.Affine, st state) {
 		region = r.filterRegion(filter, m, bbox)
 	}
 	if clip != nil {
-		if r.measure != nil {
+		if r.hits != nil {
+			r.hits.clip(r, clip, m, st)
+		} else if r.measure != nil {
 			r.measure.push(fmt.Sprint("clip ", r.measure.nodeKey(r, clip), m, st.clipEvenOdd))
 		} else if !group {
 			r.pushClip(clip, m, st)
@@ -538,6 +546,10 @@ func (r *renderer) draw(n *node, m icon.Affine, st state) {
 	case "text":
 		r.text(n, m, st)
 	case "image":
+		if r.hits != nil {
+			r.hits.image(r, n, p, m, st)
+			break
+		}
 		r.image(p, m, st)
 	case "svg":
 		x, y := r.length(p["x"], r.vp[0]), r.length(p["y"], r.vp[1])
@@ -564,6 +576,10 @@ func (r *renderer) draw(n *node, m icon.Affine, st state) {
 			break
 		}
 		r.used[ref] = true
+		if r.hits != nil && r.hits.as == nil {
+			r.hits.as = n
+			defer func() { r.hits.as = nil }()
+		}
 		own := r.d
 		r.d = d
 		x, y := r.length(p["x"], r.vp[0]), r.length(p["y"], r.vp[1])
@@ -584,7 +600,9 @@ func (r *renderer) draw(n *node, m icon.Affine, st state) {
 		delete(r.used, ref)
 		r.d = own
 	default:
-		if segs := r.shape(n.name, p); segs != nil && st.visible {
+		if segs := r.shape(n.name, p); segs != nil && r.hits != nil {
+			r.hits.shape(r, n, segs, m, st)
+		} else if segs != nil && st.visible {
 			r.paintShape(segs, n.name, m, st)
 			if markable(n.name) {
 				r.markers(segs, m, st)
@@ -592,7 +610,9 @@ func (r *renderer) draw(n *node, m icon.Affine, st state) {
 		}
 	}
 	if clip != nil {
-		if r.measure != nil {
+		if r.hits != nil {
+			r.hits.unclip()
+		} else if r.measure != nil {
 			r.measure.pop()
 		} else if !group {
 			r.c.PopClip()
@@ -648,11 +668,22 @@ func (r *renderer) clipOf(v string) *node {
 // pushClip narrows drawing to a clipPath's shapes (in the user space of
 // the element it clips).
 func (r *renderer) pushClip(cp *node, m icon.Affine, st state) {
+	cov := r.c.Mask()
+	r.clipShapes(cp, m, st, func(segs []icon.Seg, m icon.Affine, even bool) {
+		c := r.c.Mask()
+		r.c.CoverageInto(c, segs, m, even)
+		r.c.UnionInto(cov, c)
+		r.c.Release(c)
+	})
+	r.c.PushMask(cov)
+}
+
+// clipShapes calls each with a clipPath's shapes.
+func (r *renderer) clipShapes(cp *node, m icon.Affine, st state, each func(segs []icon.Seg, m icon.Affine, even bool)) {
 	cm := m
 	if t, ok := cp.attr["transform"]; ok {
 		cm = cm.Mul(parseTransform(t))
 	}
-	cov := r.c.Mask()
 	for _, k := range cp.kids {
 		p := r.props(k)
 		if p["display"] == "none" {
@@ -675,12 +706,8 @@ func (r *renderer) pushClip(cp *node, m icon.Affine, st state) {
 		if v, ok := p["clip-rule"]; ok {
 			even = v == "evenodd"
 		}
-		c := r.c.Mask()
-		r.c.CoverageInto(c, segs, km, even)
-		r.c.UnionInto(cov, c)
-		r.c.Release(c)
+		each(segs, km, even)
 	}
-	r.c.PushMask(cov)
 }
 
 func (r *renderer) paintShape(segs []icon.Seg, name string, m icon.Affine, st state) {
