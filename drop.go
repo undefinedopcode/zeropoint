@@ -265,16 +265,27 @@ func (w *Window) webDrop(n *node, ph WebDropPhase, kind DropKinds, data string) 
 			d.Text = data
 		}
 	}
-	seq, id, own := w.dropSeq, n.el.id, n.el.dropKinds&kind != 0
+	// What the page doesn't take is the view's, or that of what it's in.
+	var own *node
+	for _, p := range w.tree.hitPath(w.dropX, w.dropY, nil) {
+		if p.takes(kind) {
+			own = p // (the innermost)
+		}
+		if p == n {
+			break
+		}
+	}
+	seq := w.dropSeq
 	c.Drop(d, func(ok bool) {
 		w.app.Post(func() {
 			switch {
 			case ph == WebDropDone:
-				if !ok && own && id != "" && len(d.Files)+len(d.Text) > 0 {
-					w.emit(Dropped{ID: id, Files: d.Files, Text: d.Text, X: x, Y: y})
+				if !ok && own != nil && own.el.id != "" && len(d.Files)+len(d.Text) > 0 {
+					w.emit(Dropped{ID: own.el.id, Files: d.Files, Text: d.Text,
+						X: x + (n.abs.X-own.abs.X)/w.scale, Y: y + (n.abs.Y-own.abs.Y)/w.scale})
 				}
 			case seq == w.dropSeq && w.dropWeb != nil:
-				w.answerDrop(ok || own)
+				w.answerDrop(ok || own != nil)
 			}
 		})
 	})

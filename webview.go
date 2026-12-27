@@ -199,8 +199,8 @@ type WebDrop struct {
 // WebDropper is a WebContent that takes what's dropped on it. answer is
 // told, from any goroutine, whether the page takes it where it is (for
 // WebDropDone, whether it took it), and may be told again as the page
-// changes its mind. What it doesn't take is the app's, if the WebView is
-// Droppable: reported as Dropped.
+// changes its mind. What it doesn't take is the app's, if the WebView (or
+// what it's in) is Droppable: reported as Dropped.
 type WebDropper interface {
 	Drop(d WebDrop, answer func(ok bool))
 }
