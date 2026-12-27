@@ -1,0 +1,12 @@
+<!doctype html><title>t</title><style>body>*{display:block;height:40px;margin:0;box-sizing:border-box;width:300px;border:0;padding:0;overflow:hidden}</style><body style="margin:0">
+<div id=s draggable=true>source</div><div id=a>accept</div><div id=b>plain</div><textarea id=t>abcdef</textarea><a id=l href="https://x.org/p?q">a link</a><img id=i src="data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==" alt="pic"><div id=c contenteditable>edit</div><div id=x>some text to select</div><div id=n draggable=true>nothing set</div><div id=p draggable=true>prevented</div>
+<script>var L=[],last;
+function d(e){var t=e.dataTransfer;return e.type+"@"+(e.target.id||e.target.nodeName)+" rel="+(e.relatedTarget?e.relatedTarget.id||e.relatedTarget.nodeName:null)+" c="+e.cancelable+" b="+e.buttons+"/"+e.button+" xy="+e.clientX+","+e.clientY+" ea="+t.effectAllowed+" de="+t.dropEffect+" types="+t.types+" files="+t.files.length+" text="+JSON.stringify(t.getData("text/plain"))+" uri="+JSON.stringify(t.getData("text/uri-list"))+" html="+t.getData("text/html").length}
+var ea="",de="";
+for(const k of ["dragstart","drag","dragenter","dragover","dragleave","drop","dragend"])document.addEventListener(k,e=>{
+ L.push(d(e)+(last===e.dataTransfer?" same":""));last=e.dataTransfer;var id=e.target.id,t=e.dataTransfer;
+ if(k=="dragstart"){if(id=="s")t.setData("text/plain","hello");if(ea)t.effectAllowed=ea;if(id=="p")e.preventDefault();}
+ if(id=="a"&&k!="dragenter"){e.preventDefault();if(de&&k!="dragleave")t.dropEffect=de}
+});
+for(const k of ["pointerdown","mousedown","pointermove","mousemove","pointerup","mouseup","click","pointercancel","selectstart","beforeinput","input","pointerout","pointerleave","mouseout","mouseleave","lostpointercapture"])document.addEventListener(k,e=>{L.push(k+"@"+(e.target.id||e.target.nodeName)+(e.buttons!==undefined&&!e.inputType?" b="+e.buttons:"")+(e.inputType?" "+e.inputType+" "+e.data+" "+(e.dataTransfer&&e.dataTransfer.types):""))},true);
+</script>

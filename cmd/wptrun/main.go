@@ -745,6 +745,7 @@ window.test_driver_internal.action_sequence = async function (actions, context) 
   for (var i = 0; i < ticks; i++) {
     for (var src of actions) {
       var a = src.actions[i];
+      if (a && a.type === "pause" && a.duration > 0) await new Promise(function (r) { setTimeout(r, a.duration); });
       if (!a || a.type === "pause") continue;
       if (src.type === "key") { await act("do=" + a.type + "&v=" + encodeURIComponent(a.value)); continue; }
       var wheel = src.type === "wheel" && a.type === "scroll";

@@ -370,11 +370,11 @@
   query("queryCommandValue", function (c, x) { return c.supported(x) ? String(c.value(x)) : ""; }, "");
 
   // -------------------------------------------- the user's own editing --
-  var userCommands = { insertFromPaste: "inserttext", insertFromDrop: "inserttext", deleteByCut: "delete", insertText: "inserttext", insertParagraph: "insertparagraph", insertLineBreak: "insertlinebreak",
+  var userCommands = { insertFromPaste: "inserttext", insertFromDrop: "inserttext", deleteByCut: "delete", deleteByDrag: "delete", insertText: "inserttext", insertParagraph: "insertparagraph", insertLineBreak: "insertlinebreak",
     deleteContentBackward: "delete", deleteContentForward: "forwarddelete", deleteWordBackward: "delete",
     deleteWordForward: "forwarddelete", formatBold: "bold", formatItalic: "italic", formatUnderline: "underline" };
   host.setEditFn(editFn);
-  function editFn(inputType, data) {
+  function editFn(inputType, data, html) {
     var h = affected();
     if (!h) return;
     var hasData = inputType === "insertText" || inputType === "insertFromPaste" || inputType === "insertFromDrop";
@@ -387,7 +387,7 @@
     // (What's put in an editor may be more than text: the event has it as
     // a DataTransfer.)
     var dt = null;
-    if (DT && inputType.startsWith("insertFrom") && !plain(h)) { dt = new DT(); dt.setData("text/plain", data); }
+    if (DT && inputType.startsWith("insertFrom") && !plain(h)) { dt = new DT(); dt.setData("text/plain", data); if (html) dt.setData("text/html", html); }
     var told = hasData && !dt ? data : null;
     if (!host.fireInput(h, "beforeinput", inputType, told, true, dt)) return;
     if (!h.isConnected || host.editingHost(h) !== h && !h.isContentEditable) return;
@@ -405,13 +405,40 @@
   // deletes what's selected and a paste inserts the text. It answers
   // [canceled, what the page put in (or null), the selection's text].
   var DT = g.DataTransfer;
-  host.setClipFn(function (kind, text, into) {
-    if (kind === "drop") { // text dropped on a field, or (into: null) at the caret
-      if (!into) editFn("insertFromDrop", text);
-      else if (host.fireInput(into, "beforeinput", "insertFromDrop", text, true)) {
+  // carried is the selected text being dragged, a live range.
+  var carried = null;
+  host.setClipFn(function (kind, text, into, html) {
+    if (kind === "dragged") { var from = range0(); carried = from && from.cloneRange(); return null; }
+    if (kind === "html") { // the selection, as HTML
+      var r = range0(), box = document.createElement("div");
+      if (r) box.append(r.cloneContents());
+      return box.innerHTML;
+    }
+    if (kind === "moved") { // it's been dropped elsewhere: it goes from here. false: dropped on itself.
+      var out = carried, to = range0();
+      carried = null;
+      if (!out || out.collapsed) return true;
+      if (into && to && inDoc(to.startContainer)) {
+        if (out.isPointInRange(to.startContainer, to.startOffset)) return false;
+        to = to.cloneRange();
+      } else to = null;
+      var ds = document.getSelection();
+      ds.setBaseAndExtent(out.startContainer, out.startOffset, out.endContainer, out.endOffset);
+      editFn("deleteByDrag", "");
+      if (to) ds.collapse(to.startContainer, to.startOffset);
+      return true;
+    }
+    if (kind === "drop") { // text dropped on a field, or (into: null) at the caret: it's selected there
+      if (!into) {
+        var at = range0(), was = at && at.cloneRange();
+        editFn("insertFromDrop", text, html);
+        var end = range0();
+        if (was && end && end.collapsed && was.comparePoint(end.startContainer, end.startOffset) >= 0)
+          document.getSelection().setBaseAndExtent(was.startContainer, was.startOffset, end.startContainer, end.startOffset);
+      } else if (host.fireInput(into, "beforeinput", "insertFromDrop", text, true)) {
         var a = into.selectionStart, b = into.selectionEnd;
         if (a === null) into.value += text; // (a number's, an e-mail address's: no selection to be had)
-        else into.setRangeText(text, a, b, "end");
+        else into.setRangeText(text, a, b, "select");
         host.fireInput(into, "input", "insertFromDrop", text, false);
       }
       return [false, null, ""];

@@ -140,7 +140,7 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 		if dom.Shapes(name) {
 			e.flowNote(n, nil)
 		}
-		if (name == "src" || name == "srcset" || name == "sizes") && n.Is(atom.Img) {
+		if (name == "src" || name == "srcset" || name == "sizes") && isImg(n) {
 			e.imgLoad(n)
 		}
 		if n.Is(atom.Img) && imgAsks(n) && (name == "crossorigin" && corsState(old, had) != corsState(n.Attr(name), n.HasAttr(name)) ||

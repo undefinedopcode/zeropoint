@@ -1,0 +1,525 @@
+== to accept
+pointermove@s b=0
+mousemove@s b=0
+pointerdown@s b=1
+mousedown@s b=1
+pointermove@s b=1
+mousemove@s b=1
+pointermove@s b=1
+mousemove@s b=1
+dragstart@s rel=null c=true b=1/0 xy=10,20 ea=uninitialized de=none types= files=0 text="" uri="" html=0
+pointercancel@s b=0
+pointerout@s b=0
+pointerleave@s b=0
+pointerleave@BODY b=0
+pointerleave@HTML b=0
+pointerleave@#document b=0
+drag@s rel=null c=true b=1/0 xy=15,20 ea=uninitialized de=none types=text/plain files=0 text="" uri="" html=0 same
+dragenter@s rel=null c=true b=1/0 xy=15,20 ea=all de=copy types=text/plain files=0 text="" uri="" html=0
+dragover@s rel=null c=true b=1/0 xy=15,20 ea=all de=copy types=text/plain files=0 text="" uri="" html=0
+drag@s rel=null c=true b=1/0 xy=30,60 ea=uninitialized de=none types=text/plain files=0 text="" uri="" html=0
+dragenter@a rel=s c=true b=1/0 xy=30,60 ea=all de=copy types=text/plain files=0 text="" uri="" html=0
+dragleave@s rel=a c=false b=1/0 xy=30,60 ea=all de=none types=text/plain files=0 text="" uri="" html=0 same
+dragover@a rel=null c=true b=1/0 xy=31,60 ea=all de=copy types=text/plain files=0 text="" uri="" html=0
+drop@a rel=null c=true b=1/0 xy=31,60 ea=uninitialized de=copy types=text/plain files=0 text="hello" uri="" html=0
+dragend@s rel=null c=false b=0/0 xy=31,60 ea=uninitialized de=copy types=text/plain files=0 text="" uri="" html=0
+mouseout@s b=0
+mouseleave@s b=0
+pointermove@a b=0
+mousemove@a b=0
+== to plain
+pointerout@a b=0
+pointerleave@a b=0
+mouseout@a b=0
+mouseleave@a b=0
+pointermove@s b=0
+mousemove@s b=0
+pointerdown@s b=1
+mousedown@s b=1
+pointermove@s b=1
+mousemove@s b=1
+pointermove@s b=1
+mousemove@s b=1
+dragstart@s rel=null c=true b=1/0 xy=10,20 ea=uninitialized de=none types= files=0 text="" uri="" html=0
+pointercancel@s b=0
+pointerout@s b=0
+pointerleave@s b=0
+pointerleave@BODY b=0
+pointerleave@HTML b=0
+pointerleave@#document b=0
+drag@s rel=null c=true b=1/0 xy=30,100 ea=uninitialized de=none types=text/plain files=0 text="" uri="" html=0 same
+dragenter@b rel=null c=true b=1/0 xy=30,100 ea=all de=copy types=text/plain files=0 text="" uri="" html=0
+dragover@b rel=null c=true b=1/0 xy=30,100 ea=all de=copy types=text/plain files=0 text="" uri="" html=0
+drag@s rel=null c=true b=1/0 xy=31,100 ea=uninitialized de=none types=text/plain files=0 text="" uri="" html=0
+dragover@b rel=null c=true b=1/0 xy=31,100 ea=all de=copy types=text/plain files=0 text="" uri="" html=0
+drag@s rel=null c=true b=0/0 xy=31,100 ea=uninitialized de=none types=text/plain files=0 text="" uri="" html=0
+dragleave@b rel=null c=false b=0/0 xy=31,100 ea=uninitialized de=none types=text/plain files=0 text="" uri="" html=0
+dragend@s rel=null c=false b=0/0 xy=31,100 ea=uninitialized de=none types=text/plain files=0 text="" uri="" html=0
+mouseout@s b=0
+mouseleave@s b=0
+pointermove@b b=0
+mousemove@b b=0
+== to accept, move
+pointerout@b b=0
+pointerleave@b b=0
+mouseout@b b=0
+mouseleave@b b=0
+pointermove@s b=0
+mousemove@s b=0
+pointerdown@s b=1
+mousedown@s b=1
+pointermove@s b=1
+mousemove@s b=1
+pointermove@s b=1
+mousemove@s b=1
+dragstart@s rel=null c=true b=1/0 xy=10,20 ea=uninitialized de=none types= files=0 text="" uri="" html=0
+pointercancel@s b=0
+pointerout@s b=0
+pointerleave@s b=0
+pointerleave@BODY b=0
+pointerleave@HTML b=0
+pointerleave@#document b=0
+drag@s rel=null c=true b=1/0 xy=15,20 ea=move de=none types=text/plain files=0 text="" uri="" html=0 same
+dragenter@s rel=null c=true b=1/0 xy=15,20 ea=move de=move types=text/plain files=0 text="" uri="" html=0
+dragover@s rel=null c=true b=1/0 xy=15,20 ea=move de=move types=text/plain files=0 text="" uri="" html=0
+drag@s rel=null c=true b=1/0 xy=30,60 ea=move de=none types=text/plain files=0 text="" uri="" html=0
+dragenter@a rel=s c=true b=1/0 xy=30,60 ea=move de=move types=text/plain files=0 text="" uri="" html=0
+dragleave@s rel=a c=false b=1/0 xy=30,60 ea=move de=none types=text/plain files=0 text="" uri="" html=0 same
+dragover@a rel=null c=true b=1/0 xy=31,60 ea=move de=move types=text/plain files=0 text="" uri="" html=0
+drop@a rel=null c=true b=1/0 xy=31,60 ea=move de=move types=text/plain files=0 text="hello" uri="" html=0
+dragend@s rel=null c=false b=0/0 xy=31,60 ea=move de=move types=text/plain files=0 text="" uri="" html=0
+mouseout@s b=0
+mouseleave@s b=0
+pointermove@a b=0
+mousemove@a b=0
+== copy only, move
+pointerout@a b=0
+pointerleave@a b=0
+mouseout@a b=0
+mouseleave@a b=0
+pointermove@s b=0
+mousemove@s b=0
+pointerdown@s b=1
+mousedown@s b=1
+pointermove@s b=1
+mousemove@s b=1
+pointermove@s b=1
+mousemove@s b=1
+dragstart@s rel=null c=true b=1/0 xy=10,20 ea=uninitialized de=none types= files=0 text="" uri="" html=0
+pointercancel@s b=0
+pointerout@s b=0
+pointerleave@s b=0
+pointerleave@BODY b=0
+pointerleave@HTML b=0
+pointerleave@#document b=0
+drag@s rel=null c=true b=1/0 xy=15,20 ea=copy de=none types=text/plain files=0 text="" uri="" html=0 same
+dragenter@s rel=null c=true b=1/0 xy=15,20 ea=copy de=copy types=text/plain files=0 text="" uri="" html=0
+dragover@s rel=null c=true b=1/0 xy=15,20 ea=copy de=copy types=text/plain files=0 text="" uri="" html=0
+drag@s rel=null c=true b=1/0 xy=30,60 ea=copy de=none types=text/plain files=0 text="" uri="" html=0
+dragenter@a rel=s c=true b=1/0 xy=30,60 ea=copy de=copy types=text/plain files=0 text="" uri="" html=0
+dragleave@s rel=a c=false b=1/0 xy=30,60 ea=copy de=none types=text/plain files=0 text="" uri="" html=0 same
+dragover@a rel=null c=true b=1/0 xy=31,60 ea=copy de=copy types=text/plain files=0 text="" uri="" html=0
+drag@s rel=null c=true b=0/0 xy=31,60 ea=copy de=none types=text/plain files=0 text="" uri="" html=0
+dragleave@a rel=null c=false b=0/0 xy=31,60 ea=copy de=none types=text/plain files=0 text="" uri="" html=0
+dragend@s rel=null c=false b=0/0 xy=31,60 ea=copy de=none types=text/plain files=0 text="" uri="" html=0
+mouseout@s b=0
+mouseleave@s b=0
+pointermove@a b=0
+mousemove@a b=0
+== copyMove
+pointerout@a b=0
+pointerleave@a b=0
+mouseout@a b=0
+mouseleave@a b=0
+pointermove@s b=0
+mousemove@s b=0
+pointerdown@s b=1
+mousedown@s b=1
+pointermove@s b=1
+mousemove@s b=1
+pointermove@s b=1
+mousemove@s b=1
+dragstart@s rel=null c=true b=1/0 xy=10,20 ea=uninitialized de=none types= files=0 text="" uri="" html=0
+pointercancel@s b=0
+pointerout@s b=0
+pointerleave@s b=0
+pointerleave@BODY b=0
+pointerleave@HTML b=0
+pointerleave@#document b=0
+drag@s rel=null c=true b=1/0 xy=15,20 ea=copyMove de=none types=text/plain files=0 text="" uri="" html=0 same
+dragenter@s rel=null c=true b=1/0 xy=15,20 ea=copyMove de=move types=text/plain files=0 text="" uri="" html=0
+dragover@s rel=null c=true b=1/0 xy=15,20 ea=copyMove de=move types=text/plain files=0 text="" uri="" html=0
+drag@s rel=null c=true b=1/0 xy=30,60 ea=copyMove de=none types=text/plain files=0 text="" uri="" html=0
+dragenter@a rel=s c=true b=1/0 xy=30,60 ea=copyMove de=move types=text/plain files=0 text="" uri="" html=0
+dragleave@s rel=a c=false b=1/0 xy=30,60 ea=copyMove de=none types=text/plain files=0 text="" uri="" html=0 same
+dragover@a rel=null c=true b=1/0 xy=31,60 ea=copyMove de=move types=text/plain files=0 text="" uri="" html=0
+drop@a rel=null c=true b=1/0 xy=31,60 ea=copyMove de=move types=text/plain files=0 text="hello" uri="" html=0
+dragend@s rel=null c=false b=0/0 xy=31,60 ea=copyMove de=move types=text/plain files=0 text="" uri="" html=0
+mouseout@s b=0
+mouseleave@s b=0
+pointermove@a b=0
+mousemove@a b=0
+== linkMove
+pointerout@a b=0
+pointerleave@a b=0
+mouseout@a b=0
+mouseleave@a b=0
+pointermove@s b=0
+mousemove@s b=0
+pointerdown@s b=1
+mousedown@s b=1
+pointermove@s b=1
+mousemove@s b=1
+pointermove@s b=1
+mousemove@s b=1
+dragstart@s rel=null c=true b=1/0 xy=10,20 ea=uninitialized de=none types= files=0 text="" uri="" html=0
+pointercancel@s b=0
+pointerout@s b=0
+pointerleave@s b=0
+pointerleave@BODY b=0
+pointerleave@HTML b=0
+pointerleave@#document b=0
+drag@s rel=null c=true b=1/0 xy=15,20 ea=linkMove de=none types=text/plain files=0 text="" uri="" html=0 same
+dragenter@s rel=null c=true b=1/0 xy=15,20 ea=linkMove de=move types=text/plain files=0 text="" uri="" html=0
+dragover@s rel=null c=true b=1/0 xy=15,20 ea=linkMove de=move types=text/plain files=0 text="" uri="" html=0
+drag@s rel=null c=true b=1/0 xy=30,60 ea=linkMove de=none types=text/plain files=0 text="" uri="" html=0
+dragenter@a rel=s c=true b=1/0 xy=30,60 ea=linkMove de=move types=text/plain files=0 text="" uri="" html=0
+dragleave@s rel=a c=false b=1/0 xy=30,60 ea=linkMove de=none types=text/plain files=0 text="" uri="" html=0 same
+dragover@a rel=null c=true b=1/0 xy=31,60 ea=linkMove de=move types=text/plain files=0 text="" uri="" html=0
+drop@a rel=null c=true b=1/0 xy=31,60 ea=linkMove de=move types=text/plain files=0 text="hello" uri="" html=0
+dragend@s rel=null c=false b=0/0 xy=31,60 ea=linkMove de=move types=text/plain files=0 text="" uri="" html=0
+mouseout@s b=0
+mouseleave@s b=0
+pointermove@a b=0
+mousemove@a b=0
+== to textarea
+pointerout@a b=0
+pointerleave@a b=0
+mouseout@a b=0
+mouseleave@a b=0
+pointermove@s b=0
+mousemove@s b=0
+pointerdown@s b=1
+mousedown@s b=1
+pointermove@s b=1
+mousemove@s b=1
+pointermove@s b=1
+mousemove@s b=1
+dragstart@s rel=null c=true b=1/0 xy=10,20 ea=uninitialized de=none types= files=0 text="" uri="" html=0
+pointercancel@s b=0
+pointerout@s b=0
+pointerleave@s b=0
+pointerleave@BODY b=0
+pointerleave@HTML b=0
+pointerleave@#document b=0
+drag@s rel=null c=true b=1/0 xy=15,20 ea=uninitialized de=none types=text/plain files=0 text="" uri="" html=0 same
+dragenter@s rel=null c=true b=1/0 xy=15,20 ea=all de=copy types=text/plain files=0 text="" uri="" html=0
+dragover@s rel=null c=true b=1/0 xy=15,20 ea=all de=copy types=text/plain files=0 text="" uri="" html=0
+drag@s rel=null c=true b=1/0 xy=30,140 ea=uninitialized de=none types=text/plain files=0 text="" uri="" html=0
+dragenter@t rel=s c=true b=1/0 xy=30,140 ea=all de=copy types=text/plain files=0 text="" uri="" html=0
+dragleave@s rel=t c=false b=1/0 xy=30,140 ea=all de=none types=text/plain files=0 text="" uri="" html=0 same
+dragover@t rel=null c=true b=1/0 xy=31,140 ea=all de=copy types=text/plain files=0 text="" uri="" html=0
+drop@t rel=null c=true b=1/0 xy=31,140 ea=uninitialized de=copy types=text/plain files=0 text="hello" uri="" html=0
+beforeinput@t insertFromDrop hello null
+input@t insertFromDrop hello null
+dragend@s rel=null c=false b=0/0 xy=31,140 ea=uninitialized de=copy types=text/plain files=0 text="" uri="" html=0
+pointerout@s b=0
+pointerleave@s b=0
+mouseout@s b=0
+mouseleave@s b=0
+pointermove@t b=0
+mousemove@t b=0
+== to editable
+pointerout@t b=0
+pointerleave@t b=0
+mouseout@t b=0
+mouseleave@t b=0
+pointermove@s b=0
+mousemove@s b=0
+pointerdown@s b=1
+mousedown@s b=1
+pointermove@s b=1
+mousemove@s b=1
+pointermove@s b=1
+mousemove@s b=1
+dragstart@s rel=null c=true b=1/0 xy=10,20 ea=uninitialized de=none types= files=0 text="" uri="" html=0
+pointercancel@s b=0
+pointerout@s b=0
+pointerleave@s b=0
+pointerleave@BODY b=0
+pointerleave@HTML b=0
+pointerleave@#document b=0
+drag@s rel=null c=true b=1/0 xy=15,20 ea=uninitialized de=none types=text/plain files=0 text="" uri="" html=0 same
+dragenter@s rel=null c=true b=1/0 xy=15,20 ea=all de=copy types=text/plain files=0 text="" uri="" html=0
+dragover@s rel=null c=true b=1/0 xy=15,20 ea=all de=copy types=text/plain files=0 text="" uri="" html=0
+drag@s rel=null c=true b=1/0 xy=30,260 ea=uninitialized de=none types=text/plain files=0 text="" uri="" html=0
+dragenter@c rel=s c=true b=1/0 xy=30,260 ea=all de=copy types=text/plain files=0 text="" uri="" html=0
+dragleave@s rel=c c=false b=1/0 xy=30,260 ea=all de=none types=text/plain files=0 text="" uri="" html=0 same
+dragover@c rel=null c=true b=1/0 xy=31,260 ea=all de=copy types=text/plain files=0 text="" uri="" html=0
+drop@c rel=null c=true b=1/0 xy=31,260 ea=uninitialized de=copy types=text/plain files=0 text="hello" uri="" html=0
+beforeinput@c insertFromDrop null text/plain
+input@c insertFromDrop null text/plain
+dragend@s rel=null c=false b=0/0 xy=31,260 ea=uninitialized de=copy types=text/plain files=0 text="" uri="" html=0
+pointerout@s b=0
+pointerleave@s b=0
+mouseout@s b=0
+mouseleave@s b=0
+pointermove@c b=0
+mousemove@c b=0
+== link
+pointerout@c b=0
+pointerleave@c b=0
+mouseout@c b=0
+mouseleave@c b=0
+pointermove@l b=0
+mousemove@l b=0
+pointerdown@l b=1
+mousedown@l b=1
+pointermove@l b=1
+mousemove@l b=1
+pointermove@l b=1
+mousemove@l b=1
+dragstart@l rel=null c=true b=1/0 xy=10,180 ea=uninitialized de=none types=text/uri-list,text/plain,text/html files=0 text="https://x.org/p?q" uri="https://x.org/p?q" html=45
+pointercancel@l b=0
+pointerout@l b=0
+pointerleave@l b=0
+pointerleave@BODY b=0
+pointerleave@HTML b=0
+pointerleave@#document b=0
+drag@l rel=null c=true b=1/0 xy=15,180 ea=uninitialized de=none types=text/uri-list,text/plain,text/html files=0 text="" uri="" html=0 same
+dragenter@l rel=null c=true b=1/0 xy=15,180 ea=all de=copy types=text/plain,text/uri-list,text/html files=0 text="" uri="" html=0
+dragover@l rel=null c=true b=1/0 xy=15,180 ea=all de=copy types=text/plain,text/uri-list,text/html files=0 text="" uri="" html=0
+drag@l rel=null c=true b=1/0 xy=30,60 ea=uninitialized de=none types=text/uri-list,text/plain,text/html files=0 text="" uri="" html=0
+dragenter@a rel=l c=true b=1/0 xy=30,60 ea=all de=copy types=text/plain,text/uri-list,text/html files=0 text="" uri="" html=0
+dragleave@l rel=a c=false b=1/0 xy=30,60 ea=all de=none types=text/plain,text/uri-list,text/html files=0 text="" uri="" html=0 same
+dragover@a rel=null c=true b=1/0 xy=31,60 ea=all de=copy types=text/plain,text/uri-list,text/html files=0 text="" uri="" html=0
+drop@a rel=null c=true b=1/0 xy=31,60 ea=uninitialized de=copy types=text/plain,text/uri-list,text/html files=0 text="https://x.org/p?q" uri="https://x.org/p?q" html=45
+dragend@l rel=null c=false b=0/0 xy=31,60 ea=uninitialized de=copy types=text/uri-list,text/plain,text/html files=0 text="" uri="" html=0
+mouseout@l b=0
+mouseleave@l b=0
+pointermove@a b=0
+mousemove@a b=0
+== image
+pointerout@a b=0
+pointerleave@a b=0
+mouseout@a b=0
+mouseleave@a b=0
+pointermove@i b=0
+mousemove@i b=0
+pointerdown@i b=1
+mousedown@i b=1
+pointermove@i b=1
+mousemove@i b=1
+pointermove@i b=1
+mousemove@i b=1
+dragstart@i rel=null c=true b=1/0 xy=10,220 ea=uninitialized de=none types=text/uri-list,text/html,Files files=1 text="" uri="data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==" html=111
+pointercancel@i b=0
+pointerout@i b=0
+pointerleave@i b=0
+pointerleave@BODY b=0
+pointerleave@HTML b=0
+pointerleave@#document b=0
+drag@i rel=null c=true b=1/0 xy=15,220 ea=uninitialized de=none types=text/uri-list,text/html,Files files=0 text="" uri="" html=0 same
+dragenter@i rel=null c=true b=1/0 xy=15,220 ea=all de=copy types=text/uri-list,text/html,Files files=0 text="" uri="" html=0
+dragover@i rel=null c=true b=1/0 xy=15,220 ea=all de=copy types=text/uri-list,text/html,Files files=0 text="" uri="" html=0
+drag@i rel=null c=true b=1/0 xy=30,60 ea=uninitialized de=none types=text/uri-list,text/html,Files files=0 text="" uri="" html=0
+dragenter@a rel=i c=true b=1/0 xy=30,60 ea=all de=copy types=text/uri-list,text/html,Files files=0 text="" uri="" html=0
+dragleave@i rel=a c=false b=1/0 xy=30,60 ea=all de=none types=text/uri-list,text/html,Files files=0 text="" uri="" html=0 same
+dragover@a rel=null c=true b=1/0 xy=31,60 ea=all de=copy types=text/uri-list,text/html,Files files=0 text="" uri="" html=0
+drop@a rel=null c=true b=1/0 xy=31,60 ea=uninitialized de=copy types=text/uri-list,text/html,Files files=1 text="" uri="data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==" html=111
+dragend@i rel=null c=false b=0/0 xy=31,60 ea=uninitialized de=copy types=text/uri-list,text/html,Files files=0 text="" uri="" html=0
+mouseout@i b=0
+mouseleave@i b=0
+pointermove@a b=0
+mousemove@a b=0
+== nothing set
+pointerout@a b=0
+pointerleave@a b=0
+mouseout@a b=0
+mouseleave@a b=0
+pointermove@n b=0
+mousemove@n b=0
+pointerdown@n b=1
+mousedown@n b=1
+pointermove@n b=1
+mousemove@n b=1
+pointermove@n b=1
+mousemove@n b=1
+dragstart@n rel=null c=true b=1/0 xy=10,340 ea=uninitialized de=none types= files=0 text="" uri="" html=0
+pointercancel@n b=0
+pointerout@n b=0
+pointerleave@n b=0
+pointerleave@BODY b=0
+pointerleave@HTML b=0
+pointerleave@#document b=0
+drag@n rel=null c=true b=1/0 xy=15,340 ea=uninitialized de=none types= files=0 text="" uri="" html=0 same
+dragenter@n rel=null c=true b=1/0 xy=15,340 ea=all de=copy types= files=0 text="" uri="" html=0
+dragover@n rel=null c=true b=1/0 xy=15,340 ea=all de=copy types= files=0 text="" uri="" html=0
+drag@n rel=null c=true b=1/0 xy=30,60 ea=uninitialized de=none types= files=0 text="" uri="" html=0
+dragenter@a rel=n c=true b=1/0 xy=30,60 ea=all de=copy types= files=0 text="" uri="" html=0
+dragleave@n rel=a c=false b=1/0 xy=30,60 ea=all de=none types= files=0 text="" uri="" html=0 same
+dragover@a rel=null c=true b=1/0 xy=31,60 ea=all de=copy types= files=0 text="" uri="" html=0
+drop@a rel=null c=true b=1/0 xy=31,60 ea=uninitialized de=copy types= files=0 text="" uri="" html=0
+dragend@n rel=null c=false b=0/0 xy=31,60 ea=uninitialized de=copy types= files=0 text="" uri="" html=0
+mouseout@n b=0
+mouseleave@n b=0
+pointermove@a b=0
+mousemove@a b=0
+== prevented
+pointerout@a b=0
+pointerleave@a b=0
+mouseout@a b=0
+mouseleave@a b=0
+pointermove@p b=0
+mousemove@p b=0
+pointerdown@p b=1
+mousedown@p b=1
+pointermove@p b=1
+mousemove@p b=1
+pointermove@p b=1
+mousemove@p b=1
+dragstart@p rel=null c=true b=1/0 xy=10,380 ea=uninitialized de=none types= files=0 text="" uri="" html=0
+pointerout@p b=1
+pointerleave@p b=1
+mouseout@p b=1
+mouseleave@p b=1
+pointermove@a b=1
+mousemove@a b=1
+pointermove@a b=1
+mousemove@a b=1
+pointerup@a b=0
+mouseup@a b=0
+click@BODY b=0
+pointermove@a b=0
+mousemove@a b=0
+== selection
+pointerout@a b=0
+pointerleave@a b=0
+mouseout@a b=0
+mouseleave@a b=0
+pointermove@x b=0
+mousemove@x b=0
+pointerdown@x b=1
+mousedown@x b=1
+pointermove@x b=1
+mousemove@x b=1
+pointermove@x b=1
+mousemove@x b=1
+dragstart@x rel=null c=true b=1/0 xy=10,300 ea=uninitialized de=none types=text/html,text/plain files=0 text="some text to select" uri="" html=538
+pointercancel@x b=0
+pointerout@x b=0
+pointerleave@x b=0
+pointerleave@BODY b=0
+pointerleave@HTML b=0
+pointerleave@#document b=0
+drag@x rel=null c=true b=1/0 xy=15,300 ea=uninitialized de=none types=text/html,text/plain files=0 text="" uri="" html=0 same
+dragenter@x rel=null c=true b=1/0 xy=15,300 ea=all de=copy types=text/plain,text/html files=0 text="" uri="" html=0
+dragover@x rel=null c=true b=1/0 xy=15,300 ea=all de=copy types=text/plain,text/html files=0 text="" uri="" html=0
+drag@x rel=null c=true b=1/0 xy=30,60 ea=uninitialized de=none types=text/html,text/plain files=0 text="" uri="" html=0
+dragenter@a rel=x c=true b=1/0 xy=30,60 ea=all de=copy types=text/plain,text/html files=0 text="" uri="" html=0
+dragleave@x rel=a c=false b=1/0 xy=30,60 ea=all de=none types=text/plain,text/html files=0 text="" uri="" html=0 same
+dragover@a rel=null c=true b=1/0 xy=31,60 ea=all de=copy types=text/plain,text/html files=0 text="" uri="" html=0
+drop@a rel=null c=true b=1/0 xy=31,60 ea=uninitialized de=copy types=text/plain,text/html files=0 text="some text to select" uri="" html=538
+dragend@x rel=null c=false b=0/0 xy=31,60 ea=uninitialized de=copy types=text/html,text/plain files=0 text="" uri="" html=0
+mouseout@x b=0
+mouseleave@x b=0
+pointermove@a b=0
+mousemove@a b=0
+== selection to editable
+pointerout@a b=0
+pointerleave@a b=0
+mouseout@a b=0
+mouseleave@a b=0
+pointermove@x b=0
+mousemove@x b=0
+pointerdown@x b=1
+mousedown@x b=1
+pointermove@x b=1
+mousemove@x b=1
+pointermove@x b=1
+mousemove@x b=1
+dragstart@x rel=null c=true b=1/0 xy=10,300 ea=uninitialized de=none types=text/html,text/plain files=0 text="some text to select" uri="" html=538
+pointercancel@x b=0
+pointerout@x b=0
+pointerleave@x b=0
+pointerleave@BODY b=0
+pointerleave@HTML b=0
+pointerleave@#document b=0
+drag@x rel=null c=true b=1/0 xy=15,300 ea=uninitialized de=none types=text/html,text/plain files=0 text="" uri="" html=0 same
+dragenter@x rel=null c=true b=1/0 xy=15,300 ea=all de=copy types=text/plain,text/html files=0 text="" uri="" html=0
+dragover@x rel=null c=true b=1/0 xy=15,300 ea=all de=copy types=text/plain,text/html files=0 text="" uri="" html=0
+drag@x rel=null c=true b=1/0 xy=30,260 ea=uninitialized de=none types=text/html,text/plain files=0 text="" uri="" html=0
+dragenter@c rel=x c=true b=1/0 xy=30,260 ea=all de=copy types=text/plain,text/html files=0 text="" uri="" html=0
+dragleave@x rel=c c=false b=1/0 xy=30,260 ea=all de=none types=text/plain,text/html files=0 text="" uri="" html=0 same
+dragover@c rel=null c=true b=1/0 xy=31,260 ea=all de=copy types=text/plain,text/html files=0 text="" uri="" html=0
+drop@c rel=null c=true b=1/0 xy=31,260 ea=uninitialized de=copy types=text/plain,text/html files=0 text="some text to select" uri="" html=538
+beforeinput@c insertFromDrop null text/plain,text/html
+input@c insertFromDrop null text/plain,text/html
+dragend@x rel=null c=false b=0/0 xy=31,260 ea=uninitialized de=copy types=text/html,text/plain files=0 text="" uri="" html=0
+pointerout@x b=0
+pointerleave@x b=0
+mouseout@x b=0
+mouseleave@x b=0
+pointermove@c b=0
+mousemove@c b=0
+== back on itself
+pointerout@c b=0
+pointerleave@c b=0
+mouseout@c b=0
+mouseleave@c b=0
+pointermove@s b=0
+mousemove@s b=0
+pointerdown@s b=1
+mousedown@s b=1
+pointermove@s b=1
+mousemove@s b=1
+pointermove@s b=1
+mousemove@s b=1
+dragstart@s rel=null c=true b=1/0 xy=10,20 ea=uninitialized de=none types= files=0 text="" uri="" html=0
+pointercancel@s b=0
+pointerout@s b=0
+pointerleave@s b=0
+pointerleave@BODY b=0
+pointerleave@HTML b=0
+pointerleave@#document b=0
+drag@s rel=null c=true b=1/0 xy=15,20 ea=uninitialized de=none types=text/plain files=0 text="" uri="" html=0 same
+dragenter@s rel=null c=true b=1/0 xy=15,20 ea=all de=copy types=text/plain files=0 text="" uri="" html=0
+dragover@s rel=null c=true b=1/0 xy=15,20 ea=all de=copy types=text/plain files=0 text="" uri="" html=0
+drag@s rel=null c=true b=1/0 xy=30,20 ea=uninitialized de=none types=text/plain files=0 text="" uri="" html=0
+dragover@s rel=null c=true b=1/0 xy=30,20 ea=all de=copy types=text/plain files=0 text="" uri="" html=0
+drag@s rel=null c=true b=1/0 xy=31,20 ea=uninitialized de=none types=text/plain files=0 text="" uri="" html=0
+dragover@s rel=null c=true b=1/0 xy=31,20 ea=all de=copy types=text/plain files=0 text="" uri="" html=0
+drag@s rel=null c=true b=0/0 xy=31,20 ea=uninitialized de=none types=text/plain files=0 text="" uri="" html=0
+dragleave@s rel=null c=false b=0/0 xy=31,20 ea=uninitialized de=none types=text/plain files=0 text="" uri="" html=0
+dragend@s rel=null c=false b=0/0 xy=31,20 ea=uninitialized de=none types=text/plain files=0 text="" uri="" html=0
+pointermove@s b=0
+mousemove@s b=0
+== escape
+pointermove@s b=0
+mousemove@s b=0
+pointerdown@s b=1
+mousedown@s b=1
+pointermove@s b=1
+mousemove@s b=1
+pointermove@s b=1
+mousemove@s b=1
+dragstart@s rel=null c=true b=1/0 xy=10,20 ea=uninitialized de=none types= files=0 text="" uri="" html=0
+pointercancel@s b=0
+pointerout@s b=0
+pointerleave@s b=0
+pointerleave@BODY b=0
+pointerleave@HTML b=0
+pointerleave@#document b=0
+drag@s rel=null c=true b=1/0 xy=15,20 ea=uninitialized de=none types=text/plain files=0 text="" uri="" html=0 same
+dragenter@s rel=null c=true b=1/0 xy=15,20 ea=all de=copy types=text/plain files=0 text="" uri="" html=0
+dragover@s rel=null c=true b=1/0 xy=15,20 ea=all de=copy types=text/plain files=0 text="" uri="" html=0
+drag@s rel=null c=true b=1/0 xy=30,60 ea=uninitialized de=none types=text/plain files=0 text="" uri="" html=0
+dragenter@a rel=s c=true b=1/0 xy=30,60 ea=all de=copy types=text/plain files=0 text="" uri="" html=0
+dragleave@s rel=a c=false b=1/0 xy=30,60 ea=all de=none types=text/plain files=0 text="" uri="" html=0 same
+dragover@a rel=null c=true b=1/0 xy=31,60 ea=all de=copy types=text/plain files=0 text="" uri="" html=0
+drop@a rel=null c=true b=1/0 xy=31,60 ea=uninitialized de=copy types=text/plain files=0 text="hello" uri="" html=0
+dragend@s rel=null c=false b=0/0 xy=31,60 ea=uninitialized de=copy types=text/plain files=0 text="" uri="" html=0
+mouseout@s b=0
+mouseleave@s b=0
+pointermove@a b=0
+mousemove@a b=0

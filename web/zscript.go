@@ -1253,7 +1253,7 @@ func (e *scriptEnv) startScripts() {
 // is looked at as such: scriptEnv's Inserted).
 func (e *scriptEnv) met(n *dom.Node, live bool) {
 	next := func(s *scriptSource) { e.scripts = append(e.scripts, s) }
-	e.seenImg = e.seenImg || n.Is(atom.Img)
+	e.seenImg = e.seenImg || isImg(n)
 	e.cspMeta(n)
 	if live {
 		e.headMet(n)
@@ -1480,7 +1480,7 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 		if x.Is(atom.Template) && x.Namespace == "" {
 			return false // (its content's inert)
 		}
-		if x.Is(atom.Img) && !x.Started && imgAsks(x) && e.docOf(x) == e.d.dom {
+		if isImg(x) && !x.Started && imgAsks(x) && e.docOf(x) == e.d.dom {
 			e.imgLoad(x)
 		}
 		if blankIframe(x) && x.Connected() {

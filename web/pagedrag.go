@@ -16,7 +16,8 @@ import (
 	"golang.org/x/net/html/atom"
 )
 
-// Drags over a page: files and text from other programs. The element
+// Drags over a page: files and text from other programs, and what's dragged
+// in the page itself (pagecarry.go). The element
 // under one hears of it (dragenter, dragover, dragleave, drop, as Chrome
 // fires them), with a DataTransfer that says what types it has till it's
 // dropped, and has it all in the drop. An element takes a drop by
@@ -25,21 +26,58 @@ import (
 
 // pageDrag is a drag over a page (each frame's page has its own).
 type pageDrag struct {
-	d    *zeroDoc
-	over *dom.Node // the element it's over; a frame's element, if it's in that
-	ok   bool      // it'd be taken there
-	new  bool      // the element's had dragenter, and no dragover yet
+	d      *zeroDoc
+	over   *dom.Node // the element it's over; a frame's element, if it's in that
+	ok     bool      // it'd be taken there, and
+	effect string    // how
+	new    bool      // the element's had dragenter, and no dragover yet
 }
 
 // dragged is what a drag carries.
 type dragged struct {
-	files   []string // local paths
-	types   []string // the files' types, as a page hears of them first
-	text    string
-	uris    string // links' (a text/uri-list)
-	isText  bool
-	allowed string // as effectAllowed
+	files   []string    // local paths
+	types   []string    // the files' types, as a page hears of them first
+	strs    [][2]string // its strings, by type
+	allowed string      // as effectAllowed
 	mods    zp.Mods
+	effect  string // dropped: how it was to be taken
+	// Files a page put in it, [type, File] each, and whose they are.
+	pageFiles js.Value
+	of        *scriptEnv
+	moves     bool // text dragged out of an editor: dropped in one, it's moved
+}
+
+// forTarget is w as what it's over sees it: the types there are for
+// everyone first, in the order Chrome has them.
+func (w *dragged) forTarget() *dragged {
+	rank := func(s [2]string) int {
+		if i := slices.Index([]string{"text/plain", "text/uri-list", "text/html"}, s[0]); i >= 0 {
+			return i
+		}
+		return 3
+	}
+	c := *w
+	c.strs = slices.Clone(w.strs)
+	slices.SortStableFunc(c.strs, func(a, b [2]string) int { return rank(a) - rank(b) })
+	return &c
+}
+
+// text is what there is of it as text.
+func (w *dragged) text() string { return w.str("text/plain") }
+
+// str is its string of type typ, or "".
+func (w *dragged) str(typ string) string {
+	for _, s := range w.strs {
+		if s[0] == typ {
+			return s[1]
+		}
+	}
+	return ""
+}
+
+// hasText says whether there's text in it (and no files), whatever it is.
+func (w *dragged) hasText() bool {
+	return len(w.types) == 0 && slices.ContainsFunc(w.strs, func(s [2]string) bool { return s[0] == "text/plain" })
 }
 
 // dragEvery is how often dragover's fired while a drag rests.
@@ -110,7 +148,10 @@ func (z *Zero) doDrop(d zp.WebDrop) bool {
 
 // carried is what d carries, for a page.
 func carried(d zp.WebDrop) dragged {
-	w := dragged{allowed: "copy", isText: d.Kind == zp.DropText, text: d.Text}
+	w := dragged{allowed: "copy"}
+	if d.Kind == zp.DropText {
+		w.strs = [][2]string{{"text/plain", d.Text}}
+	}
 	var links []string
 	for _, p := range d.Files {
 		if !filepath.IsAbs(p) {
@@ -124,9 +165,9 @@ func carried(d zp.WebDrop) dragged {
 		w.files, w.types = append(w.files, p), append(w.types, typ)
 	}
 	switch {
-	case w.isText || len(w.files) > 0:
+	case w.strs != nil || len(w.files) > 0:
 	case links != nil: // (a link dragged from another browser)
-		w.uris, w.text, w.isText = strings.Join(links, "\r\n"), strings.Join(links, "\n"), true
+		w.strs = [][2]string{{"text/plain", strings.Join(links, "\n")}, {"text/uri-list", strings.Join(links, "\r\n")}}
 	default:
 		w.types = []string{""} // files, but which isn't known yet
 	}
@@ -232,17 +273,27 @@ func (z *Zero) dragFire(n *dom.Node, typ string, related *dom.Node, x, y float32
 	takes := typ == "drop" || z.takesDrop(n, w)
 	if e == nil || e.fileHooks == nil || !e.wants(typ) {
 		z.dragDone(t)
+		if z.drag.effect = dropEffect(w.allowed); w.moves && takes {
+			z.drag.effect = "move"
+		}
 		return takes, js.Undefined
 	}
-	effect, mode := "none", 1 // (hidden: zscript_prelude.js)
+	effect, mode, allowed := "none", 1, w.allowed // (1: hidden, zscript_prelude.js)
 	switch typ {
 	case "dragenter", "dragover":
 		effect = dropEffect(w.allowed)
+		if allowed == "uninitialized" {
+			allowed = "all"
+		}
 	case "drop":
 		effect, mode = dropEffect(w.allowed), 2
+		if w.effect != "" {
+			effect = w.effect
+		}
 	}
+	z.drag.effect = effect
 	if t.Object() == nil {
-		t = e.fileHook("transfer", e.dragStore(w, typ == "drop"), js.Int(mode), js.Str(w.allowed), js.Str(effect))
+		t = e.fileHook("transfer", e.dragStore(w.forTarget(), typ == "drop"), js.Int(mode), js.Str(allowed), js.Str(effect))
 	} else {
 		e.fileHook("effect", t, js.Str(effect))
 	}
@@ -252,6 +303,9 @@ func (z *Zero) dragFire(n *dom.Node, typ string, related *dom.Node, x, y float32
 	init["dataTransfer"] = t
 	ok := e.uiEvent(n, "DragEvent", typ, true, typ != "dragleave", init)
 	if ok || typ == "drop" {
+		if w.moves && takes && typ == "dragover" {
+			z.drag.effect = "move" // (as an editor's own)
+		}
 		if typ != "dragenter" {
 			z.dragDone(t)
 			t = js.Undefined
@@ -266,6 +320,7 @@ func (z *Zero) dragFire(n *dom.Node, typ string, related *dom.Node, x, y float32
 		z.dragDone(t)
 		t = js.Undefined
 	}
+	z.drag.effect = got
 	return got != "none" && effectIn(got, w.allowed), t
 }
 
@@ -282,12 +337,10 @@ func dropEffect(allowed string) string {
 	switch allowed {
 	case "none":
 		return "none"
-	case "link", "move":
-		return allowed
-	case "linkMove":
+	case "link":
 		return "link"
-	case "uninitialized", "all":
-		return "copy"
+	case "move", "copyMove", "linkMove":
+		return "move"
 	}
 	return "copy"
 }
@@ -300,7 +353,10 @@ func effectIn(effect, allowed string) bool {
 // takesDrop says whether n takes what's dragged if the page says nothing.
 func (z *Zero) takesDrop(n *dom.Node, w *dragged) bool {
 	if isFileInput(n) {
-		return !w.isText && !n.HasAttr("disabled") && (len(w.types) == 1 || n.HasAttr("multiple") && !n.HasAttr("webkitdirectory"))
+		return len(w.files)+len(w.types) > 0 && w.of == nil && !n.HasAttr("disabled") && (len(w.types) == 1 || n.HasAttr("multiple") && !n.HasAttr("webkitdirectory"))
+	}
+	if len(w.types) == 0 && !w.hasText() {
+		return false
 	}
 	return textDropField(n) || z.scriptsOn() != nil && (editingHostOf(n) != nil || z.cur.dom.DesignMode)
 }
@@ -333,15 +389,27 @@ func (z *Zero) dropDefault(n *dom.Node, x, y float32, w *dragged) {
 		}()
 		return
 	}
-	if e == nil || !w.isText || w.text == "" {
+	text := w.text()
+	if e == nil || len(w.types) > 0 || text == "" {
 		return
 	}
+	// moved takes text dragged out of an editor from there; here: it may
+	// be the same one, the caret where it's dropped. False: it was dropped
+	// on itself.
+	moved := func(here bool) bool {
+		if s := w.of; w.moves && s != nil && !s.closed {
+			v := s.call(s.clipFn, js.Undefined, js.Str("moved"), js.Str(""), js.Bool(here && s == e))
+			return !v.IsBool() || v.Truthy()
+		}
+		return true
+	}
 	if textDropField(n) {
+		moved(false)
 		z.setFocus(n, false)
 		if f := z.fieldAt(n); f != nil {
 			z.form.focusReq = f.id
 		}
-		e.call(e.clipFn, js.Undefined, js.Str("drop"), js.Str(w.text), e.wrap(n))
+		e.call(e.clipFn, js.Undefined, js.Str("drop"), js.Str(text), e.wrap(n))
 		return
 	}
 	hover := z.hoverEl
@@ -349,7 +417,9 @@ func (z *Zero) dropDefault(n *dom.Node, x, y float32, w *dragged) {
 	z.setFocus(focusIn(n), false)
 	z.editPress(x, y)
 	z.hoverEl = hover
-	e.call(e.clipFn, js.Undefined, js.Str("drop"), js.Str(w.text), js.Null)
+	if moved(true) {
+		e.call(e.clipFn, js.Undefined, js.Str("drop"), js.Str(text), js.Null, js.Str(w.str("text/html")))
+	}
 }
 
 // --------------------------------------------------------- for scripts --
@@ -359,25 +429,27 @@ func (z *Zero) dropDefault(n *dom.Node, x, y float32, w *dragged) {
 func (e *scriptEnv) dragStore(w *dragged, whole bool) js.Value {
 	vm := e.vm
 	var out []js.Value
-	str := func(typ, s string) {
+	for _, s := range w.strs {
 		if !whole {
-			s = ""
+			s[1] = ""
 		}
-		out = append(out, vm.NewArray(js.Str("string"), js.Str(typ), vm.ToValue(s)).Value())
+		out = append(out, vm.NewArray(js.Str("string"), vm.ToValue(s[0]), vm.ToValue(s[1])).Value())
 	}
-	if w.uris != "" {
-		str("text/uri-list", w.uris)
-	}
-	if w.isText {
-		str("text/plain", w.text)
-	}
-	var entries *js.Object
-	if files := droppedFiles(w.files); whole && !w.isText {
-		entries = e.fileEntries(files).Object()
+	switch {
+	case w.of != nil:
+		if l := w.pageFiles.Object(); l != nil && w.of.vm == vm {
+			for i := range l.Len() {
+				f := l.GetIndex(i).Object()
+				out = append(out, vm.NewArray(js.Str("file"), f.GetIndex(0), f.GetIndex(1)).Value())
+			}
+		}
+	case whole && len(w.files) > 0:
+		files := droppedFiles(w.files)
+		entries := e.fileEntries(files).Object()
 		for i, f := range files {
 			out = append(out, vm.NewArray(js.Str("file"), vm.ToValue(f.ctype), entries.GetIndex(i)).Value())
 		}
-	} else if !w.isText {
+	default:
 		for _, t := range w.types {
 			out = append(out, vm.NewArray(js.Str("file"), vm.ToValue(t)).Value())
 		}

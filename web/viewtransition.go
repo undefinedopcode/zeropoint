@@ -512,6 +512,7 @@ func (z *Zero) vtHit(x, y float32) *dom.Node {
 // paintPage paints the page, or what a view transition shows of it.
 func (z *Zero) paintPage(p *zp.Painter) {
 	paint := func() { z.page.Paint(p, z.scrollY, zeroPaint{z}) }
+	z.grabCarried(p)
 	v := &z.vt
 	if !v.want && !v.held && !v.fading {
 		paint()

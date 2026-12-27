@@ -34,6 +34,7 @@ type zframe struct {
 	cursor  zp.Cursor  // the child's, while the pointer's over it
 	label   string     // for traces: the frame's URL
 	at      [2]float32 // where it was last painted in the page
+	laid    [2]float32 // and where the page's layout last had it
 	loaded  bool       // its first load event has fired
 	loadDue bool       // its document loaded; the iframe's load waits for its window's
 }
@@ -87,7 +88,11 @@ func (z *Zero) syncFrames(ts *text.System) {
 			if f.vx == 0 && f.vy == 0 {
 				f.vx, f.vy = x-z.scrollX, y-z.scrollY // until it's painted (painting knows scrolled boxes)
 				f.at = [2]float32{f.vx, y}
+			} else if f.laid != [2]float32{x, y} { // moved since: by as much, till it's painted there
+				f.vx, f.vy = f.vx+x-f.laid[0], f.vy+y-f.laid[1]
+				f.at = [2]float32{f.vx, f.at[1] + y - f.laid[1]}
 			}
+			f.laid = [2]float32{x, y}
 			// A zoomed iframe's page has its unzoomed size as its viewport,
 			// and is drawn zoomed.
 			zoom = b.Style.EffectiveZoom()

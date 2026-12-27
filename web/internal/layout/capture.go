@@ -3,6 +3,8 @@ package layout
 import (
 	"fmt"
 
+	zp "github.com/undefinedopcode/zeropoint"
+	"github.com/undefinedopcode/zeropoint/internal/canvasx"
 	"github.com/undefinedopcode/zeropoint/internal/render"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 )
@@ -56,6 +58,26 @@ func TransitionName(b *Box) string {
 	default:
 		return n
 	}
+}
+
+// Take is the picture of box b by itself, whatever kind of box it is, as
+// Paint would paint it with the page scrolled to sy; nil if there's none
+// to be had.
+func (pg *Page) Take(p *zp.Painter, sy float32, images PaintImages, b *Box) *Grabbed {
+	w, h := p.Size()
+	pg.scale = p.Scale()
+	sy = pg.ScrollDrawn(sy)
+	pt := &painter{p: p, t: canvasx.Of(p), pg: pg, sy: sy, dy: -sy, sx: pg.SX, dx: -pg.SX, vw: w, vh: h, images: images}
+	if pt.t.List == nil || b == pg.Root {
+		return nil
+	}
+	pt.canvas = pg.Canvas()
+	pt.grab, pt.xf = &Grab{Names: map[*dom.Node]string{b.Node: "it"}}, identityH
+	pt.seen = paintings.Add(1)
+	if !pt.capture(b) {
+		return nil
+	}
+	return pt.grab.Items[0]
 }
 
 // capture takes b for the capture under way, if it's named.

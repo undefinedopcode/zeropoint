@@ -1452,7 +1452,15 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 				v.String()+"') is not one of 'true', 'false', 'plaintext-only', or 'inherit'."))
 		}
 	})
-	e.acc(html, "draggable", func(n *dom.Node) any { v, _ := attrValue(n, "draggable"); return v == "true" }, func(n *dom.Node, v js.Value) {
+	e.acc(html, "draggable", func(n *dom.Node) any {
+		switch v, _ := attrValue(n, "draggable"); strings.ToLower(v) {
+		case "true":
+			return true
+		case "false":
+			return false
+		}
+		return n.Is(atom.Img) || n.Is(atom.A) && n.HasAttr("href")
+	}, func(n *dom.Node, v js.Value) {
 		n.SetAttr("draggable", strconv.FormatBool(v.Truthy()))
 	})
 

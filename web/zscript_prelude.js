@@ -5535,7 +5535,7 @@
   }
   // unlist takes items out of dt: there's nothing more to be had of them.
   function unlist(dt, items) {
-    items.forEach(function (it) { it.dt = { mode: GONE }; });
+    items.forEach(function (it) { it.dt = { mode: GONE }; dt.types = null; });
     dt.items = dt.items.filter(function (it) { return it.dt === dt; });
     syncIndices(dt.list, dt);
   }
@@ -5583,6 +5583,7 @@
     it.obj = Object.create(DataTransferItem.prototype);
     it.obj[$$slot] = it;
     dt.items.push(it);
+    dt.types = null;
     syncIndices(dt.list, dt);
   }
   var gettingURL = /^\s*url\s*$/i;
@@ -5643,7 +5644,12 @@
     if (dt.mode !== OPEN) return;
     unlist(dt, dt.items.filter(function (x) { return x.kind === "string" && (t === null || x.type === t); }));
   };
-  DataTransfer.prototype.setDragImage = function setDragImage(image, x, y) {};
+  DataTransfer.prototype.setDragImage = function setDragImage(image, x, y) {
+    if (arguments.length < 3) throw new TypeError("Failed to execute 'setDragImage' on 'DataTransfer': 3 arguments required, but only " + arguments.length + " present.");
+    if (!(image instanceof g.Element)) throw new TypeError("Failed to execute 'setDragImage' on 'DataTransfer': parameter 1 is not of type 'Element'.");
+    var dt = dtOf(this);
+    if (dt.mode === OPEN) dt.image = [image, x | 0, y | 0];
+  };
   def(g, "DataTransfer", DataTransfer);
 
   // The File and Directory Entries API: what's dropped (or put in a
@@ -5778,10 +5784,19 @@
     transfer: function (store, mode, allowed, drop) {
       var t = new DataTransfer(), dt = t[$$slot];
       store.forEach(function (s) {
-        putItem(dt, { kind: s[0], type: s[1], data: s[0] === "string" ? s[2] : s[2] ? userFile(s[2]) : null, e: s[0] === "file" ? s[2] : null });
+        putItem(dt, { kind: s[0], type: s[1], data: s[0] === "string" ? s[2] : !s[2] ? null : isBlob(s[2]) ? s[2] : userFile(s[2]), e: s[0] === "file" && !isBlob(s[2]) ? s[2] : null });
       });
       dt.mode = mode; dt.allowed = allowed; dt.drop = drop;
       return t;
+    },
+    // taken is what the page put in t, dragstart's: what it allows, the
+    // strings and the files, and the picture it's to have. It's as any
+    // drag's from then on.
+    taken: function (t) {
+      var dt = t[$$slot];
+      dt.mode = HIDDEN;
+      function of(kind) { return dt.items.filter(function (it) { return it.kind === kind; }).map(function (it) { return [it.type, it.data]; }); }
+      return [dt.allowed, of("string"), of("file"), dt.image || null];
     },
     effect: function (t, set) { var dt = t[$$slot], was = dt.drop; if (set) dt.drop = set; return was; },
     transferred: function (t) {
@@ -5836,7 +5851,8 @@
     Object.defineProperty(g.HTMLInputElement.prototype, "webkitEntries", { enumerable: true, configurable: true,
       get: function webkitEntries() { return String(this.type) === "file" && inputEntries.get(this) || noEntries; } });
     host.fileHooks({
-      transfer: dragHooks.transfer, effect: dragHooks.effect, transferred: dragHooks.transferred,
+      transfer: dragHooks.transfer, effect: dragHooks.effect, taken: dragHooks.taken, transferred: dragHooks.transferred,
+      isTransfer: function (v) { return Object.prototype.toString.call(v) === "[object DataTransfer]"; }, // (a frame's too)
       // what was dropped on el, a file input, as entries
       dropped: function (el, entries) { inputEntries.set(el, Object.freeze(entriesOf(entries.map(function (e) { return { kind: "file", e: e }; })))); },
       // the user chose files for el, or its form was reset (its list's

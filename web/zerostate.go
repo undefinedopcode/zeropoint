@@ -79,6 +79,23 @@ func element(n *dom.Node) *dom.Node {
 	return n
 }
 
+// commonElement is the nearest element both a and b are in, or nil.
+func commonElement(a, b *dom.Node) *dom.Node {
+	if a == nil || b == nil || !a.Connected() || !b.Connected() {
+		return nil
+	}
+	in := map[*dom.Node]bool{}
+	for ; a != nil; a = dom.FlatParentElement(a) {
+		in[a] = true
+	}
+	for ; b != nil; b = dom.FlatParentElement(b) {
+		if in[b] {
+			return b
+		}
+	}
+	return nil
+}
+
 // hoverAt moves :hover to what's at (x, y), and the cursor with it.
 func (z *Zero) hoverAt(x, y float32, leave bool) {
 	var n *dom.Node
@@ -99,6 +116,7 @@ func (z *Zero) hoverAt(x, y float32, leave bool) {
 		// (restyled where a :hover rule reaches, which says so)
 		z.wakeForWork()
 		z.hovered(old, n)
+		z.pointerOut = false
 	}
 	c := zp.CursorDefault
 	if n != nil && !z.barHot.on { // a scrollbar's the arrow

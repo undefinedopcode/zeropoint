@@ -221,6 +221,9 @@ type Zero struct {
 	// keyboard. host is the engine this one is a frame of, or nil.
 	drag                             pageDrag // over the page (pagedrag.go)
 	topDrag                          topDrag
+	grip, carry                      *carrying // a press that may be a drag; one under way (the top page's)
+	mousePass                        int       // which of an event's two mouse fires (0: both)
+	pointerOut                       bool      // a drag had the pointer: only the mouse is to leave what it was on
 	frames                           map[*dom.Node]*zframe
 	frameOver, frameHeld, frameFocus *zframe
 	host                             *frameHost
@@ -1490,6 +1493,7 @@ func (z *Zero) paint(p *zp.Painter) {
 	z.paintPage(p)
 	z.painting = false
 	z.paintCaret(p)
+	z.paintCarried(p)
 	z.tl.span("paint", "", pt)
 	if z.tl != nil && z.host == nil && z.cur != z.seenDoc && z.showsSomething() {
 		z.seenDoc = z.cur
@@ -1615,6 +1619,10 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 	if z.hover != "" && z.statusDodges(z.px, z.py) != z.statusDodges(e.X, e.Y) {
 		z.redraw() // the link's status moves
 	}
+	if z.host == nil && z.carry != nil {
+		z.carryPointer(e)
+		return
+	}
 	z.moveX, z.moveY = e.X-z.px, e.Y-z.py
 	z.px, z.py = e.X, e.Y
 	if e.Action == zp.WebPress || e.Action == zp.WebRelease {
@@ -1631,6 +1639,9 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 	defer z.keepHits(false)
 	if z.barPointer(e) {
 		return
+	}
+	if z.grip != nil && e.Action == zp.WebMove && e.Held && z.frameAt(e.X, e.Y) != nil && z.gripMoved(e) {
+		return // (dragged straight onto a frame)
 	}
 	if z.framePointer(e) {
 		return
@@ -1661,7 +1672,7 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 			z.mouse(z.hoverEl, "mousemove", e.X, e.Y, zp.ButtonLeft, e.Mods) // (a move's button is 0)
 			z.tellsMove = false
 		}
-		if e.Held && e.Button == zp.ButtonLeft {
+		if e.Held && e.Button == zp.ButtonLeft && !z.gripMoved(e) {
 			z.selectDrag(e.X, e.Y)
 		}
 	case zp.WebPress:
@@ -1669,15 +1680,25 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 		z.pressed = link
 		z.pickerDismiss(z.hoverHit)
 		z.setActive()
+		var on []*dom.Node
+		for n := z.hoverHit; n != nil && e.Button == zp.ButtonLeft; n = dom.FlatParentElement(n) {
+			on = append(on, n)
+		}
 		ok := z.mouse(z.hoverEl, "mousedown", e.X, e.Y, e.Button, e.Mods)
 		if e.Button == zp.ButtonRight && !z.mouse(z.hoverEl, "contextmenu", e.X, e.Y, e.Button, e.Mods) {
 			z.fsTop().menuTaken = true // (the page's own menu, or none)
+		}
+		z.grip = nil
+		if ok && e.Button == zp.ButtonLeft {
+			z.grip = z.gripAt(e.X, e.Y, on)
 		}
 		if !ok || e.Control != "" {
 			return // the page took it: no selecting or focusing (or the control does it)
 		}
 		if e.Button == zp.ButtonLeft {
-			if link == "" {
+			if z.grip != nil && z.grip.sel {
+				// (what's selected stays so, till it's let go)
+			} else if link == "" && (z.grip == nil || z.grip.n.Is(atom.Img)) {
 				z.selectPress(e.X, e.Y)
 				z.editPress(e.X, e.Y)
 			} else {
@@ -1697,6 +1718,13 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 	case zp.WebRelease:
 		z.held &^= buttonBit(e.Button)
 		z.sel.dragging = false
+		if g := z.grip; g != nil {
+			if z.grip = nil; g.sel && e.Button == zp.ButtonLeft { // a click on what's selected
+				z.selectPress(e.X, e.Y)
+				z.editPress(e.X, e.Y)
+				z.sel.dragging = false
+			}
+		}
 		pressed := z.activeEl
 		if pressed != nil {
 			z.setChain(z.activeHit, nil, dom.Active)
@@ -1738,6 +1766,16 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 		}
 		if clicked && e.Button != zp.ButtonLeft {
 			z.mouse(pressed, "auxclick", e.X, e.Y, e.Button, e.Mods)
+		}
+		if !clicked && e.Button == zp.ButtonLeft && pressed != nil {
+			// Pressed on one element and let go on another: it's a click on
+			// what they're both in.
+			if in := commonElement(pressed, z.hoverEl); in != nil {
+				if ok, _ := z.clickThen(in, func() bool { return z.mouse(in, "click", e.X, e.Y, e.Button, e.Mods) }); !ok {
+					z.pressed = ""
+					return
+				}
+			}
 		}
 		if e.Button == zp.ButtonLeft && link == "" && clicked && !done && !(isMediaEl(pressed) && z.mediaClick(pressed)) {
 			z.pageClick(pressed)
@@ -1894,7 +1932,7 @@ func (z *Zero) doKey(e zp.WebKey) bool {
 		z.afterYield(func() { z.Key(e) })
 		return true
 	}
-	if z.host == nil && (z.lockKey(e) || z.fsKey(e)) {
+	if z.host == nil && (z.carryKey(e) || z.lockKey(e) || z.fsKey(e)) {
 		return true // (Escape leaves fullscreen; it's no activation)
 	}
 	if e.Pressed {

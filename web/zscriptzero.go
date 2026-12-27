@@ -718,7 +718,7 @@ func (z *Zero) mouse(n *dom.Node, typ string, x, y float32, button zp.MouseButto
 		detail = max(z.presses.n, 1)
 	}
 	init := z.mouseInit(x, y, button, mods, detail)
-	if ptyp, ok := pointerTypes[typ]; ok {
+	if ptyp, ok := pointerTypes[typ]; ok && z.mousePass != mouseOnly && !(z.pointerOut && (typ == "mouseout" || typ == "mouseleave")) {
 		// The pointer event first; a cancelled pointerdown keeps the
 		// mouse events that follow from the page, up to the pointerup
 		// (not click).
@@ -753,6 +753,9 @@ func (z *Zero) mouse(n *dom.Node, typ string, x, y float32, button zp.MouseButto
 			return true // its mouse events are withheld; defaults go ahead
 		}
 	}
+	if z.mousePass == pointerOnly {
+		return true
+	}
 	kind := "MouseEvent"
 	switch typ {
 	case "click", "auxclick", "contextmenu":
@@ -775,41 +778,53 @@ func (z *Zero) hovered(old, n *dom.Node) {
 	if e == nil || old == n {
 		return
 	}
-	tell := func(at, related *dom.Node, typ string) {
-		z.related = related
-		z.mouse(at, typ, z.px, z.py, 0, 0)
-		z.related = nil
+	leaves := e.wantsMouse("mouseenter") || e.wantsMouse("mouseleave")
+	in, was := map[*dom.Node]bool{}, map[*dom.Node]bool{}
+	var leave, enter []*dom.Node
+	if leaves {
+		for x := n; x != nil && x.Type == dom.ElementNode; x = x.Parent {
+			in[x] = true
+		}
+		for x := old; x != nil && x.Type == dom.ElementNode; x = x.Parent {
+			if was[x] = true; !in[x] {
+				leave = append(leave, x)
+			}
+		}
+		for x := n; x != nil && x.Type == dom.ElementNode; x = x.Parent {
+			if !was[x] {
+				enter = append(enter, x)
+			}
+		}
+		slices.Reverse(enter)
 	}
-	if old != nil && old.Connected() {
-		tell(old, n, "mouseout")
-	}
-	if n != nil {
-		tell(n, old, "mouseover")
-	}
-	if !e.wantsMouse("mouseenter") && !e.wantsMouse("mouseleave") {
-		return
-	}
-	in := map[*dom.Node]bool{}
-	for x := n; x != nil && x.Type == dom.ElementNode; x = x.Parent {
-		in[x] = true
-	}
-	was := map[*dom.Node]bool{}
-	for x := old; x != nil && x.Type == dom.ElementNode; x = x.Parent {
-		was[x] = true
-		if !in[x] {
+	// The pointer's events go before the mouse's, all of them.
+	for _, only := range []int{pointerOnly, mouseOnly} {
+		tell := func(at, related *dom.Node, typ string) {
+			z.related, z.mousePass = related, only
+			z.mouse(at, typ, z.px, z.py, 0, 0)
+			z.related, z.mousePass = nil, 0
+		}
+		if old != nil && old.Connected() {
+			tell(old, n, "mouseout")
+		}
+		for _, x := range leave {
 			tell(x, n, "mouseleave")
 		}
-	}
-	var enter []*dom.Node
-	for x := n; x != nil && x.Type == dom.ElementNode; x = x.Parent {
-		if !was[x] {
-			enter = append(enter, x)
+		if n != nil {
+			tell(n, old, "mouseover")
+		}
+		for _, x := range enter {
+			tell(x, old, "mouseenter")
 		}
 	}
-	for i := len(enter) - 1; i >= 0; i-- {
-		tell(enter[i], old, "mouseenter")
-	}
 }
+
+// What mouse is to fire (z.mousePass), if not both the pointer event and
+// the mouse's.
+const (
+	pointerOnly = 1 + iota
+	mouseOnly
+)
 
 // domKey is a key as the DOM names it: key, code and the old keyCode.
 func domKey(k zp.Key, txt string) (key, code string, keyCode int) {

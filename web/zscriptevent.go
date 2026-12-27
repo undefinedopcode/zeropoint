@@ -951,6 +951,14 @@ func (e *scriptEnv) setupEvents(target *js.Object) {
 						if x.init == nil {
 							x.init = map[string]any{}
 						}
+						if k == "dataTransfer" || k == "clipboardData" {
+							if v.IsNull() {
+								continue
+							}
+							if e.fileHooks != nil && !e.fileHook("isTransfer", v).Truthy() {
+								panic(vm.TypeError("Failed to construct '" + kind + "': Failed to read the '" + k + "' property from '" + kind + "Init': Failed to convert value to 'DataTransfer'."))
+							}
+						}
 						x.init[k] = coerce(fl, v)
 					}
 				}

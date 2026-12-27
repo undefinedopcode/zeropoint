@@ -2163,6 +2163,12 @@ func (e *scriptEnv) imgLoad(n *dom.Node) {
 	start()
 }
 
+// isImg says whether n is an element that shows an image and tells of its
+// loading: an <img>, or an image button.
+func isImg(n *dom.Node) bool {
+	return n.Is(atom.Img) || n.Is(atom.Input) && strings.EqualFold(n.Attr("type"), "image")
+}
+
 // imgAsks says whether an <img> has an image to load: its own, or a
 // <picture>'s.
 func imgAsks(n *dom.Node) bool {
@@ -2184,7 +2190,7 @@ func imgAsks(n *dom.Node) bool {
 // (as it's parsed, wherever it goes).
 func (e *scriptEnv) imgStart(n *dom.Node) {
 	e.walkShadow(n, func(x *dom.Node) bool {
-		if x.Is(atom.Img) && !x.Started && imgAsks(x) {
+		if isImg(x) && !x.Started && imgAsks(x) {
 			e.imgLoad(x)
 		}
 		return !x.Is(atom.Template) || x.Namespace != ""
