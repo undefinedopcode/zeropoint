@@ -340,7 +340,9 @@ struct ImgU {
 	float2 repeat;    // repeat the source rectangle across x, y
 	// A render.Blend, and where the top left of back (a copy of what's in
 	// the target, to mix colours with) was there.
-	float blend, backX, backY, pad;
+	float blend, backX, backY;
+	float matrixOn;   // then a color matrix: its rows, and what's added
+	float4 matrix[4], matrixAdd;
 };
 
 fragment float4 image_fs(ImgV v [[stage_in]], texture2d<float> img [[texture(0)]], texture2d<float> back [[texture(1)]],
@@ -365,6 +367,11 @@ fragment float4 image_fs(ImgV v [[stage_in]], texture2d<float> img [[texture(0)]
 		float luma = dot(c.rgb, float3(0.2126, 0.7152, 0.0722));
 		c.rgb = min(mix(float3(luma), c.rgb, u.color.x) * u.color.y, float3(c.a));
 		c.rgb = max(c.rgb, float3(0.0));
+	}
+	if (u.matrixOn > 0.5) {
+		float4 n = float4(c.a > 0.0 ? c.rgb / c.a : float3(0.0), c.a);
+		n = clamp(float4(dot(u.matrix[0], n), dot(u.matrix[1], n), dot(u.matrix[2], n), dot(u.matrix[3], n)) + u.matrixAdd, 0.0, 1.0);
+		c = float4(n.rgb * n.a, n.a);
 	}
 	float2 half_ = v.rect.zw * 0.5;
 	float2 p = v.pos - v.rect.xy - half_;
@@ -391,7 +398,8 @@ vertex FullV full_vs(uint vid [[vertex_id]]) {
 
 // blur is one direction of a separable Gaussian over the used part
 // (0..max) of a texture, drawn into another of the same size.
-struct BlurU { int2 dir; int2 maxp; float sigma; };
+// mirror: past the edges it's mirrored, not the edge again.
+struct BlurU { int2 dir; int2 maxp; float sigma; float mirror; };
 
 fragment float4 blur_fs(FullV v [[stage_in]], texture2d<float> img [[texture(0)]], constant BlurU &u [[buffer(0)]]) {
 	int2 p = int2(v.position.xy);
@@ -401,7 +409,13 @@ fragment float4 blur_fs(FullV v [[stage_in]], texture2d<float> img [[texture(0)]
 	float wsum = 0.0;
 	for (int i = -n; i <= n; i++) {
 		float w = exp(float(i * i) * k);
-		sum += w * img.read(uint2(clamp(p + u.dir * i, int2(0), u.maxp)));
+		int2 q = p + u.dir * i;
+		if (u.mirror > 0.5) {
+			int2 n2 = 2 * (u.maxp + 1);
+			q = ((q % n2) + n2) % n2;
+			q = min(q, n2 - 1 - q);
+		}
+		sum += w * img.read(uint2(clamp(q, int2(0), u.maxp)));
 		wsum += w;
 	}
 	return sum / wsum;

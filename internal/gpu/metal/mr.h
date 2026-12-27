@@ -53,15 +53,16 @@ void mr_draw(mr *r, int pipe, int w, int h, float ox, float oy, long offset, int
 // mr_image draws one image instance (20 floats: rect, radii, clip,
 // params, src) from tex (tw x th), its used region from (tox, toy).
 // blend, if not 0, is how its colours mix with back's, a copy of what's
-// in the target from (bx, by).
+// in the target from (bx, by). colors, if not NULL, is a color matrix, four
+// rows of five.
 void mr_image(mr *r, int pipe, void *tex, int tw, int th, float tox, float toy, float sat, float bright, int rx, int ry,
-              const float *xf, const float *inst, int w, int h, float ox, float oy, int blend, void *back, int bx, int by);
+              const float *xf, const float *inst, int w, int h, float ox, float oy, int blend, void *back, int bx, int by, const float *colors);
 // mr_copy copies sx, sy, sw, sh of src (NULL: the window) to the top
 // left dw x dh of dst, filtered when it's scaled.
 void mr_copy(mr *r, void *src, int sx, int sy, int sw, int sh, void *dst, int dw, int dh);
 // mr_blur runs one Gaussian pass from src into dst over the top left
 // w x h, replacing what's there.
-void mr_blur(mr *r, void *src, void *dst, int w, int h, int dx, int dy, float sigma);
+void mr_blur(mr *r, void *src, void *dst, int w, int h, int dx, int dy, float sigma, int mirror);
 
 // mr_read reads x, y, w, h of the window as RGBA rows, top first (the
 // frame so far is finished first).

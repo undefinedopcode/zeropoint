@@ -3,6 +3,7 @@ package layout
 import (
 	"iter"
 	"math"
+	"slices"
 
 	"github.com/undefinedopcode/zeropoint/internal/render"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
@@ -117,27 +118,6 @@ func shift(b *Box) (dx, dy float32) {
 	return 0, 0
 }
 
-// look is what a style's opacity and filters do to what it's of.
-func look(s *style.Style) (op, sat, bright, blur float32) {
-	op, sat, bright = s.Opacity, 1, 1
-	for _, f := range s.Filters {
-		a := float32(f.Amount)
-		switch f.Name {
-		case "grayscale":
-			sat *= 1 - max(0, min(1, a))
-		case "saturate":
-			sat *= max(0, a)
-		case "brightness":
-			bright *= max(0, a)
-		case "opacity":
-			op *= max(0, min(1, a))
-		case "blur":
-			blur = max(blur, a)
-		}
-	}
-	return op, sat, bright, blur
-}
-
 // fades says whether an inline box of style s has an opacity or filters:
 // what's in it is drawn as a group.
 func fades(s *style.Style) bool { return s != nil && (s.Opacity < 1 || len(s.Filters) > 0) }
@@ -188,20 +168,11 @@ func fadeOf(f *Frag, in *Box) (out *Box) {
 // fade starts what a style's opacity and filters do to what's drawn till
 // what it returns is called.
 func (pt *painter) fade(s *style.Style) func() {
-	op, sat, bright, blur := look(s)
-	l, k := pt.t.List, pt.t.Scale
-	mark := l.Mark()
-	ly := l.BeginLayer(render.Rect{})
-	return func() {
-		rect := l.Bounds(mark)
-		if !rect.Empty() {
-			pad := float32(math.Ceil(float64(3 * blur * k)))
-			g := &l.Layers[ly]
-			g.Rect = render.Rect{X: rect.X - pad, Y: rect.Y - pad, W: rect.W + 2*pad, H: rect.H + 2*pad}
-			g.Saturation, g.Brightness, g.Blur = sat, bright, blur*k
-		}
-		l.EndLayer(ly, op)
+	ps := filterPasses(s.Filters)
+	if s.Opacity < 1 {
+		ps = append(ps, filterPass{op: s.Opacity})
 	}
+	return pt.filtered(ps)
 }
 
 // effects starts b's effects, returning what ends them.
@@ -228,11 +199,12 @@ func (pt *painter) effects(b *Box) func() {
 		}
 	}
 	s := b.Style
-	op, sat, bright, blur := look(s)
+	op, fs := s.Opacity, s.Filters
 	for up := range fadesOver(b) {
-		o, a, r, l := look(up)
-		op, sat, bright, blur = op*o, sat*a, bright*r, max(blur, l)
+		op *= up.Opacity
+		fs = append(slices.Clip(fs), up.Filters...)
 	}
+	passes := filterPasses(fs)
 	m, translate, hasXf := transformOf(b)
 	turn := hasXf && !translate && b != pt.cap // (a captured one's is its group's)
 	if s.BackfaceHidden && facesAway(b) {
@@ -255,7 +227,7 @@ func (pt *painter) effects(b *Box) func() {
 	plus := s.MixBlendMode == "plus-lighter"
 	blend := blendOf(s.MixBlendMode)
 	group := makesContext(b) && blendsIn(b)
-	if op >= 1 && sat == 1 && bright == 1 && blur == 0 && !turn && !boxed && s.ClipRect == nil && len(s.Mask) == 0 && !shape && !plus && blend == 0 && !group {
+	if op >= 1 && len(passes) == 0 && len(s.Backdrops) == 0 && !turn && !boxed && s.ClipRect == nil && len(s.Mask) == 0 && !shape && !plus && blend == 0 && !group {
 		return none
 	}
 	if op <= 0 {
@@ -294,13 +266,28 @@ func (pt *painter) effects(b *Box) func() {
 			shapeArea = im.Rect
 		}
 	}
-	needLayer := op < 1 || sat != 1 || bright != 1 || blur > 0 || turn || len(s.Mask) > 0 || shape || plus || blend != 0 || group
+	if !turn && len(masks) == 0 {
+		pt.backdrop(b, op)
+	}
+	needLayer := op < 1 || turn || len(s.Mask) > 0 || shape || plus || blend != 0 || group || len(passes) > 0 && simple(passes)
 	if !needLayer {
+		end := none
+		if len(passes) > 0 {
+			end = pt.filtered(passes)
+		}
 		return func() {
+			end()
 			for range clips {
 				l.PopClip()
 			}
 		}
+	}
+	var colors render.ColorMatrix
+	if simple(passes) { // (this layer does it)
+		if len(passes) > 0 {
+			colors, op = passes[0].colors, op*passes[0].op
+		}
+		passes = nil
 	}
 	mark := l.Mark()
 	ly := l.BeginLayer(render.Rect{})
@@ -350,7 +337,12 @@ func (pt *painter) effects(b *Box) func() {
 		l.PushClip(render.Clip{Rect: shapeArea})
 		clips++
 	}
+	end := none
+	if len(passes) > 0 {
+		end = pt.filtered(passes)
+	}
 	return func() {
+		end()
 		pt.xf = xf0
 		if culled {
 			pt.cull = oldCull
@@ -364,15 +356,12 @@ func (pt *painter) effects(b *Box) func() {
 			return
 		}
 		pad := float32(0)
-		if blur > 0 {
-			pad = float32(math.Ceil(float64(3 * blur * k)))
-		}
 		if turn {
 			pad += 2 // transparent round it, so its edges are smoothed as it turns
 		}
 		rect = render.Rect{X: rect.X - pad, Y: rect.Y - pad, W: rect.W + 2*pad, H: rect.H + 2*pad}
 		ly2 := &l.Layers[ly]
-		ly2.Rect, ly2.Saturation, ly2.Brightness, ly2.Blur = rect, sat, bright, blur*k
+		ly2.Rect, ly2.Colors = rect, colors
 		if turn {
 			ly2.Transform, ly2.Persp, ly2.Clip = dxf, dpersp, fclip
 		}

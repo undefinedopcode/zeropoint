@@ -318,6 +318,8 @@ uniform vec2 uTexSize;
 uniform vec2 uTexOrigin; // where the used region starts, in texels
 uniform float uTopDown;  // rows stored top first (uploads), not GL's bottom first (layers)
 uniform vec2 uColor;     // saturation, brightness (1, 1: as it is)
+uniform bool uMatrixOn;  // then a color matrix: its rows, and what's added
+uniform vec4 uMatrix[4], uMatrixAdd;
 uniform vec2 uRepeat;    // repeat the source rectangle across x, y
 // What's drawn over, for mixing colours with it: a copy of the target
 // whose bottom left was at uBackAt. uBlend is a render.Blend.
@@ -353,6 +355,11 @@ void main() {
 		c.rgb = min(mix(vec3(luma), c.rgb, uColor.x) * uColor.y, vec3(c.a));
 		c.rgb = max(c.rgb, vec3(0.0));
 	}
+	if (uMatrixOn) {
+		vec4 u = vec4(c.a > 0.0 ? c.rgb / c.a : vec3(0.0), c.a);
+		u = clamp(vec4(dot(uMatrix[0], u), dot(uMatrix[1], u), dot(uMatrix[2], u), dot(uMatrix[3], u)) + uMatrixAdd, 0.0, 1.0);
+		c = vec4(u.rgb * u.a, u.a);
+	}
 	vec2 half_ = vRect.zw * 0.5;
 	vec2 p = vPos - vRect.xy - half_;
 	float r = p.x < 0.0 ? (p.y < 0.0 ? vRadii.x : vRadii.w) : (p.y < 0.0 ? vRadii.y : vRadii.z);
@@ -379,6 +386,7 @@ precision highp float;
 uniform sampler2D uImage;
 uniform ivec2 uDir, uMax;
 uniform float uSigma;
+uniform bool uMirror; // past the edges it's mirrored, not the edge again
 out vec4 fragColor;
 
 void main() {
@@ -389,7 +397,13 @@ void main() {
 	float wsum = 0.0;
 	for (int i = -n; i <= n; i++) {
 		float w = exp(float(i * i) * k);
-		sum += w * texelFetch(uImage, clamp(p + uDir * i, ivec2(0), uMax), 0);
+		ivec2 q = p + uDir * i;
+		if (uMirror) {
+			ivec2 n2 = 2 * (uMax + 1);
+			q = ((q % n2) + n2) % n2;
+			q = min(q, n2 - 1 - q);
+		}
+		sum += w * texelFetch(uImage, clamp(q, ivec2(0), uMax), 0);
 		wsum += w;
 	}
 	fragColor = sum / wsum;

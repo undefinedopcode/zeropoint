@@ -298,10 +298,14 @@ func (r *Renderer) SyncAtlas(a *render.Atlas) {
 // image draws tex (tw x th), its used region from (tox, toy), with the
 // instance in r.img, by pipeline pipe (blended normally, as a mask, or
 // punching).
-func (r *Renderer) image(cur target, pipe C.int, tex unsafe.Pointer, tw, th int, tox, toy, sat, bright float32, rx, ry bool, xf *[9]float32) {
+func (r *Renderer) image(cur target, pipe C.int, tex unsafe.Pointer, tw, th int, tox, toy, sat, bright float32, rx, ry bool, colors render.ColorMatrix, xf *[9]float32) {
 	var x *C.float
 	if xf != nil {
 		x = (*C.float)(unsafe.Pointer(&xf[0]))
+	}
+	var cm *C.float
+	if colors != (render.ColorMatrix{}) {
+		cm = (*C.float)(unsafe.Pointer(&colors[0]))
 	}
 	mode, back, bx, by := C.int(0), unsafe.Pointer(nil), 0, 0
 	if b := r.over; b != nil {
@@ -309,7 +313,7 @@ func (r *Renderer) image(cur target, pipe C.int, tex unsafe.Pointer, tw, th int,
 	}
 	C.mr_image(r.r, pipe, tex, C.int(tw), C.int(th), C.float(tox), C.float(toy), C.float(sat), C.float(bright), cbool(rx), cbool(ry),
 		x, (*C.float)(unsafe.Pointer(&r.img[0])), C.int(cur.w), C.int(cur.h), C.float(cur.ox), C.float(cur.oy),
-		mode, back, C.int(bx), C.int(by))
+		mode, back, C.int(bx), C.int(by), cm)
 }
 
 // behind is a copy of what's in a target where a layer goes, from (x, y),
@@ -409,14 +413,14 @@ func (r *Renderer) drawSource(cur target, im render.Image, pipe C.int) {
 		im.Opacity, clip.Radius, sr.W, sr.H,
 		at.X, at.Y, at.W, at.H,
 	}
-	r.image(cur, pipe, tex, src.W, src.H, sr.X, sr.Y, 1, 1, tiled && im.RepeatX, tiled && im.RepeatY, nil)
+	r.image(cur, pipe, tex, src.W, src.H, sr.X, sr.Y, 1, 1, tiled && im.RepeatX, tiled && im.RepeatY, render.ColorMatrix{}, nil)
 }
 
 // drawImage draws target t, which holds the window region src (scaled
 // to used), into dst masked by radii and clip; through a color matrix
-// (saturation, brightness) and an affine transform (nil: none).
+// (saturation, brightness, then colors) and a transform (nil: none).
 func (r *Renderer) drawImage(cur target, pipe C.int, tex unsafe.Pointer, tw, th int, dst, src render.Rect, used [2]float32,
-	radii render.Radii, clip render.Clip, opacity, sat, bright float32, xf *[9]float32) {
+	radii render.Radii, clip render.Clip, opacity, sat, bright float32, colors render.ColorMatrix, xf *[9]float32) {
 	r.img = [20]float32{
 		dst.X, dst.Y, dst.W, dst.H,
 		radii[0], radii[1], radii[2], radii[3],
@@ -424,12 +428,12 @@ func (r *Renderer) drawImage(cur target, pipe C.int, tex unsafe.Pointer, tw, th 
 		opacity, clip.Radius, used[0], used[1],
 		src.X, src.Y, src.W, src.H,
 	}
-	r.image(cur, pipe, tex, tw, th, 0, 0, sat, bright, false, false, xf)
+	r.image(cur, pipe, tex, tw, th, 0, 0, sat, bright, false, false, colors, xf)
 }
 
 // blurred blurs w x h of t (scaled down by ds) into a pooled target,
 // whose used size it sets; nil if it can't.
-func (r *Renderer) blurred(src unsafe.Pointer, sx, sy, sw, sh int, sigma float32, ds int) *rtarget {
+func (r *Renderer) blurred(src unsafe.Pointer, sx, sy, sw, sh int, sigma float32, ds int, mirror bool) *rtarget {
 	dw, dh := (sw+ds-1)/ds, (sh+ds-1)/ds
 	a, c := r.get(dw, dh), r.get(dw, dh)
 	if a == nil || c == nil {
@@ -442,9 +446,10 @@ func (r *Renderer) blurred(src unsafe.Pointer, sx, sy, sw, sh int, sigma float32
 		return nil
 	}
 	C.mr_copy(r.r, src, C.int(sx), C.int(sy), C.int(sw), C.int(sh), a.tex, C.int(dw), C.int(dh))
-	s := C.float(sigma / float32(ds))
-	C.mr_blur(r.r, a.tex, c.tex, C.int(dw), C.int(dh), 1, 0, s)
-	C.mr_blur(r.r, c.tex, a.tex, C.int(dw), C.int(dh), 0, 1, s)
+	if s := C.float(sigma / float32(ds)); s > 0 {
+		C.mr_blur(r.r, a.tex, c.tex, C.int(dw), C.int(dh), 1, 0, s, cbool(mirror))
+		C.mr_blur(r.r, c.tex, a.tex, C.int(dw), C.int(dh), 0, 1, s, cbool(mirror))
+	}
 	c.busy = false
 	a.uw, a.uh = dw, dh
 	return a
@@ -462,10 +467,13 @@ func downsample(sigma float32) int {
 
 // backdrop blurs what cur holds under b and draws it back, masked.
 func (r *Renderer) backdrop(cur target, b render.Backdrop) {
-	if b.Sigma <= 0 || b.Opacity <= 0 {
+	if b.Sigma <= 0 && b.Colors == (render.ColorMatrix{}) || b.Opacity <= 0 {
 		return
 	}
 	e := float32(math.Ceil(float64(3 * b.Sigma)))
+	if b.Within {
+		e = 0
+	}
 	x0 := max(float32(math.Floor(float64(b.Rect.X-e))), cur.ox)
 	y0 := max(float32(math.Floor(float64(b.Rect.Y-e))), cur.oy)
 	x1 := min(float32(math.Ceil(float64(b.Rect.X+b.Rect.W+e))), cur.ox+float32(cur.w))
@@ -474,13 +482,13 @@ func (r *Renderer) backdrop(cur target, b render.Backdrop) {
 		return
 	}
 	region := render.Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
-	a := r.blurred(cur.tex(), int(region.X-cur.ox), int(region.Y-cur.oy), int(region.W), int(region.H), b.Sigma, downsample(b.Sigma))
+	a := r.blurred(cur.tex(), int(region.X-cur.ox), int(region.Y-cur.oy), int(region.W), int(region.H), b.Sigma, downsample(b.Sigma), b.Within)
 	if a == nil {
 		return
 	}
 	defer func() { a.busy = false }()
 	r.bind(cur, false)
-	r.drawImage(cur, C.MR_IMAGE, a.tex, a.w, a.h, b.Rect, region, [2]float32{float32(a.uw), float32(a.uh)}, b.Radii, b.Clip, b.Opacity, 1, 1, nil)
+	r.drawImage(cur, C.MR_IMAGE, a.tex, a.w, a.h, b.Rect, region, [2]float32{float32(a.uw), float32(a.uh)}, b.Radii, b.Clip, b.Opacity, 1, 1, b.Colors, nil)
 }
 
 // punch clears b's rounded rectangle in the target being drawn into and
@@ -498,7 +506,7 @@ func (r *Renderer) punch(stack []target, b render.Backdrop) {
 			break
 		}
 		r.bind(t, false)
-		r.drawImage(t, C.MR_IMAGE_PUNCH, r.white, 1, 1, b.Rect, b.Rect, [2]float32{1, 1}, b.Radii, b.Clip, 1, 1, 1, nil)
+		r.drawImage(t, C.MR_IMAGE_PUNCH, r.white, 1, 1, b.Rect, b.Rect, [2]float32{1, 1}, b.Radii, b.Clip, 1, 1, 1, render.ColorMatrix{}, nil)
 		if t.xf {
 			break
 		}
@@ -631,12 +639,20 @@ func (r *Renderer) Draw(l *render.List, w, h int) {
 			src, used := cur.rt, [2]float32{ly.Rect.W, ly.Rect.H}
 			var tmp *rtarget
 			if ly.Blur > 0 {
-				if tmp = r.blurred(cur.tex(), 0, 0, cur.w, cur.h, ly.Blur, downsample(ly.Blur)); tmp != nil {
+				if tmp = r.blurred(cur.tex(), 0, 0, cur.w, cur.h, ly.Blur, downsample(ly.Blur), false); tmp != nil {
 					src = tmp
 					used = [2]float32{float32(tmp.uw), float32(tmp.uh)}
 				}
 			}
-			r.over = r.behind(parent, &ly)
+			shadow, shadowUsed := cur.rt, used
+			if shadowed := ly.Shadow.Color.A > 0; !shadowed {
+				shadow = nil
+			} else if ly.Shadow.Sigma > 0 {
+				if tmp = r.blurred(cur.tex(), 0, 0, cur.w, cur.h, ly.Shadow.Sigma, downsample(ly.Shadow.Sigma), false); tmp != nil {
+					shadow, shadowUsed = tmp, [2]float32{float32(tmp.uw), float32(tmp.uh)}
+				}
+			}
+			over := r.behind(parent, &ly)
 			r.bind(parent, false)
 			clip, xf := render.NoClip, (*[9]float32)(nil)
 			if ly.Transform != [6]float32{} {
@@ -653,8 +669,15 @@ func (r *Renderer) Draw(l *render.List, w, h int) {
 			case ly.In:
 				pipe = C.MR_IMAGE_MASK
 			}
+			if shadow != nil {
+				at := ly.Rect
+				at.X, at.Y = at.X+ly.Shadow.X, at.Y+ly.Shadow.Y
+				r.drawImage(parent, pipe, shadow.tex, shadow.w, shadow.h, at, at, shadowUsed, render.Radii{}, clip,
+					ly.Opacity, 1, 1, ly.Shadow.Colors(), xf)
+			}
+			r.over = over
 			r.drawImage(parent, pipe, src.tex, src.w, src.h, ly.Rect, ly.Rect, used, render.Radii{}, clip,
-				ly.Opacity, ly.Saturation, ly.Brightness, xf)
+				ly.Opacity, ly.Saturation, ly.Brightness, ly.Colors, xf)
 			if r.over != nil {
 				r.over.rt.busy = false
 				r.over = nil
@@ -672,7 +695,7 @@ func (r *Renderer) Draw(l *render.List, w, h int) {
 			if k, ok := r.kept[l.Kepts[b.Start].ID]; ok && !cur.skip {
 				d := l.Kepts[b.Start]
 				r.drawImage(cur, C.MR_IMAGE, k.rt.tex, k.rt.w, k.rt.h, d.Rect, d.Rect, [2]float32{k.rect.W, k.rect.H},
-					render.Radii{}, d.Clip, d.Opacity, 1, 1, nil)
+					render.Radii{}, d.Clip, d.Opacity, 1, 1, render.ColorMatrix{}, nil)
 			}
 			continue
 		case render.KindBackdrop:

@@ -249,7 +249,7 @@ void mr_draw(mr *r, int pipe, int w, int h, float ox, float oy, long offset, int
 }
 
 void mr_image(mr *r, int pipe, void *tex, int tw, int th, float tox, float toy, float sat, float bright, int rx, int ry,
-              const float *xf, const float *inst, int w, int h, float ox, float oy, int blend, void *back, int bx, int by) {
+              const float *xf, const float *inst, int w, int h, float ox, float oy, int blend, void *back, int bx, int by, const float *colors) {
 	@autoreleasepool {
 		id<MTLRenderCommandEncoder> e = enc(r);
 		[e setRenderPipelineState:r->p[pipe]];
@@ -264,7 +264,11 @@ void mr_image(mr *r, int pipe, void *tex, int tw, int th, float tox, float toy, 
 			x[8] = xf[6], x[9] = xf[7], x[10] = xf[8];
 		}
 		[e setVertexBytes:x length:sizeof x atIndex:2];
-		float f[12] = {tw, th, tox, toy, sat, bright, rx ? 1 : 0, ry ? 1 : 0, blend, bx, by, 0};
+		float f[32] = {tw, th, tox, toy, sat, bright, rx ? 1 : 0, ry ? 1 : 0, blend, bx, by, colors ? 1 : 0};
+		for (int i = 0; colors && i < 4; i++) {
+			for (int j = 0; j < 4; j++) f[12 + i * 4 + j] = colors[i * 5 + j];
+			f[28 + i] = colors[i * 5 + 4];
+		}
 		[e setFragmentBytes:f length:sizeof f atIndex:0];
 		[e setFragmentTexture:(id<MTLTexture>)tex atIndex:0];
 		[e setFragmentTexture:(id<MTLTexture>)(blend ? back : tex) atIndex:1];
@@ -297,12 +301,12 @@ void mr_copy(mr *r, void *src, int sx, int sy, int sw, int sh, void *dst, int dw
 	}
 }
 
-void mr_blur(mr *r, void *src, void *dst, int w, int h, int dx, int dy, float sigma) {
+void mr_blur(mr *r, void *src, void *dst, int w, int h, int dx, int dy, float sigma, int mirror) {
 	@autoreleasepool {
 		struct {
 			int dir[2], max[2];
-			float sigma, pad[3];
-		} u = {{dx, dy}, {w - 1, h - 1}, sigma, {0}};
+			float sigma, mirror, pad[2];
+		} u = {{dx, dy}, {w - 1, h - 1}, sigma, mirror, {0}};
 		pass(r, MR_BLUR, (id<MTLTexture>)src, (id<MTLTexture>)dst, w, h, &u, sizeof u);
 	}
 }

@@ -208,7 +208,7 @@ func (l *layer) filter(f Filter) {
 		}
 		return
 	}
-	m, ok := colorMatrix(f)
+	m, ok := ColorMatrix(f.Name, f.Amount)
 	if !ok {
 		return
 	}
@@ -229,11 +229,10 @@ func clamp01(v float64) float64 { return math.Max(0, math.Min(1, v)) }
 
 func clampf(v float32) float32 { return max(0, min(1, v)) }
 
-// colorMatrix is a colour filter as a 3×4 matrix (Filter Effects'
+// ColorMatrix is a colour filter function as a 3×4 matrix (Filter Effects'
 // definitions).
-func colorMatrix(f Filter) ([12]float32, bool) {
-	a := f.Amount
-	switch f.Name {
+func ColorMatrix(name string, a float64) ([12]float32, bool) {
+	switch name {
 	case "brightness":
 		k := float32(math.Max(0, a))
 		return [12]float32{k, 0, 0, 0, 0, k, 0, 0, 0, 0, k, 0}, true

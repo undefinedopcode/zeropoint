@@ -173,7 +173,7 @@ static void gp_blit(GLuint src, int sx0, int sy0, int sx1, int sy1, GLuint dst, 
 // bottom left w x h, replacing what's there.
 // vao is an empty one: desktop GL's core profile draws nothing without
 // one bound.
-static void gp_blur(GLuint prog, GLuint vao, GLuint src, GLuint dst, int w, int h, int dx, int dy, float sigma) {
+static void gp_blur(GLuint prog, GLuint vao, GLuint src, GLuint dst, int w, int h, int dx, int dy, float sigma, int mirror) {
 	glBindFramebuffer(GL_FRAMEBUFFER, dst);
 	glViewport(0, 0, w, h);
 	glDisable(GL_BLEND);
@@ -184,6 +184,7 @@ static void gp_blur(GLuint prog, GLuint vao, GLuint src, GLuint dst, int w, int 
 	glUniform2i(glGetUniformLocation(prog, "uDir"), dx, dy);
 	glUniform2i(glGetUniformLocation(prog, "uMax"), w - 1, h - 1);
 	glUniform1f(glGetUniformLocation(prog, "uSigma"), sigma);
+	glUniform1i(glGetUniformLocation(prog, "uMirror"), mirror);
 	glBindVertexArray(vao);
 	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 	glEnable(GL_BLEND);
@@ -201,6 +202,7 @@ static void gp_image(GLuint prog, GLuint tex, int tw, int th, float ox, float oy
 	glUniform2f(glGetUniformLocation(prog, "uTexOrigin"), ox, oy);
 	glUniform1f(glGetUniformLocation(prog, "uTopDown"), top_down ? 1.0f : 0.0f);
 	glUniform2f(glGetUniformLocation(prog, "uColor"), sat, bright);
+	glUniform1i(glGetUniformLocation(prog, "uMatrixOn"), 0);
 	glUniform2f(glGetUniformLocation(prog, "uRepeat"), 0, 0);
 	glUniform1i(glGetUniformLocation(prog, "uBlend"), 0);
 	glUniform1i(glGetUniformLocation(prog, "uBack"), 2);
@@ -218,6 +220,19 @@ static void gp_image_blend(GLuint prog, int mode, GLuint back, int x, int y) {
 	glUniform1i(glGetUniformLocation(prog, "uBlend"), mode);
 	glUniform2i(glGetUniformLocation(prog, "uBackAt"), x, y);
 	glActiveTexture(GL_TEXTURE0);
+}
+
+// gp_image_matrix puts what the image pipeline draws through a color
+// matrix, four rows of five (after gp_image).
+static void gp_image_matrix(GLuint prog, const float *m) {
+	float rows[16], add[4];
+	for (int i = 0; i < 4; i++) {
+		for (int j = 0; j < 4; j++) rows[i * 4 + j] = m[i * 5 + j];
+		add[i] = m[i * 5 + 4];
+	}
+	glUniform1i(glGetUniformLocation(prog, "uMatrixOn"), 1);
+	glUniform4fv(glGetUniformLocation(prog, "uMatrix"), 4, rows);
+	glUniform4fv(glGetUniformLocation(prog, "uMatrixAdd"), 1, add);
 }
 
 // gp_image_repeat repeats the image pipeline's source along x, y (after
@@ -755,7 +770,7 @@ func (r *Renderer) trim() {
 // drawImage draws texture t, which holds the window region src (scaled
 // to used), into dst masked by radii and clip.
 func (r *Renderer) drawImage(cur target, t *rtarget, dst, src render.Rect, used [2]float32, radii render.Radii, clip render.Clip, opacity float32) {
-	r.drawImageColor(cur, t, dst, src, used, radii, clip, opacity, 1, 1)
+	r.drawImageXform(cur, t, dst, src, used, radii, clip, opacity, 1, 1, render.ColorMatrix{}, nil, nil)
 }
 
 func cbool(b bool) C.int {
@@ -765,15 +780,9 @@ func cbool(b bool) C.int {
 	return 0
 }
 
-// drawImageColor is drawImage through a color matrix: saturation and
-// brightness.
-func (r *Renderer) drawImageColor(cur target, t *rtarget, dst, src render.Rect, used [2]float32, radii render.Radii, clip render.Clip, opacity, sat, bright float32) {
-	r.drawImageXform(cur, t, dst, src, used, radii, clip, opacity, sat, bright, nil, nil)
-}
-
-// drawImageXform is drawImageColor mapped by an affine transform (nil:
-// none).
-func (r *Renderer) drawImageXform(cur target, t *rtarget, dst, src render.Rect, used [2]float32, radii render.Radii, clip render.Clip, opacity, sat, bright float32, xf *[9]float32, bk *behind) {
+// drawImageXform is drawImage through color matrices (saturation and
+// brightness, then colors) and mapped by a transform (nil: none).
+func (r *Renderer) drawImageXform(cur target, t *rtarget, dst, src render.Rect, used [2]float32, radii render.Radii, clip render.Clip, opacity, sat, bright float32, colors render.ColorMatrix, xf *[9]float32, bk *behind) {
 	p := &r.image
 	p.data = append(p.data[:0],
 		dst.X, dst.Y, dst.W, dst.H,
@@ -783,6 +792,9 @@ func (r *Renderer) drawImageXform(cur target, t *rtarget, dst, src render.Rect, 
 		src.X, src.Y, src.W, src.H)
 	C.gp_upload(p.vbo, unsafe.Pointer(&p.data[0]), C.int(len(p.data)*4))
 	C.gp_image(p.prog, t.tex, C.int(t.w), C.int(t.h), 0, 0, 0, C.float(sat), C.float(bright))
+	if colors != (render.ColorMatrix{}) {
+		C.gp_image_matrix(p.prog, (*C.float)(unsafe.Pointer(&colors[0])))
+	}
 	if xf != nil {
 		C.gp_image_xform(p.prog, C.float(xf[0]), C.float(xf[1]), C.float(xf[2]), C.float(xf[3]), C.float(xf[4]), C.float(xf[5]),
 			C.float(xf[6]), C.float(xf[7]), C.float(xf[8]))
@@ -822,12 +834,15 @@ func (r *Renderer) behind(cur target, ly *render.Layer) *behind {
 
 // backdrop blurs what cur holds under b and draws it back, masked.
 func (r *Renderer) backdrop(cur target, b render.Backdrop) {
-	if b.Sigma <= 0 || b.Opacity <= 0 {
+	if b.Sigma <= 0 && b.Colors == (render.ColorMatrix{}) || b.Opacity <= 0 {
 		return
 	}
 	// The region to read: the backdrop and the blur's reach around it,
 	// within the target.
 	e := float32(math.Ceil(float64(3 * b.Sigma)))
+	if b.Within {
+		e = 0
+	}
 	x0 := max(float32(math.Floor(float64(b.Rect.X-e))), cur.ox)
 	y0 := max(float32(math.Floor(float64(b.Rect.Y-e))), cur.oy)
 	x1 := min(float32(math.Ceil(float64(b.Rect.X+b.Rect.W+e))), cur.ox+float32(cur.w))
@@ -851,11 +866,16 @@ func (r *Renderer) backdrop(cur target, b render.Backdrop) {
 	sx0 := int(region.X - cur.ox)
 	sy0 := cur.h - int(region.Y-cur.oy+region.H) // GL rows count up
 	C.gp_blit(cur.fbo, C.int(sx0), C.int(sy0), C.int(sx0+int(region.W)), C.int(sy0+int(region.H)), a.fbo, C.int(dw), C.int(dh))
-	sigma := C.float(b.Sigma / ds)
-	C.gp_blur(r.blur, r.blurVAO, a.tex, c.fbo, C.int(dw), C.int(dh), 1, 0, sigma)
-	C.gp_blur(r.blur, r.blurVAO, c.tex, a.fbo, C.int(dw), C.int(dh), 0, 1, sigma)
+	sigma, mirror := C.float(b.Sigma/ds), C.int(0)
+	if b.Within {
+		mirror = 1
+	}
+	if sigma > 0 {
+		C.gp_blur(r.blur, r.blurVAO, a.tex, c.fbo, C.int(dw), C.int(dh), 1, 0, sigma, mirror)
+		C.gp_blur(r.blur, r.blurVAO, c.tex, a.fbo, C.int(dw), C.int(dh), 0, 1, sigma, mirror)
+	}
 	C.gp_bind(cur.fbo, C.int(cur.w), C.int(cur.h), 0)
-	r.drawImage(cur, a, b.Rect, region, [2]float32{float32(dw), float32(dh)}, b.Radii, b.Clip, b.Opacity)
+	r.drawImageXform(cur, a, b.Rect, region, [2]float32{float32(dw), float32(dh)}, b.Radii, b.Clip, b.Opacity, 1, 1, b.Colors, nil, nil)
 }
 
 // punch clears b's rounded rectangle in the target being drawn into and
@@ -910,8 +930,8 @@ func (r *Renderer) blurLayer(cur target, sigma float32) *rtarget {
 	}
 	C.gp_blit(cur.fbo, 0, 0, C.int(cur.w), C.int(cur.h), a.fbo, C.int(dw), C.int(dh))
 	s := C.float(sigma / float32(ds))
-	C.gp_blur(r.blur, r.blurVAO, a.tex, c.fbo, C.int(dw), C.int(dh), 1, 0, s)
-	C.gp_blur(r.blur, r.blurVAO, c.tex, a.fbo, C.int(dw), C.int(dh), 0, 1, s)
+	C.gp_blur(r.blur, r.blurVAO, a.tex, c.fbo, C.int(dw), C.int(dh), 1, 0, s, 0)
+	C.gp_blur(r.blur, r.blurVAO, c.tex, a.fbo, C.int(dw), C.int(dh), 0, 1, s, 0)
 	c.busy = false
 	a.uw, a.uh = dw, dh
 	return a
@@ -1070,6 +1090,14 @@ func (r *Renderer) Draw(l *render.List, w, h int) {
 					used = [2]float32{float32(tmp.uw), float32(tmp.uh)}
 				}
 			}
+			shadow, shadowUsed := cur.rt, used
+			if shadowed := ly.Shadow.Color.A > 0; !shadowed {
+				shadow = nil
+			} else if ly.Shadow.Sigma > 0 && !r.noBlur {
+				if tmp = r.blurLayer(cur, ly.Shadow.Sigma); tmp != nil {
+					shadow, shadowUsed = tmp, [2]float32{float32(tmp.uw), float32(tmp.uh)}
+				}
+			}
 			bk := r.behind(parent, &ly)
 			C.gp_bind(parent.fbo, C.int(parent.w), C.int(parent.h), 0)
 			clip, xf := render.NoClip, (*[9]float32)(nil)
@@ -1086,8 +1114,13 @@ func (r *Renderer) Draw(l *render.List, w, h int) {
 			case ly.In:
 				C.gp_blend_mask(1)
 			}
+			if shadow != nil {
+				at := ly.Rect
+				at.X, at.Y = at.X+ly.Shadow.X, at.Y+ly.Shadow.Y
+				r.drawImageXform(parent, shadow, at, at, shadowUsed, render.Radii{}, clip, ly.Opacity, 1, 1, ly.Shadow.Colors(), xf, nil)
+			}
 			r.drawImageXform(parent, src, ly.Rect, ly.Rect, used, render.Radii{}, clip,
-				ly.Opacity, ly.Saturation, ly.Brightness, xf, bk)
+				ly.Opacity, ly.Saturation, ly.Brightness, ly.Colors, xf, bk)
 			if bk != nil {
 				bk.rt.busy = false
 			}

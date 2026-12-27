@@ -214,6 +214,12 @@ type Layer struct {
 	// A color matrix applied as it's composited: 1 and 1 leave it be;
 	// saturation 0 is grey, brightness 0 black.
 	Saturation, Brightness float32
+	// Colors, if not zero, is a further color matrix, applied last.
+	Colors ColorMatrix
+	// Shadow, if its color isn't transparent, is drawn under the group:
+	// Rect must leave room for it as for Blur (which can't be used with
+	// it).
+	Shadow LayerShadow
 	// Keep, if not 0, keeps the layer's texture after the frame under
 	// this ID (replacing one kept before), for drawing with AddKept in
 	// later frames until it's dropped (Drop).
@@ -247,6 +253,24 @@ type Layer struct {
 	// (where they're drawn, in window pixels; the rest is left as it
 	// is) before it's composited.
 	Mask []Image
+}
+
+// ColorMatrix makes red, green, blue and alpha (not multiplied by it) of
+// four rows of what of each, and what's added; they're then kept within
+// 0 and 1. Zero is none.
+type ColorMatrix [20]float32
+
+// LayerShadow is the shape of a layer in one color, moved by (X, Y) and
+// blurred by Sigma (pixels).
+type LayerShadow struct {
+	X, Y, Sigma float32
+	Color       Color
+}
+
+// Colors makes everything the shadow's color.
+func (s *LayerShadow) Colors() ColorMatrix {
+	c := s.Color
+	return ColorMatrix{4: c.R, 9: c.G, 14: c.B, 18: c.A}
 }
 
 // Transformed is the box round the layer's Rect as its Transform puts it.
@@ -290,6 +314,12 @@ type Backdrop struct {
 	// what's behind the window shows: for glass the windowing system
 	// blurs. Sigma and Opacity are ignored.
 	Punch bool
+	// Colors, if not zero, is a color matrix what's behind goes through
+	// (Sigma may then be 0).
+	Colors ColorMatrix
+	// Within blurs only what's behind the rectangle itself, mirrored at
+	// its edges, not what's round it.
+	Within bool
 	// Material is the glass a punch is for (zeropoint.Material), for
 	// the windowing system.
 	Material uint8
@@ -498,6 +528,7 @@ func (l *List) ScaleSince(m Mark, cx, cy, k float32) {
 		ly := &l.Layers[i]
 		sr(&ly.Rect)
 		ly.Blur *= k
+		ly.Shadow.X, ly.Shadow.Y, ly.Shadow.Sigma = ly.Shadow.X*k, ly.Shadow.Y*k, ly.Shadow.Sigma*k
 		for j := range ly.Mask {
 			sr(&ly.Mask[j].Rect)
 			sr(&ly.Mask[j].Tile)
