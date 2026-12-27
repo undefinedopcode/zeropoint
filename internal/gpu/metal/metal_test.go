@@ -177,3 +177,81 @@ func TestBlend(t *testing.T) {
 		}
 	}
 }
+
+// Filters: a layer's colour matrix and its shadow (its shape, moved, and
+// soft with a Sigma), and a backdrop's colours and its Within.
+func TestFilters(t *testing.T) {
+	r, err := New()
+	if err != nil {
+		t.Skip(err)
+	}
+	r.SetSurface(newLayer())
+	swap := render.ColorMatrix{0: 0, 2: 1, 6: 1, 10: 1, 18: 1} // red for blue
+	var px []byte
+	draw := func(f func(l *render.List)) func(x, y int) []byte {
+		var l render.List
+		f(&l)
+		r.Draw(&l, 60, 60)
+		px = r.ReadPixels(0, 0, 60, 60, 60)
+		r.Present()
+		return func(x, y int) []byte { i := (y*60 + x) * 4; return px[i : i+4] }
+	}
+	check := func(what string, got []byte, want ...int) {
+		t.Helper()
+		for i, w := range want {
+			if d := int(got[i]) - w; d < -3 || d > 3 {
+				t.Errorf("%s: %v, want %v", what, got, want)
+				return
+			}
+		}
+	}
+	box := render.Rect{X: 10, Y: 10, W: 20, H: 20}
+	red := func(l *render.List, o float32) {
+		l.AddQuad(render.Quad{Rect: box, Fill: render.Color{R: 1, A: 1}, Opacity: o})
+	}
+	all := render.Rect{W: 60, H: 60}
+
+	at := draw(func(l *render.List) {
+		ly := l.BeginLayer(all)
+		red(l, 0.5) // (the matrix is of colours not multiplied by alpha)
+		l.EndLayer(ly, 1)
+		l.Layers[ly].Colors = swap
+	})
+	check("swapped", at(20, 20), 0, 0, 128, 128)
+	check("outside", at(50, 50), 0, 0, 0, 0)
+
+	at = draw(func(l *render.List) {
+		ly := l.BeginLayer(all)
+		red(l, 1)
+		l.EndLayer(ly, 1)
+		l.Layers[ly].Shadow = render.LayerShadow{X: 15, Y: 15, Color: render.Color{G: 1, A: 0.5}}
+	})
+	check("over its shadow", at(28, 28), 255, 0, 0, 255)
+	check("the shadow", at(40, 40), 0, 128, 0, 128)
+	check("beside it", at(40, 15), 0, 0, 0, 0)
+
+	at = draw(func(l *render.List) {
+		ly := l.BeginLayer(all)
+		red(l, 1)
+		l.EndLayer(ly, 1)
+		l.Layers[ly].Shadow = render.LayerShadow{X: 15, Y: 15, Sigma: 3, Color: render.Color{G: 1, A: 1}}
+	})
+	if g := at(45, 35); g[1] < 90 || g[1] > 165 {
+		t.Errorf("a soft shadow's edge: %v, want about half", g)
+	}
+
+	// Half red, half green behind; the backdrop over the green, up to its
+	// edge: Within, no red comes into it.
+	for _, within := range []bool{false, true} {
+		at = draw(func(l *render.List) {
+			l.AddQuad(render.Quad{Rect: render.Rect{W: 30, H: 60}, Fill: render.Color{R: 1, A: 1}, Opacity: 1})
+			l.AddQuad(render.Quad{Rect: render.Rect{X: 30, W: 30, H: 60}, Fill: render.Color{G: 1, A: 1}, Opacity: 1})
+			l.AddBackdrop(render.Backdrop{Rect: render.Rect{X: 30, W: 30, H: 60}, Sigma: 4, Opacity: 1, Within: within, Colors: swap})
+		})
+		check("left alone", at(10, 30), 255, 0, 0, 255)
+		if b := at(31, 30)[2]; within != (b < 6) { // (the red, swapped, is blue)
+			t.Errorf("within %v: %v at the edge", within, at(31, 30))
+		}
+		check("far from the edge", at(50, 30), 0, 255, 0, 255)
+	}
+}

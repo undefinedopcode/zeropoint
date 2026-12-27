@@ -384,10 +384,12 @@ func keptFrom(p string, dir bool, own string) bool {
 		}
 	}
 	return p == "/" || slices.ContainsFunc(kept, func(k string) bool {
-		if r, err := filepath.EvalSymlinks(k); err == nil {
-			k = r
+		// (as it's written, and where it is: macOS's /etc is a link)
+		if within(p, k) || dir && within(k, p) {
+			return true
 		}
-		return within(p, k) || dir && within(k, p)
+		r, err := filepath.EvalSymlinks(k)
+		return err == nil && (within(p, r) || dir && within(r, p))
 	})
 }
 
