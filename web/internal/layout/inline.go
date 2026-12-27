@@ -30,7 +30,9 @@ type Line struct {
 	// a <br>), not where its text wrapped.
 	Forced bool
 
-	rx, ry float32 // X and Y in the block, once it's placed
+	rx, ry float32    // X and Y in the block, once it's placed
+	notes  []rubySpot // the ruby annotations on it
+	clear  float32    // the room below it to clear floats (a <br>'s clear)
 	room   lineRoom
 }
 
@@ -165,6 +167,7 @@ const (
 	itClose
 	itBreak
 	itOOF
+	itRuby // a ruby column (pair: which), its box the annotation
 )
 
 type item struct {
@@ -195,6 +198,8 @@ type item struct {
 	// tall is where its text is in fonts whose lines are taller than its
 	// style's own font's, with line-height: normal.
 	tall []tallRun
+	// ems are the em boxes of the fonts it's in (emsOf).
+	ems  []tallRun
 	isol bool // an inline box's edge that isolates it, at level lv
 	lv   int8
 }
@@ -263,6 +268,8 @@ const (
 	uClose
 	uBreak
 	uOOF
+	uRubyOpen
+	uRubyClose
 )
 
 type unit struct {
@@ -288,6 +295,9 @@ type ifc struct {
 	// nil if it's all left to right (bidiline.go).
 	levels, base []int8
 	trims        *trims // its fullwidth marks (nil: none)
+	cols         []rubyCol
+	spread       filled // what fills its columns, or it, an annotation
+	onlySpaces   bool
 }
 
 // ifcOf collects the inline content of b (or, self, b as an inline box).
@@ -319,8 +329,12 @@ func (l *Layout) ifcOf(b *Box, self bool) *ifc {
 			openIdx := len(it.items)
 			it.items = append(it.items, item{kind: itOpen, box: c, s: c.Style, edge: e, m: l.metrics(c.Style)})
 			it.units = append(it.units, unit{kind: uOpen, it: int32(len(it.items) - 1)})
-			for _, k := range c.Children {
-				add(k)
+			if rubyBox(c) {
+				it.addRuby(c, add)
+			} else {
+				for _, k := range c.Children {
+					add(k)
+				}
 			}
 			e = 0
 			if !c.NoEnd {
@@ -477,7 +491,7 @@ func (l *Layout) shapeItem(it *ifc, in *item) {
 	s, rs := in.s, it.runes[in.from:in.to]
 	ts := l.font(s)
 	ts.Dir = it.dirOf(in)
-	in.line, in.ordered, in.tall = nil, 0, nil
+	in.line, in.ordered, in.tall, in.ems = nil, 0, nil, nil
 	str := string(rs)
 	if s.Font.Size > 0 {
 		blk := l.Text.Shape(strings.ReplaceAll(str, "\t", " "), ts)
@@ -587,7 +601,7 @@ func (it *ifc) canBreak(i int) bool {
 		return false
 	}
 	a, b := &it.items[it.ritem[i-1]], &it.items[it.ritem[i]]
-	if !a.wrap {
+	if !a.wrap || it.inCol(i) {
 		return false
 	}
 	if it.brk[i] {
@@ -611,7 +625,7 @@ func (it *ifc) canBreak(i int) bool {
 // breakPoint is where a break before rune unit u goes: before the boxes
 // that open just before it (they move to the next line with it).
 func (it *ifc) breakPoint(u int) int {
-	for u > 0 && (it.units[u-1].kind == uOpen || it.units[u-1].kind == uOOF) {
+	for u > 0 && (it.units[u-1].kind == uOpen || it.units[u-1].kind == uOOF || it.units[u-1].kind == uRubyOpen) {
 		u--
 	}
 	return u
@@ -631,9 +645,18 @@ func (it *ifc) width(u int, x float32) float32 {
 			next := float32(math.Floor(float64(x/in.tab+1e-3))+1) * in.tab
 			return next - x
 		}
+		if it.spread.after != nil {
+			return in.adv[i] + it.spread.after[int(un.r)] + it.spread.lead[int(un.r)]
+		}
 		return in.adv[i]
 	case uOpen, uClose:
 		return in.edge
+	case uRubyOpen:
+		c := &it.cols[in.pair]
+		return c.lead - c.hs
+	case uRubyClose:
+		c := &it.cols[in.pair]
+		return c.trail - c.he
 	}
 	return 0
 }
@@ -708,6 +731,7 @@ func (it *ifc) breakLine(start int, avail, indent float32, minContent bool) line
 							wbp -= it.width(k, 0)
 						}
 						off := float32(0)
+						wbp += it.hangEnd(start, bp)
 						if wbp-trail > avail+eps && trail == 0 && !minContent {
 							off = it.atEnd(start, bp)
 						}
@@ -728,7 +752,7 @@ func (it *ifc) breakLine(start int, avail, indent float32, minContent bool) line
 					w += it.atStart(int(un.r))
 				}
 				first = first && it.isHangSpace(u)
-				if (in.any && !minContent || in.anyMC && minContent) && lastOpp <= start && content &&
+				if (in.any && !minContent || in.anyMC && minContent) && !it.inCol(int(un.r)) && lastOpp <= start && content &&
 					x+w > avail+eps && !it.isHangSpace(u) {
 					end = u
 					break
@@ -743,8 +767,12 @@ func (it *ifc) breakLine(start int, avail, indent float32, minContent bool) line
 				continue
 			}
 			x += it.width(u, x)
+			if first && un.kind == uRubyOpen {
+				x += it.colAt(u).hs
+			}
 		}
 		if end < 0 {
+			x += it.hangEnd(start, n)
 			end = n
 			if x-trail > avail+eps && lastOpp > start {
 				if off := it.atEnd(start, n); trail == 0 && x-off <= avail+eps {
@@ -776,8 +804,11 @@ func (it *ifc) rangeWidth(lr lineRange, indent float32) float32 {
 			}
 		}
 		x += w
+		if first && it.units[u].kind == uRubyOpen {
+			x += it.colAt(u).hs
+		}
 	}
-	return x - trail - lr.cut
+	return x - trail - lr.cut + it.hangEnd(lr.from, lr.to)
 }
 
 // ---------------------------------------------------------- the lines --
@@ -796,7 +827,7 @@ func (l *Layout) inline(b *Box, w, ownH float32, fc *floats, cx, cy float32) flo
 	lines := l.lines(it, w, ownH, fc, cx, cy)
 	var y float32
 	for _, ln := range lines {
-		y = max(y, ln.Y+ln.H)
+		y = max(y, ln.Y+ln.H+ln.clear)
 	}
 	b.Lines = lines
 	if keep && l.Memo.Check {
@@ -805,7 +836,7 @@ func (l *Layout) inline(b *Box, w, ownH float32, fc *floats, cx, cy float32) flo
 			return h
 		}
 	}
-	if keep && l.measuring == 0 {
+	if keep && l.measuring == 0 && len(it.cols) == 0 {
 		l.keepLines(k, b, y, fc, cx, cy)
 	}
 	return y
@@ -831,6 +862,7 @@ func (l *Layout) atomics(it *ifc, w, cbH float32, minContent bool) {
 		l.atomic(b, w, cbH)
 		in.aw = b.W + b.M[1] + b.M[3]
 	}
+	l.rubies(it, w, cbH, minContent)
 }
 
 // atomic lays out an atomic inline in lines w wide.
@@ -946,22 +978,45 @@ func (l *Layout) lines(it *ifc, w, ownH float32, fc *floats, cx, cy float32) []*
 				y += max(0, ln.room.over-roomOver(root))
 			}
 		} else if last := out[len(out)-1]; last.room.under > 0 || ln.room.over > 0 {
-			y += max(0, last.room.under-ln.room.above) + max(0, ln.room.over-last.room.below)
+			y += max(0, last.room.under-last.clear-ln.room.above) + max(0, ln.room.over-last.room.below)
 		}
 		ln.X, ln.Y = left-cx, y
 		y += ln.H
+		if c := it.clears(lr); c != "" && fc != nil {
+			ln.clear = max(0, fc.clearY(c)-cy-y)
+			y += ln.clear
+		}
 		out = append(out, ln)
 		for _, i := range later {
 			floatAt(i, cy+y)
 		}
 		start = lr.to
 	}
+	if len(it.cols) > 0 {
+		l.placeLoose(it, out)
+	}
 	if len(out) > 0 {
 		if ln := out[len(out)-1]; ln.room.under > 0 {
-			ln.H += max(0, ln.room.under-root.P[2])
+			ln.H += max(0, ln.room.under-ln.clear-root.P[2])
 		}
 	}
 	return out
+}
+
+// clears is the clear of the <br> a line ends with ("": none).
+func (it *ifc) clears(lr lineRange) string {
+	if !lr.forced {
+		return ""
+	}
+	for u := lr.to - 1; u >= lr.from; u-- {
+		if un := it.units[u]; un.kind == uBreak {
+			if in := &it.items[un.it]; in.box.Kind == Break && in.s.Clear != "none" {
+				return in.s.Clear
+			}
+			break
+		}
+	}
+	return ""
 }
 
 // leadSpace says whether unit u is a collapsible space, which is dropped
@@ -995,6 +1050,9 @@ type lbox struct {
 	x0, x1   float32
 	open     bool // still open at the line's end
 	cont     bool // opened on an earlier line
+	note     bool // it's a ruby annotation, of column col: up and down are its text's reach
+	col      int
+	ems      [2]float32 // how far its text's fonts' em boxes reach
 }
 
 // buildLine makes the line box for a range of units. open are the items
@@ -1071,6 +1129,14 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 	}
 	pieces := l.lnPieces[:0]
 	x := indent
+	for i := range it.cols { // (those broken before it)
+		if c := &it.cols[i]; c.loose && c.open < lr.from && lr.from < c.close {
+			if c.lines++; c.lines < len(c.note.Lines) {
+				boxes = append(boxes, lbox{item: int(it.units[c.open].it), parent: cur, s: c.note.Style, atomic: true, note: true, col: i, frag: -1})
+				ln.notes = append(ln.notes, rubySpot{col: i, x0: x})
+			}
+		}
+	}
 	spaces := 0
 	hasContent := lr.forced
 	brk, brkX, brkBox := -1, float32(0), 0 // the forced break: its unit, where it is, what it's in
@@ -1102,6 +1168,32 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 			boxes[bi].open = false
 			if bi > 0 {
 				cur = boxes[bi].parent
+			}
+		case uRubyOpen:
+			c := &it.cols[in.pair]
+			x += c.lead - c.hs
+			if !started {
+				x += c.hs
+			}
+			if c.note.Style.Display.Kind != style.DisplayNone {
+				hasContent = true
+			}
+			boxes = append(boxes, lbox{item: int(un.it), parent: cur, s: in.s, atomic: true, note: true, col: in.pair, frag: -1})
+			pieces = append(pieces, linePiece{kind: FragAtomic, box: len(boxes) - 1, item: int(un.it), x: x - c.lead})
+			ln.notes = append(ln.notes, rubySpot{col: in.pair, x0: x - c.lead})
+		case uRubyClose:
+			c := &it.cols[in.pair]
+			x += c.trail
+			for i := range ln.notes {
+				if ln.notes[i].col == in.pair {
+					ln.notes[i].w = x - ln.notes[i].x0
+				}
+			}
+			for v := u + 1; v < lr.to; v++ {
+				if k := it.units[v].kind; k == uRune && !hung[v] || k == uRubyOpen {
+					x -= c.he
+					break
+				}
 			}
 		case uOOF:
 			pieces = append(pieces, linePiece{oof: true, item: int(un.it), x: x, before: x > 0})
@@ -1318,6 +1410,9 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 					if d := opens[in.from+g.Cluster]; d > 0 {
 						g = g.Nudge(-d)
 					}
+					if d := it.spread.lead[in.from+g.Cluster]; d > 0 {
+						g = g.Nudge(d)
+					}
 					f.Glyphs = append(f.Glyphs, g)
 				}
 				if in.rtl {
@@ -1437,7 +1532,7 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 	first := true
 	for bi := range boxes {
 		bx := &boxes[bi]
-		if bx.aligned != "" {
+		if bx.aligned != "" || bx.note {
 			continue
 		}
 		if quirks && !bx.atomic && !bx.text && !bx.edges && !(bi == 0 && onlyBreak) {
@@ -1485,12 +1580,33 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 	if first || !hasContent {
 		top, bot = 0, 0
 	}
+	for i := range pieces {
+		if p := &pieces[i]; p.kind == FragText && !p.oof {
+			in, bx := &it.items[p.item], &boxes[p.box]
+			u, d := l.emsOf(in, p.a-in.from, p.b-in.from)
+			bx.ems = [2]float32{max(u, bx.ems[0]), max(d, bx.ems[1])}
+		}
+	}
+	if len(ln.notes) > 0 {
+		l.placeNotes(it, boxes, pieces)
+	}
 	ln.Empty = !hasContent
 	baseline := -top
 	ln.H = bot - top
 	ln.Baseline = baseline
 	if hasContent {
 		ln.room = l.room(it, boxes, top, bot)
+	}
+	for i := range ln.notes {
+		for bi := range boxes {
+			if boxes[bi].note && boxes[bi].col == ln.notes[i].col {
+				ln.notes[i].y = baseline + boxes[bi].shift
+			}
+		}
+		if ln.notes[i].w == 0 { // (the column goes on)
+			ln.notes[i].w = width - ln.notes[i].x0
+		}
+		ln.notes[i].x0 += shift
 	}
 
 	// Vertical positions.
@@ -1569,7 +1685,7 @@ func anchorShift(boxes []lbox, i int) float32 {
 func subtreeExtent(boxes []lbox, i int) (top, bot float32) {
 	top, bot = boxes[i].shift+boxes[i].top, boxes[i].shift+boxes[i].bot
 	for j := i + 1; j < len(boxes); j++ {
-		if inside(boxes, j, i) {
+		if inside(boxes, j, i) && !boxes[j].note {
 			top, bot = min(top, boxes[j].shift+boxes[j].top), max(bot, boxes[j].shift+boxes[j].bot)
 		}
 	}

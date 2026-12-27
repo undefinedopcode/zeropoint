@@ -86,7 +86,7 @@ func (e *scriptEnv) clientRects(n *dom.Node) [][4]float32 {
 		return nil
 	}
 	out := [][4]float32{r}
-	if c := style.Of(n); c != nil && c.Display.Kind == style.DisplayInline {
+	if c := style.Of(n); c != nil && (c.Display.Kind == style.DisplayInline || c.Display.Kind == style.DisplayRuby) {
 		if v := e.inView(n); v != nil {
 			if rs := v.Boxes(n); len(rs) > 1 {
 				out = rs

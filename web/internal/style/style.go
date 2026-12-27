@@ -466,6 +466,7 @@ const (
 	DisplayTableColumn
 	DisplayTableCaption
 	DisplayRuby
+	DisplayRubyText // (in a ruby; elsewhere it's inline)
 )
 
 // Display is a computed display.
@@ -487,7 +488,7 @@ var displayNames = map[DisplayKind]string{
 	DisplayTable: "table", DisplayInlineTable: "inline-table", DisplayTableRowGroup: "table-row-group",
 	DisplayTableHeaderGroup: "table-header-group", DisplayTableFooterGroup: "table-footer-group",
 	DisplayTableRow: "table-row", DisplayTableCell: "table-cell", DisplayTableColumnGroup: "table-column-group",
-	DisplayTableColumn: "table-column", DisplayTableCaption: "table-caption", DisplayRuby: "ruby",
+	DisplayTableColumn: "table-column", DisplayTableCaption: "table-caption", DisplayRuby: "ruby", DisplayRubyText: "ruby-text",
 }
 
 func (d Display) String() string {
@@ -509,7 +510,7 @@ func (s *Style) Clamped() bool {
 // InlineLevel says whether the box sits in a line.
 func (d Display) InlineLevel() bool {
 	switch d.Kind {
-	case DisplayInline, DisplayInlineBlock, DisplayInlineFlex, DisplayInlineGrid, DisplayInlineTable, DisplayRuby:
+	case DisplayInline, DisplayInlineBlock, DisplayInlineFlex, DisplayInlineGrid, DisplayInlineTable, DisplayRuby, DisplayRubyText:
 		return true
 	}
 	return false
@@ -524,7 +525,7 @@ func (d Display) TableInternal() bool {
 // flex and grid items, and the root.
 func (d Display) blockify() Display {
 	switch d.Kind {
-	case DisplayInline, DisplayRuby:
+	case DisplayInline, DisplayRuby, DisplayRubyText:
 		d.Kind = DisplayBlock
 	case DisplayInlineBlock:
 		// "block flow-root", which browsers report as block: a float, an

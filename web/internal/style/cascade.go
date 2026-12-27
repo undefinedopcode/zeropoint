@@ -1327,6 +1327,9 @@ func (st *Styler) computeElement(n *dom.Node, parent *Style, parentEl *Computed)
 				s.Display = s.Display.blockify()
 			}
 		}
+		if s.Display.Kind == DisplayRubyText && (parentEl == nil || parentEl.Display.Kind != DisplayRuby) {
+			s.Display.Kind = DisplayInline
+		}
 		if !attrContent(n, s) { // (its own attribute's text)
 			st.share(n, es, parent, root, s)
 		}

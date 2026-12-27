@@ -96,6 +96,12 @@ func (l *Layout) room(it *ifc, boxes []lbox, top, bot float32) lineRoom {
 	t, b := bot, top // its content's
 	for i := range boxes {
 		bx := &boxes[i]
+		if bx.note {
+			r.over = max(r.over, top-(bx.shift-bx.up))
+			r.under = max(r.under, bx.shift+bx.down-bot)
+			t, b = min(t, bx.shift-bx.up), max(b, bx.shift+bx.down)
+			continue
+		}
 		if bx.atomic {
 			t, b = min(t, bx.shift+bx.top), max(b, bx.shift+bx.bot)
 			continue
@@ -103,8 +109,7 @@ func (l *Layout) room(it *ifc, boxes []lbox, top, bot float32) lineRoom {
 		if !bx.text {
 			continue
 		}
-		up := min(bx.m.a, upTo(bx.m.tm.EmAscent))
-		down := min(bx.m.d, upTo(bx.m.tm.EmDescent))
+		up, down := bx.ems[0], bx.ems[1]
 		if emphasized(bx.s) {
 			box := it.root
 			if bx.item >= 0 {

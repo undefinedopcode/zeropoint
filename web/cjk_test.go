@@ -49,3 +49,38 @@ v.querySelectorAll("i").forEach(e=>q(e.getBoundingClientRect()));return t.join("
 		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
 }
+
+// Ruby annotations and their bases: where Chrome 159 has each <ruby> and
+// <rt> in its block, and what follows.
+func TestRuby(t *testing.T) {
+	needsFont(t, "Noto Sans CJK JP")
+	z := scripted(t, onePage(`<!doctype html><style>body{font:24px Arial,'Noto Sans CJK JP'}.v{display:inline-block;vertical-align:top}</style><div class=v><ruby>漢字<rt>かんじ</rt></ruby></div><div class=v>x<ruby>漢<rt>ながいよ</rt></ruby>y</div><div class=v><ruby>漢<rp>(</rp><rt>かん</rt><rp>)</rp>字<rt>じ</rt></ruby></div><div class=v style="ruby-position:under"><ruby>漢字<rt>かんじ</rt></ruby></div><div class=v style="width:80px">ああ<ruby>漢字<rt>かんじ</rt></ruby>ああ</div><div class=v>one<br><ruby>漢字<rt>かんじ</rt></ruby><br>two</div><div class=v style="padding-top:20px"><ruby>漢<rt>かん</rt></ruby></div><div class=v><ruby><ruby>漢<rt>か</rt></ruby><rt>び</rt></ruby>x</div><div class=v style="width:60px"><ruby>東京都庁<rt>とうきょうとちょう</rt></ruby></div><div class=v><ruby>漢<b><rt>か</rt></b></ruby></div>`), "https://e.com/")
+	got := eval(t, z, `[...document.querySelectorAll(".v")].map(v=>{const o=v.getBoundingClientRect(),t=[Math.round(o.width)+"x"+Math.round(o.height)];
+v.querySelectorAll("ruby,rt").forEach(e=>{const r=e.getBoundingClientRect();t.push(e.localName+":"+[r.x-o.x,r.y-o.y,r.width,r.height].map(n=>Math.round(n)).join())});return t.join(" ")}).join("\n")`)
+	want := `48x42 ruby:0,13,48,27 rt:0,0,48,14
+60x42 ruby:12,13,36,27 rt:6,0,48,14
+48x42 ruby:0,13,48,27 rt:0,0,24,14 rt:24,0,24,14
+48x44 ruby:0,6,48,27 rt:0,31,48,14
+80x108 ruby:0,44,48,27 rt:0,31,48,14
+48x97 ruby:0,40,48,27 rt:0,27,48,14
+24x55 ruby:0,26,24,27 rt:0,13,24,14
+36x55 ruby:0,26,24,27 ruby:0,26,24,27 rt:0,13,24,14 rt:0,0,24,14
+60x80 ruby:0,13,48,65 rt:0,0,60,52
+48x35 ruby:0,6,48,27 rt:24,6,24,27`
+	if got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+	if got := eval(t, z, `getComputedStyle(document.querySelector("rt")).display+" "+getComputedStyle(document.querySelector("b rt")).display`); got != "ruby-text inline" {
+		t.Errorf("display: %s", got)
+	}
+}
+
+// A line after a <br clear> goes below the floats beside it, and what holds
+// it is as tall, as Chrome 159 has them.
+func TestBreakClears(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><style>body{margin:0;font:20px/20px sans-serif}div{width:200px}.f{float:left;width:50px;height:60px}.r{float:right;height:90px}</style><div class=v>a<div class=f></div><br clear=all><b>b</b></div><div class=v><div class=f></div><div class="f r"></div>a<br clear=LEFT><b>b</b><br clear=right></div><div class=f></div><div class=v>a<br style="clear:both"></div><div class=v><div class=f></div>a<br><b>b</b></div>`), "https://e.com/")
+	got := eval(t, z, `[...document.querySelectorAll(".v")].map(v=>{const b=v.querySelector("b"),y=v.getBoundingClientRect().y;return v.offsetHeight+":"+(b?Math.round((b.getBoundingClientRect().y-y)/20)*20:"")}).join(" ")`)
+	if want := "80:60 90:60 60: 40:20"; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}

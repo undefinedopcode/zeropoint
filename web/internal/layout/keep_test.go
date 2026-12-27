@@ -34,6 +34,9 @@ const keepCSS = `body{font:14px sans-serif;margin:8px} .c{padding:4px;font-size:
 
 func (p *randPage) keepPage() string {
 	for range 3 {
+		if p.r.IntN(4) == 0 {
+			p.b.WriteString(`<div style="float:left;width:30px;height:50px"></div><div class=c>one <ruby>漢字<rt>かんじ</rt></ruby> two <ruby><b>base</b><rt>annotated</rt></ruby>s<br clear=left>three</div>`)
+		}
 		p.block(2)
 		switch p.r.IntN(5) {
 		case 0:

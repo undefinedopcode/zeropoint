@@ -64,7 +64,7 @@ func (e *scriptEnv) size(n *dom.Node) (w, h float32, ok bool) {
 		return 0, 0, false
 	}
 	pg := e.layoutOf(n)
-	if c := style.Of(n); pg == nil || r[2] == 0 && r[3] == 0 || c == nil || c.Display.Kind == style.DisplayInline {
+	if c := style.Of(n); pg == nil || r[2] == 0 && r[3] == 0 || c == nil || c.Display.Kind == style.DisplayInline || c.Display.Kind == style.DisplayRuby {
 		return r[2], r[3], true // nothing laid out, or round an inline's fragments
 	}
 	if p, ok := pg.PlaceOf(n); ok {

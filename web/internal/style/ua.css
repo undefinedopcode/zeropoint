@@ -78,8 +78,8 @@ small { font-size: smaller; }
 sub { vertical-align: sub; }
 sup { vertical-align: super; }
 sub, sup { font-size: smaller; }
-ruby { display: ruby; }
-rt { display: ruby-text; }
+ruby { display: ruby; text-indent: 0; }
+ruby > rt { display: ruby-text; font-size: 50%; line-height: normal; text-align: start; text-emphasis: none; }
 u, ins { text-decoration: underline; }
 s, strike, del { text-decoration: line-through; }
 abbr[title], acronym[title] { text-decoration: dotted underline; }

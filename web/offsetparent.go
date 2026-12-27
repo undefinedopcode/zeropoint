@@ -13,7 +13,7 @@ import (
 func offsetParent(n *dom.Node) *dom.Node {
 	holds := func(p *dom.Node) bool {
 		c := style.Of(p)
-		return c != nil && c.Display.Kind != style.DisplayInline && c.Display.Kind != style.DisplayNone && layout.HoldsFixed(c.Style)
+		return c != nil && c.Display.Kind != style.DisplayInline && c.Display.Kind != style.DisplayRuby && c.Display.Kind != style.DisplayNone && layout.HoldsFixed(c.Style)
 	}
 	if c := style.Of(n); c != nil && c.Position == "fixed" {
 		if n.State&(dom.Modal|dom.PopoverOpen|dom.Fullscreen) != 0 {

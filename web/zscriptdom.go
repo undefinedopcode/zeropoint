@@ -1971,7 +1971,7 @@ func (cs *computedStyle) value(prop string) string {
 		// The used size: the box's (its transforms left out), less its
 		// padding and borders unless its box-sizing says they're in it.
 		w, h, ok := cs.e.size(cs.n)
-		if ok && c.Display.Kind == style.DisplayInline {
+		if ok && (c.Display.Kind == style.DisplayInline || c.Display.Kind == style.DisplayRuby) {
 			// (an inline box's lines have the size they have, whatever it says)
 			if pg := cs.e.layoutOf(cs.n); pg != nil {
 				b := pg.BoxOf(cs.n)

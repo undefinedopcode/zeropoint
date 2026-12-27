@@ -1258,6 +1258,22 @@ func (s *System) FaceBox(f *font.Face, size float32) (ascent, descent, gap float
 	return size * 0.9, size * 0.25, 0
 }
 
+// FaceEm is how much of f's em box is above the baseline and below it, at
+// size pixels, as Metrics has it of a style's first.
+func (s *System) FaceEm(f *font.Face, size float32) (up, down float32) {
+	s.mu.Lock()
+	t, ok := s.fontTables(f.Font, s.locs[f.Font])
+	s.mu.Unlock()
+	if h := t.ascent + t.descent; ok && t.ascent > 0 && t.descent >= 0 {
+		return t.ascent * size / h, t.descent * size / h
+	}
+	a, d, _ := s.FaceBox(f, size)
+	if a+d <= 0 {
+		return size, 0
+	}
+	return a * size / (a + d), d * size / (a + d)
+}
+
 // maskKey identifies a coverage mask (an icon at a pixel size).
 type maskKey struct {
 	id   any

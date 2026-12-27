@@ -144,6 +144,7 @@ type Box struct {
 	// roomH is the content height an absolutely positioned box's insets
 	// leave it, while it's laid out.
 	roomH  *float32
+	note   bool        // it's a ruby annotation (ruby.go)
 	forced *[2]float32 // content width and height set by positioning (-1: not)
 	// fullAt is the width, containing block and height a flex or grid
 	// item was last laid out at in full while measuring it (nil if not,
@@ -372,8 +373,10 @@ func (b *builder) make(n *dom.Node, c *style.Computed, deco []Deco) []*Box {
 		// of its own, sized as the page says, with its ::before and
 		// ::after: an inline-block, as a control is.
 		box.Kind = Atomic
-	case s.Display.Kind == style.DisplayInline && !n.Is(atom.Fieldset): // (that's an inline-block, whatever it says)
+	case (s.Display.Kind == style.DisplayInline || s.Display.Kind == style.DisplayRuby) && !n.Is(atom.Fieldset): // (that's an inline-block, whatever it says)
 		box.Kind = Inline
+	case s.Display.Kind == style.DisplayRubyText:
+		box.Kind, box.note = Atomic, true
 	case s.Display.InlineLevel():
 		box.Kind = Atomic
 	default:
@@ -546,7 +549,7 @@ func (b *builder) generated(n *dom.Node, s *style.Style, pseudo string, deco []D
 	b.depth--
 	box := &Box{Node: nil, Style: s, Pseudo: pseudo, Anonymous: true}
 	switch {
-	case s.Display.Kind == style.DisplayInline:
+	case s.Display.Kind == style.DisplayInline || s.Display.Kind == style.DisplayRuby || s.Display.Kind == style.DisplayRubyText:
 		box.Kind = Inline
 	case s.Display.InlineLevel():
 		box.Kind = Atomic

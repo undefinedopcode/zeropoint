@@ -234,7 +234,7 @@ func (ds decorations) in(n *dom.Node) []Deco {
 		d = ds.in(dom.FlatParentElement(n))
 	default:
 		s := c.Style
-		atomic := s.Display.InlineLevel() && (s.Display.Kind != style.DisplayInline || n.Is(atom.Input) || n.Is(atom.Fieldset))
+		atomic := s.Display.InlineLevel() && (s.Display.Kind != style.DisplayInline && s.Display.Kind != style.DisplayRuby || n.Is(atom.Input) || n.Is(atom.Fieldset))
 		if !atomic && !s.OutOfFlow() && s.Float == "none" {
 			d = ds.in(dom.FlatParentElement(n))
 		}

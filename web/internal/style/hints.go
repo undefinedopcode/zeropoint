@@ -54,6 +54,15 @@ func hints(n *dom.Node) []css.Decl {
 			case atom.Body, atom.Table, atom.Thead, atom.Tbody, atom.Tfoot, atom.Tr, atom.Td, atom.Th, atom.Marquee:
 				addColor("background-color", v)
 			}
+		case "clear":
+			if a == atom.Br {
+				switch k := strings.ToLower(v); k {
+				case "left", "right", "both", "none":
+					add("clear", k)
+				case "all":
+					add("clear", "both")
+				}
+			}
 		case "background":
 			switch a {
 			case atom.Body, atom.Table, atom.Thead, atom.Tbody, atom.Tfoot, atom.Tr, atom.Td, atom.Th:

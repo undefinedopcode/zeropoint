@@ -1505,7 +1505,7 @@ func parseDisplay(v []css.Token) (Display, bool) {
 		"table-header-group": DisplayTableHeaderGroup, "table-footer-group": DisplayTableFooterGroup,
 		"table-row": DisplayTableRow, "table-cell": DisplayTableCell, "table-column-group": DisplayTableColumnGroup,
 		"table-column": DisplayTableColumn, "table-caption": DisplayTableCaption, "ruby": DisplayRuby,
-		"ruby-text": DisplayInline, "ruby-base": DisplayInline, "run-in": DisplayBlock,
+		"ruby-text": DisplayRubyText, "run-in": DisplayBlock,
 		"-webkit-box": DisplayFlex, "-webkit-flex": DisplayFlex, "-ms-flexbox": DisplayFlex, "-moz-box": DisplayFlex,
 		"-webkit-inline-box": DisplayInlineFlex, "-webkit-inline-flex": DisplayInlineFlex, "-ms-inline-flexbox": DisplayInlineFlex,
 		"-ms-grid": DisplayGrid, "-ms-inline-grid": DisplayInlineGrid,

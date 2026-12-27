@@ -241,6 +241,7 @@ func init() {
 		{"reading-order", "0", false, nil},
 		{"text-spacing-trim", "normal", true, []string{"trim-start", "space-all", "space-first"}},
 		{"ruby-align", "space-around", true, []string{"start", "center", "space-between"}},
+		{"ruby-overhang", "auto", true, []string{"none", "spaces"}},
 		{"ruby-position", "over", true, []string{"under", "alternate", "inter-character"}},
 		{"caret-shape", "auto", true, []string{"bar", "block", "underscore"}},
 		{"scroll-marker-group", "none", false, []string{"before", "after"}},
