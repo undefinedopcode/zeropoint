@@ -80,8 +80,11 @@ type Shape struct {
 	nonExt bool      // objects of this shape are not extensible
 	array  bool      // objects of this shape are arrays
 
+	// The shapes after adding a property: only is the first (most have no
+	// other), trans the rest.
+	only  *Shape
 	trans map[transKey]*Shape
-	table *propTable // the properties, made when first looked up
+	table *propTable // the properties, had when first looked up
 	dict  *dict      // non-nil: a dictionary shape, one object's own
 	forIn *forInKeys // a for-in's keys for objects of this shape (ForInKeys)
 	// root is the root shape this one grew from (nil: it's a root, or
@@ -114,6 +117,9 @@ type prop struct {
 	slot  int32
 }
 
+// propTable is the properties of a shape and of those it grew from, and
+// into, down one path: each shape's are its first n, in the order they
+// were added. It's only ever added to.
 type propTable struct {
 	props []prop
 	index map[atom.Atom]int32 // made past a few properties
@@ -189,15 +195,31 @@ func (r *Realm) rootOf(p *Object, array bool) *Shape {
 
 // child is the shape after adding key with flags.
 func (s *Shape) child(key atom.Atom, f Flags) *Shape {
-	tk := transKey{key, f}
-	if c := s.trans[tk]; c != nil {
+	if c := s.after(key, f); c != nil {
 		return c
 	}
-	c := &Shape{realm: s.realm, proto: s.proto, parent: s, key: key, flags: f, n: s.n + 1, nonExt: s.nonExt, array: s.array, root: s.rootShape()}
+	return s.grown(&Shape{realm: s.realm, proto: s.proto, parent: s, key: key, flags: f, n: s.n + 1, nonExt: s.nonExt, array: s.array, root: s.rootShape()})
+}
+
+// after is the shape after adding key with flags (key 0: made not
+// extensible), nil if none's been made.
+func (s *Shape) after(key atom.Atom, f Flags) *Shape {
+	if c := s.only; c == nil || c.key == key && c.flags == f {
+		return c
+	}
+	return s.trans[transKey{key, f}]
+}
+
+// grown keeps c, a new shape after s, for next time.
+func (s *Shape) grown(c *Shape) *Shape {
+	if s.only == nil {
+		s.only = c
+		return c
+	}
 	if s.trans == nil {
 		s.trans = map[transKey]*Shape{}
 	}
-	s.trans[tk] = c
+	s.trans[transKey{c.key, c.flags}] = c
 	return c
 }
 
@@ -206,40 +228,56 @@ func (s *Shape) nonExtensible() *Shape {
 	if s.nonExt {
 		return s
 	}
-	tk := transKey{0, 0}
-	if c := s.trans[tk]; c != nil {
+	if c := s.after(0, 0); c != nil {
 		return c
 	}
-	c := &Shape{realm: s.realm, proto: s.proto, parent: s, n: s.n, nonExt: true, array: s.array, root: s.rootShape()}
-	if s.trans == nil {
-		s.trans = map[transKey]*Shape{}
-	}
-	s.trans[tk] = c
-	return c
+	return s.grown(&Shape{realm: s.realm, proto: s.proto, parent: s, n: s.n, nonExt: true, array: s.array, root: s.rootShape()})
 }
 
 // props is a shared shape's properties in the order they were added.
 func (s *Shape) props() []prop {
 	if s.table == nil {
-		var ps []prop
-		for x := s; x != nil; x = x.parent {
-			if x.key != 0 {
-				ps = append(ps, prop{key: x.key, flags: x.flags, slot: x.n - 1})
-			}
-		}
-		for i, j := 0, len(ps)-1; i < j; i, j = i+1, j-1 {
-			ps[i], ps[j] = ps[j], ps[i]
-		}
-		t := &propTable{props: ps}
-		if len(ps) > 8 {
-			t.index = make(map[atom.Atom]int32, len(ps))
-			for i, p := range ps {
-				t.index[p.key] = int32(i)
-			}
-		}
-		s.table = t
+		s.makeTable()
 	}
-	return s.table.props
+	return s.table.props[:s.n:s.n]
+}
+
+// makeTable gives s its table: that of the nearest shape it grew from
+// that has one, with what's been added since, unless that's grown another
+// way already (then a copy of it).
+func (s *Shape) makeTable() {
+	x := s.parent
+	for x != nil && x.table == nil {
+		x = x.parent
+	}
+	var t *propTable
+	from := int32(0)
+	if x != nil {
+		t, from = x.table, x.n
+	}
+	if t == nil || int(from) != len(t.props) {
+		var had []prop
+		if t != nil {
+			had = t.props[:from]
+		}
+		t = &propTable{props: append(make([]prop, 0, s.n), had...)}
+	}
+	t.props = append(t.props, make([]prop, s.n-from)...)
+	for y := s; y != x; y = y.parent {
+		if y.key != 0 {
+			t.props[y.n-1] = prop{key: y.key, flags: y.flags, slot: y.n - 1}
+		}
+	}
+	if len(t.props) > 8 {
+		add := from
+		if t.index == nil {
+			t.index, add = make(map[atom.Atom]int32, len(t.props)), 0
+		}
+		for i, p := range t.props[add:] {
+			t.index[p.key] = add + int32(i)
+		}
+	}
+	s.table = t
 }
 
 // lookup finds key's property in s.
@@ -258,7 +296,7 @@ func (s *Shape) lookup(key atom.Atom) (prop, bool) {
 	}
 	ps := s.props()
 	if s.table.index != nil {
-		if i, ok := s.table.index[key]; ok {
+		if i, ok := s.table.index[key]; ok && i < s.n {
 			return ps[i], true
 		}
 		return prop{}, false

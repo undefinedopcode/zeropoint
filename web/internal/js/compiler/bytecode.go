@@ -271,6 +271,7 @@ type Func struct {
 	Templates []*Template
 	RegExps   []*RegExpSite
 	Inner     []*Func
+	Shared    bool // the original of the realms' copies: one's made as its closure first is (interp's inner)
 	Handlers  []Handler
 	Rethrows  []int32    // where a finally throws again what it interrupted (its throws keep their place)
 	NParams   int        // its parameters' registers: 0..NParams-1

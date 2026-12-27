@@ -1,6 +1,8 @@
 package interp
 
 import (
+	"slices"
+
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/compiler"
 )
@@ -58,11 +60,13 @@ func (rt *Runtime) CompileShared(key, name, src string) (*compiler.Func, error) 
 	if rt.shared == nil {
 		rt.shared = map[string]sharedScript{}
 	}
+	markShared(f)
 	rt.shared[key] = sharedScript{src, f}
 	return rt.realmCopy(f), nil
 }
 
-// realmCopy is f and the functions in it for the current realm.
+// realmCopy is f for the current realm (the functions in it are copied
+// by inner).
 func (rt *Runtime) realmCopy(f *compiler.Func) *compiler.Func {
 	g := *f
 	if rt.realmID != 0 {
@@ -75,11 +79,25 @@ func (rt *Runtime) realmCopy(f *compiler.Func) *compiler.Func {
 			g.ObjSites[i] = compiler.ObjSite{Keys: s.Keys}
 		}
 	}
-	if len(f.Inner) > 0 {
-		g.Inner = make([]*compiler.Func, len(f.Inner))
-		for i, in := range f.Inner {
-			g.Inner[i] = rt.realmCopy(in)
-		}
-	}
+	g.Inner, g.Shared = slices.Clone(f.Inner), false
 	return &g
+}
+
+func markShared(f *compiler.Func) {
+	f.Shared = true
+	for _, in := range f.Inner {
+		markShared(in)
+	}
+}
+
+// inner is f's i'th inner function, to make a closure of: this realm's
+// own copy, if f is one (most of a shared script's functions are never
+// made in most realms).
+func (rt *Runtime) inner(f *compiler.Func, i int) *compiler.Func {
+	in := f.Inner[i]
+	if in.Shared {
+		in = rt.realmCopy(in)
+		f.Inner[i] = in
+	}
+	return in
 }

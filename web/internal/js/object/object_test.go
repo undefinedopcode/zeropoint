@@ -668,3 +668,50 @@ func TestOwnHit(t *testing.T) {
 		t.Fatal("own hit on an accessor")
 	}
 }
+
+// Shapes down one path share a table of properties; one that grew
+// another way has its own.
+func TestShapeTables(t *testing.T) {
+	tab := atom.NewTable()
+	r := NewRealm(tab)
+	key := func(i int) atom.Atom { return tab.InternString(fmt.Sprintf("k%d", i)) }
+	s := r.nullRoot
+	path := []*Shape{s}
+	for i := range 40 {
+		s.lookup(key(100)) // (a miss: its table's made)
+		s = s.child(key(i), Default)
+		path = append(path, s)
+	}
+	side := path[20].child(key(30), Writable) // (a key the other path has later)
+	fixed := path[20].nonExtensible()
+	more := fixed.child(key(50), Default)
+	check := func(s *Shape, n int) {
+		t.Helper()
+		if s.Count() != n {
+			t.Errorf("%d properties, not %d", s.Count(), n)
+		}
+		for i := range 40 {
+			p, ok := s.lookup(key(i))
+			if want := i < min(n, 20) || i < n && s != side && s != more; ok != want && !(s == side && i == 30) {
+				t.Errorf("k%d of %d: %v", i, n, ok)
+			} else if ok && (p.key != key(i) || s != side && p.slot != int32(i)) {
+				t.Errorf("k%d of %d is %+v", i, n, p)
+			}
+		}
+	}
+	for i, s := range path {
+		check(s, i)
+	}
+	check(side, 21)
+	check(fixed, 20)
+	check(more, 21)
+	if p, ok := side.lookup(key(30)); !ok || p.flags != Writable || p.slot != 20 {
+		t.Errorf("the other way's: %+v %v", p, ok)
+	}
+	if path[5].table != path[39].table || side.table == path[39].table {
+		t.Error("tables: one path's shared, the other's its own")
+	}
+	if path[20].child(key(30), Writable) != side || path[20].child(key(20), Default) != path[21] || path[20].nonExtensible() != fixed {
+		t.Error("transitions are kept")
+	}
+}

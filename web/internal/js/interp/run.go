@@ -709,7 +709,7 @@ outer:
 				}
 				continue outer
 			case compiler.OpClosure:
-				regs[a] = rt.newClosure(f.Inner[code[pc+1]], ctx).Value()
+				regs[a] = rt.newClosure(rt.inner(f, int(code[pc+1])), ctx).Value()
 				pc += 2
 			case compiler.OpObjLit:
 				site := &f.ObjSites[code[pc+1]]

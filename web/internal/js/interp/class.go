@@ -35,7 +35,7 @@ func (rt *Runtime) makeClass(fr *frame, a int32, ops []uint32, ld func(uint32) v
 	var F *Function
 	length := 0
 	if i := int32(ops[0]); i >= 0 {
-		code := fr.f.Inner[i]
+		code := rt.inner(fr.f, int(i))
 		F = &Function{code: code, ctx: fr.ctx}
 		length = code.Length
 	} else {
