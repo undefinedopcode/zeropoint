@@ -381,7 +381,8 @@ const (
 
 // DropEvent is a drag from another app over the window, and its drop.
 // X, Y are in surface coordinates (Enter and Move). Data is the dropped
-// text, or for files their URI list (Done).
+// text, or for files their URI list (Done; and for files, if it could be
+// had so soon, Enter).
 type DropEvent struct {
 	Phase DropPhase
 	Kind  DropKind
@@ -390,6 +391,13 @@ type DropEvent struct {
 }
 
 func (DropEvent) isEvent() {}
+
+// DropAnswerer is a Window that can say whether what's dragged over it
+// would be taken where it is, for the drag to show: until it's told, it
+// would be.
+type DropAnswerer interface {
+	AnswerDrop(ok bool)
+}
 
 // GPUSurface is a window or popup drawn by a renderer of its own surface's
 // kind (on macOS, Metal's, into a CAMetalLayer), not through a GL context

@@ -370,28 +370,33 @@
   query("queryCommandValue", function (c, x) { return c.supported(x) ? String(c.value(x)) : ""; }, "");
 
   // -------------------------------------------- the user's own editing --
-  var userCommands = { insertFromPaste: "inserttext", deleteByCut: "delete", insertText: "inserttext", insertParagraph: "insertparagraph", insertLineBreak: "insertlinebreak",
+  var userCommands = { insertFromPaste: "inserttext", insertFromDrop: "inserttext", deleteByCut: "delete", insertText: "inserttext", insertParagraph: "insertparagraph", insertLineBreak: "insertlinebreak",
     deleteContentBackward: "delete", deleteContentForward: "forwarddelete", deleteWordBackward: "delete",
     deleteWordForward: "forwarddelete", formatBold: "bold", formatItalic: "italic", formatUnderline: "underline" };
   host.setEditFn(editFn);
   function editFn(inputType, data) {
     var h = affected();
     if (!h) return;
-    var hasData = inputType === "insertText" || inputType === "insertFromPaste";
+    var hasData = inputType === "insertText" || inputType === "insertFromPaste" || inputType === "insertFromDrop";
     if (inputType === "historyUndo" || inputType === "historyRedo") {
       if (!(inputType === "historyUndo" ? undos : redos).length) return;
       if (!host.fireInput(h, "beforeinput", inputType, null, true)) return;
       if (inputType === "historyUndo" ? undo() : redo()) host.fireInput(h, "input", inputType, null, false);
       return;
     }
-    if (!host.fireInput(h, "beforeinput", inputType, hasData ? data : null, true)) return;
+    // (What's put in an editor may be more than text: the event has it as
+    // a DataTransfer.)
+    var dt = null;
+    if (DT && inputType.startsWith("insertFrom") && !plain(h)) { dt = new DT(); dt.setData("text/plain", data); }
+    var told = hasData && !dt ? data : null;
+    if (!host.fireInput(h, "beforeinput", inputType, told, true, dt)) return;
     if (!h.isConnected || host.editingHost(h) !== h && !h.isContentEditable) return;
     var c = commands(), cmd = userCommands[inputType];
     if (!cmd) return;
     var ok;
     executing++;
     try { ok = recorded(h, function () { return c.exec(cmd, false, hasData ? data : ""); }); } finally { executing--; }
-    if (ok) host.fireInput(h, "input", inputType, hasData ? data : null, false);
+    if (ok) host.fireInput(h, "input", inputType, told, false, dt);
   }
 
   // The clipboard's events, as the user copies, cuts and pastes: copy,
@@ -400,7 +405,17 @@
   // deletes what's selected and a paste inserts the text. It answers
   // [canceled, what the page put in (or null), the selection's text].
   var DT = g.DataTransfer;
-  host.setClipFn(function (kind, text) {
+  host.setClipFn(function (kind, text, into) {
+    if (kind === "drop") { // text dropped on a field, or (into: null) at the caret
+      if (!into) editFn("insertFromDrop", text);
+      else if (host.fireInput(into, "beforeinput", "insertFromDrop", text, true)) {
+        var a = into.selectionStart, b = into.selectionEnd;
+        if (a === null) into.value += text; // (a number's, an e-mail address's: no selection to be had)
+        else into.setRangeText(text, a, b, "end");
+        host.fireInput(into, "input", "insertFromDrop", text, false);
+      }
+      return [false, null, ""];
+    }
     var x = range0(), selText = x ? host.selText(x) : "";
     var target = document.activeElement || document.body || document.documentElement;
     if (x) {

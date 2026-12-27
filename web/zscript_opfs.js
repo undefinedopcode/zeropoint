@@ -204,6 +204,19 @@
   });
   Object.defineProperty(DH.prototype, Symbol.asyncIterator, { value: DH.prototype.entries, writable: true, configurable: true });
 
+  // What's dropped on a page, as a handle: it may be read, and written if
+  // the user says so.
+  var DTI = g.DataTransferItem;
+  if (DTI && host.dropItem) Object.defineProperty(DTI.prototype, "getAsFileSystemHandle", { enumerable: true, writable: true, configurable: true, value: { getAsFileSystemHandle() {
+    try {
+      var e = host.dropItem(this), p = e && host.dropGrant(e[0]);
+    } catch (x) { return Promise.reject(x); }
+    if (!e) return Promise.resolve(null);
+    return new Promise(function (resolve, reject) {
+      host.task(function () { p ? resolve(make(e[6] ? "directory" : "file", p)) : reject(new DOMException("The user aborted a request.", "AbortError")); });
+    });
+  } }.getAsFileSystemHandle });
+
   // ------------------------------------------------- writable streams --
   function bytes(v) {
     if (isView(v)) return new U8(v.buffer, v.byteOffset, v.byteLength).slice().buffer;

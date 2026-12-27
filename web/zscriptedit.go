@@ -109,7 +109,7 @@ func (e *scriptEnv) setupEditing() {
 			data = c.Arg(3).String()
 		}
 		return js.Bool(e.uiEvent(n, "InputEvent", c.Arg(1).String(), true, c.Arg(4).Truthy(),
-			map[string]any{"inputType": c.Arg(2).String(), "data": data, "isComposing": false}))
+			map[string]any{"inputType": c.Arg(2).String(), "data": data, "isComposing": false, "dataTransfer": orNull(c.Arg(5))}))
 	})
 	host.SetOperation("loadCommands", 0, func(c js.Call) js.Value {
 		v, err := e.runBuiltin("editing commands", scriptCommands)
@@ -137,6 +137,14 @@ func (e *scriptEnv) setupEditing() {
 	vm.Global().Set("__host", host.Value())
 	e.vm.MarkBuiltin("editing")
 	e.builtin("editing", scriptEditing)
+}
+
+// orNull is v, or null for undefined.
+func orNull(v js.Value) js.Value {
+	if v.IsUndefined() {
+		return js.Null
+	}
+	return v
 }
 
 // clipEvent fires the clipboard's event of kind (copy, cut, paste: text

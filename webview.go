@@ -174,6 +174,37 @@ type WebPointer struct {
 	DX, DY   float32
 }
 
+// WebDropPhase is where a drag over a WebView is.
+type WebDropPhase uint8
+
+const (
+	WebDropOver  WebDropPhase = iota // over the view, at X, Y (its first too)
+	WebDropLeave                     // it's gone, or been cancelled
+	WebDropDone                      // dropped, where it was last over
+)
+
+// WebDrop is a drag from another app over a WebView, and its drop: files,
+// or (Kind DropText) text. Until it's dropped, what's in it may not be
+// known (Files nil, Text ""); a page may be told what kinds of file they
+// are, but no more.
+type WebDrop struct {
+	Phase WebDropPhase
+	Kind  DropKinds
+	X, Y  float32 // logical pixels from the view's top left
+	Files []string
+	Text  string
+	Mods  Mods
+}
+
+// WebDropper is a WebContent that takes what's dropped on it. answer is
+// told, from any goroutine, whether the page takes it where it is (for
+// WebDropDone, whether it took it), and may be told again as the page
+// changes its mind. What it doesn't take is the app's, if the WebView is
+// Droppable: reported as Dropped.
+type WebDropper interface {
+	Drop(d WebDrop, answer func(ok bool))
+}
+
 // WebKey is a key while a WebView has the focus.
 type WebKey struct {
 	Key     Key

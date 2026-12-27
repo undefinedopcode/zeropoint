@@ -5525,22 +5525,37 @@
 
   // DataTransfer: what's dragged, pasted or copied, as pages make one
   // (new DataTransfer()) or are given one: its strings by type, and files.
+  // Its mode is what may be done with it: a page's own (and dragstart's)
+  // may be changed; a drag's over an element says only what types it has; a
+  // drop's may be read; and once its event's done, there's nothing in it.
+  var OPEN = 0, HIDDEN = 1, READ = 2, GONE = 3;
   function normType(t) {
-    t = String(t).toLowerCase();
-    return t === "text" ? "text/plain" : t === "url" ? "text/uri-list" : t;
+    t = String(t).trim().toLowerCase();
+    return t === "text" || t.startsWith("text/plain;") ? "text/plain" : t === "url" || t.startsWith("text/uri-list;") ? "text/uri-list" : t;
+  }
+  // unlist takes items out of dt: there's nothing more to be had of them.
+  function unlist(dt, items) {
+    items.forEach(function (it) { it.dt = { mode: GONE }; });
+    dt.items = dt.items.filter(function (it) { return it.dt === dt; });
+    syncIndices(dt.list, dt);
   }
   function DataTransferItem() { throw new TypeError("Illegal constructor"); }
   function itemOf(x) { var it = x && x[$$slot]; if (!it || !it.kind) throw new TypeError("Illegal invocation"); return it; }
   Object.defineProperties(DataTransferItem.prototype, {
-    kind: { get: function kind() { return itemOf(this).kind; }, enumerable: true, configurable: true },
-    type: { get: function type() { return itemOf(this).type; }, enumerable: true, configurable: true },
+    kind: { get: function kind() { var it = itemOf(this); return it.dt.mode === GONE ? "" : it.kind; }, enumerable: true, configurable: true },
+    type: { get: function type() { var it = itemOf(this); return it.dt.mode === GONE ? "" : it.type; }, enumerable: true, configurable: true },
   });
   DataTransferItem.prototype.getAsString = function getAsString(cb) {
     var it = itemOf(this);
-    if (typeof cb !== "function" || it.kind !== "string") return;
+    if (typeof cb !== "function" || it.kind !== "string" || shut(it.dt)) return;
     g.setTimeout(function () { cb(it.data); }, 0);
   };
-  DataTransferItem.prototype.getAsFile = function getAsFile() { var it = itemOf(this); return it.kind === "file" ? it.data : null; };
+  DataTransferItem.prototype.getAsFile = function getAsFile() { var it = itemOf(this); return it.kind === "file" && !shut(it.dt) ? it.data : null; };
+  DataTransferItem.prototype.webkitGetAsEntry = function webkitGetAsEntry() {
+    var it = itemOf(this);
+    return it.kind === "file" && !shut(it.dt) ? entriesOf(it.dt.items)[it.dt.items.filter(function (x) { return x.kind === "file"; }).indexOf(it)] || null : null;
+  };
+  function shut(dt) { return dt.mode === HIDDEN || dt.mode === GONE; }
   def(g, "DataTransferItem", DataTransferItem);
   function DataTransferItemList() { throw new TypeError("Illegal constructor"); }
   function listItems(x) { var dt = x && x[$$slot]; if (!dt || !dt.items) throw new TypeError("Illegal invocation"); return dt; }
@@ -5551,6 +5566,7 @@
   Object.defineProperty(DataTransferItemList.prototype, "length", { get: function length() { return listItems(this).items.length; }, enumerable: true, configurable: true });
   DataTransferItemList.prototype.add = function add(data, type) {
     var dt = listItems(this), it;
+    if (dt.mode !== OPEN) return null;
     if (g.File && data instanceof g.File) it = { kind: "file", type: data.type, data: data };
     else {
       if (arguments.length < 2) throw new TypeError("Failed to execute 'add' on 'DataTransferItemList': parameter 1 is not of type 'File'.");
@@ -5559,25 +5575,30 @@
         throw new DOMException("Failed to execute 'add' on 'DataTransferItemList': An item already exists for type '" + t + "'.", "NotSupportedError");
       it = { kind: "string", type: t, data: String(data) };
     }
+    putItem(dt, it);
+    return it.obj;
+  };
+  function putItem(dt, it) {
+    it.dt = dt;
     it.obj = Object.create(DataTransferItem.prototype);
     it.obj[$$slot] = it;
     dt.items.push(it);
-    syncIndices(this, dt);
-    return it.obj;
-  };
+    syncIndices(dt.list, dt);
+  }
+  var gettingURL = /^\s*url\s*$/i;
   DataTransferItemList.prototype.remove = function remove(i) {
     var dt = listItems(this);
+    if (dt.mode !== OPEN) throw new DOMException("Failed to execute 'remove' on 'DataTransferItemList': The list is not writable.", "InvalidStateError");
     i = Number(i);
-    if (i >= 0 && i < dt.items.length) dt.items.splice(i, 1);
-    syncIndices(this, dt);
+    if (i >= 0 && i < dt.items.length) unlist(dt, [dt.items[i]]);
   };
-  DataTransferItemList.prototype.clear = function clear() { var dt = listItems(this); dt.items.length = 0; syncIndices(this, dt); };
+  DataTransferItemList.prototype.clear = function clear() { var dt = listItems(this); if (dt.mode === OPEN) unlist(dt, dt.items); };
   def(g, "DataTransferItemList", DataTransferItemList);
   var dropEffects = ["none", "copy", "link", "move"];
   var allowedEffects = ["none", "copy", "copyLink", "copyMove", "link", "linkMove", "move", "all", "uninitialized"];
   function DataTransfer() {
     if (!(this instanceof DataTransfer)) throw new TypeError("Failed to construct 'DataTransfer': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
-    var dt = { items: [], drop: "none", allowed: "none" };
+    var dt = { items: [], drop: "none", allowed: "none", mode: OPEN };
     dt.list = Object.create(DataTransferItemList.prototype);
     dt.list[$$slot] = dt;
     this[$$slot] = dt;
@@ -5585,25 +5606,27 @@
   function dtOf(x) { var dt = x && x[$$slot]; if (!dt || !dt.list) throw new TypeError("Illegal invocation"); return dt; }
   Object.defineProperties(DataTransfer.prototype, {
     dropEffect: { get: function dropEffect() { return dtOf(this).drop; }, set: function dropEffect(v) { v = String(v); if (dropEffects.indexOf(v) >= 0) dtOf(this).drop = v; }, enumerable: true, configurable: true },
-    effectAllowed: { get: function effectAllowed() { return dtOf(this).allowed; }, set: function effectAllowed(v) { v = String(v); if (allowedEffects.indexOf(v) >= 0) dtOf(this).allowed = v; }, enumerable: true, configurable: true },
+    effectAllowed: { get: function effectAllowed() { return dtOf(this).allowed; }, set: function effectAllowed(v) { v = String(v); if (allowedEffects.indexOf(v) >= 0 && dtOf(this).mode === OPEN) dtOf(this).allowed = v; }, enumerable: true, configurable: true },
     items: { get: function items() { return dtOf(this).list; }, enumerable: true, configurable: true },
     types: { get: function types() {
       var dt = dtOf(this), out = [];
       dt.items.forEach(function (it) { if (it.kind === "string") out.push(it.type); });
       if (dt.items.some(function (it) { return it.kind === "file"; })) out.push("Files");
-      return Object.freeze(out);
+      var was = dt.types; // (the same array, till they change)
+      return was && was.length === out.length && out.every(function (x, i) { return x === was[i]; }) ? was : dt.types = Object.freeze(out);
     }, enumerable: true, configurable: true },
     files: { get: function files() {
-      return fileList(dtOf(this).items.filter(function (it) { return it.kind === "file"; }).map(function (it) { return it.data; }));
+      var dt = dtOf(this);
+      return fileList(shut(dt) ? [] : dt.items.filter(function (it) { return it.kind === "file"; }).map(function (it) { return it.data; }));
     }, enumerable: true, configurable: true },
   });
   DataTransfer.prototype.getData = function getData(format) {
     if (arguments.length < 1) throw new TypeError("Failed to execute 'getData' on 'DataTransfer': 1 argument required, but only 0 present.");
-    var raw = String(format).toLowerCase(), t = normType(format);
-    var it = dtOf(this).items.find(function (x) { return x.kind === "string" && x.type === t; });
+    var t = normType(format = String(format));
+    var dt = dtOf(this), it = shut(dt) ? null : dt.items.find(function (x) { return x.kind === "string" && x.type === t; });
     if (!it) return "";
-    if (raw === "url") { // the first URL of the list
-      var urls = it.data.split(/\r?\n/).filter(function (l) { return l && l[0] !== "#"; });
+    if (gettingURL.test(format)) { // the first URL of the list
+      var urls = it.data.split(/\r?\n/).filter(function (l) { return l.trim() && l[0] !== "#"; });
       return urls[0] || "";
     }
     return it.data;
@@ -5611,16 +5634,167 @@
   DataTransfer.prototype.setData = function setData(format, data) {
     if (arguments.length < 2) throw new TypeError("Failed to execute 'setData' on 'DataTransfer': 2 arguments required, but only " + arguments.length + " present.");
     var dt = dtOf(this), t = normType(format);
-    dt.items = dt.items.filter(function (x) { return !(x.kind === "string" && x.type === t); });
+    if (dt.mode !== OPEN) return;
+    unlist(dt, dt.items.filter(function (x) { return x.kind === "string" && x.type === t; }));
     dt.list.add(String(data), t);
   };
   DataTransfer.prototype.clearData = function clearData(format) {
     var dt = dtOf(this), t = format === undefined ? null : normType(format);
-    dt.items = dt.items.filter(function (x) { return x.kind !== "string" || (t !== null && x.type !== t); });
-    syncIndices(dt.list, dt);
+    if (dt.mode !== OPEN) return;
+    unlist(dt, dt.items.filter(function (x) { return x.kind === "string" && (t === null || x.type === t); }));
   };
   DataTransfer.prototype.setDragImage = function setDragImage(image, x, y) {};
   def(g, "DataTransfer", DataTransfer);
+
+  // The File and Directory Entries API: what's dropped (or put in a
+  // DataTransfer) as a file system, with the folders among it. A node is
+  // {name, dir, file, id}: a page's File, or the user's file or folder.
+  class FileSystem {
+    constructor() { throw new TypeError("Illegal constructor"); }
+    get name() { return fsOf(this).name; }
+    get root() { var fs = fsOf(this); return entry(fs, []); }
+  }
+  class FileSystemEntry {
+    constructor() { throw new TypeError("Illegal constructor"); }
+    get isFile() { return !entryOf(this).node.dir; }
+    get isDirectory() { return entryOf(this).node.dir; }
+    get name() { return entryOf(this).node.name; }
+    get fullPath() { return "/" + entryOf(this).path.map(function (n) { return n.name; }).join("/"); }
+    get filesystem() { return entryOf(this).fs.obj; }
+    getParent() {
+      var e = entryOf(this), success = arguments[0], error = arguments[1];
+      callbacks("getParent", "FileSystemEntry", [success, error], 1);
+      answer(success, function () { return entry(e.fs, e.path.slice(0, -1)); }, error);
+    }
+  }
+  class FileSystemFileEntry extends FileSystemEntry {
+    constructor() { throw new TypeError("Illegal constructor"); }
+    file(success) {
+      var e = entryOf(this), error = arguments[1];
+      if (arguments.length < 1) throw new TypeError("Failed to execute 'file' on 'FileSystemFileEntry': 1 argument required, but only 0 present.");
+      callbacks("file", "FileSystemFileEntry", [success, error], 1, true);
+      answer(success, function () { return e.node.file || userFile(e.node.e); }, error);
+    }
+  }
+  class FileSystemDirectoryEntry extends FileSystemEntry {
+    constructor() { throw new TypeError("Illegal constructor"); }
+    createReader() {
+      var r = Object.create(FileSystemDirectoryReader.prototype);
+      r[$$slot] = { of: entryOf(this), at: 0, list: null, busy: false };
+      return r;
+    }
+    getFile() { find(this, "getFile", arguments, false); }
+    getDirectory() { find(this, "getDirectory", arguments, true); }
+  }
+  class FileSystemDirectoryReader {
+    constructor() { throw new TypeError("Illegal constructor"); }
+    readEntries(success) {
+      var r = this && this[$$slot], error = arguments[1];
+      if (!r || !r.of) throw new TypeError("Illegal invocation");
+      if (arguments.length < 1) throw new TypeError("Failed to execute 'readEntries' on 'FileSystemDirectoryReader': 1 argument required, but only 0 present.");
+      callbacks("readEntries", "FileSystemDirectoryReader", [success, error], 1, true);
+      if (r.busy) {
+        answer(success, function () { throw new DOMException("An operation that depends on state cached in an interface object was made but the state had changed since it was read from disk.", "InvalidStateError"); }, error);
+        return;
+      }
+      r.busy = true;
+      answer(success, function () {
+        r.busy = false;
+        if (!r.list) r.list = kids(r.of);
+        var some = r.list.slice(r.at, r.at + 100); // (a hundred at a time, as browsers have it)
+        r.at += some.length;
+        return some.map(function (n) { return entry(r.of.fs, r.of.path.concat(n)); });
+      }, error);
+    }
+  }
+  function fsOf(x) { var s = x && x[$$slot]; if (!s || !s.nodes) throw new TypeError("Illegal invocation"); return s; }
+  function entryOf(x) { var s = x && x[$$slot]; if (!s || !s.fs) throw new TypeError("Illegal invocation"); return s; }
+  var rootNode = { name: "", dir: true };
+  function entry(fs, path) {
+    var node = path.length ? path[path.length - 1] : rootNode;
+    var e = Object.create((node.dir ? FileSystemDirectoryEntry : FileSystemFileEntry).prototype);
+    e[$$slot] = { fs: fs, path: path, node: node };
+    return e;
+  }
+  // entriesOf are the file items' entries, the roots of one file system.
+  function entriesOf(items) {
+    var fs = { name: "", nodes: [], obj: Object.create(FileSystem.prototype) };
+    for (fs.name = "file__0:Isolated_"; fs.name.length < 49;) fs.name += "0123456789ABCDEF"[Math.random() * 16 | 0];
+    fs.obj[$$slot] = fs;
+    items.forEach(function (it) { if (it.kind === "file") fs.nodes.push(it.e ? localNode(it.e) : { name: it.data.name, dir: false, file: it.data }); });
+    return fs.nodes.map(function (n) { return entry(fs, [n]); });
+  }
+  function localNode(e) { return { name: e[1], dir: !!e[6], e: e }; }
+  // kids are what's in a folder.
+  function kids(e) {
+    if (!e.path.length) return e.fs.nodes;
+    var l = host.folderList(e.node.e[0]);
+    if (!l) throw new DOMException("A requested file or directory could not be found at the time an operation was processed.", "NotFoundError");
+    return l.map(localNode);
+  }
+  function callbacks(what, I, fns, first, must) {
+    fns.forEach(function (f, i) {
+      if (typeof f !== "function" && (f !== undefined && f !== null || must && i === 0))
+        throw new TypeError("Failed to execute '" + what + "' on '" + I + "': parameter " + (first + i) + " is not of type 'Function'.");
+    });
+  }
+  // answer calls back, later, with what f gives, or what it throws.
+  function answer(success, f, error) {
+    host.task(function () {
+      var v;
+      try { v = f(); } catch (e) { if (error) error(e); return; }
+      if (success) success(v);
+    });
+  }
+  function find(dir, what, args, wantDir) {
+    var e = entryOf(dir), path = args[0] === undefined || args[0] === null ? "" : String(args[0]).toWellFormed(), o = args[1], success = args[2], error = args[3];
+    if (o !== undefined && o !== null && typeof o !== "object" && typeof o !== "function") throw new TypeError("Failed to execute '" + what + "' on 'FileSystemDirectoryEntry': The provided value is not of type 'FileSystemFlags'.");
+    var create = !!(o && o.create);
+    callbacks(what, "FileSystemDirectoryEntry", [success, error], 3);
+    answer(success, function () {
+      if (/[\0\\]/.test(path)) throw new DOMException("The path supplied exists, but was not an entry of requested type.", "TypeMismatchError");
+      if (create) throw new DOMException("It was determined that certain files are unsafe for access within a Web application, or that too many calls are being made on file resources.", "SecurityError");
+      var at = path[0] === "/" ? [] : e.path.slice();
+      path.split("/").forEach(function (name) {
+        if (name === "" || name === ".") return;
+        if (name === "..") { at.pop(); return; }
+        var here = at.length ? at[at.length - 1] : rootNode;
+        var n = here.dir && kids({ fs: e.fs, path: at, node: here }).find(function (x) { return x.name === name; });
+        if (!n) throw new DOMException("A requested file or directory could not be found at the time an operation was processed.", "NotFoundError");
+        at.push(n);
+      });
+      if ((at.length ? at[at.length - 1] : rootNode).dir !== wantDir) throw new DOMException("The path supplied exists, but was not an entry of requested type.", "TypeMismatchError");
+      return entry(e.fs, at);
+    }, error);
+  }
+  [["FileSystem", FileSystem], ["FileSystemEntry", FileSystemEntry], ["FileSystemFileEntry", FileSystemFileEntry],
+    ["FileSystemDirectoryEntry", FileSystemDirectoryEntry], ["FileSystemDirectoryReader", FileSystemDirectoryReader]].forEach(function (p) { def(g, p[0], p[1]); });
+
+  // The user's drags (drag.go). A store is what one carries: [kind, type,
+  // the string or the file's entry (nothing, if it isn't to be had yet)]
+  // each. transfer is a DataTransfer of it for an event, and transferred
+  // says what the page made of that, and empties it.
+  var dragHooks = {
+    transfer: function (store, mode, allowed, drop) {
+      var t = new DataTransfer(), dt = t[$$slot];
+      store.forEach(function (s) {
+        putItem(dt, { kind: s[0], type: s[1], data: s[0] === "string" ? s[2] : s[2] ? userFile(s[2]) : null, e: s[0] === "file" ? s[2] : null });
+      });
+      dt.mode = mode; dt.allowed = allowed; dt.drop = drop;
+      return t;
+    },
+    effect: function (t, set) { var dt = t[$$slot], was = dt.drop; if (set) dt.drop = set; return was; },
+    transferred: function (t) {
+      var dt = t[$$slot];
+      dt.mode = GONE; dt.items = [];
+      syncIndices(dt.list, dt);
+      return dt.drop;
+    },
+  };
+  host.dropItem = function (item) { // what getAsFileSystemHandle is of: an entry, or nothing
+    var it = itemOf(item);
+    return it.kind === "file" && !shut(it.dt) && it.e || null;
+  };
   if (g.HTMLInputElement) {
     var fileLists = new WeakMap();
     var setFiles = function (el, l) {
@@ -5658,7 +5832,13 @@
         }
         inValue.set.call(this, v);
       } });
+    var inputEntries = new WeakMap(), noEntries = Object.freeze([]);
+    Object.defineProperty(g.HTMLInputElement.prototype, "webkitEntries", { enumerable: true, configurable: true,
+      get: function webkitEntries() { return String(this.type) === "file" && inputEntries.get(this) || noEntries; } });
     host.fileHooks({
+      transfer: dragHooks.transfer, effect: dragHooks.effect, transferred: dragHooks.transferred,
+      // what was dropped on el, a file input, as entries
+      dropped: function (el, entries) { inputEntries.set(el, Object.freeze(entriesOf(entries.map(function (e) { return { kind: "file", e: e }; })))); },
       // the user chose files for el, or its form was reset (its list's
       // emptied, whoever else has it)
       choose: function (el, entries) { fileLists.set(el, fileList(entries.map(userFile))); },

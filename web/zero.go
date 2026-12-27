@@ -219,6 +219,8 @@ type Zero struct {
 	// frames are the document's iframes' (zeroframe.go): the one the
 	// pointer's over, the one a button was pressed in, the one with the
 	// keyboard. host is the engine this one is a frame of, or nil.
+	drag                             pageDrag // over the page (pagedrag.go)
+	topDrag                          topDrag
 	frames                           map[*dom.Node]*zframe
 	frameOver, frameHeld, frameFocus *zframe
 	host                             *frameHost

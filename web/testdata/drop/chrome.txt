@@ -1,0 +1,118 @@
+== one on accept
+dragenter@a rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain text="" uri="" new
+dragover@a rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain text="" uri="" new
+dragover@a rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain text="" uri="" new
+dragover@a rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain text="" uri="" new
+drop@a rel=null c=true b=0/0 ea=copy de=copy types=Files files=1 items=file:text/plain text="" uri="" new
+ files a.txt|text/plain|6|
+ entries a.txt|/a.txt|false|/|
+== many on accept
+dragenter@a rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain,file:text/csv,file: text="" uri="" new
+dragover@a rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain,file:text/csv,file: text="" uri="" new
+dragover@a rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain,file:text/csv,file: text="" uri="" new
+drop@a rel=null c=true b=0/0 ea=copy de=copy types=Files files=3 items=file:text/plain,file:text/csv,file: text="" uri="" new
+ files a.txt|text/plain|6|, b.csv|text/csv|4|, folder||N|
+ entries a.txt|/a.txt|false|/|, b.csv|/b.csv|false|/|, folder|/folder|true|/|
+== move a b a then plain
+dragenter@a rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain text="" uri="" new
+dragover@a rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain text="" uri="" new
+dragenter@b rel=a c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain text="" uri="" new
+dragleave@a rel=b c=false b=0/0 ea=copy de=none types=Files files=0 items=file:text/plain text="" uri="" same
+dragenter@a rel=b c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain text="" uri="" new
+dragleave@b rel=a c=false b=0/0 ea=copy de=none types=Files files=0 items=file:text/plain text="" uri="" same
+dragenter@b rel=a c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain text="" uri="" new
+dragleave@a rel=b c=false b=0/0 ea=copy de=none types=Files files=0 items=file:text/plain text="" uri="" same
+dragover@b rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain text="" uri="" new
+== cancel
+dragenter@a rel=b c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain text="" uri="" new
+dragleave@b rel=a c=false b=0/0 ea=copy de=none types=Files files=0 items=file:text/plain text="" uri="" same
+dragover@a rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain text="" uri="" new
+== enter cancelled
+dragover@a rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain text="" uri="" new
+dragover@a rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain text="" uri="" new
+dragover@a rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain text="" uri="" new
+drop@a rel=null c=true b=0/0 ea=copy de=copy types=Files files=1 items=file:text/plain text="" uri="" new
+ files a.txt|text/plain|6|
+ entries a.txt|/a.txt|false|/|
+== file input
+dragenter@f rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain text="" uri="" new
+dragover@f rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain text="" uri="" new
+dragover@f rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain text="" uri="" new
+drop@f rel=null c=true b=0/0 ea=copy de=copy types=Files files=1 items=file:text/plain text="" uri="" new
+input@f a.txt|
+change@f a.txt|
+== file input, many
+dragenter@f rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain,file:text/csv,file: text="" uri="" new
+dragover@f rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain,file:text/csv,file: text="" uri="" new
+dragover@f rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain,file:text/csv,file: text="" uri="" new
+dragleave@f rel=null c=false b=0/0 ea=copy de=none types=Files files=0 items=file:text/plain,file:text/csv,file: text="" uri="" new
+== multiple
+dragenter@m rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain,file:text/csv,file: text="" uri="" new
+dragover@m rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain,file:text/csv,file: text="" uri="" new
+dragover@m rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain,file:text/csv,file: text="" uri="" new
+drop@m rel=null c=true b=0/0 ea=copy de=copy types=Files files=3 items=file:text/plain,file:text/csv,file: text="" uri="" new
+input@m a.txt|,b.csv|,folder|
+change@m a.txt|,b.csv|,folder|
+== wdir many
+dragenter@w rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain,file:text/csv,file: text="" uri="" new
+dragover@w rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain,file:text/csv,file: text="" uri="" new
+dragover@w rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain,file:text/csv,file: text="" uri="" new
+dragleave@w rel=null c=false b=0/0 ea=copy de=none types=Files files=0 items=file:text/plain,file:text/csv,file: text="" uri="" new
+== wdir file
+dragenter@w rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain text="" uri="" new
+dragover@w rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain text="" uri="" new
+dragover@w rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain text="" uri="" new
+drop@w rel=null c=true b=0/0 ea=copy de=copy types=Files files=1 items=file:text/plain text="" uri="" new
+== file on textarea
+dragenter@t rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain text="" uri="" new
+dragover@t rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain text="" uri="" new
+dragover@t rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain text="" uri="" new
+drop@t rel=null c=true b=0/0 ea=copy de=copy types=Files files=1 items=file:text/plain text="" uri="" new
+== text on textarea
+dragenter@t rel=null c=true b=0/0 ea=copy de=copy types=text/plain files=0 items=string:text/plain text="" uri="" new
+dragover@t rel=null c=true b=0/0 ea=copy de=copy types=text/plain files=0 items=string:text/plain text="" uri="" new
+dragover@t rel=null c=true b=0/0 ea=copy de=copy types=text/plain files=0 items=string:text/plain text="" uri="" new
+drop@t rel=null c=true b=0/0 ea=copy de=copy types=text/plain files=0 items=string:text/plain text="héllo" uri="" new
+beforeinput@t insertFromDrop "héllo" false
+input@t insertFromDrop "héllo" false
+== text on editable
+dragenter@c rel=null c=true b=0/0 ea=copy de=copy types=text/plain files=0 items=string:text/plain text="" uri="" new
+dragover@c rel=null c=true b=0/0 ea=copy de=copy types=text/plain files=0 items=string:text/plain text="" uri="" new
+dragover@c rel=null c=true b=0/0 ea=copy de=copy types=text/plain files=0 items=string:text/plain text="" uri="" new
+drop@c rel=null c=true b=0/0 ea=copy de=copy types=text/plain files=0 items=string:text/plain text="héllo" uri="" new
+beforeinput@c insertFromDrop null true
+input@c insertFromDrop null true
+== text on accept
+dragenter@a rel=null c=true b=0/0 ea=copy de=copy types=text/plain files=0 items=string:text/plain text="" uri="" new
+dragover@a rel=null c=true b=0/0 ea=copy de=copy types=text/plain files=0 items=string:text/plain text="" uri="" new
+dragover@a rel=null c=true b=0/0 ea=copy de=copy types=text/plain files=0 items=string:text/plain text="" uri="" new
+drop@a rel=null c=true b=0/0 ea=copy de=copy types=text/plain files=0 items=string:text/plain text="héllo" uri="" new
+ files 
+ entries 
+== text on plain
+dragenter@b rel=null c=true b=0/0 ea=copy de=copy types=text/plain files=0 items=string:text/plain text="" uri="" new
+dragover@b rel=null c=true b=0/0 ea=copy de=copy types=text/plain files=0 items=string:text/plain text="" uri="" new
+dragover@b rel=null c=true b=0/0 ea=copy de=copy types=text/plain files=0 items=string:text/plain text="" uri="" new
+dragleave@b rel=null c=false b=0/0 ea=copy de=none types=text/plain files=0 items=string:text/plain text="" uri="" new
+== none effect
+dragenter@k rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain text="" uri="" new
+dragover@k rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain text="" uri="" new
+dragover@k rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain text="" uri="" new
+dragleave@k rel=null c=false b=0/0 ea=copy de=none types=Files files=0 items=file:text/plain text="" uri="" new
+== text on file input
+dragenter@f rel=null c=true b=0/0 ea=copy de=copy types=text/plain files=0 items=string:text/plain text="" uri="" new
+dragover@f rel=null c=true b=0/0 ea=copy de=copy types=text/plain files=0 items=string:text/plain text="" uri="" new
+dragover@f rel=null c=true b=0/0 ea=copy de=copy types=text/plain files=0 items=string:text/plain text="" uri="" new
+dragleave@f rel=null c=false b=0/0 ea=copy de=none types=text/plain files=0 items=string:text/plain text="" uri="" new
+== iframe
+dragenter@a rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain text="" uri="" new
+dragover@a rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain text="" uri="" new
+frame dragenter@in rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain text="" uri=""
+dragleave@a rel=fr c=false b=0/0 ea=copy de=none types=Files files=0 items=file:text/plain text="" uri="" new
+frame dragover@in rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain text="" uri=""
+dragenter@b rel=fr c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain text="" uri="" new
+frame dragleave@in rel=null c=false b=0/0 ea=copy de=none types=Files files=0 items=file:text/plain text="" uri=""
+frame dragenter@in rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain text="" uri=""
+dragleave@b rel=fr c=false b=0/0 ea=copy de=none types=Files files=0 items=file:text/plain text="" uri="" new
+frame dragover@in rel=null c=true b=0/0 ea=copy de=copy types=Files files=0 items=file:text/plain text="" uri=""
+frame drop@in rel=null c=true b=0/0 ea=copy de=copy types=Files files=1 items=file:text/plain text="" uri=""

@@ -569,6 +569,16 @@ func (w *Window) SetFullscreen(on bool) {
 	C.gp_window_set_fullscreen(w.w, C.int(v))
 }
 
+// AnswerDrop says whether what's dragged over the window would be taken
+// where it is (platform.DropAnswerer).
+func (w *Window) AnswerDrop(ok bool) {
+	v := C.int(0)
+	if ok {
+		v = 1
+	}
+	C.gp_answer_drop(w.d.d, v)
+}
+
 // LockPointer keeps the pointer where it is (platform.PointerLocker).
 func (w *Window) LockPointer(on bool) (ok, raw bool) {
 	v := C.int(0)

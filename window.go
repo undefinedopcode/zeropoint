@@ -71,7 +71,10 @@ type Window struct {
 	dropOver      *node       // the element a drag from another app is over
 	lastState     WindowState // as last sent
 	stateSent     bool
-	dropX, dropY  float32 // where, physical px
+	dropX, dropY  float32    // where, physical px
+	dropWeb       WebDropper // the page it's over
+	dropFiles     []string   // what's dragged, as far as it's known
+	dropSeq       int        // the drag's number: a page's answer may be late
 	termsStale    bool
 	webOver       *node            // the WebView the pointer was last over
 	webHeld       webCtlHeld       // the press on a WebView's control

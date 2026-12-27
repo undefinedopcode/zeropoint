@@ -106,6 +106,9 @@ func fileType(name string) string {
 
 func newChosen(l *localFile, rel string) chosenFile {
 	name := strings.ToValidUTF8(filepath.Base(l.path), "�")
+	if l.info.IsDir() {
+		return chosenFile{localFile: l, name: name}
+	}
 	return chosenFile{localFile: l, name: name, rel: strings.ToValidUTF8(rel, "�"), ctype: fileType(name)}
 }
 
@@ -263,6 +266,12 @@ func (z *Zero) filesChosen(n *dom.Node, files []chosenFile, cancelled bool) {
 		}
 		return
 	}
+	z.filesDropped(n, files)
+}
+
+// filesDropped is filesChosen for files dropped on n.
+func (z *Zero) filesDropped(n *dom.Node, files []chosenFile) {
+	d, e := z.cur, z.scriptsOn()
 	z.setChosen(d, n, files)
 	if e == nil {
 		return
@@ -319,6 +328,7 @@ func chosenLabel(files []chosenFile, f *zfield) string {
 
 func (e *scriptEnv) setupFiles(host *js.Object) {
 	vm := e.vm
+	e.setupDrops(host)
 	host.SetOperation("fileHooks", 1, func(c js.Call) js.Value {
 		e.fileHooks = c.Arg(0).Object()
 		return js.Undefined
@@ -362,13 +372,13 @@ func (e *scriptEnv) fileHook(name string, args ...js.Value) js.Value {
 }
 
 // fileEntries are files for the prelude to make Files of: [id, name,
-// size, type, modified, path in the folder] each.
+// size, type, modified, path in the folder, whether it's a folder] each.
 func (e *scriptEnv) fileEntries(files []chosenFile) js.Value {
 	vm := e.vm
 	out := make([]js.Value, len(files))
 	for i, f := range files {
 		out[i] = vm.NewArray(vm.ToValue(e.localID(f.localFile)), vm.ToValue(f.name), vm.ToValue(f.info.Size()), vm.ToValue(f.ctype),
-			vm.ToValue(f.info.ModTime().UnixMilli()), vm.ToValue(f.rel)).Value()
+			vm.ToValue(f.info.ModTime().UnixMilli()), vm.ToValue(f.rel), js.Bool(f.info.IsDir())).Value()
 	}
 	return vm.NewArray(out...).Value()
 }

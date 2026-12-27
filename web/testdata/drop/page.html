@@ -1,0 +1,16 @@
+<!doctype html><title>t</title><style>body>*{overflow:hidden;display:block;height:40px;margin:0;box-sizing:border-box;width:300px;border:0;padding:0}</style><body style="margin:0">
+<div id=a>accept</div><div id=b>plain</div><input type=file id=f><input type=file multiple id=m><textarea id=t>abcdef</textarea><div id=c contenteditable>edit</div><div id=k>copy none</div><input type=file webkitdirectory id=w>
+<iframe id=fr srcdoc="<body style=margin:0><div id=in style=height:40px>in</div><script>for(const k of ['dragenter','dragover','dragleave','drop'])document.addEventListener(k,e=>{parent.L.push('frame '+parent.d(e));if(k!='dragenter')e.preventDefault()})&lt;/script>"></iframe><script>var L=[];
+function d(e){var t=e.dataTransfer,s=[];s.push(e.type+"@"+(e.target.id||e.target.nodeName)+" rel="+(e.relatedTarget?e.relatedTarget.id||e.relatedTarget.nodeName:null)+" c="+e.cancelable+" b="+e.buttons+"/"+e.button+" ea="+t.effectAllowed+" de="+t.dropEffect+" types="+t.types+" files="+t.files.length+" items="+[...t.items].map(i=>i.kind+":"+i.type)+" text="+JSON.stringify(t.getData("text/plain"))+" uri="+JSON.stringify(t.getData("text/uri-list")));return s.join()}
+var last;for(const k of ["dragenter","dragover","dragleave","drop","input","change","beforeinput","dragend","mousemove","mouseup","pointermove"])document.addEventListener(k,function(e){
+ if(!("dataTransfer" in e)||k=="input"||k=="beforeinput"){L.push(k+"@"+(e.target.id||e.target.nodeName)+(e.inputType?" "+e.inputType+" "+JSON.stringify(e.data)+" "+!!e.dataTransfer:"")+(e.target.files?" "+[...e.target.files].map(f=>f.name+"|"+f.webkitRelativePath):""));return}
+ L.push(d(e)+(last===e.dataTransfer?" same":" new"));last=e.dataTransfer;
+ var id=e.target.id;if(id=="k"&&k=="dragover"){e.preventDefault();e.dataTransfer.dropEffect="none"}
+ if(id=="a"){if(k!="dragenter"||window.both)e.preventDefault();
+  if(k=="drop"){var t=e.dataTransfer,its=[...t.items];window.kept=t;L.push(" files "+[...t.files].map(f=>[f.name,f.type,f.size,f.webkitRelativePath].join("|")).join(", "));
+   L.push(" entries "+its.map(i=>{var x=i.webkitGetAsEntry();return x&&[x.name,x.fullPath,x.isDirectory,x.filesystem.name,x.filesystem.root.fullPath,x.filesystem.root.name].join("|")}).join(", "));
+   its.forEach(i=>{if(i.kind=="file"){var x=i.webkitGetAsEntry();walk(x,"");if(i.getAsFileSystemHandle)i.getAsFileSystemHandle().then(async h=>L.push(" handle "+h.kind+" "+h.name+" "+await h.queryPermission()+" "+await h.queryPermission({mode:"readwrite"})),e=>L.push(" handle "+e));else L.push(" nohandle")}else i.getAsString(s=>L.push(" string "+JSON.stringify(s)))});
+   setTimeout(()=>{L.push(" after "+t.items.length+" "+t.files.length+" "+t.types+" "+t.effectAllowed+" "+t.dropEffect);},50)}}
+});
+function walk(x,p){if(!x)return;if(x.isFile)x.file(f=>L.push(p+" file "+x.fullPath+" "+f.name+" "+f.size+" "+f.type+" rel="+f.webkitRelativePath),e=>L.push(p+" err "+e));else{var r=x.createReader();r.readEntries(l=>{L.push(p+" dir "+x.fullPath+": "+l.map(y=>y.name));l.forEach(y=>walk(y,p+" "));r.readEntries(l=>L.push(p+" then "+l.length))},e=>L.push(" err "+e));x.getParent(q=>L.push(p+" parent "+q.fullPath))}}
+</script>

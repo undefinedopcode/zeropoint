@@ -152,6 +152,7 @@ uint32_t cp_mods(void) { return mods_of([NSEvent modifierFlags]); }
 
 struct cp_window {
 	uintptr_t id;
+	int drop_no; // what's dragged over it wouldn't be taken where it is
 	NSWindow *win;
 	id view;
 	int shown;
@@ -602,6 +603,14 @@ static int drop_kind(NSPasteboard *pb) {
 	return 0;
 }
 
+static NSString *drop_uris(NSPasteboard *pb) {
+	NSArray<NSURL *> *urls = [pb readObjectsForClasses:@[ NSURL.class ]
+	                                           options:@{NSPasteboardURLReadingFileURLsOnlyKey : @YES}];
+	NSMutableString *list = [NSMutableString string];
+	for (NSURL *u in urls) [list appendFormat:@"%@\r\n", u.absoluteURL.absoluteString];
+	return list;
+}
+
 - (cp_event *)drag:(id<NSDraggingInfo>)d phase:(int)phase {
 	cp_event *ev = push(CP_EV_DROP, w->id);
 	NSPoint p = [self convertPoint:d.draggingLocation fromView:nil];
@@ -612,14 +621,16 @@ static int drop_kind(NSPasteboard *pb) {
 
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)d {
 	if (!drop_kind(d.draggingPasteboard)) return NSDragOperationNone;
-	[self drag:d phase:1];
+	w->drop_no = 0;
+	cp_event *ev = [self drag:d phase:1];
+	if (ev->i0 == 1) ev->s0 = strdup(drop_uris(d.draggingPasteboard).UTF8String);
 	return NSDragOperationCopy;
 }
 
 - (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)d {
 	if (!drop_kind(d.draggingPasteboard)) return NSDragOperationNone;
 	[self drag:d phase:2];
-	return NSDragOperationCopy;
+	return w->drop_no ? NSDragOperationNone : NSDragOperationCopy;
 }
 
 - (void)draggingExited:(id<NSDraggingInfo>)d { [self drag:d phase:3]; }
@@ -630,16 +641,7 @@ static int drop_kind(NSPasteboard *pb) {
 	NSPasteboard *pb = d.draggingPasteboard;
 	int kind = drop_kind(pb);
 	if (!kind) return NO;
-	NSString *data = nil;
-	if (kind == 1) {
-		NSArray<NSURL *> *urls = [pb readObjectsForClasses:@[ NSURL.class ]
-		                                           options:@{NSPasteboardURLReadingFileURLsOnlyKey : @YES}];
-		NSMutableString *list = [NSMutableString string];
-		for (NSURL *u in urls) [list appendFormat:@"%@\r\n", u.absoluteURL.absoluteString];
-		data = list;
-	} else {
-		data = [pb stringForType:NSPasteboardTypeString];
-	}
+	NSString *data = kind == 1 ? drop_uris(pb) : [pb stringForType:NSPasteboardTypeString];
 	cp_event *ev = [self drag:d phase:4];
 	ev->s0 = strdup(data ? data.UTF8String : "");
 	return YES;
@@ -1308,6 +1310,8 @@ void cp_window_lock_pointer(cp_window *w, int on) {
 	if (on) [NSCursor hide];
 	else [NSCursor unhide];
 }
+
+void cp_window_answer_drop(cp_window *w, int ok) { w->drop_no = !ok; }
 
 void cp_window_keep_awake(cp_window *w, int on) {
 	if (on && !w->awake) {

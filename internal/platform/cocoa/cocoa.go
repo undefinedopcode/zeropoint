@@ -441,6 +441,10 @@ func (w *Window) LockPointer(on bool) (ok, raw bool) {
 	return true, false
 }
 
+// AnswerDrop says whether what's dragged over the window would be taken
+// where it is (platform.DropAnswerer).
+func (w *Window) AnswerDrop(ok bool) { C.cp_window_answer_drop(w.w, cbool(ok)) }
+
 // KeepAwake keeps the screen on (platform.KeepAwaker).
 func (w *Window) KeepAwake(on bool) bool {
 	C.cp_window_keep_awake(w.w, cbool(on))

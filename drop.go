@@ -158,7 +158,7 @@ func (w *Window) dropTarget(x, y float32, kind DropKinds) *node {
 	}
 	path := w.tree.hitPath(x, y, nil)
 	for i := len(path) - 1; i >= 0; i-- {
-		if path[i].takes(kind) {
+		if _, ok := path[i].el.web.(WebDropper); ok || path[i].takes(kind) {
 			return path[i]
 		}
 	}
@@ -175,18 +175,36 @@ func (w *Window) drop(e platform.DropEvent) {
 	}
 	switch e.Phase {
 	case platform.DropEnter, platform.DropMove:
+		if e.Phase == platform.DropEnter {
+			w.dropSeq++
+			w.dropFiles = nil
+			if kind == DropFiles && e.Data != "" {
+				w.dropFiles = parseURIList(e.Data)
+			}
+		}
 		w.dropX, w.dropY = e.X*w.scale, e.Y*w.scale
-		if t := w.dropTarget(w.dropX, w.dropY, kind); t != w.dropOver {
+		t := w.dropTarget(w.dropX, w.dropY, kind)
+		if t == nil || !w.webDrop(t, WebDropOver, kind, "") {
+			w.webDropGone()
+			w.answerDrop(t != nil)
+		} else {
+			t = nil // (a page shows for itself that it takes it)
+		}
+		if t != w.dropOver {
 			w.dropOver = t
 			w.dirty = true
 		}
 	case platform.DropLeave:
+		w.webDropGone()
 		if w.dropOver != nil {
 			w.dropOver = nil
 			w.dirty = true
 		}
 	case platform.DropDone:
 		t := w.dropTarget(w.dropX, w.dropY, kind)
+		if t != nil && w.webDrop(t, WebDropDone, kind, e.Data) {
+			return
+		}
 		if w.dropOver != nil {
 			w.dropOver = nil
 			w.dirty = true
@@ -220,6 +238,66 @@ func (w *Window) drop(e platform.DropEvent) {
 		if t.el.id != "" {
 			w.emit(d)
 		}
+	}
+}
+
+// webDrop tells the page n shows, if it's to hear of them, of a drag over
+// it, or its drop (data: what's dropped).
+func (w *Window) webDrop(n *node, ph WebDropPhase, kind DropKinds, data string) bool {
+	c, ok := n.el.web.(WebDropper)
+	if !ok {
+		return false
+	}
+	if w.dropWeb != c {
+		w.webDropGone()
+	}
+	if w.dropWeb = c; ph == WebDropDone {
+		w.dropWeb = nil
+	}
+	s := &n.style
+	x, y := (w.dropX-n.abs.X)/w.scale, (w.dropY-n.abs.Y)/w.scale
+	d := WebDrop{Phase: ph, Kind: kind, X: x - s.Padding.Left - s.BorderWidth, Y: y - s.Padding.Top - s.BorderWidth,
+		Files: w.dropFiles, Mods: appMods(Mods(w.app.sys.Mods()))}
+	if ph == WebDropDone {
+		if kind == DropFiles {
+			d.Files = parseURIList(data)
+		} else {
+			d.Text = data
+		}
+	}
+	seq, id, own := w.dropSeq, n.el.id, n.el.dropKinds&kind != 0
+	c.Drop(d, func(ok bool) {
+		w.app.Post(func() {
+			switch {
+			case ph == WebDropDone:
+				if !ok && own && id != "" && len(d.Files)+len(d.Text) > 0 {
+					w.emit(Dropped{ID: id, Files: d.Files, Text: d.Text, X: x, Y: y})
+				}
+			case seq == w.dropSeq && w.dropWeb != nil:
+				w.answerDrop(ok || own)
+			}
+		})
+	})
+	w.inputDirty(n.el.web)
+	return true
+}
+
+// webDropGone tells the page a drag was over that it's gone.
+func (w *Window) webDropGone() {
+	c := w.dropWeb
+	if w.dropWeb = nil; c == nil {
+		return
+	}
+	c.Drop(WebDrop{Phase: WebDropLeave}, func(bool) {})
+	if v, ok := c.(WebContent); ok {
+		w.inputDirty(v)
+	}
+}
+
+// answerDrop has the drag show whether it would be taken.
+func (w *Window) answerDrop(ok bool) {
+	if a, can := w.native.(platform.DropAnswerer); can {
+		a.AnswerDrop(ok)
 	}
 }
 

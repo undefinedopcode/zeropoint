@@ -34,7 +34,7 @@ enum {
 	                      // u0,u1 = bytes to delete before/after the caret. s0 and s1 are
 	                      // malloc'd (or NULL) and the receiver frees them.
 	GP_EV_DND,            // u0 = GP_DND_*; i0 = GP_DND_FILES/TEXT (0: nothing we take);
-	                      // d0,d1 = position; s0 = the dropped data on GP_DND_DROP
+	                      // d0,d1 = position; s0 = the dropped data on GP_DND_DROP, or the files' URIs on ENTER
 	                      // (malloc'd, or NULL; the receiver frees it)
 	GP_EV_DRAGOUT,        // a drag out of the window ended: i0 = dropped (and taken)
 	GP_EV_IDLE,           // an idle watch (gp_idle_watch): u0 = its id; i0 = 1 idle, 0 back
@@ -107,6 +107,7 @@ int gp_has_decorations(gp_display *d);
 void gp_set_clipboard(gp_display *d, int primary, const char *text, int len);
 char *gp_get_clipboard(gp_display *d, int primary, int *len);
 int gp_start_drag(gp_window *w, const char *uris, int ulen, const char *text, int tlen);
+void gp_answer_drop(gp_display *d, int ok);
 int gp_set_drag_icon(gp_display *d, const unsigned char *pix, int w, int h, int hx, int hy, double scale);
 void gp_set_clipboard_data(gp_display *d, const char *mime, const char *data, int len);
 int gp_has_primary_selection(gp_display *d);

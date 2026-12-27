@@ -124,6 +124,8 @@ struct gp_display {
 	struct wl_data_offer *selection_offer; // the clipboard, when another client owns it
 	struct wl_data_offer *dnd_offer;
 	gp_window *dnd_window; // the window a drag is over
+	uint32_t dnd_serial;   // its enter's
+	int dnd_refused;       // it's been said it wouldn't be taken
 	int dnd_kind;          // GP_DND_FILES or GP_DND_TEXT: what it offers that we take
 	struct wl_data_source *source; // the clipboard, when we own it
 	// A drag out of a window (gp_start_drag): what it offers, as a URI
@@ -652,7 +654,7 @@ typedef struct {
 	int utf8, plain, uris;
 } offer_info;
 
-static char *read_all(gp_display *d, int fd, int *len);
+static char *read_all(gp_display *d, int fd, int *len, int wait);
 
 static const char *text_mimes[] = {"text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "TEXT", "STRING"};
 
@@ -686,10 +688,11 @@ static const char *dnd_mime(int kind, offer_info *info) {
 	if (kind == GP_DND_FILES) return "text/uri-list";
 	return info->utf8 ? "text/plain;charset=utf-8" : "text/plain";
 }
-static void push_dnd(gp_display *d, int what, double x, double y) {
-	if (!d->dnd_window) return;
+static gp_event *push_dnd(gp_display *d, int what, double x, double y) {
+	if (!d->dnd_window) return NULL;
 	gp_event *ev = push(d, GP_EV_DND, d->dnd_window);
 	ev->u0 = what, ev->i0 = d->dnd_kind, ev->d0 = x, ev->d1 = y;
+	return ev;
 }
 static void device_enter(void *data, struct wl_data_device *dev, uint32_t serial, struct wl_surface *s,
                          wl_fixed_t x, wl_fixed_t y, struct wl_data_offer *o) {
@@ -697,6 +700,7 @@ static void device_enter(void *data, struct wl_data_device *dev, uint32_t serial
 	if (d->dnd_offer != o) destroy_offer(d->dnd_offer);
 	d->dnd_offer = o;
 	d->dnd_window = window_of(d, s);
+	d->dnd_serial = serial, d->dnd_refused = 0;
 	d->dnd_kind = 0;
 	offer_info *info = o ? wl_data_offer_get_user_data(o) : NULL;
 	if (info && info->uris) {
@@ -713,7 +717,32 @@ static void device_enter(void *data, struct wl_data_device *dev, uint32_t serial
 	} else {
 		wl_data_offer_accept(o, serial, NULL);
 	}
-	push_dnd(d, GP_DND_ENTER, wl_fixed_to_double(x), wl_fixed_to_double(y));
+	// Which files they are, if their owner says so promptly: a page is told
+	// what types they are before they're dropped.
+	char *uris = NULL;
+	int fds[2], len = 0;
+	if (d->dnd_kind == GP_DND_FILES && d->drag_source) {
+		uris = calloc(1, d->drag_uris_len + 1);
+		if (d->drag_uris_len > 0) memcpy(uris, d->drag_uris, d->drag_uris_len);
+	} else if (d->dnd_kind == GP_DND_FILES && pipe2(fds, O_CLOEXEC) == 0) {
+		wl_data_offer_receive(o, dnd_mime(d->dnd_kind, info), fds[1]);
+		close(fds[1]);
+		uris = read_all(d, fds[0], &len, 150);
+	}
+	gp_event *ev = push_dnd(d, GP_DND_ENTER, wl_fixed_to_double(x), wl_fixed_to_double(y));
+	ev->s0 = uris; // the receiver frees it
+}
+// gp_answer_drop says whether what's dragged over us would be taken where
+// it is.
+void gp_answer_drop(gp_display *d, int ok) {
+	struct wl_data_offer *o = d->dnd_offer;
+	if (!o || !d->dnd_window || !d->dnd_kind || d->dnd_refused == !ok) return;
+	d->dnd_refused = !ok;
+	wl_data_offer_accept(o, d->dnd_serial, ok ? dnd_mime(d->dnd_kind, wl_data_offer_get_user_data(o)) : NULL);
+	if (wl_data_offer_get_version(o) >= 3) {
+		int a = ok ? WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY : WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE;
+		wl_data_offer_set_actions(o, a, a);
+	}
 }
 static void device_leave(void *data, struct wl_data_device *dev) {
 	gp_display *d = data;
@@ -745,9 +774,10 @@ static void device_drop(void *data, struct wl_data_device *dev) {
 	} else if (pipe2(fds, O_CLOEXEC) == 0) {
 		wl_data_offer_receive(o, dnd_mime(d->dnd_kind, info), fds[1]);
 		close(fds[1]);
-		text = read_all(d, fds[0], &len);
+		text = read_all(d, fds[0], &len, 1000);
 	}
-	if (wl_data_offer_get_version(o) >= 3) wl_data_offer_finish(o);
+	// (Refused just now, as it was dropped, it can't be said to be done.)
+	if (wl_data_offer_get_version(o) >= 3 && !d->dnd_refused) wl_data_offer_finish(o);
 	gp_event *ev = push(d, GP_EV_DND, d->dnd_window);
 	ev->u0 = GP_DND_DROP, ev->i0 = d->dnd_kind, ev->s0 = text; // the receiver frees it
 	destroy_offer(o);
@@ -1054,13 +1084,15 @@ static char *copy_text(const char *text, int len, int *out_len) {
 
 // read_all reads fd to the end (giving up if the sender stalls for a
 // second) and closes it.
-static char *read_all(gp_display *d, int fd, int *len) {
+// read_all is what another client writes to fd, given up on once it's
+// written nothing for wait ms.
+static char *read_all(gp_display *d, int fd, int *len, int wait) {
 	wl_display_flush(d->display);
 	int cap = 4096, n = 0;
 	char *out = malloc(cap);
 	for (;;) {
 		struct pollfd p = {.fd = fd, .events = POLLIN};
-		int r = poll(&p, 1, 1000);
+		int r = poll(&p, 1, wait);
 		if (r < 0 && errno == EINTR) continue;
 		if (r <= 0) break; // the other client is stuck: give up
 		if (n + 4096 > cap) {
@@ -1109,7 +1141,7 @@ char *gp_get_clipboard(gp_display *d, int primary, int *len) {
 		wl_data_offer_receive(d->selection_offer, mime, fds[1]);
 	}
 	close(fds[1]);
-	return read_all(d, fds[0], len);
+	return read_all(d, fds[0], len, 1000);
 }
 
 int gp_has_primary_selection(gp_display *d) { return d->primary_device != NULL; }

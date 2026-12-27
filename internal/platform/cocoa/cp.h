@@ -94,6 +94,9 @@ void cp_window_set_fullscreen(cp_window *w, int on);
 // cp_window_lock_pointer keeps the pointer where it is, hidden, its
 // moves coming as CP_EV_POINTER_RELATIVE, or lets it go.
 void cp_window_lock_pointer(cp_window *w, int on);
+// cp_window_answer_drop says whether what's dragged over w would be taken
+// where it is.
+void cp_window_answer_drop(cp_window *w, int ok);
 // cp_window_keep_awake keeps the display from sleeping, or not.
 void cp_window_keep_awake(cp_window *w, int on);
 void cp_window_minimize(cp_window *w);
