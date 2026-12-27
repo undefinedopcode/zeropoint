@@ -226,6 +226,10 @@
       if (rate < 3000 || rate > 768000) throw err("NotSupportedError", "Failed to construct 'AudioContext': The hardware sample rate provided (" + rate + ") is outside the range [3000, 768000].");
     }
     var c = initContext(this, rate, 2, false);
+    if (o.sinkId !== undefined) {
+      var to = sinkOf(o.sinkId, "Failed to construct 'AudioContext': ");
+      if (to === null) sink(c, null); // (one that isn't there: the default)
+    }
     c.latency = typeof o.latencyHint === "number" ? Math.max(0, o.latencyHint) : o.latencyHint === "playback" ? 0.2 : o.latencyHint === "balanced" ? 0.1 : 0.01;
     // It starts if it may (sound's allowed: the user's interacted, or the
     // page may play anyway).
@@ -270,6 +274,39 @@
       else g.setTimeout(tryStart, 200);
     })();
   }
+  // Where it plays: the system's output ("", the only one there's to
+  // choose), or nowhere ({ type: "none" }), its time going on.
+  function AudioSinkInfo() { throw new TypeError("Failed to construct 'AudioSinkInfo': Illegal constructor"); }
+  iface("AudioSinkInfo", AudioSinkInfo);
+  var silent = new WeakSet();
+  ro(AudioSinkInfo.prototype, "type", function () { if (!silent.has(this)) throw new TypeError("Illegal invocation"); return "none"; });
+  function sinkOf(v, what) {
+    if (v === null || typeof v !== "object") return String(v);
+    if (v.type === undefined) throw new TypeError(what + "Failed to read the 'type' property from 'AudioSinkOptions': Required member is undefined.");
+    oneOf(v.type, ["none"], "AudioSinkType");
+    return null;
+  }
+  function sink(c, id) {
+    if (id === null) { silent.add(c.sink = Object.create(AudioSinkInfo.prototype)); } else c.sink = "";
+    call("mute", c.id, id === null);
+  }
+  ro(AC, "sinkId", function () { var s = st(this).sink; return s === undefined ? "" : s; });
+  def(AC, "setSinkId", function setSinkId(sinkId) {
+    var c = st(this), id, self = this;
+    try { id = sinkOf(sinkId, "Failed to execute 'setSinkId' on 'AudioContext': "); } catch (e) { return Promise.reject(e); }
+    if (c.state === "closed") return Promise.reject(err("InvalidStateError", "Failed to execute 'setSinkId' on 'AudioContext': Cannot proceed setSinkId on a closed AudioContext."));
+    if (id === "default") id = "";
+    if (id) return Promise.reject(err("NotFoundError", "AudioContext.setSinkId(): failed: the device " + id + " is not found."));
+    var was = c.sink || "";
+    if (id === "" ? was === "" : was !== "") return Promise.resolve();
+    return enqueue(c, function (res) {
+      sink(c, id);
+      later(function () { self.dispatchEvent(new g.Event("sinkchange")); });
+      res();
+    });
+  });
+  handler(AC, "sinkchange");
+  handler(AC, "error");
   ro(AC, "baseLatency", function () { st(this); return Quantum / st(this).rate; });
   ro(AC, "outputLatency", function () { var c = st(this); return c.state === "running" ? 0.02 : 0; });
   def(AC, "getOutputTimestamp", function getOutputTimestamp() {

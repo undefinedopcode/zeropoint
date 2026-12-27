@@ -7,7 +7,7 @@
 (function (g) {
   "use strict";
   if (!g.Element || !g.CSS) return;
-  var priv = new WeakMap();
+  var priv = new WeakMap(), texts = [];
   function iface(name, f, parent) {
     Object.defineProperty(f, "name", { value: name, configurable: true });
     if (parent) {
@@ -125,6 +125,9 @@
   acc(CSSNumericArray.prototype, "length", function () { return st(this).items.length; });
   def(CSSNumericArray.prototype, Symbol.iterator, function () { return st(this).items.slice()[Symbol.iterator](); });
   def(CSSNumericArray.prototype, "forEach", function forEach(f, that) { var self = this; st(this).items.forEach(function (x, i) { f.call(that, x, i, self); }); });
+  ["entries", "keys", "values"].forEach(function (k) {
+    def(CSSNumericArray.prototype, k, { [k]() { return st(this).items.slice()[k](); } }[k]);
+  });
   function numericArray(items) {
     var a = make(CSSNumericArray, { items: items });
     var px = new Proxy(a, {
@@ -684,6 +687,46 @@
     } })[name]);
   });
 
+  // ----------------------------------------------- images and positions --
+  function CSSImageValue() { illegal(); }
+  iface("CSSImageValue", CSSImageValue, CSSStyleValue);
+  function CSSPositionValue(x, y) {
+    if (!new.target) throw new TypeError("Failed to construct 'CSSPositionValue': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    if (arguments.length < 2) throw new TypeError("Failed to construct 'CSSPositionValue': 2 arguments required, but only " + arguments.length + " present.");
+    var what = "Failed to construct 'CSSPositionValue': ";
+    priv.set(this, { kind: "position", x: place(x, what, "parameter 1 is", "x"), y: place(y, what, "parameter 2 is", "y") });
+  }
+  iface("CSSPositionValue", CSSPositionValue, CSSStyleValue);
+  function place(v, what, which, axis) {
+    if (!(v instanceof CSSNumericValue)) throw new TypeError(what + which + " not of type 'CSSNumericValue'.");
+    var t = v.type(), keys = Object.keys(t).filter(function (k) { return k !== "percentHint" && t[k]; });
+    if (keys.length !== 1 || t[keys[0]] !== 1 || keys[0] !== "length" && keys[0] !== "percent") throw new TypeError(what + "Must pass length or percentage to " + axis + " in CSSPositionValue");
+    return v;
+  }
+  ["x", "y"].forEach(function (k) {
+    acc(CSSPositionValue.prototype, k, function () { return st(this, CSSPositionValue)[k]; }, function (v) {
+      st(this, CSSPositionValue)[k] = place(v, "Failed to set the '" + k + "' property on 'CSSPositionValue': ", "The provided value is", k);
+    });
+  });
+  def(CSSStyleValue.prototype, "toString", function toString() {
+    var s = st(this);
+    for (var i = 0; i < texts.length; i++) if (this instanceof texts[i][0]) return texts[i][1].call(this);
+    return s.kind === "position" ? s.x + " " + s.y : s.text != null ? s.text : "";
+  });
+  // position reads one from a computed or a specified position: two
+  // numbers, or a keyword and one in their places.
+  function position(s) {
+    var w = s.match(/[a-z]+\((?:[^()]|\([^()]*\))*\)|\S+/gi) || [], words = { left: 0, top: 0, center: 50, right: 100, bottom: 100 };
+    if (w.length === 4 && /^(left|right)$/i.test(w[0]) && /^(top|bottom)$/i.test(w[2])) {
+      w = [w[1], w[3]].map(function (v, i) { return /^(right|bottom)$/i.test(w[2 * i]) ? "calc(100% - " + v + ")" : v; });
+    }
+    if (w.length === 1) w.push("center");
+    if (w.length !== 2) return null;
+    if (/^(top|bottom)$/i.test(w[0]) || /^(left|right)$/i.test(w[1])) w.reverse();
+    var v = w.map(function (x) { return Object.prototype.hasOwnProperty.call(words, x.toLowerCase()) ? unit(words[x.toLowerCase()], "percent") : parseNumeric(x); });
+    return v[0] && v[1] ? make(CSSPositionValue, { kind: "position", x: v[0], y: v[1] }) : null;
+  }
+
   // ------------------------------------------------- parse a property --
   var numeric = /^(width|height|(min|max)-(width|height)|(margin|padding|inset|border-(top|right|bottom|left)-width|scroll-(margin|padding))(-.*)?|top|right|bottom|left|opacity|font-size|font-weight|line-height|z-index|order|flex-grow|flex-shrink|flex-basis|gap|row-gap|column-gap|column-width|column-count|letter-spacing|word-spacing|text-indent|outline-width|outline-offset|border-radius|border-.*-radius|tab-size|zoom|perspective|block-size|inline-size|(min|max)-(block|inline)-size|stroke-width|fill-opacity|stroke-opacity|shape-margin|aspect-ratio)$/;
   function valueFor(prop, s, computed) {
@@ -697,6 +740,13 @@
     if (prop === "transform" && s !== "none") {
       var t = parseTransform(s);
       if (t) return t;
+    }
+    if (prop === "object-position") {
+      var at = position(s);
+      if (at) return at;
+    }
+    if (/^(background-image|mask-image|-webkit-mask-image|list-style-image|border-image-source)$/.test(prop) && /^url\((?:"(?:[^"\\]|\\.)*"|[^"')]*|'(?:[^'\\]|\\.)*')\)$/i.test(s)) {
+      return make(CSSImageValue, { text: s, prop: prop });
     }
     if (/^-?[a-zA-Z][\w-]*$/.test(s)) return make(CSSKeywordValue, { kind: "kw", value: s });
     if (numeric.test(prop)) {
@@ -813,4 +863,9 @@
       return m;
     });
   }
+  // (the kinds' own texts, told by CSSStyleValue's one toString)
+  [CSSKeywordValue, CSSNumericValue, CSSTransformValue, CSSUnparsedValue].forEach(function (C) {
+    texts.push([C, C.prototype.toString]);
+    delete C.prototype.toString;
+  });
 })(globalThis);

@@ -270,17 +270,56 @@
   }
 
   // --------------------------------------------------- ReportingObserver --
-  // (No reports are made here, so there are none to observe.)
+  // Of what the page's content security policy refused.
+  var watching = new Set(), kept = [];
+  function reportClass(name, up, keys) {
+    var C = { [name]: function (k) { if (k !== making) throw new TypeError("Failed to construct '" + name + "': Illegal constructor"); } }[name];
+    if (up) { Object.setPrototypeOf(C.prototype, up.prototype); Object.setPrototypeOf(C, up); }
+    keys.forEach(function (k) { acc(C.prototype, k, function () { return st(this, C)[k]; }); });
+    Object.defineProperty(C.prototype, "toJSON", { value: { toJSON() { var s = st(this, C), o = {}; keys.forEach(function (k) { o[k] = s[k]; }); return o; } }.toJSON, writable: true, enumerable: true, configurable: true });
+    last(C);
+    def(name, C);
+    return C;
+  }
+  var ReportBody = reportClass("ReportBody", null, []);
+  var CSPViolationReportBody = reportClass("CSPViolationReportBody", ReportBody, ["documentURL", "referrer", "blockedURL", "effectiveDirective", "originalPolicy",
+    "sourceFile", "sample", "disposition", "statusCode", "lineNumber", "columnNumber"]);
+  reportClass("IntegrityViolationReportBody", ReportBody, ["documentURL", "blockedURL", "destination", "reportOnly"]);
+  function violated(ev) {
+    if (!ev.isTrusted) return;
+    var body = new CSPViolationReportBody(making);
+    priv.set(body, { documentURL: ev.documentURI, referrer: ev.referrer, blockedURL: ev.blockedURI, effectiveDirective: ev.effectiveDirective, originalPolicy: ev.originalPolicy,
+      sourceFile: ev.sourceFile || null, sample: ev.sample || null, disposition: ev.disposition, statusCode: ev.statusCode, lineNumber: ev.lineNumber || null, columnNumber: ev.columnNumber || null });
+    var r = { type: "csp-violation", url: ev.documentURI, body: body };
+    r.toJSON = function () { return { type: r.type, url: r.url, body: body.toJSON() }; };
+    Object.defineProperty(r, "toJSON", { enumerable: false });
+    if (kept.length < 100) kept.push(r);
+    watching.forEach(function (s) { deliver(s, r); });
+  }
+  function deliver(s, r) {
+    if (s.types && s.types.indexOf(r.type) < 0) return;
+    s.queue.push(r);
+    if (s.queue.length > 1) return;
+    g.setTimeout(function () {
+      var q = s.queue;
+      s.queue = [];
+      if (q.length) s.callback.call(s.self, q, s.self);
+    }, 0);
+  }
+  if (g.document) g.document.addEventListener("securitypolicyviolation", violated, true);
   class ReportingObserver {
     constructor(callback, options) {
       need(1, arguments.length, "construct 'ReportingObserver'");
       if (typeof callback !== "function") throw new TypeError("Failed to construct 'ReportingObserver': parameter 1 is not of type 'Function'.");
-      if (options && options.types !== undefined) Array.from(options.types, String);
-      priv.set(this, {});
+      priv.set(this, { self: this, callback: callback, queue: [], types: options && options.types !== undefined ? Array.from(options.types, String) : null, buffered: !!(options && options.buffered) });
     }
-    disconnect() { st(this, ReportingObserver); }
-    observe() { st(this, ReportingObserver); }
-    takeRecords() { st(this, ReportingObserver); return []; }
+    disconnect() { var s = st(this, ReportingObserver); watching.delete(s); s.queue = []; }
+    observe() {
+      var s = st(this, ReportingObserver);
+      watching.add(s);
+      if (s.buffered) { s.buffered = false; kept.forEach(function (r) { deliver(s, r); }); }
+    }
+    takeRecords() { var s = st(this, ReportingObserver), q = s.queue; s.queue = []; return q; }
   }
   shown(ReportingObserver, ["disconnect", "observe", "takeRecords"]);
   def("ReportingObserver", ReportingObserver);

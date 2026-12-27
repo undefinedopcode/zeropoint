@@ -379,7 +379,7 @@ func (d *Document) declarative(n *Node, not map[*Node]bool) {
 			if c.Tag == "template" && c.Namespace == "" && ShadowHostOK(n) && n.shadow == nil && !not[c] {
 				if mode := strings.ToLower(c.Attr("shadowrootmode")); mode == "open" || mode == "closed" {
 					r := &Node{Type: FragmentNode, doc: d, host: n,
-						sr: &ShadowRoot{Mode: mode, DelegatesFocus: c.HasAttr("shadowrootdelegatesfocus"),
+						sr: &ShadowRoot{Mode: mode, Manual: LowerASCII(c.Attr("shadowrootslotassignment")) == "manual", DelegatesFocus: c.HasAttr("shadowrootdelegatesfocus"),
 							Serializable: c.HasAttr("shadowrootserializable"), Clonable: c.HasAttr("shadowrootclonable"), Internals: true}}
 					n.shadow = r
 					if in := c.Content(); in != nil {

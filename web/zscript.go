@@ -375,7 +375,11 @@ type scriptEnv struct {
 	faceOn   bool               // there are some
 	// dirtyVals are the values scripts gave inputs the form doesn't have
 	// (not in the document): their value, not their value attribute.
-	dirtyVals      map[*dom.Node]string
+	dirtyVals map[*dom.Node]string
+	view      viewState // what the page's been told of what shows (zviewevents.go)
+	laidTimes int       // how often it's been laid out
+	revealed  bool      // it's had its pagereveal
+
 	navHook        callable                // the prelude's navigate events (navigation.go)
 	notes          notesState              // notification.go
 	noteHookFn     js.Value                // hears notifications' events
@@ -645,6 +649,9 @@ func (e *scriptEnv) pump(frame bool) {
 	}
 	if frame && e.d != nil && e.d == e.z.cur && (e.d.smil != nil || e.d.dom.HasAnimations()) {
 		e.z.smilTick(e.d) // (before them, which see what it makes)
+	}
+	if frame {
+		e.revealPage()
 	}
 	if frame && len(e.rafs) > 0 {
 		t := time.Now()

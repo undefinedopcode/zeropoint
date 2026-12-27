@@ -151,10 +151,18 @@
     constructor(type, init) {
       super(type, init);
       var i = init || {};
-      Object.defineProperty(this, "currentTime", { value: i.currentTime == null ? null : typeof i.currentTime === "object" ? i.currentTime : Number(i.currentTime), enumerable: true });
-      Object.defineProperty(this, "timelineTime", { value: i.timelineTime == null ? null : typeof i.timelineTime === "object" ? i.timelineTime : Number(i.timelineTime), enumerable: true });
+      function time(v) { return v == null ? null : typeof v === "object" ? v : Number(v); }
+      eventTimes.set(this, { currentTime: time(i.currentTime), timelineTime: time(i.timelineTime) });
     }
   }
+  var eventTimes = new WeakMap();
+  ["currentTime", "timelineTime"].forEach(function (k) {
+    Object.defineProperty(AnimationPlaybackEvent.prototype, k, { get: Object.getOwnPropertyDescriptor({ get [k]() {
+      var x = eventTimes.get(this);
+      if (!x) throw new TypeError("Illegal invocation");
+      return x[k];
+    } }, k).get, enumerable: true, configurable: true });
+  });
 
   // --------------------------------------------------------- timing --
   var directions = { normal: 1, reverse: 1, alternate: 1, "alternate-reverse": 1 };

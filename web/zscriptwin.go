@@ -2352,25 +2352,22 @@ func (e *scriptEnv) rawValue(n *dom.Node) any {
 	return v.text
 }
 
-// eventKind is the interface document.createEvent(name) makes an event of
-// (its name, any case, or plural; "HTMLEvents" and "SVGEvents" Event's),
-// or "" if none.
-func (e *scriptEnv) eventKind(name string) string {
-	l := strings.ToLower(name)
-	switch l {
-	case "events", "htmlevents", "svgevents":
-		return "Event"
+// oldEvents are the names document.createEvent knows, lower-cased, and
+// the interfaces they make: those Chrome has (new kinds have
+// constructors instead).
+var oldEvents = func() map[string]string {
+	m := map[string]string{"events": "Event", "htmlevents": "Event", "svgevents": "Event",
+		"mouseevents": "MouseEvent", "uievents": "UIEvent", "keyboardevents": "KeyboardEvent"}
+	for _, k := range strings.Fields(`Event UIEvent MouseEvent KeyboardEvent FocusEvent DragEvent CompositionEvent TextEvent CustomEvent
+		MessageEvent StorageEvent HashChangeEvent BeforeUnloadEvent TransitionEvent`) {
+		m[strings.ToLower(k)] = k
 	}
-	for k := range e.protos {
-		if !strings.HasSuffix(k, "Event") {
-			continue
-		}
-		if kl := strings.ToLower(k); l == kl || l == kl+"s" {
-			return k
-		}
-	}
-	return ""
-}
+	return m
+}()
+
+// eventKind is the interface document.createEvent makes for name ("":
+// none).
+func (e *scriptEnv) eventKind(name string) string { return oldEvents[dom.LowerASCII(name)] }
 
 // parseOr is s as a URL, or u if it isn't one.
 func parseOr(s string, u *url.URL) *url.URL {

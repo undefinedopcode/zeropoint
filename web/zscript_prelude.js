@@ -1419,9 +1419,17 @@
       Object.defineProperty(MediaError, k, { value: mediaErrors[k], enumerable: true });
       Object.defineProperty(MediaError.prototype, k, { value: mediaErrors[k], enumerable: true });
     });
+    var errorsOf = new WeakMap();
+    ["code", "message"].forEach(function (k, i) {
+      Object.defineProperty(MediaError.prototype, k, { get: Object.getOwnPropertyDescriptor({ get [k]() {
+        var x = errorsOf.get(this);
+        if (!x) throw new TypeError("Illegal invocation");
+        return x[i];
+      } }, k).get, enumerable: true, configurable: true });
+    });
     function mediaError(code, msg) {
       var e = Object.create(MediaError.prototype);
-      Object.defineProperties(e, { code: { value: code, enumerable: true }, message: { value: msg, enumerable: true } });
+      errorsOf.set(e, [code, msg]);
       return e;
     }
     def(g, "MediaError", MediaError);
@@ -2714,8 +2722,21 @@
       set: function (v) { if (v) this.setAttribute("playsinline", ""); else this.removeAttribute("playsinline"); },
     });
     def(VP, "getVideoPlaybackQuality", function getVideoPlaybackQuality() {
-      return { creationTime: performance.now(), totalVideoFrames: 0, droppedVideoFrames: 0, corruptedVideoFrames: 0 };
+      st(this);
+      var q = Object.create(VideoPlaybackQuality.prototype);
+      qualities.set(q, { creationTime: performance.now(), totalVideoFrames: 0, droppedVideoFrames: 0, corruptedVideoFrames: 0 });
+      return q;
     });
+    var qualities = new WeakMap();
+    function VideoPlaybackQuality() { throw new TypeError("Illegal constructor"); }
+    ["creationTime", "totalVideoFrames", "droppedVideoFrames", "corruptedVideoFrames"].forEach(function (k) {
+      Object.defineProperty(VideoPlaybackQuality.prototype, k, { get: Object.getOwnPropertyDescriptor({ get [k]() {
+        var q = qualities.get(this);
+        if (!q) throw new TypeError("Illegal invocation");
+        return q[k];
+      } }, k).get, enumerable: true, configurable: true });
+    });
+    def(g, "VideoPlaybackQuality", VideoPlaybackQuality);
     var frameCallbacks = 0;
     def(VP, "requestVideoFrameCallback", function requestVideoFrameCallback() { return ++frameCallbacks; }); // no frames come
     def(VP, "cancelVideoFrameCallback", function cancelVideoFrameCallback() {});
@@ -3602,35 +3623,36 @@
   };
   Object.keys(filters).forEach(function (k) { Object.defineProperty(NodeFilter, k, { value: filters[k], enumerable: true }); });
   def(g, "NodeFilter", NodeFilter);
+  var $$wRoot = host.priv("walkerRoot"), $$wShow = host.priv("walkerShow"), $$wFilter = host.priv("walkerFilter"), $$wAt = host.priv("walkerAt");
   function acceptNode(w, n) {
-    if (!((1 << (n.nodeType - 1)) & w.whatToShow)) return 3;
-    var f = w.filter;
+    if (!((1 << (n.nodeType - 1)) & w[$$wShow])) return 3;
+    var f = w[$$wFilter];
     if (!f) return 1;
     var r = typeof f === "function" ? f.call(undefined, n) : f.acceptNode(n);
     return Number(r) || 3;
   }
   function TreeWalker(root, what, filter) {
-    this.root = root; this.whatToShow = what >>> 0; this.filter = filter || null; this.currentNode = root;
+    this[$$wRoot] = root; this[$$wShow] = what >>> 0; this[$$wFilter] = filter || null; this[$$wAt] = root;
   }
   TreeWalker.prototype.parentNode = function () {
-    var n = this.currentNode;
-    while (n && n !== this.root) {
+    var n = this[$$wAt];
+    while (n && n !== this[$$wRoot]) {
       n = n.parentNode;
-      if (n && acceptNode(this, n) === 1) { this.currentNode = n; return n; }
+      if (n && acceptNode(this, n) === 1) { this[$$wAt] = n; return n; }
     }
     return null;
   };
   function walkChild(w, first) {
-    var n = first ? w.currentNode.firstChild : w.currentNode.lastChild;
+    var n = first ? w[$$wAt].firstChild : w[$$wAt].lastChild;
     while (n) {
       var r = acceptNode(w, n);
-      if (r === 1) { w.currentNode = n; return n; }
+      if (r === 1) { w[$$wAt] = n; return n; }
       if (r === 3) { var c = first ? n.firstChild : n.lastChild; if (c) { n = c; continue; } }
       while (n) {
         var s = first ? n.nextSibling : n.previousSibling;
         if (s) { n = s; break; }
         var p = n.parentNode;
-        if (!p || p === w.root || p === w.currentNode) return null;
+        if (!p || p === w[$$wRoot] || p === w[$$wAt]) return null;
         n = p;
       }
     }
@@ -3639,35 +3661,35 @@
   TreeWalker.prototype.firstChild = function () { return walkChild(this, true); };
   TreeWalker.prototype.lastChild = function () { return walkChild(this, false); };
   function walkSibling(w, next) {
-    var n = w.currentNode;
-    if (n === w.root) return null;
+    var n = w[$$wAt];
+    if (n === w[$$wRoot]) return null;
     for (;;) {
       var s = next ? n.nextSibling : n.previousSibling;
       while (s) {
         n = s;
         var r = acceptNode(w, n);
-        if (r === 1) { w.currentNode = n; return n; }
+        if (r === 1) { w[$$wAt] = n; return n; }
         s = next ? n.firstChild : n.lastChild;
         if (r === 2 || !s) s = next ? n.nextSibling : n.previousSibling;
       }
       n = n.parentNode;
-      if (!n || n === w.root) return null;
+      if (!n || n === w[$$wRoot]) return null;
       if (acceptNode(w, n) === 1) return null;
     }
   }
   TreeWalker.prototype.nextSibling = function () { return walkSibling(this, true); };
   TreeWalker.prototype.previousSibling = function () { return walkSibling(this, false); };
   TreeWalker.prototype.nextNode = function () {
-    var n = this.currentNode, r = 1;
+    var n = this[$$wAt], r = 1;
     for (;;) {
       while (r !== 2 && n.firstChild) {
         n = n.firstChild;
         r = acceptNode(this, n);
-        if (r === 1) { this.currentNode = n; return n; }
+        if (r === 1) { this[$$wAt] = n; return n; }
       }
       var s = null, t = n;
       while (t) {
-        if (t === this.root) return null;
+        if (t === this[$$wRoot]) return null;
         s = t.nextSibling;
         if (s) break;
         t = t.parentNode;
@@ -3675,30 +3697,30 @@
       if (!s) return null;
       n = s;
       r = acceptNode(this, n);
-      if (r === 1) { this.currentNode = n; return n; }
+      if (r === 1) { this[$$wAt] = n; return n; }
     }
   };
   TreeWalker.prototype.previousNode = function () {
-    var n = this.currentNode;
-    while (n !== this.root) {
+    var n = this[$$wAt];
+    while (n !== this[$$wRoot]) {
       var s = n.previousSibling;
       while (s) {
         n = s;
         var r = acceptNode(this, n);
         while (r !== 2 && n.lastChild) { n = n.lastChild; r = acceptNode(this, n); }
-        if (r === 1) { this.currentNode = n; return n; }
+        if (r === 1) { this[$$wAt] = n; return n; }
         s = n.previousSibling;
       }
-      if (n === this.root || !n.parentNode) return null;
+      if (n === this[$$wRoot] || !n.parentNode) return null;
       n = n.parentNode;
-      if (acceptNode(this, n) === 1) { this.currentNode = n; return n; }
+      if (acceptNode(this, n) === 1) { this[$$wAt] = n; return n; }
     }
     return null;
   };
   // (its position lives in the DOM, which moves it off nodes being
   // removed: the DOM's NodeIterator pre-removing steps)
   function NodeIterator(root, what, filter) {
-    this.root = root; this.whatToShow = what >>> 0; this.filter = filter || null;
+    this[$$wRoot] = root; this[$$wShow] = what >>> 0; this[$$wFilter] = filter || null;
     host.iterNew(this, root);
   }
   Object.defineProperty(NodeIterator.prototype, "referenceNode", { configurable: true, enumerable: true, get: { "get referenceNode": function () { return host.iterAt(this, 0); } }["get referenceNode"] });
@@ -3720,14 +3742,29 @@
   function iterTraverse(it, next) {
     var n = host.iterAt(it, 0), before = host.iterAt(it, 1);
     for (;;) {
-      if (next) { if (!before) { n = following(n, it.root); if (!n) return null; } before = false; }
-      else { if (before) { n = preceding(n, it.root); if (!n) return null; } before = true; }
+      if (next) { if (!before) { n = following(n, it[$$wRoot]); if (!n) return null; } before = false; }
+      else { if (before) { n = preceding(n, it[$$wRoot]); if (!n) return null; } before = true; }
       if (acceptNode(it, n) === 1) { host.iterSet(it, n, before); return n; }
     }
   }
   NodeIterator.prototype.nextNode = function () { return iterTraverse(this, true); };
   NodeIterator.prototype.previousNode = function () { return iterTraverse(this, false); };
   NodeIterator.prototype.detach = function () {};
+  // slotAcc gives P an attribute that's what slot of its objects holds.
+  function slotAcc(P, k, slot, set) {
+    var get = { get [k]() { var v = this[slot]; if (v === undefined) throw new TypeError("Illegal invocation"); return v; } };
+    Object.defineProperty(P, k, { get: Object.getOwnPropertyDescriptor(get, k).get, set: set && Object.getOwnPropertyDescriptor({ set [k](v) { set.call(this, v); } }, k).set, enumerable: true, configurable: true });
+  }
+  [TreeWalker, NodeIterator].forEach(function (C) {
+    slotAcc(C.prototype, "root", $$wRoot);
+    slotAcc(C.prototype, "whatToShow", $$wShow);
+    slotAcc(C.prototype, "filter", $$wFilter);
+  });
+  slotAcc(TreeWalker.prototype, "currentNode", $$wAt, function (v) {
+    if (this[$$wAt] === undefined) throw new TypeError("Illegal invocation");
+    if (!v || typeof v.nodeType !== "number") throw new TypeError("Failed to set the 'currentNode' property on 'TreeWalker': Failed to convert value to 'Node'.");
+    this[$$wAt] = v;
+  });
   def(g, "TreeWalker", TreeWalker);
   def(g, "NodeIterator", NodeIterator);
   if (g.Document && g.Document.prototype) {
@@ -3767,7 +3804,7 @@
     function iface(name, parent, ctor) {
       var C = ctor || { [name]: function () { throw new TypeError("Illegal constructor"); } }[name];
       C.prototype = Object.create(parent.prototype, { constructor: { value: C, writable: true, configurable: true } });
-      Object.setPrototypeOf(C, parent);
+      if (parent !== Object) Object.setPrototypeOf(C, parent);
       Object.defineProperty(C.prototype, Symbol.toStringTag, { value: name, configurable: true });
       def(g, name, C);
       return C;
@@ -3791,7 +3828,7 @@
     getters(NHE.prototype, ["key", "id", "index", "sameDocument"]);
     Object.defineProperty(NHE.prototype, "url", { configurable: true, enumerable: true, get: function () { var x = S(this); return x.sameDocument || x.index >= 0 ? x.url : null; } });
     def(NHE.prototype, "getState", function getState() { var x = S(this); return x.index >= 0 && x.sameDocument ? clone(host.navState(x.index)) : undefined; });
-    getters(NavigationTransition.prototype, ["navigationType", "from", "finished"]);
+    getters(NavigationTransition.prototype, ["navigationType", "from", "to", "committed", "finished"]);
     getters(NavigationDestination.prototype, ["url", "key", "id", "index", "sameDocument"]);
     def(NavigationDestination.prototype, "getState", function getState() { return clone(S(this).state); });
     getters(NavigationActivation.prototype, ["from", "entry", "navigationType"]);
@@ -3841,7 +3878,11 @@
     getters(NavigationCurrentEntryChangeEvent.prototype, ["navigationType", "from"]);
 
     var nav = make(Navigation, {});
-    var entries = [], current = -1, byID = new Map(), lastCurrent = null, ongoing = null, transition = null, activation;
+    var entries = [], current = -1, byID = new Map(), lastCurrent = null, ongoing = null, transition = null, leaving = null, activation;
+    // (crypto.randomUUID is for secure pages only)
+    function newID() {
+      return "10000000-1000-4000-8000-100000000000".replace(/[018]/g, function (c) { return (c ^ Math.random() * 16 >> c / 4).toString(16); });
+    }
     // refresh: the entries as the session history has them now; those
     // gone are disposed.
     function refresh() {
@@ -3963,7 +4004,11 @@
         host.navDo("same", dest.href, o.kind === "replace", o.state, !!o.hasState);
         return "intercept";
       }
-      if (!sameDoc) ongoing = null; // (the page goes)
+      if (!sameDoc) {
+        ongoing = null; // (the page goes)
+        leaving = !sameOrigin ? null : { url: dest.href, kind: o.kind, entry: o.kind === "reload" ? cur() : destEntry ||
+          make(NHE, { url: dest.href, key: o.kind === "replace" && cur() ? slot.get(cur()).key : newID(), id: newID(), index: current + (o.kind === "replace" ? 0 : 1), sameDocument: false }) };
+      }
       return "";
     }
     // a commit in the document: the entry changed (kind: how)
@@ -3980,7 +4025,8 @@
       var x = st.ev, finished;
       var done = new Promise(function (res, rej) { st.resolveT = res; st.rejectT = rej; });
       done.catch(function () {});
-      st.transition = transition = make(NavigationTransition, { navigationType: st.kind, from: st.from, finished: done });
+      // (one that's handled: the others are over at once)
+      if (x.intercepted) st.transition = transition = make(NavigationTransition, { navigationType: st.kind, from: st.from, to: x.destination || null, committed: Promise.resolve(), finished: done });
       Promise.all((x.handlers || []).map(function (h) { return h(); })).then(function () {
         if (ongoing !== st) return;
         ongoing = null;
@@ -4004,6 +4050,13 @@
     }
     host.navHook(function (phase, info) {
       if (phase === "commit") { onCommit(info.kind); return ""; }
+      if (phase === "swap") {
+        // (where it's going is for its own origin to know)
+        var to = new URL(info.url, location.href).origin !== location.origin ? null : leaving ||
+          { kind: "push", entry: make(NHE, { url: info.url, key: newID(), id: newID(), index: current + 1, sameDocument: false }) };
+        g.dispatchEvent(new g.PageSwapEvent("pageswap", { activation: to && make(NavigationActivation, { from: cur(), entry: to.entry, navigationType: to.kind }), viewTransition: null }));
+        return "";
+      }
       return fireNavigate({ kind: info.kind, url: info.url, user: info.user, source: info.source, sameDoc: info.sameDoc,
         pushState: info.sameDoc && info.kind !== "traverse", key: info.key, id: info.id, form: info.form });
     });
@@ -5376,6 +5429,7 @@
     return u || new Uint8Array(host.fileBytes(l.local, l.at, l.size));
   }
   function blobBuffer(b) { return b[$$bytes] ? b[$$bytes].slice().buffer : bytesOf(b).buffer; }
+  Blob.prototype.textStream = function textStream() { return this.stream().pipeThrough(new g.TextDecoderStream()); };
   Blob.prototype.text = function text() { var b = this; return new Promise(function (ok) { ok(new TextDecoder().decode(bytesOf(b))); }); };
   Blob.prototype.arrayBuffer = function arrayBuffer() { var b = this; return new Promise(function (ok) { ok(blobBuffer(b)); }); };
   // slice is by bytes; negative positions are from the end.
@@ -5960,7 +6014,7 @@
         } }["set " + name] });
     }
     reflect("ariaActiveDescendantElement", "aria-activedescendant", false);
-    ["Controls", "DescribedBy", "Details", "ErrorMessage", "FlowTo", "LabelledBy", "Owns"].forEach(function (k) {
+    ["Actions", "Controls", "DescribedBy", "Details", "ErrorMessage", "FlowTo", "LabelledBy", "Owns"].forEach(function (k) {
       reflect("aria" + k + "Elements", "aria-" + k.toLowerCase(), true);
     });
     // ElementInternals have them too, kept apart from the attributes: the
@@ -5981,7 +6035,7 @@
     }
     own("ariaActiveDescendantElement", function (d) { var x = d.aria && d.aria.active; return x && near(d.el, x) ? x : null; },
       function (d, v) { (d.aria = d.aria || {}).active = v === null || v === undefined ? null : el1("ariaActiveDescendantElement", v); });
-    ["Controls", "DescribedBy", "Details", "ErrorMessage", "FlowTo", "LabelledBy", "Owns"].forEach(function (k) {
+    ["Actions", "Controls", "DescribedBy", "Details", "ErrorMessage", "FlowTo", "LabelledBy", "Owns"].forEach(function (k) {
       var name = "aria" + k + "Elements";
       own(name, function (d) {
         var xs = d.aria && d.aria[name];
@@ -8677,6 +8731,12 @@
   // Request reads its body as Response does (Body); both have bytes().
   Blob.prototype.bytes = function bytes() { return this.arrayBuffer().then(function (b) { return new Uint8Array(b); }); };
   Response.prototype.bytes = function bytes() { return this[$$take]().then(function (b) { return new Uint8Array(b); }); };
+  [["Request", Request], ["Response", Response]].forEach(function (x) {
+    x[1].prototype.textStream = { textStream() {
+      if (this.bodyUsed || this.body && this.body.locked) return Promise.reject(new TypeError("Failed to execute 'textStream' on '" + x[0] + "': body stream already read"));
+      return (this.body || new ReadableStream({ start: function (c) { c.close(); } })).pipeThrough(new g.TextDecoderStream());
+    } }.textStream;
+  });
   ["arrayBuffer", "text", "json", "blob", "formData", "bytes", $$take].forEach(function (k) {
     Object.defineProperty(Request.prototype, k, { value: Response.prototype[k], writable: true, configurable: true, enumerable: typeof k === "string" });
   });
@@ -8937,10 +8997,15 @@
     var e = new Event(type, init);
     Object.setPrototypeOf(e, TaskPriorityChangeEvent.prototype);
     if (!init || init.previousPriority === undefined) throw new TypeError("Failed to construct 'TaskPriorityChangeEvent': required member previousPriority is undefined.");
-    Object.defineProperty(e, "previousPriority", { value: checkPriority(String(init.previousPriority), "TaskPriorityChangeEvent"), enumerable: true });
+    wasPriority.set(e, checkPriority(String(init.previousPriority), "TaskPriorityChangeEvent"));
     return e;
   }
   TaskPriorityChangeEvent.prototype = Object.create(Event.prototype, { constructor: { value: TaskPriorityChangeEvent, writable: true, configurable: true } });
+  var wasPriority = new WeakMap();
+  Object.defineProperty(TaskPriorityChangeEvent.prototype, "previousPriority", { get: Object.getOwnPropertyDescriptor({ get previousPriority() {
+    if (!wasPriority.has(this)) throw new TypeError("Illegal invocation");
+    return wasPriority.get(this);
+  } }, "previousPriority").get, enumerable: true, configurable: true });
   function TaskController(init) {
     var p = init && init.priority !== undefined ? checkPriority(String(init.priority), "TaskController") : "user-visible";
     this[$$ctl] = newTaskSignal(p);
@@ -10561,6 +10626,7 @@
     "accelerometer": "denied", "gyroscope": "denied", "magnetometer": "denied", "local-fonts": "denied",
     "storage-access": "granted", "window-management": "denied", "payment-handler": "denied"
   };
+  var $$pName = host.priv("permissionName"), $$pState = host.priv("permissionState"), $$gCode = host.priv("errorCode"), $$gText = host.priv("errorText");
   class PermissionStatus extends EventTarget {
     constructor(token) { if (token !== $$make) throw new TypeError("Illegal constructor"); super(); this[$$onmessage] = null; }
     get onchange() { return this[$$onmessage]; }
@@ -10589,25 +10655,29 @@
         // (notifications: as Notification.permission, "default" asking)
         if (name === "notifications" && host.notePermission) state = host.notePermission().replace("default", "prompt");
         if (name === "screen-wake-lock" && host.wakeState) state = host.wakeState();
-        Object.defineProperty(st, "name", { value: name, enumerable: true });
-        Object.defineProperty(st, "state", { value: state, enumerable: true });
+        st[$$pName] = name;
+        st[$$pState] = state;
         resolve(st);
       });
     }
   }
+  slotAcc(PermissionStatus.prototype, "name", $$pName);
+  slotAcc(PermissionStatus.prototype, "state", $$pState);
   def(g, "PermissionStatus", PermissionStatus);
   def(g, "Permissions", Permissions);
   class GeolocationPositionError {
     constructor(token, code, message) {
       if (token !== $$make) throw new TypeError("Illegal constructor");
-      Object.defineProperty(this, "code", { value: code, enumerable: true });
-      Object.defineProperty(this, "message", { value: message, enumerable: true });
+      this[$$gCode] = code;
+      this[$$gText] = message;
     }
   }
   [["PERMISSION_DENIED", 1], ["POSITION_UNAVAILABLE", 2], ["TIMEOUT", 3]].forEach(function (c) {
     Object.defineProperty(GeolocationPositionError, c[0], { value: c[1], enumerable: true });
     Object.defineProperty(GeolocationPositionError.prototype, c[0], { value: c[1], enumerable: true });
   });
+  slotAcc(GeolocationPositionError.prototype, "code", $$gCode);
+  slotAcc(GeolocationPositionError.prototype, "message", $$gText);
   def(g, "GeolocationPositionError", GeolocationPositionError);
   class Geolocation {
     constructor(token) { if (token !== $$make) throw new TypeError("Illegal constructor"); this[$$gen] = 0; }
@@ -10924,16 +10994,29 @@
   // ResizeObserver: each target's size checked after each layout (and
   // once it's observed), its callback told of those that changed.
   var resizeObservers = new Set();
+  var sizesOf = new WeakMap();
+  function sizeIface(name, keys) {
+    var C = { [name]: function () { throw new TypeError("Illegal constructor"); } }[name];
+    keys.forEach(function (k) {
+      Object.defineProperty(C.prototype, k, { get: Object.getOwnPropertyDescriptor({ get [k]() {
+        var x = sizesOf.get(this);
+        if (!x || !(k in x)) throw new TypeError("Illegal invocation");
+        return x[k];
+      } }, k).get, enumerable: true, configurable: true });
+    });
+    def(g, name, C);
+    return function (x) { var o = Object.create(C.prototype); sizesOf.set(o, x); return o; };
+  }
+  var newSize = sizeIface("ResizeObserverSize", ["inlineSize", "blockSize"]);
+  var newEntry = sizeIface("ResizeObserverEntry", ["target", "contentRect", "borderBoxSize", "contentBoxSize", "devicePixelContentBoxSize"]);
   function sizeEntry(el, s) {
-    var cw = s[0], ch = s[1], r = { x: s[4], y: s[5], width: cw, height: ch, top: s[5], left: s[4], right: s[4] + cw, bottom: s[5] + ch };
-    r.toJSON = function () { return r; };
-    var dpr = g.devicePixelRatio || 1;
-    return {
-      target: el, contentRect: r,
-      contentBoxSize: [{ inlineSize: cw, blockSize: ch }],
-      borderBoxSize: [{ inlineSize: s[2], blockSize: s[3] }],
-      devicePixelContentBoxSize: [{ inlineSize: Math.round(cw * dpr), blockSize: Math.round(ch * dpr) }],
-    };
+    var cw = s[0], ch = s[1], dpr = g.devicePixelRatio || 1;
+    function size(w, h) { return Object.freeze([newSize({ inlineSize: w, blockSize: h })]); }
+    return newEntry({
+      target: el, contentRect: new g.DOMRectReadOnly(s[4], s[5], cw, ch),
+      contentBoxSize: size(cw, ch), borderBoxSize: size(s[2], s[3]),
+      devicePixelContentBoxSize: size(Math.round(cw * dpr), Math.round(ch * dpr)),
+    });
   }
   function checkResizes() {
     resizeObservers.forEach(function (ro) {
@@ -10962,7 +11045,10 @@
   }
   ResizeObserver.prototype.observe = function (el, opts) {
     if (!(el instanceof Element)) throw new TypeError("Failed to execute 'observe' on 'ResizeObserver': parameter 1 is not of type 'Element'.");
-    var box = (opts && opts.box) || "content-box";
+    var box = opts === undefined || opts === null || opts.box === undefined ? "content-box" : String(opts.box);
+    if (box !== "content-box" && box !== "border-box" && box !== "device-pixel-content-box") {
+      throw new TypeError("Failed to execute 'observe' on 'ResizeObserver': Failed to read the 'box' property from 'ResizeObserverOptions': The provided value '" + box + "' is not a valid enum value of type ResizeObserverBoxOptions.");
+    }
     this[$$targets].set(el, { box: box, last: [-1, -1] }); // as the spec has it: the first size is reported, 0x0 too
     resizeObservers.add(this);
     watchResizes();
@@ -11032,14 +11118,15 @@
   // ------------------------------------------------ BroadcastChannel --
   // To the others of its name in every window of this origin (the
   // engine's, web/zscriptports.go).
+  var $$bName = host.priv("channelName");
   class BroadcastChannel extends EventTarget {
     constructor(name) {
       super();
       if (arguments.length < 1) throw new TypeError("Failed to construct 'BroadcastChannel': 1 argument required, but only 0 present.");
-      Object.defineProperty(this, "name", { value: String(name), enumerable: true });
+      this[$$bName] = String(name);
       this[$$closed] = false;
       this[$$onmessage] = null;
-      host.bcOpen(this, this.name);
+      host.bcOpen(this, this[$$bName]);
     }
     get onmessage() { return this[$$onmessage]; }
     set onmessage(f) {
@@ -11049,7 +11136,7 @@
     }
     postMessage(data) {
       if (this[$$closed]) throw new DOMException("Failed to execute 'postMessage' on 'BroadcastChannel': Channel is closed", "InvalidStateError");
-      host.bcPost(this, this.name, data);
+      host.bcPost(this, this[$$bName], data);
     }
     close() {
       if (this[$$closed]) return;
@@ -11060,6 +11147,8 @@
   host.bcHook(function (c, data, origin) {
     if (!c[$$closed]) c.dispatchEvent(new MessageEvent("message", { data: data, origin: origin }));
   });
+  slotAcc(BroadcastChannel.prototype, "name", $$bName);
+  host.handlerProps(BroadcastChannel.prototype, "messageerror");
   def(g, "BroadcastChannel", BroadcastChannel);
 
   // ------------------------------------- screen.orientation, visualViewport --

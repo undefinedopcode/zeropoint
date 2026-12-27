@@ -619,7 +619,10 @@
     constructor() { if (new.target === AbstractRange) throw new TypeError("Illegal constructor"); }
     get collapsed() { return this.startContainer === this.endContainer && this.startOffset === this.endOffset; }
   }
-  class StaticRange extends AbstractRange {
+  class NodeRange extends AbstractRange {
+    constructor() { super(); if (new.target === NodeRange) throw new TypeError("Illegal constructor"); }
+  }
+  class StaticRange extends NodeRange {
     constructor(init) {
       super();
       if (!init) throw new TypeError("Failed to construct 'StaticRange': 1 argument required, but only 0 present.");
@@ -631,13 +634,15 @@
   function sr(o) { var v = ranges.get(o); if (!v) throw new TypeError("Illegal invocation"); return v; }
   define("AbstractRange", AbstractRange);
   define("StaticRange", StaticRange);
-  if (g.Range) { Object.setPrototypeOf(g.Range.prototype, AbstractRange.prototype); Object.setPrototypeOf(g.Range, AbstractRange); }
+  // (NodeRange: a range whose ends are in nodes, as both are)
+  define("NodeRange", NodeRange);
+  if (g.Range) { Object.setPrototypeOf(g.Range.prototype, NodeRange.prototype); Object.setPrototypeOf(g.Range, NodeRange); }
   // The boundary points are AbstractRange's: a StaticRange's its own, a
   // Range's (live) the prelude's.
   [["startContainer", "sc"], ["startOffset", "so"], ["endContainer", "ec"], ["endOffset", "eo"]].forEach(function (b) {
     var k = b[0], d = g.Range && Object.getOwnPropertyDescriptor(g.Range.prototype, k), live = d && d.get;
     if (d) delete g.Range.prototype[k];
-    Object.defineProperty(AbstractRange.prototype, k, { enumerable: true, configurable: true, get: { ["get " + k]: function () {
+    Object.defineProperty((/Container/.test(k) ? NodeRange : AbstractRange).prototype, k, { enumerable: true, configurable: true, get: { ["get " + k]: function () {
       var v = ranges.get(this);
       if (v) return v[b[1]];
       if (live) return live.call(this);

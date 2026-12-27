@@ -2,6 +2,7 @@ package webaudio
 
 import (
 	"sync"
+	"sync/atomic"
 
 	"github.com/undefinedopcode/zeropoint/audio"
 )
@@ -15,6 +16,7 @@ type Output struct {
 
 	mu      sync.Mutex
 	running bool
+	muted   atomic.Bool  // it plays to nothing
 	queue   [][2]float32 // rendered frames not yet mixed
 	pos     float64      // (resampling: where in the queue the next frame is)
 }
@@ -34,6 +36,9 @@ func (o *Output) Run(on bool) {
 		o.mixer.Remove(o)
 	}
 }
+
+// Mute has it play to nothing, its time going on as ever.
+func (o *Output) Mute(on bool) { o.muted.Store(on) }
 
 // Running says whether it runs.
 func (o *Output) Running() bool {
@@ -56,7 +61,12 @@ func (o *Output) Mix(buf []float32) {
 		events = o.g.TakeEvents()
 		o.g.Mu.Unlock()
 	}
+	muted := o.muted.Load()
 	for i := range frames {
+		if muted {
+			o.pos += step
+			continue
+		}
 		k := int(o.pos)
 		f := float32(o.pos - float64(k))
 		a, b := o.queue[k], o.queue[k+1]

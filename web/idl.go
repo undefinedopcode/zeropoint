@@ -24,6 +24,7 @@ type idlMember struct {
 	name    string
 	n       int
 	promise bool // it returns a promise
+	length  bool // only its length's told (its errors are its own: a promise's, made later)
 }
 
 // idlTable is idllengths.txt by interface ("window" for the window's
@@ -50,6 +51,7 @@ var idlTable = sync.OnceValue(func() map[string][]idlMember {
 			continue
 		}
 		m.n, m.promise = n, len(rest) > 1 && rest[1] == "promise"
+		m.length = len(rest) > 1 && rest[1] == "length"
 		t[iface] = append(t[iface], m)
 	}
 	return t
@@ -100,6 +102,10 @@ func (e *scriptEnv) applyIDL() {
 		for _, m := range list {
 			if m.name == "" {
 				add(nil, c, "", "Failed to construct '"+iface+"': ", m)
+			} else if p != nil && m.length {
+				if v, ok := p.OwnData(m.name); ok && v.Object() != nil {
+					v.Object().Define("length", e.vm.ToValue(m.n), js.Configurable)
+				}
 			} else if p != nil {
 				if v, ok := p.OwnData(m.name); ok {
 					add(p, v.Object(), "Failed to execute '"+m.name+"' on '"+iface+"': ", "", m)

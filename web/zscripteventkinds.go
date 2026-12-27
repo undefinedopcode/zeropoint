@@ -66,7 +66,7 @@ func sameAs(k string) func(*scriptEnv, *jsEvent) any {
 // eventKinds are the event interfaces, parents first.
 var eventKinds = []evKind{
 	{name: "CustomEvent", parent: "Event", fields: []evField{ef("detail", nil)}, methods: []string{"initCustomEvent"}},
-	{name: "UIEvent", parent: "Event", fields: []evField{ef("view", nil), ef("detail", 0.0), ef("sourceCapabilities", nil),
+	{name: "UIEvent", parent: "Event", fields: []evField{ef("view", nil), ef("detail", 0.0), ef("sourceCapabilities", nil), ef("pseudoTarget", nil),
 		derived("which", func(_ *scriptEnv, x *jsEvent) any {
 			switch x.kind {
 			case "KeyboardEvent":
@@ -96,7 +96,7 @@ var eventKinds = []evKind{
 			}
 			return e.targetValue(seenTarget(x))
 		})), methods: []string{"getModifierState", "initMouseEvent"}},
-	{name: "WheelEvent", parent: "MouseEvent", fields: []evField{ef("deltaX", 0.0), ef("deltaY", 0.0), ef("deltaZ", 0.0), ef("deltaMode", 0.0),
+	{name: "WheelEvent", parent: "MouseEvent", fields: []evField{ef("deltaX", 0.0), ef("deltaY", 0.0), ef("deltaZ", 0.0), ef("deltaMode", 0.0), ef("momentum", false),
 		derived("wheelDelta", func(_ *scriptEnv, x *jsEvent) any { return math.Trunc(-evNum(x, "deltaY")) }),
 		derived("wheelDeltaX", func(_ *scriptEnv, x *jsEvent) any { return math.Trunc(-evNum(x, "deltaX")) }),
 		derived("wheelDeltaY", func(_ *scriptEnv, x *jsEvent) any { return math.Trunc(-evNum(x, "deltaY")) })},
@@ -121,11 +121,11 @@ var eventKinds = []evKind{
 	{name: "ProgressEvent", parent: "Event", fields: []evField{ef("lengthComputable", false), ef("loaded", 0.0), ef("total", 0.0)}},
 	{name: "SubmitEvent", parent: "Event", fields: []evField{ef("submitter", nil)}},
 	{name: "ErrorEvent", parent: "Event", fields: []evField{ef("message", ""), ef("filename", ""), ef("lineno", 0.0), ef("colno", 0.0), ef("error", js.Undefined)}},
-	{name: "AnimationEvent", parent: "Event", fields: []evField{ef("animationName", ""), ef("elapsedTime", 0.0), ef("pseudoElement", ""), ef("animation", nil)}},
-	{name: "TransitionEvent", parent: "Event", fields: []evField{ef("propertyName", ""), ef("elapsedTime", 0.0), ef("pseudoElement", ""), ef("animation", nil)}},
+	{name: "AnimationEvent", parent: "Event", fields: []evField{ef("animationName", ""), ef("elapsedTime", 0.0), ef("pseudoElement", ""), ef("animation", nil), ef("pseudoTarget", nil)}},
+	{name: "TransitionEvent", parent: "Event", fields: []evField{ef("propertyName", ""), ef("elapsedTime", 0.0), ef("pseudoElement", ""), ef("animation", nil), ef("pseudoTarget", nil)}},
 	{name: "PageTransitionEvent", parent: "Event", fields: []evField{ef("persisted", false)}},
 	{name: "TrackEvent", parent: "Event", fields: []evField{ef("track", nil)}},
-	{name: "IDBVersionChangeEvent", parent: "Event", fields: []evField{ef("oldVersion", 0.0), ef("newVersion", nil)}},
+	{name: "IDBVersionChangeEvent", parent: "Event", fields: []evField{ef("oldVersion", 0.0), ef("newVersion", nil), ef("dataLoss", "none"), ef("dataLossMessage", "")}},
 	{name: "PromiseRejectionEvent", parent: "Event", fields: []evField{ef("promise", nil), ef("reason", js.Undefined)}},
 	{name: "StorageEvent", parent: "Event", fields: []evField{ef("key", nil), ef("oldValue", nil), ef("newValue", nil), ef("url", ""), ef("storageArea", nil)}, methods: []string{"initStorageEvent"}},
 	{name: "BeforeUnloadEvent", parent: "Event"},
@@ -137,8 +137,13 @@ var eventKinds = []evKind{
 	{name: "ToggleEvent", parent: "Event", fields: []evField{ef("oldState", ""), ef("newState", ""), ef("source", nil)}},
 	{name: "CommandEvent", parent: "Event", fields: []evField{ef("command", ""), ef("source", nil)}},
 	{name: "FormDataEvent", parent: "Event", fields: []evField{ef("formData", nil)}},
-	{name: "MessageEvent", parent: "Event", fields: []evField{ef("data", nil), ef("origin", ""), ef("lastEventId", ""), ef("source", nil), ef("ports", nil)},
+	{name: "MessageEvent", parent: "Event", fields: []evField{ef("data", nil), ef("origin", ""), ef("lastEventId", ""), ef("source", nil), ef("ports", nil), ef("userActivation", nil)},
 		methods: []string{"initMessageEvent"}},
+	{name: "PageRevealEvent", parent: "Event", fields: []evField{ef("viewTransition", nil)}},
+	{name: "PageSwapEvent", parent: "Event", fields: []evField{ef("activation", nil), ef("viewTransition", nil)}},
+	{name: "ContentVisibilityAutoStateChangeEvent", parent: "Event", fields: []evField{ef("skipped", false)}},
+	{name: "SnapEvent", parent: "Event", fields: []evField{ef("snapTargetBlock", nil), ef("snapTargetInline", nil)}},
+	{name: "MediaStreamEvent", parent: "Event", fields: []evField{ef("stream", nil)}},
 	{name: "MediaQueryListEvent", parent: "Event", fields: []evField{ef("media", ""), ef("matches", false)}},
 }
 

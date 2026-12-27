@@ -122,21 +122,22 @@ func (pg *Page) across(c *Box, mode string) string {
 // snapPoint is a place a container may come to rest on one axis.
 type snapPoint struct {
 	at   float32
-	stop bool // scroll-snap-stop: always
+	node *dom.Node // whose area it is
+	stop bool      // scroll-snap-stop: always
 	// covers: the area's larger than the port, which may rest anywhere
 	// from lo to hi in it.
 	covers bool
 	lo, hi float32
 }
 
-// pointsFor are the snap positions of an area [at, at+size) aligned by a
+// pointsFor are the snap positions of n's area [at, at+size) aligned by a
 // in a port [p, p+pw).
-func pointsFor(at, size, p, pw float32, a string, stop bool) []snapPoint {
+func pointsFor(n *dom.Node, at, size, p, pw float32, a string, stop bool) []snapPoint {
 	if size > pw {
 		s, e := at-p, at+size-(p+pw)
-		return []snapPoint{{at: align(at, size, p, pw, a, 0), stop: stop, covers: true, lo: s, hi: e}, {at: s, stop: stop}, {at: e, stop: stop}}
+		return []snapPoint{{at: align(at, size, p, pw, a, 0), node: n, stop: stop, covers: true, lo: s, hi: e}, {at: s, node: n, stop: stop}, {at: e, node: n, stop: stop}}
 	}
-	return []snapPoint{{at: align(at, size, p, pw, a, 0), stop: stop}}
+	return []snapPoint{{at: align(at, size, p, pw, a, 0), node: n, stop: stop}}
 }
 
 // snapPoints are container c's snap positions (c nil: the viewport's), on
@@ -149,10 +150,10 @@ func (pg *Page) snapPoints(c *Box, t style.SnapType) (xs, ys []snapPoint) {
 		if b.Node != nil && b.Pseudo == "" && (b.Style.SnapAlign[0] != "" || b.Style.SnapAlign[1] != "") && pg.scroller(b) == c {
 			x, y, w, h := area(b)
 			if a := b.Style.SnapAlign[1]; sx && a != "" {
-				xs = append(xs, pointsFor(x, w, p.x, p.w, pg.across(c, a), b.Style.SnapStop)...)
+				xs = append(xs, pointsFor(b.Node, x, w, p.x, p.w, pg.across(c, a), b.Style.SnapStop)...)
 			}
 			if a := b.Style.SnapAlign[0]; sy && a != "" {
-				ys = append(ys, pointsFor(y, h, p.y, p.h, a, b.Style.SnapStop)...)
+				ys = append(ys, pointsFor(b.Node, y, h, p.y, p.h, a, b.Style.SnapStop)...)
 			}
 		}
 		for _, ln := range b.Lines {

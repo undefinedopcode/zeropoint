@@ -1875,7 +1875,8 @@
   function beside(marks) { return Array.from(marks).every(function (m) { var k = native.combining(m); return k !== 0 && k !== 230; }); }
   ["toLocaleLowerCase", "toLocaleUpperCase"].forEach(function (name, up) {
     var plainCase = String.prototype[up ? "toUpperCase" : "toLowerCase"];
-    def(String.prototype, name, { [name]: function (l) {
+    def(String.prototype, name, { [name]: function () {
+      var l = arguments[0];
       if (this === null || this === undefined) throw new TypeError("String.prototype." + name + " called on null or undefined");
       var t = String(this), lang = canon(l === undefined ? undefined : l)[0];
       lang = lang === undefined ? USER[0] || "en" : lang;

@@ -210,6 +210,11 @@ func (e *scriptEnv) audioOp(op string, a audioArgs) any {
 		// streamtrack(ctx, node): a MediaStreamAudioDestinationNode's
 		// track's id
 		return float64(c.streamTracks[a.int(1)])
+	case "mute":
+		if c.out != nil {
+			c.out.Mute(a.bool(1))
+		}
+		return nil
 	case "run":
 		if c.out != nil {
 			c.out.Run(a.bool(1))

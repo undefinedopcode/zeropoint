@@ -428,6 +428,7 @@
     }
     Object.defineProperty(self, $, { value: { stream: true, uuid: uuid(), tracks: list } });
     list.forEach(function (t) { inStream(t, self, true); });
+    st(self, "stream").was = isActive(st(self, "stream"));
     return self;
   }
   iface("MediaStream", MediaStream, EventTarget);
@@ -487,6 +488,8 @@
   ro(SP, "active", function () { return isActive(st(this, "stream")); });
   handler(SP, "addtrack", "stream");
   handler(SP, "removetrack", "stream");
+  handler(SP, "active", "stream");
+  handler(SP, "inactive", "stream");
   function kinds(ms, kind) { return st(ms, "stream").tracks.filter(function (t) { return !kind || st(t).kind === kind; }); }
   def(SP, "getTracks", function getTracks() { return kinds(this); });
   def(SP, "getAudioTracks", function getAudioTracks() { return kinds(this, "audio"); });
@@ -906,7 +909,15 @@
   }
   // recTracks: a stream's tracks changed (added: yes, no; undefined: one
   // of them ended)
+  // told: the stream has become active, or stopped being it
+  function told(ms) {
+    var s = st(ms), now = isActive(s);
+    if (s.was === now) return;
+    s.was = now;
+    host.task(function () { ms.dispatchEvent(new Event(now ? "active" : "inactive")); });
+  }
   function recTracks(ms, added) {
+    told(ms);
     var set = streamRecorders.get(ms);
     if (!set) return;
     var over = function (run) { if (st(run.r).run === run && !isActive(st(ms))) finish(run); };

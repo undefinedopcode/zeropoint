@@ -2,18 +2,20 @@
 # required arguments: calls with fewer throw "N arguments required"), as
 # Chrome 159 has them: "Interface.method N", "Interface ctor N",
 # "window.function N"; "promise" after one that returns a promise (whose
-# errors, too few arguments too, reject it). Only interfaces this engine
+# errors, too few arguments too, reject it), "length" after one whose
+# length alone is told (it makes its own errors). Only interfaces this engine
 # has; not ECMAScript's.
-AbortController.abort 0
 AbortController ctor 0
-AbortSignal.throwIfAborted 0
+AbortController.abort 0
 AbortSignal ctor 0
+AbortSignal.throwIfAborted 0
 AbstractRange ctor 0
+AnalyserNode ctor 1
 AnalyserNode.getByteFrequencyData 1
 AnalyserNode.getByteTimeDomainData 1
 AnalyserNode.getFloatFrequencyData 1
 AnalyserNode.getFloatTimeDomainData 1
-AnalyserNode ctor 1
+Animation ctor 0
 Animation.cancel 0
 Animation.commitStyles 0
 Animation.finish 0
@@ -22,22 +24,22 @@ Animation.persist 0
 Animation.play 0
 Animation.reverse 0
 Animation.updatePlaybackRate 1
-Animation ctor 0
+AnimationEffect ctor 0
 AnimationEffect.getComputedTiming 0
 AnimationEffect.getTiming 0
 AnimationEffect.updateTiming 0
-AnimationEffect ctor 0
 AnimationEvent ctor 1
 AnimationPlaybackEvent ctor 1
 AnimationTimeline ctor 0
 Attr ctor 0
 Audio ctor 0
+AudioBuffer ctor 1
 AudioBuffer.copyFromChannel 2
 AudioBuffer.copyToChannel 2
 AudioBuffer.getChannelData 1
-AudioBuffer ctor 1
-AudioBufferSourceNode.start 0
 AudioBufferSourceNode ctor 1
+AudioBufferSourceNode.start 0
+AudioContext ctor 0
 AudioContext.close 0 promise
 AudioContext.createMediaElementSource 1
 AudioContext.createMediaStreamDestination 0
@@ -46,31 +48,31 @@ AudioContext.getOutputTimestamp 0
 AudioContext.resume 0 promise
 AudioContext.setSinkId 1 promise
 AudioContext.suspend 0 promise
-AudioContext ctor 0
+AudioData ctor 1
 AudioData.allocationSize 1
 AudioData.clone 0
 AudioData.close 0
 AudioData.copyTo 2
-AudioData ctor 1
+AudioDecoder ctor 1
 AudioDecoder.close 0
 AudioDecoder.configure 1
 AudioDecoder.decode 1
 AudioDecoder.flush 0 promise
 AudioDecoder.reset 0
-AudioDecoder ctor 1
 AudioDestinationNode ctor 0
+AudioEncoder ctor 1
 AudioEncoder.close 0
 AudioEncoder.configure 1
 AudioEncoder.encode 1
 AudioEncoder.flush 0 promise
 AudioEncoder.reset 0
-AudioEncoder ctor 1
+AudioListener ctor 0
 AudioListener.setOrientation 6
 AudioListener.setPosition 3
-AudioListener ctor 0
+AudioNode ctor 0
 AudioNode.connect 1
 AudioNode.disconnect 0
-AudioNode ctor 0
+AudioParam ctor 0
 AudioParam.cancelAndHoldAtTime 1
 AudioParam.cancelScheduledValues 1
 AudioParam.exponentialRampToValueAtTime 2
@@ -78,21 +80,22 @@ AudioParam.linearRampToValueAtTime 2
 AudioParam.setTargetAtTime 3
 AudioParam.setValueAtTime 2
 AudioParam.setValueCurveAtTime 3
-AudioParam ctor 0
+AudioParamMap ctor 0
 AudioParamMap.entries 0
 AudioParamMap.forEach 1
 AudioParamMap.get 1
 AudioParamMap.has 1
 AudioParamMap.keys 0
 AudioParamMap.values 0
-AudioParamMap ctor 0
 AudioProcessingEvent ctor 2
+AudioScheduledSourceNode ctor 0
 AudioScheduledSourceNode.start 0
 AudioScheduledSourceNode.stop 0
-AudioScheduledSourceNode ctor 0
+AudioSinkInfo ctor 0
 AudioWorklet ctor 0
 AudioWorkletNode ctor 2
 BarProp ctor 0
+BaseAudioContext ctor 0
 BaseAudioContext.createAnalyser 0
 BaseAudioContext.createBiquadFilter 0
 BaseAudioContext.createBuffer 3
@@ -112,63 +115,147 @@ BaseAudioContext.createScriptProcessor 0
 BaseAudioContext.createStereoPanner 0
 BaseAudioContext.createWaveShaper 0
 BaseAudioContext.decodeAudioData 1 promise
-BaseAudioContext ctor 0
+BatteryManager ctor 0
 BeforeUnloadEvent ctor 0
-BiquadFilterNode.getFrequencyResponse 3
 BiquadFilterNode ctor 1
+BiquadFilterNode.getFrequencyResponse 3
+Blob ctor 0
 Blob.arrayBuffer 0 promise
 Blob.bytes 0 promise
 Blob.slice 0
 Blob.stream 0
 Blob.text 0 promise
 Blob.textStream 0
-Blob ctor 0
+BlobEvent ctor 2
+BroadcastChannel ctor 1
 BroadcastChannel.close 0
 BroadcastChannel.postMessage 1
-BroadcastChannel ctor 1
 ByteLengthQueuingStrategy ctor 1
 CDATASection ctor 0
+CSPViolationReportBody ctor 0
+CSPViolationReportBody.toJSON 0
+CSSAnimation ctor 0
 CSSConditionRule ctor 0
 CSSContainerRule ctor 0
+CSSCounterStyleRule ctor 0
 CSSFontFaceRule ctor 0
+CSSFontPaletteValuesRule ctor 0
+CSSFunctionDeclarations ctor 0
+CSSFunctionDescriptors ctor 0
+CSSFunctionRule ctor 0
+CSSFunctionRule.getParameters 0
+CSSGroupingRule ctor 0
 CSSGroupingRule.deleteRule 1
 CSSGroupingRule.insertRule 1
-CSSGroupingRule ctor 0
+CSSImageValue ctor 0
 CSSImportRule ctor 0
 CSSKeyframeRule ctor 0
+CSSKeyframesRule ctor 0
 CSSKeyframesRule.appendRule 1
 CSSKeyframesRule.deleteRule 1
 CSSKeyframesRule.findRule 1
-CSSKeyframesRule ctor 0
+CSSKeywordValue ctor 1
 CSSLayerBlockRule ctor 0
 CSSLayerStatementRule ctor 0
+CSSMarginRule ctor 0
+CSSMathClamp ctor 3
+CSSMathInvert ctor 1
+CSSMathMax ctor 0
+CSSMathMin ctor 0
+CSSMathNegate ctor 1
+CSSMathProduct ctor 0
+CSSMathSum ctor 0
+CSSMathValue ctor 0
+CSSMatrixComponent ctor 1
 CSSMediaRule ctor 0
 CSSNamespaceRule ctor 0
+CSSNestedDeclarations ctor 0
+CSSNumericArray ctor 0
+CSSNumericArray.entries 0
+CSSNumericArray.forEach 1
+CSSNumericArray.keys 0
+CSSNumericArray.values 0
+CSSNumericValue ctor 0
+CSSNumericValue.add 0
+CSSNumericValue.div 0
+CSSNumericValue.equals 0
+CSSNumericValue.max 0
+CSSNumericValue.min 0
+CSSNumericValue.mul 0
+CSSNumericValue.sub 0
+CSSNumericValue.to 1
+CSSNumericValue.toSum 0
+CSSNumericValue.type 0
 CSSPageRule ctor 0
+CSSPerspective ctor 1
+CSSPositionTryDescriptors ctor 0
+CSSPositionTryRule ctor 0
+CSSPositionValue ctor 2
+CSSPropertyRule ctor 0
+CSSPseudoElement ctor 0
+CSSPseudoElement.pseudo 1
+CSSRotate ctor 1
 CSSRule ctor 0
+CSSRuleList ctor 0
+CSSRuleList.item 1
+CSSScale ctor 2
+CSSScopeRule ctor 0
+CSSSkew ctor 2
+CSSSkewX ctor 1
+CSSSkewY ctor 1
+CSSStartingStyleRule ctor 0
+CSSStyleDeclaration ctor 0
 CSSStyleDeclaration.getPropertyPriority 1
 CSSStyleDeclaration.getPropertyValue 1
 CSSStyleDeclaration.item 1
 CSSStyleDeclaration.removeProperty 1
 CSSStyleDeclaration.setProperty 2
-CSSStyleDeclaration ctor 0
+CSSStyleRule ctor 0
 CSSStyleRule.deleteRule 1
 CSSStyleRule.insertRule 1
-CSSStyleRule ctor 0
+CSSStyleSheet ctor 0
 CSSStyleSheet.addRule 0
 CSSStyleSheet.deleteRule 1
 CSSStyleSheet.insertRule 1
 CSSStyleSheet.removeRule 0
 CSSStyleSheet.replace 1 promise
 CSSStyleSheet.replaceSync 1
-CSSStyleSheet ctor 0
+CSSStyleValue ctor 0
+CSSStyleValue.toString 0
 CSSSupportsRule ctor 0
-CanvasCaptureMediaStreamTrack.requestFrame 0
+CSSTransformComponent ctor 0
+CSSTransformComponent.toMatrix 0
+CSSTransformComponent.toString 0
+CSSTransformValue ctor 1
+CSSTransformValue.entries 0
+CSSTransformValue.forEach 1
+CSSTransformValue.keys 0
+CSSTransformValue.toMatrix 0
+CSSTransformValue.values 0
+CSSTransition ctor 0
+CSSTranslate ctor 2
+CSSUnitValue ctor 2
+CSSUnparsedValue ctor 1
+CSSUnparsedValue.entries 0
+CSSUnparsedValue.forEach 1
+CSSUnparsedValue.keys 0
+CSSUnparsedValue.values 0
+CSSVariableReferenceValue ctor 1
+CSSViewTransitionRule ctor 0
+Cache ctor 0
+Cache.delete 1 length
+Cache.keys 0 length
+Cache.match 1 length
+Cache.matchAll 0 length
+CacheStorage ctor 0
+CacheStorage.match 1 length
 CanvasCaptureMediaStreamTrack ctor 0
-CanvasGradient.addColorStop 2
+CanvasCaptureMediaStreamTrack.requestFrame 0
 CanvasGradient ctor 0
-CanvasPattern.setTransform 0
+CanvasGradient.addColorStop 2
 CanvasPattern ctor 0
+CanvasPattern.setTransform 0
+CanvasRenderingContext2D ctor 0
 CanvasRenderingContext2D.arc 5
 CanvasRenderingContext2D.arcTo 5
 CanvasRenderingContext2D.beginPath 0
@@ -215,9 +302,12 @@ CanvasRenderingContext2D.strokeRect 4
 CanvasRenderingContext2D.strokeText 3
 CanvasRenderingContext2D.transform 6
 CanvasRenderingContext2D.translate 2
-CanvasRenderingContext2D ctor 0
+CaretPosition ctor 0
+CaretPosition.getClientRect 0
 ChannelMergerNode ctor 1
 ChannelSplitterNode ctor 1
+ChapterInformation ctor 0
+CharacterData ctor 0
 CharacterData.after 0
 CharacterData.afterHTML 1
 CharacterData.afterHTMLUnsafe 1
@@ -239,42 +329,61 @@ CharacterData.streamBeforeHTMLUnsafe 0
 CharacterData.streamReplaceWithHTML 0
 CharacterData.streamReplaceWithHTMLUnsafe 0
 CharacterData.substringData 2
-CharacterData ctor 0
-ClipboardEvent ctor 1
+Clipboard ctor 0
 Clipboard.read 0 promise
 Clipboard.readText 0 promise
 Clipboard.write 1 promise
 Clipboard.writeText 1 promise
-Clipboard ctor 0
-ClipboardItem.getType 1 promise
+ClipboardEvent ctor 1
 ClipboardItem ctor 1
+ClipboardItem.getType 1 promise
 CloseEvent ctor 1
+CloseWatcher ctor 0
+CloseWatcher.close 0
+CloseWatcher.destroy 0
+CloseWatcher.requestClose 0
+CommandEvent ctor 1
 Comment ctor 0
-CompositionEvent.initCompositionEvent 1
 CompositionEvent ctor 1
+CompositionEvent.initCompositionEvent 1
 CompressionStream ctor 1
 ConstantSourceNode ctor 1
+ContentVisibilityAutoStateChangeEvent ctor 1
 ConvolverNode ctor 1
+CookieChangeEvent ctor 1
+CookieStore ctor 0
+CookieStore.set 1 length
 CountQueuingStrategy ctor 1
+Crypto ctor 0
 Crypto.getRandomValues 1
 Crypto.randomUUID 0
-Crypto ctor 0
 CryptoKey ctor 0
+CustomElementRegistry ctor 0
 CustomElementRegistry.define 2
 CustomElementRegistry.get 1
 CustomElementRegistry.getName 1
 CustomElementRegistry.initialize 1
 CustomElementRegistry.upgrade 1
 CustomElementRegistry.whenDefined 1 promise
-CustomElementRegistry ctor 0
-CustomEvent.initCustomEvent 1
 CustomEvent ctor 1
+CustomEvent.initCustomEvent 1
+CustomStateSet ctor 0
+CustomStateSet.add 1
+CustomStateSet.clear 0
+CustomStateSet.delete 1
+CustomStateSet.entries 0
+CustomStateSet.forEach 1
+CustomStateSet.has 1
+CustomStateSet.keys 0
+CustomStateSet.values 0
+DOMError ctor 1
 DOMException ctor 0
+DOMImplementation ctor 0
 DOMImplementation.createDocument 2
 DOMImplementation.createDocumentType 3
 DOMImplementation.createHTMLDocument 0
 DOMImplementation.hasFeature 0
-DOMImplementation ctor 0
+DOMMatrix ctor 0
 DOMMatrix.invertSelf 0
 DOMMatrix.multiplySelf 0
 DOMMatrix.preMultiplySelf 0
@@ -287,7 +396,7 @@ DOMMatrix.setMatrixValue 1
 DOMMatrix.skewXSelf 0
 DOMMatrix.skewYSelf 0
 DOMMatrix.translateSelf 0
-DOMMatrix ctor 0
+DOMMatrixReadOnly ctor 0
 DOMMatrixReadOnly.flipX 0
 DOMMatrixReadOnly.flipY 0
 DOMMatrixReadOnly.inverse 0
@@ -306,22 +415,25 @@ DOMMatrixReadOnly.toJSON 0
 DOMMatrixReadOnly.toString 0
 DOMMatrixReadOnly.transformPoint 0
 DOMMatrixReadOnly.translate 0
-DOMMatrixReadOnly ctor 0
-DOMParser.parseFromString 2
 DOMParser ctor 0
+DOMParser.parseFromString 2
 DOMPoint ctor 0
+DOMPointReadOnly ctor 0
 DOMPointReadOnly.matrixTransform 0
 DOMPointReadOnly.toJSON 0
-DOMPointReadOnly ctor 0
+DOMQuad ctor 0
+DOMQuad.getBounds 0
+DOMQuad.toJSON 0
 DOMRect ctor 0
-DOMRectList.item 1
 DOMRectList ctor 0
-DOMRectReadOnly.toJSON 0
+DOMRectList.item 1
 DOMRectReadOnly ctor 0
+DOMRectReadOnly.toJSON 0
+DOMStringList ctor 0
 DOMStringList.contains 1
 DOMStringList.item 1
-DOMStringList ctor 0
 DOMStringMap ctor 0
+DOMTokenList ctor 0
 DOMTokenList.add 0
 DOMTokenList.contains 1
 DOMTokenList.entries 0
@@ -334,23 +446,27 @@ DOMTokenList.supports 1
 DOMTokenList.toString 0
 DOMTokenList.toggle 1
 DOMTokenList.values 0
-DOMTokenList ctor 0
+DataTransfer ctor 0
 DataTransfer.clearData 0
 DataTransfer.getData 1
 DataTransfer.setData 2
 DataTransfer.setDragImage 3
-DataTransfer ctor 0
+DataTransferItem ctor 0
 DataTransferItem.getAsFile 0
 DataTransferItem.getAsFileSystemHandle 0 promise
 DataTransferItem.getAsString 1
 DataTransferItem.webkitGetAsEntry 0
-DataTransferItem ctor 0
+DataTransferItemList ctor 0
 DataTransferItemList.add 1
 DataTransferItemList.clear 0
 DataTransferItemList.remove 1
-DataTransferItemList ctor 0
 DecompressionStream ctor 1
 DelayNode ctor 1
+DeviceMotionEvent ctor 1
+DeviceMotionEventAcceleration ctor 0
+DeviceMotionEventRotationRate ctor 0
+DeviceOrientationEvent ctor 1
+Document ctor 0
 Document.adoptNode 1
 Document.append 0
 Document.ariaNotify 1
@@ -412,7 +528,7 @@ Document.webkitCancelFullScreen 0
 Document.webkitExitFullscreen 0
 Document.write 0
 Document.writeln 0
-Document ctor 0
+DocumentFragment ctor 0
 DocumentFragment.append 0
 DocumentFragment.getElementById 1
 DocumentFragment.moveBefore 2
@@ -420,15 +536,15 @@ DocumentFragment.prepend 0
 DocumentFragment.querySelector 1
 DocumentFragment.querySelectorAll 1
 DocumentFragment.replaceChildren 0
-DocumentFragment ctor 0
 DocumentTimeline ctor 0
+DocumentType ctor 0
 DocumentType.after 0
 DocumentType.before 0
 DocumentType.remove 0
 DocumentType.replaceWith 0
-DocumentType ctor 0
 DragEvent ctor 1
 DynamicsCompressorNode ctor 1
+Element ctor 0
 Element.after 0
 Element.afterHTML 1
 Element.afterHTMLUnsafe 1
@@ -511,40 +627,73 @@ Element.toggleAttribute 1
 Element.webkitMatchesSelector 1
 Element.webkitRequestFullScreen 0
 Element.webkitRequestFullscreen 0
-Element ctor 0
-EncodedAudioChunk.copyTo 1
+ElementInternals ctor 0
+ElementInternals.checkValidity 0
+ElementInternals.reportValidity 0
+ElementInternals.setFormValue 1
+ElementInternals.setValidity 1
 EncodedAudioChunk ctor 1
-EncodedVideoChunk.copyTo 1
+EncodedAudioChunk.copyTo 1
 EncodedVideoChunk ctor 1
+EncodedVideoChunk.copyTo 1
 ErrorEvent ctor 1
+Event ctor 1
 Event.composedPath 0
 Event.initEvent 1
 Event.preventDefault 0
 Event.stopImmediatePropagation 0
 Event.stopPropagation 0
-Event ctor 1
-EventSource.close 0
+EventCounts ctor 0
+EventCounts.entries 0
+EventCounts.forEach 1
+EventCounts.get 1
+EventCounts.has 1
+EventCounts.keys 0
+EventCounts.values 0
 EventSource ctor 1
+EventSource.close 0
+EventTarget ctor 0
 EventTarget.addEventListener 2
 EventTarget.dispatchEvent 1
 EventTarget.removeEventListener 2
 EventTarget.when 1
-EventTarget ctor 0
+External ctor 0
 External.AddSearchProvider 0
 External.IsSearchProviderInstalled 0
-External ctor 0
+FeaturePolicy ctor 0
+FeaturePolicy.allowedFeatures 0
+FeaturePolicy.allowsFeature 1
+FeaturePolicy.features 0
+FeaturePolicy.getAllowlistForFeature 1
 File ctor 2
-FileList.item 1
 FileList ctor 0
+FileList.item 1
+FileReader ctor 0
 FileReader.abort 0
 FileReader.readAsArrayBuffer 1
 FileReader.readAsBinaryString 1
 FileReader.readAsDataURL 1
 FileReader.readAsText 1
-FileReader ctor 0
+FileSystemDirectoryHandle ctor 0
+FileSystemFileHandle ctor 0
+FileSystemHandle ctor 0
+FileSystemWritableFileStream ctor 0
 FocusEvent ctor 1
-FontFace.load 0 promise
 FontFace ctor 2
+FontFace.load 0 promise
+FontFaceSet ctor 0
+FontFaceSet.add 1
+FontFaceSet.check 1
+FontFaceSet.clear 0
+FontFaceSet.delete 1
+FontFaceSet.entries 0
+FontFaceSet.forEach 1
+FontFaceSet.has 1
+FontFaceSet.keys 0
+FontFaceSet.load 1 length
+FontFaceSet.values 0
+FontFaceSetLoadEvent ctor 1
+FormData ctor 0
 FormData.append 2
 FormData.delete 1
 FormData.entries 0
@@ -555,32 +704,39 @@ FormData.has 1
 FormData.keys 0
 FormData.set 2
 FormData.values 0
-FormData ctor 0
 FormDataEvent ctor 2
 GainNode ctor 1
 Gamepad ctor 0
 GamepadButton ctor 0
 GamepadEvent ctor 1
+GamepadHapticActuator ctor 0
 GamepadHapticActuator.playEffect 2 promise
 GamepadHapticActuator.reset 0 promise
-GamepadHapticActuator ctor 0
+Geolocation ctor 0
 Geolocation.clearWatch 1
 Geolocation.getCurrentPosition 1
 Geolocation.watchPosition 1
-Geolocation ctor 0
+GeolocationCoordinates ctor 0
+GeolocationCoordinates.toJSON 0
+GeolocationPosition ctor 0
+GeolocationPosition.toJSON 0
 GeolocationPositionError ctor 0
-HTMLAnchorElement.toString 0
+HTMLAllCollection ctor 0
+HTMLAllCollection.item 0
+HTMLAllCollection.namedItem 1
 HTMLAnchorElement ctor 0
-HTMLAreaElement.toString 0
+HTMLAnchorElement.toString 0
 HTMLAreaElement ctor 0
+HTMLAreaElement.toString 0
 HTMLAudioElement ctor 0
 HTMLBRElement ctor 0
 HTMLBaseElement ctor 0
 HTMLBodyElement ctor 0
+HTMLButtonElement ctor 0
 HTMLButtonElement.checkValidity 0
 HTMLButtonElement.reportValidity 0
 HTMLButtonElement.setCustomValidity 1
-HTMLButtonElement ctor 0
+HTMLCanvasElement ctor 0
 HTMLCanvasElement.captureElementImage 1
 HTMLCanvasElement.captureStream 0
 HTMLCanvasElement.clearElementGeometry 1
@@ -592,22 +748,22 @@ HTMLCanvasElement.toBlob 1
 HTMLCanvasElement.toDataURL 0
 HTMLCanvasElement.transferControlToOffscreen 0
 HTMLCanvasElement.updateElementGeometry 1
-HTMLCanvasElement ctor 0
+HTMLCollection ctor 0
 HTMLCollection.item 1
 HTMLCollection.namedItem 1
-HTMLCollection ctor 0
 HTMLDListElement ctor 0
 HTMLDataElement ctor 0
 HTMLDataListElement ctor 0
 HTMLDetailsElement ctor 0
+HTMLDialogElement ctor 0
 HTMLDialogElement.close 0
 HTMLDialogElement.requestClose 0
 HTMLDialogElement.show 0
 HTMLDialogElement.showModal 0
-HTMLDialogElement ctor 0
 HTMLDirectoryElement ctor 0
 HTMLDivElement ctor 0
 HTMLDocument ctor 0
+HTMLElement ctor 0
 HTMLElement.attachInternals 0
 HTMLElement.blur 0
 HTMLElement.click 0
@@ -615,32 +771,32 @@ HTMLElement.focus 0
 HTMLElement.hidePopover 0
 HTMLElement.showPopover 0
 HTMLElement.togglePopover 0
-HTMLElement ctor 0
-HTMLEmbedElement.getSVGDocument 0
 HTMLEmbedElement ctor 0
+HTMLEmbedElement.getSVGDocument 0
+HTMLFieldSetElement ctor 0
 HTMLFieldSetElement.checkValidity 0
 HTMLFieldSetElement.reportValidity 0
 HTMLFieldSetElement.setCustomValidity 1
-HTMLFieldSetElement ctor 0
 HTMLFontElement ctor 0
-HTMLFormControlsCollection.namedItem 1
 HTMLFormControlsCollection ctor 0
+HTMLFormControlsCollection.namedItem 1
+HTMLFormElement ctor 0
 HTMLFormElement.checkValidity 0
 HTMLFormElement.reportValidity 0
 HTMLFormElement.requestSubmit 0
 HTMLFormElement.reset 0
 HTMLFormElement.submit 0
-HTMLFormElement ctor 0
 HTMLFrameElement ctor 0
 HTMLFrameSetElement ctor 0
 HTMLHRElement ctor 0
 HTMLHeadElement ctor 0
 HTMLHeadingElement ctor 0
 HTMLHtmlElement ctor 0
-HTMLIFrameElement.getSVGDocument 0
 HTMLIFrameElement ctor 0
-HTMLImageElement.decode 0 promise
+HTMLIFrameElement.getSVGDocument 0
 HTMLImageElement ctor 0
+HTMLImageElement.decode 0 promise
+HTMLInputElement ctor 0
 HTMLInputElement.checkValidity 0
 HTMLInputElement.createValueRange 2
 HTMLInputElement.reportValidity 0
@@ -651,15 +807,15 @@ HTMLInputElement.setSelectionRange 2
 HTMLInputElement.showPicker 0
 HTMLInputElement.stepDown 0
 HTMLInputElement.stepUp 0
-HTMLInputElement ctor 0
 HTMLLIElement ctor 0
 HTMLLabelElement ctor 0
 HTMLLegendElement ctor 0
 HTMLLinkElement ctor 0
 HTMLMapElement ctor 0
+HTMLMarqueeElement ctor 0
 HTMLMarqueeElement.start 0
 HTMLMarqueeElement.stop 0
-HTMLMarqueeElement ctor 0
+HTMLMediaElement ctor 0
 HTMLMediaElement.addTextTrack 1
 HTMLMediaElement.canPlayType 1
 HTMLMediaElement.captureStream 0
@@ -668,26 +824,25 @@ HTMLMediaElement.pause 0
 HTMLMediaElement.play 0 promise
 HTMLMediaElement.setMediaKeys 1 promise
 HTMLMediaElement.setSinkId 1 promise
-HTMLMediaElement ctor 0
 HTMLMenuElement ctor 0
 HTMLMetaElement ctor 0
 HTMLMeterElement ctor 0
 HTMLModElement ctor 0
 HTMLOListElement ctor 0
+HTMLObjectElement ctor 0
 HTMLObjectElement.checkValidity 0
 HTMLObjectElement.getSVGDocument 0
 HTMLObjectElement.reportValidity 0
 HTMLObjectElement.setCustomValidity 1
-HTMLObjectElement ctor 0
 HTMLOptGroupElement ctor 0
 HTMLOptionElement ctor 0
+HTMLOptionsCollection ctor 0
 HTMLOptionsCollection.add 1
 HTMLOptionsCollection.remove 1
-HTMLOptionsCollection ctor 0
+HTMLOutputElement ctor 0
 HTMLOutputElement.checkValidity 0
 HTMLOutputElement.reportValidity 0
 HTMLOutputElement.setCustomValidity 1
-HTMLOutputElement ctor 0
 HTMLParagraphElement ctor 0
 HTMLParamElement ctor 0
 HTMLPictureElement ctor 0
@@ -695,6 +850,7 @@ HTMLPreElement ctor 0
 HTMLProgressElement ctor 0
 HTMLQuoteElement ctor 0
 HTMLScriptElement ctor 0
+HTMLSelectElement ctor 0
 HTMLSelectElement.add 1
 HTMLSelectElement.checkValidity 0
 HTMLSelectElement.item 1
@@ -703,17 +859,18 @@ HTMLSelectElement.remove 0
 HTMLSelectElement.reportValidity 0
 HTMLSelectElement.setCustomValidity 1
 HTMLSelectElement.showPicker 0
-HTMLSelectElement ctor 0
+HTMLSelectedContentElement ctor 0
+HTMLSlotElement ctor 0
 HTMLSlotElement.assign 0
 HTMLSlotElement.assignedElements 0
 HTMLSlotElement.assignedNodes 0
-HTMLSlotElement ctor 0
 HTMLSourceElement ctor 0
 HTMLSpanElement ctor 0
 HTMLStyleElement ctor 0
 HTMLTableCaptionElement ctor 0
 HTMLTableCellElement ctor 0
 HTMLTableColElement ctor 0
+HTMLTableElement ctor 0
 HTMLTableElement.createCaption 0
 HTMLTableElement.createTBody 0
 HTMLTableElement.createTFoot 0
@@ -723,14 +880,14 @@ HTMLTableElement.deleteRow 1
 HTMLTableElement.deleteTFoot 0
 HTMLTableElement.deleteTHead 0
 HTMLTableElement.insertRow 0
-HTMLTableElement ctor 0
+HTMLTableRowElement ctor 0
 HTMLTableRowElement.deleteCell 1
 HTMLTableRowElement.insertCell 0
-HTMLTableRowElement ctor 0
+HTMLTableSectionElement ctor 0
 HTMLTableSectionElement.deleteRow 1
 HTMLTableSectionElement.insertRow 0
-HTMLTableSectionElement ctor 0
 HTMLTemplateElement ctor 0
+HTMLTextAreaElement ctor 0
 HTMLTextAreaElement.checkValidity 0
 HTMLTextAreaElement.createValueRange 2
 HTMLTextAreaElement.reportValidity 0
@@ -738,18 +895,18 @@ HTMLTextAreaElement.select 0
 HTMLTextAreaElement.setCustomValidity 1
 HTMLTextAreaElement.setRangeText 1
 HTMLTextAreaElement.setSelectionRange 2
-HTMLTextAreaElement ctor 0
 HTMLTimeElement ctor 0
 HTMLTitleElement ctor 0
 HTMLTrackElement ctor 0
 HTMLUListElement ctor 0
 HTMLUnknownElement ctor 0
+HTMLVideoElement ctor 0
 HTMLVideoElement.cancelVideoFrameCallback 1
 HTMLVideoElement.getVideoPlaybackQuality 0
 HTMLVideoElement.requestPictureInPicture 0 promise
 HTMLVideoElement.requestVideoFrameCallback 1
-HTMLVideoElement ctor 0
 HashChangeEvent ctor 1
+Headers ctor 0
 Headers.append 2
 Headers.delete 1
 Headers.entries 0
@@ -760,30 +917,50 @@ Headers.has 1
 Headers.keys 0
 Headers.set 2
 Headers.values 0
-Headers ctor 0
+Highlight ctor 0
+Highlight.add 1
+Highlight.clear 0
+Highlight.delete 1
+Highlight.entries 0
+Highlight.forEach 1
+Highlight.has 1
+Highlight.keys 0
+Highlight.values 0
+HighlightRegistry ctor 0
+HighlightRegistry.clear 0
+HighlightRegistry.delete 1
+HighlightRegistry.entries 0
+HighlightRegistry.forEach 1
+HighlightRegistry.get 1
+HighlightRegistry.has 1
+HighlightRegistry.highlightsFromPoint 2
+HighlightRegistry.keys 0
+HighlightRegistry.set 2
+HighlightRegistry.values 0
+History ctor 0
 History.back 0
 History.forward 0
 History.go 0
 History.pushState 2
 History.replaceState 2
-History ctor 0
+IDBCursor ctor 0
 IDBCursor.advance 1
 IDBCursor.continue 0
 IDBCursor.continuePrimaryKey 2
 IDBCursor.delete 0
 IDBCursor.update 1
-IDBCursor ctor 0
 IDBCursorWithValue ctor 0
+IDBDatabase ctor 0
 IDBDatabase.close 0
 IDBDatabase.createObjectStore 1
 IDBDatabase.deleteObjectStore 1
 IDBDatabase.transaction 1
-IDBDatabase ctor 0
+IDBFactory ctor 0
 IDBFactory.cmp 2
 IDBFactory.databases 0 promise
 IDBFactory.deleteDatabase 1
 IDBFactory.open 1
-IDBFactory ctor 0
+IDBIndex ctor 0
 IDBIndex.count 0
 IDBIndex.get 1
 IDBIndex.getAll 0
@@ -792,9 +969,9 @@ IDBIndex.getAllRecords 0
 IDBIndex.getKey 1
 IDBIndex.openCursor 0
 IDBIndex.openKeyCursor 0
-IDBIndex ctor 0
-IDBKeyRange.includes 1
 IDBKeyRange ctor 0
+IDBKeyRange.includes 1
+IDBObjectStore ctor 0
 IDBObjectStore.add 1
 IDBObjectStore.clear 0
 IDBObjectStore.count 0
@@ -810,61 +987,95 @@ IDBObjectStore.index 1
 IDBObjectStore.openCursor 0
 IDBObjectStore.openKeyCursor 0
 IDBObjectStore.put 1
-IDBObjectStore ctor 0
 IDBOpenDBRequest ctor 0
 IDBRecord ctor 0
 IDBRequest ctor 0
+IDBTransaction ctor 0
 IDBTransaction.abort 0
 IDBTransaction.commit 0
 IDBTransaction.objectStore 1
-IDBTransaction ctor 0
 IDBVersionChangeEvent ctor 1
-IIRFilterNode.getFrequencyResponse 3
 IIRFilterNode ctor 2
-Image.decode 0 promise
+IIRFilterNode.getFrequencyResponse 3
+IdleDeadline ctor 0
+IdleDeadline.timeRemaining 0
 Image ctor 0
-ImageBitmap.close 0
+Image.decode 0 promise
 ImageBitmap ctor 0
-ImageBitmapRenderingContext.transferFromImageBitmap 1
+ImageBitmap.close 0
 ImageBitmapRenderingContext ctor 0
+ImageBitmapRenderingContext.transferFromImageBitmap 1
 ImageData ctor 2
+ImageDecoder ctor 1
 ImageDecoder.close 0
 ImageDecoder.decode 0 promise
 ImageDecoder.reset 0
-ImageDecoder ctor 1
 ImageTrack ctor 0
 ImageTrackList ctor 0
-InputEvent.getTargetRanges 0
+InputDeviceCapabilities ctor 0
+InputDeviceInfo ctor 0
+InputDeviceInfo.getCapabilities 0
 InputEvent ctor 1
+InputEvent.getTargetRanges 0
+IntegrityViolationReportBody ctor 0
+IntegrityViolationReportBody.toJSON 0
+IntersectionObserver ctor 1
 IntersectionObserver.disconnect 0
 IntersectionObserver.observe 1
 IntersectionObserver.takeRecords 0
 IntersectionObserver.unobserve 1
-IntersectionObserver ctor 1
+IntersectionObserverEntry ctor 0
+KeyboardEvent ctor 1
 KeyboardEvent.getModifierState 1
 KeyboardEvent.initKeyboardEvent 1
-KeyboardEvent ctor 1
+KeyframeEffect ctor 1
 KeyframeEffect.getKeyframes 0
 KeyframeEffect.setKeyframes 1
-KeyframeEffect ctor 1
-LargestContentfulPaint.toJSON 0
 LargestContentfulPaint ctor 0
+LargestContentfulPaint.toJSON 0
 Location ctor 0
+Lock ctor 0
+LockManager ctor 0
+LockManager.request 2 length
+MathMLElement ctor 0
 MathMLElement.blur 0
 MathMLElement.focus 0
-MathMLElement ctor 0
+MediaCapabilities ctor 0
+MediaDeviceInfo ctor 0
+MediaDeviceInfo.toJSON 0
+MediaDevices ctor 0
+MediaDevices.getSupportedConstraints 0
+MediaDevices.getUserMedia 0 length
 MediaElementAudioSourceNode ctor 2
 MediaError ctor 0
+MediaList ctor 0
+MediaList.appendMedium 1
+MediaList.deleteMedium 1
+MediaList.item 1
+MediaList.toString 0
+MediaMetadata ctor 0
+MediaQueryList ctor 0
 MediaQueryList.addListener 1
 MediaQueryList.removeListener 1
-MediaQueryList ctor 0
 MediaQueryListEvent ctor 1
+MediaRecorder ctor 1
+MediaRecorder.pause 0
+MediaRecorder.requestData 0
+MediaRecorder.resume 0
+MediaRecorder.start 0
+MediaRecorder.stop 0
+MediaSession ctor 0
+MediaSession.setActionHandler 2
+MediaSession.setCameraActive 1
+MediaSession.setMicrophoneActive 1
+MediaSession.setPositionState 0
+MediaSource ctor 0
 MediaSource.addSourceBuffer 1
 MediaSource.clearLiveSeekableRange 0
 MediaSource.endOfStream 0
 MediaSource.removeSourceBuffer 1
 MediaSource.setLiveSeekableRange 2
-MediaSource ctor 0
+MediaStream ctor 0
 MediaStream.addTrack 1
 MediaStream.clone 0
 MediaStream.getAudioTracks 0
@@ -872,9 +1083,10 @@ MediaStream.getTrackById 1
 MediaStream.getTracks 0
 MediaStream.getVideoTracks 0
 MediaStream.removeTrack 1
-MediaStream ctor 0
 MediaStreamAudioDestinationNode ctor 1
 MediaStreamAudioSourceNode ctor 2
+MediaStreamEvent ctor 1
+MediaStreamTrack ctor 0
 MediaStreamTrack.applyConstraints 0 promise
 MediaStreamTrack.clone 0
 MediaStreamTrack.getCapabilities 0
@@ -882,27 +1094,27 @@ MediaStreamTrack.getCaptureHandle 0
 MediaStreamTrack.getConstraints 0
 MediaStreamTrack.getSettings 0
 MediaStreamTrack.stop 0
-MediaStreamTrack ctor 0
 MediaStreamTrackEvent ctor 2
 MessageChannel ctor 0
-MessageEvent.initMessageEvent 1
 MessageEvent ctor 1
+MessageEvent.initMessageEvent 1
+MessagePort ctor 0
 MessagePort.close 0
 MessagePort.postMessage 1
 MessagePort.start 0
-MessagePort ctor 0
 MimeType ctor 0
+MimeTypeArray ctor 0
 MimeTypeArray.item 1
 MimeTypeArray.namedItem 1
-MimeTypeArray ctor 0
+MouseEvent ctor 1
 MouseEvent.getModifierState 1
 MouseEvent.initMouseEvent 1
-MouseEvent ctor 1
+MutationObserver ctor 1
 MutationObserver.disconnect 0
 MutationObserver.observe 1
 MutationObserver.takeRecords 0
-MutationObserver ctor 1
 MutationRecord ctor 0
+NamedNodeMap ctor 0
 NamedNodeMap.getNamedItem 1
 NamedNodeMap.getNamedItemNS 2
 NamedNodeMap.item 1
@@ -910,7 +1122,26 @@ NamedNodeMap.removeNamedItem 1
 NamedNodeMap.removeNamedItemNS 2
 NamedNodeMap.setNamedItem 1
 NamedNodeMap.setNamedItemNS 1
-NamedNodeMap ctor 0
+NavigateEvent ctor 2
+NavigateEvent.intercept 0
+NavigateEvent.scroll 0
+Navigation ctor 0
+Navigation.back 0
+Navigation.entries 0
+Navigation.forward 0
+Navigation.navigate 1
+Navigation.reload 0
+Navigation.traverseTo 1
+Navigation.updateCurrentEntry 1
+NavigationActivation ctor 0
+NavigationCurrentEntryChangeEvent ctor 2
+NavigationDestination ctor 0
+NavigationDestination.getState 0
+NavigationHistoryEntry ctor 0
+NavigationHistoryEntry.getState 0
+NavigationPreloadManager ctor 0
+NavigationTransition ctor 0
+Navigator ctor 0
 Navigator.clearAppBadge 0 promise
 Navigator.getBattery 0 promise
 Navigator.getGamepads 0
@@ -926,11 +1157,11 @@ Navigator.setAppBadge 0 promise
 Navigator.unregisterProtocolHandler 2
 Navigator.vibrate 1
 Navigator.webkitGetUserMedia 3
-Navigator ctor 0
+NavigatorUAData ctor 0
 NavigatorUAData.getHighEntropyValues 1 promise
 NavigatorUAData.toJSON 0
-NavigatorUAData ctor 0
 NetworkInformation ctor 0
+Node ctor 0
 Node.appendChild 1
 Node.cloneNode 0
 Node.compareDocumentPosition 1
@@ -946,32 +1177,49 @@ Node.lookupPrefix 1
 Node.normalize 0
 Node.removeChild 1
 Node.replaceChild 2
-Node ctor 0
+NodeIterator ctor 0
 NodeIterator.detach 0
 NodeIterator.nextNode 0
 NodeIterator.previousNode 0
-NodeIterator ctor 0
+NodeList ctor 0
 NodeList.entries 0
 NodeList.forEach 1
 NodeList.item 1
 NodeList.keys 0
 NodeList.values 0
-NodeList ctor 0
-Notification.close 0
+NodeRange ctor 0
+NotRestoredReasonDetails ctor 0
+NotRestoredReasonDetails.toJSON 0
+NotRestoredReasons ctor 0
+NotRestoredReasons.toJSON 0
 Notification ctor 1
+Notification.close 0
+Observable ctor 1
+Observable.catch 1
+Observable.drop 1
+Observable.filter 1
+Observable.finally 1
+Observable.flatMap 1
+Observable.inspect 0
+Observable.map 1
+Observable.subscribe 0
+Observable.switchMap 1
+Observable.take 1
+Observable.takeUntil 1
 OfflineAudioCompletionEvent ctor 2
+OfflineAudioContext ctor 1
 OfflineAudioContext.close 0 promise
 OfflineAudioContext.resume 0 promise
 OfflineAudioContext.startRendering 0 promise
 OfflineAudioContext.suspend 1 promise
-OfflineAudioContext ctor 1
+OffscreenCanvas ctor 2
 OffscreenCanvas.clearElementGeometry 1
 OffscreenCanvas.convertToBlob 0 promise
 OffscreenCanvas.getContext 1
 OffscreenCanvas.getElementImageDefaultSize 1
 OffscreenCanvas.transferToImageBitmap 0
 OffscreenCanvas.updateElementGeometry 1
-OffscreenCanvas ctor 2
+OffscreenCanvasRenderingContext2D ctor 0
 OffscreenCanvasRenderingContext2D.arc 5
 OffscreenCanvasRenderingContext2D.arcTo 5
 OffscreenCanvasRenderingContext2D.beginPath 0
@@ -1017,18 +1265,20 @@ OffscreenCanvasRenderingContext2D.strokeRect 4
 OffscreenCanvasRenderingContext2D.strokeText 3
 OffscreenCanvasRenderingContext2D.transform 6
 OffscreenCanvasRenderingContext2D.translate 2
-OffscreenCanvasRenderingContext2D ctor 0
 Option ctor 0
+Origin ctor 0
 Origin.isSameOrigin 1
 Origin.isSameSite 1
-Origin ctor 0
-OscillatorNode.setPeriodicWave 1
 OscillatorNode ctor 1
+OscillatorNode.setPeriodicWave 1
 OverconstrainedError ctor 1
+PageRevealEvent ctor 1
+PageSwapEvent ctor 1
 PageTransitionEvent ctor 1
+PannerNode ctor 1
 PannerNode.setOrientation 3
 PannerNode.setPosition 3
-PannerNode ctor 1
+Path2D ctor 0
 Path2D.addPath 1
 Path2D.arc 5
 Path2D.arcTo 5
@@ -1040,7 +1290,7 @@ Path2D.moveTo 2
 Path2D.quadraticCurveTo 4
 Path2D.rect 4
 Path2D.roundRect 4
-Path2D ctor 0
+Performance ctor 0
 Performance.clearMarks 0
 Performance.clearMeasures 0
 Performance.clearResourceTimings 0
@@ -1052,44 +1302,63 @@ Performance.measure 1
 Performance.now 0
 Performance.setResourceTimingBufferSize 1
 Performance.toJSON 0
-Performance ctor 0
-PerformanceEntry.toJSON 0
 PerformanceEntry ctor 0
+PerformanceEntry.toJSON 0
+PerformanceEventTiming ctor 0
+PerformanceEventTiming.toJSON 0
+PerformanceLongAnimationFrameTiming ctor 0
+PerformanceLongAnimationFrameTiming.toJSON 0
+PerformanceLongTaskTiming ctor 0
+PerformanceLongTaskTiming.toJSON 0
 PerformanceMark ctor 1
 PerformanceMeasure ctor 0
-PerformanceNavigation.toJSON 0
 PerformanceNavigation ctor 0
-PerformanceNavigationTiming.toJSON 0
+PerformanceNavigation.toJSON 0
 PerformanceNavigationTiming ctor 0
+PerformanceNavigationTiming.toJSON 0
+PerformanceObserver ctor 1
 PerformanceObserver.disconnect 0
 PerformanceObserver.observe 0
 PerformanceObserver.takeRecords 0
-PerformanceObserver ctor 1
+PerformanceObserverEntryList ctor 0
 PerformanceObserverEntryList.getEntries 0
 PerformanceObserverEntryList.getEntriesByName 1
 PerformanceObserverEntryList.getEntriesByType 1
-PerformanceObserverEntryList ctor 0
-PerformancePaintTiming.toJSON 0
 PerformancePaintTiming ctor 0
-PerformanceResourceTiming.toJSON 0
+PerformancePaintTiming.toJSON 0
 PerformanceResourceTiming ctor 0
-PerformanceTiming.toJSON 0
+PerformanceResourceTiming.toJSON 0
+PerformanceScriptTiming ctor 0
+PerformanceScriptTiming.toJSON 0
+PerformanceServerTiming ctor 0
+PerformanceServerTiming.toJSON 0
 PerformanceTiming ctor 0
+PerformanceTiming.toJSON 0
+PerformanceTimingConfidence ctor 0
+PerformanceTimingConfidence.toJSON 0
 PeriodicWave ctor 1
 PermissionStatus ctor 0
-Permissions.query 1 promise
 Permissions ctor 0
+Permissions.query 1 promise
+PermissionsPolicy ctor 0
+PermissionsPolicy.allowedFeatures 0
+PermissionsPolicy.allowsFeature 1
+PermissionsPolicy.features 0
+PermissionsPolicy.getAllowlistForFeature 1
+PictureInPictureEvent ctor 2
+PictureInPictureWindow ctor 0
+Plugin ctor 0
 Plugin.item 1
 Plugin.namedItem 1
-Plugin ctor 0
+PluginArray ctor 0
 PluginArray.item 1
 PluginArray.namedItem 1
 PluginArray.refresh 0
-PluginArray ctor 0
+PointerEvent ctor 1
 PointerEvent.getCoalescedEvents 0
 PointerEvent.getPredictedEvents 0
-PointerEvent ctor 1
 PopStateEvent ctor 1
+ProcessingInstruction ctor 0
 ProcessingInstruction.getAttribute 1
 ProcessingInstruction.getAttributeNames 0
 ProcessingInstruction.hasAttribute 1
@@ -1097,27 +1366,28 @@ ProcessingInstruction.hasAttributes 0
 ProcessingInstruction.removeAttribute 1
 ProcessingInstruction.setAttribute 2
 ProcessingInstruction.toggleAttribute 1
-ProcessingInstruction ctor 0
 ProgressEvent ctor 1
 PromiseRejectionEvent ctor 2
-RTCCertificate.getFingerprints 0
 RTCCertificate ctor 0
+RTCCertificate.getFingerprints 0
+RTCDTMFToneChangeEvent ctor 1
+RTCDataChannel ctor 0
 RTCDataChannel.close 0
 RTCDataChannel.send 1
-RTCDataChannel ctor 0
 RTCDataChannelEvent ctor 2
-RTCDtlsTransport.getRemoteCertificates 0
 RTCDtlsTransport ctor 0
+RTCDtlsTransport.getRemoteCertificates 0
 RTCError ctor 1
 RTCErrorEvent ctor 2
-RTCIceCandidate.toJSON 0
 RTCIceCandidate ctor 0
+RTCIceCandidate.toJSON 0
+RTCIceTransport ctor 0
 RTCIceTransport.getLocalCandidates 0
 RTCIceTransport.getLocalParameters 0
 RTCIceTransport.getRemoteCandidates 0
 RTCIceTransport.getRemoteParameters 0
 RTCIceTransport.getSelectedCandidatePair 0
-RTCIceTransport ctor 0
+RTCPeerConnection ctor 0
 RTCPeerConnection.addIceCandidate 0 promise
 RTCPeerConnection.addStream 1
 RTCPeerConnection.addTrack 1
@@ -1140,40 +1410,40 @@ RTCPeerConnection.restartIce 0
 RTCPeerConnection.setConfiguration 0
 RTCPeerConnection.setLocalDescription 0 promise
 RTCPeerConnection.setRemoteDescription 1 promise
-RTCPeerConnection ctor 0
 RTCPeerConnectionIceErrorEvent ctor 2
 RTCPeerConnectionIceEvent ctor 1
+RTCRtpReceiver ctor 0
 RTCRtpReceiver.createEncodedStreams 0
 RTCRtpReceiver.getContributingSources 0
 RTCRtpReceiver.getParameters 0
 RTCRtpReceiver.getStats 0 promise
 RTCRtpReceiver.getSynchronizationSources 0
-RTCRtpReceiver ctor 0
+RTCRtpSender ctor 0
 RTCRtpSender.createEncodedStreams 0
 RTCRtpSender.getParameters 0
 RTCRtpSender.getStats 0 promise
 RTCRtpSender.replaceTrack 1 promise
 RTCRtpSender.setParameters 1 promise
 RTCRtpSender.setStreams 0
-RTCRtpSender ctor 0
+RTCRtpTransceiver ctor 0
 RTCRtpTransceiver.getHeaderExtensionsToNegotiate 0
 RTCRtpTransceiver.getNegotiatedHeaderExtensions 0
 RTCRtpTransceiver.setCodecPreferences 1
 RTCRtpTransceiver.setHeaderExtensionsToNegotiate 1
 RTCRtpTransceiver.stop 0
-RTCRtpTransceiver ctor 0
 RTCSctpTransport ctor 0
-RTCSessionDescription.toJSON 0
 RTCSessionDescription ctor 0
+RTCSessionDescription.toJSON 0
+RTCStatsReport ctor 0
 RTCStatsReport.entries 0
 RTCStatsReport.forEach 1
 RTCStatsReport.get 1
 RTCStatsReport.has 1
 RTCStatsReport.keys 0
 RTCStatsReport.values 0
-RTCStatsReport ctor 0
 RTCTrackEvent ctor 2
 RadioNodeList ctor 0
+Range ctor 0
 Range.cloneContents 0
 Range.cloneRange 0
 Range.collapse 0
@@ -1199,33 +1469,39 @@ Range.setStartAfter 1
 Range.setStartBefore 1
 Range.surroundContents 1
 Range.toString 0
-Range ctor 0
+ReadableByteStreamController ctor 0
 ReadableByteStreamController.close 0
 ReadableByteStreamController.enqueue 1
 ReadableByteStreamController.error 0
-ReadableByteStreamController ctor 0
+ReadableStream ctor 0
 ReadableStream.cancel 0 promise
 ReadableStream.getReader 0
 ReadableStream.pipeThrough 1
 ReadableStream.pipeTo 1 promise
 ReadableStream.tee 0
 ReadableStream.values 0
-ReadableStream ctor 0
+ReadableStreamBYOBReader ctor 1
 ReadableStreamBYOBReader.cancel 0 promise
 ReadableStreamBYOBReader.read 1 promise
 ReadableStreamBYOBReader.releaseLock 0
-ReadableStreamBYOBReader ctor 1
+ReadableStreamBYOBRequest ctor 0
 ReadableStreamBYOBRequest.respond 1
 ReadableStreamBYOBRequest.respondWithNewView 1
-ReadableStreamBYOBRequest ctor 0
+ReadableStreamDefaultController ctor 0
 ReadableStreamDefaultController.close 0
 ReadableStreamDefaultController.enqueue 0
 ReadableStreamDefaultController.error 0
-ReadableStreamDefaultController ctor 0
+ReadableStreamDefaultReader ctor 1
 ReadableStreamDefaultReader.cancel 0 promise
 ReadableStreamDefaultReader.read 0 promise
 ReadableStreamDefaultReader.releaseLock 0
-ReadableStreamDefaultReader ctor 1
+ReportBody ctor 0
+ReportBody.toJSON 0
+ReportingObserver ctor 1
+ReportingObserver.disconnect 0
+ReportingObserver.observe 0
+ReportingObserver.takeRecords 0
+Request ctor 1
 Request.arrayBuffer 0 promise
 Request.blob 0 promise
 Request.bytes 0 promise
@@ -1234,11 +1510,13 @@ Request.formData 0 promise
 Request.json 0 promise
 Request.text 0 promise
 Request.textStream 0
-Request ctor 1
+ResizeObserver ctor 1
 ResizeObserver.disconnect 0
 ResizeObserver.observe 1
 ResizeObserver.unobserve 1
-ResizeObserver ctor 1
+ResizeObserverEntry ctor 0
+ResizeObserverSize ctor 0
+Response ctor 0
 Response.arrayBuffer 0 promise
 Response.blob 0 promise
 Response.bytes 0 promise
@@ -1247,11 +1525,13 @@ Response.formData 0 promise
 Response.json 0 promise
 Response.text 0 promise
 Response.textStream 0
-Response ctor 0
 SVGAElement ctor 0
+SVGAngle ctor 0
 SVGAngle.convertToSpecifiedUnits 1
 SVGAngle.newValueSpecifiedUnits 2
-SVGAngle ctor 0
+SVGAnimateElement ctor 0
+SVGAnimateMotionElement ctor 0
+SVGAnimateTransformElement ctor 0
 SVGAnimatedAngle ctor 0
 SVGAnimatedBoolean ctor 0
 SVGAnimatedEnumeration ctor 0
@@ -1264,14 +1544,22 @@ SVGAnimatedPreserveAspectRatio ctor 0
 SVGAnimatedRect ctor 0
 SVGAnimatedString ctor 0
 SVGAnimatedTransformList ctor 0
+SVGAnimationElement ctor 0
+SVGAnimationElement.beginElement 0
+SVGAnimationElement.beginElementAt 1
+SVGAnimationElement.endElement 0
+SVGAnimationElement.endElementAt 1
+SVGAnimationElement.getCurrentTime 0
+SVGAnimationElement.getSimpleDuration 0
+SVGAnimationElement.getStartTime 0
 SVGCircleElement ctor 0
 SVGClipPathElement ctor 0
 SVGComponentTransferFunctionElement ctor 0
 SVGDefsElement ctor 0
 SVGDescElement ctor 0
+SVGElement ctor 0
 SVGElement.blur 0
 SVGElement.focus 0
-SVGElement ctor 0
 SVGEllipseElement ctor 0
 SVGFEBlendElement ctor 0
 SVGFEColorMatrixElement ctor 0
@@ -1281,15 +1569,15 @@ SVGFEConvolveMatrixElement ctor 0
 SVGFEDiffuseLightingElement ctor 0
 SVGFEDisplacementMapElement ctor 0
 SVGFEDistantLightElement ctor 0
-SVGFEDropShadowElement.setStdDeviation 2
 SVGFEDropShadowElement ctor 0
+SVGFEDropShadowElement.setStdDeviation 2
 SVGFEFloodElement ctor 0
 SVGFEFuncAElement ctor 0
 SVGFEFuncBElement ctor 0
 SVGFEFuncGElement ctor 0
 SVGFEFuncRElement ctor 0
-SVGFEGaussianBlurElement.setStdDeviation 2
 SVGFEGaussianBlurElement ctor 0
+SVGFEGaussianBlurElement.setStdDeviation 2
 SVGFEImageElement ctor 0
 SVGFEMergeElement ctor 0
 SVGFEMergeNodeElement ctor 0
@@ -1303,21 +1591,22 @@ SVGFETurbulenceElement ctor 0
 SVGFilterElement ctor 0
 SVGForeignObjectElement ctor 0
 SVGGElement ctor 0
+SVGGeometryElement ctor 0
 SVGGeometryElement.getPointAtLength 1
 SVGGeometryElement.getTotalLength 0
 SVGGeometryElement.isPointInFill 0
 SVGGeometryElement.isPointInStroke 0
-SVGGeometryElement ctor 0
 SVGGradientElement ctor 0
+SVGGraphicsElement ctor 0
 SVGGraphicsElement.getBBox 0
 SVGGraphicsElement.getCTM 0
 SVGGraphicsElement.getScreenCTM 0
-SVGGraphicsElement ctor 0
-SVGImageElement.decode 0 promise
 SVGImageElement ctor 0
+SVGImageElement.decode 0 promise
+SVGLength ctor 0
 SVGLength.convertToSpecifiedUnits 1
 SVGLength.newValueSpecifiedUnits 2
-SVGLength ctor 0
+SVGLengthList ctor 0
 SVGLengthList.appendItem 1
 SVGLengthList.clear 0
 SVGLengthList.getItem 1
@@ -1325,16 +1614,28 @@ SVGLengthList.initialize 1
 SVGLengthList.insertItemBefore 2
 SVGLengthList.removeItem 1
 SVGLengthList.replaceItem 2
-SVGLengthList ctor 0
 SVGLineElement ctor 0
 SVGLinearGradientElement ctor 0
 SVGMPathElement ctor 0
+SVGMarkerElement ctor 0
 SVGMarkerElement.setOrientToAngle 1
 SVGMarkerElement.setOrientToAuto 0
-SVGMarkerElement ctor 0
 SVGMaskElement ctor 0
+SVGMatrix ctor 0
+SVGMatrix.flipX 0
+SVGMatrix.flipY 0
+SVGMatrix.inverse 0
+SVGMatrix.multiply 1
+SVGMatrix.rotate 1
+SVGMatrix.rotateFromVector 2
+SVGMatrix.scale 1
+SVGMatrix.scaleNonUniform 2
+SVGMatrix.skewX 1
+SVGMatrix.skewY 1
+SVGMatrix.translate 2
 SVGMetadataElement ctor 0
 SVGNumber ctor 0
+SVGNumberList ctor 0
 SVGNumberList.appendItem 1
 SVGNumberList.clear 0
 SVGNumberList.getItem 1
@@ -1342,9 +1643,11 @@ SVGNumberList.initialize 1
 SVGNumberList.insertItemBefore 2
 SVGNumberList.removeItem 1
 SVGNumberList.replaceItem 2
-SVGNumberList ctor 0
 SVGPathElement ctor 0
 SVGPatternElement ctor 0
+SVGPoint ctor 0
+SVGPoint.matrixTransform 1
+SVGPointList ctor 0
 SVGPointList.appendItem 1
 SVGPointList.clear 0
 SVGPointList.getItem 1
@@ -1352,12 +1655,13 @@ SVGPointList.initialize 1
 SVGPointList.insertItemBefore 2
 SVGPointList.removeItem 1
 SVGPointList.replaceItem 2
-SVGPointList ctor 0
 SVGPolygonElement ctor 0
 SVGPolylineElement ctor 0
 SVGPreserveAspectRatio ctor 0
 SVGRadialGradientElement ctor 0
+SVGRect ctor 0
 SVGRectElement ctor 0
+SVGSVGElement ctor 0
 SVGSVGElement.animationsPaused 0
 SVGSVGElement.checkEnclosure 2
 SVGSVGElement.checkIntersection 2
@@ -1381,9 +1685,10 @@ SVGSVGElement.suspendRedraw 1
 SVGSVGElement.unpauseAnimations 0
 SVGSVGElement.unsuspendRedraw 1
 SVGSVGElement.unsuspendRedrawAll 0
-SVGSVGElement ctor 0
 SVGScriptElement ctor 0
+SVGSetElement ctor 0
 SVGStopElement ctor 0
+SVGStringList ctor 0
 SVGStringList.appendItem 1
 SVGStringList.clear 0
 SVGStringList.getItem 1
@@ -1391,11 +1696,11 @@ SVGStringList.initialize 1
 SVGStringList.insertItemBefore 2
 SVGStringList.removeItem 1
 SVGStringList.replaceItem 2
-SVGStringList ctor 0
 SVGStyleElement ctor 0
 SVGSwitchElement ctor 0
 SVGSymbolElement ctor 0
 SVGTSpanElement ctor 0
+SVGTextContentElement ctor 0
 SVGTextContentElement.getCharNumAtPosition 0
 SVGTextContentElement.getComputedTextLength 0
 SVGTextContentElement.getEndPositionOfChar 1
@@ -1405,18 +1710,18 @@ SVGTextContentElement.getRotationOfChar 1
 SVGTextContentElement.getStartPositionOfChar 1
 SVGTextContentElement.getSubStringLength 2
 SVGTextContentElement.selectSubString 2
-SVGTextContentElement ctor 0
 SVGTextElement ctor 0
 SVGTextPathElement ctor 0
 SVGTextPositioningElement ctor 0
 SVGTitleElement ctor 0
+SVGTransform ctor 0
 SVGTransform.setMatrix 1
 SVGTransform.setRotate 3
 SVGTransform.setScale 2
 SVGTransform.setSkewX 1
 SVGTransform.setSkewY 1
 SVGTransform.setTranslate 2
-SVGTransform ctor 0
+SVGTransformList ctor 0
 SVGTransformList.appendItem 1
 SVGTransformList.clear 0
 SVGTransformList.consolidate 0
@@ -1426,16 +1731,34 @@ SVGTransformList.initialize 1
 SVGTransformList.insertItemBefore 2
 SVGTransformList.removeItem 1
 SVGTransformList.replaceItem 2
-SVGTransformList ctor 0
 SVGUnitTypes ctor 0
 SVGUseElement ctor 0
 SVGViewElement ctor 0
+Sanitizer ctor 0
+Sanitizer.allowAttribute 1
+Sanitizer.allowElement 1
+Sanitizer.allowProcessingInstruction 1
+Sanitizer.get 0
+Sanitizer.removeAttribute 1
+Sanitizer.removeElement 1
+Sanitizer.removeProcessingInstruction 1
+Sanitizer.removeUnsafe 0
+Sanitizer.replaceElementWithChildren 1
+Sanitizer.setComments 1
+Sanitizer.setDataAttributes 1
+Sanitizer.setJavascriptURLs 1
+Scheduler ctor 0
+Scheduler.postTask 1 length
+Scheduling ctor 0
+Scheduling.isInputPending 0
 Screen ctor 0
+ScreenOrientation ctor 0
 ScreenOrientation.lock 1 promise
 ScreenOrientation.unlock 0
-ScreenOrientation ctor 0
 ScriptProcessorNode ctor 0
+ScrollTimeline ctor 0
 SecurityPolicyViolationEvent ctor 1
+Selection ctor 0
 Selection.addRange 1
 Selection.collapse 1
 Selection.collapseToEnd 0
@@ -1453,7 +1776,14 @@ Selection.selectAllChildren 1
 Selection.setBaseAndExtent 4
 Selection.setPosition 1
 Selection.toString 0
-Selection ctor 0
+ServiceWorker ctor 0
+ServiceWorker.postMessage 1
+ServiceWorkerContainer ctor 0
+ServiceWorkerContainer.getRegistration 0 length
+ServiceWorkerContainer.register 1 length
+ServiceWorkerContainer.startMessages 0
+ServiceWorkerRegistration ctor 0
+ShadowRoot ctor 0
 ShadowRoot.appendHTML 1
 ShadowRoot.appendHTMLUnsafe 1
 ShadowRoot.elementFromPoint 2
@@ -1471,26 +1801,48 @@ ShadowRoot.streamHTML 0
 ShadowRoot.streamHTMLUnsafe 0
 ShadowRoot.streamPrependHTML 0
 ShadowRoot.streamPrependHTMLUnsafe 0
-ShadowRoot ctor 0
 SharedWorker ctor 1
+SnapEvent ctor 0
+SourceBuffer ctor 0
 SourceBuffer.abort 0
 SourceBuffer.appendBuffer 1
 SourceBuffer.changeType 1
 SourceBuffer.remove 2
-SourceBuffer ctor 0
 SourceBufferList ctor 0
 StaticRange ctor 1
 StereoPannerNode ctor 1
+Storage ctor 0
 Storage.clear 0
 Storage.getItem 1
 Storage.key 1
 Storage.removeItem 1
 Storage.setItem 2
-Storage ctor 0
-StorageEvent.initStorageEvent 1
 StorageEvent ctor 1
+StorageEvent.initStorageEvent 1
+StorageManager ctor 0
+StylePropertyMap ctor 0
+StylePropertyMap.append 1
+StylePropertyMap.clear 0
+StylePropertyMap.delete 1
+StylePropertyMap.set 1
+StylePropertyMapReadOnly ctor 0
+StylePropertyMapReadOnly.entries 0
+StylePropertyMapReadOnly.forEach 1
+StylePropertyMapReadOnly.get 1
+StylePropertyMapReadOnly.getAll 1
+StylePropertyMapReadOnly.has 1
+StylePropertyMapReadOnly.keys 0
+StylePropertyMapReadOnly.values 0
 StyleSheet ctor 0
+StyleSheetList ctor 0
+StyleSheetList.item 1
 SubmitEvent ctor 1
+Subscriber ctor 0
+Subscriber.addTeardown 1
+Subscriber.complete 0
+Subscriber.error 1
+Subscriber.next 1
+SubtleCrypto ctor 0
 SubtleCrypto.decapsulateBits 3 promise
 SubtleCrypto.decapsulateKey 6 promise
 SubtleCrypto.decrypt 3 promise
@@ -1508,37 +1860,48 @@ SubtleCrypto.sign 3 promise
 SubtleCrypto.unwrapKey 7 promise
 SubtleCrypto.verify 4 promise
 SubtleCrypto.wrapKey 4 promise
-SubtleCrypto ctor 0
-Text.splitText 1
+TaskAttributionTiming ctor 0
+TaskAttributionTiming.toJSON 0
+TaskController ctor 0
+TaskController.setPriority 1
+TaskPriorityChangeEvent ctor 2
+TaskSignal ctor 0
 Text ctor 0
-TextDecoder.decode 0
+Text.splitText 1
 TextDecoder ctor 0
+TextDecoder.decode 0
 TextDecoderStream ctor 0
+TextEncoder ctor 0
 TextEncoder.encode 0
 TextEncoder.encodeInto 2
-TextEncoder ctor 0
 TextEncoderStream ctor 0
+TextEvent ctor 0
+TextEvent.initTextEvent 1
 TextMetrics ctor 0
+TextTrack ctor 0
 TextTrack.addCue 1
 TextTrack.removeCue 1
-TextTrack ctor 0
 TextTrackCue ctor 0
-TextTrackCueList.getCueById 1
 TextTrackCueList ctor 0
-TextTrackList.getTrackById 1
+TextTrackCueList.getCueById 1
 TextTrackList ctor 0
+TextTrackList.getTrackById 1
+TimeRanges ctor 0
 TimeRanges.end 1
 TimeRanges.start 1
-TimeRanges ctor 0
 ToggleEvent ctor 1
+Touch ctor 1
 TouchEvent ctor 1
+TouchList ctor 0
+TouchList.item 1
 TrackEvent ctor 1
 TransformStream ctor 0
+TransformStreamDefaultController ctor 0
 TransformStreamDefaultController.enqueue 0
 TransformStreamDefaultController.error 0
 TransformStreamDefaultController.terminate 0
-TransformStreamDefaultController ctor 0
 TransitionEvent ctor 1
+TreeWalker ctor 0
 TreeWalker.firstChild 0
 TreeWalker.lastChild 0
 TreeWalker.nextNode 0
@@ -1546,15 +1909,35 @@ TreeWalker.nextSibling 0
 TreeWalker.parentNode 0
 TreeWalker.previousNode 0
 TreeWalker.previousSibling 0
-TreeWalker ctor 0
-UIEvent.initUIEvent 1
+TrustedHTML ctor 0
+TrustedHTML.toJSON 0
+TrustedHTML.toString 0
+TrustedScript ctor 0
+TrustedScript.toJSON 0
+TrustedScript.toString 0
+TrustedScriptURL ctor 0
+TrustedScriptURL.toJSON 0
+TrustedScriptURL.toString 0
+TrustedTypePolicy ctor 0
+TrustedTypePolicy.createHTML 1
+TrustedTypePolicy.createScript 1
+TrustedTypePolicy.createScriptURL 1
+TrustedTypePolicyFactory ctor 0
+TrustedTypePolicyFactory.createPolicy 1
+TrustedTypePolicyFactory.getAttributeType 2
+TrustedTypePolicyFactory.getPropertyType 2
+TrustedTypePolicyFactory.isHTML 1
+TrustedTypePolicyFactory.isScript 1
+TrustedTypePolicyFactory.isScriptURL 1
 UIEvent ctor 1
+UIEvent.initUIEvent 1
+URL ctor 1
 URL.toJSON 0
 URL.toString 0
-URL ctor 1
+URLPattern ctor 0
 URLPattern.exec 0
 URLPattern.test 0
-URLPattern ctor 0
+URLSearchParams ctor 0
 URLSearchParams.append 2
 URLSearchParams.delete 1
 URLSearchParams.entries 0
@@ -1567,32 +1950,51 @@ URLSearchParams.set 2
 URLSearchParams.sort 0
 URLSearchParams.toString 0
 URLSearchParams.values 0
-URLSearchParams ctor 0
-VTTCue.getCueAsHTML 0
+UserActivation ctor 0
 VTTCue ctor 3
+VTTCue.getCueAsHTML 0
 ValidityState ctor 0
-VideoColorSpace.toJSON 0
 VideoColorSpace ctor 0
+VideoColorSpace.toJSON 0
+VideoDecoder ctor 1
 VideoDecoder.close 0
 VideoDecoder.configure 1
 VideoDecoder.decode 1
 VideoDecoder.flush 0 promise
 VideoDecoder.reset 0
-VideoDecoder ctor 1
+VideoEncoder ctor 1
 VideoEncoder.close 0
 VideoEncoder.configure 1
 VideoEncoder.encode 1
 VideoEncoder.flush 0 promise
 VideoEncoder.reset 0
-VideoEncoder ctor 1
+VideoFrame ctor 1
 VideoFrame.allocationSize 0
 VideoFrame.clone 0
 VideoFrame.close 0
 VideoFrame.copyTo 1 promise
 VideoFrame.metadata 0
-VideoFrame ctor 1
+VideoPlaybackQuality ctor 0
+ViewTimeline ctor 1
+ViewTransition ctor 0
+ViewTransition.skipTransition 0
+ViewTransition.waitUntil 1
+ViewTransitionTypeSet ctor 0
+ViewTransitionTypeSet.add 1
+ViewTransitionTypeSet.clear 0
+ViewTransitionTypeSet.delete 1
+ViewTransitionTypeSet.entries 0
+ViewTransitionTypeSet.forEach 1
+ViewTransitionTypeSet.has 1
+ViewTransitionTypeSet.keys 0
+ViewTransitionTypeSet.values 0
+Viewport ctor 0
+VisibilityStateEntry ctor 0
 VisualViewport ctor 0
+WakeLock ctor 0
+WakeLockSentinel ctor 0
 WaveShaperNode ctor 1
+WebGL2RenderingContext ctor 0
 WebGL2RenderingContext.activeTexture 1
 WebGL2RenderingContext.attachShader 2
 WebGL2RenderingContext.beginQuery 2
@@ -1820,7 +2222,6 @@ WebGL2RenderingContext.vertexAttribIPointer 5
 WebGL2RenderingContext.vertexAttribPointer 6
 WebGL2RenderingContext.viewport 4
 WebGL2RenderingContext.waitSync 3
-WebGL2RenderingContext ctor 0
 WebGLActiveInfo ctor 0
 WebGLBuffer ctor 0
 WebGLContextEvent ctor 1
@@ -1829,6 +2230,7 @@ WebGLObject ctor 0
 WebGLProgram ctor 0
 WebGLQuery ctor 0
 WebGLRenderbuffer ctor 0
+WebGLRenderingContext ctor 0
 WebGLRenderingContext.activeTexture 1
 WebGLRenderingContext.attachShader 2
 WebGLRenderingContext.bindAttribLocation 3
@@ -1968,7 +2370,6 @@ WebGLRenderingContext.vertexAttrib4f 5
 WebGLRenderingContext.vertexAttrib4fv 2
 WebGLRenderingContext.vertexAttribPointer 6
 WebGLRenderingContext.viewport 4
-WebGLRenderingContext ctor 0
 WebGLSampler ctor 0
 WebGLShader ctor 0
 WebGLShaderPrecisionFormat ctor 0
@@ -1977,6 +2378,7 @@ WebGLTexture ctor 0
 WebGLTransformFeedback ctor 0
 WebGLUniformLocation ctor 0
 WebGLVertexArrayObject ctor 0
+WebKitCSSMatrix ctor 0
 WebKitCSSMatrix.invertSelf 0
 WebKitCSSMatrix.multiplySelf 0
 WebKitCSSMatrix.preMultiplySelf 0
@@ -1989,33 +2391,33 @@ WebKitCSSMatrix.setMatrixValue 1
 WebKitCSSMatrix.skewXSelf 0
 WebKitCSSMatrix.skewYSelf 0
 WebKitCSSMatrix.translateSelf 0
-WebKitCSSMatrix ctor 0
+WebKitMutationObserver ctor 1
 WebKitMutationObserver.disconnect 0
 WebKitMutationObserver.observe 1
 WebKitMutationObserver.takeRecords 0
-WebKitMutationObserver ctor 1
+WebSocket ctor 1
 WebSocket.close 0
 WebSocket.send 1
-WebSocket ctor 1
 WheelEvent ctor 1
 Window ctor 0
+Worker ctor 1
 Worker.postMessage 1
 Worker.terminate 0
-Worker ctor 1
-Worklet.addModule 1 promise
 Worklet ctor 0
+Worklet.addModule 1 promise
+WritableStream ctor 0
 WritableStream.abort 0 promise
 WritableStream.close 0 promise
 WritableStream.getWriter 0
-WritableStream ctor 0
-WritableStreamDefaultController.error 0
 WritableStreamDefaultController ctor 0
+WritableStreamDefaultController.error 0
+WritableStreamDefaultWriter ctor 1
 WritableStreamDefaultWriter.abort 0 promise
 WritableStreamDefaultWriter.close 0 promise
 WritableStreamDefaultWriter.releaseLock 0
 WritableStreamDefaultWriter.write 0 promise
-WritableStreamDefaultWriter ctor 1
 XMLDocument ctor 0
+XMLHttpRequest ctor 0
 XMLHttpRequest.abort 0
 XMLHttpRequest.getAllResponseHeaders 0
 XMLHttpRequest.getResponseHeader 1
@@ -2024,20 +2426,19 @@ XMLHttpRequest.overrideMimeType 1
 XMLHttpRequest.send 0
 XMLHttpRequest.setPrivateToken 1
 XMLHttpRequest.setRequestHeader 2
-XMLHttpRequest ctor 0
 XMLHttpRequestEventTarget ctor 0
 XMLHttpRequestUpload ctor 0
-XMLSerializer.serializeToString 1
 XMLSerializer ctor 0
+XMLSerializer.serializeToString 1
 XPathEvaluator ctor 0
 XPathEvaluator.createExpression 1
 XPathEvaluator.createNSResolver 1
 XPathEvaluator.evaluate 2
-XPathExpression.evaluate 1
 XPathExpression ctor 0
+XPathExpression.evaluate 1
+XPathResult ctor 0
 XPathResult.iterateNext 0
 XPathResult.snapshotItem 1
-XPathResult ctor 0
 window.alert 0
 window.atob 1
 window.blur 0

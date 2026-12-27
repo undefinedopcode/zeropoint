@@ -103,6 +103,9 @@ func (z *Zero) scriptsFor(d *zeroDoc) {
 	}
 	if z.js != nil {
 		from, t0 := z.js.d.url, time.Now()
+		if e := z.js; !e.left && !e.closed && e.wants("pageswap") {
+			e.navCall("swap", navEv{url: d.url.String()})
+		}
 		z.leavePage()
 		if d.timing != nil && from != nil && d.url != nil && sameOrigin(from, d.url) && from.Scheme != "about" && d.url.Scheme != "about" {
 			d.timing.unload0, d.timing.unload1 = t0, time.Now()
@@ -419,6 +422,7 @@ func (e *scriptEnv) lookDue(frame bool) bool {
 // look goes by what shows: the lazy images that have come near, the
 // videos that have or are far, and the intersection observers.
 func (e *scriptEnv) look() {
+	e.viewEvents()
 	e.nearImages()
 	e.farVideos()
 	if e.onSeen != nil && !e.closed {

@@ -1479,6 +1479,7 @@ func (e *scriptEnv) logRequest(req hostRequest, reply *hostReply, n int, took ti
 
 // laidOut tells the page it was laid out (its ResizeObservers, paint timing).
 func (e *scriptEnv) laidOut() {
+	e.laidTimes++
 	if e.onLayout == nil || e.layoutQueued {
 		return
 	}

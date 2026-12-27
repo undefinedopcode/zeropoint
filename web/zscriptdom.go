@@ -111,7 +111,7 @@ var htmlKinds = map[string]string{
 	"base": "HTMLBaseElement", "caption": "HTMLTableCaptionElement", "col": "HTMLTableColElement",
 	"colgroup": "HTMLTableColElement", "thead": "HTMLTableSectionElement", "tbody": "HTMLTableSectionElement",
 	"tfoot": "HTMLTableSectionElement", "time": "HTMLTimeElement", "data": "HTMLDataElement", "map": "HTMLMapElement",
-	"track": "HTMLTrackElement", "dir": "HTMLDirectoryElement", "font": "HTMLFontElement",
+	"track": "HTMLTrackElement", "selectedcontent": "HTMLSelectedContentElement", "dir": "HTMLDirectoryElement", "font": "HTMLFontElement",
 	"frame": "HTMLFrameElement", "frameset": "HTMLFrameSetElement", "marquee": "HTMLMarqueeElement", "param": "HTMLParamElement",
 }
 
@@ -806,6 +806,7 @@ func (e *scriptEnv) finishInterfaces(builtins js.Value) {
 		e.hostBuiltin("members", scriptMembers)
 		e.hostBuiltin("highlight", scriptHighlights)
 		e.hostBuiltin("sanitizer", scriptSanitizer)
+		e.setupMore()
 	}
 	e.setupWasm()
 	if o := made.Object(); o != nil {
@@ -833,6 +834,7 @@ func (e *scriptEnv) finishInterfaces(builtins js.Value) {
     var up = Object.getPrototypeOf(p);
     // (Not to the language's own: DOMException's prototype is an
     // Error's, its constructor isn't Error's.)
+    if (/^(Audio|Image|Option)$/.test(n)) return; // (constructors of another interface's)
     if (up && up !== Object.prototype && Object.getPrototypeOf(f) === Function.prototype && !had[up.constructor && up.constructor.name] &&
         Object.prototype.hasOwnProperty.call(up, "constructor") && typeof up.constructor === "function" && up.constructor.prototype === up) {
       Object.setPrototypeOf(f, up.constructor);

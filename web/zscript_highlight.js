@@ -24,7 +24,7 @@
     if (!s || s.C !== C) throw new TypeError("Illegal invocation");
     return s;
   }
-  var ends = ["startContainer", "startOffset", "endContainer", "endOffset"].map(function (k) { return un(Object.getOwnPropertyDescriptor(AR.prototype, k).get); });
+  var ends = ["startContainer", "startOffset", "endContainer", "endOffset"].map(function (k) { return un((Object.getOwnPropertyDescriptor(AR.prototype, k) || Object.getOwnPropertyDescriptor(g.NodeRange.prototype, k)).get); });
   var isRange = un(Object.prototype.isPrototypeOf);
   function range(v, what) {
     var ok = v !== null && typeof v === "object" && isRange(AR.prototype, v);

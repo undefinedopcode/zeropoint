@@ -413,7 +413,12 @@ func (z *Zero) scrolledIn(n *dom.Node) {
 // whose scrolling by a script or a key is over.
 func (z *Zero) scrollEnded(n *dom.Node) {
 	if e := z.scriptsOn(); e != nil && e.wants("scrollend") {
-		e.post(func() { z.fireScroll(n, "scrollend") }) // (after its scroll)
+		e.post(func() { // (after its scroll, and what it snapped to)
+			if e.wants(snapChangeEvent) || e.wants(snapChanging) {
+				e.viewEvents()
+			}
+			e.post(func() { z.fireScroll(n, "scrollend") })
+		})
 	}
 }
 

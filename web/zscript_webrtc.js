@@ -134,8 +134,12 @@
     Object.defineProperty(this, $, { value: { desc: true, type: type, sdp: init.sdp === undefined ? "" : String(init.sdp) } });
   }
   iface("RTCSessionDescription", RTCSessionDescription);
-  ro(RTCSessionDescription.prototype, "type", function () { return st(this, "desc").type; });
-  ro(RTCSessionDescription.prototype, "sdp", function () { return st(this, "desc").sdp; });
+  acc(RTCSessionDescription.prototype, "type", function () { return st(this, "desc").type; }, function (v) {
+    var s = st(this, "desc");
+    v = String(v);
+    if (["offer", "pranswer", "answer", "rollback"].indexOf(v) >= 0) s.type = v;
+  });
+  acc(RTCSessionDescription.prototype, "sdp", function () { return st(this, "desc").sdp; }, function (v) { st(this, "desc").sdp = String(v); });
   def(RTCSessionDescription.prototype, "toJSON", function toJSON() { var s = st(this, "desc"); return { type: s.type, sdp: s.sdp }; });
 
   // -------------------------------------------------------- RTCIceCandidate --
@@ -228,11 +232,11 @@
     var e = Reflect.construct(Event, [type, init], new.target);
     var opt = function (v, f) { return v === undefined || v === null ? null : f(v); };
     Object.defineProperty(e, $, { value: { event: true, address: opt(init.address, String), port: opt(init.port, function (v) { return range(v, 65535, "port"); }),
-      url: init.url === undefined ? "" : String(init.url), errorCode: range(init.errorCode, 65535, "errorCode"), errorText: init.errorText === undefined ? "" : String(init.errorText) } });
+      url: init.url === undefined ? "" : String(init.url), errorCode: range(init.errorCode, 65535, "errorCode"), errorText: init.errorText === undefined ? "" : String(init.errorText), hostCandidate: init.hostCandidate === undefined ? "" : String(init.hostCandidate) } });
     return e;
   }
   iface("RTCPeerConnectionIceErrorEvent", RTCPeerConnectionIceErrorEvent, Event);
-  ["address", "port", "url", "errorCode", "errorText"].forEach(function (k) {
+  ["address", "port", "hostCandidate", "url", "errorCode", "errorText"].forEach(function (k) {
     ro(RTCPeerConnectionIceErrorEvent.prototype, k, function () { return st(this, "event")[k]; });
   });
 
@@ -301,6 +305,29 @@
     Object.defineProperty(p, $, { value: { pair: true, local: mk(r[0]), remote: mk(r[1], true) } });
     return p;
   });
+  // What each side has said of itself, in its description.
+  function iceSaid(t, remote) {
+    var s = st(t, "ice").pc, d = remote ? s.desc[2] || s.desc[3] : s.desc[0] || s.desc[1];
+    if (!remote && d) d = [d[0], (s.self.localDescription || { sdp: d[1] }).sdp];
+    return d ? String(d[1]).split(/\r?\n/) : [];
+  }
+  function iceParams(t, remote) {
+    var u = null, p = null;
+    iceSaid(t, remote).forEach(function (l) {
+      if (u === null && l.indexOf("a=ice-ufrag:") === 0) u = l.slice(12);
+      if (p === null && l.indexOf("a=ice-pwd:") === 0) p = l.slice(10);
+    });
+    return u === null || p === null ? null : { password: p, usernameFragment: u };
+  }
+  function iceCandidates(t, remote) {
+    var seen = {};
+    return iceSaid(t, remote).filter(function (l) { return l.indexOf("a=candidate:") === 0 && !seen[l] && (seen[l] = true); })
+      .map(function (l) { return new RTCIceCandidate({ candidate: l.slice(2), sdpMLineIndex: 0 }); });
+  }
+  def(IT, "getLocalCandidates", function getLocalCandidates() { return iceCandidates(this, false); });
+  def(IT, "getRemoteCandidates", function getRemoteCandidates() { return iceCandidates(this, true); });
+  def(IT, "getLocalParameters", function getLocalParameters() { return iceParams(this, false); });
+  def(IT, "getRemoteParameters", function getRemoteParameters() { return iceParams(this, true); });
   ["statechange", "gatheringstatechange", "selectedcandidatepairchange"].forEach(function (n) { handler(IT, n, "ice"); });
 
   function RTCDtlsTransport() { illegal(); }
@@ -1122,6 +1149,7 @@
       ts.fired = d;
     });
     events.forEach(function (ts) {
+      if (host.trackHook) host.trackHook(s.self, ts.rstreams);
       fire(s.self, new RTCTrackEvent("track", { receiver: ts.receiver, track: st(ts.receiver).track, streams: ts.rstreams.slice(), transceiver: ts.self }));
     });
   }

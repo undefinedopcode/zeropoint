@@ -553,6 +553,7 @@ func (e *scriptEnv) setHandler(t any, typ string, v js.Value) {
 	}
 	if _, had := e.handlers[t][typ]; !had {
 		e.types[typ]++
+		e.viewWatch(typ)
 	}
 	e.handlers[t][typ] = v
 	e.noteTarget(t)
@@ -784,6 +785,7 @@ func (e *scriptEnv) addListener(t any, typ string, fn js.Value, capture, once, p
 	}
 	e.listeners[t][typ] = append(e.listeners[t][typ], &listener{fn: fn, capture: capture, once: once, passive: passive, seq: e.nextSeq()})
 	e.types[typ]++
+	e.viewWatch(typ)
 	e.noteTarget(t)
 }
 
