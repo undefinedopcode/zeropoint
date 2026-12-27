@@ -439,6 +439,7 @@ type zeroDoc struct {
 	chosen   map[*dom.Node][]chosenFile // the files its file inputs have
 	pdf      *pdfText                   // a PDF's, over its pages
 	hider    *pageHider                 // what's hidden in it (nil: nothing, or it's not been asked)
+	smil     *smilDoc                   // its SVG animations (nil: none yet)
 	sticky   bool                       // the user has interacted with it (sticky activation)
 	initial  bool                       // the blank a window or frame begins with
 	histDoc  int                        // the document number of its session history entries
@@ -1186,6 +1187,9 @@ func (z *Zero) mark(name string) {
 // said of the document first, then its styles, and its layout if they
 // can't be taken into the page laid out.
 func (z *Zero) layoutDoc(d *zeroDoc, v laidFor) {
+	if z.jsOf(d) == nil && (d.smil != nil || d.dom.HasAnimations()) {
+		z.smilTick(d)
+	}
 	afresh := z.takeNeeds(d, v.ts)
 	if !afresh && z.due(d, v)&dueOther == 0 && z.restyleDoc(d) {
 		return
@@ -1252,7 +1256,7 @@ func (z *Zero) restyleDoc(d *zeroDoc) bool {
 		z.takeProgress(d)
 	}
 	changes, moving := z.motionTick(d)
-	z.moving = moving
+	z.moving = moving || d.smil.runs()
 	if d.motion != nil && len(d.motion.unlaid) > 0 {
 		// (steps scripts read since the last frame, first)
 		changes = append(d.motion.unlaid, changes...)
@@ -1330,6 +1334,7 @@ func (z *Zero) styleDoc(d *zeroDoc, v laidFor) *layout.Page {
 		m, moving := z.motionTick(d)
 		moved, z.moving = append(moved, m...), moving
 	}
+	z.moving = z.moving || d.smil.runs()
 	if len(moved) > 0 || z.moving {
 		page = nil // (moved since)
 	}

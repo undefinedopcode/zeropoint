@@ -49,6 +49,7 @@ func (n *Node) clone(d *Document, deep bool, fallback *Registry) *Node {
 	if n.Type == DocumentNode {
 		d.Root = c
 	}
+	d.animationMade(c)
 	if n.Type == ElementNode && (n.ce != nil || d != n.doc) {
 		n.cloneRegistry(c, d, fallback)
 		if is, ok := n.IsValue(); ok {
@@ -320,7 +321,11 @@ func serializeXML(sb *strings.Builder, n *Node, more func(*Node) string) {
 			extra = more(n)
 		}
 		styled := false
-		for _, a := range n.Attrs {
+		attrs := n.Attrs
+		if more != nil {
+			attrs = n.AttrsNow() // (to be drawn)
+		}
+		for _, a := range attrs {
 			v := a.Value
 			if a.Name == "style" && extra != "" {
 				v, styled = strings.TrimRight(strings.TrimSpace(v), ";")+";"+extra, true

@@ -426,11 +426,11 @@ func (st *Styler) SVGValue(n *dom.Node, p string) string {
 	if v, ok := SVGSet(n, p); ok {
 		return v
 	}
-	if n.Namespace != "svg" || !slices.Contains(svgGeometry[p], n.Tag) || !n.HasAttr(p) {
+	if n.Namespace != "svg" || !slices.Contains(svgGeometry[p], n.Tag) || !n.HasAttrNow(p) {
 		return init
 	}
 	if p == "d" {
-		cs, _ := parsePathData(n.Attr(p)) // (up to an error)
+		cs, _ := parsePathData(n.AttrNow(p)) // (up to an error)
 		if len(cs) == 0 {
 			return init
 		}
@@ -441,10 +441,10 @@ func (st *Styler) SVGValue(n *dom.Node, p string) string {
 		o &^= allowNeg
 	}
 	u := st.unitsOf(n, c.Style)
-	if v, ok := u.parseNumber(css.Tokenize(n.Attr(p))); ok && (v >= 0 || o&allowNeg != 0) {
+	if v, ok := u.parseNumber(css.Tokenize(n.AttrNow(p))); ok && (v >= 0 || o&allowNeg != 0) {
 		return Px(float32(v)).String()
 	}
-	l, ok := u.parseLength(css.Tokenize(n.Attr(p)), o)
+	l, ok := u.parseLength(css.Tokenize(n.AttrNow(p)), o)
 	if !ok {
 		return "0px" // (even an rx: a wrong attribute's length is none)
 	}
@@ -501,4 +501,54 @@ func cmpOr(a, b string) string {
 		return a
 	}
 	return b
+}
+
+// SVGAnimated says how attribute p of an SVG element is animated: css, as
+// a property over all style sheets say, or else as its attribute.
+func SVGAnimated(n *dom.Node, p string) (css bool) {
+	if svgGeometry[p] != nil && p != "d" || p == "transform" {
+		return false
+	}
+	switch p {
+	case "font-family", "font-size", "font-weight", "font-style":
+		return true
+	}
+	return svgInherited[p] != nil || svgOwn[p] != nil && svgGeometry[p] == nil || svgAttrs[p] || svgLengthAttrs[p]
+}
+
+// BlendPathText is the path data t of the way from a to b, and
+// AddPathText a's plus n times b's: false if they're not alike.
+func BlendPathText(a, b string, t float64) (string, bool) { return pathsText(a, b, t, 0) }
+
+func AddPathText(a, b string, n float64) (string, bool) { return pathsText(a, b, adding, n) }
+
+func pathsText(a, b string, t, n float64) (string, bool) {
+	x, _ := parsePathData(a)
+	y, _ := parsePathData(b)
+	if len(x) != len(y) || len(x) == 0 {
+		return "", false
+	}
+	out := make([]pathCmd, len(x))
+	x, y = absolutePath(x), absolutePath(y)
+	for i, c := range x {
+		if c.op != y[i].op {
+			return "", false
+		}
+		for k := range pathArgs(c.op) {
+			flag := c.op == 'A' && (k == 3 || k == 4)
+			switch {
+			case flag && t == adding:
+			case flag && t >= .5:
+				c.a[k] = y[i].a[k]
+			case flag:
+			case t == adding:
+				c.a[k] += n * y[i].a[k]
+			default:
+				c.a[k] = mix(c.a[k], y[i].a[k], t)
+			}
+		}
+		out[i] = c
+	}
+	t0 := strings.TrimSuffix(strings.TrimPrefix(pathText(out), `path("`), `")`)
+	return t0, true
 }

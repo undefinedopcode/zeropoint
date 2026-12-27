@@ -72,6 +72,7 @@ func (d *Document) NewElementNS(ns, prefix, local string) *Node {
 		n.SetRegistry(d.Reg)
 	}
 	d.selectMade(n)
+	d.animationMade(n)
 	return n
 }
 

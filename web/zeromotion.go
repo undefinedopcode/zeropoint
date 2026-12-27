@@ -1294,7 +1294,17 @@ func (z *Zero) showsAny(changes []style.Change) bool {
 // may be seen: the page is painted each frame for it.
 func (z *Zero) motionShows() bool {
 	d := z.cur
-	if d == nil || d.motion == nil {
+	if d == nil {
+		return false
+	}
+	if d.smil.runs() {
+		for svg := range d.smil.roots {
+			if z.shows(svg) {
+				return true
+			}
+		}
+	}
+	if d.motion == nil {
 		return false
 	}
 	for n, em := range d.motion.els {

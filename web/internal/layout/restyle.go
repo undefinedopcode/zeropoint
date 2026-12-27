@@ -25,7 +25,8 @@ func (pg *Page) Restyle(changes []style.Change) bool {
 	deco := false
 	var svgs map[*dom.Node]bool // those to draw again
 	for _, c := range changes {
-		if c.Node.Namespace == "svg" && c.Node.Pseudo == nil && !unchanged(c) {
+		if c.Node.Namespace == "svg" && c.Node.Pseudo == nil && (c.Node.Redraw || !unchanged(c)) {
+			c.Node.Redraw = false
 			root, inner := pg.svgOf(c.Node)
 			if root == nil {
 				return false

@@ -1268,6 +1268,9 @@ func svgStyle(x, n *dom.Node, s, up *style.Style) string {
 		if t := style.SVGTransform(c.Style); t != "" {
 			b.WriteString(";-zp-transform:" + t)
 		}
+		if x.Anim != nil && x.Anim.Motion != "" {
+			b.WriteString(";-zp-motion:" + x.Anim.Motion)
+		}
 	}
 	if (c.Visibility == "hidden" || c.Visibility == "collapse") && (up == nil || up.Visibility != c.Visibility) {
 		b.WriteString(";visibility:hidden")

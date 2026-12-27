@@ -96,6 +96,10 @@ type Node struct {
 	// node; dom doesn't look inside them.
 	Style any
 	Box   any
+	// Anim is what SVG's animations make of it for now (smil.go).
+	Anim *Anim
+	// Redraw is that Anim has changed since n was last drawn.
+	Redraw bool
 	// Observers holds scripts' MutationObserver registrations on the
 	// node; dom doesn't look inside.
 	Observers any
@@ -187,6 +191,10 @@ const (
 
 // Document is a document: its tree, and indexes into it.
 type Document struct {
+	// animations are the SVG animation elements made for it (smil.go);
+	// AnimationsGen changes when there's another.
+	animations    []weak.Pointer[Node]
+	AnimationsGen int
 	// Reg is the document's custom element registry (nil: none).
 	Reg *Registry
 	// ceAttrs: markup parsed had customelementregistry attributes.
@@ -464,6 +472,7 @@ func (d *Document) convert(h *html.Node) *Node {
 	if n.Is(atom.Select) {
 		parsedSelects([]*Node{n})
 	}
+	d.animationMade(n)
 	return n
 }
 
@@ -526,7 +535,7 @@ func (n *Node) ID() string { return n.Attr("id") }
 
 // Classes are the element's classes.
 func (n *Node) Classes() []string {
-	c := n.Attr("class")
+	c := n.AttrNow("class")
 	if c != n.clsSrc || (c != "" && n.classes == nil) {
 		n.clsSrc, n.classes = c, ASCIIFields(c)
 	}
@@ -1141,6 +1150,7 @@ func (n *Node) setDoc(d *Document) {
 		}
 		x.doc = d
 		d.selectMade(x)
+		d.animationMade(x)
 		if from != nil && d != nil {
 			x.adoptRegistry(from, d, x == n)
 		}

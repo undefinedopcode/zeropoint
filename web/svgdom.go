@@ -63,6 +63,11 @@ var svgIfaces = []struct{ name, parent string }{
 	{"SVGStyleElement", "SVGElement"},
 	{"SVGViewElement", "SVGElement"},
 	{"SVGMPathElement", "SVGElement"},
+	{"SVGAnimationElement", "SVGElement"},
+	{"SVGAnimateElement", "SVGAnimationElement"},
+	{"SVGAnimateMotionElement", "SVGAnimationElement"},
+	{"SVGAnimateTransformElement", "SVGAnimationElement"},
+	{"SVGSetElement", "SVGAnimationElement"},
 	{"SVGGradientElement", "SVGElement"},
 	{"SVGLinearGradientElement", "SVGGradientElement"},
 	{"SVGRadialGradientElement", "SVGGradientElement"},
@@ -114,7 +119,7 @@ var svgKinds = func() map[string]string {
 			m[tag] = k.name
 		}
 	}
-	for _, abstract := range []string{"graphics", "geometry", "textContent", "textPositioning", "gradient", "componentTransferFunction"} {
+	for _, abstract := range []string{"graphics", "geometry", "textContent", "textPositioning", "gradient", "componentTransferFunction", "animation"} {
 		delete(m, abstract)
 	}
 	return m
@@ -123,7 +128,7 @@ var svgKinds = func() map[string]string {
 // svgAttrs are n's attributes, as the svg package takes them.
 func svgAttrs(n *dom.Node) map[string]string {
 	m := make(map[string]string, len(n.Attrs))
-	for _, a := range n.Attrs {
+	for _, a := range n.AttrsNow() {
 		if a.NS == "" {
 			m[a.Name] = a.Value
 		}
@@ -147,7 +152,7 @@ func svgGeo(n *dom.Node, p string) string {
 		}
 		return v
 	}
-	return n.Attr(p)
+	return n.AttrNow(p)
 }
 
 func isSVGTag(n *dom.Node, tag string) bool {
@@ -164,7 +169,7 @@ func (e *scriptEnv) svgViewport(n *dom.Node) (w, h float64) {
 	if vp == nil {
 		return 0, 0
 	}
-	if f := numbersIn(vp.Attr("viewBox")); len(f) == 4 && f[2] > 0 && f[3] > 0 {
+	if f := numbersIn(vp.AttrNow("viewBox")); len(f) == 4 && f[2] > 0 && f[3] > 0 {
 		return f[2], f[3]
 	}
 	return e.svgSize(vp)
@@ -226,6 +231,14 @@ func parseNum(s string) (float64, bool) {
 // svgOwnTransform is what n's transform does: its style's, or its
 // attribute's.
 func (e *scriptEnv) svgOwnTransform(n *dom.Node) icon.Affine {
+	m := e.svgTransform(n)
+	if n.Anim != nil && n.Anim.Motion != "" {
+		m = m.Mul(svg.Motion(n.Anim.Motion))
+	}
+	return m
+}
+
+func (e *scriptEnv) svgTransform(n *dom.Node) icon.Affine {
 	if c := style.Of(n); c != nil && len(c.Transforms) > 0 {
 		t := style.SVGTransform(c.Style)
 		if strings.HasSuffix(t, "view-box") {
@@ -238,7 +251,7 @@ func (e *scriptEnv) svgOwnTransform(n *dom.Node) icon.Affine {
 		}
 		return svg.StyleTransform(t, b[0], b[1], b[2]-b[0], b[3]-b[1])
 	}
-	if t := n.Attr("transform"); t != "" {
+	if t := n.AttrNow("transform"); t != "" {
 		return svg.Transform(t)
 	}
 	return icon.Affine{1, 0, 0, 1, 0, 0}
@@ -253,7 +266,7 @@ func (e *scriptEnv) svgViewportTransform(vp *dom.Node) icon.Affine {
 		pw, ph := e.svgViewport(vp)
 		x, y = svg.Length(svgGeo(vp, "x"), pw), svg.Length(svgGeo(vp, "y"), ph)
 	}
-	return svg.ViewBoxTransform(vp.Attr("viewBox"), vp.Attr("preserveAspectRatio"), x, y, w, h)
+	return svg.ViewBoxTransform(vp.AttrNow("viewBox"), vp.Attr("preserveAspectRatio"), x, y, w, h)
 }
 
 // svgCTM is getCTM's matrix: n's user space to its nearest viewport's

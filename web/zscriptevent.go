@@ -195,6 +195,9 @@ func (e *scriptEnv) fire(target any, ev *jsEvent) bool {
 			ev.target = e.d.dom.Root // (the page's, told at its window)
 		}
 	}
+	if n, ok := target.(*dom.Node); ok {
+		e.smilHeard(n, ev.typ)
+	}
 	obj := e.eventObj(ev)
 	at := func(i int, capture bool) {
 		t := path[i]
@@ -353,6 +356,14 @@ func (e *scriptEnv) invoke(t any, ev *jsEvent, obj *js.Object, capture bool) {
 	on := ev.typ // (its handler's name)
 	if strings.HasPrefix(on, "webkit") {
 		on = prefixedHandlers[on]
+	}
+	switch ev.typ {
+	case "beginEvent", "endEvent", "repeatEvent": // (an SVG animation's)
+		on = strings.TrimSuffix(ev.typ, "Event")
+	case "begin", "end", "repeat":
+		if n, ok := t.(*dom.Node); ok && n.IsAnimation() {
+			on = "" // (onbegin is beginEvent's)
+		}
 	}
 	if ev.trusted && ev.typ == "wheel" && len(e.listeners[t]["wheel"]) == 0 && !e.handles(t, "wheel") {
 		// (what listens for the old name hears it by that)

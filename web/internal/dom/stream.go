@@ -420,6 +420,7 @@ func (n *Node) linkBefore(parent, ref *Node) {
 func (b *Builder) put(parent, ref, n *Node) {
 	b.put1(parent, ref, n)
 	b.d.selectMade(n)
+	b.d.animationMade(n)
 	var sel *Node
 	switch {
 	case n.Is(atom.Select):

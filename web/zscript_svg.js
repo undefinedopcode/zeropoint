@@ -3,8 +3,8 @@
 // attributes, read and written as they're used: SVGAnimatedLength (and
 // SVGLength's units), Number, Integer, String, Boolean, Enumeration,
 // Rect (viewBox), PreserveAspectRatio, Angle, the lists (numbers,
-// lengths, points, transforms, strings). No SVG animation runs, so an
-// animVal is its baseVal, read-only. Geometry (getBBox, getCTM,
+// lengths, points, transforms, strings). An animVal is what the SVG
+// animations make of the attribute now (host.smilAttr), read-only. Geometry (getBBox, getCTM,
 // getScreenCTM, getTotalLength, getPointAtLength) is the engine's
 // (host.svgGeom), from the same attributes the picture is drawn from.
 // Run after the prelude, in windows.
@@ -61,7 +61,12 @@
     if (!m) cache.set(el, m = Object.create(null));
     return m[key] || (m[key] = mk());
   }
-  function attr(el, name) {
+  var smil = host.smil, smilAttr = host.smilAttr;
+  function attr(el, name, ro) { // (ro: as animated)
+    if (ro) {
+      var a = smilAttr(el, name);
+      if (a !== null) return a;
+    }
     if (name === "href") {
       var v = getAttrNS.call(el, null, "href");
       if (v === null) v = getAttrNS.call(el, XLINK, "href");
@@ -143,12 +148,12 @@
   // again; null, once it's taken out or the attribute's changed: it's then
   // its own.
   function property(el, name, parse, write, extra) {
-    return same(el, "prop " + name, function () {
+    return same(el, (extra && extra.ro ? "aprop " : "prop ") + name, function () {
       return Object.assign({ el: el, name: name, parse: parse, write: write, raw: undefined, v: null }, extra);
     });
   }
   function sync(p) {
-    var raw = attr(p.el, p.name);
+    var raw = attr(p.el, p.name, p.ro);
     if (raw !== p.raw) {
       p.raw = raw;
       p.parse(p, raw);
@@ -563,7 +568,7 @@
     return function (el, attrName, ro, extra) {
       var o = Object.create(P);
       // (hidden from the page's own keys: priv symbols are)
-      Object.defineProperty(o, $, { value: { kind: name, p: property(el, attrName, parse, text, extra), ro: ro }, configurable: true });
+      Object.defineProperty(o, $, { value: { kind: name, p: property(el, attrName, parse, text, ro ? Object.assign({ ro: true }, extra) : extra), ro: ro }, configurable: true });
       return new Proxy(o, traps);
     };
   }
@@ -762,7 +767,7 @@
   // viewed is one that views a property's one value.
   function viewed(kind, C, parse, write) {
     return kept(function (s, ro) {
-      var p = sync(property(s.el, s.name, parse, write, { axis: s.axis, def: s.def }));
+      var p = sync(property(s.el, s.name, parse, write, { axis: s.axis, def: s.def, ro: ro }));
       return make(C, { kind: kind, t: p.v, ro: ro });
     });
   }
@@ -777,8 +782,8 @@
   var aNumberList = animated("SVGAnimatedNumberList", listed(NumberList));
   var aTransformList = animated("SVGAnimatedTransformList", listed(TransformList));
   var aPAR = animated("SVGAnimatedPreserveAspectRatio", viewed("par", SVGPreserveAspectRatio, parseRatio, ratioText));
-  function pairOf(s) {
-    var v = numbers(attr(s.el, s.name));
+  function pairOf(s, ro) {
+    var v = numbers(attr(s.el, s.name, ro));
     if (!v || v.length < 1 || v.length > 2) return [s.def, s.def];
     if (v.length < 2) v.push(v[0]);
     if (s.integer) {
@@ -787,11 +792,11 @@
     }
     return v;
   }
-  function numGet(s) {
-    var raw = attr(s.el, s.name);
+  function numGet(s, ro) {
+    var raw = attr(s.el, s.name, ro);
     // (one that's been set is that, whatever the attribute would be)
-    if (s.set && s.set.raw === raw) return s.set.v;
-    if (s.pair !== undefined) return pairOf(s)[s.pair];
+    if (!ro && s.set && s.set.raw === raw) return s.set.v;
+    if (s.pair !== undefined) return pairOf(s, ro)[s.pair];
     if (raw === null) return s.def;
     if (s.integer) {
       var m = /^[ \t\n\r\f]*([+-]?\d+)[ \t\n\r\f]*$/.exec(raw);
@@ -810,22 +815,22 @@
     setAttr.call(s.el, s.name, text);
     s.set = { raw: text, v: v };
   }
-  var numBase = function (s) { return numGet(s); };
+  var numBase = function (s, ro) { return numGet(s, ro); };
   numBase.set = numSet;
   var aNumber = animated("SVGAnimatedNumber", numBase);
   var aInteger = animated("SVGAnimatedInteger", numBase);
-  var strBase = function (s) { var v = attr(s.el, s.name); return v === null ? (s.def || "") : v; };
+  var strBase = function (s, ro) { var v = attr(s.el, s.name, ro); return v === null ? (s.def || "") : v; };
   strBase.set = function (s, v) {
     // (an xlink:href set, without href, is the one changed)
     if (s.name === "href" && !E.hasAttributeNS.call(s.el, null, "href") && E.hasAttributeNS.call(s.el, XLINK, "href")) E.setAttributeNS.call(s.el, XLINK, "xlink:href", String(v));
     else E.setAttributeNS.call(s.el, null, s.name, String(v));
   };
   var aString = animated("SVGAnimatedString", strBase);
-  var boolBase = function (s) { return attr(s.el, s.name) === "true"; };
+  var boolBase = function (s, ro) { return attr(s.el, s.name, ro) === "true"; };
   boolBase.set = function (s, v) { setAttr.call(s.el, s.name, v ? "true" : "false"); };
   var aBoolean = animated("SVGAnimatedBoolean", boolBase);
-  var enumBase = function (s) {
-    var v = attr(s.el, s.name);
+  var enumBase = function (s, ro) {
+    var v = attr(s.el, s.name, ro);
     if (s.orient) return v === "auto" ? 1 : v === "auto-start-reverse" ? 0 : 2;
     if (v === null) return s.def;
     var i = s.values.indexOf(v);
@@ -1092,6 +1097,33 @@
   viewBoxed(proto("SVGViewElement"));
   hrefed(proto("SVGScriptElement"));
   hrefed(proto("SVGMPathElement"));
+
+  // --------------------------------------------------------- animations --
+  action(SP, "pauseAnimations", function pauseAnimations() { smil(this, "pause", 0); });
+  action(SP, "unpauseAnimations", function unpauseAnimations() { smil(this, "unpause", 0); });
+  action(SP, "animationsPaused", function animationsPaused() { return !!smil(this, "paused", 0); });
+  action(SP, "getCurrentTime", function getCurrentTime() { return Math.fround(smil(this, "now", 0) || 0); });
+  action(SP, "setCurrentTime", function setCurrentTime(seconds) {
+    need(arguments, 1, "SVGSVGElement", "setCurrentTime");
+    smil(this, "seek", float(seconds, running("SVGSVGElement", "setCurrentTime")));
+  });
+  var AP = proto("SVGAnimationElement");
+  member(AP, "targetElement", function () { return smil(this, "target", 0); });
+  action(AP, "getStartTime", function getStartTime() {
+    var t = smil(this, "start", 0);
+    if (t === null) throw new DOMException(running("SVGAnimationElement", "getStartTime") + "No current interval.", "InvalidStateError");
+    return f32(t);
+  });
+  action(AP, "getCurrentTime", function getCurrentTime() { var o = this.ownerSVGElement; while (o && o.ownerSVGElement) o = o.ownerSVGElement; return o ? Math.fround(smil(o, "now", 0) || 0) : 0; });
+  action(AP, "getSimpleDuration", function getSimpleDuration() {
+    var d = smil(this, "dur", 0);
+    if (d === null) throw new DOMException(running("SVGAnimationElement", "getSimpleDuration") + "No simple duration defined.", "NotSupportedError");
+    return f32(d);
+  });
+  action(AP, "beginElement", function beginElement() { smil(this, "begin", 0); });
+  action(AP, "beginElementAt", function beginElementAt(offset) { need(arguments, 1, "SVGAnimationElement", "beginElementAt"); smil(this, "begin", float(offset, running("SVGAnimationElement", "beginElementAt"))); });
+  action(AP, "endElement", function endElement() { smil(this, "end", 0); });
+  action(AP, "endElementAt", function endElementAt(offset) { need(arguments, 1, "SVGAnimationElement", "endElementAt"); smil(this, "end", float(offset, running("SVGAnimationElement", "endElementAt"))); });
 
   var MK = g.SVGMarkerElement, MP = MK.prototype;
   lengths(MP, { refX: ["x"], refY: ["y"], markerWidth: ["x", "3"], markerHeight: ["y", "3"] });

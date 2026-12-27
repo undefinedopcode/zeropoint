@@ -643,6 +643,9 @@ func (e *scriptEnv) pump(frame bool) {
 	if frame {
 		e.progressFrame()
 	}
+	if frame && e.d != nil && e.d == e.z.cur && (e.d.smil != nil || e.d.dom.HasAnimations()) {
+		e.z.smilTick(e.d) // (before them, which see what it makes)
+	}
 	if frame && len(e.rafs) > 0 {
 		t := time.Now()
 		e.frameStep(false)

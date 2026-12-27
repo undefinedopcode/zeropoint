@@ -260,6 +260,9 @@ func (e *scriptEnv) loadWhenFramesLoaded() {
 	}
 	e.loadWait = false
 	e.ready = "complete"
+	if e.d.dom.HasAnimations() {
+		e.z.restyled() // (they start now)
+	}
 	e.z.imagesCome()
 	e.milestones["domComplete"] = e.now()
 	e.fireOn(e.d.dom.Root, "readystatechange", false)

@@ -736,6 +736,7 @@ func (e *scriptEnv) setup() {
 	// WindowEventHandlers' on windows.
 	e.handlerProps(html, globalHandlers, elementHandlers)
 	e.handlerProps(e.protos["SVGElement"], globalHandlers, elementHandlers)
+	e.handlerProps(e.protos["SVGAnimationElement"], "begin end repeat")
 	e.handlerProps(e.protos["MathMLElement"], globalHandlers, elementHandlers)
 	e.handlerProps(el, oldElementHandlers)
 	e.handlerProps(e.protos["ShadowRoot"], "slotchange")

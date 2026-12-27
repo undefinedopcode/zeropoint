@@ -14,6 +14,23 @@ import (
 // turned is m after n's transform: its style's, or else its attribute's.
 // pst is its parent's state.
 func (r *renderer) turned(n *node, p map[string]string, m icon.Affine, st, pst state) icon.Affine {
+	m = r.turned0(n, p, m, st, pst)
+	if v := p["-zp-motion"]; v != "" && n != r.still {
+		m = m.Mul(Motion(v))
+	}
+	return m
+}
+
+// Motion is an <animateMotion>'s, six numbers, on top of a transform.
+func Motion(v string) icon.Affine {
+	f := numbers(v)
+	if len(f) != 6 {
+		return icon.Identity
+	}
+	return icon.Affine{f[0], f[1], f[2], f[3], f[4], f[5]}
+}
+
+func (r *renderer) turned0(n *node, p map[string]string, m icon.Affine, st, pst state) icon.Affine {
 	if n == r.still {
 		return m
 	}

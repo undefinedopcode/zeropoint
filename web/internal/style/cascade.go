@@ -992,6 +992,15 @@ func (st *Styler) matched(n *dom.Node, pseudo string) []entry {
 					layer: st.layerRank(-1, cd.important, false), tree: own, own: true, hops: unscoped})
 			}
 		}
+		if n.Anim != nil {
+			for _, p := range n.Anim.Props {
+				for _, cd := range st.prepare([]css.Decl{{Name: p.Name, Value: css.TrimWS(css.Tokenize(p.Value))}}) {
+					cd := cd
+					out = append(out, entry{d: &cd, origin: Author, rank: st.rank(Author, false), ctx: 1, inline: true, base: st.docBase,
+						layer: st.layerRank(-1, false, false), tree: own, own: true, hops: unscoped})
+				}
+			}
+		}
 	}
 	sortEntries(out)
 	return out

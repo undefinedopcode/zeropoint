@@ -338,11 +338,11 @@ func svgHints(n *dom.Node) []css.Decl {
 	if p := n.Parent; p != nil && p.Namespace == "svg" && p.Tag != "foreignObject" {
 		return nil // (one in another has only attributes)
 	}
-	if t := svgTransformCSS(n.Attr("transform")); t != "" {
+	if t := svgTransformCSS(n.AttrNow("transform")); t != "" {
 		out = append(out, css.Decl{Name: "transform", Value: css.Tokenize(t)})
 	}
 	for _, name := range []string{"width", "height"} {
-		v := strings.TrimSpace(n.Attr(name))
+		v := strings.TrimSpace(n.AttrNow(name))
 		if v == "" || strings.EqualFold(v, "auto") {
 			continue
 		}
@@ -384,7 +384,7 @@ var svgLengthAttrs = map[string]bool{"letter-spacing": true, "word-spacing": tru
 // below every rule.
 func svgPaintHints(n *dom.Node) []css.Decl {
 	var out []css.Decl
-	for _, at := range n.Attrs {
+	for _, at := range n.AttrsNow() {
 		switch at.Name {
 		case "fill":
 			switch n.Tag {

@@ -15,6 +15,7 @@ func (e *scriptEnv) setupSVG() {
 		return
 	}
 	host := e.hostObj
+	e.smilSetup()
 	host.SetOperation("svgGeom", 3, func(c js.Call) js.Value {
 		var a [4]float64
 		for i := 2; i < len(c.Args) && i < 6; i++ {
