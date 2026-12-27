@@ -181,8 +181,56 @@ type item struct {
 	// runes' glyphs can be found by bisection), 2 if not, 0 not known.
 	ordered uint8
 	rtl     bool // text, atomics: at a right-to-left level
-	isol    bool // an inline box's edge that isolates it, at level lv
-	lv      int8
+	// tall is where its text is in fonts whose lines are taller than its
+	// style's own font's, with line-height: normal.
+	tall []tallRun
+	isol bool // an inline box's edge that isolates it, at level lv
+	lv   int8
+}
+
+// tallRun is a run of a text item's runes in a font whose lines have more
+// above the baseline or below it than its style's first font's.
+type tallRun struct {
+	from, to int
+	up, down float32
+}
+
+// tallRuns are those of in, shaped: what a line with them in it, of
+// normal height, is to have room for.
+func (l *Layout) tallRuns(in *item) []tallRun {
+	if k := in.s.LineHeight.Kind; k == style.LineNumber || k == style.LinePx {
+		return nil
+	}
+	up, down := leaded(in.m.a, in.m.d, in.m.normal)
+	var out []tallRun
+	var face *font.Face
+	var u, d float32
+	for i := range in.line.Glyphs {
+		g := &in.line.Glyphs[i]
+		if g.Face != face && g.Face != nil {
+			face = g.Face
+			a, b, gap := l.Text.FaceBox(face, g.Size())
+			a, b = round(a), round(b)
+			u, d = leaded(a, b, a+b+round(gap))
+		}
+		if u <= up && d <= down || g.Cluster < 0 {
+			continue
+		}
+		if n := len(out) - 1; n >= 0 && out[n].up == u && out[n].down == d && g.Cluster >= out[n].from && g.Cluster <= out[n].to {
+			out[n].to = max(out[n].to, g.Cluster+1)
+			continue
+		}
+		out = append(out, tallRun{from: g.Cluster, to: g.Cluster + 1, up: u, down: d})
+	}
+	return out
+}
+
+// leaded is what a font with a above the baseline and d below has there
+// in a line lh high: the leading's split as Blink does, the half above
+// the text rounded down to whole pixels.
+func leaded(a, d, lh float32) (up, down float32) {
+	up = a + float32(math.Floor(float64((lh-(a+d))/2)))
+	return up, lh - up
 }
 
 type unitKind uint8
@@ -217,6 +265,7 @@ type ifc struct {
 	// levels are the runes' bidi levels, and base each unit's paragraph's;
 	// nil if it's all left to right (bidiline.go).
 	levels, base []int8
+	trims        *trims // its fullwidth marks (nil: none)
 }
 
 // ifcOf collects the inline content of b (or, self, b as an inline box).
@@ -280,6 +329,7 @@ func (l *Layout) ifcOf(b *Box, self bool) *ifc {
 	}
 	it.findBreaks()
 	l.bidi(it)
+	l.trimMarks(it)
 	b.ifc = it
 	l.ifcs = append(l.ifcs, b)
 	return it
@@ -405,12 +455,13 @@ func (l *Layout) shapeItem(it *ifc, in *item) {
 	s, rs := in.s, it.runes[in.from:in.to]
 	ts := l.font(s)
 	ts.Dir = it.dirOf(in)
-	in.line, in.ordered = nil, 0
+	in.line, in.ordered, in.tall = nil, 0, nil
 	str := string(rs)
 	if s.Font.Size > 0 {
 		blk := l.Text.Shape(strings.ReplaceAll(str, "\t", " "), ts)
 		if len(blk.Lines) > 0 {
 			in.line = blk.Lines[0]
+			in.tall = l.tallRuns(in)
 		}
 	}
 	n := len(rs)
@@ -558,7 +609,8 @@ func (it *ifc) isHangSpace(u int) bool {
 // lineRange is a line's units.
 type lineRange struct {
 	from, to int
-	forced   bool // ends at a forced break
+	forced   bool    // ends at a forced break
+	cut      float32 // taken off the closing mark that ends it, for it to fit
 }
 
 // breakLines breaks the content into lines avail wide (the first
@@ -584,14 +636,18 @@ func (it *ifc) breakLine(start int, avail, indent float32, minContent bool) line
 		x := indent
 		lastOpp, end, forced := -1, -1, false
 		var trail float32
-		content := false
+		content, first := false, true
+		cut, lastCut := float32(0), float32(0) // off the mark it ends with; and if it's at lastOpp
 		u := start
 		for ; u < n && end < 0; u++ {
 			un := it.units[u]
 			if un.kind == uBreak {
-				if x-trail > avail+eps && lastOpp > start {
-					end = lastOpp
+				if off := it.atEnd(start, u); x-trail > avail+eps && lastOpp > start && (trail > 0 || x-off > avail+eps) {
+					end, cut = lastOpp, lastCut
 				} else {
+					if x-trail > avail+eps && trail == 0 {
+						cut = off
+					}
 					end, forced = u+1, true
 					// (what closes right after it does so on its line)
 					for it.levels == nil && end < n && it.units[end].kind == uClose {
@@ -608,19 +664,27 @@ func (it *ifc) breakLine(start int, avail, indent float32, minContent bool) line
 						for k := bp; k < u; k++ {
 							wbp -= it.width(k, 0)
 						}
-						if wbp-trail > avail+eps || minContent && content {
+						off := float32(0)
+						if wbp-trail > avail+eps && trail == 0 && !minContent {
+							off = it.atEnd(start, bp)
+						}
+						if wbp-trail-off > avail+eps || minContent && content {
 							if lastOpp > start {
-								end = lastOpp
+								end, cut = lastOpp, lastCut
 							} else {
 								end = bp
 							}
 							break
 						}
-						lastOpp = bp
+						lastOpp, lastCut = bp, off
 					}
 				}
 				in := &it.items[un.it]
 				w := it.width(u, x)
+				if first && in.kind == itText && !it.isHangSpace(u) {
+					w += it.atStart(int(un.r))
+				}
+				first = first && it.isHangSpace(u)
 				if (in.any && !minContent || in.anyMC && minContent) && lastOpp <= start && content &&
 					x+w > avail+eps && !it.isHangSpace(u) {
 					end = u
@@ -638,33 +702,39 @@ func (it *ifc) breakLine(start int, avail, indent float32, minContent bool) line
 			x += it.width(u, x)
 		}
 		if end < 0 {
+			end = n
 			if x-trail > avail+eps && lastOpp > start {
-				end = lastOpp
-			} else {
-				end = n
+				if off := it.atEnd(start, n); trail == 0 && x-off <= avail+eps {
+					cut = off
+				} else {
+					end, cut = lastOpp, lastCut
+				}
 			}
 		}
 		if end <= start {
 			end = start + 1
 		}
-		return lineRange{start, end, forced}
+		return lineRange{start, end, forced, cut}
 	}
 }
 
 // rangeWidth is a line's width, its hanging spaces left out.
 func (it *ifc) rangeWidth(lr lineRange, indent float32) float32 {
-	x := indent
+	x, first := indent, true
 	var trail float32
 	for u := lr.from; u < lr.to; u++ {
 		w := it.width(u, x)
 		if it.isHangSpace(u) {
 			trail += w
 		} else if it.units[u].kind == uRune {
-			trail = 0
+			if trail = 0; first {
+				w += it.atStart(int(it.units[u].r))
+				first = false
+			}
 		}
 		x += w
 	}
-	return x - trail
+	return x - trail - lr.cut
 }
 
 // ---------------------------------------------------------- the lines --
@@ -874,6 +944,7 @@ type lbox struct {
 	shift    float32 // baseline below the root's
 	top, bot float32 // the box's extent around the root baseline
 	text     bool    // holds text directly
+	up, down float32 // what its text's other fonts have round the baseline, with their leading
 	edges    bool    // has vertical padding or borders (quirks)
 	aligned  string  // top or bottom: placed after the line's height is known
 	frag     int     // its FragBox or FragAtomic, -1 for none
@@ -946,6 +1017,14 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 		boxOf[i] = cur
 	}
 
+	started, lastRune := false, -1
+	var opens map[int]float32 // the opening marks without their empty half
+	for u := lr.to - 1; u >= lr.from && lr.cut > 0; u-- {
+		if it.units[u].kind == uRune {
+			lastRune = u
+			break
+		}
+	}
 	pieces := l.lnPieces[:0]
 	x := indent
 	spaces := 0
@@ -994,6 +1073,24 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 				continue
 			}
 			w := it.width(u, x-indent)
+			whole := false
+			if it.trims != nil {
+				if !started {
+					d := it.atStart(int(un.r))
+					w += d
+					whole = d > 0
+				}
+				if u == lastRune {
+					w -= lr.cut
+				}
+				if it.trims.kind[un.r] == mkOpen && !whole && (it.trims.cut[un.r] || !started && it.atStart(int(un.r)) < 0) {
+					if opens == nil {
+						opens = map[int]float32{}
+					}
+					opens[int(un.r)] = in.s.Font.Size / 2
+				}
+			}
+			started = true
 			if r := it.runes[un.r]; r == ' ' || r == '\u00a0' {
 				spaces++
 			}
@@ -1099,7 +1196,7 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 			off := make([]float32, b-a+1) // the shift of each rune's glyphs
 			var run, w float32
 			for i := a; i < b; i++ {
-				off[i-a] = run
+				off[i-a] = run - opens[in.from+i]
 				d := p.ws[i-a] - in.nat[i]
 				if r := it.runes[in.from+i]; perSpace > 0 && (r == ' ' || r == '\u00a0') {
 					d += perSpace
@@ -1117,6 +1214,12 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 						end = next
 					}
 					next, off[i] = off[i], run-end
+				}
+			}
+			for _, t := range in.tall {
+				if t.from < b && t.to > a {
+					bx := &boxes[p.box]
+					bx.up, bx.down = max(bx.up, t.up), max(bx.down, t.down)
 				}
 			}
 			f := Frag{Kind: FragText, Box: in.box, X: px, W: w, RTL: in.rtl, Ascent: in.m.a, Metrics: in.m.tm}
@@ -1226,12 +1329,9 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 			}
 			bx.top, bx.bot = -base, mh-base
 		} else {
-			// Leading is split as Blink does: the half above the text
-			// rounded down to whole pixels.
 			bx.lh = bx.m.lineHeight(bx.s)
-			half := float32(math.Floor(float64((bx.lh - (bx.m.a + bx.m.d)) / 2)))
-			bx.top = -bx.m.a - half
-			bx.bot = bx.top + bx.lh
+			up, down := leaded(bx.m.a, bx.m.d, bx.lh)
+			bx.top, bx.bot = -max(up, bx.up), max(down, bx.down)
 			if bi > 0 {
 				bx.edges = hasEdgesV(it.items[bx.item].box)
 			}

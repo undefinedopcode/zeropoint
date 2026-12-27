@@ -5,7 +5,7 @@ import (
 	"image"
 	"image/png"
 	"math"
-	"unicode"
+	"slices"
 
 	"golang.org/x/image/draw"
 
@@ -70,7 +70,6 @@ const vs16 = '️' // emoji presentation selector
 type emojiFontmap struct {
 	text, emoji *fontscan.FontMap
 	asEmoji     map[rune]bool // runes followed by VS16 in this paragraph
-	color       map[*font.Font]bool
 	// scripts are the scripts the text maps were last set to: setting
 	// one (as the segmenter does for each run) makes the map find its
 	// fonts afresh when next it hasn't a rune cached, from the system's
@@ -124,13 +123,17 @@ func (m *emojiFontmap) FontLocation(f *font.Font) fontscan.Location {
 	return fontscan.Location{}
 }
 
-// respace moves spaces out of emoji-font runs into the text font: the
-// segmenter keeps a space in the run before it, and emoji fonts' spaces
-// are far wider than text's.
+// respace gives spaces the font they're in themselves: the segmenter keeps
+// a space in the run before it, whose font may be another for want of its
+// letters (Chinese, emoji), with wider spaces or narrower.
 func (m *emojiFontmap) respace(runs []shaping.Input, text []rune) []shaping.Input {
 	var out []shaping.Input
+	var own *font.Face // the space's
 	for i, run := range runs {
-		if run.Face == nil || !m.isColorFace(run.Face) {
+		if run.Face != nil && own == nil {
+			own = m.text.ResolveFace(' ')
+		}
+		if run.Face == nil || own == nil || run.Face == own || !slices.ContainsFunc(text[run.RunStart:run.RunEnd], plainSpace) {
 			if out != nil {
 				out = append(out, run)
 			}
@@ -141,13 +144,13 @@ func (m *emojiFontmap) respace(runs []shaping.Input, text []rune) []shaping.Inpu
 		}
 		start := run.RunStart
 		for j := run.RunStart; j <= run.RunEnd; j++ {
-			if j < run.RunEnd && unicode.IsSpace(text[j]) == unicode.IsSpace(text[start]) {
+			if j < run.RunEnd && plainSpace(text[j]) == plainSpace(text[start]) {
 				continue
 			}
 			piece := run
 			piece.RunStart, piece.RunEnd = start, j
-			if unicode.IsSpace(text[start]) {
-				piece.Face = m.text.ResolveFace(' ')
+			if plainSpace(text[start]) {
+				piece.Face = own
 			}
 			out = append(out, piece)
 			start = j
@@ -159,21 +162,8 @@ func (m *emojiFontmap) respace(runs []shaping.Input, text []rune) []shaping.Inpu
 	return out
 }
 
-// isColorFace reports whether f is a bitmap colour font (cached).
-func (m *emojiFontmap) isColorFace(f *font.Face) bool {
-	c, seen := m.color[f.Font]
-	if !seen {
-		gid, ok := f.Cmap.Lookup(0x1F600)
-		if ok {
-			_, c = f.GlyphDataBitmap(gid)
-		}
-		if m.color == nil {
-			m.color = map[*font.Font]bool{}
-		}
-		m.color[f.Font] = c
-	}
-	return c
-}
+// plainSpace says whether r is a space any font has.
+func plainSpace(r rune) bool { return r == ' ' || r == '\u00a0' || r == '\t' }
 
 // prepare records which runes the paragraph asks to show as emoji.
 func (m *emojiFontmap) prepare(runes []rune) {

@@ -80,6 +80,9 @@ type Glyph struct {
 	pen, adv float32 // pen position and advance (X includes the offset)
 }
 
+// Size is what it was shaped at, in pixels to the em.
+func (g Glyph) Size() float32 { return f26(g.size) }
+
 // Advance is how far the glyph moves the pen.
 func (g Glyph) Advance() float32 { return g.adv }
 
@@ -217,6 +220,7 @@ type System struct {
 	instances map[*font.Font][]font.Variation  // added variable faces' axes
 	metrics   map[Style]Metrics
 	tables    map[*font.Font]fontTables // fonttables.go
+	halts     map[*font.Font]bool       // punct.go
 	lang      language.Language
 
 	rasterizer Rasterizer
@@ -1198,6 +1202,16 @@ func (s *System) Metrics(st Style) Metrics {
 	}
 	s.metrics[st] = m
 	return m
+}
+
+// FaceBox is what a face has above and below the baseline at size pixels
+// to the em, and between lines, as Metrics has them of a style's first.
+func (s *System) FaceBox(f *font.Face, size float32) (ascent, descent, gap float32) {
+	k := size / float32(f.Upem())
+	if ext, ok := f.FontHExtents(); ok {
+		return ext.Ascender * k, -ext.Descender * k, ext.LineGap * k
+	}
+	return size * 0.9, size * 0.25, 0
 }
 
 // maskKey identifies a coverage mask (an icon at a pixel size).
