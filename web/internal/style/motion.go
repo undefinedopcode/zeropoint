@@ -1143,7 +1143,7 @@ var (
 	// undirected are the properties not animatable at all.
 	undirected = map[string]bool{"will-change": true, "direction": true, "unicode-bidi": true, "writing-mode": true, "contain": true,
 		"container-type": true, "container-name": true, "position-try-fallbacks": true, "view-transition-name": true,
-		"interpolate-size": true}
+		"interpolate-size": true, "-webkit-text-stroke-width": true, "-webkit-text-stroke-color": true}
 )
 
 // Same says whether two styles have the same value of p.

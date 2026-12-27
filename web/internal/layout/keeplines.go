@@ -21,6 +21,9 @@ type keptLines struct {
 	h     float32
 	atoms []keptAtom
 	outs  []keptOut
+	// above is the room there was above emphasis marks on the first line
+	// (-1: it hasn't any).
+	above float32
 	reach float32 // how far down no float may be: h, and a line more
 }
 
@@ -76,7 +79,7 @@ func (fs *floats) clear(y, h, l, r float32) bool {
 // and returns their height.
 func (l *Layout) reuseLines(k lineKey, b *Box, ownH float32, fc *floats, cx, cy float32) (float32, bool) {
 	kl := l.Memo.keptLines(k)
-	if kl == nil || !fc.clear(cy, kl.reach, cx, cx+k.w) {
+	if kl == nil || !fc.clear(cy, kl.reach, cx, cx+k.w) || kl.above >= 0 && kl.above != roomOver(b) {
 		return 0, false
 	}
 	kids := inlineKids(b, l.lnKids[:0])
@@ -122,9 +125,12 @@ func (l *Layout) reuseLines(k lineKey, b *Box, ownH float32, fc *floats, cx, cy 
 
 // keepLines keeps b's lines, h high in all, just built.
 func (l *Layout) keepLines(k lineKey, b *Box, h float32, fc *floats, cx, cy float32) {
-	kl := &keptLines{h: h, reach: h + l.metrics(b.Style).lineHeight(b.Style)}
+	kl := &keptLines{h: h, above: -1, reach: h + l.metrics(b.Style).lineHeight(b.Style)}
 	if !fc.clear(cy, kl.reach, cx, cx+k.w) {
 		return
+	}
+	if len(b.Lines) > 0 && b.Lines[0].room.over > 0 {
+		kl.above = roomOver(b)
 	}
 	kids := inlineKids(b, l.lnKids[:0])
 	l.lnKids = kids[:0]

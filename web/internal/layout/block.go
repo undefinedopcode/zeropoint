@@ -54,6 +54,7 @@ type Layout struct {
 	whole  int
 	ifcs   []*Box
 	lms    map[*style.Style]lm
+	marks  map[markKey]*emphasisMark
 	sizes  map[*Box]int
 	// buildLine's scratch.
 	lnBoxes   []lbox
@@ -175,7 +176,7 @@ func (l *Layout) holdImages() func() {
 func (l *Layout) Run(root *Box, w, h float32) *Page {
 	l.intrinsic = map[*Box][2]float32{}
 	l.heights = map[hkey]float32{}
-	l.fonts, l.lms = nil, nil // styles may have changed in place
+	l.fonts, l.lms, l.marks = nil, nil, nil // styles may have changed in place
 	p := &Page{Root: root, W: w, H: h, Height: h, Width: w, Current: -1}
 	if root == nil {
 		return p
@@ -592,6 +593,10 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 	case l.inlineContent(b):
 		top, left := b.B[0]+b.P[0], b.B[3]+b.P[3]
 		contentH = l.inline(b, lw, pct, fc, bx+left, by+top)
+		b.below = 0
+		if n := len(b.Lines); n > 0 {
+			b.below = roomUnder(b, b.Lines[n-1].room.below)
+		}
 		l.ellipsize(b, lw)
 		for _, ln := range b.Lines {
 			ln.X += left
@@ -749,6 +754,7 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 	atTop := collapseTop
 	var cursor float32
 	pending := mstrut{}
+	var below float32 // the leading under the last line so far
 	var queued []*Box // floats waiting for where the next box goes
 	// In columns, what spans them (column-span: all) is laid out the
 	// multicol box's width.
@@ -790,7 +796,11 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 		// collapsed with what's above.
 		rel := top
 		if !atTop {
-			rel = top + cursor + pending.join(l.leadStrut(c, cw)).v()
+			lead := pending.join(l.leadStrut(c, cw)).v()
+			rel = top + cursor + lead
+			c.above, c.before = lead, below
+		} else {
+			c.above, c.before = max(b.above, topStrut.join(mstrut{}.add(c.M[0])).v()), 0
 		}
 		cleared := false
 		mark, waiting := len(fc.list), append([]*Box(nil), queued...)
@@ -849,6 +859,9 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 			fc.list = fc.list[:mark]
 			queued = append(queued[:0], waiting...)
 			rel = got
+		}
+		if !c.selfCollapse {
+			below = c.below
 		}
 		if cleared {
 			// Clearance: c's margins don't collapse with what's above.
@@ -914,6 +927,7 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 		b.selfCollapse = false
 		h = cursor + pending.v()
 	}
+	b.below = roomUnder(b, below)
 	return max(0, h)
 }
 

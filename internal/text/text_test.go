@@ -26,7 +26,7 @@ func TestShapeAndRasterize(t *testing.T) {
 		t.Errorf("monospace widths differ: %v vs %v", mono.Width, wide.Width)
 	}
 	g := b.Lines[0].Glyphs[0]
-	slot, ok := s.glyph(glyphKey{g.Face, g.ID, b.Lines[0].size, 0})
+	slot, ok := s.glyph(glyphKey{face: g.Face, id: g.ID, size: b.Lines[0].size})
 	if !ok || slot.w == 0 || slot.h == 0 {
 		t.Fatalf("H did not rasterize: %+v", slot)
 	}

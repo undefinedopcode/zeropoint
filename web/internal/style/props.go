@@ -1863,6 +1863,9 @@ func init() {
 			for k, x := range c.s.SVG {
 				m[k] = x
 			}
+			if _, ok := paintOrder(v); name == "paint-order" && !ok && len(css.TrimWS(v)) > 0 {
+				return false
+			}
 			if v = css.TrimWS(v); len(v) == 0 {
 				delete(m, name) // initial: unset
 			} else {

@@ -351,7 +351,7 @@ var byText = map[string]bool{
 	"font-stretch": false, "font-size-adjust": false, "font-variation-settings": false, "column-rule-color": false,
 	"column-rule-width": false, "border-image-width": false, "border-image-outset": false, "border-image-slice": false,
 	"grid-template-columns": false, "grid-template-rows": false, "text-emphasis-color": false,
-	"-webkit-text-stroke-color": false, "widows": true, "orphans": true, "mask-position-x": false, "mask-position-y": false,
+	"widows": true, "orphans": true, "mask-position-x": false, "mask-position-y": false,
 	"mask-size": false, "zoom": false, "contain-intrinsic-width": false, "contain-intrinsic-height": false,
 	"object-view-box": false, "cx": false, "cy": false, "r": false, "rx": false, "ry": false, "x": false, "y": false, "d": false,
 }

@@ -114,7 +114,7 @@ func highlightPseudo(name string) bool {
 // highlights inherit, whatever the property).
 type HighlightStyle struct {
 	*Style
-	Color, Fill, Background, Decoration, Shadow bool
+	Color, Fill, Background, Decoration, Shadow, Emphasis bool
 }
 
 // HighlightCache keeps highlight styles (while no style changes).
@@ -172,6 +172,8 @@ func (c *Computed) highlight(name string, up *HighlightStyle) *HighlightStyle {
 			own.Decoration = true
 		case n == "-webkit-text-fill-color":
 			own.Fill = true
+		case strings.HasPrefix(n, "text-emphasis-color"), n == "text-emphasis":
+			own.Emphasis = true
 		case n == "fill", n == "stroke", strings.HasPrefix(n, "text-underline"), strings.HasPrefix(n, "text-emphasis"),
 			strings.HasPrefix(n, "-webkit-text-"), strings.HasPrefix(n, "stroke-"), strings.HasPrefix(n, "--"):
 		default:
@@ -204,6 +206,10 @@ func (c *Computed) highlight(name string, up *HighlightStyle) *HighlightStyle {
 		if !own.Fill {
 			s.FillColor = up.Style.FillColor
 		}
+		if !own.Emphasis {
+			s.Emphasis.Color = up.Style.Emphasis.Color
+		}
+		own.Emphasis = own.Emphasis || up.Emphasis
 		own.Color = own.Color || up.Color
 		own.Background = own.Background || up.Background
 		own.Decoration = own.Decoration || up.Decoration

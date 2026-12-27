@@ -94,6 +94,11 @@ type Inherited struct {
 	CaretColor  *Color
 	// FillColor is -webkit-text-fill-color, when set.
 	FillColor *Color
+	// TextStroke and TextStrokeColor (nil: currentcolor) are
+	// -webkit-text-stroke's.
+	TextStroke      float32
+	TextStrokeColor *Color
+	Emphasis        Emphasis
 
 	// Custom are the custom properties, var() already substituted.
 	Custom *Customs

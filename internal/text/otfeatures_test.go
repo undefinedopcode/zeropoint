@@ -49,7 +49,7 @@ func TestSynthesis(t *testing.T) {
 	ink := func(g Glyph) (w int, left int) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		sl, _ := s.glyph(glyphKey{g.Face, g.ID, g.size, 0})
+		sl, _ := s.glyph(glyphKey{face: g.Face, id: g.ID, size: g.size})
 		return sl.w, sl.left
 	}
 	pw, _ := ink(plain)

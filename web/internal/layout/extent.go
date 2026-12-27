@@ -217,6 +217,7 @@ func (pg *Page) extentLines(b *Box, e *inkBox) {
 					for _, w := range s.TextShadow {
 						by = max(by, max(w.X, -w.X, w.Y, -w.Y)+2*w.Blur+2*s.Font.Size)
 					}
+					by += 4 * s.TextStroke // (mitred corners stick out)
 					e.add(f.X, f.Y, f.W, f.H, by)
 				}
 			case FragBox:

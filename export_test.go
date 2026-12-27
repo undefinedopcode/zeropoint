@@ -46,10 +46,14 @@ func (x *Harness) Click(id string) { x.h.click(x.h.node(id)) }
 // Events drains the window's events.
 func (x *Harness) Events() []Event { return x.h.events() }
 
-// Kids are the IDs of the element id's children.
+// Kids are the IDs of the element id's children (or of what's first in
+// those without one).
 func (x *Harness) Kids(id string) []string {
 	var out []string
 	for _, k := range x.h.node(id).kids {
+		for k.el.id == "" && len(k.kids) > 0 {
+			k = k.kids[0] // (a control in a row of its own)
+		}
 		out = append(out, k.el.id)
 	}
 	return out

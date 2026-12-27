@@ -120,6 +120,8 @@ var aliases = map[string]string{
 	"-webkit-backdrop-filter": "backdrop-filter", "-webkit-clip-path": "clip-path", "-webkit-hyphens": "hyphens",
 	"-ms-hyphens": "hyphens", "-moz-tab-size": "tab-size", "-webkit-column-count": "column-count",
 	"-moz-column-count": "column-count", "-webkit-column-gap": "column-gap", "-moz-column-gap": "column-gap",
+	"-webkit-text-emphasis": "text-emphasis", "-webkit-text-emphasis-style": "text-emphasis-style",
+	"-webkit-text-emphasis-color": "text-emphasis-color", "-webkit-text-emphasis-position": "text-emphasis-position",
 	"-webkit-columns": "columns", "-moz-columns": "columns", "-webkit-text-decoration": "text-decoration",
 	"-webkit-text-decoration-line": "text-decoration-line", "-webkit-text-decoration-color": "text-decoration-color",
 	"-webkit-text-decoration-style": "text-decoration-style", "-webkit-font-feature-settings": "font-feature-settings",

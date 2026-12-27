@@ -695,6 +695,9 @@ func Normalize(name string, ts []css.Token) string {
 	if name == "box-shadow" || name == "text-shadow" {
 		ts = shadowOrder(ts)
 	}
+	if name == "-webkit-text-stroke" || name == "text-emphasis" {
+		ts = colorLast(ts)
+	}
 	n := normalizer{keepCase: caseKept[name], zero: zeroUnit(name)}
 	n.tokens(ts)
 	return strings.TrimSpace(n.sb.String())
@@ -748,7 +751,7 @@ var shorthandLength = map[string]bool{
 	"mask-position": true, "column-rule": true, "columns": true, "scroll-margin": true, "scroll-padding": true,
 	"margin-inline": true, "margin-block": true, "padding-inline": true, "padding-block": true, "inset-inline": true, "inset-block": true,
 	"scroll-margin-inline": true, "scroll-margin-block": true, "scroll-padding-inline": true, "scroll-padding-block": true,
-	"contain-intrinsic-size": true, "text-decoration": true,
+	"contain-intrinsic-size": true, "text-decoration": true, "-webkit-text-stroke": true,
 }
 
 // zeroIn are what plain zeros are in functions: lengths, angles or (not

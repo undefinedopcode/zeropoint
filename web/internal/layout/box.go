@@ -149,6 +149,10 @@ type Box struct {
 	// item was last laid out at in full while measuring it (nil if not,
 	// or it has been since).
 	fullAt *[4]float32
+	// above is the margins above a block that's a block's child, before
+	// the leading of the line before it, and below what its own last line
+	// has under its text: room for emphasis marks.
+	above, before, below float32
 	// indefH says a forced height isn't definite: percentages in the box
 	// aren't of it (a flex item not stretched, say).
 	indefH bool
@@ -381,8 +385,7 @@ func (b *builder) make(n *dom.Node, c *style.Computed, deco []Deco) []*Box {
 		deco = nil
 	}
 	if !s.TextDecoration.None() {
-		td := s.TextDecoration
-		deco = append(deco[:len(deco):len(deco)], decoOf(td, s.Font.Size))
+		deco = append(deco[:len(deco):len(deco)], decoOf(s, s.Font.Size))
 	}
 	if rep != nil {
 		if n.Namespace == "svg" && n.Tag == "svg" {
@@ -551,8 +554,7 @@ func (b *builder) generated(n *dom.Node, s *style.Style, pseudo string, deco []D
 		box.Kind = Block
 	}
 	if !s.TextDecoration.None() {
-		td := s.TextDecoration
-		deco = append(deco[:len(deco):len(deco)], decoOf(td, s.Font.Size))
+		deco = append(deco[:len(deco):len(deco)], decoOf(s, s.Font.Size))
 	}
 	box.Node = n // hit testing finds the element
 	if txt != "" {
@@ -1163,13 +1165,14 @@ func isSpace(r rune) bool { return r == ' ' || r == '\t' || r == '\n' || r == '\
 
 // decoOf is the decoration a text-decoration gives text, for a font size
 // (what percentage thicknesses are of).
-func decoOf(td style.TextDecoration, size float32) Deco {
+func decoOf(s *style.Style, size float32) Deco {
+	td := s.TextDecoration
 	th := size / 10
 	if !td.Thickness.IsAuto() {
 		th = round(td.Thickness.Resolve(size))
 	}
 	return Deco{Underline: td.Underline, Overline: td.Overline, LineThrough: td.LineThrough,
-		Color: td.Color, Style: td.Style, Thickness: th, FromFont: td.FromFont}
+		Color: s.LineColor(), Style: td.Style, Thickness: th, FromFont: td.FromFont}
 }
 
 // FontFamily is the family list text in style s is drawn in.

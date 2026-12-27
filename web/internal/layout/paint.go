@@ -1294,7 +1294,8 @@ func (pt *painter) text(f *Frag) {
 	if pt.ink {
 		so := &shadowOf{c: style.Color{A: 1}}
 		pt.decorations(f, false, so)
-		pt.glyphs(f, so.c, 0, 0)
+		pt.glyphs(f, so.c, strokeOf{w: s.TextStroke, c: so.c}, 0, 0)
+		pt.emphasis(f, 0, len(f.Glyphs), so.c, 0, 0)
 		pt.decorations(f, true, so)
 		return
 	}
@@ -1314,19 +1315,50 @@ func (pt *painter) text(f *Frag) {
 		return
 	}
 	pt.decorations(f, false, nil)
-	pt.glyphs(f, c, 0, 0)
+	pt.glyphs(f, c, pt.strokeOf(f), 0, 0)
+	pt.emphasis(f, 0, len(f.Glyphs), pt.readable(f.Box, s.EmphasisColor()), 0, 0)
 	pt.decorations(f, true, nil)
 }
 
-// glyphs draws a fragment's glyphs in a colour, moved by ox, oy.
-func (pt *painter) glyphs(f *Frag, c style.Color, ox, oy float32) {
-	if len(f.Glyphs) == 0 || c.A <= 0 {
+// strokeOf is how text's outline is drawn: its width (0: it isn't) and
+// colour, and whether that's under its fill.
+type strokeOf struct {
+	w     float32
+	c     style.Color
+	under bool
+}
+
+func (pt *painter) strokeOf(f *Frag) strokeOf {
+	s := f.Box.Style
+	if s.TextStroke <= 0 {
+		return strokeOf{}
+	}
+	return strokeOf{s.TextStroke, pt.readable(f.Box, s.StrokeColor()), s.StrokeFirst()}
+}
+
+// glyphs draws a fragment's glyphs in a colour, and their outlines as sk
+// says, moved by ox, oy.
+func (pt *painter) glyphs(f *Frag, c style.Color, sk strokeOf, ox, oy float32) {
+	if len(f.Glyphs) == 0 {
 		return
 	}
 	t := pt.t
 	x := t.X + (f.X+ox+pt.dx)*t.Scale
 	y := t.Y + (f.Baseline+oy+pt.dy)*t.Scale
-	t.Text.DrawGlyphs(t.List, f.Glyphs, x, y, t.Scale, rc(c), t.Opacity)
+	stroke := func() {
+		if sk.w > 0 && sk.c.A > 0 {
+			t.Text.StrokeGlyphs(t.List, f.Glyphs, x, y, t.Scale, sk.w, rc(sk.c), t.Opacity)
+		}
+	}
+	if sk.under {
+		stroke()
+	}
+	if c.A > 0 {
+		t.Text.DrawGlyphs(t.List, f.Glyphs, x, y, t.Scale, rc(c), t.Opacity)
+	}
+	if !sk.under {
+		stroke()
+	}
 }
 
 // shadowOf is a shadow's colour and offset, for drawing decorations as
@@ -1350,7 +1382,8 @@ func (pt *painter) textShadow(f *Frag, sh style.Shadow) {
 	}
 	so := &shadowOf{sh.Color, sh.X, sh.Y}
 	pt.decorations(f, false, so)
-	pt.glyphs(f, sh.Color, sh.X, sh.Y)
+	pt.glyphs(f, sh.Color, strokeOf{}, sh.X, sh.Y) // (not its outline's)
+	pt.emphasis(f, 0, len(f.Glyphs), sh.Color, sh.X, sh.Y)
 	pt.decorations(f, true, so)
 	if ly < 0 {
 		return

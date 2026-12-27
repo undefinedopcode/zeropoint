@@ -31,6 +31,7 @@ type Line struct {
 	Forced bool
 
 	rx, ry float32 // X and Y in the block, once it's placed
+	room   lineRoom
 }
 
 // FragKind is what a fragment shows.
@@ -71,6 +72,7 @@ type Frag struct {
 	RTL     bool
 	Ascent  float32 // text: its font's, and the decorations' metrics
 	Metrics text.Metrics
+	mark    *emphasisMark
 
 	rx, ry, rb float32 // X, Y and Baseline on the line, once it's placed
 }
@@ -825,6 +827,14 @@ func (l *Layout) lines(it *ifc, w, ownH float32, fc *floats, cx, cy float32) []*
 		}
 		ln, st := l.buildLine(it, lr, stack, avail, ind, lr.to >= n)
 		stack = st
+		// Emphasis marks reach into the lines beside it, or move it down.
+		if len(out) == 0 {
+			if ln.room.over > 0 {
+				y += max(0, ln.room.over-roomOver(root))
+			}
+		} else if last := out[len(out)-1]; last.room.under > 0 || ln.room.over > 0 {
+			y += max(0, last.room.under-ln.room.above) + max(0, ln.room.over-last.room.below)
+		}
 		ln.X, ln.Y = left-cx, y
 		y += ln.H
 		out = append(out, ln)
@@ -832,6 +842,11 @@ func (l *Layout) lines(it *ifc, w, ownH float32, fc *floats, cx, cy float32) []*
 			floatAt(i, cy+y)
 		}
 		start = lr.to
+	}
+	if len(out) > 0 {
+		if ln := out[len(out)-1]; ln.room.under > 0 {
+			ln.H += max(0, ln.room.under-root.P[2])
+		}
 	}
 	return out
 }
@@ -1115,6 +1130,9 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 					f.SrcEnd = f.Src[n-1] + int32(max(1, utf16.RuneLen(it.runes[p.b-1])))
 				}
 			}
+			if l.measuring == 0 && emphasized(in.s) {
+				f.mark = l.markOf(in.s, in.m, in.box)
+			}
 			if in.line != nil && l.measuring == 0 {
 				x0 := float32(math.MaxFloat32)
 				for i := a; i < b; i++ {
@@ -1315,6 +1333,9 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 	baseline := -top
 	ln.H = bot - top
 	ln.Baseline = baseline
+	if hasContent {
+		ln.room = l.room(it, boxes, top, bot)
+	}
 
 	// Vertical positions.
 	for i := range frags {

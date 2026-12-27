@@ -171,6 +171,9 @@ type glyphKey struct {
 	id   font.GID
 	size fixed.Int26_6
 	sub  uint8 // horizontal subpixel offset, in quarters
+	// stroke is the width its outline is drawn in, in 64ths of a pixel
+	// (0: it's filled).
+	stroke fixed.Int26_6
 }
 
 type glyphSlot struct {
@@ -188,8 +191,9 @@ type System struct {
 	// mu is held by each of the methods: a web page lays out and draws
 	// on its own thread, with the window's text system. The renderer
 	// holds it (Lock) while it reads the atlas.
-	mu   sync.Mutex
-	inks map[inkKey]inkEdges // glyphs' outlines, flattened (ink.go)
+	mu      sync.Mutex
+	inks    map[inkKey]inkEdges // glyphs' outlines, flattened (ink.go)
+	strokes strokeRasterizer
 
 	maps      map[string]*familyMap // by family list
 	shaper    shaping.HarfbuzzShaper
@@ -1040,7 +1044,7 @@ func (s *System) drawLine(l *render.List, line *Line, x, y float32, color func(c
 		if g.size != 0 {
 			gs = g.size
 		}
-		slot, ok := s.glyph(glyphKey{g.Face, g.ID, gs, uint8(sub)})
+		slot, ok := s.glyph(glyphKey{face: g.Face, id: g.ID, size: gs, sub: uint8(sub)})
 		if !ok || slot.w == 0 {
 			continue
 		}
@@ -1066,6 +1070,18 @@ func (s *System) drawLine(l *render.List, line *Line, x, y float32, color func(c
 // drawn at, with X moved as the caller likes) to l, each at x+X*scale on
 // the baseline y, in c.
 func (s *System) DrawGlyphs(l *render.List, gs []Glyph, x, y, scale float32, c render.Color, opacity float32) {
+	s.drawGlyphs(l, gs, x, y, scale, 0, c, opacity)
+}
+
+// StrokeGlyphs is DrawGlyphs for the glyphs' outlines, drawn as lines
+// width wide (before scale).
+func (s *System) StrokeGlyphs(l *render.List, gs []Glyph, x, y, scale, width float32, c render.Color, opacity float32) {
+	if w := fixed.Int26_6(width*scale*64 + 0.5); w > 0 {
+		s.drawGlyphs(l, gs, x, y, scale, w, c, opacity)
+	}
+}
+
+func (s *System) drawGlyphs(l *render.List, gs []Glyph, x, y, scale float32, stroke fixed.Int26_6, c render.Color, opacity float32) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	baseline := float32(math.Round(float64(y)))
@@ -1077,7 +1093,7 @@ func (s *System) DrawGlyphs(l *render.List, gs []Glyph, x, y, scale float32, c r
 			ix, sub = ix+1, 0
 		}
 		size := fixed.Int26_6(float32(g.size)*scale + 0.5)
-		slot, ok := s.glyph(glyphKey{g.Face, g.ID, size, uint8(sub)})
+		slot, ok := s.glyph(glyphKey{face: g.Face, id: g.ID, size: size, sub: uint8(sub), stroke: stroke})
 		if !ok || slot.w == 0 {
 			continue
 		}
@@ -1112,6 +1128,9 @@ type Metrics struct {
 	UnderlineThickness   float32
 	StrikePos            float32 // above the baseline: positive
 	StrikeThickness      float32
+	// EmAscent and EmDescent are the em box's: what the font's design has
+	// above and below the baseline, scaled to the size between them.
+	EmAscent, EmDescent float32
 }
 
 // Metrics measures st's primary face: the first of its families that has
@@ -1143,6 +1162,9 @@ func (s *System) Metrics(st Style) Metrics {
 			}
 			if t, ok := s.fontTables(face.Font, fm.FontLocation(face.Font)); ok {
 				m.Avg, m.Max = t.avg*scale, t.width*scale
+				if h := t.ascent + t.descent; t.ascent > 0 && t.descent >= 0 {
+					m.EmAscent, m.EmDescent = t.ascent*st.Size/h, t.descent*st.Size/h
+				}
 			}
 			m.UnderlinePos = -face.LineMetric(font.UnderlinePosition) * scale
 			m.UnderlineThickness = face.LineMetric(font.UnderlineThickness) * scale
@@ -1152,6 +1174,9 @@ func (s *System) Metrics(st Style) Metrics {
 	}
 	if m.Ascent == 0 && m.Descent == 0 {
 		m.Ascent, m.Descent = st.Size*0.9, st.Size*0.25
+	}
+	if h := m.Ascent + m.Descent; m.EmAscent == 0 && h > 0 {
+		m.EmAscent, m.EmDescent = m.Ascent*st.Size/h, m.Descent*st.Size/h
 	}
 	if m.XHeight <= 0 {
 		m.XHeight = st.Size / 2
@@ -1234,6 +1259,16 @@ func (s *System) glyph(k glyphKey) (glyphSlot, bool) {
 
 // rasterize renders a glyph and packs it into the atlas.
 func (s *System) rasterize(k glyphKey) (glyphSlot, bool) {
+	if k.stroke > 0 {
+		if _, ok := colorGlyph(k.face, k.id, f26(k.size)); ok {
+			return glyphSlot{}, true
+		}
+		bm, ok := s.strokes.rasterize(k.face, k.id, f26(k.size), float32(k.sub)/subpixelSteps, f26(k.stroke), s.synthOf[k.face])
+		if !ok {
+			return glyphSlot{}, true
+		}
+		return s.pack1(bm)
+	}
 	if bm, ok := colorGlyph(k.face, k.id, f26(k.size)); ok {
 		return s.pack1(bm)
 	}

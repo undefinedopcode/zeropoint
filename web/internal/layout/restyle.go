@@ -239,7 +239,7 @@ func (ds decorations) in(n *dom.Node) []Deco {
 			d = ds.in(dom.FlatParentElement(n))
 		}
 		if decorates(s) {
-			d = append(d[:len(d):len(d)], decoOf(s.TextDecoration, s.Font.Size))
+			d = append(d[:len(d):len(d)], decoOf(s, s.Font.Size))
 		}
 	}
 	ds[n] = d
@@ -260,7 +260,7 @@ func (ds decorations) of(t *Box) []Deco {
 		return nil
 	case p.Pseudo != "" && decorates(p.Style):
 		d := ds.in(p.Node)
-		return append(d[:len(d):len(d)], decoOf(p.Style.TextDecoration, p.Style.Font.Size))
+		return append(d[:len(d):len(d)], decoOf(p.Style, p.Style.Font.Size))
 	}
 	return ds.in(p.Node)
 }
@@ -449,6 +449,7 @@ func paintOnly(a, b *style.Style) bool {
 	for _, s := range []*style.Style{&x, &y} {
 		s.Custom = nil
 		s.Color, s.FillColor, s.TextShadow = style.Color{}, nil, nil
+		s.TextStroke, s.TextStrokeColor, s.Emphasis.Color = 0, nil, nil
 		s.TextUnderlineOffset, s.TextUnderlinePosition = style.Length{}, ""
 		s.Visibility, s.Cursor, s.PointerEvents = "", "", ""
 		s.AccentColor, s.CaretColor = nil, nil
@@ -491,7 +492,7 @@ func paintProps(props []string, a, b *style.Style) (deco, ok bool) {
 		case paintProp[p]:
 		case strings.HasPrefix(p, "background-"), strings.HasPrefix(p, "mask"), strings.HasPrefix(p, "outline-"):
 		case strings.HasPrefix(p, "border-") && (strings.HasSuffix(p, "-color") || strings.HasSuffix(p, "-radius")):
-		case strings.HasPrefix(p, "text-decoration"):
+		case strings.HasPrefix(p, "text-decoration"), strings.HasPrefix(p, "-webkit-text-stroke"), p == "-webkit-text-fill-color":
 			deco = true
 		default:
 			return false, false
@@ -510,7 +511,7 @@ func paintProps(props []string, a, b *style.Style) (deco, ok bool) {
 // paintProp are the properties (besides those paintProps takes by
 // prefix) paintOnly leaves out.
 var paintProp = map[string]bool{
-	"color": true, "fill": true, "text-shadow": true, "text-underline-offset": true, "text-underline-position": true,
+	"color": true, "fill": true, "text-shadow": true, "text-emphasis-color": true, "text-underline-offset": true, "text-underline-position": true,
 	"visibility": true, "cursor": true, "pointer-events": true, "accent-color": true, "caret-color": true,
 	"box-shadow": true, "outline-offset": true, "opacity": true, "z-index": true,
 	"transform": true, "translate": true, "rotate": true, "scale": true, "transform-origin": true, "perspective": true, "perspective-origin": true, "transform-style": true, "backface-visibility": true, "transform-box": true,

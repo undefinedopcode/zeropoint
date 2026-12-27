@@ -12,7 +12,8 @@ import (
 // fontTables are measures the font package doesn't give, in font units:
 // the average character's width (OS/2's xAvgCharWidth), and the width of
 // the box round every glyph (head's). Browsers size text fields by them.
-type fontTables struct{ avg, width float32 }
+// ascent and descent are OS/2's typographic ones (descent positive).
+type fontTables struct{ avg, width, ascent, descent float32 }
 
 // readFontTables reads them from a font file's font at index.
 func readFontTables(r ot.Resource, index int) (fontTables, bool) {
@@ -26,7 +27,11 @@ func readFontTables(r ot.Resource, index int) (fontTables, bool) {
 		return fontTables{}, false
 	}
 	i16 := func(b []byte) float32 { return float32(int16(binary.BigEndian.Uint16(b))) }
-	return fontTables{avg: i16(os2[2:]), width: i16(head[40:]) - i16(head[36:])}, true
+	t := fontTables{avg: i16(os2[2:]), width: i16(head[40:]) - i16(head[36:])}
+	if len(os2) >= 72 {
+		t.ascent, t.descent = i16(os2[68:]), -i16(os2[70:])
+	}
+	return t, true
 }
 
 // fontTables are f's, from where it was loaded.

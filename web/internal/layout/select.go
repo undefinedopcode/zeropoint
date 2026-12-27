@@ -492,24 +492,33 @@ func (pt *painter) highlighted(f *Frag, c style.Color, spans []hlSpan) {
 	slices.Sort(cuts)
 	cuts = slices.Compact(cuts)
 	type part struct {
-		f  Frag
-		c  style.Color
-		on []*style.HighlightStyle
+		f    Frag
+		a, b int
+		c    style.Color
+		sk   strokeOf
+		em   style.Color
+		on   []*style.HighlightStyle
 	}
 	var parts []part
 	for i := 1; i < len(cuts); i++ {
 		a, b := cuts[i-1], cuts[i]
-		p := part{f: *f, c: c}
+		p := part{f: *f, a: a, b: b, c: c, sk: pt.strokeOf(f), em: pt.readable(f.Box, f.Box.Style.EmphasisColor())}
 		for _, sp := range spans {
 			if sp.a > a || sp.b < b {
 				continue
 			}
-			p.on = append(p.on, sp.s)
+			p.on, p.sk = append(p.on, sp.s), strokeOf{} // (Chrome doesn't stroke it)
 			if sp.s.Color {
 				p.c = sp.s.Style.Color
+				if f.Box.Style.Emphasis.Color == nil {
+					p.em = p.c
+				}
 			}
 			if sp.s.Fill && sp.s.Style.FillColor != nil {
 				p.c = *sp.s.Style.FillColor
+			}
+			if sp.s.Emphasis {
+				p.em = sp.s.Style.EmphasisColor()
 			}
 		}
 		x0, x1 := glyphSpan(f, a, b)
@@ -530,7 +539,7 @@ func (pt *painter) highlighted(f *Frag, c style.Color, spans []hlSpan) {
 				box := *f.Box
 				st := *f.Box.Style
 				st.TextUnderlineOffset = s.Style.TextUnderlineOffset
-				box.Style, box.Deco = &st, []Deco{decoOf(td, st.Font.Size)}
+				box.Style, box.Deco = &st, []Deco{decoOf(s.Style, st.Font.Size)}
 				g := p.f
 				g.Box = &box
 				pt.decorations(&g, over, nil)
@@ -552,7 +561,8 @@ func (pt *painter) highlighted(f *Frag, c style.Color, spans []hlSpan) {
 		lines(p, false)
 	}
 	for i := range parts {
-		pt.glyphs(&parts[i].f, parts[i].c, 0, 0)
+		pt.glyphs(&parts[i].f, parts[i].c, parts[i].sk, 0, 0)
+		pt.emphasis(f, parts[i].a, parts[i].b, parts[i].em, 0, 0)
 	}
 	for i := range parts {
 		lines(&parts[i], true)
