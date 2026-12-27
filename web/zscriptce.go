@@ -167,6 +167,9 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 		if name == "muted" && isMediaEl(n) {
 			e.mediaNudge(n, "muted")
 		}
+		if name == "disablepictureinpicture" && e.pip != nil && e.pip.el == n && n.HasAttr(name) {
+			e.pipLeave()
+		}
 		if name == "src" && isMediaEl(n) && hasSrc(n) {
 			e.mediaNudge(n, "src") // (setting src loads)
 		}

@@ -202,7 +202,12 @@ func (z *Zero) playing() (*scriptEnv, Playing) {
 	if m == nil {
 		return nil, Playing{}
 	}
-	s := &e.mediaSaid
+	return e, e.playingOf(m)
+}
+
+// playingOf is what's told of a media element of e's (m).
+func (e *scriptEnv) playingOf(m *mediaUI) Playing {
+	z, s := e.z.top(), &e.mediaSaid
 	p := Playing{Title: s.title, Artist: s.artist, Album: s.album, Art: s.art, Paused: m.paused,
 		Position: m.now(), Duration: m.dur, Rate: m.rate, At: time.Now(),
 		CanSeek: true, CanNext: s.actions["nexttrack"], CanPrevious: s.actions["previoustrack"]}
@@ -232,7 +237,7 @@ func (z *Zero) playing() (*scriptEnv, Playing) {
 			}
 		}
 	}
-	return e, p
+	return p
 }
 
 // MediaAction does what a player control or media key asks of what the

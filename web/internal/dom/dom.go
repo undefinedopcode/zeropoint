@@ -159,6 +159,9 @@ const (
 	CheckedSet
 	// Fullscreen is the Fullscreen API's fullscreen flag (:fullscreen).
 	Fullscreen
+	// PictureInPicture marks a video in a window of its own
+	// (:picture-in-picture).
+	PictureInPicture
 	// PopoverOpen is a popover's "showing" (:popover-open).
 	PopoverOpen
 	// Modal is a dialog's "is modal" (:modal): shown by showModal, in the

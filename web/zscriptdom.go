@@ -762,6 +762,7 @@ func (e *scriptEnv) finishInterfaces(builtins js.Value) {
 	e.setupFullscreen()
 	e.setupPointerLock()
 	e.setupMediaSession()
+	e.setupPiP()
 	e.setupNotifications()
 	e.setupGamepads()
 	e.setupSpeech()

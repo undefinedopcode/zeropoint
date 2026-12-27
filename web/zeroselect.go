@@ -217,6 +217,7 @@ const (
 	menuForward     = "forward"
 	menuReload      = "reload"
 	menuCopyAddress = "copy-address"
+	menuPiP         = "picture-in-picture"
 )
 
 // ContextMenu is the page's menu where the pointer last was: for a link,
@@ -233,6 +234,18 @@ func (z *Zero) doContextMenu(t *zp.Theme) *zp.El {
 		items = append(items, zp.MenuItem(t, id(menuOpenLink), "Open Link", ""),
 			zp.MenuItem(t, id(menuOpenNew), "Open Link in New Window", ""),
 			zp.MenuItem(t, id(menuCopyLink), "Copy Link", ""))
+	}
+	z.menuVideo = nil
+	if _, v, in := z.pipMenuVideo(); v != nil {
+		z.menuVideo = v
+		if len(items) > 0 {
+			items = append(items, zp.MenuSeparator(t))
+		}
+		label := "Picture in Picture"
+		if in {
+			label = "Back from Picture in Picture"
+		}
+		items = append(items, zp.MenuItem(t, id(menuPiP), label, ""))
 	}
 	if z.SelectedText() != "" {
 		if len(items) > 0 {
@@ -289,6 +302,10 @@ func (z *Zero) menuChosen(c zp.Click) bool {
 	case menuCopyLink:
 		if z.menuLink != "" {
 			z.copyText(z.menuLink)
+		}
+	case menuPiP:
+		if e := z.scriptsOn(); e != nil && z.menuVideo != nil {
+			e.pipToggle(z.menuVideo)
 		}
 	case menuCopy:
 		z.copySelection()

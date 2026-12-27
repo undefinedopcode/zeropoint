@@ -102,6 +102,7 @@ type mediaPlayer struct {
 	// nothing's decoded, buffered or sought; liveHeld is the picture
 	// it's showing.
 	live   *liveFeed
+	pip    bool // they show in a window of their own (PiP)
 	unseen bool // the page isn't: its pictures aren't decoded
 	// far says it's a long way from what shows: its pictures aren't
 	// decoded either, unless they've been asked for (at asked). behind:

@@ -231,7 +231,7 @@ func ParseSelectorString(s string) ([]*Complex, error) {
 
 // laterPseudos are pseudo-classes browsers have that we don't know: a
 // rule with one is a rule, matching nothing.
-var laterPseudos = map[string]bool{"picture-in-picture": true, "-webkit-full-screen": true, "current": true, "past": true, "future": true,
+var laterPseudos = map[string]bool{"-webkit-full-screen": true, "current": true, "past": true, "future": true,
 	"has-slotted": true, "seeking": true, "buffering": true, "stalled": true, "muted": true, "volume-locked": true, "horizontal": true,
 	"vertical": true, "decrement": true, "increment": true, "start": true, "end": true, "double-button": true, "single-button": true,
 	"no-button": true, "corner-present": true, "window-inactive": true, "target-current": true, "target-before": true, "target-after": true,
@@ -689,7 +689,7 @@ var knownPseudo = map[string]bool{
 	"placeholder-shown": true, "read-only": true, "read-write": true, "target": true, "defined": true,
 	"scope": true, "default": true, "indeterminate": true, "valid": true, "invalid": true,
 	"in-range": true, "out-of-range": true, "autofill": true, "-webkit-autofill": true, "popover-open": true,
-	"modal": true, "fullscreen": true, "playing": true, "paused": true, "open": true, "closed": true,
+	"modal": true, "fullscreen": true, "picture-in-picture": true, "playing": true, "paused": true, "open": true, "closed": true,
 	"user-invalid": true, "user-valid": true, "local-link": true, "target-within": true, "blank": true,
 	"-moz-focusring": true, "-webkit-any-link": true, "-moz-any-link": true, "host": true,
 	"active-view-transition": true,
@@ -1479,6 +1479,8 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 		return true
 	case "fullscreen":
 		return e.State&dom.Fullscreen != 0
+	case "picture-in-picture":
+		return e.State&dom.PictureInPicture != 0
 	case "popover-open":
 		return e.State&dom.PopoverOpen != 0
 	case "modal":
@@ -1744,7 +1746,7 @@ func (c *Complex) UsesState() bool {
 		for _, s := range cp.Simple {
 			if s.Kind == SelPseudo {
 				switch s.Name {
-				case "hover", "active", "focus", "focus-visible", "focus-within", "checked", "indeterminate", "target", "has", "fullscreen", "popover-open", "modal", "open", "active-view-transition", "active-view-transition-type":
+				case "hover", "active", "focus", "focus-visible", "focus-within", "checked", "indeterminate", "target", "has", "fullscreen", "picture-in-picture", "popover-open", "modal", "open", "active-view-transition", "active-view-transition-type":
 					return true
 				}
 				for _, a := range s.Args {

@@ -148,7 +148,7 @@ const (
 // rests says whether the pictures are left alone: nobody sees them. (p.mu
 // held.)
 func (p *mediaPlayer) rests() bool {
-	return p.unseen || p.far && time.Since(p.asked) > askedFor
+	return !p.pip && (p.unseen || p.far && time.Since(p.asked) > askedFor)
 }
 
 // setFar notes whether the video's far from what shows.
@@ -178,7 +178,7 @@ func (p *mediaPlayer) isBehind() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	n := len(p.frames)
-	return p.behind && !p.unseen && !p.closed && !p.videoOff && !p.vEOS && n > 0 && p.now > p.frames[n-1].t
+	return p.behind && (!p.unseen || p.pip) && !p.closed && !p.videoOff && !p.vEOS && n > 0 && p.now > p.frames[n-1].t
 }
 
 // farVideos has the videos that are far from what shows left alone, and

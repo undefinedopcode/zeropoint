@@ -70,6 +70,9 @@ func (e *scriptEnv) mediaShown(n *dom.Node, m mediaUI) {
 	}
 	m.loud = m.loud || !m.paused && !m.muted
 	defer e.z.playingChanged()
+	if e.pip != nil && e.pip.el == n {
+		e.pip.told(&m)
+	}
 	e.mediaUIs[n] = &m
 	if t := e.audio.taps[n]; t != nil {
 		if p := e.media[m.id]; p != nil {
@@ -165,7 +168,9 @@ func (p zeroPaint) PaintMedia(n *dom.Node, pt *zp.Painter, x, y float32) {
 	}
 	video := n.Is(atom.Video)
 	b := mediaBarIn(w, h, video)
-	if video {
+	if e := z.scriptsOn(); e != nil && e.pip != nil && e.pip.el == n {
+		paintAway(pt, w, h)
+	} else if video {
 		// Its text tracks' cues, above its controls.
 		above := h
 		if n.HasAttr("controls") {

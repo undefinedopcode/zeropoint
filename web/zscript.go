@@ -236,6 +236,8 @@ type scriptEnv struct {
 	// mediaHookFn hears what media players tell their elements; media
 	// are the players, by the ids the elements have.
 	mediaHookFn   js.Value
+	pip           *PiP         // the document's video in a window of its own
+	pipHook       js.Value     // (zscript_pip.js hears of it)
 	mediaSaid     mediaSaid    // (navigator.mediaSession's)
 	audio         audioState   // Web Audio contexts
 	audioHookFn   js.Value     // hears what happens in them
@@ -501,6 +503,7 @@ func (e *scriptEnv) begin(d *zeroDoc) {
 func (e *scriptEnv) close() {
 	defer e.leaveAgent()
 	e.lockClosed()
+	e.pipClosed()
 	e.dropMessaging()
 	e.dropIDB()
 	e.dropMedia()

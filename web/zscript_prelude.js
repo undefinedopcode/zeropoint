@@ -1652,6 +1652,8 @@
       }
       return s;
     }
+    // away: it's in a window of its own (Picture-in-Picture).
+    function away(el) { return !!host.pipIs && host.pipIs(el); }
     function isSource(k) { return k.localName === "source" && k.namespaceURI === "http://www.w3.org/1999/xhtml"; }
     function fire(el, type) {
       el.dispatchEvent(new Event(type));
@@ -1716,7 +1718,7 @@
         else if (ev === "remove") {
           // (taken out of the document: paused, once it's settled, if
           // it's not been put back)
-          Promise.resolve().then(function () { if (!node.isConnected) node.pause(); });
+          Promise.resolve().then(function () { if (!node.isConnected && !away(node)) node.pause(); });
         }
         else if (ev === "insert" && ns.network === 0) select(node, ns);
         else if (ev === "insert" && ns.network === 3 && ns.source && ns.source.waiting) {
@@ -1883,14 +1885,14 @@
     // host.mediaMayPlay).
     function mayPlay(el, s) { return host.mediaMayPlay(isMuted(el, s) || s.volume === 0); }
 
-    // timeupdate four times a second while playing (and a pause when the
-    // element's taken out of the document).
+    // timeupdate four times a second while playing. (One that's never been in
+    // the document plays too: new Audio(url).play(). Taken out of it, it's
+    // paused: "remove".)
     function ticking(el, s, on) {
       if (s.timer) { g.clearInterval(s.timer); s.timer = 0; }
       textTime(el, on ? "play" : "pause");
       if (!on) return;
       s.timer = g.setInterval(function () {
-        if (!el.isConnected) { el.pause(); return; }
         msReady(el, s);
         textTime(el, "tick");
         fire(el, "timeupdate");
@@ -2714,9 +2716,6 @@
     var frameCallbacks = 0;
     def(VP, "requestVideoFrameCallback", function requestVideoFrameCallback() { return ++frameCallbacks; }); // no frames come
     def(VP, "cancelVideoFrameCallback", function cancelVideoFrameCallback() {});
-    def(VP, "requestPictureInPicture", function requestPictureInPicture() {
-      return Promise.reject(new DOMException("Picture-in-Picture is not supported", "NotSupportedError"));
-    });
   })();
 
   // ------------------------------------------------------- Font Loading --
