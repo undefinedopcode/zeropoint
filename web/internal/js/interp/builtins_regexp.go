@@ -199,7 +199,76 @@ func (rt *Runtime) regexpBuiltinExec(ro *object.Object, r *regexpData, s *atom.S
 			return value.Undefined, th
 		}
 	}
+	if n := len(rt.frames); n == 0 || rt.builtinFiles == nil || rt.frames[n-1].f.File == nil || !rt.builtinFiles[rt.frames[n-1].f.File.Name()] {
+		rt.lastMatch.set(s, m) // (the page's, not the host's scripts')
+	}
 	return rt.execResult(p, s, m), nil
+}
+
+// lastMatch is the last match a realm's regular expressions made, for
+// RegExp's old statics ($1, lastMatch, leftContext …).
+type lastMatch struct {
+	s, input *atom.String // the subject, and RegExp.input (nil: none yet)
+	m        []int
+}
+
+func (l *lastMatch) set(s *atom.String, m []int) { l.s, l.input, l.m = s, s, m }
+
+// group is the match's group i, or "".
+func (l *lastMatch) group(i int) value.Value {
+	if 2*i+1 >= len(l.m) || l.m[2*i] < 0 {
+		return atom.New("").Value()
+	}
+	return l.s.Slice(l.m[2*i], l.m[2*i+1]).Value()
+}
+
+// setupRegExpStatics defines RegExp's old statics as V8 has them: they
+// don't look at their receiver, and setting any but input does nothing.
+func (rt *Runtime) setupRegExpStatics(ctor *object.Object) {
+	def := func(get func(l *lastMatch) value.Value, set Native, names ...string) {
+		for _, name := range names {
+			g := rt.NewNative("get "+name, 0, func(rt *Runtime, _ value.Value, _ []value.Value) (value.Value, *Throw) {
+				return get(&rt.lastMatch), nil
+			})
+			s := rt.NewNative("set "+name, 1, set)
+			ctor.DefineOwnProperty(rt.key(name), object.Property{Getter: g.Value(), Setter: s.Value(), Flags: object.IsAccessor | object.Configurable})
+		}
+	}
+	nop := func(*Runtime, value.Value, []value.Value) (value.Value, *Throw) { return value.Undefined, nil }
+	def(func(l *lastMatch) value.Value {
+		if l.input == nil {
+			return atom.New("").Value()
+		}
+		return l.input.Value()
+	}, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
+		s, th := rt.ToString(arg(args, 0))
+		if th == nil {
+			rt.lastMatch.input = s
+		}
+		return value.Undefined, th
+	}, "input", "$_")
+	def(func(l *lastMatch) value.Value { return l.group(0) }, nop, "lastMatch", "$&")
+	def(func(l *lastMatch) value.Value {
+		if len(l.m) <= 2 {
+			return atom.New("").Value()
+		}
+		return l.group(len(l.m)/2 - 1)
+	}, nop, "lastParen", "$+")
+	def(func(l *lastMatch) value.Value {
+		if l.m == nil {
+			return atom.New("").Value()
+		}
+		return l.s.Slice(0, l.m[0]).Value()
+	}, nop, "leftContext", "$`")
+	def(func(l *lastMatch) value.Value {
+		if l.m == nil {
+			return atom.New("").Value()
+		}
+		return l.s.Slice(l.m[1], l.s.Len()).Value()
+	}, nop, "rightContext", "$'")
+	for i := 1; i <= 9; i++ {
+		def(func(l *lastMatch) value.Value { return l.group(i) }, nop, "$"+string(rune('0'+i)))
+	}
 }
 
 // execResult is the array exec returns for match m of s.
@@ -423,6 +492,7 @@ func (rt *Runtime) setupRegExp() {
 		return rt.regexpConstruct(args, nt)
 	}, proto)
 	rt.regexpCtor = ctor
+	rt.setupRegExpStatics(&ctor.Object)
 	rt.method(&ctor.Object, "escape", 1, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
 		v := arg(args, 0)
 		if v.HeapKind() != value.KindString {

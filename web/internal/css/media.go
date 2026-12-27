@@ -134,6 +134,40 @@ func mediaQuery(q []Token, env Env) bool {
 	return ok == True
 }
 
+// MediaQueryOK says whether q is a media query, not one that's read as
+// "not all" (of types and features unknown or not).
+func MediaQueryOK(q []Token) bool {
+	q = TrimWS(q)
+	if len(q) == 0 {
+		return false
+	}
+	i := 0
+	if q[0].IsIdent("not") || q[0].IsIdent("only") {
+		for i = 1; i < len(q) && q[i].Kind == Whitespace; i++ {
+		}
+		if i == len(q) {
+			return false
+		}
+	}
+	if q[i].Kind != Ident || q[i].IsIdent("not") {
+		_, ok := condition(q, Env{})
+		return ok && !q[0].IsIdent("only")
+	}
+	switch strings.ToLower(q[i].Value) {
+	case "and", "or", "layer", "only":
+		return false
+	}
+	rest := TrimWS(q[i+1:])
+	if len(rest) == 0 {
+		return true
+	}
+	if !rest[0].IsIdent("and") {
+		return false
+	}
+	_, ok := condition(rest[1:], Env{})
+	return ok
+}
+
 // MediaCondition says whether a media condition (a query without a type)
 // holds in env.
 func MediaCondition(ts []Token, env Env) bool {

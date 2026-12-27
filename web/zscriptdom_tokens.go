@@ -8,6 +8,8 @@ import "strings"
 var supportedTokens = map[string]map[string]bool{
 	"rel": set("alternate", "dns-prefetch", "icon", "manifest", "modulepreload", "next", "noopener", "noreferrer",
 		"opener", "pingback", "preconnect", "prefetch", "preload", "search", "stylesheet", "compression-dictionary"),
+	"blocking":     set("render"),
+	"controlslist": set("nodownload", "nofullscreen", "noplaybackrate", "noremoteplayback"),
 	"sandbox": set("allow-downloads", "allow-forms", "allow-modals", "allow-orientation-lock", "allow-pointer-lock",
 		"allow-popups", "allow-popups-to-escape-sandbox", "allow-presentation", "allow-same-origin", "allow-scripts",
 		"allow-storage-access-by-user-activation", "allow-top-navigation", "allow-top-navigation-by-user-activation"),

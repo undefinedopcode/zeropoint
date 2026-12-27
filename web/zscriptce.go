@@ -903,6 +903,25 @@ func (e *scriptEnv) setupShadow(el *js.Object) {
 		}
 		return t
 	})
+	e.method(sr, "elementsFromPoint", func(n *dom.Node, c js.Call) any {
+		z := e.z
+		z.scriptLayout()
+		var out []*dom.Node
+		if z.page != nil {
+			for _, h := range z.hitAllAt(float32(c.Arg(0).ToNumber()), float32(c.Arg(1).ToNumber())) {
+				if x := element(h); x != nil {
+					if t := retarget(x, n); !slices.Contains(out, t) {
+						out = append(out, t)
+					}
+				}
+			}
+			// (those round it too, as Chrome has them)
+			if r := n.Doc().DocumentElement(); r != nil && !slices.Contains(out, r) {
+				out = append(out, r)
+			}
+		}
+		return e.nodeArray(out)
+	})
 }
 
 // adopt sets a document's or shadow root's adoptedStyleSheets (their

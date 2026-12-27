@@ -963,6 +963,9 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 	coll("images", func(x *dom.Node) bool { return x.Is(atom.Img) })
 	coll("scripts", func(x *dom.Node) bool { return x.Is(atom.Script) })
 	coll("links", func(x *dom.Node) bool { return (x.Is(atom.A) || x.Is(atom.Area)) && x.HasAttr("href") })
+	coll("embeds", func(x *dom.Node) bool { return x.Is(atom.Embed) })
+	coll("applets", func(x *dom.Node) bool { return false })
+	e.acc(doc, "plugins", func(n *dom.Node) any { return e.wrap(n).Object().Get("embeds") }, nil)
 	coll("anchors", func(x *dom.Node) bool { return x.Is(atom.A) && x.HasAttr("name") })
 	e.method(doc, "getElementById", func(n *dom.Node, c js.Call) any { return of(n).ByID(c.Arg(0).String()) })
 	// Other documents: DOMParser's, and document.implementation's.

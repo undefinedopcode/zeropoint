@@ -260,7 +260,7 @@ func (e *scriptEnv) setupAttrs(node, el *js.Object) {
 	}
 	nm.Set("setNamedItem", rel("setNamedItem", func(c js.Call) js.Value { return setNode(mapOf(c), c.Arg(0), "setNamedItem' on 'NamedNodeMap") }))
 	nm.Set("setNamedItemNS", rel("setNamedItemNS", func(c js.Call) js.Value { return setNode(mapOf(c), c.Arg(0), "setNamedItemNS' on 'NamedNodeMap") }))
-	nm.DefineKey(vm.WellKnownSymbol("iterator").Key(), vm.Global().Get("Array").Object().Get("prototype").Object().Get("values"), js.Writable|js.Enumerable)
+	nm.DefineKey(vm.WellKnownSymbol("iterator").Key(), vm.Global().Get("Array").Object().Get("prototype").Object().Get("values"), js.Writable|js.Configurable)
 
 	// attributes: one live map per element, its Attrs by index and name.
 	e.acc(el, "attributes", func(n *dom.Node) any {

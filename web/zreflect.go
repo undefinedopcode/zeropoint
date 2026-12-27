@@ -73,10 +73,10 @@ type reflAttr struct {
 var reflSpecs = map[string]string{
 	"HTMLElement": `title lang dir:e(ltr|rtl|auto) accessKey autofocus:b inert:b
 		enterKeyHint:e(enter|done|go|next|previous|search|send) inputMode:e(none|text|tel|url|email|numeric|decimal|search)`,
-	"HTMLAnchorElement": `href:u target download ping rel hreflang type referrerPolicy:$RP coords charset name rev shape`,
+	"HTMLAnchorElement": `href:u target download ping rel hreflang type referrerPolicy:$RP coords charset name rev shape hrefTranslate`,
 	"HTMLAreaElement":   `href:u alt coords shape target download ping rel referrerPolicy:$RP hreflang type noHref:b`,
-	"HTMLAudioElement":  `src:u crossOrigin:$CORS autoplay:b loop:b controls:b defaultMuted=muted:b`,
-	"HTMLVideoElement": `src:u crossOrigin:$CORS autoplay:b loop:b controls:b defaultMuted=muted:b
+	"HTMLAudioElement":  `src:u crossOrigin:$CORS autoplay:b loop:b controls:b defaultMuted=muted:b controlsList:tl disableRemotePlayback:b loading:e(lazy|eager;eager)`,
+	"HTMLVideoElement": `src:u crossOrigin:$CORS autoplay:b loop:b controls:b defaultMuted=muted:b controlsList:tl disableRemotePlayback:b loading:e(lazy|eager;eager)
 		width:ul height:ul poster:u playsInline:b`,
 	"HTMLBaseElement":      `href:c target`,
 	"HTMLBodyElement":      `text:sN link:sN vLink:sN aLink:sN bgColor:sN background`,
@@ -98,7 +98,7 @@ var reflSpecs = map[string]string{
 	"HTMLHeadingElement":  `align`,
 	"HTMLHRElement":       `align color noShade:b size width`,
 	"HTMLHtmlElement":     `version`,
-	"HTMLIFrameElement": `src:u srcdoc name allow allowFullscreen:b width height referrerPolicy:$RP loading:e(lazy|eager;eager)
+	"HTMLIFrameElement": `src:u csp allowPaymentRequest:b srcdoc name allow allowFullscreen:b width height referrerPolicy:$RP loading:e(lazy|eager;eager)
 		align scrolling frameBorder longDesc:u marginHeight:sN marginWidth:sN`,
 	"HTMLImageElement": `alt src:u srcset sizes crossOrigin:$CORS useMap isMap:b referrerPolicy:$RP decoding:e(sync|async|auto;auto) fetchPriority:e(high|low|auto;auto)
 		loading:e(lazy|eager;eager) name lowsrc:u align hspace:ul vspace:ul longDesc:u border:sN`,
@@ -111,7 +111,7 @@ var reflSpecs = map[string]string{
 	"HTMLLabelElement":  `htmlFor=for`,
 	"HTMLLegendElement": `align`,
 	"HTMLLIElement":     `value:l(0) type`,
-	"HTMLLinkElement": `href:u crossOrigin:$CORS rel media integrity hreflang type sizes:tl referrerPolicy:$RP charset rev target fetchPriority:e(high|low|auto;auto)
+	"HTMLLinkElement": `blocking:tl href:u crossOrigin:$CORS rel media integrity hreflang type sizes:tl referrerPolicy:$RP charset rev target fetchPriority:e(high|low|auto;auto)
 		imageSrcset imageSizes as:e(fetch|audio|document|embed|font|image|manifest|object|report|script|sharedworker|style|track|video|worker|xslt)`,
 	"HTMLMapElement": `name`,
 	"HTMLMarqueeElement": `behavior:e(scroll|slide|alternate;scroll) bgColor direction:e(up|right|down|left;left) height hspace:ul
@@ -132,11 +132,11 @@ var reflSpecs = map[string]string{
 	"HTMLQuoteElement":     `cite:u`,
 	"HTMLTemplateElement": `shadowRootMode:e(open|closed;) shadowRootDelegatesFocus:b shadowRootClonable:b shadowRootSerializable:b
 		shadowRootCustomElementRegistry`,
-	"HTMLScriptElement":       `src:u type noModule:b charset defer:b crossOrigin:$CORS integrity event htmlFor=for referrerPolicy:$RP fetchPriority:e(high|low|auto;auto)`,
+	"HTMLScriptElement":       `blocking:tl src:u type noModule:b charset defer:b crossOrigin:$CORS integrity event htmlFor=for referrerPolicy:$RP fetchPriority:e(high|low|auto;auto)`,
 	"HTMLSelectElement":       `autocomplete disabled:b multiple:b name required:b size:ul(0)`,
 	"HTMLSlotElement":         `name`,
 	"HTMLSourceElement":       `src:u type srcset sizes media width:ul height:ul`,
-	"HTMLStyleElement":        `media type`,
+	"HTMLStyleElement":        `blocking:tl media type`,
 	"HTMLTableCaptionElement": `align`,
 	"HTMLTableCellElement": `colSpan:cl(1,1,1000) rowSpan:cl(1,0,65534) headers scope:e(row|col|rowgroup|colgroup) abbr
 		align axis height width ch=char chOff=charoff noWrap:b vAlign bgColor:sN`,
@@ -150,7 +150,7 @@ var reflSpecs = map[string]string{
 	"HTMLTrackElement": `kind:e(subtitles|captions|descriptions|chapters|metadata;subtitles;metadata) src:u srclang label default:b`,
 	"HTMLUListElement": `compact:b type`,
 	// ARIAMixin: the ARIA attributes, as nullable strings.
-	"Element": `role:sn ariaAtomic:sn ariaAutoComplete:sn ariaBrailleLabel:sn ariaBrailleRoleDescription:sn ariaBusy:sn
+	"Element": `elementTiming role:sn ariaAtomic:sn ariaAutoComplete:sn ariaBrailleLabel:sn ariaBrailleRoleDescription:sn ariaBusy:sn
 		ariaChecked:sn ariaColCount:sn ariaColIndex:sn ariaColIndexText:sn ariaColSpan:sn ariaCurrent:sn ariaDescription:sn
 		ariaDisabled:sn ariaExpanded:sn ariaHasPopup:sn ariaHidden:sn ariaInvalid:sn ariaKeyShortcuts:sn ariaLabel:sn
 		ariaLevel:sn ariaLive:sn ariaModal:sn ariaMultiLine:sn ariaMultiSelectable:sn ariaOrientation:sn ariaPlaceholder:sn

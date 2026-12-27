@@ -356,7 +356,7 @@ func (e *scriptEnv) invoke(t any, ev *jsEvent, obj *js.Object, capture bool) {
 	}
 	if ev.trusted && ev.typ == "wheel" && len(e.listeners[t]["wheel"]) == 0 && !e.handles(t, "wheel") {
 		// (what listens for the old name hears it by that)
-		ev.typ = "mousewheel"
+		ev.typ, on = "mousewheel", "mousewheel"
 		defer func() { ev.typ = "wheel" }()
 	}
 	this := e.targetValue(t)
@@ -1053,8 +1053,9 @@ const globalHandlers = `abort animationcancel animationend animationiteration an
 	cuechange dblclick drag dragend dragenter dragleave dragover dragstart drop durationchange emptied
 	ended error focus formdata gotpointercapture input invalid keydown keypress keyup load loadeddata
 	loadedmetadata loadstart lostpointercapture mousedown mouseenter mouseleave mousemove mouseout mouseover
-	mouseup pause play playing pointercancel pointerdown pointerenter pointerleave pointermove pointerout
-	pointerover pointerrawupdate pointerup progress ratechange reset resize scroll scrollend securitypolicyviolation
+	mouseup mousewheel pause play playing pointercancel pointerdown pointerenter pointerleave pointermove pointerout
+	pointerover pointerrawupdate pointerup progress ratechange reset resize scroll scrollend scrollsnapchange scrollsnapchanging
+	securitypolicyviolation
 	seeked seeking select selectionchange selectstart slotchange stalled submit suspend timeupdate toggle
 	transitioncancel transitionend transitionrun transitionstart volumechange waiting webkitanimationend
 	webkitanimationiteration webkitanimationstart webkittransitionend wheel`
@@ -1076,6 +1077,10 @@ const bodyHandlers = `blur error focus load resize scroll afterprint beforeprint
 
 // elementHandlers are DocumentAndElementEventHandlers' (not windows').
 const elementHandlers = "copy cut paste"
+
+// oldElementHandlers are the ones on Element itself.
+const oldElementHandlers = `beforecopy beforecut beforepaste search fullscreenchange fullscreenerror webkitfullscreenchange
+	webkitfullscreenerror`
 
 // windowHandlers are WindowEventHandlers' (window's, and the body's).
 const windowHandlers = `afterprint beforeprint beforeunload hashchange languagechange message messageerror offline

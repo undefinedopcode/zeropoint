@@ -1,6 +1,6 @@
 // The Fullscreen API: Element's requestFullscreen, Document's
 // exitFullscreen, fullscreenElement (and ShadowRoot's), fullscreenEnabled
-// and fullscreen (not the webkit-prefixed names: the spec's gone). The
+// and fullscreen, and their webkit-prefixed names. The
 // work is fullscreen.go's: host.fsRequest(element, done) and
 // host.fsExit(document, done) return a TypeError's message if they fail at
 // once, else call done in a later frame with "" or the message;
@@ -66,5 +66,21 @@
     return host.fsEnabled(this);
   });
   get(DP, "fullscreen", function () { return element(this) !== null; });
+
+  // The old names, which give no promises.
+  var quiet = function () {};
+  ["webkitRequestFullscreen", "webkitRequestFullScreen"].forEach(function (k) {
+    def(EP, k, { [k]() { if (kind(this) !== 1) throw new TypeError("Illegal invocation"); request(this).catch(quiet); } }[k]);
+  });
+  ["webkitExitFullscreen", "webkitCancelFullScreen"].forEach(function (k) {
+    def(DP, k, { [k]() { if (kind(this) !== 9) throw new TypeError("Illegal invocation"); exit(this).catch(quiet); } }[k]);
+  });
+  get(DP, "webkitFullscreenElement", function () { return element(this); });
+  get(DP, "webkitCurrentFullScreenElement", function () { return element(this); });
+  get(DP, "webkitIsFullScreen", function () { return element(this) !== null; });
+  get(DP, "webkitFullscreenEnabled", function () {
+    if (kind(this) !== 9) throw new TypeError("Illegal invocation");
+    return host.fsEnabled(this);
+  });
 
 })(this);

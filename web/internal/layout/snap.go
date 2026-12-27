@@ -79,13 +79,19 @@ func area(b *Box) (x, y, w, h float32) {
 }
 
 // align is the offset that puts [at, at+size) where mode says in a port
-// [p, p+pw) (nearest: the least move from cur that shows it).
+// [p, p+pw) (nearest: the least move from cur that shows it; needed:
+// that, or its centre if none of it shows).
 func align(at, size, p, pw float32, mode string, cur float32) float32 {
 	switch mode {
 	case "end":
 		return at + size - (p + pw)
 	case "center":
 		return at + size/2 - (p + pw/2)
+	case "needed": // (as scrollIntoViewIfNeeded has it: nearest, but centred if it's out of sight)
+		if at >= p+pw+cur || at+size <= p+cur {
+			return at + size/2 - (p + pw/2)
+		}
+		return align(at, size, p, pw, "nearest", cur)
 	case "nearest":
 		switch {
 		case at >= p+cur && at+size <= p+pw+cur:

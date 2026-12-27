@@ -178,9 +178,9 @@ func (e *scriptEnv) acc(o *js.Object, name string, get getter, set setter) {
 		}
 		return e.value(get(n))
 	})
-	var s js.Value
+	var s *js.Object
 	if set != nil {
-		s = vm.ToValue(func(c js.Call) js.Value {
+		s = vm.NewFunction("set "+name, 1, func(c js.Call) js.Value {
 			n := e.nodeOf(c.This)
 			if n == nil {
 				panic(vm.TypeError("Illegal invocation"))
@@ -193,7 +193,7 @@ func (e *scriptEnv) acc(o *js.Object, name string, get getter, set setter) {
 			return js.Undefined
 		})
 	}
-	o.DefineAccessor(name, g.Object(), s.Object(), js.Enumerable|js.Configurable)
+	o.DefineAccessor(name, g.Object(), s, js.Enumerable|js.Configurable)
 }
 
 func (e *scriptEnv) method(o *js.Object, name string, f func(n *dom.Node, c js.Call) any) {
@@ -659,6 +659,7 @@ func (e *scriptEnv) setup() {
 	e.acc(dt, "name", func(n *dom.Node) any { return n.Data }, nil)
 	e.acc(dt, "publicId", func(n *dom.Node) any { return n.Attr("public") }, nil)
 	e.acc(dt, "systemId", func(n *dom.Node) any { return n.Attr("system") }, nil)
+	e.childNodeMethods(dt)
 	frag := e.ctor("DocumentFragment", node)
 	e.ctor("ShadowRoot", frag)
 	doc := e.ctor("Document", node)
@@ -701,6 +702,7 @@ func (e *scriptEnv) setup() {
 		return nil
 	})
 	e.setupElement(el, html)
+	e.setupMembers()
 	e.setupShadow(el)
 	e.setupForms()
 	e.setupTables()
@@ -711,8 +713,10 @@ func (e *scriptEnv) setup() {
 	e.handlerProps(html, globalHandlers, elementHandlers)
 	e.handlerProps(e.protos["SVGElement"], globalHandlers, elementHandlers)
 	e.handlerProps(e.protos["MathMLElement"], globalHandlers, elementHandlers)
-	e.handlerProps(doc, globalHandlers, elementHandlers, "readystatechange visibilitychange fullscreenchange fullscreenerror pointerlockchange pointerlockerror freeze resume")
-	e.handlerProps(vm.Global(), globalHandlers, windowHandlers, "devicemotion deviceorientation deviceorientationabsolute gamepadconnected gamepaddisconnected")
+	e.handlerProps(el, oldElementHandlers)
+	e.handlerProps(e.protos["ShadowRoot"], "slotchange")
+	e.handlerProps(doc, globalHandlers, elementHandlers, "beforecopy beforecut beforepaste search webkitfullscreenchange webkitfullscreenerror prerenderingchange readystatechange visibilitychange fullscreenchange fullscreenerror pointerlockchange pointerlockerror freeze resume")
+	e.handlerProps(vm.Global(), globalHandlers, windowHandlers, "search appinstalled beforeinstallprompt devicemotion deviceorientation deviceorientationabsolute gamepadconnected gamepaddisconnected")
 	e.handlerProps(e.protos["HTMLBodyElement"], bodyHandlers)
 	e.handlerProps(e.protos["HTMLFrameSetElement"], bodyHandlers)
 	e.setupMediaQueryList()
@@ -771,6 +775,7 @@ func (e *scriptEnv) finishInterfaces(builtins js.Value) {
 	e.vm.MarkBuiltin("webapis")
 	e.hostBuiltin("webapis", scriptWebAPIs)
 	if e.worker == nil {
+		e.hostBuiltin("members", scriptMembers)
 		e.hostBuiltin("highlight", scriptHighlights)
 		e.hostBuiltin("sanitizer", scriptSanitizer)
 	}
@@ -1041,12 +1046,14 @@ func (e *scriptEnv) setupNode(node, chars *js.Object) {
 	for _, p := range []*js.Object{chars} {
 		e.childMethods(p)
 	}
-	e.method(chars, "remove", func(n *dom.Node, _ js.Call) any {
-		if n.Parent != nil {
-			n.Parent.RemoveChild(n)
-		}
-		return js.Undefined
-	})
+	for _, p := range []*js.Object{chars, e.protos["DocumentType"]} {
+		e.method(p, "remove", func(n *dom.Node, _ js.Call) any {
+			if n.Parent != nil {
+				n.Parent.RemoveChild(n)
+			}
+			return js.Undefined
+		})
+	}
 }
 
 // childMethods are ChildNode's: before, after, replaceWith, remove.
@@ -1067,6 +1074,10 @@ func (e *scriptEnv) childMethods(p *js.Object) {
 		}
 		return nil
 	}, nil)
+	e.childNodeMethods(p)
+}
+
+func (e *scriptEnv) childNodeMethods(p *js.Object) {
 	// before, after and replaceWith put the nodes where the first sibling
 	// that isn't one of them is (the DOM's viable siblings).
 	e.method(p, "before", func(n *dom.Node, c js.Call) any {
@@ -1396,7 +1407,7 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 				return int(i)
 			}
 		}
-		if ok, _ := focusable(n); ok {
+		if ok, _ := focusable(n); ok || n.Namespace == "svg" && n.Tag == "a" {
 			return 0
 		}
 		return -1
@@ -1665,7 +1676,7 @@ func (e *scriptEnv) setupTokenList() {
 	}
 	tl.DefineKey(e.vm.WellKnownSymbol("iterator").Key(), arr.Get("values"), js.Writable|js.Configurable)
 	// part and relList: DOMTokenLists over other attributes.
-	for _, a := range []string{"part", "rel", "sandbox", "for", "sizes"} {
+	for _, a := range []string{"part", "rel", "sandbox", "for", "sizes", "blocking", "controlslist"} {
 		e.protos["DOMTokenList:"+a] = e.vm.NewObjectWithProto(e.protos["DOMTokenList"])
 		e.tokenList(e.protos["DOMTokenList:"+a], a)
 	}

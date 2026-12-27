@@ -26,8 +26,12 @@ func ParseXMLText(r io.Reader, contentType string) (*Document, error) {
 	return parseXML(r, contentType, func(_ string, r io.Reader) (io.Reader, error) { return r, nil })
 }
 
+// xmlDeclRE finds an XML declaration's encoding and standalone.
+var xmlDeclRE = regexp.MustCompile(`^\s*version\s*=\s*["'][^"']*["'](?:\s+encoding\s*=\s*["']([^"']*)["'])?(?:\s+standalone\s*=\s*["'](yes|no)["'])?`)
+
 func parseXML(r io.Reader, contentType string, charsetReader func(string, io.Reader) (io.Reader, error)) (*Document, error) {
 	d := NewXMLDocument(contentType)
+	d.XMLVersion = "1.0"
 	dec := xml.NewDecoder(r)
 	dec.Strict = true
 	dec.CharsetReader = charsetReader
@@ -165,6 +169,9 @@ func parseXML(r io.Reader, contentType string, charsetReader func(string, io.Rea
 			cur.appendRaw(cur.doc.NewComment(string(t)))
 		case xml.ProcInst:
 			if t.Target == "xml" {
+				if m := xmlDeclRE.FindStringSubmatch(string(t.Inst)); m != nil {
+					d.XMLEncoding, d.XMLStandalone = m[1], m[2] == "yes"
+				}
 				continue
 			}
 			cur.appendRaw(cur.doc.NewProcessingInstruction(t.Target, strings.TrimLeft(string(t.Inst), " \t\r\n")))

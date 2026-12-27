@@ -290,6 +290,7 @@ type realmState struct {
 	Temporal           temporalProtos
 	temporalLocale     value.Value // (see SetTemporalLocale)
 	regexpCtor, execFn *Function
+	lastMatch          lastMatch      // RegExp.$1 and company's
 	hasInstanceFn      *Function      // Function.prototype[Symbol.hasInstance]
 	objectCtor         *object.Object // %Object%
 	arrayCtor          *Function      // %Array%

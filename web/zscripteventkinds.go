@@ -113,7 +113,7 @@ var eventKinds = []evKind{
 	{name: "FocusEvent", parent: "UIEvent", fields: []evField{ef("relatedTarget", nil)}},
 	{name: "InputEvent", parent: "UIEvent", fields: []evField{ef("data", nil), ef("inputType", ""), ef("isComposing", false), ef("dataTransfer", nil)},
 		methods: []string{"getTargetRanges"}},
-	{name: "CompositionEvent", parent: "UIEvent", fields: []evField{ef("data", "")}},
+	{name: "CompositionEvent", parent: "UIEvent", fields: []evField{ef("data", "")}, methods: []string{"initCompositionEvent"}},
 	{name: "TextEvent", parent: "UIEvent", fields: []evField{ef("data", "")}, methods: []string{"initTextEvent"}},
 	{name: "TouchEvent", parent: "UIEvent", fields: withMods(ef("touches", nil), ef("targetTouches", nil), ef("changedTouches", nil))},
 	{name: "HashChangeEvent", parent: "Event", fields: []evField{ef("oldURL", ""), ef("newURL", "")}},
@@ -127,7 +127,7 @@ var eventKinds = []evKind{
 	{name: "TrackEvent", parent: "Event", fields: []evField{ef("track", nil)}},
 	{name: "IDBVersionChangeEvent", parent: "Event", fields: []evField{ef("oldVersion", 0.0), ef("newVersion", nil)}},
 	{name: "PromiseRejectionEvent", parent: "Event", fields: []evField{ef("promise", nil), ef("reason", js.Undefined)}},
-	{name: "StorageEvent", parent: "Event", fields: []evField{ef("key", nil), ef("oldValue", nil), ef("newValue", nil), ef("url", ""), ef("storageArea", nil)}},
+	{name: "StorageEvent", parent: "Event", fields: []evField{ef("key", nil), ef("oldValue", nil), ef("newValue", nil), ef("url", ""), ef("storageArea", nil)}, methods: []string{"initStorageEvent"}},
 	{name: "BeforeUnloadEvent", parent: "Event"},
 	{name: "CloseEvent", parent: "Event", fields: []evField{ef("wasClean", false), ef("code", 0.0), ef("reason", "")}},
 	{name: "ClipboardEvent", parent: "Event", fields: []evField{ef("clipboardData", nil)}},
@@ -293,7 +293,9 @@ func (e *scriptEnv) eventMethod(kind, name string) func(js.Call) js.Value {
 		return func(c js.Call) js.Value { this(c); return vm.NewArray().Value() }
 	case "initCustomEvent":
 		return legacyInit("detail")
-	case "initTextEvent":
+	case "initStorageEvent":
+		return legacyInit("key", "oldValue", "newValue", "url", "storageArea")
+	case "initTextEvent", "initCompositionEvent":
 		return legacyInit("view", "data")
 	case "initUIEvent":
 		return legacyInit("view", "detail")

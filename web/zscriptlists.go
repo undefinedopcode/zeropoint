@@ -213,7 +213,7 @@ func (e *scriptEnv) setupLists() {
 	for _, k := range []string{"forEach", "entries", "keys", "values"} {
 		nl.Define(k, arr.Get(k), js.Default)
 	}
-	nl.DefineKey(iter.Key(), arr.Get("values"), js.Writable|js.Enumerable)
+	nl.DefineKey(iter.Key(), arr.Get("values"), js.Writable|js.Configurable)
 	e.ctor("RadioNodeList", nl)
 
 	hc := e.ctor("HTMLCollection", nil)
@@ -225,7 +225,7 @@ func (e *scriptEnv) setupLists() {
 		}
 		return js.Null
 	})
-	hc.DefineKey(iter.Key(), arr.Get("values"), js.Writable|js.Enumerable)
+	hc.DefineKey(iter.Key(), arr.Get("values"), js.Writable|js.Configurable)
 	e.ctor("HTMLFormControlsCollection", hc)
 	oc := e.ctor("HTMLOptionsCollection", hc)
 	// Its select's: length (settable), add, remove, selectedIndex.

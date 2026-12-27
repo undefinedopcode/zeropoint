@@ -515,6 +515,7 @@ func (e *scriptEnv) setupNet() {
 	// selectorText and queryText: a selector's and a condition's text as
 	// CSSOM has it.
 	host.SetOperation("selectorText", 1, func(c js.Call) js.Value { return js.Str(css.SelectorText(c.Arg(0).String())) })
+	host.SetOperation("mediaOK", 1, func(c js.Call) js.Value { return js.Bool(css.MediaQueryOK(css.Tokenize(c.Arg(0).String()))) })
 	host.SetOperation("queryText", 2, func(c js.Call) js.Value {
 		return js.Str(css.ConditionText(c.Arg(0).String(), c.Arg(1).Truthy()))
 	})
