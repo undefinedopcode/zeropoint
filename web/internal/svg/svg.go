@@ -222,6 +222,14 @@ func (d *Doc) render(r *renderer, w, h int) {
 	vw, vh := float64(w-d.room[1]-d.room[3]), float64(h-d.room[0]-d.room[2])
 	m := d.viewBoxXform(d.root, float64(d.room[3]), float64(d.room[0]), vw, vh)
 	r.px = 1
+	if z := num(r.props(d.root)["-zp-zoom"]); z > 0 && !(d.ViewBox[2] > 0) {
+		// (its user units are the page's px, zoomed)
+		m = m.Mul(icon.Affine{z, 0, 0, z, 0, 0})
+		r.vp = [2]float64{vw / z, vh / z}
+		r.px = z
+		r.children(d.root, m, r.inherit(defaultState(), r.props(d.root)))
+		return
+	}
 	if d.W > 0 {
 		r.px = vw / d.W
 	}
@@ -296,6 +304,8 @@ type renderer struct {
 	// hits, if not nil, is told of what could be hit, and nothing's
 	// painted (zsvghit.go).
 	hits *hits
+	// chars, if set, gets the text laid out (Doc.Chars): nothing is drawn.
+	chars *[]Char
 	// ctx is the shape whose marker's being drawn: context-fill and
 	// context-stroke are its.
 	ctx *state
@@ -809,11 +819,15 @@ func (r *renderer) shape(name string, p map[string]string) []icon.Seg {
 		}
 		rx, okx := p["rx"]
 		ry, oky := p["ry"]
-		if !okx || rx == "auto" {
+		okx, oky = okx && !autoRadius(rx), oky && !autoRadius(ry)
+		if !okx {
 			rx = ry
 		}
-		if !oky || ry == "auto" {
+		if !oky {
 			ry = rx
+		}
+		if !okx && !oky {
+			rx, ry = "0", "0"
 		}
 		return icon.RectPath(x, y, rw, rh, r.length(rx, w), r.length(ry, h))
 	case "circle":
@@ -824,10 +838,10 @@ func (r *renderer) shape(name string, p map[string]string) []icon.Seg {
 		return icon.EllipsePath(r.length(p["cx"], w), r.length(p["cy"], h), rad, rad)
 	case "ellipse":
 		rx, ry := r.length(p["rx"], w), r.length(p["ry"], h)
-		if p["rx"] == "" || p["rx"] == "auto" {
+		if autoRadius(p["rx"]) {
 			rx = ry
 		}
-		if p["ry"] == "" || p["ry"] == "auto" {
+		if autoRadius(p["ry"]) {
 			ry = rx
 		}
 		if rx <= 0 || ry <= 0 {
@@ -840,6 +854,9 @@ func (r *renderer) shape(name string, p map[string]string) []icon.Seg {
 			{Op: icon.LineTo, P: [3]icon.Point{{X: r.length(p["x2"], w), Y: r.length(p["y2"], h)}}},
 		}
 	case "polyline", "polygon":
+		if strings.HasPrefix(strings.TrimSpace(p["points"]), ",") {
+			return nil // (an error before the first)
+		}
 		v := numbers(p["points"])
 		var out []icon.Seg
 		for i := 0; i+1 < len(v); i += 2 {
@@ -951,6 +968,13 @@ func (r *renderer) lengthOr(s string, base, def float64) float64 {
 		return def
 	}
 	return unitLength(s, base)
+}
+
+// autoRadius says whether an rx or ry is as the other is: auto, or one
+// that's no good.
+func autoRadius(v string) bool {
+	v = strings.TrimSpace(v)
+	return v == "" || v == "auto" || v[0] == '-' && num(strings.TrimRight(v, "abcdefghijklmnopqrstuvwxyz%")) < 0
 }
 
 // parseTransform reads a transform attribute.

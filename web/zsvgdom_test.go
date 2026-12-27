@@ -24,7 +24,7 @@ pl.points.appendItem(s.createSVGPoint()); o.push(pl.getAttribute("points"));
 o.push(c.r.baseVal.value, r.ownerSVGElement === s, fo.width.baseVal.value, (function () { try { new SVGLength(); return "made"; } catch (e) { return e.name; } })());
 JSON.stringify(o)`)
 	want := `["[object SVGSVGElement]","[object SVGFEColorMatrixElement]","[object SVGForeignObjectElement]",true,true,true,` +
-		`2,2,true,1,0.5,"",2,3,5,"50","70","hueRotate","5 6 105 54","0.5 5 10",50,20,400,2,10,"1,2 3,4 0,0",10,true,30,"TypeError"]`
+		`2,2,true,1,0.5,"",2,3,5,"50","70","hueRotate","5 6 105 54","0.5 5 10",50,20,400,2,10,"1 2 3 4 0 0",10,true,30,"TypeError"]`
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}

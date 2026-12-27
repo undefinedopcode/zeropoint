@@ -15,6 +15,8 @@ var supportedTokens = map[string]map[string]bool{
 		"allow-storage-access-by-user-activation", "allow-top-navigation", "allow-top-navigation-by-user-activation"),
 }
 
+var svgRelTokens = set("noopener", "noreferrer", "opener")
+
 func set(ss ...string) map[string]bool {
 	m := make(map[string]bool, len(ss))
 	for _, s := range ss {

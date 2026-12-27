@@ -1220,6 +1220,9 @@ func svgStyle(x, n *dom.Node, s, up *style.Style) string {
 		return ""
 	}
 	var b strings.Builder
+	if z := c.EffectiveZoom(); x == n && z > 0 && z != 1 {
+		fmt.Fprintf(&b, "-zp-zoom:%g;", z)
+	}
 	if up == nil || c.Color != up.Color {
 		b.WriteString("color:" + c.Color.String())
 	}
@@ -1235,13 +1238,18 @@ func svgStyle(x, n *dom.Node, s, up *style.Style) string {
 		if c.Font.Style == "italic" || c.Font.Style == "oblique" {
 			style = "italic"
 		}
+		// (in user units, which zoom doesn't change: it's the picture's)
+		zoom := c.EffectiveZoom()
+		if zoom <= 0 {
+			zoom = 1
+		}
 		fmt.Fprintf(&b, ";font-family:%s;font-size:%gpx;font-weight:%d;font-style:%s",
-			strings.Join(fams, ","), c.Font.Size, c.Font.Weight, style)
+			strings.Join(fams, ","), c.Font.Size/zoom, c.Font.Weight, style)
 		if c.LetterSpacing != 0 {
-			fmt.Fprintf(&b, ";letter-spacing:%gpx", c.LetterSpacing)
+			fmt.Fprintf(&b, ";letter-spacing:%gpx", c.LetterSpacing/zoom)
 		}
 		if c.WordSpacing != 0 {
-			fmt.Fprintf(&b, ";word-spacing:%gpx", c.WordSpacing)
+			fmt.Fprintf(&b, ";word-spacing:%gpx", c.WordSpacing/zoom)
 		}
 	}
 	if x != n {
@@ -1278,6 +1286,15 @@ func svgStyle(x, n *dom.Node, s, up *style.Style) string {
 		b.WriteString(";" + k + ":" + c.SVG[k])
 	}
 	return b.String()
+}
+
+// SVGText is <text> n as an SVG document of its own, with what it refers
+// to, styled as the page has it: the elements in it follow the root in n's
+// order.
+func SVGText(n *dom.Node) string {
+	markup := n.XML(func(x *dom.Node) string { return strings.TrimPrefix(svgStyle(x, nil, nil, nil), ";") })
+	defs := svgElsewhere(n, markup)
+	return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">` + markup + "<defs>" + defs + "</defs></svg>"
 }
 
 // svgRefs finds what an SVG's markup refers to in its document: a <use>'s

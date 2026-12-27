@@ -30,7 +30,6 @@ type hits struct {
 	items []*hitItem
 	clips []*hitClip // those being drawn in, outermost first
 	as    *node      // the <use> what's drawn is an instance of
-	text  *node      // the text element whose characters are drawn
 }
 
 type hitItem struct {
@@ -238,4 +237,36 @@ func (hs *hits) image(r *renderer, n *node, p map[string]string, m icon.Affine, 
 	if w > 0 && h > 0 {
 		hs.cell(n, false, x, y, w, h, m, st)
 	}
+}
+
+// StrokeOutline is a shape's stroke (props its stroke's properties), as
+// polygons of the space m leads to.
+func StrokeOutline(segs []icon.Seg, m icon.Affine, props map[string]string) [][]icon.Point {
+	st := (&renderer{}).inherit(defaultState(), props)
+	return icon.StrokePolygons(segs, m, icon.StrokeStyle{Width: st.strokeW, Cap: st.cap, Join: st.join, MiterLimit: st.miter, Dashes: st.dashes, DashOffset: st.dashOff})
+}
+
+// Inside says whether (x, y) of a shape's user space is in its outline's
+// fill, or its stroke (its stroke's and fill's properties are props), in
+// a viewport w by h.
+func Inside(segs []icon.Seg, props map[string]string, w, h, x, y float64, stroke bool) bool {
+	r := &renderer{vp: [2]float64{w, h}}
+	st := r.inherit(defaultState(), props)
+	if !stroke {
+		return inPolygons(icon.FillPolygons(segs, icon.Identity), x, y, st.evenOdd)
+	}
+	style := icon.StrokeStyle{Width: st.strokeW, Cap: st.cap, Join: st.join, MiterLimit: st.miter, Dashes: st.dashes, DashOffset: st.dashOff}
+	// (a stroke that doesn't scale is that much thinner here; a path with a
+	// pathLength has its dashes in that)
+	if k := num(props["zp-stroke-scale"]); k > 0 {
+		style.Width *= k
+	}
+	if k := num(props["zp-dash-scale"]); k > 0 {
+		style.DashOffset *= k
+		style.Dashes = append([]float64(nil), style.Dashes...)
+		for i := range style.Dashes {
+			style.Dashes[i] *= k
+		}
+	}
+	return inPolygons(icon.StrokePolygons(segs, icon.Identity, style), x, y, false)
 }

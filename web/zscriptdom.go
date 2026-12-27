@@ -428,6 +428,30 @@ func (e *scriptEnv) insert(n, c, ref *dom.Node) {
 	for _, a := range added {
 		e.inserted(a)
 	}
+	e.scriptGiven(n)
+}
+
+// scriptGiven starts a <script> in the document that hasn't been, now
+// that it's been given text or an address (one still to run in the page's
+// order waits for its turn).
+func (e *scriptEnv) scriptGiven(n *dom.Node) {
+	if !n.IsScript() || n.Started || !n.Connected() {
+		return
+	}
+	if o := e.envOf(n); o != e {
+		o.scriptGiven(n)
+		return
+	}
+	for _, l := range [][]*scriptSource{e.scripts, e.deferred} {
+		for _, s := range l {
+			if s.n == n {
+				return
+			}
+		}
+	}
+	if givesSrc(n) || n.TextContent() != "" {
+		e.inserted(n)
+	}
 }
 
 // nodesArg is append()'s and before()'s arguments as one node (strings as
@@ -867,6 +891,7 @@ func (e *scriptEnv) setupNode(node, chars *js.Object) {
 			s = v.String()
 		}
 		setText(n, s)
+		e.scriptGiven(n)
 	})
 	e.acc(node, "baseURI", func(n *dom.Node) any { return e.resolve("") }, nil)
 	e.method(node, "hasChildNodes", func(n *dom.Node, _ js.Call) any { return n.FirstChild != nil })
@@ -1409,6 +1434,9 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 			if i, ok := parseHTMLInt(v); ok && i >= math.MinInt32 && i <= maxLong {
 				return int(i)
 			}
+			if n.Namespace == "svg" && n.Tag != "a" {
+				return -1
+			}
 		}
 		if ok, _ := focusable(n); ok || n.Namespace == "svg" && n.Tag == "a" {
 			return 0
@@ -1477,6 +1505,7 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 		}
 		n.RemoveChildren()
 		n.InsertBefore(f, nil) // scripts in it don't run
+		e.scriptGiven(n)
 	})
 	// setHTMLUnsafe(html): innerHTML's setter, as a method (its scripts
 	// don't run either).
@@ -1795,6 +1824,9 @@ func (e *scriptEnv) tokenList(p *js.Object, attr string) {
 	// have none to ask about.
 	e.method(p, "supports", func(n *dom.Node, c js.Call) any {
 		known := supportedTokens[attr]
+		if attr == "rel" && n.IsSVG("a") {
+			known = svgRelTokens
+		}
 		if known == nil {
 			panic(e.vm.TypeError("DOMTokenList has no supported tokens."))
 		}

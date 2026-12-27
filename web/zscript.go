@@ -202,8 +202,9 @@ type scriptEnv struct {
 	frame     frameNote   // the frame under way (zlongframe.go)
 	mqls      []*mediaRef // the MediaQueryLists with change listeners
 	rafID     int
-	svgUsing  int       // how many <use>s deep a bounding box is being worked out
-	running   *dom.Node // the <script> running (document.currentScript)
+	svgUsing  int         // how many <use>s deep a bounding box is being worked out
+	svgText   svgTextKept // the last <text> laid out for a script
+	running   *dom.Node   // the <script> running (document.currentScript)
 	ran       map[*dom.Node]bool
 	linkURLs  map[*dom.Node]*linkLoad    // the sheet each stylesheet <link> last loaded
 	csp       []*cspPolicy               // the document's Content Security Policies (csp.go)
@@ -1505,6 +1506,9 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 		}
 		if !runnable(x) || e.holdScripts || e.ran[x] || x.Started || !x.Connected() || e.z.ownScriptsOff {
 			return true
+		}
+		if !givesSrc(x) && x.TextContent() == "" {
+			return true // (nothing yet: scriptGiven)
 		}
 		e.ran[x] = true
 		x.Started = true

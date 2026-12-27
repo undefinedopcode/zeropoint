@@ -1,6 +1,8 @@
 package web
 
 import (
+	"math"
+
 	"github.com/go-text/typesetting/font"
 	ot "github.com/go-text/typesetting/font/opentype"
 
@@ -29,7 +31,9 @@ func (z *Zero) svgShape(s string, f svg.Font) svg.TextRun {
 	st := layout.TextStyle(sf, web)
 	st.Exact = true
 	met := ts.Metrics(st)
-	r.Ascent, r.Descent = float64(met.Ascent), float64(met.Descent)
+	// (whole ones, as text on lines has)
+	r.Ascent, r.Descent = math.Round(float64(met.Ascent)), math.Round(float64(met.Descent))
+	r.XHeight = float64(met.XHeight)
 	b := ts.Shape(s, st)
 	if len(b.Lines) == 0 {
 		return r

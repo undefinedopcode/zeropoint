@@ -1165,6 +1165,9 @@
     get: function () { var s = this.sheet; return s ? s.disabled : false; },
     set: function (v) { var s = this.sheet; if (s) s.disabled = v; }
   });
+  if (g.SVGStyleElement) ["sheet", "disabled"].forEach(function (k) {
+    Object.defineProperty(g.SVGStyleElement.prototype, k, Object.getOwnPropertyDescriptor(g.HTMLStyleElement.prototype, k));
+  });
   if (g.HTMLLinkElement) Object.defineProperty(g.HTMLLinkElement.prototype, "sheet", sheetProp);
   var sheetLists = new WeakMap(); // document or shadow root → its styleSheets
   var styleSheetsProp = {
@@ -10385,7 +10388,11 @@
   host.winProxyHook(winProxy);
   Object.defineProperty(g, "parent", { get: function () { return winProxy(host.winParentOf(winSelf)) || g; }, configurable: true, enumerable: true });
   Object.defineProperty(g, "top", { get: function () { return winProxy(host.winTopOf(winSelf)) || g; }, configurable: true, enumerable: true });
-  Object.defineProperty(g, "length", { get: function () { return host.winFrames(winSelf).length; }, configurable: true, enumerable: true });
+  Object.defineProperty(g, "length", {
+    get: function length() { return host.winFrames(winSelf).length; },
+    set: function length(v) { Object.defineProperty(g, "length", { value: v, writable: true, enumerable: true, configurable: true }); },
+    configurable: true, enumerable: true
+  });
   // window.name is its browsing context's: it stays as the window
   // navigates, and window.open and link targets find the window by it.
   Object.defineProperty(g, "name", {

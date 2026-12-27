@@ -147,6 +147,10 @@ var reflSpecs = map[string]string{
 	"HTMLTextAreaElement": `cols:upf(20) dirName disabled:b maxLength:ln(-1) minLength:ln(-1) name placeholder readOnly:b required:b
 		rows:upf(2) wrap`,
 	"HTMLTimeElement":  `dateTime`,
+	"SVGAElement":      `download hreflang ping referrerPolicy:$RP rel relList=rel:tl type`,
+	"SVGImageElement":  `crossOrigin:$CORS decoding:e(async|sync|auto;auto)`,
+	"SVGScriptElement": `async:b type`,
+	"SVGStyleElement":  `media title type`,
 	"HTMLTrackElement": `kind:e(subtitles|captions|descriptions|chapters|metadata;subtitles;metadata) src:u srclang label default:b`,
 	"HTMLUListElement": `compact:b type`,
 	// ARIAMixin: the ARIA attributes, as nullable strings.

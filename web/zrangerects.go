@@ -55,7 +55,7 @@ func (e *scriptEnv) svgRect(n *dom.Node) ([4]float32, bool) {
 		if c := style.Of(p); c == nil || c.Display.Kind == style.DisplayNone {
 			return [4]float32{}, false
 		}
-		if p.Namespace != "svg" || !svgRendered(p.Tag) {
+		if p.Namespace != "svg" || !svgRendered(p.Tag) || !svgChosen(p) {
 			return [4]float32{}, false
 		}
 		if _, ok := e.rect(p); ok && isSVGTag(p, "svg") {

@@ -415,6 +415,7 @@ func dash(subs []subpath, pattern []float64, offset, k float64) []subpath {
 	}
 	if len(pattern)%2 == 1 {
 		pattern = append(append([]float64(nil), pattern...), pattern...)
+		total *= 2
 	}
 	var out []subpath
 	for _, s := range subs {

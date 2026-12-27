@@ -2130,7 +2130,7 @@ func (e *scriptEnv) imgLoad(n *dom.Node) {
 	}
 	u, _ := e.imgSource(n)
 	if u == "" {
-		if !n.HasAttr("src") && strings.TrimSpace(n.Attr("srcset")) == "" {
+		if !n.HasAttr("src") && strings.TrimSpace(n.Attr("srcset")) == "" && !n.IsSVG("image") {
 			delete(e.imgLoads, n) // (none to load: no error either)
 			if !lazy {
 				e.imgsComing--
@@ -2170,12 +2170,16 @@ func (e *scriptEnv) imgLoad(n *dom.Node) {
 // isImg says whether n is an element that shows an image and tells of its
 // loading: an <img>, or an image button.
 func isImg(n *dom.Node) bool {
-	return n.Is(atom.Img) || n.Is(atom.Input) && strings.EqualFold(n.Attr("type"), "image")
+	return n.Is(atom.Img) || n.Is(atom.Input) && strings.EqualFold(n.Attr("type"), "image") || n.IsSVG("image")
 }
 
 // imgAsks says whether an <img> has an image to load: its own, or a
 // <picture>'s.
 func imgAsks(n *dom.Node) bool {
+	if n.IsSVG("image") {
+		_, ok := n.SVGHref()
+		return ok
+	}
 	if n.HasAttr("src") || n.HasAttr("srcset") {
 		return true
 	}
@@ -2239,6 +2243,12 @@ func (e *scriptEnv) imgArrived(n *dom.Node) bool {
 // imgSource is the image an <img> shows (as its srcset picks it), made
 // absolute ("" if none), and that image's pixels per CSS pixel.
 func (e *scriptEnv) imgSource(n *dom.Node) (string, float64) {
+	if n.IsSVG("image") {
+		if href, _ := n.SVGHref(); strings.TrimSpace(href) != "" {
+			return e.resolve(strings.TrimSpace(href)), 1
+		}
+		return "", 1
+	}
 	src, density := layout.ImageSource(n, e.z.imageEnv(e.d))
 	if src == "" {
 		return "", 1

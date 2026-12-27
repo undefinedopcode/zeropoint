@@ -82,6 +82,9 @@ func Matrix4(fs []TransformFn, w, h float32) Mat4 {
 			t = Mat4{n[0], 0, 0, 0, 0, n[1], 0, 0, 0, 0, n[2], 0, 0, 0, 0, 1}
 		case "rotate":
 			c, s := math.Cos(n[0]), math.Sin(n[0])
+			if q := n[0] / (math.Pi / 2); math.Abs(q-math.Round(q)) < 1e-12 {
+				c, s = math.Round(c), math.Round(s) // (quarter turns are exact)
+			}
 			t = Mat4{c, -s, 0, 0, s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}
 		case "rotate3d":
 			t = rotate4(n[0], n[1], n[2], n[3])

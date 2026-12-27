@@ -31,6 +31,7 @@ type Font struct {
 type TextRun struct {
 	Glyphs                   []Glyph
 	Advance, Ascent, Descent float64
+	XHeight                  float64
 }
 
 // Glyph is a shaped glyph: its outline (from its origin on the
@@ -170,7 +171,9 @@ type tchar struct {
 	x, y, dx, dy, rot float64
 	hasX, hasY        bool
 	natural, adv, k   float64 // its glyphs' advance, with spacing, and their horizontal scale
+	own               float64 // adv, but for textLength
 	ascent, descent   float64
+	xHeight           float64
 	px, py            float64 // where it goes (on a path: how far along, and how far off)
 	chunk             int
 	glyphs            []tglyph
@@ -233,7 +236,15 @@ func (r *renderer) text(n *node, m icon.Affine, st state) {
 	// Positions: each element's lists for its characters, an inner one's
 	// over an outer's; its last rotation for those past its list's end.
 	for _, sp := range spans {
-		list := func(k string) []string { return strings.Fields(strings.ReplaceAll(sp.p[k], ",", " ")) }
+		list := func(k string) []string {
+			f := strings.Fields(strings.ReplaceAll(sp.p[k], ",", " "))
+			for _, v := range f {
+				if !strings.HasPrefix(v, "calc(") && !strings.ContainsAny(v, "0123456789") {
+					return nil // (one that's wrong is as if it weren't there)
+				}
+			}
+			return f
+		}
 		fs := sp.st.font.Size
 		for j, v := range list("x") {
 			if i := sp.start + j; i < sp.end {
@@ -278,6 +289,7 @@ func (r *renderer) text(n *node, m icon.Affine, st state) {
 		if c.c == ' ' || c.c == '\u00a0' {
 			c.adv += c.st.wordSp
 		}
+		c.own = c.adv
 	}
 	for s := len(spans) - 1; s >= 0; s-- {
 		sp := spans[s]
@@ -297,6 +309,7 @@ func (r *renderer) text(n *node, m icon.Affine, st state) {
 			if have > 0 {
 				for i := sp.start; i < sp.end; i++ {
 					chars[i].adv *= want / have
+					chars[i].own = chars[i].adv
 					chars[i].k *= want / have
 				}
 			}
@@ -349,6 +362,10 @@ func (r *renderer) text(n *node, m icon.Affine, st state) {
 			chars[k].px += shift
 		}
 		i = j
+	}
+	if r.chars != nil {
+		r.listChars(chars)
+		return
 	}
 	if r.hits != nil {
 		for i := range chars {
@@ -408,7 +425,7 @@ func (r *renderer) shapeRun(cs []tchar) {
 	x := 0.0
 	for i := range cs {
 		starts[i], x = x, x+cs[i].natural
-		cs[i].ascent, cs[i].descent = run.Ascent, run.Descent
+		cs[i].ascent, cs[i].descent, cs[i].xHeight = run.Ascent, run.Descent, run.XHeight
 	}
 	for _, g := range run.Glyphs {
 		i := of(g)
@@ -488,19 +505,7 @@ func (o *onPath) at(d float64) (icon.Point, float64, bool) {
 // origin its, y down) to the text's, and whether it's drawn (on a path:
 // whether its middle is on it).
 func (c *tchar) place() (icon.Affine, bool) {
-	dy := 0.0
-	switch c.st.baseline {
-	case "central", "middle":
-		dy = (c.ascent - c.descent) / 2
-	case "hanging":
-		dy = c.ascent * 0.8
-	case "text-before-edge", "text-top":
-		dy = c.ascent
-	case "text-after-edge", "text-bottom", "ideographic":
-		dy = -c.descent
-	case "mathematical":
-		dy = c.ascent / 2
-	}
+	dy := c.shift()
 	scale := icon.Affine{c.k, 0, 0, 1, 0, 0}
 	if c.path != nil {
 		half := c.natural * c.k / 2
@@ -565,4 +570,23 @@ func collapsed(n *node) map[*node]string {
 		out[texts[last]] = strings.TrimRight(out[texts[last]], " ")
 	}
 	return out
+}
+
+// shift is how far down its line a character's baseline is put.
+func (c *tchar) shift() float64 {
+	switch c.st.baseline {
+	case "central":
+		return (c.ascent - c.descent) / 2
+	case "middle":
+		return c.xHeight / 2
+	case "hanging":
+		return c.ascent * 0.8
+	case "text-before-edge", "text-top":
+		return c.ascent
+	case "text-after-edge", "text-bottom", "ideographic":
+		return -c.descent
+	case "mathematical":
+		return c.ascent / 2
+	}
+	return 0
 }

@@ -480,6 +480,24 @@ func (pg *Page) View(on *Page, sx, sy, vh float32) *View {
 
 func (pg *Page) document() *View { return &View{on: pg, pt: painter{pg: pg, unscrolled: true}} }
 
+// Affine is the transform from what's in element n's first box (from the
+// corner of its content) to where it shows.
+func (v *View) Affine(n *dom.Node) (m [6]float64, ok bool) {
+	ps := v.on.piecesOf(n)
+	if len(ps) == 0 || ps[0].b == nil {
+		return m, false
+	}
+	b := ps[0].b
+	x, y := b.X+b.B[3]+b.P[3], b.Y+b.B[0]+b.P[0]
+	at := v.pt.where(b, true, b.Y)
+	if !at.turned {
+		return [6]float64{1, 0, 0, 1, float64(x + at.dx), float64(y + at.dy)}, true
+	}
+	h := at.m.norm()
+	fx, fy := float64(x), float64(y)
+	return [6]float64{h[0], h[3], h[1], h[4], h[0]*fx + h[1]*fy + h[2], h[3]*fx + h[4]*fy + h[5]}, true
+}
+
 // Rect is where element n shows (getBoundingClientRect).
 func (v *View) Rect(n *dom.Node) ([4]float32, bool) { return v.round(v.on.piecesOf(n)) }
 

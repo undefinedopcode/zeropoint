@@ -177,6 +177,9 @@ func focusable(n *dom.Node) (ok bool, index int) {
 			if !svgRendered(p.Tag) {
 				return false, 0
 			}
+			if c := style.Of(p); c != nil && c.Display.Kind == style.DisplayNone {
+				return false, 0
+			}
 		}
 	}
 	if n.HasAttr("tabindex") {
@@ -206,6 +209,10 @@ func focusable(n *dom.Node) (ok bool, index int) {
 			return false, 0 // (its select's face)
 		}
 		return !n.HasAttr("disabled"), 0
+	case atom.Audio, atom.Video:
+		if n.HasAttr("controls") {
+			return true, 0
+		}
 	case atom.Summary:
 		return true, 0
 	}

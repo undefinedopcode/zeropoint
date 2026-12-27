@@ -104,6 +104,11 @@ func (d *Document) ParseFragment(ctx *Node, s string, root *Node) *Node {
 		if ns != "svg" && ns != "math" {
 			ns = ""
 		}
+		if ns != "" && (ctx.Tag == "script" || ctx.Tag == "style") {
+			// (markup in it is markup, as in any of theirs, not text as
+			// in HTML's)
+			ctx = &Node{Type: ElementNode, Namespace: ns, Tag: "g", Atom: atom.Lookup([]byte("g"))}
+		}
 		hctx = &html.Node{Type: html.ElementNode, Data: ctx.Tag, DataAtom: ctx.Atom, Namespace: ns}
 	}
 	f := d.NewFragment()

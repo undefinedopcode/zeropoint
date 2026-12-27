@@ -11,10 +11,13 @@ package web
 import (
 	_ "embed"
 	"math"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/undefinedopcode/zeropoint/internal/icon"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 	"github.com/undefinedopcode/zeropoint/web/internal/svg"
 )
@@ -49,7 +52,7 @@ var svgIfaces = []struct{ name, parent string }{
 	{"SVGDescElement", "SVGElement"},
 	{"SVGTitleElement", "SVGElement"},
 	{"SVGMetadataElement", "SVGElement"},
-	{"SVGSymbolElement", "SVGElement"},
+	{"SVGSymbolElement", "SVGGraphicsElement"},
 	{"SVGStopElement", "SVGElement"},
 	{"SVGPatternElement", "SVGElement"},
 	{"SVGClipPathElement", "SVGElement"},
@@ -148,12 +151,26 @@ func (e *scriptEnv) svgViewport(n *dom.Node) (w, h float64) {
 	return e.svgSize(vp)
 }
 
+// outermostSVG says whether an <svg> is one the page's layout places: not
+// in another <svg> (or in its <foreignObject>).
+func outermostSVG(vp *dom.Node) bool {
+	return vp.Parent == nil || vp.Parent.Namespace != "svg" || vp.Parent.Tag == "foreignObject"
+}
+
 // svgSize is an <svg>'s size: the outermost one's laid out, a nested
 // one's by its attributes.
 func (e *scriptEnv) svgSize(vp *dom.Node) (w, h float64) {
-	if outer := vp.Parent == nil || vp.Parent.Namespace != "svg"; outer {
+	if outermostSVG(vp) {
 		if r, ok := e.rect(vp); ok {
-			return float64(r[2]), float64(r[3])
+			w, h := float64(r[2]), float64(r[3])
+			if o := e.envOf(vp); o.layoutOf(vp) != nil {
+				if b := o.layoutOf(vp).BoxOf(vp); b != nil {
+					w -= float64(b.B[1] + b.B[3] + b.P[1] + b.P[3])
+					h -= float64(b.B[0] + b.B[2] + b.P[0] + b.P[2])
+				}
+			}
+			k := float64(zoomOf(vp)) // (user units are the page's px, zoomed)
+			return w / k, h / k
 		}
 	}
 	pw, ph := e.svgViewport(vp)
@@ -200,7 +217,7 @@ func svgOwnTransform(n *dom.Node) icon.Affine {
 func (e *scriptEnv) svgViewportTransform(vp *dom.Node) icon.Affine {
 	w, h := e.svgSize(vp)
 	x, y := 0.0, 0.0
-	if vp.Parent != nil && vp.Parent.Namespace == "svg" {
+	if !outermostSVG(vp) {
 		pw, ph := e.svgViewport(vp)
 		x, y = svg.Length(vp.Attr("x"), pw), svg.Length(vp.Attr("y"), ph)
 	}
@@ -216,7 +233,7 @@ func (e *scriptEnv) svgCTM(n *dom.Node, screen bool) icon.Affine {
 		if !screen {
 			return m
 		}
-		if n.Parent == nil || n.Parent.Namespace != "svg" {
+		if outermostSVG(n) {
 			return e.svgPlace(n).Mul(m)
 		}
 	}
@@ -226,7 +243,7 @@ func (e *scriptEnv) svgCTM(n *dom.Node, screen bool) icon.Affine {
 			if !screen {
 				return m
 			}
-			if p.Parent == nil || p.Parent.Namespace != "svg" {
+			if outermostSVG(p) {
 				return e.svgPlace(p).Mul(m)
 			}
 			continue
@@ -236,15 +253,28 @@ func (e *scriptEnv) svgCTM(n *dom.Node, screen bool) icon.Affine {
 	return m
 }
 
-// svgPlace is where an outermost <svg>'s content box is in the view.
+// svgPlace is where an outermost <svg>'s content box is in the view, by
+// its transforms and those of what it's in.
 func (e *scriptEnv) svgPlace(vp *dom.Node) icon.Affine {
+	if o := e.envOf(vp); o != e {
+		return o.svgPlace(vp)
+	}
+	k := float64(zoomOf(vp))
+	zoom := icon.Affine{k, 0, 0, k, 0, 0}
+	if _, ok := e.rect(vp); ok { // (laid out, if need be)
+		if v := e.inView(vp); v != nil {
+			if m, ok := v.Affine(vp); ok {
+				return icon.Affine(m).Mul(zoom)
+			}
+		}
+	}
 	r, _ := e.viewRect(vp)
 	if o := e.envOf(vp); o.layoutOf(vp) != nil {
 		if b := o.layoutOf(vp).BoxOf(vp); b != nil {
 			r[0], r[1] = r[0]+b.B[3]+b.P[3], r[1]+b.B[0]+b.P[0]
 		}
 	}
-	return icon.Affine{1, 0, 0, 1, float64(r[0]), float64(r[1])}
+	return icon.Affine{1, 0, 0, 1, float64(r[0]), float64(r[1])}.Mul(zoom)
 }
 
 // svgOutline is a shape's outline in its user space (nil: not a shape).
@@ -269,7 +299,11 @@ func (b svgBounds) empty() bool { return b[0] > b[2] }
 func (e *scriptEnv) svgBBox(n *dom.Node) svgBounds {
 	b := emptyBounds()
 	if segs := e.svgOutline(n); segs != nil {
-		for _, p := range flattenSegs(segs) {
+		subs := flattenSegs(segs)
+		for i, p := range subs {
+			if len(p) == 1 && (b.empty() && i < len(subs)-1 || !b.empty()) {
+				continue // (a move to somewhere draws nothing, unless it's all there is)
+			}
 			for _, q := range p {
 				b.add(q.X, q.Y)
 			}
@@ -283,19 +317,19 @@ func (e *scriptEnv) svgBBox(n *dom.Node) svgBounds {
 		if n.Tag == "use" {
 			return e.svgUseBBox(n, x, y)
 		}
-		b.add(x, y)
-		b.add(x+svg.Length(n.Attr("width"), w), y+svg.Length(n.Attr("height"), h))
-		return b
-	case "text", "tspan":
-		// (its glyphs' advances, on a line from its first x and y)
-		x, y, asc, desc, adv := e.svgTextAdvances(n)
-		total := 0.0
-		for _, a := range adv {
-			total += a
+		iw, ih := svg.Length(n.Attr("width"), w), svg.Length(n.Attr("height"), h)
+		if n.Tag == "image" {
+			iw, ih = e.svgImageSize(n, iw, ih)
 		}
-		if len(adv) > 0 {
-			b.add(x, y-asc)
-			b.add(x+total, y+desc)
+		b.add(x, y)
+		b.add(x+max(0, iw), y+max(0, ih))
+		return b
+	case "text", "tspan", "textPath":
+		for _, c := range e.svgChars(n) {
+			if c.Placed {
+				b.add(c.Box[0], c.Box[1])
+				b.add(c.Box[2], c.Box[3])
+			}
 		}
 		return b
 	}
@@ -303,7 +337,13 @@ func (e *scriptEnv) svgBBox(n *dom.Node) svgBounds {
 		if c.Type != dom.ElementNode || c.Namespace != "svg" || !svgRendered(c.Tag) {
 			continue
 		}
+		if s := style.Of(c); s != nil && s.Display.Kind == style.DisplayNone || !svgChosen(c) {
+			continue
+		}
 		cb := e.svgBBox(c)
+		if (c.Tag == "image" || c.Tag == "foreignObject") && (cb[0] == cb[2] || cb[1] == cb[3]) {
+			continue // (nothing to draw)
+		}
 		m := svgOwnTransform(c)
 		if isSVGTag(c, "svg") {
 			m = e.svgViewportTransform(c)
@@ -311,6 +351,51 @@ func (e *scriptEnv) svgBBox(n *dom.Node) svgBounds {
 		b.addBox(cb, m)
 	}
 	return b
+}
+
+// svgChosen says whether n's conditions (systemLanguage…) let it be drawn,
+// and, in a <switch>, whether it's the one that is.
+func svgChosen(n *dom.Node) bool {
+	if !svg.Passes(attrLookup(n)) {
+		return false
+	}
+	if isSVGTag(n.Parent, "switch") {
+		for c := n.Parent.FirstChild; c != nil && c != n; c = c.Next {
+			if c.Type == dom.ElementNode && svg.Passes(attrLookup(c)) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func attrLookup(n *dom.Node) func(string) (string, bool) {
+	return func(k string) (string, bool) { return n.Attr(k), n.HasAttr(k) }
+}
+
+// svgImageSize is an <image>'s size given its width and height: one it
+// hasn't (or that's no good) is as its picture has it.
+func (e *scriptEnv) svgImageSize(n *dom.Node, w, h float64) (float64, float64) {
+	auto := func(k string, v float64) bool {
+		s := strings.TrimSpace(n.Attr(k))
+		return s == "" || s == "auto" || v < 0
+	}
+	aw, ah := auto("width", w), auto("height", h)
+	if !aw && !ah {
+		return w, h
+	}
+	u, _ := e.imgSource(n)
+	iw, ih, ok := e.envOf(n).z.natural(u)
+	if !ok {
+		return max(0, w), max(0, h)
+	}
+	switch {
+	case aw && ah:
+		return float64(iw), float64(ih)
+	case aw:
+		return h * float64(iw) / float64(ih), h
+	}
+	return w, w * float64(ih) / float64(iw)
 }
 
 // svgUseBBox is a <use>'s: what it refers to, at x, y.
@@ -431,13 +516,53 @@ func (e *scriptEnv) svgLength(n *dom.Node, at float64) (total, x, y float64) {
 // svgGeom answers zscript_svg.js's geometry questions about n: op
 // "bbox" (x, y, w, h), "ctm" and "screen" (a, b, c, d, e, f), "length"
 // (the outline's), "point" (x, y at length a), "viewport" (its viewport's w, h: for
-// percentages), "size" (an <svg>'s w, h).
-func (e *scriptEnv) svgGeom(n *dom.Node, op string, a float64) []float64 {
+// percentages), "size" (an <svg>'s w, h), "isPointInFill" and
+// "isPointInStroke" (of the point a, b), "intersects" and "enclosed" (what
+// it draws and a rect of its nearest viewport's: x, y, w, h), not nil if it
+// is; "chars" and "charAt" (at a, b) of its text; nil for "point" if the
+// outline's empty.
+func (e *scriptEnv) svgGeom(n *dom.Node, op string, args [4]float64) []float64 {
+	a, b := args[0], args[1]
 	if n == nil || n.Type != dom.ElementNode || n.Namespace != "svg" {
 		return nil
 	}
 	switch op {
+	case "isPointInFill", "isPointInStroke":
+		segs := e.svgOutline(n)
+		if segs == nil {
+			return nil
+		}
+		props := map[string]string{}
+		if e.envOf(n).z.scriptStyled(); style.Of(n) != nil {
+			s := style.Of(n)
+			for k, v := range s.SVG {
+				props[k] = v
+			}
+			if s.VectorEffect == "non-scaling-stroke" {
+				if k := e.svgCTM(n, true).Scale(); k > 0 {
+					props["zp-stroke-scale"] = strconv.FormatFloat(1/k, 'g', -1, 64)
+				}
+			}
+		}
+		if v, ok := parseNum(n.Attr("pathLength")); ok && v > 0 {
+			t, _, _ := e.svgLength(n, -1)
+			props["zp-dash-scale"] = strconv.FormatFloat(t/v, 'g', -1, 64)
+		}
+		w, h := e.svgViewport(n)
+		if !svg.Inside(segs, props, w, h, a, b, op == "isPointInStroke") {
+			return nil
+		}
+		return []float64{1}
+	case "intersects", "enclosed":
+		if !e.svgInRect(n, args, op == "enclosed") {
+			return nil
+		}
+		return []float64{1}
 	case "bbox":
+		e.envOf(n).z.scriptStyled()
+		if s := style.Of(n); s != nil && s.Display.Kind == style.DisplayNone && n.Tag != "g" {
+			return []float64{0, 0, 0, 0} // (not drawn)
+		}
 		b := e.svgBBox(n)
 		if b.empty() {
 			return []float64{0, 0, 0, 0}
@@ -453,61 +578,193 @@ func (e *scriptEnv) svgGeom(n *dom.Node, op string, a float64) []float64 {
 		t, _, _ := e.svgLength(n, -1)
 		return []float64{t}
 	case "point":
+		if len(e.svgOutline(n)) == 0 {
+			return nil
+		}
 		_, x, y := e.svgLength(n, math.Max(0, a))
 		return []float64{x, y}
 	case "viewport":
 		w, h := e.svgViewport(n)
 		return []float64{w, h}
-	case "text":
-		x, y, asc, desc, adv := e.svgTextAdvances(n)
-		return append([]float64{x, y, asc, desc}, adv...)
+	case "chars":
+		// eleven numbers for each UTF-16 unit of its text: 1 if it's placed,
+		// its start, end, turn, advance and box (a character's second unit
+		// is as the first, with no advance)
+		var out []float64
+		for _, c := range e.svgChars(n) {
+			placed := 0.0
+			if c.Placed {
+				placed = 1
+			}
+			o := []float64{placed, c.X, c.Y, c.X1, c.Y1, c.Turn, c.Advance, c.Box[0], c.Box[1], c.Box[2] - c.Box[0], c.Box[3] - c.Box[1]}
+			out = append(out, o...)
+			if c.Rune > 0xffff {
+				o[6] = 0
+				out = append(out, o...)
+			}
+		}
+		return out
+	case "charAt":
+		i, at := 0, -1
+		for _, c := range e.svgChars(n) {
+			if c.Has(a, b) {
+				at = i
+			}
+			if i++; c.Rune > 0xffff {
+				i++
+			}
+		}
+		return []float64{float64(at)}
 	}
 	return nil
 }
 
-// svgTextAdvances is a text content element's text, shaped in its
-// font: where it starts (its first x and y), its font's ascent and
-// descent, and how far each of its characters moves the pen, a UTF-16
-// unit each (as SVG counts them: a character's second unit 0), its
-// white space collapsed as SVG's default has it.
-func (e *scriptEnv) svgTextAdvances(n *dom.Node) (x, y, ascent, descent float64, adv []float64) {
+// svgInRect says whether what n draws crosses a rect of its viewport's
+// (or is all in it).
+func (e *scriptEnv) svgInRect(n *dom.Node, r [4]float64, whole bool) bool {
+	e.envOf(n).z.scriptStyled()
+	for p := n; p != nil && p.Type == dom.ElementNode; p = p.Parent {
+		if s := style.Of(p); s == nil || s.Display.Kind == style.DisplayNone || p.Namespace == "svg" && !svgRendered(p.Tag) {
+			return false
+		}
+	}
+	m := e.svgCTM(n, false)
+	x0, y0, x1, y1 := r[0], r[1], r[0]+r[2], r[1]+r[3]
+	if whole {
+		var b svgBounds
+		if b = emptyBounds(); true {
+			bb := e.svgBBox(n)
+			if bb.empty() {
+				bb = svgBounds{}
+			}
+			b.addBox(bb, m)
+		}
+		return b[0] >= x0 && b[1] >= y0 && b[2] <= x1 && b[3] <= y1
+	}
+	if r[2] <= 0 || r[3] <= 0 {
+		return false
+	}
+	var polys [][]icon.Point
+	if segs := e.svgOutline(n); segs != nil {
+		s := style.Of(n).SVG
+		if s["fill"] != "none" && n.Tag != "line" {
+			polys = append(polys, transformed(flattenSegs(segs), m)...)
+		}
+		if v := s["stroke"]; v != "" && v != "none" {
+			polys = append(polys, svg.StrokeOutline(segs, m, s)...)
+		}
+	} else if b := e.svgBBox(n); !b.empty() {
+		polys = transformed([][]icon.Point{{{X: b[0], Y: b[1]}, {X: b[2], Y: b[1]}, {X: b[2], Y: b[3]}, {X: b[0], Y: b[3]}}}, m)
+	}
+	for _, p := range polys {
+		if polyCrosses(p, x0, y0, x1, y1) {
+			return true
+		}
+	}
+	return false
+}
+
+func transformed(ps [][]icon.Point, m icon.Affine) [][]icon.Point {
+	out := make([][]icon.Point, len(ps))
+	for i, p := range ps {
+		for _, q := range p {
+			out[i] = append(out[i], m.Apply(q))
+		}
+	}
+	return out
+}
+
+// polyCrosses says whether a polygon and a rect have a point inside both.
+func polyCrosses(p []icon.Point, x0, y0, x1, y1 float64) bool {
+	in, cx, cy := false, (x0+x1)/2, (y0+y1)/2
+	for i, a := range p {
+		b := p[(i+1)%len(p)]
+		// (the side, cut to the rect)
+		t0, t1 := 0.0, 1.0
+		ok := true
+		for _, c := range [4][2]float64{{a.X - b.X, a.X - x0}, {b.X - a.X, x1 - a.X}, {a.Y - b.Y, a.Y - y0}, {b.Y - a.Y, y1 - a.Y}} {
+			switch {
+			case c[0] == 0:
+				ok = ok && c[1] > 0
+			case c[0] < 0:
+				t0 = max(t0, c[1]/c[0])
+			default:
+				t1 = min(t1, c[1]/c[0])
+			}
+		}
+		if ok && t0 < t1 {
+			return true
+		}
+		if (a.Y <= cy) != (b.Y <= cy) && a.X+(cy-a.Y)/(b.Y-a.Y)*(b.X-a.X) > cx {
+			in = !in
+		}
+	}
+	return in
+}
+
+// svgChar is one of a <text>'s characters laid out, and the element it's
+// in.
+type svgChar struct {
+	svg.Char
+	in *dom.Node
+}
+
+// svgTextKept is the last <text> laid out for a script, for the next
+// question about it (a loop's over its characters).
+type svgTextKept struct {
+	text    *dom.Node
+	version uint64
+	w, h    float64
+	at      time.Time
+	chars   []svgChar
+}
+
+// svgChars are the characters in text content element n, as they're laid
+// out (none if it's not in a <text>, or isn't displayed).
+func (e *scriptEnv) svgChars(n *dom.Node) []svgChar {
+	text := n
+	for text != nil && !isSVGTag(text, "text") {
+		if text.Namespace != "svg" {
+			return nil
+		}
+		text = text.Parent
+	}
+	if text == nil {
+		return nil
+	}
 	z := e.envOf(n).z
 	z.scriptStyled()
-	s := strings.Join(strings.Fields(n.TextContent()), " ")
-	f := svg.Font{Size: 16, Weight: 400}
-	if c := style.Of(n); c != nil {
-		f = svg.Font{Families: c.Font.Families, Size: float64(c.Font.Size), Weight: c.Font.Weight,
-			Italic: c.Font.Style == "italic" || c.Font.Style == "oblique"}
-	}
-	w, h := e.svgViewport(n)
-	first := func(k string, dim float64) float64 {
-		if v := strings.Fields(strings.ReplaceAll(n.Attr(k), ",", " ")); len(v) > 0 {
-			return svg.Length(v[0], dim)
+	w, h := e.svgViewport(text)
+	k := &e.svgText
+	if d := text.Doc(); k.text != text || d == nil || k.version != uint64(d.Version) || k.w != w || k.h != h || time.Since(k.at) > 100*time.Millisecond {
+		*k = svgTextKept{text: text, w: w, h: h, at: time.Now()}
+		if d != nil {
+			k.version = uint64(d.Version)
 		}
-		return 0
-	}
-	x, y = first("x", w), first("y", h)
-	rs := []rune(s)
-	run := z.svgShape(s, f)
-	ascent, descent = run.Ascent, run.Descent
-	byRune := make([]float64, len(rs))
-	shaped := len(run.Glyphs) > 0
-	for _, g := range run.Glyphs {
-		if g.Cluster >= 0 && g.Cluster < len(rs) {
-			byRune[g.Cluster] += g.Advance
-		}
-	}
-	if !shaped { // (no fonts: half an em a character)
-		for i := range byRune {
-			byRune[i] = f.Size / 2
-		}
-		ascent, descent = 0.8*f.Size, 0.2*f.Size
-	}
-	for i, r := range rs {
-		adv = append(adv, byRune[i])
-		if r > 0xffff {
-			adv = append(adv, 0)
+		var els []*dom.Node // (the root is 0)
+		text.Walk(func(x *dom.Node) bool {
+			if x.Type == dom.ElementNode {
+				els = append(els, x)
+			}
+			return true
+		})
+		if doc, err := svg.Parse([]byte(layout.SVGText(text))); err == nil {
+			doc.Shape = z.svgShape
+			for _, c := range doc.Chars(w, h) {
+				if c.Elem >= 1 && c.Elem <= len(els) {
+					k.chars = append(k.chars, svgChar{c, els[c.Elem-1]})
+				}
+			}
 		}
 	}
-	return
+	if n == text {
+		return k.chars
+	}
+	var out []svgChar
+	for _, c := range k.chars {
+		if n.Contains(c.in) {
+			out = append(out, c)
+		}
+	}
+	return out
 }
