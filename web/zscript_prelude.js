@@ -10294,7 +10294,7 @@
   var permissionStates = {
     "geolocation": "denied", "notifications": "denied", "push": "denied", "camera": "denied",
     "microphone": "denied", "midi": "denied", "background-sync": "granted", "persistent-storage": "prompt",
-    "clipboard-read": "denied", "clipboard-write": "granted", "screen-wake-lock": "denied",
+    "clipboard-read": "denied", "clipboard-write": "granted", "screen-wake-lock": "granted",
     "accelerometer": "denied", "gyroscope": "denied", "magnetometer": "denied", "local-fonts": "denied",
     "storage-access": "granted", "window-management": "denied", "payment-handler": "denied"
   };
@@ -10325,6 +10325,7 @@
         var state = (name === "camera" || name === "microphone") && host.capture ? host.capture("state", name) : permissionStates[name];
         // (notifications: as Notification.permission, "default" asking)
         if (name === "notifications" && host.notePermission) state = host.notePermission().replace("default", "prompt");
+        if (name === "screen-wake-lock" && host.wakeState) state = host.wakeState();
         Object.defineProperty(st, "name", { value: name, enumerable: true });
         Object.defineProperty(st, "state", { value: state, enumerable: true });
         resolve(st);

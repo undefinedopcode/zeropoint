@@ -230,6 +230,9 @@ func (d *Display) translate(ev *C.cp_event) {
 	case C.CP_EV_POINTER_MOTION:
 		x, y := pos()
 		d.deliver(id, platform.PointerEvent{Kind: platform.PointerMove, X: x, Y: y})
+	case C.CP_EV_POINTER_RELATIVE:
+		dx, dy := pos()
+		d.deliver(id, platform.PointerEvent{Kind: platform.PointerRelative, DX: dx, DY: dy, RawDX: dx, RawDY: dy})
 	case C.CP_EV_POINTER_BUTTON:
 		k := platform.PointerRelease
 		if ev.i0 != 0 {
@@ -430,6 +433,19 @@ func (w *Window) SetMaximized(on bool) { C.cp_window_set_maximized(w.w, cbool(on
 func (w *Window) Minimize()            { C.cp_window_minimize(w.w) }
 
 func (w *Window) SetFullscreen(on bool) { C.cp_window_set_fullscreen(w.w, cbool(on)) }
+
+// LockPointer keeps the pointer where it is (platform.PointerLocker);
+// its moves are as the system accelerates them.
+func (w *Window) LockPointer(on bool) (ok, raw bool) {
+	C.cp_window_lock_pointer(w.w, cbool(on))
+	return true, false
+}
+
+// KeepAwake keeps the screen on (platform.KeepAwaker).
+func (w *Window) KeepAwake(on bool) bool {
+	C.cp_window_keep_awake(w.w, cbool(on))
+	return true
+}
 
 // ShowWindowMenu: macOS has no window menu.
 func (w *Window) ShowWindowMenu(x, y int) {}

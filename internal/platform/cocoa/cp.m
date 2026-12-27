@@ -178,6 +178,8 @@ struct cp_window {
 	// In a full-screen transition, changing the toolbar throws (AppKit
 	// counts its toolbar's transitions): the change waits for its end.
 	int fs_moving;
+	int locked; // the pointer is (cp_window_lock_pointer)
+	id awake;   // the activity keeping the display on, or nil
 	int toolbar_later; // 0 none, else on + 1
 	int deco_known; // asked for: until then, no configure
 	// Glass (cp_window_set_glass): the system blurs what's behind the
@@ -333,6 +335,14 @@ static int dismiss_popups(NSWindow *win) {
 - (NSPoint)at:(NSEvent *)e { return [self convertPoint:e.locationInWindow fromView:nil]; }
 
 - (void)pointer:(int)type event:(NSEvent *)e {
+	if (w->locked && type == CP_EV_POINTER_MOTION) {
+		if (e.type == NSEventTypeMouseMoved || e.type == NSEventTypeLeftMouseDragged ||
+		    e.type == NSEventTypeRightMouseDragged || e.type == NSEventTypeOtherMouseDragged) {
+			cp_event *ev = push(CP_EV_POINTER_RELATIVE, w->id);
+			ev->d0 = e.deltaX, ev->d1 = e.deltaY;
+		}
+		return;
+	}
 	NSPoint p = [self at:e];
 	cp_event *ev = push(type, w->id);
 	ev->d0 = p.x, ev->d1 = p.y;
@@ -1180,6 +1190,8 @@ void cp_window_screen(cp_window *w, int *x, int *y, int *width, int *height) {
 
 void cp_window_destroy(cp_window *w) {
 	@autoreleasepool {
+		cp_window_lock_pointer(w, 0);
+		cp_window_keep_awake(w, 0);
 		if (gl_view == w->view) {
 			[NSOpenGLContext clearCurrentContext];
 			[gl clearDrawable];
@@ -1287,6 +1299,25 @@ void cp_window_set_maximized(cp_window *w, int on) {
 
 void cp_window_set_fullscreen(cp_window *w, int on) {
 	if (!(w->win.styleMask & NSWindowStyleMaskFullScreen) != !on) [w->win toggleFullScreen:nil];
+}
+
+void cp_window_lock_pointer(cp_window *w, int on) {
+	if (w->locked == !!on) return;
+	w->locked = !!on;
+	CGAssociateMouseAndMouseCursorPosition(!on);
+	if (on) [NSCursor hide];
+	else [NSCursor unhide];
+}
+
+void cp_window_keep_awake(cp_window *w, int on) {
+	if (on && !w->awake) {
+		w->awake = [[[NSProcessInfo processInfo] beginActivityWithOptions:NSActivityIdleDisplaySleepDisabled
+		                                                           reason:@"Keeping the screen on"] retain];
+	} else if (!on && w->awake) {
+		[[NSProcessInfo processInfo] endActivity:w->awake];
+		[w->awake release];
+		w->awake = nil;
+	}
 }
 
 void cp_window_minimize(cp_window *w) { [w->win miniaturize:nil]; }

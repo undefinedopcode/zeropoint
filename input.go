@@ -50,6 +50,7 @@ func (w *Window) handle(e platform.Event) {
 		w.mainFocused, w.focusSeen = e.Focused, true
 		if !e.Focused {
 			w.mods = 0 // their releases go elsewhere
+			w.unlockPointer(true)
 			w.releaseHeld()
 		}
 		w.focusChanged()
@@ -573,6 +574,10 @@ func (w *Window) dragEnd() bool {
 // -------------------------------------------------------------- pointer --
 
 func (w *Window) pointer(e platform.PointerEvent) {
+	if w.lock.view != nil {
+		w.lockedPointer(e)
+		return
+	}
 	switch e.Kind {
 	case platform.PointerEnter, platform.PointerMove:
 		if e.Kind == platform.PointerEnter && w.drag.kind == dragNone {

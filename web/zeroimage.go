@@ -575,6 +575,7 @@ func (p zeroPaint) Pixels(u string, w, h int) *zp.ImageData {
 	}
 	if layout.IsVideoURL(u) {
 		if pl, _, _ := p.z.videoAt(u); pl != nil {
+			p.z.videoShown(pl, w, h)
 			return pl.picture()
 		}
 		return nil

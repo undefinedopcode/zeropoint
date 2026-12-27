@@ -360,6 +360,7 @@ type scriptEnv struct {
 	ed       editState
 	hl       highlightState
 	fs       fsState            // fullscreen.go
+	wakes    int32              // its screen wake locks (pointerlock.go)
 	pop      popState           // popover.go
 	popHook  callable           // the prelude's popover invoker activation
 	faceBad  map[*dom.Node]bool // form-associated custom elements setValidity made invalid
@@ -498,6 +499,7 @@ func (e *scriptEnv) begin(d *zeroDoc) {
 // close stops the scripting: timers, network, the queue, its workers.
 func (e *scriptEnv) close() {
 	defer e.leaveAgent()
+	e.lockClosed()
 	e.dropMessaging()
 	e.dropIDB()
 	e.dropMedia()

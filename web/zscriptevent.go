@@ -1119,7 +1119,7 @@ func (e *scriptEnv) handlerProps(proto *js.Object, types ...string) {
 					return h
 				}
 				return js.Null
-			}).Object(), vm.ToValue(func(c js.Call) js.Value {
+			}).Object(), vm.NewFunction("set on"+typ, 1, func(c js.Call) js.Value {
 				if refused(c) {
 					return js.Undefined
 				}
@@ -1127,7 +1127,7 @@ func (e *scriptEnv) handlerProps(proto *js.Object, types ...string) {
 					e.setHandler(t, typ, c.Arg(0))
 				}
 				return js.Undefined
-			}).Object(), js.Enumerable|js.Configurable)
+			}), js.Enumerable|js.Configurable)
 		}
 	}
 }

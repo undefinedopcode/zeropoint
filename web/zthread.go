@@ -751,6 +751,7 @@ func (z *Zero) threadUpdate(s *zp.WebState) {
 	}
 	s.Loading, s.Progress = z.loading, z.prog
 	s.CanBack, s.CanForward = z.hist.CanBack(), z.hist.CanForward()
+	z.awake(s)
 	s.Effects = append(s.Effects, z.effects...)
 	z.effects = z.effects[:0]
 	z.mu.Unlock()
@@ -830,7 +831,7 @@ func (z *Zero) Async() bool { return z.th != nil }
 func (z *Zero) Pointer(e zp.WebPointer) {
 	if th := z.th; th != nil && e.Action == zp.WebMove {
 		th.mu.Lock()
-		if m := th.move; m != nil && (m[0].Held != e.Held || m[0].Button != e.Button || m[0].Mods != e.Mods) {
+		if m := th.move; m != nil && (m[0].Held != e.Held || m[0].Button != e.Button || m[0].Mods != e.Mods || m[0].Relative != e.Relative) {
 			th.flushMove(z)
 		}
 		th.move = append(th.move, e)

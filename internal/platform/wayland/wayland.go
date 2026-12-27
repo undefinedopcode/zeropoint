@@ -264,6 +264,11 @@ func (d *Display) translate(ev *C.gp_event) {
 	case C.GP_EV_POINTER_MOTION:
 		x, y := pos()
 		d.deliver(id, platform.PointerEvent{Kind: platform.PointerMove, X: x, Y: y})
+	case C.GP_EV_POINTER_RELATIVE:
+		d.deliver(id, platform.PointerEvent{Kind: platform.PointerRelative, DX: float32(ev.d0), DY: float32(ev.d1),
+			RawDX: float32(ev.d2), RawDY: float32(ev.d3)})
+	case C.GP_EV_POINTER_UNLOCKED:
+		d.deliver(id, platform.PointerEvent{Kind: platform.PointerUnlocked})
 	case C.GP_EV_POINTER_BUTTON:
 		k := platform.PointerRelease
 		if ev.i0 != 0 {
@@ -562,6 +567,25 @@ func (w *Window) SetFullscreen(on bool) {
 		v = 1
 	}
 	C.gp_window_set_fullscreen(w.w, C.int(v))
+}
+
+// LockPointer keeps the pointer where it is (platform.PointerLocker).
+func (w *Window) LockPointer(on bool) (ok, raw bool) {
+	v := C.int(0)
+	if on {
+		v = 1
+	}
+	ok = C.gp_window_lock_pointer(w.w, v) != 0
+	return ok, ok
+}
+
+// KeepAwake keeps the screen on (platform.KeepAwaker).
+func (w *Window) KeepAwake(on bool) bool {
+	v := C.int(0)
+	if on {
+		v = 1
+	}
+	return C.gp_window_inhibit_idle(w.w, v) != 0
 }
 
 var cursorShapes = [...]C.int{

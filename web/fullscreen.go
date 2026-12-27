@@ -97,7 +97,7 @@ func (z *Zero) fsAllowed(allowAttrs string, allowFS bool) bool {
 		return false
 	}
 	for f := z; f.host != nil; f = f.host.parent {
-		if !f.host.parent.policyAllows("fullscreen") {
+		if !f.host.parent.policyAllows("fullscreen") || !f.host.parent.policyAllowsAt("fullscreen", f.pageURL()) {
 			return false
 		}
 		el := f.host.el
@@ -105,7 +105,7 @@ func (z *Zero) fsAllowed(allowAttrs string, allowFS bool) bool {
 		if f == z {
 			attrs, fs = allowAttrs, allowFS
 		}
-		allow, said := allowAttr(attrs, "fullscreen")
+		allow, said := f.frameAllow(attrs, "fullscreen")
 		if said && !allow {
 			return false
 		}

@@ -38,6 +38,8 @@ enum {
 	                      // (malloc'd, or NULL; the receiver frees it)
 	GP_EV_DRAGOUT,        // a drag out of the window ended: i0 = dropped (and taken)
 	GP_EV_IDLE,           // an idle watch (gp_idle_watch): u0 = its id; i0 = 1 idle, 0 back
+	GP_EV_POINTER_RELATIVE, // while locked: d0,d1 = moved by; d2,d3 = that, not accelerated
+	GP_EV_POINTER_UNLOCKED, // the compositor ended a lock (gp_window_lock_pointer)
 };
 
 enum { GP_DND_ENTER = 1, GP_DND_MOTION, GP_DND_LEAVE, GP_DND_DROP };
@@ -82,7 +84,7 @@ typedef struct {
 	uintptr_t window; // the id given to gp_window_create, 0 for seat-wide events
 	int32_t i0, i1;
 	uint32_t u0, u1, u2;
-	double d0, d1;
+	double d0, d1, d2, d3;
 	char text[32];
 	char *s0, *s1;
 } gp_event;
@@ -134,6 +136,13 @@ void gp_window_set_maximized(gp_window *w, int on);
 void gp_window_set_fullscreen(gp_window *w, int on);
 void gp_window_set_minimized(gp_window *w);
 void gp_window_set_cursor(gp_window *w, int shape); // wp_cursor_shape_device_v1 shape values
+// gp_window_lock_pointer keeps the pointer where it is, hidden, its
+// moves coming as GP_EV_POINTER_RELATIVE (pointer-constraints-v1 and
+// relative-pointer-v1), or lets it go; 0: the compositor can't.
+int gp_window_lock_pointer(gp_window *w, int on);
+// gp_window_inhibit_idle keeps the screen from dimming or locking while
+// the window's visible (idle-inhibit-v1); 0: the compositor can't.
+int gp_window_inhibit_idle(gp_window *w, int on);
 void gp_window_show_menu(gp_window *w, int x, int y);
 // gp_window_request_attention asks the compositor to mark the window as
 // wanting attention; gp_window_activate_token focuses it with a token a

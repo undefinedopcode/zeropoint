@@ -75,6 +75,9 @@ type Window struct {
 	termsStale    bool
 	webOver       *node            // the WebView the pointer was last over
 	webHeld       webCtlHeld       // the press on a WebView's control
+	lock          pointerLock      // the pointer, locked to a WebView
+	awake         bool             // the screen's kept on, for a WebView
+	wantAwake     bool             // one painted asked for it
 	webCtls       map[string]*node // the WebView whose controls have each ID
 	webFrames     []*node          // the WebViews with controls
 	pendingSheet  *StyleSheet
@@ -701,11 +704,13 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 		bufH = int(math.Round(float64(float32(surfH) * scale)))
 	}
 
+	w.wantAwake = false
 	w.takeWebFrames()
 	if w.treeDirty {
 		w.tree = reconcile(w.tree, w.chrome())
 		w.treeDirty, w.styleDirty, w.termsStale = false, true, true
 		w.noteWebControls()
+		w.checkLock()
 		w.dropOver = nil // it may have gone; the next move finds it again
 		w.fixFocus()
 		w.focusChosen()
@@ -763,6 +768,7 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 	w.dragScrolled()
 	w.paintDragItem(&w.list, ctx)
 	w.glass = glassRegions(&w.list, scale, w.glass)
+	w.syncAwake()
 	w.dirty = a.text.Overflowed()
 	w.animating = w.animating || ctx.wantFrame
 

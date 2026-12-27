@@ -36,6 +36,7 @@ enum {
 	CP_EV_DRAGOUT,        // a drag out of the window ended: i0 = dropped (and taken)
 	CP_EV_A11Y,           // an accessibility client's request (ax.h): u0 = the element's ID, i0 = the action
 	                      // (AX_A_*); d0 = a number, s0 = text (malloc'd) to set
+	CP_EV_POINTER_RELATIVE, // while locked (cp_window_lock_pointer): d0,d1 = moved by
 	CP_EV_POPMENU,        // a pop-up menu (cp_window_popup_menu) closed: i0 = the chosen item's tag, or -1
 };
 
@@ -90,6 +91,11 @@ void cp_window_set_min_size(cp_window *w, int width, int height);
 void cp_window_start_move(cp_window *w);
 void cp_window_set_maximized(cp_window *w, int on);
 void cp_window_set_fullscreen(cp_window *w, int on);
+// cp_window_lock_pointer keeps the pointer where it is, hidden, its
+// moves coming as CP_EV_POINTER_RELATIVE, or lets it go.
+void cp_window_lock_pointer(cp_window *w, int on);
+// cp_window_keep_awake keeps the display from sleeping, or not.
+void cp_window_keep_awake(cp_window *w, int on);
 void cp_window_minimize(cp_window *w);
 void cp_window_request_attention(cp_window *w);
 void cp_window_activate(cp_window *w);

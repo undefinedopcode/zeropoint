@@ -76,6 +76,7 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 	}
 	d.Removed = func(n, from *dom.Node) {
 		e.fsRemoved(n)
+		e.lockRemoved()
 		e.popRemoved(n)
 		if s := e.z.pick.sel; s != nil && !e.moving && !s.Connected() {
 			e.z.closeSelect(false)

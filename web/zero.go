@@ -70,7 +70,11 @@ type Zero struct {
 	followFn  func(string) bool
 	// protoHandlers are the pages handling schemes' links (ZeroOptions).
 	protoHandlers ProtocolHandlers
-	fsOn          bool // the window's fullscreen for the page (fullscreen.go)
+	lock          ptrLock      // the pointer, locked to an element (the page's: pointerlock.go)
+	lockMoves     [][2]float32 // the moves the page is being told of, locked
+	wakes         atomic.Int32 // screen wake locks, the page's and its frames'
+	videoLit      atomic.Int64 // when a playing video was last painted (UnixNano)
+	fsOn          bool         // the window's fullscreen for the page (fullscreen.go)
 
 	mu   sync.Mutex
 	wake func()
@@ -1000,6 +1004,7 @@ func (z *Zero) Update(s *zp.WebState) {
 		s.FocusControl = z.frameFocusReq
 	}
 	z.frameFocusReq = ""
+	z.awake(s)
 	s.Effects = append(s.Effects, z.effects...)
 	z.effects = z.effects[:0]
 }
@@ -1568,6 +1573,10 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 		z.afterYield(func() { z.Pointer(e) })
 		return
 	}
+	if z.host == nil && z.lock.el != nil {
+		z.lockedPointer(e)
+		return
+	}
 	if z.keepsBack(e) {
 		return
 	}
@@ -1857,7 +1866,7 @@ func (z *Zero) doKey(e zp.WebKey) bool {
 		z.afterYield(func() { z.Key(e) })
 		return true
 	}
-	if z.host == nil && z.fsKey(e) {
+	if z.host == nil && (z.lockKey(e) || z.fsKey(e)) {
 		return true // (Escape leaves fullscreen; it's no activation)
 	}
 	if e.Pressed {

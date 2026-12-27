@@ -18,6 +18,9 @@
 
 #include "gp.h"
 #include "proto_cursor-shape-v1.h"
+#include "proto_idle-inhibit-unstable-v1.h"
+#include "proto_pointer-constraints-unstable-v1.h"
+#include "proto_relative-pointer-unstable-v1.h"
 #include "proto_fractional-scale-v1.h"
 #include "proto_primary-selection-unstable-v1.h"
 #include "proto_text-input-unstable-v3.h"
@@ -52,6 +55,7 @@ struct gp_window {
 	struct xdg_surface *xdg_surface;
 	struct xdg_toplevel *toplevel;
 	struct zxdg_toplevel_decoration_v1 *decoration;
+	struct zwp_idle_inhibitor_v1 *inhibitor;
 	// The compositor's blur behind the surface (gp_window_set_glass),
 	// made when first asked for.
 	struct ext_background_effect_surface_v1 *bg_effect;
@@ -108,6 +112,13 @@ struct gp_display {
 	uint32_t bg_caps;                                     // its capabilities (blur: 1)
 	int kwin;                                             // the compositor offers KWin's own globals
 	struct wp_cursor_shape_device_v1 *cursor_device;
+	// The pointer locked to a window (gp_window_lock_pointer).
+	struct zwp_pointer_constraints_v1 *constraints;
+	struct zwp_relative_pointer_manager_v1 *relative_manager;
+	struct zwp_locked_pointer_v1 *locked;
+	struct zwp_relative_pointer_v1 *relative;
+	gp_window *lock_window;
+	struct zwp_idle_inhibit_manager_v1 *inhibit_manager;
 	struct wl_data_device_manager *data_manager;
 	struct wl_data_device *data_device;
 	struct wl_data_offer *selection_offer; // the clipboard, when another client owns it
@@ -316,9 +327,79 @@ static gp_window *window_of(gp_display *d, struct wl_surface *s) {
 }
 
 static void apply_cursor(gp_display *d) {
+	if (d->pointer && d->pointer_focus && d->lock_window == d->pointer_focus) {
+		wl_pointer_set_cursor(d->pointer, d->pointer_serial, NULL, 0, 0); // hidden
+		return;
+	}
 	if (d->cursor_device && d->pointer_focus) {
 		wp_cursor_shape_device_v1_set_shape(d->cursor_device, d->pointer_serial, d->pointer_focus->cursor_shape);
 	}
+}
+
+static void unlock_pointer(gp_display *d) {
+	if (d->relative) zwp_relative_pointer_v1_destroy(d->relative);
+	if (d->locked) zwp_locked_pointer_v1_destroy(d->locked);
+	d->relative = NULL;
+	d->locked = NULL;
+	if (d->lock_window) {
+		d->lock_window = NULL;
+		apply_cursor(d);
+	}
+}
+static void lock_locked(void *data, struct zwp_locked_pointer_v1 *l) {}
+static void lock_unlocked(void *data, struct zwp_locked_pointer_v1 *l) {
+	gp_display *d = data;
+	gp_window *w = d->lock_window;
+	unlock_pointer(d);
+	if (w) push(d, GP_EV_POINTER_UNLOCKED, w);
+}
+static const struct zwp_locked_pointer_v1_listener lock_listener = {.locked = lock_locked, .unlocked = lock_unlocked};
+static void relative_motion(void *data, struct zwp_relative_pointer_v1 *r, uint32_t hi, uint32_t lo, wl_fixed_t dx,
+                            wl_fixed_t dy, wl_fixed_t rx, wl_fixed_t ry) {
+	gp_display *d = data;
+	if (!d->lock_window) {
+		return;
+	}
+	gp_event *ev = push(d, GP_EV_POINTER_RELATIVE, d->lock_window);
+	ev->d0 = wl_fixed_to_double(dx), ev->d1 = wl_fixed_to_double(dy);
+	ev->d2 = wl_fixed_to_double(rx), ev->d3 = wl_fixed_to_double(ry);
+}
+static const struct zwp_relative_pointer_v1_listener relative_listener = {.relative_motion = relative_motion};
+
+int gp_window_lock_pointer(gp_window *w, int on) {
+	gp_display *d = w->d;
+	if (!on) {
+		if (d->lock_window == w) unlock_pointer(d);
+		return 1;
+	}
+	if (!d->constraints || !d->relative_manager || !d->pointer) {
+		return 0;
+	}
+	if (d->lock_window == w) {
+		return 1;
+	}
+	unlock_pointer(d);
+	d->locked = zwp_pointer_constraints_v1_lock_pointer(d->constraints, w->surface, d->pointer, NULL,
+	                                                    ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_ONESHOT);
+	zwp_locked_pointer_v1_add_listener(d->locked, &lock_listener, d);
+	d->relative = zwp_relative_pointer_manager_v1_get_relative_pointer(d->relative_manager, d->pointer);
+	zwp_relative_pointer_v1_add_listener(d->relative, &relative_listener, d);
+	d->lock_window = w;
+	apply_cursor(d);
+	return 1;
+}
+
+int gp_window_inhibit_idle(gp_window *w, int on) {
+	if (!w->d->inhibit_manager) {
+		return 0;
+	}
+	if (on && !w->inhibitor) {
+		w->inhibitor = zwp_idle_inhibit_manager_v1_create_inhibitor(w->d->inhibit_manager, w->surface);
+	} else if (!on && w->inhibitor) {
+		zwp_idle_inhibitor_v1_destroy(w->inhibitor);
+		w->inhibitor = NULL;
+	}
+	return 1;
 }
 
 static void pointer_enter(void *data, struct wl_pointer *p, uint32_t serial, struct wl_surface *s, wl_fixed_t x,
@@ -545,6 +626,10 @@ static void seat_capabilities(void *data, struct wl_seat *seat, uint32_t caps) {
 			wp_cursor_shape_device_v1_destroy(d->cursor_device);
 			d->cursor_device = NULL;
 		}
+		gp_window *locked = d->lock_window;
+		d->pointer_focus = NULL;
+		unlock_pointer(d);
+		if (locked) push(d, GP_EV_POINTER_UNLOCKED, locked);
 		wl_pointer_release(d->pointer);
 		d->pointer = NULL;
 		d->pointer_focus = NULL;
@@ -1264,6 +1349,12 @@ static void registry_global(void *data, struct wl_registry *r, uint32_t name, co
 	} else if (strcmp(iface, ext_idle_notifier_v1_interface.name) == 0) {
 		d->idle_version = MIN(version, 2);
 		d->idle_notifier = wl_registry_bind(r, name, &ext_idle_notifier_v1_interface, d->idle_version);
+	} else if (strcmp(iface, zwp_pointer_constraints_v1_interface.name) == 0) {
+		d->constraints = wl_registry_bind(r, name, &zwp_pointer_constraints_v1_interface, 1);
+	} else if (strcmp(iface, zwp_relative_pointer_manager_v1_interface.name) == 0) {
+		d->relative_manager = wl_registry_bind(r, name, &zwp_relative_pointer_manager_v1_interface, 1);
+	} else if (strcmp(iface, zwp_idle_inhibit_manager_v1_interface.name) == 0) {
+		d->inhibit_manager = wl_registry_bind(r, name, &zwp_idle_inhibit_manager_v1_interface, 1);
 	} else if (strcmp(iface, org_kde_kwin_appmenu_manager_interface.name) == 0) {
 		d->appmenu_manager = wl_registry_bind(r, name, &org_kde_kwin_appmenu_manager_interface, 1);
 	}
@@ -1378,6 +1469,10 @@ void gp_close(gp_display *d) {
 	if (d->data_manager) wl_data_device_manager_destroy(d->data_manager);
 	if (d->cursor_device) wp_cursor_shape_device_v1_destroy(d->cursor_device);
 	if (d->cursor_manager) wp_cursor_shape_manager_v1_destroy(d->cursor_manager);
+	unlock_pointer(d);
+	if (d->constraints) zwp_pointer_constraints_v1_destroy(d->constraints);
+	if (d->relative_manager) zwp_relative_pointer_manager_v1_destroy(d->relative_manager);
+	if (d->inhibit_manager) zwp_idle_inhibit_manager_v1_destroy(d->inhibit_manager);
 	if (d->activation) xdg_activation_v1_destroy(d->activation);
 	if (d->appmenu_manager) org_kde_kwin_appmenu_manager_destroy(d->appmenu_manager);
 	if (d->bg_manager) ext_background_effect_manager_v1_destroy(d->bg_manager);
@@ -1500,6 +1595,8 @@ void gp_window_destroy(gp_window *w) {
 		}
 	}
 	if (d->pointer_focus == w) d->pointer_focus = NULL;
+	if (d->lock_window == w) unlock_pointer(d);
+	gp_window_inhibit_idle(w, 0);
 	if (d->keyboard_focus == w) d->keyboard_focus = NULL;
 	if (d->dnd_window == w) d->dnd_window = NULL;
 	if (d->drag_window == w) d->drag_window = NULL;

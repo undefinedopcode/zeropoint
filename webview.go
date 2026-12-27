@@ -140,6 +140,9 @@ type WebState struct {
 	// control with its ID to be put there (a script's setSelectionRange);
 	// the toolkit empties it.
 	SelectControl *SelectionChanged
+	// KeepAwake: the page wants the screen kept on while it's shown (a
+	// video playing, navigator.wakeLock).
+	KeepAwake bool
 }
 
 // WebPointerAction is what a WebPointer is.
@@ -165,6 +168,10 @@ type WebPointer struct {
 	// is on, or was pressed on: the toolkit works the control, and the
 	// page hears what the pointer does. "": it's on the page itself.
 	Control string
+	// Relative is a move of the pointer while it's locked
+	// (WebPointerLock), by DX and DY logical pixels; it stays at X, Y.
+	Relative bool
+	DX, DY   float32
 }
 
 // WebKey is a key while a WebView has the focus.
@@ -683,10 +690,15 @@ func (n *node) paintWeb(l *render.List, c *frameCtx, content, padBox render.Rect
 			if cp, ok := e.(WebCopied); ok && c.win.app != nil {
 				c.win.app.SetClipboard(cp.Text)
 			}
+			if pl, ok := e.(WebPointerLock); ok {
+				c.win.webLock(n, pl)
+				continue
+			}
 			if n.el.id != "" {
 				c.win.emit(e.withWebID(n.el.id))
 			}
 		}
+		c.win.wantAwake = c.win.wantAwake || ws.state.KeepAwake
 		if !ws.state.Wake.IsZero() {
 			c.win.wakeBy(ws.state.Wake)
 		}

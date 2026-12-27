@@ -85,6 +85,10 @@ func (z *Zero) doWheel(dx, dy float32, mods zp.Mods) bool {
 // doScroll takes a turn; it reports whether the page used it (if not,
 // what's round it may).
 func (z *Zero) doScroll(s zp.WebScroll) bool {
+	locked := z.lockedHere()
+	if locked != nil && locked != z {
+		return locked.doScroll(s) // (the frame's whose element has the pointer)
+	}
 	z.mu.Lock()
 	k := z.zoomed()
 	z.mu.Unlock()
@@ -104,15 +108,21 @@ func (z *Zero) doScroll(s zp.WebScroll) bool {
 		}
 		return g.has
 	}
-	if g == nil || now.Sub(g.last) >= gestureRest || z.strayed(g, z.px, z.py) || g.target != nil && !g.target.Connected() ||
+	if g == nil || locked != nil && g.target != z.fsTop().lock.el || now.Sub(g.last) >= gestureRest || z.strayed(g, z.px, z.py) || g.target != nil && !g.target.Connected() ||
 		g.frame != nil && !z.holdsFrame(g.frame) {
 		if g != nil {
 			z.endGesture()
 		}
 		g = &gesture{x: z.px, y: z.py, frame: z.frameAt(z.px, z.py)}
+		if locked != nil {
+			g.frame = nil
+		}
 		if g.frame == nil {
 			n, _ := z.hitAt(z.px, z.py)
 			g.target = element(n)
+			if locked != nil {
+				g.target = z.fsTop().lock.el
+			}
 			g.may = z.keepsWheel(g.target)
 		}
 		z.gesture = g
@@ -182,7 +192,11 @@ func (z *Zero) scrollsFor(g *gesture, dx, dy float32) bool {
 	if z.page == nil {
 		return false
 	}
-	if _, b := z.hitAt(z.px, z.py); b != nil {
+	_, b := z.hitAt(z.px, z.py)
+	if z.lockedHere() == z {
+		b = z.page.BoxOf(g.target)
+	}
+	if b != nil {
 		if n := z.page.ScrollFor(b, dx, dy); n != nil {
 			g.n, g.has = n, true
 			return true

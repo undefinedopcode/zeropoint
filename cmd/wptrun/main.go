@@ -577,6 +577,13 @@ func (t *testInput) act(z *web.Zero, what, v string, x, y float32) {
 		z.Pointer(zp.WebPointer{Action: zp.WebMove, X: x, Y: y, Mods: t.mods, Held: t.held, Button: t.btn})
 		return
 	}
+	if what == "scroll" { // (v: how far, "dx,dy")
+		var dx, dy float32
+		fmt.Sscanf(v, "%g,%g", &dx, &dy)
+		z.Pointer(zp.WebPointer{Action: zp.WebMove, X: x, Y: y, Mods: t.mods, Held: t.held, Button: t.btn})
+		z.Scroll(zp.WebScroll{DX: dx, DY: dy, Mods: t.mods})
+		return
+	}
 	t.btn, t.held = zp.ButtonLeft, what == "pointerDown"
 	switch v {
 	case "1":
@@ -740,8 +747,9 @@ window.test_driver_internal.action_sequence = async function (actions, context) 
       var a = src.actions[i];
       if (!a || a.type === "pause") continue;
       if (src.type === "key") { await act("do=" + a.type + "&v=" + encodeURIComponent(a.value)); continue; }
-      if (src.type !== "pointer") throw new Error("unimplemented");
-      if (a.type === "pointerMove") {
+      var wheel = src.type === "wheel" && a.type === "scroll";
+      if (src.type !== "pointer" && !wheel) throw new Error("unimplemented");
+      if (a.type === "pointerMove" || wheel) {
         var x = a.x, y = a.y;
         if (a.origin === "pointer") { x += at.x; y += at.y; }
         else if (a.origin && typeof a.origin === "object") {
@@ -754,6 +762,7 @@ window.test_driver_internal.action_sequence = async function (actions, context) 
             w = w.parent;
           }
         }
+        if (wheel) { await act("do=scroll&v=" + a.deltaX + "," + a.deltaY + "&x=" + x + "&y=" + y); continue; }
         at = {x: x, y: y};
       } else if (a.type !== "pointerDown" && a.type !== "pointerUp") throw new Error("unimplemented");
       await act("do=" + a.type + "&v=" + (a.button || 0) + "&x=" + at.x + "&y=" + at.y);
@@ -798,7 +807,7 @@ type testPerms struct {
 }
 
 func (p *testPerms) set(name, state string) bool {
-	if name != "camera" && name != "microphone" && name != "notifications" || state != "granted" && state != "denied" && state != "prompt" {
+	if name != "camera" && name != "microphone" && name != "notifications" && name != "screen-wake-lock" || state != "granted" && state != "denied" && state != "prompt" {
 		return false
 	}
 	p.mu.Lock()
@@ -898,6 +907,14 @@ func runOne(ts *text.System, fetch web.Fetcher, u string, isLong bool) Result {
 	for time.Now().Before(deadline) {
 		t0 := time.Now()
 		input.run(z)
+		var st zp.WebState
+		z.Update(&st)
+		for _, ef := range st.Effects {
+			// (the window's part of a pointer lock: there's none here)
+			if l, ok := ef.(zp.WebPointerLock); ok && l.On {
+				z.PointerLock(zp.WebLocked)
+			}
+		}
 		z.Settle(ts, 800, 600, 50*time.Millisecond)
 		if v, err := z.EvalScript("window.__wptResult || ''"); err == nil && v != "" {
 			if json.Unmarshal([]byte(v), &r) == nil {

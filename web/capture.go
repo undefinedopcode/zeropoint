@@ -868,7 +868,10 @@ func (z *Zero) setFeaturePolicy(values []string) {
 
 // policyAllows says whether a page's own Permissions-Policy lets it use
 // feature (with none said, it may: the default's its own origin).
-func (z *Zero) policyAllows(feature string) bool {
+func (z *Zero) policyAllows(feature string) bool { return z.policyAllowsAt(feature, z.pageURL()) }
+
+// policyAllowsAt is policyAllows for a document at at (a frame of z's).
+func (z *Zero) policyAllowsAt(feature string, at *url.URL) bool {
 	p := z.featPolicy.Load()
 	if p == nil {
 		return true
@@ -877,13 +880,68 @@ func (z *Zero) policyAllows(feature string) bool {
 	if !ok {
 		return true
 	}
-	u := z.pageURL()
 	for _, m := range list {
-		if m == "*" || m == "self" || u != nil && strings.TrimSuffix(m, "/") == u.Scheme+"://"+u.Host {
+		if m == "*" || m == "self" && sameSiteURL(at, z.pageURL()) || policyMatch(m, at) {
 			return true
 		}
 	}
 	return false
+}
+
+// sameSiteURL says whether documents at a and b are of one origin (one
+// at no host, about:blank say, is of the one that made it's).
+func sameSiteURL(a, b *url.URL) bool {
+	if a == nil || a.Host == "" {
+		return true
+	}
+	return b != nil && a.Scheme == b.Scheme && a.Host == b.Host
+}
+
+// policyMatch says whether m, an origin in a permissions policy (its host
+// may start "*."), is u's.
+func policyMatch(m string, u *url.URL) bool {
+	if u == nil {
+		return false
+	}
+	scheme, host, ok := strings.Cut(strings.TrimSuffix(m, "/"), "://")
+	if !ok || scheme != u.Scheme {
+		return false
+	}
+	if tail, ok := strings.CutPrefix(host, "*"); ok {
+		return strings.HasPrefix(tail, ".") && strings.HasSuffix(u.Host, tail)
+	}
+	return host == u.Host
+}
+
+// frameAllow is what iframe f's allow attribute (allow) says of feature
+// for the document f shows: said, whether it names it; ok, whether it
+// may.
+func (f *Zero) frameAllow(allow, feature string) (ok, said bool) {
+	mine, parent := f.pageURL(), f.host.parent
+	for _, d := range strings.Split(allow, ";") {
+		w := strings.Fields(d)
+		if len(w) == 0 || w[0] != feature {
+			continue
+		}
+		if len(w) == 1 {
+			w = append(w, "'src'")
+		}
+		for _, m := range w[1:] {
+			switch m {
+			case "*":
+				ok = true
+			case "'self'", "self":
+				ok = ok || sameSiteURL(mine, parent.pageURL())
+			case "'src'", "src":
+				src, err := url.Parse(parent.resolve(f.host.el.Attr("src")))
+				ok = ok || err != nil || src.Host == "" || f.host.el.HasAttr("srcdoc") || sameSiteURL(mine, src)
+			default:
+				ok = ok || policyMatch(m, mine)
+			}
+		}
+		return ok, true
+	}
+	return false, false
 }
 
 // captureAllowed says whether the page may use a feature ("camera",
@@ -899,12 +957,12 @@ func (z *Zero) featureAllowed(feature string, all bool) bool {
 		return false
 	}
 	for f := z; f.host != nil; f = f.host.parent {
-		if !f.host.parent.policyAllows(feature) {
+		if !f.host.parent.policyAllows(feature) || !f.host.parent.policyAllowsAt(feature, f.pageURL()) {
 			return false
 		}
 		mine, theirs := f.pageURL(), f.host.parent.pageURL()
 		same := mine != nil && theirs != nil && mine.Scheme == theirs.Scheme && mine.Host == theirs.Host
-		allow, said := allowAttr(f.host.el.Attr("allow"), feature)
+		allow, said := f.frameAllow(f.host.el.Attr("allow"), feature)
 		if said && !allow || !said && !same && !all {
 			return false
 		}

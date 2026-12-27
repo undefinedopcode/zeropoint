@@ -647,8 +647,20 @@ func (z *Zero) coalesced(init map[string]any, x, y float32) []map[string]any {
 	for f, v := range init {
 		last[f] = v
 	}
+	if len(z.lockMoves) > 1 { // (locked: the place doesn't change)
+		out := make([]map[string]any, len(z.lockMoves))
+		for i, d := range z.lockMoves {
+			in := map[string]any{}
+			for f, v := range last {
+				in[f] = v
+			}
+			in["movementX"], in["movementY"] = d[0], d[1]
+			out[i] = in
+		}
+		return out
+	}
 	ms := z.merged
-	if len(ms) < 2 {
+	if len(ms) < 2 || len(z.lockMoves) > 0 {
 		return []map[string]any{last}
 	}
 	end := ms[len(ms)-1]

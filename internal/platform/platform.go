@@ -73,6 +73,8 @@ const (
 	PointerPress
 	PointerRelease
 	PointerScroll
+	PointerRelative // it moved while locked (PointerLocker): DX, DY
+	PointerUnlocked // the system ended the lock
 )
 
 // Buttons, as Linux input codes.
@@ -94,6 +96,9 @@ type PointerEvent struct {
 	Source     ScrollSource
 	ScrollStop bool
 	Time       uint32
+	// DX and DY are how far a locked pointer moved, in logical pixels;
+	// RawDX and RawDY that before the system's acceleration.
+	DX, DY, RawDX, RawDY float32
 }
 
 // ScrollSource is what produced a scroll.
@@ -274,6 +279,20 @@ type ScreenWindow interface {
 // Fullscreener is a Window that can fill the screen.
 type Fullscreener interface {
 	SetFullscreen(on bool)
+}
+
+// PointerLocker is a Window that can lock the pointer: hidden, and kept
+// where it is, its moves coming as PointerRelative, till it's let go (on
+// false), or the system lets it go (PointerUnlocked: the window lost the
+// focus, say). ok: it can; raw: it tells moves without acceleration.
+type PointerLocker interface {
+	LockPointer(on bool) (ok, raw bool)
+}
+
+// KeepAwaker is a Window that can keep the screen from dimming, sleeping
+// or locking while it's shown: KeepAwake reports whether it can.
+type KeepAwaker interface {
+	KeepAwake(on bool) bool
 }
 
 // Window is a native toplevel window with a GL context.
