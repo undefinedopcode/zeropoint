@@ -845,11 +845,8 @@ func saidShorthand(p string, get func(string) string) (string, bool) {
 // Gap decorations' rules between rows (row-rule): kept as said.
 func init() {
 	saidProp("row-rule-width", "medium", false, func(c *computer, v []css.Token) (string, bool) {
-		switch k := kw(v); k {
-		case "thin", "medium", "thick":
-			return k, true
-		}
-		return c.saidLength(v, 0)
+		w, ok := c.lineWidth(v)
+		return px(w), ok
 	})
 	saidProp("row-rule-style", "none", false, oneOf("none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset"))
 	saidProp("row-rule-color", "currentcolor", false, func(c *computer, v []css.Token) (string, bool) {

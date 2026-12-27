@@ -77,8 +77,23 @@ func promiseOf(v value.Value) *promise {
 	return nil
 }
 
-// enqueue adds a job to the queue.
-func (rt *Runtime) enqueue(job func()) { rt.jobs = append(rt.jobs, job) }
+// enqueue adds a job to the queue, to run in the realm that's current.
+func (rt *Runtime) enqueue(job func()) {
+	if id := rt.realmID; id != 0 { // (jobs start in the first)
+		st, run := rt.cur, job
+		job = func() {
+			// (its realm's window may have gone, and its number be another's)
+			if rt.realmAt(id) != st {
+				run()
+				return
+			}
+			prev := rt.switchRealm(id)
+			run()
+			rt.switchRealm(prev)
+		}
+	}
+	rt.jobs = append(rt.jobs, job)
+}
 
 // RunJobs runs queued jobs (promise reactions) till there are none.
 func (rt *Runtime) RunJobs() error {

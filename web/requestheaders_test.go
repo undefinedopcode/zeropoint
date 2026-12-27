@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -93,13 +94,13 @@ func TestGreaseBrand(t *testing.T) {
 	if g := greaseBrand(153); g.Brand != "Not_A Brand" || g.Version != "8" {
 		t.Errorf("153 (Ladybird's): %+v", g)
 	}
-	if got := secCHUA(); got != `"zeropoint";v="0", "Not/A)Brand";v="8", "Chromium";v="159"` {
+	if got := secCHUA(); got != `"zeropoint";v="`+strconv.Itoa(majorVersion())+`", "Not/A)Brand";v="8", "Chromium";v="159"` {
 		t.Errorf("Sec-CH-UA: %s", got)
 	}
-	if got := formatBrands(uaBrands(true)); got != `"zeropoint";v="0.1.0", "Not/A)Brand";v="8.0.0.0", "Chromium";v="159.0.0.0"` {
+	if got := formatBrands(uaBrands(true)); got != `"zeropoint";v="`+Version+`", "Not/A)Brand";v="8.0.0.0", "Chromium";v="159.0.0.0"` {
 		t.Errorf("full version list: %s", got)
 	}
-	if !strings.HasSuffix(DefaultUserAgent, " zeropoint/0.1.0") {
+	if !strings.HasSuffix(DefaultUserAgent, " zeropoint/"+Version) {
 		t.Errorf("UA: %s", DefaultUserAgent)
 	}
 }
@@ -201,7 +202,7 @@ func TestClientHints(t *testing.T) {
 	do(&Request{URL: mustURL(a + "/page"), Dest: "document", ColorScheme: "dark"})
 	h := seen("a.test/page")
 	if h.Get("Sec-CH-UA-Arch") == "" || h.Get("Sec-CH-Prefers-Color-Scheme") != "dark" ||
-		!strings.Contains(h.Get("Sec-CH-UA-Full-Version-List"), `"zeropoint";v="0.1.0"`) {
+		!strings.Contains(h.Get("Sec-CH-UA-Full-Version-List"), `"zeropoint";v="`+Version+`"`) {
 		t.Errorf("after Accept-CH: %v", h)
 	}
 	page := mustURL(a + "/page")
@@ -285,7 +286,7 @@ func TestUserAgentPlatform(t *testing.T) {
 	if !strings.HasPrefix(DefaultUserAgent, "Mozilla/5.0 "+want+" AppleWebKit/537.36 (KHTML, like Gecko) Chrome/") {
 		t.Errorf("UA: %s", DefaultUserAgent)
 	}
-	if PlainUserAgent != "Mozilla/5.0 "+want+" zeropoint/0.1.0" {
+	if PlainUserAgent != "Mozilla/5.0 "+want+" zeropoint/"+Version {
 		t.Errorf("plain UA: %s", PlainUserAgent)
 	}
 }

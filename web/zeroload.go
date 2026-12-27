@@ -917,7 +917,7 @@ func (z *Zero) scheduleRefresh(d *zeroDoc) {
 	z.refreshTo, z.refreshAt = to.String(), time.Now().Add(time.Duration(secs*float64(time.Second)))
 	z.refreshQuick = secs <= 1
 	gen := z.gen
-	time.AfterFunc(time.Until(z.refreshAt), func() {
+	z.waits.after(time.Until(z.refreshAt), func() {
 		z.mu.Lock()
 		if z.gen == gen {
 			z.notify() // the UI thread goes there

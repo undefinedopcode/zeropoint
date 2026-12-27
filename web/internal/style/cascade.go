@@ -275,6 +275,9 @@ func initialStyle() *Style {
 			continue
 		}
 		p.apply(c, p.initial)
+		if b, ok := currentColorBit[p.name]; ok && p.inherited && kw(p.initial) == "currentcolor" {
+			s.currentColors |= 1 << b // (what the root inherits)
+		}
 	}
 	s.SVG, s.SVGOwn, s.SVGSized = nil, nil, 0 // (what's set: nothing is)
 	return s

@@ -152,7 +152,7 @@ func (z *Zero) wakeForImages(wait time.Duration) {
 	if z.imagesTimer.Swap(true) {
 		return
 	}
-	time.AfterFunc(wait, func() {
+	z.waits.after(wait, func() {
 		z.imagesTimer.Store(false)
 		z.restyled()
 	})

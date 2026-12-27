@@ -289,7 +289,7 @@ func (z *Zero) pointerTaken() {
 	z.sel.dragging = false
 	z.restyled()
 	e := z.scriptsOn()
-	n := z.hoverEl
+	n := z.pointerOn()
 	if e == nil || n == nil || !n.Connected() {
 		return
 	}
@@ -300,12 +300,9 @@ func (z *Zero) pointerTaken() {
 		m["pointerId"], m["pointerType"], m["isPrimary"], m["width"], m["height"] = 1, "mouse", true, 1, 1
 		return m
 	}
-	to := n
-	if c := e.capture; c != nil && c.Connected() {
-		to = c
-	}
-	e.uiEvent(to, "PointerEvent", "pointercancel", true, false, init())
+	e.uiEvent(n, "PointerEvent", "pointercancel", true, false, init())
 	e.capture = nil
+	z.takeCapture()
 	e.uiEvent(n, "PointerEvent", "pointerout", true, true, init())
 	if e.wants("pointerleave") {
 		for p := n; p != nil; p = dom.FlatParentElement(p) {

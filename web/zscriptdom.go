@@ -1334,20 +1334,39 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 	vm := e.vm
 	e.childMethods(el)
 	// Pointer capture: the pointer's moves and release go to n.
-	e.method(el, "setPointerCapture", func(n *dom.Node, _ js.Call) any {
-		if !n.Connected() {
-			panic(e.domErr("InvalidStateError", "the element is not in the document"))
+	// (the next pointer event takes it: Zero.takeCapture). The mouse is
+	// the one pointer there is.
+	pointer := func(c js.Call, what string) {
+		if c.Len() == 0 {
+			panic(e.vm.TypeError("Failed to execute '" + what + "' on 'Element': 1 argument required, but only 0 present."))
 		}
-		e.capture = n
+		if e.vm.ToInteger(c.Arg(0)) != 1 {
+			panic(e.domErr("NotFoundError", "Failed to execute '"+what+"' on 'Element': No active pointer with the given id is found."))
+		}
+	}
+	e.method(el, "setPointerCapture", func(n *dom.Node, c js.Call) any {
+		pointer(c, "setPointerCapture")
+		if !n.Connected() {
+			panic(e.domErr("InvalidStateError", "Failed to execute 'setPointerCapture' on 'Element': InvalidStateError"))
+		}
+		if e.z.held != 0 {
+			e.capture = n
+		}
 		return js.Undefined
 	})
-	e.method(el, "releasePointerCapture", func(n *dom.Node, _ js.Call) any {
+	e.method(el, "releasePointerCapture", func(n *dom.Node, c js.Call) any {
+		pointer(c, "releasePointerCapture")
 		if e.capture == n {
 			e.capture = nil
 		}
 		return js.Undefined
 	})
-	e.method(el, "hasPointerCapture", func(n *dom.Node, _ js.Call) any { return e.capture == n })
+	e.method(el, "hasPointerCapture", func(n *dom.Node, c js.Call) any {
+		if c.Len() == 0 {
+			pointer(c, "hasPointerCapture")
+		}
+		return e.capture == n && e.vm.ToInteger(c.Arg(0)) == 1
+	})
 	e.method(el, "remove", func(n *dom.Node, _ js.Call) any {
 		if n.Parent != nil {
 			n.Parent.RemoveChild(n)

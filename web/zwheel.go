@@ -306,7 +306,7 @@ func (z *Zero) zoomTurn(dy float32) {
 func (z *Zero) restGesture() {
 	z.gestureGen++
 	gen := z.gestureGen
-	time.AfterFunc(gestureRest, func() {
+	z.waits.after(gestureRest, func() {
 		z.gestureDue.Store(int64(gen))
 		z.redrawWork()
 	})

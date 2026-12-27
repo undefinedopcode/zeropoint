@@ -727,6 +727,9 @@ func (rt *Runtime) enter(fn *Function, this value.Value, args []value.Value, bas
 			flags |= frDerived
 		}
 	}
+	if len(f.ICs) < f.NICs {
+		f.ICs = make([]object.IC, f.NICs)
+	}
 	need := base + f.NRegs
 	var nargs int32
 	if f.UsesArgs {

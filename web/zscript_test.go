@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -947,7 +948,7 @@ var log = [];
 	z.Pointer(zp.WebPointer{Action: zp.WebMove, Held: true, Button: zp.ButtonRight, X: 20, Y: 10})
 	z.Pointer(zp.WebPointer{Action: zp.WebRelease, Button: zp.ButtonRight, X: 20, Y: 10})
 	z.Pointer(zp.WebPointer{Action: zp.WebMove, X: 30, Y: 10})
-	want := "mousedown:2/2,pointermove:0/2,mousemove:0/2,mouseup:2/0,pointermove:0/0,mousemove:0/0"
+	want := "mousedown:2/2,pointermove:-1/2,mousemove:0/2,mouseup:2/0,pointermove:-1/0,mousemove:0/0"
 	if got := eval(t, z, `log.join()`); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
@@ -1197,7 +1198,7 @@ func TestScriptNavigatorHonest(t *testing.T) {
   navigator.doNotTrack, navigator.hardwareConcurrency > 0, JSON.stringify(d).indexOf("zeropoint") > 0];
 d.getHighEntropyValues(["bitness", "nonsense"]).then(v => out.push(v.bitness, "nonsense" in v));
 out.join()`)
-	if got != "zeropoint/0 Not/A)Brand/8 Chromium/159,false,string,,true,true" {
+	if got != "zeropoint/"+strconv.Itoa(majorVersion())+" Not/A)Brand/8 Chromium/159,false,string,,true,true" {
 		t.Errorf("got %s", got)
 	}
 	z.Settle(testText, 800, 600, time.Second)
@@ -1345,11 +1346,11 @@ func TestScriptPlatformGaps(t *testing.T) {
 		`[Response, URL, Headers, FormData, XMLHttpRequest].every(function (C) { return C.prototype.constructor === C; })`:                                                                              "true",
 		`[CSS.supports("display", "grid"), CSS.supports("display", "nope"), CSS.supports("(display: flex) and (not (color: zzz))"), CSS.supports("gap: 1px"), CSS.supports("selector(:is(a))")].join()`: "true,false,true,true,true",
 		`try { null.x } catch (e) { e.message }`: "Cannot read properties of null (reading 'x')",
-		`[HTMLElement.name, String(Node), MouseEvent.name, Object.keys(window).filter(function (k) { return /^[A-Z]/.test(k); }).length, Object.getPrototypeOf(DOMException) === Function.prototype, Object.keys(new DOMParser()).length, typeof new DOMParser().parseFromString("<p>", "text/html")].join()`:                                                                "HTMLElement,function Node() { [native code] },MouseEvent,0,true,0,object",
-		`var r = document.createRange(); r.selectNodeContents(document.body); ["startContainer" in AbstractRange.prototype, Object.getOwnPropertyNames(Range.prototype).includes("endOffset"), r.endContainer === document.body, r.collapsed, new StaticRange({startContainer: document.body, startOffset: 0, endContainer: document.body, endOffset: 0}).collapsed].join()`: "false,false,true,false,true",
-		`[URL.parse("nope"), URL.parse("https://a.b/x").pathname, new Request("/").isReloadNavigation, new File([], "f", {lastModified: 5}).lastModified, typeof new Blob([]).bytes].join()`:                                                                                                                                                                                 ",/x,false,5,function",
-		`[performance.now() * 10 % 1, performance.getEntriesByType("navigation")[0] instanceof PerformanceNavigationTiming, performance.getEntriesByType("navigation")[0].type, performance.getEntriesByType("navigation")[0].domInteractive > 0, performance.timing.navigationStart === Math.round(performance.timeOrigin), performance.navigation.type].join()`:            "0,true,navigate,true,true,0",
-		`var q = new Request("/a", {method: "POST", body: "hi"}); [q.method, q.url, q.headers.get("content-type"), q.bodyUsed, q.signal instanceof AbortSignal, typeof q.text, q.body].join()`:                                                                                                                                                                               "POST,https://e.com/a,text/plain;charset=UTF-8,false,true,function,[object ReadableStream]",
+		`[HTMLElement.name, String(Node), MouseEvent.name, Object.keys(window).filter(function (k) { return /^[A-Z]/.test(k); }).length, Object.getPrototypeOf(DOMException) === Function.prototype, Object.keys(new DOMParser()).length, typeof new DOMParser().parseFromString("<p>", "text/html")].join()`:                                                                                            "HTMLElement,function Node() { [native code] },MouseEvent,0,true,0,object",
+		`var r = document.createRange(); r.selectNodeContents(document.body); ["startContainer" in AbstractRange.prototype, Object.getOwnPropertyNames(Range.prototype).includes("endOffset"), r.endContainer === document.body, r.collapsed, new StaticRange({startContainer: document.body, startOffset: 0, endContainer: document.body, endOffset: 0}).collapsed].join()`:                             "false,false,true,false,true",
+		`[URL.parse("nope"), URL.parse("https://a.b/x").pathname, new Request("/").isReloadNavigation, new File([], "f", {lastModified: 5}).lastModified, typeof new Blob([]).bytes].join()`:                                                                                                                                                                                                             ",/x,false,5,function",
+		`[(n => Math.abs(n - Math.round(n)) < 1e-5)(performance.now() * 10), performance.getEntriesByType("navigation")[0] instanceof PerformanceNavigationTiming, performance.getEntriesByType("navigation")[0].type, performance.getEntriesByType("navigation")[0].domInteractive > 0, performance.timing.navigationStart === Math.round(performance.timeOrigin), performance.navigation.type].join()`: "true,true,navigate,true,true,0",
+		`var q = new Request("/a", {method: "POST", body: "hi"}); [q.method, q.url, q.headers.get("content-type"), q.bodyUsed, q.signal instanceof AbortSignal, typeof q.text, q.body].join()`:                                                                                                                                                                                                           "POST,https://e.com/a,text/plain;charset=UTF-8,false,true,function,[object ReadableStream]",
 		`try { new Request("/a", {body: "x"}) } catch (e) { e.name }`:                                         "TypeError",
 		`var b = new Blob(["héllo"], {type: "t/x"}); [b.size, b.type, new File(["ab"], "n.txt").name].join()`: "6,t/x,n.txt",
 		`var i = document.createElement("input"); i.value = "hello"; [i.selectionStart, (i.setSelectionRange(1, 3), i.selectionStart + "-" + i.selectionEnd), (i.setRangeText("XY"), i.value + ":" + i.selectionStart + "-" + i.selectionEnd), (i.select(), i.selectionEnd), (i.value = "z", i.selectionStart)].join()`: "5,1-3,hXYlo:1-1,5,1",

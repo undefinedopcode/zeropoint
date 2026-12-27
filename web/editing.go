@@ -455,7 +455,7 @@ func (z *Zero) caretShows(e *scriptEnv, now time.Time) bool {
 	phase := d / blinkHalf
 	if next := e.ed.since.Add((phase + 1) * blinkHalf); !e.ed.blinkDue.Equal(next) {
 		e.ed.blinkDue = next
-		time.AfterFunc(next.Sub(now), z.restyled)
+		z.waits.after(next.Sub(now), z.restyled)
 	}
 	return phase%2 == 0
 }

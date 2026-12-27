@@ -115,7 +115,9 @@ func (z *Zero) hoverAt(x, y float32, leave bool) {
 		z.hoverEl = n
 		// (restyled where a :hover rule reaches, which says so)
 		z.wakeForWork()
-		z.hovered(old, n)
+		if e := z.scriptsOn(); e == nil || e.captured == nil || !e.captured.Connected() {
+			z.hovered(old, n) // (else it's in what has it)
+		}
 		z.pointerOut = false
 	}
 	c := zp.CursorDefault

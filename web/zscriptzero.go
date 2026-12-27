@@ -411,7 +411,7 @@ func (e *scriptEnv) lookDue(frame bool) bool {
 		return true
 	}
 	if !e.lookWaits.Swap(true) {
-		time.AfterFunc(wait, func() {
+		e.waits.after(wait, func() {
 			e.lookWaits.Store(false)
 			z.wakeForWork()
 		})
@@ -726,9 +726,8 @@ func (z *Zero) mouse(n *dom.Node, typ string, x, y float32, button zp.MouseButto
 		// The pointer event first; a cancelled pointerdown keeps the
 		// mouse events that follow from the page, up to the pointerup
 		// (not click).
-		pn := n
-		if c := e.capture; c != nil && (ptyp == "pointermove" || ptyp == "pointerup") && c.Connected() {
-			pn = c
+		if bit := buttonBit(button); typ == "mousedown" && z.held&^bit != 0 || typ == "mouseup" && z.held != 0 {
+			ptyp = "pointermove" // (one more button, or one fewer)
 		}
 		pinit := map[string]any{"pointerId": 1, "pointerType": "mouse", "isPrimary": true, "width": 1, "height": 1,
 			"pressure": 0.0, "tangentialPressure": 0, "tiltX": 0, "tiltY": 0, "twist": 0}
@@ -736,19 +735,26 @@ func (z *Zero) mouse(n *dom.Node, typ string, x, y float32, button zp.MouseButto
 			pinit[k] = v
 		}
 		pinit["detail"] = 0
-		if typ == "mousedown" {
+		if z.held != 0 {
 			pinit["pressure"] = 0.5
+		}
+		if typ != "mousedown" && typ != "mouseup" {
+			pinit["button"], pinit["which"] = -1, 0
 		}
 		if ptyp == "pointermove" && z.tellsMove {
 			pinit[coalescedKey] = z.coalesced(pinit, x, y)
 		}
 		cancelable := ptyp != "pointerenter" && ptyp != "pointerleave"
-		ok := e.uiEvent(pn, "PointerEvent", ptyp, bubbles, cancelable, pinit)
+		ok := e.uiEvent(n, "PointerEvent", ptyp, bubbles, cancelable, pinit)
 		switch typ {
 		case "mousedown":
-			e.mouseHeld = !ok
+			if ptyp == "pointerdown" {
+				e.mouseHeld = !ok
+			}
 		case "mouseup":
-			e.capture = nil // released with the button
+			if ptyp == "pointerup" {
+				e.capture = nil // released with the button (loseCapture)
+			}
 		}
 		if e.mouseHeld && (typ == "mousedown" || typ == "mouseup" || typ == "mousemove") {
 			if typ == "mouseup" {
@@ -762,10 +768,64 @@ func (z *Zero) mouse(n *dom.Node, typ string, x, y float32, button zp.MouseButto
 	}
 	kind := "MouseEvent"
 	switch typ {
+	case "mousemove", "mouseover", "mouseout", "mouseenter", "mouseleave":
+		init["which"] = 0
+		for i, bit := range []int{1, 4, 2} {
+			if z.held&bit != 0 {
+				init["which"] = i + 1
+				break
+			}
+		}
 	case "click", "auxclick", "contextmenu":
 		kind, init["pointerId"], init["pointerType"] = "PointerEvent", 1, "mouse"
 	}
 	return e.uiEvent(n, kind, typ, bubbles, bubbles, init)
+}
+
+// pointerOn is the element the pointer's events go to: the one that
+// captured it, else the one it's over.
+func (z *Zero) pointerOn() *dom.Node {
+	if e := z.scriptsOn(); e != nil && e.captured != nil && e.captured.Connected() {
+		return e.captured
+	}
+	return z.hoverEl
+}
+
+// takeCapture gives the pointer to what's asked for it since the last
+// event, and has what had it lose it. For events the pointer's in what
+// has it, wherever it is: it leaves for what it's over after that (the
+// hoverAt that's to follow).
+func (z *Zero) takeCapture() {
+	e := z.scriptsOn()
+	if e == nil {
+		return
+	}
+	if e.capture != nil && !e.capture.Connected() {
+		e.capture = nil
+	}
+	old, n := e.captured, e.capture
+	if old == n {
+		return
+	}
+	z.keepHits(false) // (scripts may run)
+	e.captured = n
+	tell := func(n *dom.Node, typ string) {
+		init := z.mouseInit(z.px, z.py, 0, 0, 0)
+		init["pointerId"], init["pointerType"], init["isPrimary"], init["width"], init["height"] = 1, "mouse", true, 1, 1
+		if z.held != 0 {
+			init["button"], init["which"], init["pressure"] = -1, 0, 0.5
+		}
+		e.uiEvent(n, "PointerEvent", typ, true, false, init)
+	}
+	if old != nil && old.Connected() {
+		tell(old, "lostpointercapture")
+		z.setChain(z.hoverHit, old, dom.Hover)
+		z.hoverHit, z.hoverEl = old, old
+	}
+	if n != nil && n.Connected() {
+		tell(n, "gotpointercapture")
+		z.hovered(z.hoverEl, n)
+	}
 }
 
 // pointerTypes are the pointer events that go before mouse events.

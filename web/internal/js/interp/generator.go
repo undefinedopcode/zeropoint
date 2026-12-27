@@ -176,6 +176,9 @@ func (rt *Runtime) asyncInit(fr *frame, r int32) value.Value {
 // asyncStep resumes async function g with mode and v: till it awaits
 // (resumed by the awaited promise's settling) or settles its promise.
 func (rt *Runtime) asyncStep(g *generator, mode int32, v value.Value) {
+	if id := g.fn.code.Realm; id != rt.realmID {
+		defer rt.switchRealm(rt.switchRealm(id)) // (what it awaits is its realm's promise)
+	}
 	if len(rt.frames) == 0 {
 		old := rt.asyncBottom
 		rt.asyncBottom = g

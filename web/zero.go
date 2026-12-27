@@ -227,6 +227,7 @@ type Zero struct {
 	frames                           map[*dom.Node]*zframe
 	frameOver, frameHeld, frameFocus *zframe
 	host                             *frameHost
+	waits                            waits
 	seenDoc                          *zeroDoc // (the timeline's: the last document painted with something in it)
 	ownScriptsOff                    bool     // (a frame sandboxed without allow-scripts: its own scripts don't run, but its window's there for its parent's)
 	sessMu                           sync.Mutex
@@ -678,6 +679,7 @@ func (z *Zero) doClose() {
 		z.dropFonts(z.cur, z.viewed.ts)
 	}
 	z.closeScripts()
+	z.waits.stop()
 	z.closePDF(nil)
 	// (a document with no runtime is a service worker client still)
 	for _, c := range []*swClient{z.swNav.Swap(nil), z.swDoc.Swap(nil)} {
@@ -1285,6 +1287,9 @@ func (z *Zero) turnTo(d *zeroDoc, ts *text.System) {
 	z.reader = d.readerOf != nil
 	z.hoverEl, z.hoverHit, z.activeEl, z.activeHit, z.focusEl = nil, nil, nil, nil, nil
 	z.pick = pickState{}
+	if z.cur != d {
+		z.forget(d)
+	}
 	gen := uint64(0)
 	if z.form != nil {
 		gen = z.form.gen + 1 // the toolkit's controls go
@@ -1303,6 +1308,23 @@ func (z *Zero) turnTo(d *zeroDoc, ts *text.System) {
 		z.pending = d.url.Fragment
 		z.restoreY, z.restoreSet = d.restore, d.restoreSet
 	}
+}
+
+// forget drops what z remembers of pages other than d, which would keep
+// them (and all their scripts have) while d is shown.
+func (z *Zero) forget(d *zeroDoc) {
+	if z.frameScan.doc != d {
+		z.frameScan.doc, z.frameScan.els = nil, nil
+	}
+	if z.seenDoc != d {
+		z.seenDoc = nil
+	}
+	if z.readChecked != d {
+		z.readChecked = nil
+	}
+	z.dblOn, z.linkEl, z.menuVideo, z.related, z.grip = nil, nil, nil, nil, nil
+	clear(z.scrollTold)
+	clear(z.mediaRects)
 }
 
 // styleDoc styles d for v, its animations stepped. A page styled by its
@@ -1658,6 +1680,7 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 	if e.Action != zp.WebLeave {
 		link = z.linkAt(e.X, e.Y)
 	}
+	z.takeCapture()
 	z.hoverAt(e.X, e.Y, e.Action == zp.WebLeave)
 	over := link
 	if z.cur != nil && z.cur.pdf != nil && strings.HasPrefix(link, pdfAct) {
@@ -1677,7 +1700,7 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 	case zp.WebMove:
 		if js := z.scriptsOn(); js != nil && js.wantsMouse("mousemove") && !z.top().still {
 			z.tellsMove = true
-			z.mouse(z.hoverEl, "mousemove", e.X, e.Y, zp.ButtonLeft, e.Mods) // (a move's button is 0)
+			z.mouse(z.pointerOn(), "mousemove", e.X, e.Y, zp.ButtonLeft, e.Mods) // (a move's button is 0)
 			z.tellsMove = false
 		}
 		if e.Held && e.Button == zp.ButtonLeft && !z.gripMoved(e) {
@@ -1692,7 +1715,7 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 		for n := z.hoverHit; n != nil && e.Button == zp.ButtonLeft; n = dom.FlatParentElement(n) {
 			on = append(on, n)
 		}
-		ok := z.mouse(z.hoverEl, "mousedown", e.X, e.Y, e.Button, e.Mods)
+		ok := z.mouse(z.pointerOn(), "mousedown", e.X, e.Y, e.Button, e.Mods)
 		if e.Button == zp.ButtonRight && !z.mouse(z.hoverEl, "contextmenu", e.X, e.Y, e.Button, e.Mods) {
 			z.fsTop().menuTaken = true // (the page's own menu, or none)
 		}
@@ -1739,13 +1762,17 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 			z.activeEl, z.activeHit = nil, nil
 			z.restyled()
 		}
-		on := z.hoverHit
-		if up := z.mouse(z.hoverEl, "mouseup", e.X, e.Y, e.Button, e.Mods); up && e.Button == zp.ButtonLeft {
+		on, upOn := z.hoverHit, z.pointerOn()
+		if up := z.mouse(upOn, "mouseup", e.X, e.Y, e.Button, e.Mods); up && e.Button == zp.ButtonLeft {
 			z.pickerRelease(on, pressed)
 		}
-		clicked := pressed != nil && pressed == z.hoverEl
+		if js := z.scriptsOn(); js != nil && js.captured != nil && js.capture == nil {
+			z.takeCapture()
+			defer z.hoverAt(e.X, e.Y, false) // (after its click)
+		}
+		clicked := pressed != nil && pressed == upOn
 		if pressed != nil && !clicked {
-			z.traceNote("pressed " + describeNode(pressed) + ", released on " + describeNode(z.hoverEl) + ": no click")
+			z.traceNote("pressed " + describeNode(pressed) + ", released on " + describeNode(upOn) + ": no click")
 		}
 		if clicked && e.Button == zp.ButtonLeft && z.presses.n == 2 {
 			if f := z.fieldAt(pressed); e.Control != "" && f != nil && f.tellsClick() {
@@ -1778,7 +1805,7 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 		if !clicked && e.Button == zp.ButtonLeft && pressed != nil {
 			// Pressed on one element and let go on another: it's a click on
 			// what they're both in.
-			if in := commonElement(pressed, z.hoverEl); in != nil {
+			if in := commonElement(pressed, upOn); in != nil {
 				if ok, _ := z.clickThen(in, func() bool { return z.mouse(in, "click", e.X, e.Y, e.Button, e.Mods) }); !ok {
 					z.pressed = ""
 					return

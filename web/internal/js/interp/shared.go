@@ -3,7 +3,6 @@ package interp
 import (
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/compiler"
-	"github.com/undefinedopcode/zeropoint/web/internal/js/object"
 )
 
 // A script every realm runs (an embedder's own setup, say) is compiled
@@ -69,9 +68,7 @@ func (rt *Runtime) realmCopy(f *compiler.Func) *compiler.Func {
 	if rt.realmID != 0 {
 		g.Realm, g.RealmRef = rt.realmID, rt.cur
 	}
-	if len(f.ICs) > 0 {
-		g.ICs = make([]object.IC, len(f.ICs))
-	}
+	g.ICs = nil
 	if len(f.ObjSites) > 0 {
 		g.ObjSites = make([]compiler.ObjSite, len(f.ObjSites))
 		for i, s := range f.ObjSites {

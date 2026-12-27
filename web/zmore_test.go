@@ -1,6 +1,7 @@
 package web
 
 import (
+	zp "github.com/undefinedopcode/zeropoint"
 	"strings"
 	"sync"
 	"testing"
@@ -101,5 +102,85 @@ function near() { return Object.keys(cv).filter(k => !cv[k]).map(k => +k.slice(1
 	waitJS(t, z, "L.length >= 3 && !cv.c20")
 	if got := eval(t, z, `n = near(); L.join() + "|" + n[0] + "-" + n[n.length - 1]`); got != "scrollsnapchangings2s1,scrollsnapchanges2s1,scrollend|9-33" && !strings.HasSuffix(got, "|8-33") {
 		t.Errorf("scrolled: %v", got)
+	}
+}
+
+// The clock ticks alike in a page and its workers, whenever each began.
+func TestClockTicks(t *testing.T) {
+	z := scripted(t, onePage(`<body><script>
+function tick() {
+  var least = 1;
+  for (var i = 0; i < 40;) { var a = performance.now(), b = performance.now(); if (b > a) { i++; if (b - a < least) least = b - a; } }
+  return least;
+}
+var here = tick(), there;
+new Worker(URL.createObjectURL(new Blob(["postMessage((" + tick + ")())"]))).onmessage = function (e) { there = e.data; };
+</script>`), "https://e.com/")
+	waitJS(t, z, "there !== undefined")
+	if got := eval(t, z, `here + "," + there`); got != "0.09999990463256836,0.09999990463256836" { // (as Chrome's are)
+		t.Error(got)
+	}
+}
+
+// A captured pointer's events all go to what captured it, and it's told;
+// the pointer leaves for what it's over when that's let go. (Recorded
+// from Chrome.)
+func TestPointerCapture(t *testing.T) {
+	z := scripted(t, onePage(`<body style="margin:0"><div id=a style="width:100px;height:100px"></div><div id=b style="width:100px;height:100px"></div><script>
+var L = [], mode = "", nm = n => n.id || n.tagName.toLowerCase();
+for (const el of [document.body, a, b]) for (const t of "pointerdown pointermove pointerup pointerover pointerout pointerenter pointerleave gotpointercapture lostpointercapture mousedown mousemove mouseup mouseover mouseout mouseenter mouseleave click".split(" "))
+  el.addEventListener(t, e => {
+    if (e.target !== el) return;
+    L.push(t + "@" + nm(el) + (e.relatedTarget ? "<" + nm(e.relatedTarget) : "") + (/capture/.test(t) ? (e.bubbles ? "B" : "") + (e.cancelable ? "C" : "") + (e.composed ? "O" : "") + e.button + "/" + e.buttons + (a.hasPointerCapture(1) ? "h" : "") : ""));
+    if (t === "pointerdown" && mode !== "none") a.setPointerCapture(e.pointerId);
+    if (t === "pointermove" && mode === "release" && el === a) a.releasePointerCapture(e.pointerId);
+  });
+function take(m) { var r = L.join(" "); L = []; mode = m; return r; }
+</script>`), "https://e.com/")
+	z.Settle(testText, 800, 600, 0)
+	drag := func(mode string) string {
+		z.Pointer(zp.WebPointer{Action: zp.WebMove, X: 50, Y: 50})
+		eval(t, z, `take("`+mode+`")`)
+		z.Pointer(zp.WebPointer{Action: zp.WebPress, Button: zp.ButtonLeft, X: 50, Y: 50})
+		z.Pointer(zp.WebPointer{Action: zp.WebMove, Held: true, Button: zp.ButtonLeft, X: 50, Y: 150})
+		z.Pointer(zp.WebPointer{Action: zp.WebMove, Held: true, Button: zp.ButtonLeft, X: 60, Y: 160})
+		z.Pointer(zp.WebPointer{Action: zp.WebRelease, Button: zp.ButtonLeft, X: 60, Y: 160})
+		return eval(t, z, `take("")`)
+	}
+	leaves := "pointerout@a<b pointerleave@a<b pointerover@b<a pointerenter@b<a mouseout@a<b mouseleave@a<b mouseover@b<a mouseenter@b<a"
+	for mode, want := range map[string]string{
+		"hold": "pointerdown@a mousedown@a gotpointercapture@aBO-1/1h pointermove@a mousemove@a pointermove@a mousemove@a pointerup@a mouseup@a lostpointercapture@aBO0/0 click@a " + leaves,
+		"release": "pointerdown@a mousedown@a gotpointercapture@aBO-1/1h pointermove@a mousemove@a lostpointercapture@aBO-1/1 " + leaves +
+			" pointermove@b mousemove@b pointerup@b mouseup@b click@body",
+	} {
+		if got := drag(mode); got != want {
+			t.Errorf("%s:\n got %s\nwant %s", mode, got, want)
+		}
+	}
+	if got, want := eval(t, z, `[() => a.setPointerCapture(99), () => a.setPointerCapture(1), () => a.hasPointerCapture(1), () => document.createElement("p").setPointerCapture(1)].map(f => { try { return String(f()) } catch (e) { return e.name } }).join()`),
+		"NotFoundError,undefined,false,InvalidStateError"; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+func TestSmallLosses(t *testing.T) {
+	z := scripted(t, onePage(`<style>#a{font-size:10px;word-spacing:20%;letter-spacing:10%;transition:all 1s linear}#c{color:red;transition:all 1s linear}</style>
+<p id=a>a b</p><p id=c>q</p><h1 id=h>x</h1><h1 id=w>&#x200b;</h1><svg><script id=s type=none>1</script></svg><p id=p></p>`), "https://e.com/")
+	z.Settle(testText, 800, 600, 0)
+	for _, c := range [][2]string{
+		// (what isn't drawn doesn't make a line taller, whatever font has it)
+		{`w.offsetHeight === h.offsetHeight`, "true"},
+		// (percentages move; what's currentcolor doesn't as the colour does)
+		{`getComputedStyle(a).wordSpacing, getComputedStyle(c).color, a.style.wordSpacing = "80%", a.style.letterSpacing = "50%", c.style.color = "blue", getComputedStyle(a).wordSpacing,
+document.getAnimations().map(x => { x.pause(); x.currentTime = 500; return x.transitionProperty + ":" + getComputedStyle(x.effect.target)[x.transitionProperty] }).sort().join("|")`,
+			"color:rgb(128, 0, 128)|letter-spacing:30%|word-spacing:50%"},
+		{`s.firstChild.beforeHTML("<b>x</b>"), s.childNodes.length`, "1"},
+		{`[["r", 3], ["r", CSS.number(3)], ["r", CSS.px(3)], ["width", CSS.px(-3)], ["z-index", CSS.number(2.5)], ["margin", CSS.px(1)], ["opacity", CSS.number(1)], ["paint-order", "fill"], ["animation-name", CSS.px(1)], ["transition-delay", CSS.s(1)]].map(([k, v]) => {
+  try { p.attributeStyleMap.set(k, v); var g = p.attributeStyleMap.get(k); return g.constructor.name + " " + g; } catch (e) { return "!" }
+}).join("|")`, "CSSStyleValue 3|!|CSSUnitValue 3px|CSSMathSum calc(-3px)|CSSMathSum calc(2.5)|!|CSSUnitValue 1|CSSStyleValue fill|!|CSSUnitValue 1s"},
+	} {
+		if got := eval(t, z, c[0]); got != c[1] {
+			t.Errorf("%s:\n got %s\nwant %s", c[0], got, c[1])
+		}
 	}
 }

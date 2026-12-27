@@ -165,7 +165,7 @@ func (z *Zero) wheeled(n *dom.Node, from [2]float32) {
 	}
 	z.snapGen++
 	gen := z.snapGen
-	time.AfterFunc(snapIdle, func() {
+	z.waits.after(snapIdle, func() {
 		if z.th != nil {
 			z.post(func() { z.endSnap(gen) })
 			return

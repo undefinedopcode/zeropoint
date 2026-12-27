@@ -982,8 +982,25 @@ func init() {
 	}}
 	blenders["outline-width"] = line(func(s *Style) *float32 { return &s.Outline.Width }, 0)
 	blenders["outline-offset"] = line(func(s *Style) *float32 { return &s.OutlineOffset }, -1e9)
-	blenders["letter-spacing"] = float(func(s *Style) *float32 { return &s.LetterSpacing }, -1e9)
-	blenders["word-spacing"] = float(func(s *Style) *float32 { return &s.WordSpacing }, -1e9)
+	// (pct: its value, if there's a percentage in it; px is what that is)
+	spacing := func(px func(*Style) *float32, pct func(*Style) *Length) blender {
+		of := func(s *Style) Length {
+			if l := *pct(s); l != (Length{}) {
+				return l
+			}
+			return Px(*px(s))
+		}
+		return blender{func(s *Style) any { return of(s) }, func(dst, a, b *Style, t float64) bool {
+			l, ok := blendLength(of(a), of(b), t)
+			if *pct(dst) = (Length{}); l.HasPct() {
+				*pct(dst) = l
+			}
+			*px(dst) = l.Resolve(dst.Font.Size)
+			return ok
+		}}
+	}
+	blenders["letter-spacing"] = spacing(func(s *Style) *float32 { return &s.LetterSpacing }, func(s *Style) *Length { return &s.LetterPct })
+	blenders["word-spacing"] = spacing(func(s *Style) *float32 { return &s.WordSpacing }, func(s *Style) *Length { return &s.WordPct })
 	blenders["flex-grow"] = float(func(s *Style) *float32 { return &s.FlexGrow }, 0)
 	blenders["flex-shrink"] = float(func(s *Style) *float32 { return &s.FlexShrink }, 0)
 	blenders["font-size"] = float(func(s *Style) *float32 { return &s.Font.Size }, 0)

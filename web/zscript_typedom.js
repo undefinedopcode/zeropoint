@@ -728,7 +728,42 @@
   }
 
   // ------------------------------------------------- parse a property --
-  var numeric = /^(width|height|(min|max)-(width|height)|(margin|padding|inset|border-(top|right|bottom|left)-width|scroll-(margin|padding))(-.*)?|top|right|bottom|left|opacity|font-size|font-weight|line-height|z-index|order|flex-grow|flex-shrink|flex-basis|gap|row-gap|column-gap|column-width|column-count|letter-spacing|word-spacing|text-indent|outline-width|outline-offset|border-radius|border-.*-radius|tab-size|zoom|perspective|block-size|inline-size|(min|max)-(block|inline)-size|stroke-width|fill-opacity|stroke-opacity|shape-margin|aspect-ratio)$/;
+  // What kinds of number each property takes as a typed value, as Chrome
+  // has them (n a number, l a length, p a percentage, t a time, a an
+  // angle, f a flex): fewer than its CSS does.
+  var kinds = {};
+  (function (by) {
+    for (var k in by) by[k].split(" ").forEach(function (p) { kinds[p] = k; });
+  })({
+    lp: "background-size baseline-shift block-size border-bottom-left-radius border-bottom-right-radius border-end-end-radius border-end-start-radius border-start-end-radius border-start-start-radius border-top-left-radius border-top-right-radius bottom column-gap column-rule-inset-cap-end column-rule-inset-cap-start column-rule-inset-junction-end column-rule-inset-junction-start cx cy flex-basis font-size height inline-size inset-block-end inset-block-start inset-inline-end inset-inline-start left letter-spacing margin-block-end margin-block-start margin-bottom margin-inline-end margin-inline-start margin-left margin-right margin-top max-block-size max-height max-inline-size max-width min-block-size min-height min-inline-size min-width offset-distance padding-block-end padding-block-start padding-bottom padding-inline-end padding-inline-start padding-left padding-right padding-top r right row-gap row-rule-inset-cap-end row-rule-inset-cap-start row-rule-inset-junction-end row-rule-inset-junction-start rx ry scroll-padding-block-end scroll-padding-block-start scroll-padding-bottom scroll-padding-inline-end scroll-padding-inline-start scroll-padding-left scroll-padding-right scroll-padding-top shape-margin stroke-dashoffset stroke-width text-decoration-inset text-decoration-thickness text-indent text-underline-offset top vertical-align width word-spacing x y",
+    l: "border-block-end-width border-block-start-width border-bottom-width border-inline-end-width border-inline-start-width border-left-width border-right-width border-top-width column-height column-rule-width column-width contain-intrinsic-block-size contain-intrinsic-inline-size outline-offset outline-width perspective row-rule-width scroll-margin-block-end scroll-margin-block-start scroll-margin-bottom scroll-margin-inline-end scroll-margin-inline-start scroll-margin-left scroll-margin-right scroll-margin-top",
+    n: "animation-iteration-count column-count flex-grow flex-line-count flex-shrink font-size-adjust font-weight math-depth order orphans reading-order shape-image-threshold stroke-miterlimit widows z-index",
+    np: "border-image-slice fill-opacity flood-opacity opacity stop-opacity stroke-opacity",
+    t: "animation-delay animation-duration transition-delay transition-duration",
+    nl: "border-image-outset tab-size",
+    nlp: "border-image-width line-height",
+    p: "font-stretch text-size-adjust",
+    lpf: "grid-auto-columns grid-auto-rows",
+    a: "offset-rotate",
+  });
+  function kindOf(v) {
+    var t = v.type(), ks = Object.keys(t).filter(function (k) { return k !== "percentHint" && t[k]; });
+    if (!ks.length) return "n";
+    return ks.length === 1 && t[ks[0]] === 1 ? { length: "l", percent: "p", time: "t", angle: "a", flex: "f", resolution: "r" }[ks[0]] : "";
+  }
+  function kindsOf(prop) { return kinds[prop] || kinds[prop.replace(/^-webkit-/, "")] || ""; }
+  function takes(prop, v) { var k = kindOf(v); return !!k && kindsOf(prop).indexOf(k) >= 0; }
+  // opaque says s, a name, is no keyword as a typed value of prop: a
+  // colour, or a property Chrome gives as text but for the wide keywords.
+  // (A rule's widths are lists: computed, always text.)
+  var ruled = /^(column|row)-rule-(width|style)$/;
+  function opaque(prop, s, computed) {
+    if (/^(initial|inherit|unset|revert|revert-layer)$/.test(s)) return false;
+    if (prop === "paint-order") return s !== "normal";
+    if (prop === "fill" || prop === "stroke") return true;
+    if (ruled.test(prop)) return !!computed || /style$/.test(prop);
+    return /color$/.test(prop) && s !== "currentcolor" && g.CSS.supports("color", s);
+  }
   function valueFor(prop, s, computed) {
     s = String(s).trim();
     if (/^--/.test(prop)) {
@@ -748,10 +783,10 @@
     if (/^(background-image|mask-image|-webkit-mask-image|list-style-image|border-image-source)$/.test(prop) && /^url\((?:"(?:[^"\\]|\\.)*"|[^"')]*|'(?:[^'\\]|\\.)*')\)$/i.test(s)) {
       return make(CSSImageValue, { text: s, prop: prop });
     }
-    if (/^-?[a-zA-Z][\w-]*$/.test(s)) return make(CSSKeywordValue, { kind: "kw", value: s });
-    if (numeric.test(prop)) {
+    if (/^-?[a-zA-Z][\w-]*$/.test(s) && !opaque(prop, s.toLowerCase(), computed)) return make(CSSKeywordValue, { kind: "kw", value: s });
+    if (kindsOf(prop) && !(computed && ruled.test(prop))) {
       var n = parseNumeric(s);
-      if (n) return n;
+      if (n && takes(prop, n)) return n;
     }
     return make(CSSStyleValue, { text: s, prop: prop });
   }
@@ -811,7 +846,13 @@
     prop = String(prop);
     if (!/^--/.test(prop)) prop = prop.toLowerCase();
     if (!known(prop)) throw new TypeError("Failed to execute 'set' on 'StylePropertyMap': Invalid propertyName: " + prop);
-    var vals = Array.prototype.slice.call(arguments, 1).map(function (v) { return textOf(prop, v, "set"); });
+    var vals = Array.prototype.slice.call(arguments, 1).map(function (v) {
+      var t = textOf(prop, v, "set");
+      if (/^--/.test(prop) || !(v instanceof CSSNumericValue)) return t;
+      if (!takes(prop, v)) throw new TypeError("Failed to execute 'set' on 'StylePropertyMap': Invalid type for property");
+      // (out of the property's range, it's a calculation: clamped when used)
+      return v instanceof CSSUnitValue && !g.CSS.supports(prop, t) ? "calc(" + t + ")" : t;
+    });
     var text = vals.join(", ");
     if (!/^--/.test(prop) && !/var\(/i.test(text) && !g.CSS.supports(prop, text)) throw new TypeError("Failed to execute 'set' on 'StylePropertyMap': Invalid type for property");
     s.decl().setProperty(prop, text);

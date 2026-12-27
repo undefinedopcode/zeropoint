@@ -9,7 +9,6 @@ import (
 	"github.com/undefinedopcode/zeropoint/web/internal/js/ast"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/file"
-	"github.com/undefinedopcode/zeropoint/web/internal/js/object"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/parser"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/regexp"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/token"
@@ -1066,8 +1065,8 @@ func (c *fc) nameAtom(a atom.Atom) int32 {
 }
 
 func (c *fc) ic() int32 {
-	c.f.ICs = append(c.f.ICs, object.IC{})
-	return int32(len(c.f.ICs) - 1)
+	c.f.NICs++
+	return int32(c.f.NICs - 1)
 }
 
 func uniString(u unistring.String) *atom.String {

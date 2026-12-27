@@ -276,7 +276,7 @@ func (x *jsEvent) reinit() {
 var composedTypes = map[string]bool{
 	"click": true, "dblclick": true, "auxclick": true, "contextmenu": true, "mousedown": true, "mouseup": true,
 	"mousemove": true, "mouseover": true, "mouseout": true, "pointerdown": true, "pointerup": true,
-	"pointermove": true, "pointerover": true, "pointerout": true, "pointercancel": true, "wheel": true,
+	"pointermove": true, "pointerover": true, "pointerout": true, "pointercancel": true, "gotpointercapture": true, "lostpointercapture": true, "wheel": true,
 	"keydown": true, "keyup": true, "keypress": true, "focus": true, "blur": true, "focusin": true,
 	"focusout": true, "input": true, "beforeinput": true, "compositionstart": true, "compositionupdate": true,
 	"compositionend": true, "touchstart": true, "touchmove": true, "touchend": true, "touchcancel": true,

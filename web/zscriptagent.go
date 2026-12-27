@@ -3,6 +3,7 @@ package web
 import (
 	"net/url"
 	"slices"
+	"sync/atomic"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
@@ -17,6 +18,9 @@ type agent struct {
 	// depth is how many guarded calls are running, of any of its
 	// windows: one window's guard can run inside another's script.
 	depth int
+	// since is when the outermost of them began (UnixNano; 0: none is
+	// running).
+	since atomic.Int64
 	// retiring are closed windows' realms, let go once no script runs.
 	retiring []*js.Runtime
 	// privs are the prelude's private keys (host.priv), by name.
@@ -94,13 +98,15 @@ func (a *agent) retireDue() {
 
 // joinAgent gives e its runtime, for d: a new realm of the engine of a
 // live window of e's page (or its group's) with d's origin, else an
-// engine of its own.
+// engine of its own. (Not of one in the page that's going, whose frames
+// are still there: that engine would never go, nor the pages that ran in
+// it, as an engine's first realm stays as long as it does.)
 func (e *scriptEnv) joinAgent(d *zeroDoc) {
 	if e.worker == nil {
 		if o := windowOrigin(e.z, d.url); o != "null" {
 			// (its page's windows, then its group's: a popup and its opener)
 			for _, t := range e.z.groupTops() {
-				if x := t.findAgent(o); x != nil {
+				if x := t.findAgent(o, e.z); x != nil {
 					e.vm, e.agent = x.vm.NewRealm(), x.agent
 					break
 				}
@@ -142,14 +148,18 @@ func windowOrigin(z *Zero, u *url.URL) string {
 }
 
 // findAgent is the scripting of a live window of z's frame tree (z and
-// its frames) whose document has origin o, nil if none.
-func (z *Zero) findAgent(o string) *scriptEnv {
+// its frames, but for not and its) whose document has origin o, nil if
+// none.
+func (z *Zero) findAgent(o string, not *Zero) *scriptEnv {
+	if z == not {
+		return nil
+	}
 	if x := z.liveScripts(); x != nil && x.agent != nil && x.worker == nil && x.d != nil && windowOrigin(z, x.d.url) == o {
 		return x
 	}
 	for _, f := range z.frames {
 		if f.child != nil {
-			if x := f.child.findAgent(o); x != nil {
+			if x := f.child.findAgent(o, not); x != nil {
 				return x
 			}
 		}

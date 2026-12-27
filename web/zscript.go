@@ -150,11 +150,14 @@ type scriptEnv struct {
 	trace, tracing bool
 	calls          int
 	snapN          int // snapshots written (zscriptsnap.go)
-	// capture is the element that set pointer capture (setPointerCapture)
-	// till the button's released; mouseHeld says the page cancelled the
+	// capture is the element that's asked for the pointer
+	// (setPointerCapture), till the button's released, and captured the
+	// one that has it, told so (gotpointercapture): the next pointer event
+	// makes them the same (takeCapture). mouseHeld says the page cancelled the
 	// pointerdown, so the mouse events till the pointerup are withheld.
-	capture   *dom.Node
-	mouseHeld bool
+	capture, captured *dom.Node
+	waits             waits
+	mouseHeld         bool
 	// onLayout is called, as a task, after the page is laid out, while
 	// ResizeObservers watch (host.onLayout); layoutQueued says it's
 	// waiting to be.
@@ -414,7 +417,7 @@ type jsTimer struct {
 	args     []js.Value
 	interval time.Duration
 	repeat   bool
-	t        *time.Timer
+	t        *stopTimer
 	due      time.Time
 	gone     bool
 	id       int
@@ -526,6 +529,7 @@ func (e *scriptEnv) close() {
 	e.closed = true
 	e.queue, e.idleTasks, e.urgent = nil, nil, 0
 	e.mu.Unlock()
+	e.waits.stop()
 	e.cancel()
 	e.gpStop()
 	e.speechStop()
@@ -739,9 +743,20 @@ func (e *scriptEnv) now() float64 {
 
 // since is t as a page's time: milliseconds since its time origin, to
 // 100µs (browsers coarsen it so, outside cross-origin isolation, against
-// timing attacks).
-func (e *scriptEnv) since(t time.Time) float64 {
-	return float64(t.Sub(e.z.scriptStart).Microseconds()/100) / 10
+// timing attacks). The ticks are one clock's, a page's and its workers'
+// alike, and as Chrome's do they carry the rounding of a clock that's
+// been going a while: between two of them it's 0.0999999, whatever the
+// scope and however long it's been open.
+func (e *scriptEnv) since(t time.Time) float64 { return clockTick(t) - clockTick(e.z.scriptStart) }
+
+// clockStart is when the pages' clock says clockAge.
+var clockStart = time.Now()
+
+const clockAge = 1 << 31 // ms: some weeks, a computer's usual time up
+
+// clockTick is t by the pages' clock, in milliseconds, to 100µs.
+func clockTick(t time.Time) float64 {
+	return float64((t.Sub(clockStart).Microseconds()+clockAge*1000)/100*100) / 1000
 }
 
 // guard runs f, stopping it if it runs past the task limit, and logs what
@@ -818,9 +833,14 @@ func (e *scriptEnv) guardErr(limit time.Duration, f func() error) error {
 	// nor is the engine's work for it (layouts it forced), up to a point
 	worked, grace := e.engineWork.Load(), time.Duration(0)
 	mu.Lock() // t is set before the timer can read it
+	of := e   // (till it's done: a stopped timer may be kept a while)
 	t = time.AfterFunc(limit, func() {
 		mu.Lock()
 		defer mu.Unlock()
+		e := of
+		if e == nil {
+			return
+		}
 		if !done && e.waiting.Load() > 0 {
 			// Waiting on the network: give it the limit again after.
 			t.Reset(limit)
@@ -844,7 +864,9 @@ func (e *scriptEnv) guardErr(limit time.Duration, f func() error) error {
 		}
 	})
 	mu.Unlock()
-	e.agent.depth++
+	if e.agent.depth++; e.agent.depth == 1 {
+		e.agent.since.Store(time.Now().UnixNano())
+	}
 	// (what the script does to custom elements is told them as it does it,
 	// not when what ran it ends)
 	reacting := e.agent.reacting
@@ -858,12 +880,14 @@ func (e *scriptEnv) guardErr(limit time.Duration, f func() error) error {
 	e.depth++
 	err := f()
 	e.depth--
-	e.agent.depth--
+	if e.agent.depth--; e.agent.depth == 0 {
+		e.agent.since.Store(0)
+	}
 	e.agent.reacting = reacting
 	t.Stop()
 	defer e.agent.retireDue()
 	mu.Lock()
-	done = true
+	done, of = true, nil
 	stopped := fired
 	if e.depth == 0 {
 		e.stopMu.Lock()
@@ -1256,7 +1280,7 @@ func (e *scriptEnv) startScripts() {
 	})
 	e.scriptsAhead()
 	if e.d.coming.Load() {
-		time.AfterFunc(sheetWait, e.z.restyled) // (holdsPicture's end)
+		e.waits.after(sheetWait, e.z.restyled) // (holdsPicture's end)
 	}
 	e.post(func() {
 		e.parsing = true
@@ -1658,7 +1682,70 @@ func (e *scriptEnv) waitTimer(t *jsTimer, now time.Time) {
 			return
 		}
 	}
-	t.t = time.AfterFunc(d, func() { e.post(run) })
+	t.t = afterFunc(d, func() { e.post(run) })
+}
+
+// stopTimer is a time.AfterFunc's timer that holds nothing once it's
+// stopped: Go keeps a stopped timer, and what its function has, among its
+// own till it tidies them, or its time comes.
+type stopTimer struct {
+	t *time.Timer
+	f *atomic.Pointer[func()]
+}
+
+func afterFunc(d time.Duration, f func()) *stopTimer {
+	p := &atomic.Pointer[func()]{}
+	p.Store(&f)
+	return &stopTimer{time.AfterFunc(d, func() {
+		if f := p.Swap(nil); f != nil {
+			(*f)()
+		}
+	}), p}
+}
+
+// waits are the one-off timers of a window, or of a tab or frame: stopped
+// as it closes, so that they don't keep it till their time comes.
+type waits struct {
+	mu   sync.Mutex
+	m    map[*stopTimer]bool
+	over bool
+}
+
+// after has f run in d (on a goroutine of its own), unless w's stopped by
+// then.
+func (w *waits) after(d time.Duration, f func()) *stopTimer {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.over {
+		return &stopTimer{time.NewTimer(0), &atomic.Pointer[func()]{}}
+	}
+	var t *stopTimer
+	t = afterFunc(d, func() {
+		w.mu.Lock() // (t is set once it's had)
+		delete(w.m, t)
+		w.mu.Unlock()
+		f()
+	})
+	if w.m == nil {
+		w.m = map[*stopTimer]bool{}
+	}
+	w.m[t] = true
+	return t
+}
+
+func (w *waits) stop() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.over = true
+	for t := range w.m {
+		t.Stop()
+	}
+	w.m = nil
+}
+
+func (t *stopTimer) Stop() bool {
+	t.f.Store(nil)
+	return t.t.Stop()
 }
 
 // runNow runs t, a timer that didn't wait, in the task queued as it was

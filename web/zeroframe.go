@@ -245,13 +245,13 @@ func (e *scriptEnv) loadWhenFramesLoaded() {
 	}
 	if time.Since(e.loadAsked) < frameLoadWait && (e.scriptsComing > 0 || e.sheetsComing > 0 || e.imgsComing > 0 || e.d.fonts != nil && e.d.fonts.loading()) {
 		// (images, scripts, sheets and fonts on their way hold it back too)
-		time.AfterFunc(10*time.Millisecond, func() { e.post(e.loadWhenFramesLoaded) })
+		e.waits.after(10*time.Millisecond, func() { e.post(e.loadWhenFramesLoaded) })
 		return
 	}
 	if !e.z.framesLoaded() {
 		if !e.loadTimer {
 			e.loadTimer = true
-			time.AfterFunc(frameLoadWait, func() { e.post(e.loadWhenFramesLoaded) })
+			e.waits.after(frameLoadWait, func() { e.post(e.loadWhenFramesLoaded) })
 		}
 		if time.Since(e.loadAsked) < frameLoadWait {
 			e.loadWait = true

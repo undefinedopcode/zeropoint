@@ -83,6 +83,9 @@ func (rt *Runtime) agResume(g *generator, mode int32, v value.Value) {
 // agStep runs g resumed with mode and v till it awaits, yields to no
 // waiting request, or ends.
 func (rt *Runtime) agStep(g *generator, mode int32, v value.Value) {
+	if id := g.fn.code.Realm; id != rt.realmID {
+		defer rt.switchRealm(rt.switchRealm(id))
+	}
 	for {
 		r, suspended, th := rt.runGen(g, mode, v)
 		switch {

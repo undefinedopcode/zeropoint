@@ -31,7 +31,7 @@ type smilDoc struct {
 	els   map[*dom.Node]*smilEl
 	moved []*dom.Node // what's animated now
 	bases map[*dom.Node]map[string]string
-	timer *time.Timer
+	timer *stopTimer
 	live  bool // something runs
 }
 
@@ -241,7 +241,7 @@ func (z *Zero) smilTick(d *zeroDoc) {
 		s.timer = nil
 	}
 	if !s.live && next < 1e6 {
-		s.timer = time.AfterFunc(time.Duration(next*float64(time.Second))+time.Millisecond, z.restyled)
+		s.timer = z.waits.after(time.Duration(next*float64(time.Second))+time.Millisecond, z.restyled)
 	}
 }
 

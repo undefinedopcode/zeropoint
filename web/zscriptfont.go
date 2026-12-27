@@ -171,6 +171,7 @@ func (e *scriptEnv) setupFonts(host *js.Object) {
 		defer fs.mu.Unlock()
 		if on := c.Arg(1).Truthy(); on && !f.in {
 			f.in, fs.scan = true, true
+			f.put = f.state == faceReady
 			fs.faces = append(fs.faces, f)
 			if f.state == faceReady {
 				fs.needs.add(dueFonts)

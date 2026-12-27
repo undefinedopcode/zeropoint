@@ -58,7 +58,11 @@ func (e *scriptEnv) setupEditing() {
 		return js.Undefined
 	})
 	host.SetOperation("htmlInto", 6, func(c js.Call) js.Value {
-		if n := e.nodeOf(c.Arg(0)); n != nil && !(c.Arg(5).Truthy() && n.Tag == "script") {
+		n, in := e.nodeOf(c.Arg(0)), (*dom.Node)(nil)
+		if in = n; n != nil && (c.Arg(1).String() == "before" || c.Arg(1).String() == "after" || c.Arg(1).String() == "replace") {
+			in = n.Parent
+		}
+		if n != nil && !(c.Arg(5).Truthy() && in != nil && in.Type == dom.ElementNode && in.Tag == "script") {
 			e.htmlInto(n, c.Arg(1).String(), c.Arg(2).String(), c.Arg(3).String(), c.Arg(4).Truthy())
 		}
 		return js.Undefined

@@ -264,7 +264,8 @@ type Func struct {
 	Code      []uint32
 	Consts    []value.Value
 	Names     []atom.Atom
-	ICs       []object.IC
+	NICs      int         // how many inline caches it has
+	ICs       []object.IC // those, made when it first runs: most functions never do
 	ObjSites  []ObjSite
 	EvalSites []*EvalSite
 	Templates []*Template

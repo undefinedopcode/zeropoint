@@ -356,7 +356,7 @@ func (e *scriptEnv) headMet(n *dom.Node) {
 // what they make of the page.
 func (e *scriptEnv) awaitSheets() {
 	e.sheetsAwaited = true
-	time.AfterFunc(time.Until(e.sheetsTill), func() { e.postAs(e.sheetsHere, true) })
+	e.waits.after(time.Until(e.sheetsTill), func() { e.postAs(e.sheetsHere, true) })
 }
 
 func (e *scriptEnv) sheetsHere() {

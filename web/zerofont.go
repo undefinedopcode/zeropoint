@@ -102,6 +102,7 @@ type webFace struct {
 	font      *text.WebFont
 	axes      []woff.Axis
 	began, at time.Time // when it was asked for, and came
+	put       bool      // a script put it in the set, its font come: it shows at once
 }
 
 // newFontSet reads a document's @font-face rules (those whose media
@@ -357,7 +358,7 @@ func (z *Zero) startFonts(d *zeroDoc, now bool) {
 	}
 	if wait := 20*fs.scanCost - time.Since(fs.scanned); wait > 0 && !now {
 		fs.scan = true
-		time.AfterFunc(wait, z.restyled)
+		z.waits.after(wait, z.restyled)
 		return
 	}
 	t := time.Now()
@@ -608,6 +609,12 @@ func (z *Zero) addFonts(d *zeroDoc, ts *text.System) bool {
 	if !fs.needs.take(dueFonts) {
 		return false
 	}
+	// A font that's come while a script runs waits till it's done: what
+	// it measures doesn't change under it.
+	since := int64(0)
+	if z.js != nil {
+		since = z.js.agent.since.Load()
+	}
 	added := false
 	if fs.stale {
 		fs.stale, added = false, true
@@ -615,6 +622,10 @@ func (z *Zero) addFonts(d *zeroDoc, ts *text.System) bool {
 	}
 	for _, f := range fs.faces {
 		if f.state != faceReady || f.under {
+			continue
+		}
+		if since != 0 && !f.put && f.at.UnixNano() > since {
+			fs.needs.add(dueFonts)
 			continue
 		}
 		late := f.at.Sub(f.began)

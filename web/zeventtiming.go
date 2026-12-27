@@ -98,7 +98,7 @@ func (e *scriptEnv) timeEvent(n *dom.Node, typ string, cancelable bool) func() {
 		t.notes = append(t.notes, eventNote{typ, start, start, e.now(), cancelable, n, id})
 		if len(t.notes) == 1 {
 			// (nothing may need painting: it was done as they ran)
-			time.AfterFunc(100*time.Millisecond, func() { e.post(func() { e.eventsPainted(false) }) })
+			e.waits.after(100*time.Millisecond, func() { e.post(func() { e.eventsPainted(false) }) })
 		}
 	}
 }

@@ -690,7 +690,11 @@ func (rt *Runtime) importModule(from *compiler.ModuleInfo, spec string, o *objec
 	if from != nil {
 		ref, _ = from.Rec.(*Module)
 	}
+	id := rt.realmID
 	done := func(m *Module, err error) {
+		if id != rt.realmID && rt.realmAt(id) != nil {
+			defer rt.switchRealm(rt.switchRealm(id))
+		}
 		if err != nil {
 			rt.settle(p, pRejected, rt.loadError(err).Value)
 			return

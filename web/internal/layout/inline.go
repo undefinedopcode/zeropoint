@@ -221,7 +221,7 @@ func centred(h float32) (a, d float32) {
 
 // tallRuns are those of in, shaped: what a line with them in it, of
 // normal height, is to have room for.
-func (l *Layout) tallRuns(in *item) []tallRun {
+func (l *Layout) tallRuns(it *ifc, in *item) []tallRun {
 	if k := in.s.LineHeight.Kind; k == style.LineNumber || k == style.LinePx {
 		return nil
 	}
@@ -231,6 +231,9 @@ func (l *Layout) tallRuns(in *item) []tallRun {
 	var u, d float32
 	for i := range in.line.Glyphs {
 		g := &in.line.Glyphs[i]
+		if g.Advance() == 0 && g.Cluster >= 0 && in.from+g.Cluster < len(it.runes) && neverDrawn(it.runes[in.from+g.Cluster]) {
+			continue // (whatever font has it: nothing's drawn)
+		}
 		if g.Face != face && g.Face != nil {
 			face = g.Face
 			a, b, gap := l.Text.FaceBox(face, g.Size())
@@ -251,6 +254,19 @@ func (l *Layout) tallRuns(in *item) []tallRun {
 		out = append(out, tallRun{from: g.Cluster, to: g.Cluster + 1, up: u, down: d})
 	}
 	return out
+}
+
+// neverDrawn says whether r is a character that's never drawn (Unicode's
+// Default_Ignorable_Code_Point, those text has).
+func neverDrawn(r rune) bool {
+	switch {
+	case r < 0xad:
+		return false
+	case r == 0xad, r == 0x34f, r == 0x61c, r >= 0x180b && r <= 0x180f, r >= 0x200b && r <= 0x200f, r >= 0x202a && r <= 0x202e,
+		r >= 0x2060 && r <= 0x206f, r >= 0xfe00 && r <= 0xfe0f, r == 0xfeff, r >= 0xe0000 && r <= 0xe0fff:
+		return true
+	}
+	return false
 }
 
 // leaded is what a font with a above the baseline and d below has there
@@ -504,7 +520,7 @@ func (l *Layout) shapeItem(it *ifc, in *item) {
 		blk := l.Text.Shape(strings.ReplaceAll(str, "\t", " "), ts)
 		if len(blk.Lines) > 0 && !in.whole {
 			in.line = blk.Lines[0]
-			in.tall = l.tallRuns(in)
+			in.tall = l.tallRuns(it, in)
 		}
 	}
 	n := len(rs)
