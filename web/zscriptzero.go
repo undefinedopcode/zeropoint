@@ -505,6 +505,10 @@ func (z *Zero) activate(n *dom.Node) {
 			return
 		}
 	}
+	if isFileInput(n) {
+		z.chooseFiles(n) // (in the document or not)
+		return
+	}
 	if f := z.fieldAt(n); f != nil && !f.disabled {
 		switch f.kind {
 		case fieldCheck:

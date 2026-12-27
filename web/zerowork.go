@@ -46,6 +46,7 @@ func (z *Zero) Work(yield func()) {
 
 // work runs z's tasks, then its frames'.
 func (z *Zero) work() {
+	z.takeFiles()
 	if d := z.cur; d != nil && z.viewed.ts != nil {
 		z.pumpScripts(d, z.viewed)
 	}

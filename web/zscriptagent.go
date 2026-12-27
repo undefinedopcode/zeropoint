@@ -21,6 +21,10 @@ type agent struct {
 	retiring []*js.Runtime
 	// privs are the prelude's private keys (host.priv), by name.
 	privs map[string]*js.Symbol
+	// files are the user's files its pages were given, by the numbers
+	// their Files have.
+	files   map[int]*localFile
+	fileSeq int
 	// idbArmed: one of its windows has IndexedDB transactions to
 	// deactivate once no script runs.
 	idbArmed bool

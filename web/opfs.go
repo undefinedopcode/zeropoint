@@ -669,6 +669,12 @@ func (o *opfsOpen) commit() error {
 	defer o.close()
 	o.s.mu.Lock()
 	defer o.s.mu.Unlock()
+	if f, ok := o.s.fs.(interface{ replace([]string, []byte) error }); ok {
+		if d, _ := o.s.fs.stat(o.path); d {
+			return errOPFSNone
+		}
+		return f.replace(o.path, o.data)
+	}
 	if d, ok := o.s.fs.stat(o.path); !ok || d {
 		// (removed meanwhile, or its directory: it's made again if it can)
 		if p, ok := o.s.fs.stat(o.path[:len(o.path)-1]); d || !ok || !p {
@@ -697,6 +703,9 @@ func (o *opfsOpen) commit() error {
 	return nil
 }
 
+// maxStream is the most a stream writes: it's in memory till it's closed.
+const maxStream = 4 << 30
+
 func (o *opfsOpen) size() int64 {
 	if o.stream {
 		return int64(len(o.data))
@@ -711,7 +720,7 @@ func (o *opfsOpen) write(b []byte, at int64) error {
 	}
 	end, size := at+int64(len(b)), o.size()
 	if o.stream {
-		if end > o.s.quota {
+		if end > min(o.s.quota, maxStream) {
 			return errOPFSFull
 		}
 		if end > size {
@@ -729,7 +738,7 @@ func (o *opfsOpen) write(b []byte, at int64) error {
 
 func (o *opfsOpen) truncate(size int64) error {
 	old := o.size()
-	if size < 0 || size-old > o.s.quota {
+	if size < 0 || size-old > o.s.quota || o.stream && size > maxStream {
 		return errOPFSFull
 	}
 	if o.stream {

@@ -31,6 +31,8 @@ type FileFilter struct {
 	Name     string
 	Patterns []string
 	Mime     bool
+	// Types are MIME types it takes besides.
+	Types []string
 }
 
 // ErrCancelled is returned when the user closes a dialog without choosing.
@@ -105,6 +107,9 @@ func (d FileDialog) options() map[string]dbus.Variant {
 					kind = 1
 				}
 				fs[i].Rules = append(fs[i].Rules, filterRule{kind, p})
+			}
+			for _, t := range f.Types {
+				fs[i].Rules = append(fs[i].Rules, filterRule{1, t})
 			}
 		}
 		opts["filters"] = dbus.MakeVariant(fs)
@@ -194,6 +199,9 @@ func chooser(ctx context.Context, method string, d FileDialog, opts map[string]d
 func macExts(fs []FileFilter) string {
 	var exts []string
 	for _, f := range fs {
+		if len(f.Types) > 0 {
+			return ""
+		}
 		for _, p := range f.Patterns {
 			e, ok := strings.CutPrefix(p, "*.")
 			if f.Mime || !ok || e == "" || strings.ContainsAny(e, "*?[") {

@@ -532,6 +532,10 @@ func (z *Zero) showPicker(n *dom.Node) {
 		z.openSelect(n, false)
 		return
 	}
+	if isFileInput(n) {
+		z.chooseFiles(n)
+		return
+	}
 	f := z.fieldAt(n)
 	switch {
 	case f == nil:

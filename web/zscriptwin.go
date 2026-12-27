@@ -643,7 +643,7 @@ func (e *scriptEnv) setupForms() {
 	})
 	e.method(html, "reset", func(n *dom.Node, _ js.Call) any {
 		if fm := z.form; fm != nil && e.fire(n, newEvent("reset", true, true)) {
-			fm.reset(n)
+			e.z.resetFields(n)
 			changed(fm)
 		}
 		return js.Undefined
@@ -2285,6 +2285,13 @@ func navPlatform() string {
 func (e *scriptEnv) rawValue(n *dom.Node) any {
 	fm, f := e.field(n)
 	switch {
+	case isFileInput(n):
+		if e.d != nil {
+			if l := e.d.chosen[n]; len(l) > 0 {
+				return `C:\fakepath\` + l[0].name
+			}
+		}
+		return ""
 	case n.Is(atom.Option):
 		return optionValue(n)
 	case n.Is(atom.Select):

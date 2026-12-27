@@ -218,6 +218,8 @@ type scriptEnv struct {
 	// The prelude's hooks for ports (a message for one, a new one, the
 	// messages waiting at one, one's other end closed), broadcast
 	// channels' messages, and a Blob's contents.
+	fileHooks                                                                                                *js.Object
+	localFiles                                                                                               *localStore // (local)
 	portMsgFn, portMakeFn, portTakeFn, portCloseFn, bcMsgFn, blobBytesFn, streamInFn, excFn, fsOutFn, fsInFn js.Value
 	cloneKits                                                                                                map[string]*cloneKit
 	canvasInFn                                                                                               js.Value      // (zscriptoffscreen.go)

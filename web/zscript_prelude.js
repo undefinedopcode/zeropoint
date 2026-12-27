@@ -5335,7 +5335,9 @@
   def(g, "Origin", Origin);
 
   // ------------------------------------------------------------- Blob --
-  // A Blob holds bytes (a Uint8Array no one else has).
+  // A Blob holds bytes (a Uint8Array no one else has), or, a file of the
+  // user's (or a piece of one), where they are: its slot's local, the
+  // file's number, and at.
   var $$bytes = host.priv("bytes");
   function Blob(parts, opts) {
     if (!(this instanceof Blob)) throw new TypeError("Failed to construct 'Blob': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
@@ -5345,7 +5347,7 @@
     var chunks = [], n = 0;
     for (var p of (parts || [])) {
       var c;
-      if (isBlob(p)) c = p[$$bytes];
+      if (isBlob(p)) c = bytesOf(p);
       else if (isArrayBuffer(p)) c = new Uint8Array(p);
       else if (ArrayBuffer.isView(p)) c = new Uint8Array(p.buffer, p.byteOffset, p.byteLength);
       else c = new Uint8Array(host.encode(String(p)));
@@ -5366,12 +5368,16 @@
   function isParams(x) { return x instanceof URLSearchParams || slotted(x, $$list) && slotted(x, $$url); }
   function isForm(x) { return x instanceof FormData || slotted(x, $$list) && !slotted(x, $$url); }
   function slotted(x, k) { return x !== null && typeof x === "object" && Object.prototype.hasOwnProperty.call(x, k); }
-  function blobBuffer(b) { return b[$$bytes].slice().buffer; }
-  Blob.prototype.text = function text() { return Promise.resolve(new TextDecoder().decode(this[$$bytes])); };
-  Blob.prototype.arrayBuffer = function arrayBuffer() { return Promise.resolve(blobBuffer(this)); };
+  function bytesOf(b) {
+    var u = b[$$bytes], l = b[$$slot];
+    return u || new Uint8Array(host.fileBytes(l.local, l.at, l.size));
+  }
+  function blobBuffer(b) { return b[$$bytes] ? b[$$bytes].slice().buffer : bytesOf(b).buffer; }
+  Blob.prototype.text = function text() { var b = this; return new Promise(function (ok) { ok(new TextDecoder().decode(bytesOf(b))); }); };
+  Blob.prototype.arrayBuffer = function arrayBuffer() { var b = this; return new Promise(function (ok) { ok(blobBuffer(b)); }); };
   // slice is by bytes; negative positions are from the end.
   Blob.prototype.slice = function slice(start, end, type) {
-    var n = this[$$bytes].length;
+    var n = this[$$slot].size;
     function at(v, d) {
       if (v === undefined) return d;
       v = Math.trunc(Number(v)) || 0;
@@ -5379,8 +5385,15 @@
     }
     var a = at(start, 0), z = at(end, n);
     var out = new Blob([], { type: type === undefined ? "" : type });
-    out[$$bytes] = this[$$bytes].slice(a, Math.max(a, z));
-    out[$$slot].size = out[$$bytes].length;
+    if (this[$$bytes]) {
+      out[$$bytes] = this[$$bytes].slice(a, Math.max(a, z));
+      out[$$slot].size = out[$$bytes].length;
+    } else if (z > a) {
+      out[$$bytes] = null;
+      out[$$slot].local = this[$$slot].local;
+      out[$$slot].at = this[$$slot].at + a;
+      out[$$slot].size = z - a;
+    }
     return out;
   };
   slots(Blob, ["size", "type"]);
@@ -5391,13 +5404,22 @@
   slots(File, ["name", "lastModified", "webkitRelativePath"]);
   Object.defineProperty(File.prototype, "lastModifiedDate", { get: function lastModifiedDate() { return new Date(this.lastModified); }, enumerable: true, configurable: true });
   def(g, "File", File);
+  // userFile is a file of the user's: e is [number, name, size, type,
+  // modified, path in the folder chosen].
+  function userFile(e) {
+    var f = new File([], e[1], { type: e[3], lastModified: e[4] }), s = f[$$slot];
+    if (e[2] > 0) { f[$$bytes] = null; s.local = e[0]; s.at = 0; s.size = e[2]; }
+    s.webkitRelativePath = e[5];
+    return f;
+  }
+  host.userFile = userFile;
 
   // ------------------------------------------------------- FileReader --
   // readBlob is a Blob read as FileReader reads it: an ArrayBuffer, a
   // binary string, text (decoded as said, UTF-8 by default and by a BOM)
   // or a data: URL.
   function readBlob(b, kind, enc) {
-    var u = b[$$bytes];
+    var u = bytesOf(b);
     function binary() {
       var out = "";
       for (var i = 0; i < u.length; i += 8192) out += String.fromCharCode.apply(null, u.subarray(i, i + 8192));
@@ -5486,8 +5508,7 @@
     readAsDataURL(b) { blobArg(b, "readAsDataURL", "FileReaderSync"); return readBlob(b, "DataURL"); }
   }
   host.FileReaderSync = FileReaderSync;
-  // FileList: a file input's files (the user can't choose files for a
-  // page yet, so it's always empty; other inputs have none, null), or a
+  // FileList: a file input's files (other inputs have none, null), or a
   // DataTransfer's.
   function FileList() { throw new TypeError("Illegal constructor"); }
   function filesOf(l) { return (l && l[$$slot]) || []; }
@@ -5602,17 +5623,21 @@
   def(g, "DataTransfer", DataTransfer);
   if (g.HTMLInputElement) {
     var fileLists = new WeakMap();
+    var setFiles = function (el, l) {
+      fileLists.set(el, l);
+      host.filesSet(el, filesOf(l).map(function (f) { return f.name; }));
+    };
     Object.defineProperty(g.HTMLInputElement.prototype, "files", { enumerable: true, configurable: true,
       get: function files() {
         if (String(this.type) !== "file") return null;
         var l = fileLists.get(this);
-        if (!l) { l = Object.create(FileList.prototype); fileLists.set(this, l); }
+        if (!l) { l = fileList([]); fileLists.set(this, l); }
         return l;
       },
       set: function files(v) {
         if (v === null || String(this.type) !== "file") return;
         if (!(v instanceof FileList)) throw new TypeError("Failed to set the 'files' property on 'HTMLInputElement': The provided value is not of type 'FileList'.");
-        fileLists.set(this, v);
+        setFiles(this, v);
       } });
     // a file input's value: the fake path and its first file's name
     var inValue = (function () {
@@ -5629,18 +5654,37 @@
       set: function value(v) {
         if (String(this.type) === "file") {
           if (String(v) !== "") throw new DOMException("Failed to set the 'value' property on 'HTMLInputElement': This input element accepts a filename, which may only be programmatically set to the empty string.", "InvalidStateError");
-          fileLists.delete(this); return;
+          setFiles(this, fileList([])); return;
         }
         inValue.set.call(this, v);
       } });
-    // showPicker opens a date's or a colour's; the rest have none a
-    // script can show here, and just check what browsers check.
+    host.fileHooks({
+      // the user chose files for el, or its form was reset (its list's
+      // emptied, whoever else has it)
+      choose: function (el, entries) { fileLists.set(el, fileList(entries.map(userFile))); },
+      clear: function (el) {
+        var l = fileLists.get(el);
+        if (l) { for (var i = 0; i < l[$$slot].length; i++) delete l[i]; l[$$slot] = []; }
+      },
+      // a form's data, submitted: [name, value], or a file's [name, its
+      // name, type, bytes (if wanted)]; null in the midst of making it.
+      entries: function (form, submitter, bodies) {
+        if (buildingEntries.has(form)) return null;
+        return new FormData(form, submitter)[$$list].map(function (p) {
+          var v = p[1];
+          return isBlob(v) ? [p[0], v.name, v.type, bodies ? blobBuffer(v) : null] : [p[0], String(v)];
+        });
+      },
+    });
+    // showPicker opens a date's or a colour's, or has the user choose
+    // files; the rest have none a script can show here, and just check
+    // what browsers check.
     var picker = function (I) {
       return function showPicker() {
         if (this.disabled || this.readOnly && I === "HTMLInputElement")
           throw new DOMException("Failed to execute 'showPicker' on '" + I + "': HTMLInputElement::showPicker() cannot be used on immutable controls.", "InvalidStateError");
         if (!host.userActive(true))
-          throw new DOMException("Failed to execute 'showPicker' on '" + I + "': " + I + "::showPicker() requires a user gesture.", "NotAllowedError");
+          throw new DOMException("Failed to execute 'showPicker' on '" + I + "': " + I + "::showPicker() requires user activation.", "NotAllowedError");
         host.showPicker(this);
       };
     };
@@ -5894,7 +5938,7 @@
       b[$$list].forEach(function (p) {
         var head = "--" + bd + "\r\nContent-Disposition: form-data; name=\"" + esc(p[0]) + "\"";
         if (isBlob(p[1])) {
-          parts.push(head + "; filename=\"" + esc(p[1].name || "blob") + "\"\r\nContent-Type: " + (p[1].type || "application/octet-stream") + "\r\n\r\n", p[1], "\r\n");
+          parts.push(head + "; filename=\"" + esc(p[1].name === undefined ? "blob" : p[1].name) + "\"\r\nContent-Type: " + (p[1].type || "application/octet-stream") + "\r\n\r\n", p[1], "\r\n");
         } else parts.push(head + "\r\n\r\n" + String(p[1]).replace(/\r?\n|\r/g, "\r\n") + "\r\n");
       });
       parts.push("--" + bd + "--\r\n");
@@ -8059,7 +8103,21 @@
     Object.defineProperty(C.prototype, Symbol.toStringTag, { value: C.name, configurable: true });
     def(g, C.name, C);
   });
-  Blob.prototype.stream = function stream() { return bytesStream(blobBuffer(this)); };
+  Blob.prototype.stream = function stream() {
+    var b = this, at = 0;
+    if (!isBlob(b)) throw new TypeError("Illegal invocation");
+    if (b[$$bytes]) return bytesStream(blobBuffer(b));
+    // (a file of the user's: a piece at a time)
+    return new ReadableStream({
+      type: "bytes",
+      pull: function (c) {
+        var end = Math.min(at + 262144, b.size);
+        c.enqueue(new Uint8Array(blobBuffer(b.slice(at, end))));
+        at = end;
+        if (at >= b.size) c.close();
+      }
+    });
+  };
 
   // -------------------------------------------------- Request, Response --
   function fetchURL(s, what) {

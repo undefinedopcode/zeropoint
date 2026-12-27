@@ -235,34 +235,37 @@ type Zero struct {
 	// swNav is the service worker client its navigation's made; swDoc its
 	// document's (serviceworker.go).
 	swNav, swDoc   atomic.Pointer[swClient]
-	related        *dom.Node                 // the pointer's going there, or came from there (hovered)
-	activeUntil    time.Time                 // transient user activation
-	audioOut       *audio.Mixer              // (ZeroOptions.Audio)
-	capture        CaptureDevices            // (ZeroOptions.Capture)
-	rtcLoopback    bool                      // (ZeroOptions.RTCLoopbackOnly)
-	noRTC          bool                      // (ZeroOptions.NoWebRTC)
-	pipOpen        func(*PiP)                // (ZeroOptions.PictureInPicture)
-	nowPlaying     func(*Zero, *Playing)     // (ZeroOptions.NowPlaying)
-	nowWas         *Playing                  // what it was last told
-	nowEnv         atomic.Pointer[scriptEnv] // the document that's playing it
-	noWindows      bool                      // (ZeroOptions.NoWindows)
-	perms          Permissions               // (ZeroOptions.Permissions)
-	notifier       Notifier                  // (ZeroOptions.Notifier)
-	gamepads       Gamepads                  // (ZeroOptions.Gamepads)
-	speech         SpeechSynthesizer         // (ZeroOptions.Speech)
-	recognizer     SpeechRecognizer          // (ZeroOptions.Recognizer)
-	credStore      CredentialStore           // (ZeroOptions.Credentials)
-	credPrompt     CredentialPrompt          // (ZeroOptions.CredentialPrompt)
-	autoplay       bool                      // (ZeroOptions.Autoplay, for frames)
-	autoplayPolicy atomic.Int32              // an AutoplayPolicy (SetAutoplay)
-	mediaRects     map[*dom.Node][4]float32  // media elements' content boxes in the view, as last painted
-	handle         uint64                    // its window's, for other windows' scripts (zscriptframe.go)
-	popup                                    // the windows window.open made, and the one it is (zeropopup.go)
-	unseenSet      atomic.Bool               // SetVisible's last
-	unseen         bool                      // the page isn't seen (its goroutine's; the top's)
-	unseenAt       time.Time                 // since when it's been so, or seen
-	heardAt        time.Time                 // when it last made a sound, unseen
-	frameFocusReq  string                    // a frame's control to give the focus to
+	related        *dom.Node                               // the pointer's going there, or came from there (hovered)
+	activeUntil    time.Time                               // transient user activation
+	audioOut       *audio.Mixer                            // (ZeroOptions.Audio)
+	capture        CaptureDevices                          // (ZeroOptions.Capture)
+	rtcLoopback    bool                                    // (ZeroOptions.RTCLoopbackOnly)
+	noRTC          bool                                    // (ZeroOptions.NoWebRTC)
+	pipOpen        func(*PiP)                              // (ZeroOptions.PictureInPicture)
+	chooseFn       func(context.Context, FileAsk) []string // (ZeroOptions.ChooseFiles)
+	choosing       *choosing                               // a dialog open (the top page's)
+	filesIn        []func()                                // (postFiles; under mu)
+	nowPlaying     func(*Zero, *Playing)                   // (ZeroOptions.NowPlaying)
+	nowWas         *Playing                                // what it was last told
+	nowEnv         atomic.Pointer[scriptEnv]               // the document that's playing it
+	noWindows      bool                                    // (ZeroOptions.NoWindows)
+	perms          Permissions                             // (ZeroOptions.Permissions)
+	notifier       Notifier                                // (ZeroOptions.Notifier)
+	gamepads       Gamepads                                // (ZeroOptions.Gamepads)
+	speech         SpeechSynthesizer                       // (ZeroOptions.Speech)
+	recognizer     SpeechRecognizer                        // (ZeroOptions.Recognizer)
+	credStore      CredentialStore                         // (ZeroOptions.Credentials)
+	credPrompt     CredentialPrompt                        // (ZeroOptions.CredentialPrompt)
+	autoplay       bool                                    // (ZeroOptions.Autoplay, for frames)
+	autoplayPolicy atomic.Int32                            // an AutoplayPolicy (SetAutoplay)
+	mediaRects     map[*dom.Node][4]float32                // media elements' content boxes in the view, as last painted
+	handle         uint64                                  // its window's, for other windows' scripts (zscriptframe.go)
+	popup                                                  // the windows window.open made, and the one it is (zeropopup.go)
+	unseenSet      atomic.Bool                             // SetVisible's last
+	unseen         bool                                    // the page isn't seen (its goroutine's; the top's)
+	unseenAt       time.Time                               // since when it's been so, or seen
+	heardAt        time.Time                               // when it last made a sound, unseen
+	frameFocusReq  string                                  // a frame's control to give the focus to
 	frameScan      struct {
 		doc   *zeroDoc
 		shape uint64
@@ -392,6 +395,12 @@ type ZeroOptions struct {
 	// has one); nil: pages are told there's no picture-in-picture. It's
 	// called on the page's goroutine and mustn't block.
 	PictureInPicture func(*PiP)
+	// ChooseFiles asks the user for files (<input type=file>, the file
+	// pickers), and gives their paths: none, if they'd rather not. It's
+	// called on a goroutine of its own, and returns once the user has
+	// chosen or the context's done (package web/filepick has the desktop's
+	// dialogs); nil: pages can't ask.
+	ChooseFiles func(context.Context, FileAsk) []string
 }
 
 // NewZero is a Zero engine showing nothing yet.
@@ -405,7 +414,7 @@ func NewZero(o ZeroOptions) *Zero {
 	}
 	z := &Zero{dark: o.Dark, followFn: o.Follow, hist: NewHistory(), images: map[string]*zeroImage{},
 		scripts: o.Scripts, consoleFn: o.Console, storageDir: o.StorageDir, tl: o.Timeline, audioOut: o.Audio, autoplay: o.Autoplay,
-		capture: o.Capture, perms: o.Permissions, notifier: o.Notifier, gamepads: o.Gamepads, speech: o.Speech, recognizer: o.Recognizer, credStore: o.Credentials, credPrompt: o.CredentialPrompt, protoHandlers: o.ProtocolHandlers, rtcLoopback: o.RTCLoopbackOnly, noRTC: o.NoWebRTC, noWindows: o.NoWindows, downloadFn: o.Download, iconsOn: o.Icons, nowPlaying: o.NowPlaying, pipOpen: o.PictureInPicture, blockerState: blockerState{blocker: o.Blocker}}
+		capture: o.Capture, perms: o.Permissions, notifier: o.Notifier, gamepads: o.Gamepads, speech: o.Speech, recognizer: o.Recognizer, credStore: o.Credentials, credPrompt: o.CredentialPrompt, protoHandlers: o.ProtocolHandlers, rtcLoopback: o.RTCLoopbackOnly, noRTC: o.NoWebRTC, noWindows: o.NoWindows, downloadFn: o.Download, iconsOn: o.Icons, nowPlaying: o.NowPlaying, pipOpen: o.PictureInPicture, chooseFn: o.ChooseFiles, blockerState: blockerState{blocker: o.Blocker}}
 	z.fetch = &frameFetcher{f: f, z: z}
 	z.prefDark.Store(o.Dark)
 	if o.Autoplay {
@@ -422,14 +431,15 @@ func NewZero(o ZeroOptions) *Zero {
 var _ Engine = (*Zero)(nil)
 
 type zeroDoc struct {
-	pdf      *pdfText     // a PDF's, over its pages
-	hider    *pageHider   // what's hidden in it (nil: nothing, or it's not been asked)
-	sticky   bool         // the user has interacted with it (sticky activation)
-	initial  bool         // the blank a window or frame begins with
-	histDoc  int          // the document number of its session history entries
-	referrer string       // document.referrer: the Referer its navigation sent
-	csp      []*cspPolicy // its response's Content Security Policies
-	memo     *layout.Memo // what its layouts measured, for the next
+	chosen   map[*dom.Node][]chosenFile // the files its file inputs have
+	pdf      *pdfText                   // a PDF's, over its pages
+	hider    *pageHider                 // what's hidden in it (nil: nothing, or it's not been asked)
+	sticky   bool                       // the user has interacted with it (sticky activation)
+	initial  bool                       // the blank a window or frame begins with
+	histDoc  int                        // the document number of its session history entries
+	referrer string                     // document.referrer: the Referer its navigation sent
+	csp      []*cspPolicy               // its response's Content Security Policies
+	memo     *layout.Memo               // what its layouts measured, for the next
 	url      *url.URL
 	here     *url.URL // what history.pushState made its URL (nil: url)
 	base     *url.URL
@@ -1100,6 +1110,7 @@ func (z *Zero) layoutIn(ts *text.System, w, h float32) {
 	if z.inYield() {
 		return // painted as it is till the task's done
 	}
+	z.takeFiles()
 	z.refreshDue()
 	z.mu.Lock()
 	d, imgGen, dark := z.doc, z.imgGen, z.dark
@@ -1269,6 +1280,7 @@ func (z *Zero) turnTo(d *zeroDoc, ts *text.System) {
 	if z.form != nil {
 		gen = z.form.gen + 1 // the toolkit's controls go
 	}
+	z.stopChoosing()
 	z.form = parseForm(d)
 	z.watchSelects(d)
 	z.form.dates = z.dateLocale()

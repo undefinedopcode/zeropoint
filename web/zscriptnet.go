@@ -904,6 +904,7 @@ func (e *scriptEnv) setupNet() {
 	e.setupWorkers(host)
 	e.setupRealms(host)
 	e.setupBlobs(host)
+	e.setupFiles(host)
 	e.setupSockets(host)
 	e.hostObj = host
 	e.rangeOps(host)

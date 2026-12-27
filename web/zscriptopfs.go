@@ -41,7 +41,7 @@ func (e *scriptEnv) setupOPFS() {
 	open, seq := map[int]*opfsOpen{}, 0
 	host.SetOperation("opfs", 0, func(c js.Call) js.Value {
 		v, err := func() (js.Value, error) {
-			s, ok := e.opfs()
+			own, ok := e.opfs()
 			if !ok {
 				return js.Undefined, &opfsErr{"SecurityError", "Storage directory access is denied."}
 			}
@@ -61,17 +61,45 @@ func (e *scriptEnv) setupOPFS() {
 				open[seq] = o
 				return js.Float(float64(seq)), nil
 			}
+			// (a path of the user's is their files' store's to deal with)
+			s, mine := own, false
+			for _, i := range []int{1, 2} {
+				if l := names(i); len(l) > 0 && l[0] == localMark {
+					s, mine = e.local().opfsStore, true
+				}
+			}
 			num := func(i int) int64 { return int64(min(c.Arg(i).ToNumber(), 1<<53)) }
 			switch op := c.Arg(0).String(); op {
 			case "root":
 				return js.Undefined, nil
 			case "get":
-				return js.Undefined, s.get(names(1), c.Arg(2).Truthy(), c.Arg(3).Truthy())
+				p, dir, create := names(1), c.Arg(2).Truthy(), c.Arg(3).Truthy()
+				if mine {
+					if err := e.localMay(p, false); err != nil {
+						return js.Undefined, err
+					}
+				}
+				return js.Undefined, s.get(p, dir, create)
 			case "remove":
+				if mine {
+					if err := e.localMay(names(1), true); err != nil {
+						return js.Undefined, err
+					}
+				}
 				return js.Undefined, s.remove(names(1), c.Arg(2).Truthy())
 			case "move":
+				if mine {
+					if err := errors.Join(e.localMay(names(1), true), e.localMay(names(2), true)); err != nil {
+						return js.Undefined, errLocalDenied
+					}
+				}
 				return js.Undefined, s.move(names(1), names(2))
 			case "list":
+				if mine {
+					if err := e.localMay(names(1), false); err != nil {
+						return js.Undefined, err
+					}
+				}
 				l, err := s.list(names(1))
 				out := make([]any, len(l))
 				for i, x := range l {
@@ -91,10 +119,18 @@ func (e *scriptEnv) setupOPFS() {
 				o.Set("type", js.Str(t))
 				return o.Value(), nil
 			case "stream":
+				if mine {
+					if err := e.localMay(names(1), true); err != nil {
+						return js.Undefined, err
+					}
+				}
 				return keep(s.open(e.ctx, names(1), true, c.Arg(2).Truthy(), c.Arg(3).String()))
 			case "hold":
 				return keep(s.hold(e.ctx, names(1)))
 			case "sync":
+				if mine {
+					return js.Undefined, &opfsErr{"InvalidStateError", "Access Handles may only be created on temporary file systems"}
+				}
 				return keep(s.open(e.ctx, names(1), false, true, c.Arg(2).String()))
 			default:
 				id := int(c.Arg(1).ToNumber())
@@ -148,6 +184,7 @@ func (e *scriptEnv) setupOPFS() {
 		e.fsOutFn, e.fsInFn = c.Arg(0), c.Arg(1)
 		return js.Undefined
 	})
+	e.setupPickers(host)
 	e.hostBuiltin("opfs", scriptOPFS)
 }
 

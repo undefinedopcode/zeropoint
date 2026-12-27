@@ -1,10 +1,8 @@
 package web
 
 import (
-	"bytes"
 	"fmt"
 	"math"
-	"mime/multipart"
 	"net/url"
 	"strconv"
 	"strings"
@@ -182,7 +180,10 @@ func inputField(n *dom.Node) *zfield {
 	case "button":
 		f.kind, f.label = fieldButton, f.value
 	case "file":
-		f.kind, f.label = fieldFile, "Choose File"
+		f.kind, f.label = fieldFile, "Choose file"
+		if n.HasAttr("multiple") || n.HasAttr("webkitdirectory") {
+			f.label = "Choose files"
+		}
 	case "hidden":
 		f.kind = fieldHidden
 	case "range":
@@ -298,7 +299,18 @@ func (z *Zero) formReset(form *dom.Node) {
 		}
 	}
 	if z.form != nil {
-		z.form.reset(form)
+		z.resetFields(form)
+	}
+}
+
+// resetFields puts form's fields back as the page has them, and takes its
+// files.
+func (z *Zero) resetFields(form *dom.Node) {
+	z.form.reset(form)
+	for _, f := range z.form.fields {
+		if f.form == form && f.kind == fieldFile {
+			z.clearFiles(z.form.doc, f.n)
+		}
 	}
 }
 
@@ -317,6 +329,12 @@ var formSelf = &zfield{kind: fieldHidden}
 // submission is where submitting f's form goes, with submitter (nil:
 // none, Enter in a field) the button that did it; post is nil for a GET.
 func (fm *zform) submission(f, submitter *zfield) (*url.URL, *formPost, bool) {
+	return fm.submissionBy(f, submitter, nil)
+}
+
+// submissionBy is submission with the form's data as the page's scripts
+// have it (nil: there are none, or they don't say).
+func (fm *zform) submissionBy(f, submitter *zfield, e *scriptEnv) (*url.URL, *formPost, bool) {
 	form := f.form
 	if form == nil {
 		return nil, nil, false
@@ -336,8 +354,69 @@ func (fm *zform) submission(f, submitter *zfield) (*url.URL, *formPost, bool) {
 		}
 		return form.Attr(name)
 	}
-	var names, values []string
-	add := func(n, v string) { names, values = append(names, n), append(values, v) }
+	multi := strings.EqualFold(strings.TrimSpace(formAttr("method")), "post") && strings.EqualFold(strings.TrimSpace(formAttr("enctype")), "multipart/form-data")
+	var by *dom.Node
+	if submitter != nil {
+		by = submitter.n
+	}
+	entries, said := e.formEntries(form, by, multi)
+	if said && entries == nil {
+		return nil, nil, false // (submitted as its data's being gathered)
+	}
+	if !said {
+		entries = fm.entries(form, submitter, multi)
+	}
+	base := fm.doc.base
+	if base == nil {
+		base = fm.doc.url
+	}
+	target := base
+	if action := strings.TrimSpace(formAttr("action")); action != "" {
+		u, err := base.Parse(action)
+		if err != nil {
+			return nil, nil, false
+		}
+		target = u
+	}
+	if target == nil || strings.EqualFold(target.Scheme, "javascript") {
+		return nil, nil, false
+	}
+	u := *target
+	u.Fragment = ""
+	enc := formEncoding(form, fm.doc.dom)
+	for k, x := range entries {
+		if x.name == "_charset_" && (x.value == "" || x.value == "UTF-8" && said) && !x.file {
+			entries[k].value = "UTF-8"
+			if enc != nil {
+				entries[k].value = encodingTitle(enc.Name)
+			}
+		}
+	}
+	if !strings.EqualFold(strings.TrimSpace(formAttr("method")), "post") {
+		u.RawQuery = urlEncode(entries, enc)
+		return &u, nil, true
+	}
+	p := &formPost{ctype: "application/x-www-form-urlencoded", from: fm.doc.hereURL()}
+	switch strings.ToLower(strings.TrimSpace(formAttr("enctype"))) {
+	case "multipart/form-data":
+		p.body, p.ctype = multipartBody(entries, func(s string) string { return encodeIn(enc, s) })
+	case "text/plain":
+		var sb strings.Builder
+		for _, x := range entries {
+			sb.WriteString(x.name + "=" + x.value + "\r\n")
+		}
+		p.body, p.ctype = []byte(encodeIn(enc, sb.String())), "text/plain"
+	default:
+		p.body = []byte(urlEncode(entries, enc))
+	}
+	return &u, p, true
+}
+
+// entries is form's data, submitted by submitter (nil: none), with
+// files' contents if bodies.
+func (fm *zform) entries(form *dom.Node, submitter *zfield, bodies bool) []formEntry {
+	var out []formEntry
+	add := func(n, v string) { out = append(out, formEntry{name: n, value: v}) }
 	for _, o := range fm.fields {
 		if o.form != form || o.disabled || o.name == "" && !(o == submitter && o.image) {
 			continue
@@ -365,7 +444,17 @@ func (fm *zform) submission(f, submitter *zfield) (*url.URL, *formPost, bool) {
 		case fieldColor:
 			add(o.name, strings.ToLower(v.color.Hex()))
 		case fieldFile:
-			add(o.name, "")
+			files := fm.doc.chosen[o.n]
+			if len(files) == 0 {
+				out = append(out, formEntry{name: o.name, file: true})
+			}
+			for _, c := range files {
+				x := formEntry{name: o.name, value: c.name, file: true, ctype: c.ctype}
+				if bodies && c.localFile != nil {
+					x.data, _ = c.read(0, c.info.Size())
+				}
+				out = append(out, x)
+			}
 		case fieldSubmit:
 			if o != submitter {
 				continue
@@ -382,71 +471,22 @@ func (fm *zform) submission(f, submitter *zfield) (*url.URL, *formPost, bool) {
 			}
 		}
 	}
-	base := fm.doc.base
-	if base == nil {
-		base = fm.doc.url
-	}
-	target := base
-	if action := strings.TrimSpace(formAttr("action")); action != "" {
-		u, err := base.Parse(action)
-		if err != nil {
-			return nil, nil, false
-		}
-		target = u
-	}
-	if target == nil || strings.EqualFold(target.Scheme, "javascript") {
-		return nil, nil, false
-	}
-	u := *target
-	u.Fragment = ""
-	enc := formEncoding(form, fm.doc.dom)
-	for k, n := range names {
-		if n == "_charset_" && values[k] == "" {
-			values[k] = "UTF-8"
-			if enc != nil {
-				values[k] = encodingTitle(enc.Name)
-			}
-		}
-	}
-	if !strings.EqualFold(strings.TrimSpace(formAttr("method")), "post") {
-		u.RawQuery = urlEncode(names, values, enc)
-		return &u, nil, true
-	}
-	p := &formPost{ctype: "application/x-www-form-urlencoded", from: fm.doc.hereURL()}
-	switch strings.ToLower(strings.TrimSpace(formAttr("enctype"))) {
-	case "multipart/form-data":
-		var body bytes.Buffer
-		w := multipart.NewWriter(&body)
-		for k, n := range names {
-			w.WriteField(encodeIn(enc, n), encodeIn(enc, values[k]))
-		}
-		w.Close()
-		p.body, p.ctype = body.Bytes(), w.FormDataContentType()
-	case "text/plain":
-		var sb strings.Builder
-		for k, n := range names {
-			sb.WriteString(n + "=" + values[k] + "\r\n")
-		}
-		p.body, p.ctype = []byte(encodeIn(enc, sb.String())), "text/plain"
-	default:
-		p.body = []byte(urlEncode(names, values, enc))
-	}
-	return &u, p, true
+	return out
 }
 
 // urlEncode encodes fields in order (url.Values would sort them), as
 // application/x-www-form-urlencoded in enc (nil: UTF-8).
-func urlEncode(names, values []string, enc *wurl.Encoding) string {
+func urlEncode(entries []formEntry, enc *wurl.Encoding) string {
 	esc := wurl.FormEncode
 	if enc != nil {
 		esc = enc.FormEncode
 	}
 	var sb strings.Builder
-	for k, n := range names {
+	for k, x := range entries {
 		if k > 0 {
 			sb.WriteByte('&')
 		}
-		sb.WriteString(esc(n) + "=" + esc(values[k]))
+		sb.WriteString(esc(x.name) + "=" + esc(x.value))
 	}
 	return sb.String()
 }
@@ -516,6 +556,12 @@ func (fm *zform) controlModes(pg *layout.Page) {
 			// (pageClick).
 			if c.Appearance != "none" && !pg.Unseen(f.n) {
 				pg.Controls[f.n] = layout.ControlBox
+			}
+		case fieldFile:
+			// (unseen, over something the page draws, the page has its
+			// clicks: pageClick)
+			if !pg.Unseen(f.n) {
+				pg.Controls[f.n] = layout.ControlContent
 			}
 		default:
 			pg.Controls[f.n] = layout.ControlBox
@@ -689,7 +735,7 @@ func (fm *zform) control(t *zp.Theme, f *zfield, mode layout.ControlMode) *zp.El
 	case fieldSubmit, fieldReset, fieldButton:
 		e = zp.Button(t, f.id, f.label)
 	case fieldFile:
-		e = zp.Button(t, f.id, f.label).Opacity(0.5)
+		return fm.fileControl(t, f)
 	case fieldRange:
 		e = zp.Slider(t, f.id, v.num, f.lo, f.hi, f.step)
 	case fieldColor:
@@ -698,6 +744,32 @@ func (fm *zform) control(t *zp.Theme, f *zfield, mode layout.ControlMode) *zp.El
 		return nil
 	}
 	if f.disabled && mode != layout.ControlContent { // (there its colours are the page's)
+		e.Opacity(0.5)
+	}
+	return e
+}
+
+// fileControl is a file input's, as browsers have it: a small button, and
+// the name of what's chosen, shortened in the middle, in the input's own
+// font.
+func (fm *zform) fileControl(t *zp.Theme, f *zfield) *zp.El {
+	k := fm.zoomed()
+	size, family, fg := 13.333*k, "", t.Text
+	if c := style.Of(f.n); c != nil {
+		size, family, fg = c.Font.Size*k, layout.FontFamily(c.Style), zpColor(c.Color)
+	}
+	text := func(s string) *zp.El { return zp.Text(s).Fg(fg).Font(family).Size(size) }
+	b := zp.Button(t, f.id, f.label).Padding(1*k, 7*k).Radius(min(t.ControlRadius, 4*k)).Size(size).H(zp.Pct(100)).MaxH(zp.Px(size*1.6 + 4)).NoWrap().Shrink(0)
+	name := []rune(chosenLabel(fm.doc.chosen[f.n], f))
+	tail := 0
+	if len(name) > 24 {
+		tail = 12
+	}
+	e := zp.Row(b, zp.Row(
+		text(string(name[:len(name)-tail])).Ellipsis().Shrink(1).MinW(zp.Px(0)),
+		text(string(name[len(name)-tail:])).NoWrap().Shrink(0),
+	).MinW(zp.Px(0)).Margin(0, 0, 0, 4*k)).Align(zp.Center).Clip()
+	if f.disabled {
 		e.Opacity(0.5)
 	}
 	return e
@@ -828,6 +900,8 @@ func (z *Zero) fieldEvent(e zp.Event) {
 			return
 		case fieldReset:
 			z.formReset(f.form)
+		case fieldFile:
+			z.chooseFiles(f.n)
 		}
 	}
 	switch e.(type) {
@@ -901,7 +975,7 @@ func (z *Zero) submitNow(f, submitter *zfield) {
 		}
 		return
 	}
-	u, post, ok := z.form.submission(f, submitter)
+	u, post, ok := z.form.submissionBy(f, submitter, z.scriptsOn())
 	if !ok {
 		return
 	}
@@ -1019,6 +1093,9 @@ func (z *Zero) pageClick(n *dom.Node) bool {
 			case fieldSubmit:
 				z.submit(f, f)
 				return true
+			case fieldFile:
+				z.chooseFiles(f.n) // (beside its button)
+				return true
 			case fieldReset:
 				z.formReset(f.form)
 				fm.gen++
@@ -1082,6 +1159,9 @@ func (z *Zero) labelClick(l *dom.Node) bool {
 		fm.pick(f)
 	case fieldSubmit:
 		z.submit(f, f)
+		return true
+	case fieldFile:
+		z.chooseFiles(f.n)
 		return true
 	default:
 		fm.focusReq = f.id
@@ -1652,6 +1732,9 @@ func (e *scriptEnv) inputTypeChanged(n *dom.Node, old string, had bool) {
 	}
 	nt := inputType(n)
 	om, nm := valueMode(ot), valueMode(nt)
+	if om == "filename" && nm != om && e.d != nil {
+		e.z.clearFiles(e.d, n)
+	}
 	if fm, f := e.field(n); f != nil {
 		cur, dirty := fm.dirtyValue(f)
 		e.z.reform(e.d)

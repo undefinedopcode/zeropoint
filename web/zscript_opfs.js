@@ -1,6 +1,8 @@
 // The origin private file system: navigator.storage.getDirectory() and
 // its handles, writable streams, and (in dedicated workers) access
 // handles. A handle is a path here; host.opfs does the work (opfs.go).
+// The user's files, by the pickers, are handles too, their paths begun
+// with "\0" (localfs.go): what's done to those they've been asked about.
 (function (g) {
   "use strict";
   var host = g.__host;
@@ -18,6 +20,15 @@
     var r = host.opfs.apply(host, arguments);
     if (r && r.failed) throw r.failed === "TypeError" ? new TypeError(r.message) : r.failed === "QuotaExceededError" ? new g.QuotaExceededError(r.message) : new DOMException(r.message, r.failed);
     return r;
+  }
+  var writes = { createWritable: 1, remove: 1, move: 1, removeEntry: 1, getFileHandle: 1, getDirectoryHandle: 1 };
+  function local(path) { return path[0] === "\0"; }
+  // ask has the user let the page have a file of theirs: "granted",
+  // "denied", or, if it can't ask now, "prompt".
+  function ask(h, write) {
+    return new Promise(function (resolve) {
+      if (!host.localAsk(h.path, h.kind === "directory", write, resolve)) resolve("prompt");
+    });
   }
   // later settles with v in a task of its own: what's asked of the file
   // system is done in order at once, but never answered at once. held are
@@ -58,6 +69,15 @@
         var h = handles.get(this);
         if (!h || !(this instanceof C)) throw new TypeError("Illegal invocation");
         if (arguments.length < n) throw new TypeError("Failed to execute '" + name + "' on '" + C.name + "': " + n + " argument" + (n > 1 ? "s" : "") + " required, but only " + arguments.length + " present.");
+        if (writes[name] && local(h.path) && host.localState(h.path, true) !== "granted") {
+          // (a change to a file of the user's: they're asked, if they can be)
+          var args = arguments;
+          if (name[0] === "g" && !(args[1] && args[1].create)) return later(f.apply(h, args));
+          return ask(h, true).then(function (s) {
+            if (s !== "granted") throw new DOMException("The request is not allowed by the user agent or the platform in the current context.", "NotAllowedError");
+            return later(f.apply(h, args));
+          });
+        }
         return later(f.apply(h, arguments));
       } catch (e) { return Promise.reject(e); }
     });
@@ -91,13 +111,18 @@
     if (!h) throw new TypeError("Failed to execute 'isSameEntry' on 'FileSystemHandle': parameter 1 is not of type 'FileSystemHandle'.");
     return h.kind === this.kind && same(h.path, this.path);
   });
-  async(Handle, "queryPermission", 0, function (o) { mode(o, "Failed to execute 'queryPermission' on 'FileSystemHandle': "); return "granted"; });
+  async(Handle, "queryPermission", 0, function (o) { var m = mode(o, "Failed to execute 'queryPermission' on 'FileSystemHandle': "); return local(this.path) ? host.localState(this.path, m === "readwrite") : "granted"; });
   function remove(path, o) {
     op("remove", path, !!(o && o.recursive));
     hold(path);
   }
   async(Handle, "remove", 0, function (o) { remove(this.path, o); });
-  async(Handle, "requestPermission", 0, function (o) { mode(o, "Failed to execute 'requestPermission' on 'FileSystemHandle': "); return "granted"; });
+  async(Handle, "requestPermission", 0, function (o) { 
+    var m = mode(o, "Failed to execute 'requestPermission' on 'FileSystemHandle': ") === "readwrite";
+    if (!local(this.path) || host.localState(this.path, m) === "granted") return "granted";
+    if (!host.userActive || !host.userActive(true)) throw new DOMException("Failed to execute 'requestPermission' on 'FileSystemHandle': User activation is required to request permissions.", "SecurityError");
+    return ask(this, m);
+  });
 
   async(FH, "createWritable", 0, function (o) {
     var m = o && o.mode;
@@ -106,6 +131,11 @@
     return new Writable(TOKEN, op("stream", this.path, !!(o && o.keepExistingData), m), m);
   });
   async(FH, "getFile", 0, function () {
+    if (local(this.path)) {
+      var u = host.localFile(this.path);
+      if (u.failed) throw new DOMException(u.message, u.failed);
+      return host.userFile(u);
+    }
     var r = op("read", this.path);
     return new File([r.data], this.path[this.path.length - 1], { type: r.type, lastModified: r.modified });
   });
@@ -308,6 +338,82 @@
     try { op("root"); } catch (e) { return Promise.reject(e); }
     return later(make("directory", []));
   } }.getDirectory });
+  // ---------------------------------------------------------- pickers --
+  if (g.document) {
+    var KNOWN = ["desktop", "documents", "downloads", "music", "pictures", "videos"];
+    // options is what a picker's asked, checked as browsers check it.
+    var options = function (o, what, types, Dict) {
+      function no(m) { return new TypeError("Failed to execute '" + what + "' on 'Window': " + m); }
+      function read(k, dict, m) { return no("Failed to read the '" + k + "' property from '" + dict + "': " + m); }
+      if (o === undefined || o === null) o = {};
+      if (typeof o !== "object" && typeof o !== "function") throw no("The provided value is not of type '" + Dict + "'.");
+      var out = {}, base = types ? "FilePickerOptions" : Dict, v;
+      if (types) out.excludeAcceptAllOption = !!o.excludeAcceptAllOption;
+      if ((v = o.id) !== undefined) {
+        out.id = v = String(v);
+        if (/[^A-Za-z0-9_-]/.test(v)) throw no("ID '" + v + "' contains invalid characters.");
+        if (v.length > 32) throw no("ID '" + v + "' cannot be longer than 32 characters.");
+      }
+      if ((v = o.startIn) !== undefined) {
+        var h = v !== null && typeof v === "object" && handles.get(v);
+        if (h) { if (local(h.path)) { out.startIn = h.path; out.startDir = h.kind === "directory"; } }
+        else if (KNOWN.indexOf(v = String(v)) < 0) throw read("startIn", base, "The provided value '" + v + "' is not a valid enum value of type WellKnownDirectory.");
+        else out.startIn = v;
+      }
+      if (types) {
+        out.types = [];
+        if ((v = o.types) !== undefined) {
+          if (v === null || typeof v !== "object" || typeof v[Symbol.iterator] !== "function") throw read("types", base, "The provided value cannot be converted to a sequence.");
+          for (var t of v) {
+            var kind = [t && t.description !== undefined ? String(t.description) : ""], a = t && t.accept;
+            if (a !== null && typeof a === "object") Object.keys(a).forEach(function (m) {
+              if (!/^[^\/\s;]+\/[^\/\s;]+$/.test(m)) throw no("Invalid type: " + m);
+              var l = a[m];
+              l = l !== null && typeof l === "object" && typeof l[Symbol.iterator] === "function" ? Array.from(l, String) : [String(l)];
+              l.forEach(function (x) {
+                if (x[0] !== ".") throw no("Extension '" + x + "' must start with '.'.");
+                if (/[^A-Za-z0-9.+]/.test(x)) throw no("Extension '" + x + "' contains invalid characters.");
+                if (x[x.length - 1] === ".") throw no("Extension '" + x + "' must not end with '.'.");
+                if (x.length > 16) throw no("Extension '" + x + "' cannot be longer than 16 characters.");
+              });
+              kind = kind.concat(l.length ? l : m); // (its extensions say it better than its type)
+            });
+            if (kind.length > 1) out.types.push(kind);
+          }
+        }
+        if (out.excludeAcceptAllOption && !out.types.length) throw no("Need at least one accepted type");
+      }
+      return out;
+    };
+    var pick = function (name, what, Dict, more, give) {
+      Object.defineProperty(g, name, { writable: true, enumerable: true, configurable: true, value: { [name]: function () {
+        var o;
+        try {
+          if (this !== undefined && this !== null && this !== g) throw new TypeError("Illegal invocation");
+          o = options(arguments[0], name, what !== "directory", Dict);
+          if (arguments[0]) more(o, arguments[0]);
+        } catch (e) { return Promise.reject(e); }
+        return new Promise(function (resolve, reject) {
+          function done(r) {
+            if (!r.failed) return resolve(give(r));
+            reject(new DOMException("Failed to execute '" + name + "' on 'Window': " + r.message, r.failed));
+          }
+          var r = host.pick(what, o, done);
+          if (r) done(r);
+        });
+      } }[name] });
+    };
+    var one = function (l) { return make("file", l[0]); };
+    pick("showDirectoryPicker", "directory", "DirectoryPickerOptions", function (out, o) {
+      var m = o.mode;
+      if (m === undefined) return;
+      out.mode = m = String(m);
+      if (m !== "read" && m !== "readwrite") throw new TypeError("Failed to execute 'showDirectoryPicker' on 'Window': Failed to read the 'mode' property from 'DirectoryPickerOptions': The provided value '" + m + "' is not a valid enum value of type FileSystemPermissionMode.");
+    }, function (l) { return make("directory", l[0]); });
+    pick("showOpenFilePicker", "open", "OpenFilePickerOptions", function (out, o) { out.multiple = !!o.multiple; }, function (l) { return l.map(function (p) { return make("file", p); }); });
+    pick("showSaveFilePicker", "save", "SaveFilePickerOptions", function (out, o) { if (o.suggestedName !== undefined && o.suggestedName !== null) out.suggestedName = String(o.suggestedName); }, one);
+  }
+
   // (constructor comes last, as with the engine's own interfaces)
   [Handle, FH, DH, Writable, g.FileSystemSyncAccessHandle].forEach(function (C) {
     if (!C) return;
