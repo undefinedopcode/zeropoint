@@ -297,6 +297,10 @@ type Reset struct {
 	AspectRatioText string
 	// Said are the said properties' computed values (said.go), interned.
 	Said [nSaid]uint16
+	// SVGOwn are SVG's properties that aren't inherited (svgprops.go), those
+	// that are set; SVGSized says width (1) and height (2) are.
+	SVGOwn   map[string]string
+	SVGSized uint8
 	// BorderImage is border-image-source (nil: none); the rest of
 	// border-image is said (BorderImageParts).
 	BorderImage *Image

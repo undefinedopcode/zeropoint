@@ -358,9 +358,6 @@ var byText = map[string]bool{
 
 // textOf is p's computed value to blend by.
 func textOf(s *Style, p string) string {
-	if v := s.SVG[p]; v != "" {
-		return v
-	}
 	v, _ := ValueIn(s, p, 0, 0, false)
 	return v
 }
@@ -423,6 +420,8 @@ func blendText(p string, a, b []css.Token, t float64, whole bool) ([]css.Token, 
 		}
 		f, ok := blendFilters(x, y, t)
 		return filterToks(f), ok
+	case "d":
+		return blendPaths(a, b, t)
 	case "stroke-dasharray":
 		// Each list over and over, till both end together.
 		x, y := listItems(a), listItems(b)

@@ -335,6 +335,12 @@ func fontSizeAttr(v string) string {
 // pixels).
 func svgHints(n *dom.Node) []css.Decl {
 	var out []css.Decl
+	if p := n.Parent; p != nil && p.Namespace == "svg" && p.Tag != "foreignObject" {
+		return nil // (one in another has only attributes)
+	}
+	if t := svgTransformCSS(n.Attr("transform")); t != "" {
+		out = append(out, css.Decl{Name: "transform", Value: css.Tokenize(t)})
+	}
 	for _, name := range []string{"width", "height"} {
 		v := strings.TrimSpace(n.Attr(name))
 		if v == "" || strings.EqualFold(v, "auto") {
@@ -366,8 +372,10 @@ func svgHints(n *dom.Node) []css.Decl {
 // SVG too, and svgLengthAttrs those that are lengths.
 var svgAttrs = map[string]bool{"color": true, "cursor": true, "direction": true, "display": true, "font-stretch": true,
 	"font-variant": true, "image-rendering": true, "opacity": true, "overflow": true, "pointer-events": true,
+	"clip-path": true, "filter": true, "stop-color": true, "stop-opacity": true, "flood-color": true, "flood-opacity": true,
+	"lighting-color": true, "mask-type": true, "alignment-baseline": true, "baseline-shift": true, "transform-origin": true,
 	"text-decoration": true, "text-overflow": true, "text-rendering": true, "unicode-bidi": true,
-	"vector-effect": true, "visibility": true, "white-space": true, "writing-mode": true}
+	"vector-effect": true, "visibility": true, "writing-mode": true}
 
 var svgLengthAttrs = map[string]bool{"letter-spacing": true, "word-spacing": true}
 
@@ -378,6 +386,11 @@ func svgPaintHints(n *dom.Node) []css.Decl {
 	var out []css.Decl
 	for _, at := range n.Attrs {
 		switch at.Name {
+		case "fill":
+			switch n.Tag {
+			case "animate", "animateMotion", "animateTransform", "set":
+				continue // (theirs is another)
+			}
 		case "font-family", "font-weight", "font-style":
 		case "font-size":
 			// (A bare number is in user units: px.)
@@ -394,11 +407,18 @@ func svgPaintHints(n *dom.Node) []css.Decl {
 					out = append(out, css.Decl{Name: at.Name, Value: css.Tokenize(v + "px")})
 					continue
 				}
-			} else if !SVGPaintProps[at.Name] && !svgAttrs[at.Name] {
+			} else if svgInherited[at.Name] == nil && !svgAttrs[at.Name] {
 				continue
 			}
 		}
 		if v := css.TrimWS(css.Tokenize(at.Value)); len(v) > 0 {
+			if at.Name == "transform-origin" {
+				for i, t := range v {
+					if t.Kind == css.Number { // (user units)
+						v[i] = css.Token{Kind: css.Dimension, Num: t.Num, Unit: "px"}
+					}
+				}
+			}
 			out = append(out, css.Decl{Name: at.Name, Value: v})
 		}
 	}

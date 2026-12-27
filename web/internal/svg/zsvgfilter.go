@@ -80,7 +80,7 @@ func (r *renderer) filterOf(v string) *filterSpec {
 		if s := strings.TrimSpace(kp["color-interpolation-filters"]); s != "" && s != "inherit" {
 			sp = s
 		}
-		pr := fprim{kind: kind, p: kp, linear: sp == "linearRGB"}
+		pr := fprim{kind: kind, p: kp, linear: strings.EqualFold(sp, "linearRGB")}
 		for _, kk := range k.kids {
 			pr.kids = append(pr.kids, fprim{kind: primName(kk.name), p: r.props(kk)})
 		}

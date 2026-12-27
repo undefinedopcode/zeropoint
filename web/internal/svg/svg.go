@@ -562,8 +562,10 @@ func (r *renderer) draw(n *node, m icon.Affine, st state) {
 		}
 		r.image(p, m, st)
 	case "svg":
-		x, y := r.length(p["x"], r.vp[0]), r.length(p["y"], r.vp[1])
-		w, h := r.lengthOr(p["width"], r.vp[0], r.vp[0]), r.lengthOr(p["height"], r.vp[1], r.vp[1])
+		// (placed and sized by its attributes, whatever style sheets say,
+		// as browsers do)
+		x, y := r.length(n.attr["x"], r.vp[0]), r.length(n.attr["y"], r.vp[1])
+		w, h := r.lengthOr(n.attr["width"], r.vp[0], r.vp[0]), r.lengthOr(n.attr["height"], r.vp[1], r.vp[1])
 		vp := r.vp
 		if vb := numbers(n.attr["viewBox"]); len(vb) == 4 {
 			r.vp = [2]float64{vb[2], vb[3]}
@@ -595,8 +597,8 @@ func (r *renderer) draw(n *node, m icon.Affine, st state) {
 		x, y := r.length(p["x"], r.vp[0]), r.length(p["y"], r.vp[1])
 		mm := m.Mul(icon.Affine{1, 0, 0, 1, x, y})
 		if ref.name == "symbol" || ref.name == "svg" {
-			w := r.lengthOr(p["width"], r.vp[0], r.vp[0])
-			h := r.lengthOr(p["height"], r.vp[1], r.vp[1])
+			w := r.lengthOr(n.attr["width"], r.vp[0], r.vp[0])
+			h := r.lengthOr(n.attr["height"], r.vp[1], r.vp[1])
 			vp := r.vp
 			if vb := numbers(ref.attr["viewBox"]); len(vb) == 4 {
 				r.vp = [2]float64{vb[2], vb[3]}
@@ -806,7 +808,11 @@ func (r *renderer) shape(name string, p map[string]string) []icon.Seg {
 	diag := math.Hypot(w, h) / math.Sqrt2
 	switch name {
 	case "path":
-		segs, err := icon.ParsePath(p["d"])
+		d := p["d"]
+		if in, ok := strings.CutPrefix(d, `path("`); ok {
+			d = strings.TrimSuffix(in, `")`) // (a style's)
+		}
+		segs, err := icon.ParsePath(d)
 		if err != nil && len(segs) == 0 {
 			return nil
 		}
@@ -946,6 +952,9 @@ func absLength(s string) float64 {
 
 func unitLength(s string, base float64) float64 {
 	s = strings.TrimSpace(s)
+	if strings.HasPrefix(s, "calc(") {
+		return style.CalcPx(s, base)
+	}
 	for _, u := range []struct {
 		suffix string
 		k      float64

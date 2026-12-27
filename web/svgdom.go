@@ -128,7 +128,26 @@ func svgAttrs(n *dom.Node) map[string]string {
 			m[a.Name] = a.Value
 		}
 	}
+	// (what a style sheet says of its geometry instead)
+	if c := style.Of(n); c != nil && (len(c.SVGOwn) > 0 || c.SVGSized != 0) {
+		for _, p := range []string{"x", "y", "width", "height", "cx", "cy", "r", "rx", "ry", "d"} {
+			if v, ok := style.SVGDrawn(n, p); ok {
+				m[p] = v
+			}
+		}
+	}
 	return m
+}
+
+// svgGeo is geometry property p of n: a style sheet's, or its attribute.
+func svgGeo(n *dom.Node, p string) string {
+	if v, ok := style.SVGDrawn(n, p); ok {
+		if v == "auto" {
+			return ""
+		}
+		return v
+	}
+	return n.Attr(p)
 }
 
 func isSVGTag(n *dom.Node, tag string) bool {
@@ -174,7 +193,7 @@ func (e *scriptEnv) svgSize(vp *dom.Node) (w, h float64) {
 		}
 	}
 	pw, ph := e.svgViewport(vp)
-	return svg.Length(cmpOr(vp.Attr("width"), "100%"), pw), svg.Length(cmpOr(vp.Attr("height"), "100%"), ph)
+	return svg.Length(cmpOr(svgGeo(vp, "width"), "100%"), pw), svg.Length(cmpOr(svgGeo(vp, "height"), "100%"), ph)
 }
 
 func cmpOr(a, b string) string {
@@ -204,8 +223,21 @@ func parseNum(s string) (float64, bool) {
 	return v, true
 }
 
-// svgOwnTransform is what n's transform attribute does.
-func svgOwnTransform(n *dom.Node) icon.Affine {
+// svgOwnTransform is what n's transform does: its style's, or its
+// attribute's.
+func (e *scriptEnv) svgOwnTransform(n *dom.Node) icon.Affine {
+	if c := style.Of(n); c != nil && len(c.Transforms) > 0 {
+		t := style.SVGTransform(c.Style)
+		if strings.HasSuffix(t, "view-box") {
+			w, h := e.svgViewport(n)
+			return svg.StyleTransform(t, 0, 0, w, h)
+		}
+		b := e.svgBBox(n)
+		if b.empty() {
+			b = svgBounds{}
+		}
+		return svg.StyleTransform(t, b[0], b[1], b[2]-b[0], b[3]-b[1])
+	}
 	if t := n.Attr("transform"); t != "" {
 		return svg.Transform(t)
 	}
@@ -219,7 +251,7 @@ func (e *scriptEnv) svgViewportTransform(vp *dom.Node) icon.Affine {
 	x, y := 0.0, 0.0
 	if !outermostSVG(vp) {
 		pw, ph := e.svgViewport(vp)
-		x, y = svg.Length(vp.Attr("x"), pw), svg.Length(vp.Attr("y"), ph)
+		x, y = svg.Length(svgGeo(vp, "x"), pw), svg.Length(svgGeo(vp, "y"), ph)
 	}
 	return svg.ViewBoxTransform(vp.Attr("viewBox"), vp.Attr("preserveAspectRatio"), x, y, w, h)
 }
@@ -227,7 +259,7 @@ func (e *scriptEnv) svgViewportTransform(vp *dom.Node) icon.Affine {
 // svgCTM is getCTM's matrix: n's user space to its nearest viewport's
 // (screen: to the page's, from its outermost <svg>'s place).
 func (e *scriptEnv) svgCTM(n *dom.Node, screen bool) icon.Affine {
-	m := svgOwnTransform(n)
+	m := e.svgOwnTransform(n)
 	if isSVGTag(n, "svg") {
 		m = e.svgViewportTransform(n)
 		if !screen {
@@ -248,7 +280,7 @@ func (e *scriptEnv) svgCTM(n *dom.Node, screen bool) icon.Affine {
 			}
 			continue
 		}
-		m = svgOwnTransform(p).Mul(m)
+		m = e.svgOwnTransform(p).Mul(m)
 	}
 	return m
 }
@@ -313,11 +345,11 @@ func (e *scriptEnv) svgBBox(n *dom.Node) svgBounds {
 	w, h := e.svgViewport(n)
 	switch n.Tag {
 	case "image", "foreignObject", "use":
-		x, y := svg.Length(n.Attr("x"), w), svg.Length(n.Attr("y"), h)
+		x, y := svg.Length(svgGeo(n, "x"), w), svg.Length(svgGeo(n, "y"), h)
 		if n.Tag == "use" {
 			return e.svgUseBBox(n, x, y)
 		}
-		iw, ih := svg.Length(n.Attr("width"), w), svg.Length(n.Attr("height"), h)
+		iw, ih := svg.Length(svgGeo(n, "width"), w), svg.Length(svgGeo(n, "height"), h)
 		if n.Tag == "image" {
 			iw, ih = e.svgImageSize(n, iw, ih)
 		}
@@ -344,7 +376,7 @@ func (e *scriptEnv) svgBBox(n *dom.Node) svgBounds {
 		if (c.Tag == "image" || c.Tag == "foreignObject") && (cb[0] == cb[2] || cb[1] == cb[3]) {
 			continue // (nothing to draw)
 		}
-		m := svgOwnTransform(c)
+		m := e.svgOwnTransform(c)
 		if isSVGTag(c, "svg") {
 			m = e.svgViewportTransform(c)
 		}
@@ -377,7 +409,7 @@ func attrLookup(n *dom.Node) func(string) (string, bool) {
 // hasn't (or that's no good) is as its picture has it.
 func (e *scriptEnv) svgImageSize(n *dom.Node, w, h float64) (float64, float64) {
 	auto := func(k string, v float64) bool {
-		s := strings.TrimSpace(n.Attr(k))
+		s := strings.TrimSpace(svgGeo(n, k))
 		return s == "" || s == "auto" || v < 0
 	}
 	aw, ah := auto("width", w), auto("height", h)
@@ -416,10 +448,10 @@ func (e *scriptEnv) svgUseBBox(n *dom.Node, x, y float64) svgBounds {
 	switch of.Tag {
 	case "symbol", "svg":
 		vw, vh := e.svgViewport(n)
-		w, h := svg.Length(cmpOr(n.Attr("width"), cmpOr(of.Attr("width"), "100%")), vw), svg.Length(cmpOr(n.Attr("height"), cmpOr(of.Attr("height"), "100%")), vh)
+		w, h := svg.Length(cmpOr(svgGeo(n, "width"), cmpOr(svgGeo(of, "width"), "100%")), vw), svg.Length(cmpOr(svgGeo(n, "height"), cmpOr(svgGeo(of, "height"), "100%")), vh)
 		m = svg.ViewBoxTransform(of.Attr("viewBox"), of.Attr("preserveAspectRatio"), x, y, w, h)
 	default:
-		m = m.Mul(svgOwnTransform(of))
+		m = m.Mul(e.svgOwnTransform(of))
 	}
 	b.addBox(e.svgBBox(of), m)
 	return b
@@ -523,6 +555,7 @@ func (e *scriptEnv) svgLength(n *dom.Node, at float64) (total, x, y float64) {
 // outline's empty.
 func (e *scriptEnv) svgGeom(n *dom.Node, op string, args [4]float64) []float64 {
 	a, b := args[0], args[1]
+	e.envOf(n).z.scriptStyled()
 	if n == nil || n.Type != dom.ElementNode || n.Namespace != "svg" {
 		return nil
 	}
@@ -767,4 +800,115 @@ func (e *scriptEnv) svgChars(n *dom.Node) []svgChar {
 		}
 	}
 	return out
+}
+
+// svgValue is getComputedStyle's of an SVG element's geometry and
+// transform, which its attributes may say.
+func (cs *computedStyle) svgValue(c *style.Style, prop string) (string, bool) {
+	st := cs.e.envOf(cs.n).d.styler
+	switch prop {
+	case "x", "y", "cx", "cy", "r", "rx", "ry", "d":
+		return st.SVGValue(cs.n, prop), true
+	case "width", "height":
+		if t := cs.n.Tag; t != "rect" && t != "image" && t != "foreignObject" {
+			return "", false
+		}
+		v := st.SVGValue(cs.n, prop)
+		if undisplayed(cs.n) || c.Display.Kind == style.DisplayContents {
+			return v, true // (computed, not used)
+		}
+		if v == "auto" {
+			return "0px", true
+		}
+		w, h := cs.e.svgViewport(cs.n)
+		if prop == "height" {
+			w = h
+		}
+		if px, ok := st.UserLength(cs.n, v, w); ok {
+			return px32(float32(max(0, px))), true
+		}
+		return v, true
+	case "transform":
+		t := cs.n.Attr("transform")
+		switch cs.n.Tag {
+		case "pattern":
+			t = cs.n.Attr("patternTransform")
+		case "linearGradient", "radialGradient":
+			t = cs.n.Attr("gradientTransform")
+		}
+		if strings.TrimSpace(t) == "" || len(c.Transforms) > 0 || cs.n.Tag == "svg" && outermostSVG(cs.n) {
+			return "", false
+		}
+		m := svg.Transform(t)
+		out := make([]string, 6)
+		for i, v := range m {
+			out[i] = strconv.FormatFloat(v, 'g', 6, 64)
+		}
+		return "matrix(" + strings.Join(out, ", ") + ")", true
+	case "transform-origin":
+		if (cs.n.Tag != "svg" || !outermostSVG(cs.n)) && c.TransformOrigin == nil {
+			return "0px 0px", true
+		}
+	}
+	return "", false
+}
+
+// undisplayed says whether n or what it's in is display: none.
+func undisplayed(n *dom.Node) bool {
+	for ; n != nil && n.Type == dom.ElementNode; n = n.Parent {
+		if c := style.Of(n); c == nil || c.Display.Kind == style.DisplayNone {
+			return true
+		}
+	}
+	return false
+}
+
+// svgTextRects is where characters a to b (UTF-16 units) of text node n of
+// a <text> show.
+func (e *scriptEnv) svgTextRects(n *dom.Node, a, b int) [][4]float32 {
+	p := n.Parent
+	if _, ok := e.svgRect(p); !ok || a >= b {
+		return nil
+	}
+	// The characters laid out are the text's with its white space
+	// collapsed: they're met again in it, one by one.
+	var cs []svgChar
+	for _, c := range e.svgChars(p) {
+		if c.in == p {
+			cs = append(cs, c)
+		}
+	}
+	box := emptyBounds()
+	for t := p.FirstChild; t != nil && len(cs) > 0; t = t.Next {
+		if t.Type != dom.TextNode {
+			continue
+		}
+		at := 0
+		for _, r := range t.Data {
+			w := 1
+			if r > 0xffff {
+				w = 2
+			}
+			if r == '\t' {
+				r = ' '
+			}
+			if len(cs) > 0 && cs[0].Rune == r {
+				if c := cs[0]; t == n && at >= a && at < b && c.Placed {
+					box.add(c.Box[0], c.Box[1])
+					box.add(c.Box[2], c.Box[3])
+				}
+				cs = cs[1:]
+			}
+			at += w
+		}
+		if t == n {
+			break
+		}
+	}
+	if box.empty() {
+		return nil
+	}
+	on := emptyBounds()
+	on.addBox(box, e.svgCTM(p, true))
+	return [][4]float32{{float32(on[0]), float32(on[1]), float32(on[2] - on[0]), float32(on[3] - on[1])}}
 }

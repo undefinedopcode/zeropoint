@@ -1998,6 +1998,11 @@ func (cs *computedStyle) value(prop string) string {
 	if v, ok := cs.anchoredValue(c.Style, prop); ok {
 		return v
 	}
+	if cs.n.Namespace == "svg" {
+		if v, ok := cs.svgValue(c.Style, prop); ok {
+			return v
+		}
+	}
 	switch prop {
 	case "width", "height":
 		// The used size: the box's (its transforms left out), less its

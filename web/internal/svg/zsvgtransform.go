@@ -24,10 +24,6 @@ func (r *renderer) turned(n *node, p map[string]string, m icon.Affine, st, pst s
 		}
 		return m
 	}
-	var v [14]float64
-	for i := range v {
-		v[i], _ = strconv.ParseFloat(f[i], 64)
-	}
 	// The reference box: the viewport, from the user space's origin, or
 	// the element's own.
 	x, y, w, h := 0.0, 0.0, r.vp[0], r.vp[1]
@@ -37,9 +33,22 @@ func (r *renderer) turned(n *node, p map[string]string, m icon.Affine, st, pst s
 			x, y, w, h = b[0], b[1], b[2]-b[0], b[3]-b[1]
 		}
 	}
+	return m.Mul(StyleTransform(p["-zp-transform"], x, y, w, h))
+}
+
+// StyleTransform is a -zp-transform about its reference box.
+func StyleTransform(text string, x, y, w, h float64) icon.Affine {
+	f := strings.Fields(text)
+	if len(f) != 15 {
+		return icon.Identity
+	}
+	var v [14]float64
+	for i := range v {
+		v[i], _ = strconv.ParseFloat(f[i], 64)
+	}
 	ox, oy := x+v[10]+v[11]*w, y+v[12]+v[13]*h
 	t := icon.Affine{v[0], v[1], v[2], v[3], v[4] + v[6]*w + v[8]*h, v[5] + v[7]*w + v[9]*h}
-	return m.Mul(icon.Affine{1, 0, 0, 1, ox, oy}).Mul(t).Mul(icon.Affine{1, 0, 0, 1, -ox, -oy})
+	return icon.Affine{1, 0, 0, 1, ox, oy}.Mul(t).Mul(icon.Affine{1, 0, 0, 1, -ox, -oy})
 }
 
 // stillBox is n's bounding box before its transform, in its parent's

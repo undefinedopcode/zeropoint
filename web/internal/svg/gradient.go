@@ -30,6 +30,7 @@ func (r *renderer) gattr(g *node, name string) (string, bool) {
 func (r *renderer) stops(g *node, op float64) []gstop {
 	for seen := 0; g != nil && seen < 8; seen++ {
 		var out []gstop
+		var last style.Color
 		for _, k := range g.kids {
 			if k.name != "stop" {
 				continue
@@ -49,7 +50,20 @@ func (r *renderer) stops(g *node, op float64) []gstop {
 			if v, ok := p["stop-opacity"]; ok {
 				a = opacity(v)
 			}
-			out = append(out, gstop{off, premul(c, a*op)})
+			// Colours are blended as they are, not premultiplied: between
+			// two of different opacity, by steps.
+			c = style.Color{R: c.R, G: c.G, B: c.B, A: c.A * float32(a)}
+			if n := len(out); n > 0 && last.A != c.A && (last.R != c.R || last.G != c.G || last.B != c.B) && off > out[n-1].off {
+				const steps = 16
+				p := out[n-1].off
+				for i := 1; i < steps; i++ {
+					t := float32(i) / steps
+					mix := func(a, b float32) float32 { return a + (b-a)*t }
+					out = append(out, gstop{p + float64(t)*(off-p), premul(style.Color{R: mix(last.R, c.R), G: mix(last.G, c.G), B: mix(last.B, c.B), A: mix(last.A, c.A)}, op)})
+				}
+			}
+			last = c
+			out = append(out, gstop{off, premul(c, op)})
 		}
 		if len(out) > 0 {
 			return out

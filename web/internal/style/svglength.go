@@ -13,15 +13,22 @@ func (st *Styler) UserLength(n *dom.Node, text string, base float64) (px float64
 	if s == nil {
 		return 0, false
 	}
-	u := units{fu: st.fontUnits(&s.Font, false), em: float64(s.Font.Size), rem: float64(st.rootSize(false)),
-		vw: st.env.Width / 100, vh: st.env.Height / 100, seesView: st.viewSeer(), zoom: 1}
-	u.cq = func() (float64, float64) { return st.containerUnits(n) }
-	st.lines(&u, s.LineHeight, s.Font.Size, false)
+	u := st.unitsOf(n, s.Style)
 	l, ok := u.parseLength(css.Tokenize(text), allowPct|allowNeg|unitless)
 	if !ok {
 		return 0, false
 	}
 	return float64(l.Resolve(float32(base))), true
+}
+
+// unitsOf are n's units, its style being s, for a length read after it's
+// computed (unzoomed).
+func (st *Styler) unitsOf(n *dom.Node, s *Style) units {
+	u := units{fu: st.fontUnits(&s.Font, false), em: float64(s.Font.Size), rem: float64(st.rootSize(false)),
+		vw: st.env.Width / 100, vh: st.env.Height / 100, seesView: st.viewSeer(), zoom: 1}
+	u.cq = func() (float64, float64) { return st.containerUnits(n) }
+	st.lines(&u, s.LineHeight, s.Font.Size, false)
+	return u
 }
 
 // LengthText is a length or calc() as CSS writes it (its units still as

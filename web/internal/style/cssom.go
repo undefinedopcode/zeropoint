@@ -526,6 +526,8 @@ func (b *Block) shorthand(name string, lh []string, exact bool) (string, bool) {
 		if !strings.Contains(strings.Join(vals, " "), " ") {
 			return collapse4(vals), true
 		}
+	case "marker":
+		return vals[0], vals[0] == vals[1] && vals[1] == vals[2]
 	case "gap", "overflow", "overscroll-behavior", "place-content", "place-items", "place-self":
 		if vals[0] == vals[1] {
 			return vals[0], true
@@ -731,7 +733,7 @@ var numberProps = map[string]bool{
 	"line-height": true, "z-index": true, "opacity": true, "order": true, "flex-grow": true, "flex-shrink": true, "flex": true,
 	"tab-size": true, "scale": true, "rotate": true, "font": true, "font-weight": true, "aspect-ratio": true, "orphans": true, "widows": true,
 	"fill-opacity": true, "stroke-opacity": true, "stop-opacity": true, "flood-opacity": true, "stroke-miterlimit": true,
-	"stroke-width": true, "stroke-dasharray": true, "stroke-dashoffset": true, "zoom": true, "font-size-adjust": true, "shape-image-threshold": true,
+	"stroke-width": true, "stroke-dasharray": true, "stroke-dashoffset": true, "baseline-shift": true, "zoom": true, "font-size-adjust": true, "shape-image-threshold": true,
 	"animation-iteration-count": true, "column-count": true, "-webkit-line-clamp": true, "line-clamp": true, "initial-letter": true,
 	"font-feature-settings": true, "font-variation-settings": true, "reading-order": true,
 	"math-depth": true, "hyphenate-limit-chars": true, "flex-flow": true, "-webkit-box-flex": true, "-webkit-box-ordinal-group": true,

@@ -14,6 +14,9 @@ func TestZeroUnit(t *testing.T) {
 		if !zeroUnit(name) {
 			continue
 		}
+		if svgGeometry[name] != nil {
+			continue // (Chrome takes plain numbers, and writes 0 as 0px)
+		}
 		takes := func(v string) bool { return props[name].apply(st.scratch(), css.Tokenize(v)) }
 		if takes(`"abcd" ! no(1)`) || strings.HasSuffix(name, "-repeat") || name == "color-scheme" || name == "grid-auto-flow" {
 			continue // (takes any words)

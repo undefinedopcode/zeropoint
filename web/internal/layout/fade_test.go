@@ -88,7 +88,7 @@ func TestRestyleInSVG(t *testing.T) {
 	if !p.Restyle([]style.Change{{Node: r, Old: old, New: r.Style.(*style.Computed)}}) {
 		t.Fatal("laid out again")
 	}
-	if u := url(); !strings.Contains(u, "-zp-transform:0.707106") || !strings.Contains(u, "fill:red") {
+	if u := url(); !strings.Contains(u, "-zp-transform:0.707106") || !strings.Contains(u, "fill:rgb(255, 0, 0)") {
 		t.Errorf("not drawn as styled: %s", u)
 	}
 }

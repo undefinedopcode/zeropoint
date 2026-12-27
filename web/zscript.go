@@ -1073,7 +1073,7 @@ func (e *scriptEnv) changed(n *dom.Node) {
 	e.d.needs.add(dueTree)
 	if governsStyle(e.csp) {
 		for x := n; x != nil; x = x.Parent {
-			if x.Is(atom.Style) {
+			if x.IsStyle() {
 				e.stylesIn(x)
 			}
 		}
@@ -1089,7 +1089,7 @@ func (e *scriptEnv) changed(n *dom.Node) {
 			e.d.needs.add(dueSheets)
 		}
 		for x := n; x != nil && !e.d.needs.has(dueSheets); x = x.Parent {
-			if x.Is(atom.Style) {
+			if x.IsStyle() {
 				e.d.needs.add(dueSheets)
 				e.linkSheet(x)
 			}
@@ -1114,7 +1114,7 @@ func (e *scriptEnv) sheetsMoved(n *dom.Node) {
 // scheme).
 func sheetish(n *dom.Node) bool {
 	switch {
-	case n.Is(atom.Style), n.Is(atom.Base), n.Is(atom.Meta):
+	case n.IsStyle(), n.Is(atom.Base), n.Is(atom.Meta):
 		return true
 	case n.Is(atom.Link):
 		for _, r := range strings.Fields(strings.ToLower(n.Attr("rel"))) {
@@ -1279,7 +1279,7 @@ func (e *scriptEnv) met(n *dom.Node, live bool) {
 		}
 		// (its load event, not before the scripts above it have run)
 		next(&scriptSource{n: n, link: true})
-	case n.Is(atom.Style) && e.linkURLs[n] == nil:
+	case n.IsStyle() && e.linkURLs[n] == nil:
 		next(&scriptSource{n: n, link: true})
 	case n.Is(atom.Iframe) && n.Namespace == "":
 		// (its window is there for the scripts after it)
@@ -1500,7 +1500,7 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 		if x.Connected() {
 			e.cspMeta(x)
 		}
-		if (x.Is(atom.Link) || x.Is(atom.Style)) && x.Connected() {
+		if (x.Is(atom.Link) || x.IsStyle()) && x.Connected() {
 			e.linkSheet(x)
 			return true
 		}
@@ -1770,11 +1770,11 @@ type linkLoad struct {
 // linksGone forgets what the links in n, taken out, had loaded: they tell
 // of no load, and put in again they load again.
 func (e *scriptEnv) linksGone(n *dom.Node) {
-	if len(e.linkURLs) == 0 || !n.Is(atom.Link) && !n.Is(atom.Style) && n.FirstChild == nil {
+	if len(e.linkURLs) == 0 || !n.Is(atom.Link) && !n.IsStyle() && n.FirstChild == nil {
 		return
 	}
 	n.Walk(func(x *dom.Node) bool {
-		if x.Is(atom.Link) || x.Is(atom.Style) {
+		if x.Is(atom.Link) || x.IsStyle() {
 			delete(e.linkURLs, x)
 		}
 		return true
@@ -1835,7 +1835,7 @@ func (e *scriptEnv) linkSheet(x *dom.Node) {
 	if !x.Connected() || e.d.sheets == nil {
 		return
 	}
-	if x.Is(atom.Style) {
+	if x.IsStyle() {
 		e.styleSheetLoad(x)
 		return
 	}

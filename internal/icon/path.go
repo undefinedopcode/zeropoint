@@ -35,7 +35,8 @@ type Seg struct {
 	P  [3]Point
 }
 
-// ParsePath parses SVG path data (the d attribute).
+// ParsePath parses SVG path data (the d attribute): with an error, the
+// segments before it.
 func ParsePath(d string) ([]Seg, error) {
 	p := pathParser{s: d}
 	return p.parse()
@@ -50,7 +51,7 @@ type pathParser struct {
 func (p *pathParser) skipSep() {
 	for p.i < len(p.s) {
 		switch p.s[p.i] {
-		case ' ', '\t', '\n', '\r', ',':
+		case ' ', '\t', '\n', '\r', '\f', ',':
 			p.i++
 		default:
 			return
@@ -82,7 +83,9 @@ func (p *pathParser) num() (float64, error) {
 		case c >= '0' && c <= '9':
 			digits = true
 		case c == '.' && !dot: // "1.5.5" is 1.5 then .5
-			dot = true
+			if dot = true; p.i+1 >= len(p.s) || p.s[p.i+1] < '0' || p.s[p.i+1] > '9' {
+				return 0, fmt.Errorf("icon: no digits after a point at %d", p.i)
+			}
 		case (c == 'e' || c == 'E') && digits:
 			if p.i+1 < len(p.s) && (p.s[p.i+1] == '-' || p.s[p.i+1] == '+') {
 				p.i++
@@ -146,25 +149,28 @@ func (p *pathParser) parse() ([]Seg, error) {
 		} else {
 			p.i++
 		}
+		if len(p.out) == 0 && cmd|0x20 != 'm' {
+			return nil, fmt.Errorf("icon: path data doesn't start with a move")
+		}
 		rel := cmd >= 'a'
 		up := cmd &^ 0x20
 		var err error
 		switch up {
 		case 'M':
 			if cur, err = p.pt(rel, cur); err != nil {
-				return nil, err
+				return p.out, err
 			}
 			start = cur
 			p.out = append(p.out, Seg{Op: MoveTo, P: [3]Point{cur}})
 		case 'L':
 			if cur, err = p.pt(rel, cur); err != nil {
-				return nil, err
+				return p.out, err
 			}
 			p.out = append(p.out, Seg{Op: LineTo, P: [3]Point{cur}})
 		case 'H', 'V':
 			v, err := p.num()
 			if err != nil {
-				return nil, err
+				return p.out, err
 			}
 			c := &cur.X
 			if up == 'V' {
@@ -184,15 +190,15 @@ func (p *pathParser) parse() ([]Seg, error) {
 					c1 = cur.add(cur.sub(lastCtrl)) // reflected
 				}
 			} else if c1, err = p.pt(rel, cur); err != nil {
-				return nil, err
+				return p.out, err
 			}
 			c2, err := p.pt(rel, cur)
 			if err != nil {
-				return nil, err
+				return p.out, err
 			}
 			end, err := p.pt(rel, cur)
 			if err != nil {
-				return nil, err
+				return p.out, err
 			}
 			p.out = append(p.out, Seg{Op: CubeTo, P: [3]Point{c1, c2, end}})
 			cur, lastCtrl = end, c2
@@ -204,38 +210,38 @@ func (p *pathParser) parse() ([]Seg, error) {
 					q = cur.add(cur.sub(lastCtrl))
 				}
 			} else if q, err = p.pt(rel, cur); err != nil {
-				return nil, err
+				return p.out, err
 			}
 			end, err := p.pt(rel, cur)
 			if err != nil {
-				return nil, err
+				return p.out, err
 			}
 			p.out = append(p.out, Seg{Op: CubeTo, P: [3]Point{cur.lerp(q, 2.0/3), end.lerp(q, 2.0/3), end}})
 			cur, lastCtrl = end, q
 		case 'A':
 			rx, err := p.num()
 			if err != nil {
-				return nil, err
+				return p.out, err
 			}
 			ry, err := p.num()
 			if err != nil {
-				return nil, err
+				return p.out, err
 			}
 			rot, err := p.num()
 			if err != nil {
-				return nil, err
+				return p.out, err
 			}
 			large, err := p.flag()
 			if err != nil {
-				return nil, err
+				return p.out, err
 			}
 			sweep, err := p.flag()
 			if err != nil {
-				return nil, err
+				return p.out, err
 			}
 			end, err := p.pt(rel, cur)
 			if err != nil {
-				return nil, err
+				return p.out, err
 			}
 			p.out = appendArc(p.out, cur, end, rx, ry, rot, large, sweep)
 			cur = end
@@ -243,7 +249,7 @@ func (p *pathParser) parse() ([]Seg, error) {
 			p.out = append(p.out, Seg{Op: Close})
 			cur = start
 		default:
-			return nil, fmt.Errorf("icon: unknown path command %q", cmd)
+			return p.out, fmt.Errorf("icon: unknown path command %q", cmd)
 		}
 		lastCmd = cmd
 	}
@@ -287,6 +293,9 @@ func appendArc(out []Seg, p0, p1 Point, rx, ry, rotDeg float64, large, sweep boo
 		dt += 2 * math.Pi
 	}
 	n := int(math.Ceil(math.Abs(dt) / (math.Pi / 2)))
+	if n < 1 || n > 4 { // (radii too unlike for it to be worked out)
+		return append(out, Seg{Op: LineTo, P: [3]Point{p1}})
+	}
 	step := dt / float64(n)
 	k := 4.0 / 3 * math.Tan(step/4)
 	ellipse := func(t float64) (Point, Point) { // point and derivative

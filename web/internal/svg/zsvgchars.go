@@ -51,7 +51,9 @@ func (r *renderer) listChars(cs []tchar) {
 			pen := g.Mul(icon.Affine{1, 0, 0, 1, 0, -c.shift()})
 			a, b := pen.Apply(icon.Point{}), pen.Apply(icon.Point{X: w})
 			o.Placed, o.X, o.Y, o.X1, o.Y1 = true, a.X, a.Y, b.X, b.Y
-			o.Turn = math.Atan2(g[1], g[0]) * 180 / math.Pi
+			if o.Turn = math.Atan2(g[1], g[0]) * 180 / math.Pi; math.Abs(o.Turn) < 1e-9 {
+				o.Turn = 0
+			}
 			o.w, o.h0, o.h1 = w, -c.ascent, c.descent
 			o.fromCell = g.Invert()
 			o.Box = [4]float64{math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)}

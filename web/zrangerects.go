@@ -182,11 +182,7 @@ func (e *scriptEnv) rangeRects(r *dom.Range) [][4]float32 {
 	v := e.z.page.View(e.z.page, e.z.scrollX, e.z.scrollY, e.z.viewed.h)
 	text := func(n *dom.Node, a, b int) [][4]float32 {
 		if p := n.Parent; p != nil && p.Namespace == "svg" {
-			// (an <svg>'s text: all of its element's, whichever part)
-			if q, ok := e.svgRect(p); ok && a < b {
-				return [][4]float32{q}
-			}
-			return nil
+			return e.svgTextRects(n, a, b)
 		}
 		return v.Text(n, a, b)
 	}

@@ -1261,6 +1261,10 @@ func svgStyle(x, n *dom.Node, s, up *style.Style) string {
 		if c.Opacity < 1 {
 			fmt.Fprintf(&b, ";opacity:%g", c.Opacity)
 		}
+		b.WriteString(style.SVGOwnStyle(x))
+		if len(c.ClipPath) > 0 && (c.ClipPath[0].Kind == css.URL || c.ClipPath[0].Kind == css.Function && strings.EqualFold(c.ClipPath[0].Value, "url")) {
+			b.WriteString(";clip-path:" + css.Serialize(c.ClipPath))
+		}
 		if t := style.SVGTransform(c.Style); t != "" {
 			b.WriteString(";-zp-transform:" + t)
 		}

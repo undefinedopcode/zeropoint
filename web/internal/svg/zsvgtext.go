@@ -72,7 +72,10 @@ func (r *renderer) inheritText(st state, p map[string]string) state {
 	}
 	for _, k := range []string{"dominant-baseline", "alignment-baseline"} {
 		if v, ok := p[k]; ok {
-			st.baseline = strings.TrimSpace(v)
+			if v = strings.TrimSpace(v); k == "alignment-baseline" && (v == "auto" || v == "baseline") {
+				continue
+			}
+			st.baseline = v
 		}
 	}
 	return st
@@ -448,11 +451,16 @@ type onPath struct {
 func (r *renderer) textPath(e *node, p map[string]string, st state) *onPath {
 	var segs []icon.Seg
 	m := icon.Identity
+	pathLen := 0.0 // how long the path says it is
 	if d, ok := p["path"]; ok {
 		segs, _ = icon.ParsePath(d)
+	}
+	if len(segs) > 0 {
+		// (its own)
 	} else if ref := r.d.ids[strings.TrimPrefix(strings.TrimSpace(p["href"]), "#")]; ref != nil && ref.name != "text" {
 		rp := r.props(ref)
 		segs = r.shape(ref.name, rp)
+		pathLen = num(rp["pathLength"])
 		if t, ok := rp["transform"]; ok {
 			m = parseTransform(t)
 		}
@@ -477,6 +485,9 @@ func (r *renderer) textPath(e *node, p map[string]string, st state) *onPath {
 		return nil
 	}
 	o.start = emLength(p["startOffset"], st.font.Size, o.total)
+	if pathLen > 0 && !strings.HasSuffix(strings.TrimSpace(p["startOffset"]), "%") {
+		o.start *= o.total / pathLen
+	}
 	return o
 }
 

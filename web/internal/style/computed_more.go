@@ -479,37 +479,10 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 			"animation-direction", "animation-fill-mode", "animation-play-state", "animation-name"}, 7), true
 	}
 
-	// SVG's paint properties: as set, or their initial values.
-	if init, ok := svgInitial[p]; ok {
-		if v, ok := s.SVG[p]; ok {
-			if p == "stroke-width" || p == "stroke-dashoffset" || p == "stroke-dasharray" {
-				return svgLengths(v), true
-			}
-			return v, true
-		}
-		return init, true
+	if v, ok := svgValue(s, p); ok {
+		return v, true
 	}
 	return "", false
-}
-
-// svgLengths is a list of lengths, which may be plain numbers, in px.
-func svgLengths(v string) string {
-	var out []string
-	for _, w := range listItems(css.Tokenize(v)) {
-		if len(w) == 1 && w[0].Kind == css.Number {
-			w = numToks(w[0].Num, "px")
-		}
-		out = append(out, css.Serialize(w))
-	}
-	return strings.Join(out, ", ")
-}
-
-var svgInitial = map[string]string{
-	"fill": "rgb(0, 0, 0)", "fill-opacity": "1", "fill-rule": "nonzero", "clip-rule": "nonzero",
-	"stroke": "none", "stroke-width": "1px", "stroke-opacity": "1", "stroke-dasharray": "none",
-	"stroke-dashoffset": "0px", "stroke-linecap": "butt", "stroke-linejoin": "miter", "stroke-miterlimit": "4",
-	"paint-order": "normal", "text-anchor": "start", "dominant-baseline": "auto",
-	"marker": "none", "marker-start": "none", "marker-mid": "none", "marker-end": "none",
 }
 
 // strField is the Style's field for a keyword property kept as a string.
@@ -625,6 +598,10 @@ func toks(v []css.Token, p string) string {
 func serial(v []css.Token) string {
 	out := make([]css.Token, 0, len(v))
 	for i, t := range v {
+		if t.Kind == css.URL { // (written with quotes)
+			out = append(out, css.Token{Kind: css.Function, Value: "url"}, css.Token{Kind: css.String, Value: t.Value}, css.Token{Kind: css.RParen})
+			continue
+		}
 		if t.Kind == css.Whitespace {
 			if len(out) > 0 && (out[len(out)-1].Kind == css.Function || out[len(out)-1].Kind == css.LParen) {
 				continue

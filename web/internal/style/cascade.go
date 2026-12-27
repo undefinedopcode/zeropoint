@@ -276,6 +276,7 @@ func initialStyle() *Style {
 		}
 		p.apply(c, p.initial)
 	}
+	s.SVG, s.SVGOwn, s.SVGSized = nil, nil, 0 // (what's set: nothing is)
 	return s
 }
 

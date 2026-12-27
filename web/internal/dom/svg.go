@@ -42,6 +42,9 @@ func (n *Node) SVGHref() (href string, ok bool) {
 // IsScript says whether n is a <script>, HTML's or SVG's.
 func (n *Node) IsScript() bool { return n.Is(atom.Script) || n.IsSVG("script") }
 
+// IsStyle says whether n is a <style>, HTML's or SVG's.
+func (n *Node) IsStyle() bool { return n.Is(atom.Style) || n.IsSVG("style") }
+
 // ScriptSrc is the address a <script> gives, if it does.
 func (n *Node) ScriptSrc() (src string, ok bool) {
 	if n.Namespace == "svg" {
