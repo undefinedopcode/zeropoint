@@ -366,3 +366,48 @@ func TestWebWorkerYield(t *testing.T) {
 		t.Error("the scroll's frame not wanted")
 	}
 }
+
+// With a page's context menu open, keys are the menu's, not the page's.
+func TestWebMenuKeys(t *testing.T) {
+	th := &DarkTheme
+	f := &fakeWeb{useKeys: true}
+	view := func() *El {
+		return Col(WebView(th, "web", f).W(Px(300)).H(Px(200)).ContextMenu(func() *El {
+			return Menu(th, MenuItem(th, "m.one", "One", ""), MenuItem(th, "m.two", "Two", ""))
+		}))
+	}
+	h := newHarness(t, view())
+	n := h.node("web")
+	h.click(n)
+	rightClick(h, n)
+	h.show(view())
+	if !n.ctxOpen || h.w.focus != n {
+		t.Fatal("no menu, or the page lost the keyboard to it")
+	}
+	h.events()
+	code := uint32(100)
+	tap := func(k Key) {
+		code++
+		for _, down := range []bool{true, false} {
+			h.w.handle(platform.KeyEvent{Keysym: uint32(k), Code: code, Pressed: down})
+		}
+		h.frame()
+	}
+	f.keys = nil
+	tap(KeyDown)
+	tap(KeyDown)
+	if h.w.focus != h.node("m.two") {
+		t.Fatal("Down twice: not on the second item")
+	}
+	tap(KeyEnter)
+	if c := only[Click](h.events()); len(c) != 1 || c[0].ID != "m.two" {
+		t.Fatalf("Enter: %+v", c)
+	}
+	h.show(view())
+	if n.ctxOpen || h.w.focus != n || len(f.keys) != 0 {
+		t.Fatalf("after: open %v, focus back %v, the page got %v", n.ctxOpen, h.w.focus == n, f.keys)
+	}
+	if tap(KeyDown); len(f.keys) != 2 {
+		t.Fatalf("closed: the page got %v", f.keys)
+	}
+}

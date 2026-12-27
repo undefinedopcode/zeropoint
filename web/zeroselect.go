@@ -1,11 +1,17 @@
 package web
 
 import (
+	"context"
+	"io"
+	"net/url"
 	"strconv"
+	"strings"
+	"time"
 
 	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
+	"golang.org/x/net/html/atom"
 )
 
 // Selecting text with the pointer (a drag; a double click selects a word,
@@ -218,7 +224,78 @@ const (
 	menuReload      = "reload"
 	menuCopyAddress = "copy-address"
 	menuPiP         = "picture-in-picture"
+	menuSaveLink    = "save-link"
+	menuOpenImage   = "open-image"
+	menuSaveImage   = "save-image"
+	menuCopyImage   = "copy-image"
+	menuImageURL    = "copy-image-address"
+	menuApp         = "app-" // (and which of the app's items)
 )
+
+// MenuOn is what a page's context menu was opened on: a link's address, a
+// picture's, and the selected text, each "" if there's none.
+type MenuOn struct {
+	Link, Image, Selection string
+}
+
+// MenuItem is an app's item in a page's context menu.
+type MenuItem struct {
+	Label string
+	Do    func()
+}
+
+// imageAt is the address of the picture at a point of the view, or "".
+func (z *Zero) imageAt(x, y float32) string {
+	if z.page == nil || z.cur == nil {
+		return ""
+	}
+	n, _ := z.hitAt(x, y)
+	if n = element(n); n == nil || !n.Is(atom.Img) {
+		return ""
+	}
+	src, _ := layout.ImageSource(n, z.cur.styler.Env())
+	if src == "" {
+		return ""
+	}
+	return z.resolve(src)
+}
+
+// copyImage puts the picture at u on the clipboard.
+func (z *Zero) copyImage(u string) {
+	at, err := url.Parse(u)
+	if err != nil {
+		return
+	}
+	req := &Request{URL: at, Referrer: z.refURL(), Dest: "image", Mode: "no-cors"}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		r, err := fetchVia(ctx, z.fetch, req)
+		if err != nil {
+			return
+		}
+		defer r.Body.Close()
+		data, err := io.ReadAll(io.LimitReader(r.Body, 64<<20))
+		if err != nil {
+			return
+		}
+		img, _, err := decodeImage(data)
+		if err != nil || img == nil {
+			return
+		}
+		z.mu.Lock()
+		z.effects = append(z.effects, zp.WebCopied{Image: img})
+		z.notify()
+		z.mu.Unlock()
+	}()
+}
+
+// saveURL downloads what's at u.
+func (z *Zero) saveURL(u, name string) {
+	if at, err := url.Parse(u); err == nil && z.downloadFn != nil {
+		z.downloadLink(at, name)
+	}
+}
 
 // ContextMenu is the page's menu where the pointer last was: for a link,
 // the selection, or the page (zp.WebMenu).
@@ -232,8 +309,27 @@ func (z *Zero) doContextMenu(t *zp.Theme) *zp.El {
 	var items []*zp.El
 	if link != "" {
 		items = append(items, zp.MenuItem(t, id(menuOpenLink), "Open Link", ""),
-			zp.MenuItem(t, id(menuOpenNew), "Open Link in New Window", ""),
-			zp.MenuItem(t, id(menuCopyLink), "Copy Link", ""))
+			zp.MenuItem(t, id(menuOpenNew), "Open Link in New Tab", ""))
+		if u, err := url.Parse(link); err == nil && z.downloadFn != nil && (u.Scheme == "http" || u.Scheme == "https") {
+			items = append(items, zp.MenuItem(t, id(menuSaveLink), "Download Link", ""))
+		}
+		items = append(items, zp.MenuItem(t, id(menuCopyLink), "Copy Link", ""))
+	}
+	if z.menuImage = z.imageAt(z.px, z.py); z.menuImage != "" {
+		if len(items) > 0 {
+			items = append(items, zp.MenuSeparator(t))
+		}
+		web := strings.HasPrefix(z.menuImage, "http")
+		if web {
+			items = append(items, zp.MenuItem(t, id(menuOpenImage), "Open Image in New Tab", ""))
+		}
+		if z.downloadFn != nil {
+			items = append(items, zp.MenuItem(t, id(menuSaveImage), "Download Image", ""))
+		}
+		items = append(items, zp.MenuItem(t, id(menuCopyImage), "Copy Image", ""))
+		if web {
+			items = append(items, zp.MenuItem(t, id(menuImageURL), "Copy Image Address", ""))
+		}
 	}
 	z.menuVideo = nil
 	if _, v, in := z.pipMenuVideo(); v != nil {
@@ -247,11 +343,19 @@ func (z *Zero) doContextMenu(t *zp.Theme) *zp.El {
 		}
 		items = append(items, zp.MenuItem(t, id(menuPiP), label, ""))
 	}
-	if z.SelectedText() != "" {
+	sel := z.SelectedText()
+	if sel != "" {
 		if len(items) > 0 {
 			items = append(items, zp.MenuSeparator(t))
 		}
 		items = append(items, zp.MenuItem(t, id(menuCopy), "Copy", "Ctrl+C"))
+	}
+	z.menuApps = nil
+	if z.menuItems != nil {
+		z.menuApps = z.menuItems(MenuOn{Link: link, Image: z.menuImage, Selection: sel})
+		for i, it := range z.menuApps {
+			items = append(items, zp.MenuItem(t, id(menuApp+strconv.Itoa(i)), it.Label, ""))
+		}
 	}
 	if len(items) > 0 {
 		items = append(items, zp.MenuSeparator(t))
@@ -290,6 +394,10 @@ func (z *Zero) menuChosen(c zp.Click) bool {
 	if len(c.ID) <= len(p) || c.ID[:len(p)] != p {
 		return false
 	}
+	if i, err := strconv.Atoi(strings.TrimPrefix(c.ID[len(p):], menuApp)); err == nil && i >= 0 && i < len(z.menuApps) {
+		z.menuApps[i].Do()
+		return true
+	}
 	switch c.ID[len(p):] {
 	case menuOpenLink:
 		if z.menuLink != "" {
@@ -297,8 +405,27 @@ func (z *Zero) menuChosen(c zp.Click) bool {
 		}
 	case menuOpenNew:
 		if z.menuLink != "" {
+			z.behind = true
 			z.follow(z.menuLink, true)
+			z.behind = false
 		}
+	case menuSaveLink:
+		name := ""
+		if n, ok := z.linkDownload(z.menuLink); ok {
+			name = n
+		}
+		z.saveURL(z.menuLink, name)
+	case menuOpenImage:
+		z.mu.Lock()
+		z.effects = append(z.effects, zp.WebOpenRequested{URL: z.menuImage, NewWindow: true, Background: true})
+		z.notify()
+		z.mu.Unlock()
+	case menuSaveImage:
+		z.saveURL(z.menuImage, "")
+	case menuCopyImage:
+		z.copyImage(z.menuImage)
+	case menuImageURL:
+		z.copyText(z.menuImage)
 	case menuCopyLink:
 		if z.menuLink != "" {
 			z.copyText(z.menuLink)

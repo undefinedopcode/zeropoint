@@ -1,7 +1,9 @@
 package zeropoint
 
 import (
+	"bytes"
 	"image"
+	"image/png"
 	"reflect"
 	"slices"
 	"time"
@@ -267,7 +269,10 @@ type WebZoomAsked struct {
 type WebOpenRequested struct {
 	ID, URL   string
 	NewWindow bool
-	Page      any
+	// Background: the user asked for it beside what they're reading (a
+	// link clicked with Ctrl or the middle button), not to go to it.
+	Background bool
+	Page       any
 }
 
 // WebIconChanged reports the page's icon (its favicon) loading: Icon
@@ -289,9 +294,11 @@ type WebCloseRequested struct {
 }
 
 // WebCopied reports the page copying Text (Copy, from its context menu
-// or Ctrl+C): the toolkit has put it on the clipboard.
+// or Ctrl+C), or a picture, Image (Copy Image): the toolkit has put it on
+// the clipboard.
 type WebCopied struct {
 	ID, Text string
+	Image    image.Image
 }
 
 // WebFullscreen reports the page asking for the window to fill the
@@ -719,7 +726,16 @@ func (n *node) paintWeb(l *render.List, c *frameCtx, content, padBox render.Rect
 	if c.win != nil {
 		for _, e := range ws.state.Effects {
 			if cp, ok := e.(WebCopied); ok && c.win.app != nil {
-				c.win.app.SetClipboard(cp.Text)
+				if app := c.win.app; cp.Image != nil {
+					go func() { // (writing a big one takes a while)
+						var buf bytes.Buffer
+						if png.Encode(&buf, cp.Image) == nil {
+							app.SetClipboardData("image/png", buf.Bytes())
+						}
+					}()
+				} else {
+					app.SetClipboard(cp.Text)
+				}
 			}
 			if pl, ok := e.(WebPointerLock); ok {
 				c.win.webLock(n, pl)
@@ -923,6 +939,17 @@ func (n *node) webWheel(s WebScroll) bool {
 func isPasteKey(k Key, mods Mods) bool {
 	m := mods & (ModCtrl | ModAlt | ModSuper | ModShift)
 	return m == ModCtrl && (k == Key('v') || k == Key('V')) || m == ModShift && k == KeyInsert
+}
+
+// webMenuOpen says whether a page's context menu is open: keys are the
+// menu's then, not the page's.
+func (w *Window) webMenuOpen() bool {
+	for _, o := range w.overlays {
+		if o.anchor != nil && o.anchor.el.web != nil && o.anchor.ctxOpen {
+			return true
+		}
+	}
+	return false
 }
 
 // webKey offers a key to the focused WebView; it reports whether the page

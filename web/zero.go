@@ -155,6 +155,7 @@ type Zero struct {
 	zoom                 float32
 	icon                 image.Image // the page's favicon (Icon)
 	downloadFn           func(*Download) string
+	menuItems            func(MenuOn) []MenuItem
 	pdfs                 []*pdfDoc // the PDFs shown (mu)
 	pdfSeq               int
 	pdfShown             pdfView
@@ -193,7 +194,10 @@ type Zero struct {
 	moveY      float32
 	presses    presses            // those one soon after another
 	dblOn      *dom.Node          // a control whose next click is a double click's second
+	behind     bool               // the link being followed opens behind the page
 	menuTaken  bool               // the page took the right click: no menu of ours
+	menuImage  string             // the picture the menu was opened on
+	menuApps   []MenuItem         // and the app\'s items in it
 	tellsMove  bool               // that's what the page is being told of
 	still      bool               // the pointer's told of again where it was
 	scrollTold map[*dom.Node]bool // scroll is on its way to them
@@ -387,6 +391,10 @@ type ZeroOptions struct {
 	// (to ask), and the app keeps d to show its progress. nil: no
 	// downloads (files the engine can't show are errors).
 	Download func(d *Download) (path string)
+	// MenuItems are the app's own items for a page's context menu, for
+	// what it's opened on (a search for the selected text). It's called
+	// on the page's goroutine, as each item's Do is.
+	MenuItems func(on MenuOn) []MenuItem
 	// Blocker decides what pages may ask for, and hides parts of them
 	// (ads and trackers: block.Lists); nil: nothing's blocked. What page
 	// the user goes to is never asked of it.
@@ -430,7 +438,7 @@ func NewZero(o ZeroOptions) *Zero {
 	}
 	z := &Zero{dark: o.Dark, followFn: o.Follow, hist: NewHistory(), images: map[string]*zeroImage{},
 		scripts: o.Scripts, consoleFn: o.Console, storageDir: o.StorageDir, tl: o.Timeline, audioOut: o.Audio, autoplay: o.Autoplay,
-		capture: o.Capture, perms: o.Permissions, notifier: o.Notifier, gamepads: o.Gamepads, speech: o.Speech, recognizer: o.Recognizer, credStore: o.Credentials, credPrompt: o.CredentialPrompt, protoHandlers: o.ProtocolHandlers, rtcLoopback: o.RTCLoopbackOnly, noRTC: o.NoWebRTC, noWindows: o.NoWindows, downloadFn: o.Download, iconsOn: o.Icons, nowPlaying: o.NowPlaying, dialogs: dialogs{fn: o.Dialogs}, pipOpen: o.PictureInPicture, chooseFn: o.ChooseFiles, blockerState: blockerState{blocker: o.Blocker}}
+		capture: o.Capture, perms: o.Permissions, notifier: o.Notifier, gamepads: o.Gamepads, speech: o.Speech, recognizer: o.Recognizer, credStore: o.Credentials, credPrompt: o.CredentialPrompt, protoHandlers: o.ProtocolHandlers, rtcLoopback: o.RTCLoopbackOnly, noRTC: o.NoWebRTC, noWindows: o.NoWindows, downloadFn: o.Download, menuItems: o.MenuItems, iconsOn: o.Icons, nowPlaying: o.NowPlaying, dialogs: dialogs{fn: o.Dialogs}, pipOpen: o.PictureInPicture, chooseFn: o.ChooseFiles, blockerState: blockerState{blocker: o.Blocker}}
 	z.fetch = &frameFetcher{f: f, z: z}
 	z.prefDark.Store(o.Dark)
 	if o.Autoplay {
@@ -1831,8 +1839,9 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 				return // the page handled it
 			}
 		}
-		if clicked && e.Button != zp.ButtonLeft {
-			z.mouse(pressed, "auxclick", e.X, e.Y, e.Button, e.Mods)
+		if clicked && e.Button != zp.ButtonLeft && !z.mouse(pressed, "auxclick", e.X, e.Y, e.Button, e.Mods) {
+			z.pressed = ""
+			return // (the page handled it)
 		}
 		if !clicked && e.Button == zp.ButtonLeft && pressed != nil {
 			// Pressed on one element and let go on another: it's a click on
@@ -1847,8 +1856,12 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 		if e.Button == zp.ButtonLeft && link == "" && clicked && !done && !(isMediaEl(pressed) && z.mediaClick(pressed)) {
 			z.pageClick(pressed)
 		}
-		if link != "" && link == z.pressed {
-			z.follow(link, e.Button == zp.ButtonMiddle || e.Mods&zp.ModCtrl != 0)
+		if link != "" && link == z.pressed && (e.Button == zp.ButtonLeft || e.Button == zp.ButtonMiddle) {
+			// (in a new tab, behind this one unless Shift's held too)
+			aside := e.Button == zp.ButtonMiddle || e.Mods&(zp.ModCtrl|zp.ModSuper) != 0
+			z.behind = aside && e.Mods&zp.ModShift == 0
+			z.follow(link, aside)
+			z.behind = false
 		}
 		z.pressed = ""
 	}
@@ -1939,7 +1952,7 @@ func (z *Zero) followNav(link string, newWindow, quiet bool) {
 		here = z.followFn(link)
 	}
 	if newWindow || !here {
-		z.effects = append(z.effects, zp.WebOpenRequested{URL: link, NewWindow: newWindow})
+		z.effects = append(z.effects, zp.WebOpenRequested{URL: link, NewWindow: newWindow, Background: newWindow && z.behind})
 		z.notify()
 		z.mu.Unlock()
 		return

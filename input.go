@@ -81,7 +81,9 @@ func (w *Window) handle(e platform.Event) {
 			w.termKey(f, Key(e.Keysym), Key(e.Unshifted), e.Code, e.Text, Mods(e.Mods), e.Pressed, e.Repeat) {
 			return
 		}
-		if w.webKey(Key(e.Keysym), e.Text, appMods(Mods(e.Mods)), e.Pressed, e.Repeat) ||
+		if e.Pressed && w.webMenuOpen() {
+			w.swallowed = e.Code // (nor is its release the page's)
+		} else if w.webKey(Key(e.Keysym), e.Text, appMods(Mods(e.Mods)), e.Pressed, e.Repeat) ||
 			w.webControlKey(Key(e.Keysym), e.Text, appMods(Mods(e.Mods)), e.Pressed, e.Repeat) {
 			return
 		}
