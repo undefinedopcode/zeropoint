@@ -680,6 +680,9 @@ func (z *Zero) doClose() {
 	}
 	z.closeScripts()
 	z.waits.stop()
+	if z.host == nil && z.cur != nil {
+		tidySoon()
+	}
 	z.closePDF(nil)
 	// (a document with no runtime is a service worker client still)
 	for _, c := range []*swClient{z.swNav.Swap(nil), z.swDoc.Swap(nil)} {
@@ -1288,6 +1291,9 @@ func (z *Zero) turnTo(d *zeroDoc, ts *text.System) {
 	z.hoverEl, z.hoverHit, z.activeEl, z.activeHit, z.focusEl = nil, nil, nil, nil, nil
 	z.pick = pickState{}
 	if z.cur != d {
+		if z.host == nil {
+			tidySoon()
+		}
 		z.forget(d)
 	}
 	gen := uint64(0)

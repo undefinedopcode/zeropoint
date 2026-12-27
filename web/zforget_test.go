@@ -74,3 +74,21 @@ navigator.permissions.query({name: "notifications"}); requestAnimationFrame(func
 	}
 	runtime.KeepAlive(z)
 }
+
+// Memory's collected once pages have stopped coming.
+func TestTidiedAfterPages(t *testing.T) {
+	defer func(d time.Duration) { tidyQuiet = d }(tidyQuiet)
+	tidyQuiet = 20 * time.Millisecond
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	was := m.NumForcedGC
+	z := scripted(t, onePage("<p>x"), "https://e.com/")
+	z.Settle(testText, 800, 600, 0)
+	for range 100 {
+		if runtime.ReadMemStats(&m); m.NumForcedGC > was {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Error("never collected")
+}
