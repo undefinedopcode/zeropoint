@@ -71,6 +71,9 @@ func valueIn(s *Style, p string, w, h float32, sized bool) (string, bool) {
 		}
 		return px(s.LineHeightPx()), true
 	case "letter-spacing":
+		if s.LetterPct != (Length{}) {
+			return s.LetterPct.String(), true
+		}
 		if s.LetterSpacing == 0 {
 			return "normal", true
 		}
@@ -80,6 +83,9 @@ func valueIn(s *Style, p string, w, h float32, sized bool) (string, bool) {
 	case "text-transform":
 		return s.TextTransform, true
 	case "text-decoration-line":
+		if s.TextDecoration.Line != "" {
+			return s.TextDecoration.Line, true
+		}
 		var parts []string
 		td := s.TextDecoration
 		if td.Underline {

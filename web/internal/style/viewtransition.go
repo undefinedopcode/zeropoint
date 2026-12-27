@@ -51,6 +51,7 @@ func init() {
 		return "", false
 	})
 	props["text-orientation"].inherited = true
+	canonical["text-orientation"] = func(v []css.Token) (string, bool) { return "sideways-right", kw(v) == "sideways-right" }
 	strProp("interpolate-size", "numeric-only", func(s *Style) *string { return &s.InterpolateSize }, func(v []css.Token) (string, bool) {
 		switch k := kw(css.TrimWS(v)); k {
 		case "numeric-only", "allow-keywords":

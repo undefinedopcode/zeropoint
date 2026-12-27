@@ -224,36 +224,52 @@ func init() {
 	// Inherited text properties.
 	reg("color", true, "canvastext", colorProp(func(s *Style) *Color { return &s.Color }), nil)
 	reg("text-align", true, "start", keywords(func(s *Style) *string { return &s.TextAlign },
-		"start", "end", "left", "right", "center", "justify", "match-parent", "-webkit-match-parent", "-webkit-left", "-webkit-right", "-webkit-center", "-internal-center", "-moz-left", "-moz-right", "-moz-center", "justify-all"), nil)
+		"start", "end", "left", "right", "center", "justify", "-webkit-match-parent", "-webkit-left", "-webkit-right", "-webkit-center", "-internal-center", "-moz-left", "-moz-right", "-moz-center"), nil)
 	reg("text-align-last", true, "auto", keywords(func(s *Style) *string { return &s.TextAlignLast },
-		"auto", "start", "end", "left", "right", "center", "justify", "match-parent"), nil)
-	reg("text-indent", true, "0", length(func(s *Style) *Length { return &s.TextIndent }, allowPct|allowNeg), nil)
+		"auto", "start", "end", "left", "right", "center", "justify"), nil)
+	reg("text-indent", true, "0", func(c *computer, v []css.Token) bool {
+		w, hanging, each, ok := indentOf(v)
+		if !ok {
+			return false
+		}
+		l, ok := c.u.parseLength(w, allowPct|allowNeg)
+		if ok {
+			c.s.TextIndent, c.s.IndentHangs, c.s.IndentEach = l, hanging, each
+		}
+		return ok
+	}, nil)
 	reg("text-transform", true, "none", keywords(func(s *Style) *string { return &s.TextTransform },
-		"none", "capitalize", "uppercase", "lowercase", "full-width", "full-size-kana"), nil)
+		"none", "capitalize", "uppercase", "lowercase", "math-auto"), nil)
 	reg("letter-spacing", true, "normal", func(c *computer, v []css.Token) bool {
 		if kw(v) == "normal" {
-			c.s.LetterSpacing = 0
+			c.s.LetterSpacing, c.s.LetterPct = 0, Length{}
 			return true
 		}
 		l, ok := c.u.parseLength(v, allowNeg|allowPct)
 		if ok {
-			c.s.LetterSpacing = l.Resolve(float32(c.u.em))
+			c.s.LetterSpacing, c.s.LetterPct = l.Resolve(float32(c.u.em)), Length{}
+			if l.HasPct() {
+				c.s.LetterPct = l
+			}
 		}
 		return ok
 	}, nil)
 	reg("word-spacing", true, "normal", func(c *computer, v []css.Token) bool {
 		if kw(v) == "normal" {
-			c.s.WordSpacing = 0
+			c.s.WordSpacing, c.s.WordPct = 0, Length{}
 			return true
 		}
 		l, ok := c.u.parseLength(v, allowNeg|allowPct)
 		if ok {
-			c.s.WordSpacing = l.Resolve(float32(c.u.em) / 4) // % of a space, roughly
+			c.s.WordSpacing, c.s.WordPct = l.Resolve(float32(c.u.em)), Length{}
+			if l.HasPct() {
+				c.s.WordPct = l
+			}
 		}
 		return ok
 	}, nil)
 	reg("white-space-collapse", true, "collapse", keywords(func(s *Style) *string { return &s.WhiteSpaceCollapse },
-		"collapse", "preserve", "preserve-breaks", "preserve-spaces", "break-spaces"), nil)
+		"collapse", "preserve", "preserve-breaks", "break-spaces"), nil)
 	// TextWrap is the mode, or the style when that wraps and is balance
 	// or pretty: either may come first.
 	wrapOf := func(st *Style, mode string) {
@@ -325,8 +341,11 @@ func init() {
 	}, nil)
 	reg("text-underline-offset", true, "auto", length(func(s *Style) *Length { return &s.TextUnderlineOffset }, allowAuto|allowNeg|allowPct), nil)
 	reg("text-underline-position", true, "auto", func(c *computer, v []css.Token) bool {
-		c.s.TextUnderlinePosition = css.Serialize(css.TrimWS(v))
-		return true
+		p, ok := underlineWhere(v)
+		if ok {
+			c.s.TextUnderlinePosition = p
+		}
+		return ok
 	}, nil)
 	reg("visibility", true, "visible", keywords(func(s *Style) *string { return &s.Visibility }, "visible", "hidden", "collapse"), nil)
 	reg("cursor", true, "auto", func(c *computer, v []css.Token) bool {
@@ -974,27 +993,18 @@ func init() {
 	// Text decoration (not inherited: it propagates to inline content
 	// through layout).
 	reg("text-decoration-line", false, "none", func(c *computer, v []css.Token) bool {
-		var d TextDecoration
-		for _, t := range v {
-			switch {
-			case t.Kind == css.Whitespace:
-			case t.IsIdent("none"):
-			case t.IsIdent("underline"), t.IsIdent("spelling-error"), t.IsIdent("grammar-error"):
-				d.Underline = true
-			case t.IsIdent("overline"):
-				d.Overline = true
-			case t.IsIdent("line-through"):
-				d.LineThrough = true
-			case t.IsIdent("blink"):
-			default:
-				return false
-			}
+		line, ok := decorationLine(v)
+		if !ok {
+			return false
 		}
-		c.s.TextDecoration.Underline, c.s.TextDecoration.Overline, c.s.TextDecoration.LineThrough = d.Underline, d.Overline, d.LineThrough
+		d := &c.s.TextDecoration
+		d.Underline = strings.Contains(line, "underline") || strings.HasSuffix(line, "-error")
+		d.Overline, d.LineThrough = strings.Contains(line, "overline"), strings.Contains(line, "line-through")
+		d.Line = line
 		return true
 	}, func(d, s *Style) {
-		d.TextDecoration.Underline, d.TextDecoration.Overline, d.TextDecoration.LineThrough =
-			s.TextDecoration.Underline, s.TextDecoration.Overline, s.TextDecoration.LineThrough
+		d.TextDecoration.Underline, d.TextDecoration.Overline, d.TextDecoration.LineThrough, d.TextDecoration.Line =
+			s.TextDecoration.Underline, s.TextDecoration.Overline, s.TextDecoration.LineThrough, s.TextDecoration.Line
 	})
 	reg("text-decoration-style", false, "solid", keywords(func(s *Style) *string { return &s.TextDecoration.Style },
 		"solid", "double", "dotted", "dashed", "wavy"), field(func(s *Style) *string { return &s.TextDecoration.Style }))
@@ -1005,11 +1015,8 @@ func init() {
 			c.s.TextDecoration.Thickness, c.s.TextDecoration.FromFont = Length{Kind: Auto}, true
 			return true
 		}
-		l, ok := c.u.parseLength(v, allowAuto|allowPct)
+		l, ok := c.u.parseLength(v, allowAuto|allowPct|allowNeg)
 		if ok {
-			if l.HasPct() {
-				l = Px(l.Resolve(c.s.Font.Size))
-			}
 			c.s.TextDecoration.Thickness, c.s.TextDecoration.FromFont = l, false
 		}
 		return ok

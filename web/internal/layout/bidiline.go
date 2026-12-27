@@ -252,8 +252,9 @@ type boxSeg struct {
 
 // bidiLine places a line's pieces in display order from x: it sets their
 // x, and returns the pieces its inline boxes are in (a box whose text
-// isn't together is in several). perSpace widens spaces.
-func (l *Layout) bidiLine(it *ifc, lr lineRange, pieces []linePiece, boxes []lbox, x, perSpace float32) []boxSeg {
+// isn't together is in several). perSpace is each of the line's gaps, which
+// are after the runes gaps says.
+func (l *Layout) bidiLine(it *ifc, lr lineRange, pieces []linePiece, boxes []lbox, x, perSpace float32, gaps []uint8) []boxSeg {
 	base, begin := it.base[lr.from], x
 	// What each box has on the line: its start and end, and content.
 	n := len(boxes)
@@ -324,9 +325,7 @@ func (l *Layout) bidiLine(it *ifc, lr lineRange, pieces []linePiece, boxes []lbo
 			w := p.w
 			if p.kind == FragText && perSpace > 0 {
 				for r := p.a; r < p.b; r++ {
-					if c := it.runes[r]; c == ' ' || c == '\u00a0' {
-						w += perSpace
-					}
+					w += perSpace * float32(gaps[r-it.firstRune(lr)])
 				}
 			}
 			k := it.items[p.item].from

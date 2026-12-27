@@ -56,9 +56,13 @@ type Inherited struct {
 	TextAlign     string // start end left right center justify match-parent
 	TextAlignLast string
 	TextIndent    Length
+	IndentHangs   bool   // text-indent: hanging: all lines but those it says
+	IndentEach    bool   // each-line: after forced breaks too
 	TextTransform string // none capitalize uppercase lowercase full-width
 	LetterSpacing float32
 	WordSpacing   float32
+	LetterPct     Length // the spacings with a percentage (of the font size)
+	WordPct       Length
 	// WhiteSpaceCollapse is collapse, preserve, preserve-breaks,
 	// preserve-spaces or break-spaces; TextWrap wrap, nowrap, balance,
 	// pretty or stable.
@@ -389,8 +393,11 @@ type TextDecoration struct {
 	Underline, Overline, LineThrough bool
 	Style                            string
 	Color                            Color
-	Thickness                        Length // Auto, or a length
-	FromFont                         bool   // the font's thickness
+	Thickness                        Length    // Auto, or a length
+	FromFont                         bool      // the font's thickness
+	Inset                            [2]Length // text-decoration-inset: how much shorter lines are at their text's start and end
+	InsetAuto                        bool
+	Line                             string // text-decoration-line as computed ("": as the lines are)
 }
 
 // None says whether no lines are drawn.

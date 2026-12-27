@@ -183,6 +183,7 @@ type item struct {
 	edge  float32   // open, close: the inline edge's width (margin, border, padding)
 	wrap  bool
 	pre   bool // preserves spaces
+	whole bool // it's one character of a vertical line (text-combine-upright)
 	hang  bool // its spaces hang at line ends (collapsed or pre-wrap)
 	all   bool // word-break: break-all
 	any   bool // overflow-wrap: anywhere or break-word
@@ -494,8 +495,14 @@ func (l *Layout) shapeItem(it *ifc, in *item) {
 	in.line, in.ordered, in.tall, in.ems = nil, 0, nil, nil
 	str := string(rs)
 	if s.Font.Size > 0 {
+		in.whole = false
+		if s.Standing != "" && s.SaidValue("text-combine-upright") == "all" {
+			if in.line = l.Text.Combine(str, ts); in.line != nil {
+				in.whole = true
+			}
+		}
 		blk := l.Text.Shape(strings.ReplaceAll(str, "\t", " "), ts)
-		if len(blk.Lines) > 0 {
+		if len(blk.Lines) > 0 && !in.whole {
 			in.line = blk.Lines[0]
 			in.tall = l.tallRuns(in)
 		}
@@ -510,6 +517,7 @@ func (l *Layout) shapeItem(it *ifc, in *item) {
 			in.gx0[i] = min(in.line.CaretX(i), in.line.CaretX(i+1))
 		}
 	}
+	autospace := s.SaidValue("text-autospace") == "normal"
 	joined := false // (letters that join, and what's among them, aren't spaced)
 	for i, r := range rs {
 		if r == '­' || r == '​' || invisible(r) {
@@ -523,11 +531,14 @@ func (l *Layout) shapeItem(it *ifc, in *item) {
 			}
 		}
 		a := in.nat[i]
-		if !joined && a > 0 || r == ' ' {
+		if (!joined && a > 0 || r == ' ') && !in.whole {
 			a += s.LetterSpacing
 		}
-		if r == ' ' || r == ' ' {
+		if (r == ' ' || r == ' ') && !in.whole {
 			a += s.WordSpacing
+		}
+		if autospace && it.meets(in.from+i) {
+			a += s.Font.Size / 8
 		}
 		in.adv[i] = a
 	}
@@ -601,7 +612,7 @@ func (it *ifc) canBreak(i int) bool {
 		return false
 	}
 	a, b := &it.items[it.ritem[i-1]], &it.items[it.ritem[i]]
-	if !a.wrap || it.inCol(i) {
+	if !a.wrap || it.inCol(i) || a == b && a.whole {
 		return false
 	}
 	if it.brk[i] {
@@ -684,15 +695,21 @@ type lineRange struct {
 func (it *ifc) breakLines(avail, indent float32, minContent bool) []lineRange {
 	var out []lineRange
 	for start := 0; start < len(it.units); {
-		ind := float32(0)
-		if len(out) == 0 {
-			ind = indent
-		}
-		lr := it.breakLine(start, avail, ind, minContent)
+		lr := it.breakLine(start, avail, it.indentAt(start, indent), minContent)
 		out = append(out, lr)
 		start = lr.to
 	}
 	return out
+}
+
+// indentAt is how far the line from unit start is indented, by a
+// text-indent of v.
+func (it *ifc) indentAt(start int, v float32) float32 {
+	s := it.root.Style
+	if v == 0 || (start == 0 || s.IndentEach && it.units[start-1].kind == uBreak) == s.IndentHangs {
+		return 0
+	}
+	return v
 }
 
 // breakLine is the line starting at unit start, avail wide.
@@ -922,10 +939,7 @@ func (l *Layout) lines(it *ifc, w, ownH float32, fc *floats, cx, cy float32) []*
 	strut := l.metrics(root.Style).lineHeight(root.Style)
 	var y float32
 	for start := 0; start < n; {
-		ind := float32(0)
-		if len(out) == 0 {
-			ind = indent
-		}
+		ind := it.indentAt(start, indent)
 		// Floats before anything else on the line go at its top.
 		for u := start; u < n && fc != nil; u++ {
 			un := it.units[u]
@@ -1138,6 +1152,11 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 		}
 	}
 	spaces := 0
+	just := rs.TextAlign == "justify" || rs.TextAlignLast == "justify"
+	var gaps []uint8 // each rune's part of the line's justification
+	if just {
+		gaps, spaces = it.justify(lr, hung)
+	}
 	hasContent := lr.forced
 	brk, brkX, brkBox := -1, float32(0), 0 // the forced break: its unit, where it is, what it's in
 	for u := lr.from; u < lr.to; u++ {
@@ -1227,9 +1246,6 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 				}
 			}
 			started = true
-			if r := it.runes[un.r]; r == ' ' || r == '\u00a0' {
-				spaces++
-			}
 			if n := len(pieces); n > 0 && pieces[n-1].kind == FragText && !pieces[n-1].oof && pieces[n-1].item == int(un.it) && pieces[n-1].b == int(un.r) {
 				pieces[n-1].b++
 				pieces[n-1].w += w
@@ -1304,7 +1320,7 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 		if !rtl {
 			at += indent
 		}
-		segs = l.bidiLine(it, lr, pieces, boxes, at, perSpace)
+		segs = l.bidiLine(it, lr, pieces, boxes, at, perSpace, gaps)
 	}
 
 	// Horizontal positions.
@@ -1334,8 +1350,8 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 			for i := a; i < b; i++ {
 				off[i-a] = run
 				d := p.ws[i-a] - in.nat[i]
-				if r := it.runes[in.from+i]; perSpace > 0 && (r == ' ' || r == '\u00a0') {
-					d += perSpace
+				if perSpace > 0 {
+					d += perSpace * float32(gaps[in.from+i-it.firstRune(lr)])
 				}
 				run += d
 				w += in.nat[i] + d

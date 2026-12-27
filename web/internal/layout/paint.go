@@ -1424,13 +1424,17 @@ func (pt *painter) decorations(f *Frag, over bool, sh *shadowOf) {
 			th = float64(f.Metrics.UnderlineThickness) * k
 		}
 		th = max(1, th)
+		var cut [2]float32
+		if d.Inset != ([2]style.Length{}) {
+			cut = pt.insets(f, d)
+		}
 		if s.Standing != "" {
-			pt.sideLines(f, d, over, th, k, col, sh)
+			pt.sideLines(f, d, over, th, k, col, sh, cut)
 			continue
 		}
 		draw := func(y float64, dbl float64) {
 			pt.decoLine(f, decoration{y: float32(y / k), th: float32(th / k), second: float32(dbl / k), style: d.Style, c: col, sh: sh,
-				skip: !over && s.SkipInk != "none"})
+				skip: !over && s.SkipInk != "none", cut: cut})
 		}
 		if over {
 			if d.LineThrough {
@@ -1456,6 +1460,92 @@ func (pt *painter) decorations(f *Frag, over bool, sh *shadowOf) {
 	}
 }
 
+// insets are how much shorter line d is along fragment f, at its left and
+// right (text-decoration-inset): the decorated box's text is one line, cut
+// at its start and end.
+func (pt *painter) insets(f *Frag, d Deco) (cut [2]float32) {
+	// The box that has it, and the one with its lines.
+	by := f.Box.Parent
+	for by != nil && (by.Style == nil || by.Style.TextDecoration.None() || by.Style.TextDecoration.Inset != d.Inset) {
+		by = by.Parent
+	}
+	root := f.Box.Parent
+	for root != nil && root.Kind == Inline {
+		root = root.Parent
+	}
+	if by == nil || root == nil {
+		return cut
+	}
+	in := func(b *Box) bool {
+		for ; b != nil; b = b.Parent {
+			if b == by {
+				return true
+			}
+			if b == root {
+				return by.Kind != Inline
+			}
+		}
+		return false
+	}
+	var all float32
+	var first, last [2]float32   // the ends of the lines it starts and ends on
+	var starts, ends, here *Line // those, and f's
+	for _, ln := range root.Lines {
+		var x [2]float32
+		some := false
+		for j := range ln.Frags {
+			g := &ln.Frags[j]
+			if g.Kind != FragText || g.W <= 0 || !in(g.Box) {
+				continue
+			}
+			if !some {
+				some, x = true, [2]float32{g.X, g.X + g.W}
+			}
+			x[0], x[1] = min(x[0], g.X), max(x[1], g.X+g.W)
+			all += g.W
+			if g.Box == f.Box && g.X == f.X && g.Baseline == f.Baseline {
+				here = ln
+			}
+		}
+		if !some {
+			continue
+		}
+		if starts == nil {
+			starts, first = ln, x
+		}
+		ends, last = ln, x
+	}
+	if here == nil {
+		return cut
+	}
+	start, end := d.Inset[0].Resolve(all), d.Inset[1].Resolve(all)
+	trim := func(side int, edge, by float32) { // off f, from edge inwards
+		own := f.X
+		if side == 1 {
+			own = f.X + f.W
+		}
+		in := edge + by - own
+		if side == 1 {
+			in = own - (edge - by)
+		}
+		if by > 0 && in > 0 || by < 0 && own == edge {
+			cut[side] = in
+		}
+	}
+	rtl := by.Style.Direction == "rtl"
+	left, right := 0, 1
+	if rtl {
+		left, right = 1, 0
+	}
+	if here == starts {
+		trim(left, first[left], start)
+	}
+	if here == ends {
+		trim(right, last[right], end)
+	}
+	return cut
+}
+
 // underPosition says whether underlines are to be clear of s's text
 // (text-underline-position: under).
 func underPosition(s *style.Style) bool {
@@ -1475,10 +1565,10 @@ func offsetOf(s *style.Style) float32 {
 // at its left, or its right for Japanese and Korean, or where
 // text-underline-position says; where they're at the right overlines
 // change places with them.
-func (pt *painter) sideLines(f *Frag, d Deco, over bool, th, k float64, col style.Color, sh *shadowOf) {
+func (pt *painter) sideLines(f *Frag, d Deco, over bool, th, k float64, col style.Color, sh *shadowOf, cut [2]float32) {
 	s := f.Box.Style
 	draw := func(y, second float64) {
-		pt.decoLine(f, decoration{y: float32(y / k), th: float32(th / k), second: float32(second / k), style: d.Style, c: col, sh: sh})
+		pt.decoLine(f, decoration{y: float32(y / k), th: float32(th / k), second: float32(second / k), style: d.Style, c: col, sh: sh, cut: cut})
 	}
 	asc, desc := math.Round(float64(f.Metrics.Ascent)*k), math.Round(float64(f.Metrics.Descent)*k)
 	mid := math.Ceil((asc+desc)/2) - (asc+desc)/2 // how far the line's baseline is below its text's middle
@@ -1545,6 +1635,7 @@ func noInk(r rune) bool {
 // baseline, its thickness, and where a double line's second is from it.
 type decoration struct {
 	y, th, second float32
+	cut           [2]float32 // how much shorter it is at its left and right
 	style         string
 	c             style.Color
 	sh            *shadowOf
@@ -1590,7 +1681,10 @@ func (pt *painter) decoLine(f *Frag, d decoration) {
 	if d.sh != nil {
 		ox, oy = d.sh.dx, d.sh.dy
 	}
-	x, w := f.X+ox+pt.dx, f.W
+	x, w := f.X+ox+pt.dx+d.cut[0], f.W-d.cut[0]-d.cut[1]
+	if w <= 0 {
+		return
+	}
 	base := f.Baseline + oy + pt.dy
 	y := base + d.y
 	solid := max(down(d.th), 1/k)
@@ -1669,7 +1763,7 @@ func (pt *painter) decoLine(f *Frag, d decoration) {
 		line()
 		return
 	}
-	at := f.X
+	at := f.X + d.cut[0]
 	piece := func(a, b float32) {
 		if b > a {
 			pt.p.Clip(a+ox+pt.dx, base+y0-2, b-a, y1-y0+4, 0, line)
@@ -1679,7 +1773,7 @@ func (pt *painter) decoLine(f *Frag, d decoration) {
 		piece(at, g[0])
 		at = max(at, g[1])
 	}
-	piece(at, f.X+f.W)
+	piece(at, f.X+f.W-d.cut[1])
 }
 
 // bestGap is the gap nearest gap that fits a whole number of dashes in

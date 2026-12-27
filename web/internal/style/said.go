@@ -236,13 +236,13 @@ func init() {
 	}{
 		{"field-sizing", "fixed", false, []string{"content"}},
 		{"math-style", "normal", true, []string{"compact"}},
+		{"text-combine-upright", "none", true, []string{"all"}},
 		{"box-decoration-break", "slice", false, []string{"clone"}},
 		{"reading-flow", "normal", false, []string{"flex-visual", "flex-flow", "grid-rows", "grid-columns", "grid-order", "source-order"}},
 		{"reading-order", "0", false, nil},
 		{"text-spacing-trim", "normal", true, []string{"trim-start", "space-all", "space-first"}},
 		{"ruby-align", "space-around", true, []string{"start", "center", "space-between"}},
-		{"ruby-overhang", "auto", true, []string{"none", "spaces"}},
-		{"ruby-position", "over", true, []string{"under", "alternate", "inter-character"}},
+		{"ruby-position", "over", true, []string{"under"}},
 		{"caret-shape", "auto", true, []string{"bar", "block", "underscore"}},
 		{"scroll-marker-group", "none", false, []string{"before", "after"}},
 		{"print-color-adjust", "economy", true, []string{"exact"}},
@@ -255,7 +255,7 @@ func init() {
 		{"-webkit-font-smoothing", "auto", true, []string{"none", "antialiased", "subpixel-antialiased"}},
 		{"app-region", "none", false, []string{"drag", "no-drag"}},
 		{"text-rendering", "auto", true, []string{"optimizespeed", "optimizelegibility", "geometricprecision"}},
-		{"text-autospace", "normal", true, []string{"no-autospace", "auto"}},
+		{"text-autospace", "no-autospace", true, []string{"normal"}},
 	}
 	for _, p := range kwProps {
 		if p.name == "reading-order" {
@@ -313,6 +313,15 @@ func init() {
 		}
 		return "", false
 	})
+	saidProp("ruby-overhang", "auto", true, func(c *computer, v []css.Token) (string, bool) {
+		switch k := kw(v); k {
+		case "auto", "spaces":
+			return k, true
+		case "none": // (as Chrome has it)
+			return "spaces", true
+		}
+		return "", false
+	})
 	saidProp("overflow-anchor", "auto", false, oneOf("auto", "none"))
 	saidProp("math-shift", "normal", true, oneOf("normal", "compact"))
 	saidProp("initial-letter", "normal", false, func(c *computer, v []css.Token) (string, bool) {
@@ -322,6 +331,9 @@ func init() {
 		ws := words(v)
 		if len(ws) < 1 || len(ws) > 2 {
 			return "", false
+		}
+		if k := kw(ws[0]); len(ws) == 2 && (k == "drop" || k == "raise") {
+			ws[0], ws[1] = ws[1], ws[0]
 		}
 		size, ok := c.u.parseNumber(ws[0])
 		if !ok || size < 1 {
@@ -570,7 +582,7 @@ func init() {
 func textBoxEdge(ws [][]css.Token) (string, bool) {
 	if len(ws) == 1 {
 		switch k := kw(ws[0]); k {
-		case "auto", "text", "cap", "ex", "ideographic", "ideographic-ink":
+		case "auto", "text":
 			return k, true
 		}
 		return "", false
@@ -580,12 +592,12 @@ func textBoxEdge(ws [][]css.Token) (string, bool) {
 	}
 	over, under := kw(ws[0]), kw(ws[1])
 	switch over {
-	case "text", "cap", "ex", "ideographic", "ideographic-ink":
+	case "text", "cap", "ex":
 	default:
 		return "", false
 	}
 	switch under {
-	case "text", "alphabetic", "ideographic", "ideographic-ink":
+	case "text", "alphabetic":
 	default:
 		return "", false
 	}

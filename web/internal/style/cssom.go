@@ -698,6 +698,12 @@ func Normalize(name string, ts []css.Token) string {
 	if name == "-webkit-text-stroke" || name == "text-emphasis" {
 		ts = colorLast(ts)
 	}
+	if name == "text-emphasis" || name == "text-emphasis-style" {
+		if ws := words(ts); len(ws) > 1 && (kw(ws[1]) == "filled" || kw(ws[1]) == "open") {
+			ws[0], ws[1] = ws[1], ws[0]
+			ts = join(ws)
+		}
+	}
 	n := normalizer{keepCase: caseKept[name], zero: zeroUnit(name)}
 	n.tokens(ts)
 	return strings.TrimSpace(n.sb.String())

@@ -82,6 +82,7 @@ type Glyph struct {
 	pen, adv float32 // pen position and advance (X includes the offset)
 	in       float32 // how far X is past where the glyph's room starts, for one that's placed in it
 	turn     uint8   // in a vertical line (upright.go)
+	squeeze  uint16  // how wide it's drawn, in 1024ths (0: as it is; combine.go)
 }
 
 // Size is what it was shaped at, in pixels to the em.
@@ -191,6 +192,8 @@ type glyphKey struct {
 	// (0: it's filled).
 	stroke fixed.Int26_6
 	up     bool // it's turned back, for a vertical line
+	// squeeze is how wide it is, in 1024ths (0: as it is).
+	squeeze uint16
 }
 
 type glyphSlot struct {
@@ -1100,7 +1103,7 @@ func (s *System) drawLine(l *render.List, line *Line, x, y float32, color func(c
 		if g.size != 0 {
 			gs = g.size
 		}
-		slot, ok := s.glyph(glyphKey{face: g.Face, id: g.ID, size: gs, sub: sub, up: g.turn == turnUp})
+		slot, ok := s.glyph(glyphKey{face: g.Face, id: g.ID, size: gs, sub: sub, up: g.turn == turnUp, squeeze: g.squeeze})
 		if !ok || slot.w == 0 {
 			continue
 		}
@@ -1142,7 +1145,7 @@ func (s *System) drawGlyphs(l *render.List, gs []Glyph, x, y, scale float32, str
 	for _, g := range gs {
 		ix, gy, sub := spot(g.turn, x+g.X*scale, y, g.Y*scale)
 		size := fixed.Int26_6(float32(g.size)*scale + 0.5)
-		slot, ok := s.glyph(glyphKey{face: g.Face, id: g.ID, size: size, sub: sub, stroke: stroke, up: g.turn == turnUp})
+		slot, ok := s.glyph(glyphKey{face: g.Face, id: g.ID, size: size, sub: sub, stroke: stroke, up: g.turn == turnUp, squeeze: g.squeeze})
 		if !ok || slot.w == 0 {
 			continue
 		}
@@ -1336,6 +1339,9 @@ func (s *System) rasterize(k glyphKey) (glyphSlot, bool) {
 	bm, ok := s.bitmap(k)
 	if !ok {
 		return glyphSlot{}, true // blank, or a kind of glyph we can't draw yet
+	}
+	if k.squeeze > 0 {
+		bm = squeezed(bm, k.squeeze)
 	}
 	if k.up {
 		bm = turned(bm)

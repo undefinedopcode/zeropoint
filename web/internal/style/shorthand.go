@@ -144,12 +144,12 @@ var aliases = map[string]string{
 	"-webkit-logical-height": "height", "-webkit-logical-width": "width", "-webkit-max-logical-height": "max-height",
 	"-webkit-max-logical-width": "max-width", "-webkit-min-logical-height": "min-height", "-webkit-min-logical-width": "min-width",
 	"-webkit-mask-clip": "mask-clip", "-webkit-mask-origin": "mask-origin", "-webkit-mask-composite": "mask-composite",
-	"-webkit-print-color-adjust": "print-color-adjust", "-webkit-text-orientation": "text-orientation",
+	"-webkit-print-color-adjust": "print-color-adjust", "-webkit-text-orientation": "text-orientation", "-webkit-text-size-adjust": "text-size-adjust",
 	"-webkit-ruby-position": "ruby-position", "-webkit-line-break": "line-break",
 	"inline-size": "width", "block-size": "height", "min-inline-size": "min-width", "min-block-size": "min-height",
 	"max-inline-size": "max-width", "max-block-size": "max-height",
 	"overflow-inline": "overflow-x", "overflow-block": "overflow-y",
-	"-webkit-text-size-adjust": "", "text-size-adjust": "", "-ms-text-size-adjust": "", "-moz-text-size-adjust": "",
+	"-ms-text-size-adjust": "", "-moz-text-size-adjust": "",
 	"-moz-osx-font-smoothing": "", "-webkit-tap-highlight-color": "",
 }
 
@@ -447,56 +447,24 @@ func init() {
 		p, ok := m[kw(v)]
 		if !ok {
 			// The two-value form: a collapse keyword and a wrap mode.
-			var col, wrap = "collapse", "wrap"
-			for _, w := range words(v) {
-				switch k := kw(w); k {
-				case "wrap", "nowrap":
-					wrap = k
-				case "collapse", "preserve", "preserve-breaks", "preserve-spaces", "break-spaces":
-					col = k
-				default:
-					return nil
-				}
+			w, ok := inOrder(v, []string{"collapse", "preserve", "preserve-breaks", "break-spaces"}, []string{"wrap", "nowrap"})
+			if !ok {
+				return nil
 			}
-			p = [2]string{col, wrap}
+			p = [2]string{orDef(w[0], "collapse"), orDef(w[1], "wrap")}
 		}
 		return []longhand{{"white-space-collapse", css.Tokenize(p[0])}, {"text-wrap-mode", css.Tokenize(p[1])}}
 	}}
 	shorthands["text-wrap"] = shorthand{fixed("text-wrap-mode", "text-wrap-style"), func(v []css.Token, _ string) []longhand {
-		mode, sty := css.Tokenize("wrap"), css.Tokenize("auto")
-		for _, w := range words(v) {
-			switch kw(w) {
-			case "wrap", "nowrap":
-				mode = w
-			case "auto", "balance", "pretty", "stable":
-				sty = w
-			default:
-				return nil
-			}
+		w, ok := inOrder(v, []string{"wrap", "nowrap"}, []string{"auto", "balance", "pretty", "stable"})
+		if !ok {
+			return nil
 		}
-		return []longhand{{"text-wrap-mode", mode}, {"text-wrap-style", sty}}
+		return []longhand{{"text-wrap-mode", css.Tokenize(orDef(w[0], "wrap"))}, {"text-wrap-style", css.Tokenize(orDef(w[1], "auto"))}}
 	}}
 
-	shorthands["text-decoration"] = shorthand{fixed("text-decoration-line", "text-decoration-style", "text-decoration-color", "text-decoration-thickness"), func(v []css.Token, _ string) []longhand {
-		var lines [][]css.Token
-		style, color, thick := initial("text-decoration-style"), initial("text-decoration-color"), initial("text-decoration-thickness")
-		for _, w := range words(v) {
-			switch k := kw(w); {
-			case k == "none" || k == "underline" || k == "overline" || k == "line-through" || k == "blink":
-				lines = append(lines, w)
-			case k == "solid" || k == "double" || k == "dotted" || k == "dashed" || k == "wavy":
-				style = w
-			case k == "auto" || k == "from-font" || isLengthish(w):
-				thick = w
-			default:
-				color = w
-			}
-		}
-		line := initial("text-decoration-line")
-		if lines != nil {
-			line = join(lines)
-		}
-		return []longhand{{"text-decoration-line", line}, {"text-decoration-style", style}, {"text-decoration-color", color}, {"text-decoration-thickness", thick}}
+	shorthands["text-decoration"] = shorthand{fixed("text-decoration-line", "text-decoration-thickness", "text-decoration-style", "text-decoration-color"), func(v []css.Token, _ string) []longhand {
+		return decorationShorthand(v)
 	}}
 
 	shorthands["list-style"] = shorthand{fixed("list-style-type", "list-style-position", "list-style-image"), func(v []css.Token, _ string) []longhand {

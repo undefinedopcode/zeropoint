@@ -1792,8 +1792,21 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 			s.currentColors |= 1 << currentColorBit[name]
 		}
 	}
-	if s.TextAlign == "match-parent" || s.TextAlign == "-webkit-match-parent" {
+	if s.TextAlign == "-webkit-match-parent" {
 		s.TextAlign = parent.TextAlign
+		// (the parent's start and end are its own)
+		switch rtl := parent.Direction == "rtl"; {
+		case s.TextAlign == "start" && !rtl || s.TextAlign == "end" && rtl:
+			s.TextAlign = "left"
+		case s.TextAlign == "start" || s.TextAlign == "end":
+			s.TextAlign = "right"
+		}
+	}
+	if s.LetterPct != (Length{}) {
+		s.LetterSpacing = s.LetterPct.Resolve(s.Font.Size)
+	}
+	if s.WordPct != (Length{}) {
+		s.WordSpacing = s.WordPct.Resolve(s.Font.Size)
 	}
 	// (in the top layer: display: contents is a block)
 	st.fixup(s, root || n != nil && n.State&dom.Fullscreen != 0 && s.Display.Kind == DisplayContents)

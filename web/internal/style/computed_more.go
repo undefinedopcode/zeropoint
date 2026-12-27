@@ -162,8 +162,11 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 
 	// ------------------------------------------------------------ text --
 	case "text-indent":
-		return s.TextIndent.String(), true
+		return indentText(s.TextIndent.String(), s.IndentHangs, s.IndentEach), true
 	case "word-spacing":
+		if s.WordPct != (Length{}) {
+			return s.WordPct.String(), true
+		}
 		return px(s.WordSpacing), true
 	case "tab-size":
 		if s.TabSizePx {
@@ -176,24 +179,27 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 		return orInitial(s.TextDecoration.Style, p), true
 	case "text-decoration-color":
 		return s.TextDecoration.Color.String(), true
+	case "text-decoration-inset":
+		d := &s.TextDecoration
+		switch a, b := d.Inset[0].String(), d.Inset[1].String(); {
+		case d.InsetAuto:
+			return "auto", true
+		case a == b:
+			return a, true
+		default:
+			return a + " " + b, true
+		}
 	case "text-decoration-thickness":
 		if s.TextDecoration.FromFont {
 			return "from-font", true
 		}
 		return s.TextDecoration.Thickness.String(), true
 	case "text-decoration":
-		// What isn't initial (the colour: the text's).
-		v := get("text-decoration-line")
-		if st := get("text-decoration-style"); st != "solid" {
-			v += " " + st
+		c := get("text-decoration-color")
+		if c == s.Color.String() { // (the text's)
+			c = "currentcolor"
 		}
-		if c := get("text-decoration-color"); c != s.Color.String() {
-			v += " " + c
-		}
-		if t := get("text-decoration-thickness"); t != "auto" {
-			v += " " + t
-		}
-		return v, true
+		return decorationText(get("text-decoration-line"), get("text-decoration-thickness"), get("text-decoration-style"), c), true
 	case "text-underline-offset":
 		return s.TextUnderlineOffset.String(), true
 	case "text-wrap":
@@ -201,13 +207,7 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 		if s.TextWrap == "nowrap" {
 			mode = "nowrap"
 		}
-		switch {
-		case sty == "auto":
-			return mode, true
-		case mode == "wrap":
-			return sty, true
-		}
-		return mode + " " + sty, true
+		return textWrapText(mode, sty), true
 	case "position-try":
 		if o := orDef(s.PositionTryOrder, "normal"); o != "normal" {
 			return o + " " + orDef(s.PositionTryFallbacks, "none"), true
@@ -216,22 +216,7 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 	case "text-wrap-style":
 		return orDef(s.TextWrapStyle, "auto"), true
 	case "white-space":
-		wrap := s.TextWrap != "nowrap"
-		switch {
-		case s.WhiteSpaceCollapse == "collapse" && wrap:
-			return "normal", true
-		case s.WhiteSpaceCollapse == "collapse":
-			return "nowrap", true
-		case s.WhiteSpaceCollapse == "preserve" && !wrap:
-			return "pre", true
-		case s.WhiteSpaceCollapse == "preserve":
-			return "pre-wrap", true
-		case s.WhiteSpaceCollapse == "preserve-breaks" && wrap:
-			return "pre-line", true
-		case s.WhiteSpaceCollapse == "break-spaces" && wrap:
-			return "break-spaces", true
-		}
-		return "", true
+		return whiteSpaceText(s.WhiteSpaceCollapse, s.TextWrap != "nowrap"), true
 	case "font-stretch":
 		if s.Font.Stretch == 0 {
 			return "100%", true

@@ -90,11 +90,11 @@ func (l *Layout) contentWidths(b *Box) (mn, mx float32) {
 		indent := b.Style.TextIndent.Resolve(0)
 		l.atomics(it, -1, -1, true)
 		for _, lr := range it.breakLines(0, indent, true) {
-			mn = max(mn, it.rangeWidth(lr, indentIf(lr.from == 0, indent)))
+			mn = max(mn, it.rangeWidth(lr, it.indentAt(lr.from, indent)))
 		}
 		l.atomics(it, -1, -1, false)
 		for _, lr := range it.breakLines(1e9, indent, false) {
-			mx = max(mx, it.rangeWidth(lr, indentIf(lr.from == 0, indent)))
+			mx = max(mx, it.rangeWidth(lr, it.indentAt(lr.from, indent)))
 		}
 		// Floats in the lines sit beside them.
 		var fl float32
@@ -131,13 +131,6 @@ func (l *Layout) contentWidths(b *Box) (mn, mx float32) {
 		}
 	}
 	return mn, max(mn, mx)
-}
-
-func indentIf(ok bool, v float32) float32 {
-	if ok {
-		return v
-	}
-	return 0
 }
 
 // contribution is what a box adds to its container's min-content and

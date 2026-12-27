@@ -31,6 +31,12 @@ func ShorthandValue(p, dir string, val func(longhand string) string) (string, bo
 		return v, true
 	}
 	switch p {
+	case "text-decoration":
+		return decorationText(vals[0], vals[1], vals[2], vals[3]), true
+	case "white-space":
+		return whiteSpaceText(vals[0], vals[1] != "nowrap"), true
+	case "text-wrap":
+		return textWrapText(vals[0], vals[1]), true
 	case "font":
 		return fontValue(vals), true
 	case "font-variant":
