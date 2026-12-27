@@ -372,6 +372,7 @@ type scriptEnv struct {
 	fs       fsState            // fullscreen.go
 	wakes    int32              // its screen wake locks (pointerlock.go)
 	pop      popState           // popover.go
+	popTyped callable           // the prelude's hiding of a popover whose type changed
 	popHook  callable           // the prelude's popover invoker activation
 	faceBad  map[*dom.Node]bool // form-associated custom elements setValidity made invalid
 	faceHook callable           // the prelude's form-associated custom elements' (faceNudge)
@@ -1333,12 +1334,12 @@ func (e *scriptEnv) scriptMet(n *dom.Node) {
 	switch k {
 	case scriptImportMap:
 		e.ran[n] = true
-		if err := e.mods.addImportMap(n.TextContent(), e.resolve("")); err != nil {
+		if err := e.mods.addImportMap(n.ChildText(), e.resolve("")); err != nil {
 			e.log("error", "import map: "+err.Error())
 		}
 		e.mods.mapMet(false)
 	case scriptModule:
-		ok, report := e.cspScript(n, e.resolveIf(scriptSrc(n)), n.TextContent(), true)
+		ok, report := e.cspScript(n, e.resolveIf(scriptSrc(n)), n.ChildText(), true)
 		if !ok {
 			e.deferred = append(e.deferred, &scriptSource{n: n, later: true, refused: report, url: e.resolveIf(scriptSrc(n))})
 			return
@@ -1347,12 +1348,12 @@ func (e *scriptEnv) scriptMet(n *dom.Node) {
 		if src != "" {
 			s.url = e.resolve(src)
 		} else {
-			s.src, s.base = n.TextContent(), e.resolve("")
+			s.src, s.base = n.ChildText(), e.resolve("")
 		}
 		go e.fetchModule(s)
 		e.queue1(s)
 	case scriptClassic:
-		ok, report := e.cspScript(n, e.resolveIf(scriptSrc(n)), n.TextContent(), true)
+		ok, report := e.cspScript(n, e.resolveIf(scriptSrc(n)), n.ChildText(), true)
 		if !ok {
 			e.queue1(&scriptSource{n: n, later: givesSrc(n) && (n.HasAttr("defer") || n.HasAttr("async")), async: n.HasAttr("async"), refused: report, url: e.resolveIf(scriptSrc(n))})
 			return
@@ -1363,8 +1364,8 @@ func (e *scriptEnv) scriptMet(n *dom.Node) {
 				s = e.classicSource(n)
 			}
 			n.Started = true // (its fetch, wherever it's moved)
-		} else if s == nil || s.src != n.TextContent() {
-			s = &scriptSource{n: n, fetchOpts: scriptOpts(n), src: n.TextContent(), at: e.d.dom.ScriptPos[n]}
+		} else if s == nil || s.src != n.ChildText() {
+			s = &scriptSource{n: n, fetchOpts: scriptOpts(n), src: n.ChildText(), at: e.d.dom.ScriptPos[n]}
 			if len(s.src) > parseAside {
 				e.parseInlineAside(s)
 			}
@@ -1541,12 +1542,12 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 		if !runnable(x) || e.holdScripts || e.ran[x] || x.Started || !x.Connected() || e.z.ownScriptsOff {
 			return true
 		}
-		if !givesSrc(x) && x.TextContent() == "" {
+		if !givesSrc(x) && x.ChildText() == "" {
 			return true // (nothing yet: scriptGiven)
 		}
 		e.ran[x] = true
 		x.Started = true
-		if !e.cspScriptOK(x, e.resolveIf(scriptSrc(x)), x.TextContent()) {
+		if !e.cspScriptOK(x, e.resolveIf(scriptSrc(x)), x.ChildText()) {
 			if givesSrc(x) {
 				e.post(func() { e.fireOn(x, "error", false) })
 			}
@@ -1564,7 +1565,7 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 			if src := strings.TrimSpace(scriptSrc(x)); src != "" {
 				s.url = e.resolve(src)
 			} else {
-				s.src, s.base = x.TextContent(), e.resolve("")
+				s.src, s.base = x.ChildText(), e.resolve("")
 			}
 			e.scriptsComing++ // (the window's load waits for it)
 			go func() {
@@ -1610,7 +1611,7 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 		}
 		prev := e.running
 		e.running = x
-		e.run(e.d.url.String()+" (inserted)", x.TextContent())
+		e.run(e.d.url.String()+" (inserted)", x.ChildText())
 		e.running = prev
 		return true
 	})

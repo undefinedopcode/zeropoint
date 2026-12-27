@@ -623,3 +623,29 @@ func (st *Styler) positionTries(n *dom.Node, es []entry, parent *Style, root boo
 	}
 	s.PositionTries = tries
 }
+
+// anchorOrder is an anchor function's arguments with the anchor's name
+// before the side or size, as they're written out.
+func anchorOrder(inner []css.Token) []css.Token {
+	first := css.SplitTop(inner, css.Comma)[0]
+	depth := 0
+	for i, t := range first {
+		switch t.Kind {
+		case css.Function, css.LParen:
+			depth++
+		case css.RParen:
+			depth--
+		case css.Ident:
+			if depth > 0 || !strings.HasPrefix(t.Value, "--") {
+				continue
+			}
+			before := css.TrimWS(first[:i])
+			if len(before) == 0 {
+				return inner
+			}
+			out := append([]css.Token{t, {Kind: css.Whitespace}}, before...)
+			return append(append(out, first[i+1:]...), inner[len(first):]...)
+		}
+	}
+	return inner
+}

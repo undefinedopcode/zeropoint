@@ -122,7 +122,8 @@ func hasDecl(b *style.Block, prop string) bool {
 }
 
 // valid is whether prop takes a value, as the page's styler parses it:
-// one it doesn't know is taken as it is (custom ones too).
+// a custom one is taken as it is, and so is one Chrome has a name for that
+// the styler doesn't know.
 func (s *styleSrc) valid(e *scriptEnv) style.Valid {
 	only := s.only
 	if !s.check || e.d == nil || e.d.styler == nil {
@@ -139,8 +140,12 @@ func (s *styleSrc) valid(e *scriptEnv) style.Valid {
 		if prop == "line-clamp" {
 			return false // (a name Chrome has, but takes no value for)
 		}
-		if strings.HasPrefix(prop, "--") || prop == "result" && only != nil || !sty.Supports(prop, css.Tokenize("initial")) {
+		if strings.HasPrefix(prop, "--") || prop == "result" && only != nil {
 			return true
+		}
+		if !sty.Supports(prop, css.Tokenize("initial")) {
+			styleNames()
+			return only != nil || styleNameSet[prop]
 		}
 		return sty.Supports(prop, v)
 	}

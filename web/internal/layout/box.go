@@ -828,7 +828,7 @@ func (b *builder) countersFor(n *dom.Node, s *style.Style) {
 		b.set(c.Name, c.Value)
 	}
 	if n != nil && n.Is(atom.Li) {
-		if v, err := strconv.Atoi(strings.TrimSpace(n.Attr("value"))); err == nil {
+		if v, ok := style.HTMLInteger(n.Attr("value")); ok {
 			b.set("list-item", v)
 		}
 	}

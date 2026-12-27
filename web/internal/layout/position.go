@@ -155,6 +155,22 @@ func rectIn(a, to *Box, x, y, w, h float32) (float32, float32, float32, float32)
 	return a.X + a.H - (y + h - a.Y), a.Y + x - a.X, h, w
 }
 
+// rectOut is a rectangle among box a's children in the page's own
+// coordinates, out of the turned blocks it's in: rectIn the other way.
+func rectOut(a *Box, x, y, w, h float32) (float32, float32, float32, float32) {
+	for ; a != nil; a = a.Parent {
+		if !a.vwrap {
+			continue
+		}
+		if a.clockwise() {
+			x, y, w, h = a.X+a.W-(y-a.Y)-h, a.Y+x-a.X, h, w
+		} else {
+			x, y, w, h = a.X+y-a.Y, a.Y+a.H-(x-a.X)-w, h, w
+		}
+	}
+	return x, y, w, h
+}
+
 // clockwise says which way turned block b is turned.
 func (b *Box) clockwise() bool {
 	return b.Style == nil || len(b.Style.Transforms) == 0 || b.Style.Transforms[0].N[0] > 0

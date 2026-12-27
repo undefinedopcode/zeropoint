@@ -171,6 +171,7 @@ type Styler struct {
 	// rootZoom is the root's effective zoom (its font size has it).
 	rootZoom float32
 	quirks   bool
+	html     bool // HTML documents\' own UA rules are in
 	// stale is set when the rules changed: everything restyles.
 	stale bool
 	// Restyled counts elements styled, for tests of invalidation.
@@ -982,10 +983,10 @@ func (st *Styler) matched(n *dom.Node, pseudo string) []entry {
 		if st.Hider != nil && st.hidden(n, own != nil) {
 			out = append(out, entry{d: hideDecl(), origin: User, rank: st.rank(User, true), ctx: 1, layer: st.layerRank(-1, true, false), hops: unscoped})
 		}
-		for _, d := range hints(n) {
+		for _, d := range hints(n, st.env) {
 			for _, cd := range st.prepare([]css.Decl{d}) {
 				cd := cd
-				out = append(out, entry{d: &cd, origin: Author, rank: st.rank(Author, false), ctx: 1, layer: st.layerRank(0, false, true), tree: own, own: true, hops: unscoped})
+				out = append(out, entry{d: &cd, origin: Author, rank: st.rank(Author, false), ctx: 1, base: st.docBase, layer: st.layerRank(0, false, true), tree: own, own: true, hops: unscoped})
 			}
 		}
 		if src := n.InlineStyle(); src != "" {

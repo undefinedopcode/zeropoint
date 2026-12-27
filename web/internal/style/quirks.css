@@ -10,3 +10,7 @@ table { white-space: normal; line-height: normal; font-weight: normal; font-size
 
 input:not([type=image i]), textarea { box-sizing: border-box; }
 form { margin-bottom: 1em; }
+
+li { list-style-position: inside; }
+:is(dir, menu, ol, ul) li { list-style-position: outside; }
+:is(dir, menu, ol, ul) :is(dir, menu, ol, ul, li) { list-style-position: unset; }

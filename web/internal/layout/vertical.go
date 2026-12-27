@@ -166,6 +166,42 @@ func (l *Layout) swapStyle(b *Box) {
 		s.Border[i] = orig.Border[side(i)]
 		s.Inset[i] = orig.Inset[side(i)]
 	}
+	if anchored(orig) {
+		// (their anchors' sides are turned with them)
+		names := [4]string{"top", "right", "bottom", "left"}
+		to := map[string]string{"width": "height", "height": "width"}
+		for i, n := range names {
+			to[names[side(i)]] = n
+		}
+		// (block-start is at the turned block's top, but for vertical-lr)
+		over := !cw
+		if cb := containingBlock(b); cb != nil && cb.Style != nil && cb.Style.WritingMode == "vertical-lr" {
+			over = true
+		}
+		flip := map[string]string{"start": "end", "end": "start", "self-start": "self-end", "self-end": "self-start"}
+		turned := func(l style.Length, block bool) style.Length {
+			return l.MapAnchors(func(a style.AnchorRef) style.AnchorRef {
+				switch t, ok := to[a.Side]; {
+				case ok:
+					a.Side = t
+				case a.Size || !block || !over:
+				case a.Side == "%":
+					a.Pct = 100 - a.Pct
+				case flip[a.Side] != "":
+					a.Side = flip[a.Side]
+				}
+				return a
+			})
+		}
+		for i := range 4 {
+			s.Inset[i], s.Margin[i] = turned(s.Inset[i], i%2 == 0), turned(s.Margin[i], false)
+		}
+		defer func() {
+			for _, l := range []*style.Length{&s.Width, &s.Height, &s.MinWidth, &s.MinHeight, &s.MaxWidth, &s.MaxHeight} {
+				*l = turned(*l, false)
+			}
+		}()
+	}
 	s.Width, s.Height = orig.Height, orig.Width
 	s.MinWidth, s.MinHeight = orig.MinHeight, orig.MinWidth
 	s.MaxWidth, s.MaxHeight = orig.MaxHeight, orig.MaxWidth

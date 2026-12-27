@@ -134,6 +134,8 @@ func parsePT(ts []Token) (PTArg, error) {
 // Compound is a compound selector: a type selector and simple selectors.
 type Compound struct {
 	Tag string // lower case; "" for any
+	// Prefixed: its type selector says its namespace (*|a, |a).
+	Prefixed bool
 	// NS is the namespace a type selector is in, from the sheet's
 	// @namespace default: "html", "svg", "math", or "" for any.
 	NS string
@@ -561,6 +563,7 @@ func (p *selParser) compound() (Compound, string, error) {
 		cp.Tag = strings.ToLower(t.Value)
 		if n := p.peek(); n.Is('|') {
 			p.i++
+			cp.Prefixed = true
 			if x := p.peek(); x.Kind == Ident {
 				cp.Tag = strings.ToLower(x.Value)
 				p.i++
@@ -573,6 +576,7 @@ func (p *selParser) compound() (Compound, string, error) {
 		p.i++
 		if n := p.peek(); n.Is('|') {
 			p.i++
+			cp.Prefixed = true
 			if x := p.peek(); x.Kind == Ident {
 				cp.Tag = strings.ToLower(x.Value)
 				p.i++
@@ -584,7 +588,7 @@ func (p *selParser) compound() (Compound, string, error) {
 		}
 	case t.Is('|'):
 		p.i++
-		cp.NS = dom.NoNS // |name: in no namespace
+		cp.NS, cp.Prefixed = dom.NoNS, true // |name: in no namespace
 		if x := p.peek(); x.Kind == Ident {
 			cp.Tag = strings.ToLower(x.Value)
 			p.i++
@@ -1859,17 +1863,18 @@ func elementNS(e *dom.Node) string {
 	return e.Namespace
 }
 
-// setNS puts the type selectors of cs in a namespace (a sheet's
-// @namespace default).
-func setNS(cs []*Complex, ns string) {
+// setNS puts the selectors of cs in a namespace (a sheet's @namespace
+// default): those of elements by type, and at the top those with no type
+// at all, which are of any element in it.
+func setNS(cs []*Complex, ns string, top bool) {
 	for _, c := range cs {
 		for i := range c.Compounds {
 			cp := &c.Compounds[i]
-			if cp.Tag != "" || cp.Any {
+			if !cp.Prefixed && (cp.Tag != "" || cp.Any || top) {
 				cp.NS = ns
 			}
 			for j := range cp.Simple {
-				setNS(cp.Simple[j].Args, ns)
+				setNS(cp.Simple[j].Args, ns, false)
 			}
 		}
 	}
@@ -1885,7 +1890,10 @@ func namespaceName(url string) string {
 	case "http://www.w3.org/1998/Math/MathML":
 		return "math"
 	}
-	return "\x00other"
+	if url == "" {
+		return dom.NoNS
+	}
+	return url
 }
 
 // MayMatch says whether e could match the compound whatever its state

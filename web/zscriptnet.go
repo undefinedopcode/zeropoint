@@ -529,6 +529,12 @@ func (e *scriptEnv) setupNet() {
 		n := e.nodeOf(c.Arg(0))
 		return js.Bool(n != nil && e.popShowing(n))
 	})
+	// popTyped(fn): fn(el) hides a showing popover whose popover attribute
+	// changed to another type, or none.
+	host.SetOperation("popTyped", 1, func(c js.Call) js.Value {
+		e.popTyped, _ = assertFunction(c.Arg(0))
+		return js.Undefined
+	})
 	host.SetOperation("popHook", 1, func(c js.Call) js.Value {
 		e.popHook, _ = assertFunction(c.Arg(0))
 		return js.Undefined

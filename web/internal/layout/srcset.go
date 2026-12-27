@@ -26,22 +26,8 @@ func ImageSource(n *dom.Node, env css.Env) (src string, density float64) {
 		}
 		return src, 1
 	}
-	if p := n.Parent; p != nil && p.Is(atom.Picture) {
-		for c := p.FirstChild; c != nil && c != n; c = c.Next {
-			if c.Type != dom.ElementNode || !c.Is(atom.Source) || !c.HasAttr("srcset") {
-				continue
-			}
-			if m := strings.TrimSpace(c.Attr("media")); m != "" && !css.ParseMediaList(css.Tokenize(m)).Matches(env) {
-				continue
-			}
-			if t := c.Attr("type"); t != "" && !ImageTypeShown(t) {
-				continue
-			}
-			cs := candidates(parseSrcset(c.Attr("srcset")), sourceSizes(c, n), "", autoSize(n), env)
-			if len(cs) > 0 {
-				return pick(cs, env)
-			}
-		}
+	if c, cs := pictureSource(n, env); c != nil {
+		return pick(cs, env)
 	}
 	if !n.HasAttr("srcset") {
 		return src, 1
@@ -51,6 +37,37 @@ func ImageSource(n *dom.Node, env css.Env) (src string, density float64) {
 		return src, 1
 	}
 	return pick(cs, env)
+}
+
+// pictureSource is the <source> of its <picture> n shows, and its
+// candidates; nil if it shows its own.
+func pictureSource(n *dom.Node, env css.Env) (*dom.Node, []srcCandidate) {
+	p := n.Parent
+	if p == nil || !p.Is(atom.Picture) {
+		return nil, nil
+	}
+	for c := p.FirstChild; c != nil && c != n; c = c.Next {
+		if c.Type != dom.ElementNode || !c.Is(atom.Source) || !c.HasAttr("srcset") {
+			continue
+		}
+		if m := strings.TrimSpace(c.Attr("media")); m != "" && !css.ParseMediaList(css.Tokenize(m)).Matches(env) {
+			continue
+		}
+		if t := c.Attr("type"); t != "" && !ImageTypeShown(t) {
+			continue
+		}
+		if cs := candidates(parseSrcset(c.Attr("srcset")), sourceSizes(c, n), "", autoSize(n), env); len(cs) > 0 {
+			return c, cs
+		}
+	}
+	return nil, nil
+}
+
+func init() {
+	style.PictureSource = func(n *dom.Node, env css.Env) *dom.Node {
+		c, _ := pictureSource(n, env)
+		return c
+	}
 }
 
 // PreloadSource is the image an <img> with those attributes would show in

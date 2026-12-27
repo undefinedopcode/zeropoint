@@ -624,8 +624,15 @@ func init() {
 			}
 			return ok
 		}, field(func(s *Style) *float32 { return &s.Border[i].Width }))
-		reg("border-"+side+"-color", false, "currentcolor", colorProp(func(s *Style) *Color { return &s.Border[i].Color }),
-			field(func(s *Style) *Color { return &s.Border[i].Color }))
+		reg("border-"+side+"-color", false, "currentcolor", func(c *computer, v []css.Token) bool {
+			col, ok := parseColor(v, c.cc)
+			if ok {
+				c.s.Border[i].Color, c.s.Border[i].Own = col, kw(v) != "currentcolor"
+			}
+			return ok
+		}, func(dst, src *Style) {
+			dst.Border[i].Color, dst.Border[i].Own = src.Border[i].Color, src.Border[i].Own
+		})
 	}
 	for i, corner := range cornerNames {
 		reg("border-"+corner+"-radius", false, "0", func(c *computer, v []css.Token) bool {
@@ -1113,12 +1120,7 @@ func init() {
 	line := func(name string, get func(*Style) *[]css.Token) {
 		set := tokens(get, true)
 		reg(name, false, "auto", func(c *computer, v []css.Token) bool {
-			for _, w := range words(v) {
-				if w[0].Kind == css.Number && !w[0].Int {
-					return false
-				}
-			}
-			return set(c, v)
+			return gridLineOK(v) && set(c, v)
 		}, field(get))
 	}
 	line("grid-column-start", func(s *Style) *[]css.Token { return &s.GridColumnStart })
@@ -1278,7 +1280,14 @@ func init() {
 		}
 		return false
 	}, field(func(s *Style) *string { return &s.UserSelect }))
-	anyKw("appearance", "none", func(s *Style) *string { return &s.Appearance })
+	reg("appearance", false, "none", func(c *computer, v []css.Token) bool {
+		k := kw(v)
+		if !appearances[k] {
+			return false
+		}
+		c.s.Appearance = k
+		return true
+	}, field(func(s *Style) *string { return &s.Appearance }))
 	anyKw("resize", "none", func(s *Style) *string { return &s.Resize })
 	anyKw("content-visibility", "visible", func(s *Style) *string { return &s.ContentVisibility })
 	canonical["container-type"] = func(v []css.Token) (string, bool) {
@@ -1369,6 +1378,50 @@ func logicalSide(start bool, dir string) string {
 	return "right"
 }
 
+// appearances are the values of appearance (Chrome's).
+var appearances = map[string]bool{"none": true, "auto": true, "base-select": true, "checkbox": true, "radio": true, "button": true,
+	"listbox": true, "menulist": true, "menulist-button": true, "meter": true, "progress-bar": true, "slider-vertical": true,
+	"searchfield": true, "textfield": true, "textarea": true}
+
+// familiesText is a list of font families as Chrome writes it: names that
+// are single identifiers bare, the rest quoted.
+func familiesText(fams []string) string {
+	out := make([]string, len(fams))
+	for i, n := range fams {
+		if len(n) > 2 && n[0] == '"' && n[len(n)-1] == '"' && Generic(n[1:len(n)-1]) {
+			out[i] = n // (a family of that name: parseFamilies)
+			continue
+		}
+		if out[i] = n; !Generic(n) && !strings.HasPrefix(n, "generic(") && !bareFamily(n) {
+			out[i] = quote(n)
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+// bareFamily says whether family name n can be written as an identifier.
+func bareFamily(n string) bool {
+	if _, ok := customIdent([]css.Token{{Kind: css.Ident, Value: n}}); !ok {
+		return false
+	}
+	for i, r := range strings.TrimPrefix(n, "-") {
+		switch {
+		case r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r == '_' || r >= 0x80:
+		case i > 0 && (r >= '0' && r <= '9' || r == '-'):
+		default:
+			return false
+		}
+	}
+	return n != "" && n != "-"
+}
+
+func init() {
+	canonical["font-family"] = func(v []css.Token) (string, bool) {
+		f, ok := parseFamilies(v)
+		return familiesText(f), ok
+	}
+}
+
 // parseFamilies reads font-family's list.
 func parseFamilies(v []css.Token) ([]string, bool) {
 	var out []string
@@ -1401,6 +1454,11 @@ func parseFamilies(v []css.Token) ([]string, bool) {
 				words = append(words, t.Value)
 			case css.Whitespace:
 			default:
+				return nil, false
+			}
+		}
+		if len(words) == 1 {
+			if _, ok := customIdent(part); !ok {
 				return nil, false
 			}
 		}

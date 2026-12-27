@@ -1,6 +1,7 @@
 package style
 
 import (
+	"golang.org/x/net/html/atom"
 	"slices"
 	"strings"
 
@@ -505,6 +506,17 @@ func (st *Styler) AttrChanged(n *dom.Node, name, old, value string) {
 	}
 	if st.Hider != nil && (name == "class" || name == "id" || name == "href") {
 		st.hiderAttr(n, name, old, value)
+	}
+	// (attributes that style other elements)
+	switch {
+	case tableAttrs[name] && n.Is(atom.Table):
+		n.MarkStyle(true)
+	case (name == "width" || name == "height") && n.Is(atom.Source) && n.Parent != nil && n.Parent.Is(atom.Picture):
+		for k := n.Next; k != nil; k = k.Next {
+			if k.Is(atom.Img) {
+				k.MarkStyle(false)
+			}
+		}
 	}
 	switch name {
 	case "class":

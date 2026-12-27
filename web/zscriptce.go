@@ -112,6 +112,14 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 		if name == "popover" {
 			e.popoverAttrChanged(n, old, had)
 		}
+		if (name == "marginwidth" || name == "marginheight") && n.Is(atom.Iframe) {
+			if f := e.z.frames[n]; f != nil && f.child != nil && f.child.cur != nil {
+				if b := f.child.cur.dom.Body(); b != nil {
+					b.MarkStyle(false)
+					f.child.restyled()
+				}
+			}
+		}
 		if name == "open" && !had && n.Is(atom.Dialog) {
 			e.z.shownOver(n)
 		}
@@ -160,6 +168,7 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 			(name == "srcset" || name == "sizes" || name == "media" || name == "type") {
 			for k := n.Next; k != nil; k = k.Next {
 				if k.Is(atom.Img) {
+					k.MarkStyle(false)
 					e.imgLoad(k) // (its image may be another now)
 				}
 			}
@@ -705,9 +714,6 @@ func (e *scriptEnv) setupShadow(el *js.Object) {
 		if !dom.ShadowHostOK(n) {
 			panic(e.domErr("NotSupportedError", "This element does not support attachShadow"))
 		}
-		if n.Shadow() != nil {
-			panic(e.domErr("NotSupportedError", "the element already has a shadow root"))
-		}
 		mode, focus, manual, ser, clon := "", false, false, false, false
 		reg := e.docOf(n).Reg
 		if o := c.Arg(0).Object(); o != nil {
@@ -737,6 +743,15 @@ func (e *scriptEnv) setupShadow(el *js.Object) {
 		e.registryFits(reg, e.docOf(n))
 		if def := e.defOf(n); def != nil && def.noShadow {
 			panic(e.domErr("NotSupportedError", "attachShadow() is disabled by disabledFeatures static field."))
+		}
+		if r := n.Shadow(); r != nil {
+			// (one from markup is given to the first that asks, emptied)
+			if si := r.ShadowInfo(); !si.Declarative || si.Mode != mode {
+				panic(e.domErr("NotSupportedError", "Failed to execute 'attachShadow' on 'Element': Shadow root cannot be created on a host which already hosts a shadow tree."))
+			}
+			r.RemoveChildren()
+			r.ShadowInfo().Declarative = false
+			return r
 		}
 		r := n.AttachShadow(mode, focus)
 		r.SetRegistry(reg)
@@ -894,6 +909,9 @@ func (e *scriptEnv) setupShadow(el *js.Object) {
 	})
 	e.method(sr, "getElementById", func(n *dom.Node, c js.Call) any {
 		id := c.Arg(0).String()
+		if id == "" {
+			return nil
+		}
 		return n.Find(func(x *dom.Node) bool { return x.ID() == id })
 	})
 	e.method(sr, "elementFromPoint", func(n *dom.Node, c js.Call) any {

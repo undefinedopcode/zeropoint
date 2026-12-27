@@ -4218,11 +4218,12 @@
       if (af && typeof af.focus === "function") af.focus();
       queueToggle(el, "closed", "open", source);
     }
-    function hide(el, focusPrev, fire, throwing) {
-      if (!valid(el, true, "hidePopover")) return;
+    function hide(el, focusPrev, fire, throwing, typed) {
+      // typed: its popover attribute changed (it may have none now)
+      if (typed ? !showing(el) : !valid(el, true, "hidePopover")) return;
       if (hiding.has(el)) return;
       var type = popType(el);
-      if (type === "auto" || type === "hint") {
+      if (type === "auto" || type === "hint" || typed) {
         var list = autos.indexOf(el) >= 0 ? autos : hints;
         var i = list.indexOf(el);
         if (i >= 0) hideUntil(list, el, fire);
@@ -4261,11 +4262,24 @@
     });
     Object.defineProperty(HE, "popover", { configurable: true, enumerable: true,
       get: function () { return popType(this); },
-      set: function (v) { if (v === null) this.removeAttribute("popover"); else this.setAttribute("popover", String(v)); } });
+      set: function (v) { if (v === null || v === undefined) this.removeAttribute("popover"); else this.setAttribute("popover", String(v)); } });
+    // an element a script gave as target of another's attribute: one in
+    // that one's tree, or a tree that's in (null: neither); undefined if
+    // none was given
+    function givenTarget(b, m) {
+      var t = m.get(b);
+      if (!t) return undefined;
+      var tw = t.deref();
+      for (var r = b.getRootNode(); tw; r = r.host.getRootNode()) {
+        if (tw.getRootNode() === r) return tw;
+        if (!r.host) return null;
+      }
+      return undefined;
+    }
     // invokers: <button> and <input type=button...>'s popovertarget
     function targetOf(b) {
-      var t = explicitTarget.get(b);
-      if (t) { var tw = t.deref(); if (tw && tw.isConnected) return tw; }
+      var t = givenTarget(b, explicitTarget);
+      if (t !== undefined) return t;
       if (!b.hasAttribute("popovertarget")) return null;
       var r = b.getRootNode(), id = b.getAttribute("popovertarget");
       return r && typeof r.getElementById === "function" ? r.getElementById(id) : null;
@@ -4433,8 +4447,8 @@
       return builtins.indexOf(a) >= 0 ? a : "";
     }
     function commandForOf(b) {
-      var t = explicitCmdFor.get(b);
-      if (t) { var tw = t.deref(); if (tw && tw.isConnected) return tw; }
+      var t = givenTarget(b, explicitCmdFor);
+      if (t !== undefined) return t;
       if (!b.hasAttribute("commandfor")) return null;
       var r = b.getRootNode(), id = b.getAttribute("commandfor");
       return r && typeof r.getElementById === "function" ? r.getElementById(id) : null;
@@ -4474,6 +4488,7 @@
       return true;
     }
 
+    host.popTyped(function (el) { hide(el, true, true, false, true); });
     host.popHook(function (b, kind, submitter) {
       if (kind === "dialog") {
         var d = b.closest("dialog");

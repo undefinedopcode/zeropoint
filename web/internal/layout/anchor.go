@@ -291,7 +291,13 @@ func (l *Layout) anchoredTry(b *Box, orig *style.Style, cx, cy, cw, ch float32) 
 		if a == nil {
 			return 0, 0, 0, 0, false
 		}
-		return a.X, a.Y, a.W, a.H, true
+		x, y, w, h = a.X, a.Y, a.W, a.H
+		if ta, tb := turnedBlock(a), turnedBlock(b); ta != tb {
+			// (one's in a turned block the other isn't in)
+			x, y, w, h = rectOut(a.Parent, x, y, w, h)
+			x, y, w, h = rectIn(b.Parent, nil, x, y, w, h)
+		}
+		return x, y, w, h, true
 	}
 	// anchor() in inset i, anchor-size() in a length along the x axis
 	// (horizontal) or not.
@@ -372,6 +378,14 @@ func (l *Layout) anchoredTry(b *Box, orig *style.Style, cx, cy, cw, ch float32) 
 		if ax, ay, aw, ah, ok := rect(""); ok {
 			anc = [4]float32{ax, ay, aw, ah}
 			kx, ky := style.AreaAxes(pa)
+			if b.vstyle != nil && (physicalArea(kx) || physicalArea(ky)) {
+				// (its axes are turned)
+				if v := turnedBlock(b); v.clockwise() {
+					kx, ky = ky, style.FlipArea(kx, "flip-x")
+				} else {
+					kx, ky = style.FlipArea(ky, "flip-y"), kx
+				}
+			}
 			var x0, x1, y0, y1 float32
 			x0, x1, align[0] = areaRange(kx, cx, cx+cw, ax, ax+aw)
 			y0, y1, align[1] = areaRange(ky, cy, cy+ch, ay, ay+ah)
@@ -511,9 +525,48 @@ func centredOn(at, w, c0, size float32, before, after style.Length) float32 {
 	return max(lo, min(at-w/2-c0, hi-w))
 }
 
+// physicalArea says whether position-area keyword k names a side of the
+// page's, not one of a writing mode's.
+func physicalArea(k string) bool {
+	return strings.Contains(k, "left") || strings.Contains(k, "right") || strings.Contains(k, "top") || strings.Contains(k, "bottom") ||
+		strings.Contains(k, "x-") || strings.Contains(k, "y-")
+}
+
+// turnedBlock is the turned block (vertical.go) b is in, or nil.
+func turnedBlock(b *Box) *Box {
+	for a := b.Parent; a != nil; a = a.Parent {
+		if a.vwrap {
+			return a
+		}
+	}
+	return nil
+}
+
 // AnchorStyle is b's style with its anchor functions resolved, as it was
 // laid out (nil if it wasn't anchor positioned).
-func (b *Box) AnchorStyle() *style.Style { return b.anchorStyle }
+func (b *Box) AnchorStyle() *style.Style {
+	v := (*Box)(nil)
+	if b.anchorStyle != nil && b.vstyle != nil {
+		v = turnedBlock(b)
+	}
+	if v == nil {
+		return b.anchorStyle
+	}
+	// (its sides as they are on the page: swapStyle)
+	t := b.anchorStyle
+	s := *b.vorig
+	by := 3
+	if v.clockwise() {
+		by = 1
+	}
+	for i := range 4 {
+		s.Inset[(i+by)%4], s.Margin[(i+by)%4] = t.Inset[i], t.Margin[i]
+	}
+	s.Width, s.Height = t.Height, t.Width
+	s.MinWidth, s.MinHeight = t.MinHeight, t.MinWidth
+	s.MaxWidth, s.MaxHeight = t.MaxHeight, t.MaxWidth
+	return &s
+}
 
 // areaRange is the part of a containing block's span (c0 to c1) that
 // position-area keyword k names, round an anchor's (a0 to a1), and how

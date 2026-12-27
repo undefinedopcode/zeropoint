@@ -58,7 +58,7 @@ func valueIn(s *Style, p string, w, h float32, sized bool) (string, bool) {
 	case "background-color":
 		return s.Background.Color.String(), true
 	case "font-family":
-		return strings.Join(s.Font.Families, ", "), true
+		return familiesText(s.Font.Families), true
 	case "font-size":
 		return px(s.Font.Size), true
 	case "font-weight":

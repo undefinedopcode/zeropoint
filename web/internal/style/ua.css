@@ -43,9 +43,6 @@ h4 { margin-block: 1.33em; font-size: 1em; }
 h5 { margin-block: 1.67em; font-size: 0.83em; }
 h6 { margin-block: 2.33em; font-size: 0.67em; }
 h1, h2, h3, h4, h5, h6 { font-weight: bold; }
-:is(article, aside, nav, section) h1 { margin-block: 0.83em; font-size: 1.5em; }
-:is(article, aside, nav, section) :is(article, aside, nav, section) h1 { margin-block: 1em; font-size: 1.17em; }
-:is(article, aside, nav, section) :is(article, aside, nav, section) :is(article, aside, nav, section) h1 { margin-block: 1.33em; font-size: 1em; }
 
 /* Lists. */
 dir, dd, dl, dt, menu, ol, ul { display: block; }
@@ -119,7 +116,10 @@ tfoot, tfoot[hidden] { display: table-footer-group; vertical-align: middle; }
 tr, tr[hidden] { display: table-row; vertical-align: inherit; }
 td, th { display: table-cell; vertical-align: inherit; padding: 1px; }
 th { font-weight: bold; text-align: -internal-center; }
+thead, tbody, tfoot, tr { border-color: inherit; }
 td[nowrap], th[nowrap] { white-space: nowrap; }
+
+marquee { display: inline-block; width: -webkit-fill-available; text-align: start; overflow: hidden; }
 
 /* Form controls, as Chrome's. */
 input, select, button, textarea { letter-spacing: initial; word-spacing: initial; line-height: initial;
@@ -137,7 +137,8 @@ input[type=color i] { width: 50px; height: 27px; padding: 1px 2px; cursor: defau
   border: 1px solid light-dark(#000, #fff); background-color: buttonface; }
 input:is([type=date i], [type=month i], [type=week i], [type=time i], [type=datetime-local i]) { font-family: monospace; padding: 0 0 0 1px; cursor: default; }
 input[type=file i] { background: transparent; border: initial; padding: initial; cursor: default; }
-input[type=image i] { border: initial; padding: initial; background: transparent; cursor: pointer; }
+input[type=search i] { box-sizing: border-box; }
+input[type=image i] { overflow-clip-margin: content-box; border: initial; padding: initial; background: transparent; cursor: pointer; }
 input:is([type=button i], [type=submit i], [type=reset i]), button {
   border: 2px outset buttonborder; background-color: buttonface; color: buttontext; padding: 1px 6px;
   cursor: default; text-align: center; box-sizing: border-box; }

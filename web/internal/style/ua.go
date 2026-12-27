@@ -22,8 +22,12 @@ var mathCSS string
 var (
 	uaOnce     = sync.OnceValue(func() *css.Sheet { return css.Parse(uaCSS, css.Options{}) })
 	quirksOnce = sync.OnceValue(func() *css.Sheet { return css.Parse(quirksCSS, css.Options{}) })
-	svgOnce    = sync.OnceValue(func() *css.Sheet { return css.Parse(svgCSS, css.Options{}) })
-	mathOnce   = sync.OnceValue(func() *css.Sheet { return css.Parse(mathCSS, css.Options{}) })
+	// htmlOnce is what's of HTML documents only (not XHTML ones).
+	htmlOnce = sync.OnceValue(func() *css.Sheet {
+		return css.Parse(`:is(table, thead, tbody, tfoot, tr) > form { display: none !important; }`, css.Options{})
+	})
+	svgOnce  = sync.OnceValue(func() *css.Sheet { return css.Parse(svgCSS, css.Options{}) })
+	mathOnce = sync.OnceValue(func() *css.Sheet { return css.Parse(mathCSS, css.Options{}) })
 )
 
 // uaSheet is the parsed UA style sheet.

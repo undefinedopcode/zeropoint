@@ -20,7 +20,9 @@ type ShadowRoot struct {
 	Serializable   bool // getHTML({serializableShadowRoots}) writes it out
 	// Internals: its host's ElementInternals may give it.
 	Internals bool
-	Clonable  bool // cloneNode copies it with its host
+	// Declarative: markup made it, and no attachShadow has taken it.
+	Declarative bool
+	Clonable    bool // cloneNode copies it with its host
 	// Manual is slotAssignment "manual": slots have what slot.assign gave
 	// them (Given).
 	Manual bool
@@ -380,7 +382,7 @@ func (d *Document) declarative(n *Node, not map[*Node]bool) {
 				if mode := strings.ToLower(c.Attr("shadowrootmode")); mode == "open" || mode == "closed" {
 					r := &Node{Type: FragmentNode, doc: d, host: n,
 						sr: &ShadowRoot{Mode: mode, Manual: LowerASCII(c.Attr("shadowrootslotassignment")) == "manual", DelegatesFocus: c.HasAttr("shadowrootdelegatesfocus"),
-							Serializable: c.HasAttr("shadowrootserializable"), Clonable: c.HasAttr("shadowrootclonable"), Internals: true}}
+							Serializable: c.HasAttr("shadowrootserializable"), Clonable: c.HasAttr("shadowrootclonable"), Internals: true, Declarative: true}}
 					n.shadow = r
 					if in := c.Content(); in != nil {
 						for k := in.FirstChild; k != nil; {

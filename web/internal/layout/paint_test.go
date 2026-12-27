@@ -99,6 +99,29 @@ func TestShades(t *testing.T) {
 	if b(d.R) != 60 || b(d.G) != 90 || b(d.B) != 120 || b(l.R) != 127 || b(l.G) != 191 || b(l.B) != 255 {
 		t.Errorf("dark %v light %v", d, l)
 	}
+	// Very dark colours have lighter shades, and very light ones stay.
+	for _, c := range [][3]int{{0, 0x54, 0xa8}, {0x20, 0x74, 0xc8}, {0x21, 0, 0x75}, {0x80, 0x2c, 0xd4}, {0xdd, 0x89, 0xff}, {0xee, 0x9a, 0xee}} {
+		v := uint8(c[0])
+		g := style.RGB8(v, v, v)
+		if d, l := b(darken(g).R), b(lighten(g).R); d != c[1] || l != c[2] {
+			t.Errorf("%#x: dark %#x light %#x, want %#x %#x", c[0], d, l, c[1], c[2])
+		}
+	}
+}
+
+func TestShadesOfText(t *testing.T) {
+	// A side with no colour of its own is shaded from #eee, but a table's
+	// from the text's.
+	p, doc := lay(t, `<div id=d style="color:red;border:4px inset"></div><div id=o style="border:4px inset red"></div>
+<table id=t style="color:red;border:4px inset"><td id=c style="border:4px inset currentcolor">x</table>`, 800)
+	for id, own := range map[string]bool{"d": false, "o": true, "t": false, "c": false} {
+		if b := boxOf(t, p, doc, id); b.Style.Border[0].Own != own {
+			t.Errorf("%s: Own %v", id, !own)
+		}
+	}
+	if tableBorders(boxOf(t, p, doc, "d").Style.Display.Kind) || !tableBorders(boxOf(t, p, doc, "t").Style.Display.Kind) || !tableBorders(boxOf(t, p, doc, "c").Style.Display.Kind) {
+		t.Error("tableBorders")
+	}
 }
 
 func TestReadable(t *testing.T) {

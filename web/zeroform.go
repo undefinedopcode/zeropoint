@@ -694,6 +694,10 @@ func (fm *zform) control(t *zp.Theme, f *zfield, mode layout.ControlMode) *zp.El
 			if c := style.Of(f.n); c != nil {
 				e.Fg(zpColor(c.Color)).Font(layout.FontFamily(c.Style)).Size(c.Font.Size * fm.zoomed())
 			}
+		} else if c := style.Of(f.n); c != nil {
+			// (the page sized it for a browser's, which is more compact)
+			k := fm.zoomed()
+			e.Size(c.Font.Size*k).Padding(1*k, 4*k).Radius(min(t.ControlRadius, 4*k))
 		}
 	case fieldCheck:
 		e = centred(zp.Checkbox(t, f.id, "", v.checked))

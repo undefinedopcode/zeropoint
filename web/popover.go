@@ -7,6 +7,7 @@ package web
 // invoker (a button with popovertarget), handed to the prelude.
 
 import (
+	js "github.com/undefinedopcode/zeropoint/web/internal/js"
 	"strings"
 
 	zp "github.com/undefinedopcode/zeropoint"
@@ -166,8 +167,8 @@ func (e *scriptEnv) popRemoved(n *dom.Node) {
 }
 
 // popoverAttrChanged: n's popover attribute changed (from old, or none
-// if !had); a showing popover whose type that changes is hidden, with
-// no events.
+// if !had); a showing popover whose type that changes is hidden, as
+// by hidePopover.
 func (e *scriptEnv) popoverAttrChanged(n *dom.Node, old string, had bool) {
 	if n.State&dom.PopoverOpen == 0 {
 		return
@@ -184,6 +185,13 @@ func (e *scriptEnv) popoverAttrChanged(n *dom.Node, old string, had bool) {
 		return "manual"
 	}
 	if typ(old, had) != typ(n.Attr("popover"), n.HasAttr("popover")) {
-		e.popSet(n, false)
+		if e.popTyped != nil {
+			e.guard("a popover's change", func() error {
+				_, err := e.popTyped(js.Undefined, e.wrap(n)) // (the prelude's: its events, its stack)
+				return err
+			})
+		} else {
+			e.popSet(n, false)
+		}
 	}
 }

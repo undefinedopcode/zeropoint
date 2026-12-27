@@ -1290,6 +1290,9 @@ func (pt *painter) collapsed(b *Box) {
 // darken and lighten are the 3D border styles' shades of a colour, as
 // Chrome makes them: the brightest channel moved a third down or up.
 func darken(c style.Color) style.Color {
+	if luminance(c) < 0.015 {
+		return lift(c) // (too dark to be darker: the other side's lighter still)
+	}
 	v := max(c.R, c.G, c.B)
 	if v == 0 {
 		return style.Color{A: c.A}
@@ -1299,6 +1302,17 @@ func darken(c style.Color) style.Color {
 }
 
 func lighten(c style.Color) style.Color {
+	switch l := luminance(c); {
+	case l < 0.015:
+		return lift(lift(c))
+	case 1.05/(l+0.05) < 1.3:
+		return c // (as light as it goes)
+	}
+	return lift(c)
+}
+
+// lift is c with its brightest channel moved a third up.
+func lift(c style.Color) style.Color {
 	v := max(c.R, c.G, c.B)
 	if v == 0 {
 		g := float32(0x54) / 255

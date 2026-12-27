@@ -48,3 +48,25 @@ func TestParseXML(t *testing.T) {
 		}
 	}
 }
+
+// HTML's named entities are XHTML doctypes' only: any other document
+// using one isn't well formed.
+func TestXMLEntities(t *testing.T) {
+	const strict = `<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">`
+	for _, c := range []struct {
+		src, want string
+		ok        bool
+	}{
+		{strict + `<p>&nbsp;&nLt;&amp;</p>`, "\u00a0\u226a\u20d2&", true},
+		{`<!DOCTYPE html><p>&nbsp;</p>`, "", false},
+		{`<p>&eacute;</p>`, "", false},
+		{`<p>&lt;&#233;</p>`, "<é", true},
+	} {
+		d, err := ParseXML(strings.NewReader(c.src), "application/xhtml+xml")
+		if (err == nil) != c.ok {
+			t.Errorf("%s: %v", c.src, err)
+		} else if err == nil && d.DocumentElement().TextContent() != c.want {
+			t.Errorf("%s: %q, want %q", c.src, d.DocumentElement().TextContent(), c.want)
+		}
+	}
+}

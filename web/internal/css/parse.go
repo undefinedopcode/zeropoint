@@ -291,7 +291,7 @@ func (p *parser) selectors(pre []Token, c ctx) []*Complex {
 		return nil
 	}
 	if p.ns != "" {
-		setNS(sels, p.ns)
+		setNS(sels, p.ns, true)
 	}
 	return sels
 }

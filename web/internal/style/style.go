@@ -374,6 +374,8 @@ type BorderSide struct {
 	Style string // none hidden solid dashed dotted double groove ridge inset outset
 	Width float32
 	Color Color
+	// Own: its colour is one it was given, not the text's (currentcolor).
+	Own bool
 }
 
 // Visible says whether the side draws.

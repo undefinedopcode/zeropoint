@@ -192,6 +192,7 @@ func (e *scriptEnv) pictureMoved(n, p *dom.Node) {
 		}
 		for ; k != nil; k = k.Next { // (those before it don't look at it)
 			if k.Is(atom.Img) {
+				k.MarkStyle(false) // (its size may be the source's)
 				e.imgLoad(k)
 			}
 		}

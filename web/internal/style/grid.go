@@ -375,6 +375,48 @@ func areas(ts []css.Token) (map[string]GridArea, int, int) {
 	return out, len(rows), cols
 }
 
+// gridLineOK says whether ts is a <grid-line>: auto, a name, a number
+// (not 0) and maybe a name, or span with a number, a name or both.
+func gridLineOK(ts []css.Token) bool {
+	ws := words(css.TrimWS(ts))
+	if len(ws) == 1 && kw(ws[0]) == "auto" {
+		return true
+	}
+	var span, num, name bool
+	low := false // (its number's below 1)
+	for i, w := range ws {
+		if len(w) != 1 && w[0].Kind != css.Function {
+			return false
+		}
+		switch t := w[0]; {
+		case t.IsIdent("span"):
+			// (first or last)
+			if span || i != 0 && i != len(ws)-1 {
+				return false
+			}
+			span = true
+		case t.Kind == css.Ident:
+			if _, ok := customIdent(w, "auto", "span"); name || !ok {
+				return false
+			}
+			name = true
+		case t.Kind == css.Number && t.Int:
+			if num || t.Num == 0 {
+				return false
+			}
+			num, low = true, t.Num < 1
+		case t.Kind == css.Function && isMath(strings.ToLower(t.Value)):
+			if num {
+				return false
+			}
+			num = true
+		default:
+			return false
+		}
+	}
+	return (num || name) && !(span && low)
+}
+
 // gridLine reads grid-column-start and the like: auto, <integer> and/or
 // <name>, or span with either.
 func gridLine(ts []css.Token) GridLine {

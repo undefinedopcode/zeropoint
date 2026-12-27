@@ -618,6 +618,11 @@ func init() {
 			if len(p) > 2 {
 				return nil
 			}
+			for _, x := range p {
+				if !gridLineOK(x) {
+					return nil
+				}
+			}
 			e := auto()
 			if len(p) == 2 {
 				e = p[1]
@@ -633,6 +638,11 @@ func init() {
 		p := slashParts(v)
 		if len(p) > 4 {
 			return nil
+		}
+		for _, x := range p {
+			if !gridLineOK(x) {
+				return nil
+			}
 		}
 		// A missing part is auto, or its start's name if that's a name.
 		get := func(i int, fallback []css.Token) []css.Token {
@@ -1026,6 +1036,33 @@ func expandBackground(v []css.Token, name string) []longhand {
 // system fonts: font: menu and the like.
 var systemFonts = map[string]bool{"caption": true, "icon": true, "menu": true, "message-box": true,
 	"small-caption": true, "status-bar": true, "-webkit-small-control": true, "-apple-system-body": true}
+
+// fontText is a font's value as Chrome writes it: its parts in their own
+// order, those that are normal left out.
+func fontText(v []css.Token) (string, bool) {
+	if systemFonts[kw(v)] {
+		return kw(v), true
+	}
+	ls := expandFont(v, "")
+	if ls == nil {
+		return "", false
+	}
+	var out []string
+	for _, l := range ls[:7] {
+		t := Normalize(l.name, l.value)
+		switch {
+		case t == "normal" && l.name != "font-size" && l.name != "font-family":
+			continue
+		case l.name == "line-height":
+			out = append(out, "/", t)
+		default:
+			out = append(out, t)
+		}
+	}
+	return strings.Join(out, " "), true
+}
+
+func init() { canonical["font"] = fontText }
 
 func expandFont(v []css.Token, _ string) []longhand {
 	set := func(style, caps, weight, stretch, size, lh, family []css.Token) []longhand {

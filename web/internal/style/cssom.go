@@ -931,6 +931,9 @@ func (n *normalizer) tokens(ts []css.Token) {
 			if fn == "drop-shadow" {
 				inner = shadowOrder(inner)
 			}
+			if fn == "anchor" || fn == "anchor-size" {
+				inner = anchorOrder(inner)
+			}
 			if fn == "repeat" {
 				// (its count's a number)
 				if ps := css.SplitTop(inner, css.Comma); len(ps) > 1 {

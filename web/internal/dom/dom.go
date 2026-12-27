@@ -191,6 +191,9 @@ const (
 
 // Document is a document: its tree, and indexes into it.
 type Document struct {
+	// FrameEl is the iframe it's shown in (nil: none), of another
+	// document.
+	FrameEl *Node
 	// animations are the SVG animation elements made for it (smil.go);
 	// AnimationsGen changes when there's another.
 	animations    []weak.Pointer[Node]
@@ -670,6 +673,9 @@ func (d *Document) idsIn(c *Node) {
 
 // ByID is the first element with the id, or nil.
 func (d *Document) ByID(id string) *Node {
+	if id == "" {
+		return nil
+	}
 	if n, ok := d.ids[id]; ok && n.doc == d && n.attached() && n.ID() == id {
 		return n
 	}
@@ -723,6 +729,22 @@ func (d *Document) TitleElement() *Node {
 		return nil
 	}
 	return d.Root.Find(func(x *Node) bool { return x.Is(atom.Title) })
+}
+
+// ChildText is the text of n's own text nodes, not of elements in it: a
+// script's source.
+func (n *Node) ChildText() string {
+	c := n.FirstChild
+	if c != nil && c.Next == nil && c.Type == TextNode {
+		return c.Data
+	}
+	var b strings.Builder
+	for ; c != nil; c = c.Next {
+		if c.Type == TextNode {
+			b.WriteString(c.Data)
+		}
+	}
+	return b.String()
 }
 
 // TextContent is the text under n.

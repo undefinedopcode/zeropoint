@@ -872,6 +872,9 @@ func (z *Zero) parseWith(ctx context.Context, body io.Reader, u *url.URL, ctype,
 // newDoc is the document doc, what's to come in its feed (nil: nothing).
 func (z *Zero) newDoc(doc *dom.Document, feed *docFeed, u *url.URL, w, h float32, dark bool, l *sheetLoader) *zeroDoc {
 	d := &zeroDoc{url: u, dom: doc, feed: feed}
+	if z.host != nil {
+		doc.FrameEl = z.host.el
+	}
 	d.coming.Store(feed != nil)
 	d.base = style.DocumentBase(doc, u)
 	d.title = cmp.Or(doc.Title(), feed.titleAhead())

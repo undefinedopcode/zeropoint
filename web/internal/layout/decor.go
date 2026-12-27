@@ -837,6 +837,12 @@ func (pt *painter) borders(x, y, w, h float32, b *Box, start, end bool) {
 		if bs.Visible() {
 			sd[i] = side{bs.Style, bs.Width, bs.Color}
 			any = true
+			if !bs.Own && !tableBorders(s.Display.Kind) {
+				switch bs.Style {
+				case "inset", "outset", "groove", "ridge":
+					sd[i].c = style.RGB8(0xee, 0xee, 0xee) // (the text's colour isn't used for these)
+				}
+			}
 		} else if bs.Width > 0 && bs.Style != "none" && bs.Style != "hidden" {
 			// Not drawn, but its width still splits the corners.
 			sd[i] = side{w: bs.Width}
@@ -881,6 +887,16 @@ func (pt *painter) drawBorder(x, y, w, h float32, sd [4]side, c corners) {
 	pt.cpuShape(x, y, w, h, fmt.Sprintf("border|%v|%v", sd, c), func(cv *icon.Canvas, k, ox, oy float64) {
 		drawBorderCPU(cv, x, y, w, h, sd, c, k, ox, oy)
 	})
+}
+
+// tableBorders says whether a box of display k is a table, or a cell or
+// caption of one.
+func tableBorders(k style.DisplayKind) bool {
+	switch k {
+	case style.DisplayTable, style.DisplayInlineTable, style.DisplayTableCell, style.DisplayTableCaption:
+		return true
+	}
+	return false
 }
 
 // shade is a side's colour for the 3D styles: darker on the shadowed

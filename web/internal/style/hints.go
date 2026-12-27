@@ -1,6 +1,7 @@
 package style
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -12,7 +13,7 @@ import (
 
 // hints are the declarations HTML's presentational attributes make
 // (bgcolor, width, align…): author-level, below every author rule.
-func hints(n *dom.Node) []css.Decl {
+func hints(n *dom.Node, env css.Env) []css.Decl {
 	if n.Namespace == "svg" {
 		out := svgPaintHints(n)
 		if n.Tag == "svg" {
@@ -25,8 +26,23 @@ func hints(n *dom.Node) []css.Decl {
 	}
 	// (A cell takes its table's cellpadding and border with no
 	// attributes of its own.)
-	if n.Namespace != "" || len(n.Attrs) == 0 && n.Atom != atom.Td && n.Atom != atom.Th && n.Atom != atom.Bdi {
+	if n.Namespace != "" {
 		return nil
+	}
+	if len(n.Attrs) == 0 {
+		switch n.Atom {
+		case atom.Td, atom.Th, atom.Thead, atom.Tbody, atom.Tfoot, atom.Colgroup, atom.Bdi:
+		case atom.Img:
+			if n.Parent == nil || !n.Parent.Is(atom.Picture) {
+				return nil
+			}
+		case atom.Body:
+			if n.Doc().FrameEl == nil {
+				return nil
+			}
+		default:
+			return nil
+		}
 	}
 	var out []css.Decl
 	add := func(name, value string) {
@@ -40,13 +56,30 @@ func hints(n *dom.Node) []css.Decl {
 			add(name, l)
 		}
 	}
+	addPixels := func(name, v string) {
+		if n, ok := htmlInt(v); ok {
+			add(name, strconv.Itoa(n)+"px")
+		}
+	}
 	addColor := func(name, v string) {
 		if c := htmlColor(v); c != "" {
 			add(name, c)
 		}
 	}
 	a := n.Atom
-	for _, at := range n.Attrs {
+	attrs := n.Attrs
+	if a == atom.Img && n.Parent != nil && n.Parent.Is(atom.Picture) && PictureSource != nil {
+		// (a size said on the <source> it shows is its own)
+		if src := PictureSource(n, env); src != nil && (src.HasAttr("width") || src.HasAttr("height")) {
+			attrs = slices.DeleteFunc(slices.Clone(attrs), func(at dom.Attr) bool { return at.Name == "width" || at.Name == "height" })
+			for _, name := range []string{"width", "height"} {
+				if src.HasAttr(name) {
+					attrs = append(attrs, dom.Attr{Name: name, Value: src.Attr(name)})
+				}
+			}
+		}
+	}
+	for _, at := range attrs {
 		v := at.Value
 		switch at.Name {
 		case "bgcolor":
@@ -83,14 +116,8 @@ func hints(n *dom.Node) []css.Decl {
 				addColor("background-color", v)
 			}
 		case "face":
-			if a == atom.Font && strings.TrimSpace(v) != "" {
-				var parts []string
-				for _, f := range strings.Split(v, ",") {
-					if f = strings.TrimSpace(f); f != "" {
-						parts = append(parts, strconv.Quote(f))
-					}
-				}
-				add("font-family", strings.Join(parts, ", "))
+			if a == atom.Font {
+				add("font-family", v) // (a list as CSS has it)
 			}
 		case "size":
 			switch a {
@@ -174,42 +201,78 @@ func hints(n *dom.Node) []css.Decl {
 		case "height":
 			switch a {
 			case atom.Img, atom.Video, atom.Iframe, atom.Embed, atom.Object, atom.Table, atom.Td, atom.Th, atom.Tr, atom.Marquee:
-				addLength("height", v, a != atom.Td && a != atom.Th && a != atom.Tr && a != atom.Table)
+				addLength("height", v, a != atom.Td && a != atom.Th)
 			case atom.Input:
 				if strings.EqualFold(n.Attr("type"), "image") {
 					addLength("height", v, true)
 				}
 			}
 		case "hspace":
+			if a == atom.Input && !strings.EqualFold(n.Attr("type"), "image") {
+				continue
+			}
 			switch a {
+			case atom.Input, atom.Marquee:
+				addLength("margin-left", v, true)
+				addLength("margin-right", v, true)
 			case atom.Img, atom.Object, atom.Embed, atom.Iframe:
 				addLength("margin-left", v, true)
 				addLength("margin-right", v, true)
 			}
 		case "vspace":
+			if a == atom.Input && !strings.EqualFold(n.Attr("type"), "image") {
+				continue
+			}
 			switch a {
+			case atom.Input, atom.Marquee:
+				addLength("margin-top", v, true)
+				addLength("margin-bottom", v, true)
 			case atom.Img, atom.Object, atom.Embed, atom.Iframe:
 				addLength("margin-top", v, true)
 				addLength("margin-bottom", v, true)
 			}
 		case "border":
 			switch a {
-			case atom.Img, atom.Object:
-				if l := htmlLength(v, true); l != "" && !strings.HasSuffix(l, "%") {
-					add("border-width", l)
+			case atom.Input, atom.Img, atom.Object:
+				if a == atom.Input && !strings.EqualFold(n.Attr("type"), "image") {
+					break
+				}
+				if w, ok := htmlInt(v); ok {
+					add("border-width", strconv.Itoa(w)+"px")
 					add("border-style", "solid")
 				}
 			case atom.Table:
-				w := strings.TrimSpace(v)
-				if w == "" {
-					w = "1"
+				if w := tableBorder(n); w > 0 && !tableFrames(n) {
+					add("border-width", strconv.Itoa(w)+"px")
+					if n.Attr("bordercolor") != "" {
+						add("border-style", "solid")
+					} else {
+						add("border-style", "outset")
+					}
 				}
-				if n, err := strconv.Atoi(w); err == nil && n > 0 {
-					add("border-width", strconv.Itoa(n)+"px")
-					add("border-style", "outset")
-					add("border-color", "gray")
-				} else if err == nil {
-					add("border-width", "0")
+			}
+		case "bordercolor":
+			switch a {
+			case atom.Table, atom.Thead, atom.Tbody, atom.Tfoot, atom.Tr, atom.Td, atom.Th:
+				addColor("border-color", v)
+			}
+		case "frame":
+			if a == atom.Table && tableFrames(n) {
+				var side [4]string
+				for i := range side {
+					side[i] = "hidden"
+				}
+				for _, i := range frameSides[strings.ToLower(v)] {
+					side[i] = "solid"
+				}
+				add("border-width", "1px")
+				add("border-style", strings.Join(side[:], " "))
+			}
+		case "rules":
+			if a == atom.Table && tableRules(n) != "" {
+				add("border-collapse", "collapse")
+				if tableBorder(n) == 0 && !tableFrames(n) {
+					add("border-style", "hidden") // (wins over the cells')
 				}
 			}
 		case "cellspacing":
@@ -227,20 +290,31 @@ func hints(n *dom.Node) []css.Decl {
 			}
 		case "start":
 			if a == atom.Ol {
-				if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+				if n, ok := HTMLInteger(v); ok {
 					add("counter-reset", "list-item "+strconv.Itoa(n-1))
 				}
 			}
 		case "marginwidth", "leftmargin", "rightmargin":
 			if a == atom.Body {
-				addLength("margin-left", v, true)
-				addLength("margin-right", v, true)
+				addPixels("margin-left", v)
+				addPixels("margin-right", v)
 			}
 		case "marginheight", "topmargin", "bottommargin":
 			if a == atom.Body {
-				addLength("margin-top", v, true)
-				addLength("margin-bottom", v, true)
+				addPixels("margin-top", v)
+				addPixels("margin-bottom", v)
 			}
+		}
+	}
+	if f := n.Doc().FrameEl; f != nil && n.Atom == atom.Body {
+		// (the iframe's margins, where the body doesn't say its own)
+		if v := f.Attr("marginwidth"); v != "" && !n.HasAttr("marginwidth") {
+			addPixels("margin-left", v)
+			addPixels("margin-right", v)
+		}
+		if v := f.Attr("marginheight"); v != "" && !n.HasAttr("marginheight") {
+			addPixels("margin-top", v)
+			addPixels("margin-bottom", v)
 		}
 	}
 	if n.HasAttr("dir") || n.Is(atom.Bdi) || n.Is(atom.Input) {
@@ -248,18 +322,85 @@ func hints(n *dom.Node) []css.Decl {
 			add("direction", d)
 		}
 	}
-	// cellpadding on the table pads its cells.
-	if a == atom.Td || a == atom.Th {
-		if t := tableOf(n); t != nil {
-			if p := t.Attr("cellpadding"); p != "" {
-				addLength("padding", p, true)
+	// What the table says of its parts: their padding and borders.
+	switch a {
+	case atom.Td, atom.Th:
+		t := tableOf(n)
+		if t == nil {
+			break
+		}
+		if p := t.Attr("cellpadding"); p != "" {
+			addPixels("padding", p)
+		}
+		sides, line := "", "1px solid"
+		switch tableRules(t) {
+		case "none", "groups":
+		case "rows":
+			sides = "border-block"
+		case "cols":
+			sides = "border-inline"
+		case "all":
+			sides = "border"
+		default:
+			if tableBorder(t) == 0 {
+				break
 			}
-			if t.HasAttr("border") && t.Attr("border") != "0" {
-				add("border", "1px inset gray")
+			sides = "border"
+			if t.Attr("bordercolor") == "" {
+				line = "1px inset"
 			}
+		}
+		if sides != "" {
+			add(sides, line)
+			if c := t.Attr("bordercolor"); c != "" && !n.HasAttr("bordercolor") {
+				addColor("border-color", c)
+			}
+		}
+	case atom.Thead, atom.Tbody, atom.Tfoot:
+		if t := tableOf(n); t != nil && tableRules(t) == "groups" {
+			add("border-block-width", "1px")
+			add("border-block-style", "solid")
+		}
+	case atom.Colgroup:
+		if t := tableOf(n); t != nil && tableRules(t) == "groups" {
+			add("border-inline", "1px solid")
 		}
 	}
 	return out
+}
+
+// tableAttrs are the attributes of a table that style its parts.
+var tableAttrs = map[string]bool{"cellpadding": true, "border": true, "bordercolor": true, "rules": true}
+
+// tableBorder is the width a table's border attribute gives it: 1 if it
+// doesn't say one, and 0 with no attribute.
+func tableBorder(t *dom.Node) int {
+	if !t.HasAttr("border") {
+		return 0
+	}
+	if n, ok := htmlInt(t.Attr("border")); ok {
+		return n
+	}
+	return 1
+}
+
+// frameSides are the sides a table's frame attribute draws (top, right,
+// bottom, left).
+var frameSides = map[string][]int{"void": nil, "above": {0}, "below": {2}, "hsides": {0, 2}, "lhs": {3}, "rhs": {1}, "vsides": {1, 3},
+	"box": {0, 1, 2, 3}, "border": {0, 1, 2, 3}}
+
+func tableFrames(t *dom.Node) bool {
+	_, ok := frameSides[strings.ToLower(t.Attr("frame"))]
+	return ok
+}
+
+// tableRules is a table's rules attribute, "" if it isn't one of them.
+func tableRules(t *dom.Node) string {
+	switch r := strings.ToLower(t.Attr("rules")); r {
+	case "none", "groups", "rows", "cols", "all":
+		return r
+	}
+	return ""
 }
 
 func tableOf(cell *dom.Node) *dom.Node {
@@ -275,12 +416,17 @@ func tableOf(cell *dom.Node) *dom.Node {
 // percentage) as CSS, or "".
 func htmlLength(v string, zeroOK bool) string {
 	v = strings.TrimSpace(v)
+	digit := func(i int) bool { return i < len(v) && v[i] >= '0' && v[i] <= '9' }
+	if !digit(0) {
+		return ""
+	}
 	i := 0
-	for i < len(v) && (v[i] >= '0' && v[i] <= '9' || v[i] == '.') {
+	for digit(i) {
 		i++
 	}
-	if i == 0 {
-		return ""
+	if i < len(v) && v[i] == '.' {
+		for i++; digit(i); i++ {
+		}
 	}
 	f, err := strconv.ParseFloat(v[:i], 64)
 	if err != nil || f == 0 && !zeroOK {
@@ -291,6 +437,40 @@ func htmlLength(v string, zeroOK bool) string {
 		return num + "%"
 	}
 	return num + "px"
+}
+
+// PictureSource is the <source> of its <picture> an <img> shows, or nil
+// (layout's, which chooses it).
+var PictureSource func(img *dom.Node, env css.Env) *dom.Node
+
+// HTMLInteger reads an attribute's whole number (HTML's rules: what's
+// after it doesn't count).
+func HTMLInteger(v string) (int, bool) {
+	v = strings.TrimLeft(v, " \t\n\f\r")
+	neg := strings.HasPrefix(v, "-")
+	if neg {
+		v = v[1:]
+		if strings.HasPrefix(v, "+") {
+			return 0, false
+		}
+	}
+	n, ok := htmlInt(v)
+	if neg {
+		n = -n
+	}
+	return n, ok
+}
+
+// htmlInt reads an attribute's whole number, not negative (HTML's rules:
+// what's after it doesn't count).
+func htmlInt(v string) (int, bool) {
+	v = strings.TrimPrefix(strings.TrimLeft(v, " \t\n\f\r"), "+")
+	i := 0
+	for i < len(v) && v[i] >= '0' && v[i] <= '9' {
+		i++
+	}
+	n, err := strconv.Atoi(v[:i])
+	return n, err == nil
 }
 
 // htmlColor reads a legacy colour attribute as CSS, or "".

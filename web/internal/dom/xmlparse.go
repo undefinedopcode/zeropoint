@@ -1,12 +1,15 @@
 package dom
 
 import (
+	_ "embed"
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"regexp"
 	"strings"
+	"sync"
 
 	"golang.org/x/net/html/charset"
 )
@@ -35,9 +38,6 @@ func parseXML(r io.Reader, contentType string, charsetReader func(string, io.Rea
 	dec := xml.NewDecoder(r)
 	dec.Strict = true
 	dec.CharsetReader = charsetReader
-	if contentType == "application/xhtml+xml" {
-		dec.Entity = xml.HTMLEntity // (as browsers do for XHTML's doctypes)
-	}
 	type scope map[string]string
 	cur := d.Root
 	scopes := []scope{{"xml": NSXML, "xmlns": NSXMLNS}}
@@ -183,6 +183,9 @@ func parseXML(r io.Reader, contentType string, charsetReader func(string, io.Rea
 				return nil, fmt.Errorf("xml: <!%.20s not allowed here", string(t))
 			}
 			cur.appendRaw(dt)
+			if xhtmlDoctypes[dt.Attr("public")] {
+				dec.Entity = xhtmlEntities()
+			}
 		}
 	}
 	if depth != 0 || d.DocumentElement() == nil {
@@ -210,6 +213,33 @@ func NewXMLDocument(contentType string) *Document {
 	d.Root = &Node{Type: DocumentNode, doc: d}
 	return d
 }
+
+// xhtmlDoctypes are the doctypes' public identifiers that have a
+// document know HTML's named entities, as browsers do in place of reading
+// the DTD: others know XML's five alone.
+var xhtmlDoctypes = map[string]bool{
+	"-//W3C//DTD XHTML 1.0 Transitional//EN": true, "-//W3C//DTD XHTML 1.0 Strict//EN": true, "-//W3C//DTD XHTML 1.0 Frameset//EN": true,
+	"-//W3C//DTD XHTML 1.1//EN": true, "-//W3C//DTD XHTML Basic 1.0//EN": true,
+	"-//W3C//DTD XHTML 1.1 plus MathML 2.0//EN": true, "-//W3C//DTD XHTML 1.1 plus MathML 2.0 plus SVG 1.1//EN": true,
+	"-//W3C//DTD MathML 2.0//EN": true, "-//WAPFORUM//DTD XHTML Mobile 1.0//EN": true,
+	"-//WAPFORUM//DTD XHTML Mobile 1.1//EN": true, "-//WAPFORUM//DTD XHTML Mobile 1.2//EN": true,
+}
+
+// entityNames are HTML's named entities (those with a semicolon), but
+// for two.
+//
+//go:embed entities.txt
+var entityNames string
+
+// xhtmlEntities is what they stand for.
+var xhtmlEntities = sync.OnceValue(func() map[string]string {
+	m := map[string]string{}
+	for _, n := range strings.Fields(entityNames) {
+		m[n] = html.UnescapeString("&" + n + ";")
+	}
+	m["nLt"], m["nGt"] = "\u226a\u20d2", "\u226b\u20d2" // (package html hasn't these)
+	return m
+})
 
 var doctypeRE = regexp.MustCompile(`^DOCTYPE\s+([^\s\[>]+)(?:\s+(?:PUBLIC\s+(?:"([^"]*)"|'([^']*)')\s+(?:"([^"]*)"|'([^']*)')|SYSTEM\s+(?:"([^"]*)"|'([^']*)')))?`)
 

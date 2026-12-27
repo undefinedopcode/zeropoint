@@ -449,7 +449,7 @@ func (e *scriptEnv) scriptGiven(n *dom.Node) {
 			}
 		}
 	}
-	if givesSrc(n) || n.TextContent() != "" {
+	if givesSrc(n) || n.ChildText() != "" {
 		e.inserted(n)
 	}
 }
