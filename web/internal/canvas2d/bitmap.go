@@ -26,9 +26,19 @@ type Bitmap struct {
 	Dirty image.Rectangle
 }
 
-// NewBitmap is a transparent w×h bitmap.
+// The largest bitmap's side and area (Chrome's largest canvas's).
+const (
+	MaxSide = 1<<16 - 1
+	MaxArea = 1 << 28
+)
+
+// NewBitmap is a transparent w×h bitmap; one too large to have has no
+// pixels, and nothing drawn on it shows.
 func NewBitmap(w, h int) *Bitmap {
 	w, h = max(w, 0), max(h, 0)
+	if w > MaxSide || h > MaxSide || w*h > MaxArea {
+		w, h = 0, 0
+	}
 	return &Bitmap{W: w, H: h, Pix: make([]byte, 4*w*h)}
 }
 

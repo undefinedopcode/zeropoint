@@ -829,7 +829,7 @@ func (e *scriptEnv) guardErr(limit time.Duration, f func() error) error {
 	var mu sync.Mutex
 	done, fired := false, false
 	var t *time.Timer
-	yielded := e.yielding.Load() // the window's turns (zerowork.go) aren't the script's
+	yielded := e.yielding.Load() + e.agent.asked.Load() // the window's turns (zerowork.go) aren't the script's
 	// nor is the engine's work for it (layouts it forced), up to a point
 	worked, grace := e.engineWork.Load(), time.Duration(0)
 	mu.Lock() // t is set before the timer can read it
@@ -841,12 +841,12 @@ func (e *scriptEnv) guardErr(limit time.Duration, f func() error) error {
 		if e == nil {
 			return
 		}
-		if !done && e.waiting.Load() > 0 {
-			// Waiting on the network: give it the limit again after.
+		if !done && (e.waiting.Load() > 0 || e.agent.asking.Load() > 0) {
+			// Waiting on the network, or an answer: give it the limit again after.
 			t.Reset(limit)
 			return
 		}
-		if y := e.yielding.Load(); !done && y > yielded {
+		if y := e.yielding.Load() + e.agent.asked.Load(); !done && y > yielded {
 			t.Reset(time.Duration(y - yielded))
 			yielded = y
 			return

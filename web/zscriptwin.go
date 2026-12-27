@@ -1450,16 +1450,7 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 	con := e.newConsole()
 	g.Set("console", con.Value())
 
-	// Dialogs can't block the app: alert logs, confirm says no.
-	g.SetOperation("alert", 0, func(c js.Call) js.Value {
-		e.log("alert", c.Arg(0).String())
-		return js.Undefined
-	})
-	g.SetOperation("confirm", 0, func(c js.Call) js.Value {
-		e.log("confirm", c.Arg(0).String())
-		return vm.ToValue(false)
-	})
-	g.SetOperation("prompt", 0, func(c js.Call) js.Value { e.log("prompt", c.Arg(0).String()); return js.Null })
+	e.setupDialogs(g)
 	g.Set("print", vm.ToValue(func() {}))
 	g.Set("focus", vm.ToValue(func() {}))
 	g.Set("blur", vm.ToValue(func() {}))

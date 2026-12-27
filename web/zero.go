@@ -251,6 +251,8 @@ type Zero struct {
 	chooseFn       func(context.Context, FileAsk) []string // (ZeroOptions.ChooseFiles)
 	choosing       *choosing                               // a dialog open (the top page's)
 	filesIn        []func()                                // (postFiles; under mu)
+	dialogs        dialogs                                 // (dialogs.go)
+	toldLeave      bool                                    // the page's been told of the navigation coming (mayLeave)
 	nowPlaying     func(*Zero, *Playing)                   // (ZeroOptions.NowPlaying)
 	nowWas         *Playing                                // what it was last told
 	nowEnv         atomic.Pointer[scriptEnv]               // the document that's playing it
@@ -407,6 +409,14 @@ type ZeroOptions struct {
 	// chosen or the context's done (package web/filepick has the desktop's
 	// dialogs); nil: pages can't ask.
 	ChooseFiles func(context.Context, FileAsk) []string
+	// Dialogs asks the user what a page's alert, confirm and prompt ask,
+	// and whether to leave a page that may lose what they've done
+	// (beforeunload), and gives their answer; the page waits for it. It's
+	// called on a goroutine of its own, with the window's page, and is to
+	// end when the context's done (the page is gone, or stopped). Only a
+	// page with a thread (Thread) has dialogs; nil, or without: alert
+	// logs, confirm says no, and pages are left without asking.
+	Dialogs func(context.Context, *Zero, Dialog) DialogAnswer
 }
 
 // NewZero is a Zero engine showing nothing yet.
@@ -420,7 +430,7 @@ func NewZero(o ZeroOptions) *Zero {
 	}
 	z := &Zero{dark: o.Dark, followFn: o.Follow, hist: NewHistory(), images: map[string]*zeroImage{},
 		scripts: o.Scripts, consoleFn: o.Console, storageDir: o.StorageDir, tl: o.Timeline, audioOut: o.Audio, autoplay: o.Autoplay,
-		capture: o.Capture, perms: o.Permissions, notifier: o.Notifier, gamepads: o.Gamepads, speech: o.Speech, recognizer: o.Recognizer, credStore: o.Credentials, credPrompt: o.CredentialPrompt, protoHandlers: o.ProtocolHandlers, rtcLoopback: o.RTCLoopbackOnly, noRTC: o.NoWebRTC, noWindows: o.NoWindows, downloadFn: o.Download, iconsOn: o.Icons, nowPlaying: o.NowPlaying, pipOpen: o.PictureInPicture, chooseFn: o.ChooseFiles, blockerState: blockerState{blocker: o.Blocker}}
+		capture: o.Capture, perms: o.Permissions, notifier: o.Notifier, gamepads: o.Gamepads, speech: o.Speech, recognizer: o.Recognizer, credStore: o.Credentials, credPrompt: o.CredentialPrompt, protoHandlers: o.ProtocolHandlers, rtcLoopback: o.RTCLoopbackOnly, noRTC: o.NoWebRTC, noWindows: o.NoWindows, downloadFn: o.Download, iconsOn: o.Icons, nowPlaying: o.NowPlaying, dialogs: dialogs{fn: o.Dialogs}, pipOpen: o.PictureInPicture, chooseFn: o.ChooseFiles, blockerState: blockerState{blocker: o.Blocker}}
 	z.fetch = &frameFetcher{f: f, z: z}
 	z.prefDark.Store(o.Dark)
 	if o.Autoplay {
@@ -499,6 +509,9 @@ func (z *Zero) doLoad(loc string) {
 		z.failed(&url.URL{Scheme: "about", Opaque: "blank"}, err)
 		return
 	}
+	if !z.mayLeave(false) {
+		return
+	}
 	z.mu.Lock()
 	z.hist.Push(u.String())
 	z.mu.Unlock()
@@ -558,6 +571,13 @@ func (z *Zero) goNav(delta int, user, quiet bool) {
 			sameDoc: z.doc != nil && z.doc.histDoc == to.Doc && z.settledIn()}
 		z.mu.Unlock()
 		if z.navFire(ev) == "cancel" && ev.sameDoc {
+			return
+		}
+		z.mu.Lock()
+	}
+	if to := z.hist.Peek(delta); to != nil && !(z.doc != nil && z.doc.histDoc == to.Doc && z.settledIn()) {
+		z.mu.Unlock()
+		if z.leavingNow() || !z.mayLeave(false) {
 			return
 		}
 		z.mu.Lock()
@@ -642,6 +662,9 @@ func (z *Zero) reloadNav(quiet, hard bool) {
 		return // (cancelled, or the page took it)
 	}
 	if u, err := url.Parse(e.URL); err == nil {
+		if !z.mayLeave(true) {
+			return
+		}
 		o := navOpts{reload: true, hard: hard, restore: z.scrollY, restoreSet: true}
 		if quiet {
 			o.from = z.refURL() // the page's own (location.reload)
@@ -1918,6 +1941,11 @@ func (z *Zero) followNav(link string, newWindow, quiet bool) {
 		z.mu.Unlock()
 		return
 	}
+	z.mu.Unlock()
+	if !z.mayLeave(false) {
+		return
+	}
+	z.mu.Lock()
 	if e, ok := z.hist.Current(); ok {
 		e.ScrollY = z.scrollY
 	}

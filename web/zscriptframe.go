@@ -357,7 +357,7 @@ func (z *Zero) mayNavigate(x *Zero) bool {
 // followFrom follows link in z as a navigation started by page from.
 func (z *Zero) followFrom(link string, from *url.URL, user, replace bool) {
 	u, err := url.Parse(link)
-	if err != nil || z.recursiveFrame(link) || z.leavingNow() {
+	if err != nil || z.recursiveFrame(link) || z.leavingNow() || !z.mayLeave(false) {
 		return
 	}
 	z.mu.Lock()

@@ -47,22 +47,37 @@ type bitmapCrop struct {
 	asIs           bool // imageOrientation "none": a photo isn't turned as its EXIF says
 }
 
-// apply makes the bitmap's pixels from a source's.
+// size is the bitmap's, from a source of w by h: ok, unless it's too
+// large to make.
+func (bc bitmapCrop) size(srcW, srcH int) (w, h int, ok bool) {
+	sw, sh := float64(srcW), float64(srcH)
+	if bc.cropped {
+		sw, sh = bc.sw, bc.sh
+	}
+	// (floats till they're known to fit)
+	fw, fh := math.Round(sw), math.Round(sh)
+	switch {
+	case bc.rw > 0 && bc.rh > 0:
+		fw, fh = float64(bc.rw), float64(bc.rh)
+	case bc.rw > 0:
+		fw, fh = float64(bc.rw), math.Ceil(float64(bc.rw)*sh/sw)
+	case bc.rh > 0:
+		fw, fh = math.Ceil(float64(bc.rh)*sw/sh), float64(bc.rh)
+	}
+	fw, fh = max(1, fw), max(1, fh)
+	if !(fw <= canvas2d.MaxSide && fh <= canvas2d.MaxSide && fw*fh <= canvas2d.MaxArea) {
+		return 0, 0, false
+	}
+	return int(fw), int(fh), true
+}
+
+// apply makes the bitmap's pixels from a source's (of a size that's ok).
 func (bc bitmapCrop) apply(src canvas2d.Image) canvas2d.Image {
 	sx, sy, sw, sh := 0.0, 0.0, float64(src.W), float64(src.H)
 	if bc.cropped {
 		sx, sy, sw, sh = bc.sx, bc.sy, bc.sw, bc.sh
 	}
-	w, h := int(math.Round(sw)), int(math.Round(sh))
-	switch {
-	case bc.rw > 0 && bc.rh > 0:
-		w, h = bc.rw, bc.rh
-	case bc.rw > 0:
-		w, h = bc.rw, int(math.Ceil(float64(bc.rw)*sh/sw))
-	case bc.rh > 0:
-		w, h = int(math.Ceil(float64(bc.rh)*sw/sh)), bc.rh
-	}
-	w, h = max(1, w), max(1, h)
+	w, h, _ := bc.size(src.W, src.H)
 	out := canvas2d.NewBitmap(w, h)
 	if !bc.cropped && w == src.W && h == src.H {
 		copy(out.Pix, src.Pix)
@@ -179,6 +194,10 @@ func (e *scriptEnv) setupImageBitmap() {
 		done := func(img canvas2d.Image, foreign bool) {
 			if img.W == 0 || img.H == 0 {
 				reject(e.domErr("InvalidStateError", "Failed to execute 'createImageBitmap' on 'Window': The source image width or height is 0.").Value())
+				return
+			}
+			if _, _, ok := bc.size(img.W, img.H); !ok {
+				reject(e.domErr("InvalidStateError", "Failed to execute 'createImageBitmap' on 'Window': The ImageBitmap could not be allocated.").Value())
 				return
 			}
 			resolve(e.newBitmap(&imageBitmap{img: bc.apply(img), foreign: foreign}).Value())

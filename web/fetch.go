@@ -136,6 +136,7 @@ type Response struct {
 	retryHints bool        // it asked for a hint it needs (Critical-CH) that it didn't get
 	fromSW     bool        // a service worker made it (a navigation's: serviceworker.go)
 	swNoURL    bool        // one a service worker made has no URL (a relative redirect from it goes nowhere)
+	login      *httpLogin  // what it was asked for with
 	swType     string      // a service worker's answer's type (opaque taints; cors doesn't)
 }
 
@@ -157,6 +158,14 @@ type NetFetcher struct {
 	// for Accept-Language, navigator.languages and Intl's default
 	// locale; nil: from the environment (DefaultLanguages).
 	Languages []string
+
+	// Login asks the user for a name and password a site wants (HTTP's
+	// own sign-in, a 401 answer): not ok, they'd rather not. It's called
+	// on the request's goroutine, and is to end when the context's done.
+	// Logins are those given, and needed for any to be used; nil: the
+	// site's answer is shown.
+	Login  func(context.Context, LoginAsk) (user, pass string, ok bool)
+	Logins *Logins
 
 	mu    sync.Mutex
 	hosts map[string]*hostGate
@@ -387,6 +396,7 @@ const h1PerHost = 6
 
 // Fetch gets r.URL.
 func (f *NetFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
+	body := r.again()
 	resp, err := f.fetchOnce(ctx, r)
 	// (failed of the network: again, if it's safe to)
 	safe := r.Body == nil && !r.Upgrade && (r.Method == "" || r.Method == http.MethodGet || r.Method == http.MethodHead)
@@ -399,6 +409,11 @@ func (f *NetFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
 		}
 		wait *= 2
 		resp, err = f.fetchOnce(ctx, r)
+	}
+	if err == nil && resp.Status == http.StatusUnauthorized {
+		if resp, err = f.loggedIn(ctx, r, body, resp); err != nil {
+			return nil, err
+		}
 	}
 	if err == nil && safe && watchesStalls(r) && resp.Status == http.StatusOK {
 		resp.Body = newResumeBody(ctx, resp, func(h http.Header) (*Response, error) {
@@ -541,6 +556,7 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 		}
 		c = &cc
 	}
+	c, logins := f.withLogins(c, r)
 	host := canonicalHost(r.URL.Host)
 	release, err := f.slot(ctx, host, r.urgency())
 	if err != nil {
@@ -628,6 +644,9 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 		f.spokeH2(host)
 	}
 	out := &Response{URL: resp.Request.URL, Status: resp.StatusCode, Header: resp.Header, Proto: resp.Proto, sent: resp.Request.Header}
+	if logins != nil {
+		out.login = logins.sent
+	}
 	out.retryHints = f.hints.learnHints(r, resp.Request.URL, resp.Header, resp.Request.Header)
 	if resp.StatusCode == http.StatusNotModified && cached != nil {
 		resp.Body.Close()
@@ -716,8 +735,9 @@ func (f *NetFetcher) upgrade(req *http.Request, r *Request) (*Response, error) {
 	if f.Cookies != nil && !r.Anonymous {
 		cc.Jar = f.Cookies.requestCookies(r, http.MethodGet)
 	}
+	lc, _ := f.withLogins(&cc, r)
 	req.Header.Del("Accept-Encoding") // a handshake has no body to encode
-	resp, err := cc.Do(req)
+	resp, err := lc.Do(req)
 	if err != nil {
 		return nil, err
 	}

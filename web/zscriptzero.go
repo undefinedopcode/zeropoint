@@ -157,16 +157,6 @@ func (z *Zero) goingFrom() {
 	}
 }
 
-// beforeUnload tells the page it may be going. (What it says to that is
-// for a prompt, which there's none of.)
-func (z *Zero) beforeUnload() {
-	if e := z.scriptsOn(); e != nil && !e.gone() && !e.leaving {
-		e.leaving = true // (one that navigates in its beforeunload)
-		e.fire(windowKey{}, &jsEvent{typ: "beforeunload", cancelable: true, trusted: true, kind: "BeforeUnloadEvent"})
-		e.leaving = false
-	}
-}
-
 // leavingNow says whether the page is being told beforeunload: it can't
 // go elsewhere in the midst of that.
 func (z *Zero) leavingNow() bool {
@@ -611,6 +601,9 @@ func (z *Zero) scriptNavigate(link string, replace bool) {
 		return
 	}
 	if replace {
+		if z.leavingNow() || !z.mayLeave(false) {
+			return
+		}
 		z.mu.Lock()
 		z.hist.ReplaceDoc(link)
 		z.mu.Unlock()
@@ -1164,7 +1157,13 @@ func (z *Zero) Settle(ts *text.System, w, h float32, d time.Duration) {
 
 // interruptScripts stops the task the page's scripts are running, if
 // they are (safe from any goroutine).
+//
+// A dialog of the page's that's open is dismissed, and it opens no more
+// till its goroutine comes to what it was stopped for.
 func (z *Zero) interruptScripts() {
+	if z.th != nil {
+		z.postQuiet(z.hushDialogs())
+	}
 	if e := z.jsLive.Load(); e != nil {
 		e.stop()
 	}

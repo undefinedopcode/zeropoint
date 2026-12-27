@@ -382,6 +382,9 @@ func (z *Zero) loadFrom(loc string, from *url.URL, policy, by string) {
 		z.failed(&url.URL{Scheme: "about", Opaque: "blank"}, err)
 		return
 	}
+	if !z.mayLeave(false) {
+		return
+	}
 	z.mu.Lock()
 	if z.hist.initialBlank() {
 		z.hist.ReplaceDoc(u.String())

@@ -452,9 +452,10 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 		z.failed(u, errors.New("about:srcdoc is only a frame's"))
 		return
 	}
-	if !o.srcdoc || z.cur != nil {
+	if !z.toldLeave && (!o.srcdoc || z.cur != nil) {
 		z.beforeUnload()
 	}
+	z.toldLeave = false
 	z.mark("navigate")
 	z.pastCache.Store(o.hard)
 	o.ancestors = nil
@@ -967,6 +968,9 @@ func (z *Zero) refreshDue() {
 	}
 	u, err := url.Parse(to)
 	if err != nil {
+		return
+	}
+	if !z.mayLeave(cur != nil && cur.URL == to) {
 		return
 	}
 	z.mu.Lock()

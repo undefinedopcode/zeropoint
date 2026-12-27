@@ -21,6 +21,10 @@ type agent struct {
 	// since is when the outermost of them began (UnixNano; 0: none is
 	// running).
 	since atomic.Int64
+	// asking is how many of its scripts have a dialog open, and asked how
+	// long they've been, in all (ns).
+	asking atomic.Int32
+	asked  atomic.Int64
 	// retiring are closed windows' realms, let go once no script runs.
 	retiring []*js.Runtime
 	// privs are the prelude's private keys (host.priv), by name.
