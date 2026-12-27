@@ -161,6 +161,10 @@ type WebPointer struct {
 	X, Y   float32
 	Mods   Mods
 	Time   time.Time
+	// Control is the ID of the page's control (WebControls) the pointer
+	// is on, or was pressed on: the toolkit works the control, and the
+	// page hears what the pointer does. "": it's on the page itself.
+	Control string
 }
 
 // WebKey is a key while a WebView has the focus.
@@ -763,6 +767,10 @@ func (w *Window) webPress(n *node, b MouseButton) {
 // WebView, or leaving one.
 func (w *Window) webHover() {
 	t := w.target()
+	v, ctl := w.webCtlAt()
+	if v != nil {
+		t = v
+	}
 	if l := w.webOver; l != nil && l != t {
 		if ws := l.web; ws != nil && ws.over {
 			ws.over = false
@@ -776,7 +784,62 @@ func (w *Window) webHover() {
 	if ws := t.webOf(w); ws != nil {
 		ws.over = true
 		w.webOver = t
-		ws.content.Pointer(w.webPointer(t, WebMove, ButtonLeft, false))
+		p := w.webPointer(t, WebMove, ButtonLeft, false)
+		p.Control = ctl
+		ws.content.Pointer(p)
+		w.inputDirty(ws.content)
+	}
+}
+
+// webCtlAt is the WebView whose control the pointer is on (not in what
+// the control has opened over the page), and the control's ID; nil: none.
+func (w *Window) webCtlAt() (view *node, id string) {
+	if len(w.webCtls) == 0 || w.ptrPopup != nil {
+		return nil, ""
+	}
+	for i := len(w.hoverPath) - 1; i >= 0; i-- {
+		n := w.hoverPath[i]
+		if n.el.id == "" {
+			continue
+		}
+		if v := w.webCtls[n.el.id]; v != nil {
+			if !slices.Contains(w.hoverPath, v) {
+				return nil, ""
+			}
+			return v, n.el.id
+		}
+	}
+	return nil, ""
+}
+
+// webCtlHeld is a press on a WebView's control, till it's let go.
+type webCtlHeld struct {
+	view *node
+	id   string
+	b    uint32
+}
+
+// webCtlPress tells the page of a press on one of its controls.
+func (w *Window) webCtlPress(b uint32) {
+	v, id := w.webCtlAt()
+	if v == nil {
+		return
+	}
+	w.webHeld = webCtlHeld{v, id, b}
+	w.webCtlSend(WebPress)
+}
+
+// webCtlSend tells the page what the pointer that pressed its control
+// has done.
+func (w *Window) webCtlSend(a WebPointerAction) {
+	h := w.webHeld
+	if h.view == nil {
+		return
+	}
+	if ws := h.view.webOf(w); ws != nil {
+		p := w.webPointer(h.view, a, button(h.b), a == WebMove)
+		p.Control = h.id
+		ws.content.Pointer(p)
 		w.inputDirty(ws.content)
 	}
 }

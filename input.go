@@ -586,7 +586,12 @@ func (w *Window) pointer(e platform.PointerEvent) {
 		w.updateCursor()
 		if e.Kind == platform.PointerMove && w.drag.kind == dragNone {
 			w.termHover()
-			w.webHover()
+			if w.webHeld.view == nil {
+				w.webHover()
+			}
+		}
+		if e.Kind == platform.PointerMove {
+			w.webCtlSend(WebMove)
 		}
 	case platform.PointerLeave:
 		w.ptrIn = false
@@ -654,6 +659,7 @@ func (w *Window) press(b uint32) {
 			}
 		}
 	}
+	w.webCtlPress(b)
 	if b == platform.ButtonLeft && w.selectPress() { // selecting text, unless on a link or a control
 		w.setPressed(w.drag.node)
 		return
@@ -784,6 +790,10 @@ func (w *Window) pastePrimary(n *node) {
 }
 
 func (w *Window) release(b uint32) {
+	if h := w.webHeld; h.view != nil && h.b == b {
+		w.webCtlSend(WebRelease)
+		w.webHeld = webCtlHeld{}
+	}
 	if w.menuDrag != nil {
 		w.menuRelease()
 		return

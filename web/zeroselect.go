@@ -2,7 +2,6 @@ package web
 
 import (
 	"strconv"
-	"time"
 
 	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
@@ -15,12 +14,9 @@ import (
 
 // selState is the selection being made, and the clicks counted.
 type selState struct {
-	anchor    layout.TextRange // what the press selected (a place, a word…)
-	dragging  bool
-	clicks    int
-	lastPress time.Time
-	lastX     float32
-	lastY     float32
+	anchor   layout.TextRange // what the press selected (a place, a word…)
+	dragging bool
+	clicks   int
 	// goalX is where Up and Down keep the caret (across lines shorter
 	// than it), while goalSet.
 	goalX   float32
@@ -28,14 +24,9 @@ type selState struct {
 }
 
 // selectPress starts a selection at (x, y).
-func (z *Zero) selectPress(x, y float32, at time.Time) {
+func (z *Zero) selectPress(x, y float32) {
 	s := &z.sel
-	if at.Sub(s.lastPress) < 450*time.Millisecond && abs32(x-s.lastX) < 5 && abs32(y-s.lastY) < 5 {
-		s.clicks++
-	} else {
-		s.clicks = 1
-	}
-	s.lastPress, s.lastX, s.lastY = at, x, y
+	s.clicks = max(z.presses.n, 1)
 	if z.page == nil {
 		return
 	}
@@ -231,6 +222,9 @@ const (
 // ContextMenu is the page's menu where the pointer last was: for a link,
 // the selection, or the page (zp.WebMenu).
 func (z *Zero) doContextMenu(t *zp.Theme) *zp.El {
+	if z.menuTaken {
+		return nil
+	}
 	id := func(s string) string { return z.menuPrefix() + s }
 	link := z.linkAt(z.px, z.py)
 	z.menuLink = link

@@ -697,8 +697,9 @@ func (z *Zero) mouse(n *dom.Node, typ string, x, y float32, button zp.MouseButto
 	}
 	bubbles := typ != "mouseenter" && typ != "mouseleave"
 	detail := 0
-	if typ == "click" || typ == "mousedown" || typ == "mouseup" {
-		detail = 1
+	switch typ {
+	case "click", "auxclick", "mousedown", "mouseup", "dblclick":
+		detail = max(z.presses.n, 1)
 	}
 	init := z.mouseInit(x, y, button, mods, detail)
 	if ptyp, ok := pointerTypes[typ]; ok {
@@ -714,6 +715,7 @@ func (z *Zero) mouse(n *dom.Node, typ string, x, y float32, button zp.MouseButto
 		for k, v := range init {
 			pinit[k] = v
 		}
+		pinit["detail"] = 0
 		if typ == "mousedown" {
 			pinit["pressure"] = 0.5
 		}

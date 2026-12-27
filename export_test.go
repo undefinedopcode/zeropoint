@@ -110,3 +110,14 @@ func (x *Harness) Copied() string {
 	s, _ := x.h.w.app.sys.Clipboard(false)
 	return s
 }
+
+// RightClick clicks the element id with the right button.
+func (x *Harness) RightClick(id string) {
+	x.h.over(x.h.node(id))
+	x.h.w.handle(platform.PointerEvent{Kind: platform.PointerPress, Button: platform.ButtonRight})
+	x.h.w.handle(platform.PointerEvent{Kind: platform.PointerRelease, Button: platform.ButtonRight})
+	x.h.frame()
+}
+
+// MenuOpen says whether the element id's context menu is open.
+func (x *Harness) MenuOpen(id string) bool { return x.h.node(id).ctxOpen }

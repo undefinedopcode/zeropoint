@@ -14,7 +14,7 @@ import (
 // (then its first item takes the keyboard). menu is called only while
 // the menu's open, so it can be built from what's current. Choosing an
 // item sends its Click and closes the menu; Escape or a press elsewhere
-// closes it without one. Opening it sends ContextMenuOpened, not the
+// closes it without one; a nil one doesn't open. Opening it sends ContextMenuOpened, not the
 // right click. e needs an ID.
 func (e *El) ContextMenu(menu func() *El) *El { e.ctxMenu = menu; return e }
 
@@ -37,6 +37,9 @@ func (n *node) syncContextMenu(e *El) {
 	// a while if it's busy.)
 	if n.ctxOpen && (e.web == nil || n.ctxEl == nil || n.ctxNew) {
 		n.ctxEl, n.ctxNew = e.ctxMenu(), false
+		if n.ctxEl == nil { // (none after all: a page has one of its own)
+			n.ctxOpen, n.ctxFocus = false, false
+		}
 	}
 	if n.ctxEl != nil {
 		e.PopoverAt(n.ctxOpen, n.ctxX, n.ctxY, n.ctxEl)

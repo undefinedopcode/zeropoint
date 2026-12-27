@@ -708,6 +708,16 @@ func centred(e *zp.El) *zp.El {
 	return zp.Row(e).Justify(zp.Center).Align(zp.Center)
 }
 
+// tellsClick says the field's control tells of its clicks itself (an
+// event fieldEvent has the page hear as a click first).
+func (f *zfield) tellsClick() bool {
+	switch f.kind {
+	case fieldCheck, fieldRadio, fieldSubmit, fieldReset, fieldButton, fieldFile:
+		return true
+	}
+	return f.date != ""
+}
+
 // event handles an event from a field's control; it reports whether the
 // controls need building again.
 func (z *Zero) fieldEvent(e zp.Event) {
@@ -758,6 +768,10 @@ func (z *Zero) fieldEvent(e zp.Event) {
 		}
 		// The page hears the click first, and may stop what it does.
 		ok, done := z.clickThen(f.n, func() bool { return z.mouse(f.n, "click", z.px, z.py, zp.ButtonLeft, 0) })
+		if n := z.dblOn; n == f.n {
+			z.dblOn = nil
+			defer z.mouse(n, "dblclick", z.px, z.py, zp.ButtonLeft, 0)
+		}
 		if !ok || done {
 			fm.gen++ // the control shows the value it has
 			z.restyled()

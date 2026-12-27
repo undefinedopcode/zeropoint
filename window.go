@@ -74,6 +74,7 @@ type Window struct {
 	dropX, dropY  float32 // where, physical px
 	termsStale    bool
 	webOver       *node            // the WebView the pointer was last over
+	webHeld       webCtlHeld       // the press on a WebView's control
 	webCtls       map[string]*node // the WebView whose controls have each ID
 	webFrames     []*node          // the WebViews with controls
 	pendingSheet  *StyleSheet

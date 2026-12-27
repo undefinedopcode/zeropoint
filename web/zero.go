@@ -187,6 +187,9 @@ type Zero struct {
 	smoothing  bool    // a script's scrolling takes its time
 	moveX      float32 // how far the pointer's last move went
 	moveY      float32
+	presses    presses            // those one soon after another
+	dblOn      *dom.Node          // a control whose next click is a double click's second
+	menuTaken  bool               // the page took the right click: no menu of ours
 	tellsMove  bool               // that's what the page is being told of
 	still      bool               // the pointer's told of again where it was
 	scrollTold map[*dom.Node]bool // scroll is on its way to them
@@ -1580,6 +1583,13 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 	if e.Action == zp.WebPress || e.Action == zp.WebRelease {
 		z.userActivated()
 	}
+	if e.Action == zp.WebPress {
+		z.countPress(e)
+		z.dblOn = nil
+		if z.host == nil {
+			z.menuTaken = false
+		}
+	}
 	z.keepHits(true) // (till the page's told: hoverAt)
 	defer z.keepHits(false)
 	if z.barPointer(e) {
@@ -1622,12 +1632,16 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 		z.pressed = link
 		z.pickerDismiss(z.hoverHit)
 		z.setActive()
-		if !z.mouse(z.hoverEl, "mousedown", e.X, e.Y, e.Button, e.Mods) {
-			return // the page took it: no selecting or focusing
+		ok := z.mouse(z.hoverEl, "mousedown", e.X, e.Y, e.Button, e.Mods)
+		if e.Button == zp.ButtonRight && !z.mouse(z.hoverEl, "contextmenu", e.X, e.Y, e.Button, e.Mods) {
+			z.fsTop().menuTaken = true // (the page's own menu, or none)
+		}
+		if !ok || e.Control != "" {
+			return // the page took it: no selecting or focusing (or the control does it)
 		}
 		if e.Button == zp.ButtonLeft {
 			if link == "" {
-				z.selectPress(e.X, e.Y, e.Time)
+				z.selectPress(e.X, e.Y)
 				z.editPress(e.X, e.Y)
 			} else {
 				z.setSelection(layout.TextRange{})
@@ -1660,6 +1674,23 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 		if pressed != nil && !clicked {
 			z.traceNote("pressed " + describeNode(pressed) + ", released on " + describeNode(z.hoverEl) + ": no click")
 		}
+		if clicked && e.Button == zp.ButtonLeft && z.presses.n == 2 {
+			if f := z.fieldAt(pressed); e.Control != "" && f != nil && f.tellsClick() {
+				z.dblOn = pressed // (after its click)
+				z.pressed = ""
+				return
+			}
+			defer z.mouse(pressed, "dblclick", e.X, e.Y, e.Button, e.Mods)
+		}
+		if e.Control != "" {
+			z.pressed = ""
+			if f := z.fieldAt(pressed); clicked && e.Button == zp.ButtonLeft && (f == nil || !f.tellsClick()) {
+				z.mouse(pressed, "click", e.X, e.Y, e.Button, e.Mods)
+			} else if clicked && e.Button != zp.ButtonLeft {
+				z.mouse(pressed, "auxclick", e.X, e.Y, e.Button, e.Mods)
+			}
+			return
+		}
 		done := false
 		if clicked && e.Button == zp.ButtonLeft {
 			var ok bool
@@ -1668,7 +1699,7 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 				return // the page handled it
 			}
 		}
-		if clicked && e.Button == zp.ButtonMiddle {
+		if clicked && e.Button != zp.ButtonLeft {
 			z.mouse(pressed, "auxclick", e.X, e.Y, e.Button, e.Mods)
 		}
 		if e.Button == zp.ButtonLeft && link == "" && clicked && !done && !(isMediaEl(pressed) && z.mediaClick(pressed)) {
@@ -1679,6 +1710,30 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 		}
 		z.pressed = ""
 	}
+}
+
+// presses counts presses in one place, one soon after another: a double
+// click's, a triple's (MouseEvent.detail).
+type presses struct {
+	n    int
+	b    zp.MouseButton
+	x, y float32
+	at   time.Time
+}
+
+// countPress counts press e.
+func (z *Zero) countPress(e zp.WebPointer) {
+	at := e.Time
+	if at.IsZero() {
+		at = time.Now()
+	}
+	p := &z.presses
+	if p.n > 0 && p.b == e.Button && at.Sub(p.at) < 500*time.Millisecond && abs32(e.X-p.x) < 5 && abs32(e.Y-p.y) < 5 {
+		p.n = min(p.n+1, 3) // (as Chrome, which counts to three)
+	} else {
+		p.n = 1
+	}
+	p.b, p.x, p.y, p.at = e.Button, e.X, e.Y, at
 }
 
 // follow follows a link: in the page for an anchor, here, or (a new
