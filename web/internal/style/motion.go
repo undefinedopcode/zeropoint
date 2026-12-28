@@ -1470,6 +1470,12 @@ func (st *Styler) Pseudos(n *dom.Node, c *Computed, s *Style) {
 	if c.Icon != nil {
 		c.Icon = st.pseudoStyle(n, "picker-icon", s)
 	}
+	if c.Letter != nil {
+		c.Letter = st.pseudoStyle(n, "first-letter", s)
+	}
+	if c.Line != nil {
+		c.Line = st.pseudoStyle(n, "first-line", s)
+	}
 }
 
 // over is n's style of es over its parent's.

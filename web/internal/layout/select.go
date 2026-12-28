@@ -502,7 +502,7 @@ func (pt *painter) highlighted(f *Frag, c style.Color, spans []hlSpan) {
 	var parts []part
 	for i := 1; i < len(cuts); i++ {
 		a, b := cuts[i-1], cuts[i]
-		p := part{f: *f, a: a, b: b, c: c, sk: pt.strokeOf(f), em: pt.readable(f.Box, f.Box.Style.EmphasisColor())}
+		p := part{f: *f, a: a, b: b, c: c, sk: pt.strokeOf(f), em: pt.readable(f.Box, f.drawn().Style.EmphasisColor())}
 		for _, sp := range spans {
 			if sp.a > a || sp.b < b {
 				continue
@@ -510,7 +510,7 @@ func (pt *painter) highlighted(f *Frag, c style.Color, spans []hlSpan) {
 			p.on, p.sk = append(p.on, sp.s), strokeOf{} // (Chrome doesn't stroke it)
 			if sp.s.Color {
 				p.c = sp.s.Style.Color
-				if f.Box.Style.Emphasis.Color == nil {
+				if f.drawn().Style.Emphasis.Color == nil {
 					p.em = p.c
 				}
 			}
@@ -537,11 +537,11 @@ func (pt *painter) highlighted(f *Frag, c style.Color, spans []hlSpan) {
 		for _, s := range p.on {
 			if td := s.Style.TextDecoration; s.Decoration && !td.None() {
 				box := *f.Box
-				st := *f.Box.Style
+				st := *f.drawn().Style
 				st.TextUnderlineOffset = s.Style.TextUnderlineOffset
 				box.Style, box.Deco = &st, []Deco{decoOf(s.Style, st.Font.Size)}
 				g := p.f
-				g.Box = &box
+				g.Box, g.look = &box, nil
 				pt.decorations(&g, over, nil)
 			}
 		}

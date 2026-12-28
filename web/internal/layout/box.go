@@ -58,6 +58,11 @@ const (
 
 // Box is a box in the box tree, and, after layout, where it is.
 type Box struct {
+	// at is where a text box's text starts in its node's, in UTF-16 units
+	// (a first letter's taken out before it).
+	at int32
+	// line has the ::first-line b's first line is.
+	line *style.Computed
 	// tried is the position fallback b was laid out with ("": none).
 	tried string
 	// cols are a multicol container's columns as laid out (multicol.go).
@@ -285,10 +290,15 @@ type builder struct {
 	quotes   int // open-quote depth
 	resolve  func(string) string
 	depth    int
-	env      css.Env // (for <img>s' srcset)
-	keep     *Memo   // the boxes kept (Lay), or nil
-	l        *Layout // (Lay's)
-	svgRefs  bool    // the last inline <svg> refers to elements
+	env      css.Env         // (for <img>s' srcset)
+	keep     *Memo           // the boxes kept (Lay), or nil
+	l        *Layout         // (Lay's)
+	svgRefs  bool            // the last inline <svg> refers to elements
+	letter   *style.Computed // whose ::first-letter's still to come
+	line     *style.Computed // whose ::first-line's still to come
+	lineIn   *Box            // the block container it's come to
+	lone     *Box            // a first letter of only punctuation, with no text after it yet
+	loneText *Box            // (what it was made of)
 }
 
 type counter struct {
@@ -330,15 +340,27 @@ func (b *builder) element(n *dom.Node, deco []Deco) []*Box {
 	if c == nil || c.Display.Kind == style.DisplayNone {
 		return nil
 	}
+	if b.letter != nil || b.line != nil {
+		if c.OutOfFlow() || c.Float != "none" { // (they aren't in these)
+			letter, line := b.letter, b.line
+			b.letter, b.line = nil, nil
+			defer func() { b.letter, b.line = letter, line }()
+		} else if !lettersIn(n, c.Style) {
+			if b.letter = nil; c.Display.InlineLevel() {
+				b.begin()
+			}
+			b.line = nil
+		}
+	}
 	if b.keep == nil {
 		return b.make(n, c, deco)
 	}
 	if o := b.kept(n, c, deco); o != nil {
 		return []*Box{o}
 	}
-	in := b.counts()
+	in, lettered := b.counts(), b.letter != nil || b.line != nil
 	out := b.make(n, c, deco)
-	b.note(n, c, deco, in, out)
+	b.note(n, c, deco, in, lettered, out)
 	return out
 }
 
@@ -412,6 +434,21 @@ func (b *builder) make(n *dom.Node, c *style.Computed, deco []Deco) []*Box {
 			}
 		}
 		return []*Box{box}
+	}
+	if c.Letter != nil {
+		b.letter = c
+	}
+	if c.Line != nil {
+		b.line = c
+	}
+	if box.Kind != Inline {
+		// (what's after a block without any text isn't its first letter)
+		was := b.lineIn
+		b.lineIn = box
+		defer func() {
+			b.letter, b.line, b.lineIn = nil, nil, was
+			b.unletter()
+		}()
 	}
 	var kids []*Box
 	if c.Marker != nil && s.ListStyleType != "none" || c.Marker != nil && c.Marker.Content != nil {
@@ -491,7 +528,7 @@ func (b *builder) children(n *dom.Node, deco []Deco) []*Box {
 			if n.Namespace == "math" && !mathToken[n.Tag] && strings.TrimSpace(ch.Data) == "" {
 				return
 			}
-			out = append(out, &Box{Kind: Text, Node: ch, Style: ps.Style, Text: ch.Data, Deco: deco})
+			out = append(out, b.text(n, &Box{Kind: Text, Node: ch, Style: ps.Style, Text: ch.Data, Deco: deco})...)
 		case dom.ElementNode:
 			if ch.Namespace != "" && n.Namespace == "" && ch.Tag != "svg" && ch.Tag != "math" {
 				return
@@ -577,8 +614,18 @@ func (b *builder) generated(n *dom.Node, s *style.Style, pseudo string, deco []D
 	}
 	box.Node = n // hit testing finds the element
 	if txt != "" {
-		t := &Box{Kind: Text, Style: s, Text: txt, Deco: deco, Parent: box, Anonymous: true}
-		box.Children = []*Box{t}
+		if s.OutOfFlow() || s.Float != "none" || box.Kind == Atomic {
+			letter, line := b.letter, b.line
+			b.letter, b.line = nil, nil
+			defer func() { b.letter, b.line = letter, line }()
+		}
+		box.Children = b.text(n, &Box{Kind: Text, Style: s, Text: txt, Deco: deco, Anonymous: true})
+		for _, k := range box.Children {
+			k.Parent = box
+		}
+	}
+	if box.Kind != Inline && !s.OutOfFlow() && s.Float == "none" {
+		b.letter = nil
 	}
 	return []*Box{box}
 }
@@ -1028,6 +1075,7 @@ func normalize(b *Box) {
 		if len(run) > 0 {
 			a := &Box{Kind: Block, Style: style.Anonymous(b.Style, style.DisplayBlock), Anonymous: true, Parent: b}
 			a.Children = run
+			a.line, b.line = b.line, nil // (its first line)
 			for _, c := range run {
 				c.Parent = a
 			}

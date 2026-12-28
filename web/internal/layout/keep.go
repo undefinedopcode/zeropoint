@@ -40,7 +40,7 @@ type era struct{ _ byte }
 type origin struct {
 	era    *era
 	round  int // the last Lay that made or used it
-	styles [6]*style.Style
+	styles [8]*style.Style
 	deco   []Deco
 	// in is the counters it was made among (hashed), and out what it left
 	// them as, if that's otherwise (left).
@@ -368,6 +368,7 @@ func (l *Layout) Lay(doc *dom.Document, resolve func(string) string, env css.Env
 		o.Parent, m.olds[i] = nil, nil // (it would hold on to the tree it was in)
 	}
 	m.olds = m.olds[:0]
+	pg.unlettered = !m.letters
 	pg.nodes, pg.check = !l.turned && pg.Root != nil, check
 	if check {
 		l.checkLay(pg, BuildWith(doc, resolve, env, value))
@@ -392,7 +393,7 @@ func (b *builder) root(n *dom.Node) *Box {
 
 // kept is n's box from the last layout, if it's as it would be made now.
 func (b *builder) kept(n *dom.Node, c *style.Computed, deco []Deco) *Box {
-	if n.Dirty&dom.BoxDirty != 0 {
+	if n.Dirty&dom.BoxDirty != 0 || b.letter != nil || b.line != nil { // (what it's in may have its first letter or line in it)
 		return nil
 	}
 	o, _ := n.Box.(*Box)
@@ -418,18 +419,19 @@ func (b *builder) kept(n *dom.Node, c *style.Computed, deco []Deco) *Box {
 	return o
 }
 
-func stylesOf(c *style.Computed) [6]*style.Style {
-	return [...]*style.Style{c.Style, c.Before, c.After, c.Marker, c.Check, c.Icon}
+func stylesOf(c *style.Computed) [8]*style.Style {
+	return [...]*style.Style{c.Style, c.Before, c.After, c.Marker, c.Check, c.Icon, c.Letter, c.Line}
 }
 
 // note keeps what n's made of for the next layout; in is what the
-// counters were (counts) before it.
-func (b *builder) note(n *dom.Node, c *style.Computed, deco []Deco, in uint64, out []*Box) {
+// counters were (counts) before it; lettered says it was made with a
+// first letter or line to find for what it's in.
+func (b *builder) note(n *dom.Node, c *style.Computed, deco []Deco, in uint64, lettered bool, out []*Box) {
 	if o, _ := n.Box.(*Box); o != nil {
 		b.keep.olds = append(b.keep.olds, o)
 		n.Box = nil
 	}
-	if len(out) != 1 {
+	if len(out) != 1 || lettered {
 		return
 	}
 	o := out[0]

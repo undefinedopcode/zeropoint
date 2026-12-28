@@ -1,0 +1,50 @@
+<!doctype html><meta charset=utf-8><style>
+body{margin:0;font:16px/20px serif;width:600px}
+.t{margin-bottom:4px} .t::first-line{font-size:48px} .v::first-line{font-size:30px} .s{font-size:20px}
+.q::before{content:"“"} .l::first-letter{font-size:16px} .f::first-letter{float:left}
+</style><div id=c>
+<div class=t>One<br>two</div>
+<div class=t><b>One</b> more<br>two</div>
+<div class=t><b>One<br>two</b></div>
+<div class=t><b class=s>One</b> more<br>two</div>
+<div class=t><p>One<br>two</p>three</div>
+<div class=t><div><p>One<br>two</p></div>three</div>
+<div class=t>One<p>two</p>three</div>
+<div class=t><div></div>One<br>two</div>
+<div class=t><div></div><p>One<br>two</p></div>
+<div class=t><div class=v>One<br>two</div></div>
+<div class="t v">One<br>two</div>
+<div class=t><span style="float:left">Float</span>One<br>two</div>
+<div class=t><span style="position:absolute">Abs</span>One<br>two</div>
+<div class=t><span style="display:inline-block">Block</span>One<br>two</div>
+<div class=t><div style="display:flex">Flex<br>two</div></div>
+<div class=t style="display:flex">Flex<br>two</div>
+<div class=t><table><tr><td>Cell<br>two</table></div>
+<div class=t style="display:inline-block">One<br>two</div>
+<div class=t style="display:table-cell">One<br>two</div>
+<div><span class=t>One<br>two</span></div>
+<div class="t q">One<br>two</div>
+<div class="t l">One<br>two</div>
+<div class="t l f">One<br>two</div>
+<div class=t style="white-space:pre">One
+two</div>
+<div class=t style="width:0">One two</div>
+<div class=t style="width:0"><b>One two</b> three</div>
+<div class=t><br>two</div>
+<div class=t><a style="position:relative">One</a> more<br>two</div>
+<div class=t dir=rtl>One<br>two</div>
+<button class=t>One<br>two</button>
+<div class=t><ul><li>One<br>two</ul></div>
+<div class=t style="column-count:2">One<br>two</div>
+</div><pre id=o></pre><script>
+function big(root){ // the text, with what's in the first letter in []
+  let s='',on=false; const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
+  for(let n;n=w.nextNode();){ const t=n.data; let i=0;
+    for(const ch of t){ const r=document.createRange(); r.setStart(n,i); r.setEnd(n,i+=ch.length);
+      const b=r.getBoundingClientRect(), h=b.height; const l=h>40?2:h>28?1:0;
+      if(!b.width&&l==on)  { s+=ch; continue }
+      if(!b.width) { s+=ch; continue }
+      if(l!=on){ s+=on?']':''; s+=l==2?'[':l==1?'{':''; on=l } s+=ch } }
+  return JSON.stringify(s+(on?']':'')) }
+document.getElementById('o').textContent=[...document.getElementById('c').children].map(e=>big(e)+' '+Math.round(e.getBoundingClientRect().height)).join('\n');
+</script>

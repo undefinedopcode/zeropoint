@@ -1,0 +1,94 @@
+<!doctype html><meta charset=utf-8><style>
+body{margin:0;font:16px/20px serif;width:600px}
+.t{margin-bottom:4px} .t::first-letter,.u::first-letter{font-size:48px} .v::first-letter{font-size:30px}
+.f::first-letter{float:left} .q::before{content:"“"} .w::before{content:"Wx"} .e::before{content:""}
+.cf::before{content:"";display:table} .bb::before{content:"";display:block} .ab::before{content:"";position:absolute}
+</style><div id=c>
+<div class=t>Plain</div>
+<div class=t>   Space before</div>
+<div class=t>“Quoted” text</div>
+<div class=t>'"(Many) of them</div>
+<div class=t>A. After</div>
+<div class=t>A”) After two</div>
+<div class=t>A(open after</div>
+<div class=t>A-dash after</div>
+<div class=t>A—em dash</div>
+<div class=t>—Dash before</div>
+<div class=t>- Dash and a space</div>
+<div class=t>“ Quote and a space</div>
+<div class=t>“&nbsp;Quote and nbsp</div>
+<div class=t>A ” space then quote</div>
+<div class=t>1984 digits</div>
+<div class=t>$100 sign</div>
+<div class=t>+plus sign</div>
+<div class=t>...</div>
+<div class=t>“<b>Bold</b> after quote</div>
+<div class=t><b>Bold</b> first</div>
+<div class=t><b></b>Empty first</div>
+<div class=t><b> </b>Space in first</div>
+<div class=t><i><b>Deep</b> in</i> two</div>
+<div class=t><i>“</i><b>Deep</b> in two</div>
+<div class=t><br>After break</div>
+<div class=t><img style="width:9px;height:9px">After image</div>
+<div class=t><span style="display:inline-block">Inline</span> block</div>
+<div class=t><span style="display:inline-block"></span>Empty inline block</div>
+<div class=t><span style="float:left">Float</span>After float</div>
+<div class=t><span style="position:absolute">Abs</span>After abs</div>
+<div class=t><span style="position:relative">Rel</span>After rel</div>
+<div class=t><p>In a block</p>after</div>
+<div class=t><div><div>In two</div></div></div>
+<div class=t><div></div><div>After an empty block</div></div>
+<div class=t><div class=v>Own rule in</div>it</div>
+<div class="t v">Two rules</div>
+<div class=t><div style="display:flex">Flex inside</div></div>
+<div class=t><div style="display:grid">Grid inside</div></div>
+<div class=t><table><tr><td>Table inside</table></div>
+<div class=t><ul><li>List inside</ul></div>
+<div class=t style="display:flex">Flex itself</div>
+<div class=t style="display:grid">Grid itself</div>
+<div class=t style="display:inline-block">Inline block itself</div>
+<div class=t style="display:flow-root">Flow root</div>
+<div class=t style="display:list-item;list-style:inside">List item</div>
+<div class=t style="display:table">Table itself</div>
+<div class=t style="display:table-cell">Cell itself</div>
+<div><span class=t>Inline itself</span></div>
+<div class="t q">Before is a quote</div>
+<div class="t w">Before is text</div>
+<div class="t e">Before is empty</div>
+<div class="t f">Floated letter</div>
+<div class="t f">“Floated” quote</div>
+<div class="t f"><b>Floated</b> in bold</div>
+<div class=t style="white-space:pre">  Pre with spaces</div>
+<div class=t style="white-space:pre">
+Pre with a break</div>
+<div class=t style="text-transform:uppercase">upper</div>
+<div class=t>e&#x301;tude combining</div>
+<div class=t>漢字 han</div>
+<div class=t>「漢字」 brackets</div>
+<div class=t>😀 smile</div>
+<div class=t>👩‍👩‍👧 family</div>
+<div class=t dir=rtl>שלום</div>
+<div class=t><button>Button</button> after</div>
+<div class=t><input value=in style="width:20px">After input</div>
+<button class=t>Button itself</button>
+<fieldset class=t><legend>Legend</legend>Fieldset</fieldset>
+<div class=t><span style="display:none">None</span>After none</div>
+<div class=t><span style="display:contents">Contents</span> first</div>
+<div class=t><!-- c -->Comment first</div>
+<div class=t style="column-count:2">Columns</div>
+<div class=t><ruby>Ruby<rt>note</rt></ruby> base</div>
+<div class="t cf">After a clearfix</div>
+<div class="t bb">After a block</div>
+<div class="t ab">After an absolute</div>
+</div><pre id=o></pre><script>
+function big(root){ // the text, with what's in the first letter in []
+  let s='',on=false; const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
+  for(let n;n=w.nextNode();){ const t=n.data; let i=0;
+    for(const ch of t){ const r=document.createRange(); r.setStart(n,i); r.setEnd(n,i+=ch.length);
+      const b=r.getBoundingClientRect(), h=b.height; const l=h>40?2:h>28?1:0;
+      if(!b.width&&l==on)  { s+=ch; continue }
+      if(!b.width) { s+=ch; continue }
+      if(l!=on){ s+=on?']':''; s+=l==2?'[':l==1?'{':''; on=l } s+=ch } }
+  return JSON.stringify(s+(on?']':'')) }
+document.getElementById('o').textContent=[...document.getElementById('c').children].map(e=>big(e)+' '+Math.round(e.getBoundingClientRect().height)).join('\n');
+</script>

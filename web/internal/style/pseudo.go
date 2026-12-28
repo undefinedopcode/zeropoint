@@ -94,7 +94,7 @@ func (c *Computed) GeneratedStyle(name string) *Style {
 		}
 		return h.Style
 	}
-	s := c.st.compute(c.el, c.st.matched(c.el, name), c.Style, false)
+	s := c.st.computePseudo(c.el, name, c.st.matched(c.el, name), c.Style)
 	itemized(s, c.Style, name)
 	return s
 }

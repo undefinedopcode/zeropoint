@@ -488,7 +488,7 @@ func (at inspected) describe(id string) *inspectEl {
 	for _, p := range []struct {
 		name string
 		s    *style.Style
-	}{{"before", c.Before}, {"after", c.After}, {"marker", c.Marker}} {
+	}{{"before", c.Before}, {"after", c.After}, {"marker", c.Marker}, {"first-letter", c.Letter}, {"first-line", c.Line}} {
 		if p.s != nil {
 			if rs := st.Explain(n, p.name); len(rs) > 0 {
 				el.rules = append(el.rules, inspectRules{"::" + p.name, rs})

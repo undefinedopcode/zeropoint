@@ -1,0 +1,32 @@
+"[One]two" 40
+"[One more]two" 40
+"[One]two" 40
+"One[ more]two" 49
+"[One]twothree" 76
+"[One]twothree" 76
+"[One]twothree" 92
+"Onetwo" 40
+"Onetwo" 40
+"{One]two" 40
+"{One]two" 40
+"Float[One]two" 40
+"Abs[One]two" 40
+"Block[One]two" 51
+"Flextwo" 40
+"Flextwo" 40
+"Celltwo" 46
+"[One]two" 40
+"[One]two" 40
+"Onetwo" 40
+"[One]two" 40
+"O[ne]two" 51
+"O[ne]two" 40
+"[One\n]two" 40
+"[One ]two" 40
+"[One ]two three" 60
+"two" 40
+"[One more]two" 40
+"[One]two" 40
+"[One]two" 76
+"[One]two" 40
+"[One]two" 40

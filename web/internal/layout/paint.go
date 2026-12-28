@@ -1248,8 +1248,8 @@ func (pt *painter) line(ln *Line, in *Box, faded bool) {
 			}
 			if pt.hit == nil && !pt.ink {
 				x, y, w, h := pt.snap(f.X, f.Y, f.W, f.H)
-				pt.background(x, y, w, h, f.Box, func() { pt.lineText(ln, f.Box) })
-				pt.borders(x, y, w, h, f.Box, f.Start, f.End)
+				pt.background(x, y, w, h, f.drawn(), func() { pt.lineText(ln, f.Box) })
+				pt.borders(x, y, w, h, f.drawn(), f.Start, f.End)
 			}
 		}
 	}
@@ -1368,7 +1368,7 @@ func lift(c style.Color) style.Color {
 // text paints a text fragment: its shadows, then its underlines and
 // overlines, the glyphs, and line-throughs.
 func (pt *painter) text(f *Frag) {
-	s := f.Box.Style
+	s := f.drawn().Style
 	if s.Hidden() || !pt.visible(f.X-20, f.Y-20, f.W+40, f.H+40) {
 		return
 	}
@@ -1413,7 +1413,7 @@ type strokeOf struct {
 }
 
 func (pt *painter) strokeOf(f *Frag) strokeOf {
-	s := f.Box.Style
+	s := f.drawn().Style
 	if s.TextStroke <= 0 {
 		return strokeOf{}
 	}
@@ -1493,15 +1493,15 @@ func (pt *painter) textShadow(f *Frag, sh style.Shadow) {
 // sh isn't nil. Where they go and how thick they are is as Chrome has it,
 // on whole pixels.
 func (pt *painter) decorations(f *Frag, over bool, sh *shadowOf) {
-	if len(f.Box.Deco) == 0 || f.W <= 0 {
+	if len(f.drawn().Deco) == 0 || f.W <= 0 {
 		return
 	}
 	k := float64(pt.t.Scale)
 	if k <= 0 {
 		k = 1
 	}
-	s := f.Box.Style
-	for _, d := range f.Box.Deco {
+	s := f.drawn().Style
+	for _, d := range f.drawn().Deco {
 		col := pt.readable(f.Box, d.Color)
 		if sh != nil {
 			col = sh.c
@@ -1654,7 +1654,7 @@ func offsetOf(s *style.Style) float32 {
 // text-underline-position says; where they're at the right overlines
 // change places with them.
 func (pt *painter) sideLines(f *Frag, d Deco, over bool, th, k float64, col style.Color, sh *shadowOf, cut [2]float32) {
-	s := f.Box.Style
+	s := f.drawn().Style
 	draw := func(y, second float64) {
 		pt.decoLine(f, decoration{y: float32(y / k), th: float32(th / k), second: float32(second / k), style: d.Style, c: col, sh: sh, cut: cut})
 	}

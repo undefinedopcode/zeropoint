@@ -38,6 +38,9 @@ func (pg *Page) Restyle(changes []style.Change) bool {
 				continue // (it has no box: it's in the picture)
 			}
 		}
+		if pg.relettered(c) {
+			return false
+		}
 		if c.Props != nil {
 			// What changed is known: no comparing whole styles.
 			d, ok := paintProps(c.Props, c.Old.Style, c.New.Style)

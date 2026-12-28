@@ -802,10 +802,6 @@ func init() {
 		if !ok {
 			return false
 		}
-		if l.HasPct() {
-			// % of the line height.
-			l = Px(l.Resolve(c.s.LineHeightPx()))
-		}
 		c.s.VerticalAlign = VerticalAlign{Length: l}
 		return true
 	}, field(func(s *Style) *VerticalAlign { return &s.VerticalAlign }))

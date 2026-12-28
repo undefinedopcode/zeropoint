@@ -1,0 +1,75 @@
+"[P]lain" 31
+"   [S]pace before" 31
+"[“Q]uoted” text" 31
+"['\"(M]any) of them" 31
+"[A.] After" 31
+"[A”)] After two" 31
+"[A](open after" 31
+"[A]-dash after" 31
+"[A]—em dash" 31
+"[—D]ash before" 31
+"[- D]ash and a space" 31
+"[“ Q]uote and a space" 31
+"[“ Q]uote and nbsp" 31
+"[A] ” space then quote" 31
+"[1]984 digits" 31
+"[$]100 sign" 31
+"[+]plus sign" 31
+"..." 20
+"[“]Bold after quote" 31
+"[B]old first" 31
+"[E]mpty first" 31
+" [S]pace in first" 31
+"[D]eep in two" 31
+"[“]Deep in two" 31
+"After break" 40
+"After image" 20
+"Inline block" 20
+"Empty inline block" 20
+"Float[A]fter float" 31
+"Abs[A]fter abs" 31
+"[R]elAfter rel" 31
+"[I]n a blockafter" 67
+"[I]n two" 31
+"After an empty block" 20
+"{O]wn rule init" 45
+"{T]wo rules" 25
+"Flex inside" 20
+"Grid inside" 20
+"Table inside" 26
+"[L]ist inside" 31
+"Flex itself" 20
+"Grid itself" 20
+"[I]nline block itself" 31
+"[F]low root" 31
+"[L]ist item" 31
+"Table itself" 20
+"[C]ell itself" 31
+"Inline itself" 20
+"Before is a quote" 31
+"Before is text" 31
+"[B]efore is empty" 31
+"[F]loated letter" 20
+"[“F]loated” quote" 20
+"[F]loated in bold" 20
+"[  P]re with spaces" 31
+"\nPre with a break" 40
+"[u]pper" 31
+"[é]tude combining" 31
+"[漢]字 han" 31
+"[「漢]字」 brackets" 31
+"[😀] smile" 31
+"[👩‍👩‍👧] family" 31
+"[ש]לום" 31
+"Button after" 21
+"After input" 21
+"[B]utton itself" 61
+"[L]egendFieldset" 69
+"None[A]fter none" 31
+"[C]ontents first" 31
+"[C]omment first" 31
+"[C]olumns" 31
+"[R]ubynote base" 47
+"After a clearfix" 20
+"After a block" 20
+"[A]fter an absolute" 31

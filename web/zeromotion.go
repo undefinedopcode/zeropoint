@@ -902,7 +902,7 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 				}
 			}
 		}
-		if inh && !customs && (c.Before != nil || c.After != nil || c.Check != nil || c.Icon != nil) && m.gen[n] == nil {
+		if inh && !customs && (c.Before != nil || c.After != nil || c.Check != nil || c.Icon != nil || c.Letter != nil || c.Line != nil) && m.gen[n] == nil {
 			// (they inherit it too)
 			i := len(changes) - 1
 			m.st.Pseudos(n, c, next)

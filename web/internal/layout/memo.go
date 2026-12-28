@@ -50,6 +50,7 @@ type Memo struct {
 	era           *era
 	round, reused int
 	watched, olds []*Box
+	letters       bool // there's been a ::first-letter or a ::first-line
 }
 
 type memoKey struct {
@@ -311,6 +312,12 @@ func (l *Layout) sign(b *Box, parentStyle uint64) uint64 {
 	h = mixPtr(h, b.Node)
 	h = mixStr(h, b.Pseudo)
 	h = mixStr(h, b.Text)
+	if b.line != nil {
+		h = mix(h, l.Memo.styleHash(b.line.Line))
+	}
+	if b.at != 0 {
+		h = mix(h, uint64(b.at))
+	}
 	h = mixB(mixB(mixB(h, b.Anonymous), b.NoStart), b.NoEnd)
 	if r := b.Replaced; r != nil {
 		h = mixStr(h, r.URL)

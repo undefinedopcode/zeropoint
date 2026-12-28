@@ -211,8 +211,9 @@ type Styler struct {
 	within *within
 	// withinFor is the rule count within was worked out for.
 	withinFor int
-	inv       *invIndex // what changes can restyle (invalidate.go)
-	invFor    int       // the rule count inv was worked out for
+	inv       *invIndex       // what changes can restyle (invalidate.go)
+	invFor    int             // the rule count inv was worked out for
+	only      map[string]bool // the properties the next compute takes (nil: all)
 }
 
 // Change is an element restyled: its computed style before and after.
@@ -242,20 +243,23 @@ type Computed struct {
 	// Check is a base-appearance option's ::checkmark, and Icon a
 	// base-appearance select's ::picker-icon.
 	Check, Icon *Style
-	el          *dom.Node
-	st          *Styler
-	lazy        map[string]*Style
+	// Letter and Line are a block container's ::first-letter's and
+	// ::first-line's, if they have rules.
+	Letter, Line *Style
+	el           *dom.Node
+	st           *Styler
+	lazy         map[string]*Style
 }
 
 // generated are the styles of the boxes c's element generates (nil for
 // those it doesn't).
-func (c *Computed) generated() [5]*Style {
-	return [...]*Style{c.Before, c.After, c.Marker, c.Check, c.Icon}
+func (c *Computed) generated() [7]*Style {
+	return [...]*Style{c.Before, c.After, c.Marker, c.Check, c.Icon, c.Letter, c.Line}
 }
 
 // With is a Computed of style s with c's generated boxes.
 func (c *Computed) With(s *Style) *Computed {
-	return &Computed{Style: s, Before: c.Before, After: c.After, Marker: c.Marker, Check: c.Check, Icon: c.Icon}
+	return &Computed{Style: s, Before: c.Before, After: c.After, Marker: c.Marker, Check: c.Check, Icon: c.Icon, Letter: c.Letter, Line: c.Line, el: c.el, st: c.st}
 }
 
 // New is a Styler with the UA style sheet.
@@ -1377,6 +1381,9 @@ func (st *Styler) computeElement(n *dom.Node, parent *Style, parentEl *Computed)
 	if s.Display.Kind != DisplayNone && n.Pseudo == nil {
 		c.Before = st.pseudoStyle(n, "before", s)
 		c.After = st.pseudoStyle(n, "after", s)
+		if hasLetter(s) {
+			c.Letter, c.Line = st.pseudoStyle(n, "first-letter", s), st.pseudoStyle(n, "first-line", s)
+		}
 		if s.Display.ListItem {
 			c.Marker = st.pseudoStyle(n, "marker", s)
 			if c.Marker == nil {
@@ -1434,7 +1441,7 @@ func (st *Styler) pseudoStyle(n *dom.Node, name string, el *Style) *Style {
 	if len(es) == 0 {
 		return nil
 	}
-	s := st.compute(n, es, el, false)
+	s := st.computePseudo(n, name, es, el)
 	itemized(s, el, name)
 	switch name {
 	case "before", "after", "checkmark", "picker-icon":
@@ -1547,6 +1554,8 @@ func (from layerID) reverted(id layerID, k string) bool {
 
 func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *Style {
 	s := &Style{Inherited: parent.Inherited, Reset: st.initial.Reset}
+	only := st.only
+	st.only = nil
 	was := st.measuring
 	if st.measuring = nil; st.noting {
 		st.measuring = s
@@ -1693,6 +1702,9 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 			ls = expand(d.name, d.value, dir)
 		}
 		for _, l := range ls {
+			if only != nil && !only[l.name] {
+				continue
+			}
 			set(l.name, l.value, e)
 			if e.origin != UA && !e.state && !s.AuthorBox && boxProp(l.name) {
 				s.AuthorBox = true

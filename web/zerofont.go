@@ -341,6 +341,19 @@ func (f *webFace) covers(runes *runeSet) bool {
 	return false
 }
 
+// firstText is what n's text begins with, about as much as is given: its
+// ::first-letter or ::first-line is of that.
+func firstText(n *dom.Node, most int) (s string) {
+	n.Walk(func(x *dom.Node) bool {
+		if x.Type == dom.TextNode && len(s) < most {
+			t := strings.TrimSpace(x.Data)
+			s += t[:min(len(t), most)]
+		}
+		return len(s) < most
+	})
+	return s
+}
+
 // startFonts fetches the faces the document's text takes that aren't yet,
 // once it's styled and laid out (UI thread). Looking again and again
 // takes a small part of the time at most: put off, it's done by a later
@@ -401,6 +414,12 @@ func (z *Zero) startFonts(d *zeroDoc, now bool) {
 						at(p).add(asciiText)
 					}
 				}
+			}
+			if c.Letter != nil {
+				at(c.Letter).add(firstText(n, 32))
+			}
+			if c.Line != nil {
+				at(c.Line).add(firstText(n, 512))
 			}
 		case dom.TextNode:
 			if strings.TrimSpace(n.Data) == "" {

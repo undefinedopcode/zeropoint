@@ -205,7 +205,7 @@ func (pg *Page) extentLines(b *Box, e *inkBox) {
 	for _, ln := range b.Lines {
 		for i := range ln.Frags {
 			f := &ln.Frags[i]
-			s := f.Box.Style
+			s := f.drawn().Style
 			switch f.Kind {
 			case FragAtomic:
 				pg.extentIn(b, f.Box, e)

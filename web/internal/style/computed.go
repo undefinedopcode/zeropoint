@@ -112,7 +112,7 @@ func valueIn(s *Style, p string, w, h float32, sized bool) (string, bool) {
 		if s.VerticalAlign.Keyword != "" {
 			return s.VerticalAlign.Keyword, true
 		}
-		return fixed(s.VerticalAlign.Length)
+		return s.VerticalAlign.Length.String(), true
 	case "list-style-type":
 		if s.ListStyleString {
 			return strconv.Quote(s.ListStyleType), true

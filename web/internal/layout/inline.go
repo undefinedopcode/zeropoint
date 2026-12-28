@@ -76,6 +76,7 @@ type Frag struct {
 	Ascent  float32 // text: its font's, and the decorations' metrics
 	Metrics text.Metrics
 	mark    *emphasisMark
+	look    *Box // on a ::first-line, Box as it is there (or nil)
 
 	rx, ry, rb float32 // X, Y and Baseline on the line, once it's placed
 }
@@ -315,7 +316,9 @@ type ifc struct {
 	levels, base []int8
 	trims        *trims // its fullwidth marks (nil: none)
 	cols         []rubyCol
-	spread       filled // what fills its columns, or it, an annotation
+	first        *ifc          // its first line's content, on a ::first-line (firstline.go)
+	tree         map[*Box]*Box // that's: the boxes its own are of
+	spread       filled        // what fills its columns, or it, an annotation
 	onlySpaces   bool
 }
 
@@ -415,7 +418,7 @@ func (l *Layout) addText(it *ifc, b *Box, prevSpace, capNext *bool) {
 		cur, curSrc = nil, nil
 	}
 	src := []rune(b.Text)
-	at := int32(0) // (src[i]'s UTF-16 offset)
+	at := b.at // (src[i]'s UTF-16 offset)
 	for i := 0; i < len(src); i, at = i+1, at+int32(max(1, utf16.RuneLen(src[i]))) {
 		r := src[i]
 		if r == '\r' {
@@ -871,6 +874,7 @@ func (l *Layout) inline(b *Box, w, ownH float32, fc *floats, cx, cy float32) flo
 			return h
 		}
 	}
+	keep = keep && b.line == nil
 	it := l.ifcOf(b, false)
 	lines := l.lines(it, w, ownH, fc, cx, cy)
 	var y float32
@@ -978,9 +982,13 @@ func (l *Layout) lines(it *ifc, w, ownH float32, fc *floats, cx, cy float32) []*
 		un := it.units[u]
 		return un.kind == uOOF && isFloat(it.items[un.it].box) && !placed[un.it]
 	}
-	strut := l.metrics(root.Style).lineHeight(root.Style)
+	all := it
+	if f := l.firstLine(it); f != nil {
+		it = f // (till that's done)
+	}
 	var y float32
 	for start := 0; start < n; {
+		strut := l.metrics(it.root.Style).lineHeight(it.root.Style)
 		ind := it.indentAt(start, indent)
 		// Floats before anything else on the line go at its top.
 		for u := start; u < n && fc != nil; u++ {
@@ -1035,6 +1043,10 @@ func (l *Layout) lines(it *ifc, w, ownH float32, fc *floats, cx, cy float32) []*
 			}
 		} else if last := out[len(out)-1]; last.room.under > 0 || ln.room.over > 0 {
 			y += max(0, last.room.under-last.clear-ln.room.above) + max(0, ln.room.over-last.room.below)
+		}
+		if it != all {
+			l.lookFirst(it, ln)
+			it = all
 		}
 		ln.X, ln.Y = left-cx, y
 		y += ln.H
@@ -1554,7 +1566,7 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 		case "":
 			h := bx.lh
 			if bx.atomic {
-				h = bx.bot - bx.top
+				h = l.metrics(bx.s).lineHeight(bx.s)
 			}
 			bx.shift = p.shift - va.Length.Resolve(h)
 		case "sub":
