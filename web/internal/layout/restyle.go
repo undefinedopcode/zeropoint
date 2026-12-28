@@ -122,12 +122,14 @@ func (pg *Page) Restyle(changes []style.Change) bool {
 	// style changed.
 	step := func(b *Box, parentSwapped bool) (swapped bool) {
 		if b.Style != nil {
-			l, c, z, fd := layer(b), makesContext(b), zOf(b), b.Kind == Inline && fades(b.Style)
+			l, c := layered(b)
+			z := zOf(b)
 			defer func() {
-				if swapped && fd != (b.Kind == Inline && fades(b.Style)) {
+				l2, c2 := layered(b)
+				if swapped && b.Kind == Inline && l != l2 {
 					unlayered(b)
 				}
-				if swapped && (l != layer(b) || c != makesContext(b) || z != zOf(b) || fd != (b.Kind == Inline && fades(b.Style))) {
+				if swapped && (l != l2 || c != c2 || z != zOf(b)) {
 					pg.orders = nil // (it paints elsewhere in the order)
 				}
 			}()

@@ -219,6 +219,7 @@ type Box struct {
 	inked, farOK bool
 	reach        extents
 	layers       uint8
+	on           []*Line // an inline layer's lines (onLines)
 	// view is the part of what's in it that may be in view, in painting
 	// viewOf (viewIn).
 	view   inkBox

@@ -150,21 +150,6 @@ func faded(b *Box) bool {
 	return false
 }
 
-// fadeOf is the outermost inline box in box in (nil: in the line) that
-// fades fragment f, or nil.
-func fadeOf(f *Frag, in *Box) (out *Box) {
-	b := f.Box
-	if f.Kind == FragText || f.Kind == FragAtomic {
-		b = b.Parent
-	}
-	for ; b != nil && b != in && b.Kind == Inline; b = b.Parent {
-		if fades(b.Style) {
-			out = b
-		}
-	}
-	return out
-}
-
 // fade starts what a style's opacity and filters do to what's drawn till
 // what it returns is called.
 func (pt *painter) fade(s *style.Style) func() {
@@ -201,6 +186,9 @@ func (pt *painter) effects(b *Box) func() {
 	s := b.Style
 	op, fs := s.Opacity, s.Filters
 	for up := range fadesOver(b) {
+		if slices.Contains(pt.grouped, up) {
+			continue // (it's in what fades: inlineStack)
+		}
 		op *= up.Opacity
 		fs = append(slices.Clip(fs), up.Filters...)
 	}

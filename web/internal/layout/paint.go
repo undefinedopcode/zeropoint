@@ -24,7 +24,8 @@ import (
 // descendants and positive z-index children. It draws in a zp.Painter, or
 // (hit set) finds what's topmost at a point.
 type painter struct {
-	unscrolled bool // (where: in the document, not the view)
+	grouped    []*style.Style // the inline boxes' whose groups this is in (inlineStack)
+	unscrolled bool           // (where: in the document, not the view)
 	// cull, in a turned layer, is the view's rectangle (x0, y0, x1, y1)
 	// as what's in the layer is before it's turned: what's outside it
 	// isn't painted (nil: the view).
@@ -640,6 +641,10 @@ func (pg *Page) cutsOff(b *Box) bool {
 
 // stacking paints a stacking context.
 func (pt *painter) stacking(b *Box) {
+	if b.Kind == Inline {
+		pt.inlineStack(b)
+		return
+	}
 	if pt.hit != nil && len(pt.pg.Unhit) > 0 && !b.Anonymous && b != pt.pg.Root {
 		if _, ok := pt.pg.Unhit[b.Node]; ok {
 			return
@@ -706,19 +711,23 @@ func (pt *painter) stackingIn(b *Box) {
 		pt.outlines = outlines
 	}()
 	ls := pt.layersOf(b)
-	neg, pos := ls.neg, ls.pos
 	pt.frame(b, func() {
 		pt.own(b)
 	})
-	for _, c := range neg {
+	for _, c := range ls.neg {
 		pt.stacking(c)
 	}
 	pt.frame(b, func() {
 		pt.inside(b, func() { pt.flow(b) })
 		pt.scrollbar(b)
 	})
+	pt.above(ls)
+}
+
+// above paints a stacking context's layers that are over its content.
+func (pt *painter) above(ls *layers) {
 	for i, c := range ls.mid {
-		if ls.whole[i] {
+		if ls.whole[i] || c.Kind == Inline {
 			pt.stacking(c)
 			continue
 		}
@@ -729,7 +738,7 @@ func (pt *painter) stackingIn(b *Box) {
 		}
 		pt.frame(c, func() { pt.atomic(c) })
 	}
-	for _, c := range pos {
+	for _, c := range ls.pos {
 		pt.stacking(c)
 	}
 }
@@ -838,10 +847,47 @@ func (pt *painter) collect(b *Box, neg, mid, pos *[]*Box) {
 			*pos = append(*pos, c)
 		}
 	}
-	eachBlock(b, visit)
+	lines, in := b.Lines, (*Box)(nil)
+	if b.Kind == Inline {
+		lines, in = b.on, b
+	}
 	if skips(b) {
 		return
 	}
+	if some, shown := pt.onLines(lines, in); some {
+		// In the document's order, with the positioned inline boxes.
+		var walk func(kids []*Box)
+		walk = func(kids []*Box) {
+			for _, c := range kids {
+				switch c.Kind {
+				case Block:
+					visit(c)
+				case Atomic:
+					if shown[c] {
+						visit(c)
+					}
+				case Inline:
+					if inlineLayer(c) && len(c.on) > 0 {
+						switch z := zOf(c); {
+						case z < 0:
+							*neg = append(*neg, c)
+						case z == 0:
+							*mid = append(*mid, c)
+						default:
+							*pos = append(*pos, c)
+						}
+						if inlineContext(c) {
+							continue // (what's in it is its)
+						}
+					}
+					walk(c.Children)
+				}
+			}
+		}
+		walk(b.Children)
+		return
+	}
+	eachBlock(b, visit)
 	for _, ln := range b.Lines {
 		for i := range ln.Frags {
 			if f := &ln.Frags[i]; f.Kind == FragAtomic && !f.hidden {
@@ -902,7 +948,11 @@ func (pt *painter) frame(b *Box, f func()) {
 				pt.dx, pt.dy = pt.dx-ox, pt.dy-oy
 			}
 			if a.cols != nil {
-				pt.inColumnsOf(a, b, func() { from(i - 1) })
+				of := b
+				if b.Kind == Inline {
+					of = nil // (whichever its lines are in)
+				}
+				pt.inColumnsOf(a, of, func() { from(i - 1) })
 				return
 			}
 		}
@@ -1263,10 +1313,10 @@ func (pt *painter) lines(b *Box) {
 			}
 		}
 		fd := false
-		if pt.hit == nil && !pt.ink {
+		if !pt.ink {
 			for i := range ln.Frags {
 				f := &ln.Frags[i]
-				fd = fd || f.Kind == FragBox && fades(f.Box.Style)
+				fd = fd || f.Kind == FragBox && inlineLayer(f.Box)
 			}
 		}
 		pt.line(ln, nil, fd)
@@ -1277,7 +1327,7 @@ func (pt *painter) lines(b *Box) {
 // an inline box on it fades what's in it, which is painted together,
 // where it comes.
 func (pt *painter) line(ln *Line, in *Box, faded bool) {
-	var apart []*Box // for each fragment, what fades it
+	var apart []*Box // for each fragment, the layer it's in
 	if faded {
 		apart = make([]*Box, len(ln.Frags))
 		for i := range ln.Frags {
@@ -1286,7 +1336,7 @@ func (pt *painter) line(ln *Line, in *Box, faded bool) {
 				apart[i] = in // (not in it: not now)
 				continue
 			}
-			apart[i] = fadeOf(f, in)
+			apart[i] = outerOf(f, in)
 		}
 	}
 	// Boxes are painted before all the line's text, but where one's shadow
@@ -1323,14 +1373,6 @@ func (pt *painter) line(ln *Line, in *Box, faded bool) {
 	for i := range ln.Frags {
 		f := &ln.Frags[i]
 		if faded && apart[i] != nil {
-			if g := apart[i]; g != in && slices.Index(apart, g) == i {
-				if after && g.Parent != nil {
-					upTo(g.Parent)
-				}
-				end := pt.fade(g.Style)
-				pt.line(ln, g, true)
-				end()
-			}
 			continue
 		}
 		if after && f.Kind != FragBox {

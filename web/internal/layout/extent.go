@@ -154,7 +154,7 @@ func hasLayers(b *Box) bool {
 	if b.layers == 0 {
 		b.layers = layersNone
 		for _, c := range b.Children {
-			if c.Kind != Text && c.Kind != Break && (c.Kind != Inline && layer(c) || hasLayers(c)) {
+			if c.Kind != Text && c.Kind != Break && (c.Kind != Inline && layer(c) || inlineLayer(c) || hasLayers(c)) {
 				b.layers = layersSome
 				break
 			}
