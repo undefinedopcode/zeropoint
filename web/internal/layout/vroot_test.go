@@ -52,15 +52,15 @@ func TestVerticalRoot(t *testing.T) {
 	}
 }
 
-// A page wider than the view scrolls across, unless the root hides what
-// overflows across.
+// A page wider than the view scrolls across, by scripts even if the root
+// hides what overflows across.
 func TestPageWidth(t *testing.T) {
 	p, _ := lay(t, `<body style="margin:0"><div style="width:1500px;height:10px"></div>`, 400)
 	if p.Width != 1500 {
 		t.Errorf("width %v, want 1500", p.Width)
 	}
 	p, _ = lay(t, `<html style="overflow-x:hidden"><body style="margin:0"><div style="width:1500px;height:10px"></div>`, 400)
-	if p.Width != 400 {
-		t.Errorf("hidden: width %v, want 400", p.Width)
+	if p.Width != 1500 {
+		t.Errorf("hidden: width %v, want 1500", p.Width)
 	}
 }

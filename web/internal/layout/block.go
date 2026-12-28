@@ -231,82 +231,8 @@ func (l *Layout) Run(root *Box, w, h float32) *Page {
 	}
 	place(root, 0, 0)
 	l.positioned(p)
-	p.Height = max(h, root.Y+root.H+root.M[2], extent(root))
-	if hidesAcross(root) || hidesAcross(p.body()) {
-		return p
-	}
-	if p.Rtl() {
-		p.Left = max(0, -extentLeft(root))
-	} else {
-		p.Width = max(w, root.X+root.W+root.M[1], extentX(root))
-	}
+	p.measure()
 	return p
-}
-
-// hidesAcross says whether b (the root or the body) keeps what overflows
-// across from scrolling the viewport (overflow-x hidden or clip).
-func hidesAcross(b *Box) bool {
-	if b == nil || b.Style == nil {
-		return false
-	}
-	o := b.Style.OverflowX
-	return o == "hidden" || o == "clip"
-}
-
-// sides is how far what's in a box goes: left, right and down.
-type sides struct{ left, right, bottom float32 }
-
-// extentLeft, extentX and extent are how far left, right and down what's
-// in b reaches.
-func extentLeft(b *Box) float32 { return reachOf(b).left }
-func extentX(b *Box) float32    { return reachOf(b).right }
-func extent(b *Box) float32     { return reachOf(b).bottom }
-
-func reachOf(b *Box) sides {
-	if b.farOK {
-		return b.reach
-	}
-	r := sides{b.X, b.X + b.W, b.Y + b.H}
-	b.reach = r
-	// (what's fixed in the view, or not, goes by more than b)
-	b.farOK = b.sig != 0 && !b.abs && b.Kind != Inline
-	if skips(b) || len(b.Children) == 1 && b.Children[0].vwrap {
-		return r // (turned: its box is what's in it)
-	}
-	// Across a scroll container's own, what's in it isn't the page's; nor
-	// down, but for one that scrolls down.
-	across, down := true, b.cols == nil // (columns: what's in it is moved up into them)
-	if s := b.Style; s != nil {
-		across = s.OverflowX != "hidden" && s.OverflowX != "clip" && s.OverflowX != "auto" && s.OverflowX != "scroll"
-		down = down && s.OverflowY != "hidden" && s.OverflowY != "clip"
-	}
-	if !across && !down {
-		return r
-	}
-	for _, c := range b.Children {
-		if c.Kind == Block && !viewFixed(c) && !hollow(c) {
-			k := reachOf(c)
-			if across {
-				r.left, r.right = min(r.left, k.left), max(r.right, k.right)
-			}
-			if down {
-				r.bottom = max(r.bottom, k.bottom)
-			}
-		}
-	}
-	for _, ln := range b.Lines {
-		if down {
-			r.bottom = max(r.bottom, ln.Y+ln.H)
-		}
-		if across {
-			for i := range ln.Frags {
-				f := &ln.Frags[i]
-				r.left, r.right = min(r.left, f.X), max(r.right, f.X+f.W) // (placed: in the page)
-			}
-		}
-	}
-	b.reach = r
-	return r
 }
 
 // mstrut is a set of adjoining margins: the most positive and most
@@ -361,8 +287,8 @@ func bfcRoot(b *Box, root bool) bool {
 		return true
 	}
 	s := b.Style
-	if s.OutOfFlow() || s.Float != "none" || isMulticol(b) || s.OverflowX != "visible" && s.OverflowX != "clip" ||
-		s.OverflowY != "visible" && s.OverflowY != "clip" {
+	if s.OutOfFlow() || s.Float != "none" || isMulticol(b) || (s.OverflowX != "visible" && s.OverflowX != "clip" ||
+		s.OverflowY != "visible" && s.OverflowY != "clip") && !viewports(b) {
 		return true
 	}
 	switch s.Display.Kind {

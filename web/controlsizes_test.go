@@ -18,6 +18,14 @@ func TestHeights(t *testing.T) {
 	sizesAsChrome(t, "heights.html", "heights-quirks.txt", true)
 }
 
+// TestScrollSizes has scrollWidth and scrollHeight as Chrome has them, by
+// what's in a box: margins, padding, what's transformed, placed or clipped.
+func TestScrollSizes(t *testing.T) { sizesAsChrome(t, "scrollsizes.html", "scrollsizes.txt", false) }
+
+// TestPageSizes has a page as big, and scrolled as far, as in Chrome, by
+// what's in it and its overflow.
+func TestPageSizes(t *testing.T) { sizesAsChrome(t, "pagesizes.html", "pagesizes.txt", false) }
+
 // sizesAsChrome runs a page of testdata that measures things (in quirks
 // mode: without its doctype) and compares what it finds with Chrome's
 // answers.

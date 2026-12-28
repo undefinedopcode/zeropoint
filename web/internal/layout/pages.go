@@ -340,7 +340,7 @@ func forcedIn(b *Box) (yes bool) {
 func (p *pager) frag(b *Box, dy float32) float32 {
 	y0, h0 := b.Y, b.H
 	k := p.sheet(b.Y + dy)
-	fits := b.Y+dy+max(b.H, reachOf(b).bottom-b.Y) <= float32(k+1)*p.h+pageEps && b.Y+dy >= p.top(k)-pageEps
+	fits := b.Y+dy+max(b.H, extent(b)-b.Y) <= float32(k+1)*p.h+pageEps && b.Y+dy >= p.top(k)-pageEps
 	if p.whole(b) || fits && !forcedIn(b) {
 		p.at(b, b.X, b.W, b.Y, dy)
 		p.moveAll(b, dy)

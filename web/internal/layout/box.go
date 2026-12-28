@@ -187,7 +187,7 @@ type Box struct {
 	// whether there are layers in it (hasLayers).
 	ink          inkBox
 	inked, farOK bool
-	reach        sides
+	reach        extents
 	layers       uint8
 	// view is the part of what's in it that may be in view, in painting
 	// viewOf (viewIn).

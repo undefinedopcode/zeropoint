@@ -169,60 +169,353 @@ func turnedIn(b *Box) (way int, lr bool) {
 	return 0, false
 }
 
+// extents are a rectangle, by its sides.
+type extents struct{ l, t, r, b float32 }
+
+var nowhere = extents{1, 1, 0, 0}
+
+func (a extents) empty() bool { return a.r <= a.l || a.b <= a.t }
+
+// with is a and o together (what's empty has no place).
+func (a extents) with(o extents) extents {
+	switch {
+	case o.empty():
+		return a
+	case a.empty():
+		return o
+	}
+	return extents{min(a.l, o.l), min(a.t, o.t), max(a.r, o.r), max(a.b, o.b)}
+}
+
+func boxExtents(b *Box) extents { return extents{b.X, b.Y, b.X + b.W, b.Y + b.H} }
+
+// overflow works out how far what's in a box reaches, as browsers have
+// it: by the border boxes of what's in it, transformed, and out of those
+// that show what overflows them. Margins, and the box's padding after
+// them, are only the scroll container's own.
+type overflow struct {
+	// out are absolutely positioned boxes met on the way to the boxes
+	// they're placed in.
+	out []escaped
+}
+
+type escaped struct {
+	cb *Box
+	a  extents
+}
+
 // reach is how far what's in from (b, or its turned block) reaches past
 // each side of b's padding box, in from's own directions: top, right,
 // bottom, left.
 func reach(b, from *Box) (top, right, bottom, left float32) {
 	x0, y0, w, h := paddingBox(b)
-	pad := b.P
 	if from != b {
 		// The turned block is b's content box, its lines b's height long.
-		// What's past the end of that has the padding after it.
 		x0, y0, w, h = from.X, from.Y, from.H, from.W
-		pad = [4]float32{}
 	}
-	x1, y1 := x0+w, y0+h
-	l, t, r, bt := x0, y0, x1, y1
-	take := func(tt, rr, bb, ll float32) {
-		t, r, bt, l = min(t, tt-pad[0]), max(r, rr+pad[1]), max(bt, bb+pad[2]), min(l, ll-pad[3])
+	in := extents{x0, y0, x0 + w, y0 + h}
+	all := in
+	scroller := scrolls(b) && !viewports(b)
+	var o overflow
+	o.each(from, func(a extents) {
+		if a.empty() || scroller && (a.b <= in.t || (rtl(b) && a.l >= in.r) || !rtl(b) && a.r <= in.l) {
+			return // (scrolled to by nothing)
+		}
+		all = extents{min(all.l, a.l), min(all.t, a.t), max(all.r, a.r), max(all.b, a.b)} // (in may be empty)
+	})
+	if scroller {
+		if a, ok := inflow(from); ok {
+			if from == b {
+				a = extents{a.l - b.P[3], a.t - b.P[0], a.r + b.P[1], a.b + b.P[2]}
+			}
+			if a.b > a.t {
+				all = extents{min(all.l, a.l), min(all.t, a.t), max(all.r, a.r), max(all.b, a.b)}
+			}
+		}
 	}
-	var walk func(x *Box, top bool)
-	walk = func(x *Box, top bool) {
-		if !top && hollow(x) {
+	return in.t - all.t, all.r - in.r, all.b - in.b, in.l - all.l
+}
+
+// inflow is where what's in the flow of b, a scroll container, is, with
+// its margins.
+func inflow(b *Box) (a extents, ok bool) {
+	add := func(l, t, r, bt float32) {
+		if !ok {
+			a, ok = extents{l, t, r, bt}, true
 			return
 		}
-		if !top {
-			take(x.Y-x.M[0], x.X+x.W+x.M[1], x.Y+x.H+x.M[2], x.X-max(0, x.M[3])) // (sticking out on the left: a margin below 0)
-			cs := x.Style
-			if cs.OverflowX != "visible" || cs.OverflowY != "visible" || x.cols != nil {
-				return
+		a = extents{min(a.l, l), min(a.t, t), max(a.r, r), max(a.b, bt)}
+	}
+	for _, ln := range b.Lines {
+		if l, r, some := ln.span(); some {
+			add(l, ln.Y, r, ln.Y+ln.H)
+		}
+	}
+	if b.cols != nil {
+		return a, ok
+	}
+	if isGrid(b) && len(b.Tracks[0]) > 0 && len(b.Tracks[1]) > 0 {
+		// (its tracks, not what's in them)
+		x, y, _, _ := contentRect(b)
+		w, h := trackSpan(b, 0), trackSpan(b, 1)
+		if rtl(b) {
+			x += b.W - b.B[1] - b.B[3] - b.P[1] - b.P[3] - w
+		}
+		add(x, y, x+w, y+h)
+		return a, ok
+	}
+	flex := isFlex(b)
+	for _, c := range b.Children {
+		if c.Kind != Block || isAbs(c) || hollow(c) {
+			continue
+		}
+		x, y := c.X-c.rel[0], c.Y-c.rel[1]
+		under := c.M[2]
+		if !flex && !isFloat(c) {
+			if under = c.bottom.v(); c.selfCollapse {
+				under = 0 // (it's below its margins already)
 			}
 		}
-		for _, ln := range x.Lines {
-			take(ln.Y, r-pad[1], ln.Y+ln.H, l+pad[3])
-			for i := range ln.Frags {
-				f := &ln.Frags[i]
-				l, r = min(l, f.X-pad[3]), max(r, f.X+f.W+pad[1])
-				if f.Kind == FragAtomic {
-					walk(f.Box, false)
-				}
+		l, r := x-c.M[3], x+c.W+c.M[1]
+		if rtl(b) && c.Style != nil && !flex {
+			_, _, w, _ := contentRect(b)
+			l = x - c.Style.Margin[3].Resolve(w) // (the margin it's given, not what's left over)
+		}
+		add(l, y-max(0, c.M[0]), r, y+c.H+under)
+	}
+	return a, ok
+}
+
+func contentRect(b *Box) (x, y, w, h float32) {
+	return b.X + b.B[3] + b.P[3], b.Y + b.B[0] + b.P[0],
+		b.W - b.B[1] - b.B[3] - b.P[1] - b.P[3], b.H - b.B[0] - b.B[2] - b.P[0] - b.P[2]
+}
+
+// trackSpan is how long grid container b's tracks are, columns (0) or
+// rows (1), with the gaps between them.
+func trackSpan(b *Box, axis int) float32 {
+	_, _, w, h := contentRect(b)
+	gap := gapOf(b.Style.ColumnGap, w)
+	if axis == 1 {
+		gap = gapOf(b.Style.RowGap, h)
+	}
+	n := float32(0)
+	for i, t := range b.Tracks[axis] {
+		if i > 0 {
+			n += gap
+		}
+		n += t
+	}
+	return n
+}
+
+// span is from where to where what's on the line is, with its margins.
+func (ln *Line) span() (l, r float32, ok bool) {
+	for i := range ln.Frags {
+		f := &ln.Frags[i]
+		in := f.Box
+		if f.Kind == FragAtomic {
+			in = in.Parent
+		}
+		dx, _ := inlineShift(in, ln.W)
+		fl, fr := f.X-dx, f.X-dx+f.W
+		switch f.Kind {
+		case FragAtomic:
+			fl, fr = fl-f.Box.M[3]-f.Box.rel[0], fr+f.Box.M[1]-f.Box.rel[0]
+		case FragBox:
+			if f.Start {
+				fl -= f.Box.Style.Margin[3].Resolve(ln.W)
+			}
+			if f.End {
+				fr += f.Box.Style.Margin[1].Resolve(ln.W)
 			}
 		}
-		for _, c := range x.Children {
-			switch {
-			case c.Kind == Block && !viewFixed(c):
-				walk(c, false)
-			case c.Kind == Inline:
-				for _, k := range c.Children {
-					if k.Kind == Block && !viewFixed(k) {
-						walk(k, false)
-					}
-				}
+		if !ok {
+			l, r, ok = fl, fr, true
+		}
+		l, r = min(l, fl), max(r, fr)
+	}
+	return l, r, ok
+}
+
+// each gives add where each thing in x is, with what overflows it.
+func (o *overflow) each(x *Box, add func(extents)) {
+	if x.cols != nil {
+		put := add
+		add = func(a extents) { x.cols.place(x, a, put) }
+	}
+	for _, ln := range x.Lines {
+		if ln.Empty {
+			continue
+		}
+		if l, r, ok := ln.span(); ok {
+			add(extents{l, ln.Y, r, ln.Y + ln.H})
+		}
+		for i := range ln.Frags {
+			if f := &ln.Frags[i]; f.Kind == FragAtomic {
+				add(o.of(f.Box))
+			} else {
+				add(extents{f.X, f.Y, f.X + f.W, f.Y + f.H})
 			}
 		}
 	}
-	walk(from, true)
-	return y0 - t, r - x1, bt - y1, x0 - l
+	mark := len(o.out)
+	o.kids(x, add)
+	// What's placed by x, met in it.
+	keep := o.out[:mark]
+	for _, e := range o.out[mark:] {
+		if e.cb == x {
+			add(e.a)
+		} else {
+			keep = append(keep, e)
+		}
+	}
+	o.out = keep
+}
+
+func (o *overflow) kids(x *Box, add func(extents)) {
+	for _, c := range x.Children {
+		switch {
+		case c.Kind == Inline:
+			o.kids(c, add)
+		case c.Kind != Block || hollow(c):
+		case isAbs(c):
+			cb := containingBlock(c)
+			for cb != nil && cb.Kind == Inline {
+				cb = cb.Parent
+			}
+			if cb != nil || !viewFixed(c) {
+				o.out = append(o.out, escaped{cb, o.of(c)})
+			}
+		default:
+			add(o.of(c))
+		}
+	}
+}
+
+// of is where c is, with what overflows it.
+func (o *overflow) of(c *Box) extents {
+	if c.vwrap {
+		a := nowhere
+		o.each(c, func(k extents) { a = a.with(k) })
+		if a.empty() {
+			return a
+		}
+		w, h := a.r-a.l, a.b-a.t
+		if c.clockwise() {
+			l, t := c.X+c.W-(a.t-c.Y)-h, c.Y+a.l-c.X
+			return extents{l, t, l + h, t + w}
+		}
+		l, t := c.X+a.t-c.Y, c.Y+c.H-(a.l-c.X)-w
+		return extents{l, t, l + h, t + w}
+	}
+	a := o.whole(c)
+	if m, _, ok := transformOf(c); ok && !a.empty() {
+		x, y, w, h := m.round(a.l, a.t, a.r-a.l, a.b-a.t)
+		a = extents{x, y, x + w, y + h}
+	}
+	return a
+}
+
+// whole is of, c's own transform left out (kept till c, or what's in it,
+// is laid out or restyled).
+func (o *overflow) whole(c *Box) extents {
+	if c.farOK {
+		return c.reach
+	}
+	a := boxExtents(c)
+	if a.empty() {
+		a = nowhere
+	}
+	if s := c.Style; s != nil && c.Replaced == nil && !skips(c) {
+		ox, oy := s.OverflowX != "visible", s.OverflowY != "visible"
+		if viewports(c) {
+			ox, oy = false, false
+		}
+		// (what's placed further out gets out of one that clips)
+		if in := nowhere; !ox || !oy || (c.sig == 0 || c.abs) && !s.Positioned() && !HoldsFixed(s) {
+			o.each(c, func(k extents) { in = in.with(k) })
+			x, y, w, h := paddingBox(c)
+			if ox {
+				in.l, in.r = max(in.l, x), min(in.r, x+w)
+			}
+			if oy {
+				in.t, in.b = max(in.t, y), min(in.b, y+h)
+			}
+			a = a.with(in)
+		}
+	}
+	// (what's placed out of it goes by more than c)
+	c.reach, c.farOK = a, c.sig != 0 && !c.abs && c.Kind != Inline && !viewports(c)
+	return a
+}
+
+// extent is how far down what's in b reaches.
+func extent(b *Box) float32 { return max(b.Y+b.H, new(overflow).whole(b).b) }
+
+// measure works out how big the page is: as big as the view, and as what
+// can be scrolled to, hidden or not (scripts scroll it, though the reader
+// can't).
+func (p *Page) measure() {
+	root, all := p.Root, p.overflow()
+	p.Height = max(p.H, root.Y+root.H+root.M[2], all.b)
+	if p.Rtl() {
+		p.Left = max(0, -all.l)
+	} else {
+		p.Width = max(p.W, root.X+root.W+root.M[1], all.r)
+	}
+}
+
+// atEdge says whether where b is says how big the page is, or may.
+func (p *Page) atEdge(b *Box) bool {
+	for a := b.Parent; a != nil; a = a.Parent {
+		if a.Style != nil && len(a.Style.Transforms) > 0 || a.vwrap {
+			return true // (it's elsewhere)
+		}
+	}
+	a := new(overflow).of(b)
+	const eps = 0.01
+	return !a.empty() && (a.b > p.H && a.b >= p.Height-eps || a.r > p.W && a.r >= p.Width-eps || p.Rtl() && a.l < 0 && a.l <= -p.Left+eps)
+}
+
+// overflow is where what's in the page is, but for what can't be scrolled
+// to: what's all above it, or before where it starts.
+func (p *Page) overflow() extents {
+	all := extents{0, 0, p.W, p.H}
+	back := p.Rtl() || p.RightOrigin()
+	add := func(a extents) {
+		if a.empty() || a.b <= 0 || !back && a.r <= 0 || back && a.l >= p.W {
+			return
+		}
+		all = extents{min(all.l, a.l), min(all.t, a.t), max(all.r, a.r), max(all.b, a.b)}
+	}
+	var o overflow
+	o.each(p.Root, add)
+	for _, e := range o.out { // (placed by the page itself)
+		add(e.a)
+	}
+	return all
+}
+
+// place gives add the pieces of a, as laid out in b's one column, where
+// b's columns show them.
+func (c *columns) place(b *Box, a extents, add func(extents)) {
+	if len(c.pieces) == 0 {
+		add(a)
+		return
+	}
+	for i, p := range c.pieces {
+		t, bt := a.t, a.b
+		if i > 0 {
+			t = max(t, b.Y+p.start)
+		}
+		if i+1 < len(c.pieces) {
+			bt = min(bt, b.Y+c.pieces[i+1].start)
+		}
+		if bt > t {
+			add(extents{a.l + p.x, t - p.start + p.out, a.r + p.x, bt - p.start + p.out})
+		}
+	}
 }
 
 // hollow says whether b is only there for empty inline boxes between

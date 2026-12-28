@@ -110,6 +110,11 @@ func (e *scriptEnv) rects(rs ...any) js.Value {
 func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 	// what the node's window has (it may be another's: a same-origin frame's)
 	zn := func(n *dom.Node) *Zero { return e.envOf(n).z }
+	// view says whether n answers for the view: the page's <html>, or in
+	// quirks mode its <body>. The other's an element like any other.
+	view := func(n *dom.Node) bool {
+		return (n.Is(atom.Html) || n.Is(atom.Body)) && n.Doc() != nil && n == scrollingElement(n.Doc())
+	}
 	e.method(el, "getBoundingClientRect", func(n *dom.Node, _ js.Call) any {
 		r, _ := e.viewRect(n)
 		return e.domRect(r[0], r[1], r[2], r[3])
@@ -121,7 +126,7 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 		e.acc(o, name, func(n *dom.Node) any {
 			// The root's client size is the viewport's: no layout needed
 			// (pages read it often, mid-change).
-			if n.Is(atom.Html) && (name == "clientWidth" || name == "clientHeight") {
+			if view(n) && (name == "clientWidth" || name == "clientHeight") {
 				return int(f(n, [4]float32{}) + 0.5)
 			}
 			r, ok := e.rect(n)
@@ -176,13 +181,13 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 		return h
 	}
 	dim(el, "clientWidth", func(n *dom.Node, r [4]float32) float32 {
-		if n.Is(atom.Html) {
+		if view(n) {
 			return zn(n).viewed.w
 		}
 		return client(n, r, 0)
 	})
 	dim(el, "clientHeight", func(n *dom.Node, r [4]float32) float32 {
-		if n.Is(atom.Html) {
+		if view(n) {
 			return zn(n).viewed.h
 		}
 		return client(n, r, 1)
@@ -235,46 +240,46 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 		return h
 	}
 	dim(el, "scrollWidth", func(n *dom.Node, r [4]float32) float32 {
-		if n.Is(atom.Html) || n.Is(atom.Body) {
+		if view(n) {
 			whole(n)
 		}
-		if (n.Is(atom.Html) || n.Is(atom.Body)) && zn(n).page != nil {
+		if view(n) && zn(n).page != nil {
 			return max(zn(n).laid.w, zn(n).page.Width+zn(n).page.Left)
 		}
 		return scroll(n, r, 0)
 	})
 	dim(el, "scrollHeight", func(n *dom.Node, r [4]float32) float32 {
-		if n.Is(atom.Html) || n.Is(atom.Body) {
+		if view(n) {
 			whole(n)
 		}
-		if (n.Is(atom.Html) || n.Is(atom.Body)) && zn(n).page != nil {
+		if view(n) && zn(n).page != nil {
 			return zn(n).page.Height
 		}
 		return scroll(n, r, 1)
 	})
 	e.acc(el, "scrollTop", func(n *dom.Node) any {
-		if n.Is(atom.Html) || n.Is(atom.Body) {
+		if view(n) {
 			return zn(n).scrollY
 		}
 		return zn(n).scrolls[n][1] / zoomOf(n)
 	}, func(n *dom.Node, v js.Value) {
 		y := float32(v.ToNumber())
-		if !n.Is(atom.Html) && !n.Is(atom.Body) {
+		if !view(n) {
 			y *= zoomOf(n)
 		}
-		if n.Is(atom.Html) || n.Is(atom.Body) {
+		if view(n) {
 			zn(n).scrolling(nil, "", func() { zn(n).scrollPageTo(y, false) })
 			return
 		}
 		zn(n).scrolling(n, "", func() { zn(n).scrollElTo(n, zn(n).sent(n)[0], y, false) })
 	})
 	e.acc(el, "scrollLeft", func(n *dom.Node) any {
-		if n.Is(atom.Html) || n.Is(atom.Body) {
+		if view(n) {
 			return zn(n).viewX()
 		}
 		return zn(n).scrolls[n][0] / zoomOf(n)
 	}, func(n *dom.Node, v js.Value) {
-		if n.Is(atom.Html) || n.Is(atom.Body) {
+		if view(n) {
 			zn(n).scrolling(nil, "", func() { zn(n).scrollViewX(float32(v.ToNumber())) })
 			return
 		}
@@ -293,7 +298,7 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 		by := name == "scrollBy"
 		e.method(el, name, func(n *dom.Node, c js.Call) any {
 			x, y, hx, hy := scrollArgs(c)
-			if n.Is(atom.Html) || n.Is(atom.Body) {
+			if view(n) {
 				switch {
 				case by:
 					x, y = x+zn(n).viewX(), y+zn(n).scrollY

@@ -1334,6 +1334,12 @@ func (z *Zero) restyleDoc(d *zeroDoc) bool {
 	if seen || z.showsAny(changes) {
 		z.changed()
 	}
+	if len(changes) > 0 { // (what's transformed may have been what made the page as big)
+		if most := max(0, z.page.Height-z.laid.h); z.scrollY > most {
+			z.scrollTo(most)
+		}
+		z.syncX()
+	}
 	z.motionWants()
 	return true
 }

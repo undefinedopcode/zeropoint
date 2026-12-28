@@ -251,7 +251,7 @@ func answersApart(pg *Page, doc *dom.Document) (bad string) {
 // seen has all that painting keeps of b, and what's in it, kept.
 func seen(b *Box, pg *Page) {
 	pg.extentOf(b)
-	reachOf(b)
+	new(overflow).whole(b)
 	hasLayers(b)
 	for _, c := range b.Children {
 		seen(c, pg)

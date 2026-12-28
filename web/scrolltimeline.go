@@ -147,9 +147,20 @@ func (z *Zero) measureProgress(p *progress) {
 // element, or in quirks mode, the body.
 func scrollingElement(d *dom.Document) *dom.Node {
 	if d.Quirks {
-		return d.Body()
+		b := d.Body()
+		// (it scrolls itself if the page's overflow is <html>'s)
+		if own := style.Of(b); own != nil && ownOverflow(own.Style) {
+			if up := style.Of(d.DocumentElement()); up != nil && ownOverflow(up.Style) {
+				return nil
+			}
+		}
+		return b
 	}
 	return d.DocumentElement()
+}
+
+func ownOverflow(s *style.Style) bool {
+	return s.OverflowX != "visible" && s.OverflowX != "clip" || s.OverflowY != "visible" && s.OverflowY != "clip"
 }
 
 func layoutScrolls(pg *layout.Page, b *layout.Box) bool {

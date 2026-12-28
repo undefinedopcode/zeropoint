@@ -270,7 +270,7 @@ func (pg *Page) stale() string {
 	type was struct {
 		b            *Box
 		ink          inkBox
-		reach        sides
+		reach        extents
 		inked, farOK bool
 		layers       uint8
 	}
@@ -297,7 +297,7 @@ func (pg *Page) stale() string {
 			}
 		}
 		if w.farOK {
-			if r, o := reachOf(w.b), w.reach; off(r.left, o.left) || off(r.right, o.right) || off(r.bottom, o.bottom) {
+			if r, o := new(overflow).whole(w.b), w.reach; off(r.l, o.l) || off(r.t, o.t) || off(r.r, o.r) || off(r.b, o.b) {
 				what = fmt.Sprintf("reaches %+v, kept %+v", r, o)
 			}
 		}

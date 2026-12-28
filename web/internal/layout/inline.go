@@ -999,7 +999,7 @@ func (l *Layout) lines(it *ifc, w, ownH float32, fc *floats, cx, cy float32) []*
 		lr := it.breakLine(start, avail, ind, false)
 		if fc != nil && len(fc.list) > 0 {
 			narrowed := left > cx+eps || right < cx+w-eps
-			if narrowed && it.rangeWidth(lr, ind) > avail+eps {
+			if narrowed && it.rangeWidth(lr, ind) > max(0, avail)+eps { // (beside a float wider than b, what has no width stays)
 				if next := fc.next(cy + y); next > cy+y {
 					y = next - cy // past the float, where there's more room
 					continue

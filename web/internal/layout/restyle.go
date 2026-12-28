@@ -76,6 +76,33 @@ func (pg *Page) Restyle(changes []style.Change) bool {
 			}
 		}
 	}
+	// What's transformed takes its place where it's moved to: in the page,
+	// and what scrolls it.
+	var moved []*Box
+	edge := false
+	for _, c := range changes {
+		if len(c.Old.Transforms) == 0 && len(c.New.Transforms) == 0 {
+			continue
+		}
+		for _, b := range pg.styledBy(c.Node) {
+			moved = append(moved, b)
+			edge = edge || pg.atEdge(b)
+		}
+	}
+	if len(moved) > 0 {
+		defer func() {
+			for _, b := range moved {
+				edge = edge || pg.atEdge(b)
+				for a := b; a != nil; a = a.Parent {
+					delete(pg.ranges, a)
+					delete(pg.reaches, a)
+				}
+			}
+			if edge && pg.Paged == nil {
+				pg.measure()
+			}
+		}()
+	}
 	defer func() {
 		for n := range svgs {
 			for _, b := range pg.styledBy(n) {
