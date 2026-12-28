@@ -1554,10 +1554,13 @@ func svgRefd(n *dom.Node, markup string, whole bool) string {
 		} else {
 			e = root.Find(func(x *dom.Node) bool { return x.Type == dom.ElementNode && x.Attr("id") == id })
 		}
-		if e == nil || e.Namespace != "svg" || e.Contains(n) || todo[i][2] != "" && undisplayed(e) {
+		if e == nil || e.Namespace != "svg" || e.Contains(n) || todo[i][2] != "" && e.Tag != "filter" && undisplayed(e) {
 			continue // (a gradient, say, in an <svg> not displayed paints nothing, as in Chrome)
 		}
 		m := e.XML(func(x *dom.Node) string {
+			if x == e && x.Tag == "filter" && undisplayed(e) {
+				return "-zp-unstyled:1" // (its colours aren't known: svg.styled)
+			}
 			c := style.Of(x)
 			if c == nil || x.Parent == nil {
 				return ""

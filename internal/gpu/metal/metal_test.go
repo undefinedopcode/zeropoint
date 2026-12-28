@@ -353,3 +353,38 @@ func TestPixelFilter(t *testing.T) {
 		t.Errorf("filtered %d times, want once", ran)
 	}
 }
+
+// A layer that starts as a copy of what's behind it (Behind), seen
+// through the turned layer it's in, too.
+func TestBehind(t *testing.T) {
+	r, err := New()
+	if err != nil {
+		t.Skip(err)
+	}
+	r.SetSurface(newLayer())
+	var l render.List
+	l.AddQuad(render.Quad{Rect: render.Rect{W: 40, H: 40}, Fill: render.Color{R: 1, A: 1}, Opacity: 1})
+	l.AddQuad(render.Quad{Rect: render.Rect{Y: 20, W: 40, H: 20}, Fill: render.Color{G: 1, A: 1}, Opacity: 1})
+	invert := render.ColorMatrix{0: -1, 3: 1, 6: -1, 8: 1, 12: -1, 13: 1, 18: 1}
+	// Over (10, 10) 20 x 20, in a layer drawn at half the size.
+	turned := l.BeginLayer(render.Rect{W: 80, H: 80})
+	b := l.BeginLayer(render.Rect{X: 20, Y: 20, W: 40, H: 40})
+	l.Layers[b].Behind, l.Layers[b].Colors = 1, invert
+	l.EndLayer(b, 1)
+	l.EndLayer(turned, 1)
+	l.Layers[turned].Transform, l.Layers[turned].Through = [6]float32{.5, 0, 0, .5, 0, 0}, true
+	r.Draw(&l, 40, 40)
+	px := r.ReadPixels(0, 0, 40, 40, 40)
+	r.Present()
+	if px == nil {
+		t.Fatal("nothing drawn")
+	}
+	for _, c := range []struct {
+		x, y int
+		want [4]byte
+	}{{5, 5, [4]byte{255, 0, 0, 255}}, {15, 15, [4]byte{0, 255, 255, 255}}, {15, 25, [4]byte{255, 0, 255, 255}}, {35, 35, [4]byte{0, 255, 0, 255}}} {
+		if got := [4]byte(px[(c.y*40+c.x)*4:]); got != c.want {
+			t.Errorf("(%d, %d) = %v, want %v", c.x, c.y, got, c.want)
+		}
+	}
+}

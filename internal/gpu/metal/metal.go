@@ -182,6 +182,7 @@ type target struct {
 	ox, oy float32
 	skip   bool
 	xf     bool
+	ly     *render.Layer
 }
 
 func (t target) tex() unsafe.Pointer {
@@ -517,6 +518,51 @@ func downsample(sigma float32) int {
 	return ds
 }
 
+// copy fills t, layer ly's, with what's under it in from.
+func (r *Renderer) copy(from, t target, ly *render.Layer) {
+	if sx, sy, dx, dy, w, h := ly.From(from.ox, from.oy, from.w, from.h); w > 0 && h > 0 {
+		C.mr_copy_at(r.r, from.tex(), C.int(sx), C.int(sy), t.tex(), C.int(dx), C.int(dy), C.int(w), C.int(h))
+	}
+}
+
+// under fills layer t with what's drawn under it in the targets of stack,
+// the last of which it's Behind, and those that one's seen through to.
+func (r *Renderer) under(t target, ly *render.Layer, stack []target) {
+	i := len(stack) - 1
+	for i > 0 && stack[i].ly != nil && stack[i].ly.Through && !stack[i-1].skip {
+		i--
+	}
+	if i == len(stack)-1 {
+		r.copy(stack[i], t, ly)
+		return
+	}
+	var between []*render.Layer
+	for _, s := range stack[i+1:] {
+		between = append(between, s.ly)
+	}
+	for ; i < len(stack); i++ {
+		s := stack[i]
+		from, m, ok := render.Sees(between, ly.Rect)
+		if len(between) > 0 {
+			between = between[1:]
+		}
+		if from = from.Intersect(render.Rect{X: s.ox, Y: s.oy, W: float32(s.w), H: float32(s.h)}); !ok || from.Empty() {
+			continue
+		}
+		part := render.Layer{Rect: from}
+		c := r.get(int(from.W), int(from.H))
+		if c == nil {
+			return
+		}
+		at := target{rt: c, w: int(from.W), h: int(from.H), ox: from.X, oy: from.Y}
+		r.bind(at, true)
+		r.copy(s, at, &part)
+		r.bind(t, false)
+		r.drawImage(t, C.MR_IMAGE, c.tex, c.w, c.h, from, from, [2]float32{from.W, from.H}, render.Radii{}, render.NoClip, 1, 1, 1, render.ColorMatrix{}, &m)
+		c.busy = false
+	}
+}
+
 // backdrop blurs what cur holds under b and draws it back, masked.
 func (r *Renderer) backdrop(cur target, b render.Backdrop) {
 	if b.Sigma <= 0 && b.Colors == (render.ColorMatrix{}) || b.Opacity <= 0 {
@@ -674,8 +720,11 @@ func (r *Renderer) Draw(l *render.List, w, h int) {
 				stack = append(stack, target{skip: true})
 				continue
 			}
-			nt := target{rt: t, w: lw, h: lh, ox: ly.Rect.X, oy: ly.Rect.Y, xf: ly.Transform != [6]float32{}}
+			nt := target{rt: t, w: lw, h: lh, ox: ly.Rect.X, oy: ly.Rect.Y, xf: ly.Transform != [6]float32{}, ly: &l.Layers[b.Start]}
 			r.bind(nt, true)
+			if n := len(stack) - ly.Behind; ly.Behind > 0 && n >= 0 && !stack[n].skip {
+				r.under(nt, &ly, stack[:n+1])
+			}
 			stack = append(stack, nt)
 			continue
 		case render.KindLayerEnd:
@@ -700,7 +749,7 @@ func (r *Renderer) Draw(l *render.List, w, h int) {
 			src, used := cur.rt, [2]float32{ly.Rect.W, ly.Rect.H}
 			var tmp *rtarget
 			if ly.Blur > 0 {
-				if tmp = r.blurred(cur.tex(), 0, 0, cur.w, cur.h, ly.Blur, downsample(ly.Blur), false); tmp != nil {
+				if tmp = r.blurred(cur.tex(), 0, 0, cur.w, cur.h, ly.Blur, downsample(ly.Blur), ly.Mirror); tmp != nil {
 					src = tmp
 					used = [2]float32{float32(tmp.uw), float32(tmp.uh)}
 				}

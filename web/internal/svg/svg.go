@@ -333,12 +333,15 @@ func defaultState() state {
 }
 
 type renderer struct {
-	still *node // drawn without its transform (stillBox)
-	d     *Doc
-	c     *icon.Canvas
-	vp    [2]float64 // the nearest viewport's size, for percentages
-	px    float64    // a CSS pixel, in the picture's
-	used  map[*node]bool
+	// tainted is that a filter's source says what a page may not know (a
+	// visited link's colour).
+	tainted bool
+	still   *node // drawn without its transform (stillBox)
+	d       *Doc
+	c       *icon.Canvas
+	vp      [2]float64 // the nearest viewport's size, for percentages
+	px      float64    // a CSS pixel, in the picture's
+	used    map[*node]bool
 	// measure, if not nil, is told what would be painted, and nothing is
 	// (zdiff.go).
 	measure *measurer

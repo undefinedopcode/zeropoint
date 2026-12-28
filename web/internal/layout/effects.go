@@ -216,7 +216,7 @@ func (pt *painter) effects(b *Box) func() {
 	}
 	plus := s.MixBlendMode == "plus-lighter"
 	blend := blendOf(s.MixBlendMode)
-	group := b != pt.pg.Root && makesContext(b) && blendsIn(b)
+	group := b != pt.pg.Root && (makesContext(b) && blendsIn(b) || hasBackdropIn(b) && rootsBackdrop(s))
 	if op >= 1 && len(passes) == 0 && len(s.Backdrops) == 0 && !turn && !boxed && s.ClipRect == nil && len(s.Mask) == 0 && !shape && !plus && blend == 0 && !group {
 		return none
 	}
@@ -232,11 +232,13 @@ func (pt *painter) effects(b *Box) func() {
 		fdx, fdy, fclip = pt.dx, pt.dy, l.Clip()
 	})
 	clips := 0
+	var own []render.Clip // b's
 	push := func(x, y, w, h, r float32) {
 		t := pt.t
 		c := render.Clip{Rect: render.Rect{X: t.X + (b.X+x+fdx)*k, Y: t.Y + (b.Y+y+fdy)*k, W: w * k, H: h * k}, Radius: r * k}
 		l.PushClip(c)
 		clips++
+		own = append(own, c)
 		// (and as a filter of its own is clipped: by this and what it's in)
 		l.ResetClip(fclip)
 		l.PushClip(c)
@@ -266,14 +268,54 @@ func (pt *painter) effects(b *Box) func() {
 			shapeArea = im.Rect
 		}
 	}
-	if !turn && len(masks) == 0 && b != pt.pg.Root {
-		pt.backdrop(b, op)
+	var dm homog
+	var dxf [6]float32
+	var dpersp [3]float32
+	if turn {
+		t := pt.t
+		dev := homog{float64(k), 0, float64(t.X + fdx*k), 0, float64(k), float64(t.Y + fdy*k), 0, 0, 1}
+		dm = dev.mul(m).mul(dev.inv()).norm()
+		at := dm
+		if at.affine() {
+			for i := range at {
+				at[i] /= dm[8]
+			}
+		} else {
+			dpersp = [3]float32{float32(at[6]), float32(at[7]), float32(at[8])}
+		}
+		dxf = [6]float32{float32(at[0]), float32(at[3]), float32(at[1]), float32(at[4]), float32(at[2]), float32(at[5])}
+	}
+	roots := rootsBackdrop(s)
+	behind := none // (its backdrop, which its own filters filter)
+	if fs := s.Backdrops; len(fs) > 0 && b != pt.pg.Root {
+		if !turn && len(passes) > 0 {
+			up := len(passes)
+			if op < 1 || len(s.Mask) > 0 || shape || plus || blend != 0 || group || simple(passes) {
+				up++
+			}
+			if simple(passes) {
+				up--
+			}
+			clips := own
+			behind = func() { pt.backdropLayers(b, 1, placing{clip: fclip, clips: clips, up: up}) }
+		} else if turn || pt.through || len(masks) > 0 || slices.ContainsFunc(fs, func(f style.FilterFn) bool { return f.Name == "url" }) {
+			if !shapeArea.Empty() {
+				own = append(own, render.Clip{Rect: shapeArea})
+			}
+			if len(s.Mask) > 0 {
+				own = append(own, render.Clip{Rect: maskArea})
+			}
+			pt.backdropLayers(b, op, placing{xf: dxf, persp: dpersp, clip: fclip, clips: own, masks: masks})
+		} else {
+			pt.backdrop(b, op)
+		}
 	}
 	needLayer := op < 1 || turn || len(s.Mask) > 0 || shape || plus || blend != 0 || group || len(passes) > 0 && simple(passes)
 	if !needLayer {
 		end := none
 		if len(passes) > 0 {
 			end = pt.filtered(b, passes, fclip)
+			behind()
 		}
 		return func() {
 			end()
@@ -294,21 +336,9 @@ func (pt *painter) effects(b *Box) func() {
 	var oldCull *[4]float32
 	culled, apart := false, pt.apart
 	xf0 := pt.xf
-	var dxf [6]float32
-	var dpersp [3]float32
 	if turn {
 		t := pt.t
-		dev := homog{float64(k), 0, float64(t.X + fdx*k), 0, float64(k), float64(t.Y + fdy*k), 0, 0, 1}
-		dm := dev.mul(m).mul(dev.inv()).norm()
 		pt.xf = pt.xf.mul(dm).norm()
-		if dm.affine() {
-			for i := range dm {
-				dm[i] /= dm[8]
-			}
-		} else {
-			dpersp = [3]float32{float32(dm[6]), float32(dm[7]), float32(dm[8])}
-		}
-		dxf = [6]float32{float32(dm[0]), float32(dm[3]), float32(dm[1]), float32(dm[4]), float32(dm[2]), float32(dm[5])}
 		// What's in it is clipped where it's composited, not before (as
 		// far as the view and a screen round it, as what's in it is
 		// before it's turned).
@@ -345,7 +375,11 @@ func (pt *painter) effects(b *Box) func() {
 		}
 		end = pt.filtered(b, passes, fclip)
 	}
+	behind()
+	through := pt.through
+	pt.through = !roots
 	return func() {
+		pt.through = through
 		end()
 		pt.xf = xf0
 		if culled {
@@ -369,7 +403,7 @@ func (pt *painter) effects(b *Box) func() {
 		if turn {
 			ly2.Transform, ly2.Persp, ly2.Clip = dxf, dpersp, fclip
 		}
-		ly2.Mask, ly2.Plus, ly2.Blend = masks, plus, blend
+		ly2.Mask, ly2.Plus, ly2.Blend, ly2.Through = masks, plus, blend, !roots
 		l.EndLayer(ly, op)
 	}
 }

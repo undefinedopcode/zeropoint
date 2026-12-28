@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"fmt"
 	"math"
 
 	"github.com/undefinedopcode/zeropoint/internal/render"
@@ -183,8 +184,142 @@ func (pt *painter) filtered(b *Box, ps []filterPass, clip render.Clip) func() {
 	}
 }
 
+// placing is where an element's effects put it: turned (xf and persp, a
+// layer's Transform and Persp, or none), in clip (of what it's in), what
+// clips it of its own (clips), and its masks.
+type placing struct {
+	xf    [6]float32
+	persp [3]float32
+	clip  render.Clip
+	clips []render.Clip
+	masks []render.Image
+	up    int // how many layers of its own it's in already
+}
+
+// backdropLayers is backdrop for a box that's turned or masked, or whose
+// backdrop goes through an SVG filter: what's behind it is copied, goes
+// through the filters, and is kept where the box, turned, is.
+func (pt *painter) backdropLayers(b *Box, op float32, at placing) {
+	l, t := pt.t.List, pt.t
+	k := t.Scale
+	if l.Vector || op <= 0 {
+		return // (a printed page has nothing to copy)
+	}
+	passes := pt.resolveBehind(b, filterPasses(b.Style.Backdrops))
+	if len(passes) == 0 {
+		return
+	}
+	var r render.Rect
+	bx, by, bw, bh := refBox(b)
+	pt.frame(b, func() { r = render.Rect{X: t.X + (bx+pt.dx)*k, Y: t.Y + (by+pt.dy)*k, W: bw * k, H: bh * k} })
+	shape := render.Layer{Rect: r, Transform: at.xf, Persp: at.persp}
+	area := shape.Transformed()
+	seen := [4]float32{0, 0, pt.vw, pt.vh}
+	if pt.cull != nil {
+		seen = *pt.cull
+	}
+	view := render.Rect{X: t.X + seen[0]*k, Y: t.Y + seen[1]*k, W: (seen[2] - seen[0]) * k, H: (seen[3] - seen[1]) * k}
+	if area = area.Intersect(at.clip.Rect).Intersect(view); area.Empty() {
+		return
+	}
+	x0, y0 := float32(math.Floor(float64(area.X))), float32(math.Floor(float64(area.Y)))
+	area = render.Rect{X: x0, Y: y0, W: float32(math.Ceil(float64(area.X+area.W))) - x0, H: float32(math.Ceil(float64(area.Y+area.H))) - y0}
+	out := l.BeginLayer(area)
+	in := make([]int, len(passes))
+	for i := len(passes) - 1; i >= 0; i-- {
+		in[i] = l.BeginLayer(area)
+	}
+	l.Layers[in[0]].Behind = len(passes) + 1 + at.up
+	size := float32(1) // (its lengths are turned with it)
+	if at.xf != [6]float32{} {
+		cx, cy := r.X+r.W/2, r.Y+r.H/2
+		x, y, _ := shape.Apply(cx, cy)
+		x1, y1, _ := shape.Apply(cx+1, cy)
+		x2, y2, _ := shape.Apply(cx, cy+1)
+		size = float32(math.Sqrt(math.Abs(float64((x1-x)*(y2-y) - (y1-y)*(x2-x)))))
+	}
+	for i, p := range passes {
+		y := &l.Layers[in[i]]
+		y.Blur, y.Colors, y.Mirror = p.blur*k*size, p.colors, true
+		if f := p.svg; f != nil {
+			g := f.placed(k, t.X, t.Y)
+			gx, gy, _ := shape.Apply(float32(g.X), float32(g.Y))
+			if at.xf == [6]float32{} {
+				gx, gy = float32(g.X), float32(g.Y)
+			}
+			g.K, g.X, g.Y = g.K*float64(size), float64(gx-area.X), float64(gy-area.Y)
+			g.ID = fmt.Sprintf("%s %g %.3f %.3f", f.key, g.K, g.X, g.Y)
+			y.Filter = g
+		}
+		l.EndLayer(in[i], p.op)
+	}
+	// The box, as it's turned, keeps what's in it.
+	keep := l.BeginLayer(area)
+	x0, y0 = float32(math.Floor(float64(r.X))), float32(math.Floor(float64(r.Y)))
+	box := l.BeginLayer(render.Rect{X: x0, Y: y0, W: float32(math.Ceil(float64(r.X+r.W))) - x0, H: float32(math.Ceil(float64(r.Y+r.H))) - y0})
+	l.ResetClip(render.NoClip)
+	for _, c := range at.clips {
+		l.PushClip(c)
+	}
+	q := render.Quad{Rect: r, Fill: render.Color{R: 1, G: 1, B: 1, A: 1}, Opacity: 1}
+	for i, c := range cornersOf(b, bw, bh).radii() {
+		q.Radii[i] = c * k
+	}
+	l.AddQuad(q)
+	for range at.clips {
+		l.PopClip()
+	}
+	l.PopClip()
+	l.Layers[box].Transform, l.Layers[box].Persp, l.Layers[box].Mask = at.xf, at.persp, at.masks
+	l.EndLayer(box, 1)
+	l.Layers[keep].In = true
+	l.EndLayer(keep, 1)
+	if at.clip != render.NoClip {
+		l.Layers[out].Transform, l.Layers[out].Clip = [6]float32{0: 1, 3: 1}, at.clip
+	}
+	l.EndLayer(out, op)
+}
+
+// resolveBehind is resolve for what's behind b: a filter's box is b's
+// own.
+func (pt *painter) resolveBehind(b *Box, ps []filterPass) []filterPass {
+	out := ps[:0:0]
+	for _, p := range ps {
+		p.shadow = render.LayerShadow{} // (not of what fills the box)
+		if p.url != "" {
+			if p.svg = pt.urlFilter(b, p.url, true); p.svg == nil {
+				continue
+			}
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// rootsBackdrop says whether what's behind something in b, for its
+// backdrop-filter, stops at b: b fades, filters, masks or mixes, or is
+// said to be about to.
+func rootsBackdrop(s *style.Style) bool {
+	return s.Opacity < 1 || len(s.Filters) > 0 || len(s.Backdrops) > 0 || len(s.Mask) > 0 || s.ClipShape != nil || len(s.ClipPath) > 0 ||
+		s.MixBlendMode != "" && s.MixBlendMode != "normal" ||
+		willChange(s, "opacity", "filter", "backdrop-filter", "mask", "mask-image", "mask-border", "clip-path", "mix-blend-mode")
+}
+
+// hasBackdropIn says whether something in b has a backdrop-filter.
+func hasBackdropIn(b *Box) bool {
+	if !style.BackdropFilters.Load() {
+		return false
+	}
+	for _, c := range b.Children {
+		if c.Style != nil && len(c.Style.Backdrops) > 0 || hasBackdropIn(c) {
+			return true
+		}
+	}
+	return false
+}
+
 // backdrop draws what's behind b through its backdrop-filter (op: b's
-// opacity, k: the scale, at: b's place on the target).
+// opacity).
 func (pt *painter) backdrop(b *Box, op float32) {
 	fs := b.Style.Backdrops
 	if len(fs) == 0 || op <= 0 {
@@ -193,9 +328,6 @@ func (pt *painter) backdrop(b *Box, op float32) {
 	var bd render.Backdrop
 	one := false
 	for i, p := range filterPasses(fs) {
-		if p.url != "" {
-			continue // (not of what's behind, yet)
-		}
 		if p.shadow.Color.A > 0 {
 			p.shadow = render.LayerShadow{} // (not of what fills the box)
 		}
@@ -219,8 +351,9 @@ func (pt *painter) backdrop(b *Box, op float32) {
 	pt.frame(b, func() {
 		t := pt.t
 		k := t.Scale
-		bd.Rect = render.Rect{X: t.X + (b.X+pt.dx)*k, Y: t.Y + (b.Y+pt.dy)*k, W: b.W * k, H: b.H * k}
-		for i, r := range cornersOf(b, b.W, b.H).radii() {
+		x, y, w, h := refBox(b)
+		bd.Rect = render.Rect{X: t.X + (x+pt.dx)*k, Y: t.Y + (y+pt.dy)*k, W: w * k, H: h * k}
+		for i, r := range cornersOf(b, w, h).radii() {
 			bd.Radii[i] = r * k
 		}
 		bd.Sigma *= k

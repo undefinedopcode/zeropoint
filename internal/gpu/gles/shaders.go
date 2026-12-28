@@ -447,7 +447,7 @@ void main() {
 		ivec2 q = p + uDir * i;
 		if (uMirror) {
 			ivec2 n2 = 2 * (uMax + 1);
-			q = ((q % n2) + n2) % n2;
+			q = max(q, -1 - q) % n2; // (% of what is negative says nothing certain)
 			q = min(q, n2 - 1 - q);
 		}
 		sum += w * texelFetch(uImage, clamp(q, ivec2(0), uMax), 0);

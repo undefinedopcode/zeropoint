@@ -24,6 +24,9 @@ import (
 // descendants and positive z-index children. It draws in a zp.Painter, or
 // (hit set) finds what's topmost at a point.
 type painter struct {
+	// through is that what's painted is in a layer that what's behind
+	// that shows through, to a backdrop-filter in it.
+	through bool
 	// under paints the canvas's background, if that's in the root's
 	// effects (fadedRoot).
 	under func()
@@ -253,7 +256,10 @@ func (pg *Page) Paint(p *zp.Painter, sy float32, images PaintImages) {
 	if pg.bare() && blendsIn(pg.Root) {
 		r := pt.dev(-pt.dx, -pt.dy, w, h)
 		group := pt.t.List.BeginLayer(r)
+		pt.through = true
 		pt.root()
+		pt.through = false
+		pt.t.List.Layers[group].Through = true
 		pt.t.List.EndLayer(group, 1)
 	} else {
 		pt.root()

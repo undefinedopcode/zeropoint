@@ -60,6 +60,9 @@ void mr_image(mr *r, int pipe, void *tex, int tw, int th, float tox, float toy, 
 // mr_copy copies sx, sy, sw, sh of src (NULL: the window) to the top
 // left dw x dh of dst, filtered when it's scaled.
 void mr_copy(mr *r, void *src, int sx, int sy, int sw, int sh, void *dst, int dw, int dh);
+// mr_copy_at copies the w x h pixels at (sx, sy) of src (NULL: the
+// window) to (dx, dy) of dst.
+void mr_copy_at(mr *r, void *src, int sx, int sy, void *dst, int dx, int dy, int w, int h);
 // mr_blur runs one Gaussian pass from src into dst over the top left
 // w x h, replacing what's there.
 void mr_blur(mr *r, void *src, void *dst, int w, int h, int dx, int dy, float sigma, int mirror);

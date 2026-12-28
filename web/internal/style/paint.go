@@ -650,6 +650,7 @@ func (c *computer) paintValues() {
 		s.Filter = c.unzoomed(filterText(s.Filters, true))
 	}
 	if s.Backdrops, _ = c.filters(s.BackdropFilter); len(s.Backdrops) > 0 {
+		BackdropFilters.Store(true)
 		s.BackdropFilter = c.unzoomed(filterText(s.Backdrops, true))
 	}
 	c.clips()

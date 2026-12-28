@@ -169,6 +169,14 @@ static void gp_blit(GLuint src, int sx0, int sy0, int sx1, int sy1, GLuint dst, 
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
+// gp_copy copies the w x h pixels at (sx, sy) of src to (dx, dy) of dst.
+static void gp_copy(GLuint src, int sx, int sy, GLuint dst, int dx, int dy, int w, int h) {
+	glBindFramebuffer(GL_READ_FRAMEBUFFER, src);
+	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, dst);
+	glBlitFramebuffer(sx, sy, sx + w, sy + h, dx, dy, dx + w, dy + h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+	glBindFramebuffer(GL_FRAMEBUFFER, dst);
+}
+
 // gp_blur runs one Gaussian pass from src's texture into dst over the
 // bottom left w x h, replacing what's there.
 // vao is an empty one: desktop GL's core profile draws nothing without
@@ -695,6 +703,7 @@ type target struct {
 	rt     *rtarget
 	skip   bool // an empty layer: draw nothing until its end
 	xf     bool // a layer composited through a transform
+	ly     *render.Layer
 }
 
 // get returns a free target at least w x h. Sizes are rounded up to
@@ -878,6 +887,51 @@ func (r *Renderer) behind(cur target, ly *render.Layer) *behind {
 	return &behind{t, x, y, ly.Blend}
 }
 
+// copy fills t, layer ly's, with what's under it in from.
+func (r *Renderer) copy(from, t target, ly *render.Layer) {
+	if sx, sy, dx, dy, w, h := ly.From(from.ox, from.oy, from.w, from.h); w > 0 && h > 0 {
+		C.gp_copy(from.fbo, C.int(sx), C.int(from.h-sy-h), t.fbo, C.int(dx), C.int(t.h-dy-h), C.int(w), C.int(h))
+	}
+}
+
+// under fills layer t with what's drawn under it in the targets of stack,
+// the last of which it's Behind, and those that one's seen through to.
+func (r *Renderer) under(t target, ly *render.Layer, stack []target) {
+	i := len(stack) - 1
+	for i > 0 && stack[i].ly != nil && stack[i].ly.Through && !stack[i-1].skip {
+		i--
+	}
+	if i == len(stack)-1 {
+		r.copy(stack[i], t, ly)
+		return
+	}
+	var between []*render.Layer
+	for _, s := range stack[i+1:] {
+		between = append(between, s.ly)
+	}
+	for ; i < len(stack); i++ {
+		s := stack[i]
+		from, m, ok := render.Sees(between, ly.Rect)
+		if len(between) > 0 {
+			between = between[1:]
+		}
+		if from = from.Intersect(render.Rect{X: s.ox, Y: s.oy, W: float32(s.w), H: float32(s.h)}); !ok || from.Empty() {
+			continue
+		}
+		part := render.Layer{Rect: from}
+		c := r.get(int(from.W), int(from.H))
+		if c == nil {
+			return
+		}
+		at := target{fbo: c.fbo, rt: c, w: int(from.W), h: int(from.H), ox: from.X, oy: from.Y}
+		C.gp_bind(c.fbo, C.int(at.w), C.int(at.h), 1)
+		r.copy(s, at, &part)
+		C.gp_bind(t.fbo, C.int(t.w), C.int(t.h), 0)
+		r.drawImageXform(t, c, from, from, [2]float32{from.W, from.H}, render.Radii{}, render.NoClip, 1, 1, 1, render.ColorMatrix{}, &m, nil)
+		c.busy = false
+	}
+}
+
 // backdrop blurs what cur holds under b and draws it back, masked.
 func (r *Renderer) backdrop(cur target, b render.Backdrop) {
 	if b.Sigma <= 0 && b.Colors == (render.ColorMatrix{}) || b.Opacity <= 0 {
@@ -958,7 +1012,7 @@ func (r *Renderer) punch(stack []target, b render.Backdrop) {
 
 // blurLayer blurs the layer being drawn into (cur) into another target,
 // downsampled for wide blurs, whose used size it sets; nil if it can't.
-func (r *Renderer) blurLayer(cur target, sigma float32) *rtarget {
+func (r *Renderer) blurLayer(cur target, sigma float32, mirror C.int) *rtarget {
 	ds := 1
 	for sigma/float32(ds) > 6 && ds < 8 {
 		ds *= 2
@@ -976,8 +1030,8 @@ func (r *Renderer) blurLayer(cur target, sigma float32) *rtarget {
 	}
 	C.gp_blit(cur.fbo, 0, 0, C.int(cur.w), C.int(cur.h), a.fbo, C.int(dw), C.int(dh))
 	s := C.float(sigma / float32(ds))
-	C.gp_blur(r.blur, r.blurVAO, a.tex, c.fbo, C.int(dw), C.int(dh), 1, 0, s, 0)
-	C.gp_blur(r.blur, r.blurVAO, c.tex, a.fbo, C.int(dw), C.int(dh), 0, 1, s, 0)
+	C.gp_blur(r.blur, r.blurVAO, a.tex, c.fbo, C.int(dw), C.int(dh), 1, 0, s, mirror)
+	C.gp_blur(r.blur, r.blurVAO, c.tex, a.fbo, C.int(dw), C.int(dh), 0, 1, s, mirror)
 	c.busy = false
 	a.uw, a.uh = dw, dh
 	return a
@@ -1108,13 +1162,17 @@ func (r *Renderer) Draw(l *render.List, w, h int) {
 				continue
 			}
 			C.gp_bind(t.fbo, C.int(lw), C.int(lh), 1)
+			nt := target{fbo: t.fbo, w: lw, h: lh, ox: ly.Rect.X, oy: ly.Rect.Y, rt: t,
+				xf: ly.Transform != [6]float32{}, ly: &l.Layers[b.Start]}
+			if n := len(stack) - ly.Behind; ly.Behind > 0 && n >= 0 && !stack[n].skip {
+				r.under(nt, &ly, stack[:n+1])
+			}
 			if r.atlasTex != 0 {
 				// A new target's texture was bound making it, on the
 				// atlas's unit: glyphs would sample it.
 				C.gp_bind_atlas(r.glyph.prog, r.atlasTex)
 			}
-			stack = append(stack, target{fbo: t.fbo, w: lw, h: lh, ox: ly.Rect.X, oy: ly.Rect.Y, rt: t,
-				xf: ly.Transform != [6]float32{}})
+			stack = append(stack, nt)
 			continue
 		case render.KindLayerEnd:
 			stack = stack[:len(stack)-1]
@@ -1140,7 +1198,7 @@ func (r *Renderer) Draw(l *render.List, w, h int) {
 			src, used := cur.rt, [2]float32{ly.Rect.W, ly.Rect.H}
 			var tmp *rtarget
 			if ly.Blur > 0 && !r.noBlur {
-				if tmp = r.blurLayer(cur, ly.Blur); tmp != nil {
+				if tmp = r.blurLayer(cur, ly.Blur, cbool(ly.Mirror)); tmp != nil {
 					src = tmp
 					used = [2]float32{float32(tmp.uw), float32(tmp.uh)}
 				}
@@ -1149,7 +1207,7 @@ func (r *Renderer) Draw(l *render.List, w, h int) {
 			if shadowed := ly.Shadow.Color.A > 0; !shadowed {
 				shadow = nil
 			} else if ly.Shadow.Sigma > 0 && !r.noBlur {
-				if tmp = r.blurLayer(cur, ly.Shadow.Sigma); tmp != nil {
+				if tmp = r.blurLayer(cur, ly.Shadow.Sigma, 0); tmp != nil {
 					shadow, shadowUsed = tmp, [2]float32{float32(tmp.uw), float32(tmp.uh)}
 				}
 			}

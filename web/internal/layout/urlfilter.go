@@ -67,12 +67,19 @@ func (pt *painter) resolve(b *Box, ps []filterPass) []filterPass {
 	if !some {
 		return ps
 	}
-	out := ps[:0:0]
+	out, tainted := ps[:0:0], false
 	for _, p := range ps {
 		if p.url != "" {
-			if p.svg = pt.urlFilter(b, p.url); p.svg == nil {
+			if p.svg = pt.urlFilter(b, p.url, false); p.svg == nil {
 				continue
 			}
+			p.svg.f.Tainted = tainted
+			if tainted {
+				p.svg.key += " tainted"
+			}
+		}
+		if c := p.shadow.Color; c.A > 0 && c == rc(b.Style.Color) {
+			tainted = true // (a currentcolor, or as good as)
 		}
 		out = append(out, p)
 	}
@@ -87,7 +94,9 @@ func apartIn(b *Box, docs PaintDocs) bool {
 	return slices.ContainsFunc(b.Children, func(c *Box) bool { return apartIn(c, docs) })
 }
 
-func (pt *painter) urlFilter(b *Box, ref string) *urlPass {
+// urlFilter is the SVG filter ref, a url(), says for b, or for what's
+// behind it; nil if there's none.
+func (pt *painter) urlFilter(b *Box, ref string, behind bool) *urlPass {
 	docs, ok := pt.images.(PaintDocs)
 	if !ok || b.Node == nil {
 		return nil
@@ -100,7 +109,11 @@ func (pt *painter) urlFilter(b *Box, ref string) *urlPass {
 	ref = strings.TrimSuffix(strings.TrimPrefix(ref, "url("), ")")
 	ref = strings.ReplaceAll(strings.Trim(ref, `"'`), `\`, "")
 	src, id, ok := strings.Cut(ref, "#")
-	if ok && apartIn(b, docs) {
+	in := b
+	if behind {
+		in = pt.pg.Root // (whatever may be behind it)
+	}
+	if ok && apartIn(in, docs) {
 		return nil // (a page could tell what's in the frame by how long a filter takes)
 	}
 	if !ok || n == nil {
@@ -120,7 +133,9 @@ func (pt *painter) urlFilter(b *Box, ref string) *urlPass {
 	z := b.Style.EffectiveZoom()
 	x, y, w, h := refBox(b)
 	var e inkBox
-	pt.pg.inked(b, &e)
+	if !behind {
+		pt.pg.inked(b, &e)
+	}
 	if !e.any {
 		e = inkBox{x0: x, y0: y, x1: x + w, y1: y + h}
 	}
@@ -152,9 +167,15 @@ func (p *urlPass) layer(y *render.Layer, k, tx, ty float32, view render.Rect) {
 	x0, y0 := math.Floor(float64(area.X)), math.Floor(float64(area.Y))
 	x1, y1 := math.Ceil(float64(area.X+area.W)), math.Ceil(float64(area.Y+area.H))
 	y.Rect = render.Rect{X: float32(x0), Y: float32(y0), W: float32(x1 - x0), H: float32(y1 - y0)}
-	f := &placedFilter{F: p.f, K: float64(k * p.k), X: float64(tx+p.x*k) - x0, Y: float64(ty+p.y*k) - y0}
+	y.Filter = p.placed(k, tx-float32(x0), ty-float32(y0))
+}
+
+// placed is the filter for a layer of k pixels to a CSS pixel, whose
+// origin's at (tx, ty) in it.
+func (p *urlPass) placed(k, tx, ty float32) *placedFilter {
+	f := &placedFilter{F: p.f, K: float64(k * p.k), X: float64(tx + p.x*k), Y: float64(ty + p.y*k)}
 	f.ID = fmt.Sprintf("%s %g %.3f %.3f", p.key, f.K, f.X, f.Y)
-	y.Filter = f
+	return f
 }
 
 // refBox is b's border box, or if it's an inline one what's round its

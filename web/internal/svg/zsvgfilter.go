@@ -134,6 +134,9 @@ func (r *renderer) oneFilter(v string) *filterSpec {
 		if !strings.HasPrefix(kind, "fe") {
 			continue
 		}
+		if f.p["-zp-unstyled"] != "" && styled[kind] {
+			continue
+		}
 		kp := r.props(k)
 		sp := space
 		if s := strings.TrimSpace(kp["color-interpolation-filters"]); s != "" && s != "inherit" {
@@ -150,6 +153,10 @@ func (r *renderer) oneFilter(v string) *filterSpec {
 	}
 	return f
 }
+
+// styled are the primitives that need their style, for a colour: in what
+// isn't displayed they've none, and Chrome leaves them out.
+var styled = map[string]bool{"feFlood": true, "feDropShadow": true, "feDiffuseLighting": true, "feSpecularLighting": true}
 
 // primNames are the primitives' names, by their lower case: a page's
 // HTML parser may not know a newer one's case (feDropShadow).
@@ -435,6 +442,7 @@ func (r *renderer) applyFilter(g *icon.Canvas, f *filterSpec, m icon.Affine, reg
 	fc.cut = [4]int{x0 - fc.x0, y0 - fc.y0, x1 - fc.x0, y1 - fc.y0}
 	x0, y0, x1, y1 = fc.x0, fc.y0, fc.x0+fc.w, fc.y0+fc.h
 	fc.src = newBuf(fc.w, fc.h, false)
+	fc.src.tainted = r.tainted
 	for y := range fc.h {
 		copy(fc.src.pix[4*y*fc.w:4*(y+1)*fc.w], g.Pix[4*((y0+y)*g.W+x0):4*((y0+y)*g.W+x1)])
 	}

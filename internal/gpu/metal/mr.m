@@ -301,6 +301,24 @@ void mr_copy(mr *r, void *src, int sx, int sy, int sw, int sh, void *dst, int dw
 	}
 }
 
+void mr_copy_at(mr *r, void *src, int sx, int sy, void *dst, int dx, int dy, int w, int h) {
+	@autoreleasepool {
+		id<MTLTexture> s = src ? (id<MTLTexture>)src : r->drawable.texture;
+		end_enc(r);
+		id<MTLBlitCommandEncoder> b = [r->cmd blitCommandEncoder];
+		[b copyFromTexture:s
+		         sourceSlice:0
+		         sourceLevel:0
+		        sourceOrigin:MTLOriginMake(sx, sy, 0)
+		          sourceSize:MTLSizeMake(w, h, 1)
+		           toTexture:(id<MTLTexture>)dst
+		    destinationSlice:0
+		    destinationLevel:0
+		   destinationOrigin:MTLOriginMake(dx, dy, 0)];
+		[b endEncoding];
+	}
+}
+
 void mr_blur(mr *r, void *src, void *dst, int w, int h, int dx, int dy, float sigma, int mirror) {
 	@autoreleasepool {
 		struct {

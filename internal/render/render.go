@@ -332,6 +332,15 @@ type Layer struct {
 	// Blend mixes the group's colours with what's there (in the layer
 	// it's in) as it's composited over it.
 	Blend Blend
+	// Behind, if not 0, starts the group as a copy of what's been drawn
+	// under Rect in the target that many out from it (1: the one it's
+	// composited into), for what filters what's behind it. Mirror has Blur
+	// see what's within Rect mirrored past its edges, not nothing.
+	Behind int
+	Mirror bool
+	// Through says that Behind sees through the group: what it's
+	// composited over is behind what's in it too.
+	Through bool
 	// Filter, if not nil, changes the group's pixels before all that
 	// (an empty group's too).
 	Filter PixelFilter
@@ -483,7 +492,8 @@ func (l *List) BeginLayer(rect Rect) int {
 // EndLayer ends layer i, setting its opacity. A layer that drew nothing
 // is dropped.
 func (l *List) EndLayer(i int, opacity float32) {
-	if b := len(l.Batches); b > 0 && l.Batches[b-1].Kind == KindLayerBegin && l.Batches[b-1].Start == i && (l.Layers[i].Filter == nil || opacity <= 0) {
+	if b := len(l.Batches); b > 0 && l.Batches[b-1].Kind == KindLayerBegin && l.Batches[b-1].Start == i &&
+		(l.Layers[i].Filter == nil && l.Layers[i].Behind == 0 || opacity <= 0) {
 		l.Batches = l.Batches[:b-1]
 		return
 	}
@@ -912,6 +922,47 @@ func (y *Layer) Apply(x, yy float32) (float32, float32, bool) {
 	return (t[0]*x + t[2]*yy + t[4]) / w, (t[1]*x + t[3]*yy + t[5]) / w, true
 }
 
+// From is what a layer that starts as a copy of what's behind it (Behind)
+// copies of a target w x h whose top left is (ox, oy): from (sx, sy) in
+// it to (dx, dy) in the layer, cw x ch, all top down.
+func (y *Layer) From(ox, oy float32, w, h int) (sx, sy, dx, dy, cw, ch int) {
+	sx, sy = int(math.Round(float64(y.Rect.X-ox))), int(math.Round(float64(y.Rect.Y-oy)))
+	x1, y1 := min(w, sx+int(y.Rect.W)), min(h, sy+int(y.Rect.H))
+	dx, dy = max(0, -sx), max(0, -sy)
+	sx, sy = sx+dx, sy+dy
+	return sx, sy, dx, dy, x1 - sx, y1 - sy
+}
+
+// Sees is what a layer over rect sees of a target further out, through the
+// layers between (the outermost first): the part of that target, and what
+// maps it to where the layer is (as Xform). False if it can't be told.
+func Sees(between []*Layer, rect Rect) (from Rect, m [9]float32, ok bool) {
+	h := mat3{1, 0, 0, 0, 1, 0, 0, 0, 1}
+	for _, y := range between {
+		if y.Transform == [6]float32{} {
+			continue
+		}
+		x := y.Xform()
+		t := mat3{float64(x[0]), float64(x[2]), float64(x[4]), float64(x[1]), float64(x[3]), float64(x[5]),
+			float64(x[6]), float64(x[7]), float64(x[8])}
+		if t.det() == 0 {
+			return Rect{}, m, false
+		}
+		h = h.mul(t)
+	}
+	as := func(h mat3) [9]float32 {
+		return [9]float32{float32(h[0]), float32(h[3]), float32(h[1]), float32(h[4]), float32(h[2]), float32(h[5]), float32(h[6]), float32(h[7]), float32(h[8])}
+	}
+	x := as(h)
+	y := Layer{Rect: rect, Transform: [6]float32(x[:6]), Persp: [3]float32(x[6:])}
+	if from = y.Transformed(); from.Empty() {
+		return from, m, false
+	}
+	x0, y0 := float32(math.Floor(float64(from.X)))-1, float32(math.Floor(float64(from.Y)))-1
+	from = Rect{x0, y0, float32(math.Ceil(float64(from.X+from.W))) + 1 - x0, float32(math.Ceil(float64(from.Y+from.H))) + 1 - y0}
+	return from, as(h.inv()), true
+}
+
 // Xform is the layer's Transform and Persp together: a b c d e f g h i.
 func (y *Layer) Xform() [9]float32 {
 	t, p := y.Transform, y.Persp
@@ -951,8 +1002,12 @@ func (a mat3) mul(b mat3) mat3 {
 	return o
 }
 
+func (a mat3) det() float64 {
+	return a[0]*(a[4]*a[8]-a[5]*a[7]) - a[1]*(a[3]*a[8]-a[5]*a[6]) + a[2]*(a[3]*a[7]-a[4]*a[6])
+}
+
 func (a mat3) inv() mat3 {
-	d := a[0]*(a[4]*a[8]-a[5]*a[7]) - a[1]*(a[3]*a[8]-a[5]*a[6]) + a[2]*(a[3]*a[7]-a[4]*a[6])
+	d := a.det()
 	if d == 0 {
 		return mat3{1, 0, 0, 0, 1, 0, 0, 0, 1}
 	}

@@ -10,13 +10,13 @@ import "slices"
 
 // inlineLayer says whether b is an inline box that's a layer.
 func inlineLayer(b *Box) bool {
-	return b.Kind == Inline && b.Style != nil && !b.vwrap && (b.Style.Positioned() || fades(b.Style))
+	return b.Kind == Inline && b.Style != nil && !b.vwrap && (b.Style.Positioned() || fades(b.Style) || hasBackdrop(b.Style))
 }
 
 // inlineContext says whether b is an inline box that starts a stacking
 // context.
 func inlineContext(b *Box) bool {
-	return inlineLayer(b) && (b.Style.Positioned() && !b.Style.ZAuto || fades(b.Style))
+	return inlineLayer(b) && (b.Style.Positioned() && !b.Style.ZAuto || fades(b.Style) || hasBackdrop(b.Style))
 }
 
 // layered says how b is painted: apart from what it's in, and as a
@@ -83,6 +83,11 @@ func (pt *painter) inlineStack(b *Box) {
 		ls = pt.layersOf(b)
 	}
 	if pt.hit == nil {
+		if len(b.Style.Backdrops) > 0 {
+			clip := pt.t.List.Clip()
+			pt.frame(b, func() { clip = pt.t.List.Clip() })
+			pt.backdropLayers(b, b.Style.Opacity, placing{clip: clip})
+		}
 		over := slices.Collect(fadesOver(b))
 		slices.Reverse(over)
 		if fades(b.Style) {

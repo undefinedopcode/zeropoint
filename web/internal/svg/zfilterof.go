@@ -10,12 +10,15 @@ import (
 // Filter is a <filter> as it's applied to an element that isn't SVG's: a
 // box w×h in user units, whose corner is its user space's origin.
 type Filter struct {
-	doc  *Doc
-	id   string
-	w, h float64
-	box  [4]float64 // what the element paints: its bounding box (x0, y0, x1, y1)
-	pics map[string]*Picture
-	reg  [4]float64
+	// Tainted is that what it's given says what a page may not know: a
+	// currentcolor, which may be a visited link's.
+	Tainted bool
+	doc     *Doc
+	id      string
+	w, h    float64
+	box     [4]float64 // what the element paints: its bounding box (x0, y0, x1, y1)
+	pics    map[string]*Picture
+	reg     [4]float64
 }
 
 // FilterOf is filter id of d for an element w×h that paints box (x0, y0,
@@ -59,7 +62,7 @@ func (d *Doc) FilterOf(id string, w, h float64, box [4]float64) *Filter {
 	}
 	r := f.renderer(nil)
 	spec := r.filterOf("url(#" + id + ")")
-	if spec == nil {
+	if spec == nil || len(spec.prims) == 0 {
 		return nil
 	}
 	r.filterRegion(spec, icon.Identity, f.bbox)
@@ -77,7 +80,7 @@ func (f *Filter) bbox() ([4]float64, bool) {
 func (f *Filter) renderer(c *icon.Canvas) *renderer {
 	d := *f.doc
 	d.Image = func(href string) *Picture { return f.pics[href] }
-	return &renderer{d: &d, c: c, used: map[*node]bool{}, vp: [2]float64{f.w, f.h}, px: 1}
+	return &renderer{tainted: f.Tainted, d: &d, c: c, used: map[*node]bool{}, vp: [2]float64{f.w, f.h}, px: 1}
 }
 
 // Region is where the filter's result is (x, y, w, h), in user units.

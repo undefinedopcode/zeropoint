@@ -95,6 +95,9 @@ func plainText(v []css.Token) string {
 // need to look for what mixes with what's under it.
 var Blends atomic.Bool
 
+// BackdropFilters is the same for backdrop-filter.
+var BackdropFilters atomic.Bool
+
 // bgFirst is a background or mask list's initial value.
 func bgFirst(name string) string {
 	if name == "mask-origin" || name == "mask-clip" {
