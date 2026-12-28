@@ -9,10 +9,11 @@ package web
 
 import (
 	"strings"
-	"unicode"
 	"unicode/utf16"
 
+	"github.com/undefinedopcode/zeropoint/web/internal/casing"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 	"golang.org/x/net/html/atom"
 )
@@ -168,6 +169,8 @@ type textWalk struct {
 	// hidden and fixed (a range's): in what isn't rendered, or can't be
 	// selected.
 	hidden, fixed bool
+	// last is the character before.
+	last rune
 }
 
 func (w *textWalk) add(it textItem) {
@@ -235,7 +238,9 @@ func (w *textWalk) text(n *dom.Node) {
 		}
 		data = s + string(utf16.Decode(u[b:]))
 	}
-	w.add(textItem{text: transformText(whiteSpaced(data, c.WhiteSpaceCollapse), c.TextTransform)})
+	data = whiteSpaced(data, c.WhiteSpaceCollapse)
+	w.add(textItem{text: transformText(data, n, c.TextTransform, w.last)})
+	w.last = casing.Last([]rune(data), w.last)
 }
 
 // node adds what node n gives.
@@ -257,6 +262,7 @@ func (w *textWalk) node(n *dom.Node) {
 		if !w.fixed {
 			w.add(textItem{text: "\n"})
 		}
+		w.last = 0
 		w.ends(n, 0)
 		return
 	case n.Is(atom.Wbr) && n.Namespace == "": // (nothing, whatever its display)
@@ -268,6 +274,9 @@ func (w *textWalk) node(n *dom.Node) {
 		skip = true // replaced, or a control: no text of its children's
 	}
 	if skip {
+		if c != nil && c.Display.Kind != style.DisplayNone {
+			w.last = 0
+		}
 		if w.r != nil { // (its ends may be in there)
 			old := w.hidden
 			w.hidden = true
@@ -289,8 +298,12 @@ func (w *textWalk) node(n *dom.Node) {
 	} else if blockLevel(c.Display.Kind) || w.r != nil && n.Namespace == "svg" && n.Tag == "text" {
 		before, after = 1, 1
 	}
+	if c.Display.InlineLevel() && c.Display.Kind != style.DisplayInline {
+		w.last = 0 // (what's after it goes on from its text)
+	}
 	if before > 0 {
 		w.add(textItem{breaks: before})
+		w.last = 0
 	}
 	w.children(n)
 	switch c.Display.Kind {
@@ -305,6 +318,7 @@ func (w *textWalk) node(n *dom.Node) {
 	}
 	if after > 0 {
 		w.add(textItem{breaks: after})
+		w.last = 0
 	}
 }
 
@@ -426,28 +440,17 @@ func whiteSpaced(s, collapse string) string {
 	return sb.String()
 }
 
-// transformText applies a text-transform.
-func transformText(s, t string) string {
+// transformText applies n's text-transform to its text s, before the
+// character before it.
+func transformText(s string, n *dom.Node, t string, before rune) string {
 	switch t {
-	case "uppercase":
-		return strings.ToUpper(s)
-	case "lowercase":
-		return strings.ToLower(s)
-	case "capitalize":
-		var sb strings.Builder
-		word := false
-		for _, r := range s {
-			if unicode.IsLetter(r) || unicode.IsDigit(r) {
-				if !word {
-					r = unicode.ToTitle(r)
-				}
-				word = true
-			} else if r != rune(rangeStart[0]) && r != rune(rangeEnd[0]) {
-				word = false
-			}
-			sb.WriteRune(r)
+	case "uppercase", "lowercase", "capitalize":
+		out, _ := casing.Transform([]rune(s), t, layout.LangOf(n), before)
+		return string(out)
+	case "math-auto":
+		if rs := []rune(s); len(rs) == 1 {
+			return string(casing.Math(rs[0]))
 		}
-		return sb.String()
 	}
 	return s
 }

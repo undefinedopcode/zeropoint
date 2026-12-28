@@ -104,7 +104,7 @@ var pseudoAttrs = map[string]struct {
 	"out-of-range":      {validAttrs, true},
 	"closed":            {[]string{"open"}, false},
 	"-zp-list-box":      {[]string{"multiple", "size"}, false},
-	"lang":              {[]string{"lang"}, true},
+	"lang":              {[]string{"lang", "xml:lang"}, true},
 	"dir":               {[]string{"dir"}, true},
 }
 
@@ -519,6 +519,8 @@ func (st *Styler) AttrChanged(n *dom.Node, name, old, value string) {
 		}
 	}
 	switch name {
+	case "lang", "xml:lang":
+		langChanged(n)
 	case "class":
 		was := map[string]bool{}
 		for _, c := range strings.Fields(old) {
@@ -554,6 +556,22 @@ func (st *Styler) AttrChanged(n *dom.Node, name, old, value string) {
 	}
 	if st.attrsRead[strings.ToLower(name)] {
 		n.MarkStyle(false) // (an attr() may read it)
+	}
+}
+
+// langChanged marks the boxes in n that go by the language they're in: text
+// whose case is changed, and quotes.
+func langChanged(n *dom.Node) {
+	any := false
+	n.WalkShadow(func(x *dom.Node) bool {
+		if c := Of(x); c != nil && (c.TextTransform != "none" || c.Before != nil || c.After != nil) {
+			x.MarkLayout()
+			any = true
+		}
+		return true
+	})
+	if d := n.Doc(); any && d != nil {
+		d.Shape++
 	}
 }
 

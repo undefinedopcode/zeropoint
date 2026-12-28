@@ -1532,13 +1532,7 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 		}
 		return (e.Is(atom.Details) || e.Is(atom.Dialog)) && !e.HasAttr("open")
 	case "lang":
-		lang := ""
-		for p := e; p != nil; p = p.ParentElement() {
-			if p.HasAttr("lang") {
-				lang = strings.ToLower(p.Attr("lang"))
-				break
-			}
-		}
+		lang := e.Lang(false)
 		for _, l := range s.Lang {
 			if l == "*" || lang == l || strings.HasPrefix(lang, l+"-") {
 				return true

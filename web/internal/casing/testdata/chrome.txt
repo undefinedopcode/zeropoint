@@ -1,0 +1,62 @@
+# text-transform as Chrome 159 does it: how|language|text: what it's made
+uppercase|und|ß straße: SS STRASSE
+uppercase|und|ŉ ǰ ΐ ΰ և ﬁ ﬄ ﬓ ẖ ᾳ ᾼ ῼ ὖ: ʼN J̌ Ϊ́ Ϋ́ ԵՒ FI FFL ՄՆ H̱ ΑΙ ΑΙ ΩΙ Υ̓͂
+uppercase|und|iıİI: IIİI
+uppercase|und|Ά ΐ ϊ: Ά Ϊ́ Ϊ
+uppercase|und|ǆ ǅ Ǆ: Ǆ Ǆ Ǆ
+uppercase|und|ⓐⅰ: ⒶⅠ
+uppercase|und|ά: Ά
+uppercase|und|ĳ: Ĳ
+uppercase|und|ẞ: ẞ
+uppercase|tr|iıİI title Ii: İIİI TİTLE Iİ
+uppercase|az|ii: İİ
+uppercase|lt|i̇̀ j̇́ į̇̃ ìíĩ: Ì J́ Į̃ ÌÍĨ
+uppercase|lt|i̇: I
+uppercase|el|ήσουν ή εγώ ή εσύ: ΗΣΟΥΝ Ή ΕΓΩ Ή ΕΣΥ
+uppercase|el|θεϊκό: ΘΕΪΚΟ
+uppercase|el|ΐ ΰ άυλος μαΐου Μάιος ρύι: Ϊ Ϋ ΑΫΛΟΣ ΜΑΪΟΥ ΜΑΪΟΣ ΡΥΪ
+uppercase|el|ᾳ ᾠδή ὁ Ὀδυσσεύς: ΑΙ ΩΙΔΗ Ο ΟΔΥΣΣΕΥΣ
+uppercase|el|ή ἤ ή, ή. (ή): Ή Ή Ή, Ή. (Ή)
+uppercase|el|ά ώ ό ϋ ϔ ϓ: Α Ω Ο Ϋ ϔ ϒ
+uppercase|el|αϋ άι εί οΐ: ΑΫ ΑΪ ΕΙ ΟΪ
+uppercase|el|ας: ΑΣ
+uppercase|el|Αθήνα: ΑΘΗΝΑ
+uppercase|de|ß: SS
+uppercase|nl|ijs: IJS
+uppercase|ka|აბგ: ᲐᲑᲒ
+lowercase|und|ΟΔΥΣΣΕΥΣ Σ ΑΣ. ΑΣΑ Σ.Α ΆΣ: οδυσσευς σ ας. ασα σ.α άς
+lowercase|und|İ I: i̇ i
+lowercase|und|ẞ: ß
+lowercase|und|ΑΣ1: ας1
+lowercase|und|ΑΣ-Α: ας-α
+lowercase|und|ΑΣ'Α: ασ'α
+lowercase|tr|IİI İ Iı: ıiı i ıı
+lowercase|az|Iİ: ıi
+lowercase|lt|ÌÍĨ Ì J́ Į̃ IJ: i̇̀i̇́i̇̃ i̇̀ j̇́ į̇̃ ij
+lowercase|lt|I: i
+lowercase|el|ΆΣ ΟΔΟΣ: άς οδος
+capitalize|und|don't stop-it e.g. foo_bar 3rd (a) "b" 'c' a.b a,b a:b a/b x’y: Don't Stop-It E.G. Foo_bar 3rd (A) "B" 'C' A.B A,B A:B A/B X’y
+capitalize|und|({[-–"«'.<?!transform: ({[-–"«'.<?!Transform
+capitalize|und|ßa ﬁa ǆa ŉa: Ssa Fia ǅa ʼNa
+capitalize|und|ⓐⓑ ⅰⅱ ⅰⅱ: Ⓐⓑ Ⅰⅱ Ⅰⅱ
+capitalize|und|a b c: A B C
+capitalize|und|éa éa: Éa Éa
+capitalize|und|a​b a­b: A​B A­b
+capitalize|und|ab1cd 1ab ab_cd _ab: Ab1cd 1ab Ab_cd _Ab
+capitalize|und|a@b a&b a+b a=b #tag $x: A@B A&B A+B A=B #Tag $X
+capitalize|und|x’s ‘quoted’ “w”: X’s ‘Quoted’ “W”
+capitalize|und|日本a 한글a aあb: 日本A 한글A AあB
+capitalize|und|ijs: Ijs
+capitalize|und|ΐα: Ϊ́α
+capitalize|und|hELLO wORLD: HELLO WORLD
+capitalize|und|a⁠b a‍b a·b a•b: A⁠b A‍b A·b A•B
+capitalize|und|rock 'n' roll o'neil l'amour: Rock 'N' Roll O'neil L'amour
+capitalize|und|word.word word..word word. word: Word.Word Word..Word Word. Word
+capitalize|und|a1b2 c3: A1b2 C3
+capitalize|und|i: I
+capitalize|nl|ijsland ij Ij iJ een ij bijt ijzer-ijs íj́ 'ijs: IJsland IJ IJ IJ Een IJ Bijt IJzer-IJs ÍJ́ 'IJs
+capitalize|tr|istanbul ılık: İstanbul Ilık
+capitalize|lt|i̇̀a: İ̀a
+capitalize|el|ή άλφα ςα: Ή Άλφα Σα
+capitalize|hr|ǆep: ǅep
+capitalize|fr|l'eau: L'eau

@@ -2022,15 +2022,13 @@ func langOf(b *Box) string {
 		if b.Node == nil {
 			continue
 		}
-		for n := b.Node; n != nil; n = n.Parent {
-			if n.HasAttr("lang") {
-				return strings.ToLower(n.Attr("lang"))
-			}
-		}
-		return ""
+		return b.Node.Lang(true)
 	}
 	return ""
 }
+
+// LangOf is the language n says it's in, in lower case.
+func LangOf(n *dom.Node) string { return langOf(&Box{Node: n}) }
 
 // noInk says whether underlines go straight through r, reaching it or not:
 // Chinese, Japanese and Korean.

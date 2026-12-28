@@ -316,6 +316,9 @@ func (l *Layout) sign(b *Box, parentStyle uint64) uint64 {
 	h = mixPtr(h, b.Node)
 	h = mixStr(h, b.Pseudo)
 	h = mixStr(h, b.Text)
+	if b.Kind == Text && b.Style != nil && b.Style.TextTransform != "none" {
+		h = mixStr(h, langOf(b)) // (capitals go by it)
+	}
 	if b.line != nil {
 		h = mix(h, l.Memo.styleHash(b.line.Line))
 	}

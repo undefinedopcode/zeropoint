@@ -157,6 +157,9 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 		if dom.Shapes(name) {
 			e.flowNote(n, nil)
 		}
+		if name == "lang" || name == "xml:lang" { // (what's in it can change width)
+			e.flowOver = true
+		}
 		if (name == "src" || name == "srcset" || name == "sizes") && isImg(n) {
 			e.imgLoad(n)
 		}

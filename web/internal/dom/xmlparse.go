@@ -1,6 +1,7 @@
 package dom
 
 import (
+	"bufio"
 	_ "embed"
 	"encoding/xml"
 	"errors"
@@ -35,7 +36,11 @@ var xmlDeclRE = regexp.MustCompile(`^\s*version\s*=\s*["'][^"']*["'](?:\s+encodi
 func parseXML(r io.Reader, contentType string, charsetReader func(string, io.Reader) (io.Reader, error)) (*Document, error) {
 	d := NewXMLDocument(contentType)
 	d.XMLVersion = "1.0"
-	dec := xml.NewDecoder(r)
+	br := bufio.NewReader(r)
+	if b, _ := br.Peek(3); string(b) == "\ufeff" { // (a byte order mark isn't text)
+		br.Discard(3)
+	}
+	dec := xml.NewDecoder(br)
 	dec.Strict = true
 	dec.CharsetReader = charsetReader
 	type scope map[string]string

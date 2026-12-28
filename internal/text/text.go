@@ -565,7 +565,7 @@ func (s *System) shapeRuns(runes []rune, styles []Run, w Wrap, linesLeft int, mo
 		if empty {
 			in.RunStart, in.RunEnd = 0, len(runes)
 		}
-		runs := fm.respace(s.segmenter.Split(in, fm), runes)
+		runs := fm.respace(remark(s.segmenter.Split(in, fm), runes), runes)
 		if rs.Vert != VertNone {
 			runs = stand(runs, runes, rs.Vert)
 		}

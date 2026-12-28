@@ -7,12 +7,14 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/go-text/typesetting/font"
 	"github.com/go-text/typesetting/segmenter"
 	"golang.org/x/net/html/atom"
 
 	"github.com/undefinedopcode/zeropoint/internal/text"
+	"github.com/undefinedopcode/zeropoint/web/internal/casing"
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 )
@@ -183,6 +185,7 @@ const (
 )
 
 type item struct {
+	ends   []int32 // where in the source each rune ends, if its case was changed
 	kind   itemKind
 	box    *Box
 	s      *style.Style
@@ -386,21 +389,21 @@ func (l *Layout) ifcOf(b *Box, self bool) *ifc {
 	}
 	it := &ifc{root: b, self: self, sig: b.sig, quirks: l.Quirks}
 	prevSpace := true
-	capNext := true
+	last := rune(0) // the character before
 	var add func(c *Box)
 	add = func(c *Box) {
 		switch c.Kind {
 		case Text:
 			if c.wbr { // (white space and words go on past it)
-				space, next := true, true
-				l.addText(it, c, &space, &next)
+				space, none := true, rune(0)
+				l.addText(it, c, &space, &none)
 				break
 			}
-			l.addText(it, c, &prevSpace, &capNext)
+			l.addText(it, c, &prevSpace, &last)
 		case Break:
 			it.items = append(it.items, item{kind: itBreak, box: c, s: c.Style})
 			it.units = append(it.units, unit{kind: uBreak, it: int32(len(it.items) - 1)})
-			prevSpace = true
+			prevSpace, last = true, 0
 		case Inline:
 			// (its edges are atomics': percentages are of the lines' width)
 			openIdx := len(it.items)
@@ -423,7 +426,7 @@ func (l *Layout) ifcOf(b *Box, self bool) *ifc {
 				wrap: c.Parent == nil || c.Parent.Style.Wraps()})
 			it.ritem = append(it.ritem, int32(len(it.items)-1))
 			it.units = append(it.units, unit{kind: uRune, it: int32(len(it.items) - 1), r: int32(r)})
-			prevSpace, capNext = false, false
+			prevSpace, last = false, lastIn(c)
 		case Block:
 			it.items = append(it.items, item{kind: itOOF, box: c, s: c.Style})
 			it.units = append(it.units, unit{kind: uOOF, it: int32(len(it.items) - 1)})
@@ -456,8 +459,21 @@ func (l *Layout) inlineEdge(b *Box, side int, w float32) float32 {
 	return e
 }
 
+// lastIn is the last character of the text in b, 0 if there's none.
+func lastIn(b *Box) rune {
+	if b.Kind == Text {
+		return casing.Last([]rune(b.Text), 0)
+	}
+	for i := len(b.Children) - 1; i >= 0; i-- {
+		if r := lastIn(b.Children[i]); r != 0 {
+			return r
+		}
+	}
+	return 0
+}
+
 // addText adds a text box's text, its white space processed.
-func (l *Layout) addText(it *ifc, b *Box, prevSpace, capNext *bool) {
+func (l *Layout) addText(it *ifc, b *Box, prevSpace *bool, last *rune) {
 	s := b.Style
 	collapse := !s.PreservesSpaces()
 	breaks := s.PreservesBreaks()
@@ -465,7 +481,7 @@ func (l *Layout) addText(it *ifc, b *Box, prevSpace, capNext *bool) {
 	var curSrc []int32
 	emit := func() {
 		if len(cur) > 0 {
-			l.textItem(it, b, cur, curSrc, capNext)
+			l.textItem(it, b, cur, curSrc, last)
 		}
 		cur, curSrc = nil, nil
 	}
@@ -485,6 +501,7 @@ func (l *Layout) addText(it *ifc, b *Box, prevSpace, capNext *bool) {
 			it.items = append(it.items, item{kind: itBreak, box: b, s: s})
 			it.units = append(it.units, unit{kind: uBreak, it: int32(len(it.items) - 1), r: at})
 			*prevSpace = true // (what's collapsible after it is gone)
+			*last = 0
 		case collapse && isSpace(r):
 			if *prevSpace {
 				continue
@@ -505,27 +522,35 @@ func (l *Layout) addText(it *ifc, b *Box, prevSpace, capNext *bool) {
 }
 
 // textItem shapes a run of processed text.
-func (l *Layout) textItem(it *ifc, b *Box, rs []rune, srcs []int32, capNext *bool) {
+func (l *Layout) textItem(it *ifc, b *Box, rs []rune, srcs []int32, last *rune) {
 	s := b.Style
+	var ends []int32 // where in the source each ends, its case changed
 	switch s.TextTransform {
-	case "uppercase":
-		for i, r := range rs {
-			rs[i] = unicode.ToUpper(r)
-		}
-	case "lowercase":
-		for i, r := range rs {
-			rs[i] = unicode.ToLower(r)
-		}
-	case "capitalize":
-		for i, r := range rs {
-			if *capNext && unicode.IsLetter(r) {
-				rs[i] = unicode.ToTitle(r)
+	case "uppercase", "lowercase", "capitalize":
+		out, of := casing.Transform(rs, s.TextTransform, langOf(b), *last)
+		*last = casing.Last(rs, *last)
+		// (one can become two, and two one)
+		from := make([]int32, len(of))
+		ends = make([]int32, len(of))
+		for i, k := range of {
+			from[i] = srcs[k]
+			for k+1 < len(rs) && (i+1 == len(of) || k+1 < of[i+1]) {
+				k++
 			}
-			*capNext = isSpace(r) || r == ' '
+			ends[i] = srcs[k] + int32(max(1, utf16.RuneLen(rs[k])))
 		}
-	}
-	if s.TextTransform != "capitalize" && len(rs) > 0 {
-		*capNext = isSpace(rs[len(rs)-1])
+		rs, srcs = out, from
+		if len(rs) == 0 {
+			return
+		}
+	default:
+		*last = casing.Last(rs, *last)
+		if s.TextTransform == "math-auto" && len(rs) == 1 && len(b.Text) == utf8.RuneLen(rs[0]) {
+			if r := casing.Math(rs[0]); r != rs[0] {
+				ends = []int32{srcs[0] + int32(max(1, utf16.RuneLen(rs[0])))}
+				rs[0] = r
+			}
+		}
 	}
 	from := len(it.runes)
 	it.runes = append(it.runes, rs...)
@@ -535,7 +560,7 @@ func (l *Layout) textItem(it *ifc, b *Box, rs []rune, srcs []int32, capNext *boo
 		it.ritem = append(it.ritem, idx)
 	}
 	m := l.metrics(s)
-	in := item{kind: itText, box: b, s: s, from: from, to: len(it.runes), m: m,
+	in := item{kind: itText, box: b, s: s, from: from, to: len(it.runes), m: m, ends: ends,
 		wrap: s.Wraps(), pre: s.PreservesSpaces(),
 		hang: !s.PreservesSpaces() || s.WhiteSpaceCollapse == "preserve" && s.Wraps(),
 		all:  s.WordBreak == "break-all",
@@ -1732,7 +1757,11 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 				f.Text = string(it.runes[p.a:p.b])
 				f.Src, f.C0 = it.src[p.a:p.b], int32(a)
 				if n := len(f.Src); n > 0 && f.Src[n-1] >= 0 {
-					f.SrcEnd = f.Src[n-1] + int32(max(1, utf16.RuneLen(it.runes[p.b-1])))
+					if in.ends != nil {
+						f.SrcEnd = in.ends[p.b-1-in.from]
+					} else {
+						f.SrcEnd = f.Src[n-1] + int32(max(1, utf16.RuneLen(it.runes[p.b-1])))
+					}
 				}
 			}
 			if l.measuring == 0 && emphasized(in.s) {
