@@ -419,17 +419,13 @@ type gridLines struct {
 }
 
 // linesOf are grid container b's lines, laid out as root with a content
-// box w by ownH, if it has absolutely positioned children (else nil).
-func linesOf(b *Box, root *zl.Node, w, ownH float32) *[2]gridLines {
-	if !slices.ContainsFunc(b.Children, isAbs) {
+// box w wide, if what's absolutely positioned in it goes by them (else
+// nil).
+func linesOf(b *Box, root *zl.Node, gs *gridSetup, w float32) *[2]gridLines {
+	if !b.Style.Positioned() && !HoldsFixed(b.Style) {
 		return nil
 	}
 	turned := gridTurned(b)
-	gw, gh := w, ownH
-	if turned {
-		gw, gh = ownH, w
-	}
-	gs := newGridSetup(b, gw, gh)
 	mx, my := mirrored(b)
 	out := &[2]gridLines{}
 	for a := range 2 {

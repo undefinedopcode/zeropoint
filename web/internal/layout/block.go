@@ -1068,7 +1068,7 @@ func abs32(v float32) float32 {
 // staticRTL puts c's static position, at the left of b's content box (w
 // wide), at its right if b goes right to left.
 func staticRTL(b, c *Box, w float32) {
-	c.staticAlign, c.staticSpace = [2]float32{}, [2]float32{}
+	c.staticAlign, c.staticSpace, c.staticSafe = [2]float32{}, [2]float32{}, [2]uint8{}
 	rtl := b.Style.Direction == "rtl"
 	if rtl {
 		c.staticAlign[0], c.staticSpace[0] = 1, w

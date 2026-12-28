@@ -128,7 +128,7 @@ func cbRect(b *Box, w, h float32) (cx, cy, cw, ch float32) {
 		cw, ch = w, h
 	} else {
 		cx, cy, cw, ch = paddingBox(cb)
-		if g := cb.lines; g != nil && b.Parent == cb {
+		if g := cb.lines; g != nil {
 			cx, cw = g[0].span(b, 0, cb.X, cx, cw)
 			cy, ch = g[1].span(b, 1, cb.Y, cy, ch)
 		}
@@ -262,6 +262,16 @@ func (l *Layout) absolute(b *Box, cx, cy, cw, ch float32) {
 	l.absoluteIn(b, cx, cy, cw, ch)
 }
 
+// staticShift is how far b, size big across (axis 0) or down, goes along
+// the room there is for it in its static position.
+func (b *Box) staticShift(axis int, size float32) float32 {
+	free, at := b.staticSpace[axis]-size, b.staticAlign[axis]
+	if safe := b.staticSafe[axis]; free < 0 && safe != 0 {
+		at = float32(safe - 1)
+	}
+	return free * at
+}
+
 // absoluteIn is absolute, b's style's lengths resolved.
 func (l *Layout) absoluteIn(b *Box, cx, cy, cw, ch float32) {
 	s := b.Style
@@ -392,8 +402,8 @@ func (l *Layout) absoluteIn(b *Box, cx, cy, cw, ch float32) {
 	if !lok {
 		left = cw - right - w - hz - b.M[1] - b.M[3]
 	}
-	if staticH && b.staticAlign[0] != 0 {
-		left += (b.staticSpace[0] - (w + hz + b.M[1] + b.M[3])) * b.staticAlign[0]
+	if staticH && (b.staticAlign[0] != 0 || b.staticSafe[0] != 0) {
+		left += b.staticShift(0, w+hz+b.M[1]+b.M[3])
 	}
 
 	b.forced = &[2]float32{-1, fh}
@@ -425,8 +435,8 @@ func (l *Layout) absoluteIn(b *Box, cx, cy, cw, ch float32) {
 	if !tok {
 		top = ch - bottom - b.H - b.M[0] - b.M[2]
 	}
-	if staticV && b.staticAlign[1] != 0 {
-		top += (b.staticSpace[1] - (b.H + b.M[0] + b.M[2])) * b.staticAlign[1]
+	if staticV && (b.staticAlign[1] != 0 || b.staticSafe[1] != 0) {
+		top += b.staticShift(1, b.H+b.M[0]+b.M[2])
 	}
 	b.X, b.Y = cx+left+b.M[3], cy+top+b.M[0]
 	if place(b, 0, 0) {

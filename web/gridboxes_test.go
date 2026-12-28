@@ -117,3 +117,42 @@ func boxesNear(got, want string) bool {
 	}
 	return true
 }
+
+// Absolutely positioned items of grids and flex containers, where Chrome
+// 159 has them; and controls, whatever overflow they're given.
+func TestStaticPlaces(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><style>body{margin:0;font:16px/20px Arial}.g{display:grid}i{font-style:normal;display:block}.p{position:relative;width:100px;height:80px;padding:1px 2px 3px 4px;border:1px solid}.a{position:absolute;margin:1px 2px 3px 4px;width:20px;height:12px}</style><div id=x></div>`), "https://e.com/")
+	for _, c := range [][2]string{
+		{`<div class="p" style="display:grid;grid:20px 40px 10px/15px 60px 10px;"><i class="t a" style="grid-area:2/2/3/3;align-self:last baseline;justify-self:end"></i></div>`,
+			"58,47,20,12"},
+		{`<div class="p" style="display:grid;grid:20px 40px 10px/15px 60px 10px;direction:rtl"><i class="t a" style="grid-area:2/2/3/3;justify-self:left"></i></div>`,
+			"34,23,20,12"},
+		{`<div class="p" style="display:grid;grid:20px 40px 10px/15px 60px 10px;"><i class="t a" style="grid-area:2/2/3/3;direction:rtl;justify-self:self-start"></i></div>`,
+			"58,23,20,12"},
+		{`<div class="p" style="display:grid;grid:20px 40px 10px/15px 60px 10px;writing-mode:vertical-rl"><i class="t a" style="grid-area:2/2/3/3;align-self:last baseline;justify-self:right"></i></div>`,
+			"49,62,20,12"},
+		{`<div class="p" style="display:grid;grid:0 2px 0/3px 2px 3px;width:4px;height:2px"><i class="t a" style="grid-area:2/2/3/3;align-self:safe center;justify-self:safe end"></i></div>`,
+			"12,3,20,12"},
+		{`<div class="p" style="display:grid;grid:0 2px 0/3px 2px 3px;width:4px;height:2px"><i class="t a" style="grid-area:2/2/3/3;align-self:center;justify-self:end"></i></div>`,
+			"-12,-4,20,12"},
+		{`<div class="p" style="display:flex;flex-direction:column;justify-content:right;align-items:last baseline"><i class="t a" style=""></i></div>`,
+			"83,3,20,12"},
+		{`<div class="p" style="display:flex;flex-direction:row-reverse;justify-content:space-between"><i class="t a" style=""></i></div>`,
+			"83,3,20,12"},
+		{`<div class="p" style="display:flex;justify-content:safe center;width:10px;align-items:self-end"><i class="t a" style="width:30px"></i></div>`,
+			"-4,67,30,12"},
+		{`<div class="p" style="display:grid;grid:20px 40px 10px/15px 60px 10px;"><div style="padding:5px"><i class="t a" style="grid-area:2/2/3/3;inset:0;width:auto;height:auto"></i></div></div>`,
+			"24,23,54,36"},
+		{`<div class="p" style="display:grid;grid:20px 40px 10px/15px 60px 10px;"><div style="grid-area:2/2"><i class="t a" style="grid-area:2/2/3/3;left:3px;bottom:2px"></i></div></div>`,
+			"27,45,20,12"},
+		{`<div style="display:flex;width:60px"><input class=t style="appearance:none;overflow:hidden;width:100px;min-width:auto;height:20px"></div>`,
+			"0,0,108,26"},
+		{`<div style="display:flex;width:60px"><textarea class=t style="height:30px;margin:0"></textarea></div>`,
+			"0,0,60,36"},
+	} {
+		got := eval(t, z, `(x.innerHTML = `+"`"+c[0]+"`"+`, [...x.querySelectorAll('.t')].map(e=>{const r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height].map(Math.round).join()}).join(' '))`)
+		if !boxesNear(got, c[1]) {
+			t.Errorf("%s\n got %s\nwant %s", c[0], got, c[1])
+		}
+	}
+}

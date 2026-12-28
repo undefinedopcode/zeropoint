@@ -122,14 +122,14 @@ th { font-weight: bold; text-align: -internal-center; }
 thead, tbody, tfoot, tr { border-color: inherit; }
 td[nowrap], th[nowrap] { white-space: nowrap; }
 
-marquee { display: inline-block; width: -webkit-fill-available; text-align: start; overflow: hidden; }
+marquee { display: inline-block; width: -webkit-fill-available; text-align: start; overflow: hidden !important; }
 
 /* Form controls, as Chrome's. */
 input, select, button, textarea { letter-spacing: initial; word-spacing: initial; line-height: initial;
   text-transform: initial; text-indent: initial; text-shadow: initial; appearance: auto; text-align: start;
   display: inline-block; font: -webkit-small-control; font-size: 13.3333px; font-family: Arial;
   color: fieldtext; }
-input, select { overflow: clip; }
+input:not([type=checkbox i], [type=radio i], [type=range i]), select:not([multiple], [size]:not([size="1"]):not([size="0"])) { overflow: clip !important; }
 input { background-color: field; border: 2px inset light-dark(#767676, #858585); padding: 1px 2px; cursor: text; }
 input:is([type=checkbox i], [type=radio i]) { box-sizing: border-box; margin: 3px 3px 3px 4px; padding: initial;
   border: initial; cursor: default; background-color: initial; overflow: visible; }
@@ -226,7 +226,8 @@ meter::-webkit-meter-even-less-good-value { display: block; block-size: 100%; bo
 iframe { border: 2px inset; }
 video { object-fit: contain; }
 audio:not([controls]) { display: none !important; }
-img, svg, video, canvas, audio, iframe, embed, object { overflow: clip; }
+img, svg, video, canvas { overflow: clip; }
+iframe, embed, object { overflow: clip !important; }
 img:is([sizes="auto" i], [sizes^="auto," i]) { contain: size !important; contain-intrinsic-size: 300px 150px; }
 
 /* Interactive. */

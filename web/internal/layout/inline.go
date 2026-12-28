@@ -1830,7 +1830,7 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 					b.lineX = avail
 				}
 			}
-			b.staticAlign, b.staticSpace = [2]float32{}, [2]float32{}
+			b.staticAlign, b.staticSpace, b.staticSafe = [2]float32{}, [2]float32{}, [2]uint8{}
 			if p.rtl || rtl && b.staticBelow {
 				b.staticAlign[0] = 1 // (its right edge is there)
 			}

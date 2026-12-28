@@ -835,7 +835,7 @@ func (l *Layout) flexGrid(b *Box, w, ownH, pct, cbH float32) float32 {
 		if gridTurned(b) {
 			b.Tracks[0], b.Tracks[1] = b.Tracks[1], b.Tracks[0]
 		}
-		b.lines = linesOf(b, root, w, ownH)
+		b.lines = linesOf(b, root, gs, w)
 		b.tracksAt = tracksAt(b, root, w)
 	}
 	left, top, cw := b.B[3]+b.P[3], b.B[0]+b.P[0], w
@@ -908,7 +908,7 @@ func (l *Layout) flexGrid(b *Box, w, ownH, pct, cbH float32) float32 {
 		if isAbs(c) {
 			c.staticX, c.staticY = left, top
 			c.staticSpace = [2]float32{w, h}
-			c.staticAlign = staticAlign(b, c)
+			c.staticAlign, c.staticSafe = staticAlign(b, c)
 		}
 	}
 	b.top, b.bottom = b.strut(0), b.strut(2)
@@ -961,33 +961,15 @@ func stretchedIn(b, c *Box, m0, m1 int) bool {
 
 // staticAlign is where an absolutely positioned child of a flex or grid
 // container goes in its content box, as if it were its only item: a
-// fraction of the free space across and down.
-func staticAlign(b, c *Box) [2]float32 {
-	at := staticAlignLTR(b, c)
-	mx, my := mirrored(b)
-	if mx {
-		at[0] = 1 - at[0]
-	}
-	if my {
-		at[1] = 1 - at[1]
-	}
-	return at
-}
-
-func staticAlignLTR(b, c *Box) [2]float32 {
-	frac := func(v string, reverse bool) float32 {
-		var f float32
-		switch lastWord(v) {
-		case "center", "space-around", "space-evenly":
-			f = 0.5
-		case "end", "flex-end", "self-end", "right":
-			f = 1
-		}
-		if reverse && (lastWord(v) == "flex-end" || lastWord(v) == "flex-start" || v == "normal" || v == "") {
-			f = 1 - f
-		}
-		return f
-	}
+// fraction of the free space across and down, and where it goes if there's
+// none and it's to be safe (0: there all the same, 1: its left or top
+// edge at that, 2: its right or bottom). Safe's only what it says itself,
+// in b as its containing block and lying as b does (Chrome's).
+func staticAlign(b, c *Box) (at [2]float32, safe [2]uint8) {
+	mirror := [2]bool{}
+	mirror[0], mirror[1] = mirrored(b)
+	own := [2]bool{}
+	own[0], own[1] = goesBack(c.Style)
 	s, cs := b.Style, c.Style
 	self := func(own, items string) string {
 		if own == "auto" || own == "" || own == "normal" {
@@ -995,21 +977,82 @@ func staticAlignLTR(b, c *Box) [2]float32 {
 		}
 		return own
 	}
-	if isGrid(b) {
-		at := [2]float32{frac(self(cs.JustifySelf, s.JustifyItems), false), frac(self(cs.AlignSelf, s.AlignItems), false)}
-		if gridTurned(b) {
-			at[0], at[1] = at[1], at[0]
+	// frac is where v puts it in axis a; reverse, a flex container's lines
+	// or items going the other way; inline, along its lines.
+	apart := containingBlock(c) != b || (turn(cs.WritingMode) == 0) != (turn(s.WritingMode) == 0)
+	frac := func(a int, v string, reverse, inline bool) {
+		start := float32(0)
+		if mirror[a] {
+			start = 1
 		}
-		return at
+		if !apart && (v == cs.AlignSelf || v == cs.JustifySelf) && strings.HasPrefix(v, "safe ") {
+			safe[a] = 1 + uint8(start)
+		}
+		f := start
+		switch w := lastWord(v); w {
+		case "center", "space-around", "space-evenly":
+			f = 0.5
+		case "end":
+			f = 1 - start
+		case "flex-end":
+			if !reverse {
+				f = 1 - start
+			}
+		case "flex-start", "normal", "", "stretch", "space-between":
+			if reverse {
+				f = 1 - start
+			}
+		case "baseline":
+			if strings.HasPrefix(v, "last") {
+				f = 1 - start
+			}
+		case "self-start", "self-end":
+			f = 0
+			if own[a] != (w == "self-end") {
+				f = 1
+			}
+		case "left", "right":
+			if a == 0 || inline {
+				f = 0
+				if w == "right" {
+					f = 1
+				}
+			}
+		}
+		at[a] = f
+	}
+	across, down := 0, 1 // the axes of its lines, and across them
+	if isGrid(b) {
+		if gridTurned(b) {
+			across, down = 1, 0
+		}
+		frac(across, self(cs.JustifySelf, s.JustifyItems), false, true)
+		frac(down, self(cs.AlignSelf, s.AlignItems), false, false)
+		return at, safe
 	}
 	dir, wrap := s.FlexFlow()
 	justify, align := s.FlexAlign()
-	main := frac(justify, strings.HasSuffix(dir, "-reverse"))
-	cross := frac(self(cs.AlignSelf, align), strings.HasPrefix(wrap, "wrap-reverse"))
 	if flexColumn(b) {
-		return [2]float32{cross, main}
+		across, down = 1, 0
 	}
-	return [2]float32{main, cross}
+	frac(across, justify, strings.HasSuffix(dir, "-reverse"), !strings.HasPrefix(dir, "column"))
+	frac(down, self(cs.AlignSelf, align), strings.HasPrefix(wrap, "wrap-reverse"), false)
+	return at, safe
+}
+
+// goesBack says whether what's styled s starts at its right, and at its
+// bottom.
+func goesBack(s *style.Style) (x, y bool) {
+	rtl := s.Direction == "rtl"
+	switch s.WritingMode {
+	case "vertical-rl", "sideways-rl":
+		return true, rtl
+	case "vertical-lr":
+		return false, rtl
+	case "sideways-lr":
+		return false, !rtl
+	}
+	return rtl, false
 }
 
 // flexAlign is alignOf for a flex container's items, which may be aligned

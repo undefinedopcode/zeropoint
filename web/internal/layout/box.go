@@ -160,6 +160,7 @@ type Box struct {
 	// In a flex or grid container, an absolute box's static position is
 	// aligned in the content box (staticSpace) by these fractions.
 	staticAlign, staticSpace [2]float32
+	staticSafe               [2]uint8 // (see staticAlign)
 	// roomH is the content height an absolutely positioned box's insets
 	// leave it, while it's laid out.
 	roomH  *float32

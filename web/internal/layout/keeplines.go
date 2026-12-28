@@ -117,7 +117,7 @@ func (l *Layout) reuseLines(k lineKey, b *Box, ownH float32, fc *floats, cx, cy 
 	for _, o := range kl.outs {
 		c := kids[o.i]
 		c.staticLine, c.lineX, c.staticBelow = b.Lines[o.line], o.x, o.below
-		c.staticAlign, c.staticSpace = o.align, [2]float32{}
+		c.staticAlign, c.staticSpace, c.staticSafe = o.align, [2]float32{}, [2]uint8{}
 	}
 	l.Memo.lineHits++
 	return kl.h, true

@@ -49,7 +49,7 @@ func (l *Layout) Measure(p *Page, n *dom.Node, resolve func(string) string) (sub
 	}
 	if old != nil {
 		b.staticX, b.staticY, b.sx, b.sy = old.staticX, old.staticY, old.sx, old.sy
-		b.staticAlign, b.staticSpace = old.staticAlign, old.staticSpace
+		b.staticAlign, b.staticSpace, b.staticSafe = old.staticAlign, old.staticSpace, old.staticSafe
 	} else {
 		// At the end of a block container's blocks: its content box's
 		// left edge. Where it would be down the page isn't known.
