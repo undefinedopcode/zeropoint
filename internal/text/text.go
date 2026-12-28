@@ -1097,6 +1097,19 @@ func (s *System) drawLine(l *render.List, line *Line, x, y float32, color func(c
 	if l.Clipped(row) {
 		return
 	}
+	if l.Vector {
+		for i, g := range line.Glyphs {
+			if g.size == 0 {
+				g.size = line.size
+			}
+			gc := c
+			if color != nil && g.Cluster >= 0 {
+				gc = color(g.Cluster)
+			}
+			s.addVec(l, line.Glyphs, i, g, x+g.X, y+line.Ascent+g.Y, f26(g.size), 0, gc, opacity)
+		}
+		return
+	}
 	for _, g := range line.Glyphs {
 		ix, gy, sub := spot(g.turn, x+g.X, baseline, g.Y)
 		gs := line.size
@@ -1142,6 +1155,12 @@ func (s *System) StrokeGlyphs(l *render.List, gs []Glyph, x, y, scale, width flo
 func (s *System) drawGlyphs(l *render.List, gs []Glyph, x, y, scale float32, stroke fixed.Int26_6, c render.Color, opacity float32) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if l.Vector {
+		for i, g := range gs {
+			s.addVec(l, gs, i, g, x+g.X*scale, y+g.Y*scale, f26(g.size)*scale, f26(stroke), c, opacity)
+		}
+		return
+	}
 	for _, g := range gs {
 		ix, gy, sub := spot(g.turn, x+g.X*scale, y, g.Y*scale)
 		size := fixed.Int26_6(float32(g.size)*scale + 0.5)

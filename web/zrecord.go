@@ -80,6 +80,7 @@ func (z *Zero) freeRec() *pageFrame {
 // recordInto draws the page into f.
 func (z *Zero) recordInto(f *pageFrame, ts *text.System, w, h, scale float32, now time.Time, reduced bool) {
 	f.list.Reset()
+	f.list.Vector = z.vector
 	p := canvasx.NewPainter(&f.list, ts, w, h, scale, now, reduced).(*zp.Painter)
 	f.atlas = ts.AtlasGeneration()
 	z.paint(p)

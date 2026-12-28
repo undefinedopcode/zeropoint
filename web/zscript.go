@@ -203,6 +203,7 @@ type scriptEnv struct {
 	events    eventTiming
 	longFn    js.Value    // told of long tasks
 	frame     frameNote   // the frame under way (zlongframe.go)
+	printLate bool        // window.print waits for the page to have loaded
 	mqls      []*mediaRef // the MediaQueryLists with change listeners
 	rafID     int
 	svgUsing  int         // how many <use>s deep a bounding box is being worked out

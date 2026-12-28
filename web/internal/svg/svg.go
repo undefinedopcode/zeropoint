@@ -33,6 +33,10 @@ type node struct {
 
 // Doc is a parsed SVG document.
 type Doc struct {
+	// Unit is the pixels it's drawn with to a CSS pixel (0: 1): how large
+	// one without a view box is, whatever size it's drawn at.
+	Unit float64
+
 	root *node
 	ids  map[string]*node
 	// W, H are its size in px (0 if it doesn't say: then only a ratio,
@@ -222,7 +226,15 @@ func (d *Doc) render(r *renderer, w, h int) {
 	vw, vh := float64(w-d.room[1]-d.room[3]), float64(h-d.room[0]-d.room[2])
 	m := d.viewBoxXform(d.root, float64(d.room[3]), float64(d.room[0]), vw, vh)
 	r.px = 1
-	if z := num(r.props(d.root)["-zp-zoom"]); z > 0 && !(d.ViewBox[2] > 0) {
+	z := num(r.props(d.root)["-zp-zoom"])
+	if d.Unit > 0 && d.Unit != 1 {
+		z = max(z, 0)
+		if z == 0 {
+			z = 1
+		}
+		z *= d.Unit
+	}
+	if z > 0 && !(d.ViewBox[2] > 0) {
 		// (its user units are the page's px, zoomed)
 		m = m.Mul(icon.Affine{z, 0, 0, z, 0, 0})
 		r.vp = [2]float64{vw / z, vh / z}

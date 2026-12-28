@@ -34,6 +34,10 @@ type Layout struct {
 	// the user's locale: em is its font's size, measure its text's width.
 	DateWidth func(n *dom.Node, em float32, measure func(string) float32) float32
 
+	// FloatDown is how much lower than they'd go floats are placed
+	// (printing: Paged.Down).
+	FloatDown map[*dom.Node]float32
+
 	turned bool    // something in the tree's turned (vertical.go)
 	signed bool    // the tree's boxes have their signatures
 	vh     float32 // the viewport's height (the initial containing block's)
@@ -98,6 +102,11 @@ type Page struct {
 	// HotBar is the element whose scrollbar the pointer's on, or holds:
 	// it's painted wider.
 	HotBar *dom.Node
+	// Paged is the page as broken into sheets, to print (Paginate).
+	Paged *Paged
+	// Field, printing, is how a field stands: its text, and whether it's
+	// checked (ok false: as the page has it).
+	Field func(n *dom.Node) (text string, on, ok bool)
 
 	ranges  map[*Box][2]float32
 	reaches map[*Box][2]float32 // (what scripts can scroll, hidden or not)

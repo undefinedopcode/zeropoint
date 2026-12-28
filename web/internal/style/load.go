@@ -204,6 +204,7 @@ func (st *Styler) copySheet(sh *css.Sheet) *css.Sheet {
 	c.Properties = append([]css.Property(nil), sh.Properties...)
 	c.Keyframes = append([]css.Keyframes(nil), sh.Keyframes...)
 	c.FontFaces = append([]css.FontFace(nil), sh.FontFaces...)
+	c.Pages = append([]css.PageRule(nil), sh.Pages...)
 	return &c
 }
 
@@ -299,6 +300,9 @@ func (st *Styler) addWithImports(sh *css.Sheet, base *url.URL, media []css.Media
 		}
 		for i := range sh.FontFaces {
 			under(&sh.FontFaces[i].Media)
+		}
+		for i := range sh.Pages {
+			under(&sh.Pages[i].Media)
 		}
 	}
 	st.addSheet(sh, Author, base, layer, scope)

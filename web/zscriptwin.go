@@ -1463,7 +1463,6 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 	g.Set("console", con.Value())
 
 	e.setupDialogs(g)
-	g.Set("print", vm.ToValue(func() {}))
 	g.Set("focus", vm.ToValue(func() {}))
 	g.Set("blur", vm.ToValue(func() {}))
 	g.Set("close", vm.ToValue(func() {}))

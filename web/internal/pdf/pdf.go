@@ -171,6 +171,13 @@ func Open(data []byte, password, cacheDir string) (*Doc, error) {
 	return d, nil
 }
 
+// Data is the document's file.
+func (d *Doc) Data() []byte {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.data
+}
+
 // Close frees the document, once what it's doing is done.
 func (d *Doc) Close() {
 	d.mu.Lock()

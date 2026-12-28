@@ -19,8 +19,9 @@ import (
 
 // Dialog is a question from a page.
 type Dialog struct {
-	// Kind is "alert", "confirm", "prompt", or "leave" (to leave the
-	// page, or close it: what's been changed may be lost; the page
+	// Kind is "alert", "confirm", "prompt", "print" (the page asks to be
+	// printed: Zero.Print, while the dialog's open), or "leave" (to leave
+	// the page, or close it: what's been changed may be lost; the page
 	// doesn't choose the words).
 	Kind string
 	// Origin is that of the page asking: a frame's own, where it's the
@@ -55,6 +56,12 @@ type dialogs struct {
 	// hushed: the page is being stopped or left: it isn't to ask more
 	// till that's done.
 	hushed int
+
+	// The page asking to be printed, what's to be done on its goroutine
+	// while it waits, and closed once it doesn't (mu).
+	printing *Zero
+	jobs     chan func()
+	ended    chan struct{}
 
 	// (the page's goroutine's)
 	of    *zeroDoc // the page those counted are of
@@ -92,7 +99,7 @@ func (z *Zero) dialogsOn() bool {
 // ask shows d, and waits for its answer; ok is false if it isn't to be
 // shown.
 func (z *Zero) ask(d Dialog) (a DialogAnswer, ok bool) {
-	t := z.top()
+	t, asks := z.top(), z
 	if !z.dialogsOn() {
 		return a, false
 	}
@@ -111,9 +118,18 @@ func (z *Zero) ask(d Dialog) (a DialogAnswer, ok bool) {
 		return a, false
 	}
 	ds.cancel = cancel
+	var jobs chan func()
+	if d.Kind == "print" {
+		jobs = make(chan func())
+		ds.printing, ds.jobs, ds.ended = asks, jobs, make(chan struct{})
+	}
 	ds.mu.Unlock()
 	defer func() {
 		ds.mu.Lock()
+		if jobs != nil {
+			close(ds.ended)
+			ds.printing, ds.jobs, ds.ended = nil, nil, nil
+		}
 		ds.cancel = nil
 		ds.mu.Unlock()
 	}()
@@ -123,10 +139,15 @@ func (z *Zero) ask(d Dialog) (a DialogAnswer, ok bool) {
 	}
 	got := make(chan DialogAnswer, 1)
 	go func() { got <- ds.fn(ctx, t, d) }()
-	select {
-	case a = <-got:
-	case <-ctx.Done():
-		a = DialogAnswer{}
+	for open := true; open; {
+		select {
+		case a = <-got:
+			open = false
+		case <-ctx.Done():
+			a, open = DialogAnswer{}, false
+		case f := <-jobs:
+			f()
+		}
 	}
 	if a.NoMore {
 		ds.quiet = true
@@ -174,6 +195,37 @@ func dialogText(s string) string {
 	return s
 }
 
+// print asks for the page to be printed: once it's loaded, if it hasn't
+// yet.
+func (e *scriptEnv) print() {
+	if !e.loading() {
+		e.scriptDialog(Dialog{Kind: "print"})
+		e.z.donePrinting()
+		return
+	}
+	if e.printLate {
+		return
+	}
+	e.printLate = true
+	var look func()
+	look = func() {
+		e.waits.after(100*time.Millisecond, func() {
+			e.z.top().postQuiet(func() {
+				switch {
+				case e.closed || e.left:
+				case e.loading():
+					look()
+				default:
+					e.printLate = false
+					e.scriptDialog(Dialog{Kind: "print"})
+					e.z.donePrinting()
+				}
+			})
+		})
+	}
+	look()
+}
+
 // setupDialogs is window.alert, confirm and prompt.
 func (e *scriptEnv) setupDialogs(g *js.Object) {
 	text := func(c js.Call, i int) string {
@@ -187,6 +239,10 @@ func (e *scriptEnv) setupDialogs(g *js.Object) {
 		if _, ok := e.scriptDialog(Dialog{Kind: "alert", Text: s}); !ok {
 			e.log("alert", s)
 		}
+		return js.Undefined
+	})
+	g.SetOperation("print", 0, func(js.Call) js.Value {
+		e.print()
 		return js.Undefined
 	})
 	g.SetOperation("confirm", 0, func(c js.Call) js.Value {

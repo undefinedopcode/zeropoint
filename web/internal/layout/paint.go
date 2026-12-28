@@ -179,15 +179,19 @@ func (pg *Page) Paint(p *zp.Painter, sy float32, images PaintImages) {
 	pt.grab, pt.xf = pg.Grab, identityH
 	pt.culls = pg.Grab == nil && !noCull
 	pt.seen = paintings.Add(1)
+	plain := pt.plainPrint(pg.Root)
 	for _, c := range pg.fills() {
-		p.Rect(0, 0, w, h, zc(c))
+		if !plain {
+			p.Rect(0, 0, w, h, zc(c))
+		}
 	}
 	if pg.Root == nil {
 		return
 	}
 	pg.paints++
 	// The root's background images cover the canvas.
-	if r := pg.Root; len(r.Style.Background.Layers) > 0 {
+	if r := pg.Root; plain {
+	} else if len(r.Style.Background.Layers) > 0 {
 		pt.rootImages(r)
 	} else if b := pg.body(); b != nil && r.Style.Background.Color.A == 0 && len(b.Style.Background.Layers) > 0 {
 		pt.rootImages(b)
@@ -940,12 +944,18 @@ func (pt *painter) own(b *Box) {
 		pt.record(b.X, b.Y, b.W, b.H, b.Node, b)
 		pt.recordSVG(b)
 	}
-	if pt.hit != nil || pt.ink {
+	if pt.hit != nil || pt.ink || pt.offSheet(b.Y, b.H) {
 		return
 	}
 	ctl := ControlMode(0)
 	if b.Node != nil && !b.Anonymous && pt.pg.Controls != nil {
-		if ctl = pt.pg.Controls[b.Node]; ctl != 0 {
+		if ctl = pt.pg.Controls[b.Node]; ctl != 0 && pt.pg.Paged != nil {
+			if ctl == ControlBox && pt.printBox(b) {
+				return
+			}
+			ctl = 0
+		}
+		if ctl != 0 {
 			pt.place(b)
 			if ctl == ControlBox {
 				pt.slot(b, b.X, b.Y, b.W, b.H)
@@ -961,11 +971,16 @@ func (pt *painter) own(b *Box) {
 		y, h = y+b.tg.top, b.tg.h
 	}
 	x, y, w, h = pt.snap(x, y, w, h)
-	pt.shadows(x, y, w, h, b, false)
-	if !propagated {
+	plain := pt.plainPrint(b)
+	if !plain {
+		pt.shadows(x, y, w, h, b, false)
+	}
+	if !propagated && !plain {
 		pt.background(x, y, w, h, b, func() { pt.inside(b, func() { pt.flow(b) }) })
 	}
-	pt.shadows(x, y, w, h, b, true)
+	if !plain {
+		pt.shadows(x, y, w, h, b, true)
+	}
 	if o := b.Style.Outline; o.Visible() {
 		dx, dy, tx, ty, clip := pt.dx, pt.dy, pt.tx, pt.ty, pt.t.List.Clip()
 		pt.outlines = append(pt.outlines, func() {
@@ -1002,7 +1017,7 @@ func (pt *painter) own(b *Box) {
 // scrollbar shows where a scrolled box's view is in what's in it; in a
 // hit test for bars, it notes the bar if it's at the point.
 func (pt *painter) scrollbar(b *Box) {
-	if pt.ink || pt.hit != nil && !pt.hit.bars || b.Node == nil || !pt.pg.cutsOff(b) || b.Style.Hidden() || b.Style.ScrollbarWidth == "none" {
+	if pt.pg.Paged != nil || pt.ink || pt.hit != nil && !pt.hit.bars || b.Node == nil || !pt.pg.cutsOff(b) || b.Style.Hidden() || b.Style.ScrollbarWidth == "none" {
 		return
 	}
 	s := b.Style
@@ -1085,7 +1100,7 @@ func (pg *Page) ViewPinned() (x, y bool) {
 // sticky is how far a stuck box is moved now: kept inside its
 // scroller's view by its insets, as far as its containing block lets it.
 func (pt *painter) sticky(b *Box) (dx, dy float32) {
-	if b.Kind == Inline || b.Style.Position != "sticky" {
+	if b.Kind == Inline || b.Style.Position != "sticky" || pt.pg.Paged != nil {
 		return 0, 0
 	}
 	var top, bottom float32
@@ -1183,6 +1198,9 @@ func (pt *painter) lines(b *Box) {
 		return
 	}
 	for _, ln := range b.Lines {
+		if pt.offSheet(ln.Y, ln.H) {
+			continue
+		}
 		if ln.Empty || !pt.visible(ln.X-1e4, ln.Y-ln.H, 2e4, ln.H*3) {
 			// Fragments can stick out of short lines; give them room.
 			if !ln.Empty && !pt.visible(-1e4, ln.Y-200, 2e4, ln.H+400) {
@@ -1364,9 +1382,12 @@ func (pt *painter) text(f *Frag) {
 		c = *s.FillColor
 	}
 	c = pt.readable(f.Box, c)
+	if pt.plainPrint(f.Box) {
+		c = onWhite(c)
+	}
 	// Shadows: the first is on top.
 	for i := len(s.TextShadow) - 1; i >= 0; i-- {
-		if sh := s.TextShadow[i]; sh.Color.A > 0 {
+		if sh := s.TextShadow[i]; sh.Color.A > 0 && !(pt.pg.Paged != nil && (sh.Blur > 0 || pt.plainPrint(f.Box))) { // (paper has no blur)
 			pt.textShadow(f, sh)
 		}
 	}
@@ -1405,6 +1426,10 @@ func (pt *painter) glyphs(f *Frag, c style.Color, sk strokeOf, ox, oy float32) {
 	t := pt.t
 	x := t.X + (f.X+ox+pt.dx)*t.Scale
 	y := t.Y + (f.Baseline+oy+pt.dy)*t.Scale
+	if t.List.Vector {
+		t.List.Text, t.List.TextFrom = f.Text, int(f.C0)
+		defer func() { t.List.Text = "" }()
+	}
 	stroke := func() {
 		if sk.w > 0 && sk.c.A > 0 {
 			t.Text.StrokeGlyphs(t.List, f.Glyphs, x, y, t.Scale, sk.w, rc(sk.c), t.Opacity)
@@ -1899,6 +1924,10 @@ func (pt *painter) replaced(b *Box) {
 	}
 	x, y = x+pt.dx, y+pt.dy
 	s := b.Style
+	if pt.pg.Paged != nil && r.Control != "" {
+		pt.printControl(b, x, y, w, h)
+		return
+	}
 	switch r.Control {
 	case "checkbox", "radio":
 		rad := float32(2)

@@ -229,6 +229,10 @@ type Zero struct {
 	mousePass                        int       // which of an event's two mouse fires (0: both)
 	pointerOut                       bool      // a drag had the pointer: only the mouse is to leave what it was on
 	frames                           map[*dom.Node]*zframe
+	printing                         bool                  // laid out for paper (Print)
+	vector                           bool                  // painted as outlines, in a page that's printed
+	drawScale                        float32               // the pixels to a CSS pixel, painting
+	floatDown                        map[*dom.Node]float32 // printing: layout.Paged.Down
 	frameOver, frameHeld, frameFocus *zframe
 	host                             *frameHost
 	waits                            waits
@@ -457,6 +461,7 @@ func NewZero(o ZeroOptions) *Zero {
 var _ Engine = (*Zero)(nil)
 
 type zeroDoc struct {
+	printed  bool                       // it's heard beforeprint, and not afterprint yet
 	chosen   map[*dom.Node][]chosenFile // the files its file inputs have
 	pdf      *pdfText                   // a PDF's, over its pages
 	hider    *pageHider                 // what's hidden in it (nil: nothing, or it's not been asked)
@@ -982,7 +987,7 @@ func xmlType(ctype string) bool {
 func (z *Zero) env(w, h float32, dark bool) css.Env {
 	sg := z.screen()
 	return css.Env{Width: float64(max(w, 1)), Height: float64(max(h, 1)), DeviceWidth: float64(sg.W), DeviceHeight: float64(sg.H),
-		Scale: 1, Dark: dark, ReducedMotion: z.reduced, Scripting: z.scripts && !z.ownScriptsOff}
+		Scale: 1, Print: z.printing, Dark: dark && !z.printing, ReducedMotion: z.reduced, Scripting: z.scripts && !z.ownScriptsOff}
 }
 
 // scanEnv is imageEnv for a page not parsed yet.
@@ -1511,6 +1516,7 @@ func (z *Zero) Paint(p *zp.Painter) {
 	z.mu.Lock()
 	k := z.zoomed()
 	z.mu.Unlock()
+	z.vector = t.List.Vector
 	f := z.record(t.Text, w/k, h/k, t.Scale*k, p.Now(), p.ReducedMotion())
 	f.put(t)
 	if f.animate {
@@ -1560,7 +1566,7 @@ func (z *Zero) paint(p *zp.Painter) {
 	pt := time.Now()
 	z.scriptHighlight()
 	z.customHighlights()
-	z.painting = true
+	z.painting, z.drawScale = true, p.Scale()
 	z.paintPage(p)
 	z.painting = false
 	z.paintCaret(p)
@@ -2228,7 +2234,7 @@ func (z *Zero) newLayout(d *zeroDoc, ts *text.System) *layout.Layout {
 	if d.memo == nil {
 		d.memo = layout.NewMemo()
 	}
-	l := &layout.Layout{Text: ts, Images: z.image, Quirks: d.dom.Quirks, Memo: d.memo}
+	l := &layout.Layout{Text: ts, Images: z.image, Quirks: d.dom.Quirks, Memo: d.memo, FloatDown: z.floatDown}
 	if d.fonts != nil {
 		l.WebFont = d.fonts.webFont
 	}

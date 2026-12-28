@@ -78,6 +78,7 @@ type sizedImage struct {
 	w, h int
 	data *zp.ImageData
 	room [4]int // of w and h, what's round the picture (Spill)
+	unit float64
 }
 
 // image is an image's natural size for layout, fetching it the first
@@ -473,8 +474,12 @@ func (z *Zero) svgPixels(im *zeroImage, doc *svg.Doc, w, h int, room [4]int) *zp
 	if im.waiting && im.waitedAt != z.imagesDone {
 		im.sized, im.waiting = nil, false
 	}
+	unit := 1.0
+	if z.painting && z.drawScale > 0 && doc.ViewBox[2] <= 0 {
+		unit = float64(z.drawScale)
+	}
 	for i, s := range im.sized {
-		if s.w == w && s.h == h && s.room == room {
+		if s.w == w && s.h == h && s.room == room && s.unit == unit {
 			if i > 0 { // most recent first
 				copy(im.sized[1:i+1], im.sized[:i])
 				im.sized[0] = s
@@ -483,9 +488,10 @@ func (z *Zero) svgPixels(im *zeroImage, doc *svg.Doc, w, h int, room [4]int) *zp
 		}
 	}
 	im.waiting = false // (until it's drawn without one)
+	doc.Unit = unit
 	d := zp.NewImageRGBA(w, h, z.renderSVG(doc, w, h))
 	im.waitedAt = z.imagesDone
-	im.sized = append([]sizedImage{{w, h, d, room}}, im.sized...)
+	im.sized = append([]sizedImage{{w, h, d, room, unit}}, im.sized...)
 	if len(im.sized) > 4 {
 		im.sized = im.sized[:4]
 	}

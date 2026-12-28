@@ -15,6 +15,7 @@ type Sheet struct {
 	Rules      []*StyleRule
 	Imports    []Import
 	FontFaces  []FontFace
+	Pages      []PageRule
 	Keyframes  []Keyframes
 	// Functions are the @function rules, in order.
 	Functions []CustomFunction
@@ -75,6 +76,14 @@ type FontFace struct {
 	Decls []Decl
 	Media []MediaList
 	Layer int
+}
+
+// PageRule is an @page rule: which pages it's for ("" all of them), and
+// what it says of them.
+type PageRule struct {
+	Selector string
+	Decls    []Decl
+	Media    []MediaList
 }
 
 // Keyframes is an @keyframes rule.
@@ -545,6 +554,11 @@ func (p *parser) atRule(ts []Token, i int, c ctx) int {
 		if isBlock {
 			decls, _ := p.block(body, ctx{layer: -1}, nil)
 			p.sheet.FontFaces = append(p.sheet.FontFaces, FontFace{Decls: decls, Media: c.media, Layer: c.layer})
+		}
+	case "page":
+		if isBlock && c.parent == nil {
+			decls, _ := p.block(body, ctx{layer: -1}, nil)
+			p.sheet.Pages = append(p.sheet.Pages, PageRule{Selector: strings.ToLower(strings.TrimSpace(Serialize(pre))), Decls: decls, Media: c.media})
 		}
 	case "position-try":
 		if isBlock && len(pre) == 1 && pre[0].Kind == Ident && strings.HasPrefix(pre[0].Value, "--") {

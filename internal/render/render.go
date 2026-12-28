@@ -127,6 +127,21 @@ type Glyph struct {
 	// Gray draws a subpixel (LCD) glyph with its mean coverage in every
 	// channel (List.Gray).
 	Gray bool
+	// Vec, in a list of outlines (List.Vector), is the glyph itself: Rect
+	// is then as wide and high as its em, its origin at the bottom left.
+	Vec *VecGlyph
+}
+
+// VecGlyph is a glyph of a font, for what draws outlines (a PDF).
+type VecGlyph struct {
+	Face any // *font.Face
+	ID   uint32
+	// Bold thickens it, and Slant slants it, for a font without the style.
+	Bold, Slant bool
+	Up          bool    // it's turned back a quarter, in a vertical line
+	Squeeze     float32 // how wide it's drawn (1: as it is)
+	Stroke      float32 // its outline is drawn as a line this wide (0: it's filled)
+	Text        string  // what it says
 }
 
 // Kind tells which slice a Batch indexes.
@@ -342,6 +357,12 @@ type List struct {
 	// colours, which are only right over what's behind them: not in a
 	// layer that's faded, blurred or moving about.
 	Gray bool
+	// Vector has text added as the fonts' glyphs (Glyph.Vec), not as
+	// pixels from the atlas: for what isn't a screen. Text is what the
+	// glyphs being added say, their clusters counted from TextFrom.
+	Vector   bool
+	Text     string
+	TextFrom int
 
 	Quads     []Quad
 	Shadows   []Shadow

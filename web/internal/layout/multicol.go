@@ -79,6 +79,7 @@ type span struct{ a, b float32 }
 type breaks struct {
 	mono, gaps []span
 	forced     []float32
+	abs        bool // boxes and lines are where they are in the page
 }
 
 // splits says whether content may break between columns inside c.
@@ -151,7 +152,11 @@ func (bk *breaks) add(b *Box, oy float32) {
 			if e := c.B[2] + c.P[2]; e > 0 {
 				bk.mono = append(bk.mono, span{y + c.H - e - 1, y + c.H})
 			}
-			bk.add(c, y)
+			in := y
+			if bk.abs {
+				in = oy
+			}
+			bk.add(c, in)
 		} else {
 			bk.mono = append(bk.mono, span{y, y + c.H})
 		}
@@ -224,24 +229,35 @@ func (bk *breaks) cut(y float32) (stop, next float32) {
 // columns (or as many as its height ownH, if it has one, needs), and
 // gives their height.
 func (l *Layout) balance(b *Box, flowH, ownH float32, n int, cw, gap float32) float32 {
+	return balance(b, flowH, ownH, n, cw, gap, nil)
+}
+
+// balance is Layout.balance; room, if not nil, breaks the columns
+// between sheets of paper too: it's how far it is from y (from b's top)
+// to the end of the sheet, and where the next starts.
+func balance(b *Box, flowH, ownH float32, n int, cw, gap float32, room func(y float32) (h, next float32)) float32 {
 	top := b.B[0] + b.P[0]
+	var oy float32
+	if room != nil {
+		oy = -b.Y // (it's been put where it goes in the page)
+	}
 	// The content ends at its last box's border edge: the margin after
 	// is cut off at the columns' end.
 	end := top
 	for _, ln := range b.Lines {
-		end = max(end, ln.Y+ln.H)
+		end = max(end, oy+ln.Y+ln.H)
 	}
 	for _, c := range b.Children {
 		if c.Kind == Block && !isAbs(c) {
-			end = max(end, c.Y+c.H)
+			end = max(end, oy+c.Y+c.H)
 		}
 	}
 	if end <= top {
 		end = top + flowH
 	}
 	flowH = end - top
-	var bk breaks
-	bk.add(b, 0)
+	bk := breaks{abs: room != nil}
+	bk.add(b, oy)
 	bk.merge()
 	// fill cuts the content from start to end into columns h tall
 	// (taller where what won't break is), giving where each starts and
@@ -308,7 +324,7 @@ func (l *Layout) balance(b *Box, flowH, ownH float32, n int, cw, gap float32) fl
 			sps = append(sps, c)
 		}
 	}
-	if len(sps) == 0 {
+	if len(sps) == 0 && room == nil {
 		starts, most := set(top, end, ownH)
 		for k, st := range starts {
 			cs.pieces = append(cs.pieces, piece{st, colAt(k), top})
@@ -323,13 +339,13 @@ func (l *Layout) balance(b *Box, flowH, ownH float32, n int, cw, gap float32) fl
 		// last's: the margins round it are between it and what's next.)
 		first, last := to, from
 		for _, ln := range b.Lines {
-			if ln.Y >= from-0.01 && ln.Y+ln.H <= to+0.01 {
-				first, last = min(first, ln.Y), max(last, ln.Y+ln.H)
+			if y := oy + ln.Y; y >= from-0.01 && y+ln.H <= to+0.01 {
+				first, last = min(first, y), max(last, y+ln.H)
 			}
 		}
 		for _, c := range b.Children {
-			if c.Kind == Block && !isAbs(c) && !spanner(c) && c.Y >= from-0.01 && c.Y < to {
-				first, last = min(first, c.Y), max(last, c.Y+c.H)
+			if y := oy + c.Y; c.Kind == Block && !isAbs(c) && !spanner(c) && y >= from-0.01 && y < to {
+				first, last = min(first, y), max(last, y+c.H)
 			}
 		}
 		if last <= first+0.01 {
@@ -338,6 +354,38 @@ func (l *Layout) balance(b *Box, flowH, ownH float32, n int, cw, gap float32) fl
 		}
 		out += first - from
 		starts, most := set(first, last, -1)
+		for try := 0; room != nil && try < 2000; try++ {
+			h, next := room(out)
+			if most <= h+0.5 {
+				break
+			}
+			// (as much as the sheet's columns take, and how tall)
+			ss, m, more := []float32{first}, float32(0), true
+			for i := 0; i < n && more; i++ {
+				stop, next := bk.at(ss[i], max(h, 1), last)
+				m = max(m, stop-ss[i])
+				if more = next > ss[i]; more {
+					ss = append(ss, next)
+				}
+			}
+			if m > h+0.5 && try%2 == 0 {
+				out = next // (there's no room for a line of it)
+				continue
+			}
+			// The sheet's filled, and the rest goes on to the next.
+			k := min(n, len(ss))
+			cs.sets = append(cs.sets, colSet{len(cs.pieces), k, out, m})
+			for i, st := range ss[:k] {
+				cs.pieces = append(cs.pieces, piece{st, colAt(i), out})
+			}
+			if k == len(ss) {
+				out += m + (to - last)
+				return
+			}
+			first, out = ss[k], next
+			starts, most = set(first, last, -1)
+			try = -1
+		}
 		cs.sets = append(cs.sets, colSet{len(cs.pieces), len(starts), out, most})
 		for k, st := range starts {
 			cs.pieces = append(cs.pieces, piece{st, colAt(k), out})
@@ -348,10 +396,15 @@ func (l *Layout) balance(b *Box, flowH, ownH float32, n int, cw, gap float32) fl
 		out += most + (to - last) // (and the margin after it)
 	}
 	for _, sp := range sps {
-		addSet(sp.Y)
-		cs.pieces = append(cs.pieces, piece{sp.Y, 0, out})
+		addSet(oy + sp.Y)
+		if room != nil {
+			if h, next := room(out); sp.H > h {
+				out = next
+			}
+		}
+		cs.pieces = append(cs.pieces, piece{oy + sp.Y, 0, out})
 		out += sp.H
-		from = sp.Y + sp.H
+		from = oy + sp.Y + sp.H
 	}
 	addSet(max(end, from))
 	return out - top

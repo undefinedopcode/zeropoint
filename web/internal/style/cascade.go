@@ -144,6 +144,8 @@ type Styler struct {
 	// and font loading.
 	Keyframes map[string]css.Keyframes
 	FontFaces []FontFaceRule
+	// Pages are the @page rules, for printing.
+	Pages []css.PageRule
 	// tries are the @position-try rules by name (the one that wins: the
 	// later layer, unlayered last, then the later rule).
 	tries map[string]*tryRule
@@ -588,6 +590,9 @@ func (st *Styler) build(sh *css.Sheet, origin Origin, base *url.URL, layer strin
 	for _, x := range sh.FontFaces {
 		cond(x.Media)
 	}
+	for _, x := range sh.Pages {
+		cond(x.Media)
+	}
 	if layer != "" {
 		st.layer(layer)
 	}
@@ -718,6 +723,11 @@ func (st *Styler) build(sh *css.Sheet, origin Origin, base *url.URL, layer strin
 	for _, f := range sh.FontFaces {
 		if holds(f.Media) {
 			st.FontFaces = append(st.FontFaces, FontFaceRule{f, base, layerAt(f.Layer)})
+		}
+	}
+	for _, p := range sh.Pages {
+		if holds(p.Media) {
+			st.Pages = append(st.Pages, p)
 		}
 	}
 }

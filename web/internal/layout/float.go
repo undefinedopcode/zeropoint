@@ -131,6 +131,9 @@ func (l *Layout) float(f *Box, cbW, cbH float32, fc *floats, y, cl, cr, ox, oy f
 	if c := f.Style.Clear; c != "none" && c != "" {
 		y = max(y, fc.clearY(c))
 	}
+	if f.Node != nil {
+		y += l.FloatDown[f.Node]
+	}
 	x, y := fc.place(f.Style.Float == "right", max(0, fw), max(0, fh), y, cl, cr)
 	f.X, f.Y = x-ox+f.M[3], y-oy+f.M[0]
 }
