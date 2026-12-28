@@ -507,7 +507,7 @@ func (c *computer) transforms(v []css.Token) []TransformFn {
 				break
 			}
 			d, ok1 := ln(0)
-			f.N[0], ok = float64(d.Resolve(0)), ok1 && !d.hasPct() && d.Resolve(0) >= 0 && len(args) == 1
+			f.N[0], ok = max(float64(d.Resolve(0)), 1e-9), ok1 && !d.hasPct() && d.Resolve(0) >= 0 && len(args) == 1
 		case "matrix3d":
 			f.Name = "matrix3d"
 			if len(args) != 16 {
@@ -538,6 +538,9 @@ func (c *computer) transforms(v []css.Token) []TransformFn {
 				return nil
 			}
 			for i := range 6 {
+				if len(args[i]) == 1 && args[i][0].Kind == css.Percentage {
+					return nil
+				}
 				f.N[i], ok = num(i, 0)
 				if !ok {
 					break
@@ -644,6 +647,7 @@ func (c *computer) paintValues() {
 	s.Rotate, s.Scale = c.worked(s.Rotate), c.worked(s.Scale)
 	s.Translate = c.absolute(s.Translate)
 	s.Individual = [3]*TransformFn{c.individual("translate", s.Translate), c.individual("rotate", s.Rotate), c.individual("scale", s.Scale)}
+	s.Transform = c.absolute(s.Transform)
 	s.setOwnTransforms(c.transforms(s.Transform))
 	s.Filters, _ = c.filters(s.Filter)
 	if len(s.Filters) > 0 {
@@ -655,6 +659,7 @@ func (c *computer) paintValues() {
 	}
 	c.clips()
 	s.TransformOriginX, s.TransformOriginY = Pct(50), Pct(50)
+	s.TransformOrigin = c.absolute(s.TransformOrigin)
 	if len(s.TransformOrigin) > 0 {
 		ws := words(css.TrimWS(s.TransformOrigin))
 		s.TransformOriginZ = 0

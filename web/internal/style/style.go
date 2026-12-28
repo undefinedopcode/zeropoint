@@ -257,6 +257,9 @@ type Reset struct {
 	// Preserve3D is transform-style: preserve-3d (children share their
 	// parent's 3D space); BackfaceHidden backface-visibility: hidden.
 	Preserve3D, BackfaceHidden bool
+	// TransformNone is that transform was said to be none: an SVG
+	// element's transform attribute is passed over.
+	TransformNone bool
 	// TransformBox is transform-box ("": view-box, as it is for HTML).
 	TransformBox string
 

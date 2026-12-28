@@ -1,6 +1,7 @@
 package svg
 
 import (
+	"math"
 	"strconv"
 	"strings"
 
@@ -36,17 +37,19 @@ func (r *renderer) turned0(n *node, p map[string]string, m icon.Affine, st, pst 
 	}
 	f := strings.Fields(p["-zp-transform"])
 	if len(f) != 15 {
-		if t, ok := p["transform"]; ok {
-			return m.Mul(parseTransform(t))
+		if t := p["transform"]; t != "" && t != n.attr["transform"] {
+			if a, ok := cssTransform(t); ok {
+				return m.Mul(a)
+			}
 		}
-		return m
+		return m.Mul(parseTransform(n.attr["transform"]))
 	}
 	// The reference box: the viewport, from the user space's origin, or
 	// the element's own.
 	x, y, w, h := 0.0, 0.0, r.vp[0], r.vp[1]
 	if f[14] != "view-box" {
 		x, y, w, h = 0, 0, 0, 0
-		if b, ok := r.stillBox(n, m, pst); ok {
+		if b, ok := r.stillBox(n, m, pst, f[14] == "stroke-box" || f[14] == "border-box"); ok {
 			x, y, w, h = b[0], b[1], b[2]-b[0], b[3]-b[1]
 		}
 	}
@@ -69,7 +72,90 @@ func StyleTransform(text string, x, y, w, h float64) icon.Affine {
 }
 
 // stillBox is n's bounding box before its transform, in its parent's
-// user space (whose transform is m).
-func (r *renderer) stillBox(n *node, m icon.Affine, st state) ([4]float64, bool) {
-	return (&renderer{d: r.d, vp: r.vp, used: r.used, ctx: r.ctx, still: n}).bboxOf(n, m, st, m)
+// user space (whose transform is m), with its strokes if stroked.
+func (r *renderer) stillBox(n *node, m icon.Affine, st state, stroked bool) ([4]float64, bool) {
+	return (&renderer{d: r.d, vp: r.vp, used: r.used, ctx: r.ctx, still: n, stroked: stroked}).bboxOf(n, m, st, m)
+}
+
+// cssTransform reads a transform as style sheets write it (an SVG file's
+// own: a page's come worked out): its functions with units, or the ones
+// attributes don't have. False if it's no good.
+func cssTransform(s string) (icon.Affine, bool) {
+	s = strings.TrimSpace(s)
+	if s == "none" {
+		return icon.Identity, true
+	}
+	m := icon.Identity
+	for s != "" {
+		open, close := strings.IndexByte(s, '('), strings.IndexByte(s, ')')
+		if open < 0 || close < open {
+			return icon.Identity, false
+		}
+		name := strings.ToLower(strings.TrimSpace(s[:open]))
+		var v []float64
+		for _, a := range strings.FieldsFunc(s[open+1:close], func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\n' }) {
+			n := 1.0
+			for _, u := range [...]struct {
+				unit string
+				of   float64
+			}{{"px", 1}, {"deg", 1}, {"grad", .9}, {"rad", 180 / math.Pi}, {"turn", 360}, {"%", .01}} {
+				if b, ok := strings.CutSuffix(a, u.unit); ok {
+					a, n = b, u.of
+					break
+				}
+			}
+			f, err := strconv.ParseFloat(a, 64)
+			if err != nil {
+				return icon.Identity, false
+			}
+			v = append(v, f*n)
+		}
+		s = strings.TrimSpace(s[close+1:])
+		if len(v) == 0 {
+			return icon.Identity, false
+		}
+		two := func(def float64) float64 {
+			if len(v) > 1 {
+				return v[1]
+			}
+			return def
+		}
+		tan := func(d float64) float64 { return math.Tan(d * math.Pi / 180) }
+		t := icon.Identity
+		switch name {
+		case "matrix":
+			if len(v) != 6 {
+				return icon.Identity, false
+			}
+			t = icon.Affine(v)
+		case "translate":
+			t[4], t[5] = v[0], two(0)
+		case "translatex":
+			t[4] = v[0]
+		case "translatey":
+			t[5] = v[0]
+		case "scale":
+			t[0], t[3] = v[0], two(v[0])
+		case "scalex":
+			t[0] = v[0]
+		case "scaley":
+			t[3] = v[0]
+		case "rotate", "rotatez":
+			sin, cos := math.Sincos(v[0] * math.Pi / 180)
+			t = icon.Affine{cos, sin, -sin, cos, 0, 0}
+			if len(v) == 3 { // (as attributes have it: files do)
+				t = icon.Affine{1, 0, 0, 1, v[1], v[2]}.Mul(t).Mul(icon.Affine{1, 0, 0, 1, -v[1], -v[2]})
+			}
+		case "skew":
+			t[2], t[1] = tan(v[0]), tan(two(0))
+		case "skewx":
+			t[2] = tan(v[0])
+		case "skewy":
+			t[1] = tan(v[0])
+		default:
+			return icon.Identity, false
+		}
+		m = m.Mul(t)
+	}
+	return m, true
 }

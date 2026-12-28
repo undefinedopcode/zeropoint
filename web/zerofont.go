@@ -54,7 +54,8 @@ type fontSet struct {
 	groups map[string]int    // family and unicode ranges → the text system's family for them
 	files  int               // fetched for the page
 	news   []*webFace        // whose state changed since scripts were told
-	tell   func()            // tells them there's news
+	tell   func()            // tells them there's news (unlock does it)
+	told   bool              // it has
 
 	// needs is the document's: dueFonts is a face come, or one in use has gone or changed: the page is
 	// to be laid out for it. stale: the text system's are to be added
@@ -108,7 +109,7 @@ type webFace struct {
 // newFontSet reads a document's @font-face rules (those whose media
 // match).
 func newFontSet(n *needs, rules []style.FontFaceRule, env css.Env) *fontSet {
-	fs := &fontSet{needs: n, id: fontDocs.Add(1), names: map[string]string{}}
+	fs := &fontSet{told: true, needs: n, id: fontDocs.Add(1), names: map[string]string{}}
 	fs.rules(rules, env)
 	return fs
 }
@@ -118,7 +119,7 @@ func newFontSet(n *needs, rules []style.FontFaceRule, env css.Env) *fontSet {
 // whose rules are as they were stay as they are.
 func (fs *fontSet) rules(rules []style.FontFaceRule, env css.Env) {
 	fs.mu.Lock()
-	defer fs.mu.Unlock()
+	defer fs.unlock()
 	var from []*css.Decl
 	var now []style.FontFaceRule
 	for _, r := range rules {
@@ -364,7 +365,7 @@ func (z *Zero) startFonts(d *zeroDoc, now bool) {
 		return
 	}
 	fs.mu.Lock()
-	defer fs.mu.Unlock()
+	defer fs.unlock()
 	fs.scan = false
 	if !slices.ContainsFunc(fs.faces, func(f *webFace) bool { return f.state == faceIdle }) {
 		return
@@ -466,7 +467,7 @@ func lookOf(f style.Font) fontLook {
 // drawn fetches the faces text a canvas draws in font f takes.
 func (fs *fontSet) drawn(z *Zero, ref *url.URL, f style.Font, text string) {
 	fs.mu.Lock()
-	defer fs.mu.Unlock()
+	defer fs.unlock()
 	if !slices.ContainsFunc(fs.faces, func(f *webFace) bool { return f.state == faceIdle }) {
 		return
 	}
@@ -509,15 +510,28 @@ func (fs *fontSet) load(z *Zero, ref *url.URL, faces []*webFace, asked bool) {
 func (fs *fontSet) turn(f *webFace, state int) {
 	f.state = state
 	fs.news = append(fs.news, f)
-	if fs.tell != nil {
-		fs.tell()
+	fs.told = false
+}
+
+// unlock lets go of fs.mu, and then tells scripts of any news: what does
+// that takes the page's lock, which a paint holds as it asks for a font
+// (an SVG's text).
+func (fs *fontSet) unlock() {
+	tell := fs.tell
+	if fs.told || tell == nil {
+		tell = nil
+	}
+	fs.told = true
+	fs.mu.Unlock()
+	if tell != nil {
+		tell()
 	}
 }
 
 // loading says whether any of the set's faces is being fetched.
 func (fs *fontSet) loading() bool {
 	fs.mu.Lock()
-	defer fs.mu.Unlock()
+	defer fs.unlock()
 	return slices.ContainsFunc(fs.faces, func(f *webFace) bool { return f.state == faceLoading })
 }
 
@@ -571,7 +585,7 @@ func (z *Zero) fetchFont(fs *fontSet, ref *url.URL, faces []*webFace) {
 			fs.came(f, font, axes)
 		}
 	}
-	fs.mu.Unlock()
+	fs.unlock()
 	if font != nil {
 		z.restyled() // a frame, to add it
 	}
@@ -624,7 +638,7 @@ func (z *Zero) addFonts(d *zeroDoc, ts *text.System) bool {
 		return false
 	}
 	fs.mu.Lock()
-	defer fs.mu.Unlock()
+	defer fs.unlock()
 	if !fs.needs.take(dueFonts) {
 		return false
 	}
@@ -733,7 +747,7 @@ func (fs *fontSet) webFont(family string) string {
 		return ""
 	}
 	fs.mu.Lock()
-	defer fs.mu.Unlock()
+	defer fs.unlock()
 	return fs.names[font.NormalizeFamily(strings.Trim(family, `"`))]
 }
 
@@ -745,7 +759,7 @@ func (z *Zero) dropFonts(d *zeroDoc, ts *text.System) {
 		return
 	}
 	fs.mu.Lock()
-	defer fs.mu.Unlock()
+	defer fs.unlock()
 	fs.drop(ts)
 }
 

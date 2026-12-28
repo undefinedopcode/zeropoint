@@ -172,13 +172,15 @@ type measurer struct {
 	// boxing: it measures only the bounding box of what's drawn, in the
 	// space inv takes the device's to.
 	boxing bool
-	inv    icon.Affine
-	box    [4]float64
-	w, h   int
-	base   uint64   // the document's rules' hash
-	stack  []string // the clips and groups being drawn in
-	items  []paintItem
-	keys   map[*node]string
+	// stroked: and its strokes.
+	stroked bool
+	inv     icon.Affine
+	box     [4]float64
+	w, h    int
+	base    uint64   // the document's rules' hash
+	stack   []string // the clips and groups being drawn in
+	items   []paintItem
+	keys    map[*node]string
 }
 
 func (ms *measurer) push(s string) { ms.stack = append(ms.stack, s) }
@@ -246,7 +248,10 @@ func (ms *measurer) paintKey(r *renderer, p paint, st state) string {
 // shape is told of a shape that would be painted.
 func (ms *measurer) shape(r *renderer, segs []icon.Seg, name string, m icon.Affine, st state) {
 	if ms.boxing {
-		t := ms.inv.Mul(m)
+		t, by := ms.inv.Mul(m), 0.0
+		if ms.stroked && !st.stroke.none {
+			by = st.strokeW / 2 * t.Scale()
+		}
 		for _, s := range segs {
 			n := 1
 			switch s.Op {
@@ -257,7 +262,7 @@ func (ms *measurer) shape(r *renderer, segs []icon.Seg, name string, m icon.Affi
 			}
 			for _, p := range s.P[:n] {
 				q := t.Apply(p)
-				ms.box = union(ms.box, [4]float64{q.X, q.Y, q.X, q.Y})
+				ms.box = union(ms.box, [4]float64{q.X - by, q.Y - by, q.X + by, q.Y + by})
 			}
 		}
 		return

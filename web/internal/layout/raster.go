@@ -129,6 +129,9 @@ func squared(h homog) bool {
 // stepped is a scale to draw at what's seen at s for now: one of a few,
 // not under it, as each has the text drawn anew.
 func stepped(s float64) float64 {
+	if s <= .5 && s > 0 { // (what's huge, and shown small)
+		return math.Ldexp(1, int(math.Ceil(math.Log2(s)-1e-3)))
+	}
 	for _, to := range [...]float64{1, 1.5, 2, 3, 4, 6} {
 		if s <= to*1.001 {
 			return to

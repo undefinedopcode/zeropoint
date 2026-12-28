@@ -2,6 +2,7 @@ package style
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -55,12 +56,27 @@ func (m Mat4) Is2D() bool {
 // reference box a pixel wider and one a pixel taller add to its last
 // column, the origin (pixels, and parts of the box), and which box that
 // is ("": it has none).
-func SVGTransform(s *Style) string {
-	if len(s.Transforms) == 0 {
+//
+// attr is what its transform attribute does (ok: it has one). It counts
+// where its style says nothing of transform, about the style's origin and
+// after its translate, rotate and scale.
+func SVGTransform(s *Style, attr func() (m [6]float64, ok bool)) string {
+	fs := s.Transforms
+	x, y := s.TransformOriginX, s.TransformOriginY
+	if len(s.Transform) == 0 && !s.TransformNone {
+		if a, ok := attr(); ok {
+			if len(fs) == 0 && (s.TransformOrigin == nil || x == Length{} && y == Length{}) {
+				return "" // (the attribute does, by itself)
+			}
+			n := TransformFn{Name: "matrix"}
+			copy(n.N[:], a[:])
+			fs = append(slices.Clip(fs), n)
+		}
+	}
+	if len(fs) == 0 && !s.TransformNone {
 		return ""
 	}
-	m, w, h := Matrix4(s.Transforms, 0, 0), Matrix4(s.Transforms, 1, 0), Matrix4(s.Transforms, 0, 1)
-	x, y := s.TransformOriginX, s.TransformOriginY
+	m, w, h := Matrix4(fs, 0, 0), Matrix4(fs, 1, 0), Matrix4(fs, 0, 1)
 	x0, y0 := x.Resolve(0), y.Resolve(0)
 	var b strings.Builder
 	for _, v := range []float64{m[0], m[4], m[1], m[5], m[3], m[7], w[3] - m[3], w[7] - m[7], h[3] - m[3], h[7] - m[7],
@@ -232,4 +248,27 @@ func transform3dValue(s *Style, p string, w, h float32, sized bool) (string, boo
 		return "visible", true
 	}
 	return "", false
+}
+
+// Flat says whether m has no inverse: it scales by nothing some way.
+func (m Mat4) Flat() bool {
+	d := 0.0
+	for c := range 4 {
+		var in [9]float64 // m without its first row and column c
+		for r := range 3 {
+			k := 0
+			for q := range 4 {
+				if q != c {
+					in[r*3+k] = m[(r+1)*4+q]
+					k++
+				}
+			}
+		}
+		minor := in[0]*(in[4]*in[8]-in[5]*in[7]) - in[1]*(in[3]*in[8]-in[5]*in[6]) + in[2]*(in[3]*in[7]-in[4]*in[6])
+		if c%2 == 1 {
+			minor = -minor
+		}
+		d += m[c] * minor
+	}
+	return d == 0
 }

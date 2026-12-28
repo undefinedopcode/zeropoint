@@ -1464,7 +1464,7 @@ func svgStyle(x, n *dom.Node, s, up *style.Style) string {
 		if len(c.ClipPath) > 0 && (c.ClipPath[0].Kind == css.URL || c.ClipPath[0].Kind == css.Function && strings.EqualFold(c.ClipPath[0].Value, "url")) {
 			b.WriteString(";clip-path:" + css.Serialize(c.ClipPath))
 		}
-		if t := style.SVGTransform(c.Style); t != "" {
+		if t := style.SVGTransform(c.Style, func() ([6]float64, bool) { return svgAttrTransform(x) }); t != "" {
 			b.WriteString(";-zp-transform:" + t)
 		}
 		if x.Anim != nil && x.Anim.Motion != "" {

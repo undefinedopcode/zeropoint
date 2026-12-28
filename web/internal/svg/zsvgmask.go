@@ -18,7 +18,7 @@ import (
 // transform to the device), drawn by its parent's pm and st, and whether
 // it has one.
 func (r *renderer) bboxOf(n *node, pm icon.Affine, st state, m icon.Affine) ([4]float64, bool) {
-	ms := &measurer{boxing: true, inv: m.Invert(), keys: map[*node]string{},
+	ms := &measurer{boxing: true, stroked: r.stroked, inv: m.Invert(), keys: map[*node]string{},
 		box: [4]float64{math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)}}
 	(&renderer{d: r.d, vp: r.vp, used: r.used, measure: ms, ctx: r.ctx, self: n, still: r.still}).draw(n, pm, st)
 	if math.IsInf(ms.box[0], 0) {

@@ -333,6 +333,7 @@ func defaultState() state {
 }
 
 type renderer struct {
+	stroked bool // bboxOf takes in strokes
 	// tainted is that a filter's source says what a page may not know (a
 	// visited link's colour).
 	tainted bool
@@ -1019,55 +1020,81 @@ func autoRadius(v string) bool {
 	return v == "" || v == "auto" || v[0] == '-' && num(strings.TrimRight(v, "abcdefghijklmnopqrstuvwxyz%")) < 0
 }
 
-// parseTransform reads a transform attribute.
+// parseTransform reads a transform attribute: nothing of it, if some of
+// it's wrong (as browsers do).
 func parseTransform(s string) icon.Affine {
 	m := icon.Identity
-	for {
-		s = strings.TrimLeft(s, " ,\t\n\r")
-		open := strings.IndexByte(s, '(')
-		if open < 0 {
-			break
-		}
-		close := strings.IndexByte(s[open:], ')')
-		if close < 0 {
-			break
-		}
-		name := strings.TrimSpace(s[:open])
-		v := numbers(s[open+1 : open+close])
-		s = s[open+close+1:]
-		arg := func(i int, def float64) float64 {
-			if i < len(v) {
-				return v[i]
+	const space = " \t\n\r\f"
+	for first := true; ; first = false {
+		s = strings.TrimLeft(s, space)
+		if !first && strings.HasPrefix(s, ",") {
+			s = strings.TrimLeft(s[1:], space)
+			if s == "" {
+				return icon.Identity
 			}
-			return def
 		}
+		if s == "" {
+			return m
+		}
+		open, close := strings.IndexByte(s, '('), strings.IndexByte(s, ')')
+		if open < 0 || close < open {
+			return icon.Identity
+		}
+		name, args := strings.TrimRight(s[:open], space), s[open+1:close]
+		v := numbers(args)
+		if strings.Trim(args, "+-.0123456789eE, \t\n\r\f") != "" {
+			return icon.Identity // (units, too)
+		}
+		if a := strings.Trim(args, space); strings.HasPrefix(a, ",") || strings.HasSuffix(a, ",") {
+			return icon.Identity
+		}
+		s = s[close+1:]
+		ok := len(v) == 1
 		var t icon.Affine
 		switch name {
 		case "matrix":
-			if len(v) != 6 {
-				continue
+			if ok = len(v) == 6; ok {
+				t = icon.Affine(v)
 			}
-			t = icon.Affine{v[0], v[1], v[2], v[3], v[4], v[5]}
 		case "translate":
-			t = icon.Affine{1, 0, 0, 1, arg(0, 0), arg(1, 0)}
+			if ok = ok || len(v) == 2; ok {
+				t = icon.Affine{1, 0, 0, 1, v[0], 0}
+				if len(v) == 2 {
+					t[5] = v[1]
+				}
+			}
 		case "scale":
-			sx := arg(0, 1)
-			t = icon.Affine{sx, 0, 0, arg(1, sx), 0, 0}
+			if ok = ok || len(v) == 2; ok {
+				t = icon.Affine{v[0], 0, 0, v[len(v)-1], 0, 0}
+			}
 		case "rotate":
-			a := arg(0, 0) * math.Pi / 180
-			cos, sin := math.Cos(a), math.Sin(a)
-			cx, cy := arg(1, 0), arg(2, 0)
-			t = icon.Affine{1, 0, 0, 1, cx, cy}.Mul(icon.Affine{cos, sin, -sin, cos, 0, 0}).Mul(icon.Affine{1, 0, 0, 1, -cx, -cy})
+			if ok = ok || len(v) == 3; ok {
+				sin, cos := math.Sincos(v[0] * math.Pi / 180)
+				if q := v[0] / 90; q == math.Trunc(q) {
+					sin, cos = math.Round(sin), math.Round(cos) // (quarter turns are exact)
+				}
+				cx, cy := 0.0, 0.0
+				if len(v) == 3 {
+					cx, cy = v[1], v[2]
+				}
+				t = icon.Affine{1, 0, 0, 1, cx, cy}.Mul(icon.Affine{cos, sin, -sin, cos, 0, 0}).Mul(icon.Affine{1, 0, 0, 1, -cx, -cy})
+			}
 		case "skewX":
-			t = icon.Affine{1, 0, math.Tan(arg(0, 0) * math.Pi / 180), 1, 0, 0}
+			if ok {
+				t = icon.Affine{1, 0, math.Tan(v[0] * math.Pi / 180), 1, 0, 0}
+			}
 		case "skewY":
-			t = icon.Affine{1, math.Tan(arg(0, 0) * math.Pi / 180), 0, 1, 0, 0}
+			if ok {
+				t = icon.Affine{1, math.Tan(v[0] * math.Pi / 180), 0, 1, 0, 0}
+			}
 		default:
-			continue
+			ok = false
+		}
+		if !ok {
+			return icon.Identity
 		}
 		m = m.Mul(t)
 	}
-	return m
 }
 
 // ------------------------------------------------------- style sheets --

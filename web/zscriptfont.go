@@ -2,6 +2,7 @@ package web
 
 import (
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
@@ -97,7 +98,7 @@ func (e *scriptEnv) setupFonts(host *js.Object) {
 	op("fontDescribe", func(c js.Call) any {
 		f, fs := face(c), e.fontSet()
 		fs.mu.Lock()
-		defer fs.mu.Unlock()
+		defer fs.unlock()
 		if name := c.Arg(1).String(); name == "font-family" {
 			f.setFamily(c.Arg(2).String())
 		} else if !f.describe(name, c.Arg(2).String()) {
@@ -116,7 +117,7 @@ func (e *scriptEnv) setupFonts(host *js.Object) {
 	op("fontState", func(c js.Call) any {
 		fs := e.fontSet()
 		fs.mu.Lock()
-		defer fs.mu.Unlock()
+		defer fs.unlock()
 		return face(c).status()
 	})
 	// fontNews(fn): fn is called, as a task, when faces' states change.
@@ -124,18 +125,17 @@ func (e *scriptEnv) setupFonts(host *js.Object) {
 	op("fontNews", func(c js.Call) any {
 		fs := e.fontSet()
 		fs.mu.Lock()
-		defer fs.mu.Unlock()
+		defer fs.unlock()
 		if fn, ok := assertFunction(c.Arg(0)); ok {
-			told := false // (under fs.mu)
+			var told atomic.Bool
 			fs.tell = func() {
-				if told {
+				if told.Swap(true) {
 					return
 				}
-				told = true
 				e.post(func() {
 					fs.mu.Lock()
-					told = false
-					fs.mu.Unlock()
+					told.Store(false)
+					fs.unlock()
 					e.guard("a font's loading", func() error {
 						_, err := fn(js.Undefined)
 						return err
@@ -143,7 +143,7 @@ func (e *scriptEnv) setupFonts(host *js.Object) {
 				})
 			}
 			if len(fs.news) > 0 {
-				fs.tell()
+				fs.told = false // (as fs.mu is let go of)
 			}
 			return nil
 		}
@@ -155,7 +155,7 @@ func (e *scriptEnv) setupFonts(host *js.Object) {
 	op("fontRules", func(c js.Call) any {
 		fs := fresh()
 		fs.mu.Lock()
-		defer fs.mu.Unlock()
+		defer fs.unlock()
 		var out []*webFace
 		for _, f := range fs.faces {
 			if !f.script {
@@ -168,7 +168,7 @@ func (e *scriptEnv) setupFonts(host *js.Object) {
 	op("fontPut", func(c js.Call) any {
 		f, fs := face(c), e.fontSet()
 		fs.mu.Lock()
-		defer fs.mu.Unlock()
+		defer fs.unlock()
 		if on := c.Arg(1).Truthy(); on && !f.in {
 			f.in, fs.scan = true, true
 			f.put = f.state == faceReady
@@ -189,7 +189,7 @@ func (e *scriptEnv) setupFonts(host *js.Object) {
 	op("fontLoad", func(c js.Call) any {
 		fs := e.fontSet()
 		fs.mu.Lock()
-		defer fs.mu.Unlock()
+		defer fs.unlock()
 		fs.load(e.z, e.d.url, []*webFace{face(c)}, true)
 		return nil
 	})
@@ -203,7 +203,7 @@ func (e *scriptEnv) setupFonts(host *js.Object) {
 		rs.add(c.Arg(1).String())
 		fs := fresh()
 		fs.mu.Lock()
-		defer fs.mu.Unlock()
+		defer fs.unlock()
 		return list(fs.matching(lookOf(f), &rs))
 	})
 	// fontsSettled(): the page is laid out, with every face its text takes

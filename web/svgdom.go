@@ -239,8 +239,14 @@ func (e *scriptEnv) svgOwnTransform(n *dom.Node) icon.Affine {
 }
 
 func (e *scriptEnv) svgTransform(n *dom.Node) icon.Affine {
-	if c := style.Of(n); c != nil && len(c.Transforms) > 0 {
-		t := style.SVGTransform(c.Style)
+	t := ""
+	if c := style.Of(n); c != nil {
+		t = style.SVGTransform(c.Style, func() ([6]float64, bool) {
+			a := n.AttrNow("transform")
+			return svg.Transform(a), a != ""
+		})
+	}
+	if t != "" {
 		if strings.HasSuffix(t, "view-box") {
 			w, h := e.svgViewport(n)
 			return svg.StyleTransform(t, 0, 0, w, h)

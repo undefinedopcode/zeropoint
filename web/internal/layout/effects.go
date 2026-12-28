@@ -53,7 +53,7 @@ func space3D(b *Box) (style.Mat4, bool) {
 		// The reference box: the border box (view-box, for HTML), or the
 		// content box.
 		x, y, w, h := b.X, b.Y, b.W, b.H
-		if s.TransformBox == "content-box" {
+		if s.TransformBox == "content-box" || s.TransformBox == "fill-box" {
 			x, y = x+b.B[3]+b.P[3], y+b.B[0]+b.P[0]
 			w, h = w-b.B[1]-b.B[3]-b.P[1]-b.P[3], h-b.B[0]-b.B[2]-b.P[0]-b.P[2]
 		}
@@ -64,8 +64,8 @@ func space3D(b *Box) (style.Mat4, bool) {
 		ok = true
 	}
 	p := parentElement(b)
-	if p == nil || p.Style == nil {
-		return m4, ok
+	if p == nil || p.Style == nil || p.Kind == Inline || len(b.inPieces) > 0 {
+		return m4, ok // (an inline box has no perspective, and passes none on)
 	}
 	if p.Style.Perspective > 0 && ok {
 		px, py := float64(p.X+p.W/2), float64(p.Y+p.H/2)
@@ -197,6 +197,9 @@ func (pt *painter) effects(b *Box) func() {
 	passes := pt.resolve(b, filterPasses(fs))
 	m, translate, hasXf := transformOf(b)
 	turn := hasXf && !translate && b != pt.cap // (a captured one's is its group's)
+	if hasXf && b != pt.cap && len(s.Transforms) > 0 && style.Matrix4(s.Transforms, b.W, b.H).Flat() {
+		op = 0 // (scaled to nothing, be it only in depth)
+	}
 	if s.BackfaceHidden && facesAway(b) {
 		op = 0 // (its back: nothing shows)
 	}

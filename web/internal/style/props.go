@@ -1330,9 +1330,25 @@ func init() {
 		if kw(v) != "none" && c.transforms(v) == nil {
 			return false
 		}
+		c.s.TransformNone = kw(v) == "none"
 		return tokens(func(s *Style) *[]css.Token { return &s.Transform }, true)(c, v)
-	}, field(func(s *Style) *[]css.Token { return &s.Transform }))
-	tok("transform-origin", "50% 50%", func(s *Style) *[]css.Token { return &s.TransformOrigin })
+	}, func(dst, src *Style) { dst.Transform, dst.TransformNone = src.Transform, src.TransformNone })
+	reg("transform-origin", false, "50% 50%", func(c *computer, v []css.Token) bool {
+		ws := words(css.TrimWS(v))
+		if len(ws) == 3 {
+			if z, ok := c.u.parseLength(ws[2], allowNeg); !ok || z.hasPct() {
+				return false
+			}
+			ws = ws[:2]
+		}
+		if len(ws) == 0 || len(ws) > 2 {
+			return false
+		}
+		if _, _, ok := c.position(join(ws)); !ok {
+			return false
+		}
+		return tokens(func(s *Style) *[]css.Token { return &s.TransformOrigin }, true)(c, v)
+	}, field(func(s *Style) *[]css.Token { return &s.TransformOrigin }))
 	move := tokens(func(s *Style) *[]css.Token { return &s.Translate }, true)
 	reg("translate", false, "none", func(c *computer, v []css.Token) bool {
 		if hasRandom(v) {

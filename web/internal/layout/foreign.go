@@ -101,9 +101,7 @@ func placeForeign(b *Box) {
 	}
 	for i := len(chain) - 1; i >= 0; i-- {
 		a := chain[i]
-		if t, ok := attrOK(a, "transform"); ok {
-			m = m.Mul(svg.Transform(t))
-		}
+		m = m.Mul(svgOwnTransform(a, vp, nil))
 		if a.Tag == "svg" {
 			x, y := svg.Length(a.Attr("x"), vp[0]), svg.Length(a.Attr("y"), vp[1])
 			w, h := svg.Length(a.Attr("width"), vp[0]), svg.Length(a.Attr("height"), vp[1])
@@ -121,11 +119,9 @@ func placeForeign(b *Box) {
 			}
 		}
 	}
-	if t, ok := attrOK(n, "transform"); ok {
-		m = m.Mul(svg.Transform(t))
-	}
 	x, y := svg.Length(n.Attr("x"), vp[0]), svg.Length(n.Attr("y"), vp[1])
 	w, h := max(0, svg.Length(n.Attr("width"), vp[0])), max(0, svg.Length(n.Attr("height"), vp[1]))
+	m = m.Mul(svgOwnTransform(n, vp, &[4]float64{x, y, w, h}))
 	m = m.Mul(icon.Affine{1, 0, 0, 1, x, y})
 	s := b.Style
 	s.Inset[3], s.Inset[0] = style.Px(cx-px+float32(m[4])), style.Px(cy-py+float32(m[5]))
@@ -272,4 +268,28 @@ func attrOK(n *dom.Node, name string) (string, bool) {
 
 func attrFn(n *dom.Node) func(string) (string, bool) {
 	return func(k string) (string, bool) { return attrOK(n, k) }
+}
+
+// svgAttrTransform is what n's transform attribute does.
+func svgAttrTransform(n *dom.Node) ([6]float64, bool) {
+	t := n.AttrNow("transform")
+	return svg.Transform(t), t != ""
+}
+
+// svgOwnTransform is what n's transform does, its style's or its
+// attribute's, vp being the viewport's size and box n's (nil: not known,
+// and it's about its origin).
+func svgOwnTransform(n *dom.Node, vp [2]float64, box *[4]float64) icon.Affine {
+	if c := style.Of(n); c != nil {
+		if t := style.SVGTransform(c.Style, func() ([6]float64, bool) { return svgAttrTransform(n) }); t != "" {
+			b := [4]float64{0, 0, vp[0], vp[1]}
+			if !strings.HasSuffix(t, "view-box") {
+				if b = [4]float64{}; box != nil {
+					b = *box
+				}
+			}
+			return svg.StyleTransform(t, b[0], b[1], b[2], b[3])
+		}
+	}
+	return svg.Transform(n.AttrNow("transform"))
 }

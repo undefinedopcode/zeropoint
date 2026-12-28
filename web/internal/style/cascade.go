@@ -295,6 +295,7 @@ func initialStyle() *Style {
 		}
 	}
 	s.SVG, s.SVGOwn, s.SVGSized = nil, nil, 0 // (what's set: nothing is)
+	c.s.TransformNone = false                 // (nothing said so)
 	return s
 }
 
