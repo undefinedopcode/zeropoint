@@ -315,9 +315,9 @@ func (w *walker) walk(b *Box) {
 			case n == nil:
 			case f.Kind == FragBox && f.Box.Pseudo == "" && !f.Box.Anonymous:
 				w.put(n, part{b: b, inside: true, x: f.X, y: f.Y, w: f.W, h: f.H, on: f.Box})
-			case f.Kind == FragBreak:
+			case f.Kind == FragBreak && f.Src == nil && f.Box.Kind == Break:
 				w.put(n, part{b: b, inside: true, x: f.X, y: f.Y, h: f.H, on: f.Box.Parent})
-			case f.Kind == FragText && len(f.Src) > 0:
+			case (f.Kind == FragText || f.Kind == FragBreak) && len(f.Src) > 0:
 				w.put(n, part{b: b, inside: true, x: f.X, y: f.Y, w: f.W, h: f.H, f: f, on: f.Box.Parent})
 			}
 		}
@@ -546,6 +546,29 @@ func (v *View) Boxes(n *dom.Node) (out [][4]float32) {
 	return out
 }
 
+// held is where a caret at offset o of a text laid out as ps is: among
+// white space that collapsed, at the start of what's after it, or at the
+// end of what's before if the line ended there.
+func held(ps []part, o int32) int32 {
+	for i := range ps {
+		switch f := ps[i].f; {
+		case o >= f.Src[0] && o <= f.SrcEnd && f.Kind == FragText:
+			return o
+		case o > f.Src[0]:
+			continue
+		case f.Kind == FragText:
+			return f.Src[0]
+		case i > 0 && ps[i-1].f.Kind == FragText:
+			return ps[i-1].f.SrcEnd
+		}
+		return o
+	}
+	if n := len(ps); n > 0 && ps[n-1].f.Kind == FragText {
+		return ps[n-1].f.SrcEnd
+	}
+	return o
+}
+
 // Text are where the text of node n from UTF-16 offset a to b shows: a
 // rectangle for each piece of it on a line, as high as its font. If a is
 // b, one with no width there (a caret's).
@@ -553,12 +576,18 @@ func (v *View) Text(n *dom.Node, a, b int) [][4]float32 {
 	ps := v.on.piecesOf(n)
 	var out [][4]float32
 	from, to := int32(a), int32(b)
+	if from == to {
+		from = held(ps, from)
+		to = from
+	}
 	for i, t := range ps {
 		f := t.f
 		dx, dy := v.stuckOn(&ps[i])
 		if from == to {
-			// In the piece it's in, or at the end of the last that ends there.
-			if from < f.Src[0] || from > f.SrcEnd || from == f.SrcEnd && i+1 < len(ps) && ps[i+1].f.Src[0] == from {
+			// In the piece it's in, or at the end of the last on the line
+			// that ends there (a new line that's kept has none).
+			if f.Kind == FragBreak || from < f.Src[0] || from > f.SrcEnd ||
+				from == f.SrcEnd && i+1 < len(ps) && ps[i+1].f.Src[0] == from && ps[i+1].f.Kind == FragText && ps[i+1].f.Baseline == f.Baseline {
 				continue
 			}
 			return [][4]float32{v.pt.where(t.b, true, f.Y).rect(f.X+dx+runeX(f, runeOf(f, from)), f.Y+dy, 0, f.H)}

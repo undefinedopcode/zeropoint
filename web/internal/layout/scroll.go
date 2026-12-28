@@ -368,12 +368,24 @@ func (ln *Line) span() (l, r float32, ok bool) {
 				fr += f.Box.Style.Margin[1].Resolve(ln.W)
 			}
 		}
+		if ln.hangs {
+			fl, fr = ln.held(fl), ln.held(fr)
+		}
 		if !ok {
 			l, r, ok = fl, fr, true
 		}
 		l, r = min(l, fl), max(r, fr)
 	}
 	return l, r, ok
+}
+
+// held is x, or if that's among spaces hanging past what's on the line,
+// where that ends: nothing overflows by them.
+func (ln *Line) held(x float32) float32 {
+	if !ln.hangs {
+		return x
+	}
+	return min(max(x, ln.X+ln.lo), ln.X+ln.hi)
 }
 
 // each gives add where each thing in x is, with what overflows it.
@@ -393,7 +405,7 @@ func (o *overflow) each(x *Box, add func(extents)) {
 			if f := &ln.Frags[i]; f.Kind == FragAtomic {
 				add(o.of(f.Box))
 			} else if !f.extra {
-				add(extents{f.X, f.Y, f.X + f.W, f.Y + f.H})
+				add(extents{ln.held(f.X), f.Y, ln.held(f.X + f.W), f.Y + f.H})
 			}
 		}
 	}

@@ -65,6 +65,10 @@ func (pg *Page) texts() []textFrag {
 						}
 						continue
 					}
+					if f.Box.wbr {
+						pg.textIdx[f] = max(0, len(pg.textList)-1)
+						continue
+					}
 					pg.textIdx[f] = len(pg.textList)
 					pg.textList = append(pg.textList, textFrag{f, ln, b})
 				case FragAtomic:
@@ -724,8 +728,12 @@ func (pt *painter) highlighted(f *Frag, parts []hlPart) {
 			if !s.Shadow {
 				continue
 			}
-			for k := len(s.Style.TextShadow) - 1; k >= 0; k-- {
-				if sh := s.Style.TextShadow[k]; sh.Color.A > 0 {
+			shadows := s.Style.TextShadow
+			if way, _ := turnedIn(f.Box); way != 0 && len(shadows) > 0 {
+				shadows = turnShadows(shadows, way > 0)
+			}
+			for k := len(shadows) - 1; k >= 0; k-- {
+				if sh := shadows[k]; sh.Color.A > 0 {
 					pt.textShadow(&p.f, sh)
 				}
 			}

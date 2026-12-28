@@ -38,8 +38,14 @@ func (l *Layout) firstLine(it *ifc) *ifc {
 			f.items[i].aw = it.items[i].aw
 		}
 		if k := f.items[i].kind; k == itOpen || k == itClose {
-			f.items[i].edge = it.items[i].edge
+			// (sizes in em go by its font there; vertical text's boxes
+			// have theirs turned)
 			a, b := f.items[i].box, it.items[i].box
+			if way, _ := turnedIn(b); way == 0 && a != b {
+				l.edgeOf(&f.items[i], it.edgesIn)
+				continue
+			}
+			f.items[i].edge = it.items[i].edge
 			a.M, a.B, a.P = b.M, b.B, b.P
 		}
 	}

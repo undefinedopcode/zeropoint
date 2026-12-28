@@ -259,6 +259,9 @@ func (w *textWalk) node(n *dom.Node) {
 		}
 		w.ends(n, 0)
 		return
+	case n.Is(atom.Wbr) && n.Namespace == "": // (nothing, whatever its display)
+		w.ends(n, 0)
+		return
 	case n.Namespace == "" && (n.Is(atom.Canvas) || n.Is(atom.Video) || n.Is(atom.Audio) || n.Is(atom.Iframe) ||
 		n.Is(atom.Object) && n.Embeds() != dom.EmbedsNone || n.Is(atom.Embed) || n.Is(atom.Img) || n.Is(atom.Select) || n.Is(atom.Textarea) ||
 		n.Is(atom.Input) || n.Is(atom.Datalist) || n.Is(atom.Noscript) || n.Is(atom.Template)):

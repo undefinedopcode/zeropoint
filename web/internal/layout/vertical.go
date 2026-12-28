@@ -198,16 +198,7 @@ func (l *Layout) swapStyle(b *Box) {
 		s.Inset[i] = orig.Inset[side(i)]
 	}
 	// (shadows fall the way they do whatever way the lines run)
-	turnShadows := func(in []style.Shadow) []style.Shadow {
-		out := slices.Clone(in)
-		for i, sh := range in {
-			if out[i].X, out[i].Y = sh.Y, -sh.X; !cw {
-				out[i].X, out[i].Y = -sh.Y, sh.X
-			}
-		}
-		return out
-	}
-	s.BoxShadow, s.TextShadow = turnShadows(orig.BoxShadow), turnShadows(orig.TextShadow)
+	s.BoxShadow, s.TextShadow = turnShadows(orig.BoxShadow, cw), turnShadows(orig.TextShadow, cw)
 	if anchored(orig) {
 		// (their anchors' sides are turned with them)
 		names := [4]string{"top", "right", "bottom", "left"}
@@ -605,4 +596,16 @@ func (pt *painter) upright(l *style.BgLayer, b *Box, x, y, w, h float32, c corne
 		as.B[at], as.P[at] = b.B[i], b.P[i]
 	}
 	pt.standing(b, x, y, w, h, func(w, h float32) { pt.bgLayer(l, &as, x, y, w, h, cornersOf(&as, w, h)) })
+}
+
+// turnShadows are shadows as they're drawn in a flow that's turned
+// (clockwise, or not), for them to fall as said.
+func turnShadows(in []style.Shadow, cw bool) []style.Shadow {
+	out := slices.Clone(in)
+	for i, sh := range in {
+		if out[i].X, out[i].Y = sh.Y, -sh.X; !cw {
+			out[i].X, out[i].Y = -sh.Y, sh.X
+		}
+	}
+	return out
 }

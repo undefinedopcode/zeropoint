@@ -34,6 +34,10 @@ type Line struct {
 
 	from, to float32 // where the room it has is, across the block's content box
 	cut      bool    // it's cut short (cutLine)
+	// Where what's on it ends, from X, if spaces hang past that (hangs):
+	// at lo on the left, or hi on the right.
+	hangs  bool
+	lo, hi float32
 
 	rx, ry float32    // X and Y in the block, once it's placed
 	notes  []rubySpot // the ruby annotations on it
@@ -52,8 +56,8 @@ const (
 	FragBox
 	// FragAtomic is an atomic inline, laid out as Box.
 	FragAtomic
-	// FragBreak is a <br>, where its line ends: no width, and nothing to
-	// draw.
+	// FragBreak is a <br>, or a new line that's kept (it has Src), where
+	// its line ends: no width, and nothing to draw.
 	FragBreak
 )
 
@@ -200,7 +204,8 @@ type item struct {
 	anyMC  bool       // ... and anywhere for min-content
 	m      lm
 	aw     float32 // atomic: margin box width for the current pass
-	tab    float32 // a tab stop's width
+	tab    float32 // how far apart tab stops are
+	tabMin float32 // the least a tab takes: a nearer stop is passed over
 	pair   int     // close: its open item
 	// ordered: 1 if line's glyphs are in cluster order (so a range of
 	// runes' glyphs can be found by bisection), 2 if not, 0 not known.
@@ -320,6 +325,8 @@ type ifc struct {
 	units []unit
 	chars []bool // where characters start, in items that break between them
 	brk   []bool
+	// edgesIn is the room its boxes' edges were measured for (edgeOf).
+	edgesIn float32
 	// levels are the runes' bidi levels, and base each unit's paragraph's;
 	// nil if it's all left to right (bidiline.go).
 	levels, base []int8
@@ -384,6 +391,11 @@ func (l *Layout) ifcOf(b *Box, self bool) *ifc {
 	add = func(c *Box) {
 		switch c.Kind {
 		case Text:
+			if c.wbr { // (white space and words go on past it)
+				space, next := true, true
+				l.addText(it, c, &space, &next)
+				break
+			}
 			l.addText(it, c, &prevSpace, &capNext)
 		case Break:
 			it.items = append(it.items, item{kind: itBreak, box: c, s: c.Style})
@@ -471,8 +483,8 @@ func (l *Layout) addText(it *ifc, b *Box, prevSpace, capNext *bool) {
 		case r == '\n' && breaks:
 			emit()
 			it.items = append(it.items, item{kind: itBreak, box: b, s: s})
-			it.units = append(it.units, unit{kind: uBreak, it: int32(len(it.items) - 1)})
-			*prevSpace = collapse
+			it.units = append(it.units, unit{kind: uBreak, it: int32(len(it.items) - 1), r: at})
+			*prevSpace = true // (what's collapsible after it is gone)
 		case collapse && isSpace(r):
 			if *prevSpace {
 				continue
@@ -542,8 +554,11 @@ func (l *Layout) textItem(it *ifc, b *Box, rs []rune, srcs []int32, capNext *boo
 	}
 	l.shapeItem(it, &in)
 	tab := s.TabSize
+	bs := it.root.Style // (stops go by the block's font and spacing)
+	space := l.metrics(bs).tm.Space
+	in.tabMin = space / 2
 	if !s.TabSizePx {
-		tab *= m.tm.Space + s.LetterSpacing + s.WordSpacing
+		tab *= space + bs.LetterSpacing + bs.WordSpacing
 	}
 	in.tab = tab
 	it.items = append(it.items, in)
@@ -753,8 +768,14 @@ func (it *ifc) canBreak(i int) bool {
 		return false
 	}
 	a, b := &it.items[it.ritem[i-1]], &it.items[it.ritem[i]]
+	if a.box.wbr && !it.inCol(i) {
+		return !isSpace(it.runes[i])
+	}
 	if !a.wrap || it.inCol(i) || a == b && a.whole {
 		return false
+	}
+	if r := it.runes[i-1]; (r == ' ' || r == '\t' || r == '\u3000') && a.s.WhiteSpaceCollapse == "break-spaces" {
+		return true
 	}
 	if r := it.runes[i]; a.each {
 		return it.chars[i] && (!isSpace(r) || b.s.WhiteSpaceCollapse == "break-spaces")
@@ -765,7 +786,7 @@ func (it *ifc) canBreak(i int) bool {
 	if it.runes[i-1] == 0xad && a.s.Hyphens == "none" {
 		return false
 	}
-	if r := it.runes[i]; a.all && it.chars[i] && !isSpace(r) && !strings.ContainsRune(staysAfter, r) &&
+	if r := it.runes[i]; a.all && it.chars[i] && !isSpace(r) && !b.box.wbr && !unicode.Is(unicode.Zs, r) && !strings.ContainsRune(staysAfter, r) &&
 		(r != '‐' && r != '–' || a.s.SaidValue("line-break") == "loose") &&
 		!strings.ContainsRune(staysBefore, it.runes[i-1]) {
 		return true
@@ -807,8 +828,14 @@ func (it *ifc) width(u int, x float32) float32 {
 			return in.aw
 		}
 		i := int(un.r) - in.from
-		if it.runes[un.r] == '\t' && in.pre && in.tab > 0 {
+		if it.runes[un.r] == '\t' && in.pre {
+			if in.tab <= 0 {
+				return 0
+			}
 			next := float32(math.Floor(float64(x/in.tab+1e-3))+1) * in.tab
+			if next-x < in.tabMin {
+				next += in.tab
+			}
 			return next - x
 		}
 		if it.spread.after != nil {
@@ -827,6 +854,14 @@ func (it *ifc) width(u int, x float32) float32 {
 	return 0
 }
 
+// keptSpace says whether unit u is white space that's kept, though it may
+// hang.
+func (it *ifc) keptSpace(u int) bool {
+	un := it.units[u]
+	return un.kind == uRune && it.items[un.it].kind == itText &&
+		(it.runes[un.r] == '\u3000' || it.items[un.it].box.wbr || it.items[un.it].pre && (it.runes[un.r] == ' ' || it.runes[un.r] == '\t'))
+}
+
 // isHangSpace says whether unit u is a space that hangs at a line's end.
 func (it *ifc) isHangSpace(u int) bool {
 	un := it.units[u]
@@ -835,7 +870,7 @@ func (it *ifc) isHangSpace(u int) bool {
 	}
 	in := &it.items[un.it]
 	r := it.runes[un.r]
-	return in.kind == itText && in.hang && (r == ' ' || r == '\t' && in.pre)
+	return in.kind == itText && (in.box.wbr || in.hang && (r == ' ' || r == '\t' && in.pre || r == '\u3000'))
 }
 
 // lineRange is a line's units.
@@ -880,13 +915,17 @@ func (it *ifc) breakLine(start int, avail, indent float32, minContent bool) line
 		content, first := false, true
 		cut, lastCut := float32(0), float32(0) // off the mark it ends with; and if it's at lastOpp
 		u := start
+		// Widths are in 64ths of a pixel, and as many as fit exactly (width:
+		// 4ch) can add up to a little more.
+		slack := float32(eps)
 		for ; u < n && end < 0; u++ {
 			un := it.units[u]
+			slack = max(eps, min(1.0/16, float32(u-start+1)/128))
 			if un.kind == uBreak {
-				if off := it.atEnd(start, u); x-trail > avail+eps && lastOpp > start && (trail > 0 || x-off > avail+eps) {
+				if off := it.atEnd(start, u); x-trail > avail+slack && lastOpp > start && (trail > 0 || x-off > avail+slack) {
 					end, cut = lastOpp, lastCut
 				} else {
-					if x-trail > avail+eps && trail == 0 {
+					if x-trail > avail+slack && trail == 0 {
 						cut = off
 					}
 					end, forced = u+1, true
@@ -907,10 +946,10 @@ func (it *ifc) breakLine(start int, avail, indent float32, minContent bool) line
 						}
 						off := float32(0)
 						wbp += it.hangEnd(start, bp)
-						if wbp-trail > avail+eps && trail == 0 && !minContent {
+						if wbp-trail > avail+slack && trail == 0 && !minContent {
 							off = it.atEnd(start, bp)
 						}
-						if wbp-trail-off > avail+eps || minContent && content {
+						if wbp-trail-off > avail+slack || minContent && content {
 							if lastOpp > start {
 								end, cut = lastOpp, lastCut
 							} else {
@@ -928,7 +967,7 @@ func (it *ifc) breakLine(start int, avail, indent float32, minContent bool) line
 				}
 				first = first && it.isHangSpace(u)
 				if (in.any && !minContent || in.anyMC && minContent) && !it.inCol(int(un.r)) && lastOpp <= start && content &&
-					x+w > avail+eps && !it.isHangSpace(u) {
+					x+w > avail+slack && !it.isHangSpace(u) {
 					end = u
 					break
 				}
@@ -949,8 +988,8 @@ func (it *ifc) breakLine(start int, avail, indent float32, minContent bool) line
 		if end < 0 {
 			x += it.hangEnd(start, n)
 			end = n
-			if x-trail > avail+eps && lastOpp > start {
-				if off := it.atEnd(start, n); trail == 0 && x-off <= avail+eps {
+			if x-trail > avail+slack && lastOpp > start {
+				if off := it.atEnd(start, n); trail == 0 && x-off <= avail+slack {
 					cut = off
 				} else {
 					end, cut = lastOpp, lastCut
@@ -964,15 +1003,20 @@ func (it *ifc) breakLine(start int, avail, indent float32, minContent bool) line
 	}
 }
 
-// rangeWidth is a line's width, its hanging spaces left out.
-func (it *ifc) rangeWidth(lr lineRange, indent float32) float32 {
+// rangeWidth is a line's width, its hanging spaces left out (but for
+// those kept, if kept: they're content at a paragraph's end, if there's
+// room).
+func (it *ifc) rangeWidth(lr lineRange, indent float32, kept bool) float32 {
 	_, x := it.again(lr.from)
 	first := true
 	x += indent
 	var trail float32
 	for u := lr.from; u < lr.to; u++ {
 		w := it.width(u, x)
-		if it.isHangSpace(u) {
+		if it.units[u].kind == uRune && it.items[it.units[u].it].box.wbr {
+			continue
+		}
+		if it.isHangSpace(u) && !(kept && it.keptSpace(u)) {
 			trail += w
 		} else if it.units[u].kind == uRune {
 			if trail = 0; first {
@@ -1021,6 +1065,25 @@ func (l *Layout) inline(b *Box, w, ownH float32, fc *floats, cx, cy float32) flo
 	return y
 }
 
+// edgeOf gives in, where an inline box opens or closes, the width of its
+// edge there, in w of room (< 0: for min or max content).
+func (l *Layout) edgeOf(in *item, w float32) {
+	b := in.box
+	of := max(0, w) // (percentages count for nothing in min and max content)
+	if w >= 1e8 {
+		of = 0
+	} else if w >= 0 {
+		edges(b, w) // (for what's painted in its pieces)
+	}
+	side := 3
+	if (in.kind == itClose) != (b.Style.Direction == "rtl") {
+		side = 1
+	}
+	if in.edge = 0; in.kind == itOpen && !b.NoStart || in.kind == itClose && !b.NoEnd {
+		in.edge = l.inlineEdge(b, side, of)
+	}
+}
+
 // atomics lays out (or, w < 0, sizes for min or max content) the atomic
 // inlines (cbH: the height of their containing block, if definite, else -1),
 // and gives the inline boxes their edges.
@@ -1029,19 +1092,8 @@ func (l *Layout) atomics(it *ifc, w, cbH float32, minContent bool) {
 		in := &it.items[i]
 		b := in.box
 		if in.kind == itOpen || in.kind == itClose {
-			of := max(0, w) // (percentages count for nothing in min and max content)
-			if w >= 1e8 {
-				of = 0
-			} else if w >= 0 {
-				edges(b, w) // (for what's painted in its pieces)
-			}
-			side := 3
-			if (in.kind == itClose) != (b.Style.Direction == "rtl") {
-				side = 1
-			}
-			if in.edge = 0; in.kind == itOpen && !b.NoStart || in.kind == itClose && !b.NoEnd {
-				in.edge = l.inlineEdge(b, side, of)
-			}
+			it.edgesIn = w
+			l.edgeOf(in, w)
 			continue
 		}
 		if in.kind != itAtomic {
@@ -1161,7 +1213,7 @@ func (l *Layout) lines(it *ifc, w, ownH float32, fc *floats, cx, cy float32) []*
 		lr := it.breakLine(start, avail, ind, false)
 		if fc != nil && len(fc.list) > 0 {
 			narrowed := left > cx+eps || right < cx+w-eps
-			if narrowed && it.root.Style.Wraps() && it.rangeWidth(lr, ind) > max(0, avail)+eps { // (beside a float wider than b, what has no width stays)
+			if narrowed && it.root.Style.Wraps() && it.rangeWidth(lr, ind, false) > max(0, avail)+eps { // (beside a float wider than b, what has no width stays)
 				if next := fc.next(cy + y); next > cy+y {
 					y, tall = next-cy, 0 // past the float, where there's more room
 					continue
@@ -1180,7 +1232,7 @@ func (l *Layout) lines(it *ifc, w, ownH float32, fc *floats, cx, cy float32) []*
 			// It fits if there's room for it beside what's before it, and
 			// those before it did; and if it needn't go down to clear any.
 			down := fc.clearY(f.Style.Clear) > cy+y+eps
-			if len(later) == 0 && !down && f.W+f.M[1]+f.M[3] <= avail-it.rangeWidth(lineRange{from: lr.from, to: u}, ind)+eps {
+			if len(later) == 0 && !down && f.W+f.M[1]+f.M[3] <= avail-it.rangeWidth(lineRange{from: lr.from, to: u}, ind, false)+eps {
 				floatAt(i, cy+y)
 				again = true // the line again, beside it
 				break
@@ -1303,6 +1355,7 @@ type linePiece struct {
 	before bool
 	vw     float32 // its width with justification (bidiLine)
 	rtl    bool    // out of flow, among right-to-left text
+	trail  bool    // white space ending the line, which goes the paragraph's way
 }
 
 func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent float32, last bool) (*Line, []int) {
@@ -1312,7 +1365,10 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 	ln := &Line{W: avail, Forced: lr.forced}
 
 	// Hanging spaces at the end, collapsible ones at the start.
+	// (Those collapsible at the end are gone, but not among ideographic
+	// ones.)
 	hung := map[int]bool{}
+	wide := false
 	for u := lr.to - 1; u >= lr.from; u-- {
 		if it.units[u].kind != uRune {
 			continue
@@ -1321,6 +1377,36 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 			break
 		}
 		hung[u] = true
+		wide = wide || it.runes[it.units[u].r] == '\u3000'
+	}
+	starts := lr.from // (what's left of those at the start is before this)
+	// The spaces that are kept at its end, and at its start if that's a
+	// paragraph's (where they and what follows are apart).
+	tail, end, cont := lr.to, lr.to, false // (tail: the first of them)
+	for u := lr.to - 1; u >= lr.from; u-- {
+		if it.keptSpace(u) {
+			tail = u
+		} else if it.units[u].kind == uRune && !hung[u] {
+			break
+		}
+	}
+	for end > lr.from && it.units[end-1].kind != uRune {
+		end--
+	}
+	if tail < end && it.isHangSpace(tail) && it.units[tail].it == it.units[end-1].it {
+		// (the line ends within their item, or they don't fit)
+		cont = end < len(it.units) && it.units[end].kind == uRune && it.units[end].it == it.units[tail].it ||
+			it.rangeWidth(lr, indent, true) > avail+eps
+	}
+	lead := lr.from
+	if lr.from == 0 || it.units[lr.from-1].kind == uBreak {
+		for u := lr.from; u < tail; u++ {
+			if it.keptSpace(u) && it.items[it.units[u].it].wrap && it.runes[it.units[u].r] != '\u3000' && !it.items[it.units[u].it].box.wbr {
+				lead = u + 1
+			} else if it.units[u].kind == uRune {
+				break
+			}
+		}
 	}
 	for u := lr.from; u < lr.to; u++ {
 		un := it.units[u]
@@ -1329,7 +1415,7 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 		}
 		in := &it.items[un.it]
 		if in.kind == itText && !in.pre && it.runes[un.r] == ' ' {
-			hung[u] = true
+			hung[u], starts = true, u+1
 			continue
 		}
 		break
@@ -1381,7 +1467,16 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 	var gaps []uint8 // each rune's part of the line's justification
 	if just {
 		gaps, spaces = it.justify(lr, hung)
+		for u := lr.to - 1; u >= lr.from && spaces > 0; u-- { // (the hanging ones have none)
+			if it.units[u].kind == uRune {
+				for n := int(it.units[u].r) - it.firstRune(lr); len(gaps) <= n; {
+					gaps = append(gaps, 0)
+				}
+				break
+			}
+		}
 	}
+	var trail float32 // what hangs at the end
 	hasContent := lr.forced
 	brk, brkX, brkBox := -1, float32(0), 0 // the forced break: its unit, where it is, what it's in
 	for u := lr.from; u < lr.to; u++ {
@@ -1452,10 +1547,13 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 				hasContent = true
 				continue
 			}
-			if hung[u] {
+			if hung[u] && !it.keptSpace(u) && (!wide || u < starts) {
 				continue
 			}
-			w := it.width(u, x-indent)
+			w := it.width(u, x)
+			if hung[u] {
+				trail += w
+			}
 			whole := false
 			if it.trims != nil {
 				if !started {
@@ -1477,13 +1575,15 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 			if int(un.r) == soft {
 				w += in.hyphen.Width
 			}
-			if n := len(pieces); n > 0 && pieces[n-1].kind == FragText && !pieces[n-1].oof && pieces[n-1].item == int(un.it) && pieces[n-1].b == int(un.r) {
+			if n := len(pieces); n > 0 && pieces[n-1].kind == FragText && !pieces[n-1].oof && pieces[n-1].item == int(un.it) && pieces[n-1].b == int(un.r) &&
+				(u != lead || lead == lr.from) && (it.runes[un.r] == '\t' && in.pre) == (it.runes[un.r-1] == '\t' && in.pre) &&
+				!(u == tail && (cont || it.levels != nil && it.levels[un.r] != it.base[lr.from])) {
 				pieces[n-1].b++
 				pieces[n-1].w += w
 				pieces[n-1].ws = append(pieces[n-1].ws, w)
 			} else {
 				pieces = append(pieces, linePiece{kind: FragText, box: cur, item: int(un.it), a: int(un.r), b: int(un.r) + 1,
-					ws: []float32{w}, x: x, w: w})
+					ws: []float32{w}, x: x, w: w, trail: u >= tail})
 			}
 			boxes[cur].text = true
 			hasContent = true
@@ -1503,6 +1603,11 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 		}
 	}
 	width := x
+	used := x - trail // (what counts, aligning it)
+	if last || lr.forced {
+		// The spaces are content, but for those there's no room for.
+		used = max(used, min(x, avail))
+	}
 
 	// Horizontal alignment.
 	align := rs.TextAlign
@@ -1537,7 +1642,7 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 		align = "center"
 	}
 	var shift, perSpace float32
-	free := avail - width
+	free := avail - used
 	switch align {
 	case "right":
 		shift = max(0, free)
@@ -1558,6 +1663,8 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 		at := shift
 		if !rtl {
 			at += indent
+		} else {
+			at -= width - used
 		}
 		segs = l.bidiLine(it, lr, pieces, boxes, at, perSpace, gaps)
 	}
@@ -1658,7 +1765,7 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 					if g.Cluster < a || g.Cluster >= b {
 						continue
 					}
-					if r := it.runes[in.from+g.Cluster]; invisible(r) || r == '\u00ad' || r == '\u200b' || r == '\t' {
+					if r := it.runes[in.from+g.Cluster]; invisible(r) || r == '\u00ad' || r == '\u200b' {
 						continue
 					}
 					g.X = g.X - x0 + off[g.Cluster-a]
@@ -1921,13 +2028,22 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 		}
 	}
 	if lr.forced && brk >= 0 {
-		if un := it.units[brk]; it.items[un.it].box.Kind == Break {
-			b, bx := it.items[un.it].box, &boxes[brkBox]
-			m, at := l.metrics(b.Style), brkX+shift+extra
-			if rtl {
-				at = shift
-			}
-			frags = append(frags, Frag{Kind: FragBreak, Box: b, X: at, Y: baseline + bx.shift - m.a, H: m.a + m.d})
+		un := it.units[brk]
+		b, bx := it.items[un.it].box, &boxes[brkBox]
+		m, at := l.metrics(b.Style), brkX+shift+extra
+		if rtl {
+			at = shift - (width - used)
+		}
+		f := Frag{Kind: FragBreak, Box: b, X: at, Y: baseline + bx.shift - m.a, H: m.a + m.d}
+		if b.Kind == Text && l.measuring == 0 {
+			f.Text, f.Src, f.SrcEnd = "\n", []int32{un.r}, un.r+1
+		}
+		frags = append(frags, f)
+	}
+	if width > used {
+		ln.hangs, ln.lo, ln.hi = true, float32(math.Inf(-1)), shift+used+extra
+		if rtl {
+			ln.lo, ln.hi = shift, float32(math.Inf(1))
 		}
 	}
 	ln.Frags = frags

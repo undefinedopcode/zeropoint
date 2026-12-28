@@ -332,7 +332,11 @@ func (l *Layout) bidiLine(it *ifc, lr lineRange, pieces []linePiece, boxes []lbo
 			if p.kind == FragText {
 				k = p.a
 			}
-			add(leaf{i, parentOf(p), w}, it.levels[k])
+			level := it.levels[k]
+			if p.kind == FragText && p.trail {
+				level = base
+			}
+			add(leaf{i, parentOf(p), w}, level)
 		}
 	}
 	for b := n - 1; b > 0; b-- { // (open at the line's end, with nothing on it)

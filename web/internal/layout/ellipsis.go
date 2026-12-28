@@ -88,6 +88,11 @@ func (l *Layout) cutLine(b *Box, ln *Line, first bool, x0 float32, end string, a
 			on = append(on, i)
 		}
 	}
+	if ln.hangs { // (spaces hanging past the line aren't cut)
+		if past = min(past, ln.hi-from); rtl {
+			past = from + room - ln.lo
+		}
+	}
 	if past <= room+eps && !anyway {
 		return
 	}

@@ -136,6 +136,8 @@ type Box struct {
 	legend bool
 	// Anonymous marks a box the tree needed but no element made.
 	Anonymous bool
+	// wbr: it's a <wbr>'s: a place to break the line, and nothing else.
+	wbr bool
 
 	// Layout results, in CSS pixels. X, Y, W, H are the border box, in
 	// the document after layout (relative to the parent's border box
@@ -460,6 +462,8 @@ func (b *builder) make(n *dom.Node, c *style.Computed, deco []Deco) []*Box {
 	case n.Is(atom.Br):
 		box.Kind = Break
 		return []*Box{box}
+	case n.Is(atom.Wbr) && n.Namespace == "": // (whatever its display)
+		return []*Box{{Kind: Text, Anonymous: true, Style: s, Text: "\u200b", wbr: true}}
 	case n.Is(atom.Input) && s.Display.InlineLevel():
 		// A checkbox or radio the page draws (appearance: none) is a box
 		// of its own, sized as the page says, with its ::before and

@@ -118,10 +118,10 @@ func (l *Layout) contentWidths(b *Box) (mn, mx float32) {
 		indent := b.Style.TextIndent.Resolve(0)
 		l.atomics(it, -1, -1, true)
 		for _, lr := range it.breakLines(0, indent, true) {
-			mn = max(mn, it.rangeWidth(lr, it.indentAt(lr.from, indent)))
+			mn = max(mn, it.rangeWidth(lr, it.indentAt(lr.from, indent), false))
 		}
 		if f := l.firstLine(it); f != nil {
-			mn = max(mn, f.rangeWidth(f.breakLine(0, 0, f.indentAt(0, indent), true), f.indentAt(0, indent)))
+			mn = max(mn, f.rangeWidth(f.breakLine(0, 0, f.indentAt(0, indent), true), f.indentAt(0, indent), false))
 		}
 		l.atomics(it, -1, -1, false)
 		first := l.firstLine(it)
@@ -130,7 +130,7 @@ func (l *Layout) contentWidths(b *Box) (mn, mx float32) {
 			if i == 0 && first != nil {
 				of = first
 			}
-			mx = max(mx, of.rangeWidth(lr, it.indentAt(lr.from, indent)))
+			mx = max(mx, of.rangeWidth(lr, it.indentAt(lr.from, indent), true))
 		}
 		// Floats in the lines sit beside them.
 		var fl float32
