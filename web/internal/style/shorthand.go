@@ -146,6 +146,7 @@ var aliases = map[string]string{
 	"-webkit-mask-clip": "mask-clip", "-webkit-mask-origin": "mask-origin", "-webkit-mask-composite": "mask-composite",
 	"-webkit-print-color-adjust": "print-color-adjust", "-webkit-text-orientation": "text-orientation", "-webkit-text-size-adjust": "text-size-adjust",
 	"-webkit-ruby-position": "ruby-position", "-webkit-line-break": "line-break",
+	"contain-intrinsic-inline-size": "contain-intrinsic-width", "contain-intrinsic-block-size": "contain-intrinsic-height",
 	"inline-size": "width", "block-size": "height", "min-inline-size": "min-width", "min-block-size": "min-height",
 	"max-inline-size": "max-width", "max-block-size": "max-height",
 	"overflow-inline": "overflow-x", "overflow-block": "overflow-y",
@@ -1127,6 +1128,7 @@ size:
 
 // verticalSizes are the logical sizes' physical ones in vertical writing.
 var verticalSizes = map[string]string{
+	"contain-intrinsic-inline-size": "contain-intrinsic-height", "contain-intrinsic-block-size": "contain-intrinsic-width",
 	"inline-size": "height", "block-size": "width", "min-inline-size": "min-height", "min-block-size": "min-width",
 	"max-inline-size": "max-height", "max-block-size": "max-width",
 	"overflow-inline": "overflow-y", "overflow-block": "overflow-x",

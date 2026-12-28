@@ -472,7 +472,11 @@ func (b *builder) note(n *dom.Node, c *style.Computed, deco []Deco, in uint64, l
 
 // counts is a hash of the counters, and how deep in quotes it is.
 func (b *builder) counts() uint64 {
-	h := uint64(b.quotes)
+	h := uint64(b.quotes) + uint64(b.scope)<<32
+	if b.shut {
+		h++
+		h <<= 1
+	}
 	for name, st := range b.counters {
 		if len(st) == 0 {
 			continue

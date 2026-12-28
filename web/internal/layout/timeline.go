@@ -81,7 +81,7 @@ func viewports(b *Box) bool {
 			return false // (a page's first body's, shown or not)
 		}
 	}
-	return b.Parent != nil && b.Parent.Style != nil && b.Parent.Node != nil && b.Parent.Node.Is(atom.Html) &&
+	return !hasContain(b) && b.Parent != nil && b.Parent.Style != nil && b.Parent.Node != nil && b.Parent.Node.Is(atom.Html) && !hasContain(b.Parent) &&
 		b.Parent.Style.OverflowX == "visible" && b.Parent.Style.OverflowY == "visible"
 }
 

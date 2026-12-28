@@ -719,7 +719,7 @@ func (fm *zform) control(t *zp.Theme, pg *layout.Page, f *zfield, mode layout.Co
 		e.ReadOnly(f.readOnly || f.disabled)
 		dots := false
 		if c := style.Of(f.n); c != nil {
-			dots = c.TextOverflow != "" && c.TextOverflow != "clip"
+			dots = c.TextOverflow != "" && c.TextOverflow != "clip" && f.n.State&dom.Focus == 0
 		}
 		e.AtRest(dots)
 		if c := style.Of(f.n); c != nil {

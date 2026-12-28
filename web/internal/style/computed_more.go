@@ -834,7 +834,8 @@ func ComputedNames() []string {
 		// (and the logical ones, as their physical sides' values)
 		longhands = append(longhands, logicalLonghands()...)
 		longhands = append(longhands, "inline-size", "block-size", "min-inline-size", "min-block-size", "max-inline-size", "max-block-size",
-			"overflow-inline", "overflow-block", "overscroll-behavior-inline", "overscroll-behavior-block")
+			"overflow-inline", "overflow-block", "overscroll-behavior-inline", "overscroll-behavior-block",
+			"contain-intrinsic-inline-size", "contain-intrinsic-block-size")
 		sort.Slice(longhands, func(i, j int) bool {
 			wi, wj := strings.HasPrefix(longhands[i], "-"), strings.HasPrefix(longhands[j], "-")
 			if wi != wj {

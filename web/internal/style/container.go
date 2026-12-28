@@ -151,6 +151,30 @@ func (s *Style) Containment() (inline, block bool) {
 	return inline, block
 }
 
+// HoldsCounters says whether s has style containment: what's in the
+// element doesn't change the counters and quotes outside it.
+func (s *Style) HoldsCounters() bool {
+	if s.ContentVisibility == "hidden" || s.ContentVisibility == "auto" || strings.Contains(s.ContainerType, "size") {
+		return true
+	}
+	for w := range strings.FieldsSeq(s.Contain) {
+		if w == "style" || w == "strict" || w == "content" {
+			return true
+		}
+	}
+	return false
+}
+
+// IntrinsicNone says whether contain-intrinsic-width, or -height, is none.
+func (s *Style) IntrinsicNone(height bool) bool {
+	p := "contain-intrinsic-width"
+	if height {
+		p = "contain-intrinsic-height"
+	}
+	v := strings.TrimPrefix(s.SaidValue(p), "auto ")
+	return v == "" || v == "none"
+}
+
 // IntrinsicSize is the size a size-contained box is taken to have by what
 // would be in it: contain-intrinsic-width, or -height.
 func (s *Style) IntrinsicSize(height bool) float32 {

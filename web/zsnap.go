@@ -117,7 +117,7 @@ func (z *Zero) scrollElTo(n *dom.Node, x, y float32, directional bool) {
 // center or nearest), its scroll containers and the viewport.
 func (z *Zero) intoView(n *dom.Node, aim layout.Aim) {
 	z.scriptLayout()
-	if z.page == nil {
+	if z.page == nil || skippedIn(dom.FlatParent(n)) {
 		return
 	}
 	if z.page.BoxOf(n) == nil && n.Namespace == "svg" && z.js != nil {

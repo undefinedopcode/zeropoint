@@ -243,7 +243,7 @@ func reach(b, from *Box) (top, right, bottom, left float32) {
 	in := extents{x0, y0, x0 + w, y0 + h}
 	all := in
 	scroller := scrolls(b) && !viewports(b)
-	own := scroller || b.Style != nil && containContext(b.Style.Contain) // (layout containment's counted as a scroll container's)
+	own := scroller || b.Style != nil && apartFrom(b.Style) // (layout containment's counted as a scroll container's)
 	fromRight, fromBottom := startsAt(b)
 	var o overflow
 	o.each(from, func(a extents) {
@@ -437,7 +437,8 @@ func (o *overflow) whole(c *Box) extents {
 	if a.empty() {
 		a = nowhere
 	}
-	if s := c.Style; s != nil && c.Replaced == nil && !skips(c) {
+	if s := c.Style; s != nil && c.Replaced == nil && !skips(c) &&
+		(c.Kind == Inline || c.Parent == nil || !apartFrom(s)) { // (what sticks out of a contained box can't be scrolled to)
 		ox, oy := s.OverflowX != "visible", s.OverflowY != "visible"
 		if viewports(c) {
 			ox, oy = false, false

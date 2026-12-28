@@ -32,6 +32,17 @@ func rendered(n *dom.Node) bool {
 	return true
 }
 
+// skippedIn says whether what's in n isn't rendered, n or something it's
+// in skipping its content (content-visibility: hidden).
+func skippedIn(n *dom.Node) bool {
+	for ; n != nil; n = dom.FlatParent(n) {
+		if c := style.Of(n); c != nil && c.ContentVisibility == "hidden" && c.Display.Kind != style.DisplayInline && c.Display.Kind != style.DisplayContents {
+			return true
+		}
+	}
+	return false
+}
+
 // textItem is one of what an element's rendered text is made of: text,
 // or (breaks > 0) a run of line breaks it needs at least so many of.
 type textItem struct {
@@ -195,7 +206,7 @@ func (w *textWalk) text(n *dom.Node) {
 	if p != nil {
 		c = style.Of(p)
 	}
-	if c == nil || c.Visibility != "" && c.Visibility != "visible" || w.hidden || w.fixed {
+	if c == nil || c.Visibility != "" && c.Visibility != "visible" || w.hidden || w.fixed || skippedIn(p) {
 		if w.r != nil && w.r.SC == n {
 			w.items = append(w.items, textItem{text: rangeStart})
 		}

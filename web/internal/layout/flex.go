@@ -111,7 +111,7 @@ func subgrid(b *Box) [2]bool {
 // (contained), so that it can't be a subgrid.
 func (b *Box) apart() bool {
 	s := b.Style
-	return containContext(s.Contain) || s.ContentVisibility == "auto" || s.ContentVisibility == "hidden" ||
+	return apartFrom(s) || s.ContentVisibility == "auto" || s.ContentVisibility == "hidden" ||
 		s.ContainerType != "" && s.ContainerType != "normal"
 }
 

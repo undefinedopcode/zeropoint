@@ -85,7 +85,7 @@ func (l *Layout) contentWidths(b *Box) (mn, mx float32) {
 	var smn, smx float32
 	switch {
 	case cw && b.Replaced == nil:
-		mn = b.Style.IntrinsicSize(false)
+		mn = l.intrinsicSize(b, false)
 		mx = mn
 	case orthogonal(b):
 		// (its width is its block size: what its lines take, laid out

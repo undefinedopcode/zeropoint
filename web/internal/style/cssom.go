@@ -198,7 +198,8 @@ func CSSOMName(name string) string {
 	name = strings.ToLower(name)
 	switch name {
 	case "inline-size", "block-size", "min-inline-size", "min-block-size", "max-inline-size", "max-block-size",
-		"overflow-inline", "overflow-block", "overscroll-behavior-inline", "overscroll-behavior-block":
+		"overflow-inline", "overflow-block", "overscroll-behavior-inline", "overscroll-behavior-block",
+		"contain-intrinsic-inline-size", "contain-intrinsic-block-size":
 		return name // (properties of their own, not aliases)
 	}
 	if a, ok := aliases[name]; ok && a != "" {

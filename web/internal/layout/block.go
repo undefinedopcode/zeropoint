@@ -342,7 +342,7 @@ func bfcRoot(b *Box, root bool) bool {
 		style.DisplayInlineTable:
 		return true
 	}
-	return alignsBlock(b) || containContext(s.Contain) || s.ContentVisibility == "hidden" || strings.Contains(s.ContainerType, "size")
+	return alignsBlock(b) || apartFrom(s) || s.ContentVisibility == "hidden" || strings.Contains(s.ContainerType, "size")
 }
 
 // alignsBlock says whether b is a block of blocks or lines that places
@@ -384,10 +384,51 @@ func contained(b *Box) (w, h bool) {
 	if s == nil || b.Kind == Inline || b.Kind == Text || s.ContentVisibility != "hidden" && (s.Contain == "" || s.Contain == "none") && (s.ContainerType == "" || s.ContainerType == "normal") {
 		return false, false
 	}
-	if isTable(b) || strings.HasPrefix(s.Display.String(), "table") {
+	if k := s.Display.Kind; isTable(b) || rowish(k) || k == style.DisplayTableCell || k == style.DisplayRubyText {
 		return false, false
 	}
-	return s.Containment()
+	w, h = s.Containment()
+	if vertical(b) {
+		w, h = h, w
+	}
+	return w, h
+}
+
+// vertical says whether b's lines are vertical, and b as it is on the
+// page, not turned (swapStyle).
+func vertical(b *Box) bool {
+	return b.Style != b.vstyle && b.Style.WritingMode != "" && b.Style.WritingMode != "horizontal-tb"
+}
+
+// intrinsicSize is what size containment takes what's in b to be:
+// contain-intrinsic-size's, else of an empty box: its columns and rows.
+func (l *Layout) intrinsicSize(b *Box, height bool) float32 {
+	s := b.Style
+	turned := b.vstyle != nil && s == b.vstyle
+	if v := s.IntrinsicSize(height != turned); v > 0 || b.Replaced != nil || !s.IntrinsicNone(height != turned) {
+		return v
+	}
+	switch {
+	case isGrid(b):
+		kids := b.Children
+		b.Children = nil
+		defer func() { b.Children = kids }()
+		if !height {
+			_, w := l.flexGridPreferred(b)
+			return w
+		}
+		w := b.W - b.B[1] - b.B[3] - b.P[1] - b.P[3]
+		tracks, lines, at, rows := b.Tracks, b.lines, b.tracksAt, l.rowsH
+		base, last := b.Baseline, b.LastBaseline
+		h := l.flexGrid(b, w, -1, -1, -1)
+		b.Tracks, b.lines, b.tracksAt, l.rowsH = tracks, lines, at, rows
+		b.Baseline, b.LastBaseline = base, last
+		return h
+	case isMulticol(b) && !height:
+		_, w := columnWidths(b, 0, 0)
+		return w
+	}
+	return 0
 }
 
 // Containers are the sizes of the content boxes of the page's query
@@ -726,7 +767,7 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 		b.selfCollapse = false
 	}
 	if _, ch := contained(b); ch && b.Replaced == nil {
-		contentH = max(0, s.IntrinsicSize(true)-lead)
+		contentH = max(0, l.intrinsicSize(b, true)-lead)
 		b.selfCollapse = false
 	}
 	free := contentH // (whatever min-height and the like say)
@@ -782,7 +823,7 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 	if b.Kind == Atomic && (s.OverflowX != "visible" || s.OverflowY != "visible") && !isFlex(b) && !isGrid(b) && !isTable(b) {
 		b.LastBaseline, b.lineUp = -1, 0
 	}
-	if strings.Contains(s.Contain, "layout") || s.Contain == "strict" || s.Contain == "content" ||
+	if holdsLayout(s) ||
 		s.ContentVisibility != "" && s.ContentVisibility != "visible" {
 		b.Baseline, b.LastBaseline, b.lineUp = -1, -1, 0
 	} else if b.Replaced == nil && scrolls(b) {
@@ -1279,10 +1320,10 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 	}
 	cw, ch := contained(b)
 	if cw {
-		nw, ok = s.IntrinsicSize(false), true
+		nw, ok = l.intrinsicSize(b, false), true
 	}
 	if ch {
-		nh = s.IntrinsicSize(true)
+		nh = l.intrinsicSize(b, true)
 	}
 	if z := s.EffectiveZoom(); z != 1 && !cw && !(r.Failed && b.Node.Is(atom.Img)) {
 		nw, nh = nw*z, nh*z // (natural sizes are in unzoomed px; alt text's laid out zoomed)
@@ -1296,7 +1337,10 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 	case s.AspectRatio > 0 && !s.AspectAuto:
 		ratio = s.AspectRatio
 	case cw:
-		// (what's in it has no say in its shape either)
+		ratio = s.AspectRatio // (what's in it has no say in its shape either, but its attributes do)
+		if ratio == 0 && b.Node.Is(atom.Img) {
+			ratio = attrRatio(b.Node)
+		}
 	case r.Ratio > 0:
 		ratio = r.Ratio
 	case !ok && !r.Failed && b.Node.Is(atom.Img):

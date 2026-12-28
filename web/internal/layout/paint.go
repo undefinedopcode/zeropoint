@@ -112,15 +112,19 @@ func (pg *Page) Canvas() style.Color {
 // the body's if the root has none and neither's contained.
 func (pg *Page) canvasBox() *Box {
 	r := pg.Root
-	contained := func(b *Box) bool { return b.Style.Contain != "" && b.Style.Contain != "none" }
-	if r.Style.Background.Color.A > 0 || len(r.Style.Background.Layers) > 0 || contained(r) {
+	if r.Style.Background.Color.A > 0 || len(r.Style.Background.Layers) > 0 || hasContain(r) {
 		return r
 	}
-	if b := pg.body(); b != nil && b.Style != nil && !contained(b) {
+	if b := pg.body(); b != nil && b.Style != nil && !hasContain(b) {
 		return b
 	}
 	return r
 }
+
+// hasContain says whether b has containment of any kind: a root's or a
+// body's then keeps the body's overflow, background and writing mode from
+// the viewport.
+func hasContain(b *Box) bool { return b.Style.Contain != "" && b.Style.Contain != "none" }
 
 // Base is the colour under everything the page paints.
 func (pg *Page) Base() style.Color {
@@ -425,7 +429,7 @@ func clipArea(b *Box) (x, y, w, h float32, c corners) {
 	const far = 1e5
 	s := b.Style
 	free := func(o string) bool { return o == "visible" || o == "" }
-	if fx, fy := free(s.OverflowX), free(s.OverflowY); fx != fy && !containsPaint(s.Contain) {
+	if fx, fy := free(s.OverflowX), free(s.OverflowY); fx != fy && !holdsPaint(s) {
 		if fx {
 			return x - far, y, w + 2*far, h, c
 		}
@@ -569,15 +573,26 @@ func composited(b *Box) bool {
 	return s.BackfaceHidden || s.WillChange && willChangeContext(s)
 }
 
-// containContext says whether contain makes a stacking context (layout
-// and paint containment do).
-func containContext(c string) bool {
-	if c == "" || c == "none" {
+// apartFrom says whether a box styled s has layout or paint containment
+// (which make it a stacking context, say, and what's placed in it its).
+func apartFrom(s *style.Style) bool { return holdsLayout(s) || holdsPaint(s) }
+
+// holdsLayout and holdsPaint say whether a box styled s has layout, and
+// paint, containment. Inline boxes don't (see their Kind), nor a table's
+// parts but its cells and captions, nor ruby's annotations.
+func holdsLayout(s *style.Style) bool {
+	return containsAny(s, "layout")
+}
+
+func holdsPaint(s *style.Style) bool { return containsAny(s, "paint") }
+
+func containsAny(s *style.Style, what string) bool {
+	c := s.Contain
+	if c == "" || c == "none" || rowish(s.Display.Kind) || s.Display.Kind == style.DisplayRubyText {
 		return false
 	}
 	for f := range strings.FieldsSeq(c) {
-		switch f {
-		case "paint", "layout", "strict", "content":
+		if f == what || f == "strict" || f == "content" {
 			return true
 		}
 	}
@@ -592,7 +607,7 @@ func makesContext(b *Box) bool {
 	s := b.Style
 	return zApplies(b) && !s.ZAuto || s.Opacity < 1 || faded(b) || s.Position == "fixed" || s.Position == "sticky" ||
 		len(s.Transforms) > 0 || s.Perspective > 0 || s.Preserve3D || len(s.Filters) > 0 || hasBackdrop(s) || s.ClipRect != nil || len(s.ClipPath) > 0 || s.Isolation == "isolate" || len(s.Mask) > 0 ||
-		s.MixBlendMode != "" && s.MixBlendMode != "normal" || willChangeContext(s) || containContext(s.Contain) ||
+		s.MixBlendMode != "" && s.MixBlendMode != "normal" || willChangeContext(s) || apartFrom(s) ||
 		s.ViewTransitionName != "" && s.ViewTransitionName != "none"
 }
 
@@ -608,7 +623,7 @@ func zOf(b *Box) int {
 func (pt *painter) clips(b *Box) bool { return pt.pg.clips(b) }
 
 func (pg *Page) clips(b *Box) bool {
-	return pg.cutsOff(b) || b != pg.Root && b.Kind != Inline && b.Replaced == nil && containsPaint(b.Style.Contain)
+	return pg.cutsOff(b) || b != pg.Root && b.Kind != Inline && b.Replaced == nil && holdsPaint(b.Style)
 }
 
 // cutsOff says whether a box's overflow clips what's in it.
@@ -650,7 +665,7 @@ func (pt *painter) away(b *Box) bool {
 		return false
 	}
 	s := b.Style
-	if b == pt.pg.Root || s == nil || s.Contain == "" || s.Contain == "none" || pt.cap != nil || !containsPaint(s.Contain) ||
+	if b == pt.pg.Root || s == nil || s.Contain == "" || s.Contain == "none" || pt.cap != nil || !holdsPaint(s) ||
 		b.Kind == Inline || len(s.Transforms) > 0 || len(s.Filters) > 0 || s.WillChange {
 		return false
 	}
@@ -669,18 +684,6 @@ func (pt *painter) away(b *Box) bool {
 		seen = seen || pt.visible(b.X-by, b.Y-by, b.W+2*by, b.H+2*by)
 	})
 	return ran && !seen
-}
-
-func containsPaint(c string) bool {
-	if c == "" || c == "none" {
-		return false
-	}
-	for f := range strings.FieldsSeq(c) {
-		if f == "paint" || f == "strict" || f == "content" {
-			return true
-		}
-	}
-	return false
 }
 
 func (pt *painter) stackingIn(b *Box) {
@@ -2067,7 +2070,7 @@ func bestGap(w, on, gap float32) float32 {
 // replaced paints an image or a control.
 func (pt *painter) replaced(b *Box) {
 	x, y, w, h := b.ContentBox()
-	if !spills(b) && !pt.visible(x, y, w, h) || w <= 0 || h <= 0 {
+	if !spills(b) && !pt.visible(x, y, w, h) || w <= 0 || h <= 0 || b.Style.ContentVisibility == "hidden" {
 		return
 	}
 	fw, fh := w, h // (a frame's page is laid out this size)

@@ -421,6 +421,9 @@ func principal(root *Box) {
 	wm := own.WritingMode
 	for _, c := range rootKids(root) {
 		if c.Node != nil && c.Node.Is(atom.Body) && c.Style != nil {
+			if hasContain(c) || hasContain(root) {
+				break
+			}
 			wm = c.Style.WritingMode
 			if c.vstyle != nil && c.Style == c.vstyle {
 				wm = c.vorig.WritingMode

@@ -315,7 +315,9 @@ type builder struct {
 	valueOf  func(*dom.Node) (string, bool) // BuildWith's
 	pics     map[*dom.Node]*Picture         // (BuildPseudo's)
 	counters map[string][]counter
-	quotes   int // open-quote depth
+	quotes   int  // open-quote depth
+	shut     bool // it's in what content-visibility: hidden skips
+	scope    int  // the depth of the innermost element with style containment
 	resolve  func(string) string
 	depth    int
 	env      css.Env         // (for <img>s' srcset)
@@ -423,6 +425,9 @@ func (b *builder) make(n *dom.Node, c *style.Computed, deco []Deco) []*Box {
 		return out
 	}
 
+	if b.shut && n.State&(dom.Modal|dom.PopoverOpen|dom.Fullscreen) != 0 {
+		return nil // (nothing skipped gets out by the top layer)
+	}
 	if n.Is(atom.Embed) && !n.HasAttr("src") && !n.HasAttr("type") {
 		return nil
 	}
@@ -431,6 +436,11 @@ func (b *builder) make(n *dom.Node, c *style.Computed, deco []Deco) []*Box {
 	defer func() { b.depth-- }()
 	b.countersFor(n, s)
 	defer b.leave()
+	if s.HoldsCounters() {
+		scope, quotes := b.scope, b.quotes
+		b.scope = b.depth
+		defer func() { b.scope, b.quotes = scope, quotes }()
+	}
 	if n.Is(atom.Fieldset) {
 		s = notTable(s)
 	}
@@ -486,6 +496,10 @@ func (b *builder) make(n *dom.Node, c *style.Computed, deco []Deco) []*Box {
 			}
 		}
 		return []*Box{box}
+	}
+	if s.ContentVisibility == "hidden" && box.Kind != Inline && !b.shut {
+		b.shut = true
+		defer func() { b.shut = false }()
 	}
 	if c.Letter != nil {
 		b.letter = c
@@ -1028,6 +1042,9 @@ func listOf(n *dom.Node) *dom.Node {
 		if isList(p) {
 			return p
 		}
+		if s := style.Of(p); s != nil && s.HoldsCounters() {
+			return nil // (its items are counted apart)
+		}
 	}
 	return nil
 }
@@ -1044,18 +1061,29 @@ func listItems(n *dom.Node) (items int) {
 		if s.Display.Kind == style.DisplayListItem || s.Display.ListItem {
 			items++
 		}
-		if !isList(c) {
+		if !isList(c) && !s.HoldsCounters() {
 			items += listItems(c)
 		}
 	})
 	return items
 }
 
-func (b *builder) add(name string, d int) {
+// own are the counters called name, the last one of them for changing: a
+// new one if there's none, or it's of what's outside the innermost element
+// with style containment.
+func (b *builder) own(name string) []counter {
 	st := b.counters[name]
-	if len(st) == 0 {
-		st = append(st, counter{0, b.depth})
+	switch {
+	case b.scope > 0 && (len(st) == 0 || st[len(st)-1].depth <= b.scope):
+		return append(st, counter{0, b.depth})
+	case len(st) == 0:
+		return append(st, counter{0, b.depth})
 	}
+	return st
+}
+
+func (b *builder) add(name string, d int) {
+	st := b.own(name)
 	if v := st[len(st)-1].v + d; v >= math.MinInt32 && v <= math.MaxInt32 { // (else it stays)
 		st[len(st)-1].v = v
 	}
@@ -1063,10 +1091,7 @@ func (b *builder) add(name string, d int) {
 }
 
 func (b *builder) set(name string, v int) {
-	st := b.counters[name]
-	if len(st) == 0 {
-		st = append(st, counter{0, b.depth})
-	}
+	st := b.own(name)
 	st[len(st)-1].v = v
 	b.counters[name] = st
 }

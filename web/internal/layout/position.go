@@ -96,7 +96,7 @@ func containingBlock(b *Box) *Box {
 		if a.Style == nil || a.Anonymous && !skips(a) {
 			continue
 		}
-		if !fixed && a.Style.Positioned() || a.Kind != Inline && HoldsFixed(a.Style) && !(a.Parent == nil && len(a.Style.Transforms) == 0) {
+		if !fixed && a.Style.Positioned() || a.Kind != Inline && HoldsFixed(a.Style) && !(a.Parent == nil && len(a.Style.Transforms) == 0 && !apartFrom(a.Style)) {
 			return a
 		}
 		if !fixed {
@@ -127,7 +127,7 @@ func viewFixed(b *Box) bool {
 // transformed boxes are, and filtered, contained ones.
 func HoldsFixed(s *style.Style) bool {
 	if len(s.Transforms) > 0 || s.Perspective > 0 || s.Preserve3D || len(s.Filters) > 0 || hasBackdrop(s) ||
-		containContext(s.Contain) || s.ContentVisibility == "auto" || s.ContentVisibility == "hidden" {
+		apartFrom(s) || s.ContentVisibility == "auto" || s.ContentVisibility == "hidden" {
 		return true
 	}
 	if s.WillChange {
