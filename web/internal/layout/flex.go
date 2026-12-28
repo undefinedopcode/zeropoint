@@ -785,7 +785,7 @@ func (l *Layout) flexGrid(b *Box, w, ownH, pct, cbH float32) float32 {
 			c.staticAlign = staticAlign(b, c)
 		}
 	}
-	b.top, b.bottom = mstrut{}.add(b.M[0]), mstrut{}.add(b.M[2])
+	b.top, b.bottom = b.strut(0), b.strut(2)
 	b.selfCollapse = false
 	return h
 }

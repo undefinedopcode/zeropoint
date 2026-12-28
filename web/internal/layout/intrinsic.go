@@ -130,8 +130,10 @@ func (l *Layout) contentWidths(b *Box) (mn, mx float32) {
 				if cl := c.Style.Clear; cl != "none" && cl != "" {
 					fl = 0
 				}
-				mx = max(mx, fl+cmx)
-				fl = 0
+				if c.Anonymous || bfcRoot(c, false) {
+					cmx += fl // (what's in others goes round it, but they don't)
+				}
+				mx, fl = max(mx, cmx), 0
 			}
 		}
 	}

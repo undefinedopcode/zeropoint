@@ -26,6 +26,14 @@ func TestScrollSizes(t *testing.T) { sizesAsChrome(t, "scrollsizes.html", "scrol
 // what's in it and its overflow.
 func TestPageSizes(t *testing.T) { sizesAsChrome(t, "pagesizes.html", "pagesizes.txt", false) }
 
+// TestMargins has margins collapse as in Chrome: those of what's empty,
+// beside floats and at a cell's end, and those quirks mode leaves out of
+// cells and <body>.
+func TestMargins(t *testing.T) {
+	sizesAsChrome(t, "margins.html", "margins.txt", false)
+	sizesAsChrome(t, "margins.html", "margins-quirks.txt", true)
+}
+
 // sizesAsChrome runs a page of testdata that measures things (in quirks
 // mode: without its doctype) and compares what it finds with Chrome's
 // answers.

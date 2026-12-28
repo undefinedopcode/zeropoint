@@ -147,7 +147,7 @@ func isFloat(b *Box) bool {
 // leadStrut is the margins collapsing at c's top, as far as can be told
 // before laying it out: its own, and its first children's through it.
 func (l *Layout) leadStrut(c *Box, cbW float32) mstrut {
-	s := mstrut{}.add(c.M[0])
+	s := c.strut(0)
 	for x := c; ; {
 		st := x.Style
 		if bfcRoot(x, false) || x.Replaced != nil || sideW(st, 0) > 0 || st.Padding[0].Resolve(cbW) > 0 ||
@@ -164,7 +164,7 @@ func (l *Layout) leadStrut(c *Box, cbW float32) mstrut {
 		if first == nil {
 			return s
 		}
-		s = s.add(first.Style.Margin[0].Resolve(cbW))
+		s = s.join(strutOf(first.Style.Margin[0].Resolve(cbW), first.Style, 0))
 		x = first
 	}
 }

@@ -237,7 +237,10 @@ func (l *Layout) Run(root *Box, w, h float32) *Page {
 
 // mstrut is a set of adjoining margins: the most positive and most
 // negative, which collapse to their sum.
-type mstrut struct{ pos, neg float32 }
+type mstrut struct{ pos, neg, quirk float32 }
+
+// (quirk is the largest of those that are elements' own by default, which
+// quirks mode has some boxes leave out: quirky)
 
 func (s mstrut) add(m float32) mstrut {
 	if m > 0 {
@@ -248,8 +251,34 @@ func (s mstrut) add(m float32) mstrut {
 	return s
 }
 
-func (s mstrut) join(o mstrut) mstrut { return mstrut{max(s.pos, o.pos), min(s.neg, o.neg)} }
-func (s mstrut) v() float32           { return s.pos + s.neg }
+func (s mstrut) join(o mstrut) mstrut {
+	return mstrut{max(s.pos, o.pos), min(s.neg, o.neg), max(s.quirk, o.quirk)}
+}
+func (s mstrut) v() float32 { return max(s.pos, s.quirk) + s.neg }
+
+// said is s without the margins elements have by default.
+func (s mstrut) said() mstrut { return mstrut{pos: s.pos, neg: s.neg} }
+
+// strut is b's top (0) or bottom (2) margin, to collapse with others.
+func (b *Box) strut(side int) mstrut { return strutOf(b.M[side], b.Style, side) }
+
+func strutOf(m float32, s *style.Style, side int) mstrut {
+	if m > 0 && s != nil && s.Margin[side].Default {
+		return mstrut{quirk: m}
+	}
+	return mstrut{}.add(m)
+}
+
+// quirky says whether b, in quirks mode, leaves out the margins that
+// elements at its top have by default: <body> and table cells do (and
+// cells, at their bottom).
+func (l *Layout) quirky(b *Box) (top, bottom bool) {
+	if !l.Quirks || b.Style == nil {
+		return false, false
+	}
+	cell := b.Style.Display.Kind == style.DisplayTableCell
+	return cell || b.Node != nil && b.Node.Is(atom.Body) && b.Pseudo == "", cell
+}
 
 // edges resolves a box's margins, borders and padding against its
 // containing block's width (auto margins as 0).
@@ -548,7 +577,7 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 	switch {
 	case b.Replaced != nil:
 		contentH = ownH
-		b.top, b.bottom = mstrut{}.add(b.M[0]), mstrut{}.add(b.M[2])
+		b.top, b.bottom = b.strut(0), b.strut(2)
 		b.selfCollapse = false
 	case isFlex(b) || isGrid(b):
 		contentH = l.flexGrid(b, w, ownH, pct, cbH)
@@ -579,7 +608,7 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 			}
 		}
 		empty := contentH == 0 && !anyLine(b)
-		b.top, b.bottom = mstrut{}.add(b.M[0]), mstrut{}.add(b.M[2])
+		b.top, b.bottom = b.strut(0), b.strut(2)
 		b.selfCollapse = empty && collapseTop && collapseBottom && zeroMinH(b)
 		if b.selfCollapse {
 			b.top = b.top.join(b.bottom)
@@ -623,24 +652,38 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 			}
 		}
 	}
+	if fill >= 0 && b.Parent != nil && !isRoot {
+		// (<body>'s margins as they collapsed with what's in it)
+		fill = max(0, cbH-b.top.v()-b.bottom.v()-vt)
+	}
 	contentH = max(contentH, fill)
 	b.H = contentH + vt
 	// A button's content is in its middle when the button is taller
 	// (Google's search button: a 24px icon in a 50px button).
 	if b.Node != nil && b.Node.Is(atom.Button) && b.Replaced == nil && !isFlex(b) && !isGrid(b) && !isTable(b) {
-		if d := contentH - (contentBottom(b) - b.B[0] - b.P[0]); d > 0.5 {
+		if d := contentH - (l.contentBottom(b) - b.B[0] - b.P[0]); d > 0.5 {
 			shiftContent(b, d/2)
 		}
 	}
 	if b.selfCollapse && b.H > 0 {
 		b.selfCollapse = false
-		b.top, b.bottom = mstrut{}.add(b.M[0]), mstrut{}.add(b.M[2])
+		b.top, b.bottom = b.strut(0), b.strut(2)
 	}
 	// An inline-block's baseline is its last line's, unless it clips.
 	if b.Kind == Atomic && (s.OverflowX != "visible" || s.OverflowY != "visible") && !isFlex(b) && !isGrid(b) && !isTable(b) {
 		b.LastBaseline = -1
 	}
 	l.placeMarker(b)
+	if m := b.Marker; m != nil && len(m.Lines) > 0 && s.Height.IsAuto() && b.Replaced == nil && !firstLine(b) {
+		// A list item with no line for its marker has one for it alone.
+		if h := vt + l.clampH(b, m.Lines[0].H, cbH); b.H < h {
+			b.H = h
+			if b.selfCollapse {
+				b.selfCollapse = false
+				b.top, b.bottom = b.strut(0), b.strut(2)
+			}
+		}
+	}
 	b.rel[0], b.rel[1] = relOffset(s, cbW, realH(b, cbH))
 	if keep {
 		l.remember(b, key)
@@ -686,6 +729,20 @@ func zeroMinH(b *Box) bool {
 	return m.Kind != style.Fixed || m.Resolve(0) == 0 && !m.HasPct()
 }
 
+// firstLine says whether there's a line in b, however deep, for its
+// marker to be on.
+func firstLine(b *Box) bool {
+	if anyLine(b) {
+		return true
+	}
+	for _, c := range b.Children {
+		if c.Kind == Block && !outOfFlow(c) && firstLine(c) {
+			return true
+		}
+	}
+	return false
+}
+
 func anyLine(b *Box) bool {
 	for _, ln := range b.Lines {
 		if !ln.Empty {
@@ -716,10 +773,18 @@ func (l *Layout) inlineContent(b *Box) bool {
 func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom bool, fc *floats, ox, oy float32) float32 {
 	left, top := b.B[3]+b.P[3], b.B[0]+b.P[0]
 	cl, cr := ox+left, ox+left+w
-	topStrut := mstrut{}.add(b.M[0])
+	topStrut := b.strut(0)
 	atTop := collapseTop
 	var cursor float32
 	pending := mstrut{}
+	// Till there's something in b, quirks mode may leave margins out.
+	bare, bareEnd := l.quirky(b)
+	said := func(s mstrut) mstrut {
+		if bare {
+			return s.said()
+		}
+		return s
+	}
 	var below float32 // the leading under the last line so far
 	var queued []*Box // floats waiting for where the next box goes
 	// In columns, what spans them (column-span: all) is laid out the
@@ -762,11 +827,11 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 		// collapsed with what's above.
 		rel := top
 		if !atTop {
-			lead := pending.join(l.leadStrut(c, cw)).v()
+			lead := pending.join(said(l.leadStrut(c, cw))).v()
 			rel = top + cursor + lead
 			c.above, c.before = lead, below
 		} else {
-			c.above, c.before = max(b.above, topStrut.join(mstrut{}.add(c.M[0])).v()), 0
+			c.above, c.before = max(b.above, topStrut.join(said(c.strut(0))).v()), 0
 		}
 		cleared := false
 		mark, waiting := len(fc.list), append([]*Box(nil), queued...)
@@ -815,7 +880,7 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 			}
 			got := top
 			if !atTop {
-				got = top + cursor + pending.join(c.top).v()
+				got = top + cursor + pending.join(said(c.top)).v()
 			}
 			c.Y = got
 			if try > 0 || abs32(got-rel) <= eps || len(fc.list) == 0 {
@@ -826,15 +891,16 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 			queued = append(queued[:0], waiting...)
 			rel = got
 		}
+		ctop := said(c.top)
 		if !c.selfCollapse {
-			below = c.below
+			below, bare = c.below, false
 		}
 		if cleared {
 			// Clearance: c's margins don't collapse with what's above.
 			atTop = false
 			if c.selfCollapse {
 				cursor = c.Y - top
-				pending = c.top
+				pending = ctop
 			} else {
 				cursor = c.Y - top + c.H
 				pending = c.bottom
@@ -842,7 +908,7 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 			continue
 		}
 		if atTop {
-			topStrut = topStrut.join(c.top)
+			topStrut = topStrut.join(ctop)
 			if c.selfCollapse {
 				continue
 			}
@@ -852,7 +918,7 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 			continue
 		}
 		if c.selfCollapse {
-			pending = pending.join(c.top)
+			pending = pending.join(ctop)
 			continue
 		}
 		cursor = c.Y - top + c.H
@@ -868,16 +934,16 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 	case atTop:
 		// Nothing but margins: they collapse through b if it's empty.
 		b.top = topStrut
-		b.bottom = mstrut{}.add(b.M[2])
+		b.bottom = b.strut(2)
 		b.selfCollapse = collapseTop && collapseBottom && zeroMinH(b)
 		if b.selfCollapse {
 			b.top = b.top.join(b.bottom)
 		} else if !collapseTop {
-			b.top = mstrut{}.add(b.M[0])
+			b.top = b.strut(0)
 		}
 		h = 0
 	case collapseBottom:
-		b.top = mstrut{}.add(b.M[0])
+		b.top = b.strut(0)
 		if collapseTop {
 			b.top = topStrut
 		}
@@ -885,12 +951,15 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 		b.selfCollapse = false
 		h = cursor
 	default:
-		b.top = mstrut{}.add(b.M[0])
+		b.top = b.strut(0)
 		if collapseTop {
 			b.top = topStrut
 		}
-		b.bottom = mstrut{}.add(b.M[2])
+		b.bottom = b.strut(2)
 		b.selfCollapse = false
+		if bareEnd {
+			pending = pending.said()
+		}
 		h = cursor + pending.v()
 	}
 	b.below = roomUnder(b, below)

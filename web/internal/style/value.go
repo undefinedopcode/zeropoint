@@ -39,6 +39,9 @@ type Length struct {
 	// sized marks a length written as a calc-size(), which blends with a
 	// keyword's size.
 	sized bool
+	// Default marks a margin elements have by default that quirks mode
+	// leaves out in places (the UA sheet's __qem).
+	Default bool
 	// expr is a min(), max() or clamp() that mixes percentages and
 	// lengths, which can't be folded until the percentage's base is known.
 	expr *expr
@@ -216,7 +219,7 @@ func (u *units) abs(n float64, unit string) (float64, bool) {
 	switch unit {
 	case "px":
 		return u.z(n), true
-	case "em":
+	case "em", "__qem":
 		return n * u.em, true
 	case "rem":
 		return n * u.rem, true
@@ -326,6 +329,7 @@ func (u *units) parseLength(ts []css.Token, o lengthOpts) (Length, bool) {
 			return Length{}, false
 		}
 		l = Px(float32(used(v, farthest)))
+		l.Default = t.Unit == "__qem"
 	case css.Percentage:
 		if o&allowPct == 0 {
 			return Length{}, false

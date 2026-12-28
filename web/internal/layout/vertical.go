@@ -292,7 +292,7 @@ func (l *Layout) orthogonal(b *Box, cbW, cbH float32) {
 	wr.Style.TransformOriginX, wr.Style.TransformOriginY = style.Px(o), style.Px(o)
 	b.Baseline, b.LastBaseline = -1, -1
 	b.Lines = nil
-	b.top, b.bottom = mstrut{}.add(b.M[0]), mstrut{}.add(b.M[2])
+	b.top, b.bottom = b.strut(0), b.strut(2)
 	b.selfCollapse = false
 }
 

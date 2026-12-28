@@ -26,7 +26,10 @@ details, summary, article, aside, h1, h2, h3, h4, h5, h6, hgroup, nav, section,
 dir, dd, dl, dt, menu, ol, ul, fieldset, optgroup { display: block; }
 li { display: list-item; text-align: match-parent; }
 
-blockquote, figure, listing, p, plaintext, pre, xmp { margin-block: 1em; }
+listing, p, plaintext, pre, xmp { margin-block: 1__qem; }
+/* (__qem: em, for margins that quirks mode leaves out of the top of cells and <body>, and of cells' bottom) */
+blockquote { margin-block: 1__qem 1em; }
+figure { margin-block: 1em; }
 blockquote, figure { margin-inline: 40px; }
 address { font-style: italic; }
 center { text-align: -webkit-center; }
@@ -36,17 +39,17 @@ dialog { position: absolute; inset-inline-start: 0; inset-inline-end: 0; width: 
   margin: auto; border: solid; padding: 1em; background-color: canvas; color: canvastext; }
 
 /* Sections and headings. */
-h1 { margin-block: 0.67em; font-size: 2em; }
-h2 { margin-block: 0.83em; font-size: 1.5em; }
-h3 { margin-block: 1em; font-size: 1.17em; }
-h4 { margin-block: 1.33em; font-size: 1em; }
-h5 { margin-block: 1.67em; font-size: 0.83em; }
-h6 { margin-block: 2.33em; font-size: 0.67em; }
+h1 { margin-block: 0.67__qem 0.67em; font-size: 2em; }
+h2 { margin-block: 0.83__qem 0.83em; font-size: 1.5em; }
+h3 { margin-block: 1__qem 1em; font-size: 1.17em; }
+h4 { margin-block: 1.33__qem 1.33em; font-size: 1em; }
+h5 { margin-block: 1.67__qem 1.67em; font-size: 0.83em; }
+h6 { margin-block: 2.33__qem 2.33em; font-size: 0.67em; }
 h1, h2, h3, h4, h5, h6 { font-weight: bold; }
 
 /* Lists. */
 dir, dd, dl, dt, menu, ol, ul { display: block; }
-dir, dl, menu, ol, ul { margin-block: 1em; }
+dir, dl, menu, ol, ul { margin-block: 1__qem 1em; }
 :is(dir, dl, menu, ol, ul) :is(dir, dl, menu, ol, ul) { margin-block: 0; }
 dd { margin-inline-start: 40px; }
 dir, menu, ol, ul { padding-inline-start: 40px; }

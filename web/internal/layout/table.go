@@ -804,7 +804,7 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 		cb.forced = nil
 		c.laidH = cb.H
 		// What's in it, without a height it was given.
-		c.natural = max(0, contentBottom(cb)-(cb.B[0]+cb.P[0]))
+		c.natural = max(0, l.contentBottom(cb)-(cb.B[0]+cb.P[0]))
 		natural := c.natural + cvt
 		h := max(cb.H, natural)
 		if definite(cb.Style.Height, -1) {
@@ -1036,7 +1036,7 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 			c.staticX, c.staticY = gx, gy
 		}
 	}
-	b.top, b.bottom = mstrut{}.add(b.M[0]), mstrut{}.add(b.M[2])
+	b.top, b.bottom = b.strut(0), b.strut(2)
 	b.selfCollapse = false
 	return capTop + gridH + capBot
 }
@@ -1090,19 +1090,35 @@ func shiftContent(b *Box, dy float32) {
 
 // contentBottom is how far down a laid-out block's content reaches, from
 // its border box's top.
-func contentBottom(b *Box) float32 {
+func (l *Layout) contentBottom(b *Box) float32 {
+	_, bare := l.quirky(b)
 	y := b.B[0] + b.P[0]
 	for _, ln := range b.Lines {
 		_, ly := b.lineAt(ln)
 		y = max(y, ly+ln.H)
 	}
+	// Its blocks end with their bottom margins, what's empty after them
+	// collapsed into those.
+	end, under := y, mstrut{}
 	for _, c := range b.Children {
-		if c.Kind == Block && !isAbs(c) {
-			// Its bottom margin, with what collapsed through it.
-			_, cy := b.kidAt(c)
-			y = max(y, cy+c.H+max(c.M[2], c.bottom.v()))
+		if c.Kind != Block || isAbs(c) {
+			continue
+		}
+		_, cy := b.kidAt(c)
+		switch {
+		case isFloat(c):
+			y = max(y, cy+c.H+max(0, c.M[2]))
+		case c.selfCollapse:
+			under = under.join(c.top)
+		default:
+			end, under = cy+c.H, c.bottom
+			y = max(y, end)
 		}
 	}
+	if bare {
+		under = under.said()
+	}
+	y = max(y, end+under.v())
 	return y
 }
 

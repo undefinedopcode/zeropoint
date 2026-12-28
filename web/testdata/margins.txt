@@ -1,0 +1,244 @@
+CSS1Compat
+body|<p>a</p>|10|20|10
+body|<p>a</p><p>b</p>|10|50|10
+body|<div><p>a</p></div>|10|20|10
+body|x<p>a</p>|8|50|38
+body|<p>a</p>x|10|50|10
+body|<p style="margin:10px 0">a</p>|10|20|10
+body|<p style="margin-top:10px">a</p>|10|20|10
+body|<ul><li>a</ul>|10|20|10
+body|<div style="margin:10px 0">a</div>|10|20|10
+body|<div style="margin:3px 0"><p>a</p></div>|10|20|10
+body|<p></p><p>a</p>|10|20|10
+body|<p></p>|10|0|10
+body|<form>a</form>|8|20|8
+body|<blockquote>a</blockquote>|10|20|10
+body|<pre>a</pre>|10|20|10
+body|<hr>|8|2|8
+body|<dl><dd>a</dl>|10|20|10
+body|<span></span><p>a</p>|10|20|10
+body|<div></div><p>a</p>|10|20|10
+body|<!-- --><p>a</p>|10|20|10
+body|<div style="float:left">f</div><p>a</p>|10|20|10
+body|<p>a</p><div></div>|10|20|10
+body|<p style="margin:1em 0">a</p>|10|20|10
+body|<fieldset>a</fieldset>|8|34|8
+body|<div style="padding-top:1px"><p>a</p></div>|8|31|8
+body|<center><p>a</p></center>|10|20|10
+body|<table><td>a</table>|8|26|8
+td|<p>a</p>|40|10
+td|<p>a</p><p>b</p>|70|10
+td|<div><p>a</p></div>|40|10
+td|x<p>a</p>|60|30
+td|<p>a</p>x|60|10
+td|<p style="margin:10px 0">a</p>|40|10
+td|<p style="margin-top:10px">a</p>|40|10
+td|<ul><li>a</ul>|40|10
+td|<div style="margin:10px 0">a</div>|40|10
+td|<div style="margin:3px 0"><p>a</p></div>|40|10
+td|<p></p><p>a</p>|40|10
+td|<p></p>|10|10
+td|<form>a</form>|20|0
+td|<blockquote>a</blockquote>|40|10
+td|<pre>a</pre>|40|10
+td|<hr>|12|5
+td|<dl><dd>a</dl>|40|10
+td|<span></span><p>a</p>|40|10
+td|<div></div><p>a</p>|40|0
+td|<!-- --><p>a</p>|40|10
+td|<div style="float:left">f</div><p>a</p>|50|0
+td|<p>a</p><div></div>|40|10
+td|<p style="margin:1em 0">a</p>|40|10
+td|<fieldset>a</fieldset>|34|0
+td|<div style="padding-top:1px"><p>a</p></div>|41|0
+td|<center><p>a</p></center>|40|10
+td|<table><td>a</table>|20|0
+th|<p>a</p>|40|10
+th|<p>a</p><p>b</p>|70|10
+th|<div><p>a</p></div>|40|10
+th|x<p>a</p>|60|30
+th|<p>a</p>x|60|10
+th|<p style="margin:10px 0">a</p>|40|10
+th|<p style="margin-top:10px">a</p>|40|10
+th|<ul><li>a</ul>|40|10
+th|<div style="margin:10px 0">a</div>|40|10
+th|<div style="margin:3px 0"><p>a</p></div>|40|10
+th|<p></p><p>a</p>|40|10
+th|<p></p>|10|10
+th|<form>a</form>|20|0
+th|<blockquote>a</blockquote>|40|10
+th|<pre>a</pre>|40|10
+th|<hr>|12|5
+th|<dl><dd>a</dl>|40|10
+th|<span></span><p>a</p>|40|10
+th|<div></div><p>a</p>|40|0
+th|<!-- --><p>a</p>|40|10
+th|<div style="float:left">f</div><p>a</p>|50|0
+th|<p>a</p><div></div>|40|10
+th|<p style="margin:1em 0">a</p>|40|10
+th|<fieldset>a</fieldset>|34|0
+th|<div style="padding-top:1px"><p>a</p></div>|41|0
+th|<center><p>a</p></center>|40|10
+th|<table><td>a</table>|20|0
+tdh|<p>a</p>|100|10
+tdh|<p>a</p><p>b</p>|100|10
+tdh|<div><p>a</p></div>|100|10
+tdh|x<p>a</p>|100|30
+tdh|<p>a</p>x|100|10
+tdh|<p style="margin:10px 0">a</p>|100|10
+tdh|<p style="margin-top:10px">a</p>|100|10
+tdh|<ul><li>a</ul>|100|10
+tdh|<div style="margin:10px 0">a</div>|100|10
+tdh|<div style="margin:3px 0"><p>a</p></div>|100|10
+tdh|<p></p><p>a</p>|100|10
+tdh|<p></p>|100|10
+tdh|<form>a</form>|100|0
+tdh|<blockquote>a</blockquote>|100|10
+tdh|<pre>a</pre>|100|10
+tdh|<hr>|100|5
+tdh|<dl><dd>a</dl>|100|10
+tdh|<span></span><p>a</p>|100|10
+tdh|<div></div><p>a</p>|100|0
+tdh|<!-- --><p>a</p>|100|10
+tdh|<div style="float:left">f</div><p>a</p>|100|0
+tdh|<p>a</p><div></div>|100|10
+tdh|<p style="margin:1em 0">a</p>|100|10
+tdh|<fieldset>a</fieldset>|100|0
+tdh|<div style="padding-top:1px"><p>a</p></div>|100|0
+tdh|<center><p>a</p></center>|100|10
+tdh|<table><td>a</table>|100|0
+div|<p>a</p>|40|10
+div|<p>a</p><p>b</p>|70|10
+div|<div><p>a</p></div>|40|10
+div|x<p>a</p>|60|30
+div|<p>a</p>x|60|10
+div|<p style="margin:10px 0">a</p>|40|10
+div|<p style="margin-top:10px">a</p>|40|10
+div|<ul><li>a</ul>|40|10
+div|<div style="margin:10px 0">a</div>|40|10
+div|<div style="margin:3px 0"><p>a</p></div>|40|10
+div|<p></p><p>a</p>|40|10
+div|<p></p>|10|10
+div|<form>a</form>|20|0
+div|<blockquote>a</blockquote>|40|10
+div|<pre>a</pre>|40|10
+div|<hr>|12|5
+div|<dl><dd>a</dl>|40|10
+div|<span></span><p>a</p>|40|10
+div|<div></div><p>a</p>|40|0
+div|<!-- --><p>a</p>|40|10
+div|<div style="float:left">f</div><p>a</p>|40|0
+div|<p>a</p><div></div>|40|10
+div|<p style="margin:1em 0">a</p>|40|10
+div|<fieldset>a</fieldset>|34|0
+div|<div style="padding-top:1px"><p>a</p></div>|41|0
+div|<center><p>a</p></center>|40|10
+div|<table><td>a</table>|20|0
+cap|<p>a</p>|40|10
+cap|<p>a</p><p>b</p>|70|10
+cap|<div><p>a</p></div>|40|10
+cap|x<p>a</p>|60|30
+cap|<p>a</p>x|60|10
+cap|<p style="margin:10px 0">a</p>|40|10
+cap|<p style="margin-top:10px">a</p>|40|10
+cap|<ul><li>a</ul>|40|10
+cap|<div style="margin:10px 0">a</div>|40|10
+cap|<div style="margin:3px 0"><p>a</p></div>|40|10
+cap|<p></p><p>a</p>|40|10
+cap|<p></p>|10|10
+cap|<form>a</form>|20|0
+cap|<blockquote>a</blockquote>|40|10
+cap|<pre>a</pre>|40|10
+cap|<hr>|12|5
+cap|<dl><dd>a</dl>|40|10
+cap|<span></span><p>a</p>|40|10
+cap|<div></div><p>a</p>|40|0
+cap|<!-- --><p>a</p>|40|10
+cap|<div style="float:left">f</div><p>a</p>|50|0
+cap|<p>a</p><div></div>|40|10
+cap|<p style="margin:1em 0">a</p>|40|10
+cap|<fieldset>a</fieldset>|34|0
+cap|<div style="padding-top:1px"><p>a</p></div>|41|0
+cap|<center><p>a</p></center>|40|10
+cap|<table><td>a</table>|20|0
+dtc|<p>a</p>|40|10
+dtc|<p>a</p><p>b</p>|70|10
+dtc|<div><p>a</p></div>|40|10
+dtc|x<p>a</p>|60|30
+dtc|<p>a</p>x|60|10
+dtc|<p style="margin:10px 0">a</p>|40|10
+dtc|<p style="margin-top:10px">a</p>|40|10
+dtc|<ul><li>a</ul>|40|10
+dtc|<div style="margin:10px 0">a</div>|40|10
+dtc|<div style="margin:3px 0"><p>a</p></div>|40|10
+dtc|<p></p><p>a</p>|40|10
+dtc|<p></p>|10|10
+dtc|<form>a</form>|20|0
+dtc|<blockquote>a</blockquote>|40|10
+dtc|<pre>a</pre>|40|10
+dtc|<hr>|12|5
+dtc|<dl><dd>a</dl>|40|10
+dtc|<span></span><p>a</p>|40|10
+dtc|<div></div><p>a</p>|40|0
+dtc|<!-- --><p>a</p>|40|10
+dtc|<div style="float:left">f</div><p>a</p>|50|0
+dtc|<p>a</p><div></div>|40|10
+dtc|<p style="margin:1em 0">a</p>|40|10
+dtc|<fieldset>a</fieldset>|34|0
+dtc|<div style="padding-top:1px"><p>a</p></div>|41|0
+dtc|<center><p>a</p></center>|40|10
+dtc|<table><td>a</table>|20|0
+li|<p>a</p>|20|0
+li|<p>a</p><p>b</p>|50|0
+li|<div><p>a</p></div>|20|0
+li|x<p>a</p>|50|30
+li|<p>a</p>x|50|0
+li|<p style="margin:10px 0">a</p>|20|0
+li|<p style="margin-top:10px">a</p>|20|0
+li|<ul><li>a</ul>|0|0
+li|<div style="margin:10px 0">a</div>|20|0
+li|<div style="margin:3px 0"><p>a</p></div>|20|0
+li|<p></p><p>a</p>|20|0
+li|<p></p>|20|0
+li|<form>a</form>|20|0
+li|<blockquote>a</blockquote>|20|0
+li|<pre>a</pre>|20|0
+li|<hr>|20|0
+li|<dl><dd>a</dl>|20|0
+li|<span></span><p>a</p>|20|0
+li|<div></div><p>a</p>|20|0
+li|<!-- --><p>a</p>|20|0
+li|<div style="float:left">f</div><p>a</p>|20|0
+li|<p>a</p><div></div>|20|0
+li|<p style="margin:1em 0">a</p>|20|0
+li|<fieldset>a</fieldset>|34|0
+li|<div style="padding-top:1px"><p>a</p></div>|31|0
+li|<center><p>a</p></center>|20|0
+li|<table><td>a</table>|20|0
+ib|<p>a</p>|40|10
+ib|<p>a</p><p>b</p>|70|10
+ib|<div><p>a</p></div>|40|10
+ib|x<p>a</p>|60|30
+ib|<p>a</p>x|60|10
+ib|<p style="margin:10px 0">a</p>|40|10
+ib|<p style="margin-top:10px">a</p>|40|10
+ib|<ul><li>a</ul>|40|10
+ib|<div style="margin:10px 0">a</div>|40|10
+ib|<div style="margin:3px 0"><p>a</p></div>|40|10
+ib|<p></p><p>a</p>|40|10
+ib|<p></p>|10|10
+ib|<form>a</form>|20|0
+ib|<blockquote>a</blockquote>|40|10
+ib|<pre>a</pre>|40|10
+ib|<hr>|12|5
+ib|<dl><dd>a</dl>|40|10
+ib|<span></span><p>a</p>|40|10
+ib|<div></div><p>a</p>|40|0
+ib|<!-- --><p>a</p>|40|10
+ib|<div style="float:left">f</div><p>a</p>|50|0
+ib|<p>a</p><div></div>|40|10
+ib|<p style="margin:1em 0">a</p>|40|10
+ib|<fieldset>a</fieldset>|34|0
+ib|<div style="padding-top:1px"><p>a</p></div>|41|0
+ib|<center><p>a</p></center>|40|10
+ib|<table><td>a</table>|20|0
