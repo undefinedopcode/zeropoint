@@ -50,6 +50,9 @@ func relOffset(b *Box, cbW, cbH float32) (dx, dy float32) {
 	case !in[2].IsAuto():
 		dy = -vert(in[2])
 	}
+	if b.lr { // (its flow's been turned over)
+		dy = -dy
+	}
 	return dx, dy
 }
 
@@ -413,6 +416,9 @@ func (l *Layout) absoluteIn(b *Box, cx, cy, cw, ch float32) {
 	if fh >= 0 {
 		fh = l.clampH(b, fh, ch)
 	}
+	if fh >= 0 && l.hangs(b) {
+		defer l.tallNow(b, fh)()
+	}
 	if ratio && fillW && definite(usedHeight(b, s.Height, ch), ch) && !stretch(s.JustifySelf) {
 		fillW = false // (its ratio gives it)
 	}
@@ -500,6 +506,12 @@ func (l *Layout) absoluteIn(b *Box, cx, cy, cw, ch float32) {
 	l.block(b, cw, ch, false, nil, 0, 0)
 	b.forced = nil
 	b.M = m // as worked out above, auto ones included
+	if b.lr {
+		b.flipped = true
+		b.B[0], b.B[2] = b.B[2], b.B[0]
+		b.P[0], b.P[2] = b.P[2], b.P[0]
+		flipBlock(b)
+	}
 	if tok && bok {
 		free := ch - top - bottom - b.H - b.M[0] - b.M[2]
 		ta, ba := s.Margin[0].IsAuto(), s.Margin[2].IsAuto()

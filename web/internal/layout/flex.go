@@ -602,16 +602,7 @@ func (l *Layout) itemWidth(c *Box, h float32, avail [2]zl.AvailableSpace) float3
 	}
 	if !isNaN(h) && isGrid(c.Parent) && l.hangs(c) {
 		// (as wide as what's in it is when it's this tall)
-		was, on := l.tallAs[c]
-		if l.tallAs == nil {
-			l.tallAs = map[*Box]float32{}
-		}
-		l.tallAs[c] = max(0, h)
-		defer func() {
-			if delete(l.tallAs, c); on {
-				l.tallAs[c] = was
-			}
-		}()
+		defer l.tallNow(c, h)()
 	}
 	mn, mx := l.preferred(c)
 	switch {

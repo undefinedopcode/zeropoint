@@ -564,7 +564,7 @@ func (pt *painter) background(x, y, w, h float32, b *Box, text func()) {
 	for i := len(bg.Layers) - 1; i >= 0; i-- {
 		draw := func() {
 			pt.clipped(x, y, w, h, b, bg.Layers[i].Clip, text, func() {
-				local(bg.Layers[i].Attachment, func(x, y, w, h float32, c corners) { pt.bgLayer(&bg.Layers[i], b, x, y, w, h, c) })
+				local(bg.Layers[i].Attachment, func(x, y, w, h float32, c corners) { pt.upright(&bg.Layers[i], b, x, y, w, h, c) })
 			})
 		}
 		if modes == nil || blendOf(modes[i%len(modes)]) == render.BlendNormal {

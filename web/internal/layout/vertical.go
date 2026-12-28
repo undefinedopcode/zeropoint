@@ -12,6 +12,7 @@ package layout
 
 import (
 	"math"
+	"slices"
 
 	"github.com/undefinedopcode/zeropoint/internal/render"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
@@ -139,21 +140,20 @@ func (l *Layout) swapStyle(b *Box) {
 	// i: the physical side that's this logical one (top, right, bottom,
 	// left).
 	// (vertical-lr's flow is flipped once it's laid out; what's
-	// absolutely positioned is laid out after that, in it as it is then,
-	// so it and what's in it go as vertical-rl's do)
-	lr, abs := false, false
+	// absolutely positioned is placed after that, in it as it is then, so
+	// its insets and margins go as vertical-rl's do; what's in it is
+	// flipped by itself)
+	lr, abs := false, orig.Position == "absolute" || orig.Position == "fixed"
 	for q := b; q != nil; q = q.Parent {
 		if q.vwrap {
-			lr = !abs && q.Parent != nil && q.Parent.Style != nil && q.Parent.Style.WritingMode == "vertical-lr"
+			lr = q.Parent != nil && q.Parent.Style != nil && q.Parent.Style.WritingMode == "vertical-lr"
 			break
 		}
-		if q.Style != nil && (q.Style.Position == "absolute" || q.Style.Position == "fixed") {
-			abs = true
-		}
 	}
+	placed := false // (it's of where b is placed)
 	side := func(i int) int {
 		switch {
-		case lr:
+		case lr && !(abs && placed):
 			// (laid out, then turned over: block-start at the left)
 			return [4]int{3, 2, 1, 0}[i]
 		case cw:
@@ -162,11 +162,25 @@ func (l *Layout) swapStyle(b *Box) {
 		return (i + 3) % 4
 	}
 	for i := range 4 {
-		s.Margin[i] = orig.Margin[side(i)]
 		s.Padding[i] = orig.Padding[side(i)]
 		s.Border[i] = orig.Border[side(i)]
+	}
+	placed = true
+	for i := range 4 {
+		s.Margin[i] = orig.Margin[side(i)]
 		s.Inset[i] = orig.Inset[side(i)]
 	}
+	// (shadows fall the way they do whatever way the lines run)
+	turnShadows := func(in []style.Shadow) []style.Shadow {
+		out := slices.Clone(in)
+		for i, sh := range in {
+			if out[i].X, out[i].Y = sh.Y, -sh.X; !cw {
+				out[i].X, out[i].Y = -sh.Y, sh.X
+			}
+		}
+		return out
+	}
+	s.BoxShadow, s.TextShadow = turnShadows(orig.BoxShadow), turnShadows(orig.TextShadow)
 	if anchored(orig) {
 		// (their anchors' sides are turned with them)
 		names := [4]string{"top", "right", "bottom", "left"}
@@ -342,8 +356,12 @@ func unswap(b *Box) {
 // swapped top for bottom, and the same done in them.
 func flipBlock(b *Box) {
 	for _, c := range b.Children {
+		if isAbs(c) {
+			flipStatic(b, c)
+			continue
+		}
 		if c.Kind == Inline {
-			flipInline(c)
+			flipInline(b, c)
 		}
 		if c.Kind == Inline || c.Kind == Text || c.Kind == Atomic && len(b.Lines) > 0 {
 			continue // (an atomic one: flipAtomic)
@@ -398,13 +416,23 @@ func lastLine(b *Box) (float32, bool) {
 
 // flipInline marks inline box b, and those in it, turned over with their
 // lines.
-func flipInline(b *Box) {
+func flipInline(blk, b *Box) {
 	b.flipped = true
 	for _, c := range b.Children {
-		if c.Kind == Inline {
-			flipInline(c)
+		if isAbs(c) {
+			flipStatic(blk, c)
+		} else if c.Kind == Inline {
+			flipInline(blk, c)
 		}
 	}
+}
+
+// flipStatic turns over the static position of c, an absolutely
+// positioned box in block b.
+func flipStatic(b, c *Box) {
+	c.staticY = b.H - c.staticY - c.staticSpace[1]
+	c.staticAlign[1] = 1 - c.staticAlign[1]
+	c.staticSafe[1] = [3]uint8{0, 2, 1}[c.staticSafe[1]]
 }
 
 // principal gives the root (html) box the principal writing mode: the
@@ -491,18 +519,27 @@ func standsUp(b *Box) bool {
 func (pt *painter) stand(b *Box, x, y, w, h float32, draw func(w, h float32)) {
 	l := pt.t.List
 	c := cornersOf(b, b.W, b.H).inset(b.B[0]+b.P[0], b.B[1]+b.P[1], b.B[2]+b.P[2], b.B[3]+b.P[3])
-	r := pt.dev(x, y, w, h)
 	if !c.zero() {
-		l.PushClip(c.clip(r, pt.t.Scale))
+		l.PushClip(c.clip(pt.dev(x, y, w, h), pt.t.Scale))
 		defer l.PopClip()
 	}
+	pt.stood = true
+	pt.standing(b, x, y, w, h, draw)
+	pt.stood = false
+}
+
+// standing is stand for whatever's drawn in a turned block upright.
+func (pt *painter) standing(b *Box, x, y, w, h float32, draw func(w, h float32)) {
+	l := pt.t.List
+	r := pt.dev(x, y, w, h)
 	outer := l.Clip()
 	mark := l.Mark()
 	ly := l.BeginLayer(render.Rect{})
 	l.ResetClip(render.Clip{Rect: render.Rect{X: -1e6, Y: -1e6, W: 2e6, H: 2e6}})
-	pt.stood = true
+	cull := pt.cull
+	pt.cull = &[4]float32{-1e9, -1e9, 1e9, 1e9} // (it's the other way round there)
 	draw(h, w)
-	pt.stood = false
+	pt.cull = cull
 	l.PopClip()
 	at := &l.Layers[ly]
 	if at.Rect = l.Bounds(mark); !at.Rect.Empty() {
@@ -514,4 +551,25 @@ func (pt *painter) stand(b *Box, x, y, w, h float32, draw func(w, h float32)) {
 	}
 	at.Clip = outer
 	l.EndLayer(ly, 1)
+}
+
+// upright paints background layer l of box b, whose border box is x, y,
+// w, h with corners c, as it's seen: in a turned block that's not the way
+// the box lies.
+func (pt *painter) upright(l *style.BgLayer, b *Box, x, y, w, h float32, c corners) {
+	way, _ := turnedIn(b)
+	if way == 0 || b.vstyle == nil || b.vorig == nil || l.Image.URL == "" && l.Image.Grad == nil {
+		pt.bgLayer(l, b, x, y, w, h, c)
+		return
+	}
+	as := *b
+	as.Style, as.vstyle, as.X, as.Y, as.W, as.H = b.vorig, nil, x, y, h, w
+	for i := range 4 {
+		at := (i + 1) % 4
+		if way < 0 {
+			at = (i + 3) % 4
+		}
+		as.B[at], as.P[at] = b.B[i], b.P[i]
+	}
+	pt.standing(b, x, y, w, h, func(w, h float32) { pt.bgLayer(l, &as, x, y, w, h, cornersOf(&as, w, h)) })
 }

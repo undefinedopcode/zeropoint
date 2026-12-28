@@ -210,14 +210,19 @@ func (l *Layout) contribution(b *Box) (mn, mx float32) {
 		hz = 0
 	}
 	margins := fixedPx(s.Margin[1]) + fixedPx(s.Margin[3])
-	if s.Width.Kind == style.Fixed && !s.Width.HasPct() && b.Replaced == nil {
-		w := s.Width.Resolve(0) + hz
-		if s.BoxSizing == "border-box" {
-			w = max(w, b.B[1]+b.B[3]+b.P[1]+b.P[3])
+	full := b.B[1] + b.B[3] + b.P[1] + b.P[3]
+	set := s.Width.Kind == style.Fixed && !s.Width.HasPct() && b.Replaced == nil
+	limited := s.MinWidth.Kind == style.Fixed && !s.MinWidth.HasPct() || s.MaxWidth.Kind == style.Fixed && !s.MaxWidth.HasPct() ||
+		keyword(s.MinWidth) || keyword(s.MaxWidth)
+	if set {
+		mn = max(s.Width.Resolve(0)+hz, full)
+		if !limited {
+			return mn + margins, mn + margins
 		}
-		return w + margins, w + margins
+		mn, mx = mn-full, mn-full
+	} else {
+		mn, mx = l.preferred(b)
 	}
-	mn, mx = l.preferred(b)
 	if b.Replaced == nil && keyword(s.Width) {
 		switch s.Width.Kind {
 		case style.MinContent:
@@ -233,7 +238,6 @@ func (l *Layout) contribution(b *Box) (mn, mx float32) {
 			mx = max(0, v-add)
 		}
 	}
-	full := b.B[1] + b.B[3] + b.P[1] + b.P[3]
 	mn, mx = mn+full, mx+full
 	if v, ok := gives(b, true); ok {
 		mn = max(full, v+hz)
@@ -246,11 +250,12 @@ func (l *Layout) contribution(b *Box) (mn, mx float32) {
 		m := v.Resolve(0) + hz
 		mn, mx = max(mn, m), max(mx, m)
 	}
+	mn, mx = max(mn, full), max(mx, full)
 	return mn + margins, mx + margins
 }
 
 func fixedPx(l style.Length) float32 {
-	if l.Kind != style.Fixed || l.HasPct() {
+	if l.Kind != style.Fixed {
 		return 0
 	}
 	return l.Resolve(0)

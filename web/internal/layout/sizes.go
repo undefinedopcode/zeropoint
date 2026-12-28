@@ -1,6 +1,10 @@
 package layout
 
-import "github.com/undefinedopcode/zeropoint/web/internal/style"
+import (
+	"slices"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
+)
 
 // Sizes said by keyword: min-content, max-content, fit-content, stretch,
 // and calc-size() of them.
@@ -14,6 +18,8 @@ func keyword(v style.Length) bool {
 	}
 	return v.IsCalcSize()
 }
+
+func anyKeyword(vs ...style.Length) bool { return slices.ContainsFunc(vs, keyword) }
 
 // boxAdd is what b's box-sizing box is bigger than its content box by.
 func boxAdd(b *Box, horizontal bool) float32 {

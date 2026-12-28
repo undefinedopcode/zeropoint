@@ -80,6 +80,13 @@ func cssClip(b *Box) (x, y, w, h float32, ok bool) {
 		return l.Resolve(0)
 	}
 	x, y = at(c[3], 0), at(c[0], 0)
+	if way, _ := turnedIn(b); way != 0 && b.vstyle != nil { // (it's of the box as it's seen)
+		w, h = max(0, at(c[1], b.H)-x), max(0, at(c[2], b.W)-y)
+		if way < 0 {
+			return b.W - y - h, x, h, w, true
+		}
+		return y, b.H - x - w, h, w, true
+	}
 	return x, y, max(0, at(c[1], b.W)-x), max(0, at(c[2], b.H)-y), true
 }
 

@@ -692,7 +692,7 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 	}
 
 	collapseTop := !isRoot && b.B[0] == 0 && b.P[0] == 0
-	collapseBottom := !isRoot && b.B[2] == 0 && b.P[2] == 0 && (s.Height.IsAuto() || s.Height.HasPct() && ownH < 0)
+	collapseBottom := !isRoot && b.B[2] == 0 && b.P[2] == 0 && (s.Height.IsAuto() || keyword(s.Height) && ownH < 0 && !s.Height.IsCalcSize() || s.Height.HasPct() && ownH < 0)
 
 	var contentH float32
 	switch {
@@ -1308,7 +1308,7 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 			nw, nh = nh, nw
 		}
 		// (a video's frames size it, not its poster)
-	} else if r.URL != "" && !r.Held && l.Images != nil && !(wSet && hSet) && !IsCanvasURL(r.URL) {
+	} else if r.URL != "" && !r.Held && l.Images != nil && !(wSet && hSet && !anyKeyword(s.MinWidth, s.MaxWidth, s.MinHeight, s.MaxHeight)) && !IsCanvasURL(r.URL) {
 		iw, ih, loaded := l.Images(r.URL)
 		if loaded && r.NoRatio && b.Node.Namespace == "svg" {
 			r.Loaded = true // (its size is what the page says, in the page)
@@ -1449,35 +1449,52 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 		}
 		return v
 	}
-	if m := limit(s.MaxWidth); m.Kind == style.Fixed && cbW >= 0 {
-		if mw := contentSize(b, m, cbW, true); w > mw {
+	// (a keyword's its own size: what its height, or width, makes of it)
+	most, least := float32(math.Inf(1)), float32(0)
+	inner := func(m style.Length, cb float32, across bool) (float32, bool) {
+		switch {
+		case m.Kind == style.Fixed && (across || definite(m, cb)):
+			return contentSize(b, m, cb, across), true
+		case !keyword(m) || m.Kind == style.Stretch || m.IsCalcSize() || r.Control != "":
+			return 0, false
+		case across && hSet && ratioW > 0:
+			return wide(h), true
+		case across:
+			return nw, true
+		case wSet && ratio > 0:
+			return tall(w), true
+		}
+		return nh, true
+	}
+	if mw, ok := inner(limit(s.MaxWidth), cbW, true); ok && (cbW >= 0 || s.MaxWidth.Kind != style.Fixed) {
+		if most = mw; w > mw {
 			w = mw
 			if !hSet && ratio > 0 {
 				h = tall(w)
 			}
 		}
 	}
-	if m := limit(s.MinWidth); m.Kind == style.Fixed {
-		if mw := contentSize(b, m, cbW, true); w < mw {
+	if mw, ok := inner(limit(s.MinWidth), cbW, true); ok {
+		if least = mw; w < mw {
 			w = mw
 			if !hSet && ratio > 0 {
 				h = tall(w)
 			}
 		}
 	}
-	if m := usedHeight(b, s.MinHeight, cbH); definite(m, cbH) {
-		if mh := contentSize(b, m, cbH, false); h < mh {
+	if mh, ok := inner(usedHeight(b, s.MinHeight, cbH), cbH, false); ok {
+		if h < mh {
 			h = mh
 			if !wSet && ratio > 0 {
-				w = wide(h)
+				w = max(least, min(most, wide(h)))
 			}
 		}
 	}
-	if m := usedHeight(b, s.MaxHeight, cbH); definite(m, cbH) {
-		if mh := contentSize(b, m, cbH, false); h > mh {
+	if mh, ok := inner(usedHeight(b, s.MaxHeight, cbH), cbH, false); ok {
+		if h > mh {
 			h = mh
 			if !wSet && ratio > 0 {
-				w = wide(h)
+				w = max(least, min(most, wide(h)))
 			}
 		}
 	}

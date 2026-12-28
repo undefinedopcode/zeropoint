@@ -182,16 +182,14 @@ func Borders(b *Box) [4]float32 {
 // turnedIn says how the flow b is in is turned (turn: 0, it isn't), and
 // whether it was turned over, for vertical-lr.
 func turnedIn(b *Box) (way int, lr bool) {
-	abs := isAbs(b)
 	for q := b.Parent; q != nil; q = q.Parent {
 		if q.vwrap {
 			if q.Parent == nil || q.Parent.Style == nil {
 				return 1, false
 			}
 			wm := q.Parent.Style.WritingMode
-			return turn(wm), wm == "vertical-lr" && !abs
+			return turn(wm), wm == "vertical-lr"
 		}
-		abs = abs || isAbs(q)
 	}
 	return 0, false
 }

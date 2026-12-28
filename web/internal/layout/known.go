@@ -38,6 +38,9 @@ func (l *Layout) tall(b *Box) float32 {
 			cbH = l.vh
 		}
 	}
+	if s.Height.IsAuto() && isAbs(b) {
+		return -1
+	}
 	m, bo, p := b.M, b.B, b.P
 	defer func() { b.M, b.B, b.P = m, bo, p }() // (they may be as laid out)
 	if s.Height.Kind == style.Fixed && definite(s.Height, cbH) {
@@ -52,6 +55,16 @@ func (l *Layout) tall(b *Box) float32 {
 		}
 		edges(b, 0)
 		return max(0, l.clampH(b, max(0, h-b.M[0]-b.M[2]-b.B[0]-b.B[2]-b.P[0]-b.P[2]), h))
+	}
+	if b.vstyle != nil || !s.Height.IsAuto() || b.Replaced != nil || b.Kind == Inline {
+		return -1
+	}
+	if s.AspectRatio > 0 && !s.AspectAuto && s.Width.Kind == style.Fixed && !s.Width.HasPct() {
+		edges(b, 0)
+		return max(0, l.clampH(b, ratioHeight(b, contentSize(b, s.Width, 0, true)), -1))
+	}
+	if l.Quirks && b.Parent != nil && !isAbs(b) && !isFlex(b) && !isGrid(b) && dk(b) != style.DisplayTableCell {
+		return l.tall(b.Parent) // (it passes on the height it's in)
 	}
 	return -1
 }
@@ -112,4 +125,19 @@ func (l *Layout) hangKey(b *Box) uint64 {
 		return 0
 	}
 	return mixF(mixF(1, h), in)
+}
+
+// tallNow has b be h tall, for widths asked for, until what it gives is
+// called.
+func (l *Layout) tallNow(b *Box, h float32) func() {
+	was, on := l.tallAs[b]
+	if l.tallAs == nil {
+		l.tallAs = map[*Box]float32{}
+	}
+	l.tallAs[b] = max(0, h)
+	return func() {
+		if delete(l.tallAs, b); on {
+			l.tallAs[b] = was
+		}
+	}
 }
