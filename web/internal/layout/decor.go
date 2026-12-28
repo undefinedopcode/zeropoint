@@ -1308,33 +1308,6 @@ func (pt *painter) shadows(x, y, w, h float32, b *Box, inset bool) {
 
 // --------------------------------------------------------------- outlines --
 
-// outline paints a box's outline round its border box (x, y, w, h).
-func (pt *painter) outline(x, y, w, h float32, b *Box) {
-	o := b.Style.Outline
-	if !o.Visible() || o.Style == "auto" && o.Width <= 0 {
-		return
-	}
-	st := o.Style
-	if st == "auto" {
-		st = "solid"
-	}
-	off := b.Style.OutlineOffset
-	ow := o.Width
-	ox, oy, w2, h2 := x-off-ow, y-off-ow, w+2*(off+ow), h+2*(off+ow)
-	c := cornersOf(b, w, h)
-	var oc corners
-	if !c.zero() {
-		grow := off + ow
-		for i := range c {
-			if c[i] != [2]float32{} {
-				oc[i] = [2]float32{max(0, c[i][0]+grow), max(0, c[i][1]+grow)}
-			}
-		}
-	}
-	s := side{st, ow, o.Color}
-	pt.drawBorder(ox, oy, w2, h2, [4]side{s, s, s, s}, oc)
-}
-
 // movedApart says whether b or what it's in is transformed: a background
 // that's fixed is as one that scrolls, there.
 func movedApart(b *Box) bool {

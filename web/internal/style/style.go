@@ -394,6 +394,12 @@ func (b BorderSide) Visible() bool {
 	return b.Width > 0 && b.Style != "none" && b.Style != "hidden" && !b.Color.Invisible()
 }
 
+// Outlined says whether s has an outline to draw (auto's has its own
+// width).
+func (s *Style) Outlined() bool {
+	return s.Outline.Visible() || s.Outline.Style == "auto" && !s.Outline.Color.Invisible()
+}
+
 // Shadow is a box or text shadow.
 type Shadow struct {
 	X, Y, Blur, Spread float32

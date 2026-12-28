@@ -980,10 +980,7 @@ func init() {
 	}, field(func(s *Style) *[]Shadow { return &s.BoxShadow }))
 	reg("outline-style", false, "none", func(c *computer, v []css.Token) bool {
 		k := kw(v)
-		if k == "auto" {
-			k = "solid"
-		}
-		for _, b := range borderStyles {
+		for _, b := range append(borderStyles[:len(borderStyles):len(borderStyles)], "auto") {
 			if k == b && k != "hidden" {
 				c.s.Outline.Style = k
 				return true
@@ -1001,6 +998,13 @@ func init() {
 	reg("outline-color", false, "currentcolor", func(c *computer, v []css.Token) bool {
 		if kw(v) == "invert" || kw(v) == "auto" {
 			c.s.Outline.Color = c.s.Color
+			return true
+		}
+		if kw(v) == "-webkit-focus-ring-color" { // (only here)
+			c.s.Outline.Color = RGB8(16, 16, 16)
+			if c.cc.dark {
+				c.s.Outline.Color = RGB8(238, 238, 238)
+			}
 			return true
 		}
 		return colorProp(func(s *Style) *Color { return &s.Outline.Color })(c, v)

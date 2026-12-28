@@ -150,16 +150,13 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 	case "outline-style":
 		return orInitial(s.Outline.Style, p), true
 	case "outline-width":
-		if s.Outline.Width == 0 && (s.Outline.Style == "" || s.Outline.Style == "none") {
-			return px(float32(int(3 * s.EffectiveZoom()))), true // medium, as Chrome keeps it with no outline
-		}
 		return px(s.Outline.Width), true
 	case "outline-color":
 		return s.Outline.Color.String(), true
 	case "outline-offset":
 		return px(s.OutlineOffset), true
 	case "outline":
-		return get("outline-color") + " " + get("outline-style") + " " + get("outline-width"), true
+		return get("outline-width") + " " + get("outline-style") + " " + get("outline-color"), true
 	case "box-shadow":
 		return shadows(s.BoxShadow, false), true
 

@@ -107,7 +107,7 @@ func (e *scriptEnv) clientRects(n *dom.Node) [][4]float32 {
 func culled(n *dom.Node, s *style.Style) bool {
 	if s.Display.Kind != style.DisplayInline && s.Display.Kind != style.DisplayRuby ||
 		s.Position != "" && s.Position != "static" || s.Opacity != 1 || len(s.Filters) > 0 || len(s.ClipPath) > 0 ||
-		len(s.BoxShadow) > 0 || s.Outline.Visible() || !s.Background.Color.Invisible() || len(s.Background.Layers) > 0 || len(s.Mask) > 0 ||
+		len(s.BoxShadow) > 0 || s.Outlined() || !s.Background.Color.Invisible() || len(s.Background.Layers) > 0 || len(s.Mask) > 0 ||
 		s.ViewTransitionName != "" && s.ViewTransitionName != "none" || s.AnchorName != "" && s.AnchorName != "none" {
 		return false
 	}

@@ -1477,6 +1477,8 @@ func (st *Styler) pseudoStyle(n *dom.Node, name string, el *Style) *Style {
 		attrContent(n, s)
 	case "marker":
 		st.fixMarker(s, el)
+	case "placeholder": // (these aren't for it to say)
+		s.WritingMode, s.Direction, s.TextOrientation = el.WritingMode, el.Direction, el.TextOrientation
 	}
 	return s
 }
@@ -1802,6 +1804,10 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 			}
 			if !p.inherited {
 				st.sees(inheritsOwn)
+				if CurrentColorIn(parent, name) { // (its own, then)
+					p.apply(c, []css.Token{{Kind: css.Ident, Value: "currentcolor"}})
+					break
+				}
 				p.copy(s, parent)
 			}
 			// Inherited properties already are.
@@ -2008,9 +2014,6 @@ func (st *Styler) fixup(s *Style, root bool) {
 		if s.Border[i].Style == "none" || s.Border[i].Style == "hidden" {
 			s.Border[i].Width = 0
 		}
-	}
-	if s.Outline.Style == "none" {
-		s.Outline.Width = 0
 	}
 	if s.Position == "-webkit-sticky" {
 		s.Position = "sticky"

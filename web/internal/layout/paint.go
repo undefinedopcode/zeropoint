@@ -57,6 +57,7 @@ type painter struct {
 	ink bool
 	// outlines are drawn after the stacking context they're in.
 	outlines []func()
+	outlined map[placed]bool // the inline boxes whose are
 
 	// Capturing a view transition's named elements (capture.go): grab
 	// takes them, cap is the one being painted (what it's in doesn't clip
@@ -741,8 +742,8 @@ func (pt *painter) away(b *Box) bool {
 			by = max(by, max(w.X, -w.X, w.Y, -w.Y)+w.Spread+2*w.Blur)
 		}
 	}
-	if s.Outline.Visible() {
-		by = max(by, s.Outline.Width+s.OutlineOffset+4)
+	if s.Outlined() {
+		by = max(by, s.Outline.Width+max(0, s.OutlineOffset)+4)
 	}
 	seen, ran := false, false
 	pt.frame(b, func() {
@@ -1161,6 +1162,10 @@ func (pt *painter) own(b *Box) {
 			pt.place(b)
 			if ctl == ControlBox {
 				pt.slot(b, b.X, b.Y, b.W, b.H)
+				if o := b.Style.Outline; o.Visible() && o.Style != "auto" { // (its focus ring is its own)
+					x, y, w, h := pt.snap(b.X, b.Y, b.W, b.H)
+					pt.outlineLater([][4]float32{{x, y, w, h}}, b, b.Style)
+				}
 				return
 			}
 		}
@@ -1184,16 +1189,12 @@ func (pt *painter) own(b *Box) {
 	if !plain {
 		pt.shadows(x, y, w, h, b, true)
 	}
-	if o := b.Style.Outline; o.Visible() {
-		dx, dy, tx, ty, clip := pt.dx, pt.dy, pt.tx, pt.ty, pt.t.List.Clip()
-		pt.outlines = append(pt.outlines, func() {
-			odx, ody, otx, oty := pt.dx, pt.dy, pt.tx, pt.ty
-			pt.dx, pt.dy, pt.tx, pt.ty = dx, dy, tx, ty
-			pt.t.List.ResetClip(clip) // (what b's in clips it still)
-			pt.outline(x, y, w, h, b)
-			pt.t.List.PopClip()
-			pt.dx, pt.dy, pt.tx, pt.ty = odx, ody, otx, oty
-		})
+	if b.Style.Outlined() {
+		rects := [][4]float32{{x, y, w, h}}
+		if b.Style.Outline.Style == "auto" {
+			rects = pt.within(rects, b)
+		}
+		pt.outlineLater(rects, b, b.Style)
 	}
 	switch k := dk(b); {
 	case b.coll != nil:
@@ -1560,6 +1561,7 @@ func (pt *painter) inlineBox(ln *Line, f *Frag) {
 		sides(true)
 	}
 	pt.borders(x, y, w, h, b, f.Start, f.End)
+	pt.inlineOutline(f)
 }
 
 // joined is how wide f's inline box is with its parts on all lines set

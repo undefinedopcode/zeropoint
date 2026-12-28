@@ -208,7 +208,7 @@ func (pg *Page) inked(b *Box, e *inkBox) {
 				e.add(x+sh.X, y+sh.Y, w, h, sh.Spread+1.5*sh.Blur)
 			}
 		}
-		if s.Outline.Visible() {
+		if s.Outlined() {
 			e.add(x, y, w, h, max(0, s.Outline.Width+s.OutlineOffset))
 		}
 	}

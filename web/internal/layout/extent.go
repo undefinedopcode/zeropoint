@@ -90,7 +90,7 @@ func inkRoom(s *style.Style) float32 {
 			by = max(by, max(w.X, -w.X, w.Y, -w.Y)+max(0, w.Spread)+2*w.Blur)
 		}
 	}
-	if s.Outline.Visible() {
+	if s.Outlined() {
 		by = max(by, s.Outline.Width+max(0, s.OutlineOffset)+4)
 	}
 	return by
