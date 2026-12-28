@@ -269,16 +269,16 @@ type Zero struct {
 	credStore      CredentialStore                         // (ZeroOptions.Credentials)
 	credPrompt     CredentialPrompt                        // (ZeroOptions.CredentialPrompt)
 	logins         loginState
-	autoplay       bool                                    // (ZeroOptions.Autoplay, for frames)
-	autoplayPolicy atomic.Int32                            // an AutoplayPolicy (SetAutoplay)
-	mediaRects     map[*dom.Node][4]float32                // media elements' content boxes in the view, as last painted
-	handle         uint64                                  // its window's, for other windows' scripts (zscriptframe.go)
-	popup                                                  // the windows window.open made, and the one it is (zeropopup.go)
-	unseenSet      atomic.Bool                             // SetVisible's last
-	unseen         bool                                    // the page isn't seen (its goroutine's; the top's)
-	unseenAt       time.Time                               // since when it's been so, or seen
-	heardAt        time.Time                               // when it last made a sound, unseen
-	frameFocusReq  string                                  // a frame's control to give the focus to
+	autoplay       bool                     // (ZeroOptions.Autoplay, for frames)
+	autoplayPolicy atomic.Int32             // an AutoplayPolicy (SetAutoplay)
+	mediaRects     map[*dom.Node][4]float32 // media elements' content boxes in the view, as last painted
+	handle         uint64                   // its window's, for other windows' scripts (zscriptframe.go)
+	popup                                   // the windows window.open made, and the one it is (zeropopup.go)
+	unseenSet      atomic.Bool              // SetVisible's last
+	unseen         bool                     // the page isn't seen (its goroutine's; the top's)
+	unseenAt       time.Time                // since when it's been so, or seen
+	heardAt        time.Time                // when it last made a sound, unseen
+	frameFocusReq  string                   // a frame's control to give the focus to
 	frameScan      struct {
 		doc   *zeroDoc
 		shape uint64
