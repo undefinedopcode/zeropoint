@@ -887,8 +887,9 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 		}
 		return s
 	}
-	var below float32 // the leading under the last line so far
-	var queued []*Box // floats waiting for where the next box goes
+	var below float32  // the leading under the last line so far
+	var queued []*Box  // floats waiting for where the next box goes
+	var inlines []*Box // positioned boxes that would have been on a line
 	// In columns, what spans them (column-span: all) is laid out the
 	// multicol box's width.
 	spanW := float32(-1)
@@ -918,6 +919,9 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 				c.staticY = top
 			}
 			staticRTL(b, c, w)
+			if c.Style.WasInline {
+				inlines = append(inlines, c)
+			}
 			continue
 		}
 		cw := w
@@ -1031,6 +1035,9 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 	} else {
 		place(oy + top + cursor + pending.v())
 	}
+	for _, c := range inlines {
+		staticStart(b, c, fc, cl, cr, ox, oy)
+	}
 	var h float32
 	switch {
 	case atTop:
@@ -1092,6 +1099,29 @@ func staticRTL(b, c *Box, w float32) {
 	}
 }
 
+// staticStart puts c, among b's blocks but inline before it was positioned,
+// where a line with nothing on it would start: beside the floats there
+// (cl to cr being b's content box among them), indented and aligned.
+func staticStart(b, c *Box, fc *floats, cl, cr, ox, oy float32) {
+	c.staticAlign, c.staticSpace, c.staticSafe = [2]float32{}, [2]float32{}, [2]uint8{}
+	l, r := fc.band(oy+c.staticY, 0, cl, cr)
+	rtl := b.Style.Direction == "rtl"
+	if rtl {
+		r -= b.Style.TextIndent.Resolve(cr - cl)
+		c.staticAlign[0] = 1 // (its right edge is there)
+	} else {
+		l += b.Style.TextIndent.Resolve(cr - cl)
+	}
+	x := l
+	switch a := b.Style.TextAlign; {
+	case strings.HasSuffix(a, "center"):
+		x = l + max(0, r-l)/2
+	case strings.HasSuffix(a, "right"), a == "end" && !rtl, rtl && a != "end" && !strings.HasSuffix(a, "left"):
+		x = max(l, r)
+	}
+	c.staticX = x - ox
+}
+
 // outOfFlowChildren notes where the absolutely positioned boxes among
 // b's inline content would have been: on their lines.
 func (l *Layout) outOfFlowChildren(b *Box, w, ownH, y float32) {
@@ -1109,14 +1139,11 @@ func (l *Layout) outOfFlowChildren(b *Box, w, ownH, y float32) {
 					if c.staticBelow {
 						c.staticY += c.staticLine.H
 					}
-					if !c.Style.WasInline && (c.Style.JustifySelf != "auto" || c.Style.AlignSelf != "auto") {
-						// (a block's: aligned by itself across the content box)
-						at := c.staticX
+					if !c.Style.WasInline {
+						// (a block's: at the start of the content box, whatever
+						// the line's alignment, or aligned by itself across it)
 						c.staticX = x
 						staticRTL(b, c, w)
-						if c.staticSpace[0] == 0 {
-							c.staticX = at
-						}
 					}
 				}
 			case c.Kind == Inline:
@@ -1475,12 +1502,19 @@ func place(b *Box, ox, oy float32) bool {
 		for _, c := range p.Children {
 			switch {
 			case isAbs(c):
-				c.sx, c.sy = b.X+c.staticX, b.Y+c.staticY
+				dx, dy := inlineShift(p, cbW)
+				c.sx, c.sy = b.X+c.staticX+dx, b.Y+c.staticY+dy
 			case c.Kind == Block:
 				if again {
 					c.X, c.Y = c.rx, c.ry
 				}
-				place(c, b.X, b.Y)
+				// (one in relatively positioned inline boxes goes with them)
+				var dx, dy float32
+				for _, in := range c.inPieces {
+					x, y := relOffset(in.Style, cbW, inlineH(b))
+					dx, dy = dx+x, dy+y
+				}
+				place(c, b.X+dx, b.Y+dy)
 			case c.Kind == Inline:
 				kids(c)
 			}

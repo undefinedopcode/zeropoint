@@ -53,13 +53,10 @@ func relOffset(s *style.Style, cbW, cbH float32) (dx, dy float32) {
 // (itself included, if it's one) move it, up to its block.
 func inlineShift(x *Box, cbW float32) (dx, dy float32) {
 	in := x // (what it's in, whose height percentages are of)
-	for in != nil && (in.Kind != Block && in.Kind != Atomic || in.Anonymous && in.Parent != nil) {
+	for in != nil && in.Kind != Block && in.Kind != Atomic {
 		in = in.Parent
 	}
-	cbH := float32(-1)
-	if in != nil && in.Style != nil && fixedHeight(in) {
-		cbH = max(0, in.H-in.B[0]-in.B[2]-in.P[0]-in.P[2])
-	}
+	cbH := inlineH(in)
 	for ; x != nil && x.Kind != Block && x.Kind != Atomic; x = x.Parent {
 		if x.Kind == Inline && x.Style.Position == "relative" {
 			a, b := relOffset(x.Style, cbW, cbH)
@@ -67,6 +64,18 @@ func inlineShift(x *Box, cbW float32) (dx, dy float32) {
 		}
 	}
 	return dx, dy
+}
+
+// inlineH is the height percentages are of for the inline boxes in b (-1:
+// none that's known).
+func inlineH(b *Box) float32 {
+	for b != nil && b.Anonymous && b.Parent != nil {
+		b = b.Parent
+	}
+	if b == nil || b.Style == nil || !fixedHeight(b) {
+		return -1
+	}
+	return max(0, b.H-b.B[0]-b.B[2]-b.P[0]-b.P[2])
 }
 
 // containingBlock is the box an absolutely positioned box is placed in:
@@ -86,6 +95,14 @@ func containingBlock(b *Box) *Box {
 		}
 		if !fixed && a.Style.Positioned() || a.Kind != Inline && HoldsFixed(a.Style) && !(a.Parent == nil && len(a.Style.Transforms) == 0) {
 			return a
+		}
+		if !fixed {
+			// (split out of inline boxes: the innermost positioned one)
+			for _, p := range a.inPieces {
+				if p.Style.Positioned() {
+					return p
+				}
+			}
 		}
 	}
 	return nil
@@ -184,8 +201,9 @@ func (b *Box) clockwise() bool {
 	return b.Style == nil || len(b.Style.Transforms) == 0 || b.Style.Transforms[0].N[0] > 0
 }
 
-// paddingBox is a placed box's padding box; an inline box's is round its
-// fragments.
+// paddingBox is a placed box's padding box; an inline box's is from where
+// its first fragment starts to where its last one ends, as Chrome has it:
+// which may leave no width.
 func paddingBox(b *Box) (x, y, w, h float32) {
 	if b.Kind != Inline {
 		return b.X + b.B[3], b.Y + b.B[0], b.W - b.B[1] - b.B[3], b.H - b.B[0] - b.B[2]
@@ -195,7 +213,9 @@ func paddingBox(b *Box) (x, y, w, h float32) {
 		blk = blk.Parent
 	}
 	first := true
+	rtl := blk != nil && blk.Style != nil && blk.Style.Direction == "rtl"
 	var x0, y0, x1, y1 float32
+	var top *Line
 	in := []*Box{blk}
 	if (b.NoStart || b.NoEnd) && blk != nil && blk.Anonymous && blk.Parent != nil {
 		// (split by blocks in it: from its first piece to its last)
@@ -213,9 +233,18 @@ func paddingBox(b *Box) (x, y, w, h float32) {
 				}
 				if first {
 					x0, y0, x1, y1, first = f.X, f.Y, f.X+f.W, f.Y+f.H, false
+					top = ln
 					continue
 				}
-				x0, y0, x1, y1 = min(x0, f.X), min(y0, f.Y), max(x1, f.X+f.W), max(y1, f.Y+f.H)
+				switch {
+				case ln.Empty: // (what's left of it after a block)
+				case ln == top: // (its pieces on one line, bidi's)
+					x0, y0, x1, y1 = min(x0, f.X), min(y0, f.Y), max(x1, f.X+f.W), max(y1, f.Y+f.H)
+				case rtl:
+					x0, y1 = f.X, f.Y+f.H
+				default:
+					x1, y1 = f.X+f.W, f.Y+f.H
+				}
 			}
 		}
 	}
@@ -223,7 +252,11 @@ func paddingBox(b *Box) (x, y, w, h float32) {
 		return blk.X, blk.Y, 0, 0
 	}
 	s := b.Style
-	return x0 + sideW(s, 3), y0 + sideW(s, 0), x1 - x0 - sideW(s, 1) - sideW(s, 3), y1 - y0 - sideW(s, 0) - sideW(s, 2)
+	x, y, w, h = x0+sideW(s, 3), y0+sideW(s, 0), x1-x0-sideW(s, 1)-sideW(s, 3), y1-y0-sideW(s, 0)-sideW(s, 2)
+	if w < 0 && rtl {
+		x += w
+	}
+	return x, y, max(0, w), max(0, h)
 }
 
 // positioned lays out the absolutely positioned boxes, outer ones first

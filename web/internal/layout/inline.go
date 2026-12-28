@@ -1364,7 +1364,7 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 				}
 			}
 		case uOOF:
-			pieces = append(pieces, linePiece{oof: true, item: int(un.it), x: x, before: x > 0})
+			pieces = append(pieces, linePiece{oof: true, item: int(un.it), x: x, before: x > indent})
 		case uRune:
 			if in.kind == itAtomic {
 				boxes = append(boxes, lbox{item: int(un.it), parent: cur, s: in.s, atomic: true, frag: -1})
