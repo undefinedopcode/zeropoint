@@ -36,6 +36,7 @@ const (
 
 // wsSocket is a WebSocket's connection.
 type wsSocket struct {
+	net    *netRecord // what devtools are told of it (nil: nothing)
 	e      *scriptEnv
 	cb     js.Value // the prelude's: cb(kind, ...)
 	ctx    context.Context
@@ -206,6 +207,7 @@ func (s *wsSocket) run(ctx context.Context, id int64, u *url.URL, protos []strin
 	code, reason, clean := 1006, "", false
 	defer func() {
 		s.cancel()
+		s.net.over(nil)
 		s.mu.Lock()
 		s.done = true
 		rw := s.rw
@@ -286,6 +288,7 @@ func (s *wsSocket) run(ctx context.Context, id int64, u *url.URL, protos []strin
 			}
 			whole, kind := msg, msgOp
 			msg, msgOp = nil, 0
+			s.net.message(false, kind != wsText, whole)
 			if kind == wsText {
 				if !utf8.Valid(whole) {
 					s.fail(1007, "text that isn't UTF-8")
@@ -327,7 +330,9 @@ func (s *wsSocket) handshake(ctx context.Context, u *url.URL, protos []string) (
 	}
 	// The handshake has its own time; the connection, the page's.
 	timer := time.AfterFunc(wsHandshake, s.cancel)
-	r, err := e.z.fetch.Fetch(ctx, &Request{URL: &hu, Header: h, Initiator: page, Dest: "websocket", Mode: "websocket", Upgrade: true})
+	q := &Request{URL: &hu, Header: h, Initiator: page, Dest: "websocket", Mode: "websocket", Upgrade: true}
+	r, err := e.z.fetch.Fetch(ctx, q)
+	s.net = q.net
 	if !timer.Stop() && err == nil {
 		r.Body.Close()
 		return "", errors.New("the handshake took too long")
@@ -506,6 +511,9 @@ func (s *wsSocket) writer() {
 			}
 		}
 		f := q[0]
+		if f.op == wsText || f.op == wsBinary { // (before its answer can be)
+			s.net.message(true, f.op == wsBinary, f.data)
+		}
 		err := writeFrame(s.rw, f.op, f.data)
 		s.mu.Lock()
 		s.queue = s.queue[1:]

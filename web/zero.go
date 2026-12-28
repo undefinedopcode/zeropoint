@@ -57,6 +57,7 @@ type Zero struct {
 	// hadPage: it's shown a page, not just the blank it began with.
 	hadPage bool
 	con     consoleBuf // the console's lines (zconsole.go)
+	net     netLog     // its requests (netrecord.go)
 	fetch   Fetcher
 	// resources are what the page has fetched (Resource Timing).
 	resources resourceLog

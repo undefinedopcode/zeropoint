@@ -118,7 +118,8 @@ type Request struct {
 	by       string
 	blocking bool
 	rec      *resource
-	preload  bool // it's a preload: not to be answered by one
+	net      *netRecord // what devtools are told of it
+	preload  bool       // it's a preload: not to be answered by one
 	prio     priority
 }
 
@@ -507,6 +508,7 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 				if r.rec != nil {
 					r.rec.cached = true
 				}
+				r.net.cached()
 				return cached.response(&Response{URL: r.URL}), nil
 			}
 			if et := cached.Header.Get("ETag"); et != "" {
@@ -550,6 +552,7 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 			if r.rec != nil {
 				r.rec.redirect(req, via)
 			}
+			r.net.redirected(req, via)
 			if len(via) > 0 && req.Response != nil {
 				if err := corpCheck(r, via[len(via)-1].URL, req.Response.Header); err != nil {
 					return err
@@ -602,6 +605,9 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 	if r.rec != nil {
 		req = req.WithContext(httptrace.WithClientTrace(req.Context(), r.rec.trace()))
 	}
+	if r.net != nil {
+		req = req.WithContext(httptrace.WithClientTrace(req.Context(), r.net.t.trace()))
+	}
 	sent := time.Now()
 	if tl != nil {
 		tl.update(func() { rt.Slot = sent })
@@ -653,7 +659,9 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 		out.login = logins.sent
 	}
 	out.retryHints = f.hints.learnHints(r, resp.Request.URL, resp.Header, resp.Request.Header)
+	r.net.head(resp.Request.Header, resp.Header)
 	if resp.StatusCode == http.StatusNotModified && cached != nil {
+		r.net.cached()
 		resp.Body.Close()
 		release()
 		// Still good: what came is the head to keep now.
@@ -675,6 +683,9 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 	if r.rec != nil {
 		r.rec.coding = strings.ToLower(resp.Header.Get("Content-Encoding"))
 		resp.Body = &wireBody{ReadCloser: resp.Body, r: r.rec}
+	}
+	if r.net != nil {
+		resp.Body = &wireBody{ReadCloser: resp.Body, r: &r.net.t}
 	}
 	body, err := decoded(resp)
 	if err != nil {

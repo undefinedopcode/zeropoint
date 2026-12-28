@@ -21,19 +21,22 @@ type frameFetcher struct {
 func (ff *frameFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
 	if ff.z.blocker != nil {
 		if resp, err, ok := ff.z.blocking(r); ok {
+			ff.z.recordNet(r).answered(resp, err)
 			return resp, err
 		}
 	}
 	if r.rec == nil { // (not a worker's)
 		if resp, err, ok := ff.z.usePreload(ctx, r); ok {
-			return resp, err
+			return resp, err // (recorded when it was asked for ahead)
 		}
 	}
-	l, rec := ff.z.timed(r)
+	rec := ff.z.recordNet(r)
+	l, timed := ff.z.timed(r)
 	resp, err := ff.fetch(ctx, r)
-	if rec != nil {
-		l.timing(rec, resp, err)
+	if timed != nil {
+		l.timing(timed, resp, err)
 	}
+	rec.answered(resp, err)
 	return resp, err
 }
 

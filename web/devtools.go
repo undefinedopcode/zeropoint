@@ -1,9 +1,10 @@
 package web
 
-// Devtools for a web view: a console that opens from the right of the
-// page (the page's view narrows to make room), with the page's lines as
-// they come (its frames' too), filters by level and text, and a prompt
-// that runs JavaScript in the page. The app keeps a DevTools, passes it
+// Devtools for a web view, opening from the right of the page (the page's
+// view narrows to make room): a console, with the page's lines as they
+// come (its frames' too), filters by level and text, and a prompt that
+// runs JavaScript in the page; its requests (devnet.go); and saving it
+// all as a trace file (tracefile.go). The app keeps a DevTools, passes it
 // events, and lays the page out with View.
 
 import (
@@ -27,6 +28,16 @@ type DevTools struct {
 	// Copy, if the app sets it, puts text on the clipboard (the Copy
 	// button copies the lines shown).
 	Copy func(text string)
+	// Save, if the app sets it, saves a trace of z's page where the user
+	// says (Zero.SaveTrace, or Zero.HAR), secrets with what lets others
+	// be them left in.
+	Save func(z *Zero, har, secrets bool)
+	Tab  string // the panel shown: DevConsole or DevNetwork
+
+	net      devNet
+	saveMenu bool
+	watched  *Zero // it's been asked to keep bodies
+	seen     [2]uint64
 
 	prompt   string
 	history  []string
@@ -45,9 +56,15 @@ var DevToolsKinds = []struct{ Key, Label, Levels string }{
 	{"trace", "Trace", "trace"},
 }
 
+// The devtools' panels (DevTools.Tab).
+const (
+	DevConsole = "console"
+	DevNetwork = "network"
+)
+
 // NewDevTools is a closed DevTools whose elements' IDs start with id.
 func NewDevTools(id string) *DevTools {
-	d := &DevTools{ID: id, Ratio: 0.62, Shown: map[string]bool{}}
+	d := &DevTools{ID: id, Ratio: 0.55, Shown: map[string]bool{}, Tab: DevConsole, net: newDevNet(id)}
 	d.Filter.ID = id + ".filter"
 	for _, k := range DevToolsKinds {
 		d.Shown[k.Key] = k.Key != "trace"
@@ -73,7 +90,21 @@ func (d *DevTools) Event(z *Zero, ev zp.Event) bool {
 	if d.Filter.Event(ev) {
 		return true
 	}
+	if d.netEvent(z, ev) {
+		return true
+	}
 	switch e := ev.(type) {
+	case zp.Selected:
+		if e.ID == id+".tab" {
+			d.Tab = e.Value
+			d.focusReq = d.Tab == DevConsole
+			return true
+		}
+	case zp.Dismiss:
+		if e.ID == id+".save.menu" {
+			d.saveMenu = false
+			return true
+		}
 	case zp.KeyPress:
 		if !d.Open || !d.focusIn || e.Mods != 0 {
 			return false
@@ -137,6 +168,15 @@ func (d *DevTools) Event(z *Zero, ev zp.Event) bool {
 		}
 	case zp.Click:
 		switch e.ID {
+		case id + ".save.menu":
+			d.saveMenu = !d.saveMenu
+			return true
+		case id + ".save", id + ".save.secrets", id + ".save.har":
+			d.saveMenu = false
+			if d.Save != nil && z != nil {
+				d.Save(z, e.ID == id+".save.har", e.ID == id+".save.secrets")
+			}
+			return true
 		case id + ".stop":
 			if z != nil {
 				z.StopScript()
@@ -206,16 +246,69 @@ const devtoolsShown = 400
 // View is page with the devtools beside it, if they're open: the panel
 // on the right, resizable by the divider between them.
 func (d *DevTools) View(t *zp.Theme, z *Zero, page *zp.El) *zp.El {
+	d.watch(z)
 	if !d.Open {
 		return page
 	}
 	return zp.Split(t, d.ID+".split", false, d.Ratio, page, d.Panel(t, z)).Grow(1)
 }
 
+// watch has z keep what its requests send and get while it's open.
+func (d *DevTools) watch(z *Zero) {
+	want := z
+	if !d.Open {
+		want = nil
+	}
+	if want == d.watched {
+		return
+	}
+	if d.watched != nil {
+		d.watched.RecordBodies(false)
+	}
+	if want != nil {
+		want.RecordBodies(true)
+	}
+	d.watched = want
+}
+
+// Changed says whether there's more to show than when it was last drawn:
+// for an app to ask now and then, and draw it again.
+func (d *DevTools) Changed(z *Zero) bool {
+	if !d.Open || z == nil {
+		return false
+	}
+	return d.seen != [2]uint64{z.ConsoleSeq(), z.RequestsSeq()}
+}
+
 // Panel is the devtools panel alone (for apps that place it themselves).
 func (d *DevTools) Panel(t *zp.Theme, z *Zero) *zp.El {
 	id := d.ID
-	bar := zp.Row(zp.Text("Console").Bold().Shrink(0)).Gap(6).Align(zp.Center).Padding(4, 8).Shrink(0).Wrap()
+	d.watch(z)
+	if z != nil {
+		d.seen = [2]uint64{z.ConsoleSeq(), z.RequestsSeq()}
+	}
+	top := zp.Row(zp.Segmented(t, id+".tab", []zp.Option{{Value: DevConsole, Label: "Console"}, {Value: DevNetwork, Label: "Network"}}, d.Tab).Shrink(0), zp.Spacer()).
+		Gap(6).Align(zp.Center).Padding(4, 8).Shrink(0)
+	if d.Save != nil && z != nil {
+		top.Kids(zp.SplitButton(t, id+".save", zp.Text("Save trace"), d.saveMenu, zp.Menu(t,
+			zp.MenuItem(t, id+".save", "Save trace…", ""),
+			zp.MenuItem(t, id+".save.secrets", "Save trace with cookies and tokens…", ""),
+			zp.MenuItem(t, id+".save.har", "Save the requests alone (HAR)…", ""))).
+			Tooltip("Save the console, the requests and the page in one file"))
+	}
+	top.Kids(zp.IconButton(t, id+".close", zp.IconClose).Tooltip("Close devtools (F12)"))
+	body := []*zp.El{}
+	if d.Tab == DevNetwork {
+		body = append(body, d.netPanel(t, z))
+	} else {
+		body = d.consolePanel(t, z)
+	}
+	return zp.Col(append([]*zp.El{top}, body...)...).Bg(t.Window).MinW(zp.Px(0)).ID(id + ".panel")
+}
+
+func (d *DevTools) consolePanel(t *zp.Theme, z *Zero) []*zp.El {
+	id := d.ID
+	bar := zp.Row().Gap(6).Align(zp.Center).Padding(4, 8).Shrink(0).Wrap()
 	for _, k := range DevToolsKinds {
 		bar.Kids(zp.Chip(t, zp.ChipSpec{ID: id + ".kind." + k.Key, Label: k.Label, Toggle: true, On: d.Shown[k.Key]}).ID(id + ".kind." + k.Key))
 	}
@@ -227,7 +320,6 @@ func (d *DevTools) Panel(t *zp.Theme, z *Zero) *zp.El {
 	if d.Copy != nil {
 		bar.Kids(zp.IconButton(t, id+".copy", zp.IconCopy).Tooltip("Copy the lines shown"))
 	}
-	bar.Kids(zp.IconButton(t, id+".close", zp.IconClose).Tooltip("Close devtools (F12)"))
 
 	ls := d.lines(z)
 	if len(ls) > devtoolsShown {
@@ -250,7 +342,7 @@ func (d *DevTools) Panel(t *zp.Theme, z *Zero) *zp.El {
 	}
 	prompt := zp.Row(zp.Text("›").Fg(t.Accent).Bold().Mono().Shrink(0), field).
 		Gap(6).Align(zp.Center).Padding(4, 8).Shrink(0).Border(1, t.Border)
-	return zp.Col(bar, list, prompt).Bg(t.Window).MinW(zp.Px(0)).ID(id + ".panel")
+	return []*zp.El{bar, list, prompt}
 }
 
 // Console line colours: warnings' (the theme has no such colour).

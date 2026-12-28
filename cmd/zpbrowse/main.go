@@ -67,6 +67,7 @@ func main() {
 	})
 	b.dev = web.NewDevTools("dev")
 	b.dev.Copy = app.SetClipboard
+	b.dev.Save = saveTrace
 	if *devOpen {
 		b.dev.Toggle()
 	}
@@ -96,7 +97,6 @@ func main() {
 		// they come (the page may log, or answer the prompt, later).
 		tick := time.NewTicker(250 * time.Millisecond)
 		defer tick.Stop()
-		seen := b.page.ConsoleSeq()
 		events := win.Events()
 		for {
 			var ev zp.Event
@@ -107,8 +107,7 @@ func main() {
 				}
 				ev = e
 			case <-tick.C:
-				if s := b.page.ConsoleSeq(); b.dev.Open && s != seen {
-					seen = s
+				if b.dev.Changed(b.page) {
 					b.show()
 				}
 				continue
@@ -265,4 +264,25 @@ func address(s string) string {
 		return "http://" + s
 	}
 	return "https://" + s
+}
+
+// saveTrace writes a trace in the current directory.
+func saveTrace(z *web.Zero, har, secrets bool) {
+	go func() {
+		name := "page-" + time.Now().Format("20060102-150405") + map[bool]string{true: ".har", false: ".trace.zip"}[har]
+		f, err := os.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		if err == nil {
+			if har {
+				err = z.HAR(f, secrets)
+			} else {
+				err = z.SaveTrace(f, web.TraceOptions{Secrets: secrets, App: "zpbrowse"})
+			}
+			f.Close()
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "trace:", err)
+			return
+		}
+		fmt.Fprintln(os.Stderr, "saved", name)
+	}()
 }

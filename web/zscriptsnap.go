@@ -47,13 +47,37 @@ func (e *scriptEnv) snapshot(dir, why string) {
 	if z.cur != e.d {
 		return
 	}
+	html := strings.Replace(z.snapshotHTML(e.d, true), " -->", " after "+why+" -->", 1)
+	e.snapN++
+	path := filepath.Join(dir, fmt.Sprintf("snapshot-%s-%d.html", time.Now().Format("150405"), e.snapN))
+	if err := os.MkdirAll(dir, 0o700); err == nil {
+		err = os.WriteFile(path, []byte(html), 0o600)
+		if err == nil {
+			e.log("trace", "snapshot after "+why+": "+path)
+			return
+		}
+	}
+	e.log("trace", "snapshot after "+why+" not written")
+}
+
+// snapshotHTML is the document d as it is, each element with its data-zp;
+// without secrets, what fields named like passwords and tokens have is
+// left out.
+func (z *Zero) snapshotHTML(d *zeroDoc, secrets bool) string {
 	z.scriptLayout()
 	var rects map[*dom.Node][4]float32
 	if z.page != nil {
 		rects = z.page.Rects()
 	}
 	var sb strings.Builder
-	sb.WriteString("<!-- zeropoint snapshot of " + e.d.url.String() + " after " + why + " -->\n")
+	at := "about:blank"
+	if d.url != nil {
+		at = d.url.String()
+	}
+	if !secrets {
+		at = cleanURL(at)
+	}
+	sb.WriteString("<!-- zeropoint snapshot of " + strings.ReplaceAll(at, "--", "%2D%2D") + " -->\n")
 	var walk func(n *dom.Node)
 	walk = func(n *dom.Node) {
 		switch n.Type {
@@ -71,13 +95,19 @@ func (e *scriptEnv) snapshot(dir, why string) {
 			sb.WriteString(xmlText(n.Data))
 		case dom.ElementNode:
 			sb.WriteString("<" + n.Tag)
+			hide := !secrets && (n.Tag == "input" && (strings.EqualFold(n.Attr("type"), "password") || secretField(n.Attr("name"))) ||
+				n.Tag == "meta" && secretField(n.Attr("name")))
 			for _, a := range n.Attrs {
-				sb.WriteString(" " + a.Name + `="` + xmlAttr(a.Value) + `"`)
+				v := a.Value
+				if hide && (a.Name == "value" || a.Name == "content") {
+					v = hiddenValue
+				}
+				sb.WriteString(" " + a.Name + `="` + xmlAttr(v) + `"`)
 			}
 			sb.WriteString(` data-zp="` + xmlAttr(snapInfo(n, rects)) + `"`)
 			sb.WriteString(">")
 			if n.Tag == "style" {
-				if o, ok := e.d.dom.CSSOM[n]; ok && o[0] == n.TextContent() {
+				if o, ok := d.dom.CSSOM[n]; ok && o[0] == n.TextContent() {
 					sb.WriteString("/* the rules scripts gave it */\n" + o[1])
 					sb.WriteString("</style>")
 					return
@@ -94,17 +124,8 @@ func (e *scriptEnv) snapshot(dir, why string) {
 			sb.WriteString("</" + n.Tag + ">")
 		}
 	}
-	walk(e.d.dom.Root)
-	e.snapN++
-	path := filepath.Join(dir, fmt.Sprintf("snapshot-%s-%d.html", time.Now().Format("150405"), e.snapN))
-	if err := os.MkdirAll(dir, 0o700); err == nil {
-		err = os.WriteFile(path, []byte(sb.String()), 0o600)
-		if err == nil {
-			e.log("trace", "snapshot after "+why+": "+path)
-			return
-		}
-	}
-	e.log("trace", "snapshot after "+why+" not written")
+	walk(d.dom.Root)
+	return sb.String()
 }
 
 // snapInfo is an element's data-zp: its box and computed styles.
