@@ -424,6 +424,12 @@ func (e *El) EdgeFade(px float32, c Color) *El {
 // Placeholder is shown, dimmed, while a TextInput is empty.
 func (e *El) Placeholder(s string) *El { e.placeholder = s; return e }
 
+// AtRest shows a TextInput's text as web pages' fields do while it hasn't
+// the focus: from its start, wherever the caret is, which starts there
+// too. With ellipsis, text that's too long ends in "…" then, and a
+// placeholder that is always does.
+func (e *El) AtRest(ellipsis bool) *El { e.atRest, e.restDots = true, ellipsis; return e }
+
 // Masked makes a TextInput a password field: its text shows as dots, and
 // can't be copied or cut.
 func (e *El) Masked() *El { e.masked = true; return e }

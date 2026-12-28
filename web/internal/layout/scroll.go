@@ -58,7 +58,7 @@ func (pg *Page) ScrollRange(b *Box) (x, y float32) {
 		return r[0], r[1]
 	}
 	s := b.Style
-	if b.Kind == Inline || b.Replaced != nil || s.OverflowX == "visible" && s.OverflowY == "visible" {
+	if b.Kind == Inline || b.Replaced != nil || s.OverflowX == "visible" && s.OverflowY == "visible" || rowish(s.Display.Kind) {
 		return 0, 0
 	}
 	x, y = Reach(b)
@@ -320,6 +320,9 @@ func contentRect(b *Box) (x, y, w, h float32) {
 func (ln *Line) span() (l, r float32, ok bool) {
 	for i := range ln.Frags {
 		f := &ln.Frags[i]
+		if f.extra {
+			continue
+		}
 		in := f.Box
 		if f.Kind == FragAtomic {
 			in = in.Parent
@@ -361,7 +364,7 @@ func (o *overflow) each(x *Box, add func(extents)) {
 		for i := range ln.Frags {
 			if f := &ln.Frags[i]; f.Kind == FragAtomic {
 				add(o.of(f.Box))
-			} else {
+			} else if !f.extra {
 				add(extents{f.X, f.Y, f.X + f.W, f.Y + f.H})
 			}
 		}
@@ -442,7 +445,7 @@ func (o *overflow) whole(c *Box) extents {
 		// (what's placed further out gets out of one that clips)
 		if in := nowhere; !ox || !oy || (c.sig == 0 || c.abs) && !s.Positioned() && !HoldsFixed(s) {
 			o.each(c, func(k extents) { in = in.with(k) })
-			x, y, w, h := paddingBox(c)
+			x, y, w, h, _ := clipArea(c)
 			if ox {
 				in.l, in.r = max(in.l, x), min(in.r, x+w)
 			}
@@ -668,7 +671,7 @@ func Holder(b *Box) *Box {
 // Clips says whether b clips what overflows it, across and down, and
 // whether it scrolls it (by the user or by scripts).
 func Clips(b *Box) (x, y, scrolls bool) {
-	if b.Style == nil || b.Kind == Inline {
+	if b.Style == nil || b.Kind == Inline || rowish(b.Style.Display.Kind) {
 		return false, false, false
 	}
 	clip := func(v string) bool { return v != "" && v != "visible" }

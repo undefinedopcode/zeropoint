@@ -166,7 +166,7 @@ func hasLayers(b *Box) bool {
 func (pg *Page) measureExtent(b *Box) inkBox {
 	s := b.Style
 	if s == nil || b.cols != nil || b.foreign != nil || b.vwrap || b.vstyle != nil || s.BorderImage != nil ||
-		isControl(b) || b.Replaced != nil && s.OverflowX == "visible" && isSVG(b) {
+		isControl(b) || spills(b) {
 		return inkBox{all: true}
 	}
 	var e inkBox
@@ -185,7 +185,7 @@ func (pg *Page) measureExtent(b *Box) inkBox {
 		pg.extentLines(b.Marker, &in)
 	}
 	pg.extentKids(b, b, &in)
-	if b.Kind != Inline && pg.clips(b) && !in.all && (s.Positioned() || HoldsFixed(s)) {
+	if b.Kind != Inline && pg.clips(b) && tight(b) && !in.all && (s.Positioned() || HoldsFixed(s)) {
 		// Nothing in it gets out, however it's scrolled.
 		if in.any && !e.any {
 			e.add(b.X, b.Y, b.W, b.H, 1) // (hidden, what's in it not)
@@ -385,7 +385,7 @@ func (pt *painter) inReach(b *Box) bool {
 				}
 				continue // (it neither turns nor sticks, not holding what's placed)
 			}
-			x, y, w, h := paddingBox(a)
+			x, y, w, h, _ := clipArea(a)
 			e = e.moved(-ox, -oy).clipped(x, y, w, h)
 			if !e.any {
 				return false
@@ -455,7 +455,7 @@ func (pt *painter) viewIn(b *Box) inkBox {
 		}
 		v = v.unturned(b).grown(filterRoom(b.Style))
 		if pt.clips(b) {
-			x, y, w, h := paddingBox(b)
+			x, y, w, h, _ := clipArea(b)
 			ox, oy := pt.pg.scrollOf(b)
 			v = v.clipped(x, y, w, h).moved(ox, oy)
 		}

@@ -94,6 +94,9 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 		}
 		return x + " " + y, true
 	case "text-overflow":
+		if v, ok := strings.CutPrefix(s.TextOverflow, "\""); ok {
+			return css.Serialize([]css.Token{{Kind: css.String, Value: v}}), true
+		}
 		return orInitial(s.TextOverflow, p), true
 	case "-webkit-line-clamp":
 		if s.LineClamp <= 0 {

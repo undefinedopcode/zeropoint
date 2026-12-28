@@ -153,7 +153,7 @@ func (pg *Page) Restyle(changes []style.Change) bool {
 		if swapped {
 			for _, ln := range b.Lines {
 				for i := range ln.Frags {
-					if f := &ln.Frags[i]; f.Kind == FragText && f.Box.Node == nil && f.Text == "…" && f.Box.Parent == b {
+					if f := &ln.Frags[i]; f.extra && f.Box.Node == nil && f.look == nil && f.Box.Parent == b {
 						f.Box.Style = b.Style // (what's cut short ends as b's text is)
 					}
 				}

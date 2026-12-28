@@ -260,10 +260,15 @@ func TestEllipsis(t *testing.T) {
 	var sb strings.Builder
 	var end float32
 	for _, f := range b.Lines[0].Frags {
-		sb.WriteString(f.Text)
-		end = max(end, f.X+f.W)
+		if !f.hidden {
+			sb.WriteString(f.Text)
+			end = max(end, f.X+f.W)
+		}
 	}
 	got := sb.String()
+	if x, _ := Reach(b); x < 50 {
+		t.Errorf("what's cut off can't be scrolled to: %v past the box", x)
+	}
 	if !strings.HasSuffix(got, "…") || len(got) >= len("a long line of text that overflows") || end > 100.5 {
 		t.Errorf("ellipsized %q, ending at %v", got, end)
 	}

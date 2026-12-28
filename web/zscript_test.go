@@ -1424,7 +1424,7 @@ q.addEventListener("selectionchange", function () { log.push("change " + q.selec
 	q := z.form.byNode[z.cur.dom.ByID("q")]
 	// The caret after the emoji (2 runes in, 3 units).
 	z.ControlEvent(zp.SelectionChanged{ID: q.id, Anchor: 2, Caret: 2})
-	if got := eval(t, z, `q.selectionStart + " " + q.selectionEnd + " " + q.selectionDirection`); got != "3 3 none" {
+	if got := eval(t, z, `q.selectionStart + " " + q.selectionEnd + " " + q.selectionDirection`); got != "3 3 "+noDirection {
 		t.Errorf("caret: %s", got)
 	}
 	// Shift+Left over the emoji.

@@ -44,6 +44,9 @@ func valueIn(s *Style, p string, w, h float32, sized bool) (string, bool) {
 	}
 	switch p {
 	case "display":
+		if s.Clamped() { // (what it's laid out as)
+			return displayNames[s.Display.Kind], true
+		}
 		return s.Display.String(), true
 	case "position":
 		return s.Position, true

@@ -748,13 +748,10 @@ func init() {
 	reg("overflow-y", false, "visible", ov(func(s *Style) *string { return &s.OverflowY }), field(func(s *Style) *string { return &s.OverflowY }))
 	reg("text-overflow", false, "clip", func(c *computer, v []css.Token) bool {
 		k := kw(v)
-		if k != "clip" && k != "ellipsis" {
-			// Two values, or a string: the end's.
-			parts := strings.Fields(strings.ToLower(css.Serialize(v)))
-			if len(parts) == 0 {
-				return false
-			}
-			k = parts[len(parts)-1]
+		if v = css.TrimWS(v); len(v) == 1 && v[0].Kind == css.String {
+			k = "\"" + v[0].Value // (a string, after a quote)
+		} else if k != "clip" && k != "ellipsis" {
+			return false
 		}
 		c.s.TextOverflow = k
 		return true

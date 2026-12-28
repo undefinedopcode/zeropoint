@@ -2012,7 +2012,7 @@ func (st *Styler) fixup(s *Style, root bool) {
 		s.Position = "sticky"
 	}
 	// A vertical -webkit-box with a line clamp is a block container
-	// (still -webkit-box to scripts), as Blink has it.
+	// (and to scripts), as Blink has it.
 	if d := s.Display; d.WebkitBox && s.LineClamp > 0 && s.Box.vertical() {
 		if d.Kind == DisplayInlineFlex {
 			s.Display.Kind = DisplayInlineBlock
@@ -2032,6 +2032,13 @@ func (st *Styler) fixup(s *Style, root bool) {
 	}
 	// visible/clip beside scroll/auto/hidden becomes auto/hidden (clip
 	// computes as clip, though: OverflowClip remembers it).
+	if k := s.Display.Kind; k == DisplayTable || k == DisplayInlineTable { // (tables don't scroll)
+		for _, o := range []*string{&s.OverflowX, &s.OverflowY} {
+			if *o == "scroll" || *o == "auto" {
+				*o = "visible"
+			}
+		}
+	}
 	sc := func(o string) bool { return o == "scroll" || o == "auto" || o == "hidden" }
 	if sc(s.OverflowX) || sc(s.OverflowY) {
 		for i, o := range []*string{&s.OverflowX, &s.OverflowY} {

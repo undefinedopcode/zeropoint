@@ -717,6 +717,11 @@ func (fm *zform) control(t *zp.Theme, pg *layout.Page, f *zfield, mode layout.Co
 			e.Placeholder(f.placeholder)
 		}
 		e.ReadOnly(f.readOnly || f.disabled)
+		dots := false
+		if c := style.Of(f.n); c != nil {
+			dots = c.TextOverflow != "" && c.TextOverflow != "clip"
+		}
+		e.AtRest(dots)
 		if c := style.Of(f.n); c != nil {
 			if h := c.Highlight("selection", c.Color, nil); h != nil && (h.Color || h.Background) {
 				bg, fg := fgColor(h.Style.Background.Color), fgColor(h.Style.Color)

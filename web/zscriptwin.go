@@ -451,7 +451,10 @@ func (e *scriptEnv) setupForms() {
 		}
 		validityChanged(n)
 		if old, ok := value(n).(string); !ok || old != s {
-			delete(e.textSels, n) // a new value moves the caret to its end
+			if e.textSels == nil {
+				e.textSels = map[*dom.Node]*textSel{}
+			}
+			e.textSels[n] = &textSel{1 << 30, 1 << 30, noDirection, false} // a new value moves the caret to its end
 			if at, ok := e.valueSets[n]; ok {
 				e.valueSets[n] = at + 1
 			}

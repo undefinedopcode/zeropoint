@@ -7,6 +7,7 @@ import (
 	"os"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync/atomic"
 
@@ -412,19 +413,80 @@ func (pt *painter) recordSVG(b *Box) {
 	}
 }
 
-// clipTo clips what follows to b's padding box (its corners rounded as
-// its inner border edge is: circularly, near enough).
+// clipArea is what b, which clips, clips what's in it to: its padding box,
+// its corners rounded as its inner border edge is; on and on the way it
+// doesn't clip (overflow-x: clip alone); or with overflow: clip both ways,
+// or paint containment, overflow-clip-margin's box, grown.
+func clipArea(b *Box) (x, y, w, h float32, c corners) {
+	x, y, w, h = paddingBox(b)
+	if b.Kind == Inline || b.Style == nil {
+		return x, y, w, h, c
+	}
+	const far = 1e5
+	s := b.Style
+	free := func(o string) bool { return o == "visible" || o == "" }
+	if fx, fy := free(s.OverflowX), free(s.OverflowY); fx != fy && !containsPaint(s.Contain) {
+		if fx {
+			return x - far, y, w + 2*far, h, c
+		}
+		return x, y - far, w, h + 2*far, c
+	}
+	c = cornersOf(b, b.W, b.H)
+	soft := func(o string) bool { return free(o) || o == "clip" }
+	if m := s.SaidValue("overflow-clip-margin"); m != "" && m != "0px" && soft(s.OverflowX) && soft(s.OverflowY) {
+		return marginArea(b, m)
+	}
+	return x, y, w, h, c.inset(b.B[0], b.B[1], b.B[2], b.B[3])
+}
+
+// marginArea is the box m, an overflow-clip-margin, has b clip to.
+func marginArea(b *Box, m string) (x, y, w, h float32, c corners) {
+	box, by := "padding-box", float32(0)
+	for f := range strings.FieldsSeq(m) {
+		if n, ok := strings.CutSuffix(f, "px"); ok {
+			v, _ := strconv.ParseFloat(n, 32)
+			by = float32(v)
+		} else {
+			box = f
+		}
+	}
+	c = edgeCorners(b, cornersOf(b, b.W, b.H), box)
+	x, y, w, h = edgeBox(b, b.X, b.Y, b.W, b.H, box)
+	return x - by, y - by, max(0, w+2*by), max(0, h+2*by), c.outset(by, w, h)
+}
+
+// spills says whether a picture (a replaced box) may be drawn past its
+// content box: with overflow: visible all of it, else as far as its
+// overflow-clip-margin.
+func spills(b *Box) bool {
+	if b.Replaced == nil || b.Style == nil {
+		return false
+	}
+	switch b.Style.OverflowX {
+	case "visible":
+		return true
+	case "clip":
+		return b.Style.SaidValue("overflow-clip-margin") != "content-box"
+	}
+	return false
+}
+
+// tight says whether what b clips stays in its padding box.
+func tight(b *Box) bool {
+	x, y, w, h, _ := clipArea(b)
+	px, py, pw, ph := paddingBox(b)
+	return x >= px && y >= py && x+w <= px+pw && y+h <= py+ph
+}
+
+// clipTo clips what follows to b's clipArea (its corners circularly, near
+// enough).
 func (pt *painter) clipTo(b *Box) {
-	x, y, w, h := paddingBox(b)
+	x, y, w, h, c := clipArea(b)
 	if c := legendOf(b); c != nil && b.Style.OverflowY == "hidden" && c.Y < y {
 		y, h = c.Y, h+y-c.Y // (its legend isn't cut off)
 	}
 	if pt.hit == nil {
 		x, y, w, h = pt.snap(x, y, w, h)
-	}
-	var c corners
-	if b.Kind != Inline {
-		c = cornersOf(b, b.W, b.H).inset(b.B[0], b.B[1], b.B[2], b.B[3])
 	}
 	pt.pushClipR(x, y, w, h, c)
 }
@@ -558,11 +620,7 @@ func (pg *Page) cutsOff(b *Box) bool {
 	if b == pg.Root {
 		return false // the viewport's
 	}
-	if b.Node != nil && b.Node.Tag == "body" && b.Parent == pg.Root {
-		r := pg.Root.Style
-		return r.OverflowX != "visible" || r.OverflowY != "visible" // else body's is the viewport's
-	}
-	return true
+	return !viewports(b) // (or body's is the viewport's)
 }
 
 // stacking paints a stacking context.
@@ -783,7 +841,7 @@ func (pt *painter) collect(b *Box, neg, mid, pos *[]*Box) {
 	}
 	for _, ln := range b.Lines {
 		for i := range ln.Frags {
-			if f := &ln.Frags[i]; f.Kind == FragAtomic {
+			if f := &ln.Frags[i]; f.Kind == FragAtomic && !f.hidden {
 				visit(f.Box)
 			}
 		}
@@ -1179,7 +1237,11 @@ func orderOf(b *Box) int {
 // overflows says whether b's content may reach outside it (so it's
 // painted even when its own box is out of view).
 func overflows(b *Box) bool {
-	return b.Style.OverflowY == "visible" && (len(b.Children) > 0 || len(b.Lines) > 0)
+	if len(b.Children) == 0 && len(b.Lines) == 0 {
+		return false
+	}
+	s := b.Style
+	return s.OverflowX == "visible" || s.OverflowY == "visible" || rowish(s.Display.Kind) || s.OverflowX == "clip" && !tight(b)
 }
 
 // lines paints a block's line boxes.
@@ -1270,6 +1332,9 @@ func (pt *painter) line(ln *Line, in *Box, faded bool) {
 		}
 		if after && f.Kind != FragBox {
 			upTo(f.Box)
+		}
+		if f.hidden && pt.hit == nil || f.extra && pt.hit != nil {
+			continue
 		}
 		switch f.Kind {
 		case FragText:
@@ -1697,7 +1762,7 @@ func (pt *painter) insets(f *Frag, d Deco) (cut [2]float32) {
 		some := false
 		for j := range ln.Frags {
 			g := &ln.Frags[j]
-			if g.Kind != FragText || g.W <= 0 || !in(g.Box) {
+			if g.Kind != FragText || g.extra || g.W <= 0 || !in(g.Box) {
 				continue
 			}
 			if !some {
@@ -2002,7 +2067,7 @@ func bestGap(w, on, gap float32) float32 {
 // replaced paints an image or a control.
 func (pt *painter) replaced(b *Box) {
 	x, y, w, h := b.ContentBox()
-	if !pt.visible(x, y, w, h) || w <= 0 || h <= 0 {
+	if !spills(b) && !pt.visible(x, y, w, h) || w <= 0 || h <= 0 {
 		return
 	}
 	fw, fh := w, h // (a frame's page is laid out this size)
@@ -2183,7 +2248,15 @@ func (pt *painter) image(b *Box, url string, x, y, w, h float32) {
 		dx, dy = x+px.Resolve(w-dw), y+py.Resolve(h-dh)
 	}
 	dr := pt.dev(dx, dy, dw, dh)
-	if s.OverflowX == "visible" && isSVG(b) {
+	k, l := pt.t.Scale, pt.t.List
+	spill := spills(b)
+	if spill && s.OverflowX != "visible" {
+		cx, cy, cw, ch, c := marginArea(b, s.SaidValue("overflow-clip-margin"))
+		cx, cy, cw, ch = pt.snap(cx, cy, cw, ch)
+		l.PushClip(c.clip(pt.dev(cx, cy, cw, ch), k))
+		defer l.PopClip()
+	}
+	if spill && isSVG(b) {
 		if sp, ok := pt.images.(SpillImages); ok {
 			// It's drawn past its box, where it goes past it.
 			w, h := int(math.Ceil(float64(dr.W))), int(math.Ceil(float64(dr.H)))
@@ -2192,7 +2265,7 @@ func (pt *painter) image(b *Box, url string, x, y, w, h float32) {
 					kx, ky := dr.W/float32(w), dr.H/float32(h)
 					dr.X, dr.Y = dr.X-float32(room[3])*kx, dr.Y-float32(room[0])*ky
 					dr.W, dr.H = dr.W+float32(room[1]+room[3])*kx, dr.H+float32(room[0]+room[2])*ky
-					pt.t.List.AddImage(render.Image{Rect: dr, Src: src, Opacity: pt.t.Opacity})
+					l.AddImage(render.Image{Rect: dr, Src: src, Opacity: pt.t.Opacity})
 				}
 				return
 			}
@@ -2207,10 +2280,12 @@ func (pt *painter) image(b *Box, url string, x, y, w, h float32) {
 		src = pixelatedSource(src, dr.W, dr.H)
 	}
 	c := cornersOf(b, b.W, b.H).inset(b.B[0]+b.P[0], b.B[1]+b.P[1], b.B[2]+b.P[2], b.B[3]+b.P[3])
-	k := pt.t.Scale
-	l := pt.t.List
 	fits := dx >= x-0.01 && dy >= y-0.01 && dx+dw <= x+w+0.01 && dy+dh <= y+h+0.01
 	im := render.Image{Rect: dr, Src: src, Opacity: pt.t.Opacity}
+	if spill {
+		l.AddImage(im)
+		return
+	}
 	if fits && dx == x && dy == y && dw == w && dh == h && c.plain(w, h) {
 		r := c.radii()
 		im.Radii = render.Radii{r[0] * k, r[1] * k, r[2] * k, r[3] * k}

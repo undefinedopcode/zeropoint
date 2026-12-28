@@ -64,14 +64,35 @@ func (pg *Page) AcrossAxis(c *Box, axis string) bool {
 
 // viewports says whether b's overflow is the viewport's.
 func viewports(b *Box) bool {
+	if b.Style != nil && rowish(b.Style.Display.Kind) {
+		return true // (a table's rows and columns, and groups of them, have no overflow)
+	}
 	if b.Node == nil {
 		return false
 	}
 	if b.Node.Is(atom.Html) {
 		return true
 	}
-	return b.Node.Is(atom.Body) && b.Parent != nil && b.Parent.Style != nil &&
+	if !b.Node.Is(atom.Body) {
+		return false
+	}
+	for n := b.Node.Prev; n != nil; n = n.Prev {
+		if n.Is(atom.Body) {
+			return false // (a page's first body's, shown or not)
+		}
+	}
+	return b.Parent != nil && b.Parent.Style != nil && b.Parent.Node != nil && b.Parent.Node.Is(atom.Html) &&
 		b.Parent.Style.OverflowX == "visible" && b.Parent.Style.OverflowY == "visible"
+}
+
+// rowish says whether k is a table's row, column, or group of them.
+func rowish(k style.DisplayKind) bool {
+	switch k {
+	case style.DisplayTableRow, style.DisplayTableRowGroup, style.DisplayTableHeaderGroup, style.DisplayTableFooterGroup,
+		style.DisplayTableColumn, style.DisplayTableColumnGroup:
+		return true
+	}
+	return false
 }
 
 // ScrollParent is the nearest scroll container b's placed in (nil: the

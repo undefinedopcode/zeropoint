@@ -32,6 +32,9 @@ type Line struct {
 	// a <br>), not where its text wrapped.
 	Forced bool
 
+	from, to float32 // where the room it has is, across the block's content box
+	cut      bool    // it's cut short (cutLine)
+
 	rx, ry float32    // X and Y in the block, once it's placed
 	notes  []rubySpot // the ruby annotations on it
 	clear  float32    // the room below it to clear floats (a <br>'s clear)
@@ -77,6 +80,8 @@ type Frag struct {
 	Ascent  float32 // text: its font's, and the decorations' metrics
 	Metrics text.Metrics
 	mark    *emphasisMark
+	hidden  bool // cut off its line (cutLine): measured, not painted
+	extra   bool // painted in the place of what's hidden, not measured
 	look    *Box // on a ::first-line, Box as it is there (or nil)
 
 	rx, ry, rb float32 // X, Y and Baseline on the line, once it's placed
@@ -1102,7 +1107,7 @@ func (l *Layout) lines(it *ifc, w, ownH float32, fc *floats, cx, cy float32) []*
 		lr := it.breakLine(start, avail, ind, false)
 		if fc != nil && len(fc.list) > 0 {
 			narrowed := left > cx+eps || right < cx+w-eps
-			if narrowed && it.rangeWidth(lr, ind) > max(0, avail)+eps { // (beside a float wider than b, what has no width stays)
+			if narrowed && it.root.Style.Wraps() && it.rangeWidth(lr, ind) > max(0, avail)+eps { // (beside a float wider than b, what has no width stays)
 				if next := fc.next(cy + y); next > cy+y {
 					y, tall = next-cy, 0 // past the float, where there's more room
 					continue
@@ -1152,6 +1157,7 @@ func (l *Layout) lines(it *ifc, w, ownH float32, fc *floats, cx, cy float32) []*
 			it = all
 		}
 		ln.X, ln.Y = left-cx, y
+		ln.from, ln.to = ln.X, right-cx
 		y += ln.H
 		if c := it.clears(lr); c != "" && fc != nil {
 			ln.clear = max(0, fc.clearY(c)-cy-y)
@@ -1912,163 +1918,4 @@ func hasEdgesV(b *Box) bool {
 	s := b.Style
 	return sideW(s, 0) > 0 || sideW(s, 2) > 0 || s.Padding[0].Resolve(0) > 0 || s.Padding[2].Resolve(0) > 0 ||
 		sideW(s, 1) > 0 || sideW(s, 3) > 0 || s.Padding[1].Resolve(0) > 0 || s.Padding[3].Resolve(0) > 0
-}
-
-// ellipsize ends the lines that overflow a box w wide in "…", if it
-// clips them and asks for that (text-overflow: ellipsis).
-func (l *Layout) ellipsize(b *Box, w float32) {
-	s := b.Style
-	if s.TextOverflow != "ellipsis" || s.OverflowX == "visible" || l.measuring > 0 {
-		return
-	}
-	if s.Direction == "rtl" {
-		for _, ln := range b.Lines {
-			var left float32
-			for _, f := range ln.Frags {
-				left = min(left, ln.X+f.X)
-			}
-			if left < -eps && !l.ellipsizeRTL(b, ln) {
-				return
-			}
-		}
-		return
-	}
-	for _, ln := range b.Lines {
-		var right float32
-		for _, f := range ln.Frags {
-			right = max(right, f.X+f.W)
-		}
-		if ln.X+right <= w+eps {
-			continue
-		}
-		if !l.ellipsizeLine(b, ln, w, 0) {
-			return
-		}
-	}
-}
-
-// ellipsizeRTL ends ln, a line of b's that sticks out on the left of its
-// content box, in "…" there.
-func (l *Layout) ellipsizeRTL(b *Box, ln *Line) bool {
-	s := b.Style
-	m := l.metrics(s)
-	blk := l.Text.Shape("…", l.font(s))
-	if len(blk.Lines) == 0 {
-		return false
-	}
-	dots := blk.Lines[0]
-	limit := dots.Width - ln.X // where what's kept must start
-	var out []Frag
-	start := limit + 1e6
-	for _, f := range ln.Frags {
-		switch {
-		case f.X >= limit-eps:
-			if f.Kind != FragBox {
-				start = min(start, f.X)
-			}
-		case f.Kind == FragText && f.X+f.W > limit:
-			// Its glyphs right of the limit.
-			from := f.W
-			var gs []text.Glyph
-			lo, hi := -1, -1
-			for _, g := range f.Glyphs {
-				if f.X+g.Start() < limit-eps {
-					continue
-				}
-				gs = append(gs, g)
-				from = min(from, g.Start())
-				if lo < 0 {
-					lo, hi = g.Cluster, g.Cluster
-				}
-				lo, hi = min(lo, g.Cluster), max(hi, g.Cluster)
-			}
-			if len(gs) == 0 {
-				continue
-			}
-			rs := []rune(f.Text)
-			lo, hi = max(0, lo-int(f.C0)), min(len(rs), hi-int(f.C0)+1)
-			if hi < len(f.Src) {
-				f.SrcEnd = f.Src[hi]
-			}
-			f.Text, f.Src, f.C0 = string(rs[lo:hi]), f.Src[lo:hi], f.C0+int32(lo)
-			for i := range gs {
-				gs[i].X -= from
-			}
-			f.Glyphs, f.X, f.W = gs, f.X+from, f.W-from
-			start = min(start, f.X)
-		case f.Kind == FragBox && f.X+f.W > limit:
-			f.W -= limit - f.X
-			f.X, f.Start = limit, false
-		default:
-			continue
-		}
-		out = append(out, f)
-	}
-	if start > limit+1e5 {
-		start = limit
-	}
-	box := &Box{Kind: Text, Style: s, Parent: b}
-	ln.Frags = append(out, Frag{Kind: FragText, Box: box, X: start - dots.Width, W: dots.Width, Glyphs: dots.Glyphs, Text: "…",
-		Baseline: ln.Baseline, Y: ln.Baseline - m.a, H: m.a + m.d, Ascent: m.a, Metrics: m.tm})
-	return true
-}
-
-// ellipsizeLine ends ln, one of b's lines, in "…" within w (its content
-// box's width, which starts x0 from where its lines' X are measured),
-// cutting what's on it short to make room. It reports false if there's
-// no "…" to be had.
-func (l *Layout) ellipsizeLine(b *Box, ln *Line, w, x0 float32) bool {
-	s := b.Style
-	m := l.metrics(s)
-	{
-		blk := l.Text.Shape("…", l.font(s))
-		if len(blk.Lines) == 0 {
-			return false
-		}
-		dots := blk.Lines[0]
-		limit := w - (ln.X - x0) - dots.Width // where what's kept must end
-		var out []Frag
-		var end float32
-		for _, f := range ln.Frags {
-			switch {
-			case f.X+f.W <= limit+eps:
-				out = append(out, f)
-				if f.Kind != FragBox {
-					end = max(end, f.X+f.W)
-				}
-			case f.Kind == FragText && f.X < limit:
-				var gs []text.Glyph
-				var kw float32
-				first, last := -1, -1
-				for _, g := range f.Glyphs {
-					if f.X+g.Start()+g.Advance() > limit+eps {
-						break
-					}
-					gs = append(gs, g)
-					kw = g.Start() + g.Advance()
-					if first < 0 {
-						first = g.Cluster
-					}
-					last = g.Cluster
-				}
-				if len(gs) == 0 {
-					continue
-				}
-				rs := []rune(f.Text)
-				f.Text = string(rs[:min(len(rs), last-first+1)])
-				f.Glyphs, f.W = gs, kw
-				out = append(out, f)
-				end = max(end, f.X+kw)
-			case f.Kind == FragBox && f.X < limit:
-				f.W = limit - f.X
-				f.End = false
-				out = append(out, f)
-			}
-		}
-		box := &Box{Kind: Text, Style: s, Parent: b}
-		out = append(out, Frag{Kind: FragText, Box: box, X: end, W: dots.Width, Glyphs: dots.Glyphs, Text: "…",
-			Baseline: ln.Baseline, Y: ln.Baseline - m.a, H: m.a + m.d, Ascent: m.a, Metrics: m.tm})
-		ln.Frags = out
-	}
-	return true
 }

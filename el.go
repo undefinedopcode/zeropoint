@@ -62,6 +62,8 @@ type El struct {
 	ratio          float32 // Split
 	value          string  // TextInput
 	placeholder    string  // TextInput
+	atRest         bool    // TextInput: AtRest
+	restDots       bool    // and its ellipsis
 	selBg, selFg   *Color  // a text field's selection's (SelectionColors)
 	multiline      bool
 	readOnly       bool          // an input that can't be edited

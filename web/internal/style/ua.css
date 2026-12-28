@@ -227,8 +227,8 @@ meter::-webkit-meter-even-less-good-value { display: block; block-size: 100%; bo
 iframe { border: 2px inset; }
 video { object-fit: contain; }
 audio:not([controls]) { display: none !important; }
-img, svg, video, canvas { overflow: clip; }
-iframe, embed, object { overflow: clip !important; }
+img, svg, video, canvas { overflow: clip; overflow-clip-margin: content-box; }
+iframe, embed, object { overflow: clip !important; overflow-clip-margin: content-box !important; }
 img:is([sizes="auto" i], [sizes^="auto," i]) { contain: size !important; contain-intrinsic-size: 300px 150px; }
 
 /* Interactive. */

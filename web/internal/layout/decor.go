@@ -669,7 +669,7 @@ func (pt *painter) borderArea(x, y, w, h float32, b *Box) {
 func (pt *painter) lineText(ln *Line, b *Box) {
 	for i := range ln.Frags {
 		f := &ln.Frags[i]
-		if f.Box != b && !within(f.Box, b) {
+		if f.hidden || f.Box != b && !within(f.Box, b) {
 			continue
 		}
 		switch f.Kind {

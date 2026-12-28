@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/undefinedopcode/zeropoint/internal/text"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 )
@@ -58,6 +59,12 @@ func (pg *Page) texts() []textFrag {
 				f := &ln.Frags[i]
 				switch f.Kind {
 				case FragText:
+					if f.extra { // (a piece of the one before, or what the line's cut short with)
+						if len(f.Src) > 0 {
+							pg.textIdx[f] = len(pg.textList) - 1
+						}
+						continue
+					}
 					pg.textIdx[f] = len(pg.textList)
 					pg.textList = append(pg.textList, textFrag{f, ln, b})
 				case FragAtomic:
@@ -551,6 +558,16 @@ func (pt *painter) highlights(f *Frag, c style.Color) (parts []hlPart) {
 	if !ok {
 		return nil
 	}
+	// (positions are in the whole of a line's text that's cut short)
+	whole, skipped := f, 0
+	if f.extra {
+		whole = pg.textList[i].f
+		skipped = max(0, slices.IndexFunc(whole.Glyphs, func(g text.Glyph) bool { return len(f.Glyphs) > 0 && g.Cluster == f.Glyphs[0].Cluster }))
+	}
+	here := func(a, b int) (int, int) {
+		n := glyphEnd(f)
+		return min(max(0, a-skipped), n), min(max(0, b-skipped), n)
+	}
 	fill := func(a, b int, c style.Color) {
 		if a < b && c.A > 0 {
 			x0, x1 := glyphSpan(f, a, b)
@@ -558,12 +575,13 @@ func (pt *painter) highlights(f *Frag, c style.Color) (parts []hlPart) {
 			pt.p.Rect(x+pt.dx, y+pt.dy, w, h, zc(c))
 		}
 	}
-	sa, sb := pg.Selected.Ordered().in(i, f)
+	sa, sb := here(pg.Selected.Ordered().in(i, whole))
 	if f.Box.unselectable() {
 		sa, sb = 0, 0
 	}
 	cuts := []int{0, glyphEnd(f), min(sa, sb), sb}
 	for _, sp := range pg.hlSpans[i] {
+		sp.a, sp.b = here(sp.a, sp.b)
 		cuts = append(cuts, sp.a, sp.b)
 	}
 	slices.Sort(cuts)
@@ -618,6 +636,7 @@ func (pt *painter) highlights(f *Frag, c style.Color) (parts []hlPart) {
 		return true
 	}
 	for _, sp := range pg.hlSpans[i] {
+		sp.a, sp.b = here(sp.a, sp.b)
 		for k := range parts {
 			if p := &parts[k]; sp.a <= p.a && sp.b >= p.b {
 				layer(p, sp.name)
@@ -629,7 +648,7 @@ func (pt *painter) highlights(f *Frag, c style.Color) (parts []hlPart) {
 		if k == pg.Current {
 			c = currentColor
 		}
-		a, b := m.Ordered().in(i, f)
+		a, b := here(m.Ordered().in(i, whole))
 		fill(a, b, c)
 	}
 	for k := range parts {

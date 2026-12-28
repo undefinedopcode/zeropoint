@@ -167,7 +167,7 @@ type Reset struct {
 	// OverflowClip marks the axes (bit 0 x, 1 y) whose clip is used as
 	// hidden beside a scrolling one: it computes as clip.
 	OverflowClip  uint8
-	TextOverflow  string
+	TextOverflow  string // clip, ellipsis, or a string after a quote
 	LineClamp     int
 	ZIndex        int
 	ZAuto         bool

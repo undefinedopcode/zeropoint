@@ -521,6 +521,9 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 			n.edit = &textEdit{multiline: n.el.multiline, code: n.el.code != nil}
 			n.edit.set(n.el.value)
 			n.edit.elValue = n.el.value
+			if n.el.atRest {
+				n.edit.caret, n.edit.anchor = 0, 0
+			}
 			n.edit.undo = n.edit.undo[:0] // the initial value isn't an edit
 		}
 		n.edit.multiline = n.el.multiline
@@ -1337,12 +1340,17 @@ func (n *node) paintInput(l *render.List, c *frameCtx, content render.Rect, op f
 	n.block = b
 	sc, lh := c.scale, b.LineHeight
 	caretLine, caretX, caretShown := e.caretPos()
-	// Keep the caret in view.
-	if caretX-e.scrollX > content.W-2*sc {
-		e.scrollX = caretX - content.W + 2*sc
-	}
-	if caretX-e.scrollX < 0 {
-		e.scrollX = caretX
+	resting := n.el.atRest && !n.focused
+	switch {
+	case resting:
+		e.scrollX = 0
+	default: // Keep the caret in view.
+		if caretX-e.scrollX > content.W-2*sc {
+			e.scrollX = caretX - content.W + 2*sc
+		}
+		if caretX-e.scrollX < 0 {
+			e.scrollX = caretX
+		}
 	}
 	e.scrollX = max(0, min(e.scrollX, max(0, b.Width-content.W+2*sc)))
 	n.textX = content.X - e.scrollX
@@ -1351,7 +1359,7 @@ func (n *node) paintInput(l *render.List, c *frameCtx, content render.Rect, op f
 		e.viewH = content.H
 		// Follow the caret when it moved or the text changed; otherwise
 		// leave the view where the wheel put it.
-		if e.caret != e.seenCaret || e.version != e.seenVersion {
+		if !resting && (e.caret != e.seenCaret || e.version != e.seenVersion) {
 			e.seenCaret, e.seenVersion = e.caret, e.version
 			cy := float32(caretLine) * lh
 			if cy+lh-e.scrollY > content.H {
@@ -1407,9 +1415,15 @@ func (n *node) paintInput(l *render.List, c *frameCtx, content render.Rect, op f
 			start = e.lineStartOf(k + 1)
 		}
 	}
+	short := text.Wrap{MaxWidth: content.W, NoWrap: true, Ellipsis: true}
 	if len(e.text) == 0 && n.el.placeholder != "" {
 		ph := c.text.Shape(n.el.placeholder, n.textStyle(c))
+		if n.el.restDots && !e.multiline && ph.Width > content.W {
+			ph = c.text.ShapeWrap(n.el.placeholder, n.textStyle(c), short)
+		}
 		c.text.Draw(l, ph, content.X, ty, c.theme.TextDim.r(), op)
+	} else if resting && n.el.restDots && !e.multiline && !e.masked && b.Width > content.W {
+		c.text.Draw(l, c.text.ShapeWrap(string(e.text), n.textStyle(c), short), content.X, ty, n.fg.cur.r(), op)
 	} else {
 		n.drawProse(l, c, first, last, ty, op)
 	}

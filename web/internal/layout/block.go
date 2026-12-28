@@ -683,7 +683,7 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 		if n := len(b.Lines); n > 0 {
 			b.below = roomUnder(b, b.Lines[n-1].room.below)
 		}
-		l.ellipsize(b, lw)
+		l.ellipsize(b)
 		for _, ln := range b.Lines {
 			ln.X += left
 			ln.Y += top
@@ -1674,8 +1674,8 @@ func (l *Layout) lineClamp(b *Box, contentH float32) float32 {
 			if c.Kind != Block || isAbs(c) || c.Style.Float != "none" {
 				continue
 			}
-			if c.Replaced != nil || isFlex(c) || isGrid(c) || isTable(c) {
-				// (an atomic piece of the flow: past the clamp, it's more)
+			if c.Replaced != nil || isTable(c) || bfcRoot(c, false) {
+				// (its lines are its own, not the clamp's; an atomic piece of the flow: past the clamp, it's more)
 				if hit != nil {
 					more = true
 					return false
@@ -1694,7 +1694,7 @@ func (l *Layout) lineClamp(b *Box, contentH float32) float32 {
 	}
 	if l.measuring == 0 {
 		left := owner.B[3] + owner.P[3]
-		l.ellipsizeLine(owner, hit, owner.W-left-owner.B[1]-owner.P[1], left)
+		l.cutLine(owner, hit, hit == owner.Lines[0], left, "…", true)
 	}
 	return max(0, hitY-b.B[0]-b.P[0])
 }

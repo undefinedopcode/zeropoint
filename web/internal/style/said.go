@@ -468,7 +468,7 @@ func init() {
 				if length != "" {
 					return "", false
 				}
-				s, ok := c.saidLength(w, 0)
+				s, ok := c.saidLength(w, allowNeg)
 				if !ok {
 					return "", false
 				}

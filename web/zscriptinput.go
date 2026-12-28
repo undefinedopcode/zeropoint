@@ -10,6 +10,7 @@ package web
 
 import (
 	"math"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -74,7 +75,7 @@ func (e *scriptEnv) userSelected(n *dom.Node, anchor, caret int) {
 	if caret < anchor {
 		dir = "backward"
 	} else if caret == anchor {
-		dir = "none"
+		dir = noDirection
 	}
 	old := e.textSels[n]
 	if old != nil && old.runes && old.start == start && old.end == end && old.dir == dir {
@@ -131,6 +132,10 @@ func inputType(n *dom.Node) string {
 	return "text"
 }
 
+// noDirection is the direction of a selection that has none: Chrome's are
+// all forward or backward but on a Mac.
+var noDirection = map[bool]string{true: "none", false: "forward"}[runtime.GOOS == "darwin"]
+
 func u16len(s string) int { return len(utf16.Encode([]rune(s))) }
 
 func (e *scriptEnv) setupInput() {
@@ -149,7 +154,7 @@ func (e *scriptEnv) setupInput() {
 		l := u16len(v)
 		s := e.textSels[n]
 		if s == nil {
-			return &textSel{l, l, "none", false}
+			return &textSel{0, 0, noDirection, false} // (the value it came with)
 		}
 		if s.runes {
 			return &textSel{min(runesToU16(v, s.start), l), min(runesToU16(v, s.end), l), s.dir, false}
@@ -165,7 +170,7 @@ func (e *scriptEnv) setupInput() {
 		end = max(0, min(end, l))
 		start = max(0, min(start, end))
 		if dir != "forward" && dir != "backward" {
-			dir = "none"
+			dir = noDirection
 		}
 		old := sel(n)
 		e.textSels[n] = &textSel{start, end, dir, false}
@@ -195,7 +200,7 @@ func (e *scriptEnv) setupInput() {
 			}
 			e.edited[n] = true // (its change comes as it loses the focus)
 		}
-		setSel(n, start, end, "none")
+		setSel(n, start, end, noDirection)
 	}
 	for _, p := range []*js.Object{in, ta} {
 		for _, k := range []string{"selectionStart", "selectionEnd", "selectionDirection"} {
@@ -232,7 +237,7 @@ func (e *scriptEnv) setupInput() {
 			if !selectable(n) {
 				notSel(n, "execute 'setSelectionRange'")
 			}
-			dir := "none"
+			dir := noDirection
 			if !c.Arg(2).IsUndefined() {
 				dir = c.Arg(2).String()
 			}
@@ -241,7 +246,7 @@ func (e *scriptEnv) setupInput() {
 		})
 		e.method(p, "select", func(n *dom.Node, _ js.Call) any {
 			if selectable(n) {
-				setSel(n, 0, u16len(value(n)), "none")
+				setSel(n, 0, u16len(value(n)), noDirection)
 				if ok, _ := focusable(n); ok && n.Connected() { // (browsers focus it too)
 					e.envOf(n).z.scriptFocus(n)
 				}
