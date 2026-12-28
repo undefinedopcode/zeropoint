@@ -703,7 +703,7 @@ func (pt *painter) bgLayerArea(l *style.BgLayer, b *Box, x, y, w, h float32, c c
 		origin = "padding-box"
 	}
 	ox, oy, ow, oh := edgeBox(b, x, y, w, h, origin)
-	if l.Attachment == "fixed" {
+	if l.Attachment == "fixed" && !movedApart(b) {
 		ox, oy, ow, oh = -pt.dx, -pt.dy, pt.vw, pt.vh
 	}
 	cx, cy, cw, ch := edgeBox(b, x, y, w, h, l.Clip)
@@ -1321,4 +1321,15 @@ func (pt *painter) outline(x, y, w, h float32, b *Box) {
 	}
 	s := side{st, ow, o.Color}
 	pt.drawBorder(ox, oy, w2, h2, [4]side{s, s, s, s}, oc)
+}
+
+// movedApart says whether b or what it's in is transformed: a background
+// that's fixed is as one that scrolls, there.
+func movedApart(b *Box) bool {
+	for ; b != nil; b = b.Parent {
+		if s := b.Style; s != nil && b.Kind != Inline && b.Kind != Text && (len(s.Transforms) > 0 || willChange(s, "transform")) {
+			return true
+		}
+	}
+	return false
 }

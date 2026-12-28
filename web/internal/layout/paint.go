@@ -662,7 +662,7 @@ func makesContext(b *Box) bool {
 	s := b.Style
 	return zApplies(b) && !s.ZAuto || s.Opacity < 1 || faded(b) || s.Position == "fixed" || s.Position == "sticky" ||
 		len(s.Transforms) > 0 || s.Perspective > 0 || s.Preserve3D || len(s.Filters) > 0 || hasBackdrop(s) || s.ClipRect != nil || len(s.ClipPath) > 0 || s.Isolation == "isolate" || len(s.Mask) > 0 ||
-		s.MixBlendMode != "" && s.MixBlendMode != "normal" || willChangeContext(s) || apartFrom(s) ||
+		s.MixBlendMode != "" && s.MixBlendMode != "normal" || willChangeContext(s) || apartFrom(s) || s.BackfaceHidden && inScene(b) ||
 		s.ViewTransitionName != "" && s.ViewTransitionName != "none"
 }
 
@@ -746,6 +746,10 @@ func (pt *painter) away(b *Box) bool {
 }
 
 func (pt *painter) stackingIn(b *Box) {
+	if b != pt.pg.Root && preserves(b) {
+		pt.scene(b)
+		return
+	}
 	if l := pt.t.List; l != nil {
 		gray, layers := l.Gray, len(l.Layers)
 		defer func() { l.Gray = gray }()

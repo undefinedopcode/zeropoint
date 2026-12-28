@@ -29,7 +29,7 @@ func transformOf(b *Box) (m homog, translate bool, ok bool) {
 	}
 	m4, _ := space3D(b)
 	m = flatten(m4)
-	if p := parentElement(b); p != nil && p.Style != nil && p.Style.Preserve3D {
+	if p := parentElement(b); p != nil && p.Style != nil && preserves(p) {
 		if pm, ok := space3D(p); ok {
 			if pf := flatten(pm); pf != identityH {
 				m = pf.inv().mul(m).norm()
@@ -74,7 +74,7 @@ func space3D(b *Box) (style.Mat4, bool) {
 		}
 		m4 = style.Translate4(px, py, 0).Mul(style.Perspective4(float64(p.Style.Perspective))).Mul(style.Translate4(-px, -py, 0)).Mul(m4)
 	}
-	if p.Style.Preserve3D {
+	if preserves(p) {
 		if pm, pok := space3D(p); pok {
 			m4, ok = pm.Mul(m4), true
 		}
@@ -195,7 +195,7 @@ func (pt *painter) effects(b *Box) func() {
 		fs = append(slices.Clip(fs), up.Filters...)
 	}
 	passes := pt.resolve(b, filterPasses(fs))
-	m, translate, hasXf := transformOf(b)
+	m, translate, hasXf := pt.placedOf(b)
 	turn := hasXf && !translate && b != pt.cap // (a captured one's is its group's)
 	if hasXf && b != pt.cap && len(s.Transforms) > 0 && style.Matrix4(s.Transforms, b.W, b.H).Flat() {
 		op = 0 // (scaled to nothing, be it only in depth)
@@ -485,7 +485,7 @@ func unturnedView(m homog, dx, dy float32, v [4]float32) ([4]float32, bool) {
 // back. Clips outside b are the view's: the point is checked against
 // them first, and what's in b has only its own.
 func (pt *painter) hitTurned(b *Box) func() {
-	m, translate, ok := transformOf(b)
+	m, translate, ok := pt.placedOf(b)
 	if !ok || translate || pt.hit.all {
 		return func() {}
 	}

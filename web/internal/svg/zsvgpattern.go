@@ -68,9 +68,9 @@ func (r *renderer) patternTile(p *node, segs []icon.Seg, m icon.Affine) *patTile
 	}
 	// The tile's space: its origin at x, y.
 	tm := m.Mul(pt).Mul(icon.Affine{1, 0, 0, 1, reg[0], reg[1]})
-	k := tm.Scale()
-	tw, th := int(math.Ceil(reg[2]*k-1e-6)), int(math.Ceil(reg[3]*k-1e-6))
-	if tw <= 0 || th <= 0 || k <= 0 {
+	kx, ky := math.Hypot(tm[0], tm[1]), math.Hypot(tm[2], tm[3])
+	tw, th := int(math.Ceil(reg[2]*kx-1e-6)), int(math.Ceil(reg[3]*ky-1e-6))
+	if tw <= 0 || th <= 0 || tm.Scale() <= 0 {
 		return nil
 	}
 	if tw*th > 2048*2048 {
