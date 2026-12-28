@@ -32,7 +32,7 @@ func flexAxis(b *Box) int {
 // wraps says whether flex container b has lines it wraps to.
 func wraps(b *Box) bool {
 	_, w := b.Style.FlexFlow()
-	return w == "wrap" || w == "wrap-reverse"
+	return w != "nowrap" && w != ""
 }
 
 // flexColumn says whether flex container b's items go down it: a column's,
@@ -472,8 +472,9 @@ func containerStyle(b *Box, w, h, cbH float32) zl.Style {
 		}
 		dir, wrap := s.FlexFlow()
 		st.Reverse = strings.HasSuffix(dir, "-reverse")
-		st.Wrap = wrap == "wrap" || wrap == "wrap-reverse"
-		st.WrapReverse = wrap == "wrap-reverse"
+		st.Wrap = wraps(b)
+		st.WrapReverse = strings.HasPrefix(wrap, "wrap-reverse")
+		st.Balance, st.Lines = strings.HasSuffix(wrap, "balance"), s.FlexLineCount
 	} else {
 		st.Display = zl.Grid
 	}
@@ -937,7 +938,7 @@ func staticAlignLTR(b, c *Box) [2]float32 {
 	dir, wrap := s.FlexFlow()
 	justify, align := s.FlexAlign()
 	main := frac(justify, strings.HasSuffix(dir, "-reverse"))
-	cross := frac(self(cs.AlignSelf, align), wrap == "wrap-reverse")
+	cross := frac(self(cs.AlignSelf, align), strings.HasPrefix(wrap, "wrap-reverse"))
 	if flexColumn(b) {
 		return [2]float32{cross, main}
 	}

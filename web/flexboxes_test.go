@@ -59,6 +59,35 @@ func TestFlexBoxes(t *testing.T) {
 	}
 }
 
+// flex-wrap: balance, as Chrome 159 divides the items among lines: how many
+// are on each, and the container's width.
+func TestFlexBalance(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><style>body{margin:0}</style><div id=x></div><script>
+		function lines(css, sizes) {
+			x.innerHTML = '<div style="display:flex;' + css + '">' + sizes.map(s => '<div style="flex:none;height:10px;width:' + s + 'px"></div>').join('') + '</div>';
+			const f = x.firstChild, n = {}; for (const e of f.children) n[e.offsetTop] = (n[e.offsetTop] || 0) + 1;
+			return Object.values(n).join() + ' ' + f.offsetWidth;
+		}</script>`), "https://e.com/")
+	for _, c := range []struct{ js, want string }{
+		{`lines('width:120px;flex-wrap:wrap', [25,25,25,25,25])`, "4,1 120"},
+		{`lines('width:120px;flex-wrap:balance', [25,25,25,25,25])`, "3,2 120"},
+		{`lines('width:120px;flex-wrap:balance', [51,51,25,39,0,0,25,39,0,49])`, "2,5,3 120"},
+		{`lines('width:120px;flex-wrap:balance;flex-line-count:3', [0,49])`, "1,1 120"},
+		{`lines('width:120px;flex-wrap:balance;flex-line-count:5', [31,47,19,11,0,15,0,17,35,41])`, "1,1,5,2,1 120"},
+		{`lines('width:max-content;flex-wrap:balance;flex-line-count:2', [40,40,40])`, "2,1 80"},
+		{`lines('width:max-content;flex-wrap:wrap;flex-line-count:2', [40,40,40])`, "3 120"},
+		{`lines('width:min-content;flex-wrap:balance', [40,40,40])`, "1,1,1 40"},
+		{`(x.style.flexFlow = 'balance wrap row', x.style.flexFlow + ' ' + x.style.flexWrap)`, "balance balance"},
+		{`(x.style.flexFlow = 'row balance column', x.style.flexFlow)`, "balance"},
+		{`(x.style.flexWrap = 'balance wrap-reverse', getComputedStyle(x).flexWrap)`, "wrap-reverse balance"},
+		{`(x.style.flexLineCount = '0', x.style.flexLineCount = 'round(up, calc(7/2))', getComputedStyle(x).flexLineCount)`, "4"},
+	} {
+		if got := eval(t, z, c.js); got != c.want {
+			t.Errorf("%s\n got %s\nwant %s", c.js, got, c.want)
+		}
+	}
+}
+
 // The width a box takes from a known height follows that when it changes.
 func TestKnownHeightChanges(t *testing.T) {
 	z := scripted(t, onePage(`<!doctype html><style>body{margin:0}</style><div id=o style="height:100px"><div style="height:100%"><div id=x style="float:left;height:100%">`+

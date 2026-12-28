@@ -280,6 +280,8 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 		return get("flex-grow") + " " + get("flex-shrink") + " " + get("flex-basis"), true
 	case "flex-flow":
 		return get("flex-direction") + " " + get("flex-wrap"), true
+	case "flex-line-count":
+		return strconv.Itoa(max(1, s.FlexLineCount)), true
 	case "order":
 		return strconv.Itoa(s.Order), true
 	case "row-gap":

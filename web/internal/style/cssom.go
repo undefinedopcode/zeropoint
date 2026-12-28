@@ -742,7 +742,7 @@ var caseKept = map[string]bool{
 
 // numberProps are properties a plain 0 in is a number (or may be).
 var numberProps = map[string]bool{
-	"line-height": true, "z-index": true, "opacity": true, "order": true, "flex-grow": true, "flex-shrink": true, "flex": true,
+	"line-height": true, "z-index": true, "opacity": true, "order": true, "flex-line-count": true, "flex-grow": true, "flex-shrink": true, "flex": true,
 	"tab-size": true, "scale": true, "rotate": true, "font": true, "font-weight": true, "aspect-ratio": true, "orphans": true, "widows": true,
 	"fill-opacity": true, "stroke-opacity": true, "stop-opacity": true, "flood-opacity": true, "stroke-miterlimit": true,
 	"stroke-width": true, "stroke-dasharray": true, "stroke-dashoffset": true, "baseline-shift": true, "zoom": true, "font-size-adjust": true, "shape-image-threshold": true,

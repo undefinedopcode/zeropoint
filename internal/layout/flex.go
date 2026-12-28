@@ -72,6 +72,8 @@ type flexLine struct {
 type flexConsts struct {
 	main, cross        int
 	isRow, isWrap      bool
+	balance            bool
+	lines              int // at least so many, balancing
 	reverse            bool
 	wrapReverse        bool
 	minSize            [2]f32
@@ -143,6 +145,7 @@ func flexConstants(s Style, in input) flexConsts {
 	if !c.isRow {
 		c.main, c.cross = 1, 0
 	}
+	c.balance, c.lines = s.Wrap && s.Balance, max(1, s.Lines)
 	c.alignItems = s.AlignItems
 	if c.alignItems == AlignNormal {
 		c.alignItems = AlignStretch
@@ -400,7 +403,7 @@ func flexBaseSizes(c *flexConsts, avail [2]AvailableSpace, items []*flexItem) {
 		var crossAvail AvailableSpace
 		switch a := avail[cross]; a.kind {
 		case definite:
-			crossAvail = Definite(mClamp(fmax(or(crossParent, a.v)-it.margin.axisSum(cross), 0), it.minSize[cross], it.maxSize[cross]))
+			crossAvail = Definite(mClamp(fmax(c.share(or(crossParent, a.v))-it.margin.axisSum(cross), 0), it.minSize[cross], it.maxSize[cross]))
 		case minContent:
 			crossAvail = MinContent
 			if some(it.minSize[cross]) {
@@ -485,6 +488,9 @@ func flexLines(c *flexConsts, avail [2]AvailableSpace, items []*flexItem) []*fle
 		space = MaxContent
 	default:
 		space = avail[main]
+	}
+	if c.balance && space.kind != minContent {
+		return balanced(c, items, space)
 	}
 	switch space.kind {
 	case maxContent:
@@ -792,7 +798,7 @@ func hypotheticalCrossSize(l *flexLine, c *flexConsts, nodeSize [2]f32, avail [2
 		availMain := Definite(fmax(c.container[main]-it.margin.axisSum(main), 0))
 		childCross := mMax(mClamp(it.size[cross], it.minSize[cross], it.maxSize[cross]), pbCross)
 		availCross := avail[cross].mapDefinite(func(v f32) f32 {
-			return fmax(v-it.margin.axisSum(cross), 0)
+			return fmax(c.share(v)-it.margin.axisSum(cross), 0)
 		}).clamp(it.minSize[cross], it.maxSize[cross]).mapDefinite(func(v f32) f32 { return fmax(v, pbCross) })
 
 		inner := childCross

@@ -180,6 +180,7 @@ func init() {
 	keyword := func(name string, f func([]css.Token) (string, bool)) { canonical[name] = f }
 	keyword("text-decoration-line", decorationLine)
 	keyword("text-underline-position", underlineWhere)
+	keyword("flex-wrap", wrapWords)
 	canonical["text-indent"] = func(v []css.Token) (string, bool) {
 		l, hanging, each, ok := indentOf(v)
 		if !ok || !hanging && !each {
@@ -294,4 +295,29 @@ func init() {
 		}
 		return strings.Join(out, " "), true
 	})
+}
+
+// wrapWords is a flex-wrap: nowrap, or which way the lines go and whether
+// they're balanced, in any order.
+func wrapWords(v []css.Token) (string, bool) {
+	way, balance := "", false
+	for _, w := range words(v) {
+		switch k := kw(w); {
+		case k == "nowrap" && len(words(v)) == 1:
+			return k, true
+		case (k == "wrap" || k == "wrap-reverse") && way == "":
+			way = k
+		case k == "balance" && !balance:
+			balance = true
+		default:
+			return "", false
+		}
+	}
+	switch {
+	case !balance:
+		return way, way != ""
+	case way == "wrap-reverse":
+		return "wrap-reverse balance", true
+	}
+	return "balance", true
 }

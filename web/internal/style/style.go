@@ -183,6 +183,7 @@ type Reset struct {
 	// Flexbox and alignment.
 	FlexDirection  string
 	FlexWrap       string
+	FlexLineCount  int
 	FlexGrow       float32
 	FlexShrink     float32
 	FlexBasis      Length // auto, content (MaxContent), or a length

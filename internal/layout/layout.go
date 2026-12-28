@@ -259,12 +259,17 @@ type Style struct {
 	// Reverse lays the main axis out end to start (row-reverse,
 	// column-reverse), WrapReverse the lines.
 	Reverse, WrapReverse bool
-	Gap                  [2]f32
-	AlignItems           Align
-	AlignSelf            Align
-	JustifySelf          Align
-	JustifyContent       Content
-	AlignContent         Content
+	// Balance makes a wrapping container's lines as alike in length as can
+	// be, and at least Lines of them (which any wrapping one's items take
+	// their room across to be shared by).
+	Balance        bool
+	Lines          int
+	Gap            [2]f32
+	AlignItems     Align
+	AlignSelf      Align
+	JustifySelf    Align
+	JustifyContent Content
+	AlignContent   Content
 	// SafeJustify, SafeContent and SafeSelf (an item's, and what a
 	// container's items have) start at the start where there's no room.
 	SafeJustify, SafeContent, SafeItems, SafeSelf bool

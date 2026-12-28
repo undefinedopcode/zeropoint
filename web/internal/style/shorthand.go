@@ -559,12 +559,26 @@ func init() {
 	}}
 	shorthands["flex-flow"] = shorthand{fixed("flex-direction", "flex-wrap"), func(v []css.Token, _ string) []longhand {
 		dir, wrap := initial("flex-direction"), initial("flex-wrap")
+		var wraps []css.Token
+		done, dirs := false, 0 // (what wraps is said in one go)
 		for _, w := range words(v) {
-			if strings.Contains(kw(w), "wrap") {
-				wrap = w
+			if k := kw(w); strings.Contains(k, "wrap") || k == "balance" {
+				if done {
+					return nil
+				}
+				if len(wraps) > 0 {
+					wraps = append(wraps, css.Token{Kind: css.Whitespace})
+				}
+				wraps = append(wraps, w...)
 			} else {
-				dir = w
+				if dirs++; dirs > 1 {
+					return nil
+				}
+				dir, done = w, len(wraps) > 0
 			}
+		}
+		if len(wraps) > 0 {
+			wrap = wraps
 		}
 		return []longhand{{"flex-direction", dir}, {"flex-wrap", wrap}}
 	}}

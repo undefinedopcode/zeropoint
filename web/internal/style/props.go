@@ -1043,7 +1043,21 @@ func init() {
 		reg(name, false, init, keywords(get, allowed...), field(get))
 	}
 	str("flex-direction", "row", func(s *Style) *string { return &s.FlexDirection }, "row", "row-reverse", "column", "column-reverse")
-	str("flex-wrap", "nowrap", func(s *Style) *string { return &s.FlexWrap }, "nowrap", "wrap", "wrap-reverse")
+	reg("flex-wrap", false, "nowrap", func(c *computer, v []css.Token) bool {
+		w, ok := wrapWords(v)
+		if ok {
+			c.s.FlexWrap = w
+		}
+		return ok
+	}, field(func(s *Style) *string { return &s.FlexWrap }))
+	reg("flex-line-count", false, "1", func(c *computer, v []css.Token) bool {
+		n, ok := c.integer(v)
+		if len(css.TrimWS(v)) == 1 && n < 1 || !ok {
+			return false
+		}
+		c.s.FlexLineCount = max(1, n)
+		return true
+	}, field(func(s *Style) *int { return &s.FlexLineCount }))
 	num := func(name, init string, get func(*Style) *float32) {
 		reg(name, false, init, func(c *computer, v []css.Token) bool {
 			n, ok := c.u.parseNumber(v)
