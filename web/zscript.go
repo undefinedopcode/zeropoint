@@ -220,6 +220,15 @@ type scriptEnv struct {
 	milestones map[string]float64
 	// textSels are text controls' selections as scripts set them.
 	textSels map[*dom.Node]*textSel
+	// A text field's value (as the engine reads and sets it), that with its
+	// selection (UTF-16), and an edit of both, as the user's.
+	// valueSets counts the values set, of fields commands have edited (their
+	// undo history ends there).
+	valueSets    map[*dom.Node]int
+	fieldValue   func(*dom.Node) string
+	setFieldText func(*dom.Node, string)
+	fieldState   func(*dom.Node) (string, int, int)
+	editField    func(n *dom.Node, v string, start, end int)
 	// The prelude's hooks for ports (a message for one, a new one, the
 	// messages waiting at one, one's other end closed), broadcast
 	// channels' messages, and a Blob's contents.

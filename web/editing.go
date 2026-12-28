@@ -755,6 +755,13 @@ func wordStop(stops []layout.CaretStop, i int, fwd bool) int {
 			}
 			at += max(1, utf16.RuneLen(c))
 		}
+		// (At its text's end: the next one's first, if this is where that
+		// starts too, as its next stop is past its start then.)
+		if j+1 < len(stops) && stops[j+1].Node != s.Node && stops[j+1].Off > 0 && stops[j+1].Node.Type == dom.TextNode {
+			for _, c := range stops[j+1].Node.Data {
+				return c
+			}
+		}
 		return ' '
 	}
 	space := func(r rune) bool { return r == ' ' || r == '\t' || r == '\n' || r == ' ' }

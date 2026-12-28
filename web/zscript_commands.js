@@ -4576,6 +4576,149 @@ function restoreStatesAndValues(overrides) {
 
 // The flags argument is a dictionary that can have blockMerging,
 // stripWrappers, and/or direction as keys.
+// collapseEmptyRange collapses the active range if its ends are the same
+// place ({<b>}foo</b>): deleting goes by it as a caret, then.
+function collapseEmptyRange() {
+    var range = getActiveRange();
+    if (range.collapsed) {
+        return;
+    }
+    var start = getLastEquivalentPoint(range.startContainer, range.startOffset);
+    var end = getLastEquivalentPoint(range.endContainer, range.endOffset);
+    if (start[0] == end[0] && start[1] == end[1]) {
+        getSelection().collapse(range.endContainer, range.endOffset);
+        range.setStart(range.endContainer, range.endOffset);
+    }
+}
+
+// contentBefore says whether there's something to see before node in its
+// editing host.
+function contentBefore(node) {
+    var host = getEditingHostOf(node);
+    for (var n = previousNode(node); n && n != host; n = previousNode(n)) {
+        if (!isAncestor(n, node) && !n.hasChildNodes() && isVisible(n)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// takeLine separates the line that starts at block's child first from the
+// rest of block, and returns its nodes, children of block. The line ends at
+// a br or a line feed that breaks lines, which goes, or before a block; the
+// inline elements it ends in are split.
+function takeLine(block, first) {
+    var stop = null, at = -1;
+    (function walk(n) {
+        for (; n && !stop; n = n.nextSibling) {
+            if (isHtmlElement(n, "br") || isBlockNode(n)) {
+                stop = n;
+            } else if (n.nodeType == Node.TEXT_NODE) {
+                at = n.data.indexOf("\n");
+                if (at >= 0 && breaksAtLineFeeds(n.parentNode)) {
+                    stop = n;
+                }
+            } else if (isEditable(n)) {
+                walk(n.firstChild);
+            }
+        }
+    })(first);
+    var rest = stop, end = stop;
+    if (stop) {
+        if (stop.nodeType == Node.TEXT_NODE) {
+            rest = end = stop.splitText(at);
+            end.deleteData(0, 1);
+            if (!stop.data) {
+                stop.parentNode.removeChild(stop);
+                if (stop === first) {
+                    first = end;
+                }
+            }
+        }
+        while (rest.parentNode != block) {
+            var parent_ = rest.parentNode;
+            if (rest.previousSibling) {
+                var tail = parent_.cloneNode(false);
+                tail.removeAttribute("id");
+                parent_.parentNode.insertBefore(tail, parent_.nextSibling);
+                while (rest) {
+                    var next = rest.nextSibling;
+                    movePreservingRanges(rest, tail, -1);
+                    rest = next;
+                }
+                rest = tail;
+            } else {
+                if (parent_ === first) {
+                    first = rest;
+                }
+                rest = parent_;
+            }
+        }
+    }
+    var line = [];
+    for (var n = first; n && n !== rest && n.parentNode == block; n = n.nextSibling) {
+        line.push(n);
+    }
+    if (end && (isHtmlElement(end, "br") || end.nodeType == Node.TEXT_NODE && !end.data)) {
+        // (and what it was all of)
+        do {
+            var up = end.parentNode;
+            up.removeChild(end);
+            end = up;
+        } while (end != block && !end.hasChildNodes());
+    }
+    return line;
+}
+
+function breaksAtLineFeeds(element) {
+    return ["pre", "pre-wrap", "pre-line", "break-spaces"].indexOf(getComputedStyle(element).whiteSpace) != -1;
+}
+
+// whiteSpaces is each node's white-space (a text's is its parent's);
+// keepWhiteSpaces has them keep it where they are now, if a style of the
+// page's, not just a pre's own, makes the difference.
+function whiteSpaces(nodes) {
+    return nodes.map(function(node) {
+        return whiteSpaceOf(node.nodeType == Node.ELEMENT_NODE ? node : node.parentNode);
+    });
+}
+
+function whiteSpaceOf(element) {
+    var value = getComputedStyle(element).whiteSpace, said = false;
+    for (var e = element; e && e.nodeType == Node.ELEMENT_NODE && !isEditingHost(e); e = e.parentNode) {
+        var up = e.parentNode && e.parentNode.nodeType == Node.ELEMENT_NODE ? getComputedStyle(e.parentNode).whiteSpace : "normal";
+        if (e.style && e.style.whiteSpace || getComputedStyle(e).whiteSpace != (isHtmlElement(e, "pre") ? "pre" : up)) {
+            said = true;
+            break;
+        }
+        if (isHtmlElement(e, "pre")) {
+            break;
+        }
+    }
+    return { value: value, said: said };
+}
+
+function keepWhiteSpaces(nodes, was) {
+    nodes.forEach(function(node, i) {
+        var element = node.nodeType == Node.ELEMENT_NODE;
+        if (element ? !node.hasChildNodes() : node.nodeType != Node.TEXT_NODE || !node.data) {
+            return;
+        }
+        var now = whiteSpaceOf(element ? node : node.parentNode);
+        if (now.value == was[i].value || !now.said && !was[i].said) {
+            return;
+        }
+        if (element) {
+            node.style.whiteSpace = was[i].value;
+        } else {
+            var span = document.createElement("span");
+            span.style.whiteSpace = was[i].value;
+            node.parentNode.insertBefore(span, node);
+            movePreservingRanges(node, span, 0);
+        }
+    });
+}
+
 function deleteSelection(flags) {
     if (flags === undefined) {
         flags = {};
@@ -4591,9 +4734,11 @@ function deleteSelection(flags) {
     }
 
     // "Canonicalize whitespace at the active range's start."
+    dropCollapsed(getActiveRange().startContainer, getActiveRange().startOffset);
     canonicalizeWhitespace(getActiveRange().startContainer, getActiveRange().startOffset);
 
     // "Canonicalize whitespace at the active range's end."
+    dropCollapsed(getActiveRange().endContainer, getActiveRange().endOffset);
     canonicalizeWhitespace(getActiveRange().endContainer, getActiveRange().endOffset);
 
     // "Let (start node, start offset) be the last equivalent point for the
@@ -4714,6 +4859,7 @@ function deleteSelection(flags) {
         // "Canonicalize whitespace at (start node, start offset), with fix
         // collapsed space false."
         canonicalizeWhitespace(startNode, startOffset, false);
+        balanceNext(startNode, startOffset);
 
         // "If direction is "forward", call collapseToStart() on the context
         // object's Selection."
@@ -4804,6 +4950,7 @@ function deleteSelection(flags) {
     // "Canonicalize whitespace at the active range's end, with fix collapsed
     // space false."
     canonicalizeWhitespace(getActiveRange().endContainer, getActiveRange().endOffset, false);
+    balanceNext(getActiveRange().endContainer, getActiveRange().endOffset);
 
     // "If block merging is false, or start block or end block is null, or
     // start block is not in the same editing host as end block, or start block
@@ -4905,35 +5052,40 @@ function deleteSelection(flags) {
             return;
         }
 
-        // "Let children be a list of nodes, initially empty."
-        var children = [];
-
-        // "Append the first child of end block to children."
-        children.push(endBlock.firstChild);
-
-        // "While children's last member is not a br, and children's last
-        // member's nextSibling is an inline node, append children's last
-        // member's nextSibling to children."
-        while (!isHtmlElement(children[children.length - 1], "br")
-        && isInlineNode(children[children.length - 1].nextSibling)) {
-            children.push(children[children.length - 1].nextSibling);
+        // (Not the specification's from here: as browsers do, what's joined
+        // on is the end block's first line, and the rest of it stays. With
+        // no line before it to join, it all does.)
+        if (!isInlineNode(referenceNode.previousSibling)) {
+            getSelection().collapse(endBlock, 0);
+            getActiveRange().setStart(endBlock, 0);
+            getActiveRange().collapse(true);
+            restoreStatesAndValues(overrides);
+            return;
         }
-
-        // "Record the values of children, and let values be the result."
+        var children = takeLine(endBlock, endBlock.firstChild);
         var values = recordValues(children);
-
-        // "While children's first member's parent is not start block, split
-        // the parent of children."
-        while (children[0].parentNode != startBlock) {
-            splitParent(children);
-        }
+        var spaces = whiteSpaces(children);
 
         // "If children's first member's previousSibling is an editable br,
         // remove that br from its parent."
-        if (isEditable(children[0].previousSibling)
-        && isHtmlElement(children[0].previousSibling, "br")) {
-            children[0].parentNode.removeChild(children[0].previousSibling);
+        if (isEditable(referenceNode.previousSibling)
+        && isHtmlElement(referenceNode.previousSibling, "br")) {
+            startBlock.removeChild(referenceNode.previousSibling);
         }
+        children.forEach(function(node) {
+            movePreservingRanges(node, startBlock, getNodeIndex(referenceNode));
+        });
+        while (!endBlock.hasChildNodes() && isEditable(endBlock) && endBlock != startBlock) {
+            var parent_ = endBlock.parentNode;
+            parent_.removeChild(endBlock);
+            endBlock = parent_;
+        }
+        if (children.length && referenceNode.parentNode != startBlock
+        && isInlineNode(children[children.length - 1].nextSibling)
+        && isVisible(children[children.length - 1].nextSibling)) {
+            startBlock.insertBefore(document.createElement("br"), children[children.length - 1].nextSibling);
+        }
+        keepWhiteSpaces(children, spaces);
 
     // "Otherwise, if start block is a descendant of end block:"
     } else if (isDescendant(startBlock, endBlock)) {
@@ -4959,34 +5111,16 @@ function deleteSelection(flags) {
             startBlock.removeChild(startBlock.lastChild);
         }
 
-        // "Let nodes to move be a list of nodes, initially empty."
-        var nodesToMove = [];
-
-        // "If reference node's nextSibling is neither null nor a block node,
-        // append it to nodes to move."
-        if (referenceNode.nextSibling
-        && !isBlockNode(referenceNode.nextSibling)) {
-            nodesToMove.push(referenceNode.nextSibling);
-        }
-
-        // "While nodes to move is nonempty and its last member isn't a br and
-        // its last member's nextSibling is neither null nor a block node,
-        // append its last member's nextSibling to nodes to move."
-        if (nodesToMove.length
-        && !isHtmlElement(nodesToMove[nodesToMove.length - 1], "br")
-        && nodesToMove[nodesToMove.length - 1].nextSibling
-        && !isBlockNode(nodesToMove[nodesToMove.length - 1].nextSibling)) {
-            nodesToMove.push(nodesToMove[nodesToMove.length - 1].nextSibling);
-        }
-
-        // "Record the values of nodes to move, and let values be the result."
+        // "Record the values of nodes to move, and let values be the result.
+        // For each node in nodes to move, append node as the last child of
+        // start block, preserving ranges." (They're the line's.)
+        var nodesToMove = referenceNode.nextSibling ? takeLine(endBlock, referenceNode.nextSibling) : [];
         var values = recordValues(nodesToMove);
-
-        // "For each node in nodes to move, append node as the last child of
-        // start block, preserving ranges."
+        var spaces = whiteSpaces(nodesToMove);
         nodesToMove.forEach(function(node) {
             movePreservingRanges(node, startBlock, -1);
         });
+        keepWhiteSpaces(nodesToMove, spaces);
 
     // "Otherwise:"
     } else {
@@ -5003,15 +5137,15 @@ function deleteSelection(flags) {
             startBlock.removeChild(startBlock.lastChild);
         }
 
-        // "Record the values of end block's children, and let values be the
-        // result."
-        var values = recordValues([].slice.call(endBlock.childNodes));
-
-        // "While end block has children, append the first child of end block
-        // to start block, preserving ranges."
-        while (endBlock.hasChildNodes()) {
-            movePreservingRanges(endBlock.firstChild, startBlock, -1);
-        }
+        // (Only its first line, as browsers do: the specification has all
+        // of it join.)
+        var line = endBlock.firstChild ? takeLine(endBlock, endBlock.firstChild) : [];
+        var values = recordValues(line);
+        var spaces = whiteSpaces(line);
+        line.forEach(function(node) {
+            movePreservingRanges(node, startBlock, -1);
+        });
+        keepWhiteSpaces(line, spaces);
 
         // "While end block has no children, let parent be the parent of end
         // block, then remove end block from parent, then set end block to
@@ -5065,6 +5199,19 @@ function deleteSelection(flags) {
 
     // "Restore the values from values."
     restoreValues(values);
+    var seam = getActiveRange().startContainer, at = getActiveRange().startOffset;
+    if (seam.nodeType == Node.ELEMENT_NODE && at > 0 && seam.childNodes[at]
+    && seam.childNodes[at].nodeType == Node.TEXT_NODE && seam.childNodes[at - 1].nodeType == Node.TEXT_NODE
+    && (/[ \xa0]$/.test(seam.childNodes[at - 1].data) || /^[ \xa0]/.test(seam.childNodes[at].data))) {
+        // (Two texts with spaces where they met are one now.)
+        var left = seam.childNodes[at - 1], right = seam.childNodes[at], length = left.length;
+        left.appendData(right.data);
+        seam.removeChild(right);
+        balanceSpaces(left, length);
+        getSelection().collapse(left, length);
+        getActiveRange().setStart(left, length);
+        getActiveRange().collapse(true);
+    }
 
     // "If start block has no children, call createElement("br") on the context
     // object and append the result as the last child of start block."
@@ -5230,67 +5377,6 @@ function removePreservingDescendants(node) {
 ///// Canonical space sequences /////
 //@{
 
-function canonicalSpaceSequence(n, nonBreakingStart, nonBreakingEnd) {
-    // "If n is zero, return the empty string."
-    if (n == 0) {
-        return "";
-    }
-
-    // "If n is one and both non-breaking start and non-breaking end are false,
-    // return a single space (U+0020)."
-    if (n == 1 && !nonBreakingStart && !nonBreakingEnd) {
-        return " ";
-    }
-
-    // "If n is one, return a single non-breaking space (U+00A0)."
-    if (n == 1) {
-        return "\xa0";
-    }
-
-    // "Let buffer be the empty string."
-    var buffer = "";
-
-    // "If non-breaking start is true, let repeated pair be U+00A0 U+0020.
-    // Otherwise, let it be U+0020 U+00A0."
-    var repeatedPair;
-    if (nonBreakingStart) {
-        repeatedPair = "\xa0 ";
-    } else {
-        repeatedPair = " \xa0";
-    }
-
-    // "While n is greater than three, append repeated pair to buffer and
-    // subtract two from n."
-    while (n > 3) {
-        buffer += repeatedPair;
-        n -= 2;
-    }
-
-    // "If n is three, append a three-element string to buffer depending on
-    // non-breaking start and non-breaking end:"
-    if (n == 3) {
-        buffer +=
-            !nonBreakingStart && !nonBreakingEnd ? " \xa0 "
-            : nonBreakingStart && !nonBreakingEnd ? "\xa0\xa0 "
-            : !nonBreakingStart && nonBreakingEnd ? " \xa0\xa0"
-            : nonBreakingStart && nonBreakingEnd ? "\xa0 \xa0"
-            : "impossible";
-
-    // "Otherwise, append a two-element string to buffer depending on
-    // non-breaking start and non-breaking end:"
-    } else {
-        buffer +=
-            !nonBreakingStart && !nonBreakingEnd ? "\xa0 "
-            : nonBreakingStart && !nonBreakingEnd ? "\xa0 "
-            : !nonBreakingStart && nonBreakingEnd ? " \xa0"
-            : nonBreakingStart && nonBreakingEnd ? "\xa0\xa0"
-            : "impossible";
-    }
-
-    // "Return buffer."
-    return buffer;
-}
-
 function canonicalizeWhitespace(node, offset, fixCollapsedSpace) {
     if (fixCollapsedSpace === undefined) {
         // "an optional boolean argument fix collapsed space that defaults to
@@ -5409,96 +5495,100 @@ function canonicalizeWhitespace(node, offset, fixCollapsedSpace) {
         }
     }
 
-    // "If fix collapsed space is true, then while (start node, start offset)
-    // is before (end node, end offset):"
-    if (fixCollapsedSpace) {
-        while (getPosition(startNode, startOffset, endNode, endOffset) == "before") {
-            // "If end node has a child in the same editing host with index end
-            // offset − 1, set end node to that child, then set end offset to end
-            // node's length."
-            if (0 <= endOffset - 1
-            && endOffset - 1 < endNode.childNodes.length
-            && inSameEditingHost(endNode, endNode.childNodes[endOffset - 1])) {
-                endNode = endNode.childNodes[endOffset - 1];
-                endOffset = getNodeLength(endNode);
+    // (The rest isn't the specification's, which takes a space at the line's
+    // end out, and rebalances spaces across elements: browsers leave the
+    // one, and do the other in the text that changed.)
+    if (!fixCollapsedSpace) {
+        balanceSpaces(node, offset);
+    }
+}
 
-            // "Otherwise, if end offset is zero and end node's parent is in the
-            // same editing host, set end offset to end node's index, then set end
-            // node to its parent."
-            } else if (endOffset == 0
-            && inSameEditingHost(endNode, endNode.parentNode)) {
-                endOffset = getNodeIndex(endNode);
-                endNode = endNode.parentNode;
-
-            // "Otherwise, if end node is a Text node and its parent's resolved
-            // value for "white-space" is neither "pre" nor "pre-wrap" and end
-            // offset is end node's length and the last code unit of end node's
-            // data is a space (0x0020) and end node precedes a line break:"
-            } else if (endNode.nodeType == Node.TEXT_NODE
-            && ["pre", "pre-wrap"].indexOf(getComputedStyle(endNode.parentNode).whiteSpace) == -1
-            && endOffset == getNodeLength(endNode)
-            && endNode.data[endNode.data.length - 1] == " "
-            && precedesLineBreak(endNode)) {
-                // "Subtract one from end offset."
-                endOffset--;
-
-                // "Subtract one from length."
-                length--;
-
-                // "Call deleteData(end offset, 1) on end node."
-                endNode.deleteData(endOffset, 1);
-
-            // "Otherwise, break from this loop."
-            } else {
-                break;
-            }
+// balanceNext does as balanceSpaces does at the start of the text that
+// follows (node, offset) in its line, if that's at a text's end.
+function balanceNext(node, offset) {
+    if (offset < getNodeLength(node)) {
+        if (node.nodeType == Node.TEXT_NODE) {
+            return;
+        }
+        node = node.childNodes[offset];
+    } else {
+        node = nextNodeDescendants(node);
+    }
+    for (; node && isEditable(node) && !isBlockNode(node) && !isHtmlElement(node, ["br", "img"]); node = nextNode(node)) {
+        if (node.nodeType == Node.TEXT_NODE && node.data) {
+            balanceSpaces(node, 0);
+            return;
         }
     }
+}
 
-    // "Let replacement whitespace be the canonical space sequence of length
-    // length. non-breaking start is true if start offset is zero and start
-    // node follows a line break, and false otherwise. non-breaking end is true
-    // if end offset is end node's length and end node precedes a line break,
-    // and false otherwise."
-    var replacementWhitespace = canonicalSpaceSequence(length,
-        startOffset == 0 && followsLineBreak(startNode),
-        endOffset == getNodeLength(endNode) && precedesLineBreak(endNode));
+// dropCollapsed takes out the plain spaces at (node, offset) if they end
+// their line, where they don't show.
+function dropCollapsed(node, offset) {
+    while (node.nodeType == Node.ELEMENT_NODE && isInlineNode(node.childNodes[offset - 1])
+    && node.childNodes[offset - 1].nodeType != Node.COMMENT_NODE) {
+        node = node.childNodes[offset - 1];
+        offset = getNodeLength(node);
+    }
+    if (node.nodeType != Node.TEXT_NODE || !isEditable(node)
+    || ["pre", "pre-wrap", "break-spaces"].indexOf(getComputedStyle(node.parentNode).whiteSpace) != -1) {
+        return;
+    }
+    var from = offset;
+    while (from > 0 && node.data[from - 1] == " ") {
+        from--;
+    }
+    if (from < node.length && /^ *$/.test(node.data.slice(from)) && precedesLineBreak(node)) {
+        node.deleteData(from, node.length - from);
+    }
+}
 
-    // "While (start node, start offset) is before (end node, end offset):"
-    while (getPosition(startNode, startOffset, endNode, endOffset) == "before") {
-        // "If start node has a child with index start offset, set start node
-        // to that child, then set start offset to zero."
-        if (startOffset < startNode.childNodes.length) {
-            startNode = startNode.childNodes[startOffset];
-            startOffset = 0;
-
-        // "Otherwise, if start node is not a Text node or if start offset is
-        // start node's length, set start offset to one plus start node's
-        // index, then set start node to its parent."
-        } else if (startNode.nodeType != Node.TEXT_NODE
-        || startOffset == getNodeLength(startNode)) {
-            startOffset = 1 + getNodeIndex(startNode);
-            startNode = startNode.parentNode;
-
-        // "Otherwise:"
-        } else {
-            // "Remove the first element from replacement whitespace, and let
-            // element be that element."
-            var element = replacementWhitespace[0];
-            replacementWhitespace = replacementWhitespace.slice(1);
-
-            // "If element is not the same as the start offsetth element of
-            // start node's data:"
-            if (element != startNode.data[startOffset]) {
-                // "Call insertData(start offset, element) on start node."
-                startNode.insertData(startOffset, element);
-
-                // "Call deleteData(start offset + 1, 1) on start node."
-                startNode.deleteData(startOffset + 1, 1);
-            }
-
-            // "Add one to start offset."
-            startOffset++;
+// balanceSpaces rewrites the run of spaces at (node, offset), in its text
+// node, so all of it shows, as Chrome writes it: a space alone is a plain
+// one, but at a line's start or its text's end; more go non-breaking,
+// plain, non-breaking…, the last non-breaking if the text ends there.
+function balanceSpaces(node, offset) {
+    if (node.nodeType == Node.ELEMENT_NODE) {
+        var next = node.childNodes[offset], previous = node.childNodes[offset - 1];
+        if (next && next.nodeType == Node.TEXT_NODE) {
+            node = next;
+            offset = 0;
+        } else if (previous && previous.nodeType == Node.TEXT_NODE) {
+            node = previous;
+            offset = node.length;
+        }
+    }
+    if (node.nodeType != Node.TEXT_NODE || !node.parentNode
+    || ["pre", "pre-wrap", "break-spaces"].indexOf(getComputedStyle(node.parentNode).whiteSpace) != -1) {
+        return;
+    }
+    var data = node.data, from = offset, to = offset;
+    var space = getComputedStyle(node.parentNode).whiteSpace == "pre-line" ? /[ \t\xa0]/ : /[ \t\n\r\f\xa0]/;
+    while (from > 0 && space.test(data[from - 1])) {
+        from--;
+    }
+    while (to < data.length && space.test(data[to])) {
+        to++;
+    }
+    if (from == to) {
+        return;
+    }
+    // (text nodes side by side are one text)
+    var before = from > 0 || node.previousSibling && node.previousSibling.nodeType == Node.TEXT_NODE && /[^ ]$/.test(node.previousSibling.data);
+    var after = to < data.length || node.nextSibling && node.nextSibling.nodeType == Node.TEXT_NODE && node.nextSibling.data != "";
+    var spaces = "";
+    if (to - from == 1) {
+        spaces = after && before ? " " : "\xa0";
+    } else {
+        for (var i = from; i < to; i++) {
+            spaces += (i - from) % 2 == 0 || i == to - 1 && !after ? "\xa0" : " ";
+        }
+    }
+    for (var i = from; i < to; i++) {
+        if (data[i] != spaces[i - from]) {
+            // (put in first: what's before and after keeps its place)
+            node.insertData(i, spaces[i - from]);
+            node.deleteData(i + 1, 1);
         }
     }
 }
@@ -6224,12 +6314,14 @@ commands["delete"] = {
     action: function() {
         // "If the active range is not collapsed, delete the selection and
         // return true."
+        collapseEmptyRange();
         if (!getActiveRange().collapsed) {
             deleteSelection();
             return true;
         }
 
         // "Canonicalize whitespace at the active range's start."
+        dropCollapsed(getActiveRange().startContainer, getActiveRange().startOffset);
         canonicalizeWhitespace(getActiveRange().startContainer, getActiveRange().startOffset);
 
         // "Let node and offset be the active range's start node and offset."
@@ -6320,9 +6412,33 @@ commands["delete"] = {
             return true;
         }
 
+        // (As browsers do, a list item or a quote's first line joins what's
+        // before it as any block does. Only one with nothing in it, and
+        // nothing before it, is taken out of its list or quote; the
+        // specification always does that, and joins items with a br.)
+        var joins = offset == 0 && !isEditingHost(node) && contentBefore(node);
+        if (offset == 0 && !joins && [].some.call(node.childNodes, function(child) {
+            return isVisible(child) && !isHtmlElement(child, "br");
+        })) {
+            return true;
+        }
+        if (joins && isHtmlElement(node, ["li", "dt", "dd"])
+        && node == node.parentNode.firstElementChild
+        && isHtmlElement(node.parentNode, ["ul", "ol", "dl"])
+        && isHtmlElement(node.parentNode.previousElementSibling, node.parentNode.localName)
+        && isEditable(node.parentNode.previousElementSibling)) {
+            // (Two lists become one.)
+            var list = node.parentNode;
+            while (list.hasChildNodes()) {
+                movePreservingRanges(list.firstChild, list.previousElementSibling, -1);
+            }
+            list.parentNode.removeChild(list);
+            return true;
+        }
+
         // "If node is an li or dt or dd and is the first child of its parent,
         // and offset is zero:"
-        if (isHtmlElement(node, ["li", "dt", "dd"])
+        if (!joins && isHtmlElement(node, ["li", "dt", "dd"])
         && node == node.parentNode.firstChild
         && offset == 0) {
             // "Let items be a list of all lis that are ancestors of node."
@@ -6399,7 +6515,7 @@ commands["delete"] = {
 
         // "If offset is zero, and node has an editable ancestor container in
         // the same editing host that's an indentation element:"
-        if (offset == 0
+        if (offset == 0 && !joins
         && getAncestors(node).concat(node).filter(function(ancestor) {
             return isEditable(ancestor)
                 && inSameEditingHost(ancestor, node)
@@ -6488,79 +6604,6 @@ commands["delete"] = {
             getActiveRange().collapse(true);
 
             // "Return true."
-            return true;
-        }
-
-        // "If the child of start node with index start offset is an li or dt
-        // or dd, and that child's firstChild is an inline node, and start
-        // offset is not zero:"
-        if (isHtmlElement(startNode.childNodes[startOffset], ["li", "dt", "dd"])
-        && isInlineNode(startNode.childNodes[startOffset].firstChild)
-        && startOffset != 0) {
-            // "Let previous item be the child of start node with index start
-            // offset minus one."
-            var previousItem = startNode.childNodes[startOffset - 1];
-
-            // "If previous item's lastChild is an inline node other than a br,
-            // call createElement("br") on the context object and append the
-            // result as the last child of previous item."
-            if (isInlineNode(previousItem.lastChild)
-            && !isHtmlElement(previousItem.lastChild, "br")) {
-                previousItem.appendChild(document.createElement("br"));
-            }
-
-            // "If previous item's lastChild is an inline node, call
-            // createElement("br") on the context object and append the result
-            // as the last child of previous item."
-            if (isInlineNode(previousItem.lastChild)) {
-                previousItem.appendChild(document.createElement("br"));
-            }
-        }
-
-        // "If start node's child with index start offset is an li or dt or dd,
-        // and that child's previousSibling is also an li or dt or dd:"
-        if (isHtmlElement(startNode.childNodes[startOffset], ["li", "dt", "dd"])
-        && isHtmlElement(startNode.childNodes[startOffset].previousSibling, ["li", "dt", "dd"])) {
-            // "Call cloneRange() on the active range, and let original range
-            // be the result."
-            //
-            // We need to add it to extraRanges so it will actually get updated
-            // when moving preserving ranges.
-            var originalRange = getActiveRange().cloneRange();
-            extraRanges.push(originalRange);
-
-            // "Set start node to its child with index start offset − 1."
-            startNode = startNode.childNodes[startOffset - 1];
-
-            // "Set start offset to start node's length."
-            startOffset = getNodeLength(startNode);
-
-            // "Set node to start node's nextSibling."
-            node = startNode.nextSibling;
-
-            // "Call collapse(start node, start offset) on the context object's
-            // Selection."
-            getSelection().collapse(startNode, startOffset);
-            getActiveRange().setStart(startNode, startOffset);
-
-            // "Call extend(node, 0) on the context object's Selection."
-            getSelection().extend(node, 0);
-            getActiveRange().setEnd(node, 0);
-
-            // "Delete the selection."
-            deleteSelection();
-
-            // "Call removeAllRanges() on the context object's Selection."
-            getSelection().removeAllRanges();
-
-            // "Call addRange(original range) on the context object's
-            // Selection."
-            getSelection().addRange(originalRange);
-            getActiveRange().setStart(originalRange.startContainer, originalRange.startOffset);
-            getActiveRange().setEnd(originalRange.endContainer, originalRange.endOffset);
-
-            // "Return true."
-            extraRanges.pop();
             return true;
         }
 
@@ -6846,6 +6889,7 @@ commands.forwarddelete = {
     action: function() {
         // "If the active range is not collapsed, delete the selection and
         // return true."
+        collapseEmptyRange();
         if (!getActiveRange().collapsed) {
             deleteSelection();
             return true;
@@ -7409,6 +7453,39 @@ commands.insertimage = {
 //@}
 ///// The insertLineBreak command /////
 //@{
+// insertLineFeed breaks the line at the caret with a line feed, if its
+// style has them show, and it isn't in a pre (where browsers use a br); one
+// at its block's end takes a second for its new line to be seen.
+function insertLineFeed() {
+    var node = getActiveRange().startContainer, offset = getActiveRange().startOffset;
+    var element = node.nodeType == Node.ELEMENT_NODE ? node : node.parentNode;
+    if (element.closest("pre") || !/^(pre|break-spaces)/.test(getComputedStyle(element).whiteSpace)) {
+        return false;
+    }
+    if (node.nodeType == Node.ELEMENT_NODE) {
+        var before = node.childNodes[offset - 1], after = node.childNodes[offset];
+        if (before && before.nodeType == Node.TEXT_NODE) {
+            node = before;
+            offset = node.length;
+        } else if (after && after.nodeType == Node.TEXT_NODE) {
+            node = after;
+            offset = 0;
+        } else {
+            node.insertBefore(node = document.createTextNode(""), after || null);
+            offset = 0;
+        }
+    }
+    var last = offset == node.length, block = box.api.blockOf(node);
+    for (var next = nextNodeDescendants(node); last && next && isDescendant(next, block) && !isBlockNode(next); next = nextNode(next)) {
+        last = !(next.nodeType == Node.TEXT_NODE ? next.data : isHtmlElement(next, ["br", "img"]));
+    }
+    node.insertData(offset, last ? "\n\n" : "\n");
+    getSelection().collapse(node, offset + 1);
+    getActiveRange().setStart(node, offset + 1);
+    getActiveRange().collapse(true);
+    return true;
+}
+
 commands.insertlinebreak = {
     preservesOverrides: true,
     action: function(value) {
@@ -7464,6 +7541,11 @@ commands.insertlinebreak = {
             getActiveRange().setEnd(newNode, newOffset);
         }
 
+        // (Where line feeds show, it's one of them, but in a pre.)
+        if (insertLineFeed()) {
+            return true;
+        }
+
         // "Let br be the result of calling createElement("br") on the context
         // object."
         var br = document.createElement("br");
@@ -7489,6 +7571,8 @@ commands.insertlinebreak = {
             getActiveRange().setStart(br.parentNode, 1 + getNodeIndex(br));
             getActiveRange().setEnd(br.parentNode, 1 + getNodeIndex(br));
         }
+
+        balanceNext(br.parentNode, getActiveRange().startOffset);
 
         // "Return true."
         return true;
@@ -7925,6 +8009,7 @@ commands.inserttext = {
         getActiveRange().setEnd(node, offset);
 
         // "Canonicalize whitespace at (node, offset)."
+        dropCollapsed(node, offset);
         canonicalizeWhitespace(node, offset);
 
         // "Let (node, offset) be the active range's start."
@@ -8555,5 +8640,11 @@ commandNames.forEach(function(command) {
 // vim: foldmarker=@{,@} foldmethod=marker
 
 box.api = { exec: myExecCommand, enabled: myQueryCommandEnabled, indeterm: myQueryCommandIndeterm,
-    state: myQueryCommandState, supported: myQueryCommandSupported, value: myQueryCommandValue };
+    state: myQueryCommandState, supported: myQueryCommandSupported, value: myQueryCommandValue,
+    blockOf: function(node) {
+        while (node && !isBlockNode(node) && !isEditingHost(node)) {
+            node = node.parentNode;
+        }
+        return node;
+    } };
 })(globalThis);

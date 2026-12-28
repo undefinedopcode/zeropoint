@@ -110,3 +110,32 @@ func TestStickyAnchored(t *testing.T) {
 		t.Errorf("2000 failing sticky matches took %v", d)
 	}
 }
+
+// Classes that differ only in surrogates are different classes.
+func TestSurrogateClasses(t *testing.T) {
+	for _, c := range []struct {
+		p, s string
+		want bool
+	}{
+		{`[\ud800-\udbff][\udc00-\udfff]$`, "x😀", true},
+		{`^x[\uD800-\uDBFF](?=[\uDC00-\uDFFF])`, "x😀", true},
+		{`[^\ud800-\udbff][^\udc00-\udfff]$`, "x😀", false},
+		{`[-\ud800-\udbff][-\udc00-\udfff-]`, "--", true},
+		{`[-\ud800-\udbff][-\udc00-\udfff-]`, "xy", false},
+		{`[\udc00-\udfff][\ud800-\udbff]`, "😀", false},
+		{`[\ud83d][\ude00]`, "😀", true},
+		{`[\ud83c\ud83d][\ude00\ude01]`, "😀", true},
+		{`[\ud83c\ud83d][\ude01\ude02]`, "😀", false},
+		{`(?:[\u2700-\u27bf]|(?:\ud83c[\udde6-\uddff]){2}|[\ud800-\udbff][\udc00-\udfff])`, "x😀", true},
+		{`\[[\ud800-\udbff][\]\udc00-\udfff]`, "[😀", true},
+	} {
+		p, err := Compile(c.p, "")
+		if err != nil {
+			t.Fatal(c.p, err)
+		}
+		m, err := NewMatcher(p).Exec(atom.FromUTF16(utf16.Encode([]rune(c.s))), 0, false)
+		if got := m != nil; got != c.want || err != nil {
+			t.Errorf("/%s/ on %q: %v, %v", c.p, c.s, got, err)
+		}
+	}
+}

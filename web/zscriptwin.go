@@ -402,7 +402,7 @@ func (e *scriptEnv) setupForms() {
 		fm.gen++
 		z.restyled()
 	}
-	e.acc(html, "value", func(n *dom.Node) any {
+	value := func(n *dom.Node) any {
 		v := e.rawValue(n)
 		if s, ok := v.(string); ok && n.Is(atom.Input) {
 			if t := inputType(n); valueSanitized(t) {
@@ -410,7 +410,8 @@ func (e *scriptEnv) setupForms() {
 			}
 		}
 		return v
-	}, func(n *dom.Node, val js.Value) {
+	}
+	setValue := func(n *dom.Node, val js.Value) {
 		s := val.String()
 		if val.IsNull() && (n.Is(atom.Input) || n.Is(atom.Textarea)) {
 			s = "" // theirs are [LegacyNullToEmptyString]
@@ -421,8 +422,11 @@ func (e *scriptEnv) setupForms() {
 			}
 		}
 		validityChanged(n)
-		if old := e.wrap(n).Object().Get("value").String(); old != s {
+		if old, ok := value(n).(string); !ok || old != s {
 			delete(e.textSels, n) // a new value moves the caret to its end
+			if at, ok := e.valueSets[n]; ok {
+				e.valueSets[n] = at + 1
+			}
 		}
 		fm, f := e.field(n)
 		if f == nil {
@@ -453,7 +457,15 @@ func (e *scriptEnv) setupForms() {
 		setFieldValue(fm, f, s)
 		z.valueMoved(n)
 		changed(fm)
-	})
+	}
+	e.acc(html, "value", value, setValue)
+	// (as the engine reads and sets it, whatever the page has put in its
+	// place on the element: React does)
+	e.fieldValue = func(n *dom.Node) string {
+		s, _ := value(n).(string)
+		return s
+	}
+	e.setFieldText = func(n *dom.Node, s string) { setValue(n, js.Str(s)) }
 	e.acc(html, "defaultValue", func(n *dom.Node) any {
 		if n.Is(atom.Textarea) {
 			return n.TextContent()

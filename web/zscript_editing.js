@@ -320,6 +320,132 @@
     Array.prototype.slice.call(c.querySelectorAll("script, style, noscript, noframes, template")).forEach(function (x) { x.remove(); });
     return c.textContent;
   }
+  // ------------------------------------------- commands in text fields --
+  // (As Chrome has them: they edit the focused field's text, with an input
+  // event but no beforeinput.)
+  var fieldTypes = { text: true, search: true, url: true, tel: true, password: true, email: true, number: true };
+  var fieldEdits = { "delete": true, forwarddelete: true, inserttext: true, inserthtml: true, insertparagraph: true, insertlinebreak: true };
+  function get(n, k) {
+    for (var p = Object.getPrototypeOf(n); p; p = Object.getPrototypeOf(p)) {
+      var d = Object.getOwnPropertyDescriptor(p, k);
+      if (d) return d.get ? d.get.call(n) : d.value;
+    }
+  }
+  // field is the focused text field, or null.
+  function field() {
+    var a = document.activeElement;
+    while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;
+    if (!a || get(a, "namespaceURI") !== "http://www.w3.org/1999/xhtml") return null;
+    var l = get(a, "localName");
+    return (l === "textarea" || l === "input" && fieldTypes[get(a, "type")]) && !get(a, "disabled") ? a : null;
+  }
+  // Each field's undo history: steps of its state before and after. One
+  // the page has since set the value of has none.
+  var histories = new WeakMap();
+  function history(f, now) {
+    var h = histories.get(f);
+    if (!h) histories.set(f, h = { undos: [], redos: [], value: now[0], sets: now[3] });
+    if (h.value !== now[0] || h.sets !== now[3]) { h.undos = []; h.redos = []; h.value = now[0]; h.sets = now[3]; }
+    return h;
+  }
+  function put(f, h, s) { host.editField(f, s[0], s[1], s[2]); s = host.fieldState(f); h.value = s[0]; h.sets = s[3]; }
+  function fieldEnabled(f, x) {
+    var ro = get(f, "readOnly"), s = host.fieldState(f);
+    if (x === "copy" || x === "cut") return host.clipAllowed() && s[1] !== s[2] && get(f, "type") !== "password" && !(ro && x === "cut");
+    if (x === "undo" || x === "redo") return !ro && history(f, s)[x + "s"].length > 0;
+    return !!fieldEdits[x] && !ro || x === "selectall" || x === "stylewithcss" || x === "usecss" || x === "defaultparagraphseparator";
+  }
+  // edit puts text in place of what's from a to b in f.
+  function edit(f, a, b, text, kind, inputType, data) {
+    var was = host.fieldState(f), h = history(f, was), s = [was[0].slice(0, a) + text + was[0].slice(b), a + text.length, a + text.length];
+    if (s[0] === was[0]) return;
+    var last = h.undos[h.undos.length - 1];
+    if (last && last.kind === kind && !h.redos.length && last.after[1] === was[1] && last.after[2] === was[2]) last.after = s;
+    else {
+      h.undos.push({ kind: kind, before: was, after: s });
+      if (h.undos.length > 200) h.undos.shift();
+    }
+    h.redos = [];
+    put(f, h, s);
+    host.fireInput(f, "input", inputType, data, false);
+  }
+  function fieldCommand(f, x, value) {
+    var s = host.fieldState(f), v = s[0], a = s[1], b = s[2], area = get(f, "localName") === "textarea";
+    switch (x) {
+      case "undo": case "redo":
+        var h = history(f, s), u = h[x + "s"].pop();
+        h[x === "undo" ? "redos" : "undos"].push(u);
+        put(f, h, x === "undo" ? u.before : u.after);
+        host.fireInput(f, "input", inputTypes[x], null, false);
+        return true;
+      case "selectall":
+        host.editField(f, v, 0, v.length);
+        return true;
+      case "delete":
+        if (a === b && a > 0) a -= /[\ud800-\udbff][\udc00-\udfff]$/.test(v.slice(0, a)) ? 2 : 1;
+        edit(f, a, b, "", "delete", inputTypes[x], null);
+        return true;
+      case "forwarddelete":
+        if (a === b && b < v.length) b += /^[\ud800-\udbff][\udc00-\udfff]/.test(v.slice(b)) ? 2 : 1;
+        edit(f, a, b, "", "forward", inputTypes[x], null);
+        return true;
+      case "insertparagraph": case "insertlinebreak":
+        if (area) type("\n", inputTypes[x], null);
+        return true;
+    }
+    if (x === "inserthtml") value = textOf(value);
+    value = value.replace(/\r\n?/g, "\n");
+    if (get(f, "type") === "number") {
+      value = value.replace(/[^0-9.eE+-]/g, "");
+      if (!value) return true;
+    }
+    if (!area) type(value.replace(/\n/g, " "), "insertText", true);
+    else if (x === "inserthtml") type(value, "", null);
+    else value.split("\n").forEach(function (line, i) {
+      if (i) type("\n", "insertText", null);
+      if (line || !i && value === "") type(line, "insertText", true);
+    });
+    return true;
+    function type(text, inputType, data) {
+      var s = host.fieldState(f), max = get(f, "maxLength");
+      if (max >= 0 && get(f, "type") !== "number") text = text.slice(0, Math.max(0, max - (s[0].length - (s[2] - s[1]))));
+      edit(f, s[1], s[2], text, "type", inputType, data ? text : null);
+    }
+  }
+  // copyOrCut does copy or cut (kind) for a script, if the user has just
+  // pressed something: the event first, then what's selected (or what the
+  // page put in the event instead) goes on the clipboard.
+  function copyOrCut(kind) {
+    if (!host.clipAllowed()) return false;
+    var f = field(), h = null, x = null, target, text;
+    if (f) {
+      if (get(f, "type") === "password") return true;
+      var s = host.fieldState(f);
+      target = f; text = s[0].slice(s[1], s[2]);
+    } else {
+      x = range0(); h = affected();
+      var n = x && x.startContainer;
+      target = h || n && (n.nodeType === 1 ? n : n.parentNode) || document.activeElement || document.body || document.documentElement;
+      text = x ? host.selText(x) : "";
+    }
+    var dt = DT ? new DT() : null;
+    if (!host.fireClipboard(target, kind, dt)) {
+      var own = dt ? dt.getData("text/plain") : "";
+      if (own !== "") host.clipWrite(own);
+      return true;
+    }
+    if (text === "") return true;
+    host.clipWrite(text);
+    if (kind === "copy") return true;
+    if (f) {
+      if (!get(f, "readOnly")) { s = host.fieldState(f); edit(f, s[1], s[2], "", "cut", "deleteByCut", null); }
+    } else if (h && !x.collapsed) {
+      executing++;
+      try { var ok = recorded(h, function () { return commands().exec("delete", false, ""); }); } finally { executing--; }
+      if (ok) host.fireInput(h, "input", "deleteByCut", null, false);
+    }
+    return true;
+  }
   var executing = 0;
   docMethod("execCommand", function execCommand(command, showUI, value) {
     if (arguments.length < 1) throw new TypeError("Failed to execute 'execCommand' on 'Document': 1 argument required, but only 0 present.");
@@ -327,7 +453,12 @@
     command = String(command).toLowerCase();
     value = value === undefined ? "" : String(value);
     if (this !== document || executing > 4) return false;
-    var c = commands();
+    var c = commands(), f = command === "copy" || command === "cut" ? null : field();
+    if (command === "copy" || command === "cut" || f && !setting[command]) {
+      if (f && !fieldEnabled(f, command)) return false;
+      executing++;
+      try { return f ? fieldCommand(f, command, value) : copyOrCut(command); } finally { executing--; }
+    }
     if (command === "undo" || command === "redo") {
       var h0 = affected();
       if (!h0 || !(command === "undo" ? undos : redos).length) return false;
@@ -349,12 +480,20 @@
     if (ok && h) host.fireInput(h, "input", inputTypes[command] || "", dataOf[command] ? value : null, false);
     return ok;
   });
+  var setting = { stylewithcss: true, usecss: true, defaultparagraphseparator: true }; // (what's no edit)
   function query(name, f, none) {
     docMethod(name, { [name]: function (command) {
       if (arguments.length < 1) throw new TypeError("Failed to execute '" + name + "' on 'Document': 1 argument required, but only 0 present.");
       checkDoc(this, name);
       command = String(command).toLowerCase();
       if (this !== document) return none;
+      var clip = command === "copy" || command === "cut", at = field();
+      if (clip && name === "queryCommandSupported") return true;
+      if (at && !setting[command] && name !== "queryCommandSupported") return name === "queryCommandEnabled" ? fieldEnabled(at, command) : none;
+      if (clip) {
+        var x = range0();
+        return name === "queryCommandEnabled" ? host.clipAllowed() && !!x && !x.collapsed && (command === "copy" || !!affected()) : none;
+      }
       if (command === "undo" || command === "redo") {
         if (name === "queryCommandSupported") return true;
         if (name === "queryCommandEnabled") return !!affected() && (command === "undo" ? undos : redos).length > 0;
@@ -393,9 +532,20 @@
     if (!h.isConnected || host.editingHost(h) !== h && !h.isContentEditable) return;
     var c = commands(), cmd = userCommands[inputType];
     if (!cmd) return;
-    var ok;
+    var ok, before = selNow();
     executing++;
-    try { ok = recorded(h, function () { return c.exec(cmd, false, hasData ? data : ""); }); } finally { executing--; }
+    try {
+      ok = recorded(h, function () {
+        var x = range0();
+        if (/^deleteWord/.test(inputType) && x && x.collapsed) {
+          // (the word that way, if there's one in the line; else as a character)
+          host.selModify(true, inputType === "deleteWordForward", "word");
+          x = range0();
+          if (!x || c.blockOf(x.startContainer) !== c.blockOf(x.endContainer)) document.getSelection().collapse(before[0], before[1]);
+        }
+        return c.exec(cmd, false, hasData ? data : "");
+      });
+    } finally { executing--; }
     if (ok) host.fireInput(h, "input", inputType, told, false, dt);
   }
 

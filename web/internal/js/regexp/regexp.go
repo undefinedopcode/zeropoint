@@ -226,7 +226,7 @@ func Compile(source, flags string) (*Pattern, error) {
 	if full {
 		src = toUnicode(src)
 	} else {
-		src = toUTF16(src)
+		src = distinctClasses(toUTF16(src))
 	}
 	opts := regexp2.ECMAScript
 	if f.Multiline {
@@ -515,6 +515,64 @@ func fastDot(src string) string {
 func decodeHex(s string) (int, bool) {
 	n, err := strconv.ParseUint(s, 16, 32)
 	return int(n), err == nil
+}
+
+// distinctClasses works round regexp2 (2.13 to 2.18) taking two classes
+// for one if they differ only in surrogates (its key for a class has them
+// all as U+FFFD), so /[\ud800-\udbff][\udc00-\udfff]/ never matched: each
+// class with surrogates in it also gets characters of its own, past
+// U+FFFF, that no subject has (without the u flag, they're code units).
+// Some, not one: it tries a class of a few as strings, again with U+FFFD.
+func distinctClasses(p string) string {
+	if strings.Count(p, "[") < 2 || !strings.Contains(p, `\ud`) && !strings.Contains(p, `\uD`) {
+		return p
+	}
+	var out strings.Builder
+	n := 0
+	for i := 0; i < len(p); {
+		switch p[i] {
+		case '\\':
+			end := min(i+2, len(p))
+			out.WriteString(p[i:end])
+			i = end
+			continue
+		case '[':
+		default:
+			out.WriteByte(p[i])
+			i++
+			continue
+		}
+		end, has := i+1, false
+		for end < len(p) && p[end] != ']' {
+			if p[end] == '\\' {
+				if end+3 < len(p) && p[end+1] == 'u' && p[end+2]|0x20 == 'd' && p[end+3] >= '8' {
+					has = true
+				}
+				end++
+			}
+			end++
+		}
+		end = min(end+1, len(p))
+		class := p[i:end]
+		if has {
+			head := "["
+			if strings.HasPrefix(class, "[^") {
+				head = "[^"
+			}
+			out.WriteString(head)
+			from := rune(0x20000 + n*64) // (ideographs: no case)
+			out.WriteRune(from)
+			out.WriteByte('-')
+			out.WriteRune(from + 63)
+			if class = class[len(head):]; class[0] == '-' {
+				out.WriteByte('\\')
+			}
+			n = (n + 1) & 0x1ff
+		}
+		out.WriteString(class)
+		i = end
+	}
+	return out.String()
 }
 
 // toUnicode turns \uXXXX\uXXXX surrogate pairs into the characters.

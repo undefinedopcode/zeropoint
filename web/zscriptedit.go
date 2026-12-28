@@ -94,6 +94,25 @@ func (e *scriptEnv) setupEditing() {
 		}
 		return js.Null
 	})
+	// fieldState(field) → [value, start, end, times set]; editField(field, value,
+	// start, end) edits it as the user does (events aren't sent).
+	host.SetOperation("fieldState", 1, func(c js.Call) js.Value {
+		n := e.nodeOf(c.Arg(0))
+		if _, ok := e.valueSets[n]; !ok {
+			if e.valueSets == nil {
+				e.valueSets = map[*dom.Node]int{}
+			}
+			e.valueSets[n] = 0
+		}
+		v, a, b := e.fieldState(n)
+		return vm.ToValue([]any{v, a, b, e.valueSets[n]})
+	})
+	host.SetOperation("editField", 4, func(c js.Call) js.Value {
+		e.editField(e.nodeOf(c.Arg(0)), c.Arg(1).String(), int(c.Arg(2).ToInteger()), int(c.Arg(3).ToInteger()))
+		return js.Undefined
+	})
+	host.SetOperation("clipAllowed", 0, func(c js.Call) js.Value { return js.Bool(e.clipAllowed()) })
+	host.SetOperation("clipWrite", 1, func(c js.Call) js.Value { return js.Bool(e.clipWrite(c.Arg(0).String())) })
 	host.SetOperation("designMode", 2, func(c js.Call) js.Value {
 		n := e.nodeOf(c.Arg(0))
 		if n == nil || n.Doc() == nil {

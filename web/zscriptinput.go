@@ -142,8 +142,8 @@ func (e *scriptEnv) setupInput() {
 	if e.textSels == nil {
 		e.textSels = map[*dom.Node]*textSel{}
 	}
-	value := func(n *dom.Node) string { return e.wrap(n).Object().Get("value").String() }
-	setValue := func(n *dom.Node, s string) { e.wrap(n).Object().Set("value", js.Str(s)) }
+	value := func(n *dom.Node) string { return e.fieldValue(n) }
+	setValue := func(n *dom.Node, s string) { e.setFieldText(n, s) }
 	sel := func(n *dom.Node) *textSel {
 		v := value(n)
 		l := u16len(v)
@@ -182,6 +182,20 @@ func (e *scriptEnv) setupInput() {
 			}
 			e.z.form.selReq = &zp.SelectionChanged{ID: f.id, Anchor: a, Caret: c}
 		}
+	}
+	e.fieldState = func(n *dom.Node) (string, int, int) {
+		s := sel(n)
+		return value(n), s.start, s.end
+	}
+	e.editField = func(n *dom.Node, v string, start, end int) {
+		if v != value(n) {
+			setValue(n, v)
+			if e.edited == nil {
+				e.edited = map[*dom.Node]bool{}
+			}
+			e.edited[n] = true // (its change comes as it loses the focus)
+		}
+		setSel(n, start, end, "none")
 	}
 	for _, p := range []*js.Object{in, ta} {
 		for _, k := range []string{"selectionStart", "selectionEnd", "selectionDirection"} {
