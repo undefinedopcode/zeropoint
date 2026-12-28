@@ -268,6 +268,7 @@ type Zero struct {
 	recognizer     SpeechRecognizer                        // (ZeroOptions.Recognizer)
 	credStore      CredentialStore                         // (ZeroOptions.Credentials)
 	credPrompt     CredentialPrompt                        // (ZeroOptions.CredentialPrompt)
+	logins         loginState
 	autoplay       bool                                    // (ZeroOptions.Autoplay, for frames)
 	autoplayPolicy atomic.Int32                            // an AutoplayPolicy (SetAutoplay)
 	mediaRects     map[*dom.Node][4]float32                // media elements' content boxes in the view, as last painted
@@ -359,7 +360,8 @@ type ZeroOptions struct {
 	// Credentials keep pages' saved passwords and passkeys, and
 	// CredentialPrompt asks the person before they're kept or used
 	// (navigator.credentials and WebAuthn, which pages see only when
-	// both are set; SystemCredentials is the desktop keyring's).
+	// both are set; SystemCredentials is the desktop keyring's). A
+	// LoginPrompt has ordinary login forms' passwords kept too.
 	Credentials      CredentialStore
 	CredentialPrompt CredentialPrompt
 	// ProtocolHandlers keep the pages that handle links of schemes
@@ -1336,6 +1338,7 @@ func (z *Zero) turnTo(d *zeroDoc, ts *text.System) {
 	}
 	z.stopChoosing()
 	z.form = parseForm(d)
+	z.form.logins = &z.logins
 	z.watchSelects(d)
 	z.form.dates = z.dateLocale()
 	z.form.gen = gen
@@ -1363,6 +1366,7 @@ func (z *Zero) forget(d *zeroDoc) {
 		z.readChecked = nil
 	}
 	z.dblOn, z.linkEl, z.menuVideo, z.related, z.grip = nil, nil, nil, nil, nil
+	z.logins.open, z.logins.used, z.logins.typed, z.logins.want = nil, nil, nil, nil
 	clear(z.scrollTold)
 	clear(z.mediaRects)
 }
@@ -1763,6 +1767,9 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 		z.grip = nil
 		if ok && e.Button == zp.ButtonLeft {
 			z.grip = z.gripAt(e.X, e.Y, on)
+		}
+		if f := focusIn(z.hoverHit); ok && e.Button == zp.ButtonLeft && f != nil {
+			z.loginOffer(z.fieldAt(f))
 		}
 		if !ok || e.Control != "" {
 			return // the page took it: no selecting or focusing (or the control does it)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"slices"
 	"sync"
 	"time"
 
@@ -170,6 +171,24 @@ func (s *keyringStore) SavePassword(origin string, p SavedPassword) error {
 	})
 }
 
+// AllPasswords and DeletePassword make it a PasswordKeeper.
+func (s *keyringStore) AllPasswords() (out []KeptLogin, err error) {
+	err = s.with(func(k *secrets.Keyring) error {
+		items, err := k.Search(map[string]string{"xdg:schema": passwordSchema})
+		for _, it := range items {
+			out = append(out, KeptLogin{Origin: it.Attributes["origin"], ID: it.Attributes["id"]})
+		}
+		return err
+	})
+	return out, err
+}
+
+func (s *keyringStore) DeletePassword(origin, id string) error {
+	return s.with(func(k *secrets.Keyring) error {
+		return k.Delete(map[string]string{"xdg:schema": passwordSchema, "origin": origin, "id": id})
+	})
+}
+
 type keptPasskey struct {
 	UserID      string    `json:"userID"`
 	UserName    string    `json:"userName"`
@@ -258,6 +277,7 @@ func (e *scriptEnv) credPassword(id float64, op, arg, mediation string) {
 		}
 		go func() {
 			ps, err := store.Passwords(origin)
+			ps = slices.DeleteFunc(ps, func(p SavedPassword) bool { return p.ID == "" }) // (a login form's, with no name)
 			if err != nil || len(ps) == 0 {
 				e.credLater(id, true, "null")
 				return

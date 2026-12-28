@@ -78,6 +78,7 @@ type zvalue struct {
 
 // zform is a document's fields and their values.
 type zform struct {
+	logins *loginState // its page's (loginMenu)
 	dates  *dateLocale // how its date fields write dates
 	zoom   float32     // the page's zoom, for its controls' fonts (0: none)
 	doc    *zeroDoc
@@ -702,6 +703,7 @@ func (fm *zform) control(t *zp.Theme, f *zfield, mode layout.ControlMode) *zp.El
 				e.Fg(fgColor(c.Color))
 			}
 		}
+		fm.loginMenu(t, f, e)
 	case fieldCheck:
 		e = centred(zp.Checkbox(t, f.id, "", v.checked))
 	case fieldRadio:
@@ -820,6 +822,9 @@ func (z *Zero) fieldEvent(e zp.Event) {
 			z.restyled()
 		}
 		fm.focused = f
+		if w := z.logins.want; w != nil && (f == nil || f.n != w) {
+			z.loginClose()
+		}
 		if f != nil {
 			z.setFocus(f.n, true)
 		} else if z.focusEl != nil && fm.byNode[z.focusEl] != nil {
@@ -829,6 +834,9 @@ func (z *Zero) fieldEvent(e zp.Event) {
 	}
 	id, sub := fieldID(controlID(e))
 	f := fm.byID[id]
+	if f != nil && z.loginControl(f, sub, e) {
+		return
+	}
 	if f == nil || f.disabled || sub != "" && f.date == "" {
 		return
 	}
@@ -933,6 +941,7 @@ func (z *Zero) submit(f, submitter *zfield) {
 		!(submitter != nil && submitter.n != nil && submitter.n.HasAttr("formnovalidate")) && !e.formValid(f.form) {
 		return
 	}
+	z.loginSent(f.form, true) // (before the page hears of it: it may empty them)
 	if z.firingSubmit == nil {
 		z.firingSubmit = map[*dom.Node]bool{}
 	}
@@ -963,6 +972,9 @@ func (z *Zero) submitNow(f, submitter *zfield) {
 		if g := z.form.byNode[submitter.n]; g != nil {
 			submitter = g
 		}
+	}
+	if f.form != nil {
+		z.loginSent(f.form, true)
 	}
 	var method string
 	if f.form != nil {
@@ -1405,6 +1417,9 @@ func (z *Zero) doControlKey(id string, e zp.WebKey) bool {
 	}
 	if f.date != "" && e.Pressed && z.dateKey(f, e) {
 		return true
+	}
+	if e.Pressed && e.Key == zp.KeyDown && e.Mods == 0 && z.logins.open == nil {
+		z.loginOffer(f)
 	}
 	if !e.Pressed || e.Key != zp.KeyTab || e.Mods&(zp.ModCtrl|zp.ModAlt|zp.ModSuper) != 0 {
 		return false

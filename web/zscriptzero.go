@@ -278,6 +278,7 @@ func (z *Zero) reform(d *zeroDoc) {
 		}
 	}
 	z.form = nf
+	nf.logins = &z.logins
 }
 
 // scriptLayout lays the page out now if scripts changed it (a script
@@ -704,6 +705,9 @@ func buttonBit(b zp.MouseButton) int {
 // mouse dispatches a mouse event at n; it reports whether the default
 // action may go ahead.
 func (z *Zero) mouse(n *dom.Node, typ string, x, y float32, button zp.MouseButton, mods zp.Mods) bool {
+	if typ == "click" {
+		z.loginPressed(n, false)
+	}
 	e := z.scriptsOn()
 	if e == nil || n == nil {
 		return true
@@ -951,6 +955,9 @@ func itoa(n int) string {
 // keyup at the focused element; it reports whether the engine may act on
 // the key.
 func (z *Zero) keyEvent(k zp.WebKey) bool {
+	if k.Pressed && k.Key == zp.KeyEnter && z.focusEl != nil && z.focusEl.Is(atom.Input) {
+		z.loginPressed(z.focusEl, true)
+	}
 	e := z.scriptsOn()
 	if e == nil {
 		return true
