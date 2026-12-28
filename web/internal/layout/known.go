@@ -13,6 +13,9 @@ func (l *Layout) tall(b *Box) float32 {
 	if b == nil || b.Style == nil || b.vwrap {
 		return -1
 	}
+	if h, ok := l.tallAs[b]; ok {
+		return h
+	}
 	s := b.Style
 	if b.Anonymous && dk(b) != style.DisplayTableCell {
 		if p := b.Parent; p != nil && !isFlex(p) && !isGrid(p) {

@@ -53,7 +53,8 @@ type Layout struct {
 	roots   []*Box // what anchors are looked for in, in order
 
 	intrinsic map[widthKey][2]float32
-	hung      map[*Box]bool // (hangs)
+	hung      map[*Box]bool    // (hangs)
+	tallAs    map[*Box]float32 // the heights of grid items being asked how wide they are
 	bases     map[baseKey][2]float32
 	heights   map[hkey]float32
 	fonts     map[*style.Style]text.Style

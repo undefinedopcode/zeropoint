@@ -417,6 +417,59 @@ func initTracks(counts trackCounts, template, auto []Track, gap f32) []gridTrack
 	return tracks
 }
 
+// inAreas gives the items whose margins or padding go by it their areas'
+// width, the columns sized (nil: they aren't).
+func inAreas(items []*gridItem, columns []gridTrack) {
+	for _, it := range items {
+		if it.node.InArea == nil || it.virtual {
+			continue
+		}
+		w := f32(-1)
+		if columns != nil {
+			w = sumBase(it.spanned(0, columns))
+		}
+		it.node.InArea(w)
+		cs := it.node.Style
+		it.size, it.minSize, it.maxSize, it.padding, it.margin = cs.Size, cs.MinSize, cs.MaxSize, cs.Padding, cs.Margin
+		it.areaCached, it.knownValid = false, false
+		it.minContent[1], it.maxContent[1], it.minimum[1] = none, none, none
+		it.node.measures, it.node.perform = nil, nil
+	}
+}
+
+// collapseEmpty collapses the template tracks from fit[0] to fit[1] that
+// no item is in, and the gutters beside them into one.
+func collapseEmpty(tracks []gridTrack, axis int, counts trackCounts, fit [2]int, items []*gridItem) {
+	if fit[1] <= fit[0] {
+		return
+	}
+	used := make([]bool, len(tracks)/2)
+	for _, it := range items {
+		p := it.placement(axis)
+		for i := counts.toTrack(p[0]); i < counts.toTrack(p[1]); i++ {
+			if i >= 0 && i < len(used) {
+				used[i] = true
+			}
+		}
+	}
+	some, any := false, false // a track that's not collapsed so far; one that is
+	for i := range used {
+		at := i - counts.neg
+		gone := !used[i] && at >= fit[0] && at < fit[1]
+		if gone {
+			tracks[2*i+1] = gutterTrack(0)
+			tracks[2*i+1].gutter = false
+			tracks[2*i+1].collapse()
+			any = true
+		}
+		if i > 0 && any && (gone || !some) {
+			tracks[2*i] = gutterTrack(0)
+			tracks[2*i].collapse()
+		}
+		some = some || !gone
+	}
+}
+
 // subTracks are the tracks of its parent a subgrid spans in an axis,
 // less its margins, borders and padding at the ends: its own.
 type subTracks struct{ sizes, gutters []f32 }
@@ -665,6 +718,12 @@ func gridLayout(n *Node, in input) output {
 		}
 	}
 
+	for axis, tracks := range [2][]gridTrack{columns, rows} {
+		if n.sub[axis] == nil || !s.Subgrid[axis] {
+			collapseEmpty(tracks, axis, counts[axis], s.AutoFit[axis], items)
+		}
+	}
+
 	// The items sizing each axis's tracks: a subgrid's, in its place, in
 	// an axis it's a subgrid in.
 	axisItems := [2][]*gridItem{items, items}
@@ -731,12 +790,21 @@ func gridLayout(n *Node, in input) output {
 	}
 
 	maxDefinite := func(t *gridTrack, parent f32) f32 { return t.maxFn.definite(parent) }
+	inAreas(items, nil)
 	baseSize := func(t *gridTrack, _ f32) f32 { return t.base }
 	trackSizing(0, innerMin[0], innerMax[0], justifyContent, alignContent, availGrid, inner,
 		columns, rows, axisItems[0], maxDefinite)
 	giveTracks(0)
+	inAreas(items, columns)
 	colSum := sumBase(columns)
+	byHeight := false // a width asked for that can depend on the rows
 	if in.run == computeSize && in.need == 1 {
+		for _, it := range axisItems[0] {
+			cs := &it.node.Style
+			byHeight = byHeight || it.crossesIntrinsic[0] && (cs.WidthOfHeight || cs.WidthBy != nil)
+		}
+	}
+	if in.run == computeSize && in.need == 1 && !byHeight {
 		// Only the width is wanted: the rows needn't be sized (nor the
 		// items' heights found).
 		w := fmax(mClamp(or(or(in.known[0], preferred[0]), colSum+insetSum[0]), minSize[0], maxSize[0]), pb[0])
@@ -748,6 +816,7 @@ func gridLayout(n *Node, in input) output {
 			it.areaCached = false
 		}
 	}
+	gridBaselines(axisItems[1], columns, rows, inner, false)
 	trackSizing(1, innerMin[1], innerMax[1], alignContent, justifyContent, availGrid, inner,
 		rows, columns, axisItems[1], baseSize)
 	giveTracks(1)
@@ -759,7 +828,7 @@ func gridLayout(n *Node, in input) output {
 	}
 	box := [2]f32{borderBox(0, colSum), borderBox(1, rowSum)}
 	content := [2]f32{fmax(0, box[0]-insetSum[0]), fmax(0, box[1]-insetSum[1])}
-	if in.run == computeSize {
+	if in.run == computeSize && !byHeight {
 		return output{size: box}
 	}
 	inner = content
@@ -771,6 +840,7 @@ func gridLayout(n *Node, in input) output {
 	for i := range rows {
 		hasPctRow = hasPctRow || rows[i].usesPercentage()
 	}
+	inAreas(items, nil) // (what they take of their columns, percentages of these aside)
 	rerunCols := !some(outer[0]) && hasPctCol
 	colChanged := false
 	if !rerunCols {
@@ -794,6 +864,20 @@ func gridLayout(n *Node, in input) output {
 		}
 	}
 	rerunRows := !some(outer[1]) && hasPctRow
+	if !some(outer[1]) {
+		if s.RowGapOf != nil {
+			g := s.RowGapOf(content[1])
+			for i := 2; i < len(rows)-1; i += 2 {
+				if !rows[i].collapsed {
+					rows[i] = gutterTrack(g)
+				}
+			}
+			rerunRows = true
+		}
+		for i := range rows {
+			rerunRows = rerunRows || rows[i].flexible() // (of the height they make it)
+		}
+	}
 	rowChanged := false
 	if rerunRows {
 		for _, it := range axisItems[1] {
@@ -805,6 +889,7 @@ func gridLayout(n *Node, in input) output {
 		trackSizing(0, innerMin[0], innerMax[0], justifyContent, alignContent, availGrid, inner,
 			columns, rows, axisItems[0], baseSize)
 		giveTracks(0)
+		inAreas(items, columns)
 		if !rerunRows {
 			for _, it := range axisItems[1] {
 				if !it.crossesIntrinsic[1] {
@@ -821,7 +906,14 @@ func gridLayout(n *Node, in input) output {
 			rerunRows = rowChanged
 		}
 	}
+	if byHeight {
+		return output{size: [2]f32{borderBox(0, sumBase(columns)), 0}}
+	}
+	if !rerunCols {
+		inAreas(items, columns)
+	}
 	if rerunRows {
+		gridBaselines(axisItems[1], columns, rows, inner, false)
 		trackSizing(1, innerMin[1], innerMax[1], alignContent, justifyContent, availGrid, inner,
 			rows, columns, axisItems[1], baseSize)
 		giveTracks(1)
@@ -830,11 +922,9 @@ func gridLayout(n *Node, in input) output {
 		box[0] = borderBox(0, sumBase(columns))
 		content[0] = fmax(0, box[0]-insetSum[0])
 	}
-	if rowChanged && !hasPctRow {
-		box[1] = borderBox(1, sumBase(rows))
-		content[1] = fmax(0, box[1]-insetSum[1])
-	}
+	// (Chrome keeps the height the first rows made it.)
 
+	gridBaselines(axisItems[1], columns, rows, inner, true)
 	alignTracks(content[0], pad.Left, columns, justifyContent)
 	alignTracks(content[1], pad.Top, rows, alignContent)
 
@@ -915,10 +1005,13 @@ func positionItem(it *gridItem, area Rect, parentScrolls bool) Rect {
 	for i := range 2 {
 		minS[i] = mMax(or(minS[i], pb[i]), pb[i])
 	}
+	if cs.WidthBy != nil && !some(inherent[0]) && some(inherent[1]) && it.justifySelf != AlignStretch {
+		inherent[0] = cs.WidthBy(mClamp(inherent[1], minS[1], maxS[1]))
+	}
 	align := [2]Align{it.justifySelf, it.alignSelf}
 	for i := range 2 {
 		if align[i] == AlignNormal {
-			if some(inherent[i]) {
+			if some(inherent[i]) || i == 1 && cs.WidthBy != nil && (some(inherent[0]) || align[0] == AlignStretch) {
 				align[i] = AlignStart
 			} else {
 				align[i] = AlignStretch
@@ -936,6 +1029,9 @@ func positionItem(it *gridItem, area Rect, parentScrolls bool) Rect {
 			size[i] = minus[i]
 		}
 		size[i] = mClamp(size[i], minS[i], maxS[i])
+	}
+	if cs.WidthBy != nil && !some(size[0]) && some(size[1]) {
+		size[0] = mClamp(cs.WidthBy(size[1]), minS[0], maxS[0])
 	}
 	out := computeChild(it.node, input{
 		known: size, knownDef: [2]bool{true, true}, parent: cb,
@@ -957,9 +1053,10 @@ func positionItem(it *gridItem, area Rect, parentScrolls bool) Rect {
 		}
 	}
 	x := alignInArea(area.Left, area.Right, align[0], final[0], m.Left, m.Right)
-	y := alignInArea(area.Top, area.Bottom, align[1], final[1], m.Top, m.Bottom)
+	y := alignInArea(area.Top, area.Bottom, align[1], final[1], m.Top+it.shim[0], m.Bottom+it.shim[1])
 	sb := scrollbarSize(cs)
-	it.node.unrounded = Layout{X: x, Y: y, W: final[0], H: final[1], ScrollbarW: sb[0], ScrollbarH: sb[1], Overflow: out.overflow}
+	it.node.unrounded = Layout{X: x, Y: y, W: final[0], H: final[1], Line: it.row[0], LastLine: it.row[1] - 1, Col: it.col[0],
+		AreaW: cb[0], AreaH: cb[1], ScrollbarW: sb[0], ScrollbarH: sb[1], Overflow: out.overflow}
 	return overflowContribution([2]f32{x, y}, final, out.overflow, cs.Overflow, parentScrolls)
 }
 
@@ -967,7 +1064,7 @@ func alignInArea(start, end f32, align Align, size, mStart, mEnd f32) f32 {
 	areaSize := fmax(end-start, 0)
 	var off f32
 	switch align {
-	case AlignEnd, AlignFlexEnd:
+	case AlignEnd, AlignFlexEnd, AlignLastBaseline:
 		off = areaSize - size - mEnd
 	case AlignCenter:
 		off = (areaSize - size + mStart - mEnd) / 2

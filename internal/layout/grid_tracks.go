@@ -162,6 +162,9 @@ type gridItem struct {
 
 	crossesFlex      [2]bool
 	crossesIntrinsic [2]bool
+	// shim is what's kept above and below it, past its margins, for its
+	// baseline to be where its row's others' are (gridBaselines).
+	shim [2]f32
 	// virtual: a subgrid's item, sizing its parent's tracks.
 	virtual bool
 
@@ -214,6 +217,86 @@ func sameOpt(a, b f32) bool { return a == b || (!some(a) && !some(b)) }
 
 func (it *gridItem) margins() [2]f32 { return it.margin.sum() }
 
+// outside is what it takes of its area besides its border box, in axis.
+func (it *gridItem) outside(axis int) f32 {
+	m := it.margins()[axis]
+	if axis == 1 {
+		m += it.shim[0] + it.shim[1]
+	}
+	return m
+}
+
+// gridBaselines finds how far items aligned by their baselines are moved
+// for them to line up: a row's by their first, those that end in a row by
+// their last. sized says that the rows have been.
+func gridBaselines(items []*gridItem, columns, rows []gridTrack, inner [2]f32, sized bool) {
+	type group struct {
+		row  int
+		last bool
+	}
+	type reach struct{ above, below f32 }
+	var groups map[group]reach
+	var asc, below map[*gridItem]f32
+	for _, it := range items {
+		it.shim = [2]f32{}
+		last := it.alignSelf == AlignLastBaseline
+		auto := it.node.Style.MarginAuto
+		if !last && it.alignSelf != AlignBaseline || auto[2] || auto[3] {
+			continue
+		}
+		if it.node.Style.Synth && (it.crossesIntrinsic[1] || it.crossesFlex[1]) {
+			continue
+		}
+		area := it.areaSize(1, rows, columns, inner, func(t *gridTrack, _ f32) f32 { return t.base })
+		if sized {
+			area[1] = sumBase(it.spanned(1, rows))
+		}
+		known := it.knownDims(area)
+		avail := it.availMinusMargins(area)
+		space := [2]AvailableSpace{MaxContent, MaxContent}
+		if some(avail[0]) {
+			space[0] = Definite(avail[0])
+		}
+		size := known
+		for axis := range 2 {
+			if !some(size[axis]) {
+				size[axis] = measureSize(it.node, [2]f32{size[0], known[1]}, area, space, inherentSize, axis)
+			}
+		}
+		at := size[1]
+		if f := it.node.Baseline; f != nil {
+			at = f(size[0], size[1], last)
+		}
+		if groups == nil {
+			groups, asc, below = map[group]reach{}, map[*gridItem]f32{}, map[*gridItem]f32{}
+		}
+		asc[it], below[it] = it.margin.Top+at, size[1]-at+it.margin.Bottom
+		k := it.baseGroup(last)
+		r, ok := groups[group{k, last}]
+		if !ok {
+			r = reach{asc[it], below[it]}
+		}
+		groups[group{k, last}] = reach{fmax(r.above, asc[it]), fmax(r.below, below[it])}
+	}
+	for it, a := range asc {
+		last := it.alignSelf == AlignLastBaseline
+		if r := groups[group{it.baseGroup(last), last}]; last {
+			it.shim[1] = r.below - below[it]
+		} else {
+			it.shim[0] = r.above - a
+		}
+	}
+}
+
+// baseGroup is the row whose items it's aligned with by its first or last
+// baseline.
+func (it *gridItem) baseGroup(last bool) int {
+	if last {
+		return it.row[1] - 1
+	}
+	return it.row[0]
+}
+
 func stretchAligned(a Align) bool { return a == AlignStretch || a == AlignNormal }
 
 func (it *gridItem) knownDims(area [2]f32) [2]f32 {
@@ -232,11 +315,19 @@ func (it *gridItem) knownDims(area [2]f32) [2]f32 {
 	}
 	w, h := inherent[0], inherent[1]
 	auto := it.node.Style.MarginAuto
+	by := it.node.Style.WidthBy
+	if by != nil && !some(w) && some(h) && it.justifySelf != AlignStretch {
+		w = by(mClamp(h, minS[1], maxS[1]))
+	}
 	if !some(w) && stretchAligned(it.justifySelf) && !auto[0] && !auto[1] {
 		w = minus[0]
 	}
-	if !some(h) && stretchAligned(it.alignSelf) && !auto[2] && !auto[3] {
+	// (one with a ratio isn't stretched down as well, unless it's said to be)
+	if !some(h) && stretchAligned(it.alignSelf) && !auto[2] && !auto[3] && !(by != nil && some(w) && it.alignSelf == AlignNormal) {
 		h = minus[1]
+	}
+	if by != nil && !some(w) && some(h) {
+		w = by(mClamp(h, minS[1], maxS[1]))
 	}
 	k := [2]f32{mClamp(w, minS[0], maxS[0]), mClamp(h, minS[1], maxS[1])}
 	it.knownValid, it.knownArea, it.known = true, area, k
@@ -389,19 +480,19 @@ func (s *sizer) minContent(it *gridItem, tracks []gridTrack) f32 {
 	area := s.area(it, tracks)
 	avail := area
 	avail[s.axis] = none
-	return it.minContentCached(s.axis, area, avail) + it.margins()[s.axis]
+	return it.minContentCached(s.axis, area, avail) + it.outside(s.axis)
 }
 
 func (s *sizer) maxContent(it *gridItem, tracks []gridTrack) f32 {
 	area := s.area(it, tracks)
 	avail := area
 	avail[s.axis] = none
-	return it.maxContentCached(s.axis, area, avail) + it.margins()[s.axis]
+	return it.maxContentCached(s.axis, area, avail) + it.outside(s.axis)
 }
 
 func (s *sizer) minimum(it *gridItem, tracks []gridTrack) f32 {
 	area := s.area(it, tracks)
-	return it.minimumCached(s.axis, tracks, area, s.inner) + it.margins()[s.axis]
+	return it.minimumCached(s.axis, tracks, area, s.inner) + it.outside(s.axis)
 }
 
 // --------------------------------------------------------- track sizing --
@@ -437,7 +528,16 @@ func alignmentGutterAdjustment(align Content, inner f32, estimate func(*gridTrac
 	if some(sum) {
 		free = fmax(0, inner-sum)
 	}
-	weighted := ((len(tracks)-3)/2)*innerW + 2*outer
+	n := 0
+	for i := 1; i < len(tracks); i += 2 {
+		if !tracks[i].collapsed {
+			n++
+		}
+	}
+	weighted := (n-1)*innerW + 2*outer
+	if n < 1 || weighted <= 0 {
+		return 0
+	}
 	return free / f32(weighted) * f32(innerW)
 }
 
@@ -466,7 +566,9 @@ func trackSizing(axis int, axisMin, axisMax f32, axisAlign, otherAlign Content, 
 	adj := alignmentGutterAdjustment(otherAlign, inner[1-axis], estimate, other)
 	if len(other) > 3 {
 		for i := 2; i < len(other); i += 2 {
-			other[i].alignAdjust = adj
+			if !other[i].collapsed {
+				other[i].alignAdjust = adj
+			}
 		}
 	}
 	resolveIntrinsicTrackSizes(axis, tracks, other, items, availGrid[axis], inner, estimate)

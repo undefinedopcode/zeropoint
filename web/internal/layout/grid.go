@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"math"
 	"slices"
 	"strings"
 
@@ -17,6 +18,7 @@ type gridSetup struct {
 	cols, rows         []zl.Track
 	autoCols, autoRows []zl.Track
 	colNames, rowNames [][]string // by line, from 0 (line 1)
+	fit                [2][2]int  // the auto-fit tracks (Style.AutoFit)
 }
 
 // gridTrack is a track size for the engine; base is what percentages
@@ -82,15 +84,10 @@ func fixedSize(t style.TrackSize, base float32) float32 {
 }
 
 // expand is a track list with its auto repeat counted out in avail
-// (< 0: indefinite: once), with n items to fill (for auto-fit; < 0: it
-// isn't known).
-func expand(tl style.TrackList, avail, gap float32, n int) ([]zl.Track, [][]string) {
-	tracks, names, _ := expandReps(tl, avail, gap, n)
-	return tracks, names
-}
-
-// expandReps is expand, and how many times the auto repeat was repeated.
-func expandReps(tl style.TrackList, avail, gap float32, n int) ([]zl.Track, [][]string, int) {
+// (< 0: indefinite: as many as it takes to be least long, or once), and
+// which tracks (from, to) are the repeated ones, if they're auto-fit's.
+// base is what percentages are of (< 0: unknown).
+func expand(tl style.TrackList, base, avail, least, gap float32) ([]zl.Track, [][]string, [2]int) {
 	var tracks []zl.Track
 	names := [][]string{nil}
 	add := func(ts []style.TrackSize, ns [][]string) {
@@ -98,7 +95,7 @@ func expandReps(tl style.TrackList, avail, gap float32, n int) ([]zl.Track, [][]
 			names[len(names)-1] = append(names[len(names)-1], ns[0]...)
 		}
 		for i, t := range ts {
-			tracks = append(tracks, gridTrack(t, avail))
+			tracks = append(tracks, gridTrack(t, base))
 			var nn []string
 			if i+1 < len(ns) {
 				nn = append(nn, ns[i+1]...)
@@ -108,10 +105,10 @@ func expandReps(tl style.TrackList, avail, gap float32, n int) ([]zl.Track, [][]
 	}
 	if tl.AutoAt < 0 {
 		add(tl.Tracks, tl.Names)
-		return tracks, names, 0
+		return tracks, names, [2]int{}
 	}
 	reps := 1
-	if avail >= 0 {
+	if avail >= 0 || least > 0 {
 		var fixed, unit float32
 		for _, t := range tl.Tracks {
 			fixed += fixedSize(t, avail)
@@ -123,13 +120,13 @@ func expandReps(tl style.TrackList, avail, gap float32, n int) ([]zl.Track, [][]
 		fixed += gap * float32(max(0, others))
 		per := unit + gap*float32(len(tl.Auto))
 		if unit > 0 {
-			reps = max(1, int((avail-fixed+gap)/per))
+			if avail >= 0 {
+				reps = max(1, int((avail-fixed+gap)/per+1e-4))
+			} else {
+				reps = max(1, int(math.Ceil(float64((least-fixed+gap)/per-1e-4))))
+			}
 		}
 		reps = min(reps, 1000)
-	}
-	if tl.AutoFit && n >= 0 {
-		// Empty repeated tracks collapse: as many as there are items.
-		reps = min(reps, (n+len(tl.Auto)-1)/len(tl.Auto))
 	}
 	before := tl.Tracks[:tl.AutoAt]
 	after := tl.Tracks[tl.AutoAt:]
@@ -140,7 +137,35 @@ func expandReps(tl style.TrackList, avail, gap float32, n int) ([]zl.Track, [][]
 	// The lines after the repeat: the template's from there on.
 	names[len(names)-1] = append(names[len(names)-1], tl.AutoAfter...)
 	add(after, append([][]string{nil}, tl.Names[tl.AutoAt+1:]...))
-	return tracks, names, reps
+	var fit [2]int
+	if tl.AutoFit {
+		fit = [2]int{tl.AutoAt, tl.AutoAt + reps*len(tl.Auto)}
+	}
+	return tracks, names, fit
+}
+
+// repeatRoom is what grid container b's auto repeats are counted out in,
+// its content box being size long (< 0: indefinite) across (or down): that,
+// or as long as it can be; or else, at least how long it is.
+func repeatRoom(b *Box, size float32, across bool) (avail, least float32) {
+	if size >= 0 {
+		return size, 0
+	}
+	lo, hi := b.Style.MinHeight, b.Style.MaxHeight
+	if across {
+		lo, hi = b.Style.MinWidth, b.Style.MaxWidth
+	}
+	add := -boxAdd(b, across)
+	if hi.Kind == style.Fixed && !hi.HasPct() {
+		size = max(0, hi.Resolve(0)+add)
+	}
+	if lo.Kind == style.Fixed && !lo.HasPct() {
+		least = max(0, lo.Resolve(0)+add)
+		if size >= 0 {
+			size = max(size, least)
+		}
+	}
+	return size, least
 }
 
 func newGridSetup(b *Box, w, h float32) *gridSetup {
@@ -150,9 +175,11 @@ func newGridSetup(b *Box, w, h float32) *gridSetup {
 		return gs
 	}
 	gs.flowColumn, gs.dense = g.FlowColumn, g.Dense
-	n := len(items(b))
-	gs.cols, gs.colNames = expand(g.Columns, w, gapOf(b.Style.ColumnGap, w), n)
-	gs.rows, gs.rowNames = expand(g.Rows, h, gapOf(b.Style.RowGap, h), rowItems(n))
+	turned := gridTurned(b)
+	aw, lw := repeatRoom(b, w, !turned)
+	ah, lh := repeatRoom(b, h, turned)
+	gs.cols, gs.colNames, gs.fit[0] = expand(g.Columns, w, aw, lw, gapOf(b.Style.ColumnGap, w))
+	gs.rows, gs.rowNames, gs.fit[1] = expand(g.Rows, h, ah, lh, gapOf(b.Style.RowGap, h))
 	for _, t := range g.AutoColumns {
 		gs.autoCols = append(gs.autoCols, gridTrack(t, w))
 	}
@@ -169,6 +196,7 @@ func newGridSetup(b *Box, w, h float32) *gridSetup {
 		if a == 1 {
 			tracks, names, auto = &gs.rows, &gs.rowNames, &gs.autoRows
 		}
+		gs.fit[a] = [2]int{}
 		*tracks, *names, *auto = nil, make([][]string, len(t.sizes)+1), nil
 		for _, v := range t.sizes {
 			*tracks = append(*tracks, zl.Track{Kind: zl.TrackLength, Value: v})
@@ -203,6 +231,7 @@ func (gs *gridSetup) apply(st *zl.Style) {
 	st.Columns, st.Rows = gs.cols, gs.rows
 	st.AutoColumns, st.AutoRows = gs.autoCols, gs.autoRows
 	st.FlowColumn, st.FlowDense = gs.flowColumn, gs.dense
+	st.AutoFit = gs.fit
 }
 
 // line is a grid line's number (1-based; 0: auto) from a placement end:
@@ -439,15 +468,6 @@ func (g *gridLines) span(c *Box, axis int, org, at, size float32) (float32, floa
 	return x0, max(0, x1-x0)
 }
 
-// rowItems is how many of a grid's n items its rows are to fit (expand),
-// if that's known: they go across first.
-func rowItems(n int) int {
-	if n > 0 {
-		return -1
-	}
-	return 0
-}
-
 // TrackText is grid container b's grid-template-columns (or -rows) as laid
 // out: its tracks' sizes, with their lines' names ("" if it has none).
 func (b *Box) TrackText(rows bool, px func(float32) string) string {
@@ -458,21 +478,21 @@ func (b *Box) TrackText(rows bool, px func(float32) string) string {
 	if g == nil {
 		g = &style.Grid{Columns: style.TrackList{AutoAt: -1}, Rows: style.TrackList{AutoAt: -1}}
 	}
-	tl, gap, avail, n := g.Columns, b.Style.ColumnGap, b.W-boxEdges(b, true), len(items(b))
+	tl, gap, size := g.Columns, b.Style.ColumnGap, b.W-boxEdges(b, true)
+	across := rows == gridTurned(b)
+	if !across {
+		size = b.H - boxEdges(b, false)
+	}
 	if rows {
-		tl, gap, avail, n = g.Rows, b.Style.RowGap, b.H-boxEdges(b, false), rowItems(n)
-		if b.Style.Height.IsAuto() {
-			avail = -1
-		}
+		tl, gap = g.Rows, b.Style.RowGap
 	}
-	_, names, all := expandReps(tl, avail, gapOf(gap, avail), -1)
-	gone0, gone1 := 0, 0 // the collapsed tracks
-	if tl.AutoAt >= 0 {
-		_, _, kept := expandReps(tl, avail, gapOf(gap, avail), n)
-		gone0, gone1 = tl.AutoAt+kept*len(tl.Auto), tl.AutoAt+all*len(tl.Auto)
+	if !across && b.Style.Height.IsAuto() {
+		size = -1
 	}
-	if len(ts)+gone1-gone0 < len(names)-1 || tl.Subgrid {
-		names, gone0, gone1 = nil, 0, 0 // (not the tracks it says)
+	avail, least := repeatRoom(b, size, across)
+	_, names, _ := expand(tl, size, avail, least, gapOf(gap, size))
+	if len(ts) < len(names)-1 || tl.Subgrid {
+		names = nil // (not the tracks it says)
 	}
 	var out []string
 	line := func(i int) {
@@ -480,21 +500,12 @@ func (b *Box) TrackText(rows bool, px func(float32) string) string {
 			out = append(out, "["+strings.Join(names[i], " ")+"]")
 		}
 	}
-	at := 0
-	for i := 0; i < gone1 || at < len(ts); i++ {
+	for i, t := range ts {
 		line(i)
-		if i >= gone0 && i < gone1 {
-			out = append(out, px(0))
-			continue
-		}
-		if at == len(ts) {
-			break
-		}
-		out = append(out, px(ts[at]))
-		at++
+		out = append(out, px(t))
 	}
 	if len(out) > 0 {
-		line(at + gone1 - gone0)
+		line(len(ts))
 	}
 	return strings.Join(out, " ")
 }

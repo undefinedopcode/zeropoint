@@ -85,6 +85,7 @@ func turnGrid(root *zl.Node) {
 	s.AlignContent, s.JustifyContent = s.JustifyContent, s.AlignContent
 	s.Gap[0], s.Gap[1] = s.Gap[1], s.Gap[0]
 	s.FlowColumn = !s.FlowColumn
+	s.AutoFit[0], s.AutoFit[1] = s.AutoFit[1], s.AutoFit[0]
 	for _, c := range root.Children {
 		cs := &c.Style
 		cs.Column, cs.Row = cs.Row, cs.Column
@@ -151,11 +152,16 @@ func lastWord(s string) string {
 
 func alignOf(s string) zl.Align {
 	switch lastWord(s) {
+	case "baseline":
+		if strings.HasPrefix(s, "last") {
+			return zl.AlignFlexEnd
+		}
+		return zl.AlignFlexStart
 	case "start", "self-start":
 		return zl.AlignStart
 	case "end", "self-end":
 		return zl.AlignEnd
-	case "flex-start", "left", "baseline":
+	case "flex-start", "left":
 		return zl.AlignFlexStart
 	case "flex-end", "right":
 		return zl.AlignFlexEnd
@@ -220,10 +226,11 @@ func overflowOf(v string) zl.Overflow {
 }
 
 // itemStyle is an item's style for the engine, in a container whose
-// content box is cw by ch (ch < 0: unknown).
-func (l *Layout) itemStyle(c *Box, cw, ch float32, flex bool) zl.Style {
+// content box is cw by ch (ch < 0: unknown), its margins and padding being
+// percentages of ew.
+func (l *Layout) itemStyle(c *Box, cw, ew, ch float32, flex bool) zl.Style {
 	s := c.Style
-	edges(c, max(cw, 0))
+	edges(c, max(ew, 0))
 	hz := c.B[1] + c.B[3] + c.P[1] + c.P[3]
 	vt := c.B[0] + c.B[2] + c.P[0] + c.P[2]
 	ah, av := hz, vt
@@ -337,26 +344,38 @@ func (l *Layout) itemStyle(c *Box, cw, ch float32, flex bool) zl.Style {
 	}
 	if !flex && s.AspectRatio > 0 {
 		// (nor is it stretched along the axis its ratio gives)
-		if st.AlignSelf == zl.AlignNormal && alignOf(c.Parent.Style.AlignItems) == zl.AlignNormal && s.Height.IsAuto() && s.Width.Kind == style.Fixed {
+		if st.AlignSelf == zl.AlignNormal && alignOf(c.Parent.Style.AlignItems) == zl.AlignNormal && s.Height.IsAuto() && c.Replaced != nil {
 			st.AlignSelf = zl.AlignStart
 		}
-		if st.JustifySelf == zl.AlignNormal && alignOf(c.Parent.Style.JustifyItems) == zl.AlignNormal && s.Width.IsAuto() && s.Height.Kind == style.Fixed {
-			st.JustifySelf = zl.AlignStart
+		if c.Replaced == nil && !s.Width.IsCalcSize() && !keyword(s.Width) {
+			st.WidthBy = func(h float32) float32 { return l.ratioFloor(c, ratioWidth(c, max(0, h-vt))) + hz }
 		}
 	}
-	if !flex && c.Replaced != nil && ch < 0 && s.Height.Kind == style.Fixed && s.Height.HasPct() && s.Height.Linear() {
+	if !flex && ch < 0 {
 		// (of its area, once the rows are sized)
-		st.Size[1] = zl.Dimension{Kind: zl.DimPercent, Value: s.Height.Pct / 100, Add: s.Height.Px + av}
+		for i, v := range []style.Length{s.Height, s.MinHeight, s.MaxHeight} {
+			if v.Kind == style.Fixed && v.HasPct() {
+				d := []*zl.Dimension{&st.Size[1], &st.MinSize[1], &st.MaxSize[1]}[i]
+				*d = zl.Dimension{Kind: zl.DimPercent, Of: func(b float32) float32 { return max(0, v.Resolve(b)) }, Add: av}
+			}
+		}
+	}
+	if !flex {
+		st.WidthOfHeight = l.hangs(c) || c.Replaced != nil && (pctHigh(c) || st.AlignSelf == zl.AlignStretch ||
+			st.AlignSelf == zl.AlignNormal && alignOf(c.Parent.Style.AlignItems) == zl.AlignStretch)
+		st.Synth = pctHigh(c) && (c.Replaced != nil || turn(s.WritingMode) != turn(c.Parent.Style.WritingMode))
+	}
+	if lastWord(s.AlignSelf) == "baseline" && !gridTurned(c.Parent) {
+		st.AlignSelf = flexAlign(s.AlignSelf)
 	}
 	if flex {
-		st.AlignSelf = flexAlign(s.AlignSelf)
 		st.ByContent = contentBased(c, ch)
 		if isTable(c) {
 			// A table's never narrower than its columns, and its height is
 			// without its captions.
 			if st.MinSize[0].Kind != zl.DimAuto {
 				mn, _ := l.preferred(c)
-				edges(c, max(cw, 0))
+				edges(c, max(ew, 0))
 				st.MinSize[0] = zl.Length(max(ws[1].Resolve(max(cw, 0))+ah, mn+hz))
 			}
 			if len(tableGrid(c).caps) > 0 {
@@ -441,11 +460,15 @@ func containerStyle(b *Box, w, h, cbH float32) zl.Style {
 		}
 	}
 	st.Gap = [2]float32{gapOf(s.ColumnGap, w), gapOf(s.RowGap, h)}
+	if h < 0 && s.RowGap.HasPct() && isGrid(b) && !gridTurned(b) {
+		st.Gap[1] = gapOf(s.RowGap, 0)
+		st.RowGapOf = func(h float32) float32 { return gapOf(s.RowGap, h) }
+	}
 	justify, align := s.JustifyContent, s.AlignItems
 	if isFlex(b) {
 		justify, align = s.FlexAlign()
 	}
-	if st.AlignItems = alignOf(align); isFlex(b) {
+	if st.AlignItems = alignOf(align); !gridTurned(b) {
 		st.AlignItems = flexAlign(align)
 	}
 	st.JustifyItems = alignOf(s.JustifyItems)
@@ -486,9 +509,10 @@ func containerStyle(b *Box, w, h, cbH float32) zl.Style {
 
 // measureItem is an item's content measure for the engine: its content box
 // at the width asked about (or its intrinsic widths), and its height
-// laid out at that width; cw, ch are its containing block.
-func (l *Layout) measureItem(c *Box, cw, ch float32) zl.MeasureFunc {
+// laid out at that width; cb (its width), ch are its containing block.
+func (l *Layout) measureItem(c *Box, cb *float32, ch float32) zl.MeasureFunc {
 	return func(known [2]float32, avail [2]zl.AvailableSpace) [2]float32 {
+		cw := *cb
 		hz := c.B[1] + c.B[3] + c.P[1] + c.P[3]
 		vt := c.B[0] + c.B[2] + c.P[0] + c.P[2]
 		kw, kh := known[0]-hz, known[1]-vt
@@ -527,7 +551,7 @@ func (l *Layout) measureItem(c *Box, cw, ch float32) zl.MeasureFunc {
 		}
 		w := kw
 		if isNaN(w) {
-			w = l.itemWidth(c, avail)
+			w = l.itemWidth(c, kh, avail)
 		}
 		if !isNaN(kh) {
 			return [2]float32{w, kh}
@@ -549,8 +573,25 @@ func contentBased(c *Box, ch float32) bool {
 }
 
 // itemWidth is an item's width with none given: its preferred widths in
-// the space it has.
-func (l *Layout) itemWidth(c *Box, avail [2]zl.AvailableSpace) float32 {
+// the space it has, or in a grid what its ratio makes of its height h (NaN:
+// not known).
+func (l *Layout) itemWidth(c *Box, h float32, avail [2]zl.AvailableSpace) float32 {
+	if !isNaN(h) && isGrid(c.Parent) && c.Style.AspectRatio > 0 && c.Style.Width.IsAuto() {
+		return l.ratioFloor(c, ratioWidth(c, h))
+	}
+	if !isNaN(h) && isGrid(c.Parent) && l.hangs(c) {
+		// (as wide as what's in it is when it's this tall)
+		was, on := l.tallAs[c]
+		if l.tallAs == nil {
+			l.tallAs = map[*Box]float32{}
+		}
+		l.tallAs[c] = max(0, h)
+		defer func() {
+			if delete(l.tallAs, c); on {
+				l.tallAs[c] = was
+			}
+		}()
+	}
 	mn, mx := l.preferred(c)
 	switch {
 	case avail[0].IsMinContent():
@@ -606,7 +647,7 @@ func (l *Layout) itemSize(c *Box, cw, ch float32, avail zl.AvailableSpace, ask b
 }
 
 // measureWidth is measureItem's width alone (no laying out for a height).
-func (l *Layout) measureWidth(c *Box, cw, ch float32) func(known [2]float32, avail [2]zl.AvailableSpace) float32 {
+func (l *Layout) measureWidth(c *Box, cw *float32, ch float32) func(known [2]float32, avail [2]zl.AvailableSpace) float32 {
 	return func(known [2]float32, avail [2]zl.AvailableSpace) float32 {
 		if c.Replaced != nil {
 			return l.measureItem(c, cw, ch)(known, avail)[0]
@@ -615,7 +656,7 @@ func (l *Layout) measureWidth(c *Box, cw, ch float32) func(known [2]float32, ava
 		if kw := known[0] - hz; !isNaN(kw) {
 			return kw
 		}
-		return l.itemWidth(c, avail)
+		return l.itemWidth(c, known[1]-(c.B[0]+c.B[2]+c.P[0]+c.P[2]), avail)
 	}
 }
 
@@ -780,12 +821,17 @@ func (l *Layout) flexGrid(b *Box, w, ownH, pct, cbH float32) float32 {
 		b.lines = linesOf(b, root, w, ownH)
 		b.tracksAt = tracksAt(b, root, w)
 	}
-	left, top := b.B[3]+b.P[3], b.B[0]+b.P[0]
-	pctH := pct
+	left, top, cw := b.B[3]+b.P[3], b.B[0]+b.P[0], w
 	col := isFlex(b) && flexColumn(b)
 	mx, my := mirrored(b)
 	for i, c := range kids {
 		n := root.Children[i].Layout
+		w, pctH := w, pct
+		if isGrid(b) { // (in its area)
+			if pctH = n.AreaH; !gridTurned(b) {
+				w = n.AreaW
+			}
+		}
 		edges(c, max(w, 0)) // (measuring it may have made something of its auto margins)
 		hz := c.B[1] + c.B[3] + c.P[1] + c.P[3]
 		vt := c.B[0] + c.B[2] + c.P[0] + c.P[2]
@@ -798,7 +844,7 @@ func (l *Layout) flexGrid(b *Box, w, ownH, pct, cbH float32) float32 {
 		if col {
 			c.indefH = pctH < 0 && !basisKnown(c)
 		} else {
-			c.indefH = !definite(c.Style.Height, pctH) && !stretched(b, c)
+			c.indefH = !definite(c.Style.Height, pctH) && !stretched(b, c) && !(isGrid(b) && c.Style.AspectRatio > 0 && c.Replaced == nil)
 		}
 		if rn := root.Children[i]; len(rn.Children) > 0 {
 			// A subgrid: laid out on the tracks the grid gave it.
@@ -816,14 +862,14 @@ func (l *Layout) flexGrid(b *Box, w, ownH, pct, cbH float32) float32 {
 		c.M = m
 		c.X, c.Y = left+n.X, top+n.Y
 		if mx {
-			c.X = left + w - n.X - n.W
+			c.X = left + cw - n.X - n.W
 		}
 		if my {
 			c.Y = top + root.Layout.H - n.Y - n.H
 		}
 	}
 	h := root.Layout.H
-	b.baselines(kids, func(i int) int { return root.Children[i].Layout.Line })
+	b.baselines(kids, func(i int) *zl.Layout { return &root.Children[i].Layout })
 	for _, c := range b.Children {
 		if isAbs(c) {
 			c.staticX, c.staticY = left, top
@@ -944,10 +990,10 @@ func flexAlign(s string) zl.Align {
 	return zl.AlignBaseline
 }
 
-// based says whether item c of flex container b is aligned by a baseline,
+// based says whether item c of flex or grid container b is aligned by a baseline,
 // and whether that's its last.
 func based(b, c *Box) (yes, last bool) {
-	if flexColumn(b) || c.Style.Margin[0].IsAuto() || c.Style.Margin[2].IsAuto() {
+	if isFlex(b) && flexColumn(b) || isGrid(b) && gridTurned(b) || c.Style.Margin[0].IsAuto() || c.Style.Margin[2].IsAuto() {
 		return false, false
 	}
 	a := c.Style.AlignSelf
@@ -976,8 +1022,9 @@ type baseKey struct {
 }
 
 // baselineAt is itemBaseline of c, once it's w by h.
-func (l *Layout) baselineAt(c *Box, cw, ch float32) func(w, h float32, last bool) float32 {
+func (l *Layout) baselineAt(c *Box, cb *float32, ch float32) func(w, h float32, last bool) float32 {
 	return func(w, h float32, last bool) float32 {
+		cw := *cb
 		k := baseKey{c, w, h, cw, ch}
 		v, ok := l.bases[k]
 		if !ok {
@@ -1007,24 +1054,27 @@ func (l *Layout) baselineAt(c *Box, cw, ch float32) func(w, h float32, last bool
 }
 
 // baselines sets flex or grid container b's own, from its items laid out,
-// lines being which line each is on: of its first and last lines as
+// at being where the engine put each: of its first and last lines as
 // they're seen, an item's aligned by one if there is one, or its first's
 // and its last's.
-func (b *Box) baselines(kids []*Box, lines func(i int) int) {
+func (b *Box) baselines(kids []*Box, place func(i int) *zl.Layout) {
 	b.Baseline, b.LastBaseline = -1, -1
 	n := len(kids)
 	if n == 0 {
 		return
 	}
+	if isGrid(b) {
+		b.gridBaselines(kids, place)
+		return
+	}
+	lines := func(i int) int { return place(i).Line }
 	lo, hi := 0, 0
 	back, up := false, false
-	if isFlex(b) {
-		dir, wrap := b.Style.FlexFlow()
-		back, up = strings.HasSuffix(dir, "-reverse"), strings.HasPrefix(wrap, "wrap-reverse")
-		hi = lines(n - 1)
-		if up {
-			lo, hi = hi, lo
-		}
+	dir, wrap := b.Style.FlexFlow()
+	back, up = strings.HasSuffix(dir, "-reverse"), strings.HasPrefix(wrap, "wrap-reverse")
+	hi = lines(n - 1)
+	if up {
+		lo, hi = hi, lo
 	}
 	find := func(line int, last bool) float32 {
 		var at *Box
@@ -1032,14 +1082,12 @@ func (b *Box) baselines(kids []*Box, lines func(i int) int) {
 			if last != back {
 				i = n - 1 - i
 			}
-			if c := kids[i]; !isFlex(b) || lines(i) == line {
+			if c := kids[i]; lines(i) == line {
 				if at == nil {
 					at = c
 				}
-				if isFlex(b) {
-					if yes, end := based(b, c); yes {
-						return c.Y + itemBaseline(c, end)
-					}
+				if yes, end := based(b, c); yes {
+					return c.Y + itemBaseline(c, end)
 				}
 			}
 		}
@@ -1051,6 +1099,50 @@ func (b *Box) baselines(kids []*Box, lines func(i int) int) {
 	b.Baseline, b.LastBaseline = find(lo, false), find(hi, true)
 }
 
+// gridBaselines is baselines for a grid: its first and last rows with
+// anything in them.
+func (b *Box) gridBaselines(kids []*Box, place func(i int) *zl.Layout) {
+	find := func(last bool) float32 {
+		row := func(i int) int {
+			if last {
+				return -place(i).LastLine
+			}
+			return place(i).Line
+		}
+		first := row(0)
+		for i := range kids {
+			first = min(first, row(i))
+		}
+		var at, by *Box // the row's first item, and its first aligned by a baseline
+		var atCol, byCol int
+		var end bool
+		for i, c := range kids {
+			if row(i) != first {
+				continue
+			}
+			col := place(i).Col
+			if last {
+				col = -col
+			}
+			if at == nil || col < atCol {
+				at, atCol = c, col
+			}
+			yes, e := based(b, c)
+			if own := place(i); e != last && own.Line != own.LastLine {
+				yes = false // (it's aligned with another row's)
+			}
+			if yes && (by == nil || end != last && e == last || col < byCol && (e == last || end != last)) {
+				by, byCol, end = c, col, e
+			}
+		}
+		if by != nil {
+			return by.Y + itemBaseline(by, end)
+		}
+		return at.Y + itemBaseline(at, last)
+	}
+	b.Baseline, b.LastBaseline = find(false), find(true)
+}
+
 // lineBase is the baseline b, an atomic inline, sits on its line by: its
 // last, but a flex or grid container's first.
 func (b *Box) lineBase() float32 {
@@ -1058,6 +1150,16 @@ func (b *Box) lineBase() float32 {
 		return b.Baseline
 	}
 	return b.LastBaseline - b.lineUp
+}
+
+// pctEdges says whether c's margins or padding are percentages.
+func pctEdges(c *Box) bool {
+	for i := range 4 {
+		if c.Style.Margin[i].HasPct() || c.Style.Padding[i].HasPct() {
+			return true
+		}
+	}
+	return false
 }
 
 // engineTree is b's items as engine nodes.
@@ -1082,14 +1184,33 @@ func (l *Layout) engineTree(b *Box, w, ownH, pct, cbH float32) (*zl.Node, []*Box
 			}
 		}
 	}
+	if !flex {
+		pct = -1 // (an item's percentages are of its area)
+	}
 	for _, c := range kids {
-		st := l.itemStyle(c, w, pct, flex)
+		cb, ew := &w, w
+		byArea := !flex && !isSubgrid(c) && !gridTurned(b) && pctEdges(c)
+		if byArea {
+			cb, ew = new(float32), 0
+			*cb = w
+		}
+		st := l.itemStyle(c, w, ew, pct, flex)
 		if g != nil {
 			g.place(c, &st)
 		}
-		n := &zl.Node{Style: st, Measure: l.measureItem(c, w, pct), MeasureWidth: l.measureWidth(c, w, pct),
-			Baseline:  l.baselineAt(c, w, pct),
+		n := &zl.Node{Style: st, Measure: l.measureItem(c, cb, pct), MeasureWidth: l.measureWidth(c, cb, pct),
+			Baseline:  l.baselineAt(c, cb, pct),
 			WidthFree: c.Replaced == nil} // (a replaced item's width can come of its height: its ratio)
+		if byArea {
+			n.InArea = func(aw float32) {
+				st := l.itemStyle(c, w, aw, pct, false)
+				s := &n.Style
+				s.Size, s.MinSize, s.MaxSize, s.Padding, s.Margin = st.Size, st.MinSize, st.MaxSize, st.Padding, st.Margin
+				if *cb = aw; aw < 0 {
+					*cb = w
+				}
+			}
+		}
 		if g != nil && isSubgrid(c) {
 			l.subgridNode(c, n, w, pct)
 		}
@@ -1114,10 +1235,10 @@ func (l *Layout) subgridNode(c *Box, n *zl.Node, w, pct float32) {
 	cg.apply(st)
 	st.Subgrid = subgrid(c)
 	for _, cc := range items(c) {
-		cst := l.itemStyle(cc, w, pct, false)
+		cst := l.itemStyle(cc, w, w, pct, false)
 		cg.place(cc, &cst)
-		n.Children = append(n.Children, &zl.Node{Style: cst, Measure: l.measureItem(cc, w, pct), MeasureWidth: l.measureWidth(cc, w, pct),
-			WidthFree: cc.Replaced == nil})
+		n.Children = append(n.Children, &zl.Node{Style: cst, Measure: l.measureItem(cc, &w, pct), MeasureWidth: l.measureWidth(cc, &w, pct),
+			Baseline: l.baselineAt(cc, &w, pct), WidthFree: cc.Replaced == nil})
 	}
 }
 

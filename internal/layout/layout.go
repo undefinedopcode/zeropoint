@@ -307,6 +307,22 @@ type Style struct {
 	Subgrid [2]bool
 	// FlowColumn has a grid's items without a place fill its columns one
 	// by one, not its rows; FlowDense, go back to fill gaps left before.
+	// WidthBy, if set, is the width of a grid item without one of its own
+	// once its height is known (its ratio's), both of its border box.
+	WidthBy func(h float32) float32
+	// WidthOfHeight says a grid item's width can depend on its height some
+	// other way (an image in it as tall as it is).
+	WidthOfHeight bool
+	// Synth says a grid item has no baseline of its own: one whose height
+	// goes by its row's isn't aligned by one, then, if the row's goes by
+	// it.
+	Synth bool
+	// RowGapOf, if set, is a grid's gap between rows from its height, not
+	// known before it's laid out (Gap is what it is till then).
+	RowGapOf func(h float32) float32
+	// AutoFit is, by axis (columns, rows), the template tracks collapsed
+	// if there's nothing in them: from, to (repeat(auto-fit)).
+	AutoFit               [2][2]int
 	FlowColumn, FlowDense bool
 	// MarginAuto says which margins (left, right, top, bottom) are auto:
 	// they take the free space a flex or grid item leaves.
@@ -396,6 +412,9 @@ type Node struct {
 	// Baseline, if set, is how far below its top the leaf's first (or
 	// last) baseline is when it's w by h, for AlignBaseline.
 	Baseline func(w, h float32, last bool) float32
+	// InArea, if set, makes Style a grid item's in an area w wide (< 0:
+	// not known), for one whose margins or padding are percentages of it.
+	InArea func(w float32)
 
 	unrounded Layout
 	// Layout is the result of the last Compute, rounded to whole cells.
@@ -425,8 +444,12 @@ type Layout struct {
 	// Collapsed says the node was left out for want of room
 	// (Style.Collapse): it has no size, and nor has anything in it.
 	Collapsed bool
-	// Line is which of its flex container's lines the node's on.
-	Line int
+	// Line is which of its flex container's lines the node's on; of a
+	// grid's item, its first row, LastLine its last and Col its first
+	// column (from the grid's first explicit ones, 0).
+	Line, LastLine, Col int
+	// AreaW and AreaH are the size of a grid item's area.
+	AreaW, AreaH f32
 }
 
 // Rect is a box by its edges.

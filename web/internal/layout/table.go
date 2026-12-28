@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -783,8 +784,10 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 	// Rows: as tall as their cells.
 	nr := len(tg.rows)
 	rowH := make([]float32, nr)
+	says := make([]rowSays, nr)
 	for i, r := range tg.rows {
 		edges(r, w)
+		says[i].add(r.Style.Height)
 		if definite(r.Style.Height, -1) {
 			rowH[i] = r.Style.Height.Resolve(0)
 		}
@@ -816,6 +819,7 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 		}
 		c.need = h
 		if c.rs == 1 {
+			says[c.row].add(cb.Style.Height)
 			rowH[c.row] = max(rowH[c.row], h)
 			if valign(cb) == "baseline" {
 				bl := cb.Baseline
@@ -857,15 +861,22 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 		}
 	}
 	// A row group with a height: its rows share what's over.
+	var secs []rowSec
 	for i := 0; i < nr; {
-		j, sum := i, -vs
-		for ; j < nr && tg.groups[j] == tg.groups[i]; j++ {
-			sum += rowH[j] + vs
+		sec := rowSec{from: i, h: -vs}
+		g := tg.groups[i]
+		for ; i < nr && tg.groups[i] == g; i++ {
+			sec.h += rowH[i] + vs
 		}
-		if g := tg.groups[i]; g != nil && definite(g.Style.Height, -1) {
-			grow(rowH[i:j], g.Style.Height.Resolve(0)-sum)
+		if sec.to = i; g != nil {
+			sec.says.add(g.Style.Height)
+			k := g.Style.Display.Kind
+			sec.end = k == style.DisplayTableHeaderGroup || k == style.DisplayTableFooterGroup
+			if definite(g.Style.Height, -1) {
+				sec.grow(rowH, says, g.Style.Height.Resolve(0), vs)
+			}
 		}
-		i = j
+		secs = append(secs, sec)
 	}
 	gridH := vs
 	for _, h := range rowH {
@@ -886,7 +897,7 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 		want -= caps
 	}
 	if want > gridH {
-		grow(rowH, want-gridH)
+		growSecs(secs, rowH, says, want-gridH, want-2*vs, vs)
 		gridH = want
 	}
 	rowY := make([]float32, nr+1)
@@ -1149,22 +1160,105 @@ func (l *Layout) contentBottom(b *Box) float32 {
 	return y
 }
 
-// grow makes rows taller by extra in all (if it's more than none), each
-// by its share of their height.
-func grow(rows []float32, extra float32) {
+// rowSays is what a row (by itself or its cells) or a row group says of
+// its height: that it's a length, or a fraction of what it's in.
+type rowSays struct {
+	fixed bool
+	pct   float32
+}
+
+func (r *rowSays) add(h style.Length) {
+	switch {
+	case h.Kind != style.Fixed:
+	case h.HasPct():
+		r.pct = max(r.pct, h.Pct/100)
+	default:
+		r.fixed = true
+	}
+}
+
+// rowSec is a table's rows from to to, a row group's, h tall with the gaps
+// between; end: it's a header or footer.
+type rowSec struct {
+	from, to int
+	h        float32
+	says     rowSays
+	end      bool
+}
+
+// grow makes sec h tall, if that's taller, and its rows.
+func (sec *rowSec) grow(rowH []float32, says []rowSays, h, vs float32) {
+	if h <= sec.h {
+		return
+	}
+	growRows(rowH[sec.from:sec.to], says[sec.from:sec.to], h-sec.h, h)
+	sec.h = h
+}
+
+// growSecs makes a table's row groups taller by extra in all, the rows
+// between its header and footer if there are any; basis is what their
+// percentages are of.
+func growSecs(secs []rowSec, rowH []float32, says []rowSays, extra, basis, vs float32) {
+	mid := slices.ContainsFunc(secs, func(s rowSec) bool { return !s.end })
+	var at []int
+	var hs []float32
+	var ss []rowSays
+	for i, s := range secs {
+		if !mid || !s.end {
+			at, hs, ss = append(at, i), append(hs, s.h), append(ss, s.says)
+		}
+	}
+	growRows(hs, ss, extra, basis)
+	for k, i := range at {
+		secs[i].grow(rowH, says, hs[k], vs)
+	}
+}
+
+// growRows makes rows taller by extra in all, as Chrome does: first those
+// that are a fraction of basis up to that; then those that don't say how
+// tall they are, by their share of their height, or if they're all empty
+// alike; or if there are none, all of them so.
+func growRows(rows []float32, says []rowSays, extra, basis float32) {
 	if extra <= 0 {
 		return
 	}
-	var total float32
-	for _, h := range rows {
-		total += h
+	var lack float32
+	for i, h := range rows {
+		lack += max(0, says[i].pct*basis-h)
 	}
-	for i := range rows {
-		if total > 0 {
-			rows[i] += extra * rows[i] / total
-		} else {
-			rows[i] += extra / float32(len(rows))
+	if lack > 0 {
+		part := min(1, extra/lack)
+		for i, h := range rows {
+			rows[i] += part * max(0, says[i].pct*basis-h)
 		}
+		if extra -= lack; extra <= 0 {
+			return
+		}
+	}
+	free := func(i int) bool { return !says[i].fixed && says[i].pct == 0 }
+	for _, in := range []func(i int) bool{
+		func(i int) bool { return free(i) && rows[i] > 0 }, free,
+		func(i int) bool { return rows[i] > 0 }, func(int) bool { return true },
+	} {
+		var total, n float32
+		for i, h := range rows {
+			if in(i) {
+				total += h
+				n++
+			}
+		}
+		if n == 0 {
+			continue
+		}
+		for i := range rows {
+			switch {
+			case total == 0 && in(i):
+				rows[i] = extra / n
+			case in(i):
+				rows[i] += extra * rows[i] / total
+			}
+		}
+		return
 	}
 }
 
