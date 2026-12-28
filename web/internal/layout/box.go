@@ -24,6 +24,7 @@ package layout
 import (
 	"encoding/base64"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"sort"
@@ -387,12 +388,9 @@ func (b *builder) element(n *dom.Node, deco []Deco) []*Box {
 // make is element, made afresh.
 func (b *builder) make(n *dom.Node, c *style.Computed, deco []Deco) []*Box {
 	s := c.Style
-	b.depth++
-	defer func() { b.depth-- }()
-	b.countersFor(n, s)
-	defer b.leave()
-
 	if c.Display.Kind == style.DisplayContents {
+		// (No box: its counter properties do nothing, and what's in it
+		// counts as if it weren't there.)
 		var out []*Box
 		if c.Before != nil {
 			out = append(out, b.generated(n, c.Before, "before", deco)...)
@@ -404,6 +402,10 @@ func (b *builder) make(n *dom.Node, c *style.Computed, deco []Deco) []*Box {
 		return out
 	}
 
+	b.depth++
+	defer func() { b.depth-- }()
+	b.countersFor(n, s)
+	defer b.leave()
 	box := &Box{Node: n, Style: s}
 	rep := b.replaced(n, s)
 	switch {
@@ -892,7 +894,15 @@ func (b *builder) shown(n *dom.Node, s *style.Style) (string, bool) {
 // countersFor applies an element's counter-reset, counter-increment and
 // counter-set (and a list item's implicit increment).
 func (b *builder) countersFor(n *dom.Node, s *style.Style) {
+	down := n.Is(atom.Ol) && n.HasAttr("reversed")
 	for _, c := range s.CounterReset {
+		if down && c.Name == "list-item" {
+			if v, ok := style.HTMLInteger(n.Attr("start")); ok {
+				c.Value = v + 1
+			} else {
+				c.Value = listItems(n) + 1
+			}
+		}
 		st := b.counters[c.Name]
 		if len(st) > 0 && st[len(st)-1].depth == b.depth {
 			st[len(st)-1].v = c.Value
@@ -908,16 +918,54 @@ func (b *builder) countersFor(n *dom.Node, s *style.Style) {
 		b.add(c.Name, c.Value)
 	}
 	if incList {
-		b.add("list-item", 1)
+		if listOf(n).Is(atom.Ol) && listOf(n).HasAttr("reversed") {
+			b.add("list-item", -1)
+		} else {
+			b.add("list-item", 1)
+		}
 	}
+	setList := false // (which goes over a value attribute)
 	for _, c := range s.CounterSet {
 		b.set(c.Name, c.Value)
+		setList = setList || c.Name == "list-item"
 	}
-	if n != nil && n.Is(atom.Li) {
+	if n.Is(atom.Li) && !setList {
 		if v, ok := style.HTMLInteger(n.Attr("value")); ok {
 			b.set("list-item", v)
 		}
 	}
+}
+
+// listOf is the list n is an item of, or nil.
+func listOf(n *dom.Node) *dom.Node {
+	if n == nil {
+		return nil
+	}
+	for p := dom.FlatParent(n); p != nil; p = dom.FlatParent(p) {
+		if isList(p) {
+			return p
+		}
+	}
+	return nil
+}
+
+func isList(n *dom.Node) bool { return n.Is(atom.Ol) || n.Is(atom.Ul) || n.Is(atom.Menu) }
+
+// listItems is how many items list n has, those of lists in it aside.
+func listItems(n *dom.Node) (items int) {
+	dom.FlatChildren(n, func(c *dom.Node) {
+		s := style.Of(c)
+		if s == nil || s.Display.Kind == style.DisplayNone {
+			return
+		}
+		if s.Display.Kind == style.DisplayListItem || s.Display.ListItem {
+			items++
+		}
+		if !isList(c) {
+			items += listItems(c)
+		}
+	})
+	return items
 }
 
 func (b *builder) add(name string, d int) {
@@ -925,7 +973,9 @@ func (b *builder) add(name string, d int) {
 	if len(st) == 0 {
 		st = append(st, counter{0, b.depth})
 	}
-	st[len(st)-1].v += d
+	if v := st[len(st)-1].v + d; v >= math.MinInt32 && v <= math.MaxInt32 { // (else it stays)
+		st[len(st)-1].v = v
+	}
 	b.counters[name] = st
 }
 

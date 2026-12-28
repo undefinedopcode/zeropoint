@@ -1276,6 +1276,9 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 		case uRune:
 			if in.kind == itAtomic {
 				boxes = append(boxes, lbox{item: int(un.it), parent: cur, s: in.s, atomic: true, frag: -1})
+				if r := in.box.Replaced; r != nil && r.Symbol != "" {
+					boxes[cur].text = true // (a bullet's as good as written)
+				}
 				pieces = append(pieces, linePiece{kind: FragAtomic, box: len(boxes) - 1, item: int(un.it), x: x, w: in.aw})
 				x += in.aw
 				hasContent = true

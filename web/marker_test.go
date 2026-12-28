@@ -51,7 +51,7 @@ func TestMarkerPlaces(t *testing.T) {
 		top := z.page.BoxOf(tops[i])
 		var red, blue *[4]float32
 		add := func(to **[4]float32, x, y, w, h float32) {
-			r := [4]float32{x, max(0, y - top.Y), x + w, min(60, y - top.Y + h)}
+			r := [4]float32{x, max(0, y-top.Y), x + w, min(60, y-top.Y+h)}
 			if o := *to; o != nil {
 				r = [4]float32{min(r[0], o[0]), min(r[1], o[1]), max(r[2], o[2]), max(r[3], o[3])}
 			}
