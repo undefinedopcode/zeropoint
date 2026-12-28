@@ -428,6 +428,13 @@ func (e *El) Placeholder(s string) *El { e.placeholder = s; return e }
 // can't be copied or cut.
 func (e *El) Masked() *El { e.masked = true; return e }
 
+// SelectionColors are what a text field's selected text is drawn on and
+// in (nil: the theme's, and the text's own).
+func (e *El) SelectionColors(bg, fg *Color) *El {
+	e.selBg, e.selFg = bg, fg
+	return e
+}
+
 // Bare drops a text field's own box: no background, border, padding,
 // rounding or focus ring, for a field drawn inside a box of something
 // else's (a web page's styled input).

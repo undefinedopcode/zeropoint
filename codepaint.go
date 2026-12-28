@@ -289,7 +289,18 @@ func (n *node) drawProse(l *render.List, c *frameCtx, first, last int, ty, op fl
 	lh := e.lineH()
 	if e.syntax == nil || len(e.text) == 0 {
 		for k := first; k <= last; k++ {
-			c.text.DrawLine(l, e.line(k), n.textX, ty+float32(k)*lh, nil, plain, op)
+			var color func(int) render.Color
+			if fg := n.el.selFg; fg != nil && n.focused && e.hasSelection() {
+				a, z := e.selection()
+				at := e.lineStartOf(k)
+				color = func(i int) render.Color {
+					if i += at; i >= a && i < z {
+						return fg.r()
+					}
+					return plain
+				}
+			}
+			c.text.DrawLine(l, e.line(k), n.textX, ty+float32(k)*lh, color, plain, op)
 		}
 		return
 	}

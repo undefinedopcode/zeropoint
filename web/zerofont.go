@@ -422,7 +422,7 @@ func (z *Zero) startFonts(d *zeroDoc, now bool) {
 				at(c.Line).add(firstText(n, 512))
 			}
 		case dom.TextNode:
-			if strings.TrimSpace(n.Data) == "" {
+			if strings.Trim(n.Data, " \t\n\r\f") == "" { // (a no-break space is text)
 				return true
 			}
 			p := n.Parent

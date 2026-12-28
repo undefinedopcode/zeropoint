@@ -242,6 +242,9 @@ func (e *scriptEnv) setupInput() {
 		e.method(p, "select", func(n *dom.Node, _ js.Call) any {
 			if selectable(n) {
 				setSel(n, 0, u16len(value(n)), "none")
+				if ok, _ := focusable(n); ok && n.Connected() { // (browsers focus it too)
+					e.envOf(n).z.scriptFocus(n)
+				}
 			}
 			return js.Undefined
 		})

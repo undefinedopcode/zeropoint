@@ -14,7 +14,8 @@ import (
 // do, so each other's objects are theirs directly; a worker, and a
 // cross-origin or opaque-origin window, has an engine of its own.
 type agent struct {
-	envs map[int]*scriptEnv // each live window's scripting, by realm id
+	hlMap js.Value           // what highlights have (zscript_highlight.js)
+	envs  map[int]*scriptEnv // each live window's scripting, by realm id
 	// depth is how many guarded calls are running, of any of its
 	// windows: one window's guard can run inside another's script.
 	depth int

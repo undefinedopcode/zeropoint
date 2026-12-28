@@ -320,7 +320,7 @@ func (e *scriptEnv) fed() {
 		return
 	}
 	d.coming.Store(false)
-	if t := d.timing; t != nil && t.directive != "" {
+	if t := d.timing; t != nil && t.directive != "" || z.cur == d && z.target.directive != "" {
 		d.needs.add(dueLayout) // (the text its address points at is looked for: placeScroll)
 	}
 	d.feed, e.soon, e.pageWrite = nil, nil, nil

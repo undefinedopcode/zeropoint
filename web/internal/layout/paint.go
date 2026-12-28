@@ -56,6 +56,8 @@ type painter struct {
 	xf   homog
 
 	hlStyles style.HighlightCache // while this paint lasts
+	// lineColor is what a highlight has a text's own lines drawn in.
+	lineColor *style.Color
 
 	hit    *hitState
 	hclips []vrect // the clips in force, in the view (for hit testing, and Placed)
@@ -1399,8 +1401,8 @@ func (pt *painter) text(f *Frag) {
 			pt.textShadow(f, sh)
 		}
 	}
-	if hs := pt.highlights(f); hs != nil {
-		pt.highlighted(f, c, hs)
+	if hs := pt.highlights(f, c); hs != nil {
+		pt.highlighted(f, hs)
 		return
 	}
 	pt.decorations(f, false, nil)
@@ -1508,6 +1510,9 @@ func (pt *painter) decorations(f *Frag, over bool, sh *shadowOf) {
 	s := f.drawn().Style
 	for _, d := range f.drawn().Deco {
 		col := pt.readable(f.Box, d.Color)
+		if pt.lineColor != nil {
+			col = *pt.lineColor
+		}
 		if sh != nil {
 			col = sh.c
 		}

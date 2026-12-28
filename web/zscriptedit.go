@@ -33,6 +33,14 @@ func (e *scriptEnv) setupEditing() {
 		}
 		return vm.ToValue("")
 	})
+	// hlShare(m): the WeakMap of what highlights have, one for all the
+	// windows of an engine (its first one's, which lasts as long).
+	host.SetOperation("hlShare", 1, func(c js.Call) js.Value {
+		if e.agent.hlMap.IsUndefined() {
+			e.agent.hlMap = c.Arg(0)
+		}
+		return e.agent.hlMap
+	})
 	// hlSet([[name, priority, [range or [sc, so, ec, eo]…]]…])
 	host.SetOperation("hlSet", 1, func(c js.Call) js.Value {
 		var list []customHighlight

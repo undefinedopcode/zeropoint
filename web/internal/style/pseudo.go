@@ -1,6 +1,7 @@
 package style
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -88,7 +89,7 @@ func (c *Computed) GeneratedStyle(name string) *Style {
 		return c.st.compute(p, c.st.matched(p, ""), c.Style, false)
 	}
 	if highlightPseudo(name) {
-		h := c.Highlight(name, nil)
+		h := c.Highlight(name, c.Style.Color, nil)
 		if h == nil {
 			return c.st.compute(c.el, nil, c.Style, false)
 		}
@@ -117,41 +118,43 @@ func highlightPseudo(name string) bool {
 // highlights inherit, whatever the property).
 type HighlightStyle struct {
 	*Style
-	Color, Fill, Background, Decoration, Shadow, Emphasis bool
+	Color, Background, Decoration, Shadow, Emphasis bool
 }
 
 // HighlightCache keeps highlight styles (while no style changes).
 type HighlightCache map[highlightKey]*HighlightStyle
 
 type highlightKey struct {
-	n    *dom.Node
-	name string
+	n     *dom.Node
+	name  string
+	below Color
 }
 
 // Highlight is c's highlight pseudo-element name's style ("selection",
-// "highlight(foo)"…), nil if no rule gives it any.
-func (c *Computed) Highlight(name string, cache HighlightCache) *HighlightStyle {
+// "highlight(foo)"…), nil if no rule gives it any. below is the colour
+// of the text as it is under it, which is its currentcolor.
+func (c *Computed) Highlight(name string, below Color, cache HighlightCache) *HighlightStyle {
 	if c.el == nil || c.st == nil {
 		return nil
 	}
-	k := highlightKey{c.el, name}
+	k := highlightKey{c.el, name, below}
 	if h, ok := cache[k]; ok {
 		return h
 	}
 	var up *HighlightStyle
 	if p := c.el.ParentElement(); p != nil {
 		if pc := Of(p); pc != nil {
-			up = pc.Highlight(name, cache)
+			up = pc.Highlight(name, below, cache)
 		}
 	}
-	h := c.highlight(name, up)
+	h := c.highlight(name, below, up)
 	if cache != nil {
 		cache[k] = h
 	}
 	return h
 }
 
-func (c *Computed) highlight(name string, up *HighlightStyle) *HighlightStyle {
+func (c *Computed) highlight(name string, below Color, up *HighlightStyle) *HighlightStyle {
 	st, pseudo := c.st, name
 	if base, arg, ok := strings.Cut(strings.TrimSuffix(name, ")"), "("); ok {
 		pseudo = base
@@ -164,7 +167,20 @@ func (c *Computed) highlight(name string, up *HighlightStyle) *HighlightStyle {
 	var keep []entry
 	var own HighlightStyle
 	for _, e := range st.matched(c.el, pseudo) {
-		switch n := e.d.name; {
+		n := e.d.name
+		if n == "background-color" || n == "color" {
+			if v := e.d.value; len(v) == 1 && v[0].Kind == css.Ident && strings.EqualFold(v[0].Value, "revert") {
+				// (to the browser's own: as if nothing was said)
+				keep = slices.DeleteFunc(keep, func(k entry) bool { return k.d.name == n })
+				if n == "color" {
+					own.Color = false
+				} else {
+					own.Background = false
+				}
+				continue
+			}
+		}
+		switch {
 		case n == "color":
 			own.Color = true
 		case n == "background-color", n == "background":
@@ -173,12 +189,10 @@ func (c *Computed) highlight(name string, up *HighlightStyle) *HighlightStyle {
 			own.Shadow = true
 		case strings.HasPrefix(n, "text-decoration"):
 			own.Decoration = true
-		case n == "-webkit-text-fill-color":
-			own.Fill = true
 		case strings.HasPrefix(n, "text-emphasis-color"), n == "text-emphasis":
 			own.Emphasis = true
 		case n == "fill", n == "stroke", strings.HasPrefix(n, "text-underline"), strings.HasPrefix(n, "text-emphasis"),
-			strings.HasPrefix(n, "-webkit-text-"), strings.HasPrefix(n, "stroke-"), strings.HasPrefix(n, "--"):
+			strings.HasPrefix(n, "stroke-"), strings.HasPrefix(n, "--"):
 		default:
 			continue
 		}
@@ -189,9 +203,11 @@ func (c *Computed) highlight(name string, up *HighlightStyle) *HighlightStyle {
 	}
 	parent := c.Style
 	if up != nil && up.Color && !own.Color {
-		// (currentcolor is the highlight's)
+		below = up.Style.Color // (currentcolor is the highlight's)
+	}
+	if parent.Color != below {
 		p := *c.Style
-		p.Color = up.Style.Color
+		p.Color = below
 		parent = &p
 	}
 	own.Style = st.compute(c.el, keep, parent, false)
@@ -206,9 +222,6 @@ func (c *Computed) highlight(name string, up *HighlightStyle) *HighlightStyle {
 		if !own.Shadow {
 			s.TextShadow = up.Style.TextShadow
 		}
-		if !own.Fill {
-			s.FillColor = up.Style.FillColor
-		}
 		if !own.Emphasis {
 			s.Emphasis.Color = up.Style.Emphasis.Color
 		}
@@ -217,7 +230,6 @@ func (c *Computed) highlight(name string, up *HighlightStyle) *HighlightStyle {
 		own.Background = own.Background || up.Background
 		own.Decoration = own.Decoration || up.Decoration
 		own.Shadow = own.Shadow || up.Shadow
-		own.Fill = own.Fill || up.Fill
 	}
 	return &own
 }

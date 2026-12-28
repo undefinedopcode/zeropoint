@@ -717,6 +717,15 @@ func (fm *zform) control(t *zp.Theme, pg *layout.Page, f *zfield, mode layout.Co
 			e.Placeholder(f.placeholder)
 		}
 		e.ReadOnly(f.readOnly || f.disabled)
+		if c := style.Of(f.n); c != nil {
+			if h := c.Highlight("selection", c.Color, nil); h != nil && (h.Color || h.Background) {
+				bg, fg := fgColor(h.Style.Background.Color), fgColor(h.Style.Color)
+				if !h.Background {
+					bg = t.Accent.WithAlpha(0.35)
+				}
+				e.SelectionColors(&bg, &fg)
+			}
+		}
 		if mode == layout.ControlContent {
 			// In the page's own box, in its font.
 			e.Bare()

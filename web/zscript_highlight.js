@@ -7,7 +7,7 @@
   var host = g.__host;
   delete g.__host;
   if (!host || !host.hlSet || !g.AbstractRange || !g.CSS) return;
-  var AR = g.AbstractRange, priv = new WeakMap();
+  var AR = g.AbstractRange, priv = host.hlShare(new WeakMap()); // (one for all this engine's windows)
   // Set's and Map's own methods, whatever pages do to them.
   var call = Function.prototype.call, bind = Function.prototype.bind;
   function un(f) { return bind.call(call, f); }
@@ -21,7 +21,7 @@
   var push = un(Array.prototype.push), sort = un(Array.prototype.sort);
   function st(o, C) {
     var s = o !== null && typeof o === "object" ? pGet(priv, o) : null;
-    if (!s || s.C !== C) throw new TypeError("Illegal invocation");
+    if (!s || s.C !== (C === Highlight ? "Highlight" : C)) throw new TypeError("Illegal invocation");
     return s;
   }
   var ends = ["startContainer", "startOffset", "endContainer", "endOffset"].map(function (k) { return un((Object.getOwnPropertyDescriptor(AR.prototype, k) || Object.getOwnPropertyDescriptor(g.NodeRange.prototype, k)).get); });
@@ -29,16 +29,21 @@
   function range(v, what) {
     var ok = v !== null && typeof v === "object" && isRange(AR.prototype, v);
     if (ok) try { ends[0](v); } catch (e) { ok = false; }
+    ok = ok || host.isRange(v); // (another window's)
     if (!ok) throw new TypeError(what + " is not of type 'AbstractRange'.");
     return v;
   }
   function need(n, got, what) { if (got < n) throw new TypeError(what + ": " + n + " argument" + (n > 1 ? "s" : "") + " required, but only " + got + " present."); }
   var queued = false, regs = new Map(), queue = g.queueMicrotask;
+  // changed: h has (each window that has it registered is told), or the
+  // registry.
   function changed(h) {
-    if (queued || h && !h.used) return;
+    if (h) { setOf.forEach(h.told, function (f) { f(); }); return; }
+    if (queued) return;
     queued = true;
     queue(tell);
   }
+  function retell() { changed(); }
   function tell() {
     queued = false;
     var list = [];
@@ -56,7 +61,7 @@
     if (!new.target) throw new TypeError("Failed to construct 'Highlight': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
     var set = new Set0();
     for (var i = 0; i < arguments.length; i++) setOf.add(set, range(arguments[i], "Failed to construct 'Highlight': parameter " + (i + 1)));
-    pSet(priv, this, { C: Highlight, set: set, priority: 0, type: "highlight", used: 0 });
+    pSet(priv, this, { C: "Highlight", set: set, priority: 0, type: "highlight", told: new Set0() });
   }
   function acc(P, name, get, set) {
     Object.defineProperty(get, "name", { value: "get " + name, configurable: true });
@@ -117,14 +122,13 @@
   var R = HighlightRegistry.prototype;
   function reg(o) { st(o, HighlightRegistry); return regs; }
   acc(R, "size", function () { return mapOf.size(reg(this)); });
-  method(R, "clear", function () { var m = reg(this); mapOf.forEach(m, function (h) { pGet(priv, h).used--; }); mapOf.clear(m); changed(); });
+  method(R, "clear", function () { var m = reg(this); mapOf.clear(m); changed(); });
   method(R, "delete", function (k) {
     var m = reg(this);
     need(1, arguments.length, "Failed to execute 'delete' on 'HighlightRegistry'");
     k = String(k);
     var h = mapOf.get(m, k);
     if (!h) return false;
-    pGet(priv, h).used--;
     changed();
     return mapOf.delete(m, k);
   });
@@ -143,10 +147,8 @@
     need(2, arguments.length, "Failed to execute 'set' on 'HighlightRegistry'");
     k = String(k);
     var s = h !== null && typeof h === "object" && pHas(priv, h) ? pGet(priv, h) : null;
-    if (!s || s.C !== Highlight) throw new TypeError("Failed to execute 'set' on 'HighlightRegistry': parameter 2 is not of type 'Highlight'.");
-    var old = mapOf.get(m, k);
-    if (old) pGet(priv, old).used--;
-    s.used++;
+    if (!s || s.C !== "Highlight") throw new TypeError("Failed to execute 'set' on 'HighlightRegistry': parameter 2 is not of type 'Highlight'.");
+    setOf.add(s.told, retell);
     mapOf.set(m, k, h);
     changed();
     return this;

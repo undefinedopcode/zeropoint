@@ -77,7 +77,7 @@ func (z *Zero) customHighlights() {
 	for i, h := range list {
 		l := layout.Highlight{Name: h.name, Target: i == len(list)-1}
 		for _, r := range h.ranges {
-			if r.SC == r.EC && r.SO == r.EO || !r.SC.Connected() || !r.EC.Connected() ||
+			if r.SC == r.EC && r.SO == r.EO || !r.SC.Connected() || !r.EC.Connected() || r.SC.Doc() != z.cur.dom ||
 				r.SO > dom.Length(r.SC) || r.EO > dom.Length(r.EC) {
 				continue
 			}

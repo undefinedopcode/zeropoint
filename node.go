@@ -1375,6 +1375,10 @@ func (n *node) paintInput(l *render.List, c *frameCtx, content render.Rect, op f
 		last = min(e.lineCount()-1, int((content.Y+content.H-ty)/lh))
 	}
 	l.PushClip(render.Clip{Rect: render.Rect{X: content.X - 1, Y: r0(content.Y), W: content.W + 2, H: content.H}})
+	selFill := c.theme.Accent.WithAlpha(0.35)
+	if n.el.selBg != nil {
+		selFill = *n.el.selBg
+	}
 	if n.focused && e.hasSelection() {
 		a, z := e.selection()
 		start := e.lineStartOf(first)
@@ -1389,12 +1393,15 @@ func (n *node) paintInput(l *render.List, c *frameCtx, content render.Rect, op f
 					spans = append(spans, [2]float32{x, x + lh/3})
 				}
 				for _, sp := range spans {
-					l.AddQuad(render.Quad{
+					q := render.Quad{
 						Rect:    render.Rect{X: n.textX + sp[0], Y: ty + float32(k)*lh, W: sp[1] - sp[0], H: lh},
-						Radii:   render.Radii{2 * sc, 2 * sc, 2 * sc, 2 * sc},
-						Fill:    c.theme.Accent.WithAlpha(0.35).r(),
+						Fill:    selFill.r(),
 						Opacity: op,
-					})
+					}
+					if n.el.selBg == nil {
+						q.Radii = render.Radii{2 * sc, 2 * sc, 2 * sc, 2 * sc}
+					}
+					l.AddQuad(q)
 				}
 			}
 			start = e.lineStartOf(k + 1)

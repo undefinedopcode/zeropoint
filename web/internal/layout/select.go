@@ -376,7 +376,6 @@ type Highlight struct {
 type hlSpan struct {
 	a, b int
 	name string // "selection", "highlight(name)"
-	s    *style.HighlightStyle
 }
 
 // SetHighlights sets the custom highlights.
@@ -388,8 +387,33 @@ func (pg *Page) SetHighlights(hs []Highlight) {
 		if h.Target {
 			name = "target-text"
 		}
+		// (where its ranges overlap, it's painted once)
+		rs := make([]TextRange, 0, len(h.Ranges))
 		for _, r := range h.Ranges {
-			r = r.Ordered()
+			rs = append(rs, r.Ordered())
+		}
+		slices.SortFunc(rs, func(a, b TextRange) int {
+			switch {
+			case a.From.Before(b.From):
+				return -1
+			case b.From.Before(a.From):
+				return 1
+			}
+			return 0
+		})
+		joined := rs[:0]
+		for _, r := range rs {
+			if n := len(joined); n > 0 && !r.Empty() && !joined[n-1].To.Before(r.From) {
+				if joined[n-1].To.Before(r.To) {
+					joined[n-1].To = r.To
+				}
+				continue
+			}
+			if !r.Empty() {
+				joined = append(joined, r)
+			}
+		}
+		for _, r := range joined {
 			if r.Empty() {
 				continue
 			}
@@ -429,10 +453,23 @@ func glyphSpan(f *Frag, a, b int) (x0, x1 float32) {
 	return min(x0, x1), max(x0, x1)
 }
 
+// hlPart is a stretch of a fragment's text with the same highlights:
+// their styles, the topmost last, and the colours they come to.
+type hlPart struct {
+	f     Frag
+	a, b  int
+	now   style.Color  // currentcolor over them all
+	c, em style.Color  // the text's, and its emphasis marks'
+	line  *style.Color // its own lines' (nil: as they are)
+	sk    strokeOf
+	on    []*style.HighlightStyle
+}
+
 // highlights paints the selection, custom highlights and find's marks
-// behind a fragment's text, and is those with styles of their own (nil:
-// the text's drawn as it is).
-func (pt *painter) highlights(f *Frag) []hlSpan {
+// behind a fragment's text, which is drawn in c, and is its parts, if any
+// has a highlight with a style of its own (nil: the text's drawn as it
+// is).
+func (pt *painter) highlights(f *Frag, c style.Color) (parts []hlPart) {
 	pg := pt.pg
 	if pg.Selected.Empty() && len(pg.Marks) == 0 && pg.hlSpans == nil {
 		return nil
@@ -449,46 +486,71 @@ func (pt *painter) highlights(f *Frag) []hlSpan {
 			pt.p.Rect(x+pt.dx, y+pt.dy, w, h, zc(c))
 		}
 	}
-	var styled []hlSpan
-	styles := func(sp hlSpan) bool {
-		if sp.a >= sp.b || f.Box.Node == nil {
-			return false
-		}
-		el := f.Box.Node
-		if el.Type != dom.ElementNode {
-			el = el.ParentElement()
-		}
-		if el == nil {
-			return false
-		}
-		c := style.Of(el)
-		if c == nil {
+	sa, sb := pg.Selected.Ordered().in(i, f)
+	if f.Box.unselectable() {
+		sa, sb = 0, 0
+	}
+	cuts := []int{0, glyphEnd(f), min(sa, sb), sb}
+	for _, sp := range pg.hlSpans[i] {
+		cuts = append(cuts, sp.a, sp.b)
+	}
+	slices.Sort(cuts)
+	cuts = slices.Compact(cuts)
+	own := f.drawn().Style
+	for k := 1; k < len(cuts); k++ {
+		parts = append(parts, hlPart{f: *f, a: cuts[k-1], b: cuts[k], now: own.Color, c: c, sk: pt.strokeOf(f), em: pt.readable(f.Box, own.EmphasisColor())})
+	}
+	el := f.Box.Node
+	if el != nil && el.Type != dom.ElementNode {
+		el = el.ParentElement()
+	}
+	var of *style.Computed
+	if el != nil {
+		of = style.Of(el)
+	}
+	styled := false
+	layer := func(p *hlPart, name string) bool {
+		if of == nil {
 			return false
 		}
 		if pt.hlStyles == nil {
 			pt.hlStyles = style.HighlightCache{}
 		}
-		sp.s = c.Highlight(sp.name, pt.hlStyles)
-		if sp.name == "target-text" && (sp.s == nil || !sp.s.Color && !sp.s.Background) {
+		s := of.Highlight(name, p.now, pt.hlStyles)
+		if name == "target-text" && (s == nil || !s.Color && !s.Background) {
 			// (Chrome's colours, unless the page gives it either)
-			h := style.HighlightStyle{Style: c.Style}
-			if sp.s != nil {
-				h = *sp.s
+			h := style.HighlightStyle{Style: of.Style}
+			if s != nil {
+				h = *s
 			}
-			s := *h.Style
-			s.Color, s.Background = style.RGB8(0, 0, 0), style.Background{Color: style.RGB8(0xe9, 0xd2, 0xfd)}
-			h.Style, h.Color, h.Background = &s, true, true
-			sp.s = &h
+			st := *h.Style
+			st.Color, st.Background = style.RGB8(0, 0, 0), style.Background{Color: style.RGB8(0xe9, 0xd2, 0xfd)}
+			h.Style, h.Color, h.Background = &st, true, true
+			s = &h
 		}
-		if sp.s == nil {
+		if s == nil {
 			return false
 		}
-		fill(sp.a, sp.b, sp.s.Style.Background.Color)
-		styled = append(styled, sp)
+		styled = true
+		fill(p.a, p.b, s.Style.Background.Color)
+		p.on, p.sk = append(p.on, s), strokeOf{} // (Chrome doesn't stroke it)
+		if s.Color {
+			p.now, p.c, p.line = s.Style.Color, s.Style.Color, &s.Style.Color
+			if own.Emphasis.Color == nil {
+				p.em = p.c
+			}
+		}
+		if s.Emphasis {
+			p.em = s.Style.EmphasisColor()
+		}
 		return true
 	}
 	for _, sp := range pg.hlSpans[i] {
-		styles(sp)
+		for k := range parts {
+			if p := &parts[k]; sp.a <= p.a && sp.b >= p.b {
+				layer(p, sp.name)
+			}
+		}
 	}
 	for k, m := range pg.Marks {
 		c := markColor
@@ -498,68 +560,61 @@ func (pt *painter) highlights(f *Frag) []hlSpan {
 		a, b := m.Ordered().in(i, f)
 		fill(a, b, c)
 	}
-	if a, b := pg.Selected.Ordered().in(i, f); a < b {
-		if sp := (hlSpan{a: a, b: b, name: "selection"}); !styles(sp) {
-			fill(a, b, selColor)
-		} else if s := styled[len(styled)-1].s; !s.Color && !s.Background {
-			fill(a, b, selColor)
+	for k := range parts {
+		if p := &parts[k]; sa < sb && sa <= p.a && sb >= p.b {
+			if !layer(p, "selection") {
+				fill(p.a, p.b, selColor)
+			} else if s := p.on[len(p.on)-1]; !s.Color && !s.Background {
+				fill(p.a, p.b, selColor)
+			}
 		}
 	}
-	return styled
+	if !styled {
+		return nil
+	}
+	return parts
 }
 
-// highlighted draws a fragment's text, in c but for its highlighted
-// parts, with their colours, shadows and lines.
-func (pt *painter) highlighted(f *Frag, c style.Color, spans []hlSpan) {
-	cuts := []int{0, glyphEnd(f)}
-	for _, sp := range spans {
-		cuts = append(cuts, sp.a, sp.b)
+// unselectable says whether user-select keeps b's text from showing as
+// selected.
+func (b *Box) unselectable() bool {
+	n := b.Node
+	if n == nil {
+		n = b.Element()
 	}
-	slices.Sort(cuts)
-	cuts = slices.Compact(cuts)
-	type part struct {
-		f    Frag
-		a, b int
-		c    style.Color
-		sk   strokeOf
-		em   style.Color
-		on   []*style.HighlightStyle
-	}
-	var parts []part
-	for i := 1; i < len(cuts); i++ {
-		a, b := cuts[i-1], cuts[i]
-		p := part{f: *f, a: a, b: b, c: c, sk: pt.strokeOf(f), em: pt.readable(f.Box, f.drawn().Style.EmphasisColor())}
-		for _, sp := range spans {
-			if sp.a > a || sp.b < b {
+	for ; n != nil; n = dom.FlatParent(n) {
+		if c := style.Of(n); n.Type == dom.ElementNode && c != nil {
+			switch c.UserSelect {
+			case "none":
+				return true
+			case "", "auto":
 				continue
 			}
-			p.on, p.sk = append(p.on, sp.s), strokeOf{} // (Chrome doesn't stroke it)
-			if sp.s.Color {
-				p.c = sp.s.Style.Color
-				if f.drawn().Style.Emphasis.Color == nil {
-					p.em = p.c
-				}
-			}
-			if sp.s.Fill && sp.s.Style.FillColor != nil {
-				p.c = *sp.s.Style.FillColor
-			}
-			if sp.s.Emphasis {
-				p.em = sp.s.Style.EmphasisColor()
-			}
+			return false
 		}
-		x0, x1 := glyphSpan(f, a, b)
+	}
+	return false
+}
+
+// highlighted draws a fragment's text, in parts, with their highlights'
+// colours, shadows and lines.
+func (pt *painter) highlighted(f *Frag, parts []hlPart) {
+	for i := range parts {
+		p := &parts[i]
+		x0, x1 := glyphSpan(f, p.a, p.b)
 		p.f.X, p.f.W = f.X+x0, x1-x0
 		if len(f.Glyphs) > 0 {
-			p.f.Glyphs = slices.Clone(f.Glyphs[a:b])
+			p.f.Glyphs = slices.Clone(f.Glyphs[p.a:p.b])
 			for k := range p.f.Glyphs {
 				p.f.Glyphs[k].X -= x0
 			}
 		}
-		parts = append(parts, p)
 	}
 	// (each part's own lines, its highlights', then its text)
-	lines := func(p *part, over bool) {
+	lines := func(p *hlPart, over bool) {
+		pt.lineColor = p.line
 		pt.decorations(&p.f, over, nil)
+		pt.lineColor = nil
 		for _, s := range p.on {
 			if td := s.Style.TextDecoration; s.Decoration && !td.None() {
 				box := *f.Box
