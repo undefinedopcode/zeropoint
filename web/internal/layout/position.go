@@ -192,9 +192,7 @@ func cbRect(b *Box, w, h float32) (cx, cy, cw, ch float32) {
 			cy, ch = g[1].span(b, 1, cb.Y, cy, ch)
 		}
 	}
-	if b.vstyle != nil {
-		cx, cy, cw, ch = rectIn(b.Parent, cb, cx, cy, cw, ch)
-	}
+	cx, cy, cw, ch = rectIn(b.Parent, cb, cx, cy, cw, ch)
 	return cx, cy, cw, ch
 }
 

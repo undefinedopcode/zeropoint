@@ -217,6 +217,7 @@ type part struct {
 	inside     bool
 	x, y, w, h float32
 	f          *Frag
+	on         *Box // the inline box it's of, or in
 }
 
 // piecesOf are n's: one, or more for an inline box (or a text) on more
@@ -313,11 +314,11 @@ func (w *walker) walk(b *Box) {
 				w.walk(f.Box)
 			case n == nil:
 			case f.Kind == FragBox && f.Box.Pseudo == "" && !f.Box.Anonymous:
-				w.put(n, part{b: b, inside: true, x: f.X, y: f.Y, w: f.W, h: f.H})
+				w.put(n, part{b: b, inside: true, x: f.X, y: f.Y, w: f.W, h: f.H, on: f.Box})
 			case f.Kind == FragBreak:
-				w.put(n, part{b: b, inside: true, x: f.X, y: f.Y, h: f.H})
+				w.put(n, part{b: b, inside: true, x: f.X, y: f.Y, h: f.H, on: f.Box.Parent})
 			case f.Kind == FragText && len(f.Src) > 0:
-				w.put(n, part{b: b, inside: true, x: f.X, y: f.Y, w: f.W, h: f.H, f: f})
+				w.put(n, part{b: b, inside: true, x: f.X, y: f.Y, w: f.W, h: f.H, f: f, on: f.Box.Parent})
 			}
 		}
 	}
@@ -430,7 +431,7 @@ func (pt *painter) where(b *Box, inside bool, y float32) where {
 				y += dy
 			}
 			if !pt.unscrolled && pt.clips(b) {
-				ox, oy := pt.pg.scrollOf(b)
+				ox, oy := pt.pg.movedBy(b)
 				at.move(-ox, -oy)
 				y -= oy
 			}
@@ -520,7 +521,17 @@ func (v *View) round(ps []part) (r [4]float32, ok bool) {
 }
 
 func (v *View) at(p *part) [4]float32 {
-	return v.pt.where(p.b, p.inside, p.y).rect(p.x, p.y, p.w, p.h)
+	dx, dy := v.stuckOn(p)
+	return v.pt.where(p.b, p.inside, p.y).rect(p.x+dx, p.y+dy, p.w, p.h)
+}
+
+// stuckOn is how far p's moved on its line by the inline boxes it's in,
+// that stick.
+func (v *View) stuckOn(p *part) (dx, dy float32) {
+	if v.pt.unscrolled || p.on == nil {
+		return 0, 0
+	}
+	return v.pt.stuckInline(p.on)
 }
 
 // Boxes are where element n's border boxes show: one for each piece of an
@@ -544,12 +555,13 @@ func (v *View) Text(n *dom.Node, a, b int) [][4]float32 {
 	from, to := int32(a), int32(b)
 	for i, t := range ps {
 		f := t.f
+		dx, dy := v.stuckOn(&ps[i])
 		if from == to {
 			// In the piece it's in, or at the end of the last that ends there.
 			if from < f.Src[0] || from > f.SrcEnd || from == f.SrcEnd && i+1 < len(ps) && ps[i+1].f.Src[0] == from {
 				continue
 			}
-			return [][4]float32{v.pt.where(t.b, true, f.Y).rect(f.X+runeX(f, runeOf(f, from)), f.Y, 0, f.H)}
+			return [][4]float32{v.pt.where(t.b, true, f.Y).rect(f.X+dx+runeX(f, runeOf(f, from)), f.Y+dy, 0, f.H)}
 		}
 		if to <= f.Src[0] || from >= f.SrcEnd {
 			continue
@@ -563,7 +575,7 @@ func (v *View) Text(n *dom.Node, a, b int) [][4]float32 {
 		if x1 < x0 {
 			x0, x1 = x1, x0
 		}
-		out = append(out, v.pt.where(t.b, true, f.Y).rect(f.X+x0, f.Y, x1-x0, f.H))
+		out = append(out, v.pt.where(t.b, true, f.Y).rect(f.X+dx+x0, f.Y+dy, x1-x0, f.H))
 	}
 	return out
 }

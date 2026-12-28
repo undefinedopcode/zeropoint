@@ -371,6 +371,7 @@ func (pt *painter) inReach(b *Box) bool {
 		}
 		cur = a
 		if a.Kind == Inline || a.Style == nil {
+			stick(a)
 			continue
 		}
 		if a.cols != nil || a.vwrap {
@@ -378,7 +379,7 @@ func (pt *painter) inReach(b *Box) bool {
 		}
 		loose = loose && !holds(a)
 		if pt.clips(a) {
-			ox, oy := pt.pg.scrollOf(a)
+			ox, oy := pt.pg.movedBy(a)
 			if loose {
 				if ox != 0 || oy != 0 {
 					return true
@@ -446,6 +447,10 @@ func (pt *painter) viewIn(b *Box) inkBox {
 	switch {
 	case b.Kind == Inline || b.Style == nil:
 		v = pt.viewRound(b)
+		if b.Style != nil && isSticky(b) && !v.all {
+			dx, dy := pt.sticky(b)
+			v = v.moved(-dx, -dy)
+		}
 	case b.cols != nil || b.vwrap:
 	default:
 		v = pt.viewRound(b)
@@ -456,7 +461,7 @@ func (pt *painter) viewIn(b *Box) inkBox {
 		v = v.unturned(b).grown(filterRoom(b.Style))
 		if pt.clips(b) {
 			x, y, w, h, _ := clipArea(b)
-			ox, oy := pt.pg.scrollOf(b)
+			ox, oy := pt.pg.movedBy(b)
 			v = v.clipped(x, y, w, h).moved(ox, oy)
 		}
 	}

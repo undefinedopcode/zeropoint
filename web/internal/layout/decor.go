@@ -535,9 +535,13 @@ func (pt *painter) background(x, y, w, h float32, b *Box, text func()) {
 		}
 		px, py, pw, ph := edgeBox(b, x, y, w, h, "padding-box")
 		ew, eh := Extent(b)
-		ox, oy := pt.pg.scrollOf(b)
+		ox, oy := pt.pg.movedBy(b)
 		vx, vy := px-ox, py-oy
 		right, bottom := startsAt(b)
+		if way, lr := turnedIn(b); way != 0 {
+			ew, eh = eh, ew
+			bottom = bottom != lr
+		}
 		if right {
 			vx += pw - ew
 		}

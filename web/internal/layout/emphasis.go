@@ -36,7 +36,10 @@ func (l *Layout) lineMode(b *Box) string {
 	}
 	for q := b; q != nil; q = q.Parent {
 		if q.vwrap && q.Parent != nil && q.Parent.Style != nil {
-			return q.Parent.Style.WritingMode
+			if wm := flowOf(q.Parent); turn(wm) != 0 {
+				return wm
+			}
+			return ""
 		}
 	}
 	return ""

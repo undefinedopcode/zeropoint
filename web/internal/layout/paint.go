@@ -1001,6 +1001,10 @@ func (pt *painter) frame(b *Box, f func()) {
 		for ; i >= 0; i-- {
 			a := chain[i]
 			if a.Kind == Inline {
+				if isSticky(a) {
+					sx, sy := pt.sticky(a)
+					pt.dx, pt.dy = pt.dx+sx, pt.dy+sy
+				}
 				continue
 			}
 			sx, sy := pt.sticky(a)
@@ -1012,7 +1016,7 @@ func (pt *painter) frame(b *Box, f func()) {
 					pt.clipTo(a)
 					defer pt.popClip()
 				}
-				ox, oy := pt.pg.scrollOf(a)
+				ox, oy := pt.pg.movedBy(a)
 				pt.dx, pt.dy = pt.dx-ox, pt.dy-oy
 			}
 			if a.cols != nil {
@@ -1046,7 +1050,7 @@ func (pt *painter) inside(b *Box, f func()) {
 	}
 	pt.clipTo(b)
 	dx, dy := pt.dx, pt.dy
-	ox, oy := pt.pg.scrollOf(b)
+	ox, oy := pt.pg.movedBy(b)
 	pt.dx, pt.dy = dx-ox, dy-oy
 	f()
 	pt.dx, pt.dy = dx, dy
@@ -1232,7 +1236,7 @@ func (pt *painter) scrollbar(b *Box) {
 	if pt.pg.Paged != nil || pt.ink || pt.hit != nil && !pt.hit.bars || b.Node == nil || !pt.pg.cutsOff(b) || b.Style.Hidden() || b.Style.ScrollbarWidth == "none" {
 		return
 	}
-	s := b.Style
+	s := seenStyle(b)
 	if s.OverflowY != "auto" && s.OverflowY != "scroll" {
 		return
 	}
@@ -1240,7 +1244,22 @@ func (pt *painter) scrollbar(b *Box) {
 	if my == 0 {
 		return
 	}
-	x, y, w, h := paddingBox(b)
+	x, y, pw, ph := paddingBox(b)
+	way, _ := turnedIn(b)
+	w, h := pw, ph
+	if way != 0 {
+		w, h = ph, pw
+	}
+	// (what's down its right side, in the flow it's in)
+	put := func(px, py, pw, ph float32) (float32, float32, float32, float32) {
+		switch way {
+		case 1:
+			return x + py + pt.dx, y + w - px - pw + pt.dy, ph, pw
+		case -1:
+			return x + h - py - ph + pt.dx, y + px + pt.dy, ph, pw
+		}
+		return x + px + pt.dx, y + py + pt.dy, pw, ph
+	}
 	_, oy := pt.pg.scrollOf(b)
 	if my < 0 {
 		my, oy = -my, oy-my // (from the top, for one that starts at its bottom)
@@ -1248,17 +1267,23 @@ func (pt *painter) scrollbar(b *Box) {
 	th := max(16, h*h/(h+my))
 	ty := (h - th) * oy / my
 	if pt.hit != nil {
-		r := vrect{x + w - BarGrab + pt.dx, y + pt.dy, BarGrab, h}
+		var r vrect
+		r.x, r.y, r.w, r.h = put(w-BarGrab, 0, BarGrab, h)
 		if n := len(pt.hclips); n > 0 {
 			r = r.and(pt.hclips[n-1])
 		}
 		if r.has(pt.hit.x, pt.hit.y) {
-			pt.hit.bar = &Bar{Node: b.Node, Y: y + pt.dy, H: h, ThumbY: y + pt.dy + ty, ThumbH: th, Range: my, Offset: oy}
+			top := y + pt.dy
+			if way != 0 {
+				top = pt.where(b, false, b.Y).rect(x, y, pw, ph)[1]
+			}
+			pt.hit.bar = &Bar{Node: b.Node, Y: top, H: h, ThumbY: top + ty, ThumbH: th, Range: my, Offset: oy}
 		}
 		return
 	}
 	bw, c := BarLook(s, b.Node == pt.pg.HotBar, pt.behind(b))
-	pt.p.Box(x+w-2-bw+pt.dx, y+ty+2+pt.dy, bw, th-4, zp.BoxStyle{Fill: c, Radius: [4]float32{bw / 2, bw / 2, bw / 2, bw / 2}})
+	bx, by, bw1, bh := put(w-2-bw, ty+2, bw, th-4)
+	pt.p.Box(bx, by, bw1, bh, zp.BoxStyle{Fill: c, Radius: [4]float32{bw / 2, bw / 2, bw / 2, bw / 2}})
 }
 
 // BarLook is how a scrollbar's thumb is drawn for a scroll container's
@@ -2510,7 +2535,9 @@ func (pg *Page) Places() map[*dom.Node]Place {
 		if b.vwrap {
 			if m, _, ok := transformOf(b); ok {
 				saved, savedOn := turned, isTurned
-				turned, isTurned = m, true
+				if turned, isTurned = m, true; savedOn {
+					turned = saved.mul(m)
+				}
 				defer func() { turned, isTurned = saved, savedOn }()
 			}
 		}

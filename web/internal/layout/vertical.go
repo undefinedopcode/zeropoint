@@ -9,6 +9,10 @@ package layout
 // styles' physical sides and sizes swapped (vstyle) so that what's
 // physical about them comes out so once it's turned. vertical-lr is
 // turned as vertical-rl is (its lines' order isn't reversed).
+//
+// What's horizontal in a vertical flow is a flow's root as well: its box
+// is as any other's in the turned block it's in, and what it holds is in
+// one of its own that's turned back, with their own styles.
 
 import (
 	"math"
@@ -35,9 +39,17 @@ func turn(wm string) int {
 // lays out: a block container (not a table, flex or grid container, or
 // a replaced element) whose writing mode is vertical.
 func orthogonal(b *Box) bool {
-	return b.Style != nil && !b.vwrap && b.vstyle == nil && turn(b.Style.WritingMode) != 0 &&
+	return b.Style != nil && !b.vwrap && (b.vstyle != nil || turn(b.Style.WritingMode) != 0) &&
 		(b.Kind == Block || b.Kind == Atomic) && b.Replaced == nil && !isTable(b) && !isFlex(b) && !isGrid(b) &&
 		len(b.Children) == 1 && b.Children[0].vwrap
+}
+
+// flowOf is the writing mode of what's in b, as it's said.
+func flowOf(b *Box) string {
+	if b.vstyle != nil && b.vorig != nil {
+		return b.vorig.WritingMode
+	}
+	return b.Style.WritingMode
 }
 
 // prepVertical finds the vertical flows' roots in b and puts each one's
@@ -60,7 +72,22 @@ func (l *Layout) prepVertical(b *Box, in bool) {
 		unswap(b) // (moved out of a vertical flow)
 	}
 	if in {
-		l.swapStyle(b)
+		back := b.Style != nil && turn(flowOf(b)) == 0 && (b.Kind == Block || b.Kind == Atomic) &&
+			b.Replaced == nil && !isTable(b) && !isFlex(b) && !isGrid(b) && b.Node != nil
+		if !back && len(b.Children) == 1 && b.Children[0].vwrap {
+			unwrapVertical(b)
+		}
+		if l.swapStyle(b); back {
+			cw := turnedBlock(b).clockwise()
+			l.wrapVertical(b)
+			b, in = b.Children[0], false
+			ang := math.Pi / 2
+			if cw {
+				ang = -ang
+			}
+			b.Style.Transforms[0].N[0] = ang
+			b.Style.Standing = ""
+		}
 	} else if b.Style != nil && turn(b.Style.WritingMode) != 0 && (b.Kind == Block || b.Kind == Atomic) &&
 		b.Replaced == nil && !isTable(b) && !isFlex(b) && !isGrid(b) && b.Node != nil {
 		l.wrapVertical(b)
@@ -304,7 +331,7 @@ func (l *Layout) orthogonal(b *Box, cbW, cbH float32) {
 	}
 	wr.forced = &[2]float32{inl, blk}
 	l.block(wr, inl, blk, true, nil, 0, 0)
-	if s.WritingMode == "vertical-lr" {
+	if flowOf(b) == "vertical-lr" {
 		flipBlock(wr)
 	}
 	b.W, b.H = blk+hz, inl+vt
@@ -316,7 +343,7 @@ func (l *Layout) orthogonal(b *Box, cbW, cbH float32) {
 	// the inline size.
 	wr.W, wr.H = blk, inl
 	o := blk / 2
-	if turn(s.WritingMode) < 0 {
+	if !wr.clockwise() {
 		o = inl / 2
 	}
 	wr.Style.TransformOriginX, wr.Style.TransformOriginY = style.Px(o), style.Px(o)
@@ -324,6 +351,7 @@ func (l *Layout) orthogonal(b *Box, cbW, cbH float32) {
 	b.Lines = nil
 	b.top, b.bottom = b.strut(0), b.strut(2)
 	b.selfCollapse = false
+	b.rel[0], b.rel[1] = relOffset(b, cbW, realH(b, cbH))
 }
 
 // unwrapVertical takes b's turned block away, what it held back in b
@@ -371,7 +399,9 @@ func flipBlock(b *Box) {
 		c.M[0], c.M[2] = c.M[2], c.M[0]
 		c.B[0], c.B[2] = c.B[2], c.B[0]
 		c.P[0], c.P[2] = c.P[2], c.P[0]
-		flipBlock(c)
+		if !c.vwrap { // (what's in that isn't of this flow)
+			flipBlock(c)
+		}
 	}
 	for _, ln := range b.Lines {
 		ln.Y = b.H - ln.Y - ln.H

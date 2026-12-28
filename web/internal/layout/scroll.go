@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
 )
 
 // Scroll containers: boxes with overflow other than visible show what's
@@ -30,7 +31,8 @@ func (pg *Page) scrollOf(b *Box) (x, y float32) {
 	}
 	mx, my := pg.ScrollRange(b)
 	// (What's hidden isn't scrolled by the user, but is by scripts.)
-	hx, hy := o[0] != Within(o[0], mx) && b.Style.OverflowX == "hidden", o[1] != Within(o[1], my) && b.Style.OverflowY == "hidden"
+	s := seenStyle(b)
+	hx, hy := o[0] != Within(o[0], mx) && s.OverflowX == "hidden", o[1] != Within(o[1], my) && s.OverflowY == "hidden"
 	if (hx || hy) && b.Kind != Inline && b.Replaced == nil {
 		r, ok := pg.reaches[b]
 		if !ok {
@@ -57,7 +59,7 @@ func (pg *Page) ScrollRange(b *Box) (x, y float32) {
 	if r, ok := pg.ranges[b]; ok {
 		return r[0], r[1]
 	}
-	s := b.Style
+	s := seenStyle(b)
 	if b.Kind == Inline || b.Replaced != nil || s.OverflowX == "visible" && s.OverflowY == "visible" || rowish(s.Display.Kind) {
 		return 0, 0
 	}
@@ -77,29 +79,38 @@ func (pg *Page) ScrollRange(b *Box) (x, y float32) {
 
 // Reach is how far a box's content reaches past its padding box, across
 // (below 0: to the left, for one whose content starts at the right) and
-// down, whatever its overflow. (Of a box in a turned flow, in that flow's
-// own directions.)
+// down (below 0: up), whatever its overflow, as it's seen on the page.
 func Reach(b *Box) (x, y float32) {
 	if orthogonal(b) {
 		// Its content is turned: how far it reaches down is along its
-		// lines, and across, how far they go on (to the right for
-		// vertical-lr, else to the left).
+		// lines, and across, how far they go on.
 		wr := b.Children[0]
-		top, right, bottom, _ := reach(b, wr)
-		if b.Style.WritingMode == "vertical-lr" {
+		top, right, bottom, left := reach(b, wr)
+		if rtl(b) {
+			right = -left
+		}
+		switch wm := flowOf(b); {
+		case turn(wm) == 0: // (horizontal, in a turned flow)
+			return right, bottom
+		case wm == "vertical-lr":
 			return top, right
+		case turn(wm) < 0:
+			return bottom, -right
 		}
 		return -bottom, right
 	}
 	top, right, bottom, left := reach(b, b)
 	fromRight, fromBottom := startsAt(b)
+	if _, lr := turnedIn(b); lr {
+		fromBottom = !fromBottom // (it's been turned over)
+	}
 	if fromRight {
 		right = -left
 	}
 	if fromBottom {
 		bottom = -top
 	}
-	return right, bottom
+	return asSeen(b, right, bottom)
 }
 
 // Extent is the size of what's in b, scrolled to or not, and Client that
@@ -107,28 +118,47 @@ func Reach(b *Box) (x, y float32) {
 // clientHeight.
 func Extent(b *Box) (w, h float32) {
 	w, h = Client(b)
-	if orthogonal(b) {
-		top, right, bottom, _ := reach(b, b.Children[0])
-		if b.Style.WritingMode == "vertical-lr" {
-			return w + top, h + right
-		}
-		return w + bottom, h + right
+	x, y := Reach(b)
+	return w + max(x, -x), h + max(y, -y)
+}
+
+// asSeen is the offset (x, y) in the flow b is in as it is on the page,
+// and ofFlow the other way round: a turned flow (vertical.go) has its own
+// directions.
+func asSeen(b *Box, x, y float32) (float32, float32) {
+	switch way, _ := turnedIn(b); way {
+	case 1:
+		return -y, x
+	case -1:
+		return y, -x
 	}
-	top, right, bottom, left := reach(b, b)
-	fromRight, fromBottom := startsAt(b)
-	if fromRight {
-		right = left
+	return x, y
+}
+
+func ofFlow(b *Box, x, y float32) (float32, float32) {
+	switch way, _ := turnedIn(b); way {
+	case 1:
+		return y, -x
+	case -1:
+		return -y, x
 	}
-	if fromBottom {
-		bottom = top
+	return x, y
+}
+
+// seenStyle is b's style as it's said, not turned as its flow is.
+func seenStyle(b *Box) *style.Style {
+	if b.vstyle != nil && b.vorig != nil {
+		return b.vorig
 	}
-	switch in, lr := turnedIn(b); {
-	case in == 0:
-		return w + right, h + bottom
-	case lr:
-		return w + top, h + right
+	return b.Style
+}
+
+// movedBy is how far what's in b is scrolled, in the flow b is in.
+func (pg *Page) movedBy(b *Box) (x, y float32) {
+	if x, y = pg.scrollOf(b); x == 0 && y == 0 {
+		return 0, 0
 	}
-	return w + bottom, h + right
+	return ofFlow(b, x, y)
 }
 
 // startsAt says whether what's in b starts at its right and at its bottom,
@@ -187,7 +217,7 @@ func turnedIn(b *Box) (way int, lr bool) {
 			if q.Parent == nil || q.Parent.Style == nil {
 				return 1, false
 			}
-			wm := q.Parent.Style.WritingMode
+			wm := flowOf(q.Parent)
 			return turn(wm), wm == "vertical-lr"
 		}
 	}
@@ -582,7 +612,7 @@ func (pg *Page) ScrollFor(b *Box, dx, dy float32) *dom.Node {
 		}
 		x, y := pg.scrollOf(b)
 		if Within(x+dx, mx) != x || Within(y+dy, my) != y ||
-			dy != 0 && my != 0 && b.Style.Contains(1) || dx != 0 && mx != 0 && b.Style.Contains(0) {
+			dy != 0 && my != 0 && seenStyle(b).Contains(1) || dx != 0 && mx != 0 && seenStyle(b).Contains(0) {
 			return b.Node
 		}
 	}
@@ -607,7 +637,7 @@ func (pg *Page) ScrollIn(n *dom.Node, o [2]float32, script bool) [2]float32 {
 		return [2]float32{}
 	}
 	mx, my := pg.ScrollRange(b)
-	hx, hy := b.Style.OverflowX == "hidden", b.Style.OverflowY == "hidden"
+	hx, hy := seenStyle(b).OverflowX == "hidden", seenStyle(b).OverflowY == "hidden"
 	if (hx || hy) && b.Kind != Inline && b.Replaced == nil {
 		if !script {
 			at := pg.ScrollAt(n)

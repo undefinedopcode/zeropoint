@@ -36,11 +36,12 @@ func ScrollsOn(b *Box, horizontal bool) bool {
 	if !scrolls(b) {
 		return false
 	}
-	o, clip := b.Style.OverflowY, uint8(2)
+	s := seenStyle(b)
+	o, clip := s.OverflowY, uint8(2)
 	if horizontal {
-		o, clip = b.Style.OverflowX, 1
+		o, clip = s.OverflowX, 1
 	}
-	return o != "visible" && o != "clip" && uint8(b.Style.OverflowClip)&clip == 0
+	return o != "visible" && o != "clip" && uint8(s.OverflowClip)&clip == 0
 }
 
 // AcrossAxis says whether axis (block, inline, x or y) runs across c (nil:
@@ -48,7 +49,7 @@ func ScrollsOn(b *Box, horizontal bool) bool {
 func (pg *Page) AcrossAxis(c *Box, axis string) bool {
 	s := pg.rootStyle()
 	if c != nil {
-		s = c.Style
+		s = seenStyle(c)
 	}
 	vertical := s != nil && s.WritingMode != "" && s.WritingMode != "horizontal-tb"
 	switch axis {
@@ -124,7 +125,7 @@ func (pg *Page) ScrollAxisOf(c *Box, axis string, vx, vy float32) (a ScrollAxis,
 		if !scrolls(c) {
 			return a, false
 		}
-		s = c.Style
+		s = seenStyle(c)
 	}
 	mode := ""
 	if s != nil {
@@ -144,6 +145,7 @@ func (pg *Page) ScrollAxisOf(c *Box, axis string, vx, vy float32) (a ScrollAxis,
 		sx, sy = vx, vy
 	} else {
 		x, y, w, h = paddingBox(c)
+		w, h = Client(c)
 		mx, my = Reach(c)
 		if s.OverflowX == "clip" || s.OverflowX == "visible" {
 			mx = 0

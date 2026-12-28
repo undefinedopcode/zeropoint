@@ -11,7 +11,7 @@ import (
 
 // isSticky says whether b sticks.
 func isSticky(b *Box) bool {
-	return b.Kind != Inline && b.Style != nil && b.Style.Position == "sticky"
+	return b.Style != nil && b.Style.Position == "sticky"
 }
 
 // stickyIn is the box b is kept in: the block it's in, and for a part of a
@@ -39,15 +39,19 @@ func rtlIn(b *Box) bool {
 // stickyScroller is what b sticks to the view of across (axis 0) or down,
 // and whether it's the viewport, with b in a box fixed in it.
 func (pg *Page) stickyScroller(b *Box, axis int) (sc *Box, fixed bool) {
+	if way, _ := turnedIn(b); way != 0 {
+		axis = 1 - axis // (as it's seen)
+	}
 	for sc = Holder(b); sc != nil; sc = Holder(sc) {
 		if pg.cutsOff(sc) {
-			o := sc.Style.OverflowX
+			s := seenStyle(sc)
+			o := s.OverflowX
 			if axis == 1 {
-				o = sc.Style.OverflowY
+				o = s.OverflowY
 			}
 			// (clip beside auto computes as hidden here, but isn't a scroller
 			// that way)
-			if o != "clip" && o != "visible" && sc.Style.OverflowClip&(1<<axis) == 0 {
+			if o != "clip" && o != "visible" && s.OverflowClip&(1<<axis) == 0 {
 				return sc, false
 			}
 		}
@@ -60,7 +64,7 @@ func (pg *Page) stickyScroller(b *Box, axis int) (sc *Box, fixed bool) {
 
 // sticky is how far b is moved now, if it sticks.
 func (pt *painter) sticky(b *Box) (dx, dy float32) {
-	if b.Kind == Inline || b.Style.Position != "sticky" || pt.pg.Paged != nil {
+	if b.Style.Position != "sticky" || pt.pg.Paged != nil {
 		return 0, 0
 	}
 	cb := stickyIn(b)
@@ -68,6 +72,9 @@ func (pt *painter) sticky(b *Box) (dx, dy float32) {
 		return 0, 0
 	}
 	in := b.Style.Inset
+	if b.lr {
+		in[0], in[2] = in[2], in[0] // (its flow's been turned over)
+	}
 	if !in[1].IsAuto() || !in[3].IsAuto() {
 		dx = pt.stuck(b, cb, 0, in[3], in[1])
 	}
@@ -86,36 +93,46 @@ func (pt *painter) stuck(b, cb *Box, axis int, near, far style.Length) float32 {
 	var lo, hi float32
 	sc, fixed := pg.stickyScroller(b, axis)
 	if sc == nil {
-		view, at := pt.vw, pt.sx
-		if view == 0 {
-			view = pg.W
-		}
-		if axis == 1 {
-			view, at = pt.vh, pt.sy
+		at := [4]float32{pt.sx, pt.sy, pt.vw, pt.vh}
+		if at[2] == 0 {
+			at[2] = pg.W
 		}
 		if fixed {
-			at = 0 // (in a fixed box, which doesn't scroll)
+			at[0], at[1] = 0, 0 // (in a fixed box, which doesn't scroll)
 		}
-		lo, hi = at, at+view
+		at = turnedInto(b, nil, at)
+		lo, hi = at[axis], at[axis]+at[2+axis]
 	} else {
-		x, y, w, h := paddingBox(sc)
-		ox, oy := pg.scrollOf(sc)
-		if axis == 0 {
-			lo, hi = x+ox+sc.P[3], x+ox+w-sc.P[1]
-		} else {
-			lo, hi = y+oy+sc.P[0], y+oy+h-sc.P[2]
-		}
+		x, y, w, h := sc.ContentBox()
+		at := turnedInto(b, sc, [4]float32{x, y, w, h})
+		var by [2]float32
+		by[0], by[1] = pg.scrollOf(sc)
+		by[0], by[1] = ofFlow(b, by[0], by[1])
+		lo, hi = at[axis]+by[axis], at[axis]+by[axis]+at[2+axis]
 	}
 	size := max(0, hi-lo)
 
 	// Where it is, and how far it may go: the room its containing block
 	// has for its margin box (for its scroller, all that scrolls there).
-	at, to := b.X, b.X+b.W
+	bx, by, bw, bh := b.X, b.Y, b.W, b.H
+	if b.Kind == Inline {
+		r, ok := piecesRound(b)
+		if !ok {
+			return 0
+		}
+		bx, by, bw, bh = r[0], r[1], r[2], r[3]
+	}
+	at, to := bx, bx+bw
 	x, y, w, h := cb.ContentBox()
+	if cb.vwrap {
+		w, h = h, w // (what's in it is there before it's turned)
+	}
 	c0, c1, m0, m1 := x, x+w, b.M[3], b.M[1]
 	if axis == 1 {
-		at, to = b.Y, b.Y+b.H
-		c0, c1, m0, m1 = y, y+h, b.M[0], b.M[2]
+		at, to = by, by+bh
+		if c0, c1, m0, m1 = y, y+h, b.M[0], b.M[2]; b.Kind == Inline {
+			m0, m1 = 0, 0
+		}
 	}
 	if axis == 0 {
 		// (what's left over, right to left, isn't a margin, nor what auto
@@ -129,8 +146,9 @@ func (pt *painter) stuck(b, cb *Box, axis int, near, far style.Length) float32 {
 			m1 = 0
 		}
 	}
-	if cb == sc {
-		rx, ry := Reach(cb)
+	if cb == sc || cb.vwrap && cb.Parent == sc && sc != nil {
+		rx, ry := Reach(sc)
+		rx, ry = ofFlow(b, rx, ry)
 		if axis == 1 && ry < 0 {
 			c0 += ry
 		} else if axis == 1 {
@@ -189,6 +207,63 @@ func (pt *painter) stuck(b, cb *Box, axis int, near, far style.Length) float32 {
 		}
 	}
 	return d
+}
+
+// piecesRound is the rectangle round inline box b's pieces on its lines, where
+// it was laid out.
+func piecesRound(b *Box) (r [4]float32, ok bool) {
+	in := b.Parent
+	for in != nil && in.Kind == Inline {
+		in = in.Parent
+	}
+	if in == nil {
+		return
+	}
+	for _, ln := range in.Lines {
+		for i := range ln.Frags {
+			f := &ln.Frags[i]
+			if f.Kind != FragBox || f.Box != b {
+				continue
+			}
+			if !ok {
+				r, ok = [4]float32{f.X, f.Y, f.X + f.W, f.Y + f.H}, true
+				continue
+			}
+			r = [4]float32{min(r[0], f.X), min(r[1], f.Y), max(r[2], f.X+f.W), max(r[3], f.Y+f.H)}
+		}
+	}
+	r[2], r[3] = r[2]-r[0], r[3]-r[1]
+	return r, ok
+}
+
+// stuckInline is how far what's in inline box b (nil: none) on the lines
+// is moved by it, and the inline boxes it's in, sticking.
+func (pt *painter) stuckInline(b *Box) (dx, dy float32) {
+	for ; b != nil && b.Kind == Inline; b = b.Parent {
+		if isSticky(b) {
+			x, y := pt.sticky(b)
+			dx, dy = dx+x, dy+y
+		}
+	}
+	return dx, dy
+}
+
+// turnedInto is rectangle r, in the flow box from is in (nil: the page's),
+// in the flow b, in it, is in: before the turned blocks between are turned.
+func turnedInto(b, from *Box, r [4]float32) [4]float32 {
+	for a := b.Parent; a != nil && a != from; a = a.Parent {
+		if !a.vwrap {
+			continue
+		}
+		r = turnedInto(a, from, r)
+		o := a.Style.TransformOriginX.Resolve(0)
+		x, y := r[0]-a.X-o, r[1]-a.Y-o
+		if a.clockwise() {
+			return [4]float32{a.X + o + y, a.Y + o - x - r[2], r[3], r[2]}
+		}
+		return [4]float32{a.X + o - y - r[3], a.Y + o + x, r[3], r[2]}
+	}
+	return r
 }
 
 // Stuck is how far n's box is moved in the view because it sticks.

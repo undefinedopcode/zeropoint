@@ -251,7 +251,9 @@ func (pg *Page) SnapScroll(n *dom.Node, from [2]float32, directional bool) bool 
 	}
 	t := c.Style.SnapType
 	mx, my := pg.ScrollRange(c)
-	x, y := pg.scrollOf(c)
+	mx, my = ofFlow(c, mx, my)
+	from[0], from[1] = ofFlow(c, from[0], from[1])
+	x, y := pg.movedBy(c)
 	xs, ys := pg.snapPoints(c, t)
 	p := pg.portOf(c)
 	nx, okx := choose(xs, from[0], x, mx, p.w/3, directional, t.Mandatory)
@@ -262,6 +264,7 @@ func (pg *Page) SnapScroll(n *dom.Node, from [2]float32, directional bool) bool 
 	if pg.Scroll == nil {
 		pg.Scroll = map[*dom.Node][2]float32{}
 	}
+	nx, ny = asSeen(c, nx, ny)
 	pg.Scroll[n] = [2]float32{nx, ny}
 	return true
 }
@@ -391,12 +394,6 @@ func (pg *Page) areaIntoView(b, c *Box, n *dom.Node, aim Aim, at [2]float32, rec
 				p := pg.portOf(c)
 				o := v.pt.where(c, false, c.Y).rect(p.x, p.y, p.w, p.h)
 				dx, dy := align(r[0], r[2], o[0], o[2], ax, 0), align(r[1], r[3], o[1], o[3], ay, 0)
-				switch way, _ := turnedIn(c); way { // (it's scrolled in its flow's own directions)
-				case 1:
-					dx, dy = dy, -dx
-				case -1:
-					dx, dy = -dy, dx
-				}
 				cx, cy := pg.scrollOf(c)
 				pg.ScrollPut(c.Node, [2]float32{cx + dx, cy + dy}, true)
 				r, _ = rect(v)

@@ -325,7 +325,7 @@ func edges(b *Box, cbW float32) {
 // bfcRoot says whether b lays its content out on its own, so its margins
 // don't collapse with its children's.
 func bfcRoot(b *Box, root bool) bool {
-	if root || b.Kind == Atomic || b.legend {
+	if root || b.Kind == Atomic || b.legend || orthogonal(b) {
 		return true
 	}
 	if n := b.Node; n != nil && (n.Is(atom.Button) || n.Is(atom.Fieldset)) && b.Pseudo == "" && !b.Anonymous {
