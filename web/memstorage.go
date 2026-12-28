@@ -33,46 +33,7 @@ func ForgetStorage(dir string) {
 	if !strings.HasPrefix(dir, memoryStorage) {
 		return
 	}
-	of := dir + "\x00"
-	storesMu.Lock()
-	forgetKeys(stores, of)
-	storesMu.Unlock()
-
-	opfsReg.Lock()
-	forgetKeys(opfsReg.stores, of)
-	opfsReg.Unlock()
-
-	cacheState.Lock()
-	forgetKeys(cacheState.stores, of)
-	cacheState.Unlock()
-
-	localReg.Lock()
-	forgetKeys(localReg.stores, of)
-	localReg.Unlock()
-
-	idbReg.Lock()
-	forgetKeys(idbReg.origins, of)
-	idbUnlock()
-
-	var fs []func()
-	swState.Lock()
-	for k, r := range swState.regs {
-		if strings.HasPrefix(k, of) {
-			delete(swState.regs, k)
-			r.uninstalling = true
-			fs = append(fs, r.clear()...)
-		}
-	}
-	swState.Unlock()
-	swDo(fs)
-}
-
-func forgetKeys[T any](m map[string]T, prefix string) {
-	for k := range m {
-		if strings.HasPrefix(k, prefix) {
-			delete(m, k)
-		}
-	}
+	dropStorage(dir, "")
 }
 
 // NewClient is a client for a NetFetcher whose connections are its own:

@@ -211,7 +211,17 @@ func resized(b []byte, size int64) []byte {
 
 // diskFS keeps files under dir, by their names, escaped where a file
 // system wouldn't have them (or would take them for another).
-type diskFS struct{ dir string }
+type diskFS struct {
+	dir string
+	key string // its origin's storage key
+}
+
+// mark notes whose files they are, beside them (StoredSites).
+func (d *diskFS) mark() {
+	if _, err := os.Stat(d.dir + originFile); err != nil && d.key != "" {
+		os.WriteFile(d.dir+originFile, []byte(d.key), 0o600)
+	}
+}
 
 // diskName is a name's on disk: %XX for all but plain characters, so
 // that names differing in case stay apart where the disk ignores it.
@@ -305,13 +315,16 @@ func (d *diskFS) list(path []string) (out []opfsEntry) {
 
 func (d *diskFS) mkdir(path []string) error {
 	d.named(path)
-	return os.MkdirAll(d.path(path), 0o700)
+	err := os.MkdirAll(d.path(path), 0o700)
+	d.mark()
+	return err
 }
 
 func (d *diskFS) create(path []string) error {
 	if err := os.MkdirAll(d.path(path[:len(path)-1]), 0o700); err != nil {
 		return err
 	}
+	d.mark()
 	d.named(path)
 	f, err := os.OpenFile(d.path(path), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
@@ -410,7 +423,7 @@ func opfsOf(dir, key string) *opfsStore {
 			s.quota = min(s.quota, 1<<30) // (it's in memory)
 		} else {
 			sum := sha256.Sum256([]byte(key))
-			s.fs = &diskFS{filepath.Join(dir, "opfs", hex.EncodeToString(sum[:16]))}
+			s.fs = &diskFS{filepath.Join(dir, "opfs", hex.EncodeToString(sum[:16])), key}
 		}
 		s.used = s.fs.usage()
 		opfsReg.stores[id] = s
