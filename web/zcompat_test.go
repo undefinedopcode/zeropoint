@@ -57,3 +57,28 @@ JSON.stringify(out)`)
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// Paint Timing's look at the page is the engine's: a page that has
+// replaced what it might go by isn't asked, and the biggest thing in view
+// is found among the hidden, the clear and what's out of view.
+func TestContentful(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body style="margin:0"><script>
+Element.prototype.getBoundingClientRect = function () { window.asked = 1; return {}; };
+window.getComputedStyle = function () { window.asked = 1; return {}; };
+var lcp = [];
+new PerformanceObserver(function (l) { l.getEntries().forEach(function (e) { lcp.push(e.element.id + ":" + e.size); }); }).observe({type: "largest-contentful-paint", buffered: true});
+</script>
+<div style="opacity:0"><p id=clear style="height:300px">clear</p></div>
+<p id=hidden style="visibility:hidden;height:300px">hidden</p>
+<div style="height:90px;width:400px;margin:0" id=empty></div>
+<p id=small style="margin:0;width:100px;height:20px">small</p>
+<p id=big style="margin:0;width:200px;height:30px">big</p>
+<p id=below style="margin-top:900px;height:400px">below</p>`), "https://e.com/")
+	for i := 0; i < 6; i++ {
+		z.Settle(testText, 800, 1000, 50*time.Millisecond)
+	}
+	waitJS(t, z, `lcp.length > 0`)
+	if got := eval(t, z, `lcp.join() + " " + performance.getEntriesByName("first-contentful-paint").length + " " + window.asked`); got != "big:6000 1 undefined" {
+		t.Errorf("got %s", got)
+	}
+}

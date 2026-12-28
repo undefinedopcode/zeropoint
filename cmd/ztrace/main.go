@@ -79,6 +79,24 @@ type trace struct {
 	lines   []line
 	css     []refused
 	entries []entry
+	perf    *perf
+}
+
+type perfEvent struct {
+	Name, Cat, Ph string
+	TS, Dur       int64
+	TID           int
+	Args          struct{ What string }
+}
+
+// perf is a recording, in the trace event format.
+type perf struct {
+	TookMs      float64
+	TraceEvents []perfEvent
+	Functions   []struct {
+		Name, At        string
+		SelfMs, TotalMs float64
+	}
 }
 
 // most is as much of one part as is read.
@@ -125,6 +143,12 @@ func read(name string) (*trace, error) {
 	}
 	if b := part("css.json"); b != nil {
 		if err := json.Unmarshal(b, &tr.css); err != nil {
+			return nil, err
+		}
+	}
+	if b := part("performance.json"); b != nil {
+		tr.perf = &perf{}
+		if err := json.Unmarshal(b, tr.perf); err != nil {
 			return nil, err
 		}
 	}
@@ -304,6 +328,54 @@ func (r report) summary(tr *trace) {
 		})
 	}
 	r.requests(tr)
+	if tr.perf != nil {
+		r.perf(tr.perf)
+	}
+}
+
+// perf says what a recording has: the longest things the page's thread
+// did, the scripts that had it laid out as they ran, and the functions.
+func (r report) perf(p *perf) {
+	r.head("Recorded: %s", took(p.TookMs))
+	type place struct {
+		where string
+		n     int
+		ms    float64
+	}
+	var forced []place
+	evs := slices.Clone(p.TraceEvents)
+	evs = slices.DeleteFunc(evs, func(e perfEvent) bool { return e.Ph != "X" || e.TID != 1 })
+	for _, e := range evs {
+		if !strings.HasPrefix(e.Name, "forced ") {
+			continue
+		}
+		i := slices.IndexFunc(forced, func(p place) bool { return p.where == e.Args.What })
+		if i < 0 {
+			i = len(forced)
+			forced = append(forced, place{where: e.Args.What})
+		}
+		forced[i].n++
+		forced[i].ms += float64(e.Dur) / 1000
+	}
+	slices.SortStableFunc(evs, func(a, b perfEvent) int { return cmp.Compare(b.Dur, a.Dur) })
+	r.head("The longest things the page did")
+	r.rows(min(len(evs), 12), func(i int) string {
+		return fmt.Sprintf("%8s  at %-8s %s %s", took(float64(evs[i].Dur)/1000), took(float64(evs[i].TS)/1000), plain(evs[i].Name, 30), plain(evs[i].Args.What, r.wide))
+	})
+	if len(forced) > 0 {
+		slices.SortStableFunc(forced, func(a, b place) int { return cmp.Compare(b.ms, a.ms) })
+		r.head("Scripts that had the page styled or laid out as they ran: %d", len(forced))
+		r.rows(len(forced), func(i int) string {
+			return fmt.Sprintf("%8s %6d×  %s", took(forced[i].ms), forced[i].n, plain(cmp.Or(forced[i].where, "(the browser, not a script)"), r.wide))
+		})
+	}
+	if len(p.Functions) > 0 {
+		r.head("Functions (by themselves, and with what they call)")
+		r.rows(len(p.Functions), func(i int) string {
+			f := p.Functions[i]
+			return fmt.Sprintf("%8s %8s  %s  %s", took(f.SelfMs), took(f.TotalMs), plain(f.Name, 40), plain(f.At, r.wide))
+		})
+	}
 }
 
 func (r report) requests(tr *trace) {

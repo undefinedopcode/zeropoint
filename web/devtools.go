@@ -33,15 +33,16 @@ type DevTools struct {
 	// says (Zero.SaveTrace, or Zero.HAR), secrets with what lets others
 	// be them left in.
 	Save func(z *Zero, har, secrets bool)
-	Tab  string // the panel shown: DevElements, DevConsole or DevNetwork
+	Tab  string // the panel shown: DevElements, DevConsole, DevNetwork or DevPerformance
 
 	net      devNet
 	els      devElements
+	perf     devPerf
 	asked    atomic.Bool // the page's menu asked to inspect
 	hooked   *Zero
 	saveMenu bool
 	watched  *Zero // it's been asked to keep bodies
-	seen     [3]uint64
+	seen     [4]uint64
 
 	prompt   string
 	history  []string
@@ -62,9 +63,10 @@ var DevToolsKinds = []struct{ Key, Label, Levels string }{
 
 // The devtools' panels (DevTools.Tab).
 const (
-	DevElements = "elements"
-	DevConsole  = "console"
-	DevNetwork  = "network"
+	DevElements    = "elements"
+	DevPerformance = "performance"
+	DevConsole     = "console"
+	DevNetwork     = "network"
 )
 
 // NewDevTools is a closed DevTools whose elements' IDs start with id.
@@ -95,7 +97,7 @@ func (d *DevTools) Event(z *Zero, ev zp.Event) bool {
 	if d.Filter.Event(ev) {
 		return true
 	}
-	if d.netEvent(z, ev) || d.elementsEvent(z, ev) {
+	if d.netEvent(z, ev) || d.elementsEvent(z, ev) || d.perfEvent(z, ev) {
 		return true
 	}
 	switch e := ev.(type) {
@@ -309,8 +311,8 @@ func (d *DevTools) Changed(z *Zero) bool {
 }
 
 // now is what's changed as there's more to show.
-func (d *DevTools) now(z *Zero) [3]uint64 {
-	return [3]uint64{z.ConsoleSeq(), z.RequestsSeq(), z.inspectSeq()}
+func (d *DevTools) now(z *Zero) [4]uint64 {
+	return [4]uint64{z.ConsoleSeq(), z.RequestsSeq(), z.inspectSeq(), z.perfSeq()}
 }
 
 // Panel is the devtools panel alone (for apps that place it themselves).
@@ -320,7 +322,7 @@ func (d *DevTools) Panel(t *zp.Theme, z *Zero) *zp.El {
 	if z != nil {
 		d.seen = d.now(z)
 	}
-	top := zp.Row(zp.Segmented(t, id+".tab", []zp.Option{{Value: DevElements, Label: "Elements"}, {Value: DevConsole, Label: "Console"}, {Value: DevNetwork, Label: "Network"}}, d.Tab).Shrink(0), zp.Spacer()).
+	top := zp.Row(zp.Segmented(t, id+".tab", []zp.Option{{Value: DevElements, Label: "Elements"}, {Value: DevConsole, Label: "Console"}, {Value: DevNetwork, Label: "Network"}, {Value: DevPerformance, Label: "Performance"}}, d.Tab).Shrink(0), zp.Spacer()).
 		Gap(6).Align(zp.Center).Padding(4, 8).Shrink(0)
 	if d.Save != nil && z != nil {
 		top.Kids(zp.SplitButton(t, id+".save", zp.Text("Save trace"), d.saveMenu, zp.Menu(t,
@@ -334,6 +336,8 @@ func (d *DevTools) Panel(t *zp.Theme, z *Zero) *zp.El {
 	switch d.Tab {
 	case DevNetwork:
 		body = append(body, d.netPanel(t, z))
+	case DevPerformance:
+		body = append(body, d.perfPanel(t, z))
 	case DevElements:
 		body = append(body, d.elementsPanel(t, z))
 	default:

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
@@ -24,7 +25,10 @@ type Timeline struct {
 	requests []*RequestTiming
 	spans    []Span
 	marks    []Mark
-	budget   int // frames whose scripts ran out of time with tasks left
+	idle     atomic.Bool // not recording now
+	own      bool        // an engine's, for the devtools (perfrecord.go)
+	full     bool        // spans were left out
+	budget   int         // frames whose scripts ran out of time with tasks left
 }
 
 // RequestTiming is one request's.
@@ -76,18 +80,23 @@ func (t *Timeline) update(f func()) {
 
 // span records time spent since start.
 func (t *Timeline) span(kind, name string, start time.Time) {
-	if t == nil {
+	if !t.recording() {
 		return
 	}
 	d := time.Since(start)
 	t.mu.Lock()
+	if t.own && (len(t.spans) >= perfSpans || start.Before(t.start)) {
+		t.full = t.full || len(t.spans) >= perfSpans
+		t.mu.Unlock()
+		return
+	}
 	t.spans = append(t.spans, Span{kind, name, start, d})
 	t.mu.Unlock()
 }
 
 // mark records a milestone, the first time it's reached (by name).
 func (t *Timeline) mark(name string) {
-	if t == nil {
+	if !t.recording() {
 		return
 	}
 	t.mu.Lock()

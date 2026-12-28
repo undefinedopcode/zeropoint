@@ -56,9 +56,10 @@ type Zero struct {
 	navDoc *zeroDoc
 	// hadPage: it's shown a page, not just the blank it began with.
 	hadPage bool
-	con     consoleBuf // the console's lines (zconsole.go)
-	net     netLog     // its requests (netrecord.go)
-	ins     inspector  // what devtools show of its page (inspect.go)
+	con     consoleBuf   // the console's lines (zconsole.go)
+	net     netLog       // its requests (netrecord.go)
+	rec     perfRecorder // the devtools' recording (perfrecord.go)
+	ins     inspector    // what devtools show of its page (inspect.go)
 	fetch   Fetcher
 	// resources are what the page has fetched (Resource Timing).
 	resources resourceLog
@@ -446,7 +447,7 @@ func NewZero(o ZeroOptions) *Zero {
 		f = ff.f
 	}
 	z := &Zero{dark: o.Dark, followFn: o.Follow, hist: NewHistory(), images: map[string]*zeroImage{},
-		scripts: o.Scripts, consoleFn: o.Console, storageDir: o.StorageDir, tl: o.Timeline, audioOut: o.Audio, autoplay: o.Autoplay,
+		scripts: o.Scripts, consoleFn: o.Console, storageDir: o.StorageDir, tl: cmp.Or(o.Timeline, idleTimeline()), audioOut: o.Audio, autoplay: o.Autoplay,
 		capture: o.Capture, perms: o.Permissions, notifier: o.Notifier, gamepads: o.Gamepads, speech: o.Speech, recognizer: o.Recognizer, credStore: o.Credentials, credPrompt: o.CredentialPrompt, protoHandlers: o.ProtocolHandlers, rtcLoopback: o.RTCLoopbackOnly, noRTC: o.NoWebRTC, noWindows: o.NoWindows, downloadFn: o.Download, menuItems: o.MenuItems, iconsOn: o.Icons, nowPlaying: o.NowPlaying, dialogs: dialogs{fn: o.Dialogs}, pipOpen: o.PictureInPicture, chooseFn: o.ChooseFiles, blockerState: blockerState{blocker: o.Blocker}}
 	z.fetch = &frameFetcher{f: f, z: z}
 	z.prefDark.Store(o.Dark)
@@ -711,6 +712,9 @@ func (z *Zero) Stop() {
 }
 
 func (z *Zero) doClose() {
+	if z.host == nil {
+		z.StopRecording() // (its sampling is for all tabs)
+	}
 	z.leavePage()
 	z.leavePopups()
 	z.closeFrames(nil)
@@ -1215,10 +1219,20 @@ func (z *Zero) forced(kind string) string {
 	return kind
 }
 
+// forcedBy is, for the timeline, where the script is that has the page
+// laid out in the middle of it ("": none does).
+func (z *Zero) forcedBy() string {
+	if !z.laying || z.js == nil || z.js.closed || !z.tl.recording() {
+		return ""
+	}
+	_, at := z.js.callerSource()
+	return at
+}
+
 // frameName is, for the timeline, the frame's page ("" for the page's
 // own engine).
 func (z *Zero) frameName() string {
-	if z.host == nil || z.tl == nil {
+	if z.host == nil || !z.tl.recording() {
 		return ""
 	}
 	return "frame " + z.pageURL().String()
@@ -1253,13 +1267,13 @@ func (z *Zero) layoutDoc(d *zeroDoc, v laidFor) {
 	z.cur, z.laid, z.viewed.img = d, v, v.img
 	t := time.Now()
 	page := z.styleDoc(d, v)
-	z.tl.span(z.forced("style"), "", t)
+	z.tl.span(z.forced("style"), z.forcedBy(), t)
 	t1 := time.Now()
 	if page == nil {
 		page = z.lay(d, v.ts, v.w, v.h)
 	}
 	z.page = page
-	z.tl.span(z.forced("layout"), "", t1)
+	z.tl.span(z.forced("layout"), z.forcedBy(), t1)
 	z.laidOut(d, v)
 	z.laidAt = time.Now()
 	z.laidTook = z.laidAt.Sub(t)
@@ -1292,7 +1306,7 @@ func (z *Zero) takeNeeds(d *zeroDoc, ts *text.System) (afresh bool) {
 // animations, and takes both into the page: false if it must be laid out
 // for them.
 func (z *Zero) restyleDoc(d *zeroDoc) bool {
-	defer z.tl.span("restyle", "", time.Now())
+	defer z.tl.span(z.forced("restyle"), z.forcedBy(), time.Now())
 	if d.dom.Root.Dirty&dom.ChildStyleDirty != 0 || len(d.styler.Changes) > 0 {
 		z.changed() // (restyled: perhaps to the same, but shown again)
 	}
@@ -1576,7 +1590,7 @@ func (z *Zero) paint(p *zp.Painter) {
 	z.paintCaret(p)
 	z.paintCarried(p)
 	z.tl.span("paint", "", pt)
-	if z.tl != nil && z.host == nil && z.cur != z.seenDoc && z.showsSomething() {
+	if z.tl.recording() && z.host == nil && z.cur != z.seenDoc && z.showsSomething() {
 		z.seenDoc = z.cur
 		z.mark("first paint") // (of something to see)
 	}
@@ -1702,6 +1716,9 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 	k := z.zoomed()
 	z.mu.Unlock()
 	e.X, e.Y = e.X/k, e.Y/k // into the page's pixels
+	if z.host == nil && e.Action != zp.WebLeave {
+		defer z.tl.span("event", map[zp.WebPointerAction]string{zp.WebMove: "pointer moved", zp.WebPress: "press", zp.WebRelease: "release"}[e.Action], time.Now())
+	}
 	if z.hover != "" && z.statusDodges(z.px, z.py) != z.statusDodges(e.X, e.Y) {
 		z.redraw() // the link's status moves
 	}
@@ -2038,6 +2055,9 @@ func (z *Zero) doKey(e zp.WebKey) bool {
 	if z.inYield() {
 		z.afterYield(func() { z.Key(e) })
 		return true
+	}
+	if z.host == nil {
+		defer z.tl.span("event", "key", time.Now())
 	}
 	if z.host == nil && (z.carryKey(e) || z.lockKey(e) || z.fsKey(e)) {
 		return true // (Escape leaves fullscreen; it's no activation)

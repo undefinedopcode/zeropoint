@@ -166,6 +166,7 @@ func main() {
 			log.Fatal("-trace is for -engine zero")
 		}
 		z.RecordBodies(true)
+		z.StartRecording()
 	}
 
 	app, err := zp.NewApp()
@@ -298,6 +299,7 @@ func saveTrace(name string, z *web.Zero, pic image.Image) error {
 	if err != nil {
 		return err
 	}
+	z.StopRecording()
 	err = z.SaveTrace(f, web.TraceOptions{App: "webshot", Picture: pic})
 	return errors.Join(err, f.Close())
 }

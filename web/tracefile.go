@@ -68,6 +68,8 @@ trace.json     what it was run by, and what's here in numbers
 console.txt    the console's lines
 console.jsonl  the same, a JSON object each
 network.har    the requests (HAR 1.2: other browsers' developer tools open it)
+performance.json  what it spent its time on, if that was recorded (Chrome's
+               devtools and ui.perfetto.dev open it)
 css.json       the page's CSS that the engine didn't take
 page.html      the page as it was, each element with its box and styles (data-zp)
 page.png       what it looked like, if it was pictured
@@ -197,6 +199,12 @@ func (z *Zero) SaveTrace(w io.Writer, o TraceOptions) error {
 	add("console.jsonl", jsonl.Bytes())
 	add("network.har", har)
 	add("css.json", refused)
+	if r := z.LastRecording(); r != nil && err == nil {
+		var b []byte
+		if b, err = json.Marshal(r.cleaned(clean)); err == nil {
+			add("performance.json", b)
+		}
+	}
 	add("page.html", []byte(html))
 	if o.Picture != nil {
 		var b bytes.Buffer

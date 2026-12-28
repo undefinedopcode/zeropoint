@@ -163,6 +163,7 @@ type scriptEnv struct {
 	// waiting to be.
 	onLayout     callable
 	layoutQueued bool
+	contentPuts  int // (contentful)
 	// onSeen is called each frame the page is laid out for, while
 	// IntersectionObservers watch (host.onSeen).
 	onSeen callable

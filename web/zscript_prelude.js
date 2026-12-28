@@ -3280,48 +3280,9 @@
     };
     def(g, "LargestContentfulPaint", LargestContentfulPaint);
     var painted = false, fcp = false, lcpOn = false, lcpDone = false, lcpChecks = 0, lcpSize = 0, lcpEntries = [];
-    // paintable: in view, visible and not transparent (an element's).
-    function paintable(el) {
-      var r = el.getBoundingClientRect();
-      if (r.width <= 0 || r.height <= 0 || r.bottom <= 0 || r.right <= 0 || r.top >= g.innerHeight || r.left >= g.innerWidth) return 0;
-      var cs = g.getComputedStyle(el);
-      if (cs.visibility === "hidden" || cs.visibility === "collapse") return 0;
-      for (var x = el; x && x.nodeType === 1; x = x.parentElement) if (Number(g.getComputedStyle(x).opacity) <= 0) return 0;
-      return (Math.min(r.right, g.innerWidth) - Math.max(r.left, 0)) * (Math.min(r.bottom, g.innerHeight) - Math.max(r.top, 0));
-    }
-    // contentful: an image that's loaded, a video's poster, an SVG, a
-    // canvas, text (an element with some of its own), or a background
-    // image.
-    function contentful(el) {
-      var tag = el.localName;
-      if (tag === "img") return el.complete && el.naturalWidth > 0 ? "image" : "";
-      if (tag === "video") return el.poster ? "image" : "";
-      if (tag === "svg" || tag === "canvas") return "image";
-      if (tag === "script" || tag === "style" || tag === "noscript" || tag === "template" || tag === "title") return "";
-      if (tag === "input" || tag === "textarea") return el.value || el.placeholder ? "text" : "";
-      for (var c = el.firstChild; c; c = c.nextSibling) if (c.nodeType === 3 && c.data.trim()) return "text";
-      var bg = g.getComputedStyle(el).backgroundImage;
-      return bg && bg !== "none" && bg.indexOf("url(") >= 0 ? "image" : "";
-    }
-    // eachContentful calls f(el, area) for the first so many elements
-    // that are both (stopping if it says so).
-    function eachContentful(f) {
-      var els = g.document.body ? g.document.body.getElementsByTagName("*") : [];
-      for (var i = 0, n = 0; i < els.length && n < 3000; i++) {
-        if (!contentful(els[i])) continue;
-        n++;
-        var a = paintable(els[i]);
-        if (a > 0 && f(els[i], a) === false) return;
-      }
-    }
-    function hasContent() {
-      var found = false;
-      eachContentful(function () { found = true; return false; });
-      return found;
-    }
     function paintHook() {
       var t = perf.now(), d = g.document;
-      if (!fcp && d && d.body && hasContent()) {
+      if (!fcp && d && d.body && host.contentful(true)) {
         fcp = true;
         // (first-paint with it: a blank page isn't one, as browsers have it)
         if (!painted) { painted = true; add(entry(PerformancePaintTiming.prototype, "first-paint", "paint", t, 0)); }
@@ -3331,10 +3292,11 @@
       if (fcp && (!lcpOn || lcpDone)) layoutHook(paintHook, false);
     }
     function checkLCP(t) {
+      var c = host.contentful(false); // [element, area]; null: none, or the page is to be laid out again first
+      if (!c) return;
       if (++lcpChecks > 30) { lcpDone = true; return; } // (enough: it's a page's start that's wanted)
-      var best = null, size = 0;
-      eachContentful(function (el, a) { if (a > size) { size = a; best = el; } });
-      if (!best || size <= lcpSize) return;
+      var best = c[0], size = c[1];
+      if (size <= lcpSize) return;
       lcpSize = size;
       var img = best.localName === "img" || best.localName === "video";
       var e = Object.create(LargestContentfulPaint.prototype);
