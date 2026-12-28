@@ -73,6 +73,11 @@ type painter struct {
 	from canvasx.Target
 	rx   homog
 
+	// cut is what's drawn of cutOf, a plane of a scene cut in two
+	// (scene3d.go), in the document.
+	cut   [][2]float64
+	cutOf *Box
+
 	hlStyles style.HighlightCache // while this paint lasts
 	// lineColor is what a highlight has a text's own lines drawn in.
 	lineColor *style.Color

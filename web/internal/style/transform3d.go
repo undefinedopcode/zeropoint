@@ -251,7 +251,10 @@ func transform3dValue(s *Style, p string, w, h float32, sized bool) (string, boo
 }
 
 // Flat says whether m has no inverse: it scales by nothing some way.
-func (m Mat4) Flat() bool {
+func (m Mat4) Flat() bool { return m.Det() == 0 }
+
+// Det is m's determinant.
+func (m Mat4) Det() float64 {
 	d := 0.0
 	for c := range 4 {
 		var in [9]float64 // m without its first row and column c
@@ -270,5 +273,5 @@ func (m Mat4) Flat() bool {
 		}
 		d += m[c] * minor
 	}
-	return d == 0
+	return d
 }

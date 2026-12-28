@@ -1185,25 +1185,26 @@ func drawBorderCPU(cv *icon.Canvas, x, y, w, h float32, sd [4]side, c corners, k
 		return append(s, icon.Seg{Op: icon.Close})
 	}
 	// Each side's wedge is split from its neighbours' by the line from
-	// the outer corner through the inner one, carried on to the box's
-	// middle (so rounded corners, which bulge in past the inner corner,
-	// stay in their sides' wedges); they meet at the centre.
-	cx, cy := X+W/2, Y+H/2
-	ray := func(ox, oy, dx, dy float64) icon.Point {
+	// the outer corner through the inner one, carried on to the middle of
+	// what's in the border (so rounded corners, which bulge in past the
+	// inner corner, stay in their sides' wedges); they meet there. With
+	// nothing in it, that's a corner's or a side's: a triangle's point.
+	cx, cy := X+(W+L-R)/2, Y+(H+T-B)/2
+	ray := func(ox, oy, dx, dy float64, way [2]float64) icon.Point {
 		if dx == 0 && dy == 0 {
 			dx, dy = 1, 1
 		}
 		s := math.Inf(1)
 		if dx != 0 {
-			s = math.Abs(W/2) / dx
+			s = math.Abs(ox-cx) / dx
 		}
 		if dy != 0 {
-			s = math.Min(s, math.Abs(H/2)/dy)
+			s = math.Min(s, math.Abs(oy-cy)/dy)
 		}
-		return pt(ox+math.Copysign(1, ox-cx)*-dx*s, oy+math.Copysign(1, oy-cy)*-dy*s)
+		return pt(ox+way[0]*dx*s, oy+way[1]*dy*s)
 	}
-	itl, itr := ray(X, Y, L, T), ray(X+W, Y, R, T)
-	ibr, ibl := ray(X+W, Y+H, R, B), ray(X, Y+H, L, B)
+	itl, itr := ray(X, Y, L, T, [2]float64{1, 1}), ray(X+W, Y, R, T, [2]float64{-1, 1})
+	ibr, ibl := ray(X+W, Y+H, R, B, [2]float64{-1, -1}), ray(X, Y+H, L, B, [2]float64{1, -1})
 	c0 := pt(cx, cy)
 	wedges := [4][]icon.Seg{
 		poly(pt(X-e, Y-e), pt(X+W+e, Y-e), itr, c0, itl),

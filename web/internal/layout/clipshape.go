@@ -148,6 +148,24 @@ func (pt *painter) shapeMask(b *Box, ox, oy, k float32) (im render.Image, ok boo
 	if cl == nil {
 		segs, evenOdd = clipOutline(b)
 	}
+	return pt.maskOf(b, cl, clKey, segs, evenOdd, ox, oy, k)
+}
+
+// cutMask is shapeMask for a polygon in the document.
+func (pt *painter) cutMask(b *Box, ps [][2]float64, ox, oy, k float32) (render.Image, bool) {
+	var segs []icon.Seg
+	for i, p := range ps {
+		s := icon.Seg{Op: icon.LineTo}
+		if i == 0 {
+			s.Op = icon.MoveTo
+		}
+		s.P[0] = icon.Point{X: p[0] - float64(b.X), Y: p[1] - float64(b.Y)}
+		segs = append(segs, s)
+	}
+	return pt.maskOf(b, nil, "", append(segs, icon.Seg{Op: icon.Close}), false, ox, oy, k)
+}
+
+func (pt *painter) maskOf(b *Box, cl *svg.Clip, clKey string, segs []icon.Seg, evenOdd bool, ox, oy, k float32) (im render.Image, ok bool) {
 	for i := range segs {
 		for j, p := range segs[i].P {
 			segs[i].P[j] = icon.Point{X: float64(ox) + p.X*float64(k), Y: float64(oy) + p.Y*float64(k)}

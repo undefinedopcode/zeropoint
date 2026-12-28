@@ -99,6 +99,9 @@ func facesAway(b *Box) bool {
 		return false
 	}
 	m := flatten(m4)
+	if m4.Det() < 0 && m.affine() {
+		return m.det() > 0 // (turned inside out: scaleZ(-1))
+	}
 	// Which way round three points about its middle go once mapped.
 	cx, cy := float64(b.X+b.W/2), float64(b.Y+b.H/2)
 	x0, y0, ok0 := m.apply(cx, cy)
@@ -170,6 +173,17 @@ func (pt *painter) effects(b *Box) func() {
 	}
 	if pt.hit != nil {
 		back := pt.hitTurned(b)
+		if pt.cutOf == b && !pt.hit.all {
+			var dx, dy float32
+			pt.frame(b, func() { dx, dy = pt.dx, pt.dy })
+			if x, y := pt.hit.x, pt.hit.y; !inPolygon(pt.cut, float64(x-dx), float64(y-dy)) {
+				pt.hit.x, pt.hit.y = float32(math.Inf(1)), float32(math.Inf(1)) // (it's in the other half)
+				return func() {
+					pt.hit.x, pt.hit.y = x, y
+					back()
+				}
+			}
+		}
 		if pt.hit.all || len(b.Style.ClipPath) == 0 && b.Style.ClipRect == nil {
 			return back
 		}
@@ -229,10 +243,11 @@ func (pt *painter) effects(b *Box) func() {
 		cl, _ := svgClip(b)
 		shape = cl != nil
 	}
+	cut := pt.cutOf == b
 	plus := s.MixBlendMode == "plus-lighter"
 	blend := blendOf(s.MixBlendMode)
 	group := b != pt.pg.Root && (makesContext(b) && blendsIn(b) || hasBackdropIn(b) && rootsBackdrop(s))
-	if op >= 1 && len(passes) == 0 && len(s.Backdrops) == 0 && !turn && !boxed && s.ClipRect == nil && len(s.Mask) == 0 && !shape && !plus && blend == 0 && !group {
+	if op >= 1 && len(passes) == 0 && len(s.Backdrops) == 0 && !turn && !boxed && s.ClipRect == nil && len(s.Mask) == 0 && !shape && !cut && !plus && blend == 0 && !group {
 		return none
 	}
 	if op <= 0 {
@@ -274,6 +289,19 @@ func (pt *painter) effects(b *Box) func() {
 		} else {
 			masks = append(masks, im)
 			shapeArea = im.Rect
+		}
+	}
+	if cut {
+		pt.cutOf = nil
+		if im, ok := pt.cutMask(b, pt.cut, pt.t.X+(b.X+fdx)*k, pt.t.Y+(b.Y+fdy)*k, k); !ok {
+			op = 0
+		} else {
+			masks = append(masks, im)
+			if shape = true; shapeArea.Empty() {
+				shapeArea = im.Rect
+			} else {
+				shapeArea = shapeArea.Intersect(im.Rect)
+			}
 		}
 	}
 	var dxf [6]float32

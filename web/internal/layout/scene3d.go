@@ -2,9 +2,8 @@ package layout
 
 // 3D scenes: what's in a box with transform-style: preserve-3d is placed
 // in the space the box is in, not drawn into the box: each part of it is
-// a plane, and the planes are drawn from the back to the front. (Two that
-// cut through each other aren't cut up: the one whose middle is further
-// goes first.)
+// a plane, and the planes are drawn from the back to the front, one that
+// cuts through another in two halves.
 
 import (
 	"math"
@@ -26,7 +25,7 @@ func preserves(b *Box) bool {
 // vertical text or columns, which move what's in them too.)
 func inScene(b *Box) bool {
 	s := b.Style
-	if s == nil || b.Kind == Inline || b.Kind == Text || len(b.inPieces) > 0 || len(s.Transforms) == 0 && !s.BackfaceHidden && !s.Preserve3D {
+	if s == nil || b.Kind == Inline || b.Kind == Text || len(b.inPieces) > 0 || len(s.Transforms) == 0 && !s.BackfaceHidden && !s.Preserve3D && !willChange(s, "transform") {
 		return false
 	}
 	p := b.Parent
@@ -41,7 +40,7 @@ func inScene(b *Box) bool {
 			return false
 		}
 	}
-	return len(s.Transforms) > 0 || s.BackfaceHidden || preserves(b)
+	return len(s.Transforms) > 0 || s.BackfaceHidden || preserves(b) || willChange(s, "transform")
 }
 
 // placedOf is transformOf for painting: what's in a scene isn't drawn in
@@ -90,7 +89,10 @@ type plane struct {
 	whole bool     // b and all that's in it, or
 	draw  []func() // what's of b itself
 	n     int      // its place in the drawing order
-	at    [4][3]float64
+	m     style.Mat4
+	box   [][2]float64 // its box, or what's left of it, in the document
+	cut   [][2]float64 // what's drawn of it (nil: all), if it's been cut
+	at    [][3]float64 // box, in the scene's space
 	mid   [3]float64
 	norm  [3]float64
 	off   float64 // norm·p is off for p on it
@@ -114,13 +116,19 @@ func (pt *painter) scene(b *Box) {
 		p.place()
 	}
 	outlines := pt.outlines
-	for _, p := range backToFront(ps) {
+	room := 3 * len(ps)
+	for _, p := range backToFront(ps, &room) {
+		if p.cut != nil {
+			pt.cut, pt.cutOf = p.cut, p.b
+		}
 		if p.whole {
 			pt.stacking(p.b)
+			pt.cutOf = nil
 			continue
 		}
 		pt.outlines = nil
 		end := pt.effects(p.b)
+		pt.cutOf = nil
 		for _, f := range p.draw {
 			f()
 		}
@@ -173,29 +181,39 @@ func (pt *painter) planes(b *Box, ps *[]*plane) {
 	}
 }
 
-// place works out where the plane is, as it's seen.
+// place works out where the plane is.
 func (p *plane) place() {
 	m, ok := space3D(p.b)
 	if !ok {
 		m = style.Identity4
 	}
 	x, y, w, h := float64(p.b.X), float64(p.b.Y), max(1, float64(p.b.W)), max(1, float64(p.b.H))
-	for i, c := range [4][2]float64{{x, y}, {x + w, y}, {x + w, y + h}, {x, y + h}} {
+	p.m, p.box = m, [][2]float64{{x, y}, {x + w, y}, {x + w, y + h}, {x, y + h}}
+	p.seen()
+}
+
+// seen works out where its box is, as it's seen.
+func (p *plane) seen() {
+	m := p.m
+	p.at, p.mid, p.norm = nil, [3]float64{}, [3]float64{}
+	for _, c := range p.box {
 		d := max(m[12]*c[0]+m[13]*c[1]+m[15], 1e-3) // (behind the eye: at it)
+		var at [3]float64
 		for r := range 3 {
-			p.at[i][r] = (m[r*4]*c[0] + m[r*4+1]*c[1] + m[r*4+3]) / d
-			p.mid[r] += p.at[i][r] / 4
+			at[r] = (m[r*4]*c[0] + m[r*4+1]*c[1] + m[r*4+3]) / d
+			p.mid[r] += at[r] / float64(len(p.box))
 		}
+		p.at = append(p.at, at)
 	}
 	// Its normal, by Newell: right though a corner's lost.
-	for i := range 4 {
-		a, b := p.at[i], p.at[(i+1)%4]
+	for i, a := range p.at {
+		b := p.at[(i+1)%len(p.at)]
 		p.norm[0] += (a[1] - b[1]) * (a[2] + b[2])
 		p.norm[1] += (a[2] - b[2]) * (a[0] + b[0])
 		p.norm[2] += (a[0] - b[0]) * (a[1] + b[1])
 	}
 	l := math.Sqrt(dot3(p.norm, p.norm))
-	if p.void = l < 1e-9 || math.IsNaN(l) || math.IsInf(l, 0); p.void {
+	if p.void = !(l > 1e-9) || math.IsInf(l, 0); p.void {
 		return
 	}
 	for r := range 3 {
@@ -204,11 +222,73 @@ func (p *plane) place() {
 	p.off = dot3(p.norm, p.mid)
 }
 
+// split cuts p along the plane by goes in: what's of it behind that, and
+// what's before; nil if that leaves nothing of one.
+func (p *plane) split(by *plane) (behind, before *plane) {
+	// How far a point of its is before by, times its w: linear in x and y.
+	line := [3]float64{}
+	for i, c := range [3]int{0, 1, 3} {
+		line[i] = by.norm[0]*p.m[c] + by.norm[1]*p.m[4+c] + by.norm[2]*p.m[8+c] - by.off*p.m[12+c]
+	}
+	all := p.cut
+	if all == nil { // (what's in its box may be drawn past it)
+		const far = 4000
+		x0, y0, x1, y1 := p.box[0][0]-far, p.box[0][1]-far, p.box[2][0]+far, p.box[2][1]+far
+		all = [][2]float64{{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}}
+	}
+	half := func(sign float64) *plane {
+		q := *p
+		q.box, q.cut = cutAlong(p.box, line, sign), cutAlong(all, line, sign)
+		if len(q.box) < 3 || len(q.cut) < 3 {
+			return nil
+		}
+		q.seen()
+		q.norm, q.off, q.void = p.norm, p.off, p.void
+		return &q
+	}
+	behind, before = half(-1), half(1)
+	if behind == nil || before == nil {
+		return nil, nil
+	}
+	return behind, before
+}
+
+// cutAlong is what's of a convex polygon where the line's times sign is
+// above 0.
+func cutAlong(ps [][2]float64, line [3]float64, sign float64) [][2]float64 {
+	side := func(p [2]float64) float64 { return sign * (line[0]*p[0] + line[1]*p[1] + line[2]) }
+	var out [][2]float64
+	for i, a := range ps {
+		b := ps[(i+1)%len(ps)]
+		da, db := side(a), side(b)
+		if da >= 0 {
+			out = append(out, a)
+		}
+		if da > 0 && db < 0 || da < 0 && db > 0 {
+			k := da / (da - db)
+			out = append(out, [2]float64{a[0] + (b[0]-a[0])*k, a[1] + (b[1]-a[1])*k})
+		}
+	}
+	return out
+}
+
+// inPolygon says whether (x, y) is in a convex polygon.
+func inPolygon(ps [][2]float64, x, y float64) bool {
+	pos, neg := false, false
+	for i, a := range ps {
+		b := ps[(i+1)%len(ps)]
+		c := (b[0]-a[0])*(y-a[1]) - (b[1]-a[1])*(x-a[0])
+		pos, neg = pos || c > 0, neg || c < 0
+	}
+	return !pos || !neg
+}
+
 func dot3(a, b [3]float64) float64 { return a[0]*b[0] + a[1]*b[1] + a[2]*b[2] }
 
 // backToFront orders a scene's planes as they're to be drawn: by a tree
-// of them, each splitting the space into what's before it and behind.
-func backToFront(ps []*plane) []*plane {
+// of them, each splitting the space into what's before it and behind
+// (room: how many more there may be, cut up).
+func backToFront(ps []*plane, room *int) []*plane {
 	if len(ps) < 2 {
 		return ps
 	}
@@ -232,15 +312,25 @@ func backToFront(ps []*plane) []*plane {
 		switch {
 		case i == at || lo > -eps && hi < eps:
 			on = append(on, p)
-		case mid < 0:
-			behind = append(behind, p)
+		case lo < -eps && hi > eps && *room > 0 && !p.void:
+			a, b := p.split(node)
+			if a != nil {
+				*room--
+				behind, before = append(behind, a), append(before, b)
+				continue
+			}
+			fallthrough
 		default:
-			before = append(before, p)
+			if mid < 0 {
+				behind = append(behind, p)
+			} else {
+				before = append(before, p)
+			}
 		}
 	}
 	if node.norm[2] < 0 { // (its back's to the eye)
 		behind, before = before, behind
 	}
-	out := append(backToFront(behind), on...)
-	return append(out, backToFront(before)...)
+	out := append(backToFront(behind, room), on...)
+	return append(out, backToFront(before, room)...)
 }
