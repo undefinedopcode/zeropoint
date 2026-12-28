@@ -347,6 +347,9 @@ func (l *Layout) itemStyle(c *Box, cw, ew, ch float32, flex bool) zl.Style {
 		if st.AlignSelf == zl.AlignNormal && alignOf(c.Parent.Style.AlignItems) == zl.AlignNormal && s.Height.IsAuto() && c.Replaced != nil {
 			st.AlignSelf = zl.AlignStart
 		}
+		if c.Replaced != nil && st.JustifySelf == zl.AlignNormal && alignOf(c.Parent.Style.JustifyItems) == zl.AlignNormal && s.Width.IsAuto() && s.Height.Kind == style.Fixed {
+			st.JustifySelf = zl.AlignStart
+		}
 		if c.Replaced == nil && !s.Width.IsCalcSize() && !keyword(s.Width) {
 			st.WidthBy = func(h float32) float32 { return l.ratioFloor(c, ratioWidth(c, max(0, h-vt))) + hz }
 		}
