@@ -194,6 +194,9 @@ type Reset struct {
 	AlignSelf      string
 	RowGap         Length // Normal or a length
 	ColumnGap      Length
+	// The old flexbox's properties, which only an old box (display:
+	// -webkit-box) goes by, in place of the ones above.
+	Box WebkitBox
 
 	// Grid, kept as tokens for grid layout to read.
 	GridTemplateColumns []css.Token

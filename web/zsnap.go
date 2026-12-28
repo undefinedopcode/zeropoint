@@ -46,10 +46,21 @@ func (z *Zero) scrollPageTo(y float32, directional bool) bool {
 	return true
 }
 
+// scrollEnd is further than the page can be scrolled.
+func (z *Zero) scrollEnd() float32 {
+	if z.page == nil {
+		return 0
+	}
+	return z.page.Height
+}
+
 // keyScroll scrolls the viewport by (dx, dy), as a key does: on from
 // where it's going.
 func (z *Zero) keyScroll(dx, dy float32) {
 	if z.page == nil {
+		return
+	}
+	if dx, dy = z.unpinned(dx, dy); dx == 0 && dy == 0 {
 		return
 	}
 	to := z.bound(nil)

@@ -1484,11 +1484,8 @@ func (st *Styler) over(n *dom.Node, es []entry) *Style {
 	root := n.Parent != nil && n.Parent.Type == dom.DocumentNode
 	defer st.seesApart(n)()
 	s := st.compute(n, es, parent, root)
-	if parentEl != nil {
-		switch parentEl.Display.Kind {
-		case DisplayFlex, DisplayInlineFlex, DisplayGrid, DisplayInlineGrid:
-			s.Display = s.Display.blockify()
-		}
+	if parentEl != nil && blockifies(parentEl.Display) {
+		s.Display = s.Display.blockify()
 	}
 	s.saw |= st.saw
 	return s

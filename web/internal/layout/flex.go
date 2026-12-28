@@ -21,10 +21,25 @@ func isFlex(b *Box) bool {
 	return b.Replaced == nil && (k == style.DisplayFlex || k == style.DisplayInlineFlex)
 }
 
+// flexAxis is flex container b's main axis: 0 across, 1 down.
+func flexAxis(b *Box) int {
+	if flexColumn(b) {
+		return 1
+	}
+	return 0
+}
+
+// wraps says whether flex container b has lines it wraps to.
+func wraps(b *Box) bool {
+	_, w := b.Style.FlexFlow()
+	return w == "wrap" || w == "wrap-reverse"
+}
+
 // flexColumn says whether flex container b's items go down it: a column's,
 // or a vertical flow's row's.
 func flexColumn(b *Box) bool {
-	return strings.HasPrefix(b.Style.FlexDirection, "column") != (turn(b.Style.WritingMode) != 0)
+	dir, _ := b.Style.FlexFlow()
+	return strings.HasPrefix(dir, "column") != (turn(b.Style.WritingMode) != 0)
 }
 
 // mirrored says whether flex or grid container b's horizontal axis goes
@@ -122,7 +137,7 @@ func items(b *Box) []*Box {
 		}
 		out = append(out, c)
 	}
-	slices.SortStableFunc(out, func(a, c *Box) int { return a.Style.Order - c.Style.Order })
+	slices.SortStableFunc(out, func(a, c *Box) int { return a.Style.OrderIn(b.Style) - c.Style.OrderIn(b.Style) })
 	return out
 }
 
@@ -245,7 +260,7 @@ func (l *Layout) itemStyle(c *Box, cw, ch float32, flex bool) zl.Style {
 		if !across {
 			if w, ok := l.byRatio(c, ch); ok {
 				st.Size[0] = zl.Length(w + hz)
-			} else if row && ch >= 0 && p.Style.FlexWrap != "wrap" && p.Style.FlexWrap != "wrap-reverse" && s.Height.IsAuto() && stretched(p, c) {
+			} else if row && ch >= 0 && !wraps(p) && s.Height.IsAuto() && stretched(p, c) {
 				h := l.clampH(c, max(0, ch-vt-c.M[0]-c.M[2]), ch)
 				st.Size[0] = zl.Length(l.ratioFloor(c, ratioWidth(c, h)) + hz)
 			}
@@ -299,7 +314,12 @@ func (l *Layout) itemStyle(c *Box, cw, ch float32, flex bool) zl.Style {
 	st.AlignSelf = alignOf(s.AlignSelf)
 	st.JustifySelf = alignOf(s.JustifySelf)
 	if flex {
-		st.Grow, st.Shrink = s.FlexGrow, s.FlexShrink
+		st.Grow, st.Shrink = s.FlexIn(c.Parent.Style)
+		if c.Parent.Style.Display.WebkitBox && !(c.Node != nil && c.Node.Is(atom.Fieldset)) { // (no automatic minimum in an old box, but a fieldset's)
+			if i := flexAxis(c.Parent); st.MinSize[i].Kind == zl.DimAuto {
+				st.MinSize[i] = zl.Length(0)
+			}
+		}
 		main := cw
 		if flexColumn(c.Parent) {
 			main = ch
@@ -365,19 +385,24 @@ func containerStyle(b *Box, w, h, cbH float32) zl.Style {
 		}
 	}
 	st.Gap = [2]float32{gapOf(s.ColumnGap, w), gapOf(s.RowGap, h)}
-	st.AlignItems = alignOf(s.AlignItems)
+	justify, align := s.JustifyContent, s.AlignItems
+	if isFlex(b) {
+		justify, align = s.FlexAlign()
+	}
+	st.AlignItems = alignOf(align)
 	st.JustifyItems = alignOf(s.JustifyItems)
 	st.AlignContent = contentOf(s.AlignContent)
-	st.JustifyContent = contentOf(s.JustifyContent)
+	st.JustifyContent = contentOf(justify)
 	if isFlex(b) {
 		st.Display = zl.Flex
 		st.Direction = zl.Row
 		if flexColumn(b) {
 			st.Direction = zl.Column
 		}
-		st.Reverse = strings.HasSuffix(s.FlexDirection, "-reverse")
-		st.Wrap = s.FlexWrap == "wrap" || s.FlexWrap == "wrap-reverse"
-		st.WrapReverse = s.FlexWrap == "wrap-reverse"
+		dir, wrap := s.FlexFlow()
+		st.Reverse = strings.HasSuffix(dir, "-reverse")
+		st.Wrap = wrap == "wrap" || wrap == "wrap-reverse"
+		st.WrapReverse = wrap == "wrap-reverse"
 	} else {
 		st.Display = zl.Grid
 	}
@@ -695,6 +720,15 @@ func (l *Layout) flexGrid(b *Box, w, ownH, pct, cbH float32) float32 {
 // margins).
 func stretched(b, c *Box) bool { return c.Style.Height.IsAuto() && stretchedIn(b, c, 0, 2) }
 
+// itemsAlign is the align-items flex or grid container b goes by.
+func itemsAlign(b *Box) string {
+	if isFlex(b) {
+		_, a := b.Style.FlexAlign()
+		return a
+	}
+	return b.Style.AlignItems
+}
+
 // stretchedIn is stretched but for its size, its margins on the sides
 // given.
 func stretchedIn(b, c *Box, m0, m1 int) bool {
@@ -704,7 +738,7 @@ func stretchedIn(b, c *Box, m0, m1 int) bool {
 	}
 	a := cs.AlignSelf
 	if a == "auto" || a == "" {
-		a = b.Style.AlignItems
+		a = itemsAlign(b)
 	}
 	switch lastWord(a) {
 	case "stretch", "normal", "":
@@ -770,8 +804,10 @@ func staticAlignLTR(b, c *Box) [2]float32 {
 		}
 		return at
 	}
-	main := frac(s.JustifyContent, strings.HasSuffix(s.FlexDirection, "-reverse"))
-	cross := frac(self(cs.AlignSelf, s.AlignItems), s.FlexWrap == "wrap-reverse")
+	dir, wrap := s.FlexFlow()
+	justify, align := s.FlexAlign()
+	main := frac(justify, strings.HasSuffix(dir, "-reverse"))
+	cross := frac(self(cs.AlignSelf, align), wrap == "wrap-reverse")
 	if flexColumn(b) {
 		return [2]float32{cross, main}
 	}
@@ -793,7 +829,7 @@ func baselineAlign(b *Box, kids []*Box, root *zl.Node) float32 {
 		bottom = max(bottom, c.Y+c.H+c.M[2])
 		al := c.Style.AlignSelf
 		if al == "auto" || al == "" || al == "normal" {
-			al = b.Style.AlignItems
+			al = itemsAlign(b)
 		}
 		if lastWord(al) != "baseline" || c.Baseline < 0 || c.Style.Margin[0].IsAuto() || c.Style.Margin[2].IsAuto() {
 			continue

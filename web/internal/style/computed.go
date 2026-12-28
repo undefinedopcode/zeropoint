@@ -142,6 +142,21 @@ func valueIn(s *Style, p string, w, h float32, sized bool) (string, bool) {
 			return v, true
 		}
 		return s.Padding[side(p)].String(), true
+	case "-webkit-box-orient":
+		if s.Box.vertical() {
+			return "vertical", true
+		}
+		return "horizontal", true
+	case "-webkit-box-direction":
+		return s.Box.Direction, true
+	case "-webkit-box-pack":
+		return s.Box.Pack, true
+	case "-webkit-box-align":
+		return s.Box.Align, true
+	case "-webkit-box-flex":
+		return strconv.FormatFloat(float64(s.Box.Flex), 'f', -1, 32), true
+	case "-webkit-box-ordinal-group":
+		return strconv.Itoa(s.Box.Ordinal), true
 	case "flex-direction":
 		return s.FlexDirection, true
 	case "flex-grow":

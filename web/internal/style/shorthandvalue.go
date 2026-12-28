@@ -51,20 +51,6 @@ func ShorthandValue(p, dir string, val func(longhand string) string) (string, bo
 		return strings.Join(vals, " "), true
 	case "mask-position", "-webkit-mask-position":
 		return positionsText(vals[0], vals[1])
-	case "-webkit-box-orient":
-		if strings.HasPrefix(vals[0], "column") {
-			return "vertical", true
-		}
-		return "horizontal", true
-	case "-webkit-box-flex":
-		return vals[0], true
-	case "-webkit-box-pack":
-		m := map[string]string{"flex-end": "end", "end": "end", "center": "center", "space-between": "justify"}
-		return orDefault(m[vals[0]], "start"), true
-	case "-webkit-box-align":
-		m := map[string]string{"flex-start": "start", "start": "start", "flex-end": "end", "end": "end",
-			"center": "center", "baseline": "baseline"}
-		return orDefault(m[vals[0]], "stretch"), true
 	}
 	switch len(vals) {
 	case 2: // (a logical pair: start, end)

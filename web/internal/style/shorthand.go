@@ -129,7 +129,7 @@ var aliases = map[string]string{
 	"-webkit-margin-before": "margin-block-start", "-webkit-margin-after": "margin-block-end",
 	"-webkit-padding-start": "padding-inline-start", "-webkit-padding-end": "padding-inline-end",
 	"-webkit-padding-before": "padding-block-start", "-webkit-padding-after": "padding-block-end",
-	"-webkit-box-ordinal-group": "order", "-webkit-writing-mode": "writing-mode", "-webkit-aspect-ratio": "aspect-ratio",
+	"-webkit-writing-mode": "writing-mode", "-webkit-aspect-ratio": "aspect-ratio",
 	"-webkit-background-clip": "background-clip", "-webkit-background-origin": "background-origin",
 	"-webkit-background-size": "background-size", "-webkit-border-top-left-radius": "border-top-left-radius",
 	"-webkit-border-top-right-radius": "border-top-right-radius", "-webkit-border-bottom-left-radius": "border-bottom-left-radius",
@@ -816,34 +816,6 @@ func init() {
 	}}
 	shorthands["font"] = shorthand{fixed(append([]string{"font-style", "font-variant-caps", "font-weight", "font-stretch",
 		"font-size", "line-height", "font-family"}, fontResets...)...), expandFont}
-
-	// -webkit-box's old flexbox properties.
-	shorthands["-webkit-box-orient"] = shorthand{fixed("flex-direction"), func(v []css.Token, _ string) []longhand {
-		switch kw(v) {
-		case "vertical", "block-axis":
-			return []longhand{{"flex-direction", css.Tokenize("column")}}
-		case "horizontal", "inline-axis":
-			return []longhand{{"flex-direction", css.Tokenize("row")}}
-		}
-		return nil
-	}}
-	shorthands["-webkit-box-flex"] = shorthand{fixed("flex-grow"), func(v []css.Token, _ string) []longhand {
-		return []longhand{{"flex-grow", v}}
-	}}
-	shorthands["-webkit-box-pack"] = shorthand{fixed("justify-content"), func(v []css.Token, _ string) []longhand {
-		m := map[string]string{"start": "flex-start", "end": "flex-end", "center": "center", "justify": "space-between"}
-		if x, ok := m[kw(v)]; ok {
-			return []longhand{{"justify-content", css.Tokenize(x)}}
-		}
-		return nil
-	}}
-	shorthands["-webkit-box-align"] = shorthand{fixed("align-items"), func(v []css.Token, _ string) []longhand {
-		m := map[string]string{"start": "flex-start", "end": "flex-end", "center": "center", "baseline": "baseline", "stretch": "stretch"}
-		if x, ok := m[kw(v)]; ok {
-			return []longhand{{"align-items", css.Tokenize(x)}}
-		}
-		return nil
-	}}
 }
 
 func contains(list []string, s string) bool {

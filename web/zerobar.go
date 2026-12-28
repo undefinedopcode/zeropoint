@@ -1,6 +1,8 @@
 package web
 
 import (
+	"strings"
+
 	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
@@ -38,9 +40,25 @@ func (z *Zero) pageBar() (layout.Bar, bool) {
 	if rs := z.page.RootStyle(); rs != nil && rs.ScrollbarWidth == "none" {
 		return layout.Bar{}, false // (none to take hold of)
 	}
+	if _, down := z.pinned(); down {
+		return layout.Bar{}, false
+	}
 	th := max(24, h*h/z.page.Height)
 	rng := z.page.Height - h
 	return layout.Bar{H: h, ThumbY: (h - th) * z.scrollY / rng, ThumbH: th, Range: rng, Offset: z.scrollY}, true
+}
+
+// pinned says whether the reader can't scroll the page across, and down:
+// its viewport hides its overflow (as behind a dialog), or it's in an
+// iframe with scrolling="no". Its scripts still can.
+func (z *Zero) pinned() (x, y bool) {
+	if h := z.host; h != nil && h.el != nil {
+		switch strings.ToLower(h.el.Attr("scrolling")) {
+		case "no", "off", "noscroll":
+			return true, true
+		}
+	}
+	return z.page.ViewPinned()
 }
 
 // barAt is the scrollbar at (x, y) in the view, if there's one there:

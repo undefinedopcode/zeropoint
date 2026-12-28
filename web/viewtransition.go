@@ -594,4 +594,12 @@ func (z *Zero) paintPage(p *zp.Painter) {
 }
 
 // zpColor is a page's colour as one to draw with.
+// fgColor is c as an element's text colour. (One with no alpha would be
+// taken for none given, and the text drawn in what's round it: clear text
+// is as good as clear, then.)
+func fgColor(c style.Color) zp.Color {
+	c.A = max(c.A, 1.0/1024)
+	return zpColor(c)
+}
+
 func zpColor(c style.Color) zp.Color { return zp.Color{R: c.R, G: c.G, B: c.B, A: c.A} }

@@ -1335,11 +1335,8 @@ func (st *Styler) computeElement(n *dom.Node, parent *Style, parentEl *Computed)
 	if s == nil {
 		s = st.compute(n, es, parent, root)
 		// Blockify the children of flex and grid containers.
-		if parentEl != nil {
-			switch parentEl.Display.Kind {
-			case DisplayFlex, DisplayInlineFlex, DisplayGrid, DisplayInlineGrid:
-				s.Display = s.Display.blockify()
-			}
+		if parentEl != nil && blockifies(parentEl.Display) {
+			s.Display = s.Display.blockify()
 		}
 		if s.Display.Kind == DisplayRubyText && (parentEl == nil || parentEl.Display.Kind != DisplayRuby) {
 			s.Display.Kind = DisplayInline
@@ -1436,10 +1433,21 @@ func (st *Styler) pseudoStyle(n *dom.Node, name string, el *Style) *Style {
 func itemized(s, el *Style, name string) {
 	switch name {
 	case "before", "after", "checkmark", "picker-icon":
-		if FlexOrGrid(el) {
+		if blockifies(el.Display) {
 			s.Display = s.Display.blockify()
 		}
 	}
+}
+
+// blockifies says whether a box with display d makes its children blocks,
+// items: a flex or grid container, but for -webkit-box, whose inline
+// children stay so (together, they're an item).
+func blockifies(d Display) bool {
+	switch d.Kind {
+	case DisplayFlex, DisplayInlineFlex, DisplayGrid, DisplayInlineGrid:
+		return !d.WebkitBox
+	}
+	return false
 }
 
 // FlexOrGrid says whether what's styled s is a flex or grid container.
@@ -1930,7 +1938,7 @@ func (st *Styler) fixup(s *Style, root bool) {
 	}
 	// A vertical -webkit-box with a line clamp is a block container
 	// (still -webkit-box to scripts), as Blink has it.
-	if d := s.Display; d.WebkitBox && s.LineClamp > 0 && strings.HasPrefix(s.FlexDirection, "column") {
+	if d := s.Display; d.WebkitBox && s.LineClamp > 0 && s.Box.vertical() {
 		if d.Kind == DisplayInlineFlex {
 			s.Display.Kind = DisplayInlineBlock
 		} else if d.Kind == DisplayFlex {

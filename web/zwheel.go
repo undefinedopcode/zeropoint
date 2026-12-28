@@ -104,7 +104,11 @@ func (z *Zero) doScroll(s zp.WebScroll) bool {
 			return true
 		}
 		if g.has {
-			z.fling(g.n, [2]float32{s.VX, s.VY})
+			v := [2]float32{s.VX, s.VY}
+			if g.n == nil {
+				v[0], v[1] = z.unpinned(v[0], v[1])
+			}
+			z.fling(g.n, v)
 		}
 		return g.has
 	}
@@ -155,6 +159,9 @@ func (z *Zero) doScroll(s zp.WebScroll) bool {
 		g.from = z.offsetOf(g.n)
 	}
 	d := [2]float32{s.DX, s.DY}
+	if g.n == nil {
+		d[0], d[1] = z.unpinned(d[0], d[1])
+	}
 	if s.Wheel {
 		to := z.bound(g.n)
 		if z.glideTo(g.n, [2]float32{to[0] + d[0], to[1] + d[1]}, glideTime) {
@@ -186,6 +193,18 @@ func (z *Zero) holdsFrame(f *zframe) bool {
 	return false
 }
 
+// unpinned is (dx, dy) less what the page keeps its viewport from.
+func (z *Zero) unpinned(dx, dy float32) (float32, float32) {
+	x, y := z.pinned()
+	if x {
+		dx = 0
+	}
+	if y {
+		dy = 0
+	}
+	return dx, dy
+}
+
 // scrollsFor finds what gesture g scrolls: the innermost container round
 // what it's over that can go that way, or the viewport.
 func (z *Zero) scrollsFor(g *gesture, dx, dy float32) bool {
@@ -202,6 +221,7 @@ func (z *Zero) scrollsFor(g *gesture, dx, dy float32) bool {
 			return true
 		}
 	}
+	dx, dy = z.unpinned(dx, dy)
 	at := z.bound(nil)
 	if z.inReach(nil, [2]float32{at[0] + dx, at[1] + dy}) == at {
 		return false

@@ -1065,6 +1065,23 @@ func (pg *Page) RootStyle() *style.Style {
 	return pg.Root.Style
 }
 
+// ViewPinned says whether the page keeps its reader from scrolling it,
+// across and down: its viewport's overflow (the root's, or the body's
+// where the root says nothing) is hidden. Scripts still can.
+func (pg *Page) ViewPinned() (x, y bool) {
+	if pg == nil || pg.Root == nil || pg.Root.Style == nil {
+		return false, false
+	}
+	s := pg.Root.Style
+	if s.OverflowX == "visible" && s.OverflowY == "visible" {
+		if b := pg.body(); b != nil && b.Style != nil {
+			s = b.Style
+		}
+	}
+	off := func(o string) bool { return o == "hidden" || o == "clip" }
+	return off(s.OverflowX), off(s.OverflowY)
+}
+
 // sticky is how far a stuck box is moved now: kept inside its
 // scroller's view by its insets, as far as its containing block lets it.
 func (pt *painter) sticky(b *Box) (dx, dy float32) {
@@ -1135,7 +1152,7 @@ func eachBlock(b *Box, f func(*Box)) {
 // document order, the order they paint in.
 func byOrder(kids []*Box) []*Box {
 	for _, c := range kids {
-		if c.Style != nil && c.Style.Order != 0 {
+		if orderOf(c) != 0 {
 			s := append([]*Box(nil), kids...)
 			sort.SliceStable(s, func(i, j int) bool { return orderOf(s[i]) < orderOf(s[j]) })
 			return s
@@ -1147,6 +1164,9 @@ func byOrder(kids []*Box) []*Box {
 func orderOf(b *Box) int {
 	if b.Style == nil || isAbs(b) {
 		return 0
+	}
+	if b.Parent != nil {
+		return b.Style.OrderIn(b.Parent.Style)
 	}
 	return b.Style.Order
 }

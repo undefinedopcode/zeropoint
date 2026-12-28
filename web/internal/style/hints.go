@@ -294,6 +294,12 @@ func hints(n *dom.Node, env css.Env) []css.Decl {
 					add("counter-reset", "list-item "+strconv.Itoa(n-1))
 				}
 			}
+		case "frameborder":
+			if n.Is(atom.Iframe) {
+				if on, _ := HTMLInteger(v); on == 0 { // (a word too)
+					add("border-width", "0")
+				}
+			}
 		case "marginwidth", "leftmargin", "rightmargin":
 			if a == atom.Body {
 				addPixels("margin-left", v)

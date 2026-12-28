@@ -692,12 +692,15 @@ func (fm *zform) control(t *zp.Theme, f *zfield, mode layout.ControlMode) *zp.El
 			// In the page's own box, in its font.
 			e.Bare()
 			if c := style.Of(f.n); c != nil {
-				e.Fg(zpColor(c.Color)).Font(layout.FontFamily(c.Style)).Size(c.Font.Size * fm.zoomed())
+				e.Fg(fgColor(c.Color)).Font(layout.FontFamily(c.Style)).Size(c.Font.Size * fm.zoomed())
 			}
 		} else if c := style.Of(f.n); c != nil {
 			// (the page sized it for a browser's, which is more compact)
 			k := fm.zoomed()
 			e.Size(c.Font.Size*k).Padding(1*k, 4*k).Radius(min(t.ControlRadius, 4*k))
+			if c.Color.A == 0 { // (hidden: shown some other way; else it's the theme's)
+				e.Fg(fgColor(c.Color))
+			}
 		}
 	case fieldCheck:
 		e = centred(zp.Checkbox(t, f.id, "", v.checked))
@@ -760,7 +763,7 @@ func (fm *zform) fileControl(t *zp.Theme, f *zfield) *zp.El {
 	k := fm.zoomed()
 	size, family, fg := 13.333*k, "", t.Text
 	if c := style.Of(f.n); c != nil {
-		size, family, fg = c.Font.Size*k, layout.FontFamily(c.Style), zpColor(c.Color)
+		size, family, fg = c.Font.Size*k, layout.FontFamily(c.Style), fgColor(c.Color)
 	}
 	text := func(s string) *zp.El { return zp.Text(s).Fg(fg).Font(family).Size(size) }
 	b := zp.Button(t, f.id, f.label).Padding(1*k, 7*k).Radius(min(t.ControlRadius, 4*k)).Size(size).H(zp.Pct(100)).MaxH(zp.Px(size*1.6 + 4)).NoWrap().Shrink(0)

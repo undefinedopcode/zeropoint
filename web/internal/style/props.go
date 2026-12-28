@@ -1050,6 +1050,18 @@ func init() {
 	}
 	num("flex-grow", "0", func(s *Style) *float32 { return &s.FlexGrow })
 	num("flex-shrink", "1", func(s *Style) *float32 { return &s.FlexShrink })
+	str("-webkit-box-orient", "horizontal", func(s *Style) *string { return &s.Box.Orient }, "horizontal", "vertical", "inline-axis", "block-axis")
+	str("-webkit-box-direction", "normal", func(s *Style) *string { return &s.Box.Direction }, "normal", "reverse")
+	str("-webkit-box-pack", "start", func(s *Style) *string { return &s.Box.Pack }, "start", "end", "center", "justify")
+	str("-webkit-box-align", "stretch", func(s *Style) *string { return &s.Box.Align }, "stretch", "start", "end", "center", "baseline")
+	num("-webkit-box-flex", "0", func(s *Style) *float32 { return &s.Box.Flex })
+	reg("-webkit-box-ordinal-group", false, "1", func(c *computer, v []css.Token) bool {
+		n, ok := c.u.parseInteger(v)
+		if ok = ok && n > 0; ok {
+			c.s.Box.Ordinal = n
+		}
+		return ok
+	}, field(func(s *Style) *int { return &s.Box.Ordinal }))
 	reg("flex-basis", false, "auto", func(c *computer, v []css.Token) bool {
 		if kw(v) == "content" {
 			c.s.FlexBasis = Length{Kind: MaxContent}

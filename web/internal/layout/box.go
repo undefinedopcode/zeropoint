@@ -1022,6 +1022,9 @@ func normalize(b *Box) {
 	}
 	fg := b.Style != nil && (isFlex(b) || isGrid(b))
 	for _, c := range flat {
+		if fg && b.Style.Display.WebkitBox && c.Kind == Text && collapsible([]*Box{c}) {
+			continue // (white space between an old box's inline children is nothing)
+		}
 		if c.Kind == Block && (!outOfFlow(c) || fg && isAbs(c)) {
 			// (A flex or grid container's absolutely positioned
 			// children are its own, placed as if its only item, not in

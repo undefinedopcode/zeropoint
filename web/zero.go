@@ -1582,14 +1582,15 @@ func (z *Zero) paint(p *zp.Painter) {
 		z.motionWants()
 	}
 	_, h := p.Size()
-	if rs := z.page.RootStyle(); z.page.Height > h && (rs == nil || rs.ScrollbarWidth != "none") { // where the view is in the page
+	pinX, pinY := z.pinned()
+	if rs := z.page.RootStyle(); z.page.Height > h && !pinY && (rs == nil || rs.ScrollbarWidth != "none") { // where the view is in the page
 		w := z.laid.w
 		th := max(24, h*h/z.page.Height)
 		ty := (h - th) * z.scrollY / (z.page.Height - h)
 		bw, c := layout.BarLook(rs, z.barHot.on && z.barHot.node == nil, z.page.Canvas())
 		p.Box(w-2-bw, ty+2, bw, th-4, zp.BoxStyle{Fill: c, Radius: [4]float32{bw / 2, bw / 2, bw / 2, bw / 2}})
 	}
-	if rs := z.page.RootStyle(); (z.page.Width > z.laid.w || z.page.Left > 0) && (rs == nil || rs.ScrollbarWidth != "none") { // and across
+	if rs := z.page.RootStyle(); (z.page.Width > z.laid.w || z.page.Left > 0) && !pinX && (rs == nil || rs.ScrollbarWidth != "none") { // and across
 		w := z.laid.w
 		all, left := z.page.Width+z.page.Left, z.page.Left
 		tw := max(24, w*w/all)
@@ -2157,11 +2158,9 @@ func (z *Zero) doKey(e zp.WebKey) bool {
 	case zp.KeyPageUp:
 		z.keyScroll(0, -page)
 	case zp.KeyHome:
-		z.glideTo(nil, [2]float32{z.scrollX, 0}, glideTime)
+		z.keyScroll(0, -z.scrollEnd())
 	case zp.KeyEnd:
-		if z.page != nil {
-			z.glideTo(nil, [2]float32{z.scrollX, z.page.Height}, glideTime)
-		}
+		z.keyScroll(0, z.scrollEnd())
 	default:
 		return false
 	}
