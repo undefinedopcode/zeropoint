@@ -142,12 +142,12 @@ func (w *Window) syncTextInput() {
 		text, cur, anc := ed.surrounding()
 		line, x := ed.pos(ed.caret)
 		sc := w.scale
-		lh := f.block.LineHeight
+		top, lh := ed.rowTop(line), ed.rowH(line)
 		st = platform.TextInputState{
 			Enabled: true, Text: text, Cursor: cur, Anchor: anc,
 			FromIME: w.imeCaused, Multiline: ed.multiline,
 			Caret: [4]int{
-				int((f.textX + x) / sc), int((f.textY + float32(line)*lh) / sc),
+				int((f.textX + x) / sc), int((f.textY + top) / sc),
 				1, int(math.Ceil(float64(lh / sc))),
 			},
 		}
@@ -941,9 +941,9 @@ func (w *Window) scroll(e platform.PointerEvent) {
 			if to := max(0, min(e.scrollY+dy*sc, span)); span > 0 && to != e.scrollY {
 				e.scrollY, moved = to, true
 			}
-			if e.code { // and sideways: it doesn't wrap
-				span := n.block.Width - e.viewW
-				if to := max(0, min(e.scrollX+dx*sc, span)); span > 0 && to != e.scrollX {
+			if e.code || e.typeset() { // and sideways: it doesn't wrap
+				span := max(0, n.block.Width-e.viewW)
+				if to := max(e.left(), min(e.scrollX+dx*sc, span)); to != e.scrollX {
 					e.scrollX, moved = to, true
 				}
 			}

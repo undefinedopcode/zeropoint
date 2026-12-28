@@ -63,6 +63,9 @@ type Box struct {
 	// at is where a text box's text starts in its node's, in UTF-16 units
 	// (a first letter's taken out before it).
 	at int32
+	// lang is the language of a field's text, which has no Node
+	// (fieldtext.go).
+	lang string
 	// line has the ::first-line b's first line is.
 	line *style.Computed
 	// tried is the position fallback b was laid out with ("": none).

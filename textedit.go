@@ -62,6 +62,7 @@ type textEdit struct {
 	shapeWrap func(s string, width float32) *text.Block
 	goalX     float32
 	hasGoal   bool
+	laid      typesetText // laid out by the app (El.Typeset)
 
 	// The El's value when last adopted, and values recently reported in
 	// TextChanged events (as hashes: a long text's copies would add up):
@@ -280,6 +281,9 @@ func (e *textEdit) lineCount() int { return len(e.lineStarts()) }
 // line is display line k shaped: the text's line, with any preedit at
 // the caret.
 func (e *textEdit) line(k int) *text.Line {
+	if e.typeset() {
+		return e.typesetRows()[k].Line
+	}
 	return e.shape(e.dispLine(k)).Lines[0]
 }
 
@@ -307,11 +311,20 @@ func (e *textEdit) caretLine() int {
 }
 
 // lineH is the height of a line: the font's, for every line.
-func (e *textEdit) lineH() float32 { return e.shape(" ").LineHeight }
+func (e *textEdit) lineH() float32 {
+	if e.typeset() {
+		return e.typesetRows()[0].Height
+	}
+	return e.shape(" ").LineHeight
+}
 
 // width is the widest line's width, found by shaping the line longest
 // in columns (exact in a monospaced font) and the caret's.
 func (e *textEdit) width() float32 {
+	if e.typeset() {
+		e.typesetRows()
+		return e.laid.hi
+	}
 	if w := e.wrapAt(); w > 0 {
 		return w // (it doesn't scroll sideways)
 	}
@@ -344,7 +357,7 @@ func (e *textEdit) width() float32 {
 // width and height.
 func (e *textEdit) summary() *text.Block {
 	lh := e.lineH()
-	return &text.Block{LineHeight: lh, Width: e.width(), Height: lh * float32(e.lineCount())}
+	return &text.Block{LineHeight: lh, Width: e.width(), Height: e.rowTop(e.lineCount())}
 }
 
 // dispIndex maps a rune offset in the text to one in display().
@@ -472,6 +485,10 @@ func (e *textEdit) wrapAt() float32 {
 
 // lineStarts are the lines' first runes: wrapping, its rows'.
 func (e *textEdit) lineStarts() []int {
+	if e.typeset() {
+		e.typesetRows()
+		return e.starts
+	}
 	w := e.wrapAt()
 	if e.starts == nil || e.startsAt != e.version || e.startsW != w {
 		e.starts, e.soft, e.para = append(e.starts[:0], 0), append(e.soft[:0], false), append(e.para[:0], 0)

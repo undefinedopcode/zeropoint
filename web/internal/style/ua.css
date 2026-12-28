@@ -164,7 +164,9 @@ option { display: block; padding: 0 2px 1px; min-height: 1.2em; white-space: now
 optgroup { font-weight: bolder; }
 textarea { white-space: pre-wrap; overflow-wrap: break-word; resize: auto; font-family: monospace; cursor: text;
   background-color: field; border: 1px solid light-dark(#767676, #858585); padding: 2px; overflow: auto; }
-input::placeholder, textarea::placeholder { color: darkgray; }
+textarea[wrap=off i] { white-space: pre; overflow-wrap: normal; }
+input::placeholder, textarea::placeholder { color: #757575; }
+input::placeholder { white-space: pre; }
 fieldset { margin-inline: 2px; border: 2px groove threedface; padding-block: 0.35em 0.625em; padding-inline: 0.75em; min-inline-size: min-content; }
 legend { padding-inline: 2px; }
 [draggable="true" i] { -webkit-user-drag: element; user-select: none; }

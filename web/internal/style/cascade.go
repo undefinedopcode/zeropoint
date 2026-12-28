@@ -1549,6 +1549,7 @@ type winner struct {
 	layer layerID
 	tree  *dom.Node // its rule's (a shadow root; nil: the document's)
 	ua    bool
+	state bool // from a rule that asks for interactive state
 }
 
 // layerID is the cascade layer a declaration is in: its important
@@ -1694,7 +1695,7 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 	// The winning value of each longhand.
 	win := map[string]*winner{}
 	set := func(name string, v []css.Token, e *entry) {
-		win[name] = &winner{value: v, base: e.base, prev: win[name], layer: st.layerOf(e), tree: e.tree, ua: e.origin == UA}
+		win[name] = &winner{value: v, base: e.base, prev: win[name], layer: st.layerOf(e), tree: e.tree, ua: e.origin == UA, state: e.state}
 	}
 	unset := css.Tokenize("unset")
 	for i := range es {
@@ -1739,9 +1740,6 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 				continue
 			}
 			set(l.name, l.value, e)
-			if e.origin != UA && !e.state && !s.AuthorBox && boxProp(l.name) {
-				s.AuthorBox = true
-			}
 		}
 	}
 
@@ -1780,6 +1778,11 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 			}
 			v, c.base = w.value, w.base
 			k = kw(v)
+		}
+		if !s.AuthorBox && w != nil && boxProp(name) {
+			for a := w; a != nil && !s.AuthorBox; a = a.prev { // (in any state but :hover and such)
+				s.AuthorBox = !a.ua && !a.state && !reverting(kw(a.value))
+			}
 		}
 		if w != nil && !w.ua && !isWide(k) {
 			switch name { // (names, to its rule's tree)

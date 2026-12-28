@@ -1711,6 +1711,10 @@ func (pt *painter) text(f *Frag) {
 			pt.textShadow(f, sh)
 		}
 	}
+	if pt.pg.caret != nil {
+		pt.drawCaret(f, true)
+		defer pt.drawCaret(f, false)
+	}
 	if hs := pt.highlights(f, c); hs != nil {
 		pt.highlighted(f, hs)
 		return
@@ -2019,6 +2023,9 @@ func (pt *painter) sideLines(f *Frag, d Deco, over bool, th, k float64, col styl
 // if it doesn't).
 func langOf(b *Box) string {
 	for ; b != nil; b = b.Parent {
+		if b.lang != "" {
+			return b.lang
+		}
 		if b.Node == nil {
 			continue
 		}

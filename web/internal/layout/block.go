@@ -2,6 +2,7 @@ package layout
 
 import (
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -84,6 +85,7 @@ type Layout struct {
 type Page struct {
 	unlettered bool // it has no ::first-letter nor ::first-line
 	Root       *Box
+	caret      *Caret  // (SetCaret)
 	scale      float32 // the device pixels to one of its, as last painted
 	// W, H are the viewport's size; Height is how tall the content is
 	// (at least the viewport), Width how wide (at least the viewport;
@@ -767,6 +769,13 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 	}
 	if clamped {
 		contentH = l.lineClamp(b, contentH)
+	}
+	if contentH == 0 && b.Replaced == nil && !isTable(b) && editingHost(b.Node) && !anyLine(b) && !slices.ContainsFunc(b.Children, func(c *Box) bool { return c.Kind == Block && !outOfFlow(c) }) {
+		// What's typed will have a line, and it has the room for one.
+		contentH = l.metrics(s).lineHeight(s)
+		if b.selfCollapse {
+			b.top, b.selfCollapse = b.strut(0), false
+		}
 	}
 	// A formatting context's root holds its floats.
 	if isRoot && b.Replaced == nil && len(fc.list) > 0 {

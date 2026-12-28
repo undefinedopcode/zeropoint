@@ -3,7 +3,10 @@ package layout
 import (
 	"unicode"
 
+	zp "github.com/undefinedopcode/zeropoint"
+	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
 )
 
 // Places in the DOM (a text node and a UTF-16 offset in it, as ranges
@@ -126,6 +129,16 @@ func share(f *Frag, a, b, c int) float32 {
 // document (unscrolled): x, and the line's top and height. ok is false
 // when n's text isn't laid out (none of it shows).
 func (pg *Page) CaretRect(n *dom.Node, off int) (x, y, h float32, ok bool) {
+	hf, i := pg.caretFrag(n, off)
+	if hf == nil {
+		return 0, 0, 0, false
+	}
+	return hf.x + runeX(hf.f, i), hf.y0, hf.y1 - hf.y0, true
+}
+
+// caretFrag is the piece of text the caret's in at offset off in text
+// node n, and the rune of it that it's before (nil: it isn't shown).
+func (pg *Page) caretFrag(n *dom.Node, off int) (*hitFrag, int) {
 	var first, last, end *hitFrag
 	o := int32(off)
 	hs := pg.allTexts()
@@ -140,8 +153,7 @@ func (pg *Page) CaretRect(n *dom.Node, off int) (x, y, h float32, ok bool) {
 		}
 		last = hf
 		if o >= f.Src[0] && o < f.SrcEnd {
-			r := runeOf(f, o)
-			return hf.x + runeX(f, r), hf.y0, hf.y1 - hf.y0, true
+			return hf, runeOf(f, o)
 		}
 		if o == f.SrcEnd {
 			end = hf
@@ -149,13 +161,13 @@ func (pg *Page) CaretRect(n *dom.Node, off int) (x, y, h float32, ok bool) {
 	}
 	switch {
 	case end != nil:
-		return end.x + runeX(end.f, len(end.f.Src)), end.y0, end.y1 - end.y0, true
+		return end, len(end.f.Src)
 	case first == nil:
-		return 0, 0, 0, false
+		return nil, 0
 	case o < first.f.Src[0]:
-		return first.x + runeX(first.f, 0), first.y0, first.y1 - first.y0, true
+		return first, 0
 	}
-	return last.x + runeX(last.f, len(last.f.Src)), last.y0, last.y1 - last.y0, true
+	return last, len(last.f.Src)
 }
 
 // PointAt is the place in the text nearest (x, y) in the document
@@ -304,4 +316,101 @@ func (pg *Page) CaretStops(accepts func(*dom.Node) bool) []CaretStop {
 		add(f.SrcEnd, runeX(f, len(f.Src)))
 	}
 	return out
+}
+
+// Caret is the caret of what's being edited in the page, drawn with the
+// text it's in.
+type Caret struct {
+	Shape string // caret-shape: bar, block or underscore
+	Color style.Color
+
+	f *Frag
+	i int
+}
+
+// CaretColor is the colour a caret of a shape has in text styled s: a
+// block lets what's behind it show, unless it's caret-color's.
+func CaretColor(s *style.Style, shape string) style.Color {
+	if s.CaretColor != nil {
+		return *s.CaretColor
+	}
+	c := s.Color
+	if shape == "block" {
+		c.A /= 2
+	}
+	return c
+}
+
+// CaretShape is s's caret-shape as it's drawn: bar, block or underscore.
+func CaretShape(s *style.Style) string {
+	if v := s.SaidValue("caret-shape"); v == "block" || v == "underscore" {
+		return v
+	}
+	return "bar"
+}
+
+// SetCaret has the page painted with the caret at offset off in text node
+// n (nil: none); it says whether that's shown.
+func (pg *Page) SetCaret(n *dom.Node, off int, c Caret) bool {
+	pg.caret = nil
+	if n == nil {
+		return false
+	}
+	hf, i := pg.caretFrag(n, off)
+	if hf == nil {
+		return false
+	}
+	c.f, c.i = hf.f, i
+	pg.caret = &c
+	return true
+}
+
+// drawCaret draws the page's caret if it's in f: under says that the
+// text is yet to be drawn.
+func (pt *painter) drawCaret(f *Frag, under bool) {
+	c := pt.pg.caret
+	if c == nil || c.f != f || under != (c.Shape == "block") {
+		return
+	}
+	at := runeX(f, c.i)
+	x, x1 := at, at
+	if c.i < len(f.Src) {
+		x1 = runeX(f, letterEnd(f, c.i))
+	}
+	if x1 == x { // (nothing after it: as wide as a 0)
+		x1 += f.Metrics.Zero
+		if f.RTL {
+			x1 = 2*x - x1
+		}
+	}
+	x, x1 = min(x, x1), max(x, x1)
+	px := 1 / max(pt.t.Scale, 0.01)
+	left, y, w, h := f.X+x+pt.dx, f.Y+pt.dy, x1-x, f.H
+	switch c.Shape {
+	case "bar":
+		left, w = f.X+at+pt.dx, max(1.5, px)
+	case "underscore":
+		t := max(1, px)
+		y, h = y+h-t, t
+	}
+	if c.Shape != "bar" {
+		x, y0, w0, h0 := pt.snap(left-pt.dx, y-pt.dy, w, h)
+		left, y, w, h = x+pt.dx, y0+pt.dy, w0, h0
+	}
+	pt.p.Rect(left, y, w, h, zp.Color{R: c.Color.R, G: c.Color.G, B: c.Color.B, A: c.Color.A})
+}
+
+// letterEnd is where the letter that starts at rune i of f's text ends.
+func letterEnd(f *Frag, i int) int {
+	for j := i + 1; j < len(f.Src); j++ {
+		if letterStart(f.Text, j, false) == j && runeX(f, j) != runeX(f, i) {
+			return j
+		}
+	}
+	return len(f.Src)
+}
+
+// editingHost says whether n is edited, and what it's in isn't.
+func editingHost(n *dom.Node) bool {
+	return n != nil && n.Type == dom.ElementNode && n.HasAttr("contenteditable") && css.Editable(n) && !css.Editable(n.ParentElement())
 }

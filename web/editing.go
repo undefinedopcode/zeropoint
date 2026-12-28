@@ -368,14 +368,13 @@ func (z *Zero) scriptHighlight() {
 	z.page.Selected = tr
 }
 
-// caretPlace is where the caret is drawn for the collapsed selection at
-// (n, off), in the document: x, top, height.
-func (z *Zero) caretPlace(host, n *dom.Node, off int) (x, y, h float32, ok bool) {
+// caretText is the text the caret's drawn in for the collapsed selection
+// at (n, off), and where in it; nil if there's none shown.
+func (z *Zero) caretText(host, n *dom.Node, off int) (*dom.Node, int) {
 	pg := z.page
-	if n.Type == dom.TextNode {
-		if x, y, h, ok = pg.CaretRect(n, off); ok {
-			return
-		}
+	shown := func(t *dom.Node, off int) bool { _, _, _, ok := pg.CaretRect(t, off); return ok }
+	if n.Type == dom.TextNode && shown(n, off) {
+		return n, off
 	}
 	// the text just after the point, else just before it (in the host)
 	var after, before *dom.Node
@@ -395,22 +394,28 @@ func (z *Zero) caretPlace(host, n *dom.Node, off int) (x, y, h float32, ok bool)
 			before = lastDescendant(n)
 		}
 	}
-	for x2, i := after, 0; x2 != nil && i < 10000 && host.Contains(x2); x2, i = nextInOrder(x2), i+1 {
-		if x2.Type == dom.ElementNode && x2.Tag == "br" {
+	for x, i := after, 0; x != nil && i < 10000 && host.Contains(x); x, i = nextInOrder(x), i+1 {
+		if x.Type == dom.ElementNode && x.Tag == "br" {
 			break
 		}
-		if x2.Type == dom.TextNode {
-			if x, y, h, ok = pg.CaretRect(x2, 0); ok {
-				return
-			}
+		if x.Type == dom.TextNode && shown(x, 0) {
+			return x, 0
 		}
 	}
-	for x2, i := before, 0; x2 != nil && i < 10000 && x2 != host && host.Contains(x2); x2, i = prevInOrder(x2), i+1 {
-		if x2.Type == dom.TextNode {
-			if x, y, h, ok = pg.CaretRect(x2, dom.Length(x2)); ok {
-				return
-			}
+	for x, i := before, 0; x != nil && i < 10000 && x != host && host.Contains(x); x, i = prevInOrder(x), i+1 {
+		if x.Type == dom.TextNode && shown(x, dom.Length(x)) {
+			return x, dom.Length(x)
 		}
+	}
+	return nil, 0
+}
+
+// caretPlace is where the caret is drawn for the collapsed selection at
+// (n, off), in the document: x, top, height.
+func (z *Zero) caretPlace(host, n *dom.Node, off int) (x, y, h float32, ok bool) {
+	pg := z.page
+	if t, o := z.caretText(host, n, off); t != nil {
+		return pg.CaretRect(t, o)
 	}
 	// no text: the start of the element's content box
 	el := n
@@ -432,7 +437,27 @@ func (z *Zero) caretPlace(host, n *dom.Node, off int) (x, y, h float32, ok bool)
 		lh = s.LineHeight.Px(s.Font.Size)
 		pad = [2]float32{s.Padding[3].Resolve(pl.W) + s.Border[3].Width, s.Padding[0].Resolve(pl.W) + s.Border[0].Width}
 	}
-	return pl.X + pad[0], pl.Y + pad[1], lh, true
+	x = pl.X + pad[0]
+	if s != nil {
+		// Where a line's text would be.
+		room := pl.W - pad[0] - s.Padding[1].Resolve(pl.W) - s.Border[1].Width
+		switch rtl := s.Direction == "rtl"; s.TextAlign {
+		case "center", "-webkit-center":
+			x += room / 2
+		case "right", "-webkit-right":
+			x += room
+		case "end":
+			if !rtl {
+				x += room
+			}
+		case "left", "-webkit-left":
+		default:
+			if rtl {
+				x += room
+			}
+		}
+	}
+	return x, pl.Y + pad[1], lh, true
 }
 
 // Caret blinks: on and off for blinkHalf each, for blinkFor after it
@@ -445,6 +470,11 @@ const (
 // caretShows says whether the blinking caret is on at now, and has the
 // page repainted when that next changes.
 func (z *Zero) caretShows(e *scriptEnv, now time.Time) bool {
+	if _, host := z.editing(); host != nil {
+		if s := style.Of(host); s != nil && s.SaidValue("caret-animation") == "manual" {
+			return true
+		}
+	}
 	if z.reduced || e.ed.since.IsZero() {
 		return true
 	}
@@ -460,39 +490,58 @@ func (z *Zero) caretShows(e *scriptEnv, now time.Time) bool {
 	return phase%2 == 0
 }
 
-// paintCaret draws the caret where the selection is collapsed in what's
-// being edited.
-func (z *Zero) paintCaret(p *zp.Painter) {
+// placeCaret has the page painted with the caret, where the selection is
+// collapsed in what's being edited.
+func (z *Zero) placeCaret(now time.Time) {
+	z.page.SetCaret(nil, 0, layout.Caret{})
+	z.bareCaret = nil
 	e, host := z.editing()
-	if e == nil || z.page == nil {
+	if e == nil {
 		return
 	}
 	r := e.ed.sel
-	if r.SC != r.EC || r.SO != r.EO {
+	if r.SC != r.EC || r.SO != r.EO || !z.caretShows(e, now) {
 		return
 	}
-	if !z.caretShows(e, p.Now()) {
-		return
-	}
-	x, y, h, ok := z.caretPlace(host, r.SC, r.SO)
-	if !ok {
-		return
-	}
-	c := zp.RGB(0, 0, 0)
 	s := style.Of(host)
 	if r.SC.Type == dom.ElementNode {
 		s = style.Of(r.SC)
 	} else if r.SC.Parent != nil {
 		s = style.Of(r.SC.Parent)
 	}
+	c := layout.Caret{Shape: "bar", Color: style.Color{A: 1}}
 	if s != nil {
-		col := s.Color
-		if s.CaretColor != nil {
-			col = *s.CaretColor
-		}
-		c = zp.Color{R: col.R, G: col.G, B: col.B, A: col.A}
+		c.Shape = layout.CaretShape(s.Style)
+		c.Color = layout.CaretColor(s.Style, c.Shape)
 	}
-	p.Rect(x-z.scrollX, y-z.scrollY, 1.5, h, c)
+	if t, off := z.caretText(host, r.SC, r.SO); t != nil && z.page.SetCaret(t, off, c) {
+		return
+	}
+	// (No text for it to be drawn with: over the page.)
+	x, y, h, ok := z.caretPlace(host, r.SC, r.SO)
+	if !ok {
+		return
+	}
+	w := float32(1.5)
+	if c.Shape != "bar" {
+		w = h / 2
+		if s != nil && z.viewed.ts != nil {
+			var web func(string) string
+			if d := z.cur; d != nil && d.fonts != nil {
+				web = d.fonts.webFont
+			}
+			w = layout.FontUnits(z.viewed.ts, s.Font, web).Ch
+			if s.Direction == "rtl" {
+				x -= w
+			}
+		}
+	}
+	if c.Shape == "underscore" {
+		y, h = y+h-1, 1
+	}
+	z.bareCaret = func(p *zp.Painter) {
+		p.Rect(x-z.scrollX, y-z.scrollY, w, h, zp.Color{R: c.Color.R, G: c.Color.G, B: c.Color.B, A: c.Color.A})
+	}
 }
 
 // editKey does what a key does to what's being edited, if anything is:

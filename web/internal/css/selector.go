@@ -1958,6 +1958,9 @@ func validMatch(e *dom.Node, want bool) bool {
 	return c && ok == want
 }
 
+// Editable says whether e is editable content.
+func Editable(e *dom.Node) bool { return editable(e) }
+
 // editable says whether e is editable content: its nearest ancestor (or
 // itself) with a contenteditable attribute says so ("", "true",
 // "plaintext-only"; "false" says not).

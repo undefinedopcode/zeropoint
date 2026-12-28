@@ -15,8 +15,8 @@ import (
 
 // nSaid and nSaidInh are how many slots Style.Said and SaidInh have.
 const (
-	nSaid    = 92
-	nSaidInh = 25
+	nSaid    = 93
+	nSaidInh = 26
 )
 
 // saidSlot is each said property's slot: in Said, or in SaidInh if
@@ -244,6 +244,7 @@ func init() {
 		{"ruby-align", "space-around", true, []string{"start", "center", "space-between"}},
 		{"ruby-position", "over", true, []string{"under"}},
 		{"caret-shape", "auto", true, []string{"bar", "block", "underscore"}},
+		{"caret-animation", "auto", true, []string{"manual"}},
 		{"scroll-marker-group", "none", false, []string{"before", "after"}},
 		{"print-color-adjust", "economy", true, []string{"exact"}},
 		{"scroll-initial-target", "none", false, []string{"nearest"}},

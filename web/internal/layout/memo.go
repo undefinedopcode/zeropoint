@@ -296,7 +296,7 @@ func mixB(h uint64, b bool) uint64 {
 // layoutAttrs are the attributes layout reads from elements (the rest it
 // takes from styles, or the tree took when it was built).
 var layoutAttrs = map[string]bool{"alt": true, "cols": true, "rows": true, "size": true, "multiple": true,
-	"colspan": true, "rowspan": true, "span": true, "type": true}
+	"colspan": true, "rowspan": true, "span": true, "type": true, "contenteditable": true}
 
 // sign gives b and what's in it their signatures. styleID is b's
 // parent's style's: an anonymous wrapper's style is made afresh each

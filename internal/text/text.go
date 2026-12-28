@@ -100,6 +100,12 @@ func (g Glyph) Nudge(d float32) Glyph {
 	return g
 }
 
+// Shift is g moved, with its room.
+func (g Glyph) Shift(dx, dy float32) Glyph {
+	g.X, g.Y, g.pen = g.X+dx, g.Y+dy, g.pen+dx
+	return g
+}
+
 // Advance is how far the glyph moves the pen.
 func (g Glyph) Advance() float32 { return g.adv }
 
@@ -112,6 +118,7 @@ type Line struct {
 	rtl             []bool // per rune: laid out right to left
 	Truncated       bool   // ends in an ellipsis: text was cut
 	carets          []float32
+	trail           []float32 // composed lines': where each rune ends (rows.go)
 	size            fixed.Int26_6
 }
 
@@ -973,7 +980,7 @@ func (l *Line) Spans(a, b int) [][2]float32 {
 	// position along its direction.
 	for i := max(0, a); i < min(b, l.Runes); i++ {
 		x0, x1 := l.carets[i], l.carets[i+1]
-		if i+1 < l.Runes && l.RTL(i) != l.RTL(i+1) {
+		if l.trail != nil || i+1 < l.Runes && l.RTL(i) != l.RTL(i+1) {
 			// The next caret is in another run: use this rune's trailing
 			// edge instead.
 			x1 = l.trailing(i)
@@ -1008,6 +1015,9 @@ func (l *Line) Spans(a, b int) [][2]float32 {
 // trailing is the x of rune i's trailing edge: where its cluster ends in
 // its direction.
 func (l *Line) trailing(i int) float32 {
+	if l.trail != nil {
+		return l.trail[i]
+	}
 	owner := i
 	for owner > 0 && !l.hasGlyph(owner) {
 		owner-- // inside a ligature: the cluster starts earlier

@@ -44,6 +44,7 @@ import (
 // tables) and painted, with the interaction the package doc describes.
 // It doesn't run scripts yet.
 type Zero struct {
+	bareCaret func(*zp.Painter) // draws the caret where there's no text (placeCaret)
 	blockerState
 	vt vtState // a view transition's frames (viewtransition.go)
 
@@ -1632,10 +1633,13 @@ func (z *Zero) paint(p *zp.Painter) {
 	pt := time.Now()
 	z.scriptHighlight()
 	z.customHighlights()
+	z.placeCaret(p.Now())
 	z.painting, z.drawScale = true, p.Scale()
 	z.paintPage(p)
 	z.painting = false
-	z.paintCaret(p)
+	if z.bareCaret != nil {
+		z.bareCaret(p)
+	}
 	z.paintCarried(p)
 	z.tl.span("paint", "", pt)
 	if z.tl.recording() && z.host == nil && z.cur != z.seenDoc && z.showsSomething() {

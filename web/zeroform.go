@@ -11,6 +11,7 @@ import (
 	"golang.org/x/net/html/atom"
 
 	zp "github.com/undefinedopcode/zeropoint"
+	"github.com/undefinedopcode/zeropoint/internal/text"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
@@ -78,9 +79,10 @@ type zvalue struct {
 
 // zform is a document's fields and their values.
 type zform struct {
-	logins *loginState // its page's (loginMenu)
-	dates  *dateLocale // how its date fields write dates
-	zoom   float32     // the page's zoom, for its controls' fonts (0: none)
+	logins *loginState  // its page's (loginMenu)
+	dates  *dateLocale  // how its date fields write dates
+	zoom   float32      // the page's zoom, for its controls' fonts (0: none)
+	ts     *text.System // what its fields' text is laid out with
 	doc    *zeroDoc
 	fields []*zfield
 	byNode map[*dom.Node]*zfield
@@ -723,10 +725,7 @@ func (fm *zform) control(t *zp.Theme, pg *layout.Page, f *zfield, mode layout.Co
 		}
 		e.AtRest(dots)
 		if c := style.Of(f.n); c != nil {
-			col := c.Color
-			if c.CaretColor != nil {
-				col = *c.CaretColor
-			}
+			col := layout.CaretColor(c.Style, layout.CaretShape(c.Style))
 			e.CaretColor(zp.Color{R: col.R, G: col.G, B: col.B, A: col.A})
 			if h := c.Highlight("selection", c.Color, nil); h != nil && (h.Color || h.Background) {
 				bg, fg := fgColor(h.Style.Background.Color), fgColor(h.Style.Color)
@@ -737,19 +736,25 @@ func (fm *zform) control(t *zp.Theme, pg *layout.Page, f *zfield, mode layout.Co
 			}
 		}
 		if mode == layout.ControlContent {
-			// In the page's own box, in its font.
+			// In the page's own box.
 			e.Bare()
 			if c := style.Of(f.n); c != nil {
-				e.Fg(fgColor(c.Color)).Font(layout.FontFamily(c.Style)).Size(c.Font.Size * fm.zoomed())
+				e.Fg(fgColor(textColor(c.Style))).Font(layout.FontFamily(c.Style)).Size(c.Font.Size * fm.zoomed())
 			}
 		} else if c := style.Of(f.n); c != nil {
-			// (the page sized it for a browser's, which is more compact)
 			k := fm.zoomed()
-			e.Size(c.Font.Size*k).Padding(1*k, 4*k).Radius(min(t.ControlRadius, 4*k))
-			if c.Color.A == 0 { // (hidden: shown some other way; else it's the theme's)
-				e.Fg(fgColor(c.Color))
+			e.Size(c.Font.Size * k).Radius(min(t.ControlRadius, 4*k))
+			// (its text where the page has it, in the theme's box)
+			p := fm.built[f.n]
+			in := func(v float32) float32 { return max(0, v*k-1) }
+			e.Padding(in(p.CY-p.Y), in(p.X+p.W-p.CX-p.CW), in(p.Y+p.H-p.CY-p.CH), in(p.CX-p.X))
+			// The page's colour, if it isn't the browser's own (which goes
+			// with a box that's the theme's here), or it's not to be seen.
+			if col := textColor(c.Style); col.A == 0 || col.R != col.G || col.G != col.B {
+				e.Fg(fgColor(col))
 			}
 		}
+		fm.typeset(f, e, dots)
 		fm.loginMenu(t, f, e)
 	case fieldCheck:
 		e = centred(zp.Checkbox(t, f.id, "", v.checked))
@@ -1345,7 +1350,7 @@ func (z *Zero) controlsHere(t *zp.Theme) ([]zp.WebControl, uint64) {
 	}
 	var ctls []zp.WebControl
 	if z.form != nil {
-		z.form.zoom = k
+		z.form.zoom, z.form.ts = k, z.viewed.ts
 		ctls = z.form.controls(pt, z.page)
 	}
 	ctls = append(ctls, z.frameControls(pt)...)

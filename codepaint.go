@@ -300,7 +300,7 @@ func (n *node) drawProse(l *render.List, c *frameCtx, first, last int, ty, op fl
 					return plain
 				}
 			}
-			c.text.DrawLine(l, e.line(k), n.textX, ty+float32(k)*lh, color, plain, op)
+			n.drawRow(l, c, k, ty, color, plain, op)
 		}
 		return
 	}

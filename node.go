@@ -541,6 +541,7 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 		}
 		n.edit.shape = func(s string) *text.Block { return ts.Shape(s, st) }
 		n.edit.wrap = n.el.multiline && n.el.code == nil && n.el.style.Wrap
+		n.edit.laid.use(n.el.typeset, ts, c.scale)
 		n.edit.shapeWrap = func(s string, w float32) *text.Block { return ts.ShapeWrap(s, st, text.Wrap{MaxWidth: w}) }
 		n.edit.adopt(n.el.value)
 		if c.win != nil && c.win.webSelReq != nil {
@@ -1339,11 +1340,13 @@ func (n *node) paintInput(l *render.List, c *frameCtx, content render.Rect, op f
 	b := e.summary()
 	n.block = b
 	sc, lh := c.scale, b.LineHeight
-	caretLine, caretX, caretShown := e.caretPos()
+	caretLine, caretX, _ := e.caretPos()
 	resting := n.el.atRest && !n.focused
+	moved := e.caret != e.seenCaret || e.version != e.seenVersion
 	switch {
-	case resting:
+	case resting && !(e.typeset() && e.multiline):
 		e.scrollX = 0
+	case e.typeset() && e.multiline && (resting || !moved): // (where the wheel put it)
 	default: // Keep the caret in view.
 		if caretX-e.scrollX > content.W-2*sc {
 			e.scrollX = caretX - content.W + 2*sc
@@ -1352,16 +1355,20 @@ func (n *node) paintInput(l *render.List, c *frameCtx, content render.Rect, op f
 			e.scrollX = caretX
 		}
 	}
-	e.scrollX = max(0, min(e.scrollX, max(0, b.Width-content.W+2*sc)))
+	room := 2 * sc // (for the caret at its end)
+	if e.typeset() && b.Width <= content.W {
+		room = 0
+	}
+	e.scrollX = max(e.left(), min(e.scrollX, max(0, b.Width-content.W+room)))
 	n.textX = content.X - e.scrollX
 	var ty float32
 	if e.multiline {
-		e.viewH = content.H
+		e.viewH, e.viewW = content.H, content.W
 		// Follow the caret when it moved or the text changed; otherwise
 		// leave the view where the wheel put it.
-		if !resting && (e.caret != e.seenCaret || e.version != e.seenVersion) {
+		if !resting && moved {
 			e.seenCaret, e.seenVersion = e.caret, e.version
-			cy := float32(caretLine) * lh
+			cy, lh := e.rowTop(caretLine), e.rowH(caretLine)
 			if cy+lh-e.scrollY > content.H {
 				e.scrollY = cy + lh - content.H
 			}
@@ -1379,10 +1386,23 @@ func (n *node) paintInput(l *render.List, c *frameCtx, content render.Rect, op f
 	// The lines in view.
 	first, last := 0, 0
 	if e.multiline {
-		first = max(0, int((content.Y-ty)/lh))
-		last = min(e.lineCount()-1, int((content.Y+content.H-ty)/lh))
+		first = max(0, min(e.rowAt(content.Y-ty), e.lineCount()-1))
+		last = max(first, min(e.lineCount()-1, e.rowAt(content.Y+content.H-ty)))
 	}
-	l.PushClip(render.Clip{Rect: render.Rect{X: content.X - 1, Y: r0(content.Y), W: content.W + 2, H: content.H}})
+	clip := render.Rect{X: content.X - 1, Y: r0(content.Y), W: content.W + 2, H: content.H}
+	if e.typeset() {
+		b := n.el.typeset.Bleed
+		for i := range b {
+			b[i] = r0(b[i]*sc + 0.5)
+		}
+		clip.X, clip.W = clip.X-max(0, b[3]-1), clip.W+max(0, b[3]-1)+max(0, b[1]-1)
+		clip.Y, clip.H = clip.Y-b[0], clip.H+b[0]+b[2]
+		if e.multiline {
+			first = max(0, min(first, e.rowAt(clip.Y-ty)))
+			last = max(last, min(e.lineCount()-1, e.rowAt(clip.Y+clip.H-ty)))
+		}
+	}
+	l.PushClip(render.Clip{Rect: clip})
 	selFill := c.theme.Accent.WithAlpha(0.35)
 	if n.el.selBg != nil {
 		selFill = *n.el.selBg
@@ -1398,11 +1418,11 @@ func (n *node) paintInput(l *render.List, c *frameCtx, content render.Rect, op f
 				spans := line.Spans(max(a, start)-start, min(z, end)-start)
 				if z > end { // the selection runs past this line's newline
 					x := line.CaretX(line.Runes)
-					spans = append(spans, [2]float32{x, x + lh/3})
+					spans = append(spans, [2]float32{x, x + e.rowH(k)/3})
 				}
 				for _, sp := range spans {
 					q := render.Quad{
-						Rect:    render.Rect{X: n.textX + sp[0], Y: ty + float32(k)*lh, W: sp[1] - sp[0], H: lh},
+						Rect:    render.Rect{X: n.textX + sp[0], Y: ty + e.rowTop(k), W: sp[1] - sp[0], H: e.rowH(k)},
 						Fill:    selFill.r(),
 						Opacity: op,
 					}
@@ -1416,7 +1436,15 @@ func (n *node) paintInput(l *render.List, c *frameCtx, content render.Rect, op f
 		}
 	}
 	short := text.Wrap{MaxWidth: content.W, NoWrap: true, Ellipsis: true}
-	if len(e.text) == 0 && n.el.placeholder != "" {
+	block := e.typeset() && n.el.typeset.Caret == "block"
+	if block {
+		n.paintCaret(l, c, content, ty, op) // (under the text)
+	}
+	if len(e.text) == 0 && n.el.placeholder != "" && e.typeset() && len(e.preedit) == 0 {
+		n.drawLaid(l, c, n.el.typeset.Placeholder, n.el.placeholder, ty, n.el.typeset.PlaceholderColor, op)
+	} else if resting && e.typeset() && n.el.typeset.Rest != nil && !e.multiline && b.Width > content.W {
+		n.drawLaid(l, c, n.el.typeset.Rest, e.dispLine(0), ty, n.fg.cur, op)
+	} else if len(e.text) == 0 && n.el.placeholder != "" {
 		ph := c.text.Shape(n.el.placeholder, n.textStyle(c))
 		if n.el.restDots && !e.multiline && ph.Width > content.W {
 			ph = c.text.ShapeWrap(n.el.placeholder, n.textStyle(c), short)
@@ -1431,30 +1459,59 @@ func (n *node) paintInput(l *render.List, c *frameCtx, content render.Rect, op f
 		// The composition is underlined, as input methods expect.
 		th := max(1, float32(math.Round(float64(sc))))
 		l.AddQuad(render.Quad{
-			Rect:    render.Rect{X: n.textX + x0, Y: r0(ty + float32(line+1)*lh - 2*th), W: x1 - x0, H: th},
+			Rect:    render.Rect{X: n.textX + x0, Y: r0(ty + e.rowTop(line+1) - 2*th), W: x1 - x0, H: th},
 			Fill:    n.fg.cur.r(),
 			Opacity: op,
 		})
 	}
-	if n.focused && c.caretOn && caretShown {
-		col := c.theme.Accent
-		if n.el.caretCol != nil {
-			col = *n.el.caretCol
-		}
-		l.AddQuad(render.Quad{
-			Rect:    render.Rect{X: float32(math.Round(float64(n.textX + caretX))), Y: ty + float32(caretLine)*lh, W: max(1, float32(math.Round(float64(1.5*sc)))), H: lh},
-			Fill:    col.r(),
-			Opacity: op,
-		})
+	if !block {
+		n.paintCaret(l, c, content, ty, op)
 	}
 	l.PopClip()
+}
+
+// paintCaret draws a text field's caret, its text's top at ty.
+func (n *node) paintCaret(l *render.List, c *frameCtx, content render.Rect, ty, op float32) {
+	e, sc := n.edit, c.scale
+	line, cx, shown := e.caretPos()
+	if !n.focused || !shown || !c.caretOn && !(e.typeset() && n.el.typeset.Steady) {
+		return
+	}
+	col := c.theme.Accent
+	if n.el.caretCol != nil {
+		col = *n.el.caretCol
+	}
+	w := max(1, float32(math.Round(float64(1.5*sc))))
+	r := render.Rect{X: float32(math.Round(float64(n.textX + cx))), Y: ty + e.rowTop(line), W: w, H: e.rowH(line)}
+	if e.typeset() { // (as tall as its font, and in sight at either end)
+		row := e.typesetRows()[line]
+		r.X = max(r0(content.X), min(r.X, r0(content.X+content.W-w)+1))
+		r.Y, r.H = r0(r.Y+row.CaretTop), row.CaretHeight
+		if t := n.el.typeset; t.Caret == "block" || t.Caret == "underscore" {
+			to := cx + t.CaretEnd*sc
+			_, start := e.lineOf(e.caret)
+			if len(e.preedit) == 0 && e.caret < e.lineEnd(start) {
+				col := e.caret - start
+				to = cx
+				for _, s := range row.Line.Spans(col, e.nextBoundary(e.caret)-start) {
+					cx, to = min(cx, s[0]), max(to, s[1])
+				}
+			}
+			r.X, r.W = n.textX+cx, to-cx
+			if t.Caret == "underscore" {
+				h := max(1, r0(sc))
+				r.Y, r.H = r.Y+r.H-h, h
+			}
+		}
+	}
+	l.AddQuad(render.Quad{Rect: r, Fill: col.r(), Opacity: op})
 }
 
 // inputIndex is the caret position in an input nearest the point (px, py).
 func (n *node) inputIndex(px, py float32) int {
 	line := 0
 	if n.edit.multiline && n.block != nil && n.block.LineHeight > 0 {
-		line = int(math.Floor(float64((py - n.textY) / n.block.LineHeight)))
+		line = n.edit.rowAt(py - n.textY)
 	}
 	return n.edit.at(line, px-n.textX)
 }

@@ -3,6 +3,8 @@ package zeropoint
 import (
 	"strconv"
 	"time"
+
+	"github.com/undefinedopcode/zeropoint/internal/text"
 )
 
 // Widgets are functions returning styled elements. Most are plain
@@ -429,6 +431,35 @@ func (e *El) Placeholder(s string) *El { e.placeholder = s; return e }
 // too. With ellipsis, text that's too long ends in "…" then, and a
 // placeholder that is always does.
 func (e *El) AtRest(ellipsis bool) *El { e.atRest, e.restDots = true, ellipsis; return e }
+
+// Typesetting lays out a text field's text in place of the toolkit: a web
+// page's, in its element's styles.
+type Typesetting struct {
+	// Key is the same as long as the same text is laid out the same.
+	Key any
+	// Rows lays out a line of the text (what's between two new lines;
+	// first: its first), scale device pixels to the logical one.
+	Rows func(ts *text.System, line string, first bool, scale float32) []text.Row
+	// Rest is Rows for a field of one line that hasn't the focus, if
+	// that's different (cut short with an ellipsis).
+	Rest func(ts *text.System, line string, first bool, scale float32) []text.Row
+	// Placeholder is Rows for the placeholder, in PlaceholderColor.
+	Placeholder      func(ts *text.System, line string, first bool, scale float32) []text.Row
+	PlaceholderColor Color
+	// Bleed is how far past the field's edges the text shows as it
+	// scrolls or is too tall: top, right, bottom, left.
+	Bleed [4]float32
+	// Caret is its caret's shape: a bar, unless it's "block" (over the
+	// next character) or "underscore"; at the end as wide as CaretEnd.
+	// Steady: it doesn't blink.
+	Caret    string
+	CaretEnd float32
+	Steady   bool
+}
+
+// Typeset has a TextInput's or TextArea's text, and its placeholder,
+// laid out by t: its fonts, its lines and where they break.
+func (e *El) Typeset(t *Typesetting) *El { e.typeset = t; return e }
 
 // Masked makes a TextInput a password field: its text shows as dots, and
 // can't be copied or cut.

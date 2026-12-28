@@ -59,13 +59,14 @@ type El struct {
 	kids          []*El
 
 	role           role
-	ratio          float32 // Split
-	value          string  // TextInput
-	placeholder    string  // TextInput
-	atRest         bool    // TextInput: AtRest
-	restDots       bool    // and its ellipsis
-	selBg, selFg   *Color  // a text field's selection's (SelectionColors)
-	caretCol       *Color  // and its caret's (CaretColor)
+	ratio          float32      // Split
+	value          string       // TextInput
+	placeholder    string       // TextInput
+	typeset        *Typesetting // TextInput: Typeset
+	atRest         bool         // TextInput: AtRest
+	restDots       bool         // and its ellipsis
+	selBg, selFg   *Color       // a text field's selection's (SelectionColors)
+	caretCol       *Color       // and its caret's (CaretColor)
 	multiline      bool
 	readOnly       bool          // an input that can't be edited
 	code           *codeOpts     // CodeEditor
