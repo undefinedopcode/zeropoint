@@ -309,6 +309,10 @@ func fetchSite(from, to *url.URL) string {
 }
 
 func sameOrigin(a, b *url.URL) bool {
+	if a.Scheme == "blob" || b.Scheme == "blob" { // (its page's)
+		o := origin(a)
+		return o != "null" && o == origin(b)
+	}
 	return a.Scheme == b.Scheme && strings.EqualFold(a.Hostname(), b.Hostname()) && portOf(a) == portOf(b)
 }
 

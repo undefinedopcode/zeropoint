@@ -7,8 +7,10 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
+	"image"
 	"image/png"
 	"log"
 	"os"
@@ -122,6 +124,7 @@ func main() {
 	evalJS := flag.String("eval", "", "before capturing, run this script in the page and print its value (zero, with -js)")
 	flag.StringVar(&blockLists, "block", "", "block what these filter lists (files, with spaces between) say (zero)")
 	flag.StringVar(&cacheDir, "cache", "", "keep responses (and WebAssembly compiled from them), cookies and storage in this directory between runs, as a browser profile does (zero; -timing still fetches afresh)")
+	trace := flag.String("trace", "", "write a trace file (as the devtools save) here when the page is captured, for ztrace to read (zero)")
 	timing := flag.Bool("timing", false, "fetch everything afresh (no cache) and print how the page loaded: its requests, and what the UI thread spent its time on (zero)")
 	flag.Parse()
 	darkFlag, jsFlag = *dark, *js
@@ -157,6 +160,13 @@ func main() {
 		log.Fatalf("no engine %q", *engine)
 	}
 	page := mk()
+	if *trace != "" {
+		z, ok := page.(*web.Zero)
+		if !ok {
+			log.Fatal("-trace is for -engine zero")
+		}
+		z.RecordBodies(true)
+	}
 
 	app, err := zp.NewApp()
 	if err != nil {
@@ -205,6 +215,9 @@ func main() {
 					if err == nil {
 						err = png.Encode(f, ev.Image)
 						f.Close()
+					}
+					if err == nil && *trace != "" {
+						err = saveTrace(*trace, page.(*web.Zero), ev.Image)
 					}
 					if err != nil {
 						log.Print(err)
@@ -278,4 +291,13 @@ func main() {
 		httpCache.Flush()
 	}
 	os.Exit(status)
+}
+
+func saveTrace(name string, z *web.Zero, pic image.Image) error {
+	f, err := os.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	err = z.SaveTrace(f, web.TraceOptions{App: "webshot", Picture: pic})
+	return errors.Join(err, f.Close())
 }

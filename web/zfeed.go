@@ -153,7 +153,7 @@ func parseFeed(rd io.Reader) (*dom.Document, *docFeed, error) {
 // scriptableURL says whether the scripts of a page at u run.
 func scriptableURL(u *url.URL) bool {
 	return u != nil && (u.Scheme == "http" || u.Scheme == "https" ||
-		u.Scheme == "file" || u.Scheme == "data" || u.Scheme == "about" && u.Opaque == "blank")
+		u.Scheme == "file" || u.Scheme == "data" || u.Scheme == "blob" || u.Scheme == "about" && u.Opaque == "blank")
 }
 
 // ahead gives f the elements to come in parts, for what can be asked for

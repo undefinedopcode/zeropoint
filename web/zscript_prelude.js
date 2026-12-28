@@ -8407,6 +8407,9 @@
   function isResponseObj(x) {
     return x !== null && typeof x === "object" && !!x[$$slot] && typeof x[$$slot].status === "number" && x[$$slot].method === undefined;
   }
+  // A blob: URL is what it was when the request was made: one revoked
+  // since is still fetched, and one revoked before isn't.
+  function blobGone(u) { return u.slice(0, 5) === "blob:" && !host.blobLive(u); }
   function Request(input, init) {
     if (!(this instanceof Request) || new.target === undefined) throw new TypeError("Failed to construct 'Request': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
     if (arguments.length < 1) throw new TypeError("Failed to construct 'Request': 1 argument required, but only 0 present.");
@@ -8416,12 +8419,13 @@
     if (from) {
       st.url = fs.url; st.method = fs.method; st.mode = fs.mode; st.credentials = fs.credentials; st.cache = fs.cache;
       st.redirect = fs.redirect; st.referrer = fs.referrer; st.referrerPolicy = fs.referrerPolicy; st.integrity = fs.integrity;
-      st.keepalive = fs.keepalive; st.priority = fs.priority; st.nav = fs.nav;
+      st.keepalive = fs.keepalive; st.priority = fs.priority; st.nav = fs.nav; st.gone = fs.gone;
     } else {
       var u = fetchURL(input, W);
       if (u.username || u.password) throw new TypeError("Failed to construct 'Request': Request cannot be constructed from a URL that includes credentials: " + input);
       st.url = u.href; st.method = "GET"; st.mode = "cors"; st.credentials = "same-origin"; st.cache = "default"; st.redirect = "follow";
       st.referrer = "about:client"; st.referrerPolicy = ""; st.integrity = ""; st.keepalive = false; st.priority = "auto";
+      st.gone = blobGone(st.url);
     }
     if (init.window !== undefined && init.window !== null) throw new TypeError("Failed to construct 'Request': 'window' can only be null.");
     var given = Object.keys(init).length > 0 || ["method", "headers", "body", "referrer", "referrerPolicy", "mode", "credentials", "cache", "redirect", "integrity", "keepalive", "signal", "priority", "duplex", "window"].some(function (k) { return init[k] !== undefined; });
@@ -8781,7 +8785,7 @@
         host.fetchCancel(id);
         fail(req.signal.reason === undefined ? abortError() : req.signal.reason);
       });
-      id = host.fetch({ method: req.method, url: req.url, headers: req.headers[$$map], mode: req.mode, referrerPolicy: req.referrerPolicy, credentials: req.credentials, redirect: req.redirect, cache: req.cache, nav: req.mode === "navigate" && req[$$slot].nav || "" }, body,
+      id = host.fetch({ method: req.method, url: req[$$slot].gone ? "blob:null/gone" : req.url, headers: req.headers[$$map], mode: req.mode, referrerPolicy: req.referrerPolicy, credentials: req.credentials, redirect: req.redirect, cache: req.cache, nav: req.mode === "navigate" && req[$$slot].nav || "" }, body,
         function (kind, a, hidden) {
           if (state === "done") return;
           switch (kind) {
@@ -9157,6 +9161,7 @@
     method = String(method); var um = method.toUpperCase();
     this[$$method] = ["DELETE", "GET", "HEAD", "OPTIONS", "POST", "PUT"].indexOf(um) >= 0 ? um : method;
     this[$$url] = host.resolve(String(url));
+    this[$$slot].gone = blobGone(this[$$url]);
     this[$$headers] = makeHeaders("request");
     this[$$reply] = null;
     this[$$sent] = false;
@@ -9213,7 +9218,7 @@
     var b = this[$$method] === "GET" || this[$$method] === "HEAD" ? bodyOf(null) : bodyOf(body);
     if (b.type && !this[$$headers].has("content-type")) this[$$headers].set("content-type", b.type);
     this[$$fire]("loadstart", true);
-    var req = { via: "xhr", method: this[$$method], url: this[$$url], headers: this[$$headers][$$map], mode: "cors", credentials: this.withCredentials ? "include" : "same-origin" };
+    var req = { via: "xhr", method: this[$$method], url: this[$$slot].gone ? "blob:null/gone" : this[$$url], headers: this[$$headers][$$map], mode: "cors", credentials: this.withCredentials ? "include" : "same-origin" };
     if (this[$$sync]) {
       // Synchronous: the page waits for it (as in browsers).
       var r = host.requestSync(req, b.body);

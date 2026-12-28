@@ -15,8 +15,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
 )
@@ -24,8 +26,15 @@ import (
 type blobEntry struct {
 	data  []byte
 	ctype string
-	env   *scriptEnv // the runtime that made it
+	env   *scriptEnv   // the runtime that made it
+	csp   []*cspPolicy // its page's, which a page of it has too
+	gone  bool         // revoked: only what was under way has it
 }
+
+// blobGrace is how long a revoked URL's contents are kept, for what was
+// asked for before (a worker, a script, a frame: pages revoke a URL as
+// soon as they've used it, and the engine gets to the load after).
+const blobGrace = 10 * time.Second
 
 var blobURLs struct {
 	sync.Mutex
@@ -44,7 +53,7 @@ func (e *scriptEnv) newBlobURL(data []byte, ctype string) string {
 	if blobURLs.m == nil {
 		blobURLs.m = map[string]*blobEntry{}
 	}
-	blobURLs.m[u] = &blobEntry{data: data, ctype: ctype, env: e}
+	blobURLs.m[u] = &blobEntry{data: data, ctype: ctype, env: e, csp: slices.Clip(e.csp)}
 	blobURLs.Unlock()
 	return u
 }
@@ -52,22 +61,40 @@ func (e *scriptEnv) newBlobURL(data []byte, ctype string) string {
 // revokeBlobURL forgets u.
 func revokeBlobURL(u string) {
 	blobURLs.Lock()
-	delete(blobURLs.m, u)
+	b := blobURLs.m[u]
+	if b != nil {
+		b.gone = true
+	}
 	blobURLs.Unlock()
+	if b != nil {
+		time.AfterFunc(blobGrace, func() {
+			blobURLs.Lock()
+			delete(blobURLs.m, u)
+			blobURLs.Unlock()
+		})
+	}
 }
 
 // dropBlobURLs forgets the URLs e made (its document's gone).
 func (e *scriptEnv) dropBlobURLs() {
+	var mine []string
 	blobURLs.Lock()
 	for k, b := range blobURLs.m {
 		if b.env == e {
-			delete(blobURLs.m, k)
+			b.env = nil
+			if !b.gone {
+				mine = append(mine, k)
+			}
 		}
 	}
 	blobURLs.Unlock()
+	for _, u := range mine {
+		revokeBlobURL(u) // (what's being loaded from them goes on)
+	}
 }
 
-// blobAt is what blob: URL u holds (its fragment aside).
+// blobAt is what blob: URL u holds (its fragment aside), or did a moment
+// ago (blobEntry.gone).
 func blobAt(u *url.URL) (*blobEntry, bool) {
 	k := *u
 	k.Fragment, k.RawFragment = "", ""
@@ -124,11 +151,26 @@ func (e *scriptEnv) setupBlobs(host *js.Object) {
 		blobURLs.Lock()
 		b := blobURLs.m[u]
 		blobURLs.Unlock()
-		if b != nil && origin(mustParse(u)) == e.z.docOrigin() {
+		if b != nil && !b.gone && origin(mustParse(u)) == e.z.docOrigin() {
 			revokeBlobURL(u)
 		}
 		return js.Undefined
 	})
+	// blobLive says whether a blob: URL can be asked for now.
+	host.SetOperation("blobLive", 0, func(c js.Call) js.Value {
+		u := mustParse(c.Arg(0).String())
+		if u == nil {
+			return js.Bool(false)
+		}
+		b, ok := blobAt(u)
+		return js.Bool(ok && b.alive())
+	})
+}
+
+func (b *blobEntry) alive() bool {
+	blobURLs.Lock()
+	defer blobURLs.Unlock()
+	return !b.gone
 }
 
 // mustParse is s parsed (nil if it isn't a URL).

@@ -286,6 +286,7 @@ type Reset struct {
 	ContentVisibility string
 	ContainerType     string
 	Contain           string
+	TouchAction       string // (what it says: there's no touch scrolling to keep from)
 	ScrollBehavior    string
 	WillChange        bool
 	WillChangeText    string // what it says, for getComputedStyle

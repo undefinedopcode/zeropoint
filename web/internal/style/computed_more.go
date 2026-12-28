@@ -320,31 +320,14 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 	case "grid-row-end":
 		return toks(s.GridRowEnd, p), true
 	case "grid-column", "grid-row":
-		st, en := get(p+"-start"), get(p+"-end")
-		if en == "auto" || en == st && isIdent(st) {
-			return st, true
-		}
-		return st + " / " + en, true
+		return gridLinesText(get(p+"-start"), get(p+"-end")), true
 	case "grid-area":
-		v := []string{get("grid-row-start"), get("grid-column-start"), get("grid-row-end"), get("grid-column-end")}
-		// The later ones go while they're what leaving them out gives:
-		// auto, or (paired with a name) the same name.
-		drop := func(last, pair string) bool {
-			if isIdent(pair) {
-				return last == pair
-			}
-			return last == "auto"
+		return gridLinesText(get("grid-row-start"), get("grid-column-start"), get("grid-row-end"), get("grid-column-end")), true
+	case "touch-action":
+		if s.TouchAction == "pan-x pan-y pinch-zoom" {
+			return "manipulation", true
 		}
-		if drop(v[3], v[1]) {
-			v = v[:3]
-			if drop(v[2], v[0]) {
-				v = v[:2]
-				if drop(v[1], v[0]) {
-					v = v[:1]
-				}
-			}
-		}
-		return strings.Join(v, " / "), true
+		return orDefault(s.TouchAction, "auto"), true
 	case "column-count":
 		if s.ColumnCount <= 0 {
 			return "auto", true
@@ -814,6 +797,24 @@ func isIdent(v string) bool {
 	}
 	_, err := strconv.Atoi(v)
 	return err != nil
+}
+
+// gridLinesText is grid-row's or grid-column's value (start, end), or
+// grid-area's (row start, column start, row end, column end). The later
+// ones go while they're what leaving them out gives: auto, or (paired
+// with a name) the same name.
+func gridLinesText(v ...string) string {
+	drop := func(last, pair string) bool {
+		if isIdent(pair) {
+			return last == pair
+		}
+		return last == "auto"
+	}
+	pair := map[int]int{4: 1, 3: 0, 2: 0} // how many there are: which the last goes by
+	for n := len(v); n > 1 && drop(v[n-1], v[pair[n]]); n-- {
+		v = v[:n-1]
+	}
+	return strings.Join(v, " / ")
 }
 
 // ComputedNames are the properties a computed style lists (its length and

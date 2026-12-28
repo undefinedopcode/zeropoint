@@ -444,6 +444,14 @@ func (z *Zero) load(u *url.URL, src string, given bool, post *formPost) {
 	z.navigate(u, src, given, navOpts{post: post})
 }
 
+// fetchDocument fetches a page: the network's, or a blob: URL's.
+func (z *Zero) fetchDocument(ctx context.Context, r *Request) (*Response, error) {
+	if r.URL.Scheme == "blob" {
+		return blobResponse(r)
+	}
+	return z.fetch.Fetch(ctx, r)
+}
+
 // navigate loads u (or shows src as u) in the background.
 func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 	if u.Scheme == "about" && u.Opaque == "srcdoc" && z.host == nil && src == "" {
@@ -665,7 +673,7 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 		req.CacheMode = "no-cache"
 	}
 	body := newPageBody(ctx)
-	r, err := z.fetch.Fetch(body.ctx, req)
+	r, err := z.fetchDocument(body.ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -710,6 +718,11 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 	z.setPolicy(parseReferrerPolicy(r.Header.Values("Referrer-Policy")))
 	z.setFeaturePolicy(r.Header.Values("Permissions-Policy"))
 	sheets.csp = headerCSP(r.Header)
+	if u.Scheme == "blob" {
+		if b, ok := blobAt(u); ok {
+			sheets.csp = b.csp
+		}
+	}
 	sheets.links = r.Header.Values("Link")
 	finish := func(d *zeroDoc, err error) (*zeroDoc, error) {
 		if d != nil {

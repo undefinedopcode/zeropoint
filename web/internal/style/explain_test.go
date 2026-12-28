@@ -18,6 +18,8 @@ p { color: blue; margin: 1px 2px; made-up: 3 }
 @media (max-width: 1px) { #x { color: green } }
 @layer low { p { color: gray } }
 p::before { content: "b" }
+.a { nothing: here; -moz-box: x }
+@media (max-width: 1px) { p { not: now } }
 </style><p id=x class=a style="padding: 2px; color: teal">hi`, css.Env{Width: 800, Height: 600})
 	n := doc.ByID("x")
 	show := func(pseudo string) string {
@@ -39,12 +41,20 @@ p::before { content: "b" }
 style  { -padding: 2px; color: teal; }
 rule p.a { -color: red; margin-top: 5px; }
 rule p { -color: blue; margin: 1px 2px; ?made-up: 3; }
-rule @layer low p { -color: gray; }`
+rule @layer low p { -color: gray; }
+rule .a { ?nothing: here; ?-moz-box: x; }`
 	if got := show(""); got != want {
 		t.Errorf("got\n%s\nnot\n%s", got, want)
 	}
 	if got, want := show("before"), `rule p::before { content: "b"; }`; got != want {
 		t.Errorf("::before: got %s, not %s", got, want)
+	}
+	var not []string
+	for _, r := range st.Refused() {
+		not = append(not, r.Decl)
+	}
+	if got, want := strings.Join(not, "; "), "made-up: 3; width: bogus; nothing: here; not: now"; got != want {
+		t.Errorf("refused: %s, not %s", got, want)
 	}
 	if st.onRule != nil {
 		t.Error("still listening")

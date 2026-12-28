@@ -1969,8 +1969,8 @@ func (z *Zero) followNav(link string, newWindow, quiet bool) {
 		}
 		z.mu.Lock()
 	}
-	here := u.Scheme == "http" || u.Scheme == "https" || u.Scheme == "file"
-	if z.followFn != nil {
+	here := u.Scheme == "http" || u.Scheme == "https" || u.Scheme == "file" || u.Scheme == "blob"
+	if z.followFn != nil && u.Scheme != "blob" { // (a blob: URL is the engine's own)
 		here = z.followFn(link)
 	}
 	if newWindow || !here {

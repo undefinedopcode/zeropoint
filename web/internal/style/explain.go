@@ -1,6 +1,7 @@
 package style
 
 import (
+	"net/url"
 	"slices"
 	"strings"
 
@@ -150,5 +151,94 @@ func (st *Styler) Explain(n *dom.Node, pseudo string) []Explained {
 			refused(&out[j], css.ParseDecls(n.InlineStyle()))
 		}
 	}
+	for _, x := range st.idle {
+		if x.tree != dom.ShadowRootOf(n) || !st.mediaMatch(&rule{media: x.said.Media}) {
+			continue
+		}
+		for _, sel := range x.said.Selectors {
+			if sel.Pseudo == pseudo && sel.Matches(n) {
+				r := Explained{Kind: "rule", Selector: sel.String(), Origin: Author}
+				if x.base != nil {
+					r.Source = x.base.String()
+				}
+				for _, m := range x.said.Media {
+					r.Under = append(r.Under, "@media "+m.String())
+				}
+				refused(&r, x.said.Decls)
+				out = append(out, r)
+				break
+			}
+		}
+	}
 	return out
+}
+
+// idleRule is a rule with no declarations the engine knows.
+type idleRule struct {
+	said *css.StyleRule
+	base *url.URL
+	tree *dom.Node
+}
+
+// RefusedDecl is a declaration the engine doesn't take, how many of the
+// page's rules have it, and some of those ("selector  sheet").
+type RefusedDecl struct {
+	Decl  string   `json:"decl"`
+	Count int      `json:"count"`
+	Where []string `json:"where,omitempty"`
+}
+
+// Refused are the declarations in the page's sheets that the engine
+// doesn't take, the most frequent first: but for those meant for other
+// browsers (-moz-, -ms- and such, and the old hacks for IE).
+func (st *Styler) Refused() []RefusedDecl {
+	var out []RefusedDecl
+	at, seen := map[string]int{}, map[*css.StyleRule]bool{}
+	add := func(sr *css.StyleRule, base *url.URL) {
+		if sr == nil || seen[sr] {
+			return
+		}
+		seen[sr] = true
+		for _, d := range sr.Decls {
+			v := strings.TrimSpace(css.Serialize(d.Value))
+			if othersDecl(d.Name, v) || len(st.prepare([]css.Decl{d})) > 0 {
+				continue
+			}
+			s := d.Name + ": " + v
+			i, ok := at[s]
+			if !ok {
+				i = len(out)
+				at[s] = i
+				out = append(out, RefusedDecl{Decl: s})
+			}
+			out[i].Count++
+			if len(out[i].Where) < 3 && len(sr.Selectors) > 0 {
+				w := sr.Selectors[0].String()
+				if base != nil {
+					w += "  " + base.String()
+				}
+				out[i].Where = append(out[i].Where, w)
+			}
+		}
+	}
+	for _, r := range st.rules {
+		if r.origin == Author {
+			add(r.said, r.base)
+		}
+	}
+	for _, r := range st.idle {
+		add(r.said, r.base)
+	}
+	slices.SortStableFunc(out, func(a, b RefusedDecl) int { return b.Count - a.Count })
+	return out
+}
+
+// othersDecl says whether a declaration is for another engine alone.
+func othersDecl(name, value string) bool {
+	for _, p := range []string{"-moz-", "-ms-", "-o-", "-khtml-", "mso-", "-webkit-box-flex-wrap", "-webkit-overflow-scrolling", "-webkit-list-item"} {
+		if strings.HasPrefix(name, p) || strings.Contains(value, p) {
+			return true
+		}
+	}
+	return strings.ContainsAny(name, "*_") || strings.Contains(value, "progid:") || strings.HasPrefix(value, "alpha(opacity") || strings.HasSuffix(value, "\\9") || strings.Contains(value, "expression(")
 }

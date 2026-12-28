@@ -23,6 +23,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
 )
 
 // TraceOptions are what a trace file is to have.
@@ -66,6 +68,7 @@ trace.json     what it was run by, and what's here in numbers
 console.txt    the console's lines
 console.jsonl  the same, a JSON object each
 network.har    the requests (HAR 1.2: other browsers' developer tools open it)
+css.json       the page's CSS that the engine didn't take
 page.html      the page as it was, each element with its box and styles (data-zp)
 page.png       what it looked like, if it was pictured
 
@@ -86,6 +89,7 @@ func (z *Zero) SaveTrace(w io.Writer, o TraceOptions) error {
 	type page struct {
 		html  string
 		about traceAbout
+		css   []style.RefusedDecl
 	}
 	got := make(chan page, 1)
 	z.postQuiet(func() {
@@ -106,6 +110,9 @@ func (z *Zero) SaveTrace(w io.Writer, o TraceOptions) error {
 		}
 		if d != nil {
 			a.Title = d.title
+			if d.styler != nil {
+				p.css = d.styler.Refused()
+			}
 			if d.dom != nil && d.dom.Root != nil {
 				p.html = z.snapshotHTML(d, o.Secrets)
 			}
@@ -113,9 +120,10 @@ func (z *Zero) SaveTrace(w io.Writer, o TraceOptions) error {
 		got <- p
 	})
 	var html string
+	var css []style.RefusedDecl
 	select {
 	case p := <-got:
-		about, html = p.about, p.html
+		about, html, css = p.about, p.html, p.css
 	case <-time.After(5 * time.Second):
 		about.Title = "(the page was busy)"
 	}
@@ -157,6 +165,18 @@ func (z *Zero) SaveTrace(w io.Writer, o TraceOptions) error {
 	if err != nil {
 		return err
 	}
+	var refused []byte
+	if len(css) > 0 {
+		for i := range css {
+			css[i].Decl = clean(css[i].Decl)
+			for j, s := range css[i].Where {
+				css[i].Where[j] = clean(s)
+			}
+		}
+		if refused, err = json.MarshalIndent(css, "", " "); err != nil {
+			return err
+		}
+	}
 	head, err := json.MarshalIndent(about, "", "  ")
 	if err != nil {
 		return err
@@ -176,6 +196,7 @@ func (z *Zero) SaveTrace(w io.Writer, o TraceOptions) error {
 	add("console.txt", text.Bytes())
 	add("console.jsonl", jsonl.Bytes())
 	add("network.har", har)
+	add("css.json", refused)
 	add("page.html", []byte(html))
 	if o.Picture != nil {
 		var b bytes.Buffer

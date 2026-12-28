@@ -20,7 +20,7 @@ func tracePage(t *testing.T) (*Zero, *httptest.Server) {
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		http.SetCookie(w, &http.Cookie{Name: "sid", Value: "cookiesecret"})
 		w.Header().Set("Content-Type", "text/html")
-		io.WriteString(w, `<!doctype html><title>Traced</title><link rel=stylesheet href=/a.css>
+		io.WriteString(w, `<!doctype html><title>Traced</title><style>p { made-up: 1 }</style><link rel=stylesheet href=/a.css>
 			<input type=password name=p value=fieldsecret><p id=x>hello</p><iframe src=/frame></iframe><img src=/gone.png>`)
 	})
 	mux.HandleFunc("/frame", func(w http.ResponseWriter, r *http.Request) {
@@ -130,7 +130,7 @@ func TestNetRecord(t *testing.T) {
 			d, _ := io.ReadAll(r)
 			files[f.Name] = string(d)
 		}
-		for name, want := range map[string]string{"trace.json": `"title": "Traced"`, "console.txt": "went wrong", "page.html": `<p id="x" data-zp="box`, "network.har": `{\"answer\":42}`} {
+		for name, want := range map[string]string{"trace.json": `"title": "Traced"`, "console.txt": "went wrong", "page.html": `<p id="x" data-zp="box`, "css.json": "made-up: 1", "network.har": `{\"answer\":42}`} {
 			if !strings.Contains(files[name], want) {
 				t.Errorf("%s lacks %s:\n%s", name, want, files[name])
 			}

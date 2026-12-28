@@ -1347,12 +1347,44 @@ func init() {
 		c.s.Contain = strings.ToLower(strings.TrimSpace(css.Serialize(css.TrimWS(v))))
 		return true
 	}, field(func(s *Style) *string { return &s.Contain }))
+	canonical["touch-action"] = touchAction
+	reg("touch-action", false, "auto", func(c *computer, v []css.Token) (ok bool) {
+		c.s.TouchAction, ok = touchAction(v)
+		return ok
+	}, field(func(s *Style) *string { return &s.TouchAction }))
 	anyKw("scroll-behavior", "auto", func(s *Style) *string { return &s.ScrollBehavior })
 	reg("will-change", false, "auto", func(c *computer, v []css.Token) bool {
 		c.s.WillChange = kw(v) != "auto"
 		c.s.WillChangeText = strings.ToLower(css.Serialize(css.TrimWS(v)))
 		return true
 	}, func(dst, src *Style) { dst.WillChange, dst.WillChangeText = src.WillChange, src.WillChangeText })
+}
+
+// touchAction is a touch-action value: one of its keywords, or a way
+// across, a way up or down, and pinch-zoom, in that order.
+func touchAction(v []css.Token) (string, bool) {
+	if k := kw(v); k == "auto" || k == "none" || k == "manipulation" {
+		return k, true
+	}
+	var parts [3]string
+	for _, w := range words(css.TrimWS(v)) {
+		i := 0
+		switch k := kw(w); k {
+		case "pan-x", "pan-left", "pan-right":
+		case "pan-y", "pan-up", "pan-down":
+			i = 1
+		case "pinch-zoom":
+			i = 2
+		default:
+			return "", false
+		}
+		if parts[i] != "" {
+			return "", false
+		}
+		parts[i] = kw(w)
+	}
+	s := strings.Join(strings.Fields(strings.Join(parts[:], " ")), " ")
+	return s, s != ""
 }
 
 var bgInitial = map[string]string{

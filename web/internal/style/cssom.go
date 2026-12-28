@@ -533,6 +533,18 @@ func (b *Block) shorthand(name string, lh []string, exact bool) (string, bool) {
 			return vals[0], true
 		}
 		return vals[0] + " " + vals[1], true
+	case "grid-row", "grid-column", "grid-area":
+		return gridLinesText(vals...), true
+	case "flex":
+		return strings.Join(vals, " "), true // (grow, shrink, basis)
+	case "flex-flow":
+		switch {
+		case vals[1] == "nowrap":
+			return vals[0], true
+		case vals[0] == "row":
+			return vals[1], true
+		}
+		return vals[0] + " " + vals[1], true
 	case "background-position", "mask-position":
 		return positionsText(vals[0], vals[1])
 	case "background":

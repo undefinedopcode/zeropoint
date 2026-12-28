@@ -205,6 +205,7 @@ type Styler struct {
 	// Hider, if set, says what the user has hidden (ads).
 	Hider Hider
 
+	idle   []idleRule  // rules none of whose declarations are known, for Explain
 	onRule func(*rule) // told of each rule matched, for Explain
 
 	within *within
@@ -607,6 +608,9 @@ func (st *Styler) build(sh *css.Sheet, origin Origin, base *url.URL, layer strin
 	for _, sr := range sh.Rules {
 		decls := st.prepareRule(sr)
 		if len(decls) == 0 {
+			if origin == Author && len(sr.Decls) > 0 {
+				st.idle = append(st.idle, idleRule{sr, base, scope})
+			}
 			continue
 		}
 		li := -1
