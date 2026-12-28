@@ -69,6 +69,15 @@ func (fm *zform) typeset(f *zfield, e *zp.El, dots bool) {
 	e.Typeset(set)
 }
 
+// webFont is the page's fonts' names in the text system (nil: it has
+// none).
+func (fm *zform) webFont() func(string) string {
+	if fs := fm.doc.fonts; fs != nil {
+		return fs.webFont
+	}
+	return nil
+}
+
 // count is how many families of the page's fonts the text system has.
 func (fs *fontSet) count() int {
 	fs.mu.Lock()

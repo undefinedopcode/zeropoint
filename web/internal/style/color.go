@@ -89,7 +89,7 @@ var systemColors = map[string][2]Color{
 	"activetext":       {RGB8(255, 0, 0), RGB8(255, 158, 158)},
 	"buttonface":       {RGB8(239, 239, 239), RGB8(107, 107, 107)},
 	"buttontext":       {RGB8(0, 0, 0), RGB8(255, 255, 255)},
-	"buttonborder":     {RGB8(118, 118, 118), RGB8(107, 107, 107)},
+	"buttonborder":     {RGB8(0, 0, 0), RGB8(255, 255, 255)},
 	"field":            {RGB8(255, 255, 255), RGB8(59, 59, 59)},
 	"fieldtext":        {RGB8(0, 0, 0), RGB8(255, 255, 255)},
 	"highlight":        {RGB8(181, 213, 255), RGB8(38, 79, 120)},

@@ -1180,10 +1180,13 @@ func (pt *painter) own(b *Box) {
 	y, h = y+down, h-down
 	x, y, w, h = pt.snap(x, y, w, h)
 	plain := pt.plainPrint(b)
+	native := nativeButton(b)
 	if !plain {
 		pt.shadows(x, y, w, h, b, false)
 	}
-	if !propagated && !plain {
+	if native && !plain {
+		pt.drawButton(b, x, y, w, h)
+	} else if !propagated && !plain {
 		pt.background(x, y, w, h, b, func() { pt.inside(b, func() { pt.flow(b) }) })
 	}
 	if !plain {
@@ -1197,6 +1200,7 @@ func (pt *painter) own(b *Box) {
 		pt.outlineLater(rects, b, b.Style)
 	}
 	switch k := dk(b); {
+	case native && !plain:
 	case b.coll != nil:
 		pt.collapsed(b)
 	case b.tg != nil && b.Style.BorderCollapse:
@@ -1216,7 +1220,8 @@ func (pt *painter) own(b *Box) {
 	default:
 		pt.borders(x, y, w, h, b, true, true)
 	}
-	if b.Replaced != nil && ctl == 0 {
+	drop := b.Replaced != nil && b.Replaced.Control == "select" && ListRows(b.Node) == 1
+	if b.Replaced != nil && (ctl == 0 || drop) {
 		pt.replaced(b)
 	}
 	if drawnGauge(b) {
@@ -1224,6 +1229,9 @@ func (pt *painter) own(b *Box) {
 	}
 	if ctl == ControlContent {
 		x, y, w, h := b.ContentBox()
+		if drop { // (all of it opens it)
+			x, y, w, h = b.X, b.Y, b.W, b.H
+		}
 		pt.slot(b, x, y, w, h)
 	}
 	if b.cols != nil {
@@ -2278,6 +2286,16 @@ func (pt *painter) replaced(b *Box) {
 			BorderWidth: 1, Radius: [4]float32{rad, rad, rad, rad}})
 	case "input", "textarea", "button", "select":
 		label := r.Label
+		if r.Control == "select" && ListRows(b.Node) == 1 {
+			x, y, w, h := b.ContentBox()
+			pt.selectFace(b, x, y, w, h)
+			return
+		}
+		if r.Control == "button" {
+			x, y, w, h := b.ContentBox()
+			pt.controlLabel(b, label, x, y, w, h)
+			return
+		}
 		if r.Control == "select" {
 			label, _, _ = cut(label, "\x00")
 		}
@@ -2293,11 +2311,8 @@ func (pt *painter) replaced(b *Box) {
 			fam = fontStyle(s.Font).Family
 		}
 		st := zp.TextStyle{Color: zc(c), Font: fam, Size: s.Font.Size, Bold: s.Font.Weight >= 600}
-		tw, th := pt.p.MeasureText(label, st)
+		_, th := pt.p.MeasureText(label, st)
 		tx := x
-		if r.Control == "button" {
-			tx = x + (w-tw)/2
-		}
 		pt.p.Clip(x, y, w, h, 0, func() {
 			pt.p.Text(tx, y+(h-th)/2, label, st)
 		})

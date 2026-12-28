@@ -231,6 +231,20 @@ func Select(t *Theme, id string, options []Option, value string) *El {
 	return row.widget("select")
 }
 
+// SelectFace has a Select look like what it's in: with face, its own box
+// round just its choice (label), in whatever font it's given, and its arrow;
+// without, nothing at all (something else draws it, as a web page does
+// one it styles).
+func (e *El) SelectFace(face bool, label string) *El {
+	if !face {
+		e.Bare()
+		e.kids, e.active, e.focusVis = nil, nil, nil
+		return e
+	}
+	e.kids = []*El{Row(Text(label).NoWrap().Shrink(0)).Clip().Grow(1).Shrink(1).Basis(Px(0)).MinW(Px(0)), e.kids[len(e.kids)-1]}
+	return e.Padding(0, 1, 0, 4).Gap(0)
+}
+
 // selectMenu is a Select's popover: its options, the chosen one ticked.
 // A long list scrolls.
 func selectMenu(e *El) *El {

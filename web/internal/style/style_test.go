@@ -332,7 +332,7 @@ func TestUADefaults(t *testing.T) {
 		{"#td", "display", "table-cell"},
 		{"#text", "display", "inline-block"},
 		{"#text", "font-size", "13.333px"},
-		{"button", "border-top", "2px outset rgb(118, 118, 118)"},
+		{"button", "border-top", "2px outset rgb(0, 0, 0)"},
 		{"#hid", "display", "none"},
 		{"blockquote", "margin", "16px 40px 16px 40px"},
 		{"sup", "vertical-align", "super"},

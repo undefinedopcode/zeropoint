@@ -257,9 +257,10 @@ type Replaced struct {
 	Loaded      bool
 	DefaultW    float32 // size when there's none (300x150 for video, canvas…)
 	DefaultH    float32
-	Control     string // input, textarea, select, button (input types)
-	Label       string // a control's text
-	Placeholder bool   // Label is a placeholder
+	Control     string     // input, textarea, select, button (input types)
+	Label       string     // a control's text
+	line        *labelLine // it laid out, once painted
+	Placeholder bool       // Label is a placeholder
 	// Ratio is an aspect ratio without a natural size (an <svg>'s
 	// viewBox): it fills the line's width when nothing sizes it.
 	Ratio float32
@@ -640,6 +641,10 @@ func (b *builder) children(n *dom.Node, deco []Deco) []*Box {
 }
 
 // optionLabel is what option o shows as in a drop-down.
+// groupedMark begins the label of an option in an <optgroup>, among
+// Replaced.Label's.
+const groupedMark = "\x01"
+
 func optionLabel(o *dom.Node) string {
 	if l := o.Attr("label"); l != "" {
 		return l
@@ -975,6 +980,9 @@ func (b *builder) replaced(n *dom.Node, s *style.Style) *Replaced {
 			}
 			if !seen[t] {
 				seen[t] = true
+				if o.Parent != nil && o.Parent.Is(atom.Optgroup) {
+					t = groupedMark + t
+				}
 				labels = append(labels, t)
 				longest = max(longest, utf8.RuneCountInString(t))
 			}

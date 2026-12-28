@@ -7,6 +7,8 @@ import (
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
+
+	"golang.org/x/net/html/atom"
 )
 
 // How big form controls are, by Chrome's rules: a text field by its
@@ -50,20 +52,43 @@ func (l *Layout) controlSize(b *Box) (w, h float32) {
 	fit := fieldSized(s)
 	switch r.Control {
 	case "button":
-		return l.measure(r.Label, s), lh
+		return l.labelWidth(b, r.Label), lh
 	case "select":
 		shown, all, _ := cut(r.Label, "\x00")
 		if fit && ListRows(b.Node) == 1 {
 			all = shown
 		}
+		rows, some := ListRows(b.Node), false
 		for _, o := range strings.Split(all, "\x00") {
-			w = max(w, l.measure(o, s))
+			var ow float32
+			switch in, group := strings.CutPrefix(o, groupedMark); {
+			case group && rows > 1:
+				ow = l.labelWidth(b, in) + 18 // (indented under its group's)
+			case group:
+				ow = l.labelWidth(b, "    "+in)
+			default:
+				ow = l.labelWidth(b, o)
+			}
+			w = max(w, ow)
 		}
-		if rows := ListRows(b.Node); rows > 1 {
+		if rows > 1 {
+			bold := *s
+			bold.Font.Weight = 700
+			for c := b.Node.FirstChild; c != nil; c = c.Next {
+				if cs := style.Of(c); c.Is(atom.Option) || c.Is(atom.Optgroup) {
+					some = some || cs == nil || cs.Display.Kind != style.DisplayNone
+				}
+				if c.Is(atom.Optgroup) {
+					w = max(w, l.measure(c.Attr("label"), &bold))
+				}
+			}
+			if !some {
+				return scrollbarW, float32(rows) * (l.optionRow(s) - 1)
+			}
 			return w + 4 + scrollbarW, float32(rows) * l.optionRow(s)
 		}
 		if s.Appearance == "none" {
-			return ceil(w), m.a + m.d
+			return ceil(w), max(lh, m.a+m.d)
 		}
 		return ceil(w) + 20, m.a + m.d + 2
 	case "textarea":

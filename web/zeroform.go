@@ -12,6 +12,7 @@ import (
 
 	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/internal/text"
+	"github.com/undefinedopcode/zeropoint/web/internal/casing"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
@@ -536,15 +537,11 @@ func (fm *zform) controlModes(pg *layout.Page) {
 		if f.n.State&dom.BaseSelect != 0 {
 			continue // (the page draws it)
 		}
-		styled := c.AuthorBox || c.Appearance == "none"
+		styled := c.AuthorBox || c.Appearance == "none" || c.Appearance == "menulist-button" && f.dropDown()
 		switch f.kind {
 		case fieldHidden:
 		case fieldSubmit, fieldReset, fieldButton:
-			// A <button> is the page's (it has content); an input button
-			// the page didn't style is a Button.
-			if f.n.Is(atom.Input) && !styled && !f.image {
-				pg.Controls[f.n] = layout.ControlBox
-			}
+			// (the page draws them)
 		case fieldText, fieldPassword, fieldTextArea:
 			if styled {
 				pg.Controls[f.n] = layout.ControlContent
@@ -564,6 +561,11 @@ func (fm *zform) controlModes(pg *layout.Page) {
 			// (unseen, over something the page draws, the page has its
 			// clicks: pageClick)
 			if !pg.Unseen(f.n) {
+				pg.Controls[f.n] = layout.ControlContent
+			}
+		case fieldSelect:
+			pg.Controls[f.n] = layout.ControlBox
+			if styled {
 				pg.Controls[f.n] = layout.ControlContent
 			}
 		default:
@@ -636,7 +638,7 @@ func (fm *zform) controls(t *zp.Theme, pg *layout.Page) []zp.WebControl {
 		}
 		mode := pg.Controls[f.n]
 		x, y, w, h := p.X, p.Y, p.W, p.H
-		if mode == layout.ControlContent {
+		if mode == layout.ControlContent && !f.dropDown() {
 			x, y, w, h = p.CX, p.CY, p.CW, p.CH
 		}
 		if el := fm.control(t, pg, f, mode); el != nil {
@@ -658,7 +660,7 @@ func (fm *zform) places(pg *layout.Page) []zp.WebControlPlace {
 			continue
 		}
 		at := zp.WebControlPlace{Key: f.id, X: p.X, Y: p.Y}
-		if pg.Controls[f.n] == layout.ControlContent {
+		if pg.Controls[f.n] == layout.ControlContent && !f.dropDown() {
 			at.X, at.Y = p.CX, p.CY
 		}
 		out = append(out, at)
@@ -776,25 +778,19 @@ func (fm *zform) control(t *zp.Theme, pg *layout.Page, f *zfield, mode layout.Co
 				chosen[sel] = true
 			}
 		}
-		if f.rows == 1 && !f.multiple {
-			// Compact: the page sized it for a browser's.
-			e = zp.Select(t, f.id, f.options, sel).Padding(0, 4).Gap(2)
+		if f.dropDown() {
+			e = zp.Select(t, f.id, f.options, sel).SelectFace(mode == layout.ControlBox, cased(chosenOption(f, sel), f.n))
+			if c := style.Of(f.n); c != nil && mode == layout.ControlBox {
+				k := fm.zoomed()
+				e.Font(layout.FontFamily(c.Style)).Size(c.Font.Size * k).Radius(min(t.ControlRadius, 4*k))
+				if col := textColor(c.Style); col.A == 0 || col.R != col.G || col.G != col.B {
+					e.Fg(fgColor(col))
+				}
+			}
 			break
 		}
 		// A list box.
-		rows := make([]*zp.El, len(f.options))
-		for i, o := range f.options {
-			rows[i] = zp.Row(zp.Text(o.Label)).Key(o.Value).Padding(0, 4)
-			if f.multiple && chosen[o.Value] {
-				rows[i].Bg(t.Accent.WithAlpha(0.22))
-			}
-		}
-		if f.multiple {
-			sel = ""
-		}
-		e = zp.ListView(t, f.id, sel, rows...).Bg(t.Sunken()).Border(1, t.Border)
-	case fieldSubmit, fieldReset, fieldButton:
-		e = zp.Button(t, f.id, f.label)
+		e = fm.listBox(t, f, mode, sel, chosen)
 	case fieldFile:
 		return fm.fileControl(t, f)
 	case fieldRange:
@@ -808,6 +804,90 @@ func (fm *zform) control(t *zp.Theme, pg *layout.Page, f *zfield, mode layout.Co
 		e.Opacity(0.5)
 	}
 	return e
+}
+
+// chosenOption is the label of f's option value sel.
+func chosenOption(f *zfield, sel string) string {
+	if i, err := strconv.Atoi(sel); err == nil && i < len(f.options) {
+		return f.options[i].Label
+	}
+	return ""
+}
+
+// cased is s, shown in n, in the case its text-transform says.
+func cased(s string, n *dom.Node) string {
+	c := style.Of(n)
+	if c == nil {
+		return s
+	}
+	switch c.TextTransform {
+	case "uppercase", "lowercase", "capitalize":
+		out, _ := casing.Transform([]rune(s), c.TextTransform, layout.LangOf(n), 0)
+		return string(out)
+	}
+	return s
+}
+
+// dropDown says whether f is a <select> that shows only its choice.
+func (f *zfield) dropDown() bool { return f.kind == fieldSelect && f.rows == 1 && !f.multiple }
+
+// listBox is a <select>'s that shows its options: in the page's font and
+// colours, in its box if it gave it one.
+func (fm *zform) listBox(t *zp.Theme, f *zfield, mode layout.ControlMode, sel string, chosen map[string]bool) *zp.El {
+	k, page := fm.zoomed(), mode == layout.ControlContent
+	c := style.Of(f.n)
+	font, size, high := "", 13.333*k, float32(17)
+	var fg zp.Color
+	own := false
+	if c != nil {
+		font, size, high = layout.FontFamily(c.Style), c.Font.Size*k, layout.OptionRow(fm.ts, c.Style, fm.webFont())
+		col := textColor(c.Style)
+		fg, own = fgColor(col), page || col.A == 0 || col.R != col.G || col.G != col.B
+	}
+	label := func(s string) *zp.El {
+		e := zp.Text(cased(s, f.n)).NoWrap().Font(font).Size(size)
+		if own {
+			e.Fg(fg)
+		}
+		return e
+	}
+	var rows []*zp.El
+	var group *dom.Node
+	for i, o := range options(f.n) {
+		in := 2 * k
+		if g := dom.OptionGroup(o); g != nil {
+			if in = 20 * k; g != group {
+				rows = append(rows, zp.Row(label(g.Attr("label")).Bold()).Align(zp.Center).H(zp.Px(high*k)).Padding(0, 2*k).Shrink(0))
+			}
+			group = g
+		}
+		at := strconv.Itoa(i)
+		text := label(f.options[i].Label)
+		r := zp.Row(text).Key(at).Align(zp.Center).H(zp.Px(high*k)).Padding(0, 2*k, 0, in).Shrink(0)
+		if dom.OptionDisabled(o) {
+			r.Opacity(0.4)
+		}
+		if chosen[at] {
+			if page { // (as Chrome marks them)
+				r.Bg(zp.RGB(206, 206, 206))
+				text.Fg(zp.RGB(16, 16, 16))
+			} else if f.multiple {
+				r.Bg(t.Accent.WithAlpha(0.22))
+			}
+		}
+		rows = append(rows, r)
+	}
+	if f.multiple || page {
+		sel = ""
+	}
+	e := zp.ListView(t, f.id, sel, rows...)
+	if page {
+		for _, r := range rows {
+			r.Radius(0)
+		}
+		return e.Bare()
+	}
+	return e.Bg(t.Sunken()).Border(1, t.Border)
 }
 
 // fileControl is a file input's, as browsers have it: a small button, and

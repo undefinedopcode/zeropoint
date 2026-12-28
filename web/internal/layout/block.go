@@ -83,7 +83,8 @@ type Layout struct {
 
 // Page is a laid-out document.
 type Page struct {
-	unlettered bool // it has no ::first-letter nor ::first-line
+	webFont    func(string) string // (Layout.WebFont)
+	unlettered bool                // it has no ::first-letter nor ::first-line
 	Root       *Box
 	caret      *Caret  // (SetCaret)
 	scale      float32 // the device pixels to one of its, as last painted
@@ -212,7 +213,7 @@ func (l *Layout) Run(root *Box, w, h float32) *Page {
 	l.intrinsic, l.hung, l.bases = map[widthKey][2]float32{}, nil, nil
 	l.heights = map[hkey]float32{}
 	l.fonts, l.lms, l.marks = nil, nil, nil // styles may have changed in place
-	p := &Page{Root: root, W: w, H: h, Height: h, Width: w, Current: -1}
+	p := &Page{Root: root, W: w, H: h, Height: h, Width: w, Current: -1, webFont: l.WebFont}
 	if root == nil {
 		return p
 	}

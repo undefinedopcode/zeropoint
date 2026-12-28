@@ -1915,6 +1915,12 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 		s.WordSpacing = s.WordPct.Resolve(s.Font.Size)
 	}
 	// (in the top layer: display: contents is a block)
+	if n != nil && s.Appearance != "none" && s.LineHeight.Kind != LineNormal {
+		// (with the browser's own look, its own height)
+		if n.Is(atom.Select) && !dom.ListBox(n) && n.State&dom.BaseSelect == 0 || !s.AuthorBox && isPushButton(n) {
+			s.LineHeight = LineHeight{}
+		}
+	}
 	st.fixup(s, root || n != nil && n.State&dom.Fullscreen != 0 && s.Display.Kind == DisplayContents)
 	s.Grid = c.grid()
 	c.paintValues()
@@ -2479,8 +2485,20 @@ func (c *Computed) UsedDark() bool {
 // boxProp says whether a longhand styles a control's box (AuthorBox).
 func boxProp(name string) bool {
 	return strings.HasPrefix(name, "background") || strings.HasPrefix(name, "border-") &&
-		!strings.HasPrefix(name, "border-collapse") && !strings.HasPrefix(name, "border-spacing") ||
-		name == "appearance"
+		!strings.HasPrefix(name, "border-collapse") && !strings.HasPrefix(name, "border-spacing")
+}
+
+// isPushButton says whether n is a button: a <button>, or an <input> that
+// is one.
+func isPushButton(n *dom.Node) bool {
+	if n.Is(atom.Input) {
+		switch strings.ToLower(n.Attr("type")) {
+		case "submit", "reset", "button":
+			return true
+		}
+		return false
+	}
+	return n.Is(atom.Button)
 }
 
 // FramesFor are KeyframesFor's, ready to animate n.
