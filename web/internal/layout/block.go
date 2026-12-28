@@ -1358,6 +1358,7 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 	}
 	ratio := float32(0)
 	switch {
+	case b.Node != nil && b.Node.Is(atom.Audio): // (whatever aspect-ratio says)
 	case s.AspectRatio > 0 && !s.AspectAuto:
 		ratio = s.AspectRatio
 	case cw:
@@ -1380,7 +1381,7 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 		// theirs).
 		ratio = nw / nh
 	}
-	if s.AspectAuto && (ratio == 0 || !ok && r.Ratio == 0) {
+	if s.AspectAuto && !(b.Node != nil && b.Node.Is(atom.Audio)) && (ratio == 0 || !ok && r.Ratio == 0) {
 		ratio = s.AspectRatio
 	}
 	// (an aspect-ratio said is of the box-sizing box)
@@ -1413,13 +1414,17 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 		if ratioW > 0 {
 			w = wide(h)
 		}
-	case r.Ratio > 0 && cbW >= 0 && !cw:
-		// No natural size: as wide as there's room for.
-		w = max(0, cbW-b.M[1]-b.M[3]-b.B[1]-b.B[3]-b.P[1]-b.P[3])
-		h = w / r.Ratio
+	case r.Ratio > 0 && !cw, noRatio && ratio > 0 && !cw && r.Control == "":
+		// No natural size: as wide as there's room for (and of itself, 0).
+		if w = 0; cbW >= 0 {
+			w = max(0, cbW-b.M[1]-b.M[3]-b.B[1]-b.B[3]-b.P[1]-b.P[3])
+		} else if sw.HasPct() {
+			w = 300 // (a share of a width that's to come from it)
+		}
+		h = tall(w)
 	default:
 		w, h = nw, nh
-		if s.AspectRatio > 0 && !s.AspectAuto && nw > 0 {
+		if s.AspectRatio > 0 && !s.AspectAuto && nw > 0 && ratio > 0 {
 			h = tall(w)
 		}
 	}

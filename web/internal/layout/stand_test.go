@@ -131,6 +131,7 @@ func TestStickyInline(t *testing.T) {
 		{`<div id=s><p style="height:300px;width:400px"><i></i><span id=a style="top:10px"><i id=b></i></span></p></div>`, 30, 60, 10, 10},
 		{`<div id=s><p style="height:300px;width:400px"><i></i><span id=a style="top:10px;left:20px"><i id=b></i></span></p></div>`, 100, 60, 20, 10},
 		{`<div id=s><p style="height:300px"><i style="height:200px"></i><br><span id=a style="bottom:10px"><i id=b></i></span></p></div>`, 0, 20, 0, -110},
+		{`<div id=s><div style="height:300px"><p style="height:50px"></p><span id=a style="top:10px"><i id=b></i></span><p>.</p></div></div>`, 0, 150, 0, 10},
 		{`<div id=s style="writing-mode:vertical-lr"><p style="height:300px;width:400px"><i></i><span id=a style="top:10px;left:15px"><i id=b></i></span></p></div>`, 100, 100, 15, 10},
 	} {
 		p, doc := lay(t, page+css+c.src, 600)

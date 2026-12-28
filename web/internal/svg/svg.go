@@ -37,6 +37,12 @@ type Doc struct {
 	// one without a view box is, whatever size it's drawn at.
 	Unit float64
 
+	// Whole says that it's a document of its own (an image), whose root's
+	// background fills it, and which is stretched to the size it's drawn
+	// at if it says its own without a view box: an <svg> in a page has its
+	// box's background, and isn't.
+	Whole bool
+
 	root *node
 	ids  map[string]*node
 	// W, H are its size in px (0 if it doesn't say: then only a ratio,
@@ -242,8 +248,47 @@ func (d *Doc) Ratio() float64 {
 // Render draws the document at w×h pixels: premultiplied RGBA bytes.
 func (d *Doc) Render(w, h int) []byte {
 	c := icon.NewCanvas(w, h)
-	d.render(&renderer{d: d, c: c, used: map[*node]bool{}}, w, h)
-	return c.Bytes()
+	r := &renderer{d: d, c: c, used: map[*node]bool{}}
+	d.render(r, w, h)
+	out := c.Bytes()
+	if d.Whole {
+		d.backdrop(r, out)
+	}
+	return out
+}
+
+// backdrop paints the root's background colour under a drawing's pixels.
+func (d *Doc) backdrop(r *renderer, pix []byte) {
+	p := r.props(d.root)
+	var c style.Color
+	// (a shorthand may have a picture as well: its colour's the last)
+	for _, v := range []string{p["background"], p["background-color"]} {
+		if f := strings.Fields(v); len(f) > 1 && !strings.Contains(v, "(") {
+			v = f[len(f)-1]
+		}
+		if v == "" {
+			continue
+		}
+		if v == "currentcolor" {
+			v = p["color"]
+		}
+		if o, ok := style.ParseColor(v); ok {
+			c = o
+		}
+	}
+	if c.A <= 0 || p["display"] == "none" || p["visibility"] == "hidden" {
+		return
+	}
+	under := [4]float32{c.R * c.A, c.G * c.A, c.B * c.A, c.A}
+	for i := 0; i+3 < len(pix); i += 4 {
+		if pix[i+3] == 255 {
+			continue
+		}
+		left := 1 - float32(pix[i+3])/255
+		for k := range 4 {
+			pix[i+k] = uint8(min(255, float32(pix[i+k])+under[k]*255*left+0.5))
+		}
+	}
 }
 
 // render draws (or measures) the document at w×h with r.
@@ -255,6 +300,11 @@ func (d *Doc) render(r *renderer, w, h int) {
 	vw, vh := float64(w-d.room[1]-d.room[3]), float64(h-d.room[0]-d.room[2])
 	m := d.viewBoxXform(d.root, float64(d.room[3]), float64(d.room[0]), vw, vh)
 	r.px = 1
+	if d.Whole && d.W > 0 && d.H > 0 && !(d.ViewBox[2] > 0) {
+		r.vp, r.px = [2]float64{d.W, d.H}, vw/d.W
+		r.children(d.root, m.Mul(icon.Affine{vw / d.W, 0, 0, vh / d.H, 0, 0}), r.inherit(defaultState(), r.props(d.root)))
+		return
+	}
 	z := num(r.props(d.root)["-zp-zoom"])
 	if d.Unit > 0 && d.Unit != 1 {
 		z = max(z, 0)

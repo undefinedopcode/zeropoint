@@ -491,7 +491,7 @@ func TestInlineSVGPaintFromCSS(t *testing.T) {
 	if b == nil || b.Replaced == nil {
 		t.Fatal("no svg box")
 	}
-	data, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(b.Replaced.URL, "data:image/svg+xml;base64,"))
+	data, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(b.Replaced.URL, DrawnSVG))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -531,7 +531,7 @@ func TestInlineSVGHiddenByCSS(t *testing.T) {
 	if b == nil || b.Replaced == nil {
 		t.Fatal("no svg box")
 	}
-	data, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(b.Replaced.URL, "data:image/svg+xml;base64,"))
+	data, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(b.Replaced.URL, DrawnSVG))
 	if err != nil {
 		t.Fatal(err)
 	}

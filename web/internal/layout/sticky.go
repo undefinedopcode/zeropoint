@@ -23,6 +23,9 @@ func stickyIn(b *Box) *Box {
 		part = true
 	}
 	for a := b.Parent; a != nil; a = a.Parent {
+		if b.Kind == Inline && a.Anonymous && a.Kind == Block && !a.vwrap && a.Parent != nil {
+			continue // (what holds its lines, among blocks)
+		}
 		if a.Kind != Inline && (!part || isTable(a)) {
 			return a
 		}

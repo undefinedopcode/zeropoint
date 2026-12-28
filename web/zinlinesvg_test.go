@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"math"
 	"strings"
 	"testing"
@@ -38,7 +39,7 @@ func TestInlineSVGChanges(t *testing.T) {
 	z := NewZero(ZeroOptions{})
 	const w, h = 300, 200
 	urlOf := func(src string) string {
-		return "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(src))
+		return layout.DrawnSVG + base64.StdEncoding.EncodeToString([]byte(src))
 	}
 	var first string
 	for frame, at := range []int{-1, 10, 11, 40, 41, -1, 70} {

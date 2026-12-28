@@ -189,6 +189,7 @@ func (z *Zero) pictureAt(ctx context.Context, from *url.URL, s string, size int)
 		if err != nil {
 			return nil
 		}
+		doc.Whole = true
 		pix := doc.Render(size, size)
 		if len(pix) != 4*size*size {
 			return nil

@@ -1376,6 +1376,10 @@ func decoOf(s *style.Style, size float32) Deco {
 // FontFamily is the family list text in style s is drawn in.
 func FontFamily(s *style.Style) string { return fontStyle(s.Font).Family }
 
+// DrawnSVG starts the URLs of the pictures layout makes of what's in the
+// page (its <svg>s): not images of their own, as a page's data: URLs are.
+const DrawnSVG = "data:image/svg+xml;zp=drawn;base64,"
+
 // inlineSVG is an <svg> in the page as an image's URL (a data: URL of its
 // markup), drawn as an SVG file would be. Each element carries what the
 // page's style sheets made of its paint properties (fill, stroke…) and
@@ -1403,7 +1407,7 @@ func inlineSVG(n *dom.Node, s *style.Style) (url string, refs bool) {
 
 // dataSVG is SVG markup as a data: URL.
 func dataSVG(markup string) string {
-	return "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(markup))
+	return DrawnSVG + base64.StdEncoding.EncodeToString([]byte(markup))
 }
 
 // svgStyle is what the page's style sheets made of x, an element of <svg>

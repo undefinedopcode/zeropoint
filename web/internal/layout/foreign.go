@@ -240,7 +240,7 @@ func clipMask(n, root *dom.Node, x, y, w, h float64) string {
 		sb.WriteString(byID[id].XML(nil))
 	}
 	sb.WriteString("</svg>")
-	return "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(sb.String()))
+	return DrawnSVG + base64.StdEncoding.EncodeToString([]byte(sb.String()))
 }
 
 // numbersOf is a list of numbers (spaces or commas between).

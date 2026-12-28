@@ -26,7 +26,7 @@ func TestForeignObjectClipped(t *testing.T) {
 		t.Fatal("the foreignObject has no mask")
 	}
 	u := fo.Style.Mask[0].Image.URL
-	d, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(u, "data:image/svg+xml;base64,"))
+	d, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(u, DrawnSVG))
 	if err != nil {
 		t.Fatal(err)
 	}

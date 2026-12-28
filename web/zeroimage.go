@@ -337,6 +337,7 @@ func (z *Zero) fetchImage(s string, im *zeroImage, ref *url.URL) {
 			finish(nil)
 			return
 		}
+		doc.Whole = true
 		finish(func() { im.setSVG(doc, z.svgShape, z.svgPictures(im, false)) })
 		return
 	}

@@ -47,7 +47,9 @@ func (z *Zero) newImage(u string) *zeroImage {
 		return im
 	}
 	if doc, err := svg.Parse(data); err == nil {
-		im.setSVG(doc, z.svgShape, z.svgPictures(im, true))
+		drawn := strings.HasPrefix(u, layout.DrawnSVG)
+		doc.Whole = !drawn
+		im.setSVG(doc, z.svgShape, z.svgPictures(im, drawn))
 	}
 	return im
 }
@@ -97,7 +99,7 @@ const svgsKept = 6
 // renderSVG draws doc at w×h (z.mu held): over an SVG drawn lately that
 // it differs from only in parts, if there is one, those parts.
 func (z *Zero) renderSVG(doc *svg.Doc, w, h int) []byte {
-	if w*h < 128*128 {
+	if w*h < 128*128 || doc.Whole {
 		return doc.Render(w, h) // (an icon: quick to draw, and drawn once)
 	}
 	paints := doc.Paints(w, h)
