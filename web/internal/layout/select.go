@@ -345,6 +345,17 @@ func (pg *Page) PosTop(p TextPos) (y float32, ok bool) {
 	return ts[p.F].line.Y, true
 }
 
+// TextEnds are the text nodes r starts and ends in.
+func (pg *Page) TextEnds(r TextRange) (a, b *dom.Node, ok bool) {
+	r = r.Ordered()
+	ts := pg.texts()
+	if r.Empty() || r.From.F < 0 || r.To.F >= len(ts) {
+		return nil, nil, false
+	}
+	a, b = ts[r.From.F].f.Box.Node, ts[r.To.F].f.Box.Node
+	return a, b, a != nil && b != nil
+}
+
 // LineOf is the line a text place is on: its top in the document, and its
 // height.
 func (pg *Page) LineOf(p TextPos) (y, h float32, ok bool) {
@@ -369,6 +380,67 @@ type Highlight struct {
 	Name   string
 	Target bool // what the address points at instead: ::target-text
 	Ranges []TextRange
+	// Holds says whether it has an element in it, whole (nil: none): an
+	// image's painted over.
+	Holds func(*dom.Node) bool
+}
+
+// marks paints the highlights and the selection over image b, shown at
+// (x, y, w, h), if they have it in them. The selection lets it show
+// through, a highlight of the page's as much as its colour does.
+func (pt *painter) marks(b *Box, x, y, w, h float32) {
+	pg := pt.pg
+	n := b.Node
+	if n == nil || n.Tag == "canvas" || pg.Highlighted == nil && pg.SelectedHolds == nil { // (a canvas isn't marked)
+		return
+	}
+	c := style.Of(n)
+	if c == nil {
+		return
+	}
+	now := c.Style.Color
+	fill := func(col style.Color) {
+		if col.A > 0 {
+			pt.p.Rect(x+pt.dx, y+pt.dy, w, h, zc(col))
+		}
+	}
+	for _, hl := range pg.Highlighted {
+		if hl.Target || hl.Holds == nil || !hl.Holds(n) {
+			continue
+		}
+		if s := c.Highlight("highlight("+hl.Name+")", now, nil); s != nil {
+			if s.Color {
+				now = s.Style.Color
+			}
+			fill(s.Style.Background.Color)
+		}
+	}
+	if pg.SelectedHolds == nil || !pg.SelectedHolds(n) || b.unselectable() {
+		return
+	}
+	if s := c.Highlight("selection", now, nil); s == nil || !s.Color && !s.Background {
+		fill(selColor)
+	} else {
+		fill(washed(s.Style.Background.Color))
+	}
+}
+
+// washed is a selection's colour as it's put over an image: an opaque one
+// the clearest that looks the same on white (from 0.6 to 0.8), as Chrome
+// has it.
+func washed(c style.Color) style.Color {
+	if c.A < 1 {
+		return c
+	}
+	for a := 153; ; a += 17 {
+		k := float32(a) / 255
+		on := func(v float32) float32 { return (v - (1 - k)) / k }
+		w := style.Color{R: on(c.R), G: on(c.G), B: on(c.B), A: k}
+		if a >= 204 || w.R >= 0 && w.G >= 0 && w.B >= 0 {
+			w.R, w.G, w.B = max(0, w.R), max(0, w.G), max(0, w.B)
+			return w
+		}
+	}
 }
 
 // hlSpan is part of a text fragment that's highlighted: glyphs a to b,

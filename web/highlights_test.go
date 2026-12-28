@@ -1,6 +1,10 @@
 package web
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+)
 
 // Selecting a field's text focuses it, as in Chrome (not a disabled
 // one's), but setting its selection doesn't.
@@ -34,5 +38,28 @@ onload = () => { const w = frames[0], h = new Highlight; h.add(R(w.document.getE
 	}
 	if l := f.js.hl.list; len(l) != 1 || l[0].name != "b" || l[0].priority != 2 || len(l[0].ranges) != 1 {
 		t.Errorf("the frame's: %+v", l)
+	}
+}
+
+// An element is in a range when all of it is.
+func TestRangeHolds(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><div id=a>x<img id=i>y</div><p id=b><b id=c>z</b></p>`), "https://e.com/")
+	id := z.cur.dom.ByID
+	a, b, i, c := id("a"), id("b"), id("i"), id("c")
+	for k, x := range []struct {
+		sc *dom.Node
+		so int
+		ec *dom.Node
+		eo int
+		n  *dom.Node
+		in bool
+	}{
+		{a, 1, a, 2, i, true}, {a, 0, a, 1, i, false}, {a, 2, a, 3, i, false},
+		{a.FirstChild, 0, a.LastChild, 1, i, true}, {a.FirstChild, 0, b, 0, i, true},
+		{a.FirstChild, 0, c.FirstChild, 1, c, false}, {a, 0, b, 1, c, true}, {i, 0, b, 1, i, false},
+	} {
+		if got := rangeHolds(&dom.Range{SC: x.sc, SO: x.so, EC: x.ec, EO: x.eo}, x.n); got != x.in {
+			t.Errorf("%d: %v", k, got)
+		}
 	}
 }

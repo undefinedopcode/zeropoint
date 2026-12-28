@@ -155,8 +155,11 @@ type Page struct {
 	// find in page found, painted marked, Current (an index into Marks,
 	// or -1) brighter.
 	Selected TextRange
-	Marks    []TextRange
-	Current  int
+	// SelectedHolds says whether the selection has an element in it,
+	// whole (nil: none).
+	SelectedHolds func(*dom.Node) bool
+	Marks         []TextRange
+	Current       int
 	// Highlighted is what custom highlights (CSS.highlights) mark, the
 	// topmost last; HighlightGen is the caller's, 0 in a new page.
 	Highlighted  []Highlight

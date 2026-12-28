@@ -1609,6 +1609,7 @@ func (z *Zero) paint(p *zp.Painter) {
 		return
 	}
 	z.page.Host = z.hostStyle()
+	z.page.SelectedHolds = z.selectionHolds
 	z.now, z.animating = p.Now(), false
 	z.page.Clock = func() time.Time { z.animating = true; return z.now }
 	z.mu.Lock()

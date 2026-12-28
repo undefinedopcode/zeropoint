@@ -5,6 +5,7 @@ package web
 
 import (
 	_ "embed"
+	"slices"
 	"sort"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
@@ -76,6 +77,11 @@ func (z *Zero) customHighlights() {
 	var hs []layout.Highlight
 	for i, h := range list {
 		l := layout.Highlight{Name: h.name, Target: i == len(list)-1}
+		if rs := h.ranges; len(rs) > 0 {
+			l.Holds = func(n *dom.Node) bool {
+				return slices.ContainsFunc(rs, func(r *dom.Range) bool { return rangeHolds(r, n) })
+			}
+		}
 		for _, r := range h.ranges {
 			if r.SC == r.EC && r.SO == r.EO || !r.SC.Connected() || !r.EC.Connected() || r.SC.Doc() != z.cur.dom ||
 				r.SO > dom.Length(r.SC) || r.EO > dom.Length(r.EC) {
@@ -90,4 +96,40 @@ func (z *Zero) customHighlights() {
 		hs = append(hs, l)
 	}
 	z.page.SetHighlights(hs)
+}
+
+// rangeHolds says whether n is in r, whole.
+func rangeHolds(r *dom.Range, n *dom.Node) bool {
+	// child is the child of p that n is in, or is; nil if it isn't in p.
+	child := func(p *dom.Node) *dom.Node {
+		for x := n; x != nil; x = x.Parent {
+			if x.Parent == p {
+				return x
+			}
+		}
+		return nil
+	}
+	if n.Contains(r.SC) || n.Contains(r.EC) || !r.SC.Connected() || !r.EC.Connected() {
+		return false
+	}
+	if c := child(r.SC); c != nil {
+		if dom.Index(c) < r.SO {
+			return false
+		}
+	} else if !r.SC.Precedes(n) {
+		return false
+	}
+	if c := child(r.EC); c != nil {
+		return dom.Index(c) < r.EO
+	}
+	return n.Precedes(r.EC)
+}
+
+// selectionHolds says whether the selection has element n in it, whole.
+func (z *Zero) selectionHolds(n *dom.Node) bool {
+	if e := z.scriptsOn(); e != nil {
+		return e.ed.sel != nil && rangeHolds(e.ed.sel, n)
+	}
+	a, b, ok := z.page.TextEnds(z.page.Selected)
+	return ok && a.Precedes(n) && n.Precedes(b)
 }

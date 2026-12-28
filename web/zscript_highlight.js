@@ -7,7 +7,7 @@
   var host = g.__host;
   delete g.__host;
   if (!host || !host.hlSet || !g.AbstractRange || !g.CSS) return;
-  var AR = g.AbstractRange, priv = host.hlShare(new WeakMap()); // (one for all this engine's windows)
+  var AR = g.AbstractRange, $ = host.priv("highlight"); // (what each has: one key for all this engine's windows)
   // Set's and Map's own methods, whatever pages do to them.
   var call = Function.prototype.call, bind = Function.prototype.bind;
   function un(f) { return bind.call(call, f); }
@@ -17,10 +17,11 @@
     return o;
   }
   var setOf = own(Set.prototype), mapOf = own(Map.prototype), Set0 = Set, Map0 = Map;
-  var pGet = un(WeakMap.prototype.get), pSet = un(WeakMap.prototype.set), pHas = un(WeakMap.prototype.has);
+  var define = Object.defineProperty;
+  function pSet(o, s) { define(o, $, { value: s }); }
   var push = un(Array.prototype.push), sort = un(Array.prototype.sort);
   function st(o, C) {
-    var s = o !== null && typeof o === "object" ? pGet(priv, o) : null;
+    var s = o !== null && typeof o === "object" ? o[$] : null;
     if (!s || s.C !== (C === Highlight ? "Highlight" : C)) throw new TypeError("Illegal invocation");
     return s;
   }
@@ -48,7 +49,7 @@
     queued = false;
     var list = [];
     mapOf.forEach(regs, function (h, name) {
-      var s = pGet(priv, h), rs = [];
+      var s = h[$], rs = [];
       setOf.forEach(s.set, function (r) { push(rs, host.isRange(r) ? r : [ends[0](r), ends[1](r), ends[2](r), ends[3](r)]); });
       push(list, [name, s.priority, rs]);
     });
@@ -61,7 +62,7 @@
     if (!new.target) throw new TypeError("Failed to construct 'Highlight': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
     var set = new Set0();
     for (var i = 0; i < arguments.length; i++) setOf.add(set, range(arguments[i], "Failed to construct 'Highlight': parameter " + (i + 1)));
-    pSet(priv, this, { C: "Highlight", set: set, priority: 0, type: "highlight", told: new Set0() });
+    pSet(this, { C: "Highlight", set: set, priority: 0, type: "highlight", told: new Set0() });
   }
   function acc(P, name, get, set) {
     Object.defineProperty(get, "name", { value: "get " + name, configurable: true });
@@ -146,7 +147,7 @@
     var m = reg(this);
     need(2, arguments.length, "Failed to execute 'set' on 'HighlightRegistry'");
     k = String(k);
-    var s = h !== null && typeof h === "object" && pHas(priv, h) ? pGet(priv, h) : null;
+    var s = h !== null && typeof h === "object" && h[$] ? h[$] : null;
     if (!s || s.C !== "Highlight") throw new TypeError("Failed to execute 'set' on 'HighlightRegistry': parameter 2 is not of type 'Highlight'.");
     setOf.add(s.told, retell);
     mapOf.set(m, k, h);
@@ -172,7 +173,7 @@
       at = inner;
     }
     mapOf.forEach(m, function (h) {
-      var s = pGet(priv, h), hit = [];
+      var s = h[$], hit = [];
       setOf.forEach(s.set, function (r) {
         var a = ends[0](r), b = ends[2](r), t = r;
         if (a === b && ends[1](r) === ends[3](r)) return;
@@ -192,6 +193,6 @@
   }, 2);
   done("HighlightRegistry", HighlightRegistry, "entries");
   var registry = Object.create(R);
-  pSet(priv, registry, { C: HighlightRegistry });
+  pSet(registry, { C: HighlightRegistry });
   Object.defineProperty(g.CSS, "highlights", { get: { ["get highlights"]: function () { return registry; } }["get highlights"], enumerable: true, configurable: true });
 })(globalThis);

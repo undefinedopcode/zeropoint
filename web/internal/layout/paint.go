@@ -1942,6 +1942,7 @@ func (pt *painter) replaced(b *Box) {
 	}
 	if r.URL != "" && pt.images != nil {
 		pt.image(b, r.URL, x, y, w, h)
+		pt.marks(b, x, y, w, h)
 		return
 	}
 	x, y = x+pt.dx, y+pt.dy
