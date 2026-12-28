@@ -174,6 +174,7 @@ type Runtime struct {
 	Realm *object.Realm // (the shapes, shared by all the realms)
 
 	shared map[string]sharedScript // CompileShared's scripts, by key
+	base   *Base                   // those every runtime has (nil: none)
 
 	stack       []value.Value
 	frames      []frame
@@ -306,10 +307,16 @@ type realmState struct {
 }
 
 // New makes a runtime with the standard global objects.
-func New() *Runtime {
+func New() *Runtime { return NewOver(nil) }
+
+// NewOver is New with b's scripts compiled already (nil: none).
+func NewOver(b *Base) *Runtime {
 	runPad() // (kept, for run's alignment)
 	tab := atom.NewTable()
-	rt := &Runtime{Atoms: tab, Realm: object.NewRealm(tab), stack: make([]value.Value, 1<<12),
+	if b != nil {
+		tab = atom.NewTableOver(b.atoms)
+	}
+	rt := &Runtime{Atoms: tab, base: b, Realm: object.NewRealm(tab), stack: make([]value.Value, 1<<12),
 		joining: map[*object.Object]bool{}}
 	rt.cur = new(realmState)
 	rt.realms = []realmSlot{{strong: rt.cur, weak: weak.Make(rt.cur)}}

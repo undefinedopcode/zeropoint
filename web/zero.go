@@ -474,6 +474,9 @@ func NewZero(o ZeroOptions) *Zero {
 	if o.Thread {
 		z.startThread(o.turn)
 	}
+	if o.Scripts {
+		go builtinBase() // (ready, with luck, when the first page is)
+	}
 	return z
 }
 

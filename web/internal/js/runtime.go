@@ -44,8 +44,22 @@ type shared struct {
 }
 
 // New makes a runtime.
-func New() *Runtime {
-	r := &Runtime{rt: interp.New(), sh: &shared{}}
+func New() *Runtime { return NewOver(nil) }
+
+// Base is scripts compiled once for every runtime made over it.
+type Base = interp.Base
+
+// BaseScript is one of a Base's scripts.
+type BaseScript = interp.BaseScript
+
+// NewBase compiles scripts for NewOver: runtimes over it have them from
+// CompileShared at once. One that doesn't compile, or can't be shared, is
+// left for each runtime to compile.
+func NewBase(scripts []BaseScript) *Base { return interp.NewBase(scripts) }
+
+// NewOver is New with b's scripts compiled already (nil: none).
+func NewOver(b *Base) *Runtime {
+	r := &Runtime{rt: interp.NewOver(b), sh: &shared{}}
 	r.sh.views = []*Runtime{r}
 	r.rt.Realm.Owner = r
 	return r
@@ -294,6 +308,10 @@ func (r *Runtime) CompileShared(key, name, src string) (*Program, error) {
 	}
 	return &Program{f}, nil
 }
+
+// CompiledShared is the names of the scripts given to CompileShared that
+// the engine compiled for itself (not its Base's).
+func (r *Runtime) CompiledShared() []string { return r.rt.CompiledShared() }
 
 // compileError is err as a SyntaxError, as browsers make one: its
 // message the parser's or compiler's alone, its stack where it is.

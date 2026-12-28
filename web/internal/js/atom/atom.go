@@ -77,11 +77,44 @@ type Table struct {
 	entries []entry // by atom; [0] unused
 	narrow  map[string]Atom
 	wide    map[string]Atom // keyed by the code units' bytes
+	base    *Table          // NewTableOver's: its atoms are t's first
 }
 
 // NewTable makes an empty table.
 func NewTable() *Table {
 	return &Table{entries: make([]entry, 1, 256), narrow: map[string]Atom{}, wide: map[string]Atom{}}
+}
+
+// NewTableOver makes a table that starts with base's atoms, each the
+// same atom in it. Any number of tables may be over one base, on any
+// goroutines: nothing may be interned in base any more.
+func NewTableOver(base *Table) *Table {
+	t := NewTable()
+	t.entries = append(make([]entry, 0, len(base.entries)+1024), base.entries...)
+	t.base = base
+	return t
+}
+
+// lookup is the atom of a string's characters, if t has it.
+func (t *Table) lookup(wide bool, key string) (a Atom, ok bool) {
+	if wide {
+		if a, ok = t.wide[key]; !ok && t.base != nil {
+			a, ok = t.base.wide[key]
+		}
+		return a, ok
+	}
+	if a, ok = t.narrow[key]; !ok && t.base != nil {
+		a, ok = t.base.narrow[key]
+	}
+	return a, ok
+}
+
+// Settle works out all a string works out of itself when asked (its
+// atom, its hash), interning it in t: tables over t, on any goroutines,
+// may then share it.
+func (t *Table) Settle(s *String) {
+	t.Intern(s)
+	s.Hash()
 }
 
 func (t *Table) add(e entry) Atom {
@@ -95,7 +128,7 @@ func (t *Table) add(e entry) Atom {
 // Intern is s's atom: its index atom when s is a canonical array index
 // ("0", "17", not "017" or "4294967295").
 func (t *Table) Intern(s *String) Atom {
-	if s.tab == t {
+	if s.tab == t || s.tab != nil && s.tab == t.base {
 		return s.atom
 	}
 	s = s.flat()
@@ -107,13 +140,13 @@ func (t *Table) Intern(s *String) Atom {
 	var a Atom
 	var ok bool
 	if !s.wide {
-		if a, ok = t.narrow[s.latin]; !ok {
+		if a, ok = t.lookup(false, s.latin); !ok {
 			a = t.add(t.indexEntry(s))
 			t.narrow[s.latin] = a
 		}
 	} else {
 		key := unsafe.String((*byte)(unsafe.Pointer(&s.u16[0])), 2*len(s.u16))
-		if a, ok = t.wide[key]; !ok {
+		if a, ok = t.lookup(true, key); !ok {
 			a = t.add(entry{str: s})
 			t.wide[string([]byte(key))] = a
 		}

@@ -767,6 +767,36 @@ func (e *scriptEnv) setup() {
 	e.finishInterfaces(builtins)
 }
 
+// scriptIfaceTags is what finishInterfaces does to each interface.
+const scriptIfaceTags = `(function (old) {
+  var had = {};
+  old.forEach(function (n) { had[n] = true; });
+  var g = globalThis, tag = Symbol.toStringTag;
+  Object.getOwnPropertyNames(g).forEach(function (n) {
+    if (had[n] || !/^[A-Z]/.test(n)) return;
+    var f = Object.getOwnPropertyDescriptor(g, n);
+    f = f && f.value;
+    if (!f || (typeof f !== "function" && typeof f !== "object")) return;
+    if (typeof f === "object") { // a namespace (CSS)
+      if (!Object.prototype.hasOwnProperty.call(f, tag)) Object.defineProperty(f, tag, { value: n, configurable: true });
+      return;
+    }
+    var p = f.prototype;
+    if (!p || typeof p !== "object") return;
+    if (!Object.prototype.hasOwnProperty.call(p, tag)) Object.defineProperty(p, tag, { value: n, configurable: true });
+    // A prototype given as an object literal has lost its constructor.
+    if (!Object.prototype.hasOwnProperty.call(p, "constructor")) Object.defineProperty(p, "constructor", { value: f, writable: true, configurable: true });
+    var up = Object.getPrototypeOf(p);
+    // (Not to the language's own: DOMException's prototype is an
+    // Error's, its constructor isn't Error's.)
+    if (/^(Audio|Image|Option)$/.test(n)) return; // (constructors of another interface's)
+    if (up && up !== Object.prototype && Object.getPrototypeOf(f) === Function.prototype && !had[up.constructor && up.constructor.name] &&
+        Object.prototype.hasOwnProperty.call(up, "constructor") && typeof up.constructor === "function" && up.constructor.prototype === up) {
+      Object.setPrototypeOf(f, up.constructor);
+    }
+  });
+})(__builtins); delete globalThis.__builtins;`
+
 // finishInterfaces gives each of the platform's interfaces (the globals
 // setup added, not the language's own) what WebIDL does: its prototype
 // a Symbol.toStringTag of its name, and its constructor inheriting the
@@ -813,34 +843,7 @@ func (e *scriptEnv) finishInterfaces(builtins js.Value) {
 		e.rectCtor, e.rectList = o.Get("DOMRect"), o.Get("rectList")
 	}
 	e.vm.Global().Set("__builtins", builtins)
-	e.builtin("interfaces", `(function (old) {
-  var had = {};
-  old.forEach(function (n) { had[n] = true; });
-  var g = globalThis, tag = Symbol.toStringTag;
-  Object.getOwnPropertyNames(g).forEach(function (n) {
-    if (had[n] || !/^[A-Z]/.test(n)) return;
-    var f = Object.getOwnPropertyDescriptor(g, n);
-    f = f && f.value;
-    if (!f || (typeof f !== "function" && typeof f !== "object")) return;
-    if (typeof f === "object") { // a namespace (CSS)
-      if (!Object.prototype.hasOwnProperty.call(f, tag)) Object.defineProperty(f, tag, { value: n, configurable: true });
-      return;
-    }
-    var p = f.prototype;
-    if (!p || typeof p !== "object") return;
-    if (!Object.prototype.hasOwnProperty.call(p, tag)) Object.defineProperty(p, tag, { value: n, configurable: true });
-    // A prototype given as an object literal has lost its constructor.
-    if (!Object.prototype.hasOwnProperty.call(p, "constructor")) Object.defineProperty(p, "constructor", { value: f, writable: true, configurable: true });
-    var up = Object.getPrototypeOf(p);
-    // (Not to the language's own: DOMException's prototype is an
-    // Error's, its constructor isn't Error's.)
-    if (/^(Audio|Image|Option)$/.test(n)) return; // (constructors of another interface's)
-    if (up && up !== Object.prototype && Object.getPrototypeOf(f) === Function.prototype && !had[up.constructor && up.constructor.name] &&
-        Object.prototype.hasOwnProperty.call(up, "constructor") && typeof up.constructor === "function" && up.constructor.prototype === up) {
-      Object.setPrototypeOf(f, up.constructor);
-    }
-  });
-})(__builtins); delete globalThis.__builtins;`)
+	e.builtin("interfaces", scriptIfaceTags)
 	// (the builtin scripts' methods and accessors as natives: no
 	// prototype, not constructors)
 	e.vm.NativizeBuiltins()

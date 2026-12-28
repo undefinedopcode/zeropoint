@@ -118,7 +118,7 @@ func (e *scriptEnv) joinAgent(d *zeroDoc) {
 		}
 	}
 	if e.vm == nil {
-		e.vm, e.agent = js.New(), &agent{envs: map[int]*scriptEnv{}}
+		e.vm, e.agent = js.NewOver(builtinBase()), &agent{envs: map[int]*scriptEnv{}}
 	}
 	e.agent.envs[e.vm.Realm()] = e
 	if d.dom.Script == nil {

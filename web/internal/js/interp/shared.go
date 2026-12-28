@@ -45,6 +45,11 @@ func (w *lexWatch) CanDeclareLexical(name atom.Atom) error {
 // kept by key: the realms after the first get a copy of what it compiled
 // to.
 func (rt *Runtime) CompileShared(key, name, src string) (*compiler.Func, error) {
+	if rt.base != nil {
+		if f := rt.base.scripts[baseKey{name, src}]; f != nil {
+			return rt.realmCopy(f), nil
+		}
+	}
 	if s, ok := rt.shared[key]; ok && s.src == src {
 		return rt.realmCopy(s.f), nil
 	}
@@ -100,4 +105,13 @@ func (rt *Runtime) inner(f *compiler.Func, i int) *compiler.Func {
 		f.Inner[i] = in
 	}
 	return in
+}
+
+// CompiledShared is the names of the shared scripts rt compiled itself.
+func (rt *Runtime) CompiledShared() []string {
+	var out []string
+	for _, s := range rt.shared {
+		out = append(out, s.f.File.Name())
+	}
+	return out
 }
