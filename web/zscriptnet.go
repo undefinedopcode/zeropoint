@@ -1260,7 +1260,7 @@ func (z *Zero) storageFor(u *url.URL) *webStorage {
 		return s
 	}
 	path := ""
-	if z.storageDir != "" {
+	if !inMemory(z.storageDir) {
 		sum := sha256.Sum256([]byte(o))
 		name := strings.Map(func(r rune) rune {
 			if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '.' || r == '-' {

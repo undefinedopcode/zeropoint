@@ -43,7 +43,7 @@ func approxMemory(bytes uint64) float64 {
 // that's less.
 func originQuota(dir string) float64 {
 	const most = 10 << 30
-	if dir == "" {
+	if inMemory(dir) {
 		dir, _ = os.UserHomeDir()
 	}
 	var st unix.Statfs_t

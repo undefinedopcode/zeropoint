@@ -396,7 +396,8 @@ var opfsReg = struct {
 }{stores: map[string]*opfsStore{}}
 
 // opfsOf is the store of an origin's: key is its storage key, dir where
-// storage is kept ("": in memory, for the process's life).
+// storage is kept (inMemory: for the process's life, or till it's
+// forgotten).
 func opfsOf(dir, key string) *opfsStore {
 	opfsReg.Lock()
 	defer opfsReg.Unlock()
@@ -404,7 +405,7 @@ func opfsOf(dir, key string) *opfsStore {
 	s := opfsReg.stores[id]
 	if s == nil {
 		s = &opfsStore{locks: map[string]*opfsLock{}, quota: int64(originQuota(dir))}
-		if dir == "" {
+		if inMemory(dir) {
 			s.fs = &memFS{&memNode{kids: map[string]*memNode{}}}
 			s.quota = min(s.quota, 1<<30) // (it's in memory)
 		} else {

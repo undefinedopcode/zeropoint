@@ -281,14 +281,19 @@ func ChromeConnections() bool { return browserTransports.chrome.Load() }
 // when first wanted.
 type switchTransport struct {
 	chrome atomic.Bool
+	as     *switchTransport // whose chrome it goes by (nil: its own)
 	mu     sync.Mutex
 	gt, ct http.RoundTripper
 }
 
 func (s *switchTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	by := s
+	if s.as != nil {
+		by = s.as
+	}
 	s.mu.Lock()
 	var t http.RoundTripper
-	if s.chrome.Load() {
+	if by.chrome.Load() {
 		if s.ct == nil {
 			s.ct = newChromeTransport(nil)
 		}

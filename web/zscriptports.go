@@ -600,7 +600,7 @@ func (e *scriptEnv) bcKey(name string) string {
 	} else {
 		o = e.z.storageKey(e.z.pageURL()) // partitioned, as storage is
 	}
-	return o + "\x00" + name
+	return e.z.storageDir + "\x00" + o + "\x00" + name
 }
 
 // unclonable names the platform interface o is one of that a message

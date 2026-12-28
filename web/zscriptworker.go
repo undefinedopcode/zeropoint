@@ -388,7 +388,7 @@ func (e *scriptEnv) setupWorkers(host *js.Object) {
 		}
 		module, name := c.Arg(2).String() == "module", c.Arg(3).String()
 		t := e.transferOf(c.Arg(4), c.Arg(5))
-		key := here + "\x00" + u.String() + "\x00" + name
+		key := e.z.storageDir + "\x00" + here + "\x00" + u.String() + "\x00" + name
 		if u.Scheme == "data" {
 			key += "\x00" + strconv.FormatUint(workerSeq.Load(), 10) // (an opaque origin's: its own)
 		}

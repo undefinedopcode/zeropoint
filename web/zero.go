@@ -327,7 +327,8 @@ type ZeroOptions struct {
 	// Console, if set, has what scripts log (and the errors they throw).
 	Console func(level, msg string)
 	// StorageDir is where pages' localStorage is kept, by origin; "" keeps
-	// it for the engine's life only.
+	// it for the engine's life only. (MemoryStorage makes one that's in
+	// memory, for private windows.)
 	StorageDir string
 	// Timeline, if not nil, records how pages load (its frames' too).
 	Timeline *Timeline

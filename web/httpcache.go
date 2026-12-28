@@ -63,7 +63,8 @@ const (
 	headSlack = 512
 )
 
-// NewHTTPCache is a cache in dir (made when needed).
+// NewHTTPCache is a cache in dir (made when needed); "" is one in memory
+// only, which holds little (cacheMemory).
 func NewHTTPCache(dir string) *HTTPCache { return &HTTPCache{dir: dir, now: time.Now} }
 
 // limit is how much the cache keeps.
@@ -173,6 +174,9 @@ func (c *HTTPCache) get(url string) *cacheEntry {
 		return el.Value.(*cacheEntry)
 	}
 	c.mu.Unlock()
+	if c.dir == "" {
+		return nil
+	}
 	b, err := os.ReadFile(c.file(url))
 	if err != nil || len(b) < 4 {
 		return nil
@@ -234,6 +238,14 @@ func (c *HTTPCache) drop(url string) { c.change(url, &cacheWrite{}) }
 func (c *HTTPCache) change(url string, w *cacheWrite) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.dir == "" {
+		if w.e != nil {
+			c.remember(w.e)
+		} else {
+			c.unremember(url)
+		}
+		return
+	}
 	if c.written.L == nil {
 		c.written.L = &c.mu
 	}
@@ -314,6 +326,9 @@ func (c *HTTPCache) Clear() error {
 	}
 	c.mem, c.memory = nil, 0
 	c.lru.Init()
+	if c.dir == "" {
+		return nil
+	}
 	// (compiled modules' files only: their directories are in use)
 	pruneDir(c.wasmDir(), 0)
 	return os.RemoveAll(c.dir)
