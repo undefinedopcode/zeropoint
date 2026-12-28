@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/svg"
 )
@@ -163,4 +164,45 @@ func (z *Zero) svgPictures(im *zeroImage, fetch bool) func(string) *svg.Picture 
 		w, h, pix := pic.data.Pixels()
 		return &svg.Picture{W: w, H: h, Pix: pix, Key: fmt.Sprintf("%p", pic.data)}
 	}
+}
+
+// Apart: see layout.PaintDocs.
+func (p zeroPaint) Apart(n *dom.Node) bool { return p.z.apart(n, p.z.docOrigin()) }
+
+func (z *Zero) apart(n *dom.Node, from string) bool {
+	f := z.frames[n]
+	if f == nil || f.child == nil {
+		return false
+	}
+	if o := f.child.docOrigin(); o != from || o == "null" {
+		return true
+	}
+	for in := range f.child.frames {
+		if f.child.apart(in, from) {
+			return true
+		}
+	}
+	return false
+}
+
+// Doc is the SVG document at u, for what's painted with a part of it (a
+// filter: layout.PaintDocs), or nil: not here yet, or no SVG (z.mu held).
+func (p zeroPaint) Doc(u string) *svg.Doc {
+	z := p.z
+	if !strings.HasPrefix(u, "data:") {
+		ref, err := url.Parse(u)
+		if err != nil {
+			return nil
+		}
+		if base := z.pageURL(); base != nil {
+			ref = base.ResolveReference(ref)
+		}
+		u = ref.String()
+	}
+	im := z.images[u]
+	if im == nil {
+		im = z.newImage(u)
+	}
+	im.used = z.frames0
+	return im.svg
 }

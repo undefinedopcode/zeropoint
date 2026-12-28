@@ -375,7 +375,7 @@ func (r *renderer) props(n *node) map[string]string {
 			}
 		}
 	}
-	for _, decl := range strings.Split(n.attr["style"], ";") {
+	for _, decl := range declarations(n.attr["style"]) {
 		if k, v, ok := strings.Cut(decl, ":"); ok {
 			v = strings.TrimSpace(v)
 			v = strings.TrimSpace(strings.TrimSuffix(v, "!important"))
@@ -513,6 +513,39 @@ func (r *renderer) children(n *node, m icon.Affine, st state) {
 	}
 }
 
+// declarations splits a style at its semicolons, but not at those in a
+// url() or a string (a data: URL's).
+func declarations(s string) []string {
+	if !strings.Contains(s, "(") && !strings.ContainsAny(s, `"'`) {
+		return strings.Split(s, ";")
+	}
+	var out []string
+	from, depth, quote := 0, 0, byte(0)
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case quote != 0:
+			if c == '\\' {
+				i++
+			} else if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case c == '(':
+			depth++
+		case c == ')':
+			depth = max(0, depth-1)
+		case c == ';' && depth == 0:
+			out = append(out, s[from:i])
+			from = i + 1
+		}
+	}
+	return append(out, s[from:])
+}
+
+// geometric are the shapes, which aren't rendered when they're empty.
+var geometric = map[string]bool{"rect": true, "circle": true, "ellipse": true, "path": true, "polygon": true, "polyline": true}
+
 // draw draws a node and what's in it.
 func (r *renderer) draw(n *node, m icon.Affine, st state) {
 	switch n.name {
@@ -553,6 +586,10 @@ func (r *renderer) draw(n *node, m icon.Affine, st state) {
 			box = &b
 		}
 		return *box, box[2] > box[0] || box[3] > box[1]
+	}
+	if filter != nil && (geometric[n.name] && len(r.shape(n.name, p)) == 0 ||
+		n.name == "image" && (r.lengthOr(p["width"], r.vp[0], 1) <= 0 || r.lengthOr(p["height"], r.vp[1], 1) <= 0)) {
+		filter = nil // (it isn't rendered at all)
 	}
 	// A layer: drawn in apart, then filtered, clipped, masked and made
 	// translucent as one.
@@ -659,7 +696,7 @@ func (r *renderer) draw(n *node, m icon.Affine, st state) {
 	default:
 		if segs := r.shape(n.name, p); segs != nil && r.hits != nil {
 			r.hits.shape(r, n, segs, m, st)
-		} else if segs != nil && st.visible {
+		} else if segs != nil && (st.visible || r.measure != nil && r.measure.boxing) {
 			r.paintShape(segs, n.name, m, st)
 			if markable(n.name) {
 				r.markers(segs, m, st)
@@ -688,7 +725,9 @@ func (r *renderer) draw(n *node, m icon.Affine, st state) {
 			g := r.c
 			r.c = target
 			if filter != nil {
-				r.applyFilter(g, filter, m, region, st)
+				for f := filter; f != nil; f = f.next {
+					r.applyFilter(g, f, m, f.dev, st)
+				}
 			}
 			if clip != nil {
 				r.pushClip(clip, m, st, bbox)
@@ -1059,7 +1098,7 @@ func (d *Doc) parseRules(src string) {
 			continue
 		}
 		decls := map[string]string{}
-		for _, dc := range strings.Split(body, ";") {
+		for _, dc := range declarations(body) {
 			if k, v, ok := strings.Cut(dc, ":"); ok {
 				v = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(v), "!important"))
 				decls[strings.ToLower(strings.TrimSpace(k))] = v

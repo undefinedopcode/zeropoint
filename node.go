@@ -1437,9 +1437,13 @@ func (n *node) paintInput(l *render.List, c *frameCtx, content render.Rect, op f
 		})
 	}
 	if n.focused && c.caretOn && caretShown {
+		col := c.theme.Accent
+		if n.el.caretCol != nil {
+			col = *n.el.caretCol
+		}
 		l.AddQuad(render.Quad{
 			Rect:    render.Rect{X: float32(math.Round(float64(n.textX + caretX))), Y: ty + float32(caretLine)*lh, W: max(1, float32(math.Round(float64(1.5*sc)))), H: lh},
-			Fill:    c.theme.Accent.r(),
+			Fill:    col.r(),
 			Opacity: op,
 		})
 	}

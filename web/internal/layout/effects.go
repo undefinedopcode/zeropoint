@@ -152,18 +152,20 @@ func faded(b *Box) bool {
 
 // fade starts what a style's opacity and filters do to what's drawn till
 // what it returns is called.
-func (pt *painter) fade(s *style.Style) func() {
-	ps := filterPasses(s.Filters)
+func (pt *painter) fade(b *Box, s *style.Style) func() {
+	ps := pt.resolve(b, filterPasses(s.Filters))
 	if s.Opacity < 1 {
 		ps = append(ps, filterPass{op: s.Opacity})
 	}
-	return pt.filtered(ps)
+	clip := pt.t.List.Clip()
+	pt.frame(b, func() { clip = pt.t.List.Clip() })
+	return pt.filtered(b, ps, clip)
 }
 
 // effects starts b's effects, returning what ends them.
 func (pt *painter) effects(b *Box) func() {
 	none := func() {}
-	if b == pt.pg.Root || b.Style == nil || b.Kind == Inline || b.Kind == Text {
+	if b.Style == nil || b.Kind == Inline || b.Kind == Text {
 		return none
 	}
 	if pt.hit != nil {
@@ -192,7 +194,7 @@ func (pt *painter) effects(b *Box) func() {
 		op *= up.Opacity
 		fs = append(slices.Clip(fs), up.Filters...)
 	}
-	passes := filterPasses(fs)
+	passes := pt.resolve(b, filterPasses(fs))
 	m, translate, hasXf := transformOf(b)
 	turn := hasXf && !translate && b != pt.cap // (a captured one's is its group's)
 	if s.BackfaceHidden && facesAway(b) {
@@ -214,7 +216,7 @@ func (pt *painter) effects(b *Box) func() {
 	}
 	plus := s.MixBlendMode == "plus-lighter"
 	blend := blendOf(s.MixBlendMode)
-	group := makesContext(b) && blendsIn(b)
+	group := b != pt.pg.Root && makesContext(b) && blendsIn(b)
 	if op >= 1 && len(passes) == 0 && len(s.Backdrops) == 0 && !turn && !boxed && s.ClipRect == nil && len(s.Mask) == 0 && !shape && !plus && blend == 0 && !group {
 		return none
 	}
@@ -232,8 +234,18 @@ func (pt *painter) effects(b *Box) func() {
 	clips := 0
 	push := func(x, y, w, h, r float32) {
 		t := pt.t
-		l.PushClip(render.Clip{Rect: render.Rect{X: t.X + (b.X+x+fdx)*k, Y: t.Y + (b.Y+y+fdy)*k, W: w * k, H: h * k}, Radius: r * k})
+		c := render.Clip{Rect: render.Rect{X: t.X + (b.X+x+fdx)*k, Y: t.Y + (b.Y+y+fdy)*k, W: w * k, H: h * k}, Radius: r * k}
+		l.PushClip(c)
 		clips++
+		// (and as a filter of its own is clipped: by this and what it's in)
+		l.ResetClip(fclip)
+		l.PushClip(c)
+		c = l.Clip()
+		l.PopClip()
+		l.PopClip()
+		if !turn {
+			fclip = c
+		}
 	}
 	if x, y, w, h, ok := cssClip(b); ok {
 		push(x, y, w, h, 0)
@@ -254,14 +266,14 @@ func (pt *painter) effects(b *Box) func() {
 			shapeArea = im.Rect
 		}
 	}
-	if !turn && len(masks) == 0 {
+	if !turn && len(masks) == 0 && b != pt.pg.Root {
 		pt.backdrop(b, op)
 	}
 	needLayer := op < 1 || turn || len(s.Mask) > 0 || shape || plus || blend != 0 || group || len(passes) > 0 && simple(passes)
 	if !needLayer {
 		end := none
 		if len(passes) > 0 {
-			end = pt.filtered(passes)
+			end = pt.filtered(b, passes, fclip)
 		}
 		return func() {
 			end()
@@ -280,7 +292,7 @@ func (pt *painter) effects(b *Box) func() {
 	mark := l.Mark()
 	ly := l.BeginLayer(render.Rect{})
 	var oldCull *[4]float32
-	culled := false
+	culled, apart := false, pt.apart
 	xf0 := pt.xf
 	var dxf [6]float32
 	var dpersp [3]float32
@@ -306,6 +318,7 @@ func (pt *painter) effects(b *Box) func() {
 			seen = *pt.cull // (in a turned one)
 		}
 		oldCull, culled = pt.cull, true
+		pt.apart = b
 		if c, ok := unturnedView(m, fdx, fdy, seen); ok {
 			x0, y0, x1, y1 = c[0]-pt.vw, c[1]-pt.vh, c[2]+pt.vw, c[3]+pt.vh
 			pt.cull = &[4]float32{c[0] - 1, c[1] - 1, c[2] + 1, c[3] + 1}
@@ -327,13 +340,16 @@ func (pt *painter) effects(b *Box) func() {
 	}
 	end := none
 	if len(passes) > 0 {
-		end = pt.filtered(passes)
+		if turn {
+			fclip = l.Clip() // (as far as what's in the turned one is seen)
+		}
+		end = pt.filtered(b, passes, fclip)
 	}
 	return func() {
 		end()
 		pt.xf = xf0
 		if culled {
-			pt.cull = oldCull
+			pt.cull, pt.apart = oldCull, apart
 		}
 		for range clips {
 			l.PopClip()

@@ -104,6 +104,24 @@ func tokens(get func(*Style) *[]css.Token, none bool) func(c *computer, v []css.
 	}
 }
 
+// placedURLs is v with its url()s resolved against the style sheet it's
+// in, which isn't known once it's kept (one of the document's own stays
+// as it's written).
+func (c *computer) placedURLs(v []css.Token) []css.Token {
+	out := v
+	for i, t := range v {
+		in := t.Kind == css.String && i > 0 && v[i-1].Kind == css.Function && strings.EqualFold(v[i-1].Value, "url")
+		if t.Kind != css.URL && !in || t.Value == "" || strings.HasPrefix(t.Value, "#") {
+			continue
+		}
+		if &out[0] == &v[0] {
+			out = append([]css.Token(nil), v...)
+		}
+		out[i].Value = c.resolveURL(t.Value)
+	}
+	return out
+}
+
 func (c *computer) resolveURL(s string) string {
 	if c.base == nil {
 		return s
@@ -1338,9 +1356,13 @@ func init() {
 			return set(c, v)
 		}, field(get))
 	}
-	tok("filter", "none", func(s *Style) *[]css.Token { return &s.Filter })
-	tok("backdrop-filter", "none", func(s *Style) *[]css.Token { return &s.BackdropFilter })
-	tok("clip-path", "none", func(s *Style) *[]css.Token { return &s.ClipPath })
+	refs := func(name string, get func(*Style) *[]css.Token) {
+		set := tokens(get, true)
+		reg(name, false, "none", func(c *computer, v []css.Token) bool { return set(c, c.placedURLs(v)) }, field(get))
+	}
+	refs("filter", func(s *Style) *[]css.Token { return &s.Filter })
+	refs("backdrop-filter", func(s *Style) *[]css.Token { return &s.BackdropFilter })
+	refs("clip-path", func(s *Style) *[]css.Token { return &s.ClipPath })
 	tok("clip", "auto", func(s *Style) *[]css.Token { return &s.Clip })
 	anyKw := func(name, init string, get func(*Style) *string) {
 		reg(name, false, init, func(c *computer, v []css.Token) bool {

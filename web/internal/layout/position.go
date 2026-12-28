@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
@@ -96,15 +97,13 @@ func containingBlock(b *Box) *Box {
 		if a.Style == nil || a.Anonymous && !skips(a) {
 			continue
 		}
-		if !fixed && a.Style.Positioned() || a.Kind != Inline && HoldsFixed(a.Style) && !(a.Parent == nil && len(a.Style.Transforms) == 0 && !apartFrom(a.Style)) {
+		if !fixed && a.Style.Positioned() || holdsFixed(a) && !(a.Parent == nil && len(a.Style.Transforms) == 0 && !apartFrom(a.Style)) {
 			return a
 		}
-		if !fixed {
-			// (split out of inline boxes: the innermost positioned one)
-			for _, p := range a.inPieces {
-				if p.Style.Positioned() {
-					return p
-				}
+		// (split out of inline boxes: the innermost that holds it)
+		for _, p := range a.inPieces {
+			if !fixed && p.Style.Positioned() || holdsFixed(p) {
+				return p
 			}
 		}
 	}
@@ -122,6 +121,40 @@ func viewFixed(b *Box) bool {
 	return b.Style != nil && b.Style.Position == "fixed" && b.Kind != Inline && containingBlock(b) == nil
 }
 
+// holdsFixed is HoldsFixed for a box of any kind: of what makes one hold
+// them, only a filter does an inline one.
+func holdsFixed(b *Box) bool {
+	if b.Kind != Inline {
+		return HoldsFixed(b.Style)
+	}
+	s := b.Style
+	return len(s.Filters) > 0 || hasBackdrop(s) || willChange(s, "filter", "backdrop-filter")
+}
+
+// holding is what of s's is said to hold positioned boxes: 0, nothing;
+// 2 if an inline box does too.
+func holding(s *style.Style) int {
+	switch {
+	case len(s.Filters) > 0 || hasBackdrop(s) || willChange(s, "filter", "backdrop-filter"):
+		return 2
+	case HoldsFixed(s):
+		return 1
+	}
+	return 0
+}
+
+// willChange says whether s's will-change names one of props.
+func willChange(s *style.Style, props ...string) bool {
+	if s.WillChange {
+		for _, p := range strings.Split(s.WillChangeText, ",") {
+			if slices.Contains(props, strings.TrimSpace(strings.ToLower(p))) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // HoldsFixed says whether a box styled s (not an inline one) is the
 // containing block of what's fixed, or absolutely positioned, in it: as
 // transformed boxes are, and filtered, contained ones.
@@ -130,16 +163,8 @@ func HoldsFixed(s *style.Style) bool {
 		apartFrom(s) || s.ContentVisibility == "auto" || s.ContentVisibility == "hidden" {
 		return true
 	}
-	if s.WillChange {
-		for _, p := range strings.Split(s.WillChangeText, ",") {
-			switch strings.TrimSpace(strings.ToLower(p)) {
-			case "transform", "translate", "rotate", "scale", "filter", "backdrop-filter", "perspective",
-				"transform-style", "contain", "offset-path":
-				return true
-			}
-		}
-	}
-	return false
+	return willChange(s, "transform", "translate", "rotate", "scale", "filter", "backdrop-filter", "perspective",
+		"transform-style", "contain", "offset-path")
 }
 
 func hasBackdrop(s *style.Style) bool {

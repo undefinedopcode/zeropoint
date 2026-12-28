@@ -723,6 +723,11 @@ func (fm *zform) control(t *zp.Theme, pg *layout.Page, f *zfield, mode layout.Co
 		}
 		e.AtRest(dots)
 		if c := style.Of(f.n); c != nil {
+			col := c.Color
+			if c.CaretColor != nil {
+				col = *c.CaretColor
+			}
+			e.CaretColor(zp.Color{R: col.R, G: col.G, B: col.B, A: col.A})
 			if h := c.Highlight("selection", c.Color, nil); h != nil && (h.Color || h.Background) {
 				bg, fg := fgColor(h.Style.Background.Color), fgColor(h.Style.Color)
 				if !h.Background {

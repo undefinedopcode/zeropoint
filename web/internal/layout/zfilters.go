@@ -18,16 +18,19 @@ type filterPass struct {
 	colors render.ColorMatrix
 	op     float32
 	shadow render.LayerShadow // (its lengths in CSS pixels)
+	// url is an SVG filter's, which is all the pass is (svg: found).
+	url string
+	svg *urlPass
 }
 
 // spreads says whether what's drawn reaches past what's in the pass.
-func (p *filterPass) spreads() bool { return p.blur > 0 || p.shadow.Color.A > 0 }
+func (p *filterPass) spreads() bool { return p.blur > 0 || p.shadow.Color.A > 0 || p.url != "" }
 
 // filterPasses are the layers for a filter list, the innermost first.
 func filterPasses(fs []style.FilterFn) []filterPass {
 	var out []filterPass
 	last := func() *filterPass {
-		if n := len(out); n > 0 && out[n-1].shadow.Color.A == 0 {
+		if n := len(out); n > 0 && out[n-1].shadow.Color.A == 0 && out[n-1].url == "" {
 			return &out[n-1]
 		}
 		out = append(out, filterPass{op: 1})
@@ -35,6 +38,8 @@ func filterPasses(fs []style.FilterFn) []filterPass {
 	}
 	for _, f := range fs {
 		switch f.Name {
+		case "url":
+			out = append(out, filterPass{op: 1, url: f.URL})
 		case "blur":
 			if f.Amount <= 0 {
 				continue
@@ -116,18 +121,29 @@ func matrixMul(a, b *render.ColorMatrix) (m render.ColorMatrix) {
 // all of passes.
 func simple(ps []filterPass) bool { return len(ps) == 0 || len(ps) == 1 && !ps[0].spreads() }
 
-// filtered starts drawing through passes, till what it returns is called.
-func (pt *painter) filtered(ps []filterPass) func() {
+// filtered starts drawing b through passes, till what it returns is
+// called: what comes of them is clipped to clip, what b's in's.
+func (pt *painter) filtered(b *Box, ps []filterPass, clip render.Clip) func() {
 	l, k := pt.t.List, pt.t.Scale
 	room := float32(0)
 	for i := range ps {
 		p := &ps[i]
+		if p.svg != nil {
+			room += p.svg.by*k + 1
+		}
 		room += 3*(p.blur+p.shadow.Sigma)*k + max(p.shadow.X, -p.shadow.X, p.shadow.Y, -p.shadow.Y)*k
 	}
 	// What a blur or a shadow brings into view is drawn, and the result
 	// clipped, not what goes into it.
-	clip := l.Clip()
+	apart, cull := pt.apart, pt.cull
 	if room > 0 {
+		pt.apart = b
+		c := [4]float32{0, 0, pt.vw, pt.vh}
+		if cull != nil {
+			c = *cull
+		}
+		by := room / k
+		pt.cull = &[4]float32{c[0] - by, c[1] - by, c[2] + by, c[3] + by}
 		r := clip.Rect
 		l.ResetClip(render.Clip{Rect: render.Rect{X: r.X - room, Y: r.Y - room, W: r.W + 2*room, H: r.H + 2*room}})
 	}
@@ -137,11 +153,20 @@ func (pt *painter) filtered(ps []filterPass) func() {
 	}
 	return func() {
 		if room > 0 {
+			pt.apart, pt.cull = apart, cull
 			l.PopClip()
 		}
 		for i := range ps {
 			p, y := &ps[i], &l.Layers[lys[i]]
-			if rect := l.Bounds(marks[i]); !rect.Empty() {
+			if p.svg != nil {
+				p.svg.layer(y, k, pt.t.X, pt.t.Y, clip.Rect.Intersect(render.Rect{X: pt.t.X - pt.vw*k, Y: pt.t.Y - pt.vh*k, W: 3 * pt.vw * k, H: 3 * pt.vh * k}))
+				if y.Filter == nil {
+					p.op = 0 // (its region's empty, or out of view)
+				}
+				if i == len(ps)-1 && clip != render.NoClip {
+					y.Transform, y.Clip = [6]float32{0: 1, 3: 1}, clip
+				}
+			} else if rect := l.Bounds(marks[i]); !rect.Empty() {
 				y.Blur, y.Colors, y.Shadow = p.blur*k, p.colors, p.shadow
 				y.Shadow.X, y.Shadow.Y, y.Shadow.Sigma = p.shadow.X*k, p.shadow.Y*k, p.shadow.Sigma*k
 				pad := func(by float32) float32 {
@@ -168,6 +193,9 @@ func (pt *painter) backdrop(b *Box, op float32) {
 	var bd render.Backdrop
 	one := false
 	for i, p := range filterPasses(fs) {
+		if p.url != "" {
+			continue // (not of what's behind, yet)
+		}
 		if p.shadow.Color.A > 0 {
 			p.shadow = render.LayerShadow{} // (not of what fills the box)
 		}

@@ -24,6 +24,12 @@ import (
 // descendants and positive z-index children. It draws in a zp.Painter, or
 // (hit set) finds what's topmost at a point.
 type painter struct {
+	// under paints the canvas's background, if that's in the root's
+	// effects (fadedRoot).
+	under func()
+	// apart is the box whose group's being drawn that's clipped, by what
+	// it's in, as it's composited: turned or filtered, not before.
+	apart      *Box
 	grouped    []*style.Style // the inline boxes' whose groups this is in (inlineStack)
 	unscrolled bool           // (where: in the document, not the view)
 	// cull, in a turned layer, is the view's rectangle (x0, y0, x1, y1)
@@ -202,7 +208,31 @@ func (pg *Page) Paint(p *zp.Painter, sy float32, images PaintImages) {
 	pt.culls = pg.Grab == nil && !noCull
 	pt.seen = paintings.Add(1)
 	plain := pt.plainPrint(pg.Root)
-	for _, c := range pg.fills() {
+	fills := pg.fills()
+	if pg.fadedRoot() {
+		// The root's faded or filtered with its background, on Base.
+		own := fills
+		fills = nil
+		if !pg.Clear && pg.Host == nil {
+			fills = []style.Color{pg.Base()}
+		}
+		if n := len(own); n > 0 && pg.canvasBox().Style.Background.Color.A > 0 {
+			own = own[n-1:]
+		} else {
+			own = nil
+		}
+		pt.under = func() {
+			for _, c := range own {
+				if !plain {
+					p.Rect(0, 0, w, h, zc(c))
+				}
+			}
+			if !plain {
+				pt.rootImages(pg.canvasBox())
+			}
+		}
+	}
+	for _, c := range fills {
 		if !plain {
 			p.Rect(0, 0, w, h, zc(c))
 		}
@@ -212,7 +242,7 @@ func (pg *Page) Paint(p *zp.Painter, sy float32, images PaintImages) {
 	}
 	pg.paints++
 	// The root's background images cover the canvas.
-	if !plain {
+	if !plain && pt.under == nil {
 		pt.rootImages(pg.canvasBox())
 	}
 	if pg.Controls != nil {
@@ -229,6 +259,17 @@ func (pg *Page) Paint(p *zp.Painter, sy float32, images PaintImages) {
 		pt.root()
 	}
 	pg.trimCache()
+}
+
+// fadedRoot says whether the root's shown with an effect that its
+// background, the canvas's, is in: not a transform.
+func (pg *Page) fadedRoot() bool {
+	if pg.Root == nil {
+		return false
+	}
+	s := pg.Root.Style
+	return len(s.Transforms) == 0 && (s.Opacity < 1 || len(s.Filters) > 0 || len(s.Mask) > 0 || s.ClipShape != nil || len(s.ClipPath) > 0 ||
+		s.MixBlendMode != "" && s.MixBlendMode != "normal")
 }
 
 // bare says whether the page has no background: neither its root nor its
@@ -702,6 +743,9 @@ func (pt *painter) stackingIn(b *Box) {
 	} else {
 		defer pt.effects(b)()
 	}
+	if b == pt.pg.Root && pt.under != nil {
+		pt.under()
+	}
 	outlines := pt.outlines
 	pt.outlines = nil
 	defer func() {
@@ -940,7 +984,7 @@ func (pt *painter) frame(b *Box, f func()) {
 			pt.dx, pt.dy = pt.dx+sx+tx, pt.dy+sy+ty
 			pt.tx, pt.ty = pt.tx+tx, pt.ty+ty
 			if pt.clips(a) {
-				if pt.cap == nil || within(a, pt.cap) {
+				if (pt.cap == nil || within(a, pt.cap)) && (pt.apart == nil || pt.hit != nil || within(a, pt.apart)) {
 					pt.clipTo(a)
 					defer pt.popClip()
 				}

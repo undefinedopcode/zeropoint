@@ -473,10 +473,6 @@ func boxKey(b *Box) swapKey {
 	return swapKey{b.Node, b.Style}
 }
 
-// transformed marks, in paintOnly's copies, a style with a transform or
-// a filter.
-var transformed = &style.Customs{}
-
 // paintOnly says whether two styles differ only in what painting reads.
 func paintOnly(a, b *style.Style) bool {
 	if a == b {
@@ -495,9 +491,7 @@ func paintOnly(a, b *style.Style) bool {
 		s.Opacity, s.ZIndex, s.ZAuto = 0, 0, false
 		// Holding what's fixed inside, or not, counts (transforms,
 		// filters).
-		if HoldsFixed(s) {
-			s.Custom = transformed
-		}
+		s.ZIndex = holding(s)
 		s.Transforms, s.Transform, s.Translate, s.Rotate, s.Scale, s.TransformOwn, s.Individual = nil, nil, nil, nil, nil, 0, [3]*style.TransformFn{}
 		s.TransformOriginX, s.TransformOriginY, s.TransformOrigin = style.Length{}, style.Length{}, nil
 		s.TransformOriginZ, s.Perspective, s.PerspectiveOrigin, s.Preserve3D, s.BackfaceHidden, s.TransformBox = 0, 0, nil, false, false, ""
@@ -540,7 +534,7 @@ func paintProps(props []string, a, b *style.Style) (deco, ok bool) {
 		}
 	}
 	// Having a transform or a filter or not counts (paintOnly).
-	if HoldsFixed(a) != HoldsFixed(b) {
+	if holding(a) != holding(b) {
 		return false, false
 	}
 	return deco, true

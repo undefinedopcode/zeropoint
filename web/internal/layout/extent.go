@@ -166,7 +166,7 @@ func hasLayers(b *Box) bool {
 func (pg *Page) measureExtent(b *Box) inkBox {
 	s := b.Style
 	if s == nil || b.cols != nil || b.foreign != nil || b.vwrap || b.vstyle != nil || s.BorderImage != nil ||
-		isControl(b) || spills(b) {
+		isControl(b) || spills(b) || urlFilters(s) {
 		return inkBox{all: true}
 	}
 	var e inkBox

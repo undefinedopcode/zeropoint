@@ -332,10 +332,22 @@ type Layer struct {
 	// Blend mixes the group's colours with what's there (in the layer
 	// it's in) as it's composited over it.
 	Blend Blend
+	// Filter, if not nil, changes the group's pixels before all that
+	// (an empty group's too).
+	Filter PixelFilter
 	// Mask, if not empty, multiplies the group by these images' alpha
 	// (where they're drawn, in window pixels; the rest is left as it
 	// is) before it's composited.
 	Mask []Image
+}
+
+// PixelFilter changes a layer's pixels as it's composited.
+type PixelFilter interface {
+	// Key is another for a filter that would make other pixels of the
+	// same: what it made is kept, and drawn again, while neither changes.
+	Key() string
+	// Filter changes pix, w x h premultiplied RGBA pixels, rows top first.
+	Filter(pix []byte, w, h int)
 }
 
 // ColorMatrix makes red, green, blue and alpha (not multiplied by it) of
@@ -471,7 +483,7 @@ func (l *List) BeginLayer(rect Rect) int {
 // EndLayer ends layer i, setting its opacity. A layer that drew nothing
 // is dropped.
 func (l *List) EndLayer(i int, opacity float32) {
-	if b := len(l.Batches); b > 0 && l.Batches[b-1].Kind == KindLayerBegin && l.Batches[b-1].Start == i {
+	if b := len(l.Batches); b > 0 && l.Batches[b-1].Kind == KindLayerBegin && l.Batches[b-1].Start == i && (l.Layers[i].Filter == nil || opacity <= 0) {
 		l.Batches = l.Batches[:b-1]
 		return
 	}

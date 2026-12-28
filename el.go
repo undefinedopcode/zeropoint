@@ -65,6 +65,7 @@ type El struct {
 	atRest         bool    // TextInput: AtRest
 	restDots       bool    // and its ellipsis
 	selBg, selFg   *Color  // a text field's selection's (SelectionColors)
+	caretCol       *Color  // and its caret's (CaretColor)
 	multiline      bool
 	readOnly       bool          // an input that can't be edited
 	code           *codeOpts     // CodeEditor

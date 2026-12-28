@@ -374,6 +374,7 @@ import "C"
 
 import (
 	"errors"
+	"hash/maphash"
 	"log"
 	"math"
 	"strings"
@@ -399,6 +400,7 @@ type Renderer struct {
 	blur, blurVAO       C.GLuint // blurVAO: empty, for its attribute-less draw
 	targets             []*rtarget
 	kept                map[uint64]keptTex // Layer.Keep: textures kept between frames
+	filtered            map[filterKey]*filteredTex
 	frame               int
 	atlasTex            C.GLuint
 	channelLoc          C.GLint
@@ -747,8 +749,52 @@ func (r *Renderer) drop(ids []uint64) {
 // Finish waits for the GPU to finish drawing (for timing frames).
 func (r *Renderer) Finish() { C.glFinish() }
 
+// filterKey is what a layer's filter (Layer.Filter) was given.
+type filterKey struct {
+	filter string
+	pix    uint64 // a hash of its pixels
+	w, h   int
+}
+
+type filteredTex struct {
+	rt   *rtarget
+	last int // frame it was last drawn
+}
+
+var filterSeed = maphash.MakeSeed()
+
+// filter is what f makes of layer cur, in a texture that's kept while the
+// next frames ask for the same.
+func (r *Renderer) filter(cur target, f render.PixelFilter) *rtarget {
+	pix := readPixels(cur.fbo, cur.w, cur.h, cur.h)
+	k := filterKey{f.Key(), maphash.Bytes(filterSeed, pix), cur.w, cur.h}
+	if t := r.filtered[k]; t != nil {
+		t.last = r.frame
+		return t.rt
+	}
+	f.Filter(pix, cur.w, cur.h)
+	t := r.get(cur.w, cur.h)
+	if t == nil {
+		return nil
+	}
+	flipRows(pix, cur.w, cur.h)
+	C.gp_update_rect(t.tex, C.int(cur.w), (*C.uchar)(unsafe.Pointer(&pix[0])), 0, 0, C.int(cur.w), C.int(cur.h))
+	t.kept = true
+	if r.filtered == nil {
+		r.filtered = map[filterKey]*filteredTex{}
+	}
+	r.filtered[k] = &filteredTex{t, r.frame}
+	return t
+}
+
 // trim frees targets unused for a while.
 func (r *Renderer) trim() {
+	for k, t := range r.filtered {
+		if r.frame-t.last > 2 {
+			t.rt.kept = false
+			delete(r.filtered, k)
+		}
+	}
 	keep := r.targets[:0]
 	for _, t := range r.targets {
 		t.busy = false
@@ -1077,6 +1123,12 @@ func (r *Renderer) Draw(l *render.List, w, h int) {
 			}
 			parent := stack[len(stack)-1]
 			ly := l.Layers[b.Start]
+			if ly.Filter != nil {
+				if t := r.filter(cur, ly.Filter); t != nil {
+					cur.rt.busy = false
+					cur.rt, cur.fbo = t, t.fbo
+				}
+			}
 			if len(ly.Mask) > 0 {
 				C.gp_bind(cur.fbo, C.int(cur.w), C.int(cur.h), 0)
 				C.gp_blend_mask(1)
@@ -1229,11 +1281,22 @@ func (r *Renderer) ReadPixels(x, y, w, h, bufH int) []byte {
 	if w <= 0 || h <= 0 {
 		return nil
 	}
-	C.glBindFramebuffer(C.GL_FRAMEBUFFER, 0)
+	return readRect(0, x, bufH-y-h, w, h)
+}
+
+// readPixels is ReadPixels of framebuffer fbo's bottom left.
+func readPixels(fbo C.GLuint, w, h, bufH int) []byte { return readRect(fbo, 0, bufH-h, w, h) }
+
+func readRect(fbo C.GLuint, x, y, w, h int) []byte {
+	C.glBindFramebuffer(C.GL_FRAMEBUFFER, fbo)
 	C.glPixelStorei(C.GL_PACK_ALIGNMENT, 1)
 	buf := make([]byte, w*h*4)
-	C.glReadPixels(C.GLint(x), C.GLint(bufH-y-h), C.GLsizei(w), C.GLsizei(h), C.GL_RGBA, C.GL_UNSIGNED_BYTE, unsafe.Pointer(&buf[0]))
-	// GL's rows go bottom to top.
+	C.glReadPixels(C.GLint(x), C.GLint(y), C.GLsizei(w), C.GLsizei(h), C.GL_RGBA, C.GL_UNSIGNED_BYTE, unsafe.Pointer(&buf[0]))
+	flipRows(buf, w, h) // (GL's go bottom to top)
+	return buf
+}
+
+func flipRows(buf []byte, w, h int) {
 	row := w * 4
 	tmp := make([]byte, row)
 	for i, j := 0, h-1; i < j; i, j = i+1, j-1 {
@@ -1242,5 +1305,4 @@ func (r *Renderer) ReadPixels(x, y, w, h, bufH int) []byte {
 		copy(a, b)
 		copy(b, tmp)
 	}
-	return buf
 }

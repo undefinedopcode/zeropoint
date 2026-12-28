@@ -414,10 +414,10 @@ func (p *perlin) noise(ch int, x, y float64, st *stitch) float64 {
 func (fc *fctx) turbulence(pr fprim) *fbuf {
 	out := newBuf(fc.w, fc.h, pr.linear)
 	bx, by := pair(pr.p["baseFrequency"], 0)
-	if bx < 0 || by < 0 {
-		return out
-	}
 	octaves := int(pr.numOr("numOctaves", 1))
+	if bx < 0 || by < 0 {
+		octaves = 0
+	}
 	fractal := strings.TrimSpace(pr.p["type"]) == "fractalNoise"
 	if octaves <= 0 {
 		if fractal {

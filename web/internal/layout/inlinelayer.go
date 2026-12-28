@@ -91,7 +91,7 @@ func (pt *painter) inlineStack(b *Box) {
 		was := pt.grouped
 		for _, s := range over {
 			if !slices.Contains(was, s) {
-				defer pt.fade(s)()
+				defer pt.fade(b, s)()
 				pt.grouped = append(slices.Clip(pt.grouped), s)
 			}
 		}

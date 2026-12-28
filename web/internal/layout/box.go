@@ -1398,7 +1398,12 @@ func inlineSVG(n *dom.Node, s *style.Style) (url string, refs bool) {
 		}
 		rest = strings.TrimSuffix(rest, "</"+n.QName()+">") + "<defs>" + defs + "</defs></" + n.QName() + ">"
 	}
-	return "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(head+">"+rest)), svgRefs.MatchString(markup)
+	return dataSVG(head + ">" + rest), svgRefs.MatchString(markup)
+}
+
+// dataSVG is SVG markup as a data: URL.
+func dataSVG(markup string) string {
+	return "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(markup))
 }
 
 // svgStyle is what the page's style sheets made of x, an element of <svg>
@@ -1515,7 +1520,13 @@ func undisplayed(n *dom.Node) bool {
 // svgElsewhere is the markup of the elements <svg> n (whose own is markup)
 // refers to that are elsewhere in the page: a sprite's <symbol>s, another
 // <svg>'s gradients, and what those refer to in turn.
-func svgElsewhere(n *dom.Node, markup string) string {
+func svgElsewhere(n *dom.Node, markup string) string { return svgRefd(n, markup, false) }
+
+// svgWhole is svgElsewhere for what isn't in an <svg> of its own: what the
+// elements inherit where they are is in their styles.
+func svgWhole(n *dom.Node, markup string) string { return svgRefd(n, markup, true) }
+
+func svgRefd(n *dom.Node, markup string, whole bool) string {
 	var out strings.Builder
 	var have map[string]bool
 	note := func(e *dom.Node) {
@@ -1554,6 +1565,9 @@ func svgElsewhere(n *dom.Node, markup string) string {
 			up := style.Of(x.Parent)
 			if up == nil {
 				return ""
+			}
+			if whole && x == e {
+				return strings.TrimPrefix(svgStyle(x, n, nil, nil), ";")
 			}
 			return strings.TrimPrefix(svgStyle(x, n, nil, up.Style), ";")
 		})

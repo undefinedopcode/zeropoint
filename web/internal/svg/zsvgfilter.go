@@ -34,6 +34,10 @@ type filterSpec struct {
 	reach float64 // CSS functions': how far past the box they reach
 	// From its region: the bounding box, and the region (user space).
 	box, reg [4]float64
+	// The rest of a list of filters: next filters what comes of this one.
+	// dev is where this one's result is, in device pixels.
+	next *filterSpec
+	dev  [4]float64
 }
 
 type fprim struct {
@@ -43,12 +47,52 @@ type fprim struct {
 	linear bool
 }
 
-// filterOf is an element's filter property's filter, or nil.
+// filterOf is an element's filter property's filters, or nil: those that
+// refer to nothing are left out.
 func (r *renderer) filterOf(v string) *filterSpec {
 	v = strings.TrimSpace(v)
 	if v == "" || v == "none" {
 		return nil
 	}
+	if !strings.Contains(v, "url(") {
+		return r.oneFilter(v)
+	}
+	var head, last *filterSpec
+	key, fns := "", ""
+	add := func(v string) {
+		if f := r.oneFilter(v); f != nil {
+			key += f.key + ";"
+			if last == nil {
+				head = f
+			} else {
+				last.next = f
+			}
+			last = f
+		}
+	}
+	for _, t := range splitTop(v) {
+		if !strings.HasPrefix(t, "url(") {
+			fns += t + " "
+			continue
+		}
+		if fns != "" {
+			add(fns)
+			fns = ""
+		}
+		add(t)
+	}
+	if fns != "" {
+		add(fns)
+	}
+	if head != nil && head.next != nil {
+		head.key = key
+	}
+	return head
+}
+
+// oneFilter is a url()'s filter, or CSS functions'.
+func (r *renderer) oneFilter(v string) *filterSpec {
+	v = strings.TrimSpace(v)
 	if !strings.HasPrefix(v, "url(") {
 		f := cssFilter(v)
 		if f != nil && r.measure != nil {
@@ -57,6 +101,20 @@ func (r *renderer) filterOf(v string) *filterSpec {
 		return f
 	}
 	fn := r.refNode(v, "filter")
+	if fn == nil && r.d.Image != nil {
+		// Another file's: made with its document's rules and ids.
+		ref := strings.Trim(strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(v, "url("), ")")), `'"`)
+		if file, id, ok := strings.Cut(ref, "#"); ok && file != "" {
+			if pic := r.d.Image(file); pic != nil && pic.Doc != nil {
+				if n := pic.Doc.ids[id]; n != nil && n.name == "filter" {
+					own := r.d
+					r.d = pic.Doc
+					defer func() { r.d = own }()
+					fn = n
+				}
+			}
+		}
+	}
 	if fn == nil {
 		return nil
 	}
@@ -269,6 +327,22 @@ func isLength(t string) bool {
 // filterRegion is a filter's region for an element (m: its user space to
 // the device), in device pixels (empty: none).
 func (r *renderer) filterRegion(f *filterSpec, m icon.Affine, bbox func() ([4]float64, bool)) [4]float64 {
+	var out [4]float64
+	for prev := (*filterSpec)(nil); f != nil; prev, f = f, f.next {
+		out = r.oneRegion(f, m, bbox)
+		if prev != nil && f.node == nil && prev.reg[2] > 0 && prev.reg[3] > 0 {
+			// (functions reach past what the filter before them made)
+			x0, y0 := min(f.reg[0], prev.reg[0]-f.reach), min(f.reg[1], prev.reg[1]-f.reach)
+			x1, y1 := max(f.reg[0]+f.reg[2], prev.reg[0]+prev.reg[2]+f.reach), max(f.reg[1]+f.reg[3], prev.reg[1]+prev.reg[3]+f.reach)
+			f.reg = [4]float64{x0, y0, x1 - x0, y1 - y0}
+			out = deviceRect(f.reg, m)
+		}
+		f.dev = out
+	}
+	return out
+}
+
+func (r *renderer) oneRegion(f *filterSpec, m icon.Affine, bbox func() ([4]float64, bool)) [4]float64 {
 	if f.node == nil {
 		b, ok := bbox()
 		if !ok {
@@ -844,8 +918,9 @@ func box(src, dst []float32, n, d, lo int) {
 // eachColor maps each pixel's unpremultiplied colour by f.
 func eachColor(b *fbuf, f func(c *[4]float32)) *fbuf {
 	out := newBuf(b.w, b.h, b.lin)
+	var c [4]float32
 	for i := 0; i < len(b.pix); i += 4 {
-		var c [4]float32
+		c = [4]float32{}
 		if a := b.pix[i+3]; a > 0 {
 			c = [4]float32{b.pix[i] / a, b.pix[i+1] / a, b.pix[i+2] / a, a}
 		}

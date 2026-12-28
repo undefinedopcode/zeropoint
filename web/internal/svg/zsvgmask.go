@@ -40,11 +40,14 @@ func (r *renderer) unitRect(p map[string]string, box [4]float64, bboxUnits bool,
 	x, y, w, h := get("x", 0), get("y", 1), get("width", 2), get("height", 3)
 	if bboxUnits {
 		frac := func(s string) float64 {
-			s = strings.TrimSpace(s)
-			if strings.HasSuffix(s, "%") {
-				return num(strings.TrimSuffix(s, "%")) / 100
+			if s = strings.TrimSpace(s); strings.HasSuffix(s, "em") && !strings.HasSuffix(s, "rem") {
+				em := 16.0
+				if fs := unitLength(p["font-size"], 16); fs > 0 {
+					em = fs
+				}
+				return num(strings.TrimSuffix(s, "em")) * em
 			}
-			return num(s)
+			return unitLength(s, 1) // (whatever the unit, so many boxes)
 		}
 		bw, bh := box[2]-box[0], box[3]-box[1]
 		return [4]float64{box[0] + frac(x)*bw, box[1] + frac(y)*bh, frac(w) * bw, frac(h) * bh}

@@ -441,6 +441,13 @@ func (e *El) SelectionColors(bg, fg *Color) *El {
 	return e
 }
 
+// CaretColor is what a text field's caret is drawn in, in place of the
+// theme's accent.
+func (e *El) CaretColor(c Color) *El {
+	e.caretCol = &c
+	return e
+}
+
 // Bare drops a text field's own box: no background, border, padding,
 // rounding or focus ring, for a field drawn inside a box of something
 // else's (a web page's styled input).
