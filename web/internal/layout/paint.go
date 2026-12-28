@@ -406,6 +406,9 @@ func (pt *painter) recordSVG(b *Box) {
 // its inner border edge is: circularly, near enough).
 func (pt *painter) clipTo(b *Box) {
 	x, y, w, h := paddingBox(b)
+	if c := legendOf(b); c != nil && b.Style.OverflowY == "hidden" && c.Y < y {
+		y, h = c.Y, h+y-c.Y // (its legend isn't cut off)
+	}
 	if pt.hit == nil {
 		x, y, w, h = pt.snap(x, y, w, h)
 	}
@@ -972,6 +975,8 @@ func (pt *painter) own(b *Box) {
 		// A table's captions are outside its background and borders.
 		y, h = y+b.tg.top, b.tg.h
 	}
+	down, sx0, sx1, sy1, cut := slit(b)
+	y, h = y+down, h-down
 	x, y, w, h = pt.snap(x, y, w, h)
 	plain := pt.plainPrint(b)
 	if !plain {
@@ -1001,6 +1006,16 @@ func (pt *painter) own(b *Box) {
 		// drawn by its cells
 	case isRowGroup(k) || k == style.DisplayTableRow || isColumn(k):
 		// borders of these are drawn only collapsed, by the cells
+	case cut:
+		// (round the legend)
+		far := float32(1 << 20)
+		for _, r := range [][4]float32{{x - far, y - far, sx0 - x + far, 2 * far}, {sx1, y - far, far, 2 * far}, {sx0, sy1, sx1 - sx0, far}} {
+			if r[2] > 0 {
+				pt.pushClip(r[0], r[1], r[2], r[3])
+				pt.borders(x, y, w, h, b, true, true)
+				pt.popClip()
+			}
+		}
 	default:
 		pt.borders(x, y, w, h, b, true, true)
 	}

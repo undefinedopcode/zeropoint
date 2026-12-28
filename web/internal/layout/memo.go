@@ -322,7 +322,7 @@ func (l *Layout) sign(b *Box, parentStyle uint64) uint64 {
 	if b.at != 0 {
 		h = mix(h, uint64(b.at))
 	}
-	h = mixB(mixB(mixB(h, b.Anonymous), b.NoStart), b.NoEnd || b.goesOn)
+	h = mixB(mixB(mixB(h, b.Anonymous), b.NoStart), b.NoEnd || b.goesOn || b.legend)
 	if r := b.Replaced; r != nil {
 		h = mixStr(h, r.URL)
 		h = mixF(mixF(mixF(mixF(mixF(h, r.W), r.H), r.DefaultW), r.DefaultH), r.Ratio)

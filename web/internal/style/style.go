@@ -161,6 +161,7 @@ type Reset struct {
 	MinWidth, MinHeight Length
 	MaxWidth, MaxHeight Length
 	AspectRatio         float32 // width/height; 0 for auto
+	AspectAuto          bool    // "auto 16 / 9": a picture's own comes first, and it's of the content box
 
 	OverflowX, OverflowY string // visible hidden clip scroll auto
 	// OverflowClip marks the axes (bit 0 x, 1 y) whose clip is used as

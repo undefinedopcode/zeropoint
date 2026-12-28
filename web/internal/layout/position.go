@@ -156,6 +156,9 @@ func cbRect(b *Box, w, h float32) (cx, cy, cw, ch float32) {
 		cw, ch = w, h
 	} else {
 		cx, cy, cw, ch = paddingBox(cb)
+		if d := legendLead(cb); d > 0 && !inLegend(b, cb) {
+			cy, ch = cy+d, max(0, ch-d)
+		}
 		if g := cb.lines; g != nil {
 			cx, cw = g[0].span(b, 0, cb.X, cx, cw)
 			cy, ch = g[1].span(b, 1, cb.Y, cy, ch)
@@ -384,6 +387,9 @@ func (l *Layout) absoluteIn(b *Box, cx, cy, cw, ch float32) {
 	}
 	if fh >= 0 {
 		fh = l.clampH(b, fh, ch)
+	}
+	if ratio && fillW && definite(usedHeight(b, s.Height, ch), ch) && !stretch(s.JustifySelf) {
+		fillW = false // (its ratio gives it)
 	}
 	field := b.Replaced != nil && b.Replaced.Control != ""
 	fillW = fillW && (b.Replaced == nil || field || stretch(s.JustifySelf))

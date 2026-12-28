@@ -1097,6 +1097,10 @@ func positionItem(it *gridItem, area Rect, parentScrolls bool) Rect {
 	for i := range 2 {
 		minS[i] = mMax(or(minS[i], pb[i]), pb[i])
 	}
+	if cs.WidthBy != nil && !some(inherent[0]) && !some(inherent[1]) && it.justifySelf == AlignNormal && it.alignSelf == AlignStretch &&
+		!cs.MarginAuto[2] && !cs.MarginAuto[3] {
+		inherent[1] = fmax(cb[1]-cs.Margin.Top-cs.Margin.Bottom, 0) // (stretched down, its width's by its ratio)
+	}
 	if cs.WidthBy != nil && !some(inherent[0]) && some(inherent[1]) && it.justifySelf != AlignStretch {
 		inherent[0] = cs.WidthBy(mClamp(inherent[1], minS[1], maxS[1]))
 	}

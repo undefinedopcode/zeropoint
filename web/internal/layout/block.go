@@ -61,6 +61,8 @@ type Layout struct {
 	// measuring > 0: laying out only to measure (in heightAt); what's
 	// laid out will be laid out again, so text's glyphs are left out.
 	measuring int
+	// rowsH is how tall the rows of the grid last laid out are.
+	rowsH float32
 	// laying: in Lay. whole > 0: laying out something that goes on to
 	// change what's deep in it (columns, clamped lines), so none of it's
 	// left as it was. ifcs are the boxes with one.
@@ -323,7 +325,10 @@ func edges(b *Box, cbW float32) {
 // bfcRoot says whether b lays its content out on its own, so its margins
 // don't collapse with its children's.
 func bfcRoot(b *Box, root bool) bool {
-	if root || b.Kind == Atomic {
+	if root || b.Kind == Atomic || b.legend {
+		return true
+	}
+	if n := b.Node; n != nil && (n.Is(atom.Button) || n.Is(atom.Fieldset)) && b.Pseudo == "" && !b.Anonymous {
 		return true
 	}
 	s := b.Style
@@ -431,8 +436,8 @@ func (p *Page) Tried() (out map[*dom.Node]string) {
 // content instead of filling its containing block.
 func shrinks(b *Box) bool {
 	s := b.Style
-	if s.OutOfFlow() || isFloat(b) || b.Kind == Atomic {
-		return true
+	if s.OutOfFlow() || isFloat(b) || b.Kind == Atomic || b.Node != nil && b.Node.Is(atom.Button) && b.Pseudo == "" && !b.Anonymous || b.legend {
+		return true // (a button's as wide as what's in it, whatever its display)
 	}
 	switch s.Display.Kind {
 	case style.DisplayTable, style.DisplayInlineTable:
@@ -563,6 +568,21 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 	} else {
 		bx = cx + b.M[3]
 	}
+	lead := float32(0) // how much further down a fieldset's legend puts what's in it
+	if c := legendOf(b); c != nil {
+		h := float32(-1)
+		if b.forced != nil && b.forced[1] >= 0 && !b.indefH {
+			h = b.forced[1]
+		} else if v := usedHeight(b, s.Height, cbH); definite(v, cbH) {
+			h = l.clampH(b, contentSize(b, v, cbH, false), cbH)
+		}
+		lead = l.layLegend(b, c, w, h)
+		b.B[0] += lead
+	}
+	under := lead // (a height said of the border box takes it in as it is)
+	if s.BoxSizing == "border-box" {
+		under = 0
+	}
 	hz := b.B[1] + b.B[3] + b.P[1] + b.P[3]
 	vt := b.B[0] + b.B[2] + b.P[0] + b.P[2]
 	b.W = w + hz
@@ -590,6 +610,9 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 	}
 	if ownH >= 0 || isTable(b) && s.MinHeight.Kind == style.Fixed {
 		ownH = l.clampH(b, ownH, cbH) // (a table with only a min-height: its rows share it)
+		if under > 0 {
+			ownH = max(0, ownH-under)
+		}
 	}
 	// What percentages in it are of: its height, if that's definite (an
 	// anonymous block's: what it's in's).
@@ -613,7 +636,7 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 		pct = cbH
 	}
 	if b.forced != nil && b.forced[1] >= 0 {
-		ownH = b.forced[1]
+		ownH = max(0, b.forced[1]-lead)
 		if !b.indefH {
 			pct = ownH
 		} else if definite(s.Height, cbH) {
@@ -639,6 +662,17 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 		l.controlBaseline(b, ownH)
 	case isFlex(b) || isGrid(b):
 		contentH = l.flexGrid(b, w, ownH, pct, cbH)
+		if ratioH && s.OverflowY == "visible" && s.MinHeight.IsAuto() && !(isFlex(b) && flexColumn(b) && wraps(b)) &&
+			(isFlex(b) && flexColumn(b) || overruns(b, vt+ownH)) {
+			// Its automatic minimum is what its items take.
+			h := l.rowsH
+			if isFlex(b) {
+				h = l.flexGrid(b, w, -1, pct, cbH)
+			}
+			if h = l.clampH(b, h, cbH); h > ownH {
+				contentH = l.flexGrid(b, w, h, pct, cbH)
+			}
+		}
 	case isTable(b):
 		contentH = l.table(b, w, ownH)
 		w = b.W - hz
@@ -692,22 +726,30 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 		b.selfCollapse = false
 	}
 	if _, ch := contained(b); ch && b.Replaced == nil {
-		contentH = s.IntrinsicSize(true)
+		contentH = max(0, s.IntrinsicSize(true)-lead)
 		b.selfCollapse = false
 	}
 	free := contentH // (whatever min-height and the like say)
 	if b.Replaced == nil && !isTable(b) {
 		nat := contentH
-		if ratioH && s.OverflowY == "visible" && s.MinHeight.IsAuto() {
+		if ratioH && s.OverflowY == "visible" && s.MinHeight.IsAuto() && !isFieldset(b) {
 			// Its automatic minimum: what's in it, which can make it
 			// taller than its ratio.
-			contentH = max(ownH, contentH)
+			contentH = l.clampUnder(b, max(ownH, contentH), cbH, under)
 		} else if ownH >= 0 {
 			contentH = ownH
 		} else {
-			contentH = l.clampH(b, contentH, cbH)
+			contentH = l.clampUnder(b, contentH, cbH, under)
 			if collapseBottom && !b.selfCollapse && abs32(contentH-nat) > eps {
 				b.bottom = b.strut(2) // (what's in it doesn't end where it does)
+			}
+		}
+		if ratioH {
+			// (its content's height is its ratio's; and margins at the end
+			// of what's in it stay in it, and add nothing)
+			nat = contentH
+			if collapseBottom && !b.selfCollapse {
+				b.bottom = b.strut(2)
 			}
 		}
 		if keyword(s.Height) || keyword(s.MinHeight) || keyword(s.MaxHeight) {
@@ -722,6 +764,9 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 	}
 	contentH = max(contentH, fill)
 	b.H = contentH + vt
+	if lead > 0 {
+		defer func() { b.B[0] -= lead }()
+	}
 	// A button's content is in its middle when the button is taller
 	// (Google's search button: a 24px icon in a 50px button).
 	if b.Node != nil && b.Node.Is(atom.Button) && b.Replaced == nil && !isFlex(b) && !isGrid(b) && !isTable(b) {
@@ -765,20 +810,16 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 	}
 	b.rel[0], b.rel[1] = relOffset(b, cbW, realH(b, cbH))
 	if keep {
+		b.B[0] -= lead
 		l.remember(b, key)
+		b.B[0] += lead
 	}
 }
 
 // ratioHeight is the content height a box w wide has by its
-// aspect-ratio, which is of its box-sizing box.
+// aspect-ratio, which is of its box-sizing box (ratioAdd).
 func ratioHeight(b *Box, w float32) float32 {
-	r := b.Style.AspectRatio
-	if b.Style.BoxSizing == "border-box" {
-		hz := b.B[1] + b.B[3] + b.P[1] + b.P[3]
-		vt := b.B[0] + b.B[2] + b.P[0] + b.P[2]
-		return max(0, (w+hz)/r-vt)
-	}
-	return w / r
+	return max(0, (w+ratioAdd(b, true))/b.Style.AspectRatio-ratioAdd(b, false))
 }
 
 // clampW is content width w within b's min- and max-width, in a
@@ -791,6 +832,14 @@ func (l *Layout) clampW(b *Box, w, cbW, avail float32) float32 {
 		w = max(w, contentSize(b, m, cbW, true))
 	}
 	return w
+}
+
+// clampUnder is clampH, lead of what it's of being taken by b's legend.
+func (l *Layout) clampUnder(b *Box, h, cbH, lead float32) float32 {
+	if lead <= 0 {
+		return l.clampH(b, h, cbH)
+	}
+	return max(0, l.clampH(b, h+lead, cbH)-lead)
 }
 
 func (l *Layout) clampH(b *Box, h, cbH float32) float32 {
@@ -920,6 +969,9 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 	}
 	shut := false // the last box in it, empty and moved down past floats, keeps its margins in b
 	for _, c := range b.Children {
+		if c.legend {
+			continue // (laid out already)
+		}
 		if outOfFlow(c) {
 			if isFloat(c) {
 				if c.Style.Float == "right" {
@@ -1241,7 +1293,7 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 	}
 	ratio := float32(0)
 	switch {
-	case s.AspectRatio > 0:
+	case s.AspectRatio > 0 && !s.AspectAuto:
 		ratio = s.AspectRatio
 	case cw:
 		// (what's in it has no say in its shape either)
@@ -1256,6 +1308,16 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 		// theirs).
 		ratio = nw / nh
 	}
+	if s.AspectAuto && (ratio == 0 || !ok && r.Ratio == 0) {
+		ratio = s.AspectRatio
+	}
+	// (an aspect-ratio said is of the box-sizing box)
+	var addW, addH float32
+	if s.AspectRatio > 0 && !s.AspectAuto {
+		addW, addH = boxAdd(b, true), boxAdd(b, false)
+	}
+	tall := func(w float32) float32 { return max(0, (w+addW)/ratio-addH) }
+	wide := func(h float32) float32 { return max(0, (h+addH)*ratio-addW) }
 	ratioW := ratio // what a height makes of the width
 	if keepsWidth(b) {
 		ratioW = 0
@@ -1271,13 +1333,13 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 		w = contentSize(b, sw, cbW, true)
 		h = nh
 		if ratio > 0 {
-			h = w / ratio
+			h = tall(w)
 		}
 	case hSet:
 		h = contentSize(b, sh, cbH, false)
 		w = nw
 		if ratioW > 0 {
-			w = h * ratioW
+			w = wide(h)
 		}
 	case r.Ratio > 0 && cbW >= 0 && !cw:
 		// No natural size: as wide as there's room for.
@@ -1285,6 +1347,9 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 		h = w / r.Ratio
 	default:
 		w, h = nw, nh
+		if s.AspectRatio > 0 && !s.AspectAuto && nw > 0 {
+			h = tall(w)
+		}
 	}
 	if r.Control == "textarea" && !hSet && !ch && fieldSized(s) {
 		// (as tall as its text, in the width it gets)
@@ -1297,13 +1362,13 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 	if v, ok := s.Width.CalcSize(w+boxAdd(b, true), cbW); ok {
 		w, wSet = max(0, v-boxAdd(b, true)), true
 		if !hSet && ratio > 0 {
-			h = w / ratio
+			h = tall(w)
 		}
 	}
 	if v, ok := s.Height.CalcSize(h+boxAdd(b, false), cbH); ok && !hSet {
 		h, hSet = max(0, v-boxAdd(b, false)), true
 		if !wSet && ratio > 0 {
-			w = h * ratio
+			w = wide(h)
 		}
 	}
 	limit := func(v style.Length) style.Length {
@@ -1316,7 +1381,7 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 		if mw := contentSize(b, m, cbW, true); w > mw {
 			w = mw
 			if !hSet && ratio > 0 {
-				h = w / ratio
+				h = tall(w)
 			}
 		}
 	}
@@ -1324,7 +1389,7 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 		if mw := contentSize(b, m, cbW, true); w < mw {
 			w = mw
 			if !hSet && ratio > 0 {
-				h = w / ratio
+				h = tall(w)
 			}
 		}
 	}
@@ -1332,7 +1397,7 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 		if mh := contentSize(b, m, cbH, false); h < mh {
 			h = mh
 			if !wSet && ratio > 0 {
-				w = h * ratio
+				w = wide(h)
 			}
 		}
 	}
@@ -1340,7 +1405,7 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 		if mh := contentSize(b, m, cbH, false); h > mh {
 			h = mh
 			if !wSet && ratio > 0 {
-				w = h * ratio
+				w = wide(h)
 			}
 		}
 	}

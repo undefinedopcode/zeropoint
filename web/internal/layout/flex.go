@@ -147,7 +147,7 @@ func isNaN(v float32) bool { return v != v }
 func items(b *Box) []*Box {
 	var out []*Box
 	for _, c := range b.Children {
-		if c.Kind == Text || c.Kind == Break || c.Kind == Inline || isAbs(c) {
+		if c.Kind == Text || c.Kind == Break || c.Kind == Inline || isAbs(c) || c.legend {
 			continue
 		}
 		out = append(out, c)
@@ -280,7 +280,7 @@ func (l *Layout) itemStyle(c *Box, cw, ew, ch float32, flex bool) zl.Style {
 		// stretched across it too) and it isn't stretched across.
 		p := c.Parent
 		row := flex && !flexColumn(p)
-		across := !flex && lastWord(s.JustifySelf) == "stretch" || flex && !row && stretchedIn(p, c, 1, 3)
+		across := !flex && justifies(c) == "stretch" || flex && !row && stretchedIn(p, c, 1, 3)
 		if !across {
 			if w, ok := l.byRatio(c, ch); ok {
 				st.Size[0] = zl.Length(w + hz)
@@ -540,10 +540,11 @@ func (l *Layout) measureItem(c *Box, cb *float32, ch float32) zl.MeasureFunc {
 			// aspect-ratio gives one: a stretched input stays its height.
 			ratio := float32(0)
 			r := c.Replaced
+			shapeless := r.NoRatio && (!r.Loaded || c.Node != nil && c.Node.Namespace == "svg")
 			switch {
-			case c.Style.AspectRatio > 0:
+			case c.Style.AspectRatio > 0 && !(c.Style.AspectAuto && w > 0 && h > 0 && !shapeless && r.Control == ""):
 				ratio = c.Style.AspectRatio
-			case r.NoRatio && !r.Loaded || r.Control != "" || r.Media && c.Node != nil && c.Node.Is(atom.Audio):
+			case shapeless || r.Control != "" || r.Media && c.Node != nil && c.Node.Is(atom.Audio):
 			case w > 0 && h > 0:
 				ratio = w / h
 			case !r.Loaded && !r.Failed && c.Node.Is(atom.Img):
@@ -569,6 +570,9 @@ func (l *Layout) measureItem(c *Box, cb *float32, ch float32) zl.MeasureFunc {
 		w := kw
 		if isNaN(w) {
 			w = l.itemWidth(c, kh, avail)
+			if s := c.Style; s.AspectRatio > 0 && (cw >= 0 || !s.MinWidth.HasPct() && !s.MaxWidth.HasPct()) {
+				w = l.clampW(c, w, cw, max(0, cw-hz)) // (its height is by it)
+			}
 		}
 		if !isNaN(kh) {
 			return [2]float32{w, kh}
@@ -593,7 +597,7 @@ func contentBased(c *Box, ch float32) bool {
 // the space it has, or in a grid what its ratio makes of its height h (NaN:
 // not known).
 func (l *Layout) itemWidth(c *Box, h float32, avail [2]zl.AvailableSpace) float32 {
-	if !isNaN(h) && isGrid(c.Parent) && c.Style.AspectRatio > 0 && c.Style.Width.IsAuto() {
+	if !isNaN(h) && (isGrid(c.Parent) || flexColumn(c.Parent)) && c.Style.AspectRatio > 0 && c.Style.Width.IsAuto() {
 		return l.ratioFloor(c, ratioWidth(c, h))
 	}
 	if !isNaN(h) && isGrid(c.Parent) && l.hangs(c) {
@@ -830,6 +834,18 @@ func (l *Layout) flexGrid(b *Box, w, ownH, pct, cbH float32) float32 {
 		hAvail = zl.Definite(ownH)
 	}
 	zl.ComputeExact(root, zl.Definite(w), hAvail)
+	l.rowsH = 0
+	if !isFlex(b) {
+		i := 1
+		if gridTurned(b) {
+			i = 0
+		}
+		for _, v := range [][]float32{root.Tracks[i], root.Gutters[i]} {
+			for _, h := range v {
+				l.rowsH += h
+			}
+		}
+	}
 	if l.measuring == 0 && !isFlex(b) {
 		b.Tracks = root.Tracks
 		if gridTurned(b) {
@@ -859,7 +875,7 @@ func (l *Layout) flexGrid(b *Box, w, ownH, pct, cbH float32) float32 {
 		// css-flexbox 9.8.11), or the container's is and the item's
 		// flexed down a column.
 		if col {
-			c.indefH = pctH < 0 && !basisKnown(c)
+			c.indefH = pctH < 0 && !basisKnown(c) && !(c.Style.AspectRatio > 0 && c.Replaced == nil && c.Style.Height.IsAuto())
 		} else {
 			c.indefH = !definite(c.Style.Height, pctH) && !stretched(b, c) && !(isGrid(b) && c.Style.AspectRatio > 0 && c.Replaced == nil)
 		}
@@ -914,6 +930,16 @@ func (l *Layout) flexGrid(b *Box, w, ownH, pct, cbH float32) float32 {
 	b.top, b.bottom = b.strut(0), b.strut(2)
 	b.selfCollapse = false
 	return h
+}
+
+// justifies is how grid item c goes across its area: its justify-self, or
+// the grid's justify-items.
+func justifies(c *Box) string {
+	v := c.Style.JustifySelf
+	if v == "auto" || v == "" {
+		v = c.Parent.Style.JustifyItems
+	}
+	return lastWord(v)
 }
 
 // basisKnown says whether item c of a column of unknown height has a

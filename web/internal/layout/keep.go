@@ -134,7 +134,7 @@ func (l *Layout) layKeyOf(b *Box, cbW, cbH float32, root bool, fc *floats, by fl
 	if p := b.Parent; p != nil && p.Style != nil {
 		k.ctx = mix(mixStr(mixStr(1, p.Style.TextAlign), p.Style.Direction), uint64(p.Style.Display.Kind))
 	}
-	k.ctx = tableCtx(b, k.ctx)
+	k.ctx = mixB(tableCtx(b, k.ctx), b.legend)
 	return k, true
 }
 

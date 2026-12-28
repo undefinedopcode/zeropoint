@@ -7,7 +7,5 @@ img baseline
 img last baseline
 img flex-end
 img anchor-center
-auto writing-mode:vertical-rl;
 img auto
-normal writing-mode:vertical-rl;
 img normal

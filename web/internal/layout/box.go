@@ -132,6 +132,8 @@ type Box struct {
 	// goesOn marks an anonymous block that isn't the first of its block's:
 	// its first line isn't indented.
 	goesOn bool
+	// legend marks a fieldset's rendered legend (legend.go).
+	legend bool
 	// Anonymous marks a box the tree needed but no element made.
 	Anonymous bool
 
@@ -429,6 +431,9 @@ func (b *builder) make(n *dom.Node, c *style.Computed, deco []Deco) []*Box {
 	defer func() { b.depth-- }()
 	b.countersFor(n, s)
 	defer b.leave()
+	if n.Is(atom.Fieldset) {
+		s = notTable(s)
+	}
 	box := &Box{Node: n, Style: s}
 	rep := b.replaced(n, s)
 	switch {
@@ -447,6 +452,8 @@ func (b *builder) make(n *dom.Node, c *style.Computed, deco []Deco) []*Box {
 		// of its own, sized as the page says, with its ::before and
 		// ::after: an inline-block, as a control is.
 		box.Kind = Atomic
+	case inFieldset(n, s):
+		box.Kind = Block
 	case (s.Display.Kind == style.DisplayInline || s.Display.Kind == style.DisplayRuby) && !n.Is(atom.Fieldset): // (that's an inline-block, whatever it says)
 		box.Kind = Inline
 	case s.Display.Kind == style.DisplayRubyText:
@@ -496,7 +503,7 @@ func (b *builder) make(n *dom.Node, c *style.Computed, deco []Deco) []*Box {
 		}()
 	}
 	var kids []*Box
-	if c.Marker != nil && !c.Marker.ContentNone && (s.ListStyleType != "none" || s.ListStyleImage != nil || c.Marker.Content != nil) {
+	if c.Marker != nil && !c.Marker.ContentNone && !n.Is(atom.Fieldset) && (s.ListStyleType != "none" || s.ListStyleImage != nil || c.Marker.Content != nil) {
 		if m := b.marker(n, s, c.Marker); m != nil {
 			if s.ListStylePosition == "inside" || box.Kind != Block {
 				kids = append(kids, m)
@@ -522,6 +529,9 @@ func (b *builder) make(n *dom.Node, c *style.Computed, deco []Deco) []*Box {
 	box.Children = kids
 	for _, k := range kids {
 		k.Parent = box
+	}
+	if n.Is(atom.Fieldset) {
+		setLegend(box)
 	}
 	return []*Box{box}
 }

@@ -176,6 +176,9 @@ func hints(n *dom.Node, env css.Env) []css.Decl {
 						k = "-webkit-" + k
 					}
 					add("text-align", k)
+					if a == atom.Legend && k != "justify" {
+						add("justify-self", k)
+					}
 				case "middle", "absmiddle":
 					add("text-align", "-webkit-center")
 				}

@@ -123,7 +123,7 @@ func (bk *breaks) add(b *Box, oy float32) {
 	}
 	var prev *Box
 	for _, c := range b.Children {
-		if c.Kind != Block || isAbs(c) {
+		if c.Kind != Block || isAbs(c) || c.legend {
 			continue
 		}
 		y := oy + c.Y
@@ -267,7 +267,7 @@ func balance(b *Box, flowH, ownH float32, n int, cw, gap float32, room func(y fl
 		end = max(end, oy+ln.Y+ln.H)
 	}
 	for _, c := range b.Children {
-		if c.Kind == Block && !isAbs(c) {
+		if c.Kind == Block && !isAbs(c) && !c.legend {
 			end = max(end, oy+c.Y+c.H)
 		}
 	}
@@ -363,7 +363,7 @@ func balance(b *Box, flowH, ownH float32, n int, cw, gap float32, room func(y fl
 			}
 		}
 		for _, c := range b.Children {
-			if y := oy + c.Y; c.Kind == Block && !isAbs(c) && !spanner(c) && y >= from-0.01 && y < to {
+			if y := oy + c.Y; c.Kind == Block && !isAbs(c) && !c.legend && !spanner(c) && y >= from-0.01 && y < to {
 				first, last = min(first, y), max(last, y+c.H)
 			}
 		}

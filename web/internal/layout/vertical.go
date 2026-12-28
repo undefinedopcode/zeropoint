@@ -252,6 +252,15 @@ func (l *Layout) orthogonal(b *Box, cbW, cbH float32) {
 	if b.forced != nil && b.forced[0] >= 0 {
 		blk = b.forced[0]
 	}
+	ratio := s.AspectRatio > 0 && b.Replaced == nil
+	if inl < 0 && blk >= 0 && ratio {
+		inl = ratioHeight(b, blk)
+		if s.MinHeight.IsAuto() && s.OverflowY == "visible" {
+			mn, _ := l.preferred(wr)
+			inl = max(inl, mn)
+		}
+		inl = l.clampH(b, inl, cbH)
+	}
 	if inl < 0 {
 		avail := cbH
 		if avail < 0 {
@@ -270,7 +279,13 @@ func (l *Layout) orthogonal(b *Box, cbW, cbH float32) {
 	wr.forced = &[2]float32{inl, blk}
 	l.block(wr, inl, blk, true, nil, 0, 0)
 	if blk < 0 {
-		blk = wr.H
+		if blk = wr.H; ratio {
+			by := ratioWidth(b, inl)
+			if s.MinWidth.IsAuto() && s.OverflowX == "visible" {
+				by = max(by, blk)
+			}
+			blk = l.clampW(b, by, max(cbW, 0), max(cbW, 0))
+		}
 	}
 	wr.forced = &[2]float32{inl, blk}
 	l.block(wr, inl, blk, true, nil, 0, 0)

@@ -711,6 +711,7 @@ func init() {
 		default:
 			return false
 		}
+		c.s.AspectAuto = auto && len(nums) > 0
 		// (as written, for getComputedStyle: "auto 16 / 9")
 		c.s.AspectRatioText = ""
 		if len(nums) > 0 {
@@ -724,7 +725,9 @@ func init() {
 			}
 		}
 		return true
-	}, func(dst, src *Style) { dst.AspectRatio, dst.AspectRatioText = src.AspectRatio, src.AspectRatioText })
+	}, func(dst, src *Style) {
+		dst.AspectRatio, dst.AspectAuto, dst.AspectRatioText = src.AspectRatio, src.AspectAuto, src.AspectRatioText
+	})
 	overflow := []string{"visible", "hidden", "clip", "scroll", "auto", "overlay", "-moz-hidden-unscrollable"}
 	ov := func(get func(*Style) *string) func(c *computer, v []css.Token) bool {
 		inner := keywords(get, overflow...)

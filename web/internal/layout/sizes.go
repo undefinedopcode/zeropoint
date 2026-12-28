@@ -151,8 +151,26 @@ func contentHeights(b *Box, h, nat, cbH float32) float32 {
 // ratioWidth is the content width a box h tall (its content) has by its
 // aspect-ratio (as ratioHeight).
 func ratioWidth(b *Box, h float32) float32 {
-	r := b.Style.AspectRatio
-	return max(0, (h+boxAdd(b, false))*r-boxAdd(b, true))
+	return max(0, (h+ratioAdd(b, false))*b.Style.AspectRatio-ratioAdd(b, true))
+}
+
+// ratioAdd is what b's content box lacks of the box its aspect-ratio is
+// of: its box-sizing's, or with auto the content box.
+func ratioAdd(b *Box, horizontal bool) float32 {
+	if b.Style.AspectAuto {
+		return 0
+	}
+	return boxAdd(b, horizontal)
+}
+
+// overruns says whether something in b goes further down than bottom.
+func overruns(b *Box, bottom float32) bool {
+	for _, c := range b.Children {
+		if !isAbs(c) && (c.Y+c.H+c.M[2] > bottom+eps || c.H+c.M[0]+c.M[2] > bottom-b.B[0]-b.B[2]-b.P[0]-b.P[2]+eps) {
+			return true
+		}
+	}
+	return false
 }
 
 // byRatio is b's content width by its aspect-ratio, if its width is auto
@@ -187,7 +205,7 @@ func (l *Layout) ratioFloor(b *Box, w float32) float32 {
 // height within what its min- and max-height come to by it.
 func ratioLimits(b *Box, w, cbH float32) float32 {
 	s := b.Style
-	if s.AspectRatio <= 0 || b.Replaced != nil || !s.Height.IsAuto() {
+	if s.AspectRatio <= 0 || b.Replaced != nil || definite(usedHeight(b, s.Height, cbH), cbH) {
 		return w
 	}
 	if m := usedHeight(b, s.MaxHeight, cbH); definite(m, cbH) {

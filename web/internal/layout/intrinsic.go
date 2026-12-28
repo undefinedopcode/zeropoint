@@ -173,6 +173,10 @@ func (l *Layout) contentWidths(b *Box) (mn, mx float32) {
 			}
 		}
 	}
+	if c := legendOf(b); c != nil && !cw {
+		smn, smx = l.contribution(c)
+		mn, mx = max(mn, smn), max(mx, smx)
+	}
 	if isMulticol(b) && !cw {
 		mn, mx = columnWidths(b, mn, mx)
 		mn, mx = max(mn, smn), max(mx, smx) // (what spans the columns)
