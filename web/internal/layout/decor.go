@@ -103,12 +103,16 @@ func (pt *painter) dev(x, y, w, h float32) render.Rect {
 // still do, and what's in a picture stays sharp. What transforms move it
 // by isn't rounded: something sliding slides smoothly.
 func (pt *painter) snap(x, y, w, h float32) (float32, float32, float32, float32) {
-	k := float64(pt.t.Scale)
+	t := pt.t
+	if pt.from.Scale > 0 {
+		t = pt.from // (as Chrome does: before it's scaled)
+	}
+	k := float64(t.Scale)
 	if k <= 0 {
 		return x, y, w, h
 	}
-	x, w = snapped(x, w, float64(pt.t.X)+float64(pt.dx-pt.tx)*k, k)
-	y, h = snapped(y, h, float64(pt.t.Y)+float64(pt.dy-pt.ty)*k, k)
+	x, w = snapped(x, w, float64(t.X)+float64(pt.dx-pt.tx)*k, k)
+	y, h = snapped(y, h, float64(t.Y)+float64(pt.dy-pt.ty)*k, k)
 	return x, y, w, h
 }
 

@@ -395,7 +395,19 @@ void main() {
 	if (uRepeat.x < 0.5) t.x = clamp(t.x, lo.x, hi.x);
 	if (uRepeat.y < 0.5) t.y = clamp(t.y, lo.y, hi.y);
 	if (uTopDown < 0.5) { gx.y = -gx.y; gy.y = -gy.y; }
-	vec4 c = textureGrad(uImage, t / uTexSize, gx, gy);
+	vec4 c;
+	vec2 fx = gx * uTexSize, fy = gy * uTexSize;
+	if (uTopDown < 0.5 && max(dot(fx, fx), dot(fy, fy)) > 2.5) {
+		// A layer drawn smaller than it is (it has no mipmaps): the mean of
+		// four places in the pixel, apart only the way it's smaller.
+		fx *= clamp(length(fx) - 1.0, 0.0, 1.0);
+		fy *= clamp(length(fy) - 1.0, 0.0, 1.0);
+		vec2 a = (fx + fy) * 0.25, b = (fx - fy) * 0.25;
+		c = (textureLod(uImage, clamp(t + a, lo, hi) / uTexSize, 0.0) + textureLod(uImage, clamp(t - a, lo, hi) / uTexSize, 0.0) +
+			textureLod(uImage, clamp(t + b, lo, hi) / uTexSize, 0.0) + textureLod(uImage, clamp(t - b, lo, hi) / uTexSize, 0.0)) * 0.25;
+	} else {
+		c = textureGrad(uImage, t / uTexSize, gx, gy);
+	}
 	if (uColor != vec2(1.0)) {
 		// Linear in the color, so it works on premultiplied pixels.
 		float luma = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));

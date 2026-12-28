@@ -10,6 +10,7 @@ import (
 
 // layout finds filters in the page's documents through what it paints with.
 var _ layout.PaintDocs = zeroPaint{}
+var _ layout.PaintMotion = zeroPaint{}
 
 // A filtered inline box holds what's positioned in it, fixed too, and does
 // or doesn't as it's restyled; a style sheet's filter is found from where

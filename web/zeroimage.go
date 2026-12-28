@@ -11,6 +11,7 @@ import (
 	"time"
 
 	zp "github.com/undefinedopcode/zeropoint"
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/jxl"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/pics"
@@ -546,6 +547,30 @@ func (z *Zero) ImagesPending() int {
 
 // zeroPaint gives painting the page's images.
 type zeroPaint struct{ z *Zero }
+
+// DrawnAt is layout.PaintMotion's.
+func (p zeroPaint) DrawnAt(scale float32) { p.z.drawScale = scale }
+
+// Moves says whether an animation has n's transform change.
+func (p zeroPaint) Moves(n *dom.Node) bool {
+	if p.z.cur == nil || p.z.cur.motion == nil {
+		return false
+	}
+	m := p.z.cur.motion
+	em := m.els[n]
+	if em == nil {
+		if len(m.scripts[n]) == 0 {
+			return false
+		}
+		em = &elMotion{}
+	}
+	for _, k := range []string{"transform", "scale", "rotate", "translate"} {
+		if p.z.animates(m, n, em, k) {
+			return true
+		}
+	}
+	return false
+}
 
 func (p zeroPaint) Natural(u string) (w, h float32, ok bool) {
 	z := p.z

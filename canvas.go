@@ -259,6 +259,10 @@ func init() {
 		defer func() { pp.sc, pp.w, pp.h = sc, w, h }()
 		f(pp)
 	}
+	canvasx.Rescale = func(p any, x, y, scale float32) {
+		pp := p.(*Painter)
+		pp.ox, pp.oy, pp.sc = x, y, scale
+	}
 	canvasx.Source = func(img any) *render.ImageSource {
 		if d, ok := img.(*ImageData); ok && d != nil {
 			return d.src.Load()

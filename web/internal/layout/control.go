@@ -44,7 +44,7 @@ func (pt *painter) place(b *Box) {
 func (pt *painter) slot(b *Box, x, y, w, h float32) {
 	if f := pt.pg.ControlKey; f != nil {
 		if key := f(b.Node); key != "" {
-			pt.t.List.AddSlot(key, pt.dev(x, y, w, h))
+			pt.addSlot(key, pt.dev(x, y, w, h))
 		}
 	}
 }

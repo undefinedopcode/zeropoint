@@ -38,6 +38,10 @@ var NewPainter func(l *render.List, ts *text.System, w, h, scale float32, now ti
 // package zeropoint.
 var Zoomed func(p any, z float32, f func(p any))
 
+// Rescale has p draw at another scale from another origin (its Target's X
+// and Y), its size in logical pixels as it was. Set by package zeropoint.
+var Rescale func(p any, x, y, scale float32)
+
 // Animated says whether a painter from NewPainter was asked for another
 // frame (Painter.Animate).
 var Animated func(p any) bool

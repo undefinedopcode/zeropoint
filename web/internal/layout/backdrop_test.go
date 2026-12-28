@@ -29,7 +29,7 @@ func TestBackdropLayers(t *testing.T) {
 		{in("", "mask:linear-gradient(#000,#0000)"), false, 2, 4, false},
 		{in("", "filter:blur(2px)"), false, 3, 4, false},
 		{in("", "filter:invert(1)"), false, 3, 4, false},
-		{in("transform:rotate(9deg)", ""), false, 2, 4, true},
+		{in("transform:rotate(9deg)", ""), false, 2, 8, true}, // (drawn at twice its size)
 		{in("transform:rotate(9deg);opacity:.5", ""), true, 0, 0, false},
 		{in("will-change:opacity", ""), true, 0, 0, false},
 	} {

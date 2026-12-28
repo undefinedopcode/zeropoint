@@ -72,7 +72,7 @@ func (pg *Page) Take(p *zp.Painter, sy float32, images PaintImages, b *Box) *Gra
 		return nil
 	}
 	pt.canvas = pg.Canvas()
-	pt.grab, pt.xf = &Grab{Names: map[*dom.Node]string{b.Node: "it"}}, identityH
+	pt.grab, pt.xf, pt.rx = &Grab{Names: map[*dom.Node]string{b.Node: "it"}}, identityH, identityH
 	pt.seen = paintings.Add(1)
 	if !pt.capture(b) {
 		return nil

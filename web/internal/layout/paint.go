@@ -66,6 +66,13 @@ type painter struct {
 	cap  *Box
 	xf   homog
 
+	// What's in a scaled box is drawn that much larger, for its layer to
+	// show as it is (raster.go): from is the target as it was before any
+	// (its Scale 0 if none), and rx where the layers put what's drawn, as
+	// far as that's to be made up for.
+	from canvasx.Target
+	rx   homog
+
 	hlStyles style.HighlightCache // while this paint lasts
 	// lineColor is what a highlight has a text's own lines drawn in.
 	lineColor *style.Color
@@ -207,7 +214,7 @@ func (pg *Page) Paint(p *zp.Painter, sy float32, images PaintImages) {
 	pt := &painter{p: p, t: canvasx.Of(p), pg: pg, sy: sy, dy: -sy, sx: pg.SX, dx: -pg.SX, vw: w, vh: h, images: images}
 	c := pg.Canvas()
 	pt.canvas = c
-	pt.grab, pt.xf = pg.Grab, identityH
+	pt.grab, pt.xf, pt.rx = pg.Grab, identityH, identityH
 	pt.culls = pg.Grab == nil && !noCull
 	pt.seen = paintings.Add(1)
 	plain := pt.plainPrint(pg.Root)

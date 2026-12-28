@@ -200,6 +200,18 @@ func (pt *painter) effects(b *Box) func() {
 	if s.BackfaceHidden && facesAway(b) {
 		op = 0 // (its back: nothing shows)
 	}
+	// Where b is: the offsets and clips frame gives it.
+	l := pt.t.List
+	var fdx, fdy float32
+	var fclip render.Clip
+	pt.frame(b, func() {
+		fdx, fdy, fclip = pt.dx, pt.dy, l.Clip()
+	})
+	var dm homog
+	unscale := none
+	if turn && op > 0 {
+		dm, unscale = pt.rescale(b, m, fdx, fdy)
+	}
 	cx, cy, cw, ch, cr, boxed := clipRect(b)
 	var masks []render.Image
 	var maskArea render.Rect
@@ -223,14 +235,7 @@ func (pt *painter) effects(b *Box) func() {
 	if op <= 0 {
 		// Nothing shows; skip drawing it (a layer at opacity 0 is dropped).
 	}
-	l := pt.t.List
 	k := pt.t.Scale
-	// Where b is: the offsets and clips frame gives it.
-	var fdx, fdy float32
-	var fclip render.Clip
-	pt.frame(b, func() {
-		fdx, fdy, fclip = pt.dx, pt.dy, l.Clip()
-	})
 	clips := 0
 	var own []render.Clip // b's
 	push := func(x, y, w, h, r float32) {
@@ -268,13 +273,12 @@ func (pt *painter) effects(b *Box) func() {
 			shapeArea = im.Rect
 		}
 	}
-	var dm homog
 	var dxf [6]float32
 	var dpersp [3]float32
 	if turn {
-		t := pt.t
-		dev := homog{float64(k), 0, float64(t.X + fdx*k), 0, float64(k), float64(t.Y + fdy*k), 0, 0, 1}
-		dm = dev.mul(m).mul(dev.inv()).norm()
+		if op <= 0 {
+			dm = pt.placed(m, fdx, fdy, pt.t)
+		}
 		at := dm
 		if at.affine() {
 			for i := range at {
@@ -342,6 +346,10 @@ func (pt *painter) effects(b *Box) func() {
 		// What's in it is clipped where it's composited, not before (as
 		// far as the view and a screen round it, as what's in it is
 		// before it's turned).
+		mw, mh := pt.vw, pt.vh
+		if pt.from.Scale > 0 {
+			mw, mh = mw*pt.from.Scale/k, mh*pt.from.Scale/k
+		}
 		x0, y0, x1, y1 := -pt.vw, -pt.vh, 2*pt.vw, 2*pt.vh
 		seen := [4]float32{0, 0, pt.vw, pt.vh}
 		if pt.cull != nil {
@@ -350,7 +358,7 @@ func (pt *painter) effects(b *Box) func() {
 		oldCull, culled = pt.cull, true
 		pt.apart = b
 		if c, ok := unturnedView(m, fdx, fdy, seen); ok {
-			x0, y0, x1, y1 = c[0]-pt.vw, c[1]-pt.vh, c[2]+pt.vw, c[3]+pt.vh
+			x0, y0, x1, y1 = c[0]-mw, c[1]-mh, c[2]+mw, c[3]+mh
 			pt.cull = &[4]float32{c[0] - 1, c[1] - 1, c[2] + 1, c[3] + 1}
 		} else {
 			pt.cull = &[4]float32{-1e9, -1e9, 1e9, 1e9} // (it can't be told)
@@ -381,6 +389,7 @@ func (pt *painter) effects(b *Box) func() {
 	return func() {
 		pt.through = through
 		end()
+		unscale()
 		pt.xf = xf0
 		if culled {
 			pt.cull, pt.apart = oldCull, apart

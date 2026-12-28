@@ -410,7 +410,19 @@ fragment float4 image_fs(ImgV v [[stage_in]], texture2d<float> img [[texture(0)]
 	float2 lo = u.texOrigin + 0.5, hi = max(u.texOrigin + v.params.zw - 0.5, lo);
 	if (u.repeat.x < 0.5) t.x = clamp(t.x, lo.x, hi.x);
 	if (u.repeat.y < 0.5) t.y = clamp(t.y, lo.y, hi.y);
-	float4 c = img.sample(s, t / u.texSize, gradient2d(gx, gy));
+	float4 c;
+	float2 fx = gx * u.texSize, fy = gy * u.texSize;
+	if (img.get_num_mip_levels() == 1 && all(u.repeat < 0.5) && max(dot(fx, fx), dot(fy, fy)) > 2.5) {
+		// A layer drawn smaller than it is (it has no mipmaps): the mean of
+		// four places in the pixel, apart only the way it's smaller.
+		fx *= clamp(length(fx) - 1.0, 0.0, 1.0);
+		fy *= clamp(length(fy) - 1.0, 0.0, 1.0);
+		float2 a = (fx + fy) * 0.25, b = (fx - fy) * 0.25;
+		c = (img.sample(s, clamp(t + a, lo, hi) / u.texSize, level(0)) + img.sample(s, clamp(t - a, lo, hi) / u.texSize, level(0)) +
+			img.sample(s, clamp(t + b, lo, hi) / u.texSize, level(0)) + img.sample(s, clamp(t - b, lo, hi) / u.texSize, level(0))) * 0.25;
+	} else {
+		c = img.sample(s, t / u.texSize, gradient2d(gx, gy));
+	}
 	if (any(u.color != float2(1.0))) {
 		// Linear in the color, so it works on premultiplied pixels.
 		float luma = dot(c.rgb, float3(0.2126, 0.7152, 0.0722));
