@@ -439,6 +439,24 @@ func (b *Builder) put(parent, ref, n *Node) {
 	}
 }
 
+// holds says whether p is n or in it, shadow trees counted.
+func (n *Node) holds(p *Node) bool {
+	if n.FirstChild == nil && n.shadow == nil {
+		return n == p
+	}
+	for p != nil {
+		if p == n {
+			return true
+		}
+		if p.Parent == nil {
+			p = p.host
+		} else {
+			p = p.Parent
+		}
+	}
+	return false
+}
+
 func (b *Builder) put1(parent, ref, n *Node) {
 	if n.Type == TextNode && n.Parent == nil {
 		prev := parent.LastChild
@@ -457,6 +475,14 @@ func (b *Builder) put1(parent, ref, n *Node) {
 	}
 	if b.roots[n] != nil {
 		return // (it's in nothing)
+	}
+	if n.holds(parent) {
+		// A script has moved what it's to go in into it: it's dropped, as
+		// other browsers do.
+		if n.Parent != nil {
+			n.Parent.RemoveChild(n)
+		}
+		return
 	}
 	if parent.doc == nil {
 		parent.doc = n.doc // (a clone, given what's in the one it's of)
