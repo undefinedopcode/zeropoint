@@ -216,6 +216,7 @@ func reach(b, from *Box) (top, right, bottom, left float32) {
 	in := extents{x0, y0, x0 + w, y0 + h}
 	all := in
 	scroller := scrolls(b) && !viewports(b)
+	own := scroller || b.Style != nil && containContext(b.Style.Contain) // (layout containment's counted as a scroll container's)
 	var o overflow
 	o.each(from, func(a extents) {
 		if a.empty() || scroller && (a.b <= in.t || (rtl(b) && a.l >= in.r) || !rtl(b) && a.r <= in.l) {
@@ -223,7 +224,7 @@ func reach(b, from *Box) (top, right, bottom, left float32) {
 		}
 		all = extents{min(all.l, a.l), min(all.t, a.t), max(all.r, a.r), max(all.b, a.b)} // (in may be empty)
 	})
-	if scroller {
+	if own {
 		if a, ok := inflow(from); ok {
 			if from == b {
 				a = extents{a.l - b.P[3], a.t - b.P[0], a.r + b.P[1], a.b + b.P[2]}
@@ -256,12 +257,8 @@ func inflow(b *Box) (a extents, ok bool) {
 	}
 	if isGrid(b) && len(b.Tracks[0]) > 0 && len(b.Tracks[1]) > 0 {
 		// (its tracks, not what's in them)
-		x, y, _, _ := contentRect(b)
-		w, h := trackSpan(b, 0), trackSpan(b, 1)
-		if rtl(b) {
-			x += b.W - b.B[1] - b.B[3] - b.P[1] - b.P[3] - w
-		}
-		add(x, y, x+w, y+h)
+		x, y := b.tracksAt[0], b.tracksAt[1]
+		add(b.X+x[0], b.Y+y[0], b.X+x[1], b.Y+y[1])
 		return a, ok
 	}
 	flex := isFlex(b)
@@ -289,24 +286,6 @@ func inflow(b *Box) (a extents, ok bool) {
 func contentRect(b *Box) (x, y, w, h float32) {
 	return b.X + b.B[3] + b.P[3], b.Y + b.B[0] + b.P[0],
 		b.W - b.B[1] - b.B[3] - b.P[1] - b.P[3], b.H - b.B[0] - b.B[2] - b.P[0] - b.P[2]
-}
-
-// trackSpan is how long grid container b's tracks are, columns (0) or
-// rows (1), with the gaps between them.
-func trackSpan(b *Box, axis int) float32 {
-	_, _, w, h := contentRect(b)
-	gap := gapOf(b.Style.ColumnGap, w)
-	if axis == 1 {
-		gap = gapOf(b.Style.RowGap, h)
-	}
-	n := float32(0)
-	for i, t := range b.Tracks[axis] {
-		if i > 0 {
-			n += gap
-		}
-		n += t
-	}
-	return n
 }
 
 // span is from where to where what's on the line is, with its margins.

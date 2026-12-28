@@ -721,6 +721,7 @@ func (l *Layout) flexGrid(b *Box, w, ownH, pct, cbH float32) float32 {
 			b.Tracks[0], b.Tracks[1] = b.Tracks[1], b.Tracks[0]
 		}
 		b.lines = linesOf(b, root, w, ownH)
+		b.tracksAt = tracksAt(b, root, w)
 	}
 	left, top := b.B[3]+b.P[3], b.B[0]+b.P[0]
 	pctH := pct

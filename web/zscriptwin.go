@@ -107,13 +107,24 @@ func (e *scriptEnv) rects(rs ...any) js.Value {
 	return e.vm.ToValue(rs)
 }
 
+// scrollingElement is d's, styled as it is now (in quirks mode, its
+// styles say which it is).
+func (e *scriptEnv) scrollingElement(d *dom.Document) *dom.Node {
+	if d.Quirks && d.Root != nil {
+		if o := e.envOf(d.Root); o.z != nil && o.z.cur != nil && o.z.cur.dom == d {
+			o.z.scriptStyled()
+		}
+	}
+	return scrollingElement(d)
+}
+
 func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 	// what the node's window has (it may be another's: a same-origin frame's)
 	zn := func(n *dom.Node) *Zero { return e.envOf(n).z }
 	// view says whether n answers for the view: the page's <html>, or in
 	// quirks mode its <body>. The other's an element like any other.
 	view := func(n *dom.Node) bool {
-		return (n.Is(atom.Html) || n.Is(atom.Body)) && n.Doc() != nil && n == scrollingElement(n.Doc())
+		return (n.Is(atom.Html) || n.Is(atom.Body)) && n.Doc() != nil && n == e.scrollingElement(n.Doc())
 	}
 	e.method(el, "getBoundingClientRect", func(n *dom.Node, _ js.Call) any {
 		r, _ := e.viewRect(n)
@@ -941,7 +952,7 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		}
 		return own(n).running
 	}, nil)
-	e.acc(doc, "scrollingElement", func(n *dom.Node) any { return scrollingElement(of(n)) }, nil)
+	e.acc(doc, "scrollingElement", func(n *dom.Node) any { return e.scrollingElement(of(n)) }, nil)
 	e.acc(doc, "location", func(n *dom.Node) any {
 		if windowless(n) {
 			return nil

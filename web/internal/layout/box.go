@@ -66,6 +66,9 @@ type Box struct {
 	foreign *Box
 	// Tracks are a grid container's column and row sizes as laid out.
 	Tracks [2][]float32
+	// tracksAt is where they are from its border box: from and to, across
+	// and down.
+	tracksAt [2][2]float32
 	// lines are a grid container's lines, across and down, if it has
 	// absolutely positioned children to put by them.
 	lines *[2]gridLines

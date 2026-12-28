@@ -149,6 +149,9 @@ func scrollingElement(d *dom.Document) *dom.Node {
 	if d.Quirks {
 		b := d.Body()
 		// (it scrolls itself if the page's overflow is <html>'s)
+		if b == nil {
+			return nil
+		}
 		if own := style.Of(b); own != nil && ownOverflow(own.Style) {
 			if up := style.Of(d.DocumentElement()); up != nil && ownOverflow(up.Style) {
 				return nil

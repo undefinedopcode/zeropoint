@@ -348,6 +348,29 @@ func linesOf(b *Box, root *zl.Node, w, ownH float32) *[2]gridLines {
 	return out
 }
 
+// tracksAt is from where to where grid container b's tracks are, across
+// and down, from its border box: laid out as root, its content box w wide.
+func tracksAt(b *Box, root *zl.Node, w float32) (at [2][2]float32) {
+	mx, my := mirrored(b)
+	for a := range 2 {
+		org, size, back := b.B[3]+b.P[3], w, mx
+		if a == 1 {
+			org, size, back = b.B[0]+b.P[0], root.Layout.H, my
+		}
+		for i, s := range root.TrackStarts[a] {
+			t := root.Tracks[a][i]
+			if back {
+				s = size - s - t
+			}
+			if i == 0 {
+				at[a] = [2]float32{org + s, org + s + t}
+			}
+			at[a] = [2]float32{min(at[a][0], org+s), max(at[a][1], org+s+t)}
+		}
+	}
+	return at
+}
+
 // span is where absolutely positioned child c goes in an axis (0: across)
 // of a grid container at org, whose padding box is there from at, size
 // long: from its start line to its end line, those it doesn't say (or

@@ -22,3 +22,14 @@ func TestScrollingElement(t *testing.T) {
 		}
 	}
 }
+
+// TestNoScrollingElement has none in quirks mode with no <body>, or with
+// one that scrolls by itself.
+func TestNoScrollingElement(t *testing.T) {
+	z := scripted(t, onePage(`<body style="overflow:auto">x`), "https://e.com/")
+	if got := eval(t, z, `(() => { const a = document.scrollingElement === document.body;
+		document.documentElement.style.overflow = "hidden"; const b = document.scrollingElement;
+		document.body.remove(); return [a, b, document.scrollingElement].join("|"); })()`); got != "true||" {
+		t.Errorf("got %s", got)
+	}
+}
