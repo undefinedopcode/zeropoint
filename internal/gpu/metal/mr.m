@@ -311,10 +311,17 @@ void mr_blur(mr *r, void *src, void *dst, int w, int h, int dx, int dy, float si
 	}
 }
 
+static void read_tex(mr *r, id<MTLTexture> t, int x, int y, int w, int h, unsigned char *out);
+
 void mr_read(mr *r, int x, int y, int w, int h, unsigned char *out) {
+	if (r->drawable) read_tex(r, r->drawable.texture, x, y, w, h, out);
+}
+
+void mr_read_target(mr *r, void *tex, int w, int h, unsigned char *out) { read_tex(r, (id<MTLTexture>)tex, 0, 0, w, h, out); }
+
+static void read_tex(mr *r, id<MTLTexture> t, int x, int y, int w, int h, unsigned char *out) {
 	@autoreleasepool {
-		if (!r->cmd || !r->drawable) return;
-		id<MTLTexture> t = r->drawable.texture;
+		if (!r->cmd) return;
 		if (x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > (int)t.width || y + h > (int)t.height) return;
 		end_enc(r);
 		NSUInteger row = (NSUInteger)w * 4;

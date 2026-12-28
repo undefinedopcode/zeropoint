@@ -19,6 +19,7 @@ import "C"
 
 import (
 	"errors"
+	"hash/maphash"
 	"math"
 	"unsafe"
 
@@ -42,6 +43,7 @@ type Renderer struct {
 	inst          []float32
 	targets       []*rtarget
 	kept          map[uint64]keptTex
+	filtered      map[filterKey]*filteredTex
 	frame         int
 	atlas         unsafe.Pointer
 	atlasW        int
@@ -240,8 +242,58 @@ func (r *Renderer) drop(ids []uint64) {
 	}
 }
 
+// filterKey is what a layer's filter (Layer.Filter) was given.
+type filterKey struct {
+	filter string
+	pix    uint64 // a hash of its pixels
+	w, h   int
+}
+
+type filteredTex struct {
+	rt   *rtarget
+	last int // frame it was last drawn
+}
+
+var filterSeed = maphash.MakeSeed()
+
+// filter is what f makes of layer cur, in a target that's kept while the
+// next frames ask for the same (as gles).
+func (r *Renderer) filter(cur target, f render.PixelFilter) *rtarget {
+	pix := make([]byte, cur.w*cur.h*4)
+	C.mr_read_target(r.r, cur.tex(), C.int(cur.w), C.int(cur.h), (*C.uchar)(unsafe.Pointer(&pix[0])))
+	k := filterKey{f.Key(), maphash.Bytes(filterSeed, pix), cur.w, cur.h}
+	if t := r.filtered[k]; t != nil {
+		t.last = r.frame
+		return t.rt
+	}
+	f.Filter(pix, cur.w, cur.h)
+	tex := C.mr_texture(r.r, C.int(cur.w), C.int(cur.h), 0)
+	if tex == nil {
+		return nil
+	}
+	defer C.mr_release(tex) // (the frame has it till it's drawn)
+	t := r.get(cur.w, cur.h)
+	if t == nil {
+		return nil
+	}
+	C.mr_replace(tex, C.int(cur.w), (*C.uchar)(unsafe.Pointer(&pix[0])), 0, 0, C.int(cur.w), C.int(cur.h))
+	C.mr_copy(r.r, tex, 0, 0, C.int(cur.w), C.int(cur.h), t.tex, C.int(cur.w), C.int(cur.h))
+	t.kept = true
+	if r.filtered == nil {
+		r.filtered = map[filterKey]*filteredTex{}
+	}
+	r.filtered[k] = &filteredTex{t, r.frame}
+	return t
+}
+
 // trim frees targets unused for a while.
 func (r *Renderer) trim() {
+	for k, t := range r.filtered {
+		if r.frame-t.last > 2 {
+			t.rt.kept = false
+			delete(r.filtered, k)
+		}
+	}
 	keep := r.targets[:0]
 	for _, t := range r.targets {
 		t.busy = false
@@ -633,6 +685,12 @@ func (r *Renderer) Draw(l *render.List, w, h int) {
 			}
 			parent := stack[len(stack)-1]
 			ly := l.Layers[b.Start]
+			if ly.Filter != nil {
+				if t := r.filter(cur, ly.Filter); t != nil {
+					cur.rt.busy = false
+					cur.rt = t
+				}
+			}
 			if len(ly.Mask) > 0 {
 				r.bind(cur, false)
 				for _, m := range ly.Mask {

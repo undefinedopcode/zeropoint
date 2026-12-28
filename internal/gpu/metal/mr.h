@@ -67,6 +67,8 @@ void mr_blur(mr *r, void *src, void *dst, int w, int h, int dx, int dy, float si
 // mr_read reads x, y, w, h of the window as RGBA rows, top first (the
 // frame so far is finished first).
 void mr_read(mr *r, int x, int y, int w, int h, unsigned char *out);
+// mr_read_target is mr_read of the top left w x h of tex, a target.
+void mr_read_target(mr *r, void *tex, int w, int h, unsigned char *out);
 void mr_finish(mr *r);
 void mr_present(mr *r);
 

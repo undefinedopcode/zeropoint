@@ -303,3 +303,53 @@ func TestShadowsAndClips(t *testing.T) {
 		l.PopClip()
 	}, [5]int{0, 255, 0, 255, 255})
 }
+
+// halved is a Layer.Filter: it halves the green, and turns the top row
+// blue.
+type halved struct{ ran *int }
+
+func (halved) Key() string { return "halved" }
+func (h halved) Filter(pix []byte, w, hh int) {
+	*h.ran++
+	for i := 0; i < len(pix); i += 4 {
+		pix[i+1] /= 2
+		if i < 4*w {
+			copy(pix[i:], []byte{0, 0, 255, 255})
+		}
+	}
+}
+
+// A layer's pixels are filtered as it ends, once while they're the same.
+func TestPixelFilter(t *testing.T) {
+	r, err := New()
+	if err != nil {
+		t.Skip(err)
+	}
+	r.SetSurface(newLayer())
+	ran := 0
+	for range 3 {
+		var l render.List
+		l.AddQuad(render.Quad{Rect: render.Rect{W: 40, H: 40}, Fill: render.Color{R: 1, A: 1}, Opacity: 1})
+		ly := l.BeginLayer(render.Rect{X: 10, Y: 10, W: 20, H: 20})
+		l.AddQuad(render.Quad{Rect: render.Rect{X: 10, Y: 10, W: 20, H: 20}, Fill: render.Color{G: 1, A: 1}, Opacity: 1})
+		l.EndLayer(ly, 1)
+		l.Layers[ly].Filter = halved{&ran}
+		r.Draw(&l, 40, 40)
+		px := r.ReadPixels(0, 0, 40, 40, 40)
+		r.Present()
+		if px == nil {
+			t.Fatal("nothing drawn")
+		}
+		for _, c := range []struct {
+			x, y int
+			want [4]byte
+		}{{5, 20, [4]byte{255, 0, 0, 255}}, {20, 20, [4]byte{0, 127, 0, 255}}, {20, 10, [4]byte{0, 0, 255, 255}}, {20, 29, [4]byte{0, 127, 0, 255}}} {
+			if got := [4]byte(px[(c.y*40+c.x)*4:]); got != c.want {
+				t.Errorf("(%d, %d) = %v, want %v", c.x, c.y, got, c.want)
+			}
+		}
+	}
+	if ran != 1 {
+		t.Errorf("filtered %d times, want once", ran)
+	}
+}
