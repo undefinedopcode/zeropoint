@@ -473,7 +473,7 @@ func (b *builder) make(n *dom.Node, c *style.Computed, deco []Deco) []*Box {
 		}()
 	}
 	var kids []*Box
-	if c.Marker != nil && (s.ListStyleType != "none" || s.ListStyleImage != nil || c.Marker.Content != nil) {
+	if c.Marker != nil && !c.Marker.ContentNone && (s.ListStyleType != "none" || s.ListStyleImage != nil || c.Marker.Content != nil) {
 		if m := b.marker(n, s, c.Marker); m != nil {
 			if s.ListStylePosition == "inside" || box.Kind != Block {
 				kids = append(kids, m)

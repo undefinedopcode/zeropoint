@@ -307,7 +307,11 @@ func (sp *filled) fill(it *ifc, from, to int, d float32, align string) (lead, tr
 
 // hangEnd is how far what ends before unit u of a line from from hangs
 // past where it ends: at a line's end it doesn't.
+// (A soft hyphen shows there, though.)
 func (it *ifc) hangEnd(from, u int) float32 {
+	if r := it.softEnd(from, u); r >= 0 {
+		return it.items[it.ritem[r]].hyphen.Width
+	}
 	if len(it.cols) == 0 {
 		return 0
 	}

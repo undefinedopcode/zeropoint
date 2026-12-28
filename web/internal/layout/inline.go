@@ -13,6 +13,7 @@ import (
 	"golang.org/x/net/html/atom"
 
 	"github.com/undefinedopcode/zeropoint/internal/text"
+	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 )
 
@@ -173,27 +174,29 @@ const (
 )
 
 type item struct {
-	kind  itemKind
-	box   *Box
-	s     *style.Style
-	from  int // text and atomics: their runes
-	to    int
-	line  *text.Line
-	gx0   []float32 // per rune: its first glyph's x in line (for slicing)
-	nat   []float32 // natural advance per rune
-	adv   []float32 // with letter and word spacing
-	edge  float32   // open, close: the inline edge's width (margin, border, padding)
-	wrap  bool
-	pre   bool // preserves spaces
-	whole bool // it's one character of a vertical line (text-combine-upright)
-	hang  bool // its spaces hang at line ends (collapsed or pre-wrap)
-	all   bool // word-break: break-all
-	any   bool // overflow-wrap: anywhere or break-word
-	anyMC bool // ... and anywhere for min-content
-	m     lm
-	aw    float32 // atomic: margin box width for the current pass
-	tab   float32 // a tab stop's width
-	pair  int     // close: its open item
+	kind   itemKind
+	box    *Box
+	s      *style.Style
+	from   int // text and atomics: their runes
+	to     int
+	line   *text.Line
+	gx0    []float32 // per rune: its first glyph's x in line (for slicing)
+	nat    []float32 // natural advance per rune
+	adv    []float32 // with letter and word spacing
+	edge   float32   // open, close: the inline edge's width (margin, border, padding)
+	wrap   bool
+	pre    bool       // preserves spaces
+	whole  bool       // it's one character of a vertical line (text-combine-upright)
+	hang   bool       // its spaces hang at line ends (collapsed or pre-wrap)
+	all    bool       // word-break: break-all
+	any    bool       // overflow-wrap: anywhere or break-word
+	each   bool       // it may break between any two characters (line-break: anywhere)
+	hyphen *text.Line // what a soft hyphen in it that ends a line shows
+	anyMC  bool       // ... and anywhere for min-content
+	m      lm
+	aw     float32 // atomic: margin box width for the current pass
+	tab    float32 // a tab stop's width
+	pair   int     // close: its open item
 	// ordered: 1 if line's glyphs are in cluster order (so a range of
 	// runes' glyphs can be found by bisection), 2 if not, 0 not known.
 	ordered uint8
@@ -310,6 +313,7 @@ type ifc struct {
 	ritem []int32
 	items []item
 	units []unit
+	chars []bool // where characters start, in items that break between them
 	brk   []bool
 	// levels are the runes' bidi levels, and base each unit's paragraph's;
 	// nil if it's all left to right (bidiline.go).
@@ -487,14 +491,18 @@ func (l *Layout) textItem(it *ifc, b *Box, rs []rune, srcs []int32, capNext *boo
 		wrap: s.Wraps(), pre: s.PreservesSpaces(),
 		hang: !s.PreservesSpaces() || s.WhiteSpaceCollapse == "preserve" && s.Wraps(),
 		all:  s.WordBreak == "break-all",
+		each: s.SaidValue("line-break") == "anywhere",
 		any:  s.OverflowWrap == "anywhere" || s.OverflowWrap == "break-word" || s.WordBreak == "break-word",
 	}
-	in.anyMC = s.OverflowWrap == "anywhere"
+	in.anyMC = s.OverflowWrap == "anywhere" || s.WordBreak == "break-word"
 	if !in.wrap {
 		// (where text doesn't wrap, nothing breaks it: white-space:
 		// nowrap with an inherited overflow-wrap: break-word, as
 		// Google's chips have, stays on one line)
-		in.all, in.any, in.anyMC = false, false, false
+		in.all, in.each, in.any, in.anyMC = false, false, false, false
+	}
+	if s.Hyphens != "none" && slices.Contains(rs, 0xad) {
+		in.hyphen = l.hyphen(s)
 	}
 	l.shapeItem(it, &in)
 	tab := s.TabSize
@@ -625,7 +633,64 @@ func (it *ifc) findBreaks() {
 			it.brk[end] = true
 		}
 	}
+	for i := range it.items {
+		if in := &it.items[i]; in.kind == itText && (in.each || in.all) && in.to > in.from {
+			// (between characters as they're seen)
+			if it.chars == nil {
+				it.chars = make([]bool, n+1)
+			}
+			seg.Init(it.runes[in.from:in.to])
+			for g := seg.GraphemeIterator(); g.Next(); {
+				it.chars[in.from+g.Grapheme().Offset] = true
+			}
+			if in.to < n && !unicode.Is(unicode.Mn, it.runes[in.to]) {
+				it.chars[in.to] = true
+			}
+		}
+	}
 }
+
+// hyphen is what a word broken in text styled s ends with.
+func (l *Layout) hyphen(s *style.Style) *text.Line {
+	h := "-"
+	if c := s.SaidValue("hyphenate-character"); c != "auto" && c != "" {
+		if h = css.Tokenize(c)[0].Value; h == "" {
+			return nil
+		}
+	}
+	if blk := l.Text.Shape(h, l.font(s)); len(blk.Lines) > 0 {
+		return blk.Lines[0]
+	}
+	return nil
+}
+
+// softEnd is the soft hyphen that shows as one at the end of a line of the
+// units from from to u: its rune, or -1 (a line that ends the text, or
+// that's ended, doesn't show it).
+func (it *ifc) softEnd(from, u int) int {
+	if u >= len(it.units) {
+		return -1
+	}
+	for u--; u >= from; u-- {
+		switch un := it.units[u]; un.kind {
+		case uClose:
+			continue
+		case uRune:
+			if r := int(un.r); it.runes[r] == 0xad && it.items[un.it].hyphen != nil {
+				return r
+			}
+		}
+		return -1
+	}
+	return -1
+}
+
+// Punctuation that stays with what's before it, or after it, where words
+// break anywhere (word-break: break-all), as in Chrome.
+const (
+	staysAfter  = "\u00a0\u202f\u2060\ufeff.,:;!?)]}/%\"'…”’»、。，．：；！？）」』】〉》"
+	staysBefore = "\u00a0\u202f\u2060\ufeff([{$\"'\\“‘«（「『【〈《"
+)
 
 // stuck says whether what's either side of rune i is kept together in the
 // least width of a table cell: an image and what it touches, in quirks
@@ -640,6 +705,12 @@ func (it *ifc) stuck(i int) bool {
 	return img(&it.items[it.ritem[i-1]]) || img(&it.items[it.ritem[i]])
 }
 
+// inWord says whether r is part of a word, where those of any script are
+// kept whole (word-break: keep-all).
+func inWord(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsMark(r) || r == 'ー'
+}
+
 // canBreak says whether a line may break before rune i.
 func (it *ifc) canBreak(i int) bool {
 	if i <= 0 || i >= len(it.runes) {
@@ -647,6 +718,23 @@ func (it *ifc) canBreak(i int) bool {
 	}
 	a, b := &it.items[it.ritem[i-1]], &it.items[it.ritem[i]]
 	if !a.wrap || it.inCol(i) || a == b && a.whole {
+		return false
+	}
+	if r := it.runes[i]; a.each {
+		return it.chars[i] && (!isSpace(r) || b.s.WhiteSpaceCollapse == "break-spaces")
+	}
+	if a.s.WordBreak == "keep-all" && b.s.WordBreak == "keep-all" && inWord(it.runes[i-1]) && inWord(it.runes[i]) {
+		return false
+	}
+	if it.runes[i-1] == 0xad && a.s.Hyphens == "none" {
+		return false
+	}
+	if r := it.runes[i]; a.all && it.chars[i] && !isSpace(r) && !strings.ContainsRune(staysAfter, r) &&
+		(r != '‐' && r != '–' || a.s.SaidValue("line-break") == "loose") &&
+		!strings.ContainsRune(staysBefore, it.runes[i-1]) {
+		return true
+	}
+	if a.all && b.all && it.runes[i-1] != ' ' && strings.ContainsRune(staysBefore, it.runes[i-1]) {
 		return false
 	}
 	if it.brk[i] {
@@ -659,9 +747,6 @@ func (it *ifc) canBreak(i int) bool {
 		if strings.ContainsRune(".,:;", it.runes[i-1]) && strings.ContainsRune("([{", it.runes[i]) {
 			return false
 		}
-		return true
-	}
-	if (a.all || b.all) && !isSpace(it.runes[i]) && !unicode.Is(unicode.Mn, it.runes[i]) {
 		return true
 	}
 	return false
@@ -1146,6 +1231,7 @@ type linePiece struct {
 }
 
 func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent float32, last bool) (*Line, []int) {
+	soft := it.softEnd(lr.from, lr.to) // (-1: none)
 	root := it.root
 	rs := root.Style
 	ln := &Line{W: avail, Forced: lr.forced}
@@ -1306,6 +1392,9 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 				}
 			}
 			started = true
+			if int(un.r) == soft {
+				w += in.hyphen.Width
+			}
 			if n := len(pieces); n > 0 && pieces[n-1].kind == FragText && !pieces[n-1].oof && pieces[n-1].item == int(un.it) && pieces[n-1].b == int(un.r) {
 				pieces[n-1].b++
 				pieces[n-1].w += w
@@ -1493,6 +1582,15 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 				}
 				if in.rtl {
 					slices.Reverse(f.Glyphs)
+				}
+				if p.b-1 == soft {
+					hs := slices.Clone(in.hyphen.Glyphs)
+					for k := range hs {
+						if hs[k].Cluster = b - 1; !in.rtl {
+							hs[k].X += w - in.hyphen.Width
+						}
+					}
+					f.Glyphs = append(f.Glyphs, hs...)
 				}
 			}
 			extra += w - p.w

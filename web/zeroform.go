@@ -806,19 +806,84 @@ func (fm *zform) fileControl(t *zp.Theme, f *zfield) *zp.El {
 	}
 	text := func(s string) *zp.El { return zp.Text(s).Fg(fg).Font(family).Size(size) }
 	b := zp.Button(t, f.id, f.label).Padding(1*k, 7*k).Radius(min(t.ControlRadius, 4*k)).Size(size).H(zp.Pct(100)).MaxH(zp.Px(size*1.6 + 4)).NoWrap().Shrink(0)
+	gap := zp.Edges{Left: 4 * k}
+	rtl := false
+	if c := style.Of(f.n); c != nil {
+		rtl = c.Direction == "rtl"
+		if s := c.Pseudo("file-selector-button"); s != nil {
+			b, gap = fm.fileButton(t, f, b, s, k), zp.Edges{}
+		}
+	}
 	name := []rune(chosenLabel(fm.doc.chosen[f.n], f))
 	tail := 0
 	if len(name) > 24 {
 		tail = 12
 	}
-	e := zp.Row(b, zp.Row(
+	said := zp.Row(
 		text(string(name[:len(name)-tail])).Ellipsis().Shrink(1).MinW(zp.Px(0)),
 		text(string(name[len(name)-tail:])).NoWrap().Shrink(0),
-	).MinW(zp.Px(0)).Margin(0, 0, 0, 4*k)).Align(zp.Center).Clip()
+	).MinW(zp.Px(0)).Margin(gap.Top, gap.Right, gap.Bottom, gap.Left)
+	e := zp.Row(b, said)
+	if rtl {
+		e = zp.Row(zp.Spacer(), said, b)
+	}
+	e.Align(zp.Center).Clip()
 	if f.disabled {
 		e.Opacity(0.5)
 	}
 	return e
+}
+
+// fileButton is b, file input f's button, as its ::file-selector-button,
+// s, has it: the page's own colours and edges if it gives any (else the
+// theme's), and its size.
+func (fm *zform) fileButton(t *zp.Theme, f *zfield, b *zp.El, s *style.Style, k float32) *zp.El {
+	if s.Display.Kind == style.DisplayNone {
+		return zp.Row()
+	}
+	size := s.Font.Size * k
+	if s.AuthorBox {
+		label := f.label
+		switch s.TextTransform {
+		case "uppercase":
+			label = strings.ToUpper(label)
+		case "lowercase":
+			label = strings.ToLower(label)
+		}
+		txt := zp.Text(label).Fg(fgColor(s.Color)).Font(layout.FontFamily(s)).Size(size).NoWrap()
+		if s.Font.Weight >= 600 {
+			txt.Bold()
+		}
+		pad := func(i int) float32 { return s.Padding[i].Resolve(0) * k }
+		b = zp.Row(txt).ID(f.id).Focusable().Role(zp.RoleButton).Label(f.label).Shrink(0).
+			Align(zp.Center).Justify(zp.Center).Padding(pad(0), pad(1), pad(2), pad(3)).
+			Bg(fgColor(s.Background.Color)).Radius(s.Radius[0][0].Resolve(size) * k).
+			FocusVisible(func(o *zp.Style) { o.BorderColor = t.Accent })
+		if e := s.Border[0]; e.Width > 0 && e.Style != "none" && e.Style != "hidden" {
+			b.Border(e.Width*k, fgColor(e.Color))
+		}
+	}
+	edges := func(x, y int) float32 {
+		return s.Padding[x].Resolve(0) + s.Padding[y].Resolve(0) + s.Border[x].Width + s.Border[y].Width
+	}
+	fixed := func(l style.Length, edges float32) (zp.Dim, bool) {
+		if l.IsAuto() || l.HasPct() {
+			return zp.Dim{}, false
+		}
+		v := l.Resolve(0)
+		if s.BoxSizing != "border-box" {
+			v += edges
+		}
+		return zp.Px(max(v, edges) * k), true
+	}
+	if w, ok := fixed(s.Width, edges(1, 3)); ok {
+		b.W(w)
+	}
+	if h, ok := fixed(s.Height, edges(0, 2)); ok {
+		b.H(h).MaxH(h)
+	}
+	m := func(i int) float32 { return s.Margin[i].Resolve(0) * k }
+	return b.Margin(m(0), m(1), m(2), m(3))
 }
 
 // centred puts a control at its own size in the middle of its place.

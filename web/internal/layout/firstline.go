@@ -67,7 +67,12 @@ func onLine(kids []*Box, in *Box, c *style.Computed, deco []Deco, tree map[*Box]
 		if k.Kind == Text && len(deco) > 0 {
 			n.Deco = append(k.Deco[:len(k.Deco):len(k.Deco)], deco...)
 		}
-		n.Children = onLine(k.Children, &n, c, deco, tree)
+		if k.Pseudo == "marker" { // (it isn't in it)
+			n.Style = k.Style
+			n.Children = onLine(k.Children, &n, c, nil, tree)
+		} else {
+			n.Children = onLine(k.Children, &n, c, deco, tree)
+		}
 		out[i] = &n
 		tree[&n] = k
 	}

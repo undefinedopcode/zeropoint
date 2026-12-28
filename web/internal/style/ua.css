@@ -67,7 +67,7 @@ ul[type=none i], li[type=none i] { list-style-type: none; }
 ul[type=disc i], li[type=disc i] { list-style-type: disc; }
 ul[type=circle i], li[type=circle i] { list-style-type: circle; }
 ul[type=square i], li[type=square i] { list-style-type: square; }
-::marker { unicode-bidi: isolate; font-variant-numeric: tabular-nums; white-space: pre; text-transform: none; }
+::marker { unicode-bidi: isolate; font-variant-numeric: tabular-nums; text-transform: none; }
 
 /* Phrasing content. */
 cite, dfn, em, i, var { font-style: italic; }
@@ -140,6 +140,11 @@ input[type=color i] { width: 50px; height: 27px; padding: 1px 2px; cursor: defau
   border: 1px solid light-dark(#000, #fff); background-color: buttonface; }
 input:is([type=date i], [type=month i], [type=week i], [type=time i], [type=datetime-local i]) { font-family: monospace; padding: 0 0 0 1px; cursor: default; }
 input[type=file i] { background: transparent; border: initial; padding: initial; cursor: default; }
+input[type=file i]::file-selector-button { display: inline-block; appearance: auto; box-sizing: border-box; border: 2px outset buttonborder;
+  background-color: buttonface; color: buttontext; padding: 1px 6px; margin-inline-end: 4px; font-family: Arial; text-align: center;
+  white-space: nowrap; cursor: default; }
+input[type=file i]:disabled::file-selector-button { background-color: light-dark(rgba(239, 239, 239, 0.3), rgba(19, 1, 1, 0.3));
+  border-color: light-dark(rgba(118, 118, 118, 0.3), rgba(195, 195, 195, 0.3)); color: light-dark(rgba(16, 16, 16, 0.3), rgba(255, 255, 255, 0.3)); }
 input[type=search i] { box-sizing: border-box; }
 input[type=image i] { overflow-clip-margin: content-box; border: initial; padding: initial; background: transparent; cursor: pointer; }
 input:is([type=button i], [type=submit i], [type=reset i]), button {

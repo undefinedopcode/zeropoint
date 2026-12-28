@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 )
 
@@ -83,11 +84,7 @@ func (l *Layout) controlSize(b *Box) (w, h float32) {
 	h = max(lh, m.normal)
 	switch b.inputType() {
 	case "file":
-		// (its button is in Arial, whatever its font)
-		f := l.font(s)
-		f.Family = "Arial"
-		bm := l.Text.Metrics(f)
-		return ceil(34 * m.tm.Zero), max(lh, round(bm.Ascent)+round(bm.Descent)+round(bm.Gap)+6)
+		return ceil(34 * m.tm.Zero), max(lh, l.fileButton(b.Node))
 	case "date", "datetime-local", "month", "week", "time":
 		h = max(h+2, em+4)
 		if b.inputType() == "time" {
@@ -114,6 +111,27 @@ func (l *Layout) controlSize(b *Box) (w, h float32) {
 	}
 	avg, most := l.charWidths(s)
 	return ceil(avg*float32(size) + most - avg), h
+}
+
+// fileButton is the height of file input n's button, with its margins, as
+// its ::file-selector-button has it; 0 if it isn't shown.
+func (l *Layout) fileButton(n *dom.Node) float32 {
+	c := style.Of(n)
+	if c == nil {
+		return 0
+	}
+	s := c.Pseudo("file-selector-button")
+	if s == nil || s.Display.Kind == style.DisplayNone {
+		return 0
+	}
+	edges := s.Padding[0].Resolve(0) + s.Padding[2].Resolve(0) + s.Border[0].Width + s.Border[2].Width
+	h := l.metrics(s).lineHeight(s) + edges
+	if !s.Height.IsAuto() && !s.Height.HasPct() {
+		if h = s.Height.Resolve(0); s.BoxSizing != "border-box" {
+			h += edges
+		}
+	}
+	return max(h, edges) + s.Margin[0].Resolve(0) + s.Margin[2].Resolve(0)
 }
 
 // textBar is the room a textarea leaves for its scrollbar.

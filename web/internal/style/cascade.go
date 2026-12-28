@@ -1409,7 +1409,8 @@ func (st *Styler) computeElement(n *dom.Node, parent *Style, parentEl *Computed)
 			c.Marker = st.pseudoStyle(n, "marker", s)
 			if c.Marker == nil {
 				c.Marker = st.compute(n, nil, s, false)
-				st.fixMarker(c.Marker)
+				c.Marker.TextTransform = "none"
+				st.fixMarker(c.Marker, s)
 			}
 		}
 		if n.Is(atom.Select) && n.State&dom.BaseSelect != 0 && !dom.ListBox(n) {
@@ -1467,11 +1468,14 @@ func (st *Styler) pseudoStyle(n *dom.Node, name string, el *Style) *Style {
 	switch name {
 	case "before", "after", "checkmark", "picker-icon":
 		if s.Content == nil || s.Display.Kind == DisplayNone {
+			// (it goes by its custom properties all the same: they may
+			// give it content yet)
+			el.refs = el.refs.with(s.refs)
 			return nil
 		}
 		attrContent(n, s)
 	case "marker":
-		st.fixMarker(s)
+		st.fixMarker(s, el)
 	}
 	return s
 }
@@ -1507,9 +1511,14 @@ func FlexOrGrid(s *Style) bool {
 	return false
 }
 
-func (st *Styler) fixMarker(s *Style) {
+// fixMarker has s, a marker's style, say what markers have whatever's said:
+// one outside its item, styled el, keeps its spaces and its line.
+func (st *Styler) fixMarker(s, el *Style) {
+	if el.ListStylePosition != "inside" {
+		s.WhiteSpaceCollapse, s.TextWrap = "preserve", "nowrap"
+	}
+	s.TextIndent, s.IndentHangs, s.IndentEach = Length{}, false, false
 	s.Display = Display{Kind: DisplayInline}
-	s.TextTransform = "none"
 	s.Position = "static"
 	s.Float = "none"
 }
