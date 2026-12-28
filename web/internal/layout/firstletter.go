@@ -139,7 +139,7 @@ func firstLetter(s string, st *style.Style) (from, to int, ok bool) {
 	marks := i
 	for i < len(s) {
 		r, n := next(i)
-		if !unicode.IsPunct(r) && !(i > marks && (isSpace(r) || unicode.Is(unicode.Zs, r) && r != '\u3000')) {
+		if !unicode.IsPunct(r) && !(i > marks && (unicode.IsMark(r) || isSpace(r) || unicode.Is(unicode.Zs, r) && r != '\u3000')) {
 			break
 		}
 		i = n
@@ -158,7 +158,7 @@ func firstLetter(s string, st *style.Style) (from, to int, ok bool) {
 	// and spaces between (not those between words).
 	for i < len(s) {
 		r, n := next(i)
-		if unicode.IsPunct(r) && !unicode.In(r, unicode.Ps, unicode.Pd) {
+		if unicode.IsPunct(r) && !unicode.In(r, unicode.Ps, unicode.Pd) || to == i && unicode.IsMark(r) {
 			to = n
 		} else if !unicode.Is(unicode.Zs, r) || r == ' ' || r == '\u00a0' || r == '\u3000' {
 			break

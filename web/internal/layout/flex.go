@@ -167,6 +167,9 @@ func alignOf(s string) zl.Align {
 	return zl.AlignNormal
 }
 
+// safely says whether an alignment is a safe one.
+func safely(s string) bool { return strings.HasPrefix(s, "safe ") }
+
 func contentOf(s string) zl.Content {
 	switch lastWord(s) {
 	case "start", "left":
@@ -319,7 +322,7 @@ func (l *Layout) itemStyle(c *Box, cw, ch float32, flex bool) zl.Style {
 		}
 	}
 	st.Overflow = [2]zl.Overflow{overflowOf(s.OverflowX), overflowOf(s.OverflowY)}
-	st.AlignSelf = alignOf(s.AlignSelf)
+	st.AlignSelf, st.SafeSelf = alignOf(s.AlignSelf), safely(s.AlignSelf)
 	st.JustifySelf = alignOf(s.JustifySelf)
 	if r := c.Replaced; !flex && r != nil && r.Control == "" {
 		// (its own size in its area, unless it's said to be stretched)
@@ -346,7 +349,27 @@ func (l *Layout) itemStyle(c *Box, cw, ch float32, flex bool) zl.Style {
 		st.Size[1] = zl.Dimension{Kind: zl.DimPercent, Value: s.Height.Pct / 100, Add: s.Height.Px + av}
 	}
 	if flex {
+		st.ByContent = contentBased(c, ch)
+		if isTable(c) {
+			// A table's never narrower than its columns, and its height is
+			// without its captions.
+			if st.MinSize[0].Kind != zl.DimAuto {
+				mn, _ := l.preferred(c)
+				edges(c, max(cw, 0))
+				st.MinSize[0] = zl.Length(max(ws[1].Resolve(max(cw, 0))+ah, mn+hz))
+			}
+			if len(tableGrid(c).caps) > 0 {
+				st.Size[1] = zl.Auto
+			}
+		}
 		st.Grow, st.Shrink = s.FlexIn(c.Parent.Style)
+		st.Grow, st.Shrink = min(st.Grow, 1e15), min(st.Shrink, 1e15) // (calc(infinity))
+		// A percentage of what isn't known is auto, but not stretched.
+		if flexColumn(c.Parent) {
+			st.NoStretch = !s.Width.IsAuto()
+		} else {
+			st.NoStretch = !s.Height.IsAuto()
+		}
 		if c.Parent.Style.Display.WebkitBox && !(c.Node != nil && c.Node.Is(atom.Fieldset)) { // (no automatic minimum in an old box, but a fieldset's)
 			if i := flexAxis(c.Parent); st.MinSize[i].Kind == zl.DimAuto {
 				st.MinSize[i] = zl.Length(0)
@@ -380,7 +403,7 @@ func (l *Layout) itemStyle(c *Box, cw, ch float32, flex bool) zl.Style {
 			}
 		case b.Kind == style.Fixed:
 			if b.HasPct() && main < 0 {
-				st.Basis = zl.Auto
+				st.Basis = zl.Auto // (content)
 			} else {
 				add := ah
 				if flexColumn(c.Parent) {
@@ -425,7 +448,23 @@ func containerStyle(b *Box, w, h, cbH float32) zl.Style {
 	st.JustifyItems = alignOf(s.JustifyItems)
 	st.AlignContent = contentOf(s.AlignContent)
 	st.JustifyContent = contentOf(justify)
+	st.SafeJustify, st.SafeContent, st.SafeItems = safely(justify), safely(s.AlignContent), safely(align)
 	if isFlex(b) {
+		if j := lastWord(justify); j == "left" || j == "right" {
+			// (along a column of a horizontal flow, they're the start; of
+			// a vertical one, the page's left and right)
+			mx, my := mirrored(b)
+			from, on := mx, true
+			if dir, _ := s.FlexFlow(); strings.HasPrefix(dir, "column") {
+				on = turn(s.WritingMode) != 0
+			} else if turn(s.WritingMode) != 0 {
+				from = my
+			}
+			st.JustifyContent = zl.ContentStart
+			if on && (j == "right") != from {
+				st.JustifyContent = zl.ContentEnd
+			}
+		}
 		st.Display = zl.Flex
 		st.Direction = zl.Row
 		if flexColumn(b) {
@@ -475,6 +514,13 @@ func (l *Layout) measureItem(c *Box, cw, ch float32) zl.MeasureFunc {
 			}
 			return [2]float32{w, h}
 		}
+		if s := c.Style; isTable(c) && s.MinHeight.Kind == style.Fixed {
+			// (its container's to see to)
+			st := *s
+			st.MinHeight = style.Length{Kind: style.Auto}
+			c.Style = &st
+			defer func() { c.Style = s }()
+		}
 		w := kw
 		if isNaN(w) {
 			w = l.itemWidth(c, avail)
@@ -482,13 +528,20 @@ func (l *Layout) measureItem(c *Box, cw, ch float32) zl.MeasureFunc {
 		if !isNaN(kh) {
 			return [2]float32{w, kh}
 		}
-		if avail[1].IsMinContent() && !c.Style.Height.IsAuto() {
+		if (avail[1].IsMinContent() || contentBased(c, ch)) && !c.Style.Height.IsAuto() {
 			// Its content's height, whatever its own: a column's items
 			// shrink down to that (css-flexbox 4.5).
 			return [2]float32{w, l.contentHeight(c, w, cw, ch)}
 		}
 		return [2]float32{w, l.heightAt(c, w, cw, ch)}
 	}
+}
+
+// contentBased says whether item c's of a column, ch high (< 0: not
+// known), whose flex-basis has it go by what's in it, not by its height.
+func contentBased(c *Box, ch float32) bool {
+	b := c.Style.FlexBasis
+	return isFlex(c.Parent) && flexColumn(c.Parent) && ch < 0 && !b.IsAuto() && !b.IsCalcSize() && !definite(b, ch)
 }
 
 // itemWidth is an item's width with none given: its preferred widths in
@@ -614,7 +667,7 @@ func (l *Layout) heightAt(c *Box, w, cw, ch float32) float32 {
 	if !l.signed || isSubgrid(c) {
 		return l.measureHeight(c, w, cw, ch, k)
 	}
-	mk := memoKey{tableCtx(c, c.sig), w, kcw, kch}
+	mk := memoKey{tableCtx(c, c.sig), w, kcw, kch, l.hangKey(c)}
 	if h, ok := l.Memo.height(mk); ok {
 		if l.Memo.Check {
 			if now := l.measureHeight(c, w, cw, ch, k); abs32(now-h) > 0.01 {
@@ -739,7 +792,11 @@ func (l *Layout) flexGrid(b *Box, w, ownH, pct, cbH float32) float32 {
 		// row's line or a grid area (once they're sized: Blink's, as
 		// css-flexbox 9.8.11), or the container's is and the item's
 		// flexed down a column.
-		c.indefH = !definite(c.Style.Height, pctH) && !(!col && stretched(b, c) || col && pctH >= 0)
+		if col {
+			c.indefH = pctH < 0 && !basisKnown(c)
+		} else {
+			c.indefH = !definite(c.Style.Height, pctH) && !stretched(b, c)
+		}
 		if rn := root.Children[i]; len(rn.Children) > 0 {
 			// A subgrid: laid out on the tracks the grid gave it.
 			for a, on := range rn.Style.Subgrid {
@@ -789,6 +846,17 @@ func (l *Layout) flexGrid(b *Box, w, ownH, pct, cbH float32) float32 {
 	b.top, b.bottom = b.strut(0), b.strut(2)
 	b.selfCollapse = false
 	return h
+}
+
+// basisKnown says whether item c of a column of unknown height has a
+// flex-basis that's a length: its height is then definite, whatever
+// flexing makes of it (Chrome's rule).
+func basisKnown(c *Box) bool {
+	b := c.Style.FlexBasis
+	if b.IsAuto() {
+		b = c.Style.Height
+	}
+	return definite(b, -1)
 }
 
 // stretched says whether a flex or grid item is stretched across its
@@ -982,13 +1050,17 @@ func (l *Layout) subgridNode(c *Box, n *zl.Node, w, pct float32) {
 // flexGridPreferred is a flex or grid container's min- and max-content
 // widths.
 func (l *Layout) flexGridPreferred(b *Box) (mn, mx float32) {
-	h := float32(-1)
-	if isGrid(b) && definite(b.Style.Height, -1) {
-		// (how many columns its items need can depend on its rows)
+	// (how many columns its items need can depend on its rows; and how
+	// wide an image is on how far it's stretched)
+	h := l.tall(b)
+	if h >= 0 {
 		edges(b, 0)
-		h = contentSize(b, b.Style.Height, -1, false)
 	}
 	for i, a := range []zl.AvailableSpace{zl.MinContent, zl.MaxContent} {
+		h := h
+		if i == 0 && isFlex(b) && flexColumn(b) && wraps(b) {
+			h = -1 // (its least is its widest item's, on however many lines)
+		}
 		root, _ := l.engineTree(b, -1, h, h, -1)
 		root.Style.Size[0] = zl.Auto
 		w := zl.ComputeWidth(root, a)

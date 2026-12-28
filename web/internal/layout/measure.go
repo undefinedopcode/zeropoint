@@ -71,7 +71,7 @@ func (l *Layout) Measure(p *Page, n *dom.Node, resolve func(string) string) (sub
 		b.sx = parent.X + parent.B[3] + parent.P[3]
 		b.sy = parent.Y + parent.B[0] + parent.P[0]
 	}
-	l.intrinsic = map[*Box][2]float32{}
+	l.intrinsic, l.hung = map[widthKey][2]float32{}, nil
 	l.heights = map[hkey]float32{}
 	l.fonts, l.lms, l.marks = nil, nil, nil
 	l.signed = false // not this tree's signatures: measured afresh

@@ -52,7 +52,8 @@ type Layout struct {
 	anchors *anchorIndex
 	roots   []*Box // what anchors are looked for in, in order
 
-	intrinsic map[*Box][2]float32
+	intrinsic map[widthKey][2]float32
+	hung      map[*Box]bool // (hangs)
 	heights   map[hkey]float32
 	fonts     map[*style.Style]text.Style
 	// measuring > 0: laying out only to measure (in heightAt); what's
@@ -202,7 +203,7 @@ func (l *Layout) holdImages() func() {
 
 // Run lays out root in a viewport w by h.
 func (l *Layout) Run(root *Box, w, h float32) *Page {
-	l.intrinsic = map[*Box][2]float32{}
+	l.intrinsic, l.hung = map[widthKey][2]float32{}, nil
 	l.heights = map[hkey]float32{}
 	l.fonts, l.lms, l.marks = nil, nil, nil // styles may have changed in place
 	p := &Page{Root: root, W: w, H: h, Height: h, Width: w, Current: -1}
@@ -435,7 +436,8 @@ func shrinks(b *Box) bool {
 	case style.DisplayTable, style.DisplayInlineTable:
 		return true
 	}
-	return false
+	// (its width is how far its lines go down the page's way)
+	return isFlex(b) && turn(s.WritingMode) != 0
 }
 
 // boxSizing is what a specified width or height is of: the border box
@@ -609,6 +611,8 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 		ownH = b.forced[1]
 		if !b.indefH {
 			pct = ownH
+		} else if definite(s.Height, cbH) {
+			pct = -1 // (a column's item going by what's in it, whatever its height says)
 		}
 	}
 

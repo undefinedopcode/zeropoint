@@ -11,12 +11,14 @@ import (
 // box at its narrowest without overflowing, and on as few lines as it
 // takes.
 func (l *Layout) preferred(b *Box) (mn, mx float32) {
-	if v, ok := l.intrinsic[b]; ok {
+	hang := l.hangKey(b)
+	at := widthKey{b, hang}
+	if v, ok := l.intrinsic[at]; ok {
 		return v[0], v[1]
 	}
-	if l.signed && !isSubgrid(b) {
+	if l.signed && !isSubgrid(b) && hang == 0 {
 		if r := b.kept; r != nil && r.prefOK && !b.tabs && !l.turned {
-			l.intrinsic[b] = r.pref
+			l.intrinsic[at] = r.pref
 			return r.pref[0], r.pref[1]
 		}
 		sig := tableCtx(b, b.sig)
@@ -32,14 +34,23 @@ func (l *Layout) preferred(b *Box) (mn, mx float32) {
 					mismatch("widths", b, v, [2]float32{mn, mx})
 				}
 			}
-			l.intrinsic[b] = v
+			l.intrinsic[at] = v
 			return v[0], v[1]
 		}
 		mn, mx = l.measurePreferred(b)
+		l.intrinsic[at] = [2]float32{mn, mx}
 		l.Memo.widths[sig] = [2]float32{mn, mx}
 		return mn, mx
 	}
-	return l.measurePreferred(b)
+	mn, mx = l.measurePreferred(b)
+	l.intrinsic[at] = [2]float32{mn, mx}
+	return mn, mx
+}
+
+// widthKey is what a box's preferred widths are remembered by.
+type widthKey struct {
+	b    *Box
+	hang uint64 // hangKey
 }
 
 // measurePreferred is preferred's measuring.
@@ -48,16 +59,23 @@ func (l *Layout) measurePreferred(b *Box) (mn, mx float32) {
 	if b.Style != nil && b.Style.AspectRatio > 0 && b.Replaced == nil {
 		// By its height, if it says.
 		edges(b, 0)
-		if w, ok := l.byRatio(b, -1); ok {
-			l.intrinsic[b] = [2]float32{w, w}
+		cbH := float32(-1)
+		if pctHigh(b) {
+			cbH = l.tall(pctBlock(b))
+		} else if p := b.Parent; p != nil && b.Style.Height.IsAuto() && isFlex(p) {
+			if h := l.tall(b); h >= 0 {
+				w := l.ratioFloor(b, ratioWidth(b, h)) // (stretched)
+				return w, w
+			}
+		}
+		if w, ok := l.byRatio(b, cbH); ok {
 			return w, w
 		}
 		mn, mx = l.contentWidths(b)
-		mn, mx = ratioLimits(b, mn, -1), ratioLimits(b, mx, -1)
+		mn, mx = ratioLimits(b, mn, cbH), ratioLimits(b, mx, cbH)
 	} else {
 		mn, mx = l.contentWidths(b)
 	}
-	l.intrinsic[b] = [2]float32{mn, mx}
 	return mn, mx
 }
 
@@ -84,7 +102,11 @@ func (l *Layout) contentWidths(b *Box) (mn, mx float32) {
 		mn, mx = w, w
 	case b.Replaced != nil:
 		edges(b, 0)
-		w, _ := l.replacedSize(b, -1, -1)
+		cbH := float32(-1)
+		if pctHigh(b) {
+			cbH = l.tall(pctBlock(b))
+		}
+		w, _ := l.replacedSize(b, -1, cbH)
 		mn, mx = w, w
 	case isFlex(b) || isGrid(b):
 		mn, mx = l.flexGridPreferred(b)

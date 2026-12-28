@@ -875,7 +875,17 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 		gridH = 0
 	}
 	// A specified height is a minimum: the rows share what's over.
-	if want := ownH; want > gridH && nr > 0 {
+	// Stretched or flexed to a height, that's with its captions.
+	var caps float32
+	for _, c := range tg.caps {
+		l.block(c, b.W, -1, true, nil, 0, 0)
+		caps += c.M[0] + c.H + c.M[2]
+	}
+	want := ownH
+	if b.forced != nil && b.forced[1] >= 0 {
+		want -= caps
+	}
+	if want > gridH {
 		grow(rowH, want-gridH)
 		gridH = want
 	}
@@ -888,7 +898,6 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 	// Captions above and below.
 	var capTop, capBot float32
 	for _, c := range tg.caps {
-		l.block(c, b.W, -1, true, nil, 0, 0)
 		if c.Style.CaptionSide == "bottom" {
 			continue
 		}

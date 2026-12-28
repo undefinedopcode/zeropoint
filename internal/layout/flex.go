@@ -15,6 +15,7 @@ type flexItem struct {
 	auto      [4]bool // auto margins: left, right, top, bottom
 	padding   Edges
 	alignSelf Align
+	safe      bool
 	overflow  [2]Overflow
 	scrollbar f32
 	grow      f32
@@ -40,7 +41,7 @@ func (it *flexItem) scrollContainer() bool {
 }
 
 func (it *flexItem) stretched(cross int) bool {
-	return it.alignSelf == AlignStretch && it.sizeStyle[cross].Kind == DimAuto &&
+	return it.alignSelf == AlignStretch && !it.node.Style.NoStretch && it.sizeStyle[cross].Kind == DimAuto &&
 		!it.auto[2*cross] && !it.auto[2*cross+1]
 }
 
@@ -82,6 +83,8 @@ type flexConsts struct {
 	alignItems         Align
 	alignContent       Content
 	justifyContent     Content
+	safeJustify        bool
+	safeContent        bool
 	nodeOuter          [2]f32
 	nodeInner          [2]f32
 	knownMainDefinite  bool
@@ -152,6 +155,7 @@ func flexConstants(s Style, in input) flexConsts {
 	if c.justifyContent == ContentNormal {
 		c.justifyContent = ContentFlexStart
 	}
+	c.safeJustify, c.safeContent = s.SafeJustify, s.SafeContent
 	c.gutter = gutter(s)
 	c.scrollContainer = s.Overflow[0].scrollContainer() || s.Overflow[1].scrollContainer()
 	c.inset = s.Padding
@@ -341,9 +345,9 @@ func flexItems(n *Node, c *flexConsts) []*flexItem {
 		if s.Display == None {
 			continue
 		}
-		align := s.AlignSelf
+		align, safe := s.AlignSelf, s.SafeSelf
 		if align == AlignNormal {
-			align = c.alignItems
+			align, safe = c.alignItems, n.Style.SafeItems
 		}
 		if align == AlignNormal {
 			align = AlignStretch
@@ -358,6 +362,7 @@ func flexItems(n *Node, c *flexConsts) []*flexItem {
 			auto:      s.MarginAuto,
 			padding:   s.Padding,
 			alignSelf: align,
+			safe:      safe,
 			overflow:  s.Overflow,
 			scrollbar: s.ScrollbarWidth,
 			grow:      s.Grow,
@@ -423,7 +428,7 @@ func flexBaseSizes(c *flexConsts, avail [2]AvailableSpace, items []*flexItem) {
 
 		it.flexBasis = func() f32 {
 			b := flexBasis
-			if !some(b) && basisStyle.Kind == DimAuto {
+			if !some(b) && basisStyle.Kind == DimAuto && !it.node.Style.ByContent {
 				b = it.size[main]
 			}
 			if some(b) {
@@ -544,6 +549,9 @@ func flexContainerMainSize(avail [2]AvailableSpace, lines []*flexLine, c *flexCo
 			for _, l := range lines {
 				for _, it := range l.items {
 					styleMin, stylePref, styleMax := it.minSize[main], it.size[main], it.maxSize[main]
+					if it.node.Style.ByContent {
+						stylePref = none
+					}
 					marginSum := it.margin.axisSum(main)
 					clampingBasis := it.flexBasis
 					if c.isRow {
@@ -596,7 +604,11 @@ func flexContainerMainSize(avail [2]AvailableSpace, lines []*flexLine, c *flexCo
 						} else {
 							contribution = mClamp(fmax(measured, it.flexBasis)+marginSum, styleMin, styleMax)
 						}
+						// (no less than its base size if it won't shrink,
+						// nor more if it won't grow)
+						contribution = fmax(fmin(contribution, maxMain+marginSum), minMain+marginSum)
 					}
+					contribution = mClamp(contribution-marginSum, styleMin, styleMax) + marginSum
 					diff := contribution - marginSum - it.flexBasis
 					switch {
 					case diff > 0:
@@ -864,13 +876,31 @@ func alignmentFallback(free f32, n int, mode Content) Content {
 	if n <= 1 || free <= 0 {
 		switch mode {
 		case ContentStretch, ContentSpaceBetween:
-			mode, safe = ContentFlexStart, true
+			mode = ContentFlexStart
 		case ContentSpaceAround, ContentSpaceEvenly:
 			mode, safe = ContentCenter, true
 		}
 	}
 	if free <= 0 && safe {
 		mode = ContentStart
+	}
+	return mode
+}
+
+// placed is mode with start and end, which don't turn round with the axis,
+// as the ends of one that's reversed; and start if it's to be safe and
+// there's no room.
+func placed(mode Content, free f32, safe, reversed bool) Content {
+	if safe && free < 0 {
+		mode = ContentStart
+	}
+	if reversed {
+		switch mode {
+		case ContentStart:
+			return ContentFlexEnd
+		case ContentEnd:
+			return ContentFlexStart
+		}
 	}
 	return mode
 }
@@ -945,7 +975,7 @@ func distributeFreeSpace(lines []*flexLine, c *flexConsts) {
 			}
 			continue
 		}
-		mode := alignmentFallback(free, len(l.items), c.justifyContent)
+		mode := placed(alignmentFallback(free, len(l.items), c.justifyContent), free, c.safeJustify, c.reverse)
 		for i, it := range l.items {
 			it.offsetMain = alignmentOffset(free, len(l.items), c.gap[main], mode, i == 0)
 		}
@@ -972,7 +1002,19 @@ func alignItemsCross(lines []*flexLine, c *flexConsts) {
 				}
 				continue
 			}
-			switch it.alignSelf {
+			at := it.alignSelf
+			if it.safe && free < 0 {
+				at = AlignStart
+			}
+			if c.wrapReverse {
+				switch at {
+				case AlignStart:
+					at = AlignFlexEnd
+				case AlignEnd:
+					at = AlignFlexStart
+				}
+			}
+			switch at {
 			case AlignEnd, AlignFlexEnd:
 				it.offsetCross = free
 			case AlignCenter:
@@ -1001,7 +1043,7 @@ func flexContainerCrossSize(lines []*flexLine, nodeSize [2]f32, c *flexConsts) f
 func alignLines(lines []*flexLine, c *flexConsts, totalCross f32) {
 	cross := c.cross
 	free := c.innerContainer[cross] - totalCross - sumGaps(c.gap[cross], len(lines))
-	mode := alignmentFallback(free, len(lines), c.alignContent)
+	mode := placed(alignmentFallback(free, len(lines), c.alignContent), free, c.safeContent, c.wrapReverse)
 	for i, l := range lines {
 		l.offsetCross = alignmentOffset(free, len(lines), c.gap[cross], mode, i == 0)
 	}

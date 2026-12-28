@@ -56,6 +56,7 @@ type Memo struct {
 type memoKey struct {
 	sig         uint64
 	w, cbW, cbH float32
+	hang        uint64 // (hangKey)
 }
 
 // NewMemo is an empty Memo.

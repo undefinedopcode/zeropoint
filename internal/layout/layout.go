@@ -265,14 +265,22 @@ type Style struct {
 	JustifySelf          Align
 	JustifyContent       Content
 	AlignContent         Content
-	Grow, Shrink         f32
-	Basis                Dimension
-	Size                 [2]Dimension
-	MinSize              [2]Dimension
-	MaxSize              [2]Dimension
-	Padding              Edges
-	Margin               Edges
-	Overflow             [2]Overflow
+	// SafeJustify, SafeContent and SafeSelf (an item's, and what a
+	// container's items have) start at the start where there's no room.
+	SafeJustify, SafeContent, SafeItems, SafeSelf bool
+	// NoStretch: the item isn't stretched, for all that its size is auto.
+	NoStretch bool
+	// ByContent: the item's flex-basis has it go by what's in it, whatever
+	// its size along the main axis.
+	ByContent    bool
+	Grow, Shrink f32
+	Basis        Dimension
+	Size         [2]Dimension
+	MinSize      [2]Dimension
+	MaxSize      [2]Dimension
+	Padding      Edges
+	Margin       Edges
+	Overflow     [2]Overflow
 	// ScrolledMinContent leaves the content out of the node's
 	// min-content size along the axes it scrolls: not CSS (see
 	// scrollMinContent).

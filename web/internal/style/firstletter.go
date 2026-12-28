@@ -95,7 +95,21 @@ func (c *Computed) In(in *Style, name string) *Style {
 	}
 	defer c.st.seesApart(c.el)()
 	if name == "" {
-		return c.st.compute(c.el, c.st.matched(c.el, ""), in, false)
+		es := c.st.matched(c.el, "")
+		s := c.st.compute(c.el, es, in, false)
+		if c.st.InMotion == nil || !c.st.InMotion(c.el) {
+			return s
+		}
+		// Animated, it's as it is now, but for what it inherits: that's
+		// what differs in the line from what it would be outside it.
+		now := *c.Style
+		now.Inherited = s.Inherited
+		if p := dom.FlatParentElement(c.el); p != nil && Of(p) != nil {
+			if c.st.compute(c.el, es, Of(p).Style, false).Color == s.Color {
+				now.Color = c.Style.Color // (its own)
+			}
+		}
+		return &now
 	}
 	if p := c.st.pseudoStyle(c.el, name, in); p != nil {
 		return p
