@@ -162,13 +162,17 @@ func TestScriptSmoothScroll(t *testing.T) {
 	if got := eval(t, z, `scrollY + ',' + box.scrollTop`); got != "0,30" {
 		t.Errorf("at first: %s", got)
 	}
+	// (as in Chrome, the box is told of its first scroll before the glide ends)
+	if got := wheelLog(t, z); strings.Count(got, "scrollend") != 1 {
+		t.Errorf("told at first: %s", got)
+	}
 	z.frameNow = time.Now().Add(time.Second)
 	z.stepGlides(z.frameNow)
 	z.frameNow = time.Time{}
 	if got := eval(t, z, `scrollY + ',' + box.scrollTop`); got != "400,500" {
 		t.Errorf("then: %s", got)
 	}
-	if got := wheelLog(t, z); strings.Count(got, "scrollend") != 3 {
+	if got := wheelLog(t, z); strings.Count(got, "scrollend") != 2 {
 		t.Errorf("told: %s", got)
 	}
 	eval(t, z, `document.documentElement.style.scrollBehavior = 'smooth'; scrollTo(0, 0)`)
