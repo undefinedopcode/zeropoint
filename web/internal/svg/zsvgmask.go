@@ -56,14 +56,23 @@ func (r *renderer) unitRect(p map[string]string, box [4]float64, bboxUnits bool,
 }
 
 // pushMask narrows drawing to what a mask (for an element whose user
-// space m takes to the device) covers.
-func (r *renderer) pushMask(mk *node, m icon.Affine, bbox func() ([4]float64, bool)) {
+// space m takes to the device) covers, taken as kind says (maskInto).
+func (r *renderer) pushMask(mk *node, m icon.Affine, bbox func() ([4]float64, bool), kind string) {
 	cov := r.c.Mask()
-	defer func() { r.c.PushMask(cov) }()
+	r.maskInto(cov, mk, m, bbox, kind)
+	r.c.PushMask(cov)
+}
+
+// maskInto adds to cov what a mask covers, by its luminance or its alpha
+// (as kind says, or its mask-type).
+func (r *renderer) maskInto(cov []float32, mk *node, m icon.Affine, bbox func() ([4]float64, bool), kind string) {
 	if r.used[mk] {
 		return
 	}
 	p := r.props(mk)
+	if kind == "" {
+		kind = strings.TrimSpace(p["mask-type"])
+	}
 	box, has := [4]float64{}, false
 	if p["maskUnits"] != "userSpaceOnUse" || p["maskContentUnits"] == "objectBoundingBox" {
 		if box, has = bbox(); !has {
@@ -87,7 +96,7 @@ func (r *renderer) pushMask(mk *node, m icon.Affine, bbox func() ([4]float64, bo
 	l.PopClip()
 	delete(r.used, mk)
 	r.c = target
-	alpha := strings.TrimSpace(p["mask-type"]) == "alpha"
+	alpha := kind == "alpha"
 	x0, y0, x1, y1 := target.Window()
 	for y := y0; y < y1; y++ {
 		for i := y*l.W + x0; i < y*l.W+x1; i++ {
@@ -100,4 +109,30 @@ func (r *renderer) pushMask(mk *node, m icon.Affine, bbox func() ([4]float64, bo
 			}
 		}
 	}
+}
+
+// Mask is a document's <mask>, as it masks a w×h box of a page from its
+// top left.
+type Mask struct {
+	d    *Doc
+	n    *node
+	w, h float64
+}
+
+// MaskOf is the document's <mask> id for a w×h box (nil: there's none).
+func (d *Doc) MaskOf(id string, w, h float64) *Mask {
+	if n := d.ids[id]; n != nil && n.name == "mask" {
+		return &Mask{d, n, w, h}
+	}
+	return nil
+}
+
+// Cover adds to a mask of c's what's shown through it, the box's user
+// space taken to c by m: by its luminance or its alpha, as kind says ("":
+// its mask-type).
+func (mk *Mask) Cover(c *icon.Canvas, m icon.Affine, kind string) []float32 {
+	r := &renderer{d: mk.d, c: c, used: map[*node]bool{}, vp: [2]float64{mk.w, mk.h}, px: 1}
+	cov := c.Mask()
+	r.maskInto(cov, mk.n, m, func() ([4]float64, bool) { return [4]float64{0, 0, mk.w, mk.h}, mk.w > 0 && mk.h > 0 }, kind)
+	return cov
 }

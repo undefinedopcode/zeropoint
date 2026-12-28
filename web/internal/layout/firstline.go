@@ -37,6 +37,11 @@ func (l *Layout) firstLine(it *ifc) *ifc {
 		if f.items[i].kind == itAtomic {
 			f.items[i].aw = it.items[i].aw
 		}
+		if k := f.items[i].kind; k == itOpen || k == itClose {
+			f.items[i].edge = it.items[i].edge
+			a, b := f.items[i].box, it.items[i].box
+			a.M, a.B, a.P = b.M, b.B, b.P
+		}
 	}
 	return f
 }

@@ -1467,6 +1467,16 @@ func svgStyle(x, n *dom.Node, s, up *style.Style) string {
 		b.WriteString(style.SVGOwnStyle(x))
 		if len(c.ClipPath) > 0 && (c.ClipPath[0].Kind == css.URL || c.ClipPath[0].Kind == css.Function && strings.EqualFold(c.ClipPath[0].Value, "url")) {
 			b.WriteString(";clip-path:" + css.Serialize(c.ClipPath))
+		} else if c.ClipShape != nil {
+			b.WriteString(";clip-path:" + style.Unzoom(c.ClipShape.String(), c.EffectiveZoom()))
+		} else if _, ok := attrOK(x, "clip-path"); ok && len(c.ClipPath) == 0 {
+			b.WriteString(";clip-path:none") // (a style sheet's, over the attribute)
+		}
+		if len(c.Mask) == 1 && c.Mask[0].Image.Ref != "" { // (images as masks aren't drawn in an <svg>)
+			b.WriteString(";mask:url(#" + c.Mask[0].Image.Ref + ")")
+			if m := c.SaidValue("mask-mode"); m == "alpha" || m == "luminance" {
+				b.WriteString(";-zp-mask-mode:" + m)
+			}
 		}
 		if t := style.SVGTransform(c.Style, func() ([6]float64, bool) { return svgAttrTransform(x) }); t != "" {
 			b.WriteString(";-zp-transform:" + t)

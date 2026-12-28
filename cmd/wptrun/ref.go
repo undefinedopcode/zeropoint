@@ -196,6 +196,9 @@ func (r *refRunner) draw(u string, lim time.Duration) (*image.RGBA, error) {
 	if isHTTPS(u) {
 		at = *httpsURL
 	}
+	if strings.HasSuffix(u, "about:blank") {
+		at, u = "", "about:blank" // (a reference that's an empty page)
+	}
 	z.Load(at + u)
 	for loaded := false; !loaded; {
 		select {

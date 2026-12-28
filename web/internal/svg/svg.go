@@ -383,6 +383,7 @@ func defaultState() state {
 }
 
 type renderer struct {
+	taken *[]clipArea // not nil: shapes are put in it, not painted
 	stroked bool // bboxOf takes in strokes
 	// tainted is that a filter's source says what a page may not know (a
 	// visited link's colour).
@@ -656,7 +657,7 @@ func (r *renderer) draw(n *node, m icon.Affine, st state) {
 			r.measure.push(fmt.Sprint("group ", op))
 			if mask != nil {
 				b, _ := bbox()
-				r.measure.push(fmt.Sprint("mask ", r.measure.nodeKey(r, mask), m, b))
+				r.measure.push(fmt.Sprint("mask ", p["-zp-mask-mode"], r.measure.nodeKey(r, mask), m, b))
 			}
 			from = len(r.measure.items)
 		} else {
@@ -787,7 +788,7 @@ func (r *renderer) draw(n *node, m icon.Affine, st state) {
 				r.pushClip(clip, m, st, bbox)
 			}
 			if mask != nil {
-				r.pushMask(mask, m, bbox)
+				r.pushMask(mask, m, bbox, p["-zp-mask-mode"])
 			}
 			r.c.Draw(g, float32(op))
 			if mask != nil {
@@ -807,6 +808,10 @@ func (r *renderer) pushClip(cs *clipSpec, m icon.Affine, st state, bbox func() (
 }
 
 func (r *renderer) paintShape(segs []icon.Seg, name string, m icon.Affine, st state) {
+	if r.taken != nil {
+		*r.taken = append(*r.taken, clipArea{segs: segs, m: m})
+		return
+	}
 	// A stroke as wide whatever the shape's scaled by is drawn along its
 	// outline as scaled.
 	px := max(r.px, 1e-6)

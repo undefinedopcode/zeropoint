@@ -451,6 +451,13 @@ func (pt *painter) effects(b *Box) func() {
 // masks are b's mask images, in device pixels, and the box round them
 // (nil if one isn't loaded, or can't be, or none falls in its box).
 func (pt *painter) masks(b *Box) ([]render.Image, render.Rect) {
+	if mixedMask(b.Style) {
+		im, ok := pt.mixedMask(b, []maskPiece{{x: b.X, y: b.Y, w: b.W, h: b.H}})
+		if !ok {
+			return nil, render.Rect{}
+		}
+		return []render.Image{im}, im.Rect
+	}
 	var out []render.Image
 	var area render.Rect
 	for i := range b.Style.Mask {
@@ -465,12 +472,7 @@ func (pt *painter) masks(b *Box) ([]render.Image, render.Rect) {
 		cx, cy, cw, ch := edgeBox(b, b.X, b.Y, b.W, b.H, l.Clip)
 		im, _, _, _, _, ok := pt.bgImage(b, l, ox, oy, ow, oh, cx, cy, cw, ch)
 		if !ok {
-			if l.Image.URL != "" {
-				if _, _, known := pt.images.Natural(pictureURL(b.Style, &l.Image)); !known {
-					return nil, area
-				}
-			}
-			continue // nothing of it in the box
+			continue // nothing of it in the box, or there's no such image (or not yet)
 		}
 		im.Opacity, im.Clip = 1, render.NoClip
 		out = append(out, im)

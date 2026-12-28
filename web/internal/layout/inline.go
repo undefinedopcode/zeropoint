@@ -349,16 +349,9 @@ func (l *Layout) ifcOf(b *Box, self bool) *ifc {
 			it.units = append(it.units, unit{kind: uBreak, it: int32(len(it.items) - 1)})
 			prevSpace = true
 		case Inline:
-			e := float32(0)
-			start, end := 3, 1
-			if c.Style.Direction == "rtl" {
-				start, end = 1, 3
-			}
-			if !c.NoStart {
-				e = l.inlineEdge(c, start)
-			}
+			// (its edges are atomics': percentages are of the lines' width)
 			openIdx := len(it.items)
-			it.items = append(it.items, item{kind: itOpen, box: c, s: c.Style, edge: e, m: l.metrics(c.Style)})
+			it.items = append(it.items, item{kind: itOpen, box: c, s: c.Style, m: l.metrics(c.Style)})
 			it.units = append(it.units, unit{kind: uOpen, it: int32(len(it.items) - 1)})
 			if rubyBox(c) {
 				it.addRuby(c, add)
@@ -367,11 +360,7 @@ func (l *Layout) ifcOf(b *Box, self bool) *ifc {
 					add(k)
 				}
 			}
-			e = 0
-			if !c.NoEnd {
-				e = l.inlineEdge(c, end)
-			}
-			it.items = append(it.items, item{kind: itClose, box: c, s: c.Style, edge: e, pair: openIdx})
+			it.items = append(it.items, item{kind: itClose, box: c, s: c.Style, pair: openIdx})
 			it.units = append(it.units, unit{kind: uClose, it: int32(len(it.items) - 1)})
 		case Atomic:
 			r := len(it.runes)
@@ -404,9 +393,9 @@ func (l *Layout) ifcOf(b *Box, self bool) *ifc {
 
 // inlineEdge is an inline box's margin, border and padding on one side
 // (1 right, 3 left), percentages of nothing.
-func (l *Layout) inlineEdge(b *Box, side int) float32 {
+func (l *Layout) inlineEdge(b *Box, side int, w float32) float32 {
 	s := b.Style
-	e := s.Margin[side].Resolve(0) + max(0, s.Padding[side].Resolve(0))
+	e := s.Margin[side].Resolve(w) + max(0, s.Padding[side].Resolve(w))
 	if s.Border[side].Style != "none" && s.Border[side].Style != "hidden" {
 		e += s.Border[side].Width
 	}
@@ -985,14 +974,31 @@ func (l *Layout) inline(b *Box, w, ownH float32, fc *floats, cx, cy float32) flo
 }
 
 // atomics lays out (or, w < 0, sizes for min or max content) the atomic
-// inlines (cbH: the height of their containing block, if definite, else -1).
+// inlines (cbH: the height of their containing block, if definite, else -1),
+// and gives the inline boxes their edges.
 func (l *Layout) atomics(it *ifc, w, cbH float32, minContent bool) {
 	for i := range it.items {
 		in := &it.items[i]
+		b := in.box
+		if in.kind == itOpen || in.kind == itClose {
+			of := max(0, w) // (percentages count for nothing in min and max content)
+			if w >= 1e8 {
+				of = 0
+			} else if w >= 0 {
+				edges(b, w) // (for what's painted in its pieces)
+			}
+			side := 3
+			if (in.kind == itClose) != (b.Style.Direction == "rtl") {
+				side = 1
+			}
+			if in.edge = 0; in.kind == itOpen && !b.NoStart || in.kind == itClose && !b.NoEnd {
+				in.edge = l.inlineEdge(b, side, of)
+			}
+			continue
+		}
 		if in.kind != itAtomic {
 			continue
 		}
-		b := in.box
 		if w < 0 {
 			mn, mx := l.contribution(b)
 			in.aw = mx
@@ -1626,7 +1632,7 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 			bx := &boxes[p.box]
 			b := it.items[p.item].box
 			if !p.close {
-				bx.x0 = px + b.Style.Margin[3].Resolve(0)
+				bx.x0 = px + b.M[3]
 				bx.frag = len(frags)
 				frags = append(frags, Frag{Kind: FragBox, Box: b, Start: !b.NoStart})
 				fragBox = append(fragBox, p.box)
@@ -1637,7 +1643,7 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 					fragBox = append(fragBox, p.box)
 					bx.x0 = indent + shift
 				}
-				bx.x1 = px + p.w - b.Style.Margin[1].Resolve(0)
+				bx.x1 = px + p.w - b.M[1]
 				frags[bx.frag].End = !b.NoEnd
 			}
 		}

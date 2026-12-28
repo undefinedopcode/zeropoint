@@ -31,6 +31,7 @@ type clipArea struct {
 	segs  []icon.Seg
 	m     icon.Affine
 	even  bool
+	in    *Clip          // its own clip-path (nil: none)
 	polys [][]icon.Point // (for Has: made when asked)
 }
 
@@ -88,9 +89,7 @@ func (r *renderer) clip(cs *clipSpec, m icon.Affine, st state, bbox func() ([4]f
 		c.within = r.clip(in, m, st, bbox)
 	}
 	cm := m
-	if t, ok := cp.attr["transform"]; ok {
-		cm = cm.Mul(parseTransform(t))
-	}
+	cm = r.turned(cp, p, cm, st, st)
 	if cp.attr["clipPathUnits"] == "objectBoundingBox" {
 		b, ok := bbox()
 		if !ok {
@@ -105,14 +104,40 @@ func (r *renderer) clip(cs *clipSpec, m icon.Affine, st state, bbox func() ([4]f
 		}
 		km := r.turned(k, p, cm, st, st)
 		segs := r.shape(k.name, p)
+		own := r.clipOf(p["clip-path"])
+		e, em, epm := k, km, cm // (what it is, for that)
 		if k.name == "use" {
 			if ref := r.d.ids[strings.TrimPrefix(p["href"], "#")]; ref != nil {
 				rp := r.props(ref)
 				segs = r.shape(ref.name, rp)
 				km = km.Mul(icon.Affine{1, 0, 0, 1, r.length(p["x"], r.vp[0]), r.length(p["y"], r.vp[1])})
+				epm = km
 				km = r.turned(ref, rp, km, st, st)
 				p = rp
+				if own == nil {
+					own, e, em = r.clipOf(p["clip-path"]), ref, km
+				}
 			}
+		}
+		if own != nil && own.node != nil && r.used[own.node] {
+			own = nil // (a clip-path in itself counts for nothing)
+		}
+		var in *Clip
+		if own != nil {
+			in = r.clip(own, em, st, func() ([4]float64, bool) { return r.bboxOf(e, epm, st, em) })
+		}
+		if k.name == "text" {
+			var all []clipArea
+			t := *r
+			t.taken, t.measure, t.hits = &all, nil, nil
+			ts := r.inherit(st, p)
+			ts.visible = true
+			t.text(k, km, ts)
+			for _, a := range all {
+				a.in = in
+				c.shapes = append(c.shapes, a)
+			}
+			continue
 		}
 		if segs == nil {
 			continue
@@ -121,7 +146,7 @@ func (r *renderer) clip(cs *clipSpec, m icon.Affine, st state, bbox func() ([4]f
 		if v, ok := p["clip-rule"]; ok {
 			even = v == "evenodd"
 		}
-		c.shapes = append(c.shapes, clipArea{segs: segs, m: km, even: even})
+		c.shapes = append(c.shapes, clipArea{segs: segs, m: km, even: even, in: in})
 	}
 	return c
 }
@@ -146,6 +171,13 @@ func (cl *Clip) Cover(c *icon.Canvas, m icon.Affine) []float32 {
 	for _, a := range cl.shapes {
 		one := c.Mask()
 		c.CoverageInto(one, a.segs, m.Mul(a.m), a.even)
+		if a.in != nil {
+			in := a.in.Cover(c, m)
+			for i := range one {
+				one[i] *= in[i]
+			}
+			c.Release(in)
+		}
 		c.UnionInto(cov, one)
 		c.Release(one)
 	}
@@ -171,7 +203,7 @@ func (cl *Clip) Has(x, y float64) bool {
 				a.polys = [][]icon.Point{}
 			}
 		}
-		if icon.Inside(a.polys, x, y, a.even) {
+		if icon.Inside(a.polys, x, y, a.even) && (a.in == nil || a.in.Has(x, y)) {
 			return true
 		}
 	}
@@ -198,10 +230,17 @@ func (d *Doc) ClipOf(id string, w, h float64) *Clip {
 	}
 	r := &renderer{d: d, used: map[*node]bool{}, vp: [2]float64{w, h}, px: 1}
 	c := r.clip(&clipSpec{node: n}, icon.Identity, defaultState(), func() ([4]float64, bool) { return [4]float64{0, 0, w, h}, w > 0 && h > 0 })
-	for in := c; in != nil; in = in.within {
-		for i := range in.shapes { // (made now: it's then only read)
-			in.shapes[i].polys = append([][]icon.Point{}, icon.FillPolygons(in.shapes[i].segs, in.shapes[i].m)...)
+	c.settle()
+	return c
+}
+
+// settle makes what Has needs now, for a clip then only read.
+func (cl *Clip) settle() {
+	for ; cl != nil; cl = cl.within {
+		for i := range cl.shapes {
+			a := &cl.shapes[i]
+			a.polys = append([][]icon.Point{}, icon.FillPolygons(a.segs, a.m)...)
+			a.in.settle()
 		}
 	}
-	return c
 }

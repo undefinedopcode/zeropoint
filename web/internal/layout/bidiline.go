@@ -392,8 +392,8 @@ func (l *Layout) bidiLine(it *ifc, lr lineRange, pieces []linePiece, boxes []lbo
 				}
 				if !cut {
 					sg := &segs[cur[b]-1]
-					sg.left, sg.x0 = true, x+box.Style.Margin[3].Resolve(0)
-					x += l.inlineEdge(box, 3)
+					sg.left, sg.x0 = true, x+box.M[3]
+					x += box.M[3] + box.B[3] + box.P[3]
 				}
 			}
 		}
@@ -416,8 +416,8 @@ func (l *Layout) bidiLine(it *ifc, lr lineRange, pieces []linePiece, boxes []lbo
 					cut = box.NoStart
 				}
 				if !cut {
-					x += l.inlineEdge(box, 1)
-					sg.right, sg.x1 = true, x-box.Style.Margin[1].Resolve(0)
+					x += box.M[1] + box.B[1] + box.P[1]
+					sg.right, sg.x1 = true, x-box.M[1]
 				}
 			}
 			if !in(next, b) {

@@ -430,6 +430,7 @@ type Image struct {
 	URL      string
 	Gradient []css.Token
 	Grad     *Gradient // parsed (nil if it couldn't be)
+	Ref      string    // the id of a url(#id): an element of the page (a <mask>), and URL isn't given
 	Density  float32   // its pixels to a CSS px, as an image-set() says (0: 1)
 	text     string    // as computed, for one that isn't just its URL
 }

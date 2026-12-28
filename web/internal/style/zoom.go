@@ -87,6 +87,9 @@ func zoomValue(s *Style) string {
 	return Num(float64(s.ZoomOwn))
 }
 
+// Unzoom is computed value v, its px lengths those before zoom z.
+func Unzoom(v string, z float32) string { return unzoom(v, z) }
+
 // unzoom divides the px lengths in a computed value by zoom z.
 func unzoom(v string, z float32) string {
 	if !strings.Contains(v, "px") {

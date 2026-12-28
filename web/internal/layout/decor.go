@@ -485,7 +485,7 @@ func edgeBox(b *Box, x, y, w, h float32, which string) (float32, float32, float3
 	switch which {
 	case "padding-box":
 		return x + b.B[3], y + b.B[0], w - b.B[1] - b.B[3], h - b.B[0] - b.B[2]
-	case "content-box":
+	case "content-box", "fill-box": // (a mask's: as for what isn't SVG's)
 		return x + b.B[3] + b.P[3], y + b.B[0] + b.P[0], w - b.B[1] - b.B[3] - b.P[1] - b.P[3], h - b.B[0] - b.B[2] - b.P[0] - b.P[2]
 	}
 	return x, y, w, h
@@ -495,7 +495,7 @@ func edgeCorners(b *Box, c corners, which string) corners {
 	switch which {
 	case "padding-box":
 		return c.inset(b.B[0], b.B[1], b.B[2], b.B[3])
-	case "content-box":
+	case "content-box", "fill-box":
 		return c.inset(b.B[0]+b.P[0], b.B[1]+b.P[1], b.B[2]+b.P[2], b.B[3]+b.P[3])
 	}
 	return c

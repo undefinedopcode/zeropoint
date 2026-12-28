@@ -113,6 +113,9 @@ func (l *Layout) reuseLines(k lineKey, b *Box, ownH float32, fc *floats, cx, cy 
 	}
 	for i, j := range kl.boxes {
 		frags[i].Box = kids[j]
+		if frags[i].Kind == FragBox {
+			edges(kids[j], k.w)
+		}
 	}
 	for _, o := range kl.outs {
 		c := kids[o.i]

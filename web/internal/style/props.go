@@ -133,6 +133,14 @@ func (c *computer) resolveURL(s string) string {
 	return u.String()
 }
 
+// urlImage is url(s)'s image.
+func (c *computer) urlImage(s string) *Image {
+	if id, ok := strings.CutPrefix(strings.TrimSpace(s), "#"); ok {
+		return &Image{Ref: id, text: "url(" + quote("#"+id) + ")"}
+	}
+	return &Image{URL: c.resolveURL(s)}
+}
+
 // image reads an image value: url(), a gradient, or none (nil, true).
 func (c *computer) image(v []css.Token) (*Image, bool) {
 	v = css.TrimWS(v)
@@ -145,7 +153,7 @@ func (c *computer) image(v []css.Token) (*Image, bool) {
 	t := v[0]
 	switch {
 	case t.Kind == css.URL && len(v) == 1:
-		return &Image{URL: c.resolveURL(t.Value)}, true
+		return c.urlImage(t.Value), true
 	case t.Kind == css.Function:
 		inner, next := css.Block(v, 0)
 		if len(css.TrimWS(v[next:])) > 0 {
@@ -155,7 +163,7 @@ func (c *computer) image(v []css.Token) (*Image, bool) {
 		case t.Value == "url" || t.Value == "src":
 			for _, a := range inner {
 				if a.Kind == css.String {
-					return &Image{URL: c.resolveURL(a.Value)}, true
+					return c.urlImage(a.Value), true
 				}
 			}
 		case strings.HasSuffix(t.Value, "gradient"):
