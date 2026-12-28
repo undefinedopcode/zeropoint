@@ -91,6 +91,10 @@ func (e *El) PopoverSide(s Side) *El { e.popSide = s; return e }
 // Tooltip shows s in a small floating label after the pointer rests on e.
 func (e *El) Tooltip(s string) *El { e.tooltip = s; return e }
 
+// TooltipSide sets which side of e its tooltip appears on (below it, by
+// default): beside a column of icons, where it hides none of them.
+func (e *El) TooltipSide(s Side) *El { e.tipSide = s; return e }
+
 // Menu is a panel of MenuItems (and MenuSeparators), for use as popover
 // content.
 func Menu(t *Theme, items ...*El) *El {
@@ -222,6 +226,9 @@ func placeOverlay(a render.Rect, w, h float32, side Side, gap float32, center bo
 		}
 	case SideRight, SideLeft:
 		y = a.Y
+		if center {
+			y = a.Y + (a.H-h)/2
+		}
 		right, left := a.X+a.W+gap, a.X-gap-w
 		fitsRight, fitsLeft := right+w <= bounds.X+bounds.W, left >= bounds.X
 		x = right
@@ -288,7 +295,7 @@ func (w *Window) paintOverlays(l *render.List, c *frameCtx, now time.Time) {
 		w.animating = r.animate(now, &relayout) || w.animating
 		layoutOverlay(r, c, bounds.W, bounds.H)
 		lay := r.ln.Layout
-		x, y := placeOverlay(t.anchor.abs, lay.W, lay.H, SideBelow, (popoverGap+2)*c.scale, true, bounds)
+		x, y := placeOverlay(t.anchor.abs, lay.W, lay.H, t.anchor.el.tipSide, (popoverGap+2)*c.scale, true, bounds)
 		r.paint(l, c, x-lay.X, y-lay.Y, 1)
 		w.overlays = append(w.overlays, overlay{root: r, tip: true})
 		w.tip.visible = true

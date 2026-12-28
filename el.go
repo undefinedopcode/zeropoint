@@ -90,6 +90,7 @@ type El struct {
 	menuLabel      string // a MenuItem's label and shortcut, for a native menu
 	menuKeys       string
 	popSide        Side
+	tipSide        Side
 	popAt          bool // PopoverAt: placed at (popX, popY) in the element
 	popX, popY     float32
 	ctxMenu        func() *El                   // ContextMenu, or DropdownMenu

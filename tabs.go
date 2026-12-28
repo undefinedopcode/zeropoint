@@ -24,6 +24,9 @@ type Tab struct {
 	// Sound is a speaker after the title: the tab's page playing sound,
 	// or muted. Clicking it sends Click{ID: TabSoundID(Key)}.
 	Sound TabSound
+	// Menu, if set, is the tab's context menu (ContextMenu's); its right
+	// click is no Click then.
+	Menu func() *El
 }
 
 // TabSound is what a tab's speaker shows (Tab.Sound).
@@ -114,7 +117,11 @@ func TabStrip(t *Theme, id string, tabs []Tab, active string, bg Color) *El {
 	row := Row().ID(id).Gap(tabGap).Align(Center).Reorderable()
 	opts := make([]Option, len(tabs))
 	for i, tb := range tabs {
-		row.Kids(tabEl(t, id, tb, tb.Key == active))
+		e := tabEl(t, id, tb, tb.Key == active)
+		if tb.Menu != nil {
+			e.ContextMenu(tb.Menu)
+		}
+		row.Kids(e)
 		opts[i] = Option{Value: tb.Key, Label: tb.Title, Icon: tb.Icon}
 	}
 	sc := Scroll(row).ScrollAxes(true, false).EdgeFade(28, bg).Grow(1).Basis(Px(0)).MinW(Px(0))
