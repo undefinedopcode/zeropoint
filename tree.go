@@ -34,6 +34,9 @@ type Tree struct {
 	Items    []TreeItem
 	Selected string
 	Open     map[string]bool
+	// Show is an item to scroll to, once each time it's another one: for
+	// an app that selects one itself. ("": none.)
+	Show string
 	// Menu is an item's context menu (a right click on its row, or the
 	// Menu key on the selected one), built while it's open; nil, none.
 	// Its opening is a TreeMenu event; its items send their Clicks.
@@ -104,7 +107,7 @@ func TreeView(t *Theme, tr Tree) *El {
 	}
 	add(tr.Items, 0, "")
 	list := ListView(t, tr.ID, tr.Selected, rows...).widget("tree")
-	list.treeMove = tr.Move
+	list.treeMove, list.treeShow = tr.Move, tr.Show
 	return list
 }
 

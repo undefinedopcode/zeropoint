@@ -229,6 +229,7 @@ const (
 	menuSaveImage   = "save-image"
 	menuCopyImage   = "copy-image"
 	menuImageURL    = "copy-image-address"
+	menuInspect     = "inspect"
 	menuApp         = "app-" // (and which of the app's items)
 )
 
@@ -369,7 +370,12 @@ func (z *Zero) doContextMenu(t *zp.Theme) *zp.El {
 	if fwd {
 		items = append(items, zp.MenuItem(t, id(menuForward), "Forward", "Alt+Right"))
 	}
-	return zp.Menu(t, append(items, z.pageMenuItems(t)...)...)
+	items = append(items, z.pageMenuItems(t)...)
+	if z.ins.hook.Load() != nil {
+		z.ins.menu = z.inspectAt(z.px, z.py)
+		items = append(items, zp.MenuSeparator(t), zp.MenuItem(t, id(menuInspect), "Inspect", ""))
+	}
+	return zp.Menu(t, items...)
 }
 
 // pageMenuItems are the items any page's menu has.
@@ -399,6 +405,14 @@ func (z *Zero) menuChosen(c zp.Click) bool {
 		return true
 	}
 	switch c.ID[len(p):] {
+	case menuInspect:
+		if f := z.ins.hook.Load(); f != nil && z.ins.menu.n != nil {
+			at := z.ins.menu
+			z.ins.on.Store(true)
+			z.inspectNode(at)
+			z.ins.menu = inspected{}
+			(*f)()
+		}
 	case menuOpenLink:
 		if z.menuLink != "" {
 			z.follow(z.menuLink, false)

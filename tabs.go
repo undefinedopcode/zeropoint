@@ -319,7 +319,7 @@ func (w *Window) tabClick(n *node, b MouseButton) bool {
 }
 
 // revealTabs scrolls tab strips whose active tab changed to show it, once
-// they're laid out with it.
+// they're laid out with it, and trees to the item they're to show.
 func (w *Window) revealTabs() {
 	if !w.tabsChanged {
 		return
@@ -334,6 +334,17 @@ func (w *Window) revealTabs() {
 				}
 				return true
 			})
+		}
+		if n.el.role == roleList && n.treeShown != n.el.treeShow {
+			if n.el.treeShow == "" {
+				n.treeShown = ""
+			}
+			for _, k := range listItems(n) { // (it may not be there yet)
+				if n.el.treeShow != "" && k.el.optValue == n.el.treeShow {
+					n.treeShown = n.el.treeShow
+					w.reveal(k)
+				}
+			}
 		}
 		return true
 	})

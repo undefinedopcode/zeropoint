@@ -112,6 +112,7 @@ type El struct {
 	clock          *timeSpec                    // a TimeInput's part
 	tree           *treeInfo                    // a TreeView's row
 	treeMove       func(item, onto string) bool // a TreeView's Tree.Move
+	treeShow       string                       // and its Tree.Show
 	combo          *comboSpec                   // a Combobox's suggestions
 	comboOf        string                       // a Combobox's suggestions' list: its field
 	comboBtn       string                       // a Combobox's ▾: its field

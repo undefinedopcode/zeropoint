@@ -111,6 +111,20 @@ func (z *Zero) doConsoleEval(src string) {
 		return
 	}
 	var v js.Value
+	if at, ok := z.ins.nodes[z.ins.selected()]; ok && strings.Contains(src, "$0") && at.z == z && at.n.Connected() {
+		// (the element picked in the devtools; the page's own $0, if it
+		// has one, is back after)
+		g := e.vm.Global()
+		had := g.Get("$0")
+		g.Set("$0", e.wrap(at.n))
+		defer func() {
+			if had.IsUndefined() {
+				g.Delete("$0")
+			} else {
+				g.Set("$0", had)
+			}
+		}()
+	}
 	err := e.guardErr(scriptTaskLimit, func() (err error) {
 		v, err = e.vm.RunScript("console", src)
 		return

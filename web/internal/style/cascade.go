@@ -51,6 +51,7 @@ type rule struct {
 	tried     uint64
 	sel       *css.Complex
 	decls     []decl
+	said      *css.StyleRule // what it's from, for Explain
 	origin    Origin
 	layer     int // index into Styler.layers, or -1
 	order     int
@@ -203,6 +204,8 @@ type Styler struct {
 
 	// Hider, if set, says what the user has hidden (ads).
 	Hider Hider
+
+	onRule func(*rule) // told of each rule matched, for Explain
 
 	within *within
 	// withinFor is the rule count within was worked out for.
@@ -615,7 +618,7 @@ func (st *Styler) build(sh *css.Sheet, origin Origin, base *url.URL, layer strin
 			st.cont.style = st.cont.style || q.Style
 		}
 		for _, sel := range sr.Selectors {
-			r := &rule{sel: sel, decls: decls, origin: origin, layer: li, order: next(), media: sr.Media,
+			r := &rule{sel: sel, decls: decls, said: sr, origin: origin, layer: li, order: next(), media: sr.Media,
 				container: sr.Container, scope: sr.Scope, starting: sr.Starting, base: base, tree: scope}
 			if r.scope != nil && sh.Implicit {
 				r.implicit = st.implicitRoot(scope)
@@ -926,6 +929,9 @@ func (st *Styler) matched(n *dom.Node, pseudo string) []entry {
 	emit := func(r *rule, ctx, base, hops int) {
 		if r.starting && !st.starting || r.sel.PT.Given() && !r.sel.PT.Matches(st.pt) || r.container != nil && !st.inContainer(n, r.container) {
 			return
+		}
+		if st.onRule != nil && len(r.decls) > 0 {
+			st.onRule(r)
 		}
 		for i := range r.decls {
 			d := &r.decls[i]

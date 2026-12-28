@@ -40,6 +40,9 @@ func (x *Harness) Text(id string) string {
 	return string(n.edit.text)
 }
 
+// Has says whether the tree has an element id.
+func (x *Harness) Has(id string) bool { return x.h.has(id) }
+
 // Click clicks the element id.
 func (x *Harness) Click(id string) { x.h.click(x.h.node(id)) }
 

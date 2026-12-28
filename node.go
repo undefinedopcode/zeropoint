@@ -127,6 +127,7 @@ type node struct {
 	rdx, rdy   floatAnim
 	rdxP, rdyP float32 // the offsets abs was painted with
 	tabShown   string  // TabStrip: the active tab last scrolled to
+	treeShown  string  // TreeView: the item last scrolled to (Tree.Show)
 	// ColorPicker: hue (degrees), saturation, value; the color they were
 	// set for.
 	pickH, pickS, pickV float64

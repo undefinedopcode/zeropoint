@@ -1,6 +1,10 @@
 package zeropoint
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+	"time"
+)
 
 func testTree() Tree {
 	return Tree{ID: "files", Selected: "src", Open: map[string]bool{"src": true}, Items: []TreeItem{
@@ -118,6 +122,40 @@ func TestTreeMenu(t *testing.T) {
 	h.click(h.node("rename"))
 	if c := only[Click](h.events()); len(c) != 1 || c[0].ID != "rename" {
 		t.Fatalf("clicks %+v", c)
+	}
+}
+
+// Show scrolls to an item, once it's there, and leaves the user's
+// scrolling alone after.
+func TestTreeShow(t *testing.T) {
+	th := &DarkTheme
+	tr := Tree{ID: "t"}
+	view := func() *El { return Col(TreeView(th, tr).H(Px(200))).W(Px(300)) }
+	h := newHarness(t, view())
+	for i := range 100 {
+		tr.Items = append(tr.Items, TreeItem{ID: fmt.Sprint("i", i), Label: fmt.Sprint("item ", i)})
+	}
+	at := func() float32 {
+		h.show(view())
+		time.Sleep(400 * time.Millisecond) // (it glides)
+		h.frame()
+		return scrollIn(h.node("t")).sy.cur
+	}
+	if y := at(); y != 0 {
+		t.Fatalf("at %v to begin with", y)
+	}
+	tr.Show = "i200"
+	if y := at(); y != 0 {
+		t.Fatalf("at %v for one that isn't there", y)
+	}
+	tr.Items = append(tr.Items, TreeItem{ID: "i200", Label: "late"})
+	y := at()
+	if y < 1000 {
+		t.Fatalf("at %v, not shown", y)
+	}
+	scrollIn(h.node("t")).scrollBy(0, -500, h.w.scale, false, time.Now())
+	if z := at(); z >= y {
+		t.Errorf("scrolled back to %v", z)
 	}
 }
 

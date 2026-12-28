@@ -58,6 +58,7 @@ type Zero struct {
 	hadPage bool
 	con     consoleBuf // the console's lines (zconsole.go)
 	net     netLog     // its requests (netrecord.go)
+	ins     inspector  // what devtools show of its page (inspect.go)
 	fetch   Fetcher
 	// resources are what the page has fetched (Resource Timing).
 	resources resourceLog
@@ -1373,6 +1374,7 @@ func (z *Zero) forget(d *zeroDoc) {
 		z.readChecked = nil
 	}
 	z.dblOn, z.linkEl, z.menuVideo, z.related, z.grip = nil, nil, nil, nil, nil
+	z.top().ins.forgetOf(z) // (made again soon, if it's wanted)
 	z.logins.open, z.logins.used, z.logins.typed, z.logins.want = nil, nil, nil, nil
 	clear(z.scrollTold)
 	clear(z.mediaRects)
@@ -1611,6 +1613,7 @@ func (z *Zero) paint(p *zp.Painter) {
 		p.Box(tx+2, h-2-bw, tw-4, bw, zp.BoxStyle{Fill: c, Radius: [4]float32{bw / 2, bw / 2, bw / 2, bw / 2}})
 	}
 	if z.host == nil {
+		z.paintInspected(p)
 		z.paintStatus(p)
 	}
 }
@@ -1701,6 +1704,9 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 	e.X, e.Y = e.X/k, e.Y/k // into the page's pixels
 	if z.hover != "" && z.statusDodges(z.px, z.py) != z.statusDodges(e.X, e.Y) {
 		z.redraw() // the link's status moves
+	}
+	if z.host == nil && z.inspectPointer(e) {
+		return
 	}
 	if z.host == nil && z.carry != nil {
 		z.carryPointer(e)

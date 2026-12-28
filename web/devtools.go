@@ -10,6 +10,7 @@ package web
 import (
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	zp "github.com/undefinedopcode/zeropoint"
@@ -32,12 +33,15 @@ type DevTools struct {
 	// says (Zero.SaveTrace, or Zero.HAR), secrets with what lets others
 	// be them left in.
 	Save func(z *Zero, har, secrets bool)
-	Tab  string // the panel shown: DevConsole or DevNetwork
+	Tab  string // the panel shown: DevElements, DevConsole or DevNetwork
 
 	net      devNet
+	els      devElements
+	asked    atomic.Bool // the page's menu asked to inspect
+	hooked   *Zero
 	saveMenu bool
 	watched  *Zero // it's been asked to keep bodies
-	seen     [2]uint64
+	seen     [3]uint64
 
 	prompt   string
 	history  []string
@@ -58,13 +62,14 @@ var DevToolsKinds = []struct{ Key, Label, Levels string }{
 
 // The devtools' panels (DevTools.Tab).
 const (
-	DevConsole = "console"
-	DevNetwork = "network"
+	DevElements = "elements"
+	DevConsole  = "console"
+	DevNetwork  = "network"
 )
 
 // NewDevTools is a closed DevTools whose elements' IDs start with id.
 func NewDevTools(id string) *DevTools {
-	d := &DevTools{ID: id, Ratio: 0.55, Shown: map[string]bool{}, Tab: DevConsole, net: newDevNet(id)}
+	d := &DevTools{ID: id, Ratio: 0.55, Shown: map[string]bool{}, Tab: DevConsole, net: newDevNet(id), els: newDevElements(id)}
 	d.Filter.ID = id + ".filter"
 	for _, k := range DevToolsKinds {
 		d.Shown[k.Key] = k.Key != "trace"
@@ -90,7 +95,7 @@ func (d *DevTools) Event(z *Zero, ev zp.Event) bool {
 	if d.Filter.Event(ev) {
 		return true
 	}
-	if d.netEvent(z, ev) {
+	if d.netEvent(z, ev) || d.elementsEvent(z, ev) {
 		return true
 	}
 	switch e := ev.(type) {
@@ -255,6 +260,22 @@ func (d *DevTools) View(t *zp.Theme, z *Zero, page *zp.El) *zp.El {
 
 // watch has z keep what its requests send and get while it's open.
 func (d *DevTools) watch(z *Zero) {
+	if z != nil && d.hooked != z {
+		f := func() { d.asked.Store(true) }
+		z.ins.hook.Store(&f)
+		d.hooked = z
+	}
+	if d.asked.Swap(false) {
+		d.Open, d.Tab = true, DevElements
+	}
+	if z != nil && d.Open {
+		if d.Tab == DevElements {
+			z.inspect(true) // (and on till it's closed: $0 is the one picked)
+		} else {
+			z.inspectMark(false)
+			z.ins.picking.Store(false)
+		}
+	}
 	want := z
 	if !d.Open {
 		want = nil
@@ -264,6 +285,7 @@ func (d *DevTools) watch(z *Zero) {
 	}
 	if d.watched != nil {
 		d.watched.RecordBodies(false)
+		d.watched.inspect(false)
 	}
 	if want != nil {
 		want.RecordBodies(true)
@@ -274,10 +296,21 @@ func (d *DevTools) watch(z *Zero) {
 // Changed says whether there's more to show than when it was last drawn:
 // for an app to ask now and then, and draw it again.
 func (d *DevTools) Changed(z *Zero) bool {
+	if d.asked.Load() {
+		return true
+	}
 	if !d.Open || z == nil {
 		return false
 	}
-	return d.seen != [2]uint64{z.ConsoleSeq(), z.RequestsSeq()}
+	if d.Tab == DevElements {
+		z.inspectStale()
+	}
+	return d.seen != d.now(z)
+}
+
+// now is what's changed as there's more to show.
+func (d *DevTools) now(z *Zero) [3]uint64 {
+	return [3]uint64{z.ConsoleSeq(), z.RequestsSeq(), z.inspectSeq()}
 }
 
 // Panel is the devtools panel alone (for apps that place it themselves).
@@ -285,9 +318,9 @@ func (d *DevTools) Panel(t *zp.Theme, z *Zero) *zp.El {
 	id := d.ID
 	d.watch(z)
 	if z != nil {
-		d.seen = [2]uint64{z.ConsoleSeq(), z.RequestsSeq()}
+		d.seen = d.now(z)
 	}
-	top := zp.Row(zp.Segmented(t, id+".tab", []zp.Option{{Value: DevConsole, Label: "Console"}, {Value: DevNetwork, Label: "Network"}}, d.Tab).Shrink(0), zp.Spacer()).
+	top := zp.Row(zp.Segmented(t, id+".tab", []zp.Option{{Value: DevElements, Label: "Elements"}, {Value: DevConsole, Label: "Console"}, {Value: DevNetwork, Label: "Network"}}, d.Tab).Shrink(0), zp.Spacer()).
 		Gap(6).Align(zp.Center).Padding(4, 8).Shrink(0)
 	if d.Save != nil && z != nil {
 		top.Kids(zp.SplitButton(t, id+".save", zp.Text("Save trace"), d.saveMenu, zp.Menu(t,
@@ -298,9 +331,12 @@ func (d *DevTools) Panel(t *zp.Theme, z *Zero) *zp.El {
 	}
 	top.Kids(zp.IconButton(t, id+".close", zp.IconClose).Tooltip("Close devtools (F12)"))
 	body := []*zp.El{}
-	if d.Tab == DevNetwork {
+	switch d.Tab {
+	case DevNetwork:
 		body = append(body, d.netPanel(t, z))
-	} else {
+	case DevElements:
+		body = append(body, d.elementsPanel(t, z))
+	default:
 		body = d.consolePanel(t, z)
 	}
 	return zp.Col(append([]*zp.El{top}, body...)...).Bg(t.Window).MinW(zp.Px(0)).ID(id + ".panel")
