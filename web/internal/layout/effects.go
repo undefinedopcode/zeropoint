@@ -463,10 +463,10 @@ func (pt *painter) masks(b *Box) ([]render.Image, render.Rect) {
 		}
 		ox, oy, ow, oh := edgeBox(b, b.X, b.Y, b.W, b.H, l.Origin)
 		cx, cy, cw, ch := edgeBox(b, b.X, b.Y, b.W, b.H, l.Clip)
-		im, _, _, _, _, ok := pt.bgImage(l, ox, oy, ow, oh, cx, cy, cw, ch)
+		im, _, _, _, _, ok := pt.bgImage(b, l, ox, oy, ow, oh, cx, cy, cw, ch)
 		if !ok {
 			if l.Image.URL != "" {
-				if _, _, known := pt.images.Natural(l.Image.URL); !known {
+				if _, _, known := pt.images.Natural(pictureURL(b.Style, &l.Image)); !known {
 					return nil, area
 				}
 			}

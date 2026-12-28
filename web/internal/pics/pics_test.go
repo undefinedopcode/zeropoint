@@ -332,3 +332,35 @@ func TestBroken(t *testing.T) {
 		}
 	}
 }
+
+// A PNG's eXIf chunk counts before its pixels, a WebP's wherever it is.
+func TestOrientationChunks(t *testing.T) {
+	tiff := []byte("II*\x00\x08\x00\x00\x00\x01\x00\x12\x01\x03\x00\x01\x00\x00\x00\x06\x00\x00\x00\x00\x00\x00\x00")
+	png := func(kind string, data []byte) []byte {
+		out := binary.BigEndian.AppendUint32(nil, uint32(len(data)))
+		return append(append(append(out, kind...), data...), 0, 0, 0, 0)
+	}
+	webp := func(kind string, data []byte) []byte {
+		out := append(binary.LittleEndian.AppendUint32([]byte(kind), uint32(len(data))), data...)
+		if len(data)%2 == 1 {
+			out = append(out, 0)
+		}
+		return out
+	}
+	join := func(ps ...[]byte) []byte { return bytes.Join(ps, nil) }
+	sig, riff := []byte("\x89PNG\r\n\x1a\n"), []byte("RIFF\x00\x00\x00\x00WEBP")
+	for name, c := range map[string]struct {
+		data []byte
+		want int
+	}{
+		"png":       {join(sig, png("IHDR", make([]byte, 13)), png("eXIf", tiff), png("IDAT", nil)), 6},
+		"png, late": {join(sig, png("IHDR", make([]byte, 13)), png("IDAT", nil), png("eXIf", tiff)), 1},
+		"png, cut":  {join(sig, png("eXIf", tiff)[:20]), 1},
+		"webp":      {join(riff, webp("VP8X", make([]byte, 9)), webp("VP8 ", nil), webp("EXIF", tiff)), 6},
+		"webp, cut": {join(riff, webp("EXIF", tiff)[:12]), 1},
+	} {
+		if got := Orientation(c.data); got != c.want {
+			t.Errorf("%s: %d, want %d", name, got, c.want)
+		}
+	}
+}

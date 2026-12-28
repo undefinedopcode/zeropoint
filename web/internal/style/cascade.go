@@ -1750,7 +1750,7 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 	}
 
 	c := &computer{s: s, parent: parent, root: root}
-	c.u = units{em: float64(parent.Font.Size), fu: st.fontUnits(&parent.Font, root), rem: float64(st.rootSize(root)), vw: st.env.Width / 100, vh: st.env.Height / 100, seesView: st.viewSeer()}
+	c.u = units{scale: float64(st.env.Scale), em: float64(parent.Font.Size), fu: st.fontUnits(&parent.Font, root), rem: float64(st.rootSize(root)), vw: st.env.Width / 100, vh: st.env.Height / 100, seesView: st.viewSeer()}
 	c.u.el, c.u.upright = n, wm != "" && wm != "horizontal-tb"
 	c.u.cq = func() (float64, float64) { return st.containerUnits(n) }
 	// lh and rlh in font-size and line-height are the parent's (the

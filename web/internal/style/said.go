@@ -489,17 +489,24 @@ func init() {
 		return box + " " + length, true
 	})
 	saidProp("object-view-box", "none", false, func(c *computer, v []css.Token) (string, bool) {
+		c.s.viewBox = nil
 		if kw(v) == "none" {
 			return "none", true
 		}
 		if len(v) > 0 && v[0].Kind == css.Function {
 			switch strings.ToLower(v[0].Value) {
 			case "inset", "xywh", "rect":
+				c.s.viewBox, _ = c.basicShape(v)
 				return serial(v), true
 			}
 		}
 		return "", false
 	})
+	was := props["object-view-box"].copy
+	props["object-view-box"].copy = func(dst, src *Style) {
+		was(dst, src)
+		dst.viewBox = src.viewBox
+	}
 	saidProp("margin-trim", "none", false, func(c *computer, v []css.Token) (string, bool) {
 		switch k := kw(v); k {
 		case "none", "block", "inline":
@@ -877,4 +884,19 @@ func init() {
 		}
 		return []longhand{{"row-rule-width", w}, {"row-rule-style", st}, {"row-rule-color", col}}
 	}}
+}
+
+// ViewBox is the part of a picture w×h big that object-view-box has
+// shown (ok false: all of it).
+func (s *Style) ViewBox(w, h float32) (x, y, vw, vh float32, ok bool) {
+	if s.viewBox == nil || w <= 0 || h <= 0 {
+		return 0, 0, w, h, false
+	}
+	a := s.viewBox.asInset().Sides
+	x, y = a[3].Resolve(w), a[0].Resolve(h)
+	vw, vh = w-a[1].Resolve(w)-x, h-a[2].Resolve(h)-y
+	if vw <= 0 || vh <= 0 {
+		return 0, 0, w, h, false
+	}
+	return x, y, vw, vh, true
 }

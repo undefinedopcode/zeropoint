@@ -78,6 +78,8 @@ type painter struct {
 	cut   [][2]float64
 	cutOf *Box
 
+	stood bool // a picture's being drawn upright in a turned block (stand)
+
 	hlStyles style.HighlightCache // while this paint lasts
 	// lineColor is what a highlight has a text's own lines drawn in.
 	lineColor *style.Color
@@ -2324,6 +2326,10 @@ func walkInline(b *Box, f func(*Box) bool) bool {
 // (in the document), fitted as object-fit and object-position say and
 // clipped to the box's rounded content edge.
 func (pt *painter) image(b *Box, url string, x, y, w, h float32) {
+	if standsUp(b) && !pt.stood {
+		pt.stand(b, x, y, w, h, func(w, h float32) { pt.image(b, url, x, y, w, h) })
+		return
+	}
 	nw, nh, ok := pt.images.Natural(url)
 	if !ok {
 		return
@@ -2332,7 +2338,22 @@ func (pt *painter) image(b *Box, url string, x, y, w, h float32) {
 		nw, nh = nw/r.Density, nh/r.Density // (in CSS px)
 	}
 	s := b.Style
+	z := s.EffectiveZoom()
+	nw, nh = nw*z, nh*z
+	whole := false // (an object-view-box is of a natural size)
+	if si, ok := pt.images.(SizelessImages); ok {
+		if sw, sh, ratio, sizeless := si.Sizeless(url); sizeless {
+			nw, nh = concrete(sw*z, sh*z, ratio, w, h)
+			whole = true
+		}
+	}
 	dx, dy, dw, dh := x, y, w, h
+	vx, vy, vw, vh, part := s.ViewBox(nw, nh)
+	if whole {
+		vw, vh, part = nw, nh, false
+	}
+	all := [2]float32{nw, nh}
+	nw, nh = vw, vh
 	if nw > 0 && nh > 0 {
 		fit := s.ObjectFit
 		if fit == "scale-down" {
@@ -2357,6 +2378,10 @@ func (pt *painter) image(b *Box, url string, x, y, w, h float32) {
 			px, py = style.Pct(50), style.Pct(50)
 		}
 		dx, dy = x+px.Resolve(w-dw), y+py.Resolve(h-dh)
+	}
+	if part { // (the rest of it's round that)
+		kx, ky := dw/vw, dh/vh
+		dx, dy, dw, dh = dx-vx*kx, dy-vy*ky, all[0]*kx, all[1]*ky
 	}
 	dr := pt.dev(dx, dy, dw, dh)
 	k, l := pt.t.Scale, pt.t.List
@@ -2391,6 +2416,9 @@ func (pt *painter) image(b *Box, url string, x, y, w, h float32) {
 		src = pixelatedSource(src, dr.W, dr.H)
 	}
 	c := cornersOf(b, b.W, b.H).inset(b.B[0]+b.P[0], b.B[1]+b.P[1], b.B[2]+b.P[2], b.B[3]+b.P[3])
+	if pt.stood {
+		c = corners{} // (cut already)
+	}
 	fits := dx >= x-0.01 && dy >= y-0.01 && dx+dw <= x+w+0.01 && dy+dh <= y+h+0.01
 	im := render.Image{Rect: dr, Src: src, Opacity: pt.t.Opacity}
 	if spill {
@@ -2408,6 +2436,25 @@ func (pt *painter) image(b *Box, url string, x, y, w, h float32) {
 		defer l.PopClip()
 	}
 	l.AddImage(im)
+}
+
+// concrete is the size of a picture that has not both a width and a
+// height of its own (0: not that one), for a box w×h.
+func concrete(nw, nh, ratio, w, h float32) (float32, float32) {
+	switch {
+	case nw > 0 && ratio > 0:
+		return nw, nw / ratio
+	case nh > 0 && ratio > 0:
+		return nh * ratio, nh
+	case nw > 0:
+		return nw, h
+	case nh > 0:
+		return w, nh
+	case ratio > 0:
+		k := min(w/ratio, h)
+		return k * ratio, k
+	}
+	return w, h
 }
 
 // alt draws a broken image's icon and alt text in its content box.

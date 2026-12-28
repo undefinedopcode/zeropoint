@@ -315,7 +315,7 @@ func (e *customEnv) parentUnits() *computer {
 	st, p := e.st, e.parent
 	f := &p.Font
 	c := &computer{s: &Style{Inherited: p.Inherited, Reset: st.initial.Reset}, parent: p, root: e.root}
-	c.u = units{em: float64(p.Font.Size), fu: st.fontUnits(f, e.root), rem: float64(st.rootSize(e.root)), vw: st.env.Width / 100, vh: st.env.Height / 100, zoom: 1, seesView: st.viewSeer()}
+	c.u = units{scale: float64(st.env.Scale), em: float64(p.Font.Size), fu: st.fontUnits(f, e.root), rem: float64(st.rootSize(e.root)), vw: st.env.Width / 100, vh: st.env.Height / 100, zoom: 1, seesView: st.viewSeer()}
 	st.lines(&c.u, p.LineHeight, p.Font.Size, false)
 	c.u.cq = func() (float64, float64) { return st.containerUnits(e.n) }
 	wm := writingMode(e.es, p)

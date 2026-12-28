@@ -232,6 +232,7 @@ type Reset struct {
 
 	ObjectFit      string
 	ObjectPosition [2]Length
+	viewBox        *Shape // object-view-box
 
 	// Painting effects, parsed (nil: none) from the tokens below.
 	// Mask is mask-image's layers (only position, size and repeat are
@@ -429,6 +430,7 @@ type Image struct {
 	URL      string
 	Gradient []css.Token
 	Grad     *Gradient // parsed (nil if it couldn't be)
+	Density  float32   // its pixels to a CSS px, as an image-set() says (0: 1)
 	text     string    // as computed, for one that isn't just its URL
 }
 

@@ -18,7 +18,7 @@ import (
 // photo's turned as its EXIF says it was taken.
 func decodeImage(data []byte) (image.Image, string, error) {
 	img, format, err := decodeUnturned(data)
-	if err == nil && img != nil && format == "jpeg" {
+	if err == nil && img != nil && (format == "jpeg" || format == "png" || format == "webp") {
 		img = pics.Turn(img, pics.Orientation(data))
 	}
 	return img, format, err

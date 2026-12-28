@@ -1287,6 +1287,13 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 		}
 	}
 	noRatio := r.NoRatio
+	// In a turned block a picture stands: its own sizes are the other way
+	// round there.
+	stands := standsUp(b)
+	if stands {
+		nw, nh = nh, nw
+	}
+	unsized := false
 	sw, sh := s.Width, usedHeight(b, s.Height, cbH)
 	if sw.Kind == style.Stretch && cbW >= 0 {
 		sw = l.usedWidth(b, sw, cbW, cbW-b.M[1]-b.M[3]-b.B[1]-b.B[3]-b.P[1]-b.P[3], true)
@@ -1296,7 +1303,11 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 	// An image's natural size is asked for only if it matters: the
 	// engine lays the page out again when it arrives.
 	if vw, vh, vok := l.videoSize(b); vok && vw > 0 && vh > 0 {
-		nw, nh, ok, noRatio = float32(vw), float32(vh), true, false // (a video's frames size it, not its poster)
+		nw, nh, ok, noRatio = float32(vw), float32(vh), true, false
+		if stands {
+			nw, nh = nh, nw
+		}
+		// (a video's frames size it, not its poster)
 	} else if r.URL != "" && !r.Held && l.Images != nil && !(wSet && hSet) && !IsCanvasURL(r.URL) {
 		iw, ih, loaded := l.Images(r.URL)
 		if loaded && r.NoRatio && b.Node.Namespace == "svg" {
@@ -1308,7 +1319,13 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 			}
 			r.Loaded = true
 			if l.Unsized != nil {
-				r.Ratio, _ = l.Unsized(r.URL) // (as wide as there's room for)
+				r.Ratio, unsized = l.Unsized(r.URL) // (as wide as there's room for)
+			}
+			if stands {
+				nw, nh = nh, nw
+				if r.Ratio > 0 {
+					r.Ratio = 1 / r.Ratio
+				}
 			}
 		}
 		r.Failed = !loaded && iw < 0
@@ -1328,6 +1345,13 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 	if z := s.EffectiveZoom(); z != 1 && !cw && !(r.Failed && b.Node.Is(atom.Img)) {
 		nw, nh = nw*z, nh*z // (natural sizes are in unzoomed px; alt text's laid out zoomed)
 	}
+	switch {
+	case !ok || cw || ch || r.Failed || unsized:
+	case stands:
+		_, _, nh, nw, _ = s.ViewBox(nh, nw)
+	default:
+		_, _, nw, nh, _ = s.ViewBox(nw, nh)
+	}
 	if r.Control != "" && r.DefaultW == 0 && !cw {
 		nw, nh = l.controlSize(b)
 		ok = true
@@ -1339,13 +1363,17 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 	case cw:
 		ratio = s.AspectRatio // (what's in it has no say in its shape either, but its attributes do)
 		if ratio == 0 && b.Node.Is(atom.Img) {
-			ratio = attrRatio(b.Node)
+			if ratio = attrRatio(b.Node); stands && ratio > 0 {
+				ratio = 1 / ratio
+			}
 		}
 	case r.Ratio > 0:
 		ratio = r.Ratio
 	case !ok && !r.Failed && b.Node.Is(atom.Img):
 		// (not come yet: its attributes keep the shape of its place)
-		ratio = attrRatio(b.Node)
+		if ratio = attrRatio(b.Node); stands && ratio > 0 {
+			ratio = 1 / ratio
+		}
 	case ok && nh > 0 && r.Control == "" && !noRatio && !(r.Media && b.Node.Is(atom.Audio)):
 		// A control has a natural size but no natural ratio: a textarea
 		// given a width keeps its rows' height (and an audio's controls

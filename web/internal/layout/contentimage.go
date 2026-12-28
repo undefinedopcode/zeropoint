@@ -21,12 +21,13 @@ func contentImage(s *style.Style) *style.Image {
 
 // showing is what shows im: its picture, or a gradient, which has no size
 // of its own.
-func (b *builder) showing(im *style.Image) *Replaced {
+func (b *builder) showing(s *style.Style, im *style.Image) *Replaced {
 	if im.URL == "" {
 		return &Replaced{Grad: im.Grad}
 	}
-	b.sized(im.URL)
-	return &Replaced{URL: im.URL}
+	url := pictureURL(s, im)
+	b.sized(url)
+	return &Replaced{URL: url, Density: im.Density}
 }
 
 // shownImage is an image's size as it was when boxes were made for it: an
@@ -63,11 +64,11 @@ func (b *builder) imagesMoved(was []shownImage) bool {
 // couldn't be loaded: as big as it is, whatever s says; a gradient fills
 // the box it's in.
 func (b *builder) picture(s *style.Style, im *style.Image) *Box {
-	rep := b.showing(im)
+	rep := b.showing(s, im)
 	is := style.Anonymous(s, style.DisplayInlineBlock)
 	if im.URL == "" {
 		is.Width, is.Height = style.Pct(100), style.Pct(100)
-	} else if now := b.imageNow(im.URL); !now.ok && now.w < 0 {
+	} else if now := b.imageNow(rep.URL); !now.ok && now.w < 0 {
 		return nil
 	}
 	return &Box{Kind: Atomic, Style: is, Replaced: rep, Anonymous: true}
@@ -88,7 +89,7 @@ func (b *builder) markerImage(s, ms *style.Style) *Box {
 	if p == nil {
 		return nil
 	}
-	if ratio, un := b.unsized(im.URL); un {
+	if ratio, un := b.unsized(p.Replaced.URL); un {
 		half := ms.Font.Size / 2
 		p.Style.Width, p.Style.Height = style.Px(half), style.Px(half)
 		if ratio > 0 {

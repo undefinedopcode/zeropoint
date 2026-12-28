@@ -416,9 +416,36 @@ func parseJPEG(data []byte) (orient int, err error) {
 	}
 }
 
-// Orientation is how a JPEG's to be turned to be shown, 1 to 8 (1: as
-// it is, and for any other image).
+// Orientation is how a JPEG, PNG or WebP's to be turned to be shown, 1 to
+// 8 (1: as it is, and for any other image).
 func Orientation(data []byte) int {
+	switch {
+	case bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
+		// (its eXIf chunk, if that's before its pixels)
+		for p := data[8:]; len(p) >= 12; {
+			n := uint64(binary.BigEndian.Uint32(p))
+			if n+12 > uint64(len(p)) || string(p[4:8]) == "IDAT" {
+				break
+			}
+			if string(p[4:8]) == "eXIf" {
+				return max(1, exifOrientation(p[8:8+n]))
+			}
+			p = p[n+12:]
+		}
+		return 1
+	case len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP":
+		for p := data[12:]; len(p) >= 8; {
+			n := uint64(binary.LittleEndian.Uint32(p[4:]))
+			if n+8 > uint64(len(p)) {
+				break
+			}
+			if string(p[:4]) == "EXIF" {
+				return max(1, exifOrientation(bytes.TrimPrefix(p[8:8+n], []byte("Exif\x00\x00"))))
+			}
+			p = p[min(n+n&1+8, uint64(len(p))):]
+		}
+		return 1
+	}
 	if len(data) < 2 || data[0] != 0xff || data[1] != 0xd8 {
 		return 1
 	}

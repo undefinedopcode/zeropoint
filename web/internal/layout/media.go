@@ -6,6 +6,7 @@ import (
 
 	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
 	"golang.org/x/net/html/atom"
 )
 
@@ -59,4 +60,12 @@ func (pt *painter) media(b *Box, x, y, w, h float32) {
 	if ok {
 		pt.p.Within(x+pt.dx, y+pt.dy, w, h, func(p *zp.Painter) { f.PaintMedia(b.Node, p, x+pt.dx, y+pt.dy) })
 	}
+}
+
+// pictureURL is the URL of im, one of the pictures of a box styled s.
+func pictureURL(s *style.Style, im *style.Image) string {
+	if im.URL == "" || s.ImageOrientation != "none" || strings.HasPrefix(im.URL, "data:image/svg") {
+		return im.URL
+	}
+	return AsIs + im.URL
 }

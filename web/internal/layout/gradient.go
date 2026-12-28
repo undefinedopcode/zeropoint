@@ -2,6 +2,7 @@ package layout
 
 import (
 	"math"
+	"sort"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 )
@@ -102,10 +103,12 @@ func resolveStops(grad *style.Gradient, length float64) []gstop {
 		}
 		if n := len(out); !legacy && n > 0 && s.pos > out[n-1].pos {
 			// Blended in another space: in short straight steps.
-			const steps = 32
+			// (Their ends too: what a colour hasn't, it takes from the one
+			// it's blended with, on each side.)
+			const steps = 128
 			prev := out[n-1]
 			out[n-1].hint = -1
-			for k := 1; k < steps; k++ {
+			for k := 0; k <= steps; k++ {
 				u := float64(k) / steps
 				out = append(out, gstop{pos: prev.pos + u*(s.pos-prev.pos), c: premulColor(grad.Mix(last, s.c, hinted(u, prev.hint))), hint: -1})
 			}
@@ -140,11 +143,10 @@ func colorAt(stops []gstop, t float64) [4]float64 {
 	if t <= stops[0].pos {
 		return stops[0].c
 	}
-	for i := 1; i < len(stops); i++ {
+	// (the first that's not before it)
+	i := 1 + sort.Search(len(stops)-1, func(i int) bool { return !(t > stops[i+1].pos) })
+	if i < len(stops) {
 		a, b := stops[i-1], stops[i]
-		if t > b.pos {
-			continue
-		}
 		if b.pos <= a.pos {
 			return b.c
 		}
@@ -213,6 +215,9 @@ func gradientPixels(g *style.Gradient, w, h float64, pw, ph int) []byte {
 	}
 	first, last := stops[0].pos, stops[len(stops)-1].pos
 	period := last - first
+	if g.Repeating && !(period > 0) { // (all of it's the last colour)
+		stops = stops[len(stops)-1:]
+	}
 	sx, sy := w/float64(pw), h/float64(ph)
 	for py := range ph {
 		y := (float64(py) + 0.5) * sy

@@ -14,6 +14,10 @@ import (
 func (pt *painter) borderImage(x, y, w, h float32, b *Box, sd [4]side) bool {
 	s := b.Style
 	im, bi := s.BorderImage, s.BorderImageParts()
+	if u := pictureURL(s, im); u != im.URL {
+		as := *im
+		as.URL, im = u, &as
+	}
 	// The image's area: the border box, and what it's outset by.
 	size := func(v style.BorderImageSize, bw, base float32) float32 {
 		if v.IsLen {
@@ -44,6 +48,9 @@ func (pt *painter) borderImage(x, y, w, h float32, b *Box, sd [4]side) bool {
 		}
 		if iw <= 0 || ih <= 0 {
 			return false
+		}
+		if im.Density > 0 {
+			iw, ih = iw/im.Density, ih/im.Density
 		}
 		nw, nh = iw, ih
 	} else if im.Grad == nil {
@@ -134,6 +141,10 @@ func (pt *painter) borderImage(x, y, w, h float32, b *Box, sd [4]side) bool {
 					if len(ys) > 1 && ry != "space" {
 						y0, y1 := roundf(r.Y), roundf(r.Y+r.H)
 						r.Y, r.H = y0, y1-y0
+					}
+					img := img
+					if b.Style.PixelatedImages() {
+						img = pixelatedSource(img, r.W, r.H)
 					}
 					pt.t.List.AddImage(render.Image{Rect: r, Src: img, Opacity: pt.t.Opacity})
 				}

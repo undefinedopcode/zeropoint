@@ -715,7 +715,7 @@ func (pt *painter) bgLayerArea(l *style.BgLayer, b *Box, x, y, w, h float32, c c
 	if cw <= 0 || ch <= 0 || !pt.visible(cx, cy, cw, ch) {
 		return
 	}
-	im, px, py, tw, th, ok := pt.bgImage(l, ox, oy, ow, oh, cx, cy, cw, ch)
+	im, px, py, tw, th, ok := pt.bgImage(b, l, ox, oy, ow, oh, cx, cy, cw, ch)
 	if !ok {
 		return
 	}
@@ -757,20 +757,24 @@ func (pt *painter) bgLayerArea(l *style.BgLayer, b *Box, x, y, w, h float32, c c
 
 // bgImage is a background (or mask) layer's image for an origin box and
 // a clip box (in the document): where its first tile is, and how big.
-func (pt *painter) bgImage(l *style.BgLayer, ox, oy, ow, oh, cx, cy, cw, ch float32) (im render.Image, px, py, tw, th float32, ok bool) {
+func (pt *painter) bgImage(b *Box, l *style.BgLayer, ox, oy, ow, oh, cx, cy, cw, ch float32) (im render.Image, px, py, tw, th float32, ok bool) {
 	// Its natural size, if any: maybe only one way, or only a ratio.
 	var nw, nh, ratio float32
-	if l.Image.URL != "" {
+	url := pictureURL(b.Style, &l.Image)
+	if url != "" {
 		var ok bool
-		nw, nh, ok = pt.images.Natural(l.Image.URL)
+		nw, nh, ok = pt.images.Natural(url)
 		if !ok {
 			return im, 0, 0, 0, 0, false
 		}
 		if nw > 0 && nh > 0 {
 			ratio = nw / nh
 		}
+		if d := l.Image.Density; d > 0 {
+			nw, nh = nw/d, nh/d
+		}
 		if si, ok := pt.images.(SizelessImages); ok {
-			if w, h, r, sizeless := si.Sizeless(l.Image.URL); sizeless {
+			if w, h, r, sizeless := si.Sizeless(url); sizeless {
 				nw, nh, ratio = w, h, r
 			}
 		}
@@ -819,12 +823,15 @@ func (pt *painter) bgImage(l *style.BgLayer, ox, oy, ow, oh, cx, cy, cw, ch floa
 	}
 	tile := pt.dev(px, py, tw, th)
 	var src *render.ImageSource
-	if l.Image.URL != "" {
-		d := pt.images.Pixels(l.Image.URL, int(math.Ceil(float64(tile.W))), int(math.Ceil(float64(tile.H))))
+	if url != "" {
+		d := pt.images.Pixels(url, int(math.Ceil(float64(tile.W))), int(math.Ceil(float64(tile.H))))
 		if d == nil {
 			return im, 0, 0, 0, 0, false
 		}
 		src = canvasx.Source(d)
+		if b.Style.PixelatedImages() {
+			src = pixelatedSource(src, tile.W, tile.H)
+		}
 	} else {
 		src = pt.gradient(l.Image.Grad, tw, th, tile.W, tile.H)
 	}

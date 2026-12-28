@@ -38,15 +38,12 @@ type Gradient struct {
 // Legacy says whether g is blended in sRGB, as gradients of the old
 // colour syntaxes are unless they say otherwise.
 func (g *Gradient) Legacy() bool {
-	if g.method {
-		return g.space == spRGB
-	}
 	for _, s := range g.Stops {
-		if _, wide := s.Color.spaced(); wide && !s.Hint {
+		if c, wide := s.Color.spaced(); wide && !s.Hint && (!g.method || c.none != 0) {
 			return false
 		}
 	}
-	return true
+	return !g.method || g.space == spRGB
 }
 
 // Mix is t of the way from a to b, as g blends them.

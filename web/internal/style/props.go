@@ -185,30 +185,13 @@ func (c *computer) image(v []css.Token) (*Image, bool) {
 				return a, true
 			}
 		case t.Value == "image-set" || t.Value == "-webkit-image-set":
-			// The first candidate.
 			text, ok := imageSetText(v[:next], c)
 			if !ok {
 				return nil, false
 			}
-			for _, part := range css.SplitTop(inner, css.Comma) {
-				part = css.TrimWS(part)
-				for _, a := range part {
-					if a.Kind == css.String {
-						return &Image{URL: c.resolveURL(a.Value), text: text}, true
-					}
-				}
-				if im, ok := c.image(part[:1]); ok && im != nil {
-					im.text = text
-					return im, true
-				}
-				if len(part) > 0 && part[0].Kind == css.Function {
-					_, n := css.Block(part, 0)
-					if im, ok := c.image(part[:n]); ok && im != nil {
-						im.text = text
-						return im, true
-					}
-				}
-			}
+			im := c.fromSet(css.SplitTop(inner, css.Comma))
+			im.text = text
+			return im, true
 		}
 	}
 	return nil, false
@@ -1528,7 +1511,7 @@ func (b *Background) layers(n int) []BgLayer {
 // trimLayers drops a list of only "none" images.
 func trimLayers(ls []BgLayer) []BgLayer {
 	for _, l := range ls {
-		if l.Image.URL != "" || l.Image.Gradient != nil {
+		if l.Image.URL != "" || l.Image.Gradient != nil || l.Image.text != "" {
 			return ls
 		}
 	}

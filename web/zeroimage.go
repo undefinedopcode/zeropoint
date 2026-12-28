@@ -179,7 +179,8 @@ func (z *Zero) asIsImage(im *zeroImage, u string) {
 		*im = *of
 		im.raw, im.coming = nil, false
 		im.used, im.layout, im.waiters, im.sized = used, asked, waiters, nil
-		if of.data != nil && of.orient > 1 && (of.from == nil || page == nil || sameOrigin(of.from, page)) {
+		_, let := z.corsImages[u]
+		if of.data != nil && of.orient > 1 && (let || of.from == nil || page == nil || sameOrigin(of.from, page)) {
 			w, h, pix := of.data.Pixels()
 			w, h, pix = unturn(w, h, pix, of.orient)
 			im.data, im.w, im.h = zp.NewImageRGBA(w, h, pix), w, h

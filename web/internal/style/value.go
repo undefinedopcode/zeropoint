@@ -134,6 +134,7 @@ func fmtF(f float32) string {
 type units struct {
 	em, rem float64 // font sizes
 	vw, vh  float64 // a hundredth of the viewport
+	scale   float64 // the screen's pixels to a CSS px (0: 1)
 	// seesView, if set, is told when they're asked for.
 	seesView func()
 	upright  bool    // the lines are vertical: vi is of its height, vb of its width

@@ -13,6 +13,7 @@ package layout
 import (
 	"math"
 
+	"github.com/undefinedopcode/zeropoint/internal/render"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 	"golang.org/x/net/html/atom"
 )
@@ -474,4 +475,43 @@ func (pg *Page) Rtl() bool {
 		return rtl(b)
 	}
 	return rtl(pg.Root)
+}
+
+// standsUp says whether b is a picture in a turned block: it's drawn
+// upright, whatever way the lines run.
+func standsUp(b *Box) bool {
+	r := b.Replaced
+	return r != nil && b.vstyle != nil && r.Control == "" && r.Symbol == "" && r.Pic == nil && r.Grad == nil &&
+		!(r.Failed || b.Node == nil || b.Node.Framed() || b.Node.Is(atom.Audio))
+}
+
+// stand draws into the content box x, y, w, h (in the document) of a
+// picture in a turned block, turned back: draw is given the box's size as
+// it's seen, its top left at x, y as well.
+func (pt *painter) stand(b *Box, x, y, w, h float32, draw func(w, h float32)) {
+	l := pt.t.List
+	c := cornersOf(b, b.W, b.H).inset(b.B[0]+b.P[0], b.B[1]+b.P[1], b.B[2]+b.P[2], b.B[3]+b.P[3])
+	r := pt.dev(x, y, w, h)
+	if !c.zero() {
+		l.PushClip(c.clip(r, pt.t.Scale))
+		defer l.PopClip()
+	}
+	outer := l.Clip()
+	mark := l.Mark()
+	ly := l.BeginLayer(render.Rect{})
+	l.ResetClip(render.Clip{Rect: render.Rect{X: -1e6, Y: -1e6, W: 2e6, H: 2e6}})
+	pt.stood = true
+	draw(h, w)
+	pt.stood = false
+	l.PopClip()
+	at := &l.Layers[ly]
+	if at.Rect = l.Bounds(mark); !at.Rect.Empty() {
+		if way, _ := turnedIn(b); way < 0 {
+			at.Transform = [6]float32{0, 1, -1, 0, r.X + r.W + r.Y, r.Y - r.X}
+		} else {
+			at.Transform = [6]float32{0, -1, 1, 0, r.X - r.Y, r.Y + r.H + r.X}
+		}
+	}
+	at.Clip = outer
+	l.EndLayer(ly, 1)
 }

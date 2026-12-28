@@ -841,7 +841,7 @@ func (b *builder) replaced(n *dom.Node, s *style.Style) *Replaced {
 		return nil
 	}
 	if im := contentImage(s); im != nil && n.Namespace == "" {
-		return b.showing(im)
+		return b.showing(s, im)
 	}
 	if n.Namespace == "svg" && n.Tag == "svg" {
 		r := &Replaced{DefaultW: 300, DefaultH: 150}

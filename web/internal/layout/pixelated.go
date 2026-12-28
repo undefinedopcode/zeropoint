@@ -25,29 +25,29 @@ func pixelatedSource(src *render.ImageSource, w, h float32) *render.ImageSource 
 	if src == nil || src.W <= 0 || src.H <= 0 || len(src.Pix) < 4*src.W*src.H {
 		return src
 	}
-	k := int(min(w/float32(src.W), h/float32(src.H)) + 0.5)
-	k = min(k, maxPixelated/src.W, maxPixelated/src.H, 255)
-	if k < 2 {
+	kx, ky := int(w/float32(src.W)+0.5), int(h/float32(src.H)+0.5)
+	kx, ky = max(1, min(kx, maxPixelated/src.W, 255)), max(1, min(ky, maxPixelated/src.H, 255))
+	if kx < 2 && ky < 2 {
 		return src
 	}
-	id := src.ID | uint64(k)<<56 // (its own texture; IDs are far smaller)
+	id := src.ID | uint64(kx)<<56 | uint64(ky)<<48 // (its own texture; IDs are far smaller)
 	pixelated.Lock()
 	defer pixelated.Unlock()
 	if s := pixelated.m[id]; s != nil && s.Version == src.Version {
 		return s
 	}
-	W, H := src.W*k, src.H*k
+	W, H := src.W*kx, src.H*ky
 	pix := make([]byte, 4*W*H)
 	for y := range src.H {
-		row := pix[4*W*y*k:]
+		row := pix[4*W*y*ky:]
 		for x := range src.W {
 			px := src.Pix[4*(y*src.W+x) : 4*(y*src.W+x)+4]
-			for i := range k {
-				copy(row[4*(x*k+i):], px)
+			for i := range kx {
+				copy(row[4*(x*kx+i):], px)
 			}
 		}
-		for i := 1; i < k; i++ {
-			copy(pix[4*W*(y*k+i):4*W*(y*k+i+1)], row[:4*W])
+		for i := 1; i < ky; i++ {
+			copy(pix[4*W*(y*ky+i):4*W*(y*ky+i+1)], row[:4*W])
 		}
 	}
 	if pixelated.m == nil || len(pixelated.m) >= 64 {
