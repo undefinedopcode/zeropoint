@@ -70,6 +70,8 @@ console.jsonl  the same, a JSON object each
 network.har    the requests (HAR 1.2: other browsers' developer tools open it)
 performance.json  what it spent its time on, if that was recorded (Chrome's
                devtools and ui.perfetto.dev open it)
+storage.json   what it has stored (names and sizes; the values only in a trace
+               saved with secrets)
 css.json       the page's CSS that the engine didn't take
 page.html      the page as it was, each element with its box and styles (data-zp)
 page.png       what it looked like, if it was pictured
@@ -205,6 +207,7 @@ func (z *Zero) SaveTrace(w io.Writer, o TraceOptions) error {
 			add("performance.json", b)
 		}
 	}
+	add("storage.json", z.storageJSON(o.Secrets))
 	add("page.html", []byte(html))
 	if o.Picture != nil {
 		var b bytes.Buffer

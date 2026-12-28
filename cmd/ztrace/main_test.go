@@ -28,6 +28,7 @@ func TestTrace(t *testing.T) {
 		"console.jsonl": `{"level":"error","text":"failed after 12 ms"}` + "\n" + `{"level":"error","text":"failed after 15 ms"}` + "\n" + `{"level":"log","text":"fine"}` + "\n",
 		"css.json":      `[{"decl":"made-up: 1","count":3,"where":[".a  https://a.test/s.css"]}]`,
 		"network.har":   har,
+		"storage.json":  `[{"Kind":"cookies","Of":"https://a.test","Count":7}]`,
 		"performance.json": `{"tookMs":900,"traceEvents":[{"name":"task","ph":"X","ts":1000,"dur":300000,"tid":1},
 {"name":"forced layout","ph":"X","ts":2000,"dur":7000,"tid":1,"args":{"what":"https://a.test/app.js:3:9"}}],"functions":[{"name":"churn","at":"https://a.test/app.js:1","selfMs":250,"totalMs":290}]}`,
 	} {
@@ -48,7 +49,7 @@ func TestTrace(t *testing.T) {
 	}
 	s := out(z, h)
 	for _, want := range []string{"A [31mpage", "Errors in the console: 2", "2× failed after 12 ms", "3× made-up: 1", "1 blocked, 1 failed", "ads.test",
-		"300 ms  at 1 ms     task", "1×  https://a.test/app.js:3:9", "churn", "Only in chrome.har: 1", "more.css", "Only in t.zip: 1", "404, not 200  GET https://a.test/app.js"} {
+		"300 ms  at 1 ms     task", "1×  https://a.test/app.js:3:9", "churn", "7 in cookies", "Only in chrome.har: 1", "more.css", "Only in t.zip: 1", "404, not 200  GET https://a.test/app.js"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("no %q in\n%s", want, s)
 		}

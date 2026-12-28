@@ -56,8 +56,9 @@ type Zero struct {
 	navDoc *zeroDoc
 	// hadPage: it's shown a page, not just the blank it began with.
 	hadPage bool
-	con     consoleBuf   // the console's lines (zconsole.go)
-	net     netLog       // its requests (netrecord.go)
+	con     consoleBuf // the console's lines (zconsole.go)
+	net     netLog     // its requests (netrecord.go)
+	store   siteStore
 	rec     perfRecorder // the devtools' recording (perfrecord.go)
 	ins     inspector    // what devtools show of its page (inspect.go)
 	fetch   Fetcher

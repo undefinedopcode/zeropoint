@@ -80,6 +80,10 @@ type trace struct {
 	css     []refused
 	entries []entry
 	perf    *perf
+	stored  []struct {
+		Kind, Of, Name string
+		Count, Bytes   int
+	}
 }
 
 type perfEvent struct {
@@ -149,6 +153,11 @@ func read(name string) (*trace, error) {
 	if b := part("performance.json"); b != nil {
 		tr.perf = &perf{}
 		if err := json.Unmarshal(b, tr.perf); err != nil {
+			return nil, err
+		}
+	}
+	if b := part("storage.json"); b != nil {
+		if err := json.Unmarshal(b, &tr.stored); err != nil {
 			return nil, err
 		}
 	}
@@ -328,6 +337,13 @@ func (r report) summary(tr *trace) {
 		})
 	}
 	r.requests(tr)
+	if n := len(tr.stored); n > 0 {
+		r.head("Stored: %d places", n)
+		r.rows(n, func(i int) string {
+			s := tr.stored[i]
+			return fmt.Sprintf("%5d in %-9s %s  %s", s.Count, s.Kind, plain(s.Of, r.wide), plain(s.Name, r.wide))
+		})
+	}
 	if tr.perf != nil {
 		r.perf(tr.perf)
 	}

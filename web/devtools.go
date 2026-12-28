@@ -33,16 +33,17 @@ type DevTools struct {
 	// says (Zero.SaveTrace, or Zero.HAR), secrets with what lets others
 	// be them left in.
 	Save func(z *Zero, har, secrets bool)
-	Tab  string // the panel shown: DevElements, DevConsole, DevNetwork or DevPerformance
+	Tab  string // the panel shown: one of the Dev constants
 
 	net      devNet
 	els      devElements
 	perf     devPerf
+	store    devStore
 	asked    atomic.Bool // the page's menu asked to inspect
 	hooked   *Zero
 	saveMenu bool
 	watched  *Zero // it's been asked to keep bodies
-	seen     [4]uint64
+	seen     [5]uint64
 
 	prompt   string
 	history  []string
@@ -67,11 +68,12 @@ const (
 	DevPerformance = "performance"
 	DevConsole     = "console"
 	DevNetwork     = "network"
+	DevStorage     = "storage"
 )
 
 // NewDevTools is a closed DevTools whose elements' IDs start with id.
 func NewDevTools(id string) *DevTools {
-	d := &DevTools{ID: id, Ratio: 0.55, Shown: map[string]bool{}, Tab: DevConsole, net: newDevNet(id), els: newDevElements(id)}
+	d := &DevTools{ID: id, Ratio: 0.55, Shown: map[string]bool{}, Tab: DevConsole, net: newDevNet(id), els: newDevElements(id), store: newDevStore(id)}
 	d.Filter.ID = id + ".filter"
 	for _, k := range DevToolsKinds {
 		d.Shown[k.Key] = k.Key != "trace"
@@ -97,7 +99,7 @@ func (d *DevTools) Event(z *Zero, ev zp.Event) bool {
 	if d.Filter.Event(ev) {
 		return true
 	}
-	if d.netEvent(z, ev) || d.elementsEvent(z, ev) || d.perfEvent(z, ev) {
+	if d.netEvent(z, ev) || d.elementsEvent(z, ev) || d.perfEvent(z, ev) || d.storeEvent(z, ev) {
 		return true
 	}
 	switch e := ev.(type) {
@@ -311,8 +313,11 @@ func (d *DevTools) Changed(z *Zero) bool {
 }
 
 // now is what's changed as there's more to show.
-func (d *DevTools) now(z *Zero) [4]uint64 {
-	return [4]uint64{z.ConsoleSeq(), z.RequestsSeq(), z.inspectSeq(), z.perfSeq()}
+func (d *DevTools) now(z *Zero) [5]uint64 {
+	if d.Open && d.Tab == DevStorage {
+		z.storeLook(d.store.area, false) // (what it finds, the next asking sees)
+	}
+	return [5]uint64{z.ConsoleSeq(), z.RequestsSeq(), z.inspectSeq(), z.perfSeq(), z.storeSeq()}
 }
 
 // Panel is the devtools panel alone (for apps that place it themselves).
@@ -322,22 +327,27 @@ func (d *DevTools) Panel(t *zp.Theme, z *Zero) *zp.El {
 	if z != nil {
 		d.seen = d.now(z)
 	}
-	top := zp.Row(zp.Segmented(t, id+".tab", []zp.Option{{Value: DevElements, Label: "Elements"}, {Value: DevConsole, Label: "Console"}, {Value: DevNetwork, Label: "Network"}, {Value: DevPerformance, Label: "Performance"}}, d.Tab).Shrink(0), zp.Spacer()).
+	// (the panels' names scroll when it's narrow: the buttons stay)
+	tabs := zp.Segmented(t, id+".tab", []zp.Option{{Value: DevElements, Label: "Elements"}, {Value: DevConsole, Label: "Console"},
+		{Value: DevNetwork, Label: "Network"}, {Value: DevPerformance, Label: "Performance"}, {Value: DevStorage, Label: "Storage"}}, d.Tab).Shrink(0)
+	top := zp.Row(zp.Scroll(zp.Row(tabs)).ScrollAxes(true, false).EdgeFade(24, t.Window).Grow(1).Basis(zp.Px(0)).MinW(zp.Px(0))).
 		Gap(6).Align(zp.Center).Padding(4, 8).Shrink(0)
 	if d.Save != nil && z != nil {
 		top.Kids(zp.SplitButton(t, id+".save", zp.Text("Save trace"), d.saveMenu, zp.Menu(t,
 			zp.MenuItem(t, id+".save", "Save trace…", ""),
 			zp.MenuItem(t, id+".save.secrets", "Save trace with cookies and tokens…", ""),
 			zp.MenuItem(t, id+".save.har", "Save the requests alone (HAR)…", ""))).
-			Tooltip("Save the console, the requests and the page in one file"))
+			Tooltip("Save the console, the requests and the page in one file").Shrink(0))
 	}
-	top.Kids(zp.IconButton(t, id+".close", zp.IconClose).Tooltip("Close devtools (F12)"))
+	top.Kids(zp.IconButton(t, id+".close", zp.IconClose).Tooltip("Close devtools (F12)").Shrink(0))
 	body := []*zp.El{}
 	switch d.Tab {
 	case DevNetwork:
 		body = append(body, d.netPanel(t, z))
 	case DevPerformance:
 		body = append(body, d.perfPanel(t, z))
+	case DevStorage:
+		body = append(body, d.storePanel(t, z))
 	case DevElements:
 		body = append(body, d.elementsPanel(t, z))
 	default:
