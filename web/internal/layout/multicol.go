@@ -229,7 +229,26 @@ func (bk *breaks) cut(y float32) (stop, next float32) {
 // columns (or as many as its height ownH, if it has one, needs), and
 // gives their height.
 func (l *Layout) balance(b *Box, flowH, ownH float32, n int, cw, gap float32) float32 {
-	return balance(b, flowH, ownH, n, cw, gap, nil)
+	h := balance(b, flowH, ownH, n, cw, gap, nil)
+	// Its baselines are where the columns put them.
+	b.Baseline, b.LastBaseline = b.cols.down(b.Baseline), b.cols.down(b.LastBaseline)
+	return h
+}
+
+// down is where y, from the box's top with its content in one column, is
+// in its columns (< 0: nowhere).
+func (cs *columns) down(y float32) float32 {
+	if y < 0 {
+		return y
+	}
+	at := y
+	for _, p := range cs.pieces {
+		if p.start > y {
+			break
+		}
+		at = y - p.start + p.out
+	}
+	return at
 }
 
 // balance is Layout.balance; room, if not nil, breaks the columns

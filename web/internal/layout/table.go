@@ -986,6 +986,7 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 
 	// Cells: laid out at their full height, their content aligned in it.
 	b.Baseline, b.LastBaseline = -1, -1
+	based := false
 	for _, c := range tg.cells {
 		cb := c.b
 		chz := cb.B[1] + cb.B[3] + cb.P[1] + cb.P[3]
@@ -1032,8 +1033,15 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 			cb.X = innerW - cb.X - cb.W
 		}
 		cb.Y = rowY[c.row] - rowY[c.row]
-		if c.row == 0 && b.Baseline < 0 && cb.Baseline >= 0 {
-			b.Baseline = gy + rowY[0] + cb.Baseline
+		// The first row's: its cells' aligned by theirs, or else the bottom
+		// of what's in them.
+		if c.row == 0 {
+			if valign(cb) == "baseline" && base[0] >= 0 && cb.Baseline >= 0 {
+				b.Baseline = gy + rowY[0] + base[0]
+				based = true
+			} else if !based {
+				b.Baseline = max(b.Baseline, gy+rowY[0]+cb.H-cb.P[2]-cb.B[2])
+			}
 		}
 	}
 	if b.Baseline < 0 && nr > 0 {

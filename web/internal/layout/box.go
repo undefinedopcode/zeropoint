@@ -135,6 +135,10 @@ type Box struct {
 	// Baseline is the first line's baseline from the border box's top,
 	// and LastBaseline the last's; -1 when there are no lines.
 	Baseline, LastBaseline float32
+	// lineUp is how much higher than its last an inline-block's own is, if
+	// what it has last is a flex or grid container (whose first it is), a
+	// scroller or a table (its bottom).
+	lineUp float32
 
 	// margin collapsing state (block layout)
 	top, bottom  mstrut

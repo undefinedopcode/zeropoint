@@ -88,6 +88,37 @@ func TestFlexBalance(t *testing.T) {
 	}
 }
 
+// Baselines, where Chrome 159 has them: the tops of the elements of class t.
+func TestBaselines(t *testing.T) {
+	const items = `<div class=t>one</div><div class=t style="font-size:30px;line-height:40px">two<br>lines</div><div class=t style="height:15px;width:10px"></div>`
+	const big = `<div class=t style="font-size:50px;line-height:60px">x</div>`
+	z := scripted(t, onePage(`<!doctype html><style>body{margin:0;font:16px/20px Arial}.f{display:flex;align-items:baseline}.l{align-items:last baseline}.i{display:inline-block}</style><div id=x></div>`), "https://e.com/")
+	for _, c := range []struct{ html, want string }{
+		{`<div class=f>` + items + `</div>`, "15,0,15"},
+		{`<div class="f l" style="height:150px">` + items + `</div>`, "125,70,125"},
+		{`<div class=f style="flex-wrap:wrap-reverse;height:150px">` + items + `</div>`, "85,70,85"},
+		{`<div class=f>` + big + `<div class=t><div>a</div><div>b</div></div></div>`, "0,32"},
+		{`<div class="f l">` + big + `<div class=t><div>a</div><div>b</div></div></div>`, "0,12"},
+		{`<div class=f>` + big + `<div class=t style="contain:layout">a<br>b</div></div>`, "0,7"},
+		{`<div class=f>` + big + `<div class=t><input style="display:block"></div></div>`, "0,32"},
+		{`<div class=f>` + big + `<div class=t><details><summary>a</summary>b</details></div></div>`, "0,32"},
+		{`<span class=t>z</span><div class=i><div>a</div><div>b</div></div>`, "21"},
+		{`<span class=t>z</span><div class=i><div class=f>a<br>b</div></div>`, "1"},
+		{`<span class=t>z</span><div class=i><div style="overflow:hidden;height:80px">a</div></div>`, "66"},
+		{`<table cellspacing=0 cellpadding=0><tr style="vertical-align:baseline"><td style="font-size:50px;line-height:60px">x<td><div class=t><div>a</div></div></table>`, "32"},
+	} {
+		if got := eval(t, z, `(x.innerHTML = `+"`"+c.html+"`"+`, [...x.querySelectorAll('.t')].map(e => Math.round(e.getBoundingClientRect().top)).join())`); got != c.want {
+			t.Errorf("%s\n got %s\nwant %s", c.html, got, c.want)
+		}
+	}
+	// Columns, as wide as they're filled with.
+	for _, c := range [][2]string{{"column-count:2", "136"}, {"column-width:100px;column-count:2", "216"}, {"column-width:100px", "100"}} {
+		if got := eval(t, z, `(x.innerHTML = '<div id=c style="float:left;`+c[0]+`"><div style="width:60px;height:10px"></div><div style="width:30px;height:10px"></div></div>', c.offsetWidth)`); got != c[1] {
+			t.Errorf("%s: %s wide, want %s", c[0], got, c[1])
+		}
+	}
+}
+
 // The width a box takes from a known height follows that when it changes.
 func TestKnownHeightChanges(t *testing.T) {
 	z := scripted(t, onePage(`<!doctype html><style>body{margin:0}</style><div id=o style="height:100px"><div style="height:100%"><div id=x style="float:left;height:100%">`+

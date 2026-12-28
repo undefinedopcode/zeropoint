@@ -54,6 +54,7 @@ type Layout struct {
 
 	intrinsic map[widthKey][2]float32
 	hung      map[*Box]bool // (hangs)
+	bases     map[baseKey][2]float32
 	heights   map[hkey]float32
 	fonts     map[*style.Style]text.Style
 	// measuring > 0: laying out only to measure (in heightAt); what's
@@ -203,7 +204,7 @@ func (l *Layout) holdImages() func() {
 
 // Run lays out root in a viewport w by h.
 func (l *Layout) Run(root *Box, w, h float32) *Page {
-	l.intrinsic, l.hung = map[widthKey][2]float32{}, nil
+	l.intrinsic, l.hung, l.bases = map[widthKey][2]float32{}, nil, nil
 	l.heights = map[hkey]float32{}
 	l.fonts, l.lms, l.marks = nil, nil, nil // styles may have changed in place
 	p := &Page{Root: root, W: w, H: h, Height: h, Width: w, Current: -1}
@@ -566,7 +567,7 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 	if isMulticol(b) {
 		ncols, lw, colGap = columnsIn(s, w)
 	}
-	b.Baseline, b.LastBaseline = -1, -1
+	b.Baseline, b.LastBaseline, b.lineUp = -1, -1, 0
 	b.Lines = nil
 
 	// The height children's percentages are of.
@@ -631,6 +632,7 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 		contentH = ownH
 		b.top, b.bottom = b.strut(0), b.strut(2)
 		b.selfCollapse = false
+		l.controlBaseline(b, ownH)
 	case isFlex(b) || isGrid(b):
 		contentH = l.flexGrid(b, w, ownH, pct, cbH)
 	case isTable(b):
@@ -671,6 +673,7 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 		if ownH >= 0 && pct < 0 && ncols == 0 {
 			contentH = ownH
 		}
+		b.passBaselines()
 	}
 	if ncols > 0 {
 		contentH = l.balance(b, contentH, ownH, ncols, lw, colGap)
@@ -724,7 +727,13 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 	}
 	// An inline-block's baseline is its last line's, unless it clips.
 	if b.Kind == Atomic && (s.OverflowX != "visible" || s.OverflowY != "visible") && !isFlex(b) && !isGrid(b) && !isTable(b) {
-		b.LastBaseline = -1
+		b.LastBaseline, b.lineUp = -1, 0
+	}
+	if strings.Contains(s.Contain, "layout") || s.Contain == "strict" || s.Contain == "content" ||
+		s.ContentVisibility != "" && s.ContentVisibility != "visible" {
+		b.Baseline, b.LastBaseline, b.lineUp = -1, -1, 0
+	} else if b.Replaced == nil && scrolls(b) {
+		b.Baseline, b.LastBaseline = min(b.Baseline, b.H), min(b.LastBaseline, b.H) // (however far it's scrolled)
 	}
 	if alignsBlock(b) {
 		if d := alignContent(s.AlignContent, b.H-vt-free); d != 0 {
@@ -826,6 +835,26 @@ func (l *Layout) inlineContent(b *Box) bool {
 		}
 	}
 	return true
+}
+
+// passBaselines gives b the first and last baselines of its blocks.
+func (b *Box) passBaselines() {
+	for _, c := range b.Children {
+		if c.Kind != Block || outOfFlow(c) || c.Node != nil && c.Node.Is(atom.Legend) && b.Node != nil && b.Node.Is(atom.Fieldset) {
+			continue
+		}
+		if b.Baseline < 0 && c.Baseline >= 0 {
+			b.Baseline = c.Y + c.Baseline
+		}
+		if c.LastBaseline >= 0 {
+			b.LastBaseline = c.Y + c.LastBaseline
+			switch b.lineUp = c.LastBaseline - c.lineBase(); {
+			case isFlex(c) || isGrid(c):
+			case scrolls(c) || isTable(c):
+				b.lineUp = c.LastBaseline - c.H
+			}
+		}
+	}
 }
 
 // blocks lays out b's block-level children one below the other,

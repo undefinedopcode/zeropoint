@@ -178,6 +178,9 @@ const (
 	AlignFlexEnd
 	AlignCenter
 	AlignStretch
+	// (a row flex container's items: Node.Baseline)
+	AlignBaseline
+	AlignLastBaseline
 )
 
 // Content is justify-content / align-content.
@@ -390,6 +393,9 @@ type Node struct {
 	// column flex container of such items is as wide as they are, found
 	// without laying them out for their heights.
 	WidthFree bool
+	// Baseline, if set, is how far below its top the leaf's first (or
+	// last) baseline is when it's w by h, for AlignBaseline.
+	Baseline func(w, h float32, last bool) float32
 
 	unrounded Layout
 	// Layout is the result of the last Compute, rounded to whole cells.
@@ -419,6 +425,8 @@ type Layout struct {
 	// Collapsed says the node was left out for want of room
 	// (Style.Collapse): it has no size, and nor has anything in it.
 	Collapsed bool
+	// Line is which of its flex container's lines the node's on.
+	Line int
 }
 
 // Rect is a box by its edges.

@@ -44,7 +44,7 @@ type keptOut struct {
 }
 
 func atomState(i int, b *Box) keptAtom {
-	return keptAtom{int32(i), b.W, b.H, b.LastBaseline, b.M}
+	return keptAtom{int32(i), b.W, b.H, b.lineBase(), b.M}
 }
 
 // inlineKids are the boxes in b's lines, in order, appended to out: the

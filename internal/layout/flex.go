@@ -34,6 +34,10 @@ type flexItem struct {
 	contentFlexFraction f32
 	offsetMain          f32
 	offsetCross         f32
+	// asc is how far its baseline is below its margin box's top, if it's
+	// aligned by that (based).
+	asc   f32
+	based bool
 }
 
 func (it *flexItem) scrollContainer() bool {
@@ -64,9 +68,13 @@ func addMargin(e *Edges, axis int, end bool, v f32) {
 }
 
 type flexLine struct {
-	items       []*flexItem
-	crossSize   f32
-	offsetCross f32
+	items     []*flexItem
+	crossSize f32
+	// above and below are the most its items aligned by their first
+	// baselines (0), and by their last (1), reach either side of it.
+	above, below [2]f32
+	based        [2]bool // there are any
+	offsetCross  f32
 }
 
 type flexConsts struct {
@@ -224,6 +232,7 @@ func flexPreliminary(n *Node, in input) output {
 	for _, l := range lines {
 		hypotheticalCrossSize(l, &c, in.known, avail)
 	}
+	flexBaselines(lines, &c)
 	flexLineCrossSizes(lines, in.known, &c)
 	alignContentStretch(lines, in.known, &c)
 	usedCrossSize(lines, &c)
@@ -822,6 +831,34 @@ func hypotheticalCrossSize(l *flexLine, c *flexConsts, nodeSize [2]f32, avail [2
 	}
 }
 
+// flexBaselines finds the baselines of the items aligned by them: down a
+// column, their near edges.
+func flexBaselines(lines []*flexLine, c *flexConsts) {
+	for _, l := range lines {
+		for _, it := range l.items {
+			last := it.alignSelf == AlignLastBaseline
+			if !last && it.alignSelf != AlignBaseline || it.autoStart(c.cross) || it.autoEnd(c.cross) {
+				continue
+			}
+			it.based, it.asc = true, it.margin.start(c.cross)
+			if c.isRow {
+				h := it.hypoInner[1]
+				if f := it.node.Baseline; f != nil {
+					h = f(it.target[0], h, last)
+				}
+				it.asc += h
+			}
+			i := btoi(last)
+			below := it.hypoOuter[c.cross] - it.asc
+			if !l.based[i] {
+				l.based[i], l.above[i], l.below[i] = true, it.asc, below
+				continue
+			}
+			l.above[i], l.below[i] = fmax(l.above[i], it.asc), fmax(l.below[i], below)
+		}
+	}
+}
+
 func flexLineCrossSizes(lines []*flexLine, nodeSize [2]f32, c *flexConsts) {
 	cross := c.cross
 	insetCross := c.inset.axisSum(cross)
@@ -833,6 +870,9 @@ func flexLineCrossSizes(lines []*flexLine, nodeSize [2]f32, c *flexConsts) {
 		l.crossSize = 0
 		for _, it := range l.items {
 			l.crossSize = fmax(l.crossSize, it.hypoOuter[cross])
+		}
+		for i := range l.above {
+			l.crossSize = fmax(l.crossSize, l.above[i]+l.below[i])
 		}
 	}
 	if !c.isWrap {
@@ -1008,6 +1048,20 @@ func alignItemsCross(lines []*flexLine, c *flexConsts) {
 				}
 				continue
 			}
+			if it.based {
+				// Its group's at the start of the line, or at the end (a
+				// last baseline's), as one.
+				i := btoi(it.alignSelf == AlignLastBaseline)
+				off := l.above[i] - it.asc
+				if (i == 1) != c.wrapReverse {
+					off += l.crossSize - l.above[i] - l.below[i]
+				}
+				if c.wrapReverse {
+					off = free - off
+				}
+				it.offsetCross = off
+				continue
+			}
 			at := it.alignSelf
 			if it.safe && free < 0 {
 				at = AlignStart
@@ -1021,7 +1075,7 @@ func alignItemsCross(lines []*flexLine, c *flexConsts) {
 				}
 			}
 			switch at {
-			case AlignEnd, AlignFlexEnd:
+			case AlignEnd, AlignFlexEnd, AlignLastBaseline:
 				it.offsetCross = free
 			case AlignCenter:
 				it.offsetCross = free / 2
@@ -1059,7 +1113,7 @@ func flexFinalPass(lines []*flexLine, c *flexConsts) Rect {
 	main, cross := c.main, c.cross
 	offsetCross := c.inset.start(cross)
 	var overflow Rect
-	for _, l := range lines {
+	for li, l := range lines {
 		offsetMain := c.inset.start(main)
 		for _, it := range l.items {
 			var avail [2]AvailableSpace
@@ -1094,7 +1148,7 @@ func flexFinalPass(lines []*flexLine, c *flexConsts) Rect {
 			loc[main], loc[cross] = om, oc
 			sb := scrollbarSize(it.node.Style)
 			it.node.unrounded = Layout{X: loc[0], Y: loc[1], W: out.size[0], H: out.size[1],
-				ScrollbarW: sb[0], ScrollbarH: sb[1], Overflow: out.overflow}
+				ScrollbarW: sb[0], ScrollbarH: sb[1], Overflow: out.overflow, Line: li}
 			offsetMain += it.offsetMain + it.margin.axisSum(main) + out.size[main]
 			overflow = overflow.union(overflowContribution(loc, out.size, out.overflow, it.overflow, c.scrollContainer))
 		}

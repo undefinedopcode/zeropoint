@@ -355,7 +355,10 @@ func flipAtomic(b *Box) {
 	flipBlock(b)
 	if b.LastBaseline >= 0 {
 		if y, ok := lastLine(b); ok {
-			b.LastBaseline = y
+			b.LastBaseline, b.lineUp = y, 0
+			if isFlex(b) || isGrid(b) {
+				b.Baseline = y
+			}
 		}
 	}
 }

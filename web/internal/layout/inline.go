@@ -1002,6 +1002,31 @@ func (l *Layout) atomics(it *ifc, w, cbH float32, minContent bool) {
 	l.rubies(it, w, cbH, minContent)
 }
 
+// controlBaseline sets replaced element b's baselines, its content ch high:
+// a control's are its text's, an image has none.
+func (l *Layout) controlBaseline(b *Box, ch float32) {
+	b.Baseline, b.LastBaseline = -1, -1
+	if b.Replaced.Control != "" && b.Replaced.Control != "checkbox" && b.Replaced.Control != "radio" &&
+		b.Replaced.Control != "range" && b.Replaced.Control != "color" && b.Replaced.Control != "textarea" || b.Replaced.Failed && altText(b) != "" {
+		// Text controls' baseline is their text's.
+		m := l.metrics(b.Style)
+		lh := m.lineHeight(b.Style)
+		if b.Replaced.Control == "input" && b.inputType() == "file" {
+			_, ch = l.controlSize(b) // (at its top, however tall it is)
+		}
+		b.LastBaseline = b.B[0] + b.P[0] + (ch-lh)/2 + (lh-(m.a+m.d))/2 + m.a
+		b.Baseline = b.LastBaseline
+	}
+	switch b.Replaced.Control { // (a textarea's is its bottom margin's edge, as an image's is)
+	case "checkbox", "radio", "range":
+		b.LastBaseline = b.H
+		b.Baseline = b.H
+	case "color":
+		b.LastBaseline = b.H - 6
+		b.Baseline = b.LastBaseline
+	}
+}
+
 // atomic lays out an atomic inline in lines w wide.
 func (l *Layout) atomic(b *Box, w, cbH float32) {
 	if b.Replaced != nil {
@@ -1012,26 +1037,7 @@ func (l *Layout) atomic(b *Box, w, cbH float32) {
 		cw, ch := l.replacedSize(b, w, cbH) // (percentages of a definite height resolve)
 		b.W = cw + b.B[1] + b.B[3] + b.P[1] + b.P[3]
 		b.H = ch + b.B[0] + b.B[2] + b.P[0] + b.P[2]
-		b.Baseline, b.LastBaseline = -1, -1
-		if b.Replaced.Control != "" && b.Replaced.Control != "checkbox" && b.Replaced.Control != "radio" &&
-			b.Replaced.Control != "range" && b.Replaced.Control != "color" && b.Replaced.Control != "textarea" || b.Replaced.Failed && altText(b) != "" {
-			// Text controls' baseline is their text's.
-			m := l.metrics(b.Style)
-			lh := m.lineHeight(b.Style)
-			if b.Replaced.Control == "input" && b.inputType() == "file" {
-				_, ch = l.controlSize(b) // (at its top, however tall it is)
-			}
-			b.LastBaseline = b.B[0] + b.P[0] + (ch-lh)/2 + (lh-(m.a+m.d))/2 + m.a
-			b.Baseline = b.LastBaseline
-		}
-		switch b.Replaced.Control { // (a textarea's is its bottom margin's edge, as an image's is)
-		case "checkbox", "radio", "range":
-			b.LastBaseline = b.H
-			b.Baseline = b.H
-		case "color":
-			b.LastBaseline = b.H - 6
-			b.Baseline = b.LastBaseline
-		}
+		l.controlBaseline(b, ch)
 	} else {
 		l.block(b, w, cbH, false, nil, 0, 0)
 	}
@@ -1644,8 +1650,8 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 			b := it.items[bx.item].box
 			mh := b.H + b.M[0] + b.M[2]
 			base := mh
-			if b.LastBaseline >= 0 {
-				base = b.M[0] + b.LastBaseline
+			if at := b.lineBase(); at >= 0 {
+				base = b.M[0] + at
 			} else if rs.Standing != "" {
 				base = mh / 2 // (centred on a vertical line)
 			}

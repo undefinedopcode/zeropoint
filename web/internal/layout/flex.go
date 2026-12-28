@@ -349,6 +349,7 @@ func (l *Layout) itemStyle(c *Box, cw, ch float32, flex bool) zl.Style {
 		st.Size[1] = zl.Dimension{Kind: zl.DimPercent, Value: s.Height.Pct / 100, Add: s.Height.Px + av}
 	}
 	if flex {
+		st.AlignSelf = flexAlign(s.AlignSelf)
 		st.ByContent = contentBased(c, ch)
 		if isTable(c) {
 			// A table's never narrower than its columns, and its height is
@@ -444,7 +445,9 @@ func containerStyle(b *Box, w, h, cbH float32) zl.Style {
 	if isFlex(b) {
 		justify, align = s.FlexAlign()
 	}
-	st.AlignItems = alignOf(align)
+	if st.AlignItems = alignOf(align); isFlex(b) {
+		st.AlignItems = flexAlign(align)
+	}
 	st.JustifyItems = alignOf(s.JustifyItems)
 	st.AlignContent = contentOf(s.AlignContent)
 	st.JustifyContent = contentOf(justify)
@@ -781,7 +784,6 @@ func (l *Layout) flexGrid(b *Box, w, ownH, pct, cbH float32) float32 {
 	pctH := pct
 	col := isFlex(b) && flexColumn(b)
 	mx, my := mirrored(b)
-	b.Baseline, b.LastBaseline = -1, -1
 	for i, c := range kids {
 		n := root.Children[i].Layout
 		edges(c, max(w, 0)) // (measuring it may have made something of its auto margins)
@@ -821,22 +823,7 @@ func (l *Layout) flexGrid(b *Box, w, ownH, pct, cbH float32) float32 {
 		}
 	}
 	h := root.Layout.H
-	if isFlex(b) && !flexColumn(b) {
-		if bottom := baselineAlign(b, kids, root); ownH < 0 && bottom-top > h {
-			h = bottom - top
-		}
-	}
-	for _, c := range kids {
-		if b.Baseline < 0 && c.Baseline >= 0 {
-			b.Baseline = c.Y + c.Baseline
-		}
-	}
-	if b.Baseline < 0 && len(kids) > 0 {
-		// No item has a line: the first item's bottom edge.
-		b.Baseline = kids[0].Y + kids[0].H
-	}
-	// In a line, a flex or grid container sits on its first baseline.
-	b.LastBaseline = b.Baseline
+	b.baselines(kids, func(i int) int { return root.Children[i].Layout.Line })
 	for _, c := range b.Children {
 		if isAbs(c) {
 			c.staticX, c.staticY = left, top
@@ -945,47 +932,132 @@ func staticAlignLTR(b, c *Box) [2]float32 {
 	return [2]float32{main, cross}
 }
 
-// baselineAlign moves a row flex container's baseline-aligned items so
-// their first baselines line up, line by line (the engine aligns them at
-// the start), and returns how far down the items now reach.
-func baselineAlign(b *Box, kids []*Box, root *zl.Node) float32 {
-	var bottom float32
-	type line struct {
-		top    float32
-		items  []*Box
-		target float32
+// flexAlign is alignOf for a flex container's items, which may be aligned
+// by their baselines.
+func flexAlign(s string) zl.Align {
+	if lastWord(s) != "baseline" {
+		return alignOf(s)
 	}
-	var lines []*line
-	for _, c := range kids {
-		bottom = max(bottom, c.Y+c.H+c.M[2])
-		al := c.Style.AlignSelf
-		if al == "auto" || al == "" || al == "normal" {
-			al = itemsAlign(b)
+	if strings.HasPrefix(s, "last") {
+		return zl.AlignLastBaseline
+	}
+	return zl.AlignBaseline
+}
+
+// based says whether item c of flex container b is aligned by a baseline,
+// and whether that's its last.
+func based(b, c *Box) (yes, last bool) {
+	if flexColumn(b) || c.Style.Margin[0].IsAuto() || c.Style.Margin[2].IsAuto() {
+		return false, false
+	}
+	a := c.Style.AlignSelf
+	if a == "auto" || a == "" {
+		a = itemsAlign(b)
+	}
+	return lastWord(a) == "baseline", strings.HasPrefix(a, "last")
+}
+
+// itemBaseline is how far below its top item c's first or last baseline
+// is: its bottom, if it has none.
+func itemBaseline(c *Box, last bool) float32 {
+	b := c.Baseline
+	if last {
+		b = c.LastBaseline
+	}
+	if b < 0 {
+		return c.H
+	}
+	return b
+}
+
+type baseKey struct {
+	c            *Box
+	w, h, cw, ch float32
+}
+
+// baselineAt is itemBaseline of c, once it's w by h.
+func (l *Layout) baselineAt(c *Box, cw, ch float32) func(w, h float32, last bool) float32 {
+	return func(w, h float32, last bool) float32 {
+		k := baseKey{c, w, h, cw, ch}
+		v, ok := l.bases[k]
+		if !ok {
+			hz := c.B[1] + c.B[3] + c.P[1] + c.P[3]
+			vt := c.B[0] + c.B[2] + c.P[0] + c.P[2]
+			c.forced, c.indefH = &[2]float32{max(0, w-hz), max(0, h-vt)}, !definite(c.Style.Height, ch)
+			l.measuring++
+			for a := c; a != nil; a = a.Parent {
+				a.fullAt = nil
+			}
+			m := c.M
+			l.block(c, cw, ch, true, nil, 0, 0)
+			c.M = m
+			l.measuring--
+			c.forced, c.indefH = nil, false
+			v = [2]float32{itemBaseline(c, false), itemBaseline(c, true)}
+			if l.bases == nil {
+				l.bases = map[baseKey][2]float32{}
+			}
+			l.bases[k] = v
 		}
-		if lastWord(al) != "baseline" || c.Baseline < 0 || c.Style.Margin[0].IsAuto() || c.Style.Margin[2].IsAuto() {
-			continue
+		if last {
+			return v[1]
 		}
-		top := c.Y - c.M[0]
-		var ln *line
-		for _, x := range lines {
-			if abs32(x.top-top) < 0.5 {
-				ln = x
+		return v[0]
+	}
+}
+
+// baselines sets flex or grid container b's own, from its items laid out,
+// lines being which line each is on: of its first and last lines as
+// they're seen, an item's aligned by one if there is one, or its first's
+// and its last's.
+func (b *Box) baselines(kids []*Box, lines func(i int) int) {
+	b.Baseline, b.LastBaseline = -1, -1
+	n := len(kids)
+	if n == 0 {
+		return
+	}
+	lo, hi := 0, 0
+	back, up := false, false
+	if isFlex(b) {
+		dir, wrap := b.Style.FlexFlow()
+		back, up = strings.HasSuffix(dir, "-reverse"), strings.HasPrefix(wrap, "wrap-reverse")
+		hi = lines(n - 1)
+		if up {
+			lo, hi = hi, lo
+		}
+	}
+	find := func(line int, last bool) float32 {
+		var at *Box
+		for i := range kids {
+			if last != back {
+				i = n - 1 - i
+			}
+			if c := kids[i]; !isFlex(b) || lines(i) == line {
+				if at == nil {
+					at = c
+				}
+				if isFlex(b) {
+					if yes, end := based(b, c); yes {
+						return c.Y + itemBaseline(c, end)
+					}
+				}
 			}
 		}
-		if ln == nil {
-			ln = &line{top: top}
-			lines = append(lines, ln)
+		if at == nil {
+			return -1
 		}
-		ln.items = append(ln.items, c)
-		ln.target = max(ln.target, c.Y+c.Baseline)
+		return at.Y + itemBaseline(at, last)
 	}
-	for _, ln := range lines {
-		for _, c := range ln.items {
-			c.Y += ln.target - (c.Y + c.Baseline)
-			bottom = max(bottom, c.Y+c.H+c.M[2])
-		}
+	b.Baseline, b.LastBaseline = find(lo, false), find(hi, true)
+}
+
+// lineBase is the baseline b, an atomic inline, sits on its line by: its
+// last, but a flex or grid container's first.
+func (b *Box) lineBase() float32 {
+	if isFlex(b) || isGrid(b) {
+		return b.Baseline
 	}
-	return bottom
+	return b.LastBaseline - b.lineUp
 }
 
 // engineTree is b's items as engine nodes.
@@ -1016,6 +1088,7 @@ func (l *Layout) engineTree(b *Box, w, ownH, pct, cbH float32) (*zl.Node, []*Box
 			g.place(c, &st)
 		}
 		n := &zl.Node{Style: st, Measure: l.measureItem(c, w, pct), MeasureWidth: l.measureWidth(c, w, pct),
+			Baseline:  l.baselineAt(c, w, pct),
 			WidthFree: c.Replaced == nil} // (a replaced item's width can come of its height: its ratio)
 		if g != nil && isSubgrid(c) {
 			l.subgridNode(c, n, w, pct)

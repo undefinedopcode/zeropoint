@@ -82,6 +82,7 @@ func (l *Layout) measurePreferred(b *Box) (mn, mx float32) {
 // contentWidths is measurePreferred by what's in b alone.
 func (l *Layout) contentWidths(b *Box) (mn, mx float32) {
 	cw, _ := contained(b)
+	var smn, smx float32
 	switch {
 	case cw && b.Replaced == nil:
 		mn = b.Style.IntrinsicSize(false)
@@ -143,11 +144,16 @@ func (l *Layout) contentWidths(b *Box) (mn, mx float32) {
 	default:
 		// Floats sit side by side, and beside what follows them.
 		var fl float32
+		multi := isMulticol(b)
 		for _, c := range b.Children {
 			if c.Kind != Block || outOfFlow(c) && !isFloat(c) {
 				continue
 			}
 			cmn, cmx := l.contribution(c)
+			if multi && spanner(c) {
+				smn, smx = max(smn, cmn), max(smx, cmx)
+				continue
+			}
 			mn = max(mn, cmn)
 			switch {
 			case isFloat(c):
@@ -167,7 +173,24 @@ func (l *Layout) contentWidths(b *Box) (mn, mx float32) {
 			}
 		}
 	}
+	if isMulticol(b) && !cw {
+		mn, mx = columnWidths(b, mn, mx)
+		mn, mx = max(mn, smn), max(mx, smx) // (what spans the columns)
+	}
 	return mn, max(mn, mx)
+}
+
+// columnWidths is what a multicol box takes for its columns, what's in them
+// taking mn at least and mx at most.
+func columnWidths(b *Box, mn, mx float32) (float32, float32) {
+	s := b.Style
+	_, _, gap := columnsIn(s, 0)
+	n := float32(max(1, s.ColumnCount))
+	if s.ColumnWidth.Kind == style.Fixed {
+		w := s.ColumnWidth.Resolve(0)
+		return min(mn, w), max(mx, w)*n + gap*(n-1) // (it can have fewer)
+	}
+	return mn*n + gap*(n-1), mx*n + gap*(n-1)
 }
 
 // contribution is what a box adds to its container's min-content and
