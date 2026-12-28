@@ -117,8 +117,8 @@ var aliases = map[string]string{
 	"-webkit-align-self": "align-self", "-webkit-align-content": "align-content", "-webkit-order": "order",
 	"-webkit-user-select": "user-select", "-moz-user-select": "user-select", "-ms-user-select": "user-select",
 	"-webkit-appearance": "appearance", "-moz-appearance": "appearance", "-webkit-filter": "filter",
-	"-webkit-backdrop-filter": "backdrop-filter", "-webkit-clip-path": "clip-path", "-webkit-hyphens": "hyphens",
-	"-ms-hyphens": "hyphens", "-moz-tab-size": "tab-size", "-webkit-column-count": "column-count",
+	"-webkit-clip-path": "clip-path", // (-webkit-backdrop-filter and -webkit-hyphens Chrome has not)
+	"-ms-hyphens":       "hyphens", "-moz-tab-size": "tab-size", "-webkit-column-count": "column-count",
 	"-moz-column-count": "column-count", "-webkit-column-gap": "column-gap", "-moz-column-gap": "column-gap",
 	"-webkit-text-emphasis": "text-emphasis", "-webkit-text-emphasis-style": "text-emphasis-style",
 	"-webkit-text-emphasis-color": "text-emphasis-color", "-webkit-text-emphasis-position": "text-emphasis-position",
@@ -150,8 +150,16 @@ var aliases = map[string]string{
 	"inline-size": "width", "block-size": "height", "min-inline-size": "min-width", "min-block-size": "min-height",
 	"max-inline-size": "max-width", "max-block-size": "max-height",
 	"overflow-inline": "overflow-x", "overflow-block": "overflow-y",
+	"-webkit-border-after-color": "border-block-end-color", "-webkit-border-after-style": "border-block-end-style", "-webkit-border-after-width": "border-block-end-width",
+	"-webkit-border-before-color": "border-block-start-color", "-webkit-border-before-style": "border-block-start-style", "-webkit-border-before-width": "border-block-start-width",
+	"-webkit-border-start-color": "border-inline-start-color", "-webkit-border-start-style": "border-inline-start-style", "-webkit-border-start-width": "border-inline-start-width",
+	"-webkit-border-end-color": "border-inline-end-color", "-webkit-border-end-style": "border-inline-end-style", "-webkit-border-end-width": "border-inline-end-width",
+	"-webkit-box-decoration-break": "box-decoration-break",
+	"-epub-text-emphasis":          "text-emphasis", "-epub-text-emphasis-color": "text-emphasis-color", "-epub-text-emphasis-style": "text-emphasis-style",
+	"-epub-text-orientation": "text-orientation", "-epub-caption-side": "caption-side",
+	"-epub-text-transform": "text-transform", "-epub-writing-mode": "writing-mode", "-epub-word-break": "word-break",
 	"-ms-text-size-adjust": "", "-moz-text-size-adjust": "",
-	"-moz-osx-font-smoothing": "", "-webkit-tap-highlight-color": "",
+	"-moz-osx-font-smoothing": "",
 }
 
 // expand turns a declaration into longhands: itself, or a shorthand's

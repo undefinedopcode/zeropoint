@@ -329,6 +329,47 @@ type ifc struct {
 	tree         map[*Box]*Box // that's: the boxes its own are of
 	spread       filled        // what fills its columns, or it, an annotation
 	onlySpaces   bool
+	clones       []cloned // its boxes whose edges are on each of their lines
+}
+
+// cloned is an inline box with box-decoration-break: clone: its items, and
+// the units they're at.
+type cloned struct {
+	open, close int
+	from, to    int
+}
+
+// clones says whether an inline box's every piece has all its edges.
+func clones(b *Box) bool { return b.Style.SaidValue("box-decoration-break") == "clone" }
+
+// findClones finds those of it's boxes that are cloned.
+func (it *ifc) findClones() {
+	var at map[int]int // the open ones' units, by item
+	for u, un := range it.units {
+		switch in := &it.items[un.it]; {
+		case un.kind == uOpen && clones(in.box):
+			if at == nil {
+				at = map[int]int{}
+			}
+			at[int(un.it)] = u
+		case un.kind == uClose && at != nil:
+			if from, ok := at[in.pair]; ok {
+				it.clones = append(it.clones, cloned{in.pair, int(un.it), from, u})
+			}
+		}
+	}
+}
+
+// again is what the boxes that go on past a line's break before unit u take
+// at that line's end, and at the next one's start, with their edges there.
+func (it *ifc) again(u int) (end, start float32) {
+	for _, c := range it.clones {
+		if c.from < u && u <= c.to {
+			end += it.items[c.close].edge
+			start += it.items[c.open].edge
+		}
+	}
+	return end, start
 }
 
 // ifcOf collects the inline content of b (or, self, b as an inline box).
@@ -386,6 +427,7 @@ func (l *Layout) ifcOf(b *Box, self bool) *ifc {
 	it.findBreaks()
 	l.bidi(it)
 	l.trimMarks(it)
+	it.findClones()
 	b.ifc = it
 	l.ifcs = append(l.ifcs, b)
 	return it
@@ -825,11 +867,14 @@ func (it *ifc) indentAt(start int, v float32) float32 {
 	return v
 }
 
-// breakLine is the line starting at unit start, avail wide.
+// breakLine is the line starting at unit start, avail wide. (The ends that
+// cloned boxes repeat at a break aren't counted, as in Chrome: such a line
+// can stick out by them.)
 func (it *ifc) breakLine(start int, avail, indent float32, minContent bool) lineRange {
 	n := len(it.units)
 	{
-		x := indent
+		_, x := it.again(start)
+		x += indent
 		lastOpp, end, forced := -1, -1, false
 		var trail float32
 		content, first := false, true
@@ -921,7 +966,9 @@ func (it *ifc) breakLine(start int, avail, indent float32, minContent bool) line
 
 // rangeWidth is a line's width, its hanging spaces left out.
 func (it *ifc) rangeWidth(lr lineRange, indent float32) float32 {
-	x, first := indent, true
+	_, x := it.again(lr.from)
+	first := true
+	x += indent
 	var trail float32
 	for u := lr.from; u < lr.to; u++ {
 		w := it.width(u, x)
@@ -938,7 +985,8 @@ func (it *ifc) rangeWidth(lr lineRange, indent float32) float32 {
 			x += it.colAt(u).hs
 		}
 	}
-	return x - trail - lr.cut + it.hangEnd(lr.from, lr.to)
+	end, _ := it.again(lr.to)
+	return x - trail - lr.cut + it.hangEnd(lr.from, lr.to) + end
 }
 
 // ---------------------------------------------------------- the lines --
@@ -1321,6 +1369,13 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 			}
 		}
 	}
+	for bi := 1; bi < len(boxes) && len(it.clones) > 0; bi++ { // (what a line before opened)
+		if bx := &boxes[bi]; !bx.note && clones(it.items[bx.item].box) {
+			e := it.items[bx.item].edge
+			pieces = append(pieces, linePiece{kind: FragBox, box: bi, item: bx.item, x: x, w: e})
+			x += e
+		}
+	}
 	spaces := 0
 	just := rs.TextAlign == "justify" || rs.TextAlignLast == "justify"
 	var gaps []uint8 // each rune's part of the line's justification
@@ -1438,6 +1493,14 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 	var stillOpen []int
 	for bi := cur; bi > 0; bi = boxes[bi].parent {
 		stillOpen = append([]int{boxes[bi].item}, stillOpen...)
+		for _, c := range it.clones {
+			if c.open == boxes[bi].item {
+				e := it.items[c.close].edge
+				pieces = append(pieces, linePiece{kind: FragBox, box: bi, item: c.close, x: x, w: e, close: true})
+				x += e
+				boxes[bi].open = false
+			}
+		}
 	}
 	width := x
 

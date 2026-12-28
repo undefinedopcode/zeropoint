@@ -1565,6 +1565,9 @@ func (pt *painter) inlineBox(ln *Line, f *Frag) {
 // joined is how wide f's inline box is with its parts on all lines set
 // one after another, and how far into that f is.
 func joined(f *Frag) (before, all float32) {
+	if clones(f.Box) {
+		return 0, f.W // (each on its own)
+	}
 	in := f.Box.Parent
 	for in != nil && in.Kind == Inline {
 		in = in.Parent

@@ -16,7 +16,7 @@ import (
 // nSaid and nSaidInh are how many slots Style.Said and SaidInh have.
 const (
 	nSaid    = 92
-	nSaidInh = 24
+	nSaidInh = 25
 )
 
 // saidSlot is each said property's slot: in Said, or in SaidInh if
@@ -856,6 +856,13 @@ func init() {
 		return px(w), ok
 	})
 	saidProp("row-rule-style", "none", false, oneOf("none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset"))
+	saidProp("-webkit-tap-highlight-color", "rgba(0, 0, 0, 0.18)", true, func(c *computer, v []css.Token) (string, bool) {
+		col, ok := parseColor(v, c.cc)
+		if !ok {
+			return "", false
+		}
+		return col.String(), true
+	})
 	saidProp("row-rule-color", "currentcolor", false, func(c *computer, v []css.Token) (string, bool) {
 		if kw(v) == "currentcolor" {
 			return "currentcolor", true

@@ -383,8 +383,8 @@ func defaultState() state {
 }
 
 type renderer struct {
-	taken *[]clipArea // not nil: shapes are put in it, not painted
-	stroked bool // bboxOf takes in strokes
+	taken   *[]clipArea // not nil: shapes are put in it, not painted
+	stroked bool        // bboxOf takes in strokes
 	// tainted is that a filter's source says what a page may not know (a
 	// visited link's colour).
 	tainted bool
