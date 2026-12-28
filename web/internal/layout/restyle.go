@@ -333,7 +333,11 @@ func remark(b *Box, s *style.Style) (is bool) {
 		b.Style = s
 	}
 	for _, k := range b.Children {
-		if is {
+		if is && k.Kind != Text { // (an image)
+			ns := *k.Style
+			ns.Inherited = s.Inherited
+			k.Style = &ns
+		} else if is {
 			k.Style = s
 		} else if remark(k, s) {
 			return true

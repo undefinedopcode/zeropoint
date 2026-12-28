@@ -18,6 +18,10 @@ type Layout struct {
 	tables int // how deep in tables the layout is
 	Text   *text.System
 	Images Images
+	// Unsized, if set, says whether an image that's loaded has no size of
+	// its own (an SVG with at most a viewBox: what Images gives is what
+	// it's taken to be), and its ratio, if it has one.
+	Unsized func(url string) (ratio float32, ok bool)
 	// Quirks lays lines out as browsers do in quirks mode: boxes without
 	// text don't hold lines open.
 	Quirks bool
@@ -327,7 +331,39 @@ func bfcRoot(b *Box, root bool) bool {
 		style.DisplayInlineTable:
 		return true
 	}
-	return containContext(s.Contain) || s.ContentVisibility == "hidden" || strings.Contains(s.ContainerType, "size")
+	return alignsBlock(b) || containContext(s.Contain) || s.ContentVisibility == "hidden" || strings.Contains(s.ContainerType, "size")
+}
+
+// alignsBlock says whether b is a block of blocks or lines that places
+// them by its align-content.
+func alignsBlock(b *Box) bool {
+	switch b.Style.AlignContent {
+	case "", "normal":
+		return false
+	}
+	switch b.Style.Display.Kind {
+	case style.DisplayBlock, style.DisplayFlowRoot, style.DisplayListItem, style.DisplayInlineBlock:
+		return b.Kind != Inline && b.Kind != Text && b.Replaced == nil && !b.Anonymous && !b.Node.Is(atom.Button)
+	}
+	return false
+}
+
+// alignContent is how far down a block's content goes with free room left
+// under it, by its align-content.
+func alignContent(v string, free float32) float32 {
+	safe := !strings.Contains(v, "unsafe")
+	if free <= 0 && safe {
+		return 0
+	}
+	for _, w := range strings.Fields(v) {
+		switch w {
+		case "center", "space-around", "space-evenly":
+			return free / 2
+		case "end", "flex-end":
+			return free
+		}
+	}
+	return 0
 }
 
 // contained says which of b's sizes don't depend on what's in it: not a
@@ -504,6 +540,14 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 	}
 	isRoot := bfcRoot(b, root)
 	var bx float32
+	beside := func(float32) (float32, float32) { return 0, b.W }
+	if b.Marker != nil && fc != nil && len(fc.list) > 0 {
+		had, ox, oy := &floats{list: fc.list[:len(fc.list):len(fc.list)]}, cx+b.M[3], by
+		beside = func(y float32) (float32, float32) {
+			x0, x1 := had.band(oy+y, 0, ox, ox+b.W)
+			return x0 - ox, x1 - ox
+		}
+	}
 	if isRoot || fc == nil {
 		fc, bx, by = &floats{}, 0, 0
 	} else {
@@ -636,6 +680,7 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 		contentH = s.IntrinsicSize(true)
 		b.selfCollapse = false
 	}
+	free := contentH // (whatever min-height and the like say)
 	if b.Replaced == nil && !isTable(b) {
 		nat := contentH
 		if ratioH && s.OverflowY == "visible" && s.MinHeight.IsAuto() {
@@ -674,7 +719,16 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 	if b.Kind == Atomic && (s.OverflowX != "visible" || s.OverflowY != "visible") && !isFlex(b) && !isGrid(b) && !isTable(b) {
 		b.LastBaseline = -1
 	}
-	l.placeMarker(b)
+	if alignsBlock(b) {
+		if d := alignContent(s.AlignContent, b.H-vt-free); d != 0 {
+			shiftContent(b, d)
+		}
+	}
+	if down := l.placeMarker(b, beside); down > 0 && s.Height.IsAuto() && ownH < 0 {
+		if h := vt + l.clampH(b, free+down, cbH); b.H < h {
+			b.H = h
+		}
+	}
 	if m := b.Marker; m != nil && len(m.Lines) > 0 && s.Height.IsAuto() && b.Replaced == nil && !firstLine(b) {
 		// A list item with no line for its marker has one for it alone.
 		if h := vt + l.clampH(b, m.Lines[0].H, cbH); b.H < h {
@@ -1058,6 +1112,9 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 				nw, nh = nw/r.Density, nh/r.Density
 			}
 			r.Loaded = true
+			if l.Unsized != nil {
+				r.Ratio, _ = l.Unsized(r.URL) // (as wide as there's room for)
+			}
 		}
 		r.Failed = !loaded && iw < 0
 		if alt := altText(b); r.Failed && alt != "" && b.Node.Is(atom.Img) {
@@ -1214,43 +1271,43 @@ func cut(s, sep string) (string, string, bool) {
 	return s, "", false
 }
 
-// placeMarker puts a list item's outside marker beside its first line.
-func (l *Layout) placeMarker(b *Box) {
+// placeMarker puts a list item's outside marker beside its first line. A
+// marker that would stick out above what the line's in moves b's content
+// down: by how much is what it gives.
+//
+// It's at the item's own edge, wherever its text starts; but floats that
+// were there before the item move it, beside being what's left between
+// them at a height.
+func (l *Layout) placeMarker(b *Box, beside func(y float32) (l, r float32)) (down float32) {
 	m := b.Marker
 	if m == nil {
-		return
+		return 0
 	}
 	it := l.ifcOf(m, true)
 	rtl := b.Style.Direction == "rtl"
-	room := float32(1e9)
-	if rtl {
-		// (as wide as it is: its line's right edge is its start)
-		l.atomics(it, room, -1, false)
-		room = 0
-		for u := range it.units {
-			room += it.width(u, room)
-		}
+	// Its line's as wide as it is, wherever its text is aligned.
+	l.atomics(it, 1e9, -1, false)
+	var room float32
+	for u := range it.units {
+		room += it.width(u, room)
+	}
+	if !rtl { // (its line's right edge is its start: no more than that)
+		room += 0.01
 	}
 	lines := l.lines(it, room, -1, nil, 0, 0)
 	if len(lines) == 0 {
-		return
+		return 0
 	}
 	ln := lines[0]
 	// The first line box in b, however deep.
-	bx, by, base := b.B[3]+b.P[3], b.B[0]+b.P[0], float32(-1)
-	if rtl {
-		bx = b.W - b.B[1] - b.P[1]
-	}
+	by, base := b.B[0]+b.P[0], float32(-1)
 	var find func(x *Box, ox, oy float32) bool
 	find = func(x *Box, ox, oy float32) bool {
 		if len(x.Lines) > 0 {
 			for _, fl := range x.Lines {
 				if !fl.Empty {
-					lx, ly := x.lineAt(fl)
-					bx, base = ox+lx, oy+ly+fl.Baseline
-					if rtl {
-						bx += fl.W
-					}
+					_, ly := x.lineAt(fl)
+					base = oy + ly + fl.Baseline
 					return true
 				}
 			}
@@ -1265,22 +1322,48 @@ func (l *Layout) placeMarker(b *Box) {
 		}
 		return false
 	}
-	find(b, 0, 0)
-	if base < 0 {
+	top := by // of b's line, or its block, that the marker's beside
+	if find(b, 0, 0); base >= 0 {
+		for _, fl := range b.Lines {
+			if !fl.Empty {
+				_, top = b.lineAt(fl)
+				break
+			}
+		}
+		if len(b.Lines) == 0 {
+			for _, c := range b.Children {
+				if c.Kind == Block && !outOfFlow(c) && firstLine(c) {
+					_, top = b.kidAt(c)
+					break
+				}
+			}
+		}
+		if down = ln.Baseline - (base - top); down > 0.5 {
+			shiftContent(b, down)
+			base += down
+		} else {
+			down = 0
+		}
+	} else {
 		base = by + ln.Baseline
 	}
 	m.Lines = []*Line{ln}
 	var w float32 // the marker's own width
 	for _, f := range ln.Frags {
-		w = max(w, f.X+f.W)
+		end := f.X + f.W
+		if f.Kind == FragAtomic {
+			end += f.Box.M[1]
+		}
+		w = max(w, end)
 	}
 	ln.W = w
-	ln.X = bx - w
-	if rtl {
-		ln.X = bx
-	}
 	ln.Y = base - ln.Baseline
+	left, right := beside(ln.Y)
+	if ln.X = left - w; rtl {
+		ln.X = right
+	}
 	m.X, m.Y, m.W, m.H = 0, 0, 0, 0
+	return down
 }
 
 // place moves positions relative to parents into the document: b's
@@ -1318,6 +1401,10 @@ func place(b *Box, ox, oy float32) bool {
 				var dx, dy float32
 				switch {
 				case !own: // (a marker's)
+					if f.Kind == FragAtomic {
+						f.Box.X, f.Box.Y = ln.rx+f.rx, ln.ry+f.ry
+						place(f.Box, b.X, b.Y)
+					}
 				case f.Kind == FragAtomic:
 					dx, dy = inlineShift(f.Box.Parent, cbW)
 					f.Box.X, f.Box.Y = ln.rx+f.rx, ln.ry+f.ry

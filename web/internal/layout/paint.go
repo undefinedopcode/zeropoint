@@ -1898,6 +1898,15 @@ func (pt *painter) replaced(b *Box) {
 		pt.picture(b, r.Pic, x, y, w, h)
 		return
 	}
+	if r.Symbol != "" {
+		pt.symbol(b, r.Symbol, x, y, w, h)
+		return
+	}
+	if r.Grad != nil {
+		l := style.BgLayer{Image: style.Image{Grad: r.Grad}, SizeW: style.Pct(100), SizeH: style.Pct(100), RepeatX: "no-repeat", RepeatY: "no-repeat", Origin: "content-box", Clip: "content-box"}
+		pt.bgLayerArea(&l, b, b.X, b.Y, b.W, b.H, corners{}, [4]float32{x, y, w, h})
+		return
+	}
 	if r.Media {
 		pt.media(b, x, y, w, h)
 		return

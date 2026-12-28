@@ -152,6 +152,9 @@ func (l *Layout) contentWidths(b *Box) (mn, mx float32) {
 // max-content widths: its margin box at either.
 func (l *Layout) contribution(b *Box) (mn, mx float32) {
 	s := b.Style
+	if b.Replaced != nil && b.Replaced.Symbol != "" {
+		l.sizeSymbol(b)
+	}
 	edges(b, 0)
 	hz := b.B[1] + b.B[3] + b.P[1] + b.P[3]
 	if s.BoxSizing == "border-box" {

@@ -920,6 +920,9 @@ func (l *Layout) atomics(it *ifc, w, cbH float32, minContent bool) {
 // atomic lays out an atomic inline in lines w wide.
 func (l *Layout) atomic(b *Box, w, cbH float32) {
 	if b.Replaced != nil {
+		if b.Replaced.Symbol != "" {
+			l.sizeSymbol(b)
+		}
 		edges(b, w)
 		cw, ch := l.replacedSize(b, w, cbH) // (percentages of a definite height resolve)
 		b.W = cw + b.B[1] + b.B[3] + b.P[1] + b.P[3]

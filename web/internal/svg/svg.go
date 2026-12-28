@@ -189,7 +189,7 @@ func (d *Doc) Size() (w, h float64, ok bool) {
 		h = w * vbh / vbw
 	case h > 0 && vbh > 0:
 		w = h * vbw / vbh
-	case vbw > 0 && w == 0 && h == 0:
+	case w == 0 && h == 0:
 		return 0, 0, false
 	default:
 		if w == 0 {

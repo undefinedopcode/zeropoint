@@ -248,6 +248,12 @@ type Replaced struct {
 	Media bool
 	// Pic: a view transition's captured picture.
 	Pic *Picture
+	// Grad: content's gradient.
+	Grad *style.Gradient
+	// Symbol: a list marker's shape (symbolOf), Inside its item or not, and
+	// Rtl: to the right of it.
+	Symbol      string
+	Inside, Rtl bool
 }
 
 // BlockLevel says whether the box stacks in block flow.
@@ -293,6 +299,7 @@ type builder struct {
 	env      css.Env         // (for <img>s' srcset)
 	keep     *Memo           // the boxes kept (Lay), or nil
 	l        *Layout         // (Lay's)
+	pictures []shownImage    // the images in the boxes made for the element being made
 	svgRefs  bool            // the last inline <svg> refers to elements
 	letter   *style.Computed // whose ::first-letter's still to come
 	line     *style.Computed // whose ::first-line's still to come
@@ -322,6 +329,12 @@ func BuildIn(doc *dom.Document, resolve func(string) string, env css.Env) *Box {
 // control shows now, if that's not what its markup says (nil: none do).
 // Only those sized by what's in them (field-sizing: content) are asked.
 func BuildWith(doc *dom.Document, resolve func(string) string, env css.Env, value func(*dom.Node) (string, bool)) *Box {
+	return buildFor(nil, doc, resolve, env, value)
+}
+
+// buildFor is BuildWith for l to lay out, which knows the images' sizes
+// (nil: nobody does).
+func buildFor(l *Layout, doc *dom.Document, resolve func(string) string, env css.Env, value func(*dom.Node) (string, bool)) *Box {
 	root := doc.DocumentElement()
 	if root == nil {
 		return nil
@@ -329,7 +342,7 @@ func BuildWith(doc *dom.Document, resolve func(string) string, env css.Env, valu
 	if resolve == nil {
 		resolve = func(s string) string { return s }
 	}
-	b := &builder{doc: doc, counters: map[string][]counter{}, resolve: resolve, env: env, valueOf: value}
+	b := &builder{doc: doc, counters: map[string][]counter{}, resolve: resolve, env: env, valueOf: value, l: l}
 	return b.root(root)
 }
 
@@ -359,8 +372,15 @@ func (b *builder) element(n *dom.Node, deco []Deco) []*Box {
 		return []*Box{o}
 	}
 	in, lettered := b.counts(), b.letter != nil || b.line != nil
+	shown := b.pictures
+	b.pictures = nil
 	out := b.make(n, c, deco)
 	b.note(n, c, deco, in, lettered, out)
+	if n.Box != nil {
+		b.pictures = shown
+	} else { // (it's made again when what it's in is)
+		b.pictures = append(shown, b.pictures...)
+	}
 	return out
 }
 
@@ -451,7 +471,7 @@ func (b *builder) make(n *dom.Node, c *style.Computed, deco []Deco) []*Box {
 		}()
 	}
 	var kids []*Box
-	if c.Marker != nil && s.ListStyleType != "none" || c.Marker != nil && c.Marker.Content != nil {
+	if c.Marker != nil && (s.ListStyleType != "none" || s.ListStyleImage != nil || c.Marker.Content != nil) {
 		if m := b.marker(n, s, c.Marker); m != nil {
 			if s.ListStylePosition == "inside" || box.Kind != Block {
 				kids = append(kids, m)
@@ -597,7 +617,7 @@ func (b *builder) groupLabel(n *dom.Node, s *style.Style, deco []Deco) *Box {
 func (b *builder) generated(n *dom.Node, s *style.Style, pseudo string, deco []Deco) []*Box {
 	b.depth++
 	b.countersFor(nil, s)
-	txt := b.content(n, s, s.Content)
+	kids := b.contents(n, s, s.Content)
 	b.leave()
 	b.depth--
 	box := &Box{Node: nil, Style: s, Pseudo: pseudo, Anonymous: true}
@@ -613,13 +633,21 @@ func (b *builder) generated(n *dom.Node, s *style.Style, pseudo string, deco []D
 		deco = append(deco[:len(deco):len(deco)], decoOf(s, s.Font.Size))
 	}
 	box.Node = n // hit testing finds the element
-	if txt != "" {
+	if len(kids) > 0 {
 		if s.OutOfFlow() || s.Float != "none" || box.Kind == Atomic {
 			letter, line := b.letter, b.line
 			b.letter, b.line = nil, nil
 			defer func() { b.letter, b.line = letter, line }()
 		}
-		box.Children = b.text(n, &Box{Kind: Text, Style: s, Text: txt, Deco: deco, Anonymous: true})
+		for _, k := range kids {
+			if k.Kind == Text {
+				k.Deco = deco
+				box.Children = append(box.Children, b.text(n, k)...)
+				continue
+			}
+			b.letter = nil // (it comes before any)
+			box.Children = append(box.Children, k)
+		}
 		for _, k := range box.Children {
 			k.Parent = box
 		}
@@ -672,24 +700,34 @@ func (b *builder) content(n *dom.Node, s *style.Style, items []style.ContentItem
 // marker makes a list item's marker box.
 func (b *builder) marker(n *dom.Node, s, ms *style.Style) *Box {
 	var txt string
+	var kids []*Box
 	if ms.Content != nil {
-		txt = b.content(n, ms, ms.Content)
+		kids = b.contents(n, ms, ms.Content)
+	} else if p := b.markerImage(s, ms); p != nil {
+		kids = []*Box{p}
+	} else if shape := symbolOf(s); shape != "" {
+		kids = []*Box{b.symbol(shape, s, ms)}
 	} else {
 		switch t := s.ListStyleType; {
 		case s.ListStyleString:
 			txt = t
-		case t == "square":
-			txt = "▪ " // (drawn smaller than the counter's written)
 		case s.ListStyle != nil:
 			txt = s.ListStyle.For(s).Marker(b.value("list-item"))
 		}
 	}
-	if txt == "" {
+	if txt != "" {
+		kids = []*Box{{Kind: Text, Text: txt, Anonymous: true}}
+	}
+	if len(kids) == 0 {
 		return nil
 	}
 	ms = markerStyle(s, ms)
-	m := &Box{Kind: Inline, Node: n, Style: ms, Pseudo: "marker", Anonymous: true}
-	m.Children = []*Box{{Kind: Text, Style: ms, Text: txt, Parent: m, Anonymous: true}}
+	m := &Box{Kind: Inline, Node: n, Style: ms, Pseudo: "marker", Anonymous: true, Children: kids}
+	for _, k := range kids {
+		if k.Parent = m; k.Kind == Text {
+			k.Style = ms
+		}
+	}
 	return m
 }
 
@@ -713,6 +751,9 @@ func (b *builder) replaced(n *dom.Node, s *style.Style) *Replaced {
 			return &Replaced{Pic: p, DefaultW: p.W, DefaultH: p.H}
 		}
 		return nil
+	}
+	if im := contentImage(s); im != nil && n.Namespace == "" {
+		return b.showing(im)
 	}
 	if n.Namespace == "svg" && n.Tag == "svg" {
 		r := &Replaced{DefaultW: 300, DefaultH: 150}

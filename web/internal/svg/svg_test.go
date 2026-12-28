@@ -43,7 +43,7 @@ func TestSizes(t *testing.T) {
 		`<svg viewBox="0 0 30 10"/>`:            {0, 0, 0},
 		`<svg width="60" viewBox="0 0 30 10"/>`: {60, 20, 1},
 		`<svg width="2in" height="10pt"/>`:      {192, 10 * 96.0 / 72, 1},
-		`<svg/>`:                                {300, 150, 1},
+		`<svg/>`:                                {0, 0, 0},
 	} {
 		d, err := Parse([]byte(src))
 		if err != nil {

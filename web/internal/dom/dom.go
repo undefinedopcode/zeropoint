@@ -544,7 +544,7 @@ func (n *Node) HasClass(c string) bool {
 func (n *Node) IsElement() bool { return n.Type == ElementNode }
 
 // Is says whether n is the HTML element a.
-func (n *Node) Is(a atom.Atom) bool { return n.Type == ElementNode && n.Atom == a && n.Namespace == "" }
+func (n *Node) Is(a atom.Atom) bool { return n != nil && n.Type == ElementNode && n.Atom == a && n.Namespace == "" }
 
 // ParentElement is the element n is in, or nil.
 func (n *Node) ParentElement() *Node {

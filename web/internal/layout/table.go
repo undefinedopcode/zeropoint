@@ -1051,8 +1051,18 @@ func hasRows(g *Box) bool {
 }
 
 // valign is a cell's vertical alignment: top, middle, bottom or
-// baseline (what else there is aligns as baseline).
+// baseline (what else there is aligns as baseline). Its align-content,
+// if it has one, says so instead.
 func valign(c *Box) string {
+	switch v := c.Style.AlignContent; {
+	case v == "", v == "normal", strings.Contains(v, "baseline"):
+	case alignContent(v, 1) == 0:
+		return "top"
+	case alignContent(v, 1) == 1:
+		return "bottom"
+	default:
+		return "middle"
+	}
 	switch k := c.Style.VerticalAlign.Keyword; k {
 	case "top", "middle", "bottom":
 		return k

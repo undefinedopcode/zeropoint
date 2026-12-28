@@ -301,6 +301,8 @@ func TestLists(t *testing.T) {
 			for _, f := range b.Marker.Lines[0].Frags {
 				if f.Kind == FragText {
 					sb.WriteString(f.Text)
+				} else if f.Kind == FragAtomic {
+					sb.WriteString(f.Box.Replaced.Symbol)
 				}
 			}
 			markers = append(markers, strings.TrimSpace(sb.String()))
@@ -314,7 +316,7 @@ func TestLists(t *testing.T) {
 		}
 	}
 	find(p.Root)
-	want := "1.|2.|7.|8.|•|i.|ii."
+	want := "1.|2.|7.|8.|disc|i.|ii."
 	if got := strings.Join(markers, "|"); got != want {
 		t.Errorf("markers %q, want %q", got, want)
 	}

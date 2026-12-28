@@ -437,8 +437,13 @@ func startChild() *childProc {
 	}
 	cmd := exec.Command(self, "-child", "-base", *base, "-https-base", *httpsURL, "-scale", fmt.Sprint(*scale), "-testdriver="+fmt.Sprint(*driver),
 		"-ref="+fmt.Sprint(*refsOn), "-ref-shots", *shots)
+	cmd.Env = os.Environ()
 	if caFile != "" {
-		cmd.Env = append(os.Environ(), "SSL_CERT_FILE="+caFile)
+		cmd.Env = append(cmd.Env, "SSL_CERT_FILE="+caFile)
+	}
+	if *refsOn {
+		// (coloured edges differ with what's beside the text)
+		cmd.Env = append(cmd.Env, "ZEROPOINT_TEXT=gray")
 	}
 	errs := &tailWriter{n: 64 << 10}
 	cmd.Stderr = errs // (the page's console, kept only for a crash's panic)

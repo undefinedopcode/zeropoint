@@ -1,0 +1,107 @@
+# Where Chrome 159 paints list markers (red) and text (blue) in 60px strips of
+# 10px Ahem: name | html | red x0,y0,x1,y1 | blue (or -). See TestMarkerPlaces.
+plain | <ul><li>aa</ul> | 50,0,59,10 | 60,0,80,10
+indent | <ul><li style="text-indent:30px">aa</ul> | 50,0,60,10 | 90,0,110,10
+indent child | <ul><li><div style="text-indent:30px">aa</div></ul> | 50,0,60,10 | 90,0,110,10
+center | <ul><li style="text-align:center">aa</ul> | 50,0,60,10 | 502,0,522,10
+right | <ul><li style="text-align:right">aa</ul> | 50,0,60,10 | 944,0,964,10
+child padding | <ul><li><div style="padding-left:30px">aa</div></ul> | 50,0,60,10 | 90,0,110,10
+child margin | <ul><li><div style="margin-left:30px">aa</div></ul> | 50,0,60,10 | 90,0,110,10
+li padding | <ul><li style="padding-left:30px">aa</ul> | 50,0,60,10 | 90,0,110,10
+li border | <ul><li style="border-left:30px solid transparent">aa</ul> | 50,0,60,10 | 90,0,110,10
+float | <ul><li><div style="float:left;width:20px;height:20px"></div>aa</ul> | 50,0,60,10 | 80,0,100,10
+float child | <ul><li><div style="float:left;width:20px;height:20px"></div><div>aa</div></ul> | 50,0,60,10 | 80,0,100,10
+float bfc child | <ul><li><div style="float:left;width:20px;height:20px"></div><div style="overflow:hidden">aa</div></ul> | 50,0,60,10 | 80,0,100,10
+float before | <div style="float:left;width:90px;height:20px"></div><ul><li>aa</ul> | 80,0,89,10 | 90,0,110,10
+float right | <ul><li><div style="float:right;width:20px;height:20px"></div>aa</ul> | 50,0,59,10 | 60,0,80,10
+big font child | <ul><li><div style="font-size:20px">aa</div></ul> | 50,8,59,18 | 60,0,100,20
+small font child | <ul><li style="font-size:20px"><div style="font-size:10px">aa</div></ul> | 40,0,60,20 | 60,8,80,18
+small span | <ul><li style="font-size:20px"><span style="font-size:10px">aa</span></ul> | 40,0,60,20 | 60,8,80,18
+tall line | <ul><li style="line-height:30px">aa</ul> | 50,10,59,20 | 60,10,80,20
+child tall line | <ul><li><div style="line-height:30px">aa</div></ul> | 50,10,59,20 | 60,10,80,20
+empty | <ul><li></ul> | 50,0,60,10 | -
+empty div | <ul><li><div></div></ul> | 50,0,60,10 | -
+empty then text | <ul><li><div></div><div>aa</div></ul> | 50,0,59,10 | 60,0,80,10
+sized empty div | <ul><li><div style="height:20px"></div><div>aa</div></ul> | 50,20,59,30 | 60,20,80,30
+child bfc | <ul><li><div style="overflow:hidden;padding:10px">aa</div></ul> | 50,10,60,20 | 70,10,90,20
+child flex | <ul><li><div style="display:flex;padding:10px">aa</div></ul> | 50,10,60,20 | 70,10,90,20
+child inline-block | <ul><li><span style="display:inline-block;padding:10px">aa</span></ul> | 50,10,60,20 | 70,10,90,20
+nested | <ul><li><ul><li>aa</ul></ul> | 50,0,119,10 | 120,0,140,10
+nested text | <ul><li><ul style="list-style-type:none"><li>aa</ul></ul> | 50,0,60,10 | 120,0,140,10
+align-content | <ul><li><div style="height:50px;align-content:center">aa</div></ul> | 50,20,59,30 | 60,20,80,30
+li align-content | <ul><li style="height:50px;align-content:center">aa</ul> | 50,20,59,30 | 60,20,80,30
+rtl | <ul dir=rtl><li>aa</ul> | 965,0,974,10 | 944,0,964,10
+rtl indent | <ul dir=rtl><li style="text-indent:30px">aa</ul> | 964,0,974,10 | 914,0,934,10
+rtl child padding | <ul dir=rtl><li><div style="padding-right:30px">aa</div></ul> | 964,0,974,10 | 914,0,934,10
+rtl li ltr child | <ul dir=rtl><li><div dir=ltr>aa</div></ul> | 964,0,974,10 | 60,0,80,10
+relative child | <ul><li><div style="position:relative;left:20px;top:10px">aa</div></ul> | 50,0,60,10 | 80,10,100,20
+br | <ul><li><br>aa</ul> | 50,0,60,10 | 60,10,80,20
+hr | <ul><li><hr style="height:10px;border:0;margin:0"><div>aa</div></ul> | 50,10,59,20 | 60,10,80,20
+image only | <ul><li><img style="width:20px;height:30px"></ul> | 50,22,60,32 | -
+block img | <ul><li><img style="width:20px;height:30px;display:block"><div>aa</div></ul> | 50,30,59,40 | 60,30,80,40
+li flex | <ul><li style="display:flex">aa</ul> | - | 60,0,80,10
+margins | <ul><li><p style="margin:10px 0">aa</p></ul> | 50,10,59,20 | 60,10,80,20
+inside | <ul><li style="list-style-position:inside">aa</ul> | 60,0,69,10 | 70,0,90,10
+inside empty | <ul><li style="list-style-position:inside"></ul> | 60,0,70,10 | -
+inside div | <ul><li style="list-style-position:inside"><div>aa</div></ul> | 60,0,70,10 | 60,10,80,20
+inside indent | <ul><li style="list-style-position:inside;text-indent:20px">aa</ul> | 80,0,89,10 | 90,0,110,10
+inside center | <ul><li style="list-style-position:inside;text-align:center">aa</ul> | 497,0,506,10 | 507,0,527,10
+word-spacing | <ul style="list-style-type:'X X'"><li style="word-spacing:10px">aa</ul> | 20,0,59,10 | 60,0,80,10
+letter-spacing | <ul style="list-style-type:'XX'"><li style="letter-spacing:10px">aa</ul> | 20,0,50,10 | 60,0,90,10
+disc | <ul style="list-style-type:disc;font-size:20px"><li>aa</ul> | 43,9,48,14 | 60,0,100,20
+square | <ul style="list-style-type:square;font-size:20px"><li>aa</ul> | 43,9,48,14 | 60,0,100,20
+circle | <ul style="list-style-type:circle;font-size:20px"><li>aa</ul> | 43,9,48,14 | 60,0,100,20
+disc inside | <ul style="list-style:disc inside;font-size:20px"><li>aa</ul> | 60,9,65,14 | 86,0,126,20
+square inside | <ul style="list-style:square inside;font-size:20px"><li>aa</ul> | 60,9,65,14 | 86,0,126,20
+disc 16 | <ul style="list-style-type:disc;font-size:16px"><li>aa</ul> | 45,7,49,11 | 60,0,92,16
+disc 13 | <ul style="list-style-type:disc;font-size:13px"><li>aa</ul> | 47,6,50,9 | 60,0,86,12
+square 16 | <ul style="list-style-type:square;font-size:16px"><li>aa</ul> | 45,7,49,11 | 60,0,92,16
+transform | <ul style="list-style-type:'X';text-transform:uppercase"><li>aa</ul> | 50,0,59,10 | 60,0,80,10
+inline li | <ul><li style="display:inline">aa</ul> | - | 60,0,80,10
+disclosure-open 20 | <ul style='list-style-type:disclosure-open;font-size:20px'><li>a</ul> | 39,4,51,14 | 60,0,80,20
+disclosure-open 20 inside | <ul style='list-style:disclosure-open inside;font-size:20px'><li>a</ul> | 61,4,73,14 | 82,0,101,20
+disclosure-open 40 | <ul style='list-style-type:disclosure-open;font-size:40px'><li>a</ul> | 26,8,51,30 | 60,0,100,40
+disclosure-open 40 inside | <ul style='list-style:disclosure-open inside;font-size:40px'><li>a</ul> | 61,8,86,30 | 103,0,142,40
+disclosure-open 50 | <ul style='list-style-type:disclosure-open;font-size:50px'><li>a</ul> | 20,9,51,37 | 60,0,110,50
+disclosure-open 50 inside | <ul style='list-style:disclosure-open inside;font-size:50px'><li>a</ul> | 61,9,92,37 | 113,0,163,50
+disclosure-open rtl | <ul dir=rtl style='list-style-type:disclosure-open;font-size:40px'><li>a</ul> | 973,8,998,30 | 924,0,964,40
+disclosure-open rtl inside | <ul dir=rtl style='list-style:disclosure-open inside;font-size:40px'><li>a</ul> | 938,8,963,30 | 882,0,921,40
+disclosure-closed 20 | <ul style='list-style-type:disclosure-closed;font-size:20px'><li>a</ul> | 39,3,50,15 | 60,0,80,20
+disclosure-closed 20 inside | <ul style='list-style:disclosure-closed inside;font-size:20px'><li>a</ul> | 60,3,71,16 | 82,0,101,20
+disclosure-closed 40 | <ul style='list-style-type:disclosure-closed;font-size:40px'><li>a</ul> | 26,6,48,31 | 60,0,100,40
+disclosure-closed 40 inside | <ul style='list-style:disclosure-closed inside;font-size:40px'><li>a</ul> | 60,6,82,32 | 103,0,142,40
+disclosure-closed 50 | <ul style='list-style-type:disclosure-closed;font-size:50px'><li>a</ul> | 19,7,47,40 | 60,0,110,50
+disclosure-closed 50 inside | <ul style='list-style:disclosure-closed inside;font-size:50px'><li>a</ul> | 60,7,88,40 | 113,0,163,50
+disclosure-closed rtl | <ul dir=rtl style='list-style-type:disclosure-closed;font-size:40px'><li>a</ul> | 976,6,998,31 | 924,0,964,40
+disclosure-closed rtl inside | <ul dir=rtl style='list-style:disclosure-closed inside;font-size:40px'><li>a</ul> | 942,6,964,32 | 882,0,921,40
+disc rtl | <ul dir=rtl style="list-style-type:disc;font-size:40px"><li>a</ul> | 981,16,992,27 | 924,0,964,40
+disc rtl inside | <ul dir=rtl style="list-style:disc inside;font-size:40px"><li>a</ul> | 953,16,964,27 | 872,0,912,40
+disc 40 | <ul style="list-style-type:disc;font-size:40px"><li>a</ul> | 32,16,43,27 | 60,0,100,40
+disc letter-spacing | <ul style="list-style:disc inside;font-size:20px;letter-spacing:5px"><li>a</ul> | 60,9,65,14 | 86,0,106,20
+disc marker font | <style>#mf::marker{font-size:40px}</style><ul style="list-style:disc"><li id=mf>a</ul> | 32,16,43,27 | 60,24,70,34
+rtl float before | <div style="float:right;width:90px;height:20px"></div><ul dir=rtl><li>aa</ul> | 935,0,944,10 | 914,0,934,10
+float before li margin | <div style="float:left;width:90px;height:20px"></div><ul><li style="margin-left:50px">aa</ul> | 100,0,109,10 | 110,0,130,10
+float before short | <div style="float:left;width:90px;height:20px"></div><ul><li><div style="height:30px"></div><div>aa</div></ul> | 50,30,59,40 | 60,30,80,40
+ac end | <div style="height:50px;align-content:end">aa</div> | - | 0,40,20,50
+ac end two | <div style="height:50px;align-content:end"><div>aa</div><div>aa</div></div> | - | 0,30,20,50
+ac between | <div style="height:50px;align-content:space-between"><div>aa</div><div>aa</div></div> | - | 0,0,20,20
+ac around | <div style="height:50px;align-content:space-around"><div>aa</div><div>aa</div></div> | - | 0,15,20,35
+ac evenly | <div style="height:50px;align-content:space-evenly"><div>aa</div></div> | - | 0,20,20,30
+ac stretch | <div style="height:50px;align-content:stretch"><div>aa</div></div> | - | 0,0,20,10
+ac start | <div style="height:50px;align-content:start"><div>aa</div></div> | - | 0,0,20,10
+ac margins | <div style="height:50px;align-content:center"><div style="margin:4px 0 10px">aa</div></div> | - | 0,17,20,27
+ac over | <div style="padding-top:20px;height:10px;align-content:center"><div>aa</div><div>aa</div></div> | - | 0,20,20,40
+ac over unsafe | <div style="padding-top:20px;height:10px;align-content:unsafe center"><div>aa</div><div>aa</div></div> | - | 0,15,20,35
+ac over end | <div style="padding-top:20px;height:10px;align-content:end"><div>aa</div><div>aa</div></div> | - | 0,20,20,40
+ac over safe end | <div style="padding-top:20px;height:10px;align-content:safe end"><div>aa</div><div>aa</div></div> | - | 0,20,20,40
+ac baseline | <div style="height:50px;align-content:last baseline"><div>aa</div></div> | - | 0,0,20,10
+ac min-height | <div style="min-height:50px;align-content:center">aa</div> | - | 0,20,20,30
+ac float | <div style="height:50px;align-content:center"><div style="float:left;width:10px;height:30px;background:red"></div>aa</div> | 0,10,10,40 | 10,10,30,20
+ac abs after | <div style="height:50px;align-content:center;position:relative">aa<div style="position:absolute;width:10px;height:10px;background:red;left:0"></div></div> | 0,30,10,40 | 0,20,20,30
+ac collapse | <div style="align-content:center"><div style="margin-top:20px">aa</div></div> | - | 0,20,20,30
+ac normal collapse | <div style="align-content:normal"><div style="margin-top:20px">aa</div></div> | - | 0,20,20,30
+ac td | <table style="height:50px;border-spacing:0"><td style="align-content:end;vertical-align:top;padding:0">aa</table> | - | 0,40,20,50
+ac td normal | <table style="height:50px;border-spacing:0"><td style="vertical-align:top;padding:0">aa</table> | - | 0,0,20,10
+ac td start | <table style="height:50px;border-spacing:0"><td style="align-content:start;padding:0">aa</table> | - | 0,0,20,10
+ac inline-block | <span style="display:inline-block;height:50px;align-content:center">aa</span> | - | 0,20,20,30
+ac inline-block base | bb<span style="display:inline-block;height:50px;align-content:center">aa</span> | - | 0,20,40,30

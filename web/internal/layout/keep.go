@@ -52,6 +52,8 @@ type origin struct {
 	// the sizes of its pictures were.
 	rep    Replaced
 	images [6]int
+	// shown are the images styles put in it, as they were.
+	shown []shownImage
 }
 
 // scope is a counter's values, outermost first.
@@ -326,7 +328,7 @@ func (l *Layout) Lay(doc *dom.Document, resolve func(string) string, env css.Env
 	m := l.Memo
 	root := doc.DocumentElement()
 	if m == nil || root == nil {
-		return l.Run(BuildWith(doc, resolve, env, value), w, h)
+		return l.Run(buildFor(l, doc, resolve, env, value), w, h)
 	}
 	m.resizing.lay(w)
 	check := m.Check
@@ -371,7 +373,7 @@ func (l *Layout) Lay(doc *dom.Document, resolve func(string) string, env css.Env
 	pg.unlettered = !m.letters
 	pg.nodes, pg.check = !l.turned && pg.Root != nil, check
 	if check {
-		l.checkLay(pg, BuildWith(doc, resolve, env, value))
+		l.checkLay(pg, buildFor(l, doc, resolve, env, value))
 	}
 	return pg
 }
@@ -448,11 +450,16 @@ func (b *builder) note(n *dom.Node, c *style.Computed, deco []Deco, in uint64, l
 		}
 	}
 	n.Box = o
+	o.made.shown = b.pictures
 	if r := o.Replaced; r != nil {
 		o.made.rep = *r
 		if r.URL != "" && !IsCanvasURL(r.URL) || r.Held || n.Is(atom.Video) || n.Is(atom.Img) || fieldSized(o.Style) {
 			b.keep.watched = append(b.keep.watched, o)
+			return
 		}
+	}
+	if len(b.pictures) > 0 {
+		b.keep.watched = append(b.keep.watched, o)
 	}
 }
 
@@ -487,7 +494,7 @@ func (b *builder) refresh() {
 			n.MarkBox() // (nobody's watching it now: made again when it is)
 			continue
 		}
-		if o.made.rep != b.now(o) || o.made.images != b.l.imageSizes(o) {
+		if o.Replaced != nil && (o.made.rep != b.now(o) || o.made.images != b.l.imageSizes(o)) || b.imagesMoved(o.made.shown) {
 			n.MarkBox()
 			continue // (watched again once it's made)
 		}

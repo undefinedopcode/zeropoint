@@ -104,6 +104,17 @@ func (z *Zero) image(u string) (w, h int, ok bool) {
 	return im.w, im.h, im.done && im.w > 0
 }
 
+// unsizedImage says whether the image at u has no size of its own, and
+// what its ratio is, if it has one.
+func (z *Zero) unsizedImage(u string) (ratio float32, ok bool) {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	if im := z.images[u]; im != nil && im.done && im.sizeless {
+		return im.ratio, true
+	}
+	return 0, false
+}
+
 // imageThen calls f once the image at u has loaded (or couldn't be),
 // fetching it if no one has: on another goroutine, or this one if it's
 // here already.

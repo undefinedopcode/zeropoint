@@ -327,6 +327,7 @@ func (l *Layout) sign(b *Box, parentStyle uint64) uint64 {
 		h = mixF(mixF(mixF(mixF(mixF(h, r.W), r.H), r.DefaultW), r.DefaultH), r.Ratio)
 		h = mixB(mixB(mixB(mixB(h, r.Loaded), r.Placeholder), r.Failed), r.Held)
 		h = mixStr(mixStr(h, r.Control), r.Label)
+		h = mixB(mixB(mixStr(h, r.Symbol), r.Inside), r.Rtl)
 		if r.URL != "" && !r.Held && l.Images != nil && !IsCanvasURL(r.URL) {
 			iw, ih, ok := l.Images(r.URL)
 			h = mixB(mix(mix(h, uint64(int64(iw))), uint64(int64(ih))), ok)
