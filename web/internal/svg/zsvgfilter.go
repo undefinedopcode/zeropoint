@@ -2,6 +2,7 @@ package svg
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -18,8 +19,8 @@ import (
 // primitiveUnits, the bounding box's; each primitive's result in its
 // subregion (x, y, width, height) if it has one. Primitives:
 // feGaussianBlur, feOffset, feFlood, feColorMatrix, feComponentTransfer,
-// feComposite, feMerge, feBlend, feDropShadow, feMorphology. Others
-// pass their input on (feImage and feTurbulence make nothing). The CSS
+// feComposite, feMerge, feBlend, feDropShadow, feMorphology, and those
+// in zfilterprims.go. The CSS
 // filter functions (blur(), drop-shadow(), brightness()…) are
 // primitives too, in sRGB, in a region of the bounding box and as far
 // as they reach past it.
@@ -100,7 +101,7 @@ func init() {
 	for _, n := range []string{"feBlend", "feColorMatrix", "feComponentTransfer", "feComposite", "feConvolveMatrix",
 		"feDiffuseLighting", "feDisplacementMap", "feDropShadow", "feFlood", "feFuncA", "feFuncB", "feFuncG", "feFuncR",
 		"feGaussianBlur", "feImage", "feMerge", "feMergeNode", "feMorphology", "feOffset", "feSpecularLighting",
-		"feTile", "feTurbulence"} {
+		"feTile", "feTurbulence", "feDistantLight", "fePointLight", "feSpotLight"} {
 		primNames[strings.ToLower(n)] = n
 	}
 }
@@ -307,6 +308,10 @@ type fbuf struct {
 	w, h int
 	pix  []float32
 	lin  bool
+	// tainted: made with a colour of the page's (currentcolor), which no
+	// page may read by moving pixels by it (displace).
+	tainted bool
+	in      [4]int // the whole pixels in its subregion (x0, y0, x1, y1), if it has one
 }
 
 func newBuf(w, h int, lin bool) *fbuf {
@@ -321,14 +326,18 @@ func (b *fbuf) clone() *fbuf {
 
 // fctx is a filter being applied.
 type fctx struct {
+	g        *icon.Canvas // what's filtered was drawn in
 	r        *renderer
 	f        *filterSpec
 	m        icon.Affine
 	st       state
 	x0, y0   int // the region's device pixels' first
 	w, h     int
+	cut      [4]int // the region's pixels, in them (what's about it is there to be read)
 	src      *fbuf
 	last     *fbuf
+	tainted  bool    // what's been read for the primitive being run is
+	made     []*fbuf // the source, and what the primitives made
 	results  map[string]*fbuf
 	primBBox bool // primitiveUnits objectBoundingBox
 }
@@ -343,14 +352,28 @@ func (r *renderer) applyFilter(g *icon.Canvas, f *filterSpec, m icon.Affine, reg
 		g.ClearWindow()
 		return
 	}
-	fc := &fctx{r: r, f: f, m: m, st: st, x0: x0, y0: y0, w: x1 - x0, h: y1 - y0,
+	fc := &fctx{g: g, r: r, f: f, m: m, st: st,
 		results: map[string]*fbuf{}, primBBox: f.node != nil && f.p["primitiveUnits"] == "objectBoundingBox"}
+	// What's round the region is there for what looks past its edges.
+	px, py := fc.reach()
+	fc.x0, fc.y0 = max(0, x0-px), max(0, y0-py)
+	fc.w, fc.h = min(g.W, x1+px)-fc.x0, min(g.H, y1+py)-fc.y0
+	fc.cut = [4]int{x0 - fc.x0, y0 - fc.y0, x1 - fc.x0, y1 - fc.y0}
+	x0, y0, x1, y1 = fc.x0, fc.y0, fc.x0+fc.w, fc.y0+fc.h
 	fc.src = newBuf(fc.w, fc.h, false)
 	for y := range fc.h {
 		copy(fc.src.pix[4*y*fc.w:4*(y+1)*fc.w], g.Pix[4*((y0+y)*g.W+x0):4*((y0+y)*g.W+x1)])
 	}
+	fc.made = append(fc.made, fc.src)
 	for _, pr := range f.prims {
+		fc.tainted = false
+		fc.taint(pr.p["-zp-taint"])
 		out := fc.run(pr)
+		if slices.Contains(fc.made, out) {
+			out = out.clone() // (its input as it was: that's not to be cut)
+		}
+		fc.made = append(fc.made, out)
+		out.tainted = fc.tainted
 		fc.subregion(out, pr)
 		if res := strings.TrimSpace(pr.p["result"]); res != "" {
 			fc.results[res] = out
@@ -362,9 +385,37 @@ func (r *renderer) applyFilter(g *icon.Canvas, f *filterSpec, m icon.Affine, reg
 		out = toSpace(fc.last, false)
 	}
 	g.ClearWindow()
-	for y := range fc.h {
-		copy(g.Pix[4*((y0+y)*g.W+x0):4*((y0+y)*g.W+x1)], out.pix[4*y*fc.w:4*(y+1)*fc.w])
+	for y := fc.cut[1]; y < fc.cut[3]; y++ {
+		copy(g.Pix[4*((y0+y)*g.W+x0+fc.cut[0]):], out.pix[4*(y*fc.w+fc.cut[0]):4*(y*fc.w+fc.cut[2])])
 	}
+}
+
+// reach is how many pixels past the region's edges the primitives look.
+func (fc *fctx) reach() (int, int) {
+	var x, y float64
+	for _, pr := range fc.f.prims {
+		var a, b float64
+		switch pr.kind {
+		case "feGaussianBlur", "feDropShadow":
+			a, b = pair(pr.p["stdDeviation"], 0)
+			a, b = 3*max(0, a)*fc.scale(0), 3*max(0, b)*fc.scale(1)
+			if pr.kind == "feDropShadow" {
+				d := fc.deviceVec(pr.numOr("dx", 2), pr.numOr("dy", 2))
+				a, b = a+math.Abs(d[0]), b+math.Abs(d[1])
+			}
+		case "feMorphology":
+			a, b = pair(pr.p["radius"], 0)
+			a, b = max(0, a)*fc.scale(0), max(0, b)*fc.scale(1)
+		case "feOffset":
+			d := fc.deviceVec(pr.numOr("dx", 0), pr.numOr("dy", 0))
+			a, b = math.Abs(d[0]), math.Abs(d[1])
+		case "feDisplacementMap":
+			s := math.Abs(pr.numOr("scale", 0)) / 2
+			a, b = s*fc.scale(0), s*fc.scale(1)
+		}
+		x, y = max(x, a), max(y, b)
+	}
+	return int(math.Ceil(min(x, 512))), int(math.Ceil(min(y, 512)))
 }
 
 // input is a primitive's input by name, in its colour space.
@@ -397,6 +448,7 @@ func (fc *fctx) input(name string, pr fprim) *fbuf {
 			}
 		}
 	}
+	fc.tainted = fc.tainted || b.tainted
 	return toSpace(b, pr.linear)
 }
 
@@ -426,9 +478,15 @@ func pair(v string, def float64) (float64, float64) {
 	return f[0], f[1]
 }
 
+// taint notes that a colour was read: one that's the element's own.
+func (fc *fctx) taint(color string) {
+	fc.tainted = fc.tainted || strings.Contains(strings.ToLower(color), "currentcolor")
+}
+
 func (fc *fctx) floodColor(pr fprim) (style.Color, float64) {
 	c := style.Color{A: 1}
 	if v := strings.TrimSpace(pr.p["flood-color"]); v != "" {
+		fc.taint(v)
 		if strings.EqualFold(v, "currentColor") {
 			c = fc.st.color
 		} else if cc, ok := style.ParseColor(v); ok {
@@ -494,8 +552,28 @@ func (fc *fctx) run(pr fprim) *fbuf {
 			return in()
 		}
 		return morphology(in(), pr.p["operator"] == "dilate", int(math.Round(max(0, rx)*fc.scale(0))), int(math.Round(max(0, ry)*fc.scale(1))))
-	case "feImage", "feTurbulence":
+	case "feImage":
+		return fc.image(pr)
+	case "feTurbulence":
+		return fc.turbulence(pr)
+	case "feTile":
+		return fc.tile(in())
+	case "feDisplacementMap":
+		a := in()
+		was := fc.tainted
+		fc.tainted = false
+		if b := fc.input(pr.p["in2"], pr); !fc.tainted {
+			fc.tainted = was
+			return fc.displace(a, b, pr)
+		}
+		return a
+	case "feConvolveMatrix":
+		if b := fc.convolve(in(), pr); b != nil {
+			return b
+		}
 		return newBuf(fc.w, fc.h, pr.linear)
+	case "feDiffuseLighting", "feSpecularLighting":
+		return fc.light(in(), pr)
 	}
 	return in()
 }
@@ -509,11 +587,15 @@ func (fc *fctx) deviceVec(dx, dy float64) [2]float64 {
 	return [2]float64{fc.m[0]*dx + fc.m[2]*dy, fc.m[1]*dx + fc.m[3]*dy}
 }
 
-// subregion clears a primitive's result outside its x, y, width and
-// height, if it has them.
-func (fc *fctx) subregion(b *fbuf, pr fprim) {
-	reg := fc.f.reg
-	any := false
+// region is a primitive's subregion, in user space: its x, y, width and
+// height, or the filter's.
+func (fc *fctx) region(pr fprim) [4]float64 {
+	r, _ := fc.regionOf(pr)
+	return r
+}
+
+func (fc *fctx) regionOf(pr fprim) (reg [4]float64, any bool) {
+	reg = fc.f.reg
 	for i, k := range [4]string{"x", "y", "width", "height"} {
 		v, ok := pr.p[k]
 		if !ok || strings.TrimSpace(v) == "" {
@@ -535,12 +617,23 @@ func (fc *fctx) subregion(b *fbuf, pr fprim) {
 			reg[i] = fc.r.length(v, fc.r.vp[i%2])
 		}
 	}
-	if !any {
-		return
-	}
+	return reg, any
+}
+
+// subregion clears a primitive's result outside its x, y, width and
+// height, if it has them.
+func (fc *fctx) subregion(b *fbuf, pr fprim) {
+	reg, any := fc.regionOf(pr)
 	d := deviceRect(reg, fc.m)
 	x0, y0 := int(math.Floor(d[0]))-fc.x0, int(math.Floor(d[1]))-fc.y0
 	x1, y1 := int(math.Ceil(d[2]))-fc.x0, int(math.Ceil(d[3]))-fc.y0
+	if any {
+		b.in = [4]int{int(math.Ceil(d[0])) - fc.x0, int(math.Ceil(d[1])) - fc.y0, int(math.Floor(d[2])) - fc.x0, int(math.Floor(d[3])) - fc.y0}
+	}
+	x0, y0, x1, y1 = max(x0, fc.cut[0]), max(y0, fc.cut[1]), min(x1, fc.cut[2]), min(y1, fc.cut[3])
+	if x0 <= 0 && y0 <= 0 && x1 >= b.w && y1 >= b.h {
+		return
+	}
 	for y := range b.h {
 		for x := range b.w {
 			if x < x0 || x >= x1 || y < y0 || y >= y1 {
@@ -588,7 +681,7 @@ func toSpace(b *fbuf, lin bool) *fbuf {
 	if lin {
 		t = &linLUT
 	}
-	out := &fbuf{w: b.w, h: b.h, pix: make([]float32, len(b.pix)), lin: lin}
+	out := &fbuf{w: b.w, h: b.h, pix: make([]float32, len(b.pix)), lin: lin, in: b.in, tainted: b.tainted}
 	for i := 0; i < len(b.pix); i += 4 {
 		a := b.pix[i+3]
 		if a <= 0 {

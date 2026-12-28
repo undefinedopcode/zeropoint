@@ -49,6 +49,8 @@ func (r *renderer) image(p map[string]string, m icon.Affine, st state) {
 			nw, nh = 300, 150
 			if k := pic.Doc.Ratio(); k > 0 {
 				nh = nw / k
+			} else if w, h := r.length(p["width"], r.vp[0]), r.length(p["height"], r.vp[1]); w > 0 && h > 0 {
+				nw, nh = w, h // (with no size of its own it fills what it's given)
 			}
 		}
 	}

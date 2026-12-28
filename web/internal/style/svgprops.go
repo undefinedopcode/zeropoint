@@ -398,6 +398,10 @@ func SVGOwnStyle(n *dom.Node) string {
 			}
 		}
 		b.WriteString(";" + p + ":" + v)
+		if (p == "flood-color" || p == "lighting-color") && (c.SVGOwn[p] == "currentcolor" ||
+			strings.Contains(strings.ToLower(n.Attr(p)+n.Attr("style")), "currentcolor")) {
+			b.WriteString(";-zp-taint:currentcolor") // (a filter mustn't let the page read it)
+		}
 	}
 	if slices.Contains(svgGeometry["width"], n.Tag) {
 		for _, p := range []string{"width", "height"} {
