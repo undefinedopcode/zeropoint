@@ -534,7 +534,7 @@ func (pg *Page) ScrollBy(b *Box, dx, dy float32) bool {
 		return false
 	}
 	at := pg.ScrollAt(n)
-	pg.ScrollPut(n, [2]float32{at[0] + dx, at[1] + dy})
+	pg.ScrollPut(n, [2]float32{at[0] + dx, at[1] + dy}, false)
 	return true
 }
 
@@ -569,22 +569,41 @@ func (pg *Page) ScrollAt(n *dom.Node) [2]float32 {
 	return [2]float32{x, y}
 }
 
-// ScrollIn is offset o kept to how far the user can scroll element n's
-// box.
-func (pg *Page) ScrollIn(n *dom.Node, o [2]float32) [2]float32 {
+// ScrollIn is offset o kept to how far element n's box can be scrolled:
+// by a script, or by the user, who leaves what's hidden where it is.
+func (pg *Page) ScrollIn(n *dom.Node, o [2]float32, script bool) [2]float32 {
 	b := pg.BoxOf(n)
 	if b == nil {
 		return [2]float32{}
 	}
 	mx, my := pg.ScrollRange(b)
+	hx, hy := b.Style.OverflowX == "hidden", b.Style.OverflowY == "hidden"
+	if (hx || hy) && b.Kind != Inline && b.Replaced == nil {
+		if !script {
+			at := pg.ScrollAt(n)
+			if hx {
+				o[0] = at[0]
+			}
+			if hy {
+				o[1] = at[1]
+			}
+		}
+		x, y := Reach(b)
+		if hx {
+			mx = x
+		}
+		if hy {
+			my = max(0, y)
+		}
+	}
 	return [2]float32{Within(o[0], mx), Within(o[1], my)}
 }
 
 // ScrollPut scrolls element n's box to o; it reports whether that moved
 // it.
-func (pg *Page) ScrollPut(n *dom.Node, o [2]float32) bool {
+func (pg *Page) ScrollPut(n *dom.Node, o [2]float32, script bool) bool {
 	was := pg.ScrollAt(n)
-	if o = pg.ScrollIn(n, o); o == was {
+	if o = pg.ScrollIn(n, o, script); o == was {
 		return false
 	}
 	if pg.Scroll == nil {

@@ -58,6 +58,7 @@ type scriptEnv struct {
 	// toggles are the <details> with a toggle event to come, and
 	// whether each was open.
 	toggles map[*dom.Node]bool
+	ending  map[*dom.Node]bool // containers whose scrollend is to come
 	// history is the window's History (its pushState and replaceState
 	// act on the History they're called on: historyOwner).
 	history js.Value

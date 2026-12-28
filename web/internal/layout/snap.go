@@ -94,8 +94,8 @@ func align(at, size, p, pw float32, mode string, cur float32) float32 {
 		return align(at, size, p, pw, "nearest", cur)
 	case "nearest":
 		switch {
-		case at >= p+cur && at+size <= p+pw+cur:
-			return cur // in view already
+		case at >= p+cur && at+size <= p+pw+cur, at <= p+cur && at+size >= p+pw+cur:
+			return cur // in view already, or all that's in view
 		case (at < p+cur) == (size <= pw):
 			return at - p
 		}
@@ -277,54 +277,143 @@ func (pg *Page) SnapViewport(from, to, most float32, directional bool) (float32,
 	return choose(ys, from, to, most, pg.portOf(nil).h/3, directional, s.SnapType.Mandatory)
 }
 
+// Aim is where in what it scrolls in something's to be shown: start, end,
+// center or nearest, down and across (as scrollIntoView takes them).
+// Nearest: only in the nearest scroll container.
+type Aim struct {
+	Block, Inline string
+	Nearest       bool
+}
+
+// physical is the aim across and down for an element styled s: block and
+// inline go by its writing mode and direction.
+func (a Aim) physical(s *style.Style) (x, y string) {
+	over := func(m string) string {
+		switch m {
+		case "start":
+			return "end"
+		case "end":
+			return "start"
+		}
+		return m
+	}
+	x, y = a.Inline, a.Block
+	if s == nil {
+		return x, y
+	}
+	wm, rtl := s.WritingMode, s.Direction == "rtl"
+	if turn(wm) == 0 {
+		if rtl {
+			x = over(x)
+		}
+		return x, y
+	}
+	x, y = a.Block, a.Inline
+	if wm == "vertical-rl" || wm == "sideways-rl" {
+		x = over(x)
+	}
+	if rtl != (wm == "sideways-lr") {
+		y = over(y)
+	}
+	return x, y
+}
+
 // IntoView scrolls the scroll containers round element n's box to show
-// it (block and inline: start, end, center or nearest, as
-// scrollIntoView takes them), with its scroll-margin and their
-// scroll-padding, and gives where the viewport, scrolled to scrollY now,
-// should be scrolled to.
-func (pg *Page) IntoView(n *dom.Node, block, inline string, scrollY float32) (float32, bool) {
+// it, with its scroll-margin and their scroll-padding, and gives where
+// the viewport, scrolled to at now, should be scrolled to, and the area
+// shown, in the document.
+func (pg *Page) IntoView(n *dom.Node, aim Aim, at [2]float32) (to [2]float32, shown [4]float32, ok bool) {
 	b := pg.BoxOf(n)
 	if b == nil {
-		return 0, false
+		return at, shown, false
 	}
+	m := b.Style.ScrollMargin
+	if b.vorig != nil {
+		m = b.vorig.ScrollMargin
+	}
+	return pg.areaIntoView(b, Holder(b), n, aim, at, func(v *View) ([4]float32, bool) {
+		r, ok := v.Rect(n)
+		return [4]float32{r[0] - m[3], r[1] - m[0], r[2] + m[1] + m[3], r[3] + m[0] + m[2]}, ok
+	})
+}
+
+// TextIntoView is IntoView for the first line of text n's from a to b.
+func (pg *Page) TextIntoView(n *dom.Node, a, b int, aim Aim, at [2]float32) (to [2]float32, shown [4]float32, ok bool) {
+	for _, t := range pg.piecesOf(n) {
+		if f := t.f; f != nil && int32(b) > f.Src[0] && int32(a) < f.SrcEnd {
+			return pg.areaIntoView(t.b, t.b, n.Parent, aim, at, func(v *View) (r [4]float32, ok bool) {
+				if rs := v.Text(n, a, b); len(rs) > 0 {
+					return rs[0], true
+				}
+				return r, false
+			})
+		}
+	}
+	return at, shown, false
+}
+
+// InnerIntoView is IntoView for r in element n's content box (what a
+// frame, or an <svg>, shows).
+func (pg *Page) InnerIntoView(n *dom.Node, r [4]float32, aim Aim, at [2]float32) (to [2]float32, shown [4]float32, ok bool) {
+	b := pg.BoxOf(n)
+	if b == nil {
+		return at, shown, false
+	}
+	return pg.areaIntoView(b, Holder(b), n, aim, at, func(v *View) ([4]float32, bool) {
+		x, y, _, _ := b.ContentBox()
+		return v.pt.where(b, true, b.Y).rect(x+r[0], y+r[1], r[2], r[3]), true
+	})
+}
+
+// areaIntoView scrolls c, and what it's in, to show the area rect gives,
+// which is of element n, in box b.
+func (pg *Page) areaIntoView(b, c *Box, n *dom.Node, aim Aim, at [2]float32, rect func(*View) ([4]float32, bool)) (to [2]float32, shown [4]float32, ok bool) {
+	v := pg.View(pg, at[0], at[1], pg.H)
+	r, ok := rect(v)
+	if !ok {
+		return at, shown, false
+	}
+	inDoc := func() [4]float32 { return [4]float32{r[0] + at[0], r[1] + at[1], r[2], r[3]} }
 	for a := b; a != nil && a != pg.Root; a = a.Parent {
 		if a.Style != nil && a.Style.Position == "sticky" {
-			return scrollY, true // (in what's stuck where it shows, as browsers leave it)
+			return at, inDoc(), true // (in what's stuck where it shows, as browsers leave it)
 		}
 	}
-	x, y, w, h := area(b)
-	if b.Kind == Inline {
-		// (its lines' extent)
-		r, ok := pg.RectOf(n)
-		if !ok {
-			return 0, false
-		}
-		m := b.Style.ScrollMargin
-		x, y, w, h = r[0]-m[3], r[1]-m[0], r[2]+m[1]+m[3], r[3]+m[0]+m[2]
+	var s *style.Style
+	if e := style.Of(n); e != nil {
+		s = e.Style
 	}
-	for c := b.Parent; c != nil; c = c.Parent {
-		if c == pg.Root || c.Node == nil {
-			continue
+	ax, ay := aim.physical(s)
+	fixed := viewFixed(b)
+	for ; c != nil && c != pg.Root; c = Holder(c) {
+		if c.Style != nil && c.Kind != Inline && !c.Anonymous && c.Node != nil && c.Replaced == nil {
+			if _, _, scrolls := Clips(c); scrolls && pg.cutsOff(c) {
+				p := pg.portOf(c)
+				o := v.pt.where(c, false, c.Y).rect(p.x, p.y, p.w, p.h)
+				dx, dy := align(r[0], r[2], o[0], o[2], ax, 0), align(r[1], r[3], o[1], o[3], ay, 0)
+				switch way, _ := turnedIn(c); way { // (it's scrolled in its flow's own directions)
+				case 1:
+					dx, dy = dy, -dx
+				case -1:
+					dx, dy = -dy, dx
+				}
+				cx, cy := pg.scrollOf(c)
+				pg.ScrollPut(c.Node, [2]float32{cx + dx, cy + dy}, true)
+				r, _ = rect(v)
+				if aim.Nearest {
+					return at, inDoc(), true
+				}
+			}
 		}
-		mx, my := pg.ScrollRange(c)
-		if mx == 0 && my <= 0 {
-			continue
-		}
-		p := pg.portOf(c)
-		cx, cy := pg.scrollOf(c)
-		nx, ny := cx, cy
-		if mx != 0 {
-			nx = Within(align(x, w, p.x, p.w, pg.across(c, inline), cx), mx)
-		}
-		if my > 0 {
-			ny = max(0, min(align(y, h, p.y, p.h, block, cy), my))
-		}
-		if pg.Scroll == nil {
-			pg.Scroll = map[*dom.Node][2]float32{}
-		}
-		pg.Scroll[c.Node] = [2]float32{nx, ny}
-		x, y = x-nx, y-ny // where it shows, in what's round c
+		fixed = fixed || viewFixed(c)
+	}
+	d := inDoc()
+	if fixed {
+		return at, d, true // (scrolling the page doesn't move it)
 	}
 	p := pg.portOf(nil)
-	return max(0, min(align(y, h, p.y, p.h, block, scrollY), pg.Height-pg.H)), true
+	return [2]float32{
+		align(d[0], d[2], p.x, p.w, ax, at[0]), // (kept in the page by who scrolls it)
+		max(0, min(align(d[1], d[3], p.y, p.h, ay, at[1]), pg.Height-pg.H)),
+	}, d, true
 }

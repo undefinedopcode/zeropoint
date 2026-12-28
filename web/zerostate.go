@@ -343,11 +343,10 @@ func (z *Zero) tab(back bool) bool {
 			at = i
 		}
 	}
+	if at < 0 {
+		at = z.tabFrom(order, back)
+	}
 	switch {
-	case at < 0 && back:
-		at = len(order) - 1
-	case at < 0:
-		at = 0
 	case back:
 		at--
 	default:

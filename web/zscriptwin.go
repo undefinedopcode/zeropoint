@@ -300,9 +300,9 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 		}
 	})
 	e.method(el, "scrollIntoView", func(n *dom.Node, c js.Call) any {
-		block, inline := intoViewArgs(c)
+		aim := intoViewArgs(c)
 		z := zn(n)
-		z.scrolling(nil, scrollBehavior(c), func() { z.intoView(n, block, inline) })
+		z.scrolling(nil, scrollBehavior(c), func() { z.intoView(n, aim) })
 		return js.Undefined
 	})
 	for _, name := range []string{"scrollTo", "scroll", "scrollBy"} {
@@ -374,21 +374,23 @@ func scrollBehavior(c js.Call) string {
 	return ""
 }
 
-// intoViewArgs reads scrollIntoView's alignToTop or {block, inline}.
-func intoViewArgs(c js.Call) (block, inline string) {
-	block, inline = "start", "nearest"
+// intoViewArgs reads scrollIntoView's alignToTop or {block, inline,
+// container}.
+func intoViewArgs(c js.Call) layout.Aim {
+	aim := layout.Aim{Block: "start", Inline: "nearest"}
 	a := c.Arg(0)
 	if o := a.Object(); o != nil {
 		if v := o.Get("block"); !v.IsUndefined() {
-			block = intoViewMode(v.String(), block)
+			aim.Block = intoViewMode(v.String(), aim.Block)
 		}
 		if v := o.Get("inline"); !v.IsUndefined() {
-			inline = intoViewMode(v.String(), inline)
+			aim.Inline = intoViewMode(v.String(), aim.Inline)
 		}
+		aim.Nearest = o.Get("container").String() == "nearest"
 	} else if b, ok := a.AsBool(); ok && !b {
-		block = "end"
+		aim.Block = "end"
 	}
-	return block, inline
+	return aim
 }
 
 // --------------------------------------------------------------- forms --

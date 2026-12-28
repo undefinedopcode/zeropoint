@@ -320,6 +320,9 @@ func (e *scriptEnv) fed() {
 		return
 	}
 	d.coming.Store(false)
+	if t := d.timing; t != nil && t.directive != "" {
+		d.needs.add(dueLayout) // (the text its address points at is looked for: placeScroll)
+	}
 	d.feed, e.soon, e.pageWrite = nil, nil, nil
 	z.mu.Lock()
 	icons := z.iconsOn && z.host == nil && z.doc == d

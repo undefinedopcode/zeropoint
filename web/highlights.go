@@ -59,14 +59,23 @@ func (e *scriptEnv) rangeMoved(r *dom.Range) {
 
 // customHighlights gives the page the highlights, where they are in it.
 func (z *Zero) customHighlights() {
-	e := z.scriptsOn()
-	if e == nil || z.page == nil || e.hl.gen == z.page.HighlightGen {
+	if z.page == nil {
 		return
 	}
-	z.page.HighlightGen = e.hl.gen
+	var list []customHighlight
+	gen := z.target.gen
+	if e := z.scriptsOn(); e != nil {
+		list = e.hl.list
+		gen += e.hl.gen
+	}
+	if gen == z.page.HighlightGen {
+		return
+	}
+	z.page.HighlightGen = gen
+	list = append(list[:len(list):len(list)], customHighlight{ranges: z.target.ranges})
 	var hs []layout.Highlight
-	for _, h := range e.hl.list {
-		l := layout.Highlight{Name: h.name}
+	for i, h := range list {
+		l := layout.Highlight{Name: h.name, Target: i == len(list)-1}
 		for _, r := range h.ranges {
 			if r.SC == r.EC && r.SO == r.EO || !r.SC.Connected() || !r.EC.Connected() ||
 				r.SO > dom.Length(r.SC) || r.EO > dom.Length(r.EC) {

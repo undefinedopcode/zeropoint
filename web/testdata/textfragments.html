@@ -1,0 +1,13 @@
+<!doctype html><meta charset=utf-8><title>t</title><style>body{margin:0;font:16px/20px monospace}p,div{margin:0}.s{height:1000px}</style>
+<div class=s></div><p id=a>Some <b id=b>bold words</b> to find, and <i id=i>café Été</i> naïve text. don't stop co-operate a_b x1y 3.14 foo.bar</p>
+<div class=s></div><p id=c>second   place
+ with&nbsp;space<br>after break<span id=sp>span</span>glue so&shy;ft <u id=u>un</u>der</p>
+<div class=s></div><div id=h hidden=until-found><span id=hs>secret thing</span></div>
+<div class=s></div><details id=d><summary id=su>sum</summary><span id=in>inside details</span></details>
+<div class=s></div><p id=j>日本語の文章です。ネコ Straße ﬁne Ａｂｃ “quoted” İstanbul</p>
+<div class=s></div><p id=k1>block one</p><p id=k2>block two</p><ul><li id=l1>item uno<li id=l2>item dos</ul>
+<div class=s></div><p id=m style="text-transform:uppercase">upper case</p><p id=n>x<input value="typed in"><textarea>area text</textarea><button id=bt>press me</button><select><option>choice</select><img alt="picture alt"> tail</p>
+<div class=s></div><p id=o style="visibility:hidden">unseen text <span id=vis style="visibility:visible">seen text</span></p><p id=q style="opacity:0">faded text</p><p id=r><s style="display:none">gone</s>half<wbr>way in<s style="display:inline-block">block</s>line</p>
+<div class=s></div><div id=host></div><script>host.attachShadow({mode:'open'}).innerHTML='<p id=sh>shadow words</p>'
+var log=[];document.addEventListener('beforematch',e=>log.push('beforematch:'+e.target.id));
+R=()=>{const e=document.querySelector(':target');return Math.round(scrollY)+' '+(e?e.id||e.tagName:'-')+' '+log}</script><div class=s></div>

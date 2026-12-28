@@ -1258,8 +1258,10 @@ func (e *scriptEnv) fragmentNavigate(to string, replace bool) bool {
 	if e.gone() {
 		return true // (a window gone: its Location does nothing)
 	}
-	u, err := url.Parse(to)
-	if err != nil || !strings.Contains(to, "#") {
+	asked := to
+	to, dir := cutDirective(to)
+	u, err := parseLink(to)
+	if err != nil || !strings.Contains(asked, "#") {
 		return false
 	}
 	z.mu.Lock()
@@ -1275,15 +1277,14 @@ func (e *scriptEnv) fragmentNavigate(to string, replace bool) bool {
 	old := cur.URL
 	cur.ScrollY = z.scrollY
 	if replace {
-		cur.URL, cur.State, cur.StateOf, cur.ID, cur.NavState, cur.NavStateOf = to, nil, nil, navKey(), nil, nil
+		cur.URL, cur.Directive, cur.State, cur.StateOf, cur.ID, cur.NavState, cur.NavStateOf = to, dir, nil, nil, navKey(), nil, nil
 	} else {
-		z.hist.PushSame(to)
+		z.hist.PushSame(asked)
 	}
 	z.effects = append(z.effects, zp.WebNavigated{URL: to})
 	z.mu.Unlock()
-	frag := u.Fragment
-	e.post(func() { z.scrollToID(frag) })
-	z.sameDocMoved(u, nil, nil, c.Fragment != u.Fragment, old, to)
+	z.goToFragment(u.EscapedFragment(), dir)
+	z.sameDocMoved(u, nil, nil, c.Fragment != u.Fragment || dir != "", old, asked)
 	kind := "push"
 	if replace {
 		kind = "replace"

@@ -13,9 +13,11 @@ type History struct {
 
 // HistoryEntry is a page in a History.
 type HistoryEntry struct {
-	URL     string
-	Title   string
-	ScrollY float32 // logical pixels down the page
+	URL string
+	// Directive is its fragment directive (:~:text=…), which isn't in URL.
+	Directive string
+	Title     string
+	ScrollY   float32 // logical pixels down the page
 	// Doc numbers the document the entry is of: entries a document's
 	// history.pushState and fragment navigations made share its number,
 	// and moving between them stays in the document.
@@ -41,7 +43,8 @@ func NewHistory() *History { return &History{at: -1} }
 func (h *History) Push(url string) {
 	h.leave()
 	h.docs++
-	h.entries = append(h.entries[:h.at+1], HistoryEntry{URL: url, Doc: h.docs, Key: navKey(), ID: navKey()})
+	url, dir := cutDirective(url)
+	h.entries = append(h.entries[:h.at+1], HistoryEntry{URL: url, Directive: dir, Doc: h.docs, Key: navKey(), ID: navKey()})
 	h.at = len(h.entries) - 1
 }
 
@@ -53,7 +56,8 @@ func (h *History) PushSame(url string) *HistoryEntry {
 		return &h.entries[h.at]
 	}
 	doc := h.entries[h.at].Doc
-	h.entries = append(h.entries[:h.at+1], HistoryEntry{URL: url, Doc: doc, Key: navKey(), ID: navKey()})
+	url, dir := cutDirective(url)
+	h.entries = append(h.entries[:h.at+1], HistoryEntry{URL: url, Directive: dir, Doc: doc, Key: navKey(), ID: navKey()})
 	h.at = len(h.entries) - 1
 	return &h.entries[h.at]
 }
@@ -99,7 +103,7 @@ func (h *History) Replace(url string) {
 		h.Push(url)
 		return
 	}
-	h.entries[h.at].URL = url
+	h.entries[h.at].URL, h.entries[h.at].Directive = cutDirective(url)
 }
 
 // ReplaceDoc puts another document, at url, in the current entry's place.

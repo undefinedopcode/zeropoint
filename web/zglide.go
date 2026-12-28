@@ -23,6 +23,7 @@ type glide struct {
 	dur      time.Duration
 	c1       float64    // the curve's first control point's y (its speed at the start)
 	at       [2]float32 // where it last put the container
+	script   bool       // a script's: it scrolls what's hidden too
 	v        [2]float32 // a touchpad's, let go: px a second (to, dur, c1 unused)
 }
 
@@ -115,7 +116,7 @@ func (g *glide) send(to [2]float32, now time.Time, long func(d float64) time.Dur
 		}
 		slope = max(-1000, min(1000, speed*dur.Seconds()/d))
 	}
-	*g = glide{n: g.n, from: at, to: to, turned: now, dur: dur, c1: 0.42 * slope, at: g.at}
+	*g = glide{n: g.n, script: g.script, from: at, to: to, turned: now, dur: dur, c1: 0.42 * slope, at: g.at}
 }
 
 // offsetOf is where container n (nil: the viewport) is scrolled to.
@@ -130,23 +131,23 @@ func (z *Zero) offsetOf(n *dom.Node) [2]float32 {
 }
 
 // inReach is offset o kept to where container n goes.
-func (z *Zero) inReach(n *dom.Node, o [2]float32) [2]float32 {
+func (z *Zero) inReach(n *dom.Node, o [2]float32, script bool) [2]float32 {
 	if z.page == nil {
 		return o
 	}
 	if n != nil {
-		return z.page.ScrollIn(n, o)
+		return z.page.ScrollIn(n, o, script)
 	}
 	return [2]float32{max(-z.page.Left, min(o[0], z.maxX())), max(0, min(o[1], z.page.Height-z.laid.h))}
 }
 
 // putAt scrolls container n to o; it reports whether that moved it.
-func (z *Zero) putAt(n *dom.Node, o [2]float32) bool {
+func (z *Zero) putAt(n *dom.Node, o [2]float32, script bool) bool {
 	if n == nil {
 		x := z.scrollToX(o[0])
 		return z.scrollTo(o[1]) || x
 	}
-	if z.page == nil || !z.page.ScrollPut(n, o) {
+	if z.page == nil || !z.page.ScrollPut(n, o, script) {
 		return false
 	}
 	z.scrolledIn(n)
@@ -173,7 +174,7 @@ func (z *Zero) bound(n *dom.Node) [2]float32 {
 	if g := z.glideOf(n); g != nil {
 		if g.v != [2]float32{} {
 			at, _, _ := g.when(z.clock())
-			return z.inReach(n, at)
+			return z.inReach(n, at, g.script)
 		}
 		return g.to
 	}
@@ -192,11 +193,11 @@ func (z *Zero) sent(n *dom.Node) [2]float32 {
 // glideTo sends container n to o, taking its time over it; it reports
 // whether it has anywhere to go.
 func (z *Zero) glideTo(n *dom.Node, o [2]float32, long func(d float64) time.Duration) bool {
-	o = z.inReach(n, o)
+	o = z.inReach(n, o, z.smoothing)
 	cur := z.offsetOf(n)
 	if !z.eases() {
 		z.stopGlide(n)
-		return z.putAt(n, o)
+		return z.putAt(n, o, z.smoothing)
 	}
 	now := z.clock()
 	g := z.glideOf(n)
@@ -207,6 +208,7 @@ func (z *Zero) glideTo(n *dom.Node, o [2]float32, long func(d float64) time.Dura
 		g = &glide{n: n, from: cur, to: cur, at: cur, turned: now}
 		z.glides = append(z.glides, g)
 	}
+	g.script = z.smoothing
 	g.send(o, now, long)
 	z.changed()
 	z.redraw()
@@ -247,7 +249,7 @@ func (z *Zero) stepGlides(now time.Time) {
 			continue
 		}
 		at, _, done := g.when(now)
-		in := z.inReach(g.n, at)
+		in := z.inReach(g.n, at, g.script)
 		if g.v != [2]float32{} && in[0] != at[0] && in[1] != at[1] {
 			done = true // (at its end)
 		} else if g.v != [2]float32{} {
@@ -255,7 +257,7 @@ func (z *Zero) stepGlides(now time.Time) {
 				done = done || g.v[i] != 0 && in[i] != at[i] && g.v[1-i] == 0
 			}
 		}
-		z.putAt(g.n, in)
+		z.putAt(g.n, in, g.script)
 		g.at = z.offsetOf(g.n)
 		if done {
 			z.stopGlide(g.n)

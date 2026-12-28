@@ -172,7 +172,7 @@ func (z *Zero) doScroll(s zp.WebScroll) bool {
 	}
 	z.stopGlide(g.n) // (a touchpad's: as the fingers go)
 	at := z.offsetOf(g.n)
-	if z.putAt(g.n, z.inReach(g.n, [2]float32{at[0] + d[0], at[1] + d[1]})) {
+	if z.putAt(g.n, z.inReach(g.n, [2]float32{at[0] + d[0], at[1] + d[1]}, false), false) {
 		g.moved = true
 		z.wheeled(g.n, g.from)
 	}
@@ -223,7 +223,7 @@ func (z *Zero) scrollsFor(g *gesture, dx, dy float32) bool {
 	}
 	dx, dy = z.unpinned(dx, dy)
 	at := z.bound(nil)
-	if z.inReach(nil, [2]float32{at[0] + dx, at[1] + dy}) == at {
+	if z.inReach(nil, [2]float32{at[0] + dx, at[1] + dy}, false) == at {
 		return false
 	}
 	g.n, g.has = nil, true
@@ -432,12 +432,19 @@ func (z *Zero) scrolledIn(n *dom.Node) {
 // scrollEnded has scrollend fired at container n (nil: the viewport),
 // whose scrolling by a script or a key is over.
 func (z *Zero) scrollEnded(n *dom.Node) {
-	if e := z.scriptsOn(); e != nil && e.wants("scrollend") {
-		e.post(func() { // (after its scroll, and what it snapped to)
+	if e := z.scriptsOn(); e != nil && e.wants("scrollend") && !e.ending[n] {
+		if e.ending == nil {
+			e.ending = map[*dom.Node]bool{}
+		}
+		e.ending[n] = true // (across and down are one)
+		e.post(func() {    // (after its scroll, and what it snapped to)
 			if e.wants(snapChangeEvent) || e.wants(snapChanging) {
 				e.viewEvents()
 			}
-			e.post(func() { z.fireScroll(n, "scrollend") })
+			e.post(func() {
+				delete(e.ending, n)
+				z.fireScroll(n, "scrollend")
+			})
 		})
 	}
 }

@@ -345,6 +345,16 @@ func (pg *Page) PosTop(p TextPos) (y float32, ok bool) {
 	return ts[p.F].line.Y, true
 }
 
+// LineOf is the line a text place is on: its top in the document, and its
+// height.
+func (pg *Page) LineOf(p TextPos) (y, h float32, ok bool) {
+	ts := pg.texts()
+	if p.F < 0 || p.F >= len(ts) {
+		return 0, 0, false
+	}
+	return ts[p.F].line.Y, ts[p.F].line.H, true
+}
+
 // Highlight colours: the selection's, and find's matches (the current
 // one brighter).
 var (
@@ -357,6 +367,7 @@ var (
 // name's ::highlight().
 type Highlight struct {
 	Name   string
+	Target bool // what the address points at instead: ::target-text
 	Ranges []TextRange
 }
 
@@ -374,6 +385,9 @@ func (pg *Page) SetHighlights(hs []Highlight) {
 	ts := pg.texts()
 	for _, h := range hs {
 		name := "highlight(" + h.Name + ")"
+		if h.Target {
+			name = "target-text"
+		}
 		for _, r := range h.Ranges {
 			r = r.Ordered()
 			if r.Empty() {
@@ -454,7 +468,19 @@ func (pt *painter) highlights(f *Frag) []hlSpan {
 		if pt.hlStyles == nil {
 			pt.hlStyles = style.HighlightCache{}
 		}
-		if sp.s = c.Highlight(sp.name, pt.hlStyles); sp.s == nil {
+		sp.s = c.Highlight(sp.name, pt.hlStyles)
+		if sp.name == "target-text" && (sp.s == nil || !sp.s.Color && !sp.s.Background) {
+			// (Chrome's colours, unless the page gives it either)
+			h := style.HighlightStyle{Style: c.Style}
+			if sp.s != nil {
+				h = *sp.s
+			}
+			s := *h.Style
+			s.Color, s.Background = style.RGB8(0, 0, 0), style.Background{Color: style.RGB8(0xe9, 0xd2, 0xfd)}
+			h.Style, h.Color, h.Background = &s, true, true
+			sp.s = &h
+		}
+		if sp.s == nil {
 			return false
 		}
 		fill(sp.a, sp.b, sp.s.Style.Background.Color)

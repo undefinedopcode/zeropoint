@@ -65,7 +65,7 @@ func (z *Zero) keyScroll(dx, dy float32) {
 	}
 	to := z.bound(nil)
 	from := to[1]
-	to = z.inReach(nil, [2]float32{to[0] + dx, to[1] + dy})
+	to = z.inReach(nil, [2]float32{to[0] + dx, to[1] + dy}, false)
 	if dy != 0 {
 		if s, ok := z.page.SnapViewport(from, to[1], max(0, z.page.Height-z.laid.h), true); ok {
 			to[1] = s
@@ -115,15 +115,48 @@ func (z *Zero) scrollElTo(n *dom.Node, x, y float32, directional bool) {
 
 // intoView scrolls element n into view (block and inline: start, end,
 // center or nearest), its scroll containers and the viewport.
-func (z *Zero) intoView(n *dom.Node, block, inline string) {
+func (z *Zero) intoView(n *dom.Node, aim layout.Aim) {
 	z.scriptLayout()
 	if z.page == nil {
 		return
 	}
-	was := maps.Clone(z.scrolls)
-	y, ok := z.page.IntoView(n, block, inline, z.scrollY)
-	if !ok {
+	if z.page.BoxOf(n) == nil && n.Namespace == "svg" && z.js != nil {
+		// (a part of an <svg>: where it's drawn in that)
+		if r, ok := z.js.svgRect(n); ok {
+			root := n
+			for p := n.Parent; p != nil && p.Namespace == "svg"; p = p.Parent {
+				root = p
+			}
+			b := z.page.BoxOf(root)
+			o, shown := z.js.viewRect(root)
+			if b == nil || !shown {
+				return
+			}
+			x, y, _, _ := b.ContentBox()
+			r[0], r[1] = r[0]-o[0]-(x-b.X), r[1]-o[1]-(y-b.Y)
+			z.toShow(aim, func(at [2]float32) ([2]float32, [4]float32, bool) {
+				return z.page.InnerIntoView(root, r, aim, at)
+			})
+		}
 		return
+	}
+	z.toShow(aim, func(at [2]float32) ([2]float32, [4]float32, bool) {
+		return z.page.IntoView(n, aim, at)
+	})
+}
+
+// toShow scrolls the page, and what's in it, to where show (layout's
+// IntoView, given where the viewport is) says; then what the page is in,
+// if that's its own site's.
+func (z *Zero) toShow(aim layout.Aim, show func(at [2]float32) ([2]float32, [4]float32, bool)) bool {
+	was := maps.Clone(z.scrolls)
+	to, area, ok := show([2]float32{z.scrollX, z.scrollY})
+	if !ok {
+		return false
+	}
+	to[0] = max(-z.page.Left, min(to[0], z.maxX()))
+	if !aim.Nearest {
+		defer z.frameToShow(to, area, aim)
 	}
 	for c, to := range z.scrolls {
 		if from := was[c]; from != to {
@@ -138,11 +171,36 @@ func (z *Zero) intoView(n *dom.Node, block, inline string) {
 		}
 	}
 	if z.smoothing {
-		z.glideTo(nil, [2]float32{z.scrollX, y}, smoothTime)
-	} else if z.stopGlide(nil); z.scrollTo(y) {
-		z.scrollEnded(nil)
+		z.glideTo(nil, to, smoothTime)
+	} else {
+		z.stopGlide(nil)
+		x := z.scrollToX(to[0])
+		if z.scrollTo(to[1]) || x {
+			z.scrollEnded(nil)
+		}
 	}
 	z.restyled()
+	return true
+}
+
+// frameToShow goes on with scrolling area into view, the page scrolled to
+// at, in the page z is a frame of.
+func (z *Zero) frameToShow(at [2]float32, area [4]float32, aim layout.Aim) {
+	p := z.parentEngine()
+	if p == nil || p.docOrigin() != z.docOrigin() || z.docOrigin() == "null" {
+		return
+	}
+	el := z.host.el
+	area[0], area[1] = area[0]-at[0], area[1]-at[1]
+	p.scriptLayout()
+	if p.page == nil {
+		return
+	}
+	p.scrolling(nil, "", func() {
+		p.toShow(aim, func(at [2]float32) ([2]float32, [4]float32, bool) {
+			return p.page.InnerIntoView(el, area, aim, at)
+		})
+	})
 }
 
 // scrolling runs f, a script's scrolling of container n (nil: the
@@ -214,7 +272,7 @@ func (z *Zero) endSnap(gen int) {
 	was := z.offsetOf(g.n)
 	if z.page.SnapScroll(g.n, g.from, true) {
 		to := z.offsetOf(g.n)
-		z.page.ScrollPut(g.n, was)
+		z.page.ScrollPut(g.n, was, false)
 		z.glideTo(g.n, to, glideTime)
 	}
 }

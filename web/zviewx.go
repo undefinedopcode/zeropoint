@@ -73,5 +73,9 @@ func (z *Zero) scrollViewX(x float32) bool {
 	if z.smoothing {
 		return z.glideTo(nil, [2]float32{x, z.bound(nil)[1]}, smoothTime)
 	}
-	return z.scrollToX(x)
+	if !z.scrollToX(x) {
+		return false
+	}
+	z.scrollEnded(nil)
+	return true
 }

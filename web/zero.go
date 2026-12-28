@@ -305,6 +305,8 @@ type Zero struct {
 	menuOnce  sync.Once
 	cursor    zp.Cursor
 	pending   string // a #fragment to scroll to once laid out
+	// target is what its address points at in it (textfragment.go).
+	target textTarget
 	// recs are the page's pictures recorded (zrecord.go), recN counts
 	// them: one's recorded while the window may be painting another, and
 	// a third's the last committed (freeRec).
@@ -614,7 +616,7 @@ func (z *Zero) goNav(delta int, user, quiet bool) {
 		z.mu.Unlock()
 		return
 	}
-	to, y, doc := e.URL, e.ScrollY, e.Doc
+	to, y, doc, dir := e.URL, e.ScrollY, e.Doc, e.Directive
 	state, stateOf := e.State, e.StateOf
 	z.effects = append(z.effects, zp.WebNavigated{URL: to})
 	same := z.doc != nil && z.doc.histDoc == doc && z.settledIn()
@@ -626,11 +628,12 @@ func (z *Zero) goNav(delta int, user, quiet bool) {
 	if same && z.cur != nil && z.page != nil {
 		f, _ := url.Parse(from)
 		z.sameDocMoved(u, state, stateOf, f != nil && f.Fragment != u.Fragment, from, to)
+		z.backToFragment(u.EscapedFragment(), dir)
 		z.scrollTo(y)
 		z.navCommitted("traverse")
 		return
 	}
-	z.navigate(u, "", false, navOpts{restore: y, restoreSet: true, user: user})
+	z.navigate(u, "", false, navOpts{directive: dir, restore: y, restoreSet: true, user: user})
 }
 
 // settledIn says whether the document there is is the last navigation's,
@@ -1381,7 +1384,11 @@ func (z *Zero) turnTo(d *zeroDoc, ts *text.System) {
 		z.scrollY, z.scrollX, z.fromRight = 0, 0, 0
 		z.scrolls = map[*dom.Node][2]float32{}
 		z.glides, z.gesture = nil, nil
-		z.pending = d.url.Fragment
+		z.pending = d.url.EscapedFragment()
+		z.target = textTarget{frag: z.pending, gen: z.target.gen + 1}
+		if t := d.timing; t != nil {
+			z.target.directive, z.target.may = t.directive, t.may
+		}
 		z.restoreY, z.restoreSet = d.restore, d.restoreSet
 	}
 }
@@ -1420,6 +1427,7 @@ func (z *Zero) styleDoc(d *zeroDoc, v laidFor) *layout.Page {
 	}
 	z.motionOf(d)
 	z.checkedStates(d)
+	z.targetStyled(d)
 	d.styler.Compute(d.dom)
 	z.vtStyle(d)
 	page := z.settleContainers(d, v)
@@ -1488,11 +1496,25 @@ func (z *Zero) placeScroll(d *zeroDoc, h float32) {
 			z.scrollY, z.restoreSet = z.restoreY, false
 		}
 		z.pending = ""
+		if !d.partial && !d.coming.Load() && z.target.directive != "" {
+			z.findTarget() // (marked, but it stays where it was)
+			z.target.may = false
+		}
+	case (z.target.directive != "" || z.target.show != nil) && !d.partial && !d.coming.Load() && z.placeTarget():
+		z.pending = ""
 	case z.pending != "":
-		if n := d.dom.ByID(z.pending); n != nil {
-			if y, ok := z.page.IntoView(n, "start", "nearest", z.scrollY); ok {
-				z.scrollY = y
+		if n := fragmentElement(d, z.pending); n != nil {
+			if z.arrive(n, func(at [2]float32) ([2]float32, [4]float32, bool) {
+				return z.page.IntoView(n, atStart, at)
+			}, atStart) {
 				z.pending = ""
+				if ok, _ := focusable(n); ok && z.focusEl == nil {
+					z.post(func() {
+						if z.cur == d && z.focusEl == nil && n.Connected() {
+							z.setFocus(n, true)
+						}
+					})
+				}
 			}
 		}
 		if !d.partial && !d.coming.Load() {
@@ -1954,7 +1976,9 @@ func (z *Zero) followNav(link string, newWindow, quiet bool) {
 	if h, ok := protocolHandled(z.protoHandlers, link); ok {
 		link = h // (a scheme a page handles: to that page)
 	}
-	u, err := url.Parse(link)
+	asked := link
+	link, dir := cutDirective(link)
+	u, err := parseLink(link)
 	if err != nil {
 		return
 	}
@@ -1971,22 +1995,22 @@ func (z *Zero) followNav(link string, newWindow, quiet bool) {
 	}
 	z.mu.Lock()
 	if e, ok := z.hist.Current(); ok && !newWindow {
-		if cur, _ := url.Parse(e.URL); cur != nil && sameDoc(cur, u) && strings.Contains(link, "#") {
+		if cur, _ := url.Parse(e.URL); cur != nil && sameDoc(cur, u) && strings.Contains(asked, "#") {
 			e.ScrollY = z.scrollY
 			old := e.URL
 			how := "push"
-			if old == link { // (there already: no entry of its own)
+			if old == link && e.Directive == dir { // (there already: no entry of its own)
 				how = "replace"
-				z.hist.Replace(link)
+				z.hist.Replace(asked)
 			} else {
-				z.hist.PushSame(link)
+				z.hist.PushSame(asked)
 			}
 			z.effects = append(z.effects, zp.WebNavigated{URL: link})
 			z.mu.Unlock()
-			z.scrollToID(u.Fragment)
+			z.goToFragment(u.EscapedFragment(), dir)
 			// (a fragment navigation: popstate, and hashchange if it's
 			// another fragment, or the first: "#")
-			z.sameDocMoved(u, nil, nil, cur.Fragment != u.Fragment || !strings.Contains(old, "#"), old, link)
+			z.sameDocMoved(u, nil, nil, cur.Fragment != u.Fragment || dir != "" || !strings.Contains(old, "#"), old, asked)
 			z.navCommitted(how)
 			return
 		}
@@ -2003,7 +2027,7 @@ func (z *Zero) followNav(link string, newWindow, quiet bool) {
 		here = z.followFn(link)
 	}
 	if newWindow || !here {
-		z.effects = append(z.effects, zp.WebOpenRequested{URL: link, NewWindow: newWindow, Background: newWindow && z.behind})
+		z.effects = append(z.effects, zp.WebOpenRequested{URL: asked, NewWindow: newWindow, Background: newWindow && z.behind})
 		z.notify()
 		z.mu.Unlock()
 		return
@@ -2017,12 +2041,12 @@ func (z *Zero) followNav(link string, newWindow, quiet bool) {
 		e.ScrollY = z.scrollY
 	}
 	if z.hist.initialBlank() {
-		z.hist.ReplaceDoc(link) // (a frame's first document gives way)
+		z.hist.ReplaceDoc(asked) // (a frame's first document gives way)
 	} else {
-		z.hist.Push(link)
+		z.hist.Push(asked)
 	}
 	z.mu.Unlock()
-	z.navigate(u, "", false, navOpts{from: z.refURL(), user: z.activated(), policy: z.linkPolicy(link)})
+	z.navigate(u, "", false, navOpts{directive: dir, from: z.refURL(), user: z.activated(), policy: z.linkPolicy(link)})
 }
 
 // scrollToID scrolls to the element with an id (or name).
@@ -2034,14 +2058,14 @@ func (z *Zero) scrollToID(id string) {
 		z.scrollTo(0) // (the top of the document)
 		return
 	}
-	n := z.cur.dom.ByID(id)
+	n := fragmentElement(z.cur, id)
 	if n == nil {
-		n = z.cur.dom.Root.Find(func(x *dom.Node) bool { return x.Is(atom.A) && x.Attr("name") == id })
-	}
-	if n == nil {
+		if strings.EqualFold(decodeFragment(id), "top") {
+			z.scrollTo(0)
+		}
 		return
 	}
-	z.scrolling(nil, "", func() { z.intoView(n, "start", "nearest") })
+	z.scrolling(nil, "", func() { z.intoView(n, atStart) })
 }
 
 func (z *Zero) scrollTo(y float32) bool {

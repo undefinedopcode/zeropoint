@@ -102,6 +102,7 @@ func (z *Zero) scriptPushURL(link string, replace bool, state any, d *zeroDoc) {
 // pushURL changes the address as scriptPushURL does, the entry getting
 // navState as its Navigation API state if setNav.
 func (z *Zero) pushURL(link string, replace bool, state any, d *zeroDoc, navState any, setNav bool) {
+	link, _ = cutDirective(link)
 	z.mu.Lock()
 	cur, ok := z.hist.Current()
 	if ok {

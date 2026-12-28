@@ -368,6 +368,17 @@
     }
     shown(PermissionsPolicy, ["allowedFeatures", "allowsFeature", "features", "getAllowlistForFeature"]);
     Object.defineProperty(PermissionsPolicy.prototype, "constructor", { value: PermissionsPolicy, writable: true, configurable: true });
+    // The browser's part of an address's fragment (:~:text=…) can be told
+    // of as known here, not read.
+    var FragmentDirective = function FragmentDirective() { throw new TypeError("Illegal constructor"); };
+    Object.defineProperty(FragmentDirective.prototype, Symbol.toStringTag, { value: "FragmentDirective", configurable: true });
+    delete FragmentDirective.prototype.constructor;
+    var dirs = new WeakMap();
+    acc(D, "fragmentDirective", function () {
+      if (!(this instanceof g.Document)) throw new TypeError("Illegal invocation");
+      if (!dirs.has(this)) dirs.set(this, Object.create(FragmentDirective.prototype));
+      return dirs.get(this);
+    });
     def("PermissionsPolicy", PermissionsPolicy);
     def("FeaturePolicy", PermissionsPolicy);
     var ofs = new WeakMap();

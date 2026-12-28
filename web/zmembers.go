@@ -5,6 +5,7 @@ import (
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
+	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 	"golang.org/x/net/html/atom"
 )
@@ -41,7 +42,7 @@ func (e *scriptEnv) setupMembers() {
 			mode = "nearest"
 		}
 		z := e.envOf(n).z
-		z.scrolling(nil, "", func() { z.intoView(n, mode, mode) })
+		z.scrolling(nil, "", func() { z.intoView(n, layout.Aim{Block: mode, Inline: mode}) })
 		return js.Undefined
 	})
 	// What an XML document's declaration said.

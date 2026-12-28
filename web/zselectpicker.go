@@ -204,7 +204,7 @@ func (z *Zero) showOption() {
 	if at, laid := v.Rect(o); ok && laid && (at[1] < p[1] || at[1]+at[3] > p[1]+p[3]) {
 		block = "center" // (as focusing has what isn't in view)
 	}
-	z.scrolling(nil, "instant", func() { z.intoView(o, block, "nearest") })
+	z.scrolling(nil, "instant", func() { z.intoView(o, layout.Aim{Block: block, Inline: "nearest"}) })
 }
 
 // faceOf is the select hit n is in the button of (its face, which is
@@ -269,7 +269,7 @@ func (z *Zero) pickable(sel *dom.Node) []*dom.Node {
 }
 
 func (z *Zero) revealOption(o *dom.Node) {
-	z.scrolling(nil, "instant", func() { z.intoView(o, "nearest", "nearest") })
+	z.scrolling(nil, "instant", func() { z.intoView(o, layout.Aim{Block: "nearest", Inline: "nearest"}) })
 }
 
 // choose is the user choosing option o of the select whose picker is

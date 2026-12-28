@@ -20,6 +20,7 @@ import (
 	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
+	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 )
 
@@ -216,7 +217,7 @@ func (z *Zero) inspectShow() {
 	top := z.top()
 	top.post(func() {
 		if at, ok := top.ins.nodes[top.ins.selected()]; ok && at.n.Connected() {
-			at.z.intoView(at.n, "center", "nearest")
+			at.z.intoView(at.n, layout.Aim{Block: "center", Inline: "nearest"})
 			top.redraw()
 		}
 	})

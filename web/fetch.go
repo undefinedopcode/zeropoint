@@ -884,7 +884,7 @@ func ParseLocation(s string) (*url.URL, error) {
 	if strings.HasPrefix(s, "/") || strings.HasPrefix(s, "./") || strings.HasPrefix(s, "../") || strings.HasPrefix(s, "~/") {
 		return fileURL(s)
 	}
-	if u, err := url.Parse(s); err == nil && u.Scheme != "" && (u.Host != "" || u.Scheme == "file" || u.Opaque != "") {
+	if u, err := parseLink(s); err == nil && u.Scheme != "" && (u.Host != "" || u.Scheme == "file" || u.Opaque != "") {
 		return u, nil
 	}
 	if _, err := os.Stat(s); err == nil {

@@ -410,6 +410,9 @@ type navOpts struct {
 	// policy is the referrer policy it goes by: a link's own (rel=
 	// noreferrer, referrerpolicy); "": its page's.
 	policy string
+	// directive is its address's fragment directive, which the address
+	// given needn't have been parted from.
+	directive string
 	// by is the element that asked for it, a frame's own ("iframe"): it's
 	// in its page's resource timeline.
 	by string
@@ -429,8 +432,12 @@ type navTiming struct {
 	start, responseStart, responseEnd time.Time
 	kind                              string // navigate, reload, back_forward
 	status                            int
-	size                              int
-	contentType                       string
+	// directive is its address's fragment directive; may says it may be of
+	// text (textTarget.may).
+	directive   string
+	may         bool
+	size        int
+	contentType string
 	// rec is its fetch's timing; unload0 and unload1 when the page before,
 	// of the same origin, was told it's going.
 	rec              *resource
@@ -467,7 +474,18 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 	z.mark("navigate")
 	z.pastCache.Store(o.hard)
 	o.ancestors = nil
-	o.timing = &navTiming{start: time.Now(), kind: "navigate"}
+	u, dir := cutDirectiveURL(u)
+	if dir == "" {
+		dir = o.directive
+	}
+	if o.reload {
+		z.mu.Lock()
+		if e, ok := z.hist.Current(); ok && dir == "" {
+			dir = e.Directive
+		}
+		z.mu.Unlock()
+	}
+	o.timing = &navTiming{start: time.Now(), kind: "navigate", directive: dir, may: z.mayPointAtText(u, o.from, o.user)}
 	switch {
 	case o.reload:
 		o.timing.kind = "reload"
@@ -677,7 +695,21 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 	if err != nil {
 		return nil, err
 	}
-	defer func() { r.Body.Close() }() // (the body then: a download takes it)
+	defer func() { r.Body.Close() }()                // (the body then: a download takes it)
+	if u, dir := cutDirectiveURL(r.URL); dir != "" { // (a redirect's)
+		if r.URL = u; o.timing != nil {
+			o.timing.directive = dir
+		}
+	}
+	if t := o.timing; t != nil && t.directive != "" {
+		ct, _, _ := strings.Cut(strings.ToLower(r.ContentType), ";")
+		switch strings.TrimSpace(ct) {
+		case "text/html", "text/plain", "application/xhtml+xml", "":
+		default:
+			t.directive = ""
+		}
+		t.may = t.may && (o.from == nil || r.URL.Host == u.Host || z.host == nil && z.opener == nil)
+	}
 	z.swCommit(r.URL, r.fromSW)
 	z.blockFor(r.URL)
 	tm := o.timing

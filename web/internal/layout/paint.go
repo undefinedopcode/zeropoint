@@ -1281,6 +1281,11 @@ func (pt *painter) line(ln *Line, in *Box, faded bool) {
 			}
 			pt.text(f)
 		case FragAtomic:
+			if pt.hit != nil && f.Box.Node == nil && f.Box.Replaced != nil && !f.Box.Style.Hidden() {
+				if n := f.Box.Element(); n != nil { // (a list marker's shape or picture is its item's, as its text is)
+					pt.record(f.X, min(f.Y, ln.Y), f.W, max(f.Y+f.H, ln.Y+ln.H)-min(f.Y, ln.Y), n, f.Box)
+				}
+			}
 			if !layer(f.Box) {
 				pt.atomic(f.Box)
 			}
