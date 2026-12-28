@@ -81,7 +81,7 @@ func usedHeight(b *Box, v style.Length, cbH float32) style.Length {
 	if v.Kind != style.Stretch {
 		return v
 	}
-	if cbH < 0 {
+	if cbH = realH(b, cbH); cbH < 0 {
 		return style.Length{Kind: style.Auto}
 	}
 	room := cbH - b.B[0] - b.B[2] - b.P[0] - b.P[2]
@@ -98,6 +98,21 @@ func usedHeight(b *Box, v style.Length, cbH float32) style.Length {
 		h = c
 	}
 	return style.Px(h)
+}
+
+// realH is cbH, the height b's percentages are of, if it's its container's
+// own, or -1 if that only passed it on (quirks mode's, which is for
+// percentage heights alone).
+func realH(b *Box, cbH float32) float32 {
+	for p := b.Parent; p != nil; p = p.Parent {
+		if p.passes {
+			return -1
+		}
+		if !p.Anonymous && p.Kind != Inline {
+			break
+		}
+	}
+	return cbH
 }
 
 // contentHeights is content height h of b (or what its height says, if

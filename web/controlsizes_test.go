@@ -9,24 +9,41 @@ import (
 // TestControlSizes has form controls and images as wide and as tall as
 // Chrome's in blocks, grids and flex containers, however they're styled
 // (testdata/controlsizes.html, whose answers are Chrome's).
-func TestControlSizes(t *testing.T) {
-	src, err := os.ReadFile("testdata/controlsizes.html")
+func TestControlSizes(t *testing.T) { sizesAsChrome(t, "controlsizes.html", "controlsizes.txt", false) }
+
+// TestHeights has percentage heights in table cells, tables' and cells'
+// least and most sizes, and quirks mode's percentages, as Chrome has them.
+func TestHeights(t *testing.T) {
+	sizesAsChrome(t, "heights.html", "heights.txt", false)
+	sizesAsChrome(t, "heights.html", "heights-quirks.txt", true)
+}
+
+// sizesAsChrome runs a page of testdata that measures things (in quirks
+// mode: without its doctype) and compares what it finds with Chrome's
+// answers.
+func sizesAsChrome(t *testing.T, page, answers string, quirks bool) {
+	t.Helper()
+	src, err := os.ReadFile("testdata/" + page)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := os.ReadFile("testdata/controlsizes.txt")
+	want, err := os.ReadFile("testdata/" + answers)
 	if err != nil {
 		t.Fatal(err)
 	}
-	z := scripted(t, onePage(string(src)), "https://e.com/")
+	html := string(src)
+	if quirks {
+		html = strings.TrimPrefix(html, "<!doctype html>")
+	}
+	z := scripted(t, onePage(html), "https://e.com/")
 	got := strings.Split(eval(t, z, `document.getElementById("o").textContent`), "\n")
 	exp := strings.Split(strings.TrimSpace(string(want)), "\n")
 	if len(got) != len(exp) {
-		t.Fatalf("%d cases, want %d", len(got), len(exp))
+		t.Fatalf("%s: %d cases, want %d", answers, len(got), len(exp))
 	}
 	for i, w := range exp {
 		if got[i] != w {
-			t.Errorf("got %s, want %s", got[i], w)
+			t.Errorf("%s: got %s, want %s", answers, got[i], w)
 		}
 	}
 }

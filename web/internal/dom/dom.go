@@ -390,21 +390,6 @@ const MaxDepth = 512
 // ParseString reads an HTML document from a string.
 func ParseString(s string) (*Document, error) { return Parse(strings.NewReader(s)) }
 
-// quirksDoctype says whether a document with doctype n is in quirks mode
-// (as one with none is): one from before HTML 4.01 strict.
-func quirksDoctype(n *Node) bool {
-	if !strings.EqualFold(n.Data, "html") {
-		return true
-	}
-	for _, a := range n.Attrs {
-		if a.Name == "public" && a.Value != "" && !strings.Contains(strings.ToLower(a.Value), "strict") &&
-			!strings.Contains(strings.ToLower(a.Value), "xhtml") {
-			return true
-		}
-	}
-	return false
-}
-
 func (d *Document) convert(h *html.Node) *Node {
 	n := &Node{doc: d, Dirty: StyleDirty | LayoutDirty}
 	switch h.Type {

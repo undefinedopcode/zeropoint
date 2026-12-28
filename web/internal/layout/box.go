@@ -157,6 +157,9 @@ type Box struct {
 	// indefH says a forced height isn't definite: percentages in the box
 	// aren't of it (a flex item not stretched, say).
 	indefH bool
+	// passes says it passed on the height it's in to its percentage heights
+	// (quirks mode's): nothing else in it is to go by that height.
+	passes bool
 	rel    [2]float32 // a relatively positioned box's offset
 	// inInline are the inline elements a block was split out of.
 	inInline []*dom.Node

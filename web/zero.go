@@ -2264,7 +2264,7 @@ func (z *Zero) newLayout(d *zeroDoc, ts *text.System) *layout.Layout {
 	if d.memo == nil {
 		d.memo = layout.NewMemo()
 	}
-	l := &layout.Layout{Text: ts, Images: z.image, Quirks: d.dom.Quirks, Memo: d.memo, FloatDown: z.floatDown}
+	l := &layout.Layout{Text: ts, Images: z.image, Quirks: d.dom.Quirks, LineQuirks: d.dom.LimitedQuirks(), Memo: d.memo, FloatDown: z.floatDown}
 	if d.fonts != nil {
 		l.WebFont = d.fonts.webFont
 	}

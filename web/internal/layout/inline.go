@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-text/typesetting/font"
 	"github.com/go-text/typesetting/segmenter"
+	"golang.org/x/net/html/atom"
 
 	"github.com/undefinedopcode/zeropoint/internal/text"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
@@ -297,10 +298,11 @@ type unit struct {
 
 // ifc is an inline formatting context's content.
 type ifc struct {
-	root  *Box
-	sig   uint64 // root's signature
-	self  bool
-	runes []rune
+	root   *Box
+	quirks bool   // the page is in quirks mode
+	sig    uint64 // root's signature
+	self   bool
+	runes  []rune
 	// src is where each rune is in its box's text, in UTF-16 units (as
 	// the DOM's offsets are); -1 for one not from it.
 	src   []int32
@@ -322,7 +324,7 @@ func (l *Layout) ifcOf(b *Box, self bool) *ifc {
 	if b.ifc != nil && b.ifc.self == self && b.ifc.sig == b.sig {
 		return b.ifc
 	}
-	it := &ifc{root: b, self: self, sig: b.sig}
+	it := &ifc{root: b, self: self, sig: b.sig, quirks: l.Quirks}
 	prevSpace := true
 	capNext := true
 	var add func(c *Box)
@@ -622,6 +624,19 @@ func (it *ifc) findBreaks() {
 	}
 }
 
+// stuck says whether what's either side of rune i is kept together in the
+// least width of a table cell: an image and what it touches, in quirks
+// mode, in a cell without a width (pages of sliced pictures go by it).
+func (it *ifc) stuck(i int) bool {
+	if !it.quirks || dk(it.root) != style.DisplayTableCell || !it.root.Style.Width.IsAuto() || isSpace(it.runes[i-1]) {
+		return false
+	}
+	img := func(in *item) bool {
+		return in.kind == itAtomic && in.box.Node != nil && in.box.Node.Is(atom.Img) && in.box.Pseudo == ""
+	}
+	return img(&it.items[it.ritem[i-1]]) || img(&it.items[it.ritem[i]])
+}
+
 // canBreak says whether a line may break before rune i.
 func (it *ifc) canBreak(i int) bool {
 	if i <= 0 || i >= len(it.runes) {
@@ -756,7 +771,7 @@ func (it *ifc) breakLine(start int, avail, indent float32, minContent bool) line
 				break
 			}
 			if un.kind == uRune {
-				if u > start && it.canBreak(int(un.r)) {
+				if u > start && it.canBreak(int(un.r)) && !(minContent && it.stuck(int(un.r))) {
 					bp := it.breakPoint(u)
 					if bp > start {
 						wbp := x
@@ -907,11 +922,22 @@ func (l *Layout) atomic(b *Box, w, cbH float32) {
 		b.H = ch + b.B[0] + b.B[2] + b.P[0] + b.P[2]
 		b.Baseline, b.LastBaseline = -1, -1
 		if b.Replaced.Control != "" && b.Replaced.Control != "checkbox" && b.Replaced.Control != "radio" &&
-			b.Replaced.Control != "range" && b.Replaced.Control != "color" || b.Replaced.Failed && altText(b) != "" {
+			b.Replaced.Control != "range" && b.Replaced.Control != "color" && b.Replaced.Control != "textarea" || b.Replaced.Failed && altText(b) != "" {
 			// Text controls' baseline is their text's.
 			m := l.metrics(b.Style)
 			lh := m.lineHeight(b.Style)
+			if b.Replaced.Control == "input" && b.inputType() == "file" {
+				_, ch = l.controlSize(b) // (at its top, however tall it is)
+			}
 			b.LastBaseline = b.B[0] + b.P[0] + (ch-lh)/2 + (lh-(m.a+m.d))/2 + m.a
+			b.Baseline = b.LastBaseline
+		}
+		switch b.Replaced.Control { // (a textarea's is its bottom margin's edge, as an image's is)
+		case "checkbox", "radio", "range":
+			b.LastBaseline = b.H
+			b.Baseline = b.H
+		case "color":
+			b.LastBaseline = b.H - 6
 			b.Baseline = b.LastBaseline
 		}
 	} else {
@@ -922,7 +948,7 @@ func (l *Layout) atomic(b *Box, w, cbH float32) {
 	}
 	// Relatively positioned, it moves by percentages of its
 	// containing block's height too, when that's definite.
-	b.rel[0], b.rel[1] = relOffset(b.Style, w, cbH)
+	b.rel[0], b.rel[1] = relOffset(b.Style, w, realH(b, cbH))
 }
 
 // lines breaks and builds the line boxes of content w wide, each as
@@ -1551,7 +1577,7 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 			bx.shift -= anchorShift(boxes, bx.parent)
 		}
 	}
-	quirks := l.Quirks
+	quirks := l.Quirks || l.LineQuirks
 	// In quirks mode a line holding only a <br> is as tall as the
 	// block's strut; one with something else in it isn't.
 	onlyBreak := lr.forced

@@ -21,6 +21,9 @@ type Layout struct {
 	// Quirks lays lines out as browsers do in quirks mode: boxes without
 	// text don't hold lines open.
 	Quirks bool
+	// LineQuirks does only that for lines (limited quirks mode's: pictures
+	// in tables with no gap under them).
+	LineQuirks bool
 	// WebFont, if set, is the text system's family for a CSS family the
 	// page has fonts of (web fonts), or "".
 	WebFont func(family string) string
@@ -569,17 +572,33 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 		ownH = h
 	} else if v := usedHeight(b, s.Height, cbH); definite(v, cbH) {
 		ownH = contentSize(b, v, cbH, false)
+		if l.Quirks && dk(b) == style.DisplayTableCell && s.BoxSizing != "border-box" {
+			ownH = max(0, ownH-vt) // (in quirks mode a cell's height takes its padding in)
+		}
 	} else if s.AspectRatio > 0 && !(b.forced != nil && b.forced[1] >= 0) {
 		ownH, ratioH = ratioHeight(b, w), true
-	} else if root && s.Height.IsAuto() && l.Quirks {
-		ownH = -1
 	}
-	if ownH >= 0 {
-		ownH = l.clampH(b, ownH, cbH)
+	if ownH >= 0 || isTable(b) && s.MinHeight.Kind == style.Fixed {
+		ownH = l.clampH(b, ownH, cbH) // (a table with only a min-height: its rows share it)
 	}
 	// What percentages in it are of: its height, if that's definite (an
 	// anonymous block's: what it's in's).
 	pct := ownH
+	fill := float32(-1)
+	b.passes = false
+	if l.Quirks && pct < 0 && cbH >= 0 && s.Height.IsAuto() && b.Replaced == nil {
+		// In quirks mode a box as tall as what's in it passes on the height
+		// it's in, and the page's <html> and <body> fill the window.
+		switch {
+		case b.Parent == nil || b.Node != nil && b.Node.Is(atom.Body) && b.Pseudo == "" && b.Parent.Parent == nil:
+			if !isAbs(b) && !isFloat(b) {
+				fill = max(0, cbH-b.M[0]-b.M[2]-vt)
+				pct, b.passes = fill, true
+			}
+		case !isAbs(b) && dk(b) != style.DisplayTableCell && !isFlex(b) && !isGrid(b) && !isTable(b):
+			pct, b.passes = cbH, true
+		}
+	}
 	if b.Anonymous && b.Pseudo == "" && !b.vwrap && b.Kind == Block && b.Replaced == nil && s.Display.Kind == style.DisplayBlock {
 		pct = cbH
 	}
@@ -678,6 +697,7 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 			}
 		}
 	}
+	contentH = max(contentH, fill)
 	b.H = contentH + vt
 	// A button's content is in its middle when the button is taller
 	// (Google's search button: a 24px icon in a 50px button).
@@ -695,7 +715,7 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 		b.LastBaseline = -1
 	}
 	l.placeMarker(b)
-	b.rel[0], b.rel[1] = relOffset(s, cbW, cbH)
+	b.rel[0], b.rel[1] = relOffset(s, cbW, realH(b, cbH))
 	if keep {
 		l.remember(b, key)
 	}
@@ -729,7 +749,7 @@ func (l *Layout) clampH(b *Box, h, cbH float32) float32 {
 	if m := usedHeight(b, b.Style.MaxHeight, cbH); definite(m, cbH) {
 		h = min(h, contentSize(b, m, cbH, false))
 	}
-	if m := usedHeight(b, b.Style.MinHeight, cbH); definite(m, cbH) {
+	if m := usedHeight(b, b.Style.MinHeight, cbH); definite(m, cbH) && dk(b) != style.DisplayTableCell { // (a cell's is ignored)
 		h = max(h, contentSize(b, m, cbH, false))
 	}
 	return h
@@ -1014,7 +1034,15 @@ func (l *Layout) outOfFlowChildren(b *Box, w, ownH, y float32) {
 // block cbW wide (cbH tall, < 0 unknown).
 func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 	r, s := b.Replaced, b.Style
+	cbH = ofCell(b, cbH)
 	nw, nh, ok := r.DefaultW, r.DefaultH, r.DefaultW > 0
+	if r.Control == "range" {
+		if s.Appearance == "slider-vertical" {
+			nh = nw
+		} else if turn(s.WritingMode) != 0 {
+			nw, nh = nh, nw
+		}
+	}
 	noRatio := r.NoRatio
 	sw, sh := s.Width, usedHeight(b, s.Height, cbH)
 	if sw.Kind == style.Stretch && cbW >= 0 {

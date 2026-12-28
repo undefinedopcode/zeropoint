@@ -352,6 +352,21 @@ func (l *Layout) columns(b *Box, tg *tgrid) []colw {
 			mn = max(mn, l.minWidth(c.b, hz))
 			mx = max(mn, px)
 		}
+		limit := func(v style.Length) (float32, bool) {
+			if v.Kind != style.Fixed || v.HasPct() || v.IsCalcSize() {
+				return 0, false
+			}
+			return contentSize(c.b, v, -1, true) + hz, true
+		}
+		if v, ok := limit(c.b.Style.MaxWidth); ok {
+			mx = max(mn, min(mx, v))
+		}
+		if v, ok := limit(c.b.Style.MinWidth); ok {
+			mn, mx = max(mn, v), max(mx, v)
+		}
+		if px >= 0 {
+			px = mx
+		}
 		return mn, mx, px, pct
 	}
 	for _, c := range tg.cells {
@@ -794,7 +809,7 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 		h := max(cb.H, natural)
 		if definite(cb.Style.Height, -1) {
 			sh := cb.Style.Height.Resolve(0)
-			if cb.Style.BoxSizing != "border-box" {
+			if cb.Style.BoxSizing != "border-box" && !l.Quirks {
 				sh += cvt
 			}
 			h = max(h, sh)
@@ -841,6 +856,17 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 			}
 		}
 	}
+	// A row group with a height: its rows share what's over.
+	for i := 0; i < nr; {
+		j, sum := i, -vs
+		for ; j < nr && tg.groups[j] == tg.groups[i]; j++ {
+			sum += rowH[j] + vs
+		}
+		if g := tg.groups[i]; g != nil && definite(g.Style.Height, -1) {
+			grow(rowH[i:j], g.Style.Height.Resolve(0)-sum)
+		}
+		i = j
+	}
 	gridH := vs
 	for _, h := range rowH {
 		gridH += h + vs
@@ -850,18 +876,7 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 	}
 	// A specified height is a minimum: the rows share what's over.
 	if want := ownH; want > gridH && nr > 0 {
-		extra := want - gridH
-		var total float32
-		for _, h := range rowH {
-			total += h
-		}
-		for i := range rowH {
-			if total > 0 {
-				rowH[i] += extra * rowH[i] / total
-			} else {
-				rowH[i] += extra / float32(nr)
-			}
-		}
+		grow(rowH, want-gridH)
 		gridH = want
 	}
 	rowY := make([]float32, nr+1)
@@ -970,12 +985,19 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 		// Laid out again at the row's height, unless that's the height
 		// it has (and nothing in it goes by it), or tables are nested
 		// so deep that twice at each level would be forever.
-		if (abs32(h-c.laidH) < 0.01 && !pctHeights(cb)) || l.tables > 16 {
+		//
+		// What's in a cell is only a percentage of its height if the cell
+		// has a height of its own or the table has one, whatever its row
+		// or its neighbours make of it, as Chrome has it; and with only
+		// the table's, not if that's no more than the cell had anyway.
+		own := fixedHeight(cb)
+		if same := abs32(h-c.laidH) < 0.01; same && !(own && pctHeights(cb)) || l.tables > 16 {
 			cb.H = h
 		} else {
+			cb.indefH = !own && b.Style.Height.IsAuto()
 			cb.forced = &[2]float32{max(0, cellW(c)-chz), max(0, h-cvt)}
 			l.block(cb, w, -1, true, nil, 0, 0)
-			cb.forced = nil
+			cb.forced, cb.indefH = nil, false
 		}
 		var off float32
 		free := h - cvt - c.natural
@@ -1082,6 +1104,49 @@ func contentBottom(b *Box) float32 {
 		}
 	}
 	return y
+}
+
+// grow makes rows taller by extra in all (if it's more than none), each
+// by its share of their height.
+func grow(rows []float32, extra float32) {
+	if extra <= 0 {
+		return
+	}
+	var total float32
+	for _, h := range rows {
+		total += h
+	}
+	for i := range rows {
+		if total > 0 {
+			rows[i] += extra * rows[i] / total
+		} else {
+			rows[i] += extra / float32(len(rows))
+		}
+	}
+}
+
+// fixedHeight says whether cell b has a height of its own, not one in
+// percent.
+func fixedHeight(b *Box) bool {
+	h := b.Style.Height
+	return h.Kind == style.Fixed && !h.HasPct() && !h.IsCalcSize()
+}
+
+// ofCell is the height a percentage of replaced element b's is of, cbH
+// being its container's: straight in a cell with a height of its own, an
+// image's is of that, however tall its row's made the cell.
+func ofCell(b *Box, cbH float32) float32 {
+	if cbH < 0 || b.Replaced.Control != "" {
+		return cbH
+	}
+	p := b.Parent
+	for p != nil && (p.Kind == Inline || p.Anonymous && dk(p) != style.DisplayTableCell) {
+		p = p.Parent
+	}
+	if p == nil || dk(p) != style.DisplayTableCell || !fixedHeight(p) {
+		return cbH
+	}
+	return contentSize(p, p.Style.Height, -1, false)
 }
 
 // pctHeights says whether any of a box's children have a height in

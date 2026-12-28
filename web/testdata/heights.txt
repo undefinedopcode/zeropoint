@@ -1,0 +1,411 @@
+auto|img|height:50%|120|20|20
+auto|img|height:100%|120|20|20
+auto|img|max-height:50%|120|20|20
+auto|img|min-height:50%|120|20|20
+auto|canvas|height:50%|120|20|20
+auto|canvas|height:100%|120|20|20
+auto|canvas|max-height:50%|120|20|20
+auto|canvas|min-height:50%|120|20|20
+auto|div|height:50%|10|18|18
+auto|div|height:100%|10|18|18
+auto|div|max-height:50%|10|18|18
+auto|div|min-height:50%|10|18|18
+auto|ib|height:50%|10|18|18
+auto|ib|height:100%|10|18|18
+auto|ib|max-height:50%|10|18|18
+auto|ib|min-height:50%|10|18|18
+auto|iframe|height:50%|304|154|154
+auto|iframe|height:100%|304|154|154
+auto|iframe|max-height:50%|304|154|154
+auto|iframe|min-height:50%|304|154|154
+cell|img|height:50%|120|50|100
+cell|img|height:100%|120|100|100
+cell|canvas|height:50%|300|50|100
+cell|canvas|height:100%|600|100|100
+cell|div|height:50%|10|50|100
+cell|div|height:100%|10|100|100
+cell|div|max-height:50%|10|18|100
+cell|div|min-height:50%|10|50|100
+cell|ib|height:50%|10|50|100
+cell|ib|height:100%|10|100|100
+cell|ib|max-height:50%|10|18|100
+cell|ib|min-height:50%|10|50|100
+cell|iframe|height:50%|304|54|100
+cell|iframe|height:100%|304|104|104
+cellpad|img|height:50%|120|50|120
+cellpad|img|height:100%|120|100|120
+cellpad|canvas|height:50%|300|50|120
+cellpad|canvas|height:100%|600|100|120
+cellpad|div|height:50%|10|50|120
+cellpad|div|height:100%|10|100|120
+cellpad|div|max-height:50%|10|18|120
+cellpad|div|min-height:50%|10|50|120
+cellpad|ib|height:50%|10|50|120
+cellpad|ib|height:100%|10|100|120
+cellpad|ib|max-height:50%|10|18|120
+cellpad|ib|min-height:50%|10|50|120
+cellpad|iframe|height:50%|304|54|120
+cellpad|iframe|height:100%|304|104|124
+cellbb|img|height:50%|120|40|100
+cellbb|img|height:100%|120|80|100
+cellbb|canvas|height:50%|240|40|100
+cellbb|canvas|height:100%|480|80|100
+cellbb|div|height:50%|10|40|100
+cellbb|div|height:100%|10|80|100
+cellbb|div|max-height:50%|10|18|100
+cellbb|div|min-height:50%|10|40|100
+cellbb|ib|height:50%|10|40|100
+cellbb|ib|height:100%|10|80|100
+cellbb|ib|max-height:50%|10|18|100
+cellbb|ib|min-height:50%|10|40|100
+cellbb|iframe|height:50%|304|44|100
+cellbb|iframe|height:100%|304|84|104
+cellmin|img|height:50%|120|20|20
+cellmin|img|height:100%|120|20|20
+cellmin|img|max-height:50%|120|20|20
+cellmin|img|min-height:50%|120|20|20
+cellmin|canvas|height:50%|120|20|20
+cellmin|canvas|height:100%|120|20|20
+cellmin|canvas|max-height:50%|120|20|20
+cellmin|canvas|min-height:50%|120|20|20
+cellmin|div|height:50%|10|18|18
+cellmin|div|height:100%|10|18|18
+cellmin|div|max-height:50%|10|18|18
+cellmin|div|min-height:50%|10|18|18
+cellmin|ib|height:50%|10|18|18
+cellmin|ib|height:100%|10|18|18
+cellmin|ib|max-height:50%|10|18|18
+cellmin|ib|min-height:50%|10|18|18
+cellmin|iframe|height:50%|304|154|154
+cellmin|iframe|height:100%|304|154|154
+cellmin|iframe|max-height:50%|304|154|154
+cellmin|iframe|min-height:50%|304|154|154
+row|img|height:50%|120|20|100
+row|img|height:100%|120|20|100
+row|img|max-height:50%|120|20|100
+row|img|min-height:50%|120|20|100
+row|canvas|height:50%|120|20|100
+row|canvas|height:100%|120|20|100
+row|canvas|max-height:50%|120|20|100
+row|canvas|min-height:50%|120|20|100
+row|div|height:50%|10|18|100
+row|div|height:100%|10|18|100
+row|div|max-height:50%|10|18|100
+row|div|min-height:50%|10|18|100
+row|ib|height:50%|10|18|100
+row|ib|height:100%|10|18|100
+row|ib|max-height:50%|10|18|100
+row|ib|min-height:50%|10|18|100
+row|iframe|height:50%|304|154|154
+row|iframe|height:100%|304|154|154
+row|iframe|max-height:50%|304|154|154
+row|iframe|min-height:50%|304|154|154
+table|img|height:50%|120|50|100
+table|img|height:100%|120|100|100
+table|img|max-height:50%|120|20|100
+table|img|min-height:50%|120|50|100
+table|canvas|height:50%|300|50|100
+table|canvas|height:100%|600|100|100
+table|canvas|max-height:50%|120|20|100
+table|canvas|min-height:50%|300|50|100
+table|div|height:50%|10|50|100
+table|div|height:100%|10|100|100
+table|div|max-height:50%|10|18|100
+table|div|min-height:50%|10|50|100
+table|ib|height:50%|10|50|100
+table|ib|height:100%|10|100|100
+table|ib|max-height:50%|10|18|100
+table|ib|min-height:50%|10|50|100
+table|iframe|height:50%|304|154|154
+table|iframe|height:100%|304|154|154
+table|iframe|max-height:50%|304|154|154
+table|iframe|min-height:50%|304|154|154
+tablemin|img|height:50%|120|20|100
+tablemin|img|height:100%|120|20|100
+tablemin|img|max-height:50%|120|20|100
+tablemin|img|min-height:50%|120|20|100
+tablemin|canvas|height:50%|120|20|100
+tablemin|canvas|height:100%|120|20|100
+tablemin|canvas|max-height:50%|120|20|100
+tablemin|canvas|min-height:50%|120|20|100
+tablemin|div|height:50%|10|18|100
+tablemin|div|height:100%|10|18|100
+tablemin|div|max-height:50%|10|18|100
+tablemin|div|min-height:50%|10|18|100
+tablemin|ib|height:50%|10|18|100
+tablemin|ib|height:100%|10|18|100
+tablemin|ib|max-height:50%|10|18|100
+tablemin|ib|min-height:50%|10|18|100
+tablemin|iframe|height:50%|304|154|154
+tablemin|iframe|height:100%|304|154|154
+tablemin|iframe|max-height:50%|304|154|154
+tablemin|iframe|min-height:50%|304|154|154
+tablepct|img|height:50%|120|20|20
+tablepct|img|height:100%|120|20|20
+tablepct|img|max-height:50%|120|20|20
+tablepct|img|min-height:50%|120|20|20
+tablepct|canvas|height:50%|120|20|20
+tablepct|canvas|height:100%|120|20|20
+tablepct|canvas|max-height:50%|120|20|20
+tablepct|canvas|min-height:50%|120|20|20
+tablepct|div|height:50%|10|18|18
+tablepct|div|height:100%|10|18|18
+tablepct|div|max-height:50%|10|18|18
+tablepct|div|min-height:50%|10|18|18
+tablepct|ib|height:50%|10|18|18
+tablepct|ib|height:100%|10|18|18
+tablepct|ib|max-height:50%|10|18|18
+tablepct|ib|min-height:50%|10|18|18
+tablepct|iframe|height:50%|304|154|154
+tablepct|iframe|height:100%|304|154|154
+tablepct|iframe|max-height:50%|304|154|154
+tablepct|iframe|min-height:50%|304|154|154
+both|img|height:50%|120|50|300
+both|img|height:100%|120|100|300
+both|canvas|height:50%|300|50|300
+both|canvas|height:100%|600|100|300
+both|div|height:50%|10|150|300
+both|div|height:100%|10|300|300
+both|div|max-height:50%|10|18|300
+both|div|min-height:50%|10|150|300
+both|ib|height:50%|10|150|300
+both|ib|height:100%|10|300|300
+both|ib|max-height:50%|10|18|300
+both|ib|min-height:50%|10|150|300
+both|iframe|height:50%|304|54|300
+both|iframe|height:100%|304|104|300
+auto+80|img|height:50%|120|20|80
+auto+80|img|height:100%|120|20|80
+auto+80|img|max-height:50%|120|20|80
+auto+80|img|min-height:50%|120|20|80
+auto+80|canvas|height:50%|120|20|80
+auto+80|canvas|height:100%|120|20|80
+auto+80|canvas|max-height:50%|120|20|80
+auto+80|canvas|min-height:50%|120|20|80
+auto+80|div|height:50%|10|18|80
+auto+80|div|height:100%|10|18|80
+auto+80|div|max-height:50%|10|18|80
+auto+80|div|min-height:50%|10|18|80
+auto+80|ib|height:50%|10|18|80
+auto+80|ib|height:100%|10|18|80
+auto+80|ib|max-height:50%|10|18|80
+auto+80|ib|min-height:50%|10|18|80
+auto+80|iframe|height:50%|304|154|154
+auto+80|iframe|height:100%|304|154|154
+auto+80|iframe|max-height:50%|304|154|154
+auto+80|iframe|min-height:50%|304|154|154
+cell+80|img|height:50%|120|50|100
+cell+80|img|height:100%|120|100|100
+cell+80|canvas|height:50%|300|50|100
+cell+80|canvas|height:100%|600|100|100
+cell+80|div|height:50%|10|50|100
+cell+80|div|height:100%|10|100|100
+cell+80|div|max-height:50%|10|18|100
+cell+80|div|min-height:50%|10|50|100
+cell+80|ib|height:50%|10|50|100
+cell+80|ib|height:100%|10|100|100
+cell+80|ib|max-height:50%|10|18|100
+cell+80|ib|min-height:50%|10|50|100
+cell+80|iframe|height:50%|304|54|100
+cell+80|iframe|height:100%|304|104|104
+cellpad+80|img|height:50%|120|50|120
+cellpad+80|img|height:100%|120|100|120
+cellpad+80|canvas|height:50%|300|50|120
+cellpad+80|canvas|height:100%|600|100|120
+cellpad+80|div|height:50%|10|50|120
+cellpad+80|div|height:100%|10|100|120
+cellpad+80|div|max-height:50%|10|18|120
+cellpad+80|div|min-height:50%|10|50|120
+cellpad+80|ib|height:50%|10|50|120
+cellpad+80|ib|height:100%|10|100|120
+cellpad+80|ib|max-height:50%|10|18|120
+cellpad+80|ib|min-height:50%|10|50|120
+cellpad+80|iframe|height:50%|304|54|120
+cellpad+80|iframe|height:100%|304|104|124
+cellbb+80|img|height:50%|120|40|100
+cellbb+80|img|height:100%|120|80|100
+cellbb+80|canvas|height:50%|240|40|100
+cellbb+80|canvas|height:100%|480|80|100
+cellbb+80|div|height:50%|10|40|100
+cellbb+80|div|height:100%|10|80|100
+cellbb+80|div|max-height:50%|10|18|100
+cellbb+80|div|min-height:50%|10|40|100
+cellbb+80|ib|height:50%|10|40|100
+cellbb+80|ib|height:100%|10|80|100
+cellbb+80|ib|max-height:50%|10|18|100
+cellbb+80|ib|min-height:50%|10|40|100
+cellbb+80|iframe|height:50%|304|44|100
+cellbb+80|iframe|height:100%|304|84|104
+cellmin+80|img|height:50%|120|20|80
+cellmin+80|img|height:100%|120|20|80
+cellmin+80|img|max-height:50%|120|20|80
+cellmin+80|img|min-height:50%|120|20|80
+cellmin+80|canvas|height:50%|120|20|80
+cellmin+80|canvas|height:100%|120|20|80
+cellmin+80|canvas|max-height:50%|120|20|80
+cellmin+80|canvas|min-height:50%|120|20|80
+cellmin+80|div|height:50%|10|18|80
+cellmin+80|div|height:100%|10|18|80
+cellmin+80|div|max-height:50%|10|18|80
+cellmin+80|div|min-height:50%|10|18|80
+cellmin+80|ib|height:50%|10|18|80
+cellmin+80|ib|height:100%|10|18|80
+cellmin+80|ib|max-height:50%|10|18|80
+cellmin+80|ib|min-height:50%|10|18|80
+cellmin+80|iframe|height:50%|304|154|154
+cellmin+80|iframe|height:100%|304|154|154
+cellmin+80|iframe|max-height:50%|304|154|154
+cellmin+80|iframe|min-height:50%|304|154|154
+row+80|img|height:50%|120|20|100
+row+80|img|height:100%|120|20|100
+row+80|img|max-height:50%|120|20|100
+row+80|img|min-height:50%|120|20|100
+row+80|canvas|height:50%|120|20|100
+row+80|canvas|height:100%|120|20|100
+row+80|canvas|max-height:50%|120|20|100
+row+80|canvas|min-height:50%|120|20|100
+row+80|div|height:50%|10|18|100
+row+80|div|height:100%|10|18|100
+row+80|div|max-height:50%|10|18|100
+row+80|div|min-height:50%|10|18|100
+row+80|ib|height:50%|10|18|100
+row+80|ib|height:100%|10|18|100
+row+80|ib|max-height:50%|10|18|100
+row+80|ib|min-height:50%|10|18|100
+row+80|iframe|height:50%|304|154|154
+row+80|iframe|height:100%|304|154|154
+row+80|iframe|max-height:50%|304|154|154
+row+80|iframe|min-height:50%|304|154|154
+table+80|img|height:50%|120|50|100
+table+80|img|height:100%|120|100|100
+table+80|img|max-height:50%|120|20|100
+table+80|img|min-height:50%|120|50|100
+table+80|canvas|height:50%|300|50|100
+table+80|canvas|height:100%|600|100|100
+table+80|canvas|max-height:50%|120|20|100
+table+80|canvas|min-height:50%|300|50|100
+table+80|div|height:50%|10|50|100
+table+80|div|height:100%|10|100|100
+table+80|div|max-height:50%|10|18|100
+table+80|div|min-height:50%|10|50|100
+table+80|ib|height:50%|10|50|100
+table+80|ib|height:100%|10|100|100
+table+80|ib|max-height:50%|10|18|100
+table+80|ib|min-height:50%|10|50|100
+table+80|iframe|height:50%|304|154|154
+table+80|iframe|height:100%|304|154|154
+table+80|iframe|max-height:50%|304|154|154
+table+80|iframe|min-height:50%|304|154|154
+tablemin+80|img|height:50%|120|20|100
+tablemin+80|img|height:100%|120|20|100
+tablemin+80|img|max-height:50%|120|20|100
+tablemin+80|img|min-height:50%|120|20|100
+tablemin+80|canvas|height:50%|120|20|100
+tablemin+80|canvas|height:100%|120|20|100
+tablemin+80|canvas|max-height:50%|120|20|100
+tablemin+80|canvas|min-height:50%|120|20|100
+tablemin+80|div|height:50%|10|18|100
+tablemin+80|div|height:100%|10|18|100
+tablemin+80|div|max-height:50%|10|18|100
+tablemin+80|div|min-height:50%|10|18|100
+tablemin+80|ib|height:50%|10|18|100
+tablemin+80|ib|height:100%|10|18|100
+tablemin+80|ib|max-height:50%|10|18|100
+tablemin+80|ib|min-height:50%|10|18|100
+tablemin+80|iframe|height:50%|304|154|154
+tablemin+80|iframe|height:100%|304|154|154
+tablemin+80|iframe|max-height:50%|304|154|154
+tablemin+80|iframe|min-height:50%|304|154|154
+tablepct+80|img|height:50%|120|40|80
+tablepct+80|img|height:100%|120|80|80
+tablepct+80|img|max-height:50%|120|20|80
+tablepct+80|img|min-height:50%|120|40|80
+tablepct+80|canvas|height:50%|240|40|80
+tablepct+80|canvas|height:100%|480|80|80
+tablepct+80|canvas|max-height:50%|120|20|80
+tablepct+80|canvas|min-height:50%|240|40|80
+tablepct+80|div|height:50%|10|40|80
+tablepct+80|div|height:100%|10|80|80
+tablepct+80|div|max-height:50%|10|18|80
+tablepct+80|div|min-height:50%|10|40|80
+tablepct+80|ib|height:50%|10|40|80
+tablepct+80|ib|height:100%|10|80|80
+tablepct+80|ib|max-height:50%|10|18|80
+tablepct+80|ib|min-height:50%|10|40|80
+tablepct+80|iframe|height:50%|304|154|154
+tablepct+80|iframe|height:100%|304|154|154
+tablepct+80|iframe|max-height:50%|304|154|154
+tablepct+80|iframe|min-height:50%|304|154|154
+both+80|img|height:50%|120|50|300
+both+80|img|height:100%|120|100|300
+both+80|canvas|height:50%|300|50|300
+both+80|canvas|height:100%|600|100|300
+both+80|div|height:50%|10|150|300
+both+80|div|height:100%|10|300|300
+both+80|div|max-height:50%|10|18|300
+both+80|div|min-height:50%|10|150|300
+both+80|ib|height:50%|10|150|300
+both+80|ib|height:100%|10|300|300
+both+80|ib|max-height:50%|10|18|300
+both+80|ib|min-height:50%|10|150|300
+both+80|iframe|height:50%|304|54|300
+both+80|iframe|height:100%|304|104|300
+<td id=x style="min-width:200px">B||200|18|18
+<td id=x style="min-width:200px">B|min-height:150px|200|150|150
+<td id=x style="min-width:200px">B|height:50px;min-height:100px|200|100|100
+<td id=x style="min-width:200px">B|width:300px|300|18|18
+<td id=x style="min-width:200px">B|min-height:100px;border:3px solid;padding:4px|200|86|100
+<td id=x style="width:100px;min-width:200px">B||200|18|18
+<td id=x style="width:100px;min-width:200px">B|min-height:150px|200|150|150
+<td id=x style="width:100px;min-width:200px">B|height:50px;min-height:100px|200|100|100
+<td id=x style="width:100px;min-width:200px">B|width:300px|300|18|18
+<td id=x style="width:100px;min-width:200px">B|min-height:100px;border:3px solid;padding:4px|200|86|100
+<td id=x style="max-width:20px">B B B||20|54|54
+<td id=x style="max-width:20px">B B B|min-height:150px|20|150|150
+<td id=x style="max-width:20px">B B B|height:50px;min-height:100px|20|100|100
+<td id=x style="max-width:20px">B B B|width:300px|300|18|18
+<td id=x style="max-width:20px">B B B|min-height:100px;border:3px solid;padding:4px|20|86|100
+<td id=x style="width:100px;max-width:50px">B||50|18|18
+<td id=x style="width:100px;max-width:50px">B|min-height:150px|50|150|150
+<td id=x style="width:100px;max-width:50px">B|height:50px;min-height:100px|50|100|100
+<td id=x style="width:100px;max-width:50px">B|width:300px|300|18|18
+<td id=x style="width:100px;max-width:50px">B|min-height:100px;border:3px solid;padding:4px|50|86|100
+<td id=x style="height:20px;min-height:100px">B||10|20|20
+<td id=x style="height:20px;min-height:100px">B|min-height:150px|10|150|150
+<td id=x style="height:20px;min-height:100px">B|height:50px;min-height:100px|10|100|100
+<td id=x style="height:20px;min-height:100px">B|width:300px|300|20|20
+<td id=x style="height:20px;min-height:100px">B|min-height:100px;border:3px solid;padding:4px|10|86|100
+<td id=x style="height:200px;max-height:100px">B||10|200|200
+<td id=x style="height:200px;max-height:100px">B|min-height:150px|10|200|200
+<td id=x style="height:200px;max-height:100px">B|height:50px;min-height:100px|10|200|200
+<td id=x style="height:200px;max-height:100px">B|width:300px|300|200|200
+<td id=x style="height:200px;max-height:100px">B|min-height:100px;border:3px solid;padding:4px|10|200|214
+<tbody style="height:100px"><td id=x>B||10|100|100
+<tbody style="height:100px"><td id=x>B|min-height:150px|10|150|150
+<tbody style="height:100px"><td id=x>B|height:50px;min-height:100px|10|100|100
+<tbody style="height:100px"><td id=x>B|width:300px|300|100|100
+<tbody style="height:100px"><td id=x>B|min-height:100px;border:3px solid;padding:4px|10|100|114
+<tbody style="height:100px"><tr><td id=x>B<tr><td>B<br>B||10|33.3|100
+<tbody style="height:100px"><tr><td id=x>B<tr><td>B<br>B|min-height:150px|10|50|150
+<tbody style="height:100px"><tr><td id=x>B<tr><td>B<br>B|height:50px;min-height:100px|10|33.3|100
+<tbody style="height:100px"><tr><td id=x>B<tr><td>B<br>B|width:300px|300|33.3|100
+<tbody style="height:100px"><tr><td id=x>B<tr><td>B<br>B|min-height:100px;border:3px solid;padding:4px|10|33.3|114
+<caption>B</caption><td id=x>B||10|18|36
+<caption>B</caption><td id=x>B|min-height:150px|10|150|168
+<caption>B</caption><td id=x>B|height:50px;min-height:100px|10|100|118
+<caption>B</caption><td id=x>B|width:300px|300|18|36
+<caption>B</caption><td id=x>B|min-height:100px;border:3px solid;padding:4px|10|86|118
+<div id=x style="height:100%">B</div>|18
+<div><div id=x style="height:50%">B</div></div>|18
+<table id=x height=100%><td>B</table>|18
+<center><table id=x height=100%><td>B</table></center>|18
+<div><img id=x width=10 style="height:50%"></div>|0
+<div><p><span id=x style="display:inline-block;height:50%">B</span></div>|18
+<div style="float:left"><div id=x style="height:50%">B</div></div>|18
+<div style="position:absolute"><div id=x style="height:50%">B</div></div>|18
+<div style="display:flex"><div id=x style="height:50%">B</div></div>|18
+<div style="display:inline-block"><div id=x style="height:50%">B</div></div>|18
+<table><td><div id=x style="height:50%">B</div></table>|18
+<div><div id=x style="min-height:50%">B</div></div>|18
+<div style="overflow:auto"><div id=x style="height:50%">B</div></div>|18
+body|0
