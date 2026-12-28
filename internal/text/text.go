@@ -59,6 +59,9 @@ type Style struct {
 	Dir Dir
 	// Vert is how it stands in a vertical line (upright.go).
 	Vert Vert
+	// Before and After are characters the text is beside, 0 for none: its
+	// letters join theirs (Arabic's).
+	Before, After rune
 }
 
 // Dir is a direction to shape text in.
@@ -124,6 +127,9 @@ type Block struct {
 	// Lead is the space above each line's text within LineHeight (Wrap's
 	// Leading).
 	Lead float32
+
+	ends  []int // where parts were last cut
+	parts []*Line
 }
 
 // familyMap is a font map for a list of families, at whichever weight
@@ -633,7 +639,7 @@ func (s *System) shapeRuns(runes []rune, styles []Run, w Wrap, linesLeft int, mo
 		if st.Exact && want&63 != 0 {
 			run.Size = fixed.I(1024)
 		}
-		out := s.shaper.Shape(run)
+		out := s.shapeBeside(run, st.Before, st.After)
 		if run.Size != want {
 			scaleOutput(&out, want)
 		}

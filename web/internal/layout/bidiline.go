@@ -188,7 +188,6 @@ func (l *Layout) splitLevels(it *ifc) {
 			p := in
 			p.from, p.to = a, b
 			p.rtl = it.levels[a]%2 == 1
-			l.shapeItem(it, &p)
 			for r := a; r < b; r++ {
 				it.ritem[r] = int32(len(items))
 			}

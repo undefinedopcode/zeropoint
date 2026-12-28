@@ -136,6 +136,9 @@ func (l *Layout) font(s *style.Style) text.Style {
 			f.Size = a.Value * f.Size * f.Size / metric
 		}
 	}
+	if s.LetterSpacing != 0 || s.SaidValue("text-rendering") == "optimizespeed" {
+		f.Features = s.Font.SpacedFeatures()
+	}
 	switch s.Standing {
 	case "mixed":
 		f.Vert = text.VertMixed
@@ -441,6 +444,7 @@ func (l *Layout) ifcOf(b *Box, self bool) *ifc {
 	}
 	it.findBreaks()
 	l.bidi(it)
+	l.shapeAll(it)
 	l.trimMarks(it)
 	it.findClones()
 	b.ifc = it
@@ -577,7 +581,6 @@ func (l *Layout) textItem(it *ifc, b *Box, rs []rune, srcs []int32, last *rune) 
 	if s.Hyphens != "none" && slices.Contains(rs, 0xad) {
 		in.hyphen = l.hyphen(s)
 	}
-	l.shapeItem(it, &in)
 	tab := s.TabSize
 	bs := it.root.Style // (stops go by the block's font and spacing)
 	space := l.metrics(bs).tm.Space
@@ -592,11 +595,10 @@ func (l *Layout) textItem(it *ifc, b *Box, rs []rune, srcs []int32, last *rune) 
 	}
 }
 
-// shapeItem shapes a text item, and measures its runes.
-func (l *Layout) shapeItem(it *ifc, in *item) {
+// shapeItem shapes a text item in ts, if it isn't already (line), and
+// measures its runes.
+func (l *Layout) shapeItem(it *ifc, in *item, ts text.Style, line *text.Line) {
 	s, rs := in.s, it.runes[in.from:in.to]
-	ts := l.font(s)
-	ts.Dir = it.dirOf(in)
 	in.line, in.ordered, in.tall, in.ems = nil, 0, nil, nil
 	str := string(rs)
 	if s.Font.Size > 0 {
@@ -606,10 +608,15 @@ func (l *Layout) shapeItem(it *ifc, in *item) {
 				in.whole = true
 			}
 		}
-		blk := l.Text.Shape(strings.ReplaceAll(str, "\t", " "), ts)
-		if len(blk.Lines) > 0 && !in.whole {
-			in.line = blk.Lines[0]
-			in.tall = l.tallRuns(it, in)
+		if in.line == nil {
+			if in.line = line; line == nil {
+				if blk := l.Text.Shape(strings.ReplaceAll(str, "\t", " "), ts); len(blk.Lines) > 0 {
+					in.line = blk.Lines[0]
+				}
+			}
+			if in.line != nil {
+				in.tall = l.tallRuns(it, in)
+			}
 		}
 	}
 	n := len(rs)

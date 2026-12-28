@@ -88,7 +88,13 @@ func (it *ifc) meets(i int) bool {
 	if j >= len(it.runes) || unicode.Is(unicode.M, it.runes[i]) {
 		return false
 	}
+	// (not beside one that's many combined, or stands in a vertical line)
 	a, b := it.runes[i], it.runes[j]
+	for _, k := range [2]int{i, j} {
+		if in := &it.items[it.ritem[k]]; in.whole || in.s != nil && in.s.Standing == "upright" && western(it.runes[k]) {
+			return false
+		}
+	}
 	return han(a) && western(b) || western(a) && han(b)
 }
 

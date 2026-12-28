@@ -330,7 +330,14 @@ func fontValueMore(s *Style, p string) (string, bool) {
 // its font-variant-*, font-kerning and font-feature-settings (which have
 // the last word), as "tag value" pairs ("liga 0"), comma-separated; ""
 // for the font's defaults.
-func (f *Font) OpenTypeFeatures() string {
+func (f *Font) OpenTypeFeatures() string { return f.features(false) }
+
+// SpacedFeatures is OpenTypeFeatures for text whose letters are spaced:
+// without the ligatures that are only for looks, unless
+// font-feature-settings asks for them.
+func (f *Font) SpacedFeatures() string { return f.features(true) }
+
+func (f *Font) features(spaced bool) string {
 	var out []string
 	add := func(tag string, on bool) {
 		v := "0"
@@ -355,6 +362,10 @@ func (f *Font) OpenTypeFeatures() string {
 		case "contextual", "no-contextual":
 			add("calt", k[0] != 'n')
 		}
+	}
+	if spaced {
+		add("liga", false)
+		add("clig", false)
 	}
 	tags := map[string][]string{"lining-nums": {"lnum"}, "oldstyle-nums": {"onum"}, "proportional-nums": {"pnum"},
 		"tabular-nums": {"tnum"}, "diagonal-fractions": {"frac"}, "stacked-fractions": {"afrc"}, "ordinal": {"ordn"},

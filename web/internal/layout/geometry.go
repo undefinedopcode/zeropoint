@@ -600,7 +600,7 @@ func (v *View) Text(n *dom.Node, a, b int) [][4]float32 {
 		if k > 0 && (k == len(f.Src) || f.Src[k] > from) && f.Src[k-1] == from-1 {
 			k--
 		}
-		x0, x1 := runeX(f, k), runeX(f, runeOf(f, to))
+		x0, x1 := runeX(f, k), runeX(f, letterStart(f.Text, runeOf(f, to), true))
 		if x1 < x0 {
 			x0, x1 = x1, x0
 		}

@@ -1,6 +1,8 @@
 package layout
 
 import (
+	"unicode"
+
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 )
 
@@ -50,6 +52,9 @@ func runeX(f *Frag, i int) float32 {
 	if i >= len(f.Src) {
 		return end
 	}
+	if i = letterStart(f.Text, i, false); i == 0 {
+		return start
+	}
 	c0, x0 := 0, start // the cluster before, and where it starts
 	left := f.W        // right to left: the left of the glyphs before
 	for _, g := range f.Glyphs {
@@ -73,13 +78,37 @@ func runeX(f *Frag, i int) float32 {
 	return x0 + (end-x0)*share(f, c0, i, len(f.Src))
 }
 
+// letterStart is i if rune i of str starts a letter, else where the one
+// it's in does (or, after, the next): marks are part of what they're on.
+func letterStart(str string, i int, after bool) int {
+	k, start := 0, 0
+	for _, r := range str {
+		if !extends(r) {
+			if k >= i && after {
+				return k
+			}
+			start = k
+		}
+		if k == i && !after {
+			return start
+		}
+		k++
+	}
+	return max(i, k)
+}
+
+// extends says whether r is part of the letter before it.
+func extends(r rune) bool {
+	return r >= 0x300 && (r == 0x200d || unicode.In(r, unicode.Mn, unicode.Me, unicode.Mc) || r >= 0x1f3fb && r <= 0x1f3ff)
+}
+
 // share is how much of runes a to c of f's text those before b are,
 // counting only what can take room.
 func share(f *Frag, a, b, c int) float32 {
 	var n, all float32
 	k := 0
 	for _, r := range f.Text {
-		if k >= a && k < c && !invisible(r) {
+		if k >= a && k < c && !invisible(r) && r != 0xad && r != 0x200b && !extends(r) {
 			all++
 			if k < b {
 				n++
@@ -166,7 +195,7 @@ func (pg *Page) PointAt(x, y float32, accepts func(*dom.Node) bool) (*dom.Node, 
 	// the rune boundary nearest lx
 	r := len(f.Src)
 	for i := range f.Src {
-		x0, x1 := runeX(f, i), runeX(f, i+1)
+		x0, x1 := runeX(f, i), runeX(f, letterStart(f.Text, i+1, true))
 		if mid := (x0 + x1) / 2; f.RTL && lx > mid || !f.RTL && lx < mid {
 			r = i
 			break
