@@ -1005,6 +1005,9 @@ func (pt *painter) own(b *Box) {
 	if b.Replaced != nil && ctl == 0 {
 		pt.replaced(b)
 	}
+	if drawnGauge(b) {
+		pt.drawGauge(b)
+	}
 	if ctl == ControlContent {
 		x, y, w, h := b.ContentBox()
 		pt.slot(b, x, y, w, h)

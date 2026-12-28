@@ -312,7 +312,7 @@
  "dom.classList": "c b d true 3 true c b d",
  "dom.cloneNode": "changed 1 0",
  "dom.command.invokers": "true true show-modal:false,--custom:true show-modal true",
- "dom.compareDocumentPosition": "4 20 true 35 true",
+ "dom.compareDocumentPosition": "4 20 true 33 true",
  "dom.customElements.customizedBuiltin": "true z true <button is=\"x-blind-btn\"></button>",
  "dom.customElements.invalidName": "SyntaxError",
  "dom.customElements.lifecycle": "def,ctor,foo:null>1,conn,foo:1>2,disc,adopt,conn true x-blind-a",

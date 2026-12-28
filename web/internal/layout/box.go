@@ -398,6 +398,15 @@ func (b *builder) make(n *dom.Node, c *style.Computed, deco []Deco) []*Box {
 		}
 		return []*Box{box}
 	}
+	if isGauge(n) { // (what's in it is for browsers without them)
+		if !drawnGauge(box) {
+			box.Children = b.gauge(n, c)
+			for _, k := range box.Children {
+				k.Parent = box
+			}
+		}
+		return []*Box{box}
+	}
 	var kids []*Box
 	if c.Marker != nil && s.ListStyleType != "none" || c.Marker != nil && c.Marker.Content != nil {
 		if m := b.marker(n, s, c.Marker); m != nil {

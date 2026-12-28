@@ -337,66 +337,6 @@ func parseHTMLNonNeg(s string) (int64, bool) {
 	return v, true
 }
 
-// parseHTMLFloat is the rules for parsing floating-point number values:
-// white space, a sign, digits, a fraction and an exponent, each as far as
-// it goes; an error for no number, or one too big for a double.
-func parseHTMLFloat(s string) (float64, bool) {
-	i := 0
-	for i < len(s) && isASCIISpace(s[i]) {
-		i++
-	}
-	var b strings.Builder
-	if i < len(s) && (s[i] == '-' || s[i] == '+') {
-		if s[i] == '-' {
-			b.WriteByte('-')
-		}
-		i++
-	}
-	digit := func(j int) bool { return j < len(s) && s[j] >= '0' && s[j] <= '9' }
-	switch {
-	case digit(i):
-		for digit(i) {
-			b.WriteByte(s[i])
-			i++
-		}
-	case i < len(s) && s[i] == '.' && digit(i+1):
-		b.WriteByte('0')
-	default:
-		return 0, false
-	}
-	if i < len(s) && s[i] == '.' && (digit(i+1) || i+1 < len(s) && (s[i+1] == 'e' || s[i+1] == 'E')) {
-		i++ // a fraction, or "1.e2"
-		if digit(i) {
-			b.WriteByte('.')
-		}
-		for ; digit(i); i++ {
-			b.WriteByte(s[i])
-		}
-	}
-	if i < len(s) && (s[i] == 'e' || s[i] == 'E') {
-		j := i + 1
-		sign := ""
-		if j < len(s) && (s[j] == '-' || s[j] == '+') {
-			sign = s[j : j+1]
-			j++
-		}
-		if digit(j) {
-			b.WriteString("e" + sign)
-			for ; digit(j); j++ {
-				b.WriteByte(s[j])
-			}
-		}
-	}
-	v, err := strconv.ParseFloat(b.String(), 64)
-	if err != nil && (math.IsInf(v, 0) || v == 0 && !strings.Contains(err.Error(), "range")) {
-		return 0, false // too big, or not a number at all
-	}
-	if v == 0 {
-		v = 0 // not -0
-	}
-	return v, true
-}
-
 const maxLong = math.MaxInt32
 
 // reflGet is what getting r on n gives: a string, nil (null), a bool,
@@ -466,57 +406,29 @@ func reflGet(r *reflAttr, n *dom.Node, url func(string) string, docURL func() st
 		}
 		return i
 	case rDouble:
-		if f, ok := parseHTMLFloat(v); ok {
+		if f, ok := dom.ParseFloat(v); ok {
 			return f
 		}
 		return r.defF
 	case rDoublePos:
-		if f, ok := parseHTMLFloat(v); ok && f > 0 {
+		if f, ok := dom.ParseFloat(v); ok && f > 0 {
 			return f
 		}
 		return r.defF
 	case rMeter:
-		return meterValue(n, r.prop)
+		return dom.MeterValue(n, r.prop)
 	case rProgress:
-		f, ok := parseHTMLFloat(v)
+		f, ok := dom.ParseFloat(v)
 		if !ok || f < 0 {
 			f = 0
 		}
 		max := 1.0
-		if m, ok := parseHTMLFloat(n.Attr("max")); ok && m > 0 {
+		if m, ok := dom.ParseFloat(n.Attr("max")); ok && m > 0 {
 			max = m
 		}
 		return math.Min(f, max)
 	}
 	return nil
-}
-
-// meterValue is a <meter>'s min, max, value, low, high or optimum: each
-// as its attribute has it, or its default, then kept in order.
-func meterValue(n *dom.Node, which string) float64 {
-	get := func(a string, d float64) float64 {
-		if f, ok := parseHTMLFloat(n.Attr(a)); ok {
-			return f
-		}
-		return d
-	}
-	clamp := func(v, lo, hi float64) float64 { return math.Max(lo, math.Min(v, hi)) }
-	min := get("min", 0)
-	max := math.Max(get("max", 1), min)
-	switch which {
-	case "min":
-		return min
-	case "max":
-		return max
-	case "value":
-		return clamp(get("value", 0), min, max)
-	case "low":
-		return clamp(get("low", min), min, max)
-	case "high":
-		low := clamp(get("low", min), min, max)
-		return clamp(get("high", max), low, max)
-	}
-	return clamp(get("optimum", (min+max)/2), min, max)
 }
 
 // reflIn is a value set to a reflected attribute, converted as its kind

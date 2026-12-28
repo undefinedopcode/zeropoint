@@ -1,9 +1,9 @@
 package layout
 
 import (
-	"strings"
-
 	"math"
+	"strings"
+	"time"
 
 	"golang.org/x/net/html/atom"
 
@@ -128,6 +128,10 @@ type Page struct {
 	// box (ControlBox), and notes where it would have drawn them in
 	// Placed (those in view, or near it).
 	Controls map[*dom.Node]ControlMode
+	// Clock is the time for what moves by itself (a progress bar that
+	// doesn't know how far it is); asked, there's to be another frame.
+	Clock func() time.Time
+
 	// ControlKey is what n's control is called in the picture's slots
 	// (render.Slot), where the window draws it.
 	ControlKey func(n *dom.Node) string

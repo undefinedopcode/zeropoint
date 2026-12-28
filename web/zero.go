@@ -1578,6 +1578,7 @@ func (z *Zero) paint(p *zp.Painter) {
 	}
 	z.page.Host = z.hostStyle()
 	z.now, z.animating = p.Now(), false
+	z.page.Clock = func() time.Time { z.animating = true; return z.now }
 	z.mu.Lock()
 	z.page.Theme = z.theme
 	z.mu.Unlock()
