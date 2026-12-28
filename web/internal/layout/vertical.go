@@ -335,6 +335,9 @@ func (l *Layout) orthogonal(b *Box, cbW, cbH float32) {
 		flipBlock(wr)
 	}
 	b.W, b.H = blk+hz, inl+vt
+	if s.Width.IsAuto() && cbW >= 0 && !flexItem(b) {
+		shareMargins(b, justifiedIn(b), cbW, b.W)
+	}
 	wr.X, wr.Y = b.B[3]+b.P[3], b.B[0]+b.P[0]
 	wr.M = [4]float32{}
 	// Its box is b's content box (what's in it is where it was laid out,

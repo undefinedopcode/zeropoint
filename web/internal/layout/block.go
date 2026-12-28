@@ -514,7 +514,7 @@ func definite(l style.Length, base float32) bool {
 // widthOf is the content width of a block-level box in a containing block
 // cbW wide, after min and max, with auto margins resolved.
 func (l *Layout) widthOf(b *Box, cbW, cbH float32) float32 {
-	s := b.Style
+	s, just := b.Style, justifiedIn(b)
 	hz := b.B[1] + b.B[3] + b.P[1] + b.P[3]
 	avail := cbW - b.M[1] - b.M[3] - hz
 	if b.beside != nil {
@@ -528,7 +528,7 @@ func (l *Layout) widthOf(b *Box, cbW, cbH float32) float32 {
 	} else if rw, ok := l.byRatio(b, cbH); ok {
 		w = rw
 	} else {
-		if shrinks(b) {
+		if (shrinks(b) || just.says) && !just.stretch {
 			w = l.fitWidth(b, cbW, avail)
 		} else {
 			w = max(0, avail)
@@ -538,9 +538,15 @@ func (l *Layout) widthOf(b *Box, cbW, cbH float32) float32 {
 	if b.Replaced == nil {
 		w = l.clampW(b, w, cbW, avail)
 	}
-	// Auto margins share what's left.
-	if b.Kind == Block && !s.OutOfFlow() && !isFloat(b) && b.beside == nil {
-		left := cbW - w - hz - b.M[1] - b.M[3]
+	shareMargins(b, just, cbW, w+hz)
+	return w
+}
+
+// shareMargins gives b, a block w wide in cbW, its auto margins of what's
+// left beside it, or puts it where its parent or itself says.
+func shareMargins(b *Box, just justified, cbW, w float32) {
+	if s := b.Style; b.Kind == Block && !s.OutOfFlow() && !isFloat(b) && b.beside == nil {
+		left := cbW - w - b.M[1] - b.M[3]
 		la, ra := s.Margin[3].IsAuto(), s.Margin[1].IsAuto()
 		switch {
 		case la && ra:
@@ -550,6 +556,8 @@ func (l *Layout) widthOf(b *Box, cbW, cbH float32) float32 {
 			b.M[3] = max(0, left)
 		case ra:
 			b.M[1] = left
+		case just.says || just.stretch:
+			b.M[3] += just.share(left)
 		case b.Parent != nil && b.Parent.Style != nil && left > 0:
 			// <center> and align="center": blocks are centred (or put
 			// right) when their margins don't say.
@@ -567,7 +575,6 @@ func (l *Layout) widthOf(b *Box, cbW, cbH float32) float32 {
 			b.M[3] += left // (sticking out on the left)
 		}
 	}
-	return w
 }
 
 // block lays out a block-level box (or an atomic inline as one) in a
@@ -1276,6 +1283,7 @@ func (l *Layout) outOfFlowChildren(b *Box, w, ownH, y float32) {
 // replacedSize is a replaced element's content size in a containing
 // block cbW wide (cbH tall, < 0 unknown).
 func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
+	defer stretching(b)()
 	r, s := b.Replaced, b.Style
 	cbH = ofCell(b, cbH)
 	nw, nh, ok := r.DefaultW, r.DefaultH, r.DefaultW > 0
@@ -1363,7 +1371,7 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 		ratio = s.AspectRatio
 	case cw:
 		ratio = s.AspectRatio // (what's in it has no say in its shape either, but its attributes do)
-		if ratio == 0 && b.Node.Is(atom.Img) {
+		if ratio == 0 && (b.Node.Is(atom.Img) || b.Node.Is(atom.Canvas) || b.Node.Is(atom.Video)) {
 			if ratio = attrRatio(b.Node); stands && ratio > 0 {
 				ratio = 1 / ratio
 			}

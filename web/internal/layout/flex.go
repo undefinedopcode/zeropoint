@@ -345,6 +345,16 @@ func (l *Layout) itemStyle(c *Box, cw, ew, ch float32, flex bool) zl.Style {
 	st.Overflow = [2]zl.Overflow{overflowOf(s.OverflowX), overflowOf(s.OverflowY)}
 	st.AlignSelf, st.SafeSelf = alignOf(s.AlignSelf), safely(s.AlignSelf)
 	st.JustifySelf = alignOf(s.JustifySelf)
+	for _, a := range []struct {
+		self *zl.Align
+		says string
+	}{{&st.AlignSelf, s.AlignSelf}, {&st.JustifySelf, s.JustifySelf}} {
+		if a.says == "normal" { // (its own, whatever its container says)
+			if *a.self = zl.AlignStretch; !flex && c.Replaced != nil && c.Replaced.Control == "" {
+				*a.self = zl.AlignStart
+			}
+		}
+	}
 	if r := c.Replaced; !flex && r != nil && r.Control == "" {
 		// (its own size in its area, unless it's said to be stretched)
 		for _, a := range []struct {
@@ -398,6 +408,9 @@ func (l *Layout) itemStyle(c *Box, cw, ew, ch float32, flex bool) zl.Style {
 			if len(tableGrid(c).caps) > 0 {
 				st.Size[1] = zl.Auto
 			}
+		}
+		if flexColumn(c.Parent) || c.Replaced != nil && c.Replaced.Control == "" {
+			l.keywordHeights(c, &st, cw, ch, room, av)
 		}
 		st.Grow, st.Shrink = s.FlexIn(c.Parent.Style)
 		st.Grow, st.Shrink = min(st.Grow, 1e15), min(st.Shrink, 1e15) // (calc(infinity))
@@ -534,6 +547,21 @@ func (l *Layout) measureItem(c *Box, cb *float32, ch float32) zl.MeasureFunc {
 		vt := c.B[0] + c.B[2] + c.P[0] + c.P[2]
 		kw, kh := known[0]-hz, known[1]-vt
 		if c.Replaced != nil {
+			if s := c.Style; isFlex(c.Parent) && c.Replaced.Control == "" {
+				// The least it is along the line is its content's size,
+				// whatever size it's given there (css-flexbox 4.5).
+				st := *s
+				switch i := flexAxis(c.Parent); {
+				case !isNaN(known[i]) || !avail[i].IsMinContent():
+				case i == 0 && !s.Width.IsAuto():
+					st.Width = style.Length{Kind: style.Auto}
+					c.Style = &st
+				case i == 1 && !s.Height.IsAuto():
+					st.Height = style.Length{Kind: style.Auto}
+					c.Style = &st
+				}
+				defer func() { c.Style = s }()
+			}
 			w, h := l.itemSize(c, cw, ch, avail[0], isNaN(kw))
 			// What a size given one way makes of the other: its ratio. A
 			// control has none (nor an audio's controls), unless
@@ -989,7 +1017,7 @@ func staticAlign(b, c *Box) (at [2]float32, safe [2]uint8) {
 	own[0], own[1] = goesBack(c.Style)
 	s, cs := b.Style, c.Style
 	self := func(own, items string) string {
-		if own == "auto" || own == "" || own == "normal" {
+		if own == "auto" || own == "" {
 			return items
 		}
 		return own
@@ -1261,6 +1289,9 @@ func (l *Layout) engineTree(b *Box, w, ownH, pct, cbH float32) (*zl.Node, []*Box
 	kids := items(b)
 	root := &zl.Node{Style: containerStyle(b, w, ownH, cbH)}
 	flex := isFlex(b)
+	if flex && pct < 0 {
+		root.Style.Gap[1] = gapOf(b.Style.RowGap, -1) // (its height isn't definite, if known)
+	}
 	var g *gridSetup
 	if !flex {
 		if gridTurned(b) {
@@ -1415,6 +1446,49 @@ func (l *Layout) basis(c *Box, b style.Length, cw, room, add float32) float32 {
 // basisDown is basis for a column's item, in ch of height (< 0: auto):
 // its content's height as wide as it'll be.
 func (l *Layout) basisDown(c *Box, b style.Length, cw, ch, room, add float32) float32 {
+	return l.heightsDown(c, cw, ch, room)(b) + add
+}
+
+// keywordHeights gives st, a column's item c's style, the minimum and
+// maximum heights it says by keyword (min-content…): its content's.
+func (l *Layout) keywordHeights(c *Box, st *zl.Style, cw, ch, room, add float32) {
+	var of func(style.Length) float32
+	for i, v := range []style.Length{c.Style.MinHeight, c.Style.MaxHeight} {
+		if v.Kind == style.MinContent || v.Kind == style.MaxContent || v.Kind == style.FitContent {
+			if of == nil && c.Replaced != nil {
+				h := l.ownHeight(c, cw, ch, room)
+				of, add = func(style.Length) float32 { return h }, c.B[0]+c.B[2]+c.P[0]+c.P[2]
+			} else if of == nil {
+				of = l.heightsDown(c, cw, ch, room)
+			}
+			d := zl.Length(of(v) + add)
+			if i == 0 {
+				st.MinSize[1] = d
+			} else {
+				st.MaxSize[1] = d
+			}
+		}
+	}
+}
+
+// ownHeight is replaced item c's height by its width alone, stretched to
+// room across a column.
+func (l *Layout) ownHeight(c *Box, cw, ch, room float32) float32 {
+	s := c.Style
+	st := *s
+	st.Height, st.MinHeight, st.MaxHeight = style.Length{Kind: style.Auto}, style.Length{Kind: style.Auto}, style.Length{Kind: style.None}
+	c.Style = &st
+	w, h := l.replacedSize(c, cw, ch)
+	if flexColumn(c.Parent) && s.Width.IsAuto() && cw >= 0 && stretchedIn(c.Parent, c, 1, 3) && w > 0 {
+		h *= max(0, room) / w
+	}
+	c.Style = s
+	return h
+}
+
+// heightsDown says what lengths and keywords come to, of the height of
+// a column's item c.
+func (l *Layout) heightsDown(c *Box, cw, ch, room float32) func(style.Length) float32 {
 	s := c.Style
 	w := room
 	switch v := l.usedWidth(c, s.Width, cw, room, true); {
@@ -1444,9 +1518,11 @@ func (l *Layout) basisDown(c *Box, b style.Length, cw, ch, room, add float32) fl
 		}
 		return size
 	}
-	h := nat
-	if b.Kind == style.Auto {
-		h = of(s.Height, nat)
+	return func(b style.Length) float32 {
+		h := nat
+		if b.Kind == style.Auto {
+			h = of(s.Height, nat)
+		}
+		return max(0, of(b, h))
 	}
-	return max(0, of(b, h)) + add
 }

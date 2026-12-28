@@ -562,6 +562,15 @@ func flexContainerMainSize(avail [2]AvailableSpace, lines []*flexLine, c *flexCo
 		default:
 			mainSize := f32(0)
 			for _, l := range lines {
+				if !c.isRow {
+					// (as tall as its items are before they're flexed)
+					sum := sumGaps(c.gap[main], len(l.items))
+					for _, it := range l.items {
+						sum += it.hypoOuter[main]
+					}
+					mainSize = fmax(mainSize, sum)
+					continue
+				}
 				for _, it := range l.items {
 					styleMin, stylePref, styleMax := it.minSize[main], it.size[main], it.maxSize[main]
 					if it.node.Style.ByContent {

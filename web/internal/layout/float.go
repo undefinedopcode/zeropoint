@@ -207,8 +207,11 @@ func shareRoom(c *Box, left float32) float32 {
 	if p := c.Parent; p != nil && p.Style != nil {
 		align, rtl = p.Style.TextAlign, p.Style.Direction == "rtl"
 	}
+	j := justifiedIn(c)
 	la, ra := c.Style.Margin[3].IsAuto(), c.Style.Margin[1].IsAuto()
 	switch {
+	case left < 0 && j.says:
+		return j.share(left)
 	case left < 0 && rtl && align != "-webkit-left":
 		return left // (sticking out on the left)
 	case left <= 0:
@@ -220,6 +223,8 @@ func shareRoom(c *Box, left float32) float32 {
 		return left
 	case ra:
 		c.M[1] = left
+	case j.says || j.stretch:
+		return j.share(left)
 	case align == "-webkit-center":
 		return left / 2
 	case align == "-webkit-right", rtl && align != "-webkit-left":

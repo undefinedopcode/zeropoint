@@ -535,12 +535,16 @@ func init() {
 		grow, shrink := "", ""
 		var basis []css.Token
 		for _, w := range words(v) {
-			if len(w) == 1 && w[0].Kind == css.Number {
+			num := len(w) == 1 && w[0].Kind == css.Number
+			if !num && len(w) > 1 && w[0].Kind == css.Function && isMath(w[0].Value) {
+				_, num = new(units).parseNumber(w)
+			}
+			if num {
 				switch {
 				case grow == "":
-					grow = w[0].String()
+					grow = css.Serialize(w)
 				case shrink == "":
-					shrink = w[0].String()
+					shrink = css.Serialize(w)
 				case w[0].Num == 0 && basis == nil:
 					// A unitless zero after both factors is the basis.
 					basis = css.Tokenize("0px")

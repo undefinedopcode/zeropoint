@@ -132,7 +132,7 @@ func (l *Layout) layKeyOf(b *Box, cbW, cbH float32, root bool, fc *floats, by fl
 		k.beside = *b.beside
 	}
 	if p := b.Parent; p != nil && p.Style != nil {
-		k.ctx = mix(mixStr(mixStr(1, p.Style.TextAlign), p.Style.Direction), uint64(p.Style.Display.Kind))
+		k.ctx = mix(mixStr(mixStr(mixStr(1, p.Style.TextAlign), p.Style.Direction), p.Style.JustifyItems), uint64(p.Style.Display.Kind))
 	}
 	k.ctx = mixB(tableCtx(b, k.ctx), b.legend)
 	return k, true
