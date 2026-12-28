@@ -29,7 +29,7 @@ import (
 // Instances' sizes, in vec4s (as gles's).
 const (
 	quadStride   = 10
-	shadowStride = 5
+	shadowStride = 9
 	glyphStride  = 5
 )
 
@@ -410,7 +410,7 @@ func (r *Renderer) drawSource(cur target, im render.Image, pipe C.int) {
 		dst.X, dst.Y, dst.W, dst.H,
 		im.Radii[0], im.Radii[1], im.Radii[2], im.Radii[3],
 		clip.Rect.X, clip.Rect.Y, clip.Rect.W, clip.Rect.H,
-		im.Opacity, clip.Radius, sr.W, sr.H,
+		im.Opacity, clip.Packed(), sr.W, sr.H,
 		at.X, at.Y, at.W, at.H,
 	}
 	r.image(cur, pipe, tex, src.W, src.H, sr.X, sr.Y, 1, 1, tiled && im.RepeatX, tiled && im.RepeatY, render.ColorMatrix{}, nil)
@@ -425,7 +425,7 @@ func (r *Renderer) drawImage(cur target, pipe C.int, tex unsafe.Pointer, tw, th 
 		dst.X, dst.Y, dst.W, dst.H,
 		radii[0], radii[1], radii[2], radii[3],
 		clip.Rect.X, clip.Rect.Y, clip.Rect.W, clip.Rect.H,
-		opacity, clip.Radius, used[0], used[1],
+		opacity, clip.Packed(), used[0], used[1],
 		src.X, src.Y, src.W, src.H,
 	}
 	r.image(cur, pipe, tex, tw, th, 0, 0, sat, bright, false, false, colors, xf)
@@ -553,7 +553,7 @@ func (r *Renderer) Draw(l *render.List, w, h int) {
 		if p.Segment {
 			seg = 1
 		}
-		q = append(q, p.BorderWidth, p.Clip.Radius, seg, float32(p.Fade))
+		q = append(q, p.BorderWidth, p.Clip.Packed(), seg, float32(p.Fade))
 		q = append(q, p.Clip.Rect.X, p.Clip.Rect.Y, p.Clip.Rect.W, p.Clip.Rect.H)
 		b2, b3 := p.Border2.Premul(p.Opacity), p.Border3.Premul(p.Opacity)
 		q = append(q, b2[:]...)
@@ -574,16 +574,19 @@ func (r *Renderer) Draw(l *render.List, w, h int) {
 		c := p.Color.Premul(p.Opacity)
 		q = append(q, p.Rect.X, p.Rect.Y, p.Rect.W, p.Rect.H)
 		q = append(q, c[:]...)
-		inset := float32(0) // the box's radius plus one: inside it if inset, else outside
+		box := float32(0) // 1: inside the box (inset), -1: outside it
 		switch {
 		case p.Inset:
-			inset = p.BoxRadius + 1
+			box = 1
 		case !p.Box.Empty():
-			inset = -(p.BoxRadius + 1)
+			box = -1
 		}
-		q = append(q, p.Radius, p.Sigma, p.Clip.Radius, inset)
+		q = append(q, box, p.Sigma, p.Clip.Packed(), 0)
 		q = append(q, p.Clip.Rect.X, p.Clip.Rect.Y, p.Clip.Rect.W, p.Clip.Rect.H)
 		q = append(q, p.Box.X, p.Box.Y, p.Box.W, p.Box.H)
+		for _, c := range [2]*render.Corners{&p.Corners, &p.BoxCorners} {
+			q = append(q, c[0][0], c[0][1], c[1][0], c[1][1], c[2][0], c[2][1], c[3][0], c[3][1])
+		}
 	}
 	glyphs := len(q) * 4
 	for _, p := range l.Glyphs {
@@ -596,7 +599,7 @@ func (r *Renderer) Draw(l *render.List, w, h int) {
 		if p.Colored {
 			colored = 1
 		}
-		q = append(q, p.Clip.Radius, colored, 0, 0)
+		q = append(q, p.Clip.Packed(), colored, 0, 0)
 	}
 	r.inst = q
 	if len(q) > 0 {

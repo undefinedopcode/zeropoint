@@ -36,10 +36,22 @@ float sdRoundBox(vec2 p, vec2 b, float r) {
 }
 
 // clipAlpha is the coverage of the pixel at p by the clip (x, y, w, h)
-// rounded by r.
+// rounded by r (as Clip.Packed has it).
 float clipAlpha(vec2 p, vec4 clip, float r) {
 	vec2 h = clip.zw * 0.5;
-	return clamp(0.5 - sdRoundBox(p - clip.xy - h, h, r), 0.0, 1.0);
+	p -= clip.xy + h;
+	if (r < 4096.0) return clamp(0.5 - sdRoundBox(p, h, r), 0.0, 1.0);
+	// Not all of its corners: r's 4096 times those that aren't, more.
+	int square = int(r / 4096.0);
+	r -= float(square) * 4096.0;
+	vec2 q = abs(p) - h;
+	float d = max(q.x, q.y);
+	for (int i = 0; i < 4; i++) {
+		if (((square >> i) & 1) != 0) continue;
+		vec2 c = p * vec2(i == 1 || i == 2 ? 1.0 : -1.0, i >= 2 ? 1.0 : -1.0) - h + r;
+		if (c.x > 0.0 && c.y > 0.0) d = max(d, length(c) - r);
+	}
+	return clamp(0.5 - d, 0.0, 1.0);
 }
 `
 
@@ -136,19 +148,24 @@ void main() {
 const shadowVert = shaderCommon + `
 layout(location = 0) in vec4 aRect;
 layout(location = 1) in vec4 aColor;
-layout(location = 2) in vec4 aParams; // radius, sigma, clip radius, ±(box radius + 1): inset +, outer -
+layout(location = 2) in vec4 aParams; // 1: inside the box (inset), -1: outside it; sigma, clip radius
 layout(location = 3) in vec4 aClip;
-layout(location = 4) in vec4 aBox; // inset: the box it's inside
+layout(location = 4) in vec4 aBox;
+layout(location = 5) in vec4 aC0; // its corners' radii: top left, top right
+layout(location = 6) in vec4 aC1; // bottom right, bottom left
+layout(location = 7) in vec4 aB0; // the box's
+layout(location = 8) in vec4 aB1;
 
 out vec2 vPos;
-flat out vec4 vRect, vColor, vParams, vClip, vBox;
+flat out vec4 vRect, vColor, vParams, vClip, vBox, vC0, vC1, vB0, vB1;
 
 void main() {
-	float margin = 3.0 * aParams.y;
+	float margin = 3.0 * aParams.y + 1.0;
 	vec2 p = aRect.xy - margin + corner() * (aRect.zw + 2.0 * margin);
-	if (aParams.w > 0.5) p = aBox.xy + corner() * aBox.zw; // inset: only the box
+	if (aParams.x > 0.5) p = aBox.xy + corner() * aBox.zw; // inset: only the box
 	vPos = p;
 	vRect = aRect; vColor = aColor; vParams = aParams; vClip = aClip; vBox = aBox;
+	vC0 = aC0; vC1 = aC1; vB0 = aB0; vB1 = aB1;
 	gl_Position = toClip(p);
 }
 `
@@ -158,7 +175,7 @@ void main() {
 // numerically along y.
 const shadowFrag = fragCommon + `
 in vec2 vPos;
-flat in vec4 vRect, vColor, vParams, vClip, vBox;
+flat in vec4 vRect, vColor, vParams, vClip, vBox, vC0, vC1, vB0, vB1;
 out vec4 fragColor;
 
 float gaussian(float x, float sigma) {
@@ -172,34 +189,64 @@ vec2 erf2(vec2 x) {
 	return s - s / (x * x);
 }
 
-float shadowX(float x, float y, float sigma, float r, vec2 half_) {
-	float delta = min(half_.y - r - abs(y), 0.0);
-	float curved = half_.x - r + sqrt(max(0.0, r * r - delta * delta));
-	vec2 integral = 0.5 + 0.5 * erf2((x + vec2(-curved, curved)) * (sqrt(0.5) / sigma));
-	return integral.y - integral.x;
+// cornersDist is how far p (from the middle) is outside a box of half
+// size h, whose corners' radii are a (top left, top right) and b (bottom
+// right, bottom left): exact for circular ones, near enough by the edge for
+// others.
+float cornersDist(vec2 p, vec2 h, vec4 a, vec4 b) {
+	vec2 q = abs(p) - h;
+	float d = min(max(q.x, q.y), 0.0) + length(max(q, vec2(0.0)));
+	for (int i = 0; i < 4; i++) {
+		vec2 r = i == 0 ? a.xy : i == 1 ? a.zw : i == 2 ? b.xy : b.zw;
+		if (r.x <= 0.0 || r.y <= 0.0) continue;
+		vec2 c = p * vec2(i == 1 || i == 2 ? 1.0 : -1.0, i >= 2 ? 1.0 : -1.0) - h + r;
+		if (c.x <= 0.0 || c.y <= 0.0) continue;
+		vec2 u = c / r;
+		float k = length(u);
+		d = max(d, k * (k - 1.0) / length(u / r));
+	}
+	return d;
+}
+
+// cut is how far a corner of radii r takes the edge in, d into it.
+float cut(vec2 r, float d) {
+	if (d <= 0.0 || r.x <= 0.0 || r.y <= 0.0) return 0.0;
+	d = min(d / r.y, 1.0);
+	return r.x * (1.0 - sqrt(max(0.0, 1.0 - d * d)));
+}
+
+float shadowX(float x, float y, float sigma, vec4 a, vec4 b, vec2 h) {
+	float left = -h.x + max(cut(a.xy, a.y - h.y - y), cut(b.zw, b.w - h.y + y));
+	float right = h.x - max(cut(a.zw, a.w - h.y - y), cut(b.xy, b.y - h.y + y));
+	vec2 integral = 0.5 + 0.5 * erf2((x - vec2(right, left)) * (sqrt(0.5) / sigma));
+	return max(0.0, integral.y - integral.x);
 }
 
 void main() {
-	float sigma = max(vParams.y, 0.5);
 	vec2 half_ = vRect.zw * 0.5;
-	float r = min(vParams.x, min(half_.x, half_.y));
 	vec2 p = vPos - vRect.xy - half_;
-	float low = p.y - half_.y, high = p.y + half_.y;
-	float start = clamp(-3.0 * sigma, low, high), end = clamp(3.0 * sigma, low, high);
-	float step_ = (end - start) / 4.0;
-	float y = start + step_ * 0.5;
-	float v = 0.0;
-	for (int i = 0; i < 4; i++) {
-		v += shadowX(p.x, p.y - y, sigma, r, half_) * gaussian(y, sigma) * step_;
-		y += step_;
+	float sigma = vParams.y, v = 0.0;
+	if (half_.x <= 0.0 || half_.y <= 0.0) {
+		v = 0.0;
+	} else if (sigma <= 0.0) {
+		v = clamp(0.5 - cornersDist(p, half_, vC0, vC1), 0.0, 1.0);
+	} else {
+		sigma = max(sigma, 0.5);
+		float low = p.y - half_.y, high = p.y + half_.y;
+		float start = clamp(-3.0 * sigma, low, high), end = clamp(3.0 * sigma, low, high);
+		float step_ = (end - start) / 4.0;
+		float y = start + step_ * 0.5;
+		for (int i = 0; i < 4; i++) {
+			v += shadowX(p.x, p.y - y, sigma, vC0, vC1, half_) * gaussian(y, sigma) * step_;
+			y += step_;
+		}
 	}
-	if (abs(vParams.w) > 0.5) {
+	if (vParams.x != 0.0) {
 		vec2 bh = vBox.zw * 0.5;
-		float bd = sdRoundBox(vPos - vBox.xy - bh, bh, min(abs(vParams.w) - 1.0, min(bh.x, bh.y)));
-		float inBox = clamp(0.5 - bd, 0.0, 1.0);
-		// Inset: the box where the hole (vRect, blurred) isn't; outer:
+		float inBox = clamp(0.5 - cornersDist(vPos - vBox.xy - bh, bh, vB0, vB1), 0.0, 1.0);
+		// Inset: the box where the hole (rect, blurred) isn't; outer:
 		// only outside the box.
-		v = vParams.w > 0.0 ? (1.0 - v) * inBox : v * (1.0 - inBox);
+		v = vParams.x > 0.0 ? (1.0 - v) * inBox : v * (1.0 - inBox);
 	}
 	fragColor = vColor * v * clipAlpha(vPos, vClip, vParams.z);
 }

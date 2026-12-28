@@ -362,8 +362,7 @@ func (c *canvas) state(cl render.Clip, alpha float64) {
 		if r := cl.Rect; r.X > -farAway || r.Y > -farAway || r.X+r.W < farAway || r.Y+r.H < farAway {
 			x0, y0 := max(-farAway, float64(r.X)), max(-farAway, float64(r.Y))
 			x1, y1 := min(farAway, float64(r.X+r.W)), min(farAway, float64(r.Y+r.H))
-			rad := cl.Radius
-			c.b.WriteString(rrect(x0, y0, max(0, x1-x0), max(0, y1-y0), render.Radii{rad, rad, rad, rad}))
+			c.b.WriteString(rrect(x0, y0, max(0, x1-x0), max(0, y1-y0), render.Radii{cl.At(0), cl.At(1), cl.At(2), cl.At(3)}))
 			c.b.WriteString("W n\n")
 		}
 	}
@@ -885,17 +884,15 @@ func (c *canvas) shadow(s *render.Shadow) {
 	c.endText()
 	c.b.WriteString("q ")
 	if s.Inset {
-		rad := s.BoxRadius
-		c.b.WriteString(rrect(float64(s.Box.X), float64(s.Box.Y), float64(s.Box.W), float64(s.Box.H), render.Radii{rad, rad, rad, rad}) + "W n ")
+		c.b.WriteString(rrect(float64(s.Box.X), float64(s.Box.Y), float64(s.Box.W), float64(s.Box.H), s.BoxCorners.Radii()) + "W n ")
 	} else if s.Box.W > 0 {
-		rad := s.BoxRadius // (all but the box)
+		// (all but the box)
 		c.b.WriteString(nums(-farAway, -farAway, 2*farAway, 2*farAway) + " re " +
-			rrect(float64(s.Box.X), float64(s.Box.Y), float64(s.Box.W), float64(s.Box.H), render.Radii{rad, rad, rad, rad}) + "W* n ")
+			rrect(float64(s.Box.X), float64(s.Box.Y), float64(s.Box.W), float64(s.Box.H), s.BoxCorners.Radii()) + "W* n ")
 	}
 	if s.Sigma < 0.3 && !s.Inset {
-		rad := s.Radius
 		c.setFill(k)
-		c.b.WriteString(rrect(float64(s.Rect.X), float64(s.Rect.Y), float64(s.Rect.W), float64(s.Rect.H), render.Radii{rad, rad, rad, rad}) + "f Q\n")
+		c.b.WriteString(rrect(float64(s.Rect.X), float64(s.Rect.Y), float64(s.Rect.W), float64(s.Rect.H), s.Corners.Radii()) + "f Q\n")
 		c.hasFill = false
 		return
 	}
@@ -913,17 +910,20 @@ func (c *canvas) shadow(s *render.Shadow) {
 // blurred is how much of a shadow there is in each cell of box b.
 func blurred(s *render.Shadow, b render.Rect, cell float32, w, h int) []byte {
 	r := s.Rect
-	rad := min(s.Radius, r.W/2, r.H/2)
 	cov := make([]float32, w*h)
 	for y := range h {
 		for x := range w {
 			// How far the cell's middle is from the rounded rectangle.
 			px, py := b.X+(float32(x)+0.5)*cell, b.Y+(float32(y)+0.5)*cell
-			qx := max(r.X+rad-px, px-(r.X+r.W-rad), 0)
-			qy := max(r.Y+rad-py, py-(r.Y+r.H-rad), 0)
-			in := rad - float32(math.Hypot(float64(qx), float64(qy)))
-			if rad == 0 {
-				in = min(px-r.X, r.X+r.W-px, py-r.Y, r.Y+r.H-py)
+			edge := [4]float32{px - r.X, r.X + r.W - px, py - r.Y, r.Y + r.H - py} // left, right, top, bottom
+			in := min(edge[0], edge[1], edge[2], edge[3])
+			for i, c := range s.Corners {
+				// (a corner's an ellipse's quarter)
+				dx, dy := c[0]-edge[[4]int{0, 1, 1, 0}[i]], c[1]-edge[[4]int{2, 2, 3, 3}[i]]
+				if c[0] > 0 && c[1] > 0 && dx > 0 && dy > 0 {
+					k := float32(math.Hypot(float64(dx/c[0]), float64(dy/c[1])))
+					in = min(in, k*(1-k)/float32(math.Hypot(float64(dx/(c[0]*c[0])), float64(dy/(c[1]*c[1])))))
+				}
 			}
 			cov[y*w+x] = max(0, min(1, in/cell+0.5))
 		}

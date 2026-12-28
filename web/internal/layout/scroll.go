@@ -1,6 +1,10 @@
 package layout
 
-import "github.com/undefinedopcode/zeropoint/web/internal/dom"
+import (
+	"strings"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+)
 
 // Scroll containers: boxes with overflow other than visible show what's
 // in them scrolled by an offset the engine keeps (by element, so it
@@ -26,7 +30,7 @@ func (pg *Page) scrollOf(b *Box) (x, y float32) {
 	}
 	mx, my := pg.ScrollRange(b)
 	// (What's hidden isn't scrolled by the user, but is by scripts.)
-	hx, hy := o[0] != Within(o[0], mx) && b.Style.OverflowX == "hidden", o[1] > my && b.Style.OverflowY == "hidden"
+	hx, hy := o[0] != Within(o[0], mx) && b.Style.OverflowX == "hidden", o[1] != Within(o[1], my) && b.Style.OverflowY == "hidden"
 	if (hx || hy) && b.Kind != Inline && b.Replaced == nil {
 		r, ok := pg.reaches[b]
 		if !ok {
@@ -87,9 +91,13 @@ func Reach(b *Box) (x, y float32) {
 		}
 		return -bottom, right
 	}
-	_, right, bottom, left := reach(b, b)
-	if rtl(b) {
-		return -left, bottom
+	top, right, bottom, left := reach(b, b)
+	fromRight, fromBottom := startsAt(b)
+	if fromRight {
+		right = -left
+	}
+	if fromBottom {
+		bottom = -top
 	}
 	return right, bottom
 }
@@ -107,8 +115,12 @@ func Extent(b *Box) (w, h float32) {
 		return w + bottom, h + right
 	}
 	top, right, bottom, left := reach(b, b)
-	if rtl(b) {
+	fromRight, fromBottom := startsAt(b)
+	if fromRight {
 		right = left
+	}
+	if fromBottom {
+		bottom = top
 	}
 	switch in, lr := turnedIn(b); {
 	case in == 0:
@@ -117,6 +129,21 @@ func Extent(b *Box) (w, h float32) {
 		return w + top, h + right
 	}
 	return w + bottom, h + right
+}
+
+// startsAt says whether what's in b starts at its right and at its bottom,
+// and overflows (and scrolls) from there: right to left's at the right, and
+// a reversed flex container's where its items start.
+func startsAt(b *Box) (right, bottom bool) {
+	if right = rtl(b); b.Style == nil || !isFlex(b) || turn(b.Style.WritingMode) != 0 {
+		return right, false
+	}
+	dir, wrap := b.Style.FlexFlow()
+	rev, wrev := strings.HasSuffix(dir, "-reverse"), strings.HasPrefix(wrap, "wrap-reverse")
+	if flexColumn(b) {
+		return right != wrev, rev
+	}
+	return right != rev, wrev
 }
 
 // rtl says whether b's content starts at the right.
@@ -217,9 +244,10 @@ func reach(b, from *Box) (top, right, bottom, left float32) {
 	all := in
 	scroller := scrolls(b) && !viewports(b)
 	own := scroller || b.Style != nil && containContext(b.Style.Contain) // (layout containment's counted as a scroll container's)
+	fromRight, fromBottom := startsAt(b)
 	var o overflow
 	o.each(from, func(a extents) {
-		if a.empty() || scroller && (a.b <= in.t || (rtl(b) && a.l >= in.r) || !rtl(b) && a.r <= in.l) {
+		if a.empty() || scroller && (!fromBottom && a.b <= in.t || fromBottom && a.t >= in.b || fromRight && a.l >= in.r || !fromRight && a.r <= in.l) {
 			return // (scrolled to by nothing)
 		}
 		all = extents{min(all.l, a.l), min(all.t, a.t), max(all.r, a.r), max(all.b, a.b)} // (in may be empty)
@@ -547,12 +575,12 @@ func (pg *Page) ScrollFor(b *Box, dx, dy float32) *dom.Node {
 			continue
 		}
 		mx, my := pg.ScrollRange(b)
-		if mx == 0 && my <= 0 {
+		if mx == 0 && my == 0 {
 			continue
 		}
 		x, y := pg.scrollOf(b)
 		if Within(x+dx, mx) != x || Within(y+dy, my) != y ||
-			dy != 0 && my > 0 && b.Style.Contains(1) || dx != 0 && mx != 0 && b.Style.Contains(0) {
+			dy != 0 && my != 0 && b.Style.Contains(1) || dx != 0 && mx != 0 && b.Style.Contains(0) {
 			return b.Node
 		}
 	}
@@ -593,7 +621,7 @@ func (pg *Page) ScrollIn(n *dom.Node, o [2]float32, script bool) [2]float32 {
 			mx = x
 		}
 		if hy {
-			my = max(0, y)
+			my = y
 		}
 	}
 	return [2]float32{Within(o[0], mx), Within(o[1], my)}
@@ -613,15 +641,14 @@ func (pg *Page) ScrollPut(n *dom.Node, o [2]float32, script bool) bool {
 	return true
 }
 
-// SetScrollY scrolls an element's box down to y (0 at least; its range
-// keeps it from going further when it's used), and reports whether it
+// SetScrollY scrolls an element's box down to y (its range keeps it from
+// going further when it's used), and reports whether it
 // moved.
 func (pg *Page) SetScrollY(n *dom.Node, y float32) bool {
 	if pg.Scroll == nil {
 		pg.Scroll = map[*dom.Node][2]float32{}
 	}
 	o := pg.Scroll[n]
-	y = max(0, y)
 	if y == o[1] {
 		return false
 	}

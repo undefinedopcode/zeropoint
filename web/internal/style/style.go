@@ -395,6 +395,7 @@ type Shadow struct {
 	X, Y, Blur, Spread float32
 	Color              Color
 	Inset              bool
+	Current            bool // its colour's currentcolor
 }
 
 // VerticalAlign is vertical-align: a keyword (baseline sub super

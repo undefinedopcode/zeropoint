@@ -559,7 +559,7 @@ func (r *Renderer) drawSource(cur target, im render.Image) {
 		dst.X, dst.Y, dst.W, dst.H,
 		im.Radii[0], im.Radii[1], im.Radii[2], im.Radii[3],
 		clip.Rect.X, clip.Rect.Y, clip.Rect.W, clip.Rect.H,
-		im.Opacity, clip.Radius, sr.W, sr.H,
+		im.Opacity, clip.Packed(), sr.W, sr.H,
 		at.X, at.Y, at.W, at.H)
 	C.gp_upload(p.vbo, unsafe.Pointer(&p.data[0]), C.int(len(p.data)*4))
 	C.gp_image(p.prog, tex, C.int(src.W), C.int(src.H), C.float(sr.X), C.float(sr.Y), 1, 1, 1)
@@ -627,7 +627,7 @@ func New() (*Renderer, error) {
 	if r.quad, err = newPipeline(quadVert, quadFrag, 10); err != nil {
 		return nil, err
 	}
-	if r.shadow, err = newPipeline(shadowVert, shadowFrag, 5); err != nil {
+	if r.shadow, err = newPipeline(shadowVert, shadowFrag, 9); err != nil {
 		return nil, err
 	}
 	if r.glyph, err = newPipeline(glyphVert, glyphFrag, 5); err != nil {
@@ -788,7 +788,7 @@ func (r *Renderer) drawImageXform(cur target, t *rtarget, dst, src render.Rect, 
 		dst.X, dst.Y, dst.W, dst.H,
 		radii[0], radii[1], radii[2], radii[3],
 		clip.Rect.X, clip.Rect.Y, clip.Rect.W, clip.Rect.H,
-		opacity, clip.Radius, used[0], used[1],
+		opacity, clip.Packed(), used[0], used[1],
 		src.X, src.Y, src.W, src.H)
 	C.gp_upload(p.vbo, unsafe.Pointer(&p.data[0]), C.int(len(p.data)*4))
 	C.gp_image(p.prog, t.tex, C.int(t.w), C.int(t.h), 0, 0, 0, C.float(sat), C.float(bright))
@@ -972,7 +972,7 @@ func (r *Renderer) Draw(l *render.List, w, h int) {
 		if p.Segment {
 			seg = 1
 		}
-		q = append(q, p.BorderWidth, p.Clip.Radius, seg, float32(p.Fade))
+		q = append(q, p.BorderWidth, p.Clip.Packed(), seg, float32(p.Fade))
 		q = append(q, clipVec(p.Clip)...)
 		b2, b3 := p.Border2.Premul(p.Opacity), p.Border3.Premul(p.Opacity)
 		q = append(q, b2[:]...)
@@ -996,16 +996,19 @@ func (r *Renderer) Draw(l *render.List, w, h int) {
 		c := p.Color.Premul(p.Opacity)
 		s = append(s, p.Rect.X, p.Rect.Y, p.Rect.W, p.Rect.H)
 		s = append(s, c[:]...)
-		inset := float32(0) // the box's radius plus one: inside it if inset, else outside
+		box := float32(0) // 1: inside the box (inset), -1: outside it
 		switch {
 		case p.Inset:
-			inset = p.BoxRadius + 1
+			box = 1
 		case !p.Box.Empty():
-			inset = -(p.BoxRadius + 1)
+			box = -1
 		}
-		s = append(s, p.Radius, p.Sigma, p.Clip.Radius, inset)
+		s = append(s, box, p.Sigma, p.Clip.Packed(), 0)
 		s = append(s, clipVec(p.Clip)...)
 		s = append(s, p.Box.X, p.Box.Y, p.Box.W, p.Box.H)
+		for _, c := range [2]*render.Corners{&p.Corners, &p.BoxCorners} {
+			s = append(s, c[0][0], c[0][1], c[1][0], c[1][1], c[2][0], c[2][1], c[3][0], c[3][1])
+		}
 	}
 	r.shadow.data = s
 
@@ -1024,7 +1027,7 @@ func (r *Renderer) Draw(l *render.List, w, h int) {
 		if p.Gray {
 			gray = 1
 		}
-		g = append(g, p.Clip.Radius, colored, gray, 0)
+		g = append(g, p.Clip.Packed(), colored, gray, 0)
 	}
 	r.glyph.data = g
 

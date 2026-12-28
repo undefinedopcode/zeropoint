@@ -157,6 +157,13 @@ func (z *Zero) barScroll(node *dom.Node, y, rng float32) {
 		z.scrollTo(y)
 		return
 	}
+	if z.page != nil {
+		if b := z.page.BoxOf(node); b != nil {
+			if _, my := z.page.ScrollRange(b); my < 0 {
+				y -= rng // (it starts at its bottom)
+			}
+		}
+	}
 	if z.page != nil && z.page.SetScrollY(node, y) {
 		z.scrolledIn(node)
 		z.redraw()

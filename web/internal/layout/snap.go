@@ -63,7 +63,7 @@ func (pg *Page) scroller(b *Box) *Box {
 		if c == pg.Root || c.Node == nil {
 			continue
 		}
-		if mx, my := pg.ScrollRange(c); mx != 0 || my > 0 || c.Style.OverflowX != "visible" && c.Style.OverflowY != "visible" &&
+		if mx, my := pg.ScrollRange(c); mx != 0 || my != 0 || c.Style.OverflowX != "visible" && c.Style.OverflowY != "visible" &&
 			c.Style.OverflowX != "clip" && c.Style.OverflowY != "clip" {
 			return c
 		}

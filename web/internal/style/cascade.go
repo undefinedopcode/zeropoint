@@ -1886,6 +1886,8 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 			s.currentColors |= 1 << currentColorBit[name]
 		}
 	}
+	// (and a shadow's, inherited)
+	s.BoxShadow, s.TextShadow = ownShadows(s.BoxShadow, s.Color), ownShadows(s.TextShadow, s.Color)
 	if s.TextAlign == "-webkit-match-parent" {
 		s.TextAlign = parent.TextAlign
 		// (the parent's start and end are its own)

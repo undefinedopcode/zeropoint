@@ -574,13 +574,14 @@ func (p zeroPaint) Natural(u string) (w, h float32, ok bool) {
 	return float32(im.w), float32(im.h), im.done && im.w > 0
 }
 
-func (p zeroPaint) Sizeless(u string) (ratio float32, sizeless bool) {
+func (p zeroPaint) Sizeless(u string) (w, h, ratio float32, sizeless bool) {
 	p.z.mu.Lock()
 	defer p.z.mu.Unlock()
-	if im := p.z.images[u]; im != nil && im.done && im.sizeless {
-		return im.ratio, true
+	if im := p.z.images[u]; im != nil && im.done && im.svg != nil {
+		w, h, r := im.svg.Natural()
+		return float32(w), float32(h), float32(r), w <= 0 || h <= 0
 	}
-	return 0, false
+	return 0, 0, 0, false
 }
 
 func (p zeroPaint) Pixels(u string, w, h int) *zp.ImageData {

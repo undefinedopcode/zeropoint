@@ -101,13 +101,24 @@ func (pg *Page) Canvas() style.Color {
 	if r == nil {
 		return style.Color{R: 1, G: 1, B: 1, A: 1}
 	}
-	if r.Style.Background.Color.A > 0 {
-		return r.Style.Background.Color
-	}
-	if b := pg.body(); b != nil && b.Style.Background.Color.A > 0 {
-		return b.Style.Background.Color
+	if c := pg.canvasBox().Style.Background.Color; c.A > 0 {
+		return c
 	}
 	return pg.Base()
+}
+
+// canvasBox is the box whose background is the canvas's: the root's, or
+// the body's if the root has none and neither's contained.
+func (pg *Page) canvasBox() *Box {
+	r := pg.Root
+	contained := func(b *Box) bool { return b.Style.Contain != "" && b.Style.Contain != "none" }
+	if r.Style.Background.Color.A > 0 || len(r.Style.Background.Layers) > 0 || contained(r) {
+		return r
+	}
+	if b := pg.body(); b != nil && b.Style != nil && !contained(b) {
+		return b
+	}
+	return r
 }
 
 // Base is the colour under everything the page paints.
@@ -130,7 +141,7 @@ func (pg *Page) fills() []style.Color {
 		return nil
 	}
 	c, base := pg.Canvas(), pg.Base()
-	own := pg.Root != nil && (pg.Root.Style.Background.Color.A > 0 || pg.body() != nil && pg.body().Style.Background.Color.A > 0)
+	own := pg.Root != nil && pg.canvasBox().Style.Background.Color.A > 0
 	through := pg.Host != nil && (pg.Root == nil || (pg.Host.ColorScheme == "dark") == (pg.Root.Style.ColorScheme == "dark"))
 	switch {
 	case !own && through:
@@ -145,6 +156,9 @@ func (pg *Page) fills() []style.Color {
 
 func (pg *Page) body() *Box {
 	for _, c := range pg.Root.Children {
+		if c.Node == nil && len(c.Children) > 0 {
+			c = c.Children[0] // (an inline one's in an anonymous block)
+		}
 		if c.Node != nil && c.Node.Tag == "body" {
 			return c
 		}
@@ -192,11 +206,8 @@ func (pg *Page) Paint(p *zp.Painter, sy float32, images PaintImages) {
 	}
 	pg.paints++
 	// The root's background images cover the canvas.
-	if r := pg.Root; plain {
-	} else if len(r.Style.Background.Layers) > 0 {
-		pt.rootImages(r)
-	} else if b := pg.body(); b != nil && r.Style.Background.Color.A == 0 && len(b.Style.Background.Layers) > 0 {
-		pt.rootImages(b)
+	if !plain {
+		pt.rootImages(pg.canvasBox())
 	}
 	if pg.Controls != nil {
 		clear(pg.Placed)
@@ -231,11 +242,10 @@ func (pg *Page) bare() bool {
 func (pt *painter) rootImages(b *Box) {
 	bg := b.Style.Background
 	r := pt.pg.Root
-	h := max(r.H, pt.pg.Height)
 	for i := len(bg.Layers) - 1; i >= 0; i-- {
 		l := bg.Layers[i]
 		l.Clip = ""
-		pt.bgLayerArea(&l, b, r.X, r.Y, r.W, h, corners{}, [4]float32{-pt.dx, -pt.dy, pt.vw, pt.vh})
+		pt.bgLayerArea(&l, r, r.X, r.Y, r.W, r.H, corners{}, [4]float32{-pt.dx, -pt.dy, pt.vw, pt.vh})
 	}
 }
 
@@ -412,23 +422,22 @@ func (pt *painter) clipTo(b *Box) {
 	if pt.hit == nil {
 		x, y, w, h = pt.snap(x, y, w, h)
 	}
-	r := float32(0)
+	var c corners
 	if b.Kind != Inline {
-		c := cornersOf(b, b.W, b.H).inset(b.B[0], b.B[1], b.B[2], b.B[3])
-		r = max(c[0][0], c[1][0], c[2][0], c[3][0])
+		c = cornersOf(b, b.W, b.H).inset(b.B[0], b.B[1], b.B[2], b.B[3])
 	}
-	pt.pushClipR(x, y, w, h, r)
+	pt.pushClipR(x, y, w, h, c)
 }
 
 // pushClip clips what follows to a rectangle in the document.
-func (pt *painter) pushClip(x, y, w, h float32) { pt.pushClipR(x, y, w, h, 0) }
+func (pt *painter) pushClip(x, y, w, h float32) { pt.pushClipR(x, y, w, h, corners{}) }
 
 // pushClipR clips what follows to a rounded rectangle in the document.
-func (pt *painter) pushClipR(x, y, w, h, rad float32) {
+func (pt *painter) pushClipR(x, y, w, h float32, c corners) {
 	r := vrect{x + pt.dx, y + pt.dy, max(0, w), max(0, h)}
 	t := pt.t
 	if pt.hit == nil {
-		pt.t.List.PushClip(render.Clip{Rect: render.Rect{X: t.X + r.x*t.Scale, Y: t.Y + r.y*t.Scale, W: r.w * t.Scale, H: r.h * t.Scale}, Radius: rad * t.Scale})
+		pt.t.List.PushClip(c.clip(render.Rect{X: t.X + r.x*t.Scale, Y: t.Y + r.y*t.Scale, W: r.w * t.Scale, H: r.h * t.Scale}, t.Scale))
 	}
 	if n := len(pt.hclips); n > 0 {
 		r = r.and(pt.hclips[n-1])
@@ -940,6 +949,11 @@ func (pt *painter) near(c *Box) bool {
 	return e.all || e.any && pt.visible(e.x0, e.y0, e.x1-e.x0, e.y1-e.y0)
 }
 
+// onCanvas says whether b's background is the canvas's, and not its own.
+func (pt *painter) onCanvas(b *Box) bool {
+	return b == pt.pg.Root || b.Node != nil && b.Node.Tag == "body" && b == pt.pg.canvasBox()
+}
+
 // own paints a box's own background, borders and replaced content.
 func (pt *painter) own(b *Box) {
 	if b.Style.Hidden() {
@@ -968,8 +982,7 @@ func (pt *painter) own(b *Box) {
 			}
 		}
 	}
-	propagated := b == pt.pg.Root || b.Node != nil && b.Node.Tag == "body" && b.Parent == pt.pg.Root &&
-		pt.pg.Root.Style.Background.Color.A == 0
+	propagated := pt.onCanvas(b)
 	x, y, w, h := b.X, b.Y, b.W, b.H
 	if b.tg != nil {
 		// A table's captions are outside its background and borders.
@@ -1045,11 +1058,14 @@ func (pt *painter) scrollbar(b *Box) {
 		return
 	}
 	_, my := pt.pg.ScrollRange(b)
-	if my <= 0 {
+	if my == 0 {
 		return
 	}
 	x, y, w, h := paddingBox(b)
 	_, oy := pt.pg.scrollOf(b)
+	if my < 0 {
+		my, oy = -my, oy-my // (from the top, for one that starts at its bottom)
+	}
 	th := max(16, h*h/(h+my))
 	ty := (h - th) * oy / my
 	if pt.hit != nil {
@@ -1208,6 +1224,23 @@ func (pt *painter) line(ln *Line, in *Box, faded bool) {
 			apart[i] = fadeOf(f, in)
 		}
 	}
+	// Boxes are painted before all the line's text, but where one's shadow
+	// falls on what comes before it: then each before what's in it.
+	after := pt.hit == nil && !pt.ink && slices.ContainsFunc(ln.Frags, func(f Frag) bool { return f.Kind == FragBox && casts(f.drawn().Style) })
+	next := 0
+	upTo := func(in *Box) { // paints the boxes up to the last that in is in (nil: all)
+		n := next
+		for i := next; i < len(ln.Frags); i++ {
+			if f := &ln.Frags[i]; in == nil || f.Kind == FragBox && (f.Box == in || within(in, f.Box) || f.Box.Pseudo == "first-line") {
+				n = i + 1
+			}
+		}
+		for ; next < n; next++ {
+			if f := &ln.Frags[next]; f.Kind == FragBox && !(faded && apart[next] != nil) && !f.Box.Style.Hidden() {
+				pt.inlineBox(ln, f)
+			}
+		}
+	}
 	for i := range ln.Frags {
 		f := &ln.Frags[i]
 		if faded && apart[i] != nil {
@@ -1217,10 +1250,8 @@ func (pt *painter) line(ln *Line, in *Box, faded bool) {
 			if f.Box.Node != nil && !f.Box.Anonymous && f.Box.Pseudo == "" {
 				pt.record(f.X, f.Y, f.W, f.H, f.Box.Node, f.Box)
 			}
-			if pt.hit == nil && !pt.ink {
-				x, y, w, h := pt.snap(f.X, f.Y, f.W, f.H)
-				pt.background(x, y, w, h, f.drawn(), func() { pt.lineText(ln, f.Box) })
-				pt.borders(x, y, w, h, f.drawn(), f.Start, f.End)
+			if pt.hit == nil && !pt.ink && !after {
+				pt.inlineBox(ln, f)
 			}
 		}
 	}
@@ -1228,11 +1259,17 @@ func (pt *painter) line(ln *Line, in *Box, faded bool) {
 		f := &ln.Frags[i]
 		if faded && apart[i] != nil {
 			if g := apart[i]; g != in && slices.Index(apart, g) == i {
+				if after && g.Parent != nil {
+					upTo(g.Parent)
+				}
 				end := pt.fade(g.Style)
 				pt.line(ln, g, true)
 				end()
 			}
 			continue
+		}
+		if after && f.Kind != FragBox {
+			upTo(f.Box)
 		}
 		switch f.Kind {
 		case FragText:
@@ -1262,6 +1299,104 @@ func (pt *painter) line(ln *Line, in *Box, faded bool) {
 			}
 		}
 	}
+	if after {
+		upTo(nil)
+	}
+}
+
+// casts says whether s has a shadow outside its box.
+func casts(s *style.Style) bool {
+	return s != nil && slices.ContainsFunc(s.BoxShadow, func(sh style.Shadow) bool { return !sh.Inset && sh.Color.A > 0 })
+}
+
+// inlineBox paints an inline box's part f on line ln: its shadows,
+// background and borders. One on several lines is painted as if it were
+// whole, on one line, and then cut where the lines were broken
+// (box-decoration-break: slice).
+func (pt *painter) inlineBox(ln *Line, f *Frag) {
+	b := f.drawn()
+	x, y, w, h := pt.snap(f.X, f.Y, f.W, f.H)
+	plain := pt.plainPrint(b)
+	s := b.Style
+	if !plain && (len(s.BoxShadow) > 0 || s.Background.Color.A > 0 || len(s.Background.Layers) > 0) {
+		wx, ww, cut := x, w, false
+		if (!f.Start || !f.End) && (len(s.BoxShadow) > 0 || len(s.Background.Layers) > 0 || !cornersOf(b, w, h).zero()) { // (a plain colour is the same all along)
+			if before, all := joined(f); all > f.W {
+				wx, ww, cut = x-before, all+w-f.W, true
+			}
+		}
+		text := func() { pt.lineText(ln, f.Box) }
+		// (a shadow goes past the box but where it's cut)
+		sides := func(inset bool) {
+			if len(s.BoxShadow) == 0 {
+				return
+			}
+			if cut {
+				l, r := x, x+w
+				if f.Start {
+					l -= 1e4
+				}
+				if f.End {
+					r += 1e4
+				}
+				pt.pushClip(l, y-1e4, r-l, 2e4+h)
+				defer pt.popClip()
+			}
+			pt.shadows(wx, y, ww, h, b, inset)
+		}
+		sides(false)
+		if cut {
+			pt.pushClip(x, y, w, h)
+		}
+		if !pt.onCanvas(b) {
+			pt.background(wx, y, ww, h, b, text)
+		}
+		if cut {
+			pt.popClip()
+		}
+		sides(true)
+	}
+	pt.borders(x, y, w, h, b, f.Start, f.End)
+}
+
+// joined is how wide f's inline box is with its parts on all lines set
+// one after another, and how far into that f is.
+func joined(f *Frag) (before, all float32) {
+	in := f.Box.Parent
+	for in != nil && in.Kind == Inline {
+		in = in.Parent
+	}
+	if in == nil {
+		return 0, 0
+	}
+	var after float32
+	seen := false
+	for _, ln := range in.Lines {
+		here := false // (before f, on its line)
+		for i := range ln.Frags {
+			g := &ln.Frags[i]
+			switch {
+			case g.Kind != FragBox || g.Box != f.Box:
+				continue
+			case g == f:
+				seen, here = true, true
+			case !seen:
+				before += g.W
+			case here && g.X < f.X: // (on f's line, set after it but shown before it)
+				before += g.W
+			default:
+				after += g.W
+			}
+		}
+	}
+	if !seen {
+		return 0, 0
+	}
+	all = before + f.W + after
+	if f.Box.Style.Direction == "rtl" {
+		before = after // (the first line's at the right)
+	}
+	return before, all
 }
 
 // fragIn says whether fragment f is inline box in's, or in it.
@@ -2076,14 +2211,14 @@ func (pt *painter) image(b *Box, url string, x, y, w, h float32) {
 	l := pt.t.List
 	fits := dx >= x-0.01 && dy >= y-0.01 && dx+dw <= x+w+0.01 && dy+dh <= y+h+0.01
 	im := render.Image{Rect: dr, Src: src, Opacity: pt.t.Opacity}
-	if fits && dx == x && dy == y && dw == w && dh == h {
+	if fits && dx == x && dy == y && dw == w && dh == h && c.plain(w, h) {
 		r := c.radii()
 		im.Radii = render.Radii{r[0] * k, r[1] * k, r[2] * k, r[3] * k}
 		l.AddImage(im)
 		return
 	}
 	if !fits || !c.zero() {
-		l.PushClip(render.Clip{Rect: pt.dev(x, y, w, h), Radius: max(c[0][0], c[1][0], c[2][0], c[3][0]) * k})
+		l.PushClip(c.clip(pt.dev(x, y, w, h), k))
 		defer l.PopClip()
 	}
 	l.AddImage(im)

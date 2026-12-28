@@ -154,7 +154,7 @@ func (g Glow) ring(l *render.List, n *node, r render.Rect, sc, v, op float32) {
 	radii := scaled(n.style.Radius, sc)
 	l.AddShadow(render.Shadow{
 		Rect:    render.Rect{X: r.X - sp, Y: r.Y - sp, W: r.W + 2*sp, H: r.H + 2*sp},
-		Radius:  max(radii[0], radii[1]) + sp,
+		Corners: render.Round(max(radii[0], radii[1]) + sp),
 		Color:   g.Color.WithAlpha(g.Color.A * v).r(),
 		Sigma:   g.Blur * sc / 2,
 		Opacity: op,

@@ -202,6 +202,32 @@ func (d *Doc) Size() (w, h float64, ok bool) {
 	return w, h, true
 }
 
+// Natural is what the image says of its size: its width and height, each 0
+// if neither it nor the other and the view box's ratio gives it, and the
+// ratio (0: none).
+func (d *Doc) Natural() (w, h, ratio float64) {
+	w, h = max(0, d.W), max(0, d.H)
+	if w > 0 && h > 0 {
+		return w, h, w / h
+	}
+	if vw, vh := d.ViewBox[2], d.ViewBox[3]; vw > 0 && vh > 0 {
+		ratio = vw / vh
+		if w > 0 {
+			h = w / ratio
+		} else if h > 0 {
+			w = h * ratio
+		}
+	}
+	return w, h, ratio
+}
+
+// blank says whether the image shows nothing: its view box has no width or
+// no height.
+func (d *Doc) blank() bool {
+	vb := numbers(d.root.attr["viewBox"])
+	return len(vb) == 4 && (vb[2] == 0 || vb[3] == 0)
+}
+
 // Ratio is its width over height (0: none).
 func (d *Doc) Ratio() float64 {
 	if w, h, ok := d.Size(); ok && h > 0 {
@@ -222,6 +248,9 @@ func (d *Doc) Render(w, h int) []byte {
 
 // render draws (or measures) the document at w×h with r.
 func (d *Doc) render(r *renderer, w, h int) {
+	if d.blank() {
+		return
+	}
 	// The root's own size is the image's: its view box fits into it.
 	vw, vh := float64(w-d.room[1]-d.room[3]), float64(h-d.room[0]-d.room[2])
 	m := d.viewBoxXform(d.root, float64(d.room[3]), float64(d.room[0]), vw, vh)

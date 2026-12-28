@@ -1730,7 +1730,7 @@ func (c *computer) shadows(v []css.Token, box bool) ([]Shadow, bool) {
 	}
 	var out []Shadow
 	for _, part := range css.SplitTop(v, css.Comma) {
-		sh := Shadow{Color: c.s.Color}
+		sh := Shadow{Color: c.s.Color, Current: true}
 		var ls []float32
 		colorSet, after := false, false // (after: something's followed the lengths, which are together)
 		part = css.TrimWS(part)
@@ -1766,7 +1766,7 @@ func (c *computer) shadows(v []css.Token, box bool) ([]Shadow, bool) {
 				if !ok || colorSet {
 					return nil, false
 				}
-				sh.Color, colorSet, after = col, true, len(ls) > 0
+				sh.Color, sh.Current, colorSet, after = col, kw(part[i:end]) == "currentcolor", true, len(ls) > 0
 				i = end - 1
 			}
 		}

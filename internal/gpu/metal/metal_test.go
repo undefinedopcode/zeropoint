@@ -255,3 +255,51 @@ func TestFilters(t *testing.T) {
 		check("far from the edge", at(50, 30), 0, 255, 0, 255)
 	}
 }
+
+// Shadows with corners of their own, sharp and soft, inside and outside
+// their boxes; and clips rounded at some corners.
+func TestShadowsAndClips(t *testing.T) {
+	r, err := New()
+	if err != nil {
+		t.Skip(err)
+	}
+	r.SetSurface(newLayer())
+	black := render.Color{A: 1}
+	box := render.Rect{X: 10, Y: 10, W: 40, H: 40}
+	corners := render.Corners{{20, 20}, {}, {20, 10}, {}} // (top left, and an ellipse at the bottom right)
+	// How opaque it is at the four corners, 2px in, and in the middle.
+	at := func(what string, f func(l *render.List), want [5]int) {
+		t.Helper()
+		var l render.List
+		f(&l)
+		r.Draw(&l, 60, 60)
+		px := r.ReadPixels(0, 0, 60, 60, 60)
+		r.Present()
+		var got [5]int
+		ok := true
+		for i, p := range [5][2]int{{12, 12}, {47, 12}, {47, 47}, {12, 47}, {30, 30}} {
+			got[i] = int(px[(p[1]*60+p[0])*4+3])
+			ok = ok && got[i]-want[i] <= 25 && want[i]-got[i] <= 25
+		}
+		if !ok {
+			t.Errorf("%s: %v, want %v", what, got, want)
+		}
+	}
+	at("sharp", func(l *render.List) {
+		l.AddShadow(render.Shadow{Rect: box, Corners: corners, Color: black, Opacity: 1})
+	}, [5]int{0, 255, 0, 255, 255})
+	at("round its box", func(l *render.List) {
+		l.AddShadow(render.Shadow{Rect: box, Color: black, Opacity: 1, Box: box, BoxCorners: corners})
+	}, [5]int{255, 0, 255, 0, 0})
+	at("inside", func(l *render.List) {
+		l.AddShadow(render.Shadow{Rect: render.Rect{X: 20, Y: 20, W: 20, H: 20}, Color: black, Opacity: 1, Inset: true, Box: box, BoxCorners: corners})
+	}, [5]int{0, 255, 0, 255, 0})
+	at("soft", func(l *render.List) {
+		l.AddShadow(render.Shadow{Rect: box, Sigma: 2, Color: black, Opacity: 1})
+	}, [5]int{200, 200, 200, 200, 255})
+	at("clipped", func(l *render.List) {
+		l.PushClip(render.Clip{Rect: box, Radius: 20, Square: 0b1010})
+		l.AddQuad(render.Quad{Rect: render.Rect{W: 60, H: 60}, Fill: black, Opacity: 1})
+		l.PopClip()
+	}, [5]int{0, 255, 0, 255, 255})
+}

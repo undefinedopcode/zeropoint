@@ -42,6 +42,39 @@ type Radii [4]float32
 type Clip struct {
 	Rect   Rect
 	Radius float32
+	// Square are the corners that aren't rounded: the top left one 1, the
+	// top right 2, the bottom right 4 and the bottom left 8.
+	Square uint8
+}
+
+// At is the radius of corner i (as in Radii).
+func (c *Clip) At(i int) float32 {
+	if c.Square>>i&1 != 0 {
+		return 0
+	}
+	return c.Radius
+}
+
+// Packed is the radius and which corners have it, as the shaders are told
+// them: 4096 times Square more (no more than 65535: values past that were
+// seen to go wrong in a shader).
+func (c *Clip) Packed() float32 {
+	if c.Radius <= 0 || c.Square == 0 {
+		return c.Radius
+	}
+	return min(c.Radius, 4095) + 4096*float32(c.Square)
+}
+
+// point is corner i of r.
+func (r Rect) point(i int) (x, y float32) {
+	x, y = r.X, r.Y
+	if i == 1 || i == 2 {
+		x += r.W
+	}
+	if i >= 2 {
+		y += r.H
+	}
+	return x, y
 }
 
 // Quad is a filled rounded rectangle with an optional inside border, or
@@ -90,19 +123,54 @@ const (
 // Shadow is a gaussian-blurred rounded rectangle, drawn under a quad.
 type Shadow struct {
 	Rect    Rect // the casting box, already offset
-	Radius  float32
+	Corners Corners
 	Color   Color
 	Sigma   float32 // blur standard deviation in pixels
 	Opacity float32
 	Clip    Clip
-	// Inset: drawn inside Box (corner radius BoxRadius), where Rect, the
+	// Inset: drawn inside Box (its corners BoxCorners), where Rect, the
 	// box offset and shrunk, doesn't cover it. Otherwise, with a Box, it's
 	// not drawn inside the box (CSS's box-shadow: a translucent box
 	// doesn't show its shadow through it).
-	Inset     bool
-	Box       Rect
-	BoxRadius float32
+	Inset      bool
+	Box        Rect
+	BoxCorners Corners
 }
+
+// Corners are a box's corner radii, across and down: its top left, top
+// right, bottom right and bottom left ones.
+type Corners [4][2]float32
+
+// Round are corners of radius r.
+func Round(r float32) Corners {
+	r = max(0, r)
+	return Corners{{r, r}, {r, r}, {r, r}, {r, r}}
+}
+
+// fit is c scaled down together where corners would overlap in a w by h
+// box.
+func (c Corners) fit(w, h float32) Corners {
+	f := float32(1)
+	for _, s := range [4][2]float32{{c[0][0] + c[1][0], w}, {c[3][0] + c[2][0], w}, {c[0][1] + c[3][1], h}, {c[1][1] + c[2][1], h}} {
+		if s[0] > s[1] {
+			f = min(f, max(0, s[1])/s[0])
+		}
+	}
+	if f < 1 {
+		c.scale(f)
+	}
+	return c
+}
+
+func (c *Corners) scale(k float32) {
+	for i := range c {
+		c[i][0] *= k
+		c[i][1] *= k
+	}
+}
+
+// Radii are c's radii across, as circular corners'.
+func (c Corners) Radii() Radii { return Radii{c[0][0], c[1][0], c[2][0], c[3][0]} }
 
 // Bounds is what the shadow can draw on: the blur's reach round Rect, or
 // (Inset) the box.
@@ -537,8 +605,8 @@ func (l *List) ScaleSince(m Mark, cx, cy, k float32) {
 		sr(&sh.Rect)
 		sr(&sh.Box)
 		sc(&sh.Clip)
-		sh.Radius *= k
-		sh.BoxRadius *= k
+		sh.Corners.scale(k)
+		sh.BoxCorners.scale(k)
 		sh.Sigma *= k
 	}
 	for i := m.glyphs; i < len(l.Glyphs); i++ {
@@ -666,18 +734,35 @@ func (l *List) Clip() Clip {
 // clip is innermost on all sides is kept, which is exact for the usual
 // case of a rounded panel inside a plain one or vice versa.
 func (l *List) PushClip(c Clip) {
-	cur := l.Clip()
-	r := cur.Rect.Intersect(c.Rect)
-	out := Clip{Rect: r}
-	switch r {
-	case c.Rect:
-		out.Radius = c.Radius
-	case cur.Rect:
-		out.Radius = cur.Radius
-	default:
-		out.Radius = min(c.Radius, cur.Radius)
+	l.clips = append(l.clips, l.Clip().and(c))
+}
+
+// and is what's in both a and b. A corner that's one of either's is as
+// round as that is.
+func (a Clip) and(b Clip) Clip {
+	out := Clip{Rect: a.Rect.Intersect(b.Rect)}
+	if a.Radius <= 0 && b.Radius <= 0 {
+		return out
 	}
-	l.clips = append(l.clips, out)
+	var radii Radii
+	for i := range radii {
+		x, y := out.Rect.point(i)
+		for _, of := range [2]*Clip{&a, &b} {
+			ox, oy := of.Rect.point(i)
+			if of.Radius > 0 && max(x-ox, ox-x, y-oy, oy-y) < 0.01 {
+				radii[i] = max(radii[i], of.At(i))
+			}
+		}
+		out.Radius = max(out.Radius, radii[i])
+	}
+	if out.Radius > 0 {
+		for i, v := range radii {
+			if v <= 0 {
+				out.Square |= 1 << i
+			}
+		}
+	}
+	return out
 }
 
 func (l *List) PopClip() { l.clips = l.clips[:len(l.clips)-1] }
@@ -727,6 +812,7 @@ func (l *List) AddCustom(rect Rect, draw func(CustomTarget)) {
 }
 
 func (l *List) AddShadow(s Shadow) {
+	s.Corners, s.BoxCorners = s.Corners.fit(s.Rect.W, s.Rect.H), s.BoxCorners.fit(s.Box.W, s.Box.H)
 	s.Clip = l.Clip()
 	l.Shadows = append(l.Shadows, s)
 	l.extend(KindShadow, len(l.Shadows))

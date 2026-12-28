@@ -37,12 +37,9 @@ func (pt *painter) borderImage(x, y, w, h float32, b *Box, sd [4]side) bool {
 			return false
 		}
 		if si, ok := pt.images.(SizelessImages); ok {
-			if r, sizeless := si.Sizeless(im.URL); sizeless {
-				iw, ih = w, h
-				if r > 0 {
-					k := min(w/r, h)
-					iw, ih = r*k, k
-				}
+			if nw, nh, r, sizeless := si.Sizeless(im.URL); sizeless {
+				auto := style.Length{Kind: style.Auto}
+				iw, ih = bgSize(&style.BgLayer{SizeW: auto, SizeH: auto}, w, h, nw, nh, r)
 			}
 		}
 		if iw <= 0 || ih <= 0 {

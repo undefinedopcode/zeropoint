@@ -98,7 +98,7 @@ func (z *Zero) scrollElTo(n *dom.Node, x, y float32, directional bool) {
 			x, y = layout.Within(x, mx), layout.Within(y, my)
 		}
 	}
-	z.scrolls[n] = [2]float32{x, max(0, y)}
+	z.scrolls[n] = [2]float32{x, y}
 	if z.page != nil && z.page.SnapType(n).Axis != "" {
 		z.page.SnapScroll(n, from, directional)
 	}

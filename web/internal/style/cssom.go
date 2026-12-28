@@ -523,8 +523,27 @@ func (b *Block) shorthand(name string, lh []string, exact bool) (string, bool) {
 	case "margin", "padding", "inset", "border-width", "border-style", "border-color", "scroll-margin", "scroll-padding":
 		return collapse4(vals), true
 	case "border-radius":
-		if !strings.Contains(strings.Join(vals, " "), " ") {
-			return collapse4(vals), true
+		across, down := make([]string, 4), make([]string, 4)
+		for i, v := range vals[:4] { // ("30px 10px": across, then down)
+			across[i], down[i] = v, v
+			depth := 0
+			for j, r := range v {
+				switch r {
+				case '(':
+					depth++
+				case ')':
+					depth--
+				case ' ':
+					if depth == 0 {
+						across[i], down[i] = v[:j], v[j+1:]
+					}
+				}
+			}
+		}
+		if a, d := collapse4(across), collapse4(down); a != d {
+			return a + " / " + d, true
+		} else {
+			return a, true
 		}
 	case "marker":
 		return vals[0], vals[0] == vals[1] && vals[1] == vals[2]

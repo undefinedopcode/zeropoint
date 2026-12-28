@@ -33,10 +33,22 @@ static float sdRoundBox(float2 p, float2 b, float r) {
 }
 
 // clipAlpha is the coverage of the pixel at p by the clip (x, y, w, h)
-// rounded by r.
+// rounded by r (as Clip.Packed has it).
 static float clipAlpha(float2 p, float4 clip, float r) {
 	float2 h = clip.zw * 0.5;
-	return clamp(0.5 - sdRoundBox(p - clip.xy - h, h, r), 0.0, 1.0);
+	p -= clip.xy + h;
+	if (r < 4096.0) return clamp(0.5 - sdRoundBox(p, h, r), 0.0, 1.0);
+	// Not all of its corners: r's 4096 times those that aren't, more.
+	int square = int(r / 4096.0);
+	r -= float(square) * 4096.0;
+	float2 q = abs(p) - h;
+	float d = max(q.x, q.y);
+	for (int i = 0; i < 4; i++) {
+		if (((square >> i) & 1) != 0) continue;
+		float2 c = p * float2(i == 1 || i == 2 ? 1.0 : -1.0, i >= 2 ? 1.0 : -1.0) - h + r;
+		if (c.x > 0.0 && c.y > 0.0) d = max(d, length(c) - r);
+	}
+	return clamp(0.5 - d, 0.0, 1.0);
 }
 
 // GLSL's mod: toward negative infinity.
@@ -142,9 +154,11 @@ fragment float4 quad_fs(QuadV v [[stage_in]]) {
 
 struct Shadow {
 	float4 rect, color;
-	float4 params; // radius, sigma, clip radius, ±(box radius + 1): inset +, outer -
+	float4 params; // 1: inside the box (inset), -1: outside it; sigma, clip radius
 	float4 clip;
-	float4 box; // inset: the box it's inside
+	float4 box;
+	float4 c0, c1; // its corners' radii: top left, top right; bottom right, bottom left
+	float4 b0, b1; // the box's
 };
 
 struct ShadowV {
@@ -155,17 +169,22 @@ struct ShadowV {
 	float4 params [[flat]];
 	float4 clip [[flat]];
 	float4 box [[flat]];
+	float4 c0 [[flat]];
+	float4 c1 [[flat]];
+	float4 b0 [[flat]];
+	float4 b1 [[flat]];
 };
 
 vertex ShadowV shadow_vs(uint vid [[vertex_id]], uint iid [[instance_id]], const device Shadow *in [[buffer(0)]],
                          constant U &u [[buffer(1)]]) {
 	Shadow s = in[iid];
-	float margin = 3.0 * s.params.y;
+	float margin = 3.0 * s.params.y + 1.0;
 	float2 p = s.rect.xy - margin + corner(vid) * (s.rect.zw + 2.0 * margin);
-	if (s.params.w > 0.5) p = s.box.xy + corner(vid) * s.box.zw; // inset: only the box
+	if (s.params.x > 0.5) p = s.box.xy + corner(vid) * s.box.zw; // inset: only the box
 	ShadowV o;
 	o.pos = p;
 	o.rect = s.rect; o.color = s.color; o.params = s.params; o.clip = s.clip; o.box = s.box;
+	o.c0 = s.c0; o.c1 = s.c1; o.b0 = s.b0; o.b1 = s.b1;
 	o.position = toClip(p, u);
 	return o;
 }
@@ -184,36 +203,66 @@ static float2 erf2(float2 x) {
 	return s - s / (x * x);
 }
 
-static float shadowX(float x, float y, float sigma, float r, float2 half_) {
-	float delta = min(half_.y - r - abs(y), 0.0);
-	float curved = half_.x - r + sqrt(max(0.0, r * r - delta * delta));
-	float2 integral = 0.5 + 0.5 * erf2((x + float2(-curved, curved)) * (sqrt(0.5) / sigma));
-	return integral.y - integral.x;
+// cornersDist is how far p (from the middle) is outside a box of half
+// size h, whose corners' radii are a (top left, top right) and b (bottom
+// right, bottom left): exact for circular ones, near enough by the edge for
+// others.
+static float cornersDist(float2 p, float2 h, float4 a, float4 b) {
+	float2 q = abs(p) - h;
+	float d = min(max(q.x, q.y), 0.0) + length(max(q, float2(0.0)));
+	for (int i = 0; i < 4; i++) {
+		float2 r = i == 0 ? a.xy : i == 1 ? a.zw : i == 2 ? b.xy : b.zw;
+		if (r.x <= 0.0 || r.y <= 0.0) continue;
+		float2 c = p * float2(i == 1 || i == 2 ? 1.0 : -1.0, i >= 2 ? 1.0 : -1.0) - h + r;
+		if (c.x <= 0.0 || c.y <= 0.0) continue;
+		float2 u = c / r;
+		float k = length(u);
+		d = max(d, k * (k - 1.0) / length(u / r));
+	}
+	return d;
 }
 
-fragment float4 shadow_fs(ShadowV v [[stage_in]]) {
-	float sigma = max(v.params.y, 0.5);
-	float2 half_ = v.rect.zw * 0.5;
-	float r = min(v.params.x, min(half_.x, half_.y));
-	float2 p = v.pos - v.rect.xy - half_;
-	float low = p.y - half_.y, high = p.y + half_.y;
-	float start = clamp(-3.0 * sigma, low, high), end = clamp(3.0 * sigma, low, high);
-	float step_ = (end - start) / 4.0;
-	float y = start + step_ * 0.5;
-	float s = 0.0;
-	for (int i = 0; i < 4; i++) {
-		s += shadowX(p.x, p.y - y, sigma, r, half_) * gaussian(y, sigma) * step_;
-		y += step_;
+// cut is how far a corner of radii r takes the edge in, d into it.
+static float cut(float2 r, float d) {
+	if (d <= 0.0 || r.x <= 0.0 || r.y <= 0.0) return 0.0;
+	d = min(d / r.y, 1.0);
+	return r.x * (1.0 - sqrt(max(0.0, 1.0 - d * d)));
+}
+
+static float shadowX(float x, float y, float sigma, float4 a, float4 b, float2 h) {
+	float left = -h.x + max(cut(a.xy, a.y - h.y - y), cut(b.zw, b.w - h.y + y));
+	float right = h.x - max(cut(a.zw, a.w - h.y - y), cut(b.xy, b.y - h.y + y));
+	float2 integral = 0.5 + 0.5 * erf2((x - float2(right, left)) * (sqrt(0.5) / sigma));
+	return max(0.0, integral.y - integral.x);
+}
+
+fragment float4 shadow_fs(ShadowV in [[stage_in]]) {
+	float2 half_ = in.rect.zw * 0.5;
+	float2 p = in.pos - in.rect.xy - half_;
+	float sigma = in.params.y, v = 0.0;
+	if (half_.x <= 0.0 || half_.y <= 0.0) {
+		v = 0.0;
+	} else if (sigma <= 0.0) {
+		v = clamp(0.5 - cornersDist(p, half_, in.c0, in.c1), 0.0, 1.0);
+	} else {
+		sigma = max(sigma, 0.5);
+		float low = p.y - half_.y, high = p.y + half_.y;
+		float start = clamp(-3.0 * sigma, low, high), end = clamp(3.0 * sigma, low, high);
+		float step_ = (end - start) / 4.0;
+		float y = start + step_ * 0.5;
+		for (int i = 0; i < 4; i++) {
+			v += shadowX(p.x, p.y - y, sigma, in.c0, in.c1, half_) * gaussian(y, sigma) * step_;
+			y += step_;
+		}
 	}
-	if (abs(v.params.w) > 0.5) {
-		float2 bh = v.box.zw * 0.5;
-		float bd = sdRoundBox(v.pos - v.box.xy - bh, bh, min(abs(v.params.w) - 1.0, min(bh.x, bh.y)));
-		float inBox = clamp(0.5 - bd, 0.0, 1.0);
+	if (in.params.x != 0.0) {
+		float2 bh = in.box.zw * 0.5;
+		float inBox = clamp(0.5 - cornersDist(in.pos - in.box.xy - bh, bh, in.b0, in.b1), 0.0, 1.0);
 		// Inset: the box where the hole (rect, blurred) isn't; outer:
 		// only outside the box.
-		s = v.params.w > 0.0 ? (1.0 - s) * inBox : s * (1.0 - inBox);
+		v = in.params.x > 0.0 ? (1.0 - v) * inBox : v * (1.0 - inBox);
 	}
-	return v.color * s * clipAlpha(v.pos, v.clip, v.params.z);
+	return in.color * v * clipAlpha(in.pos, in.clip, in.params.z);
 }
 
 // --------------------------------------------------------------- glyph --

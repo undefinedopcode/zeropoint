@@ -1,6 +1,9 @@
 package style
 
-import "sync"
+import (
+	"slices"
+	"sync"
+)
 
 // currentColorBit numbers the colour properties whose value may be
 // currentcolor, for Style.currentColors.
@@ -66,3 +69,17 @@ func CurrentColorIn(s *Style, p string) bool {
 // ForgetCurrentColors forgets which colours are currentcolor (comparing
 // styles for what's laid out, which colours aren't).
 func (s *Style) ForgetCurrentColors() { s.currentColors = 0 }
+
+// ownShadows is sh with those whose colour's currentcolor in cur.
+func ownShadows(sh []Shadow, cur Color) []Shadow {
+	cloned := false
+	for i := range sh {
+		if sh[i].Current && sh[i].Color != cur {
+			if !cloned {
+				sh, cloned = slices.Clone(sh), true
+			}
+			sh[i].Color = cur
+		}
+	}
+	return sh
+}

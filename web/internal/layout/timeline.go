@@ -139,17 +139,23 @@ func (pg *Page) ScrollAxisOf(c *Box, axis string, vx, vy float32) (a ScrollAxis,
 		return float64(max(0, s.ScrollPadding[i].Resolve(of)))
 	}
 	if a.horizontal {
-		a.flip = mx < 0 || mode == "vertical-rl" && c == nil && pg.RightOrigin() || c != nil && rtl(c)
+		a.flip = mx < 0 || mode == "vertical-rl" && c == nil && pg.RightOrigin() || c != nil && scrollsLeft(c)
 		a.At, a.Most, a.Port, a.from = float64(abs(sx)), float64(abs(mx)), float64(w), float64(x)
 		a.Pad = [2]float64{pad(3, w), pad(1, w)}
 	} else {
-		a.At, a.Most, a.Port, a.from = float64(abs(sy)), float64(max(0, my)), float64(h), float64(y)
+		a.At, a.Most, a.Port, a.from = float64(abs(sy)), float64(abs(my)), float64(h), float64(y)
 		a.Pad = [2]float64{pad(0, h), pad(2, h)}
+		a.flip = my < 0
 	}
 	if a.flip {
 		a.Pad[0], a.Pad[1] = a.Pad[1], a.Pad[0]
 	}
 	return a, true
+}
+
+func scrollsLeft(c *Box) bool {
+	right, _ := startsAt(c)
+	return right
 }
 
 // Place is where a box at x, y, w by h is along a scroller, from where it

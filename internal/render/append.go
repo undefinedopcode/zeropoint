@@ -7,17 +7,7 @@ package render
 func (l *List) Append(src *List, dx, dy float32) {
 	m := l.Mark()
 	cur := l.Clip()
-	clip := func(c *Clip) {
-		r := c.Rect.Intersect(cur.Rect)
-		switch r {
-		case c.Rect:
-		case cur.Rect:
-			c.Radius = cur.Radius
-		default:
-			c.Radius = min(c.Radius, cur.Radius)
-		}
-		c.Rect = r
-	}
+	clip := func(c *Clip) { *c = cur.and(*c) }
 	l.Quads = append(l.Quads, src.Quads...)
 	l.Shadows = append(l.Shadows, src.Shadows...)
 	l.Glyphs = append(l.Glyphs, src.Glyphs...)

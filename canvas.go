@@ -92,7 +92,7 @@ func (p *Painter) Shadow(x, y, w, h, radius float32, s Shadow) {
 	sp := s.Spread
 	p.l.AddShadow(render.Shadow{
 		Rect:    p.rect(x+s.X-sp, y+s.Y-sp, w+2*sp, h+2*sp),
-		Radius:  (radius + sp) * p.sc,
+		Corners: render.Round((radius + sp) * p.sc),
 		Color:   s.Color.r(),
 		Sigma:   s.Blur * p.sc / 2,
 		Opacity: p.op,

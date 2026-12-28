@@ -131,7 +131,9 @@ func (pt *painter) stuck(b, cb *Box, axis int, near, far style.Length) float32 {
 	}
 	if cb == sc {
 		rx, ry := Reach(cb)
-		if axis == 1 {
+		if axis == 1 && ry < 0 {
+			c0 += ry
+		} else if axis == 1 {
 			c1 += ry
 		} else if rx < 0 {
 			c0 += rx

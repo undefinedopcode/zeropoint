@@ -900,11 +900,11 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 		sp := sh.Spread * sc
 		l.AddShadow(render.Shadow{
 			Rect:    render.Rect{X: r.X + sh.X*sc - sp, Y: r.Y + sh.Y*sc - sp, W: r.W + 2*sp, H: r.H + 2*sp},
-			Radius:  max(radii[0], radii[1]) + sp,
+			Corners: render.Round(max(radii[0], radii[1]) + sp),
 			Color:   sh.Color.r(),
 			Sigma:   sh.Blur * sc / 2,
 			Opacity: op,
-			Box:     r, BoxRadius: max(radii[0], radii[1]), // not under the box
+			Box:     r, BoxCorners: render.Round(max(radii[0], radii[1])), // not under the box
 		})
 	}
 	bw := s.BorderWidth * sc
@@ -959,9 +959,9 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 			}
 		}
 		l.AddShadow(render.Shadow{
-			Rect:   hole,
-			Radius: max(br-sp, 0), Color: sh.Color.r(), Sigma: max(sh.Blur*sc/2, 0.5), Opacity: op,
-			Inset: true, Box: r, BoxRadius: br,
+			Rect:    hole,
+			Corners: render.Round(br - sp), Color: sh.Color.r(), Sigma: max(sh.Blur*sc/2, 0.5), Opacity: op,
+			Inset: true, Box: r, BoxCorners: render.Round(br),
 		})
 	}
 	n.paintEffects(l, c, r, op, fxOverBg)
