@@ -814,6 +814,10 @@ func (p *parser) supportsCond(ts []Token) bool {
 			return true
 		}
 		return false
+	case t.Kind == Function && t.Value == "named-feature":
+		inner, _ := Block(ts, 0)
+		inner = TrimWS(inner)
+		return len(inner) == 1 && inner[0].Kind == Ident && strings.EqualFold(inner[0].Value, "single-axis-scroll-container")
 	case t.Kind == Function && t.Value == "at-rule":
 		// The at-rules it takes.
 		inner, _ := Block(ts, 0)

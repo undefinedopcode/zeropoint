@@ -848,10 +848,20 @@ func (b *Box) passBaselines() {
 			b.Baseline = c.Y + c.Baseline
 		}
 		if c.LastBaseline >= 0 {
+			before := float32(-1)
+			if b.LastBaseline >= 0 {
+				before = b.lineBase()
+			}
 			b.LastBaseline = c.Y + c.LastBaseline
 			switch b.lineUp = c.LastBaseline - c.lineBase(); {
 			case isFlex(c) || isGrid(c):
-			case scrolls(c) || isTable(c):
+			case isTable(c):
+				// (a table's lines don't count: what's before it, if anything)
+				b.lineUp = b.LastBaseline - before
+				if before < 0 {
+					b.lineUp = 1e6
+				}
+			case scrolls(c):
 				b.lineUp = c.LastBaseline - c.H
 			}
 		}

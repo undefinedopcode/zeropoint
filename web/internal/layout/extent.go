@@ -257,7 +257,9 @@ func (pg *Page) extentIn(b, c *Box, e *inkBox) {
 	k := pg.extentOf(c).turned(c)
 	if c.Style.Position == "sticky" && k.any {
 		// (as far as what it's in lets it)
-		k = k.grown(max(b.W, b.H))
+		if in := stickyIn(c); in != nil {
+			k = k.grown(max(in.W, in.H))
+		}
 	}
 	e.join(k)
 }

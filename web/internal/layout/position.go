@@ -52,9 +52,17 @@ func relOffset(s *style.Style, cbW, cbH float32) (dx, dy float32) {
 // inlineShift is how far the relatively positioned inline boxes x is in
 // (itself included, if it's one) move it, up to its block.
 func inlineShift(x *Box, cbW float32) (dx, dy float32) {
+	in := x // (what it's in, whose height percentages are of)
+	for in != nil && (in.Kind != Block && in.Kind != Atomic || in.Anonymous && in.Parent != nil) {
+		in = in.Parent
+	}
+	cbH := float32(-1)
+	if in != nil && in.Style != nil && fixedHeight(in) {
+		cbH = max(0, in.H-in.B[0]-in.B[2]-in.P[0]-in.P[2])
+	}
 	for ; x != nil && x.Kind != Block && x.Kind != Atomic; x = x.Parent {
 		if x.Kind == Inline && x.Style.Position == "relative" {
-			a, b := relOffset(x.Style, cbW, -1)
+			a, b := relOffset(x.Style, cbW, cbH)
 			dx, dy = dx+a, dy+b
 		}
 	}

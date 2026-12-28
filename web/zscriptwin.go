@@ -152,6 +152,16 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 	// offsetLeft and offsetTop are from the offsetParent's padding edge
 	// (the page's, when that's body or there's none).
 	offset := func(n *dom.Node, r [4]float32, i int) float32 {
+		if c := style.Of(n); c != nil && c.Position == "sticky" {
+			// (where it's stuck now; what it's in that sticks is its
+			// offsetParent)
+			if o := e.envOf(n); o.z != nil {
+				if v := o.inView(n); v != nil {
+					dx, dy := v.Stuck(n)
+					r[0], r[1] = r[0]+dx, r[1]+dy
+				}
+			}
+		}
 		p := offsetParent(n)
 		if p == nil || p.Is(atom.Body) {
 			return r[i]

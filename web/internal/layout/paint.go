@@ -1102,52 +1102,6 @@ func (pg *Page) ViewPinned() (x, y bool) {
 	return off(s.OverflowX), off(s.OverflowY)
 }
 
-// sticky is how far a stuck box is moved now: kept inside its
-// scroller's view by its insets, as far as its containing block lets it.
-func (pt *painter) sticky(b *Box) (dx, dy float32) {
-	if b.Kind == Inline || b.Style.Position != "sticky" || pt.pg.Paged != nil {
-		return 0, 0
-	}
-	var top, bottom float32
-	sc, fixed := b.Parent, false
-	for sc != nil && !pt.pg.cutsOff(sc) {
-		fixed = fixed || viewFixed(sc)
-		sc = sc.Parent
-	}
-	switch {
-	case sc == nil && fixed:
-		// (in a fixed box, which doesn't scroll: the view as it is
-		// unscrolled)
-		top, bottom = 0, pt.vh
-	case sc == nil:
-		top, bottom = pt.sy, pt.sy+pt.vh
-	default:
-		_, y, _, h := paddingBox(sc)
-		_, oy := pt.pg.scrollOf(sc)
-		top, bottom = y+oy, y+oy+h
-	}
-	cb := b.Parent
-	for cb != nil && cb.Kind == Inline {
-		cb = cb.Parent
-	}
-	if cb == nil {
-		return 0, 0
-	}
-	_, cy, _, ch := cb.ContentBox()
-	in := b.Style.Inset
-	if !in[0].IsAuto() {
-		if want := top + in[0].Resolve(bottom-top) - b.Y; want > 0 {
-			dy = min(want, max(0, cy+ch-b.Y-b.H-b.M[2]))
-		}
-	}
-	if dy == 0 && !in[2].IsAuto() {
-		if want := bottom - in[2].Resolve(bottom-top) - b.Y - b.H; want < 0 {
-			dy = max(want, min(0, cy-b.Y+b.M[0]))
-		}
-	}
-	return 0, dy
-}
-
 // eachBlock calls f for the block-level boxes among b's children (and
 // those split out of its inline boxes).
 func eachBlock(b *Box, f func(*Box)) {
