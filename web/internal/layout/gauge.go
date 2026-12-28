@@ -39,7 +39,12 @@ func (b *builder) gauge(n *dom.Node, c *style.Computed) []*Box {
 	}
 	if f, ok := dom.GaugeFull(n); ok {
 		if v := b.part(n, c, value, func(s *style.Style) {
-			s.Width = style.Length{Kind: style.Fixed, Pct: float32(f) * 100}
+			full := style.Length{Kind: style.Fixed, Pct: float32(f) * 100}
+			if turn(s.WritingMode) != 0 {
+				s.Height = full
+			} else {
+				s.Width = full
+			}
 		}); v != nil {
 			track.Children, v.Parent = []*Box{v}, track
 		}
@@ -93,12 +98,25 @@ func (pt *painter) drawGauge(b *Box) {
 	default:
 		fill = zp.RGB(0x00, 0x75, 0xff)
 	}
+	// Upright, it's full from the top; in a turned block, as it's laid out.
+	up := turn(s.WritingMode) != 0
+	if up {
+		w, h = h, w
+	}
 	bh := h / 2
-	by := y + (h-bh)/2
+	off := (h - bh) / 2
 	r := bh / 2
+	// at is a part of the bar: from along it, long of it.
+	at := func(from, long float32) (float32, float32, float32, float32) {
+		if up {
+			return x + off, y + from, bh, long
+		}
+		return x + from, y + off, long, bh
+	}
+	bx, by, bw, bh2 := at(0, w)
 	pill := [4]float32{r, r, r, r}
-	pt.p.Box(x, by, w, bh, zp.BoxStyle{Fill: track, Radius: pill})
-	at, part, round := float32(0), float32(0), float32(0)
+	pt.p.Box(bx, by, bw, bh2, zp.BoxStyle{Fill: track, Radius: pill})
+	from, part, round := float32(0), float32(0), float32(0)
 	if f, ok := dom.GaugeFull(n); ok {
 		part = w * float32(f)
 	} else if !meter {
@@ -106,16 +124,17 @@ func (pt *painter) drawGauge(b *Box) {
 		if pt.pg.Clock != nil {
 			const there = 1500 * time.Millisecond
 			t := float32(pt.pg.Clock().UnixNano()%int64(2*there)) / float32(there)
-			at = (w - part) * min(t, 2-t)
+			from = (w - part) * min(t, 2-t)
 		}
 	}
 	if s.Direction == "rtl" {
-		at = w - part - at
+		from = w - part - from
 	}
 	if part > 0 {
-		pt.p.Clip(x+at, by, part, bh, round, func() {
-			pt.p.Box(x, by, w, bh, zp.BoxStyle{Fill: fill, Radius: pill})
+		cx, cy, cw, ch := at(from, part)
+		pt.p.Clip(cx, cy, cw, ch, round, func() {
+			pt.p.Box(bx, by, bw, bh2, zp.BoxStyle{Fill: fill, Radius: pill})
 		})
 	}
-	pt.p.Box(x, by, w, bh, zp.BoxStyle{Border: rim, BorderWidth: 1, Radius: pill})
+	pt.p.Box(bx, by, bw, bh2, zp.BoxStyle{Border: rim, BorderWidth: 1, Radius: pill})
 }

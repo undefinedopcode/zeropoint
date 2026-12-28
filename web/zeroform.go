@@ -637,7 +637,7 @@ func (fm *zform) controls(t *zp.Theme, pg *layout.Page) []zp.WebControl {
 		if mode == layout.ControlContent {
 			x, y, w, h = p.CX, p.CY, p.CW, p.CH
 		}
-		if el := fm.control(t, f, mode); el != nil {
+		if el := fm.control(t, pg, f, mode); el != nil {
 			if k := min(w, h) / 18; k > 1 && (f.kind == fieldCheck || f.kind == fieldRadio) {
 				el.Scale(k) // (one made bigger's drawn bigger; as it comes it's the theme's size)
 			}
@@ -671,8 +671,33 @@ func (fm *zform) zoomed() float32 {
 	return fm.zoom
 }
 
+// slider is a range's slider: upright in vertical text (its least at the
+// top, or the bottom if it runs right to left) or if it's asked to be
+// (appearance: slider-vertical, its least at the bottom), and otherwise
+// the way text runs.
+func (fm *zform) slider(t *zp.Theme, pg *layout.Page, f *zfield, v float64) *zp.El {
+	var s *style.Style
+	if b := pg.BoxOf(f.n); b != nil {
+		s = b.Style // (as laid out: in a turned block, it's turned with it)
+	}
+	switch {
+	case s == nil:
+	case s.Appearance == "slider-vertical":
+		return zp.VSlider(t, f.id, v, f.lo, f.hi, f.step)
+	case strings.HasPrefix(s.WritingMode, "vertical"), strings.HasPrefix(s.WritingMode, "sideways"):
+		e := zp.VSlider(t, f.id, v, f.lo, f.hi, f.step)
+		if s.Direction != "rtl" {
+			e.Reversed()
+		}
+		return e
+	case s.Direction == "rtl":
+		return zp.Slider(t, f.id, v, f.lo, f.hi, f.step).Reversed()
+	}
+	return zp.Slider(t, f.id, v, f.lo, f.hi, f.step)
+}
+
 // control is a field's control.
-func (fm *zform) control(t *zp.Theme, f *zfield, mode layout.ControlMode) *zp.El {
+func (fm *zform) control(t *zp.Theme, pg *layout.Page, f *zfield, mode layout.ControlMode) *zp.El {
 	v := fm.value(f)
 	if f.date != "" {
 		return fm.dateControl(t, f, mode)
@@ -749,7 +774,7 @@ func (fm *zform) control(t *zp.Theme, f *zfield, mode layout.ControlMode) *zp.El
 	case fieldFile:
 		return fm.fileControl(t, f)
 	case fieldRange:
-		e = zp.Slider(t, f.id, v.num, f.lo, f.hi, f.step)
+		e = fm.slider(t, pg, f, v.num)
 	case fieldColor:
 		e = zp.ColorWell(t, f.id, v.color, fm.colorOpen == f)
 	default:

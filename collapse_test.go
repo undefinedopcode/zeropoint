@@ -132,3 +132,38 @@ func TestVSlider(t *testing.T) {
 		t.Fatalf("knob at %v, want %v", mid, y(0))
 	}
 }
+
+// A Reversed slider has lo at its other end, for the pointer, the arrow
+// keys and the knob.
+func TestSliderReversed(t *testing.T) {
+	th := &DarkTheme
+	view := func(v float64) *El {
+		return Col(VSlider(th, "v", v, 0, 100, 1).Reversed(), Slider(th, "h", v, 0, 100, 1).Reversed()).Align(Start).Padding(10)
+	}
+	h := newHarness(t, view(20))
+	n := h.node("v")
+	in := n.el.num.inset
+	knob := n.kids[0].kids[1].kids[1]
+	if got, want := knob.abs.Y+knob.abs.H/2, n.abs.Y+in+0.2*(n.abs.H-2*in); got < want-1 || got > want+1 {
+		t.Errorf("knob at %v, want %v", got, want)
+	}
+	h.at(n.abs.X+n.abs.W/2, n.abs.Y+in+0.75*(n.abs.H-2*in))
+	h.press()
+	h.release()
+	n = h.node("h")
+	h.at(n.abs.X+in+0.75*(n.abs.W-2*in), n.abs.Y+n.abs.H/2)
+	h.press()
+	h.release()
+	got := only[ValueChanged](h.events())
+	if len(got) != 4 || got[1].Value != 75 || got[3].Value != 25 {
+		t.Fatalf("pressed: %+v", got)
+	}
+	h.show(view(50)) // (the horizontal one has the focus)
+	for _, k := range []Key{KeyLeft, KeyRight, KeyRight, KeyUp} {
+		h.key(k, "", 0)
+	}
+	got = only[ValueChanged](h.events())
+	if len(got) != 4 || got[0].Value != 51 || got[1].Value != 50 || got[2].Value != 49 || got[3].Value != 50 {
+		t.Fatalf("keys: %+v", got)
+	}
+}

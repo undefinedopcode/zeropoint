@@ -353,6 +353,19 @@ func slider(t *Theme, id string, value, lo, hi, step float64, vertical bool) *El
 	return s.widget("slider")
 }
 
+// Reversed turns a Slider or VSlider round: lo at the right (for text
+// that runs right to left), or a VSlider's at the top. The arrow keys go
+// the way the knob does.
+func (e *El) Reversed() *El {
+	if e.role == roleSlider && !e.num.reversed {
+		e.num.reversed = true
+		st := e.kids[0]
+		slices.Reverse(st.kids[0].kids[0].kids) // the track's two parts
+		slices.Reverse(st.kids[1].kids)         // what's either side of the knob
+	}
+	return e
+}
+
 // ------------------------------------------------------- number input --
 
 // NumberInput is a text field for a number between lo and hi, with
@@ -414,6 +427,7 @@ type numSpec struct {
 	special             string
 	inset               float32 // Slider: track inset, logical px
 	vertical            bool    // a VSlider
+	reversed            bool    // Slider: lo at its other end (Reversed)
 }
 
 func (s *numSpec) clamp(v float64) float64 {
@@ -684,7 +698,18 @@ func (w *Window) controlKey(f *node, k Key, text string, mods Mods) bool {
 			step = (s.hi - s.lo) / 100
 		}
 		v := f.numValue()
+		if s.reversed { // (the way the knob goes)
+			switch {
+			case !s.vertical && k == KeyLeft, s.vertical && k == KeyDown:
+				v += step
+				k = 0
+			case !s.vertical && k == KeyRight, s.vertical && k == KeyUp:
+				v -= step
+				k = 0
+			}
+		}
 		switch k {
+		case 0:
 		case KeyLeft, KeyDown:
 			v -= step
 		case KeyRight, KeyUp:
@@ -786,6 +811,9 @@ func (w *Window) sliderAt(n *node, final bool) {
 	f := float64((w.ptrX*w.scale - n.abs.X - inset) / max(1, n.abs.W-2*inset))
 	if s.vertical { // lo at the bottom
 		f = 1 - float64((w.ptrY*w.scale-n.abs.Y-inset)/max(1, n.abs.H-2*inset))
+	}
+	if s.reversed {
+		f = 1 - f
 	}
 	w.setNum(n, s.clamp(s.lo+max(0, min(f, 1))*(s.hi-s.lo)), final)
 }
