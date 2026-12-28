@@ -146,10 +146,14 @@ func (t *gridTrack) flexFactor() f32 {
 // ---------------------------------------------------------------- items --
 
 type gridItem struct {
-	node        *Node
-	order       int
-	col, row    [2]int // origin-zero lines
-	colIdx      [2]int // track vector indexes
+	node     *Node
+	order    int
+	col, row [2]int // origin-zero lines
+	colIdx   [2]int // track vector indexes
+	// gap is what a subgrid has between its tracks, if that's (ownGap)
+	// other than its parent's gaps.
+	gap         [2]f32
+	ownGap      [2]bool
 	rowIdx      [2]int
 	overflow    [2]Overflow
 	size        [2]Dimension
@@ -238,7 +242,13 @@ func gridBaselines(items []*gridItem, columns, rows []gridTrack, inner [2]f32, s
 	var groups map[group]reach
 	var asc, below map[*gridItem]f32
 	for _, it := range items {
-		it.shim = [2]f32{}
+		if it.shim = [2]f32{}; it.node.Shimmed {
+			it.shim = it.node.Shim
+			continue
+		}
+		if it.virtual {
+			it.node.Shim = [2]f32{}
+		}
 		last := it.alignSelf == AlignLastBaseline
 		auto := it.node.Style.MarginAuto
 		if !last && it.alignSelf != AlignBaseline || auto[2] || auto[3] {
@@ -284,6 +294,9 @@ func gridBaselines(items []*gridItem, columns, rows []gridTrack, inner [2]f32, s
 			it.shim[1] = r.below - below[it]
 		} else {
 			it.shim[0] = r.above - a
+		}
+		if it.virtual {
+			it.node.Shim = it.shim
 		}
 	}
 }

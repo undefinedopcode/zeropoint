@@ -1140,6 +1140,10 @@ func init() {
 					}
 				}
 			}
+			if kw(v) == "auto" { // (one auto track, not none)
+				*get(c.s) = append([]css.Token(nil), v...)
+				return true
+			}
 			return set(c, v)
 		}, field(get))
 	}

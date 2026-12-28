@@ -48,8 +48,9 @@ type TrackList struct {
 	AutoFit   bool
 	Auto      []TrackSize
 	AutoNames [][]string // len(Auto)+1
-	// Subgrid: the tracks are the parent grid's (subgrid; its line
-	// names aren't kept).
+	// Subgrid: the tracks are the parent grid's (subgrid). Names are its
+	// own names for their lines, then, and AutoNames those repeated to
+	// fill them, before Names[AutoAt].
 	Subgrid bool
 }
 
@@ -248,9 +249,9 @@ func (c *computer) trackList(ts []css.Token) TrackList {
 	tl := TrackList{AutoAt: -1, Names: [][]string{nil}}
 	comps := components(ts)
 	if len(comps) > 0 && len(comps[0]) == 1 && comps[0][0].IsIdent("subgrid") {
-		return TrackList{AutoAt: -1, Subgrid: true}
+		return subgridNames(comps[1:])
 	}
-	if len(comps) == 0 || len(comps) == 1 && len(comps[0]) == 1 && comps[0][0].Kind == css.Ident {
+	if len(comps) == 0 || len(comps) == 1 && len(comps[0]) == 1 && (comps[0][0].IsIdent("none") || comps[0][0].IsIdent("masonry")) {
 		return TrackList{AutoAt: -1}
 	}
 	addNames := func(list *[][]string, ns []string) {
@@ -318,6 +319,61 @@ func (c *computer) trackList(ts []css.Token) TrackList {
 		}
 	}
 	return tl
+}
+
+// subgridNames reads what follows subgrid: [names], and repeats of them.
+func subgridNames(comps [][]css.Token) TrackList {
+	tl := TrackList{AutoAt: -1, Subgrid: true}
+	for _, comp := range comps {
+		if comp[0].Kind == css.LBracket {
+			tl.Names = append(tl.Names, names(comp))
+			continue
+		}
+		a := args(comp)
+		if len(a) != 2 || len(a[0]) != 1 {
+			return TrackList{AutoAt: -1}
+		}
+		var rn [][]string
+		for _, rc := range components(a[1]) {
+			if rc[0].Kind != css.LBracket {
+				return TrackList{AutoAt: -1}
+			}
+			rn = append(rn, names(rc))
+		}
+		if n := a[0][0]; n.IsIdent("auto-fill") {
+			tl.AutoAt, tl.AutoNames = len(tl.Names), rn
+		} else {
+			for range min(int(n.Num), 10000) {
+				tl.Names = append(tl.Names, rn...)
+			}
+		}
+	}
+	return tl
+}
+
+// SubgridLines is a subgrid's own names for its n lines.
+func (tl TrackList) SubgridLines(n int) [][]string {
+	out := make([][]string, 0, n)
+	add := func(ns [][]string) {
+		for _, v := range ns {
+			if len(out) < n {
+				out = append(out, v[:len(v):len(v)])
+			}
+		}
+	}
+	if tl.AutoAt < 0 {
+		add(tl.Names)
+	} else {
+		add(tl.Names[:tl.AutoAt])
+		for left := n - len(tl.Names); len(tl.AutoNames) > 0 && left >= len(tl.AutoNames); left -= len(tl.AutoNames) {
+			add(tl.AutoNames)
+		}
+		add(tl.Names[tl.AutoAt:])
+	}
+	for len(out) < n {
+		out = append(out, nil)
+	}
+	return out
 }
 
 // autoTracks reads grid-auto-columns or -rows.

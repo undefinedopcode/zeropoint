@@ -252,6 +252,10 @@ type Placement struct {
 	Start int
 	Span  int
 	End   int
+	// Fixed says it goes from line From to line To, counted from 0 at the
+	// explicit grid's first, wherever they are (before it, too).
+	Fixed    bool
+	From, To int
 }
 
 // Style is a node's CSS. Make one with NewStyle: flex-shrink defaults to 1.
@@ -320,6 +324,12 @@ type Style struct {
 	// RowGapOf, if set, is a grid's gap between rows from its height, not
 	// known before it's laid out (Gap is what it is till then).
 	RowGapOf func(h float32) float32
+	// NoMore says a grid has no tracks in an axis but its template's: what
+	// goes past them is in the last (a subgrid's, given it).
+	NoMore [2]bool
+	// OwnGap says a subgrid's gaps are its own Gap in an axis, not its
+	// parent's.
+	OwnGap [2]bool
 	// AutoFit is, by axis (columns, rows), the template tracks collapsed
 	// if there's nothing in them: from, to (repeat(auto-fit)).
 	AutoFit               [2][2]int
@@ -415,6 +425,11 @@ type Node struct {
 	// InArea, if set, makes Style a grid item's in an area w wide (< 0:
 	// not known), for one whose margins or padding are percentages of it.
 	InArea func(w float32)
+	// Shim is how far a subgrid's item is moved, down from the top and up
+	// from the bottom, for its baseline to be where those of its parent's
+	// row are; Shimmed says it's given.
+	Shim    [2]f32
+	Shimmed bool
 
 	unrounded Layout
 	// Layout is the result of the last Compute, rounded to whole cells.
@@ -425,6 +440,8 @@ type Node struct {
 	Tracks, Gutters [2][]float32
 	// TrackStarts are where the tracks start, in the border box.
 	TrackStarts [2][]float32
+	// Before is how many of the tracks come before the explicit grid.
+	Before [2]int
 	// sub are a subgrid's tracks, from its parent (Style.Subgrid).
 	sub [2]*subTracks
 

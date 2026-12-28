@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -17,8 +18,9 @@ type gridSetup struct {
 	flowColumn, dense  bool
 	cols, rows         []zl.Track
 	autoCols, autoRows []zl.Track
-	colNames, rowNames [][]string // by line, from 0 (line 1)
-	fit                [2][2]int  // the auto-fit tracks (Style.AutoFit)
+	colNames, rowNames [][]string           // by line, from 0 (line 1)
+	fit                [2][2]int            // the auto-fit tracks (Style.AutoFit)
+	areas              [2]map[string][2]int // the named areas' lines, from 0
 }
 
 // gridTrack is a track size for the engine; base is what percentages
@@ -90,6 +92,9 @@ func fixedSize(t style.TrackSize, base float32) float32 {
 func expand(tl style.TrackList, base, avail, least, gap float32) ([]zl.Track, [][]string, [2]int) {
 	var tracks []zl.Track
 	names := [][]string{nil}
+	if tl.Subgrid {
+		return nil, names, [2]int{}
+	}
 	add := func(ts []style.TrackSize, ns [][]string) {
 		if len(ns) > 0 {
 			names[len(names)-1] = append(names[len(names)-1], ns[0]...)
@@ -197,11 +202,21 @@ func newGridSetup(b *Box, w, h float32) *gridSetup {
 			tracks, names, auto = &gs.rows, &gs.rowNames, &gs.autoRows
 		}
 		gs.fit[a] = [2]int{}
-		*tracks, *names, *auto = nil, make([][]string, len(t.sizes)+1), nil
+		*tracks, *auto = nil, nil
+		tl := g.Columns
+		if a == 1 {
+			tl = g.Rows
+		}
+		*names = tl.SubgridLines(len(t.names))
+		for i, ns := range t.names {
+			(*names)[i] = append((*names)[i], ns...)
+		}
+		gs.areas[a] = maps.Clone(t.areas)
 		for _, v := range t.sizes {
 			*tracks = append(*tracks, zl.Track{Kind: zl.TrackLength, Value: v})
 		}
 	}
+	given := func(a int) bool { return subgrid(b)[a] && b.sub[a] != nil }
 	// Areas make the explicit grid at least as big as they are, and name
 	// their lines.
 	auto := func(a []zl.Track) zl.Track {
@@ -210,19 +225,32 @@ func newGridSetup(b *Box, w, h float32) *gridSetup {
 		}
 		return zl.Track{}
 	}
-	for len(gs.cols) < g.AreaCols {
+	for len(gs.cols) < g.AreaCols && !given(0) {
 		gs.cols = append(gs.cols, auto(gs.autoCols))
 		gs.colNames = append(gs.colNames, nil)
 	}
-	for len(gs.rows) < g.AreaRows {
+	for len(gs.rows) < g.AreaRows && !given(1) {
 		gs.rows = append(gs.rows, auto(gs.autoRows))
 		gs.rowNames = append(gs.rowNames, nil)
 	}
-	for name, a := range g.Areas {
-		gs.colNames[a.ColStart-1] = append(gs.colNames[a.ColStart-1], name+"-start")
-		gs.colNames[a.ColEnd-1] = append(gs.colNames[a.ColEnd-1], name+"-end")
-		gs.rowNames[a.RowStart-1] = append(gs.rowNames[a.RowStart-1], name+"-start")
-		gs.rowNames[a.RowEnd-1] = append(gs.rowNames[a.RowEnd-1], name+"-end")
+	for name, ar := range g.Areas {
+		for a, at := range [2][2]int{{ar.ColStart - 1, ar.ColEnd - 1}, {ar.RowStart - 1, ar.RowEnd - 1}} {
+			names := gs.colNames
+			if a == 1 {
+				names = gs.rowNames
+			}
+			if last := len(names) - 1; at[0] >= last {
+				continue // (past a subgrid's end)
+			} else {
+				at[1] = min(at[1], last)
+			}
+			names[at[0]] = append(names[at[0]], name+"-start")
+			names[at[1]] = append(names[at[1]], name+"-end")
+			if gs.areas[a] == nil {
+				gs.areas[a] = map[string][2]int{}
+			}
+			gs.areas[a][name] = at
+		}
 	}
 	return gs
 }
@@ -234,51 +262,52 @@ func (gs *gridSetup) apply(st *zl.Style) {
 	st.AutoFit = gs.fit
 }
 
-// line is a grid line's number (1-based; 0: auto) from a placement end:
-// by number, counting from the end if negative, or by name.
+// maxLine is as far as a grid's lines go, either way.
+const maxLine = 5000
+
+// line is the line a placement end that names or numbers one is, from 0
+// at the explicit grid's first: where there's no such line, one past its
+// end (or before its start), all of which have every name.
 func line(l style.GridLine, names [][]string, end bool) int {
-	explicit := len(names) - 1
+	last, n := len(names)-1, l.Line
 	if l.Name == "" {
-		switch {
-		case l.Line > 0:
-			return l.Line
-		case l.Line < 0 && explicit+2+l.Line > 0:
-			return explicit + 2 + l.Line
+		if n < 0 {
+			return max(last+1+n, -maxLine)
 		}
-		return 0
+		return min(n-1, maxLine)
 	}
-	find := func(name string) int {
-		nth := l.Line
-		if nth == 0 {
-			nth = 1
+	if n == 0 {
+		// An area's edge, if there's one called that.
+		suffix := "-start"
+		if end {
+			suffix = "-end"
 		}
-		if nth > 0 {
-			for i, ns := range names {
-				if slices.Contains(ns, name) {
-					if nth--; nth == 0 {
-						return i + 1
-					}
-				}
-			}
-			return 0
-		}
-		for i := len(names) - 1; i >= 0; i-- {
-			if slices.Contains(names[i], name) {
-				if nth++; nth == 0 {
-					return i + 1
-				}
+		for i, ns := range names {
+			if slices.Contains(ns, l.Name+suffix) {
+				return i
 			}
 		}
-		return 0
+		n = 1
 	}
-	suffix := "-start"
-	if end {
-		suffix = "-end"
+	if n > 0 {
+		return named(l.Name, n, -1, 1, names)
 	}
-	if n := find(l.Name + suffix); n > 0 {
-		return n
+	return named(l.Name, -n, last+1, -1, names)
+}
+
+// named is the n'th line called name past line from, forwards (dir 1) or
+// back (-1); those beyond the explicit grid that way are all called it.
+func named(name string, n, from, dir int, names [][]string) int {
+	last := len(names) - 1
+	i := from + dir
+	for ; i >= 0 && i <= last || dir > 0 && i < 0 || dir < 0 && i > last; i += dir {
+		if i >= 0 && i <= last && slices.Contains(names[i], name) {
+			if n--; n == 0 {
+				return i
+			}
+		}
 	}
-	return find(l.Name)
+	return min(max(i+dir*(n-1), -maxLine), maxLine)
 }
 
 // place resolves an item's placement against the grid's lines.
@@ -289,43 +318,91 @@ func (gs *gridSetup) place(c *Box, st *zl.Style) {
 	}
 	st.Column = resolvePlacement(g.ColumnStart, g.ColumnEnd, gs.colNames)
 	st.Row = resolvePlacement(g.RowStart, g.RowEnd, gs.rowNames)
+	// A subgrid's as big as its tracks, whatever it says.
+	for a, on := range subgrid(c) {
+		if !on {
+			continue
+		}
+		st.Size[a], st.MinSize[a], st.MaxSize[a] = zl.Auto, zl.Auto, zl.Auto
+		if a == 0 {
+			st.JustifySelf = zl.AlignStretch
+		} else {
+			st.AlignSelf = zl.AlignStretch
+		}
+	}
+}
+
+// inherited is what a subgrid's lines, n+1 of them from its parent's
+// from'th in axis a, are called there: an area that's cut short ends (or
+// starts) at its edge.
+func (gs *gridSetup) inherited(a, from, n int) (names [][]string, areas map[string][2]int) {
+	all := gs.colNames
+	if a == 1 {
+		all = gs.rowNames
+	}
+	names = make([][]string, n+1)
+	for i := range names {
+		if k := from + i; k >= 0 && k < len(all) {
+			names[i] = slices.Clone(all[k])
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(gs.areas[a])) {
+		at := gs.areas[a][name]
+		if at[1] <= from || at[0] >= from+n {
+			continue
+		}
+		s, e := max(0, at[0]-from), min(n, at[1]-from)
+		if s != at[0]-from {
+			names[s] = append(names[s], name+"-start")
+		}
+		if e != at[1]-from {
+			names[e] = append(names[e], name+"-end")
+		}
+		if areas == nil {
+			areas = map[string][2]int{}
+		}
+		areas[name] = [2]int{s, e}
+	}
+	return names, areas
 }
 
 func resolvePlacement(start, end style.GridLine, names [][]string) zl.Placement {
-	var p zl.Placement
-	s, e := 0, 0
-	if !start.Auto && start.Span == 0 {
-		s = line(start, names, false)
+	at := func(l style.GridLine) bool { return !l.Auto && l.Span == 0 }
+	// past is the other end of a span from line i.
+	past := func(l style.GridLine, i, dir int) int {
+		switch {
+		case l.Auto:
+			return i + dir
+		case l.Name != "":
+			return named(l.Name, l.Span, i, dir, names)
+		}
+		return min(max(i+dir*l.Span, -maxLine), maxLine)
 	}
-	if !end.Auto && end.Span == 0 {
-		e = line(end, names, true)
-	}
+	p := zl.Placement{Fixed: true}
 	switch {
-	case s > 0 && e > 0:
-		if s == e {
-			e = s + 1
+	case at(start) && at(end):
+		p.From, p.To = line(start, names, false), line(end, names, true)
+		if p.To < p.From {
+			p.From, p.To = p.To, p.From
 		}
-		if e < s {
-			s, e = e, s
-		}
-		p.Start, p.Span = s, e-s
-	case s > 0:
-		p.Start = s
-		if end.Span > 0 {
-			p.Span = end.Span
-		}
-	case e > 0:
-		p.End = e
-		if start.Span > 0 {
-			p.Span = start.Span
-		}
-		if e-max(1, p.Span) < 1 {
-			// It would start before line 1: the engine's negative
-			// tracks; keep it simple and start at 1.
-			p = zl.Placement{Start: 1, Span: max(1, e-1)}
-		}
+		p.To = max(p.To, p.From+1)
+	case at(start):
+		p.From = line(start, names, false)
+		p.To = past(end, p.From, 1)
+	case at(end):
+		p.To = line(end, names, true)
+		p.From = past(start, p.To, -1)
 	default:
-		p.Span = max(start.Span, end.Span)
+		// (A span to a line by name is of nothing to go by.)
+		l := start
+		if l.Auto {
+			l = end
+		}
+		n := max(1, min(l.Span, maxLine))
+		if l.Name != "" {
+			n = 1
+		}
+		return zl.Placement{Span: n}
 	}
 	return p
 }
@@ -338,6 +415,7 @@ type gridLines struct {
 	names         [][]string
 	back          bool
 	rows          bool // these are the grid's rows
+	before        int  // how many tracks come before the explicit grid's
 }
 
 // linesOf are grid container b's lines, laid out as root with a content
@@ -361,7 +439,7 @@ func linesOf(b *Box, root *zl.Node, w, ownH float32) *[2]gridLines {
 		if g.rows {
 			g.names = gs.rowNames
 		}
-		g.sizes = slices.Clone(root.Tracks[a])
+		g.sizes, g.before = slices.Clone(root.Tracks[a]), root.Before[a]
 		org, size := b.B[3]+b.P[3], w
 		g.back = mx
 		if a == 1 {
@@ -413,22 +491,16 @@ func (g *gridLines) span(c *Box, axis int, org, at, size float32) (float32, floa
 	if g.rows {
 		from, to = cg.RowStart, cg.RowEnd
 	}
-	s, e := 0, 0
-	if !from.Auto && from.Span == 0 {
-		s = line(from, g.names, false)
-	}
-	if !to.Auto && to.Span == 0 {
-		e = line(to, g.names, true)
-	}
-	switch {
-	case s > 0 && e > 0 && s == e:
-		e = s + 1
-	case s > 0 && e > 0 && e < s:
-		s, e = e, s
-	case s > 0 && e == 0 && to.Span > 0:
-		e = s + to.Span
-	case e > 0 && s == 0 && from.Span > 0:
-		s = e - from.Span
+	s, e := -1, -1 // the lines, from 0 at the first track's (-1: its padding's edge)
+	p := resolvePlacement(from, to, g.names)
+	if n := len(g.starts); p.Fixed {
+		at := func(l style.GridLine) bool { return !l.Auto }
+		if i := p.From + g.before; at(from) && i >= 0 && i <= n {
+			s = i
+		}
+		if i := p.To + g.before; at(to) && i >= 0 && i <= n {
+			e = i
+		}
 	}
 	n := len(g.starts)
 	x0, x1 := at, at+size
@@ -448,16 +520,16 @@ func (g *gridLines) span(c *Box, axis int, org, at, size float32) (float32, floa
 	if g.back {
 		x0, x1 = x1, x0
 	}
-	if s >= 1 && s <= n+1 {
-		if s <= n {
-			x0 = near(s - 1)
+	if s >= 0 {
+		if s < n {
+			x0 = near(s)
 		} else {
 			x0 = far(n - 1)
 		}
 	}
-	if e >= 1 && e <= n+1 {
-		if e >= 2 {
-			x1 = far(e - 2)
+	if e >= 0 {
+		if e >= 1 {
+			x1 = far(e - 1)
 		} else {
 			x1 = near(0)
 		}
@@ -486,12 +558,26 @@ func (b *Box) TrackText(rows bool, px func(float32) string) string {
 	if rows {
 		tl, gap = g.Rows, b.Style.RowGap
 	}
+	if tl.Subgrid {
+		a := 0
+		if rows {
+			a = 1
+		}
+		if b.sub[a] == nil && b.subLines[a] == 0 {
+			return ""
+		}
+		out := "subgrid"
+		for _, ns := range tl.SubgridLines(b.subLines[a]) {
+			out += " [" + strings.Join(ns, " ") + "]"
+		}
+		return out
+	}
 	if !across && b.Style.Height.IsAuto() {
 		size = -1
 	}
 	avail, least := repeatRoom(b, size, across)
 	_, names, _ := expand(tl, size, avail, least, gapOf(gap, size))
-	if len(ts) < len(names)-1 || tl.Subgrid {
+	if len(ts) < len(names)-1 {
 		names = nil // (not the tracks it says)
 	}
 	var out []string

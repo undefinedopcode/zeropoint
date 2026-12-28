@@ -225,7 +225,7 @@ func (b *Box) unlay() {
 	kids = func(p *Box) {
 		for _, c := range p.Children {
 			c.X, c.Y, c.staticLine = 0, 0, nil
-			c.sub = [2]*subgridTracks{}
+			c.sub, c.subLines, c.shims = [2]*subgridTracks{}, [2]int{}, nil
 			if c.Kind == Inline {
 				kids(c)
 			}
@@ -417,7 +417,7 @@ func (b *builder) kept(n *dom.Node, c *style.Computed, deco []Deco) *Box {
 	o.made.round = b.keep.round
 	// As a box just made is, to what puts it in its parent.
 	o.Parent, o.inInline, o.inPieces, o.staticLine = nil, nil, nil, nil
-	o.X, o.Y, o.sub = 0, 0, [2]*subgridTracks{}
+	o.X, o.Y, o.sub, o.subLines, o.shims = 0, 0, [2]*subgridTracks{}, [2]int{}, nil
 	o.setOut(&layOut{})
 	b.keep.reused++
 	return o
