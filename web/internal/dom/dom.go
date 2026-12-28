@@ -8,6 +8,7 @@ package dom
 import (
 	"io"
 	"net/url"
+	"path"
 	"strings"
 	"sync/atomic"
 	"weak"
@@ -216,6 +217,15 @@ type Document struct {
 	// that are Near; Held are those it did.
 	HoldLazy bool
 	Held     map[*Node]bool
+	// Shapes are the natural sizes of the <object>s and <embed>s showing an
+	// SVG file: its width and height, and its ratio (0: none).
+	Shapes map[*Node][3]float32
+	// Fallback are the <object>s and <embed>s whose resource couldn't be
+	// had, and what it was (EmbedKey).
+	Fallback map[*Node]string
+	// EmbedOK, if not nil, says whether an <object> or <embed> may show
+	// what it's to.
+	EmbedOK func(n *Node) bool
 	// customStates are custom elements' custom state sets.
 	customStates map[*Node]map[string]bool
 	// Modal is the topmost modal dialog (nil: none): what isn't in it
@@ -906,27 +916,92 @@ func (n *Node) attrChanged(name, old, value string) {
 }
 
 // Framed says whether n shows a document of its own: an <iframe>, or an
-// <embed> or <object> for a PDF.
+// <embed> or <object> that isn't for a picture.
 func (n *Node) Framed() bool {
 	if n.Type != ElementNode || n.Namespace != "" {
 		return false
 	}
-	at := "src"
-	switch {
-	case n.Is(atom.Iframe):
-		return true
-	case n.Is(atom.Object):
-		at = "data"
-	case !n.Is(atom.Embed):
-		return false
+	return n.Is(atom.Iframe) || n.Embeds() == EmbedsFrame
+}
+
+// Embedded is what an <object> or <embed> shows.
+type Embedded uint8
+
+const (
+	EmbedsNone  Embedded = iota // nothing there's a use for: an <object>'s own content
+	EmbedsImage                 // a picture
+	EmbedsFrame                 // a document: a page, a PDF, an SVG file
+)
+
+// Embeds is what n, an <object> or <embed>, shows: by the type it's said to
+// be, or else its URL's ending. (Neither, a document is made of it.)
+func (n *Node) Embeds() Embedded {
+	if n.Type != ElementNode || n.Namespace != "" || !n.Is(atom.Object) && !n.Is(atom.Embed) {
+		return EmbedsNone
 	}
-	u := strings.TrimSpace(n.Attr(at))
-	if t := strings.ToLower(strings.TrimSpace(n.Attr("type"))); t != "" || u == "" {
-		return u != "" && (t == "application/pdf" || t == "text/pdf")
+	if d := n.Doc(); d != nil && len(d.Fallback) > 0 && d.Fallback[n] == n.EmbedKey() {
+		return EmbedsNone // (it couldn't be had)
 	}
-	u, _, _ = strings.Cut(u, "#")
-	u, _, _ = strings.Cut(u, "?")
-	return strings.HasSuffix(strings.ToLower(u), ".pdf")
+	k := embedded(n)
+	if k != EmbedsNone {
+		for p := n.Parent; p != nil; p = p.Parent {
+			if p.Namespace == "" && (p.Is(atom.Object) && p.Embeds() != EmbedsNone || p.Is(atom.Video) || p.Is(atom.Audio)) {
+				return EmbedsNone // (in the place of what is shown)
+			}
+		}
+		if d := n.Doc(); d != nil && d.EmbedOK != nil && !d.EmbedOK(n) {
+			return EmbedsNone
+		}
+	}
+	return k
+}
+
+// EmbedURL is the URL of what an <object> or <embed> shows, as written.
+func (n *Node) EmbedURL() string {
+	if n.Is(atom.Object) {
+		return strings.TrimSpace(n.Attr("data"))
+	}
+	return strings.TrimSpace(n.Attr("src"))
+}
+
+// EmbedKey says what an <object> or <embed> is to show.
+func (n *Node) EmbedKey() string { return n.Attr("type") + "\n" + n.EmbedURL() }
+
+func embedded(n *Node) Embedded {
+	if n.Is(atom.Object) && strings.TrimSpace(n.Attr("classid")) != "" {
+		return EmbedsNone
+	}
+	u := n.EmbedURL()
+	t := strings.ToLower(strings.TrimSpace(n.Attr("type")))
+	if t == "" {
+		if len(u) > 5 && strings.EqualFold(u[:5], "data:") {
+			t, _, _ = strings.Cut(strings.ToLower(u[5:]), ",")
+			if t == "" {
+				t = "text/plain"
+			}
+		} else if u != "" {
+			u, _, _ = strings.Cut(u, "#")
+			u, _, _ = strings.Cut(u, "?")
+			switch strings.ToLower(path.Ext(u)) {
+			case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp", ".ico", ".jxl", ".apng":
+				return EmbedsImage
+			case ".swf":
+				return EmbedsNone
+			}
+			return EmbedsFrame
+		}
+	}
+	t, _, _ = strings.Cut(t, ";")
+	switch t = strings.TrimSpace(t); {
+	case t == "image/svg+xml", t == "application/pdf", t == "text/pdf", t == "application/xml", t == "application/xhtml+xml", strings.HasPrefix(t, "text/"):
+		if u == "" && t != "text/html" {
+			return EmbedsNone
+		}
+		return EmbedsFrame
+	case strings.HasPrefix(t, "image/") && u != "":
+		return EmbedsImage
+	}
+	return EmbedsNone
 }
 
 // SetState sets or clears interactive state (hover, focus…).

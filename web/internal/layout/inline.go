@@ -825,7 +825,7 @@ func (it *ifc) breakLines(avail, indent float32, minContent bool) []lineRange {
 // text-indent of v.
 func (it *ifc) indentAt(start int, v float32) float32 {
 	s := it.root.Style
-	if v == 0 || (start == 0 || s.IndentEach && it.units[start-1].kind == uBreak) == s.IndentHangs {
+	if v == 0 || (start == 0 && !it.root.goesOn || start > 0 && s.IndentEach && it.units[start-1].kind == uBreak) == s.IndentHangs {
 		return 0
 	}
 	return v
@@ -1081,6 +1081,7 @@ func (l *Layout) lines(it *ifc, w, ownH float32, fc *floats, cx, cy float32) []*
 		it = f // (till that's done)
 	}
 	var y float32
+	var tall float32 // how tall the line turned out, if floats further down narrow it
 	for start := 0; start < n; {
 		strut := l.metrics(it.root.Style).lineHeight(it.root.Style)
 		ind := it.indentAt(start, indent)
@@ -1096,14 +1097,14 @@ func (l *Layout) lines(it *ifc, w, ownH float32, fc *floats, cx, cy float32) []*
 			}
 			break
 		}
-		left, right := fc.band(cy+y, strut, cx, cx+w)
+		left, right := fc.band(cy+y, max(strut, tall), cx, cx+w)
 		avail := right - left
 		lr := it.breakLine(start, avail, ind, false)
 		if fc != nil && len(fc.list) > 0 {
 			narrowed := left > cx+eps || right < cx+w-eps
 			if narrowed && it.rangeWidth(lr, ind) > max(0, avail)+eps { // (beside a float wider than b, what has no width stays)
 				if next := fc.next(cy + y); next > cy+y {
-					y = next - cy // past the float, where there's more room
+					y, tall = next-cy, 0 // past the float, where there's more room
 					continue
 				}
 			}
@@ -1117,8 +1118,10 @@ func (l *Layout) lines(it *ifc, w, ownH float32, fc *floats, cx, cy float32) []*
 			i := it.units[u].it
 			f := it.items[i].box
 			l.block(f, w, ownH, false, nil, 0, 0)
-			// It fits if there's room for it beside what's before it.
-			if f.W+f.M[1]+f.M[3] <= avail-it.rangeWidth(lineRange{from: lr.from, to: u}, ind)+eps {
+			// It fits if there's room for it beside what's before it, and
+			// those before it did; and if it needn't go down to clear any.
+			down := fc.clearY(f.Style.Clear) > cy+y+eps
+			if len(later) == 0 && !down && f.W+f.M[1]+f.M[3] <= avail-it.rangeWidth(lineRange{from: lr.from, to: u}, ind)+eps {
 				floatAt(i, cy+y)
 				again = true // the line again, beside it
 				break
@@ -1129,7 +1132,13 @@ func (l *Layout) lines(it *ifc, w, ownH float32, fc *floats, cx, cy float32) []*
 			continue
 		}
 		ln, st := l.buildLine(it, lr, stack, avail, ind, lr.to >= n)
-		stack = st
+		if fc != nil && ln.H > max(strut, tall)+eps {
+			if x0, x1 := fc.band(cy+y, ln.H, cx, cx+w); x0 > left+eps || x1 < right-eps {
+				tall = ln.H // (as tall as it is, others are beside it)
+				continue
+			}
+		}
+		stack, tall = st, 0
 		// Emphasis marks reach into the lines beside it, or move it down.
 		if len(out) == 0 {
 			if ln.room.over > 0 {
@@ -1319,7 +1328,7 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 			cur = len(boxes) - 1
 			boxOf[int(un.it)] = cur
 			pieces = append(pieces, linePiece{kind: FragBox, box: cur, item: int(un.it), x: x, w: in.edge})
-			if in.edge != 0 || hasEdgesV(in.box) {
+			if in.edge != 0 { // (borders above and below alone make no line)
 				hasContent = true
 			}
 			x += in.edge
@@ -1811,8 +1820,8 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 			}
 			f.Y = baseline + bx.shift - bx.m.a - pt - bt
 			f.H = bx.m.a + bx.m.d + pt + pb + bt + bb
-			if ln.Empty { // (no height, nor its text's)
-				f.Y, f.H = -pt-bt, pt+pb+bt+bb
+			if ln.Empty { // (no height)
+				f.Y, f.H = 0, 0
 			}
 		}
 	}
@@ -1897,8 +1906,8 @@ func sideW(s *style.Style, i int) float32 {
 	return s.Border[i].Width
 }
 
-// hasEdgesV says whether an inline box has padding or borders above or
-// below (quirks mode lines count those).
+// hasEdgesV says whether an inline box has padding or borders (quirks
+// mode lines count those).
 func hasEdgesV(b *Box) bool {
 	s := b.Style
 	return sideW(s, 0) > 0 || sideW(s, 2) > 0 || s.Padding[0].Resolve(0) > 0 || s.Padding[2].Resolve(0) > 0 ||

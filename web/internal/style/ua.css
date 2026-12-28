@@ -117,6 +117,7 @@ thead, thead[hidden] { display: table-header-group; vertical-align: middle; }
 tbody, tbody[hidden] { display: table-row-group; vertical-align: middle; }
 tfoot, tfoot[hidden] { display: table-footer-group; vertical-align: middle; }
 tr, tr[hidden] { display: table-row; vertical-align: inherit; }
+table > tr { vertical-align: middle; }
 td, th { display: table-cell; vertical-align: inherit; padding: 1px; }
 th { font-weight: bold; text-align: -internal-center; }
 thead, tbody, tfoot, tr { border-color: inherit; }

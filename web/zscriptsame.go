@@ -17,6 +17,8 @@ import (
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
+	"golang.org/x/net/html/atom"
 )
 
 // docOwner is the runtime whose document d is, among the windows of e's
@@ -251,7 +253,7 @@ func (z *Zero) ensureFrame(n *dom.Node) *zframe {
 	if z.js != nil && !z.js.closed {
 		cur = z.js.d // scripts run in it before it's laid out
 	}
-	if cur == nil || n.Doc() != cur.dom || !n.Connected() || z.reader {
+	if cur == nil || n.Doc() != cur.dom || !n.Connected() || z.reader || !n.Framed() || !n.Is(atom.Iframe) && z.page != nil && z.page.BoxOf(n) == nil && style.Of(n) != nil && style.Of(n).Display.Kind == style.DisplayNone {
 		return nil
 	}
 	depth := 1

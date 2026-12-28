@@ -471,6 +471,9 @@ func (l *Layout) widthOf(b *Box, cbW, cbH float32) float32 {
 	s := b.Style
 	hz := b.B[1] + b.B[3] + b.P[1] + b.P[3]
 	avail := cbW - b.M[1] - b.M[3] - hz
+	if b.beside != nil {
+		avail = *b.beside - b.M[1] - b.M[3] - hz
+	}
 	var w float32
 	if b.Replaced != nil {
 		w, _ = l.replacedSize(b, cbW, cbH)
@@ -490,7 +493,7 @@ func (l *Layout) widthOf(b *Box, cbW, cbH float32) float32 {
 		w = l.clampW(b, w, cbW, avail)
 	}
 	// Auto margins share what's left.
-	if b.Kind == Block && !s.OutOfFlow() && !isFloat(b) {
+	if b.Kind == Block && !s.OutOfFlow() && !isFloat(b) && b.beside == nil {
 		left := cbW - w - hz - b.M[1] - b.M[3]
 		la, ra := s.Margin[3].IsAuto(), s.Margin[1].IsAuto()
 		switch {
@@ -909,9 +912,21 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 		}
 		queued = queued[:0]
 	}
+	// The floats before the next box that go where it does, that not
+	// settled.
+	var meets uint8
+	if collapseTop {
+		meets = b.meets
+	}
+	shut := false // the last box in it, empty and moved down past floats, keeps its margins in b
 	for _, c := range b.Children {
 		if outOfFlow(c) {
 			if isFloat(c) {
+				if c.Style.Float == "right" {
+					meets |= metRight
+				} else {
+					meets |= metLeft
+				}
 				// Where the content so far ends, if that's settled; if not
 				// (only margins yet, which may collapse with what's next),
 				// wherever the next box goes.
@@ -942,51 +957,45 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 		if !atTop {
 			lead := pending.join(said(l.leadStrut(c, cw))).v()
 			rel = top + cursor + lead
-			c.above, c.before = lead, below
+			c.above, c.before, c.lead = lead, below, lead
 		} else {
 			c.above, c.before = max(b.above, topStrut.join(said(c.strut(0))).v()), 0
+			c.lead = b.lead
 		}
 		cleared := false
 		mark, waiting := len(fc.list), append([]*Box(nil), queued...)
 		for try := 0; ; try++ {
 			// Floats waiting for this box go where it would, before any
-			// clearance moves it below them.
+			// clearance moves it below them. One whose top margin would be
+			// b's too always has clearance, past a float with no height
+			// even.
+			met := atTop && (meets&metLeft != 0 && clears(c.Style.Clear, false) || meets&metRight != 0 && clears(c.Style.Clear, true))
 			place(oy + rel)
 			if cs := c.Style.Clear; cs != "none" && cs != "" {
-				if cy := fc.clearY(cs); cy > oy+rel+eps {
-					rel, cleared = cy-oy, true
+				at := oy + rel
+				if atTop {
+					// (where its margin puts b, and it in it)
+					at += topStrut.join(said(l.leadStrut(c, cw))).v() - b.lead
 				}
+				if cy := fc.clearY(cs); met || cy > at+eps {
+					rel, cleared = max(rel, cy-oy), true
+				}
+			}
+			c.meets = 0
+			if atTop && !cleared {
+				c.meets = meets
 			}
 			avoid := bfcRoot(c, false) && len(fc.list) > 0
-			cbw, x := cw, left
 			if avoid {
-				// A formatting context's root doesn't overlap floats: it
-				// narrows beside them, or moves down past them.
-				var h float32 = eps
-				for range 8 {
-					bl, br := fc.band(oy+rel, h, cl, cr)
-					if c.Style.Width.IsAuto() && c.Replaced == nil {
-						cbw = br - bl
-					}
-					l.block(c, cbw, ownH, false, fc, ox+left, oy+rel)
-					fits := c.W+c.M[1]+c.M[3] <= br-bl+eps
-					if !fits && (bl > cl+eps || br < cr-eps) {
-						if n := fc.next(oy + rel); n > 0 {
-							rel, cleared = n-oy, true
-							continue
-						}
-					}
-					if nl, nr := fc.band(oy+rel, max(eps, c.H), cl, cr); (nl != bl || nr != br) && h == eps {
-						h = max(eps, c.H)
-						continue
-					}
-					x = bl - ox
-					break
+				x, y := l.besideFloats(c, cw, ownH, fc, cl, oy+rel)
+				c.X = x - ox
+				if y > oy+rel {
+					rel, cleared = y-oy, true
 				}
 			} else {
-				l.block(c, cbw, ownH, false, fc, ox+left, oy+rel)
+				l.block(c, cw, ownH, false, fc, ox+left, oy+rel)
+				c.X = left + c.M[3]
 			}
-			c.X = x + c.M[3]
 			if cleared {
 				c.Y = rel
 				break
@@ -1007,9 +1016,13 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 			fc.list = fc.list[:mark]
 			queued = append(queued[:0], waiting...)
 			rel = got
+			if !atTop {
+				c.lead = got - top - cursor
+			}
 		}
 		ctop := said(c.top)
 		if !c.selfCollapse {
+			shut = false
 			below, bare = c.below, false
 		}
 		if cleared {
@@ -1018,7 +1031,7 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 			if c.selfCollapse {
 				// (what's next goes from where its margins began)
 				cursor = c.Y - top - said(c.topAlone).v()
-				pending = ctop
+				pending, shut = ctop, true
 			} else {
 				cursor = c.Y - top + c.H
 				pending = c.bottom
@@ -1064,7 +1077,7 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 			b.top = b.strut(0)
 		}
 		h = 0
-	case collapseBottom:
+	case collapseBottom && !shut:
 		b.top = b.strut(0)
 		if collapseTop {
 			b.top = topStrut
@@ -1193,7 +1206,9 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 		nw, nh, ok, noRatio = float32(vw), float32(vh), true, false // (a video's frames size it, not its poster)
 	} else if r.URL != "" && !r.Held && l.Images != nil && !(wSet && hSet) && !IsCanvasURL(r.URL) {
 		iw, ih, loaded := l.Images(r.URL)
-		if loaded {
+		if loaded && r.NoRatio && b.Node.Namespace == "svg" {
+			r.Loaded = true // (its size is what the page says, in the page)
+		} else if loaded {
 			nw, nh, ok, noRatio = float32(iw), float32(ih), true, false
 			if r.Density > 0 {
 				nw, nh = nw/r.Density, nh/r.Density

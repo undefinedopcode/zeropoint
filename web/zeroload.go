@@ -413,6 +413,8 @@ type navOpts struct {
 	// directive is its address's fragment directive, which the address
 	// given needn't have been parted from.
 	directive string
+	// csp are the policies a data: page has: those of the page it's from.
+	csp []*cspPolicy
 	// by is the element that asked for it, a frame's own ("iframe"): it's
 	// in its page's resource timeline.
 	by string
@@ -456,6 +458,9 @@ func (z *Zero) fetchDocument(ctx context.Context, r *Request) (*Response, error)
 	if r.URL.Scheme == "blob" {
 		return blobResponse(r)
 	}
+	if r.URL.Scheme == "data" && z.host != nil { // (a frame's alone)
+		return dataResponse(r)
+	}
 	return z.fetch.Fetch(ctx, r)
 }
 
@@ -473,6 +478,9 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 	z.toldLeave = false
 	z.mark("navigate")
 	z.pastCache.Store(o.hard)
+	if u.Scheme == "data" && o.csp == nil && z.cur != nil {
+		o.csp = z.policies(z.cur)
+	}
 	o.ancestors = nil
 	u, dir := cutDirectiveURL(u)
 	if dir == "" {
@@ -754,6 +762,8 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 		if b, ok := blobAt(u); ok {
 			sheets.csp = b.csp
 		}
+	} else if u.Scheme == "data" {
+		sheets.csp = o.csp
 	}
 	sheets.links = r.Header.Values("Link")
 	finish := func(d *zeroDoc, err error) (*zeroDoc, error) {

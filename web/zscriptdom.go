@@ -1443,7 +1443,6 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 			e.bindNode(o, n)
 			return o
 		}, func(n *dom.Node, v js.Value) { n.SetAttr("sandbox", v.String()) })
-		e.method(ifr, "getSVGDocument", func(*dom.Node, js.Call) any { return nil })
 	}
 	form := e.protos["HTMLFormElement"]
 	e.acc(form, "action", func(n *dom.Node) any {

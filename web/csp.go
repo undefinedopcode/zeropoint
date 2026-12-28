@@ -75,6 +75,10 @@ func (p *cspPolicy) directive(kind string) (name string, list []string, ok bool)
 	base, _, _ := strings.Cut(kind, "-src")
 	base += "-src"
 	order := []string{kind, base, "default-src"}
+	if kind == "frame-src" {
+		order = []string{kind, "child-src", "default-src"}
+		base = ""
+	}
 	if kind == base {
 		order = order[1:]
 	}

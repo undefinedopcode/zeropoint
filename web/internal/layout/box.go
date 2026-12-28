@@ -129,6 +129,9 @@ type Box struct {
 	// NoStart and NoEnd mark the pieces of an inline box split around a
 	// block: the first has no end edge, the last no start edge.
 	NoStart, NoEnd bool
+	// goesOn marks an anonymous block that isn't the first of its block's:
+	// its first line isn't indented.
+	goesOn bool
 	// Anonymous marks a box the tree needed but no element made.
 	Anonymous bool
 
@@ -168,6 +171,9 @@ type Box struct {
 	roomH  *float32
 	note   bool        // it's a ruby annotation (ruby.go)
 	forced *[2]float32 // content width and height set by positioning (-1: not)
+	meets  uint8       // floats before it that go where it does (metLeft, metRight), its margins and its parents' meeting
+	lead   float32     // how much of where it is is its top margin, met with those above
+	beside *float32    // the width it has beside floats, its margins in it, in place of its containing block's
 	// fullAt is the width, containing block and height a flex or grid
 	// item was last laid out at in full while measuring it (nil if not,
 	// or it has been since).
@@ -413,6 +419,10 @@ func (b *builder) make(n *dom.Node, c *style.Computed, deco []Deco) []*Box {
 			out = append(out, b.generated(n, c.After, "after", deco)...)
 		}
 		return out
+	}
+
+	if n.Is(atom.Embed) && !n.HasAttr("src") && !n.HasAttr("type") {
+		return nil
 	}
 
 	b.depth++
@@ -759,6 +769,44 @@ func markerStyle(s, ms *style.Style) *style.Style {
 // Lazy says whether <img> n's image waits till it's near what shows.
 func Lazy(n *dom.Node) bool { return strings.EqualFold(n.Attr("loading"), "lazy") }
 
+// ViewBoxRatio is an SVG viewBox's width over its height (0: it has none).
+func ViewBoxRatio(v string) float32 {
+	f := strings.FieldsFunc(v, func(r rune) bool { return r == ' ' || r == ',' || r == '\t' || r == '\n' })
+	if len(f) != 4 {
+		return 0
+	}
+	w, err1 := strconv.ParseFloat(f[2], 32)
+	h, err2 := strconv.ParseFloat(f[3], 32)
+	if err1 != nil || err2 != nil || w <= 0 || h <= 0 {
+		return 0
+	}
+	return float32(w / h)
+}
+
+// shaped gives r the natural size of an SVG file: its width and height, and
+// its view box's ratio (0: none).
+func (r *Replaced) shaped(w, h, ratio float32) {
+	if w > 0 && h > 0 {
+		ratio = w / h
+	}
+	r.NoRatio = ratio <= 0
+	switch {
+	case w <= 0 && h <= 0:
+		r.Ratio = max(0, ratio) // (as wide as there's room for)
+		return
+	case ratio > 0 && h <= 0:
+		h = w / ratio
+	case ratio > 0 && w <= 0:
+		w = h * ratio
+	}
+	if w > 0 {
+		r.DefaultW = w
+	}
+	if h > 0 {
+		r.DefaultH = h
+	}
+}
+
 // replaced is what a replaced element shows, or nil if n isn't one.
 func (b *builder) replaced(n *dom.Node, s *style.Style) *Replaced {
 	if n.Pseudo != nil {
@@ -774,13 +822,8 @@ func (b *builder) replaced(n *dom.Node, s *style.Style) *Replaced {
 		r := &Replaced{DefaultW: 300, DefaultH: 150}
 		r.URL, b.svgRefs = inlineSVG(n, s)
 		// The viewBox gives it an aspect ratio, if not a size.
-		if f := strings.FieldsFunc(n.Attr("viewBox"), func(r rune) bool { return r == ' ' || r == ',' || r == '\t' || r == '\n' }); len(f) == 4 {
-			w, err1 := strconv.ParseFloat(f[2], 32)
-			h, err2 := strconv.ParseFloat(f[3], 32)
-			if err1 == nil && err2 == nil && w > 0 && h > 0 {
-				r.Ratio = float32(w / h)
-			}
-		}
+		r.Ratio = ViewBoxRatio(n.Attr("viewBox"))
+		r.NoRatio = r.Ratio == 0
 		return r
 	}
 	if n.Namespace != "" {
@@ -821,8 +864,25 @@ func (b *builder) replaced(n *dom.Node, s *style.Style) *Replaced {
 		// Its bitmap, as big as its attributes say, is its natural size.
 		w, h := CanvasSize(n)
 		return &Replaced{URL: CanvasURL(n), DefaultW: float32(w), DefaultH: float32(h)}
-	case atom.Iframe, atom.Embed, atom.Object:
-		return &Replaced{DefaultW: 300, DefaultH: 150, NoRatio: true}
+	case atom.Object, atom.Embed:
+		switch n.Embeds() {
+		case dom.EmbedsNone:
+			if n.Atom == atom.Object {
+				return nil // its content, as any element's
+			}
+			return &Replaced{NoRatio: true} // (no size, unless it's given one)
+		case dom.EmbedsImage:
+			return &Replaced{URL: b.resolve(n.EmbedURL())}
+		}
+		fallthrough
+	case atom.Iframe:
+		r := &Replaced{DefaultW: 300, DefaultH: 150, NoRatio: true}
+		if b.doc != nil && n.Atom != atom.Iframe {
+			if f, ok := b.doc.Shapes[n]; ok {
+				r.shaped(f[0], f[1], f[2])
+			}
+		}
+		return r
 	case atom.Input:
 		t := strings.ToLower(n.Attr("type"))
 		switch t {
@@ -1041,9 +1101,7 @@ func normalize(b *Box) {
 	if b.Kind == Text || b.Kind == Break {
 		return
 	}
-	if b.Kind != Inline {
-		tableFixup(b)
-	}
+	tableFixup(b)
 	for _, c := range b.Children {
 		normalize(c)
 	}
@@ -1092,6 +1150,7 @@ func normalize(b *Box) {
 		if len(run) > 0 {
 			a := &Box{Kind: Block, Style: style.Anonymous(b.Style, style.DisplayBlock), Anonymous: true, Parent: b}
 			a.Children = run
+			a.goesOn = !(isFlex(b) || isGrid(b)) && slices.ContainsFunc(out, func(c *Box) bool { return !outOfFlow(c) })
 			a.line, b.line = b.line, nil // (its first line)
 			for _, c := range run {
 				c.Parent = a
@@ -1196,6 +1255,9 @@ func collapsible(bs []*Box) bool {
 func hasEdges(b *Box) bool {
 	s := b.Style
 	for _, i := range []int{1, 3} {
+		if i == 1 && b.NoEnd || i == 3 && b.NoStart {
+			continue
+		}
 		if s.Border[i].Visible() || s.Padding[i].Resolve(0) != 0 || s.Margin[i].Resolve(0) != 0 {
 			return true
 		}

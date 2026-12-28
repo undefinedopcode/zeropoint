@@ -69,6 +69,7 @@ type layKey struct {
 	cbW, cbH   float32
 	fw, fh     float32 // forced (-1: not)
 	room       float32 // roomH (-1: none)
+	beside     float32 // (-1: none)
 	hang       uint64  // hangKey
 	tables     int
 	root, free bool // free: forced to a height that isn't definite
@@ -117,15 +118,18 @@ func (l *Layout) layKeyOf(b *Box, cbW, cbH float32, root bool, fc *floats, by fl
 	if !l.signed || l.turned || l.whole > 0 || b.sig == 0 || b.Replaced != nil || b.coll != nil || b.foreign != nil || isSubgrid(b) {
 		return layKey{}, false
 	}
-	if fc != nil && !bfcRoot(b, root) && (b.leaks || len(fc.list) > 0 && (b.neg || fc.bottom() > by)) {
+	if fc != nil && !bfcRoot(b, root) && (b.meets != 0 || b.leaks || len(fc.list) > 0 && (b.neg || fc.bottom() > by)) {
 		return layKey{}, false // (floats beside it, or its own reach out)
 	}
-	k := layKey{style: b.Style, cbW: cbW, cbH: cbH, fw: -1, fh: -1, room: -1, root: root, free: b.indefH, tables: l.tables, hang: l.hangKey(b)}
+	k := layKey{style: b.Style, cbW: cbW, cbH: cbH, fw: -1, fh: -1, room: -1, beside: -1, root: root, free: b.indefH, tables: l.tables, hang: l.hangKey(b)}
 	if b.forced != nil {
 		k.fw, k.fh = b.forced[0], b.forced[1]
 	}
 	if b.roomH != nil {
 		k.room = *b.roomH
+	}
+	if b.beside != nil {
+		k.beside = *b.beside
 	}
 	if p := b.Parent; p != nil && p.Style != nil {
 		k.ctx = mix(mixStr(mixStr(1, p.Style.TextAlign), p.Style.Direction), uint64(p.Style.Display.Kind))

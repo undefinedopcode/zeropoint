@@ -356,6 +356,10 @@ func (l *Layout) absoluteIn(b *Box, cx, cy, cw, ch float32) {
 	}
 	stretch := func(v string) bool { return lastWord(v) == "stretch" }
 	room := cw - left - right - b.M[1] - b.M[3] - hz
+	if staticH && b.staticAlign[0] == 1 && b.staticSafe[0] == 0 {
+		// (it goes left from there)
+		room = left + b.staticSpace[0] - b.M[1] - b.M[3] - hz
+	}
 	roomH := max(0, ch-top-bottom-b.M[0]-b.M[2]-vt)
 	b.roomH = &roomH
 	defer func() { b.roomH = nil }()

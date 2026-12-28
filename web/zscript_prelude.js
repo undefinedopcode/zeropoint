@@ -10594,6 +10594,26 @@
         return host.frameDoc(this);
       } }, "contentDocument").get, configurable: true, enumerable: true },
     });
+    // An <object>'s, or an <embed>'s, is for a page, an SVG file…
+    var OB = g.HTMLObjectElement;
+    ["contentWindow", "contentDocument"].forEach(function (k) {
+      var get = Object.getOwnPropertyDescriptor(k === "contentWindow" ? { get contentWindow() {
+        if (!(this instanceof OB)) throw new TypeError("Illegal invocation");
+        var f = host.frameOf(this);
+        return f ? winProxy(f) : null;
+      } } : { get contentDocument() {
+        if (!(this instanceof OB)) throw new TypeError("Illegal invocation");
+        return host.frameDoc(this);
+      } }, k).get;
+      Object.defineProperty(OB.prototype, k, { get: get, configurable: true, enumerable: true });
+    });
+    [IF, OB, g.HTMLEmbedElement].forEach(function (C) {
+      Object.defineProperty(C.prototype, "getSVGDocument", { value: { getSVGDocument() {
+        if (!(this instanceof C)) throw new TypeError("Illegal invocation");
+        var d = host.frameDoc(this);
+        return d && d.documentElement && d.documentElement.localName === "svg" ? d : null;
+      } }.getSVGDocument, configurable: true, enumerable: true, writable: true });
+    });
   }
 
   // ------------------------------------- permissions and geolocation --

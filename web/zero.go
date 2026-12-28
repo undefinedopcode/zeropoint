@@ -290,7 +290,16 @@ type Zero struct {
 	unseenAt       time.Time                // since when it's been so, or seen
 	heardAt        time.Time                // when it last made a sound, unseen
 	frameFocusReq  string                   // a frame's control to give the focus to
-	frameScan      struct {
+	embedScan      struct {
+		doc   *zeroDoc
+		shape uint64
+		els   []*dom.Node
+		told  map[*dom.Node]string // whose picture has come, or not: EmbedKey
+		bad   map[*dom.Node]string // which policies refused
+		// waiting: some shown haven't come
+		waiting bool
+	}
+	frameScan struct {
 		doc   *zeroDoc
 		shape uint64
 		els   []*dom.Node
@@ -914,6 +923,7 @@ func (z *Zero) newDoc(doc *dom.Document, feed *docFeed, u *url.URL, w, h float32
 	d.links = l.links
 	d.stylePolicies = guardStyles(doc, l.csp, u, d.base)
 	doc.SheetOK = func(n *dom.Node, at *url.URL, src string) bool { return sheetIntact(n, u, at, src) }
+	doc.EmbedOK = func(n *dom.Node) bool { return z.embedOK(d, n) }
 	l.parseInline(doc)
 	l.prefetch(doc, d.base, z.env(w, h, dark))
 	feed.asks(l, d, z.env(w, h, dark))
@@ -1719,9 +1729,12 @@ func (z *Zero) refURL() *url.URL {
 	return nil
 }
 
+// lineEnds takes tabs and line ends out of a URL, as browsers do.
+var lineEnds = strings.NewReplacer("\t", "", "\n", "", "\r", "")
+
 // resolve is a link's address against the document's base, or "".
 func (z *Zero) resolve(href string) string {
-	href = strings.TrimSpace(href)
+	href = lineEnds.Replace(strings.TrimSpace(href))
 	if z.cur == nil || z.cur.base == nil {
 		return href
 	}

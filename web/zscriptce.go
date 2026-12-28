@@ -151,6 +151,9 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 				e.z.restyled()
 			}
 		}
+		if (name == "data" || name == "src" || name == "type" || name == "classid") && n.Namespace == "" && (n.Is(atom.Object) || n.Is(atom.Embed)) {
+			e.z.embedAnew(n)
+		}
 		if dom.Shapes(name) {
 			e.flowNote(n, nil)
 		}

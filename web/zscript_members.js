@@ -81,11 +81,10 @@
     fn(M.prototype, function start() { brand(this, M); });
     fn(M.prototype, function stop() { brand(this, M); });
   })(g.HTMLMarqueeElement);
-  // (nothing's in a frame, an object or an embed but pictures and players)
-  ["HTMLFrameElement", "HTMLObjectElement"].forEach(function (n) {
+  // (nothing's in a frame)
+  ["HTMLFrameElement"].forEach(function (n) {
     if (g[n]) attrs(g[n].prototype, { get contentDocument() { brand(this, g[n]); return null; }, get contentWindow() { brand(this, g[n]); return null; } });
   });
-  ["HTMLObjectElement", "HTMLEmbedElement"].forEach(function (n) { if (g[n]) fn(g[n].prototype, { getSVGDocument() { brand(this, g[n]); return null; } }.getSVGDocument); });
   ["HTMLObjectElement", "HTMLOutputElement", "HTMLFieldSetElement"].forEach(function (n) {
     if (g[n] && !gopd(g[n].prototype, "validationMessage")) attrs(g[n].prototype, { get validationMessage() { brand(this, g[n]); return ""; } });
   });

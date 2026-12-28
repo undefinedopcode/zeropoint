@@ -6,7 +6,10 @@ package web
 // on it. The parent drives it as a WebView drives an engine.
 
 import (
+	"errors"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,6 +17,7 @@ import (
 	"github.com/undefinedopcode/zeropoint/internal/canvasx"
 	"github.com/undefinedopcode/zeropoint/internal/text"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 	"golang.org/x/net/html/atom"
 )
@@ -58,14 +62,21 @@ func (z *Zero) syncFrames(ts *text.System) {
 		z.closeFrames(nil)
 		return
 	}
+	z.syncEmbeds(d)
 	els := z.scanFrames(d)
 	if len(els) == 0 && len(z.frames) == 0 {
 		z.loadIfFramesLoaded()
 		return
 	}
 	keep := map[*dom.Node]bool{}
-	for _, n := range els {
-		keep[n] = true
+	for i := 0; i < len(els); i++ {
+		if n := els[i]; !n.Is(atom.Iframe) && z.page.BoxOf(n) == nil {
+			// (an <object> or <embed> that isn't shown isn't loaded)
+			els = slices.Delete(slices.Clone(els), i, i+1)
+			i--
+			continue
+		}
+		keep[els[i]] = true
 	}
 	z.closeFrames(keep)
 	depth := 1
@@ -243,7 +254,7 @@ func (e *scriptEnv) loadWhenFramesLoaded() {
 	if e.loadAsked.IsZero() {
 		e.loadAsked = time.Now()
 	}
-	if time.Since(e.loadAsked) < frameLoadWait && (e.scriptsComing > 0 || e.sheetsComing > 0 || e.imgsComing > 0 || e.d.fonts != nil && e.d.fonts.loading()) {
+	if time.Since(e.loadAsked) < frameLoadWait && (e.scriptsComing > 0 || e.sheetsComing > 0 || e.imgsComing > 0 || e.z.embedsComing() || e.d.fonts != nil && e.d.fonts.loading()) {
 		// (images, scripts, sheets and fonts on their way hold it back too)
 		e.waits.after(10*time.Millisecond, func() { e.post(e.loadWhenFramesLoaded) })
 		return
@@ -335,8 +346,17 @@ func (z *Zero) frameSource(f *zframe) {
 	n := f.el
 	src := ""
 	if !n.Is(atom.Iframe) { // a PDF's <embed> or <object>
-		if s := strings.TrimSpace(n.Attr(map[bool]string{true: "data", false: "src"}[n.Is(atom.Object)])); s != "" {
-			src = z.resolve(s)
+		if s := n.EmbedURL(); s != "" {
+			if src = z.resolve(s); src == "" {
+				z.embedFails(n)
+				return
+			}
+			if src == "about:blank" && (f.source != src || !f.loaded) {
+				f.loaded = true
+				if e := z.scriptsOn(); e != nil {
+					e.post(func() { e.fireOn(n, "load", false) })
+				}
+			}
 		}
 	} else if n.HasAttr("srcdoc") {
 		src = "srcdoc:" + n.Attr("srcdoc")
@@ -364,12 +384,22 @@ func (z *Zero) frameSource(f *zframe) {
 	case src == "about:blank":
 		f.label = "about:blank"
 		f.child.blankNow(z.docURL())
+		if d := z.cur; d != nil && d.dom.Shapes[n] != [3]float32{} {
+			delete(d.dom.Shapes, n) // (what it showed was as big as it said)
+			z.embedAnew(n)
+		}
 	default:
 		f.label = src
 		if z.framedBy(src) {
 			z.traceNote("a frame not loaded: " + src + " is already loaded by a frame it's in")
 			f.child.LoadHTML("", z.docURL())
 			return
+		}
+		if ok := z.frameOK(n, src); !ok {
+			if u, err := url.Parse(src); err == nil {
+				f.child.failed(u, errors.New("the page's security policy doesn't allow it in a frame"))
+				return
+			}
 		}
 		f.child.loadFrom(src, z.refURL(), frameRefPolicy(f.el, z.docPolicy()), f.el.Tag)
 	}
@@ -392,7 +422,11 @@ func (z *Zero) loadFrom(loc string, from *url.URL, policy, by string) {
 		z.hist.Push(u.String())
 	}
 	z.mu.Unlock()
-	z.navigate(u, "", false, navOpts{from: from, policy: policy, by: by})
+	o := navOpts{from: from, policy: policy, by: by}
+	if h := z.host; h != nil && h.parent != nil && h.parent.cur != nil {
+		o.csp = h.parent.policies(h.parent.cur)
+	}
+	z.navigate(u, "", false, o)
 }
 
 // docURL is the shown document's URL, or "".
@@ -438,6 +472,186 @@ func (z *Zero) framedBy(src string) bool {
 	return false
 }
 
+// policies are the Content Security Policies of d.
+func (z *Zero) policies(d *zeroDoc) []*cspPolicy {
+	if z.js != nil && z.js.d == d {
+		return z.js.csp // (with those in the page itself)
+	}
+	return d.csp
+}
+
+// frameOK says whether the page's policies let iframe n show src, and
+// reports it if not. (An <embed>'s or <object>'s: embedOK.)
+func (z *Zero) frameOK(n *dom.Node, src string) bool {
+	d := z.cur
+	u, err := url.Parse(src)
+	if d == nil || err != nil || !n.Is(atom.Iframe) {
+		return true
+	}
+	ok, vs := checkCSP(z.policies(d), func(l []string) bool { return sourceMatches(l, u, d.url) }, "frame-src", src, "")
+	if e := z.scriptsOn(); e != nil {
+		e.cspReport(vs, n, "frame '"+src+"'")
+	}
+	return ok
+}
+
+// embedOK says whether d's policies let n, an <object> or <embed>, show
+// what it's to, and reports it (once) if not.
+func (z *Zero) embedOK(d *zeroDoc, n *dom.Node) bool {
+	ps := z.policies(d)
+	if len(ps) == 0 || d.base == nil {
+		return true
+	}
+	u, err := d.base.Parse(lineEnds.Replace(n.EmbedURL()))
+	if err != nil {
+		return true // (it'll fail)
+	}
+	ok, vs := checkCSP(ps, func(l []string) bool { return sourceMatches(l, u, d.url) }, "object-src", u.String(), "")
+	if len(vs) > 0 && z.embedScan.bad[n] != n.EmbedKey() {
+		if z.embedScan.bad == nil {
+			z.embedScan.bad = map[*dom.Node]string{}
+		}
+		z.embedScan.bad[n] = n.EmbedKey()
+		if e := z.scriptsOn(); e != nil {
+			e.cspReport(vs, n, "load plugin data from '"+u.String()+"'")
+			if !ok {
+				e.post(func() { e.fireOn(n, "error", false) })
+			}
+		}
+	}
+	return ok
+}
+
+// syncEmbeds tells the <object>s and <embed>s showing pictures that they've
+// come, or couldn't be had: what's in an <object> shows then.
+func (z *Zero) syncEmbeds(d *zeroDoc) {
+	sc := &z.embedScan
+	if sc.doc != d || sc.shape != d.dom.Elements() {
+		sc.shape, sc.els = d.dom.Elements(), sc.els[:0]
+		if sc.doc != d {
+			sc.doc, sc.told = d, nil
+			for n := range sc.bad {
+				if n.Doc() != d.dom {
+					delete(sc.bad, n)
+				}
+			}
+		}
+		d.dom.Root.WalkShadow(func(n *dom.Node) bool {
+			if n.Namespace == "" && (n.Is(atom.Object) || n.Is(atom.Embed)) {
+				sc.els = append(sc.els, n)
+			}
+			return true
+		})
+	}
+	sc.waiting = false
+	for _, n := range sc.els {
+		if n.Embeds() != dom.EmbedsImage || sc.told[n] == n.EmbedKey() {
+			continue
+		}
+		z.mu.Lock()
+		im := z.images[z.resolve(n.EmbedURL())]
+		done, ok := im != nil && im.done, im != nil && im.w > 0
+		z.mu.Unlock()
+		if !done {
+			sc.waiting = sc.waiting || z.page.BoxOf(n) != nil
+			continue
+		}
+		if sc.told == nil {
+			sc.told = map[*dom.Node]string{}
+		}
+		sc.told[n] = n.EmbedKey()
+		if !ok {
+			z.embedFails(n)
+		} else if e := z.scriptsOn(); e != nil {
+			e.post(func() { e.fireOn(n, "load", false) })
+		}
+	}
+}
+
+// embedsComing says whether <object>s and <embed>s showing pictures are yet
+// to have them.
+func (z *Zero) embedsComing() bool {
+	d, sc := z.cur, &z.embedScan
+	if d == nil || z.viewed.ts == nil || z.reader {
+		return false
+	}
+	if sc.doc == d && sc.shape == d.dom.Elements() {
+		return sc.waiting
+	}
+	has := false // (not looked for yet: layout does)
+	d.dom.Root.WalkShadow(func(n *dom.Node) bool {
+		has = has || n.Embeds() == dom.EmbedsImage
+		return !has
+	})
+	return has
+}
+
+// embedFails has <object> or <embed> n show what it does when its resource
+// can't be had. It says whether n is one.
+func (z *Zero) embedFails(n *dom.Node) bool {
+	d := z.cur
+	if d == nil || n.Is(atom.Iframe) || n.Doc() != d.dom {
+		return false
+	}
+	if d.dom.Fallback == nil {
+		d.dom.Fallback = map[*dom.Node]string{}
+	}
+	d.dom.Fallback[n] = n.EmbedKey()
+	z.embedAnew(n)
+	if e := z.scriptsOn(); e != nil {
+		e.post(func() { e.fireOn(n, "error", false) })
+	}
+	return true
+}
+
+// embedAnew has n's box made again, what it shows being something else.
+func (z *Zero) embedAnew(n *dom.Node) {
+	if z.frameScan.doc != nil {
+		z.frameScan.doc = nil // (it may be a frame, or no more)
+	}
+	n.MarkBox()
+	if z.cur != nil {
+		z.cur.needs.add(dueLayout)
+	}
+	z.notify()
+}
+
+// frameShape gives an <object> or <embed> the size of the SVG file it
+// shows, which it's as big as unless the page says.
+func (z *Zero) frameShape(f *zframe) {
+	d, c := z.cur, f.child.cur
+	if d == nil || f.el.Is(atom.Iframe) || f.el.Doc() != d.dom {
+		return
+	}
+	var shape [3]float32
+	is := false
+	if c != nil && c.dom != nil {
+		if r := c.dom.DocumentElement(); r != nil && r.Namespace == "svg" && r.Tag == "svg" {
+			is = true
+			for i, a := range []string{"width", "height"} {
+				if v, err := strconv.ParseFloat(strings.TrimSuffix(strings.TrimSpace(r.Attr(a)), "px"), 32); err == nil && v > 0 {
+					shape[i] = float32(v)
+				}
+			}
+			shape[2] = layout.ViewBoxRatio(r.Attr("viewBox"))
+		}
+	}
+	if was, ok := d.dom.Shapes[f.el]; ok == is && was == shape {
+		return
+	}
+	if d.dom.Shapes == nil {
+		d.dom.Shapes = map[*dom.Node][3]float32{}
+	}
+	if is {
+		d.dom.Shapes[f.el] = shape
+	} else {
+		delete(d.dom.Shapes, f.el)
+	}
+	f.el.MarkBox()
+	d.needs.add(dueLayout)
+	z.notify()
+}
+
 // frameState takes in what f's engine says of itself: the cursor, the
 // effects the app should see, and its load (the iframe's load event).
 func (z *Zero) frameState(f *zframe) {
@@ -458,6 +672,12 @@ func (z *Zero) frameState(f *zframe) {
 				f.label = s.URL
 			}
 			f.loadDue = true
+			if ef.Err != "" || f.child.cur != nil && f.child.cur.timing != nil && f.child.cur.timing.status >= 400 {
+				if z.embedFails(f.el) {
+					f.loadDue = false
+				}
+			}
+			z.frameShape(f)
 		case zp.WebLinkHovered, zp.WebOpenRequested, zp.WebCopied:
 			up = append(up, ef)
 		}

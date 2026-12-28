@@ -41,8 +41,8 @@ func (fs *floats) band(y, h, l, r float32) (float32, float32) {
 }
 
 func overlaps(f flt, y, h float32) bool {
-	if f.y1 <= f.y0 {
-		return false // no height: nothing beside it moves
+	if f.x1 <= f.x0 {
+		return false // no width: nothing beside it moves
 	}
 	if h <= 0 {
 		return f.y0 <= y && y < f.y1
@@ -73,12 +73,31 @@ func (fs *floats) clearY(clear string) float32 {
 		return y
 	}
 	for _, f := range fs.list {
-		if clear == "both" || clear == "left" && !f.right || clear == "right" && f.right ||
-			clear == "inline-start" && !f.right || clear == "inline-end" && f.right {
+		if clears(clear, f.right) {
 			y = max(y, f.y1)
 		}
 	}
 	return y
+}
+
+// Sides of floats (Box.meets).
+const (
+	metLeft = 1 << iota
+	metRight
+)
+
+// clears says whether what has clear goes below floats at the left, or
+// at the right.
+func clears(clear string, right bool) bool {
+	switch clear {
+	case "both":
+		return true
+	case "left", "inline-start":
+		return !right
+	case "right", "inline-end":
+		return right
+	}
+	return false
 }
 
 // bottom is how far down the floats reach (0 with none).
@@ -134,8 +153,79 @@ func (l *Layout) float(f *Box, cbW, cbH float32, fc *floats, y, cl, cr, ox, oy f
 	if f.Node != nil {
 		y += l.FloatDown[f.Node]
 	}
-	x, y := fc.place(f.Style.Float == "right", max(0, fw), max(0, fh), y, cl, cr)
+	x, y := fc.place(f.Style.Float == "right", fw, max(0, fh), y, cl, cr)
 	f.X, f.Y = x-ox+f.M[3], y-oy+f.M[0]
+}
+
+// besideFloats lays out c, which floats don't reach into (it starts a
+// formatting context), at y in the context or below, its containing
+// block's content box w wide from cl: beside the floats there, or down
+// past them if it doesn't fit. It returns where its border box goes.
+//
+// Its margins are from the content box's edges, so they go under the
+// floats, and only what's wider than those narrows it; its border box is
+// what must fit; and auto margins share what's left beside the floats.
+func (l *Layout) besideFloats(c *Box, w, cbH float32, fc *floats, cl, y float32) (float32, float32) {
+	cr := cl + w
+	h := float32(eps)
+	for {
+		bl, br := fc.band(y, h, cl, cr)
+		var x float32
+		if bl <= cl+eps && br >= cr-eps {
+			l.block(c, w, cbH, false, fc, cl, y)
+			x = cl + c.M[3]
+		} else {
+			edges(c, w)
+			x0, x1 := max(bl, cl+c.M[3]), min(br, cr-c.M[1])
+			room := max(0, x1-x0)
+			have := max(0, room+c.M[1]+c.M[3])
+			c.beside = &have
+			l.block(c, w, cbH, false, fc, cl, y)
+			c.beside = nil
+			x = x0 + shareRoom(c, x1-x0-c.W)
+			if c.W > br-bl+eps || bl > cl+eps && x < bl-eps || br < cr-eps && x+c.W > br+eps {
+				if n := fc.next(y); n > y {
+					y, h = n, eps
+					continue
+				}
+			}
+		}
+		if nl, nr := fc.band(y, max(h, c.H), cl, cr); (nl != bl || nr != br) && c.H > h {
+			h = c.H // (as tall as it is, others are beside it)
+			continue
+		}
+		return x, y
+	}
+}
+
+// shareRoom is how far along c goes in what's left of the room beside
+// floats, by its auto margins (which it sets), or how its parent aligns
+// blocks.
+func shareRoom(c *Box, left float32) float32 {
+	var align string
+	rtl := false
+	if p := c.Parent; p != nil && p.Style != nil {
+		align, rtl = p.Style.TextAlign, p.Style.Direction == "rtl"
+	}
+	la, ra := c.Style.Margin[3].IsAuto(), c.Style.Margin[1].IsAuto()
+	switch {
+	case left < 0 && rtl && align != "-webkit-left":
+		return left // (sticking out on the left)
+	case left <= 0:
+	case la && ra:
+		c.M[1], c.M[3] = left/2, left/2
+		return left / 2
+	case la:
+		c.M[3] = left
+		return left
+	case ra:
+		c.M[1] = left
+	case align == "-webkit-center":
+		return left / 2
+	case align == "-webkit-right", rtl && align != "-webkit-left":
+		return left
+	}
+	return 0
 }
 
 // isFloat says whether a box is floated (and not positioned out of flow,
