@@ -101,6 +101,7 @@ func (z *Zero) scriptsFor(d *zeroDoc) {
 	if z.js != nil && z.js.d == d {
 		return
 	}
+	var first *firstWindow
 	if z.js != nil {
 		from, t0 := z.js.d.url, time.Now()
 		if e := z.js; !e.left && !e.closed && e.wants("pageswap") {
@@ -110,6 +111,7 @@ func (z *Zero) scriptsFor(d *zeroDoc) {
 		if d.timing != nil && from != nil && d.url != nil && sameOrigin(from, d.url) && from.Scheme != "about" && d.url.Scheme != "about" {
 			d.timing.unload0, d.timing.unload1 = t0, time.Now()
 		}
+		first = z.js.firstWindow(d)
 		z.closeScripts()
 	}
 	if z.host == nil && d.url != nil && d != z.navDoc && (z.navDoc == nil || d.nav == 0 || d.nav != z.navDoc.nav) {
@@ -127,7 +129,7 @@ func (z *Zero) scriptsFor(d *zeroDoc) {
 			z.scriptStart = d.timing.start
 		}
 		z.preloads.clear()
-		z.js = newScriptEnv(z, d)
+		z.js = newScriptEnv(z, d, first)
 		d.dom.HoldLazy = true
 		z.jsLive.Store(z.js)
 	}

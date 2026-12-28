@@ -446,11 +446,13 @@ type rafCall struct {
 type windowKey struct{}
 
 // newScriptEnv makes d's scripting and starts it: its scripts are fetched,
-// then run in order as one task, then DOMContentLoaded and load.
-func newScriptEnv(z *Zero, d *zeroDoc) *scriptEnv {
+// then run in order as one task, then DOMContentLoaded and load. first is
+// what was put on its window before it came (nil: nothing).
+func newScriptEnv(z *Zero, d *zeroDoc, first *firstWindow) *scriptEnv {
 	e := envShell(z)
 	e.begin(d)
 	e.setup()
+	first.keep(e)
 	e.startScripts()
 	return e
 }

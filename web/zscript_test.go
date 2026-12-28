@@ -1078,8 +1078,9 @@ v.muted = false; log.push(v.muted, v.defaultMuted);
 	for i := 0; i < 5; i++ {
 		z.Settle(testText, 800, 600, 20*time.Millisecond)
 	}
+	waitJS(t, z, `log.some(function (l) { return /^play:/.test(l); }) && log.indexOf("source-error") >= 0`) // (each load fails on its own goroutine: in either order)
 	want := "true,true,true,0,0,0,true,true,0,maybe,true,true,0,0,IndexSizeError,false,true,loadstart,error:4:3,play:NotSupportedError,source-error"
-	if got := eval(t, z, `log.join()`); got != want {
+	if got := eval(t, z, `log.filter(function (l) { return l !== "source-error"; }).concat("source-error").join()`); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
