@@ -129,9 +129,9 @@ input, select, button, textarea { letter-spacing: initial; word-spacing: initial
 input, select { overflow: clip; }
 input { background-color: field; border: 2px inset light-dark(#767676, #858585); padding: 1px 2px; cursor: text; }
 input:is([type=checkbox i], [type=radio i]) { box-sizing: border-box; margin: 3px 3px 3px 4px; padding: initial;
-  border: initial; width: 13px; height: 13px; cursor: default; background-color: initial; overflow: visible; }
+  border: initial; cursor: default; background-color: initial; overflow: visible; }
 input[type=radio i] { margin: 3px 3px 0 5px; }
-input[type=range i] { margin: 2px; border: initial; padding: 0 0 0 1px; width: 129px; height: 16px; cursor: default;
+input[type=range i] { margin: 2px; border: initial; padding: initial; cursor: default;
   color: light-dark(#9d968e, #9d968e); overflow: visible; }
 input[type=color i] { width: 50px; height: 27px; padding: 1px 2px; cursor: default; box-sizing: border-box;
   border: 1px solid light-dark(#000, #fff); background-color: buttonface; }

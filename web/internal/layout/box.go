@@ -743,7 +743,7 @@ func (b *builder) replaced(n *dom.Node, s *style.Style) *Replaced {
 		case "range":
 			return &Replaced{Control: t, DefaultW: 129, DefaultH: 16}
 		case "color":
-			return &Replaced{Control: t, DefaultW: 50, DefaultH: 27}
+			return &Replaced{Control: t, DefaultW: 6, DefaultH: 10} // (the least its swatch takes: the style sheet sizes it)
 		}
 		r := &Replaced{Control: "input", Label: n.Attr("value")}
 		if v, ok := b.shown(n, s); ok {

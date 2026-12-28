@@ -1,6 +1,11 @@
 package layout
 
-import "github.com/undefinedopcode/zeropoint/web/internal/style"
+import (
+	"strings"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
+)
 
 // preferred is a box's min-content and max-content widths: its content
 // box at its narrowest without overflowing, and on as few lines as it
@@ -168,13 +173,8 @@ func (l *Layout) contribution(b *Box) (mn, mx float32) {
 	}
 	full := b.B[1] + b.B[3] + b.P[1] + b.P[3]
 	mn, mx = mn+full, mx+full
-	if b.Replaced != nil && (s.Width.HasPct() || s.MaxWidth.HasPct()) {
-		// A compressible replaced element (an image max-width: 100%)
-		// sized by a percentage gives way: its min-content contribution
-		// is as if that size were zero (css-sizing-3 §5.2.2), so a grid's
-		// fr track or a table's column isn't held open at its natural
-		// width.
-		mn = full
+	if v, ok := gives(b, true); ok {
+		mn = max(full, v+hz)
 	}
 	if v := l.usedWidth(b, s.MaxWidth, -1, 0, false); v.Kind == style.Fixed && !v.HasPct() {
 		m := v.Resolve(0) + hz
@@ -192,4 +192,59 @@ func fixedPx(l style.Length) float32 {
 		return 0
 	}
 	return l.Resolve(0)
+}
+
+// gives says whether replaced element b gives way, being sized by a
+// percentage: its min-content contribution is then as if the percentage
+// were of nothing (css-sizing-3 5.2.2's compressible replaced elements),
+// so that a grid's fr track, a table's column or a row's item isn't held
+// open at its natural width. That's an image with a percentage width or
+// max-width (whole: b's contribution to its container, not the least it
+// is itself), and a field with a percentage width, which is as wide as
+// the rest of it says; not a date's, nor a checkbox, as Chrome has it.
+func gives(b *Box, whole bool) (w float32, ok bool) {
+	if b.Replaced == nil {
+		return 0, false
+	}
+	s := b.Style
+	switch b.Replaced.Control {
+	case "":
+		return 0, whole && (s.Width.HasPct() || s.MaxWidth.HasPct())
+	case "checkbox", "radio", "button", "color":
+		return 0, false
+	case "input":
+		switch b.inputType() {
+		case "date", "datetime-local", "month", "week", "time":
+			return 0, false
+		}
+	}
+	if !s.Width.HasPct() {
+		return 0, false
+	}
+	return max(0, s.Width.Resolve(0)), true
+}
+
+// isTick says whether b is a checkbox or radio button the browser draws.
+func isTick(b *Box) bool {
+	return b.Replaced != nil && (b.Replaced.Control == "checkbox" || b.Replaced.Control == "radio")
+}
+
+// keepsWidth says whether b is a field that's as wide as ever whatever
+// height it's given and aspect-ratio says, as Chrome has them.
+func keepsWidth(b *Box) bool {
+	switch b.Replaced.Control {
+	case "input", "select", "range":
+		return true
+	}
+	return false
+}
+
+// attrRatio is the shape an image's width and height attributes give it
+// (0: they don't).
+func attrRatio(n *dom.Node) float32 {
+	w, h := attrInt(n, "width", 0), attrInt(n, "height", 0)
+	if w <= 0 || h <= 0 || strings.HasSuffix(n.Attr("width"), "%") || strings.HasSuffix(n.Attr("height"), "%") {
+		return 0
+	}
+	return float32(w) / float32(h)
 }

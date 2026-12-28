@@ -638,6 +638,9 @@ func (fm *zform) controls(t *zp.Theme, pg *layout.Page) []zp.WebControl {
 			x, y, w, h = p.CX, p.CY, p.CW, p.CH
 		}
 		if el := fm.control(t, f, mode); el != nil {
+			if k := min(w, h) / 18; k > 1 && (f.kind == fieldCheck || f.kind == fieldRadio) {
+				el.Scale(k) // (one made bigger's drawn bigger; as it comes it's the theme's size)
+			}
 			out = append(out, zp.WebControl{Key: f.id, El: el, X: x, Y: y, W: w, H: h})
 		}
 	}

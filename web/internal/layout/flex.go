@@ -269,8 +269,16 @@ func (l *Layout) itemStyle(c *Box, cw, ch float32, flex bool) zl.Style {
 	if c.Replaced != nil {
 		// A replaced element's size comes from it, through the measure.
 		st.Size = [2]zl.Dimension{zl.Auto, zl.Auto}
-		if definite(ws[0], cw) {
+		if _, ok := gives(c, true); ok && !flex && lastWord(s.JustifySelf) != "stretch" && !s.Width.HasPct() {
+			// (its column's asked how wide it can be, whatever width it's
+			// given: the measure)
+		} else if definite(ws[0], cw) {
 			st.Size[0] = dim(ws[0], cw, ah)
+		} else if keyword(s.Width) && s.Width.Kind != style.Stretch && !s.Width.IsCalcSize() &&
+			(!flex || flexColumn(c.Parent) || c.Replaced.Control != "") {
+			// (in a row, an image's can come of the height it's stretched to)
+			w, _ := l.replacedSize(c, -1, ch)
+			st.Size[0] = zl.Length(w + hz)
 		}
 		if definite(height, ch) {
 			st.Size[1] = dim(height, ch, av)
@@ -313,6 +321,30 @@ func (l *Layout) itemStyle(c *Box, cw, ch float32, flex bool) zl.Style {
 	st.Overflow = [2]zl.Overflow{overflowOf(s.OverflowX), overflowOf(s.OverflowY)}
 	st.AlignSelf = alignOf(s.AlignSelf)
 	st.JustifySelf = alignOf(s.JustifySelf)
+	if r := c.Replaced; !flex && r != nil && r.Control == "" {
+		// (its own size in its area, unless it's said to be stretched)
+		for _, a := range []struct {
+			self  *zl.Align
+			items string
+		}{{&st.JustifySelf, c.Parent.Style.JustifyItems}, {&st.AlignSelf, c.Parent.Style.AlignItems}} {
+			if *a.self == zl.AlignNormal && alignOf(a.items) == zl.AlignNormal {
+				*a.self = zl.AlignStart
+			}
+		}
+	}
+	if !flex && s.AspectRatio > 0 {
+		// (nor is it stretched along the axis its ratio gives)
+		if st.AlignSelf == zl.AlignNormal && alignOf(c.Parent.Style.AlignItems) == zl.AlignNormal && s.Height.IsAuto() && s.Width.Kind == style.Fixed {
+			st.AlignSelf = zl.AlignStart
+		}
+		if st.JustifySelf == zl.AlignNormal && alignOf(c.Parent.Style.JustifyItems) == zl.AlignNormal && s.Width.IsAuto() && s.Height.Kind == style.Fixed {
+			st.JustifySelf = zl.AlignStart
+		}
+	}
+	if !flex && c.Replaced != nil && ch < 0 && s.Height.Kind == style.Fixed && s.Height.HasPct() && s.Height.Linear() {
+		// (of its area, once the rows are sized)
+		st.Size[1] = zl.Dimension{Kind: zl.DimPercent, Value: s.Height.Pct / 100, Add: s.Height.Px + av}
+	}
 	if flex {
 		st.Grow, st.Shrink = s.FlexIn(c.Parent.Style)
 		if c.Parent.Style.Display.WebkitBox && !(c.Node != nil && c.Node.Is(atom.Fieldset)) { // (no automatic minimum in an old box, but a fieldset's)
@@ -418,10 +450,7 @@ func (l *Layout) measureItem(c *Box, cw, ch float32) zl.MeasureFunc {
 		vt := c.B[0] + c.B[2] + c.P[0] + c.P[2]
 		kw, kh := known[0]-hz, known[1]-vt
 		if c.Replaced != nil {
-			w, h := l.replacedSize(c, cw, ch)
-			if isNaN(kw) && avail[0].IsMinContent() && compressibleControl(c) {
-				w = 0
-			}
+			w, h := l.itemSize(c, cw, ch, avail[0], isNaN(kw))
 			// What a size given one way makes of the other: its ratio. A
 			// control has none (nor an audio's controls), unless
 			// aspect-ratio gives one: a stretched input stays its height.
@@ -430,16 +459,18 @@ func (l *Layout) measureItem(c *Box, cw, ch float32) zl.MeasureFunc {
 			switch {
 			case c.Style.AspectRatio > 0:
 				ratio = c.Style.AspectRatio
-			case r.Control != "" || r.Media && c.Node != nil && c.Node.Is(atom.Audio):
+			case r.NoRatio && !r.Loaded || r.Control != "" || r.Media && c.Node != nil && c.Node.Is(atom.Audio):
 			case w > 0 && h > 0:
 				ratio = w / h
+			case !r.Loaded && !r.Failed && c.Node.Is(atom.Img):
+				ratio = attrRatio(c.Node)
 			}
 			switch {
 			case !isNaN(kw) && !isNaN(kh):
 				return [2]float32{kw, kh}
 			case !isNaN(kw) && ratio > 0 && !definite(c.Style.Height, ch):
 				return [2]float32{kw, kw / ratio}
-			case !isNaN(kh) && ratio > 0 && !definite(c.Style.Width, cw):
+			case !isNaN(kh) && ratio > 0 && !definite(c.Style.Width, cw) && !keepsWidth(c):
 				return [2]float32{kh * ratio, kh}
 			}
 			return [2]float32{w, h}
@@ -471,6 +502,50 @@ func (l *Layout) itemWidth(c *Box, avail [2]zl.AvailableSpace) float32 {
 		return min(max(mn, avail[0].Value()), mx)
 	}
 	return mx
+}
+
+// itemSize is a replaced item's own size in avail; ask: its width isn't
+// known, and is what's asked for.
+func (l *Layout) itemSize(c *Box, cw, ch float32, avail zl.AvailableSpace, ask bool) (w, h float32) {
+	grid := isGrid(c.Parent)
+	if grid {
+		// (its percentages are of its area, not of the grid)
+		if cw = -1; avail.IsDefinite() && finite(avail.Value()) {
+			cw = avail.Value()
+		}
+	}
+	if s := c.Style; cw >= 0 && grid && (s.MaxWidth.HasPct() || s.MinWidth.HasPct()) {
+		// (the space given has them taken into it already)
+		st := *s
+		if s.MaxWidth.HasPct() {
+			st.MaxWidth = style.Px(cw + boxAdd(c, true))
+		}
+		if s.MinWidth.HasPct() {
+			st.MinWidth = style.Length{Kind: style.Auto}
+		}
+		c.Style = &st
+		defer func() { c.Style = s }()
+	}
+	w, h = l.replacedSize(c, cw, ch)
+	if !ask || !avail.IsMinContent() {
+		return w, h
+	}
+	if v, ok := gives(c, grid); ok {
+		if c.Style.BoxSizing == "border-box" {
+			v = max(0, v-boxAdd(c, true))
+		}
+		return v, h
+	}
+	if s := c.Style; !s.Width.IsAuto() && !keyword(s.Width) && !s.Width.IsCalcSize() {
+		// The least it is, whatever width it's given: what a row's item
+		// shrinks down to (css-flexbox 4.5).
+		st := *s
+		st.Width = style.Length{Kind: style.Auto}
+		c.Style = &st
+		w, _ = l.replacedSize(c, cw, ch)
+		c.Style = s
+	}
+	return w, h
 }
 
 // measureWidth is measureItem's width alone (no laying out for a height).
@@ -745,20 +820,6 @@ func stretchedIn(b, c *Box, m0, m1 int) bool {
 		return true
 	}
 	return false
-}
-
-// compressibleControl says whether item c is a text field, select or
-// textarea sized by a percentage width or max-width: its min-content
-// contribution is its borders and padding (css-sizing-3 5.2.2's
-// compressible replaced elements, as Blink's), so a flex item that holds
-// one in a row of its own (a site's filter dropdowns, width: 100%) gives
-// way rather than being held open at the field's default width.
-func compressibleControl(c *Box) bool {
-	switch c.Replaced.Control {
-	case "", "button":
-		return false
-	}
-	return c.Style.Width.HasPct() || c.Style.MaxWidth.HasPct()
 }
 
 // staticAlign is where an absolutely positioned child of a flex or grid

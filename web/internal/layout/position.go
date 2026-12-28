@@ -327,13 +327,17 @@ func (l *Layout) absoluteIn(b *Box, cx, cy, cw, ch float32) {
 	if fh >= 0 {
 		fh = l.clampH(b, fh, ch)
 	}
-	if b.Replaced != nil && (lok && rok && fillW && stretch(s.JustifySelf) || tok && bok && s.Height.IsAuto() && stretch(s.AlignSelf)) {
-		// (stretched, it fills the room; otherwise it's its own size)
+	field := b.Replaced != nil && b.Replaced.Control != ""
+	fillW = fillW && (b.Replaced == nil || field || stretch(s.JustifySelf))
+	fillH := b.Replaced != nil && tok && bok && s.Height.IsAuto() && !s.Height.IsCalcSize() && !says[1] && (field || stretch(s.AlignSelf))
+	if b.Replaced != nil && (fillW || fillH) {
+		// (a form control fills the room, as a block does; an image is its
+		// own size, unless it's stretched)
 		st := *s
-		if lok && rok && fillW && stretch(s.JustifySelf) {
+		if fillW {
 			st.Width = style.Px(max(0, room) + boxAdd(b, true))
 		}
-		if tok && bok && s.Height.IsAuto() && stretch(s.AlignSelf) {
+		if fillH {
 			st.Height = style.Px(roomH + boxAdd(b, false))
 		}
 		own := b.Style

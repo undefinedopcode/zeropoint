@@ -330,6 +330,9 @@ func edges(b *Box, cbW float32) {
 			b.B[i] = s.Border[i].Width
 		}
 	}
+	if isTick(b) {
+		b.P, b.B = [4]float32{}, [4]float32{} // (the drawn ones have neither, whatever's said)
+	}
 	// Collapsed borders: half of each shared edge is the cell's (or the
 	// table's), and a table has no padding.
 	if s.BorderCollapse && b.Kind != Inline {
@@ -1057,11 +1060,18 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 		// (what's in it has no say in its shape either)
 	case r.Ratio > 0:
 		ratio = r.Ratio
+	case !ok && !r.Failed && b.Node.Is(atom.Img):
+		// (not come yet: its attributes keep the shape of its place)
+		ratio = attrRatio(b.Node)
 	case ok && nh > 0 && r.Control == "" && !noRatio && !(r.Media && b.Node.Is(atom.Audio)):
 		// A control has a natural size but no natural ratio: a textarea
 		// given a width keeps its rows' height (and an audio's controls
 		// theirs).
 		ratio = nw / nh
+	}
+	ratioW := ratio // what a height makes of the width
+	if keepsWidth(b) {
+		ratioW = 0
 	}
 	if b.Node != nil && b.Node.Is(atom.Img) && !ok {
 		// Not loaded (yet): the attributes' size if any, else nothing.
@@ -1079,8 +1089,8 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 	case hSet:
 		h = contentSize(b, sh, cbH, false)
 		w = nw
-		if ratio > 0 {
-			w = h * ratio
+		if ratioW > 0 {
+			w = h * ratioW
 		}
 	case r.Ratio > 0 && cbW >= 0 && !cw:
 		// No natural size: as wide as there's room for.
