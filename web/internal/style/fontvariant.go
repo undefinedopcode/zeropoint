@@ -167,7 +167,7 @@ func settingsValue(ss []FontSetting, features bool) string {
 	}
 	out := make([]string, len(ss))
 	for i, s := range ss {
-		out[i] = strconv.Quote(s.Tag)
+		out[i] = quote(s.Tag)
 		if !features || s.Value != 1 {
 			out[i] += " " + Num(float64(s.Value))
 		}

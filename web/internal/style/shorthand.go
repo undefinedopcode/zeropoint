@@ -470,18 +470,34 @@ func init() {
 	shorthands["list-style"] = shorthand{fixed("list-style-type", "list-style-position", "list-style-image"), func(v []css.Token, _ string) []longhand {
 		typ, pos, img := initial("list-style-type"), initial("list-style-position"), initial("list-style-image")
 		nones := 0
-		typeSet, imgSet := false, false
+		typeSet, imgSet, posSet := false, false, false
 		for _, w := range words(v) {
 			switch k := kw(w); {
 			case k == "none":
 				nones++
 			case k == "inside" || k == "outside":
-				pos = w
-			case w[0].Kind == css.URL || w[0].Kind == css.Function:
+				switch {
+				case !posSet:
+					pos, posSet = w, true
+				case !typeSet: // (a second one names a counter style)
+					typ, typeSet = w, true
+				default:
+					return nil
+				}
+			case w[0].Kind == css.URL || w[0].Kind == css.Function && !strings.EqualFold(w[0].Value, "symbols"):
+				if imgSet {
+					return nil
+				}
 				img, imgSet = w, true
 			default:
+				if typeSet {
+					return nil
+				}
 				typ, typeSet = w, true
 			}
+		}
+		if n := nones; n > 0 && (typeSet && imgSet || n > 1 && (typeSet || imgSet) || n > 2) {
+			return nil
 		}
 		// none sets whichever of type and image isn't otherwise given.
 		if nones > 0 {

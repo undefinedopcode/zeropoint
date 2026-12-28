@@ -597,7 +597,7 @@ func (b *builder) groupLabel(n *dom.Node, s *style.Style, deco []Deco) *Box {
 func (b *builder) generated(n *dom.Node, s *style.Style, pseudo string, deco []Deco) []*Box {
 	b.depth++
 	b.countersFor(nil, s)
-	txt := b.content(n, s.Content)
+	txt := b.content(n, s, s.Content)
 	b.leave()
 	b.depth--
 	box := &Box{Node: nil, Style: s, Pseudo: pseudo, Anonymous: true}
@@ -630,34 +630,34 @@ func (b *builder) generated(n *dom.Node, s *style.Style, pseudo string, deco []D
 	return []*Box{box}
 }
 
-// content is generated content's text.
-func (b *builder) content(n *dom.Node, items []style.ContentItem) string {
+// content is generated content's text, in a box of n's styled s.
+func (b *builder) content(n *dom.Node, s *style.Style, items []style.ContentItem) string {
 	var sb strings.Builder
 	for _, it := range items {
 		switch it.Kind {
 		case "text":
 			sb.WriteString(it.Text)
 		case "counter":
-			sb.WriteString(formatCounter(b.value(it.Name), it.Style))
+			sb.WriteString(it.Counter.Text(b.value(it.Name)))
 		case "counters":
 			vs := b.counters[it.Name]
 			if len(vs) == 0 {
-				sb.WriteString(formatCounter(0, it.Style))
+				sb.WriteString(it.Counter.Text(0))
 			}
 			for i, v := range vs {
 				if i > 0 {
 					sb.WriteString(it.Text)
 				}
-				sb.WriteString(formatCounter(v.v, it.Style))
+				sb.WriteString(it.Counter.Text(v.v))
 			}
 		case "open-quote":
-			sb.WriteString(quote(b.quotes, true))
+			sb.WriteString(quote(n, s, b.quotes, true))
 			b.quotes++
 		case "close-quote":
-			if b.quotes > 0 {
+			if b.quotes > 0 { // (one that closes nothing isn't there)
 				b.quotes--
+				sb.WriteString(quote(n, s, b.quotes, false))
 			}
-			sb.WriteString(quote(b.quotes, false))
 		case "no-open-quote":
 			b.quotes++
 		case "no-close-quote":
@@ -669,36 +669,19 @@ func (b *builder) content(n *dom.Node, items []style.ContentItem) string {
 	return sb.String()
 }
 
-func quote(depth int, open bool) string {
-	q := [][2]string{{"“", "”"}, {"‘", "’"}}[min(depth, 1)]
-	if open {
-		return q[0]
-	}
-	return q[1]
-}
-
 // marker makes a list item's marker box.
 func (b *builder) marker(n *dom.Node, s, ms *style.Style) *Box {
 	var txt string
 	if ms.Content != nil {
-		txt = b.content(n, ms.Content)
+		txt = b.content(n, ms, ms.Content)
 	} else {
-		v := b.value("list-item")
 		switch t := s.ListStyleType; {
 		case s.ListStyleString:
 			txt = t
-		case t == "disc":
-			txt = "• "
-		case t == "circle":
-			txt = "◦ "
 		case t == "square":
-			txt = "▪ "
-		case t == "disclosure-closed":
-			txt = "▸ "
-		case t == "disclosure-open":
-			txt = "▾ "
-		default:
-			txt = formatCounter(v, t) + ". "
+			txt = "▪ " // (drawn smaller than the counter's written)
+		case s.ListStyle != nil:
+			txt = s.ListStyle.Marker(b.value("list-item"))
 		}
 	}
 	if txt == "" {
@@ -932,76 +915,6 @@ func (b *builder) leave() {
 		}
 		b.counters[name] = st[:i]
 	}
-}
-
-// formatCounter writes v in a list style.
-func formatCounter(v int, t string) string {
-	switch t {
-	case "none":
-		return ""
-	case "disc":
-		return "•"
-	case "circle":
-		return "◦"
-	case "square":
-		return "▪"
-	case "disclosure-open":
-		return "▾"
-	case "disclosure-closed":
-		return "▸"
-	case "decimal-leading-zero":
-		if v >= 0 && v < 10 {
-			return "0" + strconv.Itoa(v)
-		}
-	case "lower-roman", "upper-roman":
-		if v > 0 && v < 4000 {
-			r := roman(v)
-			if t == "lower-roman" {
-				r = strings.ToLower(r)
-			}
-			return r
-		}
-	case "lower-alpha", "lower-latin", "upper-alpha", "upper-latin":
-		if v > 0 {
-			s := alpha(v, 'a', 26)
-			if strings.HasPrefix(t, "upper") {
-				s = strings.ToUpper(s)
-			}
-			return s
-		}
-	case "lower-greek":
-		if v > 0 {
-			return alpha(v, 'α', 24)
-		}
-	}
-	return strconv.Itoa(v)
-}
-
-func roman(v int) string {
-	vals := []int{1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1}
-	syms := []string{"M", "CM", "D", "CD", "C", "XC", "L", "XL", "X", "IX", "V", "IV", "I"}
-	var sb strings.Builder
-	for i, n := range vals {
-		for v >= n {
-			sb.WriteString(syms[i])
-			v -= n
-		}
-	}
-	return sb.String()
-}
-
-func alpha(v int, first rune, n int) string {
-	var rs []rune
-	for v > 0 {
-		v--
-		r := first + rune(v%n)
-		if first == 'α' && r >= 'ς' {
-			r++ // skip final sigma
-		}
-		rs = append([]rune{r}, rs...)
-		v /= n
-	}
-	return string(rs)
 }
 
 // ---------------------------------------------------- normalizing --

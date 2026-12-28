@@ -231,7 +231,7 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 		}
 		q := make([]string, len(s.Quotes))
 		for i, x := range s.Quotes {
-			q[i] = strconv.Quote(x)
+			q[i] = quote(x)
 		}
 		return strings.Join(q, " "), true
 	case "list-style-image":
@@ -712,7 +712,7 @@ func image(im *Image) string {
 	case im.text != "":
 		return im.text
 	case im.URL != "":
-		return "url(" + strconv.Quote(im.URL) + ")"
+		return "url(" + quote(im.URL) + ")"
 	case len(im.Gradient) > 0:
 		return serial(im.Gradient)
 	}
@@ -934,20 +934,26 @@ func contentText(items []ContentItem) (string, bool) {
 	for _, it := range items {
 		switch it.Kind {
 		case "text":
-			out = append(out, css.Token{Kind: css.String, Value: it.Text}.String())
+			out = append(out, quote(it.Text))
 		case "attr":
 			out = append(out, "attr("+it.Name+")")
 		case "counter", "counters":
-			v := it.Kind + "(" + it.Name
+			v := it.Kind + "(" + css.Serialize([]css.Token{{Kind: css.Ident, Value: it.Name}})
 			if it.Kind == "counters" {
-				v += ", " + css.Token{Kind: css.String, Value: it.Text}.String()
+				v += ", " + quote(it.Text)
 			}
 			if it.Style != "" && it.Style != "decimal" {
-				v += ", " + it.Style
+				if strings.HasPrefix(it.Style, "symbols(") {
+					v += ", " + it.Style
+				} else {
+					v += ", " + css.Serialize([]css.Token{{Kind: css.Ident, Value: it.Style}})
+				}
 			}
 			out = append(out, v+")")
 		case "open-quote", "close-quote", "no-open-quote", "no-close-quote":
 			out = append(out, it.Kind)
+		case "image":
+			out = append(out, image(it.Image))
 		default:
 			return "", false
 		}

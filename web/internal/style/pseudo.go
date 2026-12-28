@@ -96,6 +96,9 @@ func (c *Computed) GeneratedStyle(name string) *Style {
 	}
 	s := c.st.computePseudo(c.el, name, c.st.matched(c.el, name), c.Style)
 	itemized(s, c.Style, name)
+	if (name == "before" || name == "after") && s.Content == nil {
+		s.ContentNone = true
+	}
 	return s
 }
 

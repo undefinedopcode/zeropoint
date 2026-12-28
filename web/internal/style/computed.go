@@ -115,7 +115,7 @@ func valueIn(s *Style, p string, w, h float32, sized bool) (string, bool) {
 		return s.VerticalAlign.Length.String(), true
 	case "list-style-type":
 		if s.ListStyleString {
-			return strconv.Quote(s.ListStyleType), true
+			return quote(s.ListStyleType), true
 		}
 		return s.ListStyleType, true
 	case "list-style-position":

@@ -1,0 +1,66 @@
+decimal	3. 
+decimal-leading-zero	03. 
+arabic-indic	٣. 
+armenian	Գ. 
+upper-armenian	Գ. 
+lower-armenian	գ. 
+bengali	৩. 
+cambodian	៣. 
+khmer	៣. 
+cjk-decimal	三、
+devanagari	३. 
+georgian	გ. 
+gujarati	૩. 
+gurmukhi	੩. 
+hebrew	ג. 
+kannada	೩. 
+lao	໓. 
+malayalam	൩. 
+mongolian	᠓. 
+myanmar	၃. 
+oriya	୩. 
+persian	۳. 
+lower-roman	iii. 
+upper-roman	III. 
+tamil	௩. 
+telugu	౩. 
+thai	๓. 
+tibetan	༣. 
+lower-alpha	c. 
+lower-latin	c. 
+upper-alpha	C. 
+upper-latin	C. 
+lower-greek	γ. 
+hiragana	う、
+hiragana-iroha	は、
+katakana	ウ、
+katakana-iroha	ハ、
+disc	• 
+circle	◦ 
+square	■ 
+disclosure-open	▾ 
+disclosure-closed	▸ 
+cjk-earthly-branch	寅、
+cjk-heavenly-stem	丙、
+japanese-informal	三、
+japanese-formal	参、
+korean-hangul-formal	삼, 
+korean-hanja-informal	三, 
+korean-hanja-formal	參, 
+simp-chinese-informal	三、
+simp-chinese-formal	叁、
+trad-chinese-informal	三、
+trad-chinese-formal	參、
+ethiopic-numeric	፫/ 
+cjk-ideographic	三、
+nonesuch	3. 
+korean-hangul	3. 
+urdu	۳. 
+binary	3. 
+footnotes	3. 
+asterisks	3. 
+symbols("a" "b")	aa 
+symbols(cyclic "a" "b")	a 
+symbols(numeric "a" "b")	bb 
+symbols(fixed "a" "b")	3 
+symbols(alphabetic "a" "b")	aa 

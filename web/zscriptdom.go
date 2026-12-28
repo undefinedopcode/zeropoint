@@ -2113,6 +2113,9 @@ func (cs *computedStyle) value(prop string) string {
 		return sides4(vs[0], vs[1], vs[2], vs[3])
 	}
 	v, ok := style.Value(c.Style, prop)
+	if prop == "content" && v == "none" {
+		return "normal" // (none is for ::before and ::after)
+	}
 	if !ok {
 		// (a shorthand: from its longhands' values)
 		v, _ = style.ShorthandValue(prop, c.LogicalDir(), cs.value)

@@ -88,6 +88,7 @@ type Inherited struct {
 
 	ListStyleType     string // a keyword, or a quoted string's text with ListStyleString
 	ListStyleString   bool
+	ListStyle         *CounterStyle // the keyword's (nil: none, or a string)
 	ListStylePosition string
 	ListStyleImage    *Image
 	Quotes            []string // open, close pairs; nil for auto
@@ -451,7 +452,9 @@ type ContentItem struct {
 	Text  string // text, or counters()'s separator
 	Name  string // counter name
 	Style string // counter list style
-	Image *Image
+	// Counter is the counter style that is, in the element's tree.
+	Counter *CounterStyle
+	Image   *Image
 }
 
 // Counter is a counter name with a value.

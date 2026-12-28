@@ -988,24 +988,8 @@ func num(f float64) string {
 	return strconv.FormatFloat(f, 'f', -1, 64)
 }
 
-// quote writes s as a CSS string: in double quotes, " and \ escaped.
-func quote(s string) string {
-	var sb strings.Builder
-	sb.WriteByte('"')
-	for _, r := range s {
-		switch {
-		case r == '"' || r == '\\':
-			sb.WriteByte('\\')
-			sb.WriteRune(r)
-		case r < 0x20 || r == 0x7f:
-			sb.WriteString("\\" + strconv.FormatInt(int64(r), 16) + " ")
-		default:
-			sb.WriteRune(r)
-		}
-	}
-	sb.WriteByte('"')
-	return sb.String()
-}
+// quote writes s as a CSS string.
+func quote(s string) string { return css.Quote(s) }
 
 // Len is how many declarations it has; Item is the i'th's name.
 func (b *Block) Len() int { return len(b.Decls) }

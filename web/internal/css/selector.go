@@ -1822,7 +1822,7 @@ func (cp Compound) String() string {
 			}
 			sb.WriteString(s.Name)
 			if s.Op != "" {
-				sb.WriteString(s.Op + strconv.Quote(s.Value))
+				sb.WriteString(s.Op + Quote(s.Value))
 				if s.CaseI {
 					sb.WriteString(" i")
 				}

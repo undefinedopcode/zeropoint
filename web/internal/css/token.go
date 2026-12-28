@@ -71,7 +71,7 @@ func (t Token) String() string {
 	case Hash:
 		return "#" + t.Value
 	case String:
-		return strconv.Quote(t.Value)
+		return Quote(t.Value)
 	case URL:
 		return "url(" + t.Value + ")"
 	case URange:
@@ -659,4 +659,23 @@ func Block(ts []Token, i int) ([]Token, int) {
 		}
 	}
 	return ts[min(i+1, len(ts)):], len(ts)
+}
+
+// Quote writes s as a CSS string: in double quotes, " and \ escaped.
+func Quote(s string) string {
+	var sb strings.Builder
+	sb.WriteByte('"')
+	for _, r := range s {
+		switch {
+		case r == '"' || r == '\\':
+			sb.WriteByte('\\')
+			sb.WriteRune(r)
+		case r < 0x20 || r == 0x7f:
+			sb.WriteString("\\" + strconv.FormatInt(int64(r), 16) + " ")
+		default:
+			sb.WriteRune(r)
+		}
+	}
+	sb.WriteByte('"')
+	return sb.String()
 }

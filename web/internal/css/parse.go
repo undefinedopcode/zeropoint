@@ -21,6 +21,8 @@ type Sheet struct {
 	Functions []CustomFunction
 	// PositionTry are the @position-try rules, in order.
 	PositionTry []PositionTry
+	// CounterStyles are the @counter-style rules, in order.
+	CounterStyles []CounterStyle
 	// Layers are layer names in the order they were first named, which
 	// orders them in the cascade.
 	Layers []string
@@ -104,6 +106,27 @@ type PositionTry struct {
 	Layer int
 }
 
+// CounterStyle is an @counter-style rule: its name and descriptors.
+type CounterStyle struct {
+	Name  string
+	Decls []Decl
+	Media []MediaList
+	Layer int
+}
+
+// counterStyleName says whether ts can name an @counter-style.
+func counterStyleName(ts []Token) bool {
+	if len(ts) != 1 || ts[0].Kind != Ident {
+		return false
+	}
+	switch strings.ToLower(ts[0].Value) {
+	case "none", "default", "initial", "inherit", "unset", "revert", "revert-layer",
+		"decimal", "disc", "square", "circle", "disclosure-open", "disclosure-closed":
+		return false
+	}
+	return true
+}
+
 // PositionTryProp says whether an @position-try rule takes property
 // name: insets, margins, sizes, self-alignment, position-anchor and
 // position-area.
@@ -147,6 +170,9 @@ type Options struct {
 	// Supports answers @supports (prop: value) conditions; nil supports
 	// everything.
 	Supports func(prop string, value []Token) bool
+	// OwnCounters lets @counter-style define decimal, disc and the like,
+	// which only the browser's sheet may.
+	OwnCounters bool
 }
 
 // Parse parses a style sheet.
@@ -570,6 +596,11 @@ func (p *parser) atRule(ts []Token, i int, c ctx) int {
 				}
 			}
 			p.sheet.PositionTry = append(p.sheet.PositionTry, PositionTry{Name: pre[0].Value, Decls: kept, Media: c.media, Layer: c.layer})
+		}
+	case "counter-style":
+		if isBlock && (counterStyleName(pre) || p.opt.OwnCounters && len(pre) == 1) {
+			decls, _ := p.block(body, ctx{layer: -1}, nil)
+			p.sheet.CounterStyles = append(p.sheet.CounterStyles, CounterStyle{Name: pre[0].Value, Decls: decls, Media: c.media, Layer: c.layer})
 		}
 	case "keyframes", "-webkit-keyframes", "-moz-keyframes":
 		if isBlock && keyframesName(TrimWS(pre)) {

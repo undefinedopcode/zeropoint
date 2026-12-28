@@ -150,6 +150,10 @@ type Styler struct {
 	// tries are the @position-try rules by name (the one that wins: the
 	// later layer, unlayered last, then the later rule).
 	tries map[string]*tryRule
+	// docCounters are the document's @counter-style rules, counterStyles
+	// the styles made of them and the browser's, as they're asked for.
+	docCounters   map[string]*css.CounterStyle
+	counterStyles map[counterKey]*CounterStyle
 
 	// Metrics measures a font, for the units that are of it (ch, ex…);
 	// nil, or not ok, uses estimates. MetricsUsed says it was asked: what
@@ -381,6 +385,8 @@ type ruleSet struct {
 	slotted []*rule
 	parts   []*rule
 	n       int // (a sheet's: its rules, orders 0 to n-1)
+	// counters are a shadow tree's sheet's @counter-style rules.
+	counters map[string]*css.CounterStyle
 }
 
 var anyKey = []string{""}
@@ -713,6 +719,21 @@ func (st *Styler) build(sh *css.Sheet, origin Origin, base *url.URL, layer strin
 				st.docFrames[k.Name] = k
 			}
 		}
+	}
+	for i := range sh.CounterStyles {
+		r := &sh.CounterStyles[i]
+		name := counterName(r.Name)
+		if !holds(r.Media) || !wins(fmt.Sprintf("@counter-style %p ", scope), name, layerAt(r.Layer)) {
+			continue
+		}
+		in := &st.docCounters
+		if scoped {
+			in = &set.counters
+		}
+		if *in == nil {
+			*in = map[string]*css.CounterStyle{}
+		}
+		(*in)[name] = r
 	}
 	for _, pt := range sh.PositionTry {
 		ok := true
@@ -1866,6 +1887,7 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 	st.fixup(s, root || n != nil && n.State&dom.Fullscreen != 0 && s.Display.Kind == DisplayContents)
 	s.Grid = c.grid()
 	c.paintValues()
+	st.countersIn(n, s, parent)
 	return s
 }
 

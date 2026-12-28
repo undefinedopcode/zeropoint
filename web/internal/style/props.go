@@ -375,7 +375,11 @@ func init() {
 			return true
 		}
 		if len(v) == 1 && v[0].Kind == css.Ident {
-			c.s.ListStyleType, c.s.ListStyleString = strings.ToLower(v[0].Value), false
+			c.s.ListStyleType, c.s.ListStyleString = counterName(v[0].Value), false
+			return true
+		}
+		if _, name, ok := parseSymbols(v); ok {
+			c.s.ListStyleType, c.s.ListStyleString = name, false
 			return true
 		}
 		return false
@@ -1174,40 +1178,99 @@ func init() {
 				return true
 			}
 			var out []Counter
+			valued := false // (the last one has its value)
 			for i := 0; i < len(v); i++ {
 				t := v[i]
-				if t.Kind == css.Function && isMath(t.Value) {
-					_, next := css.Block(v, i)
-					n, ok := c.u.parseNumber(v[i:next])
-					if !ok || len(out) == 0 {
-						return false
-					}
-					out[len(out)-1].Value = int(math.Floor(n + 0.5))
-					i = next - 1
-					continue
-				}
+				n, ok := 0, false
 				switch t.Kind {
 				case css.Whitespace:
+					continue
 				case css.Ident:
-					out = append(out, Counter{Name: t.Value, Value: def})
+					name, ok := customName(v[i : i+1])
+					if !ok {
+						return false
+					}
+					out, valued = append(out, Counter{Name: name, Value: def}), false
+					continue
 				case css.Number:
-					if len(out) == 0 || !t.Int {
-						return false
-					}
-					out[len(out)-1].Value = int(t.Num)
+					n, ok = c.integer(v[i : i+1])
 				case css.Function:
-					// reversed(name)
-					if t.Value != "reversed" {
-						return false
-					}
-				case css.RParen:
-				default:
+					_, next := css.Block(v, i)
+					n, ok = c.integer(v[i:next])
+					i = next - 1
+				}
+				if !ok || len(out) == 0 || valued {
 					return false
 				}
+				out[len(out)-1].Value, valued = n, true
 			}
 			*get(c.s) = out
 			return true
 		}, field(get))
+	}
+	for name, def := range map[string]string{"counter-reset": "0", "counter-increment": "1", "counter-set": "0"} {
+		// (each with its value)
+		canonical[name] = func(v []css.Token) (string, bool) {
+			if _, ok := customName(v); !ok && len(v) == 1 {
+				return kw(v), true
+			}
+			var out []string
+			ws := words(v)
+			for i, w := range ws {
+				if len(w) == 1 && w[0].Kind == css.Ident {
+					out = append(out, css.Serialize(w))
+					if i+1 == len(ws) || ws[i+1][0].Kind == css.Ident {
+						out = append(out, def)
+					}
+				} else {
+					n := normalizer{}
+					n.tokens(w)
+					out = append(out, strings.TrimSpace(n.sb.String()))
+				}
+			}
+			return strings.Join(out, " "), true
+		}
+	}
+	canonical["content"] = canonicalContent
+	canonical["list-style"] = func(v []css.Token) (string, bool) {
+		// (the position, the image and the marker's style: none is
+		// whichever of these isn't there)
+		var pos, img, typ string
+		nones := 0
+		for _, w := range words(v) {
+			n := normalizer{keepCase: true}
+			n.tokens(w)
+			said := strings.TrimSpace(n.sb.String())
+			switch k := kw(w); {
+			case k == "none":
+				nones++
+			case (k == "inside" || k == "outside") && pos == "":
+				pos = k
+			case w[0].Kind == css.URL || w[0].Kind == css.Function && !strings.EqualFold(w[0].Value, "symbols"):
+				img = said
+			default:
+				if t, ok := canonical["list-style-type"](w); ok {
+					said = t
+				}
+				typ = said
+			}
+		}
+		if nones > 0 && img == "" && (typ != "" || nones > 1) {
+			img = "none"
+			nones--
+		}
+		if nones > 0 && typ == "" {
+			typ = "none"
+		}
+		return strings.Join(slices.DeleteFunc([]string{pos, img, typ}, func(s string) bool { return s == "" }), " "), true
+	}
+	canonical["quotes"] = func(v []css.Token) (string, bool) { return kw(v), kw(v) != "" }
+	canonical["list-style-type"] = func(v []css.Token) (string, bool) {
+		if len(v) == 1 && v[0].Kind == css.Ident {
+			return css.Serialize([]css.Token{{Kind: css.Ident, Value: counterName(v[0].Value)}}), true
+		}
+		_, name, ok := parseSymbols(v)
+		return name, ok
 	}
 	counters("counter-reset", 0, func(s *Style) *[]Counter { return &s.CounterReset })
 	counters("counter-increment", 1, func(s *Style) *[]Counter { return &s.CounterIncrement })
@@ -1860,7 +1923,6 @@ func (c *computer) position(v []css.Token) (Length, Length, bool) {
 
 // content reads the content property.
 func (c *computer) content(v []css.Token) bool {
-	alt := ""
 	switch kw(v) {
 	case "normal":
 		c.s.Content, c.s.ContentNone = nil, false
@@ -1870,16 +1932,29 @@ func (c *computer) content(v []css.Token) bool {
 		return true
 	}
 	// Alt text after a slash is only kept as said.
+	var alt []ContentItem
 	for i, t := range v {
 		if t.Is('/') {
-			if alt = said(css.TrimWS(v[i+1:])); alt == "" {
+			var ok bool
+			if alt, ok = c.contentItems(v[i+1:], true); !ok {
 				return false
 			}
 			v = v[:i]
 			break
 		}
 	}
-	var items []ContentItem
+	items, ok := c.contentItems(v, false)
+	if !ok {
+		return false
+	}
+	said, _ := contentText(alt)
+	c.s.Content, c.s.ContentNone, c.s.ContentAlt = items, false, said
+	return true
+}
+
+// contentItems is a list of content's items; alt text has only strings,
+// counters and attributes.
+func (c *computer) contentItems(v []css.Token, alt bool) (items []ContentItem, ok bool) {
 	for i := 0; i < len(v); i++ {
 		t := v[i]
 		switch t.Kind {
@@ -1887,70 +1962,135 @@ func (c *computer) content(v []css.Token) bool {
 		case css.String:
 			items = append(items, ContentItem{Kind: "text", Text: t.Value})
 		case css.URL:
+			if alt {
+				return nil, false
+			}
 			items = append(items, ContentItem{Kind: "image", Image: &Image{URL: c.resolveURL(t.Value)}})
 		case css.Ident:
 			switch k := strings.ToLower(t.Value); k {
 			case "open-quote", "close-quote", "no-open-quote", "no-close-quote":
+				if alt {
+					return nil, false
+				}
 				items = append(items, ContentItem{Kind: k})
 			default:
-				return false
+				return nil, false
 			}
 		case css.Function:
 			inner, next := css.Block(v, i)
 			args := css.SplitTop(inner, css.Comma)
-			switch t.Value {
+			switch strings.ToLower(t.Value) {
 			case "counter", "counters":
-				it := ContentItem{Kind: t.Value, Style: "decimal"}
-				n := 0
-				for _, a := range args {
-					a = css.TrimWS(a)
-					if len(a) != 1 {
-						return false
-					}
-					switch {
-					case n == 0 && a[0].Kind == css.Ident:
-						it.Name = a[0].Value
-					case n == 1 && t.Value == "counters" && a[0].Kind == css.String:
-						it.Text = a[0].Value
-					case a[0].Kind == css.Ident:
-						it.Style = strings.ToLower(a[0].Value)
-					default:
-						return false
-					}
-					n++
-				}
-				if it.Name == "" {
-					return false
+				it, ok := counterItem(strings.ToLower(t.Value), args)
+				if !ok {
+					return nil, false
 				}
 				items = append(items, it)
 			case "attr":
 				// attr(name): the element's attribute, filled in by the
 				// cascade (it knows the element).
+				a := css.TrimWS(inner)
 				if len(args) > 0 {
-					if a := css.TrimWS(args[0]); len(a) > 0 && a[0].Kind == css.Ident {
-						items = append(items, ContentItem{Kind: "attr", Name: strings.ToLower(a[0].Value)})
-					}
+					a = css.TrimWS(args[0])
 				}
-			case "url":
-				for _, a := range inner {
-					if a.Kind == css.String {
-						items = append(items, ContentItem{Kind: "image", Image: &Image{URL: c.resolveURL(a.Value)}})
-					}
+				if len(a) == 0 || a[0].Kind != css.Ident {
+					return nil, false
 				}
+				items = append(items, ContentItem{Kind: "attr", Name: strings.ToLower(a[0].Value)})
 			default:
+				if alt {
+					return nil, false
+				}
 				if im, ok := c.image(v[i:next]); ok && im != nil {
 					items = append(items, ContentItem{Kind: "image", Image: im})
 				} else {
-					return false
+					return nil, false
 				}
 			}
 			i = next - 1
 		default:
-			return false
+			return nil, false
 		}
 	}
-	c.s.Content, c.s.ContentNone, c.s.ContentAlt = items, false, alt
-	return true
+	return items, len(items) > 0
+}
+
+// counterItem is fn, counter() or counters(), of args.
+func counterItem(fn string, args [][]css.Token) (it ContentItem, ok bool) {
+	it = ContentItem{Kind: fn, Style: "decimal"}
+	if len(args) == 0 {
+		return it, false
+	}
+	if it.Name, ok = customName(args[0]); !ok {
+		return it, false
+	}
+	args = args[1:]
+	if fn == "counters" {
+		if len(args) == 0 {
+			return it, false
+		}
+		sep := css.TrimWS(args[0])
+		if len(sep) != 1 || sep[0].Kind != css.String {
+			return it, false
+		}
+		it.Text, args = sep[0].Value, args[1:]
+	}
+	switch len(args) {
+	case 0:
+		return it, true
+	case 1:
+		if name, ok := customName(args[0]); ok {
+			it.Style = counterName(name)
+			return it, true
+		}
+		_, it.Style, ok = parseSymbols(css.TrimWS(args[0]))
+		return it, ok
+	}
+	return it, false
+}
+
+// canonicalContent is content's value v with its counters as CSSOM writes
+// them: without the style that goes without saying.
+func canonicalContent(v []css.Token) (string, bool) {
+	if k := kw(v); k != "" {
+		return k, true
+	}
+	var out []css.Token
+	for i := 0; i < len(v); i++ {
+		t := v[i]
+		if t.Kind == css.Ident {
+			t.Value = strings.ToLower(t.Value)
+		}
+		if t.Kind != css.Function {
+			out = append(out, t)
+			continue
+		}
+		inner, next := css.Block(v, i)
+		it, ok := counterItem(strings.ToLower(t.Value), css.SplitTop(inner, css.Comma))
+		if k := strings.ToLower(t.Value); ok && (k == "counter" || k == "counters") {
+			s, _ := contentText([]ContentItem{it})
+			out = append(out, css.Tokenize(s)...)
+		} else {
+			out = append(out, v[i:next]...)
+		}
+		i = next - 1
+	}
+	n := normalizer{keepCase: true}
+	n.tokens(out)
+	return strings.TrimSpace(n.sb.String()), true
+}
+
+// customName is the name v is: any but none and the keywords every
+// property has.
+func customName(v []css.Token) (string, bool) {
+	if v = css.TrimWS(v); len(v) != 1 || v[0].Kind != css.Ident {
+		return "", false
+	}
+	switch strings.ToLower(v[0].Value) {
+	case "none", "default", "initial", "inherit", "unset", "revert", "revert-layer":
+		return "", false
+	}
+	return v[0].Value, true
 }
 
 // inDegrees is v with its angles in deg, as they're computed.
