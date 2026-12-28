@@ -56,6 +56,9 @@ var noscriptOnce = sync.OnceValue(func() *css.Sheet { return css.Parse("noscript
 func (z *Zero) newStyler(d *zeroDoc, w, h float32, dark bool, get style.Fetch) *style.Styler {
 	st := style.New(z.env(w, h, dark))
 	st.Metrics = func(f *style.Font) (style.FontUnits, bool) {
+		if d.fonts != nil {
+			d.fonts.drawn(z, d.url, *f, " ") // (measured, it's fetched, whether or not text is in it)
+		}
 		if z.viewed.ts == nil {
 			return style.FontUnits{}, false
 		}

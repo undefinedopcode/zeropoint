@@ -968,7 +968,7 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 		g := tg.groups[i]
 		r.W, r.H = innerW, rowH[i]
 		r.Lines, r.Baseline, r.LastBaseline = nil, -1, -1
-		r.rel[0], r.rel[1] = relOffset(r.Style, innerW, -1)
+		r.rel[0], r.rel[1] = relOffset(r, innerW, -1)
 		if g == nil {
 			r.X, r.Y = gx+hs, gy+rowY[i]
 			continue
@@ -985,7 +985,7 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 			g.X, g.Y, g.W = gx+hs, gy+rowY[first], innerW
 			g.H = rowY[last] + rowH[last] - rowY[first]
 			g.Lines, g.Baseline, g.LastBaseline = nil, -1, -1
-			g.rel[0], g.rel[1] = relOffset(g.Style, w, ownH)
+			g.rel[0], g.rel[1] = relOffset(g, w, ownH)
 		}
 		r.X, r.Y = 0, rowY[i]-rowY[first]
 	}

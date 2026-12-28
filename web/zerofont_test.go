@@ -143,6 +143,29 @@ span { display: inline-block; font: 40px P, sans-serif }
 	}
 }
 
+// A font that only sizes are measured in is fetched all the same, and they
+// go by it when it comes.
+func TestWebFontMeasured(t *testing.T) {
+	s := &site{pages: map[string]string{
+		"https://e.com/": `<!doctype html><style>@font-face { font-family: M; src: url(/f/inter.woff2) }
+div { font: 100px M, serif; height: 1px; width: 10ch }</style><div id=d></div>`,
+		"https://e.com/f/inter.woff2": fixture(t, "inter-vf.woff2"),
+	}}
+	z := NewZero(ZeroOptions{Fetcher: s})
+	z.Load("https://e.com/")
+	if !z.WaitLoaded(2 * time.Second) {
+		t.Fatal("not loaded")
+	}
+	var w float32
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		z.relayout()
+		if w = z.page.BoxOf(z.cur.dom.ByID("d")).W; w > 505 { // (serif's 0 is half an em)
+			return
+		}
+	}
+	t.Errorf("10ch is %g px wide", w)
+}
+
 func TestFontFaceRules(t *testing.T) {
 	sh := css.Parse(`@font-face { font-family: 'A B'; src: url("a.eot"), url(a.svg#x) format("svg"), local(A), url(a.woff2) format(woff2) tech(color-COLRv1), url(a.ttf); font-weight: bold; font-style: italic; font-stretch: condensed; font-display: swap; unicode-range: U+0-7F, U+4??; }`, css.Options{})
 	f := parseFontFace(style.FontFaceRule{FontFace: sh.FontFaces[0], Base: mustURL("https://e.com/css/")})

@@ -1,7 +1,5 @@
 min-height:stretch
 min-height:-webkit-fill-available
-width:min-content
-max-width:min-content
 gr width:calc-size(auto,size - 5px)
 re width:calc-size(auto,size - 5px)
 co height:calc-size(auto,size - 5px)
@@ -15,8 +13,6 @@ re max-width:calc-size(any,33px)
 height:calc-size(any,33px)
 min-height:calc-size(any,33px)
 re min-height:calc-size(any,33px)
-width:-webkit-min-content
-max-width:-webkit-min-content
 it width:calc-size(stretch, size - 5px)
 re width:calc-size(stretch, size - 5px)
 co height:calc-size(stretch, size - 5px)

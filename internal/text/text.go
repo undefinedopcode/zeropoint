@@ -1224,8 +1224,25 @@ func (s *System) Metrics(st Style) Metrics {
 			}
 			m.XHeight = face.LineMetric(font.XHeight) * scale
 			m.CapHeight = face.LineMetric(font.CapHeight) * scale
-			if g, ok := face.NominalGlyph('0'); ok {
-				m.Zero = face.HorizontalAdvance(g) * scale
+			tall := func(r rune) float32 { // (what a font that doesn't say is gone by)
+				if g, ok := face.NominalGlyph(r); ok {
+					if ext, ok := face.GlyphExtents(g); ok {
+						return ext.YBearing * scale
+					}
+				}
+				return 0
+			}
+			if m.XHeight <= 0 {
+				m.XHeight = tall('x')
+			}
+			if m.CapHeight <= 0 {
+				m.CapHeight = tall('H')
+			}
+			// (0 may be in another face: one with only some characters)
+			if zero := cmp.Or(fm.ResolveFace('0'), face); zero != nil {
+				if g, ok := zero.NominalGlyph('0'); ok {
+					m.Zero = zero.HorizontalAdvance(g) * st.Size / float32(zero.Upem())
+				}
 			}
 			if g, ok := face.NominalGlyph(' '); ok {
 				m.Space = face.HorizontalAdvance(g) * scale

@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -148,6 +149,7 @@ type Box struct {
 
 	// margin collapsing state (block layout)
 	top, bottom  mstrut
+	topAlone     mstrut // top, without its own bottom margin if that collapses through it
 	selfCollapse bool
 	ifc          *ifc    // inline content, kept between layouts of one tree
 	staticLine   *Line   // the line a positioned box in inline content was on
@@ -1204,6 +1206,13 @@ func hasEdges(b *Box) bool {
 // fontStyle is the text system's style for a computed font.
 func fontStyle(f style.Font) text.Style { return fontStyleWith(f, nil) }
 
+// alike are the families that stand in for one that isn't there.
+var alike = map[string]string{
+	"arial": "Helvetica", "helvetica": "Arial",
+	"times": "Times New Roman", "times new roman": "Times",
+	"courier": "Courier New", "courier new": "Courier",
+}
+
 // fontStyleWith is fontStyle, with the page's web fonts (web gives the
 // text system's family for a CSS one it has).
 func fontStyleWith(f style.Font, web func(string) string) text.Style {
@@ -1219,17 +1228,23 @@ func fontStyleWith(f style.Font, web func(string) string) text.Style {
 			n = "Times New Roman"
 		case "sans-serif":
 			n = "Arial"
-		case "system-ui", "-apple-system", "blinkmacsystemfont", "ui-sans-serif":
+		case "system-ui":
 			n = "sans-serif"
-		case "ui-monospace":
-			n = "monospace"
-		case "ui-serif":
-			n = "Times New Roman"
+		case "-apple-system", "blinkmacsystemfont":
+			if runtime.GOOS != "darwin" {
+				continue // (Chrome knows them on macOS alone, and the ui- ones nowhere)
+			}
+			n = "sans-serif"
+		case "math":
+			n = "Latin Modern Math"
 		}
 		fams = append(fams, n)
+		if other := alike[strings.ToLower(n)]; other != "" {
+			fams = append(fams, other)
+		}
 	}
-	if len(fams) == 0 {
-		fams = []string{"Times New Roman"}
+	if len(fams) == 0 || fams[len(fams)-1] != "Times New Roman" {
+		fams = append(fams, "Times New Roman") // (Chrome's standard font, when it has none of them)
 	}
 	st := text.Style{Family: strings.Join(fams, ","), Size: f.Size, Exact: true, Italic: f.Style != "normal",
 		Features: f.OpenTypeFeatures()}

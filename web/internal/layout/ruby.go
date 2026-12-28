@@ -158,7 +158,7 @@ func (l *Layout) rubies(it *ifc, w, cbH float32, narrow bool) {
 		n.forced = &[2]float32{max(0, wide-n.M[1]-n.M[3]-n.B[1]-n.B[3]-n.P[1]-n.P[3]), -1}
 		l.block(n, wide, cbH, false, nil, 0, 0)
 		n.forced = nil
-		n.rel[0], n.rel[1] = relOffset(n.Style, w, cbH)
+		n.rel[0], n.rel[1] = relOffset(n, w, cbH)
 		noteLines(n, l.metrics(n.Style))
 	}
 }

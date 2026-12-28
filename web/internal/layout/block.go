@@ -625,7 +625,7 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 	}
 
 	collapseTop := !isRoot && b.B[0] == 0 && b.P[0] == 0
-	collapseBottom := !isRoot && b.B[2] == 0 && b.P[2] == 0 && s.Height.IsAuto()
+	collapseBottom := !isRoot && b.B[2] == 0 && b.P[2] == 0 && (s.Height.IsAuto() || s.Height.HasPct() && ownH < 0)
 
 	var contentH float32
 	switch {
@@ -664,8 +664,9 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 		}
 		empty := contentH == 0 && !anyLine(b)
 		b.top, b.bottom = b.strut(0), b.strut(2)
-		b.selfCollapse = empty && collapseTop && collapseBottom && zeroMinH(b)
+		b.selfCollapse = empty && collapseTop && through(b)
 		if b.selfCollapse {
+			b.topAlone = b.top
 			b.top = b.top.join(b.bottom)
 		}
 		l.outOfFlowChildren(b, w, pct, 0)
@@ -702,6 +703,9 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 			contentH = ownH
 		} else {
 			contentH = l.clampH(b, contentH, cbH)
+			if collapseBottom && !b.selfCollapse && abs32(contentH-nat) > eps {
+				b.bottom = b.strut(2) // (what's in it doesn't end where it does)
+			}
 		}
 		if keyword(s.Height) || keyword(s.MinHeight) || keyword(s.MaxHeight) {
 			if b.forced == nil || b.forced[1] < 0 || isAbs(b) && !keyword(s.Height) {
@@ -724,7 +728,7 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 	}
 	if b.selfCollapse && b.H > 0 {
 		b.selfCollapse = false
-		b.top, b.bottom = b.strut(0), b.strut(2)
+		b.top, b.bottom = b.topAlone, b.strut(2)
 	}
 	// An inline-block's baseline is its last line's, unless it clips.
 	if b.Kind == Atomic && (s.OverflowX != "visible" || s.OverflowY != "visible") && !isFlex(b) && !isGrid(b) && !isTable(b) {
@@ -756,7 +760,7 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 			}
 		}
 	}
-	b.rel[0], b.rel[1] = relOffset(s, cbW, realH(b, cbH))
+	b.rel[0], b.rel[1] = relOffset(b, cbW, realH(b, cbH))
 	if keep {
 		l.remember(b, key)
 	}
@@ -796,9 +800,12 @@ func (l *Layout) clampH(b *Box, h, cbH float32) float32 {
 	return h
 }
 
-func zeroMinH(b *Box) bool {
-	m := b.Style.MinHeight
-	return m.Kind != style.Fixed || m.Resolve(0) == 0 && !m.HasPct()
+// through says whether b's own margins may meet through it, if there's
+// nothing in it: no edge at its bottom, and no height it's given but 0. (Or a
+// percentage, which may be nothing: it's looked at again once it's laid out.)
+func through(b *Box) bool {
+	zero := func(l style.Length) bool { return l.Kind != style.Fixed || l.HasPct() || l.Resolve(0) == 0 }
+	return b.B[2] == 0 && b.P[2] == 0 && zero(b.Style.Height) && zero(b.Style.MinHeight)
 }
 
 // firstLine says whether there's a line in b, however deep, for its
@@ -986,7 +993,11 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 			}
 			got := top
 			if !atTop {
-				got = top + cursor + pending.join(said(c.top)).v()
+				m := c.top
+				if c.selfCollapse && c.inPieces == nil {
+					m = c.topAlone // (as if it had a bottom edge)
+				}
+				got = top + cursor + pending.join(said(m)).v()
 			}
 			c.Y = got
 			if try > 0 || abs32(got-rel) <= eps || len(fc.list) == 0 {
@@ -1005,7 +1016,8 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 			// Clearance: c's margins don't collapse with what's above.
 			atTop = false
 			if c.selfCollapse {
-				cursor = c.Y - top
+				// (what's next goes from where its margins began)
+				cursor = c.Y - top - said(c.topAlone).v()
 				pending = ctop
 			} else {
 				cursor = c.Y - top + c.H
@@ -1044,7 +1056,8 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 		// Nothing but margins: they collapse through b if it's empty.
 		b.top = topStrut
 		b.bottom = b.strut(2)
-		b.selfCollapse = collapseTop && collapseBottom && zeroMinH(b)
+		b.selfCollapse = collapseTop && through(b)
+		b.topAlone = b.top
 		if b.selfCollapse {
 			b.top = b.top.join(b.bottom)
 		} else if !collapseTop {
@@ -1511,7 +1524,7 @@ func place(b *Box, ox, oy float32) bool {
 				// (one in relatively positioned inline boxes goes with them)
 				var dx, dy float32
 				for _, in := range c.inPieces {
-					x, y := relOffset(in.Style, cbW, inlineH(b))
+					x, y := relOffset(in, cbW, inlineH(b))
 					dx, dy = dx+x, dy+y
 				}
 				place(c, b.X+dx, b.Y+dy)

@@ -1046,7 +1046,7 @@ func (l *Layout) atomic(b *Box, w, cbH float32) {
 	}
 	// Relatively positioned, it moves by percentages of its
 	// containing block's height too, when that's definite.
-	b.rel[0], b.rel[1] = relOffset(b.Style, w, realH(b, cbH))
+	b.rel[0], b.rel[1] = relOffset(b, w, realH(b, cbH))
 }
 
 // lines breaks and builds the line boxes of content w wide, each as

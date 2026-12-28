@@ -30,6 +30,12 @@ func stickyIn(b *Box) *Box {
 	return nil
 }
 
+// rtlIn says whether the block (or table) b is in goes right to left.
+func rtlIn(b *Box) bool {
+	in := stickyIn(b)
+	return in != nil && rtl(in)
+}
+
 // stickyScroller is what b sticks to the view of across (axis 0) or down,
 // and whether it's the viewport, with b in a box fixed in it.
 func (pg *Page) stickyScroller(b *Box, axis int) (sc *Box, fixed bool) {

@@ -23,12 +23,15 @@ func isAbs(b *Box) bool {
 // relOffset is how far a relatively positioned box moves: by left (or
 // else right) and top (or else bottom), percentages of its containing
 // block (cbH < 0: unknown, so vertical percentages are 0).
-func relOffset(s *style.Style, cbW, cbH float32) (dx, dy float32) {
+func relOffset(b *Box, cbW, cbH float32) (dx, dy float32) {
+	s := b.Style
 	if s.Position != "relative" {
 		return 0, 0
 	}
 	in := s.Inset
 	switch {
+	case !in[3].IsAuto() && !in[1].IsAuto() && rtlIn(b): // (right wins)
+		dx = -in[1].Resolve(cbW)
 	case !in[3].IsAuto():
 		dx = in[3].Resolve(cbW)
 	case !in[1].IsAuto():
@@ -59,7 +62,7 @@ func inlineShift(x *Box, cbW float32) (dx, dy float32) {
 	cbH := inlineH(in)
 	for ; x != nil && x.Kind != Block && x.Kind != Atomic; x = x.Parent {
 		if x.Kind == Inline && x.Style.Position == "relative" {
-			a, b := relOffset(x.Style, cbW, cbH)
+			a, b := relOffset(x, cbW, cbH)
 			dx, dy = dx+a, dy+b
 		}
 	}
@@ -423,6 +426,13 @@ func (l *Layout) absoluteIn(b *Box, cx, cy, cw, ch float32) {
 	if lok && rok {
 		free := cw - left - right - w - hz - b.M[1] - b.M[3]
 		la, ra := s.Margin[3].IsAuto(), s.Margin[1].IsAuto()
+		if la || ra {
+			// (insets that cross leave no room, where the start one is)
+			free = max(0, cw-left-right) - w - hz - b.M[1] - b.M[3]
+			if cbRTL {
+				left += min(0, cw-left-right)
+			}
+		}
 		switch {
 		case la && ra:
 			if free >= 0 {
@@ -458,13 +468,12 @@ func (l *Layout) absoluteIn(b *Box, cx, cy, cw, ch float32) {
 	if tok && bok {
 		free := ch - top - bottom - b.H - b.M[0] - b.M[2]
 		ta, ba := s.Margin[0].IsAuto(), s.Margin[2].IsAuto()
+		if ta || ba {
+			free = max(0, ch-top-bottom) - b.H - b.M[0] - b.M[2]
+		}
 		switch {
 		case ta && ba:
-			if free >= 0 {
-				b.M[0], b.M[2] = free/2, free/2
-			} else {
-				b.M[2] = free
-			}
+			b.M[0], b.M[2] = free/2, free/2 // (below 0 too)
 		case ta:
 			b.M[0] = free
 		case ba:
