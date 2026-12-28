@@ -54,3 +54,44 @@ func TestColumnHeights(t *testing.T) {
 		}
 	}
 }
+
+// A picture with a percentage width or max-width gives way in flex
+// containers in flex containers: it doesn't hold them open at its size.
+func TestPicturesGiveWay(t *testing.T) {
+	const img = `<canvas id=a width=500 height=500 style="max-width:100%"></canvas>`
+	for _, c := range []struct{ name, html string }{
+		{"in a row in a row", `<div style="display:flex;flex:1 1 auto">` + img + `</div>`},
+		{"in a column in a row", `<div style="display:flex;flex-direction:column;flex:1 1 auto">` + img + `</div>`},
+		{"in lines in a row", `<div style="display:flex;flex-wrap:wrap;flex:1 1 auto">` + img + `</div>`},
+	} {
+		p, doc := lay(t, page+`<div style="display:flex;width:100px">`+c.html+`</div>`, 600)
+		if r, _ := p.RectOf(doc.ByID("a")); !near(r[2], 100) || !near(r[3], 100) {
+			t.Errorf("%s: %g by %g; want 100 by 100", c.name, r[2], r[3])
+		}
+	}
+	// Its limits along the line hold it once it's flexed, not before.
+	p, doc := lay(t, page+`<div style="display:flex;width:100px"><canvas id=a width=1 height=1 style="min-width:60px;flex:1 0 auto"></canvas><i style="flex:1 0 1px"></i></div>`, 600)
+	if r, _ := p.RectOf(doc.ByID("a")); !near(r[2], 60) {
+		t.Errorf("a growing picture is %g wide; want 60", r[2])
+	}
+}
+
+// A safe alignment keeps a grid's item from sticking out before its area,
+// and white space alone is no item, even where it's kept.
+func TestSafeGridItems(t *testing.T) {
+	for _, c := range []struct {
+		css  string
+		x, y float32
+	}{{"align-self:end;justify-self:end", -30, -20}, {"align-self:safe end;justify-self:safe center", 0, 0}, {"align-self:safe center", 0, 0}} {
+		p, doc := lay(t, page+`<div id=c style="display:grid;grid:100%/100%;width:60px;height:30px"><div id=a style="width:90px;height:50px;`+c.css+`"></div></div>`, 600)
+		a, _ := p.RectOf(doc.ByID("c"))
+		b, _ := p.RectOf(doc.ByID("a"))
+		if !near(b[0]-a[0], c.x) || !near(b[1]-a[1], c.y) {
+			t.Errorf("%s: at %g, %g; want %g, %g", c.css, b[0]-a[0], b[1]-a[1], c.x, c.y)
+		}
+	}
+	p, doc := lay(t, page+"<div id=c style='display:flex;white-space:pre'><div></div> \n <div></div></div>", 600)
+	if n := len(p.BoxOf(doc.ByID("c")).Children); n != 2 {
+		t.Errorf("%d items; want 2", n)
+	}
+}

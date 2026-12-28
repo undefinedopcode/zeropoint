@@ -83,6 +83,7 @@ func turnGrid(root *zl.Node) {
 	s.AutoColumns, s.AutoRows = s.AutoRows, s.AutoColumns
 	s.AlignItems, s.JustifyItems = s.JustifyItems, s.AlignItems
 	s.AlignContent, s.JustifyContent = s.JustifyContent, s.AlignContent
+	s.SafeItems, s.SafeJustifyItems = s.SafeJustifyItems, s.SafeItems
 	s.Gap[0], s.Gap[1] = s.Gap[1], s.Gap[0]
 	s.FlowColumn = !s.FlowColumn
 	s.AutoFit[0], s.AutoFit[1] = s.AutoFit[1], s.AutoFit[0]
@@ -90,6 +91,7 @@ func turnGrid(root *zl.Node) {
 		cs := &c.Style
 		cs.Column, cs.Row = cs.Row, cs.Column
 		cs.AlignSelf, cs.JustifySelf = cs.JustifySelf, cs.AlignSelf
+		cs.SafeSelf, cs.SafeJustifySelf = cs.SafeJustifySelf, cs.SafeSelf
 	}
 }
 
@@ -344,7 +346,7 @@ func (l *Layout) itemStyle(c *Box, cw, ew, ch float32, flex bool) zl.Style {
 	}
 	st.Overflow = [2]zl.Overflow{overflowOf(s.OverflowX), overflowOf(s.OverflowY)}
 	st.AlignSelf, st.SafeSelf = alignOf(s.AlignSelf), safely(s.AlignSelf)
-	st.JustifySelf = alignOf(s.JustifySelf)
+	st.JustifySelf, st.SafeJustifySelf = alignOf(s.JustifySelf), safely(s.JustifySelf)
 	for _, a := range []struct {
 		self *zl.Align
 		says string
@@ -446,7 +448,9 @@ func (l *Layout) itemStyle(c *Box, cw, ew, ch float32, flex bool) zl.Style {
 		case b.Kind == style.MinContent || b.Kind == style.MaxContent || b.Kind == style.FitContent:
 			// content: size from what's in it
 			st.Basis = zl.Auto
-			if flexColumn(c.Parent) {
+			if c.Replaced != nil && c.Replaced.Control == "" {
+				st.ByContent = true // (its size still says the least it is)
+			} else if flexColumn(c.Parent) {
 				st.Size[1] = zl.Auto
 			} else {
 				st.Size[0] = zl.Auto
@@ -505,6 +509,7 @@ func containerStyle(b *Box, w, h, cbH float32) zl.Style {
 	st.AlignContent = contentOf(s.AlignContent)
 	st.JustifyContent = contentOf(justify)
 	st.SafeJustify, st.SafeContent, st.SafeItems = safely(justify), safely(s.AlignContent), safely(align)
+	st.SafeJustifyItems = safely(s.JustifyItems)
 	if isFlex(b) {
 		if j := lastWord(justify); j == "left" || j == "right" {
 			// (along a column of a horizontal flow, they're the start; of
@@ -548,16 +553,19 @@ func (l *Layout) measureItem(c *Box, cb *float32, ch float32) zl.MeasureFunc {
 		kw, kh := known[0]-hz, known[1]-vt
 		if c.Replaced != nil {
 			if s := c.Style; isFlex(c.Parent) && c.Replaced.Control == "" {
-				// The least it is along the line is its content's size,
-				// whatever size it's given there (css-flexbox 4.5).
-				st := *s
-				switch i := flexAxis(c.Parent); {
-				case !isNaN(known[i]) || !avail[i].IsMinContent():
-				case i == 0 && !s.Width.IsAuto():
-					st.Width = style.Length{Kind: style.Auto}
-					c.Style = &st
-				case i == 1 && !s.Height.IsAuto():
-					st.Height = style.Length{Kind: style.Auto}
+				// What it's asked along the line is its content's size,
+				// whatever size it's given there (css-flexbox 4.5, 9.2):
+				// the engine sees to that, and to its limits.
+				auto, none := style.Length{Kind: style.Auto}, style.Length{Kind: style.None}
+				if i := flexAxis(c.Parent); isNaN(known[i]) {
+					st := *s
+					if i == 0 {
+						if st.MinWidth, st.MaxWidth = auto, none; cw >= 0 || !s.Width.HasPct() {
+							st.Width = auto
+						}
+					} else {
+						st.Height, st.MinHeight, st.MaxHeight = auto, auto, none
+					}
 					c.Style = &st
 				}
 				defer func() { c.Style = s }()
@@ -568,7 +576,7 @@ func (l *Layout) measureItem(c *Box, cb *float32, ch float32) zl.MeasureFunc {
 			// aspect-ratio gives one: a stretched input stays its height.
 			ratio := float32(0)
 			r := c.Replaced
-			shapeless := r.NoRatio && (!r.Loaded || c.Node != nil && c.Node.Namespace == "svg")
+			shapeless := r.Shapeless || r.NoRatio && (!r.Loaded || c.Node != nil && c.Node.Namespace == "svg")
 			switch {
 			case c.Style.AspectRatio > 0 && !(c.Style.AspectAuto && w > 0 && h > 0 && !shapeless && r.Control == ""):
 				ratio = c.Style.AspectRatio
@@ -1405,8 +1413,19 @@ func (l *Layout) flexGridPreferred(b *Box) (mn, mx float32) {
 		if i == 0 && isFlex(b) && flexColumn(b) && wraps(b) {
 			h = -1 // (its least is its widest item's, on however many lines)
 		}
-		root, _, _ := l.engineTree(b, -1, h, h, -1)
+		root, kids, _ := l.engineTree(b, -1, h, h, -1)
 		root.Style.Size[0] = zl.Auto
+		if i == 0 && isFlex(b) {
+			// Pictures sized by a percentage give way: they take no room
+			// at the least (gives).
+			for j, c := range kids {
+				if _, ok := gives(c, true); ok && c.Replaced.Control == "" {
+					st := &root.Children[j].Style
+					st.Size[0] = zl.Length(c.B[1] + c.B[3] + c.P[1] + c.P[3])
+					st.Basis, st.ByContent = zl.Auto, false
+				}
+			}
+		}
 		w := zl.ComputeWidth(root, a)
 		if i == 0 {
 			mn = w
@@ -1459,7 +1478,12 @@ func (l *Layout) keywordHeights(c *Box, st *zl.Style, cw, ch, room, add float32)
 				h := l.ownHeight(c, cw, ch, room)
 				of, add = func(style.Length) float32 { return h }, c.B[0]+c.B[2]+c.P[0]+c.P[2]
 			} else if of == nil {
+				s := c.Style // (without the limits themselves)
+				st := *s
+				st.MinHeight, st.MaxHeight = style.Length{Kind: style.Auto}, style.Length{Kind: style.None}
+				c.Style = &st
 				of = l.heightsDown(c, cw, ch, room)
+				c.Style = s
 			}
 			d := zl.Length(of(v) + add)
 			if i == 0 {

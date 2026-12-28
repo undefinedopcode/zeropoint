@@ -427,7 +427,8 @@ func flexBaseSizes(c *flexConsts, avail [2]AvailableSpace, items []*flexItem) {
 
 		known := withAxis(it.size, main, none)
 		known[cross] = mClamp(known[cross], it.minSize[cross], it.maxSize[cross])
-		if it.alignSelf == AlignStretch && !some(known[cross]) {
+		if it.alignSelf == AlignStretch && !some(known[cross]) && (!c.isRow || some(crossParent) && !c.isWrap) {
+			// (how tall a line will be isn't known, but a row's only one's)
 			known[cross] = crossAvail.Value()
 		}
 

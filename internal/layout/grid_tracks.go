@@ -163,6 +163,7 @@ type gridItem struct {
 	margin      Edges
 	alignSelf   Align
 	justifySelf Align
+	safe        [2]bool // it's not to stick out before its area
 
 	crossesFlex      [2]bool
 	crossesIntrinsic [2]bool

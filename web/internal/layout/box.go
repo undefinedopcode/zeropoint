@@ -260,6 +260,8 @@ type Replaced struct {
 	Ratio float32
 	// NoRatio: its default size says nothing of its shape (an iframe's).
 	NoRatio bool
+	// Shapeless: its picture has come, and has neither a size nor a shape.
+	Shapeless bool
 	// Failed: the image couldn't be loaded; its alt text is shown
 	// instead.
 	Failed bool
@@ -1163,6 +1165,7 @@ func normalize(b *Box) {
 		return
 	}
 	var out, run []*Box
+	fg := b.Style != nil && (isFlex(b) || isGrid(b))
 	flush := func() {
 		var inline []*Box
 		for _, c := range run {
@@ -1170,7 +1173,7 @@ func normalize(b *Box) {
 				inline = append(inline, c)
 			}
 		}
-		if len(inline) == 0 || collapsible(inline) && !slices.ContainsFunc(inline, func(c *Box) bool { return c.Kind == Inline }) {
+		if len(inline) == 0 || fg && onlySpace(inline) || collapsible(inline) && !slices.ContainsFunc(inline, func(c *Box) bool { return c.Kind == Inline }) {
 			// Floats and positioned boxes between blocks, with nothing
 			// but white space round them, are children of b. (An inline
 			// box, empty, still has a place; and there may be such in it.)
@@ -1195,7 +1198,6 @@ func normalize(b *Box) {
 		}
 		run = nil
 	}
-	fg := b.Style != nil && (isFlex(b) || isGrid(b))
 	for _, c := range flat {
 		if fg && b.Style.Display.WebkitBox && c.Kind == Text && collapsible([]*Box{c}) {
 			continue // (white space between an old box's inline children is nothing)
@@ -1213,6 +1215,17 @@ func normalize(b *Box) {
 	}
 	flush()
 	b.Children = out
+}
+
+// onlySpace says whether bs are text with nothing but white space in it: no
+// item of a flex or grid container, even where it would be kept.
+func onlySpace(bs []*Box) bool {
+	for _, b := range bs {
+		if b.Kind != Text || strings.ContainsFunc(b.Text, func(r rune) bool { return !isSpace(r) }) {
+			return false
+		}
+	}
+	return true
 }
 
 func outOfFlow(b *Box) bool {

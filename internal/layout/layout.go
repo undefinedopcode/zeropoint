@@ -280,6 +280,8 @@ type Style struct {
 	// SafeJustify, SafeContent and SafeSelf (an item's, and what a
 	// container's items have) start at the start where there's no room.
 	SafeJustify, SafeContent, SafeItems, SafeSelf bool
+	// SafeJustifySelf and SafeJustifyItems are the same along a grid's rows.
+	SafeJustifySelf, SafeJustifyItems bool
 	// NoStretch: the item isn't stretched, for all that its size is auto.
 	NoStretch bool
 	// ByContent: the item's flex-basis has it go by what's in it, whatever

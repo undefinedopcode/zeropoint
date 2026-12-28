@@ -764,7 +764,14 @@ func gridLayout(n *Node, in input) output {
 			continue
 		}
 		places = append(places, [2]ozLine{lineOf(c.Style.Column), lineOf(c.Style.Row)})
-		items = append(items, newGridItem(c, i, alignItems, justifyItems))
+		it := newGridItem(c, i, alignItems, justifyItems)
+		if it.safe = [2]bool{c.Style.SafeJustifySelf, c.Style.SafeSelf}; c.Style.JustifySelf == AlignNormal {
+			it.safe[0] = s.SafeJustifyItems
+		}
+		if c.Style.AlignSelf == AlignNormal {
+			it.safe[1] = s.SafeItems
+		}
+		items = append(items, it)
 	}
 
 	// Estimate the grid's size from the definitely placed items.
@@ -1146,6 +1153,11 @@ func positionItem(it *gridItem, area Rect, parentScrolls bool) Rect {
 			addStartEnd(&m, i, free/2, free/2)
 		case s:
 			addStartEnd(&m, i, free, 0)
+		}
+	}
+	for i := range 2 {
+		if s, e := startEnd(m, i); it.safe[i] && final[i]+s+e > cb[i] {
+			align[i] = AlignStart
 		}
 	}
 	x := alignInArea(area.Left, area.Right, align[0], final[0], m.Left, m.Right)

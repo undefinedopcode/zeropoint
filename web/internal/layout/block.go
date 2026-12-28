@@ -1328,6 +1328,8 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 			r.Loaded = true
 			if l.Unsized != nil {
 				r.Ratio, unsized = l.Unsized(r.URL) // (as wide as there's room for)
+				r.Shapeless = unsized && r.Ratio == 0
+				noRatio = r.Shapeless
 			}
 			if stands {
 				nw, nh = nh, nw
