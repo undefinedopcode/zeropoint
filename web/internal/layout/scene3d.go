@@ -163,6 +163,7 @@ func (pt *painter) planes(b *Box, ps *[]*plane) {
 		}
 	}
 	ls := pt.layersOf(b)
+	defer pt.began(&layers{})()
 	own(func() { pt.frame(b, func() { pt.own(b) }) })
 	for _, c := range ls.neg {
 		layer(c, true)

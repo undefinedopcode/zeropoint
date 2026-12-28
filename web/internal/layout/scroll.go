@@ -467,6 +467,15 @@ func (o *overflow) of(c *Box) extents {
 	return a
 }
 
+// clipRoom says whether a box styled s clips what's in it with room round
+// it (overflow-clip-margin).
+func clipRoom(s *style.Style) bool {
+	if m := s.SaidValue("overflow-clip-margin"); m == "" || m == "0px" {
+		return false
+	}
+	return s.OverflowX == "clip" && s.OverflowY == "clip" || holdsPaint(s) && s.OverflowX == "visible" && s.OverflowY == "visible"
+}
+
 // whole is of, c's own transform left out (kept till c, or what's in it,
 // is laid out or restyled).
 func (o *overflow) whole(c *Box) extents {
@@ -478,13 +487,17 @@ func (o *overflow) whole(c *Box) extents {
 		a = nowhere
 	}
 	if s := c.Style; s != nil && c.Replaced == nil && !skips(c) &&
-		(c.Kind == Inline || c.Parent == nil || !apartFrom(s)) { // (what sticks out of a contained box can't be scrolled to)
+		(c.Kind == Inline || c.Parent == nil || !apartFrom(s) || clipRoom(s)) { // (what sticks out of a contained box can't be scrolled to)
 		ox, oy := s.OverflowX != "visible", s.OverflowY != "visible"
+		roomy := clipRoom(s)
 		if viewports(c) {
 			ox, oy = false, false
+		} else if roomy {
+			ox, oy = true, true
 		}
-		// (what's placed further out gets out of one that clips)
-		if in := nowhere; !ox || !oy || (c.sig == 0 || c.abs) && !s.Positioned() && !HoldsFixed(s) {
+		// (what's placed further out gets out of one that clips, and its
+		// margin's room shows what's in it)
+		if in := nowhere; !ox || !oy || roomy || (c.sig == 0 || c.abs) && !s.Positioned() && !HoldsFixed(s) {
 			o.each(c, func(k extents) { in = in.with(k) })
 			x, y, w, h, _ := clipArea(c)
 			if ox {

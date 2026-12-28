@@ -105,6 +105,7 @@ func (pt *painter) inlineStack(b *Box) {
 		}
 		defer func() { pt.grouped = was }()
 	}
+	defer pt.began(ls)()
 	for _, c := range ls.neg {
 		pt.stacking(c)
 	}

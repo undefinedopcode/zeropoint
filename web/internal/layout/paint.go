@@ -57,6 +57,7 @@ type painter struct {
 	ink bool
 	// outlines are drawn after the stacking context they're in.
 	outlines []func()
+	over     *overs
 	outlined map[placed]bool // the inline boxes whose are
 
 	// Capturing a view transition's named elements (capture.go): grab
@@ -783,6 +784,7 @@ func (pt *painter) stackingIn(b *Box) {
 		pt.outlines = outlines
 	}()
 	ls := pt.layersOf(b)
+	defer pt.began(ls)()
 	pt.frame(b, func() {
 		pt.own(b)
 	})
@@ -791,28 +793,108 @@ func (pt *painter) stackingIn(b *Box) {
 	}
 	pt.frame(b, func() {
 		pt.inside(b, func() { pt.flow(b) })
-		pt.scrollbar(b)
 	})
 	pt.above(ls)
+	pt.over = nil
+	pt.frame(b, func() { pt.scrollbar(b) }) // (over all that's in it)
+}
+
+// overs is the painting of a stacking context's layers over its content
+// (ls.mid, then ls.pos): at is the one being painted, and bars the
+// scrollbars to come after one.
+type overs struct {
+	ls   *layers
+	at   int
+	bars []laterBar
+}
+
+type laterBar struct {
+	after int
+	b     *Box
+}
+
+// lastIn is the last of the layers that scroll with b, -1 if none do.
+func (o *overs) lastIn(b *Box) int {
+	in := func(c *Box) bool {
+		for c != nil && c != b {
+			if viewFixed(c) {
+				return false
+			}
+			if isAbs(c) {
+				c = containingBlock(c)
+			} else {
+				c = c.Parent
+			}
+		}
+		return c != nil
+	}
+	for i := len(o.ls.pos) - 1; i >= 0; i-- {
+		if c := o.ls.pos[i]; c != b && in(c) {
+			return len(o.ls.mid) + i
+		}
+	}
+	for i := len(o.ls.mid) - 1; i >= 0; i-- {
+		if c := o.ls.mid[i]; c != b && in(c) {
+			return i
+		}
+	}
+	return -1
+}
+
+// began has the layers of ls to be painted over what is now, and gives
+// back what puts things as they were.
+func (pt *painter) began(ls *layers) func() {
+	was := pt.over
+	pt.over = nil
+	if len(ls.mid)+len(ls.pos) > 0 {
+		pt.over = &overs{ls: ls, at: -1}
+	}
+	return func() { pt.over = was }
+}
+
+// layerDone paints the bars that waited for layer i.
+func (pt *painter) layerDone(i int) {
+	o := pt.over
+	if o == nil {
+		return
+	}
+	bars := o.bars
+	o.at, o.bars = i, nil
+	for _, l := range bars {
+		if l.after > i {
+			o.bars = append(o.bars, l)
+		} else {
+			pt.frame(l.b, func() { pt.scrollbar(l.b) })
+		}
+	}
 }
 
 // above paints a stacking context's layers that are over its content.
 func (pt *painter) above(ls *layers) {
 	for i, c := range ls.mid {
-		if ls.whole[i] || c.Kind == Inline {
-			pt.stacking(c)
-			continue
+		if pt.over != nil {
+			pt.over.at = i - 1
 		}
-		// Positioned with z-index auto: painted whole, as if it were a
-		// stacking context, but what's positioned in it is this one's.
-		if pt.culls && !pt.inReach(c) {
-			continue
-		}
-		pt.frame(c, func() { pt.atomic(c) })
+		pt.midLayer(ls, i, c)
+		pt.layerDone(i)
 	}
-	for _, c := range ls.pos {
+	for i, c := range ls.pos {
 		pt.stacking(c)
+		pt.layerDone(len(ls.mid) + i)
 	}
+}
+
+func (pt *painter) midLayer(ls *layers, i int, c *Box) {
+	if ls.whole[i] || c.Kind == Inline {
+		pt.stacking(c)
+		return
+	}
+	// Positioned with z-index auto: painted whole, as if it were a
+	// stacking context, but what's positioned in it is this one's.
+	if pt.culls && !pt.inReach(c) {
+		return
+	}
+	pt.frame(c, func() { pt.atomic(c) })
 }
 
 // root paints the page: the root's stacking context, then the top
@@ -1245,6 +1327,17 @@ func (pt *painter) own(b *Box) {
 // scrollbar shows where a scrolled box's view is in what's in it; in a
 // hit test for bars, it notes the bar if it's at the point.
 func (pt *painter) scrollbar(b *Box) {
+	if b.Style == nil || b.Kind == Inline || b.Replaced == nil && !pt.pg.cutsOff(b) {
+		return
+	}
+	if o := pt.over; o != nil {
+		// Layers in it that aren't its own to paint are yet to come: it's
+		// over those too.
+		if i := o.lastIn(b); i > o.at {
+			o.bars = append(o.bars, laterBar{i, b})
+			return
+		}
+	}
 	if b.Style == nil {
 		return
 	}
