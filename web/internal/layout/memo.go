@@ -167,7 +167,7 @@ func (m *Memo) styleHash(s *style.Style) uint64 {
 	return h
 }
 
-var customsType = reflect.TypeFor[*style.Customs]()
+var customsType, counterType = reflect.TypeFor[*style.Customs](), reflect.TypeFor[*style.CounterStyle]()
 
 // hashValue mixes v's value into h: what it points to, not where.
 func hashValue(h uint64, v reflect.Value) uint64 {
@@ -212,6 +212,9 @@ func hashValue(h uint64, v reflect.Value) uint64 {
 		}
 		if v.IsNil() {
 			return mix(h, 3)
+		}
+		if v.Type() == counterType {
+			return mix(h, v.Elem().FieldByName("ID").Uint())
 		}
 		return hashValue(mix(h, 4), v.Elem())
 	case reflect.Interface:

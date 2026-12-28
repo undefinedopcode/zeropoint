@@ -638,17 +638,17 @@ func (b *builder) content(n *dom.Node, s *style.Style, items []style.ContentItem
 		case "text":
 			sb.WriteString(it.Text)
 		case "counter":
-			sb.WriteString(it.Counter.Text(b.value(it.Name)))
+			sb.WriteString(it.Counter.For(s).Text(b.value(it.Name)))
 		case "counters":
 			vs := b.counters[it.Name]
 			if len(vs) == 0 {
-				sb.WriteString(it.Counter.Text(0))
+				sb.WriteString(it.Counter.For(s).Text(0))
 			}
 			for i, v := range vs {
 				if i > 0 {
 					sb.WriteString(it.Text)
 				}
-				sb.WriteString(it.Counter.Text(v.v))
+				sb.WriteString(it.Counter.For(s).Text(v.v))
 			}
 		case "open-quote":
 			sb.WriteString(quote(n, s, b.quotes, true))
@@ -681,7 +681,7 @@ func (b *builder) marker(n *dom.Node, s, ms *style.Style) *Box {
 		case t == "square":
 			txt = "▪ " // (drawn smaller than the counter's written)
 		case s.ListStyle != nil:
-			txt = s.ListStyle.Marker(b.value("list-item"))
+			txt = s.ListStyle.For(s).Marker(b.value("list-item"))
 		}
 	}
 	if txt == "" {

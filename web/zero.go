@@ -250,6 +250,9 @@ type Zero struct {
 	pastCache                        atomic.Bool                         // a hard reload is loading (ReloadPastCache)
 	linkEl                           *dom.Node                           // the link last found under the pointer (its rel and referrerpolicy)
 	frameAnc                         atomic.Pointer[[]*url.URL]          // the pages its frame's in, nearest first (frameFetcher)
+	// gone is its having been closed: painted once more, before the app
+	// takes it from its window, it doesn't start the page's scripts again.
+	gone bool
 	// swNav is the service worker client its navigation's made; swDoc its
 	// document's (serviceworker.go).
 	swNav, swDoc   atomic.Pointer[swClient]
@@ -713,6 +716,7 @@ func (z *Zero) Stop() {
 }
 
 func (z *Zero) doClose() {
+	z.gone = true
 	if z.host == nil {
 		z.StopRecording() // (its sampling is for all tabs)
 	}

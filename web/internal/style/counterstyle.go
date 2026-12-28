@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unicode"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
@@ -16,7 +17,10 @@ import (
 // CounterStyle is a counter style: how a counter's value is written, as
 // @counter-style, symbols() or the browser says (CSS Counter Styles 3).
 type CounterStyle struct {
-	Name     string
+	Name string
+	// ID is its own (layout's cache tells styles apart by it: they may
+	// point to one another in circles).
+	ID       uint64
 	system   string // "" till it's resolved, for one that extends another
 	extends  string
 	first    int // fixed: the first symbol's value
@@ -33,8 +37,18 @@ type CounterStyle struct {
 	// thousands writes what's over the most additive's are for (its
 	// additive ones only what's under 1,000 or 10,000).
 	thousands func(cs *CounterStyle, v int) (string, bool)
-	back      string // fallback's name
+	back      string // fallback's name, to backOf's tree
+	backOf    *CounterStyle
+	// find is the style of a name in its tree; got and linked say its
+	// extends and its fallback have been worked out.
+	find        func(string) *CounterStyle
+	got, linked bool
+	// turns is which way it points: a disclosure triangle's, "open" or
+	// "closed" (each writing direction's are its own).
+	turns string
 }
+
+var counterIDs atomic.Uint64
 
 type addSymbol struct {
 	w   int
@@ -55,14 +69,14 @@ var predefined = sync.OnceValue(func() map[string]*CounterStyle {
 	}
 	for _, name := range []string{"simp-chinese-informal", "simp-chinese-formal", "trad-chinese-informal", "trad-chinese-formal",
 		"korean-hangul-formal", "korean-hanja-informal", "korean-hanja-formal", "ethiopic-numeric"} {
-		cs := &CounterStyle{Name: name, system: name, negative: [2]string{"負", ""}, suffix: "、"}
+		cs := &CounterStyle{ID: counterIDs.Add(1), Name: name, system: name, negative: [2]string{"負", ""}, suffix: "、"}
 		switch {
 		case strings.HasPrefix(name, "simp"):
 			cs.negative[0] = "负"
 		case strings.HasPrefix(name, "korean"):
 			cs.negative[0], cs.suffix = "마이너스 ", ", "
 		case name == "ethiopic-numeric":
-			cs.suffix, cs.ranges = "/ ", [][2]int{{1, math.MaxInt}}
+			cs.negative[0], cs.suffix, cs.ranges = "-", "/ ", [][2]int{{1, math.MaxInt}}
 		}
 		all[name] = cs
 	}
@@ -88,10 +102,17 @@ var predefined = sync.OnceValue(func() map[string]*CounterStyle {
 		}
 	}
 	cjk := *all["trad-chinese-informal"]
-	cjk.Name = "cjk-ideographic"
+	cjk.Name, cjk.ID = "cjk-ideographic", counterIDs.Add(1)
 	all[cjk.Name] = &cjk
+	for _, name := range []string{"simp-chinese-informal", "simp-chinese-formal", "trad-chinese-informal", "trad-chinese-formal", "cjk-ideographic"} {
+		all[name].back = "cjk-decimal" // (for those that extend them: they write any number)
+	}
+	all["disclosure-open"].turns, all["disclosure-closed"].turns = "open", "closed"
 	for _, cs := range all {
-		cs.resolve(func(name string) *CounterStyle { return all[name] }, nil)
+		cs.find = func(name string) *CounterStyle { return all[name] }
+	}
+	for _, cs := range all {
+		cs.resolve()
 	}
 	return all
 })
@@ -107,7 +128,7 @@ func counterName(name string) string {
 
 // newCounterStyle is the counter style r defines, nil if it defines none.
 func (st *Styler) newCounterStyle(r css.CounterStyle) *CounterStyle {
-	cs := &CounterStyle{Name: r.Name, system: "symbolic", negative: [2]string{"-", ""}, suffix: ". ", has: map[string]bool{}}
+	cs := &CounterStyle{ID: counterIDs.Add(1), Name: r.Name, system: "symbolic", negative: [2]string{"-", ""}, suffix: ". ", has: map[string]bool{}}
 	c := st.counterScratch()
 	for _, d := range r.Decls {
 		if d.Important {
@@ -321,63 +342,110 @@ func counterNameRaw(name string) string {
 	return name
 }
 
-// resolve finds what cs extends and falls back to. in are those it's
-// being resolved for: one that extends itself extends decimal.
-func (cs *CounterStyle) resolve(find func(string) *CounterStyle, in []*CounterStyle) {
-	if cs.system == "extends" {
-		up := find(cs.extends)
-		if up == nil || up == cs || slices.Contains(in, up) {
-			up = find("decimal")
-		} else {
-			up.resolve(find, append(in, cs))
-		}
-		cs.system, cs.first, cs.symbols, cs.additive, cs.thousands = up.system, up.first, up.symbols, up.additive, up.thousands
-		if !cs.has["negative"] {
-			cs.negative = up.negative
-		}
-		if !cs.has["prefix"] {
-			cs.prefix = up.prefix
-		}
-		if !cs.has["suffix"] {
-			cs.suffix = up.suffix
-		}
-		if !cs.has["range"] {
-			cs.ranges = up.ranges
-		}
-		if !cs.has["pad"] {
-			cs.pad, cs.padWith = up.pad, up.padWith
-		}
-		if !cs.has["fallback"] {
-			cs.back = up.back
-		}
+// resolve finds what cs extends, and falls back to.
+func (cs *CounterStyle) resolve() {
+	cs.extend()
+	if cs.linked {
+		return
 	}
-	if cs.back != "" && cs.back != "decimal" {
-		name := cs.back
-		cs.back = ""
-		if f := find(name); f != nil && f != cs {
-			f.resolve(find, append(in, cs))
-			for x := f; x != nil; x = x.fallback {
-				if x == cs {
-					return // (round in a circle: decimal)
-				}
-			}
-			cs.fallback = f
-		}
+	cs.linked = true
+	if cs.back == "" || cs.back == "decimal" || cs.backOf == nil || cs.backOf.find == nil {
+		return
+	}
+	if cs.fallback = cs.backOf.find(cs.back); cs.fallback != nil {
+		cs.fallback.resolve()
 	}
 }
 
-// counterStyle is the counter style name is in element n's tree, or
+// plainDecimal is what's extended when there's nothing else to be.
+var plainDecimal = &CounterStyle{ID: counterIDs.Add(1), Name: "decimal", system: "numeric", symbols: strings.Split("0123456789", ""), negative: [2]string{"-", ""}, suffix: ". ", got: true, linked: true}
+
+// above is the style cs says it extends.
+func (cs *CounterStyle) above() *CounterStyle {
+	if cs.extends == "" || cs.find == nil {
+		return nil
+	}
+	return cs.find(cs.extends)
+}
+
+// extend fills in what cs doesn't say from the style it extends: decimal,
+// if there's none or it extends cs, by however many others.
+func (cs *CounterStyle) extend() {
+	if cs.got {
+		return
+	}
+	if cs.got = true; cs.backOf == nil {
+		cs.backOf = cs
+	}
+	if cs.system != "extends" {
+		return
+	}
+	up := cs.above()
+	seen := map[*CounterStyle]bool{}
+	for x := up; x != nil && !seen[x]; x = x.above() {
+		if x == cs {
+			up = nil
+			break
+		}
+		seen[x] = true
+	}
+	if up == nil {
+		up = plainDecimal
+	}
+	up.extend()
+	cs.system, cs.first, cs.symbols, cs.additive, cs.thousands, cs.turns = up.system, up.first, up.symbols, up.additive, up.thousands, up.turns
+	if !cs.has["negative"] {
+		cs.negative = up.negative
+	}
+	if !cs.has["prefix"] {
+		cs.prefix = up.prefix
+	}
+	if !cs.has["suffix"] {
+		cs.suffix = up.suffix
+	}
+	if !cs.has["range"] {
+		cs.ranges = up.ranges
+	}
+	if !cs.has["pad"] {
+		cs.pad, cs.padWith = up.pad, up.padWith
+	}
+	if !cs.has["fallback"] {
+		cs.back, cs.backOf = up.back, up.backOf
+	}
+}
+
+// For is cs in a box styled s: a disclosure triangle points the way its
+// text goes.
+func (cs *CounterStyle) For(s *Style) *CounterStyle {
+	if cs == nil || cs.turns == "" {
+		return cs
+	}
+	rtl, wm := s.Direction == "rtl", s.WritingMode
+	flat := wm == "" || wm == "horizontal-tb"
+	to := "\u25be" // down
+	switch {
+	case cs.turns == "closed" && flat && rtl, cs.turns == "open" && strings.HasSuffix(wm, "-rl"):
+		to = "\u25c2"
+	case cs.turns == "closed" && flat, cs.turns == "open" && strings.HasSuffix(wm, "-lr"):
+		to = "\u25b8"
+	case cs.turns == "closed" && rtl:
+		to = "\u25b4"
+	}
+	c := *cs
+	c.symbols = []string{to}
+	return &c
+}
+
+// counterStyle is the counter style name is in the shadow tree in
+// (nil: the document's), or
 // symbols(…); decimal if there's none.
-func (st *Styler) counterStyle(n *dom.Node, name string) *CounterStyle {
+func (st *Styler) counterStyle(in *dom.Node, name string) *CounterStyle {
 	if name == "none" {
 		return nil
 	}
-	var in *dom.Node
-	if n != nil {
-		in = dom.ShadowRootOf(n)
-	}
 	k := counterKey{in, name}
 	if cs, ok := st.counterStyles[k]; ok {
+		cs.resolve() // (it may only have been named by another)
 		return cs
 	}
 	if st.counterStyles == nil {
@@ -387,7 +455,8 @@ func (st *Styler) counterStyle(n *dom.Node, name string) *CounterStyle {
 	if cs == nil {
 		cs = predefined()["decimal"]
 	}
-	st.counterStyles[k] = cs
+	st.counterStyles[k] = cs // (first: those it names may name it)
+	cs.resolve()
 	return cs
 }
 
@@ -431,24 +500,20 @@ func (st *Styler) findCounterStyle(in *dom.Node, name string) *CounterStyle {
 	if found == nil {
 		return predefined()[name]
 	}
-	if st.counterStyles == nil {
-		st.counterStyles = map[counterKey]*CounterStyle{}
-	}
-	st.counterStyles[counterKey{in, name}] = found // (those it names may name it)
-	found.resolve(func(name string) *CounterStyle {
+	found.find = func(name string) *CounterStyle {
 		name = counterName(name)
 		if name == found.Name && tree == nil && found.system == "extends" {
-			return predefined()[name] // (one of the browser's, redefined by itself: a circle)
+			return predefined()[name] // (one of the browser's, redefined by itself)
 		}
-		if cs := st.counterStyles[counterKey{tree, name}]; cs != nil {
-			return cs
-		}
-		cs := st.findCounterStyle(tree, name)
-		if cs != nil {
-			st.counterStyles[counterKey{tree, name}] = cs
+		k := counterKey{tree, name}
+		cs := st.counterStyles[k]
+		if cs == nil {
+			if cs = st.findCounterStyle(tree, name); cs != nil {
+				st.counterStyles[k] = cs
+			}
 		}
 		return cs
-	}, nil)
+	}
 	return found
 }
 
@@ -461,7 +526,7 @@ func parseSymbols(v []css.Token) (*CounterStyle, string, bool) {
 	if next < len(v) && len(css.TrimWS(v[next:])) > 0 {
 		return nil, "", false
 	}
-	cs := &CounterStyle{system: "symbolic", negative: [2]string{"-", ""}, suffix: " "}
+	cs := &CounterStyle{ID: counterIDs.Add(1), system: "symbolic", negative: [2]string{"-", ""}, suffix: " "}
 	ws := words(css.TrimWS(inner))
 	out := "symbols("
 	if len(ws) > 0 && ws[0][0].Kind == css.Ident {
@@ -501,14 +566,11 @@ func (cs *CounterStyle) Marker(v int) string { return cs.prefix + cs.Text(v) + c
 
 // Text is v written in cs.
 func (cs *CounterStyle) Text(v int) string {
-	for range 100 {
+	for tried := []*CounterStyle(nil); cs != nil && !slices.Contains(tried, cs); cs = cs.fallback {
 		if s, ok := cs.write(v); ok {
 			return s
 		}
-		if cs.fallback == nil {
-			break
-		}
-		cs = cs.fallback
+		tried = append(tried, cs)
 	}
 	return strconv.Itoa(v)
 }
@@ -624,7 +686,7 @@ func (cs *CounterStyle) digits(v int) (string, bool) {
 		}
 		return sb.String(), v == 0
 	case "ethiopic-numeric":
-		return ethiopic(v), true
+		return ethiopic(v), v > 0
 	}
 	return cjkNumbers[cs.system].write(v), true
 }
@@ -684,7 +746,7 @@ func (c cjkNumber) write(v int) string {
 			case c.korean:
 				one = i == 0 && g == 0 // (nor before a group's, whatever else is in it: Chrome's way)
 			default:
-				one = i != 1 || !first || n >= 20
+				one = i != 1 || n >= 20
 			}
 			if one {
 				out = append(out, digits[d])
@@ -730,13 +792,15 @@ func ethiopic(v int) string {
 	return sb.String()
 }
 
-// countersIn gives s, element n's or one of its pseudo-elements', the
-// counter styles it names.
-func (st *Styler) countersIn(n *dom.Node, s, parent *Style) {
+// countersIn finds the counter styles that s, element n's style by c, asks
+// for: each in the tree of the rule that named it.
+func (st *Styler) countersIn(c *computer, n *dom.Node, s, parent *Style) {
 	if s.ListStyleString || s.ListStyleType == "none" {
 		s.ListStyle = nil
+	} else if c.listIn != nil {
+		s.ListStyle = st.counterStyle(*c.listIn, s.ListStyleType)
 	} else if s.ListStyleType != parent.ListStyleType || parent.ListStyle == nil || parent.ListStyleString {
-		s.ListStyle = st.counterStyle(n, s.ListStyleType)
+		s.ListStyle = st.counterStyle(shadowOf(n), s.ListStyleType)
 	}
 	own := false
 	for i, it := range s.Content {
@@ -744,7 +808,19 @@ func (st *Styler) countersIn(n *dom.Node, s, parent *Style) {
 			if !own {
 				s.Content, own = slices.Clone(s.Content), true
 			}
-			s.Content[i].Counter = st.counterStyle(n, it.Style)
+			in := shadowOf(n)
+			if c.contentIn != nil {
+				in = *c.contentIn
+			}
+			s.Content[i].Counter = st.counterStyle(in, it.Style)
 		}
 	}
+}
+
+// shadowOf is the shadow tree n's in, or nil.
+func shadowOf(n *dom.Node) *dom.Node {
+	if n == nil {
+		return nil
+	}
+	return dom.ShadowRootOf(n)
 }

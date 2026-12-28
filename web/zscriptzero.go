@@ -95,7 +95,7 @@ func scriptable(d *zeroDoc) bool {
 // scriptsFor starts d's scripting when it's newly shown (closing the
 // last page's).
 func (z *Zero) scriptsFor(d *zeroDoc) {
-	if !z.scripts {
+	if !z.scripts || z.gone {
 		return
 	}
 	if z.js != nil && z.js.d == d {

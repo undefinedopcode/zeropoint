@@ -64,3 +64,9 @@ symbols(cyclic "a" "b")	a
 symbols(numeric "a" "b")	bb 
 symbols(fixed "a" "b")	3 
 symbols(alphabetic "a" "b")	aa 
+ethiopic-halehame	ሐ፦
+ethiopic-halehame-am	ሐ፦
+ethiopic-halehame-ti-er	ሐ፦
+ethiopic-halehame-ti-et	ሐ፦
+hangul	다. 
+hangul-consonant	ㄷ. 

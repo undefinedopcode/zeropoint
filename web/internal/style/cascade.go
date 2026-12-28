@@ -1537,6 +1537,8 @@ type winner struct {
 	base  *url.URL
 	prev  *winner // what it won over, for revert and revert-layer
 	layer layerID
+	tree  *dom.Node // its rule's (a shadow root; nil: the document's)
+	ua    bool
 }
 
 // layerID is the cascade layer a declaration is in: its important
@@ -1682,7 +1684,7 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 	// The winning value of each longhand.
 	win := map[string]*winner{}
 	set := func(name string, v []css.Token, e *entry) {
-		win[name] = &winner{value: v, base: e.base, prev: win[name], layer: st.layerOf(e)}
+		win[name] = &winner{value: v, base: e.base, prev: win[name], layer: st.layerOf(e), tree: e.tree, ua: e.origin == UA}
 	}
 	unset := css.Tokenize("unset")
 	for i := range es {
@@ -1768,6 +1770,14 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 			}
 			v, c.base = w.value, w.base
 			k = kw(v)
+		}
+		if w != nil && !w.ua && !isWide(k) {
+			switch name { // (names, to its rule's tree)
+			case "list-style-type":
+				c.listIn = &w.tree
+			case "content":
+				c.contentIn = &w.tree
+			}
 		}
 		switch {
 		case k == "inherit" || k == "unset" && p.inherited:
@@ -1887,7 +1897,7 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 	st.fixup(s, root || n != nil && n.State&dom.Fullscreen != 0 && s.Display.Kind == DisplayContents)
 	s.Grid = c.grid()
 	c.paintValues()
-	st.countersIn(n, s, parent)
+	st.countersIn(c, n, s, parent)
 	return s
 }
 

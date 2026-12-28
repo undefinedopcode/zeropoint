@@ -92,3 +92,37 @@ func TestTidiedAfterPages(t *testing.T) {
 	}
 	t.Error("never collected")
 }
+
+// A tab that's closed is let go, all of it.
+func TestClosedForgotten(t *testing.T) {
+	s := onePage(`<title>x</title><p>x<iframe srcdoc="<p>in"></iframe><script>setInterval(function(){}, 1e6); document.fonts.ready.then(function(){})</script>`)
+	var was []weak.Pointer[scriptEnv]
+	func() {
+		for range 3 {
+			z := NewZero(ZeroOptions{Fetcher: s, Scripts: true}) // (scripted would keep it till the test's end)
+			z.Load("https://e.com/")
+			z.WaitLoaded(2 * time.Second)
+			z.Settle(testText, 800, 600, 100*time.Millisecond)
+			was = append(was, weak.Make(z.js))
+			z.Close()
+		}
+	}()
+	s.mu.Lock()
+	s.asked = nil
+	s.mu.Unlock()
+	left := 0
+	for range 20 {
+		runtime.GC()
+		left = 0
+		for _, w := range was {
+			if w.Value() != nil {
+				left++
+			}
+		}
+		if left == 0 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Errorf("%d of %d closed tabs are still there", left, len(was))
+}

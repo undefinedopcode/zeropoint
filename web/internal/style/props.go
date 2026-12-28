@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 )
 
 // computer computes one element's values.
@@ -18,6 +19,10 @@ type computer struct {
 	// base resolves the URLs of the declaration being applied.
 	base *url.URL
 	root bool
+	// listIn and contentIn are the trees (nil: the document's) of the
+	// rules list-style-type and content are from, if they're the page's:
+	// the counter styles they name are looked for there.
+	listIn, contentIn **dom.Node
 }
 
 // prop is a longhand property.

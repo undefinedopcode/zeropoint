@@ -13,7 +13,9 @@
 // crashes or hangs the engine costs only itself. Results are written as
 // JSON lines (-o); -baseline compares them with an earlier run's, to
 // show what a change fixed and broke. Tests that need testdriver (real
-// input) or HTTPS are skipped for now.
+// input) or HTTPS are skipped unless asked for (-testdriver, -https).
+//
+// With -ref it runs the reference tests instead: ref.go.
 package main
 
 import (
@@ -58,6 +60,8 @@ var (
 	scale    = flag.Float64("scale", 0.5, "scale the tests' timeouts by this (testharness's timeout_multiplier): our failures are mostly timeouts, and slow")
 	httpsOn  = flag.Bool("https", false, "run the .https. tests too (with -serve: wpt serve makes a CA of its own, which the children trust)")
 	httpsURL = flag.String("https-base", "https://web-platform.localhost:18443", "where the .https. tests are served")
+	refsOn   = flag.Bool("ref", false, "run the reference tests instead (pages to look as others do): each child opens a window, so on a desktop run it in scripts/hidden.sh")
+	shots    = flag.String("ref-shots", "", "with -ref, save the pictures of tests that fail in this directory")
 	child    = flag.Bool("child", false, "(run tests named on stdin: the runner's children)")
 	driver   = flag.Bool("testdriver", false, "run the tests that need testdriver too: set_permission works (camera, microphone), with fake devices; other actions fail")
 )
@@ -92,6 +96,10 @@ type Subtest struct {
 func main() {
 	flag.Parse()
 	debug.SetMemoryLimit(2 << 30)
+	if *child && *refsOn {
+		runRefChild()
+		return
+	}
 	if *child {
 		runChild()
 		return
@@ -134,11 +142,13 @@ func main() {
 type test struct {
 	url  string // from the server's root: /dom/nodes/x.html?y
 	long bool
+	refs []ref // a reference test's
 }
 
 var skippedResults []Result
 
-// load reads the manifest's testharness tests under the given paths.
+// load reads the manifest's testharness tests under the given paths, or
+// with -ref its reference tests.
 func load(prefixes []string) ([]test, int) {
 	f, err := os.Open(filepath.Join(*wptDir, "MANIFEST.json"))
 	if err != nil {
@@ -148,6 +158,7 @@ func load(prefixes []string) ([]test, int) {
 	var m struct {
 		Items struct {
 			Testharness map[string]any `json:"testharness"`
+			Reftest     map[string]any `json:"reftest"`
 		} `json:"items"`
 	}
 	if err := json.NewDecoder(f).Decode(&m); err != nil {
@@ -173,7 +184,7 @@ func load(prefixes []string) ([]test, int) {
 				}
 				for _, item := range v[1:] {
 					it, _ := item.([]any)
-					if len(it) != 2 {
+					if len(it) != 2 && !(*refsOn && len(it) == 3) {
 						continue
 					}
 					u, _ := it[0].(string)
@@ -181,19 +192,27 @@ func load(prefixes []string) ([]test, int) {
 						u = p
 					}
 					u = "/" + strings.TrimPrefix(u, "/")
-					extras, _ := it[1].(map[string]any)
-					if extras["testdriver"] == true && !*driver || !*httpsOn && isHTTPS(u) || strings.Contains(u, ".h2.") ||
+					extras, _ := it[len(it)-1].(map[string]any)
+					if extras["testdriver"] == true && (!*driver || *refsOn) || !*httpsOn && isHTTPS(u) || strings.Contains(u, ".h2.") ||
 						strings.Contains(u, "shadowrealm") || strings.HasSuffix(u, ".any.js") { // (.any.js: the jsshell global, a JS shell's, not a browser's)
 						skipped++
 						skippedResults = append(skippedResults, Result{Test: u, Status: "SKIP"})
 						continue
 					}
-					tests = append(tests, test{url: u, long: extras["timeout"] == "long"})
+					t := test{url: u, long: extras["timeout"] == "long"}
+					if *refsOn {
+						t.refs = refsOf(it[1], extras)
+					}
+					tests = append(tests, t)
 				}
 			}
 		}
 	}
-	walk("", m.Items.Testharness)
+	if *refsOn {
+		walk("", m.Items.Reftest)
+	} else {
+		walk("", m.Items.Testharness)
+	}
 	sort.Slice(tests, func(i, j int) bool { return tests[i].url < tests[j].url })
 	return tests, skipped
 }
@@ -416,7 +435,8 @@ func startChild() *childProc {
 	if err != nil {
 		log.Fatal(err)
 	}
-	cmd := exec.Command(self, "-child", "-base", *base, "-https-base", *httpsURL, "-scale", fmt.Sprint(*scale), "-testdriver="+fmt.Sprint(*driver))
+	cmd := exec.Command(self, "-child", "-base", *base, "-https-base", *httpsURL, "-scale", fmt.Sprint(*scale), "-testdriver="+fmt.Sprint(*driver),
+		"-ref="+fmt.Sprint(*refsOn), "-ref-shots", *shots)
 	if caFile != "" {
 		cmd.Env = append(os.Environ(), "SSL_CERT_FILE="+caFile)
 	}
@@ -442,7 +462,13 @@ func (c *childProc) run(t test) (Result, bool) {
 	c.runs++
 	start := time.Now()
 	lim := timeout(t.long)
-	if _, err := fmt.Fprintf(c.in, "%s\t%v\n", t.url, t.long); err != nil {
+	refs := ""
+	if t.refs != nil {
+		b, _ := json.Marshal(t.refs)
+		refs = "\t" + string(b)
+		lim *= 2 // (each page's)
+	}
+	if _, err := fmt.Fprintf(c.in, "%s\t%v%s\n", t.url, t.long, refs); err != nil {
 		return Result{Test: t.url, Status: "CRASH", Message: "the engine had died"}, false
 	}
 	line := make(chan string, 1)
