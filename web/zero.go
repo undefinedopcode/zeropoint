@@ -1488,7 +1488,7 @@ func (z *Zero) laidOut(d *zeroDoc, v laidFor) {
 	if z.scriptsOn() == nil {
 		z.showOption()
 	}
-	if z.barHot.on {
+	if z.barHot.on && z.barHot.grip == 0 {
 		z.page.HotBar = z.barHot.node
 	}
 	z.form.controlModes(z.page)

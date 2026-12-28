@@ -400,6 +400,9 @@ type Bar struct {
 	Y, H           float32 // the track
 	ThumbY, ThumbH float32
 	Range, Offset  float32 // how far it scrolls, and has
+	// Grip: it's not a scrollbar but the corner the box is resized by, its
+	// left one if Left.
+	Grip, Left bool
 }
 
 // BarAt is the scrollbar of a scrolled box at (x, y) in the view, with
@@ -1242,6 +1245,10 @@ func (pt *painter) own(b *Box) {
 // scrollbar shows where a scrolled box's view is in what's in it; in a
 // hit test for bars, it notes the bar if it's at the point.
 func (pt *painter) scrollbar(b *Box) {
+	if b.Style == nil {
+		return
+	}
+	defer pt.grip(b) // (over it)
 	if pt.pg.Paged != nil || pt.ink || pt.hit != nil && !pt.hit.bars || b.Node == nil || !pt.pg.cutsOff(b) || b.Style.Hidden() || b.Style.ScrollbarWidth == "none" {
 		return
 	}
@@ -1259,6 +1266,10 @@ func (pt *painter) scrollbar(b *Box) {
 	if way != 0 {
 		w, h = ph, pw
 	}
+	track := h
+	if w, h1 := pt.pg.Resizes(b); (w || h1) && way == 0 && h > 3*gripSize {
+		track -= gripSize // (the grip's below it)
+	}
 	// (what's down its right side, in the flow it's in)
 	put := func(px, py, pw, ph float32) (float32, float32, float32, float32) {
 		switch way {
@@ -1273,8 +1284,8 @@ func (pt *painter) scrollbar(b *Box) {
 	if my < 0 {
 		my, oy = -my, oy-my // (from the top, for one that starts at its bottom)
 	}
-	th := max(16, h*h/(h+my))
-	ty := (h - th) * oy / my
+	th := max(16, track*h/(h+my))
+	ty := (track - th) * oy / my
 	if pt.hit != nil {
 		var r vrect
 		r.x, r.y, r.w, r.h = put(w-BarGrab, 0, BarGrab, h)
@@ -1286,7 +1297,7 @@ func (pt *painter) scrollbar(b *Box) {
 			if way != 0 {
 				top = pt.where(b, false, b.Y).rect(x, y, pw, ph)[1]
 			}
-			pt.hit.bar = &Bar{Node: b.Node, Y: top, H: h, ThumbY: top + ty, ThumbH: th, Range: my, Offset: oy}
+			pt.hit.bar = &Bar{Node: b.Node, Y: top, H: track, ThumbY: top + ty, ThumbH: th, Range: my, Offset: oy}
 		}
 		return
 	}

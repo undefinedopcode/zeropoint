@@ -120,7 +120,7 @@ func (z *Zero) hoverAt(x, y float32, leave bool) {
 		}
 		z.pointerOut = false
 	}
-	c := zp.CursorDefault
+	c := z.barHot.cursor()
 	if n != nil && !z.barHot.on { // a scrollbar's the arrow
 		c = cursorOf(style.Of(n), b)
 	}

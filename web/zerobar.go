@@ -23,12 +23,14 @@ type barHold struct {
 	span   float32   // how far the thumb moves along it
 	rng    float32   // how far it scrolls
 	paging bool      // pressed on the track: dragging doesn't move it
+	size   *sizeHold // it's the corner the box is resized by
 }
 
 // barHot is the scrollbar the pointer's on (or holds), drawn wider.
 type barHot struct {
 	on   bool
 	node *dom.Node // nil: the page's own
+	grip zp.Cursor // it's a grip: its cursor (0: a scrollbar)
 }
 
 // pageBar is the page's own scrollbar, if it has one, in the view.
@@ -80,7 +82,9 @@ func (z *Zero) barPointer(e zp.WebPointer) bool {
 	if h := z.bar; h != nil {
 		switch e.Action {
 		case zp.WebMove:
-			if !h.paging && h.span > 0 {
+			if h.size != nil {
+				z.resizeBox(h, e.X, e.Y)
+			} else if !h.paging && h.span > 0 {
 				ty := max(0, min(e.Y-h.grab-h.top, h.span))
 				z.barScroll(h.node, ty/h.span*h.rng, h.rng)
 			}
@@ -105,6 +109,10 @@ func (z *Zero) barPointer(e zp.WebPointer) bool {
 		if !ok {
 			return false
 		}
+		if b.Grip {
+			z.holdGrip(b, e.X, e.Y)
+			return true
+		}
 		h := &barHold{node: b.Node, top: b.Y, span: b.H - b.ThumbH, rng: b.Range}
 		switch {
 		case e.Y < b.ThumbY:
@@ -126,7 +134,11 @@ func (z *Zero) barPointer(e zp.WebPointer) bool {
 // barHover notes the scrollbar the pointer's on, if any.
 func (z *Zero) barHover(x, y float32) {
 	b, ok := z.barAt(x, y)
-	z.setBarHot(barHot{on: ok, node: b.Node})
+	h := barHot{on: ok, node: b.Node}
+	if ok && b.Grip {
+		h.grip = z.gripCursor(b)
+	}
+	z.setBarHot(h)
 }
 
 func (z *Zero) setBarHot(h barHot) {
@@ -136,13 +148,13 @@ func (z *Zero) setBarHot(h barHot) {
 	z.barHot = h
 	if z.page != nil {
 		z.page.HotBar = nil
-		if h.on {
+		if h.on && h.grip == 0 {
 			z.page.HotBar = h.node
 		}
 	}
 	if h.on {
 		z.mu.Lock()
-		z.cursor = zp.CursorDefault
+		z.cursor = h.cursor()
 		z.mu.Unlock()
 	}
 	z.redraw()
