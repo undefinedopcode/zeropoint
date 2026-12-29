@@ -474,6 +474,9 @@ func (l *Layout) absoluteIn(b *Box, cx, cy, cw, ch float32) {
 		case ratio && fh >= 0:
 			w = l.ratioFloor(b, ratioWidth(b, fh))
 		default:
+			if isTable(b) {
+				room = min(room, cw-hz) // (no wider than what it's placed in, wherever that starts)
+			}
 			w = ratioLimits(b, l.fitWidth(b, cw, room), ch)
 		}
 		w = l.clampW(b, w, cw, room)

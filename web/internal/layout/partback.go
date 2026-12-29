@@ -26,7 +26,7 @@ func (pt *painter) partBackground(b *Box) {
 			return
 		}
 		cx, cy, cw, ch := pt.snap(c.X, c.Y, c.W, c.H)
-		text := func() { pt.inside(c, func() { pt.flow(c) }) } // (what background-clip: text keeps it to)
+		text := func() { pt.inside(c, func() { pt.inked(c) }) } // (what background-clip: text keeps it to)
 		if bg.Color.A > 0 {
 			pt.clipped(cx, cy, cw, ch, c, bg.Clip, text, func() { pt.fillShape(cx, cy, cw, ch, corners{}, bg.Color) })
 		}

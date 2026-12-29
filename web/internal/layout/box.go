@@ -198,6 +198,9 @@ type Box struct {
 	// the leading of the line before it, and below what its own last line
 	// has under its text: room for emphasis marks.
 	above, before, below float32
+	// sizing: a table's cell, laid out to see how tall it is, that'll have a
+	// height percentages are of: what scrolls in it takes nothing by then.
+	sizing bool
 	// indefH says a forced height isn't definite: percentages in the box
 	// aren't of it (a flex item not stretched, say).
 	indefH bool

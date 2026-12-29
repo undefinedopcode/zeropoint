@@ -73,6 +73,7 @@ type layKey struct {
 	hang       uint64  // hangKey
 	tables     int
 	root, free bool // free: forced to a height that isn't definite
+	sizing     bool // it's a cell being sized, or in one
 }
 
 // layOut is what laying it out made of the box itself.
@@ -121,7 +122,7 @@ func (l *Layout) layKeyOf(b *Box, cbW, cbH float32, root bool, fc *floats, by fl
 	if fc != nil && !bfcRoot(b, root) && (b.meets != 0 || b.leaks || len(fc.list) > 0 && (b.neg || fc.bottom() > by)) {
 		return layKey{}, false // (floats beside it, or its own reach out)
 	}
-	k := layKey{style: b.Style, cbW: cbW, cbH: cbH, fw: -1, fh: -1, room: -1, beside: -1, root: root, free: b.indefH, tables: l.tables, hang: l.hangKey(b)}
+	k := layKey{style: b.Style, cbW: cbW, cbH: cbH, fw: -1, fh: -1, room: -1, beside: -1, root: root, free: b.indefH, sizing: b.sizing || b.Parent != nil && b.Parent.sizing, tables: l.tables, hang: l.hangKey(b)}
 	if b.forced != nil {
 		k.fw, k.fh = b.forced[0], b.forced[1]
 	}

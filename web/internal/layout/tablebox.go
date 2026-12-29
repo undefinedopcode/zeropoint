@@ -101,8 +101,6 @@ func tableFixup(b *Box) {
 		b.Children = keep
 	case k == style.DisplayTableColumn:
 		b.Children = nil
-	case k == style.DisplayTableCell || k == style.DisplayTableCaption:
-		// a block container
 	default:
 		if b.Replaced != nil {
 			return

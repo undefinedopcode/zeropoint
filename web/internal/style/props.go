@@ -851,7 +851,9 @@ func init() {
 					layers[i].Image = *im
 				}
 			}
-			*get(c.s) = trimLayers(layers)
+			if *get(c.s) = trimLayers(layers); pre == "background" {
+				c.s.Background.Images = len(parts)
+			}
 			return true
 		}, field(get))
 		bgList := func(name string, one func(c *computer, l *BgLayer, v []css.Token) bool) {
@@ -962,10 +964,7 @@ func init() {
 				return false
 			}
 			parts := css.SplitTop(v, css.Comma)
-			i := len(parts) - 1
-			if n := len(c.s.Background.Layers); n > 0 {
-				i = (n - 1) % len(parts)
-			}
+			i := (max(c.s.Background.Images, 1) - 1) % len(parts)
 			c.s.Background.Clip, _ = bgClip(parts[i])
 			return true
 		}

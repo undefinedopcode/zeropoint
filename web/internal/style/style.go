@@ -451,6 +451,7 @@ type Image struct {
 type Background struct {
 	Color  Color
 	Layers []BgLayer // first is on top; nil for no images
+	Images int       // how many it was given, none among them (0: as 1)
 	Clip   string    // of the bottom layer, where the colour is painted
 }
 

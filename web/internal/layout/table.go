@@ -127,7 +127,6 @@ func tableGrid(b *Box) *tgrid {
 			}
 		}
 		first := len(tg.rows)
-		var spans []*tcell
 		for _, r := range rows {
 			ri := len(tg.rows)
 			tg.rows = append(tg.rows, r)
@@ -141,11 +140,11 @@ func tableGrid(b *Box) *tgrid {
 					col++
 				}
 				cs := min(max(attrSpan(c, "colspan", 1), 1), 1000)
-				rs := min(max(attrSpan(c, "rowspan", 1), 0), 65534)
-				cell := &tcell{b: c, row: ri, col: col, rs: max(rs, 1), cs: cs}
-				if rs == 0 {
-					spans = append(spans, cell) // to the end of the group
+				rs := attrSpan(c, "rowspan", 1)
+				if left := first + len(rows) - ri; rs <= 0 || rs > left {
+					rs = left // (0: to the end of the group, where any stops)
 				}
+				cell := &tcell{b: c, row: ri, col: col, rs: rs, cs: cs}
 				tg.cells = append(tg.cells, cell)
 				for y := range cell.rs {
 					for x := range cs {
@@ -155,16 +154,6 @@ func tableGrid(b *Box) *tgrid {
 				col += cs
 				tg.ncols = max(tg.ncols, col)
 			}
-		}
-		// Row spans past the group's end stop at it.
-		last := len(tg.rows)
-		for _, c := range tg.cells {
-			if c.row >= first && c.row < last && c.row+c.rs > last {
-				c.rs = last - c.row
-			}
-		}
-		for _, c := range spans {
-			c.rs = last - c.row
 		}
 	}
 	tg.ncols = max(tg.ncols, len(tg.cols))
@@ -184,154 +173,16 @@ func spacing(b *Box) (h, v float32) {
 	return b.Style.BorderSpacing[0], b.Style.BorderSpacing[1]
 }
 
-type colw struct {
-	mn, mx float32
-	fixed  bool    // has a specified width
-	pct    float32 // a percentage width (0: none)
-}
-
-// cellSpec is a cell's width: specified, in pixels (border box), or a
-// percentage.
-func cellSpec(c *Box, hz float32) (px, pct float32) {
-	w := c.Style.Width
-	if w.Kind != style.Fixed {
-		return -1, 0
-	}
-	if w.HasPct() {
-		if w.Px == 0 {
-			return -1, w.Pct
-		}
-		return -1, 0
-	}
-	v := w.Resolve(0)
-	if c.Style.BoxSizing != "border-box" {
-		v += hz
-	}
-	return v, 0
-}
-
-// columns works out each column's min and max widths from its cells.
-func (l *Layout) columns(b *Box, tg *tgrid) []colw {
-	cols := make([]colw, tg.ncols)
-	hs, _ := spacing(b)
-	for i, cs := range tg.cols {
-		if w := cs.width; w.Kind == style.Fixed {
-			if w.HasPct() {
-				cols[i].pct = w.Pct
-			} else {
-				v := w.Resolve(0)
-				cols[i].mn, cols[i].mx, cols[i].fixed = 0, v, true
-			}
-		}
-	}
-	measure := func(c *tcell) (mn, mx, px, pct float32) {
-		edges(c.b, 0)
-		hz := c.b.B[1] + c.b.B[3] + c.b.P[1] + c.b.P[3]
-		mn, mx = l.preferred(c.b)
-		mn, mx = mn+hz, mx+hz
-		px, pct = cellSpec(c.b, hz)
-		if px >= 0 {
-			mn = max(mn, l.minWidth(c.b, hz))
-			mx = max(mn, px)
-		}
-		limit := func(v style.Length) (float32, bool) {
-			if v.Kind != style.Fixed || v.HasPct() || v.IsCalcSize() {
-				return 0, false
-			}
-			return contentSize(c.b, v, -1, true) + hz, true
-		}
-		if v, ok := limit(c.b.Style.MaxWidth); ok {
-			mx = max(mn, min(mx, v))
-		}
-		if v, ok := limit(c.b.Style.MinWidth); ok {
-			mn, mx = max(mn, v), max(mx, v)
-		}
-		if px >= 0 {
-			px = mx
-		}
-		return mn, mx, px, pct
-	}
-	for _, c := range tg.cells {
-		if c.cs != 1 {
-			continue
-		}
-		mn, mx, px, pct := measure(c)
-		k := &cols[c.col]
-		if px >= 0 {
-			if k.fixed {
-				k.mx = max(k.mx, px)
-			} else {
-				k.mx = px
-			}
-			k.fixed = true
-		}
-		k.mn = max(k.mn, mn)
-		if !k.fixed || px < 0 {
-			k.mx = max(k.mx, mx)
-		}
-		k.mx = max(k.mx, k.mn)
-		k.pct = max(k.pct, pct)
-	}
-	// Spanning cells, narrowest span first, spread what they need over
-	// the columns they span.
-	for span := 2; span <= tg.ncols; span++ {
-		for _, c := range tg.cells {
-			if c.cs != span {
-				continue
-			}
-			mn, mx, _, _ := measure(c)
-			gaps := hs * float32(span-1)
-			var smn, smx float32
-			for x := c.col; x < c.col+span; x++ {
-				smn, smx = smn+cols[x].mn, smx+cols[x].mx
-			}
-			if d := mn - gaps - smn; d > 0 {
-				spread(cols[c.col:c.col+span], d, func(k *colw) float32 { return k.mx }, func(k *colw, v float32) { k.mn += v; k.mx = max(k.mx, k.mn) })
-			}
-			smx = 0
-			for x := c.col; x < c.col+span; x++ {
-				smx += cols[x].mx
-			}
-			if d := mx - gaps - smx; d > 0 {
-				spread(cols[c.col:c.col+span], d, func(k *colw) float32 { return k.mx }, func(k *colw, v float32) { k.mx += v })
-			}
-		}
-	}
-	return cols
-}
-
-// minWidth is a cell's min-content width (border box).
-func (l *Layout) minWidth(c *Box, hz float32) float32 {
-	mn, _ := l.preferred(c)
-	return mn + hz
-}
-
-// spread adds d to columns in proportion to weight (evenly if they all
-// weigh nothing).
-func spread(cols []colw, d float32, weight func(*colw) float32, add func(*colw, float32)) {
-	var total float32
-	for i := range cols {
-		total += weight(&cols[i])
-	}
-	for i := range cols {
-		if total > 0 {
-			add(&cols[i], d*weight(&cols[i])/total)
-		} else {
-			add(&cols[i], d/float32(len(cols)))
-		}
-	}
-}
-
 // tablePreferred is a table's min- and max-content widths (its grid's,
 // or its captions' min if wider).
 func (l *Layout) tablePreferred(b *Box) (mn, mx float32) {
 	tg := tableGrid(b)
 	hs, _ := spacing(b)
-	gaps := hs * float32(tg.ncols+1)
-	if tg.ncols == 0 {
-		gaps = 0
-	}
 	if fixedLayout(b) {
+		gaps := hs * float32(tg.ncols+1)
+		if tg.ncols == 0 {
+			gaps = 0
+		}
 		// Only the specified widths count.
 		w := l.fixedColumns(b, tg, -1)
 		for _, v := range w {
@@ -368,7 +219,8 @@ func (l *Layout) tablePreferred(b *Box) (mn, mx float32) {
 		nonPct = nonPct * 100 / max(left, 0.01)
 		mx = min(max(mx, nonPct, maxPct), tableMaxWidth)
 	}
-	mn, mx = mn+gaps, mx+gaps
+	around := gaps(cols, hs)
+	mn, mx = mn+around, mx+around
 	for _, c := range tg.caps {
 		cmn, _ := l.contribution(c)
 		mn = max(mn, cmn-(b.B[1]+b.B[3]+b.P[1]+b.P[3]))
@@ -525,93 +377,6 @@ func (l *Layout) fixedColumns(b *Box, tg *tgrid, avail float32) []float32 {
 	return w
 }
 
-// widths fits the columns into avail (the grid's width less spacing).
-func widths(cols []colw, avail float32) []float32 {
-	w := make([]float32, len(cols))
-	var smn, smx float32
-	for i, c := range cols {
-		w[i] = c.mn
-		smn, smx = smn+c.mn, smx+c.mx
-	}
-	if avail <= smn {
-		return w
-	}
-	// Percentage columns first, as far as they can go.
-	rest := avail - smn
-	for i, c := range cols {
-		if c.pct > 0 {
-			want := max(c.mn, c.pct*avail/100)
-			d := min(want-w[i], rest)
-			if d > 0 {
-				w[i] += d
-				rest -= d
-			}
-		}
-	}
-	// Then towards each column's max: fixed ones first, then the rest in
-	// proportion to how far they have to go.
-	var need, needFixed float32
-	for i, c := range cols {
-		if c.pct > 0 {
-			continue
-		}
-		if c.fixed {
-			needFixed += c.mx - w[i]
-		} else {
-			need += c.mx - w[i]
-		}
-	}
-	grow := func(fixed bool, total float32) {
-		if total <= 0 || rest <= 0 {
-			return
-		}
-		f := min(1, rest/total)
-		for i, c := range cols {
-			if c.pct > 0 || c.fixed != fixed {
-				continue
-			}
-			w[i] += (c.mx - w[i]) * f
-		}
-		rest -= total * f
-	}
-	grow(true, needFixed)
-	grow(false, need)
-	if rest <= 0.001 {
-		return w
-	}
-	// More room than they want: auto columns share it by their widths,
-	// or else the fixed ones, or else the percentage ones.
-	for _, pick := range []func(colw) bool{
-		func(c colw) bool { return !c.fixed && c.pct == 0 },
-		func(c colw) bool { return c.fixed && c.pct == 0 },
-		func(c colw) bool { return c.pct > 0 },
-	} {
-		var total float32
-		n := 0
-		for i, c := range cols {
-			if pick(c) {
-				total += w[i]
-				n++
-			}
-		}
-		if n == 0 {
-			continue
-		}
-		for i, c := range cols {
-			if !pick(c) {
-				continue
-			}
-			if total > 0 {
-				w[i] += rest * w[i] / total
-			} else {
-				w[i] += rest / float32(n)
-			}
-		}
-		return w
-	}
-	return w
-}
-
 // ------------------------------------------------------------ layout --
 
 // table lays out a table's captions and grid in its content box w wide
@@ -628,38 +393,38 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 
 	// The grid is at least as wide as its columns need.
 	var cw []float32
+	shut := make([]bool, tg.ncols) // the columns that are no width, nor spacing
 	if fixedLayout(b) {
 		gaps := hs * float32(tg.ncols+1)
 		cw = l.fixedColumns(b, tg, max(0, w-gaps))
 	} else {
 		cols := l.columns(b, tg)
-		gaps := hs * float32(tg.ncols+1)
-		if tg.ncols == 0 {
-			gaps = 0
+		around := gaps(cols, hs)
+		for i := range cols {
+			shut[i] = cols[i].merged
 		}
 		var smn float32
 		for _, c := range cols {
 			smn += c.mn
 		}
-		w = max(w, smn+gaps)
-		cw = widths(cols, w-gaps)
+		w = max(w, smn+around)
+		cw = shareOut(cols, w-around, false)
 	}
-	var gridW float32 = hs
-	for _, v := range cw {
-		gridW += v + hs
+	var gone float32 // how wide the columns with visibility: collapse would be
+	for i := range min(len(tg.cols), tg.ncols) {
+		if tg.cols[i].box.Style.Visibility == "collapse" && !shut[i] {
+			shut[i], gone = true, gone+cw[i]+hs
+		}
 	}
+	colX, colE, gridW := tracks(cw, shut, hs)
 	if tg.ncols == 0 {
 		gridW = 0
 	}
-	w = max(w, gridW)
+	w = max(w-gone, gridW)
 	b.W = w + hz
-	colX := make([]float32, tg.ncols+1)
-	colX[0] = hs
-	for i, v := range cw {
-		colX[i+1] = colX[i] + v + hs
-	}
+	inW := max(0, w-2*hs) // (what a cell's percentage padding is of)
 	cellW := func(c *tcell) float32 {
-		return colX[c.col+c.cs] - hs - colX[c.col]
+		return colE[c.col+c.cs-1] - colX[c.col]
 	}
 
 	// Rows: as tall as their cells.
@@ -680,12 +445,13 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 	}
 	for _, c := range tg.cells {
 		cb := c.b
-		edges(cb, w)
+		edges(cb, inW)
 		chz := cb.B[1] + cb.B[3] + cb.P[1] + cb.P[3]
 		cvt := cb.B[0] + cb.B[2] + cb.P[0] + cb.P[2]
 		cb.forced = &[2]float32{max(0, cellW(c)-chz), -1}
-		l.block(cb, w, -1, true, nil, 0, 0)
-		cb.forced = nil
+		cb.sizing = fixedHeight(cb) || !b.Style.Height.IsAuto()
+		l.block(cb, inW, -1, true, nil, 0, 0)
+		cb.forced, cb.sizing = nil, false
 		c.laidH = cb.H
 		// What's in it, without a height it was given.
 		c.natural = max(0, l.contentBottom(cb)-(cb.B[0]+cb.P[0]))
@@ -781,10 +547,26 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 		growSecs(secs, rowH, says, want-gridH, want-2*vs, vs)
 		gridH = want
 	}
-	rowY := make([]float32, nr+1)
-	rowY[0] = vs
-	for i, h := range rowH {
-		rowY[i+1] = rowY[i] + h + vs
+	// Rows with visibility: collapse are taken out, once they've had their
+	// share.
+	shutR := make([]bool, nr)
+	for i, r := range tg.rows {
+		if r.Style.Visibility == "collapse" {
+			shutR[i] = true
+			gridH -= rowH[i] + vs
+			rowH[i] = 0
+		}
+	}
+	rowY, rowE, _ := tracks(rowH, shutR, vs)
+	for _, sec := range secs { // (a group's spacing stays when all its rows go)
+		if sec.from < sec.to && !slices.Contains(shutR[sec.from:sec.to], false) {
+			gridH += vs
+			for i := sec.to; i <= nr; i++ {
+				if rowY[i] += vs; i < nr {
+					rowE[i] += vs
+				}
+			}
+		}
 	}
 
 	// Captions above and below.
@@ -846,9 +628,12 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 				return
 			}
 			x.X, x.Y = gx+colX[r[0]]-ox, gy+rowY[0]-oy
-			x.W, x.H = colX[r[1]+1]-hs-colX[r[0]], rowY[nr]-vs-rowY[0]
+			x.W, x.H = colE[r[1]]-colX[r[0]], rowE[nr-1]-rowY[0]
 			if rtl {
 				x.X = gx + gridW - colX[r[0]] - x.W - ox
+			}
+			if x.Style.Visibility == "collapse" {
+				x.H = 0
 			}
 		}
 		place(c, 0, 0)
@@ -875,7 +660,7 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 		}
 		if i == first {
 			g.X, g.Y, g.W = gx+hs, gy+rowY[first], innerW
-			g.H = rowY[last] + rowH[last] - rowY[first]
+			g.H = rowE[last] - rowY[first]
 			g.Lines, g.Baseline, g.LastBaseline = nil, -1, -1
 			g.rel[0], g.rel[1] = relOffset(g, w, ownH)
 		}
@@ -894,7 +679,7 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 		cb := c.b
 		chz := cb.B[1] + cb.B[3] + cb.P[1] + cb.P[3]
 		cvt := cb.B[0] + cb.B[2] + cb.P[0] + cb.P[2]
-		h := rowY[c.row+c.rs] - vs - rowY[c.row]
+		h := rowE[c.row+c.rs-1] - rowY[c.row]
 		// Laid out again at the row's height, unless that's the height
 		// it has (and nothing in it goes by it), or tables are nested
 		// so deep that twice at each level would be forever.
@@ -909,8 +694,9 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 		} else {
 			cb.indefH = !own && b.Style.Height.IsAuto()
 			cb.forced = &[2]float32{max(0, cellW(c)-chz), max(0, h-cvt)}
-			l.block(cb, w, -1, true, nil, 0, 0)
+			l.block(cb, inW, -1, true, nil, 0, 0)
 			cb.forced, cb.indefH = nil, false
+			c.natural = max(0, l.contentBottom(cb)-(cb.B[0]+cb.P[0]))
 		}
 		var off float32
 		free := h - cvt - c.natural
@@ -930,7 +716,15 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 		}
 		if off > 0 {
 			shiftContent(cb, off)
+			if valign(cb) == "baseline" {
+				for _, x := range cb.Children { // (what's placed in it isn't on it)
+					if isAbs(x) {
+						x.staticY -= off
+					}
+				}
+			}
 		}
+		cb.W = cellW(c) // (whatever its padding)
 		cb.X = colX[c.col] - hs
 		if rtl { // (the first column's on the right)
 			cb.X = innerW - cb.X - cb.W
@@ -961,6 +755,24 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 	b.top, b.bottom = b.strut(0), b.strut(2)
 	b.selfCollapse = false
 	return capTop + gridH + capBot
+}
+
+// tracks is where columns (or rows) size big start and end, gap apart, and
+// where the one after would end, for as many as there are and one after:
+// those that are shut are nothing, at the end of the one before.
+func tracks(size []float32, shut []bool, gap float32) (at, end []float32, all float32) {
+	at, end = make([]float32, len(size)+1), make([]float32, len(size))
+	next, last := gap, gap
+	for i, v := range size {
+		if shut[i] {
+			at[i], end[i] = last, last
+			continue
+		}
+		at[i], end[i] = next, next+v
+		last, next = next+v, next+v+gap
+	}
+	at[len(size)] = next
+	return at, end, next
 }
 
 func hasRows(g *Box) bool {
@@ -1032,6 +844,9 @@ func (l *Layout) contentBottom(b *Box) float32 {
 	// Its blocks end with their bottom margins, what's empty after them
 	// collapsed into those.
 	end, under := y, mstrut{}
+	if len(b.Lines) > 0 {
+		end = 0
+	}
 	for _, c := range b.Children {
 		if c.Kind != Block || isAbs(c) {
 			continue
@@ -1044,7 +859,6 @@ func (l *Layout) contentBottom(b *Box) float32 {
 			under = under.join(c.top)
 		default:
 			end, under = cy+c.H, c.bottom
-			y = max(y, end)
 		}
 	}
 	if bare {

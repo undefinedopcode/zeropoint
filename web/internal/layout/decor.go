@@ -624,6 +624,39 @@ func (pt *painter) clipped(x, y, w, h float32, b *Box, clip string, text, draw f
 	l.EndLayer(group, 1)
 }
 
+// inked paints the text in b that background-clip: text keeps a background
+// to, as Chrome does: all that's in its flow, where it was laid out,
+// whatever effects, clips or transforms it's under, but nothing that's
+// placed, nor a float that's a layer.
+func (pt *painter) inked(b *Box) {
+	if b.cols != nil {
+		pt.inColumns(b, func() { pt.inkedIn(b) })
+		return
+	}
+	pt.inkedIn(b)
+}
+
+func (pt *painter) inkedIn(b *Box) {
+	if b.Marker != nil {
+		pt.lines(b.Marker)
+	}
+	pt.lines(b)
+	eachBlock(b, func(c *Box) {
+		if isAbs(c) || isFloat(c) && layer(c) {
+			return
+		}
+		dx, dy := pt.dx, pt.dy
+		sx, sy := pt.sticky(c)
+		ox, oy := float32(0), float32(0)
+		if pt.clips(c) {
+			ox, oy = pt.pg.movedBy(c)
+		}
+		pt.dx, pt.dy = dx+sx-ox, dy+sy-oy
+		pt.inked(c)
+		pt.dx, pt.dy = dx, dy
+	})
+}
+
 // shown is the whole pixels of the window that x, y, w, h covers, of
 // what shows of it; false: none does.
 func (pt *painter) shown(x, y, w, h float32) (render.Rect, bool) {

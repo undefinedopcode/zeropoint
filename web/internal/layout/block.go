@@ -665,6 +665,8 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 		if l.Quirks && dk(b) == style.DisplayTableCell && s.BoxSizing != "border-box" {
 			ownH = max(0, ownH-vt) // (in quirks mode a cell's height takes its padding in)
 		}
+	} else if p := b.Parent; p != nil && p.sizing && s.Height.HasPct() && scrolls(b) {
+		ownH = 0
 	} else if s.AspectRatio > 0 && !(b.forced != nil && b.forced[1] >= 0) {
 		ownH, ratioH = ratioHeight(b, w), true
 	}
@@ -688,7 +690,7 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 				fill = max(0, cbH-b.M[0]-b.M[2]-vt)
 				pct, b.passes = fill, true
 			}
-		case !isAbs(b) && dk(b) != style.DisplayTableCell && !isFlex(b) && !isGrid(b) && !isTable(b):
+		case !isAbs(b) && dk(b) != style.DisplayTableCell && (b.Parent.Style == nil || dk(b.Parent) != style.DisplayTableCell) && !isFlex(b) && !isGrid(b) && !isTable(b):
 			pct, b.passes = cbH, true
 		}
 	}

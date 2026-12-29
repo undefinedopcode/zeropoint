@@ -1839,7 +1839,9 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 					p.apply(c, []css.Token{{Kind: css.Ident, Value: "currentcolor"}})
 					break
 				}
-				p.copy(s, parent)
+				if !c.inheritLayers(name, parent) {
+					p.copy(s, parent)
+				}
 			}
 			// Inherited properties already are.
 		case k == "initial" || k == "unset":
@@ -1932,6 +1934,9 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 	}
 	// (and a shadow's, inherited)
 	s.BoxShadow, s.TextShadow = ownShadows(s.BoxShadow, s.Color), ownShadows(s.TextShadow, s.Color)
+	if s.TextAlign == "-internal-center" && parent != nil && parent.TextAlign != "start" {
+		s.TextAlign = parent.TextAlign // (a <th>'s: centred where nothing says otherwise)
+	}
 	if s.TextAlign == "-webkit-match-parent" {
 		s.TextAlign = parent.TextAlign
 		// (the parent's start and end are its own)

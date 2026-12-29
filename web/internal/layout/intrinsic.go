@@ -250,6 +250,10 @@ func (l *Layout) contribution(b *Box) (mn, mx float32) {
 		m := v.Resolve(0) + hz
 		mn, mx = max(mn, m), max(mx, m)
 	}
+	if isTable(b) && !fixedLayout(b) { // (never narrower than its columns)
+		m, _ := l.preferred(b)
+		mn, mx = max(mn, m+full), max(mx, m+full)
+	}
 	mn, mx = max(mn, full), max(mx, full)
 	return mn + margins, mx + margins
 }

@@ -79,6 +79,37 @@ func (c *computer) rezoom(name string, parent *Style) bool {
 	return props[name].apply(c, css.Tokenize(v))
 }
 
+// inheritLayers takes one of the background's or mask's lists from the
+// parent, and no more: the others are for this element's own images. false:
+// it's no such list.
+func (c *computer) inheritLayers(name string, parent *Style) bool {
+	switch name {
+	case "background-image":
+		c.s.Background.Layers, c.s.Background.Images = onlyImages(parent.Background.Layers, "padding-box"), parent.Background.Images
+		return true
+	case "mask-image":
+		c.s.Mask = onlyImages(parent.Mask, "border-box")
+		return true
+	}
+	if !bgSaid[name] {
+		return false
+	}
+	v, ok := ValueIn(parent, name, 0, 0, false)
+	return ok && props[name].apply(c, css.Tokenize(v))
+}
+
+// onlyImages are ls' images, placed as they'd be if nothing said how.
+func onlyImages(ls []BgLayer, origin string) []BgLayer {
+	if len(ls) == 0 {
+		return nil
+	}
+	out := (*Background)(nil).layers(len(ls))
+	for i := range out {
+		out[i].Image, out[i].Origin = ls[i].Image, origin
+	}
+	return out
+}
+
 // zoomValue is zoom's computed value.
 func zoomValue(s *Style) string {
 	if s.ZoomOwn <= 0 {

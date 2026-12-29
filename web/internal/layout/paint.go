@@ -1298,7 +1298,7 @@ func (pt *painter) own(b *Box) {
 	} else if isTablePart(b) && !plain {
 		pt.partBackground(b)
 	} else if !propagated && !plain {
-		pt.background(x, y, w, h, b, func() { pt.inside(b, func() { pt.flow(b) }) })
+		pt.background(x, y, w, h, b, func() { pt.inside(b, func() { pt.inked(b) }) })
 	}
 	if !plain {
 		pt.shadows(x, y, w, h, b, true)
@@ -1644,7 +1644,12 @@ func (pt *painter) line(ln *Line, in *Box, faded bool) {
 					pt.record(f.X, min(f.Y, ln.Y), f.W, max(f.Y+f.H, ln.Y+ln.H)-min(f.Y, ln.Y), n, f.Box)
 				}
 			}
-			if !layer(f.Box) {
+			switch {
+			case pt.ink:
+				if len(f.Box.Style.Transforms) == 0 && !isAbs(f.Box) {
+					pt.inked(f.Box)
+				}
+			case !layer(f.Box):
 				pt.atomic(f.Box)
 			}
 		}
