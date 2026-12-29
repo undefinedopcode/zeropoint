@@ -136,6 +136,9 @@ func (z *Zero) popoverInvoker(n *dom.Node) *dom.Node {
 			continue
 		}
 		var typ string
+		if x.State&dom.PopoverOpen != 0 && !x.Is(atom.Button) {
+			return nil // (a click in a popover isn't on what that's in)
+		}
 		switch {
 		case x.Is(atom.Button):
 			typ = strings.ToLower(x.Attr("type"))
@@ -169,7 +172,14 @@ func (e *scriptEnv) popRemoved(n *dom.Node) {
 	}
 	for _, x := range append([]*dom.Node(nil), e.pop.open...) {
 		if !x.Connected() || x.Doc() != e.d.dom {
+			was := x.State&dom.PopoverOpen != 0
 			e.topSet(x, false, dom.PopoverOpen|dom.Modal)
+			if was && e.popGone != nil {
+				e.guard("a popover's leaving", func() error {
+					_, err := e.popGone(js.Undefined, e.wrap(x)) // (what's shown over it goes)
+					return err
+				})
+			}
 		}
 	}
 }

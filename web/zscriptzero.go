@@ -388,6 +388,7 @@ func (z *Zero) pumpScripts(d *zeroDoc, v laidFor) {
 		}
 	}
 	z.layoutDoc(d, v)
+	z.dropFocus()
 	if e.lookDue(ran) {
 		e.look()
 	}
@@ -442,15 +443,40 @@ func (e *scriptEnv) resized(w, h float32) bool {
 // ----------------------------------------------- what scripts ask for --
 
 // scriptFocus is element.focus() and blur().
-func (z *Zero) scriptFocus(n *dom.Node) {
+func (z *Zero) scriptFocus(n *dom.Node) { z.focusOn(n, false, true) }
+
+// focusOn gives n the focus (nil: takes it from what has it), as a script
+// does; show: it's scrolled into view; visible: it shows that it has it.
+func (z *Zero) focusOn(n *dom.Node, show, visible bool) {
 	if n != nil {
-		if ok, _ := focusable(n); !ok {
+		if r := n.Shadow(); r != nil && r.ShadowInfo().DelegatesFocus {
+			for x := z.focusEl; x != nil; x = dom.FlatParentElement(x) {
+				if x == n && z.focusEl != n {
+					return // (something in it has it)
+				}
+			}
 			if n = focusDelegate(n); n == nil {
 				return
 			}
+		} else if ok, _ := focusable(n); !ok && z.frames[n] == nil || n == z.focusEl {
+			return
+		}
+		z.scriptStyled()
+		if !showsFor(n) || !n.Connected() {
+			return
+		}
+		if show {
+			z.reveal(n) // (before it's told)
 		}
 	}
-	z.setFocus(n, true)
+	z.setFocus(n, visible)
+	if z.focusEl != n {
+		return // (a handler moved it on)
+	}
+	z.frameFocus = z.frames[n]
+	if n != nil {
+		z.framesFocused()
+	}
 	if f := z.fieldAt(n); f != nil && z.page != nil && z.page.Controls[n] != 0 {
 		z.form.focusReq = f.id
 	}
@@ -470,8 +496,10 @@ func focusDelegate(n *dom.Node) *dom.Node {
 			return auto == nil
 		}
 		to := x
-		if ok, _ := focusable(x); !ok {
-			to = focusDelegate(x)
+		if d := focusDelegate(x); d != nil {
+			to = d
+		} else if ok, _ := focusable(x); !ok || !showsFor(x) {
+			to = nil
 		}
 		if to != nil {
 			if first == nil {
@@ -985,6 +1013,17 @@ func (z *Zero) keyEvent(k zp.WebKey) bool {
 	if !z.keyDown {
 		return false
 	}
+	if k.Key == zp.KeyEscape && k.Mods == 0 && e.closeHook != nil {
+		closed := false
+		e.guard("Escape", func() error {
+			v, err := e.closeHook(js.Undefined)
+			closed = err == nil && v.Truthy()
+			return err
+		})
+		if closed {
+			return false
+		}
+	}
 	if k.Text != "" && k.Mods&(zp.ModCtrl|zp.ModAlt|zp.ModSuper) == 0 || k.Key == zp.KeyEnter {
 		p := map[string]any{}
 		for a, b := range init {
@@ -1026,8 +1065,13 @@ func (z *Zero) focusMoved(old, n *dom.Node) {
 			delete(e.edited, old)
 			e.uiEvent(old, "Event", "change", true, false, nil)
 		}
+		z.focusEl = nil // (nothing has it as they're told)
 		e.uiEvent(old, "FocusEvent", "blur", false, false, map[string]any{"relatedTarget": nodeOrNil(n)})
 		e.uiEvent(old, "FocusEvent", "focusout", true, false, map[string]any{"relatedTarget": nodeOrNil(n)})
+		if z.focusEl != nil || z.scriptsOn() != e {
+			return // (a handler gave it to something)
+		}
+		z.focusEl = n
 	}
 	if n != nil {
 		e.focusEditable(n)

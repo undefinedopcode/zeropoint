@@ -59,6 +59,9 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 			e.z.iconLinksChanged(e.d)
 		}
 		e.pictureMoved(n, n.Parent)
+		if d.Autofocus && !e.autoDone() && n.Type == dom.ElementNode && n.Connected() {
+			e.d.autoLook(n)
+		}
 		e.flowNote(n.Parent, n)
 		e.slotWatch(n.Parent)
 		if e.agent.ceOn && e.agent.reacting == nil {
@@ -78,6 +81,13 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 		e.fsRemoved(n)
 		e.lockRemoved()
 		e.popRemoved(n)
+		if e.z.focusEl != nil && !e.moving && n.Type == dom.ElementNode && e.d == e.z.cur {
+			prev := from.LastChild
+			if x := d.RemovedNext; x != nil {
+				prev = x.Prev
+			}
+			e.z.focusRemoved(prev, from)
+		}
 		if s := e.z.pick.sel; s != nil && !e.moving && !s.Connected() {
 			e.z.closeSelect(false)
 		}
@@ -108,6 +118,18 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 			} else {
 				e.styleAttr(n, old)
 			}
+		}
+		if name == "autofocus" && !had && !e.autoDone() && n.Connected() {
+			if e.d.autoNot == nil {
+				e.d.autoNot = map[*dom.Node]bool{}
+			}
+			e.d.autoNot[n] = true // (it counts as it comes to the page)
+		}
+		if (name == "popovertarget" || name == "commandfor") && e.popSaid != nil {
+			e.guard("a button's target", func() error {
+				_, err := e.popSaid(js.Undefined, e.wrap(n), js.Str(name))
+				return err
+			})
 		}
 		if name == "popover" {
 			e.popoverAttrChanged(n, old, had)

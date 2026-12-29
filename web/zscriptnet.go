@@ -541,6 +541,43 @@ func (e *scriptEnv) setupNet() {
 		n := e.nodeOf(c.Arg(0))
 		return js.Bool(n != nil && e.popShowing(n))
 	})
+	// focusIn(el, auto): what focusing the first thing in el that can be
+	// (auto: that has autofocus) focuses, or null.
+	host.SetOperation("focusIn", 2, func(c js.Call) js.Value {
+		n := e.nodeOf(c.Arg(0))
+		if n == nil {
+			return js.Null
+		}
+		z := e.envOf(n).z
+		z.scriptStyled()
+		if to := z.focusTarget(n, c.Arg(1).Truthy()); to != nil {
+			if t := z.top(); t.cur != nil {
+				t.cur.autoDone = true // (the page's own has had its turn)
+			}
+			return e.wrap(to)
+		}
+		return js.Null
+	})
+	// popSaid(fn): fn(el) is told el's popovertarget or commandfor was set
+	// or removed, which takes back the element set in its place.
+	host.SetOperation("popSaid", 1, func(c js.Call) js.Value {
+		e.popSaid, _ = assertFunction(c.Arg(0))
+		return js.Undefined
+	})
+	// closeHook(fn): fn() closes what Escape does (a popover, a dialog, a
+	// CloseWatcher), and says whether there was something. activations():
+	// how often the user's pressed something.
+	host.SetOperation("closeHook", 1, func(c js.Call) js.Value {
+		e.closeHook, _ = assertFunction(c.Arg(0))
+		return js.Undefined
+	})
+	host.SetOperation("activations", 0, func(c js.Call) js.Value { return js.Int(e.d.acts) })
+	// popGone(fn): fn(el) is told of a showing popover that left the
+	// document.
+	host.SetOperation("popGone", 1, func(c js.Call) js.Value {
+		e.popGone, _ = assertFunction(c.Arg(0))
+		return js.Undefined
+	})
 	// popTyped(fn): fn(el) hides a showing popover whose popover attribute
 	// changed to another type, or none.
 	host.SetOperation("popTyped", 1, func(c js.Call) js.Value {

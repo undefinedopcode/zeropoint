@@ -342,6 +342,9 @@ type Document struct {
 	// parsing: a parser's putting nodes in; selectedContents: there have
 	// been <selectedcontent>s.
 	parsing, selectedContents bool
+	// Autofocus and Inerts: there have been elements with the autofocus
+	// attribute, or with inert.
+	Autofocus, Inerts bool
 	// Script is the script engine's record for the document (the
 	// window it's of, or that made it); dom doesn't look inside, but
 	// gives it to a node that leaves for another document before the
@@ -880,6 +883,9 @@ func (n *Node) SetAttr(name, value string) {
 
 func (n *Node) attrHook(name, ns, old string, had bool) {
 	defer n.selectAttr(name, had)
+	if n.doc != nil {
+		n.doc.noteAttr(name)
+	}
 	n.observe(Mutation{Kind: MutAttr, Target: n, Name: name, Old: old, Had: had, NS: ns})
 	if d := n.doc; d != nil && d.AttrChanged != nil {
 		d.AttrNS = ns

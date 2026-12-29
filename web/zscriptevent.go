@@ -1168,6 +1168,13 @@ func (e *scriptEnv) uiEvent(n *dom.Node, kind, typ string, bubbles, cancelable b
 		}
 		return true
 	}
+	switch kind {
+	case "MouseEvent", "PointerEvent", "WheelEvent", "KeyboardEvent", "FocusEvent", "CompositionEvent":
+		if init == nil {
+			init = map[string]any{}
+		}
+		init["view"] = e.window.Value()
+	}
 	ev := &jsEvent{typ: typ, kind: kind, bubbles: bubbles, cancelable: cancelable, trusted: true, init: init}
 	if ms, ok := init[coalescedKey].([]map[string]any); ok {
 		ev.coalesced = ms

@@ -344,8 +344,23 @@ func (n *Node) selectAbove() *Node {
 // selectAbove0 is the select n is in.
 func (n *Node) selectAbove0() *Node { return n.Parent.selectAbove() }
 
+// noteAttr notes that an element of d's has an attribute of that name.
+func (d *Document) noteAttr(name string) {
+	switch name {
+	case "autofocus":
+		d.Autofocus = true
+	case "inert":
+		d.Inerts = true
+	}
+}
+
 // selectMade notes n, now d's.
 func (d *Document) selectMade(n *Node) {
+	if d != nil {
+		for i := range n.Attrs {
+			d.noteAttr(n.Attrs[i].Name)
+		}
+	}
 	if d != nil && !d.selectedContents && len(n.Tag) == len("selectedcontent") && isSelectedContent(n) {
 		d.selectedContents = true
 	}

@@ -489,6 +489,11 @@ type zeroDoc struct {
 	pdf      *pdfText                   // a PDF's, over its pages
 	hider    *pageHider                 // what's hidden in it (nil: nothing, or it's not been asked)
 	smil     *smilDoc                   // its SVG animations (nil: none yet)
+	acts     int                        // how often they have
+	autoDone bool                       // autofocus has had its turn
+	autoAll  bool                       // the parser's done, and what it made has been looked through for it
+	autoQ    []*dom.Node                // what has it, by when it came
+	autoNot  map[*dom.Node]bool         // what's been in that, or isn't to be
 	sticky   bool                       // the user has interacted with it (sticky activation)
 	initial  bool                       // the blank a window or frame begins with
 	histDoc  int                        // the document number of its session history entries
@@ -1225,6 +1230,9 @@ func (z *Zero) layoutIn(ts *text.System, w, h float32) {
 	}
 	if !z.worksOutside() {
 		z.pumpScripts(d, v)
+	}
+	if z.scriptsOn() == nil {
+		z.autofocus(d)
 	}
 	z.syncFrames(ts)
 	if len(z.popups) > 0 {

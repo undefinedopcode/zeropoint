@@ -1462,7 +1462,11 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 				return -1
 			}
 		}
-		if ok, _ := focusable(n); ok || n.Namespace == "svg" && n.Tag == "a" {
+		switch n.Atom {
+		case atom.A, atom.Area, atom.Button, atom.Frame, atom.Iframe, atom.Input, atom.Object, atom.Select, atom.Textarea:
+			return 0 // (whether it takes the focus or not)
+		}
+		if ok, i := focusable(n); ok && i >= 0 || n.Namespace == "svg" && n.Tag == "a" {
 			return 0
 		}
 		return -1
@@ -1706,7 +1710,17 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 			n.RemoveAttr("hidden")
 		}
 	})
-	e.method(html, "focus", func(n *dom.Node, _ js.Call) any { e.envOf(n).z.scriptFocus(n); return js.Undefined })
+	e.method(html, "focus", func(n *dom.Node, c js.Call) any {
+		still, visible := false, true
+		if o := c.Arg(0).Object(); o != nil {
+			still = o.Get("preventScroll").Truthy()
+			if v := o.Get("focusVisible"); !v.IsUndefined() {
+				visible = v.Truthy()
+			}
+		}
+		e.envOf(n).z.focusOn(n, !still, visible)
+		return js.Undefined
+	})
 	e.method(html, "blur", func(n *dom.Node, _ js.Call) any {
 		if z := e.envOf(n).z; z.focusEl == n {
 			z.scriptFocus(nil)

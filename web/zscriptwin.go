@@ -956,6 +956,9 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		if z := own(n).z; z.focusEl != nil && z.focusEl.Doc() == of(n) {
 			return retarget(z.focusEl, nil) // a host, for what's in its shadow tree
 		}
+		if z := own(n).z; z.frameFocus != nil && z.frameFocus.el.Doc() == of(n) {
+			return retarget(z.frameFocus.el, nil)
+		}
 		return of(n).Body()
 	}, nil)
 	e.acc(doc, "currentScript", func(n *dom.Node) any {

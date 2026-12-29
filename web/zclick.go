@@ -155,11 +155,16 @@ func (z *Zero) clickOn(n *dom.Node, trusted bool) {
 // activated is what a click on n does something to: the nearest that
 // activates, on the event's path (n itself, if none that's known does).
 func activated(n *dom.Node) *dom.Node {
+	over := false
 	own := false // (something with a click of its own: a label around it isn't clicked)
 	for x := n; x != nil && (x.Type == dom.ElementNode || x.IsShadowRoot()); x = eventParent(x, nil, true) {
 		if x.Type != dom.ElementNode || x.Is(atom.Label) && own {
 			continue
 		}
+		if x.Is(atom.Button) && over && (x.HasAttr("popovertarget") || x.HasAttr("commandfor")) {
+			return nil // (it was in a popover in it)
+		}
+		over = over || x.State&dom.PopoverOpen != 0
 		if activates(x) {
 			if x.HasAttr("disabled") && (x.Is(atom.Button) || x.Is(atom.Input)) {
 				return nil

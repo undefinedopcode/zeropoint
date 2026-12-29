@@ -767,7 +767,8 @@ func (n *node) paintWeb(l *render.List, c *frameCtx, content, padBox render.Rect
 		ws.state.FocusControl = ""
 		if id == WebFocusView {
 			c.win.setFocus(n)
-		} else {
+		} else if f := c.win.focus; f == nil || f.edit == nil || contains(n, f) {
+			// (not from a field of the app's that's being typed in)
 			c.win.focusTo, c.win.focusPending = id, true
 		}
 		c.wantFrame = true // to carry it out

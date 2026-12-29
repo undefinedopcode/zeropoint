@@ -210,12 +210,18 @@ func (e *scriptEnv) setupFonts(host *js.Object) {
 	// fetched: 1; 0, one is being; -1, the page isn't all there yet.
 	op("fontsSettled", func(c js.Call) any {
 		z, fs := e.z, fresh()
+		if e.worker == nil && z.viewed.ts == nil && time.Since(e.begun) < 3*time.Second {
+			return -1 // (nor has it been shown: a frame that isn't never is)
+		}
 		if e.worker == nil && z.viewed.ts != nil {
 			if z.cur != e.d || e.d.partial || e.d.coming.Load() || e.d.sheets != nil && e.d.sheets.pending() {
 				return -1
 			}
 			z.scriptLayout()
 			z.startFonts(e.d, true)
+			if fs.needs.has(dueFonts) {
+				return -1 // (one's come, and isn't in the page yet)
+			}
 		}
 		if fs.loading() {
 			return 0

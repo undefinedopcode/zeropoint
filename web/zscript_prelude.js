@@ -4097,14 +4097,18 @@
     function live(list) { for (var i = list.length - 1; i >= 0; i--) if (!showing(list[i])) list.splice(i, 1); return list; }
     function fail(what, name, msg) { throw new DOMException("Failed to execute '" + what + "' on 'HTMLElement': " + msg, name); }
     // check popover validity: false if it's already in the state asked
-    // for; throws if it can't be a popover now.
+    // for; throws if it can't be a popover now (after: a handler has run
+    // since it could).
+    var handled = " This might have been the result of the \"beforetoggle\" event handler changing the state of this popover.";
     function valid(el, wantShowing, what, doc) {
-      if (popType(el) === null) fail(what, "NotSupportedError", "Not supported on elements that do not have a valid value for the 'popover' attribute.");
+      var after = doc || wantShowing ? handled : "";
+      if (popType(el) === null) fail(what, "NotSupportedError", "Not supported on elements that are not popovers." + after);
       if (showing(el) !== wantShowing) return false;
-      if (!el.isConnected) fail(what, "InvalidStateError", "Invalid on disconnected popover elements.");
-      if (doc && el.ownerDocument !== doc) fail(what, "InvalidStateError", "Invalid when the document changes while showing or hiding a popover element.");
-      if (el.localName === "dialog" && el.hasAttribute("open")) fail(what, "InvalidStateError", "The dialog is already open as a dialog, and therefore cannot be opened as a popover.");
-      if (g.document.fullscreenElement === el) fail(what, "InvalidStateError", "This element is already in fullscreen mode, and therefore cannot be opened as a popover.");
+      if (!el.isConnected) fail(what, "InvalidStateError", "Invalid on disconnected popover elements." + after);
+      if (!wantShowing && !el.ownerDocument.defaultView) fail(what, "InvalidStateError", "Invalid for popovers within documents that are not fully active." + after);
+      if (doc && el.ownerDocument !== doc) fail(what, "InvalidStateError", "Invalid when the document changes while showing or hiding a popover element." + after);
+      if (el.localName === "dialog" && host.isModal(el)) fail(what, "InvalidStateError", "The dialog is already open as a dialog, and therefore cannot be opened as a popover." + after);
+      if (g.document.fullscreenElement === el) fail(what, "InvalidStateError", "This element is already in fullscreen mode, and therefore cannot be opened as a popover." + after);
       return true;
     }
     function toggleEvent(type, oldS, newS, cancelable, source) {
@@ -4120,7 +4124,7 @@
       p = { oldS: oldS, newS: newS, source: source };
       m.set(el, p);
       g.setTimeout(function () {
-        m.delete(el);
+        if (m.get(el) === p) m.delete(el);
         el.dispatchEvent(toggleEvent("toggle", p.oldS, p.newS, false, p.source));
       }, 0);
     }
@@ -4151,75 +4155,173 @@
     function hideUntil(list, endpoint, fire) {
       live(list);
       while (list.length && list[list.length - 1] !== endpoint) {
+        if (endpoint && list.indexOf(endpoint) < 0) return; // (a handler hid it)
         var top = list[list.length - 1];
-        hide(top, false, fire, false);
-        if (list[list.length - 1] === top) list.pop(); // (hidden anyway)
+        hide(top, false, fire, null);
+        if (list[list.length - 1] === top) list.pop(); // (being hidden already)
       }
     }
+    // under is the auto popover the hints showing are over (the first's
+    // ancestor), which takes them with it.
+    var under = null;
+    function closeHints(fire) { hideUntil(hints, null, fire); under = null; }
+    // makeWay hides what isn't el's ancestor (as a dialog opens, or a press
+    // lands: at, the popovers it's in).
+    function makeWay(hintAnc, autoAnc) {
+      if (hintAnc) hideUntil(hints, hintAnc, true); else closeHints(true);
+      hideUntil(autos, hintAnc ? under : autoAnc, true);
+    }
+    function over(n, el) { // (el is n, or n is in it as it's shown)
+      for (; n; ) {
+        if (n === el) return true;
+        var p = n.assignedSlot || n.parentNode;
+        n = p && p.nodeType === 11 && p.host ? p.host : p;
+      }
+      return false;
+    }
+    function focused() {
+      var a = g.document.activeElement;
+      while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;
+      return a;
+    }
+    // ---- close watchers: what Escape closes, the last opened first. What's
+    // opened without the user doing anything since the last goes with it.
+    var groups = [], allowed = 1, mayGrow = true, acts = 0;
+    function noteActs() {
+      var a = host.activations();
+      if (a !== acts) { acts = a; if (mayGrow) { allowed++; mayGrow = false; } }
+    }
+    function cwLive() { groups.forEach(function (gr) { for (var i = gr.length - 1; i >= 0; i--) if (!gr[i].live()) gr.splice(i, 1); }); groups = groups.filter(function (gr) { return gr.length; }); }
+    function cwAdd(w) {
+      noteActs(); cwLive();
+      if (groups.length < allowed) groups.push([w]); else groups[groups.length - 1].push(w);
+      mayGrow = true;
+      return w;
+    }
+    function cwDrop(w) { groups.forEach(function (gr) { var i = gr.indexOf(w); if (i >= 0) gr.splice(i, 1); }); groups = groups.filter(function (gr) { return gr.length; }); }
+    host.closeHook(function () {
+      noteActs(); cwLive();
+      var did = false;
+      if (!groups.length) { // (a dialog whose open attribute was just said)
+        var d = topOpen();
+        if (d && closedBy(d) !== "none") { did = true; requestClose(d); }
+      } else {
+        var gr = groups[groups.length - 1].slice();
+        for (var i = gr.length - 1; i >= 0; i--) {
+          if (!gr[i].enabled()) continue;
+          did = true;
+          var act = g.navigator.userActivation;
+          if (!gr[i].request(allowed > groups.length && !!(act && act.hasBeenActive))) break;
+        }
+      }
+      if (allowed > 1) allowed--;
+      return did;
+    });
+    var popWatch = new WeakMap();
+    function unwatch(el) { var w = popWatch.get(el); if (w) { popWatch.delete(el); cwDrop(w); } }
+    var busy = 0, before = new WeakMap(); // (before: what had the focus)
     function show(el, source, what) {
       if (!valid(el, false, what)) return;
-      var doc = el.ownerDocument, type = popType(el);
-      if (!el.dispatchEvent(toggleEvent("beforetoggle", "closed", "open", true, source))) return;
-      if (!valid(el, false, what, doc)) return;
-      var list = null;
-      if (type === "auto") {
-        hideUntil(hints, null, true);
-        var anc = topmostAncestor(el, source, live(autos));
-        hideUntil(autos, anc, true);
-        if (popType(el) !== type) return; // (changed by a handler)
-        list = autos;
-      } else if (type === "hint") {
-        var ancA = topmostAncestor(el, source, live(autos));
-        if (ancA) { hideUntil(autos, ancA, true); hideUntil(hints, null, true); }
-        else hideUntil(hints, topmostAncestor(el, source, live(hints)), true);
-        list = ancA ? autos : hints;
-      }
-      if (!valid(el, false, what, doc)) return;
-      if (list) list.push(el);
-      if (source) invokers.set(el, source); else invokers.delete(el);
-      host.popSet(el, true, source || null);
-      var af = el.hasAttribute("autofocus") ? el : el.querySelector("[autofocus]");
-      if (af && typeof af.focus === "function") af.focus();
-      queueToggle(el, "closed", "open", source);
+      if (busy) fail(what, "InvalidStateError", "Invalid to show a popover during another show operation");
+      var doc = el.ownerDocument, had = null;
+      busy++;
+      try {
+        if (!el.dispatchEvent(toggleEvent("beforetoggle", "closed", "open", true, source))) return;
+        if (!valid(el, false, what, doc)) return;
+        var type = popType(el), list = null;
+        if (type !== "manual") {
+          var anc = topmostAncestor(el, source, live(hints));
+          if (anc) { // (an auto one in a hint goes with it)
+            hideUntil(hints, anc, true);
+            list = hints;
+          } else {
+            var a = topmostAncestor(el, source, live(autos));
+            closeHints(true);
+            if (type === "auto") { hideUntil(autos, a, true); list = autos; }
+            else { under = a; list = hints; }
+          }
+          if (popType(el) !== type) fail(what, "InvalidStateError", "The popover attribute changed while hiding other popovers.");
+          if (!valid(el, false, what, doc)) return;
+          if (!autos.length && !hints.length) had = focused();
+          list.push(el);
+        }
+        if (source) invokers.set(el, source); else invokers.delete(el);
+        host.popSet(el, true, source || null);
+        if (isDialog(el)) dialogFocus(el);
+        else {
+          var af = el.hasAttribute("autofocus") ? el : host.focusIn(el, true);
+          if (af && typeof af.focus === "function") af.focus();
+        }
+        if (list && showing(el)) popWatch.set(el, cwAdd({
+          live: function () { return showing(el); }, enabled: function () { return true; },
+          request: function () { hide(el, true, true, null); return true; } }));
+        if (had && popType(el) !== null) before.set(el, had);
+        queueToggle(el, "closed", "open", source);
+      } finally { busy--; }
     }
-    function hide(el, focusPrev, fire, throwing, typed) {
-      // typed: its popover attribute changed (it may have none now)
+    // hide hides el, for source (a button, or null); typed: its popover
+    // attribute changed (it may have none now).
+    function hide(el, focusPrev, fire, source, typed) {
       if (typed ? !showing(el) : !valid(el, true, "hidePopover")) return;
       if (hiding.has(el)) return;
-      var type = popType(el);
-      if (type === "auto" || type === "hint" || typed) {
-        var list = autos.indexOf(el) >= 0 ? autos : hints;
-        var i = list.indexOf(el);
-        if (i >= 0) hideUntil(list, el, fire);
-        if (!showing(el)) return;
-      }
-      hiding.add(el);
+      busy++;
       try {
-        if (fire) el.dispatchEvent(toggleEvent("beforetoggle", "open", "closed", false, null));
-      } finally { hiding.delete(el); }
-      if (!showing(el)) return;
-      [autos, hints].forEach(function (l) { var j = l.indexOf(el); if (j >= 0) l.splice(j, 1); });
-      var inv = invokers.get(el);
-      invokers.delete(el);
-      host.popSet(el, false);
-      if (fire) queueToggle(el, "open", "closed", inv);
-      if (focusPrev && inv && el.contains(g.document.activeElement) && typeof inv.focus === "function") inv.focus();
+        if (el === under) closeHints(fire);
+        [hints, autos].forEach(function (l) {
+          var i = l.indexOf(el);
+          if (i < 0) return;
+          if (l === autos && under && l.indexOf(under) > i) closeHints(fire);
+          hideUntil(l, el, fire);
+        });
+        if (!showing(el)) return;
+        hiding.add(el);
+        try {
+          if (fire) el.dispatchEvent(toggleEvent("beforetoggle", "open", "closed", false, source));
+        } finally { hiding.delete(el); }
+        if (!showing(el)) return;
+        drop(el);
+        unwatch(el);
+        var had = before.get(el);
+        before.delete(el);
+        invokers.delete(el);
+        host.popSet(el, false);
+        if (fire) queueToggle(el, "open", "closed", source);
+        if (popType(el) === null) pendingToggle.delete(el); // (the next isn't one with it)
+        if (focusPrev && had && over(focused(), el) && typeof had.focus === "function") {
+          if (had === g.document.body) focused().blur(); else had.focus({ preventScroll: true });
+        }
+      } finally { busy--; }
     }
+    function drop(el) { [autos, hints].forEach(function (l) { var j = l.indexOf(el); if (j >= 0) l.splice(j, 1); }); }
+    host.popGone(function (el) {
+      unwatch(el);
+      if (el === under) closeHints(false);
+      [hints, autos].forEach(function (l) {
+        var i = l.indexOf(el);
+        if (i < 0) return;
+        var up = l.splice(i);
+        for (var k = up.length - 1; k > 0; k--) {
+          if (up[k] === under) closeHints(false);
+          if (showing(up[k])) { unwatch(up[k]); invokers.delete(up[k]); before.delete(up[k]); host.popSet(up[k], false); }
+        }
+      });
+    });
     function sourceOf(opts, what) {
-      if (opts === undefined || opts === null || typeof opts !== "object") return null;
+      if (opts === undefined || opts === null) return null;
+      if (typeof opts !== "object" && typeof opts !== "function") throw new TypeError("Failed to execute '" + what + "' on 'HTMLElement': The provided value is not of type 'ShowPopoverOptions'.");
       var s = opts.source;
-      if (s === undefined || s === null) return null;
-      if (!(s instanceof g.HTMLElement)) throw new TypeError("Failed to execute '" + what + "' on 'HTMLElement': Failed to read the 'source' property: Failed to convert value to 'HTMLElement'.");
+      if (s === undefined) return null;
+      if (!(s instanceof g.HTMLElement)) throw new TypeError("Failed to execute '" + what + "' on 'HTMLElement': Failed to read the 'source' property from 'ShowPopoverOptions': Failed to convert value to 'HTMLElement'.");
       return s;
     }
     def(HE, "showPopover", function showPopover(opts) { show(this, sourceOf(opts, "showPopover"), "showPopover"); });
-    def(HE, "hidePopover", function hidePopover() { hide(this, true, true, true); });
+    def(HE, "hidePopover", function hidePopover() { hide(this, true, true, null); });
     def(HE, "togglePopover", function togglePopover(opts) {
       var force, source = null;
       if (typeof opts === "boolean") force = opts;
       else if (opts !== undefined && opts !== null && typeof opts === "object") { if (opts.force !== undefined) force = !!opts.force; source = sourceOf(opts, "togglePopover"); }
       var on = showing(this);
-      if (on && force !== true) hide(this, true, true, true);
+      if (on && force !== true) hide(this, true, true, null);
       else if (!on && force !== false) show(this, source, "togglePopover");
       else valid(this, on, "togglePopover");
       return showing(this);
@@ -4230,9 +4332,12 @@
     // an element a script gave as target of another's attribute: one in
     // that one's tree, or a tree that's in (null: neither); undefined if
     // none was given
-    function givenTarget(b, m) {
+    // (saying the attribute again takes it back)
+    host.popSaid(function (b, name) { (name === "commandfor" ? explicitCmdFor : explicitTarget).delete(b); });
+    function givenTarget(b, m, attr) {
       var t = m.get(b);
       if (!t) return undefined;
+      if (b.getAttribute(attr) !== "") { m.delete(b); return undefined; }
       var tw = t.deref();
       for (var r = b.getRootNode(); tw; r = r.host.getRootNode()) {
         if (tw.getRootNode() === r) return tw;
@@ -4242,7 +4347,7 @@
     }
     // invokers: <button> and <input type=button...>'s popovertarget
     function targetOf(b) {
-      var t = givenTarget(b, explicitTarget);
+      var t = givenTarget(b, explicitTarget, "popovertarget");
       if (t !== undefined) return t;
       if (!b.hasAttribute("popovertarget")) return null;
       var r = b.getRootNode(), id = b.getAttribute("popovertarget");
@@ -4259,7 +4364,7 @@
         set: function (v) {
           if (v === null || v === undefined) { explicitTarget.delete(this); this.removeAttribute("popovertarget"); return; }
           if (!(v instanceof g.Element)) throw new TypeError("Failed to set the 'popoverTargetElement' property on '" + C.name + "': Failed to convert value to 'Element'.");
-          explicitTarget.set(this, new WeakRef(v)); this.setAttribute("popovertarget", "");
+          this.setAttribute("popovertarget", ""); explicitTarget.set(this, new WeakRef(v));
         } });
       Object.defineProperty(C.prototype, "popoverTargetAction", { configurable: true, enumerable: true,
         get: function () { return actionOf(this); },
@@ -4268,60 +4373,72 @@
     // ---- <dialog>: show, showModal (the top layer, :modal, the rest
     // inert), close and requestClose, returnValue, closedBy, cancel and
     // close events, Escape, <form method=dialog>.
-    var DP = g.HTMLDialogElement && g.HTMLDialogElement.prototype, dlgs = new WeakMap(), modals = [], dlgToggle = new WeakMap();
+    var DP = g.HTMLDialogElement && g.HTMLDialogElement.prototype, dlgs = new WeakMap(), modals = [], dlgToggle = new WeakMap(), opened = 0;
     function dlg(el) { var x = dlgs.get(el); if (!x) { x = { returnValue: "" }; dlgs.set(el, x); } return x; }
     function isDialog(el) { return el instanceof g.HTMLDialogElement; }
     function dfail(what, msg) { throw new DOMException("Failed to execute '" + what + "' on 'HTMLDialogElement': " + msg, "InvalidStateError"); }
-    function focusable(el) {
-      return el.matches("button:not([disabled]), [href], input:not([type=hidden]):not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex], [contenteditable]:not([contenteditable=false])") &&
-        !el.closest("[inert]") && el.checkVisibility();
-    }
     function dialogFocus(d) {
-      var c = d.hasAttribute("autofocus") ? d : d.querySelector("[autofocus]");
-      if (!c) { var all = d.querySelectorAll("*"); for (var i = 0; i < all.length && !c; i++) if (focusable(all[i])) c = all[i]; }
-      if (c && c !== d && typeof c.focus === "function") c.focus();
-      else if (g.document.activeElement && g.document.activeElement !== g.document.body && !d.contains(g.document.activeElement) && host.isModal(d)) g.document.activeElement.blur();
+      var c = d.hasAttribute("autofocus") ? d : host.focusIn(d, true) || host.focusIn(d, false) || d;
+      if (typeof c.focus === "function") c.focus();
+      var a = focused();
+      if (a && a !== g.document.body && a !== c && !over(a, c) && !(d.closest("[inert]") && !host.isModal(d))) a.blur();
     }
-    function openDialog(d, modal, what) {
+    function openDialog(d, modal, what, source) {
       if (d.hasAttribute("open")) {
         if (host.isModal(d) === modal) return;
         dfail(what, modal ? "The dialog is already open as a non-modal dialog, and therefore cannot be opened as a modal dialog." : "The dialog is already open as a modal dialog, and therefore cannot be opened as a non-modal dialog.");
       }
       if (modal && !d.isConnected) dfail(what, "The element is not in a Document.");
-      if (showing(d)) dfail(what, "The dialog is already open as a Popover, and therefore cannot be opened as a modal dialog.");
-      if (!d.dispatchEvent(toggleEvent("beforetoggle", "closed", "open", true, null))) return;
+      if (modal && !d.ownerDocument.defaultView) dfail(what, "Invalid for dialogs within documents that are not fully active.");
+      if (modal && showing(d)) dfail(what, "The dialog is already open as a Popover, and therefore cannot be opened as a modal dialog.");
+      if (!d.dispatchEvent(toggleEvent("beforetoggle", "closed", "open", true, source))) return;
       if (d.hasAttribute("open") || modal && (!d.isConnected || showing(d))) return;
       var x = dlg(d);
       d.setAttribute("open", "");
-      x.prev = g.document.activeElement;
+      x.prev = focused();
+      x.n = ++opened;
+      makeWay(topmostAncestor(d, null, live(hints)), topmostAncestor(d, null, live(autos)));
       if (modal) {
-        hideUntil(hints, null, true); hideUntil(autos, null, true);
         host.modalSet(d, true);
         modals.push(d);
       }
-      if (!outsideOn) { outsideOn = true; g.addEventListener("click", outsideClick, true); }
-      queueToggle(d, "closed", "open", null, dlgToggle);
+      if (x.w) cwDrop(x.w);
+      if (d.isConnected) x.w = cwAdd({
+        live: function () { return d.isConnected && d.hasAttribute("open"); }, enabled: function () { return closedBy(d) !== "none"; },
+        request: function (may) { return requestClose(d, undefined, null, may); } });
+      queueToggle(d, "closed", "open", source, dlgToggle);
       if (d.isConnected) dialogFocus(d);
     }
-    function closeDialog(d, result) {
+    function closeDialog(d, result, source) {
       if (!d.hasAttribute("open")) return;
-      d.dispatchEvent(toggleEvent("beforetoggle", "open", "closed", false, null));
+      d.dispatchEvent(toggleEvent("beforetoggle", "open", "closed", false, source));
       if (!d.hasAttribute("open")) return;
-      var x = dlg(d), wasModal = host.isModal(d), ae = g.document.activeElement;
+      var x = dlg(d), wasModal = host.isModal(d), ae = focused();
       d.removeAttribute("open");
       if (wasModal) host.modalSet(d, false);
       var i = modals.indexOf(d);
       if (i >= 0) modals.splice(i, 1);
-      if (result !== null && result !== undefined) x.returnValue = String(result);
-      if (x.prev && (wasModal || d.contains(ae)) && x.prev.isConnected && typeof x.prev.focus === "function") x.prev.focus();
+      if (x.w) { cwDrop(x.w); x.w = null; }
+      if (result !== undefined) x.returnValue = String(result);
+      if (x.prev && (wasModal || over(ae, d)) && x.prev.isConnected && typeof x.prev.focus === "function") { if (x.prev === g.document.body) { if (ae && ae !== x.prev) ae.blur(); } else x.prev.focus({ preventScroll: true }); }
       x.prev = null;
-      queueToggle(d, "open", "closed", null, dlgToggle);
+      queueToggle(d, "open", "closed", source, dlgToggle);
       g.setTimeout(function () { d.dispatchEvent(new g.Event("close")); }, 0);
     }
-    function requestClose(d, result) {
-      if (!d.hasAttribute("open")) return;
-      if (!d.dispatchEvent(new g.Event("cancel", { cancelable: true }))) return;
-      closeDialog(d, result === undefined ? null : result);
+    // (false: a handler wouldn't have it, as it may unless may is false)
+    function requestClose(d, result, source, may) {
+      var x = dlg(d);
+      if (!d.hasAttribute("open") || !d.isConnected || !d.ownerDocument.defaultView || x.asking) return true;
+      x.asking = true;
+      try { if (!d.dispatchEvent(new g.Event("cancel", { cancelable: may !== false }))) return false; } finally { x.asking = false; }
+      closeDialog(d, result, source);
+      return true;
+    }
+    // the last opened of the dialogs open
+    function topOpen() {
+      var d = null;
+      g.document.querySelectorAll("dialog[open]").forEach(function (o) { if (!d || (dlg(o).n || 0) >= (dlg(d).n || 0)) d = o; });
+      return d;
     }
     function closedBy(d) {
       var a = (d.getAttribute("closedby") || "").toLowerCase();
@@ -4329,10 +4446,10 @@
       return host.isModal(d) ? "closerequest" : "none";
     }
     if (DP) {
-      def(DP, "show", function show() { openDialog(this, false, "show"); });
-      def(DP, "showModal", function showModal() { openDialog(this, true, "showModal"); });
-      def(DP, "close", function close(result) { closeDialog(this, result === undefined ? null : result); });
-      def(DP, "requestClose", function requestClose_(result) { requestClose(this, result); });
+      def(DP, "show", function show() { openDialog(this, false, "show", null); });
+      def(DP, "showModal", function showModal() { openDialog(this, true, "showModal", null); });
+      def(DP, "close", function close(result) { closeDialog(this, result, null); });
+      def(DP, "requestClose", function requestClose_(result) { requestClose(this, result, null); });
       Object.defineProperty(DP, "open", { configurable: true, enumerable: true,
         get: function () { return this.hasAttribute("open"); },
         set: function (v) { if (v) this.setAttribute("open", ""); else this.removeAttribute("open"); } });
@@ -4341,15 +4458,10 @@
       Object.defineProperty(DP, "closedBy", { configurable: true, enumerable: true,
         get: function () { return closedBy(this); }, set: function (v) { this.setAttribute("closedby", String(v)); } });
     }
-    function topDialog() {
-      for (var i = modals.length - 1; i >= 0; i--) { if (host.isModal(modals[i])) return modals[i]; modals.splice(i, 1); }
-      return null;
-    }
-    // ---- CloseWatcher: Escape closes the last made (with those made
-    // without the user doing anything since), before the dialogs under it
-    var watchers = [], watching = new WeakMap();
+    // ---- CloseWatcher
+    var watching = new WeakMap();
     function cw(o) { var s = watching.get(o); if (!s) throw new TypeError("Illegal invocation"); return s; }
-    function cwOut(s) { s.live = false; watchers.forEach(function (gr) { var i = gr.indexOf(s); if (i >= 0) gr.splice(i, 1); }); watchers = watchers.filter(function (gr) { return gr.length; }); }
+    function cwOut(s) { s.live = false; cwDrop(s.w); }
     function cwClose(s) { if (!s.live) return; cwOut(s); s.o.dispatchEvent(new Event("close")); }
     function cwRequest(s, may) {
       if (!s.live || s.asking) return true;
@@ -4362,13 +4474,12 @@
     class CloseWatcher extends g.EventTarget {
       constructor(options) {
         super();
-        var s = { o: this, live: true, asking: false, under: modals.filter(host.isModal).length }, sig = options && options.signal;
+        var s = { o: this, live: true, asking: false }, sig = options && options.signal;
         if (sig !== undefined && !signalOf(sig)) throw new TypeError("Failed to construct 'CloseWatcher': Failed to read the 'signal' property from 'CloseWatcherOptions': Failed to convert value to 'AbortSignal'.");
         watching.set(this, s);
         if (sig && sig.aborted) { s.live = false; return; }
         if (sig) onAbort(sig, function () { cwOut(s); });
-        var act = g.navigator.userActivation;
-        if (!watchers.length || act && act.isActive) watchers.push([s]); else watchers[watchers.length - 1].push(s);
+        s.w = cwAdd({ live: function () { return s.live; }, enabled: function () { return true; }, request: function (may) { return cwRequest(s, may); } });
       }
       requestClose() { cwRequest(cw(this), true); }
       close() { cwClose(cw(this)); }
@@ -4377,28 +4488,6 @@
     host.handlerProps(CloseWatcher.prototype, "cancel");
     host.handlerProps(CloseWatcher.prototype, "close");
     def(g, "CloseWatcher", CloseWatcher);
-
-    g.addEventListener("keydown", function (ev) {
-      if (!ev.isTrusted || ev.key !== "Escape" || ev.defaultPrevented || live(hints).length || live(autos).length) return;
-      var d = topDialog(), last = watchers[watchers.length - 1];
-      if (last && (!d || last[last.length - 1].under >= modals.length)) {
-        for (var k = last.length - 1; k >= 0; k--) if (!cwRequest(last[k], !!(g.navigator.userActivation && g.navigator.userActivation.hasBeenActive))) break;
-        return;
-      }
-      if (!d) { var o = g.document.querySelectorAll("dialog[open][closedby=any], dialog[open][closedby=closerequest]"); d = o.length ? o[o.length - 1] : null; }
-      if (d && closedBy(d) !== "none") requestClose(d, null);
-    });
-    // (closedby=any: a click on the backdrop, or outside the dialog; the
-    // listener is there only while a dialog is open)
-    var outsideOn = false;
-    function outsideClick(ev) {
-      if (!g.document.querySelector("dialog[open]")) { g.removeEventListener("click", outsideClick, true); outsideOn = false; return; }
-      if (!ev.isTrusted) return;
-      var d = topDialog() || ev.target;
-      if (!isDialog(d) || closedBy(d) !== "any" || !d.hasAttribute("open")) return;
-      var r = d.getBoundingClientRect();
-      if (ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom) requestClose(d, null);
-    }
 
     // ---- invoker commands: commandfor and command on buttons
     var builtins = ["show-modal", "close", "request-close", "toggle-popover", "show-popover", "hide-popover"];
@@ -4411,7 +4500,7 @@
       return builtins.indexOf(a) >= 0 ? a : "";
     }
     function commandForOf(b) {
-      var t = givenTarget(b, explicitCmdFor);
+      var t = givenTarget(b, explicitCmdFor, "commandfor");
       if (t !== undefined) return t;
       if (!b.hasAttribute("commandfor")) return null;
       var r = b.getRootNode(), id = b.getAttribute("commandfor");
@@ -4426,9 +4515,10 @@
         set: function (v) {
           if (v === null || v === undefined) { explicitCmdFor.delete(this); this.removeAttribute("commandfor"); return; }
           if (!(v instanceof g.Element)) throw new TypeError("Failed to set the 'commandForElement' property on 'HTMLButtonElement': Failed to convert value to 'Element'.");
-          explicitCmdFor.set(this, new WeakRef(v)); this.setAttribute("commandfor", "");
+          this.setAttribute("commandfor", ""); explicitCmdFor.set(this, new WeakRef(v));
         } });
     }
+    function said(b) { return b.hasAttribute("value") ? b.value : undefined; }
     function runCommand(b) {
       var t = commandForOf(b), cmd = commandOf(b);
       if (!t || !cmd) return false;
@@ -4442,24 +4532,24 @@
       }
       if (!t.dispatchEvent(new g.CommandEvent("command", { cancelable: true, command: cmd, source: b }))) return true;
       switch (cmd) {
-        case "show-modal": openDialog(t, true, "showModal"); break;
-        case "close": closeDialog(t, b.value); break;
-        case "request-close": requestClose(t, b.value); break;
-        case "toggle-popover": if (showing(t)) hide(t, true, true, false); else show(t, b, "showPopover"); break;
+        case "show-modal": openDialog(t, true, "showModal", b); break;
+        case "close": closeDialog(t, said(b), b); break;
+        case "request-close": requestClose(t, said(b), b); break;
+        case "toggle-popover": if (showing(t)) hide(t, true, true, b); else show(t, b, "showPopover"); break;
         case "show-popover": show(t, b, "showPopover"); break;
-        case "hide-popover": hide(t, true, true, false); break;
+        case "hide-popover": hide(t, true, true, b); break;
       }
       return true;
     }
 
-    host.popTyped(function (el) { hide(el, true, true, false, true); });
+    host.popTyped(function (el) { hide(el, true, true, null, true); });
     host.popHook(function (b, kind, submitter) {
       if (kind === "dialog") {
         var d = b.closest("dialog");
-        if (d && d.hasAttribute("open")) closeDialog(d, submitter ? submitter.value : null);
+        if (d && d.hasAttribute("open")) closeDialog(d, submitter ? said(submitter) : undefined);
         return true;
       }
-      if (b.disabled) return false;
+      if (b.matches(":disabled")) return false;
       if (b.localName === "button" && (b.hasAttribute("commandfor") || explicitCmdFor.has(b))) {
         // (a button that submits or resets its form does that instead)
         if (b.form && (b.getAttribute("type") || "").toLowerCase() !== "button") return false;
@@ -4469,32 +4559,64 @@
       var t = targetOf(b);
       if (!t || popType(t) === null) return false;
       var on = showing(t), a = actionOf(b);
-      if (on && a !== "show") hide(t, true, true, false);
+      if (on && a !== "show") hide(t, true, true, b);
       else if (!on && a !== "hide" && t.isConnected) show(t, b, "showPopover");
       return true;
     });
-    // light dismiss: a press outside the auto (or hint) popovers it's
-    // not in, and Escape, hide them.
-    function dismissAt(target) {
-      var anc = target && target.nodeType ? (popAncestor(target, live(hints)) ? null : popAncestor(target, live(autos))) : null;
-      var ancH = target && target.nodeType ? popAncestor(target, hints) : null;
-      if (ancH) { hideUntil(hints, ancH, true); return; }
-      hideUntil(hints, null, true);
-      hideUntil(autos, anc, true);
+    // light dismiss: a click (pressed and let go in the same one, or none)
+    // hides the popovers over the one it's in, or whose invoker it's on,
+    // and closes the last dialog opened, if it isn't in it and that says so.
+    function popButton(b) { // the popover it shows or hides, if it does
+      if (b.matches(":disabled") || b.form && b.type !== "button") return null;
+      if (b.localName === "button" && b.hasAttribute("commandfor")) return /popover$/.test(commandOf(b)) ? commandForOf(b) : null;
+      return b.localName === "button" || /^(button|submit|reset|image)$/.test(b.type) ? targetOf(b) : null;
     }
+    function clickedPopover(t) {
+      var all = live(autos).concat(live(hints)), a = popAncestor(t, all), best = a ? all.indexOf(a) : -1;
+      for (var n = t; n; ) {
+        if (n.nodeType === 1 && (n.localName === "button" || n.localName === "input")) {
+          var to = popButton(n);
+          if (to) { best = Math.max(best, all.indexOf(to)); break; }
+        }
+        var p = n.assignedSlot || n.parentNode;
+        n = p && p.nodeType === 11 && p.host ? p.host : p;
+      }
+      return best < 0 ? null : all[best];
+    }
+    function clickedDialog(ev, t) {
+      if (isDialog(t) && t.hasAttribute("open") && host.isModal(t)) {
+        var r = t.getBoundingClientRect(); // (outside it: its backdrop)
+        if (ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom) return null;
+      }
+      for (var n = t; n; ) {
+        if (isDialog(n) && n.hasAttribute("open")) return n;
+        var p = n.assignedSlot || n.parentNode;
+        n = p && p.nodeType === 11 && p.host ? p.host : p;
+      }
+      return null;
+    }
+    var pressed = null;
     g.addEventListener("pointerdown", function (ev) {
-      if (!ev.isTrusted || !live(autos).length && !live(hints).length) return;
+      if (!ev.isTrusted) return;
       var t = ev.composedPath ? ev.composedPath()[0] : ev.target;
-      // (a press on an invoker of a showing popover leaves it to the click)
-      for (var n = t; n && n.nodeType === 1; n = n.parentElement)
-        if ((n.localName === "button" || n.localName === "input") && targetOf(n) && showing(targetOf(n))) return;
-      dismissAt(t);
+      pressed = { pop: clickedPopover(t), dlg: clickedDialog(ev, t), on: t };
     }, true);
-    g.addEventListener("keydown", function (ev) {
-      if (!ev.isTrusted || ev.key !== "Escape" || ev.defaultPrevented) return;
-      var l = live(hints).length ? hints : live(autos);
-      if (l.length) hide(l[l.length - 1], true, true, false);
-    });
+    // (a context menu's press isn't one, nor is one on what it removed)
+    g.addEventListener("contextmenu", function (ev) { if (ev.isTrusted) pressed = null; }, true);
+    g.addEventListener("pointerup", function (ev) {
+      var was = pressed;
+      if (!ev.isTrusted || !was) return;
+      pressed = null;
+      if (!was.on.isConnected) return;
+      var t = ev.composedPath ? ev.composedPath()[0] : ev.target, d = clickedDialog(ev, t);
+      if (autos.length || hints.length) {
+        var p = clickedPopover(t);
+        if (p === was.pop) makeWay(p && hints.indexOf(p) >= 0 ? p : null, p);
+      }
+      if (d !== was.dlg) return;
+      var top = topOpen();
+      if (top && top !== d && closedBy(top) === "any") requestClose(top);
+    }, true);
   })();
 
   // ------------------------------------------------- checkVisibility --

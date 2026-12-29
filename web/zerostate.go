@@ -216,10 +216,15 @@ func focusable(n *dom.Node) (ok bool, index int) {
 			return true, 0
 		}
 	case atom.Summary:
-		return true, 0
+		if summaryDetails(n) != nil {
+			return true, 0
+		}
 	}
 	if n.HasAttr("contenteditable") && !strings.EqualFold(n.Attr("contenteditable"), "false") {
 		return true, 0
+	}
+	if n.Is(atom.Dialog) {
+		return n.HasAttr("open") || n.State&dom.PopoverOpen != 0, -1
 	}
 	return false, 0
 }
@@ -367,22 +372,13 @@ func (z *Zero) tab(back bool) bool {
 	return true
 }
 
-// reveal scrolls the page so n is in view.
+// reveal scrolls the page, and what n's in, so n is in view: to their
+// middle if it's out of it, no further than it takes if it's partly in.
 func (z *Zero) reveal(n *dom.Node) {
 	if z.page == nil {
 		return
 	}
-	p, ok := z.page.PlaceOf(n)
-	if !ok {
-		return
-	}
-	top, h := p.Y, p.H
-	switch {
-	case top < z.scrollY:
-		z.scrollTo(top - 20)
-	case top+h > z.scrollY+z.laid.h:
-		z.scrollTo(top + h - z.laid.h + 20)
-	}
+	z.scrolling(nil, "", func() { z.intoView(n, layout.Aim{Block: "needed", Inline: "needed"}) })
 }
 
 // restyle brings the laid-out page up to date with state changes: it
@@ -410,6 +406,7 @@ func (z *Zero) userActivated() {
 	z.activeUntil = time.Now().Add(activationSpan)
 	if z.cur != nil {
 		z.cur.sticky = true
+		z.cur.acts++
 	}
 }
 

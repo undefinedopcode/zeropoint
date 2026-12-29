@@ -448,6 +448,9 @@ func (pt *painter) record(x, y, w, h float32, n *dom.Node, b *Box) {
 	if b != nil && b.Style != nil && b.Style.PointerEvents == "none" {
 		return // clicks go through it, to what's under
 	}
+	if d := n.Doc(); d != nil && d.Inerts && dom.Inert(n) {
+		return
+	}
 	hx, hy := pt.hit.x-pt.dx, pt.hit.y-pt.dy
 	if !(vrect{x, y, w, h}).has(hx, hy) {
 		return
@@ -913,8 +916,11 @@ func (pt *painter) root() {
 			// (a click round it is the element's: what's under it, below
 			// the top layer, is out of reach)
 			pt.hit.node, pt.hit.box, pt.hit.bar = n, b, nil
+			if dom.Inert(n) { // (itself too)
+				pt.hit.node, pt.hit.box = pt.pg.Root.Node, pt.pg.Root
+			}
 			if pt.hit.every {
-				pt.hit.stack = append(pt.hit.stack[:0], n)
+				pt.hit.stack = append(pt.hit.stack[:0], pt.hit.node)
 			}
 		}
 		if back := pt.pg.Backdrop(n); back != nil && !pt.gone(b) {
