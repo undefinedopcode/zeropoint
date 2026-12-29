@@ -54,8 +54,10 @@ func (e *scriptEnv) frameJS(f *zframe, link string, first bool) {
 		return
 	}
 	went := false
-	if x := f.child.reached(); x != nil && !f.child.ownScriptsOff && e.sameOrigin(f.child) && e.cspAttrOK(nil, "javascript:"+jsURLSource(link)) {
-		went = x.runJSURL(link)
+	if x := f.child.reached(); x != nil && !f.child.ownScriptsOff && e.sameOrigin(f.child) {
+		if s, ok := e.jsURLOK(link); ok && f.el.Connected() && e.z.frames[f.el] == f {
+			went = x.runJSURL(s)
+		}
 	}
 	if e.z.frames[f.el] != f || !f.el.Connected() {
 		return // (it took itself out)

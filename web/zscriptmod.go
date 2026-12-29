@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
@@ -39,7 +40,8 @@ const (
 )
 
 type modLoader struct {
-	e *scriptEnv
+	head atomic.Pointer[http.Header] // a module worker's own script's response's
+	e    *scriptEnv
 
 	mu   sync.Mutex
 	mods map[string]*modEntry // by key: the URL and type (js.SplitRequest)
@@ -435,6 +437,9 @@ func (l *modLoader) fetch(us, typ string, o fetchOpts) (src, at string, err erro
 	}
 	if !sriOK(o.integrity, b) {
 		return "", us, errIntegrity
+	}
+	if w := l.e.worker; w != nil && w.url != nil && us == w.url.String() && strings.HasPrefix(us, "http") {
+		l.head.Store(&r.Header)
 	}
 	at = us
 	if r.URL != nil && r.URL.Scheme != "data" && r.URL.Scheme != "blob" {

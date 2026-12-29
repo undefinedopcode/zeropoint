@@ -158,6 +158,7 @@ func startServiceWorker(v *swVersion) *worker {
 	}
 	w.env = envShell(wz)
 	w.env.worker = w
+	w.env.csp = v.csp
 	w.env.swVer = v
 	w.env.idbKey, w.env.idbKeySet = b.idbKey, true
 	w.env.ownerOrigin, w.env.ownerTop = origin(v.scriptURL), true

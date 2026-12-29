@@ -941,7 +941,7 @@ func (e *scriptEnv) setupShadow(el *js.Object) {
 		return nil
 	}, nil)
 	e.acc(sr, "innerHTML", func(n *dom.Node) any { return n.HTML(false) }, func(n *dom.Node, v js.Value) {
-		f := e.markup(n, n.Host(), v.String())
+		f := e.markup(n, n.Host(), e.trustIn(e.envOf(n), trustedHTML, orEmpty(v), "ShadowRoot innerHTML", "set the 'innerHTML' property on 'ShadowRoot'"))
 		for n.FirstChild != nil {
 			n.RemoveChild(n.FirstChild)
 		}
@@ -949,7 +949,7 @@ func (e *scriptEnv) setupShadow(el *js.Object) {
 	})
 	e.method(sr, "setHTMLUnsafe", func(n *dom.Node, c js.Call) any {
 		d := e.docOf(n)
-		f := e.markup(n, n.Host(), c.Arg(0).String())
+		f := e.markup(n, n.Host(), e.trustIn(e.envOf(n), trustedHTML, c.Arg(0), "ShadowRoot setHTMLUnsafe", "execute 'setHTMLUnsafe' on 'ShadowRoot'"))
 		d.Declarative(f, nil)
 		for n.FirstChild != nil {
 			n.RemoveChild(n.FirstChild)

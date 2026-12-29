@@ -84,6 +84,10 @@ type hostRequest struct {
 	// Nav is, in a service worker, the navigation its fetch event's
 	// request is (a fetch of it goes as that navigation would).
 	Nav string `json:"nav"`
+	// refused: the page's policy doesn't let it be sent; refuse says
+	// whether it lets it be redirected to a URL.
+	refused bool
+	refuse  func(*url.URL) error
 }
 
 // hostReply is what the prelude gets back.
@@ -121,6 +125,12 @@ func (e *scriptEnv) setupNet() {
 		// Resolved here, on the script's thread: a document's base URL
 		// is its tree's, which the requests' goroutines mustn't read.
 		req.URL = e.resolve(req.URL)
+		if len(e.csp) > 0 && req.Mode != "navigate" {
+			if u, err := url.Parse(req.URL); err == nil {
+				req.refused = !e.connectOK(u)
+				req.refuse = e.connectHop(u)
+			}
+		}
 		return req, body
 	}
 	// requestSync(req, body): {error, reply, buf}, now. A synchronous
@@ -296,10 +306,7 @@ func (e *scriptEnv) setupNet() {
 		}
 		return js.Undefined
 	})
-	host.SetOperation("trustedScript", 2, func(c js.Call) js.Value {
-		c.Arg(0).Object().SetSlot(trustedScriptSym, c.Arg(1).String())
-		return js.Undefined
-	})
+	e.setupTrusted(host)
 	// parseDocument(text, mime, url): XMLHttpRequest's document
 	// response: an HTML or XML document of that type and URL, or null
 	// (XML that isn't well-formed).
@@ -1039,10 +1046,29 @@ func (e *scriptEnv) request(req hostRequest, body []byte) (*hostReply, []byte, e
 	return reply, data, nil
 }
 
+// connectHop is what says whether a request to u may be redirected on, by
+// the policies e has now (any goroutine).
+func (e *scriptEnv) connectHop(u *url.URL) func(*url.URL) error {
+	ps, self := e.csp, e.d.url
+	return func(to *url.URL) error {
+		ok, vs := checkCSP(ps, func(l []string) bool { return originMatches(l, to, self) }, "connect-src", reportedURL(u), "")
+		if len(vs) > 0 {
+			e.post(func() { e.cspReport(vs, nil, "connect to '"+to.String()+"'") })
+		}
+		if !ok {
+			return errors.New("redirected to what the page's Content Security Policy refuses")
+		}
+		return nil
+	}
+}
+
 // open makes a script's request: the reply's status and headers, and its
 // body to read (and close).
 func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*hostReply, io.ReadCloser, error) {
 	none := io.NopCloser(strings.NewReader(""))
+	if req.refused {
+		return nil, nil, errors.New("TypeError: Failed to fetch (refused by the page's Content Security Policy)")
+	}
 	if len(req.URL) >= 5 && strings.EqualFold(req.URL[:5], "data:") {
 		// (before url.Parse, which takes fewer data: URLs than the URL
 		// standard does)
@@ -1151,7 +1177,7 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 	if len(body) > 0 && method != http.MethodGet && method != http.MethodHead {
 		rd = strings.NewReader(string(body))
 	}
-	r, err := e.z.fetch.Fetch(ctx, &Request{URL: u, Method: method, Header: h, Body: rd, Referrer: e.d.hereURL(), ReferrerPolicy: policy, Anonymous: !creds, Mode: mode, Redirect: req.Redirect, CacheMode: req.Cache, by: req.By})
+	r, err := e.z.fetch.Fetch(ctx, &Request{URL: u, Method: method, Header: h, Body: rd, Referrer: e.d.hereURL(), ReferrerPolicy: policy, Anonymous: !creds, Mode: mode, Redirect: req.Redirect, CacheMode: req.Cache, by: req.By, refuse: req.refuse})
 	if err != nil {
 		return nil, nil, errors.New("TypeError: Failed to fetch (" + err.Error() + ")")
 	}

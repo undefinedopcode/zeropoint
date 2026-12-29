@@ -88,6 +88,9 @@ type scriptEnv struct {
 	loadTimer              bool                   // (a timer for the longest it waits is set)
 	isTrustedGet           js.Value               // every event's own isTrusted
 	storageNames           map[string]bool        // Storage's members, which items don't hide
+	ttDefault              js.Value               // the default Trusted Types policy (setupTrusted)
+	ttPass                 *string                // markup execCommand has had checked
+	trustedText            map[*dom.Node]string   // what <script>s were given through sinks, where that's asked for
 	attrs                  map[attrKey]*js.Object // Attr objects, one per element's attribute
 	rectCtor, rectList     js.Value               // DOMRect, and what makes a DOMRectList
 	framesSig              string
@@ -346,11 +349,11 @@ type scriptEnv struct {
 	// workerErrFn) and, in a worker, to its global scope (selfMsgFn,
 	// selfErrFn). langGlobals are the language's own globals (a worker
 	// keeps them). hostObj is the prelude's host functions.
-	worker                                         *worker
-	workers                                        map[uint64]*worker
-	sharedUsed                                     map[*worker]bool // the shared workers it uses
-	workerMsgFn, workerErrFn, selfMsgFn, selfErrFn js.Value
-	inUncaught                                     bool
+	worker                                                    *worker
+	workers                                                   map[uint64]*worker
+	sharedUsed                                                map[*worker]bool // the shared workers it uses
+	workerMsgFn, workerErrFn, selfMsgFn, selfErrFn, selfCSPFn js.Value
+	inUncaught                                                bool
 	// swClient is the window's document as service workers see it; swVer
 	// the service worker a service worker's runtime runs; swEmitFn
 	// zscript_sw.js's hook for what's sent it (serviceworker.go).
@@ -507,8 +510,8 @@ func (e *scriptEnv) begin(d *zeroDoc) {
 	e.unhandled = map[*js.Object]bool{}
 	e.vm.SetCompileGuard(e.cspEvalOK) // (CSP's 'unsafe-eval')
 	e.vm.SetCodeOf(func(o *js.Object) (string, bool) {
-		s, ok := o.Slot(trustedScriptSym).(string)
-		return s, ok
+		t, ok := o.Slot(trustedSym).(trustedValue)
+		return t.s, ok && t.kind == trustedScript
 	})
 	e.vm.SetRejectionTracker(func(p *js.Object, op js.RejectionOp) {
 		if op == js.RejectionReject {
@@ -1329,6 +1332,9 @@ func (e *scriptEnv) met(n *dom.Node, live bool) {
 	next := func(s *scriptSource) { e.scripts = append(e.scripts, s) }
 	e.seenImg = e.seenImg || isImg(n)
 	e.cspMeta(n)
+	if n.IsScript() && !n.Started {
+		e.trustsScript(n, n.ChildText()) // (the page's own)
+	}
 	if live {
 		e.headMet(n)
 	} else if governsStyle(e.csp) {
@@ -1582,12 +1588,21 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 		if !runnable(x) || e.holdScripts || e.ran[x] || x.Started || !x.Connected() || e.z.ownScriptsOff {
 			return true
 		}
-		if !givesSrc(x) && x.ChildText() == "" {
+		if !givesSrc(x) && x.ChildText() == "" && !e.scriptChanged(x) {
 			return true // (nothing yet: scriptGiven)
+		}
+		text, ok := "", true
+		if !givesSrc(x) {
+			if text, ok = e.scriptText(x); ok && text == "" || e.ran[x] || !x.Connected() {
+				return true
+			}
 		}
 		e.ran[x] = true
 		x.Started = true
-		if !e.cspScriptOK(x, e.resolveIf(scriptSrc(x)), x.ChildText()) {
+		if !ok {
+			return true
+		}
+		if !e.cspScriptOK(x, e.resolveIf(scriptSrc(x)), text) {
 			if givesSrc(x) {
 				e.post(func() { e.fireOn(x, "error", false) })
 			}
@@ -1605,7 +1620,7 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 			if src := strings.TrimSpace(scriptSrc(x)); src != "" {
 				s.url = e.resolve(src)
 			} else {
-				s.src, s.base = x.ChildText(), e.resolve("")
+				s.src, s.base = text, e.resolve("")
 			}
 			e.scriptsComing++ // (the window's load waits for it)
 			go func() {
@@ -1651,7 +1666,7 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 		}
 		prev := e.running
 		e.running = x
-		e.run(e.d.url.String()+" (inserted)", x.ChildText())
+		e.run(e.d.url.String()+" (inserted)", text)
 		e.running = prev
 		return true
 	})
@@ -1679,8 +1694,18 @@ func (e *scriptEnv) resolveFor(n *dom.Node, s string) string {
 // leaves time for its frames.
 const clampNest = 5
 
-// trustedScriptSym holds a TrustedScript's code, for eval.
-var trustedScriptSym = js.NewSlotKey("trustedScript")
+// timerCode is what a timer is given to run: a function as it is, else
+// the code it stands for.
+func (e *scriptEnv) timerCode(fn js.Value, name string) js.Value {
+	if o := fn.Object(); o != nil && o.IsFunction() {
+		return fn
+	}
+	where := "Window"
+	if e.worker != nil {
+		where = "WorkerGlobalScope"
+	}
+	return js.Str(e.trust(trustedScript, fn, where+" "+name, "execute '"+name+"' on '"+where+"'"))
+}
 
 func (e *scriptEnv) setTimer(fn js.Value, ms float64, args []js.Value, repeat bool) int {
 	if o := fn.Object(); (o == nil || !o.IsFunction()) && !fn.IsString() {
@@ -1694,7 +1719,7 @@ func (e *scriptEnv) setTimer(fn js.Value, ms float64, args []js.Value, repeat bo
 	}
 	t := &jsTimer{fn: fn, args: args, interval: d, repeat: repeat, id: id, nest: e.timerNest + 1}
 	if s, ok := fn.Export().(string); ok {
-		t.refused = e.cspEvalOK(s) != nil
+		t.refused = e.cspUnsafeEval(s) != nil
 	}
 	e.timers[id] = t
 	e.arm(id, t)

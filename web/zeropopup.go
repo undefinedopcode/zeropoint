@@ -86,7 +86,11 @@ func (z *Zero) openPopup(link, name string, noopener bool) *Zero {
 		p.wake = top.notify
 	}
 	p.mu.Unlock()
-	p.blankNow(z.docURL())
+	var csp []*cspPolicy
+	if z.cur != nil {
+		csp = slices.Clone(z.policies(z.cur))
+	}
+	p.blankNow(z.docURL(), csp)
 	shown := "about:blank"
 	if link != "" {
 		shown = link

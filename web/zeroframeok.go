@@ -34,7 +34,7 @@ func frameRefused(h http.Header, u *url.URL, ancestors []*url.URL) string {
 				}
 				csp = true
 				for _, a := range ancestors {
-					if !sourceMatches(f[1:], a, u) {
+					if !originMatches(f[1:], a, u) {
 						return "frame-ancestors " + strings.Join(f[1:], " ")
 					}
 				}
@@ -69,7 +69,13 @@ func frameRefused(h http.Header, u *url.URL, ancestors []*url.URL) string {
 
 // sourceMatches says whether CSP source list srcs allows a, for a
 // response from self.
-func sourceMatches(srcs []string, a, self *url.URL) bool {
+func sourceMatches(srcs []string, a, self *url.URL) bool { return sourcesMatch(srcs, a, self, true) }
+
+// originMatches is sourceMatches without the sources' paths: for frames'
+// ancestors, and where a redirect leads (they'd tell of them).
+func originMatches(srcs []string, a, self *url.URL) bool { return sourcesMatch(srcs, a, self, false) }
+
+func sourcesMatch(srcs []string, a, self *url.URL, paths bool) bool {
 	if a == nil {
 		return false
 	}
@@ -79,20 +85,20 @@ func sourceMatches(srcs []string, a, self *url.URL) bool {
 		case ls == "'none'":
 			return false
 		case ls == "'self'":
-			if origin(a) == origin(self) {
+			if origin(httpOf(a)) == origin(self) || saferSelf(a, self) {
 				return true
 			}
 		case ls == "*":
-			if a.Scheme == "http" || a.Scheme == "https" || a.Scheme == self.Scheme {
+			if h := httpOf(a).Scheme; h == "http" || h == "https" || a.Scheme == self.Scheme {
 				return true
 			}
 		case strings.HasSuffix(ls, ":") && !strings.Contains(ls, "/"):
 			// a scheme: http: also lets https in
-			if sch := strings.TrimSuffix(ls, ":"); a.Scheme == sch || sch == "http" && a.Scheme == "https" {
+			if sch := strings.TrimSuffix(ls, ":"); a.Scheme == sch || sch == "http" && a.Scheme == "https" || sch == "ws" && a.Scheme == "wss" {
 				return true
 			}
 		default:
-			if hostSourceMatches(ls, a, self) {
+			if hostSourceMatches(ls, a, self) && (!paths || pathMatches(s, a)) {
 				return true
 			}
 		}
@@ -107,7 +113,7 @@ func hostSourceMatches(s string, a, self *url.URL) bool {
 		scheme, s = s[:i], s[i+3:]
 	}
 	if i := strings.IndexByte(s, '/'); i >= 0 {
-		s = s[:i] // paths aren't matched for ancestors (they'd leak them)
+		s = s[:i]
 	}
 	host, port := s, ""
 	if i := strings.LastIndexByte(s, ':'); i >= 0 {
@@ -116,10 +122,10 @@ func hostSourceMatches(s string, a, self *url.URL) bool {
 	switch {
 	case scheme == "":
 		// The protected page's scheme, or more secure.
-		if a.Scheme != self.Scheme && !(self.Scheme == "http" && a.Scheme == "https") {
+		if h := httpOf(a).Scheme; h != self.Scheme && !(self.Scheme == "http" && h == "https") {
 			return false
 		}
-	case a.Scheme != scheme && !(scheme == "http" && a.Scheme == "https"):
+	case a.Scheme != scheme && !(scheme == "http" && a.Scheme == "https") && !(scheme == "ws" && a.Scheme == "wss"):
 		return false
 	}
 	ah := strings.ToLower(a.Hostname())
@@ -143,11 +149,50 @@ func hostSourceMatches(s string, a, self *url.URL) bool {
 	return ap == port
 }
 
+// httpOf is a, a WebSocket's address as the HTTP one it is to a source
+// that doesn't name a scheme.
+func httpOf(a *url.URL) *url.URL {
+	if a.Scheme != "ws" && a.Scheme != "wss" {
+		return a
+	}
+	b := *a
+	b.Scheme = "http" + a.Scheme[2:]
+	return &b
+}
+
+// saferSelf says whether a is self's host by a secure scheme, both at
+// their schemes' own ports: 'self' takes that in.
+func saferSelf(a, self *url.URL) bool {
+	b := httpOf(a)
+	return self != nil && self.Scheme == "http" && b.Scheme == "https" && strings.EqualFold(b.Hostname(), self.Hostname()) &&
+		(b.Port() == "" || b.Port() == "443") && (self.Port() == "" || self.Port() == "80")
+}
+
+// pathMatches says whether a's path is the one host source s has, if it
+// has one: that it's within, if it ends with a slash.
+func pathMatches(s string, a *url.URL) bool {
+	if i := strings.Index(s, "://"); i >= 0 {
+		s = s[i+3:]
+	}
+	i := strings.IndexByte(s, '/')
+	if i < 0 || s[i:] == "/" {
+		return true
+	}
+	p, err := url.PathUnescape(s[i:])
+	if err != nil {
+		p = s[i:]
+	}
+	if strings.HasSuffix(p, "/") {
+		return strings.HasPrefix(a.Path, p)
+	}
+	return a.Path == p
+}
+
 func defaultPort(scheme string) string {
 	switch scheme {
-	case "http":
+	case "http", "ws":
 		return "80"
-	case "https":
+	case "https", "wss":
 		return "443"
 	}
 	return ""

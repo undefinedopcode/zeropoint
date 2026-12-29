@@ -17,7 +17,9 @@ import (
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 	"io"
+	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -134,6 +136,9 @@ func (e *scriptEnv) makeWorker(obj *js.Object, u *url.URL, module bool, name str
 		w.env.idbKey = "" // (an opaque origin's)
 	}
 	w.env.idbKeySet = true
+	if u.Scheme != "http" && u.Scheme != "https" {
+		w.env.csp = slices.Clone(e.csp) // (else its script's response's: workerMain)
+	}
 	w.env.ownerOrigin, w.env.ownerTop = e.captureOrigin(), e.sameOriginAsTop()
 	if e.z.notifier != nil {
 		wz.notifier = workerNotes{w.env}
@@ -218,12 +223,22 @@ func (e *scriptEnv) workerMain() error {
 		if err := e.mods.graph(u, fetchOpts{}); err != nil {
 			return err
 		}
+		if h := e.mods.head.Load(); h != nil {
+			e.csp = headerCSP(*h)
+		}
 		e.mods.run(u)
 		return nil
 	}
-	src, err := e.workerFetch(u)
+	src, reply, err := e.workerFetch(u)
 	if err != nil {
 		return err
+	}
+	if strings.HasPrefix(u, "http") {
+		h := http.Header{}
+		for _, kv := range reply.Headers {
+			h.Add(kv[0], kv[1])
+		}
+		e.csp = headerCSP(h)
 	}
 	e.run(u, src)
 	return nil
@@ -231,7 +246,7 @@ func (e *scriptEnv) workerMain() error {
 
 // workerFetch fetches a worker's classic script (its own, or one it
 // imports), logged as the page's requests are.
-func (e *scriptEnv) workerFetch(u string) (string, error) {
+func (e *scriptEnv) workerFetch(u string) (string, *hostReply, error) {
 	req := hostRequest{URL: u, Method: "GET"}
 	start := time.Now()
 	reply, rc, err := e.open(e.ctx, req, nil)
@@ -242,12 +257,12 @@ func (e *scriptEnv) workerFetch(u string) (string, error) {
 	}
 	e.logRequest(req, reply, len(b), time.Since(start), err)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if reply.Type == "opaque" || reply.Status < 200 || reply.Status >= 300 {
-		return "", fmt.Errorf("status %d", reply.Status)
+		return "", nil, fmt.Errorf("status %d", reply.Status)
 	}
-	return string(b), nil
+	return string(b), reply, nil
 }
 
 // workerScope makes e's global scope a worker's (zscript_worker.js).
@@ -473,7 +488,7 @@ func (e *scriptEnv) setupWorkers(host *js.Object) {
 		return js.Undefined
 	})
 	host.SetOperation("selfHooks", 0, func(c js.Call) js.Value {
-		e.selfMsgFn, e.selfErrFn = c.Arg(0), c.Arg(1)
+		e.selfMsgFn, e.selfErrFn, e.selfCSPFn = c.Arg(0), c.Arg(1), c.Arg(2)
 		return js.Undefined
 	})
 	// selfPost(data, transferObjs, transferPortIds): to the Worker object.
@@ -519,7 +534,7 @@ func (e *scriptEnv) setupWorkers(host *js.Object) {
 			panic(e.domErr("SyntaxError", "Failed to execute 'importScripts' on 'WorkerGlobalScope': The URL '"+raw+"' is invalid."))
 		}
 		e.waiting.Add(1)
-		src, err := e.workerFetch(u.String())
+		src, _, err := e.workerFetch(u.String())
 		e.waiting.Add(-1)
 		if err != nil {
 			panic(e.domErr("NetworkError", "Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '"+u.String()+"' failed to load."))

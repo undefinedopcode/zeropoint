@@ -135,9 +135,21 @@ func (w *Writer) merge(n, p *Node, live map[*Node]*Node, made *[]*Node) {
 			x := w.live[match]
 			live[c] = x
 			if c.Type == TextNode || c.Type == CommentNode {
-				// text that grew (as the page left it)
-				if c.Data != match.Data && x.Data == match.Data {
-					x.SetData(c.Data)
+				// text that grew (after what the page has made of it)
+				more, grew := strings.CutPrefix(c.Data, match.Data)
+				switch {
+				case c.Type != TextNode || !grew:
+					if c.Data != match.Data && x.Data == match.Data {
+						x.SetData(c.Data)
+					}
+				case more == "":
+				case x.Parent != nil:
+					x.SetData(x.Data + more)
+				default: // (taken out since: what's more is text of its own)
+					x = w.d.NewText(more)
+					live[c] = x
+					parent.AppendChild(x)
+					*made = append(*made, x)
 				}
 			} else {
 				w.merge(c, match, live, made)

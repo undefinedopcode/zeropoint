@@ -909,11 +909,20 @@ func hasOwn(o *object.Object, k atom.Atom) bool {
 // 2: AsyncFunction's), its prototype from newTarget's.
 func (rt *Runtime) newFunction(args []value.Value, kind int, newTarget *object.Object) (value.Value, *Throw) {
 	var params []string
-	body := ""
+	body, trusted := "", len(args) > 0 && rt.codeOf != nil
 	for i, a := range args {
-		s, th := rt.ToString(a)
-		if th != nil {
-			return value.Undefined, th
+		var s *atom.String
+		if rt.codeOf != nil && isObject(a) {
+			if t, ok := rt.codeOf(object.Of(a)); ok {
+				s = atom.New(t) // (its own string, whatever its toString)
+			}
+		}
+		if s == nil {
+			var th *Throw
+			if s, th = rt.ToString(a); th != nil {
+				return value.Undefined, th
+			}
+			trusted = false
 		}
 		if i == len(args)-1 {
 			body = s.String()
@@ -931,7 +940,7 @@ func (rt *Runtime) newFunction(args []value.Value, kind int, newTarget *object.O
 		kw, def = "async function*", rt.agFnProto
 	}
 	src := "(" + kw + " anonymous(" + strings.Join(params, ",") + "\n) {\n" + body + "\n})"
-	if th := rt.canCompile(src); th != nil {
+	if th := rt.canCompile(src, true, trusted); th != nil {
 		return value.Undefined, th
 	}
 	origin := rt.evalOrigin()

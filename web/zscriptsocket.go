@@ -50,6 +50,7 @@ type wsSocket struct {
 	wake      chan struct{}
 	closeSent bool // a close frame is queued, or written
 	done      bool // the connection's gone
+	refused   bool // the page's policy doesn't let it be made
 }
 
 type wsFrame struct {
@@ -92,6 +93,7 @@ func (e *scriptEnv) setupSockets(host *js.Object) {
 			e.sockets = map[int64]*wsSocket{}
 		}
 		e.sockets[id] = s
+		s.refused = !e.connectOK(u)
 		go s.run(ctx, id, u, protos)
 		return vm.ToValue([]any{"ok", u.String(), wsOrigin(u), id})
 	})
@@ -219,7 +221,11 @@ func (s *wsSocket) run(ctx context.Context, id int64, u *url.URL, protos []strin
 		s.e.post(func() { delete(s.e.sockets, id) })
 	}()
 	start := time.Now()
-	proto, err := s.handshake(ctx, u, protos)
+	var proto string
+	err := errors.New("refused by the page's Content Security Policy")
+	if !s.refused {
+		proto, err = s.handshake(ctx, u, protos)
+	}
 	if err != nil {
 		if errors.Is(err, context.Canceled) && s.e.ctx.Err() == nil {
 			err = errors.New("WebSocket is closed before the connection is established.")

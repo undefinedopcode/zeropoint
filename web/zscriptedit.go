@@ -157,6 +157,7 @@ func (e *scriptEnv) setupEditing() {
 		e.editFn = c.Arg(0)
 		return js.Undefined
 	})
+	e.trustOp(host)
 	vm.Global().Set("__host", host.Value())
 	e.vm.MarkBuiltin("editing")
 	e.builtin("editing", scriptEditing)

@@ -649,12 +649,13 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 		var final *zeroDoc
 		if given || u.Scheme == "about" {
 			// (text, not bytes: UTF-8, whatever a meta says)
-			sheets.srcdoc, sheets.live = o.srcdoc, true
+			sheets.srcdoc, sheets.live, sheets.csp = o.srcdoc, true, o.csp
 			d, err := z.parseWith(ctx, strings.NewReader(src), u, "text/html", "utf-8", w, h, dark, sheets)
 			if err != nil {
 				fail(err)
 				return
 			}
+			d.csp = o.csp
 			final = d
 		} else if o.pdf != nil {
 			d, err := z.showPDF(ctx, u, o.pdf, w, h, dark, sheets, func(d *zeroDoc) bool {

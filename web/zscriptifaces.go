@@ -128,8 +128,13 @@ func (e *scriptEnv) setupAttrs(node, el *js.Object) {
 	}
 	value := func(a *attrState) any { return a.get() }
 	setValue := func(a *attrState, v js.Value) {
-		if i := a.index(); i >= 0 {
-			a.n.SetAttrAt(i, v.String())
+		if a.index() >= 0 {
+			s := e.trustAttr(a.n, a.ns, a.local(), v, "set the 'value' property on 'Attr'")
+			if i := a.index(); i >= 0 { // (the default policy may have taken it out)
+				a.n.SetAttrAt(i, s)
+			} else {
+				a.value = s
+			}
 			return
 		}
 		a.value = v.String()
@@ -231,13 +236,16 @@ func (e *scriptEnv) setupAttrs(node, el *js.Object) {
 		if a == nil {
 			panic(vm.TypeError("Failed to execute '" + method + "': parameter 1 is not of type 'Attr'."))
 		}
+		v := a.get()
+		if len(e.envOf(n).csp) > 0 {
+			v = e.trustAttr(n, a.ns, a.local(), js.Str(v), "execute '"+method+"'")
+		}
 		if i := a.index(); i >= 0 && a.n != n {
 			panic(e.domErr("InUseAttributeError", "Failed to execute '"+method+"': The node provided is an attribute node that is already an attribute of another Element; attribute nodes must be explicitly cloned."))
 		}
 		if a.n == n && a.index() >= 0 {
 			return arg
 		}
-		v := a.value
 		old := js.Null
 		if i := n.AttrIndexNS(a.ns, a.local()); i >= 0 {
 			// replaced in place: the old Attr detached, the new one there
@@ -340,18 +348,24 @@ func (e *scriptEnv) setupAttrs(node, el *js.Object) {
 		if !validAttrName(name) {
 			panic(e.domErr("InvalidCharacterError", "Failed to execute 'setAttribute' on 'Element': '"+name+"' is not a valid attribute name."))
 		}
+		lname := name
+		if n.Namespace == "" && n.IsHTMLDoc() {
+			lname = asciiLower(name)
+		}
+		v := e.trustAttr(n, "", lname, c.Arg(1), "execute 'setAttribute' on 'Element'")
 		if strings.HasPrefix(asciiLower(name), "on") {
 			e.onGen++
 		}
-		n.SetAttr(name, c.Arg(1).String())
+		n.SetAttr(name, v)
 		return js.Undefined
 	})
 	e.method(el, "setAttributeNS", func(n *dom.Node, c js.Call) any {
 		ns, prefix, local := e.validateNS("'setAttributeNS' on 'Element'", nsArg(c.Arg(0)), c.Arg(1).String(), true)
+		v := e.trustAttr(n, ns, local, c.Arg(2), "execute 'setAttributeNS' on 'Element'")
 		if ns == "" && strings.HasPrefix(asciiLower(local), "on") {
 			e.onGen++
 		}
-		n.SetAttrNS(ns, prefix, local, c.Arg(2).String())
+		n.SetAttrNS(ns, prefix, local, v)
 		return js.Undefined
 	})
 	e.method(el, "removeAttribute", func(n *dom.Node, c js.Call) any {

@@ -146,7 +146,7 @@
   if (!info.service) def(g, "close", function close() { host.selfClose(); });
   def(g, "importScripts", function importScripts() {
     if (info.module) throw new TypeError("Failed to execute 'importScripts' on 'WorkerGlobalScope': Module scripts don't support importScripts().");
-    for (var i = 0; i < arguments.length; i++) host.importScript(String(arguments[i]));
+    for (var i = 0; i < arguments.length; i++) host.importScript(host.trust("TrustedScriptURL", arguments[i], "WorkerGlobalScope importScripts", "execute 'importScripts' on 'WorkerGlobalScope'"));
   });
   host.selfHooks(
     function (data, ports) {
@@ -157,7 +157,8 @@
       var ev = new ErrorEvent("error", { message: message, filename: filename, lineno: lineno, colno: colno, error: error, cancelable: true });
       g.dispatchEvent(ev);
       return ev.defaultPrevented;
-    });
+    },
+    function (init) { g.dispatchEvent(new SecurityPolicyViolationEvent("securitypolicyviolation", init)); });
   if (info.service && host.swScope) host.swScope(g, DWGS);
 
   // (what every worker's global has is its prototype's, as WebIDL has it)

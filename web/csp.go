@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/js"
 	"golang.org/x/net/html/atom"
 )
 
@@ -214,6 +215,7 @@ type cspViolation struct {
 	effective string // the kind of script it was about
 	blocked   string // "inline", "eval", or the URL
 	sample    string
+	clipped   bool // sample is as long as it's to be
 }
 
 // cspCheck checks a script against the document's policies: whether it
@@ -238,6 +240,28 @@ func checkCSP(ps []*cspPolicy, ok func(list []string) bool, kind, blocked, sampl
 	return allowed, vs
 }
 
+// connectOK says whether e's policies let it connect to u, reporting it
+// if not.
+func (e *scriptEnv) connectOK(u *url.URL) bool {
+	if len(e.csp) == 0 || u == nil {
+		return true
+	}
+	ok, vs := e.cspCheck(func(l []string) bool { return sourceMatches(l, u, e.d.url) }, "connect-src", reportedURL(u), "")
+	e.cspReport(vs, nil, "connect to '"+u.String()+"'")
+	return ok
+}
+
+// reportedURL is u as reports tell of it.
+func reportedURL(u *url.URL) string {
+	switch u.Scheme {
+	case "http", "https", "ws", "wss":
+		b := *u
+		b.User, b.Fragment, b.RawFragment = nil, "", ""
+		return b.String()
+	}
+	return u.Scheme
+}
+
 // cspReport tells the console of violations, and target (nil: the
 // document) in securitypolicyviolation events, as a task.
 func (e *scriptEnv) cspReport(vs []cspViolation, target *dom.Node, what string) {
@@ -251,9 +275,24 @@ func (e *scriptEnv) cspReport(vs []cspViolation, target *dom.Node, what string) 
 		}
 		e.log("error", verb+what+" because it violates the following Content Security Policy directive: \""+v.directive+" "+strings.Join(v.p.dirs[v.directive], " ")+"\".")
 	}
-	page := ""
+	page, status := "", 200
 	if e.d != nil && e.d.url != nil {
 		page = e.d.url.String()
+		if t := e.d.timing; t != nil && t.status != 0 {
+			status = t.status
+		}
+	}
+	file, line, col := "", 0, 0
+	for _, f := range e.vm.CaptureStack(8) {
+		if strings.Contains(f.File, ":") && f.Line > 0 { // (else one of ours)
+			if file, line, col = e.errorFile(f.File), f.Line, f.Col; strings.HasPrefix(f.File, "eval at ") {
+				file = f.ScriptName
+			}
+			break
+		}
+	}
+	if u, err := url.Parse(file); err == nil && file != "" {
+		file = reportedURL(u)
 	}
 	e.post(func() {
 		if e.d == nil || e.d.dom == nil {
@@ -265,18 +304,23 @@ func (e *scriptEnv) cspReport(vs []cspViolation, target *dom.Node, what string) 
 		}
 		for _, v := range vs {
 			sample := v.sample
-			if len(sample) > 40 {
+			if len(sample) > 40 && !v.clipped {
 				sample = sample[:40]
 			}
 			disposition := "enforce"
 			if v.p.report {
 				disposition = "report"
 			}
-			e.uiEvent(t, "SecurityPolicyViolationEvent", "securitypolicyviolation", true, false, map[string]any{
+			init := map[string]any{
 				"documentURI": page, "referrer": e.d.referrer, "blockedURI": v.blocked, "violatedDirective": v.effective,
-				"effectiveDirective": v.effective, "originalPolicy": v.p.raw, "sourceFile": "", "sample": sample,
-				"disposition": disposition, "statusCode": 0.0, "lineNumber": 0.0, "columnNumber": 0.0,
-			})
+				"effectiveDirective": v.effective, "originalPolicy": v.p.raw, "sourceFile": file, "sample": sample,
+				"disposition": disposition, "statusCode": float64(status), "lineNumber": float64(line), "columnNumber": float64(col),
+			}
+			if e.worker != nil {
+				e.call(e.selfCSPFn, js.Undefined, e.vm.ToValue(init))
+				continue
+			}
+			e.uiEvent(t, "SecurityPolicyViolationEvent", "securitypolicyviolation", true, false, init)
 		}
 	})
 }
@@ -350,11 +394,39 @@ var errEvalRefused = errors.New("Refused to evaluate a string as JavaScript beca
 
 // cspEvalOK says whether code may be made from string src (eval, new
 // Function, a timer's string).
-func (e *scriptEnv) cspEvalOK(src string) error {
+func (e *scriptEnv) cspEvalOK(src string, function, trusted bool) error {
 	if len(e.csp) == 0 {
 		return nil
 	}
-	ok, vs := e.cspCheck(func(l []string) bool { return hasKeyword(l, "'unsafe-eval'") || hashOK(evalHashes(l), src) }, "script-src", "eval", src)
+	if !trusted && e.wantsTrusted() {
+		sink := "eval"
+		if function {
+			sink = "Function"
+		}
+		ok := false
+		ex := e.vm.Try(func() {
+			if s, made := e.byDefaultPolicy(trustedScript, src, sink); made {
+				ok = s == src // (it can't be made another)
+			} else {
+				ok = e.sinkMismatch(sink, src)
+			}
+		})
+		if !ok || ex != nil {
+			return errors.New("Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.")
+		}
+	}
+	return e.cspUnsafeEval(src)
+}
+
+// cspUnsafeEval is cspEvalOK by the policies' sources of script.
+func (e *scriptEnv) cspUnsafeEval(src string) error {
+	if len(e.csp) == 0 {
+		return nil
+	}
+	typed := e.needsTrusted()
+	ok, vs := e.cspCheck(func(l []string) bool {
+		return hasKeyword(l, "'unsafe-eval'") || typed && hasKeyword(l, "'trusted-types-eval'") || hashOK(evalHashes(l), src)
+	}, "script-src", "eval", src)
 	e.cspReport(vs, nil, "evaluate a string as JavaScript")
 	if ok {
 		return nil

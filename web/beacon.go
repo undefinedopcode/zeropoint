@@ -61,11 +61,7 @@ func (e *scriptEnv) sendBeacon(c js.Call) js.Value {
 		return js.False
 	}
 	ok := !badPort(u)
-	if ok && len(e.csp) > 0 {
-		allowed, vs := e.cspCheck(func(l []string) bool { return sourceMatches(l, u, e.d.url) }, "connect-src", u.String(), "")
-		e.cspReport(vs, nil, "send a beacon to '"+u.String()+"'")
-		ok = allowed
-	}
+	ok = ok && e.connectOK(u)
 	if !ok {
 		e.beacons.Add(-n)
 		return js.True // (as if the network had failed)

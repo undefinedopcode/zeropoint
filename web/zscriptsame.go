@@ -230,7 +230,7 @@ func (e *scriptEnv) guestsWant(typ string) bool {
 
 // blankNow shows an about:blank document at once (a frame's first, which
 // its parent can reach into before anything loads), with base's origin.
-func (z *Zero) blankNow(base string) {
+func (z *Zero) blankNow(base string, csp []*cspPolicy) {
 	u, err := url.Parse(base)
 	if err != nil || base == "" {
 		u = &url.URL{Scheme: "about", Opaque: "blank"}
@@ -247,6 +247,7 @@ func (z *Zero) blankNow(base string) {
 	if err != nil {
 		return
 	}
+	d.csp = csp
 	z.mu.Lock()
 	z.setDoc(d)
 	d.initial, d.blank = !z.hadPage, true
@@ -302,7 +303,7 @@ func (z *Zero) ensureFrame(n *dom.Node) *zframe {
 	if cur.url != nil {
 		base = cur.url.String()
 	}
-	f.child.blankNow(base) // its first document, until src loads
+	f.child.blankNow(base, f.child.hostPolicies()) // its first document, until src loads
 	f.source = "about:blank"
 	z.frameSource(f)
 	return f

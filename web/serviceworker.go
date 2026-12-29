@@ -96,11 +96,12 @@ type swVersion struct {
 	scriptURL *url.URL
 	module    bool
 	src       []byte
-	routes    []swRoute // its static routes (swrouter.go)
-	policy    string    // its referrer policy (its script's response's)
-	fetches   bool      // its script listened for fetch events
-	state     string    // parsed, installing, installed, activating, activated, redundant
-	skip      bool      // skipWaiting() was called
+	routes    []swRoute    // its static routes (swrouter.go)
+	policy    string       // its referrer policy (its script's response's)
+	csp       []*cspPolicy // its Content Security Policies (the same)
+	fetches   bool         // its script listened for fetch events
+	state     string       // parsed, installing, installed, activating, activated, redundant
+	skip      bool         // skipWaiting() was called
 	base      *swBase
 	// Its runtime, while it runs: started, it's evaluated (ok's sent
 	// once it has been); what it's sent and is waiting for an answer to,
@@ -700,7 +701,7 @@ func (r *swRegistration) update(b *swBase, script *url.URL, module bool, reply f
 			reply(nil, err)
 		}
 	}
-	src, policy, err := r.fetchScript(b, script)
+	src, head, err := r.getScript(b, script)
 	if err != nil {
 		fail(err)
 		return
@@ -713,7 +714,8 @@ func (r *swRegistration) update(b *swBase, script *url.URL, module bool, reply f
 		}
 		return
 	}
-	v := &swVersion{id: swNextID(), reg: r, scriptURL: script, module: module, src: src, state: "parsed", base: b, policy: policy}
+	v := &swVersion{id: swNextID(), reg: r, scriptURL: script, module: module, src: src, state: "parsed", base: b,
+		policy: parseReferrerPolicy(head.Values("Referrer-Policy")), csp: headerCSP(head)}
 	swState.Unlock()
 	// It's run (evaluated) first: one that throws isn't installed.
 	if err := v.start(); err != nil {
@@ -724,18 +726,9 @@ func (r *swRegistration) update(b *swBase, script *url.URL, module bool, reply f
 	r.install(v, reply)
 }
 
-// fetchScript gets a version's script: by default (updateViaCache
-// "imports" or "none"), from the network, not the HTTP cache.
-func (r *swRegistration) fetchScript(b *swBase, script *url.URL) ([]byte, string, error) {
-	src, resp, err := r.getScript(b, script)
-	if err != nil {
-		return nil, "", err
-	}
-	return src, parseReferrerPolicy(resp.Values("Referrer-Policy")), nil
-}
-
-// getScript is fetchScript's fetch: the script and its response's
-// headers.
+// getScript gets a version's script and its response's headers: by
+// default (updateViaCache "imports" or "none"), from the network, not the
+// HTTP cache.
 func (r *swRegistration) getScript(b *swBase, script *url.URL) ([]byte, http.Header, error) {
 	h := http.Header{"Service-Worker": {"script"}}
 	swState.Lock()

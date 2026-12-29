@@ -1527,7 +1527,7 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 		}
 		return n.HTML(false)
 	}, func(n *dom.Node, v js.Value) {
-		f := e.markup(n, n, v.String())
+		f := e.markup(n, n, e.trustIn(e.envOf(n), trustedHTML, orEmpty(v), "Element innerHTML", "set the 'innerHTML' property on 'Element'"))
 		if n.Is(atom.Template) {
 			n = e.templateContent(n) // a template's markup is its content's
 		}
@@ -1539,7 +1539,7 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 	// don't run either).
 	e.method(el, "setHTMLUnsafe", func(n *dom.Node, c js.Call) any {
 		d := e.docOf(n)
-		f := e.markup(n, n, c.Arg(0).String())
+		f := e.markup(n, n, e.trustIn(e.envOf(n), trustedHTML, c.Arg(0), "Element setHTMLUnsafe", "execute 'setHTMLUnsafe' on 'Element'"))
 		d.Declarative(f, nil) // (its <template shadowrootmode>s attach)
 		if n.Is(atom.Template) {
 			n = e.templateContent(n)
@@ -1549,8 +1549,12 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 		return js.Undefined
 	})
 	e.acc(el, "outerHTML", func(n *dom.Node) any { return n.HTML(true) }, func(n *dom.Node, v js.Value) {
+		s := e.trustIn(e.envOf(n), trustedHTML, orEmpty(v), "Element outerHTML", "set the 'outerHTML' property on 'Element'")
 		if p := n.Parent; p != nil {
-			f := e.markup(n, p, v.String())
+			if p.Type == dom.DocumentNode {
+				panic(e.domErr("NoModificationAllowedError", "Failed to set the 'outerHTML' property on 'Element': This element's parent is of type '#document', which is not an element node."))
+			}
+			f := e.markup(n, p, s)
 			next := n.Next
 			p.RemoveChild(n)
 			p.InsertBefore(f, next)
@@ -1614,10 +1618,11 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 	}
 	e.method(el, "insertAdjacentHTML", func(n *dom.Node, c js.Call) any {
 		ctx := n
+		s := e.trustIn(e.envOf(n), trustedHTML, c.Arg(1), "Element insertAdjacentHTML", "execute 'insertAdjacentHTML' on 'Element'")
 		if w := strings.ToLower(c.Arg(0).String()); (w == "beforebegin" || w == "afterend") && n.Parent != nil {
 			ctx = n.Parent
 		}
-		f := e.markup(n, ctx, c.Arg(1).String())
+		f := e.markup(n, ctx, s)
 		before := map[*dom.Node]bool{}
 		f.Walk(func(x *dom.Node) bool { before[x] = true; return true })
 		// Scripts from markup don't run: mark them as having run.

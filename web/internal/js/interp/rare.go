@@ -780,16 +780,16 @@ type varEnvTag struct{}
 // for a direct eval at site with the caller's context ctx and this, or
 // (site nil) an indirect one.
 func (rt *Runtime) eval(src value.Value, site *compiler.EvalSite, ctx *Context, this value.Value) (value.Value, *Throw) {
-	s := atom.StringOf(src)
+	s, trusted := atom.StringOf(src), false
 	if s == nil && rt.codeOf != nil && isObject(src) {
 		if t, ok := rt.codeOf(object.Of(src)); ok {
-			s = atom.New(t)
+			s, trusted = atom.New(t), true
 		}
 	}
 	if s == nil {
 		return src, nil
 	}
-	if th := rt.canCompile(s.String()); th != nil {
+	if th := rt.canCompile(s.String(), false, trusted); th != nil {
 		return value.Undefined, th
 	}
 	f, err := compiler.CompileEval(rt.Atoms, rt, s.String(), site)
@@ -814,19 +814,22 @@ func (rt *Runtime) eval(src value.Value, site *compiler.EvalSite, ctx *Context, 
 
 // SetCompileGuard sets HostEnsureCanCompileStrings: f says whether eval
 // and the Function constructors may compile code from strings (its
-// error, an EvalError's message, when not).
-func (rt *Runtime) SetCompileGuard(f func(src string) error) { rt.compileGuard = f }
+// error, an EvalError's message, when not); function: src is a Function
+// constructor's; trusted: it's all from objects SetCodeOf knows.
+func (rt *Runtime) SetCompileGuard(f func(src string, function, trusted bool) error) {
+	rt.compileGuard = f
+}
 
 // SetCodeOf sets HostGetCodeForEval: f gives the code an object eval is
 // given stands for (a TrustedScript), if it does.
 func (rt *Runtime) SetCodeOf(f func(o *object.Object) (string, bool)) { rt.codeOf = f }
 
 // canCompile is the guard's say on compiling src: an EvalError if not.
-func (rt *Runtime) canCompile(src string) *Throw {
+func (rt *Runtime) canCompile(src string, function, trusted bool) *Throw {
 	if rt.compileGuard == nil {
 		return nil
 	}
-	if err := rt.compileGuard(src); err != nil {
+	if err := rt.compileGuard(src, function, trusted); err != nil {
 		return rt.throwError("EvalError", "%s", err.Error())
 	}
 	return nil

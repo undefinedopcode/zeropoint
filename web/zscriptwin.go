@@ -1041,12 +1041,13 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 	}
 	parserProto := vm.NewObject()
 	parserProto.Define("parseFromString", vm.ToValue(func(c js.Call) js.Value {
+		src := e.trust(trustedHTML, c.Arg(0), "DOMParser parseFromString", "execute 'parseFromString' on 'DOMParser'")
 		switch t := c.Arg(1).String(); t {
 		case "text/html", "text/xml", "application/xml", "application/xhtml+xml", "image/svg+xml":
 		default:
 			panic(vm.TypeError("Failed to execute 'parseFromString' on 'DOMParser': The provided value '" + t + "' is not a valid enum value of type SupportedType."))
 		}
-		return e.wrap(madeBy(inertScripts(parse(c.Arg(0).String(), c.Arg(1).String())), e.thisEnv(c)))
+		return e.wrap(madeBy(inertScripts(parse(src, c.Arg(1).String())), e.thisEnv(c)))
 	}), js.Default)
 	parser := ctorFunc(vm, func(c js.Call) *js.Object { return nil }).Object()
 	e.ifaceObject("DOMParser", parser, parserProto)
@@ -1287,14 +1288,27 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 	write := func(nl bool) func(n *dom.Node, c js.Call) any {
 		return func(n *dom.Node, c js.Call) any {
 			var sb strings.Builder
+			trusted := true
 			for _, a := range c.Args {
+				if t, ok := trustedOf(a); ok && t.kind == trustedHTML {
+					sb.WriteString(t.s)
+					continue
+				}
+				trusted = false
 				sb.WriteString(a.String())
 			}
+			s, name := sb.String(), "write"
 			if nl {
-				sb.WriteString("\n")
+				name = "writeln"
+			}
+			if !trusted {
+				s = e.trustIn(e.envOf(n), trustedHTML, js.Str(s), "Document "+name, "execute '"+name+"' on 'Document'")
+			}
+			if nl {
+				s += "\n"
 			}
 			notXML(n, "write")
-			e.docWrite(of(n), sb.String())
+			e.docWrite(of(n), s)
 			return js.Undefined
 		}
 	}
@@ -1457,10 +1471,10 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 
 	// Timers and frames.
 	g.SetOperation("setTimeout", 0, func(c js.Call) js.Value {
-		return vm.ToValue(e.setTimer(c.Arg(0), c.Arg(1).ToNumber(), rest(c, 2), false))
+		return vm.ToValue(e.setTimer(e.timerCode(c.Arg(0), "setTimeout"), c.Arg(1).ToNumber(), rest(c, 2), false))
 	})
 	g.SetOperation("setInterval", 0, func(c js.Call) js.Value {
-		return vm.ToValue(e.setTimer(c.Arg(0), c.Arg(1).ToNumber(), rest(c, 2), true))
+		return vm.ToValue(e.setTimer(e.timerCode(c.Arg(0), "setInterval"), c.Arg(1).ToNumber(), rest(c, 2), true))
 	})
 	for _, k := range []string{"clearTimeout", "clearInterval"} {
 		g.Set(k, vm.ToValue(func(c js.Call) js.Value {
@@ -1882,7 +1896,8 @@ func (e *scriptEnv) navigateNav(s string, replace, quiet bool) {
 		if e.z.ownScriptsOff {
 			return // (a sandbox without allow-scripts)
 		}
-		if !e.cspAttrOK(nil, "javascript:"+jsURLSource(s)) {
+		js, ok := e.jsURLOK(s)
+		if !ok {
 			return
 		}
 		e.z.mu.Lock()
@@ -1893,7 +1908,7 @@ func (e *scriptEnv) navigateNav(s string, replace, quiet bool) {
 			same := e.z.gen == gen && e.z.stays == stays
 			e.z.mu.Unlock()
 			if same {
-				e.runJSURL(s)
+				e.runJSURL(js)
 			}
 		})
 		return

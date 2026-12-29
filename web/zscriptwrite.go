@@ -279,6 +279,7 @@ func (e *scriptEnv) writeOn(wr *docWriting) {
 func (e *scriptEnv) writtenIn(made []*dom.Node) {
 	was := e.holdScripts
 	e.holdScripts = true
+	e.trustWritten(made)
 	for _, n := range made {
 		if n.Connected() {
 			e.inserted(n)

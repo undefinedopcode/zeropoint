@@ -393,7 +393,7 @@ func (z *Zero) frameSource(f *zframe) {
 		f.child.loadSrcdoc(strings.TrimPrefix(src, "srcdoc:"), z.docURL())
 	case isJSURL(src):
 		if f.child.cur == nil && first {
-			f.child.blankNow(z.docURL())
+			f.child.blankNow(z.docURL(), f.child.hostPolicies())
 		}
 		if e := z.scriptsOn(); e != nil {
 			stays := f.child.stays
@@ -412,7 +412,7 @@ func (z *Zero) frameSource(f *zframe) {
 		}
 	case src == "about:blank":
 		f.label = "about:blank"
-		f.child.blankNow(z.docURL())
+		f.child.blankNow(z.docURL(), f.child.hostPolicies())
 		if e := z.scriptsOn(); e != nil && n.IsFrame() && (!first || f.again) { // (its first has its load told apart: blankLoaded)
 			e.post(func() { e.fireOn(n, "load", false) })
 		}
@@ -431,7 +431,7 @@ func (z *Zero) frameSource(f *zframe) {
 		if n.Is(atom.Iframe) && layout.Lazy(n) && strings.HasPrefix(src, "http") && z.scriptsOn() != nil && !z.ownScriptsOff {
 			from, policy := z.refURL(), frameRefPolicy(n, z.docPolicy())
 			if f.child.cur == nil && !f.child.hadPage {
-				f.child.blankNow(z.docURL())
+				f.child.blankNow(z.docURL(), f.child.hostPolicies())
 			}
 			f.later = func() {
 				if !z.frameOK(n, src) {
@@ -528,6 +528,15 @@ func (z *Zero) policies(d *zeroDoc) []*cspPolicy {
 		return z.js.csp // (with those in the page itself)
 	}
 	return d.csp
+}
+
+// hostPolicies are those of the page z is a frame of: a srcdoc's or blank
+// page's too.
+func (z *Zero) hostPolicies() []*cspPolicy {
+	if h := z.host; h != nil && h.parent != nil && h.parent.cur != nil {
+		return slices.Clone(h.parent.policies(h.parent.cur))
+	}
+	return nil
 }
 
 // frameOK says whether the page's policies let iframe n show src, and

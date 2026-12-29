@@ -451,7 +451,8 @@
     if (arguments.length < 1) throw new TypeError("Failed to execute 'execCommand' on 'Document': 1 argument required, but only 0 present.");
     checkDoc(this, "execCommand");
     command = String(command).toLowerCase();
-    value = value === undefined ? "" : String(value);
+    if (value === undefined) value = "";
+    value = command === "inserthtml" ? host.trust("TrustedHTML", value, "Document execCommand", "execute 'execCommand' on 'Document'") : String(value);
     if (this !== document || executing > 4) return false;
     var c = commands(), f = command === "copy" || command === "cut" ? null : field();
     if (command === "copy" || command === "cut" || f && !setting[command]) {
@@ -474,9 +475,10 @@
     }
     var ok;
     executing++;
+    if (command === "inserthtml") host.trustPass(value);
     try {
       ok = h ? recorded(h, function () { return c.exec(command, !!showUI, value); }) : c.exec(command, !!showUI, value);
-    } finally { executing--; }
+    } finally { executing--; host.trustPass(); }
     if (ok && h) host.fireInput(h, "input", inputTypes[command] || "", dataOf[command] ? value : null, false);
     return ok;
   });

@@ -595,7 +595,7 @@ func (z *Zero) loadSrcdoc(src, base string) {
 			z.hist.Push("about:srcdoc")
 		}
 		z.mu.Unlock()
-		z.navigate(u, src, true, navOpts{srcdoc: true})
+		z.navigate(u, src, true, navOpts{srcdoc: true, csp: z.hostPolicies()})
 	})
 }
 

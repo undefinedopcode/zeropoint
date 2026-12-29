@@ -174,10 +174,10 @@
   })();
 
   // ------------------------------------------------------- Trusted Types --
-  // (Nothing's enforced: a page's Content-Security-Policy that asks for
-  // them isn't. Sinks take them as the strings they are.)
+  // (Sinks that take strings where the page's policy asks for these are
+  // refused in Go: trustedtypes.go.)
   function trusted(name) {
-    var C = { [name]: class { constructor(k, s) { if (k !== making) throw new TypeError("Failed to construct '" + name + "': Illegal constructor"); priv.set(this, s); if (name === "TrustedScript") engine.trustedScript(this, s); }
+    var C = { [name]: class { constructor(k, s) { if (k !== making) throw new TypeError("Failed to construct '" + name + "': Illegal constructor"); priv.set(this, s); engine.trustedValue(this, name, s); }
       toJSON() { return text(this); }
       toString() { return text(this); } } }[name];
     function text(o) { if (!(o instanceof C) || !priv.has(o)) throw new TypeError("Illegal invocation"); return priv.get(o); }
@@ -205,7 +205,7 @@
   }
   var SVGNS = "http://www.w3.org/2000/svg", HTMLNS = "http://www.w3.org/1999/xhtml";
   class TrustedTypePolicyFactory {
-    constructor(k) { if (k !== making) throw new TypeError("Failed to construct 'TrustedTypePolicyFactory': Illegal constructor"); priv.set(this, { html: new THTML(making, ""), script: new TScript(making, ""), fallback: null }); }
+    constructor(k) { if (k !== making) throw new TypeError("Failed to construct 'TrustedTypePolicyFactory': Illegal constructor"); priv.set(this, { html: new THTML(making, ""), script: new TScript(making, ""), fallback: null, names: new Set() }); }
     get emptyHTML() { return st(this, TrustedTypePolicyFactory).html; }
     get emptyScript() { return st(this, TrustedTypePolicyFactory).script; }
     get defaultPolicy() { return st(this, TrustedTypePolicyFactory).fallback; }
@@ -219,19 +219,27 @@
         if (typeof f !== "function") throw new TypeError("Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Failed to read the '" + k + "' property from 'TrustedTypePolicyOptions': The provided value is not a function.");
         o[k] = f;
       });
-      if (name === "default" && s.fallback) throw new TypeError("Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy with name \"default\" already exists.");
+      var made = s.names.has(name);
+      if (!engine.trustPolicy(name, made) || made && name === "default") throw new TypeError("Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': " + (made ? "Policy with name \"" + name + "\" already exists." : "Policy \"" + name + "\" disallowed."));
+      s.names.add(name);
       var p = new TrustedTypePolicy(making, name, o);
-      if (name === "default") s.fallback = p;
+      if (name === "default") {
+        s.fallback = p;
+        engine.trustDefault(function (kind, v, sink) {
+          var f = o["create" + kind.slice(7)], r = f ? f(v, kind, sink) : null;
+          return r === null || r === undefined ? null : String(r);
+        });
+      }
       return p;
     }
     getAttributeType(tag, attr, elementNs, attrNs) {
       need(2, arguments.length, "execute 'getAttributeType' on 'TrustedTypePolicyFactory'");
       tag = String(tag).toLowerCase(), attr = String(attr).toLowerCase();
       var ns = elementNs || HTMLNS;
-      if (!attrNs && /^on[a-z]+$/.test(attr) && ("on" + attr.slice(2) in g || g.HTMLElement && attr in g.HTMLElement.prototype)) return "TrustedScript";
+      if (!attrNs && (ns === HTMLNS || ns === SVGNS || ns === "http://www.w3.org/1998/Math/MathML") && engine.isHandlerAttr(attr)) return "TrustedScript";
       if (ns === HTMLNS && !attrNs) {
         if (tag === "iframe" && attr === "srcdoc") return "TrustedHTML";
-        if (tag === "script" && attr === "src") return "TrustedScriptURL";
+        if (tag === "script" && attr === "src" || tag === "embed" && attr === "src" || tag === "object" && (attr === "data" || attr === "codebase")) return "TrustedScriptURL";
       }
       if (ns === SVGNS && tag === "script" && attr === "href" && (!attrNs || attrNs === "http://www.w3.org/1999/xlink")) return "TrustedScriptURL";
       return null;
@@ -239,20 +247,31 @@
     getPropertyType(tag, prop, elementNs) {
       need(2, arguments.length, "execute 'getPropertyType' on 'TrustedTypePolicyFactory'");
       tag = String(tag).toLowerCase(), prop = String(prop);
-      if (prop === "innerHTML" || prop === "outerHTML" || tag === "iframe" && prop === "srcdoc") return "TrustedHTML";
-      if (tag === "script" && prop === "src") return "TrustedScriptURL";
+      if (prop === "innerHTML" || prop === "outerHTML") return "TrustedHTML";
+      if (elementNs && elementNs !== HTMLNS) return null;
+      if (tag === "iframe" && prop === "srcdoc") return "TrustedHTML";
+      if (tag === "script" && prop === "src" || tag === "embed" && prop === "src" || tag === "object" && (prop === "data" || prop === "codeBase")) return "TrustedScriptURL";
       if (tag === "script" && (prop === "text" || prop === "innerText" || prop === "textContent")) return "TrustedScript";
       return null;
     }
-    isHTML(v) { return v instanceof THTML && priv.has(v); }
-    isScript(v) { return v instanceof TScript && priv.has(v); }
-    isScriptURL(v) { return v instanceof TURL && priv.has(v); }
+    isHTML(v) { st(this, TrustedTypePolicyFactory); need(1, arguments.length, "execute 'isHTML' on 'TrustedTypePolicyFactory'"); return v instanceof THTML && priv.has(v); }
+    isScript(v) { st(this, TrustedTypePolicyFactory); need(1, arguments.length, "execute 'isScript' on 'TrustedTypePolicyFactory'"); return v instanceof TScript && priv.has(v); }
+    isScriptURL(v) { st(this, TrustedTypePolicyFactory); need(1, arguments.length, "execute 'isScriptURL' on 'TrustedTypePolicyFactory'"); return v instanceof TURL && priv.has(v); }
   }
   shown(TrustedTypePolicyFactory, ["emptyHTML", "emptyScript", "defaultPolicy", "createPolicy", "getAttributeType", "getPropertyType", "isHTML", "isScript", "isScriptURL"]);
   def("TrustedTypePolicy", TrustedTypePolicy);
   def("TrustedTypePolicyFactory", TrustedTypePolicyFactory);
   var factory = new TrustedTypePolicyFactory(making);
   acc(g, "trustedTypes", function () { return factory; });
+  // The properties that take them: a script's own innerText and
+  // textContent stand before every element's.
+  if (g.document) [["HTMLIFrameElement", "srcdoc", "TrustedHTML"], ["HTMLScriptElement", "src", "TrustedScriptURL"], ["HTMLScriptElement", "text", "TrustedScript"],
+    ["HTMLScriptElement", "innerText", "TrustedScript"], ["HTMLScriptElement", "textContent", "TrustedScript"],
+    ["HTMLEmbedElement", "src", "TrustedScriptURL"], ["HTMLObjectElement", "data", "TrustedScriptURL"], ["HTMLObjectElement", "codeBase", "TrustedScriptURL"]].forEach(function (x) {
+    var C = g[x[0]], d;
+    for (var p = C && C.prototype; p && !d; p = Object.getPrototypeOf(p)) d = Object.getOwnPropertyDescriptor(p, x[1]);
+    if (d && d.set) engine.trustGate(C.prototype, x[0], x[1], x[2], d.get, d.set);
+  });
 
   // -------------------------------------------------- performance.memory --
   // (coarse, as Chrome's is)
