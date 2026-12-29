@@ -1,6 +1,8 @@
 package text
 
 import (
+	"math"
+
 	"github.com/go-text/typesetting/font"
 	ot "github.com/go-text/typesetting/font/opentype"
 )
@@ -116,4 +118,21 @@ func (s *System) Ink(g Glyph, top, bottom float32) (x0, x1 float32, ok bool) {
 		return 0, 0, false
 	}
 	return x0 * k, x1 * k, true
+}
+
+// InkBox is the box round glyph g's ink, in whole pixels: from its X and
+// its baseline, y down (false if it has none).
+func (s *System) InkBox(g Glyph) (x0, y0, x1, y1 float32, ok bool) {
+	if g.Face == nil || g.turn == turnUp || g.Face.Upem() == 0 {
+		return 0, 0, 0, 0, false
+	}
+	ext, ok := g.Face.GlyphExtents(g.ID)
+	if !ok || ext.Width == 0 || ext.Height == 0 {
+		return 0, 0, 0, 0, false
+	}
+	k := float32(g.size) / 64 / float32(g.Face.Upem())
+	floor := func(v float32) float32 { return float32(math.Floor(float64(v) + 0.02)) }
+	ceil := func(v float32) float32 { return float32(math.Ceil(float64(v) - 0.02)) }
+	top := -ext.YBearing * k
+	return floor(ext.XBearing * k), floor(top), ceil((ext.XBearing + ext.Width) * k), ceil(top - ext.Height*k), true
 }

@@ -1,6 +1,9 @@
 package web
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // Trims asked for later, logical borders in vertical text, and inline boxes
 // written across it.
@@ -28,5 +31,29 @@ func TestTextBoxLater(t *testing.T) {
 		if got := eval(t, z, js); got != want {
 			t.Errorf("%s: %s, want %s", js, got, want)
 		}
+	}
+}
+
+// An initial letter whose block changes later.
+func TestInitialLetterLater(t *testing.T) {
+	z := scripted(t, onePage(`<style>body{margin:0}#a{font:20px/24px serif;width:230px}#a.t::first-letter{initial-letter:3;color:red}</style>
+<body><div id=a>Abc<br>def<br>ghi<br>jkl</div>`), "https://e.com/")
+	at := `(()=>{const r=document.createRange(),o=[];for(const n of a.childNodes)if(n.nodeType==3){r.setStart(n,n==a.firstChild?1:0);r.setEnd(n,2);o.push(Math.round(r.getBoundingClientRect().x))}return o.join()})()`
+	plain := eval(t, z, at)
+	big := eval(t, z, `a.className="t";`+at)
+	if big == plain || !strings.HasSuffix(big, ",0") || strings.HasPrefix(big, "0,") {
+		t.Errorf("with an initial letter: %s (without: %s)", big, plain)
+	}
+	if got := eval(t, z, `(()=>{const c=getComputedStyle(a,"::first-letter");return c.float+" "+c.fontSize+" "+c.initialLetter})()`); got != "none 20px 3" {
+		t.Errorf("its style: %s", got)
+	}
+	if got := eval(t, z, `a.style.lineHeight="48px";`+at); got == big {
+		t.Errorf("taller lines leave it as it was: %s", got)
+	}
+	if got := eval(t, z, `a.style.lineHeight="";a.firstChild.data="Wbc";`+at); got == big {
+		t.Errorf("another letter: %s", got)
+	}
+	if got := eval(t, z, `a.firstChild.data="Abc";a.className="";`+at); got != plain {
+		t.Errorf("without it again: %s, want %s", got, plain)
 	}
 }

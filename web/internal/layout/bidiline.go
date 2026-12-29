@@ -150,6 +150,17 @@ func (l *Layout) bidi(it *ifc) {
 			if len(open) > 0 {
 				open = open[:len(open)-1]
 			}
+		case uRubyOpen:
+			// (a ruby column is by itself, whatever's round it)
+			iso := bidi.LRI
+			if it.cols[in.pair].ruby.Style.Direction == "rtl" {
+				iso = bidi.RLI
+			}
+			put([]rune{iso})
+			at[len(at)-1] = -2 - un.it
+		case uRubyClose:
+			put([]rune{bidi.PDI})
+			at[len(at)-1] = -2 - un.it
 		case uBreak:
 			end(u + 1)
 			start()
@@ -253,7 +264,7 @@ type boxSeg struct {
 // x, and returns the pieces its inline boxes are in (a box whose text
 // isn't together is in several). perSpace is each of the line's gaps, which
 // are after the runes gaps says.
-func (l *Layout) bidiLine(it *ifc, lr lineRange, pieces []linePiece, boxes []lbox, x, perSpace float32, gaps []uint8) []boxSeg {
+func (l *Layout) bidiLine(it *ifc, lr lineRange, pieces []linePiece, boxes []lbox, x, perSpace float32, gaps []uint8, notes []rubySpot) []boxSeg {
 	base, begin := it.base[lr.from], x
 	// What each box has on the line: its start and end, and content.
 	n := len(boxes)
@@ -283,6 +294,7 @@ func (l *Layout) bidiLine(it *ifc, lr lineRange, pieces []linePiece, boxes []lbo
 		piece int // -1: an empty box; -2: an isolate's edge
 		box   int // what it's in
 		w     float32
+		x     float32 // where it goes
 	}
 	var leaves []leaf
 	var lv []int8
@@ -298,26 +310,57 @@ func (l *Layout) bidiLine(it *ifc, lr lineRange, pieces []linePiece, boxes []lbo
 		if full[b] {
 			return
 		}
-		add(leaf{-1, b, 0}, near())
+		add(leaf{piece: -1, box: b}, near())
 		for ; b > 0 && !full[b]; b = boxes[b].parent {
 			full[b] = true
 		}
 	}
+	// Each ruby column's leaves, from the one its annotation's at.
+	cols := make([][2]int, len(notes))
+	inside := func(sp *rubySpot) int8 { // the level of what's in a column
+		c := &it.cols[sp.col]
+		lv := it.items[it.units[c.open].it].lv + 1
+		if (c.ruby.Style.Direction == "rtl") != (lv%2 == 1) {
+			lv++
+		}
+		return lv
+	}
+	closed := func(at int) { // the columns that end before piece at do
+		for k := len(notes) - 1; k >= 0; k-- {
+			if sp := &notes[k]; sp.end == at {
+				add(leaf{piece: -1, box: boxes[pieces[sp.start].box].parent, w: sp.out}, inside(sp))
+				add(leaf{piece: -2}, it.items[it.units[it.cols[sp.col].open].it].lv)
+				cols[k][1] = len(leaves)
+			} else if at == len(pieces) && sp.end < 0 {
+				cols[k][1] = len(leaves) // (it goes on)
+			}
+		}
+	}
 	for i := range pieces {
+		closed(i)
 		p := &pieces[i]
 		switch {
 		case p.oof:
+		case p.kind == FragAtomic && boxes[p.box].note:
+			// (its column's start, and the room there)
+			for k := range notes {
+				if notes[k].start == i && notes[k].col == boxes[p.box].col {
+					cols[k][0] = len(leaves)
+					add(leaf{piece: -2}, it.items[p.item].lv)
+					add(leaf{piece: i, box: parentOf(p), w: notes[k].in}, inside(&notes[k]))
+				}
+			}
 		case p.kind == FragBox:
 			if p.close {
 				empty(p.box)
 			}
 			if in := &it.items[p.item]; in.isol {
-				add(leaf{-2, 0, 0}, in.lv)
+				add(leaf{piece: -2}, in.lv)
 			}
 		case p.kind == FragText && it.onlyControls(p.a, p.b):
 			for r := p.a; r < p.b; r++ {
 				if isolates(it.runes[r]) {
-					add(leaf{-2, 0, 0}, it.levels[r])
+					add(leaf{piece: -2}, it.levels[r])
 				}
 			}
 		default:
@@ -331,13 +374,14 @@ func (l *Layout) bidiLine(it *ifc, lr lineRange, pieces []linePiece, boxes []lbo
 			if p.kind == FragText {
 				k = p.a
 			}
-			level := it.levels[k]
-			if p.kind == FragText && p.trail {
-				level = base
+			level := base
+			if k < len(it.levels) && !(p.kind == FragText && p.trail) { // (ruby's columns may be all there is)
+				level = it.levels[k]
 			}
-			add(leaf{i, parentOf(p), w}, level)
+			add(leaf{piece: i, box: parentOf(p), w: w}, level)
 		}
 	}
+	closed(len(pieces))
 	for b := n - 1; b > 0; b-- { // (open at the line's end, with nothing on it)
 		if !boxes[b].atomic {
 			empty(b)
@@ -400,6 +444,7 @@ func (l *Layout) bidiLine(it *ifc, lr lineRange, pieces []linePiece, boxes []lbo
 				}
 			}
 		}
+		f.x = x
 		if f.piece >= 0 {
 			pieces[f.piece].x = x
 			pieces[f.piece].vw = f.w
@@ -426,6 +471,31 @@ func (l *Layout) bidiLine(it *ifc, lr lineRange, pieces []linePiece, boxes []lbo
 			if !in(next, b) {
 				cur[b] = 0
 			}
+		}
+	}
+	for k := range notes {
+		sp := &notes[k]
+		x0, x1 := float32(1e9), float32(-1e9)
+		for i := cols[k][0]; i < cols[k][1]; i++ {
+			if f := &leaves[i]; f.piece != -2 {
+				x0, x1 = min(x0, f.x), max(x1, f.x+f.w)
+			}
+		}
+		if x0 > x1 {
+			x0, x1 = x, x
+		}
+		if sp.end >= 0 { // (from the end that's on the left, which may hang)
+			if inside(sp)%2 == 1 {
+				x0 = leaves[cols[k][1]-2].x - sp.past
+			} else {
+				x0 = leaves[cols[k][0]+1].x - sp.over
+			}
+		}
+		if sp.end >= 0 {
+			pieces[sp.start].x = x0
+		}
+		if sp.x0 = x0; sp.w == 0 {
+			sp.w = x1 - x0
 		}
 	}
 	// Where what's out of the flow would have been: after what's before

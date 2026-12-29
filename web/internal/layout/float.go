@@ -18,6 +18,7 @@ type floats struct {
 // flt is a placed float's margin box.
 type flt struct {
 	right          bool
+	initial        bool // an initial letter's
 	x0, y0, x1, y1 float32
 }
 
@@ -73,7 +74,7 @@ func (fs *floats) clearY(clear string) float32 {
 		return y
 	}
 	for _, f := range fs.list {
-		if clears(clear, f.right) {
+		if !f.initial && clears(clear, f.right) {
 			y = max(y, f.y1)
 		}
 	}
@@ -153,6 +154,7 @@ func (l *Layout) float(f *Box, cbW, cbH float32, fc *floats, y, cl, cr, ox, oy f
 	if f.Node != nil {
 		y += l.FloatDown[f.Node]
 	}
+	y = fc.pastInitial(f.Style.Float == "right", y)
 	x, y := fc.place(f.Style.Float == "right", fw, max(0, fh), y, cl, cr)
 	f.X, f.Y = x-ox+f.M[3], y-oy+f.M[0]
 }

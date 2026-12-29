@@ -41,6 +41,11 @@ type rubySpot struct {
 	col   int
 	y     float32
 	x0, w float32
+	// start and end are the line's pieces it's over, once it's closed on
+	// it; in and out the room its column has before and after its base
+	// there, less what hangs over what's beside it, over and past.
+	start, end          int
+	in, out, over, past float32
 }
 
 // addRuby adds what's in ruby box c to it, in columns (add adds a box).

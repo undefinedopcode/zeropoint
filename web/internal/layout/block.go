@@ -595,6 +595,10 @@ func shareMargins(b *Box, just justified, cbW, w float32) {
 // formatting context it's in (nil: it starts one), with its containing
 // block's content box starting at cx and its border box's top at by.
 func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by float32) {
+	if b.initial != nil {
+		l.layInitial(b, cbW)
+		return
+	}
 	if orthogonal(b) {
 		l.orthogonal(b, cbW, cbH)
 		return

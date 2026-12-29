@@ -46,6 +46,8 @@ type Line struct {
 	clear  float32    // the room below it to clear floats (a <br>'s clear)
 	// pushed is how far down what's over it (ruby) put it, the first.
 	pushed float32
+	used   float32 // the width that's aligned
+	shift  float32 // how far from the left its alignment put what's on it
 	// clearTo is where the floats that clears end (as Y is).
 	clearTo float32
 	room    lineRoom
@@ -1212,8 +1214,15 @@ func (l *Layout) lines(it *ifc, w, ownH float32, fc *floats, cx, cy float32) []*
 	var stack []int // the items of the inline boxes open at the line's start
 	placed := map[int32]bool{}
 	bx, by := cx-root.B[3]-root.P[3], cy-root.B[0]-root.P[0]
+	var letter *Box // the initial letter on the first line
 	floatAt := func(i int32, y float32) {
 		if fc == nil {
+			return
+		}
+		if b := it.items[i].box; b.initial != nil && !b.initial.floated {
+			l.layInitial(b, w)
+			l.placeInitial(b, fc, y, cx, cx+w, bx, by, indent)
+			letter, placed[i] = b, true
 			return
 		}
 		l.float(it.items[i].box, w, ownH, fc, y, cx, cx+w, bx, by)
@@ -1229,6 +1238,7 @@ func (l *Layout) lines(it *ifc, w, ownH float32, fc *floats, cx, cy float32) []*
 	}
 	var y float32
 	var tall float32 // how tall the line turned out, if floats further down narrow it
+	pushed, moved := false, float32(-1)
 	for start := 0; start < n; {
 		strut := l.metrics(it.root.Style).lineHeight(it.root.Style)
 		ind := it.indentAt(start, indent)
@@ -1243,6 +1253,13 @@ func (l *Layout) lines(it *ifc, w, ownH float32, fc *floats, cx, cy float32) []*
 				continue
 			}
 			break
+		}
+		if letter != nil && start == 0 {
+			ind = 0 // (the letter's indented)
+			if !pushed {
+				pushed = true
+				y = fc.list[len(fc.list)-1].y0 - cy + letter.initial.push
+			}
 		}
 		left, right := fc.band(cy+y, max(strut, tall), cx, cx+w)
 		avail := right - left
@@ -1285,15 +1302,47 @@ func (l *Layout) lines(it *ifc, w, ownH float32, fc *floats, cx, cy float32) []*
 				continue
 			}
 		}
-		stack, tall = st, 0
 		// Emphasis marks reach into the lines beside it, or move it down.
+		var down float32
 		if len(out) == 0 {
 			if ln.room.over > 0 {
 				ln.pushed = max(0, ln.room.over-roomOver(root))
-				y += ln.pushed
+			}
+			if down = ln.pushed; letter != nil {
+				// (a raised one's room is there for it)
+				in := letter.initial
+				down = max(0, down-in.push)
+				ln.pushed = in.push + down
+				letter.Y += down
+				f := fc.lastInitial()
+				f.y0, f.y1 = f.y0+down, f.y1+down
 			}
 		} else if last := out[len(out)-1]; last.room.under > 0 || ln.room.over > 0 {
-			y += max(0, last.room.under-last.clear-ln.room.above) + max(0, ln.room.over-last.room.below)
+			down = max(0, last.room.under-last.clear-ln.room.above) + max(0, ln.room.over-last.room.below)
+			if down > 0 && moved < 0 && fc != nil && len(fc.list) > 0 {
+				if x0, x1 := fc.band(cy+y+down, max(strut, ln.H), cx, cx+w); x0 != left || x1 != right {
+					y, moved = y+down, down // (there's other room there)
+					continue
+				}
+			}
+			if moved >= 0 {
+				down = max(0, down-moved)
+			}
+		}
+		y += down
+		moved = -1
+		stack, tall = st, 0
+		if letter != nil && len(out) == 0 && ln.shift != 0 {
+			// The letter's aligned with what's on its line.
+			d := ln.shift
+			f := fc.lastInitial()
+			if letter.Style.Float == "right" {
+				d -= avail - ln.used
+				f.x0 += d
+			} else {
+				f.x1 += d
+			}
+			letter.X += d
 		}
 		if it != all {
 			l.lookFirst(it, ln)
@@ -1489,7 +1538,7 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 		if c := &it.cols[i]; c.loose && c.open < lr.from && lr.from < c.close {
 			if c.lines++; c.lines < len(c.note.Lines) {
 				boxes = append(boxes, lbox{item: int(it.units[c.open].it), parent: cur, s: c.note.Style, atomic: true, note: true, col: i, frag: -1})
-				ln.notes = append(ln.notes, rubySpot{col: i, x0: x})
+				ln.notes = append(ln.notes, rubySpot{col: i, x0: x, end: -1})
 			}
 		}
 	}
@@ -1548,29 +1597,37 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 			}
 		case uRubyOpen:
 			c := &it.cols[in.pair]
-			x += c.lead - c.hs
+			over := c.hs
 			if !started {
-				x += c.hs
+				over = 0
 			}
+			x += c.lead - over
 			if c.note.Style.Display.Kind != style.DisplayNone {
 				hasContent = true
 			}
 			boxes = append(boxes, lbox{item: int(un.it), parent: cur, s: in.s, atomic: true, note: true, col: in.pair, frag: -1})
 			pieces = append(pieces, linePiece{kind: FragAtomic, box: len(boxes) - 1, item: int(un.it), x: x - c.lead})
-			ln.notes = append(ln.notes, rubySpot{col: in.pair, x0: x - c.lead})
+			ln.notes = append(ln.notes, rubySpot{col: in.pair, x0: x - c.lead, start: len(pieces) - 1, end: -1, in: c.lead - over, over: over})
 		case uRubyClose:
 			c := &it.cols[in.pair]
 			x += c.trail
+			var spot *rubySpot
 			for i := range ln.notes {
 				if ln.notes[i].col == in.pair {
 					ln.notes[i].w = x - ln.notes[i].x0
+					spot = &ln.notes[i]
 				}
 			}
+			var past float32
 			for v := u + 1; v < lr.to; v++ {
 				if k := it.units[v].kind; k == uRune && !hung[v] || k == uRubyOpen {
+					past = c.he
 					x -= c.he
 					break
 				}
+			}
+			if spot != nil {
+				spot.end, spot.out, spot.past = len(pieces), c.trail-past, past
 			}
 		case uOOF:
 			pieces = append(pieces, linePiece{oof: true, item: int(un.it), x: x, before: x > indent})
@@ -1693,6 +1750,7 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 			shift = max(0, free)
 		}
 	}
+	ln.shift, ln.used = shift, used
 	if free < 0 && rtl {
 		shift = free // (what doesn't fit sticks out at the line's end)
 	}
@@ -1704,7 +1762,7 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 		} else {
 			at -= width - used
 		}
-		segs = l.bidiLine(it, lr, pieces, boxes, at, perSpace, gaps)
+		segs = l.bidiLine(it, lr, pieces, boxes, at, perSpace, gaps, ln.notes)
 	}
 
 	// Horizontal positions.
@@ -1941,6 +1999,26 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 			onlyBreak = false
 		}
 	}
+	broken := -1 // the box a <br> ends it in, which counts there as text does
+	var br *style.Style
+	if quirks && brk >= 0 {
+		if in := &it.items[it.units[brk].it]; in.box.Kind == Break {
+			broken, br = brkBox, in.s
+			for i := range boxes { // (not with something else in it there)
+				if !boxes[i].text && !boxes[i].atomic {
+					continue
+				}
+				at := i
+				for at > broken {
+					at = boxes[at].parent
+				}
+				if at == broken {
+					broken = -1
+					break
+				}
+			}
+		}
+	}
 	var top, bot float32
 	first := true
 	for bi := range boxes {
@@ -1948,10 +2026,15 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 		if bx.aligned != "" || bx.note {
 			continue
 		}
-		if quirks && !bx.atomic && !bx.text && !bx.edges && !(bi == 0 && onlyBreak) {
+		if quirks && !bx.atomic && !bx.text && !bx.edges && bi != broken && !(bi == 0 && onlyBreak && br == nil) {
 			continue
 		}
 		t, b := bx.shift+bx.top, bx.shift+bx.bot
+		if bi == broken && onlyBreak { // (on a line by itself, it's as tall as it is)
+			m := bx.m
+			up, down := leaded(m.a, m.d, m.lineHeight(br))
+			t, b = bx.shift-up, bx.shift+down
+		}
 		if first {
 			top, bot, first = t, b, false
 		} else {
@@ -2019,7 +2102,9 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 		if ln.notes[i].w == 0 { // (the column goes on)
 			ln.notes[i].w = width - ln.notes[i].x0
 		}
-		ln.notes[i].x0 += shift
+		if !bd {
+			ln.notes[i].x0 += shift
+		}
 	}
 
 	// Vertical positions.

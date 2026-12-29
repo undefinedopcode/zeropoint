@@ -57,6 +57,9 @@ func (l *Layout) firstLine(it *ifc) *ifc {
 func onLine(kids []*Box, in *Box, c *style.Computed, deco []Deco, tree map[*Box]*Box) []*Box {
 	out := make([]*Box, len(kids))
 	for i, k := range kids {
+		if k.initial != nil && !k.initial.floated {
+			k.Children[0].Style = c.LetterIn(in.Style) // (sized as it's laid out)
+		}
 		if k.Kind == Atomic || k.Kind == Block {
 			out[i] = k // (they don't inherit from it)
 			continue

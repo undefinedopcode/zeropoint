@@ -203,6 +203,7 @@ type Box struct {
 	// given is what the block it's in asks to be trimmed of its lines, and
 	// trims that with what it asks itself (text-box-trim).
 	given, trims uint8
+	initial      *initial // it's a first letter with initial-letter
 	// sizing: a table's cell, laid out to see how tall it is, that'll have a
 	// height percentages are of: what scrolls in it takes nothing by then.
 	sizing bool

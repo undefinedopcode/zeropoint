@@ -200,6 +200,11 @@ func columnWidths(b *Box, mn, mx float32) (float32, float32) {
 // contribution is what a box adds to its container's min-content and
 // max-content widths: its margin box at either.
 func (l *Layout) contribution(b *Box) (mn, mx float32) {
+	if b.initial != nil {
+		l.layInitial(b, 0)
+		w := b.M[3] + b.W + b.M[1]
+		return w, w
+	}
 	s := b.Style
 	if b.Replaced != nil && b.Replaced.Symbol != "" {
 		l.sizeSymbol(b)

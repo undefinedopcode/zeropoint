@@ -58,6 +58,7 @@ func (b *builder) text(n *dom.Node, t *Box) []*Box {
 	if s.Float != "none" {
 		l.Kind, deco = Block, nil
 	}
+	l.setInitial(s, t.Style.Direction)
 	if !s.TextDecoration.None() {
 		deco = append(deco[:len(deco):len(deco)], decoOf(s, s.Font.Size))
 	}
@@ -91,7 +92,7 @@ func (b *builder) text(n *dom.Node, t *Box) []*Box {
 func (b *builder) unletter() {
 	if l := b.lone; l != nil {
 		in := l.Children[0]
-		l.Kind, l.Pseudo, l.Style = Inline, "", style.Anonymous(b.loneText.Style, style.DisplayInline)
+		l.Kind, l.Pseudo, l.initial, l.Style = Inline, "", nil, style.Anonymous(b.loneText.Style, style.DisplayInline)
 		in.Style, in.Deco = b.loneText.Style, b.loneText.Deco
 		b.lone = nil
 	}
