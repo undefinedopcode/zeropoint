@@ -142,6 +142,7 @@ func (e *scriptEnv) makeWorker(obj *js.Object, u *url.URL, module bool, name str
 		w.env.csp = slices.Clone(e.csp) // (else its script's response's: workerMain)
 	}
 	w.pol = e.polOf().away()
+	wz.setPolicy(e.z.docPolicy()) // (till its script's response says)
 	w.env.ownerOrigin, w.env.ownerTop = e.captureOrigin(), e.sameOriginAsTop()
 	if e.z.notifier != nil {
 		wz.notifier = workerNotes{w.env}
@@ -245,6 +246,7 @@ func (e *scriptEnv) workerMain() error {
 			h.Add(kv[0], kv[1])
 		}
 		e.csp = headerCSP(h)
+		e.z.setPolicy(parseReferrerPolicy(h.Values("Referrer-Policy")))
 	}
 	e.d.setPol(e.csp, e)
 	if at, err := url.Parse(reply.URL); err == nil && strings.HasPrefix(u, "http") && at.Host != "" && reply.URL != u {

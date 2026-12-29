@@ -423,7 +423,7 @@ func (l *modLoader) fetch(us, typ string, o fetchOpts) (src, at string, err erro
 		return "", us, fmt.Errorf("%s: %w", us, errPolicy)
 	}
 	page := origin(l.e.d.url)
-	cross := origin(u) != page
+	cross := origin(u) != page && u.Scheme != "blob"
 	h := http.Header{"Accept": {cmp.Or(map[string]string{"json": "application/json,*/*;q=0.5", "css": "text/css,*/*;q=0.1"}[typ], "*/*")}}
 	if cross {
 		h.Set("Origin", page)

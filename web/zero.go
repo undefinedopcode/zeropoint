@@ -1554,6 +1554,17 @@ func (z *Zero) laidOut(d *zeroDoc, v laidFor) {
 // out: where it was left, the address's fragment, or where it is, if
 // it's still that long.
 func (z *Zero) placeScroll(d *zeroDoc, h float32) {
+	if was := z.scrollY; z.js != nil {
+		defer func() {
+			if z.scrollY != was {
+				z.post(func() {
+					if z.cur == d {
+						z.scrolled()
+					}
+				})
+			}
+		}()
+	}
 	switch {
 	case z.restoreSet:
 		if z.page.Height-h >= z.restoreY || !d.partial && !d.coming.Load() {

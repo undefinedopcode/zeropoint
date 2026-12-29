@@ -1707,7 +1707,11 @@ func (e *scriptEnv) resolveFor(n *dom.Node, s string) string {
 	if d == nil {
 		d = e.d.dom
 	}
-	return resolveInW(e.baseOf(d), s, docEncoding(d))
+	b := e.baseOf(d)
+	if s == "" && b != nil && b.Scheme == "data" {
+		return b.String() // (nothing's relative to one, but it has its own)
+	}
+	return resolveInW(b, s, docEncoding(d))
 }
 
 // ------------------------------------------------------------- timers --

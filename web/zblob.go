@@ -135,7 +135,8 @@ func blobResponse(r *Request) (*Response, error) {
 	h := http.Header{}
 	h.Set("Content-Type", b.ctype)
 	h.Set("Content-Length", strconv.Itoa(len(b.data)))
-	return &Response{URL: r.URL, Status: 200, ContentType: b.ctype, Header: h,
+	_, cs := headerType(h)
+	return &Response{URL: r.URL, Status: 200, ContentType: b.ctype, Charset: cs, Header: h,
 		Body: io.NopCloser(bytes.NewReader(b.data))}, nil
 }
 

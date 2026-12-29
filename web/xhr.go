@@ -1,8 +1,10 @@
 package web
 
 import (
+	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -172,6 +174,8 @@ func (e *scriptEnv) stopped(id int64) bool {
 	return was
 }
 
+var errKeepalive = errors.New("TypeError: Failed to fetch (the page's keepalive requests come to too much)")
+
 // preflightCache keeps what preflights were answered, for as long as the
 // answers say (Access-Control-Max-Age).
 type preflightCache struct {
@@ -193,6 +197,17 @@ func (c *preflightCache) get(key string) http.Header {
 		return nil
 	}
 	return a.h
+}
+
+// drop forgets what's kept for u.
+func (c *preflightCache) drop(u *url.URL) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k := range c.m {
+		if strings.HasPrefix(k, u.String()+" ") {
+			delete(c.m, k)
+		}
+	}
 }
 
 func (c *preflightCache) keep(key string, h http.Header) {

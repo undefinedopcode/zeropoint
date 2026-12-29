@@ -104,6 +104,10 @@ type Request struct {
 	names  map[string]string
 	sent   func(int)
 	opaque bool
+	// refer is the page it's to say it's from, if not Referrer;
+	// unreferred: it's not to say.
+	refer      *url.URL
+	unreferred bool
 	// preflight, if set, asks whether a redirect to another origin may be
 	// sent (its URL, method, headers and Origin).
 	preflight func(*url.URL, string, http.Header, string) bool
@@ -1042,7 +1046,7 @@ func corsRedirect(r *Request, req *http.Request, via []*http.Request) error {
 	case next != page:
 		req.Header.Set("Origin", page)
 	}
-	if next != page || r.opaque {
+	if next != page || crossed {
 		if req.URL.User != nil {
 			return errors.New("a redirect to another origin, with a login in its address: CORS")
 		}

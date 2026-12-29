@@ -5,12 +5,14 @@ import (
 	"bytes"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"unicode/utf8"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/wurl"
 )
@@ -295,6 +297,17 @@ func readAsChrome(req *http.Request, resp *http.Response) error {
 	}
 	if ls[0] == "" {
 		return nil
+	}
+	if !utf8.ValidString(ls[0]) { // (each byte of it as it is)
+		var b strings.Builder
+		for i := range len(ls[0]) {
+			if c := ls[0][i]; c >= 0x80 {
+				fmt.Fprintf(&b, "%%%02X", c)
+			} else {
+				b.WriteByte(c)
+			}
+		}
+		ls[0] = b.String()
 	}
 	if u, err := wurl.Ref(req.URL, ls[0]); err == nil {
 		if s := u.String(); s != ls[0] && !strings.HasPrefix(s, "data:") {

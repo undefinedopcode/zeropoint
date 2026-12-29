@@ -68,6 +68,11 @@ type hostRequest struct {
 	URL     string     `json:"url"`
 	Headers [][]string `json:"headers"`
 	Mode    string     `json:"mode"`
+	// Referrer is the page it's to say it's from ("no-referrer": none;
+	// "", "about:client": its own).
+	Referrer string `json:"referrer"`
+	// Keepalive: it goes on when its page has gone.
+	Keepalive bool `json:"keepalive"`
 	// ReferrerPolicy is the fetch's own (its option), "" its page's.
 	ReferrerPolicy string `json:"referrerPolicy"`
 	// Credentials is its credentials mode: "omit", "same-origin" ("": it)
@@ -214,6 +219,12 @@ func (e *scriptEnv) setupNet() {
 		req, body := args(c)
 		cb := c.Arg(2)
 		ctx, cancel := context.WithCancel(e.ctx)
+		over, n := false, int64(0)
+		if req.Keepalive {
+			ctx, cancel = context.WithTimeout(context.WithoutCancel(e.ctx), beaconWait)
+			n = int64(len(body))
+			over = e.beacons.Add(n) > beaconMax // (they have so much between them)
+		}
 		e.fetchSeq++
 		id := e.fetchSeq
 		if e.fetches == nil {
@@ -227,13 +238,19 @@ func (e *scriptEnv) setupNet() {
 		go func() {
 			defer e.netBusy.Add(-1) // (after its last part's queued)
 			defer cancel()
+			defer e.beacons.Add(-n)
 			start := time.Now()
 			if req.Progress {
 				p := &uploadTold{tell: func(n int) { e.post(func() { say(vm.ToValue("sent"), vm.ToValue(n)) }) }}
 				defer p.stop()
 				req.sent = p.sent
 			}
-			reply, rc, err := e.open(ctx, req, body)
+			var reply *hostReply
+			var rc io.ReadCloser
+			err := errKeepalive
+			if !over {
+				reply, rc, err = e.open(ctx, req, body)
+			}
 			if err != nil {
 				e.post(func() {
 					delete(e.fetches, id)
@@ -412,6 +429,10 @@ func (e *scriptEnv) setupNet() {
 			}
 		}
 		return js.Str(m.String())
+	})
+	host.SetOperation("mimeParam", 2, func(c js.Call) js.Value {
+		m, _ := parseMIMEType(c.Arg(0).String())
+		return js.Str(m.param(c.Arg(1).String()))
 	})
 	// markupEncoding(bytes, xml) is the encoding a document's own first
 	// bytes give ("": they don't).
@@ -1189,13 +1210,15 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 	h := http.Header{}
 	simple := method == http.MethodGet || method == http.MethodHead || method == http.MethodPost
 	safelisted := 0
+	each := map[string][]string{} // (each value as it was given)
 	var names map[string]string
 	for _, kv := range req.Headers {
 		if len(kv) < 2 || forbiddenHeader(kv[0]) {
 			continue
 		}
 		h.Add(kv[0], stringBytes(kv[1]))
-		if len(kv) > 2 {
+		each[http.CanonicalHeaderKey(kv[0])] = append(each[http.CanonicalHeaderKey(kv[0])], kv[1])
+		if len(kv) > 2 && len(each[http.CanonicalHeaderKey(kv[0])]) == 1 { // (as the first of them has it)
 			if k := http.CanonicalHeaderKey(kv[0]); k != kv[2] {
 				if names == nil {
 					names = map[string]string{}
@@ -1212,9 +1235,25 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 	if safelisted > 1024 || req.Progress {
 		simple = false // (safelisted headers too big all told)
 	}
+	for k, vs := range h { // (those of one name are sent as one)
+		if len(vs) > 1 {
+			h[k] = []string{strings.Join(vs, ", ")}
+		}
+	}
 	own := h.Clone() // (its script's; what's added from here on is the browser's)
 	if h.Get("Accept") == "" {
 		h.Set("Accept", "*/*")
+	}
+	policy := req.ReferrerPolicy
+	if policy == "" && e.worker != nil {
+		policy = e.z.docPolicy() // (a worker's: its script's response's)
+	}
+	out := Request{Referrer: e.d.hereURL(), ReferrerPolicy: policy, by: req.By, opaque: page == "null", unreferred: req.Referrer == "no-referrer"}
+	if req.Keepalive {
+		out.life = e.ctx
+	}
+	if req.Referrer != "" && req.Referrer != "about:client" && !out.unreferred {
+		out.refer, _ = url.Parse(req.Referrer)
 	}
 	// (a service worker's to answer first: what it says, the page has,
 	// with no CORS checks of its own)
@@ -1229,7 +1268,7 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 		if req.Mode != "no-cors" {
 			h.Set("Origin", page)
 		}
-		if req.Mode != "no-cors" && !sw && !simple && !e.preflight(u, method, h, page, creds) {
+		if req.Mode != "no-cors" && !sw && !simple && !e.preflight(ctx, &out, u, method, h, page, creds) {
 			return nil, nil, errors.New("TypeError: Failed to fetch (the server didn't allow it: CORS)")
 		}
 	}
@@ -1251,10 +1290,6 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 	if mode == "" || mode == "navigate" {
 		mode = "cors"
 	}
-	policy := req.ReferrerPolicy
-	if policy == "" && e.swVer != nil {
-		policy = e.z.docPolicy() // (a service worker's: its script's response's)
-	}
 	var rd io.Reader
 	if len(body) > 0 && method != http.MethodGet && method != http.MethodHead {
 		rd = strings.NewReader(string(body))
@@ -1268,15 +1303,20 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 					continue
 				}
 				h[k] = vs
-				for _, v := range vs {
+				for _, v := range each[k] {
 					simple = simple && simpleHeader(k, v)
 				}
 			}
-			return simple || e.preflight(u, method, h, from, req.Credentials == "include")
+			return simple || e.preflight(ctx, &out, u, method, h, from, req.Credentials == "include")
 		}
 	}
-	r, err := e.z.fetch.Fetch(ctx, &Request{URL: u, Method: method, Header: h, Body: rd, preflight: again, Referrer: e.d.hereURL(), ReferrerPolicy: policy, Anonymous: !creds, Mode: mode, Redirect: req.Redirect, CacheMode: req.Cache, by: req.By, refuse: req.refuse, names: names, sent: req.sent, opaque: page == "null"})
+	q := out
+	q.URL, q.Method, q.Header, q.Body = u, method, h, rd
+	q.Anonymous, q.Mode, q.Redirect, q.CacheMode = !creds, mode, req.Redirect, req.Cache
+	q.preflight, q.refuse, q.names, q.sent = again, req.refuse, names, req.sent
+	r, err := e.z.fetch.Fetch(ctx, &q)
 	if err != nil {
+		e.preflights.drop(u) // (what it allowed may not hold)
 		return nil, nil, errors.New("TypeError: Failed to fetch (" + err.Error() + ")")
 	}
 	if r.swType == "opaque" || r.swType != "" && cross {
@@ -1303,7 +1343,7 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 	// Not followed (its redirect mode): an error, or an opaque redirect
 	// (no status, headers or body).
 	if req.Redirect == "manual" || req.Redirect == "error" {
-		if s := r.Status; (s == 301 || s == 302 || s == 303 || s == 307 || s == 308) && r.Header.Get("Location") != "" {
+		if s := r.Status; s == 301 || s == 302 || s == 303 || s == 307 || s == 308 {
 			r.Body.Close()
 			if req.Redirect == "error" {
 				return nil, nil, errors.New("TypeError: Failed to fetch (a redirect, in error mode)")
@@ -1318,8 +1358,15 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 	}
 	exposed, all := map[string]bool{}, false
 	if cross {
-		for _, k := range strings.Split(r.Header.Get("Access-Control-Expose-Headers"), ",") {
-			exposed[strings.ToLower(strings.TrimSpace(k))] = true
+		for _, k := range strings.Split(strings.Join(r.Header.Values("Access-Control-Expose-Headers"), ","), ",") {
+			if k = strings.Trim(k, " \t"); k == "" {
+				continue
+			}
+			if !httpToken(k) { // (not a list of names: none of it counts)
+				clear(exposed)
+				break
+			}
+			exposed[strings.ToLower(k)] = true
 		}
 		all = exposed["*"] && !creds // (with credentials, "*" is a header's name)
 	}
@@ -1396,12 +1443,15 @@ func stringBytes(v string) string {
 
 // preflight asks another origin whether a request that isn't simple may
 // be sent (with credentials or not).
-func (e *scriptEnv) preflight(u *url.URL, method string, h http.Header, page string, creds bool) bool {
-	key := fmt.Sprint(page, " ", creds, " ", u)
+func (e *scriptEnv) preflight(ctx context.Context, like *Request, u *url.URL, method string, h http.Header, page string, creds bool) bool {
+	key := fmt.Sprint(u, " ", creds, " ", page)
 	if a := e.preflights.get(key); a != nil && preflightOK(200, a, method, h, page, creds) {
 		return true
 	}
-	r, err := e.z.fetch.Fetch(e.ctx, &Request{URL: u, Method: http.MethodOptions, Header: preflightHeaders(method, h, page), Anonymous: true, Mode: "cors", Referrer: e.d.hereURL(), NoSW: true, opaque: page == "null", Redirect: "manual"})
+	q := *like
+	q.URL, q.Method, q.Header, q.Anonymous, q.Mode, q.NoSW, q.Redirect = u, http.MethodOptions, preflightHeaders(method, h, page), true, "cors", true, "manual"
+	q.opaque = page == "null" // (crossed over by now, maybe)
+	r, err := e.z.fetch.Fetch(ctx, &q)
 	if err != nil {
 		return false
 	}

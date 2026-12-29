@@ -728,6 +728,9 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 	dest := "document"
 	if z.host != nil {
 		dest = "iframe"
+		if o.by == "frame" {
+			dest = "frame"
+		}
 	}
 	req := &Request{URL: u, Dest: dest, Mode: "navigate", Referrer: o.from, User: o.user, Frames: o.ancestors, ReferrerPolicy: o.policy, by: o.by, refuse: o.refuse}
 	if o.post != nil {
@@ -791,7 +794,7 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 			return nil, errDownloaded
 		}
 	}
-	if dest == "iframe" {
+	if dest != "document" {
 		z.reportAncestors(r.Header, r.URL, o.ancestors, r.Status, referrerFor(req.Referrer, r.URL, req.ReferrerPolicy))
 		if why := frameRefused(r.Header, r.URL, o.ancestors); why != "" {
 			return nil, &frameRefusal{site: r.URL.Host, why: why}

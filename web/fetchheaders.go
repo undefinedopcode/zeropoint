@@ -7,6 +7,7 @@ package web
 // checks) expect a browser's requests to carry them, consistently.
 
 import (
+	"cmp"
 	"net/http"
 	"net/url"
 	"runtime"
@@ -19,7 +20,7 @@ import (
 // show.
 func acceptFor(dest string) string {
 	switch dest {
-	case "document", "iframe":
+	case "document", "iframe", "frame":
 		// (Chrome's, but for signed exchanges, which we don't read; an
 		// APNG's first frame shows, as a PNG)
 		return "text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8"
@@ -145,7 +146,7 @@ func (s *headerState) mode() string {
 	if s.r.Mode != "" {
 		return s.r.Mode
 	}
-	if s.dest() == "document" || s.dest() == "iframe" {
+	if s.dest() == "document" || s.dest() == "iframe" || s.dest() == "frame" {
 		return "navigate"
 	}
 	return "no-cors"
@@ -168,7 +169,7 @@ func (s *headerState) first(h http.Header, acceptLang string) {
 	s.cors = h.Get("Origin") != ""
 	set("Accept", acceptFor(s.dest()))
 	set("Accept-Language", acceptLang)
-	if h.Get("Range") != "" {
+	if h["Range"] != nil || s.dest() == "audio" || s.dest() == "video" {
 		h.Set("Accept-Encoding", "identity") // (a range of the bytes themselves, as Chrome asks)
 	} else {
 		h.Set("Accept-Encoding", "gzip, deflate, br, zstd")
@@ -237,7 +238,7 @@ func (s *headerState) hop(h http.Header, u *url.URL) {
 		}
 	}
 	h.Del("Referer")
-	if ref := referrerFor(s.r.Referrer, u, s.policy); ref != "" {
+	if ref := referrerFor(cmp.Or(s.r.refer, s.r.Referrer), u, s.policy); ref != "" && !s.r.unreferred {
 		h.Set("Referer", ref)
 	}
 	s.setOrigin(h, u)

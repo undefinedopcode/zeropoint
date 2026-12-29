@@ -1113,7 +1113,7 @@ func (r *swRegistration) fetchEvent(ctx context.Context, q *Request, client, res
 		m.Method = "GET"
 	}
 	switch {
-	case m.Mode == "" && (q.Dest == "document" || q.Dest == "iframe"):
+	case m.Mode == "" && (q.Dest == "document" || q.Dest == "iframe" || q.Dest == "frame"):
 		m.Mode = "navigate"
 	case m.Mode == "":
 		m.Mode = "no-cors"

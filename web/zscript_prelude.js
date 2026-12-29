@@ -6543,8 +6543,8 @@
     var keys = Reflect.ownKeys(init), recs = [];
     for (var i = 0; i < keys.length; i++) {
       var key = keys[i];
-      if (typeof key === "symbol") continue;
       var d = Reflect.getOwnPropertyDescriptor(init, key);
+      if (d && d.enumerable && typeof key === "symbol") throw new TypeError("Cannot convert a Symbol value to a string");
       if (d && d.enumerable) recs.push([byteString(key, what), byteString(init[key], what)]);
     }
     recs.forEach(function (q) { appendHeader(h, q[0], q[1], what); });
@@ -7297,7 +7297,7 @@
     function rsTee(s, cloneForBranch2) {
       return s.controller.kind === "rbsc" ? byteTee(s) : defaultTee(s, cloneForBranch2);
     }
-    function defaultTee(s) {
+    function defaultTee(s, cloneForBranch2) {
       var reader = acquireDefaultReader(s), reading = false, readAgain = false, canceled1 = false, canceled2 = false;
       var reason1, reason2, branch1, branch2, cancelP = newPromise();
       function pull() {
@@ -7307,8 +7307,17 @@
           chunk: function (chunk) {
             qmt(function () {
               readAgain = false;
+              var chunk2 = chunk;
+              if (cloneForBranch2 && !canceled2) {
+                try { chunk2 = g.structuredClone(chunk); } catch (e) {
+                  dcError(branch1.controller, e);
+                  dcError(branch2.controller, e);
+                  cancelP.resolve(rsCancel(s, e));
+                  return;
+                }
+              }
               if (!canceled1) dcEnqueue(branch1.controller, chunk);
-              if (!canceled2) dcEnqueue(branch2.controller, chunk);
+              if (!canceled2) dcEnqueue(branch2.controller, chunk2);
               reading = false;
               if (readAgain) pull();
             });
@@ -8446,6 +8455,8 @@
       WritableStream: WritableStream, WritableStreamDefaultWriter: WritableStreamDefaultWriter, WritableStreamDefaultController: WritableStreamDefaultController,
       TransformStream: TransformStream, TransformStreamDefaultController: TransformStreamDefaultController,
       ByteLengthQueuingStrategy: ByteLengthQueuingStrategy, CountQueuingStrategy: CountQueuingStrategy,
+      // A body's stream teed for its clone, which has its chunks copied.
+      teeBody: function (s) { return rsTee(need(s, "rs"), true).map(function (b) { return b.obj; }); },
       // A TransformStream of these two sides (one that came in a message).
       transformFrom: function (r, w) { return make(TransformStream, { kind: "ts", readable: need(r, "rs"), writable: need(w, "ws") }); }
     };
@@ -8665,6 +8676,7 @@
     if (init.redirect !== undefined) st.redirect = enumIn(init.redirect, ["follow", "error", "manual"], W, "RequestRedirect");
     if (init.integrity !== undefined) st.integrity = String(init.integrity);
     if (init.keepalive !== undefined) st.keepalive = !!init.keepalive;
+    if (init.duplex !== undefined) enumIn(init.duplex, ["half"], W, "RequestDuplex");
     if (init.priority !== undefined) st.priority = enumIn(init.priority, ["high", "low", "auto"], W, "RequestPriority");
     if (init.method !== undefined) {
       var m = byteString(init.method, "Request");
@@ -8689,7 +8701,7 @@
     var guard = st.mode === "no-cors" ? "request-no-cors" : "request";
     st.headers = makeHeaders(guard);
     if (init.headers !== undefined) fillHeaders(st.headers, init.headers, "Request");
-    else if (from) st.headers[$$map] = fs.headers[$$map].map(function (p) { return p.slice(); });
+    else if (from) fs.headers[$$map].forEach(function (p) { appendHeader(st.headers, p[2] || p[0], p[1], "Request"); }); // (as its mode lets them)
     this[$$slot] = st;
     // The body: init's, or the input's (taken over: the input's used).
     var hasInit = init.body !== undefined && init.body !== null;
@@ -8742,7 +8754,7 @@
     r[$$body] = this[$$body];
     r[$$buf] = this[$$buf];
     if (this[$$stream]) {
-      var t = this[$$stream].tee();
+      var t = SX.teeBody(this[$$stream]);
       this[$$stream] = t[0];
       r[$$stream] = t[1];
     }
@@ -8798,7 +8810,8 @@
     var mark = "--" + utf8bytes(boundary), at = s.indexOf(mark);
     if (at < 0) return false;
     for (at += mark.length; ; ) {
-      if (s.substr(at, 2) === "--") return true;
+      if (s.substr(at, 2) === "--") return /^--[ \t]*(\r\n|$)/.test(s.substr(at, 80));
+      while (s[at] === " " || s[at] === "\t") at++; // (padding)
       if (s.substr(at, 2) !== "\r\n") return false;
       var end = s.indexOf("\r\n\r\n", at), next;
       if (end < 0) return false;
@@ -8808,9 +8821,9 @@
         if (c < 0) return false;
         if (k === "content-type") type = v;
         if (k !== "content-disposition") return true;
-        if (!/^form-data\s*;/i.test(v) || !(q = /;\s*name="([^"]*)"/i.exec(v))) return false;
-        n = name(q[1]);
-        if ((q = /;\s*filename="([^"]*)"/i.exec(v))) file = name(q[1]);
+        if (!/^form-data\s*;/i.test(v) || !(q = /;\s*name=(?:"([^"]*)"|([^\s";]+))/i.exec(v))) return false;
+        n = name(q[1] === undefined ? q[2] : q[1]);
+        if ((q = /;\s*filename=(?:"([^"]*)"|([^\s";]+))/i.exec(v))) file = name(q[1] === undefined ? q[2] : q[1]);
         return true;
       }) || n === null) return false;
       if ((next = s.indexOf("\r\n" + mark, end + 2)) < 0) return false;
@@ -8819,12 +8832,16 @@
       at = next + 2 + mark.length;
     }
   }
+  // bodyText is a body as text: in UTF-8, a byte order mark no part of it.
+  function bodyText(b) { var s = host.utf8(b); return s.charCodeAt(0) === 0xfeff ? s.slice(1) : s; }
+  function bodyType(x) { return listGet(x[$$slot].headers[$$map], "content-type") || ""; }
   function utf8bytes(t) { return unescape(encodeURIComponent(t)); }
   Response.prototype = {
     // take: the whole body, once (from its stream, if it has one).
     [$$take]: function () {
       if (this.bodyUsed) return Promise.reject(new TypeError("Failed to execute on '" + (this instanceof Request ? "Request" : "Response") + "': body stream already read"));
       var st = this[$$stream];
+      if (!st && (this[$$none] || this[$$buf] === null || this[$$buf] === undefined)) return Promise.resolve(new ArrayBuffer(0)); // (there's none to use)
       if (st) {
         if (st.locked) return Promise.reject(new TypeError("body stream is locked"));
         return readAll(st);
@@ -8833,15 +8850,15 @@
       return Promise.resolve(this[$$buf] || new ArrayBuffer(0));
     },
     arrayBuffer: function () { return this[$$take](); },
-    text: function () { return this[$$take]().then(function (b) { return host.utf8(b); }); },
-    json: function () { return this.text().then(JSON.parse); },
-    blob: function () { var t = this.headers.get("content-type") || ""; return this[$$take]().then(function (b) { return new Blob([b], { type: t }); }); },
+    text: function () { return this[$$take]().then(bodyText); },
+    json: function () { return this[$$take]().then(function (b) { return jsonParse(bodyText(b)); }); },
+    blob: function () { var t = bodyType(this); return this[$$take]().then(function (b) { return new Blob([b], { type: t }); }); },
     formData: function () {
-      var t = this.headers.get("content-type") || "";
+      var t = bodyType(this);
       return this[$$take]().then(function (b) {
-        var f = new FormData(), kind = t.split(";")[0].trim().toLowerCase(), m = /;\s*boundary=(?:"([^"]*)"|([^;\s]+))/i.exec(t);
+        var f = new FormData(), kind = (host.mimeOf(t) || [""])[0], m = host.mimeParam(t, "boundary");
         if (kind === "application/x-www-form-urlencoded") { new URLSearchParams(host.utf8(b)).forEach(function (v, k) { f.append(k, v); }); return f; }
-        if (kind !== "multipart/form-data" || !m || !multipart(new Uint8Array(b), m[1] || m[2], f)) throw new TypeError("Failed to fetch");
+        if (kind !== "multipart/form-data" || !m || !multipart(new Uint8Array(b), m, f)) throw new TypeError("Failed to fetch");
         return f;
       });
     },
@@ -8852,7 +8869,7 @@
       r[$$buf] = this[$$buf];
       r[$$none] = this[$$none];
       if (this[$$stream]) {
-        var t = this[$$stream].tee();
+        var t = SX.teeBody(this[$$stream]);
         this[$$stream] = t[0];
         r[$$stream] = t[1];
       }
@@ -8867,8 +8884,8 @@
     Object.defineProperty(C.prototype, "body", { enumerable: true, configurable: true, get: function body() {
       if (!this[$$stream]) {
         if (this[$$buf] === null || this[$$buf] === undefined || this[$$none]) return null;
-        if (this[$$used]) return null;
-        this[$$stream] = bytesStream(this[$$buf]);
+        this[$$stream] = bytesStream(this[$$used] ? null : this[$$buf]);
+        if (this[$$used]) { this[$$stream].getReader(); this[$$stream][$$sst].disturbed = true; } // (its reader keeps it)
       }
       return this[$$stream];
     } });
@@ -8884,7 +8901,8 @@
     return r;
   }
   Response.error = function error() { var r = bareResponse(0, "immutable"); r[$$slot].type = "error"; return r; };
-  Response.json = function json(d, init) {
+  Response.json = function json(d, init = undefined) {
+    if (!arguments.length) throw new TypeError("Failed to execute 'json' on 'Response': 1 argument required, but only 0 present.");
     var text = JSON.stringify(d);
     if (text === undefined) throw new TypeError("Failed to execute 'json' on 'Response': The data is not JSON serializable");
     var r = Object.create(Response.prototype);
@@ -8893,7 +8911,8 @@
     if (!r[$$slot].headers.has("content-type")) r[$$slot].headers[$$map].push(["content-type", "application/json"]);
     return r;
   };
-  Response.redirect = function redirect(u, status) {
+  Response.redirect = function redirect(u, status = undefined) {
+    if (!arguments.length) throw new TypeError("Failed to execute 'redirect' on 'Response': 1 argument required, but only 0 present.");
     var url = fetchURL(u, "Response");
     status = status === undefined ? 302 : Number(status) & 0xffff;
     if ([301, 302, 303, 307, 308].indexOf(status) < 0) throw new RangeError("Failed to execute 'redirect' on 'Response': Invalid status code");
@@ -8963,12 +8982,23 @@
   Response.prototype.bytes = function bytes() { return this[$$take]().then(function (b) { return new Uint8Array(b); }); };
   [["Request", Request], ["Response", Response]].forEach(function (x) {
     x[1].prototype.textStream = { textStream() {
-      if (this.bodyUsed || this.body && this.body.locked) return Promise.reject(new TypeError("Failed to execute 'textStream' on '" + x[0] + "': body stream already read"));
+      if (!(x[1] === Request ? isRequestObj : isResponseObj)(this)) throw new TypeError("Illegal invocation");
+      if (this.bodyUsed || this.body && this.body.locked) throw new TypeError("Failed to execute 'textStream' on '" + x[0] + "': body stream already read");
       return (this.body || new ReadableStream({ start: function (c) { c.close(); } })).pipeThrough(new g.TextDecoderStream());
     } }.textStream;
   });
-  ["arrayBuffer", "text", "json", "blob", "formData", "bytes", $$take].forEach(function (k) {
-    Object.defineProperty(Request.prototype, k, { value: Response.prototype[k], writable: true, configurable: true, enumerable: typeof k === "string" });
+  Request.prototype[$$take] = Response.prototype[$$take];
+  ["arrayBuffer", "text", "json", "blob", "formData", "bytes"].forEach(function (k) {
+    var read = Response.prototype[k];
+    [[Request, isRequestObj, "Request"], [Response, isResponseObj, "Response"]].forEach(function (x) {
+      x[0].prototype[k] = { [k]() {
+        if (!x[1](this)) return Promise.reject(new TypeError("Failed to execute '" + k + "' on '" + x[2] + "': Illegal invocation"));
+        // (one that's failed already fails at once)
+        var st = this[$$stream], ss = st && st[$$sst];
+        if (ss && ss.state === "errored" && !st.locked) { ss.disturbed = true; return Promise.reject(ss.storedError); }
+        return read.call(this);
+      } }[k];
+    });
   });
 
   function abortError() { return new DOMException("signal is aborted without reason", "AbortError"); }
@@ -8980,8 +9010,12 @@
     // The body to send: what it is, or all its stream gives.
     // (The Request made it, and its content type, once: a form's boundary
     // is in both.)
-    var sending = req[$$stream] ? readAll(req[$$stream]) : Promise.resolve(req[$$buf] || "");
-    return sending.then(function (body) { return new Promise(function (resolve, reject) {
+    if (req.signal && req.signal.aborted) {
+      var why = req.signal.reason === undefined ? abortError() : req.signal.reason;
+      if (req[$$stream] && !req[$$stream].locked) req[$$stream].cancel(why).catch(function () {});
+      return Promise.reject(why);
+    }
+    var send = function (body) { return new Promise(function (resolve, reject) {
       if (req.signal && req.signal.aborted) { reject(req.signal.reason === undefined ? abortError() : req.signal.reason); return; }
       // It resolves with the headers; the body's stream fills as the
       // network gives it.
@@ -8996,7 +9030,7 @@
         host.fetchCancel(id);
         fail(req.signal.reason === undefined ? abortError() : req.signal.reason);
       });
-      id = host.fetch({ method: req.method, url: req[$$slot].gone ? "blob:null/gone" : req.url, headers: req.headers[$$map], mode: req.mode, referrerPolicy: req.referrerPolicy, credentials: req.credentials, redirect: req.redirect, cache: req.cache, nav: req.mode === "navigate" && req[$$slot].nav || "" }, body,
+      id = host.fetch({ method: req.method, url: req[$$slot].gone ? "blob:null/gone" : req.url, headers: req.headers[$$map], mode: req.mode, referrer: req[$$slot].referrer === "" ? "no-referrer" : req[$$slot].referrer, keepalive: req[$$slot].keepalive, referrerPolicy: req.referrerPolicy, credentials: req.credentials, redirect: req.redirect, cache: req.cache, nav: req.mode === "navigate" && req[$$slot].nav || "" }, body,
         function (kind, a, hidden) {
           if (state === "done") return;
           switch (kind) {
@@ -9008,7 +9042,7 @@
             r[$$buf] = null;
             r[$$stream] = new ReadableStream({ type: "bytes", start: function (c) { ctrl = c; }, cancel: function () { state = "done"; host.fetchCancel(id); } });
             r[$$slot].ok = a.status >= 200 && a.status < 300;
-            r[$$slot].url = a.url || "";
+            r[$$slot].url = String(a.url || "").replace(/#[^]*$/, "");
             r[$$slot].type = a.type;
             r[$$slot].redirected = a.redirected;
             if (a.type === "opaqueredirect") { r[$$slot].location = a.location || ""; r[$$slot].redirectStatus = a.redirectStatus || 0; r[$$slot].redirectPolicy = a.redirectPolicy || ""; }
@@ -9017,6 +9051,7 @@
               r[$$none] = true; r[$$stream] = null; ctrl = null;
               r[$$slot].hidden = hidden;
             }
+            if (req.method === "HEAD" || nullBodyStatus.indexOf(a.status) >= 0) { r[$$none] = true; r[$$stream] = null; ctrl = null; }
             state = "body";
             if (req.integrity && host.sriAsks && host.sriAsks(req.integrity)) {
               held = { r: r, parts: [], size: 0 }; // (till it's known to be what it should)
@@ -9037,7 +9072,7 @@
                 reject(new TypeError("Failed to fetch"));
                 return;
               }
-              if (all.length) ctrl.enqueue(all);
+              if (all.length && ctrl) ctrl.enqueue(all);
               resolve(held.r);
             }
             // A BYOB read waiting as the body ends is answered with no bytes
@@ -9046,11 +9081,13 @@
             state = "done";
             return;
           case "error":
-            fail(new TypeError(String(a).replace(/^TypeError: /, "")));
+            fail(new TypeError("Failed to fetch")); // (why is the console's to say: another site's business)
           }
         });
-    }); });
+    }); };
+    return req[$$stream] ? readAll(req[$$stream]).then(send) : send(req[$$buf] || "");
   });
+  Object.defineProperty(g, "fetch", { enumerable: true });
 
   // ---------------------------------------------- AbortController etc. --
   // A signal's state, in a private slot (any realm's of the agent): whether

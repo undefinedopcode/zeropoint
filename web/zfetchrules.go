@@ -63,6 +63,18 @@ func simpleHeader(k, v string) bool {
 			}
 		}
 		return true
+	case "save-data": // (client hints)
+		return v == "on"
+	case "device-memory", "dpr", "width", "viewport-width", "rtt", "downlink":
+		n, err := strconv.ParseFloat(v, 64)
+		return err == nil && n >= 0
+	case "ect":
+		return v == "slow-2g" || v == "2g" || v == "3g" || v == "4g"
+	case "range":
+		from, to, ok := strings.Cut(strings.TrimPrefix(v, "bytes="), "-")
+		a, err := strconv.ParseUint(from, 10, 63)
+		b, err2 := strconv.ParseUint(to, 10, 63)
+		return ok && strings.HasPrefix(v, "bytes=") && err == nil && (to == "" || err2 == nil && a <= b)
 	case "content-type":
 		if unsafe(v) {
 			return false

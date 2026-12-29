@@ -2451,7 +2451,7 @@ window.clearTimeout 0
 window.close 0
 window.confirm 0
 window.createImageBitmap 1
-window.fetch 1
+window.fetch 1 promise
 window.focus 0
 window.getComputedStyle 1
 window.getSelection 0
