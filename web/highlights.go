@@ -23,6 +23,8 @@ type customHighlight struct {
 	name     string
 	priority int
 	ranges   []*dom.Range
+	// composing: it's what an input method's writing.
+	composing bool
 }
 
 // highlightState is a document's highlights; gen counts their changes.
@@ -67,6 +69,9 @@ func (z *Zero) customHighlights() {
 	gen := z.target.gen
 	if e := z.scriptsOn(); e != nil {
 		list = e.hl.list
+		if r := e.ed.comp; r != nil {
+			list = append(list[:len(list):len(list)], customHighlight{ranges: []*dom.Range{r}, composing: true})
+		}
 		gen += e.hl.gen
 	}
 	if gen == z.page.HighlightGen {
@@ -76,8 +81,8 @@ func (z *Zero) customHighlights() {
 	list = append(list[:len(list):len(list)], customHighlight{ranges: z.target.ranges})
 	var hs []layout.Highlight
 	for i, h := range list {
-		l := layout.Highlight{Name: h.name, Target: i == len(list)-1}
-		if rs := h.ranges; len(rs) > 0 {
+		l := layout.Highlight{Name: h.name, Composing: h.composing, Target: i == len(list)-1}
+		if rs := h.ranges; len(rs) > 0 && !h.composing {
 			l.Holds = func(n *dom.Node) bool {
 				return slices.ContainsFunc(rs, func(r *dom.Range) bool { return rangeHolds(r, n) })
 			}

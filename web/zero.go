@@ -46,6 +46,7 @@ import (
 type Zero struct {
 	lates     lateBook          // what its pages have to send later (a top engine's)
 	bareCaret func(*zp.Painter) // draws the caret where there's no text (placeCaret)
+	inputAt   [4]float32        // where what's typed goes, in the view, as last painted (noteCaret)
 	blockerState
 	vt vtState // a view transition's frames (viewtransition.go)
 
@@ -1189,6 +1190,7 @@ func (z *Zero) Update(s *zp.WebState) {
 		s.FocusControl = z.frameFocusReq
 	}
 	z.frameFocusReq = ""
+	s.Editing = z.textInput()
 	z.awake(s)
 	s.Effects = append(s.Effects, z.effects...)
 	z.effects = z.effects[:0]

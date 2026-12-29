@@ -1080,7 +1080,7 @@ func (z *Zero) keyEvent(k zp.WebKey) bool {
 	key, code, kc := domKey(k.Key, k.Text)
 	init := map[string]any{"key": key, "code": code, "keyCode": kc, "which": kc, "charCode": 0,
 		"ctrlKey": k.Mods&zp.ModCtrl != 0, "shiftKey": k.Mods&zp.ModShift != 0, "altKey": k.Mods&zp.ModAlt != 0,
-		"metaKey": k.Mods&zp.ModSuper != 0, "repeat": false, "location": 0, "isComposing": false}
+		"metaKey": k.Mods&zp.ModSuper != 0, "repeat": false, "location": 0, "isComposing": e.ed.composing}
 	if !k.Pressed {
 		return e.uiEvent(target, "KeyboardEvent", "keyup", true, true, init)
 	}
@@ -1140,9 +1140,15 @@ func (z *Zero) focusMoved(old, n *dom.Node) {
 			delete(e.edited, old)
 			e.uiEvent(old, "Event", "change", true, false, nil)
 		}
+		z.focusEl = old
+		e.endComposing(false)
+		if z.focusEl != old || z.scriptsOn() != e {
+			return
+		}
 		z.focusEl = nil // (nothing has it as they're told)
 		e.uiEvent(old, "FocusEvent", "blur", false, false, map[string]any{"relatedTarget": nodeOrNil(n)})
 		e.uiEvent(old, "FocusEvent", "focusout", true, false, map[string]any{"relatedTarget": nodeOrNil(n)})
+		e.endComposing(true)
 		if z.focusEl != nil || z.scriptsOn() != e {
 			return // (a handler gave it to something)
 		}

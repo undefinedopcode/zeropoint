@@ -390,7 +390,9 @@ var (
 type Highlight struct {
 	Name   string
 	Target bool // what the address points at instead: ::target-text
-	Ranges []TextRange
+	// Composing: what an input method's writing, which is underlined.
+	Composing bool
+	Ranges    []TextRange
 	// Holds says whether it has an element in it, whole (nil: none): an
 	// image's painted over.
 	Holds func(*dom.Node) bool
@@ -416,7 +418,7 @@ func (pt *painter) marks(b *Box, x, y, w, h float32) {
 		}
 	}
 	for _, hl := range pg.Highlighted {
-		if hl.Target || hl.Holds == nil || !hl.Holds(n) {
+		if hl.Target || hl.Composing || hl.Holds == nil || !hl.Holds(n) {
 			continue
 		}
 		if s := c.Highlight("highlight("+hl.Name+")", now, nil); s != nil {
@@ -469,6 +471,8 @@ func (pg *Page) SetHighlights(hs []Highlight) {
 		name := "highlight(" + h.Name + ")"
 		if h.Target {
 			name = "target-text"
+		} else if h.Composing {
+			name = "composing"
 		}
 		// (where its ranges overlap, it's painted once)
 		rs := make([]TextRange, 0, len(h.Ranges))
@@ -610,7 +614,15 @@ func (pt *painter) highlights(f *Frag, c style.Color) (parts []hlPart) {
 		if pt.hlStyles == nil {
 			pt.hlStyles = style.HighlightCache{}
 		}
-		s := of.Highlight(name, p.now, pt.hlStyles)
+		var s *style.HighlightStyle
+		if name == "composing" {
+			st := *of.Style
+			st.Background = style.Background{}
+			st.TextDecoration = style.TextDecoration{Underline: true, Style: "solid", Color: p.now, Thickness: style.Length{Kind: style.Auto}}
+			s = &style.HighlightStyle{Style: &st, Decoration: true}
+		} else {
+			s = of.Highlight(name, p.now, pt.hlStyles)
+		}
 		if name == "target-text" && (s == nil || !s.Color && !s.Background) {
 			// (Chrome's colours, unless the page gives it either)
 			h := style.HighlightStyle{Style: of.Style}

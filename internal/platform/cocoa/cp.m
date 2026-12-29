@@ -554,7 +554,9 @@ static NSString *doc(cp_window *w) {
 		}
 	}
 	handled = 1;
-	if (w->ime_on) ime_push(w, rep, s, nil, 0);
+	// (A key that's typed as it is stays a key, with its text: what has
+	// the focus may want to know of it.)
+	if (w->ime_on && (!cur || composed || rep.location != NSNotFound || !s.length)) ime_push(w, rep, s, nil, 0);
 	else if (cur && s.length) [self key:cur pressed:1 text:s];
 }
 

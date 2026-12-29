@@ -16,6 +16,9 @@ import (
 //go:embed zscript_editcontext.js
 var scriptEditContext string
 
+// contextIn is an element's EditContext, and what the script keeps of it.
+type contextIn struct{ v, s js.Value }
+
 // setupEditContext runs zscript_editcontext.js, with its operations: ecOf,
 // ecSet and ecMay (which element has which), ecNow (the element with one
 // that has the keyboard), ecTell (what the clipboard's to do in it) and
@@ -30,8 +33,8 @@ func (e *scriptEnv) setupEditContext() {
 		return n
 	}
 	host.SetOperation("ecOf", 1, func(c js.Call) js.Value {
-		if v, ok := el(c).EditContext.(js.Value); ok {
-			return v
+		if v, ok := el(c).EditContext.(contextIn); ok {
+			return v.v
 		}
 		return js.Null
 	})
@@ -42,7 +45,7 @@ func (e *scriptEnv) setupEditContext() {
 	host.SetOperation("ecSet", 2, func(c js.Call) js.Value {
 		n := el(c)
 		if n.EditContext = nil; c.Arg(1).Object() != nil {
-			n.EditContext = c.Arg(1)
+			n.EditContext = contextIn{c.Arg(1), c.Arg(2)}
 			e.agent.contexts = true
 		}
 		e.z.restyled()

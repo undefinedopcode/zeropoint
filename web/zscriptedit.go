@@ -132,8 +132,9 @@ func (e *scriptEnv) setupEditing() {
 			data = c.Arg(3).String()
 		}
 		return js.Bool(e.uiEvent(n, "InputEvent", c.Arg(1).String(), true, c.Arg(4).Truthy(),
-			map[string]any{"inputType": c.Arg(2).String(), "data": data, "isComposing": false, "dataTransfer": orNull(c.Arg(5)), targetsKey: e.targetsOf(c.Arg(6))}))
+			map[string]any{"inputType": c.Arg(2).String(), "data": data, "isComposing": c.Arg(7).Truthy(), "dataTransfer": orNull(c.Arg(5)), targetsKey: e.targetsOf(c.Arg(6))}))
 	})
+	e.setupComposing()
 	host.SetOperation("loadCommands", 0, func(c js.Call) js.Value {
 		v, err := e.runBuiltin("editing commands", scriptCommands)
 		if err != nil {

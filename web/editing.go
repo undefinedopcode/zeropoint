@@ -38,6 +38,12 @@ type editState struct {
 	pending, fromScript bool // (fromScript: the highlight is made from sel)
 	changeQueued        bool
 	probing             bool // (it's only to see where it'd go)
+	// composing: an input method's writing (composing.go), and has comp, in
+	// the document (nil: it's an EditContext's), ended so many times by the
+	// page.
+	composing bool
+	comp      *dom.Range
+	ended     int
 	// since is when the caret last moved (it blinks from then, and then
 	// stays on); blinkDue when the next blink's repaint is.
 	since, blinkDue time.Time
@@ -566,6 +572,7 @@ func (z *Zero) caretShows(e *scriptEnv, now time.Time) bool {
 func (z *Zero) placeCaret(now time.Time) {
 	z.page.SetCaret(nil, 0, layout.Caret{})
 	z.bareCaret = nil
+	z.noteCaret()
 	e, host := z.editing()
 	if e == nil {
 		return
@@ -960,5 +967,6 @@ func (z *Zero) editPress(x, y float32) {
 		n, off = h, 0
 	}
 	z.sel.goalSet = false
+	e.endComposing(false)
 	e.userSelection(n, off, n, off, false, false)
 }

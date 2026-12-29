@@ -572,6 +572,73 @@
     if (ok) host.fireInput(t, "input", inputType, told, false, dt);
   }
 
+  // ---------------------------------------------------------- composing --
+  // What an input method's writing (null: nothing): who's told of it, the
+  // text, where it is (a live range), and its place in the undo history,
+  // all of it one edit. As Chrome's: it can't be cancelled, a page that
+  // takes the text away ends it without a word, and moving the selection
+  // doesn't.
+  var comp = null;
+  function compLive() { return comp && comp.range && !comp.range.collapsed && inDoc(comp.range.startContainer); }
+  function compDrop() { comp = null; host.composing(false, null); }
+  function compose(text, at, last) {
+    var h = affected();
+    if (comp && (!h || !compLive())) compDrop();
+    if (!h) return;
+    if (!comp) {
+      if (!text) return;
+      comp = { to: outer(h), text: "", range: null, hist: null };
+      host.composing(true, null);
+      host.fireComp(comp.to, "compositionstart", String(theSelection));
+      h = affected();
+      if (!comp || !h) return;
+    } else set(comp.range.cloneRange(), false);
+    var c = comp;
+    host.fireComp(c.to, "compositionupdate", text);
+    if (comp !== c || !affected()) return;
+    host.fireInput(c.to, "beforeinput", "insertCompositionText", text, false, null, targets(""), true);
+    if (comp !== c || !(h = affected())) return;
+    var api = commands(), x = range0(), was = undos.length ? undos[undos.length - 1] : null;
+    executing++;
+    try {
+      if (text || !x.collapsed) recorded(h, function () { return api.exec(text ? "inserttext" : "delete", false, text); });
+    } finally { executing--; }
+    var now = undos[undos.length - 1];
+    if (now && now !== was) {
+      if (c.hist && c.hist === was) { undos.pop(); was.recs = was.recs.concat(now.recs); was.after = now.after; }
+      else c.hist = now;
+    }
+    x = range0();
+    c.range = null;
+    var told = text || c.text;
+    c.text = text;
+    if (text && x && x.startContainer.nodeType === 3 && x.startOffset >= text.length) {
+      var n = x.startContainer, a = x.startOffset - text.length;
+      c.range = newRange();
+      c.range.setStart(n, a); c.range.setEnd(n, a + text.length);
+      if (!last && at < text.length) { x = newRange(); x.setStart(n, a + at); set(x, false); }
+    }
+    last = last || !text;
+    host.composing(!last, last ? null : c.range);
+    host.fireInput(c.to, "input", "insertCompositionText", told, false, null, null, true);
+    if (last && comp === c) { comp = null; host.fireComp(c.to, "compositionend", text); }
+  }
+  // (before and after: how much round the caret is taken away first)
+  host.setComposeFn(0, function (before, after, commit, text, at) {
+    var x = range0(), n = x && x.startContainer;
+    if ((before || after) && n && n.nodeType === 3 && x.endContainer === n) {
+      theSelection.setBaseAndExtent(n, Math.max(0, x.startOffset - before), n, Math.min(n.data.length, x.endOffset + after));
+      editFn("deleteContentBackward", "");
+    }
+    if (commit) { if (compLive()) compose(commit, 0, true); else editFn("insertText", commit); }
+    if (text || comp && !commit) compose(text, at, false);
+  }, function () {
+    if (!comp) return;
+    var c = comp, live = compLive();
+    compDrop();
+    if (live) host.fireComp(c.to, "compositionend", c.text);
+  });
+
   // The clipboard's events, as the user copies, cuts and pastes: copy,
   // cut or paste is fired (with a DataTransfer: what's pasted, or for the
   // page to put what's copied in); unless the page cancels it, a cut

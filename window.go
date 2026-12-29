@@ -207,6 +207,7 @@ type Window struct {
 	mainFocused, focusSeen, focusSent, focusReported bool
 	imeSent                                          platform.TextInputState
 	imeCaused                                        bool // the last edit came from the input method
+	imeEnded                                         int  // the page's WebTextInput.Ended, as last seen
 	windowFocused                                    bool
 	// focusVisible: the focus shows (El.FocusVisible): a key was pressed
 	// since the pointer last pressed.

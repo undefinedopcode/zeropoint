@@ -411,3 +411,38 @@ func TestWebMenuKeys(t *testing.T) {
 		t.Fatalf("closed: the page got %v", f.keys)
 	}
 }
+
+// composeWeb is a page with text of its own that's being edited.
+type composeWeb struct {
+	fakeWeb
+	in   WebTextInput
+	seen []WebComposition
+}
+
+func (f *composeWeb) Update(s *WebState)       { s.Editing = f.in }
+func (f *composeWeb) Compose(c WebComposition) { f.seen = append(f.seen, c) }
+
+func TestWebCompose(t *testing.T) {
+	web := &composeWeb{in: WebTextInput{On: true, Text: "ab", Cursor: 1, Anchor: 1, Caret: [4]float32{10, 20, 1, 16}}}
+	h := newHarness(t, Col(WebView(&DarkTheme, "w", web).W(Px(200)).H(Px(100))).Padding(20))
+	h.click(h.node("w"))
+	h.w.handle(platform.TextInputFocusEvent{In: true})
+	h.frame()
+	last := func() platform.TextInputState { return h.native.ime[len(h.native.ime)-1] }
+	at := h.node("w").web.at // (where the view is)
+	if st := last(); !st.Enabled || st.Text != "ab" || st.Cursor != 1 || at[0] < 20 || st.Caret != [4]int{int(at[0]/h.w.scale) + 10, int(at[1]/h.w.scale) + 20, 1, 16} {
+		t.Fatalf("told %+v", st)
+	}
+	h.w.handle(platform.IMEEvent{Preedit: "に", PreeditCursor: 3})
+	if len(web.seen) != 1 || web.seen[0] != (WebComposition{Preedit: "に", Cursor: 3}) {
+		t.Fatalf("composed %+v", web.seen)
+	}
+	// The page ends it: the input method's told to begin again.
+	n := len(h.native.ime)
+	web.in.Ended++
+	h.w.dirty = true
+	h.frame()
+	if got := h.native.ime[n:]; len(got) != 2 || got[0].Enabled || !got[1].Enabled {
+		t.Fatalf("after the page ended it: %+v", got)
+	}
+}

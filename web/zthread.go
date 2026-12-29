@@ -125,6 +125,7 @@ type threadPost struct {
 type threadState struct {
 	seq       uint64 // the frame it was handed over with
 	cursor    zp.Cursor
+	input     zp.WebTextInput
 	selReq    *zp.SelectionChanged
 	focusReq  string
 	committed bool
@@ -139,6 +140,7 @@ type told struct {
 	prog       float32
 	back, fwd  bool
 	cursor     zp.Cursor
+	input      zp.WebTextInput
 }
 
 // startThread gives z a goroutine of its own; turn is its opener's (nil:
@@ -402,8 +404,9 @@ func (z *Zero) tellWindow(recorded bool) {
 		focus = z.frameFocusReq
 	}
 	z.frameFocusReq = ""
+	input := z.textInput()
 	z.mu.Lock()
-	now := told{loading: z.loading, prog: z.prog, back: z.hist.CanBack(), fwd: z.hist.CanForward(), cursor: cursor}
+	now := told{loading: z.loading, prog: z.prog, back: z.hist.CanBack(), fwd: z.hist.CanForward(), cursor: cursor, input: input}
 	if u := z.hist.Asked(); u != "" {
 		now.url = u
 	}
@@ -418,7 +421,7 @@ func (z *Zero) tellWindow(recorded bool) {
 	}
 	th.told = now
 	th.mu.Lock()
-	th.state.cursor = cursor
+	th.state.cursor, th.state.input = cursor, input
 	if sel != nil {
 		th.state.selReq = sel
 	}
@@ -669,6 +672,7 @@ func (z *Zero) threadFrame(ts *text.System) bool {
 	th.frameMu.Unlock()
 	th.mu.Lock()
 	th.state.cursor, th.state.committed, th.state.seq = cursor, true, tf.seq
+	th.state.input = z.textInput()
 	if sel != nil {
 		th.state.selReq = sel
 	}
@@ -765,7 +769,7 @@ func (z *Zero) threadUpdate(s *zp.WebState) {
 	}
 	th.frameMu.Unlock()
 	th.mu.Lock()
-	s.Cursor = th.state.cursor
+	s.Cursor, s.Editing = th.state.cursor, th.state.input
 	due := th.state.seq <= seq
 	if due && th.state.selReq != nil {
 		s.SelectControl, th.state.selReq = th.state.selReq, nil

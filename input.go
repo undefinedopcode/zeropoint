@@ -114,6 +114,17 @@ func (w *Window) handle(e platform.Event) {
 // ime applies an update from the input method to the focused input.
 func (w *Window) ime(e platform.IMEEvent) {
 	f := w.focus
+	if f != nil && f.el.web != nil {
+		if ws := f.webOf(w); ws != nil {
+			if c, ok := ws.content.(WebComposer); ok {
+				w.imeCaused = true
+				c.Compose(WebComposition{DeleteBefore: e.DeleteBefore, DeleteAfter: e.DeleteAfter,
+					Commit: e.Commit, Preedit: e.Preedit, Cursor: e.PreeditCursor})
+				w.inputDirty(ws.content)
+			}
+		}
+		return
+	}
 	if f == nil || f.el.role != roleInput || f.edit.readOnly {
 		return
 	}
@@ -150,6 +161,19 @@ func (w *Window) syncTextInput() {
 				int((f.textX + x) / sc), int((f.textY + top) / sc),
 				1, int(math.Ceil(float64(lh / sc))),
 			},
+		}
+	}
+	if f := w.focus; f != nil && f.web != nil && f.el.web != nil && w.windowFocused && w.imeIn && f.web.state.Editing.On {
+		in, at, sc := f.web.state.Editing, f.web.at, w.scale
+		c := in.Caret
+		st = platform.TextInputState{
+			Enabled: true, Text: in.Text, Cursor: in.Cursor, Anchor: in.Anchor, FromIME: w.imeCaused, Multiline: true,
+			Caret: [4]int{int(at[0]/sc + c[0]), int(at[1]/sc + c[1]), max(1, int(c[2])), max(1, int(math.Ceil(float64(c[3]))))},
+		}
+		if in.Ended != w.imeEnded {
+			w.imeEnded = in.Ended
+			w.native.SetTextInput(platform.TextInputState{}) // (it drops what it was composing)
+			w.imeSent, st.FromIME = platform.TextInputState{}, false
 		}
 	}
 	if st != w.imeSent {

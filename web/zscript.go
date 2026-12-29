@@ -430,6 +430,9 @@ type scriptEnv struct {
 	credHookFn     js.Value                // hears credential requests answered
 	credAborted    map[float64]bool        // credential requests the page stopped waiting for
 	editFn, clipFn js.Value
+	// composeFns are what composing calls: in the document, and in an
+	// EditContext (composing.go).
+	composeFns [2]struct{ step, end js.Value }
 	// links are its proxies of other windows' objects (zscriptrealm.go).
 	links realmLinks
 	// taskLimit and runLimit are how long a task, and a script's top

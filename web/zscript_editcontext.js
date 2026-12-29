@@ -40,9 +40,9 @@
       super();
       var d = dict(arguments[0], "EditContext", "EditContextInit");
       var end = long(d.selectionEnd), start = long(d.selectionStart), text = d.text === undefined ? "" : String(d.text), me = this;
-      this[$] = { text: text, start: Math.min(start, text.length), end: Math.min(end, text.length), el: null, first: 0, rects: [],
+      this[$] = { text: text, start: Math.min(start, text.length), end: Math.min(end, text.length), el: null, first: 0, rects: [], at: null, from: 0, to: 0,
         // (its events, made and told in the window it's of)
-        fire: function (type, init) { host.fireTrusted(me, new g.TextUpdateEvent(type, Object.assign({ cancelable: true }, init))); } };
+        fire: function (type, init, kind) { host.fireTrusted(me, new g[kind || "TextUpdateEvent"](type, Object.assign({ cancelable: true }, init))); } };
     }
   }
   var P = EditContext.prototype;
@@ -89,7 +89,7 @@
         this.start = Math.min(a, this.text.length); this.end = Math.min(b, this.text.length);
       });
     } else {
-      def(name, 1, function (r) { if (!isRect(r)) throw new TypeError("Failed to execute '" + name + "' on 'EditContext': parameter 1 is not of type 'DOMRect'."); });
+      def(name, 1, function (r) { if (!isRect(r)) throw new TypeError("Failed to execute '" + name + "' on 'EditContext': parameter 1 is not of type 'DOMRect'."); if (name === "updateSelectionBounds" || !this.at) this.at = [r.x, r.y, r.width, r.height]; });
     }
   });
   def("updateText", 3, function (a, b, text) {
@@ -133,9 +133,10 @@
     if (!host.ecMay(this)) throw new DOMException(no + "This element does not support EditContext", "NotSupportedError");
     if (v === was) return;
     if (v && v[$].el) throw new DOMException(no + "An EditContext can be only be associated with a single element", "NotSupportedError");
+    if (comp && was && comp.s === was[$]) finish();
     if (was) was[$].el = null;
     if (v) v[$].el = this;
-    host.ecSet(this, v);
+    host.ecSet(this, v, v && v[$]);
   });
 
   // ------------------------------------------------------ what's typed --
@@ -163,7 +164,54 @@
     s.start = s.end = a + text.length;
     s.fire("textupdate", { updateRangeStart: a, updateRangeEnd: b, text: text, selectionStart: s.start, selectionEnd: s.end });
   }
-  host.setContextFn(function (el, inputType, data, ranges, dt) {
+  // What an input method's writing: whose text (s), from a to b in it. As
+  // Chrome's, the page has no beforeinput of it.
+  var comp = null;
+  function formats(s, a, b) {
+    s.fire("textformatupdate", { textFormats: a < b ? [new TextFormat({ rangeStart: a, rangeEnd: b, underlineStyle: "solid", underlineThickness: "thin" })] : [] }, "TextFormatUpdateEvent");
+  }
+  function finish() {
+    var c = comp;
+    comp = null;
+    c.s.from = c.s.to = 0;
+    host.composing(false, null);
+    formats(c.s, 0, 0);
+    c.s.fire("compositionend", { data: c.text }, "CompositionEvent");
+  }
+  function compose(text, at, last) {
+    var el = host.ecNow(), s = el && host.ecOf(el)[$];
+    if (comp && comp.s !== s) finish();
+    if (!s) return;
+    if (!comp) {
+      if (!text) return;
+      comp = { s: s, a: Math.min(s.start, s.end), b: Math.max(s.start, s.end), text: "" };
+      host.composing(true, null);
+      s.fire("compositionstart", { data: text }, "CompositionEvent");
+      if (!comp) return;
+    }
+    var c = comp, b = c.b;
+    s.text = s.text.slice(0, c.a) + text + s.text.slice(b);
+    c.b = c.a + text.length; c.text = text;
+    s.from = c.a; s.to = c.b;
+    s.start = s.end = c.a + (last ? text.length : at);
+    s.fire("textupdate", { updateRangeStart: c.a, updateRangeEnd: b, text: text, selectionStart: s.start, selectionEnd: s.end });
+    if (comp !== c) return;
+    if (last || !text) { finish(); return; }
+    formats(s, c.a, c.b);
+    if (comp === c) s.fire("characterboundsupdate", { rangeStart: c.a, rangeEnd: c.b, cancelable: false }, "CharacterBoundsUpdateEvent");
+  }
+  host.setComposeFn(1, function (before, after, commit, text, at) {
+    var el = host.ecNow(), s = el && host.ecOf(el)[$];
+    if (!s) return;
+    if ((before || after) && !comp) {
+      var a = Math.max(0, Math.min(s.start, s.end) - before), b = Math.min(s.text.length, Math.max(s.start, s.end) + after);
+      if (a < b) put(s, a, b, "");
+    }
+    if (commit) { if (comp) compose(commit, 0, true); else typed(el, "insertText", commit, false, null); }
+    if (text || comp && !commit) compose(text, at, false);
+  }, function () { if (comp) finish(); });
+  host.setContextFn(typed);
+  function typed (el, inputType, data, ranges, dt) {
     if (host.ecOf(el)[$].start !== host.ecOf(el)[$].end) inputType = inputType.replace(/^deleteWord/, "deleteContent");
     var at = ranges && selection().getRangeAt(0);
     ranges = at && [new StaticRange({ startContainer: at.startContainer, startOffset: at.startOffset, endContainer: at.endContainer, endOffset: at.endOffset })];
@@ -180,5 +228,5 @@
       else b += ahead(s.text.slice(b), m[1] === "Word");
     }
     if (a !== b) put(s, a, b, "");
-  });
+  }
 })(globalThis);

@@ -98,6 +98,34 @@ type WebPlacement struct {
 	WindowW, WindowH               int
 }
 
+// WebTextInput describes a page's own text being edited to the input
+// method.
+type WebTextInput struct {
+	On bool
+	// Text is what's around the caret (at most 4000 bytes, without what's
+	// being composed); Cursor and Anchor are byte offsets into it.
+	Text           string
+	Cursor, Anchor int
+	Caret          [4]float32 // x, y, w, h, in the view
+	// Ended counts the compositions the page ended itself: the input
+	// method is to begin again.
+	Ended int
+}
+
+// WebComposition is what an input method does to a page's text, in this
+// order: it deletes DeleteBefore and DeleteAfter bytes round the caret,
+// types Commit, in place of what was being composed, and shows Preedit as
+// what is now, the caret Cursor bytes into it (-1: at its end).
+type WebComposition struct {
+	DeleteBefore, DeleteAfter int
+	Commit, Preedit           string
+	Cursor                    int
+}
+
+// WebComposer is a WebContent whose page has text input methods can write
+// in (WebState.Editing).
+type WebComposer interface{ Compose(c WebComposition) }
+
 // WebAsync is content that runs on a thread of its own: input's passed
 // on to it, and it wakes the window (Notify) if that changes anything,
 // so the window needn't paint again what it's showing.
@@ -142,6 +170,9 @@ type WebState struct {
 	// control with its ID to be put there (a script's setSelectionRange);
 	// the toolkit empties it.
 	SelectControl *SelectionChanged
+	// Editing is the text of the page's own being edited (contenteditable,
+	// EditContext), for input methods.
+	Editing WebTextInput
 	// KeepAwake: the page wants the screen kept on while it's shown (a
 	// video playing, navigator.wakeLock).
 	KeepAwake bool
@@ -674,6 +705,7 @@ type webState struct {
 	scale   float32
 	state   WebState
 	over    bool         // the pointer is over it (it was sent moves)
+	at      [2]float32   // where it was painted, in the window (physical)
 	placed  WebPlacement // as last given (WebPlaced)
 }
 
@@ -721,6 +753,7 @@ func (n *node) paintWeb(l *render.List, c *frameCtx, content, padBox render.Rect
 			pc.Place(pl)
 		}
 	}
+	ws.at = [2]float32{content.X, content.Y}
 	cursor := ws.state.Cursor
 	ws.content.Update(&ws.state)
 	if c.win != nil {
@@ -964,6 +997,7 @@ func (w *Window) webKey(k Key, text string, mods Mods, pressed, repeat bool) boo
 	if ws == nil {
 		return false
 	}
+	w.imeCaused = false
 	ev := WebKey{Key: k, Text: text, Mods: mods, Pressed: pressed, Repeat: repeat}
 	if pressed && isPasteKey(k, mods) && w.app != nil {
 		ev.Pasting = true
