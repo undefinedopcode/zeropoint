@@ -1135,7 +1135,7 @@ func (r *swRegistration) fetchEvent(ctx context.Context, q *Request, client, res
 	}
 	for k, vs := range q.Header {
 		for _, x := range vs {
-			m.Headers = append(m.Headers, [2]string{strings.ToLower(k), x})
+			m.Headers = append(m.Headers, [2]string{strings.ToLower(k), byteString(x)})
 		}
 	}
 	sort.Slice(m.Headers, func(i, j int) bool { return m.Headers[i][0] < m.Headers[j][0] })
@@ -1957,14 +1957,14 @@ func (e *scriptEnv) openNav(ctx context.Context, n *swNav, u *url.URL, method st
 		r.Body.Close()
 		return opaqueRedirect(u, r), io.NopCloser(bytes.NewReader(nil)), nil
 	}
-	reply := &hostReply{Status: r.Status, StatusText: http.StatusText(r.Status), URL: r.URL.String(), Type: "basic"}
+	reply := &hostReply{Status: r.Status, StatusText: r.statusText(), URL: r.URL.String(), Type: "basic"}
 	for k, vs := range r.Header {
 		lk := strings.ToLower(k)
 		if lk == "set-cookie" || lk == "set-cookie2" {
 			continue
 		}
 		for _, v := range vs {
-			reply.Headers = append(reply.Headers, []string{lk, v})
+			reply.Headers = append(reply.Headers, []string{lk, byteString(v)})
 		}
 	}
 	if r.ContentType != "" && r.Header.Get("Content-Type") == "" {
@@ -2014,7 +2014,7 @@ func (v *swVersion) preload(ctx context.Context, q *Request, body []byte, val, t
 			for k, vs := range resp.Header {
 				if lk := strings.ToLower(k); lk != "set-cookie" && m.Type == "basic" {
 					for _, x := range vs {
-						m.Headers = append(m.Headers, [2]string{lk, x})
+						m.Headers = append(m.Headers, [2]string{lk, byteString(x)})
 					}
 				}
 			}

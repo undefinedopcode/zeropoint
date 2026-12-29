@@ -116,6 +116,7 @@ type cacheEntry struct {
 	Request time.Time // when the request that got it was sent
 	// Vary is what the request had of the headers its Vary names.
 	Vary map[string]string `json:",omitempty"`
+	Wire wireHead
 	body []byte
 }
 
@@ -513,8 +514,8 @@ func (e *cacheEntry) fresh(now time.Time) bool {
 
 // response is an entry as a Response.
 func (e *cacheEntry) response(r *Response) *Response {
-	r.Status, r.Header = e.Status, e.Header.Clone()
-	r.ContentType, r.Charset = mediaType(e.Header.Get("Content-Type"))
+	r.Status, r.Header, r.wire = e.Status, e.Header.Clone(), e.Wire
+	r.ContentType, r.Charset = headerType(e.Header)
 	r.Body = io.NopCloser(bytes.NewReader(e.body))
 	return r
 }

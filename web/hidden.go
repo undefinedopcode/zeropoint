@@ -90,6 +90,6 @@ func (h *hiddenBody) response() (*Response, error) {
 		return nil, h.err
 	}
 	r := &Response{URL: h.url, Status: h.status, Header: h.header.Clone(), Body: io.NopCloser(bytes.NewReader(h.body)), swType: "opaque"}
-	r.ContentType, r.Charset = mediaType(r.Header.Get("Content-Type"))
+	r.ContentType, r.Charset = headerType(r.Header)
 	return r, nil
 }

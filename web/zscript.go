@@ -1520,10 +1520,15 @@ func (e *scriptEnv) fetchScript(s *scriptSource) {
 	if ru := cmp.Or(r.URL, u); ru.Scheme != "data" && ru.Scheme != "blob" {
 		s.muted = r.swType == "opaque" || !s.cors && r.swType == "" && origin(ru) != page
 	}
+	if s.err = scriptTypeOK(r); s.err != nil {
+		return
+	}
 	s.src, s.err = readScript(r.Body)
 	if alg, _ := sriHashes(s.integrity); s.err == nil && alg != "" && (foreign && !s.cors || !sriOK(s.integrity, []byte(s.src))) {
 		s.src, s.err = "", errIntegrity
 	}
+	_, said := headerType(r.Header)
+	s.src = textIn([]byte(s.src), cmp.Or(r.Charset, said), s.charset, e.d.dom.Charset)
 	if s.err == nil {
 		s.parsed = parseScript(s.url, s.src)
 	}

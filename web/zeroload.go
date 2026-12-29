@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"mime"
 	"net/http"
 	"net/url"
 	"os"
@@ -49,14 +48,15 @@ type sheetLoader struct {
 	ref      *url.URL
 	deadline time.Time
 
-	mu     sync.Mutex
-	csp    []*cspPolicy // the response's policies
-	links  []string     // its Link headers
-	quirks bool         // the document's in quirks mode (see styleType)
-	sheets map[string]*sheetFetch
-	from   *sheetLoader // what fetches the sheets that haven't come (arrived's)
-	ahead  *preloads    // what the preload scan's asked for
-	late   bool         // one was given up on: apply it when it comes
+	mu      sync.Mutex
+	csp     []*cspPolicy // the response's policies
+	links   []string     // its Link headers
+	charset string       // its encoding, once it's known: its sheets' that don't say
+	quirks  bool         // the document's in quirks mode (see styleType)
+	sheets  map[string]*sheetFetch
+	from    *sheetLoader // what fetches the sheets that haven't come (arrived's)
+	ahead   *preloads    // what the preload scan's asked for
+	late    bool         // one was given up on: apply it when it comes
 	// inline are its <style>s, by their text, parsed ahead: set once.
 	inline map[string]*sheetFetch
 	// live: the page's scripts are to run as it's parsed (docFeed).
@@ -201,7 +201,10 @@ func (l *sheetLoader) startAs(u, by string, blocking bool, prio priority) *sheet
 			}
 		}
 		b, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))
-		f.src, f.err = string(b), err
+		l.mu.Lock()
+		doc := l.charset
+		l.mu.Unlock()
+		f.src, f.err = textIn(b, r.Charset, atCharset(b), doc), err
 	}()
 	return f
 }
@@ -256,9 +259,8 @@ var errSheetType = errors.New("not a style sheet")
 // page's own server may be wrong about it; nor if it has none and says
 // not to guess.
 func styleType(h http.Header, lax bool) error {
-	t, _, _ := mime.ParseMediaType(h.Get("Content-Type"))
-	nosniff := strings.EqualFold(strings.TrimSpace(strings.Split(h.Get("X-Content-Type-Options"), ",")[0]), "nosniff")
-	if t == "text/css" || !nosniff && (lax || !strings.Contains(t, "/")) {
+	t, _ := headerType(h)
+	if t == "text/css" || !noSniff(h) && (lax || !strings.Contains(t, "/")) {
 		return nil
 	}
 	return fmt.Errorf("%w: its type is %q", errSheetType, t)
@@ -313,10 +315,19 @@ func (l *sheetLoader) has(u string) (string, bool) {
 	}
 }
 
+// inEncoding says the document's in the encoding name.
+func (l *sheetLoader) inEncoding(name string) {
+	if l != nil {
+		l.mu.Lock()
+		l.charset = name
+		l.mu.Unlock()
+	}
+}
+
 // prefetch starts fetching the document's linked sheets, all at once.
 func (l *sheetLoader) prefetch(doc *dom.Document, base *url.URL, env css.Env) {
 	l.mu.Lock()
-	l.quirks = doc.Quirks
+	l.quirks, l.charset = doc.Quirks, cmp.Or(l.charset, doc.Charset)
 	l.mu.Unlock()
 	if base == nil {
 		return

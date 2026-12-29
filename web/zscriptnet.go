@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1121,7 +1122,7 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 		if len(kv) != 2 || forbiddenHeader(kv[0]) {
 			continue
 		}
-		h.Add(kv[0], kv[1])
+		h.Add(kv[0], stringBytes(kv[1]))
 		if !simpleHeader(kv[0], kv[1]) {
 			simple = false
 		} else {
@@ -1213,7 +1214,7 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 			return opaqueRedirect(u, r), none, nil
 		}
 	}
-	reply := &hostReply{Status: r.Status, StatusText: http.StatusText(r.Status), URL: r.URL.String(), Type: "basic",
+	reply := &hostReply{Status: r.Status, StatusText: r.statusText(), URL: r.URL.String(), Type: "basic",
 		Redirected: r.URL.String() != u.String()}
 	if cross {
 		reply.Type = "cors"
@@ -1227,7 +1228,16 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 			delete(exposed, "*") // (with credentials, "*" is a header's name)
 		}
 	}
-	for k, vs := range r.Header {
+	from := r.Header
+	if r.wire.Length != "" || r.wire.Coding != "" {
+		from = r.Header.Clone()
+		for k, v := range map[string]string{"Content-Length": r.wire.Length, "Content-Encoding": r.wire.Coding} {
+			if v != "" && from.Get(k) == "" {
+				from.Set(k, v)
+			}
+		}
+	}
+	for k, vs := range from {
 		lk := strings.ToLower(k)
 		if lk == "set-cookie" || lk == "set-cookie2" {
 			continue
@@ -1240,6 +1250,9 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 			}
 		}
 		for _, v := range vs {
+			if r.swType == "" {
+				v = byteString(v)
+			}
 			reply.Headers = append(reply.Headers, []string{lk, v})
 		}
 	}
@@ -1250,7 +1263,40 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 		}
 		reply.Headers = append(reply.Headers, []string{"content-type", ct})
 	}
+	slices.SortStableFunc(reply.Headers, func(a, b []string) int { return strings.Compare(a[0], b[0]) })
 	return reply, r.Body, nil
+}
+
+// byteString is a header's value as scripts have it: a letter for each of
+// its bytes, whatever they spell.
+func byteString(v string) string {
+	for i := 0; i < len(v); i++ {
+		if v[i] >= 0x80 {
+			r := make([]rune, len(v))
+			for i := range r {
+				r[i] = rune(v[i])
+			}
+			return string(r)
+		}
+	}
+	return v
+}
+
+// stringBytes undoes byteString: a script's header value as it's sent.
+func stringBytes(v string) string {
+	for i := 0; i < len(v); i++ {
+		if v[i] >= 0x80 {
+			b := make([]byte, 0, len(v))
+			for _, r := range v {
+				if r > 0xff {
+					return v
+				}
+				b = append(b, byte(r))
+			}
+			return string(b)
+		}
+	}
+	return v
 }
 
 // preflight asks another origin whether a request that isn't simple may

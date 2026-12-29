@@ -1717,11 +1717,19 @@ func (rt *Runtime) setupArrayBuffer() {
 			if preserve {
 				max = b.max
 			}
-			o, nb, th := rt.allocBuffer(nil, n, max)
+			made, moved := n, n == len(b.data) && max < 0 && b.resize == nil
+			if moved {
+				made = 0 // (its bytes go over as they are)
+			}
+			o, nb, th := rt.allocBuffer(nil, made, max)
 			if th != nil {
 				return value.Undefined, th
 			}
-			copy(nb.data, b.data)
+			if moved {
+				nb.data = b.data
+			} else {
+				copy(nb.data, b.data)
+			}
 			b.detach()
 			return o.Value(), nil
 		})

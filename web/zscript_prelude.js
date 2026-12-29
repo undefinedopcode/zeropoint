@@ -9401,7 +9401,12 @@
   };
   xp.getAllResponseHeaders = function () {
     if (!this[$$reply]) return "";
-    return (this[$$reply].headers || []).map(function (p) { return p[0] + ": " + p[1]; }).join("\r\n") + "\r\n";
+    var out = "", last = null, hs = this[$$reply].headers || [];
+    for (var i = 0; i < hs.length; i++) { // (sorted; those of a name together)
+      if (hs[i][0] === last) out += ", " + hs[i][1];
+      else out += (last === null ? "" : "\r\n") + (last = hs[i][0]) + ": " + hs[i][1];
+    }
+    return last === null ? "" : out + "\r\n";
   };
   xp.abort = function () {
     this[$$gen]++;

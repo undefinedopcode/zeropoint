@@ -203,6 +203,7 @@ func (z *Zero) streamPage(body *pageBody, u *url.URL, cs string, w, h float32, d
 	}
 	doc, b := dom.NewBuilder()
 	doc.Charset = name
+	l.inEncoding(name)
 	f := &docFeed{build: b}
 	var from time.Time
 	parsing := time.Now()

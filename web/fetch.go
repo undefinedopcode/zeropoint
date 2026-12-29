@@ -136,12 +136,30 @@ type Response struct {
 	Body        io.ReadCloser
 	Proto       string // the HTTP version it came over ("HTTP/2.0"); "" if by none
 
+	wire       wireHead    // what of its head was about its body as it came
 	sent       http.Header // the last hop's request headers (its Referer: document.referrer)
 	retryHints bool        // it asked for a hint it needs (Critical-CH) that it didn't get
 	fromSW     bool        // a service worker made it (a navigation's: serviceworker.go)
 	swNoURL    bool        // one a service worker made has no URL (a relative redirect from it goes nowhere)
 	login      *httpLogin  // what it was asked for with
 	swType     string      // a service worker's answer's type (opaque taints; cors doesn't)
+}
+
+// wireHead is what a response's head said that its Header doesn't: how
+// long its body was as it was sent, how it was coded, and the words after
+// its status (HTTP/1's; nil: not known).
+type wireHead struct {
+	Length string  `json:",omitempty"`
+	Coding string  `json:",omitempty"`
+	Reason *string `json:",omitempty"`
+}
+
+// statusText is the words that go with r's status, as scripts have them.
+func (r *Response) statusText() string {
+	if r.wire.Reason != nil {
+		return *r.wire.Reason
+	}
+	return http.StatusText(r.Status)
 }
 
 // MaxBody is the most of a response engines read.
@@ -309,7 +327,14 @@ func (s *switchTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		t = s.gt
 	}
 	s.mu.Unlock()
-	return t.RoundTrip(chromeCase(req))
+	resp, err := t.RoundTrip(chromeCase(req))
+	if err == nil {
+		if err = readAsChrome(req, resp); err != nil {
+			resp.Body.Close()
+			return nil, err
+		}
+	}
+	return resp, err
 }
 
 // chromeCase is req with its client hints' names in lowercase, as
@@ -358,8 +383,13 @@ func goTransport(roots *x509.CertPool) http.RoundTripper {
 	direct := t.TLSClientConfig.Clone()
 	direct.NextProtos = []string{"h2", "http/1.1"}
 	t.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) { // (not through proxies)
-		return dialTLS(ctx, network, addr, direct)
+		c, err := dialTLS(ctx, network, addr, direct)
+		if err != nil {
+			return nil, err
+		}
+		return tidied(c), nil
 	}
+	tidyPlain(t)
 	healthy(t)
 	return t
 }
@@ -383,6 +413,18 @@ func healthy(t *http.Transport) {
 // requests.
 func keepIdle(t *http.Transport) {
 	t.MaxIdleConns, t.MaxIdleConnsPerHost = 256, h1PerHost
+}
+
+// tidyPlain has t's plain connections' answers put right.
+func tidyPlain(t *http.Transport) {
+	dial := t.DialContext
+	t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		c, err := dial(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		return tidied(c), nil
+	}
 }
 
 // checkRedirect stops after ten redirects, as browsers about do.
@@ -597,6 +639,9 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 			}
 		},
 		GotConn: func(info httptrace.GotConnInfo) {
+			if c, ok := info.Conn.(interface{ expectHead() }); ok {
+				c.expectHead()
+			}
 			if !first {
 				return
 			}
@@ -691,18 +736,18 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 	if r.net != nil {
 		resp.Body = &wireBody{ReadCloser: resp.Body, r: &r.net.t}
 	}
-	body, err := decoded(resp)
-	if err != nil {
-		resp.Body.Close()
-		release()
-		return nil, failed(err)
-	}
+	body := decoded(resp)
 	if tl != nil {
 		body = &countingReader{r: body, add: func(n int) { tl.update(func() { rt.Bytes += int64(n) }) }}
 	}
+	_, reason, _ := strings.Cut(resp.Status, " ")
+	if resp.ProtoMajor > 1 {
+		reason = ""
+	}
+	out.wire = wireHead{resp.Header.Get("Content-Length"), strings.Join(resp.Header.Values("Content-Encoding"), ", "), &reason}
 	out.Header.Del("Content-Encoding")
 	out.Header.Del("Content-Length")
-	out.ContentType, out.Charset = mediaType(resp.Header.Get("Content-Type"))
+	out.ContentType, out.Charset = headerType(resp.Header)
 	if cached != nil {
 		f.Cache.drop(key) // changed (kept again below, if it's to be)
 	}
@@ -711,7 +756,7 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 		// Kept as it's read, if it all is.
 		c, head, vary := f.Cache, out.Header.Clone(), varied(asked, resp.Header)
 		body = &cacheTee{r: body, max: c.entryMax(), store: func(b []byte) {
-			c.put(&cacheEntry{URL: key, Status: resp.StatusCode, Header: head, Stored: time.Now(), Request: sent, Vary: vary, body: b})
+			c.put(&cacheEntry{URL: key, Status: resp.StatusCode, Header: head, Stored: time.Now(), Request: sent, Vary: vary, Wire: out.wire, body: b})
 		}}
 	}
 	out.Body = &releaser{ReadCloser: readCloser{body, resp.Body}, release: release}
@@ -764,29 +809,52 @@ func (f *NetFetcher) upgrade(req *http.Request, r *Request) (*Response, error) {
 	return &Response{URL: resp.Request.URL, Status: resp.StatusCode, Header: resp.Header, Body: resp.Body}, nil
 }
 
-// decoded is a response's body with its Content-Encoding undone.
-func decoded(resp *http.Response) (io.Reader, error) {
-	switch strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Encoding"))) {
-	case "gzip", "x-gzip":
-		return gzip.NewReader(resp.Body)
-	case "deflate":
+// decoded is resp's body with its Content-Encoding undone (as it is, if
+// that names what we don't know).
+func decoded(resp *http.Response) io.Reader {
+	var body io.Reader = resp.Body
+	codings := strings.Split(strings.Join(resp.Header.Values("Content-Encoding"), ","), ",")
+	for i := len(codings) - 1; i >= 0; i-- { // (the last done first)
+		r, ok := uncoded(codings[i], body)
+		if !ok {
+			if c := strings.ToLower(strings.TrimSpace(codings[i])); c == "" || c == "identity" {
+				continue
+			}
+			return resp.Body
+		}
+		body = r
+	}
+	return body
+}
+
+// decoders are the content codings' own.
+var decoders = map[string]func(*bufio.Reader) (io.Reader, error){
+	"gzip": ungzip, "x-gzip": ungzip,
+	"deflate": func(br *bufio.Reader) (io.Reader, error) {
 		// zlib, as servers mostly send it, or raw deflate.
-		br := bufio.NewReader(resp.Body)
 		if h, err := br.Peek(2); err == nil && h[0]&0x0f == 8 && (uint16(h[0])<<8|uint16(h[1]))%31 == 0 {
 			return zlib.NewReader(br)
 		}
 		return flate.NewReader(br), nil
-	case "br":
-		return brotli.NewReader(resp.Body), nil
-	case "zstd":
+	},
+	"br": func(br *bufio.Reader) (io.Reader, error) { return brotli.NewReader(br), nil },
+	"zstd": func(br *bufio.Reader) (io.Reader, error) {
 		// (a window of 8MB at most, as RFC 9659 has HTTP's)
-		d, err := zstd.NewReader(resp.Body, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxWindow(8<<20))
+		d, err := zstd.NewReader(br, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxWindow(8<<20))
 		if err != nil {
 			return nil, err
 		}
 		return d.IOReadCloser(), nil
+	},
+}
+
+func ungzip(br *bufio.Reader) (io.Reader, error) {
+	z, err := gzip.NewReader(br)
+	if err != nil {
+		return nil, err
 	}
-	return resp.Body, nil
+	z.Multistream(false) // (what's after it is nothing)
+	return z, nil
 }
 
 // readCloser reads one thing and closes another.
@@ -860,6 +928,9 @@ func fetchFile(u *url.URL) (*Response, error) {
 
 // mediaType splits a Content-Type into its media type and charset.
 func mediaType(ct string) (string, string) {
+	if t, _, _ := strings.Cut(ct, ";"); !strings.Contains(t, "/") || strings.TrimSpace(t) == "*/*" {
+		return "", "" // (says nothing: what it is, is looked for)
+	}
 	mt, params, err := mime.ParseMediaType(ct)
 	if err != nil {
 		// (as browsers read it: a charset such as iso_8859-2:1987, which

@@ -113,7 +113,7 @@ func newChromeTransport(roots *x509.CertPool) *chromeTransport {
 		delete(t.spare, addr)
 		t.mu.Unlock()
 		if c != nil {
-			return c, nil
+			return tidied(c), nil
 		}
 		cc, err := chromeDial(ctx, network, addr, both, roots)
 		if err != nil {
@@ -126,7 +126,7 @@ func newChromeTransport(roots *x509.CertPool) *chromeTransport {
 			t.mu.Unlock()
 			return nil, errChoseH2
 		}
-		return cc, nil
+		return tidied(cc), nil
 	}
 	t.up = mk()
 	t.up.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -134,6 +134,7 @@ func newChromeTransport(roots *x509.CertPool) *chromeTransport {
 	}
 	t.plain = http.DefaultTransport.(*http.Transport).Clone()
 	keepIdle(t.plain)
+	tidyPlain(t.plain)
 	t.plain.TLSClientConfig = &tls.Config{RootCAs: roots}
 	return t
 }

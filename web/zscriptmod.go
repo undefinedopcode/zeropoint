@@ -269,6 +269,7 @@ type fetchOpts struct {
 	cors, credentials bool
 	imported          bool // by a module, or import(): not a <script>'s own
 	policy, integrity string
+	charset           string // the attribute's: a classic one's encoding, if its response doesn't say
 	nonce             string
 	from              *url.URL        // the module that imports it (nil: the page)
 	maps              <-chan struct{} // import maps to wait for (nil: none)
@@ -277,7 +278,7 @@ type fetchOpts struct {
 // scriptOpts are <script> n's.
 func scriptOpts(n *dom.Node) fetchOpts {
 	cred, cors := imgCORS(n)
-	return fetchOpts{cors: cors, credentials: cred, policy: parseReferrerPolicy([]string{n.Attr("referrerpolicy")}), integrity: n.Attr("integrity"), nonce: policyNonce(n)}
+	return fetchOpts{cors: cors, credentials: cred, policy: parseReferrerPolicy([]string{n.Attr("referrerpolicy")}), integrity: n.Attr("integrity"), nonce: policyNonce(n), charset: n.Attr("charset")}
 }
 
 // moduleDirective is the directive a module of type typ loads under.
