@@ -109,7 +109,7 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 		return orLen(s.ObjectPosition[0], "50%") + " " + orLen(s.ObjectPosition[1], "50%"), true
 	case "table-layout", "caption-side", "empty-cells", "direction", "unicode-bidi", "writing-mode", "hyphens",
 		"word-break", "overflow-wrap", "pointer-events", "user-select", "resize", "appearance",
-		"isolation", "mix-blend-mode", "container-type", "content-visibility", "scroll-behavior",
+		"isolation", "overlay", "mix-blend-mode", "container-type", "content-visibility", "scroll-behavior",
 		"text-align-last", "color-scheme", "flex-wrap", "grid-auto-flow", "text-underline-position", "contain":
 		return orInitial(*strField(s, p), p), true
 
@@ -497,6 +497,8 @@ func strField(s *Style, p string) *string {
 		return &s.Resize
 	case "appearance":
 		return &s.Appearance
+	case "overlay":
+		return &s.Overlay
 	case "isolation":
 		return &s.Isolation
 	case "mix-blend-mode":

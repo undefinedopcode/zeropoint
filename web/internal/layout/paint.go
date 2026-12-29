@@ -672,7 +672,7 @@ func makesContext(b *Box) bool {
 		return false
 	}
 	s := b.Style
-	return zApplies(b) && !s.ZAuto || s.Opacity < 1 || faded(b) || s.Position == "fixed" || s.Position == "sticky" ||
+	return zApplies(b) && !s.ZAuto || s.Opacity < 1 || faded(b) || s.Position == "fixed" || s.Position == "sticky" || s.Overlay == "auto" ||
 		len(s.Transforms) > 0 || s.Perspective > 0 || s.Preserve3D || len(s.Filters) > 0 || hasBackdrop(s) || s.ClipRect != nil || len(s.ClipPath) > 0 || s.Isolation == "isolate" || len(s.Mask) > 0 ||
 		s.MixBlendMode != "" && s.MixBlendMode != "normal" || willChangeContext(s) || s.Raised || apartFrom(s) || s.BackfaceHidden && inScene(b) ||
 		s.ViewTransitionName != "" && s.ViewTransitionName != "none"
@@ -906,17 +906,16 @@ func (pt *painter) root() {
 		if b == nil {
 			continue
 		}
-		if c, ok := pt.pg.Backdrop[n]; ok {
-			if pt.hit == nil && pt.p != nil {
-				pt.p.Rect(0, 0, pt.vw, pt.vh, c) // (its ::backdrop)
-			} else if pt.hit != nil && pt.pg.inView(pt.hit.x, pt.hit.y) {
-				// (a click on the backdrop is the element's: what's under
-				// it, below the top layer, is out of reach)
-				pt.hit.node, pt.hit.box, pt.hit.bar = n, b, nil
-				if pt.hit.every {
-					pt.hit.stack = append(pt.hit.stack[:0], n)
-				}
+		if pt.hit != nil && n.State&(dom.Modal|dom.Fullscreen) != 0 && pt.pg.inView(pt.hit.x, pt.hit.y) {
+			// (a click round it is the element's: what's under it, below
+			// the top layer, is out of reach)
+			pt.hit.node, pt.hit.box, pt.hit.bar = n, b, nil
+			if pt.hit.every {
+				pt.hit.stack = append(pt.hit.stack[:0], n)
 			}
+		}
+		if back := pt.pg.Backdrop(n); back != nil {
+			pt.stacking(back)
 		}
 		pt.stacking(b)
 	}
@@ -936,7 +935,7 @@ func (pt *painter) topBox(n *dom.Node) *Box {
 		return nil
 	}
 	b := pt.pg.BoxOf(n)
-	if b == nil || b.Node != n || b.Style == nil || !makesContext(b) {
+	if b == nil || b.Node != n || b.Style == nil || !makesContext(b) || b.Style.Overlay != "auto" && !dom.IsPicker(n) || b.Parent != nil && isColumn(dk(b.Parent)) {
 		return nil
 	}
 	return b

@@ -677,6 +677,9 @@ func (b *Box) unselectable() bool {
 	if n == nil {
 		n = b.Element()
 	}
+	if dom.Inert(n) {
+		return true
+	}
 	for ; n != nil; n = dom.FlatParent(n) {
 		if c := style.Of(n); n.Type == dom.ElementNode && c != nil {
 			switch c.UserSelect {

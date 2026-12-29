@@ -437,7 +437,7 @@ func (b *builder) make(n *dom.Node, c *style.Computed, deco []Deco) []*Box {
 		return out
 	}
 
-	if b.shut && n.State&(dom.Modal|dom.PopoverOpen|dom.Fullscreen) != 0 {
+	if b.shut && n.State&dom.InTop != 0 {
 		return nil // (nothing skipped gets out by the top layer)
 	}
 	if n.Is(atom.Embed) && !n.HasAttr("src") && !n.HasAttr("type") {

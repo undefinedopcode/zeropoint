@@ -16,7 +16,7 @@ func offsetParent(n *dom.Node) *dom.Node {
 		return c != nil && c.Display.Kind != style.DisplayInline && c.Display.Kind != style.DisplayRuby && c.Display.Kind != style.DisplayNone && layout.HoldsFixed(c.Style)
 	}
 	if c := style.Of(n); c != nil && c.Position == "fixed" {
-		if n.State&(dom.Modal|dom.PopoverOpen|dom.Fullscreen) != 0 {
+		if n.State&dom.InTop != 0 {
 			return nil
 		}
 		for p := n.Parent; p != nil && p.Type == dom.ElementNode; p = p.Parent {

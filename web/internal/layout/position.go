@@ -109,13 +109,16 @@ func containingBlock(b *Box) *Box {
 				return p
 			}
 		}
+		if topmost(a) {
+			break // (what that's in holds nothing of what's in it)
+		}
 	}
 	return nil
 }
 
 // topmost says whether b is the box of something in the top layer.
 func topmost(b *Box) bool {
-	return b.Node != nil && (b.Node.State&(dom.Modal|dom.PopoverOpen|dom.Fullscreen) != 0 || dom.IsPicker(b.Node)) && !b.Anonymous
+	return b.Pseudo == "backdrop" || b.Node != nil && (b.Node.State&dom.InTop != 0 || dom.IsPicker(b.Node)) && !b.Anonymous
 }
 
 // viewFixed says whether b is fixed in the viewport (not in an ancestor
@@ -326,7 +329,21 @@ func (l *Layout) absolute(b *Box, cx, cy, cw, ch float32) {
 		b.sx, b.sy, b.staticSpace = cx, cy, [2]float32{cw, ch}
 	}
 	if topmost(b) {
-		b.sx, b.sy = cx, cy // (as if it were the page's own)
+		// As if it were the page's own: at its start.
+		b.sx, b.sy, b.staticSpace, b.staticAlign, b.staticSafe = cx, cy, [2]float32{cw, ch}, [2]float32{}, [2]uint8{}
+		r := b
+		for r.Parent != nil {
+			r = r.Parent
+		}
+		if s := r.Style; s != nil {
+			// (a vertical page is laid out turned: its lines go along x)
+			if s.Direction == "rtl" {
+				b.staticAlign[0] = 1
+			}
+			if s.WritingMode == "vertical-lr" {
+				b.staticAlign[1] = 1
+			}
+		}
 	}
 	if anchored(b.Style) {
 		l.anchoredAbsolute(b, cx, cy, cw, ch)

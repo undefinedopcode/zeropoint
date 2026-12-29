@@ -74,6 +74,10 @@ func (c *Computed) GeneratedStyle(name string) *Style {
 		if c.Check != nil {
 			return c.Check
 		}
+	case "backdrop":
+		if c.Backdrop != nil {
+			return c.Backdrop
+		}
 	case "picker-icon":
 		if c.Icon != nil {
 			return c.Icon

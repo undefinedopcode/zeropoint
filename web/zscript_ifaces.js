@@ -232,9 +232,23 @@
       enumerable: true, configurable: !unforgeable[k]
     });
   });
+  // (viewport, screenX and the like come after)
+  ["parent", "innerWidth", "innerHeight", "outerWidth", "outerHeight", "devicePixelRatio", "scrollX", "scrollY",
+   "pageXOffset", "pageYOffset", "scheduler", "external", "navigation", "viewport"].forEach(replace);
+  function replace(k) {
+    var d = Object.getOwnPropertyDescriptor(g, k);
+    if (!d || !d.configurable || d.set) return;
+    var get = d.get, v = d.value;
+    Object.defineProperty(g, k, {
+      get: get || { ["get " + k]: function () { return v; } }["get " + k],
+      set: { ["set " + k]: function (x) { Object.defineProperty(g, k, { value: x, writable: true, enumerable: true, configurable: true }); } }["set " + k],
+      enumerable: true, configurable: true
+    });
+  }
   // Where the window is on the screen: not known here (as under Wayland).
   ["screenX", "screenY", "screenLeft", "screenTop"].forEach(function (k) {
     if (!(k in g)) Object.defineProperty(g, k, { get: { ["get " + k]: function () { return 0; } }["get " + k], enumerable: true, configurable: true });
+    replace(k);
   });
 
   // DOMRect and DOMRectReadOnly.

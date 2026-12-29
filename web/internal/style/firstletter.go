@@ -57,9 +57,9 @@ func onlyProps(name string) map[string]bool {
 // computePseudo is n's pseudo-element name's style by es, its parent's
 // style being el.
 func (st *Styler) computePseudo(n *dom.Node, name string, es []entry, el *Style) *Style {
-	st.only = onlyProps(name)
+	st.only, st.pseudoName = onlyProps(name), name
 	s := st.compute(n, es, el, false)
-	st.only = nil
+	st.only, st.pseudoName = nil, ""
 	return s
 }
 

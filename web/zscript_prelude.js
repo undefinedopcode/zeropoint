@@ -531,7 +531,7 @@
   function cssText(r) {
     var f = r[$$f];
     if (r instanceof CSSNestedDeclarations || r instanceof CSSFunctionDeclarations) return f.style.cssText;
-    if (r instanceof CSSKeyframesRule) return "@keyframes " + f.name + " { \n" + f.rules.map(function (k) { return "  " + cssText(k) + "\n"; }).join("") + "}";
+    if (r instanceof CSSKeyframesRule) return (f.webkit ? "@-webkit-keyframes " : "@keyframes ") + host.keyframesName(f.name, false) + " { \n" + f.rules.map(function (k) { return "  " + cssText(k) + "\n"; }).join("") + "}";
     if (r instanceof CSSKeyframeRule) return f.keyText + " " + block(f.style.cssText);
     if (r instanceof CSSPageRule) return "@page " + (f.selectorText ? f.selectorText + " " : "") + block(f.style.cssText);
     if (r instanceof CSSFontFaceRule) return "@font-face " + block(f.style.cssText);
@@ -695,7 +695,7 @@
     var o = t.indexOf("{"), key = o < 0 ? null : keyText(t.slice(0, o)), k = Object.create(CSSKeyframeRule.prototype);
     if (key === null) return null;
     k[$$f] = { parentRule: r, sheet: null, keyText: key };
-    k[$$f].style = ruleStyle(t.slice(o + 1, t.lastIndexOf("}")), k);
+    k[$$f].style = ruleStyle(t.slice(o + 1, t.lastIndexOf("}")), k, "keyframe");
     return k;
   }
   function frameAt(f, key) {
@@ -909,7 +909,9 @@
       case "font-face": make(CSSFontFaceRule); f.style = ruleStyle(body, r, false); break;
       case "page": make(CSSPageRule); f.selectorText = prelude; f.rules = []; f.style = ruleStyle(body, r, false); break;
       case "keyframes":
-        make(CSSKeyframesRule); f.name = prelude;
+        var kn = host.keyframesName(prelude, true);
+        if (kn === null || open < 0) return null;
+        make(CSSKeyframesRule); f.name = kn; f.webkit = /^@-webkit-/i.test(text);
         f.rules = splitRules(body).map(function (t) { return frameRule(t, r); }).filter(isRule);
         indexed(r, f.rules, 0);
         break;

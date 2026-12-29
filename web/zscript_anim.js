@@ -1148,7 +1148,7 @@
         var named = f.offset !== null && typeof f.offset === "object";
         return { offset: named ? f.offset.offset.value / 100 : offs[i], range: named ? f.offset.rangeName : "", easing: f.easing, css: css.join("; "), composite: f.composite };
       }),
-      timing: { delay: t.delay, endDelay: t.endDelay, duration: durOf(t), iterations: t.iterations === Infinity ? 0 : t.iterations,
+      timing: { delay: t.delay, endDelay: t.endDelay, duration: Math.min(durOf(t), 1e200), iterations: t.iterations === Infinity ? 0 : t.iterations,
         auto: typeof t.duration !== "number", infinite: t.iterations === Infinity, iterationStart: t.iterationStart, direction: t.direction, fill: t.fill, easing: t.easing },
       start: s.timeline ? s.start : null, hold: s.hold, rate: s.rate, composite: e.composite,
       tl: isProg(s.timeline) ? s.timeline[$$tl].id : 0, auto: s.auto, rangeStart: s.rangeStart, rangeEnd: s.rangeEnd,

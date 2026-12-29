@@ -699,7 +699,7 @@ var knownPseudo = map[string]bool{
 	"active-view-transition": true,
 	// (the user agent's sheet's: a select, or its picker, with
 	// appearance: base-select, and what's in one)
-	"-zp-base-select": true, "-zp-base-picker": true, "-zp-in-base-picker": true, "-zp-list-box": true,
+	"-zp-base-select": true, "-zp-base-picker": true, "-zp-in-base-picker": true, "-zp-list-box": true, "-zp-top-leaving": true,
 }
 
 func (p *selParser) pseudoFunc(name string, args []Token) (Simple, error) {
@@ -1513,6 +1513,8 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 			return e.State&dom.PickerOpen != 0
 		}
 		return (e.Is(atom.Details) || e.Is(atom.Dialog)) && e.HasAttr("open")
+	case "-zp-top-leaving":
+		return e.State&dom.TopLeaving != 0
 	case "-zp-base-select":
 		return e.State&dom.BaseSelect != 0
 	case "-zp-base-picker":

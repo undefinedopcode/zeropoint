@@ -561,6 +561,15 @@ func (z *Zero) takenOut(m *motion, n *dom.Node) bool {
 	return len(m.scripts[n]) == 0 && !n.Connected()
 }
 
+// leftTop takes n out of the top layer, if it was leaving it: its overlay
+// has transitioned.
+func (z *Zero) leftTop(n *dom.Node, p string) {
+	if p == "overlay" && n.State&dom.TopLeaving != 0 {
+		n.SetStateReach(dom.TopLeaving, false, true, false, false, false, false)
+		z.topSync()
+	}
+}
+
 // cancelTransition ends n's transition of p before its time.
 func (z *Zero) cancelTransition(m *motion, n *dom.Node, em *elMotion, p string) {
 	tr := em.trans[p]
@@ -568,6 +577,7 @@ func (z *Zero) cancelTransition(m *motion, n *dom.Node, em *elMotion, p string) 
 		return
 	}
 	delete(em.trans, p)
+	z.leftTop(n, p)
 	if tr.prop = p; !tr.ran {
 		return
 	}
@@ -781,6 +791,7 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 				z.transitionPhases(m, n, p, tr, (local-t.Delay)/1000)
 				if run && tr.ctl.spec.Rate > 0 && local >= t.Delay+t.Duration*t.Iterations && !t.Infinite || !run && !tr.ctl.live(0) {
 					delete(em.trans, p)
+					z.leftTop(n, p)
 					tr.prop, tr.done = p, true
 					m.eventAt(n, "transitionend", p, tr.t.Duration, z.timelineAt(tr.start)+(tr.t.Delay+tr.t.Duration)*1000, &cssAnim{n: n, tr: tr})
 					continue
@@ -801,6 +812,7 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 				f = 0
 			case tr.t.Duration <= 0 || el >= tr.t.Duration:
 				delete(em.trans, p)
+				z.leftTop(n, p)
 				tr.prop, tr.done = p, true
 				m.eventAt(n, "transitionend", p, tr.t.Duration, z.timelineAt(tr.start)+(tr.t.Delay+tr.t.Duration)*1000, &cssAnim{n: n, tr: tr})
 				continue
@@ -829,10 +841,11 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 		if raised {
 			s.Raised, applied = true, true
 		}
-		moved := (applied || running) && !style.SameCustoms(&s, em.base)
+		moved := (applied || running) && (!style.SameCustoms(&s, em.base) || s.Font.Size != em.base.Font.Size && s.EffectiveZoom() == em.base.EffectiveZoom())
 		if moved {
-			// What reads the custom properties stepped goes along.
-			w := *m.st.WithCustoms(n, s.Custom)
+			// What goes by the custom properties stepped, or the font's
+			// size, goes along.
+			w := *m.st.WithMotion(n, s.Custom, s.Font.Size)
 			for _, p := range props {
 				if !strings.HasPrefix(p, "--") {
 					style.Interpolate(&w, &s, &s, p, 0)
@@ -877,7 +890,7 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 			continue
 		}
 		ch := style.Change{Node: n, Old: c.With(shown), New: c.With(next)}
-		customs := !style.SameCustoms(shown, next)
+		customs := !style.SameCustoms(shown, next) || shown.Font.Size != next.Font.Size
 		if customs {
 			m.st.Pseudos(n, c, next)
 			ch.New = c.With(next)

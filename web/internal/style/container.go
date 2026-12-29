@@ -83,7 +83,7 @@ func (st *Styler) ContainersLaid(sizes map[*dom.Node][2]float32, tried map[*dom.
 	again, moved := false, false
 	mark := func(n *dom.Node) {
 		if n.FirstChild == nil && n.Shadow() == nil && !dom.IsSlot(n) {
-			if c := Of(n); c == nil || c.generated() == [7]*Style{} {
+			if c := Of(n); c == nil || c.generated() == [8]*Style{} {
 				return
 			}
 		}

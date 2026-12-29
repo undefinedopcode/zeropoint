@@ -6,6 +6,7 @@ import (
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
 )
 
 // rangeOps are the prelude's operations on live ranges (dom.Range,
@@ -104,6 +105,16 @@ func (e *scriptEnv) rangeOps(host *js.Object) {
 				e.call(cb, js.Undefined, vm.ToValue(t))
 			}
 		})
+		if c.Arg(1).String() == "keyframe" {
+			// (what isn't for a keyframe to say, and !important ones as
+			// the sheet has them, are left out)
+			st.src = memSrc(style.PlainDecls(c.Arg(0).String()), true, func(t string) {
+				if cb.Object() != nil {
+					e.call(cb, js.Undefined, vm.ToValue(t))
+				}
+			})
+			st.src.only = css.KeyframeProp
+		}
 		if c.Arg(1).String() == "position-try" {
 			st.src.only = css.PositionTryProp
 		}
@@ -112,6 +123,17 @@ func (e *scriptEnv) rangeOps(host *js.Object) {
 			st.src.only = func(p string) bool { return p == "result" || strings.HasPrefix(p, "--") }
 		}
 		return e.branded(vm.NewDynamicObject(st, nil), "CSSStyleDeclaration").Value()
+	})
+	// keyframesName(text, prelude): the name an @keyframes' prelude gives,
+	// null if it's none; or a name as such a rule writes it.
+	host.SetOperation("keyframesName", 2, func(c js.Call) js.Value {
+		if !c.Arg(1).Truthy() {
+			return vm.ToValue(css.Serialize([]css.Token{{Kind: css.Ident, Value: c.Arg(0).String()}}))
+		}
+		if name, ok := css.KeyframesName(c.Arg(0).String()); ok {
+			return vm.ToValue(name)
+		}
+		return js.Null
 	})
 	host.SetOperation("rangeBound", 2, func(c js.Call) js.Value {
 		r := of(c.Arg(0))

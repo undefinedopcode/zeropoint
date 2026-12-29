@@ -8,7 +8,6 @@ import (
 
 	"golang.org/x/net/html/atom"
 
-	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/internal/text"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
@@ -153,11 +152,10 @@ type Page struct {
 	ControlKey func(n *dom.Node) string
 	Placed     map[*dom.Node]Placed
 	// TopLayer are the elements in the top layer (fullscreen ones, open
-	// popovers), in order: each painted over the rest, on its backdrop
-	// (Backdrop's colour, if it has one), its box out of the stacking
-	// context it's in.
+	// popovers), in order: each painted over the rest, on its ::backdrop
+	// (Backdrop), its box out of the stacking context it'd be in.
 	TopLayer []*dom.Node
-	Backdrop map[*dom.Node]zp.Color
+	backs    map[*dom.Node]topBack
 
 	// Selected is the selected text, painted highlighted; Marks are what
 	// find in page found, painted marked, Current (an index into Marks,
@@ -837,7 +835,8 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 		b.top, b.bottom = b.topAlone, b.strut(2)
 	}
 	// An inline-block's baseline is its last line's, unless it clips.
-	if b.Kind == Atomic && (s.OverflowX != "visible" || s.OverflowY != "visible") && !isFlex(b) && !isGrid(b) && !isTable(b) {
+	button := b.Node != nil && b.Node.Is(atom.Button) && b.Pseudo == "" && !b.Anonymous && b.Replaced == nil
+	if b.Kind == Atomic && !button && (s.OverflowX != "visible" || s.OverflowY != "visible") && !isFlex(b) && !isGrid(b) && !isTable(b) {
 		b.LastBaseline, b.lineUp = -1, 0
 	}
 	if holdsLayout(s) ||
@@ -845,6 +844,10 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 		b.Baseline, b.LastBaseline, b.lineUp = -1, -1, 0
 	} else if b.Replaced == nil && scrolls(b) {
 		b.Baseline, b.LastBaseline = min(b.Baseline, b.H), min(b.LastBaseline, b.H) // (however far it's scrolled)
+	}
+	if button && b.LastBaseline < 0 {
+		// (a button with no lines: its content box's bottom edge)
+		b.Baseline, b.LastBaseline, b.lineUp = b.H-b.B[2]-b.P[2], b.H-b.B[2]-b.P[2], 0
 	}
 	if alignsBlock(b) {
 		if d := alignContent(s.AlignContent, b.H-vt-free); d != 0 {

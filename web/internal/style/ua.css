@@ -34,7 +34,7 @@ blockquote, figure { margin-inline: 40px; }
 address { font-style: italic; }
 center { text-align: -webkit-center; }
 listing, plaintext, pre, xmp { font-family: monospace; white-space: pre; }
-dialog:modal { overflow: auto; position: fixed; inset-block: 0; max-width: calc(100% - 6px - 2em); max-height: calc(100% - 6px - 2em); }
+dialog:is(:modal, :-zp-top-leaving) { visibility: visible; overflow: auto; position: fixed; inset-block: 0; max-width: calc(100% - 6px - 2em); max-height: calc(100% - 6px - 2em); }
 dialog { position: absolute; inset-inline-start: 0; inset-inline-end: 0; width: fit-content; height: fit-content;
   margin: auto; border: solid; padding: 1em; background-color: canvas; color: canvastext; }
 
@@ -247,7 +247,11 @@ dialog:popover-open { display: block; }
   min-height: 0 !important; max-height: none !important; width: 100% !important; height: 100% !important;
   transform: none !important; object-fit: contain; }
 iframe:fullscreen { border: none !important; padding: 0 !important; }
-:not(:root):fullscreen::backdrop { position: fixed; inset: 0; background-color: black; }
+::backdrop { display: block; position: absolute; }
+:is(dialog:modal, :popover-open, :fullscreen, :-zp-top-leaving)::backdrop { position: fixed; inset: 0; }
+dialog:is(:modal, :-zp-top-leaving:not([popover]))::backdrop { background-color: rgba(0, 0, 0, 0.1); }
+:popover-open:not(:modal)::backdrop { pointer-events: none !important; }
+:not(:root):fullscreen::backdrop { background-color: black; }
 
 /* View transitions. */
 ::view-transition { position: absolute; inset: 0; }

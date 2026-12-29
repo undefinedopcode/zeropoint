@@ -8,14 +8,14 @@ import (
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 )
 
-// Motion of ::before and ::after (and ::checkmark and ::picker-icon): each that has any gets a node of its own
+// Motion of ::before and ::after (and the others below): each that has any gets a node of its own
 // (a dom.PseudoElement's, which nothing walking the document finds), for
 // its transitions and animations to be kept and stepped by as elements'
 // are. Its steps go into its element's computed style.
 
 // generatedNames are the pseudo-elements that move, in the order their
 // animations are listed.
-var generatedNames = [4]string{"before", "after", "checkmark", "picker-icon"}
+var generatedNames = [6]string{"marker", "before", "after", "checkmark", "picker-icon", "backdrop"}
 
 // notShown is the style of a pseudo-element that makes no box.
 var notShown = &style.Style{Display: style.Display{Kind: style.DisplayNone}}
@@ -33,6 +33,10 @@ func transitional(n *dom.Node) bool {
 // generatedOf is where c has the style of its pseudo-element name.
 func generatedOf(c *style.Computed, name string) **style.Style {
 	switch name {
+	case "marker":
+		return &c.Marker
+	case "backdrop":
+		return &c.Backdrop
 	case "before":
 		return &c.Before
 	case "checkmark":

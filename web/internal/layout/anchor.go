@@ -408,19 +408,52 @@ func (l *Layout) anchoredTry(b *Box, orig *style.Style, cx, cy, cw, ch float32) 
 
 	pre := s // (for getComputedStyle: before the area's zeroed insets)
 	defer func() { b.anchorStyle = &pre }()
+	var place [2]float32
+	var fixed, unsafe [2]bool // it's at the inset it says; it may overflow
 	if area {
-		for i := range 2 { // (what's auto is 0, or it's the other's)
-			start, end, size := &s.Inset[3-3*i], &s.Inset[1+i], [2]float32{cw, ch}[i]
+		// What's auto is 0; and it's placed by its alignment, or the area's,
+		// or against the one inset that isn't auto.
+		ltr := s.Direction != "rtl"
+		for i := range 2 {
+			start, end := &s.Inset[3-3*i], &s.Inset[1+i]
 			switch {
-			case start.IsAuto() && end.IsAuto():
-				*start = style.Px(0)
-				continue
+			case start.IsAuto() == end.IsAuto():
 			case start.IsAuto():
-				*end = style.Px(min(end.Resolve(size), size))
-			case end.IsAuto():
-				*start = style.Px(min(start.Resolve(size), size))
+				place[i], fixed[i] = 1, true
+			default:
+				fixed[i] = true
 			}
-			align[i] = -1
+			v := s.JustifySelf
+			if i == 1 {
+				v = s.AlignSelf
+			}
+			if !fixed[i] {
+				place[i] = align[i]
+				w := lastWord(v)
+				if w == "stretch" {
+					place[i] = 0
+				} else if w == "anchor-center" {
+					place[i] = anchorCenter
+				} else if at, says, un := selfAlign(v, i == 0 && cbRTL(b) || i == 1 && inLR(b), i == 0 && !ltr || i == 1 && inLR(b)); says {
+					place[i], unsafe[i] = at, un
+				}
+			}
+			for _, v := range []*style.Length{start, end, &s.Margin[3-3*i], &s.Margin[1+i]} {
+				if v.IsAuto() {
+					*v = style.Px(0)
+				}
+			}
+		}
+		pre = s
+		// (laid out at the start of its room, as big as its content)
+		if lastWord(s.JustifySelf) != "stretch" {
+			s.JustifySelf = "unsafe left"
+		}
+		if lastWord(s.AlignSelf) != "stretch" {
+			s.AlignSelf = "unsafe start"
+			if inLR(b) {
+				s.AlignSelf = "unsafe end"
+			}
 		}
 	}
 	if !area {
@@ -456,40 +489,39 @@ func (l *Layout) anchoredTry(b *Box, orig *style.Style, cx, cy, cw, ch float32) 
 		}
 		return v.Resolve(base)
 	}
-	imcb = [2]float32{max(0, cw-inset(s.Inset[1], cw)-inset(s.Inset[3], cw)), max(0, ch-inset(s.Inset[0], ch)-inset(s.Inset[2], ch))}
+	room := [2]float32{cw - inset(s.Inset[1], cw) - inset(s.Inset[3], cw), ch - inset(s.Inset[0], ch) - inset(s.Inset[2], ch)}
+	imcb = [2]float32{max(0, room[0]), max(0, room[1])}
 	b.Style = &s
 	b.anchorStyle = &s
 	l.absoluteIn(b, cx, cy, cw, ch)
 	if area {
-		ow0, oh0 := b.W+b.M[1]+b.M[3], b.H+b.M[0]+b.M[2]
-		dx, dy := float32(0), float32(0)
-		switch {
-		case align[0] == anchorCenter:
-			dx = anc[0] + anc[2]/2 - ow0/2 - cx
-		case align[0] > 0:
-			dx = (cw - ow0) * align[0]
+		// Moved to where it goes in its room, and into the containing
+		// block as far as it fits.
+		at := func(i int, c0, c, a, asize, o0, o, is, size float32) float32 {
+			before, after := s.Inset[3-3*i].Resolve(c), s.Inset[1+i].Resolve(c)
+			free := c - before - after - size
+			d := c0 + before + free*place[i]
+			if place[i] == anchorCenter {
+				d = a + asize/2 - size/2
+			}
+			if !unsafe[i] && (free < 0 || place[i] == anchorCenter) {
+				lo, hi := o0, o0+o-size
+				if free >= 0 {
+					lo, hi = c0+before, c0+before+free
+				}
+				d = max(min(d, hi), lo)
+			}
+			return d - is
 		}
-		switch {
-		case align[1] == anchorCenter:
-			dy = anc[1] + anc[3]/2 - oh0/2 - cy
-		case align[1] > 0:
-			dy = (ch - oh0) * align[1]
-		}
-		// Kept in the containing block, as far as it fits.
-		if align[0] >= 0 || align[0] == anchorCenter {
-			x := cx + dx
-			x = max(ox, min(x, ox+ow-ow0))
-			dx = x - cx
-		}
-		if align[1] >= 0 || align[1] == anchorCenter {
-			y := cy + dy
-			y = max(oy, min(y, oy+oh-oh0))
-			dy = y - cy
-		}
+		dx := at(0, cx, cw, anc[0], anc[2], ox, ow, b.X-b.M[3], b.W+b.M[1]+b.M[3])
+		dy := at(1, cy, ch, anc[1], anc[3], oy, oh, b.Y-b.M[0], b.H+b.M[0]+b.M[2])
 		if dx != 0 || dy != 0 {
-			// (laid out again, as far in as that)
-			s.Inset[3] = style.Px(s.Inset[3].Resolve(cw) + dx)
-			s.Inset[0] = style.Px(s.Inset[0].Resolve(ch) + dy)
+			// (laid out again, its room moved as far)
+			for i, d := range [2]float32{dx, dy} {
+				c := [2]float32{cw, ch}[i]
+				s.Inset[3-3*i] = style.Px(s.Inset[3-3*i].Resolve(c) + d)
+				s.Inset[1+i] = style.Px(s.Inset[1+i].Resolve(c) - d)
+			}
 			l.absoluteIn(b, cx, cy, cw, ch)
 		}
 	}
@@ -507,8 +539,19 @@ func (l *Layout) anchoredTry(b *Box, orig *style.Style, cx, cy, cw, ch float32) 
 		}
 	}
 	const slack = 0.5
+	if area {
+		// (in what its insets leave of the area)
+		return b.W+b.M[1]+b.M[3] <= room[0]+slack && b.H+b.M[0]+b.M[2] <= room[1]+slack, imcb
+	}
 	return b.X-b.M[3] >= cx-slack && b.Y-b.M[0] >= cy-slack &&
 		b.X+b.W+b.M[1] <= cx+cw+slack && b.Y+b.H+b.M[2] <= cy+ch+slack, imcb
+}
+
+// cbRTL says whether absolutely positioned b's containing block goes from
+// right to left.
+func cbRTL(b *Box) bool {
+	cb := containingBlock(b)
+	return cb != nil && cb.Style != nil && cb.Style.Direction == "rtl"
 }
 
 // centredOn is the inset, from its containing block's start c0 (size

@@ -8,11 +8,12 @@ package web
 
 import (
 	js "github.com/undefinedopcode/zeropoint/web/internal/js"
+	"slices"
 	"strings"
 
-	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
 	"golang.org/x/net/html/atom"
 )
 
@@ -51,7 +52,21 @@ func (e *scriptEnv) popSet(n *dom.Node, on bool) { e.topSet(n, on, dom.PopoverOp
 
 // topSet puts n in the top layer (last) with state s (PopoverOpen, or
 // Modal: a modal dialog's), or takes it out.
+//
+// What's taken out by its page stays till its overlay has transitioned, if
+// it does.
 func (e *scriptEnv) topSet(n *dom.Node, on bool, s dom.State) {
+	if !on && n.Connected() && n.Doc() == e.d.dom && e.d == e.z.cur {
+		e.z.scriptStyled() // (what it transitions from)
+	}
+	was := n.State & dom.InTop
+	if c := style.Of(n); !on && was&^(s|dom.TopLeaving) == 0 && n.Connected() && n.Doc() == e.d.dom && !e.z.reduced && c != nil && c.Overlay == "auto" {
+		n.SetStateReach(dom.TopLeaving, true, true, false, false, false, false)
+		n.SetStateReach(s, false, false, false, false, false, true)
+		e.topped()
+		return
+	}
+	n.SetStateReach(dom.TopLeaving, false, true, false, false, false, false)
 	for i, x := range e.pop.open {
 		if x == n {
 			e.pop.open = append(e.pop.open[:i], e.pop.open[i+1:]...)
@@ -65,6 +80,11 @@ func (e *scriptEnv) topSet(n *dom.Node, on bool, s dom.State) {
 	if on && (s != dom.PopoverOpen || !strings.EqualFold(n.Attr("popover"), "manual")) {
 		e.z.shownOver(n)
 	}
+	e.topped()
+}
+
+// topped brings what goes by the top layer up to date with it.
+func (e *scriptEnv) topped() {
 	// The topmost modal dialog: the rest of the document is inert.
 	d := e.d.dom
 	d.Modal = nil
@@ -97,23 +117,11 @@ func (e *scriptEnv) syncTop() {
 
 // topTo puts the document's top layer in page pg.
 func (e *scriptEnv) topTo(pg *layout.Page) {
+	e.pop.open = slices.DeleteFunc(e.pop.open, func(n *dom.Node) bool { return n.State&(dom.InTop&^dom.Fullscreen) == 0 })
 	pg.TopLayer = append(pg.TopLayer[:0], e.fs.top...)
-	clear(pg.Backdrop)
-	for _, n := range e.fs.top {
-		if pg.Backdrop == nil {
-			pg.Backdrop = map[*dom.Node]zp.Color{}
-		}
-		pg.Backdrop[n] = zp.Color{A: 1}
-	}
 	for _, n := range e.pop.open {
 		if n.Connected() {
 			pg.TopLayer = append(pg.TopLayer, n)
-			if n.State&dom.Modal != 0 {
-				if pg.Backdrop == nil {
-					pg.Backdrop = map[*dom.Node]zp.Color{}
-				}
-				pg.Backdrop[n] = zp.Color{A: 0.1} // (dialog::backdrop's rgba(0, 0, 0, 0.1))
-			}
 		}
 	}
 }

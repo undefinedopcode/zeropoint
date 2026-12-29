@@ -1398,6 +1398,10 @@ func init() {
 		}
 		return true
 	}, mixBlend)
+	reg("overlay", false, "none", func(c *computer, v []css.Token) bool {
+		k := kw(v)
+		return k == "auto" || k == "none" // (as good as !important in the UA's sheet: inTop)
+	}, func(dst, src *Style) { dst.Overlay = src.Overlay })
 	anyKw("isolation", "auto", func(s *Style) *string { return &s.Isolation })
 	reg("user-select", true, "auto", func(c *computer, v []css.Token) bool {
 		switch k := kw(v); k {

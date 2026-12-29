@@ -97,6 +97,17 @@ func init() {
 				return ok && whole(c, v)
 			}
 		}
+		if ok := motionItem(name); ok != nil {
+			whole := set
+			set = func(c *computer, v []css.Token) bool {
+				for _, it := range list(v) {
+					if !ok(it) {
+						return false
+					}
+				}
+				return whole(c, v)
+			}
+		}
 		reg(name, false, initial[name], set, field(get))
 		aliases["-webkit-"+name] = name
 	}
@@ -114,14 +125,55 @@ func init() {
 	}}
 }
 
+// motionItem says whether an item of property name's list is one (nil:
+// that's seen to elsewhere).
+func motionItem(name string) func(it []css.Token) bool {
+	words := func(of ...string) func([]css.Token) bool {
+		return func(it []css.Token) bool { return slices.Contains(of, kw(it)) }
+	}
+	switch name {
+	case "animation-duration", "transition-duration", "animation-delay", "transition-delay":
+		return func(it []css.Token) bool {
+			if name == "animation-duration" && kw(it) == "auto" {
+				return true
+			}
+			t, ok := timeOf(it)
+			return ok && it[0].Kind != css.Number && (t >= 0 || strings.HasSuffix(name, "delay"))
+		}
+	case "animation-iteration-count":
+		return func(it []css.Token) bool {
+			return kw(it) == "infinite" || len(it) == 1 && it[0].Kind == css.Number && it[0].Num >= 0 ||
+				len(it) > 0 && it[0].Kind == css.Function && isMath(strings.ToLower(it[0].Value))
+		}
+	case "animation-direction":
+		return words("normal", "reverse", "alternate", "alternate-reverse")
+	case "animation-fill-mode":
+		return words("none", "forwards", "backwards", "both")
+	case "animation-play-state":
+		return words("running", "paused")
+	case "animation-name":
+		return func(it []css.Token) bool {
+			if len(it) == 1 && it[0].Kind == css.String {
+				return it[0].Value != ""
+			}
+			k := kw(it)
+			return k != "" && k != "default" && !isWide(k)
+		}
+	}
+	return nil
+}
+
 // animationNames is animation-name's v with the names given as strings as
 // identifiers, but those that'd be keywords.
 func animationNames(v []css.Token) []css.Token {
-	if !slices.ContainsFunc(v, func(t css.Token) bool { return t.Kind == css.String }) {
+	if !slices.ContainsFunc(v, func(t css.Token) bool { return t.Kind == css.String || t.IsIdent("none") }) {
 		return v
 	}
 	v = slices.Clone(v)
 	for i, t := range v {
+		if t.IsIdent("none") {
+			v[i].Value = "none"
+		}
 		if k := strings.ToLower(t.Value); t.Kind == css.String && k != "" && k != "none" && k != "default" && !isWide(k) {
 			v[i] = css.Token{Kind: css.Ident, Value: t.Value}
 		}
@@ -1151,6 +1203,9 @@ func Discretes(p string) []string {
 		if strings.HasPrefix(p, "animation") || strings.HasPrefix(p, "transition") {
 			return nil
 		}
+		if p == "overlay" {
+			return []string{p}
+		}
 		return slices.DeleteFunc(slices.Clone(Longhands(p)), func(l string) bool { return undirected[l] })
 	}
 	discretesOnce.Do(func() {
@@ -1172,7 +1227,7 @@ var (
 	// undirected are the properties not animatable at all.
 	undirected = map[string]bool{"will-change": true, "direction": true, "unicode-bidi": true, "writing-mode": true, "contain": true,
 		"container-type": true, "container-name": true, "position-try-fallbacks": true, "view-transition-name": true,
-		"interpolate-size": true, "-webkit-text-stroke-width": true, "-webkit-text-stroke-color": true}
+		"overlay": true, "interpolate-size": true, "-webkit-text-stroke-width": true, "-webkit-text-stroke-color": true}
 )
 
 // Same says whether two styles have the same value of p.
@@ -1269,6 +1324,19 @@ func Interpolate(dst, a, b *Style, p string, t float64) {
 			}
 		}
 		dst.Display = src.Display
+	case "overlay":
+		// (in the top layer all the way, as display)
+		switch top := a.Overlay == "auto"; {
+		case t <= 0:
+			src = a
+		case t >= 1:
+			src = b
+		case top != (b.Overlay == "auto"):
+			if src = b; top {
+				src = a
+			}
+		}
+		dst.Overlay = src.Overlay
 	case "content-visibility":
 		switch hid := a.ContentVisibility == "hidden"; {
 		case t <= 0:
@@ -1372,7 +1440,7 @@ func (st *Styler) Frames(k css.Keyframes) *Frames {
 					comp = &x
 				}
 			}
-			if d.Important || strings.HasPrefix(n, "animation") || strings.HasPrefix(n, "transition") || n == "interpolate-size" {
+			if d.Important || strings.HasPrefix(n, "animation") || strings.HasPrefix(n, "transition") || n == "interpolate-size" || n == "overlay" {
 				continue
 			}
 			ds = append(ds, d)
@@ -1433,11 +1501,12 @@ func (st *Styler) Keyframe(n *dom.Node, f *Frames, i int) *Style {
 	return st.over(n, es)
 }
 
-// WithCustoms is n's style with custom properties cs, not its cascade's
-// (it animates some: what else reads them goes along).
-func (st *Styler) WithCustoms(n *dom.Node, cs *Customs) *Style {
-	st.forced = cs
-	defer func() { st.forced = nil }()
+// WithMotion is n's style with custom properties cs and a font of size
+// size, not its cascade's (it animates them: what else goes by them goes
+// along).
+func (st *Styler) WithMotion(n *dom.Node, cs *Customs, size float32) *Style {
+	st.forced, st.forcedSize, st.forcing = cs, size, true
+	defer func() { st.forced, st.forcing = nil, false }()
 	return st.over(n, st.kfMatched(n))
 }
 
@@ -1469,6 +1538,9 @@ func (st *Styler) Pseudos(n *dom.Node, c *Computed, s *Style) {
 	}
 	if c.Icon != nil {
 		c.Icon = st.pseudoStyle(n, "picker-icon", s)
+	}
+	if c.Backdrop != nil {
+		c.Backdrop = st.pseudoStyle(n, "backdrop", s)
 	}
 	if c.Letter != nil {
 		c.Letter = st.pseudoStyle(n, "first-letter", s)

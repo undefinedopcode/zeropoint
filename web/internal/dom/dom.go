@@ -188,7 +188,13 @@ const (
 	// it's a list box and has it itself. Styling sets them.
 	BaseSelect
 	BasePicker
+	// TopLeaving is what's no longer to be in the top layer, but still
+	// is: its overlay transitions. (Styling takes it from what doesn't.)
+	TopLeaving
 )
+
+// InTop are the states of what's in the top layer.
+const InTop = Modal | PopoverOpen | Fullscreen | TopLeaving
 
 // Document is a document: its tree, and indexes into it.
 type Document struct {

@@ -277,6 +277,9 @@ type Reset struct {
 	Clip            []css.Token // clip: rect(), for absolutely positioned boxes
 	MixBlendMode    string
 	Isolation       string
+	// Overlay is "auto" of what's in the top layer (it's not for a page
+	// to set, only to transition).
+	Overlay string
 
 	Motion Motion
 	// currentColors are the colour properties whose computed value is

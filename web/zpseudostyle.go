@@ -69,7 +69,7 @@ func (cs *computedStyle) pseudoStyle() (*style.Style, *layout.Box) {
 	name, vt := strings.CutPrefix(cs.pseudo, "::")
 	if !vt {
 		s := c.GeneratedStyle(name)
-		if !slices.Contains(generatedNames[:], name) && name != "picker(select)" || z.page == nil {
+		if !slices.Contains(generatedNames[:], name) && name != "picker(select)" || name == "marker" || z.page == nil {
 			return s, nil
 		}
 		if name == "picker(select)" {
@@ -77,6 +77,12 @@ func (cs *computedStyle) pseudoStyle() (*style.Style, *layout.Box) {
 				return s, z.page.BoxOf(p)
 			}
 			return s, nil
+		}
+		if name == "backdrop" {
+			if c.Backdrop == nil {
+				return s, nil // (it isn't in the top layer)
+			}
+			return c.Backdrop, z.page.Backdrop(cs.n)
 		}
 		if b := z.page.BoxOf(cs.n); b != nil {
 			for _, k := range b.Children {
@@ -141,6 +147,11 @@ func (cs *computedStyle) pseudoValue(prop string) string {
 				v = map[string]float32{"width": cw, "height": ch}[prop]
 			}
 			return px32(max(0, v) / s.EffectiveZoom())
+		case "top", "right", "bottom", "left":
+			if pg := cs.e.envOf(cs.n).z.page; b.Pseudo == "backdrop" && pg != nil {
+				v = map[string]float32{"top": b.Y - b.M[0], "left": b.X - b.M[3], "right": pg.W - b.X - b.W - b.M[1], "bottom": pg.H - b.Y - b.H - b.M[2]}[prop]
+				return px32(v / s.EffectiveZoom())
+			}
 		case "margin-top", "margin-right", "margin-bottom", "margin-left":
 			// (what auto came to)
 			i := map[string]int{"margin-top": 0, "margin-right": 1, "margin-bottom": 2, "margin-left": 3}[prop]

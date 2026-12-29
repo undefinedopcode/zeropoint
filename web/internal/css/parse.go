@@ -620,6 +620,25 @@ func (c ctx) qualify(name string) string {
 	return c.layerName + "." + name
 }
 
+// KeyframesName is the name an @keyframes rule's prelude gives it.
+func KeyframesName(prelude string) (string, bool) {
+	ts := TrimWS(Tokenize(prelude))
+	if !keyframesName(ts) {
+		return "", false
+	}
+	return ts[0].Value, true
+}
+
+// KeyframeProp says whether a keyframe may set property name: any but the
+// animation's own, but for what's said for each.
+func KeyframeProp(name string) bool {
+	switch name = strings.TrimPrefix(strings.ToLower(name), "-webkit-"); name {
+	case "animation-timing-function", "animation-composition", "animation-timeline":
+		return true
+	}
+	return !strings.HasPrefix(name, "animation")
+}
+
 // keyframesName says whether ts can name an @keyframes: a string, or an
 // identifier that isn't a keyword everything has.
 func keyframesName(ts []Token) bool {

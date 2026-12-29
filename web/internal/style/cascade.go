@@ -93,7 +93,11 @@ type Styler struct {
 	regRoot *Customs
 	// forced are the custom properties of the element being computed, if
 	// not its cascade's (it animates some).
-	forced *Customs
+	forced     *Customs
+	forcedSize float32
+	forcing    bool
+	// pseudoName is the pseudo-element being computed (compute).
+	pseudoName string
 	// ImportOK, if set, says whether an @import may load (a page's
 	// policies').
 	ImportOK func(u string) bool
@@ -250,20 +254,22 @@ type Computed struct {
 	// Letter and Line are a block container's ::first-letter's and
 	// ::first-line's, if they have rules.
 	Letter, Line *Style
-	el           *dom.Node
-	st           *Styler
-	lazy         map[string]*Style
+	// Backdrop is that of the ::backdrop under it, in the top layer.
+	Backdrop *Style
+	el       *dom.Node
+	st       *Styler
+	lazy     map[string]*Style
 }
 
 // generated are the styles of the boxes c's element generates (nil for
 // those it doesn't).
-func (c *Computed) generated() [7]*Style {
-	return [...]*Style{c.Before, c.After, c.Marker, c.Check, c.Icon, c.Letter, c.Line}
+func (c *Computed) generated() [8]*Style {
+	return [...]*Style{c.Before, c.After, c.Marker, c.Check, c.Icon, c.Letter, c.Line, c.Backdrop}
 }
 
 // With is a Computed of style s with c's generated boxes.
 func (c *Computed) With(s *Style) *Computed {
-	return &Computed{Style: s, Before: c.Before, After: c.After, Marker: c.Marker, Check: c.Check, Icon: c.Icon, Letter: c.Letter, Line: c.Line, el: c.el, st: c.st}
+	return &Computed{Style: s, Before: c.Before, After: c.After, Marker: c.Marker, Check: c.Check, Icon: c.Icon, Letter: c.Letter, Line: c.Line, Backdrop: c.Backdrop, el: c.el, st: c.st}
 }
 
 // New is a Styler with the UA style sheet.
@@ -1397,7 +1403,7 @@ func (st *Styler) computeElement(n *dom.Node, parent *Style, parentEl *Computed)
 		back()
 	}
 	c = &Computed{Style: s, el: n, st: st}
-	if st.based(n, s) {
+	if st.based(n, s) || n.State&dom.TopLeaving != 0 && !lingers(n, s) {
 		return st.computeElement(n, parent, parentEl)
 	}
 	if s.Display.Kind != DisplayNone && n.Pseudo == nil {
@@ -1420,6 +1426,9 @@ func (st *Styler) computeElement(n *dom.Node, parent *Style, parentEl *Computed)
 		if n.Is(atom.Option) && inBasePicker(n) {
 			c.Check = st.pseudoStyle(n, "checkmark", s)
 		}
+		if n.State&dom.InTop != 0 {
+			c.Backdrop = st.pseudoStyle(n, "backdrop", s)
+		}
 	}
 	for _, p := range c.generated() {
 		if p != nil {
@@ -1431,6 +1440,21 @@ func (st *Styler) computeElement(n *dom.Node, parent *Style, parentEl *Computed)
 		st.rootZoom = s.EffectiveZoom()
 	}
 	return c
+}
+
+// lingers says whether n, leaving the top layer, stays there a while,
+// styled s: its overlay transitions. It's TopLeaving no longer if not.
+func lingers(n *dom.Node, s *Style) bool {
+	on := false
+	for _, t := range s.Transitions() {
+		if t.Property == "overlay" {
+			on = t.Discrete && t.Duration+t.Delay > 0
+		}
+	}
+	if !on {
+		n.State &^= dom.TopLeaving
+	}
+	return on
 }
 
 // note sets noting, till what it returns is called.
@@ -1590,8 +1614,8 @@ func (from layerID) reverted(id layerID, k string) bool {
 
 func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *Style {
 	s := &Style{Inherited: parent.Inherited, Reset: st.initial.Reset}
-	only := st.only
-	st.only = nil
+	only, pseudo := st.only, st.pseudoName
+	st.only, st.pseudoName = nil, ""
 	was := st.measuring
 	if st.measuring = nil; st.noting {
 		st.measuring = s
@@ -1673,7 +1697,7 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 			st.declMemo[string(st.declKey(es, up))] = e
 		}
 	}
-	if st.forced != nil {
+	if st.forcing {
 		s.Custom = st.forced
 	}
 
@@ -1846,6 +1870,9 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 			s.LineHeight.V *= own
 		}
 	}
+	if st.forcing {
+		s.Font.Size = st.forcedSize
+	}
 	c.u.zoom = float64(z)
 	if z != 1 {
 		for _, name := range zoomInitial {
@@ -1919,6 +1946,17 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 		// (with the browser's own look, its own height)
 		if n.Is(atom.Select) && !dom.ListBox(n) && n.State&dom.BaseSelect == 0 || !s.AuthorBox && isPushButton(n) {
 			s.LineHeight = LineHeight{}
+		}
+	}
+	if top := pseudo == "" && !root && len(es) > 0 && n.State&dom.InTop != 0; top || pseudo == "backdrop" {
+		if top && n.State&dom.InTop != dom.TopLeaving {
+			s.Overlay = "auto"
+		}
+		if s.Position != "fixed" {
+			s.Position = "absolute"
+		}
+		if s.Display.Kind == DisplayContents {
+			s.Display.Kind = DisplayBlock
 		}
 	}
 	st.fixup(s, root || n != nil && n.State&dom.Fullscreen != 0 && s.Display.Kind == DisplayContents)
