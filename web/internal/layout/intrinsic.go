@@ -221,7 +221,7 @@ func (l *Layout) contribution(b *Box) (mn, mx float32) {
 		keyword(s.MinWidth) || keyword(s.MaxWidth)
 	if set {
 		mn = max(s.Width.Resolve(0)+hz, full)
-		if !limited {
+		if !limited && (!isTable(b) || fixedLayout(b)) {
 			return mn + margins, mn + margins
 		}
 		mn, mx = mn-full, mn-full

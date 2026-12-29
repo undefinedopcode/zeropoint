@@ -330,26 +330,50 @@ func (l *Layout) absolute(b *Box, cx, cy, cw, ch float32) {
 	}
 	if topmost(b) {
 		// As if it were the page's own: at its start.
-		b.sx, b.sy, b.staticSpace, b.staticAlign, b.staticSafe = cx, cy, [2]float32{cw, ch}, [2]float32{}, [2]uint8{}
-		r := b
-		for r.Parent != nil {
-			r = r.Parent
-		}
-		if s := r.Style; s != nil {
-			// (a vertical page is laid out turned: its lines go along x)
-			if s.Direction == "rtl" {
-				b.staticAlign[0] = 1
-			}
-			if s.WritingMode == "vertical-lr" {
-				b.staticAlign[1] = 1
-			}
-		}
+		b.sx, b.sy, b.staticSpace, b.staticSafe = cx, cy, [2]float32{cw, ch}, [2]uint8{}
+		b.staticAlign = pageStart(b)
 	}
 	if anchored(b.Style) {
 		l.anchoredAbsolute(b, cx, cy, cw, ch)
 		return
 	}
 	l.absoluteIn(b, cx, cy, cw, ch)
+}
+
+// pageStart is which corner of the page is its start, in the flow b is in,
+// which may be turned.
+func pageStart(b *Box) (at [2]float32) {
+	r := b
+	var turns []*Box // (innermost first)
+	for ; r.Parent != nil; r = r.Parent {
+		if r.vwrap {
+			turns = append(turns, r)
+		}
+	}
+	if s := r.Style; s != nil {
+		var end float32
+		if s.Direction == "rtl" {
+			end = 1
+		}
+		switch s.WritingMode {
+		case "vertical-rl", "sideways-rl":
+			at = [2]float32{1, end}
+		case "vertical-lr":
+			at = [2]float32{0, end}
+		case "sideways-lr":
+			at = [2]float32{0, 1 - end}
+		default:
+			at = [2]float32{end, 0}
+		}
+	}
+	for i := len(turns) - 1; i >= 0; i-- {
+		if turns[i].clockwise() {
+			at = [2]float32{at[1], 1 - at[0]}
+		} else {
+			at = [2]float32{1 - at[1], at[0]}
+		}
+	}
+	return at
 }
 
 // staticShift is how far b, size big across (axis 0) or down, goes along
@@ -407,6 +431,25 @@ func (l *Layout) absoluteIn(b *Box, cx, cy, cw, ch float32) {
 		room = left + b.staticSpace[0] - b.M[1] - b.M[3] - hz
 	}
 	roomH := max(0, ch-top-bottom-b.M[0]-b.M[2]-vt)
+	// Centred on where it'd be, it has room as far as the nearer edge, and as
+	// far the other way.
+	about := func(axis int, start, size float32) (float32, bool) {
+		if b.staticAlign[axis] != .5 || b.staticSafe[axis] == staticInside {
+			return 0, false
+		}
+		c := start + b.staticSpace[axis]/2
+		return 2 * max(0, min(c, size-c)), true
+	}
+	if staticH {
+		if v, ok := about(0, left, cw); ok {
+			room = v - b.M[1] - b.M[3] - hz
+		}
+	}
+	if staticV {
+		if v, ok := about(1, top, ch); ok {
+			roomH = max(0, v-b.M[0]-b.M[2]-vt)
+		}
+	}
 	b.roomH = &roomH
 	defer func() { b.roomH = nil }()
 	fillW := lok && rok && s.Width.IsAuto() && !s.Width.IsCalcSize() && !says[0] && (!isTable(b) || stretch(s.JustifySelf))

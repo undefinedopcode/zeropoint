@@ -1267,6 +1267,18 @@ func init() {
 		}
 	}
 	canonical["content"] = canonicalContent
+	canonical["display"] = func(v []css.Token) (string, bool) { // (math, whose words may be any way round)
+		switch ws := words(v); {
+		case len(ws) == 1:
+			return "math", kw(ws[0]) == "math"
+		case len(ws) == 2 && (kw(ws[0]) == "math" || kw(ws[1]) == "math"):
+			if kw(ws[0]) == "block" || kw(ws[1]) == "block" {
+				return "block math", true
+			}
+			return "math", true
+		}
+		return "", false
+	}
 	canonical["list-style"] = func(v []css.Token) (string, bool) {
 		// (the position, the image and the marker's style: none is
 		// whichever of these isn't there)
@@ -1743,6 +1755,8 @@ func parseDisplay(v []css.Token) (Display, bool) {
 		"inline flow-root": DisplayInlineBlock, "block flex": DisplayFlex, "inline flex": DisplayInlineFlex,
 		"block grid": DisplayGrid, "inline grid": DisplayInlineGrid, "block table": DisplayTable, "inline table": DisplayInlineTable,
 		"inline ruby": DisplayRuby, "flow": DisplayBlock,
+		// (what isn't MathML has no other way to lay it out)
+		"math": DisplayInline, "inline math": DisplayInline, "block math": DisplayBlock,
 	}
 	if d, ok := single[k]; ok {
 		return Display{Kind: d, ListItem: d == DisplayListItem, WebkitBox: k == "-webkit-box" || k == "-webkit-inline-box"}, true
@@ -1757,7 +1771,7 @@ func parseDisplay(v []css.Token) (Display, bool) {
 		case "list-item":
 			at = &item
 		case "flow", "flow-root":
-		case "flex", "grid", "table", "ruby":
+		case "flex", "grid", "table", "ruby", "math":
 			if len(ks) > 2 {
 				return Display{}, false
 			}

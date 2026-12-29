@@ -468,11 +468,8 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 		if c.rs == 1 {
 			says[c.row].add(cb.Style.Height)
 			rowH[c.row] = max(rowH[c.row], h)
-			if valign(cb) == "baseline" {
-				bl := cb.Baseline
-				if bl < 0 {
-					bl = cb.B[0] + cb.P[0] + c.natural
-				}
+			// (one with no lines has no say in where the row's is)
+			if bl := cb.Baseline; valign(cb) == "baseline" && bl >= 0 {
 				base[c.row] = max(base[c.row], bl)
 				below[c.row] = max(below[c.row], natural-bl)
 			}
@@ -645,7 +642,11 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 		g := tg.groups[i]
 		r.W, r.H = innerW, rowH[i]
 		r.Lines, r.Baseline, r.LastBaseline = nil, -1, -1
-		r.rel[0], r.rel[1] = relOffset(r, innerW, -1)
+		in := float32(-1)
+		if g != nil {
+			in = saidHeight(g)
+		}
+		r.rel[0], r.rel[1] = relOffset(r, innerW, in)
 		if g == nil {
 			r.X, r.Y = gx+hs, gy+rowY[i]
 			continue
@@ -706,12 +707,8 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 		case "bottom":
 			off = free
 		case "baseline":
-			if c.rs == 1 && base[c.row] >= 0 {
-				bl := cb.Baseline
-				if bl < 0 {
-					bl = cb.B[0] + cb.P[0] + c.natural
-				}
-				off = base[c.row] - bl
+			if c.rs == 1 && base[c.row] >= 0 && cb.Baseline >= 0 {
+				off = base[c.row] - cb.Baseline
 			}
 		}
 		if off > 0 {
@@ -730,13 +727,16 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 			cb.X = innerW - cb.X - cb.W
 		}
 		cb.Y = rowY[c.row] - rowY[c.row]
+		if cb.Style.Position == "relative" {
+			cb.rel[0], cb.rel[1] = relOffset(cb, innerW, saidHeight(tg.rows[c.row]))
+		}
 		// The first row's: its cells' aligned by theirs, or else the bottom
 		// of what's in them.
 		if c.row == 0 {
 			if valign(cb) == "baseline" && base[0] >= 0 && cb.Baseline >= 0 {
 				b.Baseline = gy + rowY[0] + base[0]
 				based = true
-			} else if !based {
+			} else if !based && (c.rs == 1 || nr == 1) {
 				b.Baseline = max(b.Baseline, gy+rowY[0]+cb.H-cb.P[2]-cb.B[2])
 			}
 		}
@@ -782,6 +782,15 @@ func hasRows(g *Box) bool {
 		}
 	}
 	return false
+}
+
+// saidHeight is the height a table's part says it has, which percentages of
+// how far what's in it is moved are of, however tall it gets (-1: none).
+func saidHeight(b *Box) float32 {
+	if h := b.Style.Height; h.Kind == style.Fixed && !h.HasPct() {
+		return h.Px
+	}
+	return -1
 }
 
 // valign is a cell's vertical alignment: top, middle, bottom or

@@ -928,10 +928,25 @@ func (pt *painter) root() {
 			}
 		}
 		if back := pt.pg.Backdrop(n); back != nil && !pt.gone(b) {
-			pt.stacking(back)
+			pt.turned(back, func() { pt.stacking(back) })
 		}
-		pt.stacking(b)
+		pt.turned(b, func() { pt.stacking(b) })
 	}
+}
+
+// turned runs f as the vertical flows b is in turn it: it's painted apart
+// from them, but laid out in them.
+func (pt *painter) turned(b *Box, f func()) {
+	v := turnedBlock(b)
+	if v == nil {
+		f()
+		return
+	}
+	pt.turned(v, func() {
+		done := pt.effects(v)
+		f()
+		done()
+	})
 }
 
 // topBox is n's box if n is in the top layer (not the root's: that's

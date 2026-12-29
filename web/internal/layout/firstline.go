@@ -68,11 +68,11 @@ func onLine(kids []*Box, in *Box, c *style.Computed, deco []Deco, tree map[*Box]
 		n.Parent = in
 		switch {
 		case k.Kind != Inline:
-			n.Style = in.Style
+			n.Style = heirOf(k, in)
 		case k.Pseudo == "first-letter":
 			n.Style = c.LetterIn(in.Style)
 		case k.Node != nil && style.Of(k.Node) != nil:
-			n.Style = style.Of(k.Node).In(in.Style, k.Pseudo)
+			n.Style = style.Of(k.Node).In(heirOf(k, in), k.Pseudo)
 		default:
 			s := *k.Style
 			s.Inherited = in.Style.Inherited
@@ -91,6 +91,26 @@ func onLine(kids []*Box, in *Box, c *style.Computed, deco []Deco, tree map[*Box]
 		tree[&n] = k
 	}
 	return out
+}
+
+// heirOf is what k, in box in on a ::first-line, inherits from: in, or the
+// elements without boxes between them, as they are there.
+func heirOf(k, in *Box) *style.Style {
+	var es []*style.Computed
+	if k.Node != nil && k.Pseudo == "" {
+		for p := k.Node.Parent; p != nil && p != in.Node; p = p.Parent {
+			c := style.Of(p)
+			if c == nil || c.Display.Kind != style.DisplayContents {
+				break
+			}
+			es = append(es, c)
+		}
+	}
+	s := in.Style
+	for i := len(es) - 1; i >= 0; i-- {
+		s = es[i].In(s, "")
+	}
+	return s
 }
 
 // lookFirst gives ln, built of f, a first line's content, the tree's

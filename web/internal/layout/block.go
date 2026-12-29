@@ -626,7 +626,7 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 	isRoot := bfcRoot(b, root)
 	var bx float32
 	beside := func(float32) (float32, float32) { return 0, b.W }
-	if b.Marker != nil && fc != nil && len(fc.list) > 0 {
+	if b.Marker != nil && !isRoot && fc != nil && len(fc.list) > 0 { // (a root's box is beside them itself)
 		had, ox, oy := &floats{list: fc.list[:len(fc.list):len(fc.list)]}, cx+b.M[3], by
 		beside = func(y float32) (float32, float32) {
 			x0, x1 := had.lineBand(oy+y, 0, ox, ox+b.W)
@@ -1009,7 +1009,7 @@ func (b *Box) passBaselines() {
 			switch b.lineUp = c.LastBaseline - c.lineBase(); {
 			case isFlex(c) || isGrid(c):
 			case scrolls(c):
-				b.lineUp = c.LastBaseline - c.H
+				b.lineUp = c.LastBaseline - c.H - c.M[2] // (its margins' edge)
 			}
 		}
 	}
