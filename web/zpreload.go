@@ -105,7 +105,7 @@ func (e *scriptEnv) startHint(rel string, attr func(string) string, given func(s
 	cors, cred := given("crossorigin"), strings.EqualFold(strings.TrimSpace(attr("crossorigin")), "use-credentials")
 	nonce := attr("nonce")
 	if n != nil {
-		nonce = n.Nonce()
+		nonce = policyNonce(n)
 	}
 	allowed := func(kind string) bool {
 		if len(e.csp) == 0 {
@@ -148,8 +148,8 @@ func (e *scriptEnv) startHint(rel string, attr func(string) string, given func(s
 	}
 	switch rel {
 	case "prefetch":
-		if !allowed("prefetch-src") {
-			return refusedHint
+		if !e.prefetchOK(u) {
+			req.refused = errPolicy
 		}
 		req.Header.Set("Sec-Purpose", "prefetch")
 		return kept(false)

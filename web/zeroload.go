@@ -762,6 +762,7 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 		}
 	}
 	if dest == "iframe" {
+		z.reportAncestors(r.Header, r.URL, o.ancestors, r.Status, referrerFor(req.Referrer, r.URL, req.ReferrerPolicy))
 		if why := frameRefused(r.Header, r.URL, o.ancestors); why != "" {
 			return nil, &frameRefusal{site: r.URL.Host, why: why}
 		}
@@ -786,7 +787,7 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 	finish := func(d *zeroDoc, err error) (*zeroDoc, error) {
 		if d != nil {
 			d.referrer = ref
-			d.csp = sheets.csp
+			d.csp, d.ends = sheets.csp, reportEndpoints(r.Header)
 			z.docMeta(d)
 		}
 		return d, err

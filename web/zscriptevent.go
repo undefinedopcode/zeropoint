@@ -694,7 +694,7 @@ func (e *scriptEnv) attrHandler(n *dom.Node, typ string) js.Value {
 	if e.inTemplate(n) || win == nil || win.z.host != nil && win.gone() {
 		return js.Undefined // (no script runs in a document with no window)
 	}
-	if !e.cspAttrOK(n, src) {
+	if !e.handlerOK(n, "on"+typ, src) {
 		return js.Undefined
 	}
 	// (Compiled once: reading the property gives the same function each

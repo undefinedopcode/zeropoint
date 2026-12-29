@@ -29,7 +29,7 @@ setTimeout("log.push('timer string ran')", 0);
 		heads: map[string]http.Header{"https://e.com/": h}}
 	z := scripted(t, s, "https://e.com/")
 	eval(t, z, `b.click()`)
-	waitJS(t, z, `log.filter(function (x) { return x.indexOf("violation") === 0; }).length >= 6`)
+	waitJS(t, z, `log.filter(function (x) { return x.indexOf("violation") === 0; }).length >= 7`)
 	got := eval(t, z, `log.filter(function (x) { return x.indexOf("violation") !== 0; }).join()`)
 	if got != "hashed,same origin,EvalError,EvalError" {
 		t.Errorf("ran: %s", got)
@@ -38,6 +38,7 @@ setTimeout("log.push('timer string ran')", 0);
 	want := `violation script-src eval enforce true
 violation script-src eval enforce true
 violation script-src eval enforce true
+violation script-src-attr inline enforce true
 violation script-src-attr inline enforce true
 violation script-src-elem https://other.test/x.js enforce true
 violation script-src-elem inline enforce true`

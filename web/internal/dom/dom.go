@@ -1426,9 +1426,12 @@ func (d *Document) HideNoncesIn(n *Node) {
 			return true
 		}
 		if v := c.Attr("nonce"); v != "" {
-			v = c.Nonce()
+			// (noted first: what hears of the attribute asks for it)
+			if d.Nonces == nil {
+				d.Nonces = map[*Node][2]string{}
+			}
+			d.Nonces[c] = [2]string{c.Nonce(), ""}
 			c.SetAttr("nonce", "")
-			c.SetNonce(v)
 		}
 		return true
 	})

@@ -117,7 +117,15 @@ type File struct {
 	// origin is an eval's or a Function's code's: where it was made
 	// ("eval at f (app.js:1:2)"), for its stacks.
 	origin string
+	// sourceURL is the name a "//# sourceURL=" comment gives it.
+	sourceURL string
 }
+
+// SourceURL is the name the source gives itself ("" if none).
+func (fl *File) SourceURL() string { return fl.sourceURL }
+
+// SetSourceURL notes that name.
+func (fl *File) SetSourceURL(s string) { fl.sourceURL = s }
 
 // SetOrigin says the source is eval's or a Function's, made where
 // origin says ("eval at f (app.js:1:2)").

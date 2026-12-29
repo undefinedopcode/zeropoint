@@ -55,7 +55,7 @@ func styleURLOK(list []string, u, self *url.URL, nonce string) bool {
 // for a page at self; base is what its addresses are relative to.
 func checkStyles(ps []*cspPolicy, n *dom.Node, self, base *url.URL) []styleCheck {
 	var out []styleCheck
-	nonce := n.Nonce()
+	nonce := policyNonce(n)
 	switch {
 	case n.Tag == "style" && n.Type == dom.ElementNode:
 		if t := strings.TrimSpace(n.Attr("type")); t != "" && !strings.EqualFold(t, "text/css") {

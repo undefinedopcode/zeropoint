@@ -491,6 +491,7 @@ func NewZero(o ZeroOptions) *Zero {
 var _ Engine = (*Zero)(nil)
 
 type zeroDoc struct {
+	ends     map[string]string          // its Reporting-Endpoints
 	boxes    *boxes                     // the sandboxes it's in (nil: not shown yet)
 	pol      atomic.Pointer[pagePolicy] // its policies now, for any goroutine (cspload.go)
 	printed  bool                       // it's heard beforeprint, and not afterprint yet

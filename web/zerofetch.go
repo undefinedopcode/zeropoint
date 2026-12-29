@@ -32,7 +32,10 @@ func (ff *frameFetcher) Fetch(ctx context.Context, r *Request) (*Response, error
 	}
 	rec := ff.z.recordNet(r)
 	l, timed := ff.z.timed(r)
-	resp, err := ff.fetch(ctx, r)
+	resp, err := (*Response)(nil), r.refused
+	if err == nil {
+		resp, err = ff.fetch(ctx, r)
+	}
 	if timed != nil {
 		l.timing(timed, resp, err)
 	}
@@ -106,7 +109,16 @@ func (z *Zero) baseFetcher() Fetcher {
 // netFetcher is the engine's NetFetcher, if it fetches with one (its
 // cookies, user agent and languages).
 func (z *Zero) netFetcher() *NetFetcher {
-	nf, _ := z.baseFetcher().(*NetFetcher)
+	f := z.baseFetcher()
+	for {
+		// (an app's own over it may say what it's over)
+		u, ok := f.(interface{ Unwrap() Fetcher })
+		if !ok {
+			break
+		}
+		f = u.Unwrap()
+	}
+	nf, _ := f.(*NetFetcher)
 	return nf
 }
 

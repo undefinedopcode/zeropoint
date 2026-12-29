@@ -229,7 +229,7 @@ func (e *scriptEnv) jsURLOK(link string) (string, bool) {
 			return "", false
 		}
 	}
-	return link, e.cspAttrOK(nil, "javascript:"+jsURLSource(link))
+	return link, e.cspLinkOK("javascript:" + jsURLSource(link))
 }
 
 // orEmpty is v, null as the empty string ([LegacyNullToEmptyString]).

@@ -1096,7 +1096,24 @@ func (self *_parser) parseProgram() *ast.Program {
 		File:            self.file,
 	}
 	self.file.SetSourceMap(self.parseSourceMap())
+	self.file.SetSourceURL(sourceURL(self.str))
 	return prg
+}
+
+// sourceURL is the name the source gives itself in a comment, as browsers
+// take it: "//# sourceURL=app.js", at its end.
+func sourceURL(src string) string {
+	src = src[max(len(src)-4096, 0):]
+	i := strings.LastIndex(src, "//# sourceURL=")
+	if i < 0 {
+		return ""
+	}
+	name, _, _ := strings.Cut(src[i+len("//# sourceURL="):], "\n")
+	name = strings.TrimSpace(name)
+	if strings.ContainsAny(name, " \t\"'") {
+		return "" // (V8's rule)
+	}
+	return name
 }
 
 func extractSourceMapLine(str string) string {

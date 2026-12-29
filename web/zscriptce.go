@@ -120,6 +120,9 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 	d.AttrChanged = func(n *dom.Node, name, old string, had bool) {
 		if strings.HasPrefix(name, "on") {
 			e.handlerAttr(n, name[2:], had)
+			if len(e.csp) > 0 && handlerAttrs[name] && n.HasAttr(name) {
+				e.handlerOK(n, name, n.Attr(name))
+			}
 		}
 		if name == "style" && len(e.csp) > 0 {
 			if e.cssom {

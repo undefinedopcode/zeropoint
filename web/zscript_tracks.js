@@ -772,7 +772,10 @@
       }
       if (url === null || src === "") { fail(); return; }
       var opts = cors === null ? { mode: "same-origin", credentials: "same-origin" } : { mode: "cors", credentials: cors === "use-credentials" ? "include" : "same-origin" };
-      fetch.call(g, url, opts).then(function (r) {
+      host.forTrack(true);
+      var got;
+      try { got = fetch.call(g, url, opts); } finally { host.forTrack(false); }
+      got.then(function (r) {
         if (!r.ok) throw new Error("status");
         return responseText.call(r);
       }).then(function (text) {

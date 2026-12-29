@@ -197,31 +197,34 @@ type scriptEnv struct {
 	// attrFns are on<type> attributes compiled (attrHandler).
 	attrFns map[*dom.Node]map[string]attrFn
 	// animObj makes the object an animation event's animation is.
-	animObj   js.Value
-	progObj   js.Value // tells scripts the scroll timelines moved
-	progMoved bool
-	animTick  js.Value       // (onFrame's)
-	types     map[string]int // listeners by event type (to skip dispatching)
-	timers    map[int]*jsTimer
-	timerID   int
-	timerNest int // how many timers deep what runs was set
-	rafs      []rafCall
-	events    eventTiming
-	longFn    js.Value    // told of long tasks
-	frame     frameNote   // the frame under way (zlongframe.go)
-	printLate bool        // window.print waits for the page to have loaded
-	mqls      []*mediaRef // the MediaQueryLists with change listeners
-	rafID     int
-	svgUsing  int         // how many <use>s deep a bounding box is being worked out
-	svgText   svgTextKept // the last <text> laid out for a script
-	running   *dom.Node   // the <script> running (document.currentScript)
-	ran       map[*dom.Node]bool
-	linkURLs  map[*dom.Node]*linkLoad    // the sheet each stylesheet <link> last loaded
-	csp       []*cspPolicy               // the document's Content Security Policies (csp.go)
-	bases     map[*dom.Document]baseMemo // documents' base URLs, while their trees are unchanged
-	inOrder   []*orderedRun              // inserted scripts that run in order (async false), waiting
-	parsing   bool                       // the page's own scripts are running (document.write works)
-	ready     string
+	animObj      js.Value
+	progObj      js.Value // tells scripts the scroll timelines moved
+	progMoved    bool
+	animTick     js.Value       // (onFrame's)
+	types        map[string]int // listeners by event type (to skip dispatching)
+	timers       map[int]*jsTimer
+	timerID      int
+	timerNest    int // how many timers deep what runs was set
+	rafs         []rafCall
+	events       eventTiming
+	longFn       js.Value    // told of long tasks
+	frame        frameNote   // the frame under way (zlongframe.go)
+	printLate    bool        // window.print waits for the page to have loaded
+	mqls         []*mediaRef // the MediaQueryLists with change listeners
+	rafID        int
+	svgUsing     int         // how many <use>s deep a bounding box is being worked out
+	svgText      svgTextKept // the last <text> laid out for a script
+	running      *dom.Node   // the <script> running (document.currentScript)
+	ran          map[*dom.Node]bool
+	linkURLs     map[*dom.Node]*linkLoad              // the sheet each stylesheet <link> last loaded
+	handlersSeen map[*dom.Node]map[string]handlerSeen // what its policy said of event handler attributes
+	trackFetch   bool                                 // a text track is being fetched
+	cspSent      map[string]bool                      // the reports of violations sent, which aren't again
+	csp          []*cspPolicy                         // the document's Content Security Policies (csp.go)
+	bases        map[*dom.Document]baseMemo           // documents' base URLs, while their trees are unchanged
+	inOrder      []*orderedRun                        // inserted scripts that run in order (async false), waiting
+	parsing      bool                                 // the page's own scripts are running (document.write works)
+	ready        string
 	// milestones are when the document's loading reached each point
 	// (Navigation Timing's dom* and loadEvent*), in page time.
 	milestones map[string]float64
@@ -436,7 +439,6 @@ type listener struct {
 }
 
 type jsTimer struct {
-	refused  bool // a string the page's CSP refused (when it was set)
 	fn       js.Value
 	args     []js.Value
 	interval time.Duration
@@ -1345,6 +1347,18 @@ func (e *scriptEnv) met(n *dom.Node, live bool) {
 			}
 		}
 	}
+	if len(e.csp) > 0 {
+		for _, a := range n.Attrs {
+			if strings.HasPrefix(a.Name, "on") && handlerAttrs[a.Name] {
+				if live {
+					e.handlerOK(n, a.Name, a.Value)
+				} else if ok, vs := e.cspAttr(a.Value); len(vs) > 0 {
+					e.noteHandler(n, a.Name, a.Value, ok)
+					next(&scriptSource{n: n, note: func() { e.cspReport(vs, n, "execute inline event handler") }})
+				}
+			}
+		}
+	}
 	switch {
 	case n.Is(atom.Link):
 		if rel := hintOf(strings.Fields(strings.ToLower(n.Attr("rel")))); rel != "" {
@@ -1721,7 +1735,9 @@ func (e *scriptEnv) setTimer(fn js.Value, ms float64, args []js.Value, repeat bo
 	}
 	t := &jsTimer{fn: fn, args: args, interval: d, repeat: repeat, id: id, nest: e.timerNest + 1}
 	if s, ok := fn.Export().(string); ok {
-		t.refused = e.cspUnsafeEval(s) != nil
+		if e.cspUnsafeEval(s) != nil {
+			return 0
+		}
 	}
 	e.timers[id] = t
 	e.arm(id, t)
@@ -1859,9 +1875,7 @@ func (e *scriptEnv) runTimer(t *jsTimer) {
 	was := e.timerNest
 	e.timerNest = t.nest
 	if s, ok := t.fn.Export().(string); ok {
-		if !t.refused {
-			e.run("a timer", s)
-		}
+		e.run("a timer", s)
 	} else {
 		e.timeScript("user-callback", func() string {
 			if t.repeat {

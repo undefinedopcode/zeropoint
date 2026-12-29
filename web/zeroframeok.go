@@ -34,8 +34,7 @@ func frameRefused(h http.Header, u *url.URL, ancestors []*url.URL) string {
 				}
 				csp = true
 				for _, a := range ancestors {
-					// (their origins, which no source with a path is)
-					if !sourceMatches(f[1:], &url.URL{Scheme: a.Scheme, Host: a.Host}, u) {
+					if !ancestorOK(f[1:], a, u) {
 						return "frame-ancestors " + strings.Join(f[1:], " ")
 					}
 				}

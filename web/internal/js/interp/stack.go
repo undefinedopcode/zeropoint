@@ -274,6 +274,9 @@ func (rt *Runtime) frame(p pcAt) StackFrame {
 		} else if f.Script || f.Mod != nil {
 			name = ""
 		}
+		if s := f.File.SourceURL(); s != "" {
+			sf.File, sf.ScriptName = s, s
+		}
 	}
 	sf.FuncName = name
 	o := object.Of(p.this)
@@ -356,6 +359,9 @@ func (rt *Runtime) evalOrigin() string {
 	f := fr.f
 	sf := rt.frame(pcAt{f: f, pc: fr.pc - 1, this: fr.this, fn: fr.fn})
 	loc := sf.File
+	if f.File != nil && f.File.Origin() != "" && f.File.SourceURL() != "" {
+		return "eval at <anonymous> (" + loc + ")"
+	}
 	if f.File != nil && f.File.Origin() == "" {
 		pos := f.File.Unshifted(f.Position(int(fr.pc - 1)))
 		loc += ":" + strconv.Itoa(pos.Line) + ":" + strconv.Itoa(pos.Column)

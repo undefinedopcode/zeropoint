@@ -29,8 +29,9 @@ import (
 // cspPolicy is one policy: its directives, by (lowercased) name.
 type cspPolicy struct {
 	dirs   map[string][]string
-	report bool   // report-only
-	raw    string // as written
+	report bool              // report-only
+	raw    string            // as written
+	ends   map[string]string // where its response's Reporting-Endpoints has reports go
 }
 
 // parseCSP parses a serialized policy list (policies split by commas).
@@ -109,6 +110,13 @@ func headerCSP(h http.Header) []*cspPolicy {
 	}
 	for _, v := range h.Values("Content-Security-Policy-Report-Only") {
 		out = append(out, parseCSP(v, true, false)...)
+	}
+	if len(out) > 0 {
+		if ends := reportEndpoints(h); ends != nil {
+			for _, p := range out {
+				p.ends = ends
+			}
+		}
 	}
 	return out
 }
@@ -294,9 +302,18 @@ func (e *scriptEnv) connectOK(u *url.URL) bool {
 	if len(e.csp) == 0 || u == nil {
 		return true
 	}
-	ok, vs := e.cspCheck(func(l []string) bool { return sourceMatches(l, u, e.d.url) }, "connect-src", reportedURL(u), "")
+	ok, vs := e.cspCheck(func(l []string) bool { return sourceMatches(l, u, e.d.url) }, e.fetchKind(), reportedURL(u), "")
 	e.cspReport(vs, nil, "connect to '"+u.String()+"'")
 	return ok
+}
+
+// fetchKind is the directive that governs what's being fetched: a text
+// track's is media's.
+func (e *scriptEnv) fetchKind() string {
+	if e.trackFetch {
+		return "media-src"
+	}
+	return "connect-src"
 }
 
 // reportedURL is u as reports tell of it.
@@ -337,6 +354,10 @@ func (e *scriptEnv) cspTelling(vs []cspViolation, target *dom.Node, what string)
 	}
 	file, line, col := "", 0, 0
 	for _, f := range e.vm.CaptureStack(8) {
+		if f.IsEval && f.Line > 0 && !strings.Contains(f.File, ":") {
+			line, col = f.Line, f.Col // (code that gave itself a name, no URL)
+			break
+		}
 		if strings.Contains(f.File, ":") && f.Line > 0 { // (else one of ours)
 			if file, line, col = e.errorFile(f.File), f.Line, f.Col; strings.HasPrefix(f.File, "eval at ") {
 				file = f.ScriptName
@@ -344,7 +365,14 @@ func (e *scriptEnv) cspTelling(vs []cspViolation, target *dom.Node, what string)
 			break
 		}
 	}
+	if line == 0 && target != nil && e.d != nil && e.d.dom != nil {
+		// (the page's own script: where it is there)
+		if at := e.d.dom.ScriptPos[target]; at[0] > 0 {
+			file, line, col = page, at[0], at[1]
+		}
+	}
 	if u, err := url.Parse(file); err == nil && file != "" {
+		u.RawQuery, u.ForceQuery = "", false // (Chrome's leaves out a script's query)
 		file = reportedURL(u)
 	}
 	return func() {
@@ -357,8 +385,11 @@ func (e *scriptEnv) cspTelling(vs []cspViolation, target *dom.Node, what string)
 		}
 		for _, v := range vs {
 			sample := v.sample
+			if !v.clipped && !hasKeyword(v.p.dirs[v.directive], "'report-sample'") {
+				sample = "" // (not asked for)
+			}
 			if len(sample) > 40 && !v.clipped {
-				sample = sample[:40]
+				sample = clip16(sample, 40)
 			}
 			disposition := "enforce"
 			if v.p.report {
@@ -369,6 +400,12 @@ func (e *scriptEnv) cspTelling(vs []cspViolation, target *dom.Node, what string)
 				"effectiveDirective": v.effective, "originalPolicy": v.p.raw, "sourceFile": file, "sample": sample,
 				"disposition": disposition, "statusCode": float64(status), "lineNumber": float64(line), "columnNumber": float64(col),
 			}
+			tell := &violationReport{Page: page, Referrer: e.d.referrer, Blocked: v.blocked, Effective: v.effective, Policy: v.p.raw,
+				File: file, Sample: sample, Disposition: disposition, Line: line, Col: col, Status: status}
+			if e.cspSent == nil {
+				e.cspSent = map[string]bool{}
+			}
+			e.z.sendViolation(v.p, tell, e.d.url, e.d.ends, e.cspSent)
 			if e.worker != nil {
 				e.call(e.selfCSPFn, js.Undefined, e.vm.ToValue(init))
 				continue
@@ -393,7 +430,7 @@ func (e *scriptEnv) cspScript(n *dom.Node, src, text string, parser bool) (bool,
 	if len(e.csp) == 0 {
 		return true, func() {}
 	}
-	nonce := n.Nonce()
+	nonce := policyNonce(n)
 	// ('strict-dynamic': what a script trusted inserts is trusted too)
 	dynamic := func(l []string) bool { return !parser && hasKeyword(l, "'strict-dynamic'") }
 	if src == "" {
@@ -421,24 +458,62 @@ func (e *scriptEnv) cspSheetOK(n *dom.Node, src string) bool {
 	if err != nil {
 		return false
 	}
-	nonce := n.Nonce()
+	nonce := policyNonce(n)
 	ok, vs := e.cspCheck(func(l []string) bool { return styleURLOK(l, u, e.d.url, nonce) }, "style-src-elem", src, "")
 	e.cspReport(vs, n, "load the stylesheet '"+src+"'")
 	return ok
 }
 
-// cspAttrOK says whether an event handler attribute (or a javascript:
-// URL, n nil) may run.
-func (e *scriptEnv) cspAttrOK(n *dom.Node, text string) bool {
+// cspLinkOK says whether a javascript: URL, text, may run.
+func (e *scriptEnv) cspLinkOK(text string) bool {
 	if len(e.csp) == 0 {
 		return true
 	}
-	kind, what := "script-src-attr", "execute inline event handler"
-	if n == nil {
-		kind, what = "script-src-elem", "run the JavaScript URL"
+	ok, vs := e.cspCheck(func(l []string) bool { return inlineOK(l, "", text, true) }, "script-src-elem", "inline", text)
+	e.cspReport(vs, nil, "run the JavaScript URL")
+	return ok
+}
+
+// cspAttr says whether an event handler attribute may be text, and what
+// it violates.
+func (e *scriptEnv) cspAttr(text string) (bool, []cspViolation) {
+	return e.cspCheck(func(l []string) bool { return inlineOK(l, "", text, true) }, "script-src-attr", "inline", text)
+}
+
+// handlerSeen is an event handler attribute the page's policy was asked
+// about: as it was set, and what it said.
+type handlerSeen struct {
+	text string
+	ok   bool
+}
+
+// noteHandler keeps what was said of n's attribute name.
+func (e *scriptEnv) noteHandler(n *dom.Node, name, text string, ok bool) {
+	if e.handlersSeen[n] == nil {
+		if e.handlersSeen == nil {
+			e.handlersSeen = map[*dom.Node]map[string]handlerSeen{}
+		}
+		e.handlersSeen[n] = map[string]handlerSeen{}
 	}
-	ok, vs := e.cspCheck(func(l []string) bool { return inlineOK(l, "", text, true) }, kind, "inline", text)
-	e.cspReport(vs, n, what)
+	e.handlersSeen[n][name] = handlerSeen{text, ok}
+}
+
+// handlerOK says whether n's event handler attribute name, now text, may
+// be one: asked (and told of, if not) once, as it's set.
+func (e *scriptEnv) handlerOK(n *dom.Node, name, text string) bool {
+	if len(e.csp) == 0 {
+		return true
+	}
+	if h, ok := e.handlersSeen[n][name]; ok && h.text == text {
+		return h.ok
+	}
+	ok, vs := e.cspAttr(text)
+	if len(vs) > 0 {
+		e.noteHandler(n, name, text, ok)
+		e.cspReport(vs, n, "execute inline event handler")
+	} else {
+		delete(e.handlersSeen[n], name)
+	}
 	return ok
 }
 
@@ -542,4 +617,24 @@ func metaCSP(n *dom.Node) (string, bool) {
 		}
 	}
 	return n.Attr("content"), in && n.HasAttr("content")
+}
+
+// policyNonce is the nonce element n is let by: none if it has "<script",
+// "<style" or "<link" among its attributes, as one whose tag wasn't closed has
+// (what was put in the page before a script would have its nonce).
+func policyNonce(n *dom.Node) string {
+	v := strings.Trim(n.Nonce(), " \t\n\f\r")
+	if v == "" {
+		return ""
+	}
+	for _, a := range n.Attrs {
+		for _, s := range []string{a.Name, a.Value} {
+			if strings.Contains(s, "<") {
+				if s = strings.ToLower(s); strings.Contains(s, "<script") || strings.Contains(s, "<style") || strings.Contains(s, "<link") {
+					return ""
+				}
+			}
+		}
+	}
+	return v
 }

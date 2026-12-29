@@ -1049,9 +1049,9 @@ func (e *scriptEnv) request(req hostRequest, body []byte) (*hostReply, []byte, e
 // connectHop is what says whether a request to u may be redirected on, by
 // the policies e has now (any goroutine).
 func (e *scriptEnv) connectHop(u *url.URL) func(*url.URL) error {
-	ps, self := e.csp, e.d.url
+	ps, self, kind := e.csp, e.d.url, e.fetchKind()
 	return func(to *url.URL) error {
-		ok, vs := checkCSP(ps, func(l []string) bool { return originMatches(l, to, self) }, "connect-src", reportedURL(u), "")
+		ok, vs := checkCSP(ps, func(l []string) bool { return originMatches(l, to, self) }, kind, reportedURL(u), "")
 		if len(vs) > 0 {
 			e.post(func() { e.cspReport(vs, nil, "connect to '"+to.String()+"'") })
 		}

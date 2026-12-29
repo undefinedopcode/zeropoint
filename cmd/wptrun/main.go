@@ -540,6 +540,9 @@ type reportFetcher struct {
 	authn *testAuthn
 }
 
+// Unwrap lets the page have the cookies of what it's over.
+func (f reportFetcher) Unwrap() web.Fetcher { return f.Fetcher }
+
 // testInput is the engine testdriver's clicks and keys go to (set once
 // it's made).
 // systemSpeech is the system's speech synthesizer (Piper), if any.

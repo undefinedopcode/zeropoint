@@ -44,10 +44,11 @@ func (f FetcherFunc) Fetch(ctx context.Context, r *Request) (*Response, error) {
 
 // Request is something to fetch.
 type Request struct {
-	URL    *url.URL
-	Method string // "" is GET
-	Header http.Header
-	Body   io.Reader
+	refused error // it isn't to be sent, for this
+	URL     *url.URL
+	Method  string // "" is GET
+	Header  http.Header
+	Body    io.Reader
 	// Referrer is the page asking for it, if any.
 	Referrer *url.URL
 	// Anonymous sends no cookies and keeps none it's sent (a script's

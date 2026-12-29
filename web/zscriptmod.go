@@ -277,7 +277,7 @@ type fetchOpts struct {
 // scriptOpts are <script> n's.
 func scriptOpts(n *dom.Node) fetchOpts {
 	cred, cors := imgCORS(n)
-	return fetchOpts{cors: cors, credentials: cred, policy: parseReferrerPolicy([]string{n.Attr("referrerpolicy")}), integrity: n.Attr("integrity"), nonce: n.Nonce()}
+	return fetchOpts{cors: cors, credentials: cred, policy: parseReferrerPolicy([]string{n.Attr("referrerpolicy")}), integrity: n.Attr("integrity"), nonce: policyNonce(n)}
 }
 
 // moduleDirective is the directive a module of type typ loads under.
