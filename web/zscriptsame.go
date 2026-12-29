@@ -249,7 +249,7 @@ func (z *Zero) blankNow(base string) {
 	}
 	z.mu.Lock()
 	z.setDoc(d)
-	d.initial = !z.hadPage
+	d.initial, d.blank = !z.hadPage, true
 	z.loading = false
 	z.hist.Push("about:blank") // (its URL; its origin and base URL are base's)
 	if e, ok := z.hist.Current(); ok {
@@ -309,8 +309,8 @@ func (e *scriptEnv) frameDocument(x *Zero) js.Value {
 	if x == nil || !e.sameOrigin(x) {
 		return js.Null
 	}
-	if x.js != nil && !x.js.closed {
-		return e.wrap(x.js.d.dom.Root)
+	if xe := x.reached(); xe != nil {
+		return e.wrap(xe.d.dom.Root)
 	}
 	if x.cur != nil {
 		return e.wrap(x.cur.dom.Root)

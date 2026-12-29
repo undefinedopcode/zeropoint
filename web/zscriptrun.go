@@ -233,7 +233,7 @@ func (e *scriptEnv) runScript(s *scriptSource) {
 			e.z.framesUpdate(true)
 		}
 		if blankIframe(s.n) && s.n.Connected() {
-			e.fireOn(s.n, "load", false)
+			e.blankLoaded(s.n)
 		}
 		return
 	}

@@ -634,6 +634,9 @@ func (z *Zero) pageURL() *url.URL {
 	if z.js != nil && !z.js.closed && z.js.d != z.cur {
 		return z.js.d.url // its scripts run before it's laid out (a frame's first document)
 	}
+	if z.jsDue != nil {
+		return z.jsDue.url
+	}
 	if z.cur != nil {
 		return z.cur.url
 	}

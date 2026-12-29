@@ -11,7 +11,7 @@ import (
 func TestAgents(t *testing.T) {
 	z := framed(t, map[string]string{
 		"https://a.com/": `<!doctype html><body><script>
-var f = document.createElement("iframe"); f.id = "made"; document.body.appendChild(f);
+var f = document.createElement("iframe"); f.id = "made"; document.body.appendChild(f); f.contentWindow.x = 1;
 </script><iframe id=same src="/inner"></iframe><iframe id=other src="https://b.com/"></iframe><iframe id=box sandbox="allow-scripts" srcdoc="<p>boxed"></iframe>`,
 		"https://a.com/inner": `<!doctype html><p>inner`,
 		"https://b.com/":      `<!doctype html><p>b`,
@@ -42,6 +42,37 @@ var f = document.createElement("iframe"); f.id = "made"; document.body.appendChi
 	}
 	if len(top.agent.envs) != 3 {
 		t.Errorf("the page's agent has %d windows, want 3", len(top.agent.envs))
+	}
+}
+
+// A blank frame has no scripting till a script reaches into it; then
+// it's there at once, and what's put on it stays.
+func TestBlankFrameWaits(t *testing.T) {
+	z := framed(t, map[string]string{
+		"https://a.com/":      `<!doctype html><body><iframe id=f></iframe><iframe id=g></iframe><iframe id=h src="/inner"></iframe>`,
+		"https://a.com/inner": `<!doctype html><p>inner`,
+	})
+	z.Settle(testText, 800, 600, 2*time.Second)
+	begun := func() (n int) {
+		for _, f := range z.frames {
+			if f.child.liveScripts() != nil {
+				n++
+			}
+		}
+		return n
+	}
+	if n := begun(); n != 1 {
+		t.Errorf("%d frames have scripting, want 1", n)
+	}
+	if got := eval(t, z, `[length, document.readyState, frames[0] === f.contentWindow].join()`); got != "3,complete,true" {
+		t.Errorf("the page has %s", got)
+	}
+	if got := eval(t, z, `f.contentWindow.x = 5; var e = g.contentDocument.createElement("p"); g.contentDocument.body.append(e);
+[f.contentWindow.x, f.contentDocument.URL, f.contentDocument.readyState, f.contentWindow.parent === window, e.ownerDocument.defaultView === g.contentWindow, g.contentDocument.body.innerHTML].join()`); got != "5,about:blank,complete,true,true,<p></p>" {
+		t.Errorf("reached: %s", got)
+	}
+	if n := begun(); n != 3 {
+		t.Errorf("%d frames have scripting once reached, want 3", n)
 	}
 }
 
@@ -126,5 +157,49 @@ return r.join();
 })()`)
 	if got != "true,true,true,true,true,true,true,true,true,true" {
 		t.Errorf("got %s", got)
+	}
+}
+
+// Where a script sends a frame that's loading goes instead of what was,
+// and takes the first blank's place in the history; a frame's name
+// doesn't hide what windows have.
+func TestFrameSentElsewhere(t *testing.T) {
+	z := framed(t, map[string]string{
+		"https://a.com/":    `<!doctype html><body><iframe name=constructor src="/b" hidden></iframe><script>frames[0].location.assign("/c?1")</script>`,
+		"https://a.com/b":   `<!doctype html><p>b`,
+		"https://a.com/c?1": `<!doctype html><p>c`,
+	})
+	z.Settle(testText, 800, 600, 2*time.Second)
+	if got := eval(t, z, `[frames[0].location.pathname, history.length, window.constructor === Window].join()`); got != "/c,1,true" {
+		t.Errorf("got %s", got)
+	}
+}
+
+// A form sent as a link is clicked gives way to the link.
+func TestLinkOverSubmit(t *testing.T) {
+	z := framed(t, map[string]string{
+		"https://a.com/": `<!doctype html><body><iframe name=test></iframe><form target=test action="/click"><input name=q></form>
+<a target=test onclick="document.forms[0].submit()" href="/href">x</a><script>document.links[0].click()</script>`,
+		"https://a.com/click?q=": `<!doctype html><p>c`,
+		"https://a.com/href":     `<!doctype html><p>h`,
+	})
+	z.Settle(testText, 800, 600, 2*time.Second)
+	if got := eval(t, z, `frames[0].location.pathname`); got != "/href" {
+		t.Errorf("the frame's at %s", got)
+	}
+}
+
+// A form in a frame just made is sent, laid out or not.
+func TestSubmitInNewFrame(t *testing.T) {
+	z := framed(t, map[string]string{
+		"https://a.com/": `<!doctype html><body><script>
+var i = document.createElement("iframe"); document.body.append(i);
+var f = i.contentDocument.createElement("form"); f.action = "/c"; f.innerHTML = "<input name=q value=1>";
+i.contentDocument.body.append(f); f.submit();</script>`,
+		"https://a.com/c?q=1": `<!doctype html><p>c`,
+	})
+	z.Settle(testText, 800, 600, 2*time.Second)
+	if got := eval(t, z, `i.contentWindow.location.href`); got != "https://a.com/c?q=1" {
+		t.Errorf("the frame's at %s", got)
 	}
 }

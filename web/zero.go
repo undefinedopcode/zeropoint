@@ -495,6 +495,7 @@ type zeroDoc struct {
 	autoQ    []*dom.Node                // what has it, by when it came
 	autoNot  map[*dom.Node]bool         // what's been in that, or isn't to be
 	sticky   bool                       // the user has interacted with it (sticky activation)
+	blank    bool                       // an empty about:blank (blankNow's)
 	initial  bool                       // the blank a window or frame begins with
 	histDoc  int                        // the document number of its session history entries
 	referrer string                     // document.referrer: the Referer its navigation sent
@@ -1739,6 +1740,9 @@ func (z *Zero) refURL() *url.URL {
 	if z.js != nil && !z.js.closed && z.js.d != z.cur {
 		return z.js.d.hereURL()
 	}
+	if z.jsDue != nil {
+		return z.jsDue.hereURL()
+	}
 	if z.cur != nil {
 		return z.cur.hereURL()
 	}
@@ -2066,11 +2070,12 @@ func (z *Zero) followNav(link string, newWindow, quiet bool) {
 	if !z.mayLeave(false) {
 		return
 	}
+	first := z.onFirst()
 	z.mu.Lock()
 	if e, ok := z.hist.Current(); ok {
 		e.ScrollY = z.scrollY
 	}
-	if z.hist.initialBlank() {
+	if first || z.hist.initialBlank() {
 		z.hist.ReplaceDoc(asked) // (a frame's first document gives way)
 	} else {
 		z.hist.Push(asked)

@@ -165,7 +165,7 @@ func (e *scriptEnv) reach(h js.Value) *scriptEnv {
 	if x == nil || !e.sameOrigin(x) {
 		return nil
 	}
-	if xe := x.liveScripts(); xe != nil && xe != e {
+	if xe := x.reached(); xe != nil && xe != e {
 		return xe
 	}
 	return nil

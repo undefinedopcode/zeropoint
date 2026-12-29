@@ -10633,6 +10633,9 @@
     frameProps = [];
     function add(k, get) {
       if (Object.prototype.hasOwnProperty.call(g, k)) return;
+      for (var p = g.Window && g.Window.prototype; p; p = Object.getPrototypeOf(p)) {
+        if (Object.prototype.hasOwnProperty.call(p, k)) return; // (window.constructor isn't a frame so named)
+      }
       Object.defineProperty(g, k, { get: get, configurable: true });
       frameProps.push(k);
     }

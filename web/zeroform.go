@@ -1249,11 +1249,16 @@ func (z *Zero) submitGo(u *url.URL, post *formPost, link, target string) {
 	if !z.mayLeave(false) {
 		return
 	}
+	first := z.onFirst()
 	z.mu.Lock()
 	if e, ok := z.hist.Current(); ok {
 		e.ScrollY = z.scrollY
 	}
-	z.hist.Push(link)
+	if first {
+		z.hist.ReplaceDoc(link)
+	} else {
+		z.hist.Push(link)
+	}
 	z.mu.Unlock()
 	z.navigate(u, "", false, navOpts{post: post, from: z.refURL(), user: z.activated()})
 }
@@ -1264,11 +1269,16 @@ func (z *Zero) submitFrom(u *url.URL, post *formPost, from *url.URL, user bool) 
 	if z.leavingNow() || !z.mayLeave(false) {
 		return
 	}
+	first := z.onFirst()
 	z.mu.Lock()
 	if e, ok := z.hist.Current(); ok {
 		e.ScrollY = z.scrollY
 	}
-	z.hist.Push(u.String())
+	if first {
+		z.hist.ReplaceDoc(u.String())
+	} else {
+		z.hist.Push(u.String())
+	}
 	z.mu.Unlock()
 	z.navigate(u, "", false, navOpts{post: post, from: from, user: user})
 }

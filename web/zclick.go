@@ -1,6 +1,7 @@
 package web
 
 import (
+	"net/url"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
@@ -65,6 +66,35 @@ func (z *Zero) preClick(n *dom.Node) *preClick {
 	return p
 }
 
+// linkGoes says whether n's in a link to another page: not to a place in
+// the one that's where it leads, nor a script (many pages submit a form
+// as such a link's clicked).
+func (z *Zero) linkGoes(n *dom.Node) bool {
+	for ; n != nil; n = n.Parent {
+		if !n.Is(atom.A) && !n.Is(atom.Area) || !n.HasAttr("href") {
+			continue
+		}
+		u, err := url.Parse(z.resolve(n.Attr("href")))
+		if err != nil || strings.EqualFold(u.Scheme, "javascript") {
+			return false
+		}
+		x := z
+		if t := n.Attr("target"); t != "" && !strings.EqualFold(t, "_self") {
+			if x = z.targetEngine(t); x == nil {
+				return true
+			}
+		}
+		at := x.pageURL()
+		if at == nil || u.Fragment == "" && !strings.HasSuffix(strings.TrimSpace(n.Attr("href")), "#") {
+			return true
+		}
+		a, b := *u, *at
+		a.Fragment, a.RawFragment, b.Fragment, b.RawFragment = "", "", "", ""
+		return a.String() != b.String()
+	}
+	return false
+}
+
 func looseCheck(n *dom.Node, on bool) {
 	if on {
 		n.SetAttr("checked", "")
@@ -91,6 +121,13 @@ func (z *Zero) clickThen(n *dom.Node, fire func() bool) (ok, done bool) {
 	z.inClick++
 	ok = fire()
 	z.inClick--
+	if z.inClick == 0 && len(z.plannedSubmit) > 0 && ok && z.linkGoes(n) {
+		// (sent before the link's followed, which then goes instead)
+		for f, run := range z.plannedSubmit {
+			delete(z.plannedSubmit, f)
+			run()
+		}
+	}
 	if e := z.js; z.inClick == 0 && len(z.plannedSubmit) > 0 && e != nil {
 		// (submitted in the event: done, unless the click itself submits)
 		e.post(func() {

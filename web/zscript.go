@@ -367,6 +367,7 @@ type scriptEnv struct {
 	goings        int                  // how many navigations its scripts asked for
 	stayed        int                  // those up to this were called off (stay)
 	kept          bool                 // stay stopped a page that was coming: its frame's load is this document's to give
+	loadMuted     bool                 // opened as its iframe was told of its first load: it's told of no other
 	toldClose     bool                 // a document written was closed, and its frame's load is still to be told of
 	conTools      *consoleIntrinsics   // what the console shows values with
 	openedAt      *url.URL             // the URL of the window that opened its document (document.open; nil: its own)
@@ -1308,6 +1309,9 @@ func (e *scriptEnv) startScripts() {
 		e.waits.after(sheetWait, e.z.restyled) // (holdsPicture's end)
 	}
 	e.post(func() {
+		if e.ready == "complete" {
+			return // (a blank one, reached)
+		}
 		e.parsing = true
 		e.importsReport()
 		e.runScripts()
@@ -1512,6 +1516,15 @@ func (e *scriptEnv) fetchModule(s *scriptSource) {
 	s.modURL, s.err = e.mods.inline(s.src, s.base, o)
 }
 
+// blankLoaded tells iframe n its first, blank document has loaded.
+func (e *scriptEnv) blankLoaded(n *dom.Node) {
+	if f := e.z.frames[n]; f != nil {
+		f.child.muteLoad = true
+		defer func() { f.child.muteLoad = false }()
+	}
+	e.fireOn(n, "load", false)
+}
+
 // inserted runs a <script> a script put in the document (not one from
 // innerHTML, which never runs), and fetches a style sheet's it links,
 // telling the <link> (load or error) when it's come: loaders wait for
@@ -1539,7 +1552,7 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 		// browsers (pages wait for it to give the frame its src).
 		for _, x := range blank {
 			if x.Connected() {
-				e.fireOn(x, "load", false)
+				e.blankLoaded(x)
 			}
 		}
 	}()

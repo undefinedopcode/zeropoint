@@ -131,6 +131,15 @@ func retryable(ctx context.Context, err error) bool {
 	return false
 }
 
+// unreached says whether err is of a server there's no way to, or that
+// refuses connections. Pages are told of that at once, as in browsers
+// (some ask to see what can be reached, and time it); only a page itself
+// is worth asking for again, the network perhaps coming back.
+func unreached(err error) bool {
+	return errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, syscall.EHOSTUNREACH) ||
+		errors.Is(err, syscall.ENETDOWN) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.EADDRNOTAVAIL)
+}
+
 // resumeMax is how much of a body resumeBody keeps, to check a second
 // copy against (when the server can't send the rest alone): past it, a
 // body that breaks off is only resumed where it broke.

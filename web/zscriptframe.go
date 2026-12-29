@@ -358,6 +358,7 @@ func (z *Zero) followFrom(link string, from *url.URL, user, replace bool) {
 	if err != nil || z.recursiveFrame(link) || z.leavingNow() || !z.mayLeave(false) {
 		return
 	}
+	replace = replace || z.onFirst()
 	z.mu.Lock()
 	if replace {
 		z.hist.ReplaceDoc(link)

@@ -303,7 +303,7 @@ func (z *Zero) windowLoaded() bool {
 	if !z.scripts || d == nil || !scriptable(d) {
 		return true
 	}
-	return z.js != nil && z.js.d == d && z.js.ready == "complete"
+	return z.jsDue == d || z.js != nil && z.js.d == d && z.js.ready == "complete"
 }
 
 // newFrame makes n's frame, showing about:blank.
@@ -415,8 +415,9 @@ func (z *Zero) loadFrom(loc string, from *url.URL, policy, by string) {
 	if !z.mayLeave(false) {
 		return
 	}
+	first := z.onFirst()
 	z.mu.Lock()
-	if z.hist.initialBlank() {
+	if first || z.hist.initialBlank() {
 		z.hist.ReplaceDoc(u.String())
 	} else {
 		z.hist.Push(u.String())

@@ -38,6 +38,14 @@ type zscript struct {
 	js         *scriptEnv // the shown document's (UI thread)
 	// jsLive is js, for stopping its task from another goroutine.
 	jsLive atomic.Pointer[scriptEnv]
+	// jsDue is a frame's blank document whose scripting waits for a
+	// script to reach into it (reached), and since when: most frames go
+	// on to a page of their own with nobody having looked.
+	jsDue   *zeroDoc
+	jsDueAt time.Time
+	// muteLoad: its iframe is being told the first blank has loaded; a
+	// document opened and written then has no load told of.
+	muteLoad bool
 	// ahead is what the preload scan found of the page being loaded.
 	ahead       atomic.Pointer[preloads]
 	scriptStart time.Time
@@ -98,9 +106,10 @@ func scriptable(d *zeroDoc) bool {
 // scriptsFor starts d's scripting when it's newly shown (closing the
 // last page's).
 func (z *Zero) scriptsFor(d *zeroDoc) {
-	if !z.scripts || z.gone {
+	if !z.scripts || z.gone || z.jsDue == d {
 		return
 	}
+	z.jsDue = nil
 	if z.js != nil && z.js.d == d {
 		return
 	}
@@ -125,6 +134,40 @@ func (z *Zero) scriptsFor(d *zeroDoc) {
 		z.addConsole(ConsoleEntry{Level: "nav", Text: "Navigated to " + d.url.String()})
 	}
 	z.hadPage = z.hadPage || !d.initial && d.url != nil && (d.url.Scheme != "about" || d.url.Opaque != "blank")
+	if d.blank && z.host != nil && scriptable(d) {
+		z.jsDue, z.jsDueAt = d, time.Now()
+		return
+	}
+	z.startEnv(d, first)
+}
+
+// reached is z's document's scripting for a script that reaches into it:
+// begun now, if it was waiting for one.
+func (z *Zero) reached() *scriptEnv {
+	if d := z.jsDue; d != nil && !z.gone && (z.js == nil || z.js.closed) {
+		z.jsDue = nil
+		z.startEnv(d, nil)
+		z.scriptStart = z.jsDueAt
+		z.js.ready = "complete" // (there's nothing of it to come)
+	}
+	return z.liveScripts()
+}
+
+// onFirst says whether z's still at the blank document it began with
+// (whatever it was asked for since didn't come, or not yet): where it
+// goes next takes that one's place in the history.
+func (z *Zero) onFirst() bool {
+	switch {
+	case z.js != nil && !z.js.closed:
+		return z.js.d.initial && !z.js.opened
+	case z.jsDue != nil:
+		return z.jsDue.initial
+	}
+	return z.cur != nil && z.cur.initial
+}
+
+// startEnv begins d's scripting.
+func (z *Zero) startEnv(d *zeroDoc, first *firstWindow) {
 	if scriptable(d) {
 		// The time origin is the navigation's start, as a browser's is.
 		z.scriptStart = time.Now()
@@ -596,6 +639,8 @@ func (z *Zero) scriptSubmit(form *dom.Node, request bool, submitter *dom.Node) {
 	// same task (sign-in pages post that way): find the fields again.
 	if e := z.scriptsOn(); e != nil && z.cur.needs.has(dueTree) {
 		z.reform(z.cur)
+	} else if e := z.liveScripts(); e != nil && z.cur == nil {
+		z.reform(e.d) // (a frame's first document, not laid out yet)
 	}
 	fm := z.form
 	if fm == nil {

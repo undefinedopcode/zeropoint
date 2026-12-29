@@ -1870,7 +1870,7 @@ func (e *scriptEnv) navigateNav(s string, replace, quiet bool) {
 		e.post(func() { e.run("a javascript: URL", src) }) // (a task later, as HTML has it)
 		return
 	}
-	if e.loading() {
+	if e.loading() || e.z.onFirst() {
 		replace = true // (a document still loading is replaced: no session history entry for it)
 	}
 	if e.trace {
@@ -1887,6 +1887,9 @@ func (e *scriptEnv) navigateNav(s string, replace, quiet bool) {
 		return
 	}
 	z := e.z
+	if strings.HasPrefix(to, "http") {
+		e.callOff() // (this one goes instead, though a task later)
+	}
 	e.goings++
 	n := e.goings
 	e.post(func() {

@@ -56,7 +56,7 @@ func (e *scriptEnv) docOpen(d *dom.Document) {
 		return
 	}
 	// It's rid of what listens to it, and of who waited for it to load.
-	o.opened = true
+	o.opened, o.loadMuted = true, o.z.muteLoad
 	o.stay()
 	o.takeURL(from.entry())
 	o.pageGone()
@@ -70,15 +70,29 @@ func (e *scriptEnv) docOpen(d *dom.Document) {
 // asked for or that's on its way, with what the page is fetching, and a
 // refresh.
 func (e *scriptEnv) stay() {
-	z := e.z
 	asked := e.goings > e.stayed
 	e.stayed = e.goings
+	e.z.mu.Lock()
+	e.z.refreshTo = ""
+	e.z.mu.Unlock()
+	going := e.callOff()
+	e.kept = e.kept || going
+	if asked || going {
+		for _, cancel := range e.fetches {
+			cancel()
+		}
+	}
+}
+
+// callOff drops the page on its way to e's window in place of its own,
+// if there's one; it says whether there was.
+func (e *scriptEnv) callOff() bool {
+	z := e.z
 	z.mu.Lock()
-	z.refreshTo = ""
+	defer z.mu.Unlock()
 	come := z.js == e && z.doc != nil && z.doc != e.d // (there, but not the one shown yet)
 	going := come || z.loading && z.doc == e.d && z.gen != e.d.nav
 	if going {
-		e.kept = true
 		if z.cancel != nil {
 			z.cancel()
 			z.cancel = nil
@@ -92,12 +106,7 @@ func (e *scriptEnv) stay() {
 		z.hist.Unleave(e.d.histDoc)
 		z.notify()
 	}
-	z.mu.Unlock()
-	if asked || going {
-		for _, cancel := range e.fetches {
-			cancel()
-		}
-	}
+	return going
 }
 
 // dropLoads forgets the loads the app, or the page z's a frame of, hasn't
@@ -244,7 +253,7 @@ func (e *scriptEnv) writeOn(wr *docWriting) {
 		return
 	}
 	delete(e.writeBufs, d)
-	if e.ready == "complete" || e.kept {
+	if (e.ready == "complete" || e.kept) && !e.loadMuted && e.goings <= e.stayed { // (nor if it's going elsewhere: that page's is told)
 		e.kept, e.toldClose = false, true
 		e.z.mu.Lock()
 		e.z.effects = append(e.z.effects, zp.WebLoaded{URL: e.d.url.String()}) // (once its window's load has been)

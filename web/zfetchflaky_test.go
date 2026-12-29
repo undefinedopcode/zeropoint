@@ -7,11 +7,14 @@ import (
 	"errors"
 	"io"
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -218,5 +221,29 @@ func TestFetchResumesEncoded(t *testing.T) {
 	}
 	if ranged.Load() < 3 {
 		t.Errorf("%d ranges asked for", ranged.Load())
+	}
+}
+
+// What a page asks for of a server that can't be reached fails at once;
+// a page itself is asked for again.
+func TestFetchUnreached(t *testing.T) {
+	quickStalls(t)
+	retryWait = 200 * time.Millisecond
+	s := httptest.NewServer(nil)
+	u := s.URL
+	s.Close() // (refuses connections from now on)
+	for dest, again := range map[string]bool{"empty": false, "image": false, "script": false, "iframe": false, "document": true} {
+		at := time.Now()
+		if _, err := fetchAll(t, u, dest, "GET"); err == nil {
+			t.Errorf("%s: no error", dest)
+		}
+		if took := time.Since(at); (took >= retryWait) != again {
+			t.Errorf("%s: took %v", dest, took)
+		}
+	}
+	for _, e := range []error{syscall.ENETUNREACH, syscall.EHOSTUNREACH} {
+		if !unreached(&net.OpError{Op: "dial", Err: os.NewSyscallError("connect", e)}) {
+			t.Errorf("%v isn't unreached", e)
+		}
 	}
 }
