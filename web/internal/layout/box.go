@@ -91,6 +91,12 @@ type Box struct {
 	// sub are a subgrid's tracks, columns and rows, from its parent
 	// grid's layout (nil: none given; see subgrid).
 	sub [2]*subgridTracks
+	// span is set if it spans the columns it's in (column-span: all);
+	// spanned, if something in it (not in columns of its own) does, and
+	// spans how much of its height that takes.
+	span    *spanZone
+	spanned bool
+	spans   float32
 	// subLines is how many lines it was given in each (0: none).
 	subLines [2]int
 	// shims are how far a row subgrid's items (by order) are moved for

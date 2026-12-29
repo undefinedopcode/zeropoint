@@ -76,7 +76,7 @@ func (e *scriptEnv) svgRect(n *dom.Node) ([4]float32, bool) {
 }
 
 // clientRects are element n's boxes in the viewport, one for each piece
-// of an inline one (getClientRects).
+// of an inline one, or of one in columns (getClientRects).
 func (e *scriptEnv) clientRects(n *dom.Node) [][4]float32 {
 	if o := e.envOf(n); o != e {
 		return o.clientRects(n)
@@ -86,7 +86,13 @@ func (e *scriptEnv) clientRects(n *dom.Node) [][4]float32 {
 		return nil
 	}
 	out := [][4]float32{r}
-	if c := style.Of(n); c != nil && (c.Display.Kind == style.DisplayInline || c.Display.Kind == style.DisplayRuby) {
+	if c := style.Of(n); c != nil && c.Display.Kind != style.DisplayInline && c.Display.Kind != style.DisplayRuby {
+		if v := e.inView(n); v != nil { // (one for each column it's in)
+			if rs := v.Boxes(n); len(rs) > 1 {
+				out = rs
+			}
+		}
+	} else if c != nil {
 		if v := e.inView(n); v != nil {
 			if rs := v.Boxes(n); len(rs) > 1 {
 				out = rs

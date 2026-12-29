@@ -350,7 +350,7 @@ func bfcRoot(b *Box, root bool) bool {
 		return true
 	}
 	s := b.Style
-	if s.OutOfFlow() || s.Float != "none" || isMulticol(b) || (s.OverflowX != "visible" && s.OverflowX != "clip" ||
+	if s.OutOfFlow() || s.Float != "none" || isMulticol(b) || s.Multicol.Span && spansOf(b) != nil || (s.OverflowX != "visible" && s.OverflowX != "clip" ||
 		s.OverflowY != "visible" && s.OverflowY != "clip") && !viewports(b) {
 		return true
 	}
@@ -663,6 +663,7 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 	}
 	b.Baseline, b.LastBaseline, b.lineUp = -1, -1, 0
 	b.Lines = nil
+	b.spanned, b.spans = false, 0
 	b.trims = b.given | trimsOf(s)
 
 	// The height children's percentages are of.
@@ -791,8 +792,16 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 		}
 		b.passBaselines()
 	}
+	inCols := b.spanned && ncols == 0 // (what spans the columns it's in isn't of its height)
+	if inCols {
+		contentH = max(0, contentH-b.spans)
+	}
 	if ncols > 0 {
+		if isRoot && len(fc.list) > 0 {
+			contentH = max(contentH, fc.bottom()-(b.B[0]+b.P[0]))
+		}
 		contentH = l.balance(b, contentH, ownH, ncols, lw, colGap)
+		b.spanned, b.spans = false, 0
 	}
 	if clamped {
 		contentH = l.lineClamp(b, contentH)
@@ -805,7 +814,7 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 		}
 	}
 	// A formatting context's root holds its floats.
-	if isRoot && b.Replaced == nil && len(fc.list) > 0 {
+	if isRoot && b.Replaced == nil && len(fc.list) > 0 && ncols == 0 {
 		contentH = max(contentH, fc.bottom()-(b.B[0]+b.P[0]))
 		b.selfCollapse = false
 	}
@@ -847,6 +856,9 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 		fill = max(0, cbH-b.top.v()-b.bottom.v()-vt)
 	}
 	contentH = max(contentH, fill)
+	if inCols {
+		contentH += b.spans
+	}
 	b.H = contentH + vt
 	if lead > 0 {
 		defer func() { b.B[0] -= lead }()
@@ -1037,12 +1049,6 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 	var below float32  // the leading under the last line so far
 	var queued []*Box  // floats waiting for where the next box goes
 	var inlines []*Box // positioned boxes that would have been on a line
-	// In columns, what spans them (column-span: all) is laid out the
-	// multicol box's width.
-	spanW := float32(-1)
-	if isMulticol(b) {
-		spanW = b.W - (b.B[1] + b.B[3] + b.P[1] + b.P[3])
-	}
 	place := func(y float32) {
 		for _, f := range queued {
 			l.float(f, w, ownH, fc, y, cl, cr, ox, oy)
@@ -1057,12 +1063,60 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 	}
 	passTrims(b)
 	shut := false // the last box in it, empty and moved down past floats, keeps its margins in b
+	// What spans the columns b's in (column-span: all) is laid out as wide
+	// as they are together. Its margins only collapse with those of
+	// another, next to it.
+	var spanned *Box // the one just before
+	settle := func() {
+		if spanned != nil {
+			spanned.span.tail = pending.v()
+			b.spans += pending.v()
+			cursor += pending.v()
+			pending, spanned = mstrut{}, nil
+		}
+	}
+	span := func(c, m *Box) {
+		z := &spanZone{}
+		atTop, shut, bare = false, false, false
+		if spanned == nil {
+			z.cut = pending.v()
+			cursor += pending.v()
+			pending = mstrut{}
+			place(oy + top + cursor)
+			if y := fc.clearY("both") - oy - top; y > cursor {
+				cursor, z.cut = y, 0
+			}
+			if m == b {
+				z.cut = 0
+			}
+		}
+		cw := m.W - (m.B[1] + m.B[3] + m.P[1] + m.P[3])
+		pct := ownH
+		if m != b {
+			pct = -1
+		}
+		edges(c, cw)
+		l.block(c, cw, pct, true, nil, 0, 0)
+		c.X = left + c.M[3]
+		for q := b; q != m; q = q.Parent {
+			c.X -= q.M[3] + q.B[3] + q.P[3]
+		}
+		z.lead = pending.join(c.strut(0)).v()
+		c.Y = top + cursor + z.lead
+		c.span, spanned = z, c
+		b.spanned = true
+		b.spans += z.lead + c.H
+		cursor = c.Y - top + c.H
+		pending, below = c.strut(2), 0
+	}
 	for _, c := range b.Children {
+		c.span = nil
 		if c.legend {
 			continue // (laid out already)
 		}
 		if outOfFlow(c) {
 			if isFloat(c) {
+				settle()
 				if c.Style.Float == "right" {
 					meets |= metRight
 				} else {
@@ -1087,10 +1141,14 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 			}
 			continue
 		}
-		cw := w
-		if spanW >= 0 && spanner(c) {
-			cw = spanW
+		if c.Style.Multicol.Span {
+			if m := spansOf(c); m != nil {
+				span(c, m)
+				continue
+			}
 		}
+		settle()
+		cw := w
 		edges(c, cw)
 		// Where c's border box goes, before it's laid out: its margins
 		// collapsed with what's above.
@@ -1161,6 +1219,10 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 				c.lead = got - top - cursor
 			}
 		}
+		if c.spanned {
+			b.spanned = true
+			b.spans += c.spans
+		}
 		ctop := said(c.top)
 		if !c.selfCollapse {
 			shut = false
@@ -1196,6 +1258,7 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 		cursor = c.Y - top + c.H
 		pending = c.bottom
 	}
+	settle()
 	if atTop {
 		place(oy + top)
 	} else {
@@ -1754,6 +1817,12 @@ func place(b *Box, ox, oy float32) bool {
 	b.rx, b.ry = b.X, b.Y
 	b.X += ox + b.rel[0]
 	b.Y += oy + b.rel[1]
+	if b.span != nil { // (what it's in being moved doesn't move it)
+		for p := b.Parent; p != nil && p.cols == nil; p = p.Parent {
+			b.X -= p.rel[0]
+			b.Y -= p.rel[1]
+		}
+	}
 	again := b.placed
 	if again && b.px == b.X && b.py == b.Y {
 		same := b.pw == b.W && b.ph == b.H

@@ -25,6 +25,9 @@ import (
 // (hit set) finds what's topmost at a point.
 type painter struct {
 	follows int // how deep in follow
+	// span is the box whose piece of its columns is being painted: what
+	// it's in goes round it, and isn't (nil: none).
+	span *Box
 	// hides are the boxes position-visibility hides, once asked (gone).
 	hides map[*Box]bool
 	// through is that what's painted is in a layer that what's behind
@@ -1271,7 +1274,7 @@ func (pt *painter) onCanvas(b *Box) bool {
 
 // own paints a box's own background, borders and replaced content.
 func (pt *painter) own(b *Box) {
-	if b.Style.Hidden() {
+	if b.Style.Hidden() || pt.span != nil && b != pt.span && within(pt.span, b) {
 		return
 	}
 	if b.Node != nil && !b.Anonymous {

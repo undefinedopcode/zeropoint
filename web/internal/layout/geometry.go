@@ -504,6 +504,7 @@ func (v *View) Rect(n *dom.Node) ([4]float32, bool) { return v.round(v.on.pieces
 
 // round is the box round pieces of an element where they show.
 func (v *View) round(ps []part) (r [4]float32, ok bool) {
+	ps = parted(ps)
 	for i := range ps {
 		if ps[i].f != nil {
 			continue
@@ -522,7 +523,11 @@ func (v *View) round(ps []part) (r [4]float32, ok bool) {
 
 func (v *View) at(p *part) [4]float32 {
 	dx, dy := v.stuckOn(p)
-	return v.pt.where(p.b, p.inside, p.y).rect(p.x+dx, p.y+dy, p.w, p.h)
+	y := p.y
+	if p.inside {
+		y += p.h / 2 // (it can be taller than its line, which is what's in a column)
+	}
+	return v.pt.where(p.b, p.inside, y).rect(p.x+dx, p.y+dy, p.w, p.h)
 }
 
 // stuckOn is how far p's moved on its line by the inline boxes it's in,
@@ -537,7 +542,7 @@ func (v *View) stuckOn(p *part) (dx, dy float32) {
 // Boxes are where element n's border boxes show: one for each piece of an
 // inline box.
 func (v *View) Boxes(n *dom.Node) (out [][4]float32) {
-	ps := v.on.piecesOf(n)
+	ps := parted(v.on.piecesOf(n))
 	for i := range ps {
 		if ps[i].f == nil {
 			out = append(out, v.at(&ps[i]))
@@ -590,7 +595,7 @@ func (v *View) Text(n *dom.Node, a, b int) [][4]float32 {
 				from == f.SrcEnd && i+1 < len(ps) && ps[i+1].f.Src[0] == from && ps[i+1].f.Kind == FragText && ps[i+1].f.Baseline == f.Baseline {
 				continue
 			}
-			return [][4]float32{v.pt.where(t.b, true, f.Y).rect(f.X+dx+runeX(f, runeOf(f, from)), f.Y+dy, 0, f.H)}
+			return [][4]float32{v.pt.where(t.b, true, f.Y+f.H/2).rect(f.X+dx+runeX(f, runeOf(f, from)), f.Y+dy, 0, f.H)}
 		}
 		if to <= f.Src[0] || from >= f.SrcEnd {
 			continue
@@ -604,7 +609,7 @@ func (v *View) Text(n *dom.Node, a, b int) [][4]float32 {
 		if x1 < x0 {
 			x0, x1 = x1, x0
 		}
-		out = append(out, v.pt.where(t.b, true, f.Y).rect(f.X+dx+x0, f.Y+dy, x1-x0, f.H))
+		out = append(out, v.pt.where(t.b, true, f.Y+f.H/2).rect(f.X+dx+x0, f.Y+dy, x1-x0, f.H))
 	}
 	return out
 }

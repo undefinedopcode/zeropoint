@@ -35,7 +35,10 @@ type columns struct {
 // piece is part of a multicol box's content, from start (as laid out in
 // one column, from the box's top) to the next piece's start, shown moved
 // across by x, its top at out (from the box's top).
-type piece struct{ start, x, out float32 }
+type piece struct {
+	start, x, out float32
+	span          *Box // it's this box's, spanning the columns: none of what it's in shows
+}
 
 // colSet is a set of columns between spanners: pieces first to first+n,
 // h tall from top (from the box's top), for drawing rules between them.
@@ -48,6 +51,112 @@ type colSet struct {
 // spanner says whether c, in a multicol box, spans its columns.
 func spanner(c *Box) bool {
 	return c.Style != nil && c.Style.Multicol.Span && c.Kind == Block && !outOfFlow(c)
+}
+
+// spanZone is where a box that spans columns is among what's round it.
+type spanZone struct {
+	lead, tail float32 // the margins before and after it, that are its own
+	cut        float32 // the margin at the end of what's before it, that isn't kept
+}
+
+// spansOf is the multicol box whose columns c, a block of column-span: all,
+// spans: what it's in, up to that, has to be in the same flow as it. (nil:
+// none)
+func spansOf(c *Box) *Box {
+	if !spanner(c) {
+		return nil
+	}
+	for p := c.Parent; p != nil; p = p.Parent {
+		if isMulticol(p) {
+			return p
+		}
+		if p.Style == nil || p.Kind != Block || bfcRoot(p, false) || holdsFixed(p) || p.Style.Multicol.Span {
+			return nil
+		}
+	}
+	return nil
+}
+
+// spanAt is a box that spans, and where it's laid out (from the multicol
+// box's top).
+type spanAt struct {
+	b *Box
+	y float32
+}
+
+// from and to are where its margins begin and end.
+func (s spanAt) from() float32 { return s.y - s.b.span.lead }
+func (s spanAt) to() float32   { return s.y + s.b.H + s.b.span.tail }
+
+// spannersIn are what in b, at oy, spans; abs if it's placed in the page.
+func spannersIn(b *Box, oy float32, abs bool, out []spanAt) []spanAt {
+	for _, c := range b.Children {
+		if c.span != nil {
+			out = append(out, spanAt{c, oy + c.Y})
+		} else if c.spanned && c.cols == nil {
+			in := oy
+			if !abs {
+				in += c.Y
+			}
+			out = spannersIn(c, in, abs, out)
+		}
+	}
+	return out
+}
+
+// anythingIn says whether there's more than margins in b, at oy, from from to
+// to.
+func anythingIn(b *Box, oy, from, to float32, abs bool) bool {
+	const eps = 0.01
+	cuts := func(y, h float32) bool { return h > eps && y < to-eps && y+h > from+eps }
+	for _, ln := range b.Lines {
+		if !ln.Empty && cuts(oy+ln.Y, ln.H) {
+			return true
+		}
+	}
+	for _, c := range b.Children {
+		if c.Kind != Block || isAbs(c) || c.legend || c.span != nil {
+			continue
+		}
+		y := oy + c.Y
+		if !c.spanned || c.cols != nil {
+			if cuts(y, c.H) {
+				return true
+			}
+			continue
+		}
+		if cuts(y, c.B[0]+c.P[0]) || cuts(y+c.H-c.B[2]-c.P[2], c.B[2]+c.P[2]) || !c.Style.Height.IsAuto() && cuts(y, c.H) {
+			return true
+		}
+		in := oy
+		if !abs {
+			in = y
+		}
+		if anythingIn(c, in, from, to, abs) {
+			return true
+		}
+	}
+	return false
+}
+
+// lowest is how far down what's in b, at oy, goes: b's children, and
+// what's in those that something in spans.
+func lowest(b *Box, oy float32, abs bool) float32 {
+	low := float32(-1e6)
+	for _, c := range b.Children {
+		if c.Kind != Block || isAbs(c) || c.legend {
+			continue
+		}
+		low = max(low, oy+c.Y+c.H)
+		if c.spanned && c.cols == nil {
+			in := oy
+			if !abs {
+				in += c.Y
+			}
+			low = max(low, lowest(c, in, abs))
+		}
+	}
+	return low
 }
 
 // isMulticol says whether b lays its content out in columns.
@@ -87,6 +196,7 @@ type breaks struct {
 	mono, gaps []span
 	forced     []float32
 	paras      []para
+	bad        bool // a break leaves too few lines before it, since this was reset
 	abs        bool // boxes and lines are where they are in the page
 	// trim is how much of a line's over and under what's trimmed at a
 	// column's ends (text-box-trim), nil for none.
@@ -110,12 +220,15 @@ func linesKept(s *style.Style, p string) int {
 	return 2
 }
 
-// cut is where to break p instead of at y, in a column from cur.
-func (p *para) cut(cur, y float32) float32 {
+// cut is where to break p instead of at y, in a column from cur: with as
+// many lines after it as widows wants, if orphans leaves them. bad is that
+// there are fewer than orphans before it, and it can't all go to the next
+// column.
+func (p *para) cut(cur, y float32) (at float32, bad bool) {
 	const eps = 0.01
 	n := len(p.lines)
 	if y < p.lines[0].b-eps || y > p.lines[n-1].a+eps {
-		return y // (not in it)
+		return y, false // (not in it)
 	}
 	c := 0 // its first line in the column
 	for c < n && p.lines[c].a < cur-eps {
@@ -125,24 +238,20 @@ func (p *para) cut(cur, y float32) float32 {
 	for k < n && p.lines[k].b <= y+eps {
 		k++
 	}
-	ok := func(k int) bool { return k-c >= p.orphans && n-k >= p.widows }
-	if k >= n || ok(k) {
-		return y
+	if k >= n || k == c {
+		return y, false
 	}
-	for i := k; i > c; i-- {
-		if ok(i) {
-			return p.lines[i-1].b
+	least := c + p.orphans
+	if k < least {
+		if c == 0 && p.lines[0].a > cur+eps {
+			return p.lines[0].a, false // (none of it, then)
 		}
+		return y, true
 	}
-	if c == 0 && p.lines[0].a > cur+eps {
-		return p.lines[0].a // (none of it, then)
+	if to := max(n-p.widows, least); to < k {
+		return p.lines[to-1].b, false
 	}
-	for i := k + 1; i < n; i++ {
-		if ok(i) {
-			return p.lines[i-1].b
-		}
-	}
-	return p.lines[n-1].b
+	return y, false
 }
 
 // splits says whether content may break between columns inside c.
@@ -190,18 +299,28 @@ func (bk *breaks) add(b *Box, oy float32) {
 	if len(ls) > 1 && (pa.orphans > 1 || pa.widows > 1) {
 		bk.paras = append(bk.paras, pa)
 	}
+	bk.inlineFloats(b, oy)
 	var prev *Box
+	beside := float32(-1e6) // how far down floats since prev go
 	for _, c := range b.Children {
 		if c.Kind != Block || isAbs(c) || c.legend {
 			continue
 		}
 		y := oy + c.Y
+		if c.span != nil {
+			prev = nil
+			continue
+		}
 		if isFloat(c) {
-			bk.mono = append(bk.mono, span{y, y + c.H})
+			bk.float(c, oy, y)
+			beside = max(beside, y+c.H+max(0, c.M[2]))
 			continue
 		}
 		if prev != nil {
 			pb := oy + prev.Y + prev.H
+			if beside > pb { // (floats between them aren't cut off)
+				pb = min(beside, y)
+			}
 			switch {
 			case forcedBreak(c.Style.Breaks.Before) || forcedBreak(prev.Style.Breaks.After):
 				bk.forced = append(bk.forced, y)
@@ -212,25 +331,58 @@ func (bk *breaks) add(b *Box, oy float32) {
 				bk.gaps = append(bk.gaps, span{min(pb, y), y})
 			}
 		}
-		if splits(c) {
-			// Not inside its borders and padding, nor between them and
-			// what's in it.
-			if t := c.B[0] + c.P[0]; t > 0 {
-				bk.mono = append(bk.mono, span{y, y + t + 1})
-			}
-			if e := c.B[2] + c.P[2]; e > 0 {
-				bk.mono = append(bk.mono, span{y + c.H - e - 1, y + c.H})
-			}
-			in := y
-			if bk.abs {
-				in = oy
-			}
-			bk.add(c, in)
-		} else {
-			bk.mono = append(bk.mono, span{y, y + c.H})
-		}
-		prev = c
+		bk.inside(c, oy, y)
+		prev, beside = c, -1e6
 	}
+}
+
+// float notes the breaks in float c, a child of a box at oy, itself at y:
+// not in its margins, nor between them and it.
+func (bk *breaks) float(c *Box, oy, y float32) {
+	bk.inside(c, oy, y)
+	if m := c.M[0]; m > 0 {
+		bk.mono = append(bk.mono, span{y - m, y + min(1, c.H)})
+	}
+	if m := c.M[2]; m > 0 {
+		bk.mono = append(bk.mono, span{y + max(0, c.H-1), y + c.H + m})
+	}
+}
+
+// inlineFloats notes the breaks in the floats in the inline boxes b, at oy,
+// holds.
+func (bk *breaks) inlineFloats(b *Box, oy float32) {
+	for _, c := range b.Children {
+		y := oy + c.Y
+		switch {
+		case c.Kind == Inline && !bk.abs:
+			bk.inlineFloats(c, y)
+		case c.Kind == Inline:
+			bk.inlineFloats(c, oy)
+		case b.Kind == Inline && c.Kind == Block && isFloat(c):
+			bk.float(c, oy, y)
+		}
+	}
+}
+
+// inside notes the breaks in c, a child of a box at oy, itself at y.
+func (bk *breaks) inside(c *Box, oy, y float32) {
+	if !splits(c) {
+		bk.mono = append(bk.mono, span{y, y + c.H})
+		return
+	}
+	// Not inside its borders and padding, nor between them and what's in
+	// it.
+	if t := c.B[0] + c.P[0]; t > 0 {
+		bk.mono = append(bk.mono, span{y, y + t + 1})
+	}
+	if e := c.B[2] + c.P[2]; e > 0 {
+		bk.mono = append(bk.mono, span{y + c.H - e - 1, y + c.H})
+	}
+	in := y
+	if bk.abs {
+		in = oy
+	}
+	bk.add(c, in)
 }
 
 // merge joins the monolithic spans that overlap (not those that only
@@ -263,6 +415,7 @@ func (bk *breaks) at(cur, h, end float32) (stop, next float32) {
 	y := cur + h
 	for range 64 {
 		moved := false
+		bad := false
 		for _, m := range bk.mono {
 			if m.a < y-eps && y < m.b-eps {
 				if m.a > cur+eps {
@@ -274,11 +427,13 @@ func (bk *breaks) at(cur, h, end float32) (stop, next float32) {
 			}
 		}
 		for i := range bk.paras {
-			if to := bk.paras[i].cut(cur, y); abs(to-y) > eps {
+			to, b := bk.paras[i].cut(cur, y)
+			if bad = bad || b; abs(to-y) > eps {
 				y, moved = to, true
 			}
 		}
 		if !moved {
+			bk.bad = bk.bad || bad
 			break
 		}
 	}
@@ -392,8 +547,6 @@ func balance(b *Box, flowH, ownH float32, n int, cw, gap float32, room func(y fl
 	if room != nil {
 		oy = -b.Y // (it's been put where it goes in the page)
 	}
-	// The content ends at its last box's border edge: the margin after
-	// is cut off at the columns' end.
 	end := top
 	for _, ln := range b.Lines {
 		y := oy + ln.Y + ln.H
@@ -403,13 +556,9 @@ func balance(b *Box, flowH, ownH float32, n int, cw, gap float32, room func(y fl
 		}
 		end = max(end, y)
 	}
-	for _, c := range b.Children {
-		if c.Kind == Block && !isAbs(c) && !c.legend {
-			end = max(end, oy+c.Y+c.H)
-		}
-	}
-	if end <= top {
-		end = top + flowH
+	end = max(end, lowest(b, oy, room != nil))
+	if end <= top || room == nil {
+		end = max(end, top+flowH) // (with the margin after it)
 	}
 	flowH = end - top
 	bk := breaks{abs: room != nil, trim: trim}
@@ -436,19 +585,21 @@ func balance(b *Box, flowH, ownH float32, n int, cw, gap float32, room func(y fl
 	set := func(start, end, ownH float32, final bool) ([]float32, float32) {
 		flowH := end - start
 		var h float32
+		fits := func(h float32) bool { return bk.fits(fill, start, end, h, n) }
+		even := false // shared out evenly, as tall as that makes them
 		if b.Style.Multicol.Fill == "auto" && ownH >= 0 && final {
 			h = ownH
 		} else {
 			lo, hi := flowH/float32(n), max(flowH, 1)
-			if s, _ := fill(start, end, lo); len(s) <= n {
-				hi = lo
+			if fits(lo) {
+				hi, even = lo, true
 			}
 			for range 24 {
 				if hi-lo < 0.25 {
 					break
 				}
 				mid := (lo + hi) / 2
-				if s, _ := fill(start, end, mid); len(s) <= n {
+				if fits(mid) {
 					hi = mid
 				} else {
 					lo = mid
@@ -462,6 +613,8 @@ func balance(b *Box, flowH, ownH float32, n int, cw, gap float32, room func(y fl
 		starts, most := fill(start, end, h)
 		if ownH >= 0 && final {
 			most = ownH
+		} else if even {
+			most = max(most, h)
 		}
 		return starts, most
 	}
@@ -481,19 +634,14 @@ func balance(b *Box, flowH, ownH float32, n int, cw, gap float32, room func(y fl
 		ownH = rowH
 	}
 	// Sets of columns, between the spanners.
-	var sps []*Box
-	for _, c := range b.Children {
-		if spanner(c) {
-			sps = append(sps, c)
-		}
-	}
+	sps := spannersIn(b, oy, room != nil, nil)
 	if wrap {
 		return cs.inRows(b, &bk, sps, top, end, oy, rowH, ownH, n, colAt, fill)
 	}
 	if len(sps) == 0 && room == nil {
 		starts, most := set(top, end, ownH, true)
 		for k, st := range starts {
-			cs.pieces = append(cs.pieces, piece{st, colAt(k), top})
+			cs.pieces = append(cs.pieces, piece{st, colAt(k), top, nil})
 		}
 		cs.h = most
 		cs.sets = []colSet{{0, len(starts), top, most, false}}
@@ -502,25 +650,18 @@ func balance(b *Box, flowH, ownH float32, n int, cw, gap float32, room func(y fl
 	}
 	out, from := top, top // where the next set goes, and where its content starts
 	final := false        // it's the last set
-	addSet := func(to float32) {
-		// (Its content is from its first box's border edge to its
-		// last's: the margins round it are between it and what's next.)
-		first, last := to, from
-		for _, ln := range b.Lines {
-			if y := oy + ln.Y; y >= from-0.01 && y+ln.H <= to+0.01 {
-				first, last = min(first, y), max(last, y+ln.H)
-			}
-		}
-		for _, c := range b.Children {
-			if y := oy + c.Y; c.Kind == Block && !isAbs(c) && !c.legend && !spanner(c) && y >= from-0.01 && y < to {
-				first, last = min(first, y), max(last, y+c.H)
-			}
-		}
+	addSet := func(to, cut float32) {
+		first, last := from, to-cut
 		if last <= first+0.01 {
-			out += to - from
-			return // (nothing in it but margins)
+			return
 		}
-		out += first - from
+		if !anythingIn(b, oy, from, to, room != nil) { // (nothing in it but margins)
+			if final && room == nil {
+				first += (last - first) * float32(n-1) / float32(n)
+			}
+			out += last - first
+			return
+		}
 		left := float32(-1)
 		if ownH >= 0 && room == nil {
 			left = max(1, ownH-(out-top))
@@ -548,10 +689,10 @@ func balance(b *Box, flowH, ownH float32, n int, cw, gap float32, room func(y fl
 			k := min(n, len(ss))
 			cs.sets = append(cs.sets, colSet{len(cs.pieces), k, out, m, true})
 			for i, st := range ss[:k] {
-				cs.pieces = append(cs.pieces, piece{st, colAt(i), out})
+				cs.pieces = append(cs.pieces, piece{st, colAt(i), out, nil})
 			}
 			if k == len(ss) {
-				out += m + (to - last)
+				out += m
 				return
 			}
 			first, out = ss[k], next
@@ -560,26 +701,27 @@ func balance(b *Box, flowH, ownH float32, n int, cw, gap float32, room func(y fl
 		}
 		cs.sets = append(cs.sets, colSet{len(cs.pieces), len(starts), out, most, true})
 		for k, st := range starts {
-			cs.pieces = append(cs.pieces, piece{st, colAt(k), out})
+			cs.pieces = append(cs.pieces, piece{st, colAt(k), out, nil})
 		}
 		if cs.h == 0 {
 			cs.h = most
 		}
-		out += most + (to - last) // (and the margin after it)
+		out += most
 	}
 	for _, sp := range sps {
-		addSet(oy + sp.Y)
+		at, h := sp.from(), sp.to()-sp.from()
+		addSet(at, sp.b.span.cut)
 		if room != nil {
-			if h, next := room(out); sp.H > h {
+			if left, next := room(out); h > left {
 				out = next
 			}
 		}
-		cs.pieces = append(cs.pieces, piece{oy + sp.Y, 0, out})
-		out += sp.H
-		from = oy + sp.Y + sp.H
+		cs.pieces = append(cs.pieces, piece{at, 0, out, sp.b})
+		out += h
+		from = sp.to()
 	}
 	final = true
-	addSet(max(end, from))
+	addSet(max(end, from), 0)
 	b.gaps = columnGaps(b)
 	return out - top
 }
@@ -608,7 +750,7 @@ func columnRows(b *Box, ownH float32) (h float32, wrap bool) {
 // tall (< 0: as tall as they need), one below the other; between them
 // spanners. A spanner goes on over the rows it's too tall for, and starts
 // a new one if there's no room for it in one that's begun.
-func (cs *columns) inRows(b *Box, bk *breaks, sps []*Box, top, end, oy, rowH, ownH float32, n int, colAt func(int) float32, fill func(start, end, h float32) ([]float32, float32)) float32 {
+func (cs *columns) inRows(b *Box, bk *breaks, sps []spanAt, top, end, oy, rowH, ownH float32, n int, colAt func(int) float32, fill func(start, end, h float32) ([]float32, float32)) float32 {
 	gap := b.Style.Font.Size // normal: 1em
 	if b.Style.RowGap.Kind != style.Normal {
 		gap = max(0, b.Style.RowGap.Resolve(max(0, ownH)))
@@ -640,19 +782,13 @@ func (cs *columns) inRows(b *Box, bk *breaks, sps []*Box, top, end, oy, rowH, ow
 		}
 		return rowH - (at - row)
 	}
-	add := func(to float32, from float32) {
-		first, last := to, from
-		for _, ln := range b.Lines {
-			if y := oy + ln.Y; y >= from-eps && y+ln.H <= to+eps {
-				first, last = min(first, y), max(last, y+ln.H)
-			}
-		}
-		for _, c := range b.Children {
-			if y := oy + c.Y; c.Kind == Block && !isAbs(c) && !c.legend && !spanner(c) && y >= from-eps && y < to {
-				first, last = min(first, y), max(last, y+c.H)
-			}
-		}
+	add := func(to, cut, from float32) {
+		first, last := from, to-cut
 		if last <= first+eps {
+			return
+		}
+		if !anythingIn(b, oy, from, to, bk.abs) {
+			at += last - first
 			return
 		}
 		for range 10000 {
@@ -664,7 +800,7 @@ func (cs *columns) inRows(b *Box, bk *breaks, sps []*Box, top, end, oy, rowH, ow
 				stop = starts[n]
 			}
 			if (!more || rowH < 0) && (!auto || to < end) { // (before a spanner, always)
-				starts, most = evenly(fill, first, stop, h, n)
+				starts, most = bk.evenly(fill, first, stop, h, n)
 			}
 			tall := h
 			if rowH < 0 {
@@ -673,7 +809,7 @@ func (cs *columns) inRows(b *Box, bk *breaks, sps []*Box, top, end, oy, rowH, ow
 			k := min(n, len(starts))
 			cs.sets = append(cs.sets, colSet{len(cs.pieces), k, at, tall, apart})
 			for i, st := range starts[:k] {
-				cs.pieces = append(cs.pieces, piece{st, colAt(i), at})
+				cs.pieces = append(cs.pieces, piece{st, colAt(i), at, nil})
 			}
 			apart = false
 			if cs.h == 0 {
@@ -697,21 +833,22 @@ func (cs *columns) inRows(b *Box, bk *breaks, sps []*Box, top, end, oy, rowH, ow
 	from := top
 	for _, sp := range sps {
 		begun := len(cs.sets)
-		add(oy+sp.Y, from)
+		start, tall := sp.from(), sp.to()-sp.from()
+		add(start, sp.b.span.cut, from)
 		sets, was := len(cs.sets), at
-		if h := room(); sp.H > h+eps && at > row+eps && rowH >= 0 {
+		if h := room(); tall > h+eps && at > row+eps && rowH >= 0 {
 			next()
 		}
 		if sets > begun && at == was { // (its columns end at the spanner)
 			s := &cs.sets[sets-1]
 			s.h = at - s.top
 		}
-		cs.pieces = append(cs.pieces, piece{oy + sp.Y, 0, at})
-		at += sp.H
+		cs.pieces = append(cs.pieces, piece{start, 0, at, sp.b})
+		at += tall
 		low = max(low, at)
-		from, apart = oy+sp.Y+sp.H, true
+		from, apart = sp.to(), true
 	}
-	add(max(end, from), from)
+	add(max(end, from), 0, from)
 	low = max(low, full)
 	if rowH >= 0 {
 		low = max(low, row+rowH)
@@ -722,9 +859,10 @@ func (cs *columns) inRows(b *Box, bk *breaks, sps []*Box, top, end, oy, rowH, ow
 
 // evenly cuts content from start to end into n columns as short as they
 // can be, at most h tall.
-func evenly(fill func(start, end, h float32) ([]float32, float32), start, end, h float32, n int) ([]float32, float32) {
+func (bk *breaks) evenly(fill func(start, end, h float32) ([]float32, float32), start, end, h float32, n int) ([]float32, float32) {
+	fits := func(h float32) bool { return bk.fits(fill, start, end, h, n) }
 	lo, hi := (end-start)/float32(n), min(h, max(end-start, 1))
-	if s, _ := fill(start, end, lo); len(s) <= n {
+	if fits(lo) {
 		hi = lo
 	}
 	for range 24 {
@@ -732,7 +870,7 @@ func evenly(fill func(start, end, h float32) ([]float32, float32), start, end, h
 			break
 		}
 		mid := (lo + hi) / 2
-		if s, _ := fill(start, end, mid); len(s) <= n {
+		if fits(mid) {
 			hi = mid
 		} else {
 			lo = mid
@@ -764,6 +902,7 @@ func (pt *painter) inColumnsOf(b, c *Box, f func()) {
 	cs := b.cols
 	dx, dy := pt.dx, pt.dy
 	const far = 1e7
+	was := pt.span
 	for k, p := range cs.pieces {
 		st := p.start
 		if c != nil {
@@ -780,9 +919,11 @@ func (pt *painter) inColumnsOf(b, c *Box, f func()) {
 		}
 		pt.dx, pt.dy = dx+p.x, dy+p.out-st
 		pt.pushClip(-far, y0, 2*far, y1-y0)
+		pt.span = p.span
 		f()
 		pt.popClip()
 	}
+	pt.span = was
 	pt.dx, pt.dy = dx, dy
 }
 
@@ -896,7 +1037,7 @@ func (cs *columns) flip(b *Box) {
 		if k+1 < n {
 			start = b.H - cs.pieces[k+1].start
 		}
-		out[n-1-k] = piece{start, p.x, start + p.start - p.out}
+		out[n-1-k] = piece{start, p.x, start + p.start - p.out, p.span}
 	}
 	cs.pieces = out
 	for i, s := range cs.sets {
@@ -919,4 +1060,112 @@ func (cs *columns) flip(b *Box) {
 		g := &b.gaps.gaps[1][i]
 		g.from, g.to = b.H-g.to, b.H-g.from
 	}
+}
+
+// parted is ps with the boxes that go on from one column to the next cut
+// where they do.
+func parted(ps []part) []part {
+	var out []part
+	for i, p := range ps {
+		if p.f != nil || p.inside || p.b == nil {
+			if out != nil {
+				out = append(out, p)
+			}
+			continue
+		}
+		cut := p.columns()
+		if out == nil {
+			if len(cut) == 1 && cut[0] == p {
+				continue
+			}
+			out = append(out, ps[:i]...)
+		}
+		out = append(out, cut...)
+	}
+	if out == nil {
+		return ps
+	}
+	return out
+}
+
+// columns are p's parts in the columns it's in.
+func (p part) columns() []part {
+	out := []part{p}
+	for b := p.b; b != nil; {
+		up := Holder(b)
+		if up == nil {
+			break
+		}
+		if up.cols == nil || !inColumn(up, b) {
+			b = up
+			continue
+		}
+		var cut []part
+		for _, q := range out {
+			cut = append(cut, up.cols.cut(up, q)...)
+		}
+		out, b = cut, up
+	}
+	return out
+}
+
+// cut are q's parts in the columns of b.
+func (cs *columns) cut(b *Box, q part) []part {
+	const eps = 0.01
+	var out []part
+	at := func(y float32) {
+		part := q
+		part.y, part.h = y, 0
+		out = append(out, part)
+	}
+	bare := false // there's been nothing of it since what's in it spans
+	for k, p := range cs.pieces {
+		if p.span != nil {
+			if within(q.b, p.span) {
+				return []part{q}
+			}
+			// What it's in doesn't show there, but does on either side,
+			// if only as a line.
+			if within(p.span, q.b) {
+				if bare || len(out) == 0 {
+					at(max(q.y, b.Y+p.start))
+				}
+				bare = true
+			}
+			continue
+		}
+		from, to := b.Y+p.start, float32(1e7)
+		if k+1 < len(cs.pieces) {
+			to = b.Y + cs.pieces[k+1].start
+			if sp := cs.pieces[k+1].span; sp != nil && sp.span != nil {
+				to -= sp.span.cut
+			}
+		}
+		if k == 0 {
+			from = min(from, q.y)
+		}
+		y0, y1 := max(q.y, from), min(q.y+q.h, to)
+		if y1 < y0-eps || y1 <= y0+eps && !(q.h <= eps && q.y >= from-eps && q.y < to-eps) {
+			continue
+		}
+		part := q
+		part.y, part.h = y0, max(0, y1-y0)
+		out = append(out, part)
+		bare = false
+	}
+	if bare {
+		at(q.y + q.h)
+	}
+	if len(out) == 0 {
+		return []part{q}
+	}
+	return out
+}
+
+// fits says whether what's from start to end goes into n columns h tall, with
+// good breaks between them.
+func (bk *breaks) fits(fill func(start, end, h float32) ([]float32, float32), start, end, h float32, n int) bool {
+	bk.bad = false
+	s, _ := fill(start, end, h)
+	return len(s) <= n && !bk.bad
 }
