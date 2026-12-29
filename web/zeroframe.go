@@ -396,7 +396,17 @@ func (z *Zero) frameSource(f *zframe) {
 			f.child.blankNow(z.docURL())
 		}
 		if e := z.scriptsOn(); e != nil {
-			e.post(func() { e.frameJS(f, src, first) })
+			stays := f.child.stays
+			e.post(func() {
+				if f.child.stays == stays {
+					e.frameJS(f, src, first)
+					return
+				}
+				f.loaded = true // (written in since)
+				if e.loadWait {
+					e.post(e.loadWhenFramesLoaded)
+				}
+			})
 		} else {
 			f.loaded = true
 		}

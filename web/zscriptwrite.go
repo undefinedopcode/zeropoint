@@ -70,6 +70,7 @@ func (e *scriptEnv) docOpen(d *dom.Document) {
 // asked for or that's on its way, with what the page is fetching, and a
 // refresh.
 func (e *scriptEnv) stay() {
+	e.z.stays++
 	asked := e.goings > e.stayed
 	e.stayed = e.goings
 	e.z.mu.Lock()

@@ -162,6 +162,7 @@ type Zero struct {
 	zoom                 float32
 	icon                 image.Image // the page's favicon (Icon)
 	downloadFn           func(*Download) string
+	stays                int  // how often scripts have called off where it was going (document.open, stop)
 	pushSame             bool // the navigation begun is one navigation.navigate had pushed, though it's to where the page is
 	savedInstead         bool // a navigation became a download, for the frame's page to know
 	menuItems            func(MenuOn) []MenuItem

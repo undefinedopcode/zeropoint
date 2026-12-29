@@ -1886,11 +1886,11 @@ func (e *scriptEnv) navigateNav(s string, replace, quiet bool) {
 			return
 		}
 		e.z.mu.Lock()
-		gen := e.z.gen
+		gen, stays := e.z.gen, e.z.stays
 		e.z.mu.Unlock()
 		e.post(func() { // (a task later, as HTML has it, unless it's gone elsewhere since)
 			e.z.mu.Lock()
-			same := e.z.gen == gen
+			same := e.z.gen == gen && e.z.stays == stays
 			e.z.mu.Unlock()
 			if same {
 				e.runJSURL(s)
