@@ -474,6 +474,9 @@ func NewZero(o ZeroOptions) *Zero {
 	z := &Zero{dark: o.Dark, followFn: o.Follow, hist: NewHistory(), images: map[string]*zeroImage{},
 		scripts: o.Scripts, consoleFn: o.Console, storageDir: o.StorageDir, tl: cmp.Or(o.Timeline, idleTimeline()), audioOut: o.Audio, autoplay: o.Autoplay,
 		capture: o.Capture, perms: o.Permissions, notifier: o.Notifier, gamepads: o.Gamepads, speech: o.Speech, recognizer: o.Recognizer, credStore: o.Credentials, credPrompt: o.CredentialPrompt, protoHandlers: o.ProtocolHandlers, rtcLoopback: o.RTCLoopbackOnly, noRTC: o.NoWebRTC, noWindows: o.NoWindows, downloadFn: o.Download, menuItems: o.MenuItems, iconsOn: o.Icons, nowPlaying: o.NowPlaying, dialogs: dialogs{fn: o.Dialogs}, pipOpen: o.PictureInPicture, chooseFn: o.ChooseFiles, blockerState: blockerState{blocker: o.Blocker}}
+	z.hist.top = true
+	z.hist.join(newJointHistory())
+	z.hist.joint.plain = !o.Scripts
 	z.fetch = &frameFetcher{f: f, z: z}
 	z.prefDark.Store(o.Dark)
 	if o.Autoplay {
@@ -570,6 +573,7 @@ func (z *Zero) doLoad(loc string) {
 	}
 	u = wurl.Tidy(u)
 	z.planFor(u.String(), false)
+	z.hist.byUser(z)
 	// (an address the user gave: Sec-Fetch-User, as when it's typed in
 	// Chrome's address bar)
 	z.navigate(u, "", false, navOpts{user: true})
@@ -581,6 +585,7 @@ func (z *Zero) doLoadHTML(src, base string) {
 		u = &url.URL{Scheme: "about", Opaque: "blank"}
 	}
 	z.planFor(u.String(), false)
+	z.hist.byUser(z)
 	z.start(u, src, true)
 }
 
@@ -598,38 +603,31 @@ func (z *Zero) loadSrcdoc(src, base string) {
 }
 
 // (the back and forward buttons: the user's, Sec-Fetch-User)
-func (z *Zero) doBack() { z.goBy(-1, true) }
+func (z *Zero) doBack() { z.goBy(-1) }
 
-func (z *Zero) doForward() { z.goBy(1, true) }
+func (z *Zero) doForward() { z.goBy(1) }
 
-// go_ moves through the history by delta entries, back to where that
-// page was scrolled. Between entries of the shown document it stays in
-// it: the page is told (popstate, and hashchange when the fragment's
-// another), and scrolled.
-func (z *Zero) go_(delta int) { z.goBy(delta, false) }
-
-// goQuiet is go_ for a traversal the page has had the navigate event of.
-func (z *Zero) goQuiet(delta int) { z.goNav(delta, false, true) }
-
-// goBy is go_; user: the user asked (not a script).
-func (z *Zero) goBy(delta int, user bool) { z.goNav(delta, user, false) }
-
-// goNav is goBy; quiet: the page has had the navigate event.
-func (z *Zero) goNav(delta int, user, quiet bool) {
+// goNav moves z through its own history by delta entries, back to where
+// that page was scrolled; fromStep is the joint history's step it's from.
+// Between entries of the shown document it stays in it: the page is told
+// (popstate, and hashchange when the fragment's another), and scrolled.
+// user: the person asked (not a script); quiet: the page has had the
+// navigate event. went: it did; left: to another document.
+func (z *Zero) goNav(delta, fromStep int, user, quiet bool) (went, left bool) {
 	z.mu.Lock()
 	if to := z.hist.Peek(delta); to != nil && !quiet {
 		ev := navEv{kind: "traverse", url: to.URL, user: user, key: to.Key, id: to.ID,
 			sameDoc: z.doc != nil && z.doc.histDoc == to.Doc && z.settledIn()}
 		z.mu.Unlock()
 		if z.navFire(ev) == "cancel" && ev.sameDoc {
-			return
+			return false, false
 		}
 		z.mu.Lock()
 	}
 	if to := z.hist.Peek(delta); to != nil && !(z.doc != nil && z.doc.histDoc == to.Doc && z.settledIn()) {
 		z.mu.Unlock()
 		if z.leavingNow() || !z.mayLeave(false) {
-			return
+			return false, false
 		}
 		z.mu.Lock()
 	}
@@ -640,8 +638,9 @@ func (z *Zero) goNav(delta int, user, quiet bool) {
 	e := z.hist.Go(delta)
 	if e == nil {
 		z.mu.Unlock()
-		return
+		return false, false
 	}
+	z.hist.fromStep = fromStep
 	to, y, doc, dir := e.URL, e.ScrollY, e.Doc, e.Directive
 	state, stateOf := e.State, e.StateOf
 	z.effects = append(z.effects, zp.WebNavigated{URL: to})
@@ -649,7 +648,7 @@ func (z *Zero) goNav(delta int, user, quiet bool) {
 	z.mu.Unlock()
 	u, err := url.Parse(to)
 	if err != nil {
-		return
+		return false, false
 	}
 	if same && z.cur != nil && z.page != nil {
 		z.mu.Lock()
@@ -660,9 +659,19 @@ func (z *Zero) goNav(delta int, user, quiet bool) {
 		z.backToFragment(u.EscapedFragment(), dir)
 		z.scrollTo(y)
 		z.navCommitted("traverse")
-		return
+		return true, false
 	}
-	z.navigate(u, "", false, navOpts{directive: dir, restore: y, restoreSet: true, user: user})
+	o := navOpts{directive: dir, restore: y, restoreSet: true, user: user}
+	src, given := "", false
+	if h := z.host; h != nil && h.parent != nil && u.Scheme == "about" {
+		if from, err := url.Parse(h.parent.docURL()); err == nil {
+			if o.from = from; u.Opaque == "srcdoc" { // (as its iframe has it now)
+				u, src, given, o.srcdoc, o.csp = from, h.el.Attr("srcdoc"), true, true, z.hostPolicies()
+			}
+		}
+	}
+	z.navigate(u, src, given, o)
+	return true, true
 }
 
 // settledIn says whether the document there is is the last navigation's,
@@ -2193,8 +2202,8 @@ func (z *Zero) doKey(e zp.WebKey) bool {
 	if z.host == nil && (z.carryKey(e) || z.lockKey(e) || z.fsKey(e)) {
 		return true // (Escape leaves fullscreen; it's no activation)
 	}
-	if e.Pressed {
-		z.userActivated()
+	if e.Pressed && !(e.Mods == zp.ModAlt && (e.Key == zp.KeyLeft || e.Key == zp.KeyRight)) {
+		z.userActivated() // (not Back and Forward: they're the browser's)
 	}
 	if handled, ok := z.frameKey(e); ok {
 		if handled || !e.Pressed || z.host != nil {

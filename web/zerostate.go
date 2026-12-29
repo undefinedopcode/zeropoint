@@ -497,6 +497,7 @@ func (z *Zero) userActivated() {
 		z.cur.sticky = true
 		z.cur.acts++
 	}
+	z.hist.joint.touch()
 }
 
 // stickyActivated says the user has interacted with the page's document

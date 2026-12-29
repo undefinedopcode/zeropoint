@@ -268,7 +268,7 @@ func (e *scriptEnv) writeOn(wr *docWriting) {
 	if (e.ready == "complete" || e.kept) && !e.loadMuted && !e.goingAway() { // (nor if it's going elsewhere: that page's is told)
 		e.kept, e.toldClose, e.frameTold = false, true, false
 		e.z.mu.Lock()
-		e.z.dropLoads() // (the page's that was there)
+		e.z.dropLoads()                                                        // (the page's that was there)
 		e.z.effects = append(e.z.effects, zp.WebLoaded{URL: e.d.url.String()}) // (once its window's load has been)
 		e.z.mu.Unlock()
 	}

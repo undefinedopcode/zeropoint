@@ -19,14 +19,24 @@ type History struct {
 	from int
 	// was is the entries, and which was the current one, as the last page
 	// arrived: Unarrive.
-	was   []HistoryEntry
-	wasAt int
+	was      []HistoryEntry
+	wasAt    int
+	wasSteps []int
+	wasStep  int
+	// joint is the history the window's and its frames' make together
+	// (nil: it's alone), fromStep where that was at from; top: it's the
+	// page's, not a frame's.
+	joint    *jointHistory
+	fromStep int
+	top      bool
+	user     bool // what's being added is the person's doing (Plan's user)
 }
 
 // nextEntry is a page that's asked for.
 type nextEntry struct {
 	url     string
 	replace bool // it takes the current entry's place
+	user    bool // the person asked the browser for it
 }
 
 // Plan notes that url's asked for: once it's there it has an entry after
@@ -34,7 +44,17 @@ type nextEntry struct {
 // isn't any more.
 func (h *History) Plan(url string, replace bool) {
 	h.Stay()
-	h.next = &nextEntry{url, replace}
+	h.next = &nextEntry{url: url, replace: replace}
+}
+
+// byUser notes that what's asked for is the person's doing (an address
+// typed, a bookmark), not the page's.
+func (h *History) byUser(z *Zero) {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	if h.next != nil {
+		h.next.user = true
+	}
 }
 
 // Stay forgets what was asked for, which hasn't come: the current entry is
@@ -43,6 +63,10 @@ func (h *History) Stay() {
 	h.next = nil
 	if h.from > 0 {
 		h.at, h.from = h.from-1, 0
+		if h.joint != nil {
+			h.joint.moved(h, h.at)
+			h.joint.goTo(h.fromStep)
+		}
 	}
 }
 
@@ -52,14 +76,23 @@ func (h *History) Arrive() {
 	if h.from > 0 {
 		at = h.from - 1
 	}
+	h.trim()
 	h.was, h.wasAt = slices.Clone(h.entries), at
+	if h.joint != nil {
+		h.wasSteps, h.wasStep = h.joint.stepsOf(h), h.joint.now()
+		if h.from > 0 {
+			h.wasStep = h.fromStep
+		}
+	}
 	h.next, h.from = nil, 0
 	switch {
 	case n == nil:
 	case n.replace:
 		h.ReplaceDoc(n.url)
 	default:
+		h.user = n.user
 		h.Push(n.url)
+		h.user = false
 	}
 }
 
@@ -68,6 +101,9 @@ func (h *History) Arrive() {
 func (h *History) Unarrive(doc int) {
 	if h.was != nil && h.wasAt >= 0 && h.wasAt < len(h.was) && h.was[h.wasAt].Doc == doc {
 		h.entries, h.at, h.was = h.was, h.wasAt, nil
+		if h.joint != nil {
+			h.joint.unpushed(h, h.wasSteps, h.at, h.wasStep)
+		}
 	}
 }
 
@@ -78,7 +114,7 @@ func (h *History) Blank() {
 	h.Plan("about:blank", h.isAt("about:blank"))
 	h.Arrive()
 	if next != nil {
-		h.next = &nextEntry{next.url, true}
+		h.next = &nextEntry{url: next.url, replace: true, user: next.user}
 	}
 }
 
@@ -133,6 +169,9 @@ func NewHistory() *History { return &History{at: -1} }
 func (h *History) Push(url string) {
 	h.leave()
 	h.docs++
+	if h.joint != nil {
+		h.joint.pushed(h, h.at, h.user, true)
+	}
 	url, dir := cutDirective(url)
 	h.entries = append(h.entries[:h.at+1], HistoryEntry{URL: url, Directive: dir, Doc: h.docs, Key: navKey(), ID: navKey()})
 	h.at = len(h.entries) - 1
@@ -146,6 +185,9 @@ func (h *History) PushSame(url string) *HistoryEntry {
 		return &h.entries[h.at]
 	}
 	doc := h.entries[h.at].Doc
+	if h.joint != nil {
+		h.joint.pushed(h, h.at, false, false)
+	}
 	url, dir := cutDirective(url)
 	h.entries = append(h.entries[:h.at+1], HistoryEntry{URL: url, Directive: dir, Doc: doc, Key: navKey(), ID: navKey()})
 	h.at = len(h.entries) - 1
@@ -155,6 +197,7 @@ func (h *History) PushSame(url string) *HistoryEntry {
 // Peek is the entry delta entries from the current one, without moving
 // (nil: there's none).
 func (h *History) Peek(delta int) *HistoryEntry {
+	h.trim()
 	to := h.at + delta
 	if h.at < 0 || to < 0 || to >= len(h.entries) {
 		return nil
@@ -165,6 +208,7 @@ func (h *History) Peek(delta int) *HistoryEntry {
 // Go moves by delta entries, and returns the one it's at (nil: there's
 // none that far, and it doesn't move).
 func (h *History) Go(delta int) *HistoryEntry {
+	h.trim()
 	to := h.at + delta
 	if h.at < 0 || to < 0 || to >= len(h.entries) {
 		return nil
@@ -175,6 +219,9 @@ func (h *History) Go(delta int) *HistoryEntry {
 		h.from = h.at + 1
 	}
 	h.at = to
+	if h.joint != nil {
+		h.joint.moved(h, to)
+	}
 	return &h.entries[h.at]
 }
 
@@ -225,8 +272,29 @@ func (h *History) Current() (*HistoryEntry, bool) {
 	return &h.entries[h.at], true
 }
 
-func (h *History) CanBack() bool    { return h.at > 0 }
-func (h *History) CanForward() bool { return h.at >= 0 && h.at < len(h.entries)-1 }
+func (h *History) CanBack() bool {
+	if h.joint != nil {
+		_, ok := h.joint.forUser(-1)
+		return ok
+	}
+	return h.at > 0
+}
+
+func (h *History) CanForward() bool {
+	if h.joint != nil {
+		_, ok := h.joint.forUser(1)
+		return ok
+	}
+	return h.at >= 0 && h.at < len(h.entries)-1
+}
+
+// trim drops the entries that went as another of the page's windows went
+// elsewhere.
+func (h *History) trim() {
+	if h.joint != nil {
+		h.entries = h.entries[:h.joint.entries(h, len(h.entries))]
+	}
+}
 
 // Back moves to the entry before, and returns it (nil: there's none).
 func (h *History) Back() *HistoryEntry {
@@ -250,30 +318,6 @@ func (h *History) Forward() *HistoryEntry {
 
 // Len is the number of entries.
 func (h *History) Len() int { return len(h.entries) }
-
-// jointLength is history.length: the entries of the top-level window's
-// session history and those its frames added (each frame's first entry
-// is its container's, not one of its own). Traversal moves only the
-// window it's asked of (not the joint session history's frames).
-func (z *Zero) jointLength() int {
-	top := z.topEngine()
-	var count func(x *Zero, frame bool) int
-	count = func(x *Zero, frame bool) int {
-		x.mu.Lock()
-		n := x.hist.Len()
-		x.mu.Unlock()
-		if frame && n > 0 {
-			n--
-		}
-		for _, f := range x.childFrames() {
-			if f.child != nil {
-				n += count(f.child, true)
-			}
-		}
-		return n
-	}
-	return count(top, false)
-}
 
 // nowAt says whether url is the page's now: going there replaces it.
 func (z *Zero) nowAt(url string) bool {

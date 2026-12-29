@@ -72,6 +72,7 @@ func (z *Zero) dropFrame(f *zframe) {
 	if z.frameFocus == f {
 		z.frameFocus = nil
 	}
+	f.child.hist.leaveJoint()
 	delete(z.frames, f.el)
 }
 

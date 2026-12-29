@@ -66,6 +66,7 @@ func (z *Zero) navEntries() (es []HistoryEntry, at int) {
 	z.mu.Lock()
 	defer z.mu.Unlock()
 	h := z.hist
+	h.trim()
 	if h.at < 0 {
 		return nil, -1
 	}

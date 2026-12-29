@@ -186,3 +186,116 @@ func TestBlankNavigation(t *testing.T) {
 		t.Error("only its fragment changed:", v)
 	}
 }
+
+// Back and Forward go through what the page's frames did too, as Chrome's
+// do (recorded there).
+func TestJointHistory(t *testing.T) {
+	z := scripted(t, &site{pages: map[string]string{
+		"https://e.com/":   `<!doctype html><body><script>var log = []; onpopstate = () => log.push("pop" + location.hash)</script>`,
+		"https://e.com/x":  `<!doctype html>x`,
+		"https://e.com/x2": `<!doctype html>x`,
+	}, all: `<!doctype html>x`}, "https://e.com/")
+	z.Settle(testText, 800, 600, time.Second)
+	eval(t, z, `var n0 = history.length, mk = s => { const f = document.createElement("iframe"); f.src = s; f.onload = () => log.push("LOAD " + f.contentWindow.location.search); document.body.append(f); return f };
+		var at = () => [a, b].map(f => f.contentWindow.location.search + f.contentWindow.location.hash).join(" ") + " top" + location.hash + " +" + (history.length - n0) + " [" + log.splice(0) + "]"; var a = mk("/x?a1"), b = mk("/x?b1"); 0`)
+	rest := func() {
+		for i := 0; i < 5; i++ {
+			z.Settle(testText, 800, 600, 100*time.Millisecond)
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	rest()
+	eval(t, z, `log = []; 0`)
+	for _, c := range [][2]string{
+		{`a.src = "/x?a2"`, "?a2 ?b1 top +1 [LOAD ?a2]"},
+		{`b.contentWindow.location.href = "/x?b2"`, "?a2 ?b2 top +2 [LOAD ?b2]"},
+		{`history.pushState(1, "", "#t")`, "?a2 ?b2 top#t +3 []"},
+		{`history.back()`, "?a2 ?b2 top +3 [pop]"},
+		{`history.back()`, "?a2 ?b1 top +3 [LOAD ?b1]"},
+		{`a.contentWindow.history.back()`, "?a1 ?b1 top +3 [LOAD ?a1]"},
+		{`history.forward()`, "?a2 ?b1 top +3 [LOAD ?a2]"},
+		{`history.go(2)`, "?a2 ?b2 top#t +3 [pop#t,LOAD ?b2]"},
+		{`history.go(-3)`, "?a1 ?b1 top +3 [pop,LOAD ?a1,LOAD ?b1]"},
+		{`b.contentWindow.history.go(3)`, "?a2 ?b2 top#t +3 [pop#t,LOAD ?a2,LOAD ?b2]"},
+		{`history.go(9)`, "?a2 ?b2 top#t +3 []"},
+		{`history.go(-2)`, "?a2 ?b1 top +3 [pop,LOAD ?b1]"},
+		{`b.contentWindow.location.hash = "h"`, "?a2 ?b1#h top +2 []"},
+		// navigation.back goes to the nearest step with the entry.
+		{`history.pushState(1, "", "#u"); a.contentWindow.location.hash = "k"; history.pushState(1, "", "#v")`, "?a2#k ?b1#h top#v +5 []"},
+		{`navigation.back()`, "?a2#k ?b1#h top#u +5 [pop#u]"},
+	} {
+		eval(t, z, c[0]+"; 0")
+		rest()
+		if v := eval(t, z, `at()`); v != c[1] {
+			t.Errorf("%s: %s, want %s", c[0], v, c[1])
+		}
+	}
+}
+
+// The browser's Back goes past what the page added by itself, but not
+// what the person did.
+func TestBackPastThePages(t *testing.T) {
+	z := scripted(t, &site{all: `<!doctype html><body style="margin:0"><iframe id=f src=/x></iframe>`, pages: map[string]string{"https://e.com/x": `x`}}, "https://e.com/1")
+	z.Settle(testText, 800, 600, time.Second)
+	back := func() bool { return z.Status().CanBack }
+	eval(t, z, `history.pushState(1, "", "/2"); f.contentWindow.location.hash = "a"; 0`)
+	z.Settle(testText, 800, 600, time.Second)
+	if back() {
+		t.Error("back to where the page itself went on from")
+	}
+	z.Pointer(zp.WebPointer{Action: zp.WebPress, X: 500, Y: 500})
+	z.Pointer(zp.WebPointer{Action: zp.WebRelease, X: 500, Y: 500})
+	eval(t, z, `history.pushState(1, "", "/3"); 0`)
+	if !back() {
+		t.Fatal("no going back once the person did something")
+	}
+	z.Back()
+	z.Settle(testText, 800, 600, time.Second)
+	if u := z.Status().URL; u != "https://e.com/2" || back() || !z.Status().CanForward {
+		t.Error("back at", u)
+	}
+	z.Load("https://e.com/9")
+	z.WaitLoaded(time.Second)
+	z.Settle(testText, 800, 600, time.Second)
+	if !back() {
+		t.Error("an address typed: no going back")
+	}
+}
+
+// A page that adds an entry whenever it's gone back in can't hold anyone,
+// though they've clicked in it.
+func TestBackOutOfATrap(t *testing.T) {
+	z := scripted(t, &site{all: `<!doctype html><body>x`}, "https://e.com/0")
+	settle := func() { z.Settle(testText, 800, 600, time.Second) }
+	settle()
+	z.Load("https://e.com/1")
+	z.WaitLoaded(time.Second)
+	settle()
+	z.Pointer(zp.WebPointer{Action: zp.WebPress, X: 500, Y: 500})
+	z.Pointer(zp.WebPointer{Action: zp.WebRelease, X: 500, Y: 500})
+	eval(t, z, `onpopstate = () => history.pushState(1, "", "/trap"); history.pushState(1, "", "/2"); 0`)
+	for _, want := range []string{"https://e.com/trap", "https://e.com/0"} {
+		z.Key(zp.WebKey{Key: zp.KeyLeft, Mods: zp.ModAlt, Pressed: true})
+		z.WaitLoaded(time.Second)
+		settle()
+		if u := z.Status().URL; u != want {
+			t.Fatalf("back at %s, want %s", u, want)
+		}
+	}
+}
+
+// A sandboxed frame's scripts can't take the page around it back.
+func TestSandboxedHistory(t *testing.T) {
+	z := scripted(t, &site{pages: map[string]string{
+		"https://e.com/":  `<!doctype html><body><iframe sandbox="allow-scripts" src=/f></iframe>`,
+		"https://e.com/f": `<!doctype html><script>onmessage = () => history.back()</script>`,
+	}}, "https://e.com/")
+	z.Settle(testText, 800, 600, time.Second)
+	eval(t, z, `history.pushState(1, "", "#a"); frames[0].postMessage("", "*"); 0`)
+	for i := 0; i < 5; i++ {
+		z.Settle(testText, 800, 600, 100*time.Millisecond)
+	}
+	if v := eval(t, z, `location.hash`); v != "#a" {
+		t.Errorf("a sandboxed frame took its page back: at %q", v)
+	}
+}

@@ -25,6 +25,7 @@ import (
 // site serves pages, with headers, and records what was asked.
 type site struct {
 	pages map[string]string
+	all   string // what any other address is ("": 404)
 	heads map[string]http.Header
 	mu    sync.Mutex
 	asked []*Request
@@ -35,6 +36,9 @@ func (s *site) Fetch(ctx context.Context, r *Request) (*Response, error) {
 	s.asked = append(s.asked, r)
 	s.mu.Unlock()
 	src, ok := s.pages[r.URL.String()]
+	if !ok && s.all != "" {
+		src, ok = s.all, true
+	}
 	if !ok {
 		return &Response{URL: r.URL, Status: 404, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(""))}, nil
 	}

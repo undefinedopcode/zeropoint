@@ -327,6 +327,9 @@ func (z *Zero) newFrame(n *dom.Node, depth int) *zframe {
 	}
 	f.child = NewZero(o)
 	f.child.host = &frameHost{parent: z, el: n, depth: depth}
+	f.child.hist.leaveJoint()
+	f.child.hist.top = false
+	f.child.hist.join(z.hist.joint)
 	f.child.ownScriptsOff.Store(f.child.sandboxed("allow-scripts"))
 	f.child.setWinName(n.Attr("name")) // (its name then: the attribute changing later doesn't change it)
 	if d := z.cur; d != nil {
