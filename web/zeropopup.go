@@ -150,10 +150,12 @@ func (z *Zero) openPopup(link string, how popupOpts) *Zero {
 		if by, e := z.scriptsOn(), p.reached(); by != nil && e != nil && !how.noopener {
 			e.navigateBy(by, link)
 		}
+	} else if blankURL(link) {
+		p.blankAt(link)
 	} else if link != "" {
 		shown = link
 		user := z.activated()
-		p.inTask(func() { p.followBy(link, true, navOpts{from: from, user: user, policy: how.policy}) })
+		p.inTaskHere(func() { p.followBy(link, true, navOpts{from: from, user: user, policy: how.policy}) })
 	}
 	top.mu.Lock()
 	top.effects = append(top.effects, zp.WebOpenRequested{URL: shown, NewWindow: true, Page: p})
@@ -257,6 +259,21 @@ func (z *Zero) inTask(f func()) {
 		return
 	}
 	f()
+}
+
+// inTaskHere is inTask, f run only if z isn't sent anywhere before then.
+func (z *Zero) inTaskHere(f func()) {
+	z.mu.Lock()
+	gen := z.gen
+	z.mu.Unlock()
+	z.inTask(func() {
+		z.mu.Lock()
+		same := z.gen == gen
+		z.mu.Unlock()
+		if same {
+			f()
+		}
+	})
 }
 
 // busy says whether z is loading or its scripts (or its frames') have

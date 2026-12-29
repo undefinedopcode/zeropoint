@@ -75,6 +75,9 @@ func (e *scriptEnv) asyncScript(s *scriptSource) {
 func (e *scriptEnv) runScripts() {
 	start := time.Now()
 	for {
+		if e.abandoned {
+			return
+		}
 		if len(e.scripts) == 0 {
 			e.scriptsAhead()
 			if e.parseWritten() {
@@ -108,6 +111,7 @@ func (e *scriptEnv) runScripts() {
 				break
 			}
 			e.scripts, e.deferred = e.deferred, nil
+			continue // (what was told of that may have gone elsewhere)
 		}
 		s := e.scripts[0]
 		if s.async && s.done != nil {
@@ -133,6 +137,9 @@ func (e *scriptEnv) runScripts() {
 		}
 		e.scripts = e.scripts[1:]
 		e.runScript(s)
+	}
+	if e.abandoned {
+		return
 	}
 	e.z.mark("DOMContentLoaded")
 	e.milestones["domContentLoadedEventStart"] = e.now()

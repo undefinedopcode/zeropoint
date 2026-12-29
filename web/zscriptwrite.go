@@ -56,7 +56,7 @@ func (e *scriptEnv) docOpen(d *dom.Document) {
 		return
 	}
 	// It's rid of what listens to it, and of who waited for it to load.
-	o.opened, o.loadMuted = true, o.z.muteLoad
+	o.opened, o.loadMuted, o.loadTold = true, o.z.muteLoad, false
 	o.stay()
 	o.takeURL(from.entry())
 	o.pageGone()
@@ -71,18 +71,25 @@ func (e *scriptEnv) docOpen(d *dom.Document) {
 // refresh.
 func (e *scriptEnv) stay() {
 	e.z.stays++
-	asked := e.goings > e.stayed
-	e.stayed = e.goings
 	e.z.mu.Lock()
 	e.z.refreshTo = ""
 	e.z.mu.Unlock()
 	going := e.callOff()
 	e.kept = e.kept || going
-	if asked || going {
+	if going {
 		for _, cancel := range e.fetches {
 			cancel()
 		}
 	}
+}
+
+// goingAway says whether a page is on its way to e's window in place of
+// its own.
+func (e *scriptEnv) goingAway() bool {
+	z := e.z
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	return z.js == e && z.doc != nil && z.doc != e.d || z.loading && z.doc == e.d && z.gen != e.d.nav
 }
 
 // callOff drops the page on its way to e's window in place of its own,
@@ -101,10 +108,11 @@ func (e *scriptEnv) callOff() bool {
 		z.gen++ // (what comes of it isn't wanted)
 		if come {
 			z.setDoc(e.d)
+			z.hist.Unarrive(e.d.histDoc)
 			z.dropLoads()
 		}
 		z.loading = false
-		z.hist.Unleave(e.d.histDoc)
+		z.hist.Stay()
 		z.notify()
 	}
 	return going
@@ -257,9 +265,10 @@ func (e *scriptEnv) writeOn(wr *docWriting) {
 		return
 	}
 	delete(e.writeBufs, d)
-	if (e.ready == "complete" || e.kept) && !e.loadMuted && e.goings <= e.stayed { // (nor if it's going elsewhere: that page's is told)
-		e.kept, e.toldClose = false, true
+	if (e.ready == "complete" || e.kept) && !e.loadMuted && !e.goingAway() { // (nor if it's going elsewhere: that page's is told)
+		e.kept, e.toldClose, e.frameTold = false, true, false
 		e.z.mu.Lock()
+		e.z.dropLoads() // (the page's that was there)
 		e.z.effects = append(e.z.effects, zp.WebLoaded{URL: e.d.url.String()}) // (once its window's load has been)
 		e.z.mu.Unlock()
 	}
@@ -343,7 +352,7 @@ func (e *scriptEnv) runWritten(wr *docWriting, x *dom.Node) {
 
 // unrun is the first script in n that would run and hasn't.
 func unrun(e *scriptEnv, n *dom.Node) *dom.Node {
-	if e.z.ownScriptsOff {
+	if e.z.ownScriptsOff.Load() {
 		return nil
 	}
 	return n.Find(func(x *dom.Node) bool { return x.IsScript() && runnable(x) && !e.ran[x] && !x.Started })

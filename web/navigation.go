@@ -112,7 +112,7 @@ func (z *Zero) pushURL(link string, replace bool, state any, d *zeroDoc, navStat
 		}
 	}
 	var e *HistoryEntry
-	if replace && ok {
+	if (replace || d.initial) && ok { // (the blank a window begins with: always)
 		cur.URL, cur.State, cur.StateOf, cur.ID = link, state, d, navKey()
 		e = cur
 	} else {

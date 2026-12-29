@@ -4035,7 +4035,7 @@
       var how = opts.history === undefined ? "auto" : String(opts.history);
       if (how !== "auto" && how !== "push" && how !== "replace") throw new TypeError("Failed to execute 'navigate' on 'Navigation': Failed to read the 'history' property from 'NavigationNavigateOptions': The provided value '" + how + "' is not a valid enum value of type NavigationHistoryBehavior.");
       if (how === "push" && dest.protocol === "javascript:") return early(new DOMException("Failed to execute 'navigate' on 'Navigation': A navigation with URL '" + dest.href + "' cannot be performed with history 'push'.", "NotSupportedError"));
-      var kind = how === "replace" || how === "auto" && (dest.href === location.href || g.document.readyState !== "complete") ? "replace" : "push";
+      var kind = how === "replace" || how === "auto" && (dest.href === location.href || host.navLoading()) ? "replace" : "push";
       var t = tracker(opts.info, opts.state, hasState);
       var r = fireNavigate({ kind: kind, url: dest.href, info: opts.info, state: opts.state, hasState: hasState, tracker: t });
       if (r === "") host.navDo(kind, dest.href, kind === "replace", undefined, false);
@@ -11126,7 +11126,11 @@
         var made = host.winOpen(url, t === "_blank" ? "" : target, noopener, !!f.noreferrer, wantsPopup(f), size(f, "width", "innerwidth"), size(f, "height", "innerheight"));
         return noopener || !made ? null : winProxy(made);
       }
-      if (url !== "") w.location.href = url;
+      if (url !== "") {
+        var to = host.winOf(w);
+        host.winPush(to, true);
+        try { w.location.href = url; } finally { host.winPush(to, false); }
+      }
       return back ? w : null;
     });
     Object.defineProperty(g, "open", { enumerable: true });

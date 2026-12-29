@@ -404,8 +404,8 @@ func (z *Zero) tellWindow(recorded bool) {
 	z.frameFocusReq = ""
 	z.mu.Lock()
 	now := told{loading: z.loading, prog: z.prog, back: z.hist.CanBack(), fwd: z.hist.CanForward(), cursor: cursor}
-	if e, ok := z.hist.Current(); ok {
-		now.url = e.URL
+	if u := z.hist.Asked(); u != "" {
+		now.url = u
 	}
 	if z.doc != nil {
 		now.title = z.doc.title
@@ -742,8 +742,8 @@ func (f *pageFrame) putGlyphs(t canvasx.Target, glyphs bool) {
 // threadUpdate is Update, threaded: what the page last committed.
 func (z *Zero) threadUpdate(s *zp.WebState) {
 	z.mu.Lock()
-	if e, ok := z.hist.Current(); ok {
-		s.URL = e.URL
+	if u := z.hist.Asked(); u != "" {
+		s.URL = u
 	}
 	s.Title = ""
 	if z.doc != nil {

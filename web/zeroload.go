@@ -507,10 +507,20 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 		z.failed(u, errors.New("about:srcdoc is only a frame's"))
 		return
 	}
+	if u.Scheme == "about" && u.Opaque == "blank" && o.from != nil && !given {
+		// (its origin and base URL are those of the page that sent it
+		// there; its URL's in its history entry)
+		from := *o.from
+		u, given = &from, true
+		if o.csp == nil && z.cur != nil {
+			o.csp = pinSelf(z.policies(z.cur), z.cur.url)
+		}
+	}
 	if !z.toldLeave && (!o.srcdoc || z.cur != nil) {
 		z.beforeUnload()
 	}
 	z.toldLeave = false
+	z.abandon()
 	if h := z.host; h != nil {
 		if f := h.parent.frames[h.el]; f != nil {
 			f.later = nil // (sent elsewhere before it was near)
@@ -609,6 +619,7 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 				z.mark("page partly shown")
 			}
 			if !shown {
+				z.hist.Arrive()
 				if d.url.String() != u.String() {
 					z.hist.Replace(d.url.String())
 				}
@@ -661,7 +672,7 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 			z.loading, z.prog, z.cancel = told, 1, nil
 			if errors.Is(err, errDownloaded) {
 				// saved, not shown: the page stays as it was
-				z.hist.Drop()
+				z.hist.Stay()
 				z.savedInstead = true
 				z.mu.Unlock()
 				z.notify()
@@ -782,6 +793,9 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 		// when the server refused it (a 429, say, as a site that takes
 		// us for a robot answers), every load with ZEROPOINT_WEB_TRACE.
 		log.Printf("zeropoint: %s %d %s (asked for %s)", dest, r.Status, r.URL, u)
+	}
+	if r.Status == http.StatusNoContent || r.Status == http.StatusResetContent {
+		return nil, errDownloaded // (nothing to show: the page there stays)
 	}
 	if o.saves && z.downloadFn != nil && r.Status < 400 && downloadable(r) {
 		if o.noSaves {
@@ -1079,19 +1093,12 @@ func (z *Zero) refreshDue() {
 	if !z.mayLeave(cur != nil && cur.URL == to) {
 		return
 	}
-	z.mu.Lock()
 	if cur != nil && cur.URL == to {
 		// A refresh of the page itself: as Reload.
-		z.mu.Unlock()
 		z.navigate(u, "", false, navOpts{reload: true, restore: z.scrollY, restoreSet: true})
 		return
 	}
 	// A quick redirect replaces the page in the history.
-	if quick && cur != nil {
-		z.hist.ReplaceDoc(to)
-	} else {
-		z.hist.Push(to)
-	}
-	z.mu.Unlock()
+	z.planFor(to, quick)
 	z.navigate(u, "", false, navOpts{from: z.refURL()})
 }

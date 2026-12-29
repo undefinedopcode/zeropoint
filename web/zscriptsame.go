@@ -274,16 +274,26 @@ func (z *Zero) blankNow(base string, csp []*cspPolicy) {
 	}
 	z.loading = false
 	// (its URL; its origin and base URL are base's)
-	if z.hist.isAt("about:blank") {
-		z.hist.ReplaceDoc("about:blank")
-	} else {
-		z.hist.Push("about:blank")
-	}
+	z.hist.Blank()
 	if e, ok := z.hist.Current(); ok {
 		d.histDoc = e.Doc
 	}
 	z.mu.Unlock()
 	z.scriptsFor(d)
+}
+
+// blankURL says whether a window begun at link has it at once: it's
+// about:blank, whatever its query and fragment.
+func blankURL(link string) bool {
+	rest, ok := strings.CutPrefix(link, "about:blank")
+	return ok && (rest == "" || rest[0] == '?' || rest[0] == '#')
+}
+
+// blankAt gives the blank page a window begins with its URL, link.
+func (z *Zero) blankAt(link string) {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	z.hist.Replace(link)
 }
 
 // ensureFrame is iframe n's frame, made now if n is in z's document and

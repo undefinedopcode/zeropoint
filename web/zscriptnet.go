@@ -808,6 +808,7 @@ func (e *scriptEnv) setupNet() {
 		z.mu.Unlock()
 		return js.Undefined
 	})
+	host.SetOperation("navLoading", 0, func(js.Call) js.Value { return vm.ToValue(e.z.stillLoading()) })
 	host.SetOperation("navDo", 5, func(c js.Call) js.Value {
 		z, to, replace := e.z, c.Arg(1).String(), c.Arg(2).Truthy()
 		switch c.Arg(0).String() {
@@ -824,12 +825,21 @@ func (e *scriptEnv) setupNet() {
 			}
 			z.navCommitted(kind)
 		case "push", "replace":
+			was := z.pushNav
+			z.pushNav = !replace
+			defer func() { z.pushNav = was }()
 			e.navigateNav(to, replace, true) // (state for another document isn't kept)
 		case "traverse":
 			delta := int(c.Arg(1).ToInteger())
 			e.post(func() { z.navPost(func() { z.goQuiet(delta) }) })
 		case "reload":
-			e.post(func() { z.navPost(func() { z.reloadNav(true, false) }) })
+			e.post(func() {
+				z.navPost(func() {
+					if !z.onFirst() {
+						z.reloadNav(true, false)
+					}
+				})
+			})
 		}
 		return js.Undefined
 	})

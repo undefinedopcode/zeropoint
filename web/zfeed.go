@@ -255,19 +255,19 @@ func (e *scriptEnv) scriptsAhead() {
 			}
 		}
 		k := scriptKind(n)
-		if k == scriptImportMap && !e.z.ownScriptsOff {
+		if k == scriptImportMap && !e.z.ownScriptsOff.Load() {
 			if e.mods.mapsLeft++; e.mods.mapsDone == nil {
 				e.mods.mapsDone = make(chan struct{})
 			}
 		}
-		if k == scriptModule && givesSrc(n) && !e.z.ownScriptsOff {
+		if k == scriptModule && givesSrc(n) && !e.z.ownScriptsOff.Load() {
 			if ok, _ := e.cspScript(n, e.resolveIf(scriptSrc(n)), "", true); ok {
 				o := scriptOpts(n)
 				o.maps = e.mods.mapsDone // (what it imports goes by them)
 				go e.mods.graph(e.resolve(strings.TrimSpace(scriptSrc(n))), o)
 			}
 		}
-		if k != scriptClassic || e.z.ownScriptsOff {
+		if k != scriptClassic || e.z.ownScriptsOff.Load() {
 			return
 		}
 		src := strings.TrimSpace(scriptSrc(n))

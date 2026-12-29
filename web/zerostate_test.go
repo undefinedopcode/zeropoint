@@ -233,10 +233,7 @@ func TestZeroLabelsAndButtons(t *testing.T) {
 	z.Pointer(zp.WebPointer{Action: zp.WebMove, X: x, Y: y})
 	z.Pointer(zp.WebPointer{Action: zp.WebPress, Button: zp.ButtonLeft, X: x, Y: y})
 	z.Pointer(zp.WebPointer{Action: zp.WebRelease, Button: zp.ButtonLeft, X: x, Y: y})
-	z.mu.Lock()
-	e, _ := z.hist.Current()
-	z.mu.Unlock()
-	if e.URL != "file:///d/go?c=on&r=v&q=x" {
-		t.Errorf("submitted to %q", e.URL)
+	if u := z.Status().URL; u != "file:///d/go?c=on&r=v&q=x" {
+		t.Errorf("submitted to %q", u)
 	}
 }

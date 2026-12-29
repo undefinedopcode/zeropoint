@@ -1,5 +1,7 @@
 package web
 
+import "slices"
+
 // History is the pages a view has shown, for Back and Forward, and where
 // each was scrolled to.
 type History struct {
@@ -9,9 +11,88 @@ type History struct {
 	// left is the URL each document had when it was last navigated from:
 	// its own till the page it's going to is there.
 	left map[int]string
-	// was is what the current entry was before ReplaceDoc (nil: it's
-	// another's, or was added): Drop puts it back.
-	was *HistoryEntry
+	// next is the page that's asked for, till it's there (Arrive): the
+	// entries are as they were till then.
+	next *nextEntry
+	// from is the entry a move through the history began at, till the page
+	// it's to is there: one more than its index (0: there's none).
+	from int
+	// was is the entries, and which was the current one, as the last page
+	// arrived: Unarrive.
+	was   []HistoryEntry
+	wasAt int
+}
+
+// nextEntry is a page that's asked for.
+type nextEntry struct {
+	url     string
+	replace bool // it takes the current entry's place
+}
+
+// Plan notes that url's asked for: once it's there it has an entry after
+// the current one, or takes that one's place. What was asked for before
+// isn't any more.
+func (h *History) Plan(url string, replace bool) {
+	h.Stay()
+	h.next = &nextEntry{url, replace}
+}
+
+// Stay forgets what was asked for, which hasn't come: the current entry is
+// the document's that's there.
+func (h *History) Stay() {
+	h.next = nil
+	if h.from > 0 {
+		h.at, h.from = h.from-1, 0
+	}
+}
+
+// Arrive is what was asked for being there.
+func (h *History) Arrive() {
+	n, at := h.next, h.at
+	if h.from > 0 {
+		at = h.from - 1
+	}
+	h.was, h.wasAt = slices.Clone(h.entries), at
+	h.next, h.from = nil, 0
+	switch {
+	case n == nil:
+	case n.replace:
+		h.ReplaceDoc(n.url)
+	default:
+		h.Push(n.url)
+	}
+}
+
+// Unarrive takes back the last Arrive, of a page that was there but not
+// shown yet: document doc, the one before it, stays.
+func (h *History) Unarrive(doc int) {
+	if h.was != nil && h.wasAt >= 0 && h.wasAt < len(h.was) && h.was[h.wasAt].Doc == doc {
+		h.entries, h.at, h.was = h.was, h.wasAt, nil
+	}
+}
+
+// Blank puts the blank page a window begins with there, at once: what was
+// asked for, if anything, takes its place.
+func (h *History) Blank() {
+	next := h.next
+	h.Plan("about:blank", h.isAt("about:blank"))
+	h.Arrive()
+	if next != nil {
+		h.next = &nextEntry{next.url, true}
+	}
+}
+
+// Asked is the URL to show as the page's: what's asked for, else where
+// it is ("": nowhere yet).
+func (h *History) Asked() string {
+	if h.next != nil {
+		u, _ := cutDirective(h.next.url)
+		return u
+	}
+	if h.at < 0 {
+		return ""
+	}
+	return h.entries[h.at].URL
 }
 
 // isAt says whether url is the current entry's: going there replaces it.
@@ -51,7 +132,6 @@ func NewHistory() *History { return &History{at: -1} }
 // a new document's.
 func (h *History) Push(url string) {
 	h.leave()
-	h.was = nil
 	h.docs++
 	url, dir := cutDirective(url)
 	h.entries = append(h.entries[:h.at+1], HistoryEntry{URL: url, Directive: dir, Doc: h.docs, Key: navKey(), ID: navKey()})
@@ -65,29 +145,11 @@ func (h *History) PushSame(url string) *HistoryEntry {
 		h.Push(url)
 		return &h.entries[h.at]
 	}
-	h.was = nil
 	doc := h.entries[h.at].Doc
 	url, dir := cutDirective(url)
 	h.entries = append(h.entries[:h.at+1], HistoryEntry{URL: url, Directive: dir, Doc: doc, Key: navKey(), ID: navKey()})
 	h.at = len(h.entries) - 1
 	return &h.entries[h.at]
-}
-
-// Drop forgets the current entry, going back to the one before it: a
-// navigation Push started that came to nothing (a download).
-func (h *History) Drop() {
-	if h.at < 0 {
-		return
-	}
-	if h.was != nil {
-		h.entries[h.at], h.was = *h.was, nil
-		return
-	}
-	h.entries = append(h.entries[:h.at], h.entries[h.at+1:]...)
-	h.at--
-	if h.at < 0 && len(h.entries) > 0 {
-		h.at = 0
-	}
 }
 
 // Peek is the entry delta entries from the current one, without moving
@@ -108,7 +170,11 @@ func (h *History) Go(delta int) *HistoryEntry {
 		return nil
 	}
 	h.leave()
-	h.at, h.was = to, nil
+	h.next = nil
+	if h.from == 0 {
+		h.from = h.at + 1
+	}
+	h.at = to
 	return &h.entries[h.at]
 }
 
@@ -125,30 +191,10 @@ func (h *History) Replace(url string) {
 func (h *History) ReplaceDoc(url string) {
 	if h.at >= 0 {
 		h.leave()
-		was := h.entries[h.at]
-		h.was = &was
 		h.docs++
 		h.entries[h.at].Doc = h.docs
 	}
 	h.Replace(url)
-}
-
-// Unleave takes back the going to another document from doc, which hadn't
-// come: the current entry is doc's again.
-func (h *History) Unleave(doc int) {
-	if h.at < 0 || doc == 0 || h.entries[h.at].Doc == doc {
-		return
-	}
-	u := h.left[doc]
-	if h.at > 0 && h.entries[h.at-1].Doc == doc {
-		h.entries = h.entries[:h.at]
-		h.at--
-		return
-	}
-	h.entries[h.at].Doc = doc
-	if u != "" {
-		h.entries[h.at].URL = u
-	}
 }
 
 // leave notes the current document's URL, as it's navigated from.
@@ -189,7 +235,6 @@ func (h *History) Back() *HistoryEntry {
 	}
 	h.leave()
 	h.at--
-	h.was = nil
 	return &h.entries[h.at]
 }
 
@@ -200,7 +245,6 @@ func (h *History) Forward() *HistoryEntry {
 	}
 	h.leave()
 	h.at++
-	h.was = nil
 	return &h.entries[h.at]
 }
 
@@ -229,12 +273,6 @@ func (z *Zero) jointLength() int {
 		return n
 	}
 	return count(top, false)
-}
-
-// initialBlank says whether the session history has only a frame's first
-// document, about:blank: a navigation from it replaces it.
-func (h *History) initialBlank() bool {
-	return len(h.entries) == 1 && h.at == 0 && h.entries[0].URL == "about:blank"
 }
 
 // nowAt says whether url is the page's now: going there replaces it.

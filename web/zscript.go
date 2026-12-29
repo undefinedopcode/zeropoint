@@ -376,9 +376,10 @@ type scriptEnv struct {
 	scripts       []*scriptSource      // the page's still to run (runScripts)
 	deferred      []*scriptSource      // deferred ones and modules, for when the page is parsed
 	holdScripts   bool                 // inserted leaves scripts be: what puts them in runs them (docWriting)
-	goings        int                  // how many navigations its scripts asked for
-	stayed        int                  // those up to this were called off (stay)
 	kept          bool                 // stay stopped a page that was coming: its frame's load is this document's to give
+	loadTold      bool                 // its load event is over (or won't be)
+	abandoned     bool                 // it isn't loading any further: gone elsewhere, or stopped, before its load
+	frameTold     bool                 // its iframe has been told of its load
 	loadMuted     bool                 // opened as its iframe was told of its first load: it's told of no other
 	toldClose     bool                 // a document written was closed, and its frame's load is still to be told of
 	conTools      *consoleIntrinsics   // what the console shows values with
@@ -1327,7 +1328,7 @@ func (e *scriptEnv) startScripts() {
 		e.waits.after(sheetWait, e.z.restyled) // (holdsPicture's end)
 	}
 	e.post(func() {
-		if e.ready == "complete" {
+		if e.ready == "complete" || e.abandoned {
 			return // (a blank one, reached)
 		}
 		e.parsing = true
@@ -1388,7 +1389,7 @@ func (e *scriptEnv) met(n *dom.Node, live bool) {
 // scriptMet is met for a <script> (or none).
 func (e *scriptEnv) scriptMet(n *dom.Node) {
 	k := scriptKind(n)
-	if k == scriptNone || n.Started || e.z.ownScriptsOff { // (a sandbox without allow-scripts)
+	if k == scriptNone || n.Started || e.z.ownScriptsOff.Load() { // (a sandbox without allow-scripts)
 		return
 	}
 	src := strings.TrimSpace(scriptSrc(n))
@@ -1615,7 +1616,7 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 			e.linkSheet(x)
 			return true
 		}
-		if !runnable(x) || e.holdScripts || e.ran[x] || x.Started || !x.Connected() || e.z.ownScriptsOff {
+		if !runnable(x) || e.holdScripts || e.ran[x] || x.Started || !x.Connected() || e.z.ownScriptsOff.Load() {
 			return true
 		}
 		if !givesSrc(x) && x.ChildText() == "" && !e.scriptChanged(x) {

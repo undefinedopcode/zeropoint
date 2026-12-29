@@ -59,7 +59,7 @@ func (z *Zero) box(d *zeroDoc) {
 	// (without allow-scripts, its scripts, event handler attributes and
 	// javascript: URLs don't run; its parent's scripts still reach its
 	// window)
-	z.ownScriptsOff = !d.boxes.allows("allow-scripts")
+	z.ownScriptsOff.Store(!d.boxes.allows("allow-scripts"))
 }
 
 // sandboxed says z's document is in a sandbox without the keyword allow.

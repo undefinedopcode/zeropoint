@@ -68,6 +68,7 @@ func (z *Zero) nearFrames() {
 			continue
 		}
 		if e == nil || !layout.Lazy(n) || e.seen(n, nil, [4]ioMargin{}, m).in {
+			z.frameSource(f) // (it may have been told of another since)
 			f.start()
 		}
 	}

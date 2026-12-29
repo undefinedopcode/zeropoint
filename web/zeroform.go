@@ -1221,7 +1221,7 @@ func (z *Zero) submitNow(f, submitter *zfield) {
 		return
 	}
 	u, post, ok := z.form.submissionBy(f, submitter, z.scriptsOn())
-	if !ok {
+	if !ok || f.form != nil && !f.form.Connected() { // (taken out as its data was gathered)
 		return
 	}
 	link := u.String()
@@ -1301,17 +1301,7 @@ func (z *Zero) submitGo(u *url.URL, post *formPost, link, target string, opener 
 	if !z.mayLeave(false) {
 		return
 	}
-	first := z.onFirst()
-	z.mu.Lock()
-	if e, ok := z.hist.Current(); ok {
-		e.ScrollY = z.scrollY
-	}
-	if first {
-		z.hist.ReplaceDoc(link)
-	} else {
-		z.hist.Push(link)
-	}
-	z.mu.Unlock()
+	z.planFor(link, z.stillLoading())
 	z.navigate(u, "", false, navOpts{post: post, from: z.refURL(), user: z.activated(), refuse: hop})
 }
 
@@ -1327,7 +1317,7 @@ func (z *Zero) submitNew(u *url.URL, post *formPost, link, name string, opener b
 	}
 	from, user := z.refURL(), z.activated()
 	p := z.openPopup("", popupOpts{name: name, noopener: !opener})
-	p.inTask(func() { p.submitFrom(u, post, from, user, hop) })
+	p.inTaskHere(func() { p.submitFrom(u, post, from, user, hop) })
 }
 
 // submitFrom takes another window's form submission (its target is this
@@ -1336,17 +1326,7 @@ func (z *Zero) submitFrom(u *url.URL, post *formPost, from *url.URL, user bool, 
 	if z.leavingNow() || !z.mayLeave(false) {
 		return
 	}
-	first := z.onFirst()
-	z.mu.Lock()
-	if e, ok := z.hist.Current(); ok {
-		e.ScrollY = z.scrollY
-	}
-	if first {
-		z.hist.ReplaceDoc(u.String())
-	} else {
-		z.hist.Push(u.String())
-	}
-	z.mu.Unlock()
+	z.planFor(u.String(), false)
 	z.navigate(u, "", false, navOpts{post: post, from: from, user: user, refuse: hop})
 }
 

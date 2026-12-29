@@ -165,6 +165,7 @@ type Zero struct {
 	downloadFn           func(*Download) string
 	stays                int  // how often scripts have called off where it was going (document.open, stop)
 	pushSame             bool // the navigation begun is one navigation.navigate had pushed, though it's to where the page is
+	pushNav              bool // window.open's: it has an entry of its own though the page hasn't loaded
 	savedInstead         bool // a navigation became a download, for the frame's page to know
 	menuItems            func(MenuOn) []MenuItem
 	pdfs                 []*pdfDoc // the PDFs shown (mu)
@@ -249,8 +250,8 @@ type Zero struct {
 	openerBoxes                      boxes                 // a popup's: those it was opened from
 	boxNow                           atomic.Pointer[boxes] // its document's
 	waits                            waits
-	seenDoc                          *zeroDoc // (the timeline's: the last document painted with something in it)
-	ownScriptsOff                    bool     // (a frame sandboxed without allow-scripts: its own scripts don't run, but its window's there for its parent's)
+	seenDoc                          *zeroDoc    // (the timeline's: the last document painted with something in it)
+	ownScriptsOff                    atomic.Bool // (a frame sandboxed without allow-scripts: its own scripts don't run, but its window's there for its parent's)
 	sessMu                           sync.Mutex
 	sessions                         map[string]*webStorage              // sessionStorage by storage key (the top level's)
 	refPolicy                        atomic.Pointer[string]              // its page's referrer policy ("" the default)
@@ -567,10 +568,8 @@ func (z *Zero) doLoad(loc string) {
 	if !z.mayLeave(false) {
 		return
 	}
-	z.mu.Lock()
 	u = wurl.Tidy(u)
-	z.hist.Push(u.String())
-	z.mu.Unlock()
+	z.planFor(u.String(), false)
 	// (an address the user gave: Sec-Fetch-User, as when it's typed in
 	// Chrome's address bar)
 	z.navigate(u, "", false, navOpts{user: true})
@@ -581,9 +580,7 @@ func (z *Zero) doLoadHTML(src, base string) {
 	if err != nil || base == "" {
 		u = &url.URL{Scheme: "about", Opaque: "blank"}
 	}
-	z.mu.Lock()
-	z.hist.Push(u.String())
-	z.mu.Unlock()
+	z.planFor(u.String(), false)
 	z.start(u, src, true)
 }
 
@@ -595,13 +592,7 @@ func (z *Zero) loadSrcdoc(src, base string) {
 		if err != nil || base == "" {
 			u = &url.URL{Scheme: "about", Opaque: "srcdoc"}
 		}
-		z.mu.Lock()
-		if z.hist.initialBlank() || z.hist.isAt("about:srcdoc") {
-			z.hist.ReplaceDoc("about:srcdoc")
-		} else {
-			z.hist.Push("about:srcdoc")
-		}
-		z.mu.Unlock()
+		z.planFor("about:srcdoc", z.nowAt("about:srcdoc") || z.stillLoading())
 		z.navigate(u, src, true, navOpts{srcdoc: true, csp: z.hostPolicies()})
 	})
 }
@@ -661,6 +652,9 @@ func (z *Zero) goNav(delta int, user, quiet bool) {
 		return
 	}
 	if same && z.cur != nil && z.page != nil {
+		z.mu.Lock()
+		z.hist.Arrive()
+		z.mu.Unlock()
 		f, _ := url.Parse(from)
 		z.sameDocMoved(u, state, stateOf, f != nil && f.Fragment != u.Fragment, from, to)
 		z.backToFragment(u.EscapedFragment(), dir)
@@ -710,6 +704,9 @@ func (z *Zero) doReload() { z.reloadNav(false, false) }
 // history.go(0)).
 func (z *Zero) pageReload() {
 	z.navPost(func() {
+		if z.onFirst() {
+			return // (nothing's been loaded: what's to be still is)
+		}
 		z.mu.Lock()
 		e, ok := z.hist.Current()
 		z.mu.Unlock()
@@ -726,15 +723,18 @@ func (z *Zero) reloadNav(quiet, hard bool) {
 		return
 	}
 	z.mu.Lock()
-	e, ok := z.hist.Current()
+	if quiet {
+		z.hist.Stay() // (the page asks: it's itself it means, not what was asked for)
+	}
+	at := z.hist.Asked()
 	z.mu.Unlock()
-	if !ok {
+	if at == "" {
 		return
 	}
-	if !quiet && z.navFire(navEv{kind: "reload", url: e.URL, user: true}) != "" {
+	if !quiet && z.navFire(navEv{kind: "reload", url: at, user: true}) != "" {
 		return // (cancelled, or the page took it)
 	}
-	if u, err := url.Parse(e.URL); err == nil {
+	if u, err := url.Parse(at); err == nil {
 		if !z.mayLeave(true) {
 			return
 		}
@@ -760,6 +760,9 @@ func (z *Zero) Stop() {
 	}
 	if z.doc != nil && z.doc.body != nil {
 		z.doc.body.cancel() // (it ends as far as it's come)
+	}
+	if z.doc != nil {
+		z.hist.Stay()
 	}
 	z.loading = false
 	z.notify()
@@ -842,6 +845,7 @@ func (z *Zero) showInstead(gen int, u *url.URL, src string, err error) {
 	}
 	z.setDoc(d)
 	z.pdfsDone()
+	z.hist.Arrive()
 	if e, ok := z.hist.Current(); ok {
 		d.histDoc = e.Doc
 	}
@@ -1063,7 +1067,7 @@ func xmlType(ctype string) bool {
 func (z *Zero) env(w, h float32, dark bool) css.Env {
 	sg := z.screen()
 	return css.Env{Width: float64(max(w, 1)), Height: float64(max(h, 1)), DeviceWidth: float64(sg.W), DeviceHeight: float64(sg.H),
-		Scale: 1, Print: z.printing, Dark: dark && !z.printing, ReducedMotion: z.reduced, Scripting: z.scripts && !z.ownScriptsOff}
+		Scale: 1, Print: z.printing, Dark: dark && !z.printing, ReducedMotion: z.reduced, Scripting: z.scripts && !z.ownScriptsOff.Load()}
 }
 
 // scanEnv is imageEnv for a page not parsed yet.
@@ -1134,8 +1138,8 @@ func (z *Zero) Update(s *zp.WebState) {
 	}
 	z.mu.Lock()
 	defer z.mu.Unlock()
-	if e, ok := z.hist.Current(); ok {
-		s.URL = e.URL
+	if u := z.hist.Asked(); u != "" {
+		s.URL = u
 	}
 	s.Title = ""
 	if z.doc != nil {
@@ -1168,8 +1172,8 @@ func (z *Zero) Status() zp.WebState {
 	z.mu.Lock()
 	defer z.mu.Unlock()
 	var s zp.WebState
-	if e, ok := z.hist.Current(); ok {
-		s.URL = e.URL
+	if u := z.hist.Asked(); u != "" {
+		s.URL = u
 	}
 	if z.doc != nil {
 		s.Title = z.doc.title
@@ -1807,10 +1811,14 @@ var lineEnds = strings.NewReplacer("\t", "", "\n", "", "\r", "")
 // resolve is a link's address against the document's base, or "".
 func (z *Zero) resolve(href string) string {
 	href = lineEnds.Replace(strings.TrimSpace(href))
-	if z.cur == nil || z.cur.base == nil {
+	d := z.cur
+	if d == nil && z.js != nil {
+		d = z.js.d // (a frame just made: not shown yet)
+	}
+	if d == nil || d.base == nil {
 		return href
 	}
-	if u, err := refURL(z.cur.base, href); err == nil {
+	if u, err := refURL(d.base, href); err == nil {
 		s := u.String()
 		if u.Fragment == "" && strings.HasSuffix(href, "#") && !strings.Contains(s, "#") {
 			s += "#" // (href="#" is the page's top, not the page again; net/url drops it)
@@ -2095,7 +2103,7 @@ func (z *Zero) followNav(link string, newWindow, quiet bool) {
 			e.ScrollY = z.scrollY
 			old := e.URL
 			how := "push"
-			if old == link && e.Directive == dir { // (there already: no entry of its own)
+			if old == link && e.Directive == dir || z.cur != nil && z.cur.initial { // (there already: no entry of its own)
 				how = "replace"
 				z.hist.Replace(asked)
 			} else {
@@ -2118,8 +2126,8 @@ func (z *Zero) followNav(link string, newWindow, quiet bool) {
 		}
 		z.mu.Lock()
 	}
-	here := u.Scheme == "http" || u.Scheme == "https" || u.Scheme == "file" || u.Scheme == "blob"
-	if z.followFn != nil && u.Scheme != "blob" { // (a blob: URL is the engine's own)
+	here := u.Scheme == "http" || u.Scheme == "https" || u.Scheme == "file" || u.Scheme == "blob" || blankURL(link)
+	if z.followFn != nil && u.Scheme != "blob" && !blankURL(link) { // (the engine's own)
 		here = z.followFn(link)
 	}
 	if newWindow || !here {
@@ -2132,17 +2140,7 @@ func (z *Zero) followNav(link string, newWindow, quiet bool) {
 	if !z.mayLeave(false) {
 		return
 	}
-	first := z.onFirst()
-	z.mu.Lock()
-	if e, ok := z.hist.Current(); ok {
-		e.ScrollY = z.scrollY
-	}
-	if first || z.hist.initialBlank() || kind == "replace" {
-		z.hist.ReplaceDoc(asked) // (a frame's first document gives way)
-	} else {
-		z.hist.Push(asked)
-	}
-	z.mu.Unlock()
+	z.planFor(asked, kind == "replace")
 	z.navigate(u, "", false, navOpts{directive: dir, from: z.refURL(), user: z.activated(), policy: z.linkPolicy(link)})
 }
 

@@ -101,3 +101,88 @@ func TestStorageEvents(t *testing.T) {
 		t.Error(v)
 	}
 }
+
+// A page that goes elsewhere before it has loaded loads no further: what
+// follows the script isn't parsed, there's no load, and where it goes takes
+// its place in the history. A link or window.open has an entry of its own.
+func TestLeavesBeforeLoad(t *testing.T) {
+	const say = `<script>document.onreadystatechange = () => parent.log.push(document.readyState); onload = () => parent.log.push("load"); onpageshow = () => parent.log.push("pageshow"); onpagehide = () => parent.log.push("pagehide")</script>`
+	for _, c := range []struct{ name, script, want string }{
+		{"href", `location.href = "/in"; parent.log.push(document.readyState)`, "complete complete pagehide LOAD 0"},
+		{"link", `var a = document.createElement("a"); a.href = "/in"; document.body.append(a); a.click()`, "complete pagehide LOAD 1"},
+		{"open", `open("/in", "_self")`, "complete pagehide LOAD 1"},
+		{"form", `var f = document.createElement("form"); f.action = "/in"; document.body.append(f); f.submit()`, "complete pagehide LOAD 0"},
+		{"stop", `stop(); parent.log.push(document.readyState)`, "complete complete 0"},
+		{"in load", `addEventListener("load", () => location.href = "/in")`, "after interactive complete load LOAD pageshow pagehide LOAD 0"},
+		{"later", `addEventListener("load", () => setTimeout(() => location.href = "/in"))`, "after interactive complete load LOAD pageshow pagehide LOAD 1"},
+		{"fragment", `location.hash = "x"`, "after interactive complete load LOAD pageshow 0"},
+	} {
+		z := scripted(t, &site{pages: map[string]string{
+			"https://e.com/":   `<!doctype html><body><script>var log = []</script>`,
+			"https://e.com/in": `<!doctype html>in`,
+			"https://e.com/p":  `<!doctype html><body>` + say + `<script>` + c.script + `</script><script>parent.log.push("after")</script>`,
+		}}, "https://e.com/")
+		z.Settle(testText, 800, 600, time.Second)
+		eval(t, z, `var n = history.length, f = document.createElement("iframe"); f.src = "/p"; f.onload = () => log.push("LOAD"); document.body.append(f)`)
+		for i := 0; i < 10; i++ {
+			z.Settle(testText, 800, 600, 100*time.Millisecond)
+			time.Sleep(5 * time.Millisecond)
+		}
+		if v := eval(t, z, `log.join(" ") + " " + (history.length - n)`); v != c.want {
+			t.Errorf("%s: %s, want %s", c.name, v, c.want)
+		}
+	}
+}
+
+// Where a page is sent has its entry once it's there: till then the page
+// that's there has its own address, and one that brings nothing (a 204)
+// leaves it.
+func TestHistoryArrives(t *testing.T) {
+	h := NewHistory()
+	is := func(want string, n, at int) {
+		t.Helper()
+		if h.Asked() != want || h.Len() != n || h.at != at {
+			t.Errorf("at %s (%d of %d), want %s (%d of %d)", h.Asked(), h.at, h.Len(), want, at, n)
+		}
+	}
+	h.Plan("a", false)
+	is("a", 0, -1)
+	h.Arrive()
+	h.Plan("b", false)
+	is("b", 1, 0)
+	h.Stay()
+	is("a", 1, 0)
+	h.Plan("b", false)
+	h.Plan("c", false)
+	h.Arrive()
+	is("c", 2, 1)
+	h.Plan("d", true)
+	h.Arrive()
+	is("d", 2, 1)
+	h.Go(-1)
+	is("a", 2, 0)
+	h.Stay()
+	is("d", 2, 1)
+	h.Go(-1)
+	h.Arrive()
+	h.Plan("e", false)
+	doc := h.entries[h.at].Doc
+	h.Arrive()
+	is("e", 2, 1)
+	h.Unarrive(doc)
+	is("a", 2, 0)
+}
+
+// about:blank belongs to the page that sent the window there.
+func TestBlankNavigation(t *testing.T) {
+	z := scripted(t, &site{pages: map[string]string{"https://e.com/": `<!doctype html><body><script>var log = []</script><iframe id=f src=/in></iframe>`, "https://e.com/in": `<!doctype html><p id=p>in`}}, "https://e.com/")
+	z.Settle(testText, 800, 600, time.Second)
+	eval(t, z, `f.onload = () => log.push(f.contentDocument.URL, f.contentDocument.getElementById("p"), f.contentWindow.origin); f.contentWindow.location = "about:blank#x"; 0`)
+	if v := till(t, z, `log.length > 2 && log.map(String).join()`); v != "about:blank#x,null,https://e.com" {
+		t.Error(v)
+	}
+	eval(t, z, `log = []; f.contentWindow.mark = 1; f.src = "about:blank#y"; 0`)
+	if v := till(t, z, `f.contentDocument.URL.endsWith("#y") && log.length + " " + f.contentWindow.mark`); v != "0 1" {
+		t.Error("only its fragment changed:", v)
+	}
+}

@@ -461,10 +461,10 @@ func (z *Zero) menuChosen(c zp.Click) bool {
 		z.Reload()
 	case menuCopyAddress:
 		z.mu.Lock()
-		e, ok := z.hist.Current()
+		u := z.hist.Asked()
 		z.mu.Unlock()
-		if ok {
-			z.copyText(e.URL)
+		if u != "" {
+			z.copyText(u)
 		}
 	}
 	return true

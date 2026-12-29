@@ -1515,9 +1515,7 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 	g.Set("blur", vm.ToValue(func() {}))
 	g.Set("close", vm.ToValue(func() {}))
 	g.Set("stop", vm.ToValue(func() {
-		e.aborted = e.aborted || e.parsing
-		e.stopFetches()
-		z.Stop()
+		z.stopLoading()
 	}))
 	g.Set("postMessage", vm.ToValue(func() {}))
 	g.SetOperation("structuredClone", 0, func(c js.Call) js.Value {
@@ -1914,7 +1912,7 @@ func (e *scriptEnv) navigateNav(s string, replace, quiet bool) {
 	}
 	to := e.resolve(s)
 	if isJSURL(s) {
-		if e.z.ownScriptsOff {
+		if e.z.ownScriptsOff.Load() {
 			return // (a sandbox without allow-scripts)
 		}
 		js, ok := e.jsURLOK(s)
@@ -1934,7 +1932,7 @@ func (e *scriptEnv) navigateNav(s string, replace, quiet bool) {
 		})
 		return
 	}
-	if e.loading() || e.z.onFirst() || !quiet && e.z.nowAt(to) {
+	if e.z.stillLoading() && !e.z.pushNav || e.z.onFirst() || !quiet && e.z.nowAt(to) {
 		replace = true // (a document still loading is replaced: no session history entry for it; so is the same again)
 	}
 	if e.trace {
@@ -1951,18 +1949,9 @@ func (e *scriptEnv) navigateNav(s string, replace, quiet bool) {
 		return
 	}
 	z := e.z
-	if strings.HasPrefix(to, "http") {
-		e.callOff() // (this one goes instead, though a task later)
-	}
-	e.goings++
-	n := e.goings
-	e.post(func() {
-		if n > e.stayed {
-			z.pushSame = quiet && !replace
-			z.scriptNavigate(to, replace)
-			z.pushSame = false
-		}
-	})
+	z.pushSame = quiet && !replace
+	z.scriptNavigate(to, replace)
+	z.pushSame = false
 }
 
 // clone is the HTML structured clone of v (structuredClone, history

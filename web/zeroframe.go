@@ -40,6 +40,7 @@ type zframe struct {
 	at      [2]float32 // where it was last painted in the page
 	laid    [2]float32 // and where the page's layout last had it
 	loaded  bool       // its first load event has fired
+	telling bool       // its iframe's being told of its load
 	loadDue bool       // its document loaded; the iframe's load waits for its window's
 	fresh   bool       // it's yet to be given a source
 	again   bool       // about:blank is loaded anew
@@ -260,7 +261,7 @@ func (e *scriptEnv) loadWhenFramesLoaded() {
 	if e.loadAsked.IsZero() {
 		e.loadAsked = time.Now()
 	}
-	if time.Since(e.loadAsked) < frameLoadWait && (e.scriptsComing > 0 || e.sheetsComing > 0 || e.imgsComing > 0 || e.z.shapesComing() || e.z.embedsComing() || e.d.fonts != nil && e.d.fonts.loading()) {
+	if time.Since(e.loadAsked) < frameLoadWait && e.waitsToLoad() {
 		// (images, scripts, sheets and fonts on their way hold it back too)
 		e.waits.after(10*time.Millisecond, func() { e.post(e.loadWhenFramesLoaded) })
 		return
@@ -289,12 +290,15 @@ func (e *scriptEnv) loadWhenFramesLoaded() {
 	if u := e.d.url; !e.opened && !e.z.hadPage && (e.d.initial || u != nil && u.Scheme == "about" && u.Opaque == "blank") {
 		// (the blank a window begins with isn't told; its iframe is)
 		e.milestones["loadEventEnd"] = e.now()
+		e.loadTold = true
 		return
 	}
 	e.fire(windowKey{}, newEvent("load", false, false))
 	e.z.mark("load event")
 	e.milestones["loadEventEnd"] = e.now()
+	e.tellFrame()
 	e.fire(windowKey{}, transitionEvent("pageshow"))
+	e.loadTold = true
 }
 
 // windowLoaded says whether z's window has had its load event (or has no
@@ -323,7 +327,7 @@ func (z *Zero) newFrame(n *dom.Node, depth int) *zframe {
 	}
 	f.child = NewZero(o)
 	f.child.host = &frameHost{parent: z, el: n, depth: depth}
-	f.child.ownScriptsOff = f.child.sandboxed("allow-scripts")
+	f.child.ownScriptsOff.Store(f.child.sandboxed("allow-scripts"))
 	f.child.setWinName(n.Attr("name")) // (its name then: the attribute changing later doesn't change it)
 	if d := z.cur; d != nil {
 		f.child.host.origin, f.child.host.charset = origin(d.url), d.dom.Charset
@@ -407,9 +411,12 @@ func (z *Zero) frameSource(f *zframe) {
 		} else {
 			f.loaded = true
 		}
-	case src == "about:blank":
+	case src == "about:blank" || first && blankURL(src):
 		f.label = "about:blank"
 		f.child.blankNow(z.docURL(), f.child.hostPolicies())
+		if src != "about:blank" {
+			f.child.blankAt(src)
+		}
 		if e := z.scriptsOn(); e != nil && n.IsFrame() && (!first || f.again) { // (its first has its load told apart: blankLoaded)
 			e.post(func() { e.fireOn(n, "load", false) })
 		}
@@ -420,12 +427,18 @@ func (z *Zero) frameSource(f *zframe) {
 		}
 	default:
 		f.label = src
+		if x := f.child.reached(); x != nil && !first && strings.Contains(src, "#") && x.fragmentNavigate(src, f.child.onFirst() || f.child.stillLoading()) {
+			if e := z.scriptsOn(); e != nil && !e.sameOrigin(f.child) {
+				e.post(func() { e.fireOn(n, "load", false) }) // (as Chrome: it can't tell whether it's another page)
+			}
+			return // (another place in the page it shows)
+		}
 		if z.framedBy(src) {
 			z.traceNote("a frame not loaded: " + src + " is already loaded by a frame it's in")
 			f.child.LoadHTML("", z.docURL())
 			return
 		}
-		if n.Is(atom.Iframe) && layout.Lazy(n) && strings.HasPrefix(src, "http") && z.scriptsOn() != nil && !z.ownScriptsOff {
+		if n.Is(atom.Iframe) && layout.Lazy(n) && strings.HasPrefix(src, "http") && z.scriptsOn() != nil && !z.ownScriptsOff.Load() {
 			from, policy := z.refURL(), frameRefPolicy(n, z.docPolicy())
 			if f.child.cur == nil && !f.child.hadPage {
 				f.child.blankNow(z.docURL(), f.child.hostPolicies())
@@ -461,14 +474,7 @@ func (z *Zero) loadFrom(loc string, from *url.URL, policy, by string) {
 	if !z.mayLeave(false) {
 		return
 	}
-	first := z.onFirst()
-	z.mu.Lock()
-	if first || z.hist.initialBlank() || z.hist.isAt(u.String()) && origin(from) == z.docOrigin() {
-		z.hist.ReplaceDoc(u.String())
-	} else {
-		z.hist.Push(u.String())
-	}
-	z.mu.Unlock()
+	z.planFor(u.String(), z.stillLoading() || z.nowAt(u.String()) && origin(from) == z.docOrigin())
 	o := navOpts{from: from, policy: policy, by: by}
 	if h := z.host; h != nil && h.parent != nil && h.parent.cur != nil {
 		o.csp = pinSelf(h.parent.policies(h.parent.cur), h.parent.cur.url)
@@ -746,7 +752,8 @@ func (z *Zero) frameState(f *zframe) {
 			if s.URL != "" {
 				f.label = s.URL
 			}
-			f.loadDue = true
+			x := f.child.js
+			f.loadDue = x == nil || !x.frameTold || x.d != f.child.cur
 			if ef.Err != "" || f.child.cur != nil && f.child.cur.timing != nil && f.child.cur.timing.status >= 400 {
 				if z.embedFails(f.el) {
 					f.loadDue = false
@@ -760,13 +767,19 @@ func (z *Zero) frameState(f *zframe) {
 	// The iframe's load comes after its window's (its scripts run, and
 	// its load event fired), as in browsers: the page's onload can talk
 	// to the frame's listeners.
+	if x := f.child.js; x != nil && x.abandoned && x.d == f.child.cur && f.loadDue {
+		f.loadDue = false // (stopped, or going elsewhere: that page's is told)
+	}
 	if f.loadDue && f.child.windowLoaded() {
 		f.loadDue, f.loaded = false, true
 		if x := f.child.js; x != nil {
 			x.toldClose = false
 		}
 		if e := z.scriptsOn(); e != nil {
+			f.telling = true
 			e.fireOn(f.el, "load", false)
+			z.sentOn(f)
+			f.telling = false
 			if e.loadWait {
 				e.post(e.loadWhenFramesLoaded) // (the window's waited for it)
 			}

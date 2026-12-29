@@ -243,6 +243,13 @@ func (e *scriptEnv) setupWindows(host *js.Object) {
 	host.SetOperation("winFind", 0, func(c js.Call) js.Value {
 		return hv(e.caller().z.findWindow(c.Arg(0).String()))
 	})
+	// winPush(h, on): window h's being sent somewhere by window.open.
+	host.SetOperation("winPush", 0, func(c js.Call) js.Value {
+		if x := handle(c, 0); x != nil {
+			x.pushNav = c.Arg(1).Truthy()
+		}
+		return js.Undefined
+	})
 	// winOf(o): the window o, a window or a proxy for one, is (0: none).
 	host.SetOperation("winOf", 0, func(c js.Call) js.Value {
 		if o := c.Arg(0).Object(); o != nil {
@@ -312,14 +319,16 @@ func (e *scriptEnv) setupWindows(host *js.Object) {
 		if !z.mayNavigate(x) || z.boxedFrom(x) {
 			panic(e.domErr("SecurityError", "Failed to set the 'href' property on 'Location': The current window does not have permission to navigate the target frame to '"+link+"'."))
 		}
-		from, user, replace := z.refURL(), z.activated(), c.Arg(2).Truthy()
-		e.post(func() { x.followFrom(link, from, user, replace) })
+		from, user, replace := z.refURL(), z.activated(), c.Arg(2).Truthy() || x.stillLoading() && !x.pushNav
+		x.followFrom(link, from, user, replace)
 		return js.Undefined
 	})
 	host.SetOperation("frameOf", 0, func(c js.Call) js.Value {
 		if n := e.nodeOf(c.Arg(0)); n != nil {
-			if f := e.envOf(n).z.ensureFrame(n); f != nil {
-				return hv(f.child)
+			if o := e.envOf(n); !o.closed && o.z.js == o {
+				if f := o.z.ensureFrame(n); f != nil {
+					return hv(f.child)
+				}
 			}
 		}
 		return hv(nil)
@@ -412,20 +421,13 @@ func (z *Zero) followFrom(link string, from *url.URL, user, replace bool) {
 
 func (z *Zero) followBy(link string, replace bool, o navOpts) {
 	u, err := url.Parse(link)
+	if e := z.scriptsOn(); err == nil && e != nil && !z.leavingNow() && e.fragmentNavigate(link, replace || z.onFirst()) {
+		return // (another place in the page it shows: where that's going, it goes still)
+	}
 	if err != nil || z.recursiveFrame(link) || z.leavingNow() || !z.mayLeave(false) {
 		return
 	}
-	replace = replace || z.onFirst()
-	z.mu.Lock()
-	if replace || z.hist.isAt(link) && origin(o.from) == z.docOrigin() {
-		z.hist.ReplaceDoc(link)
-	} else {
-		if e, ok := z.hist.Current(); ok {
-			e.ScrollY = z.scrollY
-		}
-		z.hist.Push(link)
-	}
-	z.mu.Unlock()
+	z.planFor(link, replace || z.nowAt(link) && origin(o.from) == z.docOrigin())
 	z.navigate(u, "", false, o)
 }
 
@@ -589,7 +591,7 @@ func (z *Zero) followNew(link, target string) {
 // jsInto runs javascript: URL link, z's page's, in window x, if both
 // pages' policies let it.
 func (z *Zero) jsInto(x *Zero, link string) {
-	if o, e := x.scriptsOn(), z.scriptsOn(); o != nil && e != nil && e.sameOrigin(x) && !x.ownScriptsOff {
+	if o, e := x.scriptsOn(), z.scriptsOn(); o != nil && e != nil && e.sameOrigin(x) && !x.ownScriptsOff.Load() {
 		o.navigateBy(e, link)
 	}
 }

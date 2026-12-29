@@ -148,7 +148,7 @@ func (z *Zero) reached() *scriptEnv {
 		z.jsDue = nil
 		z.startEnv(d, nil)
 		z.scriptStart = z.jsDueAt
-		z.js.ready = "complete" // (there's nothing of it to come)
+		z.js.ready, z.js.loadTold = "complete", true // (there's nothing of it to come)
 	}
 	return z.liveScripts()
 }
@@ -705,9 +705,7 @@ func (z *Zero) scriptNavigate(link string, replace bool) {
 		if z.leavingNow() || !z.mayLeave(false) {
 			return
 		}
-		z.mu.Lock()
-		z.hist.ReplaceDoc(link)
-		z.mu.Unlock()
+		z.planFor(link, true)
 		z.navigate(u, "", false, navOpts{from: z.refURL(), user: z.activated()})
 		return
 	}
