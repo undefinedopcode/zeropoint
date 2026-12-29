@@ -922,7 +922,10 @@ func (e *scriptEnv) guardErr(limit time.Duration, f func() error) error {
 		e.stopMu.Unlock()
 	}
 	e.depth++
+	entry := e.agent.entry
+	e.agent.entry = e
 	err := f()
+	e.agent.entry = entry
 	e.depth--
 	if e.agent.depth--; e.agent.depth == 0 {
 		e.agent.since.Store(0)
@@ -1157,6 +1160,7 @@ func (e *scriptEnv) changed(n *dom.Node) {
 		}
 	}
 	e.schemeSaid(n)
+	e.referrerSaid(n)
 	// A style element's text or attributes, or a link's: the sheets.
 	// (Elements put in or taken out are inserted's and removed's to
 	// say: here n is their parent, and a <head> taking a script, as
@@ -1707,6 +1711,16 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 // resolve is a URL against the document's base.
 func (e *scriptEnv) resolve(s string) string {
 	return resolveInW(e.baseOf(e.d.dom), s, docEncoding(e.d.dom))
+}
+
+// entered is the window addresses scripts navigate to are relative to: the
+// one whose script the browser began (a page calling a function of its
+// frame's has those relative to it, not to the frame).
+func (e *scriptEnv) entered() *scriptEnv {
+	if o := e.agent.entry; o != nil && !o.closed {
+		return o
+	}
+	return e
 }
 
 // resolveFor is a URL an element n gives (its href...), resolved as

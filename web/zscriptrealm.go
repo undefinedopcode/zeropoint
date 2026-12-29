@@ -432,6 +432,11 @@ func (e *scriptEnv) setupRealms(host *js.Object) {
 		if f == nil {
 			return e.vm.ToValue(false)
 		}
+		if k := c.Arg(1); k.IsString() && k.String() == "location" && f.agent == e.agent {
+			a, by, in := e.agent, e.agent.sentBy, e.agent.sentIn
+			a.sentBy, a.sentIn = e.caller(), e.entered()
+			defer func() { a.sentBy, a.sentIn = by, in }()
+		}
 		e.across(f, "set", f.window.Value(), keyIn(f, c.Arg(1)), carry(e, f, c.Arg(2)))
 		return e.vm.ToValue(true)
 	})

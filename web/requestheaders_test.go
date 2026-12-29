@@ -260,7 +260,7 @@ func TestReferrerPolicyInPages(t *testing.T) {
 	z2 := scripted(t, s, "https://b.test/")
 	for _, c := range []struct{ id, page, policy, referrer string }{
 		{"noref", "https://c.test/noref", "no-referrer", ""},
-		{"ok", "https://c.test/ok", "", "https://b.test/"},
+		{"ok", "https://c.test/ok", "strict-origin-when-cross-origin", "https://b.test/"},
 	} {
 		eval(t, z2, `document.getElementById("`+c.id+`").click(), ""`)
 		if !z2.WaitLoaded(2e9) {

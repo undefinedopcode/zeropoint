@@ -18,6 +18,12 @@ type agent struct {
 	// depth is how many guarded calls are running, of any of its
 	// windows: one window's guard can run inside another's script.
 	depth int
+	// entry is the window whose script or callback the browser began last:
+	// what addresses given to location and window.open are relative to.
+	entry *scriptEnv
+	// sentBy, as one window's script sets another's location, is that
+	// window, and sentIn the entered one.
+	sentBy, sentIn *scriptEnv
 	// since is when the outermost of them began (UnixNano; 0: none is
 	// running).
 	since atomic.Int64

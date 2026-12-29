@@ -343,3 +343,52 @@ func TestFrameWaitsBare(t *testing.T) {
 		t.Error("the frame's blank page has its scripting, and nothing's reached into it")
 	}
 }
+
+// Addresses scripts navigate to are relative to the page the browser began
+// the script of, and tell the address of the one whose script asks, by its
+// referrer policy.
+func TestNavigatingOthers(t *testing.T) {
+	z := scripted(t, &site{pages: map[string]string{
+		"https://e.com/top/":    `<!doctype html><meta name=referrer content=origin><body><form target=w action=/form><input name=p></form><iframe id=f src=/in/f></iframe><iframe id=g></iframe><script>var log = []</script>`,
+		"https://e.com/in/f":    `<!doctype html><script>function go() { location.href = "x" }</script>`,
+		"https://e.com/a":       `<!doctype html><script>opener.log.push("a" + history.length); opener.document.forms[0].submit()</script>`,
+		"https://e.com/form?p=": `<!doctype html><script>opener.log.push("form" + history.length)</script>`,
+	}, all: `<!doctype html>x`}, "https://e.com/top/")
+	rest := func() {
+		for i := 0; i < 5; i++ {
+			z.Settle(testText, 800, 600, 100*time.Millisecond)
+			for _, p := range z.popups {
+				p.Settle(testText, 400, 300, 50*time.Millisecond)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	rest()
+	for _, c := range [][3]string{
+		{`setTimeout(() => f.contentWindow.go())`, `f.contentWindow.location.pathname + " " + f.contentDocument.referrer`, "/top/x https://e.com/in/f"},
+		{`f.contentWindow.location = "y"`, `f.contentWindow.location.pathname + " " + f.contentDocument.referrer`, "/top/y https://e.com/"},
+		{`f.contentWindow.location.href = "z"`, `f.contentWindow.location.pathname + " " + f.contentDocument.referrer`, "/top/z https://e.com/"},
+		{`w = open("/a", "w")`, `log.join() + " " + w.document.referrer`, "a1,form2 https://e.com/"},
+		{`l = document.createElement("a"); l.href = "javascript:this.ran = 1"; l.target = "gg"; g.name = "gg"; document.body.append(l); l.click()`, `g.contentWindow.ran`, "1"},
+		{`document.querySelector("meta").content = "no-referrer"; f.contentWindow.location = "q"`, `f.contentDocument.referrer + "."`, "."},
+	} {
+		eval(t, z, c[0]+"; 0")
+		rest()
+		if v := eval(t, z, c[1]); v != c[2] {
+			t.Errorf("%s: %s, want %s", c[0], v, c[2])
+		}
+	}
+}
+
+// A frame's window a script has is still usable once the frame's removed,
+// though nothing had reached into it before.
+func TestRemovedWindowUsable(t *testing.T) {
+	z := scripted(t, &site{pages: map[string]string{
+		"https://e.com/":  `<!doctype html><body><iframe id=f src=/f></iframe>`,
+		"https://e.com/f": `<!doctype html>x`,
+	}}, "https://e.com/")
+	till(t, z, `f.contentWindow !== null && f.contentWindow.length === 0`)
+	if v := eval(t, z, `var w = f.contentWindow; f.remove(); [w.eval("1 + 1"), w.eval("window") === w, w.closed].join()`); v != "2,true,true" {
+		t.Errorf("a removed frame's window: %s", v)
+	}
+}

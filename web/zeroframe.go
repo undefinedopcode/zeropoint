@@ -6,6 +6,7 @@ package web
 // on it. The parent drives it as a WebView drives an engine.
 
 import (
+	"cmp"
 	"errors"
 	"net/url"
 	"slices"
@@ -298,6 +299,7 @@ func (e *scriptEnv) loadWhenFramesLoaded() {
 	e.milestones["loadEventEnd"] = e.now()
 	e.tellFrame()
 	e.fire(windowKey{}, transitionEvent("pageshow"))
+	e.shownFrame()
 	e.loadOver()
 }
 
@@ -417,6 +419,9 @@ func (z *Zero) frameSource(f *zframe) {
 	case src == "about:blank" || first && blankURL(src):
 		f.label = "about:blank"
 		f.child.blankNow(z.docURL(), f.child.hostPolicies())
+		if d := f.child.doc; !first && d != nil {
+			d.referrer = referrerFor(z.refURL(), &url.URL{Scheme: "about", Opaque: "blank"}, cmp.Or(frameRefPolicy(n, ""), z.docPolicy()))
+		}
 		if src != "about:blank" {
 			f.child.blankAt(src)
 		}

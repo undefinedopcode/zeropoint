@@ -1276,6 +1276,9 @@ func (z *Zero) submitGo(u *url.URL, post *formPost, link, target string, opener 
 		return
 	default:
 		x := z.targetEngine(target)
+		if x == nil && t[0] != '_' {
+			x = z.findWindow(target) // (one of its group's)
+		}
 		if x == nil {
 			z.submitNew(u, post, link, target, true, hop) // no window of that name: a new one
 			return
@@ -1288,7 +1291,7 @@ func (z *Zero) submitGo(u *url.URL, post *formPost, link, target string, opener 
 			return
 		}
 		if x != z {
-			x.submitFrom(u, post, z.refURL(), z.activated(), hop)
+			x.submitFrom(u, post, z, z.refURL(), z.activated(), hop)
 			return
 		}
 	}
@@ -1317,17 +1320,17 @@ func (z *Zero) submitNew(u *url.URL, post *formPost, link, name string, opener b
 	}
 	from, user := z.refURL(), z.activated()
 	p := z.openPopup("", popupOpts{name: name, noopener: !opener})
-	p.inTaskHere(func() { p.submitFrom(u, post, from, user, hop) })
+	p.inTaskHere(func() { p.submitFrom(u, post, z, from, user, hop) })
 }
 
 // submitFrom takes another window's form submission (its target is this
 // frame).
-func (z *Zero) submitFrom(u *url.URL, post *formPost, from *url.URL, user bool, hop func(*url.URL) error) {
+func (z *Zero) submitFrom(u *url.URL, post *formPost, by *Zero, from *url.URL, user bool, hop func(*url.URL) error) {
 	if z.leavingNow() || !z.mayLeave(false) {
 		return
 	}
 	z.planFor(u.String(), false)
-	z.navigate(u, "", false, navOpts{post: post, from: from, user: user, refuse: hop})
+	z.navigate(u, "", false, navOpts{post: post, from: from, policy: by.sentPolicy(""), user: user, refuse: hop})
 }
 
 // pageClick handles a click on the page that a control doesn't take: a

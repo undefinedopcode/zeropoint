@@ -433,6 +433,8 @@ type navOpts struct {
 	// key started it (Sec-Fetch-User).
 	from *url.URL
 	user bool
+	// referrer is the document.referrer of a page given, not fetched.
+	referrer string
 	// ancestors are the documents a frame's in, nearest first (whether
 	// the page lets them show it: X-Frame-Options, frame-ancestors).
 	ancestors []*url.URL
@@ -559,9 +561,7 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 	// The navigation goes by its page's policy (or its link's); the page
 	// it brings has its own (unset till its response says: one that
 	// isn't fetched has its parent's).
-	if o.policy == "" {
-		o.policy = z.docPolicy()
-	}
+	o.policy = z.sentPolicy(o.policy) // (said, not left for its parent's to stand in)
 	z.goingFrom()
 	z.refPolicy.Store(nil)
 	z.mu.Lock()
@@ -597,6 +597,9 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 		// publish shows d; final marks the whole page.
 		shown := false
 		publish := func(d *zeroDoc, final bool) bool {
+			if o.referrer != "" {
+				d.referrer = o.referrer
+			}
 			d.nav, d.restore, d.restoreSet, d.partial, d.timing = gen, o.restore, o.restoreSet, !final, o.timing
 			z.mu.Lock()
 			defer z.mu.Unlock()

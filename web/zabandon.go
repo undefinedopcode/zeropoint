@@ -53,6 +53,7 @@ func (e *scriptEnv) abandon() {
 // stopLoading is window.stop: the page z's going to doesn't come, nor
 // what this one and its frames are fetching.
 func (z *Zero) stopLoading() {
+	framed := !z.framesLoaded()
 	for _, f := range z.childFrames() {
 		if f.child != nil {
 			f.child.stopLoading()
@@ -66,7 +67,7 @@ func (z *Zero) stopLoading() {
 	}
 	e.callOff()
 	e.stopFetches()
-	if e.ready == "interactive" && e.milestones["domContentLoadedEventEnd"] > 0 && !e.waitsToLoad() && z.framesLoaded() {
+	if framed && e.ready == "interactive" && e.milestones["domContentLoadedEventEnd"] > 0 && !e.waitsToLoad() && z.framesLoaded() {
 		e.loadWhenFramesLoaded() // (its frames were all it waited for)
 	}
 	z.abandon()
@@ -112,6 +113,18 @@ func (e *scriptEnv) tellFrame() {
 	p.z.sentOn(f)
 	if p.loadWait {
 		p.post(p.loadWhenFramesLoaded)
+	}
+}
+
+// shownFrame takes e's window elsewhere if what its pageshow was told to
+// gave its iframe another address (as sentOn).
+func (e *scriptEnv) shownFrame() {
+	h := e.z.host
+	if e.opened || h == nil || h.parent == nil || e.closed {
+		return
+	}
+	if f, p := h.parent.frames[h.el], h.parent.scriptsOn(); f != nil && f.child == e.z && p != nil && p.agent == e.agent {
+		p.z.sentOn(f)
 	}
 }
 

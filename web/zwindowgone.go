@@ -120,6 +120,16 @@ func (z *Zero) windowGone() {
 			envs[e] = true
 		}
 	}
+	if own == nil && z.jsDue != nil {
+		// (a script holding a window nothing has reached into yet may
+		// still, now it's gone)
+		for e := range envs {
+			if e.sameOrigin(z) && slices.Contains(slices.Collect(maps.Values(e.links.winProxies)), z) {
+				own = z.reached()
+				break
+			}
+		}
+	}
 	h := z.handle
 	delete(envs, own)
 	for e := range maps.Keys(envs) {

@@ -37,10 +37,12 @@ func (e *scriptEnv) runJSURL(link string) bool {
 	if !e.d.initial {
 		// (another window, at the same address)
 		u := *e.z.cur.hereURL()
-		e.z.navigate(&u, html, true, navOpts{csp: e.z.policies(e.d), from: e.z.refURL()})
+		e.z.toldLeave = true // (it's not left: no beforeunload)
+		e.z.navigate(&u, html, true, navOpts{csp: e.z.policies(e.d), from: e.z.refURL(), referrer: e.d.referrer})
 		return true
 	}
 	d := e.d.dom
+	d.Charset = "UTF-8"
 	e.keepWindow = true // (its first document's window is the new one's: what listens to it stays)
 	e.docOpen(d)
 	e.keepWindow = false

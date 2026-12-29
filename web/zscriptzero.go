@@ -713,7 +713,7 @@ func (z *Zero) scriptNavigate(link string, replace bool) {
 			return
 		}
 		z.planFor(link, true)
-		z.navigate(u, "", false, navOpts{from: z.refURL(), user: z.activated()})
+		z.navigate(u, "", false, z.sentOpts(navOpts{from: z.refURL(), user: z.activated()}))
 		return
 	}
 	z.follow(link, false)

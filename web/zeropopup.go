@@ -72,6 +72,7 @@ type popupOpts struct {
 	popup                bool
 	w, h                 float32
 	policy               string
+	from                 *Zero // whose address it's sent (nil: the opener's)
 }
 
 // popupLeast is the smallest a pop-up's made, as in Chrome.
@@ -135,6 +136,9 @@ func (z *Zero) openPopup(link string, how popupOpts) *Zero {
 	}
 	p.blankNow(z.docURL(), csp)
 	from := z.refURL()
+	if how.from != nil {
+		from = how.from.refURL()
+	}
 	if how.noreferrer {
 		how.policy = "no-referrer"
 	}
@@ -154,8 +158,8 @@ func (z *Zero) openPopup(link string, how popupOpts) *Zero {
 		p.blankAt(link)
 	} else if link != "" {
 		shown = link
-		user := z.activated()
-		p.inTaskHere(func() { p.followBy(link, true, navOpts{from: from, user: user, policy: how.policy}) })
+		user, policy := z.activated(), z.sentPolicy(how.policy)
+		p.inTaskHere(func() { p.followBy(link, true, navOpts{from: from, user: user, policy: policy}) })
 	}
 	top.mu.Lock()
 	top.effects = append(top.effects, zp.WebOpenRequested{URL: shown, NewWindow: true, Page: p})

@@ -56,7 +56,7 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 	d.Inserted = func(n *dom.Node) {
 		e.stylesIn(n)
 		e.sheetsMoved(n)
-		e.refreshPut(n)
+		e.metaPut(n)
 		if n.Is(atom.Link) {
 			e.z.iconLinksChanged(e.d)
 		}

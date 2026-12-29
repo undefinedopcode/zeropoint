@@ -1529,7 +1529,7 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 			if !e.parses(u) {
 				panic(e.domErr("SyntaxError", "Failed to execute 'open' on 'Window': Unable to open a window with invalid URL '"+u+"'."))
 			}
-			z.scriptOpen(e.resolve(u))
+			z.scriptOpen(e.entered().resolve(u))
 		}
 		return js.Null
 	})
@@ -1878,16 +1878,20 @@ func (e *scriptEnv) setupLocation(g *js.Object) {
 // navigate goes to a URL a script asked for (after the task, as browsers
 // do), or runs a javascript: one.
 // navigateTo is Location's href setter, assign and replace: s, a URL
-// relative to the calling window's document, navigated to, or a
+// relative to the entered window's document, navigated to, or a
 // SyntaxError (this window's) if it doesn't parse.
 func (e *scriptEnv) navigateTo(s string, replace bool) {
 	if e.gone() {
 		return // (a Location without a browsing context does nothing)
 	}
-	if _, err := wurl.Parse(e.caller().resolve(s), nil); err != nil {
+	by, in := e.caller(), e.entered()
+	if a := e.agent; a.sentBy != nil {
+		by, in = a.sentBy, a.sentIn
+	}
+	link := in.resolve(s)
+	if _, err := wurl.Parse(link, nil); err != nil {
 		panic(e.domErr("SyntaxError", "Failed to set the 'href' property on 'Location': '"+s+"' is not a valid URL."))
 	}
-	by := e.caller()
 	if by.z.boxedFrom(e.z) {
 		panic(e.domErr("SecurityError", "Failed to set the 'href' property on 'Location': The current window does not have permission to navigate the target frame to '"+s+"'."))
 	}
@@ -1895,7 +1899,14 @@ func (e *scriptEnv) navigateTo(s string, replace bool) {
 		e.navigateBy(by, s)
 		return
 	}
-	e.navigate(by.resolve(s), replace)
+	if by != e {
+		// (sent there by another window: its address is what's told)
+		z := e.z
+		was := z.sender
+		z.sender = &sender{by.z.refURL(), by.z.sentPolicy("")}
+		defer func() { z.sender = was }()
+	}
+	e.navigate(link, replace)
 }
 
 // navigateBy runs javascript: URL s, page by's, in e's window: by's
@@ -1917,7 +1928,7 @@ func (e *scriptEnv) navigateNav(s string, replace, quiet bool) {
 	if e.leaving {
 		return // (being told beforeunload: it can't go elsewhere in the midst)
 	}
-	to := e.resolve(s)
+	to := e.entered().resolve(s)
 	if isJSURL(s) {
 		if e.z.ownScriptsOff.Load() {
 			return // (a sandbox without allow-scripts)

@@ -104,15 +104,12 @@ func (e *scriptEnv) loadOver() {
 	e.z.mu.Unlock()
 }
 
-// refreshPut takes in the <meta>s in n, which a script put in the page (one
-// the parser did is met with the rest: scheduleRefresh).
-func (e *scriptEnv) refreshPut(n *dom.Node) {
-	if e.d.coming.Load() {
-		return
-	}
+// metaPut takes in the <meta>s in n, which a script put in the page (one the
+// parser did is met there, or with the rest: scheduleRefresh).
+func (e *scriptEnv) metaPut(n *dom.Node) {
 	var ms []*dom.Node
 	n.Walk(func(x *dom.Node) bool {
-		if isRefresh(x) && e.d.dom.Root.Contains(x) { // (not in a shadow tree)
+		if x.Is(atom.Meta) && x.Namespace == "" && e.d.dom.Root.Contains(x) { // (not in a shadow tree)
 			ms = append(ms, x)
 		}
 		return true
@@ -121,14 +118,31 @@ func (e *scriptEnv) refreshPut(n *dom.Node) {
 		return
 	}
 	z := e.z
+	for _, x := range ms {
+		e.referrerSaid(x)
+	}
+	if e.d.coming.Load() {
+		return
+	}
 	z.mu.Lock()
 	defer z.mu.Unlock()
 	was := e.d.refresh
 	for _, x := range ms {
-		z.noteRefresh(e.d, x.Attr("content"))
+		if isRefresh(x) {
+			z.noteRefresh(e.d, x.Attr("content"))
+		}
 	}
 	if e.loadTold && e.d.refresh != was {
 		z.startRefresh(e.d)
+	}
+}
+
+// referrerSaid takes the page's referrer policy from <meta name=referrer> n.
+func (e *scriptEnv) referrerSaid(n *dom.Node) {
+	if n.Is(atom.Meta) && n.Namespace == "" && strings.EqualFold(n.Attr("name"), "referrer") && e.d.dom.Root.Contains(n) && e.z.cur == e.d {
+		if p := parseReferrerPolicy([]string{n.Attr("content")}); p != "" {
+			e.z.setPolicy(p)
+		}
 	}
 }
 

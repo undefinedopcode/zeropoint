@@ -7,6 +7,7 @@ package web
 // into the receiving runtime as they're sent and delivered as tasks.
 
 import (
+	"cmp"
 	"net/url"
 	"slices"
 	"strconv"
@@ -196,7 +197,7 @@ func (e *scriptEnv) setupWindows(host *js.Object) {
 			if !snd.parses(u) {
 				panic(e.domErr("SyntaxError", "Failed to execute 'open' on 'Window': Unable to open a window with invalid URL '"+u+"'."))
 			}
-			link = snd.resolve(u)
+			link = snd.entered().resolve(u)
 		}
 		if snd.z.sandboxed("allow-popups") || snd.agent.unloading > 0 {
 			return hv(nil)
@@ -210,7 +211,7 @@ func (e *scriptEnv) setupWindows(host *js.Object) {
 			}
 			return hv(nil)
 		}
-		return hv(snd.z.openPopup(link, popupOpts{name: c.Arg(1).String(), noopener: c.Arg(2).Truthy(), noreferrer: c.Arg(3).Truthy(),
+		return hv(snd.z.openPopup(link, popupOpts{from: snd.entered().z, name: c.Arg(1).String(), noopener: c.Arg(2).Truthy(), noreferrer: c.Arg(3).Truthy(),
 			popup: c.Arg(4).Truthy(), w: float32(c.Arg(5).ToInteger()), h: float32(c.Arg(6).ToInteger())}))
 	})
 	// winCross(h): the window's there and of another origin than the
@@ -309,7 +310,7 @@ func (e *scriptEnv) setupWindows(host *js.Object) {
 		if x == nil {
 			return js.Undefined
 		}
-		link := z.resolve(c.Arg(1).String())
+		link := e.entered().z.resolve(c.Arg(1).String())
 		if link == "" {
 			panic(e.domErr("SyntaxError", "'"+c.Arg(1).String()+"' is not a valid URL."))
 		}
@@ -319,8 +320,13 @@ func (e *scriptEnv) setupWindows(host *js.Object) {
 		if !z.mayNavigate(x) || z.boxedFrom(x) {
 			panic(e.domErr("SecurityError", "Failed to set the 'href' property on 'Location': The current window does not have permission to navigate the target frame to '"+link+"'."))
 		}
-		from, user, replace := z.refURL(), z.activated(), c.Arg(2).Truthy() || x.stillLoading() && !x.pushNav
-		x.followFrom(link, from, user, replace)
+		if isJSURL(link) {
+			z.jsInto(x, link) // (it's not left for it: no beforeunload)
+			return js.Undefined
+		}
+		snd := e.caller().z
+		from, user, replace := snd.refURL(), z.activated(), c.Arg(2).Truthy() || x.stillLoading() && !x.pushNav
+		x.followBy(link, replace, navOpts{from: from, user: user, policy: snd.sentPolicy("")})
 		return js.Undefined
 	})
 	host.SetOperation("frameOf", 0, func(c js.Call) js.Value {
@@ -412,11 +418,6 @@ func (z *Zero) mayNavigate(x *Zero) bool {
 		}
 	}
 	return z.activated()
-}
-
-// followFrom follows link in z as a navigation started by page from.
-func (z *Zero) followFrom(link string, from *url.URL, user, replace bool) {
-	z.followBy(link, replace, navOpts{from: from, user: user})
 }
 
 func (z *Zero) followBy(link string, replace bool, o navOpts) {
@@ -513,7 +514,28 @@ func (z *Zero) followTarget(link, target string) {
 		z.jsInto(x, link)
 		return
 	}
-	x.followBy(link, false, navOpts{from: z.refURL(), user: z.activated(), policy: z.linkPolicy(link)})
+	x.followBy(link, false, navOpts{from: z.refURL(), user: z.activated(), policy: z.sentPolicy(z.linkPolicy(link))})
+}
+
+// sender is the window that sends another elsewhere: its address, and the
+// referrer policy that goes by.
+type sender struct {
+	from   *url.URL
+	policy string
+}
+
+// sentPolicy is the referrer policy a window z's page sends elsewhere goes
+// by, policy if it's one: not that window's own page's.
+func (z *Zero) sentPolicy(policy string) string {
+	return cmp.Or(policy, z.docPolicy(), "strict-origin-when-cross-origin")
+}
+
+// sentOpts is o, from the window sending z elsewhere if another is.
+func (z *Zero) sentOpts(o navOpts) navOpts {
+	if s := z.sender; s != nil {
+		o.from, o.policy = s.from, s.policy
+	}
+	return o
 }
 
 // targetOf is the target of n, a link or a form: its own, or the page's
@@ -591,7 +613,7 @@ func (z *Zero) followNew(link, target string) {
 // jsInto runs javascript: URL link, z's page's, in window x, if both
 // pages' policies let it.
 func (z *Zero) jsInto(x *Zero, link string) {
-	if o, e := x.scriptsOn(), z.scriptsOn(); o != nil && e != nil && e.sameOrigin(x) && !x.ownScriptsOff.Load() {
+	if o, e := x.reached(), z.scriptsOn(); o != nil && e != nil && e.sameOrigin(x) && !x.ownScriptsOff.Load() {
 		o.navigateBy(e, link)
 	}
 }
