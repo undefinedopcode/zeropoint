@@ -80,6 +80,9 @@ type breaks struct {
 	mono, gaps []span
 	forced     []float32
 	abs        bool // boxes and lines are where they are in the page
+	// trim is how much of a line's over and under what's trimmed at a
+	// column's ends (text-box-trim), nil for none.
+	trim func(b *Box, ln *Line) (over, under float32)
 }
 
 // splits says whether content may break between columns inside c.
@@ -118,7 +121,17 @@ func (bk *breaks) add(b *Box, oy float32) {
 		if len(ls)-j < 2 {
 			j = len(ls) // widows
 		}
-		bk.mono = append(bk.mono, span{oy + ls[i].Y, oy + ls[j-1].Y + ls[j-1].H})
+		from, to := oy+ls[i].Y, oy+ls[j-1].Y+ls[j-1].H
+		if bk.trim != nil { // (what's trimmed is cut off at a break, as a margin is)
+			over, _ := bk.trim(b, ls[i])
+			_, under := bk.trim(b, ls[j-1])
+			if i > 0 {
+				k := len(bk.mono) - 1
+				bk.gaps = append(bk.gaps, span{bk.mono[k].b, from + over})
+			}
+			from, to = from+over, to-under
+		}
+		bk.mono = append(bk.mono, span{from, to})
 		i = j
 	}
 	var prev *Box
@@ -229,7 +242,26 @@ func (bk *breaks) cut(y float32) (stop, next float32) {
 // columns (or as many as its height ownH, if it has one, needs), and
 // gives their height.
 func (l *Layout) balance(b *Box, flowH, ownH float32, n int, cw, gap float32) float32 {
-	h := balance(b, flowH, ownH, n, cw, gap, nil)
+	trim := func(c *Box, ln *Line) (over, under float32) {
+		t := columnTrims(b, c)
+		if c.trims != 0 { // (its first and last lines have been)
+			first, last := c.endLines()
+			if ln == first {
+				t |= c.trims & trimStart
+			}
+			if ln == last {
+				t |= c.trims & trimEnd
+			}
+		}
+		if t&trimStart != 0 {
+			over = max(0, l.trimOff(c, ln, trimStart))
+		}
+		if t&trimEnd != 0 {
+			under = max(0, l.trimOff(c, ln, trimEnd))
+		}
+		return over, under
+	}
+	h := balance(b, flowH, ownH, n, cw, gap, nil, trim)
 	// Its baselines are where the columns put them.
 	b.Baseline, b.LastBaseline = b.cols.down(b.Baseline), b.cols.down(b.LastBaseline)
 	return h
@@ -254,7 +286,7 @@ func (cs *columns) down(y float32) float32 {
 // balance is Layout.balance; room, if not nil, breaks the columns
 // between sheets of paper too: it's how far it is from y (from b's top)
 // to the end of the sheet, and where the next starts.
-func balance(b *Box, flowH, ownH float32, n int, cw, gap float32, room func(y float32) (h, next float32)) float32 {
+func balance(b *Box, flowH, ownH float32, n int, cw, gap float32, room func(y float32) (h, next float32), trim func(b *Box, ln *Line) (over, under float32)) float32 {
 	top := b.B[0] + b.P[0]
 	var oy float32
 	if room != nil {
@@ -264,7 +296,12 @@ func balance(b *Box, flowH, ownH float32, n int, cw, gap float32, room func(y fl
 	// is cut off at the columns' end.
 	end := top
 	for _, ln := range b.Lines {
-		end = max(end, oy+ln.Y+ln.H)
+		y := oy + ln.Y + ln.H
+		if trim != nil && !ln.Empty {
+			_, under := trim(b, ln)
+			y -= under
+		}
+		end = max(end, y)
 	}
 	for _, c := range b.Children {
 		if c.Kind == Block && !isAbs(c) && !c.legend {
@@ -275,7 +312,7 @@ func balance(b *Box, flowH, ownH float32, n int, cw, gap float32, room func(y fl
 		end = top + flowH
 	}
 	flowH = end - top
-	bk := breaks{abs: room != nil}
+	bk := breaks{abs: room != nil, trim: trim}
 	bk.add(b, oy)
 	bk.merge()
 	// fill cuts the content from start to end into columns h tall

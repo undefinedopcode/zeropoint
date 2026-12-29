@@ -102,7 +102,7 @@ func (p *pager) columns(b *Box, dy float32) float32 {
 	h := balance(b, 0, -1, columnCount(b), cs.w, cs.gap, func(y float32) (float32, float32) {
 		k := p.sheet(b.Y + y)
 		return float32(k+1)*p.h - (b.Y + y), p.top(k+1) - b.Y
-	})
+	}, nil)
 	b.H = max(h0, h+b.B[0]+b.P[0]+b.P[2]+b.B[2])
 	p.note(b)
 	return b.H - h0

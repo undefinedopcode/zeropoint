@@ -865,6 +865,9 @@ func (l *Layout) contentBottom(b *Box) float32 {
 		under = under.said()
 	}
 	y = max(y, end+under.v())
+	if len(b.Lines) > 0 {
+		y -= l.trimAt(b, trimEnd)
+	}
 	return y
 }
 

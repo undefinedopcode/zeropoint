@@ -120,6 +120,7 @@ func (l *Layout) wrapVertical(b *Box) {
 	ws := style.Anonymous(b.Style, style.DisplayBlock)
 	ws.WritingMode = "horizontal-tb"
 	ws.Standing = standing(b.Style)
+	wr.given = trimsOf(b.Style)
 	ang := math.Pi / 2
 	if turn(b.Style.WritingMode) < 0 {
 		ang = -ang

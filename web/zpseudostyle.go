@@ -135,9 +135,9 @@ func (cs *computedStyle) pseudoValue(prop string) string {
 	if b != nil && b.Pseudo != "backdrop" && b.AnchorStyle() != nil {
 		s = b.AnchorStyle() // (its anchor functions as they came out)
 	}
-	var w, h float32
+	var w, h, cw, ch float32
 	if b != nil && s.Display.Kind != style.DisplayNone {
-		w, h = b.W, b.H
+		w, h, cw, ch = layout.Sizes(b)
 		switch v := float32(0); prop {
 		case "width", "height":
 			if prop == "width" {
@@ -146,7 +146,6 @@ func (cs *computedStyle) pseudoValue(prop string) string {
 				v = h
 			}
 			if s.BoxSizing != "border-box" {
-				_, _, cw, ch := b.ContentBox()
 				v = map[string]float32{"width": cw, "height": ch}[prop]
 			}
 			return px32(max(0, v) / s.EffectiveZoom())

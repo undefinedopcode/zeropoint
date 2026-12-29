@@ -200,6 +200,16 @@ func ContentSize(b *Box) (w, h float32) {
 	return w, h
 }
 
+// Sizes are b's border box's width and height as they're seen, and its
+// content box's.
+func Sizes(b *Box) (w, h, cw, ch float32) {
+	_, _, cw, ch = b.ContentBox()
+	if in, _ := turnedIn(b); in != 0 {
+		return b.H, b.W, ch, cw
+	}
+	return b.W, b.H, cw, ch
+}
+
 // Borders are b's border widths as they're seen: top, right, bottom,
 // left.
 func Borders(b *Box) [4]float32 {

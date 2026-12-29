@@ -44,7 +44,11 @@ type Line struct {
 	rx, ry float32    // X and Y in the block, once it's placed
 	notes  []rubySpot // the ruby annotations on it
 	clear  float32    // the room below it to clear floats (a <br>'s clear)
-	room   lineRoom
+	// pushed is how far down what's over it (ruby) put it, the first.
+	pushed float32
+	// clearTo is where the floats that clears end (as Y is).
+	clearTo float32
+	room    lineRoom
 }
 
 // FragKind is what a fragment shows.
@@ -1285,7 +1289,8 @@ func (l *Layout) lines(it *ifc, w, ownH float32, fc *floats, cx, cy float32) []*
 		// Emphasis marks reach into the lines beside it, or move it down.
 		if len(out) == 0 {
 			if ln.room.over > 0 {
-				y += max(0, ln.room.over-roomOver(root))
+				ln.pushed = max(0, ln.room.over-roomOver(root))
+				y += ln.pushed
 			}
 		} else if last := out[len(out)-1]; last.room.under > 0 || ln.room.over > 0 {
 			y += max(0, last.room.under-last.clear-ln.room.above) + max(0, ln.room.over-last.room.below)
@@ -1298,7 +1303,8 @@ func (l *Layout) lines(it *ifc, w, ownH float32, fc *floats, cx, cy float32) []*
 		ln.from, ln.to = ln.X, right-cx
 		y += ln.H
 		if c := it.clears(lr); c != "" && fc != nil {
-			ln.clear = max(0, fc.clearY(c)-cy-y)
+			ln.clearTo = fc.clearY(c) - cy
+			ln.clear = max(0, ln.clearTo-y)
 			y += ln.clear
 		}
 		out = append(out, ln)
@@ -2036,8 +2042,21 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 				f.X = bx.x0
 				f.W = bx.x1 - bx.x0
 			}
-			f.Y = baseline + bx.shift - bx.m.a - pt - bt
-			f.H = bx.m.a + bx.m.d + pt + pb + bt + bb
+			ma, md := bx.m.a, bx.m.d
+			if t := trimsOf(s); t != 0 {
+				over, under := l.edgeMetrics(s)
+				if startsUnder(f.Box) {
+					t = t&trimStart<<1 | t&trimEnd>>1
+				}
+				if t&trimStart != 0 {
+					ma = over
+				}
+				if t&trimEnd != 0 {
+					md = under
+				}
+			}
+			f.Y = baseline + bx.shift - ma - pt - bt
+			f.H = ma + md + pt + pb + bt + bb
 			if ln.Empty { // (no height)
 				f.Y, f.H = 0, 0
 			}

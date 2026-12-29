@@ -1394,6 +1394,9 @@ func (st *Styler) computeElement(n *dom.Node, parent *Style, parentEl *Computed)
 		if parentEl != nil && blockifies(parentEl.Display) {
 			s.Display = s.Display.blockify()
 		}
+		if parentEl != nil {
+			crossways(s, parentEl.Style)
+		}
 		if s.Display.Kind == DisplayRubyText && (parentEl == nil || parentEl.Display.Kind != DisplayRuby) {
 			s.Display.Kind = DisplayInline
 		}
@@ -1516,9 +1519,18 @@ func (st *Styler) pseudoStyle(n *dom.Node, name string, el *Style) *Style {
 func itemized(s, el *Style, name string) {
 	switch name {
 	case "before", "after", "checkmark", "picker-icon":
+		crossways(s, el)
 		if blockifies(el.Display) {
 			s.Display = s.Display.blockify()
 		}
+	}
+}
+
+// crossways makes an inline box, styled s, with another writing mode than
+// the box it's in, styled in, an inline block.
+func crossways(s, in *Style) {
+	if s.Display.Kind == DisplayInline && s.WritingMode != in.WritingMode {
+		s.Display.Kind = DisplayInlineBlock
 	}
 }
 

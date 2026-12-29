@@ -653,6 +653,7 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 	}
 	b.Baseline, b.LastBaseline, b.lineUp = -1, -1, 0
 	b.Lines = nil
+	b.trims = b.given | trimsOf(s)
 
 	// The height children's percentages are of.
 	var ownH float32 = -1
@@ -744,7 +745,7 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 		w = b.W - hz
 	case l.inlineContent(b):
 		top, left := b.B[0]+b.P[0], b.B[3]+b.P[3]
-		contentH = l.inline(b, lw, pct, fc, bx+left, by+top)
+		contentH = l.trimInline(b, lw, pct, fc, bx+left, by+top)
 		b.below = 0
 		if n := len(b.Lines); n > 0 {
 			b.below = roomUnder(b, b.Lines[n-1].room.below)
@@ -1044,6 +1045,7 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 	if collapseTop {
 		meets = b.meets
 	}
+	passTrims(b)
 	shut := false // the last box in it, empty and moved down past floats, keeps its margins in b
 	for _, c := range b.Children {
 		if c.legend {
@@ -1698,7 +1700,12 @@ func (l *Layout) placeMarker(b *Box, beside func(y float32) (l, r float32)) (dow
 				}
 			}
 		}
-		if down = ln.Baseline - (base - top); down > 0.5 {
+		over := ln.Baseline
+		if b.trims&trimStart != 0 { // (its line's trimmed too)
+			o, _ := l.edgeMetrics(m.Style)
+			over = min(over, o)
+		}
+		if down = over - (base - top); down > 0.5 {
 			shiftContent(b, down)
 			base += down
 		} else {
@@ -1880,6 +1887,9 @@ func (l *Layout) lineClamp(b *Box, contentH float32) float32 {
 	if l.measuring == 0 {
 		left := owner.B[3] + owner.P[3]
 		l.cutLine(owner, hit, hit == owner.Lines[0], left, "…", true)
+	}
+	if b.trims&trimEnd != 0 {
+		hitY -= l.trimOff(owner, hit, trimEnd)
 	}
 	return max(0, hitY-b.B[0]-b.P[0])
 }

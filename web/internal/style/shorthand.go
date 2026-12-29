@@ -369,7 +369,7 @@ func init() {
 		shorthands["border-"+side] = borderParts(func(dir string) []string { return []string{logical(side, dir)} })
 	}
 	shorthands["border-inline"] = borderParts(func(dir string) []string { return []string{logical("inline-start", dir), logical("inline-end", dir)} })
-	shorthands["border-block"] = borderParts(func(string) []string { return []string{"top", "bottom"} })
+	shorthands["border-block"] = borderParts(func(dir string) []string { return []string{logical("block-start", dir), logical("block-end", dir)} })
 	for _, kind := range []string{"width", "style", "color"} {
 		for _, axis := range []string{"inline", "block"} {
 			kind, axis := kind, axis
