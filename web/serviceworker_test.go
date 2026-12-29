@@ -40,7 +40,8 @@ self.addEventListener("message", e => e.source.postMessage("echo " + e.data + " 
 	}}
 	z := scripted(t, s, "https://sw1.test/")
 	waitJS(t, z, `log.length >= 2`)
-	if got := eval(t, z, `log.join("|")`); got != "reg https://sw1.test/ installing|ready activated https://sw1.test/sw.js" {
+	// (ready is once there's an active worker, which may be activating yet)
+	if got := strings.Replace(eval(t, z, `log.join("|")`), "ready activating", "ready activated", 1); got != "reg https://sw1.test/ installing|ready activated https://sw1.test/sw.js" {
 		t.Fatalf("log: %s", got)
 	}
 	waitJS(t, z, `navigator.serviceWorker.controller !== null && states.length === 3`)

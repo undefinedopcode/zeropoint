@@ -205,6 +205,8 @@ func TestMappedArguments(t *testing.T) {
 		{`function f() { arguments[5] = 1; arguments.x = 2; arguments.length = 9; delete arguments[0]; return JSON.stringify(arguments) + arguments.length } f(1, 2) + f(1, 2, 3, 4, 5)`, `{"1":2,"5":1,"x":2}9{"1":2,"2":3,"3":4,"4":5,"5":1,"x":2}9`},
 		{`function f(a, b) { delete arguments[0]; a = 8; b = 9; return arguments[0] + "," + arguments[1] } f(1, 2) + f(1, 2)`, "undefined,9undefined,9"},
 		{`function f(a, b) { a = 7; return arguments[0] + arguments[5] } f(1, 2, 3, 4, 5, 6)`, "13"},
+		{`function f(a, b) { "x"; delete arguments[1]; b = 5; Object.defineProperty(arguments, 0, {get() { return "g" }}); return [arguments[0], arguments[1], a, [].slice.call(arguments).length, Math.max.apply(null, [1, 2.5, 2])].join() } f(1, 2)`, "g,,1,2,2.5"},
+		{`function g(a, b) { return a + ":" + b } function f(a, b) { a = 9; return g.apply(null, arguments) } f(1, 2)`, "9:2"},
 		{`function f(a) { return f.caller === null ? 0 : arguments.callee === f } (() => f(1))()`, "true"},
 		{`const a = [1, 2, 3], b = a.slice(1); b.push("x"); b[0] = 9; a + "|" + b`, "1,2,3|9,3,x"},
 		{`[1, 2].concat([1.5], ["s"], 4, [], [5]).join()`, "1,2,1.5,s,4,5"},

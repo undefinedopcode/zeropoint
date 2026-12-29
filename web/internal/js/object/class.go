@@ -1,6 +1,9 @@
 package object
 
-import "github.com/undefinedopcode/zeropoint/web/internal/js/atom"
+import (
+	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
+	"github.com/undefinedopcode/zeropoint/web/internal/js/value"
+)
 
 // Class makes objects exotic: Proxy, arguments, typed arrays, String
 // objects, module namespaces and host objects set the hooks they need,
@@ -15,6 +18,10 @@ type Class struct {
 	DefineOwnProperty func(o *Object, key atom.Atom, p Property) bool
 	Delete            func(o *Object, key atom.Atom) bool
 	OwnKeys           func(o *Object) []atom.Atom
+
+	// GetIndex, if set, is GetOwnProperty's value of element i, quicker
+	// (false: ask GetOwnProperty).
+	GetIndex func(o *Object, i uint32) (value.Value, bool)
 
 	// OwnsKey reports that o alone answers for key: [[Get]], [[Set]]
 	// and [[HasProperty]] don't look along the prototype chain for it

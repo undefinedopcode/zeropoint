@@ -971,6 +971,9 @@ func (rt *Runtime) listFromArrayLike(v value.Value) ([]value.Value, *Throw) {
 		return nil, th
 	}
 	list := make([]value.Value, n)
+	if o.CopyElements(list) {
+		return list, nil
+	}
 	for i := range list {
 		x, th := rt.getIndex(v, o, uint32(i))
 		if th != nil {

@@ -167,6 +167,9 @@ func (rt *Runtime) plainArrayIter(o *object.Object) bool {
 // denseValues are array a's elements, as a list.
 func (rt *Runtime) denseValues(a *object.Object) []value.Value {
 	vals := make([]value.Value, a.Length())
+	if a.CopyElements(vals) {
+		return vals
+	}
 	for i := range vals {
 		v, ok := a.GetIndex(uint32(i))
 		if !ok || v.IsHole() {

@@ -665,6 +665,12 @@ var mappedArgsClass = &object.Class{
 		}
 		return p, ok
 	},
+	GetIndex: func(o *object.Object, i uint32) (value.Value, bool) {
+		if m := o.Host().(*mappedArgs); int(i) < len(m.slots) && m.slots[i] >= 0 {
+			return m.ctx.vals[m.slots[i]], true
+		}
+		return o.OwnElement(i)
+	},
 	DefineOwnProperty: func(o *object.Object, key atom.Atom, p object.Property) bool {
 		if !o.OrdinaryDefineOwnProperty(key, p) {
 			return false

@@ -99,6 +99,11 @@ func (o *Object) GetIndex(i uint32) (value.Value, bool) {
 		v, _, ok := o.elems.get(i)
 		return v, ok
 	}
+	if f := o.ext.class.GetIndex; f != nil {
+		if v, ok := f(o, i); ok {
+			return v, true
+		}
+	}
 	return o.getOwn(o.shape.realm.Atoms.IndexAtom(i))
 }
 
@@ -354,3 +359,34 @@ func (e *Elements) indexes() []uint32 {
 
 // LengthWritable reports whether an array's length is writable.
 func (o *Object) LengthWritable() bool { return o.elems == nil || !o.elems.lengthRO }
+
+// OwnElement is GetIndex without o's class: what o's elements hold.
+func (o *Object) OwnElement(i uint32) (value.Value, bool) {
+	v, _, ok := o.elems.get(i)
+	return v, ok
+}
+
+// CopyElements copies o's first len(to) elements there, if they're all
+// there and plain; it reports whether it did.
+func (o *Object) CopyElements(to []value.Value) bool {
+	e := o.elems
+	if len(to) == 0 {
+		return true
+	}
+	if o.flags&classed != 0 || e == nil || e.kind > PackedAny || uint32(len(to)) > e.Len() {
+		return false
+	}
+	switch e.kind {
+	case PackedInt:
+		for i := range to {
+			to[i] = value.Int(e.ints[i])
+		}
+	case PackedFloat:
+		for i := range to {
+			to[i] = value.Float(e.floats[i])
+		}
+	default:
+		copy(to, e.vals)
+	}
+	return true
+}
