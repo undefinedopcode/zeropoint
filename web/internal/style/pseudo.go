@@ -247,3 +247,14 @@ func (st *Styler) Initial() *Style { return st.initial }
 
 // SetKeyframes gives the styler an engine-made @keyframes rule.
 func (st *Styler) SetKeyframes(k css.Keyframes) { st.Keyframes[k.Name] = k }
+
+// PseudoSays says whether the page has a rule giving n's pseudo-element
+// name the property prop.
+func (c *Computed) PseudoSays(name, prop string) bool {
+	for _, e := range c.st.matched(c.el, name) {
+		if e.origin != UA && e.d.name == prop {
+			return true
+		}
+	}
+	return false
+}

@@ -1023,6 +1023,9 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 		l.AddQuad(render.Quad{Rect: line, Fill: n.fg.cur.r(), Opacity: op})
 	case n.el.role == roleInput:
 		n.paintInput(l, c, content, op)
+		if n.el.canvas != nil {
+			n.paintCanvas(l, c, content, render.Rect{X: r.X + bw, Y: r.Y + bw, W: r.W - 2*bw, H: r.H - 2*bw}, op)
+		}
 	case n.el.role == roleTerminal:
 		n.paintTerminal(l, c, content, render.Rect{X: r.X + bw, Y: r.Y + bw, W: r.W - 2*bw, H: r.H - 2*bw}, op)
 	case n.el.termPreview != nil:

@@ -1923,6 +1923,7 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 	}
 	z.takeCapture()
 	z.hoverAt(e.X, e.Y, e.Action == zp.WebLeave)
+	z.spinHover(e.Action == zp.WebLeave)
 	over := link
 	if z.cur != nil && z.cur.pdf != nil && strings.HasPrefix(link, pdfAct) {
 		over = "" // (a PDF's bar's: not an address to show)
@@ -1967,6 +1968,9 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 		if f := focusIn(z.hoverHit); ok && e.Button == zp.ButtonLeft && f != nil {
 			z.loginOffer(z.fieldAt(f))
 		}
+		if ok && e.Button == zp.ButtonLeft {
+			z.spinPress()
+		}
 		if !ok || e.Control != "" {
 			return // the page took it: no selecting or focusing (or the control does it)
 		}
@@ -2010,6 +2014,7 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 		if up := z.mouse(upOn, "mouseup", e.X, e.Y, e.Button, e.Mods); up && e.Button == zp.ButtonLeft {
 			z.pickerRelease(on, pressed)
 		}
+		z.spinRelease()
 		if js := z.scriptsOn(); js != nil && js.captured != nil && js.capture == nil {
 			z.takeCapture()
 			defer z.hoverAt(e.X, e.Y, false) // (after its click)

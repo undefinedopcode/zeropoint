@@ -97,6 +97,7 @@ type zform struct {
 	focused   *zfield              // whose control has the focus
 	focusReq  string               // a control to give the focus to (WebState.FocusControl)
 	selReq    *zp.SelectionChanged // a caret for a control (WebState.SelectControl)
+	spin      spinning             // the pointer on a number field's buttons (numberfield.go)
 	shape     uint64               // the document's Shape when its fields were found
 	parsed    [2]uint64            // formShape then
 }
@@ -742,24 +743,30 @@ func (fm *zform) control(t *zp.Theme, pg *layout.Page, f *zfield, mode layout.Co
 				e.SelectionColors(&bg, &fg)
 			}
 		}
+		spin, k := fm.spinOf(f), fm.zoomed()
 		if mode == layout.ControlContent {
 			// In the page's own box.
 			e.Bare()
+			if spin.shape != 0 {
+				e.Padding(0, max(0, spin.shape*k), 0, max(0, -spin.shape*k))
+			}
 			if c := style.Of(f.n); c != nil {
 				e.Fg(fgColor(textColor(c.Style))).Font(layout.FontFamily(c.Style)).Size(c.Font.Size * fm.zoomed())
 			}
 		} else if c := style.Of(f.n); c != nil {
-			k := fm.zoomed()
 			e.Size(c.Font.Size * k).Radius(min(t.ControlRadius, 4*k))
 			// (its text where the page has it, in the theme's box)
 			p := fm.built[f.n]
 			in := func(v float32) float32 { return max(0, v*k-1) }
-			e.Padding(in(p.CY-p.Y), in(p.X+p.W-p.CX-p.CW), in(p.Y+p.H-p.CY-p.CH), in(p.CX-p.X))
+			e.Padding(in(p.CY-p.Y), in(p.X+p.W-p.CX-p.CW+max(0, spin.shape)), in(p.Y+p.H-p.CY-p.CH), in(p.CX-p.X+max(0, -spin.shape)))
 			// The page's colour, if it isn't the browser's own (which goes
 			// with a box that's the theme's here), or it's not to be seen.
 			if col := textColor(c.Style); col.A == 0 || col.R != col.G || col.G != col.B {
 				e.Fg(fgColor(col))
 			}
+		}
+		if spin.shows {
+			fm.paintSpin(t, f, e, spin, mode)
 		}
 		fm.typeset(f, e, dots)
 		fm.loginMenu(t, f, e)
@@ -1681,6 +1688,10 @@ func (z *Zero) doControlKey(id string, e zp.WebKey) bool {
 		return true // the page went on (it submitted, or navigated): the control's gone
 	}
 	if f.date != "" && e.Pressed && z.dateKey(f, e) {
+		return true
+	}
+	if e.Pressed && e.Mods&(zp.ModCtrl|zp.ModAlt|zp.ModSuper) == 0 && (e.Key == zp.KeyUp || e.Key == zp.KeyDown) && numberField(f) {
+		z.stepField(f, map[bool]float64{true: 1, false: -1}[e.Key == zp.KeyUp], true)
 		return true
 	}
 	if e.Pressed && e.Key == zp.KeyDown && e.Mods == 0 && z.logins.open == nil {

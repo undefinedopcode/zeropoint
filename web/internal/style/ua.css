@@ -168,6 +168,7 @@ textarea { white-space: pre-wrap; overflow-wrap: break-word; resize: auto; font-
 textarea[wrap=off i] { white-space: pre; overflow-wrap: normal; }
 input::placeholder, textarea::placeholder { color: #757575; }
 input::placeholder { white-space: pre; }
+input::-webkit-inner-spin-button { appearance: auto; }
 fieldset { margin-inline: 2px; border: 2px groove threedface; padding-block: 0.35em 0.625em; padding-inline: 0.75em; min-inline-size: min-content; }
 legend { padding-inline: 2px; }
 [draggable="true" i] { -webkit-user-drag: element; user-select: none; }

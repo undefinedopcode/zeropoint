@@ -22,7 +22,7 @@ func (fm *zform) typeset(f *zfield, e *zp.El, dots bool) {
 	if c == nil || c.Standing != "" || fm.ts == nil { // (vertical ones are drawn as horizontal)
 		return
 	}
-	w, lang, k := fm.built[f.n].CW, layout.LangOf(f.n), fm.zoomed()
+	w, lang, k := fm.built[f.n].CW-abs32(fm.spinOf(f).shape), layout.LangOf(f.n), fm.zoomed()
 	var web func(string) string
 	fonts := 0
 	if fs := fm.doc.fonts; fs != nil {

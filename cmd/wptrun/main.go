@@ -605,7 +605,7 @@ func (t *testInput) act(z *web.Zero, what, v string, x, y float32) {
 		if !down || t.mods&(zp.ModCtrl|zp.ModAlt|zp.ModSuper) != 0 {
 			txt = ""
 		}
-		z.Key(zp.WebKey{Key: k, Text: txt, Mods: t.mods, Pressed: down})
+		z.TypeKey(zp.WebKey{Key: k, Text: txt, Mods: t.mods, Pressed: down})
 		return
 	case "pointerMove":
 		z.Pointer(zp.WebPointer{Action: zp.WebMove, X: x, Y: y, Mods: t.mods, Held: t.held, Button: t.btn})
@@ -726,8 +726,8 @@ func (f reportFetcher) Fetch(ctx context.Context, r *web.Request) (*web.Response
 					if wk, ok := webdriverKeys[c]; ok {
 						k, txt = wk, ""
 					}
-					z.Key(zp.WebKey{Key: k, Text: txt, Pressed: true})
-					z.Key(zp.WebKey{Key: k, Pressed: false})
+					z.TypeKey(zp.WebKey{Key: k, Text: txt, Pressed: true})
+					z.TypeKey(zp.WebKey{Key: k, Pressed: false})
 				}
 			}) {
 				status = 503

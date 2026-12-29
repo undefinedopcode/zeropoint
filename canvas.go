@@ -24,6 +24,13 @@ func Canvas(paint func(p *Painter)) *El {
 	return e.widget("canvas")
 }
 
+// Over has paint draw over a text field, as a Canvas's does, its content
+// box the one the text's in: something beside the text, in its padding.
+func (e *El) Over(paint func(p *Painter)) *El {
+	e.canvas = paint
+	return e
+}
+
 // Painter draws a Canvas. Coordinates are logical pixels from the top
 // left of the canvas's content box.
 type Painter struct {
