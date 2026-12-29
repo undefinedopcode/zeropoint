@@ -107,6 +107,7 @@ func (e *scriptEnv) setupEditing() {
 		v, a, b := e.fieldState(n)
 		return vm.ToValue([]any{v, a, b, e.valueSets[n]})
 	})
+	host.SetOperation("fieldShown", 1, func(c js.Call) js.Value { return js.Bool(e.z.fieldShown(e.nodeOf(c.Arg(0)))) })
 	host.SetOperation("editField", 4, func(c js.Call) js.Value {
 		e.editField(e.nodeOf(c.Arg(0)), c.Arg(1).String(), int(c.Arg(2).ToInteger()), int(c.Arg(3).ToInteger()))
 		return js.Undefined
@@ -133,6 +134,11 @@ func (e *scriptEnv) setupEditing() {
 		}
 		return js.Bool(e.uiEvent(n, "InputEvent", c.Arg(1).String(), true, c.Arg(4).Truthy(),
 			map[string]any{"inputType": c.Arg(2).String(), "data": data, "isComposing": c.Arg(7).Truthy(), "dataTransfer": orNull(c.Arg(5)), targetsKey: e.targetsOf(c.Arg(6))}))
+	})
+	// textInput: older than beforeinput, and what some libraries go by
+	// where there's a TextEvent (React's onBeforeInput).
+	host.SetOperation("fireText", 2, func(c js.Call) js.Value {
+		return js.Bool(e.uiEvent(e.nodeOf(c.Arg(0)), "TextEvent", "textInput", true, true, map[string]any{"data": c.Arg(1).String()}))
 	})
 	e.setupComposing()
 	host.SetOperation("loadCommands", 0, func(c js.Call) js.Value {

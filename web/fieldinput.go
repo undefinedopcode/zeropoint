@@ -45,6 +45,45 @@ func (z *Zero) refuse(f *zfield, was *zp.TextEdit) {
 	z.restyled()
 }
 
+// movedKey does a key that types whose keydown moved the focus from
+// element from to something else that's typed in: it goes there, as a
+// code's boxes, one for each digit, go by. (Only the key's own handlers
+// have run: the control there hasn't heard of it.)
+func (z *Zero) movedKey(from *dom.Node, k zp.WebKey) bool {
+	if z.focusEl == from || z.focusEl == nil || k.Key == zp.KeyEnter || k.Key == zp.KeyTab {
+		return false
+	}
+	g := z.fieldAt(z.focusEl)
+	if g == nil && z.fieldAt(from) != nil {
+		return z.editKey(k)
+	}
+	if !g.typedIn() || !z.fieldKey(g, k) {
+		return false
+	}
+	fm := z.form
+	fm.typed = k
+	if !z.typeInto(g, k) || z.form != fm {
+		return true
+	}
+	// Its control has it from the page.
+	v := fm.value(g)
+	v.edition++
+	fm.gen++
+	if e := z.scriptsOn(); e != nil && z.focusEl == g.n {
+		_, a, b := e.fieldState(g.n)
+		fm.selReq = &zp.SelectionChanged{ID: g.id, Anchor: u16ToRunes(v.text, a), Caret: u16ToRunes(v.text, b)}
+	}
+	z.restyled()
+	return true
+}
+
+// fieldShown says whether field n's there to be typed in: Chrome's leave
+// what's typed in one that a handler has just hidden.
+func (z *Zero) fieldShown(n *dom.Node) bool {
+	z.scriptStyled()
+	return rendered(n)
+}
+
 // typedKind is what a key does to a text field, as InputEvent's inputType
 // has it: insertText if it's no key that edits.
 func typedKind(k zp.WebKey) string {
@@ -137,15 +176,22 @@ func (z *Zero) fieldTyped(f *zfield, c zp.TextChanged) {
 	}
 	cur := v.text
 	if js != nil {
+		if !z.fieldShown(f.n) {
+			z.refuse(f, c.Edit)
+			return
+		}
 		// (as it's told, the field's what it was)
 		if sel != nil && was == cur {
 			js.textSels[f.n] = selOf(c.Edit.Anchor, c.Edit.Caret)
 		}
 		ok := say("beforeinput", true)
+		if ok && len(put) > 0 && strings.HasPrefix(kind, "insert") && z.form == fm && z.scriptsOn() == js {
+			ok = js.uiEvent(f.n, "TextEvent", "textInput", true, true, map[string]any{"data": string(put)})
+		}
 		if z.form != fm || z.scriptsOn() != js {
 			return
 		}
-		if !ok {
+		if !ok || !z.fieldShown(f.n) {
 			z.refuse(f, c.Edit)
 			return
 		}

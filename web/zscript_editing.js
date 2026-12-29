@@ -358,7 +358,7 @@
     var ro = get(f, "readOnly"), s = host.fieldState(f);
     if (x === "copy" || x === "cut") return host.clipAllowed() && s[1] !== s[2] && get(f, "type") !== "password" && !(ro && x === "cut");
     if (x === "undo" || x === "redo") return !ro && history(f, s)[x + "s"].length > 0;
-    return !!fieldEdits[x] && !ro || x === "selectall" || x === "stylewithcss" || x === "usecss" || x === "defaultparagraphseparator";
+    return !!fieldEdits[x] && !ro && host.fieldShown(f) || x === "selectall" || x === "stylewithcss" || x === "usecss" || x === "defaultparagraphseparator";
   }
   // edit puts text in place of what's from a to b in f.
   function edit(f, a, b, text, kind, inputType, data) {
@@ -552,6 +552,7 @@
     if (DT && inputType.startsWith("insertFrom") && !plain(h)) { dt = new DT(); dt.setData("text/plain", data); if (html) dt.setData("text/html", html); }
     var told = hasData && !dt ? data : null;
     if (!host.fireInput(t, "beforeinput", inputType, told, true, dt, targets(inputType))) return;
+    if (/^insert(Text|Paragraph|LineBreak|FromPaste)$/.test(inputType) && !host.fireText(t, hasData ? told || "" : "\n")) return;
     if (!h.isConnected || host.editingHost(h) !== h && !h.isContentEditable) return;
     var c = commands(), cmd = userCommands[inputType];
     if (!cmd) return;
@@ -597,6 +598,7 @@
     host.fireComp(c.to, "compositionupdate", text);
     if (comp !== c || !affected()) return;
     host.fireInput(c.to, "beforeinput", "insertCompositionText", text, false, null, targets(""), true);
+    if (last && text) host.fireText(c.to, text);
     if (comp !== c || !(h = affected())) return;
     var api = commands(), x = range0(), was = undos.length ? undos[undos.length - 1] : null;
     executing++;

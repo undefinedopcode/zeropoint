@@ -10,7 +10,7 @@ import (
 const fieldInputPage = `<!doctype html><title>x</title><body><form><input id=q value=12 maxlength=5><input id=n type=number><textarea id=t></textarea></form><script>
 var L = [], S = 0, no = "", up = false;
 document.forms[0].addEventListener("submit", e => { S++; e.preventDefault(); });
-for (const t of ["keydown", "beforeinput", "input", "paste", "cut", "copy"]) document.addEventListener(t, e => {
+for (const t of ["keydown", "beforeinput", "textInput", "input", "paste", "cut", "copy"]) document.addEventListener(t, e => {
   if (t !== "keydown") L.push(t + " " + (e.inputType || (e.clipboardData && e.clipboardData.getData("text/plain")) || "") + " " + e.data + " " + e.target.value + ":" + e.target.selectionStart);
   if (t === no) e.preventDefault();
   if (t === "input" && up && e.target.value !== e.target.value.toUpperCase()) e.target.value = e.target.value.toUpperCase();
@@ -39,15 +39,16 @@ func TestFieldInput(t *testing.T) {
 		want string
 	}{
 		{`q.focus(); q.setSelectionRange(1, 1)`, []zp.WebKey{{Key: 'x'}, {Key: zp.KeyBackspace}, {Key: zp.KeyDelete}},
-			"beforeinput insertText x 12:1~input insertText x 1x2:2~beforeinput deleteContentBackward null 1x2:2~input deleteContentBackward null 12:1~" +
+			"beforeinput insertText x 12:1~textInput  x 12:1~input insertText x 1x2:2~beforeinput deleteContentBackward null 1x2:2~input deleteContentBackward null 12:1~" +
 				"beforeinput deleteContentForward null 12:1~input deleteContentForward null 1:1"},
 		{`q.value = "12"; q.setSelectionRange(1, 1); no = "beforeinput"`, []zp.WebKey{{Key: 'x'}, {Key: zp.KeyEnter}},
 			"beforeinput insertText x 12:1~beforeinput insertLineBreak null 12:1"},
 		{`no = "keydown"`, []zp.WebKey{{Key: 'x'}, {Key: zp.KeyEnter}}, ""},
-		{`no = ""; up = true`, []zp.WebKey{{Key: 'x'}}, "beforeinput insertText x 12:1~input insertText x 1x2:2"},
-		{`up = false; q.value = "12345"`, []zp.WebKey{{Key: 'x'}, {Key: zp.KeyEnter}}, "beforeinput insertLineBreak null 12345:5"},
+		{`no = ""; up = true`, []zp.WebKey{{Key: 'x'}}, "beforeinput insertText x 12:1~textInput  x 12:1~input insertText x 1x2:2"},
+		{`up = false; no = "textInput"; q.value = "12"; q.setSelectionRange(1, 1)`, []zp.WebKey{{Key: 'x'}}, "beforeinput insertText x 12:1~textInput  x 12:1"},
+		{`no = ""; q.value = "12345"`, []zp.WebKey{{Key: 'x'}, {Key: zp.KeyEnter}}, "beforeinput insertLineBreak null 12345:5"},
 		{`t.focus()`, []zp.WebKey{{Key: 'a'}, {Key: zp.KeyEnter}},
-			"beforeinput insertText a :0~input insertText a a:1~beforeinput insertLineBreak null a:1~input insertLineBreak null a\n:2"},
+			"beforeinput insertText a :0~textInput  a :0~input insertText a a:1~beforeinput insertLineBreak null a:1~textInput  \n a:1~input insertLineBreak null a\n:2"},
 	} {
 		eval(t, z, c.js)
 		eval(t, z, "log()")
@@ -58,6 +59,17 @@ func TestFieldInput(t *testing.T) {
 	}
 	if got := eval(t, z, "S+' '+q.value"); got != "1 12345" {
 		t.Error(got)
+	}
+	// Keys go where keydown moves the focus; a field hidden has none.
+	eval(t, z, `n.value = q.value = "", n.focus(), n.onkeydown = () => q.focus()`)
+	typ(zp.WebKey{Key: '7'}, zp.WebKey{Key: '8'})
+	if got := eval(t, z, "n.value + '/' + q.value + q.selectionStart"); got != "/782" {
+		t.Error("moved:", got)
+	}
+	eval(t, z, `n.onkeydown = null; q.onkeydown = () => { q.style.display = "none" }`)
+	typ(zp.WebKey{Key: '9'})
+	if got := eval(t, z, "q.value + document.execCommand('insertText', false, 'z')"); got != "78false" {
+		t.Error("hidden:", got)
 	}
 	for _, c := range []struct{ was, put, want string }{{"", "1.2.e.4.", "1.2e4"}, {"", "--+1-e-3", "--1e3"}, {"", "a2b3", "23"}, {"1e5", "-", ""},
 		{"", "-.5-e51", "-.5-e51"}, {"12e", "-4", "-4"}, {"", "1,234.5", "1234.5"}} {
@@ -126,7 +138,7 @@ func TestFieldRefusedThreaded(t *testing.T) {
 	}
 	run("no = ''")
 	press(zp.WebKey{Key: 'v', Mods: zp.ModCtrl, Pasting: true, Paste: "987654"}, "12b", "12b98")
-	if got := run("log()"); got != "paste 987654 undefined 12b:3~beforeinput insertFromPaste 98 12b:3~input insertFromPaste 98 12b98:5" {
+	if got := run("log()"); got != "paste 987654 undefined 12b:3~beforeinput insertFromPaste 98 12b:3~textInput  98 12b:3~input insertFromPaste 98 12b98:5" {
 		t.Errorf("pasted: %q", got)
 	}
 }

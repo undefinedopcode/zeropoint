@@ -2246,11 +2246,17 @@ func (z *Zero) doKey(e zp.WebKey) bool {
 		if e.Mods&(zp.ModCtrl|zp.ModAlt|zp.ModSuper) == 0 && e.Key != zp.KeyF5 {
 			return false
 		}
-	} else if !z.keyEvent(e) {
-		if e.Pressed && z.keyDown {
-			z.pickerKey(e) // (only the keypress was cancelled)
+	} else {
+		at := z.focusEl
+		if !z.keyEvent(e) {
+			if e.Pressed && z.keyDown {
+				z.pickerKey(e) // (only the keypress was cancelled)
+			}
+			return true // the page took it
 		}
-		return true // the page took it
+		if e.Pressed && z.movedKey(at, e) {
+			return true
+		}
 	}
 	if !e.Pressed {
 		return false

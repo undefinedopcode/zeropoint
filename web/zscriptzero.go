@@ -1105,6 +1105,9 @@ func (z *Zero) keyEvent(k zp.WebKey) bool {
 			p[a] = b
 		}
 		p["charCode"] = kc
+		if z.focusEl != nil {
+			target = z.focusEl // (keydown may have moved it, and the key goes there)
+		}
 		return e.uiEvent(target, "KeyboardEvent", "keypress", true, true, p)
 	}
 	return true

@@ -1,6 +1,10 @@
 package web
 
-import zp "github.com/undefinedopcode/zeropoint"
+import (
+	"strings"
+
+	zp "github.com/undefinedopcode/zeropoint"
+)
 
 // TypeKey is Key for what drives a page with no window round it (a test
 // runner): a key goes to the text field that has the focus, if one does,
@@ -17,7 +21,13 @@ func (z *Zero) TypeKey(k zp.WebKey) bool {
 	if in.ControlKey(f.id, k) || !k.Pressed {
 		return true
 	}
-	fm := in.form
+	return in.typeInto(f, k)
+}
+
+// typeInto does in text field f what key k does in its control, which
+// didn't have it: text, Backspace, Delete, Enter and pasting.
+func (z *Zero) typeInto(f *zfield, k zp.WebKey) bool {
+	in, fm := z, z.form
 	if fm == nil || in.fieldAt(in.focusEl) != f || f.readOnly || f.disabled {
 		return false
 	}
@@ -31,6 +41,10 @@ func (z *Zero) TypeKey(k zp.WebKey) bool {
 	edit := &zp.TextEdit{Was: was, Anchor: a, Caret: b}
 	put := k.Text
 	switch {
+	case k.Pasting:
+		if put = k.Paste; f.kind != fieldTextArea {
+			put = strings.NewReplacer("\r\n", " ", "\n", " ").Replace(put)
+		}
 	case k.Mods&(zp.ModCtrl|zp.ModAlt|zp.ModSuper) != 0:
 		return false
 	case k.Key == zp.KeyBackspace:
@@ -43,7 +57,7 @@ func (z *Zero) TypeKey(k zp.WebKey) bool {
 		}
 	case k.Key == zp.KeyEnter:
 		if f.kind != fieldTextArea {
-			in.ControlEvent(zp.Submit{ID: f.id})
+			in.fieldEvent(zp.Submit{ID: f.id})
 			return true
 		}
 		put = "\n"
@@ -56,7 +70,7 @@ func (z *Zero) TypeKey(k zp.WebKey) bool {
 		}
 	}
 	at := a + len([]rune(put))
-	in.ControlEvent(zp.SelectionChanged{ID: f.id, Anchor: at, Caret: at})
-	in.ControlEvent(zp.TextChanged{ID: f.id, Text: string(text[:a]) + put + string(text[b:]), Edit: edit})
+	in.fieldEvent(zp.SelectionChanged{ID: f.id, Anchor: at, Caret: at})
+	in.fieldEvent(zp.TextChanged{ID: f.id, Text: string(text[:a]) + put + string(text[b:]), Edit: edit})
 	return true
 }

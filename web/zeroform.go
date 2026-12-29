@@ -1681,6 +1681,9 @@ func (z *Zero) doControlKey(id string, e zp.WebKey) bool {
 	fm := z.form
 	fm.refused, fm.typed = nil, zp.WebKey{}
 	ok := z.keyEvent(e)
+	if ok && e.Pressed && z.movedKey(f.n, e) {
+		ok = false // (it's done, where the focus went)
+	}
 	if e.Pressed && z.form == fm && f.typedIn() && !f.readOnly && !f.disabled {
 		ok = ok && z.fieldKey(f, e)
 		if fm.typed = e; !ok && z.top().th != nil && z.form == fm {
