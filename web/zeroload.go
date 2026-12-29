@@ -479,6 +479,11 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 		z.beforeUnload()
 	}
 	z.toldLeave = false
+	if h := z.host; h != nil {
+		if f := h.parent.frames[h.el]; f != nil {
+			f.later = nil // (sent elsewhere before it was near)
+		}
+	}
 	z.mark("navigate")
 	z.pastCache.Store(o.hard)
 	if u.Scheme == "data" && o.csp == nil && z.cur != nil {

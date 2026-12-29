@@ -1,0 +1,83 @@
+package web
+
+import (
+	"strings"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+)
+
+// javascript: URLs: a script run in the window they're gone to in. If it
+// comes to a string, that's the window's page then, as HTML.
+
+// isJSURL says whether link is one.
+func isJSURL(link string) bool {
+	link = strings.TrimSpace(link)
+	return len(link) >= 11 && strings.EqualFold(link[:11], "javascript:")
+}
+
+// runJSURL runs the javascript: URL link in e's window; it reports
+// whether that has another page for it.
+func (e *scriptEnv) runJSURL(link string) bool {
+	src := jsURLSource(link)
+	html, is := "", false
+	e.guardFor(e.runLimit, "a javascript: URL", func() error {
+		p, err := e.vm.Compile("a javascript: URL", src)
+		if err != nil {
+			return err
+		}
+		v, err := e.vm.RunProgram(p)
+		if err == nil && v.IsString() {
+			html, is = v.String(), true
+		}
+		return err
+	})
+	if !is || e.closed {
+		return false
+	}
+	if !e.d.initial {
+		// (another window, at the same address)
+		u := *e.z.cur.hereURL()
+		e.z.navigate(&u, html, true, navOpts{csp: e.z.policies(e.d), from: e.z.refURL()})
+		return true
+	}
+	d := e.d.dom
+	e.docOpen(d)
+	e.docWrite(d, html)
+	e.docClose(d)
+	return true
+}
+
+// frameJS runs the javascript: URL f's iframe says to load; first: it's
+// what the frame begins with, so it has its load event whatever comes of it.
+func (e *scriptEnv) frameJS(f *zframe, link string, first bool) {
+	if f.source != link || !f.el.Connected() || e.z.frames[f.el] != f {
+		return
+	}
+	went := false
+	if x := f.child.reached(); x != nil && !f.child.ownScriptsOff && e.sameOrigin(f.child) && e.cspAttrOK(nil, "javascript:"+jsURLSource(link)) {
+		went = x.runJSURL(link)
+	}
+	if e.z.frames[f.el] != f || !f.el.Connected() {
+		return // (it took itself out)
+	}
+	f.loaded = true
+	if first && !went {
+		e.fireOn(f.el, "load", false)
+	}
+	if e.loadWait {
+		e.post(e.loadWhenFramesLoaded)
+	}
+}
+
+// jsURLSource is the script a javascript: URL is.
+func jsURLSource(link string) string {
+	return string(percentDecodeBytes(strings.TrimSpace(link)[len("javascript:"):]))
+}
+
+// frameJSURL is the javascript: URL iframe n says to load, or "".
+func frameJSURL(n *dom.Node) string {
+	if s := strings.TrimSpace(n.Attr("src")); isJSURL(s) {
+		return lineEnds.Replace(s)
+	}
+	return ""
+}

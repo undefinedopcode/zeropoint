@@ -41,6 +41,9 @@ type zframe struct {
 	laid    [2]float32 // and where the page's layout last had it
 	loaded  bool       // its first load event has fired
 	loadDue bool       // its document loaded; the iframe's load waits for its window's
+	fresh   bool       // it's yet to be given a source
+	again   bool       // about:blank is loaded anew
+	later   func()     // loads its source once it's near what shows (loading=lazy), if that waits
 }
 
 // frameHost is what a child engine knows of the engine whose frame it's in.
@@ -119,8 +122,11 @@ func (z *Zero) syncFrames(ts *text.System) {
 		z.frameState(f)
 	}
 	z.framesChanged()
+	z.nearFrames()
 	z.loadIfFramesLoaded()
 }
+
+var errFramePolicy = errors.New("the page's security policy doesn't allow it in a frame")
 
 // frameSized gives a frame a script reads its size in its parent's layout
 // as it is now, laying its document out if it's another (or never was): a
@@ -238,7 +244,7 @@ func (z *Zero) framesLoaded() bool {
 		return !has // (iframes not yet made into frames)
 	}
 	for _, f := range z.frames {
-		if !f.loaded && f.source != "about:blank" { // (blank: at once)
+		if !f.loaded && f.source != "about:blank" && f.later == nil { // (blank: at once)
 			return false
 		}
 	}
@@ -308,7 +314,7 @@ func (z *Zero) windowLoaded() bool {
 
 // newFrame makes n's frame, showing about:blank.
 func (z *Zero) newFrame(n *dom.Node, depth int) *zframe {
-	f := &zframe{el: n, label: "about:blank"}
+	f := &zframe{el: n, label: "about:blank", fresh: true}
 	o := ZeroOptions{Fetcher: z.baseFetcher(), Dark: z.dark, Theme: z.uiTheme, Follow: z.followFn,
 		Scripts: z.scripts, StorageDir: z.storageDir, Timeline: z.tl, Audio: z.audioOut, Autoplay: z.autoplay,
 		Capture: z.capture, Permissions: z.perms, Notifier: z.notifier, Gamepads: z.gamepads, Speech: z.speech, Recognizer: z.recognizer, Credentials: z.credStore, CredentialPrompt: z.credPrompt, ProtocolHandlers: z.protoHandlers, RTCLoopbackOnly: z.rtcLoopback, NoWebRTC: z.noRTC, NoWindows: z.noWindows, Blocker: z.blocker, Download: z.downloadFn}
@@ -361,15 +367,19 @@ func (z *Zero) frameSource(f *zframe) {
 	} else if n.HasAttr("srcdoc") {
 		src = "srcdoc:" + n.Attr("srcdoc")
 	} else if s := strings.TrimSpace(n.Attr("src")); s != "" {
-		src = z.resolve(s)
+		if src = frameJSURL(n); src == "" {
+			src = z.resolve(s)
+		}
 	}
 	if src == "" {
 		src = "about:blank"
 	}
+	first := f.fresh
+	f.fresh = false
 	if src == f.source {
 		return
 	}
-	f.source = src
+	f.source, f.later = src, nil
 	if x := f.child.js; x != nil && x.toldClose {
 		// (the load of what was written in it: a browser's is over by now)
 		x.toldClose, f.loadDue = false, false
@@ -381,9 +391,22 @@ func (z *Zero) frameSource(f *zframe) {
 	case strings.HasPrefix(src, "srcdoc:"):
 		f.label = "about:srcdoc"
 		f.child.loadSrcdoc(strings.TrimPrefix(src, "srcdoc:"), z.docURL())
+	case isJSURL(src):
+		if f.child.cur == nil && first {
+			f.child.blankNow(z.docURL())
+		}
+		if e := z.scriptsOn(); e != nil {
+			e.post(func() { e.frameJS(f, src, first) })
+		} else {
+			f.loaded = true
+		}
 	case src == "about:blank":
 		f.label = "about:blank"
 		f.child.blankNow(z.docURL())
+		if e := z.scriptsOn(); e != nil && n.IsFrame() && (!first || f.again) { // (its first has its load told apart: blankLoaded)
+			e.post(func() { e.fireOn(n, "load", false) })
+		}
+		f.again = false
 		if d := z.cur; d != nil && d.dom.Shapes[n] != [3]float32{} {
 			delete(d.dom.Shapes, n) // (what it showed was as big as it said)
 			z.embedAnew(n)
@@ -395,9 +418,25 @@ func (z *Zero) frameSource(f *zframe) {
 			f.child.LoadHTML("", z.docURL())
 			return
 		}
+		if n.Is(atom.Iframe) && layout.Lazy(n) && strings.HasPrefix(src, "http") && z.scriptsOn() != nil && !z.ownScriptsOff {
+			from, policy := z.refURL(), frameRefPolicy(n, z.docPolicy())
+			if f.child.cur == nil && !f.child.hadPage {
+				f.child.blankNow(z.docURL())
+			}
+			f.later = func() {
+				if !z.frameOK(n, src) {
+					if u, err := url.Parse(src); err == nil {
+						f.child.failed(u, errFramePolicy)
+					}
+					return
+				}
+				f.child.loadFrom(src, from, policy, n.Tag)
+			}
+			return
+		}
 		if ok := z.frameOK(n, src); !ok {
 			if u, err := url.Parse(src); err == nil {
-				f.child.failed(u, errors.New("the page's security policy doesn't allow it in a frame"))
+				f.child.failed(u, errFramePolicy)
 				return
 			}
 		}
@@ -417,7 +456,7 @@ func (z *Zero) loadFrom(loc string, from *url.URL, policy, by string) {
 	}
 	first := z.onFirst()
 	z.mu.Lock()
-	if first || z.hist.initialBlank() {
+	if first || z.hist.initialBlank() || z.hist.isAt(u.String()) && origin(from) == z.docOrigin() {
 		z.hist.ReplaceDoc(u.String())
 	} else {
 		z.hist.Push(u.String())

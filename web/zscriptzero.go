@@ -483,6 +483,7 @@ func (e *scriptEnv) lookDue(frame bool) bool {
 func (e *scriptEnv) look() {
 	e.viewEvents()
 	e.nearImages()
+	e.z.nearFrames()
 	e.farVideos()
 	if e.onSeen != nil && !e.closed {
 		e.guard("intersection observers", func() error {
@@ -1187,7 +1188,7 @@ func (z *Zero) scrolled() {
 
 // jsLink runs a javascript: link; it reports whether it was one.
 func (z *Zero) jsLink(link string) bool {
-	if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(link)), "javascript:") {
+	if !isJSURL(link) {
 		return false
 	}
 	if e := z.scriptsOn(); e != nil {

@@ -375,7 +375,9 @@ func (fm *zform) submissionBy(f, submitter *zfield, e *scriptEnv) (*url.URL, *fo
 		base = fm.doc.url
 	}
 	target := base
-	if action := strings.TrimSpace(formAttr("action")); action != "" {
+	if action := strings.TrimSpace(formAttr("action")); isJSURL(action) {
+		return &url.URL{Scheme: "javascript"}, nil, true // (a script to run: the caller has it)
+	} else if action != "" {
 		u, err := base.Parse(action)
 		if err != nil {
 			return nil, nil, false
@@ -1223,6 +1225,13 @@ func (z *Zero) submitNow(f, submitter *zfield) {
 		return
 	}
 	link := u.String()
+	action := f.form.Attr("action")
+	if submitter != nil && submitter.n != nil && submitter.n.HasAttr("formaction") {
+		action = submitter.n.Attr("formaction")
+	}
+	if isJSURL(action) {
+		link = action
+	}
 	target := f.form.Attr("target")
 	if submitter != nil && submitter.n != nil && submitter.n.HasAttr("formtarget") {
 		target = submitter.n.Attr("formtarget")
@@ -1265,10 +1274,19 @@ func (z *Zero) submitGo(u *url.URL, post *formPost, link, target string) {
 			z.follow(link, true) // no window of that name: a new one
 			return
 		}
+		if isJSURL(link) {
+			if o, e := x.scriptsOn(), z.scriptsOn(); o != nil && e != nil && e.sameOrigin(x) {
+				o.navigate(link, false)
+			}
+			return
+		}
 		if x != z {
 			x.submitFrom(u, post, z.refURL(), z.activated())
 			return
 		}
+	}
+	if z.jsLink(link) {
+		return
 	}
 	if z.leavingNow() || z.navFire(navEv{kind: "push", url: link, user: z.activated(), form: true}) != "" {
 		return // (cancelled, or the page took it)

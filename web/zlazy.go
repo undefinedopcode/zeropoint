@@ -55,6 +55,32 @@ func (e *scriptEnv) nearImages() {
 	}
 }
 
+// frameNear is how near an <iframe loading=lazy> is loaded (Chrome's).
+const frameNear = 2500
+
+// nearFrames loads the lazy frames that have come near what shows.
+func (z *Zero) nearFrames() {
+	e := z.scriptsOn()
+	m := [4]ioMargin{{v: frameNear}, {v: frameNear}, {v: frameNear}, {v: frameNear}}
+	for _, n := range z.frameScan.els {
+		f := z.frames[n]
+		if f == nil || f.later == nil || z.page == nil {
+			continue
+		}
+		if e == nil || !layout.Lazy(n) || e.seen(n, nil, [4]ioMargin{}, m).in {
+			f.start()
+		}
+	}
+}
+
+// start loads f's source, if that waits.
+func (f *zframe) start() {
+	if load := f.later; load != nil {
+		f.later = nil
+		load()
+	}
+}
+
 // autoImages has the images with sizes=auto go by the widths they've been
 // laid out at: another of its sources may do better now.
 func (e *scriptEnv) autoImages() {

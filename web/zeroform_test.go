@@ -120,10 +120,10 @@ y</textarea></form>`)
 	if string(post.body) != "a=1 2\r\n" || post.ctype != "text/plain" {
 		t.Errorf("text/plain: %q", post.body)
 	}
-	// javascript: actions go nowhere.
+	// javascript: actions are scripts to run: nothing's sent.
 	_, fm = formDoc(t, `<form action="javascript:void(0)"><input name="a"></form>`)
-	if _, _, ok := fm.submission(field(fm, "a"), nil); ok {
-		t.Error("javascript: action submitted")
+	if u, post, _ := fm.submission(field(fm, "a"), nil); u == nil || u.String() != "javascript:" || post != nil {
+		t.Errorf("javascript: action submitted: %v %v", u, post)
 	}
 }
 

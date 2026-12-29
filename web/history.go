@@ -9,6 +9,15 @@ type History struct {
 	// left is the URL each document had when it was last navigated from:
 	// its own till the page it's going to is there.
 	left map[int]string
+	// was is what the current entry was before ReplaceDoc (nil: it's
+	// another's, or was added): Drop puts it back.
+	was *HistoryEntry
+}
+
+// isAt says whether url is the current entry's: going there replaces it.
+func (h *History) isAt(url string) bool {
+	url, dir := cutDirective(url)
+	return h.at >= 0 && h.entries[h.at].URL == url && h.entries[h.at].Directive == dir
 }
 
 // HistoryEntry is a page in a History.
@@ -42,6 +51,7 @@ func NewHistory() *History { return &History{at: -1} }
 // a new document's.
 func (h *History) Push(url string) {
 	h.leave()
+	h.was = nil
 	h.docs++
 	url, dir := cutDirective(url)
 	h.entries = append(h.entries[:h.at+1], HistoryEntry{URL: url, Directive: dir, Doc: h.docs, Key: navKey(), ID: navKey()})
@@ -55,6 +65,7 @@ func (h *History) PushSame(url string) *HistoryEntry {
 		h.Push(url)
 		return &h.entries[h.at]
 	}
+	h.was = nil
 	doc := h.entries[h.at].Doc
 	url, dir := cutDirective(url)
 	h.entries = append(h.entries[:h.at+1], HistoryEntry{URL: url, Directive: dir, Doc: doc, Key: navKey(), ID: navKey()})
@@ -66,6 +77,10 @@ func (h *History) PushSame(url string) *HistoryEntry {
 // navigation Push started that came to nothing (a download).
 func (h *History) Drop() {
 	if h.at < 0 {
+		return
+	}
+	if h.was != nil {
+		h.entries[h.at], h.was = *h.was, nil
 		return
 	}
 	h.entries = append(h.entries[:h.at], h.entries[h.at+1:]...)
@@ -93,7 +108,7 @@ func (h *History) Go(delta int) *HistoryEntry {
 		return nil
 	}
 	h.leave()
-	h.at = to
+	h.at, h.was = to, nil
 	return &h.entries[h.at]
 }
 
@@ -110,6 +125,8 @@ func (h *History) Replace(url string) {
 func (h *History) ReplaceDoc(url string) {
 	if h.at >= 0 {
 		h.leave()
+		was := h.entries[h.at]
+		h.was = &was
 		h.docs++
 		h.entries[h.at].Doc = h.docs
 	}
@@ -172,6 +189,7 @@ func (h *History) Back() *HistoryEntry {
 	}
 	h.leave()
 	h.at--
+	h.was = nil
 	return &h.entries[h.at]
 }
 
@@ -182,6 +200,7 @@ func (h *History) Forward() *HistoryEntry {
 	}
 	h.leave()
 	h.at++
+	h.was = nil
 	return &h.entries[h.at]
 }
 
@@ -216,4 +235,11 @@ func (z *Zero) jointLength() int {
 // document, about:blank: a navigation from it replaces it.
 func (h *History) initialBlank() bool {
 	return len(h.entries) == 1 && h.at == 0 && h.entries[0].URL == "about:blank"
+}
+
+// nowAt says whether url is the page's now: going there replaces it.
+func (z *Zero) nowAt(url string) bool {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	return z.hist.isAt(url)
 }

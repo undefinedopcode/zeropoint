@@ -251,7 +251,12 @@ func (z *Zero) blankNow(base string) {
 	z.setDoc(d)
 	d.initial, d.blank = !z.hadPage, true
 	z.loading = false
-	z.hist.Push("about:blank") // (its URL; its origin and base URL are base's)
+	// (its URL; its origin and base URL are base's)
+	if z.hist.isAt("about:blank") {
+		z.hist.ReplaceDoc("about:blank")
+	} else {
+		z.hist.Push("about:blank")
+	}
 	if e, ok := z.hist.Current(); ok {
 		d.histDoc = e.Doc
 	}

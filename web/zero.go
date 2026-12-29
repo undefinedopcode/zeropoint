@@ -162,6 +162,7 @@ type Zero struct {
 	zoom                 float32
 	icon                 image.Image // the page's favicon (Icon)
 	downloadFn           func(*Download) string
+	pushSame             bool // the navigation begun is one navigation.navigate had pushed, though it's to where the page is
 	savedInstead         bool // a navigation became a download, for the frame's page to know
 	menuItems            func(MenuOn) []MenuItem
 	pdfs                 []*pdfDoc // the PDFs shown (mu)
@@ -587,7 +588,11 @@ func (z *Zero) loadSrcdoc(src, base string) {
 			u = &url.URL{Scheme: "about", Opaque: "srcdoc"}
 		}
 		z.mu.Lock()
-		z.hist.Push("about:srcdoc")
+		if z.hist.initialBlank() || z.hist.isAt("about:srcdoc") {
+			z.hist.ReplaceDoc("about:srcdoc")
+		} else {
+			z.hist.Push("about:srcdoc")
+		}
 		z.mu.Unlock()
 		z.navigate(u, src, true, navOpts{srcdoc: true})
 	})
@@ -2023,7 +2028,11 @@ func (z *Zero) followNav(link string, newWindow, quiet bool) {
 	if !newWindow && z.leavingNow() {
 		return
 	}
-	if !newWindow && !quiet && z.navFire(navEv{kind: "push", url: link, user: z.activated(), source: z.linkEl}) != "" {
+	kind := "push"
+	if !z.pushSame && z.nowAt(asked) {
+		kind = "replace" // (the same again)
+	}
+	if !newWindow && !quiet && z.navFire(navEv{kind: kind, url: link, user: z.activated(), source: z.linkEl}) != "" {
 		return // (cancelled, or the page took it)
 	}
 	if name, ok := z.linkDownload(link); ok && z.downloadFn != nil {
@@ -2081,7 +2090,7 @@ func (z *Zero) followNav(link string, newWindow, quiet bool) {
 	if e, ok := z.hist.Current(); ok {
 		e.ScrollY = z.scrollY
 	}
-	if first || z.hist.initialBlank() {
+	if first || z.hist.initialBlank() || kind == "replace" {
 		z.hist.ReplaceDoc(asked) // (a frame's first document gives way)
 	} else {
 		z.hist.Push(asked)

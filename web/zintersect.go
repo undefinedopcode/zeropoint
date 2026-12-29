@@ -123,6 +123,9 @@ func (e *scriptEnv) seen(target, root *dom.Node, margin, scroll [4]ioMargin) see
 		}
 	}
 
+	if target.Type == dom.ElementNode && skippedIn(dom.FlatParent(target)) {
+		return s // (in a closed <details>, say)
+	}
 	r, ok := o.viewRect(target)
 	if !ok || elRoot && e.envOf(root) != o { // (nothing to compare)
 		s.root = [4]float32{}

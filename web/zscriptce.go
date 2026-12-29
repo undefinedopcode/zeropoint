@@ -182,6 +182,19 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 				e.z.restyled()
 			}
 		}
+		if name == "src" && n.IsFrame() && !n.HasAttr("srcdoc") {
+			if f := e.z.frames[n]; f != nil && f.source == "about:blank" {
+				if s := strings.TrimSpace(n.Attr("src")); s == "" || e.z.resolve(s) == "about:blank" {
+					f.source, f.again = "", true
+					e.z.restyled()
+				}
+			}
+		}
+		if name == "loading" && n.Is(atom.Iframe) && !layout.Lazy(n) {
+			if f := e.z.frames[n]; f != nil {
+				f.start()
+			}
+		}
 		if (name == "data" || name == "src" || name == "type" || name == "classid") && n.Namespace == "" && (n.Is(atom.Object) || n.Is(atom.Embed)) {
 			e.z.embedAnew(n)
 		}

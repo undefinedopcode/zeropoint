@@ -360,7 +360,7 @@ func (z *Zero) followFrom(link string, from *url.URL, user, replace bool) {
 	}
 	replace = replace || z.onFirst()
 	z.mu.Lock()
-	if replace {
+	if replace || z.hist.isAt(link) && origin(from) == z.docOrigin() {
 		z.hist.ReplaceDoc(link)
 	} else {
 		if e, ok := z.hist.Current(); ok {

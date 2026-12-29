@@ -1715,6 +1715,19 @@ func consoleJSON(v js.Value, depth int, sb *strings.Builder) bool {
 
 // ------------------------------------------------- location and history --
 
+// schemeStarts says whether v is a URL's scheme, or starts with one and a
+// colon.
+func schemeStarts(v string) bool {
+	v, _, _ = strings.Cut(lineEnds.Replace(v), ":")
+	for i, c := range v {
+		letter := 'a' <= c|0x20 && c|0x20 <= 'z' && c < 0x80
+		if !letter && (i == 0 || !('0' <= c && c <= '9' || c == '+' || c == '-' || c == '.')) {
+			return false
+		}
+	}
+	return v != ""
+}
+
 func (e *scriptEnv) setupLocation(g *js.Object) {
 	vm := e.vm
 	z := e.z
@@ -1730,7 +1743,13 @@ func (e *scriptEnv) setupLocation(g *js.Object) {
 					e.navigateTo(v, false)
 					return js.Undefined
 				}
+				if part == "protocol" && !schemeStarts(v) {
+					panic(e.domErr("SyntaxError", "Failed to set the 'protocol' property on 'Location': '"+v+"' is an invalid protocol."))
+				}
 				href, ok := setURLPartOf(cur().String(), part, v)
+				if part == "protocol" && !strings.HasPrefix(href, "http:") && !strings.HasPrefix(href, "https:") {
+					return js.Undefined // (it stays on the web)
+				}
 				if !ok || part == "hash" && urlPart(parseOr(href, cur()), part) == urlPart(cur(), part) {
 					return js.Undefined // (nor for the hash it has)
 				}
@@ -1859,19 +1878,28 @@ func (e *scriptEnv) navigateNav(s string, replace, quiet bool) {
 		return // (being told beforeunload: it can't go elsewhere in the midst)
 	}
 	to := e.resolve(s)
-	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(s)), "javascript:") {
+	if isJSURL(s) {
 		if e.z.ownScriptsOff {
 			return // (a sandbox without allow-scripts)
 		}
-		src, _ := url.PathUnescape(strings.TrimSpace(s)[len("javascript:"):])
-		if !e.cspAttrOK(nil, "javascript:"+src) {
+		if !e.cspAttrOK(nil, "javascript:"+jsURLSource(s)) {
 			return
 		}
-		e.post(func() { e.run("a javascript: URL", src) }) // (a task later, as HTML has it)
+		e.z.mu.Lock()
+		gen := e.z.gen
+		e.z.mu.Unlock()
+		e.post(func() { // (a task later, as HTML has it, unless it's gone elsewhere since)
+			e.z.mu.Lock()
+			same := e.z.gen == gen
+			e.z.mu.Unlock()
+			if same {
+				e.runJSURL(s)
+			}
+		})
 		return
 	}
-	if e.loading() || e.z.onFirst() {
-		replace = true // (a document still loading is replaced: no session history entry for it)
+	if e.loading() || e.z.onFirst() || !quiet && e.z.nowAt(to) {
+		replace = true // (a document still loading is replaced: no session history entry for it; so is the same again)
 	}
 	if e.trace {
 		e.log("trace", "navigate to "+to+e.stackNow(8))
@@ -1894,7 +1922,9 @@ func (e *scriptEnv) navigateNav(s string, replace, quiet bool) {
 	n := e.goings
 	e.post(func() {
 		if n > e.stayed {
+			z.pushSame = quiet && !replace
 			z.scriptNavigate(to, replace)
+			z.pushSame = false
 		}
 	})
 }
