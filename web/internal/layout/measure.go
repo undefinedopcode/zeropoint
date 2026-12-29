@@ -32,7 +32,7 @@ func (l *Layout) Measure(p *Page, n *dom.Node, resolve func(string) string) (sub
 	if resolve == nil {
 		resolve = func(s string) string { return s }
 	}
-	bd := &builder{counters: map[string][]counter{}, resolve: resolve}
+	bd := &builder{counters: map[string][]counter{}, resolve: resolve, l: l}
 	var deco []Deco
 	if old != nil {
 		deco = old.Deco

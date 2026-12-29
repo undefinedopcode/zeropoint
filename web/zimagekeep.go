@@ -37,7 +37,7 @@ func (z *Zero) tidyImages() {
 	if z.oldImages && !z.loading && (z.js == nil || !z.js.loading()) {
 		z.oldImages = false
 		for u, im := range z.images {
-			if im.done && len(im.waiters) == 0 && im.used < z.docFrame && im.pdf == nil {
+			if im.done && len(im.waiters) == 0 && im.used < z.docFrame && im.pdf == nil && im.w > 0 {
 				delete(z.images, u)
 			}
 		}

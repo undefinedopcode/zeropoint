@@ -2337,11 +2337,7 @@ func (pt *painter) replaced(b *Box) {
 		pt.media(b, x, y, w, h)
 		return
 	}
-	if r.Held {
-		return
-	}
-	if r.Failed {
-		pt.alt(b, x, y, w, h)
+	if r.Held || r.Failed { // (a broken <img> is another box: broken.go)
 		return
 	}
 	if b.Node != nil && b.Node.Framed() {
@@ -2350,10 +2346,13 @@ func (pt *painter) replaced(b *Box) {
 			return
 		}
 	}
+	if r.URL == "" && isImg(b) {
+		pt.noPicture(b, x, y, w, h)
+		return
+	}
 	if r.URL != "" && pt.images != nil {
 		if nw, _, _ := pt.images.Natural(r.URL); nw < 0 {
-			pt.alt(b, x, y, w, h) // it failed, and its size didn't depend on it
-			return
+			return // it failed, and its size didn't depend on it
 		}
 	}
 	if r.URL != "" && pt.images != nil {
@@ -2591,29 +2590,6 @@ func concrete(nw, nh, ratio, w, h float32) (float32, float32) {
 		return k * ratio, k
 	}
 	return w, h
-}
-
-// alt draws a broken image's icon and alt text in its content box.
-func (pt *painter) alt(b *Box, x, y, w, h float32) {
-	s := b.Style
-	X, Y := x+pt.dx, y+pt.dy
-	pt.p.Clip(X, Y, w, h, 0, func() {
-		// The icon: a page with a fold, outlined.
-		ix, iy := X+2, Y+(min(h, altIcon)-12)/2
-		pt.p.Box(ix, iy, 11, 12, zp.BoxStyle{Fill: zp.RGB(255, 255, 255), Border: zp.RGB(150, 150, 150), BorderWidth: 1})
-		pt.p.Rect(ix+3, iy+7, 5, 2, zp.RGB(110, 170, 90))
-		alt := altText(b)
-		if alt == "" {
-			return
-		}
-		fam := "sans-serif"
-		if len(s.Font.Families) > 0 {
-			fam = fontStyle(s.Font).Family
-		}
-		st := zp.TextStyle{Color: zc(s.Color), Font: fam, Size: s.Font.Size, Bold: s.Font.Weight >= 600}
-		_, th := pt.p.MeasureText(alt, st)
-		pt.p.Text(X+altIcon, Y+(h-th)/2, alt, st)
-	})
 }
 
 // Place is where an element's first box is in the document.

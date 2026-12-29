@@ -470,6 +470,11 @@ func (b *builder) make(n *dom.Node, c *style.Computed, deco []Deco) []*Box {
 	}
 	box := &Box{Node: n, Style: s}
 	rep := b.replaced(n, s)
+	if rep != nil && (n.Is(atom.Img) || n.Is(atom.Input) && rep.Control == "") {
+		if box := b.broken(n, s, rep, deco); box != nil {
+			return []*Box{box}
+		}
+	}
 	switch {
 	case rep != nil:
 		box.Replaced = rep
@@ -655,6 +660,17 @@ func (b *builder) children(n *dom.Node, deco []Deco) []*Box {
 		out = append([]*Box{sum}, out...)
 	}
 	return out
+}
+
+// OptionHidden says whether option o isn't displayed, or what it's in
+// isn't: it's not in its select's list.
+func OptionHidden(o *dom.Node) bool {
+	for p := o; p != nil && !p.Is(atom.Select); p = p.Parent {
+		if c := style.Of(p); c != nil && c.Display.Kind == style.DisplayNone {
+			return true
+		}
+	}
+	return false
 }
 
 // optionLabel is what option o shows as in a drop-down.
@@ -986,7 +1002,11 @@ func (b *builder) replaced(n *dom.Node, s *style.Style) *Replaced {
 		var labels []string
 		seen, longest, sel := map[string]bool{}, 0, ""
 		cur := dom.SelectedOption(n)
+		rows := ListRows(n)
 		for _, o := range dom.Options(n) {
+			if rows > 1 && OptionHidden(o) {
+				continue // (a drop-down is as wide as they'd be)
+			}
 			t := optionLabel(o)
 			if o == cur {
 				sel = t
@@ -1257,7 +1277,7 @@ func onlySpace(bs []*Box) bool {
 }
 
 func outOfFlow(b *Box) bool {
-	return b.Style != nil && (b.Style.OutOfFlow() || isFloat(b)) && b.Node != nil
+	return b.Style != nil && (b.Style.OutOfFlow() || isFloat(b)) && (b.Node != nil || b.Replaced != nil && b.Replaced.Symbol == brokenIcon)
 }
 
 // split flattens an inline box that holds block-level boxes into pieces

@@ -179,7 +179,8 @@ func TestKeptBoxes(t *testing.T) {
 				}
 			}
 			page = (&Layout{Text: sys, Images: images, Memo: memo}).Lay(doc, nil, env, nil, vw, vh)
-			fresh := (&Layout{Text: sys, Images: images}).Run(BuildIn(doc, nil, env), vw, vh)
+			fl := &Layout{Text: sys, Images: images}
+			fresh := fl.Run(buildFor(fl, doc, nil, env, nil), vw, vh)
 			reused += memo.reused
 			if s := Differ(page, fresh, 0.001); s != "" {
 				bad++

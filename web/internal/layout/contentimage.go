@@ -36,6 +36,7 @@ type shownImage struct {
 	url  string
 	w, h int
 	ok   bool
+	had  bool // ok says if it failed, and nothing asks its size (failed)
 }
 
 // sized is how big the image at url is, noted for the element being made.
@@ -57,7 +58,12 @@ func (b *builder) imageNow(url string) shownImage {
 
 // imagesMoved says whether any of those has come, or failed, since.
 func (b *builder) imagesMoved(was []shownImage) bool {
-	return slices.ContainsFunc(was, func(im shownImage) bool { return b.imageNow(im.url) != im })
+	return slices.ContainsFunc(was, func(im shownImage) bool {
+		if im.had {
+			return b.failedNow(im.url) != im.ok
+		}
+		return b.imageNow(im.url) != im
+	})
 }
 
 // picture is a box for im in generated content styled s, or nil if it

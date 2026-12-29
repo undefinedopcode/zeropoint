@@ -322,6 +322,11 @@ func (l *Layout) orthogonal(b *Box, cbW, cbH float32) {
 	}
 	wr.forced = &[2]float32{inl, blk}
 	l.block(wr, inl, blk, true, nil, 0, 0)
+	if alignsBlock(b) {
+		if d := alignContent(s.AlignContent, blk-l.contentBottom(wr)); d != 0 {
+			shiftContent(wr, d)
+		}
+	}
 	if flowOf(b) == "vertical-lr" {
 		flipBlock(wr)
 	}

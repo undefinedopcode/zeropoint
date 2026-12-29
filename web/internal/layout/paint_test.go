@@ -168,14 +168,14 @@ func TestBrokenImages(t *testing.T) {
 	imgs := map[string][2]int{"bad.png": {-1, 0}, "ok.png": {30, 20}}
 	p, doc := lay(t, page+`<img id="alt" src="bad.png" alt="Alt text"><img id="none" src="bad.png" alt="">
 <img id="sized" src="bad.png" alt="Alt" style="width:50px;height:40px"><img id="ok" src="ok.png" alt="x">`, 800, imgs)
-	if b := boxOf(t, p, doc, "alt"); !b.Replaced.Failed || b.W < altIcon+30 {
-		t.Errorf("a broken image with alt text is as wide as it: %v %v", b.Replaced.Failed, b.W)
+	if b := boxOf(t, p, doc, "alt"); b.Replaced != nil || b.W < altIcon+30 {
+		t.Errorf("a broken image with alt text is as wide as it: %v %v", b.Replaced, b.W)
 	}
 	if r := rect(t, p, doc, "none"); r[2] != 0 {
 		t.Errorf("a broken image without alt text: %v", r)
 	}
-	if r := rect(t, p, doc, "sized"); r[2] != 50 || r[3] != 40 {
-		t.Errorf("a sized broken image keeps its size: %v", r)
+	if r := rect(t, p, doc, "sized"); r[2] < altIcon+15 || r[2] == 50 || r[3] == 40 {
+		t.Errorf("a broken image in a line, with alt text, is as big as that: %v", r)
 	}
 	if r := rect(t, p, doc, "ok"); r[2] != 30 || r[3] != 20 {
 		t.Errorf("an image: %v", r)

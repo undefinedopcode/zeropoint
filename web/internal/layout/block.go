@@ -22,6 +22,9 @@ type Layout struct {
 	// its own (an SVG with at most a viewBox: what Images gives is what
 	// it's taken to be), and its ratio, if it has one.
 	Unsized func(url string) (ratio float32, ok bool)
+	// Broken, if set, says whether the image at url couldn't be loaded,
+	// without asking for it (else Images is asked).
+	Broken func(url string) bool
 	// Quirks lays lines out as browsers do in quirks mode: boxes without
 	// text don't hold lines open.
 	Quirks bool
@@ -1359,11 +1362,6 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 			}
 		}
 		r.Failed = !loaded && iw < 0
-		if alt := altText(b); r.Failed && alt != "" && b.Node.Is(atom.Img) {
-			// Its alt text, after a broken image icon, as Chrome shows it.
-			nw, nh = altIcon+l.measure(alt, s), max(altIcon, l.metrics(s).lineHeight(s))
-			ok = true
-		}
 	}
 	cw, ch := contained(b)
 	if cw {
@@ -1372,8 +1370,8 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 	if ch {
 		nh = l.intrinsicSize(b, true)
 	}
-	if z := s.EffectiveZoom(); z != 1 && !cw && !(r.Failed && b.Node.Is(atom.Img)) {
-		nw, nh = nw*z, nh*z // (natural sizes are in unzoomed px; alt text's laid out zoomed)
+	if z := s.EffectiveZoom(); z != 1 && !cw {
+		nw, nh = nw*z, nh*z // (natural sizes are in unzoomed px)
 	}
 	switch {
 	case !ok || cw || ch || r.Failed || unsized:
@@ -1400,6 +1398,11 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 		}
 	case r.Ratio > 0:
 		ratio = r.Ratio
+	case noRatio && b.Node != nil && b.Node.Is(atom.Video):
+		// (no picture yet: the shape its attributes say)
+		if ratio = attrRatio(b.Node); stands && ratio > 0 {
+			ratio = 1 / ratio
+		}
 	case !ok && !r.Failed && b.Node.Is(atom.Img):
 		// (not come yet: its attributes keep the shape of its place)
 		if ratio = attrRatio(b.Node); stands && ratio > 0 {
@@ -1753,14 +1756,6 @@ func round(v float32) float32 { return float32(math.Round(float64(v))) }
 // altIcon is the size of the icon a broken image shows before its alt
 // text.
 const altIcon = 16
-
-// altText is an image element's alt attribute.
-func altText(b *Box) string {
-	if b.Node == nil {
-		return ""
-	}
-	return b.Node.Attr("alt")
-}
 
 // lineClamp clamps b (-webkit-line-clamp: a vertical -webkit-box) to its
 // first N lines, counted through the blocks in its flow: its height ends

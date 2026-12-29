@@ -641,6 +641,9 @@ func (fm *zform) controls(t *zp.Theme, pg *layout.Page) []zp.WebControl {
 		if mode == layout.ControlContent && !f.dropDown() {
 			x, y, w, h = p.CX, p.CY, p.CW, p.CH
 		}
+		if (w <= 0 || h <= 0) && (f.kind == fieldCheck || f.kind == fieldRadio) {
+			continue // (nothing of it shows)
+		}
 		if el := fm.control(t, pg, f, mode); el != nil {
 			if k := min(w, h) / 18; k > 1 && (f.kind == fieldCheck || f.kind == fieldRadio) {
 				el.Scale(k) // (one made bigger's drawn bigger; as it comes it's the theme's size)
@@ -770,6 +773,12 @@ func (fm *zform) control(t *zp.Theme, pg *layout.Page, f *zfield, mode layout.Co
 		if s := f.n.Doc().Shape; s != f.optionsAt {
 			f.options, f.optionsAt = optionList(f.n), s
 		}
+		shown := make([]zp.Option, 0, len(f.options)) // (what a drop-down's menu has)
+		for i, o := range options(f.n) {
+			if !layout.OptionHidden(o) {
+				shown = append(shown, f.options[i])
+			}
+		}
 		chosen := map[string]bool{}
 		sel := ""
 		for i, o := range options(f.n) {
@@ -779,7 +788,7 @@ func (fm *zform) control(t *zp.Theme, pg *layout.Page, f *zfield, mode layout.Co
 			}
 		}
 		if f.dropDown() {
-			e = zp.Select(t, f.id, f.options, sel).SelectFace(mode == layout.ControlBox, cased(chosenOption(f, sel), f.n))
+			e = zp.Select(t, f.id, shown, sel).SelectFace(mode == layout.ControlBox, cased(chosenOption(f, sel), f.n))
 			if c := style.Of(f.n); c != nil && mode == layout.ControlBox {
 				k := fm.zoomed()
 				e.Font(layout.FontFamily(c.Style)).Size(c.Font.Size * k).Radius(min(t.ControlRadius, 4*k))
@@ -854,6 +863,9 @@ func (fm *zform) listBox(t *zp.Theme, f *zfield, mode layout.ControlMode, sel st
 	var rows []*zp.El
 	var group *dom.Node
 	for i, o := range options(f.n) {
+		if layout.OptionHidden(o) {
+			continue
+		}
 		in := 2 * k
 		if g := dom.OptionGroup(o); g != nil {
 			if in = 20 * k; g != group {

@@ -29,7 +29,6 @@ func lay(t testing.TB, src string, w float32, images ...map[string][2]int) (*Pag
 	st := style.New(css.Env{Width: float64(w), Height: 600, Scale: 1})
 	st.LoadDocument(doc, nil, nil)
 	st.Compute(doc)
-	root := Build(doc, nil)
 	l := &Layout{Text: sys, Quirks: doc.Quirks}
 	if len(images) > 0 {
 		l.Images = func(u string) (int, int, bool) {
@@ -37,7 +36,7 @@ func lay(t testing.TB, src string, w float32, images ...map[string][2]int) (*Pag
 			return s[0], s[1], ok && s[0] >= 0 // a negative width: it failed
 		}
 	}
-	return l.Run(root, w, 600), doc
+	return l.Run(buildFor(l, doc, nil, css.Env{}, nil), w, 600), doc
 }
 
 // rect is an element's border box, by id.

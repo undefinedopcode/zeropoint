@@ -1150,7 +1150,7 @@ func (l *Layout) atomics(it *ifc, w, cbH float32, minContent bool) {
 func (l *Layout) controlBaseline(b *Box, ch float32) {
 	b.Baseline, b.LastBaseline = -1, -1
 	if b.Replaced.Control != "" && b.Replaced.Control != "checkbox" && b.Replaced.Control != "radio" &&
-		b.Replaced.Control != "range" && b.Replaced.Control != "color" && b.Replaced.Control != "textarea" || b.Replaced.Failed && altText(b) != "" {
+		b.Replaced.Control != "range" && b.Replaced.Control != "color" && b.Replaced.Control != "textarea" {
 		// Text controls' baseline is their text's.
 		m := l.metrics(b.Style)
 		lh := m.lineHeight(b.Style)

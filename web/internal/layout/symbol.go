@@ -52,6 +52,9 @@ func (b *builder) symbol(shape string, s, ms *style.Style) *Box {
 // its font's: it takes no height of its line.
 func (l *Layout) sizeSymbol(b *Box) {
 	r, s := b.Replaced, b.Style
+	if r.Symbol == brokenIcon {
+		return
+	}
 	var size, up, gap float32 // up is its bottom's height above the baseline
 	switch r.Symbol {
 	case "disc", "circle", "square":
@@ -93,6 +96,8 @@ func (pt *painter) symbol(b *Box, shape string, x, y, w, h float32) {
 	c := zc(cl)
 	X, Y := x+pt.dx, y+pt.dy
 	switch shape {
+	case brokenIcon:
+		pt.brokenImage(X, Y, w, h)
 	case "disc":
 		pt.p.Box(X, Y, w, h, zp.BoxStyle{Fill: c, Radius: [4]float32{w / 2, w / 2, w / 2, w / 2}})
 	case "circle":

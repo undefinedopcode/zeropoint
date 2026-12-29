@@ -2302,7 +2302,7 @@ func (e *scriptEnv) imgBox(n *dom.Node) (w, h float32, ok bool) {
 		return 0, 0, false
 	}
 	b := pg.BoxOf(n)
-	if b == nil || b.Replaced == nil {
+	if b == nil { // (one that's broken isn't replaced)
 		return 0, 0, false
 	}
 	w, h = layout.ContentSize(b)

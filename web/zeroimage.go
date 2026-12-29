@@ -105,6 +105,14 @@ func (z *Zero) image(u string) (w, h int, ok bool) {
 	return im.w, im.h, im.done && im.w > 0
 }
 
+// brokenImage says whether the image at u couldn't be loaded.
+func (z *Zero) brokenImage(u string) bool {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	im := z.images[u]
+	return im != nil && im.done && im.w <= 0
+}
+
 // unsizedImage says whether the image at u has no size of its own, and
 // what its ratio is, if it has one.
 func (z *Zero) unsizedImage(u string) (ratio float32, ok bool) {
@@ -236,7 +244,7 @@ func (z *Zero) fetchImage(s string, im *zeroImage, ref *url.URL) {
 		if set != nil {
 			set()
 		}
-		if im.layout {
+		if im.layout || im.w <= 0 { // (its alt text's laid out)
 			z.imgGen++ // laid out again
 		}
 		z.notify()
