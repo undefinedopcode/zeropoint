@@ -102,6 +102,7 @@ type Box struct {
 	// (vstyle).
 	vwrap         bool
 	vorig, vstyle *style.Style
+	shape         *keptShape // its shape-outside, a float's
 	// flipped: turned over since it was laid out (flipBlock), so its
 	// style's top border is at its bottom.
 	flipped bool

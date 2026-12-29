@@ -20,6 +20,7 @@ type flt struct {
 	right          bool
 	initial        bool // an initial letter's
 	x0, y0, x1, y1 float32
+	shape          *floatShape // what lines go round by, if that's not all of it
 }
 
 // band is the room left between the floats beside y to y+h, within
@@ -157,6 +158,7 @@ func (l *Layout) float(f *Box, cbW, cbH float32, fc *floats, y, cl, cr, ox, oy f
 	y = fc.pastInitial(f.Style.Float == "right", y)
 	x, y := fc.place(f.Style.Float == "right", fw, max(0, fh), y, cl, cr)
 	f.X, f.Y = x-ox+f.M[3], y-oy+f.M[0]
+	fc.list[len(fc.list)-1].shape = l.shapeOf(f, cbW)
 }
 
 // besideFloats lays out c, which floats don't reach into (it starts a

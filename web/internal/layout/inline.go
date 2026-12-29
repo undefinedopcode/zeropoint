@@ -1238,6 +1238,7 @@ func (l *Layout) lines(it *ifc, w, ownH float32, fc *floats, cx, cy float32) []*
 	}
 	var y float32
 	var tall float32 // how tall the line turned out, if floats further down narrow it
+	shrunk := false  // (tall is less than it was found to be)
 	pushed, moved := false, float32(-1)
 	for start := 0; start < n; {
 		strut := l.metrics(it.root.Style).lineHeight(it.root.Style)
@@ -1261,14 +1262,14 @@ func (l *Layout) lines(it *ifc, w, ownH float32, fc *floats, cx, cy float32) []*
 				y = fc.list[len(fc.list)-1].y0 - cy + letter.initial.push
 			}
 		}
-		left, right := fc.band(cy+y, max(strut, tall), cx, cx+w)
+		left, right := fc.lineBand(cy+y, max(strut, tall), cx, cx+w)
 		avail := right - left
 		lr := it.breakLine(start, avail, ind, false)
 		if fc != nil && len(fc.list) > 0 {
 			narrowed := left > cx+eps || right < cx+w-eps
 			if narrowed && it.root.Style.Wraps() && it.rangeWidth(lr, ind, false) > max(0, avail)+eps { // (beside a float wider than b, what has no width stays)
-				if next := fc.next(cy + y); next > cy+y {
-					y, tall = next-cy, 0 // past the float, where there's more room
+				if next := fc.lineNext(cy + y); next > cy+y {
+					y, tall, shrunk = next-cy, 0, false // past the float, where there's more room
 					continue
 				}
 			}
@@ -1297,8 +1298,16 @@ func (l *Layout) lines(it *ifc, w, ownH float32, fc *floats, cx, cy float32) []*
 		}
 		ln, st := l.buildLine(it, lr, stack, avail, ind, lr.to >= n)
 		if fc != nil && ln.H > max(strut, tall)+eps {
-			if x0, x1 := fc.band(cy+y, ln.H, cx, cx+w); x0 > left+eps || x1 < right-eps {
+			if x0, x1 := fc.lineBand(cy+y, ln.H, cx, cx+w); x0 > left+eps || x1 < right-eps {
 				tall = ln.H // (as tall as it is, others are beside it)
+				continue
+			}
+		}
+		if fc != nil && tall > 0 && !shrunk && ln.H < tall-eps {
+			// What made it that tall didn't fit after all: without it
+			// there may be more room.
+			if x0, x1 := fc.lineBand(cy+y, max(strut, ln.H), cx, cx+w); x0 < left-eps || x1 > right+eps {
+				tall, shrunk = ln.H, true
 				continue
 			}
 		}
@@ -1320,7 +1329,7 @@ func (l *Layout) lines(it *ifc, w, ownH float32, fc *floats, cx, cy float32) []*
 		} else if last := out[len(out)-1]; last.room.under > 0 || ln.room.over > 0 {
 			down = max(0, last.room.under-last.clear-ln.room.above) + max(0, ln.room.over-last.room.below)
 			if down > 0 && moved < 0 && fc != nil && len(fc.list) > 0 {
-				if x0, x1 := fc.band(cy+y+down, max(strut, ln.H), cx, cx+w); x0 != left || x1 != right {
+				if x0, x1 := fc.lineBand(cy+y+down, max(strut, ln.H), cx, cx+w); x0 != left || x1 != right {
 					y, moved = y+down, down // (there's other room there)
 					continue
 				}
@@ -1331,7 +1340,7 @@ func (l *Layout) lines(it *ifc, w, ownH float32, fc *floats, cx, cy float32) []*
 		}
 		y += down
 		moved = -1
-		stack, tall = st, 0
+		stack, tall, shrunk = st, 0, false
 		if letter != nil && len(out) == 0 && ln.shift != 0 {
 			// The letter's aligned with what's on its line.
 			d := ln.shift

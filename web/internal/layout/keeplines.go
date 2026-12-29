@@ -71,7 +71,7 @@ func (fs *floats) clear(y, h, l, r float32) bool {
 	if fs == nil || len(fs.list) == 0 {
 		return true
 	}
-	x0, x1 := fs.band(y, h, l, r)
+	x0, x1 := fs.lineBand(y, h, l, r)
 	return h > 0 && x0 == l && x1 == r
 }
 

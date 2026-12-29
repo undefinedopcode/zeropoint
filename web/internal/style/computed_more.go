@@ -371,6 +371,21 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 		return toks(s.ClipPath, p), true
 	case "clip":
 		return toks(s.Clip, p), true
+	case "shape-outside":
+		switch {
+		case s.Outside == nil:
+			return "none", true
+		case s.Outside.Image != nil:
+			return image(s.Outside.Image), true
+		}
+		return s.Outside.text, true
+	case "shape-margin":
+		if m := s.OutsideMargin; m.Kind == Fixed && m.expr == nil && !m.HasPct() {
+			return px(m.Px), true
+		}
+		return orLen(s.OutsideMargin, "0px"), true
+	case "shape-image-threshold":
+		return Num(float64(s.OutsideAlpha)), true
 	case "will-change":
 		if !s.WillChange || s.WillChangeText == "" {
 			return "auto", true

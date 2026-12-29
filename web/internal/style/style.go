@@ -272,6 +272,9 @@ type Reset struct {
 	Scale           []css.Token
 	Filter          []css.Token
 	BackdropFilter  []css.Token
+	Outside         *Outside // shape-outside, nil for none
+	OutsideMargin   Length   // shape-margin
+	OutsideAlpha    float32  // shape-image-threshold
 	ClipPath        []css.Token
 	ClipShape       *Shape      // (computed from ClipPath, but for a url())
 	Clip            []css.Token // clip: rect(), for absolutely positioned boxes

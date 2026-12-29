@@ -53,7 +53,8 @@ type origin struct {
 	rep    Replaced
 	images [6]int
 	// shown are the images styles put in it, as they were.
-	shown []shownImage
+	shown  []shownImage
+	shaped int // its shape's picture (shapeReady)
 }
 
 // scope is a counter's values, outermost first.
@@ -459,6 +460,10 @@ func (b *builder) note(n *dom.Node, c *style.Computed, deco []Deco, in uint64, l
 		}
 	}
 	n.Box = o
+	if s := o.Style.Outside; s != nil && s.Image != nil && s.Image.URL != "" {
+		b.sized(s.Image.URL)
+		o.made.shaped = b.l.shapeReady(o)
+	}
 	o.made.shown = b.pictures
 	if r := o.Replaced; r != nil {
 		o.made.rep = *r
@@ -507,7 +512,7 @@ func (b *builder) refresh() {
 			n.MarkBox() // (nobody's watching it now: made again when it is)
 			continue
 		}
-		if o.Replaced != nil && (o.made.rep != b.now(o) || o.made.images != b.l.imageSizes(o)) || b.imagesMoved(o.made.shown) {
+		if o.Replaced != nil && (o.made.rep != b.now(o) || o.made.images != b.l.imageSizes(o)) || b.imagesMoved(o.made.shown) || o.made.shaped != 0 && o.made.shaped != b.l.shapeReady(o) {
 			n.MarkBox()
 			continue // (watched again once it's made)
 		}

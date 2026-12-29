@@ -1914,7 +1914,7 @@ func (c *computer) position1(v []css.Token, low, high string) (Length, bool) {
 // background's.
 func (c *computer) exactly(v []css.Token) (Length, Length, bool) {
 	if ws := words(css.TrimWS(v)); len(ws) == 3 || len(ws) > 4 ||
-		len(ws) == 4 && (kw(ws[1]) != "" || kw(ws[3]) != "" || (kw(ws[0]) == "left" || kw(ws[0]) == "right") == (kw(ws[2]) == "left" || kw(ws[2]) == "right")) {
+		len(ws) == 4 && (kw(ws[0]) == "center" || kw(ws[2]) == "center" || kw(ws[1]) != "" || kw(ws[3]) != "" || (kw(ws[0]) == "left" || kw(ws[0]) == "right") == (kw(ws[2]) == "left" || kw(ws[2]) == "right")) {
 		return Length{}, Length{}, false
 	}
 	return c.position(v)

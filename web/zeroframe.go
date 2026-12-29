@@ -254,7 +254,7 @@ func (e *scriptEnv) loadWhenFramesLoaded() {
 	if e.loadAsked.IsZero() {
 		e.loadAsked = time.Now()
 	}
-	if time.Since(e.loadAsked) < frameLoadWait && (e.scriptsComing > 0 || e.sheetsComing > 0 || e.imgsComing > 0 || e.z.embedsComing() || e.d.fonts != nil && e.d.fonts.loading()) {
+	if time.Since(e.loadAsked) < frameLoadWait && (e.scriptsComing > 0 || e.sheetsComing > 0 || e.imgsComing > 0 || e.z.shapesComing() || e.z.embedsComing() || e.d.fonts != nil && e.d.fonts.loading()) {
 		// (images, scripts, sheets and fonts on their way hold it back too)
 		e.waits.after(10*time.Millisecond, func() { e.post(e.loadWhenFramesLoaded) })
 		return

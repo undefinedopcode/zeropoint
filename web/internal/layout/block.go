@@ -25,6 +25,11 @@ type Layout struct {
 	// Broken, if set, says whether the image at url couldn't be loaded,
 	// without asking for it (else Images is asked).
 	Broken func(url string) bool
+	// ShapeImage, if set, is the pixels (RGBA) of the image at url, that's
+	// loaded, for a shape: an SVG's are w×h. None (0×0) if the page mayn't
+	// see them, or not yet. With no w and h, only whether there are any
+	// (a width).
+	ShapeImage func(url string, w, h int) (pw, ph int, pix []byte)
 	// Quirks lays lines out as browsers do in quirks mode: boxes without
 	// text don't hold lines open.
 	Quirks bool
@@ -623,7 +628,7 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 	if b.Marker != nil && fc != nil && len(fc.list) > 0 {
 		had, ox, oy := &floats{list: fc.list[:len(fc.list):len(fc.list)]}, cx+b.M[3], by
 		beside = func(y float32) (float32, float32) {
-			x0, x1 := had.band(oy+y, 0, ox, ox+b.W)
+			x0, x1 := had.lineBand(oy+y, 0, ox, ox+b.W)
 			return x0 - ox, x1 - ox
 		}
 	}
@@ -1308,7 +1313,7 @@ func staticOnLine(b, c *Box) {
 // (cl to cr being b's content box among them), indented and aligned.
 func staticStart(b, c *Box, fc *floats, cl, cr, ox, oy float32) {
 	c.staticAlign, c.staticSpace, c.staticSafe = [2]float32{}, [2]float32{}, [2]uint8{}
-	l, r := fc.band(oy+c.staticY, 0, cl, cr)
+	l, r := fc.lineBand(oy+c.staticY, 0, cl, cr)
 	rtl := b.Style.Direction == "rtl"
 	if rtl {
 		r -= b.Style.TextIndent.Resolve(cr - cl)

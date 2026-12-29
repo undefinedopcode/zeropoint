@@ -1048,7 +1048,7 @@ func init() {
 		n.tokens(animationNames(v))
 		return strings.TrimSpace(n.sb.String()), true
 	}
-	for _, p := range []string{"opacity", "fill-opacity", "stroke-opacity", "stop-opacity", "flood-opacity"} {
+	for _, p := range []string{"opacity", "shape-image-threshold", "fill-opacity", "stroke-opacity", "stop-opacity", "flood-opacity"} {
 		canonical[p] = func(v []css.Token) (string, bool) {
 			if len(v) == 1 && v[0].Kind == css.Percentage {
 				return num(v[0].Num / 100), true

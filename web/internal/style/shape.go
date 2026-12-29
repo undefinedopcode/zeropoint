@@ -927,6 +927,9 @@ func (s *Shape) ellipseRadii(w, h float64) (rx, ry float64) {
 	return r[0], r[1]
 }
 
+// Radii are a circle's or ellipse's radii in a w×h box.
+func (s *Shape) Radii(w, h float64) (rx, ry float64) { return s.ellipseRadii(w, h) }
+
 // Path is the shape's outline in a w×h reference box, as SVG path data
 // ("" encloses nothing). k scales a path()'s numbers (the page's zoom).
 func (s *Shape) Path(w, h float32, k float64) string {

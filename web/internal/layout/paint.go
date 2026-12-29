@@ -2482,38 +2482,10 @@ func walkInline(b *Box, f func(*Box) bool) bool {
 	return false
 }
 
-// image draws an image element's picture in its content box x, y, w, h
-// (in the document), fitted as object-fit and object-position say and
-// clipped to the box's rounded content edge.
-func (pt *painter) image(b *Box, url string, x, y, w, h float32) {
-	if standsUp(b) && !pt.stood {
-		pt.stand(b, x, y, w, h, func(w, h float32) { pt.image(b, url, x, y, w, h) })
-		return
-	}
-	nw, nh, ok := pt.images.Natural(url)
-	if !ok {
-		return
-	}
-	if r := b.Replaced; r != nil && r.Density > 0 && nw > 0 {
-		nw, nh = nw/r.Density, nh/r.Density // (in CSS px)
-	}
-	s := b.Style
-	z := s.EffectiveZoom()
-	nw, nh = nw*z, nh*z
-	whole := false // (an object-view-box is of a natural size)
-	if si, ok := pt.images.(SizelessImages); ok {
-		if sw, sh, ratio, sizeless := si.Sizeless(url); sizeless {
-			nw, nh = concrete(sw*z, sh*z, ratio, w, h)
-			whole = true
-		}
-	}
-	dx, dy, dw, dh := x, y, w, h
-	vx, vy, vw, vh, part := s.ViewBox(nw, nh)
-	if whole {
-		vw, vh, part = nw, nh, false
-	}
-	all := [2]float32{nw, nh}
-	nw, nh = vw, vh
+// fitted is where a picture nw×nh is in the content box x, y, w, h, as
+// object-fit and object-position say.
+func fitted(s *style.Style, nw, nh, x, y, w, h float32) (dx, dy, dw, dh float32) {
+	dx, dy, dw, dh = x, y, w, h
 	if nw > 0 && nh > 0 {
 		fit := s.ObjectFit
 		if fit == "scale-down" {
@@ -2539,6 +2511,41 @@ func (pt *painter) image(b *Box, url string, x, y, w, h float32) {
 		}
 		dx, dy = x+px.Resolve(w-dw), y+py.Resolve(h-dh)
 	}
+	return dx, dy, dw, dh
+}
+
+// image draws an image element's picture in its content box x, y, w, h
+// (in the document), fitted as object-fit and object-position say and
+// clipped to the box's rounded content edge.
+func (pt *painter) image(b *Box, url string, x, y, w, h float32) {
+	if standsUp(b) && !pt.stood {
+		pt.stand(b, x, y, w, h, func(w, h float32) { pt.image(b, url, x, y, w, h) })
+		return
+	}
+	nw, nh, ok := pt.images.Natural(url)
+	if !ok {
+		return
+	}
+	if r := b.Replaced; r != nil && r.Density > 0 && nw > 0 {
+		nw, nh = nw/r.Density, nh/r.Density // (in CSS px)
+	}
+	s := b.Style
+	z := s.EffectiveZoom()
+	nw, nh = nw*z, nh*z
+	whole := false // (an object-view-box is of a natural size)
+	if si, ok := pt.images.(SizelessImages); ok {
+		if sw, sh, ratio, sizeless := si.Sizeless(url); sizeless {
+			nw, nh = concrete(sw*z, sh*z, ratio, w, h)
+			whole = true
+		}
+	}
+	vx, vy, vw, vh, part := s.ViewBox(nw, nh)
+	if whole {
+		vw, vh, part = nw, nh, false
+	}
+	all := [2]float32{nw, nh}
+	nw, nh = vw, vh
+	dx, dy, dw, dh := fitted(s, nw, nh, x, y, w, h)
 	if part { // (the rest of it's round that)
 		kx, ky := dw/vw, dh/vh
 		dx, dy, dw, dh = dx-vx*kx, dy-vy*ky, all[0]*kx, all[1]*ky

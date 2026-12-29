@@ -46,6 +46,10 @@ func clipRect(b *Box) (x, y, w, h, r float32, ok bool) {
 		c := cornersOf(b, b.W, b.H)
 		return bx, by, bw, bh, 0, c.zero()
 	case "inset":
+		way, _ := turnedShape(b) // (vertical-lr's is turned over by now)
+		if way != 0 {
+			bw, bh = bh, bw
+		}
 		for a := range 2 {
 			base := [2]float32{bw, bh}[a]
 			for i, c := range s.Corners[a] {
@@ -56,9 +60,15 @@ func clipRect(b *Box) (x, y, w, h, r float32, ok bool) {
 				r = v
 			}
 		}
-		x, y = bx+s.Sides[3].Resolve(bw), by+s.Sides[0].Resolve(bh)
-		w = max(0, bx+bw-s.Sides[1].Resolve(bw)-x)
-		h = max(0, by+bh-s.Sides[2].Resolve(bh)-y)
+		x, y = s.Sides[3].Resolve(bw), s.Sides[0].Resolve(bh)
+		w = max(0, bw-s.Sides[1].Resolve(bw)-x)
+		h = max(0, bh-s.Sides[2].Resolve(bh)-y)
+		if way != 0 {
+			x0, y0 := unturned(way, false, x, y, bw, bh)
+			x1, y1 := unturned(way, false, x+w, y+h, bw, bh)
+			x, y, w, h = min(x0, x1), min(y0, y1), h, w
+		}
+		x, y = bx+x, by+y
 		if r > 0 && 2*r > min(w, h) {
 			r = min(w, h) / 2
 		}
@@ -107,14 +117,21 @@ func clipOutline(b *Box) ([]icon.Seg, bool) {
 			s.Corners[0][i].Length, s.Corners[1][i].Length = style.Px(c[i][0]), style.Px(c[i][1])
 		}
 	}
+	way, _ := turnedShape(b)             // (vertical-lr's is turned over by now)
+	if b.Style.ClipShape.Kind == "box" { // (its corners are turned already)
+		way = 0
+	}
+	if way != 0 {
+		bw, bh = bh, bw
+	}
 	segs, err := icon.ParsePath(s.Path(bw, bh, float64(b.Style.EffectiveZoom())))
 	if err != nil {
 		return nil, false
 	}
 	for i := range segs {
-		for j := range segs[i].P {
-			segs[i].P[j].X += float64(bx)
-			segs[i].P[j].Y += float64(by)
+		for j, p := range segs[i].P {
+			px, py := unturned(way, false, float32(p.X), float32(p.Y), bw, bh)
+			segs[i].P[j] = icon.Point{X: float64(bx + px), Y: float64(by + py)}
 		}
 	}
 	return segs, s.EvenOdd

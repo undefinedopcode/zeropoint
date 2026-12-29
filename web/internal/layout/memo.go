@@ -323,6 +323,9 @@ func (l *Layout) sign(b *Box, parentStyle uint64) uint64 {
 	if b.line != nil {
 		h = mix(h, l.Memo.styleHash(b.line.Line))
 	}
+	if b.Style.Outside != nil {
+		h = mix(h, uint64(l.shapeReady(b)))
+	}
 	if b.at != 0 {
 		h = mix(h, uint64(b.at))
 	}

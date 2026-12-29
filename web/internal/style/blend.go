@@ -378,7 +378,7 @@ var byText = map[string]bool{
 	"flood-opacity": false, "lighting-color": false,
 	"aspect-ratio": false, "order": true, "flex-line-count": true, "column-count": true, "column-width": false, "tab-size": false,
 	"text-decoration-thickness": false, "vertical-align": false, "accent-color": false, "caret-color": false,
-	"border-spacing": false, "shape-margin": false, "shape-image-threshold": false, "shape-outside": false,
+	"border-spacing": false, "shape-margin": false, "shape-image-threshold": false,
 	"offset-distance": false, "offset-path": false, "offset-rotate": false, "offset-position": false, "offset-anchor": false,
 	"font-stretch": false, "font-size-adjust": false, "font-variation-settings": false, "column-rule-color": false,
 	"column-rule-width": false, "border-image-width": false, "border-image-outset": false, "border-image-slice": false,
