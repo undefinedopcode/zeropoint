@@ -41,7 +41,7 @@ func (e *scriptEnv) setupMedia() {
 			dest = "video"
 		}
 		return vm.ToValue(float64(e.newPlayer(func(notify func(string, float64)) *mediaPlayer {
-			return e.z.openMedia(u, e.z.pageURL(), dest, notify)
+			return e.z.openMedia(u, e.z.pageURL(), dest, e.polOf(), notify)
 		})))
 	})
 	for name, op := range e.mediaSourceOps(func(src *media.Source, video bool) uint64 {

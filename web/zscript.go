@@ -1303,6 +1303,7 @@ func runnable(n *dom.Node) bool {
 func (e *scriptEnv) startScripts() {
 	e.begun = time.Now()
 	e.csp = append([]*cspPolicy(nil), e.d.csp...)
+	e.d.setPol(e.csp, e)
 	e.headerHints()
 	e.walkShadow(e.d.dom.Root, func(n *dom.Node) bool {
 		if n.Type == dom.ElementNode {
@@ -1487,6 +1488,7 @@ func (e *scriptEnv) fetchScript(s *scriptSource) {
 			req.Anonymous = !s.credentials
 		}
 	}
+	req.refuse = e.d.pol.Load().hop("script-src-elem", u)
 	r, err := fetchVia(e.ctx, e.z.fetch, req)
 	if err != nil {
 		s.err = err

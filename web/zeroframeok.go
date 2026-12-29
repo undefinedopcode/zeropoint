@@ -34,7 +34,8 @@ func frameRefused(h http.Header, u *url.URL, ancestors []*url.URL) string {
 				}
 				csp = true
 				for _, a := range ancestors {
-					if !originMatches(f[1:], a, u) {
+					// (their origins, which no source with a path is)
+					if !sourceMatches(f[1:], &url.URL{Scheme: a.Scheme, Host: a.Host}, u) {
 						return "frame-ancestors " + strings.Join(f[1:], " ")
 					}
 				}
@@ -85,7 +86,10 @@ func sourcesMatch(srcs []string, a, self *url.URL, paths bool) bool {
 		case ls == "'none'":
 			return false
 		case ls == "'self'":
-			if origin(httpOf(a)) == origin(self) || saferSelf(a, self) {
+			if self != nil && self.Scheme == "data" {
+				continue // (an opaque origin is no other's)
+			}
+			if a.Scheme != "blob" && origin(httpOf(a)) == origin(self) || saferSelf(a, self) {
 				return true
 			}
 		case ls == "*":
@@ -148,7 +152,7 @@ func hostSourceMatches(s string, a, self *url.URL) bool {
 	if ap == "" {
 		ap = defaultPort(a.Scheme)
 	}
-	return ap == port
+	return ap == port || len(port) > 1 && ap == strings.TrimLeft(port, "0")
 }
 
 // httpOf is a, a WebSocket's address as the HTTP one it is to a source

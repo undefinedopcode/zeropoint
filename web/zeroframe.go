@@ -323,10 +323,7 @@ func (z *Zero) newFrame(n *dom.Node, depth int) *zframe {
 	}
 	f.child = NewZero(o)
 	f.child.host = &frameHost{parent: z, el: n, depth: depth}
-	// Sandboxed without allow-scripts, its scripts, event handler
-	// attributes and javascript: URLs don't run; its parent's scripts
-	// still reach its window (a hidden frame's history, say).
-	f.child.ownScriptsOff = n.HasAttr("sandbox") && !hasToken(n.Attr("sandbox"), "allow-scripts")
+	f.child.ownScriptsOff = f.child.sandboxed("allow-scripts")
 	f.child.setWinName(n.Attr("name")) // (its name then: the attribute changing later doesn't change it)
 	if d := z.cur; d != nil {
 		f.child.host.origin, f.child.host.charset = origin(d.url), d.dom.Charset
@@ -474,7 +471,7 @@ func (z *Zero) loadFrom(loc string, from *url.URL, policy, by string) {
 	z.mu.Unlock()
 	o := navOpts{from: from, policy: policy, by: by}
 	if h := z.host; h != nil && h.parent != nil && h.parent.cur != nil {
-		o.csp = h.parent.policies(h.parent.cur)
+		o.csp = pinSelf(h.parent.policies(h.parent.cur), h.parent.cur.url)
 	}
 	z.navigate(u, "", false, o)
 }
@@ -539,6 +536,15 @@ func (z *Zero) hostPolicies() []*cspPolicy {
 	return nil
 }
 
+// frameBlockedAs is what's told of a frame u that page d mayn't show:
+// another origin's, its origin.
+func frameBlockedAs(u, d *url.URL) string {
+	if u.Host != "" && origin(u) != origin(d) {
+		return origin(u)
+	}
+	return reportedURL(u)
+}
+
 // frameOK says whether the page's policies let iframe n show src, and
 // reports it if not. (An <embed>'s or <object>'s: embedOK.)
 func (z *Zero) frameOK(n *dom.Node, src string) bool {
@@ -547,7 +553,7 @@ func (z *Zero) frameOK(n *dom.Node, src string) bool {
 	if d == nil || err != nil || !n.IsFrame() {
 		return true
 	}
-	ok, vs := checkCSP(z.policies(d), func(l []string) bool { return sourceMatches(l, u, d.url) }, "frame-src", src, "")
+	ok, vs := checkCSP(z.policies(d), func(l []string) bool { return sourceMatches(l, u, d.url) }, "frame-src", frameBlockedAs(u, d.url), "")
 	if e := z.scriptsOn(); e != nil {
 		e.cspReport(vs, n, "frame '"+src+"'")
 	}
@@ -899,12 +905,6 @@ func (z *Zero) frameKey(e zp.WebKey) (handled, ok bool) {
 		return z.tabOut(f, e.Mods&zp.ModShift != 0), true
 	}
 	return false, true
-}
-
-// sandboxed says z is a frame sandboxed without the keyword allow.
-func (z *Zero) sandboxed(allow string) bool {
-	h := z.host
-	return h != nil && h.el.HasAttr("sandbox") && !hasToken(h.el.Attr("sandbox"), allow)
 }
 
 func hasToken(list, tok string) bool {

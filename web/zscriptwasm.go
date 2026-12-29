@@ -168,7 +168,11 @@ func (e *scriptEnv) setupWasm() {
 	// throws a CompileError.
 	host.SetOperation("wasmCompile", 3, func(c js.Call) js.Value {
 		b := bytesOf(c.Arg(1), c.Arg(2).String())
-		m, err := store().Compile(b)
+		err := e.cspWasm()
+		var m *wasm.Module
+		if err == nil {
+			m, err = store().Compile(b)
+		}
 		if err != nil {
 			throwErr(w.compileErr, c.Arg(2).String()+": "+err.Error())
 		}
@@ -180,9 +184,13 @@ func (e *scriptEnv) setupWasm() {
 	host.SetOperation("wasmCompileAsync", 4, func(c js.Call) js.Value {
 		obj, what, done := c.Arg(0).Object(), c.Arg(2).String(), c.Arg(3)
 		b := bytesOf(c.Arg(1), what)
-		s := store()
+		s, no := store(), e.cspWasm()
 		go func() {
-			m, err := s.Compile(b)
+			var m *wasm.Module
+			err := no
+			if err == nil {
+				m, err = s.Compile(b)
+			}
 			e.post(func() {
 				if err != nil {
 					o, cerr := vm.Construct(w.compileErr, js.Str(what+": "+err.Error()))

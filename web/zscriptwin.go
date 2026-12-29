@@ -1881,7 +1881,27 @@ func (e *scriptEnv) navigateTo(s string, replace bool) {
 	if _, err := wurl.Parse(e.caller().resolve(s), nil); err != nil {
 		panic(e.domErr("SyntaxError", "Failed to set the 'href' property on 'Location': '"+s+"' is not a valid URL."))
 	}
-	e.navigate(e.caller().resolve(s), replace)
+	by := e.caller()
+	if by.z.boxedFrom(e.z) {
+		panic(e.domErr("SecurityError", "Failed to set the 'href' property on 'Location': The current window does not have permission to navigate the target frame to '"+s+"'."))
+	}
+	if by != e && isJSURL(s) {
+		e.navigateBy(by, s)
+		return
+	}
+	e.navigate(by.resolve(s), replace)
+}
+
+// navigateBy runs javascript: URL s, page by's, in e's window: by's
+// policies must let it as well as e's own.
+func (e *scriptEnv) navigateBy(by *scriptEnv, s string) {
+	if by != e {
+		var ok bool
+		if s, ok = by.jsURLOK(s); !ok {
+			return
+		}
+	}
+	e.navigate(s, false)
 }
 
 func (e *scriptEnv) navigate(s string, replace bool) { e.navigateNav(s, replace, false) }

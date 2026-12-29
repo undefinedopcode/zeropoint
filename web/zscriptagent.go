@@ -145,7 +145,7 @@ func (e *scriptEnv) leaveAgent() {
 // windowOrigin is the origin of z's document at u: "null" in a frame
 // sandboxed without allow-same-origin.
 func windowOrigin(z *Zero, u *url.URL) string {
-	if h := z.host; h != nil && h.el.HasAttr("sandbox") && !hasToken(h.el.Attr("sandbox"), "allow-same-origin") {
+	if z.sandboxed("allow-same-origin") {
 		return "null"
 	}
 	return origin(u)

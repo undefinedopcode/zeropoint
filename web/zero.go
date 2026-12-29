@@ -245,6 +245,8 @@ type Zero struct {
 	floatDown                        map[*dom.Node]float32 // printing: layout.Paged.Down
 	frameOver, frameHeld, frameFocus *zframe
 	host                             *frameHost
+	openerBoxes                      boxes                 // a popup's: those it was opened from
+	boxNow                           atomic.Pointer[boxes] // its document's
 	waits                            waits
 	seenDoc                          *zeroDoc // (the timeline's: the last document painted with something in it)
 	ownScriptsOff                    bool     // (a frame sandboxed without allow-scripts: its own scripts don't run, but its window's there for its parent's)
@@ -489,6 +491,8 @@ func NewZero(o ZeroOptions) *Zero {
 var _ Engine = (*Zero)(nil)
 
 type zeroDoc struct {
+	boxes    *boxes                     // the sandboxes it's in (nil: not shown yet)
+	pol      atomic.Pointer[pagePolicy] // its policies now, for any goroutine (cspload.go)
 	printed  bool                       // it's heard beforeprint, and not afterprint yet
 	chosen   map[*dom.Node][]chosenFile // the files its file inputs have
 	pdf      *pdfText                   // a PDF's, over its pages
@@ -676,7 +680,19 @@ func (z *Zero) setDoc(d *zeroDoc) {
 	if old := z.doc; old != nil && old != d && old.body != nil {
 		old.body.cancel()
 	}
+	if d != z.doc {
+		// (what the page before was let have, or refused, goes with it)
+		p := d.pol.Load()
+		strict := p != nil && governs(p.ps, "img-src")
+		for u, im := range z.images {
+			if im.refused || strict && im.done {
+				delete(z.images, u)
+				z.imgGen++
+			}
+		}
+	}
 	z.doc = d
+	z.box(d)
 }
 
 func (z *Zero) loadingNow() bool {
@@ -818,6 +834,9 @@ func (z *Zero) showInstead(gen int, u *url.URL, src string, err error) {
 	if z.gen != gen {
 		return // (gone elsewhere since, or told to stay)
 	}
+	if z.host != nil {
+		d.boxes = &boxes{"allow-scripts allow-forms allow-popups allow-top-navigation"} // (of no origin the page knows)
+	}
 	z.setDoc(d)
 	z.pdfsDone()
 	if e, ok := z.hist.Current(); ok {
@@ -929,11 +948,16 @@ func (z *Zero) parseWith(ctx context.Context, body io.Reader, u *url.URL, ctype,
 
 // newDoc is the document doc, what's to come in its feed (nil: nothing).
 func (z *Zero) newDoc(doc *dom.Document, feed *docFeed, u *url.URL, w, h float32, dark bool, l *sheetLoader) *zeroDoc {
-	d := &zeroDoc{url: u, dom: doc, feed: feed}
+	d := &zeroDoc{url: u, dom: doc, feed: feed, csp: l.csp}
 	if z.host != nil {
 		doc.FrameEl = z.host.el
 	}
 	d.coming.Store(feed != nil)
+	if len(l.csp) > 0 {
+		doc.HideNonces = true
+		doc.HideNoncesIn(doc.Root)
+	}
+	d.letBase(l.csp)
 	d.base = style.DocumentBase(doc, u)
 	d.title = cmp.Or(doc.Title(), feed.titleAhead())
 	if d.title == "" {
@@ -941,6 +965,9 @@ func (z *Zero) newDoc(doc *dom.Document, feed *docFeed, u *url.URL, w, h float32
 	}
 	d.links = l.links
 	d.stylePolicies = guardStyles(doc, l.csp, u, d.base)
+	if d.setPol(l.csp, nil); !z.scripts {
+		d.setPol(d.stylePolicies, nil) // (with its <meta>s')
+	}
 	doc.SheetOK = func(n *dom.Node, at *url.URL, src string) bool { return sheetIntact(n, u, at, src) }
 	doc.Address = func() string { return d.url.String() }
 	doc.EmbedOK = func(n *dom.Node) bool { return z.embedOK(d, n) }

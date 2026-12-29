@@ -2050,7 +2050,7 @@
         nextSource(el, s);
         return;
       }
-      s.error = mediaError(code, code === 2 ? "MEDIA_ELEMENT_ERROR: Network error" : "MEDIA_ELEMENT_ERROR: Format error");
+      s.error = mediaError(Math.abs(code), code === 2 ? "MEDIA_ELEMENT_ERROR: Network error" : code < 0 ? "MEDIA_ELEMENT_ERROR: Media load rejected by URL safety check" : "MEDIA_ELEMENT_ERROR: Format error");
       s.network = code === 2 ? 1 : 3;
       fire(el, "error");
       settle(s, false, new DOMException("Failed to load because no supported source was found.", "NotSupportedError"));
@@ -9428,7 +9428,13 @@
     if (this[$$sync]) {
       // Synchronous: the page waits for it (as in browsers).
       var r = host.requestSync(req, b.body);
-      finish(r.error || null, r.reply, r.buf);
+      if (r.error) {
+        // (no events: what called it is told)
+        this[$$slot].readyState = 4;
+        this[$$gen]++;
+        throw new DOMException("Failed to execute 'send' on 'XMLHttpRequest': Failed to load '" + req.url + "'.", "NetworkError");
+      }
+      finish(null, r.reply, r.buf);
       return;
     }
     var timer = 0;
@@ -10473,7 +10479,7 @@
             return;
           case "error":
             // (refused by policy, not the network: trying again can't help)
-            if (/CORS|blocked port|can only fetch|same-origin mode/.test(String(a))) fail();
+            if (/CORS|blocked port|can only fetch|same-origin mode|Content Security Policy/.test(String(a))) fail();
             else again();
         }
       });

@@ -275,9 +275,16 @@ type Document struct {
 	// SheetOK says whether what a stylesheet <link> loaded, src from u, is
 	// for it (its integrity); nil: all is.
 	SheetOK func(link *Node, u *url.URL, src string) bool
+	// BaseOK says whether <base> b's address, u, may be the document's
+	// base URL (nil: it may).
+	BaseOK func(b *Node, u *url.URL) bool
 	// Nonces are the nonces scripts gave elements, which their attribute
 	// doesn't show: a nonce, and the attribute it stood in for.
 	Nonces map[*Node][2]string
+	// HideNonces: a policy came with the page: its elements' nonces are
+	// taken out of their attributes as they go in it, where a style sheet
+	// (or what's injected) could read them.
+	HideNonces bool
 	// KeptStyle is the style an element whose attribute is refused has:
 	// what it had before.
 	KeptStyle map[*Node]string
@@ -1191,8 +1198,13 @@ func (n *Node) InsertBefore(c, ref *Node) {
 	if from != nil && from != n.doc && from.Left != nil {
 		from.Left(c, n.doc)
 	}
-	if d := n.doc; d != nil && d.Inserted != nil {
-		d.Inserted(c)
+	if d := n.doc; d != nil {
+		if d.HideNonces {
+			d.HideNoncesIn(c)
+		}
+		if d.Inserted != nil {
+			d.Inserted(c)
+		}
 	}
 	if sel == nil || c.Parent != nil && c.selectAbove0() == sel {
 		c.selectInserted(sel)
@@ -1402,6 +1414,24 @@ func (n *Node) SetNonce(v string) {
 		d.Nonces = map[*Node][2]string{}
 	}
 	d.Nonces[n] = [2]string{v, n.Attr("nonce")}
+}
+
+// HideNoncesIn hides the nonces of n and what's in it.
+func (d *Document) HideNoncesIn(n *Node) {
+	if !d.HideNonces || n.Type != ElementNode && n.Type != DocumentNode || !n.Connected() {
+		return
+	}
+	n.WalkShadow(func(c *Node) bool {
+		if c.Type != ElementNode || len(c.Attrs) == 0 {
+			return true
+		}
+		if v := c.Attr("nonce"); v != "" {
+			v = c.Nonce()
+			c.SetAttr("nonce", "")
+			c.SetNonce(v)
+		}
+		return true
+	})
 }
 
 // Property is a custom property's registration.

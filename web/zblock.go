@@ -121,7 +121,13 @@ func blockedBy(b block.Blocker, r *Request, page, top *url.URL, n *atomic.Int64)
 	q := block.Request{URL: r.URL, Page: page, Top: top, Type: blockType(r)}
 	v := b.Check(&q)
 	if !v.Block {
+		also := r.refuse // (the page's policy)
 		r.refuse = func(u *url.URL) error {
+			if also != nil {
+				if err := also(u); err != nil {
+					return err
+				}
+			}
 			q := q
 			if q.URL = u; b.Check(&q).Block {
 				n.Add(1)

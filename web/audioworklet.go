@@ -10,6 +10,7 @@ package web
 import (
 	_ "embed"
 	"net/url"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -30,8 +31,7 @@ type audioWorklet struct {
 	w       *worker
 	rate    float64
 	offline bool
-	csp     []*cspPolicy // the page's policies, which its modules are under
-	self    *url.URL     // the page
+	pol     *pagePolicy // the page's policies, which its modules are under
 
 	// (its goroutine's)
 	processFn js.Value
@@ -44,8 +44,9 @@ func (e *scriptEnv) workletOf(c *audioCtx) *audioWorklet {
 		u := &url.URL{}
 		*u = *e.d.url
 		u.Fragment, u.RawFragment = "", ""
-		aw := &audioWorklet{ctx: c.id, rate: c.g.Rate, offline: c.offline, csp: e.csp, self: u}
+		aw := &audioWorklet{ctx: c.id, rate: c.g.Rate, offline: c.offline, pol: e.polOf().away()}
 		aw.w = e.makeWorker(e.vm.NewObject(), u, true, "")
+		aw.w.env.csp = slices.Clone(e.csp) // (eval's there too)
 		aw.w.worklet = aw
 		c.worklet = aw
 		go aw.w.run()
@@ -64,9 +65,9 @@ func (aw *audioWorklet) addModule(req int, u string, credentials bool) {
 	}
 	e.post(func() {
 		mods := e.mods
-		mods.allow = aw.allow
+		mods.pol, mods.kind = aw.pol, "script-src-elem"
 		go func() { // (as it plays on)
-			err := mods.graph(u, fetchOpts{credentials: credentials})
+			err := mods.graph(u, fetchOpts{credentials: credentials, imported: true})
 			e.post(func() {
 				if err == nil {
 					if err = mods.run(u); err != nil && !js.IsSyntaxError(err) {
@@ -85,18 +86,6 @@ func (aw *audioWorklet) addModule(req int, u string, credentials bool) {
 			})
 		}()
 	})
-}
-
-// allow says whether the page's policies let a module come from u (as a
-// script that no parser inserted), telling the page if not (any goroutine).
-func (aw *audioWorklet) allow(u *url.URL) bool {
-	ok, vs := checkCSP(aw.csp, func(l []string) bool {
-		return hasKeyword(l, "'strict-dynamic'") || urlOK(l, u, aw.self, "")
-	}, "script-src-elem", u.String(), "")
-	if len(vs) > 0 {
-		aw.w.env.toOwner(func(o *scriptEnv) { o.cspReport(vs, nil, "load the script '"+u.String()+"'") })
-	}
-	return ok
 }
 
 // run has node id's processor make a quantum (webaudio.NewWorklet's run),

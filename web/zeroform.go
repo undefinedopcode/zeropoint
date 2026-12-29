@@ -1236,6 +1236,7 @@ func (z *Zero) submitNow(f, submitter *zfield) {
 	if submitter != nil && submitter.n != nil && submitter.n.HasAttr("formtarget") {
 		target = submitter.n.Attr("formtarget")
 	}
+	opener := hasToken(f.form.Attr("rel"), "opener")
 	if z.firingSubmit[f.form] || z.inClick > 0 {
 		// (form.submit() in the form's submit event: planned, with the
 		// form's data now, and the submission the event is for replaces
@@ -1243,15 +1244,19 @@ func (z *Zero) submitNow(f, submitter *zfield) {
 		if z.plannedSubmit == nil {
 			z.plannedSubmit = map[*dom.Node]func(){}
 		}
-		z.plannedSubmit[f.form] = func() { z.submitGo(u, post, link, target) }
+		z.plannedSubmit[f.form] = func() { z.submitGo(u, post, link, target, opener) }
 		return
 	}
-	z.submitGo(u, post, link, target)
+	z.submitGo(u, post, link, target, opener)
 }
 
 // submitGo navigates (the target it names) to a form's submission.
-func (z *Zero) submitGo(u *url.URL, post *formPost, link, target string) {
+func (z *Zero) submitGo(u *url.URL, post *formPost, link, target string, opener bool) {
 	if z.pdfForm(u, post) {
+		return
+	}
+	ok, hop := z.formOK(u, link)
+	if !ok {
 		return
 	}
 	if e := z.scriptsOn(); e != nil && e.trace {
@@ -1266,22 +1271,23 @@ func (z *Zero) submitGo(u *url.URL, post *formPost, link, target string) {
 	switch t := strings.ToLower(strings.TrimSpace(target)); t {
 	case "", "_self":
 	case "_blank":
-		z.follow(link, true) // a new window (asked of the app, without the body)
+		z.submitNew(u, post, link, "", opener, hop)
 		return
 	default:
 		x := z.targetEngine(target)
 		if x == nil {
-			z.follow(link, true) // no window of that name: a new one
+			z.submitNew(u, post, link, target, true, hop) // no window of that name: a new one
+			return
+		}
+		if z.boxedFrom(x) {
 			return
 		}
 		if isJSURL(link) {
-			if o, e := x.scriptsOn(), z.scriptsOn(); o != nil && e != nil && e.sameOrigin(x) {
-				o.navigate(link, false)
-			}
+			z.jsInto(x, link)
 			return
 		}
 		if x != z {
-			x.submitFrom(u, post, z.refURL(), z.activated())
+			x.submitFrom(u, post, z.refURL(), z.activated(), hop)
 			return
 		}
 	}
@@ -1305,12 +1311,27 @@ func (z *Zero) submitGo(u *url.URL, post *formPost, link, target string) {
 		z.hist.Push(link)
 	}
 	z.mu.Unlock()
-	z.navigate(u, "", false, navOpts{post: post, from: z.refURL(), user: z.activated()})
+	z.navigate(u, "", false, navOpts{post: post, from: z.refURL(), user: z.activated(), refuse: hop})
+}
+
+// submitNew sends a form to a window of its own, named name. One that
+// needs no body nor its opener is a link the app opens.
+func (z *Zero) submitNew(u *url.URL, post *formPost, link, name string, opener bool, hop func(*url.URL) error) {
+	if z.sandboxed("allow-popups") || z.popupBlocked(link) {
+		return
+	}
+	if z.noWindows || isJSURL(link) || post == nil && !opener {
+		z.follow(link, true)
+		return
+	}
+	from, user := z.refURL(), z.activated()
+	p := z.openPopup("", name, !opener)
+	p.inTask(func() { p.submitFrom(u, post, from, user, hop) })
 }
 
 // submitFrom takes another window's form submission (its target is this
 // frame).
-func (z *Zero) submitFrom(u *url.URL, post *formPost, from *url.URL, user bool) {
+func (z *Zero) submitFrom(u *url.URL, post *formPost, from *url.URL, user bool, hop func(*url.URL) error) {
 	if z.leavingNow() || !z.mayLeave(false) {
 		return
 	}
@@ -1325,7 +1346,7 @@ func (z *Zero) submitFrom(u *url.URL, post *formPost, from *url.URL, user bool) 
 		z.hist.Push(u.String())
 	}
 	z.mu.Unlock()
-	z.navigate(u, "", false, navOpts{post: post, from: from, user: user})
+	z.navigate(u, "", false, navOpts{post: post, from: from, user: user, refuse: hop})
 }
 
 // pageClick handles a click on the page that a control doesn't take: a

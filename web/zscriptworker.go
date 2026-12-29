@@ -60,6 +60,7 @@ type worker struct {
 	clients sharedClients
 	// service: a service worker's (serviceworker.go): no owner at all.
 	service bool
+	pol     *pagePolicy // its owner's, which its own script (and what that imports) loads under
 	// worklet: a context's AudioWorklet's (audioworklet.go).
 	worklet *audioWorklet
 	// killed says its owner terminated it (or is gone): what it sent
@@ -139,6 +140,7 @@ func (e *scriptEnv) makeWorker(obj *js.Object, u *url.URL, module bool, name str
 	if u.Scheme != "http" && u.Scheme != "https" {
 		w.env.csp = slices.Clone(e.csp) // (else its script's response's: workerMain)
 	}
+	w.pol = e.polOf().away()
 	w.env.ownerOrigin, w.env.ownerTop = e.captureOrigin(), e.sameOriginAsTop()
 	if e.z.notifier != nil {
 		wz.notifier = workerNotes{w.env}
@@ -220,12 +222,15 @@ func (w *worker) run() {
 func (e *scriptEnv) workerMain() error {
 	u := e.d.url.String()
 	if e.worker.module {
+		e.mods.pol, e.mods.kind = e.worker.pol, "worker-src"
 		if err := e.mods.graph(u, fetchOpts{}); err != nil {
 			return err
 		}
 		if h := e.mods.head.Load(); h != nil {
 			e.csp = headerCSP(*h)
 		}
+		e.d.setPol(e.csp, e)
+		e.mods.pol = nil // (import(): its own policy's to say)
 		e.mods.run(u)
 		return nil
 	}
@@ -240,6 +245,7 @@ func (e *scriptEnv) workerMain() error {
 		}
 		e.csp = headerCSP(h)
 	}
+	e.d.setPol(e.csp, e)
 	e.run(u, src)
 	return nil
 }
@@ -248,6 +254,16 @@ func (e *scriptEnv) workerMain() error {
 // imports), logged as the page's requests are.
 func (e *scriptEnv) workerFetch(u string) (string, *hostReply, error) {
 	req := hostRequest{URL: u, Method: "GET"}
+	if at, err := url.Parse(u); err == nil {
+		if u == e.d.url.String() {
+			req.refuse = e.worker.pol.hop("worker-src", at)
+		} else if p := e.polOf(); p != nil { // (importScripts)
+			if !p.script("script-src-elem", at, "") {
+				return "", nil, errPolicy
+			}
+			req.refuse = p.hop("script-src-elem", at)
+		}
+	}
 	start := time.Now()
 	reply, rc, err := e.open(e.ctx, req, nil)
 	var b []byte
@@ -377,6 +393,10 @@ func (e *scriptEnv) setupWorkers(host *js.Object) {
 			e.post(func() { e.call(e.workerErrFn, js.Undefined, obj.Value(), js.Null) })
 			return vm.ToValue(0)
 		}
+		if !e.workerOK(u) {
+			e.post(func() { e.call(e.workerErrFn, js.Undefined, obj.Value(), js.Null) })
+			return vm.ToValue(0)
+		}
 		w := e.newWorker(obj, u, c.Arg(2).String() == "module", c.Arg(3).String())
 		return vm.ToValue(w.id)
 	})
@@ -400,6 +420,10 @@ func (e *scriptEnv) setupWorkers(host *js.Object) {
 			}
 		default:
 			panic(e.domErr("SecurityError", "Failed to construct 'SharedWorker': Script at '"+u.String()+"' cannot be accessed from origin '"+here+"'."))
+		}
+		if !e.workerOK(u) {
+			e.post(func() { e.call(e.workerErrFn, js.Undefined, obj.Value(), js.Null) })
+			return js.Undefined
 		}
 		module, name := c.Arg(2).String() == "module", c.Arg(3).String()
 		t := e.transferOf(c.Arg(4), c.Arg(5))

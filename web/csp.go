@@ -15,8 +15,10 @@ import (
 	"crypto/sha512"
 	"encoding/base64"
 	"errors"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
@@ -38,7 +40,13 @@ func parseCSP(s string, report, meta bool) []*cspPolicy {
 	for _, ps := range strings.Split(s, ",") {
 		p := &cspPolicy{dirs: map[string][]string{}, report: report, raw: strings.TrimSpace(ps)}
 		for _, d := range strings.Split(ps, ";") {
-			f := strings.Fields(d)
+			// (split by ASCII white space only; one with anything else in it
+			// that isn't printable ASCII is no directive)
+			space := func(r rune) bool { return r == ' ' || r >= '\t' && r <= '\r' && r != '\v' }
+			if strings.ContainsFunc(d, func(r rune) bool { return (r < ' ' || r > '~') && !space(r) }) {
+				continue
+			}
+			f := strings.FieldsFunc(d, space)
 			if len(f) == 0 {
 				continue
 			}
@@ -53,6 +61,42 @@ func parseCSP(s string, report, meta bool) []*cspPolicy {
 		if len(p.dirs) > 0 {
 			out = append(out, p)
 		}
+	}
+	return out
+}
+
+// pinSelf is ps for a document that inherits them from page: 'self' is
+// page's origin in them still, whatever its own is (a data: URL's).
+func pinSelf(ps []*cspPolicy, page *url.URL) []*cspPolicy {
+	if page == nil || page.Scheme != "http" && page.Scheme != "https" {
+		return ps
+	}
+	at := page.Scheme + "://" + page.Host
+	var out []*cspPolicy
+	for i, p := range ps {
+		for name, l := range p.dirs {
+			if !hasKeyword(l, "'self'") {
+				continue
+			}
+			if out == nil {
+				out = slices.Clone(ps)
+			}
+			if out[i] == p {
+				q := *p
+				q.dirs = maps.Clone(p.dirs)
+				out[i] = &q
+			}
+			l = slices.Clone(l)
+			for j, s := range l {
+				if strings.EqualFold(s, "'self'") {
+					l[j] = at
+				}
+			}
+			out[i].dirs[name] = l
+		}
+	}
+	if out == nil {
+		return ps
 	}
 	return out
 }
@@ -80,7 +124,12 @@ func (p *cspPolicy) directive(kind string) (name string, list []string, ok bool)
 		order = []string{kind, "child-src", "default-src"}
 		base = ""
 	}
-	if kind == base {
+	switch kind {
+	case "worker-src":
+		order = []string{kind, "child-src", "script-src", "default-src"}
+	case "base-uri", "form-action":
+		order = []string{kind} // (they've no fallback)
+	case base:
 		order = order[1:]
 	}
 	for _, n := range order {
@@ -141,23 +190,22 @@ func hashOK(list []string, text string) bool {
 // integrityOK says whether a script's integrity metadata names a hash
 // list has (CSP 3: hash sources allow external scripts so pinned).
 func integrityOK(list []string, integrity string) bool {
+	any := false
 	for _, m := range strings.Fields(integrity) {
 		m, _, _ = strings.Cut(m, "?")
 		alg, digest, ok := strings.Cut(m, "-")
-		if !ok {
-			continue
-		}
 		alg = strings.ToLower(alg)
-		if alg != "sha256" && alg != "sha384" && alg != "sha512" {
+		if !ok || alg != "sha256" && alg != "sha384" && alg != "sha512" {
 			continue
 		}
-		for _, s := range list {
-			if len(s) > len(alg)+3 && strings.EqualFold(s[:len(alg)+2], "'"+alg+"-") && s[len(s)-1] == '\'' && s[len(alg)+2:len(s)-1] == digest {
-				return true
-			}
+		if !slices.ContainsFunc(list, func(s string) bool {
+			return len(s) > len(alg)+3 && strings.EqualFold(s[:len(alg)+2], "'"+alg+"-") && s[len(s)-1] == '\'' && s[len(alg)+2:len(s)-1] == digest
+		}) {
+			return false // (each hash it may be must be let)
 		}
+		any = true
 	}
-	return false
+	return any
 }
 
 // evalHashes are list's 'eval-sha*-' sources, as hash sources.
@@ -265,9 +313,14 @@ func reportedURL(u *url.URL) string {
 // cspReport tells the console of violations, and target (nil: the
 // document) in securitypolicyviolation events, as a task.
 func (e *scriptEnv) cspReport(vs []cspViolation, target *dom.Node, what string) {
-	if len(vs) == 0 {
-		return
+	if len(vs) > 0 {
+		e.post(e.cspTelling(vs, target, what))
 	}
+}
+
+// cspTelling is cspReport, its events for the caller to send: what it
+// returns does.
+func (e *scriptEnv) cspTelling(vs []cspViolation, target *dom.Node, what string) func() {
 	for _, v := range vs {
 		verb := "Refused to "
 		if v.p.report {
@@ -277,7 +330,7 @@ func (e *scriptEnv) cspReport(vs []cspViolation, target *dom.Node, what string) 
 	}
 	page, status := "", 200
 	if e.d != nil && e.d.url != nil {
-		page = e.d.url.String()
+		page = reportedURL(e.d.url)
 		if t := e.d.timing; t != nil && t.status != 0 {
 			status = t.status
 		}
@@ -294,7 +347,7 @@ func (e *scriptEnv) cspReport(vs []cspViolation, target *dom.Node, what string) 
 	if u, err := url.Parse(file); err == nil && file != "" {
 		file = reportedURL(u)
 	}
-	e.post(func() {
+	return func() {
 		if e.d == nil || e.d.dom == nil {
 			return
 		}
@@ -322,7 +375,7 @@ func (e *scriptEnv) cspReport(vs []cspViolation, target *dom.Node, what string) 
 			}
 			e.uiEvent(t, "SecurityPolicyViolationEvent", "securitypolicyviolation", true, false, init)
 		}
-	})
+	}
 }
 
 // cspScriptOK says whether a <script> (from src, "" inline, with text)
@@ -380,11 +433,11 @@ func (e *scriptEnv) cspAttrOK(n *dom.Node, text string) bool {
 	if len(e.csp) == 0 {
 		return true
 	}
-	ok, vs := e.cspCheck(func(l []string) bool { return inlineOK(l, "", text, true) }, "script-src-attr", "inline", text)
-	what := "execute inline event handler"
+	kind, what := "script-src-attr", "execute inline event handler"
 	if n == nil {
-		what = "run the JavaScript URL"
+		kind, what = "script-src-elem", "run the JavaScript URL"
 	}
+	ok, vs := e.cspCheck(func(l []string) bool { return inlineOK(l, "", text, true) }, kind, "inline", text)
 	e.cspReport(vs, n, what)
 	return ok
 }
@@ -439,6 +492,23 @@ func (e *scriptEnv) cspUnsafeEval(src string) error {
 	return errEvalRefused
 }
 
+// cspWasm is what compiling WebAssembly is refused with (nil: it isn't).
+func (e *scriptEnv) cspWasm() error {
+	if len(e.csp) == 0 {
+		return nil
+	}
+	ok, vs := e.cspCheck(func(l []string) bool {
+		return hasKeyword(l, "'unsafe-eval'") || hasKeyword(l, "'wasm-unsafe-eval'")
+	}, "script-src", "wasm-eval", "")
+	e.cspReport(vs, nil, "compile or instantiate WebAssembly module")
+	if ok {
+		return nil
+	}
+	v := vs[slices.IndexFunc(vs, func(v cspViolation) bool { return !v.p.report })]
+	return errors.New("Compiling or instantiating WebAssembly module violates the following Content Security policy directive because neither 'wasm-eval' nor 'unsafe-eval' is an allowed source of script in the following Content Security Policy directive: \"" +
+		v.directive + " " + strings.Join(v.p.dirs[v.directive], " ") + "\"")
+}
+
 // resolveIf is src (an attribute's) resolved, or "" if it's empty.
 func (e *scriptEnv) resolveIf(src string) string {
 	if src = strings.TrimSpace(src); src == "" {
@@ -456,6 +526,7 @@ func (e *scriptEnv) cspMeta(n *dom.Node) {
 	if s, ok := metaCSP(n); ok {
 		e.ran[n] = true
 		e.csp = append(e.csp, parseCSP(s, false, true)...)
+		e.d.setPol(e.csp, e)
 	}
 }
 

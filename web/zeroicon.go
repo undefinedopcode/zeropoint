@@ -151,6 +151,11 @@ func (z *Zero) loadIcon(d *zeroDoc, links []string) {
 }
 
 func (z *Zero) fetchIcon(d *zeroDoc, s string) image.Image {
+	if p := d.pol.Load(); p != nil {
+		if u, err := url.Parse(s); err == nil && !p.lets("img-src", u) {
+			return nil
+		}
+	}
 	return z.pictureAt(context.Background(), d.url, s, iconSize)
 }
 

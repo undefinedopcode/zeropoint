@@ -21,8 +21,9 @@ import (
 // zeroImage is an image a page shows: a bitmap (or an animation's
 // frames), or an SVG drawn at the sizes it's shown at.
 type zeroImage struct {
-	w, h int
-	done bool
+	refused bool // the page's policy doesn't let it load
+	w, h    int
+	done    bool
 	// layout: the layout has asked for its size, so its arriving changes
 	// the layout (a background image's doesn't).
 	layout bool
@@ -236,7 +237,7 @@ func (z *Zero) natural(u string) (w, h int, ok bool) {
 	return 0, 0, false
 }
 
-func (z *Zero) fetchImage(s string, im *zeroImage, ref *url.URL) {
+func (z *Zero) fetchImage(s string, im *zeroImage, ref *url.URL, pol *pagePolicy) {
 	finish := func(set func()) {
 		z.mu.Lock()
 		im.done = true
@@ -260,6 +261,10 @@ func (z *Zero) fetchImage(s string, im *zeroImage, ref *url.URL) {
 		finish(nil)
 		return
 	}
+	if !pol.lets("img-src", u) {
+		finish(func() { im.refused = true })
+		return
+	}
 	var data []byte
 	var again func() []byte // the image, not as JPEG XL
 	ctype := ""
@@ -281,7 +286,7 @@ func (z *Zero) fetchImage(s string, im *zeroImage, ref *url.URL) {
 		z.mu.Unlock()
 		noJXL := false
 		ask := func() (cors bool) {
-			q := &Request{URL: u, Referrer: ref, Dest: "image", by: by}
+			q := &Request{URL: u, Referrer: ref, Dest: "image", by: by, refuse: pol.hop("img-src", u)}
 			z.mu.Lock()
 			cred, cors := z.corsImages[s]
 			z.mu.Unlock()

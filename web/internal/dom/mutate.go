@@ -50,6 +50,14 @@ func (n *Node) clone(d *Document, deep bool, fallback *Registry) *Node {
 		d.Root = c
 	}
 	d.animationMade(c)
+	if n.doc != nil && d != nil && len(n.doc.Nonces) > 0 {
+		if x, ok := n.doc.Nonces[n]; ok {
+			if d.Nonces == nil {
+				d.Nonces = map[*Node][2]string{}
+			}
+			d.Nonces[c] = x
+		}
+	}
 	if n.Type == ElementNode && (n.ce != nil || d != n.doc) {
 		n.cloneRegistry(c, d, fallback)
 		if is, ok := n.IsValue(); ok {

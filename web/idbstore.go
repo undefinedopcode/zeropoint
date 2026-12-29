@@ -1408,7 +1408,7 @@ func (e *scriptEnv) idbOrigin() (string, bool) {
 		e.idbKeySet = true
 		e.idbKey = ""
 		z := e.z
-		if h := z.host; (h == nil || !h.el.HasAttr("sandbox") || hasToken(h.el.Attr("sandbox"), "allow-same-origin")) && e.d.url != nil {
+		if !z.sandboxed("allow-same-origin") && e.d.url != nil {
 			if k := z.storageKey(e.d.url); k != "null" {
 				e.idbKey = z.storageDir + "\x00" + k
 			}

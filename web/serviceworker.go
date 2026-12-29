@@ -1759,6 +1759,10 @@ func (e *scriptEnv) swRegisterOp(script, scope, typ, uvc string, reply func(res 
 		reply(nil, nil, swError("TypeError", what+"The provided scriptURL includes a disallowed escape character."))
 		return
 	}
+	if !e.workerOK(su) {
+		reply(nil, nil, swError("SecurityError", what+"The provided scriptURL ('"+su.String()+"') violates the Content Security Policy."))
+		return
+	}
 	var sc *url.URL
 	if scope == "" {
 		x := *su

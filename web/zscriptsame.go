@@ -109,7 +109,7 @@ func (e *scriptEnv) sameOrigin(x *Zero) bool {
 // (or srcdoc) it began with, so of p's origin though that's an opaque one,
 // as a file's is.
 func blankIn(p, c *Zero) bool {
-	sandboxed := func(z *Zero) bool { return z.host != nil && z.host.el.HasAttr("sandbox") }
+	sandboxed := func(z *Zero) bool { return len(z.boxed()) > 0 }
 	if c.host == nil || c.host.parent != p || sandboxed(c) || sandboxed(p) {
 		return false
 	}
@@ -248,6 +248,7 @@ func (z *Zero) blankNow(base string, csp []*cspPolicy) {
 		return
 	}
 	d.csp = csp
+	d.setPol(csp, nil)
 	z.mu.Lock()
 	z.setDoc(d)
 	d.initial, d.blank = !z.hadPage, true

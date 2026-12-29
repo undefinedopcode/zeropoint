@@ -51,6 +51,9 @@ func DocumentBase(doc *dom.Document, docURL *url.URL) *url.URL {
 	if err != nil {
 		return docURL
 	}
+	if doc.BaseOK != nil && !doc.BaseOK(b, u) {
+		return docURL
+	}
 	return u
 }
 

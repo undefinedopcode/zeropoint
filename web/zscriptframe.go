@@ -112,7 +112,7 @@ func (z *Zero) namedFrame(name string, deep bool) *Zero {
 // docOrigin is the origin of z's document: opaque ("null") for a frame
 // sandboxed without allow-same-origin.
 func (z *Zero) docOrigin() string {
-	if h := z.host; h != nil && h.el.HasAttr("sandbox") && !hasToken(h.el.Attr("sandbox"), "allow-same-origin") {
+	if z.sandboxed("allow-same-origin") {
 		return "null"
 	}
 	return origin(z.pageURL())
@@ -180,7 +180,7 @@ func (e *scriptEnv) setupWindows(host *js.Object) {
 			}
 			link = snd.resolve(u)
 		}
-		if h := snd.z.host; h != nil && h.el.HasAttr("sandbox") && !hasToken(h.el.Attr("sandbox"), "allow-popups") {
+		if snd.z.sandboxed("allow-popups") {
 			return hv(nil)
 		}
 		if link != "" && snd.z.popupBlocked(link) {
@@ -260,9 +260,8 @@ func (e *scriptEnv) setupWindows(host *js.Object) {
 		if x.leavingNow() {
 			return js.Undefined
 		}
-		if !z.mayNavigate(x) {
-			e.log("trace", "navigation of another frame refused: "+link)
-			return js.Undefined
+		if !z.mayNavigate(x) || z.boxedFrom(x) {
+			panic(e.domErr("SecurityError", "Failed to set the 'href' property on 'Location': The current window does not have permission to navigate the target frame to '"+link+"'."))
 		}
 		from, user, replace := z.refURL(), z.activated(), c.Arg(2).Truthy()
 		e.post(func() { x.followFrom(link, from, user, replace) })
@@ -349,6 +348,11 @@ func (z *Zero) mayNavigate(x *Zero) bool {
 	if xt := x.top(); xt != z.top() && slices.Contains(z.groupTops(), xt) {
 		return true
 	}
+	if x == z.topEngine() {
+		if b := z.boxedBy(nil); len(b) > 0 && b.allows("allow-top-navigation") {
+			return true // (its iframe says so)
+		}
+	}
 	return z.activated()
 }
 
@@ -431,19 +435,38 @@ func (z *Zero) followTarget(link, target string) {
 		z.follow(link, false)
 		return
 	case t == "_blank":
-		z.follow(link, true)
+		if !z.sandboxed("allow-popups") {
+			z.follow(link, true)
+		}
 		return
 	}
 	x := z.targetEngine(target)
 	if x == nil {
-		z.follow(link, true) // no window of that name: a new one
+		if !z.sandboxed("allow-popups") {
+			z.follow(link, true) // no window of that name: a new one
+		}
 		return
 	}
 	if x == z {
 		z.follow(link, false)
 		return
 	}
+	if z.boxedFrom(x) {
+		return
+	}
+	if isJSURL(link) {
+		z.jsInto(x, link)
+		return
+	}
 	x.followFrom(link, z.refURL(), z.activated(), false)
+}
+
+// jsInto runs javascript: URL link, z's page's, in window x, if both
+// pages' policies let it.
+func (z *Zero) jsInto(x *Zero, link string) {
+	if o, e := x.scriptsOn(), z.scriptsOn(); o != nil && e != nil && e.sameOrigin(x) && !x.ownScriptsOff {
+		o.navigateBy(e, link)
+	}
 }
 
 // framesChanged tells the page its frames changed (window.length,

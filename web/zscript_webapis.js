@@ -304,19 +304,30 @@
   var CSPViolationReportBody = reportClass("CSPViolationReportBody", ReportBody, ["documentURL", "referrer", "blockedURL", "effectiveDirective", "originalPolicy",
     "sourceFile", "sample", "disposition", "statusCode", "lineNumber", "columnNumber"]);
   reportClass("IntegrityViolationReportBody", ReportBody, ["documentURL", "blockedURL", "destination", "reportOnly"]);
+  // Report: an interface whose name isn't there to be seen, as in Chrome.
+  function reportKind() { }
+  var Report = reportKind.prototype;
+  delete Report.constructor;
+  ["type", "url", "body"].forEach(function (k) { acc(Report, k, function () { return st(this, reportKind)[k]; }); });
+  Object.defineProperty(Report, "toJSON", { value: { toJSON() { var s = st(this, reportKind); return { type: s.type, url: s.url, body: jsonOf(s.body) }; } }.toJSON, writable: true, enumerable: true, configurable: true });
+  Object.defineProperty(Report, Symbol.toStringTag, { value: "Report", configurable: true });
+  // (a report's JSON has where it's from first)
+  function jsonOf(body) {
+    var b = body.toJSON();
+    return Object.assign({ sourceFile: b.sourceFile, lineNumber: b.lineNumber, columnNumber: b.columnNumber }, b);
+  }
   function violated(ev) {
     if (!ev.isTrusted) return;
     var body = new CSPViolationReportBody(making);
     priv.set(body, { documentURL: ev.documentURI, referrer: ev.referrer, blockedURL: ev.blockedURI, effectiveDirective: ev.effectiveDirective, originalPolicy: ev.originalPolicy,
-      sourceFile: ev.sourceFile || null, sample: ev.sample || null, disposition: ev.disposition, statusCode: ev.statusCode, lineNumber: ev.lineNumber || null, columnNumber: ev.columnNumber || null });
-    var r = { type: "csp-violation", url: ev.documentURI, body: body };
-    r.toJSON = function () { return { type: r.type, url: r.url, body: body.toJSON() }; };
-    Object.defineProperty(r, "toJSON", { enumerable: false });
+      sourceFile: ev.sourceFile || null, sample: ev.sample, disposition: ev.disposition, statusCode: ev.statusCode, lineNumber: ev.lineNumber || null, columnNumber: ev.columnNumber || null });
+    var r = Object.create(Report);
+    priv.set(r, { type: "csp-violation", url: g.document.URL, body: body });
     if (kept.length < 100) kept.push(r);
     watching.forEach(function (s) { deliver(s, r); });
   }
   function deliver(s, r) {
-    if (s.types && s.types.indexOf(r.type) < 0) return;
+    if (s.types && s.types.indexOf(priv.get(r).type) < 0) return;
     s.queue.push(r);
     if (s.queue.length > 1) return;
     g.setTimeout(function () {

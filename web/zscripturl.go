@@ -238,6 +238,11 @@ func (e *scriptEnv) baseOf(d *dom.Document) *wurl.URL {
 		if p, err := wurl.ParseIn(b.Attr("href"), fallback, docEncoding(d)); err == nil &&
 			p.Scheme != "data" && p.Scheme != "javascript" {
 			u = p
+			if d.BaseOK != nil {
+				if at, err := url.Parse(p.String()); err == nil && !d.BaseOK(b, at) {
+					u = fallback
+				}
+			}
 		}
 	}
 	if e.bases == nil {

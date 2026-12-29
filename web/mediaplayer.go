@@ -101,9 +101,10 @@ type mediaPlayer struct {
 	// live is a MediaStream's tracks, if it plays them (capture.go):
 	// nothing's decoded, buffered or sought; liveHeld is the picture
 	// it's showing.
-	live   *liveFeed
-	pip    bool // they show in a window of their own (PiP)
-	unseen bool // the page isn't: its pictures aren't decoded
+	live    *liveFeed
+	refused bool // the page's policy doesn't let it load
+	pip     bool // they show in a window of their own (PiP)
+	unseen  bool // the page isn't: its pictures aren't decoded
 	// far says it's a long way from what shows: its pictures aren't
 	// decoded either, unless they've been asked for (at asked). behind:
 	// they weren't for a while, and frames are of before that.
@@ -138,7 +139,7 @@ type mediaChunk struct {
 }
 
 // openMedia starts loading u for an element.
-func (z *Zero) openMedia(u *url.URL, ref *url.URL, dest string, notify func(string, float64)) *mediaPlayer {
+func (z *Zero) openMedia(u *url.URL, ref *url.URL, dest string, pol *pagePolicy, notify func(string, float64)) *mediaPlayer {
 	mixer := z.audioOut
 	if mixer == nil {
 		mixer = silentMixer()
@@ -147,7 +148,9 @@ func (z *Zero) openMedia(u *url.URL, ref *url.URL, dest string, notify func(stri
 	p := &mediaPlayer{mixer: mixer, buf: media.NewBuffer(), cancel: cancel, notify: notify, vol: 1, rate: 1,
 		dur: math.NaN(), video: dest == "video"}
 	p.cond = sync.NewCond(&p.mu)
-	go p.download(ctx, z.fetch, &Request{URL: u, Referrer: ref, Dest: dest})
+	req := &Request{URL: u, Referrer: ref, Dest: dest, refuse: pol.hop("media-src", u)}
+	p.refused = !pol.lets("media-src", u)
+	go p.download(ctx, z.fetch, req)
 	go p.decode()
 	return p
 }
@@ -167,7 +170,11 @@ func (z *Zero) openMediaSource(src *media.Source, dest string, notify func(strin
 }
 
 func (p *mediaPlayer) download(ctx context.Context, f Fetcher, req *Request) {
-	r, err := fetchVia(ctx, f, req)
+	var r *Response
+	err := errPolicy
+	if !p.refused {
+		r, err = fetchVia(ctx, f, req)
+	}
 	if err == nil && (r.Status < 200 || r.Status > 299) {
 		r.Body.Close()
 		err = io.ErrUnexpectedEOF
@@ -297,6 +304,8 @@ func (p *mediaPlayer) decode() {
 		}
 		if n, _ := p.buf.Progress(); p.buf.Err() != nil && n > 0 {
 			code = 2
+		} else if p.refused {
+			code = -4 // (4, by the page's policy)
 		}
 		p.notify("error", code)
 		return

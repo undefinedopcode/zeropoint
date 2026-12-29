@@ -36,8 +36,9 @@ func (z *Zero) newImage(u string) *zeroImage {
 		z.asIsImage(im, of)
 		return im
 	}
-	if !isDataSVG(u) {
-		go z.fetchImage(u, im, z.pageURL())
+	p := z.polNow()
+	if !isDataSVG(u) || p != nil && governs(p.ps, "img-src") && !strings.HasPrefix(u, layout.DrawnSVG) {
+		go z.fetchImage(u, im, z.pageURL(), p)
 		return im
 	}
 	z.forgetSVGs()

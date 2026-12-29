@@ -426,6 +426,8 @@ type navOpts struct {
 	// detach takes the navigation's context from it, for a download to
 	// keep: the context's cancel, the navigation no longer cancelling it.
 	detach func() context.CancelFunc
+	// refuse says whether a form's submission may be redirected on.
+	refuse func(*url.URL) error
 	// pdf is a PDF fetched already, to show with its password.
 	pdf *givenPDF
 }
@@ -487,7 +489,7 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 	z.mark("navigate")
 	z.pastCache.Store(o.hard)
 	if u.Scheme == "data" && o.csp == nil && z.cur != nil {
-		o.csp = z.policies(z.cur)
+		o.csp = pinSelf(z.policies(z.cur), z.cur.url)
 	}
 	o.ancestors = nil
 	o.saves = z.host == nil || z.host.el.Is(atom.Iframe) || z.host.el.Is(atom.Frame) // (not what an <object> can't show)
@@ -697,7 +699,7 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 	if z.host != nil {
 		dest = "iframe"
 	}
-	req := &Request{URL: u, Dest: dest, Mode: "navigate", Referrer: o.from, User: o.user, Frames: o.ancestors, ReferrerPolicy: o.policy, by: o.by}
+	req := &Request{URL: u, Dest: dest, Mode: "navigate", Referrer: o.from, User: o.user, Frames: o.ancestors, ReferrerPolicy: o.policy, by: o.by, refuse: o.refuse}
 	if o.post != nil {
 		req.Method, req.Body = "POST", bytes.NewReader(o.post.body)
 		req.Header = http.Header{"Content-Type": {o.post.ctype}, "Cache-Control": {"max-age=0"}}

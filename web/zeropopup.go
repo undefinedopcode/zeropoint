@@ -70,6 +70,9 @@ func (z *Zero) openPopup(link, name string, noopener bool) *Zero {
 	}
 	p := NewZero(o)
 	p.opened = true
+	if b := z.boxed(); !b.allows("allow-popups-to-escape-sandbox") {
+		p.openerBoxes = b
+	}
 	if name != "" && !strings.EqualFold(name, "_blank") {
 		p.setWinName(name)
 	}

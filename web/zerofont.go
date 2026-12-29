@@ -549,6 +549,7 @@ func (f *webFace) srcKey() string {
 
 // fetchFont fetches the file of faces (trying their sources in turn).
 func (z *Zero) fetchFont(fs *fontSet, ref *url.URL, faces []*webFace) {
+	pol := z.pagePol()
 	// Not the navigation's context: that ends when the page has loaded.
 	ctx, cancel := context.WithTimeout(context.Background(), loadLimit)
 	defer cancel()
@@ -563,7 +564,7 @@ func (z *Zero) fetchFont(fs *fontSet, ref *url.URL, faces []*webFace) {
 			}
 			continue
 		}
-		b, err := fetchFontFile(ctx, z.fetch, s.url, ref)
+		b, err := fetchFontFile(ctx, z.fetch, s.url, ref, pol)
 		if err != nil {
 			continue
 		}
@@ -600,15 +601,18 @@ func (fs *fontSet) came(f *webFace, font *text.WebFont, axes []woff.Axis) {
 	}
 }
 
-func fetchFontFile(ctx context.Context, f Fetcher, src string, ref *url.URL) ([]byte, error) {
+func fetchFontFile(ctx context.Context, f Fetcher, src string, ref *url.URL, pol *pagePolicy) ([]byte, error) {
 	u, err := url.Parse(src)
 	if err != nil {
 		return nil, err
 	}
+	if !pol.lets("font-src", u) {
+		return nil, errPolicy
+	}
 	if u.Scheme == "data" {
 		return dataURL(src)
 	}
-	r, err := f.Fetch(ctx, &Request{URL: u, Referrer: ref, Dest: "font", Mode: "cors", Anonymous: ref != nil && !sameOrigin(u, ref), Header: http.Header{"Accept": {"font/woff2,font/woff,*/*;q=0.5"}}})
+	r, err := f.Fetch(ctx, &Request{URL: u, Referrer: ref, Dest: "font", Mode: "cors", Anonymous: ref != nil && !sameOrigin(u, ref), Header: http.Header{"Accept": {"font/woff2,font/woff,*/*;q=0.5"}}, refuse: pol.hop("font-src", u)})
 	if err != nil {
 		return nil, err
 	}

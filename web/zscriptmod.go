@@ -48,9 +48,11 @@ type modLoader struct {
 	json js.Value             // JSON.parse, as the page finds it
 	imap importMap
 	n    int // inline modules so far
-	// allow says whether a module may be fetched from an address (a
-	// worklet's: by its page's policies; nil: any)
-	allow func(u *url.URL) bool
+	// pol, if set, are the policies modules load under, as kind (a
+	// worklet's page's, or, for a worker's own script and what that
+	// imports, its owner's), not the document's own
+	pol  *pagePolicy
+	kind string
 	// mapsDone is closed once the import maps the parser has yet to come
 	// to (mapsLeft; of those looked ahead at) are in: modules asked for
 	// ahead of it wait for them to resolve what they import (UI thread;
@@ -136,7 +138,7 @@ func newModLoader(e *scriptEnv) *modLoader {
 			return
 		}
 		go func() {
-			err := l.graph(u, fetchOpts{from: from})
+			err := l.graph(u, fetchOpts{from: from, imported: true})
 			e.post(func() {
 				if err != nil && !js.IsSyntaxError(err) {
 					e.log("error", err.Error())
@@ -265,7 +267,9 @@ func (l *modLoader) request(req, base string) (string, error) {
 // its integrity's.
 type fetchOpts struct {
 	cors, credentials bool
+	imported          bool // by a module, or import(): not a <script>'s own
 	policy, integrity string
+	nonce             string
 	from              *url.URL        // the module that imports it (nil: the page)
 	maps              <-chan struct{} // import maps to wait for (nil: none)
 }
@@ -273,7 +277,18 @@ type fetchOpts struct {
 // scriptOpts are <script> n's.
 func scriptOpts(n *dom.Node) fetchOpts {
 	cred, cors := imgCORS(n)
-	return fetchOpts{cors: cors, credentials: cred, policy: parseReferrerPolicy([]string{n.Attr("referrerpolicy")}), integrity: n.Attr("integrity")}
+	return fetchOpts{cors: cors, credentials: cred, policy: parseReferrerPolicy([]string{n.Attr("referrerpolicy")}), integrity: n.Attr("integrity"), nonce: n.Nonce()}
+}
+
+// moduleDirective is the directive a module of type typ loads under.
+func moduleDirective(typ string) string {
+	switch typ {
+	case "css":
+		return "style-src-elem"
+	case "json", "text":
+		return "connect-src"
+	}
+	return "script-src-elem"
 }
 
 // graph fetches the module at u and all it imports (from any goroutine),
@@ -297,7 +312,7 @@ func (l *modLoader) graph(u string, o fetchOpts) error {
 			return m.err
 		}
 		// Start them all, then wait for each.
-		o.integrity = ""
+		o.integrity, o.imported = "", true
 		if !m.inline {
 			o.from, _ = url.Parse(m.url)
 		}
@@ -399,8 +414,12 @@ func (l *modLoader) fetch(us, typ string, o fetchOpts) (src, at string, err erro
 	if u.Scheme == "file" && (l.e.d.url == nil || l.e.d.url.Scheme != "file") {
 		return "", us, errors.New("pages can't load files")
 	}
-	if l.allow != nil && !l.allow(u) {
-		return "", us, fmt.Errorf("%s: refused by the page's Content Security Policy", us)
+	pol, kind := l.pol, l.kind
+	if pol == nil {
+		pol, kind = l.e.d.pol.Load(), moduleDirective(typ)
+	}
+	if o.imported && !pol.script(kind, u, o.nonce) {
+		return "", us, fmt.Errorf("%s: %w", us, errPolicy)
 	}
 	page := origin(l.e.d.url)
 	cross := origin(u) != page
@@ -410,14 +429,11 @@ func (l *modLoader) fetch(us, typ string, o fetchOpts) (src, at string, err erro
 	}
 	ctx, cancel := context.WithTimeout(l.e.ctx, loadLimit)
 	defer cancel()
-	r, err := fetchVia(ctx, l.e.z.fetch, &Request{URL: u, Header: h, Referrer: cmp.Or(o.from, l.e.d.url), Initiator: l.e.d.url, ReferrerPolicy: o.policy, Anonymous: cross && !o.credentials, Dest: cmp.Or(map[string]string{"css": "style"}[typ], typ, "script"), Mode: "cors", integrity: o.integrity})
+	r, err := fetchVia(ctx, l.e.z.fetch, &Request{URL: u, Header: h, Referrer: cmp.Or(o.from, l.e.d.url), Initiator: l.e.d.url, ReferrerPolicy: o.policy, Anonymous: cross && !o.credentials, Dest: cmp.Or(map[string]string{"css": "style"}[typ], typ, "script"), Mode: "cors", integrity: o.integrity, refuse: pol.hop(kind, u)})
 	if err != nil {
 		return "", us, err
 	}
 	defer r.Body.Close()
-	if l.allow != nil && r.URL != nil && r.URL.String() != u.String() && !l.allow(r.URL) {
-		return "", us, fmt.Errorf("%s: redirected to what the page's Content Security Policy refuses", us)
-	}
 	if r.Status < 200 || r.Status >= 300 {
 		return "", us, fmt.Errorf("%s: status %d", us, r.Status)
 	}

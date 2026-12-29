@@ -383,6 +383,9 @@ func (b *Builder) putLive(parent, ref, n *Node, made bool) {
 		d.idsIn(n)
 		parent.rangesInserted(n)
 		parent.observe(Mutation{Kind: MutChildren, Target: parent, Node: n, Prev: n.Prev, Next: n.Next, Added: true})
+		if d.HideNonces {
+			d.HideNoncesIn(n)
+		}
 		if d.Inserted != nil {
 			d.Inserted(n)
 		}
