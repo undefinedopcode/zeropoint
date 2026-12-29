@@ -79,7 +79,7 @@ func (z *Zero) linkGoes(n *dom.Node) bool {
 			return false
 		}
 		x := z
-		if t := n.Attr("target"); t != "" && !strings.EqualFold(t, "_self") {
+		if t := z.targetOf(n); t != "" && !strings.EqualFold(t, "_self") {
 			if x = z.targetEngine(t); x == nil {
 				return true
 			}

@@ -297,10 +297,12 @@ func (z *Zero) dialogsHushed() bool {
 // says whether one would have the person asked first. (As in Chrome, only
 // one the person has done something in may.)
 func (z *Zero) beforeUnload() (ask bool) {
-	if e := z.scriptsOn(); e != nil && !e.gone() && !e.leaving {
+	if e := z.liveScripts(); e != nil && !e.gone() && !e.leaving {
 		e.leaving = true // (one that navigates in its beforeunload)
+		e.agent.unloading++
 		ev := &jsEvent{typ: "beforeunload", cancelable: true, trusted: true, kind: "BeforeUnloadEvent"}
 		e.fire(windowKey{}, ev)
+		e.agent.unloading--
 		e.leaving = false
 		ask = (ev.prevented || e.unloadWords(ev) != "") && z.stickyActivated()
 	}

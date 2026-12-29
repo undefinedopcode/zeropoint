@@ -1232,7 +1232,7 @@ func (z *Zero) submitNow(f, submitter *zfield) {
 	if isJSURL(action) {
 		link = action
 	}
-	target := f.form.Attr("target")
+	target := z.targetOf(f.form)
 	if submitter != nil && submitter.n != nil && submitter.n.HasAttr("formtarget") {
 		target = submitter.n.Attr("formtarget")
 	}
@@ -1268,6 +1268,7 @@ func (z *Zero) submitGo(u *url.URL, post *formPost, link, target string, opener 
 	}
 	// A target: the window it names gets the submission (a hidden frame,
 	// as trackers post into, not the page).
+	target = tidyTarget(target)
 	switch t := strings.ToLower(strings.TrimSpace(target)); t {
 	case "", "_self":
 	case "_blank":
@@ -1320,12 +1321,12 @@ func (z *Zero) submitNew(u *url.URL, post *formPost, link, name string, opener b
 	if z.sandboxed("allow-popups") || z.popupBlocked(link) {
 		return
 	}
-	if z.noWindows || isJSURL(link) || post == nil && !opener {
+	if z.noWindows || isJSURL(link) || z.scriptsOn() == nil && post == nil && !opener {
 		z.follow(link, true)
 		return
 	}
 	from, user := z.refURL(), z.activated()
-	p := z.openPopup("", name, !opener)
+	p := z.openPopup("", popupOpts{name: name, noopener: !opener})
 	p.inTask(func() { p.submitFrom(u, post, from, user, hop) })
 }
 

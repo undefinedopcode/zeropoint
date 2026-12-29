@@ -341,7 +341,16 @@ func StrictEquals(a, b value.Value) bool {
 	if a.IsNumber() && b.IsNumber() {
 		return value.NumEquals(a, b)
 	}
-	return a.Identical(b) || a.HeapKind() == value.KindBigInt && value.BigEquals(a, b)
+	if a.Identical(b) {
+		return true
+	}
+	switch a.HeapKind() {
+	case value.KindBigInt:
+		return value.BigEquals(a, b)
+	case value.KindObject:
+		return value.SameTwins(a, b)
+	}
+	return false
 }
 
 // SameValue is SameValue(a, b): as ===, but NaN is NaN and 0 is not -0.

@@ -83,6 +83,9 @@ func hashKey(v value.Value) uint32 {
 		}
 	default:
 		x = uint64(uintptr(v.Pointer()))
+		if v.IsTwin() {
+			x = value.TwinOf(v)
+		}
 	}
 	x ^= x >> 33
 	x *= 0xff51afd7ed558ccd

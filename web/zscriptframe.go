@@ -15,6 +15,7 @@ import (
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
+	"golang.org/x/net/html/atom"
 )
 
 var engines struct {
@@ -128,6 +129,7 @@ func (e *scriptEnv) setupWindows(host *js.Object) {
 		}
 		return vm.ToValue(x.winHandle())
 	}
+	vm.Global().SetTwin(z.winHandle())
 	host.Set("winSelf", e.vm.ToValue(func() js.Value { return hv(z) }))
 	host.SetOperation("winParentOf", 0, func(c js.Call) js.Value {
 		if x := handle(c, 0); x != nil {
@@ -167,10 +169,26 @@ func (e *scriptEnv) setupWindows(host *js.Object) {
 		}
 		return vm.ToValue(out)
 	}))
-	host.SetOperation("winClosed", 0, func(c js.Call) js.Value { return vm.ToValue(handle(c, 0) == nil) })
-	// winOpen(url, name, noopener): window.open making a window (the
-	// calling window's popup): its handle, or 0 (none made: a frame
-	// sandboxed without allow-popups).
+	host.SetOperation("winClosed", 0, func(c js.Call) js.Value {
+		x := handle(c, 0)
+		return vm.ToValue(x == nil || x.closing)
+	})
+	// winLeft: its browsing context has gone (one that's closing is there
+	// till its close's task); winBars: it has a browser's bars (a pop-up's
+	// window hasn't).
+	host.SetOperation("winLeft", 0, func(c js.Call) js.Value { return vm.ToValue(handle(c, 0) == nil) })
+	host.SetOperation("winBars", 0, func(c js.Call) js.Value {
+		x := handle(c, 0)
+		return vm.ToValue(x != nil && !x.top().bare)
+	})
+	host.SetOperation("onWinGone", 0, func(c js.Call) js.Value {
+		e.winGoneFn = c.Arg(0)
+		return js.Undefined
+	})
+	// winOpen(url, name, noopener, noreferrer, popup, width, height):
+	// window.open making a window (the calling window's popup): its
+	// handle, or 0 (none made: a frame sandboxed without allow-popups, or
+	// a page that's going).
 	host.SetOperation("winOpen", 0, func(c js.Call) js.Value {
 		snd := e.caller()
 		link := ""
@@ -180,7 +198,7 @@ func (e *scriptEnv) setupWindows(host *js.Object) {
 			}
 			link = snd.resolve(u)
 		}
-		if snd.z.sandboxed("allow-popups") {
+		if snd.z.sandboxed("allow-popups") || snd.agent.unloading > 0 {
 			return hv(nil)
 		}
 		if link != "" && snd.z.popupBlocked(link) {
@@ -192,7 +210,8 @@ func (e *scriptEnv) setupWindows(host *js.Object) {
 			}
 			return hv(nil)
 		}
-		return hv(snd.z.openPopup(link, c.Arg(1).String(), c.Arg(2).Truthy()))
+		return hv(snd.z.openPopup(link, popupOpts{name: c.Arg(1).String(), noopener: c.Arg(2).Truthy(), noreferrer: c.Arg(3).Truthy(),
+			popup: c.Arg(4).Truthy(), w: float32(c.Arg(5).ToInteger()), h: float32(c.Arg(6).ToInteger())}))
 	})
 	// winCross(h): the window's there and of another origin than the
 	// calling window's.
@@ -224,8 +243,38 @@ func (e *scriptEnv) setupWindows(host *js.Object) {
 	host.SetOperation("winFind", 0, func(c js.Call) js.Value {
 		return hv(e.caller().z.findWindow(c.Arg(0).String()))
 	})
-	host.Set("winName", vm.ToValue(func() string { return z.winName() }))
+	// winOf(o): the window o, a window or a proxy for one, is (0: none).
+	host.SetOperation("winOf", 0, func(c js.Call) js.Value {
+		if o := c.Arg(0).Object(); o != nil {
+			for _, x := range e.agent.envs {
+				if o == x.window {
+					return hv(x.z)
+				}
+				if y := x.links.winProxies[o]; y != nil {
+					return hv(y)
+				}
+			}
+		}
+		return hv(nil)
+	})
+	// winAdopt(h): window.open finding window h there: it's its opener's
+	// now, if it had none.
+	host.SetOperation("winAdopt", 0, func(c js.Call) js.Value {
+		if x := handle(c, 0); x != nil && x.opener == nil && x != e.caller().z {
+			x.opener = e.caller().z
+		}
+		return js.Undefined
+	})
+	host.Set("winName", vm.ToValue(func() string {
+		if z.windowLeft() {
+			return ""
+		}
+		return z.winName()
+	}))
 	host.SetOperation("winSetName", 0, func(c js.Call) js.Value {
+		if z.windowLeft() {
+			return js.Undefined
+		}
 		z.setWinName(c.Arg(0).String())
 		return js.Undefined
 	})
@@ -358,13 +407,17 @@ func (z *Zero) mayNavigate(x *Zero) bool {
 
 // followFrom follows link in z as a navigation started by page from.
 func (z *Zero) followFrom(link string, from *url.URL, user, replace bool) {
+	z.followBy(link, replace, navOpts{from: from, user: user})
+}
+
+func (z *Zero) followBy(link string, replace bool, o navOpts) {
 	u, err := url.Parse(link)
 	if err != nil || z.recursiveFrame(link) || z.leavingNow() || !z.mayLeave(false) {
 		return
 	}
 	replace = replace || z.onFirst()
 	z.mu.Lock()
-	if replace || z.hist.isAt(link) && origin(from) == z.docOrigin() {
+	if replace || z.hist.isAt(link) && origin(o.from) == z.docOrigin() {
 		z.hist.ReplaceDoc(link)
 	} else {
 		if e, ok := z.hist.Current(); ok {
@@ -373,7 +426,7 @@ func (z *Zero) followFrom(link string, from *url.URL, user, replace bool) {
 		z.hist.Push(link)
 	}
 	z.mu.Unlock()
-	z.navigate(u, "", false, navOpts{from: from, user: user})
+	z.navigate(u, "", false, o)
 }
 
 // targetEngine is the engine of the window a target names (not "",
@@ -430,21 +483,21 @@ func (z *Zero) frameNamed(name string) *Zero {
 
 // followTarget follows a link with a target: the window it names.
 func (z *Zero) followTarget(link, target string) {
+	target = tidyTarget(target)
 	switch t := strings.ToLower(strings.TrimSpace(target)); {
 	case t == "" || t == "_self":
 		z.follow(link, false)
 		return
 	case t == "_blank":
-		if !z.sandboxed("allow-popups") {
-			z.follow(link, true)
-		}
+		z.followNew(link, "")
 		return
 	}
 	x := z.targetEngine(target)
+	if x == nil && strings.TrimSpace(target)[0] != '_' {
+		x = z.findWindow(target) // (one of its group's)
+	}
 	if x == nil {
-		if !z.sandboxed("allow-popups") {
-			z.follow(link, true) // no window of that name: a new one
-		}
+		z.followNew(link, target) // no window of that name: a new one
 		return
 	}
 	if x == z {
@@ -458,7 +511,79 @@ func (z *Zero) followTarget(link, target string) {
 		z.jsInto(x, link)
 		return
 	}
-	x.followFrom(link, z.refURL(), z.activated(), false)
+	x.followBy(link, false, navOpts{from: z.refURL(), user: z.activated(), policy: z.linkPolicy(link)})
+}
+
+// targetOf is the target of n, a link or a form: its own, or the page's
+// <base>'s.
+func (z *Zero) targetOf(n *dom.Node) string {
+	if n.HasAttr("target") {
+		return n.Attr("target")
+	}
+	target, found := "", false
+	if d := n.Doc(); d != nil {
+		d.Root.Walk(func(x *dom.Node) bool {
+			if !found && x.Type == dom.ElementNode && x.Is(atom.Base) && x.Namespace == "" && x.HasAttr("target") {
+				target, found = x.Attr("target"), true
+			}
+			return !found
+		})
+	}
+	return target
+}
+
+// tidyTarget is target, or _blank if it's markup left open: a window's
+// name isn't to carry off what comes after it in the page.
+func tidyTarget(target string) string {
+	if strings.ContainsAny(target, "\t\n\r") && strings.Contains(target, "<") {
+		return "_blank"
+	}
+	return target
+}
+
+// linkRel is what the link followed says of a window it opens: that it's
+// to have no opener, and to be sent no referrer.
+func (z *Zero) linkRel(link string) (noopener, noreferrer bool) {
+	n := z.linkEl
+	if n == nil || z.resolve(linkHref(n)) != link {
+		return false, false
+	}
+	opener := false
+	for _, t := range strings.Fields(strings.ToLower(n.Attr("rel"))) {
+		switch t {
+		case "noopener":
+			noopener = true
+		case "noreferrer":
+			noopener, noreferrer = true, true
+		case "opener":
+			opener = true
+		}
+	}
+	if !opener && strings.EqualFold(strings.TrimSpace(tidyTarget(z.targetOf(n))), "_blank") {
+		noopener = true
+	}
+	return noopener, noreferrer
+}
+
+// followNew follows a link in a new window named target ("": none).
+func (z *Zero) followNew(link, target string) {
+	if z.sandboxed("allow-popups") {
+		return
+	}
+	u, err := url.Parse(link)
+	ours := err == nil && (u.Scheme == "http" || u.Scheme == "https" || u.Scheme == "about" || u.Scheme == "blob")
+	if ours && z.followFn != nil && u.Scheme != "blob" {
+		ours = z.followFn(link)
+	}
+	noopener, noreferrer := z.linkRel(link)
+	if _, ok := z.linkDownload(link); ok || !ours || z.noWindows || z.scriptsOn() == nil {
+		z.follow(link, true) // (the app's to open)
+		return
+	}
+	if z.js.agent.unloading > 0 {
+		return
+	}
+	z.openPopup(link, popupOpts{name: target, noopener: noopener, noreferrer: noreferrer, policy: z.linkPolicy(link)})
 }
 
 // jsInto runs javascript: URL link, z's page's, in window x, if both
@@ -486,7 +611,10 @@ func (z *Zero) framesUpdate(now bool) {
 	for _, f := range fs {
 		names = append(names, f.el.Attr("name"))
 	}
-	sig := strconv.Itoa(len(fs)) + "\x00" + strings.Join(names, "\x00")
+	sig := strings.Join(names, "\x00")
+	for _, f := range fs {
+		sig += "\x00" + strconv.FormatUint(f.child.winHandle(), 36)
+	}
 	if sig == e.framesSig {
 		return
 	}

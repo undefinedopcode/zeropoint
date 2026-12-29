@@ -242,7 +242,7 @@ func (z *Zero) downloadLink(u *url.URL, name string) {
 // noDownloads says whether z is in a frame sandboxed without
 // allow-downloads.
 func (z *Zero) noDownloads() bool {
-	for ; z != nil && z.host != nil; z = z.host.parent {
+	for ; z != nil; z = z.parentEngine() {
 		if z.sandboxed("allow-downloads") {
 			return true
 		}

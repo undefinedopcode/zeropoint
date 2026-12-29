@@ -1505,6 +1505,7 @@ type webStorage struct {
 	order []string
 	size  int
 	save  *time.Timer
+	users []*scriptEnv // the windows that have it (its storage events are theirs)
 }
 
 var (
@@ -1546,13 +1547,7 @@ func (z *Zero) storageFor(u *url.URL) *webStorage {
 		return newWebStorage("") // files and the like: for the page's life
 	}
 	if z.storageDir == "" {
-		if z.memStores == nil {
-			z.memStores = map[string]*webStorage{}
-		}
-		if z.memStores[o] == nil {
-			z.memStores[o] = newWebStorage("")
-		}
-		return z.memStores[o]
+		return z.memSet().get(o)
 	}
 	key := z.storageDir + "\x00" + o
 	storesMu.Lock()
@@ -1583,8 +1578,8 @@ func (s *webStorage) get(k string) (string, bool) {
 	return v, ok
 }
 
-// set keeps a value; false: past the quota.
-func (s *webStorage) set(k, v string) bool {
+// set keeps a value for a page of e's; false: past the quota.
+func (s *webStorage) set(e *scriptEnv, k, v string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	old, had := s.items[k]
@@ -1603,10 +1598,15 @@ func (s *webStorage) set(k, v string) bool {
 	}
 	s.items[k], s.size = v, size
 	s.saveSoon()
+	was := &old
+	if !had {
+		was = nil
+	}
+	s.tell(e, &k, was, &v)
 	return true
 }
 
-func (s *webStorage) remove(k string) {
+func (s *webStorage) remove(e *scriptEnv, k string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v, ok := s.items[k]
@@ -1622,9 +1622,10 @@ func (s *webStorage) remove(k string) {
 		}
 	}
 	s.saveSoon()
+	s.tell(e, &k, &v, nil)
 }
 
-func (s *webStorage) clear() {
+func (s *webStorage) clear(e *scriptEnv) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.items) == 0 {
@@ -1632,6 +1633,7 @@ func (s *webStorage) clear() {
 	}
 	s.items, s.order, s.size = map[string]string{}, nil, 0
 	s.saveSoon()
+	s.tell(e, nil, nil, nil)
 }
 
 func (s *webStorage) keys() []string {
@@ -1713,16 +1715,16 @@ func (e *scriptEnv) setupStorage(g *js.Object) {
 		return js.Null
 	})
 	p.SetOperation("setItem", 0, func(c js.Call) js.Value {
-		if !this(c).set(c.Arg(0).String(), c.Arg(1).String()) {
+		if !this(c).set(e, c.Arg(0).String(), c.Arg(1).String()) {
 			panic(e.domErr("QuotaExceededError", "Setting the value of '"+c.Arg(0).String()+"' exceeded the quota."))
 		}
 		return js.Undefined
 	})
 	p.SetOperation("removeItem", 0, func(c js.Call) js.Value {
-		this(c).remove(c.Arg(0).String())
+		this(c).remove(e, c.Arg(0).String())
 		return js.Undefined
 	})
-	p.SetOperation("clear", 0, func(c js.Call) js.Value { this(c).clear(); return js.Undefined })
+	p.SetOperation("clear", 0, func(c js.Call) js.Value { this(c).clear(e); return js.Undefined })
 	p.SetOperation("key", 0, func(c js.Call) js.Value {
 		ks := this(c).keys()
 		if i := int(c.Arg(0).ToInteger()); i >= 0 && i < len(ks) {
@@ -1755,14 +1757,16 @@ func (e *scriptEnv) setupStorage(g *js.Object) {
 		o.SetProto(p)
 		objs[o] = s
 		g.Set(name, o.Value())
+		s.join(e)
+		e.storageObjs = append(e.storageObjs, storageObj{s, o.Value()})
 	}
 }
 
 func (o *storageObject) Set(k string, v js.Value) bool {
-	return o.s.set(k, v.String())
+	return o.s.set(o.e, k, v.String())
 }
 func (o *storageObject) Has(k string) bool    { _, ok := o.s.get(k); return ok }
-func (o *storageObject) Delete(k string) bool { o.s.remove(k); return true }
+func (o *storageObject) Delete(k string) bool { o.s.remove(o.e, k); return true }
 func (o *storageObject) Keys() []string       { return o.s.keys() }
 
 // logRequest puts a script's request in the console, as a browser's

@@ -34,7 +34,7 @@ type zscript struct {
 	scripts    bool
 	consoleFn  func(level, msg string)
 	storageDir string
-	memStores  map[string]*webStorage
+	memStores  *memStores // the localStorage of engines with no StorageDir (memSet)
 	js         *scriptEnv // the shown document's (UI thread)
 	// jsLive is js, for stopping its task from another goroutine.
 	jsLive atomic.Pointer[scriptEnv]
@@ -188,6 +188,8 @@ func (z *Zero) leavePage() {
 	if e == nil || e.left || e.closed {
 		return
 	}
+	e.agent.unloading++
+	defer func() { e.agent.unloading-- }()
 	e.fire(windowKey{}, transitionEvent("pagehide"))
 	was := e.isHidden()
 	e.left = true
@@ -498,7 +500,7 @@ func (e *scriptEnv) resized(w, h float32) bool {
 	if e.sizeW == w && e.sizeH == h {
 		return false
 	}
-	first := e.sizeW == 0 && e.sizeH == 0
+	first := e.sizeW == 0 && e.sizeH == 0 && !(e.z.opened && e.d.initial) // (a new window's told its size, as Chrome's is)
 	e.sizeW, e.sizeH = w, h
 	return !first && e.wants("resize")
 }
@@ -591,7 +593,7 @@ func (z *Zero) activate(n *dom.Node) {
 		if href, ok := x.Link(); ok {
 			if link := z.resolve(href); link != "" {
 				z.linkEl = x
-				z.followTarget(link, x.Attr("target"))
+				z.followTarget(link, z.targetOf(x))
 			}
 			return
 		}

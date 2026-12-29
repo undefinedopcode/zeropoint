@@ -50,6 +50,7 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 	}
 	d.Left = func(n *dom.Node, to *dom.Document) {
 		e.scriptsLeft(n)
+		e.listenersLeft(n, to)
 		e.elementsLeft(d, n, to)
 	}
 	d.Inserted = func(n *dom.Node) {
@@ -77,6 +78,7 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 		}
 		e.trackMoved(n, nil)
 	}
+	d.Removing = e.framesLeaving
 	d.Removed = func(n, from *dom.Node) {
 		if m := e.d.motion; m != nil && len(m.els) > 0 && !e.moving && n.Type == dom.ElementNode {
 			if m.out == nil {

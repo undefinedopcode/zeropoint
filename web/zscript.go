@@ -67,6 +67,7 @@ type scriptEnv struct {
 	// The window graph's callbacks into the prelude (zscriptframe.go):
 	// a message arrived, the frames changed (and what they were).
 	winMessageFn, framesFn js.Value
+	winGoneFn              js.Value // a window closed for good (windowGone)
 	// loadAsked is when the window's load was first due; loadWait says it
 	// waits for frames (loadWhenFramesLoaded).
 	loadAsked    time.Time
@@ -347,6 +348,7 @@ type scriptEnv struct {
 	slotSeen    map[*dom.Node]slotSeen
 	slotSignals []*dom.Node
 	storage     *webStorage
+	storageObjs []storageObj // and the objects they are to scripts
 	session     *webStorage
 	console     []string
 	errors      int
@@ -556,6 +558,7 @@ func (e *scriptEnv) close() {
 		w.terminate()
 	}
 	e.sharedLeave()
+	e.storageLeave()
 	e.swLeave()
 	e.wasmClose()
 	e.mu.Lock()
@@ -575,6 +578,7 @@ func (e *scriptEnv) close() {
 	if e.d != nil {
 		e.d.dom.Changed = nil
 		e.d.dom.Inserted, e.d.dom.Removed, e.d.dom.AttrChanged, e.d.dom.Observe = nil, nil, nil, nil
+		e.d.dom.Removing = nil
 		e.d.dom.QueueSelect = nil
 	}
 }

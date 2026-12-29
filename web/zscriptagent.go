@@ -25,6 +25,9 @@ type agent struct {
 	// long they've been, in all (ns).
 	asking atomic.Int32
 	asked  atomic.Int64
+	// unloading is how many of its documents are being told they're going
+	// (beforeunload, pagehide…): no window's opened meanwhile.
+	unloading int
 	// retiring are closed windows' realms, let go once no script runs.
 	retiring []*js.Runtime
 	// privs are the prelude's private keys (host.priv), by name.

@@ -3,6 +3,7 @@ package web
 import (
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -22,10 +23,14 @@ type popup struct {
 	opener   *Zero                // the window that opened it (nil: none, or noopener)
 	drivenBy atomic.Pointer[Zero] // the top-level engine running it till it's shown
 	popups   []*Zero              // the popups it runs (a top level's)
+	left     []*zframe            // frames whose iframes were taken out, to be closed
 	group    *ctxGroup            // its browsing context group (a top level's)
 	bcName   string               // its browsing context's name (window.name)
 	opened   bool                 // a script opened it: a script may close it
 	closing  bool                 // closed, or closing
+	bare     bool                 // it's a pop-up window, with no bars
+	alone    bool                 // a thread's page with no opener: it never takes turns with who opened it
+	seen     laidFor              // the size it's run at till it's shown
 }
 
 // A ctxGroup is the top-level windows that can reach each other: a page,
@@ -56,31 +61,66 @@ func (z *Zero) winName() string { return z.bcName }
 
 func (z *Zero) setWinName(name string) { z.bcName = name }
 
+// popupOpts are how a window's to be opened: named name; noopener gives it
+// no opener, and a group of its own, and noreferrer says nothing of who
+// asked. popup: it's a pop-up window, not a tab (its bars aren't shown),
+// w and h the size asked for (0: none). policy is the referrer policy of
+// the link that opens it ("": the page's).
+type popupOpts struct {
+	name                 string
+	noopener, noreferrer bool
+	popup                bool
+	w, h                 float32
+	policy               string
+}
+
+// popupLeast is the smallest a pop-up's made, as in Chrome.
+const popupLeast = 100
+
 // openPopup is window.open making a window: a new top-level engine
 // showing about:blank (of the opener's origin), then (a task later)
-// navigated to link if it's not "". It's named name; noopener gives it
-// no opener, and a group of its own.
-func (z *Zero) openPopup(link, name string, noopener bool) *Zero {
+// navigated to link if it's not "".
+func (z *Zero) openPopup(link string, how popupOpts) *Zero {
 	top := z.top()
 	o := ZeroOptions{Fetcher: z.baseFetcher(), Dark: z.dark, Theme: z.uiTheme, Follow: z.followFn,
 		Scripts: z.scripts, StorageDir: z.storageDir, Timeline: z.tl.given(), Console: z.consoleFn, Audio: z.audioOut, Autoplay: z.autoplay, AutoplayPolicy: z.Autoplay(),
 		Capture: z.capture, Permissions: z.perms, Notifier: z.notifier, Gamepads: z.gamepads, Speech: z.speech, Recognizer: z.recognizer, Credentials: z.credStore, CredentialPrompt: z.credPrompt, ProtocolHandlers: z.protoHandlers, RTCLoopbackOnly: z.rtcLoopback, NoWebRTC: z.noRTC, NoWindows: z.noWindows, Thread: top.th != nil, Blocker: z.blocker, Download: z.downloadFn}
-	if top.th != nil {
+	alone := how.noopener && top.th != nil
+	if alone {
+		// (they can't reach each other: it doesn't wait for this page,
+		// but while it's made)
+		o.turn = &sync.Mutex{}
+		o.turn.Lock()
+		defer o.turn.Unlock()
+	} else if top.th != nil {
 		o.turn = top.th.turn
 	}
 	p := NewZero(o)
+	p.alone, p.bare = alone, how.popup && !how.noopener
 	p.opened = true
 	if b := z.boxed(); !b.allows("allow-popups-to-escape-sandbox") {
 		p.openerBoxes = b
 	}
-	if name != "" && !strings.EqualFold(name, "_blank") {
-		p.setWinName(name)
+	if how.name != "" && !strings.EqualFold(how.name, "_blank") {
+		p.setWinName(how.name)
 	}
-	if !noopener {
+	if !how.noopener {
 		p.opener = z
 		g := top.groupOf()
 		p.group = g
 		g.tops = append(g.tops, p)
+	}
+	p.seen = top.viewed
+	if how.w > 0 {
+		p.seen.w = max(how.w, popupLeast)
+	}
+	if how.h > 0 {
+		p.seen.h = max(how.h, popupLeast)
+	}
+	p.viewed.w, p.viewed.h = p.seen.w, p.seen.h // (its size at once, for scripts)
+	p.memStores = top.memSet()
+	if !how.noopener {
+		p.sessionsFrom(top)
 	}
 	p.drivenBy.Store(top)
 	top.popups = append(top.popups, p)
@@ -94,17 +134,26 @@ func (z *Zero) openPopup(link, name string, noopener bool) *Zero {
 		csp = slices.Clone(z.policies(z.cur))
 	}
 	p.blankNow(z.docURL(), csp)
+	from := z.refURL()
+	if how.noreferrer {
+		how.policy = "no-referrer"
+	}
+	if d := p.doc; d != nil {
+		d.referrer = z.blankReferrer(how.policy)
+		if z.cur != nil {
+			d.dom.Charset = z.cur.dom.Charset
+		}
+	}
 	shown := "about:blank"
 	if isJSURL(link) {
 		// (run in the window it opens, at its blank page, a task later)
-		if by, e := z.scriptsOn(), p.reached(); by != nil && e != nil && !noopener {
+		if by, e := z.scriptsOn(), p.reached(); by != nil && e != nil && !how.noopener {
 			e.navigateBy(by, link)
 		}
 	} else if link != "" {
 		shown = link
-		from := z.pageURL()
 		user := z.activated()
-		p.inTask(func() { p.followFrom(link, from, user, true) })
+		p.inTask(func() { p.followBy(link, true, navOpts{from: from, user: user, policy: how.policy}) })
 	}
 	top.mu.Lock()
 	top.effects = append(top.effects, zp.WebOpenRequested{URL: shown, NewWindow: true, Page: p})
@@ -113,12 +162,29 @@ func (z *Zero) openPopup(link, name string, noopener bool) *Zero {
 	return p
 }
 
+// blankReferrer is document.referrer in a blank document z's page makes,
+// under policy ("": the page's own).
+func (z *Zero) blankReferrer(policy string) string {
+	if policy == "" {
+		policy = z.docPolicy()
+	}
+	u := z.refURL()
+	if u == nil {
+		return ""
+	}
+	return referrerFor(u, u, policy)
+}
+
 // drivePopups lays out and runs the popups z runs (no view shows them
 // yet), at z's size.
 func (z *Zero) drivePopups(ts *text.System, w, h float32) {
 	z.popups = slices.DeleteFunc(z.popups, func(p *Zero) bool { return p.drivenBy.Load() != z || p.closing })
 	for _, p := range slices.Clone(z.popups) {
 		if p.th == nil {
+			if p.seen.w > 0 && p.seen.h > 0 {
+				p.layoutIn(ts, p.seen.w, p.seen.h)
+				continue
+			}
 			p.layoutIn(ts, w, h)
 		}
 	}
@@ -127,8 +193,16 @@ func (z *Zero) drivePopups(ts *text.System, w, h float32) {
 // runUnseen lays z out, on its own goroutine, if it's a popup no view
 // shows yet: as its opener is, so its scripts run.
 func (z *Zero) runUnseen() {
-	if d := z.drivenBy.Load(); d != nil && !z.closing && d.viewed.ts != nil {
-		z.layoutIn(d.viewed.ts, d.viewed.w, d.viewed.h)
+	d := z.drivenBy.Load()
+	if d == nil || z.closing {
+		return
+	}
+	v := z.seen
+	if !z.alone && d.viewed.ts != nil {
+		v.ts = d.viewed.ts
+	}
+	if v.ts != nil && v.w > 0 && v.h > 0 {
+		z.layoutIn(v.ts, v.w, v.h)
 	}
 }
 
@@ -150,18 +224,29 @@ func (z *Zero) closeWindow(by *Zero) {
 		return
 	}
 	z.closing = true
-	z.dropHandle()
-	if g := z.group; g != nil {
-		g.tops = slices.DeleteFunc(g.tops, func(x *Zero) bool { return x == z })
+	shut := func() {
+		if z.gone {
+			return
+		}
+		if !z.askLeave(false) {
+			z.closing = false // (the person has it stay)
+			return
+		}
+		if z.drivenBy.Load() != nil {
+			z.closeHere()
+			return
+		}
+		z.mu.Lock()
+		z.effects = append(z.effects, zp.WebCloseRequested{})
+		z.mu.Unlock()
+		z.restyled()
 	}
-	if d := z.drivenBy.Load(); d != nil {
-		d.inTask(z.closeHere) // (the opener's task: not one of the closing window's own)
+	if d := z.drivenBy.Load(); d != nil && !z.alone {
+		d.inTask(shut) // (the opener's task: not one of the closing window's own)
 		d.restyled()
 		return
 	}
-	z.mu.Lock()
-	z.effects = append(z.effects, zp.WebCloseRequested{})
-	z.mu.Unlock()
+	z.inTask(shut)
 	z.restyled()
 }
 
@@ -211,12 +296,26 @@ func (z *Zero) findWindow(name string) *Zero {
 	}
 	for _, t := range z.groupTops() {
 		if t != z.top() {
-			if x := in(t); x != nil {
+			if x := in(t); x != nil && z.knows(x) {
 				return x
 			}
 		}
 	}
 	return nil
+}
+
+// knows says whether z's page may find x, a window of another tab, by its
+// name: a tab itself, or a frame of its origin (or in one that is).
+func (z *Zero) knows(x *Zero) bool {
+	if x.host == nil {
+		return true
+	}
+	for o := z.docOrigin(); x != nil; x = x.parentEngine() {
+		if x.docOrigin() == o {
+			return true
+		}
+	}
+	return false
 }
 
 // leavePopups is z closing: it leaves its group, and the popups it runs
@@ -229,7 +328,12 @@ func (z *Zero) leavePopups() {
 	ps := z.popups
 	z.popups = nil
 	for _, p := range ps {
-		if p.drivenBy.Load() == z && !p.closing {
+		if p.drivenBy.Load() != z {
+			continue
+		}
+		if p.alone {
+			go p.Close() // (it has a thread, and a turn, of its own)
+		} else if !p.gone {
 			p.closeHere()
 		}
 	}

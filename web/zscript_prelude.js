@@ -10767,12 +10767,17 @@
     transferred(tl);
   });
 
+  ["postMessage", "queueMicrotask"].forEach(function (k) { Object.defineProperty(g, k, { enumerable: true }); });
+
   // ----------------------------------------------- other windows --
   // Frames and the windows they're in, by handle: one proxy each (so
   // e.source === iframe.contentWindow), with what the HTML spec lets a
   // script do to another window across origins: postMessage, location
   // (to navigate), closed, length, frames by index and name, parent, top.
   var winProxies = new Map();
+  // What tells a proxy its window has gone, by handle.
+  var winEnds = new Map();
+  host.onWinGone(function (h, last) { var f = winEnds.get(h); winEnds.delete(h); winProxies.delete(h); if (f) f(last); });
   // What another origin's window shows of itself, in Chrome's order, and
   // what reading the rest of it (or its Location) throws.
   var crossNames = ["window", "self", "location", "closed", "frames", "length", "top", "opener", "parent", "blur", "close", "focus", "postMessage", "then"];
@@ -10870,6 +10875,19 @@
     // A same-origin window's own globals are reached through it too
     // (host.winGet and the rest: the engine carries what goes across).
     function blocked(op, k) { return denied(op, k, "Window"); }
+    // Once it's gone, last is its global (undefined: another origin's):
+    // what it had, but for the windows around it.
+    var gone = false, last;
+    winEnds.set(h, function (l) { gone = true; last = l; });
+    function fix(v) { return v === last ? p : v; }
+    function lastGet(k) {
+      if (k === "self" || k === "window" || k === "frames" || k === "globalThis") return p;
+      if (k === "closed") return true;
+      if (k === "length") return 0;
+      if (k === "parent" || k === "top" || k === "opener" || k === "frameElement") return null;
+      if (isIndex(k)) return undefined;
+      return last === undefined ? t[k] : fix(last[k]);
+    }
     function crossDesc(k) {
       var n;
       if (isIndex(k)) {
@@ -10893,6 +10911,7 @@
     cross.location.set = { "set location": function (v) { hrefSet(v); } }["set location"];
     p = new Proxy(t, {
       get: function (t, k) {
+        if (gone) return lastGet(k);
         if (host.winCross(h)) {
           var d = crossDesc(k);
           if (!d) throw blocked("read", k);
@@ -10912,33 +10931,41 @@
         return undefined;
       },
       set: function (t, k, v) {
+        if (gone) { if (last !== undefined && k !== "location") last[k] = v; return true; }
         if (k === "location" && !host.winSame) { host.winNavigate(h, String(v), false); return true; }
         if (host.winSet(h, k, v)) return true;
         if (k === "location") { host.winNavigate(h, String(v), false); return true; }
         throw blocked("set", k);
       },
       has: function (t, k) {
+        if (gone) return k in t || last !== undefined && k in last;
         if (host.winCross(h)) { if (isIndex(k) && +k >= host.winFrames(h).length || !crossDesc(k)) throw blocked(); return true; }
         return k in t || host.winHas(h, k);
       },
       getOwnPropertyDescriptor: function (t, k) {
-        if (!host.winCross(h)) return Reflect.getOwnPropertyDescriptor(t, k);
+        if (gone) {
+          var ld = Reflect.getOwnPropertyDescriptor(last === undefined ? t : last, k);
+          if (ld) { ld.configurable = true; if ("value" in ld) ld.value = fix(ld.value); }
+          return ld;
+        }
+        if (!host.winCross(h)) return host.winDesc(h, k) || Reflect.getOwnPropertyDescriptor(t, k);
         var d = crossDesc(k);
         if (!d) throw blocked("read", k);
         return d;
       },
       ownKeys: function (t) {
-        if (!host.winCross(h)) return Reflect.ownKeys(t);
+        if (gone) return Reflect.ownKeys(last === undefined ? t : last);
+        if (!host.winCross(h)) return host.winKeys(h) || Reflect.ownKeys(t);
         return host.winFrames(h).map(function (x, i) { return String(i); }).concat(crossNames, crossSyms);
       },
-      defineProperty: function (t, k, d) { if (host.winDefine(h, k, d)) return true; throw blocked(); },
-      deleteProperty: function (t, k) { if (host.winCross(h)) throw blocked(); return host.winDelete(h, k); },
-      getPrototypeOf: function () { return null; },
+      defineProperty: function (t, k, d) { if (gone) return last !== undefined && Reflect.defineProperty(last, k, d); if (host.winDefine(h, k, d)) return true; throw blocked(); },
+      deleteProperty: function (t, k) { if (gone) return last === undefined || Reflect.deleteProperty(last, k); if (host.winCross(h)) throw blocked(); return host.winDelete(h, k); },
+      getPrototypeOf: function () { return gone ? last === undefined ? null : Reflect.getPrototypeOf(last) : host.winCross(h) ? null : host.winProto(h); },
       // (a WindowProxy's prototype can't be changed, nor it made
       // non-extensible)
       // (Chrome throws a SecurityError for both across origins; the
       // spec, and we, don't)
-      setPrototypeOf: function (t, v) { return v === null; },
+      setPrototypeOf: function (t, v) { return v === (gone || host.winCross(h) ? null : host.winProto(h)); },
       preventExtensions: function () { return false; }
     });
     winProxies.set(h, p);
@@ -10946,8 +10973,9 @@
     return p;
   }
   host.winProxyHook(winProxy);
-  Object.defineProperty(g, "parent", { get: function () { return winProxy(host.winParentOf(winSelf)) || g; }, configurable: true, enumerable: true });
-  Object.defineProperty(g, "top", { get: function () { return winProxy(host.winTopOf(winSelf)) || g; }, configurable: true, enumerable: true });
+  Object.defineProperty(g, "parent", { get: function () { return winProxy(host.winParentOf(winSelf)) || (host.winLeft(winSelf) ? null : g); }, configurable: true, enumerable: true });
+  Object.defineProperty(g, "top", { get: function () { return winProxy(host.winTopOf(winSelf)) || (host.winLeft(winSelf) ? null : g); }, configurable: false, enumerable: true });
+  Object.defineProperty(g, "closed", { get: { "get closed": function () { return host.winClosed(winSelf); } }["get closed"], set: undefined, enumerable: true, configurable: true });
   Object.defineProperty(g, "length", {
     get: function length() { return host.winFrames(winSelf).length; },
     set: function length(v) { Object.defineProperty(g, "length", { value: v, writable: true, enumerable: true, configurable: true }); },
@@ -10963,7 +10991,7 @@
   // The window that opened this one (a popup's): opener = null disowns
   // it; another value is the script's own.
   Object.defineProperty(g, "opener", {
-    get: { "get opener": function () { return winProxy(host.winOpener(winSelf)) || null; } }["get opener"],
+    get: { "get opener": function () { return winProxy(host.winOpener(this === undefined || this === g ? winSelf : host.winOf(this))) || null; } }["get opener"],
     set: { "set opener": function (v) {
       if (v === null) host.winDisown(winSelf);
       else Object.defineProperty(g, "opener", { value: v, writable: true, enumerable: true, configurable: true });
@@ -11003,7 +11031,7 @@
   var BarProp = { BarProp: function () { throw new TypeError("Illegal constructor"); } }.BarProp;
   Object.defineProperty(BarProp.prototype, "visible", { get: function visible() {
     if (!(this instanceof BarProp)) throw new TypeError("Illegal invocation");
-    return !host.winClosed(winSelf);
+    return host.winBars(winSelf);
   }, enumerable: true, configurable: true });
   Object.defineProperty(BarProp.prototype, Symbol.toStringTag, { value: "BarProp", configurable: true });
   def(g, "BarProp", BarProp);
@@ -11016,16 +11044,12 @@
   host.onFrames(function (n, names) {
     frameProps.forEach(function (k) { delete g[k]; });
     frameProps = [];
-    function add(k, get) {
-      if (Object.prototype.hasOwnProperty.call(g, k)) return;
-      for (var p = g.Window && g.Window.prototype; p; p = Object.getPrototypeOf(p)) {
-        if (Object.prototype.hasOwnProperty.call(p, k)) return; // (window.constructor isn't a frame so named)
-      }
-      Object.defineProperty(g, k, { get: get, configurable: true });
-      frameProps.push(k);
-    }
-    for (var i = 0; i < n; i++) (function (i) { add(String(i), function () { return winProxy(host.winFrames(winSelf)[i]); }); })(i);
-    names.forEach(function (name) { if (name) add(name, function () { return winProxy(host.winNamed(winSelf, name)); }); });
+    // (their names: the window's named properties, zscriptnamed.go)
+    host.winFrames(winSelf).slice(0, n).forEach(function (h, i) {
+      if (Object.prototype.hasOwnProperty.call(g, i)) return;
+      Object.defineProperty(g, i, { value: winProxy(h), writable: false, enumerable: true, configurable: true });
+      frameProps.push(String(i));
+    });
   });
   // window.open's target: _self, _parent, _top, or a browsing context
   // by its name (in this window's tree, then its group's) is navigated
@@ -11054,7 +11078,7 @@
         }
         if (name !== "") f[name] = value;
       }
-      var out = {};
+      var out = { raw: f };
       Object.keys(f).forEach(function (k) {
         var v = f[k].replace(/[A-Z]+/g, function (x) { return x.toLowerCase(); });
         if (v === "" || v === "yes" || v === "true") out[k] = true;
@@ -11065,24 +11089,45 @@
       });
       return out;
     }
+    // Whether they ask for a pop-up window: what "popup" says, or any
+    // feature without all of a browser's bars.
+    function wantsPopup(f) {
+      var n = 0;
+      for (var k in f.raw) if (k !== "noopener" && k !== "noreferrer") n++;
+      if (!n) return false;
+      if ("popup" in f.raw) return f.popup;
+      return !(f.location || f.toolbar) || !f.menubar || "resizable" in f.raw && !f.resizable || !f.scrollbars || !f.status;
+    }
+    // A size asked for (0: none; what's too small, the least).
+    function size(f, a, b) {
+      var s = f.raw[a] === undefined ? f.raw[b] : f.raw[a], m = /^[ \t\n\f\r]*([+-]?\d+)/.exec(s || "");
+      return m && +m[1] ? Math.max(1, Math.min(parseInt(m[1], 10), 1e6)) : 0;
+    }
     def(g, "open", function open(url, target, feats) {
       url = url === undefined ? "" : String(url);
       target = target === undefined ? "" : String(target);
-      var t = target.toLowerCase(), w = null;
+      var f = features(feats === undefined ? "" : feats), noopener = !!(f.noopener || f.noreferrer);
+      var t = target.toLowerCase(), w = null, back = true;
       if (t === "_self") w = g;
       else if (t === "_parent") w = g.parent;
       else if (t === "_top") w = g.top;
       else if (t !== "_blank" && t !== "") {
         if (target === g.name) w = g;
-        else { var h = host.winFind(target); if (h) w = winProxy(h); }
+        else {
+          var h = host.winFind(target);
+          if (h) {
+            if (!noopener) host.winAdopt(h);
+            w = winProxy(h);
+            back = !noopener;
+          }
+        }
       }
-      var f = feats === undefined ? {} : features(feats), noopener = !!(f.noopener || f.noreferrer);
       if (!w) {
-        var made = host.winOpen(url, t === "_blank" ? "" : target, noopener);
+        var made = host.winOpen(url, t === "_blank" ? "" : target, noopener, !!f.noreferrer, wantsPopup(f), size(f, "width", "innerwidth"), size(f, "height", "innerheight"));
         return noopener || !made ? null : winProxy(made);
       }
       if (url !== "") w.location.href = url;
-      return noopener ? null : w;
+      return back ? w : null;
     });
     Object.defineProperty(g, "open", { enumerable: true });
   })(g.open);

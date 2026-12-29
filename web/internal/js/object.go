@@ -251,6 +251,10 @@ func (o *Object) Slot(k *SlotKey) any {
 func (o *Object) ProxyTarget() *Object { return (*Object)(interp.ProxyTarget(o.raw())) }
 
 // SetSlot sets o's value for k.
+// SetTwin makes o one of the objects numbered n, which are all === each
+// other (a window's proxies and its global).
+func (o *Object) SetTwin(n uint64) { o.raw().SetTwin(n) }
+
 func (o *Object) SetSlot(k *SlotKey, v any) { o.raw().SetSlot(k, v) }
 
 // MarkError has o be an error by Error.isError (a DOMException).

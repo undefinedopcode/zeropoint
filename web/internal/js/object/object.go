@@ -137,6 +137,23 @@ func (o *Object) SetNoConstruct() { o.flags |= noCtor }
 // SetPlatform marks o a web API interface's prototype.
 func (o *Object) SetPlatform() { o.flags |= platform }
 
+// twinSlot is the slot of an object's twin number.
+type twinSlot struct{}
+
+// SetTwin makes o one of the objects numbered n, which are all === each
+// other.
+func (o *Object) SetTwin(n uint64) {
+	o.SetSlot(twinSlot{}, n)
+	o.Twin = true
+}
+
+func init() {
+	value.TwinOf = func(v value.Value) uint64 {
+		n, _ := Of(v).SlotValue(twinSlot{}).(uint64)
+		return n
+	}
+}
+
 // SetHostProxy marks o, a Proxy, the embedder's: a platform object.
 func (o *Object) SetHostProxy() { o.flags |= hostProxy }
 

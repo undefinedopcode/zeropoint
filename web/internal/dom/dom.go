@@ -337,8 +337,11 @@ type Document struct {
 	// parent and taken out of one (moved: both); AttrChanged when an
 	// element's attribute is set or removed (had: it was there before).
 	// Each after the change.
-	Inserted    func(n *Node)
-	Removed     func(n, from *Node)
+	Inserted func(n *Node)
+	Removed  func(n, from *Node)
+	// Removing, if set, is called before a node in the tree is taken out
+	// (it may change the tree itself).
+	Removing    func(n *Node)
 	AttrChanged func(n *Node, name, old string, had bool)
 	// Observe, if set, is told of each change as MutationObserver sees
 	// it, before the hooks above.
@@ -1215,6 +1218,11 @@ func (n *Node) InsertBefore(c, ref *Node) {
 func (n *Node) RemoveChild(c *Node) {
 	if c.Parent != n {
 		return
+	}
+	if d := n.doc; d != nil && d.Removing != nil {
+		if d.Removing(c); c.Parent != n {
+			return
+		}
 	}
 	sel := n.selectInserting(c)
 	n.rangesRemoving(c)

@@ -177,7 +177,7 @@ func dropStorage(dir, site string) error {
 	for k, s := range stores {
 		if of(k) {
 			// (the pages that have it go on with it, empty)
-			s.clear()
+			s.clear(nil)
 			s.Flush()
 			if s.path != "" {
 				remove(os.Remove(s.path))

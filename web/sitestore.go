@@ -219,9 +219,9 @@ func (z *Zero) storeRemove(area, item string) {
 				s = o.z.sessionFor(o.u)
 			}
 			if s != nil && item == "" {
-				s.clear()
+				s.clear(nil)
 			} else if s != nil {
-				s.remove(item)
+				s.remove(nil, item)
 			}
 		}
 		z.storeLook(area, true)

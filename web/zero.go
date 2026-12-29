@@ -773,7 +773,7 @@ func (z *Zero) doClose() {
 	z.leavePage()
 	z.leavePopups()
 	z.closeFrames(nil)
-	z.dropHandle()
+	z.windowGone()
 	z.Stop()
 	if z.cur != nil {
 		z.dropFonts(z.cur, z.viewed.ts)
@@ -2019,7 +2019,11 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 			// (in a new tab, behind this one unless Shift's held too)
 			aside := e.Button == zp.ButtonMiddle || e.Mods&(zp.ModCtrl|zp.ModSuper) != 0
 			z.behind = aside && e.Mods&zp.ModShift == 0
-			z.follow(link, aside)
+			if aside || z.linkEl == nil {
+				z.follow(link, aside)
+			} else {
+				z.followTarget(link, z.targetOf(z.linkEl))
+			}
 			z.behind = false
 		}
 		z.pressed = ""
@@ -2284,7 +2288,7 @@ func (z *Zero) doKey(e zp.WebKey) bool {
 		if f := z.focusEl; f != nil && f.IsLink() {
 			if link := z.resolve(linkHref(f)); link != "" {
 				z.linkEl = f
-				z.follow(link, false)
+				z.followTarget(link, z.targetOf(f))
 				return true
 			}
 		}

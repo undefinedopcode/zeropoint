@@ -14,6 +14,7 @@ package web
 // Several of a name are a RadioNodeList (a form's) or an HTMLCollection.
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -100,7 +101,26 @@ func (e *scriptEnv) lastNamed(o *js.Object, look func(string) js.Value) *js.Obje
 	has := func(t *js.Object, k string) (bool, bool) {
 		return true, !look(k).IsUndefined()
 	}
-	return e.hostProxy(o, get, has)
+	h := e.vm.NewObject()
+	h.SetMethod("getOwnPropertyDescriptor", 2, func(c js.Call) js.Value {
+		t, k := c.Arg(0).Object(), c.Arg(1)
+		if k.IsString() {
+			if v, ok := get(t, k.String()); ok { // (each is a property of its own)
+				d := e.vm.NewObject()
+				d.Set("value", v)
+				d.Set("writable", js.True)
+				d.Set("enumerable", js.False)
+				d.Set("configurable", js.True)
+				return d.Value()
+			}
+		}
+		v, err := e.links.reflect["getOwnPropertyDescriptor"](js.Undefined, t.Value(), k)
+		if err != nil {
+			return js.Undefined
+		}
+		return v
+	})
+	return e.hostProxyWith(h, o, get, has)
 }
 
 // htmlElementOwn are HTMLElement's own members by the spec. The engine
@@ -181,6 +201,7 @@ func (e *scriptEnv) setupNamed(wproto *js.Object) {
 	vm := e.vm
 	t := vm.NewObject()
 	t.SetProto(wproto.Proto())
+	t.DefineKey(vm.WellKnownSymbol("toStringTag").Key(), js.Str("WindowProperties"), js.Configurable)
 	wproto.SetProto(e.lastNamed(t, func(k string) js.Value {
 		return e.windowNamed(k)
 	}))
@@ -226,13 +247,21 @@ func (e *scriptEnv) setupNamed(wproto *js.Object) {
 // by its id is the element).
 func (e *scriptEnv) windowNamed(k string) js.Value {
 	ns := e.namedIdx().win[k]
-	for _, n := range ns {
-		if n.IsFrame() && n.Attr("name") == k {
-			return e.wrap(n).Object().Get("contentWindow")
+	if k != "" && len(e.z.frames) > 0 && !e.z.windowLeft() {
+		for _, f := range e.z.treeFrames() {
+			// (another origin's isn't found by a name it gave itself)
+			if f.child.winName() == k && (f.el.Attr("name") == k || e.sameOrigin(f.child)) {
+				return e.winProxyOf(f.child)
+			}
 		}
 	}
-	if len(ns) == 1 {
+	// (a frame by its name attribute alone has another now)
+	ns = slices.DeleteFunc(slices.Clone(ns), func(n *dom.Node) bool { return n.IsFrame() && n.ID() != k })
+	switch len(ns) {
+	case 0:
+		return js.Undefined
+	case 1:
 		return e.wrap(ns[0])
 	}
-	return e.named(ns, "HTMLCollection")
+	return e.live(e.d.dom.Root, "HTMLCollection", "w:"+k, false, func(*dom.Node) []*dom.Node { return e.namedIdx().win[k] })
 }

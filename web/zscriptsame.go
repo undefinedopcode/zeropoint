@@ -133,6 +133,22 @@ func (e *scriptEnv) guestOf(o *scriptEnv) {
 	o.guests = append(o.guests, e)
 }
 
+// listenersLeft is n gone to document to: what e has listening in it is
+// told of what happens there.
+func (e *scriptEnv) listenersLeft(n *dom.Node, to *dom.Document) {
+	o := e.docOwner(to)
+	if o == nil || o == e {
+		return
+	}
+	n.WalkShadow(func(x *dom.Node) bool {
+		if len(e.listeners[x]) > 0 || len(e.handlers[x]) > 0 {
+			e.guestOf(o)
+			return false
+		}
+		return true
+	})
+}
+
 // noteTarget makes e a guest of t's document's owner, if that's another
 // window.
 func (e *scriptEnv) noteTarget(t any) {
@@ -252,6 +268,10 @@ func (z *Zero) blankNow(base string, csp []*cspPolicy) {
 	z.mu.Lock()
 	z.setDoc(d)
 	d.initial, d.blank = !z.hadPage, true
+	if h := z.host; h != nil && h.parent != nil && h.parent.cur != nil {
+		d.dom.Charset = h.parent.cur.dom.Charset
+		d.referrer = h.parent.blankReferrer(frameRefPolicy(h.el, ""))
+	}
 	z.loading = false
 	// (its URL; its origin and base URL are base's)
 	if z.hist.isAt("about:blank") {

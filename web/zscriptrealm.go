@@ -368,6 +368,7 @@ func (e *scriptEnv) setupRealms(host *js.Object) {
 		if p := c.Arg(0).Object(); p != nil {
 			if x := engineOf(uint64(c.Arg(1).ToInteger())); x != nil {
 				e.links.winProxies[p] = x
+				p.SetTwin(x.winHandle())
 			}
 		}
 		return js.Undefined
@@ -391,6 +392,40 @@ func (e *scriptEnv) setupRealms(host *js.Object) {
 			return e.vm.ToValue(false)
 		}
 		return e.vm.ToValue(e.across(f, "has", f.window.Value(), keyIn(f, c.Arg(1))).Truthy())
+	})
+	// winDesc(h, key) and winKeys(h): its own property's descriptor, and
+	// its own properties' keys; winProto(h): its prototype.
+	host.SetOperation("winDesc", 0, func(c js.Call) js.Value {
+		f := e.reach(c.Arg(0))
+		if f == nil {
+			return js.Undefined
+		}
+		d := e.across(f, "getOwnPropertyDescriptor", f.window.Value(), keyIn(f, c.Arg(1))).Object()
+		if d == nil {
+			return js.Undefined
+		}
+		out := e.vm.NewObject()
+		for _, k := range []string{"value", "get", "set", "writable", "enumerable"} {
+			if d.Has(k) {
+				out.Set(k, carry(f, e, d.Get(k)))
+			}
+		}
+		out.Set("configurable", js.True) // (a proxy can't say otherwise of what its target hasn't)
+		return out.Value()
+	})
+	host.SetOperation("winKeys", 0, func(c js.Call) js.Value {
+		f := e.reach(c.Arg(0))
+		if f == nil {
+			return js.Undefined
+		}
+		return carry(f, e, e.across(f, "ownKeys", f.window.Value()))
+	})
+	host.SetOperation("winProto", 0, func(c js.Call) js.Value {
+		f := e.reach(c.Arg(0))
+		if f == nil {
+			return js.Null
+		}
+		return carry(f, e, e.across(f, "getPrototypeOf", f.window.Value()))
 	})
 	host.SetOperation("winSet", 0, func(c js.Call) js.Value {
 		f := e.reach(c.Arg(0))

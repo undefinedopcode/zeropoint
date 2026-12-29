@@ -65,7 +65,11 @@ func ctorFunc(vm *js.Runtime, f func(c js.Call) *js.Object) js.Value {
 // indices among them), ask get and has first: their ok false (or a nil
 // get or has) passes the lookup on to o, as an ordinary one.
 func (e *scriptEnv) hostProxy(o *js.Object, get func(t *js.Object, k string) (js.Value, bool), has func(t *js.Object, k string) (bool, bool)) *js.Object {
-	h := e.vm.NewObject()
+	return e.hostProxyWith(e.vm.NewObject(), o, get, has)
+}
+
+// hostProxyWith is hostProxy, with what other traps h has.
+func (e *scriptEnv) hostProxyWith(h, o *js.Object, get func(t *js.Object, k string) (js.Value, bool), has func(t *js.Object, k string) (bool, bool)) *js.Object {
 	if get != nil {
 		h.SetMethod("get", 3, func(c js.Call) js.Value {
 			t, k := c.Arg(0).Object(), c.Arg(1)

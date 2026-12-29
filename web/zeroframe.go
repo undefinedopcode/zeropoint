@@ -781,23 +781,15 @@ func (z *Zero) frameState(f *zframe) {
 
 // closeFrames closes the frames whose iframes aren't in keep.
 func (z *Zero) closeFrames(keep map[*dom.Node]bool) {
+	z.closeLeft()
 	for n, f := range z.frames {
 		if keep[n] {
 			continue
 		}
-		if z.frameOver == f {
-			z.frameOver = nil
-		}
-		if z.frameHeld == f {
-			z.frameHeld = nil
-		}
-		if z.frameFocus == f {
-			z.frameFocus = nil
-		}
 		f.child.leavePage()
 		f.child.closeFrames(nil)
 		f.child.Close()
-		delete(z.frames, n)
+		z.dropFrame(f)
 	}
 }
 

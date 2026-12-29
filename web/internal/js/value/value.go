@@ -48,7 +48,19 @@ const (
 // its pointer.
 type Header struct {
 	Kind Kind
+	// Twin: an object that's the same as others of its twin number (a
+	// window, as each of its realms and the scripts of others have it).
+	Twin bool
 }
+
+// TwinOf is a twin object's number (package object's).
+var TwinOf func(v Value) uint64
+
+// IsTwin reports whether v is an object with twins.
+func (v Value) IsTwin() bool { return v.HeapKind() == KindObject && (*Header)(v.ref).Twin }
+
+// SameTwins reports whether a and b are one object's twins.
+func SameTwins(a, b Value) bool { return a.IsTwin() && b.IsTwin() && TwinOf(a) == TwinOf(b) }
 
 // The sentinels: only their addresses matter. They're one array, so
 // whether a pointer is one is a single range check (IsHeap).
@@ -129,7 +141,7 @@ func (v Value) Pointer() unsafe.Pointer { return v.ref }
 // IsHeap reports whether v is a heap value (a string, symbol, BigInt,
 // object or accessor).
 func (v Value) IsHeap() bool {
-	return v.ref != nil && uintptr(v.ref)-uintptr(unsafe.Pointer(&sentinels)) >= uintptr(len(sentinels))
+	return v.ref != nil && uintptr(v.ref)-uintptr(unsafe.Pointer(&sentinels)) >= unsafe.Sizeof(sentinels)
 }
 
 // HeapKind is v's kind when v is a heap value, else 0 (KindUndefined).

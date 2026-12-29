@@ -133,3 +133,51 @@ func TestPopupThreadGoes(t *testing.T) {
 		}
 	}
 }
+
+// A link's new window, with no opener, doesn't wait for the page it's
+// from: seen or not, it runs while that one's busy.
+func TestLinkWindowThread(t *testing.T) {
+	s := &site{pages: map[string]string{
+		"https://p.test/": `<!doctype html><title>x</title><body style="margin:0"><a id=l href=/b target=_blank style="display:block;height:100px">go</a><script>
+function busy(ms) { for (var e = performance.now() + ms; performance.now() < e;); }</script>`,
+		"https://p.test/b": `<!doctype html><title>B</title><p id=p>new</p><script>
+var m = 0; setInterval(() => { m++; p.textContent = m; document.title = "B " + Math.min(m, 9) + " " + opener + " " + document.referrer + " " + innerWidth; }, 1);</script>`,
+	}}
+	w := openThreadWindow(t, s)
+	w.z.Load("https://p.test/")
+	w.until(t, 5*time.Second, "loaded", func() bool { return len(w.l.Glyphs) > 0 })
+	for _, seen := range []bool{false, true} {
+		for _, a := range []zp.WebPointerAction{zp.WebMove, zp.WebPress, zp.WebRelease} {
+			w.z.Pointer(zp.WebPointer{Action: a, X: 10, Y: 20})
+		}
+		var p *Zero
+		w.until(t, 5*time.Second, "opened", func() bool {
+			for _, ev := range w.state.Effects {
+				if o, ok := ev.(zp.WebOpenRequested); ok {
+					p, _ = o.Page.(*Zero)
+				}
+			}
+			w.state.Effects = nil
+			return p != nil
+		})
+		run := func(until func() bool) { w.until(t, 10*time.Second, "run", until) }
+		if seen {
+			pw := &threadWindow{z: p, wakes: make(chan struct{}, 1)}
+			p.Notify(func() {
+				select {
+				case pw.wakes <- struct{}{}:
+				default:
+				}
+			})
+			p.Resize(400, 300, 1)
+			run = func(until func() bool) { pw.until(t, 10*time.Second, "run", until) }
+		}
+		go w.z.ConsoleEval(`busy(1500)`)
+		t0 := time.Now()
+		run(func() bool { return strings.HasPrefix(p.Status().Title, "B 9 null https://p.test/ ") })
+		if d := time.Since(t0); seen && d > 1400*time.Millisecond {
+			t.Errorf("it waited %v for its opener", d)
+		}
+		p.Close()
+	}
+}
