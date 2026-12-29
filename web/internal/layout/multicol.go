@@ -30,6 +30,7 @@ type columns struct {
 	// rows are the gaps between rows of columns (column-wrap), from the
 	// box's top.
 	rows [][2]float32
+	full bool // its columns are filled, one after the other, however many
 }
 
 // piece is part of a multicol box's content, from start (as laid out in
@@ -38,6 +39,32 @@ type columns struct {
 type piece struct {
 	start, x, out float32
 	span          *Box // it's this box's, spanning the columns: none of what it's in shows
+	// If what's in it goes on in the next column: where it stops, and
+	// where its column ends. The boxes that go on fill it to there.
+	stop, low float32
+	added     bool // it's for what's placed past the end of the rest (goOnTo)
+}
+
+// tailed says whether there's room left in p's column under where it stops.
+func (p piece) tailed() bool { return p.low > p.stop+0.01 }
+
+// goOn notes where the pieces stop that go on in the next column.
+func (cs *columns) goOn(bk *breaks) {
+	for i, s := range cs.sets {
+		for k := s.first; k < s.first+s.n && k+1 < len(cs.pieces); k++ {
+			if k+1 == s.first+s.n && (i+1 == len(cs.sets) || cs.sets[i+1].apart || cs.sets[i+1].first != k+1) {
+				break
+			}
+			p, next := &cs.pieces[k], cs.pieces[k+1].start
+			p.stop = next
+			for _, g := range bk.gaps {
+				if abs(g.b-next) < 0.01 {
+					p.stop = max(p.start, min(p.stop, g.a))
+				}
+			}
+			p.low = p.start + min(s.used, s.h)
+		}
+	}
 }
 
 // colSet is a set of columns between spanners: pieces first to first+n,
@@ -45,7 +72,8 @@ type piece struct {
 type colSet struct {
 	first, n int
 	top, h   float32
-	apart    bool // it's not just after the row before: there's a spanner between
+	apart    bool    // it's not just after the row before: there's a spanner between
+	used     float32 // how tall its columns were made for what's in them (<= h)
 }
 
 // spanner says whether c, in a multicol box, spans its columns.
@@ -139,8 +167,8 @@ func anythingIn(b *Box, oy, from, to float32, abs bool) bool {
 	return false
 }
 
-// lowest is how far down what's in b, at oy, goes: b's children, and
-// what's in those that something in spans.
+// lowest is how far down what's in b, at oy, goes: its children, and what
+// overflows them that breaks.
 func lowest(b *Box, oy float32, abs bool) float32 {
 	low := float32(-1e6)
 	for _, c := range b.Children {
@@ -148,10 +176,15 @@ func lowest(b *Box, oy float32, abs bool) float32 {
 			continue
 		}
 		low = max(low, oy+c.Y+c.H)
-		if c.spanned && c.cols == nil {
+		if splits(c) && c.Style.OverflowY == "visible" {
 			in := oy
 			if !abs {
 				in += c.Y
+			}
+			for _, ln := range c.Lines {
+				if !ln.Empty {
+					low = max(low, in+ln.Y+ln.H)
+				}
 			}
 			low = max(low, lowest(c, in, abs))
 		}
@@ -196,8 +229,9 @@ type breaks struct {
 	mono, gaps []span
 	forced     []float32
 	paras      []para
-	bad        bool // a break leaves too few lines before it, since this was reset
-	abs        bool // boxes and lines are where they are in the page
+	soft       []span // what isn't broken if it fits in a column (break-inside: avoid)
+	bad        bool   // a break leaves too few lines before it, since this was reset
+	abs        bool   // boxes and lines are where they are in the page
 	// trim is how much of a line's over and under what's trimmed at a
 	// column's ends (text-box-trim), nil for none.
 	trim func(b *Box, ln *Line) (over, under float32)
@@ -260,9 +294,14 @@ func splits(c *Box) bool {
 	if len(c.Children) == 1 && c.Children[0].vwrap {
 		return false // (its lines go the other way)
 	}
-	return c.Kind == Block && c.Replaced == nil && !isFlex(c) && !isGrid(c) && !isTable(c) && c.cols == nil &&
-		s.OverflowX == "visible" && s.OverflowY == "visible" && s.Breaks.Inside != "avoid" && s.Breaks.Inside != "avoid-column" &&
-		!sizeContained(s)
+	return c.Kind == Block && c.Replaced == nil && c.cols == nil && (s.OverflowX == "visible" || s.OverflowX == "clip") &&
+		(s.OverflowY == "visible" || s.OverflowY == "clip") && !sizeContained(s)
+}
+
+// beside says whether b's children are laid out in some way other than one
+// below the other (or b's rows, or cells).
+func beside(b *Box) bool {
+	return isFlex(b) || isGrid(b) || isTable(b) || rowish(dk(b))
 }
 
 // sizeContained says whether a box has size containment (which makes it
@@ -299,9 +338,13 @@ func (bk *breaks) add(b *Box, oy float32) {
 	if len(ls) > 1 && (pa.orphans > 1 || pa.widows > 1) {
 		bk.paras = append(bk.paras, pa)
 	}
+	if beside(b) {
+		bk.addBeside(b, oy)
+		return
+	}
 	bk.inlineFloats(b, oy)
 	var prev *Box
-	beside := float32(-1e6) // how far down floats since prev go
+	floated := float32(-1e6) // how far down floats since prev go
 	for _, c := range b.Children {
 		if c.Kind != Block || isAbs(c) || c.legend {
 			continue
@@ -313,13 +356,13 @@ func (bk *breaks) add(b *Box, oy float32) {
 		}
 		if isFloat(c) {
 			bk.float(c, oy, y)
-			beside = max(beside, y+c.H+max(0, c.M[2]))
+			floated = max(floated, y+c.H+max(0, c.M[2]))
 			continue
 		}
 		if prev != nil {
 			pb := oy + prev.Y + prev.H
-			if beside > pb { // (floats between them aren't cut off)
-				pb = min(beside, y)
+			if floated > pb { // (floats between them aren't cut off)
+				pb = min(floated, y)
 			}
 			switch {
 			case forcedBreak(c.Style.Breaks.Before) || forcedBreak(prev.Style.Breaks.After):
@@ -332,7 +375,30 @@ func (bk *breaks) add(b *Box, oy float32) {
 			}
 		}
 		bk.inside(c, oy, y)
-		prev, beside = c, -1e6
+		prev, floated = c, -1e6
+	}
+}
+
+// addBeside is add for b whose children may be beside each other: where one
+// can't break, none does.
+func (bk *breaks) addBeside(b *Box, oy float32) {
+	low, after := float32(-1e6), false // how far down those so far go, and whether there's to be a break after them
+	for _, c := range b.Children {
+		if c.Kind != Block || isAbs(c) {
+			continue
+		}
+		y := oy + c.Y
+		if low > -1e6 && y >= low-0.01 {
+			if after || forcedBreak(c.Style.Breaks.Before) {
+				bk.forced = append(bk.forced, y)
+			} else if avoidBreak(c.Style.Breaks.Before) {
+				bk.mono = append(bk.mono, span{low - 1, y + 1})
+			}
+			after = false
+		}
+		low = max(low, y+c.H)
+		after = after || forcedBreak(c.Style.Breaks.After)
+		bk.inside(c, oy, y)
 	}
 }
 
@@ -369,6 +435,9 @@ func (bk *breaks) inside(c *Box, oy, y float32) {
 	if !splits(c) {
 		bk.mono = append(bk.mono, span{y, y + c.H})
 		return
+	}
+	if avoidBreak(c.Style.Breaks.Inside) {
+		bk.soft = append(bk.soft, span{y, y + c.H})
 	}
 	// Not inside its borders and padding, nor between them and what's in
 	// it.
@@ -430,6 +499,15 @@ func (bk *breaks) at(cur, h, end float32) (stop, next float32) {
 			to, b := bk.paras[i].cut(cur, y)
 			if bad = bad || b; abs(to-y) > eps {
 				y, moved = to, true
+			}
+		}
+		for _, m := range bk.soft {
+			if m.a < y-eps && y < m.b-eps {
+				if m.a > cur+eps {
+					y, moved = m.a, true
+				} else {
+					bad = true
+				}
 			}
 		}
 		if !moved {
@@ -512,7 +590,7 @@ func (cs *columns) highest(b *Box) {
 		for _, c := range x.Children {
 			switch {
 			case c.Kind != Block || outOfFlow(c) || c.legend || spanner(c):
-			case splits(c):
+			case splits(c) && !beside(c):
 				walk(c, y+c.Y)
 			case c.Baseline >= 0:
 				note(y+c.Y, y+c.Y+c.Baseline)
@@ -582,6 +660,7 @@ func balance(b *Box, flowH, ownH float32, n int, cw, gap float32, room func(y fl
 	}
 	// set balances the content from start to end into n columns (or
 	// fills them ownH tall), giving where they start and their height.
+	used := float32(0) // how tall the last ones were made
 	set := func(start, end, ownH float32, final bool) ([]float32, float32) {
 		flowH := end - start
 		var h float32
@@ -611,6 +690,9 @@ func balance(b *Box, flowH, ownH float32, n int, cw, gap float32, room func(y fl
 			}
 		}
 		starts, most := fill(start, end, h)
+		if used = most; even || b.Style.Multicol.Fill == "auto" && final {
+			used = max(most, h)
+		}
 		if ownH >= 0 && final {
 			most = ownH
 		} else if even {
@@ -623,13 +705,13 @@ func balance(b *Box, flowH, ownH float32, n int, cw, gap float32, room func(y fl
 		cs.count = n // (else as many as are used)
 	}
 	// Right to left, the first column's on the right.
-	colAt := func(k int) float32 { return float32(k) * (cw + gap) }
 	if b.Style.Direction == "rtl" {
 		cs.rtl, cs.right = true, b.W-b.B[1]-b.B[3]-b.P[1]-b.P[3]
-		colAt = func(k int) float32 { return cs.right - cw - float32(k)*(cw+gap) }
 	}
+	colAt := cs.at
 	b.cols = cs
 	rowH, wrap := columnRows(b, ownH)
+	cs.full = !wrap && (ownH >= 0 || rowH >= 0) && b.Style.Multicol.Fill == "auto" && room == nil
 	if rowH >= 0 && !wrap && room == nil && (ownH < 0 || rowH < ownH) {
 		ownH = rowH
 	}
@@ -641,10 +723,11 @@ func balance(b *Box, flowH, ownH float32, n int, cw, gap float32, room func(y fl
 	if len(sps) == 0 && room == nil {
 		starts, most := set(top, end, ownH, true)
 		for k, st := range starts {
-			cs.pieces = append(cs.pieces, piece{st, colAt(k), top, nil})
+			cs.pieces = append(cs.pieces, piece{st, colAt(k), top, nil, 0, 0, false})
 		}
 		cs.h = most
-		cs.sets = []colSet{{0, len(starts), top, most, false}}
+		cs.sets = []colSet{{0, len(starts), top, most, false, used}}
+		cs.goOn(&bk)
 		b.gaps = columnGaps(b)
 		return most
 	}
@@ -687,9 +770,9 @@ func balance(b *Box, flowH, ownH float32, n int, cw, gap float32, room func(y fl
 			}
 			// The sheet's filled, and the rest goes on to the next.
 			k := min(n, len(ss))
-			cs.sets = append(cs.sets, colSet{len(cs.pieces), k, out, m, true})
+			cs.sets = append(cs.sets, colSet{len(cs.pieces), k, out, m, true, m})
 			for i, st := range ss[:k] {
-				cs.pieces = append(cs.pieces, piece{st, colAt(i), out, nil})
+				cs.pieces = append(cs.pieces, piece{st, colAt(i), out, nil, 0, 0, false})
 			}
 			if k == len(ss) {
 				out += m
@@ -699,9 +782,9 @@ func balance(b *Box, flowH, ownH float32, n int, cw, gap float32, room func(y fl
 			starts, most = set(first, last, -1, false)
 			try = -1
 		}
-		cs.sets = append(cs.sets, colSet{len(cs.pieces), len(starts), out, most, true})
+		cs.sets = append(cs.sets, colSet{len(cs.pieces), len(starts), out, most, true, used})
 		for k, st := range starts {
-			cs.pieces = append(cs.pieces, piece{st, colAt(k), out, nil})
+			cs.pieces = append(cs.pieces, piece{st, colAt(k), out, nil, 0, 0, false})
 		}
 		if cs.h == 0 {
 			cs.h = most
@@ -716,12 +799,13 @@ func balance(b *Box, flowH, ownH float32, n int, cw, gap float32, room func(y fl
 				out = next
 			}
 		}
-		cs.pieces = append(cs.pieces, piece{at, 0, out, sp.b})
+		cs.pieces = append(cs.pieces, piece{at, 0, out, sp.b, 0, 0, false})
 		out += h
 		from = sp.to()
 	}
 	final = true
 	addSet(max(end, from), 0)
+	cs.goOn(&bk)
 	b.gaps = columnGaps(b)
 	return out - top
 }
@@ -794,6 +878,7 @@ func (cs *columns) inRows(b *Box, bk *breaks, sps []spanAt, top, end, oy, rowH, 
 		for range 10000 {
 			h := room()
 			starts, most := fill(first, last, h)
+			used := h
 			more := len(starts) > n
 			stop := last
 			if more {
@@ -801,15 +886,18 @@ func (cs *columns) inRows(b *Box, bk *breaks, sps []spanAt, top, end, oy, rowH, 
 			}
 			if (!more || rowH < 0) && (!auto || to < end) { // (before a spanner, always)
 				starts, most = bk.evenly(fill, first, stop, h, n)
+				used = most
+			} else if more && !auto && bk.allForced(starts[1:n+1]) {
+				_, used = fill(first, stop, h) // (it's as tall as what's in it, then)
 			}
 			tall := h
 			if rowH < 0 {
 				tall = most
 			}
 			k := min(n, len(starts))
-			cs.sets = append(cs.sets, colSet{len(cs.pieces), k, at, tall, apart})
+			cs.sets = append(cs.sets, colSet{len(cs.pieces), k, at, tall, apart, min(used, tall)})
 			for i, st := range starts[:k] {
-				cs.pieces = append(cs.pieces, piece{st, colAt(i), at, nil})
+				cs.pieces = append(cs.pieces, piece{st, colAt(i), at, nil, 0, 0, false})
 			}
 			apart = false
 			if cs.h == 0 {
@@ -843,7 +931,7 @@ func (cs *columns) inRows(b *Box, bk *breaks, sps []spanAt, top, end, oy, rowH, 
 			s := &cs.sets[sets-1]
 			s.h = at - s.top
 		}
-		cs.pieces = append(cs.pieces, piece{start, 0, at, sp.b})
+		cs.pieces = append(cs.pieces, piece{start, 0, at, sp.b, 0, 0, false})
 		at += tall
 		low = max(low, at)
 		from, apart = sp.to(), true
@@ -853,6 +941,7 @@ func (cs *columns) inRows(b *Box, bk *breaks, sps []spanAt, top, end, oy, rowH, 
 	if rowH >= 0 {
 		low = max(low, row+rowH)
 	}
+	cs.goOn(bk)
 	b.gaps = columnGaps(b)
 	return low - top
 }
@@ -916,12 +1005,22 @@ func (pt *painter) inColumnsOf(b, c *Box, f func()) {
 		}
 		if k+1 < len(cs.pieces) {
 			y1 = b.Y + cs.pieces[k+1].start
+			if p.low > 0 {
+				y1 = min(y1, b.Y+max(p.stop, p.low))
+			}
 		}
 		pt.dx, pt.dy = dx+p.x, dy+p.out-st
 		pt.pushClip(-far, y0, 2*far, y1-y0)
 		pt.span = p.span
 		f()
 		pt.popClip()
+		if p.tailed() && pt.hit == nil && !pt.ink && pt.tail == nil {
+			pt.tail = &tail{b.Y + p.stop, p.low - p.stop}
+			pt.pushClip(-far, b.Y+p.stop, 2*far, p.low-p.stop)
+			f()
+			pt.popClip()
+			pt.tail = nil
+		}
 	}
 	pt.span = was
 	pt.dx, pt.dy = dx, dy
@@ -1037,7 +1136,7 @@ func (cs *columns) flip(b *Box) {
 		if k+1 < n {
 			start = b.H - cs.pieces[k+1].start
 		}
-		out[n-1-k] = piece{start, p.x, start + p.start - p.out, p.span}
+		out[n-1-k] = piece{start, p.x, start + p.start - p.out, p.span, 0, 0, false}
 	}
 	cs.pieces = out
 	for i, s := range cs.sets {
@@ -1060,6 +1159,20 @@ func (cs *columns) flip(b *Box) {
 		g := &b.gaps.gaps[1][i]
 		g.from, g.to = b.H-g.to, b.H-g.from
 	}
+}
+
+// tail is what's under where the content of a column stops, h tall: only
+// what goes on in the next one is painted there.
+type tail struct{ y, h float32 }
+
+// long is b as it's painted there: nil if it doesn't go on.
+func (t *tail) long(b *Box) *Box {
+	if b.Y > t.y-0.01 || b.Y+b.H < t.y+0.01 || !splits(b) {
+		return nil
+	}
+	c := *b
+	c.H += t.h
+	return &c
 }
 
 // parted is ps with the boxes that go on from one column to the next cut
@@ -1118,7 +1231,8 @@ func (cs *columns) cut(b *Box, q part) []part {
 		part.y, part.h = y, 0
 		out = append(out, part)
 	}
-	bare := false // there's been nothing of it since what's in it spans
+	bare := false      // there's been nothing of it since what's in it spans
+	low := float32(-1) // how far down what overflows it goes, once asked
 	for k, p := range cs.pieces {
 		if p.span != nil {
 			if within(q.b, p.span) {
@@ -1146,10 +1260,24 @@ func (cs *columns) cut(b *Box, q part) []part {
 		}
 		y0, y1 := max(q.y, from), min(q.y+q.h, to)
 		if y1 < y0-eps || y1 <= y0+eps && !(q.h <= eps && q.y >= from-eps && q.y < to-eps) {
+			if len(out) > 0 && !bare && q.b.X == q.x && q.b.Y == q.y {
+				if low < 0 {
+					low = bottomOf(q.b)
+				}
+				if low > from+eps {
+					at(from) // (what overflows it goes on, and it with that)
+				}
+			}
 			continue
 		}
 		part := q
 		part.y, part.h = y0, max(0, y1-y0)
+		if p.low > 0 && q.b.X == q.x && q.y+q.h > b.Y+p.stop+eps && splits(q.b) {
+			if q.y >= b.Y+p.stop-eps {
+				continue // (it's in the next one)
+			}
+			part.h = max(0, b.Y+max(p.low, p.stop)-y0)
+		}
 		out = append(out, part)
 		bare = false
 	}
@@ -1168,4 +1296,103 @@ func (bk *breaks) fits(fill func(start, end, h float32) ([]float32, float32), st
 	bk.bad = false
 	s, _ := fill(start, end, h)
 	return len(s) <= n && !bk.bad
+}
+
+// at is how far across column k is.
+func (cs *columns) at(k int) float32 {
+	if cs.rtl {
+		return cs.right - cs.w - float32(k)*(cs.w+cs.gap)
+	}
+	return float32(k) * (cs.w + cs.gap)
+}
+
+// moreColumns gives multicol boxes the columns that placed boxes in them,
+// abs, take past the end of the rest.
+func moreColumns(abs []*Box) {
+	in := map[*Box][]*Box{}
+	ends := map[*Box]float32{} // how far down in the page they show
+	for _, c := range abs {
+		end := float32(1e7)
+		for b := c; b != nil; {
+			up := Holder(b)
+			if up == nil {
+				break
+			}
+			if up.cols != nil && inColumn(up, b) {
+				if up.cols.full {
+					in[up] = append(in[up], c)
+					ends[c] = end
+				}
+				break
+			}
+			if up.Kind != Inline && up.Style != nil && up.Style.OverflowY != "visible" {
+				end = min(end, up.Y+up.H)
+			}
+			b = up
+		}
+	}
+	for m, abs := range in {
+		m.cols.goOnTo(m, abs, ends)
+	}
+}
+
+func (cs *columns) goOnTo(m *Box, abs []*Box, ends map[*Box]float32) {
+	n := len(cs.pieces)
+	for n > 1 && cs.pieces[n-1].added {
+		n--
+	}
+	if n == 0 || len(cs.sets) == 0 {
+		return
+	}
+	s := &cs.sets[len(cs.sets)-1]
+	s.n -= len(cs.pieces) - n
+	cs.pieces = cs.pieces[:n]
+	if s.first+s.n != n || s.used < 1 {
+		return // (a spanner's last)
+	}
+	bk, low := breaks{abs: true}, float32(0)
+	for _, c := range abs {
+		bk.inside(c, -m.Y, c.Y-m.Y)
+		low = max(low, min(bottomOf(c), ends[c])-m.Y)
+	}
+	bk.merge()
+	last := cs.pieces[n-1]
+	for len(cs.pieces) < 1000 {
+		_, next := bk.at(last.start, s.used, low)
+		if next <= last.start {
+			break
+		}
+		last = piece{start: next, x: cs.at(s.n), out: last.out, added: true}
+		cs.pieces = append(cs.pieces, last)
+		s.n++
+	}
+	if len(cs.pieces) > n {
+		cs.goOn(&bk)
+		m.gaps = columnGaps(m)
+	}
+}
+
+// bottomOf is how far down c goes in the page, with what overflows it that
+// breaks.
+func bottomOf(c *Box) float32 {
+	low := c.Y + c.H
+	if splits(c) && c.Style.OverflowY == "visible" {
+		low = max(low, lowest(c, 0, true))
+		for _, ln := range c.Lines {
+			if !ln.Empty {
+				low = max(low, ln.Y+ln.H)
+			}
+		}
+	}
+	return low
+}
+
+// allForced says whether the breaks at ys are all forced ones.
+func (bk *breaks) allForced(ys []float32) bool {
+	for _, y := range ys {
+		if !slices.ContainsFunc(bk.forced, func(f float32) bool { return abs(f-y) < 0.01 }) {
+			return false
+		}
+	}
+	return true
 }

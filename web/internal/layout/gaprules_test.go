@@ -92,3 +92,34 @@ func TestNestedSpanner(t *testing.T) {
 		}
 	}
 }
+
+// Grids, flexboxes and what overflows a box go on in the next column, and
+// what goes on fills its column.
+func TestColumnsBreak(t *testing.T) {
+	const m = ruled + `<style>#m{width:320px;columns:3;column-gap:10px;column-fill:auto;height:50px}</style><div id=m>`
+	for _, c := range []struct {
+		name, html string
+		want       [][4]float32
+	}{
+		{"grid", `<div id=w style="display:grid"><p style="margin:0;height:30px"></p><p style="margin:0;height:40px"></p></div>`,
+			[][4]float32{{0, 0, 100, 50}, {110, 0, 100, 20}}},
+		{"avoid", `<div id=w><p style="margin:0;height:30px"></p><p style="margin:0;height:40px;break-inside:avoid"></p></div>`,
+			[][4]float32{{0, 0, 100, 50}, {110, 0, 100, 40}}},
+		{"overflow", `<div style="height:10px"><div id=w style="height:70px"></div></div>`,
+			[][4]float32{{0, 0, 100, 50}, {110, 0, 100, 20}}},
+		{"placed", `<div style="position:relative;height:10px"><div id=w style="position:absolute;top:0;width:20px;height:70px"></div></div>`,
+			[][4]float32{{0, 0, 20, 50}, {110, 0, 20, 20}}},
+	} {
+		p, doc := lay(t, m+c.html, 400)
+		rs := p.document().Boxes(doc.ByID("w"))
+		if len(rs) != len(c.want) {
+			t.Errorf("%s: %v, want %v", c.name, rs, c.want)
+			continue
+		}
+		for i := range rs {
+			if rs[i] != c.want[i] {
+				t.Errorf("%s: part %d is %v, want %v", c.name, i, rs[i], c.want[i])
+			}
+		}
+	}
+}

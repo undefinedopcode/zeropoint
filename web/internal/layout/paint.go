@@ -24,7 +24,8 @@ import (
 // descendants and positive z-index children. It draws in a zp.Painter, or
 // (hit set) finds what's topmost at a point.
 type painter struct {
-	follows int // how deep in follow
+	follows int   // how deep in follow
+	tail    *tail // under a column's content
 	// span is the box whose piece of its columns is being painted: what
 	// it's in goes round it, and isn't (nil: none).
 	span *Box
@@ -1277,6 +1278,11 @@ func (pt *painter) own(b *Box) {
 	if b.Style.Hidden() || pt.span != nil && b != pt.span && within(pt.span, b) {
 		return
 	}
+	if pt.tail != nil {
+		if b = pt.tail.long(b); b == nil {
+			return
+		}
+	}
 	if b.Node != nil && !b.Anonymous {
 		pt.record(b.X, b.Y, b.W, b.H, b.Node, b)
 		pt.recordSVG(b)
@@ -1330,7 +1336,7 @@ func (pt *painter) own(b *Box) {
 	if !plain {
 		pt.shadows(x, y, w, h, b, true)
 	}
-	if b.Style.Outlined() {
+	if b.Style.Outlined() && pt.tail == nil {
 		rects := [][4]float32{{x, y, w, h}}
 		if b.Style.Outline.Style == "auto" {
 			rects = pt.within(rects, b)
@@ -1566,6 +1572,9 @@ func overflows(b *Box) bool {
 
 // lines paints a block's line boxes.
 func (pt *painter) lines(b *Box) {
+	if pt.tail != nil {
+		return
+	}
 	if skips(b) {
 		return
 	}

@@ -318,6 +318,9 @@ func (l *Layout) positioned(p *Page) {
 		cx, cy, cw, ch := cbRect(b, p.W, p.H)
 		l.absolute(b, cx, cy, max(0, cw), max(0, ch))
 	}
+	if len(abs) > 0 {
+		moreColumns(abs)
+	}
 }
 
 // absolute lays out an absolutely positioned box in a containing block
