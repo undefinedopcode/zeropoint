@@ -7594,6 +7594,152 @@ commands.insertorderedlist = {
 };
 
 //@}
+// chromeParagraph starts a new paragraph at the caret as Chrome does, whose
+// ways aren't the specification's: text that's in no block but the editing
+// host keeps being so, only what's after the caret goes in a new block;
+// any block is split in two alike, all attributes kept; a table cell's or a
+// form's text has a <br>; and an empty line has the formatting of the one
+// it's made from. false: there's nothing of its own to do (an empty list
+// item, a <pre>).
+function chromeParagraph() {
+    var r = getActiveRange(), n = r.startContainer, o = r.startOffset;
+    if (/^(BR|EMBED|HR|IMG|INPUT|WBR)$/.test(n.tagName) && n.parentNode) { o = getNodeIndex(n); n = n.parentNode; } // (nothing's in it)
+    var root = isEditingHost(n) ? n : getEditingHostOf(n);
+    if (!root) return false;
+    var el = n.nodeType == Node.ELEMENT_NODE ? n : n.parentNode, block = el;
+    function isBlock(x) {
+        if (x.nodeType != Node.ELEMENT_NODE) return false;
+        var d = getComputedStyle(x).display;
+        return d != "none" && d != "contents" && !/^inline|^ruby/.test(d);
+    }
+    while (block != root && !isBlock(block)) block = block.parentNode;
+    if (/^(PRE|LISTING|XMP)$/.test(block.tagName) && block != root) return false;
+    if (block != root && (/^(TD|TH|FORM|CAPTION)$/.test(block.tagName))) {
+        commands.insertlinebreak.action();
+        return true;
+    }
+    // A paragraph in a list item: the item's what's split.
+    if (block != root && /^(P|DIV)$/.test(block.tagName)) {
+        for (var up = block.parentNode; up != root && up.nodeType == Node.ELEMENT_NODE; up = up.parentNode) {
+            if (/^(LI|DT|DD)$/.test(up.tagName)) { block = up; break; }
+            if (!/^(P|DIV)$/.test(up.tagName)) break;
+        }
+    }
+    if (block.tagName == "LI" && block != root && !shown(block.firstChild, null, "nextSibling", true)) return false;
+
+    // shown is the first of x and its siblings that way that's to be seen
+    // (br: not counting a <br>), or null.
+    function shown(x, end, way, noBr) {
+        for (; x && x != end; x = x[way]) {
+            if (x.nodeType == Node.TEXT_NODE) {
+                var ws = getComputedStyle(x.parentNode).whiteSpace;
+                if (/^(pre|pre-wrap|break-spaces)$/.test(ws) ? x.data : /[^ \t\n\r\f]/.test(x.data)) return x;
+            } else if (x.nodeType == Node.ELEMENT_NODE) {
+                if (noBr && x.tagName == "BR") continue;
+                if (/^(BR|IMG|HR|INPUT|BUTTON|SELECT|TEXTAREA|VIDEO|AUDIO|CANVAS|IFRAME|OBJECT|EMBED|TABLE|SVG)$/i.test(x.tagName) || isBlock(x) || shown(x.firstChild, null, "nextSibling", noBr)) return x;
+            }
+        }
+        return null;
+    }
+    function brs(x) {
+        for (var c = 0; x; x = x.nextSibling) {
+            if (x.nodeType == Node.ELEMENT_NODE) c += x.tagName == "BR" ? 1 : x.getElementsByTagName("br").length;
+        }
+        return c;
+    }
+    // The formatting round the caret, for a line with nothing in it: its
+    // elements up to block, but for links.
+    function formatting() {
+        var top = null, at = null;
+        for (var x = el; x != block; x = x.parentNode) {
+            if (x.tagName == "A") continue;
+            var c = x.cloneNode(false);
+            c.removeAttribute("id");
+            if (top) c.appendChild(top); else at = c;
+            top = c;
+        }
+        var br = document.createElement("br");
+        if (at) at.appendChild(br); else top = br;
+        return top;
+    }
+    var nest = block == root, node = n, offset = o;
+    // The caret out of the elements it's at the edge of, up to block.
+    var before = null, after = null, split = false;
+    if (n.nodeType == Node.TEXT_NODE) {
+        var text = n.data, pre = /^(pre|pre-wrap|break-spaces)$/.test(getComputedStyle(el).whiteSpace);
+        if (!pre) {
+            // Spaces at the ends of the lines made would be dropped.
+            var a = text.slice(0, o), b = text.slice(o);
+            if (b && /[^ \t\n\r\f]/.test(b)) {
+                if (/[^ \t\n\r\f][ \t\n\r\f]$/.test(a)) n.replaceData(o - 1, 1, "\xa0");
+                if (/^[ \t\n\r\f][^ \t\n\r\f]/.test(b)) n.replaceData(o, 1, "\xa0");
+            }
+        }
+        var none = pre ? /^$/ : /^[ \t\n\r\f]*$/;
+        if (none.test(n.data.slice(0, o))) { after = n; before = n.previousSibling; node = n.parentNode; offset = getNodeIndex(n); }
+        else if (none.test(n.data.slice(o))) { before = n; after = n.nextSibling; node = n.parentNode; offset = getNodeIndex(n) + 1; }
+        else split = true;
+    } else { before = n.childNodes[o - 1] || null; after = n.childNodes[o] || null; }
+    if (!split) {
+        while (node != block) {
+            if (!shown(before, null, "previousSibling")) { after = node; before = node.previousSibling; offset = getNodeIndex(node); }
+            else if (!shown(after, null, "nextSibling")) { before = node; after = node.nextSibling; offset = getNodeIndex(node) + 1; }
+            else break;
+            node = node.parentNode;
+        }
+    }
+    // (mid: text's to be seen either side, in what's split with it)
+    var mid = {nodeType: Node.TEXT_NODE},
+        prev = split || node != block ? mid : shown(before, null, "previousSibling"),
+        next = split || node != block ? mid : shown(after, null, "nextSibling");
+    // (a <br> that's last only holds its line open)
+    var atEnd = !next || next != mid && !shown(after, null, "nextSibling", true) && brs(after) < 2, atStart = !prev || isBlock(prev);
+    var name = nest || atEnd && /^H[1-6]$/.test(block.tagName) ? defaultSingleLineContainerName : "";
+    var made = name ? document.createElement(name) : block.cloneNode(false);
+
+    if (atEnd) {
+        made.appendChild(formatting());
+        if (nest) {
+            if (!prev && !next) {
+                var first = document.createElement(name);
+                first.appendChild(document.createElement("br"));
+                root.appendChild(first);
+            }
+            root.appendChild(made);
+        } else {
+            if (!prev && !next) block.appendChild(document.createElement("br"));
+            block.parentNode.insertBefore(made, block.nextSibling);
+        }
+    } else if (atStart && (nest || !prev)) {
+        // A line before this one, where the caret stays.
+        made = name ? document.createElement(name) : block.cloneNode(false);
+        made.appendChild(formatting());
+        if (nest) root.insertBefore(made, after); else block.parentNode.insertBefore(made, block);
+        if (n == made.parentNode && getNodeIndex(made) <= o) o++;
+        getSelection().collapse(n, o);
+        r = getActiveRange(); r.setStart(n, o); r.setEnd(n, o);
+        return true;
+    } else {
+        var rest = document.createRange();
+        rest.setStart(node, offset);
+        rest.setEnd(block, block.childNodes.length);
+        var depth = 0;
+        for (var p = node.nodeType == Node.TEXT_NODE ? node.parentNode : node; p != block; p = p.parentNode) depth++;
+        made.appendChild(rest.extractContents());
+        // (the block has its id twice now, as in Chrome; what's in it not)
+        for (var c = made.firstChild; depth > 0 && c && c.nodeType == Node.ELEMENT_NODE; depth--, c = c.firstChild) c.removeAttribute("id");
+        if (prev && prev.tagName == "BR") prev.parentNode.insertBefore(document.createElement("br"), prev.nextSibling);
+        if (next && isBlock(next) && !(prev && isBlock(prev))) made.insertBefore(document.createElement("br"), made.firstChild);
+        if (nest) root.appendChild(made); else block.parentNode.insertBefore(made, block.nextSibling);
+    }
+    // The caret at the start of the new line.
+    var at = made, i = 0;
+    while (at.firstChild && !/^(BR|IMG|HR|INPUT|BUTTON|SELECT|TEXTAREA|VIDEO|AUDIO|CANVAS|IFRAME|OBJECT|EMBED)$/.test(at.firstChild.tagName)) at = at.firstChild;
+    getSelection().collapse(at, i);
+    r = getActiveRange(); r.setStart(at, i); r.setEnd(at, i);
+    return true;
+}
+
 ///// The insertParagraph command /////
 //@{
 commands.insertparagraph = {
@@ -7606,6 +7752,10 @@ commands.insertparagraph = {
         // host, return true."
         if (!isEditable(getActiveRange().startContainer)
         && !isEditingHost(getActiveRange().startContainer)) {
+            return true;
+        }
+
+        if (chromeParagraph()) {
             return true;
         }
 

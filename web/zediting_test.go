@@ -43,9 +43,8 @@ document.addEventListener("selectionchange", function () { log.push("sc"); });
 	z.Key(zp.WebKey{Key: zp.Key('Z'), Text: "Z", Pressed: true})
 	z.Key(zp.WebKey{Key: zp.KeyEnter, Pressed: true})
 	z.Key(zp.WebKey{Key: zp.Key('w'), Text: "w", Pressed: true})
-	// (the editing standard's insertParagraph: the line before the break
-	// a paragraph too)
-	if got := eval(t, z, `e.innerHTML`); got != "<div>helXloZ</div><div>w</div>" {
+	// (as Chrome's: the line before the break stays as it was)
+	if got := eval(t, z, `e.innerHTML`); got != "helXloZ<div>w</div>" {
 		t.Fatalf("after Enter: %s", got)
 	}
 	z.Key(zp.WebKey{Key: zp.Key('z'), Mods: zp.ModCtrl, Pressed: true})

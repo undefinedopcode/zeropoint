@@ -1,0 +1,115 @@
+# What Enter (insertParagraph) makes of an editor's content, as Chrome 159 has it: | is
+# the caret, [ and ] what's selected.
+ab|cd => ab<div>|cd</div>
+|ab => <div><br></div>|ab
+ab| => ab<div>|<br></div>
+| => <div><br></div><div>|<br></div>
+ab |cd => ab&nbsp;<div>|cd</div>
+ab| cd => ab<div>|&nbsp;cd</div>
+ab&nbsp;|cd => ab&nbsp;<div>|cd</div>
+ab<br>|cd => ab<br><br><div>|cd</div>
+ab|<br>cd => ab<div>|<br>cd</div>
+|<br> => <br><div>|<br></div>
+ab<br>| => ab<br><div>|<br></div>
+ab<br>|<br> => ab<br><br><div>|<br></div>
+ab<br>c|d<br>e => ab<br>c<div>|d<br>e</div>
+ab<br>|c<br>e => ab<br><br><div>|c<br>e</div>
+<b>a|b</b>c => <b>a</b><div><b>|b</b>c</div>
+<b>ab|</b> => <b>ab</b><div><b>|<br></b></div>
+<b>ab|</b>c => <b>ab</b><div>|c</div>
+<b>|ab</b> => <div><b><br></b></div><b>|ab</b>
+a<b>|b</b> => a<div><b>|b</b></div>
+<i><b>a|b</b>c</i>d => <i><b>a</b></i><div><i><b>|b</b>c</i>d</div>
+<b>|<br></b> => <b><br></b><div><b>|<br></b></div>
+x<div>a|b</div> => x<div>a</div><div>|b</div>
+x<div>y</div>a|b => x<div>y</div>a<div>|b</div>
+x<div>y</div>|ab => x<div>y</div><div><br></div>|ab
+x<div>y</div>ab| => x<div>y</div>ab<div>|<br></div>
+ab|<div>y</div> => ab<div>|<br><div>y</div></div>
+|ab<div>y</div> => <div><br></div>|ab<div>y</div>
+a|b<p>c</p>d => a<div>|b<p>c</p>d</div>
+<div>x</div>| => <div>x</div><div>|<br></div>
+a<img>|b => a<img><div>|b</div>
+a|<img> => a<div>|<img></div>
+<span>a|b</span> => <span>a</span><div><span>|b</span></div>
+<a href=x>a|b</a> => <a href="x">a</a><div><a href="x">|b</a></div>
+<a href=x>ab|</a> => <a href="x">ab</a><div>|<br></div>
+<blockquote>a|b</blockquote> => <blockquote>a</blockquote><blockquote>|b</blockquote>
+<blockquote>ab|</blockquote> => <blockquote>ab</blockquote><blockquote>|<br></blockquote>
+<blockquote>|ab</blockquote> => <blockquote><br></blockquote><blockquote>|ab</blockquote>
+<blockquote><p>a|b</p></blockquote> => <blockquote><p>a</p><p>|b</p></blockquote>
+<section>a|b</section> => <section>a</section><section>|b</section>
+<section>ab|</section> => <section>ab</section><section>|<br></section>
+<article>a|b</article> => <article>a</article><article>|b</article>
+<address>a|b</address> => <address>a</address><address>|b</address>
+<center>a|b</center> => <center>a</center><center>|b</center>
+<table><tr><td>a|b</td></tr></table> => <table><tbody><tr><td>a<br>|b</td></tr></tbody></table>
+<table><tr><td>ab|</td></tr></table> => <table><tbody><tr><td>ab<br>|<br></td></tr></tbody></table>
+<table><tr><td><div>a|b</div></td></tr></table> => <table><tbody><tr><td><div>a</div><div>|b</div></td></tr></tbody></table>
+<table><tr><td>|</td></tr></table> => <table><tbody><tr><td><br>|<br></td></tr></tbody></table>
+<form>a|b</form> => <form>a<br>|b</form>
+<fieldset>a|b</fieldset> => <fieldset>a</fieldset><fieldset>|b</fieldset>
+<dl><dt>a|b</dt></dl> => <dl><dt>a</dt><dt>|b</dt></dl>
+<dl><dd>ab|</dd></dl> => <dl><dd>ab</dd><dd>|<br></dd></dl>
+<div class=k id=z style='color:red'>a|b</div> => <div class="k" id="z" style="color:red">a</div><div class="k" id="z" style="color:red">|b</div>
+<div>ab|</div> => <div>ab</div><div>|<br></div>
+<div>|ab</div> => <div><br></div><div>|ab</div>
+<div><b>ab|</b></div> => <div><b>ab</b></div><div><b>|<br></b></div>
+<div><b>|ab</b></div> => <div><b><br></b></div><div><b>|ab</b></div>
+<p>ab<br>|</p> => <p>ab<br></p><p>|<br></p>
+<p>a <b>b|c</b> d</p> => <p>a <b>b</b></p><p><b>|c</b> d</p>
+<h2>|ab</h2> => <h2><br></h2><h2>|ab</h2>
+<h2><i>ab|</i></h2> => <h2><i>ab</i></h2><div><i>|<br></i></div>
+<pre>ab|</pre> => <pre>ab<br>|<br></pre>
+<pre>|ab</pre> => <pre><br>|ab</pre>
+<ul><li>ab|</li></ul> => <ul><li>ab</li><li>|<br></li></ul>
+<ul><li>|ab</li></ul> => <ul><li><br></li><li>|ab</li></ul>
+<ul><li>a</li><li>|<br></li></ul> => <ul><li>a</li></ul><div>|<br></div>
+<ul><li>a</li><li>|<br></li><li>c</li></ul> => <ul><li>a</li></ul><div>|<br></div><ul><li>c</li></ul>
+<ul><li><p>a|b</p></li></ul> => <ul><li><p>a</p></li><li><p>|b</p></li></ul>
+<ul><li><div>ab|</div></li></ul> => <ul><li><div>ab</div></li><li><div>|<br></div></li></ul>
+[ab]cd => <div><br></div>|cd
+a[b<p>c]d</p> => a<div>|d</div>
+<p>a[b</p><p>c]d</p> => <p>a</p><p>|d</p>
+<span style='display:block'>a|b</span> => <span style="display:block">a</span><span style="display:block">|b</span>
+<div style='display:inline-block'>a|b</div> => <div style="display:inline-block">a</div><div><div style="display:inline-block">|b</div></div>
+<strong>ab|</strong> => <strong>ab</strong><div><strong>|<br></strong></div>
+<em>ab|</em> => <em>ab</em><div><em>|<br></em></div>
+<code>ab|</code> => <code>ab</code><div><code>|<br></code></div>
+<u>ab|</u> => <u>ab</u><div><u>|<br></u></div>
+<s>ab|</s> => <s>ab</s><div><s>|<br></s></div>
+<span style='color:red'>ab|</span> => <span style="color:red">ab</span><div><span style="color:red">|<br></span></div>
+<span class=k>ab|</span> => <span class="k">ab</span><div><span class="k">|<br></span></div>
+<b><i>ab|</i></b> => <b><i>ab</i></b><div><b><i>|<br></i></b></div>
+<p><strong>ab|</strong></p> => <p><strong>ab</strong></p><p><strong>|<br></strong></p>
+<p><strong>|ab</strong></p> => <p><strong><br></strong></p><p><strong>|ab</strong></p>
+<p><span style='color:red'>|ab</span></p> => <p><span style="color:red"><br></span></p><p><span style="color:red">|ab</span></p>
+<p><a href=x>|ab</a></p> => <p><br></p><p><a href="x">|ab</a></p>
+<p><code>|ab</code></p> => <p><code><br></code></p><p><code>|ab</code></p>
+<section>ab|<p>y</p></section> => <section>ab</section><section>|<br><p>y</p></section>
+<section><p>y</p>a|b</section> => <section><p>y</p>a</section><section>|b</section>
+<section><p>y</p>ab|</section> => <section><p>y</p>ab</section><section>|<br></section>
+<dl><dt>ab|</dt></dl> => <dl><dt>ab</dt><dt>|<br></dt></dl>
+<dl><dt>a</dt><dd>|<br></dd></dl> => <dl><dt>a</dt><dd><br></dd><dd>|<br></dd></dl>
+<ul><li><b>ab|</b></li></ul> => <ul><li><b>ab</b></li><li><b>|<br></b></li></ul>
+<ul><li>a|<ul><li>b</li></ul></li></ul> => <ul><li>a</li><li>|<br><ul><li>b</li></ul></li></ul>
+<ul><li>a<ul><li>|<br></li></ul></li></ul> => <ul><li>a</li><li>|<br></li></ul>
+<ul><li><p>a</p><p>b|</p></li></ul> => <ul><li><p>a</p><p>b</p></li><li><p>|<br></p></li></ul>
+<ul><li>|<br></li></ul> => <div>|<br></div>
+<ol><li>a|b</li><li>c</li></ol> => <ol><li>a</li><li>|b</li><li>c</li></ol>
+<p>ab|<br>cd</p> => <p>ab</p><p>|<br>cd</p>
+<p>ab<br>|cd</p> => <p>ab<br><br></p><p>|cd</p>
+<p>|<br></p> => <p><br></p><p>|<br></p>
+<div><p>a|b</p></div> => <div><p>a</p><p>|b</p></div>
+<p>a &nbsp;|b</p> => <p>a &nbsp;</p><p>|b</p>
+<p>a |&nbsp;b</p> => <p>a&nbsp;</p><p>|&nbsp;b</p>
+<blockquote>|<br></blockquote> => <blockquote><br></blockquote><blockquote>|<br></blockquote>
+<blockquote>a<br>|<br></blockquote> => <blockquote>a<br><br></blockquote><blockquote>|<br></blockquote>
+<div contenteditable=plaintext-only>x</div>a|b => <div contenteditable="plaintext-only">x</div>a<div>|b</div>
+<h1>a<br>|</h1> => <h1>a<br></h1><div>|<br></div>
+<p style='text-align:right'>ab|</p> => <p style="text-align:right">ab</p><p style="text-align:right">|<br></p>
+<p id=q>ab|</p> => <p id="q">ab</p><p id="q">|<br></p>
+<p id=q>|ab</p> => <p id="q"><br></p><p id="q">|ab</p>
+<h1 class=k>ab|</h1> => <h1 class="k">ab</h1><div>|<br></div>
+<div id=e><span id=f>a|bc</span></div> => <div id="e"><span id="f">a</span></div><div id="e"><span>|bc</span></div>
+<div id=e><span id=f>abc|</span></div> => <div id="e"><span id="f">abc</span></div><div id="e"><span>|<br></span></div>
