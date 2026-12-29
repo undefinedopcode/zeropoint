@@ -112,3 +112,18 @@ func TestInterpolateEveryProperty(t *testing.T) {
 		}
 	}
 }
+
+// Shorthands and lists of animations and transitions as Chrome writes and
+// refuses them.
+func TestMotionTexts(t *testing.T) {
+	for _, c := range []struct{ name, in, want string }{
+		{"transition-property", "ALL, INVALID, Src", "all, INVALID, Src"},
+		{"transition-property", "OPACITY, --Foo", "opacity, --Foo"},
+		{"transition-timing-function", "steps( 2 , end )", "steps(2)"},
+		{"transition-timing-function", "CUBIC-BEZIER(0,0,1,1)", "cubic-bezier(0, 0, 1, 1)"},
+	} {
+		if got := Normalize(c.name, css.Tokenize(c.in)); got != c.want {
+			t.Errorf("%s: %s is %q, want %q", c.name, c.in, got, c.want)
+		}
+	}
+}

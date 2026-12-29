@@ -614,6 +614,14 @@ func timeList(v []css.Token, p string) string {
 			out = append(out, strconv.FormatFloat(item[0].Num/1000, 'f', -1, 64)+"s")
 			continue
 		}
+		if strings.HasSuffix(p, "-timing-function") {
+			out = append(out, easingText(item, true))
+			continue
+		}
+		if p == "transition-property" {
+			out = append(out, transitioned(item))
+			continue
+		}
 		out = append(out, strings.TrimSpace(css.Serialize(item)))
 	}
 	return strings.Join(out, ", ")
@@ -652,6 +660,17 @@ func zip(get func(string) string, parts []string, keep int) string {
 			show[dur] = true // the first time is the duration
 			if vals[dur] == "auto" {
 				vals[dur] = "0s"
+			}
+		}
+		if parts[keep] == "animation-name" && vals[keep] != "none" {
+			// A name that would be read as one of the others comes after
+			// that one.
+			have := make([]bool, len(parts))
+			for k := range parts {
+				have[k] = k != keep && show[k]
+			}
+			if p := animationWord(css.Tokenize(vals[keep]), have); p >= 0 && p < keep {
+				show[p] = true
 			}
 		}
 		var w []string

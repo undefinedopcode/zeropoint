@@ -170,6 +170,10 @@ func kindFields(kind string) map[string]evField {
 	return out
 }
 
+// finite are the number fields that take no infinity (nor NaN).
+var finite = map[string]bool{"elapsedTime": true, "clientX": true, "clientY": true, "screenX": true, "screenY": true,
+	"deltaX": true, "deltaY": true, "deltaZ": true, "pressure": true, "tangentialPressure": true, "width": true, "height": true}
+
 // coerce is a dictionary member as its field's type (WebIDL's
 // conversions: a boolean of 1 is true).
 func coerce(fl evField, v js.Value) any {

@@ -977,6 +977,9 @@ func (e *scriptEnv) setupEvents(target *js.Object) {
 							}
 						}
 						x.init[k] = coerce(fl, v)
+						if f, ok := x.init[k].(float64); ok && finite[k] && (math.IsNaN(f) || math.IsInf(f, 0)) {
+							panic(vm.TypeError("Failed to construct '" + kind + "': Failed to read the '" + k + "' property from '" + kind + "Init': The provided double value is non-finite."))
+						}
 					}
 				}
 			}

@@ -550,10 +550,11 @@ func (e *scriptEnv) setupNet() {
 		}
 		z := e.envOf(n).z
 		z.scriptStyled()
-		if to := z.focusTarget(n, c.Arg(1).Truthy()); to != nil {
-			if t := z.top(); t.cur != nil {
-				t.cur.autoDone = true // (the page's own has had its turn)
-			}
+		to := z.focusTarget(n, c.Arg(1).Truthy())
+		if t := z.top(); t.cur != nil && (to != nil || n.Tag == "dialog" && n.Namespace == "") {
+			t.cur.autoDone = true // (the page's own has had its turn)
+		}
+		if to != nil {
 			return e.wrap(to)
 		}
 		return js.Null

@@ -2,10 +2,14 @@ package web
 
 import (
 	"encoding/json"
+	"maps"
 	"math"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 
+	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 )
@@ -19,6 +23,7 @@ import (
 
 // cssAnim is an animation or a transition a script has been given.
 type cssAnim struct {
+	id int
 	n  *dom.Node
 	a  *anim
 	tr *transition
@@ -55,6 +60,7 @@ type cssAnimState struct {
 	Start *float64 `json:"start"` // its start time
 	Hold  *float64 `json:"hold"`  // its time, paused
 	Play  int      `json:"play"`  // how often animation-play-state changed
+	Fresh bool     `json:"fresh"` // it waits for a frame, to start or to pause
 	Pause bool     `json:"pause"` // and what it is
 	// TL is the scroll or view timeline it goes by (0: the document's,
 	// -1: none).
@@ -73,12 +79,13 @@ func (z *Zero) cssState(m *motion, c *cssAnim) cssAnimState {
 	cur := style.Of(c.n)
 	shown := em != nil && cur != nil && (cur.Display.Kind != style.DisplayNone || em.base != nil && em.base.Display.Kind != style.DisplayNone) && c.n.Parent != nil && !hiddenAbove(c.n)
 	if a := c.a; a != nil {
-		s.Gone = !shown || !slicesContains(em.anims, a)
+		s.Gone = !shown || a.absent || c.id != a.id || !slicesContains(em.anims, a)
 		s.Rev, s.Play, s.Pause = a.rev, a.plays, a.a.Paused
 		if p, doc := z.timelineFor(m, c.n, a); !doc {
 			s.Rev = a.rev
 			if s.TL = -1; p != nil {
 				s.TL = m.tell(p)
+				s.Fresh = a.fresh && p.on
 			}
 			switch {
 			case p == nil:
@@ -88,7 +95,9 @@ func (z *Zero) cssState(m *motion, c *cssAnim) cssAnimState {
 			default:
 				s.Start = f(0) // (where its range starts)
 			}
-		} else if a.paused.IsZero() {
+		} else if s.Fresh = a.fresh; a.fresh && a.paused.IsZero() {
+			s.Hold = f(float64(a.at.Microseconds()) / 1000)
+		} else if a.paused.IsZero() || a.going {
 			s.Start = f(z.timelineAt(a.start))
 		} else {
 			s.Hold = f(float64(a.paused.Sub(a.start).Microseconds()) / 1000)
@@ -97,24 +106,19 @@ func (z *Zero) cssState(m *motion, c *cssAnim) cssAnimState {
 		tr := c.tr
 		s.Done = tr.done
 		s.Gone = !tr.done && (!shown || em.trans[tr.prop] != tr)
-		s.Start = f(z.timelineAt(tr.start))
+		if s.Rev, s.Fresh = tr.rev, tr.fresh; tr.fresh {
+			s.Hold = f(0)
+		} else {
+			s.Start = f(z.timelineAt(tr.start))
+		}
 	}
 	return s
 }
 
-// cssAnims are d's CSS animations and transitions, with their elements:
-// transitions first, each kind in the document's order.
-func (z *Zero) cssAnims(d *zeroDoc) (ns []*dom.Node, infos []cssAnimInfo) {
-	if d == nil {
-		return nil, nil
-	}
-	if d == z.cur {
-		z.scriptStyled()
-	}
+// motionOrder is where the elements of d, and the pseudo-elements that
+// move, come in the order their animations are given and told of.
+func (z *Zero) motionOrder(d *zeroDoc) map[*dom.Node]int {
 	m := d.motion
-	if m == nil || len(m.els) == 0 {
-		return nil, nil
-	}
 	order := map[*dom.Node]int{}
 	d.dom.Root.WalkShadow(func(n *dom.Node) bool {
 		order[n] = len(order) * 1000
@@ -132,6 +136,23 @@ func (z *Zero) cssAnims(d *zeroDoc) (ns []*dom.Node, infos []cssAnimInfo) {
 			}
 		}
 	}
+	return order
+}
+
+// cssAnims are d's CSS animations and transitions, with their elements:
+// transitions first, each kind in the document's order.
+func (z *Zero) cssAnims(d *zeroDoc) (ns []*dom.Node, infos []cssAnimInfo) {
+	if d == nil {
+		return nil, nil
+	}
+	if d == z.cur {
+		z.scriptStyled()
+	}
+	m := d.motion
+	if m == nil || len(m.els) == 0 {
+		return nil, nil
+	}
+	order := z.motionOrder(d)
 	var els []*dom.Node
 	for n := range m.els {
 		if _, in := order[n]; in {
@@ -144,21 +165,22 @@ func (z *Zero) cssAnims(d *zeroDoc) (ns []*dom.Node, infos []cssAnimInfo) {
 			ns, infos = append(ns, t), append(infos, in)
 		}
 	}
+	var trs []*cssAnim
 	for _, n := range els {
-		var ps []string
-		for p := range m.els[n].trans {
-			ps = append(ps, p)
-		}
-		sort.Strings(ps)
-		for _, p := range ps {
+		for _, p := range slices.Sorted(maps.Keys(m.els[n].trans)) {
 			tr := m.els[n].trans[p]
 			tr.prop = p
-			add(&cssAnim{n: n, tr: tr})
+			trs = append(trs, &cssAnim{n: n, tr: tr})
 		}
+	}
+	// (those started together first)
+	slices.SortStableFunc(trs, func(a, b *cssAnim) int { return a.tr.gen - b.tr.gen })
+	for _, c := range trs {
+		add(c)
 	}
 	for _, n := range els {
 		for _, a := range m.els[n].anims {
-			if _, ok := m.st.Keyframes[a.a.Name]; ok {
+			if _, ok := m.st.Keyframes[a.a.Name]; ok && !a.absent {
 				add(&cssAnim{n: n, a: a})
 			}
 		}
@@ -184,6 +206,7 @@ func (z *Zero) cssAnimInfo(m *motion, c *cssAnim) (*dom.Node, cssAnimInfo) {
 		m.lastID++
 		*id = m.lastID
 	}
+	c.id = *id
 	in.ID, in.cssAnimState = *id, z.cssState(m, c)
 	n := c.n
 	if n.Pseudo != nil {
@@ -231,11 +254,15 @@ func (z *Zero) cssAnimNow(d *zeroDoc, id int) string {
 		t := timingOf(c.a.a)
 		s.Timing = &t
 	}
-	if s.Gone || s.Done {
-		delete(d.motion.given, id)
-	}
 	b, _ := json.Marshal(s)
 	return string(b)
+}
+
+// cssAnimForget: the scripts have no more to ask of animation id.
+func (z *Zero) cssAnimForget(d *zeroDoc, id int) {
+	if d != nil && d.motion != nil {
+		delete(d.motion.given, id)
+	}
 }
 
 // cssAnimSet has animation id go as data (an animSpec, its frames only if
@@ -256,13 +283,17 @@ func (z *Zero) cssAnimSet(d *zeroDoc, id int, data string) {
 		sa.off = false
 		sa.setEasing()
 	}
-	if c.a != nil {
-		c.a.ctl = sa
-		if sa.live(z.timelineNow()) {
-			c.a.ended = false
+	if a := c.a; a != nil {
+		at := z.animLocal(a)
+		a.ctl = sa
+		if sa.off || sa.spec.TL == 0 && sa.spec.Start == nil && sa.spec.Hold == nil {
+			z.cancelAnimAt(d.motion, c.n, a, at)
 		}
-	} else {
-		c.tr.ctl = sa
+	} else if tr := c.tr; tr != nil {
+		tr.local = z.transLocal(tr, z.clock())
+		if tr.ctl = sa; sa.off || sa.spec.Start == nil && sa.spec.Hold == nil {
+			z.transitionIdle(d.motion, c.n, tr)
+		}
 	}
 	z.animMoved(d.motion, c.n)
 }
@@ -276,26 +307,33 @@ type cssKeyframe struct {
 	Props  map[string]string `json:"props"` // by CSS name
 }
 
-// cssAnimFrames are animation id's keyframes.
-func (z *Zero) cssAnimFrames(d *zeroDoc, id int) []cssKeyframe {
+// cssAnimFrames are animation id's keyframes; bare, only those its
+// @keyframes rule has, not the ends that are the element's own values.
+func (z *Zero) cssAnimFrames(d *zeroDoc, id int, bare bool) []cssKeyframe {
 	if d == nil || d.motion == nil || d.motion.given[id] == nil {
 		return nil
 	}
 	m := d.motion
 	c := m.given[id]
 	value := func(s *style.Style, p string) string {
-		v, _ := style.ValueIn(s, p, 0, 0, false)
-		return v
+		if strings.HasPrefix(p, "--") {
+			v, _ := s.Custom.Get(p)
+			return css.Serialize(css.TrimWS(v))
+		}
+		return style.KeyframeValue(s, p)
 	}
 	if tr := c.tr; tr != nil {
 		return []cssKeyframe{{0, "", "linear", "auto", map[string]string{tr.prop: value(tr.from, tr.prop)}},
 			{1, "", "linear", "auto", map[string]string{tr.prop: value(tr.to, tr.prop)}}}
 	}
-	a, em := c.a, m.els[c.n]
-	if em == nil || em.base == nil {
-		return nil
+	a, cur := c.a, style.Of(c.n)
+	var base *style.Style
+	if em := m.els[c.n]; em != nil {
+		base = em.base
+	} else if cur != nil {
+		base = cur.Style
 	}
-	if !m.framesFor(c.n, a) {
+	if base == nil || !m.framesFor(c.n, a) {
 		return nil
 	}
 	type key struct {
@@ -308,7 +346,12 @@ func (z *Zero) cssAnimFrames(d *zeroDoc, id int) []cssKeyframe {
 	place := map[*cssKeyframe]int{} // the first rule in each (the last, along a range)
 	var out []*cssKeyframe
 	add := func(p string, off float64, rng string, frame int) {
-		st, k := em.base, key{off, rng, a.a.Ease.String(), "auto"}
+		st, k := base, key{off, rng, a.a.Ease.String(), "auto"}
+		if frame < 0 && at[k] != nil {
+			// (it goes into the rule's own there, if that's eased alike)
+			at[k].Props[p] = value(st, p)
+			return
+		}
 		if frame >= 0 {
 			st = m.keyframe(c.n, a, frame)
 			if e := a.frames.Ease[frame]; e != nil {
@@ -317,8 +360,9 @@ func (z *Zero) cssAnimFrames(d *zeroDoc, id int) []cssKeyframe {
 			if c := a.frames.Comp[frame]; c != nil {
 				k.comp = c.String()
 			}
-		} else if a.frames.HasNamed {
+		} else {
 			k.comp = "replace"
+			frame = len(a.frames.Offsets) // (after the rule's own there)
 		}
 		f := at[k]
 		if f == nil {
@@ -332,18 +376,43 @@ func (z *Zero) cssAnimFrames(d *zeroDoc, id int) []cssKeyframe {
 		} else {
 			place[f] = min(place[f], frame)
 		}
-		f.Props[p] = value(st, p)
+		if p != "" {
+			f.Props[p] = value(st, p)
+		}
 	}
-	for p, pts := range a.tracks {
-		for _, pt := range pts {
-			if pt.frame < 0 || !a.frames.HasNamed {
-				add(p, pt.off, "", pt.frame)
+	any := false
+	for i, props := range a.frames.Props {
+		any = any || len(props) > 0
+		if !slices.ContainsFunc(props, func(p string) bool { return !strings.HasPrefix(p, "--") }) {
+			// (one that sets nothing, but a timing function perhaps, or
+			// custom properties, which aren't given)
+			for _, off := range a.frames.Offsets[i] {
+				add("", off, "", i)
+			}
+			for _, o := range a.frames.Named[i] {
+				add("", o.At, o.Range, i)
+			}
+		}
+	}
+	if !any {
+		return nil
+	}
+	// (the rule's own first, for the ends to go into)
+	for _, own := range []bool{true, false} {
+		for p, pts := range a.tracks {
+			for _, pt := range pts {
+				if !strings.HasPrefix(p, "--") && own == (pt.frame >= 0) && (own && !a.frames.HasNamed || !own && !bare) {
+					add(p, pt.off, "", pt.frame)
+				}
 			}
 		}
 	}
 	if a.frames.HasNamed {
 		for i, props := range a.frames.Props {
 			for _, p := range props {
+				if strings.HasPrefix(p, "--") {
+					continue
+				}
 				for _, off := range a.frames.Offsets[i] {
 					add(p, off, "", i)
 				}

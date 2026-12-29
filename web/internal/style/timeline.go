@@ -167,12 +167,18 @@ func rangeText(start, end string) string {
 	out := make([]string, len(ss))
 	for i, s := range ss {
 		s, e := strings.TrimSuffix(s, " 0%"), strings.TrimSuffix(es[i], " 100%")
+		if e == "100%" {
+			e = "normal" // (the same)
+		}
 		// (the end that a start alone has is left out)
 		implied := "normal"
 		if n, _, _ := strings.Cut(s, " "); rangeNames[n] {
 			implied = n
 		}
 		if out[i] = s; e != implied {
+			if e == "normal" && implied != "normal" {
+				e = es[i]
+			}
 			out[i] += " " + e
 		}
 	}

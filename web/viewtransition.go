@@ -219,12 +219,14 @@ func (z *Zero) vtActive() bool {
 			return
 		}
 		if em := m.els[n]; em != nil {
-			active = len(em.trans) > 0
+			for _, tr := range em.trans {
+				active = active || tr.told != phaseAfter
+			}
 			for _, a := range em.anims {
 				if a.ctl != nil {
 					active = active || a.ctl.live(z.timelineNow())
 				} else {
-					active = active || !a.ended && a.frames != nil
+					active = active || a.phase != phaseAfter && a.frames != nil
 				}
 			}
 		}

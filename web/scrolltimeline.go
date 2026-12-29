@@ -2,6 +2,7 @@ package web
 
 import (
 	"math"
+	"time"
 
 	"golang.org/x/net/html/atom"
 
@@ -308,11 +309,17 @@ func (e *scriptEnv) timelinesMoved() {
 // its callbacks.
 func (e *scriptEnv) progressFrame() {
 	z := e.z
-	if e.d == nil || e.d != z.cur || e.d.motion == nil || len(e.d.motion.progress) == 0 {
+	if e.d == nil || e.d != z.cur || e.d.motion == nil {
 		return
 	}
-	z.scriptLayout()
-	z.takeProgress(e.d)
+	if e.d.motion.tellScripts {
+		e.d.motion.tellScripts = false
+		e.progMoved = true
+	}
+	if len(e.d.motion.progress) > 0 {
+		z.scriptLayout()
+		z.takeProgress(e.d)
+	}
 	if e.progMoved {
 		e.progMoved = false
 		e.runTimelines()
@@ -637,15 +644,29 @@ func (z *Zero) animateBy(m *motion, n *dom.Node, a *anim, s *style.Style, p *pro
 	} else {
 		a.hold = nil
 	}
+	owed := false
+	if p == nil && (a.told != phaseIdle || a.along != nil) {
+		return false, false // (it had a timeline, which is gone)
+	}
 	if p != nil {
-		z.progressPhases(m, n, a, local, &sp.Timing)
+		if end := a.a.Delay + a.a.Duration*a.a.Iterations; end > 0 && !math.IsInf(end, 1) && !a.a.AutoDuration {
+			if whole := sp.Timing.Delay + sp.Timing.Duration*sp.Timing.Iterations; whole > 0 {
+				at := time.Duration(local / whole * end * float64(time.Second))
+				a.along = &at
+			}
+		}
+		if a.fresh && m.settles() {
+			a.fresh, a.going = false, false
+			a.rev++
+		}
+		owed = z.progressPhases(m, n, a, local, 1, &sp.Timing)
 	}
 	f, ok := effectProgress(&sp, style.Linear, local, edge)
 	if !ok {
-		return false, false
+		return false, owed
 	}
 	z.animateAt(m, n, a, s, f)
-	return true, false
+	return true, owed
 }
 
 // ranged has a's keyframes that are along p's ranges where those are
@@ -673,55 +694,26 @@ type trackRange struct {
 	from, to, start, end, at, size float64
 }
 
-// progressPhases queues the events local brings (in percent), as
-// animPhases does: scrolled back, an animation starts and ends again.
-func (z *Zero) progressPhases(m *motion, n *dom.Node, a *anim, local float64, t *animTiming) {
+// progressPhases is animPhases for one on a timeline of progress, local
+// percent into it.
+func (z *Zero) progressPhases(m *motion, n *dom.Node, a *anim, local, rate float64, t *animTiming) (owed bool) {
 	active := t.Duration * t.Iterations
-	phase := 1
+	phase := phaseActive
 	switch {
 	case local < t.Delay:
-		phase = 0
+		phase = phaseBefore
 	case local >= t.Delay+active && !(local == t.Delay+active && a.by != nil && a.by.atEnd()):
-		phase = 2
+		phase = phaseAfter
 	}
-	// (events' elapsed times are in seconds: a percentage has none that
-	// means much)
-	const sec = 1e-4
 	it := 0.0
 	if t.Duration > 0 {
 		it = math.Floor(max(0, min(local-t.Delay, active)) / t.Duration)
 	}
-	send := func(typ string, at float64) {
-		m.eventAt(n, typ, a.a.Name, at*sec, z.timelineNow(), &cssAnim{n: n, a: a})
-	}
-	was := a.phase
-	if !a.started && phase != 0 && was == 0 {
-		send("animationstart", 0)
-		a.started = true
-		if phase == 2 {
-			send("animationend", active)
-		}
-	} else if was != phase {
-		switch {
-		case phase == 1 && was == 0:
-			send("animationstart", 0)
-		case phase == 1 && was == 2:
-			send("animationstart", active)
-		case phase == 2 && was == 1:
-			send("animationend", active)
-		case phase == 2 && was == 0:
-			send("animationstart", 0)
-			send("animationend", active)
-		case phase == 0 && was == 1:
-			send("animationend", 0)
-		case phase == 0 && was == 2:
-			send("animationstart", active)
-			send("animationend", 0)
-		}
-	} else if phase == 1 && it != a.iter {
-		send("animationiteration", it*t.Duration)
-	}
-	a.phase, a.iter, a.local = phase, it, local*sec
+	// (events' elapsed times are in seconds: a percentage has none that
+	// means much)
+	const sec = 1e-4
+	return z.tellPhase(m, n, a, phase, it, (local-t.Delay)*sec, animRun{dur: t.Duration * sec, iters: t.Iterations, rate: rate,
+		at: func(float64) float64 { return z.timelineNow() }})
 }
 
 // local is where script animation sa is in its own time now, and the

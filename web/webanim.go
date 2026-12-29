@@ -48,11 +48,17 @@ type animSpec struct {
 		CSS    string  `json:"css"`
 		Comp   string  `json:"composite"` // "auto": the effect's
 	} `json:"frames"`
-	Comp   string     `json:"composite"`
-	Timing animTiming `json:"timing"`
-	Start  *float64   `json:"start"` // ms on the document's timeline
-	Hold   *float64   `json:"hold"`  // ms of the animation's own time
-	Rate   float64    `json:"rate"`
+	// Own: the frames are a script's (a CSS animation's or transition's
+	// are the page's otherwise). NoEffect: it has none. Elsewhere: that is
+	// on another element (stepped as a script's own animation there).
+	Own       bool       `json:"own"`
+	NoEffect  bool       `json:"noEffect"`
+	Elsewhere bool       `json:"elsewhere"`
+	Comp      string     `json:"composite"`
+	Timing    animTiming `json:"timing"`
+	Start     *float64   `json:"start"` // ms on the document's timeline
+	Hold      *float64   `json:"hold"`  // ms of the animation's own time
+	Rate      float64    `json:"rate"`
 	// On a scroll or view timeline (TL, its id; 0: the document's), times
 	// are in percent. Auto: it starts where its range does, whatever Start
 	// says.
@@ -76,8 +82,14 @@ type animTiming struct {
 }
 
 // timelineNow is d's timeline's time at the frame: ms since its time
-// origin (performance.now's).
+// origin (performance.now's). It stands still between the steps of a
+// frame.
 func (z *Zero) timelineNow() float64 {
+	if z.cur != nil && z.cur.motion != nil && !z.stepDue {
+		if at := z.cur.motion.stepped; !at.IsZero() && !z.frameNow.After(at) && z.clock().Sub(at) < motionFrame {
+			return z.timelineAt(at)
+		}
+	}
 	return float64(z.clock().Sub(z.scriptStart).Microseconds()) / 1000
 }
 

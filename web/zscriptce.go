@@ -78,6 +78,12 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 		e.trackMoved(n, nil)
 	}
 	d.Removed = func(n, from *dom.Node) {
+		if m := e.d.motion; m != nil && len(m.els) > 0 && !e.moving && n.Type == dom.ElementNode {
+			if m.out == nil {
+				m.out = map[*dom.Node]bool{}
+			}
+			m.out[n] = true
+		}
 		e.fsRemoved(n)
 		e.lockRemoved()
 		e.popRemoved(n)

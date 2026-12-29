@@ -56,10 +56,26 @@ type motion struct {
 	given  map[int]*cssAnim
 	lastID int
 	seq    int // transitions started
+	gens   int // the stylings that started some
 	// gen are the nodes ::before and ::after move by (genmotion.go).
 	gen map[*dom.Node]*[len(generatedNames)]*dom.Node
 	// moved: a script changed an animation since the last step.
 	moved bool
+	// quietly: this step isn't a frame's, so it sends no events (what
+	// changes and changes back between two frames was never seen).
+	quietly bool
+	// framed: a frame has begun (its callbacks may have had it stepped)
+	// whose own step is still to come.
+	framed bool
+	// loud: this one's step is under way, for its events.
+	loud bool
+	// reading: the styles taken in are for a script to read.
+	reading bool
+	// tellScripts: one that a script has an object of was cancelled.
+	tellScripts bool
+	// out are the nodes taken out of the document since the last styles:
+	// what ran in them has ended, wherever they are now.
+	out map[*dom.Node]bool
 	// progress are the scroll and view timelines (scrolltimeline.go), by
 	// id; told, those scripts have; progressRev counts their moves.
 	progress    map[int]*progress
@@ -109,18 +125,33 @@ type transition struct {
 	// how much of its duration a reversal has it take (0: all).
 	back  *style.Style
 	short float64
-	// ran, started: those events were sent.
-	ran, started bool
-	seq          int // in the order they're named in
-	start        time.Time
-	t            style.Transition
+	// told is the phase its events have said (as an animation's), local
+	// the seconds it was last stepped to be into its duration.
+	told  int
+	local float64
+	seq   int // in the order they're named in
+	gen   int // of the styling that started it
+	start time.Time
+	t     style.Transition
 	// for scripts (webcssanim.go): its id and property, whether it
 	// ended, and, once a script has changed it, how it goes.
 	id   int
 	prop string
 	done bool
 	ctl  *scriptAnim
+	// fresh: it waits for a frame to start it; rev counts what scripts
+	// are told of.
+	fresh bool
+	rev   int
 }
+
+// The phases of an animation: idle until it's stepped.
+const (
+	phaseIdle = iota
+	phaseBefore
+	phaseActive
+	phaseAfter
+)
 
 type anim struct {
 	a      style.Animation
@@ -128,20 +159,28 @@ type anim struct {
 	start  time.Time
 	// paused is when it was paused (zero: running).
 	paused time.Time
-	// started and ended: its events were sent.
-	started, ended bool
-	// iter is the iteration last seen (for animationiteration).
-	iter float64
+	// phase is where it was last stepped to be, told what its events have
+	// said (those of a frame's steps), iter the iteration they have, and
+	// local the seconds it was into its active time.
+	phase, told int
+	iter, local float64
+	// fresh: it waits for a frame to start it, or, paused, to stop it, as
+	// browsers' do: at is the time of its own it starts from, and going
+	// says it runs meanwhile (it was running).
+	fresh, going bool
+	at           time.Duration
+	// along is where it would be, by the document's timeline, as far
+	// along as its scroll timeline last had it.
+	along *time.Duration
+	// absent: there are no @keyframes of its name.
+	absent bool
 	// for scripts (webcssanim.go): its id, how often its timing and its
 	// play state changed, and, once a script has changed it, how it goes.
 	id, rev, plays int
 	// On a scroll or view timeline: by, that; hold, where it's paused;
-	// phase, before (0), in (1) or after (2) its active time; tracksFor,
-	// what its tracks were made for.
+	// tracksFor, what its tracks were made for.
 	by        *progress
 	hold      *float64
-	phase     int
-	local     float64 // (where it last was, as events tell it)
 	tracksFor trackRange
 	ctl       *scriptAnim
 	// tracks are each property's keyframes, and kf their styles (nil
@@ -262,12 +301,14 @@ func (z *Zero) pinClock() func() {
 // frame do (UI thread).
 func (z *Zero) motionStyled(d *zeroDoc) {
 	m := z.motionOf(d)
+	z.motionOut(m)
 	if len(m.pending) == 0 {
 		m.quiet = false
 		return
 	}
 	defer z.pinClock()()
 	now := z.clock()
+	m.gens++
 	for _, c := range m.pending {
 		n := c.Node
 		if cur, _ := n.Style.(*style.Computed); cur != c.New {
@@ -338,15 +379,22 @@ func (z *Zero) motionStyled(d *zeroDoc) {
 					}
 				}
 			}
+			atOnce := map[string]bool{}
 			for p, t := range want {
 				if t.Duration+t.Delay <= 0 {
 					delete(want, p) // (takes no time: no transition)
+					atOnce[p] = true
 				}
 			}
 			for _, p := range motionKeys(em.trans) {
-				if _, ok := want[p]; !ok {
-					z.cancelTransition(m, n, em, p) // no longer transitioned
+				if _, ok := want[p]; ok {
+					continue
 				}
+				if tr := em.trans[p]; atOnce[p] && style.Same(tr.to, base, p) {
+					tr.to = base // (it goes on as it was to)
+					continue
+				}
+				z.cancelTransition(m, n, em, p) // no longer transitioned
 			}
 			for _, p := range order {
 				t, ok := want[p]
@@ -374,12 +422,12 @@ func (z *Zero) motionStyled(d *zeroDoc) {
 					z.cancelTransition(m, n, em, p) // (values that don't blend don't transition)
 					continue
 				}
-				nt := &transition{from: shown, to: base, back: shown, start: now, t: t, short: 1}
-				if tr != nil && tr.ctl == nil && style.Same(tr.back, base, p) {
+				nt := &transition{from: shown, to: base, back: shown, start: now, t: t, short: 1, fresh: true}
+				if tr != nil && !tr.over() && style.Same(tr.back, base, p) {
 					// Turned back on its way: it takes as long as it had
 					// got.
 					f := 0.0
-					if el := now.Sub(tr.start).Seconds() - tr.t.Delay; el >= 0 && tr.t.Duration > 0 {
+					if el := z.transLocal(tr, now); el >= 0 && tr.t.Duration > 0 {
 						f = tr.t.Ease.At(min(1, el/tr.t.Duration))
 					}
 					nt.short = min(1, max(0, math.Abs(f*tr.short+1-tr.short)))
@@ -391,7 +439,7 @@ func (z *Zero) motionStyled(d *zeroDoc) {
 				}
 				z.cancelTransition(m, n, em, p)
 				m.seq++
-				nt.seq = m.seq
+				nt.seq, nt.gen = m.seq, m.gens
 				em.trans[p] = nt
 			}
 		} else {
@@ -404,18 +452,26 @@ func (z *Zero) motionStyled(d *zeroDoc) {
 			z.motionGone(m, n)
 			continue
 		}
-		// Animations: those named that weren't start, those gone stop.
-		var anims []*anim
-		for _, a := range base.Animations() {
-			var have *anim
-			for _, x := range em.anims {
-				if x.a.Name == a.Name && !slicesContains(anims, x) {
-					have = x
+		// Animations: those named that weren't start, those gone stop. Of
+		// several of a name, those last in the list are the ones there
+		// were.
+		named := base.Animations()
+		anims := make([]*anim, len(named))
+		for i, left := len(named)-1, slices.Clone(em.anims); i >= 0; i-- {
+			for j := len(left) - 1; j >= 0; j-- {
+				if left[j].a.Name == named[i].Name {
+					anims[i] = left[j]
+					left = slices.Delete(left, j, j+1)
 					break
 				}
 			}
+		}
+		for i, a := range named {
+			have := anims[i]
 			if have == nil {
-				have = &anim{start: now}
+				have = &anim{}
+				have.begin(now)
+				anims[i] = have
 			}
 			if had := have.a; had.Name != "" && !reflect.DeepEqual(had, a) {
 				have.rev++
@@ -424,11 +480,16 @@ func (z *Zero) motionStyled(d *zeroDoc) {
 				}
 			}
 			switch {
+			case a.Paused && have.paused.IsZero() && have.fresh:
+				have.paused = have.start.Add(have.at) // (it never started)
 			case a.Paused && have.paused.IsZero():
-				have.paused = now
+				have.paused, have.fresh, have.going = now, true, true
+			case !a.Paused && !have.paused.IsZero() && have.going:
+				have.paused, have.fresh, have.going = time.Time{}, false, false // (it never stopped)
 			case !a.Paused && !have.paused.IsZero():
-				have.start = have.start.Add(now.Sub(have.paused))
-				have.paused = time.Time{}
+				have.at = have.paused.Sub(have.start)
+				have.start = now.Add(-have.at)
+				have.paused, have.fresh = time.Time{}, true
 			}
 			have.a = a
 			// The element was styled again: its keyframes' styles stand
@@ -441,7 +502,6 @@ func (z *Zero) motionStyled(d *zeroDoc) {
 			if have.kf == nil {
 				have.kfBase, have.kfParent, have.kfRounds = base, parent, m.st.ContainerRounds()
 			}
-			anims = append(anims, have)
 		}
 		for _, x := range em.anims {
 			if !slicesContains(anims, x) {
@@ -462,7 +522,7 @@ func (z *Zero) motionStyled(d *zeroDoc) {
 // animates says whether an animation in effect sets n's p.
 func (z *Zero) animates(m *motion, n *dom.Node, em *elMotion, p string) bool {
 	for _, a := range em.anims {
-		if a.tracks[p] != nil && a.started && !a.ended && a.ctl == nil {
+		if a.tracks[p] != nil && a.phase == phaseActive && a.ctl == nil {
 			return true
 		}
 	}
@@ -578,79 +638,318 @@ func (z *Zero) cancelTransition(m *motion, n *dom.Node, em *elMotion, p string) 
 	}
 	delete(em.trans, p)
 	z.leftTop(n, p)
-	if tr.prop = p; !tr.ran {
-		return
-	}
-	el := 0.0
-	if tr.ctl != nil {
-		if local, ok, _ := tr.ctl.local(z.timelineNow()); ok {
-			el = local/1000 - tr.t.Delay
+	tr.prop = p
+	m.tellScripts = m.tellScripts || tr.id != 0
+	tr.done = tr.told == phaseAfter
+	z.transitionIdle(m, n, tr)
+}
+
+// transitionIdle says n's tr was cancelled, if its events said it began.
+func (z *Zero) transitionIdle(m *motion, n *dom.Node, tr *transition) {
+	if tr.told == phaseIdle && tr.fresh {
+		// (cancelled before a frame showed it: it's told of all the same)
+		since := min(max(-tr.t.Delay, 0), tr.t.Duration)
+		c, at := &cssAnim{n: n, tr: tr}, z.cancelledAt(m)
+		m.eventAt(n, "transitionrun", tr.prop, since, at, c)
+		if tr.told, tr.local = phaseActive, z.transLocal(tr, tr.start); tr.t.Delay <= 0 {
+			m.eventAt(n, "transitionstart", tr.prop, since, at, c)
 		}
-	} else {
-		el = z.clock().Sub(tr.start).Seconds() - tr.t.Delay
 	}
-	m.eventAt(n, "transitioncancel", p, max(0, el), z.timelineNow(), &cssAnim{n: n, tr: tr})
-	z.restyled() // (a frame to send it in, on a page gone idle)
+	if tr.told == phaseBefore || tr.told == phaseActive {
+		m.eventAt(n, "transitioncancel", tr.prop, max(0, min(tr.local, tr.t.Duration)), z.cancelledAt(m), &cssAnim{n: n, tr: tr})
+		z.restyled() // (a frame to send it in, on a page gone idle)
+	}
+	tr.told = phaseIdle
+}
+
+// over says whether tr has ended, or a script cancelled it.
+func (tr *transition) over() bool {
+	return tr.told == phaseAfter || tr.ctl != nil && (tr.ctl.off || tr.ctl.spec.Start == nil && tr.ctl.spec.Hold == nil)
+}
+
+// ctlTrans says whether a script has a transition in hand.
+func (m *motion) ctlTrans() bool {
+	for _, em := range m.els {
+		for _, tr := range em.trans {
+			if tr.ctl != nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// cancelledAt is when what's cancelled now is said to have been: at the
+// last frame, before what starts in its place.
+func (z *Zero) cancelledAt(m *motion) float64 {
+	if m.stepped.IsZero() {
+		return z.timelineNow()
+	}
+	return min(z.timelineNow(), z.timelineAt(m.stepped))
+}
+
+// transLocal is how many seconds tr is into its duration (< 0: before).
+func (z *Zero) transLocal(tr *transition, now time.Time) float64 {
+	el := max(0, now.Sub(tr.start).Seconds())
+	if tr.fresh {
+		el = 0
+	}
+	if tr.ctl != nil {
+		el = 0
+		if local, ok, _ := tr.ctl.local(z.timelineNow()); ok {
+			el = local / 1000
+		}
+	}
+	return el - tr.t.Delay
 }
 
 // cancelAnim ends n's animation a, its name taken away or its element not
 // shown.
 func (z *Zero) cancelAnim(m *motion, n *dom.Node, a *anim) {
-	if a.ended || m.st.Keyframes[a.a.Name].Frames == nil {
+	z.cancelAnimAt(m, n, a, z.animLocal(a))
+}
+
+// cancelAnimAt is cancelAnim, local seconds into its active time.
+func (z *Zero) cancelAnimAt(m *motion, n *dom.Node, a *anim, local float64) {
+	told := a.told
+	if told == phaseIdle && a.phase == phaseActive && a.fresh && !a.paused.IsZero() && !m.reading {
+		// (a frame begins with its animations, before it finds this one
+		// gone: a paused one, which waits for nothing, has started)
+		m.eventAt(n, "animationstart", a.a.Name, a.local, z.cancelledAt(m), &cssAnim{n: n, a: a})
+		told = phaseActive
+	}
+	a.phase, a.told = phaseIdle, phaseIdle
+	m.tellScripts = m.tellScripts || a.id != 0 // (its object is to know)
+	if told == phaseIdle || told == phaseAfter {
 		return
 	}
-	a.ended = true
-	at := z.clock()
-	if !a.paused.IsZero() {
-		at = a.paused
-	}
-	m.eventAt(n, "animationcancel", a.a.Name, max(0, at.Sub(a.start).Seconds()-a.a.Delay), z.timelineNow(), &cssAnim{n: n, a: a})
+	m.eventAt(n, "animationcancel", a.a.Name, local, z.cancelledAt(m), &cssAnim{n: n, a: a})
 	z.restyled() // (a frame to send it in, on a page gone idle)
 }
 
-// transitionPhases sends what's due of tr's transitionrun and
-// transitionstart (with, el seconds into its active interval, before is
-// it).
-func (z *Zero) transitionPhases(m *motion, n *dom.Node, p string, tr *transition, el float64) {
-	tr.prop = p
-	since := min(max(-tr.t.Delay, 0), tr.t.Duration)
-	at := z.timelineAt(tr.start)
-	if !tr.ran {
-		tr.ran = true
-		m.eventAt(n, "transitionrun", p, since, at, &cssAnim{n: n, tr: tr})
+// animLocal is how many seconds a is into its active time now.
+func (z *Zero) animLocal(a *anim) float64 {
+	dur, iters, local := a.a.Duration, a.a.Iterations, 0.0
+	switch {
+	case a.ctl != nil:
+		t := &a.ctl.spec.Timing
+		at, ok, _ := a.ctl.local(z.timelineNow())
+		if !ok || a.ctl.spec.TL != 0 {
+			return a.local
+		}
+		if dur, iters, local = t.Duration/1000, t.Iterations, (at-t.Delay)/1000; t.Infinite {
+			iters = math.Inf(1)
+		}
+	default:
+		return a.local // (as the last frame had it)
 	}
-	if el >= 0 && !tr.started {
-		tr.started = true
-		m.eventAt(n, "transitionstart", p, since, at+max(0, tr.t.Delay)*1000, &cssAnim{n: n, tr: tr})
+	return max(0, min(local, activeTime(dur, iters)))
+}
+
+// activeTime is how long iters iterations of dur take.
+func activeTime(dur, iters float64) float64 {
+	if dur == 0 || iters == 0 {
+		return 0
+	}
+	return dur * iters
+}
+
+// begin has a start (or start again) at the next frame.
+func (a *anim) begin(now time.Time) {
+	a.start, a.fresh, a.going, a.at = now, true, false, 0
+	if !a.paused.IsZero() {
+		a.paused = now
 	}
 }
 
-// animPhases sends what's due of a's events, local seconds into its
-// active interval.
-func (z *Zero) animPhases(m *motion, n *dom.Node, a *anim, local, dur, iters float64) {
-	active := dur * iters
-	if dur == 0 {
-		active = 0
+// settle starts a, or stops it, if it waited for a frame and this is one.
+func (z *Zero) settle(m *motion, a *anim, now time.Time) {
+	if !a.fresh || !m.settles() {
+		return
 	}
-	at := z.timelineAt(a.start) + a.a.Delay*1000
-	if local >= 0 && !a.started {
-		a.started = true
-		since := min(max(-a.a.Delay, 0), active)
-		if dur > 0 {
-			a.iter = math.Floor(max(0, min(local, active)) / dur)
+	switch {
+	case a.paused.IsZero():
+		a.start = now.Add(-a.at)
+	case a.going:
+		a.paused = now
+	}
+	a.fresh, a.going = false, false
+	a.rev++
+}
+
+// settles says whether this step is a frame's last, which what waits for a
+// frame starts at.
+func (m *motion) settles() bool { return !m.quietly && !m.loud }
+
+// motionOut ends what ran in what was taken out of the document since the
+// last styles. (Put back in, it's styled as if for the first time.)
+func (z *Zero) motionOut(m *motion) {
+	if len(m.out) == 0 {
+		return
+	}
+	was := func(n *dom.Node) bool {
+		if n.Pseudo != nil {
+			n = n.Pseudo.Of
 		}
-		m.eventAt(n, "animationstart", a.a.Name, since, at+since*1000, &cssAnim{n: n, a: a})
+		for ; n != nil; n = n.Parent {
+			if m.out[n] {
+				return true
+			}
+		}
+		return false
 	}
-	if local >= 0 && local < active && dur > 0 {
-		if it := math.Floor(local / dur); it != a.iter {
-			a.iter = it
-			m.eventAt(n, "animationiteration", a.a.Name, it*dur, at+it*dur*1000, &cssAnim{n: n, a: a})
+	for n := range m.els {
+		if was(n) {
+			z.motionGone(m, n)
 		}
 	}
-	if local >= active && !a.ended && !math.IsInf(active, 1) {
-		a.ended = true
-		m.eventAt(n, "animationend", a.a.Name, active, at+active*1000, &cssAnim{n: n, a: a})
+	for i := range m.pending {
+		if m.pending[i].Old != nil && was(m.pending[i].Node) {
+			m.pending[i].Old = nil
+		}
 	}
+	m.out = nil
+}
+
+// tellTransition sends what's due of tr's events, el seconds into its
+// duration (< 0: before it) by timing t, if this is a frame's step: gone
+// back, it starts and ends again.
+func (z *Zero) tellTransition(m *motion, n *dom.Node, p string, tr *transition, el float64, t animRun) {
+	tr.prop, tr.local = p, el
+	if m.quietly {
+		return
+	}
+	phase := phaseActive
+	switch {
+	case el < 0 || t.rate < 0 && el == 0:
+		phase = phaseBefore
+	case el > t.dur || el == t.dur && t.rate >= 0:
+		phase = phaseAfter
+	}
+	was := tr.told
+	if tr.told = phase; was == phase {
+		return
+	}
+	since := min(max(-t.delay, 0), t.dur)
+	send := func(typ string, elapsed, at float64) {
+		m.eventAt(n, typ, p, elapsed, min(t.at(at), z.timelineAt(m.stepped)), &cssAnim{n: n, tr: tr})
+	}
+	if was == phaseIdle {
+		send("transitionrun", since, -t.delay)
+	}
+	switch {
+	case was <= phaseBefore && phase >= phaseActive:
+		send("transitionstart", since, since)
+		if phase == phaseAfter {
+			send("transitionend", t.dur, t.dur)
+		}
+	case was == phaseActive && phase == phaseBefore:
+		send("transitionend", since, since)
+	case was == phaseActive && phase == phaseAfter:
+		send("transitionend", t.dur, t.dur)
+	case was == phaseAfter:
+		send("transitionstart", t.dur, t.dur)
+		if phase == phaseBefore {
+			send("transitionend", since, since)
+		}
+	}
+}
+
+// animRun is a run of an animation as its events go by it, in seconds.
+type animRun struct {
+	delay, dur, iters float64
+	iter0             float64 // the iteration it starts at
+	rate              float64
+	at                func(local float64) float64 // when it's at local, on the timeline (ms)
+}
+
+// animPhases has a at local, seconds into its active time, and sends what
+// that brings of its events, if this is a frame's step. owed: there are
+// some to send, at the next.
+func (z *Zero) animPhases(m *motion, n *dom.Node, a *anim, local float64, r animRun) (owed bool) {
+	active := activeTime(r.dur, r.iters)
+	phase := phaseActive
+	switch {
+	case local < 0 || r.rate < 0 && local == 0:
+		phase = phaseBefore
+	case !math.IsInf(active, 1) && (local > active || local == active && r.rate >= 0):
+		phase = phaseAfter
+	}
+	it := r.iter0
+	if r.dur > 0 {
+		it = math.Floor(max(0, min(local, active))/r.dur + r.iter0)
+	}
+	return z.tellPhase(m, n, a, phase, it, local, r)
+}
+
+// tellPhase sends the events of a's going to phase and iteration it, as
+// CSS Animations has them: gone back, it starts and ends again.
+func (z *Zero) tellPhase(m *motion, n *dom.Node, a *anim, phase int, it, local float64, r animRun) (owed bool) {
+	active := activeTime(r.dur, r.iters)
+	a.phase, a.local = phase, max(0, min(local, active))
+	was := a.told
+	if was == phase && (phase != phaseActive || it == a.iter) {
+		return false
+	}
+	if m.quietly {
+		return true
+	}
+	send := func(typ string, at float64) {
+		// (played backwards, or sought, it may be due any time: now, then)
+		m.eventAt(n, typ, a.a.Name, at, min(r.at(at), z.timelineAt(m.stepped)), &cssAnim{n: n, a: a})
+	}
+	from := min(max(-r.delay, 0), active) // (where it starts, some of it before)
+	switch {
+	case was <= phaseBefore && phase >= phaseActive:
+		send("animationstart", from)
+		if phase == phaseAfter {
+			send("animationend", active)
+		}
+	case was == phaseActive && phase == phaseActive:
+		at := it
+		if a.iter > it {
+			at++ // (backwards: into it from its end)
+		}
+		send("animationiteration", (at-r.iter0)*r.dur)
+	case was == phaseActive && phase == phaseBefore:
+		send("animationend", from)
+	case was == phaseActive && phase == phaseAfter:
+		send("animationend", active)
+	case was == phaseAfter:
+		send("animationstart", active)
+		if phase == phaseBefore {
+			send("animationend", from)
+		}
+	}
+	a.told, a.iter = phase, it
+	return false
+}
+
+// motionBegins steps the page's animations as a frame begins, and sends
+// scripts the events of theirs, before its animation frame callbacks: as
+// browsers do. (What nobody listens for needs no step of its own.)
+func (e *scriptEnv) motionBegins() {
+	z, d := e.z, e.d
+	if d == nil || d != z.cur || d.motion == nil || len(d.motion.els)+len(d.motion.events) == 0 || z.page == nil || !e.wantsMotion() {
+		return
+	}
+	m := d.motion
+	z.stepDue, m.loud = true, true
+	z.motionForScripts(d)
+	m.loud, m.framed = false, true // (its layout's step is this frame's too)
+	e.framedAnims()
+	e.motionEvents(d)
+}
+
+// wantsMotion says whether the page listens for animations' events.
+func (e *scriptEnv) wantsMotion() bool {
+	for _, t := range []string{"animationstart", "animationend", "animationiteration", "animationcancel",
+		"transitionrun", "transitionstart", "transitionend", "transitioncancel"} {
+		if e.wants(t) {
+			return true
+		}
+	}
+	return false
 }
 
 // unshown says whether the laid-out page is behind m's animations: a
@@ -676,7 +975,10 @@ func (z *Zero) motionForScripts(d *zeroDoc) {
 	if m == nil || z.page == nil || d != z.cur {
 		return
 	}
+	defer z.pinClock()()
+	m.reading = true
 	z.motionStyled(d)
+	m.reading = false
 	if len(m.els) == 0 {
 		return
 	}
@@ -719,12 +1021,16 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 	newer := !z.frameNow.IsZero() && z.frameNow.After(m.stepped) || z.stepDue // (a frame's callbacks: its step comes before them)
 	z.stepDue = false
 	if newer {
-		m.stepped = now
+		m.stepped, m.framed = now, true
 	}
 	if forced && !m.stepped.IsZero() {
 		now = m.stepped
 	} else if !forced {
 		m.stepped = now
+	}
+	m.quietly = forced && !(between && m.framed) && !m.loud
+	if !m.quietly {
+		m.framed = false
 	}
 	m.viewMoved()
 	z.motionShown(d, m)
@@ -744,7 +1050,7 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 		if em.rev != m.progressRev {
 			em.held, em.settled, em.last, em.rev = nil, false, nil, m.progressRev // (its timeline may have moved)
 		}
-		if c.Style != nil && (c.Style == em.last && forced && !newer || c.Style == em.held && em.settled) {
+		if c.Style != nil && (c.Style == em.last && m.quietly && !newer || c.Style == em.held && em.settled) {
 			continue // as stepped, and not restyled since
 		}
 		if em.hid || hiddenAbove(n) {
@@ -779,42 +1085,71 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 		scripted := m.scriptAnims(n)
 		for _, p := range motionKeys(em.trans) {
 			tr := em.trans[p]
+			if tr.fresh && m.settles() {
+				tr.start, tr.fresh = now, false
+				tr.rev++
+			}
 			if tr.ctl != nil {
 				// As a script has it go.
+				sp, t := &tr.ctl.spec, &tr.ctl.spec.Timing
 				local, ok, run := tr.ctl.local(z.timelineNow())
 				if !ok {
-					z.transitionPhases(m, n, p, tr, -tr.t.Delay)
-					z.cancelTransition(m, n, em, p)
+					// (cancelled: it stays, for the script to play again)
+					if p == "display" || p == "overlay" {
+						z.cancelTransition(m, n, em, p)
+					}
 					continue
 				}
-				t := &tr.ctl.spec.Timing
-				z.transitionPhases(m, n, p, tr, (local-t.Delay)/1000)
-				if run && tr.ctl.spec.Rate > 0 && local >= t.Delay+t.Duration*t.Iterations && !t.Infinite || !run && !tr.ctl.live(0) {
+				if sp.NoEffect {
+					t = &animTiming{} // (over at once)
+				}
+				dur := activeTime(t.Duration/1000, t.Iterations)
+				if t.Infinite {
+					dur = math.Inf(1)
+				}
+				z.tellTransition(m, n, p, tr, (local-t.Delay)/1000, animRun{dur: dur, delay: t.Delay / 1000, rate: sp.Rate, at: func(at float64) float64 {
+					if sp.Start == nil || sp.Rate == 0 {
+						return math.Inf(-1)
+					}
+					return *sp.Start + (t.Delay+at*1000)/sp.Rate
+				}})
+				if !m.quietly && tr.told == phaseAfter && (p == "display" || p == "overlay") {
 					delete(em.trans, p)
 					z.leftTop(n, p)
-					tr.prop, tr.done = p, true
-					m.eventAt(n, "transitionend", p, tr.t.Duration, z.timelineAt(tr.start)+(tr.t.Delay+tr.t.Duration)*1000, &cssAnim{n: n, tr: tr})
+					tr.done = true
 					continue
 				}
-				running = running || run
-				if f, ok := effectProgress(&tr.ctl.spec, tr.ctl.timing, local, false); ok {
+				// (one that ended stays, for the script to play again)
+				running = running || run && tr.told != phaseAfter || m.quietly
+				if sp.Elsewhere || sp.NoEffect {
+					continue
+				}
+				if sp.Own {
+					ap, _ := z.stepScript(m, n, em, tr.ctl, &s)
+					applied = applied || ap
+					over = append(over, slices.Collect(maps.Keys(tr.ctl.a.tracks))...)
+					continue
+				}
+				if f, ok := effectProgress(sp, tr.ctl.timing, local, false); ok {
 					style.Interpolate(&s, tr.from, tr.to, p, f)
 					over = append(over, p)
 					applied = true
 				}
 				continue
 			}
-			el := max(0, now.Sub(tr.start).Seconds()) - tr.t.Delay
-			z.transitionPhases(m, n, p, tr, el)
+			el := z.transLocal(tr, now)
+			z.tellTransition(m, n, p, tr, el, animRun{dur: tr.t.Duration, delay: tr.t.Delay, rate: 1,
+				at: func(at float64) float64 { return z.timelineAt(tr.start) + (tr.t.Delay+at)*1000 }})
 			var f float64
 			switch {
 			case el < 0:
 				f = 0
+			case (tr.t.Duration <= 0 || el >= tr.t.Duration) && m.quietly:
+				f = 1 // (the frame's step ends it)
 			case tr.t.Duration <= 0 || el >= tr.t.Duration:
 				delete(em.trans, p)
 				z.leftTop(n, p)
-				tr.prop, tr.done = p, true
-				m.eventAt(n, "transitionend", p, tr.t.Duration, z.timelineAt(tr.start)+(tr.t.Delay+tr.t.Duration)*1000, &cssAnim{n: n, tr: tr})
+				tr.done = true
 				continue
 			default:
 				f = tr.t.Ease.At(el / tr.t.Duration)
@@ -987,7 +1322,15 @@ const motionFrame = time.Second / 60
 // ended, nor paused).
 func (z *Zero) animate(m *motion, n *dom.Node, a *anim, s *style.Style, now time.Time) (applied, running bool) {
 	if !m.framesFor(n, a) {
+		if !a.absent {
+			z.cancelAnim(m, n, a)
+			a.absent, a.id = true, 0
+		}
 		return false, false
+	}
+	if a.absent {
+		a.absent = false // (its @keyframes came: it starts now)
+		a.begin(z.clock())
 	}
 	if a.ctl != nil {
 		return z.animateCtl(m, n, a, s)
@@ -995,9 +1338,21 @@ func (z *Zero) animate(m *motion, n *dom.Node, a *anim, s *style.Style, now time
 	if p, doc := z.timelineFor(m, n, a); !doc {
 		return z.animateBy(m, n, a, s, p)
 	}
+	if a.along != nil {
+		// (off its scroll timeline: it goes on from there)
+		if a.start = now.Add(-*a.along); !a.paused.IsZero() {
+			a.paused = now
+		}
+		a.along = nil
+		a.rev++
+	}
+	z.settle(m, a, now)
 	at := now
-	if !a.paused.IsZero() {
+	switch {
+	case !a.paused.IsZero():
 		at = a.paused
+	case a.fresh:
+		at = a.start.Add(a.at)
 	}
 	dur, delay, iters := a.a.Duration, a.a.Delay, a.a.Iterations
 	if z.reduced {
@@ -1008,7 +1363,10 @@ func (z *Zero) animate(m *motion, n *dom.Node, a *anim, s *style.Style, now time
 	if dur == 0 {
 		active = 0
 	}
-	z.animPhases(m, n, a, local, dur, iters)
+	owed := a.fresh && m.loud && a.paused.IsZero() // (it hasn't begun)
+	owed = owed || z.animPhases(m, n, a, local, animRun{delay: delay, dur: dur, iters: iters, rate: 1,
+		at: func(l float64) float64 { return z.timelineAt(a.start) + (delay+l)*1000 }}) || a.fresh
+	defer func() { running = running || owed }()
 	var iter, p float64
 	running = a.paused.IsZero()
 	switch {
@@ -1056,7 +1414,7 @@ func (z *Zero) animate(m *motion, n *dom.Node, a *anim, s *style.Style, now time
 
 // animateCtl is animate for an animation a script has changed.
 func (z *Zero) animateCtl(m *motion, n *dom.Node, a *anim, s *style.Style) (applied, running bool) {
-	own := len(a.ctl.spec.Frames) > 0 // (its keyframes a script's too)
+	own := a.ctl.spec.Own // (its keyframes a script's too)
 	if own {
 		m.scriptFrames(a.ctl)
 	} else {
@@ -1077,19 +1435,38 @@ func (z *Zero) animateCtl(m *motion, n *dom.Node, a *anim, s *style.Style) (appl
 	if t.Infinite {
 		iters = math.Inf(1)
 	}
-	if sp.TL == 0 {
-		z.animPhases(m, n, a, (local-t.Delay)/1000, t.Duration/1000, iters)
-	} else {
-		z.progressPhases(m, n, a, local, t)
+	owed := false
+	switch {
+	case sp.NoEffect:
+		// (an animation of nothing is over at once)
+		run := animRun{dur: a.a.Duration, iters: a.a.Iterations, at: func(float64) float64 { return z.timelineNow() }}
+		if math.IsInf(run.iters, 1) {
+			run.iters = 1
+		}
+		return false, z.tellPhase(m, n, a, phaseAfter, 0, 0, run)
+	case sp.TL == 0:
+		owed = z.animPhases(m, n, a, (local-t.Delay)/1000, animRun{delay: t.Delay / 1000, dur: t.Duration / 1000, iters: iters, iter0: t.IterationStart, rate: sp.Rate,
+			at: func(l float64) float64 {
+				if sp.Start == nil || sp.Rate == 0 {
+					return math.Inf(-1) // (it goes by no time)
+				}
+				return *sp.Start + (t.Delay+l*1000)/sp.Rate
+			}})
+	default:
+		owed = z.progressPhases(m, n, a, local, sp.Rate, t)
+	}
+	if sp.Elsewhere {
+		return false, running || owed
 	}
 	if own {
-		return z.stepScript(m, n, m.els[n], a.ctl, s)
+		applied, running = z.stepScript(m, n, m.els[n], a.ctl, s)
+		return applied, running || owed
 	}
 	p, ok := effectProgress(sp, a.ctl.timing, local, edge)
 	if ok {
 		z.animateAt(m, n, a, s, p)
 	}
-	return ok, running
+	return ok, running || owed
 }
 
 // animateAt sets s's properties a animates to what they are p (0 to 1)

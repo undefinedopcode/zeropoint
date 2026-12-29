@@ -460,8 +460,9 @@
       timing(n, t === undefined ? {} : t, true);
       if (e.anim) fits(e.anim[$$s].timeline, n);
       e.timing = n;
-      e.timed = true;
-      if (e.anim) changed(e.anim);
+      // (what a script set, the page's styles don't any more)
+      if (e.css) for (var k in t) if (t[k] !== undefined) e.set[k] = true;
+      if (e.anim) { finishedState(e.anim, false, false); changed(e.anim); }
     }
   }
   class KeyframeEffect extends AnimationEffect {
@@ -486,8 +487,10 @@
       return self;
     }
     getKeyframes() {
-      var e = slot(this, $$e), offs = computedOffsets(e.frames, e.anim && rangeOffset(e.anim));
-      return e.frames.map(function (f, i) {
+      var e = slot(this, $$e);
+      if (e.anim) slot(e.anim, $$s);
+      var frames = e.frames, offs = computedOffsets(frames, e.anim && rangeOffset(e.anim));
+      return frames.map(function (f, i) {
         var css = e.anim && e.anim[$$s].css, o = { offset: f.offset, easing: f.easing, composite: f.composite };
         if (!css) o.computedOffset = offs[i];
         for (var p in f.props) o[p] = f.props[p];
@@ -521,6 +524,7 @@
       var e = slot(this, $$e);
       if (v !== "replace" && v !== "add" && v !== "accumulate") return;
       e.composite = v;
+      if (e.css) e.set.composite = true;
       if (e.anim) changed(e.anim);
     }],
   });
@@ -565,7 +569,7 @@
     finish() { finish(this); }
     cancel() { cancel(this); }
     reverse() {
-      var s = slot(this, $$s), was = s.pendingRate;
+      var s = slot(this, $$s), was = s.pendingRate, stood = playState(this) === "paused";
       if (!s.timeline) throw new DOMException("Can't reverse an animation with no timeline", "InvalidStateError");
       s.pendingRate = 0 - effectiveRate(s);
       try {
@@ -574,7 +578,7 @@
         s.pendingRate = was;
         throw e;
       }
-      overrides(this);
+      if (stood !== (playState(this) === "paused")) overrides(this);
     }
     updatePlaybackRate(r) { updateRate(this, Number(r)); }
     persist() {
@@ -599,7 +603,11 @@
     id: [function () { return slot(this, $$s).name; }, function (v) { slot(this, $$s).name = String(v); }],
     effect: [function () { return slot(this, $$s).effect; }, function (v) { setEffect(this, v); }],
     timeline: [function () { return slot(this, $$s).timeline; }, function (v) { setTimeline(this, v); }],
-    startTime: [function () { var s = slot(this, $$s); align(s); return timeOut(s, s.start); }, function (v) { setStart(this, timeIn(slot(this, $$s), v, "startTime")); overrides(this); }],
+    startTime: [function () { var s = slot(this, $$s); align(s); return timeOut(s, s.start); }, function (v) {
+      var t = timeIn(slot(this, $$s), v, "startTime"), was = playState(this) === "paused";
+      setStart(this, t);
+      if (was !== (playState(this) === "paused")) overrides(this);
+    }],
     currentTime: [function () { return timeOut(slot(this, $$s), currentTime(this)); }, function (v) { setCurrent(this, timeIn(slot(this, $$s), v, "currentTime")); }],
     rangeStart: [function () { return rangeOut(slot(this, $$s).rangeStart, false); }, function (v) { setRange(this, "rangeStart", v); }],
     rangeEnd: [function () { return rangeOut(slot(this, $$s).rangeEnd, true); }, function (v) { setRange(this, "rangeEnd", v); }],
@@ -638,6 +646,7 @@
     var old = s.effect && s.effect[$$e];
     if (old) {
       if (old.target) host.animDrop(old.target, old.pseudo || "", s.id);
+      if (old.css) unstyle(old, true);
       old.anim = null;
     }
     if (eff) {
@@ -646,6 +655,7 @@
       e.anim = a;
     }
     s.effect = eff;
+    finishedState(a, false, false);
     changed(a);
   }
 
@@ -972,8 +982,8 @@
   // finishedState is "update an animation's finished state".
   function finishedState(a, seeked, sync) {
     var s = a[$$s], end = endTime(a), now = tlNow(s.timeline), prog = isProg(s.timeline);
-    var ct = prog && !seeked ? moving(a) : currentTime(a);
-    if (ct !== null && s.start !== null && !s.pendingPlay) {
+    var ct = !seeked && s.start !== null && now !== null ? moving(a) : currentTime(a);
+    if (ct !== null && s.start !== null && !s.pendingPlay && !s.pendingPause) {
       if (s.rate > 0 && ct >= end) {
         s.hold = seeked ? ct : Math.max(s.prev === null ? end : s.prev, end);
       } else if (s.rate < 0 && ct <= 0) {
@@ -981,8 +991,8 @@
       } else if (s.rate !== 0 && now !== null && seeked && s.hold !== null) {
         s.start = now - s.hold / s.rate;
         s.hold = null;
-      } else if (prog && now !== null && s.rate !== 0) {
-        s.hold = null; // (scrolled back from its end)
+      } else if (now !== null && s.rate !== 0) {
+        s.hold = null; // (scrolled back from its end, or that's later now)
       }
     }
     s.prev = currentTime(a);
@@ -1030,6 +1040,14 @@
     return { delay: t.delay, endDelay: 0, fill: t.fill, iterationStart: 0, iterations: t.iterations < 0 ? Infinity : t.iterations,
       duration: t.auto ? "auto" : t.duration, direction: t.direction, easing: t.easing };
   }
+  // unstyle has an effect of a CSS animation go by the page's styles no
+  // longer: its keyframes are those it had (bare: but for the ends that
+  // were its element's own values).
+  function unstyle(e, bare) {
+    e.bare = bare;
+    e.frames = e.frames;
+    e.css = false;
+  }
   function cssObject(info, target) {
     var a = cssObjects.get(info.id);
     if (a) { sync(a); return a; }
@@ -1037,15 +1055,16 @@
     e.pseudo = info.pseudo || null;
     e.timing = cssTiming(info.timing);
     e.composite = info.timing.composite || "replace";
+    // css: it goes by the page's styles, but for what a script set.
+    e.css = true;
+    e.set = {};
     Object.defineProperty(e, "frames", { configurable: true, enumerable: true,
       get: function () {
-        var fs = (JSON.parse(host.cssAnimFrames(info.id)) || []).map(function (f) {
+        return (JSON.parse(host.cssAnimFrames(info.id, !!e.bare)) || []).map(function (f) {
           var props = {};
           for (var p in f.props) props[p === "float" ? "cssFloat" : p.slice(0, 2) === "--" ? p : p.replace(/^-/, "").replace(/-([a-z])/g, function (m, c) { return c.toUpperCase(); })] = f.props[p];
           return { offset: f.range ? { rangeName: f.range, offset: percent(f.offset * 100) } : f.offset, easing: f.easing, composite: f.composite, props: props };
         });
-        Object.defineProperty(e, "frames", { value: fs, writable: true, configurable: true, enumerable: true });
-        return fs;
       },
       set: function (v) { Object.defineProperty(e, "frames", { value: v, writable: true, configurable: true, enumerable: true }); } });
     a = new Animation(null, timelineOf(g.document));
@@ -1054,14 +1073,14 @@
     s.effect = eff;
     e.anim = a;
     cssTimeline(s, info, info.timing);
-    s.start = info.start;
-    s.hold = info.hold;
     // mine: it goes as this says; ignore: animation-play-state no longer
-    // counts; over: the engine's is no more.
-    s.css = { id: info.id, name: info.name, rev: info.rev, play: info.play, mine: false, ignore: false, over: false };
+    // counts; over: the engine's is no more; target and pseudo: whose it
+    // is, whatever its effect is on.
+    s.css = { id: info.id, name: info.name, rev: info.rev, play: info.play, mine: false, ignore: false, over: false,
+      target: target, pseudo: e.pseudo };
     cssObjects.set(info.id, a);
     live.add(a);
-    finishedState(a, false, false);
+    takeState(a, info);
     schedule();
     return a;
   }
@@ -1081,7 +1100,30 @@
     if (t && !c.rangeStart) s.rangeStart = t.rangeStart || "normal";
     if (t && !c.rangeEnd) s.rangeEnd = t.rangeEnd || "normal";
   }
-  function overrides(a) { var c = a[$$s].css; if (c) c.ignore = true; }
+  // overrides: a script plays or pauses it, whatever animation-play-state
+  // says from here on.
+  function overrides(a) {
+    var c = a[$$s].css;
+    if (!c) return;
+    c.ignore = true;
+    if (!c.mine && !c.over) changed(a);
+  }
+  // takeState has a go as the engine says it does.
+  function takeState(a, st) {
+    var s = a[$$s];
+    s.start = st.start;
+    s.hold = st.hold;
+    s.css.fresh = st.fresh;
+    if (st.fresh) {
+      if (!s.pendingPlay && !s.pendingPause) newReady(s);
+      s.pendingPlay = !st.pause;
+      s.pendingPause = st.pause;
+    } else if ((s.pendingPlay || s.pendingPause) && (s.timeline || st.start !== null)) {
+      s.pendingPlay = s.pendingPause = false;
+      resolveReady(a);
+    }
+    finishedState(a, false, false);
+  }
   function sync(a) {
     var s = a[$$s], c = s && s.css;
     if (!c || c.over || syncing) return;
@@ -1089,23 +1131,33 @@
     try {
       var st = JSON.parse(host.cssAnimNow(c.id) || "null");
       if (!st || st.gone || st.done) {
+        var ge = s.effect && s.effect[$$e];
+        if (ge && ge.css) unstyle(ge, true);
         end(c);
+        host.cssAnimForget(c.id);
         if (!st || st.gone) cancel(a);
-        else finishedState(a, false, false);
+        else {
+          if (s.pendingPlay || s.pendingPause) takeState(a, st);
+          finishedState(a, false, false);
+        }
         return;
       }
       if (st.rev === c.rev) return;
       c.rev = st.rev;
       var e = s.effect && s.effect[$$e];
-      if (e && !e.timed && st.timing) e.timing = cssTiming(st.timing);
+      if (e && e.css && st.timing) {
+        var t = cssTiming(st.timing);
+        for (var k in t) if (!e.set[k]) e.timing[k] = t[k];
+        if (!e.set.composite) e.composite = st.timing.composite || "replace";
+      }
       cssTimeline(s, st, st.timing);
       var flipped = st.play !== c.play;
       c.play = st.play;
       if (!c.mine) {
-        s.start = st.start;
-        s.hold = st.hold;
-        finishedState(a, false, false);
+        takeState(a, st);
       } else {
+        if (playState(a) === "idle") return;
+        finishedState(a, false, false);
         if (flipped && !c.ignore) { if (st.pause) pause(a); else play(a, false); }
         else changed(a);
       }
@@ -1120,10 +1172,16 @@
       var none = playState(a) === "idle";
       if (none) live.delete(a);
       else live.add(a);
-      if (!s.css.over) {
-        s.css.mine = true;
-        host.cssAnimSet(s.css.id, none || !e || !e.target ? "" : JSON.stringify(spec(a, e)));
+      // Its effect on another element, or once the page has it no more, is
+      // stepped as a script's own is.
+      var c = s.css, away = !none && !!e && !!e.target && (c.over || e.target !== c.target || e.pseudo !== c.pseudo);
+      if (!c.over) {
+        c.mine = true;
+        host.cssAnimSet(c.id, none ? "" : JSON.stringify(spec(a, e, away)));
       }
+      if (away) host.animSet(e.target, e.pseudo || "", s.id, JSON.stringify(spec(a, e, false, true)));
+      else if (c.away && e && e.target) host.animDrop(e.target, e.pseudo || "", s.id);
+      c.away = away;
       if (s.pendingPlay || s.pendingPause || playState(a) === "running") schedule();
       return;
     }
@@ -1138,11 +1196,16 @@
     }
     if (s.pendingPlay || s.pendingPause || playState(a) === "running") schedule();
   }
-  function spec(a, e) {
-    var s = a[$$s], t = e.timing, offs = s.css && !e.framed ? [] : computedOffsets(e.frames, function () { return 0; });
+  // spec is what the engine is told of a: elsewhere, its effect is on
+  // another element; all, its keyframes too if they're the page's.
+  function spec(a, e, elsewhere, all) {
+    var s = a[$$s], none = !e || !e.target;
+    if (none) e = { timing: defaultTiming(), frames: [], composite: "replace" };
+    var t = e.timing, own = !(e.css && !e.framed) || !!all, frames = own ? e.frames : [], offs = computedOffsets(frames, function () { return 0; });
     align(s);
     return {
-      frames: s.css && !e.framed ? [] : e.frames.map(function (f, i) {
+      own: own, noEffect: none, elsewhere: !!elsewhere,
+      frames: frames.map(function (f, i) {
         var css = [];
         for (var p in f.props) css.push(cssProp(p) + ": " + f.props[p]);
         var named = f.offset !== null && typeof f.offset === "object";
@@ -1163,13 +1226,17 @@
     raf.call(g, tick);
   }
   function tick() {
+    if (!ticking) return; // (this frame's was as it began)
     ticking = false;
     taskNow = host.animNow();
     queueMicrotask(function () { taskNow = null; });
     var frameTime = taskNow;
     live.forEach(function (a) {
       var s = a[$$s];
-      if (s.css) sync(a);
+      if (s.css) {
+        sync(a);
+        if (!s.css.mine && !s.css.over) { finishedState(a, false, false); return; }
+      }
       if (s.pendingPlay) {
         var tl = tlNow(s.timeline);
         if (tl === null && s.auto && isProg(s.timeline)) {
@@ -1232,11 +1299,15 @@
     });
     live.forEach(function (a) {
       var s = a[$$s];
-      if (!s.timeline || isProg(s.timeline)) return; // (scheduled as that moves: onTimelines)
+      if (!s.timeline || isProg(s.timeline)) { // (scheduled as that moves: onTimelines)
+        if (s.css && s.css.fresh && !s.css.mine) schedule();
+        return;
+      }
       if (s.pendingPlay || s.pendingPause || playState(a) === "running") schedule();
     });
   }
   if (host.onTimelines) host.onTimelines(schedule);
+  if (host.onFrame) host.onFrame(tick);
 
   // replaced removes the finished, filling animations that later ones
   // cover the properties of (so pages animating the same element over

@@ -111,6 +111,19 @@ func init() {
 		reg(name, false, initial[name], set, field(get))
 		aliases["-webkit-"+name] = name
 	}
+	for _, name := range []string{"transition-timing-function", "animation-timing-function"} {
+		canonical[name] = func(v []css.Token) (string, bool) {
+			var out []string
+			for _, it := range list(v) {
+				if !isEasing(it) {
+					return "", false
+				}
+				out = append(out, easingText(it, false))
+			}
+			return strings.Join(out, ", "), true
+		}
+	}
+	canonical["transition-property"] = func(v []css.Token) (string, bool) { return transitioned(v), true }
 	shorthands["transition"] = shorthand{fixed(transitionParts...), func(v []css.Token, _ string) []longhand {
 		return motionItems(v, transitionParts, initial, transitionWord)
 	}}
@@ -338,7 +351,25 @@ func timeOf(w []css.Token) (float64, bool) {
 
 func isTime(w []css.Token) bool {
 	_, ok := timeOf(w)
-	return ok
+	return ok && w[0].Kind != css.Number
+}
+
+// transitioned is transition-property as it's written: the properties
+// there are in lower case, other names as they were given.
+func transitioned(v []css.Token) string {
+	var out []string
+	for _, it := range list(v) {
+		t := strings.TrimSpace(css.Serialize(it))
+		if k := strings.ToLower(t); !strings.HasPrefix(k, "--") {
+			_, long := props[k]
+			_, short := shorthands[k]
+			if long || short || k == "all" || k == "none" || aliases[k] != "" || isWide(k) {
+				t = k
+			}
+		}
+		out = append(out, t)
+	}
+	return strings.Join(out, ", ")
 }
 
 func isEasing(w []css.Token) bool {
@@ -358,6 +389,9 @@ func transitionWord(w []css.Token, have []bool) int {
 	case len(w) == 1 && w[0].Kind == css.Ident:
 		if strings.EqualFold(w[0].Value, "allow-discrete") || strings.EqualFold(w[0].Value, "normal") {
 			return 4
+		}
+		if k := kw(w); isWide(k) || k == "default" {
+			return -1
 		}
 		return 0
 	}
@@ -530,6 +564,7 @@ func (s *Style) Animations() []Animation {
 
 // Easing is a timing function.
 type Easing struct {
+	bezier         bool  // written as a cubic-bezier(), if one of the keywords'
 	kind           uint8 // 0 cubic bezier, 1 steps, 2 linear()
 	x1, y1, x2, y2 float64
 	steps          int
@@ -545,6 +580,23 @@ func ParseEasing(v string) (Easing, bool) { return parseEasing(css.Tokenize(v)) 
 
 // Linear is the linear timing function.
 var Linear = Easing{x1: 0, y1: 0, x2: 1, y2: 1}
+
+// easingText is a timing function as declared (computed: as computed, the
+// step keywords being functions by then).
+func easingText(w []css.Token, computed bool) string {
+	w = css.TrimWS(w)
+	if k := kw(w); k != "" && !(computed && strings.HasPrefix(k, "step-")) {
+		return k
+	}
+	e, ok := parseEasing(w)
+	if !ok || !computed && e.kind == 1 && len(w) > 1 && w[1].Kind == css.Function {
+		return written(w)
+	}
+	if e.kind == 1 && slices.ContainsFunc(w, func(t css.Token) bool { return t.IsIdent("jump-start") }) {
+		return "steps(" + strconv.Itoa(e.steps) + ", jump-start)"
+	}
+	return e.String()
+}
 
 // parseEasing reads a timing function (ease if there's none).
 func parseEasing(w []css.Token) (Easing, bool) {
@@ -596,7 +648,7 @@ func parseEasing(w []css.Token) (Easing, bool) {
 		if v[0] < 0 || v[0] > 1 || v[2] < 0 || v[2] > 1 {
 			return ease, false
 		}
-		return Easing{x1: v[0], y1: v[1], x2: v[2], y2: v[3]}, true
+		return Easing{x1: v[0], y1: v[1], x2: v[2], y2: v[3], bezier: true}, true
 	case "steps":
 		if len(args) < 1 || len(args) > 2 {
 			return ease, false
@@ -1593,6 +1645,9 @@ func (e Easing) String() string {
 		return "linear(" + strings.Join(parts, ", ") + ")"
 	}
 	for _, k := range []string{"linear", "ease", "ease-in", "ease-out", "ease-in-out"} {
+		if e.bezier {
+			break // (it was written so)
+		}
 		if c := easeKeywords[k]; c == [4]float64{e.x1, e.y1, e.x2, e.y2} {
 			return k
 		}

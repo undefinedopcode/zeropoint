@@ -209,7 +209,7 @@ func (w *textWalk) text(n *dom.Node) {
 	if p != nil {
 		c = style.Of(p)
 	}
-	if c == nil || c.Visibility != "" && c.Visibility != "visible" || w.hidden || w.fixed || skippedIn(p) {
+	if c == nil || c.Visibility != "" && c.Visibility != "visible" || w.hidden || w.fixed || w.r != nil && dom.Inert(p) || skippedIn(p) {
 		if w.r != nil && w.r.SC == n {
 			w.items = append(w.items, textItem{text: rangeStart})
 		}
@@ -259,7 +259,7 @@ func (w *textWalk) node(n *dom.Node) {
 	switch {
 	case skip:
 	case n.Is(atom.Br) && n.Namespace == "":
-		if !w.fixed {
+		if !w.fixed && !(w.r != nil && dom.Inert(n)) {
 			w.add(textItem{text: "\n"})
 		}
 		w.last = 0
@@ -287,7 +287,7 @@ func (w *textWalk) node(n *dom.Node) {
 	}
 	if w.r != nil {
 		defer func(old bool) { w.fixed = old }(w.fixed)
-		w.fixed = unselectable(n, c, w.fixed)
+		w.fixed = unselectable(c, w.fixed)
 	}
 	before, after := 0, 0
 	if n.Is(atom.P) && n.Namespace == "" {
@@ -324,10 +324,7 @@ func (w *textWalk) node(n *dom.Node) {
 
 // unselectable says whether user-select keeps text styled c from being
 // selected, was having been so of its parent's.
-func unselectable(n *dom.Node, c *style.Computed, was bool) bool {
-	if dom.Inert(n) {
-		return true
-	}
+func unselectable(c *style.Computed, was bool) bool {
 	switch c.UserSelect {
 	case "none":
 		return true
@@ -362,14 +359,14 @@ func rangeText(r *dom.Range) string {
 		if !rendered(top) {
 			return ""
 		}
-		var up []*dom.Node
+		var up []*style.Computed
 		for x := top; x != nil; x = x.ParentElement() {
-			if style.Of(x) != nil {
-				up = append(up, x)
+			if c := style.Of(x); c != nil {
+				up = append(up, c)
 			}
 		}
 		for i := len(up) - 1; i >= 0; i-- {
-			w.fixed = unselectable(up[i], style.Of(up[i]), w.fixed)
+			w.fixed = unselectable(up[i], w.fixed)
 		}
 	}
 	w.children(top)

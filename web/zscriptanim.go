@@ -54,8 +54,12 @@ func (e *scriptEnv) setupAnim() {
 		z.cssAnimSet(e.d, argInt(c.Arg(0)), c.Arg(1).String())
 		return js.Undefined
 	})
-	host.SetOperation("cssAnimFrames", 1, func(c js.Call) js.Value {
-		b, _ := json.Marshal(z.cssAnimFrames(e.d, argInt(c.Arg(0))))
+	host.SetOperation("cssAnimForget", 1, func(c js.Call) js.Value {
+		z.cssAnimForget(e.d, argInt(c.Arg(0)))
+		return js.Undefined
+	})
+	host.SetOperation("cssAnimFrames", 2, func(c js.Call) js.Value {
+		b, _ := json.Marshal(z.cssAnimFrames(e.d, argInt(c.Arg(0)), c.Arg(1).Truthy()))
 		return js.Str(string(b))
 	})
 	// Scroll and view timelines (scrolltimeline.go): newTimeline(view,
@@ -92,6 +96,12 @@ func (e *scriptEnv) setupAnim() {
 		_, ok := style.ParseTimelineInset(c.Arg(0).String())
 		return js.Bool(ok)
 	})
+	// onFrame(f): f is called as a frame begins, once its animations are
+	// stepped and before their events are sent.
+	host.SetOperation("onFrame", 1, func(c js.Call) js.Value {
+		e.animTick = c.Arg(0)
+		return js.Undefined
+	})
 	host.SetOperation("onTimelines", 1, func(c js.Call) js.Value {
 		e.progObj = c.Arg(0)
 		return js.Undefined
@@ -122,6 +132,13 @@ func (e *scriptEnv) runTimelines() {
 	if f, ok := assertFunction(e.progObj); ok {
 		e.call(e.progObj, js.Undefined)
 		_ = f
+	}
+}
+
+// framedAnims has the scripts' animations take in a frame's step.
+func (e *scriptEnv) framedAnims() {
+	if _, ok := assertFunction(e.animTick); ok {
+		e.call(e.animTick, js.Undefined)
 	}
 }
 

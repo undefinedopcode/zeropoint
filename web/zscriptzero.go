@@ -330,6 +330,10 @@ func (z *Zero) scriptStyled() {
 		if z.cur.styler.UsesContainers() {
 			z.scriptLayout() // (what styles are goes by where things are)
 		}
+		if m := z.cur.motion; m != nil && m.moved && m.ctlTrans() {
+			z.motionForScripts(z.cur) // (what styles change from is what scripts have set)
+			m.moved = true            // (they may be so again)
+		}
 		st := z.cur.styler
 		st.Track = true
 		st.Compute(z.cur.dom)
@@ -362,14 +366,31 @@ func (z *Zero) pumpScripts(d *zeroDoc, v laidFor) {
 	due := z.frameDue()
 	ran := due && len(e.rafs) > 0
 	e.pump(due)
+	e.motionEvents(d)
+	z.layoutDoc(d, v)
+	z.dropFocus()
+	if e.lookDue(ran) {
+		e.look()
+	}
+}
+
+// motionEvents sends scripts the events of d's animations and transitions.
+func (e *scriptEnv) motionEvents(d *zeroDoc) {
+	z := e.z
 	// While the page is still parsing, its animations' and transitions'
 	// events wait: a frame can lay it out (and start them) before its
 	// inline scripts have run to listen for them.
 	if m := d.motion; m != nil && len(m.events) > 0 && e.ready != "loading" {
 		evs := m.events
 		m.events = nil
-		// (by when they were due)
-		slices.SortStableFunc(evs, func(a, b motionEvent) int { return cmp.Compare(a.at, b.at) })
+		// (by when they were due, those due at once by their elements)
+		var order map[*dom.Node]int
+		if slices.ContainsFunc(evs, func(x motionEvent) bool { return x.n != evs[0].n }) {
+			order = z.motionOrder(d)
+		}
+		slices.SortStableFunc(evs, func(a, b motionEvent) int {
+			return cmp.Or(cmp.Compare(a.at, b.at), order[a.n]-order[b.n])
+		})
 		for _, ev := range evs {
 			if !e.wants(ev.typ) || ev.n.Parent == nil && !strings.HasSuffix(ev.typ, "cancel") {
 				continue
@@ -386,11 +407,6 @@ func (z *Zero) pumpScripts(d *zeroDoc, v laidFor) {
 				init: map[string]any{key: ev.name, "elapsedTime": ev.elapsed, "pseudoElement": pseudo,
 					"animation": func() any { return e.animObject(m, ev.of) }}})
 		}
-	}
-	z.layoutDoc(d, v)
-	z.dropFocus()
-	if e.lookDue(ran) {
-		e.look()
 	}
 }
 

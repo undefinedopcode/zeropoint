@@ -197,6 +197,7 @@ type scriptEnv struct {
 	animObj   js.Value
 	progObj   js.Value // tells scripts the scroll timelines moved
 	progMoved bool
+	animTick  js.Value       // (onFrame's)
 	types     map[string]int // listeners by event type (to skip dispatching)
 	timers    map[int]*jsTimer
 	timerID   int
@@ -677,6 +678,9 @@ func (e *scriptEnv) pump(frame bool) {
 		if e.d != nil {
 			e.z.autofocus(e.d)
 		}
+	}
+	if frame {
+		e.motionBegins()
 	}
 	if frame && len(e.rafs) > 0 {
 		t := time.Now()

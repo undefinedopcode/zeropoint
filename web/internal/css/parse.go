@@ -512,7 +512,7 @@ func (p *parser) atRule(ts []Token, i int, c ctx) int {
 			}
 		}
 	case "starting-style":
-		if isBlock {
+		if isBlock && len(TrimWS(pre)) == 0 {
 			nc := c
 			nc.starting = true
 			p.rulesOrBlock(body, nc)
