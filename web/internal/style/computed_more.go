@@ -889,7 +889,7 @@ func logicalLonghands() []string {
 		out = append(out, "margin-"+side, "padding-"+side, "inset-"+side, "scroll-margin-"+side, "scroll-padding-"+side,
 			"border-"+side+"-color", "border-"+side+"-style", "border-"+side+"-width")
 	}
-	return append(out, "border-start-start-radius", "border-start-end-radius", "border-end-end-radius", "border-end-start-radius")
+	return append(out, "corner-start-start-shape", "corner-start-end-shape", "corner-end-end-shape", "corner-end-start-shape", "border-start-start-radius", "border-start-end-radius", "border-end-end-radius", "border-end-start-radius")
 }
 
 // LogicalDir is what s's logical properties are mapped by: its direction,

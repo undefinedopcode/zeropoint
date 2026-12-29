@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"math"
+	"slices"
 	"strings"
 
 	zp "github.com/undefinedopcode/zeropoint"
@@ -164,6 +165,9 @@ func cornersOf(b *Box, w, h float32) corners {
 			c[i][0] *= f
 			c[i][1] *= f
 		}
+	}
+	if k, ok := b.Style.CornerShapes(); ok {
+		c.curved(k, w, h)
 	}
 	return c
 }
@@ -510,6 +514,27 @@ func (pt *painter) background(x, y, w, h float32, b *Box, text func()) {
 		return
 	}
 	c := cornersOf(b, w, h)
+	// Corners of other shapes: all of it's drawn through them, or each part
+	// if they aren't clipped alike.
+	ct := contourOf(b, w, h)
+	shaped := func(clip string) func() {
+		if ct == nil || strings.Contains(clip, "text") || strings.Contains(clip, "border-area") {
+			return func() {}
+		}
+		return pt.pushContour(x, y, ct, pt.contourInset(b, w, h, clip))
+	}
+	if ct != nil {
+		c = corners{}
+		if len(bg.Layers) == 0 && !strings.Contains(bg.Clip, "text") && !strings.Contains(bg.Clip, "border-area") {
+			pt.fillContour(x, y, ct, pt.contourInset(b, w, h, bg.Clip), bg.Color)
+			return
+		}
+		if !slices.ContainsFunc(bg.Layers, func(l style.BgLayer) bool { return l.Clip != bg.Clip }) {
+			end := shaped(bg.Clip)
+			defer end()
+			ct = nil
+		}
+	}
 	// (background-blend-mode: the layers mix with each other and the
 	// colour, not with what's under the box)
 	var modes []string
@@ -558,15 +583,18 @@ func (pt *painter) background(x, y, w, h float32, b *Box, text func()) {
 		if n := len(bg.Layers); n > 0 {
 			at = bg.Layers[n-1].Attachment
 		}
+		end := shaped(bg.Clip)
 		pt.clipped(x, y, w, h, b, bg.Clip, text, func() {
 			local(at, func(x, y, w, h float32, c corners) {
 				cx, cy, cw, ch := edgeBox(b, x, y, w, h, bg.Clip)
 				pt.fillShape(cx, cy, cw, ch, edgeCorners(b, c, bg.Clip), bg.Color)
 			})
 		})
+		end()
 	}
 	for i := len(bg.Layers) - 1; i >= 0; i-- {
 		draw := func() {
+			defer shaped(bg.Layers[i].Clip)()
 			pt.clipped(x, y, w, h, b, bg.Layers[i].Clip, text, func() {
 				local(bg.Layers[i].Attachment, func(x, y, w, h float32, c corners) { pt.upright(&bg.Layers[i], b, x, y, w, h, c) })
 			})
@@ -701,7 +729,9 @@ func (pt *painter) borderArea(x, y, w, h float32, b *Box) {
 			sd[i], any = side{st, bs.Width, style.Color{A: 1}}, true
 		}
 	}
-	if any && w > 0 && h > 0 {
+	if ct := contourOf(b, w, h); ct != nil && any {
+		pt.contourBorder(x, y, ct, [4]float32{}, sd)
+	} else if any && w > 0 && h > 0 {
 		pt.drawBorder(x, y, w, h, sd, cornersOf(b, w, h))
 	}
 }
@@ -1057,6 +1087,10 @@ func (pt *painter) borders(x, y, w, h float32, b *Box, start, end bool) {
 			c[1], c[2] = [2]float32{}, [2]float32{}
 		}
 	}
+	if ct := contourOf(b, w, h); ct != nil {
+		pt.contourBorder(x, y, ct, [4]float32{}, sd)
+		return
+	}
 	pt.drawBorder(x, y, w, h, sd, c)
 }
 
@@ -1256,17 +1290,9 @@ func (pt *painter) dashSide(rc [4]float32, s side, horiz bool, col zp.Color) {
 	}
 }
 
-// drawBorderCPU draws border sides round corners c on a canvas: each
-// side within its wedge (the trapezoid from its outer corners to its
-// inner ones).
-func drawBorderCPU(cv *icon.Canvas, x, y, w, h float32, sd [4]side, c corners, k, ox, oy float64) {
-	t, r, b, l := sd[0].w, sd[1].w, sd[2].w, sd[3].w
-	outer := c.path(x, y, w, h, k, ox, oy)
-	in := c.inset(t, r, b, l)
-	inner := in.path(x+l, y+t, w-l-r, h-t-b, k, ox, oy)
-	X, Y := float64(x)*k-ox, float64(y)*k-oy
-	W, H := float64(w)*k, float64(h)*k
-	T, R, B, L := float64(t)*k, float64(r)*k, float64(b)*k, float64(l)*k
+// borderWedges are what's nearer each side than the others, of a W×H box
+// at X, Y with borders T, R, B and L wide.
+func borderWedges(X, Y, W, H, T, R, B, L float64) [4][]icon.Seg {
 	// The wedges reach past the box so antialiased edges aren't cut.
 	const e = 2.0
 	pt := func(px, py float64) icon.Point { return icon.Point{X: px, Y: py} }
@@ -1299,12 +1325,26 @@ func drawBorderCPU(cv *icon.Canvas, x, y, w, h float32, sd [4]side, c corners, k
 	itl, itr := ray(X, Y, L, T, [2]float64{1, 1}), ray(X+W, Y, R, T, [2]float64{-1, 1})
 	ibr, ibl := ray(X+W, Y+H, R, B, [2]float64{-1, -1}), ray(X, Y+H, L, B, [2]float64{1, -1})
 	c0 := pt(cx, cy)
-	wedges := [4][]icon.Seg{
+	return [4][]icon.Seg{
 		poly(pt(X-e, Y-e), pt(X+W+e, Y-e), itr, c0, itl),
 		poly(pt(X+W+e, Y-e), pt(X+W+e, Y+H+e), ibr, c0, itr),
 		poly(pt(X+W+e, Y+H+e), pt(X-e, Y+H+e), ibl, c0, ibr),
 		poly(pt(X-e, Y+H+e), pt(X-e, Y-e), itl, c0, ibl),
 	}
+}
+
+// drawBorderCPU draws border sides round corners c on a canvas: each
+// side within its wedge (the trapezoid from its outer corners to its
+// inner ones).
+func drawBorderCPU(cv *icon.Canvas, x, y, w, h float32, sd [4]side, c corners, k, ox, oy float64) {
+	t, r, b, l := sd[0].w, sd[1].w, sd[2].w, sd[3].w
+	outer := c.path(x, y, w, h, k, ox, oy)
+	in := c.inset(t, r, b, l)
+	inner := in.path(x+l, y+t, w-l-r, h-t-b, k, ox, oy)
+	X, Y := float64(x)*k-ox, float64(y)*k-oy
+	W, H := float64(w)*k, float64(h)*k
+	T, R, B, L := float64(t)*k, float64(r)*k, float64(b)*k, float64(l)*k
+	wedges := borderWedges(X, Y, W, H, T, R, B, L)
 	ring := func(a, b []icon.Seg) []icon.Seg { return append(append([]icon.Seg(nil), a...), b...) }
 	for i, s := range sd {
 		if s.w <= 0 || s.style == "" {
@@ -1331,12 +1371,7 @@ func drawBorderCPU(cv *icon.Canvas, x, y, w, h float32, sd [4]side, c corners, k
 			// Along the middle of the border, dashed.
 			mid := c.inset(t/2, r/2, b/2, l/2).path(x+l/2, y+t/2, w-l/2-r/2, h-t/2-b/2, k, ox, oy)
 			wd := float64(s.w) * k
-			on, off := 3*wd, 2*wd
-			cp := icon.CapButt
-			if s.style == "dotted" {
-				on, off, cp = 0, 2*wd, icon.CapRound
-			}
-			cv.Stroke(mid, icon.Identity, icon.StrokeStyle{Width: wd, Cap: cp, Join: icon.JoinMiter, Dashes: []float64{on, off}}, icon.Paint{Color: rgba(s.c)})
+			cv.Stroke(mid, icon.Identity, dashing(mid, s.style, wd, k), icon.Paint{Color: rgba(s.c)})
 		default:
 			cv.Fill(ring(outer, inner), icon.Identity, true, icon.Paint{Color: rgba(shade(s, i, true))})
 		}
@@ -1353,13 +1388,17 @@ func (pt *painter) shadows(x, y, w, h float32, b *Box, inset bool) {
 	if len(sh) == 0 {
 		return
 	}
-	c := cornersOf(b, w, h)
+	c, ct := cornersOf(b, w, h), contourOf(b, w, h)
 	t := pt.t
 	k := t.Scale
 	// Painted last first: the first shadow is on top.
 	for i := len(sh) - 1; i >= 0; i-- {
 		s := sh[i]
 		if s.Inset != inset || s.Color.A <= 0 {
+			continue
+		}
+		if ct != nil {
+			pt.contourShadow(x, y, ct, b.B, &s)
 			continue
 		}
 		if !inset {

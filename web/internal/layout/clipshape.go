@@ -105,6 +105,9 @@ func cssClip(b *Box) (x, y, w, h float32, ok bool) {
 func clipOutline(b *Box) ([]icon.Seg, bool) {
 	s := b.Style.ClipShape
 	bx, by, bw, bh := clipBox(b, s.Box)
+	if ct := contourOf(b, b.W, b.H); ct != nil && s.Kind == "box" {
+		return polygon(cutTo(ct.round([4]float32{by, b.W - bx - bw, b.H - by - bh, bx}), float64(bx), float64(by), float64(bx+bw), float64(by+bh))), false
+	}
 	if s.Kind == "box" {
 		c := cornersOf(b, b.W, b.H)
 		if s.Box == "margin-box" {

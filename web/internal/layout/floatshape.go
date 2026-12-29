@@ -165,6 +165,7 @@ type shapeKey struct {
 	way          int
 	lr           bool
 	radius       [4][2]style.Length
+	curves       [4]float64
 	fit          string
 	pos          [2]style.Length
 	imageW, imgH int
@@ -187,6 +188,7 @@ func (l *Layout) shapeOf(b *Box, cbW float32) *floatShape {
 	k := shapeKey{o: o, w: b.W, h: b.H, zoom: s.EffectiveZoom(), m: b.M, b: b.B, p: b.P, margin: s.OutsideMargin.Resolve(cbW), at: s.OutsideAlpha,
 		ready: l.shapeReady(b), radius: s.Radius, fit: s.ObjectFit, pos: s.PicturePlace()}
 	k.way, k.lr = turnedShape(b)
+	k.curves, _ = s.CornerShapes()
 	if r := b.Replaced; r != nil && r.URL != "" && l.Images != nil && !IsCanvasURL(r.URL) {
 		k.imageW, k.imgH, _ = l.Images(r.URL)
 	}
@@ -218,6 +220,12 @@ func (l *Layout) findShape(b *Box, cbW float32) *floatShape {
 	case "box": // (its corners are turned already)
 		if way != 0 {
 			out.x1, out.y1, w, h = x+h, y+w, h, w
+		}
+		if ct := contourOf(b, w, h); ct != nil && way == 0 {
+			for i := range ct.c { // (so that something's left between corners that meet)
+				ct.c[i][0], ct.c[i][1] = ct.c[i][0]*0.995, ct.c[i][1]*0.995
+			}
+			return pathShape(b, ct.outline([4]float32{}), false, x, y, w, h, 0, false, margin)
 		}
 		out.round = cornersOf(b, w, h) // (as if it were the border box, as Chrome has it)
 		if c := out.round; lr {

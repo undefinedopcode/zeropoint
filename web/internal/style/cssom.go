@@ -524,7 +524,7 @@ func (b *Block) shorthand(name string, lh []string, exact bool) (string, bool) {
 	case "animation", "transition":
 		v := motionText(name, vals, exact)
 		return v, v != ""
-	case "margin", "padding", "inset", "border-width", "border-style", "border-color", "scroll-margin", "scroll-padding":
+	case "margin", "padding", "inset", "border-width", "border-style", "border-color", "scroll-margin", "scroll-padding", "corner-shape":
 		return collapse4(vals), true
 	case "border-radius":
 		across, down := make([]string, 4), make([]string, 4)

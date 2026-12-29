@@ -533,13 +533,16 @@ func init() {
 	shapeOf := func(c *computer, v []css.Token) (string, bool) {
 		switch k := kw(v); k {
 		case "round", "scoop", "bevel", "notch", "square", "squircle":
-			return k, true
+			return cornerText(CornerCurve(k)), true
 		}
 		if len(v) > 0 && v[0].Kind == css.Function && strings.EqualFold(v[0].Value, "superellipse") {
 			args, _ := css.Block(v, 0)
 			args = css.TrimWS(args)
-			if len(args) == 1 && (args[0].Kind == css.Number || kw(args) == "infinity" || kw(args) == "-infinity") {
-				return serial(v), true
+			if k := kw(args); k == "infinity" || k == "-infinity" {
+				return cornerText(CornerCurve("superellipse(" + k + ")")), true
+			}
+			if n, ok := c.u.parseNumber(args); ok {
+				return cornerText(n), true
 			}
 		}
 		return "", false
@@ -691,6 +694,20 @@ func init() {
 		}
 		return out
 	})
+	for name, two := range cornerSides {
+		at := func(dir string) []string { return []string{logicalCorner(two[0], dir), logicalCorner(two[1], dir)} }
+		shorthands[name] = shorthand{at, func(v []css.Token, dir string) []longhand {
+			ws := words(css.TrimWS(v))
+			if len(ws) == 1 {
+				ws = append(ws, ws[0])
+			}
+			if len(ws) != 2 {
+				return nil
+			}
+			ls := at(dir)
+			return []longhand{{ls[0], ws[0]}, {ls[1], ws[1]}}
+		}}
+	}
 }
 
 // saidShorthand is a said shorthand's computed value, from its
@@ -760,6 +777,17 @@ func saidShorthand(p string, get func(string) string) (string, bool) {
 			return t, true
 		}
 		return t + " " + e, true
+	case "corner-top-shape", "corner-right-shape", "corner-bottom-shape", "corner-left-shape",
+		"corner-block-start-shape", "corner-block-end-shape", "corner-inline-start-shape", "corner-inline-end-shape":
+		two := cornerSides[p]
+		a, b := get(two[0]), get(two[1])
+		if a == "" || b == "" {
+			return "", false
+		}
+		if a == b {
+			return a, true
+		}
+		return a + " " + b, true
 	case "corner-shape":
 		return sides4(get("corner-top-left-shape"), get("corner-top-right-shape"), get("corner-bottom-right-shape"), get("corner-bottom-left-shape")), true
 	}

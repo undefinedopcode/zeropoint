@@ -232,6 +232,9 @@ func expand(name string, v []css.Token, dir string) []longhand {
 			return []longhand{{"border-" + v1 + "-" + h1 + "-radius", v}}
 		}
 	}
+	if p := logicalCorner(name, dir); p != name {
+		return []longhand{{p, v}}
+	}
 	return nil
 }
 

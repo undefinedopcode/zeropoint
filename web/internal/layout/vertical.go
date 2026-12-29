@@ -261,6 +261,11 @@ func (l *Layout) swapStyle(b *Box) {
 		}
 		s.Radius[i] = [2]style.Length{r[1], r[0]}
 	}
+	if cw {
+		s.TurnCorners(orig, 1)
+	} else {
+		s.TurnCorners(orig, 3)
+	}
 	b.flipped, b.lr = false, lr
 	b.vorig, b.vstyle, b.Style = orig, &s, &s
 	l.turned = true

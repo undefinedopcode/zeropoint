@@ -196,6 +196,16 @@ func (pt *painter) outline(rects [][4]float32, b *Box, s *style.Style) {
 			i := g[0]
 			c := grown(cornersOf(b, rects[i][2], rects[i][3]), off+sd.w, auto)
 			r := outer[i]
+			if ct := contourOf(b, rects[i][2], rects[i][3]); ct != nil {
+				ring := func(by float32, s side) {
+					pt.contourBorder(rects[i][0], rects[i][1], ct, [4]float32{-by, -by, -by, -by}, [4]side{s, s, s, s})
+				}
+				if auto {
+					ring(off+sd.w+1, side{"solid", 1, style.Color{R: 1, G: 1, B: 1, A: 1}})
+				}
+				ring(off+sd.w, sd)
+				continue
+			}
 			if auto {
 				// (in a light line, to be seen on anything)
 				hc := c

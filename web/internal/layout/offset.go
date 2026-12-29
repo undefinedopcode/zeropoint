@@ -80,12 +80,16 @@ func offsetAt(b *Box, o *style.Offset) (x, y, angle float64) {
 	} else {
 		sh := o.Shape
 		if sh.Kind == "box" && cb != nil {
-			c := cornersOf(cb, bw, bh) // (as Chrome has them: whichever box it is)
+			c, ct := cornersOf(cb, bw, bh), contourOf(cb, bw, bh) // (as Chrome has them: whichever box it is)
 			t := &style.Shape{Kind: "inset"}
 			for i := range 4 {
 				t.Corners[0][i].Length, t.Corners[1][i].Length = style.Px(c[i][0]), style.Px(c[i][1])
 			}
-			x, y, angle = o.Moved(makeTrack(t, bw, bh, zoom))
+			if ct != nil {
+				x, y, angle = o.Moved(style.NewTrack(ct.outline([4]float32{})))
+			} else {
+				x, y, angle = o.Moved(makeTrack(t, bw, bh, zoom))
+			}
 		} else {
 			x, y, angle = o.Moved(trackOf(b, sh, bw, bh, sx, sy, zoom))
 		}

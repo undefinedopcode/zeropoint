@@ -532,8 +532,11 @@ func paintOnly(a, b *style.Style) bool {
 				s.Border[i].Style = "solid" // the width counts, not how it's drawn
 			}
 		}
-		for i := range s.Radius {
-			s.Radius[i] = [2]style.Length{}
+		if s.Outside == nil { // (which may go by them)
+			for i := range s.Radius {
+				s.Radius[i] = [2]style.Length{}
+			}
+			s.SquareCorners()
 		}
 	}
 	return reflect.DeepEqual(x, y)
@@ -548,7 +551,8 @@ func paintProps(props []string, a, b *style.Style) (deco, ok bool) {
 		case paintProp[p]:
 		case strings.HasPrefix(p, "column-rule"), strings.HasPrefix(p, "row-rule"), p == "rule-overlap":
 		case strings.HasPrefix(p, "background-"), strings.HasPrefix(p, "mask"), strings.HasPrefix(p, "outline-"):
-		case strings.HasPrefix(p, "border-") && (strings.HasSuffix(p, "-color") || strings.HasSuffix(p, "-radius")):
+		case strings.HasPrefix(p, "border-") && (strings.HasSuffix(p, "-color") || strings.HasSuffix(p, "-radius") && a.Outside == nil && b.Outside == nil):
+		case strings.HasPrefix(p, "corner-") && strings.HasSuffix(p, "-shape") && a.Outside == nil && b.Outside == nil:
 		case strings.HasPrefix(p, "text-decoration"), strings.HasPrefix(p, "-webkit-text-stroke"), p == "-webkit-text-fill-color":
 			deco = true
 		default:

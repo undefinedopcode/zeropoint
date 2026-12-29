@@ -94,7 +94,8 @@ type painter struct {
 	lineColor *style.Color
 
 	hit    *hitState
-	hclips []vrect // the clips in force, in the view (for hit testing, and Placed)
+	cclips []*contourClip // those of hclips that are of shaped corners, or nil
+	hclips []vrect        // the clips in force, in the view (for hit testing, and Placed)
 }
 
 type vrect struct{ x, y, w, h float32 }
@@ -459,8 +460,13 @@ func (pt *painter) record(x, y, w, h float32, n *dom.Node, b *Box) {
 	if !(vrect{x, y, w, h}).has(hx, hy) {
 		return
 	}
-	if b != nil && b.Kind != Inline && b.Style != nil && b.Node == n && x == b.X && y == b.Y && !cornersOf(b, w, h).has(hx-x, hy-y, w, h) {
+	if b != nil && b.Kind != Inline && b.Style != nil && b.Node == n && x == b.X && y == b.Y && !inCorners(b, hx-x, hy-y, w, h) {
 		return // (outside its rounded corner)
+	}
+	for _, c := range pt.cclips {
+		if c != nil && !c.has(pt.hit.x, pt.hit.y) {
+			return
+		}
 	}
 	if len(pt.hclips) > 0 && !pt.hclips[len(pt.hclips)-1].has(pt.hit.x, pt.hit.y) {
 		return
@@ -572,6 +578,16 @@ func (pt *painter) clipTo(b *Box) {
 	if pt.hit == nil {
 		x, y, w, h = pt.snap(x, y, w, h)
 	}
+	if ct := contourOf(b, b.W, b.H); ct != nil && (b.Style.OverflowX != "visible") == (b.Style.OverflowY != "visible") {
+		pt.pushClipR(x, y, w, h, corners{})
+		in := [4]float32{y - b.Y, b.X + b.W - x - w, b.Y + b.H - y - h, x - b.X}
+		cc := &contourClip{x: b.X + pt.dx, y: b.Y + pt.dy, ct: ct, in: in, end: func() {}}
+		if pt.hit == nil {
+			cc.end = pt.pushContour(b.X, b.Y, ct, in)
+		}
+		pt.cclips[len(pt.cclips)-1] = cc
+		return
+	}
 	pt.pushClipR(x, y, w, h, c)
 }
 
@@ -589,10 +605,17 @@ func (pt *painter) pushClipR(x, y, w, h float32, c corners) {
 		r = r.and(pt.hclips[n-1])
 	}
 	pt.hclips = append(pt.hclips, r)
+	pt.cclips = append(pt.cclips, nil)
 }
 
 func (pt *painter) popClip() {
 	pt.hclips = pt.hclips[:len(pt.hclips)-1]
+	if n := len(pt.cclips) - 1; n >= 0 {
+		if c := pt.cclips[n]; c != nil {
+			c.end()
+		}
+		pt.cclips = pt.cclips[:n]
+	}
 	if pt.hit == nil {
 		pt.t.List.PopClip()
 	}
@@ -790,12 +813,13 @@ func (pt *painter) stackingIn(b *Box) {
 	}
 	outlines := pt.outlines
 	pt.outlines = nil
-	defer func() {
+	outline := func() {
 		for _, f := range pt.outlines {
 			f()
 		}
-		pt.outlines = outlines
-	}()
+		pt.outlines = nil
+	}
+	defer func() { outline(); pt.outlines = outlines }()
 	ls := pt.layersOf(b)
 	defer pt.began(ls)()
 	pt.frame(b, func() {
@@ -808,6 +832,7 @@ func (pt *painter) stackingIn(b *Box) {
 	pt.frame(b, func() {
 		pt.inside(b, func() { pt.flow(b) })
 	})
+	outline() // (what's placed goes over them)
 	pt.above(ls)
 	pt.over = nil
 	pt.frame(b, func() { pt.scrollbar(b) }) // (over all that's in it)
@@ -908,7 +933,13 @@ func (pt *painter) midLayer(ls *layers, i int, c *Box) {
 	if pt.culls && !pt.inReach(c) || pt.gone(c) {
 		return
 	}
+	outlines := pt.outlines // (its own come under the next one)
+	pt.outlines = nil
 	pt.frame(c, func() { pt.atomic(c) })
+	for _, f := range pt.outlines {
+		f()
+	}
+	pt.outlines = outlines
 }
 
 // root paints the page: the root's stacking context, then the top
@@ -2618,6 +2649,11 @@ func (pt *painter) image(b *Box, url string, x, y, w, h float32) {
 	c := cornersOf(b, b.W, b.H).inset(b.B[0]+b.P[0], b.B[1]+b.P[1], b.B[2]+b.P[2], b.B[3]+b.P[3])
 	if pt.stood {
 		c = corners{} // (cut already)
+	}
+	if ct := contourOf(b, b.W, b.H); ct != nil && !spill && !pt.stood {
+		c = corners{}
+		end := pt.pushContour(b.X, b.Y, ct, [4]float32{b.B[0] + b.P[0], b.B[1] + b.P[1], b.B[2] + b.P[2], b.B[3] + b.P[3]})
+		defer end()
 	}
 	fits := dx >= x-0.01 && dy >= y-0.01 && dx+dw <= x+w+0.01 && dy+dh <= y+h+0.01
 	im := render.Image{Rect: dr, Src: src, Opacity: pt.t.Opacity}

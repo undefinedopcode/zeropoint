@@ -387,6 +387,8 @@ func (pt *painter) effects(b *Box) func() {
 			}
 			clips := own
 			behind = func() { pt.backdropLayers(b, 1, placing{clip: fclip, clips: clips, up: up}) }
+		} else if ct := contourOf(b, b.W, b.H); ct != nil && !turn {
+			pt.backdropLayers(b, op, placing{clip: fclip, clips: own, masks: append(slices.Clone(masks), pt.contourMask(b.X+fdx-pt.dx, b.Y+fdy-pt.dy, ct, [4]float32{}))})
 		} else if turn || pt.through || len(masks) > 0 || slices.ContainsFunc(fs, func(f style.FilterFn) bool { return f.Name == "url" }) {
 			if !shapeArea.Empty() {
 				own = append(own, render.Clip{Rect: shapeArea})
