@@ -559,8 +559,11 @@ func tight(b *Box) bool {
 // enough).
 func (pt *painter) clipTo(b *Box) {
 	x, y, w, h, c := clipArea(b)
-	if c := legendOf(b); c != nil && b.Style.OverflowY == "hidden" && c.Y < y {
-		y, h = c.Y, h+y-c.Y // (its legend isn't cut off)
+	if d := legendLead(b); d > 0 && c.zero() {
+		// (what's in it ends at its legend)
+		if h = max(0, h-d); !b.flipped {
+			y += d
+		}
 	}
 	if pt.hit == nil {
 		x, y, w, h = pt.snap(x, y, w, h)
@@ -793,6 +796,7 @@ func (pt *painter) stackingIn(b *Box) {
 	defer pt.began(ls)()
 	pt.frame(b, func() {
 		pt.own(b)
+		pt.heldLegend(b)
 	})
 	for _, c := range ls.neg {
 		pt.stacking(c)
@@ -1105,7 +1109,7 @@ func (pt *painter) frame(b *Box, f func()) {
 			tx, ty := shift(a)
 			pt.dx, pt.dy = pt.dx+sx+tx, pt.dy+sy+ty
 			pt.tx, pt.ty = pt.tx+tx, pt.ty+ty
-			if pt.clips(a) {
+			if pt.clips(a) && !(i > 0 && chain[i-1].legend || i == 0 && b.legend) { // (a legend's on its border)
 				if (pt.cap == nil || within(a, pt.cap)) && (pt.apart == nil || pt.hit != nil || within(a, pt.apart)) {
 					pt.clipTo(a)
 					defer pt.popClip()
@@ -1155,6 +1159,7 @@ func (pt *painter) inside(b *Box, f func()) {
 // an inline-block, a positioned box with z-index auto).
 func (pt *painter) atomic(b *Box) {
 	pt.own(b)
+	pt.heldLegend(b)
 	pt.inside(b, func() { pt.flow(b) })
 	pt.scrollbar(b)
 }
@@ -1169,10 +1174,14 @@ func (pt *painter) flow(b *Box) {
 
 func (pt *painter) blockBackgrounds(b *Box) {
 	eachBlock(b, func(c *Box) {
+		if c.legend && pt.pg.heldLegend(b) == c {
+			return // (painted already)
+		}
 		if layer(c) || isFloat(c) || isItem(c) || !pt.near(c) {
 			return
 		}
 		pt.own(c)
+		pt.heldLegend(c)
 		pt.inside(c, func() { pt.blockBackgrounds(c) })
 	})
 	if b.tg != nil && b.tg.hz != nil {
@@ -1185,7 +1194,7 @@ func (pt *painter) blockBackgrounds(b *Box) {
 func (pt *painter) floats(b *Box) {
 	eachBlock(b, func(c *Box) {
 		switch {
-		case layer(c), isItem(c):
+		case layer(c), isItem(c), c.legend && pt.pg.heldLegend(b) == c:
 		case isFloat(c):
 			if pt.near(c) {
 				pt.atomic(c)
@@ -1202,7 +1211,7 @@ func (pt *painter) content(b *Box) {
 	}
 	pt.lines(b)
 	eachBlock(b, func(c *Box) {
-		if layer(c) || isFloat(c) || !pt.near(c) {
+		if layer(c) || isFloat(c) || !pt.near(c) || c.legend && pt.pg.heldLegend(b) == c {
 			return
 		}
 		if isItem(c) {
@@ -1275,7 +1284,9 @@ func (pt *painter) own(b *Box) {
 		y, h = y+b.tg.top, b.tg.h
 	}
 	down, sx0, sx1, sy1, cut := slit(b)
-	y, h = y+down, h-down
+	if h -= down; !b.flipped {
+		y += down
+	}
 	x, y, w, h = pt.snap(x, y, w, h)
 	plain := pt.plainPrint(b)
 	native := nativeButton(b)
@@ -1284,6 +1295,8 @@ func (pt *painter) own(b *Box) {
 	}
 	if native && !plain {
 		pt.drawButton(b, x, y, w, h)
+	} else if isTablePart(b) && !plain {
+		pt.partBackground(b)
 	} else if !propagated && !plain {
 		pt.background(x, y, w, h, b, func() { pt.inside(b, func() { pt.flow(b) }) })
 	}
@@ -1306,7 +1319,11 @@ func (pt *painter) own(b *Box) {
 	case cut:
 		// (round the legend)
 		far := float32(1 << 20)
-		for _, r := range [][4]float32{{x - far, y - far, sx0 - x + far, 2 * far}, {sx1, y - far, far, 2 * far}, {sx0, sy1, sx1 - sx0, far}} {
+		rest := sy1 // (where what's drawn between them starts)
+		if b.flipped {
+			rest = sy1 - far
+		}
+		for _, r := range [][4]float32{{x - far, y - far, sx0 - x + far, 2 * far}, {sx1, y - far, far, 2 * far}, {sx0, rest, sx1 - sx0, far}} {
 			if r[2] > 0 {
 				pt.pushClip(r[0], r[1], r[2], r[3])
 				pt.borders(x, y, w, h, b, true, true)
@@ -1369,6 +1386,9 @@ func (pt *painter) scrollbar(b *Box) {
 	}
 	x, y, pw, ph := paddingBox(b)
 	way, _ := turnedIn(b)
+	if d := legendLead(b); way == 0 {
+		y, ph = y+d, max(0, ph-d) // (what's under its legend scrolls)
+	}
 	w, h := pw, ph
 	if way != 0 {
 		w, h = ph, pw

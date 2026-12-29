@@ -58,7 +58,7 @@ func ownDisplay(n *dom.Node, s *Style) {
 	case k == DisplayTable || k == DisplayListItem:
 		s.Display = Display{Kind: DisplayBlock}
 	case k == DisplayInline && !s.Display.ListItem || k == DisplayInlineTable || s.Display.TableInternal():
-		s.Display = Display{Kind: DisplayInlineBlock}
+		s.Display = Display{Kind: DisplayInlineBlock, Inlined: k == DisplayInline}
 	}
 }
 

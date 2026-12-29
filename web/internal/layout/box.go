@@ -506,7 +506,7 @@ func (b *builder) make(n *dom.Node, c *style.Computed, deco []Deco) []*Box {
 	}
 	// Decorations reach in-flow inline content, not atomic inlines or
 	// what's out of flow.
-	if box.Kind == Atomic || s.OutOfFlow() || s.Float != "none" {
+	if box.Kind == Atomic && undecorated(n, s) || s.OutOfFlow() || s.Float != "none" {
 		deco = nil
 	}
 	if !s.TextDecoration.None() {
@@ -673,11 +673,11 @@ func OptionHidden(o *dom.Node) bool {
 	return false
 }
 
-// optionLabel is what option o shows as in a drop-down.
 // groupedMark begins the label of an option in an <optgroup>, among
 // Replaced.Label's.
 const groupedMark = "\x01"
 
+// optionLabel is what option o shows as in a drop-down.
 func optionLabel(o *dom.Node) string {
 	if l := o.Attr("label"); l != "" {
 		return l

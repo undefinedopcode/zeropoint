@@ -879,7 +879,22 @@ func (fm *zform) listBox(t *zp.Theme, f *zfield, mode layout.ControlMode, sel st
 		if dom.OptionDisabled(o) {
 			r.Opacity(0.4)
 		}
-		if chosen[at] {
+		var bg style.Color
+		if o := style.Of(o); o != nil {
+			// (its own colours)
+			if bg = o.Background.Color; c != nil && o.Color != c.Color && !dom.OptionDisabled(f.n) {
+				text.Fg(fgColor(o.Color))
+				r.Opacity(1)
+			}
+			if o.Font.Weight >= 600 {
+				text.Bold()
+			}
+		}
+		if bg.A > 0 {
+			if r.Bg(fgColor(bg)); chosen[at] {
+				sel = "" // (its own shows, chosen or not)
+			}
+		} else if chosen[at] {
 			if page { // (as Chrome marks them)
 				r.Bg(zp.RGB(206, 206, 206))
 				text.Fg(zp.RGB(16, 16, 16))

@@ -254,6 +254,17 @@ func (pg *Page) restyleAll(step func(b *Box, parentSwapped bool) bool, deco bool
 // decorates says whether style s decorates its text.
 func decorates(s *style.Style) bool { return s != nil && !s.TextDecoration.None() }
 
+// undecorated says whether n, styled s, is an atomic inline: what decorates
+// the text it's in doesn't decorate its own. (Controls and images said to be
+// display: inline are laid out as inline-blocks, and are decorated.)
+func undecorated(n *dom.Node, s *style.Style) bool {
+	if k := s.Display.Kind; !s.Display.InlineLevel() || s.Display.Inlined || k == style.DisplayInline && n.Is(atom.Img) {
+		return false
+	} else {
+		return k != style.DisplayInline && k != style.DisplayRuby || n.Is(atom.Input) || n.Is(atom.Fieldset)
+	}
+}
+
 // decorations are those of the text in elements, by element.
 type decorations map[*dom.Node][]Deco
 
@@ -273,8 +284,7 @@ func (ds decorations) in(n *dom.Node) []Deco {
 		d = ds.in(dom.FlatParentElement(n))
 	default:
 		s := c.Style
-		atomic := s.Display.InlineLevel() && (s.Display.Kind != style.DisplayInline && s.Display.Kind != style.DisplayRuby || n.Is(atom.Input) || n.Is(atom.Fieldset))
-		if !atomic && !s.OutOfFlow() && s.Float == "none" {
+		if !undecorated(n, s) && !s.OutOfFlow() && s.Float == "none" {
 			d = ds.in(dom.FlatParentElement(n))
 		}
 		if decorates(s) {

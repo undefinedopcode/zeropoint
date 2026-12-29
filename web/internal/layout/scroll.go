@@ -119,6 +119,9 @@ func Reach(b *Box) (x, y float32) {
 func Extent(b *Box) (w, h float32) {
 	w, h = Client(b)
 	x, y := Reach(b)
+	if turn(flowOf(b)) == 0 && scrolls(b) {
+		h = max(0, h-legendLead(b)) // (what's under its legend scrolls)
+	}
 	return w + max(x, -x), h + max(y, -y)
 }
 

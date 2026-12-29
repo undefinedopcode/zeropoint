@@ -131,7 +131,7 @@ input, select, button, textarea { letter-spacing: initial; word-spacing: initial
   text-transform: initial; text-indent: initial; text-shadow: initial; appearance: auto; text-align: start;
   display: inline-block; font: -webkit-small-control; font-size: 13.3333px; font-family: Arial;
   color: fieldtext; }
-input:not([type=checkbox i], [type=radio i], [type=range i]), select:not([multiple], [size]:not([size="1"]):not([size="0"])) { overflow: clip !important; }
+input:not([type=checkbox i], [type=radio i], [type=range i]), select:not([multiple], [size]:not([size="1"]):not([size="0"]), :-zp-base-select) { overflow: clip !important; }
 input { background-color: field; border: 2px inset light-dark(#767676, #858585); padding: 1px 2px; cursor: text; }
 input:is([type=checkbox i], [type=radio i]) { box-sizing: border-box; margin: 3px 3px 3px 4px; padding: initial;
   border: initial; cursor: default; background-color: initial; overflow: visible; }

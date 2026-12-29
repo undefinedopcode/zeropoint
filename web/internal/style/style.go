@@ -523,6 +523,9 @@ type Display struct {
 	// that a vertical one with -webkit-line-clamp is a block (Kind block
 	// flow, as Blink lays it out) whose lines are clamped.
 	WebkitBox bool
+	// Inlined marks a control's inline-block that was said to be inline: it's
+	// decorated as inline text is.
+	Inlined bool
 }
 
 var displayNames = map[DisplayKind]string{

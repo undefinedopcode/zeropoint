@@ -273,6 +273,13 @@ func (l *Layout) itemStyle(c *Box, cw, ew, ch float32, flex bool) zl.Style {
 			ws[i] = l.usedWidth(c, ws[i], cw, room, i == 0)
 		}
 	}
+	if m := s.MinWidth; flex && !flexColumn(c.Parent) && m.Kind == style.Auto && m.IsCalcSize() && c.Replaced == nil && !scrolls(c) {
+		// (auto is its automatic minimum, in a calc-size() as well)
+		mn, _ := l.contentWidths(c)
+		if v, ok := m.CalcSize(mn+boxAdd(c, true), max(cw, 0)); ok {
+			ws[1] = style.Px(max(0, v))
+		}
+	}
 	height := usedHeight(c, s.Height, ch)
 	st.Size = [2]zl.Dimension{dim(ws[0], cw, ah), dim(height, ch, av)}
 	st.MinSize = [2]zl.Dimension{dim(ws[1], cw, ah), dim(usedHeight(c, s.MinHeight, ch), ch, av)}

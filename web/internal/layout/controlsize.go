@@ -72,8 +72,11 @@ func (l *Layout) controlSize(b *Box) (w, h float32) {
 		if rows > 1 {
 			bold := *s
 			bold.Font.Weight = 700
+			for _, o := range dom.Options(b.Node) {
+				some = some || !OptionHidden(o)
+			}
 			for c := b.Node.FirstChild; c != nil; c = c.Next {
-				if cs := style.Of(c); c.Is(atom.Option) || c.Is(atom.Optgroup) {
+				if cs := style.Of(c); c.Is(atom.Optgroup) {
 					some = some || cs == nil || cs.Display.Kind != style.DisplayNone
 				}
 				if c.Is(atom.Optgroup) {

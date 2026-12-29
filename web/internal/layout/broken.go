@@ -88,6 +88,9 @@ func (b *builder) broken(n *dom.Node, s *style.Style, rep *Replaced, deco []Deco
 	if rep.URL == "" && alt == "" {
 		return nil
 	}
+	if undecorated(n, s) || s.OutOfFlow() || s.Float != "none" {
+		deco = nil
+	}
 	c := *s
 	box := &Box{Node: n, Style: &c, Kind: Block}
 	switch {

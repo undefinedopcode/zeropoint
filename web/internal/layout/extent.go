@@ -435,6 +435,9 @@ func (pt *painter) viewRound(b *Box) inkBox {
 	if a == nil {
 		return view.moved(pt.sx, pt.sy)
 	}
+	if b.legend && pt.clips(a) {
+		return inkBox{all: true} // (not scrolled, nor cut off)
+	}
 	return pt.viewIn(a)
 }
 

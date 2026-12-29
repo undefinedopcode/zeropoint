@@ -115,6 +115,27 @@ func legendLead(b *Box) float32 {
 	return 0
 }
 
+// heldLegend is fieldset b's rendered legend, if b cuts off or scrolls
+// what else is in it: the legend stays on its border, whole. (Nil if it's
+// painted as a layer.)
+func (pg *Page) heldLegend(b *Box) *Box {
+	if b.Node == nil || !b.Node.Is(atom.Fieldset) || !pg.clips(b) {
+		return nil
+	}
+	if c := legendOf(b); c != nil && !layer(c) {
+		return c
+	}
+	return nil
+}
+
+// heldLegend paints b's, if it's to be painted apart from what else is in
+// it.
+func (pt *painter) heldLegend(b *Box) {
+	if c := pt.pg.heldLegend(b); c != nil {
+		pt.atomic(c)
+	}
+}
+
 // inLegend says whether b is in fieldset f's rendered legend.
 func inLegend(b, f *Box) bool {
 	for ; b != nil && b != f; b = b.Parent {
@@ -125,14 +146,18 @@ func inLegend(b, f *Box) bool {
 	return false
 }
 
-// slit is how far down fieldset b's border and background start, and the
-// part of its top border that isn't drawn, its rendered legend being
-// there (on: it has one).
-func slit(b *Box) (down, x0, x1, y1 float32, on bool) {
+// slit is how much less tall than it fieldset b's border and background are
+// (from its top, or its bottom if it's turned over: b.flipped), and the part
+// of its first border that isn't drawn, its rendered legend being there (on:
+// it has one): from x0 to x1, down to y1 (up to it).
+func slit(b *Box) (less, x0, x1, y1 float32, on bool) {
 	c := legendOf(b)
 	if c == nil {
 		return 0, 0, 0, 0, false
 	}
 	x, y := c.X-c.rel[0], c.Y-c.rel[1]
+	if b.flipped {
+		return max(0, (c.H-b.B[2])/2), x, x + c.W, min(y, b.Y+b.H-b.B[2]), true
+	}
 	return max(0, (c.H-b.B[0])/2), x, x + c.W, max(y+c.H, b.Y+b.B[0]), true
 }

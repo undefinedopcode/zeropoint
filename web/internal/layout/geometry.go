@@ -418,8 +418,8 @@ func (at where) rect(x, y, w, h float32) [4]float32 {
 // column it's in goes by that.
 func (pt *painter) where(b *Box, inside bool, y float32) where {
 	var at where
-	var up *Box
-	for ; b != nil; b, inside = up, true {
+	var up, from *Box // from: what it's reached from
+	for ; b != nil; b, inside, from = up, true, b {
 		up = Holder(b)
 		if b.Style == nil {
 			continue
@@ -430,7 +430,7 @@ func (pt *painter) where(b *Box, inside bool, y float32) where {
 				at.move(dx, dy)
 				y += dy
 			}
-			if !pt.unscrolled && pt.clips(b) {
+			if !pt.unscrolled && pt.clips(b) && !(from != nil && from.legend) {
 				ox, oy := pt.pg.movedBy(b)
 				at.move(-ox, -oy)
 				y -= oy
