@@ -18,6 +18,7 @@ func TestBuiltinBase(t *testing.T) {
 	}
 	eval(t, z, `document.body.append(Object.assign(document.createElement("iframe"), {sandbox: "allow-scripts"}))`)
 	for _, f := range z.frames {
+		f.child.reached() // (it's begun only then)
 		if f.child.js == nil || f.child.js.agent == z.js.agent {
 			t.Error("the sandboxed frame hasn't a runtime of its own")
 		} else if n := f.child.js.vm.CompiledShared(); len(n) > 0 {
