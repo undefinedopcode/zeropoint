@@ -1,6 +1,10 @@
 package object
 
-import "github.com/undefinedopcode/zeropoint/web/internal/js/value"
+import (
+	"unsafe"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/js/value"
+)
 
 // ElemKind is how an object's indexed properties are stored. An object
 // only ever moves to a more general kind, in this order.
@@ -21,12 +25,42 @@ const maxGap = 1024
 // Elements are an object's indexed properties.
 type Elements struct {
 	kind     ElemKind
-	length   uint32 // an array's length
 	lengthRO bool   // an array's length is read-only
-	ints     []int32
-	floats   []float64
-	vals     []value.Value
-	sparse   map[uint32]elemProp
+	length   uint32 // an array's length
+	// The dense kinds' elements: n of them, with room for room, at p:
+	// int32s, float64s or values, by the kind (see ints, floats and
+	// vals; one slice's worth, as an object only uses one).
+	n, room uint32
+	p       unsafe.Pointer
+	sparse  map[uint32]elemProp
+}
+
+func (e *Elements) ints() []int32       { return unsafe.Slice((*int32)(e.p), e.room)[:e.n] }
+func (e *Elements) floats() []float64   { return unsafe.Slice((*float64)(e.p), e.room)[:e.n] }
+func (e *Elements) vals() []value.Value { return unsafe.Slice((*value.Value)(e.p), e.room)[:e.n] }
+
+// int, float and val are where dense element i is (i < n: not checked
+// but by the callers).
+func (e *Elements) int(i uint32) *int32 { return (*int32)(unsafe.Add(e.p, uintptr(i)*4)) }
+
+func (e *Elements) float(i uint32) *float64 { return (*float64)(unsafe.Add(e.p, uintptr(i)*8)) }
+
+func (e *Elements) val(i uint32) *value.Value {
+	return (*value.Value)(unsafe.Add(e.p, uintptr(i)*unsafe.Sizeof(value.Value{})))
+}
+
+// setInts makes the elements s (its kind PackedInt already, or about to
+// be); setFloats and setVals likewise.
+func (e *Elements) setInts(s []int32) {
+	e.p, e.n, e.room = unsafe.Pointer(unsafe.SliceData(s)), uint32(len(s)), uint32(cap(s))
+}
+
+func (e *Elements) setFloats(s []float64) {
+	e.p, e.n, e.room = unsafe.Pointer(unsafe.SliceData(s)), uint32(len(s)), uint32(cap(s))
+}
+
+func (e *Elements) setVals(s []value.Value) {
+	e.p, e.n, e.room = unsafe.Pointer(unsafe.SliceData(s)), uint32(len(s)), uint32(cap(s))
 }
 
 type elemProp struct {
@@ -51,13 +85,8 @@ func (e *Elements) Len() uint32 {
 	if e == nil {
 		return 0
 	}
-	switch e.kind {
-	case PackedInt:
-		return uint32(len(e.ints))
-	case PackedFloat:
-		return uint32(len(e.floats))
-	case PackedAny, Holey:
-		return uint32(len(e.vals))
+	if e.kind != Sparse {
+		return e.n
 	}
 	var n uint32
 	for i := range e.sparse {
@@ -72,16 +101,16 @@ func (e *Elements) get(i uint32) (value.Value, Flags, bool) {
 	}
 	switch e.kind {
 	case PackedInt:
-		if i < uint32(len(e.ints)) {
-			return value.Int(e.ints[i]), Default, true
+		if i < e.n {
+			return value.Int(*e.int(i)), Default, true
 		}
 	case PackedFloat:
-		if i < uint32(len(e.floats)) {
-			return value.Float(e.floats[i]), Default, true
+		if i < e.n {
+			return value.Float(*e.float(i)), Default, true
 		}
 	case PackedAny, Holey:
-		if i < uint32(len(e.vals)) {
-			if v := e.vals[i]; !v.IsHole() {
+		if i < e.n {
+			if v := *e.val(i); !v.IsHole() {
 				return v, Default, true
 			}
 		}
@@ -115,7 +144,7 @@ func (o *Object) GetIndex(i uint32) (value.Value, bool) {
 func (o *Object) PutIndex(i uint32, v value.Value) bool {
 	// An element that's there, and plain (not an accessor or read-only,
 	// which are Sparse's): no prototype matters.
-	if e := o.elems; e != nil && o.flags&classed == 0 && e.kind < Sparse && i < e.Len() && (e.kind != Holey || !e.vals[i].IsHole()) {
+	if e := o.elems; e != nil && o.flags&classed == 0 && e.kind < Sparse && i < e.Len() && (e.kind != Holey || !e.val(i).IsHole()) {
 		e.set(i, v)
 		return true
 	}
@@ -136,7 +165,7 @@ func (o *Object) SetIndex(i uint32, v value.Value) bool {
 	if o.flags&classed != 0 || e == nil && o.shape.nonExt {
 		return false
 	}
-	if e != nil && e.kind < Sparse && i < e.Len() && (e.kind != Holey || !e.vals[i].IsHole()) {
+	if e != nil && e.kind < Sparse && i < e.Len() && (e.kind != Holey || !e.val(i).IsHole()) {
 		e.set(i, v)
 		return true
 	}
@@ -171,25 +200,25 @@ func (e *Elements) set(i uint32, v value.Value) {
 	switch e.kind {
 	case PackedInt:
 		if v.IsInt() {
-			e.ints[i] = v.AsInt()
+			*e.int(i) = v.AsInt()
 			return
 		}
 		if v.IsFloat() {
 			e.toFloat()
-			e.floats[i] = v.AsFloat()
+			*e.float(i) = v.AsFloat()
 			return
 		}
 		e.toAny(PackedAny)
-		e.vals[i] = v
+		*e.val(i) = v
 	case PackedFloat:
 		if v.IsNumber() {
-			e.floats[i] = v.Float64()
+			*e.float(i) = v.Float64()
 			return
 		}
 		e.toAny(PackedAny)
-		e.vals[i] = v
+		*e.val(i) = v
 	case PackedAny, Holey:
-		e.vals[i] = v
+		*e.val(i) = v
 	default:
 		f := Default
 		if p, ok := e.sparse[i]; ok {
@@ -207,36 +236,36 @@ func (e *Elements) add(i uint32, v value.Value) bool {
 		e.sparse[i] = elemProp{v, Default}
 		return true
 	case i < n: // a hole
-		e.vals[i] = v
+		*e.val(i) = v
 		return true
 	case i == n:
 		switch e.kind {
 		case PackedInt:
 			if v.IsInt() {
-				e.ints = append(e.ints, v.AsInt())
+				e.setInts(append(e.ints(), v.AsInt()))
 				return true
 			}
 			if v.IsFloat() {
 				e.toFloat()
-				e.floats = append(e.floats, v.AsFloat())
+				e.setFloats(append(e.floats(), v.AsFloat()))
 				return true
 			}
 			e.toAny(PackedAny)
 		case PackedFloat:
 			if v.IsNumber() {
-				e.floats = append(e.floats, v.Float64())
+				e.setFloats(append(e.floats(), v.Float64()))
 				return true
 			}
 			e.toAny(PackedAny)
 		}
-		e.vals = append(e.vals, v)
+		e.setVals(append(e.vals(), v))
 		return true
 	case i-n <= maxGap || i < 2*n:
 		e.toAny(Holey)
-		for uint32(len(e.vals)) < i {
-			e.vals = append(e.vals, value.Hole)
+		for uint32(len(e.vals())) < i {
+			e.setVals(append(e.vals(), value.Hole))
 		}
-		e.vals = append(e.vals, v)
+		e.setVals(append(e.vals(), v))
 		return true
 	}
 	e.toSparse()
@@ -248,28 +277,29 @@ func (e *Elements) toFloat() {
 	if e.kind != PackedInt {
 		return
 	}
-	fs := make([]float64, len(e.ints), max(cap(e.ints), 4))
-	for i, x := range e.ints {
+	fs := make([]float64, len(e.ints()), max(cap(e.ints()), 4))
+	for i, x := range e.ints() {
 		fs[i] = float64(x)
 	}
-	e.floats, e.ints, e.kind = fs, nil, PackedFloat
+	e.kind = PackedFloat
+	e.setFloats(fs)
 }
 
 // toAny moves packed numbers to values, as kind (PackedAny or Holey).
 func (e *Elements) toAny(kind ElemKind) {
 	switch e.kind {
 	case PackedInt:
-		vs := make([]value.Value, len(e.ints), max(cap(e.ints), 4))
-		for i, x := range e.ints {
+		vs := make([]value.Value, len(e.ints()), max(cap(e.ints()), 4))
+		for i, x := range e.ints() {
 			vs[i] = value.Int(x)
 		}
-		e.vals, e.ints = vs, nil
+		e.setVals(vs)
 	case PackedFloat:
-		vs := make([]value.Value, len(e.floats), max(cap(e.floats), 4))
-		for i, x := range e.floats {
+		vs := make([]value.Value, len(e.floats()), max(cap(e.floats()), 4))
+		for i, x := range e.floats() {
 			vs[i] = value.Float(x)
 		}
-		e.vals, e.floats = vs, nil
+		e.setVals(vs)
 	}
 	if kind > e.kind {
 		e.kind = kind
@@ -287,7 +317,7 @@ func (e *Elements) toSparse() {
 			m[i] = elemProp{v, Default}
 		}
 	}
-	e.ints, e.floats, e.vals, e.sparse, e.kind = nil, nil, nil, m, Sparse
+	e.p, e.n, e.room, e.sparse, e.kind = nil, 0, 0, m, Sparse
 }
 
 func (e *Elements) delete(i uint32) bool {
@@ -303,7 +333,7 @@ func (e *Elements) delete(i uint32) bool {
 		return true
 	}
 	e.toAny(Holey)
-	e.vals[i] = value.Hole
+	*e.val(i) = value.Hole
 	return true
 }
 
@@ -350,7 +380,7 @@ func (e *Elements) indexes() []uint32 {
 	n := e.Len()
 	is := make([]uint32, 0, n)
 	for i := uint32(0); i < n; i++ {
-		if e.kind != Holey || !e.vals[i].IsHole() {
+		if e.kind != Holey || !e.val(i).IsHole() {
 			is = append(is, i)
 		}
 	}
@@ -379,14 +409,14 @@ func (o *Object) CopyElements(to []value.Value) bool {
 	switch e.kind {
 	case PackedInt:
 		for i := range to {
-			to[i] = value.Int(e.ints[i])
+			to[i] = value.Int(*e.int(uint32(i)))
 		}
 	case PackedFloat:
 		for i := range to {
-			to[i] = value.Float(e.floats[i])
+			to[i] = value.Float(*e.float(uint32(i)))
 		}
 	default:
-		copy(to, e.vals)
+		copy(to, e.vals())
 	}
 	return true
 }

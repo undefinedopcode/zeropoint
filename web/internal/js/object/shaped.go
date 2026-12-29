@@ -80,12 +80,12 @@ func NewArguments(s *Shape, slots [3]value.Value, vals []value.Value) *Object {
 	e := &a.e
 	a.elems, e.kind = e, PackedAny
 	if len(vals) <= len(a.v) {
-		e.vals = a.v[:len(vals):len(vals)]
+		e.setVals(a.v[:len(vals):len(vals)])
 		for i, v := range vals {
-			e.vals[i] = v
+			a.v[i] = v
 		}
 	} else {
-		e.vals = append([]value.Value(nil), vals...)
+		e.setVals(append([]value.Value(nil), vals...))
 	}
 	return &a.Object
 }
@@ -110,7 +110,8 @@ func NewClassedArguments(s *Shape, slots [3]value.Value, vals []value.Value, c *
 	a.Header, a.shape, a.flags = value.Header{Kind: value.KindObject}, s, arguments|classed
 	a.inline[0], a.inline[1], a.inline[2], a.inline[3] = slots[0], slots[1], slots[2], value.Undefined
 	a.ext, a.x.class, a.x.host = &a.x, c, host
-	a.elems, a.e.kind, a.e.vals = &a.e, PackedAny, a.v[:len(vals):len(vals)]
+	a.elems, a.e.kind = &a.e, PackedAny
+	a.e.setVals(a.v[:len(vals):len(vals)])
 	for i, v := range vals {
 		a.v[i] = v
 	}

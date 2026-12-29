@@ -39,11 +39,11 @@ func SliceArray(r *Realm, proto, a *Object, i, j uint32) *Object {
 	b.elems.kind, b.elems.length = e.kind, j-i
 	switch e.kind {
 	case PackedInt:
-		b.elems.ints = append([]int32(nil), e.ints[i:j]...)
+		b.elems.setInts(append([]int32(nil), e.ints()[i:j]...))
 	case PackedFloat:
-		b.elems.floats = append([]float64(nil), e.floats[i:j]...)
+		b.elems.setFloats(append([]float64(nil), e.floats()[i:j]...))
 	default:
-		b.elems.vals = append([]value.Value(nil), e.vals[i:j]...)
+		b.elems.setVals(append([]value.Value(nil), e.vals()[i:j]...))
 	}
 	return b
 }
@@ -60,16 +60,16 @@ func (o *Object) AppendArray(a *Object) bool {
 		return true
 	}
 	if e.length == 0 {
-		e.kind, e.ints, e.floats, e.vals = f.kind, nil, nil, nil
+		e.kind, e.p, e.n, e.room = f.kind, nil, 0, 0
 	}
 	n := f.length
 	switch {
 	case e.kind == PackedInt && f.kind == PackedInt:
-		e.ints = append(e.ints, f.ints...)
+		e.setInts(append(e.ints(), f.ints()...))
 	case e.kind == PackedFloat && f.kind == PackedFloat:
-		e.floats = append(e.floats, f.floats...)
+		e.setFloats(append(e.floats(), f.floats()...))
 	case e.kind == PackedAny && f.kind == PackedAny:
-		e.vals = append(e.vals, f.vals...)
+		e.setVals(append(e.vals(), f.vals()...))
 	default:
 		for i := range n {
 			v, _, _ := f.get(i)
@@ -83,7 +83,8 @@ func (o *Object) AppendArray(a *Object) bool {
 // NewArrayOf makes an array of vals (which it keeps).
 func NewArrayOf(r *Realm, proto *Object, vals []value.Value) *Object {
 	a := NewArray(r, proto)
-	a.elems.kind, a.elems.vals, a.elems.length = PackedAny, vals, uint32(len(vals))
+	a.elems.kind, a.elems.length = PackedAny, uint32(len(vals))
+	a.elems.setVals(vals)
 	return a
 }
 
@@ -134,13 +135,13 @@ func (o *Object) SetLength(n uint32) bool {
 	ok := true
 	switch e.kind {
 	case PackedInt:
-		e.ints = e.ints[:min(int(n), len(e.ints))]
+		e.setInts(e.ints()[:min(int(n), len(e.ints()))])
 	case PackedFloat:
-		e.floats = e.floats[:min(int(n), len(e.floats))]
+		e.setFloats(e.floats()[:min(int(n), len(e.floats()))])
 	case PackedAny, Holey:
-		if int(n) < len(e.vals) {
-			clear(e.vals[n:])
-			e.vals = e.vals[:n]
+		if int(n) < len(e.vals()) {
+			clear(e.vals()[n:])
+			e.setVals(e.vals()[:n])
 		}
 	default:
 		for _, i := range sortedIndexes(e.sparse) {
