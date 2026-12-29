@@ -250,7 +250,7 @@ func (pg *Page) extentKids(b, in *Box, e *inkBox) {
 
 // extentIn joins what c, in b, paints to e.
 func (pg *Page) extentIn(b, c *Box, e *inkBox) {
-	if c.Style == nil || c.Style.Position == "fixed" {
+	if c.Style == nil || c.Style.Position == "fixed" || c.follow != nil {
 		e.all = true // (wherever the view is)
 		return
 	}
@@ -339,13 +339,13 @@ func (pt *painter) inReach(b *Box) bool {
 		// Painting asks of each layer: what each box they're in shows of
 		// them is worked out once.
 		e = e.turned(b)
-		if b.Style != nil && b.Style.Position == "sticky" {
+		if b.Style != nil && drifts(b) {
 			e = e.moved(pt.sticky(b))
 		}
 		return e.meets(pt.viewRound(b))
 	}
 	stick := func(b *Box) {
-		if b.Style != nil && b.Style.Position == "sticky" {
+		if b.Style != nil && drifts(b) {
 			e = e.moved(pt.sticky(b))
 		}
 	}
@@ -447,14 +447,14 @@ func (pt *painter) viewIn(b *Box) inkBox {
 	switch {
 	case b.Kind == Inline || b.Style == nil:
 		v = pt.viewRound(b)
-		if b.Style != nil && isSticky(b) && !v.all {
+		if b.Style != nil && drifts(b) && !v.all {
 			dx, dy := pt.sticky(b)
 			v = v.moved(-dx, -dy)
 		}
 	case b.cols != nil || b.vwrap:
 	default:
 		v = pt.viewRound(b)
-		if b.Style.Position == "sticky" && !v.all {
+		if drifts(b) && !v.all {
 			dx, dy := pt.sticky(b)
 			v = v.moved(-dx, -dy)
 		}

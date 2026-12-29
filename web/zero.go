@@ -2325,6 +2325,9 @@ func (z *Zero) newLayout(d *zeroDoc, ts *text.System) *layout.Layout {
 		l.WebFont = d.fonts.webFont
 	}
 	l.DateWidth = z.dateWidth
+	if z.page != nil && d == z.cur {
+		l.Scroll, l.ScrollX, l.ScrollY = z.page.Scroll, z.scrollX, z.scrollY
+	}
 	l.ImplicitAnchor = func(n *dom.Node) *dom.Node {
 		if dom.IsPicker(n) {
 			return n.Pseudo.Of

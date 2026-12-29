@@ -115,6 +115,10 @@ type Box struct {
 	// areaIn is how far in from its containing block's sides its
 	// position-area is.
 	areaIn [4]float32
+	// follow is how it goes with its anchor (follow.go).
+	follow *following
+	// hidden: position-visibility hides it, as it was laid out.
+	hidden bool
 
 	Kind     Kind
 	Node     *dom.Node // the element or text node; nil for anonymous boxes

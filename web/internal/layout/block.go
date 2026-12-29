@@ -37,6 +37,11 @@ type Layout struct {
 	// ImplicitAnchor, if set, is an element's implicit anchor (a
 	// popover's invoker), or nil.
 	ImplicitAnchor func(n *dom.Node) *dom.Node
+	// Scroll, ScrollX and ScrollY are how far elements, and the page,
+	// are scrolled now (what's placed by an anchor goes by where that's
+	// seen).
+	Scroll           map[*dom.Node][2]float32
+	ScrollX, ScrollY float32
 	// DateWidth is a date or time input's content width, by its parts in
 	// the user's locale: em is its font's size, measure its text's width.
 	DateWidth func(n *dom.Node, em float32, measure func(string) float32) float32
@@ -123,8 +128,11 @@ type Page struct {
 	// checked (ok false: as the page has it).
 	Field func(n *dom.Node) (text string, on, ok bool)
 
-	ranges  map[*Box][2]float32
-	reaches map[*Box][2]float32 // (what scripts can scroll, hidden or not)
+	ranges map[*Box][2]float32
+	// follows are the boxes that follow an anchor, once followed (follow.go).
+	follows  []*Box
+	followed bool
+	reaches  map[*Box][2]float32 // (what scripts can scroll, hidden or not)
 	// nodes says the elements' own boxes are on their nodes (Lay), and
 	// index is the page by element, where that won't do (geometry.go).
 	nodes bool

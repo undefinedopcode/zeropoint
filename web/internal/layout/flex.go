@@ -181,7 +181,7 @@ func alignOf(s string) zl.Align {
 		return zl.AlignFlexStart
 	case "flex-end", "right":
 		return zl.AlignFlexEnd
-	case "center":
+	case "center", "anchor-center": // (in flow, there's no anchor)
 		return zl.AlignCenter
 	case "stretch":
 		return zl.AlignStretch

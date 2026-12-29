@@ -323,7 +323,7 @@ func (l *Layout) positioned(p *Page) {
 // absolute lays out an absolutely positioned box in a containing block
 // (cx, cy, cw, ch), from its static position, and places it.
 func (l *Layout) absolute(b *Box, cx, cy, cw, ch float32) {
-	b.anchorStyle, b.areaIn = nil, [4]float32{}
+	b.anchorStyle, b.areaIn, b.follow, b.hidden = nil, [4]float32{}, nil, false
 	if p := b.Parent; p != nil && p.lines != nil && containingBlock(b) == p {
 		// (from its grid area, not the content box)
 		b.sx, b.sy, b.staticSpace = cx, cy, [2]float32{cw, ch}

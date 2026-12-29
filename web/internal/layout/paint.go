@@ -24,6 +24,9 @@ import (
 // descendants and positive z-index children. It draws in a zp.Painter, or
 // (hit set) finds what's topmost at a point.
 type painter struct {
+	follows int // how deep in follow
+	// hides are the boxes position-visibility hides, once asked (gone).
+	hides map[*Box]bool
 	// through is that what's painted is in a layer that what's behind
 	// that shows through, to a backdrop-filter in it.
 	through bool
@@ -719,7 +722,7 @@ func (pt *painter) stacking(b *Box) {
 	if pt.grab != nil && pt.capture(b) {
 		return
 	}
-	if pt.away(b) {
+	if pt.away(b) || pt.gone(b) {
 		return
 	}
 	pt.stackingIn(b)
@@ -891,7 +894,7 @@ func (pt *painter) midLayer(ls *layers, i int, c *Box) {
 	}
 	// Positioned with z-index auto: painted whole, as if it were a
 	// stacking context, but what's positioned in it is this one's.
-	if pt.culls && !pt.inReach(c) {
+	if pt.culls && !pt.inReach(c) || pt.gone(c) {
 		return
 	}
 	pt.frame(c, func() { pt.atomic(c) })
@@ -914,7 +917,7 @@ func (pt *painter) root() {
 				pt.hit.stack = append(pt.hit.stack[:0], n)
 			}
 		}
-		if back := pt.pg.Backdrop(n); back != nil {
+		if back := pt.pg.Backdrop(n); back != nil && !pt.gone(b) {
 			pt.stacking(back)
 		}
 		pt.stacking(b)

@@ -36,8 +36,8 @@ func (l *Layout) anchorIndex() *anchorIndex {
 			return
 		}
 		ix.order[b] = len(ix.order)
-		if b.Node != nil && b.Pseudo == "" && !b.Anonymous && (b.Kind == Block || b.Kind == Atomic) {
-			if _, ok := ix.boxOf[b.Node]; !ok {
+		if (!b.Anonymous || b.Pseudo == "before" || b.Pseudo == "after") && (b.Kind == Block || b.Kind == Atomic || b.Kind == Inline) {
+			if _, ok := ix.boxOf[b.Node]; !ok && b.Node != nil && b.Pseudo == "" {
 				ix.boxOf[b.Node] = b
 			}
 			if s := b.Style; s != nil && s.AnchorName != "" && s.AnchorName != "none" {
@@ -75,7 +75,9 @@ func anchored(s *style.Style) bool {
 	if s.PositionArea != "" && s.PositionArea != "none" || s.PositionTryFallbacks != "" && s.PositionTryFallbacks != "none" {
 		return true // (fallbacks: any absolutely positioned box has them)
 	}
-	if lastWord(s.JustifySelf) == "anchor-center" || lastWord(s.AlignSelf) == "anchor-center" {
+	if lastWord(s.JustifySelf) == "anchor-center" || lastWord(s.AlignSelf) == "anchor-center" ||
+		strings.HasPrefix(s.PositionAnchor, "--") || s.PositionAnchor == "auto" || // (its containing block's what scrolls)
+		strings.Contains(s.PositionVisibility, "no-overflow") {
 		return true
 	}
 	for _, x := range []style.Length{s.Inset[0], s.Inset[1], s.Inset[2], s.Inset[3], s.Width, s.Height,
@@ -99,6 +101,13 @@ func (l *Layout) anchorFor(b *Box, name string) *Box {
 		case pa != "auto" && !(pa == "normal" && b.Style.PositionArea != "" && b.Style.PositionArea != "none"):
 			return nil // (normal, the initial value, is auto with a position-area)
 		default:
+			if b.Pseudo != "" && b.Pseudo != "backdrop" && b.Node != nil {
+				// (a pseudo-element's is the element it's of)
+				if a := ix.boxOf[b.Node]; a != nil && a != containingBlock(b) {
+					return a
+				}
+				return nil
+			}
 			if l.ImplicitAnchor == nil || b.Node == nil {
 				return nil
 			}
@@ -120,11 +129,14 @@ func (l *Layout) anchorFor(b *Box, name string) *Box {
 		if a == b || within(a, b) {
 			continue
 		}
-		if cb != nil && (a == cb || !within(a, cb)) {
+		if cb != nil && (a == cb || !within(a, cb) && !(cb.Kind == Inline && cb.Node != nil && a.Node != nil && a.Node != cb.Node && cb.Node.Contains(a.Node))) {
 			continue // (an anchor is in the containing block)
 		}
 		if a.Node != nil && b.Node != nil && a.Node.RootOf() != b.Node.RootOf() {
 			continue // (names are the tree's they're in)
+		}
+		if inTop(a) && !inTop(b) {
+			continue // (laid out after what's under the top layer)
 		}
 		if ok && ix.order[a] > at && isAbs(a) {
 			continue // (not laid out yet)
@@ -132,6 +144,16 @@ func (l *Layout) anchorFor(b *Box, name string) *Box {
 		best = a
 	}
 	return best
+}
+
+// inTop says whether b is in the top layer, or in something that is.
+func inTop(b *Box) bool {
+	for ; b != nil; b = b.Parent {
+		if topmost(b) {
+			return true
+		}
+	}
+	return false
 }
 
 // within says whether a is b or in it.
@@ -150,7 +172,9 @@ func (l *Layout) anchoredAbsolute(b *Box, cx, cy, cw, ch float32) {
 	orig := b.Style
 	defer func() { b.Style = orig }()
 	b.tried = ""
-	if fits, _ := l.anchoredTry(b, orig, cx, cy, cw, ch); fits || orig.PositionTryFallbacks == "" || orig.PositionTryFallbacks == "none" {
+	fits, _ := l.anchoredTry(b, orig, cx, cy, cw, ch)
+	defer func() { l.showIf(b, orig, fits) }()
+	if fits || orig.PositionTryFallbacks == "" || orig.PositionTryFallbacks == "none" {
 		return
 	}
 	// It overflows: the first of its fallbacks it fits with (in
@@ -163,7 +187,7 @@ func (l *Layout) anchoredAbsolute(b *Box, cx, cy, cw, ch float32) {
 			names[s] = opt
 		}
 	}
-	if axis := tryOrderAxis(orig); axis >= 0 && len(opts) > 1 {
+	if axis := tryOrderAxis(b, orig); axis >= 0 && len(opts) > 1 {
 		size := make(map[*style.Style]float32, len(opts))
 		for _, s := range opts {
 			_, cb := l.anchoredTry(b, s, cx, cy, cw, ch)
@@ -172,7 +196,7 @@ func (l *Layout) anchoredAbsolute(b *Box, cx, cy, cw, ch float32) {
 		slices.SortStableFunc(opts, func(a, c *style.Style) int { return cmp.Compare(size[c], size[a]) })
 	}
 	for _, s := range opts {
-		if fits, _ := l.anchoredTry(b, s, cx, cy, cw, ch); fits {
+		if fits, _ = l.anchoredTry(b, s, cx, cy, cw, ch); fits {
 			b.tried = names[s]
 			return
 		}
@@ -182,8 +206,11 @@ func (l *Layout) anchoredAbsolute(b *Box, cx, cy, cw, ch float32) {
 
 // tryOrderAxis is the axis position-try-order sorts the options by (0
 // width, 1 height; -1: normal, in their order).
-func tryOrderAxis(s *style.Style) int {
-	vertical := s.WritingMode != "" && s.WritingMode != "horizontal-tb"
+func tryOrderAxis(b *Box, s *style.Style) int {
+	vertical := false // (by its containing block's lines)
+	if cb := containingBlock(b); cb != nil && cb.Style != nil {
+		vertical = turn(flowOf(cb)) != 0
+	}
 	switch s.PositionTryOrder {
 	case "most-width":
 		return 0
@@ -285,19 +312,19 @@ func tryOption(s *style.Style, opt string) (*style.Style, bool) {
 func (l *Layout) anchoredTry(b *Box, orig *style.Style, cx, cy, cw, ch float32) (fits bool, imcb [2]float32) {
 	s := *orig
 	b.areaIn = [4]float32{}
+	b.follow = nil
+	own := l.anchorFor(b, "")
+	if own != nil {
+		l.followed(b, own, orig)
+		cx, cy, cw, ch = scrollRoom(b, cx, cy, cw, ch)
+	}
 	ox, oy, ow, oh := cx, cy, cw, ch // (the containing block itself)
 	rect := func(name string) (x, y, w, h float32, ok bool) {
 		a := l.anchorFor(b, name)
 		if a == nil {
 			return 0, 0, 0, 0, false
 		}
-		x, y, w, h = a.X, a.Y, a.W, a.H
-		if ta, tb := turnedBlock(a), turnedBlock(b); ta != tb {
-			// (one's in a turned block the other isn't in)
-			x, y, w, h = rectOut(a.Parent, x, y, w, h)
-			x, y, w, h = rectIn(b.Parent, nil, x, y, w, h)
-		}
-		return x, y, w, h, true
+		return l.anchorAt(a, b)
 	}
 	// anchor() in inset i, anchor-size() in a length along the x axis
 	// (horizontal) or not.
@@ -461,6 +488,11 @@ func (l *Layout) anchoredTry(b *Box, orig *style.Style, cx, cy, cw, ch float32) 
 		// as far as it fits.
 		if ax, ay, aw, ah, ok := rect(""); ok {
 			mid := [2]bool{lastWord(s.JustifySelf) == "anchor-center", lastWord(s.AlignSelf) == "anchor-center"}
+			for i := range 4 {
+				if mid[(i+1)%2] && s.Margin[i].IsAuto() {
+					s.Margin[i] = style.Px(0)
+				}
+			}
 			if mid[0] || mid[1] {
 				b.Style = &s
 				l.absoluteIn(b, cx, cy, cw, ch)
@@ -504,7 +536,7 @@ func (l *Layout) anchoredTry(b *Box, orig *style.Style, cx, cy, cw, ch float32) 
 			if place[i] == anchorCenter {
 				d = a + asize/2 - size/2
 			}
-			if !unsafe[i] && (free < 0 || place[i] == anchorCenter) {
+			if past := free < 0 && (c0 >= o0+o || c0+c <= o0); !unsafe[i] && !past && (free < 0 || place[i] == anchorCenter) {
 				lo, hi := o0, o0+o-size
 				if free >= 0 {
 					lo, hi = c0+before, c0+before+free
@@ -565,6 +597,9 @@ func centredOn(at, w, c0, size float32, before, after style.Length) float32 {
 	if !after.IsAuto() {
 		hi = size - after.Resolve(size)
 	}
+	if hi-lo < w {
+		lo, hi = 0, size // (past them, if it has to)
+	}
 	return max(lo, min(at-w/2-c0, hi-w))
 }
 
@@ -616,11 +651,12 @@ func (b *Box) AnchorStyle() *style.Style {
 // a box is aligned in it (0 start, 0.5 middle, 1 end).
 func areaRange(k string, c0, c1, a0, a1 float32) (float32, float32, float32) {
 	k = strings.NewReplacer("x-", "", "y-", "", "block-", "", "inline-", "", "self-", "").Replace(k)
+	c0, c1 = min(c0, a0), max(c1, a1) // (out to an anchor that's past it)
 	switch k {
 	case "left", "top", "start":
-		return c0, min(a0, c1), 1
+		return c0, a0, 1
 	case "right", "bottom", "end":
-		return max(a1, c0), c1, 0
+		return a1, c1, 0
 	case "center":
 		return a0, a1, 0.5
 	case "span-left", "span-top", "span-start":

@@ -23,7 +23,7 @@ func stickyIn(b *Box) *Box {
 		part = true
 	}
 	for a := b.Parent; a != nil; a = a.Parent {
-		if b.Kind == Inline && a.Anonymous && a.Kind == Block && !a.vwrap && a.Parent != nil {
+		if (b.Kind == Inline || b.Kind == Atomic) && a.Anonymous && a.Kind == Block && !a.vwrap && a.Parent != nil {
 			continue // (what holds its lines, among blocks)
 		}
 		if a.Kind != Inline && (!part || isTable(a)) {
@@ -65,8 +65,11 @@ func (pg *Page) stickyScroller(b *Box, axis int) (sc *Box, fixed bool) {
 	return nil, false
 }
 
-// sticky is how far b is moved now, if it sticks.
+// sticky is how far b is moved now, if it sticks (or follows an anchor).
 func (pt *painter) sticky(b *Box) (dx, dy float32) {
+	if b.follow != nil {
+		return pt.follow(b)
+	}
 	if b.Style.Position != "sticky" || pt.pg.Paged != nil {
 		return 0, 0
 	}

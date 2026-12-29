@@ -418,6 +418,7 @@ func (z *Zero) scrolledIn(n *dom.Node) {
 	if z.page != nil {
 		z.page.Eye(n)
 	}
+	z.strained()
 	e := z.scriptsOn()
 	if e == nil || !e.wants("scroll") || z.scrollTold[n] {
 		return
@@ -430,6 +431,21 @@ func (z *Zero) scrolledIn(n *dom.Node) {
 		delete(z.scrollTold, n)
 		z.fireScroll(n, "scroll")
 	})
+}
+
+// strained has what's placed by anchors that have scrolled laid out again,
+// if it has fallbacks and doesn't fit any more.
+func (z *Zero) strained() {
+	if z.page == nil || z.laying {
+		return
+	}
+	for _, n := range z.page.View(z.page, z.scrollX, z.scrollY, z.viewed.h).Strained() {
+		n.MarkLayout()
+		if d := n.Doc(); d != nil {
+			d.Shape++
+		}
+		z.need(dueLayout)
+	}
 }
 
 // scrollEnded has scrollend fired at container n (nil: the viewport),

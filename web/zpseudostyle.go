@@ -118,7 +118,7 @@ func (cs *computedStyle) pseudoStyle() (*style.Style, *layout.Box) {
 
 func (cs *computedStyle) pseudoValue(prop string) string {
 	switch prop {
-	case "width", "height", "inline-size", "block-size", "min-width", "min-height", "margin-left", "margin-right":
+	case "width", "height", "inline-size", "block-size", "min-width", "min-height", "margin-left", "margin-right", "top", "right", "bottom", "left":
 		if slices.Contains(generatedNames[:], cs.pseudo) || cs.pseudo == "picker(select)" {
 			cs.e.rect(cs.n) // (laid out)
 		}
@@ -132,6 +132,9 @@ func (cs *computedStyle) pseudoValue(prop string) string {
 		return strings.TrimSpace(css.Serialize(v))
 	}
 	prop = style.Physical(prop, s.LogicalDir())
+	if b != nil && b.Pseudo != "backdrop" && b.AnchorStyle() != nil {
+		s = b.AnchorStyle() // (its anchor functions as they came out)
+	}
 	var w, h float32
 	if b != nil && s.Display.Kind != style.DisplayNone {
 		w, h = b.W, b.H

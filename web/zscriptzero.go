@@ -1051,6 +1051,7 @@ func (z *Zero) submitting(form *dom.Node, submitter *zfield) bool {
 
 // scrolled fires scroll at the document.
 func (z *Zero) scrolled() {
+	z.strained()
 	e := z.scriptsOn()
 	if e == nil || !e.wants("scroll") {
 		return
