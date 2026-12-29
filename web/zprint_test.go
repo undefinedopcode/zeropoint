@@ -49,7 +49,7 @@ body { font: 16px/20px sans-serif }
 </style><p id=m>on </p><p class=screen>screen only</p><div id=box>box</div>
 <a href="/there?a=(b)">link</a> <input value="typed"><input type=password value="hunter2">
 <table><thead><tr><th>Heading</thead><tbody id=rows></tbody></table>
-<p style="break-before:page">after a break</p><img src=no.png loading=lazy>
+<p style="break-before:page">after a break</p><img src=no.png alt="" loading=lazy>
 <script>
 let s = ""; for (let i = 0; i < 90; i++) s += "<tr><td>row" + i + "!</td></tr>"; rows.innerHTML = s
 window.log = []
