@@ -700,16 +700,6 @@ func (e *scriptEnv) setupWebGL() {
 	}
 }
 
-// scriptWebGLEvent makes WebGLContextEvent.
-const scriptWebGLEvent = `(function () {
-			class WebGLContextEvent extends Event {
-				#sm;
-				constructor(type, init) { super(type, init); this.#sm = init && init.statusMessage !== undefined ? String(init.statusMessage) : ""; }
-				get statusMessage() { return this.#sm; }
-			}
-			Object.defineProperty(globalThis, "WebGLContextEvent", {value: WebGLContextEvent, writable: true, configurable: true});
-		})()`
-
 // lostValue is what a method gives on a lost context: null for those
 // giving objects or values, false for is*, nothing else.
 func lostValue(name string) js.Value {

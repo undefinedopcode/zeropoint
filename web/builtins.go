@@ -60,3 +60,13 @@ func builtinScripts() []js.BaseScript {
 		{Name: "tracks", Src: scriptTracks},
 	}
 }
+
+// scriptWebGLEvent makes WebGLContextEvent.
+const scriptWebGLEvent = `(function () {
+			class WebGLContextEvent extends Event {
+				#sm;
+				constructor(type, init) { super(type, init); this.#sm = init && init.statusMessage !== undefined ? String(init.statusMessage) : ""; }
+				get statusMessage() { return this.#sm; }
+			}
+			Object.defineProperty(globalThis, "WebGLContextEvent", {value: WebGLContextEvent, writable: true, configurable: true});
+		})()`
