@@ -122,6 +122,9 @@ type Node struct {
 	// Near is that an <img loading=lazy>'s image isn't (or no longer) held
 	// back till it's near what shows (Document.Held).
 	Near bool
+	// EditContext is an element's EditContext, the script engine's object:
+	// what's typed in it goes there. (Copies have none.)
+	EditContext any
 	// opt is an <option>'s selectedness, sel a settled <select>'s
 	// (select.go).
 	opt optBits

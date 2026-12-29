@@ -67,6 +67,7 @@ type scriptEnv struct {
 	// The window graph's callbacks into the prelude (zscriptframe.go):
 	// a message arrived, the frames changed (and what they were).
 	winMessageFn, framesFn js.Value
+	contextFn              js.Value // what's done in an EditContext (editcontext.go)
 	winGoneFn              js.Value // a window closed for good (windowGone)
 	// loadAsked is when the window's load was first due; loadWait says it
 	// waits for frames (loadWhenFramesLoaded).

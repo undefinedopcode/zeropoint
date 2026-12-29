@@ -222,7 +222,7 @@ func focusable(n *dom.Node) (ok bool, index int) {
 			return true, 0
 		}
 	}
-	if n.HasAttr("contenteditable") && !strings.EqualFold(n.Attr("contenteditable"), "false") {
+	if n.EditContext != nil || n.HasAttr("contenteditable") && !strings.EqualFold(n.Attr("contenteditable"), "false") {
 		return true, 0
 	}
 	if n.Is(atom.Dialog) {

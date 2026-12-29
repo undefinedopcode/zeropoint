@@ -975,6 +975,16 @@ func (e *scriptEnv) setupEvents(target *js.Object) {
 				x.bubbles = init.Get("bubbles").Truthy()
 				x.cancelable = init.Get("cancelable").Truthy()
 				x.composed = init.Get("composed").Truthy()
+				var list []js.Value
+				switch kind {
+				case "InputEvent":
+					list = e.listInit(kind, "targetRanges", "StaticRange", init)
+				case "TextFormatUpdateEvent":
+					list = e.listInit(kind, "textFormats", "TextFormat", init)
+				}
+				if list != nil {
+					x.init = map[string]any{targetsKey: list}
+				}
 				for k, fl := range kindFields(kind) {
 					if v := init.Get(k); fl.init && !v.IsUndefined() {
 						if x.init == nil {

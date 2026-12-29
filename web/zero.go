@@ -680,7 +680,10 @@ func (z *Zero) navigateAgain(u *url.URL, o navOpts) {
 	src, given := "", false
 	if h := z.host; h != nil && h.parent != nil && u.Scheme == "about" {
 		if from, err := url.Parse(h.parent.docURL()); err == nil {
-			if o.from = from; u.Opaque == "srcdoc" {
+			if o.from == nil || u.Opaque == "srcdoc" { // (reloading itself, it's as it was)
+				o.from = from
+			}
+			if u.Opaque == "srcdoc" {
 				u, src, given, o.srcdoc, o.csp = from, h.el.Attr("srcdoc"), true, true, z.hostPolicies()
 			}
 		}

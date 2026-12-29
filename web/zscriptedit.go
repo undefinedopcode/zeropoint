@@ -132,7 +132,7 @@ func (e *scriptEnv) setupEditing() {
 			data = c.Arg(3).String()
 		}
 		return js.Bool(e.uiEvent(n, "InputEvent", c.Arg(1).String(), true, c.Arg(4).Truthy(),
-			map[string]any{"inputType": c.Arg(2).String(), "data": data, "isComposing": false, "dataTransfer": orNull(c.Arg(5))}))
+			map[string]any{"inputType": c.Arg(2).String(), "data": data, "isComposing": false, "dataTransfer": orNull(c.Arg(5)), targetsKey: e.targetsOf(c.Arg(6))}))
 	})
 	host.SetOperation("loadCommands", 0, func(c js.Call) js.Value {
 		v, err := e.runBuiltin("editing commands", scriptCommands)
@@ -144,6 +144,23 @@ func (e *scriptEnv) setupEditing() {
 	host.SetOperation("selModify", 3, func(c js.Call) js.Value {
 		e.selModify(c.Arg(0).Truthy(), c.Arg(1).Truthy(), c.Arg(2).String())
 		return js.Undefined
+	})
+	// selAhead(by, fwd, node, offset): what a caret there would go over, moved so: [start,
+	// offset, end, offset].
+	host.SetOperation("selAhead", 2, func(c js.Call) js.Value {
+		n, off := e.nodeOf(c.Arg(2)), int(c.Arg(3).ToInteger())
+		h := caretHostOf(n)
+		if n == nil || h == nil || off > dom.Length(n) {
+			return js.Undefined
+		}
+		was, sel := e.ed, e.z.sel
+		r := dom.NewRange(n)
+		r.Set(n, off, n, off)
+		e.ed.sel, e.ed.back, e.ed.probing = r, false, true
+		e.z.moveCaret(e, h, c.Arg(0).String(), c.Arg(1).Truthy(), true, false)
+		r = e.ed.sel
+		e.ed, e.z.sel = was, sel
+		return vm.ToValue([]any{e.wrap(r.SC), r.SO, e.wrap(r.EC), r.EO})
 	})
 	host.SetOperation("setClipFn", 1, func(c js.Call) js.Value {
 		e.clipFn = c.Arg(0)
@@ -161,6 +178,55 @@ func (e *scriptEnv) setupEditing() {
 	vm.Global().Set("__host", host.Value())
 	e.vm.MarkBuiltin("editing")
 	e.builtin("editing", scriptEditing)
+	e.setupEditContext()
+}
+
+// targetsKey is where an InputEvent's init has its target ranges, and a
+// TextFormatUpdateEvent's its formats.
+const targetsKey = "\x00list"
+
+// targetsOf is what's in list v, or a function that gives one once it's
+// asked for (nil: it's neither).
+func (e *scriptEnv) targetsOf(v js.Value) any {
+	l := v.Object()
+	if l != nil && l.IsFunction() {
+		return func() any { return e.targetsOf(e.call(v, js.Undefined)) }
+	}
+	if l == nil || !l.IsArray() {
+		return []js.Value(nil)
+	}
+	var out []js.Value
+	for i := range l.Len() {
+		out = append(out, l.GetIndex(i))
+	}
+	return out
+}
+
+// listInit reads member name of the InputEventInit (or its like) o: a list
+// of objects of the interface iface.
+func (e *scriptEnv) listInit(kind, name, iface string, o *js.Object) []js.Value {
+	v := o.Get(name)
+	if v.IsUndefined() {
+		return nil
+	}
+	fail := "Failed to construct '" + kind + "': Failed to read the '" + name + "' property from '" + kind + "Init': "
+	if v.Object() == nil {
+		panic(e.vm.TypeError(fail + "The provided value cannot be converted to a sequence."))
+	}
+	var out []js.Value
+	proto := e.vm.Global().Get(iface).Object().Get("prototype").Object()
+	e.vm.Iterate(v, func(x js.Value) bool {
+		in := false
+		for p := x.Object(); p != nil && !in; p = p.Proto() {
+			in = p == proto
+		}
+		if !in {
+			panic(e.vm.TypeError(fail + "Failed to convert value to '" + iface + "'."))
+		}
+		out = append(out, x)
+		return true
+	})
+	return out
 }
 
 // orNull is v, or null for undefined.

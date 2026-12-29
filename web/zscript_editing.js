@@ -296,6 +296,11 @@
     while (h && !h.contains(x.endContainer)) h = h.parentNode && host.editingHost(h.parentNode);
     return h;
   }
+  // outer is the outermost editing host h is in: what's told of the edits.
+  function outer(h) {
+    for (var p; h.nodeType === 1 && (p = h.parentElement) && p.isContentEditable;) h = p;
+    return h;
+  }
   function checkDoc(d, what) {
     if (!(d instanceof g.Document) || d.contentType !== "text/html" && d !== document) {
       throw new DOMException("Failed to execute '" + what + "' on 'Document': " + what + " is only supported on HTML documents.", "InvalidStateError");
@@ -442,7 +447,7 @@
     } else if (h && !x.collapsed) {
       executing++;
       try { var ok = recorded(h, function () { return commands().exec("delete", false, ""); }); } finally { executing--; }
-      if (ok) host.fireInput(h, "input", "deleteByCut", null, false);
+      if (ok) host.fireInput(outer(h), "input", "deleteByCut", null, false);
     }
     return true;
   }
@@ -454,6 +459,7 @@
     if (value === undefined) value = "";
     value = command === "inserthtml" ? host.trustedText("TrustedHTML", value, "Document execCommand", "execute 'execCommand' on 'Document'") : String(value);
     if (this !== document || executing > 4) return false;
+    if (command !== "copy" && host.ecNow()) return false; // (its page does the editing)
     var c = commands(), f = command === "copy" || command === "cut" ? null : field();
     if (command === "copy" || command === "cut" || f && !setting[command]) {
       if (f && !fieldEnabled(f, command)) return false;
@@ -464,7 +470,7 @@
       var h0 = affected();
       if (!h0 || !(command === "undo" ? undos : redos).length) return false;
       var done = command === "undo" ? undo() : redo();
-      if (done) host.fireInput(h0, "input", inputTypes[command], null, false);
+      if (done) host.fireInput(outer(h0), "input", inputTypes[command], null, false);
       return done;
     }
     if (!c.supported(command) || !c.enabled(command)) return false;
@@ -479,7 +485,7 @@
     try {
       ok = h ? recorded(h, function () { return c.exec(command, !!showUI, value); }) : c.exec(command, !!showUI, value);
     } finally { executing--; host.trustPass(); }
-    if (ok && h) host.fireInput(h, "input", inputTypes[command] || "", dataOf[command] ? value : null, false);
+    if (ok && h) host.fireInput(outer(h), "input", inputTypes[command] || "", dataOf[command] ? value : null, false);
     return ok;
   });
   var setting = { stylewithcss: true, usecss: true, defaultparagraphseparator: true }; // (what's no edit)
@@ -489,6 +495,7 @@
       checkDoc(this, name);
       command = String(command).toLowerCase();
       if (this !== document) return none;
+      if (command !== "copy" && name !== "queryCommandSupported" && (host.ecNow() || host.ecAt(range0() && range0().startContainer))) return none;
       var clip = command === "copy" || command === "cut", at = field();
       if (clip && name === "queryCommandSupported") return true;
       if (at && !setting[command] && name !== "queryCommandSupported") return name === "queryCommandEnabled" ? fieldEnabled(at, command) : none;
@@ -515,14 +522,28 @@
     deleteContentBackward: "delete", deleteContentForward: "forwarddelete", deleteWordBackward: "delete",
     deleteWordForward: "forwarddelete", formatBold: "bold", formatItalic: "italic", formatUnderline: "underline" };
   host.setEditFn(editFn);
+  // targets is what gives an edit's target ranges, asked for: what's
+  // selected, or what a deletion takes.
+  var StaticRange = g.StaticRange;
+  function targets(inputType) {
+    var x = range0();
+    if (!x) return null;
+    var at = [x.startContainer, x.startOffset, x.endContainer, x.endOffset], m = x.collapsed && /^delete(Content|Word)(Backward|Forward)$/.exec(inputType);
+    return function () {
+      var r = m && host.selAhead(m[1] === "Word" ? "word" : "character", m[2] === "Forward", at[0], at[1]) || at;
+      return [new StaticRange({ startContainer: r[0], startOffset: r[1], endContainer: r[2], endOffset: r[3] })];
+    };
+  }
   function editFn(inputType, data, html) {
     var h = affected();
     if (!h) return;
+    var t = outer(h), sel0 = range0();
+    if (sel0 && !sel0.collapsed) inputType = inputType.replace(/^deleteWord/, "deleteContent");
     var hasData = inputType === "insertText" || inputType === "insertFromPaste" || inputType === "insertFromDrop";
     if (inputType === "historyUndo" || inputType === "historyRedo") {
       if (!(inputType === "historyUndo" ? undos : redos).length) return;
-      if (!host.fireInput(h, "beforeinput", inputType, null, true)) return;
-      if (inputType === "historyUndo" ? undo() : redo()) host.fireInput(h, "input", inputType, null, false);
+      if (!host.fireInput(t, "beforeinput", inputType, null, true)) return;
+      if (inputType === "historyUndo" ? undo() : redo()) host.fireInput(t, "input", inputType, null, false);
       return;
     }
     // (What's put in an editor may be more than text: the event has it as
@@ -530,7 +551,7 @@
     var dt = null;
     if (DT && inputType.startsWith("insertFrom") && !plain(h)) { dt = new DT(); dt.setData("text/plain", data); if (html) dt.setData("text/html", html); }
     var told = hasData && !dt ? data : null;
-    if (!host.fireInput(h, "beforeinput", inputType, told, true, dt)) return;
+    if (!host.fireInput(t, "beforeinput", inputType, told, true, dt, targets(inputType))) return;
     if (!h.isConnected || host.editingHost(h) !== h && !h.isContentEditable) return;
     var c = commands(), cmd = userCommands[inputType];
     if (!cmd) return;
@@ -548,7 +569,7 @@
         return c.exec(cmd, false, hasData ? data : "");
       });
     } finally { executing--; }
-    if (ok) host.fireInput(h, "input", inputType, told, false, dt);
+    if (ok) host.fireInput(t, "input", inputType, told, false, dt);
   }
 
   // The clipboard's events, as the user copies, cuts and pastes: copy,
@@ -601,13 +622,23 @@
       var n = x.startContainer;
       target = host.editingHost(n) || (n.nodeType === 1 ? n : n.parentNode) || target;
     }
+    var ec = host.ecNow(), was = field();
+    if (ec && !ec.contains(target)) target = ec;
     var dt = DT ? new DT() : null;
     if (dt && kind === "paste") dt.setData("text/plain", text);
     if (!host.fireClipboard(target, kind, dt)) {
       var put = dt && kind !== "paste" ? dt.getData("text/plain") : "";
       return [true, put === "" ? null : put, selText];
     }
-    if (kind === "paste" && affected()) editFn("insertFromPaste", text);
+    ec = host.ecNow(); // (as its handler leaves things)
+    if (ec) {
+      if (kind === "paste") host.ecTell("insertFromPaste", dt);
+      else if (kind === "cut" && x && !x.collapsed) host.ecTell("deleteByCut", null);
+    } else if (kind === "paste" && !was && field()) {
+      was = field();
+      var fs = host.fieldState(was);
+      if (!get(was, "readOnly")) edit(was, fs[1], fs[2], text, "type", "insertFromPaste", text);
+    } else if (kind === "paste" && affected()) editFn("insertFromPaste", text);
     else if (kind === "cut" && affected() && x && !x.collapsed) editFn("deleteByCut", "");
     return [false, null, selText];
   });

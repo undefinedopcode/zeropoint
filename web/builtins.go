@@ -51,6 +51,7 @@ func builtinScripts() []js.BaseScript {
 		{Name: "notification", Src: scriptNotification},
 		{Name: "editing commands", Src: scriptCommands},
 		{Name: "editing", Src: scriptEditing},
+		{Name: "editcontext", Src: scriptEditContext},
 		{Name: "intl", Src: scriptIntl},
 		{Name: "capture", Src: scriptCapture},
 		{Name: "webgl", Src: scriptWebGLEvent},

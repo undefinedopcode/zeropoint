@@ -113,6 +113,9 @@ var eventKinds = []evKind{
 	{name: "FocusEvent", parent: "UIEvent", fields: []evField{ef("relatedTarget", nil)}},
 	{name: "InputEvent", parent: "UIEvent", fields: []evField{ef("data", nil), ef("inputType", ""), ef("isComposing", false), ef("dataTransfer", nil)},
 		methods: []string{"getTargetRanges"}},
+	{name: "TextUpdateEvent", parent: "Event", fields: []evField{ef("updateRangeStart", 0.0), ef("updateRangeEnd", 0.0), ef("text", ""), ef("selectionStart", 0.0), ef("selectionEnd", 0.0)}},
+	{name: "TextFormatUpdateEvent", parent: "Event", methods: []string{"getTextFormats"}},
+	{name: "CharacterBoundsUpdateEvent", parent: "Event", fields: []evField{ef("rangeStart", 0.0), ef("rangeEnd", 0.0)}},
 	{name: "CompositionEvent", parent: "UIEvent", fields: []evField{ef("data", "")}, methods: []string{"initCompositionEvent"}},
 	{name: "TextEvent", parent: "UIEvent", fields: []evField{ef("data", "")}, methods: []string{"initTextEvent"}},
 	{name: "TouchEvent", parent: "UIEvent", fields: withMods(ef("touches", nil), ef("targetTouches", nil), ef("changedTouches", nil))},
@@ -299,8 +302,20 @@ func (e *scriptEnv) eventMethod(kind, name string) func(js.Call) js.Value {
 			}
 			return vm.NewArray(out...).Value()
 		}
-	case "getPredictedEvents", "getTargetRanges":
+	case "getPredictedEvents":
 		return func(c js.Call) js.Value { this(c); return vm.NewArray().Value() }
+	case "getTargetRanges", "getTextFormats":
+		return func(c js.Call) js.Value {
+			x := this(c)
+			if x.trusted && !x.dispatching && name == "getTargetRanges" {
+				return vm.NewArray().Value() // (it's over, and the document may have changed)
+			}
+			if f, ok := x.init[targetsKey].(func() any); ok {
+				x.init[targetsKey] = f()
+			}
+			l, _ := x.init[targetsKey].([]js.Value)
+			return vm.NewArray(l...).Value()
+		}
 	case "initCustomEvent":
 		return legacyInit("detail")
 	case "initStorageEvent":

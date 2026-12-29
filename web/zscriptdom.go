@@ -1466,7 +1466,7 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 		case atom.A, atom.Area, atom.Button, atom.Frame, atom.Iframe, atom.Input, atom.Object, atom.Select, atom.Textarea:
 			return 0 // (whether it takes the focus or not)
 		}
-		if ok, i := focusable(n); ok && i >= 0 || n.Namespace == "svg" && n.Tag == "a" {
+		if ok, i := focusable(n); ok && i >= 0 && (n.EditContext == nil || ceState(n) == "true") || n.Namespace == "svg" && n.Tag == "a" {
 			return 0
 		}
 		return -1

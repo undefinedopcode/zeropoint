@@ -21,6 +21,8 @@ type agent struct {
 	// entry is the window whose script or callback the browser began last:
 	// what addresses given to location and window.open are relative to.
 	entry *scriptEnv
+	// contexts says some element's had an EditContext.
+	contexts bool
 	// sentBy, as one window's script sets another's location, is that
 	// window, and sentIn the entered one.
 	sentBy, sentIn *scriptEnv

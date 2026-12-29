@@ -37,6 +37,7 @@ type editState struct {
 	// highlight follows it, not the pointer's).
 	pending, fromScript bool // (fromScript: the highlight is made from sel)
 	changeQueued        bool
+	probing             bool // (it's only to see where it'd go)
 	// since is when the caret last moved (it blinks from then, and then
 	// stays on); blinkDue when the next blink's repaint is.
 	since, blinkDue time.Time
@@ -114,6 +115,66 @@ func editingHostOf(n *dom.Node) *dom.Node {
 	return nil
 }
 
+// typedIn says whether what's typed in n goes to the document or to an
+// EditContext: n, or the nearest it's in that says, is contenteditable or
+// has one.
+func typedIn(n *dom.Node) bool {
+	for ; n != nil; n = n.Parent {
+		if n.Type != dom.ElementNode {
+			continue
+		}
+		if n.EditContext != nil {
+			return true
+		}
+		switch ceState(n) {
+		case "true", "plaintext-only":
+			return true
+		case "false":
+			return false
+		}
+	}
+	return false
+}
+
+// contextHostOf is the element whose EditContext what's typed in n goes to:
+// the outermost that n's part of the editing in, if it has one; else nil.
+func contextHostOf(n *dom.Node) *dom.Node {
+	if n == nil || n.Is(atom.Input) || n.Is(atom.Textarea) || n.Is(atom.Select) || !typedIn(n) {
+		return nil
+	}
+	if n.Type != dom.ElementNode {
+		n = n.Parent
+	}
+	for n != nil && n.Parent != nil && typedIn(n.Parent) {
+		n = n.Parent
+	}
+	if n == nil || n.EditContext == nil {
+		return nil
+	}
+	return n
+}
+
+// contextOn is the element with the EditContext that has the keyboard, if
+// one does.
+func (z *Zero) contextOn() *dom.Node {
+	if e := z.scriptsOn(); e == nil || z.focusEl == nil || !e.agent.contexts {
+		return nil
+	}
+	return contextHostOf(z.focusEl)
+}
+
+// caretHostOf is what the caret is in at n: its editing host, or the
+// element with the EditContext it's in (not a canvas: it has no text).
+func caretHostOf(n *dom.Node) *dom.Node {
+	if h := contextHostOf(n); h != nil {
+		if h.Is(atom.Canvas) {
+			return nil
+		}
+		return h
+	}
+	return editingHostOf(n)
+}
+
 // contentEditable says whether n's content is editable
 // (isContentEditable).
 func contentEditable(n *dom.Node) bool { return isEditingHost(n) || isEditable(n) }
@@ -127,8 +188,8 @@ func (z *Zero) editing() (*scriptEnv, *dom.Node) {
 		return nil, nil
 	}
 	r := e.ed.sel
-	h := editingHostOf(r.SC)
-	if h == nil || editingHostOf(r.EC) != h {
+	h := caretHostOf(r.SC)
+	if h == nil || caretHostOf(r.EC) != h {
 		return nil, nil
 	}
 	if d := h.Doc(); d != nil && d.DesignMode || z.focusEl == h || z.focusEl != nil && h.Contains(z.focusEl) {
@@ -140,7 +201,14 @@ func (z *Zero) editing() (*scriptEnv, *dom.Node) {
 // focusEditable puts the caret at the start of n, an editing host given
 // the focus, unless the selection's in it already.
 func (e *scriptEnv) focusEditable(n *dom.Node) {
-	if n.Is(atom.Input) || n.Is(atom.Textarea) || editingHostOf(n) != n {
+	if n.Is(atom.Canvas) && n.EditContext != nil {
+		if e.ed.sel != nil { // (it has no text for it to be in)
+			e.ed.sel, e.ed.back, e.ed.pending, e.ed.fromScript = nil, false, true, true
+			e.selectionChanged()
+		}
+		return
+	}
+	if n.Is(atom.Input) || n.Is(atom.Textarea) || caretHostOf(n) != n {
 		return
 	}
 	if r := e.ed.sel; r != nil && n.Contains(r.SC) && n.Contains(r.EC) {
@@ -240,6 +308,9 @@ func (e *scriptEnv) userSelection(sc *dom.Node, so int, ec *dom.Node, eo int, ba
 // selectionChanged queues selectionchange (once until it's fired) and
 // repaints.
 func (e *scriptEnv) selectionChanged() {
+	if e.ed.probing {
+		return
+	}
 	e.ed.since = time.Now()
 	e.z.restyled()
 	if e.ed.changeQueued || e.d == nil {
@@ -549,6 +620,9 @@ func (z *Zero) placeCaret(now time.Time) {
 // redoes (scripts are told, beforeinput and input, and may stop it), or
 // moves the caret.
 func (z *Zero) editKey(k zp.WebKey) bool {
+	if h := z.contextOn(); h != nil {
+		return z.contextKey(z.scriptsOn(), h, k)
+	}
 	e, h := z.editing()
 	if e == nil {
 		return false
@@ -556,55 +630,73 @@ func (z *Zero) editKey(k zp.WebKey) bool {
 	mods := k.Mods & (zp.ModCtrl | zp.ModAlt | zp.ModSuper)
 	shift := k.Mods&zp.ModShift != 0
 	plain := ceState(h) == "plaintext-only"
-	typ, data := "", ""
+	typ, data := editKind(k, plain)
 	switch {
-	case mods == 0 && k.Key == zp.KeyEnter:
-		typ = "insertParagraph"
-		if shift || plain {
-			typ = "insertLineBreak"
-		}
-	case (mods == 0 || mods == zp.ModCtrl) && k.Key == zp.KeyBackspace:
-		typ = map[bool]string{false: "deleteContentBackward", true: "deleteWordBackward"}[mods != 0]
-	case (mods == 0 || mods == zp.ModCtrl) && k.Key == zp.KeyDelete:
-		typ = map[bool]string{false: "deleteContentForward", true: "deleteWordForward"}[mods != 0]
-	case (mods == 0 || mods == zp.ModCtrl) && (k.Key == zp.KeyLeft || k.Key == zp.KeyRight || k.Key == zp.KeyUp ||
-		k.Key == zp.KeyDown || k.Key == zp.KeyHome || k.Key == zp.KeyEnd):
+	case plain && strings.HasPrefix(typ, "format"):
+		return true
+	case typ != "":
+		e.editInput(typ, data)
+		return true
+	case (mods == 0 || mods == zp.ModCtrl) && caretKeys[k.Key]:
 		z.caretKey(e, h, k.Key, shift, mods != 0)
 		return true
 	case k.Pasting:
 		e.clipEvent("paste", k.Paste)
 		return true
-	case mods == 0 && shift && k.Key == zp.KeyDelete, mods == zp.ModCtrl && !shift && (k.Key == zp.Key('x') || k.Key == zp.Key('X')):
+	case cutKey(k):
 		z.clipCopy(e, "cut")
 		return true
+	case mods == zp.ModCtrl && (k.Key == zp.Key('a') || k.Key == zp.Key('A')):
+		e.userSelection(h, 0, h, dom.Length(h), false, false)
+		return true
+	}
+	return false
+}
+
+// caretKeys move the caret.
+var caretKeys = map[zp.Key]bool{zp.KeyLeft: true, zp.KeyRight: true, zp.KeyUp: true, zp.KeyDown: true, zp.KeyHome: true, zp.KeyEnd: true}
+
+// cutKey says whether k cuts: Ctrl+X, Shift+Delete.
+func cutKey(k zp.WebKey) bool {
+	mods, shift := k.Mods&(zp.ModCtrl|zp.ModAlt|zp.ModSuper), k.Mods&zp.ModShift != 0
+	return mods == 0 && shift && k.Key == zp.KeyDelete || mods == zp.ModCtrl && !shift && (k.Key == zp.Key('x') || k.Key == zp.Key('X'))
+}
+
+// editKind is the inputType of what a key does to what's being edited, and
+// the text it types; "" if it isn't an edit. plain: Enter only breaks
+// lines.
+func editKind(k zp.WebKey, plain bool) (typ, data string) {
+	mods := k.Mods & (zp.ModCtrl | zp.ModAlt | zp.ModSuper)
+	shift := k.Mods&zp.ModShift != 0
+	switch {
+	case mods == 0 && k.Key == zp.KeyEnter:
+		if shift || plain {
+			return "insertLineBreak", ""
+		}
+		return "insertParagraph", ""
+	case k.Pasting || cutKey(k) || caretKeys[k.Key]:
+		return "", ""
+	case (mods == 0 || mods == zp.ModCtrl) && k.Key == zp.KeyBackspace:
+		return map[bool]string{false: "deleteContentBackward", true: "deleteWordBackward"}[mods != 0], ""
+	case (mods == 0 || mods == zp.ModCtrl) && k.Key == zp.KeyDelete:
+		return map[bool]string{false: "deleteContentForward", true: "deleteWordForward"}[mods != 0], ""
 	case mods == zp.ModCtrl:
 		switch k.Key {
-		case zp.Key('a'), zp.Key('A'):
-			e.userSelection(h, 0, h, dom.Length(h), false, false)
-			return true
 		case zp.Key('z'), zp.Key('Z'):
-			typ = map[bool]string{false: "historyUndo", true: "historyRedo"}[shift]
+			return map[bool]string{false: "historyUndo", true: "historyRedo"}[shift], ""
 		case zp.Key('y'), zp.Key('Y'):
-			typ = "historyRedo"
+			return "historyRedo", ""
 		case zp.Key('b'), zp.Key('B'):
-			typ = "formatBold"
+			return "formatBold", ""
 		case zp.Key('i'), zp.Key('I'):
-			typ = "formatItalic"
+			return "formatItalic", ""
 		case zp.Key('u'), zp.Key('U'):
-			typ = "formatUnderline"
-		default:
-			return false
-		}
-		if plain && strings.HasPrefix(typ, "format") {
-			return true
+			return "formatUnderline", ""
 		}
 	case mods == 0 && k.Text != "" && k.Key != zp.KeyTab && k.Key != zp.KeyEscape && k.Text >= " " && k.Text != "\x7f":
-		typ, data = "insertText", k.Text
-	default:
-		return false
+		return "insertText", k.Text
 	}
-	e.editInput(typ, data)
-	return true
+	return "", ""
 }
 
 // clipCopy copies (kind copy) or cuts what's selected, as the page
@@ -654,7 +746,9 @@ func (z *Zero) moveCaret(e *scriptEnv, h *dom.Node, by string, fwd, extend, scro
 	if z.page == nil || r == nil {
 		return
 	}
-	accept := func(n *dom.Node) bool { return h.Contains(n) && (isEditable(n) || n.Parent == h) }
+	accept := func(n *dom.Node) bool {
+		return h.Contains(n) && (n.Parent == h || h.EditContext != nil && typedIn(n) || isEditable(n))
+	}
 	scope := h
 	if h == nil {
 		accept = nil
@@ -782,8 +876,8 @@ func (e *scriptEnv) selModify(extend, fwd bool, by string) {
 	if r == nil {
 		return
 	}
-	h := editingHostOf(r.SC)
-	if h != nil && editingHostOf(r.EC) != h {
+	h := caretHostOf(r.SC)
+	if h != nil && caretHostOf(r.EC) != h {
 		h = nil
 	}
 	e.z.moveCaret(e, h, by, fwd, extend, false)
@@ -852,7 +946,7 @@ func (z *Zero) editPress(x, y float32) {
 	if e == nil || z.page == nil || z.sel.clicks > 1 {
 		return
 	}
-	h := editingHostOf(z.hoverEl)
+	h := caretHostOf(z.hoverEl)
 	if h == nil {
 		if d := z.cur; d != nil && d.dom.DesignMode {
 			h = d.dom.DocumentElement()

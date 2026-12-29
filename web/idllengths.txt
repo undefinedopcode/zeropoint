@@ -307,6 +307,7 @@ CaretPosition.getClientRect 0
 ChannelMergerNode ctor 1
 ChannelSplitterNode ctor 1
 ChapterInformation ctor 0
+CharacterBoundsUpdateEvent ctor 1
 CharacterData ctor 0
 CharacterData.after 0
 CharacterData.afterHTML 1
@@ -343,6 +344,7 @@ CloseWatcher.close 0
 CloseWatcher.destroy 0
 CloseWatcher.requestClose 0
 CommandEvent ctor 1
+EditContext ctor 0
 InterestEvent ctor 1
 Comment ctor 0
 CompositionEvent ctor 1
@@ -1878,6 +1880,9 @@ TextEncoder.encodeInto 2
 TextEncoderStream ctor 0
 TextEvent ctor 0
 TextEvent.initTextEvent 1
+TextFormat ctor 0
+TextFormatUpdateEvent ctor 1
+TextFormatUpdateEvent.getTextFormats 0
 TextMetrics ctor 0
 TextTrack ctor 0
 TextTrack.addCue 1
@@ -1887,6 +1892,7 @@ TextTrackCueList ctor 0
 TextTrackCueList.getCueById 1
 TextTrackList ctor 0
 TextTrackList.getTrackById 1
+TextUpdateEvent ctor 1
 TimeRanges ctor 0
 TimeRanges.end 1
 TimeRanges.start 1
