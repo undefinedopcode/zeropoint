@@ -153,6 +153,13 @@ func (z *Zero) reached() *scriptEnv {
 	return z.liveScripts()
 }
 
+// fragmentHere takes z to link if that's another place in the page it
+// shows, and says whether it did.
+func (z *Zero) fragmentHere(link string, replace bool) bool {
+	e := z.reached()
+	return e != nil && e.fragmentNavigate(link, replace)
+}
+
 // onFirst says whether z's still at the blank document it began with
 // (whatever it was asked for since didn't come, or not yet): where it
 // goes next takes that one's place in the history.

@@ -430,7 +430,8 @@ func (z *Zero) frameSource(f *zframe) {
 		}
 	default:
 		f.label = src
-		if x := f.child.reached(); x != nil && !first && strings.Contains(src, "#") && x.fragmentNavigate(src, f.child.onFirst() || f.child.stillLoading()) {
+		// (its scripting's begun only if it's to go to a place in its page)
+		if !first && strings.Contains(src, "#") && f.child.fragmentHere(src, f.child.onFirst() || f.child.stillLoading()) {
 			if e := z.scriptsOn(); e != nil && !e.sameOrigin(f.child) {
 				e.post(func() { e.fireOn(n, "load", false) }) // (as Chrome: it can't tell whether it's another page)
 			}

@@ -1,6 +1,8 @@
 package web
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -297,5 +299,47 @@ func TestSandboxedHistory(t *testing.T) {
 	}
 	if v := eval(t, z, `location.hash`); v != "#a" {
 		t.Errorf("a sandboxed frame took its page back: at %q", v)
+	}
+}
+
+// A script right after iframes runs before theirs, wherever in
+// the page's parsing its time runs out.
+func TestScriptAfterFrame(t *testing.T) {
+	for spin := 42; spin <= 50; spin++ {
+		z := scripted(t, &site{pages: map[string]string{
+			"https://e.com/":  fmt.Sprintf(`<!doctype html><body><script>for (const t = performance.now(); performance.now() - t < %d;);</script>%s<script>var here = "yes"</script>`, spin, strings.Repeat("<iframe src=/f></iframe>", 3)),
+			"https://e.com/f": `<!doctype html><script>top.saw ??= String(top.here)</script>`,
+		}}, "https://e.com/")
+		till(t, z, `typeof saw == "string"`)
+		if v := eval(t, z, `saw`); v != "yes" {
+			t.Errorf("after %d ms, the frame's script saw %s", spin, v)
+		}
+	}
+}
+
+// An iframe given an address doesn't begin scripting for the blank page it
+// has till that comes (it's as slow to begin as a page's).
+func TestFrameWaitsBare(t *testing.T) {
+	hold := make(chan bool)
+	s := &heldSite{site: &site{pages: map[string]string{
+		"https://e.com/":  `<!doctype html><body><iframe id=f src=/f></iframe><script>var there = f.contentWindow !== null</script>`,
+		"https://e.com/f": `x`,
+	}}, hold: map[string]chan bool{"https://e.com/f": hold}}
+	z := NewZero(ZeroOptions{Fetcher: s, Scripts: true})
+	defer z.Close()
+	defer close(hold)
+	z.Load("https://e.com/")
+	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		z.Settle(testText, 800, 600, 20*time.Millisecond)
+		if z.js != nil && eval(t, z, `typeof there`) == "boolean" {
+			break
+		}
+	}
+	fs := z.childFrames()
+	if len(fs) != 1 || fs[0].child == nil {
+		t.Fatal("no frame")
+	}
+	if fs[0].child.js != nil {
+		t.Error("the frame's blank page has its scripting, and nothing's reached into it")
 	}
 }

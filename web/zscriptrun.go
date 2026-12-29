@@ -14,6 +14,9 @@ import (
 // before other tasks (input, timers, a frame) have a turn.
 const scriptSlice = 50 * time.Millisecond
 
+// framesSlice is as long as iframes and the script after them have.
+const framesSlice = 4 * scriptSlice
+
 // scriptWait is how long a script that hasn't come holds up those after
 // it.
 const scriptWait = 15 * time.Second
@@ -74,6 +77,7 @@ func (e *scriptEnv) asyncScript(s *scriptSource) {
 // for it.
 func (e *scriptEnv) runScripts() {
 	start := time.Now()
+	met := false // the parser's just come to the next script
 	for {
 		if e.abandoned {
 			return
@@ -104,6 +108,7 @@ func (e *scriptEnv) runScripts() {
 			}
 			if p != nil {
 				e.parseOn(p)
+				met = true
 				continue
 			}
 			e.parsed()
@@ -131,10 +136,13 @@ func (e *scriptEnv) runScripts() {
 				return
 			}
 		}
-		if time.Since(start) > scriptSlice {
+		// (an inline one goes with the iframes it follows, queued as blank ones:
+		// they mustn't have loaded before it's run)
+		if d := time.Since(start); d > scriptSlice && !(met && s.done == nil && d < framesSlice) {
 			e.postTurn(e.runScripts)
 			return
 		}
+		met = met && s.blank
 		e.scripts = e.scripts[1:]
 		e.runScript(s)
 	}
