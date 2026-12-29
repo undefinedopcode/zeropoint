@@ -189,6 +189,21 @@ func alignOf(s string) zl.Align {
 	return zl.AlignNormal
 }
 
+// sided is v, an alignment along a container's lines, with left and right
+// (the lines going from the right, if rtl), and self-start and self-end
+// where the item's own go the other way (apart), as its start and end.
+func sided(v string, rtl, apart bool) string {
+	w := lastWord(v)
+	was := v[:len(v)-len(w)]
+	switch {
+	case w == "left" && !rtl, w == "right" && rtl, w == "self-end" && apart:
+		return was + "start"
+	case w == "left", w == "right", w == "self-start" && apart:
+		return was + "end"
+	}
+	return v
+}
+
 // safely says whether an alignment is a safe one.
 func safely(s string) bool { return strings.HasPrefix(s, "safe ") }
 
@@ -353,7 +368,16 @@ func (l *Layout) itemStyle(c *Box, cw, ew, ch float32, flex bool) zl.Style {
 	}
 	st.Overflow = [2]zl.Overflow{overflowOf(s.OverflowX), overflowOf(s.OverflowY)}
 	st.AlignSelf, st.SafeSelf = alignOf(s.AlignSelf), safely(s.AlignSelf)
-	st.JustifySelf, st.SafeJustifySelf = alignOf(s.JustifySelf), safely(s.JustifySelf)
+	justify := s.JustifySelf
+	if ps := c.Parent.Style; !flex && turn(ps.WritingMode) == 0 {
+		if justify == "auto" || justify == "" {
+			justify = ps.JustifyItems // (by the item's own direction)
+		}
+		if justify = sided(justify, ps.Direction == "rtl", turn(s.WritingMode) == 0 && s.Direction != ps.Direction); lastWord(justify) == "legacy" {
+			justify = "auto"
+		}
+	}
+	st.JustifySelf, st.SafeJustifySelf = alignOf(justify), safely(justify)
 	for _, a := range []struct {
 		self *zl.Align
 		says string
@@ -511,6 +535,9 @@ func containerStyle(b *Box, w, h, cbH float32) zl.Style {
 	}
 	if st.AlignItems = alignOf(align); !gridTurned(b) {
 		st.AlignItems = flexAlign(align)
+	}
+	if isGrid(b) && turn(s.WritingMode) == 0 {
+		justify = sided(justify, s.Direction == "rtl", false)
 	}
 	st.JustifyItems = alignOf(s.JustifyItems)
 	st.AlignContent = contentOf(s.AlignContent)

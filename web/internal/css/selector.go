@@ -59,6 +59,9 @@ type Complex struct {
 	// PartState is what pseudo-classes follow ::part() (::part(x):hover),
 	// for the part element to match; nil without any.
 	PartState *Compound
+	// Sub is the pseudo-element of what ::part() or ::slotted() selects
+	// (::part(x)::before), or "".
+	Sub string
 	// PT is a view transition pseudo-element's argument, or
 	// ::highlight()'s.
 	PT   PTArg
@@ -303,6 +306,16 @@ func knownPseudoElement(name string) bool {
 	return strings.HasPrefix(name, "-webkit-")
 }
 
+// subPseudo says pseudo-element name may be one of a ::part()'s or a
+// ::slotted()'s.
+func subPseudo(name string) bool {
+	switch name {
+	case "before", "after", "first-line", "first-letter", "marker", "placeholder", "selection", "file-selector-button", "backdrop", "details-content":
+		return true
+	}
+	return strings.HasPrefix(name, "-webkit-")
+}
+
 // nestedPseudo says pseudo-element name may be one of a
 // ::details-content.
 func nestedPseudo(name string) bool {
@@ -483,6 +496,12 @@ func parseComplex(ts []Token, relative bool, parent []*Complex) (*Complex, error
 			}
 			if HighlightPseudo(pseudo) && p.i < len(p.ts) {
 				return nil, errSel // (nothing follows one)
+			}
+			if n := len(p.ts); (pseudo == "part" || pseudo == "slotted") && n-p.i > 2 && p.ts[n-3].Kind == Colon && p.ts[n-2].Kind == Colon && p.ts[n-1].Kind == Ident {
+				if c.Sub = strings.ToLower(p.ts[n-1].Value); !subPseudo(c.Sub) {
+					return nil, errSel
+				}
+				p.ts = p.ts[:n-3]
 			}
 			if pseudo == "part" && p.i < len(p.ts) {
 				// ::part() takes pseudo-classes, of the part element.
@@ -948,6 +967,9 @@ func (c *Complex) specificity() Specificity {
 	}
 	if c.Pseudo != "" && (!c.PT.Any || len(c.PT.Classes) > 0) {
 		sp[2] += 1 + strings.Count(c.Pseudo, "::")
+	}
+	if c.Sub != "" {
+		sp[2]++
 	}
 	if c.PT.Only {
 		sp[1]++
@@ -1819,6 +1841,9 @@ func (c *Complex) String() string {
 				sb.WriteString(":only-child")
 			}
 		}
+	}
+	if c.Sub != "" {
+		sb.WriteString("::" + c.Sub)
 	}
 	return sb.String()
 }

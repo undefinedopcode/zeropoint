@@ -860,7 +860,11 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 		s.ContentVisibility != "" && s.ContentVisibility != "visible" {
 		b.Baseline, b.LastBaseline, b.lineUp = -1, -1, 0
 	} else if b.Replaced == nil && scrolls(b) {
-		b.Baseline, b.LastBaseline = min(b.Baseline, b.H), min(b.LastBaseline, b.H) // (however far it's scrolled)
+		for _, v := range []*float32{&b.Baseline, &b.LastBaseline} { // (however far it's scrolled)
+			if *v = min(*v, b.H); *v < 0 && *v != -1 {
+				*v = 0
+			}
+		}
 	}
 	if button && b.LastBaseline < 0 {
 		// (a button with no lines: its content box's bottom edge)
@@ -1242,11 +1246,54 @@ func staticRTL(b, c *Box, w float32) {
 		c.staticAlign[0], c.staticSpace[0] = 1, w
 	}
 	// Aligned by itself: across b's content box, and about where it is.
-	if at, says, _ := selfAlign(c.Style.JustifySelf, rtl, c.Style.Direction == "rtl"); says {
+	own := c.Style.JustifySelf
+	if own == "auto" || own == "" {
+		own = b.Style.JustifyItems
+	}
+	if at, says, _ := selfAlign(own, rtl, c.Style.Direction == "rtl"); says {
+		if v := lastWord(own); rtl && cbGoesLeft(c) && (v == "left" || v == "right") {
+			at = 1 - at // (Chrome's: as start and end)
+		}
 		c.staticAlign[0], c.staticSpace[0] = at, w
+		c.staticSafe[0] = keptInside(own)
 	}
 	if at, says, _ := selfAlign(c.Style.AlignSelf, false, false); says {
 		c.staticAlign[1] = at
+		c.staticSafe[1] = keptInside(c.Style.AlignSelf)
+	}
+}
+
+// cbGoesLeft says whether c's containing block goes right to left.
+func cbGoesLeft(c *Box) bool {
+	cb := containingBlock(c)
+	return cb != nil && cb.Style != nil && cb.Style.Direction == "rtl"
+}
+
+// staticInside is staticSafe for what's kept in its containing block, where
+// it would come out of it.
+const staticInside = 3
+
+func keptInside(v string) uint8 {
+	if strings.HasPrefix(v, "safe ") {
+		return staticInside
+	}
+	return 0
+}
+
+// staticOnLine aligns c by itself about its place on a line of b's: a point
+// across, as tall as the line (lineAlign: which of its sides is there, if it
+// doesn't say).
+func staticOnLine(b, c *Box) {
+	base, rtl := c.lineAlign, c.Style.Direction == "rtl"
+	c.staticAlign, c.staticSpace, c.staticSafe = [2]float32{base}, [2]float32{0, c.staticLine.H}, [2]uint8{}
+	if at, says, _ := selfAlign(c.Style.JustifySelf, false, rtl && base == 0 || !rtl && base == 1); says {
+		if base == 1 && !strings.Contains(c.Style.JustifySelf, "self-") {
+			at = 1 - at // (Chrome's left is its start, and its right its end)
+		}
+		c.staticAlign[0], c.staticSafe[0] = at, keptInside(c.Style.JustifySelf)
+	}
+	if at, says, _ := selfAlign(c.Style.AlignSelf, false, false); says {
+		c.staticAlign[1], c.staticSafe[1] = at, keptInside(c.Style.AlignSelf)
 	}
 }
 
@@ -1276,6 +1323,10 @@ func staticStart(b, c *Box, fc *floats, cl, cr, ox, oy float32) {
 // outOfFlowChildren notes where the absolutely positioned boxes among
 // b's inline content would have been: on their lines.
 func (l *Layout) outOfFlowChildren(b *Box, w, ownH, y float32) {
+	// With nothing else in it, b has no lines to align them on.
+	alone := !slices.ContainsFunc(b.Children, func(c *Box) bool {
+		return !isAbs(c) && !(c.Kind == Text && strings.TrimSpace(c.Text) == "")
+	})
 	var walk func(p *Box)
 	walk = func(p *Box) {
 		for _, c := range p.Children {
@@ -1295,6 +1346,19 @@ func (l *Layout) outOfFlowChildren(b *Box, w, ownH, y float32) {
 						// the line's alignment, or aligned by itself across it)
 						c.staticX = x
 						staticRTL(b, c, w)
+						if alone {
+							continue
+						}
+						if b.Style.Direction == "rtl" {
+							c.staticX += w
+						}
+						c.lineAlign = 0
+						if b.Style.Direction == "rtl" {
+							c.lineAlign = 1
+						}
+					}
+					if !alone {
+						staticOnLine(b, c)
 					}
 				}
 			case c.Kind == Inline:

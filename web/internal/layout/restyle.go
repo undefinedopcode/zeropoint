@@ -500,7 +500,10 @@ func paintOnly(a, b *style.Style) bool {
 		s.Color, s.FillColor, s.TextShadow = style.Color{}, nil, nil
 		s.TextStroke, s.TextStrokeColor, s.Emphasis.Color = 0, nil, nil
 		s.TextUnderlineOffset, s.TextUnderlinePosition = style.Length{}, ""
-		s.Visibility, s.Cursor, s.PointerEvents = "", "", ""
+		if !shuts(s) {
+			s.Visibility = ""
+		}
+		s.Cursor, s.PointerEvents = "", ""
 		s.AccentColor, s.CaretColor = nil, nil
 		s.Background, s.BoxShadow, s.Outline, s.OutlineOffset = style.Background{}, nil, style.BorderSide{}, 0
 		s.TextDecoration = style.TextDecoration{}
@@ -550,10 +553,16 @@ func paintProps(props []string, a, b *style.Style) (deco, ok bool) {
 		}
 	}
 	// Having a transform or a filter or not counts (paintOnly).
-	if holding(a) != holding(b) {
+	if holding(a) != holding(b) || shuts(a) != shuts(b) {
 		return false, false
 	}
 	return deco, true
+}
+
+// shuts says whether what's styled s, a table's row or column, takes no
+// room.
+func shuts(s *style.Style) bool {
+	return s.Visibility == "collapse" && rowish(s.Display.Kind)
 }
 
 // paintProp are the properties (besides those paintProps takes by

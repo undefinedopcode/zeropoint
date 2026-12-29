@@ -1118,9 +1118,6 @@ func (st *Styler) crossScope(n *dom.Node, pseudo string, own *dom.Node, emit fun
 			})
 		}
 	}
-	if pseudo != "" {
-		return
-	}
 	// ::slotted() matches the flattened slottables: a slot assigned to
 	// another slot isn't one (what's assigned to it is).
 	for x := n; !dom.IsSlot(n); {
@@ -1131,7 +1128,7 @@ func (st *Styler) crossScope(n *dom.Node, pseudo string, own *dom.Node, emit fun
 		if sc := st.scopes[dom.ShadowRootOf(slot)]; sc != nil {
 			sc.each(func(set *ruleSet, base int) {
 				for _, ru := range set.slotted {
-					if hops, ok := ru.matches(slot); ok && ru.active && css.MatchesAny(ru.sel.PseudoArgs, n) {
+					if hops, ok := ru.matches(slot); ok && ru.active && ru.sel.Sub == pseudo && css.MatchesAny(ru.sel.PseudoArgs, n) {
 						emit(ru, 0, base, hops)
 					}
 				}
@@ -1149,7 +1146,7 @@ func (st *Styler) crossScope(n *dom.Node, pseudo string, own *dom.Node, emit fun
 		if sc := st.scopes[outer]; sc != nil {
 			sc.each(func(set *ruleSet, base int) {
 				for _, ru := range set.parts {
-					if !ru.active || !hasAll(names, ru.sel.Parts) || ru.sel.PartState != nil && !ru.sel.PartState.Matches(n) {
+					if !ru.active || ru.sel.Sub != pseudo || !hasAll(names, ru.sel.Parts) || ru.sel.PartState != nil && !ru.sel.PartState.Matches(n) {
 						continue
 					}
 					if hops, ok := ru.matches(host); ok {

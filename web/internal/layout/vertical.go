@@ -461,7 +461,7 @@ func flipInline(blk, b *Box) {
 func flipStatic(b, c *Box) {
 	c.staticY = b.H - c.staticY - c.staticSpace[1]
 	c.staticAlign[1] = 1 - c.staticAlign[1]
-	c.staticSafe[1] = [3]uint8{0, 2, 1}[c.staticSafe[1]]
+	c.staticSafe[1] = [4]uint8{0, 2, 1, staticInside}[c.staticSafe[1]]
 }
 
 // principal gives the root (html) box the principal writing mode: the

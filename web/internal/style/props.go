@@ -1742,18 +1742,49 @@ func parseDisplay(v []css.Token) (Display, bool) {
 		"block flow": DisplayBlock, "inline flow": DisplayInline, "block flow-root": DisplayFlowRoot,
 		"inline flow-root": DisplayInlineBlock, "block flex": DisplayFlex, "inline flex": DisplayInlineFlex,
 		"block grid": DisplayGrid, "inline grid": DisplayInlineGrid, "block table": DisplayTable, "inline table": DisplayInlineTable,
-		"block list-item": DisplayListItem, "list-item block": DisplayListItem, "flow list-item": DisplayListItem,
-		"list-item flow": DisplayListItem, "block flow list-item": DisplayListItem, "flow-root list-item": DisplayListItem,
-		"inline ruby": DisplayRuby,
+		"inline ruby": DisplayRuby, "flow": DisplayBlock,
 	}
 	if d, ok := single[k]; ok {
 		return Display{Kind: d, ListItem: d == DisplayListItem, WebkitBox: k == "-webkit-box" || k == "-webkit-inline-box"}, true
 	}
-	switch k {
-	case "inline list-item", "list-item inline", "inline flow list-item":
-		return Display{Kind: DisplayInline, ListItem: true}, true
+	// Its words in any order, list-item among them.
+	var out, in, item string
+	for _, w := range ks {
+		at := &in
+		switch w {
+		case "block", "inline":
+			at = &out
+		case "list-item":
+			at = &item
+		case "flow", "flow-root":
+		case "flex", "grid", "table", "ruby":
+			if len(ks) > 2 {
+				return Display{}, false
+			}
+		default:
+			return Display{}, false
+		}
+		if *at != "" {
+			return Display{}, false
+		}
+		*at = w
 	}
-	return Display{}, false
+	if item == "" {
+		d, ok := single[out+" "+in]
+		return Display{Kind: d}, ok
+	}
+	d := Display{Kind: DisplayListItem, ListItem: true}
+	switch {
+	case in != "" && in != "flow" && in != "flow-root":
+		return Display{}, false
+	case out == "inline" && in == "flow-root":
+		d.Kind = DisplayInlineBlock
+	case out == "inline":
+		d.Kind = DisplayInline
+	case in == "flow-root":
+		d.Kind = DisplayFlowRoot
+	}
+	return d, true
 }
 
 // shadows reads a box-shadow or text-shadow list.

@@ -356,7 +356,7 @@ func (l *Layout) absolute(b *Box, cx, cy, cw, ch float32) {
 // the room there is for it in its static position.
 func (b *Box) staticShift(axis int, size float32) float32 {
 	free, at := b.staticSpace[axis]-size, b.staticAlign[axis]
-	if safe := b.staticSafe[axis]; free < 0 && safe != 0 {
+	if safe := b.staticSafe[axis]; free < 0 && safe != 0 && safe != staticInside {
 		at = float32(safe - 1)
 	}
 	return free * at
@@ -513,7 +513,15 @@ func (l *Layout) absoluteIn(b *Box, cx, cy, cw, ch float32) {
 		left = cw - right - w - hz - b.M[1] - b.M[3]
 	}
 	if staticH && (b.staticAlign[0] != 0 || b.staticSafe[0] != 0) {
-		left += b.staticShift(0, w+hz+b.M[1]+b.M[3])
+		outer := w + hz + b.M[1] + b.M[3]
+		left += b.staticShift(0, outer)
+		if b.staticSafe[0] == staticInside {
+			if lo, hi := float32(0), cw-outer; cbRTL {
+				left = min(max(left, lo), hi)
+			} else {
+				left = max(min(left, hi), lo)
+			}
+		}
 	}
 
 	b.forced = &[2]float32{-1, fh}
@@ -552,6 +560,9 @@ func (l *Layout) absoluteIn(b *Box, cx, cy, cw, ch float32) {
 	}
 	if staticV && (b.staticAlign[1] != 0 || b.staticSafe[1] != 0) {
 		top += b.staticShift(1, b.H+b.M[0]+b.M[2])
+		if b.staticSafe[1] == staticInside {
+			top = max(top, 0)
+		}
 	}
 	b.X, b.Y = cx+left+b.M[3], cy+top+b.M[0]
 	if place(b, 0, 0) {

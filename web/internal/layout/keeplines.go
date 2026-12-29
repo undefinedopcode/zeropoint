@@ -40,7 +40,7 @@ type keptOut struct {
 	i, line int32
 	x       float32
 	below   bool
-	align   [2]float32
+	align   float32
 }
 
 func atomState(i int, b *Box) keptAtom {
@@ -120,7 +120,7 @@ func (l *Layout) reuseLines(k lineKey, b *Box, ownH float32, fc *floats, cx, cy 
 	for _, o := range kl.outs {
 		c := kids[o.i]
 		c.staticLine, c.lineX, c.staticBelow = b.Lines[o.line], o.x, o.below
-		c.staticAlign, c.staticSpace, c.staticSafe = o.align, [2]float32{}, [2]uint8{}
+		c.staticAlign, c.staticSpace, c.staticSafe, c.lineAlign = [2]float32{o.align}, [2]float32{}, [2]uint8{}, o.align
 	}
 	l.Memo.lineHits++
 	return kl.h, true
@@ -156,7 +156,7 @@ func (l *Layout) keepLines(k lineKey, b *Box, h float32, fc *floats, cx, cy floa
 			if line < 0 {
 				return
 			}
-			kl.outs = append(kl.outs, keptOut{int32(i), int32(line), c.lineX, c.staticBelow, c.staticAlign})
+			kl.outs = append(kl.outs, keptOut{int32(i), int32(line), c.lineX, c.staticBelow, c.lineAlign})
 		}
 	}
 	kl.kids = len(kids)

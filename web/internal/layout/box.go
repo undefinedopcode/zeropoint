@@ -25,6 +25,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"math"
+	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
@@ -182,6 +183,7 @@ type Box struct {
 	// aligned in the content box (staticSpace) by these fractions.
 	staticAlign, staticSpace [2]float32
 	staticSafe               [2]uint8 // (see staticAlign)
+	lineAlign                float32  // on a line: staticAlign[0], if it doesn't say
 	// roomH is the content height an absolutely positioned box's insets
 	// leave it, while it's laid out.
 	roomH  *float32
@@ -640,7 +642,7 @@ func (b *builder) children(n *dom.Node, deco []Deco) []*Box {
 			if n.Namespace == "math" && !mathToken[n.Tag] && strings.TrimSpace(ch.Data) == "" {
 				return
 			}
-			out = append(out, b.text(n, &Box{Kind: Text, Node: ch, Style: ps.Style, Text: ch.Data, Deco: deco})...)
+			out = append(out, b.unboxed(n, ps, b.text(n, &Box{Kind: Text, Node: ch, Style: ps.Style, Text: ch.Data, Deco: deco}))...)
 		case dom.ElementNode:
 			// (a part of a drawing outside one isn't shown)
 			if n.Namespace == "" && ch.Namespace == "svg" && ch.Tag != "svg" {
@@ -663,6 +665,34 @@ func (b *builder) children(n *dom.Node, deco []Deco) []*Box {
 		out = append([]*Box{sum}, out...)
 	}
 	return out
+}
+
+// unboxed is text of n's, in an inline box of its own if n has none
+// (display: contents) and its text isn't sized as that round it is: the
+// line's to be as tall as it says.
+func (b *builder) unboxed(n *dom.Node, c *style.Computed, text []*Box) []*Box {
+	if c.Display.Kind != style.DisplayContents || len(text) == 0 || collapsible(text) {
+		return text
+	}
+	up := c
+	for p := n; up != nil && up.Display.Kind == style.DisplayContents; up = style.Of(p) {
+		if p = dom.FlatParentElement(p); p == nil {
+			return text
+		}
+	}
+	if up == nil || reflect.DeepEqual(up.Font, c.Font) && up.LineHeight == c.LineHeight {
+		return text
+	}
+	return []*Box{inlineRound(c.Style, text)}
+}
+
+// inlineRound is an inline box of no element's round text styled s.
+func inlineRound(s *style.Style, text []*Box) *Box {
+	in := &Box{Kind: Inline, Anonymous: true, Pseudo: "contents", Style: style.Anonymous(s, style.DisplayInline), Children: text}
+	for _, t := range text {
+		t.Parent = in
+	}
+	return in
 }
 
 // OptionHidden says whether option o isn't displayed, or what it's in
@@ -720,6 +750,20 @@ func (b *builder) generated(n *dom.Node, s *style.Style, pseudo string, deco []D
 	kids := b.contents(n, s, s.Content)
 	b.leave()
 	b.depth--
+	if s.Display.Kind == style.DisplayContents {
+		var out []*Box
+		for _, k := range kids {
+			if k.Kind != Text {
+				out = append(out, k)
+				continue
+			}
+			k.Deco = deco
+			if t := b.text(n, k); len(t) > 0 {
+				out = append(out, inlineRound(s, t))
+			}
+		}
+		return out
+	}
 	box := &Box{Node: nil, Style: s, Pseudo: pseudo, Anonymous: true}
 	switch {
 	case s.Display.Kind == style.DisplayInline || s.Display.Kind == style.DisplayRuby || s.Display.Kind == style.DisplayRubyText:
