@@ -1401,7 +1401,7 @@ func (e *scriptEnv) fragmentNavigate(to string, replace bool) bool {
 		return false
 	}
 	old := cur.URL
-	cur.ScrollY = z.scrollY
+	z.keepScroll(cur)
 	if replace {
 		cur.URL, cur.Directive, cur.State, cur.StateOf, cur.ID, cur.NavState, cur.NavStateOf = to, dir, nil, nil, navKey(), nil, nil
 	} else {

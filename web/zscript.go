@@ -1156,6 +1156,7 @@ func (e *scriptEnv) changed(n *dom.Node) {
 			}
 		}
 	}
+	e.schemeSaid(n)
 	// A style element's text or attributes, or a link's: the sheets.
 	// (Elements put in or taken out are inserted's and removed's to
 	// say: here n is their parent, and a <head> taking a script, as

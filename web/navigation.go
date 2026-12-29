@@ -107,7 +107,7 @@ func (z *Zero) pushURL(link string, replace bool, state any, d *zeroDoc, navStat
 	z.mu.Lock()
 	cur, ok := z.hist.Current()
 	if ok {
-		cur.ScrollY = z.scrollY
+		z.keepScroll(cur)
 		if link == "" {
 			link = cur.URL
 		}

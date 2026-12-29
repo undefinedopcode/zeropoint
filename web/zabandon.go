@@ -39,7 +39,7 @@ func (e *scriptEnv) abandon() {
 		e.mediaParsed()
 	}
 	z.mu.Lock()
-	z.refreshTo = ""
+	z.noRefresh()
 	z.mu.Unlock()
 	if e.ready != "complete" {
 		e.ready = "complete"
@@ -149,7 +149,7 @@ func (z *Zero) planFor(link string, replace bool) {
 	defer z.mu.Unlock()
 	z.hist.Stay()
 	if e, ok := z.hist.Current(); ok {
-		e.ScrollY = z.scrollY
+		z.keepScroll(e)
 	}
 	z.hist.Plan(link, replace || first)
 }

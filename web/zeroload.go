@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -425,9 +424,9 @@ func (l *sheetLoader) come(ctx context.Context, limit time.Duration) bool {
 type navOpts struct {
 	srcdoc     bool // an iframe's srcdoc
 	post       *formPost
-	reload     bool    // ask the server again, past the cache's fresh copies
-	hard       bool    // ReloadPastCache
-	restore    float32 // where to scroll to, with restoreSet
+	reload     bool       // ask the server again, past the cache's fresh copies
+	hard       bool       // ReloadPastCache
+	restore    [2]float32 // where to scroll to, with restoreSet
 	restoreSet bool
 	// from is the page that started it (its referrer and Sec-Fetch-Site);
 	// nil: the user, typing an address, or the history. user: a click or
@@ -835,6 +834,7 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 		if d != nil {
 			d.referrer = ref
 			d.csp, d.ends = sheets.csp, reportEndpoints(r.Header)
+			d.refreshHead = byteText(r.Header.Get("Refresh"))
 			z.docMeta(d)
 		}
 		return d, err
@@ -1006,99 +1006,3 @@ func (l *sheetLoader) arrived() *sheetLoader {
 }
 
 // ------------------------------------------------------- meta refresh --
-
-// scheduleRefresh notes a <meta http-equiv=refresh> in d: the page to go
-// to (or this one again), and when. The engine's lock is held.
-func (z *Zero) scheduleRefresh(d *zeroDoc) {
-	m := d.dom.Root.Find(func(n *dom.Node) bool {
-		return n.Is(atom.Meta) && strings.EqualFold(strings.TrimSpace(n.Attr("http-equiv")), "refresh")
-	})
-	if m == nil {
-		return
-	}
-	secs, target, ok := parseRefresh(m.Attr("content"))
-	if !ok {
-		return
-	}
-	to := d.url
-	if target != "" {
-		base := d.base
-		if base == nil {
-			base = d.url
-		}
-		u, err := refURL(base, target)
-		if err != nil {
-			return
-		}
-		to = u
-	}
-	if strings.EqualFold(to.Scheme, "javascript") {
-		return
-	}
-	z.refreshTo, z.refreshAt = to.String(), time.Now().Add(time.Duration(secs*float64(time.Second)))
-	z.refreshQuick = secs <= 1
-	gen := z.gen
-	z.waits.after(time.Until(z.refreshAt), func() {
-		z.mu.Lock()
-		if z.gen == gen {
-			z.notify() // the UI thread goes there
-		}
-		z.mu.Unlock()
-	})
-}
-
-// parseRefresh reads a refresh's content: "5", "0; url=page.html".
-func parseRefresh(s string) (secs float64, target string, ok bool) {
-	s = strings.TrimSpace(s)
-	i := 0
-	for i < len(s) && (s[i] >= '0' && s[i] <= '9' || s[i] == '.') {
-		i++
-	}
-	if i == 0 {
-		return 0, "", false
-	}
-	secs, err := strconv.ParseFloat(strings.TrimRight(s[:i], "."), 64)
-	if err != nil {
-		return 0, "", false
-	}
-	rest := strings.TrimLeft(s[i:], " \t;,")
-	if len(rest) >= 3 && strings.EqualFold(rest[:3], "url") {
-		rest = strings.TrimLeft(rest[3:], " \t")
-		if !strings.HasPrefix(rest, "=") {
-			return secs, "", true
-		}
-		rest = strings.TrimLeft(rest[1:], " \t")
-	}
-	rest = strings.Trim(rest, `"'`)
-	return secs, strings.TrimSpace(rest), true
-}
-
-// refreshDue goes where a meta refresh asked, once it's time (UI thread).
-func (z *Zero) refreshDue() {
-	z.mu.Lock()
-	to, at, quick := z.refreshTo, z.refreshAt, z.refreshQuick
-	due := to != "" && !time.Now().Before(at)
-	if due {
-		z.refreshTo = ""
-	}
-	cur, _ := z.hist.Current()
-	z.mu.Unlock()
-	if !due {
-		return
-	}
-	u, err := url.Parse(to)
-	if err != nil {
-		return
-	}
-	if !z.mayLeave(cur != nil && cur.URL == to) {
-		return
-	}
-	if cur != nil && cur.URL == to {
-		// A refresh of the page itself: as Reload.
-		z.navigate(u, "", false, navOpts{reload: true, restore: z.scrollY, restoreSet: true})
-		return
-	}
-	// A quick redirect replaces the page in the history.
-	z.planFor(to, quick)
-	z.navigate(u, "", false, navOpts{from: z.refURL()})
-}

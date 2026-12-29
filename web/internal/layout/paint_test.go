@@ -219,7 +219,7 @@ func boxOf(t *testing.T, p *Page, doc *dom.Document, id string) *Box {
 func TestCanvasFills(t *testing.T) {
 	white, dark := style.Color{R: 1, G: 1, B: 1, A: 1}, style.RGB8(0x12, 0x12, 0x12)
 	half := style.Color{A: 0.5}
-	light, darkHost := &style.Style{ColorScheme: "light"}, &style.Style{ColorScheme: "dark"}
+	light, darkHost := &style.Style{ColorScheme: "light"}, &style.Style{ColorScheme: "dark", Dark: true}
 	for _, c := range []struct {
 		css  string
 		host *style.Style

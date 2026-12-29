@@ -290,7 +290,7 @@ func (e *scriptEnv) loadWhenFramesLoaded() {
 	if u := e.d.url; !e.opened && !e.z.hadPage && (e.d.initial || u != nil && u.Scheme == "about" && u.Opaque == "blank") {
 		// (the blank a window begins with isn't told; its iframe is)
 		e.milestones["loadEventEnd"] = e.now()
-		e.loadTold = true
+		e.loadOver()
 		return
 	}
 	e.fire(windowKey{}, newEvent("load", false, false))
@@ -298,7 +298,7 @@ func (e *scriptEnv) loadWhenFramesLoaded() {
 	e.milestones["loadEventEnd"] = e.now()
 	e.tellFrame()
 	e.fire(windowKey{}, transitionEvent("pageshow"))
-	e.loadTold = true
+	e.loadOver()
 }
 
 // windowLoaded says whether z's window has had its load event (or has no

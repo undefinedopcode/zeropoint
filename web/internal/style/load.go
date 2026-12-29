@@ -67,6 +67,7 @@ func DocumentBase(doc *dom.Document, docURL *url.URL) *url.URL {
 func (st *Styler) LoadDocument(doc *dom.Document, docURL *url.URL, fetch Fetch) {
 	base := DocumentBase(doc, docURL)
 	st.docBase = base
+	st.scheme = PageScheme(doc)
 	if !doc.IsXML && !st.html {
 		st.html = true
 		st.AddSheet(htmlOnce(), UA, nil, "")

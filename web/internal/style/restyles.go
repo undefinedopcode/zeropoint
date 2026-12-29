@@ -47,7 +47,7 @@ func (st *Styler) Reuse(old *Styler) {
 // taken away can match), and reports whether that's all that can change.
 // If not, Compute restyles everything, as for any new Styler.
 func (st *Styler) Restyles(old *Styler, doc *dom.Document) bool {
-	if old == nil || old.env != st.env || old.quirks != st.quirks {
+	if old == nil || old.env != st.env || old.quirks != st.quirks || old.scheme != st.scheme {
 		return false
 	}
 	count := map[sheetText]int{}

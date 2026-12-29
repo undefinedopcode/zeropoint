@@ -143,7 +143,11 @@ type HistoryEntry struct {
 	// Directive is its fragment directive (:~:text=…), which isn't in URL.
 	Directive string
 	Title     string
-	ScrollY   float32 // logical pixels down the page
+	// ScrollX and ScrollY are where the page was scrolled as it was left,
+	// in logical pixels (ScrollX as pages have it); OwnScroll: it scrolls
+	// itself when it's come back to (history.scrollRestoration's "manual").
+	ScrollX, ScrollY float32
+	OwnScroll        bool
 	// Doc numbers the document the entry is of: entries a document's
 	// history.pushState and fragment navigations made share its number,
 	// and moving between them stays in the document.
@@ -184,12 +188,12 @@ func (h *History) PushSame(url string) *HistoryEntry {
 		h.Push(url)
 		return &h.entries[h.at]
 	}
-	doc := h.entries[h.at].Doc
+	doc, own := h.entries[h.at].Doc, h.entries[h.at].OwnScroll
 	if h.joint != nil {
 		h.joint.pushed(h, h.at, false, false)
 	}
 	url, dir := cutDirective(url)
-	h.entries = append(h.entries[:h.at+1], HistoryEntry{URL: url, Directive: dir, Doc: doc, Key: navKey(), ID: navKey()})
+	h.entries = append(h.entries[:h.at+1], HistoryEntry{URL: url, Directive: dir, Doc: doc, OwnScroll: own, Key: navKey(), ID: navKey()})
 	h.at = len(h.entries) - 1
 	return &h.entries[h.at]
 }
@@ -239,7 +243,7 @@ func (h *History) ReplaceDoc(url string) {
 	if h.at >= 0 {
 		h.leave()
 		h.docs++
-		h.entries[h.at].Doc = h.docs
+		h.entries[h.at].Doc, h.entries[h.at].OwnScroll = h.docs, false
 	}
 	h.Replace(url)
 }

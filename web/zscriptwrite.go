@@ -72,9 +72,11 @@ func (e *scriptEnv) docOpen(d *dom.Document) {
 func (e *scriptEnv) stay() {
 	e.z.stays++
 	e.z.mu.Lock()
-	e.z.refreshTo = ""
+	r := e.d.refresh
+	soon := r != nil && r.secs == 0 // (as good as on its way)
+	e.z.noRefresh()
 	e.z.mu.Unlock()
-	going := e.callOff()
+	going := e.callOff() || soon
 	e.kept = e.kept || going
 	if going {
 		for _, cancel := range e.fetches {

@@ -1807,11 +1807,18 @@ func (e *scriptEnv) setupLocation(g *js.Object) {
 		return vm.ToValue(z.jointLength())
 	}).Object(), nil, js.Enumerable|js.Configurable)
 	hist.DefineAccessor("state", vm.ToValue(func(js.Call) js.Value { active("read the 'state' property from"); return e.historyState() }).Object(), nil, js.Enumerable|js.Configurable)
-	scrollRestoration := "auto"
-	hist.DefineAccessor("scrollRestoration", vm.ToValue(func(js.Call) js.Value { return js.Str(scrollRestoration) }).Object(),
+	hist.DefineAccessor("scrollRestoration", vm.ToValue(func(js.Call) js.Value {
+		active("read the 'scrollRestoration' property from")
+		if z.ownScroll() {
+			return js.Str("manual")
+		}
+		return js.Str("auto")
+	}).Object(),
 		vm.ToValue(func(c js.Call) js.Value {
-			if v := c.Arg(0).String(); v == "auto" || v == "manual" {
-				scrollRestoration = v
+			v := c.Arg(0).String()
+			active("set the 'scrollRestoration' property on")
+			if v == "auto" || v == "manual" {
+				z.setOwnScroll(v == "manual")
 			}
 			return js.Undefined
 		}).Object(), js.Enumerable|js.Configurable)

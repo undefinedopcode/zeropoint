@@ -1,0 +1,221 @@
+package web
+
+import (
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"golang.org/x/net/html/atom"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+)
+
+// A page may ask to be left for another after a time, or loaded again: by
+// its Refresh header, or a <meta http-equiv=refresh>, one a script puts in
+// too. The one with the least time to go counts, and the time is from the
+// page's load event.
+
+// docRefresh is what a page asked for.
+type docRefresh struct {
+	secs float64
+	to   string
+}
+
+// isRefresh says whether n is a <meta> that asks for one.
+func isRefresh(n *dom.Node) bool {
+	return n.Is(atom.Meta) && n.Namespace == "" && strings.EqualFold(strings.TrimSpace(n.Attr("http-equiv")), "refresh")
+}
+
+// scheduleRefresh notes what d, all here, asks for; without scripts there's
+// no load event to wait for (z.mu held).
+func (z *Zero) scheduleRefresh(d *zeroDoc) {
+	d.refresh = nil
+	if d.refreshHead != "" {
+		z.noteRefresh(d, d.refreshHead)
+	}
+	d.dom.Root.Walk(func(n *dom.Node) bool {
+		if isRefresh(n) {
+			z.noteRefresh(d, n.Attr("content"))
+		}
+		return true
+	})
+	if !z.scripts || !scriptable(d) || d.loadOver {
+		z.startRefresh(d)
+	}
+}
+
+// noteRefresh takes in what d asks for with content (z.mu held).
+func (z *Zero) noteRefresh(d *zeroDoc, content string) {
+	secs, target, ok := parseRefresh(content)
+	if !ok || d.refresh != nil && d.refresh.secs < secs || z.sandboxed("allow-scripts") {
+		return
+	}
+	to := d.url
+	if target != "" {
+		base := d.base
+		if base == nil {
+			base = d.url
+		}
+		u, err := refURL(base, target)
+		if err != nil {
+			return
+		}
+		to = u
+	}
+	if strings.EqualFold(to.Scheme, "javascript") {
+		return
+	}
+	d.refresh = &docRefresh{secs, to.String()}
+}
+
+// startRefresh has the time d asked for begin (z.mu held).
+func (z *Zero) startRefresh(d *zeroDoc) {
+	r := d.refresh
+	if r == nil || z.doc != d {
+		return
+	}
+	z.refreshTo, z.refreshAt = r.to, time.Now().Add(time.Duration(r.secs*float64(time.Second)))
+	z.refreshQuick = r.secs <= 1
+	gen := z.gen
+	z.waits.after(time.Until(z.refreshAt), func() {
+		z.mu.Lock()
+		if z.gen == gen {
+			z.notify() // the UI thread goes there
+		}
+		z.mu.Unlock()
+	})
+}
+
+// noRefresh forgets what the page asked for (z.mu held).
+func (z *Zero) noRefresh() {
+	z.refreshTo = ""
+	if z.doc != nil {
+		z.doc.refresh = nil
+	}
+}
+
+// loadOver is the page's load event done with: its refresh's time begins.
+func (e *scriptEnv) loadOver() {
+	e.loadTold = true
+	e.z.mu.Lock()
+	e.d.loadOver = true
+	e.z.startRefresh(e.d)
+	e.z.mu.Unlock()
+}
+
+// refreshPut takes in the <meta>s in n, which a script put in the page (one
+// the parser did is met with the rest: scheduleRefresh).
+func (e *scriptEnv) refreshPut(n *dom.Node) {
+	if e.d.coming.Load() {
+		return
+	}
+	var ms []*dom.Node
+	n.Walk(func(x *dom.Node) bool {
+		if isRefresh(x) && e.d.dom.Root.Contains(x) { // (not in a shadow tree)
+			ms = append(ms, x)
+		}
+		return true
+	})
+	if ms == nil {
+		return
+	}
+	z := e.z
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	was := e.d.refresh
+	for _, x := range ms {
+		z.noteRefresh(e.d, x.Attr("content"))
+	}
+	if e.loadTold && e.d.refresh != was {
+		z.startRefresh(e.d)
+	}
+}
+
+// parseRefresh reads a refresh's content: "5", "0; url=page.html".
+func parseRefresh(s string) (secs float64, target string, ok bool) {
+	const space = " \t\n\f\r"
+	digits := func(s string) int { return len(s) - len(strings.TrimLeft(s, "0123456789")) }
+	s = strings.TrimLeft(s, space)
+	n := digits(s)
+	if n == 0 && !strings.HasPrefix(s, ".") {
+		return 0, "", false
+	}
+	num := "0" + s[:n]
+	if strings.HasPrefix(s[n:], ".") {
+		num += "." + s[n+1:][:digits(s[n+1:])]
+	}
+	secs, err := strconv.ParseFloat(num, 64)
+	if err != nil {
+		return 0, "", false
+	}
+	s = strings.TrimLeft(s, "0123456789.")
+	if s == "" {
+		return secs, "", true
+	}
+	if !strings.ContainsRune(";,"+space, rune(s[0])) {
+		return 0, "", false
+	}
+	s = strings.TrimLeft(s, space)
+	if s != "" && (s[0] == ';' || s[0] == ',') {
+		s = strings.TrimLeft(s[1:], space)
+	}
+	if len(s) >= 3 && strings.EqualFold(s[:3], "url") {
+		if t := strings.TrimLeft(s[3:], space); strings.HasPrefix(t, "=") {
+			s = strings.TrimLeft(t[1:], space)
+		}
+	}
+	if s != "" && (s[0] == '"' || s[0] == '\'') {
+		q := s[:1]
+		s, _, _ = strings.Cut(s[1:], q)
+	}
+	return secs, strings.TrimSpace(s), true
+}
+
+// byteText is a header's bytes as text, each a character.
+func byteText(s string) string {
+	for i := range len(s) {
+		if s[i] >= 0x80 {
+			r := make([]rune, len(s))
+			for i := range len(s) {
+				r[i] = rune(s[i])
+			}
+			return string(r)
+		}
+	}
+	return s
+}
+
+// refreshDue goes where the page asked, once it's time (UI thread).
+func (z *Zero) refreshDue() {
+	z.mu.Lock()
+	to, at, quick := z.refreshTo, z.refreshAt, z.refreshQuick
+	due := to != "" && !time.Now().Before(at)
+	if due {
+		z.noRefresh()
+	}
+	cur, _ := z.hist.Current()
+	z.mu.Unlock()
+	if !due {
+		return
+	}
+	u, err := url.Parse(to)
+	if err != nil {
+		return
+	}
+	again := cur != nil && cur.URL == to
+	if e := z.liveScripts(); e != nil && !again && strings.Contains(to, "#") && e.fragmentNavigate(to, quick) {
+		return // (a place in the page)
+	}
+	if !z.mayLeave(again) {
+		return
+	}
+	if again {
+		// A refresh of the page itself: as Reload.
+		z.navigate(u, "", false, navOpts{reload: true, from: z.refURL(), restore: z.scrollKept(), restoreSet: true})
+		return
+	}
+	// A quick redirect replaces the page in the history.
+	z.planFor(to, quick)
+	z.navigate(u, "", false, navOpts{from: z.refURL()})
+}

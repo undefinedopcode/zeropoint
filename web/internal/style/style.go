@@ -99,6 +99,7 @@ type Inherited struct {
 	EmptyCells     string
 
 	ColorScheme string // normal, light, dark, "light dark"
+	Dark        bool   // the scheme it's in is the dark one
 	AccentColor *Color
 	CaretColor  *Color
 	// FillColor is -webkit-text-fill-color, when set.

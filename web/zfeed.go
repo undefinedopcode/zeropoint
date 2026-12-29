@@ -326,7 +326,7 @@ func (e *scriptEnv) fed() {
 	d.feed, e.soon, e.pageWrite = nil, nil, nil
 	z.mu.Lock()
 	icons := z.iconsOn && z.host == nil && z.doc == d
-	if z.doc == d && z.refreshTo == "" {
+	if z.doc == d {
 		z.scheduleRefresh(d)
 	}
 	z.mu.Unlock()
@@ -334,6 +334,15 @@ func (e *scriptEnv) fed() {
 		go z.loadIcon(d, iconLinks(d))
 	}
 	z.restyled()
+}
+
+// schemeSaid has the styles made again if n is a <meta>, and what it says
+// changes the colour schemes the page is made for.
+func (e *scriptEnv) schemeSaid(n *dom.Node) {
+	if d := e.d; n.Is(atom.Meta) && n.Doc() == d.dom && d.styler != nil && !d.needs.has(dueSheets) && style.PageScheme(d.dom) != d.styler.Scheme() {
+		d.needs.add(dueSheets)
+		e.z.restyled()
+	}
 }
 
 // headMet takes in what the parser put in that says something of the
@@ -347,6 +356,7 @@ func (e *scriptEnv) headMet(n *dom.Node) {
 		e.d.base = style.DocumentBase(e.d.dom, e.d.url)
 	case atom.Meta:
 		e.z.metaMet(e.d, n)
+		e.schemeSaid(n)
 	case atom.Title:
 		if t := e.d.dom.Title(); t != "" && t != e.d.title {
 			e.z.scriptTitle(t)

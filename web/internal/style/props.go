@@ -467,17 +467,11 @@ func init() {
 	reg("caption-side", true, "top", keywords(func(s *Style) *string { return &s.CaptionSide }, "top", "bottom", "block-start", "block-end"), nil)
 	reg("empty-cells", true, "show", keywords(func(s *Style) *string { return &s.EmptyCells }, "show", "hide"), nil)
 	reg("color-scheme", true, "normal", func(c *computer, v []css.Token) bool {
-		var parts []string
-		for _, t := range v {
-			if t.Kind == css.Ident {
-				parts = append(parts, strings.ToLower(t.Value))
-			}
+		s, ok := parseScheme(v)
+		if ok {
+			c.s.ColorScheme = s
 		}
-		if len(parts) == 0 {
-			return false
-		}
-		c.s.ColorScheme = strings.Join(parts, " ")
-		return true
+		return ok
 	}, nil)
 	optColor := func(get func(*Style) **Color) func(c *computer, v []css.Token) bool {
 		return func(c *computer, v []css.Token) bool {

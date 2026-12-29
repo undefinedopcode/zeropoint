@@ -184,7 +184,7 @@ type Zero struct {
 	// (vertical-rl), how far that is from the right end, kept as the page
 	// grows (zviewx.go).
 	scrollX, fromRight float32
-	restoreY           float32 // where Back or Forward will scroll to, once the page is long enough
+	restoreAt          [2]float32 // where Back or Forward will scroll to, once the page is long enough
 	restoreSet         bool
 	reader             bool     // the reader view is showing
 	readChecked        *zeroDoc // the document readOK is for
@@ -496,38 +496,41 @@ func NewZero(o ZeroOptions) *Zero {
 var _ Engine = (*Zero)(nil)
 
 type zeroDoc struct {
-	ends     map[string]string          // its Reporting-Endpoints
-	boxes    *boxes                     // the sandboxes it's in (nil: not shown yet)
-	pol      atomic.Pointer[pagePolicy] // its policies now, for any goroutine (cspload.go)
-	printed  bool                       // it's heard beforeprint, and not afterprint yet
-	chosen   map[*dom.Node][]chosenFile // the files its file inputs have
-	pdf      *pdfText                   // a PDF's, over its pages
-	hider    *pageHider                 // what's hidden in it (nil: nothing, or it's not been asked)
-	smil     *smilDoc                   // its SVG animations (nil: none yet)
-	acts     int                        // how often they have
-	autoDone bool                       // autofocus has had its turn
-	autoAll  bool                       // the parser's done, and what it made has been looked through for it
-	autoQ    []*dom.Node                // what has it, by when it came
-	autoNot  map[*dom.Node]bool         // what's been in that, or isn't to be
-	sticky   bool                       // the user has interacted with it (sticky activation)
-	blank    bool                       // an empty about:blank (blankNow's)
-	initial  bool                       // the blank a window or frame begins with
-	histDoc  int                        // the document number of its session history entries
-	referrer string                     // document.referrer: the Referer its navigation sent
-	csp      []*cspPolicy               // its response's Content Security Policies
-	memo     *layout.Memo               // what its layouts measured, for the next
-	url      *url.URL
-	here     *url.URL // what history.pushState made its URL (nil: url)
-	base     *url.URL
-	title    string
-	dom      *dom.Document
-	styler   *style.Styler
-	sheets   *sheetLoader
+	refresh     *docRefresh                // where it asked to go, once it's loaded (zrefresh.go)
+	refreshHead string                     // its Refresh header
+	loadOver    bool                       // its scripts have had its load event (z.mu held)
+	ends        map[string]string          // its Reporting-Endpoints
+	boxes       *boxes                     // the sandboxes it's in (nil: not shown yet)
+	pol         atomic.Pointer[pagePolicy] // its policies now, for any goroutine (cspload.go)
+	printed     bool                       // it's heard beforeprint, and not afterprint yet
+	chosen      map[*dom.Node][]chosenFile // the files its file inputs have
+	pdf         *pdfText                   // a PDF's, over its pages
+	hider       *pageHider                 // what's hidden in it (nil: nothing, or it's not been asked)
+	smil        *smilDoc                   // its SVG animations (nil: none yet)
+	acts        int                        // how often they have
+	autoDone    bool                       // autofocus has had its turn
+	autoAll     bool                       // the parser's done, and what it made has been looked through for it
+	autoQ       []*dom.Node                // what has it, by when it came
+	autoNot     map[*dom.Node]bool         // what's been in that, or isn't to be
+	sticky      bool                       // the user has interacted with it (sticky activation)
+	blank       bool                       // an empty about:blank (blankNow's)
+	initial     bool                       // the blank a window or frame begins with
+	histDoc     int                        // the document number of its session history entries
+	referrer    string                     // document.referrer: the Referer its navigation sent
+	csp         []*cspPolicy               // its response's Content Security Policies
+	memo        *layout.Memo               // what its layouts measured, for the next
+	url         *url.URL
+	here        *url.URL // what history.pushState made its URL (nil: url)
+	base        *url.URL
+	title       string
+	dom         *dom.Document
+	styler      *style.Styler
+	sheets      *sheetLoader
 	// nav is the navigation that made it: a later document of the same
 	// one (the whole page after a part of it) keeps the view's place.
 	nav int
 	// restore is where to scroll to (Back and Forward), if restoreSet.
-	restore    float32
+	restore    [2]float32
 	restoreSet bool
 	// readerOf is the page this is the reader view of.
 	readerOf *zeroDoc
@@ -633,7 +636,8 @@ func (z *Zero) goNav(delta, fromStep int, user, quiet bool) (went, left bool) {
 	}
 	var from string
 	if e, ok := z.hist.Current(); ok {
-		e.ScrollY, from = z.scrollY, e.URL
+		z.keepScroll(e)
+		from = e.URL
 	}
 	e := z.hist.Go(delta)
 	if e == nil {
@@ -641,7 +645,10 @@ func (z *Zero) goNav(delta, fromStep int, user, quiet bool) (went, left bool) {
 		return false, false
 	}
 	z.hist.fromStep = fromStep
-	to, y, doc, dir := e.URL, e.ScrollY, e.Doc, e.Directive
+	to, at, doc, dir, key := e.URL, [2]float32{e.ScrollX, e.ScrollY}, e.Doc, e.Directive, e.Key
+	if e.OwnScroll {
+		at = [2]float32{}
+	}
 	state, stateOf := e.State, e.StateOf
 	z.effects = append(z.effects, zp.WebNavigated{URL: to})
 	same := z.doc != nil && z.doc.histDoc == doc && z.settledIn()
@@ -657,11 +664,11 @@ func (z *Zero) goNav(delta, fromStep int, user, quiet bool) (went, left bool) {
 		f, _ := url.Parse(from)
 		z.sameDocMoved(u, state, stateOf, f != nil && f.Fragment != u.Fragment, from, to)
 		z.backToFragment(u.EscapedFragment(), dir)
-		z.scrollTo(y)
+		z.scrollBack(key, at)
 		z.navCommitted("traverse")
 		return true, false
 	}
-	o := navOpts{directive: dir, restore: y, restoreSet: true, user: user}
+	o := navOpts{directive: dir, restore: at, restoreSet: true, user: user}
 	src, given := "", false
 	if h := z.host; h != nil && h.parent != nil && u.Scheme == "about" {
 		if from, err := url.Parse(h.parent.docURL()); err == nil {
@@ -747,7 +754,7 @@ func (z *Zero) reloadNav(quiet, hard bool) {
 		if !z.mayLeave(true) {
 			return
 		}
-		o := navOpts{reload: true, hard: hard, restore: z.scrollY, restoreSet: true}
+		o := navOpts{reload: true, hard: hard, restore: z.scrollKept(), restoreSet: true}
 		if quiet {
 			o.from = z.refURL() // the page's own (location.reload)
 		} else {
@@ -1466,7 +1473,7 @@ func (z *Zero) turnTo(d *zeroDoc, ts *text.System) {
 		if t := d.timing; t != nil {
 			z.target.directive, z.target.may = t.directive, t.may
 		}
-		z.restoreY, z.restoreSet = d.restore, d.restoreSet
+		z.restoreAt, z.restoreSet = d.restore, d.restoreSet
 	}
 }
 
@@ -1581,8 +1588,14 @@ func (z *Zero) placeScroll(d *zeroDoc, h float32) {
 	}
 	switch {
 	case z.restoreSet:
-		if z.page.Height-h >= z.restoreY || !d.partial && !d.coming.Load() {
-			z.scrollY, z.restoreSet = z.restoreY, false
+		if z.page.Height-h >= z.restoreAt[1] || !d.partial && !d.coming.Load() {
+			z.scrollY, z.restoreSet = z.restoreAt[1], false
+			if x := z.restoreAt[0]; z.rightOrigin() {
+				z.fromRight = -x
+			} else {
+				z.scrollX = x
+			}
+			z.syncX()
 		}
 		z.pending = ""
 		if !d.partial && !d.coming.Load() && z.target.directive != "" {
@@ -2109,7 +2122,7 @@ func (z *Zero) followNav(link string, newWindow, quiet bool) {
 	z.mu.Lock()
 	if e, ok := z.hist.Current(); ok && !newWindow {
 		if cur, _ := url.Parse(e.URL); cur != nil && sameDoc(cur, u) && strings.Contains(asked, "#") {
-			e.ScrollY = z.scrollY
+			z.keepScroll(e)
 			old := e.URL
 			how := "push"
 			if old == link && e.Directive == dir || z.cur != nil && z.cur.initial { // (there already: no entry of its own)

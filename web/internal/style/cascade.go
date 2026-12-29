@@ -70,6 +70,7 @@ type rule struct {
 
 // Styler computes the styles of a document's elements.
 type Styler struct {
+	scheme string // the colour schemes the document's made for (scheme.go)
 	// docBase resolves URLs in style attributes.
 	docBase *url.URL
 
@@ -1915,7 +1916,8 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 	for _, name := range []string{"font-weight", "font-style", "font-stretch", "font-variant-caps", "line-height"} {
 		apply(name)
 	}
-	c.cc.dark = usedDark(s.ColorScheme, st.env.Dark)
+	c.cc.dark = st.dark(s.ColorScheme)
+	s.Dark = c.cc.dark
 	apply("color")
 	c.cc.current = s.Color
 	st.lines(&c.u, s.LineHeight, s.Font.Size, root)
@@ -2541,7 +2543,7 @@ func usedDark(scheme string, prefersDark bool) bool {
 
 // UsedDark says whether c's element is in the dark colour scheme.
 func (c *Computed) UsedDark() bool {
-	return c.st != nil && usedDark(c.ColorScheme, c.st.env.Dark)
+	return c.st != nil && c.st.dark(c.ColorScheme)
 }
 
 // boxProp says whether a longhand styles a control's box (AuthorBox).

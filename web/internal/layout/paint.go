@@ -164,7 +164,7 @@ func hasContain(b *Box) bool { return b.Style.Contain != "" && b.Style.Contain !
 
 // Base is the colour under everything the page paints.
 func (pg *Page) Base() style.Color {
-	if pg.Root != nil && pg.Root.Style.ColorScheme == "dark" {
+	if pg.Root != nil && pg.Root.Style.Dark {
 		return style.Color{R: 0x12 / 255.0, G: 0x12 / 255.0, B: 0x12 / 255.0, A: 1}
 	}
 	if pg.Theme != nil {
@@ -183,7 +183,7 @@ func (pg *Page) fills() []style.Color {
 	}
 	c, base := pg.Canvas(), pg.Base()
 	own := pg.Root != nil && pg.canvasBox().Style.Background.Color.A > 0
-	through := pg.Host != nil && (pg.Root == nil || (pg.Host.ColorScheme == "dark") == (pg.Root.Style.ColorScheme == "dark"))
+	through := pg.Host != nil && (pg.Root == nil || pg.Host.Dark == pg.Root.Style.Dark)
 	switch {
 	case !own && through:
 		return nil
