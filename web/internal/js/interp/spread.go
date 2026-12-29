@@ -117,6 +117,9 @@ func (rt *Runtime) arrAppend(a *object.Object, v value.Value, kind uint32, f *co
 	case 2:
 		if o := object.Of(v); o != nil && o.IsArray() && rt.plainArrayIter(o) {
 			// (an array, iterated the built-in way: its elements)
+			if a.AppendArray(o) {
+				return nil
+			}
 			for i := uint32(0); i < o.Length(); i++ {
 				e, ok := o.GetIndex(i)
 				if !ok || e.IsHole() || object.AccessorOf(e) != nil {
@@ -157,7 +160,7 @@ func (rt *Runtime) plainArrayIter(o *object.Object) bool {
 	if fnOfValue(m) != rt.arrayValues {
 		return false
 	}
-	n, _ := rt.arrayIterProto.Get(rt.key("next"))
+	n, _ := rt.arrayIterProto.Get(rt.atoms.next)
 	return fnOfValue(n) == rt.arrayIterNext
 }
 

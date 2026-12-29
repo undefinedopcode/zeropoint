@@ -115,6 +115,7 @@ const (
 	htmlDDA                        // [[IsHTMLDDA]] (document.all): typeof "undefined", falsy, == null
 	platform                       // a web API interface's prototype
 	hostProxy                      // a Proxy the embedder made (an exotic platform object: a form, by its controls' names)
+	arguments                      // an arguments object
 	branded                        // a function only for objects of such interfaces (an attribute's getter)
 )
 

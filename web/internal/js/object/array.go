@@ -11,7 +11,73 @@ import (
 // storing past the end extends it, and setting it shorter deletes the
 // elements past it.
 func NewArray(r *Realm, proto *Object) *Object {
-	return &Object{Header: value.Header{Kind: value.KindObject}, shape: r.arrayRootFor(proto), elems: &Elements{}}
+	a := &array{}
+	a.Header, a.shape, a.elems = value.Header{Kind: value.KindObject}, r.arrayRootFor(proto), &a.e
+	return &a.Object
+}
+
+// array is an array with its elements' header, in one allocation.
+type array struct {
+	Object
+	e Elements
+}
+
+// Bare reports whether o has no named properties of its own (but an
+// array's length) and no hooks: only its prototype's, and elements.
+func (o *Object) Bare() bool {
+	return o.flags&classed == 0 && o.shape.n == 0 && o.shape.dict == nil
+}
+
+// SliceArray is a new array of array a's elements [i, j), if they're all
+// there and plain (nil: not, or it has hooks).
+func SliceArray(r *Realm, proto, a *Object, i, j uint32) *Object {
+	e := a.elems
+	if a.flags&classed != 0 || e.kind > PackedAny || j > e.Len() || i > j {
+		return nil
+	}
+	b := NewArray(r, proto)
+	b.elems.kind, b.elems.length = e.kind, j-i
+	switch e.kind {
+	case PackedInt:
+		b.elems.ints = append([]int32(nil), e.ints[i:j]...)
+	case PackedFloat:
+		b.elems.floats = append([]float64(nil), e.floats[i:j]...)
+	default:
+		b.elems.vals = append([]value.Value(nil), e.vals[i:j]...)
+	}
+	return b
+}
+
+// AppendArray adds array a's elements to array o's, if both's are all
+// there and plain; it reports whether it did.
+func (o *Object) AppendArray(a *Object) bool {
+	e, f := o.elems, a.elems
+	if (o.flags|a.flags)&classed != 0 || e.kind > PackedAny || f.kind > PackedAny || e.lengthRO || o.shape.nonExt || o.flags&isProto != 0 ||
+		e.length != e.Len() || f.length != f.Len() || uint64(e.length)+uint64(f.length) > 1<<32-1 {
+		return false
+	}
+	if f.length == 0 {
+		return true
+	}
+	if e.length == 0 {
+		e.kind, e.ints, e.floats, e.vals = f.kind, nil, nil, nil
+	}
+	n := f.length
+	switch {
+	case e.kind == PackedInt && f.kind == PackedInt:
+		e.ints = append(e.ints, f.ints...)
+	case e.kind == PackedFloat && f.kind == PackedFloat:
+		e.floats = append(e.floats, f.floats...)
+	case e.kind == PackedAny && f.kind == PackedAny:
+		e.vals = append(e.vals, f.vals...)
+	default:
+		for i := range n {
+			v, _, _ := f.get(i)
+			e.add(e.length+i, v)
+		}
+	}
+	e.length += n
+	return true
 }
 
 // NewArrayOf makes an array of vals (which it keeps).

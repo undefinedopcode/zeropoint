@@ -119,13 +119,5 @@ func (rt *Runtime) argumentsCopy(fr *frame) *object.Object {
 	} else {
 		args = rt.stack[fr.base : int(fr.base)+fr.f.NParams]
 	}
-	o := object.New(rt.Realm, rt.ObjectProto)
-	for i, v := range args {
-		o.SetIndex(uint32(i), v)
-	}
-	o.DefineOwnProperty(rt.atoms.length, object.Property{Value: value.Int(int32(len(args))), Flags: object.Writable | object.Configurable})
-	o.DefineOwnProperty(rt.atoms.callee, object.Property{Value: fr.fn.Value(), Flags: object.Writable | object.Configurable})
-	o.DefineOwnProperty(rt.sym.iterator.Atom(), object.Property{Value: rt.arrayValues.Value(), Flags: object.Writable | object.Configurable})
-	o.SetHost(argumentsTag{})
-	return o
+	return rt.sloppyArguments(fr, args)
 }

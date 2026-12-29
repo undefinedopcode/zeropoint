@@ -67,3 +67,63 @@ func (o *Object) InitWithShape(s *Shape, vals []value.Value) {
 		o.slots = append([]value.Value(nil), vals[len(o.inline):]...)
 	}
 }
+
+// NewArguments is a new arguments object of shape s (its three
+// properties, slots), with the elements vals (copied).
+func NewArguments(s *Shape, slots [3]value.Value, vals []value.Value) *Object {
+	a := &argsObject{}
+	a.Header, a.shape, a.flags = value.Header{Kind: value.KindObject}, s, arguments
+	a.inline[0], a.inline[1], a.inline[2], a.inline[3] = slots[0], slots[1], slots[2], value.Undefined
+	if len(vals) == 0 {
+		return &a.Object
+	}
+	e := &a.e
+	a.elems, e.kind = e, PackedAny
+	if len(vals) <= len(a.v) {
+		e.vals = a.v[:len(vals):len(vals)]
+		for i, v := range vals {
+			e.vals[i] = v
+		}
+	} else {
+		e.vals = append([]value.Value(nil), vals...)
+	}
+	return &a.Object
+}
+
+// argsObject is an arguments object with its elements, if they're few,
+// in one allocation.
+type argsObject struct {
+	Object
+	e Elements
+	v [4]value.Value
+}
+
+// NewClassedArguments is NewArguments with class hooks c and their host.
+func NewClassedArguments(s *Shape, slots [3]value.Value, vals []value.Value, c *Class, host any) *Object {
+	if len(vals) > 4 {
+		o := NewArguments(s, slots, vals)
+		o.SetHost(host)
+		o.SetClass(c)
+		return o
+	}
+	a := &classedArgs{}
+	a.Header, a.shape, a.flags = value.Header{Kind: value.KindObject}, s, arguments|classed
+	a.inline[0], a.inline[1], a.inline[2], a.inline[3] = slots[0], slots[1], slots[2], value.Undefined
+	a.ext, a.x.class, a.x.host = &a.x, c, host
+	a.elems, a.e.kind, a.e.vals = &a.e, PackedAny, a.v[:len(vals):len(vals)]
+	for i, v := range vals {
+		a.v[i] = v
+	}
+	return &a.Object
+}
+
+type classedArgs struct {
+	argsObject
+	x objExt
+}
+
+// IsArguments reports whether NewArguments made o.
+func (o *Object) IsArguments() bool { return o.flags&arguments != 0 }
+
+// NewAccessor is the value of a slot with an accessor property.
+func NewAccessor(get, set value.Value) value.Value { return newAccessor(get, set) }

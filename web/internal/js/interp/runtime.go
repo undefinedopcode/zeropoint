@@ -200,7 +200,7 @@ type Runtime struct {
 
 	atoms struct {
 		length, name, prototype, constructor, message, toString, valueOf,
-		callee, caller, arguments atom.Atom
+		callee, caller, arguments, next atom.Atom
 		lastIndex, stack                   atom.Atom
 		stackTraceLimit, prepareStackTrace atom.Atom
 	}
@@ -281,6 +281,9 @@ type realmState struct {
 	templates                                    map[*compiler.Template]*object.Object // tagged templates' strings arrays, by site
 	genFnShape                                   *object.Shape
 	iterResultShape                              *object.Shape
+	chars                                        *[256]*atom.String // (char)
+	argShapes                                    [2]*object.Shape
+	throwerSlot                                  value.Value // (the strict ones' callee)
 	arrayIterProto                               *object.Object
 	arrayIterNext, arrayValues                   *Function
 	fnShape, ctorShape, protoShape, argsShape    *object.Shape
@@ -327,7 +330,7 @@ func NewOver(b *Base) *Runtime {
 	a.lastIndex, a.stack = tab.InternString("lastIndex"), tab.InternString("stack")
 	a.stackTraceLimit, a.prepareStackTrace = tab.InternString("stackTraceLimit"), tab.InternString("prepareStackTrace")
 	a.message, a.toString, a.valueOf = tab.InternString("message"), tab.InternString("toString"), tab.InternString("valueOf")
-	a.callee, a.caller, a.arguments = tab.InternString("callee"), tab.InternString("caller"), tab.InternString("arguments")
+	a.callee, a.caller, a.arguments, a.next = tab.InternString("callee"), tab.InternString("caller"), tab.InternString("arguments"), tab.InternString("next")
 	rt.setup()
 	return rt
 }

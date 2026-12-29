@@ -595,25 +595,39 @@ func (rt *Runtime) declareGlobal(key atom.Atom, v value.Value, isFunc, deletable
 // elements aren't the parameters).
 func (rt *Runtime) newArguments(fr *frame) *object.Object {
 	args := rt.stack[fr.base-fr.nargs : fr.base]
-	o := object.New(rt.Realm, rt.ObjectProto)
-	for i, v := range args {
-		o.SetIndex(uint32(i), v)
-	}
-	o.DefineOwnProperty(rt.atoms.length, object.Property{Value: value.Int(int32(len(args))), Flags: object.Writable | object.Configurable})
 	if fr.f.Strict || fr.f.ArgMap == nil {
-		o.DefineOwnProperty(rt.atoms.callee, object.Property{Getter: rt.thrower.Value(), Setter: rt.thrower.Value(), Flags: object.IsAccessor})
-	} else {
-		o.DefineOwnProperty(rt.atoms.callee, object.Property{Value: fr.fn.Value(), Flags: object.Writable | object.Configurable})
+		return object.NewArguments(rt.argShape(true), [3]value.Value{value.Int(int32(len(args))), rt.throwerSlot, rt.arrayValues.Value()}, args)
 	}
-	o.DefineOwnProperty(rt.sym.iterator.Atom(), object.Property{Value: rt.arrayValues.Value(), Flags: object.Writable | object.Configurable})
-	o.SetHost(argumentsTag{})
-	if fr.f.ArgMap != nil {
-		m := &mappedArgs{ctx: fr.ctx, slots: make([]int32, min(len(args), len(fr.f.ArgMap)))}
-		copy(m.slots, fr.f.ArgMap)
-		o.SetHost(m)
-		o.SetClass(mappedArgsClass)
+	if n := min(len(args), len(fr.f.ArgMap)); n > 0 {
+		return object.NewClassedArguments(rt.argShape(false), [3]value.Value{value.Int(int32(len(args))), fr.fn.Value(), rt.arrayValues.Value()}, args,
+			mappedArgsClass, &mappedArgs{ctx: fr.ctx, slots: fr.f.ArgMap[:n]})
 	}
-	return o
+	return rt.sloppyArguments(fr, args)
+}
+
+// sloppyArguments is an arguments object with a callee, not mapped (yet).
+func (rt *Runtime) sloppyArguments(fr *frame, args []value.Value) *object.Object {
+	return object.NewArguments(rt.argShape(false), [3]value.Value{value.Int(int32(len(args))), fr.fn.Value(), rt.arrayValues.Value()}, args)
+}
+
+// argShape is the shape of arguments objects: strict ones' callee throws.
+func (rt *Runtime) argShape(strict bool) *object.Shape {
+	i := 0
+	if strict {
+		i = 1
+	}
+	if s := rt.argShapes[i]; s != nil {
+		return s
+	}
+	callee := object.Writable | object.Configurable
+	if strict {
+		callee = object.IsAccessor
+		rt.throwerSlot = object.NewAccessor(rt.thrower.Value(), rt.thrower.Value())
+	}
+	s := rt.Realm.RootShape(rt.ObjectProto).WithProperty(rt.atoms.length, object.Writable|object.Configurable).
+		WithProperty(rt.atoms.callee, callee).WithProperty(rt.sym.iterator.Atom(), object.Writable|object.Configurable)
+	rt.argShapes[i] = s
+	return s
 }
 
 // mappedArgs is a sloppy function's arguments object's link to its
@@ -621,7 +635,8 @@ func (rt *Runtime) newArguments(fr *frame) *object.Object {
 // -1 (deleting it, or making it an accessor or read-only, ends that).
 type mappedArgs struct {
 	ctx   *Context
-	slots []int32
+	slots []int32 // (the function's, till one's unmapped)
+	own   bool
 }
 
 func (m *mappedArgs) slot(o *object.Object, key atom.Atom) int32 {
@@ -633,6 +648,9 @@ func (m *mappedArgs) slot(o *object.Object, key atom.Atom) int32 {
 
 func (m *mappedArgs) unmap(o *object.Object, key atom.Atom) {
 	if i, ok := o.Realm().Atoms.ArrayIndex(key); ok && int(i) < len(m.slots) {
+		if !m.own {
+			m.slots, m.own = append([]int32(nil), m.slots...), true
+		}
 		m.slots[i] = -1
 	}
 }
@@ -672,9 +690,6 @@ var mappedArgsClass = &object.Class{
 		return true
 	},
 }
-
-// argumentsTag marks an arguments object (for its class name).
-type argumentsTag struct{}
 
 // forIn is a for-in loop's iterator: the enumerable string keys of an
 // object and its prototypes, each once, skipping those deleted before

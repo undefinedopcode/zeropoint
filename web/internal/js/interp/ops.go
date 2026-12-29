@@ -817,7 +817,7 @@ func (rt *Runtime) GetElem(v, k value.Value) (value.Value, *Throw) {
 	}
 	if s := atom.StringOf(v); s != nil && k.IsInt() {
 		if i := int(k.AsInt()); i >= 0 && i < s.Len() {
-			return s.Slice(i, i+1).Value(), nil
+			return rt.charAt(s, i).Value(), nil
 		}
 	}
 	key, th := rt.ToPropertyKey(k)

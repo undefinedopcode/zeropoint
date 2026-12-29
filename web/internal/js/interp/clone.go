@@ -214,7 +214,7 @@ func (c *serializer) ser(v value.Value) (*snode, error) {
 		return nil, &CloneError{rt.shown(v)} // (as V8 shows it: its source)
 	}
 	switch o.Host().(type) {
-	case nil, argumentsTag, *mappedArgs:
+	case nil, *mappedArgs:
 		n := c.keep(o, &snode{kind: sObject})
 		return n, c.props(o, n)
 	}

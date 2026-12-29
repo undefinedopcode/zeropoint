@@ -244,6 +244,11 @@ func (rt *Runtime) setupArray() {
 		if th != nil {
 			return value.Undefined, th
 		}
+		if start <= end && a.o.IsArray() && end <= int(a.o.Length()) && a.o.Proto() == rt.ArrayProto && rt.arraySpeciesIntact(a.o) {
+			if o := object.SliceArray(rt.Realm, rt.ArrayProto, a.o, uint32(start), uint32(end)); o != nil {
+				return o.Value(), nil
+			}
+		}
 		out, th := rt.arraySpeciesCreate(a.o, max(end-start, 0))
 		if th != nil {
 			return value.Undefined, th
@@ -339,7 +344,11 @@ func (rt *Runtime) setupArray() {
 			return value.Undefined, th
 		}
 		n := 0
-		for _, x := range append([]value.Value{o.Value()}, args...) {
+		for i := -1; i < len(args); i++ {
+			x := o.Value()
+			if i >= 0 {
+				x = args[i]
+			}
 			spread, th := rt.isConcatSpreadable(x)
 			if th != nil {
 				return value.Undefined, th
@@ -355,6 +364,10 @@ func (rt *Runtime) setupArray() {
 				continue
 			}
 			xo := object.Of(x)
+			if out.plain && xo.IsArray() && int(out.o.Length()) == n && out.o.AppendArray(xo) {
+				n = int(out.o.Length())
+				continue
+			}
 			l, th := rt.lengthOf(x, xo)
 			if th != nil {
 				return value.Undefined, th

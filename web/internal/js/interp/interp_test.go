@@ -200,6 +200,19 @@ func TestMappedArguments(t *testing.T) {
 		{`function f(a) { var g = () => arguments[0]; a = 6; return g() } f(1)`, "6"},
 		{`function f(a) { return Object.prototype.toString.call(arguments) } f(1)`, "[object Arguments]"},
 		{`function f() { var arguments; return typeof arguments } f()`, "object"},
+		{`function f() { return Object.prototype.toString.call(arguments) + Reflect.ownKeys(arguments).map(String) } f(1, 2)`, "[object Arguments]0,1,length,callee,Symbol(Symbol.iterator)"},
+		{`function f() { "use strict"; const d = Object.getOwnPropertyDescriptor(arguments, "callee"); return typeof d.get + (d.get === d.set) + d.enumerable + d.configurable } f()`, "functiontruefalsefalse"},
+		{`function f() { arguments[5] = 1; arguments.x = 2; arguments.length = 9; delete arguments[0]; return JSON.stringify(arguments) + arguments.length } f(1, 2) + f(1, 2, 3, 4, 5)`, `{"1":2,"5":1,"x":2}9{"1":2,"2":3,"3":4,"4":5,"5":1,"x":2}9`},
+		{`function f(a, b) { delete arguments[0]; a = 8; b = 9; return arguments[0] + "," + arguments[1] } f(1, 2) + f(1, 2)`, "undefined,9undefined,9"},
+		{`function f(a, b) { a = 7; return arguments[0] + arguments[5] } f(1, 2, 3, 4, 5, 6)`, "13"},
+		{`function f(a) { return f.caller === null ? 0 : arguments.callee === f } (() => f(1))()`, "true"},
+		{`const a = [1, 2, 3], b = a.slice(1); b.push("x"); b[0] = 9; a + "|" + b`, "1,2,3|9,3,x"},
+		{`[1, 2].concat([1.5], ["s"], 4, [], [5]).join()`, "1,2,1.5,s,4,5"},
+		{`const c = [1, , 3].concat([4]); (1 in c) + "," + c.length`, "false,4"},
+		{`const c = [1].concat({length: 1, 0: 2, [Symbol.isConcatSpreadable]: true}, [3]); c.join()`, "1,2,3"},
+		{`const x = [1, 2, 3]; x.constructor = {[Symbol.species]: function (n) { this.n = n }}; const y = x.slice(1); Array.isArray(y) + "," + y[0] + "," + y.length`, "false,2,2"},
+		{`const x = [1, 2, 3]; x.slice({valueOf() { x.length = 1; return 0 }}).length`, "3"},
+		{`"a|b||cd".split("|").join() + "\u00e9\u0100".split("").length + String.fromCharCode(233, 256) + String.fromCharCode(65601)`, "a,b,,cd2\u00e9\u0100A"},
 	} {
 		if got := eval(t, c.src); got != c.want {
 			t.Errorf("%s\n got %s\nwant %s", c.src, got, c.want)

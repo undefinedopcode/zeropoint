@@ -100,8 +100,10 @@ func (rt *Runtime) arraySpeciesCreate(orig *object.Object, n int) (outArray, *Th
 // no own constructor, Array.prototype.constructor and Array[@@species]
 // as built.
 func (rt *Runtime) arraySpeciesIntact(o *object.Object) bool {
-	if _, ok := o.GetOwnProperty(rt.atoms.constructor); ok {
-		return false
+	if !o.Bare() {
+		if _, ok := o.GetOwnProperty(rt.atoms.constructor); ok {
+			return false
+		}
 	}
 	p, ok := rt.ArrayProto.GetOwnProperty(rt.atoms.constructor)
 	if !ok || p.IsAccessor() || fnOfValue(p.Value) != rt.arrayCtor {

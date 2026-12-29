@@ -126,6 +126,11 @@ func (rt *Runtime) setupString() {
 	}, sp)
 	c := &ctor.Object
 	rt.method(c, "fromCharCode", 1, func(rt *Runtime, _ value.Value, args []value.Value) (value.Value, *Throw) {
+		if len(args) == 1 && args[0].IsInt() {
+			if c := uint16(args[0].AsInt()); c < 0x100 {
+				return rt.char(uint8(c)).Value(), nil
+			}
+		}
 		u := make([]uint16, len(args))
 		for i, a := range args {
 			f, th := rt.toFloat(a)
@@ -581,7 +586,7 @@ func (rt *Runtime) setupString() {
 		}
 		if sep.Len() == 0 {
 			for i := 0; i < s.Len() && uint32(len(out)) < lim; i++ {
-				out = append(out, s.Slice(i, i+1).Value())
+				out = append(out, rt.charAt(s, i).Value())
 			}
 			return rt.NewArray(out).Value(), nil
 		}
@@ -591,13 +596,13 @@ func (rt *Runtime) setupString() {
 			if q < 0 {
 				break
 			}
-			out = append(out, s.Slice(p, q).Value())
+			out = append(out, rt.slice(s, p, q).Value())
 			if uint32(len(out)) >= lim {
 				return rt.NewArray(out).Value(), nil
 			}
 			p = q + sep.Len()
 		}
-		out = append(out, s.Slice(p, s.Len()).Value())
+		out = append(out, rt.slice(s, p, s.Len()).Value())
 		return rt.NewArray(out).Value(), nil
 	})
 	m("localeCompare", 1, func(rt *Runtime, s *atom.String, args []value.Value) (value.Value, *Throw) {
@@ -823,4 +828,43 @@ func caseIgnorable(r rune) bool {
 		return true
 	}
 	return unicode.In(r, unicode.Mn, unicode.Me, unicode.Cf, unicode.Lm, unicode.Sk)
+}
+
+// char is the string of one Latin-1 character: the runtime's own (a
+// string keeps its hash and atom, so one's not for many threads).
+func (rt *Runtime) char(c uint8) *atom.String {
+	if rt.chars == nil {
+		rt.chars = new([256]*atom.String)
+	}
+	s := rt.chars[c]
+	if s == nil {
+		s = atom.FromLatin1(latin1[int(c) : int(c)+1])
+		rt.chars[c] = s
+	}
+	return s
+}
+
+// latin1 is each Latin-1 character's byte, in order.
+var latin1 = func() string {
+	b := make([]byte, 256)
+	for i := range b {
+		b[i] = byte(i)
+	}
+	return string(b)
+}()
+
+// charAt is s[i], a string.
+func (rt *Runtime) charAt(s *atom.String, i int) *atom.String {
+	if c := s.At(i); c < 0x100 {
+		return rt.char(uint8(c))
+	}
+	return s.Slice(i, i+1)
+}
+
+// slice is s[i:j].
+func (rt *Runtime) slice(s *atom.String, i, j int) *atom.String {
+	if j == i+1 {
+		return rt.charAt(s, i)
+	}
+	return s.Slice(i, j)
 }

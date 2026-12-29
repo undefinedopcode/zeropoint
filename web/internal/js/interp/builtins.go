@@ -506,6 +506,8 @@ func (rt *Runtime) classOf(v value.Value) string {
 		return "Array"
 	case fnOf(o) != nil:
 		return "Function"
+	case o.IsArguments():
+		return "Arguments"
 	}
 	switch h := o.Host().(type) {
 	case *primitiveBox:
@@ -517,8 +519,6 @@ func (rt *Runtime) classOf(v value.Value) string {
 		case value.KindInt, value.KindFloat:
 			return "Number"
 		}
-	case argumentsTag, *mappedArgs:
-		return "Arguments"
 	case *errorTag:
 		return "Error"
 	case *regexpData:
