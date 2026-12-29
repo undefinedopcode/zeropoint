@@ -140,7 +140,7 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 		if name == "popover" {
 			e.popoverAttrChanged(n, old, had)
 		}
-		if (name == "marginwidth" || name == "marginheight") && n.Is(atom.Iframe) {
+		if (name == "marginwidth" || name == "marginheight") && n.IsFrame() {
 			if f := e.z.frames[n]; f != nil && f.child != nil && f.child.cur != nil {
 				if b := f.child.cur.dom.Body(); b != nil {
 					b.MarkStyle(false)
@@ -173,7 +173,7 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 		if n.IsSVG("image") && (name == "href" || name == "xlink:href" && !n.HasAttr("href")) {
 			e.imgLoad(n)
 		}
-		if name == "src" && had && n.Is(atom.Iframe) && old == n.Attr("src") && !n.HasAttr("srcdoc") {
+		if name == "src" && had && n.IsFrame() && old == n.Attr("src") && !n.HasAttr("srcdoc") {
 			if f := e.z.frames[n]; f != nil && f.source != "about:blank" {
 				f.source = "" // (set to what it was, it's loaded again)
 				e.z.restyled()

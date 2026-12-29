@@ -1175,6 +1175,11 @@ func (pt *painter) blockBackgrounds(b *Box) {
 		pt.own(c)
 		pt.inside(c, func() { pt.blockBackgrounds(c) })
 	})
+	if b.tg != nil && b.tg.hz != nil {
+		pt.collapsed(b, 0, len(b.tg.rows), 0, b.tg.ncols)
+	} else if k := dk(b); (b.coll != nil || k == style.DisplayTableRow || isRowGroup(k)) && layer(b) {
+		pt.collapsedOver(b)
+	}
 }
 
 func (pt *painter) floats(b *Box) {
@@ -1294,10 +1299,8 @@ func (pt *painter) own(b *Box) {
 	}
 	switch k := dk(b); {
 	case native && !plain:
-	case b.coll != nil:
-		pt.collapsed(b)
-	case b.tg != nil && b.Style.BorderCollapse:
-		// drawn by its cells
+	case b.coll != nil, b.tg != nil && b.Style.BorderCollapse:
+		// (after what's in the table: blockBackgrounds)
 	case isRowGroup(k) || k == style.DisplayTableRow || isColumn(k):
 		// borders of these are drawn only collapsed, by the cells
 	case cut:
@@ -1312,6 +1315,9 @@ func (pt *painter) own(b *Box) {
 		}
 	default:
 		pt.borders(x, y, w, h, b, true, true)
+	}
+	if b.bars != nil {
+		pt.frameBars(b, x, y, w, h)
 	}
 	drop := b.Replaced != nil && b.Replaced.Control == "select" && ListRows(b.Node) == 1
 	if b.Replaced != nil && (ctl == 0 || drop) {
@@ -1738,33 +1744,6 @@ func fragIn(f *Frag, in *Box) bool {
 		}
 	}
 	return false
-}
-
-// collapsed paints a cell's collapsed borders, each centred on the grid
-// line it's on (so half of it is the neighbour's side).
-func (pt *painter) collapsed(b *Box) {
-	e := b.coll
-	x, y, w, h := b.X+pt.dx, b.Y+pt.dy, b.W, b.H
-	t, r, bt, l := e[0].Width, e[1].Width, e[2].Width, e[3].Width
-	// Its content box is inside the lines' inner halves.
-	x0, x1 := x+b.B[3]-l, x+w-b.B[1]+r
-	y0, y1 := y+b.B[0]-t, y+h-b.B[2]+bt
-	x0, y0, x1, y1 = pt.snap(x0-pt.dx, y0-pt.dy, x1-x0, y1-y0)
-	x0, y0 = x0+pt.dx, y0+pt.dy
-	x1, y1 = x0+x1, y0+y1
-	col := func(i int) zp.Color { return zc(e[i].Color) }
-	if t > 0 {
-		pt.p.Rect(x0, y0, x1-x0, t, col(0))
-	}
-	if bt > 0 {
-		pt.p.Rect(x0, y1-bt, x1-x0, bt, col(2))
-	}
-	if l > 0 {
-		pt.p.Rect(x0, y0+t, l, y1-y0-t-bt, col(3))
-	}
-	if r > 0 {
-		pt.p.Rect(x1-r, y0+t, r, y1-y0-t-bt, col(1))
-	}
 }
 
 // darken and lighten are the 3D border styles' shades of a colour, as
@@ -2396,16 +2375,11 @@ func (pt *painter) replaced(b *Box) {
 		}
 		pt.p.Box(x, y, w, h, zp.BoxStyle{Fill: zp.RGB(255, 255, 255), Border: zp.RGB(118, 118, 118),
 			BorderWidth: 1, Radius: [4]float32{rad, rad, rad, rad}})
-	case "input", "textarea", "button", "select":
+	case "input", "textarea", "select":
 		label := r.Label
 		if r.Control == "select" && ListRows(b.Node) == 1 {
 			x, y, w, h := b.ContentBox()
 			pt.selectFace(b, x, y, w, h)
-			return
-		}
-		if r.Control == "button" {
-			x, y, w, h := b.ContentBox()
-			pt.controlLabel(b, label, x, y, w, h)
 			return
 		}
 		if r.Control == "select" {

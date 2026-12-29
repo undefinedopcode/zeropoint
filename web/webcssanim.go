@@ -122,7 +122,7 @@ func (z *Zero) motionOrder(d *zeroDoc) map[*dom.Node]int {
 	order := map[*dom.Node]int{}
 	d.dom.Root.WalkShadow(func(n *dom.Node) bool {
 		order[n] = len(order) * 1000
-		if p := dom.Picker(n); p != nil {
+		if p := dom.Inner(n); p != nil {
 			order[p] = order[n] + 500
 		}
 		return true
@@ -155,7 +155,7 @@ func (z *Zero) cssAnims(d *zeroDoc) (ns []*dom.Node, infos []cssAnimInfo) {
 	order := z.motionOrder(d)
 	var els []*dom.Node
 	for n := range m.els {
-		if _, in := order[n]; in {
+		if _, in := order[n]; in && !dom.IsDetailsContent(n) { // (that's its element's own, as in Chrome)
 			els = append(els, n)
 		}
 	}

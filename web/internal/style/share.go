@@ -20,6 +20,8 @@ type shareKey struct {
 	h      uint64
 	// cw and ch are the containers its container units are of.
 	cw, ch *dom.Node
+	// tag is an element's whose display is its own to say (ownDisplay).
+	tag string
 }
 
 type shareItem struct {
@@ -31,6 +33,9 @@ func (st *Styler) shareKeyOf(n *dom.Node, es []entry, parent *Style, root bool) 
 	k := shareKey{parent: parent, root: root, top: n.State&dom.InTop != 0, n: len(es), h: 14695981039346656037}
 	if st.cont.units && len(st.cont.sizes) > 0 {
 		k.cw, k.ch = st.unitContainers(n)
+	}
+	if displaysOwn(n) {
+		k.tag = n.Tag
 	}
 	for i := range es {
 		if es[i].own || es[i].d.perEl {

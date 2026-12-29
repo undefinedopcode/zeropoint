@@ -209,7 +209,7 @@ func (w *textWalk) text(n *dom.Node) {
 	if p != nil {
 		c = style.Of(p)
 	}
-	if c == nil || c.Visibility != "" && c.Visibility != "visible" || w.hidden || w.fixed || w.r != nil && dom.Inert(p) || skippedIn(p) {
+	if c == nil || c.Visibility != "" && c.Visibility != "visible" || w.hidden || w.fixed || w.r != nil && dom.Inert(p) || skippedIn(dom.FlatParent(n)) {
 		if w.r != nil && w.r.SC == n {
 			w.items = append(w.items, textItem{text: rangeStart})
 		}
@@ -268,7 +268,7 @@ func (w *textWalk) node(n *dom.Node) {
 	case n.Is(atom.Wbr) && n.Namespace == "": // (nothing, whatever its display)
 		w.ends(n, 0)
 		return
-	case n.Namespace == "" && (n.Is(atom.Canvas) || n.Is(atom.Video) || n.Is(atom.Audio) || n.Is(atom.Iframe) ||
+	case n.Namespace == "" && (n.Is(atom.Canvas) || n.Is(atom.Video) || n.Is(atom.Audio) || n.IsFrame() ||
 		n.Is(atom.Object) && n.Embeds() != dom.EmbedsNone || n.Is(atom.Embed) || n.Is(atom.Img) || n.Is(atom.Select) || n.Is(atom.Textarea) ||
 		n.Is(atom.Input) || n.Is(atom.Datalist) || n.Is(atom.Noscript) || n.Is(atom.Template)):
 		skip = true // replaced, or a control: no text of its children's

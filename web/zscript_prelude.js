@@ -4641,8 +4641,12 @@
       if (!first && (cv === "hidden" || opts.contentVisibilityAuto && cv === "auto" && offscreen(n))) return false;
       if (op && s.opacity === "0") return false;
       var p = n.parentNode;
-      // (a closed details' content, all but its summary, is hidden)
-      if (p && p.localName === "details" && p.namespaceURI === "http://www.w3.org/1999/xhtml" && !p.hasAttribute("open") && !(n.localName === "summary" && p.querySelector(":scope > summary") === n)) return false;
+      // (a details' content, all but its summary, is in its
+      // ::details-content: hidden while it's closed)
+      if (p && p.localName === "details" && p.namespaceURI === "http://www.w3.org/1999/xhtml" && !(n.localName === "summary" && p.querySelector(":scope > summary") === n)) {
+        var dc = getComputedStyle(p, "::details-content");
+        if (dc.display === "none" || dc.contentVisibility === "hidden" || op && dc.opacity === "0") return false;
+      }
       // (a drop-down's options are in its picker)
       if (p && p.localName === "select" && p.namespaceURI === "http://www.w3.org/1999/xhtml" && p.type === "select-one" && !(p.size > 1) &&
         !(n.localName === "button" && p.firstElementChild === n) && getComputedStyle(p, "::picker(select)").display === "none") return false;
@@ -10515,10 +10519,10 @@
         // own (its postMessage, its errors). (With a runtime per window,
         // the proxy's own act for it.)
         if (k === "self" || k === "window" || k === "frames" || k === "parent" || k === "top") return t[k];
+        if (k === Symbol.toStringTag) return "Window";
         if (host.winSame && host.winHas(h, k)) return host.winGet(h, k);
         if (k in t) return t[k];
         if (host.winHas(h, k)) return host.winGet(h, k);
-        if (k === Symbol.toStringTag) return "Window";
         if (typeof k === "string") { var n = host.winNamed(h, k); if (n) return winProxy(n); }
         return undefined;
       },
@@ -10706,8 +10710,7 @@
     Object.defineProperty(ev, $$msgOrigin, { value: o });
     g.dispatchEvent(ev);
   });
-  if (g.HTMLIFrameElement) {
-    var IF = g.HTMLIFrameElement;
+  if (g.HTMLIFrameElement) [g.HTMLIFrameElement, g.HTMLFrameElement].forEach(function (IF) {
     Object.defineProperties(IF.prototype, {
       contentWindow: { get: Object.getOwnPropertyDescriptor({ get contentWindow() {
         if (!(this instanceof IF)) throw new TypeError("Illegal invocation");
@@ -10718,6 +10721,9 @@
         return host.frameDoc(this);
       } }, "contentDocument").get, configurable: true, enumerable: true },
     });
+  });
+  if (g.HTMLIFrameElement) {
+    var IF = g.HTMLIFrameElement;
     // An <object>'s, or an <embed>'s, is for a page, an SVG file…
     var OB = g.HTMLObjectElement;
     ["contentWindow", "contentDocument"].forEach(function (k) {

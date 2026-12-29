@@ -126,7 +126,7 @@ func tableFixup(b *Box) {
 			}
 			if end > 0 {
 				d := style.DisplayTable
-				if b.Kind == Inline || b.Style.Display.InlineLevel() && b.Kind != Block {
+				if b.Kind == Inline { // (in an inline-block it's a block, as in any)
 					d = style.DisplayInlineTable
 				}
 				t := &Box{Kind: Block, Style: style.Anonymous(b.Style, d), Anonymous: true, Parent: b}

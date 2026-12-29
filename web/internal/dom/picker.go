@@ -8,16 +8,21 @@ import "golang.org/x/net/html/atom"
 // button the select shows. Styling makes it.
 
 // Picker is select sel's picker, or nil.
-func Picker(sel *Node) *Node { return sel.picker }
+func Picker(sel *Node) *Node {
+	if sel.inner != nil && IsPicker(sel.inner) {
+		return sel.inner
+	}
+	return nil
+}
 
 // SetPicker gives select sel a picker, or takes it away; it says whether
 // that's a change.
 func SetPicker(sel *Node, on bool) bool {
-	if on == (sel.picker != nil) {
+	if on == (sel.inner != nil) {
 		return false
 	}
-	if sel.picker = nil; on {
-		sel.picker = NewPseudo(sel, &PseudoElement{Of: sel, Name: "picker", Arg: "select"})
+	if sel.inner = nil; on {
+		sel.inner = NewPseudo(sel, &PseudoElement{Of: sel, Name: "picker", Arg: "select"})
 	}
 	return true
 }

@@ -82,6 +82,10 @@ func (c *Computed) GeneratedStyle(name string) *Style {
 		if c.Icon != nil {
 			return c.Icon
 		}
+	case "details-content":
+		if p := dom.Inner(c.el); p != nil && Of(p) != nil && dom.IsDetailsContent(p) {
+			return Of(p).Style
+		}
 	case "picker(select)":
 		if p := pickerOf(c.el); p != nil && Of(p) != nil {
 			return Of(p).Style

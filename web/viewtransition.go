@@ -15,6 +15,7 @@ package web
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
 	zp "github.com/undefinedopcode/zeropoint"
@@ -462,6 +463,10 @@ func (z *Zero) hitThere(x, y float32) hitHere {
 	if of := z.vtHit(x, y); of != nil {
 		h.n, h.b = of, z.page.BoxOf(of)
 	}
+	if h.n != nil && dom.IsDetailsContent(h.n) {
+		h.n = h.n.Pseudo.Of // (whose events they are)
+		h.b = z.page.BoxOf(h.n)
+	}
 	if sel := faceOf(h.n); sel != nil {
 		h.n, h.b = sel, z.page.BoxOf(sel)
 	}
@@ -481,6 +486,14 @@ func (z *Zero) hitAllAt(x, y float32) []*dom.Node {
 	all := z.page.HitAll(x, y, z.scrollY)
 	if of := z.vtHit(x, y); of != nil {
 		all = append([]*dom.Node{of}, all...)
+	}
+	for i := 0; i < len(all); i++ {
+		if n := all[i]; dom.IsDetailsContent(n) {
+			if all[i] = n.Pseudo.Of; slices.Contains(all[:i], all[i]) || slices.Contains(all[i+1:], all[i]) {
+				all = slices.Delete(all, i, i+1)
+				i--
+			}
+		}
 	}
 	return all
 }

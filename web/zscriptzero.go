@@ -392,6 +392,9 @@ func (e *scriptEnv) motionEvents(d *zeroDoc) {
 			return cmp.Or(cmp.Compare(a.at, b.at), order[a.n]-order[b.n])
 		})
 		for _, ev := range evs {
+			if dom.IsDetailsContent(ev.n) {
+				continue // (Chrome tells of none: it's in the element's own tree)
+			}
 			if !e.wants(ev.typ) || ev.n.Parent == nil && !strings.HasSuffix(ev.typ, "cancel") {
 				continue
 			}

@@ -1565,7 +1565,7 @@ func (st *Styler) WithMotion(n *dom.Node, cs *Customs, size float32) *Style {
 // Starting is the style n, not shown before, starts its transitions
 // from: its own with the @starting-style rules (nil: there are none).
 func (st *Styler) Starting(n *dom.Node) *Style {
-	if !st.starts || n.Pseudo != nil && !dom.IsPicker(n) {
+	if !st.starts || n.Pseudo != nil && !dom.IsInner(n) {
 		return nil
 	}
 	st.starting = true

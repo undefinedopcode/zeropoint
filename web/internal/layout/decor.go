@@ -1091,26 +1091,51 @@ func (pt *painter) straightBorder(x, y, w, h float32, sd [4]side) bool {
 		switch a.style {
 		case "groove", "ridge":
 			return false
+		case "double":
+			if b.w > 0 && a != b {
+				return false
+			}
+		default:
+			if b.w > 0 && b.style == "double" {
+				return false
+			}
 		}
 	}
 	X, Y := x+pt.dx, y+pt.dy
+	px := pt.pixel()
+	if a := sd[0]; a.style == "double" && a.w >= 3 && a == sd[1] && a == sd[2] && a == sd[3] {
+		// One line in the other.
+		th, col := doubled(a.w, px), zc(a.c)
+		for _, in := range []float32{0, a.w - th} {
+			x, y, w, h := X+in, Y+in, w-2*in, h-2*in
+			pt.p.Rect(x, y, w, th, col)
+			pt.p.Rect(x, y+h-th, w, th, col)
+			pt.p.Rect(x, y+th, th, h-2*th, col)
+			pt.p.Rect(x+w-th, y+th, th, h-2*th, col)
+		}
+		return true
+	}
 	t, r, bt, l := sd[0].w, sd[1].w, sd[2].w, sd[3].w
 	// Each side's rectangle: top and bottom the whole width.
 	rects := [4][4]float32{
 		{X, Y, w, t}, {X + w - r, Y + t, r, h - t - bt}, {X, Y + h - bt, w, bt}, {X, Y + t, l, h - t - bt},
 	}
+	broken := func(s side) bool { return s.w <= 0 || s.style == "dashed" || s.style == "dotted" }
 	for i, s := range sd {
 		if s.w <= 0 || s.style == "" {
 			continue
 		}
 		rc := rects[i]
+		if i%2 == 1 && broken(s) && broken(sd[0]) && broken(sd[2]) {
+			rc[1], rc[3] = Y, h // (they start at the corner, over the others')
+		}
 		col := zc(shade(s, i, true))
 		horiz := i == 0 || i == 2
 		switch s.style {
 		case "dashed", "dotted":
 			pt.dashSide(rc, s, horiz, col)
 		case "double":
-			third := s.w / 3
+			third := doubled(s.w, px)
 			if s.w < 3 {
 				pt.p.Rect(rc[0], rc[1], rc[2], rc[3], col)
 				continue
@@ -1129,23 +1154,42 @@ func (pt *painter) straightBorder(x, y, w, h float32, sd [4]side) bool {
 	return true
 }
 
+// pixel is how big a pixel of the screen's is.
+func (pt *painter) pixel() float32 { return 1 / max(float32(pt.t.Scale), 1) }
+
+// doubled is how thick each line of a double border w wide is: a third,
+// in whole pixels of px.
+func doubled(w, px float32) float32 { return max(px, float32(math.Round(float64(w/3/px)))*px) }
+
 // dashPattern spaces dashes (or dots) along a side length long so that
 // they start and end at its ends: n of them, each on long, period apart.
+// (Chrome's: three times as long as wide and two apart, but from 3px on
+// two and one; dots as far apart as they're wide; as many as leave the
+// gaps nearest to that.)
 func dashPattern(length, width float32, dotted bool) (n int, on, period float32) {
-	on, off := 3*width, 2*width // Chrome's are about so
+	on, off := 3*width, 2*width
 	if dotted {
 		on, off = width, width
+	} else if width >= 3 {
+		on, off = 2*width, width
 	}
-	if length <= on {
-		return 1, length, length
+	if dotted && width > 3 {
+		if length < 2*width {
+			return 1, on, 0 // (room for a dot)
+		}
+	} else if length <= 2*on {
+		return 1, length, 0 // (none for dashes)
+	} else if two := 2*on + off; length <= two {
+		k := length / two
+		return 2, on * k, (on + off) * k
 	}
-	n = max(1, int(math.Round(float64((length+off)/(on+off)))))
-	if n == 1 {
-		return 1, length, length
+	n = int((length + off) / (on + off))
+	gap := func(n int) float32 { return (length - float32(n)*on) / float32(n-1) }
+	apart := func(n int) float32 { return max(gap(n)-off, off-gap(n)) }
+	if more := gap(n + 1); n < 2 || more > 0 && apart(n+1) <= apart(n) {
+		n++
 	}
-	// Stretch the gaps so the last dash ends at the end.
-	period = (length - on) / float32(n-1)
-	return n, on, period
+	return n, on, on + gap(n)
 }
 
 // dashSide draws a dashed or dotted straight side in the rectangle rc.
@@ -1155,17 +1199,22 @@ func (pt *painter) dashSide(rc [4]float32, s side, horiz bool, col zp.Color) {
 		length, thick = rc[2], rc[3]
 	}
 	dotted := s.style == "dotted"
+	round := dotted && thick > 3 // (smaller ones are square)
 	n, on, period := dashPattern(length, thick, dotted)
+	px := pt.pixel()
 	for k := range n {
 		at := float32(k) * period
+		if dotted && !round {
+			at = floorTo(at, px)
+		}
 		if horiz {
-			if dotted {
+			if round {
 				pt.p.Box(rc[0]+at, rc[1], thick, thick, zp.BoxStyle{Fill: col, Radius: [4]float32{thick / 2, thick / 2, thick / 2, thick / 2}})
 			} else {
 				pt.p.Rect(rc[0]+at, rc[1], on, thick, col)
 			}
 		} else {
-			if dotted {
+			if round {
 				pt.p.Box(rc[0], rc[1]+at, thick, thick, zp.BoxStyle{Fill: col, Radius: [4]float32{thick / 2, thick / 2, thick / 2, thick / 2}})
 			} else {
 				pt.p.Rect(rc[0], rc[1]+at, thick, on, col)
@@ -1232,14 +1281,17 @@ func drawBorderCPU(cv *icon.Canvas, x, y, w, h float32, sd [4]side, c corners, k
 		switch s.style {
 		case "double":
 			// The outer and inner thirds.
-			th := [4]float32{t / 3, r / 3, b / 3, l / 3}
+			px := float32(1 / k)
+			th := [4]float32{min(t, doubled(t, px)), min(r, doubled(r, px)), min(b, doubled(b, px)), min(l, doubled(l, px))}
 			m1 := c.inset(th[0], th[1], th[2], th[3]).path(x+th[3], y+th[0], w-th[1]-th[3], h-th[0]-th[2], k, ox, oy)
-			th2 := [4]float32{t * 2 / 3, r * 2 / 3, b * 2 / 3, l * 2 / 3}
+			th2 := [4]float32{t - th[0], r - th[1], b - th[2], l - th[3]}
 			m2 := c.inset(th2[0], th2[1], th2[2], th2[3]).path(x+th2[3], y+th2[0], w-th2[1]-th2[3], h-th2[0]-th2[2], k, ox, oy)
 			cv.Fill(ring(outer, m1), icon.Identity, true, icon.Paint{Color: rgba(s.c)})
 			cv.Fill(ring(m2, inner), icon.Identity, true, icon.Paint{Color: rgba(s.c)})
 		case "groove", "ridge":
-			half := c.inset(t/2, r/2, b/2, l/2).path(x+l/2, y+t/2, w-l/2-r/2, h-t/2-b/2, k, ox, oy)
+			px := float32(1 / k)
+			t, r, b, l := ceilTo(t/2, px), r-ceilTo(r/2, px), b-ceilTo(b/2, px), ceilTo(l/2, px) // (what's over goes to the upper, and the left)
+			half := c.inset(t, r, b, l).path(x+l, y+t, w-l-r, h-t-b, k, ox, oy)
 			cv.Fill(ring(outer, half), icon.Identity, true, icon.Paint{Color: rgba(shade(s, i, true))})
 			cv.Fill(ring(half, inner), icon.Identity, true, icon.Paint{Color: rgba(shade(s, i, false))})
 		case "dashed", "dotted":

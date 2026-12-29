@@ -1281,7 +1281,7 @@ func scriptKind(n *dom.Node) int {
 // blankIframe says n is an iframe with nothing to load (no src or
 // srcdoc): its about:blank is there at once.
 func blankIframe(n *dom.Node) bool {
-	return n.Is(atom.Iframe) && n.Namespace == "" && !n.HasAttr("srcdoc") && (strings.TrimSpace(n.Attr("src")) == "" || strings.EqualFold(strings.TrimSpace(n.Attr("src")), "about:blank"))
+	return n.IsFrame() && !n.HasAttr("srcdoc") && (strings.TrimSpace(n.Attr("src")) == "" || strings.EqualFold(strings.TrimSpace(n.Attr("src")), "about:blank"))
 }
 
 // runnable says whether a <script> is one to run.
@@ -1340,7 +1340,7 @@ func (e *scriptEnv) met(n *dom.Node, live bool) {
 		next(&scriptSource{n: n, link: true})
 	case n.IsStyle() && e.linkURLs[n] == nil:
 		next(&scriptSource{n: n, link: true})
-	case n.Is(atom.Iframe) && n.Namespace == "":
+	case n.IsFrame():
 		// (its window is there for the scripts after it)
 		next(&scriptSource{n: n, blank: true})
 	default:
@@ -1553,7 +1553,7 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 		if blankIframe(x) && x.Connected() {
 			blank = append(blank, x)
 		}
-		if x.Is(atom.Iframe) && x.Namespace == "" && x.Connected() {
+		if x.IsFrame() && x.Connected() {
 			iframes = append(iframes, x)
 		}
 		if x.Connected() {

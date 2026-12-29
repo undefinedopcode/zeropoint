@@ -163,7 +163,7 @@ func (n *Node) Unstart() {
 // voids are elements with no end tag.
 var voids = map[string]bool{
 	"area": true, "base": true, "br": true, "col": true, "embed": true, "hr": true, "img": true,
-	"input": true, "link": true, "meta": true, "source": true, "track": true, "wbr": true,
+	"input": true, "frame": true, "link": true, "meta": true, "source": true, "track": true, "wbr": true,
 }
 
 // HTML is n serialized as HTML: outer (its own tags too) or only what it

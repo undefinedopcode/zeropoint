@@ -58,7 +58,7 @@ func (e *scriptEnv) named(ns []*dom.Node, kind string) js.Value {
 	case 0:
 		return js.Undefined
 	case 1:
-		if ns[0].Is(atom.Iframe) {
+		if ns[0].IsFrame() {
 			return e.wrap(ns[0]).Object().Get("contentWindow")
 		}
 		return e.wrap(ns[0])
@@ -159,10 +159,10 @@ func (e *scriptEnv) namedIdx() *namedIndex {
 			x.win[id] = append(x.win[id], n)
 		}
 		byName := n.Is(atom.Embed) || n.Is(atom.Form) || n.Is(atom.Img) || n.Is(atom.Object)
-		if name != "" && name != id && (byName || n.Is(atom.Iframe)) {
+		if name != "" && name != id && (byName || n.IsFrame()) {
 			x.win[name] = append(x.win[name], n)
 		}
-		if name != "" && (byName || n.Is(atom.Iframe)) {
+		if name != "" && (byName || n.IsFrame()) {
 			x.doc[name] = append(x.doc[name], n)
 		}
 		if id != "" && id != name && (n.Is(atom.Object) || (n.Is(atom.Img) && name != "")) {
@@ -227,7 +227,7 @@ func (e *scriptEnv) setupNamed(wproto *js.Object) {
 func (e *scriptEnv) windowNamed(k string) js.Value {
 	ns := e.namedIdx().win[k]
 	for _, n := range ns {
-		if n.Is(atom.Iframe) && n.Namespace == "" && n.Attr("name") == k {
+		if n.IsFrame() && n.Attr("name") == k {
 			return e.wrap(n).Object().Get("contentWindow")
 		}
 	}

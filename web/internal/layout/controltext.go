@@ -127,7 +127,7 @@ func nativeButton(b *Box) bool {
 	if b.Node == nil || b.Anonymous || b.Pseudo != "" || s.AuthorBox || s.Appearance == "none" {
 		return false
 	}
-	return b.Node.Is(atom.Button) || b.Replaced != nil && b.Replaced.Control == "button"
+	return dom.IsPushButton(b.Node)
 }
 
 // drawButton paints such a button's box.

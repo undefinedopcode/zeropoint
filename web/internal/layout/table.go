@@ -41,6 +41,10 @@ type tgrid struct {
 	// The last layout: the grid's top inside the table's box and its
 	// height (border box).
 	top, h float32
+	// A collapsed table's edges, along rows' tops and down columns' starts,
+	// and where its rows and columns are in its box.
+	hz, vt []gridEdge
+	xs, ys []float32
 }
 
 type colSpec struct {
@@ -168,129 +172,6 @@ func tableGrid(b *Box) *tgrid {
 		tg.collapse(b)
 	}
 	return tg
-}
-
-// ------------------------------------------------- collapsed borders --
-
-// stronger says which of two borders wins an edge (CSS 2.1 §17.6.2.1):
-// hidden, then the wider, then by style.
-func stronger(a, c style.BorderSide) style.BorderSide {
-	rank := map[string]int{"double": 8, "solid": 7, "dashed": 6, "dotted": 5, "ridge": 4, "outset": 3, "groove": 2, "inset": 1}
-	switch {
-	case a.Style == "hidden":
-		return a
-	case c.Style == "hidden":
-		return c
-	case a.Style == "none" || a.Style == "" || a.Width == 0:
-		return c
-	case c.Style == "none" || c.Style == "" || c.Width == 0:
-		return a
-	case c.Width > a.Width:
-		return c
-	case a.Width > c.Width:
-		return a
-	case rank[c.Style] > rank[a.Style]:
-		return c
-	}
-	return a
-}
-
-// collapse resolves each cell's edges, and the table's outer half
-// borders.
-func (tg *tgrid) collapse(b *Box) {
-	at := map[[2]int]*tcell{}
-	for _, c := range tg.cells {
-		for y := range c.rs {
-			for x := range c.cs {
-				at[[2]int{c.row + y, c.col + x}] = c
-			}
-		}
-	}
-	side := func(x *Box, i int) style.BorderSide {
-		if x == nil || x.Style == nil {
-			return style.BorderSide{}
-		}
-		return x.Style.Border[i]
-	}
-	nrows := len(tg.rows)
-	// Which side a column's start and end are on.
-	st, en := 3, 1
-	if b.Style.Direction == "rtl" {
-		st, en = 1, 3
-	}
-	for _, c := range tg.cells {
-		var e [4]style.BorderSide
-		for i := range 4 {
-			e[i] = side(c.b, i)
-		}
-		top, bot := c.row, c.row+c.rs-1
-		// Rows' and groups' borders where the cell meets them.
-		e[0] = stronger(e[0], side(tg.rows[top], 0))
-		e[2] = stronger(e[2], side(tg.rows[bot], 2))
-		if top == 0 || tg.groups[top] != tg.groups[top-1] {
-			e[0] = stronger(e[0], side(tg.groups[top], 0))
-		}
-		if bot == nrows-1 || tg.groups[bot] != tg.groups[bot+1] {
-			e[2] = stronger(e[2], side(tg.groups[bot], 2))
-		}
-		if c.col == 0 {
-			e[st] = stronger(e[st], side(tg.rows[top], st))
-		}
-		if c.col+c.cs == tg.ncols {
-			e[en] = stronger(e[en], side(tg.rows[top], en))
-		}
-		// Neighbours'.
-		if n := at[[2]int{top - 1, c.col}]; n != nil {
-			e[0] = stronger(e[0], side(n.b, 2))
-		}
-		if n := at[[2]int{bot + 1, c.col}]; n != nil {
-			e[2] = stronger(e[2], side(n.b, 0))
-		}
-		if n := at[[2]int{top, c.col - 1}]; n != nil {
-			e[st] = stronger(e[st], side(n.b, en))
-		}
-		if n := at[[2]int{top, c.col + c.cs}]; n != nil {
-			e[en] = stronger(e[en], side(n.b, st))
-		}
-		// The table's, at its edges.
-		if top == 0 {
-			e[0] = stronger(e[0], side(b, 0))
-		}
-		if bot == nrows-1 {
-			e[2] = stronger(e[2], side(b, 2))
-		}
-		if c.col == 0 {
-			e[st] = stronger(e[st], side(b, st))
-		}
-		if c.col+c.cs == tg.ncols {
-			e[en] = stronger(e[en], side(b, en))
-		}
-		for i := range 4 {
-			if e[i].Style == "hidden" || e[i].Style == "none" || e[i].Style == "" {
-				e[i].Width = 0
-			}
-		}
-		c.b.coll = &e
-		if top == 0 {
-			tg.outer[0] = max(tg.outer[0], e[0].Width/2)
-		}
-		if bot == nrows-1 {
-			tg.outer[2] = max(tg.outer[2], e[2].Width/2)
-		}
-		if c.col == 0 {
-			tg.outer[st] = max(tg.outer[st], e[st].Width/2)
-		}
-		if c.col+c.cs == tg.ncols {
-			tg.outer[en] = max(tg.outer[en], e[en].Width/2)
-		}
-	}
-	if len(tg.cells) == 0 {
-		for i := range 4 {
-			if s := side(b, i); s.Style != "none" && s.Style != "hidden" {
-				tg.outer[i] = s.Width / 2
-			}
-		}
-	}
 }
 
 // --------------------------------------------------------- columns --
@@ -928,6 +809,17 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 	// Groups and rows: boxes round their cells, inside the spacing.
 	innerW := max(0, gridW-2*hs)
 	rtl := b.Style.Direction == "rtl"
+	if b.Style.BorderCollapse && len(colX) == tg.ncols+1 {
+		tg.xs, tg.ys = make([]float32, tg.ncols+1), make([]float32, nr+1)
+		for i, x := range colX {
+			if tg.xs[i] = gx + x; rtl {
+				tg.xs[i] = gx + gridW - x
+			}
+		}
+		for i, y := range rowY {
+			tg.ys[i] = gy + y
+		}
+	}
 	// Columns and column groups: boxes round their columns' cells.
 	span := map[*Box][2]int{}
 	for i, cs := range tg.cols {
@@ -1058,7 +950,9 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 	if b.Baseline < 0 && nr > 0 {
 		b.Baseline = gy + rowY[0] + rowH[0]
 	}
-	b.LastBaseline = b.Baseline
+	if b.Kind == Atomic {
+		b.LastBaseline = b.Baseline // (a block one has no last, only a first)
+	}
 	for _, c := range b.Children {
 		if isAbs(c) {
 			c.staticX, c.staticY = gx, gy

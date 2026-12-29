@@ -18,7 +18,6 @@ import (
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
-	"golang.org/x/net/html/atom"
 )
 
 // docOwner is the runtime whose document d is, among the windows of e's
@@ -100,7 +99,25 @@ func (e *scriptEnv) sameOrigin(x *Zero) bool {
 		return false // (a PDF's password is between the user and us)
 	}
 	o := e.z.docOrigin()
-	return o != "null" && o == x.docOrigin()
+	if o == "null" {
+		return x == e.z || blankIn(e.z, x) || blankIn(x, e.z)
+	}
+	return o == x.docOrigin()
+}
+
+// blankIn says whether c is a frame of p's that is still the blank page
+// (or srcdoc) it began with, so of p's origin though that's an opaque one,
+// as a file's is.
+func blankIn(p, c *Zero) bool {
+	sandboxed := func(z *Zero) bool { return z.host != nil && z.host.el.HasAttr("sandbox") }
+	if c.host == nil || c.host.parent != p || sandboxed(c) || sandboxed(p) {
+		return false
+	}
+	if a, b := c.pageURL(), p.pageURL(); a == nil || b == nil || a.String() != b.String() {
+		return false
+	}
+	f := p.frames[c.host.el]
+	return f != nil && (f.source == "about:blank" || strings.HasPrefix(f.source, "srcdoc:"))
 }
 
 // guest notes that e listens at a node of o's document.
@@ -253,7 +270,7 @@ func (z *Zero) ensureFrame(n *dom.Node) *zframe {
 	if z.js != nil && !z.js.closed {
 		cur = z.js.d // scripts run in it before it's laid out
 	}
-	if cur == nil || n.Doc() != cur.dom || !n.Connected() || z.reader || !n.Framed() || !n.Is(atom.Iframe) && z.page != nil && z.page.BoxOf(n) == nil && style.Of(n) != nil && style.Of(n).Display.Kind == style.DisplayNone {
+	if cur == nil || n.Doc() != cur.dom || !n.Connected() || z.reader || !n.Framed() || !n.IsFrame() && z.page != nil && z.page.BoxOf(n) == nil && style.Of(n) != nil && style.Of(n).Display.Kind == style.DisplayNone {
 		return nil
 	}
 	depth := 1
@@ -324,7 +341,7 @@ func (e *scriptEnv) setupSameOrigin(host *js.Object) {
 		if n == nil {
 			return js.Null
 		}
-		f := z.ensureFrame(n)
+		f := e.envOf(n).z.ensureFrame(n)
 		if f == nil {
 			return js.Null
 		}

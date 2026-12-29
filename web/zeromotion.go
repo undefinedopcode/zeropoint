@@ -612,7 +612,7 @@ func (z *Zero) motionGone(m *motion, n *dom.Node) {
 // takenOut says whether n, animated by its style, is in what was taken
 // out of the document (one a script animates may go on).
 func (z *Zero) takenOut(m *motion, n *dom.Node) bool {
-	if n.Pseudo != nil && !dom.IsPicker(n) {
+	if n.Pseudo != nil && !dom.IsInner(n) {
 		if !generated(n) {
 			return false // (a view transition's: in no tree)
 		}
@@ -1280,7 +1280,7 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 			for k := n.FirstChild; k != nil; k = k.Next {
 				mark(k)
 			}
-			if dom.IsPicker(n) {
+			if dom.IsInner(n) {
 				dom.FlatChildren(n, mark)
 				n.Pseudo.Of.Dirty |= dom.ChildStyleDirty
 			}
@@ -1685,7 +1685,7 @@ func sameProps(a, b *style.Style, props []string) bool {
 // shows says whether n, or what's in it, may be seen: in the page, and
 // the page in what it's a frame of.
 func (z *Zero) shows(n *dom.Node) bool {
-	if n.Pseudo != nil && !dom.IsPicker(n) {
+	if n.Pseudo != nil && !dom.IsInner(n) {
 		if !generated(n) {
 			return true // (a view transition's)
 		}

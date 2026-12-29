@@ -68,7 +68,7 @@ func TestDashPattern(t *testing.T) {
 	for _, c := range []struct {
 		length, width float32
 		dotted        bool
-	}{{100, 2, false}, {97, 3, false}, {100, 4, true}, {5, 4, false}} {
+	}{{100, 2, false}, {97, 3, false}, {100, 4, true}, {5, 4, false}, {18, 4, false}, {34, 9, true}, {41, 3, true}} {
 		n, on, period := dashPattern(c.length, c.width, c.dotted)
 		if end := float32(n-1)*period + on; math.Abs(float64(end-c.length)) > 0.01 {
 			t.Errorf("%v: %d dashes %v on, %v apart, end at %v", c, n, on, period, end)

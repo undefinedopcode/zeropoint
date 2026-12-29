@@ -1,12 +1,14 @@
 package style
 
 import (
+	"bytes"
 	"slices"
 	"strconv"
 	"strings"
 
 	"golang.org/x/net/html/atom"
 
+	zcss "github.com/undefinedopcode/zeropoint/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 )
@@ -112,6 +114,7 @@ func hints(n *dom.Node, env css.Env) []css.Decl {
 			case atom.Font, atom.Basefont:
 				addColor("color", v)
 			case atom.Hr:
+				add("border-style", "solid")
 				addColor("border-color", v)
 				addColor("background-color", v)
 			}
@@ -126,12 +129,10 @@ func hints(n *dom.Node, env css.Env) []css.Decl {
 					add("font-size", s)
 				}
 			case atom.Hr:
-				if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n > 0 {
-					if n == 1 {
-						add("border-bottom-width", "0")
-					} else {
-						add("height", strconv.Itoa(n-2)+"px")
-					}
+				if n, _ := HTMLInteger(v); n <= 1 {
+					add("border-bottom-width", "0")
+				} else {
+					add("height", strconv.Itoa(n-2)+"px")
 				}
 			}
 		case "align":
@@ -203,7 +204,8 @@ func hints(n *dom.Node, env css.Env) []css.Decl {
 			}
 		case "height":
 			switch a {
-			case atom.Img, atom.Video, atom.Iframe, atom.Embed, atom.Object, atom.Table, atom.Td, atom.Th, atom.Tr, atom.Marquee:
+			case atom.Img, atom.Video, atom.Iframe, atom.Embed, atom.Object, atom.Table, atom.Td, atom.Th, atom.Tr,
+				atom.Thead, atom.Tbody, atom.Tfoot, atom.Marquee:
 				addLength("height", v, a != atom.Td && a != atom.Th)
 			case atom.Input:
 				if strings.EqualFold(n.Attr("type"), "image") {
@@ -256,7 +258,7 @@ func hints(n *dom.Node, env css.Env) []css.Decl {
 			}
 		case "bordercolor":
 			switch a {
-			case atom.Table, atom.Thead, atom.Tbody, atom.Tfoot, atom.Tr, atom.Td, atom.Th:
+			case atom.Table, atom.Thead, atom.Tbody, atom.Tfoot, atom.Tr, atom.Td, atom.Th, atom.Frameset:
 				addColor("border-color", v)
 			}
 		case "frame":
@@ -289,7 +291,9 @@ func hints(n *dom.Node, env css.Env) []css.Decl {
 		case "noshade":
 			if a == atom.Hr {
 				add("border-style", "solid")
-				add("background-color", "gray")
+				if !n.HasAttr("color") {
+					add("background-color", "gray")
+				}
 			}
 		case "start":
 			if a == atom.Ol {
@@ -387,7 +391,7 @@ func tableBorder(t *dom.Node) int {
 	if !t.HasAttr("border") {
 		return 0
 	}
-	if n, ok := htmlInt(t.Attr("border")); ok {
+	if n, ok := HTMLInteger(t.Attr("border")); ok && n >= 0 {
 		return n
 	}
 	return 1
@@ -482,23 +486,70 @@ func htmlInt(v string) (int, bool) {
 	return n, err == nil
 }
 
+// HTMLColor is the colour a legacy colour attribute says.
+func HTMLColor(v string) (Color, bool) {
+	if v = htmlColor(v); v == "" {
+		return Color{}, false
+	}
+	return ParseColor(v)
+}
+
 // htmlColor reads a legacy colour attribute as CSS, or "".
 func htmlColor(v string) string {
 	v = strings.TrimSpace(v)
 	if v == "" || strings.EqualFold(v, "transparent") {
 		return ""
 	}
-	if _, ok := parseColor(css.Tokenize(v), colorCtx{}); ok {
-		return v
-	}
-	// Bare hex without the #.
-	h := strings.TrimPrefix(v, "#")
-	if len(h) == 3 || len(h) == 6 {
-		if _, err := strconv.ParseUint(h, 16, 32); err == nil {
-			return "#" + h
+	if kw := strings.ToLower(v); len(kw) == len(v) && strings.Trim(kw, "abcdefghijklmnopqrstuvwxyz") == "" && kw != "currentcolor" {
+		_, system := systemColors[kw]
+		if _, ok := zcss.ParseColor(kw); ok && !system {
+			return kw
 		}
 	}
-	return ""
+	hex := func(c byte) bool { return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F' }
+	if len(v) == 4 && v[0] == '#' && hex(v[1]) && hex(v[2]) && hex(v[3]) {
+		return v
+	}
+	// Anything is a colour: what isn't a hex digit is a 0, and a third of
+	// it all is for each of red, green and blue.
+	var d []byte
+	for i, r := range v {
+		if len(d) >= 128 {
+			break
+		}
+		switch {
+		case r > 0xffff:
+			d = append(d, '0', '0')
+		case i == 0 && r == '#':
+			d = append(d, '#')
+		case r < 128 && hex(byte(r)):
+			d = append(d, byte(r))
+		default:
+			d = append(d, '0')
+		}
+	}
+	d = bytes.TrimPrefix(d[:min(len(d), 128)], []byte("#"))
+	for len(d) == 0 || len(d)%3 != 0 {
+		d = append(d, '0')
+	}
+	n := len(d) / 3
+	parts := [3][]byte{d[:n], d[n : 2*n], d[2*n:]}
+	for i := range parts {
+		parts[i] = parts[i][max(0, n-8):]
+	}
+	for len(parts[0]) > 2 && parts[0][0] == '0' && parts[1][0] == '0' && parts[2][0] == '0' {
+		for i := range parts {
+			parts[i] = parts[i][1:]
+		}
+	}
+	out := "#"
+	for _, p := range parts {
+		if len(p) == 1 {
+			out += "0"
+		}
+		out += string(p[:min(2, len(p))])
+	}
+	return out
 }
 
 // fontSizeAttr maps <font size> (1 to 7, or ±n) to a size keyword.

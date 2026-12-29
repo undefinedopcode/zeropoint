@@ -69,7 +69,7 @@ func (c *Computed) measured() bool {
 			return true
 		}
 	}
-	if p := pickerOf(c.el); p != nil && Of(p) != nil && Of(p).measured() {
+	if p := dom.Inner(c.el); p != nil && Of(p) != nil && Of(p).measured() {
 		return true
 	}
 	for _, s := range c.lazy {

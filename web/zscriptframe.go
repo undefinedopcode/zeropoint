@@ -13,8 +13,6 @@ import (
 	"strings"
 	"sync"
 
-	"golang.org/x/net/html/atom"
-
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
 )
@@ -272,7 +270,7 @@ func (e *scriptEnv) setupWindows(host *js.Object) {
 	})
 	host.SetOperation("frameOf", 0, func(c js.Call) js.Value {
 		if n := e.nodeOf(c.Arg(0)); n != nil {
-			if f := z.ensureFrame(n); f != nil {
+			if f := e.envOf(n).z.ensureFrame(n); f != nil {
 				return hv(f.child)
 			}
 		}
@@ -411,7 +409,7 @@ func (z *Zero) frameNamed(name string) *Zero {
 	}
 	var found *dom.Node
 	cur.dom.Root.Walk(func(n *dom.Node) bool {
-		if found == nil && n.Type == dom.ElementNode && n.Is(atom.Iframe) && n.Namespace == "" && n.Attr("name") == name {
+		if found == nil && n.Type == dom.ElementNode && n.IsFrame() && n.Attr("name") == name {
 			found = n
 		}
 		return found == nil

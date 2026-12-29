@@ -215,13 +215,13 @@ func (h *pageHider) ID(name string) bool    { return h.Hiding != nil && h.Hiding
 
 // Element is whether n is an image or a frame that was blocked.
 func (h *pageHider) Element(n *dom.Node) bool {
-	if n.Namespace != "" || !n.Is(atom.Img) && !n.Is(atom.Iframe) {
+	if n.Namespace != "" || !n.Is(atom.Img) && !n.IsFrame() {
 		return false
 	}
 	z := h.z
 	z.blockMu.Lock()
 	defer z.blockMu.Unlock()
-	if n.Is(atom.Iframe) {
+	if n.IsFrame() {
 		return z.noFrames[n]
 	}
 	if len(z.noImages) == 0 || h.d.base == nil {
@@ -319,7 +319,7 @@ func (z *Zero) collapse(d *zeroDoc) {
 		return
 	}
 	d.dom.Root.Walk(func(n *dom.Node) bool {
-		if n.Type == dom.ElementNode && (n.Is(atom.Img) || n.Is(atom.Iframe)) && d.hider.Element(n) {
+		if n.Type == dom.ElementNode && (n.Is(atom.Img) || n.IsFrame()) && d.hider.Element(n) {
 			n.MarkStyle(false)
 		}
 		return true

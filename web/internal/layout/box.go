@@ -144,6 +144,8 @@ type Box struct {
 	goesOn bool
 	// legend marks a fieldset's rendered legend (legend.go).
 	legend bool
+	// bars is how a frameset is shared out (frameset.go).
+	bars *frameBars
 	// Anonymous marks a box the tree needed but no element made.
 	Anonymous bool
 	// wbr: it's a <wbr>'s: a place to break the line, and nothing else.
@@ -210,7 +212,7 @@ type Box struct {
 	inPieces []*Box
 	// tg is a table's grid; coll a cell's collapsed borders.
 	tg   *tgrid
-	coll *[4]style.BorderSide
+	coll *cellSides
 	// sig is the box's signature (Memo), as the tree is laid out.
 	sig uint64
 
@@ -460,6 +462,12 @@ func (b *builder) make(n *dom.Node, c *style.Computed, deco []Deco) []*Box {
 	if n.Is(atom.Fieldset) {
 		s = notTable(s)
 	}
+	if isFrameset(n) || isFrame(n) {
+		s = framesetStyle(s)
+	}
+	if n.Is(atom.Input) && dom.IsPushButton(n) {
+		s = labelled(s)
+	}
 	box := &Box{Node: n, Style: s}
 	rep := b.replaced(n, s)
 	switch {
@@ -568,20 +576,26 @@ func (b *builder) make(n *dom.Node, c *style.Computed, deco []Deco) []*Box {
 	return []*Box{box}
 }
 
+// labelled is <input> button's style s as it's laid out: its label is in
+// a block in it, whatever its display.
+func labelled(s *style.Style) *style.Style {
+	switch s.Display.Kind {
+	case style.DisplayFlex, style.DisplayGrid:
+		c := *s
+		c.Display = style.Display{Kind: style.DisplayBlock}
+		return &c
+	case style.DisplayInlineFlex, style.DisplayInlineGrid:
+		c := *s
+		c.Display = style.Display{Kind: style.DisplayInlineBlock}
+		return &c
+	}
+	return s
+}
+
 // children makes the boxes of n's child nodes.
 func (b *builder) children(n *dom.Node, deco []Deco) []*Box {
 	var out []*Box
 	ps := style.Of(n)
-	// A closed <details> shows only its summary (its first <summary>).
-	closed, summary := n.Namespace == "" && n.Is(atom.Details) && !n.HasAttr("open"), (*dom.Node)(nil)
-	if n.Is(atom.Details) && n.Namespace == "" {
-		for ch := n.FirstChild; ch != nil; ch = ch.Next {
-			if ch.Type == dom.ElementNode && ch.Namespace == "" && ch.Is(atom.Summary) {
-				summary = ch
-				break
-			}
-		}
-	}
 	if p := dom.Picker(n); p != nil && ps != nil {
 		// A select the page draws, with no button of the page's: its
 		// option's text.
@@ -590,7 +604,16 @@ func (b *builder) children(n *dom.Node, deco []Deco) []*Box {
 				out = append(out, &Box{Kind: Text, Anonymous: true, Style: ps.Style, Text: optionLabel(o), Deco: deco})
 			}
 		}
+	}
+	if p := dom.Inner(n); p != nil {
 		p.Dirty |= n.Dirty & dom.BoxDirty // (marks go by the tree)
+	}
+	if n.Is(atom.Input) && ps != nil && dom.IsPushButton(n) {
+		l := dom.ButtonLabel(n)
+		if l == "" {
+			l = "\u200b" // (it has its line all the same)
+		}
+		return b.text(n, &Box{Kind: Text, Anonymous: true, Style: ps.Style, Text: l, Deco: deco})
 	}
 	if n.Is(atom.Optgroup) && ps != nil && n.HasAttr("label") {
 		if l := b.groupLabel(n, ps.Style, deco); l != nil {
@@ -598,13 +621,7 @@ func (b *builder) children(n *dom.Node, deco []Deco) []*Box {
 		}
 	}
 	// By the flat tree: a shadow host's shadow tree, slots' assignees.
-	var skipped []*Box // a closed <details>' contents
 	dom.FlatChildren(n, func(ch *dom.Node) {
-		if closed && ch != summary {
-			shown := out
-			out = skipped
-			defer func() { skipped, out = out, shown }()
-		}
 		switch ch.Type {
 		case dom.TextNode:
 			if ch.Data == "" || ps == nil {
@@ -617,7 +634,8 @@ func (b *builder) children(n *dom.Node, deco []Deco) []*Box {
 			}
 			out = append(out, b.text(n, &Box{Kind: Text, Node: ch, Style: ps.Style, Text: ch.Data, Deco: deco})...)
 		case dom.ElementNode:
-			if ch.Namespace != "" && n.Namespace == "" && ch.Tag != "svg" && ch.Tag != "math" {
+			// (a part of a drawing outside one isn't shown)
+			if n.Namespace == "" && ch.Namespace == "svg" && ch.Tag != "svg" {
 				return
 			}
 			if n.Namespace == "svg" && n.Tag != "foreignObject" {
@@ -626,23 +644,15 @@ func (b *builder) children(n *dom.Node, deco []Deco) []*Box {
 			out = append(out, b.element(ch, deco)...)
 		}
 	})
-	if n.Is(atom.Details) && n.Namespace == "" && ps != nil && summary == nil {
+	if dom.IsDetails(n) && ps != nil && dom.Summary(n) == nil {
 		// (a summary of the browser's own)
 		mark := "▾ "
-		if closed {
+		if !n.HasAttr("open") {
 			mark = "▸ "
 		}
 		sum := &Box{Kind: Block, Anonymous: true, Style: style.Anonymous(ps.Style, style.DisplayBlock)}
 		sum.Children = []*Box{{Kind: Text, Anonymous: true, Style: ps.Style, Text: mark + "Details", Deco: deco, Parent: sum}}
 		out = append([]*Box{sum}, out...)
-	}
-	if len(skipped) > 0 {
-		in := &Box{Kind: Block, Anonymous: true, Style: style.Anonymous(ps.Style, style.DisplayBlock), Children: skipped}
-		in.Style.ContentVisibility = "hidden"
-		for _, k := range skipped {
-			k.Parent = in
-		}
-		out = append(out, in)
 	}
 	return out
 }
@@ -921,9 +931,9 @@ func (b *builder) replaced(n *dom.Node, s *style.Style) *Replaced {
 			return &Replaced{URL: b.resolve(n.EmbedURL())}
 		}
 		fallthrough
-	case atom.Iframe:
+	case atom.Iframe, atom.Frame:
 		r := &Replaced{DefaultW: 300, DefaultH: 150, NoRatio: true}
-		if b.doc != nil && n.Atom != atom.Iframe {
+		if b.doc != nil && n.Embeds() != dom.EmbedsNone {
 			if f, ok := b.doc.Shapes[n]; ok {
 				r.shaped(f[0], f[1], f[2])
 			}
@@ -940,11 +950,7 @@ func (b *builder) replaced(n *dom.Node, s *style.Style) *Replaced {
 			}
 			return &Replaced{Control: t, DefaultW: 13, DefaultH: 13}
 		case "submit", "button", "reset":
-			l := n.Attr("value")
-			if !n.HasAttr("value") {
-				l = map[string]string{"submit": "Submit", "reset": "Reset"}[t]
-			}
-			return &Replaced{Control: "button", Label: l}
+			return nil // (as a <button> with its label in it)
 		case "image":
 			return &Replaced{URL: b.resolve(n.Attr("src"))}
 		case "range":

@@ -42,7 +42,7 @@ func (z *Zero) dropFocus() {
 		if dom.Inert(n) || !showsFor(n) {
 			return true
 		}
-		if n.Is(atom.Iframe) || n.Is(atom.Object) || n.Is(atom.Embed) || dom.IsPicker(n) || dom.PickerIn(n) != nil {
+		if n.IsFrame() || n.Is(atom.Object) || n.Is(atom.Embed) || dom.IsPicker(n) || dom.PickerIn(n) != nil {
 			return false
 		}
 		if ok, _ := focusable(n); !ok {

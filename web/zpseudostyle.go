@@ -69,11 +69,11 @@ func (cs *computedStyle) pseudoStyle() (*style.Style, *layout.Box) {
 	name, vt := strings.CutPrefix(cs.pseudo, "::")
 	if !vt {
 		s := c.GeneratedStyle(name)
-		if !slices.Contains(generatedNames[:], name) && name != "picker(select)" || name == "marker" || z.page == nil {
+		if !slices.Contains(generatedNames[:], name) && name != "picker(select)" && name != "details-content" || name == "marker" || z.page == nil {
 			return s, nil
 		}
-		if name == "picker(select)" {
-			if p := dom.Picker(cs.n); p != nil {
+		if name == "picker(select)" || name == "details-content" {
+			if p := dom.Inner(cs.n); p != nil {
 				return s, z.page.BoxOf(p)
 			}
 			return s, nil
@@ -119,7 +119,7 @@ func (cs *computedStyle) pseudoStyle() (*style.Style, *layout.Box) {
 func (cs *computedStyle) pseudoValue(prop string) string {
 	switch prop {
 	case "width", "height", "inline-size", "block-size", "min-width", "min-height", "margin-left", "margin-right", "top", "right", "bottom", "left":
-		if slices.Contains(generatedNames[:], cs.pseudo) || cs.pseudo == "picker(select)" {
+		if slices.Contains(generatedNames[:], cs.pseudo) || cs.pseudo == "picker(select)" || cs.pseudo == "details-content" {
 			cs.e.rect(cs.n) // (laid out)
 		}
 	}

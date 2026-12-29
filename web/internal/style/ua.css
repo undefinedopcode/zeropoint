@@ -24,6 +24,7 @@ address, blockquote, center, dialog, div, figure, figcaption, footer, form,
 header, hr, legend, listing, main, p, plaintext, pre, search, xmp,
 details, summary, article, aside, h1, h2, h3, h4, h5, h6, hgroup, nav, section,
 dir, dd, dl, dt, menu, ol, ul, fieldset, optgroup { display: block; }
+frameset, frame { display: block; }
 li { display: list-item; text-align: match-parent; }
 
 listing, p, plaintext, pre, xmp { margin-block: 1__qem; }
@@ -237,6 +238,8 @@ img:is([sizes="auto" i], [sizes^="auto," i]) { contain: size !important; contain
 details > summary:first-of-type { display: list-item; counter-increment: list-item 0; list-style: disclosure-closed inside; }
 details[open] > summary:first-of-type { list-style-type: disclosure-open; }
 summary { cursor: default; }
+details::details-content { display: block; }
+details:not([open])::details-content { content-visibility: hidden; }
 [popover] { position: fixed; inset: 0; width: fit-content; height: fit-content; margin: auto;
   border: solid; padding: 0.25em; overflow: auto; color: CanvasText; background-color: Canvas; }
 [popover]:not(:popover-open):not(dialog[open]) { display: none; }

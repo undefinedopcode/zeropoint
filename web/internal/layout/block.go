@@ -325,7 +325,7 @@ func edges(b *Box, cbW float32) {
 			b.B, b.P = tableGrid(b).outer, [4]float32{}
 		case b.coll != nil:
 			for i := range 4 {
-				b.B[i] = b.coll[i].Width / 2
+				b.B[i] = b.coll.b[i].Width / 2
 			}
 		}
 	}
@@ -337,7 +337,7 @@ func bfcRoot(b *Box, root bool) bool {
 	if root || b.Kind == Atomic || b.legend || orthogonal(b) {
 		return true
 	}
-	if n := b.Node; n != nil && (n.Is(atom.Button) || n.Is(atom.Fieldset)) && b.Pseudo == "" && !b.Anonymous {
+	if n := b.Node; n != nil && (dom.IsPushButton(n) || n.Is(atom.Fieldset)) && b.Pseudo == "" && !b.Anonymous {
 		return true
 	}
 	s := b.Style
@@ -363,7 +363,7 @@ func alignsBlock(b *Box) bool {
 	}
 	switch b.Style.Display.Kind {
 	case style.DisplayBlock, style.DisplayFlowRoot, style.DisplayListItem, style.DisplayInlineBlock:
-		return b.Kind != Inline && b.Kind != Text && b.Replaced == nil && !b.Anonymous && !b.Node.Is(atom.Button)
+		return b.Kind != Inline && b.Kind != Text && b.Replaced == nil && !b.Anonymous && !dom.IsPushButton(b.Node)
 	}
 	return false
 }
@@ -486,7 +486,7 @@ func (p *Page) Tried() (out map[*dom.Node]string) {
 // content instead of filling its containing block.
 func shrinks(b *Box) bool {
 	s := b.Style
-	if s.OutOfFlow() || isFloat(b) || b.Kind == Atomic || b.Node != nil && b.Node.Is(atom.Button) && b.Pseudo == "" && !b.Anonymous || b.legend {
+	if s.OutOfFlow() || isFloat(b) || b.Kind == Atomic || isButton(b) || b.legend {
 		return true // (a button's as wide as what's in it, whatever its display)
 	}
 	switch s.Display.Kind {
@@ -717,6 +717,10 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 		b.top, b.bottom = b.strut(0), b.strut(2)
 		b.selfCollapse = false
 		l.controlBaseline(b, ownH)
+	case isFrameset(b.Node) && !b.Anonymous && b.Pseudo == "":
+		contentH = l.frameset(b, w, ownH)
+		b.top, b.bottom = b.strut(0), b.strut(2)
+		b.selfCollapse = false
 	case isFlex(b) || isGrid(b):
 		contentH = l.flexGrid(b, w, ownH, pct, cbH)
 		if ratioH && s.OverflowY == "visible" && s.MinHeight.IsAuto() && !(isFlex(b) && flexColumn(b) && wraps(b)) &&
@@ -833,7 +837,7 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 	}
 	// A button's content is in its middle when the button is taller
 	// (Google's search button: a 24px icon in a 50px button).
-	if b.Node != nil && b.Node.Is(atom.Button) && b.Replaced == nil && !isFlex(b) && !isGrid(b) && !isTable(b) {
+	if isButton(b) && !isFlex(b) && !isGrid(b) && !isTable(b) {
 		if d := contentH - (l.contentBottom(b) - b.B[0] - b.P[0]); d > 0.5 {
 			shiftContent(b, d/2)
 		}
@@ -843,7 +847,7 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 		b.top, b.bottom = b.topAlone, b.strut(2)
 	}
 	// An inline-block's baseline is its last line's, unless it clips.
-	button := b.Node != nil && b.Node.Is(atom.Button) && b.Pseudo == "" && !b.Anonymous && b.Replaced == nil
+	button := isButton(b)
 	if b.Kind == Atomic && !button && (s.OverflowX != "visible" || s.OverflowY != "visible") && !isFlex(b) && !isGrid(b) && !isTable(b) {
 		b.LastBaseline, b.lineUp = -1, 0
 	}
@@ -883,6 +887,11 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 		l.remember(b, key)
 		b.B[0] += lead
 	}
+}
+
+// isButton says whether b is a push button's box.
+func isButton(b *Box) bool {
+	return b.Node != nil && b.Pseudo == "" && !b.Anonymous && b.Replaced == nil && dom.IsPushButton(b.Node)
 }
 
 // ratioHeight is the content height a box w wide has by its
@@ -976,19 +985,9 @@ func (b *Box) passBaselines() {
 			b.Baseline = c.Y + c.Baseline
 		}
 		if c.LastBaseline >= 0 {
-			before := float32(-1)
-			if b.LastBaseline >= 0 {
-				before = b.lineBase()
-			}
 			b.LastBaseline = c.Y + c.LastBaseline
 			switch b.lineUp = c.LastBaseline - c.lineBase(); {
 			case isFlex(c) || isGrid(c):
-			case isTable(c):
-				// (a table's lines don't count: what's before it, if anything)
-				b.lineUp = b.LastBaseline - before
-				if before < 0 {
-					b.lineUp = 1e6
-				}
 			case scrolls(c):
 				b.lineUp = c.LastBaseline - c.H
 			}

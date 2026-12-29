@@ -718,7 +718,7 @@ func (pt *painter) printControl(b *Box, x, y, w, h float32) {
 		}
 		tw, _ := pt.p.MeasureText(label, st)
 		tx := x
-		if r.Control == "button" || s.TextAlign == "center" {
+		if s.TextAlign == "center" {
 			tx = x + max(0, (w-tw)/2)
 		} else if s.TextAlign == "right" || s.TextAlign == "end" {
 			tx = x + max(0, w-tw)
@@ -741,9 +741,6 @@ func (pt *painter) printBox(b *Box) bool {
 		return false
 	}
 	st := zp.BoxStyle{Border: zp.RGB(118, 118, 118), BorderWidth: 1, Radius: [4]float32{3, 3, 3, 3}}
-	if r.Control == "button" && !pt.plainPrint(b) {
-		st.Fill = zp.RGB(239, 239, 239)
-	}
 	x, y, w, h := pt.snap(b.X, b.Y, b.W, b.H)
 	pt.p.Box(x+pt.dx, y+pt.dy, w, h, st)
 	pt.replaced(b)

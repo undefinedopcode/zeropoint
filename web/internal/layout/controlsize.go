@@ -51,8 +51,6 @@ func (l *Layout) controlSize(b *Box) (w, h float32) {
 	lh, em := m.lineHeight(s), s.Font.Size
 	fit := fieldSized(s)
 	switch r.Control {
-	case "button":
-		return l.labelWidth(b, r.Label), lh
 	case "select":
 		shown, all, _ := cut(r.Label, "\x00")
 		if fit && ListRows(b.Node) == 1 {

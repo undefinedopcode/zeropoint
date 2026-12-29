@@ -102,6 +102,9 @@ func (z *Zero) animTarget(n *dom.Node, pseudo string) *dom.Node {
 	if pseudo == "::picker(select)" {
 		return dom.Picker(n)
 	}
+	if pseudo == "::details-content" {
+		return dom.DetailsContent(n)
+	}
 	if slices.Contains(generatedNames[:], pseudo[2:]) {
 		if z.cur == nil {
 			return nil

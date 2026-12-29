@@ -46,10 +46,12 @@ func (z *Zero) setChecked(n *dom.Node, on bool) {
 func (z *Zero) setChain(old, n *dom.Node, s dom.State) {
 	in := map[*dom.Node]bool{}
 	for x := n; x != nil && x.Type == dom.ElementNode && !dom.IsPicker(x); x = dom.FlatParentElement(x) {
-		in[x] = true
+		if !dom.IsInner(x) {
+			in[x] = true
+		}
 	}
 	for x := old; x != nil && x.Type == dom.ElementNode; x = dom.FlatParentElement(x) {
-		if !in[x] && !dom.IsPicker(x) {
+		if !in[x] && !dom.IsInner(x) {
 			z.setState(x, s, false)
 		}
 	}

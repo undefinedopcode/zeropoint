@@ -957,6 +957,9 @@ func less(a, b *entry) bool {
 // pseudo-element), in cascade order, lowest first.
 // The entries are in a buffer the next call reuses: done with them first.
 func (st *Styler) matched(n *dom.Node, pseudo string) []entry {
+	if n.Pseudo != nil && pseudo != "" { // (one of its own)
+		return st.matched(n.Pseudo.Of, n.Pseudo.Name+"::"+pseudo)
+	}
 	if n.Pseudo != nil {
 		return st.matchedPseudo(n.Pseudo)
 	}
@@ -1258,6 +1261,10 @@ func (st *Styler) walk(n *dom.Node, parent *Style, parentEl *Computed, force boo
 			if st.pickered(n, sel) || (was^sel.State)&dom.BasePicker != 0 {
 				force = true // (what's in it is styled otherwise)
 			}
+		} else if dom.IsDetails(n) {
+			dom.SetDetailsContent(n)
+			dom.Inner(n).Dirty |= dom.StyleDirty // (its rules are the element's)
+			n.Dirty |= dom.ChildStyleDirty
 		}
 		// Unchanged custom properties keep their map: what inherits it
 		// then sees the same one (and its memo hits).
@@ -1298,7 +1305,7 @@ func (st *Styler) walk(n *dom.Node, parent *Style, parentEl *Computed, force boo
 		old = c
 	}
 	n.Dirty &^= dom.StyleDirty
-	if p := pickerOf(n); p != nil {
+	if p := dom.Inner(n); p != nil {
 		p.Dirty |= n.Dirty & dom.ChildStyleDirty // (marks go by the tree)
 	}
 	if n.Parent != nil && n.Parent.Type == dom.DocumentNode {
@@ -1406,7 +1413,7 @@ func (st *Styler) computeElement(n *dom.Node, parent *Style, parentEl *Computed)
 	if st.based(n, s) || n.State&dom.TopLeaving != 0 && !lingers(n, s) {
 		return st.computeElement(n, parent, parentEl)
 	}
-	if s.Display.Kind != DisplayNone && n.Pseudo == nil {
+	if s.Display.Kind != DisplayNone && (n.Pseudo == nil || dom.IsDetailsContent(n)) {
 		c.Before = st.pseudoStyle(n, "before", s)
 		c.After = st.pseudoStyle(n, "after", s)
 		if hasLetter(s) {
@@ -1944,7 +1951,7 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 	// (in the top layer: display: contents is a block)
 	if n != nil && s.Appearance != "none" && s.LineHeight.Kind != LineNormal {
 		// (with the browser's own look, its own height)
-		if n.Is(atom.Select) && !dom.ListBox(n) && n.State&dom.BaseSelect == 0 || !s.AuthorBox && isPushButton(n) {
+		if n.Is(atom.Select) && !dom.ListBox(n) && n.State&dom.BaseSelect == 0 || !s.AuthorBox && dom.IsPushButton(n) {
 			s.LineHeight = LineHeight{}
 		}
 	}
@@ -1958,6 +1965,9 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 		if s.Display.Kind == DisplayContents {
 			s.Display.Kind = DisplayBlock
 		}
+	}
+	if n != nil && pseudo == "" {
+		ownDisplay(n, s)
 	}
 	st.fixup(s, root || n != nil && n.State&dom.Fullscreen != 0 && s.Display.Kind == DisplayContents)
 	s.Grid = c.grid()
@@ -2524,19 +2534,6 @@ func (c *Computed) UsedDark() bool {
 func boxProp(name string) bool {
 	return strings.HasPrefix(name, "background") || strings.HasPrefix(name, "border-") &&
 		!strings.HasPrefix(name, "border-collapse") && !strings.HasPrefix(name, "border-spacing")
-}
-
-// isPushButton says whether n is a button: a <button>, or an <input> that
-// is one.
-func isPushButton(n *dom.Node) bool {
-	if n.Is(atom.Input) {
-		switch strings.ToLower(n.Attr("type")) {
-		case "submit", "reset", "button":
-			return true
-		}
-		return false
-	}
-	return n.Is(atom.Button)
 }
 
 // FramesFor are KeyframesFor's, ready to animate n.

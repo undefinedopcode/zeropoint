@@ -70,7 +70,7 @@ func (z *Zero) syncFrames(ts *text.System) {
 	}
 	keep := map[*dom.Node]bool{}
 	for i := 0; i < len(els); i++ {
-		if n := els[i]; !n.Is(atom.Iframe) && z.page.BoxOf(n) == nil {
+		if n := els[i]; !n.IsFrame() && z.page.BoxOf(n) == nil {
 			// (an <object> or <embed> that isn't shown isn't loaded)
 			els = slices.Delete(slices.Clone(els), i, i+1)
 			i--
@@ -345,7 +345,7 @@ func (z *Zero) newFrame(n *dom.Node, depth int) *zframe {
 func (z *Zero) frameSource(f *zframe) {
 	n := f.el
 	src := ""
-	if !n.Is(atom.Iframe) { // a PDF's <embed> or <object>
+	if !n.IsFrame() { // a PDF's <embed> or <object>
 		if s := n.EmbedURL(); s != "" {
 			if src = z.resolve(s); src == "" {
 				z.embedFails(n)
@@ -485,7 +485,7 @@ func (z *Zero) policies(d *zeroDoc) []*cspPolicy {
 func (z *Zero) frameOK(n *dom.Node, src string) bool {
 	d := z.cur
 	u, err := url.Parse(src)
-	if d == nil || err != nil || !n.Is(atom.Iframe) {
+	if d == nil || err != nil || !n.IsFrame() {
 		return true
 	}
 	ok, vs := checkCSP(z.policies(d), func(l []string) bool { return sourceMatches(l, u, d.url) }, "frame-src", src, "")
@@ -590,7 +590,7 @@ func (z *Zero) embedsComing() bool {
 // can't be had. It says whether n is one.
 func (z *Zero) embedFails(n *dom.Node) bool {
 	d := z.cur
-	if d == nil || n.Is(atom.Iframe) || n.Doc() != d.dom {
+	if d == nil || n.IsFrame() || n.Doc() != d.dom {
 		return false
 	}
 	if d.dom.Fallback == nil {
@@ -620,7 +620,7 @@ func (z *Zero) embedAnew(n *dom.Node) {
 // shows, which it's as big as unless the page says.
 func (z *Zero) frameShape(f *zframe) {
 	d, c := z.cur, f.child.cur
-	if d == nil || f.el.Is(atom.Iframe) || f.el.Doc() != d.dom {
+	if d == nil || f.el.IsFrame() || f.el.Doc() != d.dom {
 		return
 	}
 	var shape [3]float32

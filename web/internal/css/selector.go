@@ -297,7 +297,20 @@ func knownPseudoElement(name string) bool {
 		"view-transition-group-children":
 		return true
 	}
+	if in, ok := strings.CutPrefix(name, "details-content::"); ok {
+		return nestedPseudo(in)
+	}
 	return strings.HasPrefix(name, "-webkit-")
+}
+
+// nestedPseudo says pseudo-element name may be one of a
+// ::details-content.
+func nestedPseudo(name string) bool {
+	switch name {
+	case "before", "after", "first-line", "first-letter", "marker", "details-content":
+		return true
+	}
+	return false
 }
 
 // undeclaredPrefixes finds namespace prefixes in ts: false if one is
@@ -484,6 +497,14 @@ func parseComplex(ts []Token, relative bool, parent []*Complex) (*Complex, error
 				}
 				c.PartState = &list[0].Compounds[0]
 				p.i = len(p.ts)
+			}
+			if r := p.ts[p.i:]; pseudo == "details-content" && len(r) > 1 && r[0].Kind == Colon && r[1].Kind == Colon {
+				// It has pseudo-elements of its own.
+				_, in, err := p.compound()
+				if err != nil || p.pseudoFn || !nestedPseudo(in) {
+					return nil, errSel
+				}
+				c.Pseudo += "::" + in
 			}
 			if p.i < len(p.ts) {
 				// Only pseudo-classes may follow a pseudo-element; we
@@ -926,7 +947,7 @@ func (c *Complex) specificity() Specificity {
 		}
 	}
 	if c.Pseudo != "" && (!c.PT.Any || len(c.PT.Classes) > 0) {
-		sp[2]++
+		sp[2] += 1 + strings.Count(c.Pseudo, "::")
 	}
 	if c.PT.Only {
 		sp[1]++

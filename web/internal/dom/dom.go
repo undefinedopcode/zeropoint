@@ -126,8 +126,9 @@ type Node struct {
 	// (select.go).
 	opt optBits
 	sel *selectInfo
-	// picker is a <select>'s ::picker(select) (picker.go).
-	picker *Node
+	// inner is a <select>'s ::picker(select), or a <details>'
+	// ::details-content (inner.go).
+	inner *Node
 	// AutoW is an <img sizes=auto>'s width in the layout, once AutoLaid.
 	AutoW    float32
 	AutoLaid bool
@@ -803,7 +804,7 @@ func (n *Node) ClearBoxes(f func(*Node)) {
 		}
 		x.Dirty &^= BoxDirty
 		f(x)
-		if p := x.picker; p != nil && p.Dirty&BoxDirty != 0 {
+		if p := x.inner; p != nil && p.Dirty&BoxDirty != 0 {
 			p.Dirty &^= BoxDirty
 			f(p)
 		}
@@ -933,7 +934,12 @@ func (n *Node) Framed() bool {
 	if n.Type != ElementNode || n.Namespace != "" {
 		return false
 	}
-	return n.Is(atom.Iframe) || n.Embeds() == EmbedsFrame
+	return n.IsFrame() || n.Embeds() == EmbedsFrame
+}
+
+// IsFrame says whether n is an <iframe>, or a frameset's <frame>.
+func (n *Node) IsFrame() bool {
+	return n != nil && n.Type == ElementNode && n.Namespace == "" && (n.Is(atom.Iframe) || n.Is(atom.Frame))
 }
 
 // Embedded is what an <object> or <embed> shows.
@@ -1324,8 +1330,8 @@ func (n *Node) ClearLayout() {
 		}
 		below := x.Dirty&ChildLayoutDirty != 0
 		x.Dirty &^= LayoutDirty | ChildLayoutDirty
-		if x.picker != nil {
-			x.picker.Dirty &^= LayoutDirty | ChildLayoutDirty
+		if x.inner != nil {
+			x.inner.Dirty &^= LayoutDirty | ChildLayoutDirty
 		}
 		return below
 	})
