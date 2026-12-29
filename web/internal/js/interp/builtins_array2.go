@@ -105,12 +105,13 @@ func (rt *Runtime) arraySpeciesIntact(o *object.Object) bool {
 			return false
 		}
 	}
-	p, ok := rt.ArrayProto.GetOwnProperty(rt.atoms.constructor)
-	if !ok || p.IsAccessor() || fnOfValue(p.Value) != rt.arrayCtor {
+	c, _ := rt.arrayICs[0].Get(rt.ArrayProto, rt.atoms.constructor)
+	if fnOfValue(c) != rt.arrayCtor {
 		return false
 	}
-	s, ok := rt.arrayCtor.GetOwnProperty(rt.sym.species.Atom())
-	return ok && s.IsAccessor() && fnOfValue(s.Getter) == rt.speciesGetter
+	s, _ := rt.arrayICs[1].Get(&rt.arrayCtor.Object, rt.sym.species.Atom())
+	a := object.AccessorOf(s)
+	return a != nil && a.Proxy == nil && fnOfValue(a.Get) == rt.speciesGetter
 }
 
 // isConcatSpreadable is IsConcatSpreadable(v).
@@ -119,9 +120,12 @@ func (rt *Runtime) isConcatSpreadable(v value.Value) (bool, *Throw) {
 	if o == nil {
 		return false, nil
 	}
-	s, th := rt.getProp(v, o, rt.sym.isConcatSpreadable.Atom())
-	if th != nil {
-		return false, th
+	s, _ := rt.arrayICs[2].Get(o, rt.sym.isConcatSpreadable.Atom())
+	if object.AccessorOf(s) != nil {
+		var th *Throw
+		if s, th = rt.getProp(v, o, rt.sym.isConcatSpreadable.Atom()); th != nil {
+			return false, th
+		}
 	}
 	if !s.IsUndefined() {
 		return truthy(s), nil

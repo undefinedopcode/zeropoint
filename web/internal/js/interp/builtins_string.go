@@ -590,6 +590,10 @@ func (rt *Runtime) setupString() {
 			}
 			return rt.NewArray(out).Value(), nil
 		}
+		if s.IsLatin1() && sep.IsLatin1() {
+			n := strings.Count(s.Latin1(), sep.Latin1()) + 1
+			out = make([]value.Value, 0, min(uint64(n), uint64(lim)))
+		}
 		p := 0
 		for {
 			q := indexOf(s, sep, p)

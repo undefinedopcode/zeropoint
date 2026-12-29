@@ -202,24 +202,16 @@ func (t *typedArray) put(i int, v value.Value) {
 	t.store(i, v.Float64())
 }
 
-var bigMod64 = new(big.Int).Lsh(bigOne, 64)
-
 func loadBig(k taKind, p []byte, little bool) value.Value {
 	u := order(little).Uint64(p)
 	if k == taBigInt64 {
-		return value.NewBigInt(big.NewInt(int64(u)))
+		return value.BigFromInt64(int64(u))
 	}
-	return value.NewBigInt(new(big.Int).SetUint64(u))
+	return value.BigFromUint64(u)
 }
 
 func storeBig(p []byte, b *big.Int, little bool) {
-	var u uint64
-	if b.IsInt64() {
-		u = uint64(b.Int64())
-	} else {
-		u = new(big.Int).Mod(b, bigMod64).Uint64()
-	}
-	order(little).PutUint64(p, u)
+	order(little).PutUint64(p, bigLow64(b))
 }
 
 // taConvert is a value converted for a typed array of kind k: ToBigInt
@@ -229,6 +221,9 @@ func (rt *Runtime) taConvert(k taKind, v value.Value) (value.Value, *Throw) {
 		b, th := rt.ToBigInt(v)
 		if th != nil {
 			return value.Undefined, th
+		}
+		if value.BigIntOf(v) == b {
+			return v, nil
 		}
 		return value.NewBigInt(b), nil
 	}

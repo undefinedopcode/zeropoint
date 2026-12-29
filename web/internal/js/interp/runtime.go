@@ -283,7 +283,8 @@ type realmState struct {
 	iterResultShape                              *object.Shape
 	chars                                        *[256]*atom.String // (char)
 	argShapes                                    [2]*object.Shape
-	throwerSlot                                  value.Value // (the strict ones' callee)
+	arrayICs                                     [3]object.IC // (Array.prototype.constructor, Array[@@species], @@isConcatSpreadable)
+	throwerSlot                                  value.Value  // (the strict ones' callee)
 	arrayIterProto                               *object.Object
 	arrayIterNext, arrayValues                   *Function
 	fnShape, ctorShape, protoShape, argsShape    *object.Shape
