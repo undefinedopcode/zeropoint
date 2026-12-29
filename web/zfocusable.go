@@ -12,7 +12,9 @@ import (
 // can't have the focus.
 func showsFor(n *dom.Node) bool {
 	if n.Is(atom.Area) {
-		n = n.Parent.ParentElement() // (never drawn itself)
+		if n = n.AreaImage(); n == nil { // (never drawn itself)
+			return false
+		}
 	}
 	for x := n; x != nil; x = dom.FlatParentElement(x) {
 		c := style.Of(x)
@@ -207,6 +209,8 @@ func (z *Zero) framesFocused() {
 		p.frameFocus = f
 		if p.focusEl != nil {
 			p.setFocus(nil, false)
+		} else if e := p.scriptsOn(); e != nil {
+			e.interestFocus(nil)
 		}
 	}
 }

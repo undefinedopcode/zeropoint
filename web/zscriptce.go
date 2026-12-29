@@ -87,6 +87,9 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 		e.fsRemoved(n)
 		e.lockRemoved()
 		e.popRemoved(n)
+		if e.interests > 0 {
+			e.interested("gone", nil, nil)
+		}
 		if e.z.focusEl != nil && !e.moving && n.Type == dom.ElementNode && e.d == e.z.cur {
 			prev := from.LastChild
 			if x := d.RemovedNext; x != nil {
@@ -131,7 +134,7 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 			}
 			e.d.autoNot[n] = true // (it counts as it comes to the page)
 		}
-		if (name == "popovertarget" || name == "commandfor") && e.popSaid != nil {
+		if (name == "popovertarget" || name == "commandfor" || name == "interestfor") && e.popSaid != nil {
 			e.guard("a button's target", func() error {
 				_, err := e.popSaid(js.Undefined, e.wrap(n), js.Str(name))
 				return err

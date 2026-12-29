@@ -6,7 +6,9 @@ import (
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/internal/icon"
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
+	"golang.org/x/net/html/atom"
 )
 
 // border-shape: a box's border goes along a shape, or is what's between
@@ -23,6 +25,7 @@ type ring struct {
 type shapeLine struct {
 	segs    []icon.Seg
 	evenOdd bool
+	round   bool        // its corners are, drawn wide
 	ell     *[4]float32 // a circle's or ellipse's middle and radii
 }
 
@@ -143,8 +146,12 @@ func (l shapeLine) cover(cv *icon.Canvas, by float32, m icon.Affine) []float32 {
 		return cov
 	}
 	// (The line's drawn by itself, to have its coverage.)
+	join := icon.JoinMiter
+	if l.round {
+		join = icon.JoinRound
+	}
 	tmp := icon.NewCanvas(cv.W, cv.H)
-	tmp.Stroke(l.segs, m, icon.StrokeStyle{Width: 2 * math.Abs(float64(by)), Cap: icon.CapButt, Join: icon.JoinMiter, MiterLimit: l.miter()},
+	tmp.Stroke(l.segs, m, icon.StrokeStyle{Width: 2 * math.Abs(float64(by)), Cap: icon.CapButt, Join: join, MiterLimit: l.miter()},
 		icon.Paint{Color: icon.RGBA{R: 1, G: 1, B: 1, A: 1}})
 	pix := tmp.Bytes()
 	for i := range cov {
@@ -387,3 +394,52 @@ type ringClip struct {
 
 func (c *ringClip) has(x, y float32) bool { return c.l.has(x-c.x, y-c.y, c.by) }
 func (c *ringClip) done()                 { c.end() }
+
+// areaFocus draws the focus ring of the area of image b's map that has it.
+func (pt *painter) areaFocus(b *Box) {
+	m := b.Node.ImageMap()
+	if m == nil {
+		return
+	}
+	var on *dom.Node
+	m.Walk(func(a *dom.Node) bool {
+		if a.State&dom.FocusVisible != 0 && a.Is(atom.Area) {
+			on = a
+		}
+		return on == nil
+	})
+	if on == nil {
+		return
+	}
+	k := float64(b.Style.EffectiveZoom())
+	kind, c := on.AreaShape()
+	var path string
+	switch {
+	case kind == "default":
+		path = fmt.Sprintf("M0 0H%fV%fH0Z", b.W, b.H)
+	case c == nil:
+		return
+	case kind == "circle":
+		x, y, r := c[0]*k, c[1]*k, c[2]*k
+		path = fmt.Sprintf("M%f %fa%f %[3]f 0 0 1 %f 0a%[3]f %[3]f 0 0 1 %[5]f 0Z", x-r, y, r, 2*r, -2*r)
+	case kind == "rect":
+		path = fmt.Sprintf("M%f %fH%fV%fH%fZ", c[0]*k, c[1]*k, c[2]*k, c[3]*k, c[0]*k)
+	default:
+		for i := 0; i < len(c); i += 2 {
+			path += fmt.Sprintf("%c%f %f", "ML"[min(i, 1)], c[i]*k, c[i+1]*k)
+		}
+		path += "Z"
+	}
+	segs, err := icon.ParsePath(path)
+	if err != nil {
+		return
+	}
+	col := style.Color{R: 0.0627, G: 0.0627, B: 0.0627, A: 1}
+	if s := style.Of(on); s != nil && s.Outline.Color.A > 0 {
+		col = s.Outline.Color
+	}
+	l := shapeLine{segs: segs, round: true}
+	pt.pushClip(b.X, b.Y, b.W, b.H)
+	pt.ringBand(b.X, b.Y, l, 1.5, l, -1.5, col)
+	pt.popClip()
+}

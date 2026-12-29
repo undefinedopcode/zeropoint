@@ -3,6 +3,7 @@ package layout
 import (
 	"cmp"
 	"fmt"
+	"golang.org/x/net/html/atom"
 	"math"
 	"os"
 	"slices"
@@ -115,6 +116,7 @@ type hitState struct {
 	vx, vy float32
 	node   *dom.Node
 	box    *Box
+	at     [2]float32 // (where in its rectangle)
 	// texts asks for the text fragments near the point, in frags; all
 	// for every one in the page, wherever it is.
 	texts, all bool
@@ -352,6 +354,12 @@ func (pg *Page) At(x, y, sy float32) (*dom.Node, *Box, *Bar) {
 		// browsers, which send clicks there to <html>)
 		return pg.Root.Node, pg.Root, h.bar
 	}
+	if n := h.node; n != nil && h.box != nil && h.box.Node == n && n.Is(atom.Img) && n.HasAttr("usemap") {
+		k := float64(h.box.Style.EffectiveZoom())
+		if a := n.AreaAt(float64(h.at[0])/k, float64(h.at[1])/k); a != nil {
+			return a, h.box, h.bar
+		}
+	}
 	return h.node, h.box, h.bar
 }
 
@@ -471,7 +479,7 @@ func (pt *painter) record(x, y, w, h float32, n *dom.Node, b *Box) {
 	if len(pt.hclips) > 0 && !pt.hclips[len(pt.hclips)-1].has(pt.hit.x, pt.hit.y) {
 		return
 	}
-	pt.hit.node, pt.hit.box = n, b
+	pt.hit.node, pt.hit.box, pt.hit.at = n, b, [2]float32{hx - x, hy - y}
 	pt.hit.bar = nil
 	if pt.hit.every {
 		pt.hit.stack = append(pt.hit.stack, n)
@@ -1379,6 +1387,9 @@ func (pt *painter) own(b *Box) {
 	}
 	if !plain {
 		pt.shadows(x, y, w, h, b, true)
+	}
+	if b.Node != nil && !b.Anonymous && b.Node.Is(atom.Img) && b.Node.HasAttr("usemap") {
+		pt.areaFocus(b)
 	}
 	if b.Style.Outlined() && pt.tail == nil {
 		rects := [][4]float32{{x, y, w, h}}

@@ -239,6 +239,17 @@ func (z *Zero) downloadLink(u *url.URL, name string) {
 	}()
 }
 
+// noDownloads says whether z is in a frame sandboxed without
+// allow-downloads.
+func (z *Zero) noDownloads() bool {
+	for ; z != nil && z.host != nil; z = z.host.parent {
+		if z.sandboxed("allow-downloads") {
+			return true
+		}
+	}
+	return false
+}
+
 // linkDownload is a link's download attribute (whether it has one, and
 // its value), if the link last found is to link.
 func (z *Zero) linkDownload(link string) (string, bool) {

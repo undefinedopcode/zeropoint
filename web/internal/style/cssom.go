@@ -553,7 +553,7 @@ func (b *Block) shorthand(name string, lh []string, exact bool) (string, bool) {
 		return ColumnsText(vals[0], vals[1], vals[2]), vals[3] == "auto"
 	case "marker":
 		return vals[0], vals[0] == vals[1] && vals[1] == vals[2]
-	case "gap", "overflow", "overscroll-behavior", "place-content", "place-items", "place-self":
+	case "gap", "overflow", "overscroll-behavior", "interest-delay", "place-content", "place-items", "place-self":
 		if vals[0] == vals[1] {
 			return vals[0], true
 		}

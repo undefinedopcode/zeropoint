@@ -192,6 +192,10 @@ const (
 	// TopLeaving is what's no longer to be in the top layer, but still
 	// is: its overlay transitions. (Styling takes it from what doesn't.)
 	TopLeaving
+	// InterestSource and InterestTarget are what has interestfor and is
+	// being pointed at (or has the focus), and what that shows.
+	InterestSource
+	InterestTarget
 )
 
 // InTop are the states of what's in the top layer.
@@ -349,6 +353,8 @@ type Document struct {
 	// Autofocus and Inerts: there have been elements with the autofocus
 	// attribute, or with inert.
 	Autofocus, Inerts bool
+	// Interests: there have been elements with interestfor.
+	Interests bool
 	// Script is the script engine's record for the document (the
 	// window it's of, or that made it); dom doesn't look inside, but
 	// gives it to a node that leaves for another document before the

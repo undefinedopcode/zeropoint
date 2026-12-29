@@ -304,17 +304,26 @@ func (z *Zero) tabOrder() []*dom.Node {
 		if x.Type != dom.ElementNode {
 			return true
 		}
-		if c := style.Of(x); c != nil && c.Display.Kind == style.DisplayNone {
+		at := x
+		if x.Is(atom.Area) && x.IsLink() {
+			if at = x.AreaImage(); at == nil {
+				return true
+			}
+		}
+		if c := style.Of(at); c != nil && c.Display.Kind == style.DisplayNone {
 			return false
 		}
 		ok, i := focusable(x)
+		if f := z.frames[x]; f != nil && f.child != nil && !ok {
+			ok, i = true, 0 // (Tab goes into it)
+		}
 		if !ok || i < 0 {
 			return true
 		}
-		if c := style.Of(x); c == nil || c.Visibility != "visible" && c.Visibility != "" {
+		if c := style.Of(at); c == nil || c.Visibility != "visible" && c.Visibility != "" {
 			return true
 		}
-		if _, laid := z.page.PlaceOf(x); !laid {
+		if _, laid := z.page.PlaceOf(at); !laid {
 			return true
 		}
 		if i > 0 {
@@ -334,23 +343,97 @@ func (z *Zero) tabOrder() []*dom.Node {
 	for _, e := range append(pos, zero...) {
 		out = append(out, e.n)
 	}
-	return out
+	return z.popoversTabbed(out)
+}
+
+// popoversTabbed is order with what's in each popover that something
+// showed right after that.
+func (z *Zero) popoversTabbed(order []*dom.Node) []*dom.Node {
+	e := z.scriptsOn()
+	if e == nil || len(e.pop.source) == 0 {
+		return order
+	}
+	in := map[*dom.Node][]*dom.Node{} // by what showed the popover it's in
+	var out []*dom.Node
+	listed := map[*dom.Node]bool{}
+	for _, n := range order {
+		listed[n] = true
+	}
+	for _, n := range order {
+		var by *dom.Node
+		for x := n; x != nil && by == nil; x = dom.FlatParentElement(x) {
+			if s := e.implicitAnchor(x); s != nil && listed[s] && !flatIn(x, s) {
+				by = s
+			}
+		}
+		if by != nil {
+			in[by] = append(in[by], n)
+		} else {
+			out = append(out, n)
+		}
+	}
+	if len(in) == 0 {
+		return order
+	}
+	all := make([]*dom.Node, 0, len(order))
+	var add func(n *dom.Node)
+	add = func(n *dom.Node) {
+		all = append(all, n)
+		next := in[n]
+		delete(in, n)
+		for _, x := range next {
+			add(x)
+		}
+	}
+	for _, n := range out {
+		add(n)
+	}
+	if len(in) > 0 {
+		return order // (two popovers that show each other)
+	}
+	return all
 }
 
 // tab moves the focus to the next (or previous) element in tab order;
 // it reports false when it would leave the page (past either end).
-func (z *Zero) tab(back bool) bool {
+func (z *Zero) tab(back bool) bool { return z.tabOn(z.focusEl, back) }
+
+// tabInto is tab for a frame Tab goes into: to its first or last stop. It
+// has the focus itself if it has none.
+func (z *Zero) tabInto(f *zframe, back bool) {
+	z.frameFocus = f
+	z.setFocus(nil, false)
+	z.reveal(f.el)
+	if e := z.scriptsOn(); e != nil {
+		e.interestFocus(nil)
+	}
+	f.child.target.from = nil
+	f.child.setFocus(nil, false)
+	f.child.tab(back)
+}
+
+// tabOut goes on from frame f, past its last stop (or its first).
+func (z *Zero) tabOut(f *zframe, back bool) bool {
+	z.frameFocus = nil
+	return z.tabOn(f.el, back)
+}
+
+// tabOn is tab from element from (nil: where it was left).
+func (z *Zero) tabOn(from *dom.Node, back bool) bool {
 	order := z.tabOrder()
 	if len(order) == 0 {
 		return false
 	}
 	at := -1
 	for i, n := range order {
-		if n == z.focusEl {
+		if n == from {
 			at = i
 		}
 	}
 	if at < 0 {
+		if from != nil {
+			z.target.from = from
+		}
 		at = z.tabFrom(order, back)
 	}
 	switch {
@@ -362,6 +445,10 @@ func (z *Zero) tab(back bool) bool {
 	if at < 0 || at >= len(order) {
 		z.setFocus(nil, false)
 		return false
+	}
+	if f := z.frames[order[at]]; f != nil && f.child != nil {
+		z.tabInto(f, back)
+		return true
 	}
 	z.setFocus(order[at], true)
 	z.reveal(order[at])

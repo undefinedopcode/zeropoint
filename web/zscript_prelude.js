@@ -4200,6 +4200,7 @@
     }
     function cwDrop(w) { groups.forEach(function (gr) { var i = gr.indexOf(w); if (i >= 0) gr.splice(i, 1); }); groups = groups.filter(function (gr) { return gr.length; }); }
     host.closeHook(function () {
+      if (having.length) { having.slice().reverse().forEach(function (a) { loseInterest(a, false); }); return true; }
       noteActs(); cwLive();
       var did = false;
       if (!groups.length) { // (a dialog whose open attribute was just said)
@@ -4274,11 +4275,18 @@
           hideUntil(l, el, fire);
         });
         if (!showing(el)) return;
+        var type = popType(el);
         hiding.add(el);
         try {
           if (fire) el.dispatchEvent(toggleEvent("beforetoggle", "open", "closed", false, source));
         } finally { hiding.delete(el); }
         if (!showing(el)) return;
+        var it = having.find(function (a) { return a.target === el; });
+        if (it) {
+          forget(it);
+          if (fire && popType(el) === type && interestIn(it.inv) === el) interestEvent("loseinterest", it, false);
+          if (!showing(el)) return;
+        }
         drop(el);
         unwatch(el);
         var had = before.get(el);
@@ -4288,7 +4296,8 @@
         if (fire) queueToggle(el, "open", "closed", source);
         if (popType(el) === null) pendingToggle.delete(el); // (the next isn't one with it)
         if (focusPrev && had && over(focused(), el) && typeof had.focus === "function") {
-          if (had === g.document.body) focused().blur(); else had.focus({ preventScroll: true });
+          quiet++; // (it doesn't show what it's interested in again)
+          try { if (had === g.document.body) focused().blur(); else had.focus({ preventScroll: true }); } finally { quiet--; }
         }
       } finally { busy--; }
     }
@@ -4333,7 +4342,10 @@
     // that one's tree, or a tree that's in (null: neither); undefined if
     // none was given
     // (saying the attribute again takes it back)
-    host.popSaid(function (b, name) { (name === "commandfor" ? explicitCmdFor : explicitTarget).delete(b); });
+    host.popSaid(function (b, name) {
+      (name === "commandfor" ? explicitCmdFor : name === "interestfor" ? explicitInterest : explicitTarget).delete(b);
+      if (name === "interestfor") uninterest(function (a) { return a.inv === b; });
+    });
     function givenTarget(b, m, attr) {
       var t = m.get(b);
       if (!t) return undefined;
@@ -4562,6 +4574,110 @@
       if (on && a !== "show") hide(t, true, true, b);
       else if (!on && a !== "hide" && t.isConnected) show(t, b, "showPopover");
       return true;
+    });
+    // ---- interestfor: what the pointer or the focus is on for a while
+    // (interest-delay) has interest in its target, till both have been left
+    // for a while. A popover's shown for as long.
+    var explicitInterest = new WeakMap(), having = [], coming = [], quiet = 0;
+    function mayInterest(b) { // a button, or a link
+      if (b.nodeType !== 1 || !b.hasAttribute("interestfor")) return false;
+      if (b instanceof g.HTMLButtonElement) return !b.matches(":disabled");
+      return b.matches(":any-link") && (b instanceof g.HTMLAnchorElement || b instanceof g.HTMLAreaElement || b instanceof g.SVGAElement);
+    }
+    function interestForOf(b) {
+      var t = givenTarget(b, explicitInterest, "interestfor");
+      if (t !== undefined) return t;
+      if (!b.hasAttribute("interestfor")) return null;
+      var r = b.getRootNode(), id = b.getAttribute("interestfor");
+      return r && typeof r.getElementById === "function" ? r.getElementById(id) : null;
+    }
+    // interestIn is what b can have interest in now.
+    function interestIn(b) { var t = mayInterest(b) && b.isConnected ? interestForOf(b) : null; return t && t.isConnected ? t : null; }
+    ["HTMLButtonElement", "HTMLAnchorElement", "HTMLAreaElement", "SVGAElement"].forEach(function (c) {
+      if (!g[c]) return;
+      Object.defineProperty(g[c].prototype, "interestForElement", { configurable: true, enumerable: true,
+        get: function () { return interestForOf(this); },
+        set: function (v) {
+          if (v === null || v === undefined) { explicitInterest.delete(this); this.removeAttribute("interestfor"); return; }
+          if (!(v instanceof g.Element)) throw new TypeError("Failed to set the 'interestForElement' property on '" + c + "': Failed to convert value to 'Element'.");
+          this.setAttribute("interestfor", ""); explicitInterest.set(this, new WeakRef(v));
+        } });
+    });
+    function interestDelay(b, end) { // in ms
+      var v = g.getComputedStyle(b).getPropertyValue(end ? "interest-delay-end" : "interest-delay-start"), n = parseFloat(v);
+      return n >= 0 ? n * 1000 : end ? 150 : 250;
+    }
+    function after(ms, f) { if (ms > 0) return g.setTimeout(f, ms); f(); return 0; }
+    function interestEvent(type, a, may) {
+      return host.fireTrusted(a.target, new g.InterestEvent(type, { source: a.inv, cancelable: may, composed: true }));
+    }
+    function forget(a) {
+      g.clearTimeout(a.t);
+      var i = having.indexOf(a);
+      if (i >= 0) { having.splice(i, 1); host.interestSet(a.inv, a.target, false); }
+    }
+    // uninterest forgets those that are which, telling nobody.
+    function uninterest(which) {
+      having.filter(which).forEach(forget);
+      coming = coming.filter(function (a) { if (which(a)) { g.clearTimeout(a.t); return false; } return true; });
+    }
+    function gainInterest(a) {
+      coming = coming.filter(function (b) { return b !== a; });
+      if (interestIn(a.inv) !== a.target) return;
+      having.filter(function (b) { return b.target === a.target; }).forEach(function (b) { loseInterest(b, true); forget(b); });
+      if (!interestEvent("interest", a, true) || interestIn(a.inv) !== a.target) return;
+      if (having.some(function (b) { return b.target === a.target; })) return; // (a handler's doing)
+      having.push(a);
+      host.interestSet(a.inv, a.target, true);
+      if (popType(a.target) !== null && !showing(a.target)) {
+        try { show(a.target, a.inv, "showPopover"); } catch (e) { }
+        a.shown = showing(a.target);
+      }
+    }
+    // loseInterest: may says whether a handler can have it stay.
+    function loseInterest(a, may) {
+      g.clearTimeout(a.t);
+      a.t = 0;
+      if (having.indexOf(a) < 0) return;
+      if (interestIn(a.inv) !== a.target) { forget(a); return; }
+      if (!interestEvent("loseinterest", a, may) && may || having.indexOf(a) < 0) return;
+      forget(a);
+      if (a.shown && showing(a.target)) hide(a.target, true, true, a.inv);
+    }
+    // around is el and what it's in, and what shows what that's in.
+    function around(el) {
+      for (var out = [], n = el; n; ) {
+        if (n.nodeType === 1 && out.indexOf(n) < 0) {
+          out.push(n);
+          having.forEach(function (a) { if (a.target === n && out.indexOf(a.inv) < 0) out = out.concat(around(a.inv)); });
+        }
+        var p = n.assignedSlot || n.parentNode;
+        n = p && p.nodeType === 11 && p.host ? p.host : p;
+      }
+      return out;
+    }
+    host.interestHook(function (kind, old, el) {
+      if (kind === "gone") { uninterest(function (a) { return !a.inv.isConnected || !a.target.isConnected; }); return; }
+      var to = around(el), was = having.length ? around(old) : [];
+      coming = coming.filter(function (a) {
+        if (a.kind !== kind || to.indexOf(a.inv) >= 0) return true;
+        g.clearTimeout(a.t);
+        return false;
+      });
+      having.slice().reverse().forEach(function (a) {
+        if (to.indexOf(a.inv) >= 0 || to.indexOf(a.target) >= 0) { g.clearTimeout(a.t); a.t = 0; }
+        else if (!a.t && (was.indexOf(a.inv) >= 0 || was.indexOf(a.target) >= 0)) a.t = after(interestDelay(a.inv, true), function () { loseInterest(a, true); });
+      });
+      if (quiet) return;
+      for (var n = el; n && !mayInterest(n); ) {
+        var p = n.assignedSlot || n.parentNode;
+        n = p && p.nodeType === 11 && p.host ? p.host : p;
+      }
+      var t = n && interestIn(n);
+      if (!t || having.concat(coming).some(function (a) { return a.inv === n; })) return;
+      var a = { inv: n, target: t, kind: kind, t: 0, shown: false };
+      coming.push(a);
+      a.t = after(interestDelay(n, false), function () { a.t = 0; gainInterest(a); });
     });
     // light dismiss: a click (pressed and let go in the same one, or none)
     // hides the popovers over the one it's in, or whose invoker it's on,

@@ -193,6 +193,7 @@ select:-zp-base-select:not(:-zp-list-box):enabled:active { background-color: col
 select:-zp-base-select:disabled { color: color-mix(in oklab, currentColor 50%, transparent); cursor: not-allowed; }
 select::picker-icon { display: block; content: none; margin-inline-start: auto; }
 select:-zp-base-select::picker-icon { content: counter(fake-counter-name, disclosure-open); }
+button[interestfor] { user-select: none; }
 select::picker(select) { -webkit-user-modify: read-only !important; box-sizing: border-box; position: fixed; width: fit-content; height: fit-content;
   max-block-size: stretch; min-inline-size: anchor-size(self-inline); margin: 0; padding: 0; inset: auto; overflow: auto;
   border: 1px solid; color: CanvasText; background-color: Canvas; position-area: self-end span-self-end;

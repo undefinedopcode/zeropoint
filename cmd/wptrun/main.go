@@ -898,7 +898,7 @@ func runOne(ts *text.System, fetch web.Fetcher, u string, isLong bool) Result {
 	var mu sync.Mutex
 	var errs []string
 	// (WebRTC's peers on loopback: the tests' are this machine's)
-	o := web.ZeroOptions{Fetcher: reportFetcher{Fetcher: fetch}, Scripts: true, Autoplay: true, RTCLoopbackOnly: true, PictureInPicture: func(*web.PiP) {}}
+	o := web.ZeroOptions{Fetcher: reportFetcher{Fetcher: fetch}, Scripts: true, Autoplay: true, RTCLoopbackOnly: true, Download: savedAt, PictureInPicture: func(*web.PiP) {}}
 	input := &testInput{}
 	if *driver {
 		perms, authn := &testPerms{m: map[string]string{}}, &testAuthn{}
@@ -1113,4 +1113,24 @@ func compare(name string, results []Result) {
 		}
 		fmt.Println("  broke:", b)
 	}
+}
+
+// savedAt is where a test's download goes: a file of its own, taken away
+// when it's done with.
+func savedAt(d *web.Download) string {
+	f, err := os.CreateTemp("", "wptrun-download-")
+	if err != nil {
+		return ""
+	}
+	f.Close()
+	go func() {
+		for end := time.Now().Add(time.Minute); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+			if done, _ := d.State(); done {
+				break
+			}
+		}
+		d.Cancel()
+		os.Remove(f.Name())
+	}()
+	return f.Name()
 }

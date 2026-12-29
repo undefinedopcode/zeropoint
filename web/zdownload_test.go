@@ -1,10 +1,12 @@
 package web
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -118,6 +120,42 @@ func TestDownloads(t *testing.T) {
 	stayed()
 	if es, _ := os.ReadDir(dir); len(es) != 4 {
 		t.Errorf("%d files (a .part left?)", len(es))
+	}
+}
+
+// A frame's downloads are the app's too, unless it's sandboxed; what an
+// <object> can't show is none.
+func TestFrameDownloads(t *testing.T) {
+	var mu sync.Mutex
+	var got []string
+	zip := http.Header{"Content-Type": {"application/zip"}}
+	s := &site{pages: map[string]string{
+		"https://e.com/": `<!doctype html><body><iframe id=a src=a.html></iframe><iframe id=b src=b.html sandbox="allow-scripts allow-same-origin"></iframe>
+			<iframe src=c.zip></iframe><iframe src=d.zip sandbox></iframe><object data=o.zip></object>`,
+		"https://e.com/a.html": `<a id=l download=a.txt href="data:text/plain,a">a</a>`,
+		"https://e.com/b.html": `<a id=l download=b.txt href="data:text/plain,b">b</a>`,
+		"https://e.com/c.zip":  "PK", "https://e.com/d.zip": "PK", "https://e.com/o.zip": "PK",
+	}, heads: map[string]http.Header{"https://e.com/c.zip": zip, "https://e.com/d.zip": zip, "https://e.com/o.zip": zip}}
+	z := scripted(t, s, "https://e.com/", func(o *ZeroOptions) {
+		o.Download = func(d *Download) string {
+			mu.Lock()
+			defer mu.Unlock()
+			got = append(got, d.Name)
+			return ""
+		}
+	})
+	z.Settle(testText, 800, 600, 2*time.Second)
+	eval(t, z, `for (const f of [a, b]) f.contentDocument.getElementById("l").click()`)
+	z.Settle(testText, 800, 600, 300*time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	slices.Sort(got)
+	if fmt.Sprint(got) != "[a.txt c.zip]" {
+		t.Errorf("downloaded %v", got)
+	}
+	if at := eval(t, z, `[a.contentWindow.location.href, document.readyState]+""`); at != "https://e.com/a.html,complete" {
+		t.Errorf("left at %s", at)
 	}
 }
 

@@ -407,6 +407,9 @@ type navOpts struct {
 	// ancestors are the documents a frame's in, nearest first (whether
 	// the page lets them show it: X-Frame-Options, frame-ancestors).
 	ancestors []*url.URL
+	// saves: what comes is downloaded if it's a file to save; noSaves:
+	// it's sandboxed not to, so nothing comes of it.
+	saves, noSaves bool
 	// policy is the referrer policy it goes by: a link's own (rel=
 	// noreferrer, referrerpolicy); "": its page's.
 	policy string
@@ -482,6 +485,8 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 		o.csp = z.policies(z.cur)
 	}
 	o.ancestors = nil
+	o.saves = z.host == nil || z.host.el.Is(atom.Iframe) || z.host.el.Is(atom.Frame) // (not what an <object> can't show)
+	o.noSaves = z.noDownloads()
 	u, dir := cutDirectiveURL(u)
 	if dir == "" {
 		dir = o.directive
@@ -620,6 +625,7 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 			if errors.Is(err, errDownloaded) {
 				// saved, not shown: the page stays as it was
 				z.hist.Drop()
+				z.savedInstead = true
 				z.mu.Unlock()
 				z.notify()
 				return
@@ -736,7 +742,10 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 		// us for a robot answers), every load with ZEROPOINT_WEB_TRACE.
 		log.Printf("zeropoint: %s %d %s (asked for %s)", dest, r.Status, r.URL, u)
 	}
-	if dest == "document" && z.downloadFn != nil && r.Status < 400 && downloadable(r) {
+	if o.saves && z.downloadFn != nil && r.Status < 400 && downloadable(r) {
+		if o.noSaves {
+			return nil, errDownloaded
+		}
 		// a file to save: the navigation's context goes with it (a
 		// later navigation doesn't cancel it)
 		if z.download(&Response{URL: r.URL, Status: r.Status, ContentType: r.ContentType, Header: r.Header, Body: r.Body}, "", o.detach()) {

@@ -162,6 +162,7 @@ type Zero struct {
 	zoom                 float32
 	icon                 image.Image // the page's favicon (Icon)
 	downloadFn           func(*Download) string
+	savedInstead         bool // a navigation became a download, for the frame's page to know
 	menuItems            func(MenuOn) []MenuItem
 	pdfs                 []*pdfDoc // the PDFs shown (mu)
 	pdfSeq               int
@@ -2027,7 +2028,9 @@ func (z *Zero) followNav(link string, newWindow, quiet bool) {
 	}
 	if name, ok := z.linkDownload(link); ok && z.downloadFn != nil {
 		z.linkEl = nil
-		z.downloadLink(u, name)
+		if !z.noDownloads() {
+			z.downloadLink(u, name)
+		}
 		return
 	}
 	z.mu.Lock()

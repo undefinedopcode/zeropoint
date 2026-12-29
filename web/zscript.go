@@ -381,19 +381,22 @@ type scriptEnv struct {
 	hostObj       *js.Object
 	// ed is the document's selection and editing (editing.go); editFn
 	// zscript_editing.js's function that edits as the user does.
-	ed        editState
-	hl        highlightState
-	fs        fsState            // fullscreen.go
-	wakes     int32              // its screen wake locks (pointerlock.go)
-	pop       popState           // popover.go
-	popTyped  callable           // the prelude's hiding of a popover whose type changed
-	popGone   callable           // the prelude's: a showing popover has left the document
-	popSaid   callable           // the prelude's: a button's popovertarget or commandfor was said
-	closeHook callable           // the prelude's: Escape closes what's open
-	popHook   callable           // the prelude's popover invoker activation
-	faceBad   map[*dom.Node]bool // form-associated custom elements setValidity made invalid
-	faceHook  callable           // the prelude's form-associated custom elements' (faceNudge)
-	faceOn    bool               // there are some
+	ed         editState
+	hl         highlightState
+	fs         fsState            // fullscreen.go
+	wakes      int32              // its screen wake locks (pointerlock.go)
+	pop        popState           // popover.go
+	popTyped   callable           // the prelude's hiding of a popover whose type changed
+	interest   callable           // the prelude's: the pointer or the focus moved, or something with interest left the document
+	interestAt *dom.Node          // what it was last told has the focus
+	interests  int                // how many have it
+	popGone    callable           // the prelude's: a showing popover has left the document
+	popSaid    callable           // the prelude's: a button's popovertarget or commandfor was said
+	closeHook  callable           // the prelude's: Escape closes what's open
+	popHook    callable           // the prelude's popover invoker activation
+	faceBad    map[*dom.Node]bool // form-associated custom elements setValidity made invalid
+	faceHook   callable           // the prelude's form-associated custom elements' (faceNudge)
+	faceOn     bool               // there are some
 	// dirtyVals are the values scripts gave inputs the form doesn't have
 	// (not in the document): their value, not their value attribute.
 	dirtyVals map[*dom.Node]string

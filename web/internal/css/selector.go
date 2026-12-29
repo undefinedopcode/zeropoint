@@ -240,7 +240,7 @@ var laterPseudos = map[string]bool{"-webkit-full-screen": true, "current": true,
 	"has-slotted": true, "seeking": true, "buffering": true, "stalled": true, "muted": true, "volume-locked": true, "horizontal": true,
 	"vertical": true, "decrement": true, "increment": true, "start": true, "end": true, "double-button": true, "single-button": true,
 	"no-button": true, "corner-present": true, "window-inactive": true, "target-current": true, "target-before": true, "target-after": true,
-	"interest-source": true, "interest-target": true, "xr-overlay": true, "-webkit-drag": true,
+	"xr-overlay": true, "-webkit-drag": true,
 	"-webkit-any-link": true, "-webkit-autofill-selected": true, "nth-col": true, "nth-last-col": true, "heading": true, "host-context": true}
 
 // ValidRuleSelector says whether s can be a style rule's selector (in a
@@ -732,7 +732,7 @@ var knownPseudo = map[string]bool{
 	"checked": true, "disabled": true, "enabled": true, "required": true, "optional": true,
 	"placeholder-shown": true, "read-only": true, "read-write": true, "target": true, "defined": true,
 	"scope": true, "default": true, "indeterminate": true, "valid": true, "invalid": true,
-	"in-range": true, "out-of-range": true, "autofill": true, "-webkit-autofill": true, "popover-open": true,
+	"in-range": true, "out-of-range": true, "autofill": true, "-webkit-autofill": true, "popover-open": true, "interest-source": true, "interest-target": true,
 	"modal": true, "fullscreen": true, "picture-in-picture": true, "playing": true, "paused": true, "open": true, "closed": true,
 	"user-invalid": true, "user-valid": true, "local-link": true, "target-within": true, "blank": true,
 	"-moz-focusring": true, "-webkit-any-link": true, "-moz-any-link": true, "host": true,
@@ -1530,6 +1530,10 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 		return e.State&dom.PictureInPicture != 0
 	case "popover-open":
 		return e.State&dom.PopoverOpen != 0
+	case "interest-source":
+		return e.State&dom.InterestSource != 0
+	case "interest-target":
+		return e.State&dom.InterestTarget != 0
 	case "modal":
 		return e.State&(dom.Modal|dom.Fullscreen) != 0
 	case "active-view-transition":
@@ -1789,7 +1793,7 @@ func (c *Complex) UsesState() bool {
 		for _, s := range cp.Simple {
 			if s.Kind == SelPseudo {
 				switch s.Name {
-				case "hover", "active", "focus", "focus-visible", "focus-within", "checked", "indeterminate", "target", "has", "fullscreen", "picture-in-picture", "popover-open", "modal", "open", "active-view-transition", "active-view-transition-type":
+				case "hover", "active", "focus", "focus-visible", "focus-within", "checked", "indeterminate", "target", "has", "fullscreen", "picture-in-picture", "popover-open", "interest-source", "interest-target", "modal", "open", "active-view-transition", "active-view-transition-type":
 					return true
 				}
 				for _, a := range s.Args {

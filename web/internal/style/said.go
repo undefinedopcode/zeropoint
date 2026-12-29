@@ -15,7 +15,7 @@ import (
 
 // nSaid and nSaidInh are how many slots Style.Said and SaidInh have.
 const (
-	nSaid    = 91
+	nSaid    = 93
 	nSaidInh = 28
 )
 
@@ -729,6 +729,12 @@ func saidShorthand(p string, get func(string) string) (string, bool) {
 			return n, true
 		}
 		return n + " / " + t, true
+	case "interest-delay":
+		a, b := get("interest-delay-start"), get("interest-delay-end")
+		if a == b {
+			return a, true
+		}
+		return a + " " + b, true
 	case "contain-intrinsic-size":
 		w, h := get("contain-intrinsic-width"), get("contain-intrinsic-height")
 		if w == h {

@@ -311,7 +311,7 @@ func (z *Zero) newFrame(n *dom.Node, depth int) *zframe {
 	f := &zframe{el: n, label: "about:blank"}
 	o := ZeroOptions{Fetcher: z.baseFetcher(), Dark: z.dark, Theme: z.uiTheme, Follow: z.followFn,
 		Scripts: z.scripts, StorageDir: z.storageDir, Timeline: z.tl, Audio: z.audioOut, Autoplay: z.autoplay,
-		Capture: z.capture, Permissions: z.perms, Notifier: z.notifier, Gamepads: z.gamepads, Speech: z.speech, Recognizer: z.recognizer, Credentials: z.credStore, CredentialPrompt: z.credPrompt, ProtocolHandlers: z.protoHandlers, RTCLoopbackOnly: z.rtcLoopback, NoWebRTC: z.noRTC, NoWindows: z.noWindows, Blocker: z.blocker}
+		Capture: z.capture, Permissions: z.perms, Notifier: z.notifier, Gamepads: z.gamepads, Speech: z.speech, Recognizer: z.recognizer, Credentials: z.credStore, CredentialPrompt: z.credPrompt, ProtocolHandlers: z.protoHandlers, RTCLoopbackOnly: z.rtcLoopback, NoWebRTC: z.noRTC, NoWindows: z.noWindows, Blocker: z.blocker, Download: z.downloadFn}
 	if c := z.consoleFn; c != nil {
 		o.Console = func(level, msg string) { c(level, "[frame "+f.label+"] "+msg) }
 	}
@@ -665,6 +665,16 @@ func (z *Zero) frameState(f *zframe) {
 			z.frameFocus = f
 		}
 	}
+	f.child.mu.Lock()
+	saved := f.child.savedInstead
+	f.child.savedInstead = false
+	f.child.mu.Unlock()
+	if saved && !f.loaded {
+		f.loaded = true // (with no load event, as Chrome)
+		if e := z.scriptsOn(); e != nil && e.loadWait {
+			e.post(e.loadWhenFramesLoaded)
+		}
+	}
 	var up []zp.WebEffect
 	for _, ef := range s.Effects {
 		switch ef := ef.(type) {
@@ -828,9 +838,7 @@ func (z *Zero) frameKey(e zp.WebKey) (handled, ok bool) {
 	}
 	if e.Pressed && e.Key == zp.KeyTab && e.Mods&(zp.ModCtrl|zp.ModAlt|zp.ModSuper) == 0 {
 		// Tab out of the frame's last focusable: on from the iframe.
-		z.frameFocus = nil
-		z.focusEl = f.el
-		return z.tab(e.Mods&zp.ModShift != 0), true
+		return z.tabOut(f, e.Mods&zp.ModShift != 0), true
 	}
 	return false, true
 }

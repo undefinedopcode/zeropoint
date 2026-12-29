@@ -136,6 +136,7 @@ var eventKinds = []evKind{
 		ef("disposition", "enforce"), ef("statusCode", 0.0), ef("lineNumber", 0.0), ef("columnNumber", 0.0)}},
 	{name: "ToggleEvent", parent: "Event", fields: []evField{ef("oldState", ""), ef("newState", ""), ef("source", nil)}},
 	{name: "CommandEvent", parent: "Event", fields: []evField{ef("command", ""), ef("source", nil)}},
+	{name: "InterestEvent", parent: "Event", fields: []evField{ef("source", nil)}},
 	{name: "FormDataEvent", parent: "Event", fields: []evField{ef("formData", nil)}},
 	{name: "MessageEvent", parent: "Event", fields: []evField{ef("data", nil), ef("origin", ""), ef("lastEventId", ""), ef("source", nil), ef("ports", nil), ef("userActivation", nil)},
 		methods: []string{"initMessageEvent"}},
@@ -203,8 +204,8 @@ func (e *scriptEnv) fieldGetter(fl evField) js.Value {
 				v = later()
 				x.init[fl.name] = v
 			}
-			if fl.name == "relatedTarget" && x.dispatching {
-				if n := e.relatedNode(x); n != nil {
+			if x.dispatching && (fl.name == "relatedTarget" || fl.name == "source" && sourced[x.kind]) {
+				if n := e.initNode(x, fl.name); n != nil {
 					cur, _ := x.current.(*dom.Node)
 					return e.value(retarget(n, cur))
 				}

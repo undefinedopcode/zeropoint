@@ -343,6 +343,7 @@ CloseWatcher.close 0
 CloseWatcher.destroy 0
 CloseWatcher.requestClose 0
 CommandEvent ctor 1
+InterestEvent ctor 1
 Comment ctor 0
 CompositionEvent ctor 1
 CompositionEvent.initCompositionEvent 1

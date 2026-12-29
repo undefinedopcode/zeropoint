@@ -975,6 +975,9 @@ func (z *Zero) hovered(old, n *dom.Node) {
 			tell(x, old, "mouseenter")
 		}
 	}
+	if z.scriptsOn() == e {
+		e.interested("hover", old, n)
+	}
 }
 
 // What mouse is to fire (z.mousePass), if not both the pointer event and
@@ -1141,6 +1144,9 @@ func (z *Zero) focusMoved(old, n *dom.Node) {
 		e.focusEditable(n)
 		e.uiEvent(n, "FocusEvent", "focus", false, false, map[string]any{"relatedTarget": nodeOrNil(old)})
 		e.uiEvent(n, "FocusEvent", "focusin", true, false, map[string]any{"relatedTarget": nodeOrNil(old)})
+	}
+	if z.scriptsOn() == e && z.focusEl == n {
+		e.interestFocus(n)
 	}
 }
 

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"golang.org/x/net/html/atom"
 	"maps"
 	"time"
 
@@ -119,6 +120,9 @@ func (z *Zero) intoView(n *dom.Node, aim layout.Aim) {
 	z.scriptLayout()
 	if z.page == nil || skippedIn(dom.FlatParent(n)) {
 		return
+	}
+	if n.Is(atom.Area) && n.AreaImage() != nil {
+		n = n.AreaImage()
 	}
 	if z.page.BoxOf(n) == nil && n.Namespace == "svg" && z.js != nil {
 		// (a part of an <svg>: where it's drawn in that)

@@ -213,3 +213,37 @@ func (e *scriptEnv) popoverAttrChanged(n *dom.Node, old string, had bool) {
 		}
 	}
 }
+
+// interested tells the prelude that the pointer (kind "hover") or the focus
+// ("focus") moved from old to n, for interestfor.
+func (e *scriptEnv) interested(kind string, old, n *dom.Node) {
+	if e.interest == nil || !e.d.dom.Interests {
+		return
+	}
+	e.guard("interest", func() error {
+		_, err := e.interest(js.Undefined, js.Str(kind), nodeValue(e, old), nodeValue(e, n))
+		return err
+	})
+}
+
+// interestFocus is interested for the focus, now on n, or nothing (nil), if
+// it isn't in a frame.
+func (e *scriptEnv) interestFocus(n *dom.Node) {
+	if e.interest == nil || !e.d.dom.Interests {
+		return
+	}
+	if f := e.z.frameFocus; n == nil && f != nil {
+		n = f.el
+	}
+	if old := e.interestAt; old != n {
+		e.interestAt = n
+		e.interested("focus", old, n)
+	}
+}
+
+func nodeValue(e *scriptEnv, n *dom.Node) js.Value {
+	if n == nil {
+		return js.Null
+	}
+	return e.wrap(n)
+}

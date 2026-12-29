@@ -1624,7 +1624,15 @@ func (z *Zero) doControlKey(id string, e zp.WebKey) bool {
 	}
 	if fr := z.frameFor(id); fr != nil {
 		z.frameFocus = fr
-		return fr.child.ControlKey(id, e)
+		if fr.child.ControlKey(id, e) {
+			return true
+		}
+		if !e.Pressed || e.Key != zp.KeyTab || e.Mods&(zp.ModCtrl|zp.ModAlt|zp.ModSuper) != 0 || z.frameFocus != fr ||
+			!z.tabOut(fr, e.Mods&zp.ModShift != 0) {
+			return false
+		}
+		z.viewFocused()
+		return true
 	}
 	f := z.fieldOf(id)
 	if f == nil {
@@ -1661,10 +1669,26 @@ func (z *Zero) doControlKey(id string, e zp.WebKey) bool {
 	if !z.tab(e.Mods&zp.ModShift != 0) {
 		return false
 	}
-	if z.form.focusReq == "" {
-		z.form.focusReq = zp.WebFocusView // a link: the view has the focus
-	}
+	z.viewFocused()
 	return true
+}
+
+// viewFocused has the view take the focus from the control that had it, if
+// Tab went to something that isn't one.
+func (z *Zero) viewFocused() {
+	for x := z; x != nil; {
+		if x.form != nil && x.form.focusReq != "" {
+			return
+		}
+		f := x.frameFocus
+		if f == nil {
+			break
+		}
+		x = f.child
+	}
+	if z.form != nil {
+		z.form.focusReq = zp.WebFocusView // a link
+	}
 }
 
 // FocusedField is the ID of the control (ControlEvent, ControlKey) of

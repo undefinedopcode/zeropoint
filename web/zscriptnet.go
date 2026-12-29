@@ -579,6 +579,27 @@ func (e *scriptEnv) setupNet() {
 		e.popGone, _ = assertFunction(c.Arg(0))
 		return js.Undefined
 	})
+	// interestHook(fn): fn(kind, old, el) is told where the pointer ("hover")
+	// or the focus ("focus") went, in documents that have had interestfor,
+	// and fn("gone") that something left while there's interest.
+	// interestSet(source, target, on): one has interest in the other.
+	host.SetOperation("interestHook", 1, func(c js.Call) js.Value {
+		e.interest, _ = assertFunction(c.Arg(0))
+		return js.Undefined
+	})
+	host.SetOperation("interestSet", 3, func(c js.Call) js.Value {
+		on := c.Arg(2).Truthy()
+		if n := e.nodeOf(c.Arg(0)); n != nil {
+			n.SetStateReach(dom.InterestSource, on, false, false, false, false, true)
+		}
+		if n := e.nodeOf(c.Arg(1)); n != nil {
+			n.SetStateReach(dom.InterestTarget, on, false, false, false, false, true)
+		}
+		if e.interests--; on {
+			e.interests += 2
+		}
+		return js.Undefined
+	})
 	// popTyped(fn): fn(el) hides a showing popover whose popover attribute
 	// changed to another type, or none.
 	host.SetOperation("popTyped", 1, func(c js.Call) js.Value {

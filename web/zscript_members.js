@@ -68,7 +68,10 @@
   });
   var SC = proto("HTMLScriptElement");
   if (SC) [["innerText", HP], ["textContent", proto("Node")]].forEach(function (k) { if (gopd(k[1], k[0])) Object.defineProperty(SC, k[0], gopd(k[1], k[0])); });
-  ["HTMLAnchorElement", "HTMLAreaElement"].forEach(function (n) { if (g[n]) fn(g[n].prototype, { toString() { return brand(this, g[n]).href; } }.toString); });
+  ["HTMLAnchorElement", "HTMLAreaElement"].forEach(function (n) { 
+    var href = g[n] && gopd(g[n].prototype, "href"), get = href && href.get;
+    if (get) fn(g[n].prototype, { toString() { return Reflect.apply(get, brand(this, g[n]), []); } }.toString); // (whatever the page has made of its href)
+  });
   if (g.HTMLMarqueeElement) (function (M) {
     attrs(M.prototype, {
       get loop() { var v = parseInt(brand(this, M).getAttribute("loop"), 10); return v > 0 ? v : -1; },

@@ -245,12 +245,24 @@ func (e *scriptEnv) fire(target any, ev *jsEvent) bool {
 	} else if hidden && ev.init["relatedTarget"] != nil {
 		ev.init["relatedTarget"] = nil
 	}
+	if sourced[ev.kind] {
+		if n := e.initNode(ev, "source"); n != nil {
+			ev.init["source"] = any(retarget(n, nil))
+		}
+	}
 	return !ev.prevented
 }
 
+// sourced are the kinds of event whose source is an element, given to each
+// listener as what stands for it in its tree.
+var sourced = map[string]bool{"CommandEvent": true, "ToggleEvent": true, "InterestEvent": true}
+
 // relatedNode is ev's relatedTarget, if that's a node.
-func (e *scriptEnv) relatedNode(ev *jsEvent) *dom.Node {
-	switch v := ev.init["relatedTarget"].(type) {
+func (e *scriptEnv) relatedNode(ev *jsEvent) *dom.Node { return e.initNode(ev, "relatedTarget") }
+
+// initNode is a member of ev's that's a node, if it is.
+func (e *scriptEnv) initNode(ev *jsEvent, name string) *dom.Node {
+	switch v := ev.init[name].(type) {
 	case *dom.Node:
 		return v
 	case js.Value:
@@ -974,6 +986,12 @@ func (e *scriptEnv) setupEvents(target *js.Object) {
 							}
 							if e.fileHooks != nil && !e.fileHook("isTransfer", v).Truthy() {
 								panic(vm.TypeError("Failed to construct '" + kind + "': Failed to read the '" + k + "' property from '" + kind + "Init': Failed to convert value to 'DataTransfer'."))
+							}
+						}
+						if k == "source" && sourced[kind] {
+							n := e.nodeOf(v)
+							if n == nil && !v.IsNull() || n != nil && n.Type != dom.ElementNode {
+								panic(vm.TypeError("Failed to construct '" + kind + "': Failed to read the 'source' property from '" + kind + "Init': Failed to convert value to 'Element'."))
 							}
 						}
 						x.init[k] = coerce(fl, v)

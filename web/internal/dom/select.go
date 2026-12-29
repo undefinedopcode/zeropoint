@@ -351,6 +351,8 @@ func (d *Document) noteAttr(name string) {
 		d.Autofocus = true
 	case "inert":
 		d.Inerts = true
+	case "interestfor":
+		d.Interests = true
 	}
 }
 
