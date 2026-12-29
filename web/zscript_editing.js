@@ -654,6 +654,13 @@
       if (r) box.append(r.cloneContents());
       return box.innerHTML;
     }
+    if (kind.slice(0, 5) === "field") { // in a form's field, into, whose control does it
+      var data = DT ? new DT() : null, does = kind.slice(5);
+      if (data && does === "paste") data.setData("text/plain", text);
+      if (host.fireClipboard(into, does, data)) return [false, null];
+      var given = data && does !== "paste" ? data.getData("text/plain") : "";
+      return [true, given === "" ? null : given];
+    }
     if (kind === "moved") { // it's been dropped elsewhere: it goes from here. false: dropped on itself.
       var out = carried, to = range0();
       carried = null;

@@ -250,7 +250,7 @@ func (z *Zero) dateEdited(f *zfield) {
 		validityChanged(f.n)
 		return
 	}
-	v.text = text
+	v.setText(text)
 	z.valueMoved(f.n)
 	z.fieldChanged(f)
 }

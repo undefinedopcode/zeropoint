@@ -72,6 +72,7 @@ type zfield struct {
 // zvalue is a field's value as the user has left it.
 type zvalue struct {
 	text    string
+	edition uint64 // counts the texts it was given but by typing (setText)
 	checked bool
 	num     float64
 	color   zp.Color
@@ -97,6 +98,8 @@ type zform struct {
 	focused   *zfield              // whose control has the focus
 	focusReq  string               // a control to give the focus to (WebState.FocusControl)
 	selReq    *zp.SelectionChanged // a caret for a control (WebState.SelectControl)
+	typed     zp.WebKey            // the key down in a text field
+	refused   *zfield              // the page refused that key, and what the field's control did by it is to be undone
 	spin      spinning             // the pointer on a number field's buttons (numberfield.go)
 	shape     uint64               // the document's Shape when its fields were found
 	parsed    [2]uint64            // formShape then
@@ -731,7 +734,7 @@ func (fm *zform) control(t *zp.Theme, pg *layout.Page, f *zfield, mode layout.Co
 		if c := style.Of(f.n); c != nil {
 			dots = c.TextOverflow != "" && c.TextOverflow != "clip" && f.n.State&dom.Focus == 0
 		}
-		e.AtRest(dots)
+		e.AtRest(dots).Edition(v.edition).Limit(f.limit())
 		if c := style.Of(f.n); c != nil {
 			col := layout.CaretColor(c.Style, layout.CaretShape(c.Style))
 			e.CaretColor(zp.Color{R: col.R, G: col.G, B: col.B, A: col.A})
@@ -1107,14 +1110,12 @@ func (z *Zero) fieldEvent(e zp.Event) {
 	}
 	switch e := e.(type) {
 	case zp.TextChanged:
-		if !f.readOnly && v.text != e.Text {
-			v.text = e.Text
-			z.valueMoved(f.n)
-			z.fieldChanged(f)
-		}
+		z.fieldTyped(f, e)
 		return // the field has it already
 	case zp.Submit:
-		if f.kind != fieldTextArea {
+		if fm.refused == f {
+			fm.refused = nil
+		} else if f.kind != fieldTextArea {
 			z.submit(f, nil)
 		}
 		return
@@ -1678,7 +1679,15 @@ func (z *Zero) doControlKey(id string, e zp.WebKey) bool {
 		z.userActivated()
 	}
 	fm := z.form
-	if !z.keyEvent(e) {
+	fm.refused, fm.typed = nil, zp.WebKey{}
+	ok := z.keyEvent(e)
+	if e.Pressed && z.form == fm && f.typedIn() && !f.readOnly && !f.disabled {
+		ok = ok && z.fieldKey(f, e)
+		if fm.typed = e; !ok && z.top().th != nil && z.form == fm {
+			fm.refused = f // (the control had the key at once)
+		}
+	}
+	if !ok {
 		if z.form != nil {
 			z.form.gen++ // the control shows what the page made of it
 		}
@@ -2005,7 +2014,7 @@ func setFieldValue(fm *zform, f *zfield, s string) {
 	case fieldColor:
 		v.color = zp.Hex(s)
 	default:
-		v.text = s
+		v.setText(s)
 		if v.date != nil {
 			v.date.from = "\x00" // its parts are s's, and no longer what was being typed
 		}

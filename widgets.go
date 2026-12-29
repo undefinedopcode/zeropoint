@@ -426,6 +426,16 @@ func (e *El) EdgeFade(px float32, c Color) *El {
 // Placeholder is shown, dimmed, while a TextInput is empty.
 func (e *El) Placeholder(s string) *El { e.placeholder = s; return e }
 
+// Edition numbers a TextInput's value: when it changes, the value is taken
+// whatever has been typed. (Without it, a value the input itself reported
+// lately is taken for an echo, and typing since then stands.) For apps
+// that refuse edits by giving the old value back.
+func (e *El) Edition(n uint64) *El { e.edition = n; return e }
+
+// Limit has f say what of a text put into a TextInput (typed, pasted) goes
+// in, between the text before and after it: "" for none.
+func (e *El) Limit(f func(before, put, after string) string) *El { e.limit = f; return e }
+
 // AtRest shows a TextInput's text as web pages' fields do while it hasn't
 // the focus: from its start, wherever the caret is, which starts there
 // too. With ellipsis, text that's too long ends in "…" then, and a

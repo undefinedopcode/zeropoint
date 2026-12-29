@@ -64,9 +64,11 @@ type El struct {
 	placeholder    string       // TextInput
 	typeset        *Typesetting // TextInput: Typeset
 	atRest         bool         // TextInput: AtRest
-	restDots       bool         // and its ellipsis
-	selBg, selFg   *Color       // a text field's selection's (SelectionColors)
-	caretCol       *Color       // and its caret's (CaretColor)
+	edition        uint64       // TextInput: Edition
+	limit          func(before, put, after string) string
+	restDots       bool   // and its ellipsis
+	selBg, selFg   *Color // a text field's selection's (SelectionColors)
+	caretCol       *Color // and its caret's (CaretColor)
 	multiline      bool
 	readOnly       bool          // an input that can't be edited
 	code           *codeOpts     // CodeEditor

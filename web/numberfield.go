@@ -238,7 +238,7 @@ func (z *Zero) stepField(f *zfield, dir float64, key bool) {
 	if z.form != fm || to == v.text {
 		return
 	}
-	v.text = to
+	v.setText(to)
 	fm.gen++
 	z.valueMoved(f.n)
 	z.restyled()

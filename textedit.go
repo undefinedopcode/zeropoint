@@ -70,6 +70,12 @@ type textEdit struct {
 	// possibly late, and must not clobber newer typing.
 	elValue string
 	emitted []uint64
+	// The value's edition when last adopted (El.Edition), what may be put
+	// in (El.Limit), and the text before the edit changed told of last.
+	edition uint64
+	limit   func(before, put, after string) string
+	was     string
+	told    string
 
 	// version counts changes to the text (and preedit). starts are the
 	// lines' first runes as of startsAt; widest the widest line's width
@@ -689,6 +695,20 @@ func (e *textEdit) adopt(v string) {
 	e.set(v)
 }
 
+// adoptEdition is adopt for a value with an edition: a new one is the
+// app's, whatever was typed.
+func (e *textEdit) adoptEdition(v string, edition uint64) {
+	if edition == e.edition {
+		e.adopt(v)
+		return
+	}
+	e.edition, e.elValue = edition, v
+	if v != string(e.text) {
+		e.set(v)
+		e.undo, e.redo = nil, nil // (what's gone stays gone)
+	}
+}
+
 // set replaces the text with the app's value, the caret at its end (a
 // code editor's at its start). The app setting the value (clearing an
 // input after submit, say) is an edit like any other, so it can be
@@ -705,6 +725,7 @@ func (e *textEdit) set(v string) {
 		e.wentLine = -1 // and its GoTo is gone to again
 	}
 	e.emitted = e.emitted[:0]
+	e.told = v
 	e.group = groupNone
 	e.mutated()
 }
@@ -712,6 +733,7 @@ func (e *textEdit) set(v string) {
 // changed records the current text as reported to the app and returns it.
 func (e *textEdit) changed() string {
 	s := string(e.text)
+	e.was, e.told = e.told, s
 	if len(e.emitted) == echoMemory {
 		copy(e.emitted, e.emitted[1:])
 		e.emitted = e.emitted[:echoMemory-1]
@@ -769,6 +791,12 @@ func (e *textEdit) insert(s string) {
 		}
 		return r
 	}, s)
+	if e.limit != nil {
+		a, b := e.selection()
+		if s = e.limit(string(e.text[:a]), s, string(e.text[b:])); s == "" {
+			return
+		}
+	}
 	rs := []rune(s)
 	if len(rs) == 0 && !e.hasSelection() {
 		return

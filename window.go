@@ -338,7 +338,8 @@ func (w *Window) Close() {
 }
 
 func (w *Window) emit(e Event) {
-	if _, ok := e.(TextChanged); ok && !w.closed {
+	if c, ok := e.(TextChanged); ok && !w.closed {
+		e = w.webEdit(c)
 		w.webSelection() // a page's input handler reads where the caret is
 	}
 	if w.closed || w.webControlEvent(e) {

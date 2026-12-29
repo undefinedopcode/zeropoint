@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"time"
+	"unicode/utf8"
 
 	"github.com/undefinedopcode/zeropoint/internal/platform"
 	"github.com/undefinedopcode/zeropoint/internal/render"
@@ -659,6 +660,22 @@ func (w *Window) webSelection() {
 	w.webControlEvent(SelectionChanged{ID: f.el.id, Anchor: ed.anchor, Caret: ed.caret})
 }
 
+// webEdit is c with what a page's control was before (TextChanged.Edit).
+// Called before webSelection: what the page last heard is where the caret
+// was.
+func (w *Window) webEdit(c TextChanged) TextChanged {
+	f := w.focus
+	if f == nil || f.el.id != c.ID || f.edit == nil || w.webCtls[c.ID] == nil {
+		return c
+	}
+	n := utf8.RuneCountInString(f.edit.was)
+	c.Edit = &TextEdit{Was: f.edit.was, Anchor: n, Caret: n}
+	if f == w.webSelNode {
+		c.Edit.Anchor, c.Edit.Caret = min(w.webSelSeen[0], n), min(w.webSelSeen[1], n)
+	}
+	return c
+}
+
 // applyWebSelect puts a page's text control's caret where its script
 // asked (after the control took the page's value).
 func (n *node) applyWebSelect(w *Window) {
@@ -690,7 +707,12 @@ func (w *Window) webControlKey(k Key, text string, mods Mods, pressed, repeat bo
 		return false
 	}
 	wc, ok := n.el.web.(WebControls)
-	if !ok || !wc.ControlKey(f.el.id, WebKey{Key: k, Text: text, Mods: mods, Pressed: pressed, Repeat: repeat}) {
+	ev := WebKey{Key: k, Text: text, Mods: mods, Pressed: pressed, Repeat: repeat}
+	if ok && pressed && isPasteKey(k, mods) && w.app != nil {
+		ev.Pasting = true
+		ev.Paste, _ = w.app.sys.Clipboard(false)
+	}
+	if !ok || !wc.ControlKey(f.el.id, ev) {
 		return false
 	}
 	w.dirty = true

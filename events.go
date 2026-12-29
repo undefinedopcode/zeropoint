@@ -133,6 +133,16 @@ type Drag struct {
 type TextChanged struct {
 	ID   string
 	Text string
+	// Edit is what it was before: for a web page's controls only
+	// (WebControls), whose pages may yet refuse the edit.
+	Edit *TextEdit
+}
+
+// TextEdit is a text control as it was before an edit: its text, and its
+// selection (in runes).
+type TextEdit struct {
+	Was           string
+	Anchor, Caret int
 }
 
 // Submit reports Enter in a TextInput.

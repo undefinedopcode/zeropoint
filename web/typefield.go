@@ -1,10 +1,6 @@
 package web
 
-import (
-	"unicode/utf16"
-
-	zp "github.com/undefinedopcode/zeropoint"
-)
+import zp "github.com/undefinedopcode/zeropoint"
 
 // TypeKey is Key for what drives a page with no window round it (a test
 // runner): a key goes to the text field that has the focus, if one does,
@@ -15,19 +11,24 @@ func (z *Zero) TypeKey(k zp.WebKey) bool {
 		in = in.frameFocus.child
 	}
 	f := in.fieldAt(in.focusEl)
-	if f == nil || f.date != "" || f.kind != fieldText && f.kind != fieldPassword && f.kind != fieldTextArea {
+	if f == nil || !f.typedIn() {
 		return z.Key(k)
 	}
 	if in.ControlKey(f.id, k) || !k.Pressed {
 		return true
 	}
-	e := in.scriptsOn()
-	if e == nil || in.fieldAt(in.focusEl) != f || f.readOnly || f.disabled {
+	fm := in.form
+	if fm == nil || in.fieldAt(in.focusEl) != f || f.readOnly || f.disabled {
 		return false
 	}
-	text := utf16.Encode([]rune(in.form.value(f).text))
-	_, a, b := e.fieldState(f.n)
-	a, b = min(max(0, a), len(text)), min(max(0, b), len(text))
+	was := fm.value(f).text
+	text := []rune(was)
+	a, b := len(text), len(text)
+	if e := in.scriptsOn(); e != nil {
+		_, s, t := e.fieldState(f.n)
+		a, b = u16ToRunes(was, s), u16ToRunes(was, t)
+	}
+	edit := &zp.TextEdit{Was: was, Anchor: a, Caret: b}
 	put := k.Text
 	switch {
 	case k.Mods&(zp.ModCtrl|zp.ModAlt|zp.ModSuper) != 0:
@@ -49,12 +50,13 @@ func (z *Zero) TypeKey(k zp.WebKey) bool {
 	case put == "" || put < " " || put == "\x7f":
 		return false
 	}
-	if a == b && put == "" {
-		return true
+	if limit := f.limit(); limit != nil && put != "" {
+		if put = limit(string(text[:a]), put, string(text[b:])); put == "" {
+			return true
+		}
 	}
-	now := string(utf16.Decode(text[:a])) + put + string(utf16.Decode(text[b:]))
-	at := a + len(utf16.Encode([]rune(put)))
+	at := a + len([]rune(put))
 	in.ControlEvent(zp.SelectionChanged{ID: f.id, Anchor: at, Caret: at})
-	in.ControlEvent(zp.TextChanged{ID: f.id, Text: now})
+	in.ControlEvent(zp.TextChanged{ID: f.id, Text: string(text[:a]) + put + string(text[b:]), Edit: edit})
 	return true
 }

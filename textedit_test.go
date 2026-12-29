@@ -101,6 +101,32 @@ func TestTextEditAdoptIgnoresLateEchoes(t *testing.T) {
 	}
 }
 
+// A value with a new edition is the app's, though it's what was there
+// before the typing; what may be put in is limited.
+func TestTextEditEdition(t *testing.T) {
+	e := &textEdit{}
+	e.adoptEdition("12", 1)
+	typed(e, "a")
+	e.changed()
+	if e.was != "12" {
+		t.Fatalf("was %q", e.was)
+	}
+	e.adoptEdition("12", 1)
+	if string(e.text) != "12a" {
+		t.Fatalf("%q", string(e.text))
+	}
+	e.adoptEdition("12", 2)
+	if string(e.text) != "12" {
+		t.Fatalf("refused, yet there: %q", string(e.text))
+	}
+	e.limit = func(before, put, after string) string { return put[:min(len(put), 4-len(before)-len(after))] }
+	e.insert("xyz")
+	e.insert("w")
+	if string(e.text) != "12xy" {
+		t.Fatalf("limited: %q", string(e.text))
+	}
+}
+
 func TestGraphemeMovement(t *testing.T) {
 	var e textEdit
 	// "e" + combining acute, a flag (two regional indicators), "x".

@@ -543,7 +543,8 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 		n.edit.wrap = n.el.multiline && n.el.code == nil && n.el.style.Wrap
 		n.edit.laid.use(n.el.typeset, ts, c.scale)
 		n.edit.shapeWrap = func(s string, w float32) *text.Block { return ts.ShapeWrap(s, st, text.Wrap{MaxWidth: w}) }
-		n.edit.adopt(n.el.value)
+		n.edit.limit = n.el.limit
+		n.edit.adoptEdition(n.el.value, n.el.edition)
 		if c.win != nil && c.win.webSelReq != nil {
 			n.applyWebSelect(c.win)
 		}
