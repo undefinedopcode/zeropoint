@@ -1,0 +1,70 @@
+package layout
+
+import (
+	"testing"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
+)
+
+const ruled = `<!doctype html><style>body{margin:0;font:10px/10px sans-serif}</style>`
+
+// Rules are drawn in the middle of a grid's gaps, not through an item
+// across them.
+func TestGridRules(t *testing.T) {
+	p, _ := lay(t, ruled+`<div style="display:grid;grid-template:20px 20px/30px 30px;gap:10px;column-rule:4px solid #f00">
+		<b style="grid-column:span 2"></b><b></b><b></b></div>`, 200)
+	for _, r := range quadsOf(p, style.Color{R: 1, G: 0, B: 0, A: 1}) {
+		if r.X != 33 || r.W != 4 {
+			t.Errorf("column rule at %v, want x 33, 4 wide", r)
+		}
+	}
+	if len(quadsOf(p, style.Color{R: 1, G: 0, B: 0, A: 1})) == 0 {
+		t.Error("no column rules drawn")
+	}
+}
+
+// Columns in rows, each column-height tall.
+func TestColumnRows(t *testing.T) {
+	p, doc := lay(t, ruled+`<div id=m style="width:110px;columns:2;column-gap:10px;row-gap:10px;column-height:20px;column-wrap:wrap;row-rule:2px solid #00f">
+		<p style="margin:0;height:20px"></p><p style="margin:0;height:20px"></p><p style="margin:0;height:20px"></p></div>`, 200)
+	if b := boxOf(t, p, doc, "m"); b.H != 50 {
+		t.Errorf("two rows are %v tall, want 50", b.H)
+	}
+	got := quadsOf(p, style.Color{R: 0, G: 0, B: 1, A: 1})
+	if len(got) == 0 || got[0].Y != 24 || got[0].H != 2 {
+		t.Errorf("row rule at %v, want y 24, 2 tall", got)
+	}
+}
+
+// Rows without a height of their own are as tall as what's in them.
+func TestColumnRowsAuto(t *testing.T) {
+	p, doc := lay(t, ruled+`<div id=m style="width:100px;columns:2;gap:10px 0;column-wrap:wrap">
+		<div style="break-after:column;height:20px"></div><div style="break-after:column;height:20px"></div>
+		<div style="break-after:column;height:50px"></div><div style="break-after:column;height:50px"></div>
+		<div style="break-after:column;height:10px"></div><div style="height:10px"></div></div>`, 200)
+	if b := boxOf(t, p, doc, "m"); b.H != 100 {
+		t.Errorf("three rows are %v tall, want 100", b.H)
+	}
+}
+
+// Orphans and widows keep lines together at a break.
+func TestOrphansWidows(t *testing.T) {
+	for _, c := range []struct {
+		css  string
+		want float32
+	}{{"orphans:1;widows:1", 20}, {"orphans:3;widows:1", 30}, {"orphans:1;widows:3", 30}} {
+		p, doc := lay(t, ruled+`<div id=m style="width:100px;columns:2;column-gap:0;`+c.css+`">a<br>b<br>c<br>d</div>`, 200)
+		if b := boxOf(t, p, doc, "m"); b.H != c.want {
+			t.Errorf("%s: %v tall, want %v", c.css, b.H, c.want)
+		}
+	}
+}
+
+// A multicol box's baseline is its highest column's.
+func TestColumnsBaseline(t *testing.T) {
+	p, doc := lay(t, ruled+`<div style="display:flex;align-items:baseline"><div id=a>x</div>
+		<div id=m style="width:50px;columns:2;orphans:1;widows:1"><div style="break-inside:avoid;height:10px"></div>a<br>b<br>c</div></div>`, 200)
+	if a, m := boxOf(t, p, doc, "a"), boxOf(t, p, doc, "m"); a.Y != m.Y {
+		t.Errorf("text at %v, columns at %v: want them level", a.Y, m.Y)
+	}
+}

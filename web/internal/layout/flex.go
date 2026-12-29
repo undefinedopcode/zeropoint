@@ -525,6 +525,9 @@ func containerStyle(b *Box, w, h, cbH float32) zl.Style {
 		}
 	}
 	st.Gap = [2]float32{gapOf(s.ColumnGap, w), gapOf(s.RowGap, h)}
+	if isFlex(b) && turn(s.WritingMode) != 0 { // (its columns go down the page)
+		st.Gap = [2]float32{gapOf(s.RowGap, w), gapOf(s.ColumnGap, h)}
+	}
 	if h < 0 && s.RowGap.HasPct() && isGrid(b) && !gridTurned(b) {
 		st.Gap[1] = gapOf(s.RowGap, 0)
 		st.RowGapOf = func(h float32) float32 { return gapOf(s.RowGap, h) }
@@ -894,6 +897,7 @@ func (l *Layout) flexGrid(b *Box, w, ownH, pct, cbH float32) float32 {
 	if ownH >= 0 {
 		hAvail = zl.Definite(ownH)
 	}
+	root.NoteGaps = l.measuring == 0 && b.Style.HasRules()
 	zl.ComputeExact(root, zl.Definite(w), hAvail)
 	l.rowsH = 0
 	if !isFlex(b) {
@@ -914,6 +918,9 @@ func (l *Layout) flexGrid(b *Box, w, ownH, pct, cbH float32) float32 {
 		}
 		b.lines = linesOf(b, root, gs, w)
 		b.tracksAt = tracksAt(b, root, w)
+	}
+	if l.measuring == 0 {
+		b.gaps = noteGaps(b, root, w)
 	}
 	left, top, cw := b.B[3]+b.P[3], b.B[0]+b.P[0], w
 	col := isFlex(b) && flexColumn(b)
@@ -943,8 +950,19 @@ func (l *Layout) flexGrid(b *Box, w, ownH, pct, cbH float32) float32 {
 		if rn := root.Children[i]; len(rn.Children) == 0 {
 			c.subLines = [2]int{}
 			for a, on := range rn.Style.Subgrid {
-				if n := rn.SubTracks(a); on && n > 0 {
-					c.subLines[a] = n + 1
+				n := rn.SubTracks(a)
+				if !on || n == 0 {
+					continue
+				}
+				c.subLines[a] = n + 1
+				if c.Style.HasRules() { // (drawn in its gaps, though it's empty)
+					at := rn.Layout.Col
+					if a == 1 {
+						at = rn.Layout.Line
+					}
+					sizes, gutters := rn.Given(a)
+					names, areas := gs.inherited(a, at, n)
+					c.sub[a] = &subgridTracks{sizes, gutters, names, areas}
 				}
 			}
 		} else {
@@ -1332,7 +1350,11 @@ func (l *Layout) engineTree(b *Box, w, ownH, pct, cbH float32) (*zl.Node, []*Box
 	root := &zl.Node{Style: containerStyle(b, w, ownH, cbH)}
 	flex := isFlex(b)
 	if flex && pct < 0 {
-		root.Style.Gap[1] = gapOf(b.Style.RowGap, -1) // (its height isn't definite, if known)
+		gap := b.Style.RowGap
+		if turn(b.Style.WritingMode) != 0 {
+			gap = b.Style.ColumnGap
+		}
+		root.Style.Gap[1] = gapOf(gap, -1) // (its height isn't definite, if known)
 	}
 	var g *gridSetup
 	if !flex {

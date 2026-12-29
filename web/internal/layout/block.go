@@ -436,10 +436,10 @@ func (l *Layout) intrinsicSize(b *Box, height bool) float32 {
 			return w
 		}
 		w := b.W - b.B[1] - b.B[3] - b.P[1] - b.P[3]
-		tracks, lines, at, rows := b.Tracks, b.lines, b.tracksAt, l.rowsH
+		tracks, lines, gaps, at, rows := b.Tracks, b.lines, b.gaps, b.tracksAt, l.rowsH
 		base, last := b.Baseline, b.LastBaseline
 		h := l.flexGrid(b, w, -1, -1, -1)
-		b.Tracks, b.lines, b.tracksAt, l.rowsH = tracks, lines, at, rows
+		b.Tracks, b.lines, b.gaps, b.tracksAt, l.rowsH = tracks, lines, gaps, at, rows
 		b.Baseline, b.LastBaseline = base, last
 		return h
 	case isMulticol(b) && !height:

@@ -30,6 +30,9 @@ func ShorthandValue(p, dir string, val func(longhand string) string) (string, bo
 	}); ok {
 		return v, true
 	}
+	if v, ok := ruleShorthandText(p, func(l string) string { return vals[slices.Index(parts, l)] }); ok {
+		return v, true
+	}
 	switch p {
 	case "text-decoration":
 		return decorationText(vals[0], vals[1], vals[2], vals[3]), true
@@ -47,7 +50,7 @@ func ShorthandValue(p, dir string, val func(longhand string) string) (string, bo
 		return LegacyBreak(vals[0]), true
 	case "mask", "-webkit-mask":
 		return maskText(func(l string) string { return vals[slices.Index(parts, l)] })
-	case "column-rule", "border-block-start", "border-block-end", "border-inline-start", "border-inline-end":
+	case "border-block-start", "border-block-end", "border-inline-start", "border-inline-end":
 		return strings.Join(vals, " "), true
 	case "mask-position", "-webkit-mask-position":
 		return positionsText(vals[0], vals[1])

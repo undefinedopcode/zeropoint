@@ -244,6 +244,9 @@ func flexPreliminary(n *Node, in input) output {
 	}
 	alignLines(lines, &c, totalCross)
 	overflow := flexFinalPass(lines, &c)
+	if n.NoteGaps {
+		n.FlexLines = noteLines(lines, &c)
+	}
 	for _, child := range n.Children {
 		if child.Style.Display == None {
 			hide(child)
@@ -1117,6 +1120,32 @@ func alignLines(lines []*flexLine, c *flexConsts, totalCross f32) {
 	for i, l := range lines {
 		l.offsetCross = alignmentOffset(free, len(lines), c.gap[cross], mode, i == 0)
 	}
+}
+
+// noteLines says where laid out lines and their items are.
+func noteLines(lines []*flexLine, c *flexConsts) []FlexLine {
+	out := make([]FlexLine, len(lines))
+	at := c.inset.start(c.cross)
+	place := func(axis int, back bool, from, size f32) (a, b float32) {
+		if back {
+			s0 := c.inset.start(axis)
+			from = s0 + c.innerContainer[axis] - (from - s0) - size
+		}
+		return float32(from), float32(from + size)
+	}
+	for i, l := range lines {
+		at += l.offsetCross
+		out[i].From, out[i].To = place(c.cross, c.wrapReverse, at, l.crossSize)
+		at += l.crossSize
+		x := c.inset.start(c.main)
+		for _, it := range l.items {
+			size := it.margin.axisSum(c.main) + it.target[c.main]
+			a, b := place(c.main, c.reverse, x+it.offsetMain, size)
+			out[i].Items = append(out[i].Items, [2]float32{a, b})
+			x += it.offsetMain + size
+		}
+	}
+	return out
 }
 
 func flexFinalPass(lines []*flexLine, c *flexConsts) Rect {

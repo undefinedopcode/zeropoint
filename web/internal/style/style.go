@@ -132,6 +132,7 @@ type Reset struct {
 	SnapAlign     [2]string
 	SnapStop      bool
 	Multicol      Multicol
+	Rules         *GapRules // gap decorations (nil: none)
 	// ScrollbarWidth (auto, thin, none), ScrollbarGutter and Overscroll
 	// (overscroll-behavior across and down) are those properties'.
 	ScrollbarWidth, ScrollbarGutter string
@@ -218,6 +219,8 @@ type Reset struct {
 	// Multi-column.
 	ColumnCount int // 0 for auto
 	ColumnWidth Length
+	// ColumnHeight is column-height (Auto: none).
+	ColumnHeight Length
 
 	TableLayout string // auto fixed
 

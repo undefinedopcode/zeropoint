@@ -517,6 +517,9 @@ func (b *Block) shorthand(name string, lh []string, exact bool) (string, bool) {
 			return "", false
 		}
 	}
+	if v, ok := ruleShorthandText(name, func(l string) string { return vals[slices.Index(lh, l)] }); ok {
+		return v, v != ""
+	}
 	switch name {
 	case "animation", "transition":
 		v := motionText(name, vals, exact)
@@ -546,6 +549,8 @@ func (b *Block) shorthand(name string, lh []string, exact bool) (string, bool) {
 		} else {
 			return a, true
 		}
+	case "columns":
+		return ColumnsText(vals[0], vals[1], vals[2]), vals[3] == "auto"
 	case "marker":
 		return vals[0], vals[0] == vals[1] && vals[1] == vals[2]
 	case "gap", "overflow", "overscroll-behavior", "place-content", "place-items", "place-self":
@@ -788,7 +793,7 @@ var shorthandLength = map[string]bool{
 	"border-top": true, "border-right": true, "border-bottom": true, "border-left": true, "border-block": true, "border-inline": true,
 	"border-block-start": true, "border-block-end": true, "border-inline-start": true, "border-inline-end": true,
 	"border-block-width": true, "border-inline-width": true, "outline": true, "background": true, "background-position": true,
-	"mask-position": true, "column-rule": true, "columns": true, "scroll-margin": true, "scroll-padding": true,
+	"mask-position": true, "rule": true, "column-rule": true, "row-rule": true, "columns": true, "scroll-margin": true, "scroll-padding": true,
 	"margin-inline": true, "margin-block": true, "padding-inline": true, "padding-block": true, "inset-inline": true, "inset-block": true,
 	"scroll-margin-inline": true, "scroll-margin-block": true, "scroll-padding-inline": true, "scroll-padding-block": true,
 	"contain-intrinsic-size": true, "text-decoration": true, "-webkit-text-stroke": true,

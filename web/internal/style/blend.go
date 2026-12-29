@@ -383,8 +383,8 @@ var byText = map[string]bool{
 	"text-decoration-thickness": false, "vertical-align": false, "accent-color": false, "caret-color": false,
 	"border-spacing": false, "shape-margin": false, "shape-image-threshold": false,
 	"offset-distance": false, "offset-rotate": false, "offset-position": false, "offset-anchor": false,
-	"font-stretch": false, "font-size-adjust": false, "font-variation-settings": false, "column-rule-color": false,
-	"column-rule-width": false, "border-image-width": false, "border-image-outset": false, "border-image-slice": false,
+	"font-stretch": false, "font-size-adjust": false, "font-variation-settings": false,
+	"border-image-width": false, "border-image-outset": false, "border-image-slice": false,
 	"grid-template-columns": false, "grid-template-rows": false, "text-emphasis-color": false,
 	"widows": true, "orphans": true, "mask-position-x": false, "mask-position-y": false,
 	"mask-size": false, "zoom": false, "contain-intrinsic-width": false, "contain-intrinsic-height": false,
@@ -408,6 +408,9 @@ func init() {
 				return setText(dst, p, css.Tokenize(x))
 			}
 			v, ok := blendText(p, css.Tokenize(x), css.Tokenize(y), t, whole)
+			if ok && (p == "orphans" || p == "widows") && len(v) == 1 {
+				v = numToks(max(1, v[0].Num), "")
+			}
 			return ok && setText(dst, p, v)
 		}}
 	}
@@ -585,7 +588,7 @@ func blendWord(a, b []css.Token, t float64, whole bool) ([]css.Token, bool) {
 	if x.Kind == css.Number && y.Kind == css.Number && single {
 		n := mix(x.Num, y.Num, t)
 		if whole {
-			n = math.Floor(n + 0.5)
+			n = math.Floor(n + 0.5 + 1e-5) // (t's from a curve, a hair off)
 		}
 		return numToks(n, ""), true
 	}

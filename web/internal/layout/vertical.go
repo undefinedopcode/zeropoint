@@ -126,6 +126,13 @@ func (l *Layout) wrapVertical(b *Box) {
 		ang = -ang
 	}
 	ws.Transforms = []style.TransformFn{{Name: "rotate", N: [16]float64{ang}}}
+	if s := b.Style; s.ColumnCount > 0 || s.ColumnWidth.Kind == style.Fixed || s.ColumnHeight.Kind == style.Fixed {
+		// Its columns are what's turned in it.
+		ws.ColumnCount, ws.ColumnWidth, ws.ColumnHeight, ws.Multicol = s.ColumnCount, s.ColumnWidth, s.ColumnHeight, s.Multicol
+		ws.Multicol.Span = false
+		ws.ColumnGap, ws.RowGap, ws.Rules = s.ColumnGap, s.RowGap, s.Rules
+		ws.Height = style.Pct(100) // (of what's said of the block)
+	}
 	wr.Style = ws
 }
 
@@ -405,6 +412,9 @@ func flipBlock(b *Box) {
 	}
 	for _, ln := range b.Lines {
 		ln.Y = b.H - ln.Y - ln.H
+	}
+	if b.cols != nil {
+		b.cols.flip(b)
 	}
 }
 

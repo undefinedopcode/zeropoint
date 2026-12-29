@@ -542,6 +542,22 @@ func (n *Node) SubTracks(axis int) int {
 	return 0
 }
 
+// Given is the sizes of the parent's tracks a subgrid was given in axis,
+// and of the gutters between them (nil: none).
+func (n *Node) Given(axis int) (sizes, gutters []float32) {
+	t := n.sub[axis]
+	if t == nil {
+		return nil, nil
+	}
+	for _, v := range t.sizes {
+		sizes = append(sizes, float32(v))
+	}
+	for _, v := range t.gutters {
+		gutters = append(gutters, float32(v))
+	}
+	return sizes, gutters
+}
+
 // startEnd is e's start and end in axis.
 func startEnd(e Edges, axis int) (f32, f32) {
 	if axis == 0 {
@@ -1044,6 +1060,18 @@ func gridLayout(n *Node, in input) output {
 		overflow.Bottom += pad.Bottom
 	}
 	if in.run == performLayout {
+		if n.NoteGaps {
+			n.Cells = n.Cells[:0]
+			for _, it := range items {
+				n.Cells = append(n.Cells, [2][2]int{{it.colIdx[0] / 2, it.colIdx[1] / 2}, {it.rowIdx[0] / 2, it.rowIdx[1] / 2}})
+			}
+			for i, ts := range [2][]gridTrack{columns, rows} {
+				n.Shut[i] = n.Shut[i][:0]
+				for j := 1; j < len(ts); j += 2 {
+					n.Shut[i] = append(n.Shut[i], ts[j].collapsed)
+				}
+			}
+		}
 		for i, ts := range [2][]gridTrack{columns, rows} {
 			n.Before[i] = counts[i].neg
 			n.Tracks[i], n.Gutters[i], n.TrackStarts[i] = n.Tracks[i][:0], n.Gutters[i][:0], n.TrackStarts[i][:0]

@@ -341,14 +341,7 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 	case "column-width":
 		return s.ColumnWidth.String(), true
 	case "columns":
-		w, n := get("column-width"), get("column-count")
-		switch {
-		case w == "auto":
-			return n, true
-		case n == "auto":
-			return w, true
-		}
-		return w + " " + n, true
+		return ColumnsText(get("column-width"), get("column-count"), get("column-height")), true
 
 	// --------------------------------------------------------- effects --
 	case "transform":

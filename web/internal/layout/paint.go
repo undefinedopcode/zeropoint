@@ -1132,7 +1132,11 @@ func (pt *painter) frame(b *Box, f func()) {
 				ox, oy := pt.pg.movedBy(a)
 				pt.dx, pt.dy = pt.dx-ox, pt.dy-oy
 			}
-			if a.cols != nil {
+			below := b
+			if i > 0 {
+				below = chain[i-1]
+			}
+			if a.cols != nil && inColumn(a, below) {
 				of := b
 				if b.Kind == Inline {
 					of = nil // (whichever its lines are in)
@@ -1157,6 +1161,11 @@ func (pt *painter) inside(b *Box, f func()) {
 		g := f
 		f = func() { pt.inColumns(b, g) }
 	}
+	pt.scrolledIn(b, f)
+}
+
+// scrolledIn is inside, but for what goes over all of b's columns.
+func (pt *painter) scrolledIn(b *Box, f func()) {
 	if !pt.clips(b) {
 		f()
 		return
@@ -1365,8 +1374,8 @@ func (pt *painter) own(b *Box) {
 		}
 		pt.slot(b, x, y, w, h)
 	}
-	if b.cols != nil {
-		pt.columnRules(b)
+	if b.gaps != nil {
+		pt.scrolledIn(b, func() { pt.gapRules(b) })
 	}
 }
 

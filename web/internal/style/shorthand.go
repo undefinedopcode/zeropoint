@@ -795,16 +795,35 @@ func init() {
 		}
 		return append(t, resetAuto...)
 	}}
-	shorthands["columns"] = shorthand{fixed("column-width", "column-count"), func(v []css.Token, _ string) []longhand {
+	shorthands["columns"] = shorthand{fixed("column-width", "column-count", "column-height", "column-wrap"), func(v []css.Token, _ string) []longhand {
 		width, count := css.Tokenize("auto"), css.Tokenize("auto")
-		for _, w := range words(v) {
-			if len(w) == 1 && w[0].Kind == css.Number {
-				count = w
-			} else if kw(w) != "auto" {
-				width = w
+		height, ws := css.Tokenize("auto"), words(v)
+		for i, w := range ws {
+			if w[0].Kind == css.Delim && w[0].Value == "/" {
+				if i == 0 || i != len(ws)-2 {
+					return nil
+				}
+				height, ws = ws[i+1], ws[:i]
+				break
 			}
 		}
-		return []longhand{{"column-width", width}, {"column-count", count}}
+		autos := 0
+		for _, w := range ws {
+			switch {
+			case kw(w) == "auto":
+				autos++
+			case len(w) == 1 && w[0].Kind == css.Number && kw(count) == "auto":
+				count = w
+			case kw(width) == "auto":
+				width = w
+			default:
+				return nil
+			}
+		}
+		if len(ws) == 0 || len(ws) > 2 {
+			return nil
+		}
+		return []longhand{{"column-width", width}, {"column-count", count}, {"column-height", height}, {"column-wrap", css.Tokenize("auto")}}
 	}}
 
 	bgLong := []string{"background-color", "background-image", "background-position-x", "background-position-y",

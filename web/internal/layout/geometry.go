@@ -425,7 +425,7 @@ func (pt *painter) where(b *Box, inside bool, y float32) where {
 			continue
 		}
 		if inside {
-			if b.cols != nil {
+			if b.cols != nil && (from == nil || inColumn(b, from)) {
 				dx, dy := b.colShift(y)
 				at.move(dx, dy)
 				y += dy

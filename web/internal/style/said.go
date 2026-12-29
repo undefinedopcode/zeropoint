@@ -15,8 +15,8 @@ import (
 
 // nSaid and nSaidInh are how many slots Style.Said and SaidInh have.
 const (
-	nSaid    = 93
-	nSaidInh = 26
+	nSaid    = 90
+	nSaidInh = 28
 )
 
 // saidSlot is each said property's slot: in Said, or in SaidInh if
@@ -766,13 +766,13 @@ func saidShorthand(p string, get func(string) string) (string, bool) {
 	return "", false
 }
 
-// Gap decorations' rules between rows (row-rule): kept as said.
 func init() {
-	saidProp("row-rule-width", "medium", false, func(c *computer, v []css.Token) (string, bool) {
-		w, ok := c.lineWidth(v)
-		return px(w), ok
-	})
-	saidProp("row-rule-style", "none", false, oneOf("none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset"))
+	for _, p := range []string{"orphans", "widows"} {
+		saidProp(p, "2", true, func(c *computer, v []css.Token) (string, bool) {
+			n, ok := c.integer(v)
+			return strconv.Itoa(n), ok && n > 0
+		})
+	}
 	saidProp("-webkit-tap-highlight-color", "rgba(0, 0, 0, 0.18)", true, func(c *computer, v []css.Token) (string, bool) {
 		col, ok := parseColor(v, c.cc)
 		if !ok {
@@ -780,34 +780,6 @@ func init() {
 		}
 		return col.String(), true
 	})
-	saidProp("row-rule-color", "currentcolor", false, func(c *computer, v []css.Token) (string, bool) {
-		if kw(v) == "currentcolor" {
-			return "currentcolor", true
-		}
-		col, ok := parseColor(v, c.cc)
-		if !ok {
-			return "", false
-		}
-		return col.String(), true
-	})
-	shorthands["row-rule"] = shorthand{fixed("row-rule-width", "row-rule-style", "row-rule-color"), func(v []css.Token, _ string) []longhand {
-		w, st, col := css.Tokenize("medium"), css.Tokenize("none"), css.Tokenize("currentcolor")
-		var seen [3]bool
-		for _, x := range words(css.TrimWS(v)) {
-			switch k := kw(x); {
-			case !seen[1] && (k == "none" || k == "hidden" || k == "dotted" || k == "dashed" || k == "solid" || k == "double" ||
-				k == "groove" || k == "ridge" || k == "inset" || k == "outset"):
-				st, seen[1] = x, true
-			case !seen[0] && (k == "thin" || k == "medium" || k == "thick" || isLengthish(x)):
-				w, seen[0] = x, true
-			case !seen[2]:
-				col, seen[2] = x, true
-			default:
-				return nil
-			}
-		}
-		return []longhand{{"row-rule-width", w}, {"row-rule-style", st}, {"row-rule-color", col}}
-	}}
 }
 
 // ViewBox is the part of a picture w×h big that object-view-box has

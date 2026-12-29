@@ -83,6 +83,8 @@ type Box struct {
 	// tracksAt is where they are from its border box: from and to, across
 	// and down.
 	tracksAt [2][2]float32
+	// gaps are a grid's or flexbox's gaps, if anything's drawn in them.
+	gaps *gapMap
 	// lines are a grid container's lines, across and down, if it has
 	// absolutely positioned children to put by them.
 	lines *[2]gridLines

@@ -11,7 +11,7 @@ var currentColorBit = map[string]uint{}
 
 func init() {
 	for i, n := range []string{"background-color", "border-top-color", "border-right-color", "border-bottom-color",
-		"border-left-color", "outline-color", "text-decoration-color", "column-rule-color", "caret-color", "fill",
+		"border-left-color", "outline-color", "text-decoration-color", "caret-color", "fill",
 		"stroke", "-webkit-text-fill-color", "-webkit-text-stroke-color", "accent-color", "flood-color",
 		"lighting-color", "stop-color", "text-emphasis-color"} {
 		currentColorBit[n] = uint(i)
@@ -62,6 +62,9 @@ func (s *Style) noteCurrentColor(name, k string, p *prop, parent *Style) {
 // CurrentColorIn says whether p's computed value in s is currentcolor
 // (so that a change of color is no change of it).
 func CurrentColorIn(s *Style, p string) bool {
+	if s != nil && ruleCurrent(s, p) {
+		return true
+	}
 	b, ok := currentColorBit[p]
 	return ok && s != nil && s.currentColors&(1<<b) != 0
 }

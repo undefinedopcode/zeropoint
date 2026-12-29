@@ -1199,6 +1199,8 @@ func init() {
 		c.s.ColumnCount = int(n)
 		return true
 	}, field(func(s *Style) *int { return &s.ColumnCount }))
+	reg("column-height", false, "auto", length(func(s *Style) *Length { return &s.ColumnHeight }, allowAuto),
+		field(func(s *Style) *Length { return &s.ColumnHeight }))
 	reg("column-width", false, "auto", length(func(s *Style) *Length { return &s.ColumnWidth }, allowAuto),
 		field(func(s *Style) *Length { return &s.ColumnWidth }))
 	str("table-layout", "auto", func(s *Style) *string { return &s.TableLayout }, "auto", "fixed")

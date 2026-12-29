@@ -3,17 +3,16 @@ package style
 import "github.com/undefinedopcode/zeropoint/web/internal/css"
 
 // Multi-column layout's properties but column-count, column-width and
-// column-gap (props.go): the rule drawn between columns, how they're
-// filled, column-span; and where content may break between columns (or
+// column-gap (props.go): how they're filled, column-span; and where content may break between columns (or
 // pages): break-before, break-after, break-inside, and their page-break-*
 // forerunners.
 
-// Multicol is a multi-column container's rule and filling, and a
+// Multicol is a multi-column container's filling, and a
 // box's column-span.
 type Multicol struct {
-	Rule BorderSide
 	Fill string // balance (""), auto or balance-all
 	Span bool   // column-span: all
+	Wrap string // column-wrap: "" (auto), wrap or nowrap
 }
 
 // Breaks are break-before, break-after and break-inside ("" for auto).
@@ -26,17 +25,6 @@ var breakValues = []string{"auto", "avoid", "always", "all", "avoid-page", "page
 	"avoid-column", "column", "avoid-region", "region"}
 
 func init() {
-	reg("column-rule-width", false, "medium", func(c *computer, v []css.Token) bool {
-		w, ok := c.lineWidth(v)
-		if ok {
-			c.s.Multicol.Rule.Width = w
-		}
-		return ok
-	}, func(dst, src *Style) { dst.Multicol.Rule.Width = src.Multicol.Rule.Width })
-	reg("column-rule-style", false, "none", keywords(func(s *Style) *string { return &s.Multicol.Rule.Style }, borderStyles...),
-		func(dst, src *Style) { dst.Multicol.Rule.Style = src.Multicol.Rule.Style })
-	reg("column-rule-color", false, "currentcolor", colorProp(func(s *Style) *Color { return &s.Multicol.Rule.Color }),
-		func(dst, src *Style) { dst.Multicol.Rule.Color = src.Multicol.Rule.Color })
 	reg("column-fill", false, "balance", func(c *computer, v []css.Token) bool {
 		switch k := kw(v); k {
 		case "balance", "auto", "balance-all":
@@ -48,6 +36,17 @@ func init() {
 		}
 		return false
 	}, func(dst, src *Style) { dst.Multicol.Fill = src.Multicol.Fill })
+	reg("column-wrap", false, "auto", func(c *computer, v []css.Token) bool {
+		switch k := kw(v); k {
+		case "auto":
+			c.s.Multicol.Wrap = ""
+		case "wrap", "nowrap":
+			c.s.Multicol.Wrap = k
+		default:
+			return false
+		}
+		return true
+	}, func(dst, src *Style) { dst.Multicol.Wrap = src.Multicol.Wrap })
 	reg("column-span", false, "none", func(c *computer, v []css.Token) bool {
 		switch kw(v) {
 		case "none":
@@ -76,27 +75,6 @@ func init() {
 	breakProp("break-after", func(b *Breaks) *string { return &b.After }, breakValues...)
 	breakProp("break-inside", func(b *Breaks) *string { return &b.Inside }, "auto", "avoid", "avoid-page", "avoid-column", "avoid-region")
 
-	shorthands["column-rule"] = shorthand{fixed("column-rule-width", "column-rule-style", "column-rule-color"), func(v []css.Token, _ string) []longhand {
-		width, style, color := initial("column-rule-width"), initial("column-rule-style"), initial("column-rule-color")
-		var seen [3]bool
-		for _, w := range words(v) {
-			k := kw(w)
-			i := 2
-			switch {
-			case contains(borderStyles, k):
-				style, i = w, 1
-			case k == "thin" || k == "medium" || k == "thick" || isLengthish(w):
-				width, i = w, 0
-			default:
-				color = w
-			}
-			if seen[i] {
-				return nil
-			}
-			seen[i] = true
-		}
-		return []longhand{{"column-rule-width", width}, {"column-rule-style", style}, {"column-rule-color", color}}
-	}}
 	// page-break-*: break-* with page's values (always is page).
 	for _, side := range []string{"before", "after", "inside"} {
 		side := side
@@ -116,15 +94,16 @@ func init() {
 
 // multicolValue is these properties' computed values.
 func multicolValue(s *Style, p string) (string, bool) {
+	if v, ok := gapRuleValue(s, p); ok {
+		return v, true
+	}
 	switch p {
-	case "column-rule-width":
-		return px(s.Multicol.Rule.Width), true
-	case "column-rule-style":
-		return orDefault(s.Multicol.Rule.Style, "none"), true
-	case "column-rule-color":
-		return s.Multicol.Rule.Color.String(), true
 	case "column-fill":
 		return orDefault(s.Multicol.Fill, "balance"), true
+	case "column-wrap":
+		return orDefault(s.Multicol.Wrap, "auto"), true
+	case "column-height":
+		return s.ColumnHeight.String(), true
 	case "column-span":
 		if s.Multicol.Span {
 			return "all", true
@@ -153,4 +132,18 @@ func LegacyBreak(v string) string {
 		return v
 	}
 	return ""
+}
+
+// ColumnsText is columns' value: a width, a count and a height.
+func ColumnsText(w, n, h string) string {
+	switch {
+	case w == "auto":
+		w = n
+	case n != "auto":
+		w += " " + n
+	}
+	if h != "auto" {
+		w += " / " + h
+	}
+	return w
 }

@@ -515,7 +515,11 @@ func paintOnly(a, b *style.Style) bool {
 		s.Transforms, s.Transform, s.Translate, s.Rotate, s.Scale, s.TransformOwn, s.Individual = nil, nil, nil, nil, nil, 0, [3]*style.TransformFn{}
 		s.TransformOriginX, s.TransformOriginY, s.TransformOrigin = style.Length{}, style.Length{}, nil
 		s.TransformOriginZ, s.Perspective, s.PerspectiveOrigin, s.Preserve3D, s.BackfaceHidden, s.TransformBox = 0, 0, nil, false, false, ""
-		s.Multicol.Rule = style.BorderSide{}
+		if s.HasRules() { // (its gaps are noted for them)
+			s.Rules = &style.GapRules{Row: style.GapRule{Style: []style.Repeat[string]{}}}
+		} else {
+			s.Rules = nil
+		}
 		s.ScrollMargin, s.ScrollPadding, s.SnapType, s.SnapAlign, s.SnapStop = [4]float32{}, [4]style.Length{}, style.SnapType{}, [2]string{}, false
 		s.Filters, s.Filter, s.BackdropFilter, s.Backdrops = nil, nil, nil, nil
 		s.SVGOwn = nil
@@ -542,6 +546,7 @@ func paintProps(props []string, a, b *style.Style) (deco, ok bool) {
 	for _, p := range props {
 		switch {
 		case paintProp[p]:
+		case strings.HasPrefix(p, "column-rule"), strings.HasPrefix(p, "row-rule"), p == "rule-overlap":
 		case strings.HasPrefix(p, "background-"), strings.HasPrefix(p, "mask"), strings.HasPrefix(p, "outline-"):
 		case strings.HasPrefix(p, "border-") && (strings.HasSuffix(p, "-color") || strings.HasSuffix(p, "-radius")):
 		case strings.HasPrefix(p, "text-decoration"), strings.HasPrefix(p, "-webkit-text-stroke"), p == "-webkit-text-fill-color":
@@ -553,8 +558,8 @@ func paintProps(props []string, a, b *style.Style) (deco, ok bool) {
 			deco = true
 		}
 	}
-	// Having a transform or a filter or not counts (paintOnly).
-	if holding(a) != holding(b) || shuts(a) != shuts(b) {
+	// Having a transform, a filter or rules in gaps or not counts (paintOnly).
+	if holding(a) != holding(b) || shuts(a) != shuts(b) || a.HasRules() != b.HasRules() {
 		return false, false
 	}
 	return deco, true
@@ -574,6 +579,5 @@ var paintProp = map[string]bool{
 	"box-shadow": true, "outline-offset": true, "opacity": true, "z-index": true,
 	"transform": true, "translate": true, "rotate": true, "scale": true, "transform-origin": true, "perspective": true, "perspective-origin": true, "transform-style": true, "backface-visibility": true, "transform-box": true,
 	"offset-path": true, "offset-distance": true, "offset-rotate": true, "offset-position": true, "offset-anchor": true,
-	"column-rule-color": true, "column-rule-style": true, "column-rule-width": true,
 	"filter": true, "backdrop-filter": true, "clip-path": true, "clip": true,
 }

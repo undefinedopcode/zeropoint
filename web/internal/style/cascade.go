@@ -1995,7 +1995,7 @@ var early = map[string]bool{"zoom": true, "direction": true, "writing-mode": tru
 	"line-height": true, "color": true}
 
 var currentColorProps = []string{"border-top-color", "border-right-color", "border-bottom-color", "border-left-color",
-	"outline-color", "text-decoration-color", "column-rule-color"}
+	"outline-color", "text-decoration-color"}
 
 var orderRank = map[string]int{"display": -5, "position": -4, "float": -3, "background-image": -2, "mask-image": -2, "background-color": -1}
 

@@ -444,11 +444,26 @@ type Node struct {
 	TrackStarts [2][]float32
 	// Before is how many of the tracks come before the explicit grid.
 	Before [2]int
+	// NoteGaps has a container's gaps noted, for what's drawn in them:
+	// a flexbox's lines, or which tracks are collapsed and which each of a
+	// grid's items is in.
+	NoteGaps  bool
+	FlexLines []FlexLine
+	Shut      [2][]bool
+	Cells     [][2][2]int
 	// sub are a subgrid's tracks, from its parent (Style.Subgrid).
 	sub [2]*subTracks
 
 	measures map[cacheKey]output
 	perform  *cacheEntry
+}
+
+// FlexLine is a flexbox's line: from where to where it is across the
+// lines, and from where to where each of its items is along it, with its
+// margins. (Reversed, they go down from the far side.)
+type FlexLine struct {
+	From, To float32
+	Items    [][2]float32
 }
 
 // Layout is a node's computed box, relative to its parent.
