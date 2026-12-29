@@ -883,7 +883,7 @@ func runChild() {
 		url, isLong, _ := strings.Cut(in.Text(), "\t")
 		// (each test with cookies and a cache of its own, as a browser
 		// keeps them)
-		fetch := &web.NetFetcher{Cookies: web.NewCookieJar("")}
+		fetch := &web.NetFetcher{Cookies: web.NewCookieJar(""), Logins: web.NewLogins()}
 		dir, err := os.MkdirTemp("", "wptrun-cache")
 		if err == nil {
 			fetch.Cache = web.NewHTTPCache(dir)

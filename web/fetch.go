@@ -2,6 +2,7 @@ package web
 
 import (
 	"bufio"
+	"cmp"
 	"compress/flate"
 	"compress/gzip"
 	"compress/zlib"
@@ -97,6 +98,15 @@ type Request struct {
 	// refuse, if set, is asked of each redirect: an error ends it there
 	// (one that's blocked).
 	refuse func(*url.URL) error
+	// names are its headers' names as its script wrote them, by Go's;
+	// sent, if set, is told how much of its body has gone; opaque: its
+	// page has no origin another is the same as (a sandboxed one).
+	names  map[string]string
+	sent   func(int)
+	opaque bool
+	// preflight, if set, asks whether a redirect to another origin may be
+	// sent (its URL, method, headers and Origin).
+	preflight func(*url.URL, string, http.Header, string) bool
 	// integrity is what it's to be (an element's integrity): what was
 	// preloaded without being held to the same isn't used for it.
 	integrity string
@@ -343,8 +353,15 @@ func (s *switchTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 // itself keeps its names, which the fetcher reads.
 func chromeCase(req *http.Request) *http.Request {
 	var h http.Header
+	names, _ := req.Context().Value(namesKey{}).(map[string]string)
 	for k, v := range req.Header {
-		if strings.HasPrefix(k, "Sec-Ch-") {
+		if as := names[k]; as != "" {
+			if h == nil {
+				h = req.Header.Clone()
+			}
+			delete(h, k)
+			h[as] = v
+		} else if strings.HasPrefix(k, "Sec-Ch-") {
 			if h == nil {
 				h = req.Header.Clone()
 			}
@@ -429,7 +446,7 @@ func tidyPlain(t *http.Transport) {
 
 // checkRedirect stops after ten redirects, as browsers about do.
 func checkRedirect(req *http.Request, via []*http.Request) error {
-	if len(via) >= 10 {
+	if len(via) > 20 { // (as many as Fetch has it)
 		return errors.New("too many redirects")
 	}
 	return nil
@@ -514,6 +531,12 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 	}
 	for k, v := range r.Header {
 		req.Header[k] = v
+	}
+	if r.sent != nil && req.Body != nil {
+		tellSent(req, r.sent)
+	}
+	if len(r.names) > 0 {
+		req = req.WithContext(context.WithValue(ctx, namesKey{}, r.names))
 	}
 	if req.Header.Get("User-Agent") == "" {
 		req.Header.Set("User-Agent", f.userAgent())
@@ -604,7 +627,7 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 					return err
 				}
 			}
-			hs.redirect(req)
+			hs.redirect(req, via)
 			hs.save()
 			return corsRedirect(r, req, via)
 		}
@@ -993,14 +1016,17 @@ func corsRedirect(r *Request, req *http.Request, via []*http.Request) error {
 	if r.Mode != "cors" || r.Referrer == nil || len(via) == 0 {
 		return nil
 	}
-	crossed := slices.ContainsFunc(via, func(v *http.Request) bool { return !sameOrigin(v.URL, r.Referrer) })
+	crossed := r.opaque || slices.ContainsFunc(via, func(v *http.Request) bool { return !sameOrigin(v.URL, r.Referrer) })
 	if crossed && req.Response != nil {
 		// (begun at its own origin, it may be one without cookies elsewhere:
 		// then only the answer's check is as strict)
-		creds := !r.Anonymous && !sameOrigin(via[0].URL, r.Referrer)
+		creds := !r.Anonymous && (r.opaque || !sameOrigin(via[0].URL, r.Referrer))
 		from := via[len(via)-1].Header.Get("Origin")
 		if from == "" {
 			from = origin(r.Referrer)
+		}
+		if r.opaque {
+			from = "null"
 		}
 		if !corsAllowed(req.Response.Header, from, creds) {
 			return errors.New("the server didn't allow it to be redirected: CORS")
@@ -1015,6 +1041,14 @@ func corsRedirect(r *Request, req *http.Request, via []*http.Request) error {
 		req.Header.Set("Origin", "null")
 	case next != page:
 		req.Header.Set("Origin", page)
+	}
+	if next != page || r.opaque {
+		if req.URL.User != nil {
+			return errors.New("a redirect to another origin, with a login in its address: CORS")
+		}
+		if from := cmp.Or(req.Header.Get("Origin"), page); r.preflight != nil && !r.preflight(req.URL, req.Method, req.Header, from) {
+			return errors.New("the server didn't allow it to be redirected to: CORS")
+		}
 	}
 	return nil
 }

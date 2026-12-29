@@ -927,6 +927,7 @@ func (z *Zero) parseWith(ctx context.Context, body io.Reader, u *url.URL, ctype,
 		case name != "utf-8":
 			rd = enc.NewDecoder().Reader(rd)
 		}
+		l.inEncoding(name) // (its sheets may be asked for as it's parsed)
 		if l.live && z.scripts && scriptableURL(u) {
 			doc, feed, err = parseFeed(rd)
 		} else {

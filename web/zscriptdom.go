@@ -899,7 +899,7 @@ func (e *scriptEnv) setupNode(node, chars *js.Object) {
 		setText(n, s)
 		e.scriptGiven(n)
 	})
-	e.acc(node, "baseURI", func(n *dom.Node) any { return e.resolve("") }, nil)
+	e.acc(node, "baseURI", func(n *dom.Node) any { return e.resolveFor(n, "") }, nil)
 	e.method(node, "hasChildNodes", func(n *dom.Node, _ js.Call) any { return n.FirstChild != nil })
 	e.method(node, "appendChild", func(n *dom.Node, c js.Call) any {
 		k := e.argNode(c, 0)

@@ -49,10 +49,11 @@ type sheetLoader struct {
 	deadline time.Time
 
 	mu      sync.Mutex
-	csp     []*cspPolicy // the response's policies
-	links   []string     // its Link headers
-	charset string       // its encoding, once it's known: its sheets' that don't say
-	quirks  bool         // the document's in quirks mode (see styleType)
+	csp     []*cspPolicy  // the response's policies
+	links   []string      // its Link headers
+	charset string        // its encoding, once it's known: its sheets' that don't say
+	known   chan struct{} // closed once it is
+	quirks  bool          // the document's in quirks mode (see styleType)
 	sheets  map[string]*sheetFetch
 	from    *sheetLoader // what fetches the sheets that haven't come (arrived's)
 	ahead   *preloads    // what the preload scan's asked for
@@ -134,7 +135,7 @@ func (l *sheetLoader) parsedAhead(src string) *style.Ahead {
 }
 
 func newSheetLoader(ctx context.Context, f Fetcher, ref *url.URL, wait time.Duration) *sheetLoader {
-	return &sheetLoader{ctx: ctx, fetch: f, ref: ref, deadline: time.Now().Add(wait), sheets: map[string]*sheetFetch{}, ahead: &preloads{}}
+	return &sheetLoader{ctx: ctx, fetch: f, ref: ref, deadline: time.Now().Add(wait), sheets: map[string]*sheetFetch{}, known: make(chan struct{}), ahead: &preloads{}}
 }
 
 // start begins fetching a sheet (once) a link asks for.
@@ -201,9 +202,10 @@ func (l *sheetLoader) startAs(u, by string, blocking bool, prio priority) *sheet
 			}
 		}
 		b, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))
-		l.mu.Lock()
-		doc := l.charset
-		l.mu.Unlock()
+		doc := ""
+		if r.Charset == "" && !ascii(b) {
+			doc = l.encoding(ctx)
+		}
 		f.src, f.err = textIn(b, r.Charset, atCharset(b), doc), err
 	}()
 	return f
@@ -319,16 +321,33 @@ func (l *sheetLoader) has(u string) (string, bool) {
 func (l *sheetLoader) inEncoding(name string) {
 	if l != nil {
 		l.mu.Lock()
-		l.charset = name
+		if l.charset == "" {
+			l.charset = name
+			close(l.known)
+		}
 		l.mu.Unlock()
 	}
+}
+
+// encoding is the document's, once it's known: a sheet the scan ahead has
+// found may be here before that.
+func (l *sheetLoader) encoding(ctx context.Context) string {
+	select {
+	case <-l.known:
+	case <-ctx.Done():
+	case <-time.After(3 * time.Second):
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.charset
 }
 
 // prefetch starts fetching the document's linked sheets, all at once.
 func (l *sheetLoader) prefetch(doc *dom.Document, base *url.URL, env css.Env) {
 	l.mu.Lock()
-	l.quirks, l.charset = doc.Quirks, cmp.Or(l.charset, doc.Charset)
+	l.quirks = doc.Quirks
 	l.mu.Unlock()
+	l.inEncoding(cmp.Or(doc.Charset, "utf-8"))
 	if base == nil {
 		return
 	}

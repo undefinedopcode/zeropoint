@@ -108,6 +108,7 @@
   // ---------------------------------------------------------- location --
   var WorkerLocation = { WorkerLocation: function () { throw new TypeError("Illegal constructor"); } }.WorkerLocation;
   var here = new URL(info.href);
+  info.move = function (href) { here = new URL(href); };
   ["href", "origin", "protocol", "host", "hostname", "port", "pathname", "search", "hash"].forEach(function (k) {
     Object.defineProperty(WorkerLocation.prototype, k, { get: { [k]: function () { return here[k]; } }[k], enumerable: true, configurable: true });
   });

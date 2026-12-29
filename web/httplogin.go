@@ -285,12 +285,27 @@ type loginTransport struct {
 
 func (t *loginTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	t.sent = nil
-	if h, lg := t.l.header(req.Method, req.URL); lg != nil {
+	if h, lg := t.l.header(req.Method, req.URL); lg != nil && lg.suits(req.URL.User) {
 		req = req.Clone(req.Context()) // (one's not to change what it's given)
 		req.Header.Set("Authorization", h)
 		t.sent = lg
+	} else if req.URL.User != nil && req.Header.Get("Authorization") != "" {
+		// (Go's client has put in the URL's own login, which browsers send
+		// only once they're asked for one; see findLogin)
+		req = req.Clone(req.Context())
+		req.Header.Del("Authorization")
 	}
 	return t.RoundTripper.RoundTrip(req)
+}
+
+// suits says whether lg may go to a URL whose own login, if it has one,
+// is u.
+func (lg *httpLogin) suits(u *url.Userinfo) bool {
+	if u == nil {
+		return true
+	}
+	pass, _ := u.Password()
+	return lg.user == u.Username() && lg.pass == pass
 }
 
 // withLogins is c sending r the logins kept, if it's one to have them;
@@ -375,18 +390,20 @@ func (f *NetFetcher) findLogin(ctx context.Context, r *Request, resp *Response, 
 		s.dirs[loginDir(resp.URL)] = realm
 	}
 	l.mu.Lock()
-	if known() {
+	u := resp.URL.User
+	if u == nil && origin(r.URL) == o {
+		u = r.URL.User
+	}
+	if u != nil && !*own {
+		*own = true
+		pass, _ := u.Password()
+		keep(u.Username(), pass)
 		l.mu.Unlock()
 		return true
 	}
-	if u := r.URL.User; u != nil && !*own && origin(r.URL) == o {
-		*own = true
-		pass, _ := u.Password()
-		if c.scheme == "digest" || sent != nil { // (http.Client has sent it as Basic)
-			keep(u.Username(), pass)
-			l.mu.Unlock()
-			return true
-		}
+	if known() {
+		l.mu.Unlock()
+		return true
 	}
 	if f.Login == nil || !r.mayAskLogin(resp.URL) {
 		l.mu.Unlock()

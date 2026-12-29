@@ -49,6 +49,7 @@ type worker struct {
 	env    *scriptEnv    // its own runtime (its goroutine's, once begun)
 	url    *url.URL      // its script
 	module bool          // a module worker
+	move   *js.Object    // move(href) says where its location is
 	name   string        // its name (self.name)
 	wake   chan struct{} // a task's been posted
 	quit   chan struct{} // closed when it's terminated or closes itself
@@ -246,6 +247,13 @@ func (e *scriptEnv) workerMain() error {
 		e.csp = headerCSP(h)
 	}
 	e.d.setPol(e.csp, e)
+	if at, err := url.Parse(reply.URL); err == nil && strings.HasPrefix(u, "http") && at.Host != "" && reply.URL != u {
+		// (it was redirected there: that's where it is)
+		e.d.url, u = at, reply.URL
+		if m := e.worker.move; m != nil {
+			e.call(m.Value(), js.Undefined, js.Str(u))
+		}
+	}
 	e.run(u, src)
 	return nil
 }
@@ -314,6 +322,7 @@ func (e *scriptEnv) workerScope() {
 	e.vm.MarkBuiltin("worker")
 	e.guardFor(scriptRunLimit, "worker", func() error {
 		_, err := e.runBuiltin("worker", scriptWorkerScope)
+		w.move = info.Get("move").Object()
 		return err
 	})
 }

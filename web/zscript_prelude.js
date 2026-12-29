@@ -4773,6 +4773,7 @@
   });
 
   // ------------------------------------------ document.all, lastModified --
+  var documentMade = null;
   // document.all: every element, by index or id/name, callable, and
   // [[IsHTMLDDA]] (typeof "undefined", falsy, == null) as browsers have
   // it, so old "if (document.all)" checks take the standard path.
@@ -4824,7 +4825,7 @@
     if (g.Document && g.Document.prototype) Object.defineProperty(g.Document.prototype, "all", { configurable: true, enumerable: true, get: function () { return allOf(this); } });
     // lastModified: when the document was made, as browsers give it
     // without a Last-Modified header (MM/DD/YYYY hh:mm:ss, local time).
-    var made = new WeakMap();
+    var made = documentMade = new WeakMap();
     function two(n) { return (n < 10 ? "0" : "") + n; }
     if (g.Document && g.Document.prototype) Object.defineProperty(g.Document.prototype, "lastModified", { configurable: true, enumerable: true, get: function () {
       var d = made.get(this);
@@ -6322,8 +6323,8 @@
   function FormData(form, submitter) {
     this[$$list] = [];
     var F = g.HTMLFormElement; // (none in a worker)
-    if (form === undefined || !F) return;
-    if (!(form instanceof F)) throw new TypeError("Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.");
+    if (form === undefined) return;
+    if (!F || !(form instanceof F)) throw new TypeError("Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.");
     if (submitter !== undefined && submitter !== null) {
       var st = submitter.localName === "button" ? (submitter.getAttribute("type") || "submit").toLowerCase() : submitter.localName === "input" ? submitter.type : "";
       if (!(submitter instanceof g.HTMLElement) || !(st === "submit" || st === "image" || submitter.localName === "button" && st !== "reset" && st !== "button"))
@@ -6366,30 +6367,34 @@
       if (dn) list.push([dn, "ltr"]);
     }
     buildingEntries.add(form);
-    try { form.dispatchEvent(new g.FormDataEvent("formdata", { bubbles: true, formData: this })); }
+    var told = Object.create(FormData.prototype); // (another object, of the same entries)
+    told[$$list] = list;
+    try { form.dispatchEvent(new g.FormDataEvent("formdata", { bubbles: true, formData: told })); }
     finally { buildingEntries.delete(form); }
+    this[$$list] = told[$$list].slice();
   }
   FormData.prototype = {
-    append: function (k, v, name) { this[$$list].push([String(k), formValue(v, name)]); },
-    delete: URLSearchParams.prototype.delete,
-    get: URLSearchParams.prototype.get,
-    getAll: URLSearchParams.prototype.getAll,
-    has: URLSearchParams.prototype.has,
+    append: function (k, v, name) { formFile("append", arguments); this[$$list].push([String(k), formValue(v, name)]); },
     set: function (k, v, name) {
       // (in the first entry's place of that name, the others gone)
+      formFile("set", arguments);
       k = String(k); v = formValue(v, name);
       var l = this[$$list], i = l.findIndex(function (p) { return p[0] === k; });
       if (i < 0) { l.push([k, v]); return; }
       l[i] = [k, v];
       for (var j = l.length - 1; j > i; j--) if (l[j][0] === k) l.splice(j, 1);
     },
-    [$$changed]: function () {},
-    forEach: URLSearchParams.prototype.forEach,
-    keys: URLSearchParams.prototype.keys,
-    values: URLSearchParams.prototype.values,
-    entries: URLSearchParams.prototype.entries
+    [$$changed]: function () {}
   };
-  FormData.prototype[Symbol.iterator] = FormData.prototype.entries;
+  // (the rest as URLSearchParams has them, but functions of its own)
+  ["delete", "get", "getAll", "has", "forEach", "keys", "values", "entries"].forEach(function (k) {
+    var f = URLSearchParams.prototype[k];
+    FormData.prototype[k] = { [k]() { return f.apply(this, arguments); } }[k];
+  });
+  def(FormData.prototype, Symbol.iterator, FormData.prototype.entries);
+  function formFile(what, args) { // (with a file's name, it's to be a Blob)
+    if (args.length > 2 && !isBlob(args[1])) throw new TypeError("Failed to execute '" + what + "' on 'FormData': parameter 2 is not of type 'Blob'.");
+  }
   // formValue is an entry's value: a string, or a File (a Blob that isn't
   // one becomes one, named "blob" or as given).
   function formValue(v, name) {
@@ -6516,7 +6521,7 @@
       if (!noCorsName(k) || !corsSafelisted(k, cur === null ? v : cur + ", " + v)) return;
     }
     if (g === "response" && forbiddenResponseName(k)) return;
-    h[$$map].push([lk, v]);
+    h[$$map].push([lk, v, k]);
   }
   function fillHeaders(h, init, what) {
     if (init === undefined) return;
@@ -8684,7 +8689,7 @@
     var guard = st.mode === "no-cors" ? "request-no-cors" : "request";
     st.headers = makeHeaders(guard);
     if (init.headers !== undefined) fillHeaders(st.headers, init.headers, "Request");
-    else if (from) st.headers[$$map] = fs.headers[$$map].map(function (p) { return [p[0], p[1]]; });
+    else if (from) st.headers[$$map] = fs.headers[$$map].map(function (p) { return p.slice(); });
     this[$$slot] = st;
     // The body: init's, or the input's (taken over: the input's used).
     var hasInit = init.body !== undefined && init.body !== null;
@@ -8731,7 +8736,7 @@
     if (this.bodyUsed || this[$$stream] && this[$$stream].locked) throw new TypeError("Failed to execute 'clone' on 'Request': Request body is already used");
     var r = Object.create(Request.prototype), st = Object.assign({}, this[$$slot]);
     st.headers = makeHeaders(this[$$slot].headers[$$guard]);
-    st.headers[$$map] = this[$$slot].headers[$$map].map(function (p) { return [p[0], p[1]]; });
+    st.headers[$$map] = this[$$slot].headers[$$map].map(function (p) { return p.slice(); });
     st.signal = followSignal(this[$$slot].signal);
     r[$$slot] = st;
     r[$$body] = this[$$body];
@@ -8852,7 +8857,7 @@
         r[$$stream] = t[1];
       }
       r[$$slot].headers = makeHeaders(this[$$slot].headers[$$guard]);
-      r[$$slot].headers[$$map] = this[$$slot].headers[$$map].map(function (p) { return [p[0], p[1]]; });
+      r[$$slot].headers[$$map] = this[$$slot].headers[$$map].map(function (p) { return p.slice(); });
       return r;
     }
   };
@@ -9320,23 +9325,20 @@
   Object.defineProperty(g, "scheduler", { get: function () { return theScheduler; }, configurable: true, enumerable: true });
 
   // --------------------------------------------------- XMLHttpRequest --
+  // By its standard, and as Chrome where that leaves room (which events a
+  // synchronous one fires, how often progress is told). Its state is in
+  // its slot, x: what came is kept in parts, and made the text, buffer or
+  // document asked for when the page asks for it.
   function XMLHttpRequest() {
-    this[$$slot] = {};
-    this[$$slot].readyState = 0;
-    this[$$slot].status = 0;
-    this[$$slot].statusText = "";
-    this[$$slot].response = null;
-    this[$$slot].responseText = "";
-    this[$$slot].responseURL = "";
-    this.responseType = "";
-    this[$$slot].responseXML = null;
-    this.timeout = 0;
-    this.withCredentials = false;
-    this[$$slot].upload = Object.create(XMLHttpRequestUpload.prototype);
-    this[$$headers] = makeHeaders("request");
-    this[$$reply] = null;
-    this[$$sent] = false;
-    this[$$gen] = 0;
+    if (!new.target) throw new TypeError("Failed to construct 'XMLHttpRequest': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    this[$$slot] = {
+      xhr: true, self: this, state: 0, sending: false, sync: false, failed: false, gone: false,
+      method: "", url: "", headers: [], mime: null, type: "", timeout: 0, creds: false,
+      upload: null, uploading: false, // uploading: its upload's events are to be fired
+      told: false, // its body's gone (or it has none)
+      size: 0, reply: null, total: 0, parts: [], got: 0, read: 0, text: "", dec: null, ended: false, value: undefined, doc: undefined,
+      id: 0, gen: 0, timer: 0, began: 0, tick: 0, held: false, said: false
+    };
   }
   // XMLHttpRequestEventTarget: what a request and its upload fire.
   function XMLHttpRequestEventTarget() { throw new TypeError("Illegal constructor"); }
@@ -9346,230 +9348,398 @@
   def(g, "XMLHttpRequestEventTarget", XMLHttpRequestEventTarget);
   function XMLHttpRequestUpload() { throw new TypeError("Illegal constructor"); }
   XMLHttpRequestUpload.prototype = Object.create(XMLHttpRequestEventTarget.prototype, { constructor: { value: XMLHttpRequestUpload, writable: true, configurable: true } });
+  Object.setPrototypeOf(XMLHttpRequestUpload, XMLHttpRequestEventTarget);
   def(g, "XMLHttpRequestUpload", XMLHttpRequestUpload);
-  XMLHttpRequest.prototype = Object.create(XMLHttpRequestEventTarget.prototype);
+  XMLHttpRequest.prototype = Object.create(XMLHttpRequestEventTarget.prototype, { constructor: { value: XMLHttpRequest, writable: true, configurable: true } });
+  Object.setPrototypeOf(XMLHttpRequest, XMLHttpRequestEventTarget);
   host.handlerProps(XMLHttpRequest.prototype, "readystatechange");
-  XMLHttpRequest.UNSENT = 0; XMLHttpRequest.OPENED = 1; XMLHttpRequest.HEADERS_RECEIVED = 2;
-  XMLHttpRequest.LOADING = 3; XMLHttpRequest.DONE = 4;
   var xp = XMLHttpRequest.prototype;
-  xp.UNSENT = 0; xp.OPENED = 1; xp.HEADERS_RECEIVED = 2; xp.LOADING = 3; xp.DONE = 4;
-  xp[$$fire] = function (type, progress, loaded) {
-    loaded = loaded || 0;
-    var ev = progress ? new ProgressEvent(type, { lengthComputable: loaded > 0, loaded: loaded, total: loaded }) : new Event(type);
-    this.dispatchEvent(ev); // on<type> too: EventTarget's accessors keep it
-  };
-  xp[$$state] = function (s) { this[$$slot].readyState = s; this[$$fire]("readystatechange"); };
-  xp.open = function (method, url, async) {
-    if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(String(method))) throw new DOMException("'" + String(method) + "' is not a valid HTTP method.", "SyntaxError");
-    url = String(url);
-    if (!host.parses(url)) throw new DOMException("Failed to execute 'open' on 'XMLHttpRequest': Invalid URL", "SyntaxError");
-    this[$$sync] = async === false;
-    method = String(method); var um = method.toUpperCase();
-    this[$$method] = ["DELETE", "GET", "HEAD", "OPTIONS", "POST", "PUT"].indexOf(um) >= 0 ? um : method;
-    this[$$url] = host.resolve(String(url));
-    this[$$slot].gone = blobGone(this[$$url]);
-    this[$$headers] = makeHeaders("request");
-    this[$$reply] = null;
-    this[$$sent] = false;
-    this[$$gen]++;
-    this[$$slot].status = 0; this[$$slot].statusText = ""; this[$$slot].response = null; this[$$slot].responseText = "";
-    this[$$state](1);
-  };
-  xp.setRequestHeader = function (k, v) {
-    if (arguments.length < 2) throw new TypeError("Failed to execute 'setRequestHeader' on 'XMLHttpRequest': 2 arguments required, but only " + arguments.length + " present.");
-    if (this.readyState !== 1 || this[$$sent]) throw new DOMException("Failed to execute 'setRequestHeader' on 'XMLHttpRequest': The object's state must be OPENED.", "InvalidStateError");
-    var map = this[$$headers][$$map], n = map.length;
-    try { appendHeader(this[$$headers], k, v, "setRequestHeader"); }
-    catch (e) { throw new DOMException("Failed to execute 'setRequestHeader' on 'XMLHttpRequest': '" + String(k) + "' is not a valid HTTP header field " + (tokenRe.test(String(k)) ? "value." : "name."), "SyntaxError"); }
-    // (XHR combines a header set again into the one it has: "t1, t2")
-    if (map.length > n) {
-      var e = map[map.length - 1];
-      for (var i = 0; i < n; i++) if (map[i][0] === e[0]) { map[i][1] += ", " + e[1]; map.pop(); break; }
-    }
-  };
-  xp.overrideMimeType = function (m) {
-    if (this.readyState === 3 || this.readyState === 4) throw new DOMException("The object's state must not be LOADING or DONE.", "InvalidStateError");
-    m = String(m);
-    this[$$mime] = /^[^\s\/;]+\/[^\s\/;]+/.test(m.trim()) ? m : "application/octet-stream"; // (one that doesn't parse)
-  };
-  xp.getResponseHeader = function (k) {
-    if (!this[$$reply]) return null;
-    k = String(k).toLowerCase();
-    var out = null;
-    (this[$$reply].headers || []).forEach(function (p) { if (p[0] === k) out = out === null ? p[1] : out + ", " + p[1]; });
-    return out;
-  };
-  xp.getAllResponseHeaders = function () {
-    if (!this[$$reply]) return "";
-    var out = "", last = null, hs = this[$$reply].headers || [];
-    for (var i = 0; i < hs.length; i++) { // (sorted; those of a name together)
-      if (hs[i][0] === last) out += ", " + hs[i][1];
-      else out += (last === null ? "" : "\r\n") + (last = hs[i][0]) + ": " + hs[i][1];
-    }
-    return last === null ? "" : out + "\r\n";
-  };
-  xp.abort = function () {
-    this[$$gen]++;
-    // (the response becomes a network error: no text, no body)
-    this[$$slot].responseText = "";
-    this[$$slot].response = this.responseType === "" || this.responseType === "text" ? "" : null;
-    if (this[$$sent] && this.readyState !== 4) {
-      this[$$sent] = false;
-      this[$$slot].readyState = 4;
-      this[$$fire]("readystatechange");
-      this[$$fire]("abort", true);
-      this[$$fire]("loadend", true);
-    }
-    this[$$slot].readyState = 0;
-  };
-  xp.send = function (body) {
-    if (this.readyState !== 1 || this[$$sent]) throw new DOMException("not open", "InvalidStateError");
-    this[$$sent] = true;
-    var self = this, gen = this[$$gen];
-    var b = this[$$method] === "GET" || this[$$method] === "HEAD" ? bodyOf(null) : bodyOf(body);
-    if (b.type && !this[$$headers].has("content-type")) this[$$headers].set("content-type", b.type);
-    this[$$fire]("loadstart", true);
-    var req = { via: "xhr", method: this[$$method], url: this[$$slot].gone ? "blob:null/gone" : this[$$url], headers: this[$$headers][$$map], mode: "cors", credentials: this.withCredentials ? "include" : "same-origin" };
-    if (this[$$sync]) {
-      // Synchronous: the page waits for it (as in browsers).
-      var r = host.requestSync(req, b.body);
-      if (r.error) {
-        // (no events: what called it is told)
-        this[$$slot].readyState = 4;
-        this[$$gen]++;
-        throw new DOMException("Failed to execute 'send' on 'XMLHttpRequest': Failed to load '" + req.url + "'.", "NetworkError");
+  ["UNSENT", "OPENED", "HEADERS_RECEIVED", "LOADING", "DONE"].forEach(function (k, i) {
+    Object.defineProperty(XMLHttpRequest, k, { value: i, enumerable: true });
+    Object.defineProperty(xp, k, { value: i, enumerable: true });
+  });
+  var xhrLater = g.setTimeout, xhrUnlater = g.clearTimeout, jsonParse = JSON.parse, xhrClock = Date.now;
+  var sharedLength = typeof SharedArrayBuffer === "function" ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "byteLength").get : null;
+  function isShared(b) {
+    if (!sharedLength || b === null || typeof b !== "object") return false;
+    try { sharedLength.call(ArrayBuffer.isView(b) ? b.buffer : b); return true; } catch (e) { return false; }
+  }
+  function xhrOf(o) {
+    var x = o === null || o === undefined ? undefined : o[$$slot];
+    if (!x || x.xhr !== true) throw new TypeError("Illegal invocation");
+    return x;
+  }
+  function xhrError(what, name, msg) { return new DOMException("Failed to " + what + " 'XMLHttpRequest': " + msg, name); }
+
+  function xhrFire(x, type) { host.fireTrusted(x.self, new Event(type)); }
+  function xhrProgress(target, type, loaded, total) {
+    var known = total > 0 && loaded <= total;
+    host.fireTrusted(target, new ProgressEvent(type, { lengthComputable: known, loaded: loaded, total: known ? total : 0 }));
+  }
+  function xhrTurn(x, state) {
+    if (x.state === state) return;
+    x.state = state;
+    if (!x.sync || state < 2 || state === 4) xhrFire(x, "readystatechange");
+    if (x.state !== 4 || x.failed) return;
+    var got = x.got, total = x.total;
+    xhrProgress(x.self, "load", got, total);
+    xhrProgress(x.self, "loadend", got, total);
+  }
+  // xhrTell tells of what's come: at once, then not more often than each
+  // 50 ms (as Chrome).
+  function xhrTell(x) {
+    if (x.tick) { x.held = true; return; }
+    x.tick = xhrLater.call(g, function tick() {
+      x.tick = 0;
+      if (!x.held) return;
+      x.held = false;
+      x.tick = xhrLater.call(g, tick, 50);
+      xhrSay(x);
+    }, 50);
+    xhrSay(x);
+  }
+  function xhrSay(x) {
+    var gen = x.gen;
+    if (x.said) xhrFire(x, "readystatechange");
+    x.said = true;
+    if (gen === x.gen && x.state === 3) xhrProgress(x.self, "progress", x.got, x.total);
+  }
+  function xhrIdle(x) { // no more of its timers
+    if (x.timer) { xhrUnlater.call(g, x.timer); x.timer = 0; }
+    if (x.tick) { xhrUnlater.call(g, x.tick); x.tick = 0; }
+  }
+  // xhrStop ends what it's doing, and forgets what came.
+  function xhrStop(x) {
+    x.gen++;
+    if (x.id) { host.fetchCancel(x.id); x.id = 0; }
+    xhrIdle(x);
+    x.sending = x.held = x.said = x.ended = false;
+    x.reply = x.dec = null;
+    x.parts = [];
+    x.total = x.got = x.read = 0;
+    x.text = "";
+    x.value = x.doc = undefined;
+  }
+  function xhrFail(x, type) {
+    xhrStop(x);
+    x.failed = true;
+    x.state = 4;
+    xhrFire(x, "readystatechange");
+    if (!x.told) {
+      x.told = true;
+      if (x.uploading) {
+        xhrProgress(x.upload, type, 0, 0);
+        xhrProgress(x.upload, "loadend", 0, 0);
       }
-      finish(null, r.reply, r.buf);
-      return;
     }
-    var timer = 0;
-    if (this.timeout > 0) {
-      timer = g.setTimeout(function () {
-        if (gen !== self[$$gen]) return;
-        self[$$gen]++;
-        self[$$slot].readyState = 4;
-        self[$$fire]("readystatechange");
-        self[$$fire]("timeout", true);
-        self[$$fire]("loadend", true);
-      }, this.timeout);
+    xhrProgress(x.self, type, 0, 0);
+    xhrProgress(x.self, "loadend", 0, 0);
+  }
+  function xhrArm(x) { // its timeout, from when it was sent
+    if (x.timer) { xhrUnlater.call(g, x.timer); x.timer = 0; }
+    if (x.timeout > 0) x.timer = xhrLater.call(g, function () { x.timer = 0; xhrFail(x, "timeout"); }, Math.max(0, x.timeout - (xhrClock() - x.began)));
+  }
+  // xhrSent: n of its body's bytes have gone.
+  function xhrSent(x, n) {
+    if (x.told) return;
+    var gen = x.gen;
+    if (n >= x.size) x.told = true;
+    if (!x.uploading) return;
+    xhrProgress(x.upload, "progress", n, x.size);
+    if (n < x.size) return;
+    if (gen === x.gen) xhrProgress(x.upload, "load", n, x.size);
+    if (gen === x.gen) xhrProgress(x.upload, "loadend", n, x.size);
+  }
+
+  // xhrType is the type of what came: [essence, charset, all of it].
+  function xhrType(x) {
+    var given = x.reply ? host.mimeOf(xhrHeader(x, "content-type") || "") : null;
+    if (!x.mime) return given || ["text/xml", "", "text/xml"];
+    var said = host.mimeOf(x.mime);
+    return [said[0], said[1] || given && given[1] || "", said[2]];
+  }
+  function xhrHeader(x, name) {
+    var out = null, hs = x.reply ? x.reply.headers || [] : [];
+    for (var i = 0; i < hs.length; i++) if (hs[i][0] === name) out = out === null ? hs[i][1] : out + ", " + hs[i][1];
+    return out;
+  }
+  function xmlType(t) { return t === "text/xml" || t === "application/xml" || t.slice(-4) === "+xml"; }
+  function xhrBytes(x) { // all that came
+    var all = new Uint8Array(x.got), at = 0;
+    for (var i = 0; i < x.parts.length; i++) { all.set(x.parts[i], at); at += x.parts[i].byteLength; }
+    return all;
+  }
+  // xhrDecoder is what reads its text, given all that's come so far:
+  // null when that's too little to say.
+  function xhrDecoder(x) {
+    if (x.type === "json") return new TextDecoder(); // (JSON is in UTF-8, whatever is said)
+    var b = x.parts.length === 1 ? x.parts[0] : xhrBytes(x), n = b.length, name = "";
+    if (n < 3 && x.state !== 4 && (n === 0 || b[0] === 0xef || b[0] === 0xfe || b[0] === 0xff)) return null;
+    if (b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf) name = "utf-8";
+    else if (b[0] === 0xfe && b[1] === 0xff) name = "utf-16be";
+    else if (b[0] === 0xff && b[1] === 0xfe) name = "utf-16le";
+    else {
+      var t = xhrType(x);
+      if (t[1]) {
+        name = host.encodingName(t[1]);
+        if (!name && host.replacementLabel(t[1])) return { decode: function (u, o) { return o || u === undefined ? "" : "\ufffd"; }, bad: true };
+      }
+      if (!name && (xmlType(t[0]) && x.type !== "text" || t[0] === "text/html" && x.type === "document")) name = host.markupEncoding(b.buffer.slice(b.byteOffset, b.byteOffset + Math.min(n, 1024)), t[0] !== "text/html");
     }
-    // Asynchronous: the body comes as it arrives, as in browsers: LOADING
-    // and a progress event for each part, responseText growing (pages
-    // that parse a reply progressively read it then).
-    var parts = [], got = 0, dec = null, partial = "";
-    var plainType = function () { return self.responseType === "" || self.responseType === "text"; };
-    var id = host.fetch({ via: "xhr", by: "xmlhttprequest", method: req.method, url: req.url, headers: req.headers, mode: "cors", referrerPolicy: "", credentials: req.credentials, redirect: "follow", nav: "" }, b.body,
-      function (kind, a) {
-        if (gen !== self[$$gen]) { host.fetchCancel(id); return; } // aborted, or opened again
+    return new TextDecoder(name || "utf-8");
+  }
+  function xhrText(x) {
+    if (!x.dec && !(x.dec = xhrDecoder(x))) return "";
+    if (x.dec.bad) return x.got ? "\ufffd" : "";
+    for (; x.read < x.parts.length; x.read++) x.text += x.dec.decode(x.parts[x.read], { stream: true });
+    if (x.state === 4 && !x.ended) { x.ended = true; x.text += x.dec.decode(); }
+    return x.text;
+  }
+  function xhrDocument(x) {
+    if (x.doc !== undefined) return x.doc;
+    var t = xhrType(x)[0];
+    x.doc = null;
+    if (host.parseDocument && x.got > 0 && (xmlType(t) || t === "text/html" && x.type === "document")) {
+      x.doc = host.parseDocument(xhrText(x), t, x.reply.url);
+      var lm = xhrHeader(x, "last-modified");
+      if (x.doc && lm && documentMade && Date.parse(lm)) documentMade.set(x.doc, new Date(lm));
+    }
+    return x.doc;
+  }
+
+  // xhrBody is a body as it's sent: {body, type, text (it's a string, in
+  // UTF-8 whatever its type says)}, or null.
+  function xhrBody(b) {
+    if (b === null || b === undefined) return null;
+    var r;
+    if (typeof b === "object" && b.nodeType === 9 && typeof b.contentType === "string") {
+      var html = !xmlType(b.contentType), out = "";
+      if (html) {
+        for (var n = b.firstChild; n; n = n.nextSibling) out += n.nodeType === 1 ? n.outerHTML : new XMLSerializer().serializeToString(n);
+      } else out = new XMLSerializer().serializeToString(b);
+      return { body: out, type: (html ? "text/html" : "application/xml") + ";charset=UTF-8", text: true };
+    }
+    if (isShared(b)) throw new TypeError("Failed to execute 'send' on 'XMLHttpRequest': The provided " + (ArrayBuffer.isView(b) ? "ArrayBufferView" : "ArrayBuffer") + " value must not be shared.");
+    if (typeof b === "object" && (isParams(b) || isForm(b) || isBlob(b) || isArrayBuffer(b) || ArrayBuffer.isView(b))) {
+      r = bodyOf(b);
+      return { body: r.body, type: r.type, text: isParams(b) };
+    }
+    return { body: String(b), type: "text/plain;charset=UTF-8", text: true };
+  }
+
+  Object.defineProperties(xp, Object.getOwnPropertyDescriptors({
+    get readyState() { return xhrOf(this).state; },
+    get timeout() { return xhrOf(this).timeout; },
+    set timeout(v) {
+      var x = xhrOf(this);
+      v = v >>> 0;
+      if (x.sync && !host.inWorker) throw xhrError("set the 'timeout' property on", "InvalidAccessError", "Timeouts cannot be set for synchronous requests made from a document.");
+      x.timeout = v;
+      if (x.sending && !x.sync) xhrArm(x);
+    },
+    get withCredentials() { return xhrOf(this).creds; },
+    set withCredentials(v) {
+      var x = xhrOf(this);
+      if (x.state > 1 || x.sending) throw xhrError("set the 'withCredentials' property on", "InvalidStateError", "The value may only be set if the object's state is UNSENT or OPENED.");
+      x.creds = !!v;
+    },
+    get upload() {
+      var x = xhrOf(this);
+      if (!x.upload) x.upload = Object.create(XMLHttpRequestUpload.prototype);
+      return x.upload;
+    },
+    get responseURL() { var r = xhrOf(this).reply; return r ? String(r.url || "").replace(/#.*$/, "") : ""; },
+    get status() { var r = xhrOf(this).reply; return r ? r.status : 0; },
+    get statusText() { var r = xhrOf(this).reply; return r ? r.statusText : ""; },
+    get responseType() { return xhrOf(this).type; },
+    set responseType(v) {
+      var x = xhrOf(this);
+      v = String(v);
+      if (["", "arraybuffer", "blob", "document", "json", "text"].indexOf(v) < 0 || v === "document" && host.inWorker) return;
+      if (x.state > 2) throw xhrError("set the 'responseType' property on", "InvalidStateError", "The response type cannot be set if the object's state is LOADING or DONE.");
+      if (x.sync && !host.inWorker) throw xhrError("set the 'responseType' property on", "InvalidAccessError", "The response type cannot be changed for synchronous requests made from a document.");
+      x.type = v;
+    },
+    get response() {
+      var x = xhrOf(this);
+      if (x.type === "" || x.type === "text") return x.state > 2 ? xhrText(x) : "";
+      if (x.state !== 4 || x.failed) return null;
+      if (x.type === "document") return xhrDocument(x);
+      if (x.value !== undefined) return x.value;
+      if (x.type === "json") {
+        x.value = null;
+        try { x.value = jsonParse(xhrText(x)); } catch (e) {}
+      } else {
+        var b = xhrBytes(x).buffer;
+        x.value = x.type === "blob" ? new Blob([b], { type: xhrType(x)[2] }) : b;
+      }
+      x.parts = [];
+      return x.value;
+    },
+    get responseText() {
+      var x = xhrOf(this);
+      if (x.type !== "" && x.type !== "text") throw xhrError("read the 'responseText' property from", "InvalidStateError", "The value is only accessible if the object's 'responseType' is '' or 'text' (was '" + x.type + "').");
+      return x.state > 2 ? xhrText(x) : "";
+    },
+    get responseXML() {
+      var x = xhrOf(this);
+      if (x.type !== "" && x.type !== "document") throw xhrError("read the 'responseXML' property from", "InvalidStateError", "The value is only accessible if the object's 'responseType' is '' or 'document' (was '" + x.type + "').");
+      return x.state === 4 && !x.failed ? xhrDocument(x) : null;
+    },
+    open(method, url) {
+      var x = xhrOf(this), sync = false, user = null, pass = null, m = byteString(method);
+      url = String(url);
+      if (arguments.length > 2) {
+        sync = !arguments[2];
+        if (arguments[3] !== undefined && arguments[3] !== null) user = String(arguments[3]);
+        if (arguments[4] !== undefined && arguments[4] !== null) pass = String(arguments[4]);
+      }
+      if (!tokenRe.test(m)) throw xhrError("execute 'open' on", "SyntaxError", "'" + m + "' is not a valid HTTP method.");
+      var um = m.toUpperCase();
+      if (um === "CONNECT" || um === "TRACE" || um === "TRACK") throw xhrError("execute 'open' on", "SecurityError", "'" + m + "' HTTP method is unsupported.");
+      if (!host.parses(url)) throw xhrError("execute 'open' on", "SyntaxError", "Invalid URL");
+      if (sync && !host.inWorker) {
+        if (x.timeout > 0) throw xhrError("execute 'open' on", "InvalidAccessError", "Synchronous requests must not set a timeout.");
+        if (x.type !== "") throw xhrError("execute 'open' on", "InvalidAccessError", "Synchronous requests from a document must not set a response type.");
+      }
+      url = host.resolve(url);
+      if (user !== null || pass !== null) {
+        var u = new URL(url);
+        if (user !== null) u.username = user;
+        if (pass !== null) u.password = pass;
+        url = u.href;
+      }
+      xhrStop(x);
+      x.method = ["DELETE", "GET", "HEAD", "OPTIONS", "POST", "PUT"].indexOf(um) >= 0 ? um : m;
+      x.url = url;
+      x.gone = blobGone(url);
+      x.headers = [];
+      x.sync = sync;
+      x.failed = x.told = x.uploading = false;
+      xhrTurn(x, 1);
+    },
+    setRequestHeader(name, value) {
+      var x = xhrOf(this), n = byteString(name), v = byteString(value);
+      if (x.state !== 1 || x.sending) throw xhrError("execute 'setRequestHeader' on", "InvalidStateError", "The object's state must be OPENED.");
+      if (!tokenRe.test(n)) throw xhrError("execute 'setRequestHeader' on", "SyntaxError", "'" + n + "' is not a valid HTTP header field name.");
+      try { v = headerValue(v); } catch (e) { throw xhrError("execute 'setRequestHeader' on", "SyntaxError", "'" + v + "' is not a valid HTTP header field value."); }
+      if (forbiddenRequestHeader(n, v)) return;
+      var ln = n.toLowerCase();
+      for (var i = 0; i < x.headers.length; i++) if (x.headers[i][0] === ln) { x.headers[i][1] += ", " + v; return; }
+      x.headers.push([ln, v, n]);
+    },
+    overrideMimeType(mime) {
+      var x = xhrOf(this);
+      mime = String(mime);
+      if (x.state > 2) throw xhrError("execute 'overrideMimeType' on", "InvalidStateError", "MimeType cannot be overridden when the state is LOADING or DONE.");
+      x.mime = host.mimeOf(mime) ? mime : "application/octet-stream";
+    },
+    getResponseHeader(name) {
+      var x = xhrOf(this);
+      return xhrHeader(x, byteString(name).toLowerCase());
+    },
+    getAllResponseHeaders() {
+      var x = xhrOf(this), out = "", last = null, hs = x.reply ? (x.reply.headers || []).slice() : [];
+      hs.sort(function (a, b) { a = a[0].toUpperCase(); b = b[0].toUpperCase(); return a < b ? -1 : a > b ? 1 : 0; }); // (by their names in capitals)
+      for (var i = 0; i < hs.length; i++) {
+        if (hs[i][0] === last) out += ", " + hs[i][1];
+        else out += (last === null ? "" : "\r\n") + (last = hs[i][0]) + ": " + hs[i][1];
+      }
+      return last === null ? "" : out + "\r\n";
+    },
+    abort() {
+      var x = xhrOf(this), going = x.state === 1 && x.sending || x.state === 2 || x.state === 3;
+      xhrStop(x);
+      if (going) xhrFail(x, "abort");
+      if (x.state === 4) x.state = 0;
+    },
+    send() {
+      var x = xhrOf(this), b = xhrBody(arguments[0]);
+      if (x.state !== 1 || x.sending) throw xhrError("execute 'send' on", "InvalidStateError", "The object's state must be OPENED.");
+      if (x.method === "GET" || x.method === "HEAD") b = null;
+      if (b) {
+        var ct = null;
+        x.headers.forEach(function (h) { if (h[0] === "content-type") ct = h; });
+        if (!ct && b.type) x.headers.push(["content-type", b.type, "Content-Type"]);
+        else if (ct && b.text) ct[1] = host.mimeUTF8(ct[1]);
+      }
+      x.failed = false;
+      x.told = !b;
+      x.sending = true;
+      var req = { via: "xhr", by: "xmlhttprequest", method: x.method, url: x.gone ? "blob:null/gone" : x.url, headers: x.headers, mode: "cors", referrerPolicy: "", credentials: x.creds ? "include" : "same-origin", redirect: "follow", nav: "" };
+      var body = b ? b.body : "";
+      if (x.sync) {
+        x.told = true;
+        var r = host.feature("sync-xhr", true) ? host.requestSync(req, body, x.timeout) : { error: "not allowed" };
+        x.sending = false;
+        if (r.error) {
+          xhrStop(x);
+          x.failed = true;
+          x.state = 4;
+          throw xhrError("execute 'send' on", r.late ? "TimeoutError" : "NetworkError", "Failed to load '" + req.url + "'" + (r.late ? ": The request timed out." : "."));
+        }
+        x.reply = r.reply;
+        x.parts = [new Uint8Array(r.buf)];
+        x.got = r.buf.byteLength;
+        x.total = xhrTotal(x);
+        xhrTurn(x, 4);
+        return;
+      }
+      var gen = x.gen;
+      if (b && x.upload && host.listens(x.upload)) {
+        x.uploading = req.progress = true;
+        if (typeof body === "string") body = host.encode(body);
+        x.size = body.byteLength;
+      } else x.size = 0;
+      xhrProgress(x.self, "loadstart", 0, 0);
+      if (!x.sending || gen !== x.gen) return;
+      if (x.uploading) {
+        xhrProgress(x.upload, "loadstart", 0, x.size);
+        if (!x.sending || gen !== x.gen) return;
+      }
+      x.began = xhrClock();
+      xhrArm(x);
+      // The body comes as it arrives: pages that read a reply bit by bit
+      // look at responseText as progress is told.
+      x.id = host.fetch(req, body, function (kind, a, stopped) {
+        if (gen !== x.gen) return; // aborted, or opened again
         switch (kind) {
+        case "sent":
+          xhrSent(x, a);
+          return;
         case "head":
-          headers(a);
+          xhrSent(x, x.size);
+          if (gen !== x.gen) return;
+          x.reply = a;
+          x.total = xhrTotal(x);
+          xhrTurn(x, 2);
           return;
         case "data":
-          var u = new Uint8Array(a);
-          parts.push(u);
-          got += u.byteLength;
-          if (plainType()) {
-            if (!dec) dec = streamDecoder(self);
-            partial += dec ? dec.decode(u, { stream: true }) : "";
-            if (dec) { self[$$slot].response = partial; self[$$slot].responseText = partial; }
-          }
-          self[$$state](3);
-          if (gen !== self[$$gen]) return;
-          self[$$fire]("progress", true, got);
+          x.parts.push(new Uint8Array(a));
+          x.got += a.byteLength;
+          xhrTurn(x, 3);
+          if (gen === x.gen) xhrTell(x);
           return;
         case "end":
-          if (timer) g.clearTimeout(timer);
-          var all = new Uint8Array(got), at = 0;
-          parts.forEach(function (p) { all.set(p, at); at += p.byteLength; });
-          parts = [];
-          finish(null, null, all.buffer, true);
+          if (x.held) { x.held = false; xhrSay(x); }
+          if (gen !== x.gen) return;
+          xhrIdle(x);
+          x.id = 0;
+          x.sending = false;
+          xhrTurn(x, 4);
           return;
         case "error":
-          if (timer) g.clearTimeout(timer);
-          finish(String(a), null, null);
+          x.id = 0;
+          xhrFail(x, stopped ? "abort" : "error"); // (the page's been stopped)
         }
       });
-    function headers(reply) {
-        self[$$reply] = reply;
-        self[$$slot].status = reply.status;
-        self[$$slot].statusText = reply.statusText;
-        self[$$slot].responseURL = reply.url || "";
-        self[$$state](2);
     }
-    function finish(err, reply, buf, streamed) {
-        if (err) {
-          self[$$slot].readyState = 4;
-          self[$$fire]("readystatechange");
-          self[$$fire]("error", true);
-          self[$$fire]("loadend", true);
-          return;
-        }
-        if (!streamed) {
-          headers(reply);
-          if (gen !== self[$$gen]) return;
-        }
-        // The whole text, decoded once more (a streaming decoder's guess
-        // at the encoding may differ from the BOM's).
-        var text = xhrText(self, buf), n = buf ? buf.byteLength : 0;
-        var plain = self.responseType === "" || self.responseType === "text";
-        if (plain) { self[$$slot].response = text; self[$$slot].responseText = text; }
-        if (!streamed || self.readyState !== 3) {
-          self[$$state](3);
-          if (gen !== self[$$gen]) return;
-          self[$$fire]("progress", true, n);
-          if (gen !== self[$$gen]) return;
-        }
-        switch (self.responseType) {
-          case "arraybuffer": self[$$slot].response = buf; break;
-          case "json": try { self[$$slot].response = JSON.parse(host.utf8(buf || new ArrayBuffer(0))); } catch (e) { self[$$slot].response = null; } break;
-          case "blob": self[$$slot].response = new Blob([buf || new ArrayBuffer(0)], { type: self.getResponseHeader("content-type") || "" }); break;
-        }
-        if (self.responseType === "" || self.responseType === "document") {
-          // the document response: XML (or HTML, asked for as a document)
-          var mime = (self[$$mime] || self.getResponseHeader("content-type") || "text/xml").split(";")[0].trim().toLowerCase(), d = null;
-          if (mime.indexOf("/") < 0) mime = "text/xml"; // (not a MIME type)
-          var xmlish = mime === "text/xml" || mime === "application/xml" || /\+xml$/.test(mime);
-          if (xmlish || mime === "text/html" && self.responseType === "document") d = host.parseDocument ? host.parseDocument(text, mime, self[$$slot].responseURL) : null;
-          self[$$slot].responseXML = d;
-          if (self.responseType === "document") self[$$slot].response = d;
-        }
-        self[$$state](4);
-        self[$$fire]("load", true, n);
-        self[$$fire]("loadend", true, n);
-    }
-  };
-  // streamDecoder decodes a response's text as it comes, in the charset
-  // its type gives (else UTF-8); null when that's not one TextDecoder has.
-  function streamDecoder(self) {
-    var cs = /;\s*charset\s*=\s*"?([^";\s]+)/i, m = cs.exec(self[$$mime] || "") || cs.exec(self.getResponseHeader("content-type") || "");
-    var name = m ? host.encodingName(m[1]) : "utf-8";
-    try { return new g.TextDecoder(name || "utf-8"); } catch (e) { return null; }
-  }
-  // xhrText is the response's text: in the encoding its BOM, or the
-  // charset of its (or the overridden) type, says; else UTF-8.
-  function xhrText(self, buf) {
-    if (!buf || !buf.byteLength) return "";
-    var b = new Uint8Array(buf), name = "";
-    if (b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf) return host.utf8(buf.slice(3));
-    if (b[0] === 0xfe && b[1] === 0xff) name = "utf-16be";
-    else if (b[0] === 0xff && b[1] === 0xfe) name = "utf-16le";
-    if (name) return host.decodeText(name, buf.slice(2), false)[0];
-    var cs = /;\s*charset\s*=\s*"?([^";\s]+)/i, m = cs.exec(self[$$mime] || "") || cs.exec(self.getResponseHeader("content-type") || "");
-    if (m) {
-      name = host.encodingName(m[1]);
-      if (!name && host.replacementLabel(m[1])) return "\ufffd"; // (the replacement encoding: one error)
-    }
-    if (!name || name === "utf-8") return host.utf8(buf);
-    return host.decodeText(name, buf, false)[0];
-  }
-  slots(XMLHttpRequest, ["readyState", "status", "statusText", "response", "responseText", "responseURL", "responseXML", "upload"], ["responseType", "timeout", "withCredentials"]);
-  // responseText is only a text response's (InvalidStateError otherwise).
-  Object.defineProperty(xp, "responseText", { configurable: true, enumerable: true, get: { "get responseText": function () {
-    if (this == null || !this[$$slot]) throw new TypeError("Illegal invocation");
-    if (this.responseType !== "" && this.responseType !== "text") throw new DOMException("Failed to read the 'responseText' property from 'XMLHttpRequest': The value is only accessible if the object's 'responseType' is '' or 'text' (was '" + this.responseType + "').", "InvalidStateError");
-    return this[$$slot].responseText;
-  } }["get responseText"] });
+  }));
+  // xhrTotal is how much is to come, 0 when that's not known (a coded
+  // body's length isn't its own).
+  function xhrTotal(x) { return xhrHeader(x, "content-encoding") ? 0 : +(xhrHeader(x, "content-length") || 0) || 0; }
+  Object.defineProperty(xp, Symbol.toStringTag, { value: "XMLHttpRequest", configurable: true });
+  if (host.inWorker) delete xp.responseXML;
   def(g, "XMLHttpRequest", XMLHttpRequest);
 
   // ------------------------------------------------------------ Range --

@@ -3,6 +3,7 @@ package web
 import (
 	"cmp"
 	"net/url"
+	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/wurl"
@@ -230,6 +231,11 @@ func (e *scriptEnv) baseOf(d *dom.Document) *wurl.URL {
 	}
 	if d == nil || d.Root == nil {
 		return fallback
+	}
+	if d != e.d.dom && strings.HasPrefix(d.URL, "http") { // (an XMLHttpRequest's, say)
+		if u, err := wurl.Parse(d.URL, nil); err == nil {
+			fallback = u
+		}
 	}
 	if m, ok := e.bases[d]; ok && m.shape == d.Shape && m.at == e.d.here {
 		return m.url

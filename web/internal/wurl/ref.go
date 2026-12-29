@@ -90,16 +90,24 @@ func strayPercents(href string) string {
 	return b.String()
 }
 
-// Tidy escapes what's in u's query that a request can't have as it is; u
-// itself if there's nothing.
+// Tidy escapes what's in u's query that a request can't have as it is, and
+// drops an empty login; u itself if there's nothing to do.
 func Tidy(u *url.URL) *url.URL {
 	if u == nil || u.Scheme != "http" && u.Scheme != "https" {
 		return u
 	}
-	if strings.IndexFunc(u.RawQuery, specialQuerySet) < 0 {
+	nobody := false // (a login that's empty: "http://@e.com/")
+	if u.User != nil {
+		pass, _ := u.User.Password()
+		nobody = u.User.Username() == "" && pass == ""
+	}
+	if !nobody && strings.IndexFunc(u.RawQuery, specialQuerySet) < 0 {
 		return u
 	}
 	t := *u
+	if nobody {
+		t.User = nil
+	}
 	t.RawQuery = percentEncodeString(u.RawQuery, specialQuerySet)
 	return &t
 }

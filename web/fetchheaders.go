@@ -81,7 +81,7 @@ func newHeaderState(r *Request, hints func(*url.URL) http.Header) *headerState {
 	if m == "" {
 		m = http.MethodGet
 	}
-	s := &headerState{r: r, from: from, policy: r.ReferrerPolicy, method: m, prev: r.URL, hints: hints}
+	s := &headerState{r: r, from: from, policy: r.ReferrerPolicy, method: m, prev: r.URL, hints: hints, tainted: r.opaque}
 	if c := r.chain; c != nil && c.prev != nil {
 		// (a redirect's hop, the chain's next: as redirect has it)
 		s.site, s.tainted = c.site, c.tainted
@@ -181,8 +181,9 @@ func (s *headerState) first(h http.Header, acceptLang string) {
 
 // redirect sets the headers of the hop to req.URL (a redirect's): Go's
 // client has copied the first hop's (and put in a Referer of its own).
-func (s *headerState) redirect(req *http.Request) {
+func (s *headerState) redirect(req *http.Request, via []*http.Request) {
 	if resp := req.Response; resp != nil {
+		sameBody(req, resp, via)
 		if p := parseReferrerPolicy(resp.Header.Values("Referrer-Policy")); p != "" {
 			s.policy = p
 		}
@@ -200,6 +201,32 @@ func (s *headerState) redirect(req *http.Request) {
 	}
 	s.method = req.Method
 	s.hop(req.Header, u)
+}
+
+// sameBody undoes what Go's client does to a redirected request that
+// browsers don't: only a POST becomes a GET at a 301 or a 302 (a PUT stays
+// one, with its body), and what stays the same keeps its Content-* headers.
+func sameBody(req *http.Request, resp *http.Response, via []*http.Request) {
+	prev, first := via[len(via)-1], via[0]
+	m := prev.Method
+	switch c := resp.StatusCode; {
+	case (c == 301 || c == 302) && m == http.MethodPost, c == 303 && m != http.MethodGet && m != http.MethodHead:
+		m = http.MethodGet
+	}
+	if m == http.MethodGet && prev.Method != m {
+		return
+	}
+	req.Method = m
+	for _, k := range []string{"Content-Type", "Content-Encoding", "Content-Language", "Content-Location"} {
+		if vs := prev.Header[k]; vs != nil && req.Header[k] == nil {
+			req.Header[k] = vs
+		}
+	}
+	if req.Body == nil && m == first.Method && m != http.MethodGet && m != http.MethodHead && first.GetBody != nil {
+		if b, err := first.GetBody(); err == nil {
+			req.Body, req.GetBody, req.ContentLength = b, first.GetBody, first.ContentLength
+		}
+	}
 }
 
 // hop sets the headers that hang on the hop's URL u.
@@ -224,6 +251,9 @@ func (s *headerState) hop(h http.Header, u *url.URL) {
 		return
 	}
 	site := fetchSite(s.from, u)
+	if s.r.opaque {
+		site = "cross-site"
+	}
 	if s.site == "" || rank(site) > rank(s.site) {
 		s.site = site
 	}

@@ -548,7 +548,7 @@ func TestScriptSyncXHR(t *testing.T) {
 		"https://e.com/data.json": `{"n": 42}`,
 	}}
 	z := scripted(t, s, "https://e.com/")
-	if got := eval(t, z, `got`); got != "200:42:1234:404" {
+	if got := eval(t, z, `got`); got != "200:42:14:404" {
 		t.Errorf("got %s", got)
 	}
 }
@@ -577,7 +577,7 @@ func TestScriptXHRLoading(t *testing.T) {
 	for eval(t, z, `done && bs.length === 4`) != "true" && time.Now().Before(deadline) {
 		z.Settle(testText, 800, 600, 20*time.Millisecond)
 	}
-	if got, want := eval(t, z, `seen.join()`), "1=0,2=0,3=13,p13c,4=13,e13"; got != want {
+	if got, want := eval(t, z, `seen.join()`), "1=0,2=0,3=13,p13,4=13,e13"; got != want {
 		t.Errorf("text: got %s, want %s", got, want)
 	}
 	if got, want := eval(t, z, `bs.join()`), "1:null,2:null,3:null,4:13"; got != want {

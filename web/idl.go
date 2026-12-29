@@ -99,6 +99,9 @@ func (e *scriptEnv) applyIDL() {
 		}
 		pv, _ := c.OwnData("prototype")
 		p := pv.Object()
+		if p != nil {
+			c.Define("prototype", pv, 0)
+		}
 		for _, m := range list {
 			if m.name == "" {
 				add(nil, c, "", "Failed to construct '"+iface+"': ", m)

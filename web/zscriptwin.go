@@ -1516,6 +1516,7 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 	g.Set("close", vm.ToValue(func() {}))
 	g.Set("stop", vm.ToValue(func() {
 		e.aborted = e.aborted || e.parsing
+		e.stopFetches()
 		z.Stop()
 	}))
 	g.Set("postMessage", vm.ToValue(func() {}))

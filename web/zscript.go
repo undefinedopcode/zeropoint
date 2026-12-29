@@ -188,12 +188,14 @@ type scriptEnv struct {
 	closed    bool
 
 	// UI thread only.
-	wrappers   map[*dom.Node]*js.Object
-	protos     map[string]*js.Object
-	protoNames map[*js.Object]string // protos' keys, by prototype (sameMethod)
-	window     *js.Object
-	listeners  map[any]map[string][]*listener
-	handlers   map[any]map[string]js.Value // onclick=… properties
+	wrappers     map[*dom.Node]*js.Object
+	protos       map[string]*js.Object
+	protoNames   map[*js.Object]string // protos' keys, by prototype (sameMethod)
+	window       *js.Object
+	listeners    map[any]map[string][]*listener
+	preflights   preflightCache
+	fetchStopped map[int64]bool              // of fetches: window.stop has ended them
+	handlers     map[any]map[string]js.Value // onclick=… properties
 	// attrFns are on<type> attributes compiled (attrHandler).
 	attrFns map[*dom.Node]map[string]attrFn
 	// animObj makes the object an animation event's animation is.

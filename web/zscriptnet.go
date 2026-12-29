@@ -89,6 +89,12 @@ type hostRequest struct {
 	// whether it lets it be redirected to a URL.
 	refused bool
 	refuse  func(*url.URL) error
+	// Progress: how much of its body has gone is to be told (sent), so
+	// another origin's asked first.
+	Progress bool `json:"progress"`
+	sent     func(int)
+	// origin is its page's.
+	origin string
 }
 
 // hostReply is what the prelude gets back.
@@ -125,7 +131,7 @@ func (e *scriptEnv) setupNet() {
 		}
 		// Resolved here, on the script's thread: a document's base URL
 		// is its tree's, which the requests' goroutines mustn't read.
-		req.URL = e.resolve(req.URL)
+		req.URL, req.origin = e.resolve(req.URL), e.ownOrigin()
 		if len(e.csp) > 0 && req.Mode != "navigate" {
 			if u, err := url.Parse(req.URL); err == nil {
 				req.refused = !e.connectOK(u)
@@ -134,15 +140,21 @@ func (e *scriptEnv) setupNet() {
 		}
 		return req, body
 	}
-	// requestSync(req, body): {error, reply, buf}, now. A synchronous
+	// requestSync(req, body, timeout): {error, late, reply, buf}, now. A synchronous
 	// XHR: the page waits, as it does in browsers; the task's time limit
 	// doesn't count the wait.
 	host.SetOperation("requestSync", 0, func(c js.Call) js.Value {
 		req, body := args(c)
 		e.waiting.Add(1)
 		start := time.Now()
-		reply, data, err := e.request(req, body)
+		ctx, cancel := e.ctx, func() {}
+		if ms := c.Arg(2).ToInteger(); ms > 0 {
+			ctx, cancel = context.WithTimeout(ctx, time.Duration(ms)*time.Millisecond)
+		}
+		reply, data, err := e.request(ctx, req, body)
 		took := time.Since(start)
+		late := err != nil && ctx.Err() == context.DeadlineExceeded
+		cancel()
 		e.waiting.Add(-1)
 		e.logRequest(req, reply, len(data), took, err)
 		if err == nil {
@@ -151,6 +163,7 @@ func (e *scriptEnv) setupNet() {
 		out := vm.NewObject()
 		if err != nil {
 			out.Set("error", js.Str(err.Error()))
+			out.Set("late", js.Bool(late))
 			return out.Value()
 		}
 		out.Set("reply", vm.ToValue(reply))
@@ -177,7 +190,7 @@ func (e *scriptEnv) setupNet() {
 		go func() {
 			defer e.netBusy.Add(-1) // (after its answer's queued)
 			start := time.Now()
-			reply, data, err := e.request(req, body)
+			reply, data, err := e.request(e.ctx, req, body)
 			took := time.Since(start)
 			e.post(func() {
 				e.logRequest(req, reply, len(data), took, err)
@@ -215,12 +228,17 @@ func (e *scriptEnv) setupNet() {
 			defer e.netBusy.Add(-1) // (after its last part's queued)
 			defer cancel()
 			start := time.Now()
+			if req.Progress {
+				p := &uploadTold{tell: func(n int) { e.post(func() { say(vm.ToValue("sent"), vm.ToValue(n)) }) }}
+				defer p.stop()
+				req.sent = p.sent
+			}
 			reply, rc, err := e.open(ctx, req, body)
 			if err != nil {
 				e.post(func() {
 					delete(e.fetches, id)
 					e.logRequest(req, nil, 0, time.Since(start), err)
-					say(vm.ToValue("error"), vm.ToValue(err.Error()))
+					say(vm.ToValue("error"), vm.ToValue(err.Error()), js.Bool(e.stopped(id)))
 				})
 				return
 			}
@@ -262,7 +280,7 @@ func (e *scriptEnv) setupNet() {
 					saveBody(req.Via, req.Method, e.resolve(req.URL), reply, kept)
 				}
 				if err != nil {
-					say(vm.ToValue("error"), vm.ToValue(err.Error()))
+					say(vm.ToValue("error"), vm.ToValue(err.Error()), js.Bool(e.stopped(id)))
 				} else {
 					say(vm.ToValue("end"))
 				}
@@ -316,7 +334,7 @@ func (e *scriptEnv) setupNet() {
 		var d *dom.Document
 		if typ == "text/html" {
 			d, _ = dom.ParseString(src)
-		} else if x, err := dom.ParseXML(strings.NewReader(src), typ); err == nil {
+		} else if x, err := dom.ParseXMLText(strings.NewReader(src), typ); err == nil {
 			d = x
 		}
 		if d == nil {
@@ -369,6 +387,38 @@ func (e *scriptEnv) setupNet() {
 	host.Set("formEncode", vm.ToValue(func(s string) string { return wurl.FormEncode(s) }))
 	// encodingName(label) and decodeText(name, bytes, more, state):
 	// TextDecoder's.
+	// listens(target): whether anything listens to it.
+	host.SetOperation("listens", 1, func(c js.Call) js.Value {
+		return js.Bool(e.listenedTo(e.targetOf(c.Arg(0))))
+	})
+	// mimeOf(headers): the MIME type a Content-Type gives, as its essence,
+	// its charset and all of it, or null; mimeUTF8(type) is type with the
+	// charset it gives, if any, UTF-8.
+	host.SetOperation("mimeOf", 1, func(c js.Call) js.Value {
+		m, ok := lastMIMEType(c.Arg(0).String())
+		if !ok {
+			return js.Null
+		}
+		return vm.ToValue([]any{m.typ + "/" + m.sub, m.param("charset"), m.String()})
+	})
+	host.SetOperation("mimeUTF8", 1, func(c js.Call) js.Value {
+		m, ok := parseMIMEType(c.Arg(0).String())
+		if cs := m.param("charset"); !ok || cs == "" || strings.EqualFold(cs, "utf-8") {
+			return c.Arg(0)
+		}
+		for i := range m.params {
+			if m.params[i][0] == "charset" {
+				m.params[i][1] = "UTF-8"
+			}
+		}
+		return js.Str(m.String())
+	})
+	// markupEncoding(bytes, xml) is the encoding a document's own first
+	// bytes give ("": they don't).
+	host.SetOperation("markupEncoding", 2, func(c js.Call) js.Value {
+		b, _ := c.Arg(0).Export().([]byte)
+		return js.Str(markupEncoding(b, c.Arg(1).Truthy()))
+	})
 	host.Set("encodingName", vm.ToValue(func(label string) string { return textEncodingName(label) }))
 	host.Set("replacementLabel", vm.ToValue(func(label string) bool { return replacementLabel(label) }))
 	host.SetOperation("decodeText", 0, func(c js.Call) js.Value {
@@ -1031,8 +1081,8 @@ func (e *scriptEnv) hiddenHandle(h *hiddenBody) js.Value {
 }
 
 // request makes a script's request (off the UI thread).
-func (e *scriptEnv) request(req hostRequest, body []byte) (*hostReply, []byte, error) {
-	reply, rc, err := e.open(e.ctx, req, body)
+func (e *scriptEnv) request(ctx context.Context, req hostRequest, body []byte) (*hostReply, []byte, error) {
+	reply, rc, err := e.open(ctx, req, body)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1077,6 +1127,9 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 		if err != nil {
 			return nil, nil, errors.New("TypeError: Failed to fetch (a data: URL that can't be processed)")
 		}
+		if req.Method == http.MethodHead {
+			b = nil
+		}
 		return &hostReply{Status: 200, StatusText: "OK", URL: req.URL, Type: "basic",
 			Headers: [][]string{{"content-type", mt}}}, io.NopCloser(bytes.NewReader(b)), nil
 	}
@@ -1096,6 +1149,18 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 		if !ok || method != http.MethodGet {
 			return nil, nil, errors.New("TypeError: Failed to fetch")
 		}
+		for _, kv := range req.Headers {
+			if len(kv) < 2 || !strings.EqualFold(kv[0], "range") {
+				continue
+			}
+			from, to, ok := blobRange(kv[1], len(b.data))
+			if !ok {
+				return nil, nil, errors.New("TypeError: Failed to fetch (a range it hasn't)")
+			}
+			part := b.data[from:to]
+			return &hostReply{Status: 206, StatusText: "Partial Content", URL: u.String(), Type: "basic",
+				Headers: [][]string{{"content-length", strconv.Itoa(len(part))}, {"content-range", fmt.Sprintf("bytes %d-%d/%d", from, to-1, len(b.data))}, {"content-type", b.ctype}}}, io.NopCloser(bytes.NewReader(part)), nil
+		}
 		return &hostReply{Status: 200, StatusText: "OK", URL: u.String(), Type: "basic",
 			Headers: [][]string{{"content-type", b.ctype}, {"content-length", strconv.Itoa(len(b.data))}}}, io.NopCloser(bytes.NewReader(b.data)), nil
 	}
@@ -1110,28 +1175,44 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 			return e.openNav(ctx, orig, u, method, req.Headers, body)
 		}
 	}
-	page := origin(e.d.url)
+	page := req.origin
+	if page == "" {
+		page = origin(e.d.url)
+	}
 	cross := origin(u) != page
+	if cross {
+		u.User = nil // (no login goes there from here)
+	}
 	// Credentials (cookies) go with it as its mode says: to its own
 	// origin unless "omit", to another only with "include".
 	creds := req.Credentials == "include" || !cross && req.Credentials != "omit"
 	h := http.Header{}
 	simple := method == http.MethodGet || method == http.MethodHead || method == http.MethodPost
 	safelisted := 0
+	var names map[string]string
 	for _, kv := range req.Headers {
-		if len(kv) != 2 || forbiddenHeader(kv[0]) {
+		if len(kv) < 2 || forbiddenHeader(kv[0]) {
 			continue
 		}
 		h.Add(kv[0], stringBytes(kv[1]))
+		if len(kv) > 2 {
+			if k := http.CanonicalHeaderKey(kv[0]); k != kv[2] {
+				if names == nil {
+					names = map[string]string{}
+				}
+				names[k] = kv[2]
+			}
+		}
 		if !simpleHeader(kv[0], kv[1]) {
 			simple = false
 		} else {
 			safelisted += len(kv[1])
 		}
 	}
-	if safelisted > 1024 {
+	if safelisted > 1024 || req.Progress {
 		simple = false // (safelisted headers too big all told)
 	}
+	own := h.Clone() // (its script's; what's added from here on is the browser's)
 	if h.Get("Accept") == "" {
 		h.Set("Accept", "*/*")
 	}
@@ -1178,7 +1259,23 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 	if len(body) > 0 && method != http.MethodGet && method != http.MethodHead {
 		rd = strings.NewReader(string(body))
 	}
-	r, err := e.z.fetch.Fetch(ctx, &Request{URL: u, Method: method, Header: h, Body: rd, Referrer: e.d.hereURL(), ReferrerPolicy: policy, Anonymous: !creds, Mode: mode, Redirect: req.Redirect, CacheMode: req.Cache, by: req.By, refuse: req.refuse})
+	var again func(*url.URL, string, http.Header, string) bool
+	if req.Mode != "no-cors" && !sw {
+		again = func(u *url.URL, method string, now http.Header, from string) bool {
+			h, simple := http.Header{}, !req.Progress && (method == http.MethodGet || method == http.MethodHead || method == http.MethodPost)
+			for k, vs := range own {
+				if k == "Origin" || now[k] == nil { // (a body's, gone with it)
+					continue
+				}
+				h[k] = vs
+				for _, v := range vs {
+					simple = simple && simpleHeader(k, v)
+				}
+			}
+			return simple || e.preflight(u, method, h, from, req.Credentials == "include")
+		}
+	}
+	r, err := e.z.fetch.Fetch(ctx, &Request{URL: u, Method: method, Header: h, Body: rd, preflight: again, Referrer: e.d.hereURL(), ReferrerPolicy: policy, Anonymous: !creds, Mode: mode, Redirect: req.Redirect, CacheMode: req.Cache, by: req.By, refuse: req.refuse, names: names, sent: req.sent, opaque: page == "null"})
 	if err != nil {
 		return nil, nil, errors.New("TypeError: Failed to fetch (" + err.Error() + ")")
 	}
@@ -1219,14 +1316,12 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 	if cross {
 		reply.Type = "cors"
 	}
-	exposed := map[string]bool{}
+	exposed, all := map[string]bool{}, false
 	if cross {
 		for _, k := range strings.Split(r.Header.Get("Access-Control-Expose-Headers"), ",") {
 			exposed[strings.ToLower(strings.TrimSpace(k))] = true
 		}
-		if creds {
-			delete(exposed, "*") // (with credentials, "*" is a header's name)
-		}
+		all = exposed["*"] && !creds // (with credentials, "*" is a header's name)
 	}
 	from := r.Header
 	if r.wire.Length != "" || r.wire.Coding != "" {
@@ -1242,7 +1337,7 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 		if lk == "set-cookie" || lk == "set-cookie2" {
 			continue
 		}
-		if cross && !exposed["*"] && !exposed[lk] {
+		if cross && !all && !exposed[lk] {
 			switch lk {
 			case "cache-control", "content-language", "content-length", "content-type", "expires", "last-modified", "pragma":
 			default:
@@ -1302,12 +1397,20 @@ func stringBytes(v string) string {
 // preflight asks another origin whether a request that isn't simple may
 // be sent (with credentials or not).
 func (e *scriptEnv) preflight(u *url.URL, method string, h http.Header, page string, creds bool) bool {
-	r, err := e.z.fetch.Fetch(e.ctx, &Request{URL: u, Method: http.MethodOptions, Header: preflightHeaders(method, h, page), Anonymous: true, Mode: "cors", Referrer: e.d.hereURL(), NoSW: true})
+	key := fmt.Sprint(page, " ", creds, " ", u)
+	if a := e.preflights.get(key); a != nil && preflightOK(200, a, method, h, page, creds) {
+		return true
+	}
+	r, err := e.z.fetch.Fetch(e.ctx, &Request{URL: u, Method: http.MethodOptions, Header: preflightHeaders(method, h, page), Anonymous: true, Mode: "cors", Referrer: e.d.hereURL(), NoSW: true, opaque: page == "null", Redirect: "manual"})
 	if err != nil {
 		return false
 	}
 	r.Body.Close()
-	return preflightOK(r.Status, r.Header, method, h, page, creds)
+	if !preflightOK(r.Status, r.Header, method, h, page, creds) {
+		return false
+	}
+	e.preflights.keep(key, r.Header)
+	return true
 }
 
 // ------------------------------------------------------------ cookies --
