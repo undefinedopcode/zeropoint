@@ -33,7 +33,8 @@ type keptListener struct {
 // firstWindow is e's, if d's page is to have the same window: nil if not.
 // (Its document.open()ed one is a page like any other.)
 func (e *scriptEnv) firstWindow(d *zeroDoc) *firstWindow {
-	if e.closed || !e.d.initial || e.opened || d.initial || !scriptable(d) {
+	if e.closed || !e.d.initial || e.opened || d.initial || !scriptable(d) ||
+		d.timing != nil && d.timing.kind == "reload" { // (reloaded, it's another's)
 		return nil
 	}
 	if o := windowOrigin(e.z, d.url); o == "null" || o != windowOrigin(e.z, e.d.url) {

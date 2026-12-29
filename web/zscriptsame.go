@@ -117,7 +117,7 @@ func blankIn(p, c *Zero) bool {
 		return false
 	}
 	f := p.frames[c.host.el]
-	return f != nil && (f.source == "about:blank" || strings.HasPrefix(f.source, "srcdoc:"))
+	return f != nil && (f.source == "about:blank" || strings.HasPrefix(f.source, "srcdoc:") || isJSURL(f.source))
 }
 
 // guest notes that e listens at a node of o's document.

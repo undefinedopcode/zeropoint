@@ -365,7 +365,7 @@ func (z *Zero) frameSource(f *zframe) {
 			}
 			if src == "about:blank" && (f.source != src || !f.loaded) {
 				f.loaded = true
-				if e := z.scriptsOn(); e != nil {
+				if e := z.liveScripts(); e != nil {
 					e.post(func() { e.fireOn(n, "load", false) })
 				}
 			}
@@ -401,7 +401,7 @@ func (z *Zero) frameSource(f *zframe) {
 		if f.child.cur == nil && first {
 			f.child.blankNow(z.docURL(), f.child.hostPolicies())
 		}
-		if e := z.scriptsOn(); e != nil {
+		if e := z.liveScripts(); e != nil {
 			stays := f.child.stays
 			e.post(func() {
 				if f.child.stays == stays {
@@ -425,7 +425,7 @@ func (z *Zero) frameSource(f *zframe) {
 		if src != "about:blank" {
 			f.child.blankAt(src)
 		}
-		if e := z.scriptsOn(); e != nil && n.IsFrame() && (!first || f.again) { // (its first has its load told apart: blankLoaded)
+		if e := z.liveScripts(); e != nil && n.IsFrame() && (!first || f.again) { // (its first has its load told apart: blankLoaded)
 			e.post(func() { e.fireOn(n, "load", false) })
 		}
 		f.again = false
@@ -437,7 +437,7 @@ func (z *Zero) frameSource(f *zframe) {
 		f.label = src
 		// (its scripting's begun only if it's to go to a place in its page)
 		if !first && strings.Contains(src, "#") && f.child.fragmentHere(src, f.child.onFirst() || f.child.stillLoading()) {
-			if e := z.scriptsOn(); e != nil && !e.sameOrigin(f.child) {
+			if e := z.liveScripts(); e != nil && !e.sameOrigin(f.child) {
 				e.post(func() { e.fireOn(n, "load", false) }) // (as Chrome: it can't tell whether it's another page)
 			}
 			return // (another place in the page it shows)
@@ -447,7 +447,7 @@ func (z *Zero) frameSource(f *zframe) {
 			f.child.LoadHTML("", z.docURL())
 			return
 		}
-		if n.Is(atom.Iframe) && layout.Lazy(n) && strings.HasPrefix(src, "http") && z.scriptsOn() != nil && !z.ownScriptsOff.Load() {
+		if n.Is(atom.Iframe) && layout.Lazy(n) && strings.HasPrefix(src, "http") && z.liveScripts() != nil && !z.ownScriptsOff.Load() {
 			from, policy := z.refURL(), frameRefPolicy(n, z.docPolicy())
 			if f.child.cur == nil && !f.child.hadPage {
 				f.child.blankNow(z.docURL(), f.child.hostPolicies())
@@ -485,8 +485,8 @@ func (z *Zero) loadFrom(loc string, from *url.URL, policy, by string) {
 	}
 	z.planFor(u.String(), z.stillLoading() || z.nowAt(u.String()) && origin(from) == z.docOrigin())
 	o := navOpts{from: from, policy: policy, by: by}
-	if h := z.host; h != nil && h.parent != nil && h.parent.cur != nil {
-		o.csp = pinSelf(h.parent.policies(h.parent.cur), h.parent.cur.url)
+	if d := z.hostDoc(); d != nil {
+		o.csp = pinSelf(z.host.parent.policies(d), d.url)
 	}
 	z.navigate(u, "", false, o)
 }
@@ -545,8 +545,16 @@ func (z *Zero) policies(d *zeroDoc) []*cspPolicy {
 // hostPolicies are those of the page z is a frame of: a srcdoc's or blank
 // page's too.
 func (z *Zero) hostPolicies() []*cspPolicy {
-	if h := z.host; h != nil && h.parent != nil && h.parent.cur != nil {
-		return slices.Clone(h.parent.policies(h.parent.cur))
+	if d := z.hostDoc(); d != nil {
+		return slices.Clone(z.host.parent.policies(d))
+	}
+	return nil
+}
+
+// hostDoc is the document z's frame is in, or nil.
+func (z *Zero) hostDoc() *zeroDoc {
+	if h := z.host; h != nil && h.parent != nil {
+		return h.parent.docHere()
 	}
 	return nil
 }
@@ -563,13 +571,13 @@ func frameBlockedAs(u, d *url.URL) string {
 // frameOK says whether the page's policies let iframe n show src, and
 // reports it if not. (An <embed>'s or <object>'s: embedOK.)
 func (z *Zero) frameOK(n *dom.Node, src string) bool {
-	d := z.cur
+	d := z.docHere()
 	u, err := url.Parse(src)
 	if d == nil || err != nil || !n.IsFrame() {
 		return true
 	}
 	ok, vs := checkCSP(z.policies(d), func(l []string) bool { return sourceMatches(l, u, d.url) }, "frame-src", frameBlockedAs(u, d.url), "")
-	if e := z.scriptsOn(); e != nil {
+	if e := z.liveScripts(); e != nil {
 		e.cspReport(vs, n, "frame '"+src+"'")
 	}
 	return ok

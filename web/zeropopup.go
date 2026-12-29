@@ -131,8 +131,8 @@ func (z *Zero) openPopup(link string, how popupOpts) *Zero {
 	}
 	p.mu.Unlock()
 	var csp []*cspPolicy
-	if z.cur != nil {
-		csp = slices.Clone(z.policies(z.cur))
+	if d := z.docHere(); d != nil {
+		csp = slices.Clone(z.policies(d))
 	}
 	p.blankNow(z.docURL(), csp)
 	from := z.refURL()

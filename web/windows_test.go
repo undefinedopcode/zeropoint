@@ -392,3 +392,39 @@ func TestRemovedWindowUsable(t *testing.T) {
 		t.Errorf("a removed frame's window: %s", v)
 	}
 }
+
+// A frame's page keeps to the policy it has from the page it's in, though
+// its scripts run before it's laid out; reloading a blank frame loads it
+// again.
+func TestFrameScriptsPolicy(t *testing.T) {
+	s := &site{pages: map[string]string{
+		"https://e.com/": `<!doctype html><meta http-equiv="Content-Security-Policy" content="frame-src 'none'"><body><script>var log = [], first;
+onload = () => {
+	f = document.createElement("iframe");
+	f.src = "javascript:addEventListener('securitypolicyviolation', e => { parent.log.push(e.blockedURI) }); let i = document.createElement('iframe'); i.src = 'x'; document.body.append(i); void 0";
+	document.body.append(f);
+	b = document.createElement("iframe");
+	b.onload = () => log.push("load" + (b.contentDocument === first));
+	document.body.append(b);
+	first = b.contentDocument;
+	b.contentWindow.mark = 1;
+	setTimeout(() => b.contentWindow.location.reload(), 30);
+	d = document.createElement("iframe");
+	d.srcdoc = "<p>doc";
+	d.onload = () => { log.push("zdoc" + d.contentDocument.body.textContent); d.onload = () => log.push("zdoc" + d.contentDocument.body.textContent); d.contentWindow.location.reload() };
+	document.body.append(d);
+}</script>`,
+	}, all: `<!doctype html>x`}
+	z := scripted(t, s, "https://e.com/")
+	till(t, z, `log.length > 4`)
+	if v := eval(t, z, `log.sort().join() + "," + b.contentWindow.mark`); v != "https://e.com/x,loadfalse,loadfalse,zdocdoc,zdocdoc,undefined" {
+		t.Errorf("frames: %s", v)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, r := range s.asked {
+		if r.URL.Path == "/x" {
+			t.Error("a frame the policy refuses was asked for")
+		}
+	}
+}

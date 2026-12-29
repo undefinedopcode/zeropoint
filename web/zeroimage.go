@@ -655,6 +655,18 @@ func (z *Zero) pageBase() *url.URL {
 	return z.pageURL()
 }
 
+// docHere is z's page's document: the one its scripts run in, though it
+// may not be laid out yet (as pageURL).
+func (z *Zero) docHere() *zeroDoc {
+	if z.js != nil && !z.js.closed && z.js.d != z.cur {
+		return z.js.d
+	}
+	if z.jsDue != nil {
+		return z.jsDue
+	}
+	return z.cur
+}
+
 // pageURL is the shown document's URL (the referrer for what it asks
 // for), or nil; on the UI thread.
 func (z *Zero) pageURL() *url.URL {

@@ -670,16 +670,22 @@ func (z *Zero) goNav(delta, fromStep int, user, quiet bool) (went, left bool) {
 		return true, false
 	}
 	o := navOpts{directive: dir, restore: at, restoreSet: true, user: user}
+	z.navigateAgain(u, o)
+	return true, true
+}
+
+// navigateAgain goes to u, where z's been: a frame's about: address as its
+// iframe has it now.
+func (z *Zero) navigateAgain(u *url.URL, o navOpts) {
 	src, given := "", false
 	if h := z.host; h != nil && h.parent != nil && u.Scheme == "about" {
 		if from, err := url.Parse(h.parent.docURL()); err == nil {
-			if o.from = from; u.Opaque == "srcdoc" { // (as its iframe has it now)
+			if o.from = from; u.Opaque == "srcdoc" {
 				u, src, given, o.srcdoc, o.csp = from, h.el.Attr("srcdoc"), true, true, z.hostPolicies()
 			}
 		}
 	}
 	z.navigate(u, src, given, o)
-	return true, true
 }
 
 // settledIn says whether the document there is is the last navigation's,
@@ -721,7 +727,10 @@ func (z *Zero) doReload() { z.reloadNav(false, false) }
 // history.go(0)).
 func (z *Zero) pageReload() {
 	z.navPost(func() {
-		if z.onFirst() {
+		z.mu.Lock()
+		coming := z.loading
+		z.mu.Unlock()
+		if z.onFirst() && coming {
 			return // (nothing's been loaded: what's to be still is)
 		}
 		z.mu.Lock()
@@ -761,7 +770,7 @@ func (z *Zero) reloadNav(quiet, hard bool) {
 		} else {
 			o.user = true // (Sec-Fetch-User, as Chrome's reload button)
 		}
-		z.navigate(u, "", false, o)
+		z.navigateAgain(u, o)
 	}
 }
 

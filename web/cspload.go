@@ -136,10 +136,11 @@ func (d *zeroDoc) letBase(header []*cspPolicy) {
 
 // formOK says whether z's page may send a form to u (form-action).
 func (z *Zero) formOK(u *url.URL, link string) (ok bool, hop func(*url.URL) error) {
-	if z.cur == nil || u == nil {
+	d := z.docHere()
+	if d == nil || u == nil {
 		return true, nil
 	}
-	p := &pagePolicy{ps: z.policies(z.cur), self: z.cur.url, e: z.scriptsOn(), here: true}
+	p := &pagePolicy{ps: z.policies(d), self: d.url, e: z.liveScripts(), here: true}
 	if !governs(p.ps, "form-action") {
 		return true, nil
 	}

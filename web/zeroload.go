@@ -513,8 +513,8 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 		// there; its URL's in its history entry)
 		from := *o.from
 		u, given = &from, true
-		if o.csp == nil && z.cur != nil {
-			o.csp = pinSelf(z.policies(z.cur), z.cur.url)
+		if d := z.docHere(); o.csp == nil && d != nil {
+			o.csp = pinSelf(z.policies(d), d.url)
 		}
 	}
 	if !z.toldLeave && (!o.srcdoc || z.cur != nil) {
@@ -529,8 +529,8 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 	}
 	z.mark("navigate")
 	z.pastCache.Store(o.hard)
-	if u.Scheme == "data" && o.csp == nil && z.cur != nil {
-		o.csp = pinSelf(z.policies(z.cur), z.cur.url)
+	if d := z.docHere(); u.Scheme == "data" && o.csp == nil && d != nil {
+		o.csp = pinSelf(z.policies(d), d.url)
 	}
 	o.ancestors = nil
 	o.saves = z.host == nil || z.host.el.Is(atom.Iframe) || z.host.el.Is(atom.Frame) // (not what an <object> can't show)
