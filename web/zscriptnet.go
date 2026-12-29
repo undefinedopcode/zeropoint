@@ -98,8 +98,9 @@ type hostRequest struct {
 	// another origin's asked first.
 	Progress bool `json:"progress"`
 	sent     func(int)
-	// origin is its page's.
+	// origin is its page's; client, the page as service workers know it.
 	origin string
+	client *swClient
 }
 
 // hostReply is what the prelude gets back.
@@ -136,7 +137,7 @@ func (e *scriptEnv) setupNet() {
 		}
 		// Resolved here, on the script's thread: a document's base URL
 		// is its tree's, which the requests' goroutines mustn't read.
-		req.URL, req.origin = e.resolve(req.URL), e.ownOrigin()
+		req.URL, req.origin, req.client = e.resolve(req.URL), e.ownOrigin(), e.swClient
 		if len(e.csp) > 0 && req.Mode != "navigate" {
 			if u, err := url.Parse(req.URL); err == nil {
 				req.refused = !e.connectOK(u)
@@ -145,6 +146,7 @@ func (e *scriptEnv) setupNet() {
 		}
 		return req, body
 	}
+	e.setupLater(host, args)
 	// requestSync(req, body, timeout): {error, late, reply, buf}, now. A synchronous
 	// XHR: the page waits, as it does in browsers; the task's time limit
 	// doesn't count the wait.
@@ -1257,7 +1259,10 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 	}
 	// (a service worker's to answer first: what it says, the page has,
 	// with no CORS checks of its own)
-	sw := e.swControlled()
+	sw := e.swControlled(req.client)
+	if req.Keepalive && e.ctx.Err() != nil {
+		sw, out.NoSW = false, true // (its page has gone: the next one's worker isn't its)
+	}
 	if cross {
 		if req.Mode == "no-cors" && req.Redirect != "" && req.Redirect != "follow" {
 			return nil, nil, errors.New("TypeError: Failed to fetch (another origin, in no-cors mode, its redirects not followed)")

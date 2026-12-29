@@ -280,6 +280,7 @@ func (e *scriptEnv) workerFetch(u string, imported bool) (src string, reply *hos
 		}
 	}
 	start := time.Now()
+	req.client = e.swClient
 	reply, rc, err := e.open(e.ctx, req, nil)
 	var b []byte
 	status := 0

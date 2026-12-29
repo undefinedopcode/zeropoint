@@ -41,7 +41,9 @@ func (e *scriptEnv) runJSURL(link string) bool {
 		return true
 	}
 	d := e.d.dom
+	e.keepWindow = true // (its first document's window is the new one's: what listens to it stays)
 	e.docOpen(d)
+	e.keepWindow = false
 	e.docWrite(d, html)
 	e.docClose(d)
 	return true

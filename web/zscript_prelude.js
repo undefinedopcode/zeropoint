@@ -9005,6 +9005,7 @@
 
   // ------------------------------------------------------------ fetch --
   def(g, "fetch", function (input, init) {
+    if (!arguments.length) return Promise.reject(new TypeError("Failed to execute 'fetch' on '" + (g.document ? "Window" : "WorkerGlobalScope") + "': 1 argument required, but only 0 present."));
     var req;
     try { req = new Request(input, init); } catch (e) { return Promise.reject(e); }
     // The body to send: what it is, or all its stream gives.
@@ -9088,6 +9089,54 @@
     return req[$$stream] ? readAll(req[$$stream]).then(send) : send(req[$$buf] || "");
   });
   Object.defineProperty(g, "fetch", { enumerable: true });
+  // fetchLater: a request sent when its page goes, or the time it's given
+  // is up. (Secure pages' only.)
+  if (host.later) (function () {
+    var W = "Failed to execute 'fetchLater' on 'Window': ";
+    function FetchLaterResult() { throw new TypeError("Failed to construct 'FetchLaterResult': Illegal constructor"); }
+    Object.defineProperty(FetchLaterResult.prototype, "activated", { get: { get activated() {
+      var st = this === null || this === undefined ? null : this[$$late];
+      if (!st) throw new TypeError("Illegal invocation");
+      return st.sent;
+    } }.__lookupGetter__("activated"), enumerable: true, configurable: true });
+    Object.defineProperty(FetchLaterResult.prototype, Symbol.toStringTag, { value: "FetchLaterResult", configurable: true });
+    Object.defineProperty(FetchLaterResult, "prototype", { writable: false });
+    var $$late = host.priv("late");
+    def(g, "FetchLaterResult", FetchLaterResult);
+    def(g, "fetchLater", function (input, init = undefined) {
+      if (!arguments.length) throw new TypeError(W + "1 argument required, but only 0 present.");
+      var req, after = -1;
+      if (init !== undefined && init !== null && typeof init === "object" && init.activateAfter !== undefined) {
+        after = Number(init.activateAfter);
+        if (!isFinite(after)) throw new TypeError(W + "Failed to read the 'activateAfter' property from 'DeferredRequestInit': The provided double value is non-finite.");
+        if (after < 0) after = NaN; // (refused below)
+      }
+      try { req = new Request(input, init); } catch (e) {
+        if (e instanceof TypeError) e.message = String(e.message).replace(/^Failed to construct 'Request': /, W);
+        throw e;
+      }
+      if (req.signal.aborted) throw new DOMException(W + "The user aborted a fetchLater request.", "AbortError");
+      if (after !== after) throw new RangeError(W + "fetchLater's activateAfter cannot be negative.");
+      var u = new URL(req.url), h = u.hostname;
+      if (u.protocol !== "http:" && u.protocol !== "https:") throw new TypeError(W + "fetchLater is only supported over HTTP(S).");
+      if (u.protocol === "http:" && h !== "localhost" && !/\.localhost$/.test(h) && h !== "[::1]" && !/^127\.\d+\.\d+\.\d+$/.test(h))
+        throw new DOMException(W + "fetchLater was passed an insecure URL.", "SecurityError");
+      if (req[$$stream]) throw new TypeError(W + "fetchLater doesn't support body with unknown length.");
+      var st = req[$$slot], buf = req[$$buf], n = st.url.replace(/#[^]*$/, "").length + st.referrer.length;
+      if (typeof buf === "string") buf = host.encode(buf);
+      if (buf) n += buf.byteLength;
+      st.headers[$$map].forEach(function (p) { n += p[0].length + p[1].length; });
+      var s = { sent: false }, off = null;
+      var id = host.later({ method: st.method, url: st.url, headers: st.headers[$$map], mode: st.mode, referrer: st.referrer === "" ? "no-referrer" : st.referrer,
+        referrerPolicy: st.referrerPolicy, credentials: st.credentials, redirect: st.redirect, cache: st.cache }, buf || "", n, after, function () { s.sent = true; if (off) off(); });
+      if (typeof id === "object") throw new QuotaExceededError(W + "fetchLater exceeds its quota for the origin: got " + n + " bytes, expected less than " + id.left + " bytes.");
+      off = onAbort(req.signal, function () { host.laterCancel(id); });
+      var r = Object.create(FetchLaterResult.prototype);
+      r[$$late] = s;
+      return r;
+    });
+    Object.defineProperty(g, "fetchLater", { enumerable: true });
+  })();
 
   // ---------------------------------------------- AbortController etc. --
   // A signal's state, in a private slot (any realm's of the agent): whether

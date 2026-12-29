@@ -44,6 +44,7 @@ import (
 // tables) and painted, with the interaction the package doc describes.
 // It doesn't run scripts yet.
 type Zero struct {
+	lates     lateBook          // what its pages have to send later (a top engine's)
 	bareCaret func(*zp.Painter) // draws the caret where there's no text (placeCaret)
 	blockerState
 	vt vtState // a view transition's frames (viewtransition.go)

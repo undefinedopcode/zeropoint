@@ -95,7 +95,12 @@ func (z *Zero) openPopup(link, name string, noopener bool) *Zero {
 	}
 	p.blankNow(z.docURL(), csp)
 	shown := "about:blank"
-	if link != "" {
+	if isJSURL(link) {
+		// (run in the window it opens, at its blank page, a task later)
+		if by, e := z.scriptsOn(), p.reached(); by != nil && e != nil && !noopener {
+			e.navigateBy(by, link)
+		}
+	} else if link != "" {
 		shown = link
 		from := z.pageURL()
 		user := z.activated()

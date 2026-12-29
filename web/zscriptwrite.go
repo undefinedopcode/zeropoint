@@ -135,7 +135,10 @@ func (e *scriptEnv) takeURL(x *scriptEnv) {
 // pageGone drops the page's listeners and handlers, at its window and all
 // that's in its document.
 func (e *scriptEnv) pageGone() {
-	at := []any{windowKey{}}
+	var at []any
+	if !e.keepWindow {
+		at = append(at, windowKey{})
+	}
 	e.walkShadow(e.d.dom.Root, func(n *dom.Node) bool {
 		at = append(at, n)
 		return true

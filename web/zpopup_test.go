@@ -95,3 +95,15 @@ JSON.stringify([threw(function () { return w.origin; }), threw(function () { ret
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// A window opened at a javascript: address runs it there, a task later,
+// and shows the string it gives.
+func TestPopupJSURL(t *testing.T) {
+	z := scripted(t, onePage(`<p>opener`), "https://p.test/")
+	eval(t, z, `var log = [], w = open("javascript:opener.log.push(location.href + ' ' + isSecureContext + ' ' + typeof fetchLater); '<p id=x>made'", "", "popup");
+log.push("opened"); w.addEventListener("load", function () { log.push("load " + w.document.getElementById("x").textContent); });`)
+	waitJS(t, z, `log.length === 3`)
+	if got := eval(t, z, `log.join("; ")`); got != "opened; about:blank true function; load made" {
+		t.Error(got)
+	}
+}

@@ -117,6 +117,16 @@ func (t *Table) Settle(s *String) {
 	s.Hash()
 }
 
+// SettleAll is Settle for all that's in t: names scripts come by as
+// strings (Object.keys) are its own.
+func (t *Table) SettleAll() {
+	for _, e := range t.entries {
+		if e.str != nil {
+			e.str.Hash()
+		}
+	}
+}
+
 func (t *Table) add(e entry) Atom {
 	if len(t.entries) >= indexTag {
 		panic("atom: table full")

@@ -100,6 +100,7 @@ type scriptEnv struct {
 	opened                 bool                          // its document was opened, to be written
 	beaconBody             callable                      // the prelude's: a beacon's body and its type
 	beacons                atomic.Int64                  // bytes of beacons on their way
+	later                  map[int64]*lateRequest        // to be sent when it goes (fetchLater)
 	goingPolicy            *string                       // its referrer policy, once a navigation's begun
 	left, leaving          bool                          // told it's hidden, as it goes; being told beforeunload
 	guests                 []*scriptEnv                  // other windows' runtimes listening at its nodes
@@ -194,6 +195,7 @@ type scriptEnv struct {
 	window       *js.Object
 	listeners    map[any]map[string][]*listener
 	preflights   preflightCache
+	keepWindow   bool                        // the document opened keeps what listens to its window
 	fetchStopped map[int64]bool              // of fetches: window.stop has ended them
 	handlers     map[any]map[string]js.Value // onclick=… properties
 	// attrFns are on<type> attributes compiled (attrHandler).
@@ -543,6 +545,7 @@ func (e *scriptEnv) begin(d *zeroDoc) {
 // close stops the scripting: timers, network, the queue, its workers.
 func (e *scriptEnv) close() {
 	defer e.leaveAgent()
+	e.sendAllLate()
 	e.lockClosed()
 	e.pipClosed()
 	e.dropMessaging()

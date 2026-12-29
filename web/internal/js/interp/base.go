@@ -57,6 +57,7 @@ func NewBase(scripts []BaseScript) *Base {
 		markShared(f)
 		b.scripts[baseKey{s.Name, s.Src}] = f
 	}
+	b.atoms.SettleAll()
 	return b
 }
 

@@ -1188,10 +1188,9 @@ func (e *scriptEnv) swReply(r *Response, mode string) (*hostReply, io.ReadCloser
 	return reply, r.Body, nil
 }
 
-// swControlled says whether e's client has a service worker (its
+// swControlled says whether c, e's client, has a service worker (its
 // requests are that one's to answer first).
-func (e *scriptEnv) swControlled() bool {
-	c := e.swClient
+func (e *scriptEnv) swControlled(c *swClient) bool {
 	if c == nil || e.swVer != nil {
 		return false
 	}
