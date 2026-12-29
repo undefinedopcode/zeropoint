@@ -43,6 +43,9 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 	if v, ok := strokeValue(s, p); ok {
 		return v, true
 	}
+	if v, ok := offsetValue(s, p); ok {
+		return v, true
+	}
 	sides := [4]string{"top", "right", "bottom", "left"}
 	corners := [4]string{"top-left", "top-right", "bottom-right", "bottom-left"}
 	get := func(q string) string { v, _ := valueIn(s, q, w, h, sized); return v }
@@ -106,7 +109,7 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 	case "object-fit":
 		return orInitial(s.ObjectFit, p), true
 	case "object-position":
-		return orLen(s.ObjectPosition[0], "50%") + " " + orLen(s.ObjectPosition[1], "50%"), true
+		return twoLengths(s.PicturePlace()), true
 	case "table-layout", "caption-side", "empty-cells", "direction", "unicode-bidi", "writing-mode", "hyphens",
 		"word-break", "overflow-wrap", "pointer-events", "user-select", "resize", "appearance",
 		"isolation", "overlay", "mix-blend-mode", "container-type", "content-visibility", "scroll-behavior",

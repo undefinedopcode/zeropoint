@@ -75,7 +75,7 @@ func (u *units) calcSize(ts []css.Token, o lengthOpts) (Length, bool) {
 	case b.expr != nil:
 		size = b.expr
 	default:
-		size = &expr{op: 'v', v: val{kind: kLength, px: float64(b.Px), pct: float64(b.Pct)}}
+		size = &expr{op: 'v', v: val{kind: kLength, px: float64(b.Px), pct: float64(b.Pct), per: b.hasPct()}}
 	}
 	p := &mathParser{u: u, size: size}
 	if len(calc) == 1 && calc[0].Kind == css.Number {
@@ -91,7 +91,7 @@ func (u *units) calcSize(ts []css.Token, o lengthOpts) (Length, bool) {
 	text := "calc-size(" + bText + ", " + sizeTerms(u.computed(calc)) + ")"
 	if b.Kind == Fixed && b.expr == nil && b.Pct == 0 {
 		// size is the length: the calculation's value.
-		if v, ok := e.fold(); ok && v.pct == 0 {
+		if v, ok := e.fold(); ok && !v.per {
 			return Length{Px: max(0, float32(v.px)), sized: true}, true
 		}
 	}

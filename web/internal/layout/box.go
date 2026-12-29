@@ -103,6 +103,8 @@ type Box struct {
 	vwrap         bool
 	vorig, vstyle *style.Style
 	shape         *keptShape // its shape-outside, a float's
+	track         *keptTrack // its offset-path
+	port          [2]float32 // (the page's outermost box) the viewport's size
 	// flipped: turned over since it was laid out (flipBlock), so its
 	// style's top border is at its bottom.
 	flipped bool
@@ -1591,7 +1593,7 @@ func svgStyle(x, n *dom.Node, s, up *style.Style) string {
 				b.WriteString(";-zp-mask-mode:" + m)
 			}
 		}
-		if t := style.SVGTransform(c.Style, func() ([6]float64, bool) { return svgAttrTransform(x) }); t != "" {
+		if t := style.SVGTransform(c.Style, func() ([6]float64, bool) { return svgAttrTransform(x) }, svgMoved(x)); t != "" {
 			b.WriteString(";-zp-transform:" + t)
 		}
 		if x.Anim != nil && x.Anim.Motion != "" {

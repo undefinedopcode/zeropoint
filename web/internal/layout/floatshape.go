@@ -185,7 +185,7 @@ func (l *Layout) shapeOf(b *Box, cbW float32) *floatShape {
 	}
 	s := b.Style
 	k := shapeKey{o: o, w: b.W, h: b.H, zoom: s.EffectiveZoom(), m: b.M, b: b.B, p: b.P, margin: s.OutsideMargin.Resolve(cbW), at: s.OutsideAlpha,
-		ready: l.shapeReady(b), radius: s.Radius, fit: s.ObjectFit, pos: s.ObjectPosition}
+		ready: l.shapeReady(b), radius: s.Radius, fit: s.ObjectFit, pos: s.PicturePlace()}
 	k.way, k.lr = turnedShape(b)
 	if r := b.Replaced; r != nil && r.URL != "" && l.Images != nil && !IsCanvasURL(r.URL) {
 		k.imageW, k.imgH, _ = l.Images(r.URL)

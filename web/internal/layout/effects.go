@@ -68,7 +68,11 @@ func space3DAs(b *Box, seen bool) (style.Mat4, bool) {
 		ox := float64(x + s.TransformOriginX.Resolve(w))
 		oy := float64(y + s.TransformOriginY.Resolve(h))
 		oz := float64(s.TransformOriginZ)
-		m4 = style.Translate4(ox, oy, oz).Mul(style.Matrix4(s.Transforms, w, h)).Mul(style.Translate4(-ox, -oy, -oz))
+		fs := s.Transforms
+		if s.Offset != nil {
+			fs = offsetTransforms(b, float32(ox)-b.X, float32(oy)-b.Y, x-b.X, y-b.Y, w, h)
+		}
+		m4 = style.Translate4(ox, oy, oz).Mul(style.Matrix4(fs, w, h)).Mul(style.Translate4(-ox, -oy, -oz))
 		ok = true
 	}
 	p := parentElement(b)

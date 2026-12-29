@@ -511,6 +511,7 @@ func paintOnly(a, b *style.Style) bool {
 		// Holding what's fixed inside, or not, counts (transforms,
 		// filters).
 		s.ZIndex = holding(s)
+		s.Offset = nil
 		s.Transforms, s.Transform, s.Translate, s.Rotate, s.Scale, s.TransformOwn, s.Individual = nil, nil, nil, nil, nil, 0, [3]*style.TransformFn{}
 		s.TransformOriginX, s.TransformOriginY, s.TransformOrigin = style.Length{}, style.Length{}, nil
 		s.TransformOriginZ, s.Perspective, s.PerspectiveOrigin, s.Preserve3D, s.BackfaceHidden, s.TransformBox = 0, 0, nil, false, false, ""
@@ -572,6 +573,7 @@ var paintProp = map[string]bool{
 	"visibility": true, "cursor": true, "pointer-events": true, "accent-color": true, "caret-color": true,
 	"box-shadow": true, "outline-offset": true, "opacity": true, "z-index": true,
 	"transform": true, "translate": true, "rotate": true, "scale": true, "transform-origin": true, "perspective": true, "perspective-origin": true, "transform-style": true, "backface-visibility": true, "transform-box": true,
+	"offset-path": true, "offset-distance": true, "offset-rotate": true, "offset-position": true, "offset-anchor": true,
 	"column-rule-color": true, "column-rule-style": true, "column-rule-width": true,
 	"filter": true, "backdrop-filter": true, "clip-path": true, "clip": true,
 }

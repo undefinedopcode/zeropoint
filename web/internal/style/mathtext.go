@@ -442,7 +442,7 @@ func plainMath(u *units, v []css.Token) []css.Token {
 			out = append(out, numToks(turn(x.n), "deg")...)
 		} else if ok && hasRandom(v[i:next]) {
 			if fok {
-				out = append(out, css.Tokenize(Length{Px: float32(x.px), Pct: float32(x.pct), pct: x.pct != 0}.String())...)
+				out = append(out, css.Tokenize(Length{Px: float32(x.px), Pct: float32(x.pct), pct: x.per}.String())...)
 			} else {
 				out = append(out, css.Tokenize(e.String())...)
 			}

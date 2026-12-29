@@ -59,8 +59,11 @@ func (m Mat4) Is2D() bool {
 //
 // attr is what its transform attribute does (ok: it has one). It counts
 // where its style says nothing of transform, about the style's origin and
-// after its translate, rotate and scale.
-func SVGTransform(s *Style, attr func() (m [6]float64, ok bool)) string {
+// after its translate, rotate and scale. moved is where its offset-path
+// puts its anchor in its user space, and how it's turned there; the four
+// numbers more that go with that are what a reference box a pixel to the
+// right and one a pixel down add to the last column.
+func SVGTransform(s *Style, attr func() (m [6]float64, ok bool), moved func(o *Offset) (x, y, angle float64, ok bool)) string {
 	fs := s.Transforms
 	x, y := s.TransformOriginX, s.TransformOriginY
 	if len(s.Transform) == 0 && !s.TransformNone {
@@ -76,12 +79,33 @@ func SVGTransform(s *Style, attr func() (m [6]float64, ok bool)) string {
 	if len(fs) == 0 && !s.TransformNone {
 		return ""
 	}
-	m, w, h := Matrix4(fs, 0, 0), Matrix4(fs, 1, 0), Matrix4(fs, 0, 1)
+	at := func(bx, by, w, h float32) Mat4 { return Matrix4(fs, w, h) }
+	along := false
+	if s.Offset.HasPath() {
+		if px, py, angle, ok := moved(s.Offset); ok {
+			along = true
+			at = func(bx, by, w, h float32) Mat4 {
+				ox, oy := x.Resolve(w), y.Resolve(h)
+				ax, ay := ox, oy
+				if a := s.Offset.Anchor; a != nil {
+					ax, ay = a[0].Resolve(w), a[1].Resolve(h)
+				}
+				return Matrix4(placeOffset(fs, px-float64(bx+ox), py-float64(by+oy), float64(ax-ox), float64(ay-oy), angle), w, h)
+			}
+		}
+	}
+	m, w, h := at(0, 0, 0, 0), at(0, 0, 1, 0), at(0, 0, 0, 1)
 	x0, y0 := x.Resolve(0), y.Resolve(0)
 	var b strings.Builder
 	for _, v := range []float64{m[0], m[4], m[1], m[5], m[3], m[7], w[3] - m[3], w[7] - m[7], h[3] - m[3], h[7] - m[7],
 		float64(x0), float64(x.Resolve(1) - x0), float64(y0), float64(y.Resolve(1) - y0)} {
 		b.WriteString(strconv.FormatFloat(v, 'g', 9, 64) + " ")
+	}
+	if along {
+		r, d := at(1, 0, 0, 0), at(0, 1, 0, 0)
+		for _, v := range []float64{r[3] - m[3], r[7] - m[7], d[3] - m[3], d[7] - m[7]} {
+			b.WriteString(strconv.FormatFloat(v, 'g', 9, 64) + " ")
+		}
 	}
 	return b.String() + orDefault(s.TransformBox, "view-box")
 }

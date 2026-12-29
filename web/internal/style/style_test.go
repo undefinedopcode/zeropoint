@@ -1074,9 +1074,9 @@ func TestClipShape(t *testing.T) {
 	for id, want := range map[string]string{
 		"#a": "polygon M 0 0 L 100 0 L 100 37.2000 L 87.2000 50 L 0 50 Z", // (.8rem: 12.8px)
 		"#b": "polygon evenodd M 0 0 L 10 0 L 0 10 Z",
-		"#c": "circle M 10 12.5000 A 20 20 0 0 1 50 12.5000 A 20 20 0 0 1 10 12.5000 Z",
-		"#d": "ellipse M 0 25 A 50 12.5000 0 0 1 100 25 A 50 12.5000 0 0 1 0 25 Z",
-		"#e": "circle M 25 25 A 25 25 0 0 1 75 25 A 25 25 0 0 1 25 25 Z",
+		"#c": "circle M 50 12.5000 A 20 20 0 0 1 10 12.5000 A 20 20 0 0 1 50 12.5000 Z",
+		"#d": "ellipse M 100 25 A 50 12.5000 0 0 1 0 25 A 50 12.5000 0 0 1 100 25 Z",
+		"#e": "circle M 75 25 A 25 25 0 0 1 25 25 A 25 25 0 0 1 75 25 Z",
 		"#f": "none",
 	} {
 		if got := shape(id); got != want {

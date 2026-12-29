@@ -281,7 +281,7 @@ func svgAttrTransform(n *dom.Node) ([6]float64, bool) {
 // and it's about its origin).
 func svgOwnTransform(n *dom.Node, vp [2]float64, box *[4]float64) icon.Affine {
 	if c := style.Of(n); c != nil {
-		if t := style.SVGTransform(c.Style, func() ([6]float64, bool) { return svgAttrTransform(n) }); t != "" {
+		if t := style.SVGTransform(c.Style, func() ([6]float64, bool) { return svgAttrTransform(n) }, svgMoved(n)); t != "" {
 			b := [4]float64{0, 0, vp[0], vp[1]}
 			if !strings.HasSuffix(t, "view-box") {
 				if b = [4]float64{}; box != nil {

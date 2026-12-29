@@ -1298,7 +1298,7 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 // raising are the properties animating which makes a stacking context,
 // as Chrome's.
 var raising = map[string]bool{"opacity": true, "transform": true, "translate": true, "rotate": true, "scale": true,
-	"filter": true, "backdrop-filter": true, "clip-path": true}
+	"filter": true, "backdrop-filter": true, "clip-path": true, "offset-path": true}
 
 func raises(f *style.Frames) bool {
 	if f == nil {

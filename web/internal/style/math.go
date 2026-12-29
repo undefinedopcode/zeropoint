@@ -70,6 +70,7 @@ type val struct {
 	kind    valKind
 	n       float64 // but lengths'
 	px, pct float64 // lengths
+	per     bool    // it has a percentage in it, if only 0%
 }
 
 func mkval(k valKind, n float64) val {
@@ -87,7 +88,7 @@ func (v val) num() float64 {
 }
 
 func scale(v val, f float64) val {
-	o := val{kind: v.kind, n: v.n * f, px: v.px * f}
+	o := val{kind: v.kind, n: v.n * f, px: v.px * f, per: v.per}
 	if v.pct != 0 {
 		o.pct = v.pct * f
 	}
@@ -115,7 +116,7 @@ func (e *expr) hasSize() bool {
 // hasPct says whether e has a percentage in it.
 func (e *expr) hasPct() bool {
 	if e.op == 'v' {
-		return e.v.pct != 0
+		return e.v.per
 	}
 	if e.op == 'a' {
 		return false
@@ -207,14 +208,14 @@ func (e *expr) fold() (val, bool) {
 			return val{}, false
 		}
 		vs[i] = v
-		pct = pct || v.pct != 0
+		pct = pct || v.per
 	}
 	if pct {
 		switch {
 		case e.op == 'n':
 			return scale(vs[0], -1), true
 		case e.op == '+':
-			return val{kind: kLength, px: vs[0].px + vs[1].px, pct: vs[0].pct + vs[1].pct}, true
+			return val{kind: kLength, px: vs[0].px + vs[1].px, pct: vs[0].pct + vs[1].pct, per: true}, true
 		case e.op == '*' && vs[0].kind == kNumber:
 			return scale(vs[1], vs[0].n), true
 		case e.op == '*' && vs[1].kind == kNumber:
@@ -243,7 +244,7 @@ func (e *expr) eval(base float32) (val, bool) {
 			if v.pct != 0 {
 				v.px += v.pct * float64(base) / 100
 			}
-			v.pct = 0
+			v.pct, v.per = 0, false
 		}
 		return v, true
 	}
@@ -471,7 +472,7 @@ func (e *expr) node() *mnode {
 	switch e.op {
 	case 'v':
 		units := [...]string{kNumber: "", kLength: "px", kAngle: "deg", kTime: "s", kPercent: "%", kMixed: "", kBad: ""}
-		if e.v.pct == 0 {
+		if !e.v.per {
 			return &mnode{op: 'n', n: e.v.num(), unit: units[e.v.kind]}
 		}
 		p := &mnode{op: 'n', n: e.v.pct, unit: "%"}
@@ -634,7 +635,7 @@ func (p *mathParser) term() (*expr, bool) {
 		if p.u.pctOwn {
 			return of(kPercent, t.Num)
 		}
-		return &expr{op: 'v', v: val{kind: kLength, pct: t.Num}}, true
+		return &expr{op: 'v', v: val{kind: kLength, pct: t.Num, per: true}}, true
 	case css.Dimension:
 		p.i++
 		if v, ok := p.u.abs(t.Num, t.Unit); ok {

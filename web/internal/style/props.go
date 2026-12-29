@@ -1315,10 +1315,10 @@ func init() {
 	reg("object-position", false, "50% 50%", func(c *computer, v []css.Token) bool {
 		x, y, ok := c.exactly(v)
 		if ok {
-			c.s.ObjectPosition = [2]Length{x, y}
+			c.s.ObjectPosition = &[2]Length{x, y}
 		}
 		return ok
-	}, field(func(s *Style) *[2]Length { return &s.ObjectPosition }))
+	}, field(func(s *Style) **[2]Length { return &s.ObjectPosition }))
 
 	reg("transform", false, "none", func(c *computer, v []css.Token) bool {
 		if kw(v) != "none" && c.transforms(v) == nil {

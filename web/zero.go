@@ -935,6 +935,7 @@ func (z *Zero) newDoc(doc *dom.Document, feed *docFeed, u *url.URL, w, h float32
 	d.links = l.links
 	d.stylePolicies = guardStyles(doc, l.csp, u, d.base)
 	doc.SheetOK = func(n *dom.Node, at *url.URL, src string) bool { return sheetIntact(n, u, at, src) }
+	doc.Address = func() string { return d.url.String() }
 	doc.EmbedOK = func(n *dom.Node) bool { return z.embedOK(d, n) }
 	l.parseInline(doc)
 	l.prefetch(doc, d.base, z.env(w, h, dark))

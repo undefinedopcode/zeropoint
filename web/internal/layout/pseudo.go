@@ -56,8 +56,9 @@ func (pt *painter) picture(b *Box, pic *Picture, x, y, w, h float32) {
 		c := min(1, contain)
 		fw, fh = pic.W*c, pic.H*c
 	}
-	x += s.ObjectPosition[0].Resolve(w - fw)
-	y += s.ObjectPosition[1].Resolve(h - fh)
+	at := s.PicturePlace()
+	x += at[0].Resolve(w - fw)
+	y += at[1].Resolve(h - fh)
 	t, l := pt.t, pt.t.List
 	k := t.Scale
 	x, y = t.X+(x+pt.dx)*k, t.Y+(y+pt.dy)*k

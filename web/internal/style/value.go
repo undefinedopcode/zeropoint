@@ -107,7 +107,7 @@ func (l Length) String() string {
 		return l.expr.calcText()
 	}
 	switch {
-	case l.Pct == 0 && !(l.pct && l.Px == 0):
+	case !l.hasPct():
 		if l.Px >= 1e6 || l.Px <= -1e6 {
 			return strconv.FormatFloat(float64(l.Px), 'g', 6, 32) + "px"
 		}
@@ -350,7 +350,7 @@ func (u *units) parseLength(ts []css.Token, o lengthOpts) (Length, bool) {
 		v, ok := e.fold()
 		switch {
 		case ok && v.kind == kLength:
-			l = Length{Px: float32(used(v.px, farthest)), Pct: float32(used(v.pct, farthest)), pct: v.pct != 0}
+			l = Length{Px: float32(used(v.px, farthest)), Pct: float32(used(v.pct, farthest)), pct: v.per}
 		case ok && v.kind == kNumber && v.n == 0 && o&unitless != 0:
 			l = Length{}
 		case !ok && e.kind() == kLength && (e.hasPct() || e.hasAnchor()):
@@ -358,11 +358,11 @@ func (u *units) parseLength(ts []css.Token, o lengthOpts) (Length, bool) {
 		default:
 			return Length{}, false
 		}
-		if l.Pct != 0 && o&allowPct == 0 {
+		if l.hasPct() && o&allowPct == 0 {
 			return Length{}, false
 		}
 		// calc() clamps to the property's range instead of rejecting.
-		if o&allowNeg == 0 && l.expr == nil && l.Pct == 0 && l.Px < 0 {
+		if o&allowNeg == 0 && !l.hasPct() && l.expr == nil && l.Px < 0 {
 			l.Px = 0
 		}
 		return l, true

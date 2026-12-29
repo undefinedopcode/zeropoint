@@ -232,6 +232,9 @@ type Document struct {
 	Fallback map[*Node]string
 	// EmbedOK, if not nil, says whether an <object> or <embed> may show
 	// what it's to.
+	// Address is the URL of the page it is, as it is now; nil: no window
+	// shows it.
+	Address func() string
 	EmbedOK func(n *Node) bool
 	// customStates are custom elements' custom state sets.
 	customStates map[*Node]map[string]bool

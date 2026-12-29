@@ -287,7 +287,7 @@
   var notAnimated = { contain: 1, direction: 1, textCombineUpright: 1, textOrientation: 1, unicodeBidi: 1, willChange: 1,
     writingMode: 1, float: 1 };
   function animatable(k) {
-    if (k.slice(0, 2) === "--") return true;
+    if (k.slice(0, 2) === "--" || k === "cssOffset") return true;
     if (!/^[a-zA-Z]+$/.test(k) || /^(animation|transition)/.test(k) || notAnimated[k]) return false;
     if (!aStyle && g.document) aStyle = g.document.createElement("i").style;
     return !aStyle || k in aStyle;
@@ -1062,7 +1062,7 @@
       get: function () {
         return (JSON.parse(host.cssAnimFrames(info.id, !!e.bare)) || []).map(function (f) {
           var props = {};
-          for (var p in f.props) props[p === "float" ? "cssFloat" : p.slice(0, 2) === "--" ? p : p.replace(/^-/, "").replace(/-([a-z])/g, function (m, c) { return c.toUpperCase(); })] = f.props[p];
+          for (var p in f.props) props[p === "float" ? "cssFloat" : p === "offset" ? "cssOffset" : p.slice(0, 2) === "--" ? p : p.replace(/^-/, "").replace(/-([a-z])/g, function (m, c) { return c.toUpperCase(); })] = f.props[p];
           return { offset: f.range ? { rangeName: f.range, offset: percent(f.offset * 100) } : f.offset, easing: f.easing, composite: f.composite, props: props };
         });
       },

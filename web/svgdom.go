@@ -126,23 +126,7 @@ var svgKinds = func() map[string]string {
 }()
 
 // svgAttrs are n's attributes, as the svg package takes them.
-func svgAttrs(n *dom.Node) map[string]string {
-	m := make(map[string]string, len(n.Attrs))
-	for _, a := range n.AttrsNow() {
-		if a.NS == "" {
-			m[a.Name] = a.Value
-		}
-	}
-	// (what a style sheet says of its geometry instead)
-	if c := style.Of(n); c != nil && (len(c.SVGOwn) > 0 || c.SVGSized != 0) {
-		for _, p := range []string{"x", "y", "width", "height", "cx", "cy", "r", "rx", "ry", "d"} {
-			if v, ok := style.SVGDrawn(n, p); ok {
-				m[p] = v
-			}
-		}
-	}
-	return m
-}
+func svgAttrs(n *dom.Node) map[string]string { return layout.SVGAttrs(n) }
 
 // svgGeo is geometry property p of n: a style sheet's, or its attribute.
 func svgGeo(n *dom.Node, p string) string {
@@ -244,7 +228,7 @@ func (e *scriptEnv) svgTransform(n *dom.Node) icon.Affine {
 		t = style.SVGTransform(c.Style, func() ([6]float64, bool) {
 			a := n.AttrNow("transform")
 			return svg.Transform(a), a != ""
-		})
+		}, func(o *style.Offset) (x, y, angle float64, ok bool) { return layout.SVGMoved(n, o) })
 	}
 	if t != "" {
 		if strings.HasSuffix(t, "view-box") {

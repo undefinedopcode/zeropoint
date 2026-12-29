@@ -16,7 +16,7 @@ func (l Length) lengthExpr() *expr {
 		}
 		return l.expr
 	}
-	return &expr{op: 'v', v: val{kind: kLength, px: float64(l.Px), pct: float64(l.Pct)}}
+	return &expr{op: 'v', v: val{kind: kLength, px: float64(l.Px), pct: float64(l.Pct), per: l.hasPct()}}
 }
 
 // weighted is a×ca + b×cb.
@@ -43,7 +43,7 @@ func blendLengths(a, b Length, t float64) Length {
 	ca, cb := weights(t)
 	e := weighted(a.lengthExpr(), b.lengthExpr(), ca, cb)
 	if v, ok := e.fold(); ok {
-		return Length{Px: float32(used(v.px, farthest)), Pct: float32(v.pct), pct: v.pct != 0 || a.pct || b.pct}
+		return Length{Px: float32(used(v.px, farthest)), Pct: float32(v.pct), pct: v.per || a.hasPct() || b.hasPct()}
 	}
 	return Length{expr: e}
 }

@@ -36,7 +36,7 @@ func (r *renderer) turned0(n *node, p map[string]string, m icon.Affine, st, pst 
 		return m
 	}
 	f := strings.Fields(p["-zp-transform"])
-	if len(f) != 15 {
+	if len(f) != 15 && len(f) != 19 {
 		if t := p["transform"]; t != "" && t != n.attr["transform"] {
 			if a, ok := cssTransform(t); ok {
 				return m.Mul(a)
@@ -47,9 +47,9 @@ func (r *renderer) turned0(n *node, p map[string]string, m icon.Affine, st, pst 
 	// The reference box: the viewport, from the user space's origin, or
 	// the element's own.
 	x, y, w, h := 0.0, 0.0, r.vp[0], r.vp[1]
-	if f[14] != "view-box" {
+	if box := f[len(f)-1]; box != "view-box" {
 		x, y, w, h = 0, 0, 0, 0
-		if b, ok := r.stillBox(n, m, pst, f[14] == "stroke-box" || f[14] == "border-box"); ok {
+		if b, ok := r.stillBox(n, m, pst, box == "stroke-box" || box == "border-box"); ok {
 			x, y, w, h = b[0], b[1], b[2]-b[0], b[3]-b[1]
 		}
 	}
@@ -59,15 +59,15 @@ func (r *renderer) turned0(n *node, p map[string]string, m icon.Affine, st, pst 
 // StyleTransform is a -zp-transform about its reference box.
 func StyleTransform(text string, x, y, w, h float64) icon.Affine {
 	f := strings.Fields(text)
-	if len(f) != 15 {
+	if len(f) != 15 && len(f) != 19 {
 		return icon.Identity
 	}
-	var v [14]float64
-	for i := range v {
+	var v [18]float64 // (the last four for what's moved along a path)
+	for i := range f[:len(f)-1] {
 		v[i], _ = strconv.ParseFloat(f[i], 64)
 	}
 	ox, oy := x+v[10]+v[11]*w, y+v[12]+v[13]*h
-	t := icon.Affine{v[0], v[1], v[2], v[3], v[4] + v[6]*w + v[8]*h, v[5] + v[7]*w + v[9]*h}
+	t := icon.Affine{v[0], v[1], v[2], v[3], v[4] + v[6]*w + v[8]*h + v[14]*x + v[16]*y, v[5] + v[7]*w + v[9]*h + v[15]*x + v[17]*y}
 	return icon.Affine{1, 0, 0, 1, ox, oy}.Mul(t).Mul(icon.Affine{1, 0, 0, 1, -ox, -oy})
 }
 

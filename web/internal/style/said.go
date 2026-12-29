@@ -547,42 +547,6 @@ func init() {
 	for _, corner := range []string{"top-left", "top-right", "bottom-right", "bottom-left"} {
 		saidProp("corner-"+corner+"-shape", "round", false, shapeOf)
 	}
-	saidProp("offset-path", "none", false, func(c *computer, v []css.Token) (string, bool) {
-		if kw(v) == "none" {
-			return "none", true
-		}
-		var out []string
-		for _, w := range words(v) {
-			switch {
-			case len(w) == 1 && w[0].Kind == css.URL:
-				out = append(out, css.Serialize(w))
-			case kw(w) == "content-box" || kw(w) == "padding-box" || kw(w) == "border-box" ||
-				kw(w) == "fill-box" || kw(w) == "stroke-box" || kw(w) == "view-box":
-				out = append(out, kw(w))
-			case len(w) > 0 && w[0].Kind == css.Function:
-				switch name := strings.ToLower(w[0].Value); name {
-				case "path":
-					args, _ := css.Block(w, 0)
-					args = css.TrimWS(args)
-					if len(args) != 1 || args[0].Kind != css.String {
-						return "", false
-					}
-					d, ok := normalPath(args[0].Value)
-					if !ok {
-						return "", false
-					}
-					out = append(out, "path("+css.Serialize([]css.Token{{Kind: css.String, Value: d}})+")")
-				case "ray", "inset", "circle", "ellipse", "polygon", "xywh", "rect", "shape":
-					out = append(out, serial(w))
-				default:
-					return "", false
-				}
-			default:
-				return "", false
-			}
-		}
-		return strings.Join(out, " "), len(out) > 0
-	})
 }
 
 // textBoxEdge is a text-box-edge value: one or two metrics, the second
@@ -613,56 +577,6 @@ func textBoxEdge(ws [][]css.Token) (string, bool) {
 		return over, true
 	}
 	return over + " " + under, true
-}
-
-// normalPath is an SVG path's data as Chrome writes it: each command's
-// letter and numbers apart, with single spaces.
-func normalPath(d string) (string, bool) {
-	var out []string
-	i := 0
-	for i < len(d) {
-		ch := d[i]
-		switch {
-		case ch == ' ' || ch == ',' || ch == '\t' || ch == '\n' || ch == '\r':
-			i++
-		case strings.IndexByte("MmLlHhVvCcSsQqTtAaZz", ch) >= 0:
-			out = append(out, string(ch))
-			i++
-		case ch == '-' || ch == '+' || ch == '.' || ch >= '0' && ch <= '9':
-			j := i + 1
-			dot := ch == '.'
-			for j < len(d) {
-				c := d[j]
-				if c >= '0' && c <= '9' {
-					j++
-				} else if c == '.' && !dot {
-					dot = true
-					j++
-				} else if (c == 'e' || c == 'E') && j+1 < len(d) {
-					j++
-					if d[j] == '-' || d[j] == '+' {
-						j++
-					}
-				} else {
-					break
-				}
-			}
-			n := d[i:j]
-			f, err := strconv.ParseFloat(n, 64)
-			if err != nil {
-				return "", false
-			}
-			n = fmtF(float32(f))
-			out = append(out, n)
-			i = j
-		default:
-			return "", false
-		}
-	}
-	if len(out) == 0 || (out[0] != "M" && out[0] != "m") {
-		return "", false
-	}
-	return strings.Join(out, " "), true
 }
 
 func init() {
@@ -790,6 +704,8 @@ func saidShorthand(p string, get func(string) string) (string, bool) {
 			return "none", true
 		}
 		return borderImageText(func(l string) string { return get(strings.Replace(l, "border-image", p, 1)) }, false), true
+	case "offset":
+		return offsetText(get, false), true
 	case "container":
 		n, t := get("container-name"), get("container-type")
 		if t == "normal" {

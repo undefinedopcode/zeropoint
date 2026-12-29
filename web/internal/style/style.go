@@ -231,8 +231,8 @@ type Reset struct {
 	CounterSet       []Counter
 
 	ObjectFit      string
-	ObjectPosition [2]Length
-	viewBox        *Shape // object-view-box
+	ObjectPosition *[2]Length // (nil: 50% 50%)
+	viewBox        *Shape     // object-view-box
 
 	// Painting effects, parsed (nil: none) from the tokens below.
 	// Mask is mask-image's layers (only position, size and repeat are
@@ -272,6 +272,7 @@ type Reset struct {
 	Scale           []css.Token
 	Filter          []css.Token
 	BackdropFilter  []css.Token
+	Offset          *Offset  // the offset properties, nil as they are at first
 	Outside         *Outside // shape-outside, nil for none
 	OutsideMargin   Length   // shape-margin
 	OutsideAlpha    float32  // shape-image-threshold

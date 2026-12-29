@@ -252,6 +252,7 @@ func (l *Layout) Run(root *Box, w, h float32) *Page {
 		}
 		l.ifcs = l.ifcs[:0]
 	}()
+	root.port = [2]float32{w, h}
 	l.block(root, w, h, true, nil, 0, 0)
 	root.X, root.Y = root.M[3], root.M[0]
 	if p.RightOrigin() {

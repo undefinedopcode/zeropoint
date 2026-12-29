@@ -2505,11 +2505,8 @@ func fitted(s *style.Style, nw, nh, x, y, w, h float32) (dx, dy, dw, dh float32)
 		case "none":
 			dw, dh = nw, nh
 		}
-		px, py := s.ObjectPosition[0], s.ObjectPosition[1]
-		if px.IsAuto() && py.IsAuto() || px == (style.Length{}) && py == (style.Length{}) {
-			px, py = style.Pct(50), style.Pct(50)
-		}
-		dx, dy = x+px.Resolve(w-dw), y+py.Resolve(h-dh)
+		at := s.PicturePlace()
+		dx, dy = x+at[0].Resolve(w-dw), y+at[1].Resolve(h-dh)
 	}
 	return dx, dy, dw, dh
 }

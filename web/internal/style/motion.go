@@ -832,7 +832,7 @@ func blendLength(a, b Length, t float64) (Length, bool) {
 	if a.expr != nil || b.expr != nil {
 		return blendLengths(a, b, t), true
 	}
-	return Length{Px: lerp32(a.Px, b.Px, t), Pct: lerp32(a.Pct, b.Pct, t), pct: a.pct || b.pct}, true
+	return Length{Px: lerp32(a.Px, b.Px, t), Pct: lerp32(a.Pct, b.Pct, t), pct: a.hasPct() || b.hasPct()}, true
 }
 
 func blendColor(a, b Color, t float64) Color {

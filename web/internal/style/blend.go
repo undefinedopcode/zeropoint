@@ -152,6 +152,9 @@ func (s *Style) joinTransforms() {
 			pre = append(pre, *f)
 		}
 	}
+	if s.Offset.HasPath() {
+		pre = append(pre, TransformFn{Name: "offset"})
+	}
 	if pre == nil {
 		s.Transforms = own
 		return
@@ -379,7 +382,7 @@ var byText = map[string]bool{
 	"aspect-ratio": false, "order": true, "flex-line-count": true, "column-count": true, "column-width": false, "tab-size": false,
 	"text-decoration-thickness": false, "vertical-align": false, "accent-color": false, "caret-color": false,
 	"border-spacing": false, "shape-margin": false, "shape-image-threshold": false,
-	"offset-distance": false, "offset-path": false, "offset-rotate": false, "offset-position": false, "offset-anchor": false,
+	"offset-distance": false, "offset-rotate": false, "offset-position": false, "offset-anchor": false,
 	"font-stretch": false, "font-size-adjust": false, "font-variation-settings": false, "column-rule-color": false,
 	"column-rule-width": false, "border-image-width": false, "border-image-outset": false, "border-image-slice": false,
 	"grid-template-columns": false, "grid-template-rows": false, "text-emphasis-color": false,
@@ -427,6 +430,8 @@ func setText(dst *Style, p string, v []css.Token) bool {
 	switch p {
 	case "clip-path", "clip":
 		c.clips()
+	case "offset-distance", "offset-rotate", "offset-position", "offset-anchor":
+		dst.joinTransforms()
 	case "grid-template-columns", "grid-template-rows":
 		dst.Grid = c.grid()
 	}
@@ -729,10 +734,20 @@ func (c *computer) worked(v []css.Token) []css.Token {
 		done := false
 		if e, ok := c.u.parseMath(v[i:end]); ok {
 			n, ok := e.fold()
-			if ok && n.pct != 0 && n.px == 0 {
+			if ok && n.per && n.px == 0 {
 				done = true
 				out = append(out, css.Token{Kind: css.Percentage, Num: used(n.pct, farthest)})
-			} else if ok && n.pct == 0 {
+			} else if ok && n.per {
+				// (the percentage first, however it was written)
+				done = true
+				px, op := used(n.px, farthest)/float64(c.u.z(1)), "+"
+				if px < 0 {
+					px, op = -px, "-"
+				}
+				out = append(out, css.Token{Kind: css.Function, Value: "calc"}, css.Token{Kind: css.Percentage, Num: used(n.pct, farthest)},
+					css.Token{Kind: css.Whitespace}, css.Token{Kind: css.Delim, Value: op}, css.Token{Kind: css.Whitespace},
+					css.Token{Kind: css.Dimension, Num: px, Unit: "px"}, css.Token{Kind: css.RParen})
+			} else if ok && !n.per {
 				done = true
 				switch n.kind {
 				case kNumber:

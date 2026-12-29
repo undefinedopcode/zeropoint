@@ -753,9 +753,6 @@ func blendShapes(a, b *Shape, t float64) (*Shape, bool) {
 	ok := true
 	arg := func(x, y ShapeArg, pos bool) ShapeArg {
 		l, good := blendLength(x.Length, y.Length, t)
-		if l.expr == nil && l.Pct == 0 && l.Px != 0 {
-			l.pct = x.pct && y.pct
-		}
 		if ok = ok && good; pos {
 			l = l.atLeast0()
 		}
@@ -990,8 +987,8 @@ func (s *Shape) Path(w, h float32, k float64) string {
 		if rx <= 0 || ry <= 0 {
 			return ""
 		}
-		put("M", cx-rx, cy)
-		for _, x := range []float64{cx + rx, cx - rx} {
+		put("M", cx+rx, cy)
+		for _, x := range []float64{cx - rx, cx + rx} {
 			put("A", rx, ry, 0)
 			fmt.Fprintf(&b, "0 1 %.4f %.4f ", x, cy)
 		}

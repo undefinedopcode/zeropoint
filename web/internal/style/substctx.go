@@ -686,7 +686,7 @@ func (sx *substCtx) rangeVal(v []css.Token) (rangeVal, bool) {
 		return rangeVal{}, false
 	}
 	x, ok := e.fold()
-	if !ok || x.kind == kLength && x.pct != 0 {
+	if !ok || x.kind == kLength && x.per {
 		return rangeVal{}, false
 	}
 	if x.kind == kLength {

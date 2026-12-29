@@ -190,7 +190,7 @@ func (l Length) Anchored(f func(AnchorRef) (float32, bool)) (Length, bool) {
 	if v, ok := e.fold(); ok {
 		switch v.kind {
 		case kLength:
-			return Length{Px: float32(v.px), Pct: float32(v.pct), pct: v.pct != 0}, true
+			return Length{Px: float32(v.px), Pct: float32(v.pct), pct: v.per}, true
 		case kNumber:
 			return Length{}, v.n == 0
 		}

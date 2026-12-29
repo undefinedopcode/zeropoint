@@ -364,7 +364,7 @@ func joinWords(ws [][]css.Token) []css.Token {
 //   - matrix: N[0:6]; matrix3d: N[0:16] (by columns)
 //   - perspective: N[0] the distance (px; 0 for none)
 type TransformFn struct {
-	Name string
+	Name string // (offset: moved along its path, which layout works out)
 	L    [2]Length
 	N    [16]float64
 	// Skew is skewx or skewy for those (which don't interpolate with
