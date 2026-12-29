@@ -460,7 +460,7 @@ func (o *overflow) of(c *Box) extents {
 		return extents{l, t, l + h, t + w}
 	}
 	a := o.whole(c)
-	if m, _, ok := transformOf(c); ok && !a.empty() {
+	if m, _, ok := turnedBy(c, false); ok && !a.empty() {
 		x, y, w, h := m.round(a.l, a.t, a.r-a.l, a.b-a.t)
 		a = extents{x, y, x + w, y + h}
 	}
@@ -695,6 +695,7 @@ func (pg *Page) ScrollPut(n *dom.Node, o [2]float32, script bool) bool {
 		pg.Scroll = map[*dom.Node][2]float32{}
 	}
 	pg.Scroll[n] = o
+	pg.Eye(n)
 	return true
 }
 
@@ -710,6 +711,7 @@ func (pg *Page) SetScrollY(n *dom.Node, y float32) bool {
 		return false
 	}
 	pg.Scroll[n] = [2]float32{o[0], y}
+	pg.Eye(n)
 	return true
 }
 

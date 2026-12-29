@@ -744,12 +744,13 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 			continue
 		}
 		s := *em.base
-		applied, running := false, false
+		applied, running, raised := false, false, false
 		var props []string // what's stepped: all s may differ in from shown
 		var over []string  // what's applied, over @position-try rules too
 		for _, a := range em.anims {
 			ap, run := z.animate(m, n, a, &s, now)
 			applied, running = applied || ap, running || run
+			raised = raised || (ap || run || !a.paused.IsZero()) && raises(a.frames)
 			if ap && len(s.PositionTries) > 0 {
 				over = append(over, slices.Collect(maps.Keys(a.tracks))...)
 			}
@@ -814,12 +815,19 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 		for _, sa := range scripted {
 			ap, run := z.stepScript(m, n, em, sa, &s)
 			applied, running = applied || ap, running || run
+			raised = raised || (ap || run) && raises(sa.a.frames)
 			if ap && len(s.PositionTries) > 0 {
 				over = append(over, slices.Collect(maps.Keys(sa.a.tracks))...)
 			}
 			for p := range sa.a.tracks {
 				props = append(props, p)
 			}
+		}
+		for p := range em.trans {
+			raised = raised || raising[p]
+		}
+		if raised {
+			s.Raised, applied = true, true
 		}
 		moved := (applied || running) && !style.SameCustoms(&s, em.base)
 		if moved {
@@ -854,7 +862,7 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 			em.last, em.live = next, false
 			continue
 		}
-		if running && em.steppedOver(shown) && shown == em.last && sameProps(shown, next, props) {
+		if running && em.steppedOver(shown) && shown == em.last && shown.Raised == next.Raised && sameProps(shown, next, props) {
 			em.live = false
 			continue // (as it is)
 		}
@@ -937,6 +945,25 @@ func (z *Zero) motionTick(d *zeroDoc) (changes []style.Change, moving bool) {
 		}
 	}
 	return changes, moving
+}
+
+// raising are the properties animating which makes a stacking context,
+// as Chrome's.
+var raising = map[string]bool{"opacity": true, "transform": true, "translate": true, "rotate": true, "scale": true,
+	"filter": true, "backdrop-filter": true, "clip-path": true}
+
+func raises(f *style.Frames) bool {
+	if f == nil {
+		return false
+	}
+	for _, ps := range f.Props {
+		for _, p := range ps {
+			if raising[p] {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // motionFrame is how often animations step at most, outside frames.

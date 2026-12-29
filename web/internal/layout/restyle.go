@@ -20,6 +20,12 @@ func (pg *Page) Restyle(changes []style.Change) bool {
 	if pg.Root == nil {
 		return false
 	}
+	for _, c := range changes {
+		if (c.Old.Perspective > 0) != (c.New.Perspective > 0) {
+			defer pg.Eyes()
+			break
+		}
+	}
 	// Elements may share a style: what changes is an element's.
 	swap := map[swapKey]*style.Style{}
 	deco := false
@@ -488,7 +494,7 @@ func paintOnly(a, b *style.Style) bool {
 		s.AccentColor, s.CaretColor = nil, nil
 		s.Background, s.BoxShadow, s.Outline, s.OutlineOffset = style.Background{}, nil, style.BorderSide{}, 0
 		s.TextDecoration = style.TextDecoration{}
-		s.Opacity, s.ZIndex, s.ZAuto = 0, 0, false
+		s.Opacity, s.ZIndex, s.ZAuto, s.Raised = 0, 0, false, false
 		// Holding what's fixed inside, or not, counts (transforms,
 		// filters).
 		s.ZIndex = holding(s)

@@ -415,6 +415,9 @@ func (z *Zero) keepsBack(e zp.WebPointer) bool {
 // scrolledIn fires scroll at container n, in a task of its own (one for
 // all its scrolling till then).
 func (z *Zero) scrolledIn(n *dom.Node) {
+	if z.page != nil {
+		z.page.Eye(n)
+	}
 	e := z.scriptsOn()
 	if e == nil || !e.wants("scroll") || z.scrollTold[n] {
 		return

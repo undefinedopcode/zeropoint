@@ -296,7 +296,10 @@ type Reset struct {
 	TouchAction       string // (what it says: there's no touch scrolling to keep from)
 	ScrollBehavior    string
 	WillChange        bool
-	WillChangeText    string // what it says, for getComputedStyle
+	// Raised: an animation or a transition of what makes a stacking
+	// context (its opacity, say) makes it one, whatever it's at.
+	Raised         bool
+	WillChangeText string // what it says, for getComputedStyle
 
 	// Anchor positioning (anchor.go), as computed values are written.
 	AnchorName, AnchorScope, PositionAnchor, PositionArea      string

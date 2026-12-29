@@ -74,6 +74,7 @@ func TestAppendTurnedLayer(t *testing.T) {
 	src.AddQuad(Quad{Rect: Rect{500, 0, 300, 20}})
 	src.Layers[ly].Transform = [6]float32{0, 1, -1, 0, 0, 0}
 	src.Layers[ly].Rect = Rect{500, 0, 300, 20}
+	src.Layers[ly].Mask = []Image{{Rect: Rect{500, 0, 300, 20}, Clip: NoClip}}
 	src.EndLayer(ly, 1)
 	var l List
 	l.PushClip(Clip{Rect: Rect{0, 0, 600, 300}})
@@ -83,6 +84,9 @@ func TestAppendTurnedLayer(t *testing.T) {
 	}
 	if c := l.Quads[1].Clip.Rect; c == (Rect{0, 0, 600, 300}) {
 		t.Errorf("in the turned layer: clipped to the view")
+	}
+	if c := l.Layers[0].Mask[0].Clip; c != NoClip {
+		t.Errorf("the turned layer's mask: clipped to %v", c)
 	}
 	if c := l.Layers[0].Clip.Rect; c != (Rect{0, 0, 600, 300}) {
 		t.Errorf("the layer's clip %v, want the view", c)

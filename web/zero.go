@@ -1485,6 +1485,7 @@ func (z *Zero) laidOut(d *zeroDoc, v laidFor) {
 		z.page.Scroll = z.scrolls
 		z.topTo(z.page)
 	})
+	z.page.Eyes()
 	if z.scriptsOn() == nil {
 		z.showOption()
 	}

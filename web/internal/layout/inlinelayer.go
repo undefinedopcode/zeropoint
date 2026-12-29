@@ -106,6 +106,17 @@ func (pt *painter) inlineStack(b *Box) {
 		defer func() { pt.grouped = was }()
 	}
 	defer pt.began(ls)()
+	if inlineContext(b) {
+		// (its outlines, and those in it, are cut and fade as it is)
+		outlines := pt.outlines
+		pt.outlines = nil
+		defer func() {
+			for _, f := range pt.outlines {
+				f()
+			}
+			pt.outlines = outlines
+		}()
+	}
 	for _, c := range ls.neg {
 		pt.stacking(c)
 	}

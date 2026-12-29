@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/undefinedopcode/zeropoint/internal/render"
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 )
 
@@ -22,14 +23,19 @@ import (
 // In a parent that preserves 3D, b turns in its parent's 3D space: the
 // map is what's left of that once the parent's own (flattened) map,
 // which its layer draws b's through, is undone.
-func transformOf(b *Box) (m homog, translate bool, ok bool) {
+func transformOf(b *Box) (m homog, translate bool, ok bool) { return turnedBy(b, true) }
+
+// turnedBy is transformOf; or (not seen) as Chrome has it say how far
+// what's in a box reaches: in its parent's perspective alone, not
+// scrolled, whose origin goes by where b is, not its parent.
+func turnedBy(b *Box, seen bool) (m homog, translate bool, ok bool) {
 	s := b.Style
 	if s == nil || len(s.Transforms) == 0 || b.Kind == Inline || b.Kind == Text {
 		return identityH, false, false
 	}
-	m4, _ := space3D(b)
+	m4, _ := space3DAs(b, seen)
 	m = flatten(m4)
-	if p := parentElement(b); p != nil && p.Style != nil && preserves(p) {
+	if p := parentElement(b); seen && p != nil && p.Style != nil && preserves(p) {
 		if pm, ok := space3D(p); ok {
 			if pf := flatten(pm); pf != identityH {
 				m = pf.inv().mul(m).norm()
@@ -43,7 +49,9 @@ func transformOf(b *Box) (m homog, translate bool, ok bool) {
 // space3D is b's transform in its 3D rendering context: its own (about
 // its origin), in its parent's perspective, after its parent's if that
 // preserves 3D (ok: any of them is there).
-func space3D(b *Box) (style.Mat4, bool) {
+func space3D(b *Box) (style.Mat4, bool) { return space3DAs(b, true) }
+
+func space3DAs(b *Box, seen bool) (style.Mat4, bool) {
 	s := b.Style
 	if s == nil || b.Kind == Inline || b.Kind == Text {
 		return style.Identity4, false
@@ -67,19 +75,61 @@ func space3D(b *Box) (style.Mat4, bool) {
 	if p == nil || p.Style == nil || p.Kind == Inline || len(b.inPieces) > 0 {
 		return m4, ok // (an inline box has no perspective, and passes none on)
 	}
-	if p.Style.Perspective > 0 && ok {
+	if p.Style.Perspective > 0 && (ok || preserves(b)) {
+		ok = true // (or it's there for what's in b)
 		px, py := float64(p.X+p.W/2), float64(p.Y+p.H/2)
 		if o := p.Style.PerspectiveOrigin; o != nil {
 			px, py = float64(p.X+o[0].Resolve(p.W)), float64(p.Y+o[1].Resolve(p.H))
 		}
+		if seen {
+			px, py = px+float64(p.eye[0]), py+float64(p.eye[1])
+		} else {
+			px, py = px+float64(b.X-p.X), py+float64(b.Y-p.Y)
+		}
 		m4 = style.Translate4(px, py, 0).Mul(style.Perspective4(float64(p.Style.Perspective))).Mul(style.Translate4(-px, -py, 0)).Mul(m4)
 	}
-	if preserves(p) {
+	if seen && preserves(p) {
 		if pm, pok := space3D(p); pok {
 			m4, ok = pm.Mul(m4), true
 		}
 	}
 	return m4, ok
+}
+
+// Eyes has the scrolled boxes with a perspective look at what's in them
+// from where they're scrolled to: called once they have been, and for new
+// boxes and styles.
+func (pg *Page) Eyes() {
+	for n := range pg.Scroll {
+		pg.Eye(n)
+	}
+}
+
+// Eye is Eyes for the one element.
+func (pg *Page) Eye(n *dom.Node) {
+	b := pg.BoxOf(n)
+	if b == nil || b.Style == nil || b.Style.Perspective <= 0 && b.eye == [2]float32{} {
+		return
+	}
+	var at [2]float32
+	if b.Style.Perspective > 0 {
+		at[0], at[1] = pg.movedBy(b)
+	}
+	if at == b.eye {
+		return
+	}
+	b.eye = at
+	// What's in it is seen elsewhere, in what preserves 3D further down too.
+	var forget func(b *Box)
+	forget = func(b *Box) {
+		for _, c := range b.Children {
+			if c.Anonymous || c.Style != nil && preserves(c) {
+				forget(c)
+			}
+		}
+		pg.restyled(b)
+	}
+	forget(b)
 }
 
 // parentElement is the box of b's parent element (past anonymous boxes).

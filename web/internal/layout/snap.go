@@ -266,6 +266,7 @@ func (pg *Page) SnapScroll(n *dom.Node, from [2]float32, directional bool) bool 
 	}
 	nx, ny = asSeen(c, nx, ny)
 	pg.Scroll[n] = [2]float32{nx, ny}
+	pg.Eye(n)
 	return true
 }
 

@@ -81,7 +81,9 @@ func (l *List) Append(src *List, dx, dy float32) {
 		}
 		if xf == 0 {
 			for j := range y.Mask {
-				clip(&y.Mask[j].Clip)
+				if !turned { // (else they're where it is before it's turned)
+					clip(&y.Mask[j].Clip)
+				}
 			}
 			if turned {
 				if y.Clip.Rect.Empty() {

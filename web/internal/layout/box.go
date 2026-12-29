@@ -60,6 +60,9 @@ const (
 
 // Box is a box in the box tree, and, after layout, where it is.
 type Box struct {
+	// eye is how far what's in it is scrolled, if it has a perspective:
+	// its origin stays where it is in the view (Eyes).
+	eye [2]float32
 	// at is where a text box's text starts in its node's, in UTF-16 units
 	// (a first letter's taken out before it).
 	at int32

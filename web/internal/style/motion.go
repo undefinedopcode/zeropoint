@@ -325,13 +325,13 @@ func animationWord(w []css.Token, have []bool) int {
 		return partDelay
 	case isEasing(w) && !have[partEase]:
 		return partEase
-	case len(w) == 1 && w[0].Kind == css.Number || k == "infinite":
+	case len(w) == 1 && w[0].Kind == css.Number || k == "infinite" && !have[partCount]:
 		return partCount
-	case k == "normal" && !have[partDirection], k == "reverse", k == "alternate", k == "alternate-reverse":
+	case (k == "normal" || k == "reverse" || k == "alternate" || k == "alternate-reverse") && !have[partDirection]:
 		return partDirection
-	case k == "forwards", k == "backwards", k == "both", k == "none" && !have[partFill]:
+	case (k == "forwards" || k == "backwards" || k == "both" || k == "none") && !have[partFill]:
 		return partFill
-	case k == "running", k == "paused":
+	case (k == "running" || k == "paused") && !have[partPlay]:
 		return partPlay
 	case k != "" || len(w) == 1 && w[0].Kind == css.String:
 		return partName

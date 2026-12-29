@@ -25,3 +25,21 @@ func TestBarsOverLayers(t *testing.T) {
 		}
 	}
 }
+
+// What's scrolled in a perspective is seen from where the view is, not
+// from where it was (CSS parallax).
+func TestScrolledPerspective(t *testing.T) {
+	p, doc := lay(t, page+`<div id=s style="width:100px;height:100px;overflow:auto;perspective:100px;perspective-origin:0 0"><div style="height:500px"></div><div id=far style="position:absolute;top:0;width:100px;height:100px;transform:translateZ(-100px)"></div></div>`, 400)
+	far := doc.ByID("far")
+	mx, my := p.ScrollRange(p.BoxOf(doc.ByID("s")))
+	if r, _ := p.RectOf(far); r[1] != 0 || r[3] != 50 {
+		t.Errorf("at first: %v", r)
+	}
+	p.ScrollPut(doc.ByID("s"), [2]float32{0, 60}, true)
+	if r, _ := p.RectOf(far); !near(r[1], 30) { // (on the page: half as far off, it goes half as fast)
+		t.Errorf("scrolled: %v", r)
+	}
+	if x, y := p.ScrollRange(p.BoxOf(doc.ByID("s"))); x != mx || y != my {
+		t.Errorf("scrolled, its range is %v, %v; it was %v, %v", x, y, mx, my)
+	}
+}
