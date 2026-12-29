@@ -2,6 +2,7 @@ package web
 
 import (
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -116,5 +117,33 @@ func TestConnectSrc(t *testing.T) {
 	}
 	if got := eval(t, z, `V.join()`); got != "connect-src https://e.com/no/a,connect-src https://other.com/a,connect-src https://e.com/no/b,connect-src wss://e.com/s" {
 		t.Error(got)
+	}
+}
+
+// What a policy's sources take in: hosts, ports, paths, sockets.
+func TestSourceMatches(t *testing.T) {
+	for _, c := range []struct {
+		src, u, self string
+		want         bool
+	}{
+		{"https://a.com/x/", "https://a.com/x/y", "https://e.com/", true},
+		{"https://a.com/x/", "https://a.com/z", "https://e.com/", false},
+		{"https://a.com/x", "https://a.com/x/y", "https://e.com/", false},
+		{"a.com", "https://a.com/any", "https://e.com/", true},
+		{"*:*", "http://b.com:81/", "http://e.com/", true},
+		{"*:81", "http://b.com:82/", "http://e.com/", false},
+		{"'self'", "wss://e.com/s", "https://e.com/", true},
+		{"'self'", "ws://e.com/s", "https://e.com/", false},
+		{"'self'", "https://e.com/s", "http://e.com/", true},
+		{"*", "wss://b.com/", "https://e.com/", true},
+		{"ws:", "wss://b.com/", "https://e.com/", true},
+		{"http:", "ws://b.com/", "http://e.com/", false},
+		{"*", "blob:https://e.com/1", "https://e.com/", false},
+	} {
+		u, _ := url.Parse(c.u)
+		self, _ := url.Parse(c.self)
+		if got := sourceMatches([]string{c.src}, u, self); got != c.want {
+			t.Errorf("%s, %s on %s: %v", c.src, c.u, c.self, got)
+		}
 	}
 }

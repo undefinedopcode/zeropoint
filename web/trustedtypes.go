@@ -182,7 +182,7 @@ var handlerAttrs = func() map[string]bool {
 // of n takes, and its sink ("" for none).
 func attrSink(n *dom.Node, ns, name string) (kind, sink string) {
 	switch {
-	case ns == "" && handlerAttrs[name] && (n.Namespace == "" || n.Namespace == "svg" || n.Namespace == "math"):
+	case ns == "" && strings.HasPrefix(name, "on") && handlerAttrs[name] && (n.Namespace == "" || n.Namespace == "svg" || n.Namespace == "math"):
 		return trustedScript, "Element " + name
 	case n.Is(atom.Iframe) && ns == "" && name == "srcdoc":
 		return trustedHTML, "HTMLIFrameElement srcdoc"
@@ -204,10 +204,8 @@ func (e *scriptEnv) trustAttr(n *dom.Node, ns, name string, v js.Value, what str
 	if n == nil {
 		return v.String()
 	}
-	if o := e.envOf(n); len(o.csp) > 0 || v.Object() != nil {
-		if kind, sink := attrSink(n, ns, name); kind != "" {
-			return e.trustIn(o, kind, v, sink, what)
-		}
+	if kind, sink := attrSink(n, ns, name); kind != "" { // (first: few are)
+		return e.trustIn(e.envOf(n), kind, v, sink, what)
 	}
 	return v.String()
 }

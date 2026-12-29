@@ -129,7 +129,9 @@ func hostSourceMatches(s string, a, self *url.URL) bool {
 		return false
 	}
 	ah := strings.ToLower(a.Hostname())
-	if strings.HasPrefix(host, "*.") {
+	if host == "*" {
+		// (any: "*:*", "*:8080", "https://*")
+	} else if strings.HasPrefix(host, "*.") {
 		if !strings.HasSuffix(ah, host[1:]) {
 			return false
 		}
