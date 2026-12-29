@@ -97,7 +97,7 @@ func (e *scriptEnv) startHint(rel string, attr func(string) string, given func(s
 	if n != nil {
 		href = e.resolve(href) // (by the page's encoding)
 	}
-	u, err := base.Parse(href)
+	u, err := refURL(base, href)
 	if err != nil || u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "data" && u.Scheme != "blob" {
 		return nil
 	}

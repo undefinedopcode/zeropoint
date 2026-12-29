@@ -641,6 +641,20 @@ func (p zeroPaint) Pixels(u string, w, h int) *zp.ImageData {
 	return p.z.painted(u, w, h)
 }
 
+// pageBase is what the page's addresses are relative to.
+func (z *Zero) pageBase() *url.URL {
+	d := z.cur
+	if z.js != nil && !z.js.closed && z.js.d != nil {
+		d = z.js.d
+	} else if z.jsDue != nil {
+		d = z.jsDue
+	}
+	if d != nil && d.base != nil {
+		return d.base
+	}
+	return z.pageURL()
+}
+
 // pageURL is the shown document's URL (the referrer for what it asks
 // for), or nil; on the UI thread.
 func (z *Zero) pageURL() *url.URL {

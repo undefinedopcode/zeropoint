@@ -72,7 +72,7 @@ func checkStyles(ps []*cspPolicy, n *dom.Node, self, base *url.URL) []styleCheck
 		if base == nil {
 			break
 		}
-		u, err := base.Parse(strings.TrimSpace(href))
+		u, err := refURL(base, strings.TrimSpace(href))
 		if err != nil {
 			break
 		}

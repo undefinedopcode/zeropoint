@@ -239,7 +239,7 @@ func parseFontSrc(ts []css.Token, base *url.URL) []fontSrc {
 		}
 		if cur.url != "" && !skip && readableFont(cur) {
 			if base != nil {
-				if u, err := base.Parse(cur.url); err == nil {
+				if u, err := refURL(base, cur.url); err == nil {
 					cur.url = u.String()
 				}
 			}

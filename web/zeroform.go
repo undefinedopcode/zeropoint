@@ -378,7 +378,7 @@ func (fm *zform) submissionBy(f, submitter *zfield, e *scriptEnv) (*url.URL, *fo
 	if action := strings.TrimSpace(formAttr("action")); isJSURL(action) {
 		return &url.URL{Scheme: "javascript"}, nil, true // (a script to run: the caller has it)
 	} else if action != "" {
-		u, err := base.Parse(action)
+		u, err := refURL(base, action)
 		if err != nil {
 			return nil, nil, false
 		}

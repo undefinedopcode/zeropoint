@@ -155,6 +155,9 @@ func resolveInW(base *wurl.URL, s string, enc *wurl.Encoding) string {
 	return u.Href()
 }
 
+// refURL is address s of a page's, against base, to fetch.
+func refURL(base *url.URL, s string) (*url.URL, error) { return wurl.Ref(base, s) }
+
 // unserializable are the platform's interfaces (made in script, so
 // structured clone would copy them as plain objects) that HTML doesn't
 // make serializable: cloning one is a DataCloneError.

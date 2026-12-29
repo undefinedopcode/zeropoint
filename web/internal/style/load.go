@@ -11,6 +11,8 @@ import (
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/wurl"
 )
 
 // Fetch gets a style sheet's text.
@@ -47,7 +49,7 @@ func DocumentBase(doc *dom.Document, docURL *url.URL) *url.URL {
 	if b == nil || docURL == nil {
 		return docURL
 	}
-	u, err := docURL.Parse(strings.TrimSpace(b.Attr("href")))
+	u, err := wurl.Ref(docURL, strings.TrimSpace(b.Attr("href")))
 	if err != nil {
 		return docURL
 	}
@@ -159,7 +161,7 @@ func (st *Styler) loadTree(root *dom.Node, base *url.URL, fetch Fetch, scope *do
 			if href == "" || base == nil || n.Doc().Refused(n, false, n.Attr("href")) {
 				return false
 			}
-			u, err := base.Parse(href)
+			u, err := wurl.Ref(base, href)
 			if err != nil {
 				return false
 			}
@@ -244,7 +246,7 @@ func (st *Styler) addWithImports(sh *css.Sheet, base *url.URL, media []css.Media
 		if fetch == nil || depth >= maxImportDepth || base == nil {
 			break
 		}
-		u, err := base.Parse(imp.URL)
+		u, err := wurl.Ref(base, imp.URL)
 		if err != nil || seen[u.String()] || st.ImportOK != nil && !st.ImportOK(u.String()) {
 			continue
 		}

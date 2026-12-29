@@ -104,7 +104,7 @@ func (z *Zero) sendViolation(p *cspPolicy, r *violationReport, base *url.URL, en
 		body, _ = json.Marshal(map[string]any{"csp-report": m})
 	}
 	for _, s := range to {
-		u, err := base.Parse(s)
+		u, err := refURL(base, s)
 		if err != nil || u.Scheme != "http" && u.Scheme != "https" || badPort(u) || named && u.Scheme != "https" {
 			continue
 		}

@@ -2,7 +2,6 @@ package web
 
 import (
 	"fmt"
-	"net/url"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
@@ -140,12 +139,9 @@ func (z *Zero) svgPictures(im *zeroImage, fetch bool) func(string) *svg.Picture 
 		}
 		u := href
 		if !strings.HasPrefix(href, "data:") {
-			ref, err := url.Parse(href)
+			ref, err := refURL(z.pageBase(), href)
 			if err != nil {
 				return nil
-			}
-			if base := z.pageURL(); base != nil {
-				ref = base.ResolveReference(ref)
 			}
 			u = ref.String()
 		}
@@ -193,12 +189,9 @@ func (z *Zero) apart(n *dom.Node, from string) bool {
 func (p zeroPaint) Doc(u string) *svg.Doc {
 	z := p.z
 	if !strings.HasPrefix(u, "data:") {
-		ref, err := url.Parse(u)
+		ref, err := refURL(z.pageBase(), u)
 		if err != nil {
 			return nil
-		}
-		if base := z.pageURL(); base != nil {
-			ref = base.ResolveReference(ref)
 		}
 		u = ref.String()
 	}

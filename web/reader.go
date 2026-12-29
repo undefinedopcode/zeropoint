@@ -286,7 +286,7 @@ func readerHTML(doc *dom.Document, base *url.URL, title string) (string, bool) {
 		if base == nil || s == "" {
 			return s
 		}
-		if u, err := base.Parse(s); err == nil {
+		if u, err := refURL(base, s); err == nil {
 			return u.String()
 		}
 		return s

@@ -856,7 +856,7 @@ func (e *scriptEnv) setupNet() {
 		if b, err := url.Parse(c.Arg(1).String()); err == nil && b.IsAbs() {
 			base = b
 		}
-		if u, err := base.Parse(p.URL); err == nil {
+		if u, err := refURL(base, p.URL); err == nil {
 			out[5] = u.String()
 			if e.d.sheets != nil && (p.Supports == nil || css.SupportsCondition(*p.Supports, css.Options{Supports: e.d.styler.Supports})) {
 				if src, ok := e.d.sheets.has(u.String()); ok {

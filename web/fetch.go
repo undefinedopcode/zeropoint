@@ -27,6 +27,8 @@ import (
 
 	"github.com/andybalholm/brotli"
 	"github.com/klauspost/compress/zstd"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/wurl"
 )
 
 // Fetcher gets what pages are made of: the pages, their stylesheets,
@@ -464,7 +466,7 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 	if method == "" {
 		method = http.MethodGet
 	}
-	req, err := http.NewRequestWithContext(ctx, method, r.URL.String(), r.Body)
+	req, err := http.NewRequestWithContext(ctx, method, wurl.Tidy(r.URL).String(), r.Body)
 	if err != nil {
 		return nil, err
 	}
@@ -536,6 +538,7 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 			check = checkRedirect
 		}
 		cc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+			req.URL = wurl.Tidy(req.URL) // (a Location with spaces in it, say)
 			if r.Redirect == "manual" || r.Redirect == "error" || r.StopAt != nil && r.StopAt(req.URL) {
 				return http.ErrUseLastResponse
 			}

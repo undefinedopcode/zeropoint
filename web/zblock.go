@@ -233,7 +233,7 @@ func (h *pageHider) Element(n *dom.Node) bool {
 	if len(z.noImages) == 0 || h.d.base == nil {
 		return false
 	}
-	u, err := h.d.base.Parse(n.Attr("src"))
+	u, err := refURL(h.d.base, n.Attr("src"))
 	return err == nil && z.noImages[u.String()]
 }
 

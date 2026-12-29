@@ -567,6 +567,7 @@ func (z *Zero) doLoad(loc string) {
 		return
 	}
 	z.mu.Lock()
+	u = wurl.Tidy(u)
 	z.hist.Push(u.String())
 	z.mu.Unlock()
 	// (an address the user gave: Sec-Fetch-User, as when it's typed in
@@ -1796,7 +1797,7 @@ func (z *Zero) resolve(href string) string {
 	if z.cur == nil || z.cur.base == nil {
 		return href
 	}
-	if u, err := z.cur.base.Parse(href); err == nil {
+	if u, err := refURL(z.cur.base, href); err == nil {
 		s := u.String()
 		if u.Fragment == "" && strings.HasSuffix(href, "#") && !strings.Contains(s, "#") {
 			s += "#" // (href="#" is the page's top, not the page again; net/url drops it)
@@ -2360,7 +2361,7 @@ func (d *zeroDoc) resolveSrc(s string) string {
 	if d.base == nil {
 		return s
 	}
-	if r, err := d.base.Parse(s); err == nil {
+	if r, err := refURL(d.base, s); err == nil {
 		return r.String()
 	}
 	return s

@@ -234,7 +234,7 @@ func (e *scriptEnv) workerMain() error {
 		e.mods.run(u)
 		return nil
 	}
-	src, reply, err := e.workerFetch(u)
+	src, reply, _, err := e.workerFetch(u, false)
 	if err != nil {
 		return err
 	}
@@ -251,15 +251,20 @@ func (e *scriptEnv) workerMain() error {
 }
 
 // workerFetch fetches a worker's classic script (its own, or one it
-// imports), logged as the page's requests are.
-func (e *scriptEnv) workerFetch(u string) (string, *hostReply, error) {
+// imports), logged as the page's requests are. An imported one can be
+// another origin's without its leave (no-cors): muted says it was, and
+// what goes wrong in it isn't the worker's to read.
+func (e *scriptEnv) workerFetch(u string, imported bool) (src string, reply *hostReply, muted bool, err error) {
 	req := hostRequest{URL: u, Method: "GET"}
+	if imported {
+		req.Mode = "no-cors"
+	}
 	if at, err := url.Parse(u); err == nil {
-		if u == e.d.url.String() {
+		if !imported {
 			req.refuse = e.worker.pol.hop("worker-src", at)
 		} else if p := e.polOf(); p != nil { // (importScripts)
 			if !p.script("script-src-elem", at, "") {
-				return "", nil, errPolicy
+				return "", nil, false, errPolicy
 			}
 			req.refuse = p.hop("script-src-elem", at)
 		}
@@ -267,18 +272,29 @@ func (e *scriptEnv) workerFetch(u string) (string, *hostReply, error) {
 	start := time.Now()
 	reply, rc, err := e.open(e.ctx, req, nil)
 	var b []byte
+	status := 0
 	if err == nil {
-		b, err = io.ReadAll(io.LimitReader(rc, scriptBodyMax))
-		rc.Close()
+		status = reply.Status
+		if h := reply.hidden; h != nil && imported {
+			muted, status = true, h.status
+			b, err = io.ReadAll(io.LimitReader(h.src, scriptBodyMax))
+			h.src.Close()
+			if !jsType(h.header.Get("Content-Type")) {
+				status = 0
+			}
+		} else {
+			b, err = io.ReadAll(io.LimitReader(rc, scriptBodyMax))
+			rc.Close()
+		}
 	}
 	e.logRequest(req, reply, len(b), time.Since(start), err)
 	if err != nil {
-		return "", nil, err
+		return "", nil, false, err
 	}
-	if reply.Type == "opaque" || reply.Status < 200 || reply.Status >= 300 {
-		return "", nil, fmt.Errorf("status %d", reply.Status)
+	if status < 200 || status >= 300 {
+		return "", nil, false, fmt.Errorf("status %d", status)
 	}
-	return string(b), reply, nil
+	return string(b), reply, muted, nil
 }
 
 // workerScope makes e's global scope a worker's (zscript_worker.js).
@@ -558,12 +574,15 @@ func (e *scriptEnv) setupWorkers(host *js.Object) {
 			panic(e.domErr("SyntaxError", "Failed to execute 'importScripts' on 'WorkerGlobalScope': The URL '"+raw+"' is invalid."))
 		}
 		e.waiting.Add(1)
-		src, _, err := e.workerFetch(u.String())
+		src, _, muted, err := e.workerFetch(u.String(), true)
 		e.waiting.Add(-1)
 		if err != nil {
 			panic(e.domErr("NetworkError", "Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '"+u.String()+"' failed to load."))
 		}
 		if _, err := vm.RunScript(u.String(), src); err != nil {
+			if muted {
+				panic(e.domErr("NetworkError", "Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '"+u.String()+"' threw, and isn't this origin's to read."))
+			}
 			if ex, ok := err.(*js.Exception); ok {
 				panic(ex)
 			}

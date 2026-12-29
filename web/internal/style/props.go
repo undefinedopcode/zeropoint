@@ -9,6 +9,8 @@ import (
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/wurl"
 )
 
 // computer computes one element's values.
@@ -127,7 +129,7 @@ func (c *computer) resolveURL(s string) string {
 	if c.base == nil {
 		return s
 	}
-	u, err := c.base.Parse(strings.TrimSpace(s))
+	u, err := wurl.Ref(c.base, strings.TrimSpace(s))
 	if err != nil {
 		return s
 	}

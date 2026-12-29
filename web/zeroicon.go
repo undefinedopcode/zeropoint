@@ -57,7 +57,7 @@ func iconLinks(d *zeroDoc) []string {
 		if !has(rels, "icon") || href == "" {
 			return true
 		}
-		u, err := base.Parse(href)
+		u, err := refURL(base, href)
 		if err != nil {
 			return true
 		}

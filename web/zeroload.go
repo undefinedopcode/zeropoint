@@ -223,7 +223,7 @@ func (l *sheetLoader) imports(ctx context.Context, src string, base *url.URL, al
 		imps = style.Imports(src)
 	}
 	for _, imp := range imps {
-		u, err := base.Parse(imp.URL)
+		u, err := refURL(base, imp.URL)
 		if err != nil || allow != nil && !allow(u) {
 			ok = false
 			continue
@@ -327,7 +327,7 @@ func (l *sheetLoader) prefetch(doc *dom.Document, base *url.URL, env css.Env) {
 		if n.Is(atom.Link) {
 			rels := strings.Fields(strings.ToLower(n.Attr("rel")))
 			if has(rels, "stylesheet") && !has(rels, "alternate") && !n.HasAttr("disabled") && !doc.Refused(n, false, n.Attr("href")) {
-				if u, err := base.Parse(strings.TrimSpace(n.Attr("href"))); err == nil && n.Attr("href") != "" {
+				if u, err := refURL(base, strings.TrimSpace(n.Attr("href"))); err == nil && n.Attr("href") != "" {
 					l.startAs(u.String(), "link", true, l.sheetPriority(n.Attr("media"), n.Attr("fetchpriority"), down, env))
 				}
 			}
@@ -979,7 +979,7 @@ func (z *Zero) scheduleRefresh(d *zeroDoc) {
 		if base == nil {
 			base = d.url
 		}
-		u, err := base.Parse(target)
+		u, err := refURL(base, target)
 		if err != nil {
 			return
 		}

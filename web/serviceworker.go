@@ -765,7 +765,7 @@ func (r *swRegistration) getScript(b *swBase, script *url.URL) ([]byte, http.Hea
 	max.RawQuery, max.Fragment = "", ""
 	max.Path = max.Path[:strings.LastIndexByte(max.Path, '/')+1]
 	if a := resp.Header.Get("Service-Worker-Allowed"); a != "" {
-		if au, err := script.Parse(a); err == nil {
+		if au, err := refURL(script, a); err == nil {
 			max.Path = au.Path
 		}
 	}
@@ -1312,7 +1312,7 @@ func redirectTo(resp *Response, from *url.URL) (*url.URL, bool) {
 	if resp.URL != nil {
 		at = resp.URL
 	}
-	u, err := at.Parse(l)
+	u, err := refURL(at, l)
 	if err != nil {
 		return nil, true
 	}
@@ -1463,7 +1463,7 @@ func (e *scriptEnv) swOp(name string, arg []byte, body []byte, reply func(res an
 	case "getRegistration":
 		u := e.d.url
 		if a.URL != "" {
-			x, err := e.d.base.Parse(a.URL)
+			x, err := refURL(e.d.base, a.URL)
 			if err != nil {
 				reply(nil, nil, swError("TypeError", "Failed to execute 'getRegistration' on 'ServiceWorkerContainer': The provided documentURL is invalid."))
 				return
@@ -1741,7 +1741,7 @@ func (e *scriptEnv) swRegisterOp(script, scope, typ, uvc string, reply func(res 
 		reply(nil, nil, swError("SecurityError", what+"The URL protocol of the current origin ('"+origin(here)+"') is not supported."))
 		return
 	}
-	su, err := e.d.base.Parse(script)
+	su, err := url.Parse(e.resolve(script))
 	if err != nil {
 		reply(nil, nil, swError("TypeError", what+"The provided scriptURL ('"+script+"') is invalid."))
 		return
@@ -1771,7 +1771,7 @@ func (e *scriptEnv) swRegisterOp(script, scope, typ, uvc string, reply func(res 
 		x.RawPath = ""
 		sc = &x
 	} else {
-		sc, err = e.d.base.Parse(scope)
+		sc, err = url.Parse(e.resolve(scope))
 		if err != nil {
 			reply(nil, nil, swError("TypeError", what+"The provided scope ('"+scope+"') is invalid."))
 			return
@@ -1914,7 +1914,7 @@ func opaqueRedirect(u *url.URL, r *Response) *hostReply {
 	if r.URL != nil {
 		at = r.URL
 	}
-	if l, err := at.Parse(r.Header.Get("Location")); err == nil {
+	if l, err := refURL(at, r.Header.Get("Location")); err == nil {
 		h.Location = l.String()
 	}
 	h.RedirectPolicy = parseReferrerPolicy(r.Header.Values("Referrer-Policy"))
@@ -2005,7 +2005,7 @@ func (v *swVersion) preload(ctx context.Context, q *Request, body []byte, val, t
 				m = swResponseMeta{Type: "opaqueredirect", URL: q.URL.String(), RedirectStatus: s,
 					RedirectPolicy: parseReferrerPolicy(resp.Header.Values("Referrer-Policy"))}
 				if l := resp.Header.Get("Location"); l != "" {
-					if u, err := resp.URL.Parse(l); err == nil {
+					if u, err := refURL(resp.URL, l); err == nil {
 						m.Location = u.String()
 					}
 				}

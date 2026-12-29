@@ -436,7 +436,7 @@ func (p *basicParser) walk(n *html.Node, st basicRun, depth int) {
 	switch n.DataAtom {
 	case atom.A:
 		if h := attr(n, "href"); h != "" {
-			if u, err := p.doc.base.Parse(h); err == nil {
+			if u, err := refURL(p.doc.base, h); err == nil {
 				st.href = u.String()
 			}
 		}

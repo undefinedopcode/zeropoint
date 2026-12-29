@@ -617,7 +617,7 @@ func resolveURL(s, base string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	u, err := b.Parse(s)
+	u, err := refURL(b, s)
 	if err != nil {
 		return "", err
 	}
