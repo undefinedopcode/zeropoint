@@ -362,7 +362,7 @@
       method(C.prototype, full, 1, function (html, opts) {
         if (!(this instanceof C) || !host.isNode(this)) throw new TypeError("Illegal invocation");
         need(arguments.length, what);
-        var h = safe ? str(html) : host.trust("TrustedHTML", html, C.name + " " + full, "execute '" + full + "' on '" + C.name + "'"), o = options(opts, safe, what);
+        var h = safe ? str(html) : host.trustedText("TrustedHTML", html, C.name + " " + full, "execute '" + full + "' on '" + C.name + "'"), o = options(opts, safe, what);
         host.htmlInto(this, where, h, o[0], o[1], safe);
       });
     });
@@ -373,7 +373,7 @@
     var name = safe ? "parseHTML" : "parseHTMLUnsafe", what = "Failed to execute '" + name + "' on 'Document': ";
     method(g.Document, name, 1, function (html, opts) {
       need(arguments.length, what);
-      var h = safe ? str(html) : host.trust("TrustedHTML", html, "Document parseHTMLUnsafe", "execute 'parseHTMLUnsafe' on 'Document'"), o = options(opts, safe, what), d = new DOMParser().parseFromString(h, "text/html");
+      var h = safe ? str(html) : host.trustedText("TrustedHTML", html, "Document parseHTMLUnsafe", "execute 'parseHTMLUnsafe' on 'Document'"), o = options(opts, safe, what), d = new DOMParser().parseFromString(h, "text/html");
       if (!safe || o[0]) host.sanitizeDoc(d, o[0]);
       return d;
     });

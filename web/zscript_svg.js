@@ -821,7 +821,7 @@
   var aInteger = animated("SVGAnimatedInteger", numBase);
   var strBase = function (s, ro) { var v = attr(s.el, s.name, ro); return v === null ? (s.def || "") : v; };
   strBase.set = function (s, v) {
-    if (s.name === "href" && s.el.localName === "script") v = host.trust("TrustedScriptURL", v, "SVGScriptElement href", "set the 'baseVal' property on 'SVGAnimatedString'");
+    if (s.name === "href" && s.el.localName === "script") v = host.trustedText("TrustedScriptURL", v, "SVGScriptElement href", "set the 'baseVal' property on 'SVGAnimatedString'");
     // (an xlink:href set, without href, is the one changed)
     if (s.name === "href" && !E.hasAttributeNS.call(s.el, null, "href") && E.hasAttributeNS.call(s.el, XLINK, "href")) E.setAttributeNS.call(s.el, XLINK, "xlink:href", String(v));
     else E.setAttributeNS.call(s.el, null, s.name, String(v));

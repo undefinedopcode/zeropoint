@@ -344,7 +344,7 @@
       if (["imports", "all", "none"].indexOf(uvc) < 0) return Promise.reject(new TypeError("Failed to execute 'register' on 'ServiceWorkerContainer': Failed to read the 'updateViaCache' property from 'RegistrationOptions': The provided value '" + uvc + "' is not a valid enum value of type ServiceWorkerUpdateViaCache."));
       try { self(this, ServiceWorkerContainer); } catch (e) { return Promise.reject(e); }
       if (host.swGone()) return Promise.reject(new DOMException("Failed to register a ServiceWorker: The document is in an invalid state.", "InvalidStateError"));
-      try { scriptURL = host.trust("TrustedScriptURL", scriptURL, "ServiceWorkerContainer register", "execute 'register' on 'ServiceWorkerContainer'"); } catch (e) { return Promise.reject(e); }
+      try { scriptURL = host.trustedText("TrustedScriptURL", scriptURL, "ServiceWorkerContainer register", "execute 'register' on 'ServiceWorkerContainer'"); } catch (e) { return Promise.reject(e); }
       return op("register", { url: scriptURL, scope: o.scope === undefined ? "" : String(o.scope), type: type, updateViaCache: uvc }).then(function (r) { return registration(r[0]); });
     });
     def(CP2, "getRegistration", function getRegistration(clientURL) {

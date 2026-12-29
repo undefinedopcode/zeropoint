@@ -452,7 +452,7 @@
     checkDoc(this, "execCommand");
     command = String(command).toLowerCase();
     if (value === undefined) value = "";
-    value = command === "inserthtml" ? host.trust("TrustedHTML", value, "Document execCommand", "execute 'execCommand' on 'Document'") : String(value);
+    value = command === "inserthtml" ? host.trustedText("TrustedHTML", value, "Document execCommand", "execute 'execCommand' on 'Document'") : String(value);
     if (this !== document || executing > 4) return false;
     var c = commands(), f = command === "copy" || command === "cut" ? null : field();
     if (command === "copy" || command === "cut" || f && !setting[command]) {

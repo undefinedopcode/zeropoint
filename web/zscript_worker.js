@@ -146,7 +146,7 @@
   if (!info.service) def(g, "close", function close() { host.selfClose(); });
   def(g, "importScripts", function importScripts() {
     if (info.module) throw new TypeError("Failed to execute 'importScripts' on 'WorkerGlobalScope': Module scripts don't support importScripts().");
-    for (var i = 0; i < arguments.length; i++) host.importScript(host.trust("TrustedScriptURL", arguments[i], "WorkerGlobalScope importScripts", "execute 'importScripts' on 'WorkerGlobalScope'"));
+    for (var i = 0; i < arguments.length; i++) host.importScript(host.trustedText("TrustedScriptURL", arguments[i], "WorkerGlobalScope importScripts", "execute 'importScripts' on 'WorkerGlobalScope'"));
   });
   host.selfHooks(
     function (data, ports) {

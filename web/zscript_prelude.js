@@ -3750,7 +3750,7 @@
   // declarative shadow roots attached and its scripts inert.
   if (g.Document) def(g.Document, "parseHTMLUnsafe", function parseHTMLUnsafe(h) {
     if (!arguments.length) throw new TypeError("Failed to execute 'parseHTMLUnsafe' on 'Document': 1 argument required, but only 0 present.");
-    return new g.DOMParser().parseFromString(host.trust("TrustedHTML", h, "Document parseHTMLUnsafe", "execute 'parseHTMLUnsafe' on 'Document'"), "text/html");
+    return new g.DOMParser().parseFromString(host.trustedText("TrustedHTML", h, "Document parseHTMLUnsafe", "execute 'parseHTMLUnsafe' on 'Document'"), "text/html");
   });
 
   // --------------------------------------------------- Navigation API --
@@ -9823,7 +9823,7 @@
     setBounds(this, p, i, p, i + 1);
   });
   method("createContextualFragment", 1, function (html) {
-    html = host.trust("TrustedHTML", html, "Range createContextualFragment", "execute 'createContextualFragment' on 'Range'");
+    html = host.trustedText("TrustedHTML", html, "Range createContextualFragment", "execute 'createContextualFragment' on 'Range'");
     var sc = bound(this, 0), el = sc.nodeType === 1 ? sc : sc.parentElement;
     var doc = docOf(sc);
     if (!el || el.localName === "html" && el.namespaceURI === "http://www.w3.org/1999/xhtml") el = doc.createElement("body");
@@ -10184,7 +10184,7 @@
       super();
       if (arguments.length < 1) throw new TypeError("Failed to construct 'Worker': 1 argument required, but only 0 present.");
       if (opts !== undefined && opts !== null && typeof opts !== "object") throw new TypeError("Failed to construct 'Worker': The provided value is not of type 'WorkerOptions'.");
-      url = host.trust("TrustedScriptURL", url, "Worker constructor", "construct 'Worker'");
+      url = host.trustedText("TrustedScriptURL", url, "Worker constructor", "construct 'Worker'");
       var type = opts && opts.type !== undefined ? String(opts.type) : "classic";
       if (type !== "classic" && type !== "module") throw new TypeError("Failed to construct 'Worker': The provided value '" + type + "' is not a valid enum value of type WorkerType.");
       this[$$wid] = host.workerNew(this, url, type, opts && opts.name !== undefined ? String(opts.name) : "");
@@ -10206,7 +10206,7 @@
     constructor(url, opts) {
       super();
       if (arguments.length < 1) throw new TypeError("Failed to construct 'SharedWorker': 1 argument required, but only 0 present.");
-      url = host.trust("TrustedScriptURL", url, "SharedWorker constructor", "construct 'SharedWorker'");
+      url = host.trustedText("TrustedScriptURL", url, "SharedWorker constructor", "construct 'SharedWorker'");
       var name = "", type = "classic";
       if (opts !== undefined && opts !== null && typeof opts === "object") {
         if (opts.name !== undefined) name = String(opts.name);

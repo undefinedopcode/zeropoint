@@ -346,11 +346,11 @@ func (e *scriptEnv) setupTrusted(host *js.Object) {
 	})
 }
 
-// trustOp gives host the operation trust, for the sinks made by script.
+// trustOp gives host the operation trustedText, for the sinks made by script.
 func (e *scriptEnv) trustOp(host *js.Object) {
-	// trust(kind, v, sink, what): the string of v, that a sink made by
+	// trustedText(kind, v, sink, what): the string of v, that a sink made by
 	// script is given.
-	host.SetOperation("trust", 4, func(c js.Call) js.Value {
+	host.SetOperation("trustedText", 4, func(c js.Call) js.Value {
 		kind, v := c.Arg(0).String(), c.Arg(1)
 		if t, ok := trustedOf(v); ok && t.kind == kind {
 			return js.Str(t.s)
