@@ -525,6 +525,7 @@ func paintOnly(a, b *style.Style) bool {
 		s.SVGOwn = nil
 		s.ClipRect, s.ClipShape, s.ClipPath, s.Clip, s.Mask = nil, nil, nil, nil, nil
 		s.Motion = style.Motion{}
+		s.PlainBorder()
 		s.ForgetCurrentColors()
 		for i := range s.Border {
 			s.Border[i].Color = style.Color{}
@@ -552,6 +553,7 @@ func paintProps(props []string, a, b *style.Style) (deco, ok bool) {
 		case strings.HasPrefix(p, "column-rule"), strings.HasPrefix(p, "row-rule"), p == "rule-overlap":
 		case strings.HasPrefix(p, "background-"), strings.HasPrefix(p, "mask"), strings.HasPrefix(p, "outline-"):
 		case strings.HasPrefix(p, "border-") && (strings.HasSuffix(p, "-color") || strings.HasSuffix(p, "-radius") && a.Outside == nil && b.Outside == nil):
+		case p == "border-shape":
 		case strings.HasPrefix(p, "corner-") && strings.HasSuffix(p, "-shape") && a.Outside == nil && b.Outside == nil:
 		case strings.HasPrefix(p, "text-decoration"), strings.HasPrefix(p, "-webkit-text-stroke"), p == "-webkit-text-fill-color":
 			deco = true

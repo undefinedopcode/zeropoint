@@ -102,6 +102,9 @@ func curveAt(k, u float64) (x, y float64) {
 // inCorners says whether (x, y) of b's w×h border box is inside its
 // corners.
 func inCorners(b *Box, x, y, w, h float32) bool {
+	if r := ringOf(b, w, h); r != nil {
+		return r.outer.has(x, y, r.out())
+	}
 	ct := contourOf(b, w, h)
 	if ct == nil {
 		return cornersOf(b, w, h).has(x, y, w, h)
@@ -419,15 +422,25 @@ func (pt *painter) fillContour(x, y float32, ct *contour, in [4]float32, col sty
 // contourMask is a mask of ct, moved in by in (its Src nil if it can't be
 // had, or there's nothing in it).
 func (pt *painter) contourMask(x, y float32, ct *contour, in [4]float32) render.Image {
-	ox, oy, pw, ph := pt.pixelBox(x+in[3], y+in[0], ct.w-in[1]-in[3], ct.h-in[0]-in[2], 1)
+	w, h := ct.w-in[1]-in[3], ct.h-in[0]-in[2]
+	return pt.maskImage(x+in[3], y+in[0], w, h, ct.key(in), w > 0 && h > 0, func(cv *icon.Canvas, k, ox, oy float64) []float32 {
+		return ct.cover(cv, in, onto(x, y, k, ox, oy))
+	})
+}
+
+// maskImage is a mask over a rectangle of the document, of what cover
+// gives (key says what that is); its Src is nil if there's nothing (!any)
+// or too much.
+func (pt *painter) maskImage(x, y, w, h float32, key string, any bool, cover func(cv *icon.Canvas, k, ox, oy float64) []float32) render.Image {
+	ox, oy, pw, ph := pt.pixelBox(x, y, w, h, 1)
 	area := render.Rect{X: float32(ox), Y: float32(oy), W: float32(pw), H: float32(ph)}
 	var src *render.ImageSource
-	if !tooBig(pw, ph) && ct.w-in[1]-in[3] > 0 && ct.h-in[0]-in[2] > 0 {
+	if any && !tooBig(pw, ph) {
 		k := float64(pt.t.Scale)
-		m := onto(x, y, k, ox-float64(pt.t.X)-float64(pt.dx)*k, oy-float64(pt.t.Y)-float64(pt.dy)*k)
-		src = pt.raster(fmt.Sprintf("mask|%s|%.3f|%.3f|%dx%d|%g|%.2f|%.2f", ct.key(in), ct.w, ct.h, pw, ph, k, m[4], m[5]), pw, ph, func() []byte {
+		dx, dy := ox-float64(pt.t.X)-float64(pt.dx)*k, oy-float64(pt.t.Y)-float64(pt.dy)*k
+		src = pt.raster(fmt.Sprintf("mask|%s|%.3f|%.3f|%dx%d|%g|%.2f|%.2f", key, w, h, pw, ph, k, float64(x)*k-dx, float64(y)*k-dy), pw, ph, func() []byte {
 			cv := icon.NewCanvas(pw, ph)
-			flood(cv, ct.cover(cv, in, m), style.Color{R: 1, G: 1, B: 1, A: 1})
+			flood(cv, cover(cv, k, dx, dy), style.Color{R: 1, G: 1, B: 1, A: 1})
 			return cv.Bytes()
 		})
 	}
@@ -436,7 +449,15 @@ func (pt *painter) contourMask(x, y float32, ct *contour, in [4]float32) render.
 
 // pushContour shows what's drawn till end only in ct, moved in by in.
 func (pt *painter) pushContour(x, y float32, ct *contour, in [4]float32) (end func()) {
-	l, mask := pt.t.List, pt.contourMask(x, y, ct, in)
+	return pt.throughMask(pt.contourMask(x, y, ct, in))
+}
+
+func (pt *painter) pushMask(x, y, w, h float32, key string, any bool, cover func(cv *icon.Canvas, k, ox, oy float64) []float32) (end func()) {
+	return pt.throughMask(pt.maskImage(x, y, w, h, key, any, cover))
+}
+
+func (pt *painter) throughMask(mask render.Image) (end func()) {
+	l := pt.t.List
 	r := mask.Rect
 	if mask.Src == nil {
 		l.PushClip(render.Clip{Rect: r})
@@ -464,6 +485,14 @@ type contourClip struct {
 	ct   *contour
 	in   [4]float32
 	end  func()
+}
+
+func (c *contourClip) done() { c.end() }
+
+// cornerClip is a clip that isn't a rounded rectangle.
+type cornerClip interface {
+	has(x, y float32) bool
+	done()
 }
 
 func (c *contourClip) has(x, y float32) bool { return c.ct.has(x-c.x, y-c.y, c.in) }

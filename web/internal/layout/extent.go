@@ -171,7 +171,7 @@ func (pg *Page) measureExtent(b *Box) inkBox {
 	}
 	var e inkBox
 	if !s.Hidden() && b.Kind != Inline && b.Kind != Text {
-		e.add(b.X, b.Y, b.W, b.H, inkRoom(s))
+		e.add(b.X, b.Y, b.W, b.H, max(inkRoom(s), ringRoom(b)))
 	}
 	if skips(b) {
 		if b.Marker != nil { // (it's painted)

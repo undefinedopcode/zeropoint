@@ -236,6 +236,7 @@ type Reset struct {
 	ObjectFit      string
 	ObjectPosition *[2]Length // (nil: 50% 50%)
 	viewBox        *Shape     // object-view-box
+	BorderShape    *BorderShape
 
 	// Painting effects, parsed (nil: none) from the tokens below.
 	// Mask is mask-image's layers (only position, size and repeat are

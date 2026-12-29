@@ -13,9 +13,10 @@ import (
 
 // computer computes one element's values.
 type computer struct {
-	s, parent *Style
-	u         units
-	cc        colorCtx
+	cornerSizes bool // (shapes may be as big as their box's corners are far)
+	s, parent   *Style
+	u           units
+	cc          colorCtx
 	// base resolves the URLs of the declaration being applied.
 	base *url.URL
 	root bool

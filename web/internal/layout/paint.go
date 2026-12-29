@@ -94,8 +94,8 @@ type painter struct {
 	lineColor *style.Color
 
 	hit    *hitState
-	cclips []*contourClip // those of hclips that are of shaped corners, or nil
-	hclips []vrect        // the clips in force, in the view (for hit testing, and Placed)
+	cclips []cornerClip // those of hclips that are of shaped corners, or nil
+	hclips []vrect      // the clips in force, in the view (for hit testing, and Placed)
 }
 
 type vrect struct{ x, y, w, h float32 }
@@ -578,6 +578,19 @@ func (pt *painter) clipTo(b *Box) {
 	if pt.hit == nil {
 		x, y, w, h = pt.snap(x, y, w, h)
 	}
+	if r := ringOf(b, b.W, b.H); r != nil {
+		pt.pushClipR(x, y, w, h, corners{})
+		px, _, _, _ := paddingBox(b)
+		cc := &ringClip{x: b.X + pt.dx, y: b.Y + pt.dy, l: r.inner, by: r.in() + max(0, px-x), end: func() {}}
+		if x < px-1e4 {
+			cc.by = r.in()
+		}
+		if pt.hit == nil {
+			cc.end = pt.pushLine(b.X, b.Y, cc.l, cc.by)
+		}
+		pt.cclips[len(pt.cclips)-1] = cc
+		return
+	}
 	if ct := contourOf(b, b.W, b.H); ct != nil && (b.Style.OverflowX != "visible") == (b.Style.OverflowY != "visible") {
 		pt.pushClipR(x, y, w, h, corners{})
 		in := [4]float32{y - b.Y, b.X + b.W - x - w, b.Y + b.H - y - h, x - b.X}
@@ -612,7 +625,7 @@ func (pt *painter) popClip() {
 	pt.hclips = pt.hclips[:len(pt.hclips)-1]
 	if n := len(pt.cclips) - 1; n >= 0 {
 		if c := pt.cclips[n]; c != nil {
-			c.end()
+			c.done()
 		}
 		pt.cclips = pt.cclips[:n]
 	}
@@ -2649,6 +2662,10 @@ func (pt *painter) image(b *Box, url string, x, y, w, h float32) {
 	c := cornersOf(b, b.W, b.H).inset(b.B[0]+b.P[0], b.B[1]+b.P[1], b.B[2]+b.P[2], b.B[3]+b.P[3])
 	if pt.stood {
 		c = corners{} // (cut already)
+	}
+	if r := ringOf(b, b.W, b.H); r != nil && !spill && !pt.stood {
+		end := pt.pushLine(b.X, b.Y, r.inner, r.in())
+		defer end()
 	}
 	if ct := contourOf(b, b.W, b.H); ct != nil && !spill && !pt.stood {
 		c = corners{}

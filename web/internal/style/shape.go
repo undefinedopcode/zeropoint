@@ -289,6 +289,11 @@ func (c *computer) readRound(s *Shape, ws [][]css.Token) bool {
 		switch k := kw(w); k {
 		case "closest-side", "farthest-side":
 			s.Side[i] = k
+		case "closest-corner", "farthest-corner":
+			if !c.cornerSizes {
+				return false
+			}
+			s.Side[i] = k
 		default:
 			var ok bool
 			if s.R[i], ok = c.shapeArg(w, allowPct); !ok {
@@ -903,6 +908,7 @@ func (s *Shape) ellipseRadii(w, h float64) (rx, ry float64) {
 	cx, cy := float64(s.At.X.Resolve(float32(w))), float64(s.At.Y.Resolve(float32(h)))
 	near := [2]float64{min(math.Abs(cx), math.Abs(w-cx)), min(math.Abs(cy), math.Abs(h-cy))}
 	far := [2]float64{max(math.Abs(cx), math.Abs(w-cx)), max(math.Abs(cy), math.Abs(h-cy))}
+	nearest, furthest := math.Hypot(near[0], near[1]), math.Hypot(far[0], far[1]) // (corners, for both axes)
 	base := [2]float64{w, h}
 	if s.Kind == "circle" {
 		near[0], far[0], base[0] = min(near[0], near[1]), max(far[0], far[1]), math.Hypot(w, h)/math.Sqrt2
@@ -910,6 +916,10 @@ func (s *Shape) ellipseRadii(w, h float64) (rx, ry float64) {
 	var r [2]float64
 	for i := range 2 {
 		switch s.Side[i] {
+		case "closest-corner":
+			r[i] = nearest
+		case "farthest-corner":
+			r[i] = furthest
 		case "closest-side":
 			r[i] = near[i]
 		case "farthest-side":

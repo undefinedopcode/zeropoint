@@ -196,6 +196,20 @@ func (pt *painter) outline(rects [][4]float32, b *Box, s *style.Style) {
 			i := g[0]
 			c := grown(cornersOf(b, rects[i][2], rects[i][3]), off+sd.w, auto)
 			r := outer[i]
+			// (Chrome draws the other styles round the plain box.)
+			if rg := ringOf(b, rects[i][2], rects[i][3]); rg != nil && (sd.style == "solid" || sd.style == "double") {
+				x, y := rects[i][0], rects[i][1]
+				if auto {
+					pt.ringOutline(x, y, rg, off+sd.w, off+sd.w+1, style.Color{R: 1, G: 1, B: 1, A: 1})
+				}
+				if third := float32(math.Ceil(float64(sd.w / 3))); sd.style == "double" && sd.w >= 3 {
+					pt.ringOutline(x, y, rg, off, off+third, sd.c)
+					pt.ringOutline(x, y, rg, off+sd.w-third, off+sd.w, sd.c)
+				} else {
+					pt.ringOutline(x, y, rg, off, off+sd.w, sd.c)
+				}
+				continue
+			}
 			if ct := contourOf(b, rects[i][2], rects[i][3]); ct != nil {
 				ring := func(by float32, s side) {
 					pt.contourBorder(rects[i][0], rects[i][1], ct, [4]float32{-by, -by, -by, -by}, [4]side{s, s, s, s})

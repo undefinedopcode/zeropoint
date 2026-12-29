@@ -15,7 +15,7 @@ import (
 
 // nSaid and nSaidInh are how many slots Style.Said and SaidInh have.
 const (
-	nSaid    = 90
+	nSaid    = 91
 	nSaidInh = 28
 )
 

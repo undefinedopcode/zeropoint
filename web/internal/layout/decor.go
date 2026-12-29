@@ -138,6 +138,9 @@ type corners [4][2]float32
 // where adjacent ones would overlap (CSS Backgrounds 3 §5.5).
 func cornersOf(b *Box, w, h float32) corners {
 	var c corners
+	if b.Style.BorderShape != nil && b.Kind != Inline {
+		return c // (it has none, then)
+	}
 	any := false
 	for i := range 4 {
 		r := b.Style.Radius[i]
@@ -514,6 +517,10 @@ func (pt *painter) background(x, y, w, h float32, b *Box, text func()) {
 		return
 	}
 	c := cornersOf(b, w, h)
+	if r := ringOf(b, w, h); r != nil {
+		pt.ringBackground(x, y, w, h, b, r, text)
+		return
+	}
 	// Corners of other shapes: all of it's drawn through them, or each part
 	// if they aren't clipped alike.
 	ct := contourOf(b, w, h)
@@ -1072,6 +1079,10 @@ func (pt *painter) borders(x, y, w, h float32, b *Box, start, end bool) {
 			sd[1] = side{}
 		}
 	}
+	if r := ringOf(b, w, h); r != nil {
+		pt.ringBorder(x, y, r)
+		return
+	}
 	if s.BorderImage != nil && w > 0 && h > 0 && pt.borderImage(x, y, w, h, b, sd) {
 		return
 	}
@@ -1395,6 +1406,10 @@ func (pt *painter) shadows(x, y, w, h float32, b *Box, inset bool) {
 	for i := len(sh) - 1; i >= 0; i-- {
 		s := sh[i]
 		if s.Inset != inset || s.Color.A <= 0 {
+			continue
+		}
+		if r := ringOf(b, w, h); r != nil {
+			pt.ringShadow(x, y, r, &s)
 			continue
 		}
 		if ct != nil {
