@@ -207,7 +207,7 @@ func (e *scriptEnv) pack(dst *scriptEnv, data js.Value, t *transfer) (*packet, e
 			return nil, false, &js.CloneError{What: "A MessagePort not in the transfer list"}
 		}
 		if name := e.unclonable(o); name != "" {
-			return nil, false, &js.CloneError{What: name + " object"}
+			return nil, false, uncloned(name)
 		}
 		return e.blobOut(o)
 	}
@@ -241,7 +241,7 @@ func (e *scriptEnv) portOf(o *js.Object) *msgPort {
 // can't go.
 func (e *scriptEnv) blobOut(o *js.Object) (any, bool, error) {
 	if e.nodeOf(o.Value()) != nil {
-		return nil, false, &js.CloneError{What: "A DOM node"}
+		return nil, false, nodeUncloned(o)
 	}
 	if r, ok := e.kitOut(o); ok {
 		return r, true, nil
@@ -287,52 +287,9 @@ func (e *scriptEnv) excIn(r excRef) js.Value {
 // event's ports: each transferred port's object here, made now.
 func (e *scriptEnv) unpack(pk *packet) (js.Value, js.Value, error) {
 	vm := e.vm
-	host := func(x any) (js.Value, error) {
-		switch r := x.(type) {
-		case portRef:
-			return e.portHere(r.p), nil
-		case streamRef:
-			if e.streamInFn.IsUndefined() {
-				return js.Undefined, &js.CloneError{What: "A stream"}
-			}
-			p2 := js.Undefined
-			if r.p2 != nil {
-				p2 = e.portHere(r.p2)
-			}
-			return e.call(e.streamInFn, js.Undefined, vm.ToValue(r.kind), e.portHere(r.p1), p2), nil
-		case canvasRef:
-			return e.canvasIn(r)
-		case excRef:
-			return e.excIn(r), nil
-		case kitRef:
-			return e.kitIn(r)
-		case fsRef:
-			return e.fsIn(r)
-		case blobRef:
-			opts := vm.NewObject()
-			opts.Set("type", js.Str(r.ctype))
-			parts := vm.NewArray(vm.NewArrayBuffer(append([]byte(nil), r.data...)).Value())
-			if r.file {
-				f := vm.Global().Get("File").Object()
-				if f == nil {
-					return js.Undefined, &js.CloneError{What: "A File"}
-				}
-				opts.Set("lastModified", js.Float(float64(r.lastModified)))
-				o, err := vm.Construct(f.Value(), parts.Value(), vm.ToValue(r.name), opts.Value())
-				return o.Value(), err
-			}
-			b := vm.Global().Get("Blob").Object()
-			if b == nil {
-				return js.Undefined, &js.CloneError{What: "A Blob"}
-			}
-			o, err := vm.Construct(b.Value(), parts.Value(), opts.Value())
-			return o.Value(), err
-		}
-		return js.Undefined, &js.CloneError{What: "A platform object"}
-	}
 	var data js.Value = js.Undefined
 	if pk.data != nil {
-		v, err := vm.Deserialize(pk.data, host)
+		v, err := vm.Deserialize(pk.data, e.hostIn)
 		if err != nil {
 			return js.Undefined, js.Undefined, err
 		}
@@ -343,6 +300,52 @@ func (e *scriptEnv) unpack(pk *packet) (js.Value, js.Value, error) {
 		ports = append(ports, e.portHere(p))
 	}
 	return data, vm.ToValue(ports), nil
+}
+
+// hostIn makes a platform object serialized elsewhere here.
+func (e *scriptEnv) hostIn(x any) (js.Value, error) {
+	vm := e.vm
+	switch r := x.(type) {
+	case portRef:
+		return e.portHere(r.p), nil
+	case streamRef:
+		if e.streamInFn.IsUndefined() {
+			return js.Undefined, &js.CloneError{What: "A stream"}
+		}
+		p2 := js.Undefined
+		if r.p2 != nil {
+			p2 = e.portHere(r.p2)
+		}
+		return e.call(e.streamInFn, js.Undefined, vm.ToValue(r.kind), e.portHere(r.p1), p2), nil
+	case canvasRef:
+		return e.canvasIn(r)
+	case excRef:
+		return e.excIn(r), nil
+	case kitRef:
+		return e.kitIn(r)
+	case fsRef:
+		return e.fsIn(r)
+	case blobRef:
+		opts := vm.NewObject()
+		opts.Set("type", js.Str(r.ctype))
+		parts := vm.NewArray(vm.NewArrayBuffer(append([]byte(nil), r.data...)).Value())
+		if r.file {
+			f := vm.Global().Get("File").Object()
+			if f == nil {
+				return js.Undefined, &js.CloneError{What: "A File"}
+			}
+			opts.Set("lastModified", js.Float(float64(r.lastModified)))
+			o, err := vm.Construct(f.Value(), parts.Value(), vm.ToValue(r.name), opts.Value())
+			return o.Value(), err
+		}
+		b := vm.Global().Get("Blob").Object()
+		if b == nil {
+			return js.Undefined, &js.CloneError{What: "A Blob"}
+		}
+		o, err := vm.Construct(b.Value(), parts.Value(), opts.Value())
+		return o.Value(), err
+	}
+	return js.Undefined, &js.CloneError{What: "A platform object"}
 }
 
 // portHere is p's object in e's runtime, made if it's just arrived (with

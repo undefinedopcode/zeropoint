@@ -426,15 +426,43 @@ func (z *Zero) mayNavigate(x *Zero) bool {
 	return z.activated()
 }
 
+// hearsOf says whether z's page has the navigate event of a navigation to
+// link that the page at from starts: another origin's only to a fragment.
+func (z *Zero) hearsOf(link string, from *url.URL) bool {
+	if from == nil || origin(from) == z.docOrigin() || from.Scheme == "about" {
+		return true
+	}
+	e := z.scriptsOn()
+	u, err := parseLink(link)
+	return err == nil && e != nil && strings.Contains(link, "#") && sameDoc(e.docURL(), u)
+}
+
+// asksFirst fires the navigate event of a navigation another window starts
+// in z, and says whether it's to go on.
+func (z *Zero) asksFirst(ev navEv, replace bool) bool {
+	ev.kind = "push"
+	if replace {
+		ev.kind = "replace"
+	}
+	return z.navFire(ev) == ""
+}
+
 func (z *Zero) followBy(link string, replace bool, o navOpts) {
 	u, err := url.Parse(link)
-	if e := z.scriptsOn(); err == nil && e != nil && !z.leavingNow() && e.fragmentNavigate(link, replace || z.onFirst()) {
+	if err == nil && z.leavingNow() {
+		return
+	}
+	replace = replace || z.nowAt(link) && origin(o.from) == z.docOrigin()
+	if err == nil && z.hearsOf(link, o.from) && !z.asksFirst(navEv{url: link, user: o.user, source: o.source}, replace) {
+		return
+	}
+	if e := z.scriptsOn(); err == nil && e != nil && e.fragmentNavigate(link, replace || z.onFirst()) {
 		return // (another place in the page it shows: where that's going, it goes still)
 	}
 	if err != nil || z.recursiveFrame(link) || z.leavingNow() || !z.mayLeave(false) {
 		return
 	}
-	z.planFor(link, replace || z.nowAt(link) && origin(o.from) == z.docOrigin())
+	z.planFor(link, replace)
 	z.navigate(u, "", false, o)
 }
 
@@ -520,7 +548,8 @@ func (z *Zero) followTarget(link, target string) {
 		z.jsInto(x, link)
 		return
 	}
-	x.followBy(link, false, navOpts{from: z.refURL(), user: z.activated(), policy: z.sentPolicy(z.linkPolicy(link))})
+	n := z.linkEl
+	x.followBy(link, false, navOpts{from: z.refURL(), user: z.activated(), source: n, policy: z.sentPolicy(z.linkPolicy(link))})
 }
 
 // sender is the window that sends another elsewhere: its address, and the

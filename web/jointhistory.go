@@ -262,6 +262,20 @@ func (z *Zero) go_(delta int) {
 	}
 }
 
+// traversing says whether the page or a frame in it is on its way to
+// another document of its history.
+func (z *Zero) traversing() bool {
+	for _, x := range z.topEngine().windows(nil) {
+		x.mu.Lock()
+		on := x.hist.from > 0
+		x.mu.Unlock()
+		if on {
+			return true
+		}
+	}
+	return false
+}
+
 // mayStep says whether z's scripts may go to step: a frame sandboxed from
 // navigating the page around it can't if a window outside it would move.
 func (z *Zero) mayStep(step int) bool {

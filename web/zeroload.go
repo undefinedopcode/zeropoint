@@ -433,6 +433,8 @@ type navOpts struct {
 	// key started it (Sec-Fetch-User).
 	from *url.URL
 	user bool
+	// source is the link that did, of the page followBy's from.
+	source *dom.Node
 	// referrer is the document.referrer of a page given, not fetched.
 	referrer string
 	// ancestors are the documents a frame's in, nearest first (whether
@@ -633,7 +635,8 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 				shown = true
 			}
 			if e, ok := z.hist.Current(); ok {
-				d.histDoc, e.Title = e.Doc, d.title
+				z.atEntry(d)
+				e.Title = d.title
 			}
 			z.effects = append(z.effects, zp.WebTitleChanged{Title: d.title})
 			if final {

@@ -61,8 +61,8 @@ func TestFormGet(t *testing.T) {
 		t.Fatalf("submission: %v %v", ok, post)
 	}
 	want := "q=go+lang&pw=s3&c1=on&r=a&s=2&m=A&m=C&t=line+one%0D%0Aline+two&h=hid&rg=5&go=Go&outside=o"
-	if u.String() != "https://e.com/dir/search?"+want {
-		t.Errorf("GET:\n got %s\nwant https://e.com/dir/search?%s", u, want)
+	if u.String() != "https://e.com/dir/search?"+want+"#frag" {
+		t.Errorf("GET:\n got %s\nwant https://e.com/dir/search?%s#frag", u, want)
 	}
 	// Changed values; Enter's default button is the first.
 	v := fm.value(field(fm, "q"))
@@ -88,7 +88,7 @@ func TestFormPost(t *testing.T) {
 	if !ok || post == nil {
 		t.Fatal("formmethod=post didn't post")
 	}
-	if u.RawQuery != "old=1" || u.Fragment != "" {
+	if u.RawQuery != "old=1" || u.Fragment != "frag" {
 		t.Errorf("POST URL %s", u)
 	}
 	if post.ctype != "application/x-www-form-urlencoded" || !strings.Contains(string(post.body), "alt=Alt") ||

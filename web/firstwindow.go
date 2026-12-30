@@ -74,6 +74,14 @@ func (k *firstWindow) keep(e *scriptEnv) {
 			g.Set(p.name, p.v)
 		}
 	}
+	was, now := k.from.vm.Global().Get("navigation").Object(), g.Get("navigation").Object()
+	for _, on := range []string{"onnavigate", "onnavigatesuccess", "onnavigateerror", "oncurrententrychange"} {
+		if was != nil && now != nil {
+			if f := was.Get(on); f.Object() != nil {
+				now.Set(on, f)
+			}
+		}
+	}
 	for _, h := range k.heard {
 		if h.l != nil {
 			e.addListener(windowKey{}, h.typ, h.l.fn, h.l.capture, h.l.once, h.l.passive)

@@ -29,6 +29,7 @@ type arrayBuffer struct {
 	// it says whether it did.
 	held   bool
 	resize func(n int) bool
+	shared bool // a shared WebAssembly.Memory's
 }
 
 func bufferOf(v value.Value) *arrayBuffer {

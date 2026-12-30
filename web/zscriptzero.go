@@ -197,12 +197,34 @@ func (z *Zero) leavePage() {
 	}
 	e.agent.unloading++
 	defer func() { e.agent.unloading-- }()
-	e.navCall("abort", navEv{})
+	e.navCall("gone", navEv{})
+	z.hideEntries(e)
+	e.unloading = true
 	e.fire(windowKey{}, transitionEvent("pagehide"))
 	was := e.isHidden()
 	e.left = true
 	if !was {
 		e.fire(e.d.dom.Root, newEvent("visibilitychange", true, false))
+	}
+}
+
+// hideEntries notes whether e's document, as it goes, would have others
+// told where it was (its referrer policy).
+func (z *Zero) hideEntries(e *scriptEnv) {
+	p := z.docPolicy()
+	if e.goingPolicy != nil {
+		p = *e.goingPolicy
+	}
+	hide := p == "no-referrer" || p == "origin"
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	for i := range z.hist.entries {
+		if x := &z.hist.entries[i]; x.Doc == e.d.histDoc && e.d.histDoc != 0 {
+			x.hidden = hide
+		}
+	}
+	if d := z.doc; d != nil && d != e.d && d.came != nil && d.came.from.Doc == e.d.histDoc {
+		d.came.from.hidden = hide
 	}
 }
 
@@ -224,6 +246,7 @@ func (z *Zero) leavingNow() bool {
 
 func (z *Zero) closeScripts() {
 	if z.js != nil {
+		z.js.keepStates()
 		z.js.close()
 		z.js = nil
 		z.jsLive.Store(nil)
@@ -662,6 +685,17 @@ func (z *Zero) scriptNavigate(link string, replace bool) {
 	if u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "file" && u.Scheme != "data" && u.Scheme != "about" && u.Scheme != "blob" {
 		z.followNav(link, false, true) // the app's to open
 		return
+	}
+	if e := z.js; e != nil && z.onFirst() {
+		e.callOff() // (what was coming may be there already, seen by no script)
+	}
+	if h := z.host; h != nil && h.parent != nil {
+		if f := h.parent.frames[h.el]; f != nil && f.child == z && !f.loaded { // (its iframe's told of where it's going)
+			f.loadDue = false
+			z.mu.Lock()
+			z.dropLoads()
+			z.mu.Unlock()
+		}
 	}
 	if replace {
 		if z.leavingNow() || !z.mayLeave(false) {
@@ -1296,13 +1330,8 @@ func (z *Zero) interruptScripts() {
 // historyState is history.state: the current entry's, if this document
 // gave it.
 func (e *scriptEnv) historyState() js.Value {
-	z := e.z
-	z.mu.Lock()
-	defer z.mu.Unlock()
-	if h, ok := z.hist.Current(); ok && h.StateOf == e.d {
-		if v, ok := h.State.(js.Value); ok {
-			return v
-		}
+	if v := e.entryState("", false); !v.IsUndefined() {
+		return v
 	}
 	return js.Null
 }
@@ -1310,18 +1339,14 @@ func (e *scriptEnv) historyState() js.Value {
 // sameDocMoved tells the page it moved to another of its own session
 // history entries (to u): popstate with the entry's state, then (a task
 // later) hashchange if the fragment changed.
-func (z *Zero) sameDocMoved(u *url.URL, state, stateOf any, hash bool, oldURL, newURL, kind string) (taken bool) {
+func (z *Zero) sameDocMoved(u *url.URL, hash bool, oldURL, newURL, kind string) (taken bool) {
 	z.cur.movedTo(u)
 	taken = z.navCommitted(kind)
 	e := z.scriptsOn()
 	if e == nil {
 		return taken
 	}
-	var st any = js.Null
-	if v, ok := state.(js.Value); ok && stateOf == e.d {
-		st = v
-	}
-	e.fire(windowKey{}, &jsEvent{typ: "popstate", kind: "PopStateEvent", trusted: true, init: map[string]any{"state": st, "hasUAVisualTransition": false}})
+	e.fire(windowKey{}, &jsEvent{typ: "popstate", kind: "PopStateEvent", trusted: true, init: map[string]any{"state": e.historyState(), "hasUAVisualTransition": false}})
 	if hash && !taken { // (none of the page's own doing, as in Chrome)
 		e.post(func() {
 			e.fire(windowKey{}, &jsEvent{typ: "hashchange", kind: "HashChangeEvent", trusted: true, init: map[string]any{"oldURL": oldURL, "newURL": newURL}})
@@ -1356,14 +1381,47 @@ func (e *scriptEnv) historyURL(s string, replace bool) string {
 		what = "replaceState"
 	}
 	abs := e.resolve(s)
-	if _, err := wurl.Parse(abs, nil); err != nil {
-		panic(e.domErr("SyntaxError", "Failed to execute '"+what+"' on 'History': '"+s+"' is not a valid URL."))
-	}
+	_, bad := wurl.Parse(abs, nil)
 	to, err := url.Parse(abs)
-	if err != nil || !canRewriteURL(e.docURL(), to) {
-		panic(e.domErr("SecurityError", "Failed to execute '"+what+"' on 'History': A history state object with URL '"+abs+"' cannot be created in a document with origin '"+urlPart(e.d.url, "origin")+"' and URL '"+e.docURL().String()+"'."))
+	if bad != nil || err != nil || !canRewriteURL(e.docURL(), to) {
+		panic(e.domErr("SecurityError", "Failed to execute '"+what+"' on 'History': A history state object with URL '"+abs+"' cannot be created in a document with origin '"+urlPart(e.d.url, "origin")+"' and URL '"+e.docHref()+"'."))
 	}
-	return to.String()
+	return to.String() + bareHash(abs)
+}
+
+// bareHash is the "#" that s ends with: a fragment there is, with nothing
+// in it, which a url.URL doesn't keep.
+func bareHash(s string) string {
+	if strings.HasSuffix(s, "#") {
+		return "#"
+	}
+	return ""
+}
+
+// docHref is docURL as pages are told it.
+func (e *scriptEnv) docHref() string {
+	u := e.docURL()
+	z := e.z
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	s := ""
+	if e.d.histDoc != 0 {
+		s = z.hist.docURL(e.d.histDoc)
+	}
+	return u.String() + bareHash(s)
+}
+
+// mayMove says whether the page's scripts may change its address or its
+// history's state again: 200 times in ten seconds, as Chrome.
+func (z *Zero) mayMove() bool {
+	const most, span = 200, 10 * time.Second
+	if now := time.Now(); now.Sub(z.movesSince) > span {
+		z.movesSince, z.moves = now, 0
+	}
+	if z.moves++; z.moves == most+1 {
+		z.addConsole(ConsoleEntry{Level: "warn", Text: "Throttling navigation to prevent the browser from hanging: more than 200 history changes in 10 seconds"})
+	}
+	return z.moves <= most
 }
 
 // fragmentNavigate is HTML's navigation to a fragment, when to is the
@@ -1391,10 +1449,19 @@ func (e *scriptEnv) fragmentNavigate(to string, replace bool) bool {
 		z.mu.Unlock()
 		return false
 	}
+	z.mu.Unlock()
+	if !z.mayMove() {
+		return true
+	}
+	z.mu.Lock()
+	if cur, ok = z.hist.Current(); !ok {
+		z.mu.Unlock()
+		return true
+	}
 	old := cur.URL
 	z.keepScroll(cur)
 	if replace {
-		cur.URL, cur.Directive, cur.State, cur.StateOf, cur.ID, cur.NavState, cur.NavStateOf = to, dir, nil, nil, navKey(), nil, nil
+		z.hist.ReplaceSame(asked)
 	} else {
 		z.hist.PushSame(asked)
 	}
@@ -1405,7 +1472,7 @@ func (e *scriptEnv) fragmentNavigate(to string, replace bool) bool {
 	if replace {
 		kind = "replace"
 	}
-	z.sameDocMoved(u, nil, nil, c.Fragment != u.Fragment || dir != "", old, asked, kind)
+	z.sameDocMoved(u, c.Fragment != u.Fragment || dir != "", old, asked, kind)
 	return true
 }
 

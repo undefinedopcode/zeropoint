@@ -831,7 +831,7 @@ func (e *scriptEnv) setupNet() {
 	// The Navigation API (navigation.go): navHook(fn), fn(phase, info)
 	// being the page's navigate events ("navigate": its answer) and
 	// commits ("commit"); navInfo() the entries ([url, key, id, same
-	// document] each, then the current one's index); navState(i), an
+	// document] each, then the current one's index); navState(id), an
 	// entry's state; navSetState(v), the current entry's; navDo(kind,
 	// url, replace, state, hasState) a navigation whose navigate event
 	// the page fired: "same" (the address changes in the document),
@@ -842,7 +842,10 @@ func (e *scriptEnv) setupNet() {
 		return js.Undefined
 	})
 	host.SetOperation("navInfo", 0, func(c js.Call) js.Value {
-		es, at := e.z.navEntries()
+		if e.navOff() {
+			return vm.ToValue([]any{[]any{}, -1})
+		}
+		es, at := e.z.navEntries(e.d)
 		var out []any
 		e.z.mu.Lock()
 		doc := 0
@@ -851,30 +854,116 @@ func (e *scriptEnv) setupNet() {
 		}
 		e.z.mu.Unlock()
 		for _, h := range es {
-			out = append(out, []any{h.URL, h.Key, h.ID, h.Doc == doc})
+			same, at := h.Doc == doc, any(h.URL)
+			if h.hidden && !same {
+				at = nil
+			}
+			var st any = js.Undefined
+			if h.NavStateOf == any(e.d) {
+				st = h.NavState // (for one that's dropped later)
+			}
+			out = append(out, []any{at, h.Key, h.ID, same, st})
 		}
 		return vm.ToValue([]any{out, at})
 	})
 	host.SetOperation("navState", 1, func(c js.Call) js.Value {
-		es, _ := e.z.navEntries()
-		i := int(c.Arg(0).ToInteger())
-		if i < 0 || i >= len(es) || es[i].NavStateOf != e.d {
-			return js.Undefined
-		}
-		if v, ok := es[i].NavState.(js.Value); ok {
-			return v
-		}
-		return js.Undefined
+		return e.entryState(c.Arg(0).String(), true)
 	})
-	host.SetOperation("navSetState", 1, func(c js.Call) js.Value {
-		v := e.clone(c.Arg(0))
+	// navCame(): how the document was come to: the type of navigation, and
+	// the entry it was from ([url, key, id], or null). null: it wasn't.
+	host.SetOperation("navCame", 0, func(js.Call) js.Value {
 		z := e.z
 		z.mu.Lock()
-		if h, ok := z.hist.Current(); ok {
-			h.NavState, h.NavStateOf = v, e.d
+		defer z.mu.Unlock()
+		if e.d == nil || e.d.came == nil {
+			return js.Null
+		}
+		c := *e.d.came
+		if !c.had {
+			return vm.ToValue([]any{c.kind, nil})
+		}
+		var at any = c.from.URL
+		if c.from.hidden {
+			at = nil
+		}
+		return vm.ToValue([]any{c.kind, []any{at, c.from.Key, c.from.ID}})
+	})
+	host.SetOperation("navOff", 0, func(js.Call) js.Value { return js.Bool(e.navOff()) })
+	// navSetState(v, id): that of the entry of the id (none: the current
+	// one).
+	host.SetOperation("navSetState", 1, func(c js.Call) js.Value {
+		v := e.cloneFor(c.Arg(0), "'updateCurrentEntry' on 'Navigation'")
+		z, id := e.z, c.Arg(1)
+		z.mu.Lock()
+		if h, ok := z.hist.Current(); ok && id.IsUndefined() {
+			h.setNavState(v, e.d)
+		} else if ok {
+			for i := range z.hist.entries {
+				if h := &z.hist.entries[i]; h.ID == id.String() {
+					h.setNavState(v, e.d)
+				}
+			}
 		}
 		z.mu.Unlock()
 		return js.Undefined
+	})
+	// navClone(v, what): v as an entry keeps it, given to an operation.
+	host.SetOperation("navClone", 2, func(c js.Call) js.Value {
+		what := c.Arg(1).String()
+		of := "'Navigation'"
+		if what == "redirect" {
+			of = "'NavigationPrecommitController'"
+		}
+		return e.cloneFor(c.Arg(0), "'"+what+"' on "+of)
+	})
+	host.SetOperation("formSent", 1, func(c js.Call) js.Value {
+		e.sentForm = c.Arg(0)
+		return js.Undefined
+	})
+	host.SetOperation("navFirst", 0, func(js.Call) js.Value { return js.Bool(e.z.onFirst()) })
+	host.SetOperation("unloading", 0, func(js.Call) js.Value { return js.Bool(e.leaving || e.unloading) })
+	host.SetOperation("focusMoves", 0, func(js.Call) js.Value { return js.Int(e.z.focusMoves) })
+	// autofocusNow(): the first element with autofocus that can be focused
+	// is, if there is one.
+	host.SetOperation("autofocusNow", 0, func(js.Call) js.Value {
+		z := e.z
+		if h := z.host; h != nil && h.parent != nil && !z.hasFocus() && !z.activated() && !z.featureAllowed("focus-without-user-activation", true) {
+			return js.False
+		}
+		if e.d == nil || !e.d.dom.Autofocus || z.scriptsOn() != e {
+			return js.False
+		}
+		z.scriptStyled()
+		n := z.focusTarget(e.d.dom.Root, true)
+		if n != nil {
+			z.focusOn(n, true, true)
+		}
+		return js.Bool(n != nil)
+	})
+	// errorSpot(err, here): where an error event says err's from, [file,
+	// line, column]: here, where the page's script is now.
+	host.SetOperation("errorSpot", 2, func(c js.Call) js.Value {
+		file, line, col := "", 0, 0
+		if c.Arg(1).Truthy() {
+			for _, f := range e.vm.CaptureStack(0) {
+				if !e.vm.IsBuiltin(f.File) {
+					file, line, col = f.File, f.Line, f.Col
+					break
+				}
+			}
+		} else if x := c.Arg(0).Object(); x != nil {
+			if _, ours := e.excOut(x); !ours {
+				file, line, col = thrownAt(e.vm.ExceptionOf(x.Value()))
+			}
+		}
+		if line > 0 {
+			return e.vm.ToValue([]any{e.errorFile(file), line, col})
+		}
+		at := ""
+		if e.docURL() != nil {
+			at = e.docHref()
+		}
+		return e.vm.ToValue([]any{at, 0, 0})
 	})
 	host.SetOperation("gone", 0, func(js.Call) js.Value { return js.Bool(e.gone()) })
 	host.SetOperation("navLoading", 0, func(js.Call) js.Value { return vm.ToValue(e.z.stillLoading()) })
@@ -913,27 +1002,35 @@ func (e *scriptEnv) setupNet() {
 		case "reloaded": // (as Chrome: history.state goes)
 			z.mu.Lock()
 			if h, ok := z.hist.Current(); ok {
-				h.State, h.StateOf = nil, nil
+				h.setState(nil, nil)
 			}
 			z.mu.Unlock()
 		case "ask":
 			delta, key := int(c.Arg(1).ToInteger()), c.Arg(3).String()
 			e.post(func() { z.navPost(func() { z.askTraverse(delta, key) }) })
 		case "push", "replace":
+			at := func() (int, string) {
+				z.mu.Lock()
+				defer z.mu.Unlock()
+				id := ""
+				if h, ok := z.hist.Current(); ok {
+					id = h.ID
+				}
+				return z.gen, id
+			}
+			gen, id := at()
 			was := z.pushNav
 			z.pushNav = !replace
 			defer func() { z.pushNav = was }()
 			e.navigateNav(to, replace, true) // (state for another document isn't kept)
+			gen1, id1 := at()
+			return js.Bool(gen1 != gen || id1 != id || e.gone())
 		case "traverse":
 			z.goQuiet(int(c.Arg(1).ToInteger())) // (in this document)
 		case "reload":
-			e.post(func() {
-				z.navPost(func() {
-					if !z.onFirst() {
-						z.reloadNav(true, false)
-					}
-				})
-			})
+			if !z.onFirst() {
+				z.reloadSoon()
+			}
 		}
 		return js.Undefined
 	})
@@ -1953,9 +2050,16 @@ func (e *scriptEnv) navCall(phase string, ev navEv) string {
 	o.Set("key", js.Str(ev.key))
 	o.Set("id", js.Str(ev.id))
 	o.Set("sameDoc", js.Bool(ev.sameDoc))
-	o.Set("form", js.Bool(ev.form))
-	if ev.source != nil {
-		o.Set("source", e.wrap(ev.source))
+	if ev.download != nil {
+		o.Set("download", js.Str(*ev.download))
+	}
+	if ev.data.Object() != nil {
+		o.Set("data", ev.data)
+	}
+	if n := ev.source; n != nil { // (another page's, if they may reach each other)
+		if by := e.envOf(n); by == e || by.agent == e.agent && by.sameOrigin(e.z) {
+			o.Set("source", by.wrap(n))
+		}
 	}
 	var out string
 	e.guard("a navigation", func() error {

@@ -53,6 +53,7 @@ func (e *scriptEnv) abandon() {
 // stopLoading is window.stop: the page z's going to doesn't come, nor
 // what this one and its frames are fetching.
 func (z *Zero) stopLoading() {
+	z.stops++
 	framed := !z.framesLoaded()
 	for _, f := range z.childFrames() {
 		if f.child != nil {

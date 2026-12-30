@@ -218,6 +218,16 @@ func (z *Zero) refreshDue() {
 		return
 	}
 	again := cur != nil && cur.URL == to
+	kind := "push"
+	switch {
+	case again:
+		kind = "reload"
+	case quick || z.stillLoading():
+		kind = "replace"
+	}
+	if z.navFire(navEv{kind: kind, url: to}) != "" {
+		return
+	}
 	if e := z.liveScripts(); e != nil && !again && strings.Contains(to, "#") && e.fragmentNavigate(to, quick) {
 		return // (a place in the page)
 	}

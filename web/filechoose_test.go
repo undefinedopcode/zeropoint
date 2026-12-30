@@ -188,6 +188,7 @@ func TestFileSubmit(t *testing.T) {
 				z.submit(f, f)
 			}
 		}
+		z.Settle(testText, 800, 600, 20*time.Millisecond)
 		want := `up:a "q".txt:text/plain:body|none::application/octet-stream:|t:-::v`
 		if scripts {
 			want += "|x:-::a\r\nb"

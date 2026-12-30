@@ -1,6 +1,11 @@
 package web
 
-import "slices"
+import (
+	"net/url"
+	"slices"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/js"
+)
 
 // History is the pages a view has shown, for Back and Forward, and where
 // each was scrolled to.
@@ -30,6 +35,15 @@ type History struct {
 	fromStep int
 	top      bool
 	user     bool // what's being added is the person's doing (Plan's user)
+	came     *cameBy
+}
+
+// cameBy is how the last page to arrive did: from which entry (none, if
+// !had), by what type of navigation (the Navigation API's activation).
+type cameBy struct {
+	from HistoryEntry
+	had  bool
+	kind string
 }
 
 // nextEntry is a page that's asked for.
@@ -83,6 +97,18 @@ func (h *History) Arrive() {
 		if h.from > 0 {
 			h.wasStep = h.fromStep
 		}
+	}
+	h.came = &cameBy{kind: "push"}
+	if at >= 0 && at < len(h.was) && !h.was[at].first {
+		h.came.from, h.came.had = h.was[at], true
+	}
+	switch {
+	case n != nil && (n.replace || h.at < 0):
+		h.came.kind = "replace"
+	case n == nil && h.from > 0:
+		h.came.kind = "traverse"
+	case n == nil:
+		h.came.kind = "reload"
 	}
 	h.next, h.from = nil, 0
 	switch {
@@ -166,6 +192,45 @@ type HistoryEntry struct {
 	// navigate's), a script value of NavStateOf's runtime.
 	NavState   any
 	NavStateOf any
+	// StateKept and NavStateKept are those, once the document they're of
+	// has gone: for the next there, of the same origin.
+	StateKept, NavStateKept *js.Serialized
+	// Origin is its document's ("": it's not been there yet, in this
+	// session); hidden: its page would have no other know its address.
+	Origin string
+	hidden bool
+	first  bool // it's the blank page's a window begins with
+}
+
+func (e *HistoryEntry) setState(v, of any) { e.State, e.StateOf, e.StateKept = v, of, nil }
+
+func (e *HistoryEntry) setNavState(v, of any) { e.NavState, e.NavStateOf, e.NavStateKept = v, of, nil }
+
+// renew makes it another entry in its place.
+func (e *HistoryEntry) renew() {
+	e.setState(nil, nil)
+	e.setNavState(nil, nil)
+	e.ID, e.first = navKey(), false
+}
+
+// originHere is the origin its document has, or would by its URL.
+func (e *HistoryEntry) originHere() string {
+	if e.Origin != "" {
+		return e.Origin
+	}
+	u, err := url.Parse(e.URL)
+	if err != nil {
+		return "null"
+	}
+	return entryOrigin(u)
+}
+
+// entryOrigin is origin, for the history's entries: files are together.
+func entryOrigin(u *url.URL) string {
+	if u != nil && u.Scheme == "file" {
+		return "file://"
+	}
+	return origin(u)
 }
 
 // NewHistory is an empty History.
@@ -191,12 +256,13 @@ func (h *History) PushSame(url string) *HistoryEntry {
 		h.Push(url)
 		return &h.entries[h.at]
 	}
-	doc, own := h.entries[h.at].Doc, h.entries[h.at].OwnScroll
+	was := h.entries[h.at]
 	if h.joint != nil {
 		h.joint.pushed(h, h.at, false, false)
 	}
 	url, dir := cutDirective(url)
-	h.entries = append(h.entries[:h.at+1], HistoryEntry{URL: url, Directive: dir, Doc: doc, OwnScroll: own, Key: navKey(), ID: navKey()})
+	h.entries = append(h.entries[:h.at+1], HistoryEntry{URL: url, Directive: dir, Doc: was.Doc, OwnScroll: was.OwnScroll, Key: navKey(), ID: navKey(),
+		Origin: was.Origin, NavState: was.NavState, NavStateOf: was.NavStateOf, NavStateKept: was.NavStateKept}) // (as Chrome: a fragment has the page's)
 	h.at = len(h.entries) - 1
 	return &h.entries[h.at]
 }
@@ -241,12 +307,25 @@ func (h *History) Replace(url string) {
 	h.entries[h.at].URL, h.entries[h.at].Directive = cutDirective(url)
 }
 
+// ReplaceSame puts another address of the document's in the current
+// entry's place (a fragment navigation's).
+func (h *History) ReplaceSame(url string) {
+	if h.at >= 0 {
+		e := &h.entries[h.at]
+		st, of, kept := e.NavState, e.NavStateOf, e.NavStateKept
+		e.renew()
+		e.NavState, e.NavStateOf, e.NavStateKept = st, of, kept
+	}
+	h.Replace(url)
+}
+
 // ReplaceDoc puts another document, at url, in the current entry's place.
 func (h *History) ReplaceDoc(url string) {
 	if h.at >= 0 {
 		h.leave()
 		h.docs++
 		h.entries[h.at].Doc, h.entries[h.at].OwnScroll = h.docs, false
+		h.entries[h.at].renew()
 	}
 	h.Replace(url)
 }

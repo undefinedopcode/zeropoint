@@ -274,10 +274,15 @@ type Zero struct {
 	seenDoc               *zeroDoc    // (the timeline's: the last document painted with something in it)
 	ownScriptsOff         atomic.Bool // (a frame sandboxed without allow-scripts: its own scripts don't run, but its window's there for its parent's)
 	sessMu                sync.Mutex
-	certErr               *CertError                          // why what was asked for isn't shown, if it's that
-	postNav               int                                 // the last navigation that sent a form
-	postURL               string                              // and to where
-	sessions              map[string]*webStorage              // sessionStorage by storage key (the top level's)
+	certErr               *CertError             // why what was asked for isn't shown, if it's that
+	postNav               int                    // the last navigation that sent a form
+	postURL               string                 // and to where
+	sessions              map[string]*webStorage // sessionStorage by storage key (the top level's)
+	stops                 int                    // how many times the page has stopped its loading
+	formTurn              int                    // how many forms have been sent to it
+	moves                 int                    // changes of its address by scripts since movesSince (mayMove)
+	movesSince            time.Time
+	focusMoves            int                                 // how many times the focus has moved
 	refPolicy             atomic.Pointer[string]              // its page's referrer policy ("" the default)
 	featPolicy            atomic.Pointer[map[string][]string] // its page's Permissions-Policy (capture.go's features')
 	prefDark, prefReduced atomic.Bool                         // dark and reduced motion, for client hints
@@ -542,6 +547,7 @@ type zeroDoc struct {
 	blank       bool                       // an empty about:blank (blankNow's)
 	initial     bool                       // the blank a window or frame begins with
 	histDoc     int                        // the document number of its session history entries
+	came        *cameBy                    // how it was come to (nil: it's the blank a window begins with)
 	referrer    string                     // document.referrer: the Referer its navigation sent
 	csp         []*cspPolicy               // its response's Content Security Policies
 	memo        *layout.Memo               // what its layouts measured, for the next
@@ -644,19 +650,20 @@ func (z *Zero) doForward() { z.goBy(1) }
 // navigate event. went: it did; left: to another document.
 func (z *Zero) goNav(delta, fromStep int, user, quiet bool) (went, left bool) {
 	z.mu.Lock()
+	fresh := func(to *HistoryEntry) bool { return !(z.doc != nil && z.doc.histDoc == to.Doc && z.settledIn()) }
+	if to := z.hist.Peek(delta); to != nil && fresh(to) { // (beforeunload, then navigate)
+		z.mu.Unlock()
+		if z.leavingNow() || !z.mayLeave(false) {
+			return false, false
+		}
+		z.mu.Lock()
+	}
 	if to := z.hist.Peek(delta); to != nil && !quiet {
 		ev := navEv{kind: "traverse", url: to.URL, user: user, key: to.Key, id: to.ID,
 			sameDoc: z.doc != nil && z.doc.histDoc == to.Doc && z.settledIn()}
 		z.mu.Unlock()
 		if a := z.navFire(ev); a == "defer" || a == "cancel" && ev.sameDoc {
 			return false, false // (the first: not yet)
-		}
-		z.mu.Lock()
-	}
-	if to := z.hist.Peek(delta); to != nil && !(z.doc != nil && z.doc.histDoc == to.Doc && z.settledIn()) {
-		z.mu.Unlock()
-		if z.leavingNow() || !z.mayLeave(false) {
-			return false, false
 		}
 		z.mu.Lock()
 	}
@@ -676,7 +683,6 @@ func (z *Zero) goNav(delta, fromStep int, user, quiet bool) (went, left bool) {
 	if e.OwnScroll {
 		at = [2]float32{}
 	}
-	state, stateOf := e.State, e.StateOf
 	z.effects = append(z.effects, zp.WebNavigated{URL: to})
 	same := z.doc != nil && z.doc.histDoc == doc && z.settledIn()
 	z.mu.Unlock()
@@ -686,12 +692,14 @@ func (z *Zero) goNav(delta, fromStep int, user, quiet bool) (went, left bool) {
 	}
 	if same && z.cur != nil && z.page != nil {
 		z.mu.Lock()
+		came := z.hist.came
 		z.hist.Arrive()
+		z.hist.came = came
 		z.mu.Unlock()
 		f, _ := url.Parse(from)
 		gen := z.scrollGen
 		z.scrollKeep = func() { z.scrollBackTo(key, leftAt, gen) }
-		taken := z.sameDocMoved(u, state, stateOf, f != nil && f.Fragment != u.Fragment, from, to, "traverse")
+		taken := z.sameDocMoved(u, f != nil && f.Fragment != u.Fragment, from, to, "traverse")
 		z.backToFragment(u.EscapedFragment(), dir)
 		if !taken { // (else as it says: navigation.go)
 			z.scrollBack(key, at)
@@ -758,19 +766,34 @@ func (z *Zero) doReload() { z.reloadNav(false, false) }
 // pageReload is a reload the page's script asks for (location.reload,
 // history.go(0)).
 func (z *Zero) pageReload() {
-	z.navPost(func() {
-		z.mu.Lock()
-		coming := z.loading
-		z.mu.Unlock()
-		if z.onFirst() && coming {
-			return // (nothing's been loaded: what's to be still is)
-		}
-		z.mu.Lock()
-		e, ok := z.hist.Current()
-		z.mu.Unlock()
-		if ok && z.navFire(navEv{kind: "reload", url: e.URL}) == "" {
-			z.reloadNav(true, false)
-		}
+	z.mu.Lock()
+	coming := z.loading
+	z.mu.Unlock()
+	if z.leavingNow() || z.onFirst() && coming {
+		return // (nothing's been loaded: what's to be still is)
+	}
+	z.mu.Lock()
+	h, ok := z.hist.Current()
+	at := ""
+	if ok {
+		at = h.URL
+	}
+	z.mu.Unlock()
+	if ok && z.navFire(navEv{kind: "reload", url: at}) == "" {
+		z.reloadSoon()
+	}
+}
+
+// reloadSoon has the page loaded anew a task from now, unless it's told to
+// stop before.
+func (z *Zero) reloadSoon() {
+	stops := z.stops
+	z.post(func() {
+		z.navPost(func() {
+			if z.stops == stops {
+				z.reloadNav(true, false)
+			}
+		})
 	})
 }
 
@@ -906,9 +929,7 @@ func (z *Zero) showInstead(gen int, u *url.URL, src string, err error) {
 	errors.As(err, &z.certErr)
 	z.pdfsDone()
 	z.hist.Arrive()
-	if e, ok := z.hist.Current(); ok {
-		d.histDoc = e.Doc
-	}
+	z.atEntry(d)
 	z.loading = false
 	z.effects = append(z.effects, zp.WebLoaded{URL: u.String(), Err: err.Error()})
 	z.notify()
@@ -2176,7 +2197,7 @@ func (z *Zero) followNav(link string, newWindow, quiet bool) {
 	if err != nil {
 		return
 	}
-	if z.notForPages(u) {
+	if _, saves := z.linkDownload(asked); !(saves && u.Scheme == "data") && z.notForPages(u) {
 		return
 	}
 	if !newWindow && z.leavingNow() {
@@ -2186,8 +2207,17 @@ func (z *Zero) followNav(link string, newWindow, quiet bool) {
 	if !z.pushSame && z.nowAt(asked) {
 		kind = "replace" // (the same again)
 	}
-	if !newWindow && !quiet && z.navFire(navEv{kind: kind, url: link, user: z.activated(), source: z.linkEl}) != "" {
-		return // (cancelled, or the page took it)
+	if !newWindow && !quiet {
+		ev := navEv{kind: kind, url: asked, user: z.activated()}
+		if n := z.linkEl; n != nil && z.resolve(linkHref(n)) == asked {
+			ev.source = n
+		}
+		if name, ok := z.linkDownload(asked); ok {
+			ev.download = &name
+		}
+		if z.navFire(ev) != "" {
+			return // (cancelled, or the page took it)
+		}
 	}
 	if name, ok := z.linkDownload(link); ok && z.downloadFn != nil {
 		z.linkEl = nil
@@ -2204,7 +2234,7 @@ func (z *Zero) followNav(link string, newWindow, quiet bool) {
 			how := "push"
 			if old == link && e.Directive == dir || z.onFirst() { // (there already: no entry of its own)
 				how = "replace"
-				z.hist.Replace(asked)
+				z.hist.ReplaceSame(asked)
 			} else {
 				z.hist.PushSame(asked)
 			}
@@ -2213,7 +2243,7 @@ func (z *Zero) followNav(link string, newWindow, quiet bool) {
 			z.goToFragment(u.EscapedFragment(), dir)
 			// (a fragment navigation: popstate, and hashchange if it's
 			// another fragment, or the first: "#")
-			z.sameDocMoved(u, nil, nil, cur.Fragment != u.Fragment || dir != "" || !strings.Contains(old, "#"), old, asked, how)
+			z.sameDocMoved(u, cur.Fragment != u.Fragment || dir != "" || !strings.Contains(old, "#"), old, asked, how)
 			return
 		}
 	}

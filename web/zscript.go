@@ -420,6 +420,8 @@ type scriptEnv struct {
 	wakes      int32              // its screen wake locks (pointerlock.go)
 	pop        popState           // popover.go
 	popTyped   callable           // the prelude's hiding of a popover whose type changed
+	unloading  bool               // its page is being told it's going (pagehide)
+	sentForm   js.Value           // the FormData of a form being sent
 	interest   callable           // the prelude's: the pointer or the focus moved, or something with interest left the document
 	interestAt *dom.Node          // what it was last told has the focus
 	interests  int                // how many have it

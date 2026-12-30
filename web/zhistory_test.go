@@ -31,7 +31,7 @@ out.push(a.opaque, a.isSameSite(aa), a.isSameOrigin(aa), a.isSameSite(Origin.fro
 out.push(locationbar !== menubar, toolbar.visible, Object.prototype.toString.call(statusbar));
 history.back();
 JSON.stringify(out)`)
-	want := `["#test",2,1,"https://e.com/#test",3,"{\"a\":1}","https://e.com/b?q",4,"SecurityError","SyntaxError","auto",` +
+	want := `["#test",2,1,"https://e.com/#test",3,"{\"a\":1}","https://e.com/b?q",4,"SecurityError","SecurityError","auto",` +
 		`"TypeError",false,true,"TypeError","TypeError",true,true,0,true,` +
 		`false,true,false,false,true,true,false,true,"TypeError","TypeError",true,"TypeError",` +
 		`true,true,"[object BarProp]"]`

@@ -20,6 +20,7 @@ func isJSURL(link string) bool {
 func (e *scriptEnv) runJSURL(link string) bool {
 	src := jsURLSource(link)
 	html, is := "", false
+	forms := e.z.formTurn
 	e.guardFor(e.runLimit, "a javascript: URL", func() error {
 		p, err := e.vm.Compile("a javascript: URL", src)
 		if err != nil {
@@ -31,13 +32,22 @@ func (e *scriptEnv) runJSURL(link string) bool {
 		}
 		return err
 	})
-	if !is || e.closed {
+	if !is || e.closed || e.z.formTurn != forms { // (it sent a form: that's where it goes)
 		return false
 	}
 	if !e.d.initial {
 		// (another window, at the same address)
 		u := *e.z.cur.hereURL()
 		e.z.toldLeave = true // (it's not left: no beforeunload)
+		e.z.mu.Lock()
+		at := ""
+		if h, ok := e.z.hist.Current(); ok {
+			at = h.URL
+		}
+		e.z.mu.Unlock()
+		if at != "" {
+			e.z.planFor(at, true)
+		}
 		e.z.navigate(&u, html, true, navOpts{csp: e.z.policies(e.d), from: e.z.refURL(), referrer: e.d.referrer})
 		return true
 	}

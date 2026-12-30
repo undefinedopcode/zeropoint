@@ -262,6 +262,7 @@ func (z *Zero) setFocus(n *dom.Node, visible bool) {
 		fm.focusBack, fm.focusReq = false, "" // (it's not to go back, then)
 	}
 	old := z.focusEl
+	z.focusMoves++
 	if old != nil {
 		z.setState(old, dom.Focus, false)
 		z.setState(old, dom.FocusVisible, false)

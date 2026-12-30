@@ -959,7 +959,7 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 			if u := of(n).URL; u != "" {
 				return u
 			}
-			return own(n).docURL().String() // (pushState changes it)
+			return own(n).docHref() // (pushState changes it)
 		}, nil)
 	}
 	e.acc(doc, "domain", func(n *dom.Node) any { return own(n).d.url.Hostname() }, nil)
@@ -1846,6 +1846,9 @@ func (e *scriptEnv) setupLocation(g *js.Object) {
 			})
 		}
 		loc.DefineAccessor(part, vm.ToValue(func(js.Call) js.Value {
+			if part == "href" {
+				return js.Str(e.docHref())
+			}
 			return vm.ToValue(urlPart(cur(), part))
 		}).Object(), set.Object(), js.Enumerable|js.Configurable)
 	}
@@ -1861,9 +1864,9 @@ func (e *scriptEnv) setupLocation(g *js.Object) {
 		if e.trace {
 			e.log("trace", "reload, by the page's script"+e.stackNow(4))
 		}
-		e.post(z.pageReload)
+		z.pageReload()
 	}))
-	loc.Set("toString", vm.ToValue(func() string { return cur().String() }))
+	loc.Set("toString", vm.ToValue(func() string { return e.docHref() }))
 	g.Set("location", loc.Value()) // (an accessor whose setter is href's, by zscript_ifaces.js)
 
 	hist := vm.NewObject()
@@ -1895,22 +1898,35 @@ func (e *scriptEnv) setupLocation(g *js.Object) {
 			return js.Undefined
 		}).Object(), js.Enumerable|js.Configurable)
 	// back, forward and go traverse the session history, a task later.
-	traverse := func(delta int) {
-		active("execute 'go' on")
-		e.post(func() {
-			if delta == 0 {
-				z.pageReload()
-			} else {
-				z.navPost(func() { z.go_(delta) })
+	traverse := func(what string, delta func(c js.Call) int) {
+		hist.SetOperation(what, 0, func(c js.Call) js.Value {
+			o := e.historyOwner(c.This) // (the window whose History it's called on)
+			if o == nil {
+				panic(e.vm.TypeError("Illegal invocation"))
 			}
+			if o.gone() {
+				active("execute '" + what + "' on")
+			}
+			d := delta(c)
+			if o.leaving {
+				return js.Undefined // (it's on its way: beforeunload)
+			}
+			o.post(func() {
+				if o.z.traversing() {
+					return // (as it was asked to before: that one stands)
+				}
+				if d == 0 {
+					o.z.pageReload()
+				} else {
+					o.z.navPost(func() { o.z.go_(d) })
+				}
+			})
+			return js.Undefined
 		})
 	}
-	hist.Set("back", vm.ToValue(func() { traverse(-1) }))
-	hist.Set("forward", vm.ToValue(func() { traverse(1) }))
-	hist.SetOperation("go", 0, func(c js.Call) js.Value {
-		traverse(int(c.Arg(0).ToInteger()))
-		return js.Undefined
-	})
+	traverse("back", func(js.Call) int { return -1 })
+	traverse("forward", func(js.Call) int { return 1 })
+	traverse("go", func(c js.Call) int { return int(c.Arg(0).ToInteger()) })
 	push := func(replace bool) func(c js.Call) js.Value {
 		return func(c js.Call) js.Value {
 			// (the window whose History it's called on: a page may take
@@ -1922,7 +1938,11 @@ func (e *scriptEnv) setupLocation(g *js.Object) {
 			if o.gone() {
 				panic(o.domErr("SecurityError", "Failed to execute 'pushState' on 'History': May not use a History object associated with a Document that is not fully active"))
 			}
-			state := o.clone(c.Arg(0))
+			what := "'pushState' on 'History'"
+			if replace {
+				what = "'replaceState' on 'History'"
+			}
+			state := o.cloneFor(c.Arg(0), what)
 			link := ""
 			if u := c.Arg(2); !u.IsUndefined() && !u.IsNull() && u.String() != "" {
 				link = o.historyURL(u.String(), replace)
@@ -1932,7 +1952,10 @@ func (e *scriptEnv) setupLocation(g *js.Object) {
 				kind = "replace"
 			}
 			if to == "" {
-				to = o.docURL().String()
+				to = o.docHref()
+			}
+			if !o.z.mayMove() {
+				return js.Undefined
 			}
 			was := o.parked
 			o.parked = func(to string, replace bool) { o.z.scriptPushURL(to, replace, state, o.d) }
@@ -2029,7 +2052,7 @@ func (e *scriptEnv) navigateNav(s string, replace, quiet bool) {
 		})
 		return
 	}
-	if e.z.stillLoading() && !e.z.pushNav || e.z.onFirst() || !quiet && e.z.nowAt(to) {
+	if e.z.stillLoading() && !e.z.pushNav && !e.z.activated() || e.z.onFirst() || !quiet && e.z.nowAt(to) {
 		replace = true // (a document still loading is replaced: no session history entry for it; so is the same again)
 	}
 	if e.trace {
@@ -2039,7 +2062,10 @@ func (e *scriptEnv) navigateNav(s string, replace, quiet bool) {
 	if replace {
 		kind = "replace"
 	}
-	if !quiet && e.z.navFire(navEv{kind: kind, url: to}) != "" {
+	if u, err := url.Parse(to); err == nil && e.z.notForPages(u) {
+		return
+	}
+	if s := e.z.sender; !quiet && (s == nil || e.z.hearsOf(to, s.from)) && e.z.navFire(navEv{kind: kind, url: to}) != "" {
 		return // (cancelled, or the page took it)
 	}
 	if e.fragmentNavigate(to, replace) {
@@ -2053,19 +2079,53 @@ func (e *scriptEnv) navigateNav(s string, replace, quiet bool) {
 
 // clone is the HTML structured clone of v (structuredClone, history
 // state): a DataCloneError for what it can't copy, DOM nodes among them.
-func (e *scriptEnv) clone(v js.Value) js.Value {
-	out, err := e.vm.StructuredClone(v, e.cloneHost)
+func (e *scriptEnv) clone(v js.Value) js.Value { return e.cloneFor(v, "") }
+
+// cloneFor is clone, for the operation what ("": the binding running).
+func (e *scriptEnv) cloneFor(v js.Value, what string) js.Value {
+	clone := e.vm.StructuredClone
+	if what != "" {
+		clone = e.vm.CloneStored
+	}
+	out, err := clone(v, e.cloneHost)
 	if err != nil {
-		panic(e.domErr("DataCloneError", err.Error())) // (the binding says which failed)
+		if ex, ok := err.(*js.Exception); ok { // (a getter's own)
+			panic(ex)
+		}
+		msg := err.Error()
+		if what != "" {
+			msg = "Failed to execute " + what + ": " + msg
+		}
+		panic(e.domErr("DataCloneError", msg)) // (the binding says which failed)
 	}
 	return out
+}
+
+// nodeUncloned and uncloned say a node, and an object of the interface
+// name, can't be cloned.
+func nodeUncloned(o *js.Object) error {
+	name := "Node"
+	if p := o.Proto(); p != nil {
+		if c := p.Get("constructor").Object(); c != nil {
+			name = c.Get("name").String()
+		}
+	}
+	return uncloned(name)
+}
+
+func uncloned(name string) error {
+	switch name {
+	case "ReadableStream", "WritableStream", "TransformStream":
+		return &js.CloneError{What: "A " + name, Why: "could not be cloned because it was not transferred."}
+	}
+	return &js.CloneError{What: name + " object"}
 }
 
 // cloneHost clones the platform objects structured clone knows: Blobs,
 // Files and DOMExceptions (copied); nodes can't be.
 func (e *scriptEnv) cloneHost(o *js.Object) (js.Value, bool, error) {
 	if e.nodeOf(o.Value()) != nil {
-		return js.Undefined, false, &js.CloneError{What: "A DOM node"}
+		return js.Undefined, false, nodeUncloned(o)
 	}
 	if r, ok := e.kitOut(o); ok {
 		v, err := e.kitIn(r)
@@ -2081,7 +2141,7 @@ func (e *scriptEnv) cloneHost(o *js.Object) (js.Value, bool, error) {
 	vm := e.vm
 	for _, name := range unserializable {
 		if c := vm.Global().Get(name).Object(); c != nil && vm.InstanceOf(o.Value(), c) {
-			return js.Undefined, false, &js.CloneError{What: name + " object"}
+			return js.Undefined, false, uncloned(name)
 		}
 	}
 	blob := vm.Global().Get("Blob").Object()

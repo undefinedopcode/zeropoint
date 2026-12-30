@@ -173,8 +173,9 @@ const maxFrames = 10000
 // Runtime is an agent: the interpreter, its stack and job queue, and its
 // realms, one of them current (realmState).
 type Runtime struct {
-	Atoms *atom.Table
-	Realm *object.Realm // (the shapes, shared by all the realms)
+	Storing bool // what's cloned is to be kept (shared memory can't be)
+	Atoms   *atom.Table
+	Realm   *object.Realm // (the shapes, shared by all the realms)
 
 	shared map[string]sharedScript // CompileShared's scripts, by key
 	base   *Base                   // those every runtime has (nil: none)

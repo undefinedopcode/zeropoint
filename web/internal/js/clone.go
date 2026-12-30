@@ -61,6 +61,15 @@ func (r *Runtime) StructuredClone(v Value, host func(o *Object) (copy Value, ok 
 	return r.StructuredCloneTo(r, v, host)
 }
 
+// CloneStored is StructuredClone, for what's to be kept (a history
+// entry's state): shared memory can't be.
+func (r *Runtime) CloneStored(v Value, host func(o *Object) (copy Value, ok bool, err error)) (Value, error) {
+	was := r.rt.Storing
+	r.rt.Storing = true
+	defer func() { r.rt.Storing = was }()
+	return r.StructuredClone(v, host)
+}
+
 // StructuredCloneTo copies v, r's, into dst (another runtime, idle, or
 // r); host gives a platform object's copy, made in dst.
 func (r *Runtime) StructuredCloneTo(dst *Runtime, v Value, host func(o *Object) (copy Value, ok bool, err error)) (Value, error) {

@@ -275,8 +275,11 @@ func (z *Zero) blankNow(base string, csp []*cspPolicy) {
 	z.loading = false
 	// (its URL; its origin and base URL are base's)
 	z.hist.Blank()
-	if e, ok := z.hist.Current(); ok {
-		d.histDoc = e.Doc
+	if e, ok := z.hist.Current(); ok && d.initial {
+		d.histDoc, e.Origin, e.first = e.Doc, d.entryOrigin(), true
+	}
+	if !d.initial {
+		z.atEntry(d)
 	}
 	z.mu.Unlock()
 	z.scriptsFor(d)

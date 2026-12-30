@@ -30,9 +30,15 @@ func (rt *Runtime) cloneProtosOf() *cloneProtos {
 type Serialized struct{ root *snode }
 
 // CloneError is a DataCloneError: what couldn't be cloned.
-type CloneError struct{ What string }
+// (why: the rest of the sentence, "could not be cloned." if "").
+type CloneError struct{ What, Why string }
 
-func (e *CloneError) Error() string { return e.What + " could not be cloned." }
+func (e *CloneError) Error() string {
+	if e.Why != "" {
+		return e.What + " " + e.Why
+	}
+	return e.What + " could not be cloned."
+}
 
 type skind uint8
 
@@ -104,7 +110,7 @@ func (c *serializer) ser(v value.Value) (*snode, error) {
 	o := object.Of(v)
 	if o == nil {
 		if sym := atom.SymbolOf(v); sym != nil {
-			return nil, &CloneError{rt.shown(v)}
+			return nil, &CloneError{What: rt.shown(v)}
 		}
 		return &snode{kind: sPrim, prim: v}, nil
 	}
@@ -112,12 +118,12 @@ func (c *serializer) ser(v value.Value) (*snode, error) {
 		return m, nil
 	}
 	if o.IsProxy() {
-		return nil, &CloneError{"#<Object>"}
+		return nil, &CloneError{What: "#<Object>"}
 	}
 	switch h := o.Host().(type) {
 	case *primitiveBox:
 		if atom.SymbolOf(h.v) != nil {
-			return nil, &CloneError{"Symbol object"}
+			return nil, &CloneError{What: "Symbol object"}
 		}
 		return c.keep(o, &snode{kind: sBoxed, prim: h.v}), nil
 	case *dateData:
@@ -126,7 +132,10 @@ func (c *serializer) ser(v value.Value) (*snode, error) {
 		return c.keep(o, &snode{kind: sRegExp, src: h.source, flags: h.flags}), nil
 	case *arrayBuffer:
 		if h.detached {
-			return nil, &CloneError{"A detached ArrayBuffer"}
+			return nil, &CloneError{What: "A detached ArrayBuffer"}
+		}
+		if h.shared && rt.Storing {
+			return nil, &CloneError{"A SharedArrayBuffer", "can not be serialized for storage."}
 		}
 		return c.keep(o, &snode{kind: sBuffer, data: append([]byte(nil), h.data...)}), nil
 	case *typedArray:
@@ -211,7 +220,7 @@ func (c *serializer) ser(v value.Value) (*snode, error) {
 		}
 	}
 	if o.IsCallable() {
-		return nil, &CloneError{rt.shown(v)} // (as V8 shows it: its source)
+		return nil, &CloneError{What: rt.shown(v)} // (as V8 shows it: its source)
 	}
 	switch o.Host().(type) {
 	case nil, *mappedArgs:
@@ -219,9 +228,9 @@ func (c *serializer) ser(v value.Value) (*snode, error) {
 		return n, c.props(o, n)
 	}
 	if t, ok := TemporalInfoOf(v); ok {
-		return nil, &CloneError{"[object Temporal." + t.Kind + "]"}
+		return nil, &CloneError{What: "[object Temporal." + t.Kind + "]"}
 	}
-	return nil, &CloneError{"#<" + rt.classOf(v) + ">"}
+	return nil, &CloneError{What: "#<" + rt.classOf(v) + ">"}
 }
 
 // props copies o's own enumerable string-keyed properties into n.
@@ -375,7 +384,7 @@ func (d *deserializer) make(n *snode) (value.Value, error) {
 		return out.Value(), d.props(n, out)
 	case sHost:
 		if d.host == nil {
-			return value.Undefined, &CloneError{"A platform object"}
+			return value.Undefined, &CloneError{What: "A platform object"}
 		}
 		v, err := d.host(n.host)
 		if err != nil {

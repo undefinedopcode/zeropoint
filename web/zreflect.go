@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 
+	"golang.org/x/net/html/atom"
+
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 )
 
@@ -365,6 +367,9 @@ func reflGet(r *reflAttr, n *dom.Node, url func(string) string, docURL func() st
 	case rBool:
 		return ok
 	case rEnum, rEnumOrNil:
+		if n.Is(atom.Button) && r.attr == "type" {
+			return buttonType(n)
+		}
 		en := r.enum
 		if !ok {
 			if en.missingNil {

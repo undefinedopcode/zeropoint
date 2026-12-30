@@ -382,6 +382,9 @@ func (e *scriptEnv) setupWasm() {
 		if mo.buf == nil {
 			b := mo.m.Bytes()
 			mo.buf = vm.NewArrayBuffer(b[:len(b):len(b)])
+			if mo.m.Limits.Shared {
+				mo.buf.ShareArrayBuffer()
+			}
 			if mo.resizable {
 				mo.buf.HoldArrayBuffer(int(mo.m.Limits.Max)*65536, mo.resize)
 			} else {

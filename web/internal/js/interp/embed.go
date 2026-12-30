@@ -49,6 +49,13 @@ func (rt *Runtime) FunctionPlace(v value.Value) (file, name string, pos int) {
 	return c.File.Name(), name, pos
 }
 
+// ShareArrayBuffer notes that v's a shared memory's.
+func (rt *Runtime) ShareArrayBuffer(v value.Value) {
+	if b := bufferOf(v); b != nil {
+		b.shared = true
+	}
+}
+
 // HoldArrayBuffer makes v, an ArrayBuffer over a host's bytes, one that
 // scripts can't detach, and, if resize isn't nil, resizable up to max
 // bytes by it.

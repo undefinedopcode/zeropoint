@@ -14,6 +14,7 @@ import (
 	"github.com/undefinedopcode/zeropoint/internal/text"
 	"github.com/undefinedopcode/zeropoint/web/internal/casing"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/js"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 	"github.com/undefinedopcode/zeropoint/web/internal/wurl"
@@ -125,13 +126,7 @@ func parseForm(d *zeroDoc) *zform {
 		case atom.Input:
 			fl = inputField(n)
 		case atom.Button:
-			fl = &zfield{kind: fieldSubmit, value: n.Attr("value")}
-			switch strings.ToLower(n.Attr("type")) {
-			case "reset":
-				fl.kind = fieldReset
-			case "button":
-				fl.kind = fieldButton
-			}
+			fl = &zfield{kind: buttonKind(n), value: n.Attr("value")}
 		case atom.Textarea:
 			fl = &zfield{kind: fieldTextArea, value: strings.TrimPrefix(n.TextContent(), "\n"), placeholder: n.Attr("placeholder")}
 		case atom.Select:
@@ -149,6 +144,29 @@ func parseForm(d *zeroDoc) *zform {
 		return n.Atom != atom.Select
 	})
 	return f
+}
+
+// buttonType is what button n does: one that doesn't say, and commands
+// something, only that.
+func buttonType(n *dom.Node) string {
+	switch t := strings.ToLower(n.Attr("type")); t {
+	case "submit", "reset", "button":
+		return t
+	}
+	if n.HasAttr("command") || n.HasAttr("commandfor") {
+		return "button"
+	}
+	return "submit"
+}
+
+func buttonKind(n *dom.Node) fieldKind {
+	switch buttonType(n) {
+	case "reset":
+		return fieldReset
+	case "button":
+		return fieldButton
+	}
+	return fieldSubmit
 }
 
 func inputField(n *dom.Node) *zfield {
@@ -378,7 +396,9 @@ func (fm *zform) submissionBy(f, submitter *zfield, e *scriptEnv) (*url.URL, *fo
 		return nil, nil, false
 	}
 	u := *target
-	u.Fragment = ""
+	if strings.TrimSpace(formAttr("action")) == "" {
+		u.Fragment, u.RawFragment = "", ""
+	}
 	enc := formEncoding(form, fm.doc.dom)
 	for k, x := range entries {
 		if x.name == "_charset_" && (x.value == "" || x.value == "UTF-8" && said) && !x.file {
@@ -389,7 +409,7 @@ func (fm *zform) submissionBy(f, submitter *zfield, e *scriptEnv) (*url.URL, *fo
 		}
 	}
 	if !strings.EqualFold(strings.TrimSpace(formAttr("method")), "post") {
-		u.RawQuery = urlEncode(entries, enc)
+		u.RawQuery, u.ForceQuery = urlEncode(entries, enc), true // ("?" though there's nothing to send)
 		return &u, nil, true
 	}
 	p := &formPost{ctype: "application/x-www-form-urlencoded", from: fm.doc.hereURL()}
@@ -1216,6 +1236,16 @@ func (z *Zero) submitNow(f, submitter *zfield) {
 	if !ok || f.form != nil && !f.form.Connected() { // (taken out as its data was gathered)
 		return
 	}
+	sent := navEv{source: f.form}
+	if submitter != nil && submitter.n != nil {
+		sent.source = submitter.n
+	}
+	if e := z.scriptsOn(); e != nil {
+		if post != nil {
+			sent.data = e.sentForm
+		}
+		e.sentForm = js.Undefined
+	}
 	link := u.String()
 	action := f.form.Attr("action")
 	if submitter != nil && submitter.n != nil && submitter.n.HasAttr("formaction") {
@@ -1236,14 +1266,15 @@ func (z *Zero) submitNow(f, submitter *zfield) {
 		if z.plannedSubmit == nil {
 			z.plannedSubmit = map[*dom.Node]func(){}
 		}
-		z.plannedSubmit[f.form] = func() { z.submitGo(u, post, link, target, opener) }
+		z.plannedSubmit[f.form] = func() { z.submitGo(u, post, link, target, opener, sent) }
 		return
 	}
-	z.submitGo(u, post, link, target, opener)
+	z.submitGo(u, post, link, target, opener, sent)
 }
 
-// submitGo navigates (the target it names) to a form's submission.
-func (z *Zero) submitGo(u *url.URL, post *formPost, link, target string, opener bool) {
+// submitGo navigates (the target it names) to a form's submission; sent
+// is what the navigate event says of it.
+func (z *Zero) submitGo(u *url.URL, post *formPost, link, target string, opener bool, sent navEv) {
 	if z.pdfForm(u, post) {
 		return
 	}
@@ -1283,21 +1314,56 @@ func (z *Zero) submitGo(u *url.URL, post *formPost, link, target string, opener 
 			return
 		}
 		if x != z {
-			x.submitFrom(u, post, z, z.refURL(), z.activated(), hop)
+			sent.url, sent.user = link, z.activated()
+			x.formTurn++
+			turn, from, by, quick := x.formTurn, z.refURL(), z, x.stillLoading()
+			x.formSoon(func() {
+				if x.formTurn != turn || x.leavingNow() || x.hearsOf(link, from) && !x.asksFirst(sent, quick) {
+					return
+				}
+				x.submitFrom(u, post, by, from, sent.user, hop)
+			})
 			return
 		}
 	}
 	if z.jsLink(link) {
 		return
 	}
-	if z.leavingNow() || z.navFire(navEv{kind: "push", url: link, user: z.activated(), form: true}) != "" {
-		return // (cancelled, or the page took it)
-	}
-	if !z.mayLeave(false) {
+	sent.url, sent.user = link, z.activated()
+	z.formTurn++
+	turn, quick := z.formTurn, z.stillLoading()
+	z.formSoon(func() {
+		if z.formTurn != turn || z.leavingNow() || !z.asksFirst(sent, quick) {
+			return // (cancelled, or the page took it)
+		}
+		if !z.mayLeave(false) {
+			return
+		}
+		z.planFor(link, quick)
+		z.navigate(u, "", false, navOpts{post: post, from: z.refURL(), user: sent.user, refuse: hop})
+	})
+}
+
+// formSoon has z go where a form's sent: a task from now where scripts
+// run, unless z's gone elsewhere by then.
+func (z *Zero) formSoon(f func()) {
+	e := z.scriptsOn()
+	if e == nil || (e.parsing || e.ready == "loading") && e.d == z.cur { // (its script's being parsed: no more is)
+		f()
 		return
 	}
-	z.planFor(link, z.stillLoading())
-	z.navigate(u, "", false, navOpts{post: post, from: z.refURL(), user: z.activated(), refuse: hop})
+	z.mu.Lock()
+	gen := z.gen
+	z.mu.Unlock()
+	stops := z.stops
+	e.post(func() {
+		z.mu.Lock()
+		same := z.gen == gen
+		z.mu.Unlock()
+		if same && z.stops == stops {
+			f()
+		}
+	})
 }
 
 // submitNew sends a form to a window of its own, named name. One that
@@ -1691,6 +1757,11 @@ func (z *Zero) fieldAt(n *dom.Node) *zfield {
 // label they don't have yet: one a script made in this task, clicked
 // before the page was laid out again.
 func (z *Zero) formFresh(n *dom.Node) {
+	if n.Is(atom.Button) && z.form != nil {
+		if f := z.form.byNode[n]; f != nil {
+			f.kind = buttonKind(n) // (its type may have been changed since)
+		}
+	}
 	e := z.scriptsOn()
 	if e == nil || z.cur == nil || !z.cur.needs.has(dueTree) {
 		return

@@ -417,6 +417,16 @@ func (z *Zero) frameSource(f *zframe) {
 		f.child.dropLoads()
 		f.child.mu.Unlock()
 	}
+	if !first && !isJSURL(src) && f.child.liveScripts() != nil {
+		to := src
+		if strings.HasPrefix(src, "srcdoc:") {
+			to = "about:srcdoc"
+		}
+		c := f.child
+		if c.leavingNow() || !c.asksFirst(navEv{url: to}, c.stillLoading() || c.nowAt(to) && c.docOrigin() == z.docOrigin()) {
+			return
+		}
+	}
 	switch {
 	case strings.HasPrefix(src, "srcdoc:"):
 		f.label = "about:srcdoc"

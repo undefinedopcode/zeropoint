@@ -235,8 +235,7 @@ onhashchange = function () { log.push(location.href) }; location.hash = ''; log.
 	turnTill(t, z, `log.length == 2`)
 	eval(t, z, `location.hash = ''`)
 	turnTill(t, z, `log.length == 3`)
-	// (Chrome's last ends in #, which our addresses don't keep)
-	if got := eval(t, z, `log.join()`); got != "https://v.test/,https://v.test/#a,https://v.test/" {
+	if got := eval(t, z, `log.join()`); got != "https://v.test/,https://v.test/#a,https://v.test/#" {
 		t.Errorf("went %s", got)
 	}
 	s.mu.Lock()

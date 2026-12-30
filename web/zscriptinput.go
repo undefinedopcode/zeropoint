@@ -638,7 +638,7 @@ func willValidate(n *dom.Node) bool {
 	if n.Is(atom.Output) || n.Is(atom.Fieldset) || n.Is(atom.Object) {
 		return false
 	}
-	if dom.Disabled(n) || n.HasAttr("readonly") && !n.Is(atom.Select) {
+	if dom.Disabled(n) || n.HasAttr("readonly") && !n.Is(atom.Select) && !n.Is(atom.Button) {
 		return false
 	}
 	for p := n.Parent; p != nil; p = p.Parent {
@@ -653,8 +653,7 @@ func willValidate(n *dom.Node) bool {
 		}
 	}
 	if n.Is(atom.Button) {
-		t := strings.ToLower(n.Attr("type"))
-		return t != "reset" && t != "button"
+		return buttonType(n) == "submit"
 	}
 	return true
 }

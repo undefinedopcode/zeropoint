@@ -38,6 +38,10 @@ func mayViewSource(from *url.URL) bool { return from == nil || from.Scheme == so
 // its console so.
 func (z *Zero) notForPages(u *url.URL) bool {
 	from := z.refURL()
+	if u.Scheme == "data" && z.host == nil && from != nil {
+		z.addConsole(ConsoleEntry{Level: "error", Text: "Not allowed to navigate top frame to data URL: " + u.String()})
+		return true
+	}
 	if !localRefused(u, from) && (u.Scheme != sourceScheme || mayViewSource(from)) {
 		return false
 	}

@@ -487,6 +487,10 @@ func (o *Object) FunctionPlace() (file, name string, pos int) {
 	return o.Runtime().rt.FunctionPlace(o.raw().Value())
 }
 
+// ShareArrayBuffer notes that o, an ArrayBuffer, is a shared memory's,
+// which can't be stored (Runtime.CloneStored).
+func (o *Object) ShareArrayBuffer() { o.Runtime().rt.ShareArrayBuffer(o.raw().Value()) }
+
 // HoldArrayBuffer makes o, an ArrayBuffer over a host's bytes, one that
 // scripts can't detach, and, if resize isn't nil, resizable up to max
 // bytes by it (it says whether it did, and gives o its bytes).
