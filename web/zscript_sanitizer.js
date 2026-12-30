@@ -396,13 +396,13 @@
       return t;
     });
     host.nativeOptions(function (f, sink, what) {
-      var r = f.call(undefined, shownTo({ run: false }), THPO, sink);
+      var runs = sink === "Range createContextualFragment", r = f.call(undefined, shownTo({ run: runs }), THPO, sink);
       if (r === undefined || r === null) {
         if (!host.optionsMismatch(g.document, sink)) throw new TypeError(what + failed);
-        return "";
+        return runs ? "run" : "";
       }
       var o = unsafeOptions(r, what);
-      return o.conf ? told(o.conf) : "";
+      return (o.run ? "run" : "") + "\t" + (o.conf ? told(o.conf) : "");
     });
   }
   var failed = "The " + THPO + " parser options transform failed and the 'default' policy failed to execute.";
@@ -435,8 +435,6 @@
       if (!host.optionsMismatch(at, sink)) throw new TypeError(what + failed);
     } else if (!html || o.run || o.asks) {
       if (!host.optionsMismatch(at, sink)) throw new TypeError(what + "This document requires '" + THPO + "' assignment.");
-      if (html) markup = str(markup);
-      return out();
     }
     if (html) markup = host.trustedText("TrustedHTML", markup, sink, what.slice(10, -2));
     return out();
@@ -450,7 +448,12 @@
       method(C.prototype, full, 1, function (html, opts) {
         if (!(this instanceof C) || !host.isNode(this)) throw new TypeError("Illegal invocation");
         need(arguments.length, what);
-        var o = safe ? options(opts, true, what).concat(str(html)) : compliant(this, opts, what, sink, [html]);
+        var self = this, check = function () {
+          var bad = host.htmlCheck(self, where).split("\t");
+          if (bad[0]) throw new DOMException(what + bad[1], bad[0]);
+        };
+        var o = safe ? options(opts, true, what, check).concat(str(html)) : compliant(this, opts, what, sink, [html], false, check);
+        check();
         host.htmlInto(this, where, o[2], o[0], o[1], safe);
       });
     });

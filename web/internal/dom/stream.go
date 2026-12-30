@@ -285,7 +285,11 @@ func (b *Builder) Add(p *Parsed) {
 					i++
 				}
 			}
-			b.put(b.in(s.parent), nil, s.n)
+			var ref *Node
+			if b.frag != nil {
+				ref = b.frag.at(s.parent)
+			}
+			b.put(b.in(s.parent), ref, s.n)
 		case htmlstream.Foster:
 			if t := s.table; t != nil && t.Parent != nil {
 				b.put(t.Parent, t, s.n)
@@ -297,10 +301,21 @@ func (b *Builder) Add(p *Parsed) {
 				continue // (it's unwrapped: what was in it is where it was)
 			}
 			from := b.in(s.n)
+			if b.frag != nil && b.frag.inert(from) && s.parent.doc == nil {
+				for k := from.FirstChild; k != nil; k = from.FirstChild {
+					b.frag.setAside(s.parent, nil, k)
+				}
+				continue
+			}
 			if s.parent.doc == nil {
 				s.parent.doc = from.doc
 			}
 			to := b.in(s.parent)
+			for n, p := range b.roots {
+				if p == from && b.frag != nil {
+					b.roots[n] = to // (n, unwrapped, was in it: what's yet to come in n is where the rest goes)
+				}
+			}
 			for k := from.FirstChild; k != nil; k = from.FirstChild {
 				b.put(to, nil, k)
 			}
@@ -346,7 +361,10 @@ func (b *Builder) in(n *Node) *Node {
 	case n.Type == DocumentNode:
 		return b.d.Root // (the parser's own stands for it)
 	case b.roots[n] != nil:
-		return b.roots[n]
+		for b.roots[n] != nil {
+			n = b.roots[n] // (one unwrapped may be in another)
+		}
+		return n
 	}
 	c := n.inside()
 	if c != n && b.fresh[n] {
@@ -440,9 +458,26 @@ func (b *Builder) put(parent, ref, n *Node) {
 			return
 		}
 	}
+	var in []*Node
+	if b.frag != nil && n.doc == nil && n.Parent != nil {
+		// It was in one refused: now it's made, and what's in it.
+		n.Parent.unlink(n)
+		if k := n.FirstChild; k != nil && (k.Type != TextNode || k.Next != nil) {
+			for ; k != nil; k = n.FirstChild {
+				n.unlink(k)
+				in = append(in, k)
+			}
+		}
+	}
 	b.put1(parent, ref, n)
 	if b.frag != nil && b.frag.o.Made != nil && n.Type == ElementNode {
 		b.frag.o.Made(n)
+	}
+	for _, k := range in {
+		if k.doc == nil {
+			n.appendRaw(k) // (as it was: so's what's in it to be made)
+		}
+		b.put(n, nil, k)
 	}
 	b.d.selectMade(n)
 	b.d.animationMade(n)
@@ -598,7 +633,7 @@ func (b *Builder) registry(parent, n *Node) {
 // shadow makes n's parent a shadow root if n's a <template> that says so:
 // what's in it goes there then, and it nowhere.
 func (b *Builder) shadow(parent, n *Node) bool {
-	if n.Tag != "template" || n.Namespace != "" || b.loose || !ShadowHostOK(parent) || parent.shadow != nil {
+	if n.Tag != "template" || n.Namespace != "" || b.loose || b.frag != nil && b.frag.o.Plain || !ShadowHostOK(parent) || parent.shadow != nil {
 		return false
 	}
 	mode := LowerASCII(n.Attr("shadowrootmode"))

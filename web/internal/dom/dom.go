@@ -227,6 +227,8 @@ type Document struct {
 	// What an XML declaration said (XMLVersion is "" for HTML).
 	XMLVersion, XMLEncoding string
 	XMLStandalone           bool
+	// XMLDeclared: there was one; XMLNotAlone: it said standalone="no".
+	XMLDeclared, XMLNotAlone bool
 	// AttrNS is the namespace of the attribute AttrChanged is told of.
 	AttrNS string
 	inert  *Document // see Inert

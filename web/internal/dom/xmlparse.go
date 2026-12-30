@@ -36,43 +36,114 @@ var xmlDeclRE = regexp.MustCompile(`^\s*version\s*=\s*["'][^"']*["'](?:\s+encodi
 func parseXML(r io.Reader, contentType string, charsetReader func(string, io.Reader) (io.Reader, error)) (*Document, error) {
 	d := NewXMLDocument(contentType)
 	d.XMLVersion = "1.0"
+	if err := d.parseXML(r, charsetReader, nil, nil); err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+// nsBindings are the namespaces of prefixes, and of names with none ("").
+type nsBindings map[string]string
+
+// parseXMLFragment is s parsed as what ctx (nil: a <body>) holds.
+func (d *Document) parseXMLFragment(ctx *Node, s string) (*Node, error) {
+	in := nsBindings{"xml": NSXML, "xmlns": NSXMLNS, "": NSHTML}
+	var up []*Node
+	for n := ctx; n != nil && n.Type == ElementNode; n = n.Parent {
+		up = append(up, n)
+	}
+	for i := len(up) - 1; i >= 0; i-- {
+		n := up[i]
+		in[n.Prefix] = n.NamespaceURI()
+		for _, a := range n.Attrs {
+			if a.NS == NSXMLNS {
+				if a.Prefix() == "" {
+					in[""] = a.Value
+				} else {
+					in[a.Local()] = a.Value
+				}
+			}
+		}
+	}
+	f := d.NewFragment()
+	return f, d.parseXML(strings.NewReader(s), nil, f, in)
+}
+
+// cdataTap reads for the decoder, and keeps the first of what it's read
+// since from was cleared: the decoder doesn't say what's a CDATA section.
+type cdataTap struct {
+	*bufio.Reader
+	from []byte
+}
+
+func (t *cdataTap) ReadByte() (byte, error) {
+	b, err := t.Reader.ReadByte()
+	if err == nil && len(t.from) < len(cdataStart) {
+		t.from = append(t.from, b)
+	}
+	return b, err
+}
+
+const cdataStart = "<![CDATA["
+
+// parseXML parses r into d, or (in one) into fragment frag, where bound are
+// the namespaces declared around it.
+func (d *Document) parseXML(r io.Reader, charsetReader func(string, io.Reader) (io.Reader, error), frag *Node, bound nsBindings) error {
 	br := bufio.NewReader(r)
 	if b, _ := br.Peek(3); string(b) == "\ufeff" { // (a byte order mark isn't text)
 		br.Discard(3)
 	}
-	dec := xml.NewDecoder(br)
+	tap := &cdataTap{Reader: br}
+	dec := xml.NewDecoder(tap)
 	dec.Strict = true
-	dec.CharsetReader = charsetReader
-	type scope map[string]string
+	if charsetReader != nil {
+		dec.CharsetReader = func(name string, r io.Reader) (io.Reader, error) {
+			r, err := charsetReader(name, r)
+			if err != nil {
+				return nil, err
+			}
+			tap = &cdataTap{Reader: bufio.NewReader(r)}
+			return tap, nil
+		}
+	}
+	type scope = nsBindings
 	cur := d.Root
 	scopes := []scope{{"xml": NSXML, "xmlns": NSXMLNS}}
+	base := 0 // how deep the top is
+	if frag != nil {
+		cur, scopes, base = frag, []scope{bound}, 1
+	}
 	lookup := func(prefix string) (string, bool) {
 		ns, ok := scopes[len(scopes)-1][prefix]
 		return ns, ok
 	}
-	depth := 0
+	depth := base
+	text := false // text was last (so the < after it has been read)
 	for {
+		tap.from = tap.from[:0]
 		tok, err := dec.RawToken()
+		wasText := text
+		text = false
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
 			if depth == 0 && d.DocumentElement() != nil {
-				return nil, errors.New("xml: more than one root element")
+				return errors.New("xml: more than one root element")
 			}
 			if depth >= MaxDepth {
-				return nil, errors.New("xml: elements nested too deep")
+				return errors.New("xml: elements nested too deep")
 			}
 			if !qname(t.Name) {
-				return nil, fmt.Errorf("xml: bad name %s:%s", t.Name.Space, t.Name.Local)
+				return fmt.Errorf("xml: bad name %s:%s", t.Name.Space, t.Name.Local)
 			}
 			for _, a := range t.Attr {
 				if !qname(a.Name) {
-					return nil, fmt.Errorf("xml: bad attribute name %s:%s", a.Name.Space, a.Name.Local)
+					return fmt.Errorf("xml: bad attribute name %s:%s", a.Name.Space, a.Name.Local)
 				}
 			}
 			// the element's namespace declarations first
@@ -83,8 +154,11 @@ func parseXML(r io.Reader, contentType string, charsetReader func(string, io.Rea
 				switch {
 				case a.Name.Space == "xmlns":
 					prefix = a.Name.Local
+					if a.Value == "" && frag != nil {
+						continue // (it's as if it weren't there)
+					}
 					if a.Value == "" || prefix == "xmlns" || prefix == "xml" && a.Value != NSXML {
-						return nil, fmt.Errorf("xml: bad namespace declaration xmlns:%s", prefix)
+						return fmt.Errorf("xml: bad namespace declaration xmlns:%s", prefix)
 					}
 				case a.Name.Space == "" && a.Name.Local == "xmlns":
 				default:
@@ -102,23 +176,25 @@ func parseXML(r io.Reader, contentType string, charsetReader func(string, io.Rea
 			scopes = append(scopes, sc)
 			ns, ok := lookup(t.Name.Space)
 			if !ok && t.Name.Space != "" {
-				return nil, fmt.Errorf("xml: unbound prefix %s", t.Name.Space)
+				return fmt.Errorf("xml: unbound prefix %s", t.Name.Space)
 			}
 			n := cur.doc.NewElementNS(ns, t.Name.Space, t.Name.Local)
 			for _, a := range t.Attr {
 				at := Attr{Name: a.Name.Local, Value: a.Value}
 				switch {
+				case a.Name.Space == "xmlns" && a.Value == "":
+					continue
 				case a.Name.Space == "" && a.Name.Local == "xmlns":
 					at.NS = NSXMLNS
 				case a.Name.Space != "":
 					ans, ok := lookup(a.Name.Space)
 					if !ok {
-						return nil, fmt.Errorf("xml: unbound prefix %s", a.Name.Space)
+						return fmt.Errorf("xml: unbound prefix %s", a.Name.Space)
 					}
 					at.Name, at.NS = a.Name.Space+":"+a.Name.Local, ans
 				}
 				if n.AttrIndexNS(at.NS, at.Local()) >= 0 {
-					return nil, fmt.Errorf("xml: attribute %s repeated", at.Name)
+					return fmt.Errorf("xml: attribute %s repeated", at.Name)
 				}
 				n.Attrs = append(n.Attrs, at)
 				if n.Namespace == "" && at.NS == "" {
@@ -130,7 +206,7 @@ func parseXML(r io.Reader, contentType string, charsetReader func(string, io.Rea
 					}
 				}
 			}
-			if id := n.Attr("id"); id != "" {
+			if id := n.Attr("id"); id != "" && frag == nil {
 				if _, dup := d.ids[id]; !dup {
 					d.ids[id] = n
 				}
@@ -152,8 +228,8 @@ func parseXML(r io.Reader, contentType string, charsetReader func(string, io.Rea
 				cur.Parent = nil
 				cur = t
 			}
-			if depth == 0 || cur.QName() != q {
-				return nil, fmt.Errorf("xml: </%s> doesn't close an element", q)
+			if depth == base || cur.QName() != q {
+				return fmt.Errorf("xml: </%s> doesn't close an element", q)
 			}
 			scopes = scopes[:len(scopes)-1]
 			cur = cur.Parent
@@ -161,11 +237,23 @@ func parseXML(r io.Reader, contentType string, charsetReader func(string, io.Rea
 		case xml.CharData:
 			if depth == 0 {
 				if strings.TrimSpace(string(t)) != "" {
-					return nil, errors.New("xml: text outside the root element")
+					return errors.New("xml: text outside the root element")
 				}
 				continue
 			}
-			if l := cur.LastChild; l != nil && l.Type == TextNode {
+			start := cdataStart
+			if wasText {
+				start = start[1:]
+			}
+			if strings.HasPrefix(string(tap.from), start) {
+				n := cur.doc.NewText(string(t))
+				n.CDATA = true
+				cur.appendRaw(n)
+				continue
+			}
+			text = true
+			if len(t) == 0 {
+			} else if l := cur.LastChild; l != nil && l.Type == TextNode && !l.CDATA {
 				l.Data += string(t)
 			} else {
 				cur.appendRaw(cur.doc.NewText(string(t)))
@@ -174,7 +262,11 @@ func parseXML(r io.Reader, contentType string, charsetReader func(string, io.Rea
 			cur.appendRaw(cur.doc.NewComment(string(t)))
 		case xml.ProcInst:
 			if t.Target == "xml" {
+				if frag != nil {
+					return errors.New("xml: a declaration, not at the beginning")
+				}
 				if m := xmlDeclRE.FindStringSubmatch(string(t.Inst)); m != nil {
+					d.XMLDeclared, d.XMLNotAlone = true, m[2] == "no"
 					d.XMLEncoding, d.XMLStandalone = m[1], m[2] == "yes"
 				}
 				continue
@@ -184,8 +276,8 @@ func parseXML(r io.Reader, contentType string, charsetReader func(string, io.Rea
 			// only a doctype, before the root element (<!CDATA[ is no
 			// CDATA section)
 			dt := doctype(string(t), d)
-			if dt == nil || depth != 0 || d.DocumentElement() != nil {
-				return nil, fmt.Errorf("xml: <!%.20s not allowed here", string(t))
+			if dt == nil || depth != 0 || frag != nil || d.DocumentElement() != nil {
+				return fmt.Errorf("xml: <!%.20s not allowed here", string(t))
 			}
 			cur.appendRaw(dt)
 			if xhtmlDoctypes[dt.Attr("public")] {
@@ -193,14 +285,17 @@ func parseXML(r io.Reader, contentType string, charsetReader func(string, io.Rea
 			}
 		}
 	}
-	if depth != 0 || d.DocumentElement() == nil {
-		return nil, errors.New("xml: no root element, or one not closed")
+	if depth != base || frag == nil && d.DocumentElement() == nil {
+		return errors.New("xml: no root element, or one not closed")
+	}
+	if frag != nil {
+		return nil
 	}
 	if d.ceAttrs {
 		d.Root.parsedRegistries()
 		d.ceAttrs = false
 	}
-	return d, nil
+	return nil
 }
 
 // qname says n is a namespace-well-formed name: a local name, with a

@@ -68,12 +68,6 @@ func (e *scriptEnv) trust(kind string, v js.Value, sink, what string) string {
 // trustIn is trust by what o's document asks for (a node's own); what it
 // throws is e's.
 func (e *scriptEnv) trustIn(o *scriptEnv, kind string, v js.Value, sink, what string) string {
-	if kind == trustedHTML && e.vetted(o, sink, what) {
-		if t, ok := trustedOf(v); ok && t.kind == kind {
-			return t.s
-		}
-		return v.String()
-	}
 	if t, ok := trustedOf(v); ok && t.kind == kind {
 		return t.s
 	}
@@ -84,17 +78,26 @@ func (e *scriptEnv) trustIn(o *scriptEnv, kind string, v js.Value, sink, what st
 	return e.trustString(o, kind, s, sink, what)
 }
 
-// htmlSinks are those whose parsing the default policy's
-// createParserOptions has a say in, but for the ones that take options.
-var htmlSinks = map[string]bool{"Element innerHTML": true, "Element outerHTML": true, "Element insertAdjacentHTML": true,
-	"ShadowRoot innerHTML": true, "Range createContextualFragment": true}
+// trustMarkup is trustIn of markup that's to go in or by n: where that's
+// parsed as HTML, the default policy's createParserOptions has its say.
+func (e *scriptEnv) trustMarkup(n *dom.Node, v js.Value, sink, what string) string {
+	o := e.envOf(n)
+	e.ttConf, e.ttRun, e.ttRan = "", false, nil
+	if n.IsHTMLDoc() && e.vetted(o, sink, what) {
+		if t, ok := trustedOf(v); ok && t.kind == trustedHTML {
+			return t.s
+		}
+		return v.String()
+	}
+	return e.trustIn(o, trustedHTML, v, sink, what)
+}
 
 // vetted has o's default policy say how what's given to sink is parsed, if
 // it does that: the markup itself is let by then, and what's to be refused
 // in it is kept for markup.
 func (e *scriptEnv) vetted(o *scriptEnv, sink, what string) bool {
-	e.ttConf = ""
-	if _, ok := assertFunction(o.ttOptions); !ok || !htmlSinks[sink] || !o.wantsTrusted() {
+	e.ttConf, e.ttRun, e.ttRan = "", false, nil
+	if _, ok := assertFunction(o.ttOptions); !ok || !o.wantsTrusted() {
 		return false
 	}
 	f, ok := assertFunction(e.ttNative)
@@ -105,8 +108,20 @@ func (e *scriptEnv) vetted(o *scriptEnv, sink, what string) bool {
 	if err != nil {
 		panic(err)
 	}
-	e.ttConf = v.String()
+	run := ""
+	run, e.ttConf, _ = strings.Cut(v.String(), "\t")
+	e.ttRun = run == "run"
 	return true
+}
+
+// runPlaced runs the scripts of what markup last made, now it's in, if a
+// policy said they're to.
+func (e *scriptEnv) runPlaced() {
+	ran := e.ttRan
+	e.ttRan = nil
+	for _, n := range ran {
+		e.inserted(n)
+	}
 }
 
 // optionOps gives host what a script of ours asks of a page's policy on
@@ -421,8 +436,11 @@ func (e *scriptEnv) trustOp(host *js.Object) {
 	// script is given.
 	host.SetOperation("trustedText", 4, func(c js.Call) js.Value {
 		kind, v := c.Arg(0).String(), c.Arg(1)
-		if e.vetted(e, c.Arg(2).String(), c.Arg(3).String()) {
-			return js.Str(v.String())
+		if n := e.nodeOf(c.Arg(4)); n != nil {
+			if n.IsHTMLDoc() && e.vetted(e, c.Arg(2).String(), c.Arg(3).String()) {
+				return js.Str(v.String())
+			}
+			e.ttConf, e.ttRun, e.ttRan = "", true, nil // (a fragment's scripts run, but by a policy)
 		}
 		if t, ok := trustedOf(v); ok && t.kind == kind {
 			return js.Str(t.s)

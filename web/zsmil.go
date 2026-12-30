@@ -353,6 +353,9 @@ func (z *Zero) smilApply(d *zeroDoc) {
 			}
 			name := strings.TrimSpace(o.el.n.Attr("attributeName"))
 			if i := strings.IndexByte(name, ':'); i >= 0 && name[i+1:] == "href" {
+				if name != "xlink:href" || t.HasAttr("href") {
+					continue // (no attribute it has, or not the one it goes by)
+				}
 				name = "href"
 			}
 			if name == "" || strings.HasPrefix(name, "on") {

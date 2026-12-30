@@ -76,7 +76,7 @@ func (e *scriptEnv) streamPlace(n *dom.Node, where string) (into, ref, ctx *dom.
 		}
 	}
 	if into.IsScript() {
-		return nil, nil, nil, "NotSupportedError", "Cannot stream into a script element"
+		return into, ref, ctx, "NotSupportedError", "Cannot stream into a script element"
 	}
 	return into, ref, ctx, "", ""
 }
@@ -92,8 +92,7 @@ func (e *scriptEnv) streamHTML(n *dom.Node, where, conf string, run bool) *htmlS
 	h.live = h.doc == o.d.dom
 	opt := dom.FragmentOptions{Scripting: h.live && !o.z.ownScriptsOff.Load(), Made: h.made}
 	if conf != "" {
-		c := parseSanitizeConfig(conf)
-		opt.Keep = func(n *dom.Node) (bool, bool) { return o.keeps(n, c) }
+		opt.Keep = o.keeping(conf)
 	}
 	switch where {
 	case "set":
@@ -256,6 +255,7 @@ func (h *htmlStream) script(n *dom.Node) {
 		return // (it's been moved to another document: it runs in neither)
 	}
 	n.Started = false
+	e.trustsScript(n, n.ChildText())
 	src := strings.TrimSpace(scriptSrc(n))
 	switch k := scriptKind(n); {
 	case k == scriptNone:
@@ -323,6 +323,21 @@ func (e *scriptEnv) streamOps(host *js.Object) {
 		}
 		_, _, _, name, err := e.streamPlace(n, c.Arg(1).String())
 		return js.Str(cmp.Or(strings.TrimSpace(name+"\t"+err), ""))
+	})
+	// htmlCheck(node, where) is that for markup given whole.
+	host.SetOperation("htmlCheck", 2, func(c js.Call) js.Value {
+		n, where := e.nodeOf(c.Arg(0)), c.Arg(1).String()
+		if n == nil || n.Parent == nil && (where == "before" || where == "after" || where == "replace") {
+			return js.Str("") // (nothing's done)
+		}
+		switch _, _, _, name, err := e.streamPlace(n, where); {
+		case name != "HierarchyRequestError":
+			return js.Str("")
+		case strings.HasPrefix(err, "Cannot stream"):
+			return js.Str(name + "\tInvalid parent for HTML insertion")
+		default:
+			return js.Str(name + "\t" + err)
+		}
 	})
 	// htmlStream(node, where, sanitizer's configuration, run scripts): what
 	// it's written to: {write, close, abort}.

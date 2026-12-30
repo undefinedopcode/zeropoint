@@ -215,12 +215,20 @@ func scriptNavigates(n *dom.Node, a sanitizeName, value string) bool {
 		case "a":
 			return href && javascriptURL(value)
 		case "animate", "animateTransform", "set":
-			return plain && strings.EqualFold(a.name, "attributeName") && (value == "href" || value == "xlink:href")
+			return plain && strings.EqualFold(a.name, "attributeName") && hrefName(value)
 		}
 	case "math":
 		return href && javascriptURL(value)
 	}
 	return false
+}
+
+// hrefName says whether s names an href, by whatever prefix.
+func hrefName(s string) bool {
+	if i := strings.IndexByte(s, ':'); i >= 0 {
+		s = s[i+1:]
+	}
+	return s == "href"
 }
 
 // javascriptURL says whether a browser would parse s as a javascript:
@@ -236,37 +244,27 @@ func javascriptURL(s string) bool {
 // for none) refuses. Its scripts don't run unless run.
 func (e *scriptEnv) htmlInto(n *dom.Node, where, markup, conf string, run bool) {
 	d := e.docOf(n)
-	at, ctx := n, n
-	switch where {
-	case "before", "after", "replace":
-		if at = n.Parent; at == nil {
-			return
-		}
-		ctx = at
+	at, _, ctx, name, _ := e.streamPlace(n, where)
+	if name != "" && name != "NotSupportedError" {
+		return
 	}
 	root := ctx
-	if h := ctx.Host(); ctx.Type == dom.FragmentNode && h != nil {
-		ctx = h
+	if n.IsShadowRoot() || at.IsShadowRoot() {
+		root = at
 	}
-	if ctx.Type != dom.ElementNode {
-		ctx = nil
-	}
-	f := d.ParseFragment(ctx, markup, root)
-	var plain map[*dom.Node]bool
+	var f *dom.Node
 	if conf != "" {
-		c := parseSanitizeConfig(conf)
-		e.sanitize(f, c)
-		plain = c.plain
+		f = d.SanitizedFragment(asElement(ctx), markup, root, e.keeping(conf))
+	} else {
+		f = d.ParseFragment(asElement(ctx), markup, root)
+		d.Declarative(f, nil)
 	}
-	d.Declarative(f, plain)
 	if !e.inTemplate(n) && !n.Is(atom.Template) {
 		e.imgStart(f)
 	}
 	if run {
 		f.Unstart()
-	}
-	if at.Is(atom.Template) && at.Namespace == "" {
-		at = e.templateContent(at)
+		e.envOf(n).trustWritten([]*dom.Node{f})
 	}
 	var kids []*dom.Node
 	for k := f.FirstChild; k != nil; k = k.Next {
@@ -301,6 +299,12 @@ func (e *scriptEnv) htmlInto(n *dom.Node, where, markup, conf string, run bool) 
 			e.upgradeAll(k)
 		}
 	}
+}
+
+// keeping is what conf has go in as it's parsed.
+func (e *scriptEnv) keeping(conf string) func(*dom.Node) (keep, unwrap bool) {
+	c := parseSanitizeConfig(conf)
+	return func(n *dom.Node) (bool, bool) { return e.keeps(n, c) }
 }
 
 // sanitizeDoc attaches the declarative shadow roots of a document just

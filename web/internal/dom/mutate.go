@@ -120,6 +120,9 @@ func (d *Document) ParseFragment(ctx *Node, s string, root *Node) *Node {
 		}
 		hctx = &html.Node{Type: html.ElementNode, Data: ctx.Tag, DataAtom: ctx.Atom, Namespace: ns}
 	}
+	if d.Quirks && strings.Contains(LowerASCII(s), "<table") {
+		return d.SanitizedFragment(ctx, s, root, nil) // (a table in a <p> stays there)
+	}
 	f := d.NewFragment()
 	nodes, err := html.ParseFragment(bytes.NewReader(markPIs([]byte(s))), hctx)
 	if err != nil {
@@ -128,6 +131,24 @@ func (d *Document) ParseFragment(ctx *Node, s string, root *Node) *Node {
 	for _, h := range nodes {
 		f.appendRaw(d.convert(h))
 	}
+	d.fragmentParsed(f, ctx, root)
+	return f
+}
+
+// XMLFragment is ParseFragment in an XML document: an error where s isn't
+// well-formed.
+func (d *Document) XMLFragment(ctx *Node, s string, root *Node) (*Node, error) {
+	f, err := d.parseXMLFragment(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	d.fragmentParsed(f, ctx, root)
+	return f, nil
+}
+
+// fragmentParsed settles what's been parsed into f, for root (or ctx): the
+// custom elements' registry, and scripts that aren't to run.
+func (d *Document) fragmentParsed(f, ctx, root *Node) {
 	if root == nil {
 		root = ctx
 	}
@@ -153,16 +174,15 @@ func (d *Document) ParseFragment(ctx *Node, s string, root *Node) *Node {
 		}
 		return true
 	})
-	return f
 }
 
 // Unstart clears "already started" on the scripts in n's subtree, for
 // fragments whose scripts do run (createContextualFragment,
-// document.write).
+// *HTMLUnsafe's runScripts).
 func (n *Node) Unstart() {
 	n.walkAll(func(x *Node) bool {
 		if x.Type == ElementNode && x.Tag == "script" {
-			x.Started = false
+			x.Started, x.ForceAsync = false, true
 		}
 		return true
 	})

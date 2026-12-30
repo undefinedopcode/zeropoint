@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"golang.org/x/net/html/atom"
+
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/wurl"
@@ -177,6 +179,13 @@ func (e *scriptEnv) setupNet() {
 		out.Set("buf", vm.NewArrayBuffer(data).Value())
 		return out.Value()
 	})
+	// xmlOf(node) is it as XML.
+	host.SetOperation("xmlOf", 1, func(c js.Call) js.Value {
+		if n := e.nodeOf(c.Arg(0)); n != nil {
+			return js.Str(n.SerializeXML(true))
+		}
+		return js.Str("") // (an attribute)
+	})
 	// contextFragment(el, html) is createContextualFragment's: html parsed
 	// in the context of el, its scripts to run when they're inserted
 	// (unlike innerHTML's).
@@ -185,8 +194,28 @@ func (e *scriptEnv) setupNet() {
 		if n == nil {
 			return js.Null
 		}
-		f := e.markup(n, n, c.Arg(1).String())
-		f.Unstart()
+		run := e.ttRun
+		e.ttRun = false
+		f := e.markup(n, n, c.Arg(1).String(), "execute 'createContextualFragment' on 'Range'")
+		for k := f.FirstChild; k != nil; {
+			// (as XML there may be these: what's in them is what's meant)
+			if k.Is(atom.Html) || k.Is(atom.Head) || k.Is(atom.Body) {
+				in, next := k.FirstChild, k.Next
+				for x := in; x != nil; x = k.FirstChild {
+					f.InsertBefore(x, k)
+				}
+				f.RemoveChild(k)
+				if k = in; in == nil {
+					k = next
+				}
+				continue
+			}
+			k = k.Next
+		}
+		if run {
+			f.Unstart()
+			e.trustWritten([]*dom.Node{f})
+		}
 		e.upgradeAll(f)
 		return e.wrap(f)
 	})

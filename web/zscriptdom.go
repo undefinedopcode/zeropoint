@@ -1521,41 +1521,32 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 	// Markup.
 	e.acc(el, "innerHTML", func(n *dom.Node) any {
 		if n.Is(atom.Template) {
-			return e.templateContent(n).HTML(false)
+			return markupOf(e.templateContent(n), false)
 		}
-		return n.HTML(false)
+		return markupOf(n, false)
 	}, func(n *dom.Node, v js.Value) {
-		f := e.markup(n, n, e.trustIn(e.envOf(n), trustedHTML, orEmpty(v), "Element innerHTML", "set the 'innerHTML' property on 'Element'"))
+		const what = "set the 'innerHTML' property on 'Element'"
+		f := e.markup(n, n, e.trustMarkup(n, orEmpty(v), "Element innerHTML", what), what)
 		if n.Is(atom.Template) {
 			n = e.templateContent(n) // a template's markup is its content's
 		}
 		n.RemoveChildren()
-		n.InsertBefore(f, nil) // scripts in it don't run
+		n.InsertBefore(f, nil) // scripts in it don't run (but by a policy)
+		e.runPlaced()
 		e.scriptGiven(n)
 	})
-	// setHTMLUnsafe(html): innerHTML's setter, as a method (its scripts
-	// don't run either).
-	e.method(el, "setHTMLUnsafe", func(n *dom.Node, c js.Call) any {
-		d := e.docOf(n)
-		f := e.markup(n, n, e.trustIn(e.envOf(n), trustedHTML, c.Arg(0), "Element setHTMLUnsafe", "execute 'setHTMLUnsafe' on 'Element'"))
-		d.Declarative(f, nil) // (its <template shadowrootmode>s attach)
-		if n.Is(atom.Template) {
-			n = e.templateContent(n)
-		}
-		n.RemoveChildren()
-		n.InsertBefore(f, nil)
-		return js.Undefined
-	})
-	e.acc(el, "outerHTML", func(n *dom.Node) any { return n.HTML(true) }, func(n *dom.Node, v js.Value) {
-		s := e.trustIn(e.envOf(n), trustedHTML, orEmpty(v), "Element outerHTML", "set the 'outerHTML' property on 'Element'")
+	e.acc(el, "outerHTML", func(n *dom.Node) any { return markupOf(n, true) }, func(n *dom.Node, v js.Value) {
+		const what = "set the 'outerHTML' property on 'Element'"
+		s := e.trustMarkup(n, orEmpty(v), "Element outerHTML", what)
 		if p := n.Parent; p != nil {
 			if p.Type == dom.DocumentNode {
-				panic(e.domErr("NoModificationAllowedError", "Failed to set the 'outerHTML' property on 'Element': This element's parent is of type '#document', which is not an element node."))
+				panic(e.domErr("NoModificationAllowedError", "Failed to set the 'outerHTML' property on 'Element': This element's parent is a Document, which may not be modified."))
 			}
-			f := e.markup(n, p, s)
+			f := e.markup(n, p, s, what)
 			next := n.Next
 			p.RemoveChild(n)
 			p.InsertBefore(f, next)
+			e.runPlaced()
 		}
 	})
 	// lines is text as a fragment, its line breaks as <br>s.
@@ -1597,7 +1588,7 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 		p.InsertBefore(f, next)
 	})
 	adjacent := func(n *dom.Node, where string, add *dom.Node) {
-		switch strings.ToLower(where) {
+		switch where {
 		case "beforebegin":
 			if n.Parent != nil {
 				e.insert(n.Parent, add, n)
@@ -1610,27 +1601,36 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 			if n.Parent != nil {
 				e.insert(n.Parent, add, n.Next)
 			}
-		default:
-			panic(e.domErr("SyntaxError", "'"+where+"' is not a valid position"))
 		}
 	}
-	e.method(el, "insertAdjacentHTML", func(n *dom.Node, c js.Call) any {
-		ctx := n
-		s := e.trustIn(e.envOf(n), trustedHTML, c.Arg(1), "Element insertAdjacentHTML", "execute 'insertAdjacentHTML' on 'Element'")
-		if w := strings.ToLower(c.Arg(0).String()); (w == "beforebegin" || w == "afterend") && n.Parent != nil {
-			ctx = n.Parent
+	// place reads the first argument of insertAdjacentHTML and its like.
+	place := func(c js.Call, method string) string {
+		where := dom.LowerASCII(c.Arg(0).String())
+		switch where {
+		case "beforebegin", "afterbegin", "beforeend", "afterend":
+			return where
 		}
-		f := e.markup(n, ctx, s)
-		before := map[*dom.Node]bool{}
-		f.Walk(func(x *dom.Node) bool { before[x] = true; return true })
+		panic(e.domErr("SyntaxError", "Failed to execute '"+method+"' on 'Element': The value provided ('"+c.Arg(0).String()+"') is not one of 'beforeBegin', 'afterBegin', 'beforeEnd', or 'afterEnd'."))
+	}
+	e.method(el, "insertAdjacentHTML", func(n *dom.Node, c js.Call) any {
+		const what = "execute 'insertAdjacentHTML' on 'Element'"
+		ctx, s := n, e.trustMarkup(n, c.Arg(1), "Element insertAdjacentHTML", what)
+		where := place(c, "insertAdjacentHTML")
+		if where == "beforebegin" || where == "afterend" {
+			if ctx = n.Parent; ctx == nil || ctx.Type == dom.DocumentNode {
+				panic(e.domErr("NoModificationAllowedError", "Failed to "+what+": The element has no parent."))
+			}
+		}
+		f := e.markup(n, ctx, s, what)
 		// Scripts from markup don't run: mark them as having run.
 		f.Walk(func(x *dom.Node) bool {
-			if x.IsScript() {
+			if x.IsScript() && x.Started {
 				e.ran[x] = true
 			}
 			return true
 		})
-		adjacent(n, c.Arg(0).String(), f)
+		adjacent(n, where, f)
+		e.ttRan = nil // (they've been told of)
 		return js.Undefined
 	})
 	e.method(el, "insertAdjacentElement", func(n *dom.Node, c js.Call) any {
@@ -1638,11 +1638,15 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 		if k.Type != dom.ElementNode {
 			panic(e.vm.TypeError("Failed to execute 'insertAdjacentElement' on 'Element': parameter 2 is not of type 'Element'."))
 		}
-		adjacent(n, c.Arg(0).String(), k)
+		where := place(c, "insertAdjacentElement")
+		if n.Parent == nil && (where == "beforebegin" || where == "afterend") {
+			return nil
+		}
+		adjacent(n, where, k)
 		return k
 	})
 	e.method(el, "insertAdjacentText", func(n *dom.Node, c js.Call) any {
-		adjacent(n, c.Arg(0).String(), e.docOf(n).NewText(c.Arg(1).String()))
+		adjacent(n, place(c, "insertAdjacentText"), e.docOf(n).NewText(c.Arg(1).String()))
 		return js.Undefined
 	})
 	// Selectors.

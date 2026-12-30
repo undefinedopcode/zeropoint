@@ -234,54 +234,13 @@
   });
 
   // ------------------------------------------------- XMLSerializer --
-  // A node as XML (DOM Parsing's algorithm, without its well-formedness
-  // checks): HTML elements lowercase, in their namespace, void ones
-  // closed; a namespace declared where it changes.
-  var HTMLNS = "http://www.w3.org/1999/xhtml";
-  var voids = /^(area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr|basefont|bgsound|frame|keygen|param)$/;
-  function xmlEsc(s, attr) {
-    s = String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-    return attr ? s.replace(/"/g, "&quot;").replace(/\t/g, "&#x9;").replace(/\n/g, "&#xA;").replace(/\r/g, "&#xD;") : s;
-  }
-  function xmlOf(n, ns, out) {
-    switch (n.nodeType) {
-      case 1: {
-        var nns = n.namespaceURI || null, html = nns === HTMLNS;
-        var tag = html ? n.localName : n.tagName;
-        out.push("<" + tag);
-        var declared = false, attrs = n.attributes || [];
-        for (var i = 0; i < attrs.length; i++) if (attrs[i].name === "xmlns") declared = true;
-        if (nns !== ns && !declared) out.push(' xmlns="' + xmlEsc(nns || "", true) + '"');
-        if (html && host.ceNull(n)) out.push(' customelementregistry=""');
-        for (var j = 0; j < attrs.length; j++) out.push(" " + attrs[j].name + '="' + xmlEsc(attrs[j].value, true) + '"');
-        var kids = n.localName === "template" && html && n.content ? n.content.childNodes : n.childNodes;
-        if (!kids.length && (!html || voids.test(tag))) { out.push(html ? " />" : "/>"); return; }
-        out.push(">");
-        if (!(html && voids.test(tag))) for (var k = 0; k < kids.length; k++) xmlOf(kids[k], nns, out);
-        out.push("</" + tag + ">");
-        return;
-      }
-      case 3: out.push(xmlEsc(n.data)); return;
-      case 4: out.push("<![CDATA[" + n.data + "]]>"); return;
-      case 7: out.push("<?" + n.target + " " + n.data + "?>"); return;
-      case 8: out.push("<!--" + n.data + "-->"); return;
-      case 10:
-        out.push("<!DOCTYPE " + n.name + (n.publicId ? ' PUBLIC "' + n.publicId + '"' : n.systemId ? " SYSTEM" : "") +
-          (n.systemId ? ' "' + n.systemId + '"' : "") + ">");
-        return;
-      case 9: case 11:
-        for (var c = n.firstChild; c; c = c.nextSibling) xmlOf(c, ns, out);
-        return;
-    }
-  }
+  // (dom.SerializeXML does it.)
   function XMLSerializer() {
     if (!(this instanceof XMLSerializer)) throw new TypeError("Failed to construct 'XMLSerializer': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
   }
   XMLSerializer.prototype.serializeToString = function (node) {
     if (!node || typeof node.nodeType !== "number") throw new TypeError("Failed to execute 'serializeToString' on 'XMLSerializer': parameter 1 is not of type 'Node'.");
-    var out = [];
-    xmlOf(node, null, out);
-    return out.join("");
+    return host.xmlOf(node);
   };
   def(g, "XMLSerializer", XMLSerializer);
 
@@ -8066,9 +8025,18 @@
       if (!wasAlreadyErroring) wsStartErroring(s, reason);
       return d.promise;
     }
+    // cannot is what's wrong with doing that to a stream in its state (what
+    // isn't said of the method: a binding's name goes before what it says as
+    // it's made).
+    function cannot(what, state) {
+      var e = new TypeError("");
+      Object.defineProperty(e, "message", { value: "Cannot " + what + " a " + state + " writable stream", writable: true, configurable: true });
+      return e;
+    }
+    var released = "This writable stream writer has been released and cannot be ";
     function wsClose(s) {
       var state = s.state;
-      if (state === "closed" || state === "errored") return rejectedWith(new TypeError("The stream is closed or errored: it can't be closed."));
+      if (state === "closed" || state === "errored") return rejectedWith(cannot("close", state.toUpperCase()));
       var d = newPromise();
       s.closeRequest = d;
       var w = s.writer;
@@ -8159,7 +8127,7 @@
       return d;
     }
     function setUpWriter(w, s) {
-      if (wsLocked(s)) throw new TypeError("The stream is locked to a writer.");
+      if (wsLocked(s)) throw new TypeError("Cannot create writer when WritableStream is locked");
       w.stream = s;
       s.writer = w;
       var state = s.state;
@@ -8197,7 +8165,8 @@
       return wcDesiredSize(s.controller);
     }
     function writerRelease(w) {
-      var s = w.stream, e = new TypeError("The writer was released.");
+      var s = w.stream, e = new TypeError("");
+      Object.defineProperty(e, "message", { value: released + "used to monitor the stream's state", writable: true, configurable: true });
       writerEnsureReadyPromiseRejected(w, e);
       writerEnsureClosedPromiseRejected(w, e);
       s.writer = undefined;
@@ -8206,10 +8175,10 @@
     function writerWrite(w, chunk) {
       var s = w.stream, c = s.controller;
       var size = wcGetChunkSize(c, chunk);
-      if (s !== w.stream) return rejectedWith(new TypeError("The writer was released."));
+      if (s !== w.stream) return rejectedWith(new TypeError(released + "written to"));
       var state = s.state;
       if (state === "errored") return rejectedWith(s.storedError);
-      if (wsCloseQueuedOrInFlight(s) || state === "closed") return rejectedWith(new TypeError("The stream is closing or closed: it can't be written to."));
+      if (wsCloseQueuedOrInFlight(s) || state === "closed") return rejectedWith(cannot("write to", state === "closed" ? "CLOSED" : "closing"));
       if (state === "erroring") return rejectedWith(s.storedError);
       var p = wsAddWriteRequest(s);
       wcWrite(c, chunk, size);
@@ -8324,14 +8293,14 @@
       abort(reason = undefined) {
         var s = rec(this, "ws");
         if (!s) return rejectedWith(new TypeError("Illegal invocation"));
-        if (wsLocked(s)) return rejectedWith(new TypeError("Cannot abort a stream that's locked to a writer."));
+        if (wsLocked(s)) return rejectedWith(new TypeError("Cannot abort a locked stream"));
         return wsAbort(s, reason);
       }
       close() {
         var s = rec(this, "ws");
         if (!s) return rejectedWith(new TypeError("Illegal invocation"));
-        if (wsLocked(s)) return rejectedWith(new TypeError("Cannot close a stream that's locked to a writer."));
-        if (wsCloseQueuedOrInFlight(s)) return rejectedWith(new TypeError("The stream is already closing."));
+        if (wsLocked(s)) return rejectedWith(new TypeError("Cannot close a locked stream"));
+        if (wsCloseQueuedOrInFlight(s)) return rejectedWith(new TypeError("Cannot close a writable stream that has already been requested to be closed"));
         return wsClose(s);
       }
       getWriter() { return acquireWriter(need(this, "ws", "WritableStream")).obj; }
@@ -8350,7 +8319,7 @@
       }
       get desiredSize() {
         var w = need(this, "wsdw", "WritableStreamDefaultWriter");
-        if (w.stream === undefined) throw new TypeError("The writer was released.");
+        if (w.stream === undefined) throw new TypeError("Failed to read the 'desiredSize' property from 'WritableStreamDefaultWriter': " + released + "used to get the desiredSize");
         return writerDesiredSize(w);
       }
       get ready() {
@@ -8360,15 +8329,15 @@
       abort(reason = undefined) {
         var w = rec(this, "wsdw");
         if (!w) return rejectedWith(new TypeError("Illegal invocation"));
-        if (w.stream === undefined) return rejectedWith(new TypeError("The writer was released."));
+        if (w.stream === undefined) return rejectedWith(new TypeError(released + "aborted"));
         return wsAbort(w.stream, reason);
       }
       close() {
         var w = rec(this, "wsdw");
         if (!w) return rejectedWith(new TypeError("Illegal invocation"));
         var s = w.stream;
-        if (s === undefined) return rejectedWith(new TypeError("The writer was released."));
-        if (wsCloseQueuedOrInFlight(s)) return rejectedWith(new TypeError("The stream is already closing."));
+        if (s === undefined) return rejectedWith(new TypeError(released + "closed"));
+        if (wsCloseQueuedOrInFlight(s)) return rejectedWith(new TypeError("Cannot close a writable stream that has already been requested to be closed"));
         return wsClose(s);
       }
       releaseLock() {
@@ -8379,7 +8348,7 @@
       write(chunk = undefined) {
         var w = rec(this, "wsdw");
         if (!w) return rejectedWith(new TypeError("Illegal invocation"));
-        if (w.stream === undefined) return rejectedWith(new TypeError("The writer was released."));
+        if (w.stream === undefined) return rejectedWith(new TypeError(released + "written to"));
         return writerWrite(w, chunk);
       }
     }
@@ -10188,10 +10157,10 @@
     setBounds(this, p, i, p, i + 1);
   });
   method("createContextualFragment", 1, function (html) {
-    html = host.trustedText("TrustedHTML", html, "Range createContextualFragment", "execute 'createContextualFragment' on 'Range'");
+    html = host.trustedText("TrustedHTML", html, "Range createContextualFragment", "execute 'createContextualFragment' on 'Range'", bound(this, 0));
     var sc = bound(this, 0), el = sc.nodeType === 1 ? sc : sc.parentElement;
     var doc = docOf(sc);
-    if (!el || el.localName === "html" && el.namespaceURI === "http://www.w3.org/1999/xhtml") el = doc.createElement("body");
+    if (!el || el.localName === "html" && el.namespaceURI === "http://www.w3.org/1999/xhtml") el = doc.createElementNS("http://www.w3.org/1999/xhtml", "body");
     return host.contextFragment(el, html);
   });
   method("toString", 0, function () {

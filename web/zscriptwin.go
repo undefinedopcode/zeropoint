@@ -2331,16 +2331,33 @@ func (e *scriptEnv) imgStart(n *dom.Node) {
 }
 
 // markup is s parsed for a script to put in or by n, in the context of
-// ctx.
-func (e *scriptEnv) markup(n, ctx *dom.Node, s string) *dom.Node {
+// ctx: as XML where they're in an XML document, which it may not be (what
+// says who's asking).
+func (e *scriptEnv) markup(n, ctx *dom.Node, s, what string) *dom.Node {
 	root := ctx
 	if n.IsShadowRoot() {
 		root = n
 	}
-	f := e.docOf(n).ParseFragment(ctx, s, root)
-	if c := e.ttConf; c != "" {
+	var f *dom.Node
+	switch d, conf := e.docOf(n), e.ttConf; {
+	case d.IsXML && what != "":
+		var err error
+		if f, err = d.XMLFragment(ctx, s, root); err != nil {
+			panic(e.domErr("SyntaxError", "Failed to "+what+": The provided markup is invalid XML, and therefore cannot be inserted into an XML document."))
+		}
+	case conf != "":
 		e.ttConf = ""
-		e.sanitize(f, parseSanitizeConfig(c))
+		f = d.SanitizedFragment(asElement(ctx), s, root, e.keeping(conf))
+	default:
+		f = d.ParseFragment(ctx, s, root)
+	}
+	if e.ttRun {
+		e.ttRun = false
+		f.Unstart()
+		e.envOf(n).trustWritten([]*dom.Node{f})
+		for k := f.FirstChild; k != nil; k = k.Next {
+			e.ttRan = append(e.ttRan, k)
+		}
 	}
 	if o := e.envOf(n); o.docOf(n) == o.d.dom && !n.Is(atom.Template) && !o.inTemplate(n) {
 		o.imgStart(f)
@@ -2355,6 +2372,22 @@ func (e *scriptEnv) markup(n, ctx *dom.Node, s string) *dom.Node {
 		})
 	}
 	return f
+}
+
+// asElement is ctx if it's an element, else nil (a <body>).
+func asElement(ctx *dom.Node) *dom.Node {
+	if ctx != nil && ctx.Type != dom.ElementNode {
+		return nil
+	}
+	return ctx
+}
+
+// markupOf is n's markup, as its document has it: itself, or what it holds.
+func markupOf(n *dom.Node, outer bool) string {
+	if n.IsHTMLDoc() {
+		return n.HTML(outer)
+	}
+	return n.SerializeXML(outer)
 }
 
 // imgArrived says whether an <img>'s image has come (or couldn't).

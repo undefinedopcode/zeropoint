@@ -918,6 +918,9 @@ func (e *scriptEnv) setupShadow(el *js.Object) {
 		if n.Is(atom.Template) {
 			n = e.templateContent(n)
 		}
+		if !n.IsHTMLDoc() {
+			return n.SerializeXML(false)
+		}
 		return n.ShadowHTML(ser, roots)
 	}
 	e.method(el, "getHTML", getHTML)
@@ -946,22 +949,14 @@ func (e *scriptEnv) setupShadow(el *js.Object) {
 		}
 		return nil
 	}, nil)
-	e.acc(sr, "innerHTML", func(n *dom.Node) any { return n.HTML(false) }, func(n *dom.Node, v js.Value) {
-		f := e.markup(n, n.Host(), e.trustIn(e.envOf(n), trustedHTML, orEmpty(v), "ShadowRoot innerHTML", "set the 'innerHTML' property on 'ShadowRoot'"))
+	e.acc(sr, "innerHTML", func(n *dom.Node) any { return markupOf(n, false) }, func(n *dom.Node, v js.Value) {
+		const what = "set the 'innerHTML' property on 'ShadowRoot'"
+		f := e.markup(n, n.Host(), e.trustMarkup(n, orEmpty(v), "ShadowRoot innerHTML", what), what)
 		for n.FirstChild != nil {
 			n.RemoveChild(n.FirstChild)
 		}
 		n.InsertBefore(f, nil)
-	})
-	e.method(sr, "setHTMLUnsafe", func(n *dom.Node, c js.Call) any {
-		d := e.docOf(n)
-		f := e.markup(n, n.Host(), e.trustIn(e.envOf(n), trustedHTML, c.Arg(0), "ShadowRoot setHTMLUnsafe", "execute 'setHTMLUnsafe' on 'ShadowRoot'"))
-		d.Declarative(f, nil)
-		for n.FirstChild != nil {
-			n.RemoveChild(n.FirstChild)
-		}
-		n.InsertBefore(f, nil)
-		return js.Undefined
+		e.runPlaced()
 	})
 	e.method(sr, "getElementById", func(n *dom.Node, c js.Call) any {
 		id := c.Arg(0).String()

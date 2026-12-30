@@ -95,6 +95,8 @@ type scriptEnv struct {
 	ttPolicies             js.Value               // gives a policy's name and functions, for script of ours
 	ttNative               js.Value               // asks ttOptions about a sink that takes no options
 	ttConf                 string                 // what it said to refuse in the markup about to be parsed
+	ttRun                  bool                   // and whether its scripts run
+	ttRan                  []*dom.Node            // what's of that, to be told of once it's in (runPlaced)
 	ttPass                 *string                // markup execCommand has had checked
 	trustedText            map[*dom.Node]string   // what <script>s were given through sinks, where that's asked for
 	attrs                  map[attrKey]*js.Object // Attr objects, one per element's attribute

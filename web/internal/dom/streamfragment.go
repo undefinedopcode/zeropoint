@@ -18,10 +18,14 @@ type FragmentStream struct {
 	into *Node // what it goes in
 	ref  *Node // and before what there; nil: at its end
 	o    FragmentOptions
-	// gone are elements the sanitizer refused, and what's in them; open
+	// gone are elements the sanitizer refused; open
 	// those it unwrapped (and the root), in the parser's nodes.
 	gone, open map[*Node]bool
-	lost       bool
+	// before is what an unwrapped one was to go before, if not at its
+	// parent's end: what's in it does.
+	before map[*Node]*Node
+	seen   map[*Node]bool // those the sanitizer's been asked about
+	lost   bool
 }
 
 // FragmentOptions are how a FragmentStream goes about it.
@@ -31,6 +35,8 @@ type FragmentOptions struct {
 	// attributes off it), and if not whether what's in it still is. (nil:
 	// all is.)
 	Keep func(n *Node) (keep, unwrap bool)
+	// Plain has <template shadowrootmode>s stay templates.
+	Plain bool
 	// Made is told of each element once it's in, before what's in it.
 	Made func(n *Node)
 }
@@ -38,7 +44,7 @@ type FragmentOptions struct {
 // StreamFragment is a stream into into, before ref (nil: at its end),
 // parsed as if in ctx.
 func StreamFragment(ctx, into, ref *Node, o FragmentOptions) *FragmentStream {
-	f := &FragmentStream{m: newMaker(), into: into, ref: ref, o: o, gone: map[*Node]bool{}, open: map[*Node]bool{}}
+	f := &FragmentStream{m: newMaker(), into: into, ref: ref, o: o, gone: map[*Node]bool{}, open: map[*Node]bool{}, seen: map[*Node]bool{}}
 	c := htmlstream.Context{Tag: ctx.Tag, Namespace: ctx.Namespace, Quirks: into.doc != nil && into.doc.Quirks}
 	if c.Namespace != "svg" && c.Namespace != "math" {
 		c.Namespace = ""
@@ -112,45 +118,149 @@ func (f *FragmentStream) Aside(do func()) {
 // place is, unless what it's to be before has gone, and if the sanitizer
 // has it.
 func (f *FragmentStream) goes(parent, ref, n *Node) (*Node, bool) {
-	b := f.b
+	inert := f.inert(parent)
+	if parent.doc == nil && !inert {
+		parent.doc = f.into.doc // (a clone, not put anywhere yet)
+	}
 	if parent == f.into && ref == nil {
 		if f.Lost() {
 			f.lost = true
-			f.drop(nil, n)
+			f.drop(n)
 			return nil, false
 		}
 		ref = f.ref
 	}
-	if f.gone[parent] || f.gone[n] {
-		f.drop(parent, n)
+	switch {
+	case parent.Type == DocumentNode && n.Type != CommentNode:
+		f.drop(n) // (a script's put the table it would go before there)
+		return nil, false
+	case f.gone[n]:
+		f.drop(n) // (it's been moved, and is no more wanted there)
+		return nil, false
+	case f.open[n]:
+		f.unwrap(parent, ref, n) // (so's what comes in it from now on)
 		return nil, false
 	}
-	if n.Type == TextNode || n.doc != nil || f.o.Keep == nil {
-		return ref, true
+	keep, unwrap := true, false
+	if n.Type != TextNode && f.o.Keep != nil && !f.seen[n] {
+		f.seen[n] = true
+		keep, unwrap = f.o.Keep(n)
 	}
-	keep, unwrap := f.o.Keep(n)
 	switch {
+	case keep && inert:
+		if !n.holds(parent) {
+			f.setAside(parent, ref, n)
+		}
 	case keep:
 		return ref, true
-	case unwrap:
+	case unwrap && !isTemplate(n):
 		n.doc = parent.doc
-		f.open[n] = true
-		b.roots[n] = parent
+		f.unwrap(parent, ref, n)
 	default:
-		f.drop(nil, n)
+		f.drop(n)
 	}
 	return nil, false
 }
 
-// drop has n, refused, be nowhere, or in parent, refused as well: the
-// parser still puts things in it.
-func (f *FragmentStream) drop(parent, n *Node) {
+// inert says whether n is in one refused, where nothing's made or loaded.
+func (f *FragmentStream) inert(n *Node) bool {
+	if len(f.gone) == 0 {
+		return false
+	}
+	for n != nil {
+		if f.gone[n] {
+			return true
+		}
+		if n.Parent == nil {
+			n = n.host
+		} else {
+			n = n.Parent
+		}
+	}
+	return false
+}
+
+// setAside puts n in parent, itself in one refused, before ref or at its
+// end, and does no more about it.
+func (f *FragmentStream) setAside(parent, ref, n *Node) {
+	switch {
+	case n.Parent == nil:
+	case n.doc != nil:
+		n.Parent.RemoveChild(n)
+	default:
+		n.Parent.unlink(n)
+	}
+	if isTemplate(n) && n.doc == nil {
+		n.doc = f.into.doc // (its contents are nowhere anyway)
+	}
+	prev := parent.LastChild
+	if ref != nil {
+		prev = ref.Prev
+	}
+	switch {
+	case n.Type == TextNode && prev != nil && prev.Type == TextNode:
+		prev.Data += n.Data
+	case ref != nil:
+		n.linkBefore(parent, ref)
+	default:
+		parent.appendRaw(n)
+	}
+}
+
+// drop has n, refused, be nowhere: the parser still puts things in it, and
+// may yet take them out to go elsewhere (so they're asked about too).
+func (f *FragmentStream) drop(n *Node) {
 	if n.Parent != nil {
 		n.Parent.RemoveChild(n)
 	}
 	n.doc = f.into.doc
 	f.gone[n] = true
-	if parent != nil && !n.holds(parent) {
-		parent.appendRaw(n)
+}
+
+// unwrap has what's put in n, which isn't itself, go in parent before ref.
+func (f *FragmentStream) unwrap(parent, ref, n *Node) {
+	f.open[n] = true
+	f.b.roots[n] = parent
+	delete(f.before, n)
+	if ref != nil && ref != f.ref {
+		if f.before == nil {
+			f.before = map[*Node]*Node{}
+		}
+		f.before[n] = ref
 	}
+	for k := n.FirstChild; k != nil; k = n.FirstChild {
+		n.RemoveChild(k) // (it was filled before it was put anywhere)
+		f.b.put(parent, ref, k)
+	}
+}
+
+// at is what's put at the end of unwrapped n goes before (nil: where it
+// goes is the end).
+func (f *FragmentStream) at(n *Node) *Node {
+	for ; n != nil; n = f.b.roots[n] {
+		if r := f.before[n]; r != nil && r.Parent == f.b.in(n) {
+			return r
+		}
+	}
+	return nil
+}
+
+// SanitizedFragment is ParseFragment with what keep refuses left out as
+// it's parsed (as FragmentOptions'), and shadow roots made where s has
+// them. keep nil: ParseFragment's, for documents in quirks mode.
+func (d *Document) SanitizedFragment(ctx *Node, s string, root *Node, keep func(*Node) (keep, unwrap bool)) *Node {
+	f := d.NewFragment()
+	if ctx == nil {
+		ctx = d.NewElement("body")
+	}
+	x := StreamFragment(ctx, f, nil, FragmentOptions{Scripting: true, Keep: keep, Plain: keep == nil})
+	for {
+		script, rest, err := x.Write(s, true)
+		if err != nil || script == nil && rest == "" {
+			break
+		}
+		s = rest
+	}
+	d.fragmentParsed(f, ctx, root)
+	return f
 }
