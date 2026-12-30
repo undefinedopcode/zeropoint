@@ -148,6 +148,9 @@ type HistoryEntry struct {
 	// itself when it's come back to (history.scrollRestoration's "manual").
 	ScrollX, ScrollY float32
 	OwnScroll        bool
+	// waiting: it's a history's restored, and hasn't been scrolled there yet
+	// (it's not come, or it failed to).
+	waiting bool
 	// Doc numbers the document the entry is of: entries a document's
 	// history.pushState and fragment navigations made share its number,
 	// and moving between them stays in the document.

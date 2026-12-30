@@ -7,6 +7,9 @@ package web
 // keepScroll notes in e, the current entry, where the page is scrolled
 // (z.mu held).
 func (z *Zero) keepScroll(e *HistoryEntry) {
+	if e.waiting {
+		return
+	}
 	e.ScrollX, e.ScrollY = z.viewX(), z.scrollY
 }
 
@@ -17,6 +20,8 @@ func (z *Zero) scrollKept() [2]float32 {
 	defer z.mu.Unlock()
 	if e, ok := z.hist.Current(); ok && e.OwnScroll {
 		return [2]float32{}
+	} else if ok && e.waiting {
+		return [2]float32{e.ScrollX, e.ScrollY}
 	}
 	return [2]float32{z.viewX(), z.scrollY}
 }

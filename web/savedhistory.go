@@ -23,15 +23,15 @@ const mostSaved = 50
 // SavedHistory is the pages Back and Forward go to, with the current one
 // (the at'th), for RestoreHistory: those that can be loaded again, without
 // their frames' own steps. It's empty (at 0) with nowhere been. It may be
-// called on any goroutine.
+// called on any goroutine if the engine has its own (ZeroOptions.Thread).
 func (z *Zero) SavedHistory() (pages []SavedPage, at int) {
+	if z.th == nil {
+		z.noteScroll()
+	}
 	z.mu.Lock()
 	defer z.mu.Unlock()
 	h := z.hist
 	h.trim()
-	if e, ok := h.Current(); ok && h.from == 0 {
-		z.keepScroll(e)
-	}
 	entries, cur := slices.Clone(h.entries), h.at
 	if n := h.next; n != nil { // (asked for, and not there yet)
 		if !n.replace || cur < 0 {
@@ -71,18 +71,13 @@ func (z *Zero) RestoreHistory(pages []SavedPage, at int) {
 	if at < 0 || at >= len(pages) {
 		return
 	}
-	pages = slices.Clone(pages)
-	z.navPost(func() { z.restoreHistory(pages, at) })
-}
-
-func (z *Zero) restoreHistory(pages []SavedPage, at int) {
 	p := pages[at]
 	u, err := url.Parse(p.URL)
 	if err != nil {
-		z.doLoad(p.URL)
+		z.Load(p.URL)
 		return
 	}
-	z.mu.Lock()
+	z.mu.Lock() // (there at once: it may be asked for before the page is)
 	h := z.hist
 	h.entries, h.next, h.from, h.was, h.left = nil, nil, 0, nil, nil
 	for _, p := range pages {
@@ -91,11 +86,27 @@ func (z *Zero) restoreHistory(pages []SavedPage, at int) {
 			Doc: h.docs, Key: navKey(), ID: navKey()})
 	}
 	h.at = at
+	h.entries[at].waiting = true
 	if h.joint != nil {
 		h.joint.restored(h, len(pages), at)
 	}
 	z.mu.Unlock()
-	z.navigate(u, "", false, navOpts{restore: [2]float32{p.X, p.Y}, restoreSet: true, user: true})
+	z.navPost(func() {
+		z.navigate(u, "", false, navOpts{restore: [2]float32{p.X, p.Y}, restoreSet: true, user: true})
+	})
+}
+
+// noteScroll notes in the page's entry where it's scrolled, as it's
+// drawn: SavedHistory is asked for on another goroutine.
+func (z *Zero) noteScroll() {
+	if z.host != nil || z.cur == nil || z.page == nil || z.restoreSet {
+		return
+	}
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	if e, ok := z.hist.Current(); ok && e.Doc == z.cur.histDoc {
+		z.keepScroll(e)
+	}
 }
 
 // passedBy says whether the browser's Back goes past h's i'th entry.

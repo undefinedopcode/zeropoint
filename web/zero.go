@@ -1615,6 +1615,11 @@ func (z *Zero) placeScroll(d *zeroDoc, h float32) {
 	case z.restoreSet:
 		if z.page.Height-h >= z.restoreAt[1] || !d.partial && !d.coming.Load() {
 			z.scrollY, z.restoreSet = z.restoreAt[1], false
+			z.mu.Lock()
+			if e, ok := z.hist.Current(); ok && e.Doc == d.histDoc {
+				e.waiting = false
+			}
+			z.mu.Unlock()
 			if x := z.restoreAt[0]; z.rightOrigin() {
 				z.fromRight = -x
 			} else {
@@ -1706,6 +1711,7 @@ func (z *Zero) Paint(p *zp.Painter) {
 // must be) and drawn into p.
 func (z *Zero) paint(p *zp.Painter) {
 	defer z.eventsPainted()
+	defer z.noteScroll()
 	if r := p.ReducedMotion(); r != z.reduced {
 		z.reduced = r // prefers-reduced-motion changed
 		z.need(dueLayout)

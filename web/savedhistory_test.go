@@ -111,3 +111,51 @@ func TestSavedHistoryMost(t *testing.T) {
 		}
 	}
 }
+
+// A page restored that can't be loaded yet keeps where it was scrolled,
+// and is there once it's reloaded.
+func TestSavedHistoryFails(t *testing.T) {
+	s := &site{pages: map[string]string{}}
+	z := unloaded(t, s)
+	l := []SavedPage{{URL: "https://e.com/a"}, {URL: "https://e.com/b", Y: 700}}
+	z.RestoreHistory(l, 1)
+	rest := func() {
+		for range 4 {
+			z.Settle(testText, 800, 600, 100*time.Millisecond)
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	rest()
+	if got, at := z.SavedHistory(); len(got) != 2 || at != 1 || got[1].Y != 700 {
+		t.Fatalf("%+v at %d", got, at)
+	}
+	s.pages["https://e.com/b"] = `<!doctype html><body style="margin:0"><div style="height:3000px">`
+	z.Reload()
+	rest()
+	if got := eval(t, z, `scrollY + " " + history.length`); got != "700 2" {
+		t.Error(got)
+	}
+	eval(t, z, `scrollTo(0, 90)`)
+	rest()
+	if got, _ := z.SavedHistory(); got[1].Y != 90 {
+		t.Errorf("%+v", got)
+	}
+}
+
+// The same of an engine with a goroutine of its own, asked meanwhile.
+func TestSavedHistoryThreaded(t *testing.T) {
+	long := `<!doctype html><title>Long</title><body style="margin:0"><div style="height:3000px"></div><script>setInterval(() => scrollBy(0, 1), 1)</script>`
+	w := openThreadWindow(t, &site{all: long})
+	w.z.RestoreHistory([]SavedPage{{URL: "https://e.com/1", Y: 100}, {URL: "https://e.com/2", Y: 1500}}, 1)
+	y := float32(1500)
+	w.until(t, 5*time.Second, "scrolled on", func() bool {
+		l, at := w.z.SavedHistory()
+		if len(l) != 2 || at != 1 || l[0].Y != 100 || l[1].Y < y {
+			t.Fatalf("%+v at %d, after %v", l, at, y)
+		}
+		y = l[1].Y
+		return y > 1520
+	})
+	w.z.Back()
+	w.until(t, 5*time.Second, "back", func() bool { l, at := w.z.SavedHistory(); return at == 0 && l[0].Y > 110 && l[1].Y >= y })
+}
