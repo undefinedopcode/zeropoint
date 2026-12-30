@@ -760,23 +760,12 @@ func formOwner(d *dom.Document, n *dom.Node) *dom.Node {
 		n.Is(atom.Output) || n.Is(atom.Object) || n.Is(atom.Img) || n.Is(atom.Label)) {
 		return nil
 	}
-	if id := n.Attr("form"); id != "" && !n.Is(atom.Img) && !n.Is(atom.Label) {
-		if f := d.ByID(id); f != nil && f.Is(atom.Form) {
-			return f
-		}
-		return nil
-	}
-	for p := n.Parent; p != nil; p = p.Parent {
-		if p.Is(atom.Form) {
-			return p
-		}
-	}
-	return nil
+	return n.FormOwner()
 }
 
 func attrValue(n *dom.Node, name string) (string, bool) {
 	for _, a := range n.Attrs {
-		if a.Name == name {
+		if a.Name == name && (a.NS == "" || strings.Contains(name, ":")) {
 			return a.Value, true
 		}
 	}

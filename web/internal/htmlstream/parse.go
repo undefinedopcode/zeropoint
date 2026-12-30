@@ -44,6 +44,8 @@ type parser struct {
 	fosterParenting bool
 	// quirks is whether the parser is operating in "quirks mode."
 	quirks bool
+	// owner is the form what's being put in is of.
+	owner *Node
 	// fragment is whether the parser is parsing an HTML fragment.
 	fragment bool
 	// context is the context element when parsing an HTML fragment
@@ -220,15 +222,28 @@ loop:
 // addChild adds a child node n to the top element, and pushes n onto the stack
 // of open elements if it is an element node.
 func (p *parser) addChild(n *Node) {
+	if p.form != nil && !p.fragment && n.Type == ElementNode && formAssociated(n) && !p.oe.contains(a.Template) {
+		p.owner = p.form
+	}
 	if p.shouldFosterParent() {
 		p.fosterParent(n)
 	} else {
 		p.append(p.under(p.top()), n)
 	}
+	p.owner = nil
 
 	if n.Type == ElementNode {
 		p.insertOpenElement(n)
 	}
+}
+
+// formAssociated says whether n is what a form may own.
+func formAssociated(n *Node) bool {
+	switch n.DataAtom {
+	case a.Button, a.Fieldset, a.Input, a.Object, a.Output, a.Select, a.Textarea, a.Img:
+		return n.Namespace == ""
+	}
+	return false
 }
 
 func (p *parser) insertOpenElement(n *Node) {
@@ -290,7 +305,7 @@ func (p *parser) fosterParent(n *Node) {
 	} else {
 		prev = parent.LastChild
 	}
-	p.step(Step{Kind: Foster, Parent: p.oe[max(i-1, 0)], Table: table, Node: n})
+	p.step(Step{Kind: Foster, Parent: p.oe[max(i-1, 0)], Table: table, Node: n, Form: p.owner})
 	if prev != nil && prev.Type == TextNode && n.Type == TextNode {
 		return
 	}

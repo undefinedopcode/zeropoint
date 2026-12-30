@@ -86,6 +86,12 @@ func (a Attr) Local() string {
 	return a.Name
 }
 
+// foreign says whether a is in a namespace, but by its name could be taken
+// for one that's not.
+func (a *Attr) foreign() bool {
+	return a.NS != "" && a.NS != NSXMLNS && strings.IndexByte(a.Name, ':') < 0
+}
+
 // Prefix is the attribute's prefix ("" none).
 func (a Attr) Prefix() string {
 	if a.NS != "" {

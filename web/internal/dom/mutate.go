@@ -110,15 +110,18 @@ func (d *Document) ParseFragment(ctx *Node, s string, root *Node) *Node {
 	hctx := &html.Node{Type: html.ElementNode, Data: "body", DataAtom: atom.Body}
 	if ctx != nil && ctx.Type == ElementNode {
 		ns := ctx.Namespace
-		if ns != "svg" && ns != "math" {
+		switch ns {
+		case "", "svg", "math":
+		default: // (it's no element HTML knows, by whatever name)
 			ns = ""
+			ctx = &Node{Type: ElementNode, Tag: "div", Atom: atom.Div, Parent: ctx.Parent}
 		}
 		if ns != "" && (ctx.Tag == "script" || ctx.Tag == "style") {
 			// (markup in it is markup, as in any of theirs, not text as
 			// in HTML's)
 			ctx = &Node{Type: ElementNode, Namespace: ns, Tag: "g", Atom: atom.Lookup([]byte("g"))}
 		}
-		hctx = &html.Node{Type: html.ElementNode, Data: ctx.Tag, DataAtom: ctx.Atom, Namespace: ns}
+		hctx = &html.Node{Type: html.ElementNode, Data: ctx.Tag, DataAtom: atom.Lookup([]byte(ctx.Tag)), Namespace: ns}
 	}
 	if d.Quirks && strings.Contains(LowerASCII(s), "<table") {
 		return d.SanitizedFragment(ctx, s, root, nil) // (a table in a <p> stays there)

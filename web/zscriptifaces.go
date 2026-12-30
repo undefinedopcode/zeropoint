@@ -356,7 +356,11 @@ func (e *scriptEnv) setupAttrs(node, el *js.Object) {
 		if strings.HasPrefix(asciiLower(name), "on") {
 			e.onGen++
 		}
-		n.SetAttr(name, v)
+		if i := byName(n, name); i >= 0 {
+			n.SetAttrAt(i, v) // (of whatever namespace)
+		} else {
+			n.SetAttr(name, v)
+		}
 		return js.Undefined
 	})
 	e.method(el, "setAttributeNS", func(n *dom.Node, c js.Call) any {

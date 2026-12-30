@@ -230,8 +230,10 @@ type Document struct {
 	// XMLDeclared: there was one; XMLNotAlone: it said standalone="no".
 	XMLDeclared, XMLNotAlone bool
 	// AttrNS is the namespace of the attribute AttrChanged is told of.
-	AttrNS string
-	inert  *Document // see Inert
+	// AttrForeign: it's in one, and has the name of one that isn't.
+	AttrNS      string
+	AttrForeign bool
+	inert       *Document // see Inert
 
 	// RemovedNext is, while Removed runs, what came after the node.
 	RemovedNext *Node
@@ -374,6 +376,7 @@ type Document struct {
 	QueueSelect   func(f func())
 	// Moving: moveBefore is at work.
 	Moving bool
+	owned  bool // some control's a form's by the parser's doing
 	// parsing: a parser's putting nodes in; selectedContents: there have
 	// been <selectedcontent>s.
 	parsing, selectedContents bool
@@ -533,7 +536,6 @@ func (n *Node) appendRaw(c *Node) {
 
 // ------------------------------------------------------------ queries --
 
-// Attr is the attribute's value, or "".
 // AttrName is how an attribute name given n is stored: lowercased for
 // an HTML element in an HTML document, as given otherwise (SVG's
 // viewBox).
@@ -555,9 +557,12 @@ func (n *Node) AttrName(name string) string {
 	return name
 }
 
+// Attr is the element's attribute, "" if it has none. One in a namespace,
+// without a prefix, isn't it, though it's of that name (and nor do
+// HasAttr, SetAttr or RemoveAttr have to do with it).
 func (n *Node) Attr(name string) string {
-	for _, a := range n.Attrs {
-		if a.Name == name {
+	for i := range n.Attrs {
+		if a := &n.Attrs[i]; a.Name == name && !a.foreign() {
 			return a.Value
 		}
 	}
@@ -566,8 +571,8 @@ func (n *Node) Attr(name string) string {
 
 // HasAttr says whether the element has the attribute.
 func (n *Node) HasAttr(name string) bool {
-	for _, a := range n.Attrs {
-		if a.Name == name {
+	for i := range n.Attrs {
+		if n.Attrs[i].Name == name && !n.Attrs[i].foreign() {
 			return true
 		}
 	}
@@ -901,7 +906,7 @@ func (n *Node) changed(subtree bool) {
 func (n *Node) SetAttr(name, value string) {
 	name = n.AttrName(name)
 	for i := range n.Attrs {
-		if n.Attrs[i].Name == name {
+		if n.Attrs[i].Name == name && !n.Attrs[i].foreign() {
 			if n.Attrs[i].Value == value {
 				n.attrHook(name, n.Attrs[i].NS, value, true) // set, if not changed
 				return
@@ -919,13 +924,19 @@ func (n *Node) SetAttr(name, value string) {
 }
 
 func (n *Node) attrHook(name, ns, old string, had bool) {
-	defer n.selectAttr(name, had)
+	foreign := (&Attr{Name: name, NS: ns}).foreign()
+	if !foreign {
+		defer n.selectAttr(name, had)
+	}
+	if name == "form" && !foreign && !n.Is(atom.Img) {
+		n.disown()
+	}
 	if n.doc != nil {
 		n.doc.noteAttr(name)
 	}
 	n.observe(Mutation{Kind: MutAttr, Target: n, Name: name, Old: old, Had: had, NS: ns})
 	if d := n.doc; d != nil && d.AttrChanged != nil {
-		d.AttrNS = ns
+		d.AttrNS, d.AttrForeign = ns, foreign
 		d.AttrChanged(n, name, old, had)
 	}
 }
@@ -934,7 +945,7 @@ func (n *Node) attrHook(name, ns, old string, had bool) {
 func (n *Node) RemoveAttr(name string) {
 	name = n.AttrName(name)
 	for i := range n.Attrs {
-		if n.Attrs[i].Name == name {
+		if n.Attrs[i].Name == name && !n.Attrs[i].foreign() {
 			old, ns := n.Attrs[i].Value, n.Attrs[i].NS
 			n.Attrs = append(n.Attrs[:i], n.Attrs[i+1:]...)
 			n.attrChanged(name, old, "")
@@ -1256,6 +1267,9 @@ func (n *Node) RemoveChild(c *Node) {
 		n.LastChild = c.Prev
 	}
 	c.Parent, c.Prev, c.Next = nil, nil, nil
+	if n.doc != nil && n.doc.owned {
+		c.ownersRemoved()
+	}
 	n.doc.shaped(c, n)
 	n.childrenChanged(prev, next, c, false)
 	n.observe(Mutation{Kind: MutChildren, Target: n, Node: c, Prev: prev, Next: next})
@@ -1297,6 +1311,9 @@ func (n *Node) setDoc(d *Document) {
 			x.Script = from.Script // (see Document.Script)
 		}
 		x.doc = d
+		if from != nil && from.owned && d != nil {
+			d.owned = true
+		}
 		d.selectMade(x)
 		d.animationMade(x)
 		if from != nil && d != nil {

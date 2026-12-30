@@ -56,6 +56,8 @@ func TestMarkupPlaced(t *testing.T) {
 		{`S('<b><i><u><div><script>1</script><a onclick=x>x</b>y</i>z', {removeElements: ['i', 'script'], removeAttributes: ['onclick']})`,
 			"<b></b><u><div><a>z</a></div></u>"},
 		{`S('<table><span>Content</span><td>cell', {replaceWithChildrenElements: ['span']})`, "Content<table><tbody><tr><td>cell</td></tr></tbody></table>"},
+		{`d = document.createElementNS('urn:x', 'table'); d.innerHTML = '<body><p>a<tr><td>b<g/>'; d.innerHTML + d.firstChild.namespaceURI`, "<p>ab<g></g></p>http://www.w3.org/1999/xhtml"},
+		{`String(!!document.createElementNS('urn:x', 'div').attachShadow({mode: 'open'})) + T(() => document.createElementNS('urn:x', 'a-b').attachShadow({mode: 'open'})).slice(0, 17)`, "trueNotSupportedError"},
 		{`S('a<template><i>x</i></template>c', {replaceWithChildrenElements: ['template']})`, "ac"},
 		{`var d = E(); d.setHTMLUnsafe('<script src=x></script><script>1</script>', {runScripts: true}); [...d.children].map(s => s.async).join()`, "true,true"},
 	} {

@@ -295,11 +295,11 @@ func (h *htmlStream) wait(n *dom.Node, src string) {
 			case s.err != nil:
 				e.fireOn(n, "error", false)
 			default:
-				was := e.running
-				e.running = n
+				was, noWrite := e.running, e.noWrite
+				e.running, e.noWrite = n, true
 				e.mute(s)
 				e.runParsed(s.url, s.src, [2]int{}, s.parsed)
-				e.running = was
+				e.running, e.noWrite = was, noWrite
 				e.fireOn(n, "load", false)
 			}
 			h.busy, h.waits = false, nil

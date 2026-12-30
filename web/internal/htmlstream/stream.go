@@ -42,6 +42,8 @@ type Step struct {
 	Kind                Kind
 	Node, Parent, Table *html.Node
 	Attr                []html.Attribute
+	// Form is the form Node, new, is of, though it may not be in it.
+	Form *html.Node
 }
 
 // Batch is some steps to take one after another.
@@ -111,7 +113,7 @@ func (p *parser) under(n *Node) *Node {
 
 // append puts n at the end of parent.
 func (p *parser) append(parent, n *Node) {
-	p.step(Step{Kind: Append, Parent: parent, Node: n})
+	p.step(Step{Kind: Append, Parent: parent, Node: n, Form: p.owner})
 	if t := parent.LastChild; n.Type == TextNode && t != nil && t.Type == TextNode {
 		return // (more of it)
 	}

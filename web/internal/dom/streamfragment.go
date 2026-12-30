@@ -46,10 +46,14 @@ type FragmentOptions struct {
 func StreamFragment(ctx, into, ref *Node, o FragmentOptions) *FragmentStream {
 	f := &FragmentStream{m: newMaker(), into: into, ref: ref, o: o, gone: map[*Node]bool{}, open: map[*Node]bool{}, seen: map[*Node]bool{}}
 	c := htmlstream.Context{Tag: ctx.Tag, Namespace: ctx.Namespace, Quirks: into.doc != nil && into.doc.Quirks}
-	if c.Namespace != "svg" && c.Namespace != "math" {
-		c.Namespace = ""
-	} else if c.Tag == "script" || c.Tag == "style" {
-		c.Tag = "g" // (markup in it is markup, as in any of theirs)
+	switch c.Namespace {
+	case "":
+	case "svg", "math":
+		if c.Tag == "script" || c.Tag == "style" {
+			c.Tag = "g" // (markup in it is markup, as in any of theirs)
+		}
+	default:
+		c.Tag, c.Namespace = "div", "" // (it's no element HTML knows, by whatever name)
 	}
 	for n := ctx; n != nil && !c.Form; n = n.Parent {
 		c.Form = n.Is(atom.Form)

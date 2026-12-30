@@ -477,8 +477,15 @@
         var h = host.htmlStream(this, where, o[0], o[1]);
         return new WritableStream({
           write: function (x) {
-            if (typeof x === "symbol") throw new TypeError("Cannot stream symbols into HTML");
-            if (!h.write(String(x))) throw new DOMException("Failed to execute 'write' on 'WritableStreamDefaultWriter': The ref_node is no longer a child of the target.", "HierarchyRequestError");
+            var s, ok;
+            try {
+              if (typeof x === "symbol") throw new TypeError("Cannot stream symbols into HTML");
+              s = String(x);
+              ok = h.write(s);
+            } finally {
+              if (!ok) h.abort(); // (nothing more comes of what's waiting)
+            }
+            if (!ok) throw new DOMException("Failed to execute 'write' on 'WritableStreamDefaultWriter': The ref_node is no longer a child of the target.", "HierarchyRequestError");
           },
           close: function () { return new Promise(function (done) { h.close(done); }); },
           abort: function () { h.abort(); },

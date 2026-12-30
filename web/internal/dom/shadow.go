@@ -43,7 +43,7 @@ var shadowHosts = map[string]bool{"article": true, "aside": true, "blockquote": 
 // ShadowHostOK says whether element n may have a shadow root (as
 // attachShadow and declarative ones have it).
 func ShadowHostOK(n *Node) bool {
-	return n.Type == ElementNode && n.Namespace == "" && (shadowHosts[n.Tag] || CustomName(n.Tag))
+	return n.Type == ElementNode && (shadowHosts[n.Tag] || n.Namespace == "" && CustomName(n.Tag)) // (of any namespace, in Chrome)
 }
 
 // Shadow is n's shadow root, or nil.

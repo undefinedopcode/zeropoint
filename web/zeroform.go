@@ -116,13 +116,6 @@ func formShape(d *zeroDoc) [2]uint64 { return [2]uint64{d.dom.Elements(), d.dom.
 func parseForm(d *zeroDoc) *zform {
 	inst := formInstances.Add(1)
 	f := &zform{doc: d, byNode: map[*dom.Node]*zfield{}, byID: map[string]*zfield{}, vals: map[*zfield]*zvalue{}, shape: d.dom.Shape, parsed: formShape(d)}
-	forms := map[string]*dom.Node{}
-	d.dom.Root.Walk(func(n *dom.Node) bool {
-		if n.Is(atom.Form) && n.ID() != "" {
-			forms[n.ID()] = n
-		}
-		return true
-	})
 	d.dom.Root.WalkShadow(func(n *dom.Node) bool {
 		if n.Type != dom.ElementNode {
 			return true
@@ -150,16 +143,11 @@ func parseForm(d *zeroDoc) *zform {
 		fl.n, fl.name = n, n.Attr("name")
 		fl.disabled, fl.readOnly = n.HasAttr("disabled"), n.HasAttr("readonly")
 		for a := n.Parent; a != nil && a.Type == dom.ElementNode; a = a.Parent {
-			if a.Is(atom.Form) && fl.form == nil {
-				fl.form = a
-			}
 			if a.Is(atom.Fieldset) && a.HasAttr("disabled") {
 				fl.disabled = true
 			}
 		}
-		if id := n.Attr("form"); id != "" {
-			fl.form = forms[id]
-		}
+		fl.form = n.FormOwner()
 		fl.id = fmt.Sprintf("\x00zero-field\x00%d\x00%d", inst, len(f.fields))
 		f.byNode[n], f.byID[fl.id] = fl, fl
 		f.fields = append(f.fields, fl)
@@ -1803,24 +1791,8 @@ func listed(x *dom.Node) bool {
 	return false
 }
 
-// ownerForm is x's form: the one its form attribute names (when it's in
-// the document), or else the nearest form it's in.
-func ownerForm(x *dom.Node) *dom.Node {
-	if x.HasAttr("form") && x.Connected() {
-		if d := x.Doc(); d != nil {
-			if f := d.ByID(x.Attr("form")); f != nil && f.Is(atom.Form) {
-				return f
-			}
-		}
-		return nil
-	}
-	for p := x.Parent; p != nil; p = p.Parent {
-		if p.Is(atom.Form) {
-			return p
-		}
-	}
-	return nil
-}
+// ownerForm is x's form (see dom.Node.FormOwner).
+func ownerForm(x *dom.Node) *dom.Node { return x.FormOwner() }
 
 // formListed are form n's controls, in tree order: those in it, and
 // those elsewhere with a form attribute naming it.
@@ -1828,10 +1800,7 @@ func formListed(n *dom.Node) []*dom.Node {
 	if !n.Is(atom.Form) { // (a fieldset's: those in it)
 		return descendants(n, listed)
 	}
-	root := n
-	if n.Connected() && n.Doc() != nil && n.Doc().Root != nil {
-		root = n.Doc().Root
-	}
+	root := n.RootOf()
 	out := []*dom.Node{}
 	root.Walk(func(x *dom.Node) bool {
 		if x != n && listed(x) && ownerForm(x) == n {

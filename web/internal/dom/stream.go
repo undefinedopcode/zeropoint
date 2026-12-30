@@ -33,6 +33,7 @@ type Parsed struct {
 type step struct {
 	kind             htmlstream.Kind
 	n, parent, table *Node
+	form             *Node // the form n's to be of, wherever it goes
 	attrs            []Attr
 }
 
@@ -77,6 +78,9 @@ func (m *maker) parsed(b htmlstream.Batch) *Parsed {
 				m.begun[s.Node] = true
 			}
 			t.n = m.of(s.Node)
+		}
+		if s.Form != nil {
+			t.form = m.of(s.Form)
 		}
 		if s.Kind == htmlstream.Attrs {
 			t.attrs = parsedAttrs(s.Attr)
@@ -342,6 +346,9 @@ func (b *Builder) Add(p *Parsed) {
 				b.moved = true // (it may come before others of its id)
 				b.named(s.n)
 			}
+		}
+		if s.form != nil && b.frag == nil {
+			s.n.parserOwned(s.form)
 		}
 	}
 	for _, n := range p.cut {

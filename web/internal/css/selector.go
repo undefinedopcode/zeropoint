@@ -1668,11 +1668,8 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 		case e.Is(atom.Input) && (inputType(e) == "checkbox" || inputType(e) == "radio"):
 			return e.HasAttr("checked")
 		case submits(e):
-			for f := e.Parent; f != nil; f = f.Parent {
-				if f.Is(atom.Form) {
-					return f.Find(submits) == e
-				}
-			}
+			f := e.FormOwner()
+			return f != nil && f.RootOf().Find(func(x *dom.Node) bool { return submits(x) && x.FormOwner() == f }) == e
 		}
 		return false
 	case "indeterminate":
@@ -1687,12 +1684,9 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 			if e.Attr("name") == "" {
 				return !checked(e)
 			}
-			top := e
-			for top.Parent != nil && !top.Is(atom.Form) {
-				top = top.Parent
-			}
-			return top.Find(func(x *dom.Node) bool {
-				return x.Is(atom.Input) && inputType(x) == "radio" && x.Attr("name") == e.Attr("name") && checked(x)
+			f := e.FormOwner()
+			return e.RootOf().Find(func(x *dom.Node) bool {
+				return x.Is(atom.Input) && inputType(x) == "radio" && x.Attr("name") == e.Attr("name") && checked(x) && x.FormOwner() == f
 			}) == nil
 		}
 		return false
@@ -2261,6 +2255,13 @@ func validMatch(e *dom.Node, want bool) bool {
 			c, ok, _ := d.Validity(x)
 			return c && !ok
 		})
+		if bad == nil && e.Is(atom.Form) {
+			for _, x := range e.FormOwns() {
+				if c, ok, _ := d.Validity(x); c && !ok {
+					return !want
+				}
+			}
+		}
 		return (bad == nil) == want
 	}
 	c, ok, _ := d.Validity(e)

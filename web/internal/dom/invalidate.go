@@ -113,13 +113,19 @@ func (n *Node) ValidityChanged() {
 // validityUp restyles the forms and fieldsets n is in (their :valid and
 // :invalid are their controls').
 func (n *Node) validityUp(inv Invalidator) {
+	mark := func(x *Node) {
+		x.MarkStyle(false)
+		if inv != nil {
+			v := x.Attr("value")
+			inv.AttrChanged(x, "value", v, v)
+		}
+	}
 	for x := n.Parent; x != nil; x = x.Parent {
 		if x.Type == ElementNode && x.Namespace == "" && (x.Is(atom.Form) || x.Is(atom.Fieldset)) {
-			x.MarkStyle(false)
-			if inv != nil {
-				v := x.Attr("value")
-				inv.AttrChanged(x, "value", v, v)
-			}
+			mark(x)
 		}
+	}
+	if n.ce != nil && n.ce.form != nil {
+		mark(n.ce.form)
 	}
 }

@@ -37,6 +37,10 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 			}
 			d.Removed = e.elementsRemoved
 			d.AttrChanged = func(n *dom.Node, name, old string, had bool) {
+				if d.AttrForeign {
+					e.elementAttr(n, name, old, had)
+					return
+				}
 				if name == "open" && n.Is(atom.Details) && n.Namespace == "" {
 					e.detailsToggled(n, had)
 				}
@@ -121,6 +125,10 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 		}
 	}
 	d.AttrChanged = func(n *dom.Node, name, old string, had bool) {
+		if d.AttrForeign { // (it means nothing to the element, but by a script's say)
+			e.elementAttr(n, name, old, had)
+			return
+		}
 		if strings.HasPrefix(name, "on") {
 			e.handlerAttr(n, name[2:], had)
 			if len(e.csp) > 0 && handlerAttrs[name] && n.HasAttr(name) {

@@ -37,6 +37,10 @@ type ceInfo struct {
 	isOK bool   // it has one
 	// queue is the reactions waiting to run for it.
 	queue []func()
+	// form is the form the parser gave it, though it isn't in it, and
+	// owned those a form was given (see FormOwner).
+	form  *Node
+	owned []*Node
 }
 
 // DropIsValue takes n's is value back (markup being sanitized).
