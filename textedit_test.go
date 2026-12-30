@@ -73,7 +73,7 @@ func TestTextEditSelectWord(t *testing.T) {
 		t.Fatalf("%q", e.selected())
 	}
 	e.selectWord(11)
-	if e.selected() != ", " {
+	if e.selected() != "," {
 		t.Fatalf("%q", e.selected())
 	}
 }

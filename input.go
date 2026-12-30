@@ -799,6 +799,9 @@ func (w *Window) press(b uint32) {
 			ed.moveTo(i, Mods(w.app.sys.Mods())&ModShift != 0)
 			w.drag = dragState{kind: dragSelect, node: t}
 		case 2:
+			if _, x := ed.pos(i); i > 0 && x > px-t.textX {
+				i = ed.prevBoundary(i) // (the character under the pointer)
+			}
 			ed.selectWord(i)
 			w.publishSelection(ed)
 		default:

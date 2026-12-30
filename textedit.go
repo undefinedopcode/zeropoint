@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/go-text/typesetting/segmenter"
+	"github.com/undefinedopcode/zeropoint/internal/wordseg"
 
 	"github.com/undefinedopcode/zeropoint/internal/text"
 )
@@ -817,47 +818,51 @@ func (e *textEdit) insert(s string) {
 	e.anchor = e.caret
 }
 
-func isWord(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' }
-
-// wordLeft is the start of the word before i (skipping spaces first).
+// wordLeft is the start of the word before i, and wordRight the end of the
+// one after it, as browsers have words. A password is one word: nothing's
+// told of what's in it.
 func (e *textEdit) wordLeft(i int) int {
-	for i > 0 && !isWord(e.text[i-1]) {
-		i--
+	if e.masked {
+		return 0
 	}
-	for i > 0 && isWord(e.text[i-1]) {
-		i--
-	}
-	return i
+	return wordseg.Left(e.text, i)
 }
 
-// wordRight is the end of the word after i.
 func (e *textEdit) wordRight(i int) int {
-	n := len(e.text)
-	for i < n && !isWord(e.text[i]) {
-		i++
+	if e.masked {
+		return len(e.text)
 	}
-	for i < n && isWord(e.text[i]) {
-		i++
-	}
-	return i
+	return wordseg.Right(e.text, i)
 }
 
-// selectWord selects the word (or run of non-word characters) at i.
+// selectWord selects the word (or what's between words) that the
+// character at i is in.
 func (e *textEdit) selectWord(i int) {
 	n := len(e.text)
 	if n == 0 {
 		return
 	}
 	i = max(0, min(i, n-1))
-	w := isWord(e.text[i])
-	a, b := i, i
-	for a > 0 && isWord(e.text[a-1]) == w {
-		a--
+	if e.masked {
+		e.anchor, e.caret = 0, n
+		return
 	}
-	for b < n && isWord(e.text[b]) == w {
-		b++
+	from, to := i, i
+	for from > 0 && e.text[from-1] != '\n' {
+		from--
 	}
-	e.anchor, e.caret = a, b
+	for to < n && e.text[to] != '\n' {
+		to++
+	}
+	if i == to && i > from { // (past a line's end: its last)
+		i--
+	}
+	if from == to {
+		e.anchor, e.caret = i, i
+		return
+	}
+	s := wordseg.At(e.text[from:to], i-from)
+	e.anchor, e.caret = from+s.From, from+s.To
 }
 
 func deleteGroup(word bool) editGroup {

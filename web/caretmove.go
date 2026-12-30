@@ -7,6 +7,7 @@ import (
 
 	"golang.org/x/net/html/atom"
 
+	"github.com/undefinedopcode/zeropoint/internal/wordseg"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
@@ -173,25 +174,13 @@ func (c caretStops) step(i int, by string, fwd, inside bool) int {
 // wordStops are the words of s, start and end (UTF-16), what's between
 // them but spaces among them.
 func wordStops(s string) (out [][2]int) {
-	u := u16(s)
-	seg := segmentUTF16(s, "word")
-	glued := false // the last was punctuation, just before
-	for i := 0; i < len(seg); i += 2 {
-		from, to := seg[i], len(u)
-		if i+2 < len(seg) {
-			to = seg[i+2]
-		}
-		word := seg[i+1] == 1
-		if !word && strings.TrimSpace(string(utf16.Decode(u[from:to]))) == "" {
-			glued = false
-			continue
-		}
-		if !word && glued {
-			out[len(out)-1][1] = to
-			continue
-		}
-		out = append(out, [2]int{from, to})
-		glued = !word
+	rs := []rune(s)
+	at := make([]int, len(rs)+1)
+	for i, r := range rs {
+		at[i+1] = at[i] + max(1, utf16.RuneLen(r))
+	}
+	for _, w := range wordseg.Stops(rs) {
+		out = append(out, [2]int{at[w.From], at[w.To]})
 	}
 	return out
 }

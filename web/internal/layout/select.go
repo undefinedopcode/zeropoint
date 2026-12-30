@@ -6,6 +6,7 @@ import (
 	"unicode"
 
 	"github.com/undefinedopcode/zeropoint/internal/text"
+	"github.com/undefinedopcode/zeropoint/internal/wordseg"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 )
@@ -195,7 +196,13 @@ func joiner(a, b *textFrag, so string) string {
 // TextAt is the place in the text nearest (x, y) in the view with the
 // page scrolled down by sy: on the text there, or the nearest text on the
 // line, or nearby.
-func (pg *Page) TextAt(x, y, sy float32) (TextPos, bool) {
+func (pg *Page) TextAt(x, y, sy float32) (TextPos, bool) { return pg.textAt(x, y, sy, false) }
+
+// CharAt is TextAt for the character under (x, y), not the nearest place
+// between two.
+func (pg *Page) CharAt(x, y, sy float32) (TextPos, bool) { return pg.textAt(x, y, sy, true) }
+
+func (pg *Page) textAt(x, y, sy float32, char bool) (TextPos, bool) {
 	if pg.Root == nil {
 		return TextPos{}, false
 	}
@@ -235,7 +242,13 @@ func (pg *Page) TextAt(x, y, sy float32) (TextPos, bool) {
 	g := 0
 	for g < len(f.Glyphs) {
 		gl := f.Glyphs[g]
-		if mid := gl.X + gl.Advance()/2; f.RTL && lx > mid || !f.RTL && lx < mid {
+		mid := gl.X + gl.Advance()/2
+		if char && f.RTL {
+			mid = gl.X
+		} else if char {
+			mid = gl.X + gl.Advance()
+		}
+		if f.RTL && lx > mid || !f.RTL && lx < mid {
 			break
 		}
 		g++
@@ -253,26 +266,55 @@ type hitFrag struct {
 	y0, y1 float32 // the line's top and bottom
 }
 
-// WordAt is the word round p (for a double click).
+// WordAt is the word the character at p is in (for a double click), or
+// what's there between words; at a line's end, the last.
 func (pg *Page) WordAt(p TextPos) TextRange {
 	ts := pg.texts()
 	if p.F < 0 || p.F >= len(ts) {
 		return TextRange{p, p}
 	}
-	f := ts[p.F].f
-	runes := []rune(f.Text)
-	word := func(g int) bool {
-		r := runeAt(f, g, len(runes))
-		return r < len(runes) && (unicode.IsLetter(runes[r]) || unicode.IsDigit(runes[r]) || runes[r] == '_')
-	}
-	a, b := p.G, p.G
-	for a > 0 && word(a-1) {
+	// the line's text, and where p is in it
+	a, b := p.F, p.F
+	near := func(x, y int) bool { return ts[x].line == ts[y].line && ts[x].block == ts[y].block }
+	for a > 0 && near(a-1, a) {
 		a--
 	}
-	for b < glyphEnd(f) && word(b) {
+	for b+1 < len(ts) && near(b, b+1) {
 		b++
 	}
-	return TextRange{TextPos{p.F, a}, TextPos{p.F, b}}
+	var text []rune
+	starts := make([]int, 0, b-a+2)
+	at := 0
+	for i := a; i <= b; i++ {
+		starts = append(starts, len(text))
+		rs := []rune(ts[i].f.Text)
+		if i == p.F {
+			at = len(text) + runeAt(ts[i].f, p.G, len(rs))
+		}
+		text = append(text, rs...)
+	}
+	starts = append(starts, len(text))
+	if len(text) == 0 {
+		return TextRange{p, p}
+	}
+	w := wordseg.At(text, min(at, len(text)-1))
+	pos := func(r int, end bool) TextPos {
+		i := 0
+		for i+2 < len(starts) && (starts[i+1] < r || starts[i+1] == r && !end) {
+			i++
+		}
+		f := ts[a+i].f
+		r -= starts[i]
+		if r >= starts[i+1]-starts[i] {
+			return TextPos{a + i, glyphEnd(f)}
+		}
+		g := 0
+		for g < len(f.Glyphs) && f.Glyphs[g].Cluster-f.Glyphs[0].Cluster < r {
+			g++
+		}
+		return TextPos{a + i, g}
+	}
+	return TextRange{pos(w.From, false), pos(w.To, true)}
 }
 
 // All is the whole page's text.

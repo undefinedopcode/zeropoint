@@ -44,6 +44,9 @@ func (z *Zero) selectPress(x, y float32) {
 	r := layout.TextRange{From: p, To: p}
 	switch {
 	case s.clicks == 2:
+		if c, ok := z.page.CharAt(x, y, z.scrollY); ok {
+			p = c
+		}
 		r = z.page.WordAt(p)
 	case s.clicks >= 3:
 		r = z.page.BlockAt(p)
@@ -68,6 +71,11 @@ func (z *Zero) selectDrag(x, y float32) {
 	p, ok := z.page.TextAt(x, max(0, min(y, z.laid.h-1)), z.scrollY)
 	if !ok {
 		return
+	}
+	if s.clicks == 2 {
+		if c, ok := z.page.CharAt(x, max(0, min(y, z.laid.h-1)), z.scrollY); ok {
+			p = c
+		}
 	}
 	a := s.anchor
 	var r layout.TextRange
