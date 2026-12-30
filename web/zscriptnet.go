@@ -562,6 +562,7 @@ func (e *scriptEnv) setupNet() {
 	})
 	// contentful(first): the biggest (or first) thing in view with content,
 	// and its area; null if there's none, or it's too soon to say.
+	host.SetOperation("lastModified", 0, func(js.Call) js.Value { return js.Str(e.d.modified) })
 	host.SetOperation("contentful", 1, func(c js.Call) js.Value {
 		n, area, later := e.contentful(c.Arg(0).Truthy())
 		if later {

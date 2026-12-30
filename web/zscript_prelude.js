@@ -2229,9 +2229,10 @@
     rw("crossOrigin", function () {
       var v = this.getAttribute("crossorigin");
       return v === null ? null : v.toLowerCase() === "use-credentials" ? "use-credentials" : "anonymous";
-    }, function (v) { if (v === null) this.removeAttribute("crossorigin"); else this.setAttribute("crossorigin", String(v)); });
+    }, function (v) { if (v === null || v === undefined) this.removeAttribute("crossorigin"); else this.setAttribute("crossorigin", String(v)); });
 
     def(M, "play", function play() {
+      if (!(this instanceof g.HTMLMediaElement)) return Promise.reject(new TypeError("Failed to execute 'play' on 'HTMLMediaElement': Illegal invocation"));
       var el = this, s = st(el);
       if (s.error && s.error.code === 4) {
         return Promise.reject(new DOMException("The element has no supported sources.", "NotSupportedError"));
@@ -4877,13 +4878,13 @@
       return c;
     }
     if (g.Document && g.Document.prototype) Object.defineProperty(g.Document.prototype, "all", { configurable: true, enumerable: true, get: function () { return allOf(this); } });
-    // lastModified: when the document was made, as browsers give it
-    // without a Last-Modified header (MM/DD/YYYY hh:mm:ss, local time).
+    // lastModified: the Last-Modified header's, or now, as browsers give
+    // it (MM/DD/YYYY hh:mm:ss, local time).
     var made = documentMade = new WeakMap();
     function two(n) { return (n < 10 ? "0" : "") + n; }
     if (g.Document && g.Document.prototype) Object.defineProperty(g.Document.prototype, "lastModified", { configurable: true, enumerable: true, get: function () {
-      var d = made.get(this);
-      if (!d) { d = new Date(); made.set(this, d); }
+      var d = made.get(this), said = d ? "" : this === g.document && host.lastModified();
+      if (!d) d = said && Date.parse(said) ? new Date(said) : new Date();
       return two(d.getMonth() + 1) + "/" + two(d.getDate()) + "/" + d.getFullYear() + " " + two(d.getHours()) + ":" + two(d.getMinutes()) + ":" + two(d.getSeconds());
     } });
   })();
@@ -6262,7 +6263,11 @@
         if (!r.host) return false;
       }
     }
-    function find(el, id) { var r = el.getRootNode(); return id && r.getElementById ? r.getElementById(id) : null; }
+    function find(el, id) { 
+      var r = el.getRootNode();
+      if (!id || r.getElementById) return id ? r.getElementById(id) : null;
+      return r.id === id ? r : r.querySelector("[id=" + JSON.stringify(id).replace(/\\n/g, "\\a ") + "]"); // (a tree out of the document)
+    }
     function reflect(name, attr, many) {
       function mine(el) {
         var m = given.get(el), x = m && m[attr];
@@ -11439,11 +11444,13 @@
   // window.external, as Chrome has it (scripts test for IE's members in
   // it: "msTrackingProtectionEnabled" in window.external).
   if (!("external" in g)) {
-    function External() {}
+    var making = true;
+    function External() { if (!making) throw new TypeError("Illegal constructor"); }
     External.prototype.AddSearchProvider = function () {};
     External.prototype.IsSearchProviderInstalled = function () { return 0; };
     Object.defineProperty(g, "External", { configurable: true, writable: true, value: External });
     Object.defineProperty(g, "external", { configurable: true, enumerable: true, value: new External() });
+    making = false;
   }
   // Intersection Observer: once a frame, after layout, each target's
   // intersection with its observer's root is worked out (host.seen), and

@@ -234,6 +234,7 @@ type scriptEnv struct {
 	svgUsing     int         // how many <use>s deep a bounding box is being worked out
 	svgText      svgTextKept // the last <text> laid out for a script
 	running      *dom.Node   // the <script> running (document.currentScript)
+	runFailed    bool        // its error is being told of: there's no currentScript
 	ran          map[*dom.Node]bool
 	linkURLs     map[*dom.Node]*linkLoad              // the sheet each stylesheet <link> last loaded
 	handlersSeen map[*dom.Node]map[string]handlerSeen // what its policy said of event handler attributes

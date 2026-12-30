@@ -28,6 +28,8 @@ import (
 type namedIndex struct {
 	at       [2]uint64
 	win, doc map[string][]*dom.Node
+	// names are doc's, in tree order (an element's id before its name).
+	names []string
 }
 
 // formControls are the controls form n has (form.elements).
@@ -95,7 +97,8 @@ func (e *scriptEnv) formProxy(o *js.Object, n *dom.Node) *js.Object {
 
 // lastNamed is a proxy for o that, for a name o doesn't have, gives what
 // look finds (the document's named elements, after its own members).
-func (e *scriptEnv) lastNamed(o *js.Object, look func(string) js.Value) *js.Object {
+// names, if it isn't nil, are those names, among the proxy's own.
+func (e *scriptEnv) lastNamed(o *js.Object, look func(string) js.Value, names func() []string) *js.Object {
 	get := func(t *js.Object, k string) (js.Value, bool) {
 		if t.Has(k) {
 			return js.Undefined, false
@@ -125,7 +128,34 @@ func (e *scriptEnv) lastNamed(o *js.Object, look func(string) js.Value) *js.Obje
 		}
 		return v
 	})
+	if names != nil {
+		h.SetMethod("ownKeys", 1, func(c js.Call) js.Value {
+			t := c.Arg(0).Object()
+			var out []js.Value
+			for _, k := range names() {
+				if !t.Has(k) {
+					out = append(out, js.Str(k))
+				}
+			}
+			if ks, err := e.links.reflect["ownKeys"](js.Undefined, t.Value()); err == nil {
+				for i := range ks.Object().Len() {
+					out = append(out, ks.Object().GetIndex(i))
+				}
+			}
+			return e.vm.ToValue(out)
+		})
+	}
 	return e.hostProxyWith(h, o, get, has)
+}
+
+// documentNamed is document[k], x's: the one element k names (an iframe's
+// window), or the collection of them, the same each time.
+func (e *scriptEnv) documentNamed(x *scriptEnv, k string) js.Value {
+	ns := x.namedIdx().doc[k]
+	if len(ns) < 2 || x != e {
+		return e.named(ns, "HTMLCollection")
+	}
+	return e.live(e.d.dom.Root, "HTMLCollection", "d:"+k, false, func(*dom.Node) []*dom.Node { return e.namedIdx().doc[k] })
 }
 
 // htmlElementOwn are HTMLElement's own members by the spec. The engine
@@ -187,11 +217,17 @@ func (e *scriptEnv) namedIdx() *namedIndex {
 		if name != "" && name != id && (byName || n.IsFrame()) {
 			x.win[name] = append(x.win[name], n)
 		}
-		if name != "" && (byName || n.IsFrame()) {
-			x.doc[name] = append(x.doc[name], n)
+		add := func(k string) {
+			if x.doc[k] == nil {
+				x.names = append(x.names, k)
+			}
+			x.doc[k] = append(x.doc[k], n)
 		}
 		if id != "" && id != name && (n.Is(atom.Object) || (n.Is(atom.Img) && name != "")) {
-			x.doc[id] = append(x.doc[id], n)
+			add(id)
+		}
+		if name != "" && (byName || n.IsFrame()) {
+			add(name)
 		}
 		return !n.Is(atom.Template) // (what's in one isn't in the document)
 	})
@@ -209,7 +245,7 @@ func (e *scriptEnv) setupNamed(wproto *js.Object) {
 	t.DefineKey(vm.WellKnownSymbol("toStringTag").Key(), js.Str("WindowProperties"), js.Configurable)
 	named := e.lastNamed(t, func(k string) js.Value {
 		return e.windowNamed(k)
-	})
+	}, nil)
 	wproto.SetProto(named)
 	named.FixProto()
 	t.Proto().FixProto() // (EventTarget's)

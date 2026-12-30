@@ -37,6 +37,7 @@ type realmLinks struct {
 	syms     map[*js.Symbol]*js.Symbol
 	symsBack map[*js.Symbol]remoteSym
 	reflect  map[string]callable // the runtime's own Reflect's, as it began
+	freeze   callable            // and its Object.freeze
 	newFn    callable            // a new function: a proxy's target for a function
 }
 
@@ -46,6 +47,9 @@ func (e *scriptEnv) captureReflect() {
 	l := &e.links
 	l.proxies, l.remotes, l.winProxies = map[*js.Object]*js.Object{}, map[*js.Object]remote{}, map[*js.Object]*Zero{}
 	l.reflect = map[string]callable{}
+	if o := e.vm.Global().Get("Object").Object(); o != nil {
+		l.freeze, _ = assertFunction(o.Get("freeze"))
+	}
 	r := e.vm.Global().Get("Reflect").Object()
 	if r == nil {
 		return

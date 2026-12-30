@@ -32,6 +32,9 @@ func canvasDim(n *dom.Node, attr string, def int) int {
 	v := n.Attr(attr)
 	// The rules for non-negative integers: leading whitespace, digits.
 	v = strings.TrimLeft(v, " \t\n\f\r")
+	if neg := strings.HasPrefix(v, "-"); neg && strings.TrimLeft(v[1:], "0") == "" && len(v) > 1 {
+		return 0 // (-0)
+	}
 	v = strings.TrimPrefix(v, "+")
 	end := 0
 	for end < len(v) && v[end] >= '0' && v[end] <= '9' {

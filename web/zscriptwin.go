@@ -933,6 +933,9 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 	}, nil)
 	e.acc(doc, "title", func(n *dom.Node) any { return of(n).Title() }, func(n *dom.Node, v js.Value) {
 		d := of(n)
+		if r := d.DocumentElement(); r == nil || r.Namespace != "" && !r.IsSVG("svg") {
+			return
+		}
 		t := d.TitleElement()
 		if r := d.DocumentElement(); t == nil && r != nil && r.IsSVG("svg") {
 			t = d.NewElementNS(dom.NSSVG, "", "title")
@@ -1015,7 +1018,7 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		if r := e.running; r != nil && r.RootOf().IsShadowRoot() {
 			return nil // (not told of a shadow tree's)
 		}
-		if windowless(n) {
+		if windowless(n) || own(n).runFailed {
 			return nil
 		}
 		return own(n).running

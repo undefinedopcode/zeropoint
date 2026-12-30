@@ -47,11 +47,11 @@ func (e *scriptEnv) wrap(n *dom.Node) js.Value {
 	case n.Is(atom.Form) && n.Namespace == "":
 		o = e.formProxy(o, n)
 	case n == e.d.dom.Root:
-		o = e.lastNamed(o, func(k string) js.Value { return e.named(e.namedIdx().doc[k], "HTMLCollection") })
+		o = e.lastNamed(o, func(k string) js.Value { return e.documentNamed(e, k) }, func() []string { return e.namedIdx().names })
 	case n.Type == dom.DocumentNode && n.Doc() != nil && n == n.Doc().Root && e.docOwner(n.Doc()) != e && e.docOwner(n.Doc()) != nil:
 		// another window's document: its named elements
 		x := e.docOwner(n.Doc())
-		o = e.lastNamed(o, func(k string) js.Value { return e.named(x.namedIdx().doc[k], "HTMLCollection") })
+		o = e.lastNamed(o, func(k string) js.Value { return e.documentNamed(x, k) }, func() []string { return x.namedIdx().names })
 	}
 	e.setWrapper(n, o)
 	return o.Value()

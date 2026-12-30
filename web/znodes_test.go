@@ -134,3 +134,22 @@ func TestInnerTextBoxes(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// Small things of documents, as Chrome 159 has them.
+func TestDocumentOddments(t *testing.T) {
+	z := scripted(t, onePage(`<img id=i1 name=n1><img id=s1 name=a><img id=s2 name=a><div id=c><input id=in aria-describedby="p1 p2"><p id=p1><p id=p2></div>`), "https://e.com/")
+	for _, c := range [][2]string{
+		{`Object.getOwnPropertyNames(document).filter(k => /1$|^a$/.test(k)).join()`, "i1,n1,s1,a"},
+		{`var a = document.a; [a.length, a === document.a, (s2.name = "b", a === document.a), document.a === s1, (s2.name = "a", document.a === a), a[1] === s2].join()`, "2,true,false,true,true,true"},
+		{`var cc = c; cc.remove(); var el = cc.querySelector("input"); el.ariaDescribedByElements.map(x => x.id).join()`, "p1,p2"},
+		{`Object.isFrozen(new MessageEvent("x").ports)`, "true"},
+		{`try { new External } catch (e) { e.message }`, "Failed to construct 'External': Illegal constructor"},
+		{`var v = document.createElement("video"); v.crossOrigin = undefined; v.hasAttribute("crossorigin")`, "false"},
+		{`var cv = document.createElement("canvas"); cv.setAttribute("width", "-0"); cv.width`, "0"},
+		{`var x = document.implementation.createDocument(null, "foo", null); x.documentElement.append(document.createElementNS("http://www.w3.org/1999/xhtml", "html:title")); x.title = "no"; x.title`, ""},
+	} {
+		if got := eval(t, z, c[0]); got != c[1] {
+			t.Errorf("%s: %q, want %q", c[0], got, c[1])
+		}
+	}
+}

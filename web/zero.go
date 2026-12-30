@@ -519,6 +519,7 @@ var _ Engine = (*Zero)(nil)
 
 type zeroDoc struct {
 	refresh     *docRefresh                // where it asked to go, once it's loaded (zrefresh.go)
+	modified    string                     // its Last-Modified header
 	refreshHead string                     // its Refresh header
 	loadOver    bool                       // its scripts have had its load event (z.mu held)
 	ends        map[string]string          // its Reporting-Endpoints

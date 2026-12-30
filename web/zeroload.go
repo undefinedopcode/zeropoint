@@ -844,6 +844,7 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 		if d != nil {
 			d.referrer = ref
 			d.csp, d.ends = sheets.csp, reportEndpoints(r.Header)
+			d.modified = byteText(r.Header.Get("Last-Modified"))
 			d.refreshHead = byteText(r.Header.Get("Refresh"))
 			z.docMeta(d)
 		}

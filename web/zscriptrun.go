@@ -264,9 +264,9 @@ func (e *scriptEnv) runScript(s *scriptSource) {
 	if err != nil {
 		e.log("error", "can't load "+cmp.Or(s.url, "a module")+": "+err.Error())
 		// (what its onerror writes is parsed here)
-		e.running = s.n
+		e.running, e.runFailed = s.n, true
 		e.fireOn(s.n, "error", false)
-		e.running = nil
+		e.running, e.runFailed = nil, false
 		return
 	}
 	if s.module {

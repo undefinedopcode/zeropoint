@@ -327,7 +327,11 @@ func (e *scriptEnv) fieldGetter(fl evField) js.Value {
 			return e.value(fl.derive(e, x))
 		}
 		if fl.name == "ports" || fl.name == "touches" || fl.name == "targetTouches" || fl.name == "changedTouches" {
-			return e.vm.NewArray().Value()
+			a := e.vm.NewArray().Value()
+			if fl.name == "ports" && e.links.freeze != nil {
+				e.links.freeze(js.Undefined, a)
+			}
+			return a
 		}
 		return e.value(fl.def)
 	})
