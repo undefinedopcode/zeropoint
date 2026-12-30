@@ -1934,9 +1934,16 @@ func (e *scriptEnv) setupLocation(g *js.Object) {
 			if to == "" {
 				to = o.docURL().String()
 			}
-			if o.z.navFire(navEv{kind: kind, url: to, sameDoc: true}) == "cancel" {
+			was := o.parked
+			o.parked = func(to string, replace bool) { o.z.scriptPushURL(to, replace, state, o.d) }
+			switch o.z.navFire(navEv{kind: kind, url: to, sameDoc: true}) {
+			case "defer":
+				return js.Undefined
+			case "cancel":
+				o.parked = was
 				return js.Undefined
 			}
+			o.parked = nil
 			o.z.scriptPushURL(link, replace, state, o.d)
 			return js.Undefined
 		}

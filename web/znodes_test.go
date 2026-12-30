@@ -123,7 +123,7 @@ func TestInnerTextBoxes(t *testing.T) {
 		{"a <span style='float:left'>f</span> b", "a \nf\nb"},
 		{"<table>\n<tr>\n<td> 1 </td>\n<td>2</td>\n</tr>\n<tr>\n<td>3</td>\n</tr>\n</table>\nz", "1\t2\n3\nz"},
 		{"<table><tbody><tr><td>b<tfoot><tr><td>f</table>", "b\nf"},
-		{"a <object>q</object> b", "a  b"}, {"<textarea>q</textarea>", ""},
+		{"a <object>q</object> b", "a q b"}, {"a<object><div>q</div></object>b", "a\nq\nb"}, {"a <object data='data:text/html,hi'>q</object> b", "a  b"}, {"<textarea>q</textarea>", ""},
 	} {
 		z.EvalScript(`w.innerHTML = "<div>" + ` + strconv.Quote(c[0]) + ` + "</div>"`)
 		if got := eval(t, z, `w.innerText`); got != c[1] {

@@ -65,11 +65,15 @@ func innerText(n *dom.Node) string {
 	switch {
 	case n.Is(atom.Select):
 		w.options(n)
-	case !textless(n) && !n.Is(atom.Object):
+	case !textless(n) && !embeds(n):
 		w.children(n)
 	}
 	return joinText(w.items, false)
 }
+
+// embeds says whether n's an object showing what it's of, not the content
+// it has for want of that.
+func embeds(n *dom.Node) bool { return n.Is(atom.Object) && n.Embeds() != dom.EmbedsNone }
 
 // joinText is items' text: runs of breaks the most any asks for, none at
 // the start or end; white space collapsed. ranged says it's a range's.
@@ -204,7 +208,7 @@ const (
 // replaced, or a control.
 func textless(n *dom.Node) bool {
 	return n.Namespace == "" && (n.Is(atom.Canvas) || n.Is(atom.Video) || n.Is(atom.Audio) || n.IsFrame() ||
-		n.Is(atom.Object) && n.Embeds() != dom.EmbedsNone || n.Is(atom.Embed) || n.Is(atom.Img) || n.Is(atom.Select) || n.Is(atom.Textarea) ||
+		embeds(n) || n.Is(atom.Embed) || n.Is(atom.Img) || n.Is(atom.Select) || n.Is(atom.Textarea) ||
 		n.Is(atom.Input) || n.Is(atom.Datalist) || n.Is(atom.Noscript) || n.Is(atom.Template))
 }
 
@@ -375,7 +379,7 @@ func (w *textWalk) node(n *dom.Node) {
 	case n.Is(atom.Wbr) && n.Namespace == "": // (nothing, whatever its display)
 		w.ends(n, 0)
 		return
-	case textless(n), w.r == nil && n.Is(atom.Object):
+	case textless(n), w.r == nil && embeds(n):
 		skip = true // no text of its children's
 		if w.r != nil {
 			break

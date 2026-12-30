@@ -876,6 +876,7 @@ func (e *scriptEnv) setupNet() {
 		z.mu.Unlock()
 		return js.Undefined
 	})
+	host.SetOperation("gone", 0, func(js.Call) js.Value { return js.Bool(e.gone()) })
 	host.SetOperation("navLoading", 0, func(js.Call) js.Value { return vm.ToValue(e.z.stillLoading()) })
 	host.SetOperation("navDo", 5, func(c js.Call) js.Value {
 		z, to, replace := e.z, c.Arg(1).String(), c.Arg(2).Truthy()
@@ -892,14 +893,29 @@ func (e *scriptEnv) setupNet() {
 				kind = "replace"
 			}
 			z.navCommitted(kind)
+		case "state":
+			if f := e.parked; f != nil {
+				e.parked = nil
+				f(to, replace)
+			}
+		case "pop":
+			e.fire(windowKey{}, &jsEvent{typ: "popstate", kind: "PopStateEvent", trusted: true, init: map[string]any{"state": js.Null, "hasUAVisualTransition": false}})
+		case "reloaded": // (as Chrome: history.state goes)
+			z.mu.Lock()
+			if h, ok := z.hist.Current(); ok {
+				h.State, h.StateOf = nil, nil
+			}
+			z.mu.Unlock()
+		case "ask":
+			delta, key := int(c.Arg(1).ToInteger()), c.Arg(3).String()
+			e.post(func() { z.navPost(func() { z.askTraverse(delta, key) }) })
 		case "push", "replace":
 			was := z.pushNav
 			z.pushNav = !replace
 			defer func() { z.pushNav = was }()
 			e.navigateNav(to, replace, true) // (state for another document isn't kept)
 		case "traverse":
-			delta := int(c.Arg(1).ToInteger())
-			e.post(func() { z.navPost(func() { z.goQuiet(delta) }) })
+			z.goQuiet(int(c.Arg(1).ToInteger())) // (in this document)
 		case "reload":
 			e.post(func() {
 				z.navPost(func() {

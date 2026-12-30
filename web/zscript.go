@@ -438,6 +438,7 @@ type scriptEnv struct {
 	revealed  bool      // it's had its pagereveal
 
 	navHook        callable                // the prelude's navigate events (navigation.go)
+	parked         func(string, bool)      // the pushState or replaceState whose precommit handlers are at work: where to, and whether it replaces
 	notes          notesState              // notification.go
 	noteHookFn     js.Value                // hears notifications' events
 	gp             gpState                 // gamepad.go

@@ -197,6 +197,7 @@ func (z *Zero) leavePage() {
 	}
 	e.agent.unloading++
 	defer func() { e.agent.unloading-- }()
+	e.navCall("abort", navEv{})
 	e.fire(windowKey{}, transitionEvent("pagehide"))
 	was := e.isHidden()
 	e.left = true
@@ -659,7 +660,7 @@ func (z *Zero) scriptNavigate(link string, replace bool) {
 		return
 	}
 	if u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "file" && u.Scheme != "data" && u.Scheme != "about" && u.Scheme != "blob" {
-		z.follow(link, false) // the app's to open
+		z.followNav(link, false, true) // the app's to open
 		return
 	}
 	if replace {
@@ -670,7 +671,7 @@ func (z *Zero) scriptNavigate(link string, replace bool) {
 		z.navigate(u, "", false, z.sentOpts(navOpts{from: z.refURL(), user: z.activated()}))
 		return
 	}
-	z.follow(link, false)
+	z.followNav(link, false, true)
 }
 
 // ------------------------------------------------ what the user does --
@@ -1309,8 +1310,11 @@ func (e *scriptEnv) historyState() js.Value {
 // sameDocMoved tells the page it moved to another of its own session
 // history entries (to u): popstate with the entry's state, then (a task
 // later) hashchange if the fragment changed.
-func (z *Zero) sameDocMoved(u *url.URL, state, stateOf any, hash bool, oldURL, newURL string) {
+func (z *Zero) sameDocMoved(u *url.URL, state, stateOf any, hash bool, oldURL, newURL, kind string) {
 	z.cur.movedTo(u)
+	if z.navCommitted(kind) {
+		hash = false // (the page's own doing: as Chrome, no hashchange)
+	}
 	e := z.scriptsOn()
 	if e == nil {
 		return
@@ -1398,12 +1402,11 @@ func (e *scriptEnv) fragmentNavigate(to string, replace bool) bool {
 	z.effects = append(z.effects, zp.WebNavigated{URL: to})
 	z.mu.Unlock()
 	z.goToFragment(u.EscapedFragment(), dir)
-	z.sameDocMoved(u, nil, nil, c.Fragment != u.Fragment || dir != "", old, asked)
 	kind := "push"
 	if replace {
 		kind = "replace"
 	}
-	z.navCommitted(kind)
+	z.sameDocMoved(u, nil, nil, c.Fragment != u.Fragment || dir != "", old, asked, kind)
 	return true
 }
 

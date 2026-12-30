@@ -646,8 +646,8 @@ func (z *Zero) goNav(delta, fromStep int, user, quiet bool) (went, left bool) {
 		ev := navEv{kind: "traverse", url: to.URL, user: user, key: to.Key, id: to.ID,
 			sameDoc: z.doc != nil && z.doc.histDoc == to.Doc && z.settledIn()}
 		z.mu.Unlock()
-		if z.navFire(ev) == "cancel" && ev.sameDoc {
-			return false, false
+		if a := z.navFire(ev); a == "defer" || a == "cancel" && ev.sameDoc {
+			return false, false // (the first: not yet)
 		}
 		z.mu.Lock()
 	}
@@ -686,10 +686,9 @@ func (z *Zero) goNav(delta, fromStep int, user, quiet bool) (went, left bool) {
 		z.hist.Arrive()
 		z.mu.Unlock()
 		f, _ := url.Parse(from)
-		z.sameDocMoved(u, state, stateOf, f != nil && f.Fragment != u.Fragment, from, to)
+		z.sameDocMoved(u, state, stateOf, f != nil && f.Fragment != u.Fragment, from, to, "traverse")
 		z.backToFragment(u.EscapedFragment(), dir)
 		z.scrollBack(key, at)
-		z.navCommitted("traverse")
 		return true, false
 	}
 	o := navOpts{directive: dir, restore: at, restoreSet: true, user: user}
@@ -2207,8 +2206,7 @@ func (z *Zero) followNav(link string, newWindow, quiet bool) {
 			z.goToFragment(u.EscapedFragment(), dir)
 			// (a fragment navigation: popstate, and hashchange if it's
 			// another fragment, or the first: "#")
-			z.sameDocMoved(u, nil, nil, cur.Fragment != u.Fragment || dir != "" || !strings.Contains(old, "#"), old, asked)
-			z.navCommitted(how)
+			z.sameDocMoved(u, nil, nil, cur.Fragment != u.Fragment || dir != "" || !strings.Contains(old, "#"), old, asked, how)
 			return
 		}
 	}

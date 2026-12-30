@@ -65,6 +65,7 @@ func (z *Zero) stopLoading() {
 		z.Stop()
 		return
 	}
+	e.navCall("abort", navEv{})
 	e.callOff()
 	e.stopFetches()
 	if framed && e.ready == "interactive" && e.milestones["domContentLoadedEventEnd"] > 0 && !e.waitsToLoad() && z.framesLoaded() {

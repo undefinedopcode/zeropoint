@@ -1142,6 +1142,9 @@ NavigationDestination ctor 0 illegal
 NavigationDestination.getState 0
 NavigationHistoryEntry ctor 0 illegal
 NavigationHistoryEntry.getState 0
+NavigationPrecommitController ctor 0 illegal
+NavigationPrecommitController.addHandler 1
+NavigationPrecommitController.redirect 1
 NavigationPreloadManager ctor 0 illegal
 NavigationTransition ctor 0 illegal
 Navigator ctor 0 illegal

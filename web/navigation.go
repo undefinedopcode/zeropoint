@@ -42,7 +42,8 @@ type navEv struct {
 
 // navFire asks the page about a navigation about to happen, as the
 // Navigation API's navigate event: "" (go ahead), "cancel", or
-// "intercept" (the page took it: it's done). (A navigation the API
+// "intercept" (the page took it: it's done), or "defer" (it did, and
+// it's done once the page's precommit handlers are). (A navigation the API
 // started has had its event: its callers pass quiet, and don't ask.)
 func (z *Zero) navFire(ev navEv) string {
 	e := z.scriptsOn()
@@ -53,10 +54,55 @@ func (z *Zero) navFire(ev navEv) string {
 }
 
 // navCommitted tells the page its current entry changed in the document
-// (kind: the navigation's type).
-func (z *Zero) navCommitted(kind string) {
+// (kind: the navigation's type), and says whether the page had taken the
+// navigation as its own.
+func (z *Zero) navCommitted(kind string) (taken bool) {
 	if e := z.scriptsOn(); e != nil && z.doc == e.d {
-		e.navCall("commit", navEv{kind: kind})
+		taken = e.navCall("commit", navEv{kind: kind}) != ""
+	}
+	z.tellPruned()
+	return taken
+}
+
+// tellPruned tells the other windows of the page's whose entries ahead
+// went, as one was added here, that they're no more.
+func (z *Zero) tellPruned() {
+	top := z.topEngine()
+	if top == z && len(z.childFrames()) == 0 {
+		return
+	}
+	for _, x := range top.windows(nil) {
+		if x == z {
+			continue
+		}
+		x.mu.Lock()
+		n := len(x.hist.entries)
+		x.hist.trim()
+		cut := len(x.hist.entries) < n
+		x.mu.Unlock()
+		if e := x.scriptsOn(); cut && e != nil {
+			e.post(func() { e.navCall("pruned", navEv{}) })
+		}
+	}
+}
+
+// askTraverse is a traversal the API asks for: to the entry delta from the
+// current one, of that key. The page has its navigate event as it's to go.
+func (z *Zero) askTraverse(delta int, key string) {
+	j := z.hist.joint
+	z.mu.Lock()
+	step, ok := j.stepOf(z.hist, z.hist.at+delta)
+	z.mu.Unlock()
+	if ok && z.mayStep(step) {
+		was := j.goTo(step)
+		if went, _ := z.goNav(delta, was, false, false); went {
+			z.othersTo(step, was)
+		} else {
+			j.goTo(was)
+		}
+	}
+	if e := z.scriptsOn(); e != nil {
+		e.navCall("stayed", navEv{key: key}) // (if the page never heard of it)
 	}
 }
 

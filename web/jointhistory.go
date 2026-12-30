@@ -302,8 +302,14 @@ func (z *Zero) goQuiet(delta int) {
 		j.goTo(was)
 		return
 	}
+	z.othersTo(step, was)
+}
+
+// othersTo takes the page's windows but z to their entries of step, unless
+// what it told z's page had it go on elsewhere.
+func (z *Zero) othersTo(step, was int) {
 	for _, x := range z.topEngine().windows(nil) {
-		if x != z {
+		if x != z && z.hist.joint.now() == step {
 			x.goOwn(step, was, false)
 		}
 	}
@@ -329,7 +335,7 @@ func (z *Zero) goOwn(step, was int, user bool) (went, left bool) {
 		}
 	}
 	for _, f := range z.childFrames() {
-		if f.child != nil {
+		if f.child != nil && z.hist.joint.now() == step {
 			if ok, _ := f.child.goOwn(step, was, user); !ok {
 				went = false
 			}
