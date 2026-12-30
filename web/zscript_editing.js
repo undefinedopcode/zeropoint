@@ -44,6 +44,7 @@
   function sync() {
     var u = host.selPull();
     if (u === undefined) return;
+    if (u === false) { sel.back = false; return; }
     sel.range = null; sel.back = false;
     if (!u.length) return;
     try {
@@ -54,10 +55,23 @@
     } catch (e) {}
   }
   function set(r, back) { sel.range = r; sel.back = !!(r && back); host.selSet(r, sel.back); }
+  // across sets the selection from (a, ao) to (b, bo), in different trees:
+  // its range is at the later end.
+  function across(a, ao, b, bo) {
+    var back = host.pointOrder(a, ao, b, bo) > 0, r = newRange();
+    if (back) { var n = a, o = ao; a = b; ao = bo; b = n; bo = o; }
+    r.setStart(b, bo); r.setEnd(b, bo);
+    set(r, back);
+    host.selCompose(a, ao, b, bo);
+  }
+  // ends is [start, offset, end, offset] of the selection x is the range of,
+  // whichever trees they're in.
+  function ends(x) { return host.selComposed() || [x.startContainer, x.startOffset, x.endContainer, x.endOffset]; }
+  function empty(x) { var p = ends(x); return p[0] === p[2] && p[1] === p[3]; }
   function range0() {
     sync();
     // (a range moved out of the document is no longer the selection's)
-    if (sel.range && !inDoc(sel.range.startContainer)) set(null, false);
+    if (sel.range && !inDoc(sel.range.startContainer) && !(host.selComposed() && !(sel.range.collapsed && empty(sel.range)))) set(null, false);
     return sel.range;
   }
 
@@ -78,8 +92,8 @@
   acc("focusOffset", function () { var x = range0(); return x ? (sel.back ? x.startOffset : x.endOffset) : 0; });
   acc("isCollapsed", function () { var x = range0(); return !x || x.collapsed; });
   acc("rangeCount", function () { return range0() ? 1 : 0; });
-  acc("type", function () { var x = range0(), f = x ? host.selField() : undefined; return !x ? "None" : f !== undefined ? (f ? "Range" : "Caret") : x.collapsed ? "Caret" : "Range"; });
-  acc("direction", function () { var x = range0(); return !x || x.collapsed ? "none" : sel.back ? "backward" : "forward"; });
+  acc("type", function () { var x = range0(), f = x ? host.selField() : undefined; return !x ? "None" : f !== undefined ? (f ? "Range" : "Caret") : empty(x) ? "Caret" : "Range"; });
+  acc("direction", function () { var x = range0(); return !x || empty(x) ? "none" : sel.back ? "backward" : "forward"; });
   acc("baseNode", function () { return this.anchorNode; });
   acc("baseOffset", function () { return this.anchorOffset; });
   acc("extentNode", function () { return this.focusNode; });
@@ -92,7 +106,7 @@
   });
   method("addRange", function addRange(r) {
     if (!host.isRange(r)) throw new TypeError("Failed to execute 'addRange' on 'Selection': parameter 1 is not of type 'Range'.");
-    if (range0() || root(r.startContainer) !== document) return;
+    if (range0() || !inDoc(r.startContainer)) return;
     set(r, false);
   });
   method("removeRange", function removeRange(r) {
@@ -136,7 +150,7 @@
     if (!x) throw err("extend", "This Selection object doesn't have any Ranges.", "InvalidStateError");
     if (n.nodeType === 10) throw err("extend", "The node provided is of type 'DocumentType'.", "InvalidNodeTypeError");
     if (o > len(n)) throw err("extend", "There is no child at offset " + o + ".", "IndexSizeError");
-    var an = sel.back ? x.endContainer : x.startContainer, ao = sel.back ? x.endOffset : x.startOffset;
+    var p = ends(x), an = sel.back ? p[2] : p[0], ao = sel.back ? p[3] : p[1];
     var r = newRange(), back = false;
     if (root(n) !== root(an)) { r.setStart(n, o); r.setEnd(n, o); }
     else if (cmp(an, ao, n, o) <= 0) { r.setStart(an, ao); r.setEnd(n, o); }
@@ -151,15 +165,9 @@
     if (fo > len(f)) throw err("setBaseAndExtent", "There is no child at offset " + fo + ".", "IndexSizeError");
     if (a.nodeType === 10 || f.nodeType === 10) throw err("setBaseAndExtent", "The node provided is of type 'DocumentType'.", "InvalidNodeTypeError");
     if (!inDoc(a) || !inDoc(f)) return;
+    if (root(a) !== root(f)) return across(a, ao, f, fo);
     var r = newRange(), back = false;
-    if (root(a) !== root(f)) {
-      // (across trees, a shadow root's and its host's: the range is
-      // the focus's tree's, toward the anchor)
-      r.setStart(a, ao);
-      var c = 1;
-      try { c = r.comparePoint(f, fo); } catch (e) {}
-      if (c < 0) { r.setStart(f, fo); back = true; } else r.setEnd(f, fo);
-    } else if (cmp(a, ao, f, fo) <= 0) { r.setStart(a, ao); r.setEnd(f, fo); }
+    if (cmp(a, ao, f, fo) <= 0) { r.setStart(a, ao); r.setEnd(f, fo); }
     else { r.setStart(f, fo); r.setEnd(a, ao); back = true; }
     set(r, back);
   });
@@ -174,6 +182,11 @@
   method("containsNode", function containsNode(n, partial) {
     node(n, "containsNode", 1);
     var x = range0();
+    var p = x && host.selComposed(), up = n.parentNode;
+    if (p && up) { // (across trees)
+      var i = Array.prototype.indexOf.call(up.childNodes, n);
+      return host.pointOrder(p[0], p[1], up, partial ? i + 1 : i) <= 0 && host.pointOrder(p[2], p[3], up, partial ? i : i + 1) >= 0;
+    }
     if (!x || root(n) !== root(x.startContainer)) return false;
     var L = len(n);
     if (partial) return cmp(x.startContainer, x.startOffset, n, L) <= 0 && cmp(x.endContainer, x.endOffset, n, 0) >= 0;
@@ -194,8 +207,38 @@
     host.selModify(alter === "extend", fwd, granularity);
   });
   method("getComposedRanges", function getComposedRanges() {
+    var o = arguments[0], known = [], what = "Failed to execute 'getComposedRanges' on 'Selection': ";
+    if (o !== undefined && o !== null) {
+      if (typeof o !== "object" && typeof o !== "function") throw new TypeError(what + "The provided value is not of type 'GetComposedRangesOptions'.");
+      var l = o.shadowRoots;
+      what += "Failed to read the 'shadowRoots' property from 'GetComposedRangesOptions': ";
+      if (l !== undefined) {
+        if (l === null || typeof l !== "object" && typeof l !== "function" || typeof l[Symbol.iterator] !== "function") throw new TypeError(what + "The provided value cannot be converted to a sequence.");
+        known = Array.from(l);
+        known.forEach(function (s) { if (!(s instanceof g.ShadowRoot)) throw new TypeError(what + "Failed to convert value to 'ShadowRoot'."); });
+      }
+    }
     var x = range0();
-    return x ? [new g.StaticRange({ startContainer: x.startContainer, startOffset: x.startOffset, endContainer: x.endContainer, endOffset: x.endOffset })] : [];
+    if (!x) return [];
+    var p = ends(x);
+    // (a tree's told of if it's one of those known, or around one)
+    function told(r) {
+      return known.some(function (s) {
+        for (; s && s !== r; s = s.host && root(s.host));
+        return !!s;
+      });
+    }
+    function out(n, o, after) {
+      for (var r = root(n); r !== document && r.host && !told(r); r = root(n)) {
+        var h = r.host;
+        n = h.parentNode;
+        if (!n) break;
+        o = Array.prototype.indexOf.call(n.childNodes, h) + after;
+      }
+      return [n, o];
+    }
+    var a = out(p[0], p[1], 0), b = out(p[2], p[3], 1);
+    return [new g.StaticRange({ startContainer: a[0], startOffset: a[1], endContainer: b[0], endOffset: b[1] })];
   });
   method("toString", function toString() { var x = range0(), f = x ? host.selField() : undefined; return f !== undefined ? f : x ? host.selText(x) : userText ? String(userText()) : ""; });
   Object.defineProperty(g, "Selection", { value: Selection, writable: true, configurable: true });

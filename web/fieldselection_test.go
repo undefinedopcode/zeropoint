@@ -40,3 +40,20 @@ function sel(){getSelection().setBaseAndExtent(p.firstChild,2,p.firstChild,7)}</
 		}
 	}
 }
+
+// Fields in shadow trees have the document told of their selections.
+func TestShadowFieldSelectionChange(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body><input id=q value=light><div id=h></div><script>var L=[];h.attachShadow({mode:'open'}).innerHTML='<input value=shady>';var si=h.shadowRoot.firstChild;
+for(const [w,x] of [['q',q],['si',si],['doc',document]])x.addEventListener('selectionchange',e=>L.push(w+' '+(e.target===x)+e.bubbles))</script>`), "https://e.com/")
+	for _, c := range [][2]string{
+		{"si.setSelectionRange(1,2)", "doc truefalse"},
+		{"si.focus(); si.setSelectionRange(1,3)", "doc truefalse"},
+		{"q.focus(); q.select()", "q truetrue,doc falsetrue"},
+	} {
+		eval(t, z, c[0])
+		z.Settle(testText, 800, 600, 50*time.Millisecond)
+		if got := eval(t, z, "L.splice(0).join()"); got != c[1] {
+			t.Errorf("%s: %s, want %s", c[0], got, c[1])
+		}
+	}
+}

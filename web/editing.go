@@ -33,6 +33,11 @@ var scriptCommands string
 type editState struct {
 	sel  *dom.Range // the selection's range (nil: none)
 	back bool       // its direction is backwards
+	// composed is where it really is, if an end's in a shadow tree
+	// (getComposedRanges): sel's collapsed when they're in different ones.
+	// unback: a script moved an end, and it's forward now.
+	composed *dom.Range
+	unback   bool
 	// inField is sel while it's a text field's, field: before it, with what's
 	// selected in the field for its text.
 	inField *dom.Range
@@ -218,6 +223,7 @@ func (e *scriptEnv) focusEditable(n *dom.Node) {
 	if n.Is(atom.Canvas) && n.EditContext != nil {
 		if e.ed.sel != nil { // (it has no text for it to be in)
 			e.ed.sel, e.ed.back, e.ed.pending, e.ed.fromScript = nil, false, true, true
+			e.composeSel()
 			e.selectionChanged()
 		}
 		return
@@ -237,6 +243,7 @@ func (e *scriptEnv) focusEditable(n *dom.Node) {
 	r := dom.NewRange(at)
 	r.Set(at, off, at, off)
 	e.ed.sel, e.ed.back, e.ed.pending, e.ed.fromScript = r, false, true, true
+	e.composeSel()
 	e.selectionChanged()
 }
 
@@ -260,6 +267,7 @@ func (e *scriptEnv) fieldSelection(n *dom.Node) {
 	r.Set(at.Parent, i, at.Parent, i)
 	e.ed.sel, e.ed.back, e.ed.pending, e.ed.fromScript = r, false, true, true
 	e.ed.inField, e.ed.field = r, n
+	e.composeSel()
 	if at != n {
 		e.selectionChanged()
 	} else {
@@ -340,6 +348,7 @@ func (e *scriptEnv) selectionSet(r *dom.Range, back bool) {
 	same := old == r || old != nil && r != nil && old.SC == r.SC && old.SO == r.SO && old.EC == r.EC && old.EO == r.EO
 	same = same && e.ed.back == back
 	e.ed.sel, e.ed.back, e.ed.pending, e.ed.fromScript = r, back, false, true
+	e.composeSel()
 	if !same {
 		e.selectionChanged()
 	}
@@ -364,6 +373,7 @@ func (e *scriptEnv) userSelection(sc *dom.Node, so int, ec *dom.Node, eo int, ba
 		e.ed.sel = r
 	}
 	e.ed.back, e.ed.pending, e.ed.fromScript = back, true, !fromText
+	e.composeSel()
 	e.selectionChanged()
 }
 
@@ -491,7 +501,11 @@ func (z *Zero) scriptHighlight() {
 		return
 	}
 	var tr layout.TextRange
-	if r := e.ed.sel; r != nil && !(r.SC == r.EC && r.SO == r.EO) {
+	r := e.ed.sel
+	if c := e.ed.composed; r != nil && c != nil {
+		r = c
+	}
+	if r != nil && !(r.SC == r.EC && r.SO == r.EO) {
 		a, ok1 := z.boundaryText(r.SC, r.SO, true)
 		b, ok2 := z.boundaryText(r.EC, r.EO, false)
 		if ok1 && ok2 && a.Before(b) {

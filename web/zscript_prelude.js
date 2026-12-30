@@ -9859,7 +9859,8 @@
     return -1;
   }
   function bound(r, i) { return host.rangeBound(r, i); }
-  function setBounds(r, sc, so, ec, eo) { host.rangeSet(r, sc, so, ec, eo); }
+  // end: which was asked for, 1 its start, 2 its end (else both).
+  function setBounds(r, sc, so, ec, eo, end) { host.rangeSet(r, sc, so, ec, eo, end | 0); }
   function domErr(name, msg) { return new DOMException(msg, name); }
   function needNode(n, what, i) {
     if (!host.isNode(n)) throw new TypeError("Failed to execute '" + what + "' on 'Range': parameter " + (i || 1) + " is not of type 'Node'.");
@@ -9884,11 +9885,11 @@
     var sc = bound(r, 0), so = bound(r, 1), ec = bound(r, 2), eo = bound(r, 3);
     var other = rootOf(n) !== rootOf(start ? ec : sc);
     if (start) {
-      if (other || comparePoints(n, o, ec, eo) > 0) setBounds(r, n, o, n, o);
-      else setBounds(r, n, o, ec, eo);
+      if (other || comparePoints(n, o, ec, eo) > 0) setBounds(r, n, o, n, o, 1);
+      else setBounds(r, n, o, ec, eo, 1);
     } else {
-      if (other || comparePoints(n, o, sc, so) < 0) setBounds(r, n, o, n, o);
-      else setBounds(r, sc, so, n, o);
+      if (other || comparePoints(n, o, sc, so) < 0) setBounds(r, n, o, n, o, 2);
+      else setBounds(r, sc, so, n, o, 2);
     }
   }
   function method(name, n, f) {

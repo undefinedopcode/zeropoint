@@ -92,6 +92,10 @@ func (e *scriptEnv) selEvents(n *dom.Node, selected bool) {
 	if selected {
 		e.post(func() { e.uiEvent(n, "Event", "select", true, false, nil) })
 	}
+	if o := e.envOf(n); n.RootOf().IsShadowRoot() {
+		o.selectionChanged() // (the document's told)
+		return
+	}
 	if e.selChanging == nil {
 		e.selChanging = map[*dom.Node]bool{}
 	}

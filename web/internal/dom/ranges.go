@@ -15,6 +15,9 @@ type Range struct {
 	SC, EC *Node
 	SO, EO int
 	doc    *Document // the document it's kept in
+	// Composed says its ends may be in different trees of the document,
+	// shadow trees among them: they leave with a tree's host.
+	Composed bool
 }
 
 // NewRange is a range at (n, 0), live.
@@ -114,6 +117,65 @@ func Index(n *Node) int {
 	return i
 }
 
+// ComposedParent is n's parent, or for a shadow root its host.
+func (n *Node) ComposedParent() *Node {
+	if n.Parent != nil {
+		return n.Parent
+	}
+	return n.Host()
+}
+
+// ComposedContains says x is n or in it, in shadow trees too.
+func (n *Node) ComposedContains(x *Node) bool {
+	for ; x != nil; x = x.ComposedParent() {
+		if x == n {
+			return true
+		}
+	}
+	return false
+}
+
+// ComposedOrder is where boundary point (a, ao) is against (b, bo), in
+// one document but perhaps different trees of it: -1 before, 0 the same, 1
+// after. A shadow tree comes before its host's children. ok: they are in
+// one document.
+func ComposedOrder(a *Node, ao int, b *Node, bo int) (order int, ok bool) {
+	if a == b {
+		return max(-1, min(ao-bo, 1)), true
+	}
+	via := map[*Node]*Node{} // a's ancestors, by what in them a's in
+	for x, in := a, (*Node)(nil); x != nil; x, in = x.ComposedParent(), x {
+		via[x] = in
+	}
+	at := func(in *Node) int {
+		if in.Parent == nil {
+			return -1 // (a shadow root)
+		}
+		return Index(in)
+	}
+	for x, in := b, (*Node)(nil); x != nil; x, in = x.ComposedParent(), x {
+		ain, ok := via[x]
+		switch {
+		case !ok:
+			continue
+		case ain == nil: // (a's x's own)
+			if ao <= at(in) {
+				return -1, true
+			}
+			return 1, true
+		case in == nil:
+			if bo <= at(ain) {
+				return 1, true
+			}
+			return -1, true
+		case at(ain) < at(in):
+			return -1, true
+		}
+		return 1, true
+	}
+	return 0, false
+}
+
 // inserted moves ranges after c's insertion (the DOM's insert, step 4:
 // count 1).
 func (n *Node) rangesInserted(c *Node) {
@@ -141,10 +203,10 @@ func (n *Node) rangesRemoving(c *Node) {
 	}
 	i := Index(c)
 	d.eachRange(func(r *Range) {
-		if c.Contains(r.SC) {
+		if c.Contains(r.SC) || r.Composed && c.ComposedContains(r.SC) {
 			r.SC, r.SO = n, i
 		}
-		if c.Contains(r.EC) {
+		if c.Contains(r.EC) || r.Composed && c.ComposedContains(r.EC) {
 			r.EC, r.EO = n, i
 		}
 		if r.SC == n && r.SO > i {

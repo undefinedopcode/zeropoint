@@ -23,6 +23,7 @@ func (e *scriptEnv) setupEditing() {
 		}
 		return nil
 	}
+	e.setupShadowSelection()
 	host.SetOperation("selSet", 2, func(c js.Call) js.Value {
 		e.selectionSet(rangeOf(c.Arg(0)), c.Arg(1).Truthy())
 		return js.Undefined
@@ -37,6 +38,9 @@ func (e *scriptEnv) setupEditing() {
 	})
 	host.SetOperation("selText", 1, func(c js.Call) js.Value {
 		if r := rangeOf(c.Arg(0)); r != nil {
+			if t, ok := e.acrossTrees(r); ok {
+				return vm.ToValue(t)
+			}
 			return vm.ToValue(e.selectionText(r))
 		}
 		return vm.ToValue("")
@@ -90,6 +94,10 @@ func (e *scriptEnv) setupEditing() {
 	})
 	host.SetOperation("selPull", 0, func(c js.Call) js.Value {
 		if !e.ed.pending {
+			if e.ed.unback {
+				e.ed.unback = false
+				return js.False // (it's the same range, forward)
+			}
 			return js.Undefined
 		}
 		e.ed.pending = false

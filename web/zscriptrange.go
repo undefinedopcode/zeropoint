@@ -173,8 +173,7 @@ func (e *scriptEnv) rangeOps(host *js.Object) {
 		if sc == nil || ec == nil {
 			panic(vm.TypeError("Illegal invocation"))
 		}
-		r.Set(sc, int(c.Arg(2).ToInteger()), ec, int(c.Arg(4).ToInteger()))
-		e.rangeMoved(r)
+		e.setRange(r, sc, int(c.Arg(2).ToInteger()), ec, int(c.Arg(4).ToInteger()), int(c.Arg(5).ToInteger()))
 		return js.Undefined
 	})
 }

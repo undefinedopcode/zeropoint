@@ -1,0 +1,85 @@
+== page
+<!doctype html><body><p id=a>outside before</p><div id=h1><b id=l>light</b></div><p id=m>middle</p><div id=h2></div><p id=z>outside after</p><script>var L=[];
+var r1=h1.attachShadow({mode:'open'});r1.innerHTML='<i id=s1>shadow one</i><slot></slot><u id=s1b>one b</u>';var r2=h2.attachShadow({mode:'open'});r2.innerHTML='<i id=s2>shadow two</i>';
+var A=a.firstChild,Z=z.firstChild,M=m.firstChild,S1=r1.getElementById('s1').firstChild,B1=r1.getElementById('s1b').firstChild,S2=r2.getElementById('s2').firstChild,LT=l.firstChild,g=getSelection();
+var N=new Map([[A,'A'],[Z,'Z'],[M,'M'],[S1,'S1'],[B1,'B1'],[S2,'S2'],[LT,'LT'],[document.body,'BODY'],[r1,'r1'],[r2,'r2'],[h1,'h1'],[h2,'h2']]);
+function n(x){return x?(N.get(x)||x.id||x.nodeName):x}
+function c(o){try{return g.getComposedRanges(o).map(r=>n(r.startContainer)+','+r.startOffset+'-'+n(r.endContainer)+','+r.endOffset+(r.collapsed?'c':'')).join(';')}catch(e){return e.name+': '+e.message}}
+function s(w){var r=g.rangeCount?g.getRangeAt(0):null;L.push(w+' | '+n(g.anchorNode)+','+g.anchorOffset+' '+n(g.focusNode)+','+g.focusOffset+' '+g.type+' '+g.direction+' col='+g.isCollapsed+' | r '+(r?n(r.startContainer)+','+r.startOffset+'-'+n(r.endContainer)+','+r.endOffset:'')+' | none '+c()+' | both '+c({shadowRoots:[r1,r2]})+' | r1 '+c({shadowRoots:[r1]}))}
+function b(w,x,y,u,v){g.removeAllRanges();g.setBaseAndExtent(x,y,u,v);s(w)}
+b('light',A,1,M,2);b('light back',M,2,A,1);b('in s1',S1,1,S1,4);b('in s1 back',S1,4,S1,1);b('s1-b1',S1,1,B1,2);b('A-S1',A,1,S1,3);b('S1-A',S1,3,A,1);b('S1-Z',S1,3,Z,2);b('Z-S1',Z,2,S1,3);b('S1-S2',S1,2,S2,3);b('S2-S1',S2,3,S1,2);b('S1-LT',S1,2,LT,3);b('LT-B1',LT,2,B1,3);
+b('x',A,1,S1,3);g.getRangeAt(0).setEnd(S1,5);s('range setEnd S1');
+b('x',A,1,S1,3);g.getRangeAt(0).setStart(A,3);s('range setStart A3');
+b('x',A,1,M,3);g.getRangeAt(0).setEnd(S1,5);s('light, range setEnd S1');
+b('x',S1,1,S1,4);g.getRangeAt(0).setStart(A,2);s('s1, range setStart A');
+g.collapse(A,1);g.extend(S1,3);s('extend');g.extend(Z,2);s('extend Z');g.collapse(S1,2);s('collapse');
+g.setBaseAndExtent(A,1,S1,3);g.collapseToEnd();s('toEnd');g.setBaseAndExtent(A,1,S1,3);g.collapseToStart();s('toStart');
+g.setBaseAndExtent(A,1,S1,3);var sv=S1.parentNode;sv.remove();s('S1 removed');r1.prepend(sv);
+g.setBaseAndExtent(A,1,S2,3);h2.remove();s('h2 removed');document.body.insertBefore(h2,z);
+g.setBaseAndExtent(S2,1,S2,3);h2.remove();s('h2 removed, in it');document.body.insertBefore(h2,z);
+g.setBaseAndExtent(A,1,S1,3);S1.insertData(0,'zz');s('data');S1.deleteData(0,2);
+g.setBaseAndExtent(A,1,S1,3);S1.parentNode.before(document.createElement('hr'));s('before');
+L.push('args '+[c([r1]),c(3),c({shadowRoots:3}),c({shadowRoots:[h1]}),c({shadowRoots:[]}),c(r1),c(null),g.getComposedRanges.length].join(' / '));
+try{L.push('var '+g.getComposedRanges(r1,r2).length)}catch(e){L.push(''+e)}</script>
+== chrome
+light | A,1 M,2 Range forward col=false | r A,1-M,2 | none A,1-M,2 | both A,1-M,2 | r1 A,1-M,2
+light back | M,2 A,1 Range backward col=false | r A,1-M,2 | none A,1-M,2 | both A,1-M,2 | r1 A,1-M,2
+in s1 | S1,1 S1,4 Range forward col=false | r S1,1-S1,4 | none BODY,1-BODY,2 | both S1,1-S1,4 | r1 S1,1-S1,4
+in s1 back | S1,4 S1,1 Range backward col=false | r S1,1-S1,4 | none BODY,1-BODY,2 | both S1,1-S1,4 | r1 S1,1-S1,4
+s1-b1 | S1,1 B1,2 Range forward col=false | r S1,1-B1,2 | none BODY,1-BODY,2 | both S1,1-B1,2 | r1 S1,1-B1,2
+A-S1 | S1,3 S1,3 Range forward col=true | r S1,3-S1,3 | none A,1-BODY,2 | both A,1-S1,3 | r1 A,1-S1,3
+S1-A | S1,3 S1,3 Range backward col=true | r S1,3-S1,3 | none A,1-BODY,2 | both A,1-S1,3 | r1 A,1-S1,3
+S1-Z | Z,2 Z,2 Range forward col=true | r Z,2-Z,2 | none BODY,1-Z,2 | both S1,3-Z,2 | r1 S1,3-Z,2
+Z-S1 | Z,2 Z,2 Range backward col=true | r Z,2-Z,2 | none BODY,1-Z,2 | both S1,3-Z,2 | r1 S1,3-Z,2
+S1-S2 | S2,3 S2,3 Range forward col=true | r S2,3-S2,3 | none BODY,1-BODY,4 | both S1,2-S2,3 | r1 S1,2-BODY,4
+S2-S1 | S2,3 S2,3 Range backward col=true | r S2,3-S2,3 | none BODY,1-BODY,4 | both S1,2-S2,3 | r1 S1,2-BODY,4
+S1-LT | LT,3 LT,3 Range forward col=true | r LT,3-LT,3 | none BODY,1-LT,3 | both S1,2-LT,3 | r1 S1,2-LT,3
+LT-B1 | LT,2 LT,2 Range backward col=true | r LT,2-LT,2 | none BODY,1-LT,2 | both B1,3-LT,2 | r1 B1,3-LT,2
+x | S1,3 S1,3 Range forward col=true | r S1,3-S1,3 | none A,1-BODY,2 | both A,1-S1,3 | r1 A,1-S1,3
+range setEnd S1 | S1,3 S1,5 Range forward col=false | r S1,3-S1,5 | none A,1-BODY,2 | both A,1-S1,5 | r1 A,1-S1,5
+x | S1,3 S1,3 Range forward col=true | r S1,3-S1,3 | none A,1-BODY,2 | both A,1-S1,3 | r1 A,1-S1,3
+range setStart A3 | A,3 A,3 Range forward col=true | r A,3-A,3 | none A,3-BODY,2 | both A,3-S1,3 | r1 A,3-S1,3
+x | A,1 M,3 Range forward col=false | r A,1-M,3 | none A,1-M,3 | both A,1-M,3 | r1 A,1-M,3
+light, range setEnd S1 | S1,5 S1,5 Range forward col=true | r S1,5-S1,5 | none A,1-BODY,2 | both A,1-S1,5 | r1 A,1-S1,5
+x | S1,1 S1,4 Range forward col=false | r S1,1-S1,4 | none BODY,1-BODY,2 | both S1,1-S1,4 | r1 S1,1-S1,4
+s1, range setStart A | A,2 A,2 Range forward col=true | r A,2-A,2 | none A,2-BODY,2 | both A,2-S1,4 | r1 A,2-S1,4
+extend | S1,3 S1,3 Caret none col=true | r S1,3-S1,3 | none BODY,1-BODY,2 | both S1,3-S1,3c | r1 S1,3-S1,3c
+extend Z | Z,2 Z,2 Caret none col=true | r Z,2-Z,2 | none Z,2-Z,2c | both Z,2-Z,2c | r1 Z,2-Z,2c
+collapse | S1,2 S1,2 Caret none col=true | r S1,2-S1,2 | none BODY,1-BODY,2 | both S1,2-S1,2c | r1 S1,2-S1,2c
+toEnd | S1,3 S1,3 Caret none col=true | r S1,3-S1,3 | none BODY,1-BODY,2 | both S1,3-S1,3c | r1 S1,3-S1,3c
+toStart | S1,3 S1,3 Caret none col=true | r S1,3-S1,3 | none BODY,1-BODY,2 | both S1,3-S1,3c | r1 S1,3-S1,3c
+S1 removed | r1,0 r1,0 Range forward col=true | r r1,0-r1,0 | none A,1-BODY,2 | both A,1-r1,0 | r1 A,1-r1,0
+h2 removed | S2,3 S2,3 Range forward col=true | r S2,3-S2,3 | none A,1-BODY,3 | both A,1-BODY,3 | r1 A,1-BODY,3
+== page
+<!doctype html><body><p id=a>outside before</p><div id=h1><b id=l>light</b></div><p id=z>outside after</p><script>var L=[];
+var r1=h1.attachShadow({mode:'open'});r1.innerHTML='<i id=s1>shadow one</i>';var g=getSelection(),A=a.firstChild,Z=z.firstChild,S1=r1.firstChild.firstChild;
+var N=new Map([[A,'A'],[Z,'Z'],[S1,'S1'],[document.body,'BODY'],[r1,'r1']]);function n(x){return x?(N.get(x)||x.id||x.nodeName):x}
+function s(w){try{var r=g.rangeCount?g.getRangeAt(0):null,c=g.getComposedRanges({shadowRoots:[r1]})[0];L.push(w+' | '+n(g.anchorNode)+','+g.anchorOffset+' '+n(g.focusNode)+','+g.focusOffset+' '+g.type+' '+g.direction+' | r '+(r?n(r.startContainer)+','+r.startOffset+'-'+n(r.endContainer)+','+r.endOffset:'')+' | '+(c?n(c.startContainer)+','+c.startOffset+'-'+n(c.endContainer)+','+c.endOffset:c))}catch(e){L.push(w+' '+e)}}
+var X=()=>g.setBaseAndExtent(A,1,S1,3),R=()=>g.getRangeAt(0);
+X();R().setStart(S1,1);s('setStart S1,1');X();R().setStart(S1,5);s('setStart S1,5');X();R().setEnd(A,5);s('setEnd A,5');X();R().setEnd(A,0);s('setEnd A,0');X();R().setStart(Z,1);s('setStart Z');X();R().setEnd(Z,1);s('setEnd Z');
+X();R().collapse(true);s('collapse');X();R().collapse(false);s('collapse end');X();R().selectNode(a);s('selectNode');X();R().selectNodeContents(z);s('selectContents');X();R().setStartBefore(a);s('startBefore');X();R().deleteContents();s('delete');
+g.setBaseAndExtent(S1,3,A,1);R().setStart(A,3);s('back setStart');g.setBaseAndExtent(S1,3,S1,1);R().setEnd(S1,5);s('back setEnd');
+X();L.push('contains '+[g.containsNode(a),g.containsNode(z),g.containsNode(r1.firstChild),g.containsNode(h1),g.containsNode(h1,true),g.containsNode(a,true)]);
+X();g.extend(S1,5);s('extend');
+X();g.deleteFromDocument();s('deleteFrom');X();var q=new Range();q.setStart(A,0);g.addRange(q);s('addRange');g.removeAllRanges();s('none');q.setStart(S1,0);g.addRange(q);s('addRange shadow');</script>
+== chrome
+setStart S1,1 | S1,1 S1,3 Range forward | r S1,1-S1,3 | S1,1-S1,3
+setStart S1,5 | S1,5 S1,5 Caret none | r S1,5-S1,5 | S1,5-S1,5
+setEnd A,5 | A,5 A,5 Caret none | r A,5-A,5 | A,5-A,5
+setEnd A,0 | A,0 A,0 Caret none | r A,0-A,0 | A,0-A,0
+setStart Z | Z,1 Z,1 Caret none | r Z,1-Z,1 | Z,1-Z,1
+setEnd Z | Z,1 Z,1 Range forward | r Z,1-Z,1 | A,1-Z,1
+collapse | S1,3 S1,3 Caret none | r S1,3-S1,3 | S1,3-S1,3
+collapse end | S1,3 S1,3 Caret none | r S1,3-S1,3 | S1,3-S1,3
+selectNode | BODY,0 BODY,1 Range forward | r BODY,0-BODY,1 | BODY,0-BODY,1
+selectContents | z,0 z,1 Range forward | r z,0-z,1 | z,0-z,1
+startBefore | BODY,0 BODY,0 Range forward | r BODY,0-BODY,0 | BODY,0-S1,3
+delete | S1,3 S1,3 Range forward | r S1,3-S1,3 | A,1-S1,3
+back setStart | A,3 A,3 Range forward | r A,3-A,3 | A,3-S1,3
+back setEnd | S1,1 S1,5 Range forward | r S1,1-S1,5 | S1,1-S1,5
+contains false,false,false,false,true,true
+extend | S1,5 S1,5 Caret none | r S1,5-S1,5 | S1,5-S1,5
+deleteFrom | S1,3 S1,3 Range forward | r S1,3-S1,3 | A,1-S1,3
+addRange | S1,3 S1,3 Range forward | r S1,3-S1,3 | A,1-S1,3
+none | null,0 null,0 None none | r  | undefined
+addRange shadow | S1,0 S1,0 Caret none | r S1,0-S1,0 | S1,0-S1,0
