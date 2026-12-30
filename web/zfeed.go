@@ -463,3 +463,14 @@ func (z *Zero) Parsing() bool {
 	defer z.mu.Unlock()
 	return z.doc != nil && z.doc.coming.Load()
 }
+
+// allIn says whether the page has been read to its end, and all of it's in
+// the document.
+func (f *docFeed) allIn() bool {
+	if f == nil {
+		return true
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.ended && len(f.rest) == 0
+}

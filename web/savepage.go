@@ -36,35 +36,52 @@ const (
 	savedOne   = 24 << 20  // the largest thing put in a page
 	savedAll   = 160 << 20 // and all of them
 	savedFonts = 12        // how many fonts, and other things a sheet
-	savedCSS   = 150       // names, are fetched that the page hadn't used
+	savedCSS   = 24        // names, are fetched that the page hasn't used
 )
 
-// SavePage makes the page a file. It fetches what the page has shown again
+// savedWait is how long a page that's still loading is waited for.
+const savedWait = 8 * time.Second
+
+// SavePage makes the page a file, once it's been read to its end. It fetches what the page has shown again
 // (from the cache, as a rule), so it's called on a goroutine of its own;
 // what hasn't come when ctx is over is left on the network.
 func (z *Zero) SavePage(ctx context.Context) (*PageFile, error) {
-	s := &pageSaver{z: z, got: map[string]*savedThing{}, sem: make(chan struct{}, 6)}
+	s := &pageSaver{z: z, got: map[string]*savedThing{}, sem: make(chan struct{}, 12)}
 	var parts []savePart
 	var out PageFile
 	var at *url.URL
-	whole := true // it's HTML
-	if !z.call(60*time.Second, func() {
-		if z.page == nil && z.viewed.ts == nil { // (not shown yet)
-			z.layoutIn(text.New(1024, nil), 1024, 768)
+	whole := true       // it's HTML
+	var ts *text.System // (it's not shown yet)
+	until := time.Now().Add(savedWait)
+	for more := true; more; {
+		if !z.call(60*time.Second, func() {
+			if z.page == nil && z.viewed.ts == nil {
+				ts = text.New(1024, nil)
+			}
+			if ts != nil {
+				z.layoutIn(ts, 1024, 768)
+			}
+			z.mu.Lock()
+			more = z.loading
+			z.mu.Unlock()
+			d := z.cur
+			more = (more || d != nil && !d.feed.allIn()) && time.Now().Before(until) && ctx.Err() == nil
+			if more || d == nil || d.dom == nil || d.url == nil {
+				return
+			}
+			at = d.hereURL()
+			out.Title, out.URL = d.title, at.String()
+			if ct := d.dom.ContentType; ct != "" && ct != "text/html" && ct != "application/xhtml+xml" {
+				whole, out.Type = false, ct
+				return
+			}
+			parts = s.gather(z)
+		}) {
+			return nil, errors.New("web: the page is busy")
 		}
-		d := z.cur
-		if d == nil || d.dom == nil || d.url == nil {
-			return
+		if more {
+			time.Sleep(20 * time.Millisecond)
 		}
-		at = d.hereURL()
-		out.Title, out.URL = d.title, at.String()
-		if ct := d.dom.ContentType; ct != "" && ct != "text/html" && ct != "application/xhtml+xml" {
-			whole, out.Type = false, ct
-			return
-		}
-		parts = s.gather(z)
-	}) {
-		return nil, errors.New("web: the page is busy")
 	}
 	if at == nil {
 		return nil, errors.New("web: there's no page to save")
@@ -105,6 +122,7 @@ type savedThing struct {
 
 type pageSaver struct {
 	z      *Zero
+	zs     []*Zero // and its frames
 	mu     sync.Mutex
 	got    map[string]*savedThing
 	sem    chan struct{}
@@ -116,6 +134,7 @@ type pageSaver struct {
 // ----------------------------------------------- what the page is like --
 
 type pageWriter struct {
+	s     *pageSaver
 	z     *Zero
 	d     *zeroDoc
 	at    *url.URL
@@ -138,7 +157,8 @@ func (s *pageSaver) gather(z *Zero) []savePart {
 	if d == nil || d.dom == nil {
 		return nil
 	}
-	w := &pageWriter{z: z, d: d, at: d.hereURL()}
+	s.zs = append(s.zs, z)
+	w := &pageWriter{s: s, z: z, d: d, at: d.hereURL()}
 	if !d.dom.Quirks {
 		w.sb.WriteString("<!DOCTYPE html>\n")
 	}
@@ -344,7 +364,7 @@ func (w *pageWriter) node(n *dom.Node) {
 					name = ` src="`
 				}
 				w.sb.WriteString(name)
-				w.add(savePart{frame: (&pageSaver{}).gather(f.child), data: n.Tag == "frame", attr: true})
+				w.add(savePart{frame: w.s.gather(f.child), data: n.Tag == "frame", attr: true})
 				w.sb.WriteString(`"`)
 			} else if src := n.Attr("src"); src != "" && !scriptLink(src) {
 				w.attr("src", w.resolve(src))
@@ -538,6 +558,9 @@ func (s *pageSaver) thing(ctx context.Context, addr, dest string, from *url.URL)
 		var r *Response
 		var data []byte
 		ok := false
+		if dest == "css" && s.shown(u.String()) {
+			budget = nil
+		}
 		if budget != nil && u.Scheme != "file" && u.Scheme != "blob" {
 			if r, data, ok = s.fetch(ctx, u, as, from, "only-if-cached"); !ok && budget.Add(1) > most {
 				return
@@ -558,6 +581,20 @@ func (s *pageSaver) thing(ctx context.Context, addr, dest string, from *url.URL)
 		return addr
 	}
 	return t.url + frag
+}
+
+// shown says whether the page (or a frame of it) has loaded the picture at u.
+func (s *pageSaver) shown(u string) bool {
+	for _, z := range s.zs {
+		z.mu.Lock()
+		im := z.images[u]
+		got := im != nil && im.done && im.w > 0
+		z.mu.Unlock()
+		if got {
+			return true
+		}
+	}
+	return false
 }
 
 // sheet is the text of the sheet at addr, and where it came from.

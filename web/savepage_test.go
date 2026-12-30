@@ -74,7 +74,7 @@ func TestSavePage(t *testing.T) {
 	z1.Load("https://e.com/a/")
 	z1.WaitLoaded(2 * time.Second)
 	if p, err := z1.SavePage(context.Background()); err != nil || !strings.Contains(string(p.Data), "Hello <a") {
-		t.Error("not shown yet:", err)
+		t.Errorf("not shown yet: %v %.900s", err, p.Data)
 	}
 	// It's the same page with no network and no scripts.
 	z2 := scripted(t, &site{pages: map[string]string{"https://saved.test/": got}}, "https://saved.test/")
