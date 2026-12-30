@@ -210,6 +210,12 @@ func (e *textEdit) lineBounds(k int) []int {
 // mixed text it walks across right-to-left runs as the eye does. Off the
 // end of a line it falls back to logical order, onto the next line.
 func (e *textEdit) visual(i, dir int) int {
+	if by := e.laid.by; by != nil && by.InOrder {
+		if (dir > 0) != by.RTL {
+			return e.nextBoundary(i)
+		}
+		return e.prevBoundary(i)
+	}
 	if e.shape == nil { // not laid out (headless): logical order
 		if dir > 0 {
 			return e.nextBoundary(i)
@@ -252,6 +258,9 @@ func (e *textEdit) visual(i, dir int) int {
 	}
 	return i
 }
+
+// rtl says left goes on in the text (Typesetting.RTL).
+func (e *textEdit) rtl() bool { return e.laid.by != nil && e.laid.by.InOrder && e.laid.by.RTL }
 
 // lineHasRTL reports whether display line k has right-to-left text.
 func (e *textEdit) lineHasRTL(k int) bool {
@@ -958,10 +967,15 @@ func (e *textEdit) key(k Key, text string, mods Mods) editKey {
 	switch k {
 	case KeyLeft:
 		switch {
-		case ctrl:
+		case ctrl && !e.rtl():
 			e.moveTo(e.wordLeft(e.caret), shift)
+		case ctrl:
+			e.moveTo(e.wordRight(e.caret), shift)
 		case e.hasSelection() && !shift:
-			a, _ := e.selection()
+			a, b := e.selection()
+			if e.rtl() {
+				a = b
+			}
 			e.moveTo(a, false)
 		default:
 			e.moveTo(e.visual(e.caret, -1), shift)
@@ -969,10 +983,15 @@ func (e *textEdit) key(k Key, text string, mods Mods) editKey {
 		return keyHandled
 	case KeyRight:
 		switch {
-		case ctrl:
+		case ctrl && !e.rtl():
 			e.moveTo(e.wordRight(e.caret), shift)
+		case ctrl:
+			e.moveTo(e.wordLeft(e.caret), shift)
 		case e.hasSelection() && !shift:
-			_, b := e.selection()
+			a, b := e.selection()
+			if e.rtl() {
+				b = a
+			}
 			e.moveTo(b, false)
 		default:
 			e.moveTo(e.visual(e.caret, 1), shift)

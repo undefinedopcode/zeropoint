@@ -814,6 +814,16 @@ func (z *Zero) caretKey(e *scriptEnv, h *dom.Node, key zp.Key, shift, ctrl bool)
 		by = map[bool]string{false: "lineboundary", true: "documentboundary"}[ctrl]
 	}
 	fwd := key == zp.KeyRight || key == zp.KeyDown || key == zp.KeyEnd
+	if r := e.ed.sel; r != nil && (key == zp.KeyLeft || key == zp.KeyRight) {
+		z.scriptStyled()
+		n := r.EC
+		if e.ed.back {
+			n = r.SC
+		}
+		if rtlParagraph(n) {
+			fwd = !fwd
+		}
+	}
 	z.moveCaret(e, h, by, fwd, shift, true)
 }
 
@@ -895,10 +905,18 @@ func (z *Zero) moveCaret(e *scriptEnv, h *dom.Node, by string, fwd, extend, scro
 		}
 		if by == "word" {
 			ni = cs.paragraphs().step(fi, by, fwd, false)
-		} else if fwd {
-			ni = min(fi+1, len(stops)-1)
-		} else {
-			ni = max(fi-1, 0)
+			break
+		}
+		// (one place in the text may be two on screen: where its direction
+		// changes, or a line wraps)
+		c, d := cs.paragraphs(), map[bool]int{false: -1, true: 1}[fwd]
+		for ni+d >= 0 && ni+d < len(stops) {
+			if ni += d; !c.same(fi, ni) {
+				break
+			}
+		}
+		for ni > 0 && c.same(ni-1, ni) {
+			ni-- // (the first of them)
 		}
 	case "sentence", "sentenceboundary":
 		ni = cs.paragraphs().step(fi, by, fwd, by == "sentenceboundary")

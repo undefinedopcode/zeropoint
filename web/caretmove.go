@@ -96,6 +96,33 @@ func (c caretStops) ends(i int) (a, b int) {
 	return a, b
 }
 
+// same says stops i and j, with only such stops between them, are one
+// place in the text: an offset's, or one text's end and the next's start.
+func (c caretStops) same(i, j int) bool {
+	if i > j {
+		i, j = j, i
+	}
+	a, b := c.at[i], c.at[j]
+	switch {
+	case a.Node == b.Node:
+		return a.Off == b.Off
+	case a.Node.Type != dom.TextNode || b.Node.Type != dom.TextNode || c.para[i] != c.para[j] || caretHostOf(a.Node) != caretHostOf(b.Node):
+		return false
+	}
+	return a.Off == dom.Length(a.Node) && b.Off == 0 && c.between(i) == ""
+}
+
+// rtlParagraph says n is in a block written right to left: the left arrow
+// goes on in its text, whichever way the words there run.
+func rtlParagraph(n *dom.Node) bool {
+	for ; n != nil; n = n.Parent {
+		if s := style.Of(n); s != nil && n.Type == dom.ElementNode && s.Display.Kind != style.DisplayInline && s.Display.Kind != style.DisplayContents {
+			return s.Direction == "rtl"
+		}
+	}
+	return false
+}
+
 // between is the text of the fixed pieces between stop j and the next.
 func (c caretStops) between(j int) string {
 	if c.marks == nil || j+1 >= len(c.marks) || c.marks[j].fixed >= c.marks[j+1].fixed {

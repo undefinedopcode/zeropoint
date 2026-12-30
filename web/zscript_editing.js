@@ -200,8 +200,9 @@
     if (direction !== "forward" && direction !== "backward" && direction !== "left" && direction !== "right") return;
     if (!granularities[granularity] || !range0()) return;
     var fwd = direction === "forward" || direction === "right";
-    if (direction === "left" || direction === "right") { // (visual: in right-to-left text, right is back)
+    if (direction === "left" || direction === "right") { // (in a block written right to left, right is back)
       var f = this.focusNode, el = f && (f.nodeType === 1 ? f : f.parentElement);
+      for (var up; el && /^(inline|contents)$/.test(g.getComputedStyle(el).display) && (up = el.parentElement);) el = up;
       if (el && g.getComputedStyle(el).direction === "rtl") fwd = !fwd;
     }
     host.selModify(alter === "extend", fwd, granularity);

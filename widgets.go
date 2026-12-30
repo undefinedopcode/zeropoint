@@ -465,6 +465,10 @@ type Typesetting struct {
 	Caret    string
 	CaretEnd float32
 	Steady   bool
+	// InOrder has the left and right arrows go through the text in its
+	// order, as browsers do, not by where it is on screen; RTL: it's a
+	// paragraph written right to left, so left goes on.
+	InOrder, RTL bool
 }
 
 // Typeset has a TextInput's or TextArea's text, and its placeholder,

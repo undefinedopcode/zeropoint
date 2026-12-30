@@ -58,6 +58,7 @@ func (fm *zform) typeset(f *zfield, e *zp.El, dots bool) {
 		col.A *= s.Opacity
 		set.PlaceholderColor = fgColor(col)
 	}
+	set.InOrder, set.RTL = true, c.Direction == "rtl"
 	set.Caret, set.Steady = layout.CaretShape(c.Style), c.SaidValue("caret-animation") == "manual"
 	if set.Caret != "bar" {
 		set.CaretEnd = layout.FontUnits(fm.ts, c.Font, web).Ch * k
