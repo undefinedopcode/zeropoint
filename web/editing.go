@@ -704,6 +704,7 @@ func (z *Zero) placeCaret(now time.Time) {
 // moves the caret.
 func (z *Zero) editKey(k zp.WebKey) bool {
 	if h := z.contextOn(); h != nil {
+		z.noteWrote(h)
 		return z.contextKey(z.scriptsOn(), h, k)
 	}
 	e, h := z.editing()
@@ -718,12 +719,14 @@ func (z *Zero) editKey(k zp.WebKey) bool {
 	case plain && strings.HasPrefix(typ, "format"):
 		return true
 	case typ != "":
+		z.noteWrote(h)
 		e.editInput(typ, data)
 		return true
 	case (mods == 0 || mods == zp.ModCtrl) && caretKeys[k.Key]:
 		z.caretKey(e, h, k.Key, shift, mods != 0)
 		return true
 	case k.Pasting:
+		z.noteWrote(h)
 		e.clipEvent("paste", k.Paste)
 		return true
 	case cutKey(k):

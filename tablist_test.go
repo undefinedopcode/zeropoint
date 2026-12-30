@@ -86,3 +86,24 @@ func TestTooltipSide(t *testing.T) {
 		}
 	}
 }
+
+// A pinned tab is its icon alone, in a strip and a compact list.
+func TestPinnedTabs(t *testing.T) {
+	th := DarkTheme
+	for _, style := range []TabStyle{TabsUnderline, TabsButtons, TabsPills, TabsCapsules} {
+		th.Tabs = style
+		tabs := []Tab{{Key: "p", Title: "Mail", Icon: IconPlus, Pinned: true, Dim: true}, {Key: "a", Title: "A", Dim: true}, {Key: "b", Title: "B"}}
+		h := newHarness(t, Row(Col(TabStrip(&th, "tabs", tabs, "b", th.Window)).W(Px(900))))
+		p, a := h.node("p").abs, h.node("a").abs
+		if p.W != pinnedW || a.W < tabMinW || p.X+p.W > a.X+0.5 || p.H != a.H {
+			t.Errorf("style %d: pinned %v, the next %v", style, p, a)
+		}
+		h.over(h.node("p"))
+		h.w.handle(platform.PointerEvent{Kind: platform.PointerPress, Button: platform.ButtonMiddle})
+		h.w.handle(platform.PointerEvent{Kind: platform.PointerRelease, Button: platform.ButtonMiddle})
+		h.click(h.node("p"))
+		if evs := h.events(); len(only[Closed](evs)) != 1 || len(only[Selected](evs)) != 1 {
+			t.Errorf("style %d: %+v", style, evs)
+		}
+	}
+}

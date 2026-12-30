@@ -20,7 +20,8 @@ func TestSavedHistory(t *testing.T) {
 	long := `<!doctype html><title>Long</title><body style="margin:0"><div style="height:3000px"></div>`
 	pages := &site{all: long}
 	rest := func(z *Zero) {
-		for range 4 {
+		end := time.Now().Add(5 * time.Second)
+		for i := 0; i < 4 || z.Status().Loading && time.Now().Before(end); i++ {
 			z.Settle(testText, 800, 600, 100*time.Millisecond)
 			time.Sleep(5 * time.Millisecond)
 		}
@@ -120,7 +121,8 @@ func TestSavedHistoryFails(t *testing.T) {
 	l := []SavedPage{{URL: "https://e.com/a"}, {URL: "https://e.com/b", Y: 700}}
 	z.RestoreHistory(l, 1)
 	rest := func() {
-		for range 4 {
+		end := time.Now().Add(5 * time.Second)
+		for i := 0; i < 4 || z.Status().Loading && time.Now().Before(end); i++ {
 			z.Settle(testText, 800, 600, 100*time.Millisecond)
 			time.Sleep(5 * time.Millisecond)
 		}

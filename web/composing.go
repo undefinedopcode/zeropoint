@@ -91,6 +91,11 @@ func (z *Zero) compose(c zp.WebComposition) {
 	if f.step.Object() == nil {
 		return
 	}
+	if _, h := z.editing(); h != nil {
+		z.noteWrote(h)
+	} else if h := z.contextOn(); h != nil {
+		z.noteWrote(h)
+	}
 	before := dom.Len16(t[runeAt(t, a-c.DeleteBefore):a])
 	after := dom.Len16(t[b:runeAt(t, b+c.DeleteAfter)])
 	at := len(c.Preedit)

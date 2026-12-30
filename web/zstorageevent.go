@@ -103,15 +103,5 @@ func (z *Zero) sessionsFrom(t *Zero) {
 	defer t.sessMu.Unlock()
 	z.sessMu.Lock()
 	defer z.sessMu.Unlock()
-	z.sessions = map[string]*webStorage{}
-	for k, s := range t.sessions {
-		c := newWebStorage("")
-		s.mu.Lock()
-		for _, x := range s.order {
-			c.order, c.items[x] = append(c.order, x), s.items[x]
-		}
-		c.size = s.size
-		s.mu.Unlock()
-		z.sessions[k] = c
-	}
+	z.sessions = copySessions(t.sessions)
 }

@@ -59,16 +59,7 @@ func listTab(t *Theme, strip string, tb Tab, active, compact bool) *El {
 	}
 	e.role, e.optOf, e.optValue = roleTab, strip, tb.Key
 	if compact {
-		// (the marks are in the corners: they'd move the icon beside it)
-		in := Stack(pic.Place(Center, Center)).W(Pct(100)).H(Pct(100))
-		if dot != nil {
-			in.Kids(dot.Place(End, Start).Margin(4, 4, 0, 0))
-		}
-		if snd := tabSound(t, tb, t.Text); snd != nil {
-			snd.kids = []*El{Icon(map[bool]*IconImage{true: IconMuted, false: IconSpeaker}[tb.Sound == SoundMuted], 10)}
-			in.Kids(snd.W(Px(15)).H(Px(15)).Radius(7.5).Bg(t.Surface).Place(End, End))
-		}
-		return e.W(Px(tabListIcon)).H(Px(tabListIcon)).Tooltip(tb.Title).TooltipSide(SideRight).Label(tb.Title).Kids(in).widget("tab")
+		return e.W(Px(tabListIcon)).H(Px(tabListIcon)).Tooltip(tb.Title).TooltipSide(SideRight).Label(tb.Title).Kids(tabMarks(t, tb, active, 15, 0)).widget("tab")
 	}
 	x := Row(Icon(IconClose, 11)).ID(tb.Key + "\x00close").W(Px(20)).H(Px(20)).Shrink(0).Radius(5).
 		Justify(Center).Align(Center).Fg(t.TextDim).Cursor(CursorPointer).Transition(t.Transition).
@@ -78,12 +69,15 @@ func listTab(t *Theme, strip string, tb Tab, active, compact bool) *El {
 	}
 	x.role, x.optOf, x.optValue = roleTabClose, strip, tb.Key
 	e.H(Px(32)).Gap(9).Padding(0, 6, 0, 9).
-		Kids(pic, Text(tb.Title).Fg(fg).Ellipsis().Grow(1).Shrink(1).MinW(Px(0)))
+		Kids(dimTab(tb, pic), dimTab(tb, Text(tb.Title).Fg(fg).Ellipsis().Grow(1).Shrink(1).MinW(Px(0))))
 	if snd := tabSound(t, tb, fg); snd != nil {
 		e.Kids(snd)
 	}
 	if dot != nil {
 		e.Kids(dot)
+	}
+	if tb.Pinned { // (its close button's place says so)
+		return e.Kids(Row(Icon(IconPin, 12).Fg(t.TextDim)).W(Px(20)).Shrink(0).Justify(Center)).widget("tab")
 	}
 	return e.Kids(x).widget("tab")
 }

@@ -24,6 +24,12 @@ type Tab struct {
 	// Sound is a speaker after the title: the tab's page playing sound,
 	// or muted. Clicking it sends Click{ID: TabSoundID(Key)}.
 	Sound TabSound
+	// Pinned is a small tab, its icon alone (its title's the tooltip): it
+	// has no close button, but a middle click closes it. The app keeps
+	// them before the others.
+	Pinned bool
+	// Dim draws it faint: a tab whose page isn't loaded.
+	Dim bool
 	// Menu, if set, is the tab's context menu (ContextMenu's); its right
 	// click is no Click then.
 	Menu func() *El
@@ -102,6 +108,7 @@ const (
 	tabMaxW = 200
 	tabMinW = 110
 	tabGap  = 4
+	pinnedW = 38 // a pinned tab's width
 )
 
 // TabStrip is a row of tabs, active the selected one's Key, for a title
@@ -115,9 +122,13 @@ const (
 // changes.
 func TabStrip(t *Theme, id string, tabs []Tab, active string, bg Color) *El {
 	row := Row().ID(id).Gap(tabGap).Align(Center).Reorderable()
-	opts := make([]Option, len(tabs))
+	opts, pinned := make([]Option, len(tabs)), 0
 	for i, tb := range tabs {
 		e := tabEl(t, id, tb, tb.Key == active)
+		if tb.Pinned {
+			pinned++
+			e = pinnedTab(t, id, tb, tb.Key == active)
+		}
 		if tb.Menu != nil {
 			e.ContextMenu(tb.Menu)
 		}
@@ -125,7 +136,7 @@ func TabStrip(t *Theme, id string, tabs []Tab, active string, bg Color) *El {
 		opts[i] = Option{Value: tb.Key, Label: tb.Title, Icon: tb.Icon}
 	}
 	sc := Scroll(row).ScrollAxes(true, false).EdgeFade(28, bg).Grow(1).Basis(Px(0)).MinW(Px(0))
-	sc.kids[0].W(Pct(100)).MinW(Px(float32(len(tabs))*(tabMinW+tabGap)-tabGap)).Justify(Center).Padding(4, 0)
+	sc.kids[0].W(Pct(100)).MinW(Px(float32(len(tabs)-pinned)*(tabMinW+tabGap)+float32(pinned)*(pinnedW+tabGap)-tabGap)).Justify(Center).Padding(4, 0)
 	tabTrack(t, sc, row)
 	all := Select(t, id+".all", opts, active).MinW(Px(0)).Padding(0).bare().
 		W(Px(28)).H(Px(26)).Justify(Center).
@@ -157,7 +168,9 @@ func tabTrack(t *Theme, sc, row *El) {
 		row.Gap(0).Padding(2).W(Pct(100))
 		var least float32 = 4
 		for _, tab := range row.kids {
-			tab.Grow(1).Shrink(1).Basis(Px(0))
+			if tab.style.MinW.v != pinnedW {
+				tab.Grow(1).Shrink(1).Basis(Px(0))
+			}
 			least += tab.style.MinW.v
 		}
 		row.MinW(Px(least))
@@ -231,11 +244,11 @@ func tabEl(t *Theme, strip string, tb Tab, active bool) *El {
 		}
 	}
 	if tb.Image != nil {
-		e.Kids(Image(tb.Image).W(Px(16)).H(Px(16)).Shrink(0))
+		e.Kids(dimTab(tb, Image(tb.Image).W(Px(16)).H(Px(16)).Shrink(0)))
 	} else if tb.Icon != nil {
-		e.Kids(Icon(tb.Icon, 14).Fg(fg))
+		e.Kids(dimTab(tb, Icon(tb.Icon, 14).Fg(fg)))
 	}
-	e.Kids(Text(tb.Title).Fg(fg).Ellipsis().Grow(1).Shrink(1).MinW(Px(0)))
+	e.Kids(dimTab(tb, Text(tb.Title).Fg(fg).Ellipsis().Grow(1).Shrink(1).MinW(Px(0))))
 	if snd := tabSound(t, tb, fg); snd != nil {
 		e.Kids(snd)
 	}
@@ -256,6 +269,75 @@ func tabEl(t *Theme, strip string, tb Tab, active bool) *El {
 	e.Kids(x)
 	e.role, e.optOf, e.optValue = roleTab, strip, tb.Key
 	return e.widget("tab")
+}
+
+// pinnedTab is tb as its icon alone (Tab.Pinned).
+func pinnedTab(t *Theme, strip string, tb Tab, active bool) *El {
+	e := Row().Key(tb.Key).ID(tb.Key).H(Px(30)).W(Px(pinnedW)).MinW(Px(pinnedW)).Shrink(0).Radius(8).
+		Cursor(CursorPointer).Transition(t.Transition)
+	switch t.tabStyle() {
+	case TabsUnderline:
+		e.Radius(0).Border(1, Transparent)
+		if active {
+			e.Shadow(Shadow{Y: -2, Color: t.Accent, Inset: true})
+		}
+	case TabsPills, TabsCapsules:
+		h := float32(26)
+		e.H(Px(h)).Radius(t.ControlRadius - 1)
+		if t.tabStyle() == TabsCapsules {
+			e.Radius(h / 2)
+		}
+		if active {
+			e.Bg(haloRaised(t)).Border(1, haloEdge(t)).Shadow(haloLift(t))
+		} else {
+			e.Border(1, Transparent).Hover(func(s *Style) { s.Background = t.Hover })
+		}
+	default:
+		TabLook(t, e, active)
+	}
+	e.role, e.optOf, e.optValue = roleTab, strip, tb.Key
+	return e.Tooltip(tb.Title).Label(tb.Title).Kids(tabMarks(t, tb, active, 15, 1)).widget("tab")
+}
+
+// tabMarks is a small tab's icon, with its marks in the corners (they'd
+// move the icon beside it), in from the side ones.
+func tabMarks(t *Theme, tb Tab, active bool, size, in float32) *El {
+	fg := t.TextDim
+	if active {
+		fg = t.Text
+	}
+	pic := Row().Shrink(0)
+	if tb.Image != nil {
+		pic = Image(tb.Image).W(Px(16)).H(Px(16)).Shrink(0)
+	} else if tb.Icon != nil {
+		pic = Icon(tb.Icon, size).Fg(fg).Shrink(0)
+	}
+	if tb.Dim {
+		pic.Opacity(tabDim)
+	}
+	all := Stack(pic.Place(Center, Center)).W(Pct(100)).H(Pct(100))
+	switch {
+	case tb.Dot.A > 0:
+		all.Kids(Dot(tb.Dot, 6).Place(End, Start).Margin(4, 4+in, 0, 0))
+	case tb.Activity && !active:
+		all.Kids(Dot(t.Accent, 6).Place(End, Start).Margin(4, 4+in, 0, 0))
+	}
+	if snd := tabSound(t, tb, t.Text); snd != nil {
+		snd.kids = []*El{Icon(map[bool]*IconImage{true: IconMuted, false: IconSpeaker}[tb.Sound == SoundMuted], 10)}
+		all.Kids(snd.W(Px(15)).H(Px(15)).Radius(7.5).Bg(t.Surface).Place(End, End))
+	}
+	return all
+}
+
+// tabDim is how faint a Dim tab's icon and title are.
+const tabDim = 0.5
+
+// dimTab is e, a tab's icon or title, faint if tb is.
+func dimTab(tb Tab, e *El) *El {
+	if tb.Dim {
+		e.Opacity(tabDim)
+	}
+	return e
 }
 
 // capsuleTab is tb drawn as a capsule (TabsCapsules), e the tab begun:
@@ -283,11 +365,11 @@ func capsuleTab(t *Theme, strip string, tb Tab, active bool, e *El, fg Color) *E
 	x.role, x.optOf, x.optValue = roleTabClose, strip, tb.Key
 	mid := Row().Gap(6).Align(Center).Justify(Center).Grow(1).Shrink(1).MinW(Px(0)).Padding(0, 4)
 	if tb.Image != nil {
-		mid.Kids(Image(tb.Image).W(Px(16)).H(Px(16)).Shrink(0))
+		mid.Kids(dimTab(tb, Image(tb.Image).W(Px(16)).H(Px(16)).Shrink(0)))
 	} else if tb.Icon != nil {
-		mid.Kids(Icon(tb.Icon, 14).Fg(fg).Shrink(0))
+		mid.Kids(dimTab(tb, Icon(tb.Icon, 14).Fg(fg).Shrink(0)))
 	}
-	mid.Kids(Text(tb.Title).Fg(fg).Ellipsis().Shrink(1).MinW(Px(0)))
+	mid.Kids(dimTab(tb, Text(tb.Title).Fg(fg).Ellipsis().Shrink(1).MinW(Px(0))))
 	if snd := tabSound(t, tb, fg); snd != nil {
 		mid.Kids(snd)
 	}

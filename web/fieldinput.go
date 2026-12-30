@@ -230,6 +230,7 @@ func (z *Zero) fieldTyped(f *zfield, c zp.TextChanged) {
 		}
 	}
 	z.valueMoved(f.n)
+	z.noteWrote(f.n)
 	if js == nil {
 		return
 	}
@@ -474,6 +475,7 @@ func (z *Zero) fieldComposes(f *zfield, c zp.TextChanged) bool {
 	cp.text = put
 	js.userSelected(f.n, a+at, a+at)
 	z.valueMoved(f.n)
+	z.noteWrote(f.n)
 	validityChanged(f.n)
 	js.edited[f.n] = true
 	if !refused {

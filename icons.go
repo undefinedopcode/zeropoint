@@ -60,6 +60,7 @@ var (
 	// IconSpeaker is a speaker sounding; IconMuted one struck through.
 	IconSpeaker      = line("M4 9h4l5-4v14l-5-4H4z", "M16.5 8.5a5 5 0 0 1 0 7", "M19 6a8.5 8.5 0 0 1 0 12")
 	IconMuted        = line("M4 9h4l5-4v14l-5-4H4z", "M16 9l6 6M22 9l-6 6")
+	IconPin          = line("M9 4h6l-1 6 3 3v2H7v-2l3-3-1-6z", "M12 15v5")
 	IconPlus         = line("M12 5v14M5 12h14")
 	IconMinus        = line("M5 12h14")
 	IconCheck        = line("M5 12.5l4.5 4.5L19 7.5")
