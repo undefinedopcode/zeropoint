@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
@@ -26,10 +27,18 @@ type Download struct {
 	Type string // its media type, if known
 	Size int64  // its length in bytes; -1 if not known
 
+	// Keep says to keep what's come of one that breaks off, for Resume
+	// (the app's to set, when it's asked where to save it).
+	Keep bool
+
 	path     string
 	received atomic.Int64
-	cancel   context.CancelFunc
+	fetch    Fetcher
+	req      *Request // what it was asked for with (nil: it can't be again)
 	mu       sync.Mutex
+	cancel   context.CancelFunc
+	check    string // what says it's still the same file (If-Range)
+	pausing  bool
 	done     bool
 	err      error
 }
@@ -40,6 +49,9 @@ var errDownloaded = errors.New("downloaded")
 // errCancelled is a cancelled download's error.
 var errCancelled = errors.New("cancelled")
 
+// ErrPaused is a paused download's error.
+var ErrPaused = errors.New("paused")
+
 // Path is where it's saved.
 func (d *Download) Path() string { return d.path }
 
@@ -47,7 +59,7 @@ func (d *Download) Path() string { return d.path }
 func (d *Download) Received() int64 { return d.received.Load() }
 
 // State says whether it's over, and if it failed, why (Cancel's:
-// "cancelled").
+// "cancelled"; Pause's: ErrPaused).
 func (d *Download) State() (done bool, err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -56,9 +68,141 @@ func (d *Download) State() (done bool, err error) {
 
 // Cancel stops it, and deletes what's been saved.
 func (d *Download) Cancel() {
-	if d.cancel != nil {
-		d.cancel()
+	d.mu.Lock()
+	d.pausing = false
+	if d.done && d.err != nil && d.err != errCancelled && d.path != "" { // (one paused, or that broke off)
+		d.err = errCancelled
+		os.Remove(d.path + ".part")
 	}
+	cancel := d.cancel
+	d.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// Pause stops it, keeping what's come, for Resume to go on from. One that
+// can't be asked for again (a form's answer) goes on.
+func (d *Download) Pause() {
+	d.mu.Lock()
+	ok := !d.done && d.req != nil
+	d.pausing = d.pausing || ok
+	cancel := d.cancel
+	d.mu.Unlock()
+	if ok {
+		cancel()
+	}
+}
+
+// CanResume says whether it's stopped short (paused, or it broke off) and
+// Resume may finish it.
+func (d *Download) CanResume() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.resumable()
+}
+
+func (d *Download) resumable() bool {
+	return d.done && d.req != nil && d.err != nil && d.err != errCancelled && (d.Keep || d.err == ErrPaused)
+}
+
+// Resume goes on with one that CanResume: from where it stopped, if the
+// server sends the rest of the same file; else from the start.
+func (d *Download) Resume() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.resumable() {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	d.done, d.err, d.pausing, d.cancel = false, nil, false, cancel
+	go d.again(ctx, d.check)
+}
+
+func (d *Download) again(ctx context.Context, check string) {
+	var at int64
+	if st, err := os.Stat(d.path + ".part"); err == nil && check != "" {
+		at = st.Size()
+	}
+	d.received.Store(at)
+	req := &Request{URL: d.req.URL, Referrer: d.req.Referrer, ReferrerPolicy: d.req.ReferrerPolicy, Dest: d.req.Dest, Mode: d.req.Mode, User: d.req.User}
+	if at > 0 {
+		req.Header = http.Header{"Range": {fmt.Sprintf("bytes=%d-", at)}, "If-Range": {check}}
+	}
+	r, err := fetchVia(ctx, d.fetch, req)
+	if err != nil {
+		d.finish(d.stopped(err))
+		return
+	}
+	switch {
+	case r.Status == http.StatusPartialContent && at > 0 && strings.HasPrefix(r.Header.Get("Content-Range"), fmt.Sprintf("bytes %d-", at)):
+	case r.Status == http.StatusOK:
+		at = 0
+		d.received.Store(0)
+		d.mu.Lock()
+		d.check = resumeCheck(r)
+		d.mu.Unlock()
+	default:
+		r.Body.Close()
+		d.finish(fmt.Errorf("the server said %d", r.Status))
+		return
+	}
+	d.save(r.Body, at)
+}
+
+// resumeCheck is what tells r's file from another that's come to be in its
+// place ("": nothing does, or its bytes aren't as they were sent).
+func resumeCheck(r *Response) string {
+	if r.wire.Coding != "" || r.Header.Get("Content-Encoding") != "" {
+		return ""
+	}
+	if et := r.Header.Get("ETag"); et != "" && !strings.HasPrefix(et, "W/") {
+		return et
+	}
+	return r.Header.Get("Last-Modified")
+}
+
+// stopped is what it's over with, for err: its own if it was stopped.
+func (d *Download) stopped(err error) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	switch {
+	case d.pausing:
+		return ErrPaused
+	case errors.Is(err, context.Canceled):
+		return errCancelled
+	}
+	return err
+}
+
+// save writes what's left of it, from byte at.
+func (d *Download) save(body io.ReadCloser, at int64) {
+	defer body.Close()
+	part := d.path + ".part"
+	f, err := os.OpenFile(part, os.O_WRONLY|os.O_CREATE, 0o644)
+	if err != nil {
+		d.finish(err)
+		return
+	}
+	if err = f.Truncate(at); err == nil {
+		_, err = f.Seek(at, io.SeekStart)
+	}
+	if err == nil {
+		_, err = io.Copy(f, &countReader{body, &d.received})
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(part, d.path)
+	}
+	if err != nil {
+		err = d.stopped(err)
+		if err == errCancelled || err != ErrPaused && !(d.Keep && d.req != nil) {
+			os.Remove(part)
+		}
+	}
+	d.finish(err)
 }
 
 func (d *Download) finish(err error) {
@@ -140,9 +284,9 @@ func downloadable(r *Response) bool {
 }
 
 // download saves r's body (to where the app says), in the background,
-// owning r from here; cancel stops it. It reports whether the app took it
+// owning r from here; req is what it answers, and cancel stops it. It reports whether the app took it
 // (else r is closed).
-func (z *Zero) download(r *Response, given string, cancel context.CancelFunc) bool {
+func (z *Zero) download(r *Response, req *Request, given string, cancel context.CancelFunc) bool {
 	if z.downloadFn == nil {
 		r.Body.Close()
 		cancel()
@@ -154,7 +298,10 @@ func (z *Zero) download(r *Response, given string, cancel context.CancelFunc) bo
 			size = n
 		}
 	}
-	d := &Download{URL: r.URL.String(), Type: r.ContentType, Size: size, cancel: cancel}
+	d := &Download{URL: r.URL.String(), Type: r.ContentType, Size: size, cancel: cancel, fetch: z.fetch, check: resumeCheck(r)}
+	if req != nil && req.Body == nil && (req.Method == "" || req.Method == http.MethodGet) && (req.URL.Scheme == "http" || req.URL.Scheme == "https") {
+		d.req = req
+	}
 	d.Name = fileName(r.Header, given, r.URL, r.ContentType)
 	d.path = z.downloadFn(d)
 	if d.path == "" {
@@ -165,27 +312,7 @@ func (z *Zero) download(r *Response, given string, cancel context.CancelFunc) bo
 	}
 	go func() {
 		defer cancel()
-		defer r.Body.Close()
-		part := d.path + ".part"
-		f, err := os.OpenFile(part, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
-		if err != nil {
-			d.finish(err)
-			return
-		}
-		_, err = io.Copy(f, &countReader{r.Body, &d.received})
-		if cerr := f.Close(); err == nil {
-			err = cerr
-		}
-		if err == nil {
-			err = os.Rename(part, d.path)
-		}
-		if err != nil {
-			os.Remove(part)
-			if errors.Is(err, context.Canceled) {
-				err = errCancelled
-			}
-		}
-		d.finish(err)
+		d.save(r.Body, 0)
 	}()
 	return true
 }
@@ -235,7 +362,7 @@ func (z *Zero) downloadLink(u *url.URL, name string) {
 		if r.URL == nil {
 			r.URL = u
 		}
-		z.download(r, name, cancel)
+		z.download(r, req, name, cancel)
 	}()
 }
 

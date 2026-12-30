@@ -475,8 +475,24 @@ const h2PerHost = 128
 // (as in browsers).
 const h1PerHost = 6
 
+// localRefused says whether u is a file of this computer's that a page from
+// the web asks for: it can't have one, nor go to it.
+func localRefused(u, by *url.URL) bool {
+	if u == nil || by == nil || u.Scheme != "file" {
+		return false
+	}
+	switch by.Scheme {
+	case "http", "https", "blob", "data":
+		return true
+	}
+	return false
+}
+
 // Fetch gets r.URL.
 func (f *NetFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
+	if localRefused(r.URL, r.Referrer) || localRefused(r.URL, r.Initiator) {
+		return nil, fmt.Errorf("Not allowed to load local resource: %s", r.URL)
+	}
 	if f.Sites != nil {
 		ctx = context.WithValue(ctx, sitesKey{}, f.Sites)
 		if u := f.Sites.upgraded(r.URL); u != nil {

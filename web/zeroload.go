@@ -742,6 +742,9 @@ var traceLoads = os.Getenv("ZEROPOINT_WEB_TRACE") != ""
 
 func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *sheetLoader, w, h float32, dark bool,
 	publish func(*zeroDoc, bool) bool, arrived func()) (*zeroDoc, error) {
+	if u.Scheme == sourceScheme {
+		return z.showSource(ctx, u, o, w, h, dark, sheets)
+	}
 	dest := "document"
 	if z.host != nil {
 		dest = "iframe"
@@ -809,7 +812,7 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 		}
 		// a file to save: the navigation's context goes with it (a
 		// later navigation doesn't cancel it)
-		if z.download(&Response{URL: r.URL, Status: r.Status, ContentType: r.ContentType, Header: r.Header, Body: r.Body}, "", o.detach()) {
+		if z.download(&Response{URL: r.URL, Status: r.Status, ContentType: r.ContentType, Header: r.Header, Body: r.Body, wire: r.wire}, req, "", o.detach()) {
 			r.Body = io.NopCloser(strings.NewReader("")) // (the download closes it)
 			return nil, errDownloaded
 		}

@@ -707,6 +707,9 @@ func (z *Zero) scriptNavigate(link string, replace bool) {
 	if err != nil {
 		return
 	}
+	if z.notForPages(u) {
+		return
+	}
 	if u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "file" && u.Scheme != "data" && u.Scheme != "about" && u.Scheme != "blob" {
 		z.follow(link, false) // the app's to open
 		return
