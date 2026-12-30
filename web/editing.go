@@ -349,6 +349,7 @@ func (e *scriptEnv) selectionSet(r *dom.Range, back bool) {
 	same = same && e.ed.back == back
 	e.ed.sel, e.ed.back, e.ed.pending, e.ed.fromScript = r, back, false, true
 	e.composeSel()
+	e.z.sel.goalSet = false
 	if !same {
 		e.selectionChanged()
 	}
@@ -359,6 +360,7 @@ func (e *scriptEnv) selectionSet(r *dom.Range, back bool) {
 // fromText says the page's highlight is already it (the pointer's
 // selection); else it's made from the range.
 func (e *scriptEnv) userSelection(sc *dom.Node, so int, ec *dom.Node, eo int, back, fromText bool) {
+	e.z.sel.goalSet = false
 	if sc == nil {
 		if e.ed.sel == nil {
 			return
@@ -828,7 +830,7 @@ func (z *Zero) moveCaret(e *scriptEnv, h *dom.Node, by string, fwd, extend, scro
 	}
 	scope := h
 	if h == nil {
-		accept = nil
+		accept = func(n *dom.Node) bool { return !isEditable(n) } // (it doesn't go into an editor)
 		if z.cur == nil {
 			return
 		}
@@ -837,6 +839,9 @@ func (z *Zero) moveCaret(e *scriptEnv, h *dom.Node, by string, fwd, extend, scro
 		}
 	}
 	stops := z.page.CaretStops(accept)
+	if h != nil {
+		stops = z.emptyLines(h, stops)
+	}
 	if len(stops) == 0 {
 		return
 	}
@@ -874,14 +879,8 @@ func (z *Zero) moveCaret(e *scriptEnv, h *dom.Node, by string, fwd, extend, scro
 		}
 		return
 	}
-	switch by {
-	case "paragraph":
-		by = "line"
-	case "sentence", "sentenceboundary", "paragraphboundary":
-		by = "lineboundary"
-	}
 	ni := fi
-	keepGoal := false
+	keepGoal, goal := false, float32(0)
 	switch by {
 	case "character", "word":
 		if !extend && !collapsed && by == "character" {
@@ -890,25 +889,35 @@ func (z *Zero) moveCaret(e *scriptEnv, h *dom.Node, by string, fwd, extend, scro
 			break
 		}
 		if by == "word" {
-			ni = wordStop(stops, fi, fwd)
+			ni = paragraphs(stops).step(fi, by, fwd, false)
 		} else if fwd {
 			ni = min(fi+1, len(stops)-1)
 		} else {
 			ni = max(fi-1, 0)
 		}
+	case "sentence", "sentenceboundary":
+		ni = paragraphs(stops).step(fi, by, fwd, by == "sentenceboundary")
+	case "paragraphboundary":
+		a, b := paragraphs(stops).ends(fi)
+		ni = map[bool]int{false: a, true: b}[fwd]
 	case "lineboundary":
 		a, b := line(fi)
 		ni = map[bool]int{false: a, true: b}[fwd]
 	case "documentboundary":
 		ni = map[bool]int{false: 0, true: len(stops) - 1}[fwd]
-	case "line":
+	case "line", "paragraph":
 		a, b := line(fi)
+		if by == "paragraph" {
+			a, b = paragraphs(stops).ends(fi)
+		}
 		x := stops[fi].X
 		if z.sel.goalSet {
 			x = z.sel.goalX
 		}
 		var c, d int
 		switch {
+		case fwd && b+1 >= len(stops) && h == nil:
+			c, d = fi, fi // (it stays)
 		case fwd && b+1 >= len(stops):
 			c, d = b, b
 		case fwd:
@@ -924,12 +933,9 @@ func (z *Zero) moveCaret(e *scriptEnv, h *dom.Node, by string, fwd, extend, scro
 				ni = i
 			}
 		}
-		z.sel.goalX, z.sel.goalSet, keepGoal = x, true, true
+		goal, keepGoal = x, true
 	default:
 		return
-	}
-	if !keepGoal {
-		z.sel.goalSet = false
 	}
 	s := stops[ni]
 	if extend {
@@ -941,6 +947,7 @@ func (z *Zero) moveCaret(e *scriptEnv, h *dom.Node, by string, fwd, extend, scro
 	} else {
 		e.userSelection(s.Node, s.Off, s.Node, s.Off, false, false)
 	}
+	z.sel.goalX, z.sel.goalSet = goal, keepGoal
 	if scroll {
 		z.scrollCaretIntoView(s.Y, s.H)
 	}
@@ -958,51 +965,6 @@ func (e *scriptEnv) selModify(extend, fwd bool, by string) {
 		h = nil
 	}
 	e.z.moveCaret(e, h, by, fwd, extend, false)
-}
-
-// wordStop is the stop a word from stop i, forwards or back: past the
-// spaces and then the word's characters.
-func wordStop(stops []layout.CaretStop, i int, fwd bool) int {
-	char := func(j int) rune { // the character after stop j
-		s := stops[j]
-		if s.Node == nil || s.Node.Type != dom.TextNode {
-			return ' '
-		}
-		at := 0
-		for _, c := range s.Node.Data {
-			if at >= s.Off {
-				return c
-			}
-			at += max(1, utf16.RuneLen(c))
-		}
-		// (At its text's end: the next one's first, if this is where that
-		// starts too, as its next stop is past its start then.)
-		if j+1 < len(stops) && stops[j+1].Node != s.Node && stops[j+1].Off > 0 && stops[j+1].Node.Type == dom.TextNode {
-			for _, c := range stops[j+1].Node.Data {
-				return c
-			}
-		}
-		return ' '
-	}
-	space := func(r rune) bool { return r == ' ' || r == '\t' || r == '\n' || r == ' ' }
-	if fwd {
-		j := i
-		for j < len(stops)-1 && space(char(j)) {
-			j++
-		}
-		for j < len(stops)-1 && !space(char(j)) {
-			j++
-		}
-		return j
-	}
-	j := i
-	for j > 0 && space(char(j-1)) {
-		j--
-	}
-	for j > 0 && !space(char(j-1)) {
-		j--
-	}
-	return j
 }
 
 // scrollCaretIntoView scrolls the view so the caret (at y, h high in the

@@ -307,8 +307,17 @@ func segmentUTF16(s, granularity string) []int {
 	// else a grapheme each.
 	gaps := func(from, to int) {
 		for i := from; i < to; {
-			j := i + 1
-			if unicode.IsSpace(rs[i]) {
+			j, word := i+1, 0
+			if unicode.IsLetter(rs[i]) { // (what's written without spaces)
+				word = 1
+				if i > 0 && len(out) > 0 && out[len(out)-1] == 1 && wordGoesOn(rs, i) {
+					i = j
+					continue
+				}
+				for j < to && (unicode.Is(unicode.M, rs[j]) || wordGoesOn(rs, j)) {
+					j++
+				}
+			} else if unicode.IsSpace(rs[i]) {
 				for j < to && unicode.IsSpace(rs[j]) {
 					j++
 				}
@@ -317,7 +326,7 @@ func segmentUTF16(s, granularity string) []int {
 					j++
 				}
 			}
-			out = append(out, u16[i], 0)
+			out = append(out, u16[i], word)
 			i = j
 		}
 	}
@@ -326,11 +335,70 @@ func segmentUTF16(s, granularity string) []int {
 	for it.Next() {
 		w := it.Word()
 		gaps(at, w.Offset)
-		out = append(out, u16[w.Offset], 1)
 		at = w.Offset + len(w.Text)
+		for i := w.Offset; i < at; i++ {
+			switch {
+			case i > w.Offset && splitsWord(rs[:at], i):
+				out = append(out, u16[i], 0)
+				if i++; i < at {
+					out = append(out, u16[i], 1)
+				}
+			case i == w.Offset && i > 0 && len(out) > 0 && out[len(out)-1] == 1 && wordGoesOn(rs, i):
+			case i == w.Offset || wordEnds(rs[i-1], rs[i]):
+				out = append(out, u16[i], 1)
+			}
+		}
 	}
 	gaps(at, len(rs))
 	return out
+}
+
+// splitsWord says the character at i is between words in Chrome's rules
+// where UAX #29 has it in one: a full stop or colon, but in numbers.
+func splitsWord(rs []rune, i int) bool {
+	switch rs[i] {
+	case '.', ':', '\u2024', '\ufe52', '\uff0e':
+		return i+1 >= len(rs) || !unicode.IsDigit(rs[i-1]) || !unicode.IsDigit(rs[i+1])
+	}
+	return false
+}
+
+// wordEnds says a word ends between a and b though they're both letters:
+// Korean by another script.
+func wordEnds(a, b rune) bool {
+	h := unicode.Is(unicode.Hangul, a)
+	return h != unicode.Is(unicode.Hangul, b) && unicode.IsLetter(a) && unicode.IsLetter(b)
+}
+
+// wordGoesOn says the word at i goes on from the one before. Chrome looks
+// words up for what's written without spaces; we have the script to go by:
+// Thai, Lao, Khmer and Burmese run on, as do hiragana, and Han characters
+// where there's kana by them (Japanese).
+func wordGoesOn(rs []rune, i int) bool {
+	a, b := rs[i-1], rs[i]
+	for j := i - 1; j > 0 && unicode.Is(unicode.M, a); j-- {
+		a = rs[j-1]
+	}
+	if unicode.In(b, unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar) {
+		return unicode.In(a, unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar)
+	}
+	if unicode.Is(unicode.Hiragana, b) {
+		return unicode.Is(unicode.Hiragana, a)
+	}
+	if !unicode.Is(unicode.Han, b) || !unicode.Is(unicode.Han, a) {
+		return false
+	}
+	for j := i; j < len(rs) && unicode.In(rs[j], unicode.Han, unicode.Hiragana, unicode.Katakana); j++ {
+		if !unicode.Is(unicode.Han, rs[j]) {
+			return true
+		}
+	}
+	for j := i - 1; j >= 0 && unicode.In(rs[j], unicode.Han, unicode.Hiragana, unicode.Katakana); j-- {
+		if !unicode.Is(unicode.Han, rs[j]) {
+			return true
+		}
+	}
+	return false
 }
 
 // isExtend is a rune that joins what's before it (combining marks, zero

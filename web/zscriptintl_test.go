@@ -55,6 +55,7 @@ func TestIntl(t *testing.T) {
 		{`new Intl.Collator("en", {sensitivity: "base"}).compare("é", "E")`, "0"},
 		{`Array.from(new Intl.Segmenter("en").segment("é👍🏽x")).length`, "3"},
 		{`Array.from(new Intl.Segmenter("en", {granularity: "word"}).segment("Hi, there")).filter(s => s.isWordLike).map(s => s.segment).join("|")`, "Hi|there"},
+		{`Array.from(new Intl.Segmenter("ja", {granularity: "word"}).segment("日本語の文章です。한국ab a.b 3.14 ไทยภาษา")).map(s => s.segment + (s.isWordLike ? "" : "-")).join("|")`, "日本語|の|文章|です|。-|한국|ab| -|a|.-|b| -|3.14| -|ไทยภาษา"},
 		{`new Intl.Locale("en-us").baseName + " " + Intl.getCanonicalLocales("EN-gb")[0]`, "en-US en-GB"},
 		{`typeof Intl.DateTimeFormat().resolvedOptions().timeZone`, "string"},
 		{`new Intl.DateTimeFormat("en").format === new Intl.DateTimeFormat("en").format`, "false"},
