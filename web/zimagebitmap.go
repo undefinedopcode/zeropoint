@@ -141,14 +141,14 @@ func (e *scriptEnv) setupImageBitmap() {
 		pr, resolve, reject := vm.NewPromise()
 		fail := func(err *js.Object) js.Value { reject(err.Value()); return vm.ToValue(pr) }
 		if len(c.Args) < 1 {
-			return fail(vm.NewError("TypeError", "Failed to execute 'createImageBitmap' on 'Window': 1 argument required, but only 0 present."))
+			return fail(vm.NewError("TypeError", e.bitmapErr()+"1 argument required, but only 0 present."))
 		}
 		var bc bitmapCrop
 		bc.smooth = true
 		opts := c.Arg(1)
 		if len(c.Args) >= 3 && !(len(c.Args) == 3 && isObj(c.Arg(2))) {
 			if len(c.Args) < 5 {
-				return fail(vm.NewError("TypeError", "Failed to execute 'createImageBitmap' on 'Window': Overload resolution failed."))
+				return fail(vm.NewError("TypeError", e.bitmapErr()+"Overload resolution failed."))
 			}
 			bc.cropped = true
 			bc.sx, bc.sy, bc.sw, bc.sh = c.Arg(1).ToNumber(), c.Arg(2).ToNumber(), c.Arg(3).ToNumber(), c.Arg(4).ToNumber()
@@ -158,7 +158,7 @@ func (e *scriptEnv) setupImageBitmap() {
 				if bc.sw != 0 {
 					which = "height"
 				}
-				return fail(e.rangeErr("Failed to execute 'createImageBitmap' on 'Window': The crop rect " + which + " is 0."))
+				return fail(e.rangeErr(e.bitmapErr() + "The crop rect " + which + " is 0."))
 			}
 			if bc.sw < 0 {
 				bc.sx, bc.sw = bc.sx+bc.sw, -bc.sw
@@ -180,7 +180,7 @@ func (e *scriptEnv) setupImageBitmap() {
 			bc.rw, ok1 = num("resizeWidth")
 			bc.rh, ok2 = num("resizeHeight")
 			if !ok1 || !ok2 {
-				return fail(e.domErr("InvalidStateError", "Failed to execute 'createImageBitmap' on 'Window': The resize width or height is 0."))
+				return fail(e.domErr("InvalidStateError", e.bitmapErr()+"The resize width or height is 0."))
 			}
 			if v := o.Get("imageOrientation"); !v.IsUndefined() {
 				s := v.String()
@@ -193,11 +193,11 @@ func (e *scriptEnv) setupImageBitmap() {
 		src := c.Arg(0)
 		done := func(img canvas2d.Image, foreign bool) {
 			if img.W == 0 || img.H == 0 {
-				reject(e.domErr("InvalidStateError", "Failed to execute 'createImageBitmap' on 'Window': The source image width or height is 0.").Value())
+				reject(e.domErr("InvalidStateError", e.bitmapErr()+"The source image width or height is 0.").Value())
 				return
 			}
 			if _, _, ok := bc.size(img.W, img.H); !ok {
-				reject(e.domErr("InvalidStateError", "Failed to execute 'createImageBitmap' on 'Window': The ImageBitmap could not be allocated.").Value())
+				reject(e.domErr("InvalidStateError", e.bitmapErr()+"The ImageBitmap could not be allocated.").Value())
 				return
 			}
 			resolve(e.newBitmap(&imageBitmap{img: bc.apply(img), foreign: foreign}).Value())
@@ -268,7 +268,7 @@ func (e *scriptEnv) setupImageBitmap() {
 		switch {
 		case img.W < 0:
 		case !ok:
-			reject(e.domErr("InvalidStateError", "Failed to execute 'createImageBitmap' on 'Window': The image element contains no image data.").Value())
+			reject(e.domErr("InvalidStateError", e.bitmapErr()+"The image element contains no image data.").Value())
 		default:
 			// A copy: the source may be drawn on, or change, after.
 			done(canvas2d.Image{W: img.W, H: img.H, Pix: append([]byte(nil), img.Pix...)}, foreign)
@@ -290,4 +290,12 @@ func premulBytes(b []byte) []byte {
 		out[i+3] = b[i+3]
 	}
 	return out
+}
+
+// bitmapErr begins createImageBitmap's errors.
+func (e *scriptEnv) bitmapErr() string {
+	if e.worker != nil {
+		return "Failed to execute 'createImageBitmap' on 'WorkerGlobalScope': "
+	}
+	return "Failed to execute 'createImageBitmap' on 'Window': "
 }

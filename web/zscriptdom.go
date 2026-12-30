@@ -865,7 +865,7 @@ func (e *scriptEnv) finishInterfaces(builtins js.Value) {
 	// (the builtin scripts' methods and accessors as natives: no
 	// prototype, not constructors)
 	e.vm.NativizeBuiltins()
-	e.applyIDL()
+	e.applyIDL(false)
 	e.unforgeLocation()
 }
 

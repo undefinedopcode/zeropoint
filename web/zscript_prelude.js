@@ -54,9 +54,11 @@
   }
 
   // ------------------------------------------------------- microtasks --
+  // The interface errors name for what windows and workers both have.
+  function scopeName() { return host.inWorker ? "WorkerGlobalScope" : "Window"; }
   var microtask = Promise.prototype.then, settled = Promise.resolve();
   def(g, "queueMicrotask", function queueMicrotask(f) {
-    if (typeof f !== "function") throw new TypeError("Failed to execute 'queueMicrotask' on 'Window': parameter 1 is not of type 'Function'.");
+    if (typeof f !== "function") throw new TypeError("Failed to execute 'queueMicrotask' on '" + scopeName() + "': parameter 1 is not of type 'Function'.");
     microtask.call(settled, host.callback ? function () { host.callback(f); } : f);
   });
   // (an idle period of 50 ms at most, from when the callback runs)
@@ -81,7 +83,7 @@
     return !host.fireTrusted(g, new g.ErrorEvent("error", { message: message, filename: filename, lineno: lineno, colno: colno, error: error, cancelable: true }));
   });
   if (host.reportException) def(g, "reportError", function reportError(e) {
-    if (!arguments.length) throw new TypeError("Failed to execute 'reportError' on 'Window': 1 argument required, but only 0 present.");
+    if (!arguments.length) throw new TypeError("Failed to execute 'reportError' on '" + scopeName() + "': 1 argument required, but only 0 present.");
     host.reportException(e);
   });
   else def(g, "reportError", function (err) {
@@ -10504,7 +10506,7 @@
     if (arguments.length < 1) return cloneCopy();
     var opts = arguments[1];
     if (opts !== undefined && opts !== null && typeof opts !== "object" && typeof opts !== "function")
-      throw new TypeError("Failed to execute 'structuredClone' on 'Window': The provided value is not of type 'StructuredSerializeOptions'.");
+      throw new TypeError("Failed to execute 'structuredClone' on '" + scopeName() + "': The provided value is not of type 'StructuredSerializeOptions'.");
     var t = opts === undefined || opts === null ? undefined : opts.transfer;
     if (t === undefined) return cloneCopy(value);
     var tl = transferList(t, null, "Window");

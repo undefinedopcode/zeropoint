@@ -735,6 +735,10 @@ func (r *Runtime) SetIDL(fn *Object, method, ctor string, required int, promise 
 // prototypes they have.
 func (r *Runtime) FixGlobalProto() { r.rt.FixGlobalProto() }
 
+// FinishScope makes the members a worker's scope script gave the global
+// object and its prototypes as a browser's are, once it's run.
+func (r *Runtime) FinishScope() { r.rt.FinishScope() }
+
 // OnlyNew has binding fn (SetIDL's), an interface's constructor, refuse
 // to be called without new by a page, saying msg.
 func (r *Runtime) OnlyNew(fn *Object, msg string) { r.rt.OnlyNew(fn.raw(), msg) }

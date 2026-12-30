@@ -62,7 +62,8 @@ var idlTable = sync.OnceValue(func() map[string][]idlMember {
 // applyIDL makes the window's web API functions bindings (js SetIDL), as
 // the table has them. A function two interfaces share (or two names)
 // is made two, as Chrome's are.
-func (e *scriptEnv) applyIDL() {
+// In a worker its scope's own come after (scope), once they're made.
+func (e *scriptEnv) applyIDL(scope bool) {
 	g := e.vm.Global()
 	type site struct {
 		fn      *js.Object
@@ -84,6 +85,9 @@ func (e *scriptEnv) applyIDL() {
 		uses[fn]++
 	}
 	for iface, list := range idlTable() {
+		if ofScope := strings.HasSuffix(iface, "GlobalScope"); ofScope != scope || iface == "window" && e.worker != nil {
+			continue
+		}
 		if iface == "window" {
 			for _, m := range list {
 				if v, ok := g.OwnData(m.name); ok {
@@ -113,8 +117,14 @@ func (e *scriptEnv) applyIDL() {
 					v.Object().Define("length", e.vm.ToValue(m.n), js.Configurable)
 				}
 			} else if p != nil {
-				if v, ok := p.OwnData(m.name); ok {
-					add(p, v.Object(), "Failed to execute '"+m.name+"' on '"+iface+"': ", "", m)
+				h := p
+				v, ok := p.OwnData(m.name)
+				if !ok && scope { // (the kind of worker's: the global's own)
+					h = g
+					v, ok = g.OwnData(m.name)
+				}
+				if ok {
+					add(h, v.Object(), "Failed to execute '"+m.name+"' on '"+iface+"': ", "", m)
 				}
 			}
 		}
@@ -150,12 +160,12 @@ func (e *scriptEnv) applyIDL() {
 			s.holder.Define(s.key, fn.Value(), js.Writable|js.Enumerable|js.Configurable)
 		}
 		recv := js.PlatformReceiver
-		switch s.holder {
-		case nil:
+		switch {
+		case s.holder == nil:
 			recv = js.AnyReceiver
-		case g:
+		case s.holder == g, scope:
 			recv = js.WindowReceiver
-		case target:
+		case s.holder == target:
 			recv = js.TargetReceiver
 		}
 		e.vm.SetIDL(fn, s.method, s.ctor, s.n, s.promise, recv)

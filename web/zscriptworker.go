@@ -328,6 +328,8 @@ func (e *scriptEnv) workerScope() {
 		w.move = info.Get("move").Object()
 		return err
 	})
+	e.vm.FinishScope()
+	e.applyIDL(true)
 }
 
 // toOwner runs f as a task in the worker's owner (with its runtime),
@@ -565,6 +567,23 @@ func (e *scriptEnv) setupWorkers(host *js.Object) {
 		return js.Undefined
 	})
 	// selfClose(): close(), its tasks dropped (the one running finishes).
+	// workerSeen: whether the page the worker's of is seen.
+	host.SetOperation("workerSeen", 0, func(js.Call) js.Value {
+		o := e.worker.owner
+		for o != nil && o.worker != nil {
+			o = o.worker.owner
+		}
+		if o == nil {
+			return js.True
+		}
+		th := o.z.top().th
+		if th == nil {
+			return js.True
+		}
+		th.mu.Lock()
+		defer th.mu.Unlock()
+		return js.Bool(!th.hidden)
+	})
 	host.SetOperation("selfClose", 0, func(c js.Call) js.Value {
 		w := e.worker
 		w.stop.Do(func() {

@@ -227,6 +227,16 @@ func (rt *Runtime) windowAttrs(g *object.Object, other map[*Function]string) {
 	}
 }
 
+// FinishScope makes what a worker's scope script put on the global object
+// and its prototypes a browser's, as NativizeBuiltins does interfaces'.
+func (rt *Runtime) FinishScope() {
+	rt.NativizeBuiltins()
+	for o := rt.Global.Proto(); o != nil && o != rt.ObjectProto && !o.IsProxy(); o = o.Proto() {
+		rt.windowAttrs(o, map[*Function]string{})
+	}
+	rt.FixGlobalProto()
+}
+
 // arity is Blink's message for too few arguments.
 func arity(want, got int) string {
 	s := "s"

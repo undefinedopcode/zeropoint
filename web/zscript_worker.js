@@ -68,7 +68,7 @@
   // ------------------------------------------- the global's interfaces --
   var WGS = iface("WorkerGlobalScope", g.EventTarget);
   var DWGS = info.service ? iface("ServiceWorkerGlobalScope", WGS) : info.shared ? iface("SharedWorkerGlobalScope", WGS) : iface("DedicatedWorkerGlobalScope", WGS);
-  ["onerror", "onlanguagechange", "onoffline", "ononline", "onrejectionhandled", "onunhandledrejection"].forEach(function (k) {
+  ["onerror", "onlanguagechange", "onrejectionhandled", "onunhandledrejection"].forEach(function (k) {
     var d = handler(k);
     if (d) Object.defineProperty(WGS.prototype, k, d);
   });
@@ -96,8 +96,14 @@
   }
   Object.setPrototypeOf(g, DWGS.prototype);
 
-  Object.defineProperty(g, "self", { get: function self() { return g; }, set: function (v) { Object.defineProperty(g, "self", { value: v, writable: true, configurable: true, enumerable: true }); }, configurable: true, enumerable: true });
-  Object.defineProperty(g, "name", { value: info.name, writable: true, configurable: true, enumerable: true });
+  // An attribute that's replaced by what it's set to ([Replaceable]).
+  function replaceable(o, k, get) {
+    Object.defineProperty(o, k, { configurable: true, enumerable: true, get: get, set: { [k]: function (v) {
+      Object.defineProperty(g, k, { value: v, writable: true, configurable: true, enumerable: true });
+    } }[k] });
+  }
+  Object.defineProperty(g, "self", { get: function self() { return g; }, configurable: true, enumerable: true });
+  replaceable(DWGS.prototype, "name", function name() { return info.name; });
   Object.defineProperty(g, "origin", { value: info.origin, writable: true, configurable: true, enumerable: true });
 
   if (info.service) {
@@ -110,9 +116,15 @@
   var here = new URL(info.href);
   info.move = function (href) { here = new URL(href); };
   ["href", "origin", "protocol", "host", "hostname", "port", "pathname", "search", "hash"].forEach(function (k) {
-    Object.defineProperty(WorkerLocation.prototype, k, { get: { [k]: function () { return here[k]; } }[k], enumerable: true, configurable: true });
+    Object.defineProperty(WorkerLocation.prototype, k, { get: { [k]: function () {
+      if (this !== loc) throw new TypeError("Illegal invocation");
+      return here[k];
+    } }[k], enumerable: true, configurable: true });
   });
-  def(WorkerLocation.prototype, "toString", function toString() { return here.href; });
+  def(WorkerLocation.prototype, "toString", function toString() {
+    if (this !== loc) throw new TypeError("Illegal invocation");
+    return here.href;
+  });
   Object.defineProperty(WorkerLocation.prototype, Symbol.toStringTag, { value: "WorkerLocation", configurable: true });
   def(g, "WorkerLocation", WorkerLocation);
   var loc = Object.create(WorkerLocation.prototype);
@@ -127,6 +139,10 @@
     workerNav.delete("serviceWorker"); // (a window's, here)
     [Navigator.prototype, g.navigator].forEach(function (o) {
       if (o) Object.getOwnPropertyNames(o).forEach(function (k) { if (!workerNav.has(k)) delete o[k]; });
+    });
+    Object.getOwnPropertyNames(Navigator.prototype).forEach(function (k) {
+      var d = Object.getOwnPropertyDescriptor(Navigator.prototype, k);
+      if (d.set) Object.defineProperty(Navigator.prototype, k, { get: d.get, set: undefined });
     });
     Object.defineProperty(Navigator, "name", { value: "WorkerNavigator", configurable: true });
     Object.defineProperty(Navigator.prototype, Symbol.toStringTag, { value: "WorkerNavigator", configurable: true });
@@ -162,14 +178,69 @@
     function (init) { g.dispatchEvent(new SecurityPolicyViolationEvent("securitypolicyviolation", init)); });
   if (info.service && host.swScope) host.swScope(g, DWGS);
 
+  // Animation frames, at a screen's rate, while the page is seen.
+  if (!info.shared && !info.service) {
+    var frames = new Map(), frameID = 0, timing = false, later = g.setTimeout, tick = 1000 / 60, perf = g.performance, now = perf.now;
+    var frame = function () {
+      timing = false;
+      if (!host.workerSeen()) return ask(250);
+      var due = frames, t = now.call(perf);
+      frames = new Map();
+      running = due;
+      due.forEach(function (f, id) {
+        due.delete(id);
+        try { f(t); } catch (e) { g.reportError(e); }
+      });
+      running = null;
+    };
+    var running = null;
+    var ask = function (ms) {
+      if (timing) return;
+      timing = true;
+      later(frame, ms === undefined ? tick - now.call(perf) % tick : ms);
+    };
+    def(g, "requestAnimationFrame", function requestAnimationFrame(f) {
+      if (typeof f !== "function") throw new TypeError("Failed to execute 'requestAnimationFrame' on 'DedicatedWorkerGlobalScope': parameter 1 is not of type 'Function'.");
+      frames.set(++frameID, f);
+      ask();
+      return frameID;
+    });
+    def(g, "cancelAnimationFrame", function cancelAnimationFrame(id) {
+      id = id >>> 0;
+      frames.delete(id);
+      if (running) running.delete(id);
+    });
+  }
+  // What a kind of worker's global has is its own, not its prototype's
+  // ([Global]).
+  Object.getOwnPropertyNames(DWGS.prototype).forEach(function (k) {
+    if (k === "constructor") return;
+    var d = Object.getOwnPropertyDescriptor(DWGS.prototype, k);
+    if (!Object.getOwnPropertyDescriptor(g, k) && delete DWGS.prototype[k]) Object.defineProperty(g, k, d);
+  });
+  ["name", "close", "postMessage", "requestAnimationFrame", "cancelAnimationFrame"].forEach(function (k) {
+    var d = Object.getOwnPropertyDescriptor(g, k);
+    if (d) { d.enumerable = true; Object.defineProperty(g, k, d); }
+  });
   // (what every worker's global has is its prototype's, as WebIDL has it)
+  var readOnly = new Set(["caches", "crossOriginIsolated", "crypto", "indexedDB", "isSecureContext", "location", "navigator", "self", "trustedTypes"]);
   ["atob", "btoa", "caches", "clearInterval", "clearTimeout", "createImageBitmap", "crossOriginIsolated", "crypto", "fetch", "importScripts",
     "isSecureContext", "location", "navigator", "origin", "performance", "queueMicrotask", "reportError", "scheduler", "self", "setInterval",
     "setTimeout", "structuredClone", "trustedTypes"].forEach(function (k) {
     var d = Object.getOwnPropertyDescriptor(g, k);
     if (!d || !d.configurable || !delete g[k]) return;
+    if (readOnly.has(k) || k === "origin" || k === "performance" || k === "scheduler") {
+      var v = d.value, get = d.get || { [k]: function () { return v; } }[k];
+      if (!readOnly.has(k)) return replaceable(WGS.prototype, k, get);
+      d = { get: get, set: undefined, configurable: true };
+    }
     d.enumerable = true;
     Object.defineProperty(WGS.prototype, k, d);
   });
+  var idbd = Object.getOwnPropertyDescriptor(WGS.prototype, "indexedDB");
+  if (idbd && !idbd.get) {
+    var theIDB = idbd.value;
+    Object.defineProperty(WGS.prototype, "indexedDB", { get: function indexedDB() { return theIDB; }, configurable: true, enumerable: true });
+  }
   Object.defineProperty(g, "console", { enumerable: false });
 })(globalThis);

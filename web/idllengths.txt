@@ -2489,3 +2489,25 @@ window.webkitURL 1
 CSSFontFeatureValuesRule ctor 0 illegal
 FetchLaterResult ctor 0 illegal
 TrustedHTMLParserOptions ctor 0 illegal
+WorkerGlobalScope ctor 0 illegal
+WorkerGlobalScope.atob 1
+WorkerGlobalScope.btoa 1
+WorkerGlobalScope.clearInterval 0
+WorkerGlobalScope.clearTimeout 0
+WorkerGlobalScope.createImageBitmap 1 promise
+WorkerGlobalScope.fetch 1 promise
+WorkerGlobalScope.importScripts 0
+WorkerGlobalScope.queueMicrotask 1
+WorkerGlobalScope.reportError 1
+WorkerGlobalScope.setInterval 1
+WorkerGlobalScope.setTimeout 1
+WorkerGlobalScope.structuredClone 1
+DedicatedWorkerGlobalScope ctor 0 illegal
+DedicatedWorkerGlobalScope.cancelAnimationFrame 1
+DedicatedWorkerGlobalScope.close 0
+DedicatedWorkerGlobalScope.postMessage 1
+DedicatedWorkerGlobalScope.requestAnimationFrame 1
+SharedWorkerGlobalScope ctor 0 illegal
+SharedWorkerGlobalScope.close 0
+ServiceWorkerGlobalScope ctor 0 illegal
+ServiceWorkerGlobalScope.skipWaiting 0 promise
