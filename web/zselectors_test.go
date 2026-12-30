@@ -38,7 +38,7 @@ func TestSelectorsAsChrome(t *testing.T) {
 		// A shadow host from inside its tree.
 		{`css(""), r = host.attachShadow({mode: "open"}), r.innerHTML = "<style>:is(:not(:not(:host))) { color: rgb(6, 6, 6) } :not(.nope) { --no: 1 } :host:has(b) { --has: 1 }</style><b></b>", [color(host), getComputedStyle(host).getPropertyValue("--no"), getComputedStyle(host).getPropertyValue("--has")].join()`, "rgb(6, 6, 6),,1"},
 		// Languages by their subtags.
-		{`host.lang = "de-Latn-DE", [":lang(de)", ":lang(de-DE)", ":lang(\\*-DE)", ":lang(d)"].map(x => host.matches(x)).join()`, "true,true,true,false"},
+		{`host.lang = "de-Latn-DE", [":lang(DE)", ":lang(de-DE)", ":lang(\\*-DE)", ":lang(d)"].map(x => host.matches(x)).join()`, "true,false,false,false"},
 	} {
 		if got := eval(t, z, `String((`+c[0]+`))`); got != c[1] {
 			t.Errorf("%s\n got %s\nwant %s", c[0], got, c[1])

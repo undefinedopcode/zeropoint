@@ -855,15 +855,10 @@ func (p *selParser) pseudoFunc(name string, args []Token) (Simple, error) {
 			s.Args = list
 		}
 	case "lang":
-		for _, part := range SplitTop(args, Comma) {
-			part = TrimWS(part)
-			if len(part) == 1 && (part[0].Kind == Ident || part[0].Kind == String) {
-				s.Lang = append(s.Lang, strings.ToLower(part[0].Value))
-			}
-		}
-		if len(s.Lang) == 0 {
+		if args = TrimWS(args); len(args) != 1 || args[0].Kind != Ident {
 			return s, errSel
 		}
+		s.Lang = []string{args[0].Value}
 	case "dir":
 		if len(args) != 1 || args[0].Kind != Ident {
 			return s, errSel
@@ -1819,38 +1814,12 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 	return false
 }
 
-// langMatches says whether language tag lang is in range want (RFC 4647's
-// extended filtering), both in lower case.
+// langMatches says whether language tag lang is want or one of its own
+// (en-GB of en): Chrome's :lang() takes one name, without RFC 4647's
+// wildcards.
 func langMatches(lang, want string) bool {
-	if lang == "" || want == "" {
-		return lang == want
-	}
-	tag, rng := strings.Split(lang, "-"), strings.Split(want, "-")
-	for _, t := range tag {
-		if len(t) > 8 {
-			return false // (no language's)
-		}
-	}
-	if rng[0] != "*" && rng[0] != tag[0] {
-		return false
-	}
-	tag = tag[1:]
-	for _, r := range rng[1:] {
-		if r == "*" {
-			continue
-		}
-		for len(tag) > 0 && tag[0] != r {
-			if len(tag[0]) == 1 {
-				return false // (what follows is something else's)
-			}
-			tag = tag[1:]
-		}
-		if len(tag) == 0 {
-			return false
-		}
-		tag = tag[1:]
-	}
-	return true
+	n := len(want)
+	return n > 0 && want[0] != '*' && len(lang) >= n && dom.LowerASCII(lang[:n]) == dom.LowerASCII(want) && (len(lang) == n || lang[n] == '-')
 }
 
 // checked says whether a box is checked, or an option selected.
