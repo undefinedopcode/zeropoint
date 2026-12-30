@@ -28,6 +28,10 @@ func TestDeleteAtEmptyLines(t *testing.T) {
 		{paras, "1,0", zp.KeyBackspace, 0, "<p>a</p><p>b</p>"},
 		{"a<br><br>b", "0,1", zp.KeyDelete, zp.ModCtrl, "a<br>b"},
 		{paras, "2,0,0", zp.KeyBackspace, zp.ModCtrl, "<p>a</p><p>b</p>"},
+		{"ab<br>c", "2,1", zp.KeyBackspace, 0, "ab<br><br>"}, // (the last line stays, empty)
+		{"ab<br>c", "2,0", zp.KeyDelete, 0, "ab<br><br>"},
+		{"ab<br><b>c</b>", "2,0,1", zp.KeyBackspace, 0, "ab<br><br>"},
+		{"ab<br><br>", "2", zp.KeyBackspace, 0, "ab<br>"},
 		{"<p>one</p><p>two</p>", "1,0,0", zp.KeyBackspace, zp.ModCtrl, "<p>onetwo</p>"},
 		{"<p>one</p><p>two</p>", "0,0,3", zp.KeyDelete, zp.ModCtrl, "<p>onetwo</p>"},
 		{"<p>one,|two</p>", "0,0,8", zp.KeyBackspace, zp.ModCtrl, "<p>one,|</p>"},

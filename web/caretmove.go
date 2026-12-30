@@ -22,11 +22,15 @@ import (
 type caretStops struct {
 	at   []layout.CaretStop
 	para []int // which paragraph each is in
+	// In an editing host: where each is in it, and its fixed pieces' text.
+	marks []stopMark
+	fixed []string
 }
 
-// paragraphs finds the paragraphs of stops.
-func paragraphs(stops []layout.CaretStop) caretStops {
-	c := caretStops{stops, make([]int, len(stops))}
+// paragraphs finds the paragraphs of c's stops.
+func (c caretStops) paragraphs() caretStops {
+	stops := c.at
+	c.para = make([]int, len(stops))
 	block := func(n *dom.Node) *dom.Node {
 		for p := n.Parent; p != nil; p = p.Parent {
 			if s := style.Of(p); s != nil && (blockLevel(s.Display.Kind) || s.Display.Kind == style.DisplayTableCell || s.Display.Kind == style.DisplayInlineBlock) {
@@ -44,7 +48,7 @@ func paragraphs(stops []layout.CaretStop) caretStops {
 		split := false
 		switch p := stops[i-1]; {
 		case s.Node.Type != dom.TextNode || p.Node.Type != dom.TextNode:
-			split = true // (an empty line)
+			split = c.marks == nil || c.marks[i].line != c.marks[i-1].line // (an empty line, or by a fixed piece)
 			last, lastBlock = s.Node, block(s.Node)
 		case s.Node == last:
 			split = strings.Contains(u16Cut(s.Node.Data, p.Off, s.Off), "\n") && keepsBreaks(s.Node)
@@ -92,6 +96,14 @@ func (c caretStops) ends(i int) (a, b int) {
 	return a, b
 }
 
+// between is the text of the fixed pieces between stop j and the next.
+func (c caretStops) between(j int) string {
+	if c.marks == nil || j+1 >= len(c.marks) || c.marks[j].fixed >= c.marks[j+1].fixed {
+		return ""
+	}
+	return strings.Join(c.fixed[c.marks[j].fixed:c.marks[j+1].fixed], "")
+}
+
 // text is the text of stops a to b, and where in it (UTF-16) each is.
 func (c caretStops) text(a, b int) (string, []int) {
 	var sb strings.Builder
@@ -109,8 +121,10 @@ func (c caretStops) text(a, b int) (string, []int) {
 		if t != "" && strings.TrimSpace(t) == "" {
 			t = " "
 		}
+		fixed := c.between(j)
+		sb.WriteString(fixed)
 		sb.WriteString(t)
-		off += u16len(t)
+		off += u16len(fixed) + u16len(t)
 		at[j-a+1] = off
 	}
 	return sb.String(), at
@@ -150,6 +164,9 @@ func (c caretStops) step(i int, by string, fwd, inside bool) int {
 			if s[1] > pos {
 				for j := i - a + 1; j < len(at); j++ {
 					if at[j] >= s[1] {
+						if at[j] == s[1] && a+j < b && c.between(a+j) != "" {
+							j++ // (over the fixed piece there)
+						}
 						return a + j
 					}
 				}
@@ -165,6 +182,9 @@ func (c caretStops) step(i int, by string, fwd, inside bool) int {
 	}
 	for j := range at {
 		if at[j] >= to {
+			if at[j] > to && j > 0 && c.between(a+j-1) != "" {
+				j-- // (a fixed piece's word: before the piece)
+			}
 			return a + j
 		}
 	}
@@ -236,66 +256,213 @@ func sentenceStops(s string) (out [][2]int) {
 	return out
 }
 
-// emptyLines puts the empty lines of editing host h among stops: where the
-// caret is before their <br>.
-func (z *Zero) emptyLines(h *dom.Node, stops []layout.CaretStop) []layout.CaretStop {
-	order := map[*dom.Node]int{} // where nodes with stops are in the tree
+// outOfFixed is (n, off) but, at the start or end of a fixed piece's text
+// in host h, beside the piece: there what's typed goes in.
+func outOfFixed(h, n *dom.Node, off int) (*dom.Node, int) {
+	if n.Type != dom.TextNode || off != 0 && off != dom.Length(n) {
+		return n, off
+	}
+	for x := n; x != nil && x != h; x = x.Parent {
+		if p := x.Parent; p != nil && x.Type == dom.ElementNode && fixedPiece(x) && (p == h || isEditable(p)) {
+			if off == 0 {
+				return p, dom.Index(x)
+			}
+			return p, dom.Index(x) + 1
+		}
+		if off == 0 && x.Prev != nil || off != 0 && x.Next != nil {
+			break
+		}
+	}
+	return n, off
+}
+
+// stopMark is where a stop is in its editing host: which line (as the
+// document breaks them, not as they wrap), and how many fixed pieces come
+// before it.
+type stopMark struct{ line, fixed int }
+
+// fixedPiece says x, in what's being edited, is one thing to the caret, in
+// a line with text: what isn't editable (a mention, say), or an image.
+func fixedPiece(x *dom.Node) bool {
+	c := style.Of(x)
+	if c == nil || c.Display.Kind == style.DisplayNone || c.Display.Kind == style.DisplayContents || blockLevel(c.Display.Kind) || c.Position == "absolute" || c.Position == "fixed" {
+		return false
+	}
+	switch {
+	case x.Is(atom.Br), x.Is(atom.Wbr):
+		return false
+	case x.Is(atom.Img), x.Is(atom.Video), x.Is(atom.Canvas), x.Is(atom.Iframe), x.Is(atom.Input), x.Is(atom.Select), x.Is(atom.Textarea), x.Is(atom.Button):
+		return true
+	}
+	if ceState(x) != "false" {
+		return false
+	}
+	own := false // (an editor in it is gone into)
+	x.Walk(func(n *dom.Node) bool {
+		own = own || n != x && n.Type == dom.ElementNode && isEditingHost(n)
+		return !own
+	})
+	return !own
+}
+
+// hostStops puts the places that aren't in text among editing host h's
+// stops: its empty lines (before their <br>), and either side of its
+// fixed pieces where no text is.
+func (z *Zero) hostStops(h *dom.Node, stops []layout.CaretStop) caretStops {
+	in := map[*dom.Node]bool{} // text with stops
+	for _, s := range stops {
+		in[s.Node] = true
+	}
+	type place struct {
+		n    int
+		mark stopMark
+	}
+	at := map[*dom.Node]place{} // where text with stops is in the tree
 	var lines []layout.CaretStop
-	var where []int
-	n := 0
-	fresh := true // nothing on the line yet
+	var where []place
+	var fixed []string
+	n, line := 0, 0
+	fresh := true       // nothing on the line yet
+	var after *dom.Node // the fixed piece last on the line
+	add := func(p *dom.Node, i int, br *dom.Node) {
+		x, top, ht, ok := z.caretPlace(h, p, i)
+		if !ok {
+			return
+		}
+		if br != nil {
+			if pl, found := z.page.PlaceOf(br); found && pl.H > 0 {
+				top = pl.Y
+			}
+		}
+		lines, where = append(lines, layout.CaretStop{Node: p, Off: i, X: x, Y: top, H: ht}), append(where, place{n, stopMark{line, len(fixed)}})
+	}
+	beside := func() {
+		if after != nil {
+			add(after.Parent, dom.Index(after)+1, nil)
+			after = nil
+		}
+	}
+	end := func() {
+		beside()
+		line++
+		fresh = true
+	}
 	var walk func(p *dom.Node)
 	walk = func(p *dom.Node) {
 		for x := p.FirstChild; x != nil; x = x.Next {
-			n++
 			switch {
 			case x.Type == dom.TextNode:
-				order[x] = n
-				if strings.TrimSpace(x.Data) != "" || x.Data != "" && keepsBreaks(x) {
+				n++
+				at[x] = place{n, stopMark{line, len(fixed)}}
+				if in[x] {
+					after = nil
+				}
+				if in[x] || strings.TrimSpace(x.Data) != "" || x.Data != "" && keepsBreaks(x) {
 					fresh = false
 				}
 			case x.Type != dom.ElementNode:
 			case x.Is(atom.Br):
+				n++
 				if fresh && (isEditable(x) || h.EditContext != nil) {
-					i := dom.Index(x)
-					if at, top, ht, ok := z.caretPlace(h, p, i); ok {
-						if pl, found := z.page.PlaceOf(x); found && pl.H > 0 {
-							top = pl.Y
-						}
-						lines, where = append(lines, layout.CaretStop{Node: p, Off: i, X: at, Y: top, H: ht}), append(where, n)
-					}
+					add(p, dom.Index(x), x)
 				}
-				fresh = true
+				end()
+			case h.EditContext == nil && fixedPiece(x):
+				n++
+				if after != nil {
+					beside()
+				} else if fresh {
+					add(p, dom.Index(x), nil)
+				}
+				t := strings.TrimSpace(x.TextContent())
+				if t == "" {
+					t = "\uFFFC"
+				}
+				fixed = append(fixed, t)
+				fresh, after = false, x
 			default:
+				n++
 				c := style.Of(x)
 				if c != nil && c.Display.Kind == style.DisplayNone {
 					continue
 				}
 				block := c != nil && c.Display.Kind != style.DisplayInline && c.Display.Kind != style.DisplayContents
 				if block {
-					fresh = true
+					end()
 				} else if x.Is(atom.Img) {
 					fresh = false
 				}
 				walk(x)
 				if block {
-					fresh = true
+					end()
 				}
 			}
 		}
 	}
 	walk(h)
-	if len(lines) == 0 {
-		return stops
-	}
-	out := make([]layout.CaretStop, 0, len(stops)+len(lines))
+	beside()
+	c := caretStops{fixed: fixed}
 	k := 0
-	for _, s := range stops {
-		for k < len(lines) && where[k] < order[s.Node] {
-			out = append(out, lines[k])
-			k++
+	upTo := func(n int) {
+		for ; k < len(lines) && where[k].n < n; k++ {
+			c.at, c.marks = append(c.at, lines[k]), append(c.marks, where[k].mark)
 		}
-		out = append(out, s)
 	}
-	return append(out, lines[k:]...)
+	for _, s := range stops {
+		pl := at[s.Node]
+		upTo(pl.n)
+		c.at, c.marks = append(c.at, s), append(c.marks, pl.mark)
+	}
+	upTo(n + 1)
+	return c
+}
+
+// besideFixed is where the caret's drawn at (n, off), beside a fixed piece
+// with no text on its other side.
+func (z *Zero) besideFixed(n *dom.Node, off int) (x, y, h float32, ok bool) {
+	if n.Type != dom.ElementNode {
+		return
+	}
+	var prev, next *dom.Node
+	next = n.FirstChild
+	for i := 0; i < off && next != nil; i++ {
+		prev, next = next, next.Next
+	}
+	text := func(t *dom.Node, off int) bool {
+		if t == nil || t.Type != dom.TextNode {
+			return false
+		}
+		_, _, _, ok := z.page.CaretRect(t, off)
+		return ok
+	}
+	if text(next, 0) || prev != nil && text(prev, dom.Length(prev)) {
+		return
+	}
+	s := style.Of(n)
+	rtl := s != nil && s.Direction == "rtl"
+	piece, right := next, rtl
+	if piece == nil || piece.Type != dom.ElementNode || !fixedPiece(piece) {
+		piece, right = prev, !rtl
+	}
+	if piece == nil || piece.Type != dom.ElementNode || !fixedPiece(piece) {
+		return
+	}
+	pl, found := z.page.PlaceOf(piece)
+	if !found {
+		return
+	}
+	x, y, h = pl.X, pl.Y, pl.H
+	if right {
+		x += pl.W
+	}
+	// (as high as the text in it, if it has any)
+	piece.Walk(func(t *dom.Node) bool {
+		if t.Type == dom.TextNode && !ok {
+			if _, ty, th, shown := z.page.CaretRect(t, 0); shown {
+				y, h, ok = ty, th, true
+			}
+		}
+		return !ok
+	})
+	return x, y, h, true
 }

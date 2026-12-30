@@ -784,6 +784,14 @@ function isEditable(node) {
         || (node.nodeType != Node.ELEMENT_NODE && isHtmlElement(node.parentNode)));
 }
 
+// isFixed says node can't be edited, though what it's in can: a mention, say.
+// (Not the specification's, which never touches these: browsers delete one
+// whole.)
+function isFixed(node) {
+    return node && node.nodeType == Node.ELEMENT_NODE && !isEditable(node)
+        && (isEditable(node.parentNode) || isEditingHost(node.parentNode));
+}
+
 // Helper function, not defined in the spec
 function hasEditableDescendants(node) {
     for (var i = 0; i < node.childNodes.length; i++) {
@@ -4124,6 +4132,7 @@ function getNextEquivalentPoint(node, offset) {
     if (0 <= offset
     && offset < node.childNodes.length
     && getNodeLength(node.childNodes[offset]) != 0
+    && !isFixed(node.childNodes[offset])
     && isInlineNode(node.childNodes[offset])) {
         return [node.childNodes[offset], 0];
     }
@@ -4152,6 +4161,7 @@ function getPreviousEquivalentPoint(node, offset) {
     if (0 <= offset - 1
     && offset - 1 < node.childNodes.length
     && getNodeLength(node.childNodes[offset - 1]) != 0
+    && !isFixed(node.childNodes[offset - 1])
     && isInlineNode(node.childNodes[offset - 1])) {
         return [node.childNodes[offset - 1], getNodeLength(node.childNodes[offset - 1])];
     }
@@ -4719,6 +4729,49 @@ function keepWhiteSpaces(nodes, was) {
     });
 }
 
+// Whether what was deleted was all of a block's last line, after a br: the
+// br no longer shows, and browsers put another in so the line's still there
+// (keepingLine).
+var lastLineGone = false;
+
+function wholeLastLine(startNode, startOffset, endNode, endOffset) {
+    while (startOffset == 0 && isEditable(startNode) && isInlineNode(startNode)) {
+        startOffset = getNodeIndex(startNode);
+        startNode = startNode.parentNode;
+    }
+    while (endOffset == getNodeLength(endNode) && isEditable(endNode) && isInlineNode(endNode)) {
+        endOffset = 1 + getNodeIndex(endNode);
+        endNode = endNode.parentNode;
+    }
+    return startNode == endNode
+        && isHtmlElement(startNode.childNodes[startOffset - 1], "br")
+        && endOffset == getNodeLength(endNode)
+        && !isHtmlElement(endNode.childNodes[endOffset - 1], "br");
+}
+
+// keepingLine does a delete command's action.
+function keepingLine(action) {
+    return function() {
+        lastLineGone = false;
+        var done = action();
+        if (lastLineGone && getActiveRange().collapsed) {
+            var node = getActiveRange().startContainer, offset = getActiveRange().startOffset;
+            while (isEditable(node) && isInlineNode(node) && offset == getNodeLength(node)) {
+                offset = 1 + getNodeIndex(node);
+                node = node.parentNode;
+            }
+            if (offset == getNodeLength(node) && isHtmlElement(node.childNodes[offset - 1], "br")
+            && isEditable(node.childNodes[offset - 1])) {
+                node.appendChild(document.createElement("br"));
+                getSelection().collapse(node, offset);
+                getActiveRange().setStart(node, offset);
+                getActiveRange().collapse(true);
+            }
+        }
+        return done;
+    };
+}
+
 function deleteSelection(flags) {
     if (flags === undefined) {
         flags = {};
@@ -4805,6 +4858,8 @@ function deleteSelection(flags) {
     // "Call extend(end node, end offset) on the context object's Selection."
     getSelection().extend(endNode, endOffset);
     getActiveRange().setEnd(endNode, endOffset);
+
+    lastLineGone = lastLineGone || wholeLastLine(startNode, startOffset, endNode, endOffset);
 
     // "Let start block be the active range's start node."
     var startBlock = getActiveRange().startContainer;
@@ -4897,7 +4952,7 @@ function deleteSelection(flags) {
     // node is editable; and node is not a thead, tbody, tfoot, tr, th, or td."
     var nodeList = getContainedNodes(getActiveRange(),
         function(node) {
-            return isEditable(node)
+            return (isEditable(node) || isFixed(node))
                 && !isHtmlElement(node, ["thead", "tbody", "tfoot", "tr", "th", "td"]);
         }
     );
@@ -5575,7 +5630,8 @@ function balanceSpaces(node, offset) {
     }
     // (text nodes side by side are one text)
     var before = from > 0 || node.previousSibling && node.previousSibling.nodeType == Node.TEXT_NODE && /[^ ]$/.test(node.previousSibling.data);
-    var after = to < data.length || node.nextSibling && node.nextSibling.nodeType == Node.TEXT_NODE && node.nextSibling.data != "";
+    var after = to < data.length || node.nextSibling && node.nextSibling.nodeType == Node.TEXT_NODE && node.nextSibling.data != ""
+        || isFixed(node.nextSibling) && isInlineNode(node.nextSibling);
     var spaces = "";
     if (to - from == 1) {
         spaces = after && before ? " " : "\xa0";
@@ -6372,6 +6428,7 @@ commands["delete"] = {
             } else if (0 <= offset - 1
             && offset - 1 < node.childNodes.length
             && !isBlockNode(node.childNodes[offset - 1])
+            && !isFixed(node.childNodes[offset - 1])
             && !isHtmlElement(node.childNodes[offset - 1], ["br", "img"])) {
                 node = node.childNodes[offset - 1];
                 offset = getNodeLength(node);
@@ -6387,6 +6444,7 @@ commands["delete"] = {
         // a br or hr or img:"
         if ((node.nodeType == Node.TEXT_NODE
         && offset != 0)
+        || isFixed(node.childNodes[offset - 1])
         || (isBlockNode(node)
         && 0 <= offset - 1
         && offset - 1 < node.childNodes.length
@@ -6577,6 +6635,7 @@ commands["delete"] = {
         // previousSibling is either a br or not an inline node:"
         if (offset == 0
         && (isHtmlElement(startNode.childNodes[startOffset - 1], "hr")
+            || isFixed(startNode.childNodes[startOffset - 1])
             || (
                 isHtmlElement(startNode.childNodes[startOffset - 1], "br")
                 && (
@@ -6620,6 +6679,8 @@ commands["delete"] = {
 
             // "Otherwise, set start node to its child with index start offset
             // minus one, then set start offset to the length of start node."
+            } else if (isFixed(startNode.childNodes[startOffset - 1])) {
+                break; // (not into it)
             } else {
                 startNode = startNode.childNodes[startOffset - 1];
                 startOffset = getNodeLength(startNode);
@@ -6642,6 +6703,8 @@ commands["delete"] = {
         return true;
     }
 };
+
+commands["delete"].action = keepingLine(commands["delete"].action);
 
 //@}
 ///// The formatBlock command /////
@@ -6933,6 +6996,7 @@ commands.forwarddelete = {
             // block prop, set node to that child, then set offset to zero."
             } else if (offset < node.childNodes.length
             && !isBlockNode(node.childNodes[offset])
+            && !isFixed(node.childNodes[offset])
             && !isHtmlElement(node.childNodes[offset], ["br", "img"])
             && !isCollapsedBlockProp(node.childNodes[offset])) {
                 node = node.childNodes[offset];
@@ -6980,14 +7044,14 @@ commands.forwarddelete = {
         }
 
         // "If node is an inline node, return true."
-        if (isInlineNode(node)) {
+        if (isInlineNode(node) && !isFixed(node.childNodes[offset])) {
             return true;
         }
 
         // "If node has a child with index offset and that child is a br or hr
         // or img, but is not a collapsed block prop:"
         if (offset < node.childNodes.length
-        && isHtmlElement(node.childNodes[offset], ["br", "hr", "img"])
+        && (isHtmlElement(node.childNodes[offset], ["br", "hr", "img"]) || isFixed(node.childNodes[offset]))
         && !isCollapsedBlockProp(node.childNodes[offset])) {
             // "Call collapse(node, offset) on the context object's Selection."
             getSelection().collapse(node, offset);
@@ -7095,6 +7159,8 @@ commands.forwarddelete = {
 
             // "Otherwise, set end node to its child with index end offset and
             // set end offset to zero."
+            } else if (isFixed(endNode.childNodes[endOffset])) {
+                break; // (not into it)
             } else {
                 endNode = endNode.childNodes[endOffset];
                 endOffset = 0;
@@ -7117,6 +7183,8 @@ commands.forwarddelete = {
         return true;
     }
 };
+
+commands.forwarddelete.action = keepingLine(commands.forwarddelete.action);
 
 //@}
 ///// The indent command /////

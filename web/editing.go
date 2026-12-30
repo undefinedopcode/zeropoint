@@ -563,6 +563,9 @@ func (z *Zero) caretText(host, n *dom.Node, off int) (*dom.Node, int) {
 // (n, off), in the document: x, top, height.
 func (z *Zero) caretPlace(host, n *dom.Node, off int) (x, y, h float32, ok bool) {
 	pg := z.page
+	if x, y, h, ok := z.besideFixed(n, off); ok {
+		return x, y, h, true
+	}
 	if t, o := z.caretText(host, n, off); t != nil {
 		return pg.CaretRect(t, o)
 	}
@@ -664,7 +667,8 @@ func (z *Zero) placeCaret(now time.Time) {
 		c.Shape = layout.CaretShape(s.Style)
 		c.Color = layout.CaretColor(s.Style, c.Shape)
 	}
-	if t, off := z.caretText(host, r.SC, r.SO); t != nil && z.page.SetCaret(t, off, c) {
+	_, _, _, beside := z.besideFixed(r.SC, r.SO)
+	if t, off := z.caretText(host, r.SC, r.SO); !beside && t != nil && z.page.SetCaret(t, off, c) {
 		return
 	}
 	// (No text for it to be drawn with: over the page.)
@@ -838,10 +842,11 @@ func (z *Zero) moveCaret(e *scriptEnv, h *dom.Node, by string, fwd, extend, scro
 			return
 		}
 	}
-	stops := z.page.CaretStops(accept)
+	cs := caretStops{at: z.page.CaretStops(accept)}
 	if h != nil {
-		stops = z.emptyLines(h, stops)
+		cs = z.hostStops(h, cs.at)
 	}
+	stops := cs.at
 	if len(stops) == 0 {
 		return
 	}
@@ -889,16 +894,16 @@ func (z *Zero) moveCaret(e *scriptEnv, h *dom.Node, by string, fwd, extend, scro
 			break
 		}
 		if by == "word" {
-			ni = paragraphs(stops).step(fi, by, fwd, false)
+			ni = cs.paragraphs().step(fi, by, fwd, false)
 		} else if fwd {
 			ni = min(fi+1, len(stops)-1)
 		} else {
 			ni = max(fi-1, 0)
 		}
 	case "sentence", "sentenceboundary":
-		ni = paragraphs(stops).step(fi, by, fwd, by == "sentenceboundary")
+		ni = cs.paragraphs().step(fi, by, fwd, by == "sentenceboundary")
 	case "paragraphboundary":
-		a, b := paragraphs(stops).ends(fi)
+		a, b := cs.paragraphs().ends(fi)
 		ni = map[bool]int{false: a, true: b}[fwd]
 	case "lineboundary":
 		a, b := line(fi)
@@ -908,7 +913,7 @@ func (z *Zero) moveCaret(e *scriptEnv, h *dom.Node, by string, fwd, extend, scro
 	case "line", "paragraph":
 		a, b := line(fi)
 		if by == "paragraph" {
-			a, b = paragraphs(stops).ends(fi)
+			a, b = cs.paragraphs().ends(fi)
 		}
 		x := stops[fi].X
 		if z.sel.goalSet {
@@ -938,6 +943,9 @@ func (z *Zero) moveCaret(e *scriptEnv, h *dom.Node, by string, fwd, extend, scro
 		return
 	}
 	s := stops[ni]
+	if extend && collapsed && an.Type == dom.ElementNode {
+		an, ao = stops[fi].Node, stops[fi].Off // (the text there)
+	}
 	if extend {
 		if ni < at(an, ao) { // (backwards: the range is from the focus)
 			e.userSelection(s.Node, s.Off, an, ao, true, false)
@@ -998,6 +1006,7 @@ func (z *Zero) editPress(x, y float32) {
 	if !ok {
 		n, off = h, 0
 	}
+	n, off = outOfFixed(h, n, off)
 	z.sel.goalSet = false
 	e.endComposing(false)
 	e.userSelection(n, off, n, off, false, false)
