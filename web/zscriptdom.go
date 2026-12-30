@@ -827,9 +827,7 @@ func (e *scriptEnv) finishInterfaces(builtins js.Value) {
 	e.hostBuiltin("crypto", scriptCrypto)
 	e.hostBuiltin("geometry clones", scriptGeometryClones)
 	e.setupClipboard()
-	if e.worker == nil {
-		e.builtin("typedom", scriptTypedOM)
-	}
+	e.builtin("typedom", scriptTypedOM)
 	e.vm.MarkBuiltin("webapis")
 	e.hostBuiltin("webapis", scriptWebAPIs)
 	if e.worker == nil {
@@ -2039,6 +2037,11 @@ func (cs *computedStyle) value(prop string) string {
 	prop = style.Physical(prop, c.LogicalDir()) // (a logical one's side's, an alias's)
 	// Lengths from the layout read back unzoomed, as the style's do.
 	zpx := func(f float32) string { return px32(f / c.EffectiveZoom()) }
+	if cs.typed {
+		if v, ok := style.TypedValue(c.Style, prop); ok {
+			return v
+		}
+	}
 	if v, ok := cs.insetValue(c, prop); ok {
 		return v
 	}
@@ -2118,7 +2121,7 @@ func (cs *computedStyle) value(prop string) string {
 			if cw, ok := cs.cbWidth(); ok {
 				return zpx(l[i].Resolve(cw))
 			}
-		} else if v == "auto" && !cs.typed {
+		} else if v == "auto" {
 			// What auto came to, for a box that isn't inline.
 			cs.e.rect(cs.n) // (laid out)
 			if pg := cs.e.layoutOf(cs.n); pg != nil {
@@ -2205,6 +2208,7 @@ func (cs *computedStyle) names() []string {
 		return nil
 	}
 	all := style.ComputedNames()
+	cs.e.envOf(cs.n).z.scriptStyled()
 	c := style.Of(cs.n)
 	if c == nil || c.Custom == nil || cs.pseudo != "" {
 		return all

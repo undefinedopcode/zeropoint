@@ -31,7 +31,7 @@ func (t SnapType) Snaps() (x, y bool) {
 func init() {
 	for i, side := range sideNames {
 		reg("scroll-margin-"+side, false, "0px", func(c *computer, v []css.Token) bool {
-			l, ok := c.u.parseLength(v, 0)
+			l, ok := c.u.parseLength(v, allowNeg)
 			if ok {
 				c.s.ScrollMargin[i] = l.Px
 			}

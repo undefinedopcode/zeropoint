@@ -2112,6 +2112,9 @@ func (st *Styler) lines(u *units, lh LineHeight, em float32, root bool) {
 func (st *Styler) fixup(s *Style, root bool) {
 	for i := range s.Border {
 		if s.Border[i].Style == "none" || s.Border[i].Style == "hidden" {
+			if w := s.Border[i].Width; w > 0 {
+				s.Border[i].Unused = w
+			}
 			s.Border[i].Width = 0
 		}
 	}

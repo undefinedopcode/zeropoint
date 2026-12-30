@@ -190,6 +190,7 @@ type Reset struct {
 	FlexGrow       float32
 	FlexShrink     float32
 	FlexBasis      Length // auto, content (MaxContent), or a length
+	BasisContent   bool   // flex-basis: content (FlexBasis is as max-content)
 	Order          int
 	JustifyContent string
 	JustifyItems   string
@@ -404,7 +405,9 @@ func (l LineHeight) Px(fontSize float32) float32 {
 type BorderSide struct {
 	Style string // none hidden solid dashed dotted double groove ridge inset outset
 	Width float32
-	Color Color
+	// Unused is the width it'd have, if its style is none (Width is 0).
+	Unused float32
+	Color  Color
 	// Own: its colour is one it was given, not the text's (currentcolor).
 	Own bool
 }

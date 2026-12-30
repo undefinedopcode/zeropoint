@@ -175,7 +175,7 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 		if s.TabSizePx {
 			return px(s.TabSize), true
 		}
-		return fmtF(s.TabSize), true
+		return Num(float64(s.TabSize)), true
 	case "text-shadow":
 		return shadows(s.TextShadow, true), true
 	case "text-decoration-style":
@@ -856,7 +856,7 @@ func gridLinesText(v ...string) string {
 func ComputedNames() []string {
 	longhandsOnce.Do(func() {
 		for n := range props {
-			if _, ok := Value(&Style{}, n); ok {
+			if _, ok := Value(&Style{}, n); ok && n != "page" { // (which Chrome leaves out)
 				longhands = append(longhands, n)
 			}
 		}

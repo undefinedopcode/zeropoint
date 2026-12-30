@@ -15,8 +15,8 @@ import (
 
 // nSaid and nSaidInh are how many slots Style.Said and SaidInh have.
 const (
-	nSaid    = 93
-	nSaidInh = 29
+	nSaid    = 95
+	nSaidInh = 30
 )
 
 // saidSlot is each said property's slot: in Said, or in SaidInh if
@@ -291,15 +291,20 @@ func init() {
 	})
 	saidProp("math-depth", "0", true, func(c *computer, v []css.Token) (string, bool) {
 		if kw(v) == "auto-add" {
-			return "auto-add", true
+			d, _ := strconv.Atoi(c.parent.SaidValue("math-depth"))
+			if c.parent.SaidValue("math-style") == "compact" {
+				d++
+			}
+			return strconv.Itoa(d), true
 		}
-		if len(v) == 1 && v[0].Kind == css.Number && v[0].Num == float64(int64(v[0].Num)) {
-			return css.Serialize(v), true
-		}
+		over, _ := strconv.Atoi(c.parent.SaidValue("math-depth"))
 		if len(v) > 0 && v[0].Kind == css.Function && strings.EqualFold(v[0].Value, "add") {
-			return serial(v), true
+			in, end := css.Block(v, 0)
+			n, ok := c.u.parseInteger(in)
+			return strconv.Itoa(over + n), ok && end == len(v)
 		}
-		return "", false
+		n, ok := c.u.parseInteger(v)
+		return strconv.Itoa(n), ok
 	})
 	saidProp("ruby-overhang", "auto", true, func(c *computer, v []css.Token) (string, bool) {
 		switch k := kw(v); k {
@@ -324,8 +329,11 @@ func init() {
 			ws[0], ws[1] = ws[1], ws[0]
 		}
 		size, ok := c.u.parseNumber(ws[0])
-		if !ok || size < 1 {
+		if !ok || size < 1 && ws[0][0].Kind != css.Function {
 			return "", false
+		}
+		if size <= 0 {
+			return "normal", true
 		}
 		out := Num(size)
 		if len(ws) == 2 {
@@ -333,8 +341,8 @@ func init() {
 			case k == "drop" || k == "raise":
 				out += " " + k
 			default:
-				n, ok := c.u.parseInteger(ws[1])
-				if !ok || n < 1 {
+				n, ok := c.u.integerFrom(ws[1], 1)
+				if !ok {
 					return "", false
 				}
 				out += " " + strconv.Itoa(n)
@@ -790,8 +798,8 @@ func saidShorthand(p string, get func(string) string) (string, bool) {
 func init() {
 	for _, p := range []string{"orphans", "widows"} {
 		saidProp(p, "2", true, func(c *computer, v []css.Token) (string, bool) {
-			n, ok := c.integer(v)
-			return strconv.Itoa(n), ok && n > 0
+			n, ok := c.u.integerFrom(v, 1)
+			return strconv.Itoa(n), ok
 		})
 	}
 	saidProp("-webkit-tap-highlight-color", "rgba(0, 0, 0, 0.18)", true, func(c *computer, v []css.Token) (string, bool) {

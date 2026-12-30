@@ -164,11 +164,15 @@ func (c *computer) image(v []css.Token) (*Image, bool) {
 		}
 		switch {
 		case t.Value == "url" || t.Value == "src":
-			for _, a := range inner {
-				if a.Kind == css.String {
-					return c.urlImage(a.Value), true
-				}
+			u, mods, ok := css.URLArgs(inner)
+			if !ok {
+				return nil, false
 			}
+			im := c.urlImage(u)
+			if mods != "" && im.Ref == "" {
+				im.text = "url(" + quote(im.URL) + mods + ")"
+			}
+			return im, true
 		case strings.HasSuffix(t.Value, "gradient"):
 			text, _ := gradientText(v[:next], c)
 			g := c.gradient(v[:next])
@@ -325,7 +329,7 @@ func init() {
 		"normal", "anywhere", "break-word"), nil)
 	reg("hyphens", true, "manual", keywords(func(s *Style) *string { return &s.Hyphens }, "none", "manual", "auto"), nil)
 	reg("tab-size", true, "8", func(c *computer, v []css.Token) bool {
-		if n, ok := c.u.parseNumber(v); ok && n >= 0 {
+		if n, ok := c.u.numberFrom(v, 0); ok {
 			c.s.TabSize, c.s.TabSizePx = float32(n), false
 			return true
 		}
@@ -572,12 +576,12 @@ func init() {
 		}
 		v = css.TrimWS(v)
 		if len(v) == 1 && v[0].Kind == css.Percentage && v[0].Num >= 0 {
-			c.s.Font.Stretch = quarters(v[0].Num)
+			c.s.Font.Stretch = max(quarters(v[0].Num), 1e-6) // (0 is none given)
 			return true
 		}
 		if len(v) > 0 && v[0].Kind == css.Function {
 			if l, ok := c.u.parseLength(v, allowPct); ok && l.HasPct() {
-				c.s.Font.Stretch = quarters(max(0, float64(l.Resolve(100))))
+				c.s.Font.Stretch = max(quarters(float64(l.Resolve(100))), 1e-6)
 				return true
 			}
 		}
@@ -588,7 +592,7 @@ func init() {
 			c.s.LineHeight = LineHeight{}
 			return true
 		}
-		if n, ok := c.u.parseNumber(v); ok && n >= 0 {
+		if n, ok := c.u.numberFrom(v, 0); ok {
 			c.s.LineHeight = LineHeight{Kind: LineNumber, V: float32(n)}
 			return true
 		}
@@ -651,7 +655,9 @@ func init() {
 				c.s.Border[i].Width = w
 			}
 			return ok
-		}, field(func(s *Style) *float32 { return &s.Border[i].Width }))
+		}, func(d, s *Style) {
+			d.Border[i].Width, d.Border[i].Unused = max(s.Border[i].Width, s.Border[i].Unused), 0
+		})
 		reg("border-"+side+"-color", false, "currentcolor", func(c *computer, v []css.Token) bool {
 			col, ok := parseColor(v, c.cc)
 			if ok {
@@ -705,30 +711,24 @@ func init() {
 		reg(sz.name, false, sz.init, length(sz.get, sz.o), field(sz.get))
 	}
 	reg("aspect-ratio", false, "auto", func(c *computer, v []css.Token) bool {
+		auto, parts, ok := aspectParts(v)
+		if !ok {
+			return false
+		}
 		var nums []float64
-		slash, auto := false, false
-		for _, t := range v {
-			switch {
-			case t.Kind == css.Whitespace:
-			case t.IsIdent("auto"):
-				auto = true
-			case t.Kind == css.Number:
-				nums = append(nums, t.Num)
-			case t.Is('/'):
-				slash = true
-			default:
+		for _, p := range parts {
+			n, ok := c.u.numberFrom(p, 0)
+			if !ok {
 				return false
 			}
+			nums = append(nums, n)
 		}
+		c.s.AspectRatio = 0
 		switch {
-		case len(nums) == 0 && kw(v) == "auto":
-			c.s.AspectRatio = 0
-		case len(nums) == 1 && !slash:
+		case len(nums) == 1:
 			c.s.AspectRatio = float32(nums[0])
-		case len(nums) == 2 && slash && nums[1] != 0:
+		case len(nums) == 2 && nums[1] != 0: // (n / 0 is as auto)
 			c.s.AspectRatio = float32(nums[0] / nums[1])
-		default:
-			return false
 		}
 		c.s.AspectAuto = auto && len(nums) > 0
 		// (as written, for getComputedStyle: "auto 16 / 9")
@@ -738,7 +738,7 @@ func init() {
 			if len(nums) == 2 {
 				den = nums[1]
 			}
-			c.s.AspectRatioText = fmtF(float32(nums[0])) + " / " + fmtF(float32(den))
+			c.s.AspectRatioText = Num(nums[0]) + " / " + Num(den)
 			if auto {
 				c.s.AspectRatioText = "auto " + c.s.AspectRatioText
 			}
@@ -780,11 +780,11 @@ func init() {
 			c.s.LineClamp = 0
 			return true
 		}
-		n, ok := c.u.parseNumber(v)
-		if !ok || n < 1 {
+		n, ok := c.u.integerFrom(v, 1)
+		if !ok {
 			return false
 		}
-		c.s.LineClamp = int(n)
+		c.s.LineClamp = n
 		return true
 	}, field(func(s *Style) *int { return &s.LineClamp }))
 	reg("z-index", false, "auto", func(c *computer, v []css.Token) bool {
@@ -1082,11 +1082,11 @@ func init() {
 	}, field(func(s *Style) *int { return &s.FlexLineCount }))
 	num := func(name, init string, get func(*Style) *float32) {
 		reg(name, false, init, func(c *computer, v []css.Token) bool {
-			n, ok := c.u.parseNumber(v)
-			if ok && n >= 0 {
+			n, ok := c.u.numberFrom(v, 0)
+			if ok {
 				*get(c.s) = float32(n)
 			}
-			return ok && n >= 0
+			return ok
 		}, field(get))
 	}
 	num("flex-grow", "0", func(s *Style) *float32 { return &s.FlexGrow })
@@ -1097,19 +1097,20 @@ func init() {
 	str("-webkit-box-align", "stretch", func(s *Style) *string { return &s.Box.Align }, "stretch", "start", "end", "center", "baseline")
 	num("-webkit-box-flex", "0", func(s *Style) *float32 { return &s.Box.Flex })
 	reg("-webkit-box-ordinal-group", false, "1", func(c *computer, v []css.Token) bool {
-		n, ok := c.u.parseInteger(v)
-		if ok = ok && n > 0; ok {
+		n, ok := c.u.integerFrom(v, 1)
+		if ok {
 			c.s.Box.Ordinal = n
 		}
 		return ok
 	}, field(func(s *Style) *int { return &s.Box.Ordinal }))
 	reg("flex-basis", false, "auto", func(c *computer, v []css.Token) bool {
-		if kw(v) == "content" {
+		c.s.BasisContent = kw(v) == "content"
+		if c.s.BasisContent {
 			c.s.FlexBasis = Length{Kind: MaxContent}
 			return true
 		}
 		return length(func(s *Style) *Length { return &s.FlexBasis }, allowPct|allowAuto|allowContent|allowBasis)(c, v)
-	}, field(func(s *Style) *Length { return &s.FlexBasis }))
+	}, func(d, s *Style) { d.FlexBasis, d.BasisContent = s.FlexBasis, s.BasisContent })
 	reg("order", false, "0", func(c *computer, v []css.Token) bool {
 		n, ok := c.u.parseInteger(v)
 		if ok {
@@ -1155,6 +1156,7 @@ func init() {
 	tracks := func(name string, get func(*Style) *[]css.Token) {
 		set := tokens(get, true)
 		reg(name, false, "none", func(c *computer, v []css.Token) bool {
+			v = c.plainTracks(v)
 			for i, t := range v {
 				if t.Kind == css.Function && strings.EqualFold(t.Value, "repeat") {
 					if in, _ := css.Block(v, i); len(css.TrimWS(in)) == 0 || css.TrimWS(in)[0].Kind == css.Number && !css.TrimWS(in)[0].Int {
@@ -1172,8 +1174,20 @@ func init() {
 	tracks("grid-template-columns", func(s *Style) *[]css.Token { return &s.GridTemplateColumns })
 	tracks("grid-template-rows", func(s *Style) *[]css.Token { return &s.GridTemplateRows })
 	tok("grid-template-areas", "none", func(s *Style) *[]css.Token { return &s.GridTemplateAreas })
-	tok("grid-auto-columns", "auto", func(s *Style) *[]css.Token { return &s.GridAutoColumns })
-	tok("grid-auto-rows", "auto", func(s *Style) *[]css.Token { return &s.GridAutoRows })
+	auto := func(name string, get func(*Style) *[]css.Token) {
+		set := tokens(get, true)
+		reg(name, false, "auto", func(c *computer, v []css.Token) bool {
+			comps := components(v)
+			for _, w := range comps {
+				if _, ok := c.trackSize(w); !ok {
+					return false
+				}
+			}
+			return len(comps) > 0 && set(c, c.plainTracks(v))
+		}, field(get))
+	}
+	auto("grid-auto-columns", func(s *Style) *[]css.Token { return &s.GridAutoColumns })
+	auto("grid-auto-rows", func(s *Style) *[]css.Token { return &s.GridAutoRows })
 	line := func(name string, get func(*Style) *[]css.Token) {
 		set := tokens(get, true)
 		reg(name, false, "auto", func(c *computer, v []css.Token) bool {
@@ -1202,11 +1216,11 @@ func init() {
 			c.s.ColumnCount = 0
 			return true
 		}
-		n, ok := c.u.parseNumber(v)
-		if !ok || n < 1 {
+		n, ok := c.u.integerFrom(v, 1)
+		if !ok {
 			return false
 		}
-		c.s.ColumnCount = int(n)
+		c.s.ColumnCount = n
 		return true
 	}, field(func(s *Style) *int { return &s.ColumnCount }))
 	reg("column-height", false, "auto", length(func(s *Style) *Length { return &s.ColumnHeight }, allowAuto),
@@ -1388,6 +1402,8 @@ func init() {
 			v = plainMath(&c.u, v)
 			if name == "rotate" {
 				v = inDegrees(v)
+			} else if kw(v) != "none" {
+				v = scales(v)
 			}
 			return set(c, v)
 		}, field(get))
@@ -1728,6 +1744,10 @@ func (c *computer) fontSize(v []css.Token) bool {
 			f.Size = f.kw * medium(f.Families) * float32(c.u.z(1))
 		} else {
 			f.kw, f.Size = 0, p.Size*n
+		}
+		// (relative sizes don't get smaller than this, but for none at all)
+		if least := 6 * float32(c.u.z(1)); f.Size > 0 && f.Size < least {
+			f.kw, f.Size = 0, least
 		}
 		return true
 	}

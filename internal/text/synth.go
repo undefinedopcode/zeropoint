@@ -43,10 +43,13 @@ func (s *System) synthesized(face *font.Face, st Style) *font.Face {
 	weight, italic := s.aspect(face)
 	_, told := s.said[face.Font]
 	varied := !told && len(face.Coords()) > 0 && len(s.instances[face.Font]) == 0 // (at an instance we can't read the weight of)
-	if st.NoSynth&NoSynthWeight == 0 && st.Weight >= 600 && weight < 600 && !varied {
+	// (one that's bold or italic itself is left as it is, whatever it was
+	// said to be)
+	own := face.Describe().Aspect
+	if st.NoSynth&NoSynthWeight == 0 && st.Weight >= 600 && weight < 600 && own.Weight < 600 && !varied {
 		kind |= synthBold
 	}
-	if st.NoSynth&NoSynthStyle == 0 && st.Italic && !italic {
+	if st.NoSynth&NoSynthStyle == 0 && st.Italic && !italic && own.Style == font.StyleNormal {
 		kind |= synthItalic
 	}
 	if kind == 0 {

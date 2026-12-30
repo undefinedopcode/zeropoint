@@ -54,6 +54,9 @@ type Style struct {
 	// face for it (NoSynthWeight, NoSynthStyle): otherwise the face it
 	// has is emboldened or slanted.
 	NoSynth uint8
+	// Adjust sizes every font by one of its metrics (CSS's
+	// font-size-adjust).
+	Adjust Adjust
 	// Dir shapes all of the text in one direction, whatever its
 	// characters' own (a caller that has done the bidi algorithm).
 	Dir Dir
@@ -251,6 +254,7 @@ type System struct {
 	metrics   map[Style]Metrics
 	tables    map[*font.Font]fontTables // fonttables.go
 	said      map[*font.Font]said       // webfont.go
+	ems       map[metricKey]float32     // fonts' metrics (webfont.go)
 	halts     map[*font.Font]bool       // punct.go
 	lang      language.Language
 
@@ -603,7 +607,7 @@ func (s *System) shapeRuns(runes []rune, styles []Run, w Wrap, linesLeft int, mo
 			}
 			var centre float32
 			if own := s.primary(rs.Family, tfm); own != nil {
-				centre = s.centre(own, rs.Size*s.sizeOf(own.Font))
+				centre = s.centre(own, rs.Size*s.sizeOf(own, rs.Adjust))
 			}
 			for _, r := range runs {
 				t := turnSide
@@ -617,7 +621,7 @@ func (s *System) shapeRuns(runes []rune, styles []Run, w Wrap, linesLeft int, mo
 		}
 		for i := range runs {
 			if f := runs[i].Face; f != nil {
-				if k := s.sizeOf(f.Font); k != 1 {
+				if k := s.sizeOf(f, rs.Adjust); k != 1 {
 					runs[i].Size = fixed.Int26_6(rs.Size*k*64 + 0.5)
 				}
 			}
@@ -1241,7 +1245,7 @@ func (s *System) Metrics(st Style) Metrics {
 	fm, err := s.fontMap(st.Family, st.Weight, st.Italic)
 	if err == nil {
 		if face := s.primary(st.Family, fm); face != nil {
-			size := st.Size * s.sizeOf(face.Font)
+			size := st.Size * s.sizeOf(face, st.Adjust)
 			scale := size / float32(face.Upem())
 			if a, d, g, ok := s.extents(face, size); ok {
 				m.Ascent, m.Descent, m.Gap = a, d, g
@@ -1266,7 +1270,7 @@ func (s *System) Metrics(st Style) Metrics {
 			// (0 may be in another face: one with only some characters)
 			if zero := cmp.Or(fm.ResolveFace('0'), face); zero != nil {
 				if g, ok := zero.NominalGlyph('0'); ok {
-					m.Zero = zero.HorizontalAdvance(g) * st.Size * s.sizeOf(zero.Font) / float32(zero.Upem())
+					m.Zero = zero.HorizontalAdvance(g) * st.Size * s.sizeOf(zero, st.Adjust) / float32(zero.Upem())
 				}
 			}
 			if g, ok := face.NominalGlyph(' '); ok {

@@ -271,6 +271,7 @@ func oneFontSrc(p []css.Token) (s fontSrc, text string, ok bool) {
 	if len(p) == 0 {
 		return s, "", false
 	}
+	mods := ""
 	// next is the function p starts with, its arguments, and takes it off.
 	next := func() (string, []css.Token) {
 		if len(p) == 0 || p[0].Kind != css.Function {
@@ -301,8 +302,11 @@ func oneFontSrc(p []css.Token) (s fontSrc, text string, ok bool) {
 				return s, "", false
 			}
 			s.local = strings.Join(ws, " ")
-		case name == "url" && len(in) == 1 && in[0].Kind == css.String:
-			s.url = in[0].Value
+		case name == "url":
+			var fine bool
+			if s.url, mods, fine = css.URLArgs(in); !fine {
+				return s, "", false
+			}
 		default:
 			return s, "", false
 		}
@@ -310,7 +314,7 @@ func oneFontSrc(p []css.Token) (s fontSrc, text string, ok bool) {
 			return s, "local(" + str(s.local) + ")", true
 		}
 	}
-	text = "url(" + str(s.url) + ")"
+	text = "url(" + str(s.url) + mods + ")"
 	if len(p) == 0 {
 		return s, text, readableFont(s)
 	}

@@ -131,16 +131,25 @@ func (l *Layout) font(s *style.Style) text.Style {
 		return f
 	}
 	f := fontStyleWith(s.Font, l.WebFont)
-	if a := s.Font.SizeAdjust; a.Metric != "" && !a.FromFont && l.Text != nil && f.Size > 0 {
-		// font-size-adjust: sized so its metric is Value times the size.
-		m := l.Text.Metrics(f)
-		metric := map[string]float32{"ex-height": m.XHeight, "cap-height": m.CapHeight, "ch-width": m.Zero}[a.Metric]
-		if a.Metric == "ic-width" || a.Metric == "ic-height" {
-			metric = f.Size // (the ideograph's: an em, near enough)
+	if a := s.Font.SizeAdjust; a.Metric != "" && l.Text != nil && f.Size > 0 {
+		// font-size-adjust: each font's sized so its metric is Value times
+		// the size, or what the first's is of it.
+		of := a.Value
+		if a.FromFont {
+			m := l.Text.Metrics(f)
+			switch a.Metric {
+			case "ex-height":
+				of = m.XHeight / f.Size
+			case "cap-height":
+				of = m.CapHeight / f.Size
+			case "ch-width":
+				of = m.Zero / f.Size
+			default:
+				of = 1
+			}
 		}
-		if metric > 0 {
-			f.Size = a.Value * f.Size * f.Size / metric
-		}
+		f.Adjust = text.Adjust{By: map[string]text.Metric{"ex-height": text.AdjustX, "cap-height": text.AdjustCap, "ch-width": text.AdjustZero,
+			"ic-width": text.AdjustEm, "ic-height": text.AdjustEm}[a.Metric], Of: of}
 	}
 	if s.LetterSpacing != 0 || s.SaidValue("text-rendering") == "optimizespeed" {
 		f.Features = s.Font.SpacedFeatures()

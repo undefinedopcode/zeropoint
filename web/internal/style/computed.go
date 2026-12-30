@@ -164,6 +164,9 @@ func valueIn(s *Style, p string, w, h float32, sized bool) (string, bool) {
 	case "flex-shrink":
 		return strconv.FormatFloat(float64(s.FlexShrink), 'f', -1, 32), true
 	case "flex-basis":
+		if s.BasisContent && s.FlexBasis.Kind == MaxContent {
+			return "content", true
+		}
 		return s.FlexBasis.String(), true
 	case "justify-content":
 		return alignText(s.JustifyContent), true

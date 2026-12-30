@@ -55,7 +55,7 @@ func svgAlpha(c *computer, v []css.Token) (string, bool) {
 		}
 		n = p.n / 100
 	}
-	return fmtF(clamp01(float32(n))), true
+	return Num(min(max(n, 0), 1)), true
 }
 
 func svgColor(c *computer, v []css.Token) (string, bool) {
@@ -74,14 +74,14 @@ func svgURL(c *computer, v []css.Token) (string, bool) {
 	if len(v) == 0 {
 		return "", false
 	}
-	u, ok := "", false
+	u, mods, ok := "", "", false
 	switch t := v[0]; {
 	case t.Kind == css.URL && len(v) == 1:
 		u, ok = t.Value, true
 	case t.Kind == css.Function && strings.EqualFold(t.Value, "url"):
 		inner, next := css.Block(v, 0)
-		if inner = css.TrimWS(inner); next == len(v) && len(inner) == 1 && inner[0].Kind == css.String {
-			u, ok = inner[0].Value, true
+		if next == len(v) {
+			u, mods, ok = css.URLArgs(inner)
 		}
 	}
 	if !ok {
@@ -90,7 +90,7 @@ func svgURL(c *computer, v []css.Token) (string, bool) {
 	if u != "" && !strings.HasPrefix(u, "#") {
 		u = c.resolveURL(u)
 	}
-	return css.Serialize([]css.Token{{Kind: css.Function, Value: "url"}, {Kind: css.String, Value: u}, {Kind: css.RParen}}), true
+	return "url(" + quote(u) + mods + ")", true
 }
 
 func svgMarker(c *computer, v []css.Token) (string, bool) {
@@ -144,8 +144,8 @@ func svgDashes(c *computer, v []css.Token) (string, bool) {
 }
 
 func svgMiter(c *computer, v []css.Token) (string, bool) {
-	n, ok := c.u.parseNumber(v)
-	if !ok || n < 0 {
+	n, ok := c.u.numberFrom(v, 0)
+	if !ok {
 		return "", false
 	}
 	return Num(n), true

@@ -59,8 +59,8 @@ func init() {
 		if kw(ws[0]) == "from-font" {
 			a.FromFont = true
 		} else {
-			n, ok := c.u.parseNumber(ws[0])
-			if !ok || n < 0 {
+			n, ok := c.u.numberFrom(ws[0], 0)
+			if !ok {
 				return false
 			}
 			a.Value = float32(n)

@@ -728,6 +728,9 @@ func Normalize(name string, ts []css.Token) string {
 	if strings.HasPrefix(name, "--") {
 		return css.SerializeCustom(ts)
 	}
+	if k := kw(ts); isWide(k) {
+		return k
+	}
 	ts = nameRandom(name, ts)
 	if f, ok := canonical[name]; ok {
 		if v, ok := f(ts); ok {
@@ -852,6 +855,7 @@ type normalizer struct {
 	sb       strings.Builder
 	keepCase bool
 	space    bool // a space is due before the next word
+	ratio    bool // percentages are written as numbers (scale()'s)
 }
 
 func (n *normalizer) word(s string) {
@@ -915,6 +919,10 @@ func (n *normalizer) tokens(ts []css.Token) {
 				n.word(num(t.Num))
 			}
 		case css.Percentage:
+			if n.ratio {
+				n.word(num(t.Num / 100))
+				continue
+			}
 			n.word(num(t.Num) + "%")
 		case css.Dimension:
 			n.word(num(t.Num) + strings.ToLower(t.Unit))
@@ -934,6 +942,12 @@ func (n *normalizer) tokens(ts []css.Token) {
 				}
 				if !ok && (fn == "image-set" || fn == "-webkit-image-set") {
 					c, ok = imageSetText(ts[i:end], nil)
+				}
+				if !ok && fn == "url" {
+					var u, mods string
+					if u, mods, ok = css.URLArgs(inner); ok {
+						c = "url(" + quote(u) + mods + ")"
+					}
 				}
 				if ok {
 					n.word(c)
@@ -960,7 +974,8 @@ func (n *normalizer) tokens(ts []css.Token) {
 				n.keepCase = true // (custom property names, fallbacks as written)
 			}
 			inner = css.TrimWS(inner)
-			unit := n.unit
+			unit, ratio := n.unit, n.ratio
+			n.ratio = t.Kind == css.Function && (fn == "scale" || fn == "scalex" || fn == "scaley" || fn == "scalez" || fn == "scale3d")
 			switch u := zeroIn[fn]; {
 			case t.Kind != css.Function:
 			case u != "":
@@ -984,7 +999,7 @@ func (n *normalizer) tokens(ts []css.Token) {
 				}
 			}
 			n.tokens(inner)
-			n.unit = unit
+			n.unit, n.ratio = unit, ratio
 			n.keepCase = keep
 			if t.Kind == css.LBracket {
 				n.glue("]")

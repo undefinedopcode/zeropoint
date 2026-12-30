@@ -3,6 +3,7 @@ package text
 import (
 	"bytes"
 	"cmp"
+	"maps"
 	"slices"
 	"strings"
 
@@ -54,11 +55,79 @@ type said struct {
 }
 
 // sizeOf is what of the text's size f is drawn at.
-func (s *System) sizeOf(f *font.Font) float32 {
-	if d, ok := s.said[f]; ok {
+func (s *System) sizeOf(f *font.Face, a Adjust) float32 {
+	if a.By != AdjustNone {
+		if m := s.metricOf(f, a.By); m > 0 {
+			return a.Of / m
+		}
+	}
+	if d, ok := s.said[f.Font]; ok {
 		return d.size
 	}
 	return 1
+}
+
+// Adjust sizes a font so that its metric By is Of times the text's size,
+// whatever it was said to be drawn at.
+type Adjust struct {
+	By Metric
+	Of float32
+}
+
+// Metric is a measure fonts are sized by.
+type Metric uint8
+
+const (
+	AdjustNone Metric = iota
+	AdjustX           // the height of "x"
+	AdjustCap         // of capitals
+	AdjustZero        // the width of "0"
+	AdjustEm          // of an ideograph: an em
+)
+
+type metricKey struct {
+	f *font.Font
+	m Metric
+}
+
+// metricOf is a metric of f's, in ems (0: it hasn't got it).
+func (s *System) metricOf(f *font.Face, by Metric) float32 {
+	if by == AdjustEm {
+		return 1
+	}
+	k := metricKey{f.Font, by}
+	if v, ok := s.ems[k]; ok {
+		return v
+	}
+	tall := func(r rune) float32 {
+		if g, ok := f.NominalGlyph(r); ok {
+			if ext, ok := f.GlyphExtents(g); ok {
+				return ext.YBearing
+			}
+		}
+		return 0
+	}
+	v := float32(0)
+	switch by {
+	case AdjustX:
+		if v = f.LineMetric(font.XHeight); v <= 0 {
+			v = tall('x')
+		}
+	case AdjustCap:
+		if v = f.LineMetric(font.CapHeight); v <= 0 {
+			v = tall('H')
+		}
+	case AdjustZero:
+		if g, ok := f.NominalGlyph('0'); ok {
+			v = f.HorizontalAdvance(g)
+		}
+	}
+	v /= float32(f.Upem())
+	if s.ems == nil {
+		s.ems = map[metricKey]float32{}
+	}
+	s.ems[k] = v
+	return v
 }
 
 // extents are f's metrics at a size to the em (its own, sizeOf's in it).
@@ -315,6 +384,7 @@ func (s *System) RemoveFont(family string) {
 // forgetFont drops what's kept by font f, which is gone.
 func (s *System) forgetFont(f *font.Font) {
 	delete(s.said, f)
+	maps.DeleteFunc(s.ems, func(k metricKey, _ float32) bool { return k.f == f })
 	delete(s.instances, f)
 	delete(s.tables, f)
 	delete(s.mono, f)

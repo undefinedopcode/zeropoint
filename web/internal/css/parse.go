@@ -209,7 +209,8 @@ type parser struct {
 	layerIdx map[string]int
 	anon     int
 	// imported: an @import has been; begun: a rule has that none may follow.
-	imported, begun bool
+	// ruled: a rule has that no @namespace may.
+	imported, begun, ruled bool
 }
 
 // ctx is where rules are: under which conditions, layer and parent
@@ -300,6 +301,7 @@ func (p *parser) qualified(ts []Token, i int, c ctx) int {
 		return next // an invalid selector drops the rule
 	}
 	p.begun = true
+	p.ruled = true
 	rc := c
 	rc.parent = sels
 	if rc.depth++; rc.depth > maxNesting {
@@ -450,11 +452,13 @@ func (p *parser) atRule(ts []Token, i int, c ctx) int {
 	switch name {
 	case "layer":
 		p.begun = p.begun || isBlock || p.imported
+		p.ruled = p.ruled || isBlock
 	case "namespace":
 		p.begun = true
 	case "media", "supports", "container", "scope", "starting-style", "property", "font-face", "position-try", "function", "keyframes", "-webkit-keyframes",
 		"page", "counter-style", "font-feature-values", "font-palette-values", "view-transition":
 		p.begun = p.begun || isBlock
+		p.ruled = p.ruled || isBlock
 	}
 	switch name {
 	case "namespace":
@@ -475,7 +479,7 @@ func (p *parser) atRule(ts []Token, i int, c ctx) int {
 			}
 		}
 		switch {
-		case !ok || isBlock:
+		case !ok || isBlock || p.ruled || c.depth > 0 || c.parent != nil: // (it's only for the top of a sheet)
 		case prefix == "":
 			p.ns = namespaceName(ns)
 		default:

@@ -199,7 +199,7 @@ func init() {
 		if !ok || l.hasPct() {
 			return false
 		}
-		c.s.Perspective = max(l.Resolve(0), 1e-3) // (0px: as close as can be)
+		c.s.Perspective = max(l.Resolve(0), 1e-9) // (0px isn't none)
 		return true
 	}, field(func(s *Style) *float32 { return &s.Perspective }))
 	reg("perspective-origin", false, "50% 50%", func(c *computer, v []css.Token) bool {
@@ -247,6 +247,9 @@ func transform3dValue(s *Style, p string, w, h float32, sized bool) (string, boo
 	case "perspective":
 		if s.Perspective == 0 {
 			return "none", true
+		}
+		if s.Perspective <= 1e-9 {
+			return "0px", true
 		}
 		return px(s.Perspective), true
 	case "perspective-origin":

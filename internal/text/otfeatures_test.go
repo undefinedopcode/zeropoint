@@ -89,3 +89,18 @@ func TestSynthesis(t *testing.T) {
 		t.Errorf("oblique: top row from %d, bottom from %d", first(0), first(3))
 	}
 }
+
+// Fonts sized by a metric of their own come out with it as asked,
+// whichever family it is.
+func TestAdjust(t *testing.T) {
+	s := New(1024, nil)
+	for _, fam := range []string{"DejaVu Sans", "DejaVu Serif"} {
+		g := s.Shape("x", Style{Family: fam, Size: 100, Weight: 400, Adjust: Adjust{By: AdjustX, Of: 0.4}}).Lines[0].Glyphs[0]
+		if g.Face == nil || g.Face.Describe().Family != fam {
+			t.Skip("no " + fam)
+		}
+		if m := s.metricOf(g.Face, AdjustX) * float32(g.size) / 64; m < 39.9 || m > 40.1 {
+			t.Errorf("%s: x-height %v, want 40", fam, m)
+		}
+	}
+}

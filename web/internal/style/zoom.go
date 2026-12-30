@@ -27,6 +27,15 @@ func init() {
 			own = float32(v[0].Num)
 		case len(v) == 1 && v[0].Kind == css.Percentage && v[0].Num >= 0:
 			own = float32(v[0].Num / 100)
+		case len(v) > 0 && v[0].Kind == css.Function:
+			n, ok := c.u.parseNumber(v)
+			if p, isPct := component(v, nil, &c.u); !ok && isPct && p.unit == '%' {
+				n, ok = p.n/100, true
+			}
+			if !ok {
+				return false
+			}
+			own = float32(max(n, 0))
 		default:
 			return false
 		}

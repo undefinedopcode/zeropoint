@@ -49,7 +49,7 @@ func init() {
 		if !ok || n < 0 && w[0].Kind == css.Number {
 			return "", false
 		}
-		return fmtF(float32(max(0, n))), true
+		return Num(max(0, n)), true
 	}
 	slices := sidesOf(func(c *computer, w []css.Token) (string, bool) {
 		if n, ok := c.u.parseNumber(w); ok {

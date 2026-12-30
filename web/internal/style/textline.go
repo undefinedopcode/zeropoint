@@ -284,8 +284,8 @@ func init() {
 				out = append(out, "auto")
 				continue
 			}
-			n, ok := c.u.parseInteger(w)
-			if !ok || n < 1 {
+			n, ok := c.u.integerFrom(w, 1)
+			if !ok {
 				return "", false
 			}
 			out = append(out, strconv.Itoa(n))

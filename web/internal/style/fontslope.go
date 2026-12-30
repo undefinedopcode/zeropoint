@@ -75,6 +75,10 @@ func init() {
 		if a.Font.Style == "italic" || b.Font.Style == "italic" {
 			return false
 		}
+		if a.Font.Style == b.Font.Style && a.Font.Angle == b.Font.Angle {
+			dst.Font.Style, dst.Font.Angle = a.Font.Style, a.Font.Angle // (as it was said)
+			return true
+		}
 		v := quarters(min(max(mixed(a.Font.Slope(), b.Font.Slope(), t), -90), 90))
 		dst.Font.Style, dst.Font.Angle = "oblique", v
 		if v == 0 {

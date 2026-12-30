@@ -93,7 +93,11 @@ func init() {
 		if strings.HasSuffix(name, "duration") || strings.HasSuffix(name, "delay") || name == "animation-iteration-count" {
 			whole := set
 			set = func(c *computer, v []css.Token) bool {
-				v, ok := c.workedOut(v)
+				least := -math.MaxFloat64 // (calculated below what's allowed, it's that)
+				if !strings.HasSuffix(name, "delay") {
+					least = 0
+				}
+				v, ok := c.workedOut(v, least)
 				return ok && whole(c, v)
 			}
 		}
@@ -304,7 +308,7 @@ func motionItems(v []css.Token, parts []string, initial map[string]string, which
 }
 
 // workedOut is v, a list of times or numbers, with its calculations done.
-func (c *computer) workedOut(v []css.Token) ([]css.Token, bool) {
+func (c *computer) workedOut(v []css.Token, least float64) ([]css.Token, bool) {
 	if !slices.ContainsFunc(v, func(t css.Token) bool { return t.Kind == css.Function }) {
 		return v, true
 	}
@@ -321,9 +325,9 @@ func (c *computer) workedOut(v []css.Token) ([]css.Token, bool) {
 			}
 			switch n, ok := e.fold(); {
 			case ok && n.kind == kTime:
-				it = []css.Token{{Kind: css.Dimension, Num: used(n.n, math.MaxFloat32), Unit: "s"}}
+				it = []css.Token{{Kind: css.Dimension, Num: max(used(n.n, math.MaxFloat32), least), Unit: "s"}}
 			case ok && n.kind == kNumber:
-				it = []css.Token{{Kind: css.Number, Num: used(n.n, math.MaxFloat32)}}
+				it = []css.Token{{Kind: css.Number, Num: max(used(n.n, math.MaxFloat32), least)}}
 			default:
 				return nil, false
 			}

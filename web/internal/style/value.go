@@ -365,8 +365,12 @@ func (u *units) parseLength(ts []css.Token, o lengthOpts) (Length, bool) {
 			return Length{}, false
 		}
 		// calc() clamps to the property's range instead of rejecting.
-		if o&allowNeg == 0 && !l.hasPct() && l.expr == nil && l.Px < 0 {
-			l.Px = 0
+		if o&allowNeg == 0 && l.expr == nil {
+			if !l.hasPct() {
+				l.Px = max(l.Px, 0)
+			} else if l.Px == 0 {
+				l.Pct = max(l.Pct, 0)
+			}
 		}
 		return l, true
 	default:
@@ -395,6 +399,25 @@ func (u *units) parseNumber(ts []css.Token) (float64, bool) {
 		}
 	}
 	return 0, false
+}
+
+// numberFrom reads a number of at least least: a calculated one below it
+// is it, one written so is wrong.
+func (u *units) numberFrom(ts []css.Token, least float64) (float64, bool) {
+	n, ok := u.parseNumber(ts)
+	if ok && n < least {
+		return least, css.TrimWS(ts)[0].Kind == css.Function
+	}
+	return n, ok
+}
+
+// integerFrom is numberFrom of an integer.
+func (u *units) integerFrom(ts []css.Token, least int) (int, bool) {
+	n, ok := u.parseInteger(ts)
+	if ok && n < least {
+		return least, css.TrimWS(ts)[0].Kind == css.Function
+	}
+	return n, ok
 }
 
 // parseInteger reads an integer: one written as such, or a calculation,
