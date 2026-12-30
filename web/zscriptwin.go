@@ -279,9 +279,9 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 	})
 	e.acc(el, "scrollTop", func(n *dom.Node) any {
 		if view(n) {
-			return zn(n).scrollY
+			return zn(n).scrolledNow(nil)[1]
 		}
-		return zn(n).scrolls[n][1] / zoomOf(n)
+		return zn(n).scrolledNow(n)[1] / zoomOf(n)
 	}, func(n *dom.Node, v js.Value) {
 		y := float32(v.ToNumber())
 		if !view(n) {
@@ -295,9 +295,10 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 	})
 	e.acc(el, "scrollLeft", func(n *dom.Node) any {
 		if view(n) {
+			zn(n).scrolledNow(nil)
 			return zn(n).viewX()
 		}
-		return zn(n).scrolls[n][0] / zoomOf(n)
+		return zn(n).scrolledNow(n)[0] / zoomOf(n)
 	}, func(n *dom.Node, v js.Value) {
 		if view(n) {
 			zn(n).scrolling(nil, "", func() { zn(n).scrollViewX(float32(v.ToNumber())) })
@@ -1456,10 +1457,10 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 	wacc("outerHeight", func() any { return z.screen().OuterH }, nil)
 	wacc("devicePixelRatio", func() any { return z.pixelRatio() }, nil)
 	for _, k := range []string{"scrollY", "pageYOffset"} {
-		wacc(k, func() any { return z.scrollY }, nil)
+		wacc(k, func() any { return z.scrolledNow(nil)[1] }, nil)
 	}
 	for _, k := range []string{"scrollX", "pageXOffset"} {
-		wacc(k, func() any { return z.viewX() }, nil)
+		wacc(k, func() any { z.scrolledNow(nil); return z.viewX() }, nil)
 	}
 	screen := vm.NewObject()
 	for _, a := range screenAttrs {

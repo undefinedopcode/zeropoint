@@ -28,6 +28,9 @@ func (e *scriptEnv) setupEditing() {
 		e.selectionSet(rangeOf(c.Arg(0)), c.Arg(1).Truthy())
 		return js.Undefined
 	})
+	host.SetOperation("selectStart", 1, func(c js.Call) js.Value {
+		return vm.ToValue(e.selectStart(e.nodeOf(c.Arg(0))))
+	})
 	// selField() is what's selected in the text field the selection's in
 	// (undefined: it's in none).
 	host.SetOperation("selField", 0, func(js.Call) js.Value {

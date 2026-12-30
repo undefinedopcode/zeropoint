@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"unsafe"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
@@ -186,14 +187,18 @@ type Styler struct {
 	// rootZoom is the root's effective zoom (its font size has it).
 	rootZoom float32
 	quirks   bool
-	html     bool // HTML documents\' own UA rules are in
+	body     *dom.Node // the <body> styled last, in quirks mode
+	html     bool      // HTML documents\' own UA rules are in
 	// stale is set when the rules changed: everything restyles.
 	stale bool
 	// Restyled counts elements styled, for tests of invalidation.
 	Restyled int
 	// Track keeps the elements restyled (when they had a style before) in
 	// Changes, for the engine to work out what to lay out or paint again.
-	Track      bool
+	Track bool
+	// Reflowed are the elements taken out of the flow, or put back in it, by
+	// their styles since they were last taken from here.
+	Reflowed   []*dom.Node
 	Changes    []Change
 	trySeq     uint64 // counts the lookups in an index (rule.tried)
 	customMemo map[string]customEntry
@@ -280,7 +285,8 @@ func (c *Computed) With(s *Style) *Computed {
 func New(env css.Env) *Styler {
 	s := &Styler{env: env, envSet: true, byKey: map[string][]*rule{}, pseudo: map[string]map[string][]*rule{},
 		layerIdx: map[string]int{}, Keyframes: map[string]css.Keyframes{}}
-	s.initial = initialStyle()
+	in := *initialOnce()
+	s.initial = &in
 	s.AddSheet(uaSheet(), UA, nil, "")
 	s.AddSheet(svgOnce(), UA, nil, "")
 	s.AddSheet(mathOnce(), UA, nil, "")
@@ -634,7 +640,12 @@ func (st *Styler) build(sh *css.Sheet, origin Origin, base *url.URL, layer strin
 		}
 	}
 	for _, sr := range sh.Rules {
-		decls := st.prepareRule(sr)
+		var decls []decl
+		if origin == UA {
+			decls = st.prepareOwn(sr)
+		} else {
+			decls = st.prepareRule(sr)
+		}
 		if len(decls) == 0 {
 			if origin == Author && len(sr.Decls) > 0 {
 				st.idle = append(st.idle, idleRule{sr, base, scope})
@@ -802,6 +813,23 @@ type declsKey struct {
 	n     int
 }
 
+// uaPrepared are the declarations of our own sheets' rules, prepared: the
+// same in every page, and there's a Styler for each change of one's sheets.
+var uaPrepared sync.Map // declsKey to []decl
+
+func (st *Styler) prepareOwn(sr *css.StyleRule) []decl {
+	if len(sr.Decls) == 0 {
+		return nil
+	}
+	k := declsKey{&sr.Decls[0], len(sr.Decls)}
+	if ds, ok := uaPrepared.Load(k); ok {
+		return ds.([]decl)
+	}
+	ds := st.prepare(sr.Decls)
+	uaPrepared.Store(k, ds)
+	return ds
+}
+
 // prepareRule is prepare for a rule's declarations, made once.
 func (st *Styler) prepareRule(sr *css.StyleRule) []decl {
 	if len(sr.Decls) == 0 {
@@ -823,6 +851,9 @@ func (st *Styler) prepareRule(sr *css.StyleRule) []decl {
 func (st *Styler) prepare(in []css.Decl) []decl {
 	var out []decl
 	c := st.scratch()
+	if st.quirks {
+		c.body = &st.initial.Color
+	}
 	for _, d := range in {
 		if strings.HasPrefix(d.Name, "--") {
 			out = append(out, decl{name: d.Name, value: d.Value, important: d.Important, perEl: perElement(d.Value)})
@@ -838,6 +869,9 @@ func (st *Styler) prepare(in []css.Decl) []decl {
 			}
 			out = append(out, decl{name: d.Name, value: d.Value, important: d.Important, pending: true, perEl: perElement(d.Value), refs: refsIn(d.Value)})
 			continue
+		}
+		if st.quirks {
+			d.Value = quirked(d.Name, d.Value)
 		}
 		d.Value = nameRandom(d.Name, d.Value)
 		ls, ok := st.check(c, d.Name, d.Value, "ltr")
@@ -1239,6 +1273,11 @@ func (st *Styler) Compute(doc *dom.Document) {
 		st.stale = true
 	}
 	st.moved, st.flipped = false, nil
+	if st.quirks {
+		if b := doc.Body(); b != st.body {
+			st.body, st.stale = b, st.stale || st.body != nil // (tables have its colour)
+		}
+	}
 	force := st.stale
 	st.stale = false
 	if root == nil {
@@ -1310,11 +1349,17 @@ func (st *Styler) walk(n *dom.Node, parent *Style, parentEl *Computed, force boo
 		if old != nil && n.Parent != nil && n.Parent.Type == dom.DocumentNode && (old.Font.Size != c.Font.Size || old.LineHeight != c.LineHeight) {
 			force = true
 		}
+		if st.quirks && old != nil && old.Color != c.Color && n.Is(atom.Body) {
+			force = true // (the tables in it have its colour)
+		}
 		if st.Track && old != nil {
 			st.Changes = append(st.Changes, Change{Node: n, Old: old, New: c})
 		}
 		if st.OnStyle != nil {
 			st.OnStyle(n, old, c)
+		}
+		if old != nil && old.OutOfFlow() != c.OutOfFlow() && old.Display.Kind != DisplayNone && c.Display.Kind != DisplayNone {
+			st.Reflowed = append(st.Reflowed, n)
 		}
 		inherit = old != nil && !changed
 		n.Style = c
@@ -1795,6 +1840,9 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 				continue
 			}
 			c := st.scratch()
+			if st.quirks {
+				v = quirked(d.name, v)
+			}
 			v = nameRandom(d.name, v)
 			if ls, ok = st.check(c, d.name, v, dir); !ok {
 				for _, name := range longhandsOf(d.name, dir) {
@@ -1818,6 +1866,9 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 	}
 
 	c := &computer{s: s, parent: parent, root: root}
+	if st.quirks && n.Is(atom.Table) {
+		c.body = st.bodyColor(n)
+	}
 	c.u = units{scale: float64(st.env.Scale), em: float64(parent.Font.Size), fu: st.fontUnits(&parent.Font, root), rem: float64(st.rootSize(root)), vw: st.env.Width / 100, vh: st.env.Height / 100, seesView: st.viewSeer()}
 	c.u.el, c.u.upright = n, wm != "" && wm != "horizontal-tb"
 	c.u.cq = func() (float64, float64) { return st.containerUnits(n) }

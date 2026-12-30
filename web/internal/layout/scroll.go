@@ -339,7 +339,7 @@ func inflow(b *Box) (a extents, ok bool) {
 		under := c.M[2]
 		if !flex && !isFloat(c) {
 			if under = c.bottom.v(); c.selfCollapse {
-				under = 0 // (it's below its margins already)
+				under = max(0, c.top.v()-c.topAlone.v()) // (it's below its margins already, but its own bottom one)
 			}
 		}
 		l, r := x-c.M[3], x+c.W+c.M[1]

@@ -794,7 +794,7 @@ const (
 // least width of a table cell: an image and what it touches, in quirks
 // mode, in a cell without a width (pages of sliced pictures go by it).
 func (it *ifc) stuck(i int) bool {
-	if !it.quirks || dk(it.root) != style.DisplayTableCell || !it.root.Style.Width.IsAuto() || isSpace(it.runes[i-1]) {
+	if !it.quirks || dk(it.root) != style.DisplayTableCell || !it.root.Style.Width.IsAuto() || isSpace(it.runes[i-1]) || it.items[it.ritem[i-1]].box.wbr {
 		return false
 	}
 	img := func(in *item) bool {
@@ -1973,7 +1973,7 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 			}
 			bx.top, bx.bot = -up, down
 			if bi > 0 {
-				bx.edges = hasEdgesV(it.items[bx.item].box)
+				bx.edges = hasEdgesH(it.items[bx.item].box)
 			}
 		}
 		if bi == 0 {
@@ -2256,10 +2256,9 @@ func sideW(s *style.Style, i int) float32 {
 	return s.Border[i].Width
 }
 
-// hasEdgesV says whether an inline box has padding or borders (quirks
-// mode lines count those).
-func hasEdgesV(b *Box) bool {
+// hasEdgesH says whether an inline box has padding or borders at its
+// ends (quirks mode lines count those, not the ones above and below).
+func hasEdgesH(b *Box) bool {
 	s := b.Style
-	return sideW(s, 0) > 0 || sideW(s, 2) > 0 || s.Padding[0].Resolve(0) > 0 || s.Padding[2].Resolve(0) > 0 ||
-		sideW(s, 1) > 0 || sideW(s, 3) > 0 || s.Padding[1].Resolve(0) > 0 || s.Padding[3].Resolve(0) > 0
+	return sideW(s, 1) > 0 || sideW(s, 3) > 0 || s.Padding[1].Resolve(0) > 0 || s.Padding[3].Resolve(0) > 0
 }

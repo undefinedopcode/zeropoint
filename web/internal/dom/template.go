@@ -14,7 +14,7 @@ func isTemplate(n *Node) bool {
 // Inert is the document d's templates' contents are in.
 func (d *Document) Inert() *Document {
 	if d.inert == nil {
-		x := &Document{ids: map[string]*Node{}, IsXML: d.IsXML, ContentType: d.ContentType, URL: d.URL, Quirks: d.Quirks, Plain: d.Plain}
+		x := &Document{ids: map[string]*Node{}, IsXML: d.IsXML, ContentType: d.ContentType, URL: d.URL, Plain: d.Plain}
 		x.Root = &Node{Type: DocumentNode, doc: x}
 		x.inert = x // (a template's in a template)
 		if d.IsXML {

@@ -17,7 +17,8 @@ import (
 // values. Reading a shorthand, and the block's text, put longhands back
 // together into shorthands where they can be.
 type Block struct {
-	Decls []Decl
+	quirks bool // the page is in quirks mode
+	Decls  []Decl
 	// groups are the shorthand values set, by group: a shorthand's
 	// longhands keep their group while none is set on its own, and read
 	// back as the shorthand as it was set.
@@ -42,8 +43,11 @@ type Valid func(name string, v []css.Token) bool
 // ParseBlock parses a declaration list (a style attribute, a rule's
 // body). Declarations valid rejects are left out; of two with a name, the
 // later wins, but not over an important one.
-func ParseBlock(text string, valid Valid) *Block {
-	b := &Block{}
+func ParseBlock(text string, valid Valid) *Block { return ParseBlockIn(text, valid, false) }
+
+// ParseBlockIn is ParseBlock, in a page in quirks mode or not.
+func ParseBlockIn(text string, valid Valid, quirks bool) *Block {
+	b := &Block{quirks: quirks}
 	for _, d := range splitDecls(text) {
 		name := CSSOMName(d.name)
 		if !d.important {
@@ -319,7 +323,11 @@ func (b *Block) Set(name, value string, important bool, valid Valid) bool {
 		b.Remove(name)
 		return true
 	}
-	return b.set(name, strings.TrimSpace(value), important, valid)
+	value = strings.TrimSpace(value)
+	if b.quirks && quirkColors[name] && name != "border-color" && (len(value) == 3 || len(value) == 6) && allHex(value) {
+		value = "#" + value // (set alone, any digits do)
+	}
+	return b.set(name, value, important, valid)
 }
 
 // set sets name to raw (its value as written, trimmed).
@@ -331,6 +339,9 @@ func (b *Block) set(name, raw string, important bool, valid Valid) bool {
 	ts := css.TrimWS(css.Tokenize(raw))
 	if name == "unicode-range" {
 		ts = css.TrimWS(css.TokenizeRanges(raw))
+	}
+	if b.quirks {
+		ts = quirked(name, ts)
 	}
 	pending := hasVar(ts) // (kept as written, until substituted)
 	if len(ts) == 0 || valid != nil && !valid(name, ts) {
@@ -556,6 +567,16 @@ func (b *Block) shorthand(name string, lh []string, exact bool) (string, bool) {
 		return ColumnsText(vals[0], vals[1], vals[2]), vals[3] == "auto"
 	case "marker":
 		return vals[0], vals[0] == vals[1] && vals[1] == vals[2]
+	case "grid-template":
+		v := gridTemplateText(vals[0], vals[1], vals[2])
+		return v, v != ""
+	case "grid":
+		v := gridText(vals[0], vals[1], vals[2], vals[3], vals[4], vals[5])
+		return v, v != ""
+	case "outline":
+		if g := b.groups[group]; g.name != name {
+			return strings.Join(vals, " "), true
+		}
 	case "gap", "overflow", "overscroll-behavior", "interest-delay", "place-content", "place-items", "place-self":
 		if vals[0] == vals[1] {
 			return vals[0], true

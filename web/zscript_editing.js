@@ -14,7 +14,6 @@
   if (!g.document || !g.Range || !g.Document) return;
   var document = g.document, DOMException = g.DOMException, MO = g.MutationObserver;
   var mkRange = document.createRange, getRoot = g.Node.prototype.getRootNode;
-  var userText = g.getSelection;
   function newRange() { return mkRange.call(document); }
   function root(n) { return getRoot.call(n); }
   function inDoc(n) { return getRoot.call(n, { composed: true }) === document; }
@@ -241,7 +240,7 @@
     var a = out(p[0], p[1], 0), b = out(p[2], p[3], 1);
     return [new g.StaticRange({ startContainer: a[0], startOffset: a[1], endContainer: b[0], endOffset: b[1] })];
   });
-  method("toString", function toString() { var x = range0(), f = x ? host.selField() : undefined; return f !== undefined ? f : x ? host.selText(x) : userText ? String(userText()) : ""; });
+  method("toString", function toString() { var x = range0(), f = x ? host.selField() : undefined; return f !== undefined ? f : x ? host.selText(x) : ""; });
   Object.defineProperty(g, "Selection", { value: Selection, writable: true, configurable: true });
   Object.defineProperty(Selection, "prototype", { writable: false });
   var theSelection = Object.create(S);
@@ -518,6 +517,7 @@
       return done;
     }
     if (!c.supported(command) || !c.enabled(command)) return false;
+    if (command === "selectall" && !host.selectStart(affected() || document.body || document.documentElement)) return true;
     var h = misc[command] ? null : affected();
     if (plain(affected())) {
       if (!plainOK[command]) return false;

@@ -119,7 +119,9 @@ func (z *Zero) contextKey(e *scriptEnv, h *dom.Node, k zp.WebKey) bool {
 		}
 		return true
 	case mods == zp.ModCtrl && (k.Key == zp.Key('a') || k.Key == zp.Key('A')):
-		e.userSelection(h, 0, h, dom.Length(h), false, false)
+		if e.selectStart(h) {
+			e.userSelection(h, 0, h, dom.Length(h), false, false)
+		}
 		return true
 	case caretKeys[k.Key] && (mods == 0 || mods == zp.ModCtrl):
 		if _, at := z.editing(); at == h {

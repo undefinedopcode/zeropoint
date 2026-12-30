@@ -22,6 +22,8 @@ type computer struct {
 	// base resolves the URLs of the declaration being applied.
 	base *url.URL
 	root bool
+	// body is the <body>'s colour, for tables in quirks mode.
+	body *Color
 	// listIn and contentIn are the trees (nil: the document's) of the
 	// rules list-style-type and content are from, if they're the page's:
 	// the counter styles they name are looked for there.
@@ -243,7 +245,14 @@ func (c *computer) lineWidth(v []css.Token) (float32, bool) {
 
 func init() {
 	// Inherited text properties.
-	reg("color", true, "canvastext", colorProp(func(s *Style) *Color { return &s.Color }), nil)
+	color := colorProp(func(s *Style) *Color { return &s.Color })
+	reg("color", true, "canvastext", func(c *computer, v []css.Token) bool {
+		if c.body != nil && kw(v) == bodyInherit {
+			c.s.Color = *c.body
+			return true
+		}
+		return color(c, v)
+	}, nil)
 	reg("text-align", true, "start", keywords(func(s *Style) *string { return &s.TextAlign },
 		"start", "end", "left", "right", "center", "justify", "-webkit-match-parent", "-webkit-left", "-webkit-right", "-webkit-center", "-internal-center", "-moz-left", "-moz-right", "-moz-center"), nil)
 	reg("text-align-last", true, "auto", keywords(func(s *Style) *string { return &s.TextAlignLast },
@@ -1005,7 +1014,7 @@ func init() {
 		return ok
 	}, field(func(s *Style) *float32 { return &s.Outline.Width }))
 	reg("outline-color", false, "currentcolor", func(c *computer, v []css.Token) bool {
-		if kw(v) == "invert" || kw(v) == "auto" {
+		if kw(v) == "invert" {
 			c.s.Outline.Color = c.s.Color
 			return true
 		}
@@ -1156,13 +1165,8 @@ func init() {
 	tracks := func(name string, get func(*Style) *[]css.Token) {
 		set := tokens(get, true)
 		reg(name, false, "none", func(c *computer, v []css.Token) bool {
-			v = c.plainTracks(v)
-			for i, t := range v {
-				if t.Kind == css.Function && strings.EqualFold(t.Value, "repeat") {
-					if in, _ := css.Block(v, i); len(css.TrimWS(in)) == 0 || css.TrimWS(in)[0].Kind == css.Number && !css.TrimWS(in)[0].Int {
-						return false
-					}
-				}
+			if v = c.plainTracks(v); !c.tracksOK(v) {
+				return false
 			}
 			if kw(v) == "auto" { // (one auto track, not none)
 				*get(c.s) = append([]css.Token(nil), v...)
@@ -1173,7 +1177,10 @@ func init() {
 	}
 	tracks("grid-template-columns", func(s *Style) *[]css.Token { return &s.GridTemplateColumns })
 	tracks("grid-template-rows", func(s *Style) *[]css.Token { return &s.GridTemplateRows })
-	tok("grid-template-areas", "none", func(s *Style) *[]css.Token { return &s.GridTemplateAreas })
+	setAreas := tokens(func(s *Style) *[]css.Token { return &s.GridTemplateAreas }, true)
+	reg("grid-template-areas", false, "none", func(c *computer, v []css.Token) bool {
+		return areasOK(v) && setAreas(c, v)
+	}, field(func(s *Style) *[]css.Token { return &s.GridTemplateAreas }))
 	auto := func(name string, get func(*Style) *[]css.Token) {
 		set := tokens(get, true)
 		reg(name, false, "auto", func(c *computer, v []css.Token) bool {
@@ -1388,7 +1395,7 @@ func init() {
 		if hasRandom(v) {
 			v = plainMath(&c.u, v)
 		}
-		return move(c, v)
+		return c.translates(v) && move(c, v)
 	}, field(func(s *Style) *[]css.Token { return &s.Translate }))
 	for name, get := range map[string]func(s *Style) *[]css.Token{
 		"rotate": func(s *Style) *[]css.Token { return &s.Rotate },
@@ -1396,7 +1403,7 @@ func init() {
 	} {
 		set := tokens(get, true)
 		reg(name, false, "none", func(c *computer, v []css.Token) bool {
-			if kw(v) != "none" && c.individual(name, v) == nil {
+			if kw(v) != "none" && (c.individual(name, v) == nil || name == "rotate" && !rotates(v)) {
 				return false
 			}
 			v = plainMath(&c.u, v)

@@ -427,19 +427,17 @@ func init() {
 	}}
 
 	shorthands["outline"] = shorthand{fixed("outline-width", "outline-style", "outline-color"), func(v []css.Token, _ string) []longhand {
-		width, style, color := initial("outline-width"), initial("outline-style"), initial("outline-color")
-		for _, w := range words(v) {
-			k := kw(w)
-			switch {
-			case contains(borderStyles, k) || k == "auto":
-				style = w
-			case k == "thin" || k == "medium" || k == "thick" || isLengthish(w):
-				width = w
-			default:
-				color = w
-			}
+		width, style, color := outlineParts(v)
+		if width == nil && style == nil && color == nil {
+			return nil
 		}
-		return []longhand{{"outline-width", width}, {"outline-style", style}, {"outline-color", color}}
+		or := func(v []css.Token, name string) []css.Token {
+			if v == nil {
+				return initial(name)
+			}
+			return v
+		}
+		return []longhand{{"outline-width", or(width, "outline-width")}, {"outline-style", or(style, "outline-style")}, {"outline-color", or(color, "outline-color")}}
 	}}
 
 	shorthands["overflow"] = shorthand{fixed("overflow-x", "overflow-y"), func(v []css.Token, _ string) []longhand {
@@ -720,22 +718,15 @@ func init() {
 			cols = p[1]
 		}
 		// Rows with area strings: "a a" 100px "b b" auto → areas and rows.
-		var areas, rows []css.Token
-		hasStrings := false
-		for _, t := range p[0] {
-			if t.Kind == css.String {
-				hasStrings = true
-				areas = append(areas, t, css.Token{Kind: css.Whitespace})
-			} else {
-				rows = append(rows, t)
-			}
-		}
-		if !hasStrings {
+		if !slices.ContainsFunc(p[0], func(t css.Token) bool { return t.Kind == css.String }) {
 			return []longhand{{"grid-template-rows", p[0]}, {"grid-template-columns", cols}, {"grid-template-areas", none}}
 		}
-		rows = css.TrimWS(rows)
-		if len(rows) == 0 {
-			rows = none
+		if slices.ContainsFunc(v, func(t css.Token) bool { return t.Kind == css.Function && strings.EqualFold(t.Value, "repeat") }) {
+			return nil
+		}
+		areas, rows := areaRows(p[0])
+		if rows == nil || !areasOK(areas) || len(p) == 2 && (kw(cols) == "none" || len(cols) > 0 && cols[0].IsIdent("subgrid")) {
+			return nil
 		}
 		return []longhand{{"grid-template-rows", rows}, {"grid-template-columns", cols}, {"grid-template-areas", css.TrimWS(areas)}}
 	}
@@ -815,7 +806,7 @@ func init() {
 			switch {
 			case kw(w) == "auto":
 				autos++
-			case len(w) == 1 && w[0].Kind == css.Number && kw(count) == "auto":
+			case len(w) == 1 && w[0].Kind == css.Number && w[0].Num != 0 && kw(count) == "auto":
 				count = w
 			case kw(width) == "auto":
 				width = w
@@ -964,7 +955,7 @@ func splitPosition(ws [][]css.Token) (x, y []css.Token, ok bool) {
 	return nil, nil, false
 }
 
-func expandBackground(v []css.Token, name string) []longhand {
+func expandBackground(v []css.Token, _ string) []longhand {
 	layers := css.SplitTop(v, css.Comma)
 	cols := map[string][][]css.Token{}
 	color := css.Tokenize("transparent")
@@ -978,7 +969,7 @@ func expandBackground(v []css.Token, name string) []longhand {
 			w := ws[i]
 			k := kw(w)
 			switch {
-			case k == "none" || w[0].Kind == css.URL || w[0].Kind == css.Function && (w[0].Value == "url" || strings.HasSuffix(w[0].Value, "gradient") || strings.HasSuffix(w[0].Value, "image-set")):
+			case img == nil && k == "none" || w[0].Kind == css.URL || w[0].Kind == css.Function && (w[0].Value == "url" || strings.HasSuffix(w[0].Value, "gradient") || strings.HasSuffix(w[0].Value, "image-set")):
 				img = w
 			case k == "repeat" || k == "no-repeat" || k == "repeat-x" || k == "repeat-y" || k == "space" || k == "round":
 				repeat = append(repeat, css.Token{Kind: css.Whitespace})
@@ -1018,7 +1009,7 @@ func expandBackground(v []css.Token, name string) []longhand {
 				pos = append(pos, w)
 				placed = i + 1
 			default:
-				if li != len(layers)-1 || colored && name == "background" {
+				if li != len(layers)-1 || colored {
 					return nil
 				}
 				color, colored = w, true

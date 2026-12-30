@@ -396,12 +396,7 @@ func areas(ts []css.Token) (map[string]GridArea, int, int) {
 		if t.Kind != css.String {
 			continue
 		}
-		var cells []string
-		for _, f := range strings.Fields(t.Value) {
-			// "a.b" isn't split, but runs of dots are one null cell each
-			cells = append(cells, f)
-		}
-		rows = append(rows, cells)
+		rows = append(rows, areaCells(t.Value))
 	}
 	if len(rows) == 0 {
 		return nil, 0, 0

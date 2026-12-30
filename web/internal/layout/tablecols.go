@@ -63,6 +63,9 @@ func (l *Layout) cellWants(b *Box) colw {
 	if v, ok := said(b.Style.MinWidth); ok {
 		c.mn = max(c.mn, v)
 	}
+	if l.Quirks && c.fixed && b.Node != nil && b.Node.HasAttr("nowrap") {
+		c.mn = max(c.mn, c.mx) // (quirks mode's: a width said is the least, too)
+	}
 	c.mx = max(c.mx, c.mn)
 	return c
 }

@@ -26,9 +26,11 @@ type styleSrc struct {
 	plain bool
 	// face: it's an @font-face's, of descriptors.
 	face bool
-	text string
-	blk  *style.Block
-	ok   bool
+	// quirks: it's of a page in quirks mode.
+	quirks bool
+	text   string
+	blk    *style.Block
+	ok     bool
 }
 
 // inlineSrc is element n's style attribute.
@@ -40,7 +42,8 @@ func inlineSrc(e *scriptEnv, n *dom.Node) styleSrc {
 			defer func() { e.cssom = false }()
 			n.SetAttr("style", s) // (emptied, it's still there)
 		},
-		check: true,
+		check:  true,
+		quirks: n.Doc() != nil && n.Doc().Quirks,
 	}
 }
 
@@ -69,7 +72,7 @@ func (s *styleSrc) parse(e *scriptEnv, t string) *style.Block {
 	if s.plain {
 		t = style.PlainDecls(t)
 	}
-	b := style.ParseBlock(t, s.valid(e))
+	b := style.ParseBlockIn(t, s.valid(e), s.quirks)
 	if s.face {
 		// (font-width is another name for font-stretch: the later one is it)
 		for i := len(b.Decls) - 1; i >= 0; i-- {

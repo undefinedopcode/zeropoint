@@ -13,6 +13,7 @@ import (
 	_ "image/jpeg" //
 	_ "image/png"  //
 	"io"
+	"math"
 	"net/url"
 	"regexp"
 	"slices"
@@ -198,6 +199,9 @@ type Zero struct {
 	readChecked        *zeroDoc // the document readOK is for
 	readOK             bool
 	scrolls            map[*dom.Node][2]float32 // the page's scroll containers'
+	steadies           map[*dom.Node]*steady    // what stays where it shows in them (nil: the viewport; zsteady.go)
+	steadyOlds         map[*dom.Node]*style.Computed
+	scrollSaid         [2]float32 // where the viewport was as the page last heard it scrolled
 	// snapping is the wheel's scrolling, to snap when it stops (snapGen
 	// counts its turns; snapDue is the turn a timer found it stopped at,
 	// for the UI thread to snap without a page thread).
@@ -1427,6 +1431,7 @@ func (z *Zero) layoutDoc(d *zeroDoc, v laidFor) {
 	z.mu.Lock()
 	v.img = z.imgGen // (it's laid out with all that have come)
 	z.mu.Unlock()
+	z.steadyBefore(d)
 	z.cur, z.laid, z.viewed.img = d, v, v.img
 	t := time.Now()
 	page := z.styleDoc(d, v)
@@ -1538,6 +1543,7 @@ func (z *Zero) turnTo(d *zeroDoc, ts *text.System) {
 		z.docFrame, z.oldImages = z.frames0, z.cur != nil
 		z.scrollY, z.scrollX, z.fromRight = 0, 0, 0
 		z.scrolls = map[*dom.Node][2]float32{}
+		z.steadies = nil
 		z.glides, z.gesture = nil, nil
 		z.scrolledWay, z.snappedTo = nil, nil
 		z.pending = d.url.EscapedFragment()
@@ -1648,11 +1654,15 @@ func (z *Zero) laidOut(d *zeroDoc, v laidFor) {
 // out: where it was left, the address's fragment, or where it is, if
 // it's still that long.
 func (z *Zero) placeScroll(d *zeroDoc, h float32) {
-	if was := z.scrollY; z.js != nil {
+	if was := z.scrolledTo(nil); z.js != nil {
 		defer func() {
-			if z.scrollY != was {
-				z.post(func() {
-					if z.cur == d {
+			if e := z.scriptsOn(); e != nil && z.scrolledTo(nil) != was {
+				e.post(func() {
+					if z.cur != d {
+						return
+					}
+					// (what's put back by now hasn't moved, for the page)
+					if z.scriptLayout(); math.Abs(larger(sub2(z.scrolledTo(nil), z.scrollSaid))) > 1.0/64 {
 						z.scrolled()
 					}
 				})
@@ -1675,7 +1685,7 @@ func (z *Zero) placeScroll(d *zeroDoc, h float32) {
 			}
 			z.syncX()
 		}
-		z.pending = ""
+		z.pending, z.steadies = "", nil
 		if !d.partial && !d.coming.Load() && z.target.directive != "" {
 			z.findTarget() // (marked, but it stays where it was)
 			z.target.may = false
@@ -1701,6 +1711,8 @@ func (z *Zero) placeScroll(d *zeroDoc, h float32) {
 			z.pending = ""
 		}
 	}
+	z.steadyAfter(d)
+	d.styler.Reflowed = nil
 	z.scrollY = max(0, min(z.scrollY, z.page.Height-h))
 	z.syncX()
 }
@@ -2045,8 +2057,10 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 			if z.grip != nil && z.grip.sel {
 				// (what's selected stays so, till it's let go)
 			} else if link == "" && (z.grip == nil || z.grip.n.Is(atom.Img)) {
-				z.selectPress(e.X, e.Y)
-				z.editPress(e.X, e.Y)
+				if z.pressSelects(e.X, e.Y) {
+					z.selectPress(e.X, e.Y)
+					z.editPress(e.X, e.Y)
+				}
 			} else {
 				z.setSelection(layout.TextRange{})
 			}

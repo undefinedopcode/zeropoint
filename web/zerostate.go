@@ -497,7 +497,38 @@ func (z *Zero) reveal(n *dom.Node) {
 	if z.page == nil {
 		return
 	}
-	z.scrolling(nil, "", func() { z.intoView(n, layout.Aim{Block: "needed", Inline: "needed"}) })
+	z.scrolling(nil, "", func() {
+		aim := layout.Aim{Block: "needed", Inline: "needed"}
+		if r, ok := z.caretArea(n); ok {
+			z.toShow(aim, func(at [2]float32) ([2]float32, [4]float32, bool) {
+				return z.page.InnerIntoView(n, r, aim, at)
+			})
+			return
+		}
+		z.intoView(n, aim)
+	})
+}
+
+// caretArea is where the caret is in n, from its content box's corner, if
+// it's what's typed in: focused, that's what's shown of it, however big it is.
+func (z *Zero) caretArea(n *dom.Node) (r [4]float32, ok bool) {
+	b := z.page.BoxOf(n)
+	if b == nil {
+		return r, false
+	}
+	x, y, w, h := b.ContentBox()
+	if f := z.fieldAt(n); f != nil && f.kind == fieldTextArea {
+		if s := style.Of(n); s != nil {
+			h = min(h, s.LineHeight.Px(s.Font.Size)) // (its first line: it's nowhere else yet)
+		}
+		return [4]float32{0, 0, w, h}, true
+	}
+	e, host := z.editing()
+	if e == nil || host != n {
+		return r, false
+	}
+	cx, cy, ch, ok := z.caretPlace(host, e.ed.sel.EC, e.ed.sel.EO)
+	return [4]float32{cx - x, cy - y, 1, ch}, ok
 }
 
 // restyle brings the laid-out page up to date with state changes: it
@@ -514,6 +545,9 @@ func (z *Zero) restyle(d *zeroDoc) bool {
 	st.Track = false
 	z.vtStyle(d)
 	ok := z.page.Restyle(st.Changes)
+	if !ok {
+		z.steadyNote(st.Changes)
+	}
 	clear(st.Changes)
 	st.Changes = st.Changes[:0]
 	return ok

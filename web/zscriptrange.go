@@ -116,6 +116,7 @@ func (e *scriptEnv) rangeOps(host *js.Object) {
 			})
 			st.src.only = css.KeyframeProp
 		}
+		st.src.quirks = st.src.check && c.Arg(1).String() != "font-face" && e.d != nil && e.d.dom.Quirks
 		if c.Arg(1).String() == "font-face" {
 			st.src.face = true
 		}

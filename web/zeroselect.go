@@ -123,6 +123,9 @@ func (z *Zero) SelectedText() string {
 // SelectAll selects all the page's text.
 func (z *Zero) SelectAll() {
 	z.wholePDF()
+	if e := z.scriptsOn(); e != nil && z.cur != nil && !e.selectStart(z.cur.dom.Body()) {
+		return
+	}
 	if z.page != nil {
 		z.setSelection(z.page.All())
 	}

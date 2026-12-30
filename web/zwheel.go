@@ -420,7 +420,7 @@ func (z *Zero) scrolledIn(n *dom.Node) {
 	}
 	z.strained()
 	e := z.scriptsOn()
-	if e == nil || !e.wants("scroll") || z.scrollTold[n] {
+	if e == nil || !e.wants("scroll") && !e.vm.Running() || z.scrollTold[n] {
 		return
 	}
 	if z.scrollTold == nil {
@@ -451,7 +451,7 @@ func (z *Zero) strained() {
 // scrollEnded has scrollend fired at container n (nil: the viewport),
 // whose scrolling by a script or a key is over.
 func (z *Zero) scrollEnded(n *dom.Node) {
-	if e := z.scriptsOn(); e != nil && e.wants("scrollend") && !e.ending[n] {
+	if e := z.scriptsOn(); e != nil && (e.wants("scrollend") || e.vm.Running()) && !e.ending[n] {
 		if e.ending == nil {
 			e.ending = map[*dom.Node]bool{}
 		}

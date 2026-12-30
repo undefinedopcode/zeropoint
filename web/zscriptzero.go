@@ -1195,7 +1195,7 @@ func (z *Zero) submitting(form *dom.Node, submitter *zfield) bool {
 func (z *Zero) scrolled() {
 	z.strained()
 	e := z.scriptsOn()
-	if e == nil || !e.wants("scroll") {
+	if e == nil || !e.wants("scroll") && !e.vm.Running() { // (or it may yet, before it's told)
 		return
 	}
 	if z.inYield() || !z.frameNow.IsZero() || e.vm.Running() || z.focusShow != nil {
@@ -1205,11 +1205,13 @@ func (z *Zero) scrolled() {
 			z.scrollQueued = true
 			e.post(func() {
 				z.scrollQueued = false
+				z.scrollSaid = z.scrolledTo(nil)
 				e.fire(e.d.dom.Root, &jsEvent{typ: "scroll", kind: "Event", bubbles: true, trusted: true})
 			})
 		}
 		return
 	}
+	z.scrollSaid = z.scrolledTo(nil)
 	e.fire(e.d.dom.Root, &jsEvent{typ: "scroll", kind: "Event", bubbles: true, trusted: true})
 }
 

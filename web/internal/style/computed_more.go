@@ -158,6 +158,14 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 		return s.Outline.Color.String(), true
 	case "outline-offset":
 		return px(s.OutlineOffset), true
+	case "grid-template":
+		return gridTemplateText(get("grid-template-rows"), get("grid-template-columns"), get("grid-template-areas")), true
+	case "grid":
+		var vs []string
+		for _, l := range []string{"grid-template-rows", "grid-template-columns", "grid-template-areas", "grid-auto-flow", "grid-auto-rows", "grid-auto-columns"} {
+			vs = append(vs, get(l))
+		}
+		return strings.Join(vs, " / "), true
 	case "outline":
 		return get("outline-width") + " " + get("outline-style") + " " + get("outline-color"), true
 	case "box-shadow":
@@ -311,6 +319,9 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 	case "grid-template-rows":
 		return toks(s.GridTemplateRows, p), true
 	case "grid-template-areas":
+		if v, ok := canonical[p](s.GridTemplateAreas); ok {
+			return v, true
+		}
 		return toks(s.GridTemplateAreas, p), true
 	case "grid-auto-columns":
 		return toks(s.GridAutoColumns, p), true

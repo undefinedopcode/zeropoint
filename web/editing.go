@@ -353,6 +353,49 @@ func (e *scriptEnv) selectionSet(r *dom.Range, back bool) {
 	if !same {
 		e.selectionChanged()
 	}
+	// (a script's selection in what's edited puts the focus there)
+	if r == nil || !r.SC.Connected() || !e.z.active() {
+		return
+	}
+	if h := caretHostOf(r.SC); h != nil && h != e.z.focusEl && caretHostOf(r.EC) == h {
+		if ok, _ := focusable(h); ok {
+			e.z.setFocus(h, true)
+		}
+	}
+}
+
+// selectStart tells the page that the user's about to select at n, and says
+// whether it lets them.
+func (e *scriptEnv) selectStart(n *dom.Node) bool {
+	return e.uiEvent(n, "Event", "selectstart", true, true, nil)
+}
+
+// pressSelects is selectStart for a press at (x, y): at the text there, or
+// at the element if there's none.
+func (z *Zero) pressSelects(x, y float32) bool {
+	e, n := z.scriptsOn(), z.hoverHit
+	if e == nil || z.page == nil || !e.wants("selectstart") {
+		return true
+	}
+	if n == nil && z.cur != nil {
+		n = z.cur.dom.DocumentElement()
+	}
+	if n == nil || n.Is(atom.Img) || n.Is(atom.Button) || z.fieldAt(n) != nil {
+		return true
+	}
+	for p := n; p != nil; p = dom.FlatParent(p) {
+		if s := style.Of(p); s != nil && s.UserSelect == "none" {
+			return true
+		} else if s != nil && s.UserSelect != "" && s.UserSelect != "auto" {
+			break
+		}
+	}
+	if p, ok := z.page.CharAt(x, y, z.scrollY); ok {
+		if t, _, ok := z.page.DOMPointOf(p); ok && t.Type == dom.TextNode && t.Parent == n {
+			n = t
+		}
+	}
+	return e.selectStart(n)
 }
 
 // userSelection makes the user's selection the document's: (sc, so) to
@@ -733,7 +776,9 @@ func (z *Zero) editKey(k zp.WebKey) bool {
 		z.clipCopy(e, "cut")
 		return true
 	case mods == zp.ModCtrl && (k.Key == zp.Key('a') || k.Key == zp.Key('A')):
-		e.userSelection(h, 0, h, dom.Length(h), false, false)
+		if e.selectStart(h) {
+			e.userSelection(h, 0, h, dom.Length(h), false, false)
+		}
 		return true
 	}
 	return false
@@ -966,6 +1011,9 @@ func (z *Zero) moveCaret(e *scriptEnv, h *dom.Node, by string, fwd, extend, scro
 	s := stops[ni]
 	if extend && collapsed && an.Type == dom.ElementNode {
 		an, ao = stops[fi].Node, stops[fi].Off // (the text there)
+	}
+	if scroll && extend && collapsed && (ni == fi || !e.selectStart(stops[fi].Node)) {
+		return
 	}
 	if extend {
 		if ni < at(an, ao) { // (backwards: the range is from the focus)

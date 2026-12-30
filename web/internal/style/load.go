@@ -39,7 +39,11 @@ func (st *Styler) Supports(prop string, value []css.Token) bool {
 
 // ParseSheet parses CSS with this Styler's @supports answers.
 func (st *Styler) ParseSheet(src string) *css.Sheet {
-	return css.Parse(src, css.Options{Supports: st.Supports})
+	o := css.Options{Supports: st.Supports}
+	if st.quirks { // (its @supports, but not CSS.supports())
+		o.Supports = func(prop string, v []css.Token) bool { return st.Supports(prop, quirked(prop, v)) }
+	}
+	return css.Parse(src, o)
 }
 
 // DocumentBase is the address the document's relative URLs resolve

@@ -40,6 +40,7 @@ func (st *Styler) Reuse(old *Styler) {
 	st.cont.sizes, st.cont.units = old.cont.sizes, old.cont.units
 	st.cont.unlaid, st.cont.rounds = old.cont.unlaid, old.cont.rounds
 	st.sawLoose, st.apart = old.sawLoose, old.apart
+	st.body = old.body
 }
 
 // Restyles marks for restyling what in doc the difference between st's

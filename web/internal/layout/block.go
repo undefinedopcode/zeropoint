@@ -259,6 +259,8 @@ func (l *Layout) Run(root *Box, w, h float32) *Page {
 		// (its start at the right: at the viewport's right edge when it's
 		// narrower, else scrolled to from the right)
 		root.X = max(root.X, w-root.W-root.M[1])
+	} else if rtl(root) && !(len(root.Children) == 1 && root.Children[0].vwrap) {
+		root.X = w - root.W - root.M[1] // (what's too wide goes on to the left)
 	}
 	place(root, 0, 0)
 	l.positioned(p)
