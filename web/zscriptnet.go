@@ -994,6 +994,12 @@ func (e *scriptEnv) setupNet() {
 			}
 		case "target":
 			n := fragmentElement(z.cur, to)
+			t := &z.target // (all of it: styling looks frag's element up again)
+			t.frag, t.directive, t.show = to, "", nil
+			if t.ranges != nil {
+				t.ranges = nil
+				t.gen++
+			}
 			z.setTarget(n)
 			z.restyled()
 			return e.wrap(n)

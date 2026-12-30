@@ -1,6 +1,9 @@
 package web
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 // Navigations a page takes with a precommit handler stay where they are
 // till it's done, can be sent elsewhere by it, and go nowhere if it fails
@@ -62,5 +65,24 @@ func TestNavigateOnce(t *testing.T) {
 w.location.hash = "#x"; w.navigation.back().finished.then(() => { w.location.href = "/b" }); 1`)
 	if got := till(t, z, `f.contentWindow.location.pathname == "/b" ? log.join() : ""`); got != "pushtrue,traversefalse,pushtrue" {
 		t.Error(got)
+	}
+}
+
+// An intercepted navigation to a fragment of nothing leaves no :target,
+// however often the page is laid out after.
+func TestInterceptedTargetStays(t *testing.T) {
+	z := scripted(t, onePage(`<!DOCTYPE html><div id=a>a</div>`), "https://e.com/")
+	z.Settle(testText, 400, 300, time.Second)
+	eval(t, z, `navigation.navigate("#a"); 0`)
+	z.Settle(testText, 400, 300, 100*time.Millisecond)
+	if v := eval(t, z, `a.matches(":target")`); v != "true" {
+		t.Fatal("not the target:", v)
+	}
+	eval(t, z, `var done; navigation.addEventListener("navigate", e => e.intercept({handler: async () => {}}), {once: true}); navigation.navigate("#none").finished.then(() => done = 1); 0`)
+	till(t, z, `done == 1`)
+	eval(t, z, `document.body.append("more"); document.body.offsetHeight`)
+	z.Settle(testText, 400, 300, 100*time.Millisecond)
+	if v := eval(t, z, `a.matches(":target")`); v != "false" {
+		t.Error("the old target is marked again")
 	}
 }
