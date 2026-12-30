@@ -163,6 +163,7 @@ func (z *Zero) frameSized() {
 		// all the same, in a view of no size.
 		if z.cur == nil {
 			z.viewed.w, z.viewed.h, z.viewed.ts = 0, 0, p.viewed.ts
+			z.laidOnce.Store(true)
 			z.laying = true
 			defer func() { z.laying = false }()
 			z.layoutDoc(z.js.d, z.viewed)
@@ -175,6 +176,7 @@ func (z *Zero) frameSized() {
 	f.w, f.h, f.zoom = fw, fh, zoom
 	z.Resize(fw, fh, max(1, p.scale)*zoom)
 	z.viewed.w, z.viewed.h, z.viewed.ts = fw, fh, p.viewed.ts
+	z.laidOnce.Store(true)
 	z.laying = true
 	defer func() { z.laying = false }()
 	z.layoutDoc(z.js.d, z.viewed)

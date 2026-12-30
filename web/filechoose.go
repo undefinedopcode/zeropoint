@@ -165,7 +165,7 @@ func acceptKinds(s string) []FileKind {
 // chooseFiles has the user choose files for n, an <input type=file>.
 func (z *Zero) chooseFiles(n *dom.Node) {
 	top := z.top()
-	if top.chooseFn == nil || n.HasAttr("disabled") {
+	if top.chooseFn == nil || dom.Disabled(n) {
 		return
 	}
 	if !z.activated() {

@@ -275,18 +275,22 @@ type scriptEnv struct {
 	// mediaHookFn hears what media players tell their elements; media
 	// are the players, by the ids the elements have.
 	mediaHookFn   js.Value
-	pip           *PiP         // the document's video in a window of its own
-	pipHook       js.Value     // (zscript_pip.js hears of it)
-	mediaSaid     mediaSaid    // (navigator.mediaSession's)
-	audio         audioState   // Web Audio contexts
-	audioHookFn   js.Value     // hears what happens in them
-	codecs        codecState   // WebCodecs' decoders and frames
-	codecHookFn   js.Value     // hears from the decoders
-	mcap          captureState // getUserMedia's tracks
-	captureHookFn js.Value     // hears about permissions and tracks
-	rtc           rtcState     // WebRTC's connections (webrtc.go)
-	rtcHookFn     js.Value     // hears about them
-	curEvent      js.Value     // the event whose listener runs (window.event), if any
+	pip           *PiP                  // the document's video in a window of its own
+	pipHook       js.Value              // (zscript_pip.js hears of it)
+	mediaSaid     mediaSaid             // (navigator.mediaSession's)
+	audio         audioState            // Web Audio contexts
+	audioHookFn   js.Value              // hears what happens in them
+	codecs        codecState            // WebCodecs' decoders and frames
+	codecHookFn   js.Value              // hears from the decoders
+	mcap          captureState          // getUserMedia's tracks
+	captureHookFn js.Value              // hears about permissions and tracks
+	rtc           rtcState              // WebRTC's connections (webrtc.go)
+	rtcHookFn     js.Value              // hears about them
+	deviceEvents  map[string]*js.Object // DeviceMotionEvent and DeviceOrientationEvent, in secure pages
+	comingIn      []*dom.Node           // what's been put in after what's being seen to (inserted)
+	unframed      map[*dom.Node]bool    // iframes whose windows aren't made yet (unmade)
+	setAttrValue  func(a *attrState, v js.Value, how string)
+	curEvent      js.Value // the event whose listener runs (window.event), if any
 	media         map[uint64]*mediaPlayer
 	mediaUIs      map[*dom.Node]*mediaUI  // what media elements' controls show
 	mediaCueShows map[*dom.Node][]vttShow // the text track cues they show
@@ -375,6 +379,7 @@ type scriptEnv struct {
 	// the service worker a service worker's runtime runs; swEmitFn
 	// zscript_sw.js's hook for what's sent it (serviceworker.go).
 	swClient      *swClient
+	cookieStop    func() // ends its cookieStore's hearing of changes (cookiestore.go)
 	swVer         *swVersion
 	swEmitFn      js.Value
 	seq           int // listeners' and handlers' order
@@ -573,9 +578,15 @@ func (e *scriptEnv) close() {
 	e.sharedLeave()
 	e.storageLeave()
 	e.swLeave()
+	if e.cookieStop != nil {
+		e.cookieStop()
+	}
 	e.wasmClose()
 	e.mu.Lock()
 	e.closed = true
+	if e.d != nil && e.d.dom != nil && e.worker == nil {
+		e.d.dom.Gone = true
+	}
 	e.queue, e.idleTasks, e.urgent = nil, nil, 0
 	e.mu.Unlock()
 	e.waits.stop()
@@ -1201,6 +1212,13 @@ func (e *scriptEnv) sheetsMoved(n *dom.Node) {
 	}
 	if n.Find(sheetish) != nil {
 		e.d.needs.add(dueSheets)
+		return
+	}
+	for _, r := range n.ShadowRoots() { // (made before it was put in)
+		if r.Find(sheetish) != nil {
+			e.d.needs.add(dueSheets)
+			return
+		}
 	}
 }
 
@@ -1714,10 +1732,38 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 		}
 		prev := e.running
 		e.running = x
+		defer e.unmade(n, x, e.comingIn)()
 		e.run(e.d.url.String()+" (inserted)", text)
 		e.running = prev
 		return true
 	})
+}
+
+// unmade holds back the windows of the iframes that come after the script
+// x, about to run, in what was put in with it: the rest of n, and then
+// next. They're made in their turn. What it returns lets them be.
+func (e *scriptEnv) unmade(n, x *dom.Node, next []*dom.Node) func() {
+	was, after := e.unframed, false
+	var held map[*dom.Node]bool
+	hold := func(y *dom.Node) bool {
+		if after && y.IsFrame() {
+			if held == nil {
+				held = map[*dom.Node]bool{}
+			}
+			held[y] = true
+		}
+		after = after || y == x
+		return true
+	}
+	n.WalkShadow(hold)
+	for _, y := range next {
+		y.WalkShadow(hold)
+	}
+	if held == nil {
+		return func() {}
+	}
+	e.unframed, e.comingIn = held, nil
+	return func() { e.unframed = was }
 }
 
 // resolve is a URL against the document's base.

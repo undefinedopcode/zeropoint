@@ -23,6 +23,10 @@ func (e *scriptEnv) setupCapture() {
 		}
 		return e.audioValue(r)
 	})
+	host.SetOperation("deviceHook", 0, func(c js.Call) js.Value {
+		e.deviceEvents = map[string]*js.Object{"DeviceMotionEvent": c.Arg(0).Object(), "DeviceOrientationEvent": c.Arg(1).Object()}
+		return js.Undefined
+	})
 	host.SetOperation("captureHook", 1, func(c js.Call) js.Value {
 		e.captureHookFn = c.Arg(0)
 		return js.Undefined

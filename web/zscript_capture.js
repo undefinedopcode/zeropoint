@@ -994,5 +994,6 @@
     };
     iface("DeviceMotionEvent", DeviceMotionEvent, Event);
     ["acceleration", "accelerationIncludingGravity", "rotationRate", "interval"].forEach(function (k) { ro(DeviceMotionEvent.prototype, k, function () { return st(this, "motion")[k]; }); });
+    host.deviceHook(DeviceMotionEvent, DeviceOrientationEvent); // (for createEvent)
   }
 })(this);

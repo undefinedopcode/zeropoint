@@ -28,6 +28,16 @@ func (d *Document) NewProcessingInstruction(target, data string) *Node {
 	return &Node{Type: ProcessingInstructionNode, Tag: target, Data: data, doc: d}
 }
 
+// NewAttribute is a node for an attribute of that name.
+func (d *Document) NewAttribute(name string) *Node {
+	return &Node{Type: AttributeNode, Tag: name, doc: d}
+}
+
+// IsParent says whether n's a kind of node that has children.
+func (n *Node) IsParent() bool {
+	return n.Type == DocumentNode || n.Type == ElementNode || n.Type == FragmentNode
+}
+
 func (d *Document) NewComment(s string) *Node {
 	return &Node{Type: CommentNode, Data: s, doc: d}
 }
@@ -390,7 +400,7 @@ func (n *Node) Adopt(d *Document) {
 // Normalize is the DOM's normalize(): in n's subtree, empty text nodes
 // are removed, and each run of adjacent ones made one (the first, with
 // the others' text).
-func (n *Node) Normalize() {
+func (n *Node) Normalize(each func()) {
 	var texts []*Node
 	n.Walk(func(x *Node) bool {
 		if x != n && x.Type == TextNode && !x.CDATA {
@@ -402,25 +412,20 @@ func (n *Node) Normalize() {
 		if t.Parent == nil && t != n {
 			continue // (joined to one before it)
 		}
-		length := Len16(t.Data)
-		if length == 0 {
+		if t.Data == "" {
+			each()
 			t.Parent.RemoveChild(t)
 			continue
 		}
-		var sb []string
-		for x := t.Next; x != nil && x.Type == TextNode && !x.CDATA; x = x.Next {
-			sb = append(sb, x.Data)
-		}
-		if len(sb) == 0 {
-			continue
-		}
-		t.ReplaceData(length, 0, strings.Join(sb, ""))
-		// (ranges in the others, and between them, move into t)
-		for x := t.Next; x != nil && x.Type == TextNode && !x.CDATA; x = x.Next {
-			t.rangesMerged(x, length)
-			length += Len16(x.Data)
-		}
+		// (each by itself, as observers are told)
 		for x := t.Next; x != nil && x.Type == TextNode && !x.CDATA; x = t.Next {
+			if x.Data != "" {
+				length := Len16(t.Data)
+				t.ReplaceData(length, 0, x.Data)
+				// (ranges in it, and before it, move into t)
+				t.rangesMerged(x, length)
+			}
+			each()
 			t.Parent.RemoveChild(x)
 		}
 	}

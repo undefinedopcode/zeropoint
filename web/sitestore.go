@@ -254,14 +254,13 @@ func (j *CookieJar) seenBy(u *url.URL, ancestors []*url.URL) []jarCookie {
 
 // drop forgets those of cs with key ("": all).
 func (j *CookieJar) drop(cs []jarCookie, key string) {
-	j.mu.Lock()
-	defer j.mu.Unlock()
+	keys := map[string]bool{}
 	for i := range cs {
 		if k := cs[i].key(); key == "" || k == key {
-			delete(j.cookies, k)
+			keys[k] = true
 		}
 	}
-	j.saveSoon()
+	j.forget(func(k string, _ *jarCookie) bool { return keys[k] })
 }
 
 func cookieItems(cs []jarCookie) []StoreItem {

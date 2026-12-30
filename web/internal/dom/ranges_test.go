@@ -18,7 +18,7 @@ func TestLiveRanges(t *testing.T) {
 	if r.SC != rest || r.SO != 1 || r.EC != p || r.EO != 4 {
 		t.Fatalf("after split: start %q %d, end %d", r.SC.Data, r.SO, r.EO)
 	}
-	p.Normalize()
+	p.Normalize(func() {})
 	if r.SC != hello || r.SO != 2 || r.EO != 3 {
 		t.Fatalf("after normalize: start %q %d, end %d", r.SC.Data, r.SO, r.EO)
 	}

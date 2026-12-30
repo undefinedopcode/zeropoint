@@ -1497,51 +1497,6 @@ var caseInsensitiveAttr = map[string]bool{
 
 func isMedia(e *dom.Node) bool { return e.Namespace == "" && (e.Is(atom.Video) || e.Is(atom.Audio)) }
 
-func isFormControl(e *dom.Node) bool {
-	if e.Namespace != "" {
-		return false
-	}
-	switch e.Atom {
-	case atom.Button, atom.Input, atom.Select, atom.Textarea, atom.Optgroup, atom.Option, atom.Fieldset:
-		return true
-	}
-	return e.State&dom.FormAssociated != 0
-}
-
-func disabled(e *dom.Node) bool {
-	if !isFormControl(e) {
-		return false
-	}
-	if e.HasAttr("disabled") {
-		return true
-	}
-	if e.Atom == atom.Option {
-		sel := dom.SelectOf(e)
-		return dom.OptionDisabled(e) || sel != nil && disabled(sel)
-	}
-	// Inside a disabled fieldset (but not its first legend).
-	if e.Atom == atom.Optgroup {
-		sel := dom.SelectOf(e)
-		return sel != nil && disabled(sel)
-	}
-	for c, p := e, e.ParentElement(); p != nil; c, p = p, p.ParentElement() {
-		if p.Is(atom.Fieldset) && p.HasAttr("disabled") && !firstLegend(p, c) {
-			return true
-		}
-	}
-	return false
-}
-
-// firstLegend says whether c is fieldset p's first <legend>.
-func firstLegend(p, c *dom.Node) bool {
-	for k := p.FirstChild; k != nil; k = k.Next {
-		if k.Is(atom.Legend) && k.Namespace == "" {
-			return k == c
-		}
-	}
-	return false
-}
-
 func inputType(e *dom.Node) string {
 	t := strings.ToLower(e.Attr("type"))
 	if t == "" {
@@ -1691,9 +1646,9 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 		}
 		return false
 	case "disabled":
-		return disabled(e)
+		return dom.Disabled(e)
 	case "enabled":
-		return isFormControl(e) && !disabled(e)
+		return dom.IsFormControl(e) && !dom.Disabled(e)
 	case "required":
 		return (e.Is(atom.Input) || e.Is(atom.Select) || e.Is(atom.Textarea)) && e.HasAttr("required")
 	case "optional":
@@ -1701,9 +1656,9 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 	case "placeholder-shown":
 		return textField(e) && e.HasAttr("placeholder") && fieldText(e) == ""
 	case "read-write":
-		return textField(e) && !e.HasAttr("readonly") && !disabled(e) || editable(e)
+		return textField(e) && !e.HasAttr("readonly") && !dom.Disabled(e) || editable(e)
 	case "read-only":
-		return !(textField(e) && !e.HasAttr("readonly") && !disabled(e) || editable(e))
+		return !(textField(e) && !e.HasAttr("readonly") && !dom.Disabled(e) || editable(e))
 	case "defined":
 		// Built-in elements are; custom ones once a script defines them.
 		if e.Namespace != "" || e.State&dom.Custom != 0 {

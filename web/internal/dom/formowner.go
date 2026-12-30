@@ -15,7 +15,13 @@ import (
 func (n *Node) FormOwner() *Node {
 	if !n.Is(atom.Img) && !n.Is(atom.Label) && n.HasAttr("form") && n.Connected() {
 		if d := n.Doc(); d != nil {
-			if f := d.ByID(n.Attr("form")); f != nil && f.Is(atom.Form) {
+			id, f := n.Attr("form"), (*Node)(nil)
+			if r := n.RootOf(); r != d.Root && id != "" { // (a shadow tree's is in that)
+				f = r.Find(func(x *Node) bool { return x.ID() == id })
+			} else {
+				f = d.ByID(id)
+			}
+			if f != nil && f.Is(atom.Form) {
 				return f
 			}
 		}

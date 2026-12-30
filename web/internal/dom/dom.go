@@ -32,6 +32,9 @@ const (
 	// ProcessingInstructionNode is <?target data?>: Tag is its target.
 	// (Scripts make them; the HTML parser makes comments of them.)
 	ProcessingInstructionNode
+	// AttributeNode stands for an attribute as scripts have it, an Attr:
+	// in no tree, its element's Attrs having what it says.
+	AttributeNode
 )
 
 // IsCharacterData says n is a CharacterData: text, a comment or a
@@ -322,6 +325,8 @@ type Document struct {
 	// Quirks is set for documents without a doctype (or an old one),
 	// which browsers lay out in quirks mode.
 	Quirks bool
+	// Gone: its window's closed. Nothing in it hears events.
+	Gone bool
 	// FieldText, if set, is what a text control holds (false: what its
 	// markup says).
 	FieldText func(n *Node) (string, bool)

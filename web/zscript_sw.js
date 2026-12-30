@@ -36,6 +36,9 @@
     return C;
   }
   function expose(o, C) {
+    // (an interface's constructor is its prototype's last)
+    delete C.prototype.constructor;
+    Object.defineProperty(C.prototype, "constructor", { value: C, writable: true, configurable: true });
     Object.defineProperty(o, C.name, { value: C, writable: true, configurable: true, enumerable: false });
   }
   // on<type>: as the window's are
@@ -296,6 +299,42 @@
   });
   def(NP, "getState", function getState() { return preloadOp(this, "state").then(function (r) { return r[0]; }); });
 
+  // cookies: a CookieStoreManager, the registration's
+  var CookieStoreManager = iface("CookieStoreManager"), CM = CookieStoreManager.prototype;
+  Object.defineProperty(RP, "cookies", { enumerable: true, configurable: true, get: { "get cookies": function () {
+    var s = self(this, ServiceWorkerRegistration);
+    if (!s.cookies) { s.cookies = Object.create(CM); s.cookies[$$] = { id: s.id, scope: s.scope }; }
+    return s.cookies;
+  } }["get cookies"] });
+  function cookieOp(o, what, args) {
+    var s, subs = [];
+    function bad(why) { return Promise.reject(new TypeError("Failed to execute '" + what + "' on 'CookieStoreManager': " + why)); }
+    try { s = self(o, CookieStoreManager); } catch (e) { return Promise.reject(e); }
+    if (args) {
+      if (!args.length) return bad("1 argument required, but only 0 present.");
+      var list = args[0];
+      if (list === null || typeof list !== "object" || typeof list[Symbol.iterator] !== "function") return bad("The provided value cannot be converted to a sequence.");
+      try {
+        for (var x of Array.from(list)) {
+          if (x !== undefined && x !== null && typeof x !== "object" && typeof x !== "function") return bad("The provided value is not of type 'CookieStoreGetOptions'.");
+          var sub = { url: s.scope }, n = x && x.name, u = x && x.url;
+          if (n !== undefined && x) sub.name = String(n).toWellFormed();
+          if (u !== undefined && x) {
+            try { u = new URL(String(u), g.document ? g.document.baseURI : g.location.href); u.hash = ""; u = u.href; } catch (e) { u = ""; }
+            if (u.indexOf(s.scope) !== 0) return bad("URL must be within ServiceWorker scope");
+            sub.url = u;
+          }
+          subs.push(sub);
+        }
+      } catch (e) { return Promise.reject(e); }
+    }
+    if (host.swGone()) return never();
+    return op("cookies", { id: s.id, type: what, subs: subs });
+  }
+  def(CM, "getSubscriptions", function getSubscriptions() { return cookieOp(this, "list").then(function (r) { return r[0]; }); });
+  def(CM, "subscribe", function subscribe(subscriptions) { return cookieOp(this, "subscribe", arguments).then(function () {}); });
+  def(CM, "unsubscribe", function unsubscribe(subscriptions) { return cookieOp(this, "unsubscribe", arguments).then(function () {}); });
+
   // news: what's happened to registrations and workers (every realm).
   var news = {
     state: function (d) {
@@ -395,6 +434,7 @@
     expose(g, ServiceWorker);
     expose(g, ServiceWorkerRegistration);
     expose(g, NavigationPreloadManager);
+    expose(g, CookieStoreManager);
   }
   if (kind !== "service") return;
 
@@ -407,6 +447,7 @@
     expose(g, CacheStorage);
     expose(g, Cache);
     expose(g, NavigationPreloadManager);
+    expose(g, CookieStoreManager);
 
     // Navigation preload's responses, by navigation (as they come, or what
     // waits for them).
@@ -599,7 +640,19 @@
       get source() { return this[$$m].source; }
       get ports() { return this[$$m].ports; }
     }
-    [ExtendableEvent, InstallEvent, FetchEvent, ExtendableMessageEvent].forEach(function (C) {
+    var $$c = priv("cookies");
+    class ExtendableCookieChangeEvent extends ExtendableEvent {
+      constructor(type, init) {
+        if (!arguments.length) throw new TypeError("Failed to construct 'ExtendableCookieChangeEvent': 1 argument required, but only 0 present.");
+        super(type, init);
+        try {
+          this[$$c] = { changed: host.cookieItems(init && init.changed, "ExtendableCookieChangeEventInit", "changed"), deleted: host.cookieItems(init && init.deleted, "ExtendableCookieChangeEventInit", "deleted") };
+        } catch (e) { throw e instanceof TypeError && e.message.indexOf("Failed to read") === 0 ? new TypeError("Failed to construct 'ExtendableCookieChangeEvent': " + e.message) : e; }
+      }
+      get changed() { return this[$$c].changed; }
+      get deleted() { return this[$$c].deleted; }
+    }
+    [ExtendableEvent, InstallEvent, FetchEvent, ExtendableMessageEvent, ExtendableCookieChangeEvent].forEach(function (C) {
       Object.defineProperty(C.prototype, Symbol.toStringTag, { value: C.name, configurable: true });
       expose(g, C);
     });
@@ -673,6 +726,7 @@
     });
     def(P, "skipWaiting", function skipWaiting() { return op("skipWaiting").then(function () {}); });
     ["install", "activate", "fetch"].forEach(function (t) { onattr(P, t); });
+    onattr(g, "cookiechange");
     if (!Object.getOwnPropertyDescriptor(P, "onmessage")) onattr(P, "message");
     if (!Object.getOwnPropertyDescriptor(P, "onmessageerror")) onattr(P, "messageerror");
 
@@ -681,7 +735,7 @@
     function dispatch(ev, done) {
       var x = ev[$$x];
       x.dispatching = true;
-      try { g.dispatchEvent(ev); } finally { x.dispatching = false; }
+      try { host.fireTrusted(g, ev); } finally { x.dispatching = false; }
       (function settle() {
         if (x.pending === 0) { done(x.failed); return; }
         Promise.all(x.all.slice()).then(function () { Promise.resolve().then(settle); });
@@ -690,6 +744,9 @@
     function finish(id, ok) { host.swOp("done", str({ id: id, ok: ok }), null, function () {}); }
     events.install = function (d) { dispatch(new InstallEvent("install"), function (failed) { finish(d.id, !failed); }); };
     events.activate = function (d) { dispatch(new ExtendableEvent("activate"), function (failed) { finish(d.id, !failed); }); };
+    events.cookiechange = function (d) {
+      dispatch(new ExtendableCookieChangeEvent("cookiechange", { changed: d.changed, deleted: d.deleted }), function (failed) { finish(d.id, !failed); });
+    };
     events.message = function (d, body, data, ports) {
       var ev = new ExtendableMessageEvent("message", { data: data, origin: d.origin, source: d.source ? client(d.source) : null, ports: ports || [] });
       dispatch(ev, function () { finish(d.id, true); });
@@ -709,7 +766,7 @@
       }
       var x = ev[$$x];
       x.dispatching = true;
-      try { g.dispatchEvent(ev); } finally { x.dispatching = false; }
+      try { host.fireTrusted(g, ev); } finally { x.dispatching = false; }
       if (!f.responded) {
         if (ev.defaultPrevented) { fail("the fetch event's default was prevented"); return; }
         f.done.res(undefined);

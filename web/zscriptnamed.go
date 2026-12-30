@@ -48,6 +48,11 @@ func formNamed(n *dom.Node, name string) []*dom.Node {
 	}
 	if len(out) == 0 {
 		out = descendants(n, func(x *dom.Node) bool { return x.Is(atom.Img) && is(x) })
+		for _, x := range n.FormOwns() { // (the parser's doing)
+			if x.Is(atom.Img) && is(x) {
+				out = append(out, x)
+			}
+		}
 	}
 	return out
 }

@@ -353,7 +353,7 @@ func effectIn(effect, allowed string) bool {
 // takesDrop says whether n takes what's dragged if the page says nothing.
 func (z *Zero) takesDrop(n *dom.Node, w *dragged) bool {
 	if isFileInput(n) {
-		return len(w.files)+len(w.types) > 0 && w.of == nil && !n.HasAttr("disabled") && (len(w.types) == 1 || n.HasAttr("multiple") && !n.HasAttr("webkitdirectory"))
+		return len(w.files)+len(w.types) > 0 && w.of == nil && !dom.Disabled(n) && (len(w.types) == 1 || n.HasAttr("multiple") && !n.HasAttr("webkitdirectory"))
 	}
 	if len(w.types) == 0 && !w.hasText() {
 		return false
@@ -364,7 +364,7 @@ func (z *Zero) takesDrop(n *dom.Node, w *dragged) bool {
 // textDropField says whether n is a field that's typed in, and can be now.
 func textDropField(n *dom.Node) bool {
 	return n != nil && n.Namespace == "" && (n.Is(atom.Textarea) || n.Is(atom.Input) && textual(n.Attr("type"))) &&
-		!n.HasAttr("disabled") && !n.HasAttr("readonly")
+		!dom.Disabled(n) && !n.HasAttr("readonly")
 }
 
 // dropDefault does what dropping w on n does by itself.

@@ -3,7 +3,11 @@ package web
 import (
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf16"
+	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 )
@@ -60,18 +64,37 @@ func wholeText(n *dom.Node) string {
 	return s
 }
 
-// validPI says target and data make a processing instruction:
-// target's an XML name and data hasn't ?> in it.
-func validPI(target, data string) bool {
-	if !validElementName(target) || len(target) == 0 {
-		return false
+// badPI says why target and data make no processing instruction ("":
+// they do): target's no XML name, or data has ?> in it.
+func badPI(target, data string) string {
+	if !xmlName(target) {
+		return "The target provided ('" + target + "') is not a valid name."
 	}
-	for i := 0; i+1 < len(data); i++ {
-		if data[i] == '?' && data[i+1] == '>' {
+	if strings.Contains(data, "?>") {
+		return "The data provided ('" + data + "') contains '?>'."
+	}
+	return ""
+}
+
+// xmlName says whether s is a name by XML 1.0's rules as they first were,
+// by letters' categories, which are the ones Chrome goes by here.
+func xmlName(s string) bool {
+	compat := func(c rune) bool { // (rules c and d: compatibility characters)
+		return c >= 0xF900 && c < 0xFFFE || c >= 0x80 && norm.NFKD.String(string(c)) != norm.NFD.String(string(c))
+	}
+	for i, c := range s {
+		switch {
+		case c == utf8.RuneError:
+			return false
+		case c == ':' || c == '_' || c >= 0x2BB && c <= 0x2C1 || c == 0x559 || c == 0x6E5 || c == 0x6E6:
+		case unicode.In(c, unicode.Ll, unicode.Lu, unicode.Lo, unicode.Lt, unicode.Nl) && !compat(c):
+		case i > 0 && (c == '-' || c == '.' || c == 0xB7 || c == 0x387):
+		case i > 0 && unicode.In(c, unicode.Mn, unicode.Mc, unicode.Me, unicode.Lm, unicode.Nd) && !compat(c):
+		default:
 			return false
 		}
 	}
-	return true
+	return s != ""
 }
 
 // preInsert is the DOM's "ensure pre-insertion validity" of putting

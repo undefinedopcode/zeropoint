@@ -36,6 +36,7 @@ type jsEvent struct {
 	init                 map[string]any   // its other fields: clientX, key, detail…
 	coalesced            []map[string]any // a pointermove's moves (getCoalescedEvents), or
 	coalescedEvs         []*jsEvent       // as events, once asked for
+	hide                 bool             // its listener's in a shadow tree: window.event isn't it
 	uninit               bool             // createEvent's, not initialized yet
 	kind                 string           // its interface: Event, MouseEvent…
 	obj                  *js.Object
@@ -199,6 +200,16 @@ func (e *scriptEnv) fire(target any, ev *jsEvent) bool {
 		e.smilHeard(n, ev.typ)
 	}
 	obj := e.eventObj(ev)
+	// (what was in a shadow tree when it set out, wherever listeners put it)
+	var shaded map[any]bool
+	for _, p := range path {
+		if n, ok := p.(*dom.Node); ok && n.RootOf().IsShadowRoot() {
+			if shaded == nil {
+				shaded = map[any]bool{}
+			}
+			shaded[p] = true
+		}
+	}
 	at := func(i int, capture bool) {
 		t := path[i]
 		switch {
@@ -211,6 +222,7 @@ func (e *scriptEnv) fire(target any, ev *jsEvent) bool {
 		default:
 			ev.phase = 3
 		}
+		ev.hide = shaded[t]
 		e.invoke(t, ev, obj, capture)
 		if !ev.stopNow {
 			e.invokeGuests(t, ev, capture)
@@ -388,12 +400,15 @@ func (e *scriptEnv) invoke(t any, ev *jsEvent, obj *js.Object, capture bool) {
 	}
 	// (window.event, while each runs: not what's in a shadow tree)
 	cur := obj.Value()
-	if n, ok := t.(*dom.Node); ok && n.RootOf().IsShadowRoot() {
+	if ev.hide {
 		cur = js.Undefined
 	}
 	call := func(fn js.Value, args ...js.Value) js.Value {
 		// (in its own window: that one's window.event, and errors)
 		x := e.ownerOf(fn)
+		if n, ok := t.(*dom.Node); ok && n.Type == dom.ElementNode && e.windowGone(n) {
+			return js.Undefined
+		}
 		x.calls++
 		prev := x.curEvent
 		x.curEvent = cur
@@ -501,6 +516,22 @@ func (e *scriptEnv) deaf(ev *jsEvent, fn js.Value) bool {
 		}
 	}
 	return false
+}
+
+// windowGone says whether n is in a document whose window is gone: a
+// removed iframe's. (Not one that never had a window.)
+func (e *scriptEnv) windowGone(n *dom.Node) bool {
+	d := n.Doc()
+	if d == nil || d.Gone {
+		return d != nil
+	}
+	z := e.z
+	if d != e.d.dom {
+		if o := e.docOwner(d); o != nil {
+			z = o.z
+		}
+	}
+	return z.host != nil && !z.host.el.Connected()
 }
 
 // ownerOf is the runtime of the window fn was made in: e's, if that's not
@@ -1075,10 +1106,13 @@ func (e *scriptEnv) setupEvents(target *js.Object) {
 		if ok && x.typ == "click" && (x.kind == "MouseEvent" || x.kind == "PointerEvent") && n.Type == dom.ElementNode && (x.bubbles || activates(n)) {
 			// (a script's own click does what a click does)
 			if o := e.winOf(n); o != nil && !o.gone() {
-				on := activated(n)
-				ok, done := o.z.clickThen(n, func() bool { return e.fire(t, x) })
-				if ok && !done && on != nil {
-					o.z.activate(on)
+				on := pathOf(n)
+				if !x.bubbles {
+					on = on.alone()
+				}
+				ok, done := o.z.clickThen(on, func() bool { return e.fire(t, x) })
+				if ok && !done {
+					o.z.activate(on, false, nil)
 				}
 				return vm.ToValue(ok)
 			}

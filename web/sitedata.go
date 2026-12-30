@@ -144,14 +144,7 @@ func ClearSiteData(dir string, jar *CookieJar, site string) error {
 }
 
 func (j *CookieJar) clearSite(site string) {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	for k, c := range j.cookies {
-		if site == "" || slices.Contains(c.sites(), site) {
-			delete(j.cookies, k)
-		}
-	}
-	j.saveSoon()
+	j.forget(func(_ string, c *jarCookie) bool { return site == "" || slices.Contains(c.sites(), site) })
 }
 
 // sites are the site c is of, and the one it's under if it's

@@ -428,8 +428,12 @@ func (e *scriptEnv) insert(n, c, ref *dom.Node) {
 		added = children(c)
 	}
 	n.InsertBefore(c, ref)
-	for _, a := range added {
+	for i, a := range added {
+		if i+1 < len(added) {
+			e.comingIn = added[i+1:]
+		}
 		e.inserted(a)
+		e.comingIn = nil
 	}
 	e.scriptGiven(n)
 }
@@ -520,7 +524,7 @@ func nodeName(n *dom.Node) string {
 		return "#text"
 	case dom.CommentNode:
 		return "#comment"
-	case dom.ProcessingInstructionNode:
+	case dom.ProcessingInstructionNode, dom.AttributeNode:
 		return n.Tag
 	case dom.DocumentNode:
 		return "#document"
@@ -534,6 +538,8 @@ func nodeName(n *dom.Node) string {
 
 func nodeType(n *dom.Node) int {
 	switch n.Type {
+	case dom.AttributeNode:
+		return 2
 	case dom.ElementNode:
 		return 1
 	case dom.TextNode:
@@ -587,6 +593,14 @@ func camel(s string) string {
 
 // ctor makes an interface's prototype (inheriting parent's) and a global
 // constructor for it that scripts can't call (but instanceof works with).
+// orNothing is an optional string argument, "" when it isn't given.
+func orNothing(v js.Value) string {
+	if v.IsUndefined() {
+		return ""
+	}
+	return v.String()
+}
+
 func (e *scriptEnv) ctor(name string, parent *js.Object) *js.Object {
 	vm := e.vm
 	var p *js.Object
@@ -600,9 +614,9 @@ func (e *scriptEnv) ctor(name string, parent *js.Object) *js.Object {
 	f = ctorFunc(vm, func(c js.Call) *js.Object {
 		switch name {
 		case "Text":
-			return e.wrap(e.d.dom.NewText(c.Arg(0).String())).Object()
+			return e.wrap(e.d.dom.NewText(orNothing(c.Arg(0)))).Object()
 		case "Comment":
-			return e.wrap(e.d.dom.NewComment(c.Arg(0).String())).Object()
+			return e.wrap(e.d.dom.NewComment(orNothing(c.Arg(0)))).Object()
 		case "DocumentFragment":
 			return e.wrap(e.d.dom.NewFragment()).Object()
 		case "Document":
@@ -833,6 +847,7 @@ func (e *scriptEnv) finishInterfaces(builtins js.Value) {
 	e.hostBuiltin("geometry clones", scriptGeometryClones)
 	e.setupClipboard()
 	e.builtin("typedom", scriptTypedOM)
+	e.setupCookieStore()
 	e.vm.MarkBuiltin("webapis")
 	e.hostBuiltin("webapis", scriptWebAPIs)
 	if e.worker == nil {
@@ -882,14 +897,26 @@ func (e *scriptEnv) ownLocation(o *js.Object) {
 func (e *scriptEnv) setupNode(node, chars *js.Object) {
 	e.acc(node, "nodeType", func(n *dom.Node) any { return nodeType(n) }, nil)
 	e.acc(node, "nodeName", func(n *dom.Node) any { return nodeName(n) }, nil)
+	orEmpty := func(v js.Value) js.Value { // (null and undefined are "")
+		if v.IsNull() || v.IsUndefined() {
+			return js.Str("")
+		}
+		return v
+	}
 	e.acc(node, "nodeValue", func(n *dom.Node) any {
-		if n.IsCharacterData() {
+		switch {
+		case n.IsCharacterData():
 			return n.Data
+		case n.Type == dom.AttributeNode:
+			return e.attrStateOf(n).get()
 		}
 		return nil
 	}, func(n *dom.Node, v js.Value) {
-		if n.IsCharacterData() {
-			n.SetData(v.String())
+		switch {
+		case n.IsCharacterData():
+			n.SetData(orEmpty(v).String())
+		case n.Type == dom.AttributeNode:
+			e.setAttrValue(e.attrStateOf(n), orEmpty(v), "nodeValue")
 		}
 	})
 	e.acc(node, "parentNode", func(n *dom.Node) any { return n.Parent }, nil)
@@ -908,15 +935,22 @@ func (e *scriptEnv) setupNode(node, chars *js.Object) {
 		if n.Type == dom.DocumentNode {
 			return nil
 		}
-		return e.docOf(n).Root
+		return e.docOf(e.inTree(n)).Root
 	}, nil)
-	e.acc(node, "isConnected", func(n *dom.Node) any { return e.connected(n) }, nil)
+	e.acc(node, "isConnected", func(n *dom.Node) any { return n.Type != dom.AttributeNode && e.connected(n) }, nil)
 	e.acc(node, "textContent", func(n *dom.Node) any {
-		if n.Type == dom.DocumentNode {
+		switch n.Type {
+		case dom.DocumentNode, dom.DoctypeNode:
 			return nil
+		case dom.AttributeNode:
+			return e.attrStateOf(n).get()
 		}
 		return n.TextContent()
 	}, func(n *dom.Node, v js.Value) {
+		if n.Type == dom.AttributeNode {
+			e.setAttrValue(e.attrStateOf(n), orEmpty(v), "textContent")
+			return
+		}
 		if n.Type == dom.DocumentNode || n.Type == dom.DoctypeNode {
 			return // (their textContent is null; setting it does nothing)
 		}
@@ -927,7 +961,7 @@ func (e *scriptEnv) setupNode(node, chars *js.Object) {
 		setText(n, s)
 		e.scriptGiven(n)
 	})
-	e.acc(node, "baseURI", func(n *dom.Node) any { return e.resolveFor(n, "") }, nil)
+	e.acc(node, "baseURI", func(n *dom.Node) any { return e.resolveFor(e.inTree(n), "") }, nil)
 	e.method(node, "hasChildNodes", func(n *dom.Node, _ js.Call) any { return n.FirstChild != nil })
 	e.method(node, "appendChild", func(n *dom.Node, c js.Call) any {
 		k := e.argNode(c, 0)
@@ -941,6 +975,9 @@ func (e *scriptEnv) setupNode(node, chars *js.Object) {
 	})
 	e.method(node, "removeChild", func(n *dom.Node, c js.Call) any {
 		k := e.argNode(c, 0)
+		if !n.IsParent() {
+			panic(e.domErr("NotFoundError", "This node type does not support this method."))
+		}
 		if k.Parent != n {
 			panic(e.domErr("NotFoundError", "The node to be removed is not a child of this node."))
 		}
@@ -959,11 +996,22 @@ func (e *scriptEnv) setupNode(node, chars *js.Object) {
 		if next == nw {
 			next = nw.Next
 		}
+		if nw.Parent == n { // (taken out first, a change of its own)
+			n.RemoveChild(nw)
+			e.mutOp++
+			if nw == old {
+				e.insert(n, nw, next)
+				return old
+			}
+		}
 		n.RemoveChild(old)
 		e.insert(n, nw, next)
 		return old
 	})
 	e.method(node, "cloneNode", func(n *dom.Node, c js.Call) any {
+		if n.Type == dom.AttributeNode {
+			return e.attrCopy(n, e.docOf(e.inTree(n)))
+		}
 		y := n.Clone(c.Arg(0).Truthy())
 		if y.Type == dom.DocumentNode {
 			madeBy(y, e.realmFor(n))
@@ -980,6 +1028,10 @@ func (e *scriptEnv) setupNode(node, chars *js.Object) {
 	e.method(node, "isSameNode", func(n *dom.Node, c js.Call) any { return n == e.nodeOf(c.Arg(0)) })
 	e.method(node, "isEqualNode", func(n *dom.Node, c js.Call) any {
 		o := e.nodeOf(c.Arg(0))
+		if o != nil && n.Type == dom.AttributeNode && o.Type == n.Type {
+			a, b := e.attrStateOf(n), e.attrStateOf(o)
+			return a.ns == b.ns && a.local() == b.local() && a.get() == b.get()
+		}
 		return o != nil && equalNodes(n, o)
 	})
 	// Namespace lookups ("" or null is the default namespace); an Attr's
@@ -1021,12 +1073,37 @@ func (e *scriptEnv) setupNode(node, chars *js.Object) {
 		}
 		return r
 	})
-	e.method(node, "normalize", func(n *dom.Node, _ js.Call) any { n.Normalize(); return js.Undefined })
+	e.method(node, "normalize", func(n *dom.Node, _ js.Call) any {
+		n.Normalize(func() { e.mutOp++ }) // (each change a record of its own)
+		return js.Undefined
+	})
 	e.method(node, "compareDocumentPosition", func(n *dom.Node, c js.Call) any {
 		o := e.argNode(c, 0)
-		switch {
-		case o == n:
+		if o == n {
 			return 0
+		}
+		// (an attribute is in its element, before what else is)
+		if p, q := e.attrOwner(n), e.attrOwner(o); p != nil || q != nil {
+			switch {
+			case p != nil && p == q:
+				if e.attrStateOf(n).index() < e.attrStateOf(o).index() {
+					return 32 | 4
+				}
+				return 32 | 2
+			case p != nil && p.Contains(e.inTree(o)):
+				if p == o {
+					return 10
+				}
+				return 4
+			case q != nil && q.Contains(e.inTree(n)):
+				if q == n {
+					return 20
+				}
+				return 2
+			}
+			n, o = e.inTree(n), e.inTree(o)
+		}
+		switch {
 		case n.Contains(o):
 			return 20 // contained by, following
 		case o.Contains(n):
@@ -1054,7 +1131,12 @@ func (e *scriptEnv) setupNode(node, chars *js.Object) {
 		return 2
 	})
 	// CharacterData.
-	e.acc(chars, "data", func(n *dom.Node) any { return n.Data }, func(n *dom.Node, v js.Value) { n.SetData(v.String()) })
+	e.acc(chars, "data", func(n *dom.Node) any { return n.Data }, func(n *dom.Node, v js.Value) {
+		if v.IsNull() {
+			v = js.Str("")
+		}
+		n.SetData(v.String())
+	})
 	e.acc(chars, "length", func(n *dom.Node) any { return charsLen(n) }, nil)
 	indexErr := func(n *dom.Node, off int64) any {
 		panic(e.domErr("IndexSizeError", "The offset "+strconv.FormatInt(off, 10)+" is greater than the node's length ("+strconv.Itoa(charsLen(n))+")."))

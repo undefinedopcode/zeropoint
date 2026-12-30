@@ -28,6 +28,59 @@ type attrKey struct {
 type attrState struct {
 	attrKey
 	value string
+	node  *dom.Node // it as a node, in the document it was made in
+}
+
+// attrStateOf is what the Attr that n (an AttributeNode) is says.
+func (e *scriptEnv) attrStateOf(n *dom.Node) *attrState {
+	if o, ok := e.wrapperOf(n); ok {
+		if a := attrOf(o.Value()); a != nil {
+			return a
+		}
+	}
+	return &attrState{node: n}
+}
+
+// attrOwner is the element whose attribute n (an AttributeNode) is, or nil.
+func (e *scriptEnv) attrOwner(n *dom.Node) *dom.Node {
+	if n.Type == dom.AttributeNode {
+		if a := e.attrStateOf(n); a.index() >= 0 {
+			return a.n
+		}
+	}
+	return nil
+}
+
+// inTree is n, or for an Attr the element it's on, if any.
+func (e *scriptEnv) inTree(n *dom.Node) *dom.Node {
+	if el := e.attrOwner(n); el != nil {
+		return el
+	}
+	return n
+}
+
+// newAttr is a new Attr with a's name, on a's element, in d.
+func (e *scriptEnv) newAttr(d *dom.Document, a *attrState) *js.Object {
+	o := e.vm.NewObjectWithProto(e.protos["Attr"])
+	a.node = d.NewAttribute(a.name)
+	o.SetSlot(attrSym, a)
+	e.bindNode(o, a.node)
+	e.setWrapper(a.node, o)
+	return o
+}
+
+// lone takes a off its element, with what it was there.
+func (a *attrState) lone(value string) {
+	if d := a.n.Doc(); d != nil && a.node != nil {
+		a.node.Adopt(d)
+	}
+	a.value, a.n = value, nil
+}
+
+// attrCopy is a copy of the Attr n for d, on no element.
+func (e *scriptEnv) attrCopy(n *dom.Node, d *dom.Document) js.Value {
+	a := e.attrStateOf(n)
+	return e.newAttr(d, &attrState{attrKey: attrKey{ns: a.ns, name: a.name}, value: a.get()}).Value()
 }
 
 // index is the attribute's index in its element's, or -1.
@@ -64,17 +117,14 @@ func (e *scriptEnv) attrObj(n *dom.Node, i int) *js.Object {
 	if e.attrs == nil {
 		e.attrs = map[attrKey]*js.Object{}
 	}
-	o := e.vm.NewObjectWithProto(e.protos["Attr"])
-	o.SetSlot(attrSym, &attrState{attrKey: k})
+	o := e.newAttr(e.docOf(n), &attrState{attrKey: k})
 	e.attrs[k] = o
 	return o
 }
 
-// loneAttrObj is a new Attr of no element's (createAttribute's).
-func (e *scriptEnv) loneAttrObj(ns, name string) *js.Object {
-	o := e.vm.NewObjectWithProto(e.protos["Attr"])
-	o.SetSlot(attrSym, &attrState{attrKey: attrKey{ns: ns, name: name}})
-	return o
+// loneAttrObj is a new Attr of d's, of no element's (createAttribute's).
+func (e *scriptEnv) loneAttrObj(d *dom.Document, ns, name string) *js.Object {
+	return e.newAttr(d, &attrState{attrKey: attrKey{ns: ns, name: name}})
 }
 
 func attrOf(v js.Value) *attrState {
@@ -91,7 +141,7 @@ func (e *scriptEnv) removeAttr(n *dom.Node, i int) *js.Object {
 	o := e.attrObj(n, i)
 	a := attrOf(o.Value())
 	delete(e.attrs, a.attrKey)
-	a.value, a.n = n.Attrs[i].Value, nil
+	a.lone(n.Attrs[i].Value)
 	n.RemoveAttrAt(i)
 	return o
 }
@@ -102,7 +152,7 @@ func (e *scriptEnv) dropAttr(n *dom.Node, i int) {
 	k := attrKey{n: n, ns: n.Attrs[i].NS, name: n.Attrs[i].Name}
 	if o := e.attrs[k]; o != nil {
 		a := attrOf(o.Value())
-		a.value, a.n = n.Attrs[i].Value, nil
+		a.lone(n.Attrs[i].Value)
 		delete(e.attrs, k)
 	}
 	n.RemoveAttrAt(i)
@@ -127,9 +177,9 @@ func (e *scriptEnv) setupAttrs(node, el *js.Object) {
 		at.DefineAccessor(name, vm.ToValue(func(c js.Call) js.Value { return e.value(f(this(c))) }).Object(), s.Object(), js.Enumerable|js.Configurable)
 	}
 	value := func(a *attrState) any { return a.get() }
-	setValue := func(a *attrState, v js.Value) {
+	setValue := func(a *attrState, v js.Value, how string) {
 		if a.index() >= 0 {
-			s := e.trustAttr(a.n, a.ns, a.local(), v, "set the 'value' property on 'Attr'")
+			s := e.trustAttr(a.n, a.ns, a.local(), v, "set the '"+how+"' property on '"+map[bool]string{true: "Attr", false: "Node"}[how == "value"]+"'")
 			if i := a.index(); i >= 0 { // (the default policy may have taken it out)
 				a.n.SetAttrAt(i, s)
 			} else {
@@ -139,14 +189,7 @@ func (e *scriptEnv) setupAttrs(node, el *js.Object) {
 		}
 		a.value = v.String()
 	}
-	for _, k := range []string{"name", "nodeName"} {
-		get(k, func(a *attrState) any { return a.name }, nil)
-	}
-	get("localName", func(a *attrState) any { return a.local() }, nil)
-	for _, k := range []string{"value", "nodeValue", "textContent"} {
-		get(k, value, setValue)
-	}
-	get("nodeType", func(*attrState) any { return 2 }, nil)
+	e.setAttrValue = setValue
 	get("namespaceURI", func(a *attrState) any { return nsValue(a.ns) }, nil)
 	get("prefix", func(a *attrState) any {
 		if p := a.prefix(); p != "" {
@@ -154,6 +197,9 @@ func (e *scriptEnv) setupAttrs(node, el *js.Object) {
 		}
 		return nil
 	}, nil)
+	get("localName", func(a *attrState) any { return a.local() }, nil)
+	get("name", func(a *attrState) any { return a.name }, nil)
+	get("value", value, func(a *attrState, v js.Value) { setValue(a, v, "value") })
 	get("ownerElement", func(a *attrState) any {
 		if a.index() >= 0 {
 			return a.n
@@ -252,7 +298,7 @@ func (e *scriptEnv) setupAttrs(node, el *js.Object) {
 			o := e.attrObj(n, i)
 			oa := attrOf(o.Value())
 			delete(e.attrs, oa.attrKey)
-			oa.value, oa.n = n.Attrs[i].Value, nil
+			oa.lone(n.Attrs[i].Value)
 			old = o.Value()
 			n.Attrs[i].Name = a.name
 			n.SetAttrAt(i, v)

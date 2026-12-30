@@ -14,7 +14,6 @@ import (
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
-	"golang.org/x/net/html/atom"
 )
 
 // popState is a document's open popovers, in top layer order.
@@ -124,44 +123,6 @@ func (e *scriptEnv) topTo(pg *layout.Page) {
 			pg.TopLayer = append(pg.TopLayer, n)
 		}
 	}
-}
-
-// popoverInvoker is the button whose activation a click on n is, if it
-// has a popover target to act on: a <button> or an <input> button that
-// has popovertarget (or an element set as its target) and that doesn't
-// submit or reset a form.
-func (z *Zero) popoverInvoker(n *dom.Node) *dom.Node {
-	for x := element(n); x != nil && x.Type == dom.ElementNode; x = dom.FlatParentElement(x) {
-		if x.Namespace != "" {
-			continue
-		}
-		var typ string
-		if x.State&dom.PopoverOpen != 0 && !x.Is(atom.Button) {
-			return nil // (a click in a popover isn't on what that's in)
-		}
-		switch {
-		case x.Is(atom.Button):
-			typ = strings.ToLower(x.Attr("type"))
-			if typ != "reset" && typ != "button" {
-				typ = "submit"
-			}
-		case x.Is(atom.Input):
-			switch typ = strings.ToLower(x.Attr("type")); typ {
-			case "button", "submit", "reset", "image":
-			default:
-				return nil
-			}
-		default:
-			continue
-		}
-		if typ != "button" && z.form != nil {
-			if f := z.form.byNode[x]; f != nil && f.form != nil {
-				return nil // (it submits or resets its form)
-			}
-		}
-		return x
-	}
-	return nil
 }
 
 // popRemoved: n left the document; the popovers in it are hidden (no

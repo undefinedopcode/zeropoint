@@ -638,14 +638,11 @@ func willValidate(n *dom.Node) bool {
 	if n.Is(atom.Output) || n.Is(atom.Fieldset) || n.Is(atom.Object) {
 		return false
 	}
-	if n.HasAttr("disabled") || n.HasAttr("readonly") && !n.Is(atom.Select) {
+	if dom.Disabled(n) || n.HasAttr("readonly") && !n.Is(atom.Select) {
 		return false
 	}
 	for p := n.Parent; p != nil; p = p.Parent {
 		if p.Is(atom.Datalist) {
-			return false
-		}
-		if p.Is(atom.Fieldset) && p.HasAttr("disabled") {
 			return false
 		}
 	}

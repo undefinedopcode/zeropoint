@@ -6,7 +6,6 @@ import (
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 	"github.com/undefinedopcode/zeropoint/web/internal/wurl"
-	"html"
 	"math"
 	"net/url"
 	"reflect"
@@ -1117,11 +1116,13 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 	impl.SetOperation("createHTMLDocument", 0, func(c js.Call) js.Value {
 		// (Argument: a missing one is undefined, not nil)
 		title := c.Arg(0)
-		src := "<!doctype html><html><head></head><body></body></html>"
+		root := parse("<!doctype html><html><head></head><body></body></html>", "text/html")
 		if !title.IsUndefined() {
-			src = "<!doctype html><html><head><title>" + html.EscapeString(title.String()) + "</title></head><body></body></html>"
+			d := of(root)
+			t := d.NewElement("title")
+			t.AppendChild(d.NewText(title.String()))
+			d.DocumentElement().FirstChild.AppendChild(t)
 		}
-		root := parse(src, "text/html")
 		of(root).URL = "about:blank"
 		return vm.ToValue(e.wrap(madeBy(root, e.thisEnv(c))))
 	})
@@ -1203,7 +1204,8 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		ns := dom.NSHTML
 		if !d.IsXML {
 			name = asciiLower(name)
-		} else if d.ContentType != "application/xhtml+xml" {
+		}
+		if d.ContentType != "application/xhtml+xml" && (d.IsXML || xmlType(d.ContentType)) {
 			ns = ""
 		}
 		return e.createElement(d, ns, "", name, is, reg)
@@ -1230,10 +1232,10 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		return t
 	})
 	// createAttributeNS(ns, qualifiedName): an Attr of that name.
-	e.method(doc, "createAttributeNS", func(_ *dom.Node, c js.Call) any {
+	e.method(doc, "createAttributeNS", func(n *dom.Node, c js.Call) any {
 		q := c.Arg(1).String()
 		ns, _, _ := e.validateNS("'createAttributeNS' on 'Document'", nsArg(c.Arg(0)), q, true)
-		return e.loneAttrObj(ns, q)
+		return e.loneAttrObj(of(n), ns, q)
 	})
 	e.method(doc, "createAttribute", func(n *dom.Node, c js.Call) any {
 		name := c.Arg(0).String()
@@ -1243,12 +1245,12 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		if !of(n).IsXML {
 			name = asciiLower(name)
 		}
-		return e.loneAttrObj("", name)
+		return e.loneAttrObj(of(n), "", name)
 	})
 	e.method(doc, "createProcessingInstruction", func(n *dom.Node, c js.Call) any {
 		target, data := c.Arg(0).String(), c.Arg(1).String()
-		if !validPI(target, data) {
-			panic(e.domErr("InvalidCharacterError", "Failed to execute 'createProcessingInstruction' on 'Document': The target or data provided is invalid."))
+		if why := badPI(target, data); why != "" {
+			panic(e.domErr("InvalidCharacterError", "Failed to execute 'createProcessingInstruction' on 'Document': "+why))
 		}
 		return of(n).NewProcessingInstruction(target, data)
 	})
@@ -1258,6 +1260,14 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		if kind == "" {
 			panic(e.domErr("NotSupportedError", "The provided event type ('"+c.Arg(0).String()+"') is invalid."))
 		}
+		if f := e.deviceEvents[kind]; f != nil {
+			o, err := e.vm.Construct(f.Value(), js.Str(""))
+			if err != nil {
+				panic(err)
+			}
+			eventOf(o.Value()).uninit = true
+			return o
+		}
 		x := &jsEvent{kind: kind, uninit: true}
 		return e.eventObj(x)
 	})
@@ -1265,6 +1275,9 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		x := e.argNode(c, 0)
 		if x.Type == dom.DocumentNode {
 			panic(e.domErr("NotSupportedError", "The node provided is a document, which may not be imported."))
+		}
+		if x.Type == dom.AttributeNode {
+			return e.attrCopy(x, of(n))
 		}
 		if x.IsShadowRoot() {
 			panic(e.domErr("NotSupportedError", "The node provided is a shadow root, which may not be imported."))
@@ -1290,6 +1303,9 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		x := e.argNode(c, 0)
 		if x.Type == dom.DocumentNode {
 			panic(e.domErr("NotSupportedError", "Failed to execute 'adoptNode' on 'Document': The node provided is of type '#document', which may not be adopted."))
+		}
+		if el := e.attrOwner(x); el != nil { // (off its element)
+			e.removeAttr(el, e.attrStateOf(x).index())
 		}
 		x.Adopt(of(n))
 		return x
@@ -2569,7 +2585,15 @@ var oldEvents = func() map[string]string {
 
 // eventKind is the interface document.createEvent makes for name ("":
 // none).
-func (e *scriptEnv) eventKind(name string) string { return oldEvents[dom.LowerASCII(name)] }
+func (e *scriptEnv) eventKind(name string) string {
+	name = dom.LowerASCII(name)
+	for k := range e.deviceEvents {
+		if dom.LowerASCII(k) == name {
+			return k
+		}
+	}
+	return oldEvents[name]
+}
 
 // parseOr is s as a URL, or u if it isn't one.
 func parseOr(s string, u *url.URL) *url.URL {

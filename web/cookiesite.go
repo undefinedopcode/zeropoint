@@ -171,7 +171,7 @@ func cacheKey(r *Request) string {
 }
 
 // requestJar is the jar as a request sees it, hop by hop through its
-// redirects (an http.CookieJar for the client that sends it).
+// redirects (cookieTransport sends by it).
 type requestJar struct {
 	j *CookieJar
 	// frames: for a page's request, that page and the frames it's in
@@ -237,14 +237,6 @@ func (rj *requestJar) context(u *url.URL) cookieContext {
 	return cx
 }
 
-func (rj *requestJar) Cookies(u *url.URL) []*http.Cookie {
-	return rj.j.cookiesFor(u, rj.context(u))
-}
-
-func (rj *requestJar) SetCookies(u *url.URL, cookies []*http.Cookie) {
-	rj.j.setCookies(u, cookies, rj.context(u))
-}
-
 func safeMethod(m string) bool {
 	switch m {
 	case "", http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace:
@@ -268,10 +260,15 @@ func sameSiteOf(m http.SameSite) string {
 
 // prefixOK says c keeps its name's prefix's promise (any case):
 // __Secure- ones are Secure; __Host- ones are Secure, host-only (they
-// gave no Domain) and for the whole site (Path=/).
+// gave no Domain) and for the whole site (Path=/); __Http- and
+// __Host-Http- ones are HttpOnly besides.
 func prefixOK(c *jarCookie, domainAttr string) bool {
 	n := strings.ToLower(c.Name)
 	switch {
+	case strings.HasPrefix(n, "__http-"):
+		return c.Secure && c.HTTPOnly
+	case strings.HasPrefix(n, "__host-http-"):
+		return c.Secure && c.HTTPOnly && domainAttr == "" && c.Path == "/"
 	case strings.HasPrefix(n, "__secure-"):
 		return c.Secure
 	case strings.HasPrefix(n, "__host-"):

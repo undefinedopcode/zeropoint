@@ -22,155 +22,168 @@
   function need(n, got, what) { if (got < n) throw new TypeError("Failed to " + what + ": " + n + " argument" + (n > 1 ? "s" : "") + " required, but only " + got + " present."); }
 
   // -------------------------------------------------------- Cookie Store --
-  // Cookies by way of document.cookie: what a cookie's attributes are is
-  // known of those set by the page (others' are taken to be the usual).
-  var D = g.Document && g.Document.prototype, cd = null;
-  for (var p = g.document; p && !cd; p = Object.getPrototypeOf(p)) cd = Object.getOwnPropertyDescriptor(p, "cookie");
-  if (g.isSecureContext && D && cd && cd.get && cd.set) (function () {
-    var jar = function () { return cd.get.call(g.document); }, attrs = new Map(), store;
-    function all() {
-      var t = jar();
-      return t ? t.split("; ").map(function (c) { var i = c.indexOf("="); return i < 0 ? ["", c] : [c.slice(0, i), c.slice(i + 1)]; }) : [];
-    }
-    function item(c) {
-      var a = attrs.get(c[0]) || {};
-      return { domain: a.domain || null, expires: a.expires === undefined ? null : a.expires, name: c[0], partitioned: !!a.partitioned,
-        path: a.path || "/", sameSite: a.sameSite || "lax", secure: !!a.secure, value: c[1] };
-    }
-    // noted runs f, which may change the cookies, telling who listens.
-    function noted(f, touched, soon) {
-      var was = new Map(all());
-      f();
-      var now = new Map(all()), changed = [], deleted = [];
-      now.forEach(function (v, k) { if (was.get(k) !== v || touched === k) changed.push(item([k, v])); });
-      was.forEach(function (v, k) {
-        if (now.has(k)) return;
-        var d = item([k, v]);
-        delete d.value;
-        delete d.expires;
-        deleted.push(d);
-        attrs.delete(k);
-      });
-      if (!changed.length && !deleted.length) return;
-      var tell = function () { store.dispatchEvent(new CookieChangeEvent("change", { changed: changed, deleted: deleted })); };
-      if (soon) Promise.resolve().then(tell); else g.setTimeout(tell, 0);
-    }
-    // remember notes the attributes of a cookie set by its text.
-    function remember(text) {
-      var parts = String(text).split(";"), nv = parts[0], i = nv.indexOf("="), a = {};
-      parts.slice(1).forEach(function (s) {
-        var j = s.indexOf("="), k = (j < 0 ? s : s.slice(0, j)).trim().toLowerCase(), v = j < 0 ? "" : s.slice(j + 1).trim();
-        if (k === "domain") a.domain = v.replace(/^\./, "").toLowerCase() || null;
-        else if (k === "path" && v[0] === "/") a.path = v;
-        else if (k === "secure") a.secure = true;
-        else if (k === "partitioned") a.partitioned = true;
-        else if (k === "samesite" && /^(strict|lax|none)$/i.test(v)) a.sameSite = v.toLowerCase();
-        else if (k === "max-age" && /^-?\d+$/.test(v)) a.expires = Date.now() + v * 1000;
-        else if (k === "expires" && a.expires === undefined && Date.parse(v) === Date.parse(v)) a.expires = Date.parse(v);
-      });
-      return function () { attrs.set((i < 0 ? "" : nv.slice(0, i)).trim(), a); };
-    }
-    Object.defineProperty(D, "cookie", { configurable: true, enumerable: true,
-      get: { "get cookie": function () { return cd.get.call(this); } }["get cookie"],
-      set: { "set cookie": function (v) {
-        if (this !== g.document) { cd.set.call(this, v); return; }
-        var note = remember(v);
-        noted(function () { cd.set.call(g.document, v); note(); });
-      } }["set cookie"] });
-    if (Object.prototype.hasOwnProperty.call(g.document, "cookie")) delete g.document.cookie;
-
-    class CookieChangeEvent extends g.Event {
-      constructor(type, init) {
-        need(1, arguments.length, "construct 'CookieChangeEvent'");
-        super(type, init);
-        priv.set(this, { changed: Object.freeze(Array.from(init && init.changed || [])), deleted: Object.freeze(Array.from(init && init.deleted || [])) });
-      }
-      get changed() { return st(this, CookieChangeEvent).changed; }
-      get deleted() { return st(this, CookieChangeEvent).deleted; }
-    }
-    shown(CookieChangeEvent, ["changed", "deleted"]);
-
+  // (cookiestore.go: the jar's cookies, and news of changes to them.)
+  var D = g.Document && g.Document.prototype;
+  // A dictionary's member, as its type has it.
+  function member(o, dict, name, to) {
+    var v = o[name];
+    return v === undefined ? undefined : to(v, dict, name);
+  }
+  function badMember(dict, name, why) { return new TypeError("Failed to read the '" + name + "' property from '" + dict + "': " + why); }
+  function usv(v) { return String(v).toWellFormed(); }
+  function dbl(v, dict, name) {
+    v = +v;
+    if (v !== v || v === Infinity || v === -Infinity) throw badMember(dict, name, "The provided double value is non-finite.");
+    return v;
+  }
+  function site(v, dict, name) {
+    v = String(v);
+    if (v !== "strict" && v !== "lax" && v !== "none") throw badMember(dict, name, "The provided value '" + v + "' is not a valid enum value of type CookieSameSite.");
+    return v;
+  }
+  function longlong(v) { v = Math.trunc(+v); return v === v && v !== Infinity && v !== -Infinity ? Number(BigInt.asIntN(64, BigInt(v))) : 0; }
+  function isDict(v) { return v === undefined || v === null || typeof v === "object" || typeof v === "function"; }
+  // cookieItems is a list of CookieListItems of v, an event's member.
+  engine.cookieItems = function (v, dict, name) {
+    if (v === undefined) return Object.freeze([]);
+    if (v === null || typeof v !== "object" || typeof v[Symbol.iterator] !== "function") throw badMember(dict, name, "The provided value cannot be converted to a sequence.");
+    return Object.freeze(Array.from(v).map(function (x) {
+      if (!isDict(x)) throw badMember(dict, name, "The provided value is not of type 'CookieListItem'.");
+      var out = {}, how = { domain: function (d) { return d === null ? null : usv(d); }, expires: function (d, a, b) { return d === null ? null : dbl(d, a, b); }, name: usv, partitioned: Boolean, path: usv, sameSite: site, secure: Boolean, value: usv };
+      if (x) Object.keys(how).forEach(function (k) { var m = member(x, "CookieListItem", k, how[k]); if (m !== undefined) out[k] = m; });
+      return out;
+    }));
+  };
+  if (g.isSecureContext && engine.cookieStoreOK) (function () {
+    var store, watching = false, worker = engine.cookieWorker;
+    function CookieInitError(op, e) { return e instanceof TypeError && e.message.indexOf("Failed to read") === 0 ? fail(op, e.message) : e; }
     function fail(op, msg) { return new TypeError("Failed to execute '" + op + "' on 'CookieStore': " + msg); }
+    function denied(op) {
+      if (g.origin === "null") throw new g.DOMException("Failed to execute '" + op + "' on 'CookieStore': Access to the CookieStore API is denied in this context.", "SecurityError");
+    }
+    function trim(s) { return s.replace(/^[\t ]+|[\t ]+$/g, ""); }
     // wanted is the name asked for by get's and getAll's argument
     // (undefined: any).
     function wanted(op, args) {
-      var a = args[0], name;
-      if (args.length && (a === null || typeof a !== "object")) return String(a);
-      if (a && a.name !== undefined) name = String(a.name);
-      if (a && a.url !== undefined) {
-        var u;
-        try { u = new URL(String(a.url), g.document.baseURI); } catch (e) { throw fail(op, "Invalid URL"); }
-        u.hash = "";
-        if (u.href !== g.location.href.split("#")[0]) throw fail(op, "URL must match the document URL");
+      var a = args[0], name, u;
+      if (args.length && !isDict(a)) return usv(a);
+      if (a) {
+        name = member(a, "CookieStoreGetOptions", "name", usv);
+        u = member(a, "CookieStoreGetOptions", "url", usv);
+      }
+      if (u !== undefined) {
+        try { u = new URL(u, worker ? g.location.href : g.document.baseURI); } catch (e) { u = null; }
+        if (worker) {
+          if (!u || u.href.indexOf(g.location.href) !== 0) throw fail(op, "URL must be within Service Worker scope");
+        } else {
+          if (u) u.hash = "";
+          if (!u || u.href !== g.location.href.split("#")[0]) throw fail(op, "URL must match the document URL");
+        }
       } else if (op === "get" && name === undefined) throw fail(op, "CookieStoreGetOptions must not be empty");
       return name;
     }
     function find(op, args) {
+      denied(op);
       var name = wanted(op, args);
-      if (name !== undefined) name = name.replace(/^[\t ]+|[\t ]+$/g, "");
-      return all().filter(function (c) { return name === undefined || c[0] === name; }).map(item);
+      if (name !== undefined) name = trim(name);
+      return JSON.parse(engine.cookieList()).filter(function (c) { return name === undefined || c.name === name; });
     }
-    var strict = { strict: 1, lax: 1, none: 1 };
-    function put(op, o) {
-      if (o.name === undefined) throw fail(op, "Failed to read the 'name' property from 'CookieInit': Required member is undefined.");
-      if (o.value === undefined) throw fail(op, "Failed to read the 'value' property from 'CookieInit': Required member is undefined.");
-      var name = String(o.name).replace(/^[\t ]+|[\t ]+$/g, ""), value = String(o.value).replace(/^[\t ]+|[\t ]+$/g, "");
-      var site = o.sameSite === undefined ? "strict" : String(o.sameSite);
-      if (!strict[site]) throw fail(op, "Failed to read the 'sameSite' property from 'CookieInit': The provided value '" + site + "' is not a valid enum value of type CookieSameSite.");
-      if (!name && value.indexOf("=") >= 0) throw fail(op, "Cookie value cannot contain '=' if the name is empty");
-      if (!name && !value) throw fail(op, "Cookie name and value both cannot be empty");
-      if (/[;=\x00-\x08\x0a-\x1f\x7f]/.test(name) || /[;\x00-\x08\x0a-\x1f\x7f]/.test(value) || unescape(encodeURIComponent(name + value)).length > 4096)
-        throw fail(op, "Cookie was malformed and could not be stored, due to problem(s) while parsing.");
-      var text = name + "=" + value, host = g.location.hostname, path = o.path === undefined ? "/" : String(o.path);
+    function put(op, o, expires) {
+      denied(op);
+      var name = trim(o.name), value = trim(o.value), host = g.location.hostname, dom = "", path = o.path;
+      if (!name) {
+        if (value.indexOf("=") >= 0) throw fail(op, "Cookie value cannot contain '=' if the name is empty");
+        if (!value && op === "set") throw fail(op, "Cookie name and value both cannot be empty");
+      }
+      if (name.indexOf("=") >= 0) throw fail(op, "Cookie name cannot contain '='");
+      var pre = /^__(host-)?http-/i.exec(name);
+      if (pre) throw fail(op, "Cookies with \"" + (pre[1] ? "__Host-Http-" : "__Http-") + "\" prefix cannot be set using the CookieStore API.");
       if (o.domain !== undefined && o.domain !== null) {
-        var dom = String(o.domain).toLowerCase();
+        dom = o.domain.toLowerCase();
         if (dom[0] === ".") throw fail(op, "Cookie domain cannot start with \".\"");
-        if (dom !== host && host.slice(-dom.length - 1) !== "." + dom) throw fail(op, "Cookie domain must domain-match current host");
+        if (dom !== host && (!dom || host.slice(-dom.length - 1) !== "." + dom)) throw fail(op, "Cookie domain must domain-match current host");
         if (/^__host-/i.test(name)) throw fail(op, "Cookies with \"__Host-\" prefix cannot have a domain");
-        text += "; domain=" + dom;
       }
       if (path && path[0] !== "/") throw fail(op, "Cookie path must start with \"/\"");
       if (/^__host-/i.test(name) && path !== "/") throw fail(op, "Cookies with \"__Host-\" prefix cannot have a non-\"/\" path");
-      if (/[;\x00-\x1f\x7f]/.test(path) || path.length > 1024) throw fail(op, "Cookie path is malformed");
-      text += "; path=" + (path || "/");
-      if (o.expires !== undefined && o.expires !== null) text += "; expires=" + new Date(+o.expires).toUTCString();
-      text += "; samesite=" + site + (o.partitioned ? "; partitioned" : "");
-      // (a cookie set so is always secure; http://localhost can't set one)
-      if (g.location.protocol === "https:") text += "; secure";
-      var note = remember(text + "; secure");
-      noted(function () { cd.set.call(g.document, text); note(); }, op === "delete" ? undefined : name, true);
+      var bad = /[;\x00-\x1f\x7f]/;
+      if (bad.test(name) || bad.test(value) || bad.test(path) || path.length > 1024 || new TextEncoder().encode(name + value).length > 4096) throw fail(op, malformed);
+      if (path[path.length - 1] !== "/") path += "/";
+      if (op === "delete" && !name) value = "deleted";
+      if (!engine.cookieSet(JSON.stringify({ name: name, value: value, domain: dom, path: path, sameSite: o.sameSite, partitioned: o.partitioned, expires: expires })))
+        throw fail(op, malformed);
+    }
+    var malformed = "Cookie was malformed and could not be stored, due to problem(s) while parsing.";
+    function read(o, dict, names) {
+      var how = { domain: function (v) { return v === null ? null : usv(v); }, expires: function (v, d, n) { return v === null ? null : dbl(v, d, n); }, maxAge: function (v) { return v === null ? null : longlong(v); },
+        name: usv, partitioned: Boolean, path: usv, sameSite: site, value: usv }, out = {};
+      names.forEach(function (k) {
+        out[k] = member(o, dict, k, how[k]);
+        if (out[k] === undefined && (k === "name" || k === "value")) throw badMember(dict, k, "Required member is undefined.");
+      });
+      if (out.path === undefined) out.path = "/";
+      if (out.sameSite === undefined) out.sameSite = "strict";
+      out.partitioned = !!out.partitioned;
+      return out;
     }
     class CookieStore extends g.EventTarget {
       constructor(k) { if (k !== making) throw new TypeError("Failed to construct 'CookieStore': Illegal constructor"); super(); priv.set(this, { on: null }); }
       async delete(name) {
         st(this, CookieStore);
         need(1, arguments.length, "execute 'delete' on 'CookieStore'");
-        var o = name !== null && typeof name === "object" ? name : { name: name };
-        put("delete", { name: o.name, value: o.name === "" ? "deleted" : "", domain: o.domain, path: o.path, partitioned: o.partitioned, expires: 0 });
+        var o;
+        if (isDict(name)) {
+          try { o = read(name || {}, "CookieStoreDeleteOptions", ["domain", "name", "partitioned", "path"]); } catch (e) { throw CookieInitError("delete", e); }
+        } else o = { name: usv(name), path: "/", sameSite: "strict", partitioned: false };
+        o.value = "";
+        put("delete", o, 0);
       }
       async get() { st(this, CookieStore); return find("get", arguments)[0] || null; }
       async getAll() { st(this, CookieStore); return find("getAll", arguments); }
       async set(name, value) {
         st(this, CookieStore);
         need(1, arguments.length, "execute 'set' on 'CookieStore'");
-        if (arguments.length > 1 || name === null || typeof name !== "object") {
-          need(2, arguments.length, "execute 'set' on 'CookieStore'");
-          name = { name: String(name), value: String(value) };
-        }
-        put("set", name);
+        if (arguments.length > 1) { put("set", { name: usv(name), value: usv(value), path: "/", sameSite: "strict", partitioned: false }, null); return; }
+        if (name === null || name === undefined || !isDict(name)) throw fail("set", "The provided value is not of type 'CookieInit'.");
+        var o, expires = null;
+        try { o = read(name, "CookieInit", ["domain", "expires", "maxAge", "name", "partitioned", "path", "sameSite", "value"]); } catch (e) { throw CookieInitError("set", e); }
+        if (o.expires !== undefined && o.expires !== null) {
+          if (o.maxAge !== undefined && o.maxAge !== null) throw fail("set", "Cookie expires and maxAge cannot both be specified");
+          expires = o.expires;
+        } else if (o.maxAge !== undefined && o.maxAge !== null) expires = o.maxAge <= 0 ? 0 : Date.now() + o.maxAge * 1000;
+        put("set", o, expires);
       }
-      get onchange() { return st(this, CookieStore).on; }
-      set onchange(f) {
+    }
+    shown(CookieStore, ["delete", "get", "getAll", "set"]);
+    if (!worker) {
+      acc(CookieStore.prototype, "onchange", function () { return st(this, CookieStore).on; }, function (f) {
         var s = st(this, CookieStore);
         if (!s.heard) { s.heard = true; this.addEventListener("change", function (ev) { if (typeof s.on === "function") s.on.call(this, ev); }); }
         s.on = typeof f === "function" || f !== null && typeof f === "object" ? f : null;
+      });
+      last(CookieStore);
+      class CookieChangeEvent extends g.Event {
+        constructor(type, init) {
+          need(1, arguments.length, "construct 'CookieChangeEvent'");
+          super(type, init);
+          try { priv.set(this, { changed: engine.cookieItems(init && init.changed, "CookieChangeEventInit", "changed"), deleted: engine.cookieItems(init && init.deleted, "CookieChangeEventInit", "deleted") }); }
+          catch (e) { throw e instanceof TypeError && e.message.indexOf("Failed to read") === 0 ? new TypeError("Failed to construct 'CookieChangeEvent': " + e.message) : e; }
+        }
+        get changed() { return st(this, CookieChangeEvent).changed; }
+        get deleted() { return st(this, CookieChangeEvent).deleted; }
       }
+      shown(CookieChangeEvent, ["changed", "deleted"]);
+      def("CookieChangeEvent", CookieChangeEvent);
     }
-    shown(CookieStore, ["delete", "get", "getAll", "set", "onchange"]);
     def("CookieStore", CookieStore);
-    def("CookieChangeEvent", CookieChangeEvent);
-    store = new CookieStore(making);
-    acc(g, "cookieStore", function () { return store; });
+    acc(g, "cookieStore", function () {
+      if (!store) store = new CookieStore(making);
+      if (!watching && !worker) {
+        watching = true;
+        engine.cookieWatch(function (j) { engine.fireTrusted(store, new g.CookieChangeEvent("change", JSON.parse(j))); });
+      }
+      return store;
+    });
   })();
 
   // ------------------------------------------------------- Trusted Types --

@@ -79,7 +79,7 @@ func (z *Zero) optionAt(n *dom.Node) *dom.Node {
 // openSelect opens select sel's picker, with the focus on its selected
 // option (visibly: it was a key).
 func (z *Zero) openSelect(sel *dom.Node, visible bool) {
-	if !pageSelect(sel) || sel == z.pick.sel || sel.HasAttr("disabled") || !sel.Connected() || dom.Inert(sel) {
+	if !pageSelect(sel) || sel == z.pick.sel || dom.Disabled(sel) || !sel.Connected() || dom.Inert(sel) {
 		return
 	}
 	z.closeSelect(false)
@@ -353,7 +353,7 @@ func (z *Zero) pickerKey(k zp.WebKey) bool {
 	}
 	sel := z.pick.sel
 	if sel == nil || !within(f, sel) {
-		if !pageSelect(f) || f.HasAttr("disabled") {
+		if !pageSelect(f) || dom.Disabled(f) {
 			return false
 		}
 		switch k.Key {

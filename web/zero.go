@@ -15,6 +15,7 @@ import (
 	"io"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -180,8 +181,9 @@ type Zero struct {
 	zoomGen              atomic.Uint64 // counts zoom changes, for ControlsGen
 	cur                  *zeroDoc      // the document laid out
 	page                 *layout.Page
-	laid                 laidFor // what page was laid out for
-	viewed               laidFor // the view as the last frame had it: what a script's layout is for
+	laid                 laidFor     // what page was laid out for
+	viewed               laidFor     // the view as the last frame had it: what a script's layout is for
+	laidOnce             atomic.Bool // it has been laid out (for goroutines that load)
 	scrollY              float32
 	// scrollX is how far the viewport's scrolled across (from the
 	// left); fromRight, on a page whose start is at the right
@@ -1117,7 +1119,7 @@ func xmlType(ctype string) bool {
 
 func (z *Zero) env(w, h float32, dark bool) css.Env {
 	sg := z.screen()
-	if z.host == nil || z.viewed.ts == nil { // (a frame's may be of no size)
+	if z.host == nil || !z.laidOnce.Load() { // (a frame's may be of no size)
 		w, h = max(w, 1), max(h, 1)
 	}
 	return css.Env{Width: float64(w), Height: float64(h), DeviceWidth: float64(sg.W), DeviceHeight: float64(sg.H),
@@ -1323,6 +1325,7 @@ func (z *Zero) layoutIn(ts *text.System, w, h float32) {
 		}
 	}
 	z.viewed = v
+	z.laidOnce.Store(true)
 	z.placed.view(w, h)
 	z.scriptsFor(d)
 	z.layoutDoc(d, v)
@@ -2077,10 +2080,10 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 			}
 			return
 		}
-		done := false
+		done, path := false, pathOf(pressed)
 		if clicked && e.Button == zp.ButtonLeft {
 			var ok bool
-			if ok, done = z.clickThen(pressed, func() bool { return z.mouse(pressed, "click", e.X, e.Y, e.Button, e.Mods) }); !ok {
+			if ok, done = z.clickThen(pathOf(pressed), func() bool { return z.mouse(pressed, "click", e.X, e.Y, e.Button, e.Mods) }); !ok {
 				z.pressed = ""
 				return // the page handled it
 			}
@@ -2093,14 +2096,21 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 			// Pressed on one element and let go on another: it's a click on
 			// what they're both in.
 			if in := commonElement(pressed, upOn); in != nil {
-				if ok, _ := z.clickThen(in, func() bool { return z.mouse(in, "click", e.X, e.Y, e.Button, e.Mods) }); !ok {
+				if ok, _ := z.clickThen(pathOf(in), func() bool { return z.mouse(in, "click", e.X, e.Y, e.Button, e.Mods) }); !ok {
 					z.pressed = ""
 					return
 				}
 			}
 		}
-		if e.Button == zp.ButtonLeft && link == "" && clicked && !done && !(isMediaEl(pressed) && z.mediaClick(pressed)) {
-			z.pageClick(pressed)
+		if e.Button == zp.ButtonLeft && clicked {
+			if done || isMediaEl(pressed) && z.mediaClick(pressed) {
+				link = ""
+			} else if at := slices.Index(path.path, z.linkEl); link == "" || at >= 0 {
+				// (what's in the link may take the click before it does)
+				if follows := false; !z.activate(path, true, func(*dom.Node) { follows = true }) || !follows {
+					link = ""
+				}
+			}
 		}
 		if link != "" && link == z.pressed && (e.Button == zp.ButtonLeft || e.Button == zp.ButtonMiddle) {
 			// (in a new tab, behind this one unless Shift's held too)

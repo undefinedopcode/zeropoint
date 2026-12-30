@@ -1069,8 +1069,8 @@ MediaRecorder.start 0
 MediaRecorder.stop 0
 MediaSession ctor 0 illegal
 MediaSession.setActionHandler 2
-MediaSession.setCameraActive 1
-MediaSession.setMicrophoneActive 1
+MediaSession.setCameraActive 1 promise
+MediaSession.setMicrophoneActive 1 promise
 MediaSession.setPositionState 0
 MediaSource ctor 0
 MediaSource.addSourceBuffer 1

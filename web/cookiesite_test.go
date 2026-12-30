@@ -149,7 +149,7 @@ func TestCookieJarRules(t *testing.T) {
 	}
 	names := func(u *url.URL, cx cookieContext) string {
 		var n []string
-		for _, c := range j.cookiesFor(u, cx) {
+		for _, c := range j.find(u, cx) {
 			n = append(n, c.Name+"="+c.Value)
 		}
 		sort.Strings(n)
@@ -208,7 +208,7 @@ func TestCookieJarLegacy(t *testing.T) {
 	u := mustURL("https://a.test/")
 	j.cookies["old"] = &jarCookie{Name: "old", Value: "1", Domain: "a.test", HostOnly: true, Path: "/", Created: time.Now()}
 	cx := cookieContext{partition: "https://b.test"} // a cross-site subresource
-	if got := j.cookiesFor(u, cx); len(got) != 1 {
+	if got := j.find(u, cx); len(got) != 1 {
 		t.Errorf("a legacy cookie: %v", got)
 	}
 }

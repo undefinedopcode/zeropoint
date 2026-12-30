@@ -189,7 +189,7 @@ func focusable(n *dom.Node) (ok bool, index int) {
 	if n.HasAttr("tabindex") {
 		v := n.Attr("tabindex")
 		if i, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
-			return !n.HasAttr("disabled"), i
+			return !dom.Disabled(n), i
 		}
 	}
 	if n.IsSVG("a") {
@@ -207,12 +207,12 @@ func focusable(n *dom.Node) (ok bool, index int) {
 		if strings.EqualFold(n.Attr("type"), "hidden") {
 			return false, 0
 		}
-		return !n.HasAttr("disabled"), 0
+		return !dom.Disabled(n), 0
 	case atom.Select, atom.Textarea, atom.Button:
 		if p := n.Parent; n.Is(atom.Button) && p != nil && p.Is(atom.Select) && dom.SelectButton(p) == n {
 			return false, 0 // (its select's face)
 		}
-		return !n.HasAttr("disabled"), 0
+		return !dom.Disabled(n), 0
 	case atom.Audio, atom.Video:
 		if n.HasAttr("controls") {
 			return true, 0

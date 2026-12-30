@@ -633,7 +633,7 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 		var rj *requestJar
 		if f.Cookies != nil && !r.Anonymous {
 			rj = f.Cookies.requestCookies(r, method)
-			cc.Jar = rj
+			withCookies(&cc, rj)
 		}
 		check := cc.CheckRedirect
 		if check == nil {
@@ -869,7 +869,7 @@ func (f *NetFetcher) upgrade(req *http.Request, r *Request) (*Response, error) {
 	cc.Timeout = 0 // the socket lives as long as it's wanted
 	cc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	if f.Cookies != nil && !r.Anonymous {
-		cc.Jar = f.Cookies.requestCookies(r, http.MethodGet)
+		withCookies(&cc, f.Cookies.requestCookies(r, http.MethodGet))
 	}
 	lc, _ := f.withLogins(&cc, r)
 	req.Header.Del("Accept-Encoding") // a handshake has no body to encode

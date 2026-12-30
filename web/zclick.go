@@ -113,15 +113,43 @@ func (z *Zero) checksMoved(fm *zform) {
 	z.restyled()
 }
 
+// target is the element the click is for: the nearest that does something
+// when clicked (nil: none does). Only it, if it's a checkbox or a radio
+// button, changes before the event goes out.
+func (c clickPath) target() *dom.Node {
+	for _, x := range c.path {
+		if x.IsLink() {
+			return x
+		}
+		if x.Namespace != "" {
+			continue
+		}
+		switch x.Atom {
+		case atom.Button, atom.Input, atom.Select, atom.Summary:
+			return x
+		case atom.Label:
+			if labelControl(x) != nil {
+				return x
+			}
+		}
+	}
+	return nil
+}
+
 // clickThen changes n if a click does before it's told, and tells it with
 // fire, which says whether nothing cancelled it. ok is what fire says;
 // done, that all the click does is done.
-func (z *Zero) clickThen(n *dom.Node, fire func() bool) (ok, done bool) {
+func (z *Zero) clickThen(on clickPath, fire func() bool) (ok, done bool) {
+	if len(on.path) == 0 {
+		return fire(), false
+	}
+	hit := on.path[0]
+	n := on.target()
 	p := z.preClick(n)
 	z.inClick++
 	ok = fire()
 	z.inClick--
-	if z.inClick == 0 && len(z.plannedSubmit) > 0 && ok && z.linkGoes(n) {
+	if z.inClick == 0 && len(z.plannedSubmit) > 0 && ok && z.linkGoes(hit) {
 		// (sent before the link's followed, which then goes instead)
 		for f, run := range z.plannedSubmit {
 			delete(z.plannedSubmit, f)
@@ -173,7 +201,7 @@ func (z *Zero) clickOn(n *dom.Node, trusted bool) {
 	if e == nil || e.closed || n.Doc() != e.d.dom || e.clicking[n] {
 		return
 	}
-	if n.HasAttr("disabled") {
+	if dom.Disabled(n) {
 		switch n.Atom {
 		case atom.Button, atom.Input, atom.Select, atom.Textarea:
 			return
@@ -183,39 +211,155 @@ func (z *Zero) clickOn(n *dom.Node, trusted bool) {
 	defer delete(e.clicking, n)
 	ev := &jsEvent{typ: "click", kind: "PointerEvent", bubbles: true, cancelable: true, composed: true, trusted: trusted,
 		init: map[string]any{"button": 0, "detail": 0, "pointerId": -1}}
-	on := activated(n) // (as things are before scripts hear of it)
-	if ok, done := z.clickThen(n, func() bool { return e.fire(n, ev) }); ok && !done && on != nil {
-		z.activate(on)
+	on := pathOf(n)
+	if ok, done := z.clickThen(pathOf(n), func() bool { return e.fire(n, ev) }); ok && !done {
+		z.activate(on, trusted, nil)
 	}
 }
 
-// activated is what a click on n does something to: the nearest that
-// activates, on the event's path (n itself, if none that's known does).
-func activated(n *dom.Node) *dom.Node {
-	over := false
-	own := false // (something with a click of its own: a label around it isn't clicked)
-	for x := n; x != nil && (x.Type == dom.ElementNode || x.IsShadowRoot()); x = eventParent(x, nil, true) {
-		if x.Type != dom.ElementNode || x.Is(atom.Label) && own {
+// clickPath is what a click goes up through, from what was clicked, as
+// it was before scripts heard of it.
+type clickPath struct {
+	path []*dom.Node // elements, out of shadow trees to their hosts
+	over int         // where on it an open popover is (len(path): none): buttons around that don't invoke
+}
+
+func pathOf(n *dom.Node) clickPath {
+	c := clickPath{over: -1}
+	for x := element(n); x != nil && (x.Type == dom.ElementNode || x.IsShadowRoot()); x = eventParent(x, nil, true) {
+		if x.Type != dom.ElementNode {
 			continue
 		}
-		if x.Is(atom.Button) && over && (x.HasAttr("popovertarget") || x.HasAttr("commandfor")) {
-			return nil // (it was in a popover in it)
+		if c.path = append(c.path, x); c.over < 0 && x.State&dom.PopoverOpen != 0 {
+			c.over = len(c.path) - 1
 		}
-		over = over || x.State&dom.PopoverOpen != 0
-		if activates(x) {
-			if x.HasAttr("disabled") && (x.Is(atom.Button) || x.Is(atom.Input)) {
-				return nil
+	}
+	if c.over < 0 {
+		c.over = len(c.path)
+	}
+	return c
+}
+
+// alone is c for an event that doesn't bubble.
+func (c clickPath) alone() clickPath {
+	c.path = c.path[:min(1, len(c.path))]
+	c.over = min(c.over, len(c.path))
+	return c
+}
+
+// activate does what a click on c does when no script prevents it: each
+// element it goes up through has its turn, till one takes it, as Blink's
+// default event handlers do. (So a button in a link submits its form; one
+// with no form to submit leaves the click to the link.) user: the click
+// is the user's, or one theirs made. follow follows a link (nil: as a
+// script's click does). It reports whether something took it.
+func (z *Zero) activate(c clickPath, user bool, follow func(a *dom.Node)) bool {
+	if len(c.path) == 0 {
+		return false
+	}
+	z.formFresh(c.path[0])
+	own := false     // (something with a click of its own: a label around it isn't clicked)
+	control := false // (a control, whose click doesn't open a summary around it)
+	took := false
+	for i, x := range c.path {
+		if href, ok := x.Link(); ok {
+			if follow != nil {
+				follow(x)
+			} else if link := z.resolve(href); link != "" {
+				z.linkEl = x
+				z.followTarget(link, z.targetOf(x))
 			}
-			return x
+			return true
 		}
-		if f, _ := focusable(x); f || interactive(x) {
-			own = true
+		if x.Namespace != "" {
+			continue
+		}
+		f := z.fieldAt(x)
+		off := dom.Disabled(x) && (x.Is(atom.Button) || x.Is(atom.Input) || x.Is(atom.Select) || x.Is(atom.Textarea))
+		if off && i == 0 {
+			return true
+		}
+		switch {
+		case off:
+		case isFileInput(x):
+			z.chooseFiles(x) // (in the document or not)
+			return true
+		case x.Is(atom.Button) || x.Is(atom.Input):
+			if f != nil && f.form != nil && (f.kind == fieldSubmit || f.kind == fieldReset) {
+				if f.kind == fieldSubmit {
+					z.submit(f, f)
+					return true
+				}
+				z.formReset(f.form)
+				z.form.gen++
+				z.restyled()
+				return true
+			}
+			if f != nil && (f.kind == fieldCheck || f.kind == fieldRadio) {
+				if x != c.target() {
+					continue // (what's nearer had the click)
+				}
+				if z.page != nil && z.page.Controls[x] != 0 {
+					return false // its control has the click
+				}
+				if f.kind == fieldCheck {
+					v := z.form.value(f)
+					v.checked = !v.checked
+				} else if z.form.value(f).checked {
+					return true // (a checked radio button stays so: no input, no change)
+				} else {
+					z.form.pick(f)
+				}
+				z.fieldChanged(f)
+				z.form.gen++
+				z.restyled()
+				return true
+			}
+			if invokes(x) && (i <= c.over || !x.HasAttr("popovertarget") && !x.HasAttr("commandfor")) {
+				if e := z.scriptsOn(); e != nil && e.popInvoke(x) {
+					took = true // (and what's around it has its turn)
+				}
+			}
+		case x.Is(atom.Label) && !own:
+			// (its click is one of its control's, for scripts to see)
+			if ctl := labelControl(x); ctl != nil {
+				if dom.Disabled(ctl) {
+					return true
+				}
+				if user || z.js == nil {
+					z.labelClick(x)
+				} else {
+					z.scriptClick(ctl)
+				}
+				return true
+			}
+		case x.Is(atom.Summary) && !control || i == 0 && x.Is(atom.Details):
+			if d := summaryDetails(x); d != nil {
+				toggleDetails(d)
+				z.restyled()
+				return true
+			}
+		}
+		own = own || interactive(x)
+		switch x.Atom {
+		case atom.Button, atom.Input, atom.Select, atom.Textarea, atom.Label, atom.Embed, atom.Summary:
+			control = true
 		}
 	}
-	if own {
-		return nil
+	return took
+}
+
+// invokes says whether x is a button that may act on a popover or a
+// dialog: one that has nothing to submit or reset.
+func invokes(x *dom.Node) bool {
+	if x.Is(atom.Button) {
+		return true
 	}
-	return n
+	switch strings.ToLower(x.Attr("type")) {
+	case "button", "submit", "reset", "image":
+		return true
+	}
+	return false
 }
 
 // activates says whether a click on n itself does something (a click

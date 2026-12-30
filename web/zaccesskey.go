@@ -47,7 +47,7 @@ func (z *Zero) accessKeyPressed(e zp.WebKey) bool {
 	}
 	k := strings.ToUpper(string(r))
 	target := z.cur.dom.Root.Find(func(x *dom.Node) bool {
-		return x.Type == dom.ElementNode && accessKey(x) == k && !x.HasAttr("disabled") && !x.HasAttr("hidden") && !x.HasAttr("inert")
+		return x.Type == dom.ElementNode && accessKey(x) == k && !dom.Disabled(x) && !x.HasAttr("hidden") && !x.HasAttr("inert")
 	})
 	if target == nil {
 		return false

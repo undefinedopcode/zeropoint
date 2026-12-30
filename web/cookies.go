@@ -30,6 +30,7 @@ type CookieJar struct {
 	save    *time.Timer
 	now     func() time.Time
 	seq     uint64
+	watches map[*cookieWatch]bool // who hears of changes (cookiestore.go)
 }
 
 // jarCookie is a cookie as the jar keeps it.
@@ -52,7 +53,11 @@ type jarCookie struct {
 }
 
 func (c *jarCookie) key() string {
-	return c.Partition + ";" + c.Domain + ";" + c.Path + ";" + c.Name
+	d := c.Domain
+	if !c.HostOnly {
+		d = "." + d // (one for the host alone is another)
+	}
+	return c.Partition + ";" + d + ";" + c.Path + ";" + c.Name
 }
 
 // NewCookieJar is a jar saved to path (made when needed, readable only by
@@ -81,22 +86,33 @@ func NewCookieJar(path string) *CookieJar {
 // SetCookies keeps the cookies a response from u set, as for a page of
 // u's own (a top-level request of the same site).
 func (j *CookieJar) SetCookies(u *url.URL, cookies []*http.Cookie) {
-	j.setCookies(u, cookies, topContext(u))
+	cs := make([]setCookie, len(cookies))
+	for i, c := range cookies {
+		cs[i] = ofHTTP(c)
+	}
+	j.set(u, cs, topContext(u))
 }
 
-func (j *CookieJar) setCookies(u *url.URL, cookies []*http.Cookie, cx cookieContext) {
+// set keeps the cookies set by a response from u or a script of its page,
+// in cx. It says how many were refused.
+func (j *CookieJar) set(u *url.URL, cookies []setCookie, cx cookieContext) (refused int) {
 	if u.Scheme != "http" && u.Scheme != "https" {
-		return
+		return len(cookies)
 	}
 	host := canonicalHost(u.Host)
 	now := j.now()
+	var news []cookieChange
 	j.mu.Lock()
-	defer j.mu.Unlock()
+	defer func() {
+		tell := j.tellers(news)
+		j.mu.Unlock()
+		tell()
+	}()
 	changed := false
+	refused = len(cookies)
 	for _, hc := range cookies {
-		c := &jarCookie{Name: hc.Name, Value: hc.Value, Secure: hc.Secure, HTTPOnly: hc.HttpOnly, Created: now,
-			SameSite: sameSiteOf(hc.SameSite)}
-		if c.Name == "" {
+		c := &jarCookie{Name: hc.name, Value: hc.value, Secure: hc.secure, HTTPOnly: hc.httpOnly, Created: now, SameSite: hc.sameSite}
+		if !hc.sized() || c.Name == "" && hiddenPrefix(c.Value) {
 			continue
 		}
 		if cx.script && c.HTTPOnly {
@@ -105,75 +121,84 @@ func (j *CookieJar) setCookies(u *url.URL, cookies []*http.Cookie, cx cookieCont
 		// SameSite=None and Partitioned need Secure; Lax and Strict ones
 		// come only from a same-site request or a top-level navigation,
 		// or a script of a page whose frames are all its top's site.
-		if c.SameSite == "none" && !c.Secure || hc.Partitioned && !c.Secure {
+		if c.SameSite == "none" && !c.Secure || hc.partitioned && !c.Secure {
 			continue
 		}
 		if c.SameSite != "none" && !cx.sameSite && (cx.script || !cx.topNav) {
 			continue
 		}
-		if hc.Partitioned {
+		if hc.partitioned {
 			c.Partition = cx.partition
 		}
 		// Domain: host-only without one; else it must cover the host and
 		// not be a public suffix (cookies for all of .co.uk).
-		d := strings.ToLower(strings.TrimPrefix(hc.Domain, "."))
+		d := hc.domain
 		switch {
 		case d == "" || d == host && net.ParseIP(host) != nil:
 			c.Domain, c.HostOnly = host, true
 		case !domainMatch(host, d):
 			continue
 		default:
-			if ps, _ := publicsuffix.PublicSuffix(d); ps == d && d != host {
-				continue
-			}
 			c.Domain = d
+			if ps, _ := publicsuffix.PublicSuffix(d); ps == d {
+				if d != host {
+					continue
+				}
+				c.HostOnly = true // (localhost: it has nothing below it)
+			}
 		}
-		c.Path = hc.Path
+		c.Path = hc.path
 		if c.Path == "" || c.Path[0] != '/' {
 			c.Path = defaultPath(u.Path)
 		}
 		if c.Secure && !trustworthy(u) {
 			continue
 		}
-		if !prefixOK(c, hc.Domain) {
+		if !prefixOK(c, hc.domain) {
 			continue
 		}
 		if j.shadows(c, trustworthy(u), cx.script) {
 			continue
 		}
-		switch {
-		case hc.MaxAge < 0:
-			c.Expires = now.Add(-time.Second)
-		case hc.MaxAge > 0:
-			c.Expires = now.Add(time.Duration(hc.MaxAge) * time.Second)
-		case !hc.Expires.IsZero():
-			c.Expires = hc.Expires
-		}
+		refused--
+		c.Expires = hc.until(now)
 		k := c.key()
 		j.seq++
 		c.Seq = j.seq
-		if old, ok := j.cookies[k]; ok {
+		old := j.cookies[k]
+		if old != nil && old.Value == c.Value { // (another value's another cookie, in their order)
 			c.Created, c.Seq = old.Created, old.Seq
 		}
 		if !c.Expires.IsZero() && !c.Expires.After(now) {
-			if _, ok := j.cookies[k]; ok {
+			if old != nil {
 				delete(j.cookies, k)
 				changed = true
+				news = append(news, cookieChange{*old, true})
 			}
 			continue
 		}
 		j.cookies[k] = c
+		if old == nil || !old.same(c) {
+			news = append(news, cookieChange{*c, false})
+		}
 		changed = changed || !c.Expires.IsZero()
 	}
 	if changed {
 		j.saveSoon()
 	}
+	return refused
 }
 
 // Cookies are the cookies to send with a request to u from a page of
 // its own site at the top level: the most specific paths first, then the
 // oldest.
-func (j *CookieJar) Cookies(u *url.URL) []*http.Cookie { return j.cookiesFor(u, topContext(u)) }
+func (j *CookieJar) Cookies(u *url.URL) []*http.Cookie {
+	var out []*http.Cookie
+	for _, c := range j.find(u, topContext(u)) {
+		out = append(out, &http.Cookie{Name: c.Name, Value: c.Value})
+	}
+	return out
+}
 
 // ScriptCookies is document.cookie for a page at u at the top level.
 func (j *CookieJar) ScriptCookies(u *url.URL) string { return j.DocumentCookies(u, nil) }
@@ -183,11 +208,7 @@ func (j *CookieJar) ScriptCookies(u *url.URL) string { return j.DocumentCookies(
 // it would send, but not those for HTTP alone, nor Lax and Strict ones
 // in a frame of another site than its top's.
 func (j *CookieJar) DocumentCookies(u *url.URL, ancestors []*url.URL) string {
-	var parts []string
-	for _, c := range j.cookiesFor(u, documentContext(u, ancestors)) {
-		parts = append(parts, c.Name+"="+c.Value)
-	}
-	return strings.Join(parts, "; ")
+	return cookieLine(j.find(u, documentContext(u, ancestors)))
 }
 
 // SetScriptCookie is a page at u at the top level setting document.cookie.
@@ -197,42 +218,49 @@ func (j *CookieJar) SetScriptCookie(u *url.URL, line string) { j.SetDocumentCook
 // DocumentCookies) setting document.cookie: never an HttpOnly cookie,
 // nor one over an HttpOnly one.
 func (j *CookieJar) SetDocumentCookie(u *url.URL, ancestors []*url.URL, line string) {
-	c, err := http.ParseSetCookie(line)
-	if err != nil {
-		return
+	if c, ok := parseSetCookie(line); ok {
+		j.set(u, []setCookie{c}, documentContext(u, ancestors))
 	}
-	j.setCookies(u, []*http.Cookie{c}, documentContext(u, ancestors))
 }
 
-func (j *CookieJar) cookiesFor(u *url.URL, cx cookieContext) []*http.Cookie {
-	if u.Scheme != "http" && u.Scheme != "https" {
-		return nil
+// seenAt says whether a request to u in cx, or a script of its page, has c.
+func (c *jarCookie) seenAt(u *url.URL, cx cookieContext, now time.Time) bool {
+	if u.Scheme != "http" && u.Scheme != "https" || c.Secure && !trustworthy(u) {
+		return false
 	}
-	host := canonicalHost(u.Host)
-	path := u.Path
+	host, path := canonicalHost(u.Host), u.Path
 	if path == "" {
 		path = "/"
 	}
+	if c.HostOnly && c.Domain != host || !c.HostOnly && !domainMatch(host, c.Domain) {
+		return false
+	}
+	return pathMatch(path, c.Path) && !(cx.script && c.HTTPOnly) && cx.allows(c, now)
+}
+
+// find is the cookies for a request to u in cx: the most specific paths
+// first, then the oldest. (They're not to be changed.)
+func (j *CookieJar) find(u *url.URL, cx cookieContext) []*jarCookie {
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return nil
+	}
 	now := j.now()
+	var news []cookieChange
 	j.mu.Lock()
 	var found []*jarCookie
 	for k, c := range j.cookies {
 		if !c.Expires.IsZero() && !c.Expires.After(now) {
 			delete(j.cookies, k)
+			news = append(news, cookieChange{*c, true})
 			continue
 		}
-		if c.Secure && !trustworthy(u) {
-			continue
+		if c.seenAt(u, cx, now) {
+			found = append(found, c)
 		}
-		if c.HostOnly && c.Domain != host || !c.HostOnly && !domainMatch(host, c.Domain) {
-			continue
-		}
-		if !pathMatch(path, c.Path) || cx.script && c.HTTPOnly || !cx.allows(c, now) {
-			continue
-		}
-		found = append(found, c)
 	}
+	tell := j.tellers(news)
 	j.mu.Unlock()
+	tell()
 	sort.Slice(found, func(a, b int) bool {
 		if len(found[a].Path) != len(found[b].Path) {
 			return len(found[a].Path) > len(found[b].Path)
@@ -242,19 +270,28 @@ func (j *CookieJar) cookiesFor(u *url.URL, cx cookieContext) []*http.Cookie {
 		}
 		return found[a].Seq < found[b].Seq
 	})
-	out := make([]*http.Cookie, len(found))
-	for i, c := range found {
-		out[i] = &http.Cookie{Name: c.Name, Value: c.Value}
-	}
-	return out
+	return found
 }
 
 // Clear forgets every cookie (and saves that).
 func (j *CookieJar) Clear() {
+	j.forget(func(string, *jarCookie) bool { return true })
+}
+
+// forget drops the cookies which says to (and saves that).
+func (j *CookieJar) forget(which func(key string, c *jarCookie) bool) {
+	var news []cookieChange
 	j.mu.Lock()
-	clear(j.cookies)
+	for k, c := range j.cookies {
+		if which(k, c) {
+			delete(j.cookies, k)
+			news = append(news, cookieChange{*c, true})
+		}
+	}
 	j.saveSoon()
+	tell := j.tellers(news)
 	j.mu.Unlock()
+	tell()
 }
 
 // Len is how many cookies the jar holds.

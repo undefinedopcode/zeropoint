@@ -592,58 +592,6 @@ func focusDelegate(n *dom.Node) *dom.Node {
 	return first
 }
 
-// activate does what clicking n does when no script prevents it.
-func (z *Zero) activate(n *dom.Node) {
-	if n.HasAttr("disabled") && (n.Is(atom.Button) || n.Is(atom.Input)) {
-		return
-	}
-	z.formFresh(n)
-	// Up the event path: out of shadow trees to their hosts.
-	for x := n; x != nil && (x.Type == dom.ElementNode || x.IsShadowRoot()); x = eventParent(x, nil, true) {
-		if href, ok := x.Link(); ok {
-			if link := z.resolve(href); link != "" {
-				z.linkEl = x
-				z.followTarget(link, z.targetOf(x))
-			}
-			return
-		}
-	}
-	if isFileInput(n) {
-		z.chooseFiles(n) // (in the document or not)
-		return
-	}
-	if f := z.fieldAt(n); f != nil && !f.disabled {
-		switch f.kind {
-		case fieldCheck:
-			v := z.form.value(f)
-			v.checked = !v.checked
-			z.fieldChanged(f)
-			return
-		case fieldRadio:
-			if z.form.value(f).checked {
-				return // (checked already: no input, no change)
-			}
-			z.form.pick(f)
-			z.fieldChanged(f)
-			return
-		}
-	}
-	// (a label's click is one of its control's, for scripts to see)
-	for x := n; x != nil && x.Type == dom.ElementNode; x = x.Parent {
-		if x.Is(atom.Label) {
-			if c := labelControl(x); c != nil && c != n && !c.HasAttr("disabled") && z.js != nil {
-				z.scriptClick(c)
-				return
-			}
-			break
-		}
-		if ok, _ := focusable(x); ok || interactive(x) {
-			break // (something in the label with a click of its own)
-		}
-	}
-	z.pageClick(n)
-}
-
 // scriptSubmit is form.submit() (no event, no checks) and
 // requestSubmit() (as a submit button would).
 func (z *Zero) scriptSubmit(form *dom.Node, request bool, submitter *dom.Node) {

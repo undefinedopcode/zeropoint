@@ -306,6 +306,9 @@ func (z *Zero) ensureFrame(n *dom.Node) *zframe {
 	cur := z.cur
 	if z.js != nil && !z.js.closed {
 		cur = z.js.d // scripts run in it before it's laid out
+		if z.js.unframed[n] {
+			return nil
+		}
 	}
 	if cur == nil || n.Doc() != cur.dom || !n.Connected() || z.reader || !n.Framed() || !n.IsFrame() && z.page != nil && z.page.BoxOf(n) == nil && style.Of(n) != nil && style.Of(n).Display.Kind == style.DisplayNone {
 		return nil

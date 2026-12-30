@@ -141,17 +141,12 @@ func parseForm(d *zeroDoc) *zform {
 			return true
 		}
 		fl.n, fl.name = n, n.Attr("name")
-		fl.disabled, fl.readOnly = n.HasAttr("disabled"), n.HasAttr("readonly")
-		for a := n.Parent; a != nil && a.Type == dom.ElementNode; a = a.Parent {
-			if a.Is(atom.Fieldset) && a.HasAttr("disabled") {
-				fl.disabled = true
-			}
-		}
+		fl.disabled, fl.readOnly = dom.Disabled(n), n.HasAttr("readonly")
 		fl.form = n.FormOwner()
 		fl.id = fmt.Sprintf("\x00zero-field\x00%d\x00%d", inst, len(f.fields))
 		f.byNode[n], f.byID[fl.id] = fl, fl
 		f.fields = append(f.fields, fl)
-		return n.Atom != atom.Button && n.Atom != atom.Select
+		return n.Atom != atom.Select
 	})
 	return f
 }
@@ -1080,7 +1075,7 @@ func (z *Zero) fieldEvent(e zp.Event) {
 			break
 		}
 		// The page hears the click first, and may stop what it does.
-		ok, done := z.clickThen(f.n, func() bool { return z.mouse(f.n, "click", z.px, z.py, zp.ButtonLeft, 0) })
+		ok, done := z.clickThen(pathOf(f.n), func() bool { return z.mouse(f.n, "click", z.px, z.py, zp.ButtonLeft, 0) })
 		if n := z.dblOn; n == f.n {
 			z.dblOn = nil
 			defer z.mouse(n, "dblclick", z.px, z.py, zp.ButtonLeft, 0)
@@ -1134,11 +1129,9 @@ func (z *Zero) fieldEvent(e zp.Event) {
 			} else {
 				fm.colorOpen = f
 			}
-		case fieldSubmit:
-			z.submit(f, f)
+		case fieldSubmit, fieldReset, fieldButton:
+			z.pageClick(f.n)
 			return
-		case fieldReset:
-			z.formReset(f.form)
 		case fieldFile:
 			z.chooseFiles(f.n)
 		}
@@ -1333,63 +1326,7 @@ func (z *Zero) submitFrom(u *url.URL, post *formPost, by *Zero, from *url.URL, u
 
 // pageClick handles a click on the page that a control doesn't take: a
 // <button> or a button the page styled, a <label>.
-func (z *Zero) pageClick(n *dom.Node) bool {
-	if d := summaryDetails(n); d != nil {
-		toggleDetails(d)
-		z.restyled()
-		return true
-	}
-	if b := z.popoverInvoker(n); b != nil {
-		if e := z.scriptsOn(); e != nil && e.popInvoke(b) {
-			return true
-		}
-	}
-	fm := z.form
-	if fm == nil {
-		return false
-	}
-	for x := element(n); x != nil && x.Type == dom.ElementNode; x = dom.FlatParentElement(x) {
-		if f := fm.byNode[x]; f != nil && !f.disabled {
-			switch f.kind {
-			case fieldCheck, fieldRadio:
-				if z.page != nil && z.page.Controls[f.n] != 0 {
-					return false // its control has the click
-				}
-				if f.kind == fieldCheck {
-					v := fm.value(f)
-					v.checked = !v.checked
-				} else if fm.value(f).checked {
-					return true // (a checked radio button stays so: no input, no change)
-				} else {
-					fm.pick(f)
-				}
-				z.fieldChanged(f)
-				fm.gen++
-				z.restyled()
-				return true
-			case fieldSubmit:
-				z.submit(f, f)
-				return true
-			case fieldFile:
-				z.chooseFiles(f.n) // (beside its button)
-				return true
-			case fieldReset:
-				z.formReset(f.form)
-				fm.gen++
-				z.restyled()
-				return true
-			}
-			return false
-		}
-		if x.Is(atom.Label) {
-			return z.labelClick(x)
-		}
-		if interactive(x) {
-			return false // (its click isn't the label's around it)
-		}
-	}
-	return false
-}
+func (z *Zero) pageClick(n *dom.Node) bool { return z.activate(pathOf(n), true, nil) }
 
 // labelClick acts on the control a label is for: ticks it, picks it, or
 // gives it the focus.
@@ -1398,7 +1335,7 @@ func (z *Zero) labelClick(l *dom.Node) bool {
 	if e := z.scriptsOn(); e != nil {
 		// (the control's click is one the page hears, as the label's was)
 		c := labelControl(l)
-		if c == nil || c.HasAttr("disabled") {
+		if c == nil || dom.Disabled(c) {
 			return false
 		}
 		z.setFocus(c, false)

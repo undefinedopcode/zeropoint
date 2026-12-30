@@ -87,6 +87,12 @@ type swRegistration struct {
 	preload       bool
 	preloadHeader string
 	jobs          sync.Mutex // its jobs, one at a time
+	// what it's asked to hear of the cookies (cookiestore.go), and the
+	// changes its worker's yet to be told of
+	cookieSubs []cookieSub
+	cookieStop func()
+	cookieNews []map[string]any
+	cookieBusy bool
 }
 
 // swVersion is a service worker: a version of a registration's script.
@@ -122,6 +128,7 @@ type swBase struct {
 	perms      Permissions
 	console    *Zero // where it logs
 	idbKey     string
+	cookies    cookieContext // which cookies it sees
 }
 
 // swClient is a window (a document) as service workers see it.
@@ -890,6 +897,7 @@ func (r *swRegistration) unregister() bool {
 	}
 	delete(swState.regs, rk)
 	r.uninstalling = true
+	r.unsubscribeAll()
 	var fs []func()
 	if !r.controls() {
 		fs = r.clear()
@@ -1437,6 +1445,7 @@ func (e *scriptEnv) swOp(name string, arg []byte, body []byte, reply func(res an
 		Type                string          `json:"type"`
 		UpdateViaCache      string          `json:"updateViaCache"`
 		OK                  bool            `json:"ok"`
+		Subs                []cookieSub     `json:"subs"`
 		Err                 string          `json:"err"`
 		IncludeUncontrolled bool            `json:"includeUncontrolled"`
 		Meta                *swResponseMeta `json:"meta"`
@@ -1520,6 +1529,21 @@ func (e *scriptEnv) swOp(name string, arg []byte, body []byte, reply func(res an
 		}
 		swState.Unlock()
 		reply(res, nil, nil)
+	case "cookies":
+		// (a registration's subscriptions: a.Type what's asked)
+		r := swRegByID(a.ID)
+		if r == nil {
+			reply(nil, nil, swError("InvalidStateError", "The registration is no longer usable."))
+			return
+		}
+		if a.Type != "list" {
+			_, cx := e.cookiePlace()
+			r.subscribe(e.z.jar(), cx, a.Subs, a.Type == "unsubscribe")
+		}
+		swState.Lock()
+		subs := append([]cookieSub{}, r.cookieSubs...)
+		swState.Unlock()
+		reply(subs, nil, nil)
 	case "preload":
 		// (navigationPreload's: a.Type what's asked, a.URL a header's value)
 		r := swRegByID(a.ID)
@@ -1729,7 +1753,8 @@ func swRegByID(id uint64) *swRegistration {
 // swBase is what a service worker e starts is made with.
 func (e *scriptEnv) swBase() *swBase {
 	key, _ := e.idbOrigin()
-	return &swBase{fetch: e.z.workerNet(), viewTS: e.z.viewed.ts, storageDir: e.z.storageDir, perms: e.z.perms, console: e.z, idbKey: key}
+	_, cx := e.cookiePlace()
+	return &swBase{cookies: cx, fetch: e.z.workerNet(), viewTS: e.z.viewed.ts, storageDir: e.z.storageDir, perms: e.z.perms, console: e.z, idbKey: key}
 }
 
 // swRegisterOp checks register()'s arguments and runs its job.
