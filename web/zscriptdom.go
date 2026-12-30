@@ -1521,7 +1521,11 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 	// Markup.
 	e.acc(el, "innerHTML", func(n *dom.Node) any {
 		if n.Is(atom.Template) {
-			return markupOf(e.templateContent(n), false)
+			if c := e.templateContent(n); !n.IsHTMLDoc() {
+				return c.SerializeXML(false)
+			} else {
+				return c.HTML(false) // (its own document says how, wherever a script's put them)
+			}
 		}
 		return markupOf(n, false)
 	}, func(n *dom.Node, v js.Value) {

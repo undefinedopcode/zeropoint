@@ -25,6 +25,7 @@ func TestXMLMarkup(t *testing.T) {
 			`<r xmlns="uri1"><c xmlns="uri2"/></r>`},
 		{`ser(parse('<p:a xmlns="v" xmlns:p="u"><b/></p:a>')) + ser(parse('<r xmlns="u" xmlns:p="u"><p:c/></r>'))`,
 			`<p:a xmlns="v" xmlns:p="u"><b/></p:a><r xmlns="u" xmlns:p="u"><c/></r>`},
+		{`e = document.createElement('template'); e.content.append(document.createElementNS('u', 'b')); new Document().adoptNode(e.content); e.innerHTML`, `<b></b>`},
 		{`e = document.createElement('div'); e.innerHTML = '<svg><use xlink:href="#a"/></svg><br>'; ser(e)`,
 			`<div xmlns="http://www.w3.org/1999/xhtml"><svg xmlns="http://www.w3.org/2000/svg"><use xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#a"/></svg><br /></div>`},
 	} {

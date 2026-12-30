@@ -17,6 +17,9 @@ func (d *Document) Inert() *Document {
 		x := &Document{ids: map[string]*Node{}, IsXML: d.IsXML, ContentType: d.ContentType, URL: d.URL, Quirks: d.Quirks, Plain: d.Plain}
 		x.Root = &Node{Type: DocumentNode, doc: x}
 		x.inert = x // (a template's in a template)
+		if d.IsXML {
+			x.ContentType = "application/xml"
+		}
 		d.inert = x
 	}
 	return d.inert
