@@ -10,14 +10,17 @@ import (
 // of non-syntax characters and lone braces.
 func validate(src string, full bool) error {
 	class := false
+	atom, next := false, false // whether what's before can be repeated
 	for i := 0; i < len(src); i++ {
 		c := src[i]
+		atom, next = next, strings.IndexByte("(|^$*+?", c) < 0
 		switch {
 		case c == '\\':
 			if i+1 == len(src) {
 				return errors.New("\\ at end of pattern")
 			}
 			i++
+			next = src[i] != 'b' && src[i] != 'B'
 			if full {
 				if err := checkEscape(src, i, class); err != nil {
 					return err
@@ -51,7 +54,11 @@ func validate(src string, full bool) error {
 		case full && (c == '{' || c == '}'):
 			if c == '{' && quantifierAt(src[i:]) && i > 0 {
 				i += strings.IndexByte(src[i:], '}')
+				next = false
 				continue
+			}
+			if c == '{' && atom {
+				return errors.New("incomplete quantifier")
 			}
 			return errors.New("lone quantifier brackets")
 		}
@@ -122,6 +129,9 @@ func checkEscape(src string, i int, class bool) error {
 	if strings.IndexByte(`^$\.*+?()[]{}|/`, c) >= 0 || c == '-' && class ||
 		strings.IndexByte("dDwWsSbBfnrtvcxupPk0123456789", c) >= 0 && !(class && (c == 'B' || c == 'k')) && !(c == 'k' && !strings.HasPrefix(src[i+1:], "<")) {
 		return nil
+	}
+	if c == 'k' && !class {
+		return errors.New("invalid named reference")
 	}
 	return errors.New("invalid escape")
 }

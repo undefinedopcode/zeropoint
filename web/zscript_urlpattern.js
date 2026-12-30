@@ -18,6 +18,9 @@
     idContinue = /^[$_A-Za-z0-9‌‍ª-￿]$/;
   }
   function validName(cp, first) { return (first ? idStart : idContinue).test(cp); }
+  var making = ""; // (which part's pattern errors are of)
+  function fail(why) { throw new TypeError("Failed to construct 'URLPattern': " + making + why); }
+  var KIND = { "open": "'{'", "close": "'}'", "end": "end of pattern", "other-modifier": "modifier", "asterisk": "asterisk", "name": "name", "regexp": "regex", "char": "character", "escaped-char": "escaped character" };
   function ascii(cp) { return cp.codePointAt(0) <= 0x7f; }
 
   // tokenize is the tokenizer: policy "strict" throws where "lenient"
@@ -31,16 +34,17 @@
       index = nextPos;
     }
     function addDefault(type) { add(type, next, index, next - index); }
-    function error(nextPos, valuePos) {
-      if (policy === "strict") throw new TypeError("Failed to construct 'URLPattern': invalid pattern");
+    function error(nextPos, valuePos, why, at) {
+      if (policy === "strict") fail(why + " at index " + (at === undefined ? index : at) + ".");
       add("invalid-char", nextPos, valuePos, nextPos - valuePos);
     }
+    function notAscii(rs, at) { error(rs, index, "Invalid non-ASCII character 0x" + cp.codePointAt(0).toString(16), at); }
     while (index < n) {
       get(index);
       if (cp === "*") { addDefault("asterisk"); continue; }
       if (cp === "+" || cp === "?") { addDefault("other-modifier"); continue; }
       if (cp === "\\") {
-        if (index === n - 1) { error(next, index); continue; }
+        if (index === n - 1) { error(next, index, "Trailing escape character"); continue; }
         var esc = next;
         get(next);
         add("escaped-char", next, esc, next - esc);
@@ -55,7 +59,7 @@
           if (!validName(cp, np === ns)) break;
           np = next;
         }
-        if (np <= ns) { error(ns, index); continue; }
+        if (np <= ns) { error(ns, index, "Missing parameter name"); continue; }
         add("name", np, ns, np - ns);
         continue;
       }
@@ -63,12 +67,12 @@
         var depth = 1, rp = next, rs = rp, bad = false;
         while (rp < n) {
           get(rp);
-          if (!ascii(cp)) { error(rs, index); bad = true; break; }
-          if (rp === rs && cp === "?") { error(rs, index); bad = true; break; }
+          if (!ascii(cp)) { notAscii(rs, rp); bad = true; break; }
+          if (rp === rs && cp === "?") { if (policy === "strict") fail("Regex cannot start with '?' at index " + rp); error(rs, index); bad = true; break; }
           if (cp === "\\") {
-            if (rp === n - 1) { error(rs, index); bad = true; break; }
+            if (rp === n - 1) { error(rs, index, "Trailing escape character", rp); bad = true; break; }
             get(next);
-            if (!ascii(cp)) { error(rs, index); bad = true; break; }
+            if (!ascii(cp)) { notAscii(rs, rp + 1); bad = true; break; }
             rp = next;
             continue;
           }
@@ -77,18 +81,18 @@
             if (depth === 0) { rp = next; break; }
           } else if (cp === "(") {
             depth++;
-            if (rp === n - 1) { error(rs, index); bad = true; break; }
+            if (rp === n - 1) { error(rs, index, "Unbalanced regex", rp); bad = true; break; }
             var tmp = next;
             get(next);
-            if (cp !== "?") { error(rs, index); bad = true; break; }
+            if (cp !== "?") { error(rs, index, "Unnamed capturing groups are not allowed", rp + 1); bad = true; break; }
             next = tmp;
           }
           rp = next;
         }
         if (bad) continue;
-        if (depth !== 0) { error(rs, index); continue; }
+        if (depth !== 0) { error(rs, index, "Unbalanced regex"); continue; }
         var rl = rp - rs - 1;
-        if (rl === 0) { error(rs, index); continue; }
+        if (rl === 0) { error(rs, index, "Missing regex"); continue; }
         add("regexp", rp, rs, rl);
         continue;
       }
@@ -125,7 +129,10 @@
     }
     function required(type) {
       var t = tryConsume(type);
-      if (!t) throw new TypeError("Failed to construct 'URLPattern': invalid pattern");
+      if (!t) {
+        t = toks[i];
+        fail("Unexpected " + (KIND[t.type] || t.type) + " '" + t.value + "' at index " + t.index + ", expected " + KIND[type === "close" ? "close" : "end"] + ".");
+      }
       return t;
     }
     function text() {
@@ -162,7 +169,7 @@
       if (nameTok) name = nameTok.value;
       else if (rwTok) name = String(nextNum++);
       for (var k = 0; k < parts.length; k++) {
-        if (parts[k].name === name) throw new TypeError("Failed to construct 'URLPattern': duplicate name '" + name + "'");
+        if (parts[k].name === name) fail("Duplicate group name '" + name + "' at index " + toks[i].index + ".");
       }
       parts.push({ type: type, value: rv, modifier: mod, name: name, prefix: encode(prefix), suffix: encode(suffix) });
     }
@@ -258,13 +265,23 @@
 
   var DEFAULT = { delimiter: "", prefix: "" }, HOSTNAME = { delimiter: ".", prefix: "" }, PATHNAME = { delimiter: "/", prefix: "/" };
 
-  function compile(input, encode, o, ignoreCase) {
+  // compile compiles the pattern of one of a URL's parts (what).
+  function compile(what, input, encode, o, ignoreCase) {
+    var was = making;
+    making = "Invalid " + what + " pattern '" + input + "'. ";
+    try { return compiled(input, encode, o, ignoreCase); } finally { making = was; }
+  }
+  function compiled(input, encode, o, ignoreCase) {
     var parts = parsePattern(input, o, encode);
     var re = regexpOf(parts, o), rx;
     try {
       rx = new RegExp(re.source, ignoreCase ? "vi" : "v");
     } catch (e) {
-      throw new TypeError("Failed to construct 'URLPattern': invalid regular expression in '" + input + "'");
+      for (var j = 0; j < parts.length; j++) {
+        if (parts[j].type !== "regexp") continue;
+        try { new RegExp(parts[j].value, "v"); } catch (e) { fail("Custom regular expression group '" + parts[j].value + "' is invalid."); }
+      }
+      fail("The pattern is too complex.");
     }
     var groups = false;
     for (var k = 0; k < parts.length; k++) if (parts[k].type === "regexp") groups = true;
@@ -275,12 +292,10 @@
 
   var SPECIAL = { "ftp": "21", "file": "", "http": "80", "https": "443", "ws": "80", "wss": "443" };
   function special(s) { return Object.prototype.hasOwnProperty.call(SPECIAL, s); }
-  function fail(what) { throw new TypeError("Failed to construct 'URLPattern': invalid " + what); }
-
   function canonProtocol(v) {
     if (v === "") return v;
     var u;
-    try { u = new URLCtor(v + "://dummy.invalid"); } catch (e) { fail("protocol '" + v + "'"); }
+    try { u = new URLCtor(v + "://dummy.invalid"); } catch (e) { fail("Invalid protocol '" + v + "'."); }
     return u.protocol.slice(0, -1);
   }
   function canonUsername(v) {
@@ -299,17 +314,17 @@
     v = v.replace(/[\t\n\r]/g, "");
     if (v === "") return v;
     // (a forbidden host code point fails, as the host parser has it)
-    if (/[\x00\t\n\r #/:<>?@[\\\]^|]/.test(v) && !/^[^\t\n\r #/:?\\]*[/:?#\\]/.test(v)) fail("hostname '" + v + "'");
+    if (/[\x00\t\n\r #/:<>?@[\\\]^|]/.test(v) && !/^[^\t\n\r #/:?\\]*[/:?#\\]/.test(v)) fail("Invalid hostname '" + v + "'.");
     var u = new URLCtor((protocol && special(protocol) && protocol !== "file" ? protocol : "https") + "://dummy.invalid");
     if (protocol && !special(protocol)) u = new URLCtor(protocol + "://dummy.invalid");
     u.hostname = v;
-    if (u.hostname === "dummy.invalid") fail("hostname '" + v + "'");
+    if (u.hostname === "dummy.invalid") fail("Invalid hostname '" + v + "'.");
     return u.hostname;
   }
   function canonIPv6(v) {
     var r = "";
     for (var c of v) {
-      if (!/[0-9a-fA-F[\]:]/.test(c)) fail("IPv6 hostname '" + v + "'");
+      if (!/[0-9a-fA-F[\]:]/.test(c)) fail("Invalid IPv6 hostname character '" + c + "' in '" + v + "'.");
       r += c.toLowerCase();
     }
     return r;
@@ -319,9 +334,9 @@
     // (its leading digits: what follows them is dropped, as the URL
     // parser's port state has it given a state override)
     var s = /^[0-9]*/.exec(v.replace(/[\t\n\r]/g, ""))[0];
-    if (s === "") fail("port '" + v + "'");
+    if (s === "") fail("Invalid port '" + v + "'.");
     var n = Number(s);
-    if (n > 65535) fail("port '" + v + "'");
+    if (n > 65535) fail("Invalid port '" + v + "'.");
     if (protocol !== undefined && special(protocol) && SPECIAL[protocol] === String(n)) return "";
     return String(n);
   }
@@ -376,7 +391,7 @@
     var base = null;
     function baseStr(s) { return type === "pattern" ? escapePattern(s) : s; }
     if (has("baseURL")) {
-      try { base = new URLCtor(init.baseURL); } catch (e) { fail("base URL"); }
+      try { base = new URLCtor(init.baseURL); } catch (e) { fail("Invalid baseURL '" + init.baseURL + "'."); }
       if (!has("protocol")) r.protocol = baseStr(base.protocol.slice(0, -1));
       if (type !== "pattern" && !has("protocol") && !has("hostname") && !has("port") && !has("username")) r.username = baseStr(base.username);
       if (type !== "pattern" && !has("protocol") && !has("hostname") && !has("port") && !has("username") && !has("password")) r.password = baseStr(base.password);
@@ -478,7 +493,7 @@
           break;
         case "protocol":
           if (nonSpecial(ti, ":")) {
-            var pc = compile(componentString(), canonProtocol, DEFAULT, false);
+            var pc = compile("protocol", componentString(), canonProtocol, DEFAULT, false);
             specialProto = matchesSpecial(pc);
             var nextState = "pathname", skip = 1;
             if (nonSpecial(ti + 1, "/") && nonSpecial(ti + 2, "/")) { nextState = "authority"; skip = 3; }
@@ -586,15 +601,15 @@
     if (special(p.protocol) && p.port === SPECIAL[p.protocol]) p.port = "";
     var c = {};
     var ic = options.ignoreCase;
-    c.protocol = compile(p.protocol, canonProtocol, DEFAULT, false);
-    c.username = compile(p.username, canonUsername, DEFAULT, false);
-    c.password = compile(p.password, canonPassword, DEFAULT, false);
-    c.hostname = ipv6Pattern(p.hostname) ? compile(p.hostname, canonIPv6, HOSTNAME, false) : compile(p.hostname, function (v) { return canonHostname(v); }, HOSTNAME, false);
-    c.port = compile(p.port, function (v) { return canonPort(v); }, DEFAULT, false);
-    if (matchesSpecial(c.protocol)) c.pathname = compile(p.pathname, canonPathname, PATHNAME, ic);
-    else c.pathname = compile(p.pathname, canonOpaquePathname, DEFAULT, ic);
-    c.search = compile(p.search, canonSearch, DEFAULT, ic);
-    c.hash = compile(p.hash, canonHash, DEFAULT, ic);
+    c.protocol = compile("protocol", p.protocol, canonProtocol, DEFAULT, false);
+    c.username = compile("username", p.username, canonUsername, DEFAULT, false);
+    c.password = compile("password", p.password, canonPassword, DEFAULT, false);
+    c.hostname = ipv6Pattern(p.hostname) ? compile("hostname", p.hostname, canonIPv6, HOSTNAME, false) : compile("hostname", p.hostname, function (v) { return canonHostname(v); }, HOSTNAME, false);
+    c.port = compile("port", p.port, function (v) { return canonPort(v); }, DEFAULT, false);
+    if (matchesSpecial(c.protocol)) c.pathname = compile("pathname", p.pathname, canonPathname, PATHNAME, ic);
+    else c.pathname = compile("pathname", p.pathname, canonOpaquePathname, DEFAULT, ic);
+    c.search = compile("search", p.search, canonSearch, DEFAULT, ic);
+    c.hash = compile("hash", p.hash, canonHash, DEFAULT, ic);
     $.set(this, c);
   }
 

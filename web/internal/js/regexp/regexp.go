@@ -207,17 +207,18 @@ func Compile(source, flags string) (*Pattern, error) {
 	if !ok {
 		return nil, fmt.Errorf("Invalid flags supplied to RegExp constructor '%s'", flags)
 	}
+	flags = f.String()
 	src := source
-	full := f.Unicode
-	if err := validate(src, f.Unicode); err != nil {
-		return nil, fmt.Errorf("Invalid regular expression: /%s/%s: %s", source, flags, v8Reason(err))
-	}
+	full := f.Unicode || f.UnicodeSets
 	if f.UnicodeSets {
 		s, err := convertRegexpSets(src)
 		if err != nil {
 			return nil, fmt.Errorf("Invalid regular expression: /%s/%s: %s", source, flags, v8Reason(err))
 		}
-		src, full = s, true
+		src = s // (as u would have it, which is what's checked)
+	}
+	if err := validate(src, full); err != nil {
+		return nil, fmt.Errorf("Invalid regular expression: /%s/%s: %s", source, flags, v8Reason(err))
 	}
 	if f.IgnoreCase && !f.DotAll && !modifiesDotAll(src) {
 		src = fastDot(src)

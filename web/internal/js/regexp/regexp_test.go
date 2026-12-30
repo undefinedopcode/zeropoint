@@ -139,3 +139,27 @@ func TestSurrogateClasses(t *testing.T) {
 		}
 	}
 }
+
+// Patterns with the v flag are as strict as u's outside classes, and the
+// errors are V8's.
+func TestStrictSets(t *testing.T) {
+	for _, c := range []struct{ src, flags, want string }{
+		{`\m`, "v", `/\m/v: Invalid escape`},
+		{`\-`, "vi", `/\-/iv: Invalid escape`},
+		{`]`, "v", `/]/v: Lone quantifier brackets`},
+		{`{`, "v", `/{/v: Lone quantifier brackets`},
+		{`a{`, "v", `/a{/v: Incomplete quantifier`},
+		{`a{`, "u", `/a{/u: Incomplete quantifier`},
+		{`(?<a>b)\k`, "v", `/(?<a>b)\k/v: Invalid named reference`},
+		{`[a&&[b\-]]x{2}[\q{ab|c}]`, "v", ""},
+		{`a{`, "", ""},
+	} {
+		got := ""
+		if _, err := Compile(c.src, c.flags); err != nil {
+			got = strings.TrimPrefix(err.Error(), "Invalid regular expression: ")
+		}
+		if got != c.want {
+			t.Errorf("/%s/%s: %q, not %q", c.src, c.flags, got, c.want)
+		}
+	}
+}
