@@ -139,7 +139,11 @@ func (z *Zero) frameSized() {
 		return
 	}
 	p := h.parent
-	if p.laying || p.viewed.ts == nil || p.scriptsOn() == nil || !p.js.sameOrigin(z) {
+	if p.laying || p.js == nil || !p.js.sameOrigin(z) {
+		return
+	}
+	p.frameSized() // (its parent may be a frame never read either)
+	if p.viewed.ts == nil || p.scriptsOn() == nil {
 		return
 	}
 	p.scriptLayout()
@@ -147,14 +151,25 @@ func (z *Zero) frameSized() {
 	if f == nil || f.child != z || p.page == nil {
 		return
 	}
-	b := p.page.BoxOf(h.el)
-	if b == nil {
+	var fw, fh float32
+	zoom := float32(1)
+	if b := p.page.BoxOf(h.el); b != nil && !p.unshown() {
+		_, _, fw, fh = b.ContentBox()
+		zoom = b.Style.EffectiveZoom()
+		fw, fh = fw/zoom, fh/zoom
+	}
+	if fw <= 0 || fh <= 0 {
+		// Not shown (display: none, or no size): its document has styles
+		// all the same, in a view of no size.
+		if z.cur == nil {
+			z.viewed.w, z.viewed.h, z.viewed.ts = 0, 0, p.viewed.ts
+			z.laying = true
+			defer func() { z.laying = false }()
+			z.layoutDoc(z.js.d, z.viewed)
+		}
 		return
 	}
-	_, _, fw, fh := b.ContentBox()
-	zoom := b.Style.EffectiveZoom()
-	fw, fh = fw/zoom, fh/zoom
-	if fw <= 0 || fh <= 0 || fw == f.w && fh == f.h && zoom == f.zoomOr1() && z.cur != nil {
+	if fw == f.w && fh == f.h && zoom == f.zoomOr1() && z.cur != nil {
 		return
 	}
 	f.w, f.h, f.zoom = fw, fh, zoom
@@ -163,6 +178,13 @@ func (z *Zero) frameSized() {
 	z.laying = true
 	defer func() { z.laying = false }()
 	z.layoutDoc(z.js.d, z.viewed)
+}
+
+// unshown says z's frame has no box in its parent's page (display: none),
+// or that one's hasn't: its document has styles, but no boxes.
+func (z *Zero) unshown() bool {
+	h := z.host
+	return h != nil && h.parent != nil && h.parent.page != nil && (h.parent.page.BoxOf(h.el) == nil || h.parent.unshown())
 }
 
 // scanFrames is d's iframes, those in shadow trees too, in tree order (found again only when its

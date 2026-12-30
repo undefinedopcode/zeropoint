@@ -1103,7 +1103,10 @@ func xmlType(ctype string) bool {
 
 func (z *Zero) env(w, h float32, dark bool) css.Env {
 	sg := z.screen()
-	return css.Env{Width: float64(max(w, 1)), Height: float64(max(h, 1)), DeviceWidth: float64(sg.W), DeviceHeight: float64(sg.H),
+	if z.host == nil || z.viewed.ts == nil { // (a frame's may be of no size)
+		w, h = max(w, 1), max(h, 1)
+	}
+	return css.Env{Width: float64(w), Height: float64(h), DeviceWidth: float64(sg.W), DeviceHeight: float64(sg.H),
 		Scale: 1, Print: z.printing, Dark: dark && !z.printing, ReducedMotion: z.reduced, Scripting: z.scripts && !z.ownScriptsOff.Load()}
 }
 

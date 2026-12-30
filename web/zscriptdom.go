@@ -2062,6 +2062,7 @@ func (cs *computedStyle) value(prop string) string {
 				ok = b == nil || b.Kind != layout.Inline
 			}
 		}
+		ok = ok && !cs.e.envOf(cs.n).z.unshown()
 		if !ok {
 			// No box (display: none, or not in the document), or an
 			// inline one: the computed value.
