@@ -2009,8 +2009,8 @@ func (e *scriptEnv) tokenList(p *js.Object, attr string) {
 	// have none to ask about.
 	e.method(p, "supports", func(n *dom.Node, c js.Call) any {
 		known := supportedTokens[attr]
-		if attr == "rel" && n.IsSVG("a") {
-			known = svgRelTokens
+		if attr == "rel" && !n.Is(atom.Link) {
+			known = goRelTokens
 		}
 		if known == nil {
 			panic(e.vm.TypeError("DOMTokenList has no supported tokens."))

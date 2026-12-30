@@ -903,6 +903,11 @@ func (e *scriptEnv) setupNet() {
 				z.scrollKeep = nil
 				f()
 			}
+		case "target":
+			n := fragmentElement(z.cur, to)
+			z.setTarget(n)
+			z.restyled()
+			return e.wrap(n)
 		case "pop":
 			e.fire(windowKey{}, &jsEvent{typ: "popstate", kind: "PopStateEvent", trusted: true, init: map[string]any{"state": js.Null, "hasUAVisualTransition": false}})
 		case "reloaded": // (as Chrome: history.state goes)

@@ -6,8 +6,8 @@ import "strings"
 // attribute takes, as Chrome does (scripts ask before using one: rel
 // "prefetch", say).
 var supportedTokens = map[string]map[string]bool{
-	"rel": set("alternate", "dns-prefetch", "icon", "manifest", "modulepreload", "next", "noopener", "noreferrer",
-		"opener", "pingback", "preconnect", "prefetch", "preload", "search", "stylesheet", "compression-dictionary", "expect"),
+	"rel": set("alternate", "apple-touch-icon", "apple-touch-icon-precomposed", "canonical", "compression-dictionary", "dns-prefetch",
+		"icon", "manifest", "modulepreload", "next", "preconnect", "prefetch", "preload", "prerender", "stylesheet"),
 	"blocking":     set("render"),
 	"controlslist": set("nodownload", "nofullscreen", "noplaybackrate", "noremoteplayback"),
 	"sandbox": set("allow-downloads", "allow-forms", "allow-modals", "allow-orientation-lock", "allow-pointer-lock",
@@ -15,7 +15,8 @@ var supportedTokens = map[string]map[string]bool{
 		"allow-storage-access-by-user-activation", "allow-top-navigation", "allow-top-navigation-by-user-activation"),
 }
 
-var svgRelTokens = set("noopener", "noreferrer", "opener")
+// goRelTokens are a link's, or a form's: what it takes about where it goes.
+var goRelTokens = set("noopener", "noreferrer", "opener")
 
 func set(ss ...string) map[string]bool {
 	m := make(map[string]bool, len(ss))

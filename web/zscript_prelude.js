@@ -3872,6 +3872,7 @@
     getters(NavigateEvent.prototype, ["navigationType", "destination", "canIntercept", "userInitiated", "hashChange", "signal", "formData", "downloadRequest", "info", "hasUAVisualTransition", "sourceElement"]);
     def(NavigateEvent.prototype, "intercept", function intercept(opts) {
       var x = S(this), handler = option(opts, "handler"), pre = option(opts, "precommitHandler");
+      if (!x.kind) throw new DOMException("Failed to execute 'intercept' on 'NavigateEvent': intercept() may only be called on a trusted event.", "SecurityError");
       if (!x.dispatching) throw new DOMException("Failed to execute 'intercept' on 'NavigateEvent': intercept() may only be called while the navigate event is being dispatched.", "InvalidStateError");
       if (!x.canIntercept) throw new DOMException("Failed to execute 'intercept' on 'NavigateEvent': A navigation with URL '" + x.destination.url + "' cannot be intercepted by in a window with origin '" + location.origin + "' and URL '" + location.href + "'.", "SecurityError");
       if (this.defaultPrevented) throw new DOMException("Failed to execute 'intercept' on 'NavigateEvent': intercept() may not be called if the event has been canceled.", "InvalidStateError");
@@ -3884,7 +3885,10 @@
     });
     def(NavigateEvent.prototype, "scroll", function scroll() {
       var x = S(this);
-      if (!x.intercepted || x.scrolled || !x.committed) throw new DOMException("Failed to execute 'scroll' on 'NavigateEvent': scroll() may only be called once, on an intercepted navigation that has committed.", "InvalidStateError");
+      if (!x.kind) throw new DOMException("Failed to execute 'scroll' on 'NavigateEvent': scroll() may only be called on a trusted event.", "SecurityError");
+      var no = this.defaultPrevented ? "scroll() may not be called if the event has been canceled." : !x.intercepted ? "intercept() must be called before scroll()" :
+        !x.committed ? "scroll() may not be called before commit." : x.over ? "scroll() may not be called after transition completes" : x.scrolled ? "scroll() already called" : "";
+      if (no) throw new DOMException("Failed to execute 'scroll' on 'NavigateEvent': " + no, "InvalidStateError");
       doScroll(x);
     });
     function option(opts, name) {
@@ -4034,12 +4038,8 @@
     function doScroll(x) {
       x.scrolled = true;
       if (x.kind === "traverse") { host.navDo("scroll", "", false, undefined, false); return; }
-      var u = new URL(location.href);
-      if (u.hash.length > 1) {
-        var el = g.document.getElementById(decodeURIComponent(u.hash.slice(1)));
-        if (el) { el.scrollIntoView(); return; }
-      }
-      if (x.kind !== "reload") g.scrollTo(0, 0);
+      var el = host.navDo("target", new URL(location.href).hash.slice(1), false, undefined, false); // (:target now)
+      if (el) el.scrollIntoView(); else g.scrollTo(0, 0);
     }
     // the navigate event for a navigation about to happen (o: kind, url,
     // user, source, sameDoc, key, id, form; info, state, hasState and
@@ -4132,6 +4132,7 @@
         if (ongoing !== st) return;
         ongoing = null;
         if (x.intercepted && !x.scrolled && x.scroll !== "manual") doScroll(x);
+        x.over = true;
         if (x.intercepted && x.focusReset !== "manual") {
           var ae = g.document.activeElement;
           if (ae && ae !== g.document.body && ae === st.focusBefore && typeof ae.blur === "function") ae.blur();
