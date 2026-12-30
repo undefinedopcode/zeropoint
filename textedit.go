@@ -76,6 +76,7 @@ type textEdit struct {
 	limit   func(before, put, after string) string
 	was     string
 	told    string
+	dropped bool // the app took what was being composed away: the input method's to hear
 
 	// version counts changes to the text (and preedit). starts are the
 	// lines' first runes as of startsAt; widest the widest line's width
@@ -703,6 +704,10 @@ func (e *textEdit) adoptEdition(v string, edition uint64) {
 		return
 	}
 	e.edition, e.elValue = edition, v
+	if len(e.preedit) > 0 {
+		e.setPreedit("", -1)
+		e.dropped = true
+	}
 	if v != string(e.text) {
 		e.set(v)
 		e.undo, e.redo = nil, nil // (what's gone stays gone)

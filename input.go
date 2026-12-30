@@ -129,16 +129,40 @@ func (w *Window) ime(e platform.IMEEvent) {
 		return
 	}
 	ed := f.edit
+	// (A page's hears of each of these, of what's being composed too.)
+	page := f.el.id != "" && w.webCtls[f.el.id] != nil
+	tell := func(c *WebComposition) {
+		w.imeCaused = true
+		ev := TextChanged{ID: f.el.id, Text: ed.changed()}
+		if page && c != nil {
+			ev.Edit = &TextEdit{Compose: c}
+		}
+		w.emit(ev)
+	}
 	changed := ed.deleteAround(e.DeleteBefore, e.DeleteAfter)
+	if changed && page {
+		tell(nil)
+		changed = false
+	}
 	if e.Commit != "" {
 		ed.preedit = nil
 		ed.insert(e.Commit)
-		changed = true
+		if changed = true; page {
+			tell(&WebComposition{Commit: e.Commit})
+			changed = false
+		}
 	}
-	ed.setPreedit(e.Preedit, e.PreeditCursor)
+	if was := len(ed.preedit) > 0; page && (was || e.Preedit != "") {
+		if !was && ed.hasSelection() {
+			ed.cut() // (it's in place of what's selected)
+		}
+		ed.setPreedit(e.Preedit, e.PreeditCursor)
+		tell(&WebComposition{Preedit: e.Preedit, Cursor: e.PreeditCursor})
+	} else {
+		ed.setPreedit(e.Preedit, e.PreeditCursor)
+	}
 	if changed {
-		w.imeCaused = true
-		w.emit(TextChanged{ID: f.el.id, Text: ed.changed()})
+		tell(nil)
 	}
 	w.blinkStart, w.styleDirty = time.Now(), true
 }
@@ -162,6 +186,13 @@ func (w *Window) syncTextInput() {
 				1, int(math.Ceil(float64(lh / sc))),
 			},
 		}
+	}
+	if f := w.focus; f != nil && f.edit != nil && f.edit.dropped {
+		// The app took away what was being composed: so does the input
+		// method, told that the field's another.
+		f.edit.dropped = false
+		w.native.SetTextInput(platform.TextInputState{})
+		w.imeSent, st.FromIME = platform.TextInputState{}, false
 	}
 	if f := w.focus; f != nil && f.web != nil && f.el.web != nil && w.windowFocused && w.imeIn && f.web.state.Editing.On {
 		in, at, sc := f.web.state.Editing, f.web.at, w.scale

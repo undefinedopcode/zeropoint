@@ -1139,12 +1139,16 @@ func (z *Zero) focusMoved(old, n *dom.Node) {
 		return
 	}
 	if old != nil {
-		if e.edited[old] {
-			delete(e.edited, old)
-			e.uiEvent(old, "Event", "change", true, false, nil)
-		}
 		z.focusEl = old
 		e.endComposing(false)
+		if e.edited[old] && z.focusEl == old && z.scriptsOn() == e {
+			delete(e.edited, old)
+			z.focusEl = n
+			e.uiEvent(old, "Event", "change", true, false, nil)
+			if z.focusEl == n {
+				z.focusEl = old
+			}
+		}
 		if z.focusEl != old || z.scriptsOn() != e {
 			return
 		}

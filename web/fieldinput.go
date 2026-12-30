@@ -140,6 +140,11 @@ func textDiff(was, now []rune, caret int) (a, b int, put []rune) {
 // it first, and may refuse it.
 func (z *Zero) fieldTyped(f *zfield, c zp.TextChanged) {
 	fm, v, js := z.form, z.form.value(f), z.scriptsOn()
+	if c.Edit != nil && c.Edit.Compose != nil {
+		if fm.typed = (zp.WebKey{}); js != nil && !f.readOnly && z.fieldComposes(f, c) {
+			return
+		}
+	}
 	if fm.refused == f {
 		fm.refused = nil
 		z.refuse(f, c.Edit)
@@ -370,4 +375,141 @@ func limitNumber(before, put, after string) string {
 		}
 	}
 	return in.String()
+}
+
+// fieldComp is what an input method's composing in a field: part of its
+// value, to the page, but not of its control's text.
+type fieldComp struct {
+	at      int    // where it is, in runes
+	text    []rune // what it is
+	edition uint64 // the value's: another, and the page has put it out
+}
+
+// composing says whether something's being composed in v's text.
+func (v *zvalue) composing() bool { return v.comp != nil && v.comp.edition == v.edition }
+
+// typed is v's text without what's being composed: its control's.
+func (v *zvalue) typed() string {
+	if !v.composing() || len(v.comp.text) == 0 {
+		return v.text
+	}
+	t, c := []rune(v.text), v.comp
+	return string(t[:c.at]) + string(t[c.at+len(c.text):])
+}
+
+// fieldComposes has the page hear of what an input method did in f, as
+// Chrome tells of it. false: it's to be told as if typed.
+func (z *Zero) fieldComposes(f *zfield, c zp.TextChanged) bool {
+	fm, v, js := z.form, z.form.value(f), z.scriptsOn()
+	by, cp := c.Edit.Compose, v.comp
+	if !v.composing() {
+		if cp, v.comp, js.ed.composing = nil, nil, false; by.Commit != "" {
+			return false
+		}
+		if by.Preedit == "" {
+			return true
+		}
+	}
+	same := func() bool {
+		return z.form == fm && z.scriptsOn() == js && v.comp == cp && (cp == nil || v.composing())
+	}
+	fire := func(event, data string) bool {
+		js.uiEvent(f.n, "CompositionEvent", event, true, true, map[string]any{"data": data})
+		return same()
+	}
+	if !z.fieldShown(f.n) {
+		z.refuse(f, c.Edit)
+		return true
+	}
+	now := []rune(v.text)
+	var a, b int
+	if cp == nil {
+		// It begins, in place of what's selected.
+		if v.text == c.Edit.Was {
+			a, b = min(c.Edit.Anchor, c.Edit.Caret), max(c.Edit.Anchor, c.Edit.Caret)
+		} else {
+			_, s, t := js.fieldState(f.n)
+			a, b = u16ToRunes(v.text, s), u16ToRunes(v.text, t)
+		}
+		js.userSelected(f.n, a, b)
+		if !fire("compositionstart", string(now[a:b])) {
+			return true
+		}
+		cp = &fieldComp{at: a, edition: v.edition}
+		v.comp, js.ed.composing = cp, true
+	} else {
+		a, b = cp.at, cp.at+len(cp.text)
+		js.userSelected(f.n, a, b)
+	}
+	last, text := by.Preedit == "", by.Commit+by.Preedit
+	if !fire("compositionupdate", text) {
+		return true
+	}
+	input := func(event string, data any) bool {
+		js.uiEvent(f.n, "InputEvent", event, true, false, map[string]any{"inputType": "insertCompositionText", "data": data, "isComposing": true})
+		return same()
+	}
+	if !input("beforeinput", text) {
+		return true
+	}
+	put, at, refused := []rune(text), len([]rune(text)), false
+	if last {
+		if limit := f.limit(); limit != nil {
+			put = []rune(limit(string(now[:a]), text, string(now[b:])))
+		}
+		if !js.uiEvent(f.n, "TextEvent", "textInput", true, true, map[string]any{"data": string(put)}) && same() {
+			put, refused = cp.text, true // (what was there stays)
+			v.edition++   // (which its control hasn't)
+			cp.edition = v.edition
+			fm.gen++
+			z.restyled()
+		} else if !same() {
+			return true
+		}
+		at = len(put)
+	} else if by.Cursor >= 0 {
+		at = len([]rune(text[:runeAt(text, by.Cursor)]))
+	}
+	v.text = string(now[:a]) + string(put) + string(now[b:])
+	cp.text = put
+	js.userSelected(f.n, a+at, a+at)
+	z.valueMoved(f.n)
+	validityChanged(f.n)
+	js.edited[f.n] = true
+	if !refused {
+		var data any
+		if len(put) > 0 {
+			data = string(put)
+		}
+		if !input("input", data) {
+			return true
+		}
+	}
+	if last {
+		v.comp, js.ed.composing = nil, false
+		js.uiEvent(f.n, "CompositionEvent", "compositionend", true, true, map[string]any{"data": text})
+	}
+	return true
+}
+
+// fieldComposed ends what's being composed in the field the focus is
+// leaving, which keeps it. false: nothing was.
+func (z *Zero) fieldComposed() bool {
+	f := z.fieldAt(z.focusEl)
+	if f == nil || !f.typedIn() {
+		return false
+	}
+	v := z.form.value(f)
+	if !v.composing() {
+		return false
+	}
+	text := string(v.comp.text)
+	v.comp = nil
+	v.edition++ // (its control hasn't it)
+	z.form.gen++
+	z.restyled()
+	e := z.scriptsOn()
+	e.ed.composing = false
+	e.uiEvent(f.n, "CompositionEvent", "compositionend", true, true, map[string]any{"data": text})
+	return true
 }

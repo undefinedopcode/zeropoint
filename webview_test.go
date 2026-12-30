@@ -446,3 +446,44 @@ func TestWebCompose(t *testing.T) {
 		t.Fatalf("after the page ended it: %+v", got)
 	}
 }
+
+// A page hears of what an input method composes in its fields, which take
+// it out again if the page does.
+func TestWebControlComposing(t *testing.T) {
+	th := LightTheme
+	f := &fakeControls{}
+	h := newHarness(t, Col(WebView(&th, "web", f).W(Px(400)).H(Px(300))).Padding(20))
+	q := h.node("\x00f\x00q")
+	h.click(q)
+	h.typeText("ab")
+	h.key(KeyLeft, "", ModShift)
+	f.got = nil
+	h.w.ime(platform.IMEEvent{Preedit: "k", PreeditCursor: 1})
+	h.w.ime(platform.IMEEvent{Commit: "か", Preedit: "n", PreeditCursor: -1})
+	var got []TextChanged
+	for _, e := range f.got {
+		if c, ok := e.(TextChanged); ok {
+			got = append(got, c)
+		}
+	}
+	want := []struct {
+		text string
+		edit TextEdit
+	}{
+		{"a", TextEdit{Was: "ab", Anchor: 2, Caret: 1, Compose: &WebComposition{Preedit: "k", Cursor: 1}}},
+		{"aか", TextEdit{Was: "a", Anchor: 1, Caret: 1, Compose: &WebComposition{Commit: "か"}}},
+		{"aか", TextEdit{Was: "aか", Anchor: 2, Caret: 2, Compose: &WebComposition{Preedit: "n", Cursor: -1}}},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("%d edits: %+v", len(got), got)
+	}
+	for i, w := range want {
+		if e := got[i].Edit; got[i].Text != w.text || e == nil || e.Was != w.edit.Was || e.Anchor != w.edit.Anchor || e.Caret != w.edit.Caret || *e.Compose != *w.edit.Compose {
+			t.Errorf("%d: %q %+v, want %q %+v", i, got[i].Text, e, w.text, w.edit)
+		}
+	}
+	q.edit.adoptEdition("zz", 7)
+	if len(q.edit.preedit) != 0 || !q.edit.dropped {
+		t.Error("still composing in a value of the page's")
+	}
+}

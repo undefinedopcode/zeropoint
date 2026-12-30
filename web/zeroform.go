@@ -72,7 +72,8 @@ type zfield struct {
 // zvalue is a field's value as the user has left it.
 type zvalue struct {
 	text    string
-	edition uint64 // counts the texts it was given but by typing (setText)
+	comp    *fieldComp // what an input method's composing in it
+	edition uint64     // counts the texts it was given but by typing (setText)
 	checked bool
 	num     float64
 	color   zp.Color
@@ -719,9 +720,9 @@ func (fm *zform) control(t *zp.Theme, pg *layout.Page, f *zfield, mode layout.Co
 	switch f.kind {
 	case fieldText, fieldPassword, fieldTextArea:
 		if f.kind == fieldTextArea {
-			e = zp.TextArea(t, f.id, v.text)
+			e = zp.TextArea(t, f.id, v.typed())
 		} else {
-			e = zp.TextInput(t, f.id, v.text)
+			e = zp.TextInput(t, f.id, v.typed())
 		}
 		if f.kind == fieldPassword {
 			e.Masked()

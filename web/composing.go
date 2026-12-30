@@ -13,7 +13,7 @@ import (
 // (contenteditable) and EditContexts. What they do comes as a
 // WebComposition; the scripts (zscript_editing.js, zscript_editcontext.js)
 // make the edits and tell of them, as Chrome does. A form's fields are the
-// toolkit's.
+// toolkit's, which tells of what's composed in them (fieldComposes).
 
 // setupComposing gives scripts their operations: setComposeFn(which, step,
 // end), composing(on, range) (what's being composed, in the document),
@@ -43,6 +43,9 @@ func (e *scriptEnv) setupComposing() {
 // an EditContext's (context), or the document's.
 func (e *scriptEnv) endComposing(context bool) {
 	if !e.ed.composing {
+		return
+	}
+	if !context && e.z.fieldComposed() {
 		return
 	}
 	f := e.composeFns[0]

@@ -486,6 +486,9 @@ func (e *scriptEnv) setupForms() {
 			return
 		}
 		setFieldValue(fm, f, s)
+		if v := fm.value(f); v.comp != nil && !v.composing() {
+			v.comp, e.ed.composing = nil, false // (it's gone, and the page isn't told)
+		}
 		z.valueMoved(n)
 		changed(fm)
 	}

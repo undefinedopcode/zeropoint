@@ -143,6 +143,10 @@ type TextChanged struct {
 type TextEdit struct {
 	Was           string
 	Anchor, Caret int
+	// Compose is what an input method did, if it was one: Commit put in
+	// place of what it was composing, or Preedit (which isn't in the
+	// control's text) shown as what it is ("": nothing any more).
+	Compose *WebComposition
 }
 
 // Submit reports Enter in a TextInput.

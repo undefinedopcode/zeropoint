@@ -669,7 +669,11 @@ func (w *Window) webEdit(c TextChanged) TextChanged {
 		return c
 	}
 	n := utf8.RuneCountInString(f.edit.was)
-	c.Edit = &TextEdit{Was: f.edit.was, Anchor: n, Caret: n}
+	var by *WebComposition
+	if c.Edit != nil {
+		by = c.Edit.Compose
+	}
+	c.Edit = &TextEdit{Was: f.edit.was, Anchor: n, Caret: n, Compose: by}
 	if f == w.webSelNode {
 		c.Edit.Anchor, c.Edit.Caret = min(w.webSelSeen[0], n), min(w.webSelSeen[1], n)
 	}
