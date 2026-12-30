@@ -183,7 +183,7 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 			e.z.iconLinksChanged(e.d)
 		}
 		if n.Is(atom.Link) && (name == "href" || name == "rel" || name == "as" || name == "type" || name == "disabled" ||
-			name == "media" || name == "imagesrcset" || name == "imagesizes") {
+			name == "media" || name == "imagesrcset" || name == "imagesizes" || name == "blocking") {
 			e.linkSheet(n)
 		}
 		if (name == "src" || strings.HasSuffix(name, "href")) && !had && n.IsScript() {

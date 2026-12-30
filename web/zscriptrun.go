@@ -219,6 +219,9 @@ func (e *scriptEnv) runScript(s *scriptSource) {
 	if w := e.pageWrite; w != nil && w.waits == s.n {
 		w.waits, w.at = nil, 0
 	}
+	if !s.link && !s.blank {
+		defer e.holdOver(s.n)
+	}
 	if e.ran[s.n] {
 		return
 	}

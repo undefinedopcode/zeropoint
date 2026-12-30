@@ -7,7 +7,7 @@ import "strings"
 // "prefetch", say).
 var supportedTokens = map[string]map[string]bool{
 	"rel": set("alternate", "dns-prefetch", "icon", "manifest", "modulepreload", "next", "noopener", "noreferrer",
-		"opener", "pingback", "preconnect", "prefetch", "preload", "search", "stylesheet", "compression-dictionary"),
+		"opener", "pingback", "preconnect", "prefetch", "preload", "search", "stylesheet", "compression-dictionary", "expect"),
 	"blocking":     set("render"),
 	"controlslist": set("nodownload", "nofullscreen", "noplaybackrate", "noremoteplayback"),
 	"sandbox": set("allow-downloads", "allow-forms", "allow-modals", "allow-orientation-lock", "allow-pointer-lock",

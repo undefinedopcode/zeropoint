@@ -25,6 +25,10 @@ func (e *scriptEnv) contentful(first bool) (best *dom.Node, area float32, later 
 	if e.d == nil || e.d != z.cur || z.page == nil {
 		return nil, 0, true
 	}
+	if z.holdsPicture() {
+		e.frameHeld = true
+		return nil, 0, false // (not shown yet: renderFreed)
+	}
 	if z.due(e.d, z.viewed)&dueOther != 0 && e.contentPuts < contentfulPuts {
 		e.contentPuts++
 		return nil, 0, true

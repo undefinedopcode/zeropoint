@@ -3,6 +3,7 @@ package web
 import (
 	"io"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -310,7 +311,13 @@ func (e *scriptEnv) parseOn(p *dom.Parsed) {
 			e.ran[n], n.Started = true, true
 		}
 	}
+	if p.Script != nil {
+		e.parserAt = p.Script
+	} else if k := len(f.build.Made); k > 0 {
+		e.parserAt = f.build.Made[k-1]
+	}
 	clear(f.build.Made)
+	e.renderFreed()
 }
 
 // fed is the end of the page's coming: what goes by all of it does now.
@@ -333,6 +340,8 @@ func (e *scriptEnv) fed() {
 	if icons {
 		go z.loadIcon(d, iconLinks(d))
 	}
+	e.parserAt = nil
+	e.renderFreed()
 	z.restyled()
 }
 
@@ -382,8 +391,11 @@ func (e *scriptEnv) sheetsHere() {
 // sheetBlocks notes that load, of a sheet the parser has just come to,
 // holds up the scripts after it.
 func (e *scriptEnv) sheetBlocks(load *linkLoad, n *dom.Node) {
-	if !e.meeting || load.blocks {
+	if load.blocks {
 		return
+	}
+	if !e.meeting && !slices.ContainsFunc(e.scripts, func(s *scriptSource) bool { return s.link && s.n == n }) {
+		return // (a script's doing; not if it only changed one the parser put in)
 	}
 	if m := strings.TrimSpace(n.Attr("media")); m != "" &&
 		!css.ParseMediaList(css.Tokenize(m)).Matches(e.z.env(e.z.viewed.w, e.z.viewed.h, e.z.dark)) {
@@ -414,6 +426,7 @@ func (e *scriptEnv) sheetCame(load *linkLoad) {
 		}
 		e.sheetsHere()
 	}
+	e.renderFreed()
 }
 
 // holdsPicture says whether the page isn't to be shown yet: its parser is
@@ -425,10 +438,23 @@ func (z *Zero) holdsPicture() bool {
 	if e == nil || e.pictured {
 		return false
 	}
-	if e.d.coming.Load() && (e.d.dom.Body() == nil || e.sheetsHiding > 0) && time.Since(e.begun) < sheetWait {
+	if (e.d.coming.Load() && e.d.dom.Body() == nil || e.sheetsHiding > 0 || e.sheetQueued()) && time.Since(e.begun) < sheetWait || e.renderHeld() {
 		return true
 	}
 	e.pictured = true
+	return false
+}
+
+// sheetQueued says whether the parser has come to a style sheet in the head
+// that hasn't been asked for: the scripts before it are to run.
+func (e *scriptEnv) sheetQueued() bool {
+	for _, s := range e.scripts {
+		if s.link && (s.n.IsStyle() || isSheetLink(s.n)) {
+			if h := e.d.dom.Head(); h != nil && h.Contains(s.n) {
+				return true
+			}
+		}
+	}
 	return false
 }
 

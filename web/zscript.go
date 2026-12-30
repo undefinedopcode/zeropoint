@@ -77,9 +77,15 @@ type scriptEnv struct {
 	// sheetsBlocking are those of them the parser's scripts wait for, till
 	// sheetsTill at most; sheetsAwaited: one does. meeting: the parser has
 	// come to one.
-	sheetsBlocking         int
-	sheetsHiding           int  // of them, those in the head: the page isn't shown till they're here
-	pictured               bool // it has been shown (holdsPicture)
+	sheetsBlocking int
+	sheetsHiding   int  // of them, those in the head: the page isn't shown till they're here
+	pictured       bool // it has been shown (holdsPicture)
+	// renderHolds are what says blocking="render" and hasn't come
+	// (holdFor; true: a rel=expect), parserAt the last the parser put in, and frameHeld says a
+	// frame has been held back for them.
+	renderHolds            map[*dom.Node]bool
+	parserAt               *dom.Node
+	frameHeld              bool
 	sheetsTill             time.Time
 	sheetsAwaited, meeting bool
 	begun                  time.Time                   // when its document's scripts began
@@ -685,6 +691,9 @@ func (e *scriptEnv) pending() bool {
 func (e *scriptEnv) pump(frame bool) {
 	defer e.yieldTicks()()
 	start := time.Now()
+	if frame && e.d != nil && e.d == e.z.cur && e.z.holdsPicture() {
+		frame, e.frameHeld = false, true // (renderFreed)
+	}
 	for time.Since(start) < scriptFrameBudget {
 		f := e.take()
 		if f == nil {
@@ -1360,7 +1369,7 @@ func (e *scriptEnv) startScripts() {
 	})
 	e.scriptsAhead()
 	if e.d.coming.Load() {
-		e.waits.after(sheetWait, e.z.restyled) // (holdsPicture's end)
+		e.waits.after(sheetWait, func() { e.post(e.renderFreed); e.z.restyled() }) // (holdsPicture's end)
 	}
 	e.post(func() {
 		if e.ready == "complete" || e.abandoned {
@@ -1404,6 +1413,7 @@ func (e *scriptEnv) met(n *dom.Node, live bool) {
 			}
 		}
 	}
+	e.holdFor(n)
 	switch {
 	case n.Is(atom.Link):
 		if rel := hintOf(strings.Fields(strings.ToLower(n.Attr("rel")))); rel != "" {
@@ -1674,6 +1684,7 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 			}
 			return true
 		}
+		e.holdFor(x)
 		// a script made with async set false runs in turn with the others
 		// so made (Google's module loader counts on it)
 		var turn *orderedRun
@@ -1693,7 +1704,7 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 				e.fetchModule(s)
 				e.post(func() {
 					e.whenTurn(turn, func() {
-						defer func() { e.scriptsComing-- }()
+						defer func() { e.scriptsComing--; e.holdOver(x) }()
 						if s.err != nil {
 							e.log("error", "can't load "+cmp.Or(s.url, "a module")+": "+s.err.Error())
 							e.fireOn(x, "error", false)
@@ -1715,7 +1726,7 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 				e.fetchScript(s)
 				e.post(func() {
 					e.whenTurn(turn, func() {
-						defer func() { e.scriptsComing-- }()
+						defer func() { e.scriptsComing--; e.holdOver(x) }()
 						if s.err != nil {
 							e.fireOn(x, "error", false)
 							return
@@ -2036,6 +2047,8 @@ type linkLoad struct {
 	blocks bool
 	// hides: the page isn't shown before it's here (holdsPicture).
 	hides bool
+	// coming: it's not here yet.
+	coming bool
 }
 
 // linksGone forgets what the links in n, taken out, had loaded: they tell
@@ -2087,12 +2100,14 @@ func (e *scriptEnv) styleSheetLoad(x *dom.Node) {
 	}
 	base, allow := e.fontBase(), allowsImport(e.csp, e.d.url)
 	e.sheetsComing++
+	load.coming = true
+	e.holdFor(x)
 	e.sheetBlocks(load, x)
 	go func() {
 		ok, _ := e.d.sheets.imports(e.ctx, src, base, allow, 0)
 		if e.ctx.Err() == nil {
 			// (the page may have been styled while it was coming)
-			e.post(func() { e.sheetsComing--; done(ok, true); e.sheetCame(load) })
+			e.post(func() { e.sheetsComing--; done(ok, true); load.coming = false; e.sheetCame(load) })
 		}
 	}()
 }
@@ -2110,6 +2125,7 @@ func (e *scriptEnv) linkSheet(x *dom.Node) {
 		e.styleSheetLoad(x)
 		return
 	}
+	e.holdFor(x)
 	rels := strings.Fields(strings.ToLower(x.Attr("rel")))
 	href := strings.TrimSpace(x.Attr("href"))
 	if rel := hintOf(rels); rel != "" {
@@ -2145,6 +2161,7 @@ func (e *scriptEnv) linkSheet(x *dom.Node) {
 	if late || strings.Contains(f.src, "@import") {
 		e.sheetBlocks(load, x)
 	}
+	load.coming = true
 	go func() {
 		select {
 		case <-f.done:
@@ -2164,6 +2181,8 @@ func (e *scriptEnv) linkSheet(x *dom.Node) {
 			e.sheetCame(load)
 		}, true)
 		e.post(func() {
+			defer e.renderFreed()
+			load.coming = false
 			e.sheetsComing--
 			if e.linkURLs[x] != load {
 				return // (its href changed meanwhile: that load fires; or it's gone)
