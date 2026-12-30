@@ -330,7 +330,7 @@ func tabMarks(t *Theme, tb Tab, active bool, size, in float32) *El {
 }
 
 // tabDim is how faint a Dim tab's icon and title are.
-const tabDim = 0.5
+const tabDim = 0.65
 
 // dimTab is e, a tab's icon or title, faint if tb is.
 func dimTab(tb Tab, e *El) *El {

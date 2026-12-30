@@ -262,8 +262,8 @@ type Zero struct {
 	seenDoc               *zeroDoc    // (the timeline's: the last document painted with something in it)
 	ownScriptsOff         atomic.Bool // (a frame sandboxed without allow-scripts: its own scripts don't run, but its window's there for its parent's)
 	sessMu                sync.Mutex
-	postNav               int                                     // the last navigation that sent a form
-	postURL               string                                  // and to where
+	postNav               int                                 // the last navigation that sent a form
+	postURL               string                              // and to where
 	sessions              map[string]*webStorage              // sessionStorage by storage key (the top level's)
 	refPolicy             atomic.Pointer[string]              // its page's referrer policy ("" the default)
 	featPolicy            atomic.Pointer[map[string][]string] // its page's Permissions-Policy (capture.go's features')
