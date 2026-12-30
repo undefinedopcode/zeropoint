@@ -42,7 +42,8 @@ type dep struct {
 	args       []*css.Compound
 	adj        bool // + in it: what's next to where the child was or is
 	pos        bool // positions in it: p's children
-	empty      bool // :empty or :blank in it: p
+	empty      bool // :empty in it: p
+	within     bool // it's of what's in the element with the attribute
 	structural bool // nested :has(): anything
 	outside    bool // :is(.a .b) and the like in it: .a may be out of the anchor, so the anchor is anywhere
 }
@@ -73,7 +74,7 @@ type invIndex struct {
 	later   []posDep            // + and ~, :first-child, :nth-child()…: later siblings'
 	earlier []posDep            // :last-child, :nth-last-child()…: earlier siblings'
 	has     []dep               // :has() anchors (a child added or removed below or beside them)
-	empty   []dep               // :empty and :blank (only those reaching more than the element)
+	empty   []dep               // :empty (only those reaching more than the element)
 	subj    *css.Compound       // (the subject of the rule being indexed)
 }
 
@@ -96,13 +97,11 @@ var pseudoAttrs = map[string]struct {
 	"link":              {[]string{"href", "xlink:href"}, false},
 	"any-link":          {[]string{"href", "xlink:href"}, false},
 	"-webkit-any-link":  {[]string{"href", "xlink:href"}, false},
-	"-moz-any-link":     {[]string{"href", "xlink:href"}, false},
 	"open":              {[]string{"open"}, false},
 	"valid":             {validAttrs, true},
 	"invalid":           {validAttrs, true},
 	"in-range":          {validAttrs, true},
 	"out-of-range":      {validAttrs, true},
-	"closed":            {[]string{"open"}, false},
 	"-zp-list-box":      {[]string{"multiple", "size"}, false},
 	"lang":              {[]string{"lang", "xml:lang"}, true},
 	"dir":               {[]string{"dir"}, true},
@@ -147,10 +146,8 @@ func subjectOf(c *css.Complex) *css.Compound {
 		return nil
 	}
 	cp := &c.Compounds[len(c.Compounds)-1]
-	for _, s := range cp.Simple {
-		if s.Kind == css.SelPseudo && strings.HasPrefix(s.Name, "host") {
-			return nil
-		}
+	if cp.KnowsHost() {
+		return nil
 	}
 	return cp
 }
@@ -247,10 +244,13 @@ func (ix *invIndex) compound(cp *css.Compound, r reach) {
 					hr = rAll // (it's outside the tree of what's in it)
 				}
 				hd := dep{anchor: cp, subj: ix.subj, r: hr, sib: sib, child: child}
+				q := ix.quiet
+				ix.quiet = false // (theirs aren't the compound's own)
 				for _, a := range s.Args {
 					ix.noteHas(a, cp, hr, sib, child)
 					hd.collect(a)
 				}
+				ix.quiet = q
 				ix.has = append(ix.has, hd)
 			case name == "host-context":
 				for _, a := range s.Args {
@@ -301,7 +301,7 @@ func (ix *invIndex) compound(cp *css.Compound, r reach) {
 					ix.earlier = append(ix.earlier, pd)
 				}
 			}
-			if (s.Name == "empty" || s.Name == "blank") && r != 0 {
+			if s.Name == "empty" && r != 0 {
 				ix.empty = append(ix.empty, dep{cp: cp, subj: ix.subj, r: r})
 			}
 		}
@@ -309,21 +309,14 @@ func (ix *invIndex) compound(cp *css.Compound, r reach) {
 }
 
 // isHost says whether cp is the shadow host's (:host, :host(…)).
-func isHost(cp *css.Compound) bool {
-	for i := range cp.Simple {
-		if s := &cp.Simple[i]; s.Kind == css.SelPseudo && strings.HasPrefix(s.Name, "host") {
-			return true
-		}
-	}
-	return false
-}
+func isHost(cp *css.Compound) bool { return cp.KnowsHost() }
 
 // inSame says whether a, an argument of s, is one compound, of the
 // element s is of itself: its states are then noted with the compound s
 // is in, which fewer elements match (.x:is(:hover, :focus)).
 func inSame(s *css.Simple, a *css.Complex) bool {
 	switch s.Name {
-	case "is", "where", "not", "matches", "-webkit-any", "-moz-any":
+	case "is", "where", "not":
 		return len(a.Compounds) == 1 && a.Pseudo == ""
 	}
 	return false
@@ -382,6 +375,9 @@ func (ix *invIndex) hasCompound(cp *css.Compound, anchor *css.Compound, hr reach
 			if pa, ok := pseudoAttrs[s.Name]; ok {
 				for _, a := range pa.attrs {
 					add(ix.attrs, a)
+					if pa.desc && cp.Tag != "" {
+						ix.attrs[a] = append(ix.attrs[a], dep{subj: ix.subj, r: rAll, within: true})
+					}
 				}
 			}
 			q := ix.quiet
@@ -545,7 +541,11 @@ func (st *Styler) AttrChanged(n *dom.Node, name, old, value string) {
 		use(ix.ids[strings.ToLower(value)])
 	}
 	var flip []dep
+	name = dom.LowerASCII(name)
 	for _, d := range ix.attrs[name] {
+		if d.within && n.FirstElement() == nil {
+			continue
+		}
 		if d.cp == nil || attrFlips(d.cp, n, name, old, value) {
 			flip = append(flip, d)
 		}
@@ -656,6 +656,17 @@ func (st *Styler) ChildrenChanged(p, prev, next, c *dom.Node) {
 	for _, d := range ix.empty {
 		if d.cp.MayMatch(p) {
 			st.apply(p, d.r, d.subj, nil)
+		}
+	}
+	if c == nil || c.Type != dom.ElementNode {
+		for _, d := range ix.has {
+			if d.empty && p.Type == dom.ElementNode && d.of(p) {
+				if d.outside {
+					st.apply(p, rAll, d.subj, nil)
+				} else {
+					st.anchors(p.Parent, p.Prev, d.anchor, d.r&^rHas, d.subj, d.sib, d.child)
+				}
+			}
 		}
 	}
 	if c == nil {
@@ -788,7 +799,7 @@ func (d *dep) flags(ss []css.Simple) {
 		switch {
 		case forward[sm.Name] || backward[sm.Name]:
 			d.pos = true
-		case sm.Name == "empty" || sm.Name == "blank":
+		case sm.Name == "empty":
 			d.empty = true
 		case sm.Name == "has":
 			d.structural = true
@@ -815,6 +826,19 @@ func (d *dep) flags(ss []css.Simple) {
 	}
 }
 
+// of says whether x may be one of the :has() argument's.
+func (d *dep) of(x *dom.Node) bool {
+	if x == nil || x.Type != dom.ElementNode {
+		return false
+	}
+	for _, cp := range d.args {
+		if cp.MayMatch(x) {
+			return true
+		}
+	}
+	return false
+}
+
 // touches says whether a child c of p coming or going (between prev and
 // next) can change the :has() argument's match: something in c may
 // match one of its compounds, or what's beside it, or (by position) p's
@@ -823,17 +847,7 @@ func (d *dep) touches(p, prev, next, c *dom.Node) bool {
 	if d.structural {
 		return true
 	}
-	match := func(x *dom.Node) bool {
-		if x == nil || x.Type != dom.ElementNode {
-			return false
-		}
-		for _, cp := range d.args {
-			if cp.MayMatch(x) {
-				return true
-			}
-		}
-		return false
-	}
+	match := d.of
 	found := false
 	c.Walk(func(x *dom.Node) bool {
 		found = found || match(x)

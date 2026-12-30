@@ -14,7 +14,13 @@ func Ref(base *url.URL, s string) (*url.URL, error) {
 		if base == nil {
 			return url.Parse(s)
 		}
-		return base.Parse(s)
+		u, err := base.Parse(s)
+		if err == nil && u.Fragment != "" && strings.IndexByte(s, '#') == len(s)-1 {
+			// ("" and "#" have the base's address but not its fragment;
+			// net/url keeps that)
+			u.Fragment, u.RawFragment = "", ""
+		}
+		return u, err
 	}
 	var b *URL
 	if base != nil {

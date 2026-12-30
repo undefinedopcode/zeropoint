@@ -57,10 +57,10 @@ func (f *ancFilter) has(h uint32) bool {
 func (f *ancFilter) push(n *dom.Node, d int) {
 	f.add(fhash('t', n.Tag, true), d)
 	if id := n.ID(); id != "" {
-		f.add(fhash('#', id, false), d)
+		f.add(fhash('#', id, true), d)
 	}
 	for _, c := range n.Classes() {
-		f.add(fhash('.', c, false), d)
+		f.add(fhash('.', c, true), d)
 	}
 }
 
@@ -82,9 +82,9 @@ func ancestors(sel *css.Complex) []uint32 {
 		for _, s := range cp.Simple {
 			switch s.Kind {
 			case css.SelID:
-				ids = append(ids, fhash('#', s.Name, false))
+				ids = append(ids, fhash('#', s.Name, true))
 			case css.SelClass:
-				others = append(others, fhash('.', s.Name, false))
+				others = append(others, fhash('.', s.Name, true))
 			}
 		}
 	}

@@ -593,10 +593,12 @@
   }
   // norm is a selector's, or (kind "media", "query") a condition's text
   // as CSSOM has it.
-  function norm(t, kind) {
+  // ns: its sheet has a default namespace.
+  function norm(t, kind, ns) {
     if (!host.selectorText || !t) return t;
-    return kind ? host.queryText(t, kind === "media") : host.selectorText(t);
+    return kind ? host.queryText(t, kind === "media") : host.selectorText(t, !!ns);
   }
+  var spaced = new WeakSet(); // the sheets with a default namespace
   // blockAt is where a rule's block starts (not a { in a string), or -1.
   function blockAt(text) {
     for (var i = 0, q = null, open = 0; i < text.length; i++) {
@@ -636,7 +638,7 @@
   omAttr(CSSStyleRule, "selectorText", null, function (f, v, r) {
     v = String(v).trim();
     if (!v || host.ruleSelector && !host.ruleSelector(v, f.nest || !!f.parentRule)) return; // (kept as it is)
-    v = norm(v);
+    v = norm(v, null, spaced.has(f.sheet));
     f.selectorText = f.nest ? nestSel(v) : v;
     ruleChanged(r);
   });
@@ -857,7 +859,8 @@
     var nested = function (decls) { f.nest = decls ? false : nest; f.decls = decls || inDecls; if (up && up.fn) f.fn = true; childRules(r, body, sheet, decls || inDecls, false); };
     switch (name) {
       case "": {
-        make(CSSStyleRule); prelude = norm(prelude); f.selectorText = nest ? nestSel(prelude) : prelude; f.nest = nest;
+        if (host.ruleSelector && !host.ruleSelector(prelude, nest)) return null;
+        make(CSSStyleRule); prelude = norm(prelude, null, spaced.has(sheet)); f.selectorText = nest ? nestSel(prelude) : prelude; f.nest = nest;
         var ps = splitBody(body);
         f.style = ruleStyle(ps.length && ps[0].decls !== undefined ? ps[0].decls : "", r);
         childRules(r, body, sheet, true, true);
@@ -952,6 +955,7 @@
         make(CSSNamespaceRule);
         var np = /^([-\w\u0080-\uffff]*(?!\()(?=\s|["']))?\s*(?:url\(\s*)?(["']?)([^]*?)\2\s*\)?$/i.exec(prelude) || [];
         f.prefix = np[1] || ""; f.namespaceURI = np[2] ? cssUnescape(np[3]) : np[3] || "";
+        if (!f.prefix && sheet) spaced.add(sheet);
         text = "@namespace " + (f.prefix ? f.prefix + " " : "") + "url(" + JSON.stringify(f.namespaceURI) + ");";
         break;
       }
@@ -1662,6 +1666,12 @@
           time: 0, duration: NaN, paused: true, ended: false, seeking: false, srcObject: null, gen: 0, id: 0, src: "",
           plays: [], timer: 0, autoplaying: true, source: null, deferred: null, text: null, audio: null, video: null };
         states.set(el, s);
+        // (What :playing, :seeking and the like go by.)
+        ["paused", "seeking", "ready", "network", "muted", "mutedSet"].forEach(function (k) {
+          var v = s[k];
+          Object.defineProperty(s, k, { get: function () { return v; }, set: function (x) { if (v !== x) { v = x; states4(el, s); } } });
+        });
+        states4(el, s);
       }
       return s;
     }
@@ -1692,6 +1702,9 @@
     function rw(name, get, set) { Object.defineProperty(M, name, { get: get, set: set, configurable: true, enumerable: true }); }
     // muted follows the muted attribute until it's set (then it's what
     // was set).
+    function states4(el, s) {
+      host.mediaState(el, 1 | (s.paused ? 0 : 2) | (s.seeking ? 4 : 0) | (!s.paused && s.network === 2 && s.ready < 3 ? 8 : 0) | (isMuted(el, s) ? 16 : 0));
+    }
     function isMuted(el, s) { return s.mutedSet ? s.muted : el.hasAttribute("muted"); }
     function level(el, s) { return isMuted(el, s) ? 0 : s.volume; }
 
@@ -1955,7 +1968,6 @@
       // starts, even if it's revoked before the selection gets to it)
       s.msAtLoad = el.src && msURLs.get(el.src) ? [el.src, msURLs.get(el.src)] : null;
       var sources = Array.prototype.filter.call(el.children, isSource);
-      if (el.getAttributeNS(null, "src") === null && !s.srcObject && !sources.length) return;
       s.network = 3;
       var gen = ++s.gen;
       Promise.resolve().then(function () {

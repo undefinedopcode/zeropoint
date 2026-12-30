@@ -271,7 +271,6 @@ func TestMatching(t *testing.T) {
 		{"ul :only-of-type", ""},
 		{"section > :only-child", "hero"},
 		{":empty", "i1 i2 i3 i4 ta empty hero"},
-		{"div:blank", "empty blank"},
 		{"input:required", "i1"},
 		{"input:optional", "i2 i3 i4"},
 		{"input:checked", "i2"},

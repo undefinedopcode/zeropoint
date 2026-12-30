@@ -9,7 +9,32 @@ import (
 // that what the engine makes nothing of is still written as it was.
 
 // SelectorText is a selector list as CSSOM has it.
-func SelectorText(s string) string { return selectorText(TrimWS(Tokenize(s))) }
+func SelectorText(s string, ns bool) string {
+	ts := TrimWS(Tokenize(s))
+	if !ns {
+		ts = anyNamespace(ts)
+	}
+	return selectorText(ts)
+}
+
+// anyNamespace leaves out of ts the *| of a sheet with no default
+// namespace, which says nothing: *|a is a, and *|*:b is :b.
+func anyNamespace(ts []Token) []Token {
+	var out []Token
+	for i := 0; i < len(ts); i++ {
+		if !ts[i].Is('*') || i+2 >= len(ts) || !ts[i+1].Is('|') || ts[i+2].Kind != Ident && !ts[i+2].Is('*') || i > 0 && ts[i-1].Kind == LBracket {
+			out = append(out, ts[i])
+			continue
+		}
+		i++
+		if i+2 < len(ts) && ts[i+1].Is('*') {
+			if n := ts[i+2]; n.Kind == Colon || n.Kind == Hash || n.Kind == LBracket || n.Is('.') {
+				i++
+			}
+		}
+	}
+	return out
+}
 
 func selectorText(ts []Token) string {
 	var sb strings.Builder
@@ -47,6 +72,8 @@ func selectorText(ts []Token) string {
 			name := strings.ToLower(t.Value)
 			put(name + "(" + pseudoArgs(name, TrimWS(inner)) + ")")
 			i = next - 1
+		case t.Kind == Ident && i > 0 && ts[i-1].Kind == Colon:
+			put(Token{Kind: Ident, Value: strings.ToLower(t.Value)}.String())
 		case t.Kind == Ident && (i == 0 || ts[i-1].Kind != Colon && !ts[i-1].Is('.')):
 			put(Token{Kind: Ident, Value: strings.ToLower(t.Value)}.String()) // (a type)
 		default:
@@ -57,6 +84,17 @@ func selectorText(ts []Token) string {
 }
 
 func pseudoArgs(name string, ts []Token) string {
+	if name == "is" || name == "where" {
+		// (Those that aren't selectors are left out.)
+		var good []string
+		for _, part := range SplitTop(ts, Comma) {
+			part = TrimWS(part)
+			if c, err := parseComplex(part, false, &selEnv{anyNS: true, parent: []*Complex{{Compounds: []Compound{{Any: true}}}}}); err == nil && c.Pseudo == "" {
+				good = append(good, selectorText(part))
+			}
+		}
+		return strings.Join(good, ", ")
+	}
 	if !strings.HasPrefix(name, "nth-") {
 		return selectorText(ts)
 	}
@@ -97,8 +135,9 @@ func pseudoArgs(name string, ts []Token) string {
 func attrText(ts []Token) string {
 	var sb strings.Builder
 	op := false
-	for _, t := range ts {
+	for i, t := range ts {
 		switch {
+		case i == 0 && t.Is('|'): // ([|a] is [a])
 		case t.Kind == Whitespace:
 		case !op:
 			sb.WriteString(t.String())

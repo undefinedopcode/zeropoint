@@ -16,6 +16,8 @@ type Invalidator interface {
 	// child's text changed: c nil) between prev and next (p's style is
 	// marked already, and an inserted child's subtree).
 	ChildrenChanged(p, prev, next, c *Node)
+	// StateChanged: n has state s, or no longer.
+	StateChanged(n *Node, s State)
 }
 
 // bump counts a change and tells the document.

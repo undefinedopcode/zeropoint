@@ -412,19 +412,25 @@ func eachKeyed(n *dom.Node, byKey map[string][]*rule, f func(rs []*rule)) {
 		}
 	}
 	g(byKey[""])
-	tag := n.Tag
-	if n.Namespace != "" {
-		tag = strings.ToLower(tag) // (linearGradient: as selectors have it)
+	g(byKey[dom.LowerASCII(n.Tag)]) // (linearGradient: as selectors have it)
+	quirks := false
+	if d := n.Doc(); d != nil {
+		quirks = d.Quirks
 	}
-	g(byKey[tag])
 	if id := n.ID(); id != "" {
+		if quirks {
+			id = dom.LowerASCII(id)
+		}
 		g(byKey["#"+id])
 	}
 	for _, c := range n.Classes() {
+		if quirks {
+			c = dom.LowerASCII(c)
+		}
 		g(byKey["."+c])
 	}
 	for i := range n.Attrs {
-		g(byKey["["+n.Attrs[i].Name])
+		g(byKey["["+dom.LowerASCII(n.Attrs[i].Name)])
 	}
 }
 
@@ -477,19 +483,20 @@ func (sc *scopeRules) each(fn func(set *ruleSet, base int)) {
 	}
 }
 
-// forHost says whether c's subject is a featureless :host (its last
-// compound is :host, :host() or :host-context()).
-func forHost(c *css.Complex) bool {
-	cp := c.Compounds[len(c.Compounds)-1]
-	if cp.Tag != "" || len(cp.Simple) == 0 {
-		return false
+// forHost says whether c's subject may be a featureless :host, and
+// whether it can be nothing else (its last compound has :host, :host() or
+// :host-context()).
+func forHost(c *css.Complex) (may, only bool) {
+	cp := &c.Compounds[len(c.Compounds)-1]
+	if !cp.KnowsHost() {
+		return false, false
 	}
 	for _, s := range cp.Simple {
-		if s.Kind != css.SelPseudo || s.Name != "host" && s.Name != "host-context" {
-			return false
+		if s.Kind == css.SelPseudo && (s.Name == "host" || s.Name == "host-context") {
+			return true, true
 		}
 	}
-	return true
+	return true, false
 }
 
 // AddScopedSheet adds a shadow tree's sheet (its <style>s and <link>s,
@@ -648,6 +655,7 @@ func (st *Styler) build(sh *css.Sheet, origin Origin, base *url.URL, layer strin
 			st.starts = st.starts || r.starting
 			r.active = st.mediaMatch(r)
 			r.anc = ancestors(sel)
+			host, only := forHost(sel)
 			st.rules = append(st.rules, r)
 			switch {
 			case sel.Pseudo == "slotted":
@@ -658,10 +666,10 @@ func (st *Styler) build(sh *css.Sheet, origin Origin, base *url.URL, layer strin
 			case sel.Pseudo == "part":
 				set.parts = append(set.parts, r)
 				continue
-			case scoped && forHost(sel):
+			case scoped && only:
 				set.host = append(set.host, r)
 				continue
-			case scoped && r.scope != nil:
+			case scoped && (host || r.scope != nil):
 				set.host = append(set.host, r) // (the host can be its scoping root)
 			}
 			m := set.byKey
@@ -677,6 +685,9 @@ func (st *Styler) build(sh *css.Sheet, origin Origin, base *url.URL, layer strin
 			}
 			r.multi = len(keys) > 1
 			for _, key := range keys {
+				if st.quirks && (key[:min(1, len(key))] == "#" || key[:min(1, len(key))] == ".") {
+					key = dom.LowerASCII(key) // (they match in any case)
+				}
 				m[key] = append(m[key], r)
 			}
 		}

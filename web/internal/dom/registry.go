@@ -160,6 +160,9 @@ func (n *Node) SetDefinition(st CEState, def any) {
 	i := n.info()
 	i.st, i.def = st, def
 	n.SetState(Custom, st == CECustom)
+	if inv := n.styles(); inv != nil {
+		inv.StateChanged(n, Custom)
+	}
 }
 
 // globalOf is r if it's a window's own registry, or nil.

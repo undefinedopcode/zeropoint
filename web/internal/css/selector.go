@@ -2,6 +2,7 @@ package css
 
 import (
 	"errors"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -137,6 +138,7 @@ func parsePT(ts []Token) (PTArg, error) {
 // Compound is a compound selector: a type selector and simple selectors.
 type Compound struct {
 	Tag string // lower case; "" for any
+	Raw string // as written, if that's otherwise
 	// Prefixed: its type selector says its namespace (*|a, |a).
 	Prefixed bool
 	// NS is the namespace a type selector is in, from the sheet's
@@ -161,13 +163,16 @@ const (
 // Simple is a simple selector.
 type Simple struct {
 	Kind  SimpleKind
-	Name  string // id, class, attribute name, pseudo-class name
+	Name  string // id, class, attribute name (lower case), pseudo-class name
+	Raw   string // an attribute's name as written, if that's otherwise
 	Op    string // attribute operator: "" (present), = ~= |= ^= $= *=
 	Value string
 	// CaseI and CaseS are the i and s flags.
 	CaseI, CaseS bool
 	// AnyNS: the attribute's in any namespace, or none ([*|name]).
 	AnyNS bool
+	// NS is the namespace it's in, with a prefix the sheet declares.
+	NS string
 	// Args are :not(), :is(), :where(), :has() (relative) and the "of S"
 	// of :nth-child() selectors; A and B :nth-*()'s An+B.
 	Args []*Complex
@@ -182,7 +187,16 @@ func ParseSelectors(ts []Token) ([]*Complex, error) {
 	if tooDeep(ts) {
 		return nil, errSel
 	}
-	return parseList(ts, false, nil)
+	return parseList(ts, false, &selEnv{})
+}
+
+// selEnv is where a selector stands.
+type selEnv struct {
+	parent []*Complex        // the rule's it's nested in
+	ns     map[string]string // the namespace prefixes declared
+	anyNS  bool              // any prefix is taken (the sheet isn't known)
+	inHas  bool              // in :has()'s arguments
+	one    bool              // only compounds will do: in :host()'s arguments
 }
 
 // tooDeep says whether a selector's functions nest further than any
@@ -208,7 +222,7 @@ func ParseNested(ts []Token, parent []*Complex) ([]*Complex, error) {
 	if tooDeep(ts) {
 		return nil, errSel
 	}
-	return parseList(ts, true, parent)
+	return parseList(ts, true, &selEnv{parent: parent})
 }
 
 // ParseSelectorString parses a selector list from text, as scripts
@@ -216,56 +230,22 @@ func ParseNested(ts []Token, parent []*Complex) ([]*Complex, error) {
 // prefix other than * or none (svg|rect, [xlink|href]) is an error, or
 // in a function's arguments (:is()'s forgiving list) matches nothing.
 func ParseSelectorString(s string) ([]*Complex, error) {
-	ts := TrimWS(Tokenize(s))
-	if fixed, ok := undeclaredPrefixes(ts); !ok {
-		return nil, errSel
-	} else {
-		ts = fixed
-	}
-	cs, err := ParseSelectors(ts)
-	if err != nil {
-		return nil, err
-	}
-	for _, c := range cs {
-		if c.Pseudo != "" && !knownPseudoElement(c.Pseudo) {
-			return nil, errSel // (::example: a selector no browser knows)
-		}
-	}
-	return cs, nil
+	return ParseSelectors(TrimWS(Tokenize(s)))
 }
-
-// laterPseudos are pseudo-classes browsers have that we don't know: a
-// rule with one is a rule, matching nothing.
-var laterPseudos = map[string]bool{"-webkit-full-screen": true, "current": true, "past": true, "future": true,
-	"has-slotted": true, "seeking": true, "buffering": true, "stalled": true, "muted": true, "volume-locked": true, "horizontal": true,
-	"vertical": true, "decrement": true, "increment": true, "start": true, "end": true, "double-button": true, "single-button": true,
-	"no-button": true, "corner-present": true, "window-inactive": true, "target-current": true, "target-before": true, "target-after": true,
-	"xr-overlay": true, "-webkit-drag": true,
-	"-webkit-any-link": true, "-webkit-autofill-selected": true, "nth-col": true, "nth-last-col": true, "heading": true, "host-context": true}
 
 // ValidRuleSelector says whether s can be a style rule's selector (in a
 // nested rule, if nested): whether CSSOM's insertRule takes it.
 func ValidRuleSelector(s string, nested bool) bool {
 	ts := TrimWS(Tokenize(s))
-	for i := 1; i < len(ts); i++ {
-		if ts[i-1].Kind == Colon && (ts[i].Kind == Ident || ts[i].Kind == Function) && laterPseudos[strings.ToLower(ts[i].Value)] {
-			return true
-		}
-	}
-	var parent []*Complex
-	if nested {
-		parent = []*Complex{{Compounds: []Compound{{Any: true}}}}
-	}
-	cs, err := parseList(ts, nested, parent)
-	if err != nil {
+	if tooDeep(ts) {
 		return false
 	}
-	for _, c := range cs {
-		if c.Pseudo != "" && !knownPseudoElement(c.Pseudo) && !strings.HasPrefix(c.Pseudo, "-") {
-			return false
-		}
+	env := &selEnv{anyNS: true}
+	if nested {
+		env.parent = []*Complex{{Compounds: []Compound{{Any: true}}}}
 	}
-	return true
+	_, err := parseList(ts, nested, env)
+	return err == nil
 }
 
 // takesArgs says pseudo-element name is written with arguments (::cue
@@ -300,17 +280,26 @@ func knownPseudoElement(name string) bool {
 		"view-transition-group-children":
 		return true
 	}
-	if in, ok := strings.CutPrefix(name, "details-content::"); ok {
-		return nestedPseudo(in)
+	return strings.HasPrefix(name, "-webkit-") || strings.HasPrefix(name, "-zp-")
+}
+
+// pseudoStates says pseudo-element name may have pseudo-classes: those of
+// a user's doings with it.
+func pseudoStates(name string) bool {
+	switch name {
+	case "file-selector-button", "details-content", "scroll-marker", "scroll-button", "picker", "selection":
+		return true
 	}
 	return strings.HasPrefix(name, "-webkit-")
 }
 
 // subPseudo says pseudo-element name may be one of a ::part()'s or a
 // ::slotted()'s.
-func subPseudo(name string) bool {
+func subPseudo(name string, part bool) bool {
 	switch name {
-	case "before", "after", "first-line", "first-letter", "marker", "placeholder", "selection", "file-selector-button", "backdrop", "details-content":
+	case "first-line", "first-letter":
+		return part
+	case "before", "after", "marker", "placeholder", "selection", "file-selector-button", "backdrop", "details-content":
 		return true
 	}
 	return strings.HasPrefix(name, "-webkit-")
@@ -326,49 +315,14 @@ func nestedPseudo(name string) bool {
 	return false
 }
 
-// undeclaredPrefixes finds namespace prefixes in ts: false if one is
-// outside any function; inside, its compound's name becomes one that
-// matches nothing.
-func undeclaredPrefixes(ts []Token) ([]Token, bool) {
-	var out []Token
-	var fns []string // the functions (and parentheses: "") the token is in
-	for i := 0; i < len(ts); i++ {
-		t := ts[i]
-		switch t.Kind {
-		case Function:
-			fns = append(fns, strings.ToLower(t.Value))
-		case LParen:
-			fns = append(fns, "")
-		case RParen:
-			if len(fns) > 0 {
-				fns = fns[:len(fns)-1]
-			}
-		}
-		prefixed := t.Kind == Ident && i+1 < len(ts) && ts[i+1].Is('|') && !(i+2 < len(ts) && ts[i+2].Is('=')) &&
-			(i == 0 || !ts[i-1].Is('|'))
-		if !prefixed {
-			out = append(out, t)
-			continue
-		}
-		// Only :is() and :where() forgive a selector that's no good.
-		if len(fns) == 0 || fns[len(fns)-1] != "is" && fns[len(fns)-1] != "where" {
-			return nil, false
-		}
-		// ns|name: the name of no element
-		out = append(out, Token{Kind: Ident, Value: "-zp-undeclared-namespace"})
-		i += 2 // (the | and the name after it)
-	}
-	return out, true
-}
-
-func parseList(ts []Token, relative bool, parent []*Complex) ([]*Complex, error) {
+func parseList(ts []Token, relative bool, env *selEnv) ([]*Complex, error) {
 	var out []*Complex
 	for _, part := range SplitTop(ts, Comma) {
 		part = TrimWS(part)
 		if len(part) == 0 {
 			return nil, errSel
 		}
-		c, err := parseComplex(part, relative, parent)
+		c, err := parseComplex(part, relative, env)
 		if err != nil {
 			return nil, err
 		}
@@ -386,9 +340,9 @@ func nestSimple(parent []*Complex) Simple {
 }
 
 type selParser struct {
-	ts     []Token
-	i      int
-	parent []*Complex
+	ts []Token
+	i  int
+	*selEnv
 	nested bool // saw &
 	// A functional pseudo-element's arguments (::slotted(), ::part()).
 	pseudoArgs []Token
@@ -402,8 +356,8 @@ func (p *selParser) peek() Token {
 	return Token{Kind: EOF}
 }
 
-func parseComplex(ts []Token, relative bool, parent []*Complex) (*Complex, error) {
-	p := &selParser{ts: ts, parent: parent}
+func parseComplex(ts []Token, relative bool, env *selEnv) (*Complex, error) {
+	p, parent := &selParser{ts: ts, selEnv: env}, env.parent
 	c := &Complex{}
 	// A leading combinator (relative selectors).
 	if relative {
@@ -420,10 +374,13 @@ func parseComplex(ts []Token, relative bool, parent []*Complex) (*Complex, error
 		c.Compounds = append(c.Compounds, cp)
 		if pseudo != "" {
 			c.Pseudo = pseudo
+			if !knownPseudoElement(pseudo) {
+				return nil, errSel // (::example: one no browser knows)
+			}
 			switch pseudo {
 			case "slotted":
-				list, err := parseList(p.pseudoArgs, false, nil)
-				if err != nil || len(list) == 0 {
+				list, err := parseList(p.pseudoArgs, false, &selEnv{ns: p.ns, anyNS: p.anyNS})
+				if err != nil || !oneCompound(list) {
 					return nil, errSel
 				}
 				c.PseudoArgs = list
@@ -494,23 +451,28 @@ func parseComplex(ts []Token, relative bool, parent []*Complex) (*Complex, error
 				c.PT = PTArg{Name: "\x00current", Current: true}
 				p.i += 2
 			}
+			if r := p.ts[p.i:]; pseudo == "selection" && len(r) == 2 && r[0].Kind == Colon && r[1].IsIdent("window-inactive") {
+				last := &c.Compounds[len(c.Compounds)-1]
+				last.Simple = append(last.Simple, Simple{Kind: SelPseudo, Name: "window-inactive"})
+				p.i += 2
+			}
 			if HighlightPseudo(pseudo) && p.i < len(p.ts) {
 				return nil, errSel // (nothing follows one)
 			}
 			if n := len(p.ts); (pseudo == "part" || pseudo == "slotted") && n-p.i > 2 && p.ts[n-3].Kind == Colon && p.ts[n-2].Kind == Colon && p.ts[n-1].Kind == Ident {
-				if c.Sub = strings.ToLower(p.ts[n-1].Value); !subPseudo(c.Sub) {
+				if c.Sub = strings.ToLower(p.ts[n-1].Value); !subPseudo(c.Sub, pseudo == "part") {
 					return nil, errSel
 				}
 				p.ts = p.ts[:n-3]
 			}
 			if pseudo == "part" && p.i < len(p.ts) {
 				// ::part() takes pseudo-classes, of the part element.
-				list, err := parseList(p.ts[p.i:], false, nil)
+				list, err := parseList(p.ts[p.i:], false, &selEnv{})
 				if err != nil || len(list) != 1 || len(list[0].Compounds) != 1 || list[0].Pseudo != "" {
 					return nil, errSel
 				}
 				for _, sm := range list[0].Compounds[0].Simple {
-					if sm.Kind != SelPseudo {
+					if sm.Kind != SelPseudo || structural(sm.Name) {
 						return nil, errSel
 					}
 				}
@@ -525,20 +487,28 @@ func parseComplex(ts []Token, relative bool, parent []*Complex) (*Complex, error
 				}
 				c.Pseudo += "::" + in
 			}
+			if r := p.ts[p.i:]; (pseudo == "before" || pseudo == "after") && len(r) == 3 && r[0].Kind == Colon && r[1].Kind == Colon && r[2].IsIdent("marker") {
+				c.Pseudo += "::marker"
+				p.i = len(p.ts)
+			}
 			if p.i < len(p.ts) {
-				// Only pseudo-classes may follow a pseudo-element; we
-				// accept the common :hover form as part of it.
-				for p.i < len(p.ts) && p.ts[p.i].Kind == Colon {
-					p.i++
-					if p.i < len(p.ts) {
-						p.i++
-					} else {
-						return nil, errSel
-					}
-				}
-				if p.i < len(p.ts) {
+				// Some have pseudo-classes, of the user's doings with
+				// them: taken as those of the element they're of.
+				if !pseudoStates(pseudo) {
 					return nil, errSel
 				}
+				list, err := parseList(p.ts[p.i:], false, &selEnv{})
+				if err != nil || len(list) != 1 || len(list[0].Compounds) != 1 || list[0].Pseudo != "" || list[0].Compounds[0].Tag != "" || list[0].Compounds[0].Any {
+					return nil, errSel
+				}
+				last := &c.Compounds[len(c.Compounds)-1]
+				for _, sm := range list[0].Compounds[0].Simple {
+					if sm.Kind != SelPseudo || structural(sm.Name) {
+						return nil, errSel
+					}
+					last.Simple = append(last.Simple, sm)
+				}
+				p.i = len(p.ts)
 			}
 			break
 		}
@@ -552,9 +522,12 @@ func parseComplex(ts []Token, relative bool, parent []*Complex) (*Complex, error
 		if p.i >= len(p.ts) {
 			return nil, errSel // a trailing combinator
 		}
+		if p.one {
+			return nil, errSel
+		}
 		c.Combinators = append(c.Combinators, comb)
 	}
-	if relative && parent != nil && !p.nested && (c.Lead != 0 || !isScopeSelf(parent) || !usesScope(c)) {
+	if relative && parent != nil && !p.inHas && !p.nested && (c.Lead != 0 || !isScopeSelf(parent) || !usesScope(c)) {
 		// No &: relative to the parent, as a descendant (or by the
 		// leading combinator).
 		lead := c.Lead
@@ -597,51 +570,51 @@ func (p *selParser) compound() (Compound, string, error) {
 	var cp Compound
 	start := p.i
 	// Type selector, with an optional namespace prefix.
+	name := func() error { // (after a prefix)
+		cp.Prefixed = true
+		p.i++
+		switch x := p.peek(); {
+		case x.Kind == Ident:
+			cp.named(x.Value)
+		case !x.Is('*'):
+			return errSel
+		}
+		p.i++
+		return nil
+	}
+	var err error
 	switch t := p.peek(); {
 	case t.Kind == Ident:
 		p.i++
-		cp.Tag = strings.ToLower(t.Value)
 		if n := p.peek(); n.Is('|') {
-			p.i++
-			cp.Prefixed = true
-			if x := p.peek(); x.Kind == Ident {
-				cp.Tag = strings.ToLower(x.Value)
-				p.i++
-			} else if x.Is('*') {
-				cp.Tag = ""
-				p.i++
+			if cp.NS, err = p.namespace(t.Value); err == nil {
+				err = name()
 			}
+		} else {
+			cp.named(t.Value)
 		}
 	case t.Is('*'):
 		p.i++
 		if n := p.peek(); n.Is('|') {
-			p.i++
-			cp.Prefixed = true
-			if x := p.peek(); x.Kind == Ident {
-				cp.Tag = strings.ToLower(x.Value)
-				p.i++
-			} else if x.Is('*') {
-				p.i++
-			}
+			err = name()
 		} else {
 			cp.Any = true
 		}
 	case t.Is('|'):
-		p.i++
-		cp.NS, cp.Prefixed = dom.NoNS, true // |name: in no namespace
-		if x := p.peek(); x.Kind == Ident {
-			cp.Tag = strings.ToLower(x.Value)
-			p.i++
-		} else if x.Is('*') {
-			p.i++
-		}
+		cp.NS = dom.NoNS // |name: in no namespace
+		err = name()
+	}
+	if err != nil {
+		return cp, "", err
 	}
 	pseudo := ""
 	for p.i < len(p.ts) {
 		t := p.ts[p.i]
 		switch {
 		case t.Kind == Hash:
-			p.i++
+			if p.i++; !t.ID {
+				return cp, "", errSel
+			}
 			cp.Simple = append(cp.Simple, Simple{Kind: SelID, Name: t.Value})
 		case t.Is('.'):
 			p.i++
@@ -663,7 +636,7 @@ func (p *selParser) compound() (Compound, string, error) {
 		case t.Kind == LBracket:
 			inner, next := Block(p.ts, p.i)
 			p.i = next
-			s, err := parseAttr(TrimWS(inner))
+			s, err := p.attr(TrimWS(inner))
 			if err != nil {
 				return cp, "", err
 			}
@@ -718,6 +691,39 @@ func (p *selParser) compound() (Compound, string, error) {
 	return cp, pseudo, p.checkCompound(start)
 }
 
+// named gives cp its type.
+func (cp *Compound) named(s string) {
+	if cp.Tag = dom.LowerASCII(s); cp.Tag != s {
+		cp.Raw = s
+	}
+}
+
+// namespace is the namespace prefix is declared as.
+func (p *selParser) namespace(prefix string) (string, error) {
+	if ns, ok := p.ns[prefix]; ok {
+		return ns, nil
+	}
+	if p.anyNS {
+		return "", nil
+	}
+	return "", errSel
+}
+
+// structural says pseudo-class name is of an element's place in its tree:
+// no pseudo-element has it.
+func structural(name string) bool {
+	switch name {
+	case "root", "empty", "scope", "has", "host", "host-context":
+		return true
+	}
+	return strings.HasPrefix(name, "nth-") || strings.HasSuffix(name, "-child") || strings.HasSuffix(name, "-of-type")
+}
+
+// oneCompound says list is one compound selector, of an element.
+func oneCompound(list []*Complex) bool {
+	return len(list) == 1 && len(list[0].Compounds) == 1 && list[0].Pseudo == ""
+}
+
 func (p *selParser) checkCompound(start int) error {
 	if p.i == start {
 		return errSel
@@ -733,20 +739,26 @@ var knownPseudo = map[string]bool{
 	"placeholder-shown": true, "read-only": true, "read-write": true, "target": true, "defined": true,
 	"scope": true, "default": true, "indeterminate": true, "valid": true, "invalid": true,
 	"in-range": true, "out-of-range": true, "autofill": true, "-webkit-autofill": true, "popover-open": true, "interest-source": true, "interest-target": true,
-	"modal": true, "fullscreen": true, "picture-in-picture": true, "playing": true, "paused": true, "open": true, "closed": true,
-	"user-invalid": true, "user-valid": true, "local-link": true, "target-within": true, "blank": true,
-	"-moz-focusring": true, "-webkit-any-link": true, "-moz-any-link": true, "host": true,
-	"active-view-transition": true,
+	"modal": true, "fullscreen": true, "picture-in-picture": true, "playing": true, "paused": true, "open": true,
+	"user-invalid": true, "user-valid": true, "-webkit-any-link": true, "host": true, "active-view-transition": true,
+	"seeking": true, "buffering": true, "stalled": true, "muted": true, "volume-locked": true,
+	// Those that never match here: they're of things we haven't.
+	"-webkit-full-screen": true, "current": true, "past": true, "future": true, "horizontal": true, "vertical": true,
+	"decrement": true, "increment": true, "start": true, "end": true, "double-button": true, "single-button": true, "no-button": true,
+	"corner-present": true, "window-inactive": true, "target-current": true, "target-before": true, "target-after": true,
+	"xr-overlay": true, "-webkit-drag": true, "-webkit-autofill-selected": true,
 	// (the user agent's sheet's: a select, or its picker, with
 	// appearance: base-select, and what's in one)
 	"-zp-base-select": true, "-zp-base-picker": true, "-zp-in-base-picker": true, "-zp-list-box": true, "-zp-top-leaving": true,
 }
 
 func (p *selParser) pseudoFunc(name string, args []Token) (Simple, error) {
+	name = strings.ToLower(name)
 	s := Simple{Kind: SelPseudo, Name: name}
+	in := *p.selEnv
 	switch name {
-	case "not", "is", "where", "matches", "-webkit-any", "-moz-any":
-		if name != "not" && name != "where" {
+	case "not", "is", "where", "-webkit-any":
+		if name == "-webkit-any" {
 			s.Name = "is"
 		}
 		// :is() and :where() forgive invalid selectors in their lists.
@@ -756,24 +768,30 @@ func (p *selParser) pseudoFunc(name string, args []Token) (Simple, error) {
 		}
 		for _, part := range SplitTop(args, Comma) {
 			part = TrimWS(part)
-			c, err := parseComplex(part, false, p.parent)
-			if err == nil && c.Pseudo != "" {
+			c, err := parseComplex(part, false, &in)
+			if err == nil && (c.Pseudo != "" || name == "-webkit-any" && len(c.Compounds) > 1) {
 				err = errSel // (no pseudo-elements in these)
 			}
 			if err != nil {
-				if name == "not" {
+				if name == "not" || name == "-webkit-any" {
 					return s, err
 				}
 				continue
 			}
 			list = append(list, c)
 		}
-		if len(list) == 0 && name == "not" {
+		if len(list) == 0 && (name == "not" || name == "-webkit-any") {
 			return s, errSel
 		}
 		s.Args = list
 	case "has":
-		list, err := parseList(args, true, nil)
+		if p.inHas {
+			return s, errSel
+		}
+		for _, t := range args {
+			p.nested = p.nested || t.Is('&') && p.parent != nil
+		}
+		list, err := parseList(args, true, &selEnv{parent: p.parent, ns: p.ns, anyNS: p.anyNS, inHas: true})
 		if err != nil {
 			return s, err
 		}
@@ -790,7 +808,9 @@ func (p *selParser) pseudoFunc(name string, args []Token) (Simple, error) {
 		anb, of := args, []Token(nil)
 		for i, t := range args {
 			if t.IsIdent("of") {
-				anb, of = TrimWS(args[:i]), TrimWS(args[i+1:])
+				if anb, of = TrimWS(args[:i]), TrimWS(args[i+1:]); len(of) == 0 || strings.HasSuffix(name, "of-type") {
+					return s, errSel
+				}
 				break
 			}
 		}
@@ -800,7 +820,7 @@ func (p *selParser) pseudoFunc(name string, args []Token) (Simple, error) {
 		}
 		s.A, s.B = a, b
 		if of != nil {
-			list, err := parseList(of, false, p.parent)
+			list, err := parseList(of, false, &in)
 			if err != nil {
 				return s, err
 			}
@@ -822,8 +842,8 @@ func (p *selParser) pseudoFunc(name string, args []Token) (Simple, error) {
 		}
 		s.Value = strings.ToLower(args[0].Value)
 	case "host", "host-context":
-		list, err := parseList(args, false, nil)
-		if err != nil || len(list) == 0 {
+		list, err := parseList(args, false, &selEnv{ns: p.ns, anyNS: p.anyNS, inHas: p.inHas, one: true})
+		if err != nil || !oneCompound(list) {
 			return s, errSel
 		}
 		s.Args = list
@@ -852,12 +872,29 @@ func (p *selParser) pseudoFunc(name string, args []Token) (Simple, error) {
 	return s, nil
 }
 
-// parseANB parses An+B (odd, even, 3, 2n+1, -n+3…).
+var anbForm = regexp.MustCompile(`^(?:([+-]?\d+)|([+-]?\d*)n(?: ?([+-]) ?(\d+))?)$`)
+
+// parseANB parses An+B (odd, even, 3, 2n+1, -n + 3…).
 func parseANB(ts []Token) (int, int, error) {
 	var sb strings.Builder
 	for _, t := range ts {
-		if t.Kind != Whitespace {
-			sb.WriteString(t.String())
+		switch {
+		case t.Kind == Whitespace:
+			sb.WriteByte(' ')
+		case t.Kind == Number || t.Kind == Dimension:
+			if !t.Int {
+				return 0, 0, errSel
+			}
+			if t.Sign {
+				sb.WriteByte('+')
+			}
+			sb.WriteString(strconv.FormatFloat(t.Num, 'f', 0, 64) + t.Unit)
+		case t.Kind == Ident:
+			sb.WriteString(t.Value)
+		case t.Is('+') || t.Is('-'):
+			sb.WriteString(t.Value)
+		default:
+			return 0, 0, errSel
 		}
 	}
 	s := strings.ToLower(sb.String())
@@ -867,39 +904,33 @@ func parseANB(ts []Token) (int, int, error) {
 	case "even":
 		return 2, 0, nil
 	}
-	i := strings.IndexByte(s, 'n')
-	if i < 0 {
-		b, err := strconv.Atoi(strings.TrimPrefix(s, "+"))
-		if err != nil {
-			return 0, 0, errSel
-		}
-		return 0, b, nil
+	m := anbForm.FindStringSubmatch(s)
+	if m == nil {
+		return 0, 0, errSel
 	}
-	as, bs := s[:i], s[i+1:]
-	a := 1
-	switch as {
+	// (Beyond an int's: the most there is.)
+	num := func(s string) int {
+		v, _ := strconv.ParseInt(s, 10, 32)
+		return int(v)
+	}
+	if m[1] != "" {
+		return 0, num(m[1]), nil
+	}
+	a, b := 1, 0
+	switch m[2] {
 	case "", "+":
 	case "-":
 		a = -1
 	default:
-		v, err := strconv.Atoi(as)
-		if err != nil {
-			return 0, 0, errSel
-		}
-		a = v
+		a = num(m[2])
 	}
-	b := 0
-	if bs != "" {
-		v, err := strconv.Atoi(strings.TrimPrefix(bs, "+"))
-		if err != nil {
-			return 0, 0, errSel
-		}
-		b = v
+	if m[4] != "" {
+		b = num(m[3] + m[4])
 	}
 	return a, b, nil
 }
 
-func parseAttr(ts []Token) (Simple, error) {
+func (p *selParser) attr(ts []Token) (Simple, error) {
 	s := Simple{Kind: SelAttr}
 	if len(ts) == 0 {
 		return s, errSel
@@ -907,14 +938,22 @@ func parseAttr(ts []Token) (Simple, error) {
 	i := 0
 	// A namespace prefix: [ns|attr], [*|attr], [|attr].
 	if len(ts) > 1 && ts[1].Is('|') && (ts[0].Kind == Ident || ts[0].Is('*')) && !(len(ts) > 2 && ts[2].Is('=')) {
-		i, s.AnyNS = 2, ts[0].Is('*')
+		if i, s.AnyNS = 2, ts[0].Is('*'); !s.AnyNS {
+			ns, err := p.namespace(ts[0].Value)
+			if err != nil {
+				return s, err
+			}
+			s.NS, s.AnyNS = ns, ns == ""
+		}
 	} else if ts[0].Is('|') {
 		i = 1
 	}
 	if i >= len(ts) || ts[i].Kind != Ident {
 		return s, errSel
 	}
-	s.Name = strings.ToLower(ts[i].Value)
+	if s.Name = dom.LowerASCII(ts[i].Value); s.Name != ts[i].Value {
+		s.Raw = ts[i].Value
+	}
 	i++
 	for i < len(ts) && ts[i].Kind == Whitespace {
 		i++
@@ -949,6 +988,9 @@ func parseAttr(ts []Token) (Simple, error) {
 		} else if ts[i].IsIdent("s") {
 			s.CaseS = true
 		} else {
+			return s, errSel
+		}
+		if len(TrimWS(ts[i+1:])) > 0 {
 			return s, errSel
 		}
 	}
@@ -990,6 +1032,8 @@ func (s Simple) specificity() Specificity {
 	case "is", "not", "has":
 		return maxSpec(s.Args)
 	case "nth-child", "nth-last-child":
+		return Specificity{0, 1, 0}.add(maxSpec(s.Args))
+	case "host", "host-context":
 		return Specificity{0, 1, 0}.add(maxSpec(s.Args))
 	}
 	return Specificity{0, 1, 0}
@@ -1050,14 +1094,19 @@ func MatchesAny(cs []*Complex, e *dom.Node) bool {
 // host says e is a shadow host seen from inside its shadow tree
 // (featureless).
 func matchFrom(c *Complex, i int, e *dom.Node, scope *dom.Node, host bool) bool {
+	return matchRel(c, i, e, scope, scope, host)
+}
+
+// matchRel is matchFrom, a relative selector's being of anchor.
+func matchRel(c *Complex, i int, e, scope, anchor *dom.Node, host bool) bool {
 	if !c.Compounds[i].matches(e, scope, host) {
 		return false
 	}
 	if i == 0 {
-		if scope == nil || c.Lead == 0 {
+		if anchor == nil || c.Lead == 0 {
 			return true
 		}
-		return related(c.Lead, scope, e)
+		return related(c.Lead, anchor, e)
 	}
 	if host {
 		return false // nothing's above or beside the host, in its tree
@@ -1078,13 +1127,13 @@ func matchFrom(c *Complex, i int, e *dom.Node, scope *dom.Node, host bool) bool 
 	switch c.Combinators[i-1] {
 	case '>':
 		p, h := up(e)
-		return p != nil && matchFrom(c, i-1, p, scope, h)
+		return p != nil && matchRel(c, i-1, p, scope, anchor, h)
 	case ' ':
 		for p, h := up(e); p != nil && p != e; p, h = up(p) {
-			if scope != nil && p == scope && c.Lead != 0 {
+			if anchor != nil && p == anchor && c.Lead != 0 {
 				break // a relative selector stays below its anchor
 			}
-			if matchFrom(c, i-1, p, scope, h) {
+			if matchRel(c, i-1, p, scope, anchor, h) {
 				return true
 			}
 			if h {
@@ -1094,10 +1143,10 @@ func matchFrom(c *Complex, i int, e *dom.Node, scope *dom.Node, host bool) bool 
 		return false
 	case '+':
 		s := e.PrevElement()
-		return s != nil && matchFrom(c, i-1, s, scope, false)
+		return s != nil && matchRel(c, i-1, s, scope, anchor, false)
 	case '~':
 		for s := e.PrevElement(); s != nil; s = s.PrevElement() {
-			if matchFrom(c, i-1, s, scope, false) {
+			if matchRel(c, i-1, s, scope, anchor, false) {
 				return true
 			}
 		}
@@ -1109,11 +1158,14 @@ func matchFrom(c *Complex, i int, e *dom.Node, scope *dom.Node, host bool) bool 
 func related(comb byte, anchor, e *dom.Node) bool {
 	switch comb {
 	case '>':
-		return e.Parent == anchor
+		return e.Parent == anchor || e.Parent != nil && e.Parent.IsShadowRoot() && e.Parent.Host() == anchor
 	case ' ':
 		for p := e.Parent; p != nil; p = p.Parent {
 			if p == anchor {
 				return true
+			}
+			if p.IsShadowRoot() {
+				return p.Host() == anchor
 			}
 		}
 	case '+':
@@ -1143,18 +1195,9 @@ func (cp *Compound) matches(e *dom.Node, scope *dom.Node, host bool) bool {
 		return true
 	}
 	if host {
-		// Featureless: :host and its kin, and nothing else.
-		if cp.Tag != "" || len(cp.Simple) == 0 {
-			return false
-		}
-		for i := range cp.Simple {
-			if !hostMatches(e, &cp.Simple[i]) && !featureless(e, &cp.Simple[i], scope) {
-				return false
-			}
-		}
-		return true
+		return cp.ofHost(e, scope) == yes
 	}
-	if cp.Tag != "" && !strings.EqualFold(e.Tag, cp.Tag) {
+	if !cp.TagMayMatch(e) {
 		return false
 	}
 	if cp.NS != "" && cp.NS != elementNS(e) {
@@ -1169,7 +1212,7 @@ func (cp *Compound) matches(e *dom.Node, scope *dom.Node, host bool) bool {
 }
 
 // featureless matches :scope (and it in :is(), :where()) against e, a
-// scoping root that has no name, class or place where it's seen from.
+// document that's a scoping root.
 func featureless(e *dom.Node, s *Simple, scope *dom.Node) bool {
 	if scope != e || s.Kind != SelPseudo {
 		return false
@@ -1179,8 +1222,102 @@ func featureless(e *dom.Node, s *Simple, scope *dom.Node) bool {
 		return true
 	case "is", "where":
 		for _, c := range s.Args {
-			if len(c.Compounds) == 1 && c.Compounds[0].matches(e, scope, e.Type != dom.DocumentNode) {
+			if len(c.Compounds) == 1 && c.Compounds[0].matches(e, scope, false) {
 				return true
+			}
+		}
+	}
+	return false
+}
+
+// verdict is whether a shadow host, seen from inside its tree, is what a
+// selector says: neither, of what can't be asked of it there. It has no
+// name, class or place: only :host and its kin know it, and :not() of
+// something else doesn't make it so.
+type verdict int8
+
+const (
+	no verdict = iota
+	neither
+	yes
+)
+
+func (cp *Compound) ofHost(e, scope *dom.Node) verdict {
+	if cp.Tag != "" || cp.Any || cp.Prefixed || len(cp.Simple) == 0 {
+		return neither
+	}
+	if cp.NS != "" { // (it's as if * were written, unless there's :host)
+		for i := range cp.Simple {
+			if n := cp.Simple[i].Name; cp.Simple[i].Kind != SelPseudo || n != "host" && n != "host-context" {
+				return neither
+			}
+		}
+	}
+	v := yes
+	for i := range cp.Simple {
+		v = min(v, cp.Simple[i].ofHost(e, scope))
+	}
+	return v
+}
+
+func (s *Simple) ofHost(e, scope *dom.Node) verdict {
+	is := func(ok bool) verdict {
+		if ok {
+			return yes
+		}
+		return no
+	}
+	if s.Kind != SelPseudo {
+		return neither
+	}
+	switch s.Name {
+	case "scope":
+		if scope == e {
+			return yes
+		}
+	case "host", "host-context":
+		return is(hostMatches(e, s))
+	case "has":
+		return is(hasMatch(e, s.Args, scope, true))
+	case "is", "where", "not":
+		v := no
+		if len(s.Args) == 0 {
+			break
+		}
+		for _, c := range s.Args {
+			if len(c.Compounds) > 1 {
+				v = max(v, neither)
+			} else {
+				v = max(v, c.Compounds[0].ofHost(e, scope))
+			}
+		}
+		if s.Name == "not" {
+			return yes - v
+		}
+		return v
+	}
+	return neither
+}
+
+// KnowsHost says whether the compound may match a shadow host seen from
+// inside its tree.
+func (cp *Compound) KnowsHost() bool {
+	if cp.Tag != "" || cp.Any || cp.Prefixed {
+		return false
+	}
+	for i := range cp.Simple {
+		s := &cp.Simple[i]
+		if s.Kind != SelPseudo {
+			continue
+		}
+		switch s.Name {
+		case "host", "host-context":
+			return true
+		case "is", "where", "not":
+			for _, c := range s.Args {
+				if len(c.Compounds) == 1 && c.Compounds[0].KnowsHost() {
+					return true
+				}
 			}
 		}
 	}
@@ -1208,9 +1345,20 @@ func hostMatches(e *dom.Node, s *Simple) bool {
 func (s *Simple) matches(e *dom.Node, scope *dom.Node) bool {
 	switch s.Kind {
 	case SelID:
-		return e.ID() == s.Name
+		id := e.ID()
+		return id == s.Name || id != "" && len(id) == len(s.Name) && inQuirks(e) && dom.LowerASCII(id) == dom.LowerASCII(s.Name)
 	case SelClass:
-		return e.HasClass(s.Name)
+		if e.HasClass(s.Name) {
+			return true
+		}
+		if inQuirks(e) {
+			for _, c := range e.Classes() {
+				if len(c) == len(s.Name) && dom.LowerASCII(c) == dom.LowerASCII(s.Name) {
+					return true
+				}
+			}
+		}
+		return false
 	case SelAttr:
 		return attrMatches(e, s)
 	}
@@ -1218,20 +1366,54 @@ func (s *Simple) matches(e *dom.Node, scope *dom.Node) bool {
 }
 
 func attrMatches(e *dom.Node, s *Simple) bool {
-	if s.AnyNS {
+	name, fold := s.Name, false
+	if e.Namespace != "" || s.Raw != "" && !inHTML(e) {
+		if d := e.Doc(); d != nil && d.IsXML {
+			if s.Raw != "" {
+				name = s.Raw
+			}
+		} else {
+			fold = true // (viewBox, which the parser gave its capitals)
+		}
+	}
+	if s.AnyNS || s.NS != "" && s.NS != dom.NoNS {
 		for i := range e.Attrs {
 			a := &e.Attrs[i]
 			local := a.Name
 			if a.NS != "" {
 				local = local[strings.IndexByte(local, ':')+1:]
 			}
-			if local == s.Name && attrIs(e, s, a.Value) {
+			if (local == name || fold && dom.LowerASCII(local) == name) && (s.AnyNS || namespaceName(a.NS) == s.NS) && attrIs(e, s, a.Value, a.NS != "") {
 				return true
 			}
 		}
 		return false
 	}
-	return e.HasAttr(s.Name) && attrIs(e, s, e.Attr(s.Name))
+	if e.HasAttr(name) {
+		return attrIs(e, s, e.Attr(name), false)
+	}
+	if fold {
+		for i := range e.Attrs {
+			if a := &e.Attrs[i]; a.NS == "" && dom.LowerASCII(a.Name) == name {
+				return attrIs(e, s, a.Value, false)
+			}
+		}
+	}
+	return false
+}
+
+// inQuirks says whether e's document is in quirks mode: ids and classes
+// are matched without regard to case.
+func inQuirks(e *dom.Node) bool {
+	d := e.Doc()
+	return d != nil && d.Quirks
+}
+
+// inHTML says whether e is an HTML element of an HTML document: its
+// attributes are asked after without regard to case.
+func inHTML(e *dom.Node) bool {
+	d := e.Doc()
+	return e.Namespace == "" && (d == nil || !d.IsXML)
 }
 
 // AttrFlips says whether e's attribute s is of (an attribute selector)
@@ -1241,17 +1423,18 @@ func (s *Simple) AttrFlips(e *dom.Node, old, value string) bool {
 	if s.Op == "" || s.Value == "" {
 		return old == "" || value == ""
 	}
-	return attrIs(e, s, old) != attrIs(e, s, value)
+	return attrIs(e, s, old, false) != attrIs(e, s, value, false)
 }
 
-// attrIs says whether an attribute's value v is as s has it.
-func attrIs(e *dom.Node, s *Simple, v string) bool {
+// attrIs says whether an attribute's value v is as s has it; ns: it's in a
+// namespace.
+func attrIs(e *dom.Node, s *Simple, v string, ns bool) bool {
 	if s.Op == "" {
 		return true
 	}
 	want := s.Value
-	if s.CaseI || !s.CaseS && caseInsensitiveAttr[s.Name] && e.Namespace == "" {
-		v, want = strings.ToLower(v), strings.ToLower(want)
+	if s.CaseI || !s.CaseS && !ns && caseInsensitiveAttr[s.Name] && inHTML(e) {
+		v, want = dom.LowerASCII(v), dom.LowerASCII(want)
 	}
 	switch s.Op {
 	case "=":
@@ -1281,10 +1464,15 @@ func attrIs(e *dom.Node, s *Simple, v string) bool {
 // caseInsensitiveAttr are HTML attributes whose values match without
 // regard to case.
 var caseInsensitiveAttr = map[string]bool{
-	"type": true, "lang": true, "dir": true, "align": true, "valign": true, "method": true, "rel": true,
-	"charset": true, "media": true, "shape": true, "scope": true, "target": true, "nowrap": true,
-	"checked": true, "disabled": true, "readonly": true, "multiple": true, "selected": true,
+	"accept": true, "accept-charset": true, "align": true, "alink": true, "axis": true, "bgcolor": true, "charset": true,
+	"checked": true, "clear": true, "codetype": true, "color": true, "compact": true, "declare": true, "defer": true, "dir": true,
+	"direction": true, "disabled": true, "enctype": true, "face": true, "frame": true, "hreflang": true, "http-equiv": true,
+	"lang": true, "language": true, "link": true, "media": true, "method": true, "multiple": true, "nohref": true, "noresize": true,
+	"noshade": true, "nowrap": true, "readonly": true, "rel": true, "rev": true, "rules": true, "scope": true, "scrolling": true,
+	"selected": true, "shape": true, "target": true, "text": true, "type": true, "valign": true, "valuetype": true, "vlink": true,
 }
+
+func isMedia(e *dom.Node) bool { return e.Namespace == "" && (e.Is(atom.Video) || e.Is(atom.Audio)) }
 
 func isFormControl(e *dom.Node) bool {
 	if e.Namespace != "" {
@@ -1305,11 +1493,13 @@ func disabled(e *dom.Node) bool {
 		return true
 	}
 	if e.Atom == atom.Option {
-		return dom.OptionDisabled(e) || dom.SelectDisabled(e)
+		sel := dom.SelectOf(e)
+		return dom.OptionDisabled(e) || sel != nil && disabled(sel)
 	}
 	// Inside a disabled fieldset (but not its first legend).
 	if e.Atom == atom.Optgroup {
-		return dom.SelectDisabled(e)
+		sel := dom.SelectOf(e)
+		return sel != nil && disabled(sel)
 	}
 	for c, p := e, e.ParentElement(); p != nil; c, p = p, p.ParentElement() {
 		if p.Is(atom.Fieldset) && p.HasAttr("disabled") && !firstLegend(p, c) {
@@ -1368,7 +1558,7 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 		}
 		return true
 	case "has":
-		return hasMatch(e, s.Args)
+		return hasMatch(e, s.Args, scope, false)
 	case "scope":
 		if scope != nil {
 			return e == scope
@@ -1379,13 +1569,6 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 	case "empty":
 		for c := e.FirstChild; c != nil; c = c.Next {
 			if c.Type == dom.ElementNode || c.Type == dom.TextNode && c.Data != "" {
-				return false
-			}
-		}
-		return true
-	case "blank":
-		for c := e.FirstChild; c != nil; c = c.Next {
-			if c.Type == dom.ElementNode || c.Type == dom.TextNode && strings.TrimSpace(c.Data) != "" {
 				return false
 			}
 		}
@@ -1414,10 +1597,8 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 			idx = nthChild(e, last, s.Args)
 		}
 		return anbMatches(s.A, s.B, idx)
-	case "link", "any-link", "-webkit-any-link", "-moz-any-link":
+	case "link", "any-link", "-webkit-any-link":
 		return e.IsLink() && (s.Name != "link" || e.State&dom.Visited == 0)
-	case "local-link":
-		return false
 	case "visited":
 		return false // never: what a user visited isn't a page's business
 	case "hover":
@@ -1437,8 +1618,8 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 	case "focus-within":
 		found := false
 		e.WalkShadow(func(x *dom.Node) bool {
-			if found {
-				return false
+			if found || x != e && x.State&dom.InTop != 0 {
+				return false // (what's in the top layer isn't in what's under it)
 			}
 			found = x.State&dom.Focus != 0
 			return !found
@@ -1501,7 +1682,7 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 	case "optional":
 		return (e.Is(atom.Input) || e.Is(atom.Select) || e.Is(atom.Textarea)) && !e.HasAttr("required")
 	case "placeholder-shown":
-		return textField(e) && e.HasAttr("placeholder") && e.Attr("value") == "" && (e.Is(atom.Input) || e.TextContent() == "")
+		return textField(e) && e.HasAttr("placeholder") && fieldText(e) == ""
 	case "read-write":
 		return textField(e) && !e.HasAttr("readonly") && !disabled(e) || editable(e)
 	case "read-only":
@@ -1552,9 +1733,16 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 		return false
 	case "state":
 		return e.HasCustomState(s.Value)
-	case "user-invalid", "autofill", "-webkit-autofill",
-		"playing", "paused", "host", "host-context":
-		return false
+	case "playing":
+		return isMedia(e) && e.State&dom.Playing != 0
+	case "paused":
+		return isMedia(e) && e.State&dom.Playing == 0
+	case "seeking":
+		return e.State&dom.Seeking != 0
+	case "buffering":
+		return e.State&dom.Buffering != 0
+	case "muted":
+		return isMedia(e) && (e.State&dom.Muted != 0 || e.State&dom.MediaTold == 0 && e.HasAttr("muted"))
 	case "open":
 		if e.Is(atom.Select) {
 			return e.State&dom.PickerOpen != 0
@@ -1575,15 +1763,10 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 		return false
 	case "-zp-list-box":
 		return e.Is(atom.Select) && dom.ListBox(e)
-	case "closed":
-		if e.Is(atom.Select) {
-			return e.State&dom.PickerOpen == 0
-		}
-		return (e.Is(atom.Details) || e.Is(atom.Dialog)) && !e.HasAttr("open")
 	case "lang":
 		lang := e.Lang(false)
 		for _, l := range s.Lang {
-			if l == "*" || lang == l || strings.HasPrefix(lang, l+"-") {
+			if langMatches(lang, l) {
 				return true
 			}
 		}
@@ -1606,6 +1789,40 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 		return dir == s.Value
 	}
 	return false
+}
+
+// langMatches says whether language tag lang is in range want (RFC 4647's
+// extended filtering), both in lower case.
+func langMatches(lang, want string) bool {
+	if lang == "" || want == "" {
+		return lang == want
+	}
+	tag, rng := strings.Split(lang, "-"), strings.Split(want, "-")
+	for _, t := range tag {
+		if len(t) > 8 {
+			return false // (no language's)
+		}
+	}
+	if rng[0] != "*" && rng[0] != tag[0] {
+		return false
+	}
+	tag = tag[1:]
+	for _, r := range rng[1:] {
+		if r == "*" {
+			continue
+		}
+		for len(tag) > 0 && tag[0] != r {
+			if len(tag[0]) == 1 {
+				return false // (what follows is something else's)
+			}
+			tag = tag[1:]
+		}
+		if len(tag) == 0 {
+			return false
+		}
+		tag = tag[1:]
+	}
+	return true
 }
 
 // checked says whether a box is checked, or an option selected.
@@ -1638,6 +1855,20 @@ func submits(e *dom.Node) bool {
 	return false
 }
 
+// fieldText is what text control e holds: typed, or a script's, or else
+// what its markup gives it.
+func fieldText(e *dom.Node) string {
+	if d := e.Doc(); d != nil && d.FieldText != nil {
+		if s, ok := d.FieldText(e); ok {
+			return s
+		}
+	}
+	if e.Is(atom.Textarea) {
+		return e.TextContent()
+	}
+	return e.Attr("value")
+}
+
 func anbMatches(a, b, idx int) bool {
 	if a == 0 {
 		return idx == b
@@ -1668,14 +1899,14 @@ func nthOfType(e *dom.Node, last bool) int {
 	i := 1
 	if last {
 		for s := e.NextElement(); s != nil; s = s.NextElement() {
-			if s.Tag == e.Tag {
+			if s.Tag == e.Tag && s.Namespace == e.Namespace {
 				i++
 			}
 		}
 		return i
 	}
 	for s := e.PrevElement(); s != nil; s = s.PrevElement() {
-		if s.Tag == e.Tag {
+		if s.Tag == e.Tag && s.Namespace == e.Namespace {
 			i++
 		}
 	}
@@ -1683,13 +1914,20 @@ func nthOfType(e *dom.Node, last bool) int {
 }
 
 // hasMatch says whether some element related to e as a relative selector
-// says matches it.
-func hasMatch(e *dom.Node, rel []*Complex) bool {
+// says matches it; host: e's a shadow host, seen from inside its tree,
+// which is what's below it.
+func hasMatch(e *dom.Node, rel []*Complex, scope *dom.Node, host bool) bool {
+	in := e
+	if host {
+		if in = e.Shadow(); in == nil {
+			return false
+		}
+	}
 	for _, c := range rel {
 		var cands []*dom.Node
 		switch c.Lead {
 		case '>', ' ':
-			for k := e.FirstChild; k != nil; k = k.Next {
+			for k := in.FirstChild; k != nil; k = k.Next {
 				k.Walk(func(x *dom.Node) bool {
 					if x.Type == dom.ElementNode {
 						cands = append(cands, x)
@@ -1698,6 +1936,9 @@ func hasMatch(e *dom.Node, rel []*Complex) bool {
 				})
 			}
 		case '+', '~':
+			if host {
+				break
+			}
 			for s := e.NextElement(); s != nil; s = s.NextElement() {
 				s.Walk(func(x *dom.Node) bool {
 					if x.Type == dom.ElementNode {
@@ -1711,7 +1952,7 @@ func hasMatch(e *dom.Node, rel []*Complex) bool {
 			}
 		}
 		for _, x := range cands {
-			if matchFrom(c, len(c.Compounds)-1, x, e, false) {
+			if matchRel(c, len(c.Compounds)-1, x, scope, e, false) {
 				return true
 			}
 		}
@@ -1773,7 +2014,7 @@ func (c *Complex) Keys() []string {
 	}
 	for i := range cp.Simple {
 		switch s := &cp.Simple[i]; {
-		case s.Kind == SelAttr && !s.AnyNS:
+		case s.Kind == SelAttr && !s.AnyNS && (s.NS == "" || s.NS == dom.NoNS):
 			return []string{"[" + s.Name}
 		case s.Kind == SelPseudo && (s.Name == "link" || s.Name == "visited" || s.Name == "any-link" || s.Name == "-webkit-any-link"):
 			return []string{"a", "area"}
@@ -1866,7 +2107,14 @@ func (cp Compound) String() string {
 			if s.AnyNS {
 				sb.WriteString("*|")
 			}
-			sb.WriteString(s.Name)
+			if s.NS != "" && s.NS != dom.NoNS {
+				sb.WriteString(s.NS + "|") // (told apart, by whoever goes by this)
+			}
+			if s.Raw != "" {
+				sb.WriteString(s.Raw)
+			} else {
+				sb.WriteString(s.Name)
+			}
 			if s.Op != "" {
 				sb.WriteString(s.Op + Quote(s.Value))
 				if s.CaseI {
@@ -1920,7 +2168,8 @@ func setNS(cs []*Complex, ns string, top bool) {
 				cp.NS = ns
 			}
 			for j := range cp.Simple {
-				setNS(cp.Simple[j].Args, ns, false)
+				sm := &cp.Simple[j]
+				setNS(sm.Args, ns, strings.HasPrefix(sm.Name, "host"))
 			}
 		}
 	}
@@ -1949,7 +2198,7 @@ func (cp *Compound) MayMatch(e *dom.Node) bool {
 	if e == nil || e.Type != dom.ElementNode {
 		return false
 	}
-	if cp.Tag != "" && cp.Tag != "*" && !strings.EqualFold(e.Tag, cp.Tag) {
+	if !cp.TagMayMatch(e) {
 		return false
 	}
 	for i := range cp.Simple {
@@ -1980,7 +2229,18 @@ func (cp *Compound) MayMatch(e *dom.Node) bool {
 
 // TagMayMatch says whether e's type allows the compound to match it.
 func (cp *Compound) TagMayMatch(e *dom.Node) bool {
-	return cp.Tag == "" || cp.Tag == "*" || strings.EqualFold(e.Tag, cp.Tag)
+	if cp.Tag == "" || cp.Tag == "*" {
+		return true
+	}
+	if e.Tag == cp.Tag && cp.Raw == "" {
+		return true
+	}
+	// In HTML documents case is nothing, but to an HTML element with
+	// capitals (a script's making).
+	if d := e.Doc(); d != nil && d.IsXML {
+		return cp.Raw != "" && e.Tag == cp.Raw
+	}
+	return e.Tag == cp.Tag || e.Namespace != "" && dom.LowerASCII(e.Tag) == cp.Tag
 }
 
 // Matches says whether element e matches the compound alone.

@@ -200,7 +200,8 @@ func ParseDescriptors(src string) []Decl {
 
 type parser struct {
 	// ns is the sheet's default namespace for type selectors ("" none).
-	ns       string
+	ns       string            // the sheet's default namespace
+	nss      map[string]string // and those with a prefix
 	sheet    *Sheet
 	opt      Options
 	layerIdx map[string]int
@@ -317,11 +318,10 @@ func (p *parser) qualified(ts []Token, i int, c ctx) int {
 func (p *parser) selectors(pre []Token, c ctx) []*Complex {
 	var sels []*Complex
 	var err error
-	if c.parent == nil {
-		sels, err = ParseSelectors(pre)
-	} else {
-		sels, err = ParseNested(pre, c.parent)
+	if tooDeep(pre) {
+		return nil
 	}
+	sels, err = parseList(pre, c.parent != nil, &selEnv{parent: c.parent, ns: p.nss})
 	if err != nil {
 		return nil
 	}
@@ -456,16 +456,31 @@ func (p *parser) atRule(ts []Token, i int, c ctx) int {
 	}
 	switch name {
 	case "namespace":
-		// @namespace [prefix] url: only the default (no prefix) is used.
-		if len(pre) == 1 && (pre[0].Kind == String || pre[0].Kind == URL) {
-			p.ns = namespaceName(pre[0].Value)
-		} else if len(pre) == 1 && pre[0].Kind == Function && pre[0].Value == "url" {
+		// @namespace [prefix] url
+		prefix := ""
+		if len(pre) > 0 && pre[0].Kind == Ident {
+			prefix, pre = pre[0].Value, TrimWS(pre[1:])
+		}
+		ns, ok := "", len(pre) == 1 && (pre[0].Kind == String || pre[0].Kind == URL)
+		if ok {
+			ns = pre[0].Value
+		} else if len(pre) > 0 && pre[0].Kind == Function && strings.EqualFold(pre[0].Value, "url") {
 			arg, _ := Block(pre, 0)
 			for _, a := range arg {
 				if a.Kind == String {
-					p.ns = namespaceName(a.Value)
+					ns, ok = a.Value, true
 				}
 			}
+		}
+		switch {
+		case !ok || isBlock:
+		case prefix == "":
+			p.ns = namespaceName(ns)
+		default:
+			if p.nss == nil {
+				p.nss = map[string]string{}
+			}
+			p.nss[prefix] = namespaceName(ns)
 		}
 	case "media":
 		if isBlock {

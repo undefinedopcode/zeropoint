@@ -2,7 +2,6 @@ package style
 
 import (
 	"slices"
-	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
@@ -127,11 +126,13 @@ func candsOf(cs []cand) *cands {
 		case k == "":
 			x.any = append(x.any, c) // *, [attr], :root, :hover…
 		case k[0] == '#':
-			x.ids[k[1:]] = append(x.ids[k[1:]], c)
+			k = dom.LowerASCII(k[1:]) // (in quirks mode any case will do)
+			x.ids[k] = append(x.ids[k], c)
 		case k[0] == '.':
-			x.classes[k[1:]] = append(x.classes[k[1:]], c)
+			k = dom.LowerASCII(k[1:])
+			x.classes[k] = append(x.classes[k], c)
 		default:
-			k = strings.ToLower(k)
+			k = dom.LowerASCII(k)
 			x.tags[k] = append(x.tags[k], c)
 		}
 	}
@@ -161,17 +162,17 @@ func markMatched(doc *dom.Document, cs *cands, each func(*dom.Node), also func(*
 		})
 	}
 	hit := func(n *dom.Node) bool {
-		if matches(n, cs.tags[n.Tag]) || matches(n, cs.any) || also != nil && also(n) {
+		if matches(n, cs.tags[dom.LowerASCII(n.Tag)]) || matches(n, cs.any) || also != nil && also(n) {
 			return true
 		}
 		if len(cs.ids) > 0 {
-			if id := n.ID(); id != "" && matches(n, cs.ids[id]) {
+			if id := n.ID(); id != "" && matches(n, cs.ids[dom.LowerASCII(id)]) {
 				return true
 			}
 		}
 		if len(cs.classes) > 0 {
 			for _, c := range n.Classes() {
-				if matches(n, cs.classes[c]) {
+				if matches(n, cs.classes[dom.LowerASCII(c)]) {
 					return true
 				}
 			}

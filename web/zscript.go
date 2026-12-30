@@ -519,6 +519,7 @@ func (e *scriptEnv) begin(d *zeroDoc) {
 	e.shape = d.dom.Shape
 	d.dom.Changed = func(n *dom.Node) { e.changed(n) }
 	d.dom.Validity = e.selectorValidity
+	d.dom.FieldText = func(n *dom.Node) (string, bool) { s, ok := e.rawValue(n).(string); return s, ok }
 	e.mods = newModLoader(e)
 	e.unhandled = map[*js.Object]bool{}
 	e.vm.SetCompileGuard(e.cspEvalOK) // (CSP's 'unsafe-eval')

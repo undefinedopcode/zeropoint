@@ -59,7 +59,10 @@ func textDir(e *dom.Node) int {
 		case "checkbox", "radio", "range", "color", "file", "image", "date", "month", "week", "time", "datetime-local", "number":
 			return bidi.Auto
 		}
-		return bidi.First([]rune(e.Attr("value")))
+		return bidi.First([]rune(fieldText(e)))
+	}
+	if e.Is(atom.Textarea) {
+		return bidi.First([]rune(fieldText(e)))
 	}
 	if as := dom.Assigned(e); len(as) > 0 { // (a slot: what it shows)
 		for _, c := range as {

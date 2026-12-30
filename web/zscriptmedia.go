@@ -23,6 +23,24 @@ func (e *scriptEnv) setupMedia() {
 			ready: int(c.Arg(6).ToInteger()), id: uint64(c.Arg(7).ToInteger())})
 		return js.Undefined
 	})
+	// mediaState(el, bits): what :playing and its like go by.
+	host.SetOperation("mediaState", 2, func(c js.Call) js.Value {
+		n, bits := e.nodeOf(c.Arg(0)), int(c.Arg(1).ToInteger())
+		if n == nil {
+			return js.Undefined
+		}
+		z := e.envOf(n).z
+		for i, s := range []dom.State{dom.MediaTold, dom.Playing, dom.Seeking, dom.Buffering, dom.Muted} {
+			if on := bits&(1<<i) != 0; on != (n.State&s != 0) {
+				if z.cur != nil {
+					z.setState(n, s, on)
+				} else {
+					n.SetState(s, on)
+				}
+			}
+		}
+		return js.Undefined
+	})
 	player := func(c js.Call) *mediaPlayer { return e.media[uint64(c.Arg(0).ToInteger())] }
 	num := func(c js.Call, i int) float64 { return c.Arg(i).ToNumber() }
 	// mediaHook(f): f(id, event, value) hears the players.

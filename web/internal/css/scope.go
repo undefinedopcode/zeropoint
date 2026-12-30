@@ -45,7 +45,7 @@ func parseScope(ts []Token, parent []*Complex, up *Scope) (*Scope, bool) {
 	ts = TrimWS(ts)
 	if len(ts) > 0 && ts[0].Kind == LParen {
 		in, next := Block(ts, 0)
-		cs, err := parseList(TrimWS(in), false, parent)
+		cs, err := parseList(TrimWS(in), false, &selEnv{parent: parent})
 		if err != nil || len(cs) == 0 {
 			return nil, false
 		}
@@ -66,7 +66,7 @@ func parseScope(ts []Token, parent []*Complex, up *Scope) (*Scope, bool) {
 			return nil, false
 		}
 		in, next := Block(ts, 0)
-		cs, err := parseList(TrimWS(in), true, scopeSelf)
+		cs, err := parseList(TrimWS(in), true, &selEnv{parent: scopeSelf})
 		if err != nil || len(cs) == 0 || slices.ContainsFunc(cs, func(c *Complex) bool { return c.Pseudo != "" }) {
 			return nil, false
 		}

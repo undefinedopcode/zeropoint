@@ -199,6 +199,13 @@ const (
 	// being pointed at (or has the focus), and what that shows.
 	InterestSource
 	InterestTarget
+	// Playing, Seeking, Buffering and Muted are a media element's
+	// (:playing…), once MediaTold: it's said what it does.
+	Playing
+	Seeking
+	Buffering
+	Muted
+	MediaTold
 )
 
 // InTop are the states of what's in the top layer.
@@ -311,6 +318,9 @@ type Document struct {
 	// Quirks is set for documents without a doctype (or an old one),
 	// which browsers lay out in quirks mode.
 	Quirks bool
+	// FieldText, if set, is what a text control holds (false: what its
+	// markup says).
+	FieldText func(n *Node) (string, bool)
 	// IsXML is set for an XML document (not an HTML one); ContentType is
 	// the document's type, "" for text/html.
 	IsXML       bool

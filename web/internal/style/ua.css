@@ -200,7 +200,7 @@ select::picker(select) { -webkit-user-modify: read-only !important; box-sizing: 
   border: 1px solid; color: CanvasText; background-color: Canvas; position-area: self-end span-self-end;
   position-try-order: most-block-size;
   position-try-fallbacks: self-start span-self-end, self-end span-self-start, self-start span-self-start; }
-select:closed::picker(select) { display: none; }
+select:not(:open)::picker(select) { display: none; }
 select:open::picker(select) { display: block; }
 select:-zp-base-picker::picker(select) { min-block-size: 1lh; }
 option::checkmark { content: "\2713" / ""; }

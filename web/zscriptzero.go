@@ -1164,14 +1164,16 @@ func (z *Zero) focusMoved(old, n *dom.Node) {
 			}
 		}
 		if z.focusEl != old || z.scriptsOn() != e {
+			z.missedFocus(n)
 			return
 		}
 		z.focusEl = nil // (nothing has it as they're told)
 		e.uiEvent(old, "FocusEvent", "blur", false, false, map[string]any{"relatedTarget": nodeOrNil(n)})
 		e.uiEvent(old, "FocusEvent", "focusout", true, false, map[string]any{"relatedTarget": nodeOrNil(n)})
 		e.endComposing(true)
-		if z.focusEl != nil || z.scriptsOn() != e {
-			return // (a handler gave it to something)
+		if z.focusEl != nil || z.scriptsOn() != e || n != nil && (!n.Connected() || n.Doc() != old.Doc()) {
+			z.missedFocus(n)
+			return // (a handler gave it to something, or took n away)
 		}
 		z.focusEl = n
 	}
@@ -1183,6 +1185,16 @@ func (z *Zero) focusMoved(old, n *dom.Node) {
 	}
 	if z.scriptsOn() == e && z.focusEl == n {
 		e.interestFocus(n)
+	}
+}
+
+// missedFocus is for n, which was to have the focus, but a handler told
+// that it was going had it go elsewhere.
+func (z *Zero) missedFocus(n *dom.Node) {
+	if n != nil && z.focusEl != n {
+		z.setState(n, dom.Focus, false)
+		z.setState(n, dom.FocusVisible, false)
+		z.restyled()
 	}
 }
 

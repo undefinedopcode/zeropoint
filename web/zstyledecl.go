@@ -35,11 +35,7 @@ func inlineSrc(e *scriptEnv, n *dom.Node) styleSrc {
 		write: func(s string) {
 			e.cssom = true
 			defer func() { e.cssom = false }()
-			if s == "" {
-				n.RemoveAttr("style")
-				return
-			}
-			n.SetAttr("style", s)
+			n.SetAttr("style", s) // (emptied, it's still there)
 		},
 		check: true,
 	}
