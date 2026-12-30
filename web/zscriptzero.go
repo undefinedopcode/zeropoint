@@ -541,13 +541,15 @@ func (z *Zero) focusOn(n *dom.Node, show, visible bool) {
 			z.reveal(n) // (before it's told)
 		}
 	}
+	if fr := z.frames[n]; n != nil && fr != nil {
+		z.setFocus(nil, false)
+		z.frameFocusTo(fr)
+		z.framesFocused()
+		z.focusSettle()
+	}
 	z.setFocus(n, visible)
 	if z.focusEl != n {
 		return // (a handler moved it on)
-	}
-	z.frameFocus = z.frames[n]
-	if n != nil {
-		z.framesFocused()
 	}
 	if f := z.fieldAt(n); f != nil && z.page != nil && z.page.Controls[n] != 0 {
 		z.form.focusReq = f.id
@@ -1136,6 +1138,14 @@ func (z *Zero) fieldChanged(f *zfield) {
 func (z *Zero) focusMoved(old, n *dom.Node) {
 	e := z.scriptsOn()
 	if e == nil {
+		return
+	}
+	if !z.active() {
+		// (they've heard that their window hasn't it; they hear of this as
+		// it comes back)
+		if n != nil {
+			e.focusEditable(n)
+		}
 		return
 	}
 	if old != nil {

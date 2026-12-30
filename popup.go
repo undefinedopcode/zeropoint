@@ -291,6 +291,7 @@ func (w *Window) showFocus(on bool) {
 // events that came together are handled: moving focus between the window
 // and its popup (a leave and an enter) isn't a change.
 func (w *Window) flushFocus() {
+	w.syncWebActive()
 	if w.focusSeen && (!w.focusSent || w.windowFocused != w.focusReported) {
 		w.focusSent, w.focusReported = true, w.windowFocused
 		w.emit(Focus{Focused: w.windowFocused})

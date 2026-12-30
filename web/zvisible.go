@@ -36,6 +36,11 @@ func (z *Zero) setUnseen(un bool) {
 		return
 	}
 	z.unseen, z.unseenAt = un, time.Now()
+	if un {
+		z.activeSync() // (before it's told it's hidden)
+	} else {
+		defer z.activeSync()
+	}
 	if th := z.th; th != nil {
 		th.mu.Lock()
 		th.hidden = un

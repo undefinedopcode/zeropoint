@@ -1164,6 +1164,7 @@ func (w *Window) setFocus(n *node) {
 		}
 	}
 	w.focus = n
+	w.syncWebActive()
 	w.blinkStart = time.Now()
 	w.styleDirty = true
 	id := ""

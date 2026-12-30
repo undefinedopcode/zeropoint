@@ -206,12 +206,12 @@ func (z *Zero) framesFocused() {
 		if f == nil || p.frameFocus == f {
 			continue
 		}
-		p.frameFocus = f
-		if p.focusEl != nil {
+		if p.focusEl != nil && p.focusEl != f.el {
 			p.setFocus(nil, false)
 		} else if e := p.scriptsOn(); e != nil {
 			e.interestFocus(nil)
 		}
+		p.frameFocusTo(f)
 	}
 }
 

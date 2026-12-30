@@ -233,6 +233,12 @@ func (e *scriptEnv) setupWindows(host *js.Object) {
 		}
 		return js.Undefined
 	})
+	host.SetOperation("winFocus", 0, func(c js.Call) js.Value {
+		if x := handle(c, 0); x != nil && x.top() == z.top() {
+			x.takeFocus()
+		}
+		return js.Undefined
+	})
 	host.SetOperation("winClose", 0, func(c js.Call) js.Value {
 		if x := handle(c, 0); x != nil {
 			x.closeWindow(e.caller().z)

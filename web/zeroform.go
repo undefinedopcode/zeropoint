@@ -99,6 +99,7 @@ type zform struct {
 	focused   *zfield              // whose control has the focus
 	focusReq  string               // a control to give the focus to (WebState.FocusControl)
 	selReq    *zp.SelectionChanged // a caret for a control (WebState.SelectControl)
+	focusBack bool                 // focusReq is for the page being active again
 	typed     zp.WebKey            // the key down in a text field
 	refused   *zfield              // the page refused that key, and what the field's control did by it is to be undone
 	spin      spinning             // the pointer on a number field's buttons (numberfield.go)
@@ -1635,6 +1636,7 @@ func (z *Zero) doControlEvent(e zp.Event) {
 // ControlKey takes Tab from a form control, to move on in the page's
 // tab order (links and fields together).
 func (z *Zero) doControlKey(id string, e zp.WebKey) bool {
+	z.keysHere()
 	if strings.HasPrefix(id, z.menuPrefix()) { // the find bar
 		if !e.Pressed {
 			return false
@@ -1655,7 +1657,7 @@ func (z *Zero) doControlKey(id string, e zp.WebKey) bool {
 		return false
 	}
 	if fr := z.frameFor(id); fr != nil {
-		z.frameFocus = fr
+		z.setFrameFocus(fr)
 		if fr.child.ControlKey(id, e) {
 			return true
 		}

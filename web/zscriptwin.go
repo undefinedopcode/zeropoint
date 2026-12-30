@@ -1514,7 +1514,7 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 	g.Set("console", con.Value())
 
 	e.setupDialogs(g)
-	g.Set("focus", vm.ToValue(func() {}))
+	g.Set("focus", vm.ToValue(func() { z.takeFocus() }))
 	g.Set("blur", vm.ToValue(func() {}))
 	g.Set("close", vm.ToValue(func() {}))
 	g.Set("stop", vm.ToValue(func() {

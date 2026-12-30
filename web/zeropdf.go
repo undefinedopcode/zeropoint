@@ -508,6 +508,7 @@ func (z *Zero) pdfForm(u *url.URL, post *formPost) bool {
 	case "page":
 		n, err := strconv.Atoi(strings.TrimSpace(q.Get("page")))
 		d.pdf.pageIs = 0 // (the number's to say where it is again)
+		z.takeFocus()
 		z.setFocus(nil, false)
 		if err == nil && len(d.pdf.sizes) > 0 {
 			z.scrollToID("page=" + strconv.Itoa(max(1, min(n, len(d.pdf.sizes)))))

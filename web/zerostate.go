@@ -254,13 +254,20 @@ func (z *Zero) setFocus(n *dom.Node, visible bool) {
 		}
 		return
 	}
+	if n != nil && z.frames[n] == nil {
+		z.takeFocus()
+	}
+	z.focusSeen = visible
+	if fm := z.form; fm != nil && fm.focusBack {
+		fm.focusBack, fm.focusReq = false, "" // (it's not to go back, then)
+	}
 	old := z.focusEl
 	if old != nil {
 		z.setState(old, dom.Focus, false)
 		z.setState(old, dom.FocusVisible, false)
 	}
 	z.focusEl = n
-	if n != nil {
+	if n != nil && z.active() {
 		z.setState(n, dom.Focus, true)
 		z.setState(n, dom.FocusVisible, visible)
 	}
@@ -401,7 +408,6 @@ func (z *Zero) tab(back bool) bool { return z.tabOn(z.focusEl, back) }
 // tabInto is tab for a frame Tab goes into: to its first or last stop. It
 // has the focus itself if it has none.
 func (z *Zero) tabInto(f *zframe, back bool) {
-	z.frameFocus = f
 	z.setFocus(nil, false)
 	z.reveal(f.el)
 	if e := z.scriptsOn(); e != nil {
@@ -409,12 +415,15 @@ func (z *Zero) tabInto(f *zframe, back bool) {
 	}
 	f.child.target.from = nil
 	f.child.setFocus(nil, false)
+	z.frameFocusTo(f)
+	z.framesFocused()
+	z.focusSettle()
 	f.child.tab(back)
 }
 
 // tabOut goes on from frame f, past its last stop (or its first).
 func (z *Zero) tabOut(f *zframe, back bool) bool {
-	z.frameFocus = nil
+	z.setFrameFocus(nil)
 	return z.tabOn(f.el, back)
 }
 

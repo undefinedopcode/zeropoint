@@ -10856,7 +10856,7 @@
         host.winPost(h, data, targetOrigin(a), tl.objs, tl.ids);
         transferred(tl);
       },
-      close: function close() { host.winClose(h); }, focus: function focus() {}, blur: function blur() {}
+      close: function close() { host.winClose(h); }, focus: function focus() { host.winFocus(h); }, blur: function blur() {}
     };
     // (configurable: a proxy's traps may then answer for them)
     Object.defineProperties(t, {

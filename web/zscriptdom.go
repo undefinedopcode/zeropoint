@@ -1466,7 +1466,7 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 		case atom.A, atom.Area, atom.Button, atom.Frame, atom.Iframe, atom.Input, atom.Object, atom.Select, atom.Textarea:
 			return 0 // (whether it takes the focus or not)
 		}
-		if ok, i := focusable(n); ok && i >= 0 && (n.EditContext == nil || ceState(n) == "true") || n.Namespace == "svg" && n.Tag == "a" {
+		if ok, i := focusable(n); ok && i >= 0 && n.EditContext == nil && ceState(n) != "true" && ceState(n) != "plaintext-only" || n.Namespace == "svg" && n.Tag == "a" {
 			return 0
 		}
 		return -1
@@ -1727,7 +1727,11 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 		return js.Undefined
 	})
 	e.method(html, "blur", func(n *dom.Node, _ js.Call) any {
-		if z := e.envOf(n).z; z.focusEl == n {
+		z := e.envOf(n).z
+		if f := z.frameFocus; f != nil && f.el == n {
+			z.setFrameFocus(nil)
+		}
+		if z.focusEl == n {
 			z.scriptFocus(nil)
 		}
 		return js.Undefined

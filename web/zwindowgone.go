@@ -71,6 +71,9 @@ func (z *Zero) dropFrame(f *zframe) {
 	}
 	if z.frameFocus == f {
 		z.frameFocus = nil
+		if top := z.top(); !top.asleep {
+			top.toldFocus = top.focusedPage() // (none's told)
+		}
 	}
 	f.child.hist.leaveJoint()
 	delete(z.frames, f.el)

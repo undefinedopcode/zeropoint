@@ -986,12 +986,12 @@ func (e *scriptEnv) frameFeature(n *dom.Node, feature string, all bool) bool {
 // hasFocus is document.hasFocus(): a frame's says whether the focus is
 // in it.
 func (z *Zero) hasFocus() bool {
-	for f := z; f.host != nil; f = f.host.parent {
-		if o := f.host.parent.frameFocus; (o == nil || o.child != f) && f.focusEl == nil {
+	for f := z; f.host != nil && f.host.parent != nil; f = f.host.parent {
+		if o := f.host.parent.frameFocus; o == nil || o.child != f {
 			return false
 		}
 	}
-	return true
+	return z.active()
 }
 
 // allowAttr is what an iframe's allow attribute says of feature: said

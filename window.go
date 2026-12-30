@@ -128,11 +128,13 @@ type Window struct {
 	// webSelReq are the carets pages' scripts asked for, by control ID;
 	// webSelNode and webSelSeen the focused web control's caret as its
 	// page last heard (anchor, caret, length).
-	webSelReq  map[string]SelectionChanged
-	webSelNode *node
-	webSelSeen [3]int
-	revealNext []*node // to scroll into view after the next layout
-	closing    bool
+	webSelReq map[string]SelectionChanged
+	// webActive is the page the focus is in, webLast the last it was in.
+	webActive, webLast WebContent
+	webSelNode         *node
+	webSelSeen         [3]int
+	revealNext         []*node // to scroll into view after the next layout
+	closing            bool
 	// Accessibility (a11y.go): the last IDs given out, the elements by
 	// ID as last described, and the description last sent.
 	a11yNext    uint32

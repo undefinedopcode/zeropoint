@@ -248,20 +248,26 @@ type Zero struct {
 	drawScale                        float32               // the pixels to a CSS pixel, painting
 	floatDown                        map[*dom.Node]float32 // printing: layout.Paged.Down
 	frameOver, frameHeld, frameFocus *zframe
-	host                             *frameHost
-	openerBoxes                      boxes                 // a popup's: those it was opened from
-	boxNow                           atomic.Pointer[boxes] // its document's
-	waits                            waits
-	seenDoc                          *zeroDoc    // (the timeline's: the last document painted with something in it)
-	ownScriptsOff                    atomic.Bool // (a frame sandboxed without allow-scripts: its own scripts don't run, but its window's there for its parent's)
-	sessMu                           sync.Mutex
-	sessions                         map[string]*webStorage              // sessionStorage by storage key (the top level's)
-	refPolicy                        atomic.Pointer[string]              // its page's referrer policy ("" the default)
-	featPolicy                       atomic.Pointer[map[string][]string] // its page's Permissions-Policy (capture.go's features')
-	prefDark, prefReduced            atomic.Bool                         // dark and reduced motion, for client hints
-	pastCache                        atomic.Bool                         // a hard reload is loading (ReloadPastCache)
-	linkEl                           *dom.Node                           // the link last found under the pointer (its rel and referrerpolicy)
-	frameAnc                         atomic.Pointer[[]*url.URL]          // the pages its frame's in, nearest first (frameFetcher)
+	// Of the top page (winfocus.go): not the one the keyboard's for, by the
+	// app; nor by that or for being unseen, as it's been told; and which of
+	// it and its frames was last told it has the focus (nil: it).
+	inactive, asleep      bool
+	toldFocus             *Zero
+	focusSeen             bool // focusEl shows that it has the focus
+	host                  *frameHost
+	openerBoxes           boxes                 // a popup's: those it was opened from
+	boxNow                atomic.Pointer[boxes] // its document's
+	waits                 waits
+	seenDoc               *zeroDoc    // (the timeline's: the last document painted with something in it)
+	ownScriptsOff         atomic.Bool // (a frame sandboxed without allow-scripts: its own scripts don't run, but its window's there for its parent's)
+	sessMu                sync.Mutex
+	sessions              map[string]*webStorage              // sessionStorage by storage key (the top level's)
+	refPolicy             atomic.Pointer[string]              // its page's referrer policy ("" the default)
+	featPolicy            atomic.Pointer[map[string][]string] // its page's Permissions-Policy (capture.go's features')
+	prefDark, prefReduced atomic.Bool                         // dark and reduced motion, for client hints
+	pastCache             atomic.Bool                         // a hard reload is loading (ReloadPastCache)
+	linkEl                *dom.Node                           // the link last found under the pointer (its rel and referrerpolicy)
+	frameAnc              atomic.Pointer[[]*url.URL]          // the pages its frame's in, nearest first (frameFetcher)
 	// gone is its having been closed: painted once more, before the app
 	// takes it from its window, it doesn't start the page's scripts again.
 	gone bool
@@ -1914,6 +1920,9 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 	if z.grip != nil && e.Action == zp.WebMove && e.Held && z.frameAt(e.X, e.Y) != nil && z.gripMoved(e) {
 		return // (dragged straight onto a frame)
 	}
+	if e.Action == zp.WebPress {
+		z.keysHere()
+	}
 	if z.framePointer(e) {
 		return
 	}
@@ -1987,6 +1996,7 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 				break
 			}
 			f := focusIn(z.hoverHit)
+			z.takeFocus()
 			if f != nil || dom.PickerIn(z.hoverHit) == nil { // (a picker keeps it)
 				z.setFocus(f, false)
 			}
@@ -2225,6 +2235,7 @@ func (z *Zero) scrollTo(y float32) bool {
 }
 
 func (z *Zero) doKey(e zp.WebKey) bool {
+	z.keysHere()
 	if z.inYield() {
 		z.afterYield(func() { z.Key(e) })
 		return true
@@ -2387,7 +2398,7 @@ func (z *Zero) doKey(e zp.WebKey) bool {
 	return true
 }
 
-func (z *Zero) Focus(focused bool) {}
+func (z *Zero) Focus(focused bool) {} // (SetActive says)
 
 // WaitLoaded waits up to d for the page (not its images) to load; it
 // reports whether it did.

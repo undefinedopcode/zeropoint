@@ -1,6 +1,7 @@
 package zeropoint
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -486,4 +487,43 @@ func TestWebControlComposing(t *testing.T) {
 	if len(q.edit.preedit) != 0 || !q.edit.dropped {
 		t.Error("still composing in a value of the page's")
 	}
+}
+
+// activeWeb is content that's told whether it has the keyboard.
+type activeWeb struct {
+	fakeControls
+	told []bool
+}
+
+func (a *activeWeb) SetActive(on bool) { a.told = append(a.told, on) }
+
+// A page is told as the focus leaves it for the app's own controls, or
+// the window, and as it's back; not for moving among its own.
+func TestWebActive(t *testing.T) {
+	th := LightTheme
+	f := &activeWeb{}
+	h := newHarness(t, Col(TextInput(&th, "addr", ""), WebView(&th, "web", f).W(Px(400)).H(Px(300))).Padding(20))
+	step := func(what string, want ...bool) {
+		t.Helper()
+		if !slices.Equal(f.told, want) {
+			t.Errorf("%s: told %v, want %v", what, f.told, want)
+		}
+		f.told = nil
+	}
+	h.click(h.node("\x00f\x00q"))
+	step("its field", true)
+	h.w.setFocus(h.node("web"))
+	step("the page")
+	h.w.setFocus(nil)
+	step("nothing")
+	h.click(h.node("addr"))
+	step("the address", false)
+	h.click(h.node("web"))
+	step("back", true)
+	h.w.focusSeen, h.w.windowFocused = true, false
+	h.w.flushFocus()
+	step("another window", false)
+	h.w.windowFocused = true
+	h.w.flushFocus()
+	step("this one", true)
 }

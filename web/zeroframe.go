@@ -749,7 +749,9 @@ func (z *Zero) frameState(f *zframe) {
 	if s.FocusControl != "" {
 		z.frameFocusReq = s.FocusControl
 		if s.FocusControl == zp.WebFocusView || z.frameFor(s.FocusControl) == f {
-			z.frameFocus = f
+			z.frameFocusTo(f)
+			z.framesFocused()
+			z.focusSettle()
 		}
 	}
 	f.child.mu.Lock()
@@ -885,9 +887,6 @@ func (z *Zero) framePointer(e zp.WebPointer) bool {
 		z.frameOver = nil
 	}
 	if f == nil {
-		if e.Action == zp.WebPress {
-			z.frameFocus = nil // a press in the page takes the focus out of a frame
-		}
 		return false
 	}
 	if z.frameOver == nil {
@@ -897,12 +896,6 @@ func (z *Zero) framePointer(e zp.WebPointer) bool {
 	switch e.Action {
 	case zp.WebPress:
 		z.frameHeld = f
-		if z.frameFocus != f {
-			z.frameFocus = f
-			if z.focusEl != nil {
-				z.setFocus(nil, false)
-			}
-		}
 	case zp.WebRelease:
 		z.frameHeld = nil
 	}
@@ -1003,14 +996,16 @@ func (z *Zero) frameControlEvent(e zp.Event) bool {
 		}
 		if to == nil {
 			if fm.ID != "" {
-				z.frameFocus = nil
+				z.setFrameFocus(nil)
 			}
 			return false
 		}
-		z.frameFocus = to
 		if z.focusEl != nil {
 			z.setFocus(nil, false)
 		}
+		z.frameFocusTo(to)
+		z.framesFocused()
+		z.focusSettle()
 		to.child.ControlEvent(e)
 		return true
 	}

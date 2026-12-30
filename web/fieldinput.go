@@ -459,7 +459,7 @@ func (z *Zero) fieldComposes(f *zfield, c zp.TextChanged) bool {
 		}
 		if !js.uiEvent(f.n, "TextEvent", "textInput", true, true, map[string]any{"data": string(put)}) && same() {
 			put, refused = cp.text, true // (what was there stays)
-			v.edition++   // (which its control hasn't)
+			v.edition++                  // (which its control hasn't)
 			cp.edition = v.edition
 			fm.gen++
 			z.restyled()

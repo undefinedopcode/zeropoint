@@ -127,6 +127,43 @@ type WebComposition struct {
 // in (WebState.Editing).
 type WebComposer interface{ Compose(c WebComposition) }
 
+// WebActive is content that's told whether what's typed comes to it: the
+// window's in front, and the focus is in the view (or one of its controls).
+type WebActive interface{ SetActive(on bool) }
+
+// syncWebActive tells the page the focus is in now that it is, and the one
+// it was in that it isn't.
+func (w *Window) syncWebActive() {
+	at := w.webActive
+	switch f := w.focus; {
+	case w.inactive():
+		at = nil
+	case f == nil: // (nothing has it: it's where it was, for pages)
+		if at == nil {
+			at = w.webLast
+		}
+	case f.el.web != nil:
+		at = f.el.web
+	case f.el.id != "" && w.webCtls[f.el.id] != nil:
+		at = w.webCtls[f.el.id].el.web
+	default:
+		at = nil
+	}
+	if at == w.webActive {
+		return
+	}
+	old := w.webActive
+	if w.webActive = at; at != nil {
+		w.webLast = at
+	}
+	if a, ok := old.(WebActive); ok {
+		a.SetActive(false)
+	}
+	if a, ok := at.(WebActive); ok {
+		a.SetActive(true)
+	}
+}
+
 // WebAsync is content that runs on a thread of its own: input's passed
 // on to it, and it wakes the window (Notify) if that changes anything,
 // so the window needn't paint again what it's showing.
@@ -627,6 +664,9 @@ func (w *Window) webFocusLeaving(old, n *node) {
 	v := w.webCtls[old.el.id]
 	if v == nil || n != nil && n.el.id != "" && w.webCtls[n.el.id] == v {
 		return
+	}
+	if _, ok := v.el.web.(WebActive); ok && n != nil && n != v {
+		return // (out of the page: what had the focus in it has it when it's back)
 	}
 	if wc, ok := v.el.web.(WebControls); ok {
 		wc.ControlEvent(FocusMoved{})
