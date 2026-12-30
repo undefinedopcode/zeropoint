@@ -281,6 +281,9 @@ func (rt *Runtime) setPrototypeOf(o, p *object.Object) (bool, *Throw) {
 	if d == nil {
 		return rt.setProto(o, p), nil
 	}
+	if o.ProtoFixed() {
+		return d.target.Proto() == p, nil
+	}
 	m, t, th := rt.trap(d, "setPrototypeOf")
 	defer rt.untrap(th)
 	if th != nil {

@@ -159,6 +159,19 @@ func (rt *Runtime) notSuperCtor(sup *object.Object, F *Function) *Throw {
 // is immutable (Object.prototype's), o isn't extensible, or p would
 // make a cycle.
 func (rt *Runtime) protoRefused(o, p *object.Object) *Throw {
+	if o.ProtoFixed() {
+		s := rt.shown(o.Value())
+		if c := fnOf(object.Of(dataProp(o, rt.atoms.constructor))); c != nil {
+			s = "#<" + atom.StringOf(dataProp(&c.Object, rt.atoms.name)).String() + ">"
+		}
+		if o.IsProxy() && !object.IsWindow(o.Value()) {
+			s = "#<EventTarget>" // (WindowProperties, which has no constructor)
+			if t := atom.StringOf(dataProp(proxyOf(o).target, rt.sym.toStringTag.Atom())); t != nil && t.String() == "Location" {
+				s = "[object Location]"
+			}
+		}
+		return rt.typeError("Immutable prototype object '%s' cannot have their prototype set", s)
+	}
 	switch {
 	case proxyOf(o) != nil:
 		return rt.typeError("'setPrototypeOf' on proxy: trap returned falsish")

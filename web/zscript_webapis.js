@@ -170,7 +170,7 @@
     def("CookieStore", CookieStore);
     def("CookieChangeEvent", CookieChangeEvent);
     store = new CookieStore(making);
-    acc(g, "cookieStore", function () { return store; }, function (v) { Object.defineProperty(g, "cookieStore", { value: v, writable: true, enumerable: true, configurable: true }); });
+    acc(g, "cookieStore", function () { return store; });
   })();
 
   // ------------------------------------------------------- Trusted Types --

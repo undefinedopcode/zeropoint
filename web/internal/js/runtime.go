@@ -724,11 +724,41 @@ func (r *Runtime) Error(kind, format string, args ...any) *Exception {
 // A promise-returning one's (promise) rejects its promise instead.
 // A window's function (window) refuses a primitive receiver ("Illegal
 // invocation").
-func (r *Runtime) SetIDL(fn *Object, method, ctor string, required int, promise, window bool) bool {
+func (r *Runtime) SetIDL(fn *Object, method, ctor string, required int, promise bool, recv Receiver) bool {
 	if fn == nil {
 		return false
 	}
-	return r.rt.SetIDL((*object.Object)(fn), method, ctor, required, promise, window)
+	return r.rt.SetIDL((*object.Object)(fn), method, ctor, required, promise, recv)
+}
+
+// FixGlobalProto has the global object and its prototypes keep the
+// prototypes they have.
+func (r *Runtime) FixGlobalProto() { r.rt.FixGlobalProto() }
+
+// OnlyNew has binding fn (SetIDL's), an interface's constructor, refuse
+// to be called without new by a page, saying msg.
+func (r *Runtime) OnlyNew(fn *Object, msg string) { r.rt.OnlyNew(fn.raw(), msg) }
+
+// Receiver is what a binding (SetIDL) takes as its this.
+type Receiver = interp.Receiver
+
+const (
+	AnyReceiver      = interp.AnyReceiver
+	WindowReceiver   = interp.WindowReceiver
+	PlatformReceiver = interp.PlatformReceiver
+	TargetReceiver   = interp.TargetReceiver
+)
+
+// IsWindow reports whether v is a window (or a worker's scope), or a
+// proxy of one (SetWindow).
+func IsWindow(v Value) bool { return object.IsWindow(v.raw()) }
+
+// TakeAnyReceiver has fns, native attributes of the window's, called
+// whatever their receiver, which they see to themselves.
+func (r *Runtime) TakeAnyReceiver(fns ...*Object) {
+	for _, f := range fns {
+		interp.TakeAnyReceiver(f.raw())
+	}
 }
 
 // IsPlatform reports whether v is an object of a web API's interface (it

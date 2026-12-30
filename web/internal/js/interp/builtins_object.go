@@ -245,6 +245,9 @@ func (rt *Runtime) setupObjectMore(c *object.Object) {
 		ok, th := rt.setPrototypeOf(o, p)
 		if th == nil && !ok {
 			th = rt.typeError("Cyclic __proto__ value")
+			if o.ProtoFixed() || o == rt.ObjectProto {
+				th = rt.protoRefused(o, p)
+			}
 		}
 		return value.Undefined, th
 	})

@@ -67,9 +67,12 @@ type fnAlt struct {
 	ref    *realmState    // that realm (it lives while its functions do)
 	api    bool           // the host's (a web API's: not in errors' stacks, as Blink's aren't)
 	class  bool           // a class's default constructor (written in JS, though native)
-	hidden bool           // not in errors' stacks (Function.prototype.call and apply, as V8's aren't)
-	elem   *combiElem     // a Promise.all, allSettled or any element function's
-	idl    *idlInfo       // a web API binding's (SetIDL)
+	// anyRecv: an attribute of the window's that sees to its receiver
+	// itself ([LegacyLenientThis]).
+	anyRecv bool
+	hidden  bool       // not in errors' stacks (Function.prototype.call and apply, as V8's aren't)
+	elem    *combiElem // a Promise.all, allSettled or any element function's
+	idl     *idlInfo   // a web API binding's (SetIDL)
 	// src is a class's source text, its default constructor having none
 	// of its own (for toString).
 	src string
@@ -972,9 +975,27 @@ func (rt *Runtime) NativizeBuiltins() {
 				mine = ours(p.Getter) || ours(p.Setter)
 			} else {
 				nativize(p.Value)
+				if f := fnOfValue(p.Value); idl && f != nil && (ours(p.Value) || f.alt != nil && f.alt.api) && !rt.Atoms.IsSymbol(k) {
+					if n := rt.Atoms.Name(k).String(); !strings.HasPrefix(n, "_") {
+						if v := rt.nameAttr(p.Value, n, named); v != p.Value {
+							p.Value = v
+							o.DefineOwnProperty(k, p)
+						}
+					}
+				}
 				mine = ours(p.Value)
 			}
+			if !mine && idl {
+				for _, v := range [2]value.Value{p.Getter, p.Value} {
+					if f := fnOfValue(v); f != nil && f.alt != nil && f.alt.api {
+						mine = true
+					}
+				}
+			}
 			switch {
+			case idl && p.Flags&(object.Enumerable|object.Configurable) == object.Enumerable|object.Configurable && rt.Atoms.IsSymbol(k):
+				p.Flags &^= object.Enumerable
+				o.DefineOwnProperty(k, p)
 			case !mine:
 			case idl && p.Flags&object.Enumerable == 0 && !rt.Atoms.IsSymbol(k):
 				if n := rt.Atoms.Name(k); n != nil && !strings.HasPrefix(n.String(), "_") {
@@ -1027,9 +1048,31 @@ func (rt *Runtime) NativizeBuiltins() {
 			idl := f.code != nil || (f.alt != nil && (f.alt.api || f.alt.class))
 			members(po, rt.atoms.constructor, idl, rt.Atoms.Name(k).String())
 			members(&f.Object, proto, idl, "")
+			if idl {
+				f.DefineOwnProperty(proto, object.Property{Value: pp.Value})
+				if c, ok := po.GetOwnProperty(rt.atoms.constructor); ok && c.Flags&(object.Enumerable|object.IsAccessor) == object.Enumerable {
+					c.Flags &^= object.Enumerable
+					po.DefineOwnProperty(rt.atoms.constructor, c)
+				}
+			}
 		} else if n := rt.Atoms.Name(k); n != nil && n.String() != "" && n.String()[0] >= 'a' && n.String()[0] <= 'z' {
 			nativize(p.Value) // (a global function: fetch, say)
+			if ours(p.Value) && p.Flags&object.Enumerable == 0 {
+				p.Flags |= object.Enumerable
+				g.DefineOwnProperty(k, p)
+			}
 		}
+	}
+	// The global object's a window (or a worker's scope).
+	g.SetWindow()
+	rt.windowAttrs(g, named)
+}
+
+// FixGlobalProto has neither the global object nor what it inherits from
+// (EventTarget's prototype, too) change prototypes.
+func (rt *Runtime) FixGlobalProto() {
+	for o := rt.Global; o != nil && o != rt.ObjectProto && !o.IsProxy(); o = o.Proto() {
+		o.FixProto()
 	}
 }
 
@@ -1047,6 +1090,15 @@ func (rt *Runtime) nameAttr(v value.Value, name string, named map[*Function]stri
 		}
 	}
 	named[f] = name
+	if set := strings.HasPrefix(name, "set "); set || strings.HasPrefix(name, "get ") {
+		n := value.Int(0)
+		if set {
+			n = value.Int(1)
+		}
+		if p, ok := f.GetOwnProperty(rt.atoms.length); ok && !p.IsAccessor() && p.Value != n {
+			f.DefineOwnProperty(rt.atoms.length, object.Property{Value: n, Flags: object.Configurable})
+		}
+	}
 	if p, ok := f.GetOwnProperty(rt.atoms.name); !ok || p.Value.Kind() != value.KindString || atom.StringOf(p.Value).String() != name {
 		f.DefineOwnProperty(rt.atoms.name, object.Property{Value: atom.New(name).Value(), Flags: object.Configurable})
 	}
@@ -1056,6 +1108,14 @@ func (rt *Runtime) nameAttr(v value.Value, name string, named map[*Function]stri
 // promiseAttrs are the attributes of web APIs' that are promises.
 var promiseAttrs = map[string]bool{"finished": true, "ready": true, "loaded": true, "closed": true, "completed": true,
 	"committed": true, "updateCallbackDone": true, "opened": true, "draining": true, "lost": true, "userChoice": true}
+
+// TakeAnyReceiver has f, a native attribute of the window's, called
+// whatever its receiver.
+func (f *Function) TakeAnyReceiver() {
+	if f.alt != nil {
+		f.alt.anyRecv = true
+	}
+}
 
 // MarkAPI marks a native the host's (a web API's), whose frames errors'
 // stacks leave out, as browsers' do.

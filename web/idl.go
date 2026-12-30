@@ -24,6 +24,7 @@ type idlMember struct {
 	name    string
 	n       int
 	promise bool // it returns a promise
+	illegal bool // a constructor that only throws
 	length  bool // only its length's told (its errors are its own: a promise's, made later)
 }
 
@@ -52,6 +53,7 @@ var idlTable = sync.OnceValue(func() map[string][]idlMember {
 		}
 		m.n, m.promise = n, len(rest) > 1 && rest[1] == "promise"
 		m.length = len(rest) > 1 && rest[1] == "length"
+		m.illegal = len(rest) > 1 && rest[1] == "illegal"
 		t[iface] = append(t[iface], m)
 	}
 	return t
@@ -68,6 +70,7 @@ func (e *scriptEnv) applyIDL() {
 		ctor    string
 		n       int
 		promise bool
+		illegal bool
 		holder  *js.Object // where it is (nil: a constructor)
 		key     string
 	}
@@ -77,7 +80,7 @@ func (e *scriptEnv) applyIDL() {
 		if fn == nil || !fn.IsFunction() {
 			return
 		}
-		sites = append(sites, site{fn, method, ctor, m.n, m.promise, holder, m.name})
+		sites = append(sites, site{fn, method, ctor, m.n, m.promise, m.illegal, holder, m.name})
 		uses[fn]++
 	}
 	for iface, list := range idlTable() {
@@ -126,6 +129,8 @@ func (e *scriptEnv) applyIDL() {
 			}
 		}
 	}
+	target0, _ := g.Get("EventTarget").Object().OwnData("prototype")
+	target := target0.Object()
 	for _, s := range sites {
 		fn := s.fn
 		if es[fn] {
@@ -134,14 +139,32 @@ func (e *scriptEnv) applyIDL() {
 		if uses[fn] > 1 {
 			// (one two interfaces share, or two names: each its own,
 			// as Chrome's are)
-			if s.holder == nil {
-				continue
+			if s.holder == nil && s.ctor != "Failed to construct '"+fn.Get("name").String()+"': " {
+				continue // (FeaturePolicy is PermissionsPolicy)
 			}
+		}
+		if uses[fn] > 1 && s.holder != nil {
 			if fn = e.vm.CloneFunction(fn); fn == nil {
 				continue
 			}
 			s.holder.Define(s.key, fn.Value(), js.Writable|js.Enumerable|js.Configurable)
 		}
-		e.vm.SetIDL(fn, s.method, s.ctor, s.n, s.promise, s.holder == g)
+		recv := js.PlatformReceiver
+		switch s.holder {
+		case nil:
+			recv = js.AnyReceiver
+		case g:
+			recv = js.WindowReceiver
+		case target:
+			recv = js.TargetReceiver
+		}
+		e.vm.SetIDL(fn, s.method, s.ctor, s.n, s.promise, recv)
+		if s.holder == nil {
+			msg := s.ctor + "Please use the 'new' operator, this DOM object constructor cannot be called as a function."
+			if s.illegal {
+				msg = "Illegal constructor"
+			}
+			e.vm.OnlyNew(fn, msg)
+		}
 	}
 }

@@ -204,6 +204,7 @@ type Zero struct {
 	gestureGen int
 	gestureDue atomic.Int64
 	glides     []*glide
+	scrollWait *scrollWait // the script's call that's scrolling
 	// scrolledWay is the way each container (nil: the viewport) was last
 	// scrolled by so much, snappedTo what each was last seen snapped to
 	// (scroll-state()).

@@ -427,7 +427,7 @@ func (rt *Runtime) testIntegrityLevel(o *object.Object, frozen bool) (bool, *Thr
 
 // setProto is o.[[SetPrototypeOf]](p), refusing a cycle.
 func (rt *Runtime) setProto(o, p *object.Object) bool {
-	if o == rt.ObjectProto {
+	if o == rt.ObjectProto || o.ProtoFixed() {
 		return o.Proto() == p // (an immutable prototype)
 	}
 	for q := p; q != nil && !q.IsProxy(); q = q.Proto() {

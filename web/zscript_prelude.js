@@ -2276,8 +2276,6 @@
     def(M, "canPlayType", function canPlayType(type) {
       return host.mediaCanPlay(String(type));
     });
-    def(M, "fastSeek", function fastSeek(t) { this.currentTime = t; });
-    def(M, "getStartDate", function getStartDate() { return new Date(NaN); });
     def(M, "setSinkId", function setSinkId() { return Promise.reject(new DOMException("Audio output devices are not supported", "NotSupportedError")); });
     def(M, "setMediaKeys", function setMediaKeys() { return Promise.reject(new DOMException("Encrypted media is not supported", "NotSupportedError")); });
     ro("mediaKeys", function () { return null; });
@@ -2329,9 +2327,9 @@
     class SourceBufferList extends EventTarget {
       constructor(t) { if (t !== token) throw new TypeError("Illegal constructor"); super(); this.__list = []; }
       get length() { return this.__list.length; }
-      [Symbol.iterator]() { return this.__list.slice()[Symbol.iterator](); }
     }
     handlers(SourceBufferList.prototype, ["addsourcebuffer", "removesourcebuffer"]);
+    Object.defineProperty(SourceBufferList.prototype, Symbol.iterator, { value: Array.prototype.values, writable: true, configurable: true });
     function listSet(l, list) {
       for (var i = list.length; i < l.__list.length; i++) delete l[i];
       l.__list = list;
@@ -4854,8 +4852,8 @@
       return m.length === 0 ? null : m.length === 1 ? m[0] : m;
     }
     Object.defineProperty(P, "length", { configurable: true, enumerable: true, get: function () { return list(this).length; } });
-    P.item = function (k) { return arguments.length ? find(this, k) : null; };
-    P.namedItem = function (k) { var m = byName(list(this), String(k)); return m.length === 0 ? null : m.length === 1 ? m[0] : m; };
+    P.item = function item() { return arguments.length ? find(this, arguments[0]) : null; };
+    P.namedItem = function namedItem(k) { var m = byName(list(this), String(k)); return m.length === 0 ? null : m.length === 1 ? m[0] : m; };
     P[Symbol.iterator] = Array.prototype.values;
     Object.defineProperty(P, Symbol.toStringTag, { value: "HTMLAllCollection", configurable: true });
     def(g, "HTMLAllCollection", HTMLAllCollection);
@@ -5854,7 +5852,7 @@
   }
   FileList.prototype.item = function item(i) { return filesOf(this)[i >>> 0] || null; };
   Object.defineProperty(FileList.prototype, "length", { get: function length() { return filesOf(this).length; }, enumerable: true, configurable: true });
-  FileList.prototype[Symbol.iterator] = function () { return filesOf(this).slice()[Symbol.iterator](); };
+  FileList.prototype[Symbol.iterator] = Array.prototype.values;
   def(g, "FileList", FileList);
 
   // DataTransfer: what's dragged, pasted or copied, as pages make one
@@ -9071,6 +9069,8 @@
 
   // ------------------------------------------------------------ fetch --
   def(g, "fetch", function (input, init) {
+    if (this !== undefined && this !== null && this !== g && !host.isWindow(this))
+      return Promise.reject(new TypeError("Failed to execute 'fetch' on '" + (g.document ? "Window" : "WorkerGlobalScope") + "': Illegal invocation"));
     if (!arguments.length) return Promise.reject(new TypeError("Failed to execute 'fetch' on '" + (g.document ? "Window" : "WorkerGlobalScope") + "': 1 argument required, but only 0 present."));
     var req;
     try { req = new Request(input, init); } catch (e) { return Promise.reject(e); }
@@ -10203,7 +10203,6 @@
     return r;
   };
   if (g.Document && g.Document.prototype) def(g.Document.prototype, "createRange", createRange);
-  def(document, "createRange", createRange);
   // The caret's place at a point of the view.
   (function () {
     if (!host.caretAt || !g.Document) return;
@@ -11041,7 +11040,7 @@
   }
   host.winProxyHook(winProxy);
   Object.defineProperty(g, "parent", { get: function () { return winProxy(host.winParentOf(winSelf)) || (host.winLeft(winSelf) ? null : g); }, configurable: true, enumerable: true });
-  Object.defineProperty(g, "top", { get: function () { return winProxy(host.winTopOf(winSelf)) || (host.winLeft(winSelf) ? null : g); }, configurable: false, enumerable: true });
+  Object.defineProperty(g, "top", { get: function () { return winProxy(host.winTopOf(winSelf)) || (host.winLeft(winSelf) ? null : g); }, configurable: !!g.__forWorker, enumerable: true });
   Object.defineProperty(g, "closed", { get: { "get closed": function () { return host.winClosed(winSelf); } }["get closed"], set: undefined, enumerable: true, configurable: true });
   Object.defineProperty(g, "length", {
     get: function length() { return host.winFrames(winSelf).length; },

@@ -23,14 +23,49 @@ type binding struct {
 type idlInfo struct {
 	method, ctor string
 	req          int
-	window       bool // a window's function: a primitive receiver refused
+	recv         Receiver
+	noCall       string // the error of a constructor called without new ("": may be)
+}
+
+// Receiver is what a binding takes as its this.
+type Receiver uint8
+
+const (
+	AnyReceiver      Receiver = iota // (it sees to it itself)
+	WindowReceiver                   // a window, or nothing (the window it's of)
+	PlatformReceiver                 // an object of a web API's interface
+	TargetReceiver                   // that, or nothing (EventTarget's: the window)
+)
+
+// TakeAnyReceiver is o's, if it's a function.
+func TakeAnyReceiver(o *object.Object) {
+	if f := fnOf(o); f != nil {
+		f.TakeAnyReceiver()
+	}
+}
+
+// takes says whether a binding for r may be called on this.
+func (r Receiver) takes(this value.Value) bool {
+	switch r {
+	case WindowReceiver:
+		return this.IsNullish() || object.IsWindow(this)
+	case PlatformReceiver:
+		return object.IsPlatform(this)
+	case TargetReceiver:
+		return this.IsNullish() || object.IsWindow(this) || object.IsPlatform(this)
+	}
+	return true
 }
 
 // check is what a binding's call (with this and n arguments, a new if
-// isNew) throws before it runs: a window function's primitive receiver,
-// or too few arguments; nil if neither.
+// isNew) throws before it runs: a receiver it's not for, or too few
+// arguments; nil if neither.
 func (b *idlInfo) check(rt *Runtime, this value.Value, n int, isNew bool) *Throw {
-	if b.window && !isNew && !isObject(this) && !this.IsUndefined() && !this.IsNull() {
+	if !isNew && b.noCall != "" && !rt.CalledByBuiltin() {
+		// (our own scripts' constructors call others' on their objects)
+		return rt.typeError("%s", b.noCall)
+	}
+	if !isNew && !b.recv.takes(this) {
 		return rt.typeError("Illegal invocation")
 	}
 	if n < b.req {
@@ -48,8 +83,8 @@ func (b *idlInfo) check(rt *Runtime, this value.Value, n int, isNew bool) *Throw
 // promise rejected, if promise: it returns one); method
 // the start of its errors when called ("Failed to execute 'm' on 'I': "),
 // ctor when constructed ("Failed to construct 'I': "), "" for neither.
-// False if o isn't a function, or is a binding already.
-func (rt *Runtime) SetIDL(o *object.Object, method, ctor string, required int, promise, window bool) bool {
+// recv is what it may be called on. False if o isn't a function, or is a binding already.
+func (rt *Runtime) SetIDL(o *object.Object, method, ctor string, required int, promise bool, recv Receiver) bool {
 	f := fnOf(o)
 	if f == nil || (f.alt != nil && (f.alt.idl != nil || f.alt.bound != nil)) {
 		return false
@@ -64,10 +99,12 @@ func (rt *Runtime) SetIDL(o *object.Object, method, ctor string, required int, p
 	} else if f.alt == nil {
 		return false
 	}
-	f.alt.idl = &idlInfo{method, ctor, required, window}
+	f.alt.idl = &idlInfo{method, ctor, required, recv, ""}
 	b := f.alt.idl
 	if f.code != nil && promise {
-		f.alt.idl.req = 0 // (its errors, too few arguments too, reject its promise: not checked here)
+		// (its errors, too few arguments too, reject its promise: not
+		// checked here)
+		f.alt.idl.req, f.alt.idl.recv = 0, AnyReceiver
 	}
 	o.DefineOwnProperty(rt.atoms.length, object.Property{Value: value.Int(int32(required)), Flags: object.Configurable})
 	if f.code != nil {
@@ -77,15 +114,19 @@ func (rt *Runtime) SetIDL(o *object.Object, method, ctor string, required int, p
 		f.alt.native = func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
 			if th := b.check(rt, this, len(args), false); th != nil {
 				if promise {
-					o, p := rt.newPromise(rt.promiseProto)
-					rt.settle(p, pRejected, th.Value)
-					return o.Value(), nil
+					if !b.recv.takes(this) {
+						th = rt.typeError("%s", method+"Illegal invocation")
+					}
+					return rt.rejected(th), nil
 				}
 				return value.Undefined, th
 			}
 			rt.bindings = append(rt.bindings, binding{method, len(rt.frames)})
 			v, th := n(rt, this, args)
 			rt.bindings = rt.bindings[:len(rt.bindings)-1]
+			if promise && th != nil && !th.uncatchable {
+				return rt.rejected(th), nil
+			}
 			return v, th
 		}
 	}
@@ -101,6 +142,89 @@ func (rt *Runtime) SetIDL(o *object.Object, method, ctor string, required int, p
 		}
 	}
 	return true
+}
+
+// OnlyNew has binding o, an interface's constructor, refuse to be called
+// without new, saying msg.
+func (rt *Runtime) OnlyNew(o *object.Object, msg string) {
+	f := fnOf(o)
+	if f == nil || f.alt == nil || f.alt.idl == nil {
+		return
+	}
+	b := f.alt.idl
+	b.noCall = msg
+	if n := f.alt.native; n != nil && f.code == nil {
+		f.alt.native = func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
+			if !rt.CalledByBuiltin() {
+				return value.Undefined, rt.typeError("%s", msg)
+			}
+			return n(rt, this, args)
+		}
+	}
+}
+
+// rejected is a promise th rejects.
+func (rt *Runtime) rejected(th *Throw) value.Value {
+	o, p := rt.newPromise(rt.promiseProto)
+	rt.settle(p, pRejected, th.Value)
+	return o.Value()
+}
+
+// windowAttrs has the accessors of global object g take a window, or
+// nothing, as their receiver. other are functions that are interfaces'
+// attributes too.
+func (rt *Runtime) windowAttrs(g *object.Object, other map[*Function]string) {
+	attrs := map[*Function]bool{}
+	for f := range other {
+		attrs[f] = true
+	}
+	for _, k := range g.OwnKeys() {
+		p, ok := g.GetOwnProperty(k)
+		if !ok || !p.IsAccessor() {
+			continue
+		}
+		if n := rt.Atoms.Name(k); n != nil && !rt.Atoms.IsSymbol(k) && !strings.HasPrefix(n.String(), "_") {
+			get, set := rt.nameAttr(p.Getter, "get "+n.String(), other), rt.nameAttr(p.Setter, "set "+n.String(), other)
+			if p.Flags&object.Configurable != 0 && (get != p.Getter || set != p.Setter) {
+				p.Getter, p.Setter = get, set
+				g.DefineOwnProperty(k, p)
+			}
+		}
+		fix := func(v value.Value) value.Value {
+			f := fnOfValue(v)
+			if f == nil || f.alt != nil && f.alt.anyRecv || !rt.IsBuiltinFunction(v) && (f.alt == nil || !f.alt.api) || f.alt != nil && f.alt.idl != nil {
+				return v
+			}
+			if n := rt.Atoms.Name(k); n != nil && other[f] != "get "+n.String() && other[f] != "set "+n.String() || attrs[f] {
+				if p.Flags&object.Configurable == 0 {
+					return v
+				}
+				o := rt.CloneFunction(&f.Object)
+				if o == nil {
+					return v
+				}
+				f = fnOf(o)
+			}
+			if f.alt == nil {
+				f.alt = &fnAlt{}
+			}
+			b := &idlInfo{recv: WindowReceiver}
+			f.alt.idl = b
+			if n := f.alt.native; n != nil {
+				f.alt.native = func(rt *Runtime, this value.Value, args []value.Value) (value.Value, *Throw) {
+					if !b.recv.takes(this) {
+						return value.Undefined, rt.typeError("Illegal invocation")
+					}
+					return n(rt, this, args)
+				}
+			}
+			return f.Value()
+		}
+		if get, set := fix(p.Getter), fix(p.Setter); get != p.Getter || set != p.Setter {
+			p.Getter, p.Setter = get, set
+			g.DefineOwnProperty(k, p)
+		}
+	}
 }
 
 // arity is Blink's message for too few arguments.

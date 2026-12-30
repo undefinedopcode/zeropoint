@@ -1137,6 +1137,8 @@ const windowHandlers = `afterprint beforeprint beforeunload hashchange languagec
 func (e *scriptEnv) handlerProps(proto *js.Object, types ...string) {
 	vm := e.vm
 	global := proto == vm.Global()
+	var anyone []*js.Object
+	defer func() { vm.TakeAnyReceiver(anyone...) }()
 	for _, list := range types {
 		for _, typ := range strings.Fields(list) {
 			typ := typ
@@ -1144,7 +1146,7 @@ func (e *scriptEnv) handlerProps(proto *js.Object, types ...string) {
 			// where the others throw)
 			lenient := typ == "mouseenter" || typ == "mouseleave" || typ == "readystatechange" && proto == e.protos["Document"]
 			refused := func(c js.Call) bool {
-				if global || js.IsPlatform(c.This) {
+				if global && (!lenient || c.This.IsUndefined() || c.This.IsNull() || js.IsWindow(c.This)) || js.IsPlatform(c.This) && !global {
 					return false
 				}
 				if !lenient {
@@ -1152,7 +1154,7 @@ func (e *scriptEnv) handlerProps(proto *js.Object, types ...string) {
 				}
 				return true
 			}
-			proto.DefineAccessor("on"+typ, vm.ToValue(func(c js.Call) js.Value {
+			get, set := vm.ToValue(func(c js.Call) js.Value {
 				if refused(c) {
 					return js.Undefined
 				}
@@ -1172,7 +1174,11 @@ func (e *scriptEnv) handlerProps(proto *js.Object, types ...string) {
 					e.setHandler(t, typ, c.Arg(0))
 				}
 				return js.Undefined
-			}), js.Enumerable|js.Configurable)
+			})
+			proto.DefineAccessor("on"+typ, get, set, js.Enumerable|js.Configurable)
+			if global && lenient {
+				anyone = append(anyone, get, set)
+			}
 		}
 	}
 }

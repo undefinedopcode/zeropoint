@@ -39,6 +39,9 @@ func (e *scriptEnv) wrap(n *dom.Node) js.Value {
 	}
 	o := e.vm.NewObjectWithProto(e.protoFor(n))
 	e.bindNode(o, n)
+	if n.Type == dom.DocumentNode {
+		e.ownLocation(o)
+	}
 	// (A proxy's node is its target's: nodeOf looks through it.)
 	switch {
 	case n.Is(atom.Form) && n.Namespace == "":
@@ -98,7 +101,7 @@ var htmlKinds = map[string]string{
 	"h5": "HTMLHeadingElement", "h6": "HTMLHeadingElement", "html": "HTMLHtmlElement", "iframe": "HTMLIFrameElement",
 	"img": "HTMLImageElement", "input": "HTMLInputElement", "label": "HTMLLabelElement", "li": "HTMLLIElement",
 	"link": "HTMLLinkElement", "meta": "HTMLMetaElement", "ol": "HTMLOListElement", "option": "HTMLOptionElement",
-	"p": "HTMLParagraphElement", "pre": "HTMLPreElement", "script": "HTMLScriptElement", "select": "HTMLSelectElement",
+	"p": "HTMLParagraphElement", "pre": "HTMLPreElement", "listing": "HTMLPreElement", "xmp": "HTMLPreElement", "script": "HTMLScriptElement", "select": "HTMLSelectElement",
 	"span": "HTMLSpanElement", "style": "HTMLStyleElement", "table": "HTMLTableElement", "td": "HTMLTableCellElement",
 	"th": "HTMLTableCellElement", "tr": "HTMLTableRowElement", "template": "HTMLTemplateElement",
 	"textarea": "HTMLTextAreaElement", "title": "HTMLTitleElement", "ul": "HTMLUListElement", "video": "HTMLVideoElement",
@@ -751,6 +754,11 @@ func (e *scriptEnv) setup() {
 	e.vm.MarkBuiltin("prelude") // its functions are the browser's own
 	e.setupReflection()
 	e.setupMedia() // (before the prelude, which uses its operations)
+	// (a worker's scope takes window's members away: they're to be
+	// configurable)
+	if e.worker != nil {
+		e.vm.Global().Set("__forWorker", js.Bool(true))
+	}
 	e.builtin("prelude", scriptPrelude)
 	e.setupIntl()
 	e.setupIDB()
@@ -804,9 +812,6 @@ const scriptIfaceTags = `(function (old) {
 // HTMLElement) === Element).
 func (e *scriptEnv) finishInterfaces(builtins js.Value) {
 	e.vm.MarkBuiltin("interfaces")
-	if e.worker != nil {
-		e.vm.Global().Set("__forWorker", js.Bool(true))
-	}
 	var made js.Value
 	e.guardFor(scriptRunLimit, "interfaces", func() error {
 		v, err := e.runBuiltin("interfaces", scriptIfaces)
@@ -846,6 +851,31 @@ func (e *scriptEnv) finishInterfaces(builtins js.Value) {
 	// prototype, not constructors)
 	e.vm.NativizeBuiltins()
 	e.applyIDL()
+	e.unforgeLocation()
+}
+
+// unforgeLocation makes document.location each document's own, not to be
+// changed, as it's in browsers ([LegacyUnforgeable]).
+func (e *scriptEnv) unforgeLocation() {
+	p := e.vm.Global().Get("Document").Object()
+	if e.worker != nil || p == nil {
+		return
+	}
+	p = p.Get("prototype").Object()
+	e.vm.FixGlobalProto()
+	e.docLocation = p.TakeAccessor("location")
+	if l := e.vm.Global().Get("location").Object(); l != nil {
+		l.FixProto()
+	}
+	if o, ok := e.wrapperOf(e.d.dom.Root); ok {
+		e.ownLocation(o)
+	}
+}
+
+func (e *scriptEnv) ownLocation(o *js.Object) {
+	if l := e.docLocation; l[0] != nil {
+		o.DefineAccessor("location", l[0], l[1], js.Enumerable)
+	}
 }
 
 // setupNode is Node's and CharacterData's members.

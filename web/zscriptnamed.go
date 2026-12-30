@@ -202,9 +202,12 @@ func (e *scriptEnv) setupNamed(wproto *js.Object) {
 	t := vm.NewObject()
 	t.SetProto(wproto.Proto())
 	t.DefineKey(vm.WellKnownSymbol("toStringTag").Key(), js.Str("WindowProperties"), js.Configurable)
-	wproto.SetProto(e.lastNamed(t, func(k string) js.Value {
+	named := e.lastNamed(t, func(k string) js.Value {
 		return e.windowNamed(k)
-	}))
+	})
+	wproto.SetProto(named)
+	named.FixProto()
+	t.Proto().FixProto() // (EventTarget's)
 
 	rnl := e.protos["RadioNodeList"]
 	if rnl == nil {

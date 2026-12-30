@@ -160,6 +160,7 @@
     Object.defineProperty(g, "chrome", { value: chrome, writable: true, enumerable: true, configurable: true });
   })(g.performance, g.performance.timing);
   if (g.history) iface("History", null, g.history);
+  if (g.navigator && g.navigator.languages) Object.freeze(g.navigator.languages);
   if (g.performance) iface("Performance", g.EventTarget, g.performance);
   if (g.location) (function (L) {
     // Location is [LegacyUnforgeable]: its members are its own, and fixed
@@ -169,13 +170,17 @@
     iface("Location", null, L, true);
     var LP;
     function check(self) { if (self !== LP && self !== L) throw new TypeError("Illegal invocation"); }
-    var lengths = { assign: 1, replace: 1 };
+    var lengths = { __proto__: null, assign: 1, replace: 1 };
     Object.getOwnPropertyNames(L).forEach(function (k) {
       var d = Object.getOwnPropertyDescriptor(L, k);
       if (!d.configurable) return;
       if (typeof d.value === "function") {
-        var f = d.value;
-        var m = { [k]: function () { check(this); return f.apply(L, arguments); } }[k];
+        let f = d.value, need = lengths[k] || 0;
+        var m = { [k]: function () {
+          check(this);
+          if (arguments.length < need) throw new TypeError("Failed to execute '" + k + "' on 'Location': 1 argument required, but only 0 present.");
+          return f.apply(L, arguments);
+        } }[k];
         Object.defineProperty(m, "length", { value: lengths[k] || 0, configurable: true });
         d = { value: m, writable: false };
       } else if (d.get || d.set) {
@@ -192,7 +197,6 @@
     Object.defineProperty(L, "valueOf", { value: Object.prototype.valueOf });
     Object.defineProperty(L, Symbol.toPrimitive, { value: undefined });
     LP = new Proxy(L, {
-      setPrototypeOf: function (t, v) { return v === Object.getPrototypeOf(t); },
       preventExtensions: function () { return false; }
     });
     Object.defineProperty(g, "location", { value: LP, writable: true, enumerable: true, configurable: true });

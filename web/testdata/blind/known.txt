@@ -15,7 +15,6 @@ api.webgl.clearReadPixels
 api.webgl.present
 api.webgpu.present
 api.windowControls
-css.sel.langList
 css.supports.conditionString
 css.supports.group03
 html.globalAttrs

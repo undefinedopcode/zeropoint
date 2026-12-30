@@ -312,8 +312,7 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 	e.method(el, "scrollIntoView", func(n *dom.Node, c js.Call) any {
 		aim := intoViewArgs(c)
 		z := zn(n)
-		z.scrolling(nil, scrollBehavior(c), func() { z.intoView(n, aim) })
-		return js.Undefined
+		return e.scrollPromise(z, nil, scrollBehavior(c), func() { z.intoView(n, aim) })
 	})
 	for _, name := range []string{"scrollTo", "scroll", "scrollBy"} {
 		by := name == "scrollBy"
@@ -335,11 +334,10 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 				if by {
 					z.wentBy(nil, z.offsetOf(nil), z.inReach(nil, [2]float32{z.scrollX + x - z.viewX(), y}, true))
 				}
-				z.scrolling(nil, scrollBehavior(c), func() {
+				return e.scrollPromise(z, nil, scrollBehavior(c), func() {
 					z.scrollViewX(x)
 					z.scrollPageTo(y, by)
 				})
-				return js.Undefined
 			}
 			if zn(n).scrolls != nil {
 				s := zn(n).scrolls[n]
@@ -360,32 +358,75 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 					z.scriptLayout()
 					z.wentBy(n, s, z.inReach(n, [2]float32{x, y}, true))
 				}
-				z.scrolling(n, scrollBehavior(c), func() { z.scrollElTo(n, x, y, by) })
+				return e.scrollPromise(z, n, scrollBehavior(c), func() { z.scrollElTo(n, x, y, by) })
 			}
-			return js.Undefined
+			return e.scrollPromise(zn(n), n, "instant", func() {})
 		})
 	}
+}
+
+// scrollPromise is z.scrolling's, giving what a script's scrolling call
+// does: a promise for once the scrolling's over, that says whether it was
+// cut short.
+func (e *scriptEnv) scrollPromise(z *Zero, n *dom.Node, behavior string, f func()) js.Value {
+	p, resolve, _ := e.vm.NewPromise()
+	w := &scrollWait{over: func(cut bool) {
+		e.post(func() {
+			o := e.vm.NewObject()
+			o.Set("interrupted", js.Bool(cut))
+			resolve(o.Value())
+		})
+	}}
+	was := z.scrollWait
+	z.scrollWait = w
+	func() {
+		defer func() { z.scrollWait = was }()
+		z.scrolling(n, behavior, f)
+	}()
+	if w.made = true; w.left == 0 {
+		w.over(w.cut)
+	}
+	return p.Value()
 }
 
 // scrollArgs reads scrollTo's (x, y) or ({left, top}).
 func scrollArgs(c js.Call) (x, y float32, hx, hy bool) {
 	if o := c.Arg(0).Object(); o != nil && len(c.Args) == 1 {
 		if v := o.Get("left"); !v.IsUndefined() {
-			x, hx = float32(v.ToNumber()), true
+			x, hx = scrollPx(v), true
 		}
 		if v := o.Get("top"); !v.IsUndefined() {
-			y, hy = float32(v.ToNumber()), true
+			y, hy = scrollPx(v), true
 		}
 		return
 	}
-	return float32(c.Arg(0).ToNumber()), float32(c.Arg(1).ToNumber()), true, true
+	if len(c.Args) < 2 {
+		if v := c.Arg(0); !v.IsUndefined() && !v.IsNull() {
+			panic(c.Runtime().TypeError("The provided value is not of type 'ScrollToOptions'."))
+		}
+		return
+	}
+	return scrollPx(c.Arg(0)), scrollPx(c.Arg(1)), true, true
+}
+
+// scrollPx is v as a number of pixels to scroll to: 0 if it isn't finite.
+func scrollPx(v js.Value) float32 {
+	if f := v.ToNumber(); !math.IsNaN(f) && !math.IsInf(f, 0) {
+		return float32(f)
+	}
+	return 0
 }
 
 // scrollBehavior is the behavior in a scroll's options.
 func scrollBehavior(c js.Call) string {
 	if o := c.Arg(0).Object(); o != nil && len(c.Args) == 1 {
 		if v := o.Get("behavior"); !v.IsUndefined() {
-			return v.String()
+			switch s := v.String(); s {
+			case "auto", "instant", "smooth":
+				return s
+			default:
+				panic(c.Runtime().TypeError("Failed to read the 'behavior' property from 'ScrollOptions': The provided value '" + s + "' is not a valid enum value of type ScrollBehavior."))
+			}
 		}
 	}
 	return ""
@@ -1561,11 +1602,10 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 			if by {
 				z.wentBy(nil, z.offsetOf(nil), z.inReach(nil, [2]float32{z.scrollX + x - z.viewX(), y}, true))
 			}
-			z.scrolling(nil, scrollBehavior(c), func() {
+			return e.scrollPromise(z, nil, scrollBehavior(c), func() {
 				z.scrollViewX(x)
 				z.scrollPageTo(y, by)
 			})
-			return js.Undefined
 		}))
 	}
 	g.SetOperation("getComputedStyle", 0, func(c js.Call) js.Value {

@@ -134,7 +134,8 @@
       V.st(this);
       return [new g.DOMRect(0, 0, g.innerWidth, g.innerHeight)]; // (no screen here folds)
     } }, "segments").get, enumerable: true, configurable: true });
-    attrs(g, { get viewport() { return it || (it = V.make({})); } });
+    attrs(g, { get viewport() { return it || (it = V.make({})); },
+      set viewport(v) { Object.defineProperty(g, "viewport", { value: v, writable: true, enumerable: true, configurable: true }); } });
   })();
   (function (P) {
     if (!P || !nav.storage) return;

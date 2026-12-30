@@ -25,6 +25,28 @@ type glide struct {
 	at       [2]float32 // where it last put the container
 	script   bool       // a script's: it scrolls what's hidden too
 	v        [2]float32 // a touchpad's, let go: px a second (to, dur, c1 unused)
+	told     *scrollWait
+}
+
+// scrollWait is a script waiting for its scrolling to be over: the
+// promise its call gave.
+type scrollWait struct {
+	left int  // glides on their way
+	cut  bool // one was stopped, or sent elsewhere
+	made bool // the call's done
+	over func(cut bool)
+}
+
+// ended takes a glide off w (nil: nobody's waiting).
+func (w *scrollWait) ended(cut bool) {
+	if w == nil {
+		return
+	}
+	w.left--
+	w.cut = w.cut || cut
+	if w.left == 0 && w.made {
+		w.over(w.cut)
+	}
 }
 
 const (
@@ -116,7 +138,7 @@ func (g *glide) send(to [2]float32, now time.Time, long func(d float64) time.Dur
 		}
 		slope = max(-1000, min(1000, speed*dur.Seconds()/d))
 	}
-	*g = glide{n: g.n, script: g.script, from: at, to: to, turned: now, dur: dur, c1: 0.42 * slope, at: g.at}
+	*g = glide{n: g.n, script: g.script, from: at, to: to, turned: now, dur: dur, c1: 0.42 * slope, at: g.at, told: g.told}
 }
 
 // offsetOf is where container n (nil: the viewport) is scrolled to.
@@ -212,6 +234,12 @@ func (z *Zero) glideTo(n *dom.Node, o [2]float32, long func(d float64) time.Dura
 		z.glides = append(z.glides, g)
 	}
 	g.script = z.smoothing
+	if w := z.scrollWait; g.told != w || w == nil {
+		g.told.ended(true)
+		if g.told = w; w != nil {
+			w.left++
+		}
+	}
 	g.send(o, now, long)
 	z.changed()
 	z.redraw()
@@ -231,10 +259,14 @@ func (z *Zero) fling(n *dom.Node, v [2]float32) {
 }
 
 // stopGlide leaves container n where it is.
-func (z *Zero) stopGlide(n *dom.Node) {
+func (z *Zero) stopGlide(n *dom.Node) { z.endGlide(n, true) }
+
+// endGlide ends container n's glide, cut short or having got there.
+func (z *Zero) endGlide(n *dom.Node, cut bool) {
 	for i, g := range z.glides {
 		if g.n == n {
 			z.glides = append(z.glides[:i:i], z.glides[i+1:]...)
+			g.told.ended(cut)
 			return
 		}
 	}
@@ -263,7 +295,7 @@ func (z *Zero) stepGlides(now time.Time) {
 		z.putAt(g.n, in, g.script)
 		g.at = z.offsetOf(g.n)
 		if done {
-			z.stopGlide(g.n)
+			z.endGlide(g.n, false)
 			if z.gesture == nil || z.gesture.n != g.n || !z.gesture.has {
 				z.scrollEnded(g.n)
 			}

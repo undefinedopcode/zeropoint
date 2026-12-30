@@ -50,7 +50,7 @@ func (e *scriptEnv) setupStyleDecl() {
 	}
 	op := func(name string, n int, f func(d styleDecl, c js.Call) js.Value) {
 		fn := p.SetOperation(name, n, func(c js.Call) js.Value { return f(this(c), c) })
-		vm.SetIDL(fn, "Failed to execute '"+name+"' on 'CSSStyleDeclaration': ", "", n, false, false)
+		vm.SetIDL(fn, "Failed to execute '"+name+"' on 'CSSStyleDeclaration': ", "", n, false, js.PlatformReceiver)
 	}
 	acc("cssText", func(d styleDecl) js.Value { return vm.ToValue(d.text()) },
 		func(d styleDecl, v js.Value) { d.setText(e.nullToEmpty(v)) })

@@ -145,6 +145,21 @@ func (o *Object) OwnData(name string) (Value, bool) {
 	return Value(p.Value), true
 }
 
+// TakeAccessor takes o's own accessor property name off it, giving its
+// getter and setter (nil: none).
+func (o *Object) TakeAccessor(name string) (fns [2]*Object) {
+	k := o.key(name)
+	p, ok := o.raw().GetOwnProperty(k)
+	if !ok || p.Flags&object.IsAccessor == 0 {
+		return fns
+	}
+	o.raw().Delete(k)
+	return [2]*Object{(*Object)(object.Of(p.Getter)), (*Object)(object.Of(p.Setter))}
+}
+
+// SetWindow marks o a window's proxy: window functions may be called on it.
+func (o *Object) SetWindow() { o.raw().SetWindow() }
+
 // Delete is delete o[name] (false if it can't be).
 func (o *Object) Delete(name string) bool { return o.DeleteKey(Key(o.key(name))) }
 
@@ -301,6 +316,10 @@ func (o *Object) Proto() *Object {
 	r.must(th)
 	return (*Object)(p)
 }
+
+// FixProto has o keep the prototype it has, as an immutable prototype
+// exotic object does (of a Proxy: its target's).
+func (o *Object) FixProto() { o.raw().FixProto() }
 
 // SetProto sets o's prototype (false if it can't be).
 func (o *Object) SetProto(p *Object) bool {

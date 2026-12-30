@@ -107,16 +107,18 @@ func (o *Object) extra() *objExt {
 type objFlags uint16
 
 const (
-	isProto   objFlags = 1 << iota // some shape's prototype: changes bump the epoch
-	callable                       // the runtime's function object, embedding this one
-	classed                        // ext.class is set
-	proxied                        // a Proxy: (classed too) Get and Set stop at it
-	noCtor                         // a function that isn't a constructor, though its code would be
-	htmlDDA                        // [[IsHTMLDDA]] (document.all): typeof "undefined", falsy, == null
-	platform                       // a web API interface's prototype
-	hostProxy                      // a Proxy the embedder made (an exotic platform object: a form, by its controls' names)
-	arguments                      // an arguments object
-	branded                        // a function only for objects of such interfaces (an attribute's getter)
+	isProto    objFlags = 1 << iota // some shape's prototype: changes bump the epoch
+	callable                        // the runtime's function object, embedding this one
+	classed                         // ext.class is set
+	proxied                         // a Proxy: (classed too) Get and Set stop at it
+	noCtor                          // a function that isn't a constructor, though its code would be
+	htmlDDA                         // [[IsHTMLDDA]] (document.all): typeof "undefined", falsy, == null
+	platform                        // a web API interface's prototype
+	hostProxy                       // a Proxy the embedder made (an exotic platform object: a form, by its controls' names)
+	arguments                       // an arguments object
+	branded                         // a function only for objects of such interfaces (an attribute's getter)
+	window                          // a window, or another's proxy
+	fixedProto                      // an immutable prototype exotic object
 )
 
 // SetHTMLDDA gives o the [[IsHTMLDDA]] internal slot (document.all's).
@@ -133,6 +135,21 @@ func IsHTMLDDA(v value.Value) bool {
 
 // SetNoConstruct marks o (a function) not a constructor.
 func (o *Object) SetNoConstruct() { o.flags |= noCtor }
+
+// SetWindow marks o a window (a global object, or a proxy of one).
+func (o *Object) SetWindow() { o.flags |= window }
+
+// IsWindow reports whether v is an object SetWindow marked.
+func IsWindow(v value.Value) bool {
+	o := Of(v)
+	return o != nil && o.flags&window != 0
+}
+
+// FixProto has o keep the prototype it has.
+func (o *Object) FixProto() { o.flags |= fixedProto }
+
+// ProtoFixed reports whether FixProto has been called on o.
+func (o *Object) ProtoFixed() bool { return o.flags&fixedProto != 0 }
 
 // SetPlatform marks o a web API interface's prototype.
 func (o *Object) SetPlatform() { o.flags |= platform }

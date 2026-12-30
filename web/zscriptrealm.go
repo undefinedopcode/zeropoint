@@ -364,8 +364,10 @@ func (e *scriptEnv) setupRealms(host *js.Object) {
 		}
 		return js.Undefined
 	})
+	host.SetOperation("isWindow", 0, func(c js.Call) js.Value { return js.Bool(js.IsWindow(c.Arg(0))) })
 	host.SetOperation("winProxyMade", 0, func(c js.Call) js.Value {
 		if p := c.Arg(0).Object(); p != nil {
+			p.SetWindow()
 			if x := engineOf(uint64(c.Arg(1).ToInteger())); x != nil {
 				e.links.winProxies[p] = x
 				p.SetTwin(x.winHandle())
