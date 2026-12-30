@@ -78,7 +78,7 @@
   acc("focusOffset", function () { var x = range0(); return x ? (sel.back ? x.startOffset : x.endOffset) : 0; });
   acc("isCollapsed", function () { var x = range0(); return !x || x.collapsed; });
   acc("rangeCount", function () { return range0() ? 1 : 0; });
-  acc("type", function () { var x = range0(); return !x ? "None" : x.collapsed ? "Caret" : "Range"; });
+  acc("type", function () { var x = range0(), f = x ? host.selField() : undefined; return !x ? "None" : f !== undefined ? (f ? "Range" : "Caret") : x.collapsed ? "Caret" : "Range"; });
   acc("direction", function () { var x = range0(); return !x || x.collapsed ? "none" : sel.back ? "backward" : "forward"; });
   acc("baseNode", function () { return this.anchorNode; });
   acc("baseOffset", function () { return this.anchorOffset; });
@@ -197,7 +197,7 @@
     var x = range0();
     return x ? [new g.StaticRange({ startContainer: x.startContainer, startOffset: x.startOffset, endContainer: x.endContainer, endOffset: x.endOffset })] : [];
   });
-  method("toString", function toString() { var x = range0(); return x ? host.selText(x) : userText ? String(userText()) : ""; });
+  method("toString", function toString() { var x = range0(), f = x ? host.selField() : undefined; return f !== undefined ? f : x ? host.selText(x) : userText ? String(userText()) : ""; });
   Object.defineProperty(g, "Selection", { value: Selection, writable: true, configurable: true });
   Object.defineProperty(Selection, "prototype", { writable: false });
   var theSelection = Object.create(S);

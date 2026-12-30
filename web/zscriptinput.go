@@ -174,6 +174,9 @@ func (e *scriptEnv) setupInput() {
 		}
 		old := sel(n)
 		e.textSels[n] = &textSel{start, end, dir, false}
+		if o := e.envOf(n); o.z.focusEl == n {
+			o.fieldSelection(n)
+		}
 		if old.start == start && old.end == end && old.dir == dir {
 			return
 		}

@@ -52,3 +52,24 @@ function said() { var d = f.contentDocument, s = L.join("~"); L = []; return s +
 		}
 	}
 }
+
+// What gets the focus is scrolled to where :focus has it, before it's told.
+func TestFocusScrollsAsFocused(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><style>body{margin:0;height:9000px}#b{position:absolute;top:0}#b:focus{top:5000px}#a{position:absolute;top:0}</style><body><input id=a><div id=b tabindex=0>b</div><script>var L=[];
+for (const t of ["focus", "blur", "scroll"]) addEventListener(t, e => L.push(t + " " + (e.target.id || "doc") + (scrollY > 4000)), true)</script>`), "https://e.com/")
+	z.Settle(testText, 800, 600, 50*time.Millisecond)
+	const want = "focus afalse,blur afalse,focus btrue,scroll doctrue"
+	eval(t, z, "a.focus(); b.focus()")
+	z.Settle(testText, 800, 600, 100*time.Millisecond)
+	if got := eval(t, z, "L.join()"); got != want {
+		t.Errorf("focus(): %s, want %s", got, want)
+	}
+	eval(t, z, "b.blur(); scrollTo(0, 0)")
+	z.Settle(testText, 800, 600, 100*time.Millisecond)
+	eval(t, z, "a.focus(); L = ['focus afalse']")
+	z.tab(false)
+	z.Settle(testText, 800, 600, 100*time.Millisecond)
+	if got := eval(t, z, "L.join()"); got != want {
+		t.Errorf("Tab: %s, want %s", got, want)
+	}
+}

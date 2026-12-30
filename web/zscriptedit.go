@@ -27,6 +27,14 @@ func (e *scriptEnv) setupEditing() {
 		e.selectionSet(rangeOf(c.Arg(0)), c.Arg(1).Truthy())
 		return js.Undefined
 	})
+	// selField() is what's selected in the text field the selection's in
+	// (undefined: it's in none).
+	host.SetOperation("selField", 0, func(js.Call) js.Value {
+		if n, t := e.selectedField(); n != nil {
+			return vm.ToValue(t)
+		}
+		return js.Undefined
+	})
 	host.SetOperation("selText", 1, func(c js.Call) js.Value {
 		if r := rangeOf(c.Arg(0)); r != nil {
 			return vm.ToValue(e.selectionText(r))
@@ -73,6 +81,9 @@ func (e *scriptEnv) setupEditing() {
 	})
 	host.SetOperation("selAdopt", 1, func(c js.Call) js.Value {
 		if r := rangeOf(c.Arg(0)); r != nil {
+			if e.ed.inField == e.ed.sel {
+				e.ed.inField = r
+			}
 			e.ed.sel = r
 		}
 		return js.Undefined

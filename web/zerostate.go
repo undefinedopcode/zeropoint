@@ -286,6 +286,24 @@ func (z *Zero) setFocus(n *dom.Node, visible bool) {
 	z.focusMoved(old, n)
 }
 
+// setFocusShow is setFocus with n scrolled into view: as :focus has it, and
+// before it's told, as in Chrome.
+func (z *Zero) setFocusShow(n *dom.Node, visible bool) {
+	z.focusShow = n
+	z.setFocus(n, visible)
+	z.showFocused()
+}
+
+// showFocused scrolls to what setFocusShow gave the focus, if it has it
+// and wasn't yet.
+func (z *Zero) showFocused() {
+	if n := z.focusShow; n != nil && n == z.focusEl {
+		z.scriptStyled()
+		z.reveal(n)
+	}
+	z.focusShow = nil
+}
+
 // textual says whether an input type is typed into.
 func textual(t string) bool {
 	switch strings.ToLower(strings.TrimSpace(t)) {
@@ -459,8 +477,10 @@ func (z *Zero) tabOn(from *dom.Node, back bool) bool {
 		z.tabInto(f, back)
 		return true
 	}
-	z.setFocus(order[at], true)
-	z.reveal(order[at])
+	z.setFocusShow(order[at], true)
+	if z.focusEl != order[at] {
+		return true // (a handler moved it on)
+	}
 	if f := z.fieldAt(order[at]); f != nil && z.page.Controls[f.n] != 0 {
 		z.form.focusReq = f.id
 		if f.date != "" {

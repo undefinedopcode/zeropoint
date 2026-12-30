@@ -253,7 +253,8 @@ type Zero struct {
 	// it and its frames was last told it has the focus (nil: it).
 	inactive, asleep      bool
 	toldFocus             *Zero
-	focusSeen             bool // focusEl shows that it has the focus
+	focusSeen             bool      // focusEl shows that it has the focus
+	focusShow             *dom.Node // to be scrolled to once it has the focus
 	host                  *frameHost
 	openerBoxes           boxes                 // a popup's: those it was opened from
 	boxNow                atomic.Pointer[boxes] // its document's

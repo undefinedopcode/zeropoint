@@ -537,9 +537,6 @@ func (z *Zero) focusOn(n *dom.Node, show, visible bool) {
 		if !showsFor(n) || !n.Connected() {
 			return
 		}
-		if show {
-			z.reveal(n) // (before it's told)
-		}
 	}
 	if fr := z.frames[n]; n != nil && fr != nil {
 		z.setFocus(nil, false)
@@ -547,7 +544,11 @@ func (z *Zero) focusOn(n *dom.Node, show, visible bool) {
 		z.framesFocused()
 		z.focusSettle()
 	}
-	z.setFocus(n, visible)
+	if show {
+		z.setFocusShow(n, visible)
+	} else {
+		z.setFocus(n, visible)
+	}
 	if z.focusEl != n {
 		return // (a handler moved it on)
 	}
@@ -1173,6 +1174,7 @@ func (z *Zero) focusMoved(old, n *dom.Node) {
 	}
 	if n != nil {
 		e.focusEditable(n)
+		z.showFocused()
 		e.uiEvent(n, "FocusEvent", "focus", false, false, map[string]any{"relatedTarget": nodeOrNil(old)})
 		e.uiEvent(n, "FocusEvent", "focusin", true, false, map[string]any{"relatedTarget": nodeOrNil(old)})
 	}
@@ -1201,9 +1203,9 @@ func (z *Zero) scrolled() {
 	if e == nil || !e.wants("scroll") {
 		return
 	}
-	if z.inYield() || !z.frameNow.IsZero() || e.vm.Running() {
-		// Scrolled by a script, in a task's yield, or by a frame: the
-		// event's a task of its own.
+	if z.inYield() || !z.frameNow.IsZero() || e.vm.Running() || z.focusShow != nil {
+		// Scrolled by a script, in a task's yield, by a frame, or to what's
+		// getting the focus (it's told of that first): the event's a task of its own.
 		if !z.scrollQueued {
 			z.scrollQueued = true
 			e.post(func() {

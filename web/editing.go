@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
@@ -32,6 +33,10 @@ var scriptCommands string
 type editState struct {
 	sel  *dom.Range // the selection's range (nil: none)
 	back bool       // its direction is backwards
+	// inField is sel while it's a text field's, field: before it, with what's
+	// selected in the field for its text.
+	inField *dom.Range
+	field   *dom.Node
 	// pending says sel is the user's, made here: scripts' Selection
 	// takes it when next asked. fromScript says scripts set it (the
 	// highlight follows it, not the pointer's).
@@ -194,6 +199,9 @@ func (z *Zero) editing() (*scriptEnv, *dom.Node) {
 		return nil, nil
 	}
 	r := e.ed.sel
+	if r == e.ed.inField {
+		return nil, nil // (it's in a field)
+	}
 	h := caretHostOf(r.SC)
 	if h == nil || caretHostOf(r.EC) != h {
 		return nil, nil
@@ -214,6 +222,10 @@ func (e *scriptEnv) focusEditable(n *dom.Node) {
 		}
 		return
 	}
+	if textField(n) {
+		e.fieldSelection(n)
+		return
+	}
 	if n.Is(atom.Input) || n.Is(atom.Textarea) || caretHostOf(n) != n {
 		return
 	}
@@ -226,6 +238,50 @@ func (e *scriptEnv) focusEditable(n *dom.Node) {
 	r.Set(at, off, at, off)
 	e.ed.sel, e.ed.back, e.ed.pending, e.ed.fromScript = r, false, true, true
 	e.selectionChanged()
+}
+
+// textField says whether n is typed into, in a field.
+func textField(n *dom.Node) bool {
+	return n.Is(atom.Textarea) || n.Is(atom.Input) && textual(inputType(n))
+}
+
+// fieldSelection has the document's selection be text field n's: before
+// it, or the host of the shadow tree it's in.
+func (e *scriptEnv) fieldSelection(n *dom.Node) {
+	at := retarget(n, nil)
+	if at == nil || at.Parent == nil || e.ed.sel != nil && e.ed.sel == e.ed.inField && e.ed.field == n {
+		return
+	}
+	i := 0
+	for x := at.Parent.FirstChild; x != nil && x != at; x = x.Next {
+		i++
+	}
+	r := dom.NewRange(at.Parent)
+	r.Set(at.Parent, i, at.Parent, i)
+	e.ed.sel, e.ed.back, e.ed.pending, e.ed.fromScript = r, false, true, true
+	e.ed.inField, e.ed.field = r, n
+	if at != n {
+		e.selectionChanged()
+	} else {
+		e.z.restyled() // (the field's told of its own)
+	}
+}
+
+// selectedField is the text field that has the document's selection, if
+// one does, and what's selected in it.
+func (e *scriptEnv) selectedField() (n *dom.Node, text string) {
+	if e.ed.sel == nil || e.ed.sel != e.ed.inField || !e.ed.field.Connected() {
+		return nil, ""
+	}
+	n = e.ed.field
+	v, a, b := e.fieldState(n)
+	if u := u16(v); a < b && b <= len(u) {
+		text = string(utf16.Decode(u[a:b]))
+	}
+	if inputType(n) == "password" && n.Is(atom.Input) {
+		text = strings.Repeat("•", utf8.RuneCountInString(text))
+	}
+	return n, text
 }
 
 // editStart is the first place in editing host n for a caret: before its
