@@ -1,6 +1,9 @@
 package web
 
-import "testing"
+import (
+	"strconv"
+	"testing"
+)
 
 // Attributes are nodes as Chrome has them, and the small things of nodes:
 // recorded from Chrome 159.
@@ -97,5 +100,37 @@ func TestMovedAsItIs(t *testing.T) {
 	}
 	if got := eval(t, z, `h.append(q); q.matches(":popover-open")`); got != "false" {
 		t.Error("put in anew: still open")
+	}
+}
+
+// dir=auto goes by the first letter of all the text, its first line empty
+// or not, and a slot in it by its host.
+func TestDirAutoLines(t *testing.T) {
+	z := scripted(t, onePage("<p id=p dir=auto>\n  \u05d0</p><p id=q dir=auto>\n 1\n a \u05d0</p><textarea id=ta dir=auto>\n\n\u05d0</textarea><p id=i dir=auto><input value=\u05d0>a</p><div id=h dir=auto>\u05d0</div>"), "https://e.com/")
+	if got := eval(t, z, `h.attachShadow({mode: "open"}).innerHTML = "<div dir=auto><slot></slot></div>"; [p, q, ta, i, h.shadowRoot.firstChild].map(e => getComputedStyle(e).direction).join()`); got != "rtl,ltr,rtl,ltr,rtl" {
+		t.Error(got)
+	}
+}
+
+// innerText's white space beside boxes in lines, options, tables and
+// floats; outerText's text joins what's beside it. (Chrome's answers.)
+func TestInnerTextBoxes(t *testing.T) {
+	z := scripted(t, onePage(`<div id=w>`), "https://e.com/")
+	for _, c := range [][2]string{
+		{"a <img> b", "a  b"}, {"<img> <img> x", "  x"}, {"a <img style='display:block'> b", "a\nb"},
+		{"a <b style='display:inline-block'><div> b </div></b> c", "a \nb\n c"},
+		{"a <select><option>q<option>r</select> b", "a \nq\nr\n b"},
+		{"a <span style='float:left'>f</span> b", "a \nf\nb"},
+		{"<table>\n<tr>\n<td> 1 </td>\n<td>2</td>\n</tr>\n<tr>\n<td>3</td>\n</tr>\n</table>\nz", "1\t2\n3\nz"},
+		{"<table><tbody><tr><td>b<tfoot><tr><td>f</table>", "b\nf"},
+		{"a <object>q</object> b", "a  b"}, {"<textarea>q</textarea>", ""},
+	} {
+		z.EvalScript(`w.innerHTML = "<div>" + ` + strconv.Quote(c[0]) + ` + "</div>"`)
+		if got := eval(t, z, `w.innerText`); got != c[1] {
+			t.Errorf("%s: %q, want %q", c[0], got, c[1])
+		}
+	}
+	if got := eval(t, z, `w.innerHTML = "a<b>x</b>c"; w.children[0].outerText = "b"; w.childNodes.length + w.textContent`); got != "1abc" {
+		t.Error(got)
 	}
 }

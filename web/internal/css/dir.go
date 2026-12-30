@@ -59,10 +59,10 @@ func textDir(e *dom.Node) int {
 		case "checkbox", "radio", "range", "color", "file", "image", "date", "month", "week", "time", "datetime-local", "number":
 			return bidi.Auto
 		}
-		return bidi.First([]rune(fieldText(e)))
+		return bidi.FirstOf([]rune(fieldText(e)))
 	}
 	if e.Is(atom.Textarea) {
-		return bidi.First([]rune(fieldText(e)))
+		return bidi.FirstOf([]rune(fieldText(e)))
 	}
 	if as := dom.Assigned(e); len(as) > 0 { // (a slot: what it shows)
 		for _, c := range as {
@@ -87,12 +87,12 @@ func nodeDir(c *dom.Node) int {
 		if ascii(c.Data) {
 			return asciiDir(c.Data)
 		}
-		return bidi.First([]rune(c.Data))
-	case c.Type != dom.ElementNode || c.Is(atom.Bdi) || c.Is(atom.Script) || c.Is(atom.Style) || c.Is(atom.Textarea) || dirAttr(c) != "":
+		return bidi.FirstOf([]rune(c.Data))
+	case c.Type != dom.ElementNode || c.Is(atom.Bdi) || c.Is(atom.Script) || c.Is(atom.Style) || c.Is(atom.Textarea) || c.Is(atom.Input) || dirAttr(c) != "":
 		return bidi.Auto
 	case dom.IsSlot(c): // (its host's)
 		for h := dom.ShadowRootOf(c).Host(); h != nil; h = h.ParentElement() {
-			if d := dirAttr(h); d != "" && d != "auto" {
+			if d := OwnDir(h); d != "" {
 				if d == "rtl" {
 					return 1
 				}

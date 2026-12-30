@@ -1697,11 +1697,31 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 		if p == nil {
 			panic(e.domErr("NoModificationAllowedError", "Failed to set the 'outerText' property on 'HTMLElement': The element has no parent."))
 		}
-		// Its text in its place, line breaks as <br>s.
-		f := lines(n, v.String())
-		next := n.Next
+		// Its text in its place, line breaks as <br>s, and joined to
+		// what's beside it.
+		s := ""
+		if !v.IsNull() {
+			s = v.String()
+		}
+		f := lines(n, s)
+		if f.FirstChild == nil {
+			f.AppendChild(n.Doc().NewText(""))
+		}
+		prev, next := n.Prev, n.Next
+		p.InsertBefore(f, n)
 		p.RemoveChild(n)
-		p.InsertBefore(f, next)
+		join := func(t *dom.Node) { // (what's after t, into it)
+			if t != nil && t.Type == dom.TextNode && t.Next != nil && t.Next.Type == dom.TextNode {
+				t.ReplaceData(dom.Len16(t.Data), 0, t.Next.Data)
+				p.RemoveChild(t.Next)
+			}
+		}
+		if next != nil && next.Parent == p {
+			join(next.Prev)
+		}
+		if prev != nil && prev.Parent == p {
+			join(prev)
+		}
 	})
 	adjacent := func(n *dom.Node, where string, add *dom.Node) {
 		switch where {

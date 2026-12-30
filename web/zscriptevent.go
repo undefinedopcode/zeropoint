@@ -559,7 +559,7 @@ func windowBody(n *dom.Node, typ string) bool {
 
 // bodyOf is document.body: the first <body> or <frameset>.
 func bodyOf(d *dom.Document) *dom.Node {
-	if h := d.DocumentElement(); h != nil {
+	if h := d.DocumentElement(); h != nil && h.Is(atom.Html) && h.Namespace == "" {
 		for c := h.FirstChild; c != nil; c = c.Next {
 			if c.Is(bodyAtom) || c.Is(atom.Frameset) {
 				return c

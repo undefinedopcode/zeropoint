@@ -53,6 +53,22 @@ func First(text []rune) int {
 	return firstStrong(classes(text), 0, len(text), nil)
 }
 
+// FirstOf is First over all of text's lines, not its first only: what
+// dir=auto goes by (markup's text mostly begins with a line break).
+func FirstOf(text []rune) int {
+	for i := 0; i < len(text); i++ {
+		j := i
+		for j < len(text) && Class(text[j]) != bidi.B {
+			j++
+		}
+		if d := First(text[i:j]); d != Auto {
+			return d
+		}
+		i = j
+	}
+	return Auto
+}
+
 func classes(text []rune) []bidi.Class {
 	cs := make([]bidi.Class, len(text))
 	for i, r := range text {

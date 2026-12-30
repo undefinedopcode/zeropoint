@@ -1427,6 +1427,7 @@
     Object.defineProperty(D, "body", {
       configurable: true, enumerable: true, get: d.get,
       set: function body(v) {
+        if (v !== null && v !== undefined && !(v instanceof g.HTMLElement)) throw new TypeError("Failed to set the 'body' property on 'Document': Failed to convert value to 'HTMLElement'.");
         var name = v && v.namespaceURI === "http://www.w3.org/1999/xhtml" ? v.localName : "";
         if (name !== "body" && name !== "frameset") throw new DOMException("Failed to set the 'body' property on 'Document': The new body element is of type '" + (v && v.localName || typeof v) + "'. It must be either a 'BODY' or 'FRAMESET' element.", "HierarchyRequestError");
         var old = d.get.call(this);

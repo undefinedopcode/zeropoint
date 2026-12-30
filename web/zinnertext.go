@@ -62,7 +62,12 @@ func innerText(n *dom.Node) string {
 		return n.TextContent()
 	}
 	var w textWalk
-	w.children(n)
+	switch {
+	case n.Is(atom.Select):
+		w.options(n)
+	case !textless(n) && !n.Is(atom.Object):
+		w.children(n)
+	}
 	return joinText(w.items, false)
 }
 
@@ -72,9 +77,10 @@ func joinText(items []textItem, ranged bool) string {
 	var sb strings.Builder
 	pending, started, start := 0, false, false
 	last := byte(0) // what's been written ends in
+	held := ""      // boxes, and white space by them, before a line's first text
 	for _, it := range items {
 		if it.breaks > 0 {
-			pending = max(pending, it.breaks)
+			pending, held = max(pending, it.breaks), ""
 			continue
 		}
 		switch it.text {
@@ -95,8 +101,18 @@ func joinText(items []textItem, ranged bool) string {
 			sb.WriteString(rangeEnd)
 			continue
 		}
-		if (pending > 0 || !started) && strings.Trim(it.text, string(collapsible)) == "" {
-			continue // white space between blocks
+		if pending > 0 || !started {
+			switch it.text {
+			case boxed, boxStart, boxEnd:
+				held += it.text
+				continue
+			}
+			if strings.Trim(it.text, string(collapsible)) == "" {
+				if held != "" {
+					held += it.text
+				}
+				continue // white space between blocks
+			}
 		}
 		if ranged && last == '\n' && pending > 0 {
 			pending-- // (the line's ended)
@@ -109,6 +125,8 @@ func joinText(items []textItem, ranged bool) string {
 			sb.WriteString(rangeStart)
 			start = false
 		}
+		sb.WriteString(held)
+		held = ""
 		sb.WriteString(it.text)
 		last = it.text[len(it.text)-1]
 	}
@@ -118,7 +136,7 @@ func joinText(items []textItem, ranged bool) string {
 // collapseSpaces makes each run of collapsible white space one space,
 // and drops those at a line's start or end.
 func collapseSpaces(s string) string {
-	if !strings.ContainsRune(s, collapsible) {
+	if !strings.ContainsAny(s, string(collapsible)+boxed+boxStart+boxEnd) {
 		return s
 	}
 	var sb strings.Builder
@@ -143,6 +161,18 @@ func collapseSpaces(s string) string {
 			lineStart = true
 			sb.WriteRune(r)
 			continue
+		case r == rune(boxEnd[0]): // (a line's end in it)
+			space, lineStart = false, false
+			sb.WriteString(held)
+			held = ""
+			continue
+		case r == rune(boxed[0]) || r == rune(boxStart[0]):
+			if space && !lineStart {
+				sb.WriteByte(' ')
+			}
+			sb.WriteString(held)
+			space, held, lineStart = false, "", r == rune(boxStart[0])
+			continue
 		}
 		if space && !lineStart && r != ' ' {
 			sb.WriteByte(' ')
@@ -160,6 +190,80 @@ const (
 	rangeStart = "\x01"
 	rangeEnd   = "\x02"
 )
+
+// boxed is a box in a line with no text, an image; boxStart and boxEnd are
+// around the text of one that has some, an inline block. White space beside
+// them stays; that at the ends of what's in one goes.
+const (
+	boxed    = "\x03"
+	boxStart = "\x04"
+	boxEnd   = "\x05"
+)
+
+// textless says whether what's in n isn't text of the page's: it's
+// replaced, or a control.
+func textless(n *dom.Node) bool {
+	return n.Namespace == "" && (n.Is(atom.Canvas) || n.Is(atom.Video) || n.Is(atom.Audio) || n.IsFrame() ||
+		n.Is(atom.Object) && n.Embeds() != dom.EmbedsNone || n.Is(atom.Embed) || n.Is(atom.Img) || n.Is(atom.Select) || n.Is(atom.Textarea) ||
+		n.Is(atom.Input) || n.Is(atom.Datalist) || n.Is(atom.Noscript) || n.Is(atom.Template))
+}
+
+// options adds a <select>'s options, a line each: only theirs, whatever
+// they're in, but for a group in another group.
+func (w *textWalk) options(n *dom.Node) {
+	for k := n.FirstChild; k != nil; k = k.Next {
+		switch {
+		case k.Type != dom.ElementNode, k.Is(atom.Optgroup) && inGroup(k):
+		case k.Is(atom.Option):
+			w.add(textItem{breaks: 1})
+			w.children(k)
+			w.add(textItem{breaks: 1})
+		case k.Is(atom.Optgroup):
+			w.add(textItem{breaks: 1})
+			w.options(k)
+			w.add(textItem{breaks: 1})
+		default:
+			w.options(k)
+		}
+	}
+}
+
+// inGroup says whether k's in an <optgroup> of its <select>'s.
+func inGroup(k *dom.Node) bool {
+	for p := k.Parent; p != nil && !p.Is(atom.Select); p = p.Parent {
+		if p.Is(atom.Optgroup) {
+			return true
+		}
+	}
+	return false
+}
+
+// tablePart says whether k's a table or a part of one that only holds
+// parts: white space in it isn't shown.
+func tablePart(k style.DisplayKind) bool {
+	switch k {
+	case style.DisplayTable, style.DisplayInlineTable, style.DisplayTableRowGroup, style.DisplayTableHeaderGroup,
+		style.DisplayTableFooterGroup, style.DisplayTableRow, style.DisplayTableColumnGroup, style.DisplayTableColumn:
+		return true
+	}
+	return false
+}
+
+// aside says whether a box styled c is out of its line: floated, or
+// placed absolutely.
+func aside(c *style.Computed) bool {
+	return c.Float != "" && c.Float != "none" || c.Position == "absolute" || c.Position == "fixed"
+}
+
+// svgText says whether text in p, an SVG element, is drawn.
+func svgText(p *dom.Node) bool {
+	for ; p != nil && p.Namespace == "svg"; p = p.ParentElement() {
+		if p.Tag == "text" {
+			return true
+		}
+	}
+	return false
+}
 
 // textWalk collects rendered text: an element's (innerText's), or a
 // range's if r isn't nil, whose ends it marks.
@@ -218,6 +322,9 @@ func (w *textWalk) text(n *dom.Node) {
 		}
 		return
 	}
+	if w.r == nil && (tablePart(c.Display.Kind) && strings.Trim(n.Data, " \t\r\n\f") == "" || p.Namespace == "svg" && !svgText(p)) {
+		return
+	}
 	data := n.Data
 	if w.r != nil && (w.r.SC == n || w.r.EC == n) {
 		u := utf16.Encode([]rune(data))
@@ -268,10 +375,28 @@ func (w *textWalk) node(n *dom.Node) {
 	case n.Is(atom.Wbr) && n.Namespace == "": // (nothing, whatever its display)
 		w.ends(n, 0)
 		return
-	case n.Namespace == "" && (n.Is(atom.Canvas) || n.Is(atom.Video) || n.Is(atom.Audio) || n.IsFrame() ||
-		n.Is(atom.Object) && n.Embeds() != dom.EmbedsNone || n.Is(atom.Embed) || n.Is(atom.Img) || n.Is(atom.Select) || n.Is(atom.Textarea) ||
-		n.Is(atom.Input) || n.Is(atom.Datalist) || n.Is(atom.Noscript) || n.Is(atom.Template)):
-		skip = true // replaced, or a control: no text of its children's
+	case textless(n), w.r == nil && n.Is(atom.Object):
+		skip = true // no text of its children's
+		if w.r != nil {
+			break
+		}
+		aside := aside(c)
+		if n.Is(atom.Select) || aside {
+			w.add(textItem{text: boxed})
+		}
+		if n.Is(atom.Select) {
+			w.options(n)
+			if !aside {
+				w.add(textItem{text: boxed})
+			}
+			break
+		}
+		if blockLevel(c.Display.Kind) {
+			w.add(textItem{breaks: 1})
+			w.add(textItem{breaks: 1})
+			break
+		}
+		w.add(textItem{text: boxed})
 	}
 	if skip {
 		if c != nil && c.Display.Kind != style.DisplayNone {
@@ -290,16 +415,34 @@ func (w *textWalk) node(n *dom.Node) {
 		w.fixed = unselectable(c, w.fixed)
 	}
 	before, after := 0, 0
-	if n.Is(atom.P) && n.Namespace == "" {
+	if w.r == nil {
+		switch {
+		case aside(c):
+			w.add(textItem{text: boxed})
+		case n.IsSVG("svg") && !(n.Parent != nil && n.Parent.Namespace == "svg"):
+			w.add(textItem{text: boxed})
+			defer w.add(textItem{text: boxed})
+		case c.Display.Kind == style.DisplayTableCell:
+			w.add(textItem{text: boxStart})
+		}
+	}
+	if n.Is(atom.P) && n.Namespace == "" && (w.r != nil || c.Visibility == "" || c.Visibility == "visible") {
 		before, after = 2, 2
 		if w.r != nil {
 			before = 1 // (as Chrome has a selection's)
 		}
-	} else if blockLevel(c.Display.Kind) || w.r != nil && n.Namespace == "svg" && n.Tag == "text" {
+	} else if blockLevel(c.Display.Kind) || n.IsSVG("text") {
 		before, after = 1, 1
 	}
 	if c.Display.InlineLevel() && c.Display.Kind != style.DisplayInline {
 		w.last = 0 // (what's after it goes on from its text)
+		switch c.Display.Kind {
+		case style.DisplayInlineBlock, style.DisplayInlineFlex, style.DisplayInlineGrid:
+			if w.r == nil {
+				w.add(textItem{text: boxStart})
+				defer w.add(textItem{text: boxEnd})
+			}
+		}
 	}
 	if before > 0 {
 		w.add(textItem{breaks: before})
@@ -308,11 +451,14 @@ func (w *textWalk) node(n *dom.Node) {
 	w.children(n)
 	switch c.Display.Kind {
 	case style.DisplayTableCell:
+		if w.r == nil {
+			w.add(textItem{text: boxEnd})
+		}
 		if !lastOf(n, style.DisplayTableCell) {
 			w.add(textItem{text: "\t"})
 		}
 	case style.DisplayTableRow:
-		if !lastOf(n, style.DisplayTableRow) {
+		if !lastRow(n) {
 			w.add(textItem{text: "\n"})
 		}
 	}
@@ -410,6 +556,36 @@ func lastOf(n *dom.Node, k style.DisplayKind) bool {
 		}
 	}
 	return true
+}
+
+// lastRow says whether n's the last row of its table.
+func lastRow(n *dom.Node) bool {
+	for {
+		if !lastOf(n, style.DisplayTableRow) {
+			return false
+		}
+		p := n.ParentElement()
+		if p == nil {
+			return true
+		}
+		switch c := style.Of(p); {
+		case c == nil:
+			return true
+		case c.Display.Kind == style.DisplayTableRowGroup, c.Display.Kind == style.DisplayTableHeaderGroup, c.Display.Kind == style.DisplayTableFooterGroup:
+		default:
+			return true
+		}
+		for x := p.Next; x != nil; x = x.Next { // (a later section's)
+			if c := style.Of(x); x.Type == dom.ElementNode && c != nil && tablePart(c.Display.Kind) {
+				for k := x.FirstChild; k != nil; k = k.Next {
+					if c := style.Of(k); k.Type == dom.ElementNode && c != nil && c.Display.Kind == style.DisplayTableRow {
+						return false
+					}
+				}
+			}
+		}
+		n = p
+	}
 }
 
 // whiteSpaced is text as its white-space-collapse leaves it: runs of
