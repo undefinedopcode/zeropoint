@@ -69,3 +69,33 @@ func TestShadowSheetsComeAlong(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// Event constructors take members as WebIDL does, and as Chrome's do.
+func TestEventMembers(t *testing.T) {
+	z := scripted(t, onePage(`<p id=p>x`), "https://e.com/")
+	for _, c := range [][2]string{
+		{`try { new UIEvent("x", {view: 7}) } catch (e) { e.message }`, "Failed to construct 'UIEvent': Failed to read the 'view' property from 'UIEventInit': Failed to convert value to 'Window'."},
+		{`try { new DragEvent("x", {relatedTarget: {}}) } catch (e) { e.message }`, "Failed to construct 'DragEvent': Failed to read the 'relatedTarget' property from 'MouseEventInit': Failed to convert value to 'EventTarget'."},
+		{`try { new SubmitEvent("x", {submitter: document}) } catch (e) { e.message }`, "Failed to construct 'SubmitEvent': Failed to read the 'submitter' property from 'SubmitEventInit': Failed to convert value to 'HTMLElement'."},
+		{`var e = new MouseEvent("x", {view: window, relatedTarget: p, clientX: -1.7, button: -1, detail: NaN, movementX: 2.5}); [e.view === window, e.relatedTarget === p, e.clientX, e.button, e.detail, e.movementX].join()`, "true,true,-2,0,0,2"},
+		{`e = new PointerEvent("x", {clientX: -1.5, button: -1, relatedTarget: new EventTarget}); [e.clientX, e.button].join()`, "-1.5,-1"},
+		{`new CustomEvent("x", {detail: "a"}).detail`, "a"},
+	} {
+		if got := eval(t, z, c[0]); got != c[1] {
+			t.Errorf("%s: %q, want %q", c[0], got, c[1])
+		}
+	}
+}
+
+// What moveBefore moves stays as it is: popovers and dialogs open, and a
+// radio button in another tree is in another group.
+func TestMovedAsItIs(t *testing.T) {
+	z := scripted(t, onePage(`<div id=q popover>q</div><dialog id=g>g</dialog><section id=s></section><div id=h></div><input type=radio name=r id=a checked><input type=radio name=r id=b>`), "https://e.com/")
+	if got := eval(t, z, `g.showModal(); q.showPopover(); s.moveBefore(q, null); s.moveBefore(g, null); var A = a; h.attachShadow({mode: "open"}).moveBefore(A, null); b.checked = true;
+		[q.matches(":popover-open"), g.matches(":modal"), A.checked, b.checked].join()`); got != "true,true,true,true" {
+		t.Error(got)
+	}
+	if got := eval(t, z, `h.append(q); q.matches(":popover-open")`); got != "false" {
+		t.Error("put in anew: still open")
+	}
+}

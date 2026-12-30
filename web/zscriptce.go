@@ -91,9 +91,11 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 			}
 			m.out[n] = true
 		}
-		e.fsRemoved(n)
-		e.lockRemoved()
-		e.popRemoved(n)
+		if !e.moving {
+			e.fsRemoved(n)
+			e.lockRemoved()
+			e.popRemoved(n)
+		}
 		if e.interests > 0 {
 			e.interested("gone", nil, nil)
 		}

@@ -5,7 +5,11 @@ package web
 // event or the dictionary a script made it with, else the default.
 
 import (
+	"cmp"
 	"math"
+	"slices"
+	"strings"
+	"sync"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
@@ -16,6 +20,7 @@ import (
 // one that follows from others. init: a script's dictionary may give it.
 type evField struct {
 	name   string
+	of     string // the kind it's in (kindFields says)
 	def    any
 	derive func(e *scriptEnv, x *jsEvent) any
 	init   bool
@@ -166,6 +171,7 @@ func kindFields(kind string) map[string]evField {
 		}
 		for _, fl := range k.fields {
 			if _, ok := out[fl.name]; !ok {
+				fl.of = k.name
 				out[fl.name] = fl
 			}
 		}
@@ -174,9 +180,105 @@ func kindFields(kind string) map[string]evField {
 	return out
 }
 
+// dictFields are the fields a dictionary may give for kind, in the order
+// they're read: its ancestors' first, each kind's by name.
+func dictFields(kind string) []evField {
+	if fs, ok := dictOrders.Load(kind); ok {
+		return fs.([]evField)
+	}
+	depth := func(k string) (n int) {
+		for k != "" {
+			i := slices.IndexFunc(eventKinds, func(x evKind) bool { return x.name == k })
+			if i < 0 {
+				break
+			}
+			k = eventKinds[i].parent
+			n++
+		}
+		return n
+	}
+	var out []evField
+	for _, fl := range kindFields(kind) {
+		if fl.init {
+			out = append(out, fl)
+		}
+	}
+	slices.SortFunc(out, func(a, b evField) int {
+		return cmp.Or(cmp.Compare(depth(a.of), depth(b.of)), strings.Compare(a.name, b.name))
+	})
+	dictOrders.Store(kind, out)
+	return out
+}
+
+var dictOrders sync.Map // dictFields' answers
+
+// typedFields are the fields that take only one interface's objects (or
+// null).
+var typedFields = map[string]string{"view": "Window", "relatedTarget": "EventTarget", "sourceCapabilities": "InputDeviceCapabilities",
+	"submitter": "HTMLElement"}
+
+// takes says whether v, a script's, is of the interface name.
+func (e *scriptEnv) takes(name string, v js.Value) bool {
+	o := v.Object()
+	if o == nil {
+		return false
+	}
+	switch name {
+	case "Window":
+		return js.IsWindow(v)
+	case "HTMLElement":
+		n := e.nodeOf(v)
+		return n != nil && n.Type == dom.ElementNode && n.Namespace == ""
+	case "EventTarget":
+		if js.IsWindow(v) || e.nodeOf(v) != nil {
+			return true
+		}
+	}
+	proto := e.vm.Global().Get(name).Object()
+	if proto != nil {
+		proto = proto.Get("prototype").Object()
+	}
+	for p := o.Proto(); p != nil; p = p.Proto() {
+		if p == proto || p == e.protos[name] {
+			return true
+		}
+		for _, x := range e.agent.envs {
+			if p == x.protos[name] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// wholeFields are the number fields that are whole numbers: how many
+// bits, less than 0 for signed ones.
+var wholeFields = map[string]int{"detail": -32, "movementX": -32, "movementY": -32, "button": -16, "buttons": 16, "location": 32, "charCode": -32, "keyCode": -32,
+	"deltaMode": 32, "pointerId": -32, "tiltX": -32, "tiltY": -32, "twist": -32}
+
+// inBits is f as WebIDL's whole numbers of those bits have it.
+func inBits(f float64, bits int) float64 {
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0
+	}
+	n := int64(math.Mod(math.Trunc(f), 1<<32))
+	switch bits {
+	case -32:
+		return float64(int32(n))
+	case -16:
+		return float64(int16(n))
+	case 16:
+		return float64(uint16(n))
+	}
+	return float64(uint32(n))
+}
+
 // finite are the number fields that take no infinity (nor NaN).
 var finite = map[string]bool{"elapsedTime": true, "clientX": true, "clientY": true, "screenX": true, "screenY": true,
 	"deltaX": true, "deltaY": true, "deltaZ": true, "pressure": true, "tangentialPressure": true, "width": true, "height": true}
+
+// singles are the number fields that are float32s.
+var singles = map[string]bool{"pressure": true, "tangentialPressure": true}
 
 // coerce is a dictionary member as its field's type (WebIDL's
 // conversions: a boolean of 1 is true).
@@ -184,10 +286,16 @@ func coerce(fl evField, v js.Value) any {
 	if v.IsUndefined() {
 		return fl.def
 	}
+	if fl.of == "InputEvent" && fl.name == "data" && !v.IsNull() {
+		return v.String()
+	}
 	switch fl.def.(type) {
 	case bool:
 		return v.Truthy()
 	case float64:
+		if bits := wholeFields[fl.name]; bits != 0 {
+			return inBits(v.ToNumber(), bits)
+		}
 		return v.ToNumber()
 	case string:
 		return v.String()

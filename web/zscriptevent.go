@@ -200,6 +200,10 @@ func (e *scriptEnv) fire(target any, ev *jsEvent) bool {
 		e.smilHeard(n, ev.typ)
 	}
 	obj := e.eventObj(ev)
+	var relOut *dom.Node // relatedTarget as it's seen from outside, before listeners move it
+	if rel := e.relatedNode(ev); rel != nil {
+		relOut = retarget(rel, nil)
+	}
 	// (what was in a shadow tree when it set out, wherever listeners put it)
 	var shaded map[any]bool
 	for _, p := range path {
@@ -251,7 +255,7 @@ func (e *scriptEnv) fire(target any, ev *jsEvent) bool {
 	}
 	if rel := e.relatedNode(ev); rel != nil {
 		// (as the target's: nothing in a shadow tree is let out)
-		if ev.init["relatedTarget"] = any(retarget(rel, nil)); hidden {
+		if ev.init["relatedTarget"] = any(relOut); hidden {
 			ev.init["relatedTarget"] = nil
 		}
 	} else if hidden && ev.init["relatedTarget"] != nil {
@@ -406,7 +410,7 @@ func (e *scriptEnv) invoke(t any, ev *jsEvent, obj *js.Object, capture bool) {
 	call := func(fn js.Value, args ...js.Value) js.Value {
 		// (in its own window: that one's window.event, and errors)
 		x := e.ownerOf(fn)
-		if n, ok := t.(*dom.Node); ok && n.Type == dom.ElementNode && e.windowGone(n) {
+		if n, ok := t.(*dom.Node); ok && n.Type == dom.ElementNode && e.windowGone(n) || e.closed {
 			return js.Undefined
 		}
 		x.calls++
@@ -1005,8 +1009,12 @@ func (e *scriptEnv) setupEvents(target *js.Object) {
 				if list != nil {
 					x.init = map[string]any{targetsKey: list}
 				}
-				for k, fl := range kindFields(kind) {
-					if v := init.Get(k); fl.init && !v.IsUndefined() {
+				for _, fl := range dictFields(kind) {
+					k := fl.name
+					if v := init.Get(k); !v.IsUndefined() {
+						if t := typedFields[k]; t != "" && !v.IsNull() && !e.takes(t, v) {
+							panic(vm.TypeError("Failed to construct '" + kind + "': Failed to read the '" + k + "' property from '" + fl.of + "Init': Failed to convert value to '" + t + "'."))
+						}
 						if x.init == nil {
 							x.init = map[string]any{}
 						}
@@ -1015,18 +1023,28 @@ func (e *scriptEnv) setupEvents(target *js.Object) {
 								continue
 							}
 							if e.fileHooks != nil && !e.fileHook("isTransfer", v).Truthy() {
-								panic(vm.TypeError("Failed to construct '" + kind + "': Failed to read the '" + k + "' property from '" + kind + "Init': Failed to convert value to 'DataTransfer'."))
+								panic(vm.TypeError("Failed to construct '" + kind + "': Failed to read the '" + k + "' property from '" + fl.of + "Init': Failed to convert value to 'DataTransfer'."))
 							}
 						}
 						if k == "source" && sourced[kind] {
 							n := e.nodeOf(v)
 							if n == nil && !v.IsNull() || n != nil && n.Type != dom.ElementNode {
-								panic(vm.TypeError("Failed to construct '" + kind + "': Failed to read the 'source' property from '" + kind + "Init': Failed to convert value to 'Element'."))
+								panic(vm.TypeError("Failed to construct '" + kind + "': Failed to read the 'source' property from '" + fl.of + "Init': Failed to convert value to 'Element'."))
 							}
 						}
 						x.init[k] = coerce(fl, v)
+						if f, ok := x.init[k].(float64); ok && fl.of == "MouseEvent" && kind != "PointerEvent" {
+							switch k { // (whole pixels, but for pointers)
+							case "screenX", "screenY", "clientX", "clientY":
+								x.init[k] = math.Floor(f)
+							case "button":
+								x.init[k] = max(f, 0)
+							}
+						}
 						if f, ok := x.init[k].(float64); ok && finite[k] && (math.IsNaN(f) || math.IsInf(f, 0)) {
-							panic(vm.TypeError("Failed to construct '" + kind + "': Failed to read the '" + k + "' property from '" + kind + "Init': The provided double value is non-finite."))
+							panic(vm.TypeError("Failed to construct '" + kind + "': Failed to read the '" + k + "' property from '" + fl.of + "Init': The provided " + map[bool]string{true: "float", false: "double"}[singles[k]] + " value is non-finite."))
+						} else if ok && singles[k] {
+							x.init[k] = float64(float32(f))
 						}
 					}
 				}

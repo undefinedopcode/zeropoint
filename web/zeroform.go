@@ -265,7 +265,8 @@ func (z *Zero) valueMoved(n *dom.Node) {
 // pick picks a radio button, unpicking the others of its group.
 func (fm *zform) pick(f *zfield) {
 	for _, o := range fm.fields {
-		if o.kind == fieldRadio && o.form == f.form && o.name == f.name && (f.name != "" || o == f) {
+		if o.kind == fieldRadio && o.form == f.form && o.name == f.name && (f.name != "" || o == f) &&
+			(o == f || o.n.RootOf() == f.n.RootOf()) { // (a shadow tree's are its own)
 			fm.value(o).checked = o == f
 		}
 	}

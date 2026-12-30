@@ -1235,7 +1235,7 @@ func (n *Node) InsertBefore(c, ref *Node) {
 		from.Left(c, n.doc)
 	}
 	if d := n.doc; d != nil {
-		if d.HideNonces {
+		if d.HideNonces && !d.Moving {
 			d.HideNoncesIn(c)
 		}
 		if d.Inserted != nil {
