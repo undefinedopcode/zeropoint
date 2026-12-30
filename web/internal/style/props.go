@@ -1742,12 +1742,13 @@ func (c *computer) fontSize(v []css.Token) bool {
 		if p.kw > 0 {
 			f.kw = p.kw * n
 			f.Size = f.kw * medium(f.Families) * float32(c.u.z(1))
+			// (what's relative to the user's own size doesn't get smaller
+			// than this, but for none at all)
+			if least := 6 * float32(c.u.z(1)); f.Size > 0 && f.Size < least {
+				f.kw, f.Size = 0, least
+			}
 		} else {
 			f.kw, f.Size = 0, p.Size*n
-		}
-		// (relative sizes don't get smaller than this, but for none at all)
-		if least := 6 * float32(c.u.z(1)); f.Size > 0 && f.Size < least {
-			f.kw, f.Size = 0, least
 		}
 		return true
 	}

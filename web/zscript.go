@@ -91,6 +91,10 @@ type scriptEnv struct {
 	isTrustedGet           js.Value               // every event's own isTrusted
 	storageNames           map[string]bool        // Storage's members, which items don't hide
 	ttDefault              js.Value               // the default Trusted Types policy (setupTrusted)
+	ttOptions              js.Value               // its createParserOptions, if it has one
+	ttPolicies             js.Value               // gives a policy's name and functions, for script of ours
+	ttNative               js.Value               // asks ttOptions about a sink that takes no options
+	ttConf                 string                 // what it said to refuse in the markup about to be parsed
 	ttPass                 *string                // markup execCommand has had checked
 	trustedText            map[*dom.Node]string   // what <script>s were given through sinks, where that's asked for
 	attrs                  map[attrKey]*js.Object // Attr objects, one per element's attribute

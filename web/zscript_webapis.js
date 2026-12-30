@@ -203,6 +203,8 @@
     var v = f.apply(undefined, a);
     return new C(making, v === null || v === undefined ? "" : String(v));
   }
+  // (zscript_sanitizer.js makes createParserOptions, of a policy's own)
+  engine.shareParserOptions(function (p) { return st(p, TrustedTypePolicy); });
   var SVGNS = "http://www.w3.org/2000/svg", HTMLNS = "http://www.w3.org/1999/xhtml";
   class TrustedTypePolicyFactory {
     constructor(k) { if (k !== making) throw new TypeError("Failed to construct 'TrustedTypePolicyFactory': Illegal constructor"); priv.set(this, { html: new THTML(making, ""), script: new TScript(making, ""), fallback: null, names: new Set() }); }
@@ -213,7 +215,7 @@
       var s = st(this, TrustedTypePolicyFactory), o = {};
       need(1, arguments.length, "execute 'createPolicy' on 'TrustedTypePolicyFactory'");
       name = String(name);
-      ["createHTML", "createScript", "createScriptURL"].forEach(function (k) {
+      ["createHTML", "createParserOptions", "createScript", "createScriptURL"].forEach(function (k) {
         var f = options && options[k];
         if (f === undefined || f === null) return;
         if (typeof f !== "function") throw new TypeError("Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Failed to read the '" + k + "' property from 'TrustedTypePolicyOptions': The provided value is not a function.");
@@ -223,6 +225,7 @@
       if (!engine.trustPolicy(name, made) || made && name === "default") throw new TypeError("Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': " + (made ? "Policy with name \"" + name + "\" already exists." : "Policy \"" + name + "\" disallowed."));
       s.names.add(name);
       var p = new TrustedTypePolicy(making, name, o);
+      if (o.createParserOptions && name === "default") engine.trustParserOptions(o.createParserOptions);
       if (name === "default") {
         s.fallback = p;
         engine.trustDefault(function (kind, v, sink) {

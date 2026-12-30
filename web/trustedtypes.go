@@ -68,6 +68,12 @@ func (e *scriptEnv) trust(kind string, v js.Value, sink, what string) string {
 // trustIn is trust by what o's document asks for (a node's own); what it
 // throws is e's.
 func (e *scriptEnv) trustIn(o *scriptEnv, kind string, v js.Value, sink, what string) string {
+	if kind == trustedHTML && e.vetted(o, sink, what) {
+		if t, ok := trustedOf(v); ok && t.kind == kind {
+			return t.s
+		}
+		return v.String()
+	}
 	if t, ok := trustedOf(v); ok && t.kind == kind {
 		return t.s
 	}
@@ -76,6 +82,59 @@ func (e *scriptEnv) trustIn(o *scriptEnv, kind string, v js.Value, sink, what st
 		return s
 	}
 	return e.trustString(o, kind, s, sink, what)
+}
+
+// htmlSinks are those whose parsing the default policy's
+// createParserOptions has a say in, but for the ones that take options.
+var htmlSinks = map[string]bool{"Element innerHTML": true, "Element outerHTML": true, "Element insertAdjacentHTML": true,
+	"ShadowRoot innerHTML": true, "Range createContextualFragment": true}
+
+// vetted has o's default policy say how what's given to sink is parsed, if
+// it does that: the markup itself is let by then, and what's to be refused
+// in it is kept for markup.
+func (e *scriptEnv) vetted(o *scriptEnv, sink, what string) bool {
+	e.ttConf = ""
+	if _, ok := assertFunction(o.ttOptions); !ok || !htmlSinks[sink] || !o.wantsTrusted() {
+		return false
+	}
+	f, ok := assertFunction(e.ttNative)
+	if !ok {
+		return false
+	}
+	v, err := f(js.Undefined, o.ttOptions, js.Str(sink), js.Str("Failed to "+what+": "))
+	if err != nil {
+		panic(err)
+	}
+	e.ttConf = v.String()
+	return true
+}
+
+// optionOps gives host what a script of ours asks of a page's policy on
+// parser options.
+func (e *scriptEnv) optionOps(host *js.Object) {
+	host.SetOperation("parserPolicies", 0, func(c js.Call) js.Value { return e.ttPolicies })
+	host.SetOperation("nativeOptions", 1, func(c js.Call) js.Value {
+		e.ttNative = c.Arg(0)
+		return js.Undefined
+	})
+	// trustWanted(node): whether its document asks for trusted types, and
+	// the default policy's createParserOptions: undefined, null (it has
+	// none) or that.
+	host.SetOperation("trustWanted", 1, func(c js.Call) js.Value {
+		o := e.envOf(e.nodeOf(c.Arg(0)))
+		if len(o.csp) == 0 || !o.wantsTrusted() {
+			return js.Undefined
+		}
+		if _, ok := assertFunction(o.ttOptions); !ok {
+			return js.Null
+		}
+		return o.ttOptions
+	})
+	// optionsMismatch(node, sink): options no policy has seen, at sink:
+	// it says whether that's let by.
+	host.SetOperation("optionsMismatch", 2, func(c js.Call) js.Value {
+		return js.Bool(e.envOf(e.nodeOf(c.Arg(0))).sinkMismatch(c.Arg(1).String(), ""))
+	})
 }
 
 // trustString is trustIn of a string.
@@ -312,6 +371,16 @@ func (e *scriptEnv) setupTrusted(host *js.Object) {
 		e.ttDefault = c.Arg(0)
 		return js.Undefined
 	})
+	// trustParserOptions(f): f is the default policy's createParserOptions;
+	// shareParserOptions(f): f(policy) is what one's made of.
+	host.SetOperation("trustParserOptions", 1, func(c js.Call) js.Value {
+		e.ttOptions = c.Arg(0)
+		return js.Undefined
+	})
+	host.SetOperation("shareParserOptions", 1, func(c js.Call) js.Value {
+		e.ttPolicies = c.Arg(0)
+		return js.Undefined
+	})
 	host.SetOperation("isHandlerAttr", 1, func(c js.Call) js.Value { return js.Bool(handlerAttrs[c.Arg(0).String()]) })
 	host.SetOperation("trustPolicy", 2, func(c js.Call) js.Value {
 		return e.vm.ToValue(e.policyNamed(c.Arg(0).String(), c.Arg(1).Truthy()))
@@ -352,6 +421,9 @@ func (e *scriptEnv) trustOp(host *js.Object) {
 	// script is given.
 	host.SetOperation("trustedText", 4, func(c js.Call) js.Value {
 		kind, v := c.Arg(0).String(), c.Arg(1)
+		if e.vetted(e, c.Arg(2).String(), c.Arg(3).String()) {
+			return js.Str(v.String())
+		}
 		if t, ok := trustedOf(v); ok && t.kind == kind {
 			return js.Str(t.s)
 		}

@@ -2338,6 +2338,10 @@ func (e *scriptEnv) markup(n, ctx *dom.Node, s string) *dom.Node {
 		root = n
 	}
 	f := e.docOf(n).ParseFragment(ctx, s, root)
+	if c := e.ttConf; c != "" {
+		e.ttConf = ""
+		e.sanitize(f, parseSanitizeConfig(c))
+	}
 	if o := e.envOf(n); o.docOf(n) == o.d.dom && !n.Is(atom.Template) && !o.inTemplate(n) {
 		o.imgStart(f)
 	}

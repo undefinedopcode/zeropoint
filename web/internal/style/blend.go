@@ -476,7 +476,13 @@ func blendText(p string, a, b []css.Token, t float64, whole bool) ([]css.Token, 
 		}
 		return v, ok
 	}
-	return blendLists(x, y, t, whole, false)
+	v, ok := blendLists(x, y, t, whole, false)
+	if p == "font-stretch" && ok {
+		for i := range v {
+			v[i].Num = max(0, v[i].Num)
+		}
+	}
+	return v, ok
 }
 
 // repeats are those whose shorter lists start over.

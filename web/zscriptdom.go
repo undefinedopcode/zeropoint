@@ -2038,6 +2038,9 @@ func (cs *computedStyle) value(prop string) string {
 	// Lengths from the layout read back unzoomed, as the style's do.
 	zpx := func(f float32) string { return px32(f / c.EffectiveZoom()) }
 	if cs.typed {
+		if v, ok := cs.anchoredValue(c.Style, prop); ok {
+			return v
+		}
 		if v, ok := style.TypedValue(c.Style, prop); ok {
 			return v
 		}

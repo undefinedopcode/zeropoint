@@ -338,7 +338,8 @@
   }
   var safeDefault;
   // options is [the configuration told, run scripts] of a method's.
-  function options(v, safe, what) {
+  // (check, if any, is called before the configuration's looked at)
+  function options(v, safe, what, check) {
     var type = safe ? "SetHTMLOptions" : "SetHTMLUnsafeOptions";
     if (v !== undefined && !isObj(v) && v !== null) throw new TypeError(what + "The provided value is not of type '" + type + "'.");
     var run = false, s;
@@ -346,6 +347,7 @@
       if (!safe) run = !!v.runScripts;
       s = v.sanitizer;
     }
+    if (check) check();
     if (s === undefined) {
       if (!safe) return ["", run];
       if (!safeDefault) { var d = defaults(); removeUnsafe(d); safeDefault = told(d); }
@@ -355,25 +357,141 @@
     if (safe) removeUnsafe(c);
     return [told(c), run];
   }
+  // ------------------------------------------- trusted parser options --
+  // unsafeOptions reads a SetHTMLUnsafeOptions: {run, conf (canonical, if
+  // it has any), asks (whether it asks for more than nothing refused)}.
+  function unsafeOptions(v, what) {
+    if (v !== undefined && !isObj(v) && v !== null) throw new TypeError(what + "The provided value is not of type 'SetHTMLUnsafeOptions'.");
+    var o = { run: false, conf: null, asks: false };
+    if (!isObj(v)) return o;
+    o.run = !!v.runScripts;
+    var s = v.sanitizer;
+    if (s !== undefined) {
+      o.conf = spec(s, true, what + (isObj(s) ? "" : "Failed to read the 'sanitizer' property from 'SetHTMLUnsafeOptions': "));
+      o.asks = !isObj(s) || confs.has(s) || configured.some(function (k) { return s[k] !== undefined; });
+    }
+    return o;
+  }
+  var configured = ["attributes", "comments", "dataAttributes", "elements", "javascriptURLs", "processingInstructions", "removeAttributes", "removeElements", "removeProcessingInstructions", "replaceWithChildrenElements"];
+  // shownTo is o as a page's function gets it.
+  function shownTo(o) {
+    var r = { runScripts: o.run };
+    if (o.conf) { r.sanitizer = Object.create(SP); confs.set(r.sanitizer, copy(o.conf)); }
+    return r;
+  }
+  var vetted = new WeakMap(), THPO = "TrustedHTMLParserOptions";
+  function TrustedHTMLParserOptions() { throw new TypeError("Failed to construct '" + THPO + "': Illegal constructor"); }
+  var policies = host.parserPolicies && host.parserPolicies(), Policy = g.TrustedTypePolicy;
+  if (policies && Policy) {
+    Object.defineProperty(TrustedHTMLParserOptions.prototype, Symbol.toStringTag, { value: THPO, configurable: true });
+    Object.defineProperty(TrustedHTMLParserOptions, "prototype", { writable: false });
+    Object.defineProperty(g, THPO, { value: TrustedHTMLParserOptions, writable: true, configurable: true });
+    method(Policy.prototype, "createParserOptions", 0, function (opts) {
+      var p = policies(this), f = p.o.createParserOptions, what = "Failed to execute 'createParserOptions' on 'TrustedTypePolicy': ";
+      if (!f) throw new TypeError(what + "Policy " + p.name + "'s TrustedTypePolicyOptions did not specify a 'createParserOptions' member.");
+      var a = Array.from(arguments);
+      a[0] = shownTo(unsafeOptions(opts, what));
+      var r = unsafeOptions(f.apply(undefined, a), what), t = Object.create(TrustedHTMLParserOptions.prototype);
+      vetted.set(t, r);
+      return t;
+    });
+    host.nativeOptions(function (f, sink, what) {
+      var r = f.call(undefined, shownTo({ run: false }), THPO, sink);
+      if (r === undefined || r === null) {
+        if (!host.optionsMismatch(g.document, sink)) throw new TypeError(what + failed);
+        return "";
+      }
+      var o = unsafeOptions(r, what);
+      return o.conf ? told(o.conf) : "";
+    });
+  }
+  var failed = "The " + THPO + " parser options transform failed and the 'default' policy failed to execute.";
+  // compliant is [the configuration told, run scripts, the markup] of an
+  // unsafe method's options and markup (html: [it], or none for a stream),
+  // by what the document asks for. noRun: its scripts can't.
+  function compliant(at, v, what, sink, html, noRun, check) {
+    var t = isObj(v) && vetted.get(v), f = t ? undefined : host.trustWanted(at), o, markup = html && html[0];
+    function out() { return [o.conf ? told(o.conf) : "", o.run, markup]; }
+    if (t) {
+      o = t;
+      if (html) markup = str(markup);
+      return out();
+    }
+    if (f === undefined) {
+      if (check) options(undefined, true, what, check);
+      o = unsafeOptions(v, what);
+      if (html) markup = str(markup);
+      return out();
+    }
+    o = unsafeOptions(v, what);
+    if (noRun) o.run = false;
+    if (f) {
+      var r = f.call(undefined, shownTo(o), THPO, sink);
+      if (r !== undefined && r !== null) {
+        o = unsafeOptions(r, what);
+        if (html) markup = str(markup);
+        return out();
+      }
+      if (!host.optionsMismatch(at, sink)) throw new TypeError(what + failed);
+    } else if (!html || o.run || o.asks) {
+      if (!host.optionsMismatch(at, sink)) throw new TypeError(what + "This document requires '" + THPO + "' assignment.");
+      if (html) markup = str(markup);
+      return out();
+    }
+    if (html) markup = host.trustedText("TrustedHTML", markup, sink, what.slice(10, -2));
+    return out();
+  }
+  // sinkOf is what a policy knows a method by.
+  function sinkOf(C, where, full) { return (/^(before|after|replace)$/.test(where) ? "Node" : C.name) + " " + full; }
   function into(C, name, where) {
     if (!C) return;
     [true, false].forEach(function (safe) {
-      var full = name + (safe ? "" : "Unsafe"), what = "Failed to execute '" + full + "' on '" + C.name + "': ";
+      var full = name + (safe ? "" : "Unsafe"), what = "Failed to execute '" + full + "' on '" + C.name + "': ", sink = sinkOf(C, where, full);
       method(C.prototype, full, 1, function (html, opts) {
         if (!(this instanceof C) || !host.isNode(this)) throw new TypeError("Illegal invocation");
         need(arguments.length, what);
-        var h = safe ? str(html) : host.trustedText("TrustedHTML", html, C.name + " " + full, "execute '" + full + "' on '" + C.name + "'"), o = options(opts, safe, what);
-        host.htmlInto(this, where, h, o[0], o[1], safe);
+        var o = safe ? options(opts, true, what).concat(str(html)) : compliant(this, opts, what, sink, [html]);
+        host.htmlInto(this, where, o[2], o[0], o[1], safe);
       });
     });
   }
   [["setHTML", "set"], ["appendHTML", "append"], ["prependHTML", "prepend"]].forEach(function (m) { into(g.Element, m[0], m[1]); into(g.ShadowRoot, m[0], m[1]); });
   [["afterHTML", "after"], ["beforeHTML", "before"], ["replaceWithHTML", "replace"]].forEach(function (m) { into(g.Element, m[0], m[1]); into(g.CharacterData, m[0], m[1]); });
+  // The streams: what's written to one is parsed as it comes.
+  var WritableStream = g.WritableStream, DOMException = g.DOMException, Promise = g.Promise;
+  function streams(C, name, where) {
+    if (!C || !WritableStream || !host.htmlStream) return;
+    [true, false].forEach(function (safe) {
+      var full = name + (safe ? "" : "Unsafe"), what = "Failed to execute '" + full + "' on '" + C.name + "': ", sink = sinkOf(C, where, full);
+      method(C.prototype, full, 0, function (opts) {
+        if (!(this instanceof C) || !host.isNode(this)) throw new TypeError("Illegal invocation");
+        var self = this, check = function () {
+          var bad = host.streamCheck(self, where).split("\t");
+          if (bad[0]) throw new DOMException(what + bad[1], bad[0]);
+        };
+        var o = safe ? options(opts, true, what, check) : compliant(this, opts, what, sink, null, false, check);
+        check();
+        var h = host.htmlStream(this, where, o[0], o[1]);
+        return new WritableStream({
+          write: function (x) {
+            if (typeof x === "symbol") throw new TypeError("Cannot stream symbols into HTML");
+            if (!h.write(String(x))) throw new DOMException("Failed to execute 'write' on 'WritableStreamDefaultWriter': The ref_node is no longer a child of the target.", "HierarchyRequestError");
+          },
+          close: function () { return new Promise(function (done) { h.close(done); }); },
+          abort: function () { h.abort(); },
+        });
+      });
+    });
+  }
+  [["streamHTML", "set"], ["streamAppendHTML", "append"], ["streamPrependHTML", "prepend"]].forEach(function (m) { streams(g.Element, m[0], m[1]); streams(g.ShadowRoot, m[0], m[1]); });
+  [["streamAfterHTML", "after"], ["streamBeforeHTML", "before"], ["streamReplaceWithHTML", "replace"]].forEach(function (m) { streams(g.Element, m[0], m[1]); streams(g.CharacterData, m[0], m[1]); });
   [true, false].forEach(function (safe) {
     var name = safe ? "parseHTML" : "parseHTMLUnsafe", what = "Failed to execute '" + name + "' on 'Document': ";
     method(g.Document, name, 1, function (html, opts) {
       need(arguments.length, what);
-      var h = safe ? str(html) : host.trustedText("TrustedHTML", html, "Document parseHTMLUnsafe", "execute 'parseHTMLUnsafe' on 'Document'"), o = options(opts, safe, what), d = new DOMParser().parseFromString(h, "text/html");
+      var o = safe ? options(opts, true, what).concat(str(html)) : compliant(g.document, opts, what, "Document parseHTMLUnsafe", [html], true);
+      host.trustPass(o[2]);
+      try { var d = new DOMParser().parseFromString(o[2], "text/html"); } finally { host.trustPass(); }
       if (!safe || o[0]) host.sanitizeDoc(d, o[0]);
       return d;
     });

@@ -79,6 +79,8 @@ func (e *scriptEnv) setupEditing() {
 		}
 		return js.Undefined
 	})
+	e.streamOps(host)
+	e.optionOps(host)
 	host.SetOperation("sanitizeDoc", 2, func(c js.Call) js.Value {
 		e.sanitizeDoc(e.nodeOf(c.Arg(0)), c.Arg(1).String())
 		return js.Undefined

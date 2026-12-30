@@ -20,6 +20,9 @@ type Parser struct {
 	p    *parser
 	o    Options
 	held string // the beginning of a token the last piece ended in
+	// only is what a fragment is if it's all text ("rcdata": with character
+	// references; "raw").
+	only string
 }
 
 // NewParser is a parser at the beginning of a document.
@@ -55,6 +58,10 @@ func (x *Parser) Write(s string, written, last bool) (rest string, err error) {
 	}()
 	p := x.p
 	p.stopped = false
+	if x.only != "" {
+		x.text(s, last)
+		return "", nil
+	}
 	text := x.held + s
 	x.held = ""
 	begin := func() *chunk {
@@ -156,12 +163,7 @@ func sure(text string, refs bool) int {
 			return len(text) - len(t)
 		}
 	}
-	if i := strings.LastIndexByte(text, '&'); i >= 0 && len(text)-i < 40 && strings.IndexFunc(text[i+1:], func(r rune) bool {
-		return !(r == '#' || '0' <= r && r <= '9' || 'a' <= r && r <= 'z' || 'A' <= r && r <= 'Z')
-	}) < 0 {
-		return i
-	}
-	return len(text)
+	return sureRefs(text)
 }
 
 // State is where a parser is in a document: what it makes of what follows

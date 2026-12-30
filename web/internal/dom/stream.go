@@ -200,6 +200,12 @@ type Builder struct {
 	// selects are those options (or anything, if it may be shown elsewhere
 	// too) went in, whose <selectedcontent>s are to be updated.
 	selects []*Node
+	// frag is what a fragment's being parsed into, instead of all of a
+	// document.
+	frag *FragmentStream
+	// loose: what's being put is straight in the fragment, or in an
+	// element its sanitizer unwrapped: a <template> there is one.
+	loose bool
 }
 
 // Elements gives f each element p makes, in order, not in the document
@@ -268,6 +274,7 @@ func (b *Builder) Add(p *Parsed) {
 	}
 	for i := 0; i < len(p.steps); i++ {
 		s := &p.steps[i]
+		b.loose = b.frag != nil && b.frag.open[s.parent]
 		switch s.kind {
 		case htmlstream.Append:
 			if i+1 < len(p.steps) && b.Live && wholeText(s.n) {
@@ -286,6 +293,9 @@ func (b *Builder) Add(p *Parsed) {
 				b.put(b.in(s.parent), nil, s.n)
 			}
 		case htmlstream.Move:
+			if b.frag != nil && b.frag.open[s.n] {
+				continue // (it's unwrapped: what was in it is where it was)
+			}
 			from := b.in(s.n)
 			if s.parent.doc == nil {
 				s.parent.doc = from.doc
@@ -304,7 +314,7 @@ func (b *Builder) Add(p *Parsed) {
 			}
 		case htmlstream.Attrs:
 			for _, a := range s.attrs {
-				if s.n.HasAttr(a.Name) {
+				if s.n.HasAttr(a.Name) || b.frag != nil {
 					continue
 				}
 				if b.Live {
@@ -341,6 +351,9 @@ func (b *Builder) in(n *Node) *Node {
 	c := n.inside()
 	if c != n && b.fresh[n] {
 		b.fresh[c] = true
+	}
+	if c != n && b.frag != nil && b.frag.gone[n] {
+		b.frag.gone[c] = true
 	}
 	return c
 }
@@ -421,7 +434,16 @@ func (n *Node) linkBefore(parent, ref *Node) {
 
 // put puts n in parent, before ref, or at its end.
 func (b *Builder) put(parent, ref, n *Node) {
+	if b.frag != nil {
+		var ok bool
+		if ref, ok = b.frag.goes(parent, ref, n); !ok {
+			return
+		}
+	}
 	b.put1(parent, ref, n)
+	if b.frag != nil && b.frag.o.Made != nil && n.Type == ElementNode {
+		b.frag.o.Made(n)
+	}
 	b.d.selectMade(n)
 	b.d.animationMade(n)
 	var sel *Node
@@ -576,7 +598,7 @@ func (b *Builder) registry(parent, n *Node) {
 // shadow makes n's parent a shadow root if n's a <template> that says so:
 // what's in it goes there then, and it nowhere.
 func (b *Builder) shadow(parent, n *Node) bool {
-	if n.Tag != "template" || n.Namespace != "" || !ShadowHostOK(parent) || parent.shadow != nil {
+	if n.Tag != "template" || n.Namespace != "" || b.loose || !ShadowHostOK(parent) || parent.shadow != nil {
 		return false
 	}
 	mode := LowerASCII(n.Attr("shadowrootmode"))

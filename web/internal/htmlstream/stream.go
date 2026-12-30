@@ -191,7 +191,7 @@ func (w *waits) Read(b []byte) (int, error) {
 }
 
 func (p *parser) tell() {
-	if t := p.top(); t.Namespace == "" {
+	if t := p.top(); t.Namespace == "" && !p.fragment {
 		switch t.DataAtom {
 		case atom.Script, atom.Style, atom.Title, atom.Textarea:
 			return
