@@ -56,6 +56,16 @@ const (
 	roleLevelBar    = 103
 	roleSwitch      = 130
 
+	roleTableCell         = 56
+	roleTableColumnHeader = 57
+	roleTableRowHeader    = 58
+	roleParagraph         = 73
+	roleCaption           = 81
+	roleForm              = 87
+	roleBlockQuote        = 105
+	roleArticle           = 109
+	roleLandmark          = 110
+
 	stateActive         = 1
 	stateChecked        = 4
 	stateCollapsed      = 5
@@ -173,6 +183,27 @@ func atspiRole(n *platform.A11yNode) uint32 {
 		return roleLevelBar
 	case platform.A11yStatus:
 		return roleStatusBar
+	case platform.A11yLandmark:
+		if n.Kind == "form" {
+			return roleForm
+		}
+		return roleLandmark
+	case platform.A11yParagraph:
+		return roleParagraph
+	case platform.A11yQuote:
+		return roleBlockQuote
+	case platform.A11yCaption:
+		return roleCaption
+	case platform.A11yArticle:
+		return roleArticle
+	case platform.A11yItems:
+		return roleList
+	case platform.A11yCell:
+		return roleTableCell
+	case platform.A11yColumnHeader:
+		return roleTableColumnHeader
+	case platform.A11yRowHeader:
+		return roleTableRowHeader
 	}
 	return roleFiller
 }
@@ -187,7 +218,9 @@ var roleNames = map[uint32]string{
 	roleStatusBar: "status bar", roleTable: "table", roleTerminal: "terminal", roleToolBar: "tool bar",
 	roleTree: "tree", roleApplication: "application", roleEntry: "entry", roleHeading: "heading", roleLink: "link",
 	roleTableRow: "table row", roleTreeItem: "tree item", roleDocumentWeb: "document web", roleListBox: "list box",
-	roleGrouping: "grouping", roleLevelBar: "level bar", roleSwitch: "switch",
+	roleGrouping: "grouping", roleLevelBar: "level bar", roleSwitch: "switch", roleTableCell: "table cell",
+	roleTableColumnHeader: "table column header", roleTableRowHeader: "table row header", roleParagraph: "paragraph",
+	roleCaption: "caption", roleForm: "form", roleBlockQuote: "block quote", roleArticle: "article", roleLandmark: "landmark",
 }
 
 func (t target) role() uint32 {
@@ -468,6 +501,9 @@ func (o accessible) GetAttributes(m dbus.Message) (map[string]string, *dbus.Erro
 	if n := t.node(); n != nil {
 		if n.Level > 0 {
 			a["level"] = itoa(n.Level)
+		}
+		if n.Kind != "" {
+			a["xml-roles"] = n.Kind
 		}
 		if n.Role == platform.A11yStatus {
 			a["container-live"], a["live"] = "polite", "polite"

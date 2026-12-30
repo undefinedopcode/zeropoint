@@ -77,7 +77,7 @@ func (w *Window) SetA11y(nodes []platform.A11yNode, focus uint32) {
 			id: C.uint32_t(a.ID), parent: C.int32_t(a.Parent), role: C.int32_t(a.Role),
 			state: C.uint32_t(a.State), actions: C.uint32_t(a.Actions),
 			x: C.float(a.X), y: C.float(a.Y), w: C.float(a.W), h: C.float(a.H),
-			label: cstr(a.Label), desc: cstr(a.Desc), value: cstr(a.Value),
+			label: cstr(a.Label), desc: cstr(a.Desc), value: cstr(a.Value), kind: cstr(a.Kind),
 			num: C.double(a.Num), min: C.double(a.Min), max: C.double(a.Max),
 			has_num: C.int32_t(cbool(a.HasNum)), sel_start: C.int32_t(a.SelStart), sel_len: C.int32_t(a.SelLen),
 			level: C.int32_t(a.Level),

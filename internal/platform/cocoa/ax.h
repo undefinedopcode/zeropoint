@@ -48,6 +48,15 @@ enum {
 	AX_SEPARATOR = 37,
 	AX_LEVEL = 38,
 	AX_STATUS = 39,
+	AX_LANDMARK = 40,
+	AX_PARAGRAPH = 41,
+	AX_QUOTE = 42,
+	AX_CAPTION = 43,
+	AX_ARTICLE = 44,
+	AX_ITEMS = 45,
+	AX_CELL = 46,
+	AX_COLUMN_HEADER = 47,
+	AX_ROW_HEADER = 48,
 };
 enum {
 	AX_S_FOCUSABLE = 1 << 0,
@@ -84,7 +93,7 @@ typedef struct {
 	int32_t parent, role;
 	uint32_t state, actions;
 	float x, y, w, h;
-	const char *label, *desc, *value;
+	const char *label, *desc, *value, *kind;
 	double num, min, max;
 	int32_t has_num, sel_start, sel_len, level;
 } cp_ax_node;

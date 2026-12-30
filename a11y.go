@@ -252,6 +252,7 @@ type a11yBuild struct {
 	focus uint32
 	path  []*node // the ancestors of the node being described
 	quiet int     // inside rows labelled by their text: it's left out
+	pages map[uint32]a11yInPage
 }
 
 func (w *Window) buildA11y() ([]platform.A11yNode, uint32) {
@@ -269,7 +270,7 @@ func (w *Window) buildA11y() ([]platform.A11yNode, uint32) {
 			b.walk(o.root, -1)
 		}
 	}
-	w.a11yByID = b.byID
+	w.a11yByID, w.a11yPages = b.byID, b.pages
 	return b.out, b.focus
 }
 
@@ -313,6 +314,11 @@ func (b *a11yBuild) walk(n *node, parent int) {
 	}
 	idx := parent
 	quiet := false
+	if n.el.web != nil && r == platform.A11yWebArea {
+		if b.page(n, parent) {
+			return
+		}
+	}
 	if r != platform.A11yNone {
 		idx = len(b.out)
 		an := b.describe(n, r, parent)
@@ -801,6 +807,10 @@ func (w *Window) a11yAction(e platform.A11yActionEvent) {
 	w.dirty = true
 	if e.Action == platform.A11yRefresh {
 		w.a11yLast = nil // send it all again
+		return
+	}
+	if at, ok := w.a11yPages[e.ID]; ok {
+		w.a11yPageAction(at, e)
 		return
 	}
 	n := w.a11yByID[e.ID]

@@ -135,6 +135,10 @@ type Window struct {
 	webSelSeen         [3]int
 	revealNext         []*node // to scroll into view after the next layout
 	closing            bool
+	// The elements of its web pages that assistive technology's been told
+	// of, and their IDs (a11yweb.go).
+	a11yPages map[uint32]a11yInPage
+	a11yWebID map[a11yInPage]uint32
 	// Accessibility (a11y.go): the last IDs given out, the elements by
 	// ID as last described, and the description last sent.
 	a11yNext    uint32

@@ -6228,11 +6228,11 @@
         } }["get " + name],
         set: { ["set " + name]: function (v) {
           var m = given.get(this) || {};
-          if (v === null || v === undefined) { delete m[attr]; this.removeAttribute(attr); return; }
+          if (v === null || v === undefined) { delete m[attr]; host.ariaElements(this, attr.slice(5), null); this.removeAttribute(attr); return; }
           var xs = many ? Array.from(v) : [v];
           if (!xs.every(function (x) { return x instanceof g.Element; })) throw new TypeError("Failed to set the '" + name + "' property on 'Element': Failed to convert value to 'Element'.");
           this.setAttribute(attr, "");
-          m[attr] = xs; given.set(this, m);
+          m[attr] = xs; given.set(this, m); host.ariaElements(this, attr.slice(5), xs);
         } }["set " + name] });
     }
     reflect("ariaActiveDescendantElement", "aria-activedescendant", false);
@@ -6248,7 +6248,7 @@
     }
     "role ariaAtomic ariaAutoComplete ariaBrailleLabel ariaBrailleRoleDescription ariaBusy ariaChecked ariaColCount ariaColIndex ariaColIndexText ariaColSpan ariaCurrent ariaDescription ariaDisabled ariaExpanded ariaHasPopup ariaHidden ariaInvalid ariaKeyShortcuts ariaLabel ariaLevel ariaLive ariaModal ariaMultiLine ariaMultiSelectable ariaOrientation ariaPlaceholder ariaPosInSet ariaPressed ariaReadOnly ariaRelevant ariaRequired ariaRoleDescription ariaRowCount ariaRowIndex ariaRowIndexText ariaRowSpan ariaSelected ariaSetSize ariaSort ariaValueMax ariaValueMin ariaValueNow ariaValueText".split(" ").forEach(function (name) {
       own(name, function (d) { var v = d.aria && d.aria[name]; return v === undefined ? null : v; },
-        function (d, v) { (d.aria = d.aria || {})[name] = v === null || v === undefined ? null : String(v); });
+        function (d, v) { (d.aria = d.aria || {})[name] = v === null || v === undefined ? null : String(v); host.ariaDefault(d.el, name === "role" ? name : name.slice(4).toLowerCase(), d.aria[name] || ""); });
     });
     function near(el, x) { return x.getRootNode({ composed: true }) === el.getRootNode({ composed: true }); }
     function el1(name, x) {
@@ -6267,6 +6267,7 @@
         return d.aria["=" + name] = Object.freeze(out);
       }, function (d, v) {
         (d.aria = d.aria || {})[name] = v === null || v === undefined ? null : Array.from(v).map(function (x) { return el1(name, x); });
+        host.ariaElements(d.el, "=" + k.toLowerCase(), d.aria[name]);
       });
     });
   })();

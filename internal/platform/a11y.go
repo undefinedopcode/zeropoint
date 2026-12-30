@@ -49,6 +49,16 @@ const (
 	A11ySeparator
 	A11yLevel
 	A11yStatus
+	// Those of web pages (Kind says more of some).
+	A11yLandmark // a part of the page to go to: Kind says which
+	A11yParagraph
+	A11yQuote
+	A11yCaption
+	A11yArticle
+	A11yItems // a list to read, not to pick from
+	A11yCell
+	A11yColumnHeader
+	A11yRowHeader
 	A11yRoles // the count
 )
 
@@ -92,6 +102,7 @@ type A11yNode struct {
 	ID     uint32 // stable while the element lives; never 0
 	Parent int
 	Role   A11yRole
+	Kind   string // its ARIA role, in a web page
 	State  uint32
 	// Actions are the A11yActions it takes, as bits.
 	Actions uint32

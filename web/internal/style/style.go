@@ -230,6 +230,7 @@ type Reset struct {
 	Content          []ContentItem
 	ContentNone      bool
 	ContentAlt       string // its alternative text, as it's said (after a slash)
+	AltItems         []ContentItem
 	CounterReset     []Counter
 	CounterIncrement []Counter
 	CounterSet       []Counter

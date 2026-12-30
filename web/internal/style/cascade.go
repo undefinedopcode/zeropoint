@@ -1484,6 +1484,15 @@ func attrContent(n *dom.Node, s *Style) bool {
 			s.Content[i] = ContentItem{Kind: "text", Text: n.Attr(it.Name)}
 		}
 	}
+	own := false
+	for i, it := range s.AltItems {
+		if it.Kind == "attr" {
+			if !own {
+				s.AltItems, own, any = append([]ContentItem(nil), s.AltItems...), true, true
+			}
+			s.AltItems[i] = ContentItem{Kind: "text", Text: n.Attr(it.Name)}
+		}
+	}
 	return any
 }
 

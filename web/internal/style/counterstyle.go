@@ -815,6 +815,19 @@ func (st *Styler) countersIn(c *computer, n *dom.Node, s, parent *Style) {
 			s.Content[i].Counter = st.counterStyle(in, it.Style)
 		}
 	}
+	own = false
+	for i, it := range s.AltItems {
+		if it.Kind == "counter" || it.Kind == "counters" {
+			if !own {
+				s.AltItems, own = slices.Clone(s.AltItems), true
+			}
+			in := shadowOf(n)
+			if c.contentIn != nil {
+				in = *c.contentIn
+			}
+			s.AltItems[i].Counter = st.counterStyle(in, it.Style)
+		}
+	}
 }
 
 // shadowOf is the shadow tree n's in, or nil.

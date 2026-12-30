@@ -157,6 +157,19 @@ func (z *Zero) startThread(turn *sync.Mutex) {
 	go z.threadLoop()
 }
 
+// wakeWindow has the window look at the page again.
+func (th *pageThread) wakeWindow() {
+	th.mu.Lock()
+	wake := th.uiWake
+	if th.hidden {
+		wake = nil
+	}
+	th.mu.Unlock()
+	if wake != nil {
+		wake()
+	}
+}
+
 // kick wakes the page's goroutine; dirty: something happened that may
 // change the picture.
 func (th *pageThread) kick(dirty bool) {
@@ -687,6 +700,7 @@ func (z *Zero) threadFrame(ts *text.System) bool {
 	if wake != nil {
 		wake()
 	}
+	z.ariaStale()
 	return true
 }
 

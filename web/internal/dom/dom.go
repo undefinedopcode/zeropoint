@@ -245,6 +245,8 @@ type Document struct {
 	EmbedOK func(n *Node) bool
 	// customStates are custom elements' custom state sets.
 	customStates map[*Node]map[string]bool
+	// aria is what scripts have said of elements (aria.go).
+	aria map[*Node]*ariaSaid
 	// Modal is the topmost modal dialog (nil: none): what isn't in it
 	// is inert (Inert).
 	Modal *Node

@@ -20,6 +20,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -36,6 +37,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -701,6 +703,19 @@ func (f reportFetcher) Fetch(ctx context.Context, r *web.Request) (*web.Response
 			status = 400
 		}
 		return &web.Response{URL: r.URL, Status: status, ContentType: "text/plain", Body: io.NopCloser(strings.NewReader(""))}, nil
+	case *driver && r.URL.Path == "/__zp/aria" && f.input != nil && f.input.zero() != nil:
+		q := r.URL.Query()
+		var role, name string
+		ok := false
+		i, err := strconv.Atoi(q.Get("i"))
+		if err != nil || !f.input.do(func(z *web.Zero) { role, name, ok = z.ElementAria(fmt.Sprintf("__zpAria[%d]", i)) }) || !ok {
+			return &web.Response{URL: r.URL, Status: 503, ContentType: "text/plain", Body: io.NopCloser(strings.NewReader(""))}, nil
+		}
+		if q.Get("what") == "role" {
+			name = role
+		}
+		out, _ := json.Marshal(name)
+		return &web.Response{URL: r.URL, Status: 200, ContentType: "application/json", Body: io.NopCloser(bytes.NewReader(out))}, nil
 	case *driver && (r.URL.Path == "/__zp/click" || r.URL.Path == "/__zp/keys" || r.URL.Path == "/__zp/act") && f.input != nil:
 		// (a press and release at a point in the page's view; or keys
 		// typed, to what has the focus)
@@ -805,6 +820,17 @@ window.test_driver_internal.action_sequence = async function (actions, context) 
     await new Promise(function (r) { requestAnimationFrame(r); });
   }
 };
+// get_computed_role and get_computed_label: what the element is to
+// assistive technology.
+var zpAria = window.__zpAria = [];
+["role", "label"].forEach(function (what) {
+  window.test_driver_internal["get_computed_" + what] = async function (element) {
+    var i = zpAria.push(element) - 1;
+    var r = await fetch("/__zp/aria?what=" + what + "&i=" + i);
+    if (!r.ok) throw new Error("unimplemented");
+    return r.json();
+  };
+});
 window.test_driver_internal.send_keys = function (element, keys) {
   element.focus();
   return fetch("/__zp/keys?keys=" + encodeURIComponent(keys)).then(function (r) {

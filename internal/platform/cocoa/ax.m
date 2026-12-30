@@ -26,7 +26,7 @@ cp_event *cp_push(int type, uintptr_t window);
 	int role;
 	uint32_t state, actions;
 	NSRect rect; // in the view, top left
-	NSString *label, *desc, *value;
+	NSString *label, *desc, *value, *kind;
 	double num, min, max;
 	int has_num, level;
 	NSRange sel;
@@ -69,6 +69,7 @@ static int is_text(int role) {
 	[label release];
 	[desc release];
 	[value release];
+	[kind release];
 	[kids release];
 	[super dealloc];
 }
@@ -88,7 +89,9 @@ static int is_text(int role) {
 	case AX_IMAGE: return NSAccessibilityImageRole;
 	case AX_SLIDER: return NSAccessibilitySliderRole;
 	case AX_PROGRESS: return NSAccessibilityProgressIndicatorRole;
-	case AX_LIST: return NSAccessibilityListRole;
+	case AX_LIST: case AX_ITEMS: return NSAccessibilityListRole;
+	case AX_CELL: case AX_COLUMN_HEADER: case AX_ROW_HEADER: return NSAccessibilityCellRole;
+	case AX_WEB_AREA: return @"AXWebArea";
 	case AX_TABLE: return NSAccessibilityTableRole;
 	case AX_ROW: case AX_TREE_ITEM: return NSAccessibilityRowRole;
 	case AX_TAB_LIST: return NSAccessibilityTabGroupRole;
@@ -108,6 +111,14 @@ static int is_text(int role) {
 	return NSAccessibilityGroupRole; // a group, list item, dialog, web area, status
 }
 
+// landmark is the subrole of a part of a page, by its ARIA role.
+static NSString *landmark(NSString *kind) {
+	if ([kind isEqualToString:@"form"]) return @"AXLandmarkForm";
+	for (NSString *k in @[@"banner", @"complementary", @"contentinfo", @"main", @"navigation", @"region", @"search"])
+		if ([kind isEqualToString:k]) return [@"AXLandmark" stringByAppendingString:k.capitalizedString];
+	return @"AXLandmarkRegion";
+}
+
 - (NSAccessibilitySubrole)accessibilitySubrole {
 	switch (role) {
 	case AX_SWITCH: return NSAccessibilitySwitchSubrole;
@@ -117,8 +128,10 @@ static int is_text(int role) {
 	case AX_DIALOG: return @"AXApplicationDialog";
 	case AX_ALERT: return @"AXApplicationAlert";
 	case AX_STATUS: return @"AXApplicationStatus";
-	case AX_WEB_AREA: return @"AXWebArea";
 	case AX_LIST_ITEM: return @"AXListItem";
+	case AX_ITEMS: return NSAccessibilityContentListSubrole;
+	case AX_ARTICLE: return @"AXDocumentArticle";
+	case AX_LANDMARK: return landmark(kind);
 	}
 	return nil;
 }
@@ -131,6 +144,12 @@ static int is_text(int role) {
 	case AX_ALERT: return @"alert";
 	case AX_STATUS: return @"status";
 	case AX_LIST_ITEM: return @"item";
+	case AX_WEB_AREA: return @"web content";
+	case AX_ARTICLE: return @"article";
+	case AX_QUOTE: return @"block quote";
+	case AX_LANDMARK:
+		if ([kind isEqualToString:@"contentinfo"]) return @"content information";
+		return kind ?: @"region";
 	}
 	return NSAccessibilityRoleDescription(self.accessibilityRole, self.accessibilitySubrole);
 }
@@ -355,6 +374,7 @@ static void set_str(NSString **s, const char *c, int *changed) {
 		e->rect = NSMakeRect(d->x, d->y, d->w, d->h);
 		set_str(&e->label, d->label, &valueChanged);
 		set_str(&e->desc, d->desc, NULL);
+		set_str(&e->kind, d->kind, NULL);
 		int textChanged = 0;
 		set_str(&e->value, d->value, &textChanged);
 		e->num = d->num, e->min = d->min, e->max = d->max;

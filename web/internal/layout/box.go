@@ -136,6 +136,7 @@ type Box struct {
 	Node     *dom.Node // the element or text node; nil for anonymous boxes
 	Style    *style.Style
 	Pseudo   string // before, after or marker for generated boxes
+	Alt      string // a generated box's alternative text (its style's ContentAlt)
 	Parent   *Box
 	Children []*Box
 
@@ -762,6 +763,7 @@ func (b *builder) groupLabel(n *dom.Node, s *style.Style, deco []Deco) *Box {
 func (b *builder) generated(n *dom.Node, s *style.Style, pseudo string, deco []Deco) []*Box {
 	b.depth++
 	b.countersFor(nil, s)
+	alt := b.content(n, s, s.AltItems)
 	kids := b.contents(n, s, s.Content)
 	b.leave()
 	b.depth--
@@ -779,7 +781,7 @@ func (b *builder) generated(n *dom.Node, s *style.Style, pseudo string, deco []D
 		}
 		return out
 	}
-	box := &Box{Node: nil, Style: s, Pseudo: pseudo, Anonymous: true}
+	box := &Box{Node: nil, Style: s, Pseudo: pseudo, Alt: alt, Anonymous: true}
 	switch {
 	case s.Display.Kind == style.DisplayInline || s.Display.Kind == style.DisplayRuby || s.Display.Kind == style.DisplayRubyText:
 		box.Kind = Inline

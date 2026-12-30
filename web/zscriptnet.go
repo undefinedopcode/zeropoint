@@ -760,6 +760,31 @@ func (e *scriptEnv) setupNet() {
 		}
 		return js.Undefined
 	})
+	// ariaElements(el, name, els): what a script gave for el's aria-name
+	// (null: nothing now), or with "=" before it el's ElementInternals'.
+	host.SetOperation("ariaElements", 3, func(c js.Call) js.Value {
+		n := e.nodeOf(c.Arg(0))
+		if n == nil {
+			return js.Undefined
+		}
+		var xs []*dom.Node
+		if o := c.Arg(2).Object(); o != nil {
+			xs = []*dom.Node{}
+			for i := range o.Get("length").ToInteger() {
+				if x := e.nodeOf(o.Get(strconv.FormatInt(i, 10))); x != nil {
+					xs = append(xs, x)
+				}
+			}
+		}
+		n.SetAriaElements(c.Arg(1).String(), xs)
+		return js.Undefined
+	})
+	host.SetOperation("ariaDefault", 3, func(c js.Call) js.Value {
+		if n := e.nodeOf(c.Arg(0)); n != nil {
+			n.SetAriaDefault(c.Arg(1).String(), c.Arg(2).String())
+		}
+		return js.Undefined
+	})
 	// The Navigation API (navigation.go): navHook(fn), fn(phase, info)
 	// being the page's navigate events ("navigate": its answer) and
 	// commits ("commit"); navInfo() the entries ([url, key, id, same

@@ -1204,7 +1204,9 @@ func init() {
 
 	// Generated content.
 	reg("content", false, "normal", func(c *computer, v []css.Token) bool { return c.content(v) },
-		func(d, s *Style) { d.Content, d.ContentNone, d.ContentAlt = s.Content, s.ContentNone, s.ContentAlt })
+		func(d, s *Style) {
+			d.Content, d.ContentNone, d.ContentAlt, d.AltItems = s.Content, s.ContentNone, s.ContentAlt, s.AltItems
+		})
 	counters := func(name string, def int, get func(*Style) *[]Counter) {
 		reg(name, false, "none", func(c *computer, v []css.Token) bool {
 			if kw(v) == "none" {
@@ -2051,7 +2053,7 @@ func (c *computer) content(v []css.Token) bool {
 		return false
 	}
 	said, _ := contentText(alt)
-	c.s.Content, c.s.ContentNone, c.s.ContentAlt = items, false, said
+	c.s.Content, c.s.ContentNone, c.s.ContentAlt, c.s.AltItems = items, false, said, alt
 	return true
 }
 

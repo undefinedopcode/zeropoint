@@ -59,13 +59,14 @@ type Zero struct {
 	// navDoc is the document whose navigation was last logged.
 	navDoc *zeroDoc
 	// hadPage: it's shown a page, not just the blank it began with.
-	hadPage bool
-	con     consoleBuf // the console's lines (zconsole.go)
-	net     netLog     // its requests (netrecord.go)
-	store   siteStore
-	rec     perfRecorder // the devtools' recording (perfrecord.go)
-	ins     inspector    // what devtools show of its page (inspect.go)
-	fetch   Fetcher
+	hadPage  bool
+	con      consoleBuf // the console's lines (zconsole.go)
+	net      netLog     // its requests (netrecord.go)
+	store    siteStore
+	rec      perfRecorder // the devtools' recording (perfrecord.go)
+	ins      inspector    // what devtools show of its page (inspect.go)
+	ariaView ariaView     // what assistive technology's told of it (zariatree.go)
+	fetch    Fetcher
 	// resources are what the page has fetched (Resource Timing).
 	resources resourceLog
 	preloads  preloads
@@ -1523,6 +1524,7 @@ func (z *Zero) forget(d *zeroDoc) {
 	}
 	z.dblOn, z.linkEl, z.menuVideo, z.related, z.grip = nil, nil, nil, nil, nil
 	z.top().ins.forgetOf(z) // (made again soon, if it's wanted)
+	z.forgetAria()
 	z.logins.open, z.logins.used, z.logins.typed, z.logins.want = nil, nil, nil, nil
 	clear(z.scrollTold)
 	clear(z.mediaRects)
