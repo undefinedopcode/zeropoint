@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/undefinedopcode/zeropoint/internal/text"
 	"github.com/undefinedopcode/zeropoint/web/internal/canvas2d"
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
@@ -48,6 +49,9 @@ func (z *Zero) SavePage(ctx context.Context) (*PageFile, error) {
 	var at *url.URL
 	whole := true // it's HTML
 	if !z.call(60*time.Second, func() {
+		if z.page == nil && z.viewed.ts == nil { // (not shown yet)
+			z.layoutIn(text.New(1024, nil), 1024, 768)
+		}
 		d := z.cur
 		if d == nil || d.dom == nil || d.url == nil {
 			return

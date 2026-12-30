@@ -69,6 +69,13 @@ func TestSavePage(t *testing.T) {
 	if t.Failed() {
 		t.Log(got)
 	}
+	// One not shown yet.
+	z1 := unloaded(t, s)
+	z1.Load("https://e.com/a/")
+	z1.WaitLoaded(2 * time.Second)
+	if p, err := z1.SavePage(context.Background()); err != nil || !strings.Contains(string(p.Data), "Hello <a") {
+		t.Error("not shown yet:", err)
+	}
 	// It's the same page with no network and no scripts.
 	z2 := scripted(t, &site{pages: map[string]string{"https://saved.test/": got}}, "https://saved.test/")
 	if v := eval(t, z2, `[document.title, getComputedStyle(document.querySelector('p')).color, i.value, c.checked, ta.value, h.shadowRoot.textContent, document.querySelector('iframe').srcdoc.includes('in ')].join('|')`); v != `A & B|rgb(255, 0, 0)|typed "x"|true|<new>|shade|true` {
@@ -208,6 +215,11 @@ func TestDownloadResume(t *testing.T) {
 		if !same {
 			etag, body[0] = `"two"`, 'x'
 		}
+		if kept, ok := d.Stopped(); !ok {
+			t.Error("it isn't stopped")
+		} else if d = ReopenDownload(&NetFetcher{}, kept); d == nil || !d.CanResume() || d.Received() != int64(len(body)/2) || d.Path() != to {
+			t.Fatalf("reopened: %+v", d)
+		}
 		d.Resume()
 		till("finished", func() bool { done, _ := d.State(); return done })
 		if b, err := os.ReadFile(to); err != nil || !bytes.Equal(b, body) || d.Received() != int64(len(body)) {
@@ -225,7 +237,11 @@ func TestDownloadResume(t *testing.T) {
 	till("half of it", func() bool { return d.Received() == int64(len(body)/2) })
 	d.Pause()
 	till("paused", d.CanResume)
+	kept, _ := d.Stopped()
 	d.Cancel()
+	if ReopenDownload(&NetFetcher{}, kept) != nil {
+		t.Error("reopened with nothing there")
+	}
 	if es, _ := os.ReadDir(filepath.Dir(to)); len(es) != 0 || d.CanResume() {
 		t.Error("something's left")
 	}

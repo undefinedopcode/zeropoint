@@ -82,8 +82,8 @@ func (d *Download) Cancel() {
 }
 
 // Pause stops it, keeping what's come, for Resume to go on from. One that
-// can't be asked for again (a form's answer) goes on.
-func (d *Download) Pause() {
+// can't be asked for again (a form's answer) goes on, and it says false.
+func (d *Download) Pause() bool {
 	d.mu.Lock()
 	ok := !d.done && d.req != nil
 	d.pausing = d.pausing || ok
@@ -92,6 +92,7 @@ func (d *Download) Pause() {
 	if ok {
 		cancel()
 	}
+	return ok
 }
 
 // CanResume says whether it's stopped short (paused, or it broke off) and
@@ -117,6 +118,49 @@ func (d *Download) Resume() {
 	ctx, cancel := context.WithCancel(context.Background())
 	d.done, d.err, d.pausing, d.cancel = false, nil, false, cancel
 	go d.again(ctx, d.check)
+}
+
+// A StoppedDownload is what's needed to go on with a download another time.
+type StoppedDownload struct {
+	URL, Name, Type, Path string
+	Size                  int64
+	Referrer              string `json:",omitempty"`
+	Check                 string `json:",omitempty"`
+}
+
+// Stopped is what to keep of a download that CanResume, for
+// ReopenDownload once the app's started again.
+func (d *Download) Stopped() (s StoppedDownload, ok bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.resumable() {
+		return s, false
+	}
+	s = StoppedDownload{URL: d.req.URL.String(), Name: d.Name, Type: d.Type, Path: d.path, Size: d.Size, Check: d.check}
+	if u := referrerFor(d.req.Referrer, d.req.URL, d.req.ReferrerPolicy); u != "" {
+		s.Referrer = u
+	}
+	return s, true
+}
+
+// ReopenDownload is a stopped download as it was, paused; f is what fetches
+// the rest. It's nil if what had come of it is gone.
+func ReopenDownload(f Fetcher, s StoppedDownload) *Download {
+	u, err := url.Parse(s.URL)
+	if err != nil || u.Scheme != "http" && u.Scheme != "https" || s.Path == "" {
+		return nil
+	}
+	st, err := os.Stat(s.Path + ".part")
+	if err != nil {
+		return nil
+	}
+	d := &Download{URL: s.URL, Name: s.Name, Type: s.Type, Size: s.Size, Keep: true, path: s.Path, check: s.Check, fetch: f, done: true, err: ErrPaused}
+	d.req = &Request{URL: u, Dest: "document", Mode: "navigate", User: true}
+	if r, err := url.Parse(s.Referrer); err == nil && s.Referrer != "" {
+		d.req.Referrer = r
+	}
+	d.received.Store(st.Size())
+	return d
 }
 
 func (d *Download) again(ctx context.Context, check string) {
