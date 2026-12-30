@@ -16,7 +16,6 @@ api.webgl.present
 api.webgpu.present
 api.windowControls
 css.supports.conditionString
-css.supports.group03
 html.globalAttrs
 html.scriptSupports
 html.unknownElements

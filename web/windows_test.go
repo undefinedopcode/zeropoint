@@ -31,6 +31,9 @@ func TestLinkTargets(t *testing.T) {
 	if len(z.popups) != 1 || z.popups[0].opener != nil {
 		t.Fatalf("%d windows", len(z.popups))
 	}
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end) && eval(t, z.popups[0], `location.pathname`) != "/new"; {
+		z.popups[0].Settle(testText, 800, 600, 50*time.Millisecond) // (its page comes when it does)
+	}
 	if v := eval(t, z.popups[0], `document.referrer + location.pathname + opener`); v != "https://e.com//newnull" {
 		t.Error("the new window:", v)
 	}
