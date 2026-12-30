@@ -332,6 +332,9 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 					}
 				}
 				z := zn(n)
+				if by {
+					z.wentBy(nil, z.offsetOf(nil), z.inReach(nil, [2]float32{z.scrollX + x - z.viewX(), y}, true))
+				}
 				z.scrolling(nil, scrollBehavior(c), func() {
 					z.scrollViewX(x)
 					z.scrollPageTo(y, by)
@@ -353,6 +356,10 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 					}
 				}
 				z := zn(n)
+				if by {
+					z.scriptLayout()
+					z.wentBy(n, s, z.inReach(n, [2]float32{x, y}, true))
+				}
 				z.scrolling(n, scrollBehavior(c), func() { z.scrollElTo(n, x, y, by) })
 			}
 			return js.Undefined
@@ -1550,6 +1557,9 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 				if !hy {
 					y = z.scrollY
 				}
+			}
+			if by {
+				z.wentBy(nil, z.offsetOf(nil), z.inReach(nil, [2]float32{z.scrollX + x - z.viewX(), y}, true))
 			}
 			z.scrolling(nil, scrollBehavior(c), func() {
 				z.scrollViewX(x)

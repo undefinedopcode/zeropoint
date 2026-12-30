@@ -455,7 +455,7 @@ func (p *Page) Containers() map[*dom.Node][2]float32 {
 	out := map[*dom.Node][2]float32{}
 	var walk func(b *Box)
 	walk = func(b *Box) {
-		if b.Node != nil && b.Style != nil && b.Kind != Inline && b.Kind != Text && strings.Contains(b.Style.ContainerType, "size") {
+		if b.Node != nil && b.Style != nil && b.Kind != Inline && b.Kind != Text && strings.Contains(b.Style.ContainerType, "size") && !tableish(b) {
 			if _, ok := out[b.Node]; !ok {
 				out[b.Node] = [2]float32{max(0, b.W-b.B[1]-b.B[3]-b.P[1]-b.P[3]), max(0, b.H-b.B[0]-b.B[2]-b.P[0]-b.P[2])}
 			}
@@ -468,6 +468,12 @@ func (p *Page) Containers() map[*dom.Node][2]float32 {
 		walk(p.Root)
 	}
 	return out
+}
+
+// tableish says b is a table, or a part of one: its size isn't kept from
+// what's in it, whatever's asked.
+func tableish(b *Box) bool {
+	return isTable(b) || rowish(b.Style.Display.Kind) || b.Style.Display.Kind == style.DisplayTableCell
 }
 
 // Tried are the position fallbacks that boxes with container-type:

@@ -17,7 +17,7 @@ type FunctionDecl struct {
 	Name      string
 	Value     []Token
 	Media     []MediaList
-	Container []ContainerQuery
+	Container [][]ContainerQuery
 }
 
 // functionBody reads an @function's declarations, in order.
@@ -49,9 +49,11 @@ func (p *parser) functionBody(ts []Token, c ctx) []FunctionDecl {
 					out = append(out, p.functionBody(body, c)...)
 				}
 			case "container":
-				nc := c
-				nc.container = append(c.container[:len(c.container):len(c.container)], parseContainer(pre))
-				out = append(out, p.functionBody(body, nc)...)
+				if qs, ok := parseContainer(pre); ok {
+					nc := c
+					nc.container = append(c.container[:len(c.container):len(c.container)], qs)
+					out = append(out, p.functionBody(body, nc)...)
+				}
 			}
 			continue
 		}

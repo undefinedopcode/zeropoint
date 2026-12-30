@@ -25,6 +25,11 @@ type containers struct {
 	rules bool // there are @container rules
 	units bool // container units have been used
 	style bool // rules ask about custom properties
+	// scroll: rules ask about scroll states; states are the containers'
+	// that have any, as of the last frame. fonts: rules have lengths that
+	// may be of their containers' fonts.
+	scroll, fonts bool
+	states        map[*dom.Node]ScrollState
 	// unlaid: a style went by the size of a container that has none yet.
 	unlaid bool
 	// rounds counts the times sizes changed.
@@ -206,6 +211,18 @@ func (s *Style) isContainer(width, height bool) bool {
 	return true
 }
 
+// sizeKept says whether s's box is of a kind whose size containment keeps
+// from what's in it (others, and those without one, have no container
+// units).
+func (s *Style) sizeKept() bool {
+	switch s.Display.Kind {
+	case DisplayNone, DisplayContents, DisplayInline, DisplayTable, DisplayInlineTable, DisplayTableRow, DisplayTableRowGroup,
+		DisplayTableHeaderGroup, DisplayTableFooterGroup, DisplayTableCell, DisplayTableColumn, DisplayTableColumnGroup:
+		return false
+	}
+	return true
+}
+
 // containerOf is n's nearest container that ok accepts.
 func (st *Styler) containerOf(n *dom.Node, ok func(*Style) bool) (*dom.Node, *Style) {
 	if s := st.cont.inside; s != nil && ok(s) {
@@ -220,13 +237,26 @@ func (st *Styler) containerOf(n *dom.Node, ok func(*Style) bool) (*dom.Node, *St
 }
 
 // inContainer says whether n is under all of qs.
-func (st *Styler) inContainer(n *dom.Node, qs []css.ContainerQuery) bool {
-	for i := range qs {
-		if !st.containerQuery(n, &qs[i]) {
+func (st *Styler) inContainer(n *dom.Node, qs [][]css.ContainerQuery) bool {
+	for _, any := range qs {
+		in := false
+		for i := range any {
+			in = st.containerQuery(n, &any[i]) || in // (each may be waiting for a size)
+		}
+		if !in {
 			return false
 		}
 	}
 	return true
+}
+
+// asksOf notes that a rule asks qs.
+func (st *Styler) asksOf(qs []css.ContainerQuery) {
+	c := &st.cont
+	c.rules = true
+	for i := range qs {
+		c.style, c.scroll, c.fonts = c.style || qs[i].Style, c.scroll || qs[i].Scroll, c.fonts || qs[i].Units
+	}
 }
 
 func (st *Styler) containerQuery(n *dom.Node, q *css.ContainerQuery) bool {
@@ -249,20 +279,21 @@ func (st *Styler) containerQuery(n *dom.Node, q *css.ContainerQuery) bool {
 		} else {
 			w, h = w || q.Inline, h || q.Block
 		}
-		return s.isContainer(w, h) && (!q.Anchored || strings.Contains(s.ContainerType, "anchored"))
+		return s.isContainer(w, h) && (!q.Anchored || strings.Contains(s.ContainerType, "anchored")) &&
+			(!q.Scroll || strings.Contains(s.ContainerType, "scroll-state"))
 	})
 	if c == nil {
 		return false
 	}
-	if len(q.Cond) == 0 {
+	if q.Cond == nil {
 		return true
 	}
-	if q.Width || q.Height || q.Inline || q.Block || q.Anchored {
+	if q.Width || q.Height || q.Inline || q.Block || q.Anchored || q.Scroll {
 		st.sees(sawContainer)
 	}
 	size, laid := st.cont.sizes[c]
 	st.cont.unlaid = st.cont.unlaid || !laid && (q.Width || q.Height || q.Inline || q.Block)
-	return css.EvalCondition(q.Cond, func(fn string, in []css.Token) css.Tri {
+	return q.Cond.Holds(func(fn string, in []css.Token) css.Tri {
 		switch fn {
 		case "":
 			if laid {
@@ -273,7 +304,7 @@ func (st *Styler) containerQuery(n *dom.Node, q *css.ContainerQuery) bool {
 					}
 					in = v
 				}
-				return st.sizeFeature(s, size, in)
+				return st.sizeFeature(c, s, size, in)
 			}
 		case "style":
 			if hasRandom(in) {
@@ -285,10 +316,14 @@ func (st *Styler) containerQuery(n *dom.Node, q *css.ContainerQuery) bool {
 			if p, _ := c.Parent.Style.(*Computed); p != nil {
 				sx.parent = p.Custom
 			}
-			return sx.styleLeaf(in, s.Custom.Get, 0)
-		}
-		if strings.EqualFold(fn, "anchored") {
+			return css.TriOf(sx.styleLeaf(in, s.Custom.Get, 0) == css.True)
+		case "anchored":
 			return anchoredFeature(st.cont.tried[c], in)
+		case "scroll-state":
+			if v, ok := substitute(in, s.Custom, &substCtx{n: c, st: st}, 0); ok {
+				return stateFeature(s, st.cont.states[c], v)
+			}
+			return css.False
 		}
 		return css.Unknown
 	}) == css.True
@@ -321,13 +356,14 @@ func anchoredFeature(tried string, in []css.Token) css.Tri {
 	return css.False
 }
 
-// sizeFeature is what a size feature is of a container of style s.
-func (st *Styler) sizeFeature(s *Style, size [2]float32, in []css.Token) css.Tri {
+// sizeFeature is what a size feature is of container n, of style s.
+func (st *Styler) sizeFeature(n *dom.Node, s *Style, size [2]float32, in []css.Token) css.Tri {
 	f, ok := css.ParseFeature(in)
 	if !ok {
 		return css.Unknown
 	}
-	w, h := float64(size[0]), float64(size[1])
+	z := float64(s.EffectiveZoom())
+	w, h := float64(size[0])/z, float64(size[1])/z
 	inl, blk := w, h
 	if strings.HasPrefix(s.WritingMode, "vertical") || strings.HasPrefix(s.WritingMode, "sideways") {
 		inl, blk = h, w
@@ -374,7 +410,9 @@ func (st *Styler) sizeFeature(s *Style, size [2]float32, in []css.Token) css.Tri
 			}
 		} else {
 			// (relative lengths are the container's)
-			u := units{fu: st.fontUnits(&s.Font, false), em: float64(s.Font.Size), rem: float64(st.rootSize(false)), vw: st.env.Width / 100, vh: st.env.Height / 100, seesView: st.viewSeer()}
+			u := units{fu: st.fontUnits(&s.Font, false), em: float64(s.Font.Size) / z, rem: float64(st.rootSize(false)), vw: st.env.Width / 100, vh: st.env.Height / 100, seesView: st.viewSeer()}
+			u.cq = func() (float64, float64) { return st.unitsAbove(n) }
+			u.upright = strings.HasPrefix(s.WritingMode, "vertical") || strings.HasPrefix(s.WritingMode, "sideways")
 			st.lines(&u, s.LineHeight, s.Font.Size, false)
 			l, ok := u.parseLength(c.Value, allowNeg)
 			if !ok {
@@ -389,6 +427,20 @@ func (st *Styler) sizeFeature(s *Style, size [2]float32, in []css.Token) css.Tri
 		all = all && css.Compare(v, c.Op, x)
 	}
 	return css.TriOf(all)
+}
+
+// originIn has what's styled until its function's called be in an element of
+// style s: its pseudo-elements, the element perhaps their container.
+func (st *Styler) originIn(s *Style) func() {
+	was := st.cont.inside
+	st.cont.inside = s
+	return func() { st.cont.inside = was }
+}
+
+// unitsAbove are containerUnits for container n itself, of those it's in.
+func (st *Styler) unitsAbove(n *dom.Node) (w, h float64) {
+	defer st.originIn(nil)()
+	return st.containerUnits(n)
 }
 
 // containerUnits are a hundredth of n's containers' width and height, for
@@ -418,8 +470,8 @@ func (st *Styler) containerUnits(n *dom.Node) (w, h float64) {
 // unitContainers are the containers n's container units are of: for its
 // width, and its height.
 func (st *Styler) unitContainers(n *dom.Node) (w, h *dom.Node) {
-	w, _ = st.containerOf(n, func(s *Style) bool { return s.isContainer(true, false) })
-	h, _ = st.containerOf(n, func(s *Style) bool { return s.isContainer(false, true) })
+	w, _ = st.containerOf(n, func(s *Style) bool { return s.sizeKept() && s.isContainer(true, false) })
+	h, _ = st.containerOf(n, func(s *Style) bool { return s.sizeKept() && s.isContainer(false, true) })
 	return w, h
 }
 

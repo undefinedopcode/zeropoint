@@ -244,8 +244,7 @@ func (st *Styler) addFn(f css.CustomFunction, scope *dom.Node, wins func(name st
 	st.fns[scope][r.name] = r
 	for _, d := range f.Body {
 		for _, q := range d.Container {
-			st.cont.rules = true
-			st.cont.style = st.cont.style || q.Style
+			st.asksOf(q)
 		}
 	}
 }

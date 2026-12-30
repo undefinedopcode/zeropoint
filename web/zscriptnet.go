@@ -612,6 +612,19 @@ func (e *scriptEnv) setupNet() {
 	host.SetOperation("queryText", 2, func(c js.Call) js.Value {
 		return js.Str(css.ConditionText(c.Arg(0).String(), c.Arg(1).Truthy()))
 	})
+	// containerText is an @container rule's prelude as CSSOM has it: its
+	// queries' names and conditions, one after another (null: not one).
+	host.SetOperation("containerText", 1, func(c js.Call) js.Value {
+		qs := css.ContainerText(c.Arg(0).String())
+		if qs == nil {
+			return js.Null
+		}
+		var out []js.Value
+		for _, q := range qs {
+			out = append(out, js.Str(q[0]), js.Str(q[1]))
+		}
+		return e.vm.NewArray(out...).Value()
+	})
 	host.SetOperation("vtActive", 0, func(c js.Call) js.Value { return js.Bool(e.z.vtActive()) })
 	host.SetOperation("vtEnd", 0, func(c js.Call) js.Value { e.z.vtDrop(); return js.Undefined })
 	host.SetOperation("isModal", 1, func(c js.Call) js.Value {

@@ -197,6 +197,7 @@ type selEnv struct {
 	anyNS  bool              // any prefix is taken (the sheet isn't known)
 	inHas  bool              // in :has()'s arguments
 	one    bool              // only compounds will do: in :host()'s arguments
+	strict bool              // nothing's forgiven: @supports selector() asks
 }
 
 // tooDeep says whether a selector's functions nest further than any
@@ -246,6 +247,33 @@ func ValidRuleSelector(s string, nested bool) bool {
 	}
 	_, err := parseList(ts, nested, env)
 	return err == nil
+}
+
+// SupportsSelector says whether @supports selector(ts) holds: it's one
+// selector, with nothing in it that's unknown.
+func SupportsSelector(ts []Token) bool {
+	if tooDeep(ts) {
+		return false
+	}
+	sels, err := parseList(ts, false, &selEnv{strict: true})
+	return err == nil && len(sels) == 1
+}
+
+// webkitParts are the ::-webkit- pseudo-elements browsers have (in rules,
+// any name will do).
+var webkitParts = map[string]bool{}
+
+func init() {
+	for _, n := range strings.Fields(`calendar-picker-indicator color-swatch color-swatch-wrapper date-and-time-value datetime-edit
+		datetime-edit-ampm-field datetime-edit-day-field datetime-edit-fields-wrapper datetime-edit-hour-field datetime-edit-millisecond-field
+		datetime-edit-minute-field datetime-edit-month-field datetime-edit-second-field datetime-edit-text datetime-edit-week-field
+		datetime-edit-year-field file-upload-button inner-spin-button input-placeholder media-controls media-text-track-container
+		media-text-track-display meter-bar meter-even-less-good-value meter-inner-element meter-optimum-value meter-suboptimum-value
+		progress-bar progress-inner-element progress-value resizer scrollbar scrollbar-button scrollbar-corner scrollbar-thumb scrollbar-track
+		scrollbar-track-piece search-cancel-button slider-container slider-runnable-track slider-thumb
+		textfield-decoration-container`) {
+		webkitParts["-webkit-"+n] = true
+	}
 }
 
 // takesArgs says pseudo-element name is written with arguments (::cue
@@ -374,12 +402,12 @@ func parseComplex(ts []Token, relative bool, env *selEnv) (*Complex, error) {
 		c.Compounds = append(c.Compounds, cp)
 		if pseudo != "" {
 			c.Pseudo = pseudo
-			if !knownPseudoElement(pseudo) {
+			if !knownPseudoElement(pseudo) || p.strict && strings.HasPrefix(pseudo, "-webkit-") && !webkitParts[pseudo] {
 				return nil, errSel // (::example: one no browser knows)
 			}
 			switch pseudo {
 			case "slotted":
-				list, err := parseList(p.pseudoArgs, false, &selEnv{ns: p.ns, anyNS: p.anyNS})
+				list, err := parseList(p.pseudoArgs, false, &selEnv{ns: p.ns, anyNS: p.anyNS, strict: p.strict})
 				if err != nil || !oneCompound(list) {
 					return nil, errSel
 				}
@@ -773,14 +801,14 @@ func (p *selParser) pseudoFunc(name string, args []Token) (Simple, error) {
 				err = errSel // (no pseudo-elements in these)
 			}
 			if err != nil {
-				if name == "not" || name == "-webkit-any" {
+				if name == "not" || name == "-webkit-any" || p.strict {
 					return s, err
 				}
 				continue
 			}
 			list = append(list, c)
 		}
-		if len(list) == 0 && (name == "not" || name == "-webkit-any") {
+		if len(list) == 0 && (name == "not" || name == "-webkit-any" || p.strict) {
 			return s, errSel
 		}
 		s.Args = list
@@ -791,7 +819,7 @@ func (p *selParser) pseudoFunc(name string, args []Token) (Simple, error) {
 		for _, t := range args {
 			p.nested = p.nested || t.Is('&') && p.parent != nil
 		}
-		list, err := parseList(args, true, &selEnv{parent: p.parent, ns: p.ns, anyNS: p.anyNS, inHas: true})
+		list, err := parseList(args, true, &selEnv{parent: p.parent, ns: p.ns, anyNS: p.anyNS, inHas: true, strict: p.strict})
 		if err != nil {
 			return s, err
 		}
@@ -842,7 +870,7 @@ func (p *selParser) pseudoFunc(name string, args []Token) (Simple, error) {
 		}
 		s.Value = strings.ToLower(args[0].Value)
 	case "host", "host-context":
-		list, err := parseList(args, false, &selEnv{ns: p.ns, anyNS: p.anyNS, inHas: p.inHas, one: true})
+		list, err := parseList(args, false, &selEnv{ns: p.ns, anyNS: p.anyNS, inHas: p.inHas, one: true, strict: p.strict})
 		if err != nil || !oneCompound(list) {
 			return s, errSel
 		}

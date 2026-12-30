@@ -6,14 +6,18 @@ import "strings"
 // container called Name ("": any) that has the axes its features need.
 type ContainerQuery struct {
 	Name string
-	Cond []Token // empty: only that there is one
+	Cond *Cond // nil: only that there is one
 	// Width, Height, Inline and Block are the axes asked about.
 	Width, Height, Inline, Block bool
 	// Style says it asks about custom properties.
 	Style bool
 	// Anchored says it asks about position fallbacks.
 	Anchored bool
-	// Bad is a query that isn't one: never true.
+	// Scroll says it asks how a container's scrolled, stuck or snapped.
+	Scroll bool
+	// Units says its lengths may be the container's fonts', or others'.
+	Units bool
+	// Bad is a query with something in it that isn't known: never true.
 	Bad bool
 }
 
@@ -32,46 +36,6 @@ func TriOf(b bool) Tri {
 		return True
 	}
 	return False
-}
-
-// parseContainer reads an @container rule's prelude.
-func parseContainer(ts []Token) ContainerQuery {
-	ts = TrimWS(ts)
-	var q ContainerQuery
-	if len(ts) > 0 && ts[0].Kind == Ident && !ts[0].IsIdent("not") {
-		if ts[0].IsIdent("none") || ts[0].IsIdent("and") || ts[0].IsIdent("or") {
-			return ContainerQuery{Bad: true}
-		}
-		q.Name = ts[0].Value
-		ts = TrimWS(ts[1:])
-	}
-	q.Bad = len(ts) == 0 && q.Name == "" || len(SplitTop(ts, Comma)) > 1
-	q.Cond = append([]Token(nil), ts...) // (not the whole sheet's)
-	EvalCondition(q.Cond, func(fn string, inner []Token) Tri {
-		if fn == "style" {
-			q.Style = true
-			return Unknown
-		}
-		q.Anchored = q.Anchored || strings.EqualFold(fn, "anchored")
-		if fn != "" {
-			return Unknown
-		}
-		f, _ := ParseFeature(inner)
-		switch f.Name {
-		case "width":
-			q.Width = true
-		case "height":
-			q.Height = true
-		case "inline-size":
-			q.Inline = true
-		case "block-size":
-			q.Block = true
-		case "aspect-ratio", "orientation":
-			q.Width, q.Height = true, true
-		}
-		return Unknown
-	})
-	return q
 }
 
 // EvalCondition evaluates a condition: not, and, or and parentheses

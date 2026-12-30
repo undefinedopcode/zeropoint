@@ -243,6 +243,9 @@ func (u *units) abs(n float64, unit string) (float64, bool) {
 		} else {
 			w, h = u.view()
 		}
+		if u.upright && (unit == "cqi" || unit == "cqb") {
+			w, h = h, w
+		}
 		switch unit {
 		case "cqw", "cqi":
 			return n * w, true

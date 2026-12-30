@@ -53,7 +53,7 @@ type StyleRule struct {
 	// must match. Container are the @container rules it's in: all must
 	// hold for an element.
 	Media     []MediaList
-	Container []ContainerQuery
+	Container [][]ContainerQuery
 	// Scope is the @scope it's in (nil: none).
 	Scope *Scope
 	// Starting says it's in @starting-style.
@@ -214,7 +214,7 @@ type parser struct {
 // selectors (for nesting).
 type ctx struct {
 	media     []MediaList
-	container []ContainerQuery
+	container [][]ContainerQuery
 	scope     *Scope
 	starting  bool
 	layer     int
@@ -491,9 +491,9 @@ func (p *parser) atRule(ts []Token, i int, c ctx) int {
 			p.rulesOrBlock(body, c)
 		}
 	case "container":
-		if isBlock {
+		if qs, ok := parseContainer(pre); ok && isBlock {
 			nc := c
-			nc.container = append(c.container[:len(c.container):len(c.container)], parseContainer(pre))
+			nc.container = append(c.container[:len(c.container):len(c.container)], qs)
 			p.rulesOrBlock(body, nc)
 		}
 	case "layer":
@@ -822,8 +822,7 @@ func (p *parser) supportsCond(ts []Token) bool {
 		return p.opt.Supports(d.Name, d.Value)
 	case t.Kind == Function && t.Value == "selector":
 		inner, _ := Block(ts, 0)
-		_, err := ParseSelectors(TrimWS(inner))
-		return err == nil
+		return SupportsSelector(TrimWS(inner))
 	case t.Kind == Function && t.Value == "font-format":
 		// The formats the engine reads.
 		inner, _ := Block(ts, 0)

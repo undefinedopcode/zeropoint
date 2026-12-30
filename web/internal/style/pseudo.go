@@ -103,6 +103,7 @@ func (c *Computed) GeneratedStyle(name string) *Style {
 		}
 		return h.Style
 	}
+	defer c.st.originIn(c.Style)()
 	s := c.st.computePseudo(c.el, name, c.st.matched(c.el, name), c.Style)
 	itemized(s, c.Style, name)
 	if (name == "before" || name == "after") && s.Content == nil {
@@ -174,6 +175,7 @@ func (c *Computed) highlight(name string, below Color, up *HighlightStyle) *High
 	// Highlights take only what doesn't move the text.
 	var keep []entry
 	var own HighlightStyle
+	defer st.originIn(c.Style)()
 	for _, e := range st.matched(c.el, pseudo) {
 		n := e.d.name
 		if n == "background-color" || n == "color" {
@@ -251,6 +253,7 @@ func (st *Styler) SetKeyframes(k css.Keyframes) { st.Keyframes[k.Name] = k }
 // PseudoSays says whether the page has a rule giving n's pseudo-element
 // name the property prop.
 func (c *Computed) PseudoSays(name, prop string) bool {
+	defer c.st.originIn(c.Style)()
 	for _, e := range c.st.matched(c.el, name) {
 		if e.origin != UA && e.d.name == prop {
 			return true

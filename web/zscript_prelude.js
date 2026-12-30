@@ -574,7 +574,12 @@
     t = t.replace(/\/\*[\s\S]*?\*\//g, "").trim();
     var open = t.indexOf("{"), head = t.slice(0, open);
     if (t.charAt(0) === "@" || open < 0 || !host.ruleSelector || head.split('"').length % 2 === 0 || head.split("'").length % 2 === 0) return;
-    if (!host.ruleSelector(head, inRule)) throw new DOMException("Failed to execute 'insertRule' on '" + (inRule ? "CSSGroupingRule" : "CSSStyleSheet") + "': Failed to parse the rule '" + t + "'.", "SyntaxError");
+    if (!host.ruleSelector(head, inRule)) throw new DOMException("Failed to execute 'insertRule' on '" + (inRule ? "CSSGroupingRule': the rule '" + t + "' is invalid and cannot be parsed." : "CSSStyleSheet': Failed to parse the rule '" + t + "'."), "SyntaxError");
+  }
+  // oneRule says t is no more than a rule.
+  function oneRule(t) {
+    var rs = splitRules(t);
+    return !rs.length || rs.length === 1 && rs[0] === noComments(t).trim();
   }
   // A rule's child rules (cssRules, insertRule, deleteRule): in a
   // nested context, declarations among them are CSSNestedDeclarations.
@@ -667,14 +672,16 @@
   [CSSGroupingRule, CSSStyleRule].forEach(function (C) {
     omAttr(C, "cssRules", listOf);
     omMethod(C, "insertRule", 1, function (f, t, i) {
-      var rule = this, sheet = sheetOfRule(rule), bad = "Failed to execute 'insertRule' on '" + C.name + "': Failed to parse the rule '" + t + "'.";
+      var rule = this, sheet = sheetOfRule(rule), bad = "Failed to execute 'insertRule' on '" + C.name + "': the rule '" + t + "' is invalid and cannot be parsed.";
       i = whereRule("insertRule", C.name, i === undefined ? 0 : i, f.rules.length);
       t = String(t).trim();
       if (f.nested && t.indexOf("{") < 0 && t.charAt(0) !== "@") {
         var bare = nestedDecls(t, sheet, rule);
         if (bare.style.length) { splice(f, i, 0, [bare]); ruleChanged(rule); return i; }
       }
-      if (t.indexOf("{") < 0) throw new DOMException(bad, "SyntaxError");
+      if (t.indexOf("{") < 0 && !/^@(import|namespace|layer)\b/i.test(t)) throw new DOMException(bad, "SyntaxError");
+      if (/^@(import|namespace)\b/i.test(t)) throw new DOMException("Failed to execute 'insertRule' on '" + C.name + "': '" + /^@\w+/.exec(t)[0] + "' rules cannot be inserted inside a group rule.", "HierarchyRequestError");
+      if (!oneRule(t)) throw new DOMException(bad, "SyntaxError");
       checkSelector(t, true);
       var made = makeRule(t, sheet, rule);
       if (!made) throw new DOMException(bad, "SyntaxError");
@@ -869,10 +876,14 @@
       case "media": make(CSSMediaRule); f.media = mediaList(prelude, function () { ruleChanged(r); }); nested(); break;
       case "supports": make(CSSSupportsRule); f.conditionText = prelude; nested(); break;
       case "container": {
-        make(CSSContainerRule); prelude = norm(prelude, "query"); head = "@container " + prelude;
-        var cn = /^(?!not[\s(])([-\w\\\u0080-\uffff]+)(?![-\w(])\s*/.exec(prelude);
-        f.containerName = cn ? cn[1] : ""; f.containerQuery = cn ? prelude.slice(cn[0].length) : prelude;
-        f.conditions = Object.freeze([{ name: f.containerName, query: f.containerQuery }]);
+        var cq = host.containerText(prelude), cs = [];
+        if (!cq || open < 0) return null;
+        make(CSSContainerRule);
+        for (var ci = 0; ci < cq.length; ci += 2) cs.push({ name: cq[ci], query: cq[ci + 1] });
+        prelude = cs.map(function (q) { return q.name && q.query ? q.name + " " + q.query : q.name || q.query; }).join(", ");
+        head = "@container " + prelude;
+        f.containerName = cs.length === 1 ? cs[0].name : ""; f.containerQuery = cs.length === 1 ? cs[0].query : "";
+        f.conditions = Object.freeze(cs);
         f.conditionText = prelude; nested(); break;
       }
       case "layer":
@@ -1040,6 +1051,7 @@
     var rules = rulesOf(f, sh), n = rules.length, bad = "Failed to execute '" + (what || "insertRule") + "' on 'CSSStyleSheet': ";
     if (index > n) throw new DOMException(bad + "The index provided (" + index + ") is larger than the maximum index (" + n + ").", "IndexSizeError");
     rule = String(rule).trim();
+    if (!oneRule(rule)) throw new DOMException(bad + "Failed to parse the rule '" + rule + "'.", "SyntaxError");
     checkSelector(rule, false);
     var made = makeRule(rule, sh);
     if (!made) throw new DOMException(bad + "Failed to parse the rule '" + rule + "'.", "SyntaxError");
@@ -1961,13 +1973,14 @@
       s.autoplaying = true;
       s.deferred = null;
       textTime(el, "load");
-      select(el, s);
+      select(el, s, true);
     });
-    function select(el, s) {
+    function select(el, s, asked) {
       // (a MediaSource's object URL is the MediaSource's when the load
       // starts, even if it's revoked before the selection gets to it)
       s.msAtLoad = el.src && msURLs.get(el.src) ? [el.src, msURLs.get(el.src)] : null;
       var sources = Array.prototype.filter.call(el.children, isSource);
+      if (!asked && el.getAttributeNS(null, "src") === null && !s.srcObject && !sources.length) return;
       s.network = 3;
       var gen = ++s.gen;
       Promise.resolve().then(function () {

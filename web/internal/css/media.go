@@ -665,13 +665,13 @@ func viewLengths(ts []Token, env Env) []Token {
 		}
 		var v float64
 		switch u {
-		case "vw", "vi":
+		case "vw", "vi", "cqw", "cqi": // (it's in no container)
 			v = env.Width
-		case "vh", "vb":
+		case "vh", "vb", "cqh", "cqb":
 			v = env.Height
-		case "vmin":
+		case "vmin", "cqmin":
 			v = min(env.Width, env.Height)
-		case "vmax":
+		case "vmax", "cqmax":
 			v = max(env.Width, env.Height)
 		default:
 			continue

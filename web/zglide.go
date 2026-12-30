@@ -143,6 +143,9 @@ func (z *Zero) inReach(n *dom.Node, o [2]float32, script bool) [2]float32 {
 
 // putAt scrolls container n to o; it reports whether that moved it.
 func (z *Zero) putAt(n *dom.Node, o [2]float32, script bool) bool {
+	if !script {
+		z.wentBy(n, z.offsetOf(n), o)
+	}
 	if n == nil {
 		x := z.scrollToX(o[0])
 		return z.scrollTo(o[1]) || x

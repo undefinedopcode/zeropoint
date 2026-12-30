@@ -204,32 +204,37 @@ type Zero struct {
 	gestureGen int
 	gestureDue atomic.Int64
 	glides     []*glide
-	zoomBy     float32 // Ctrl and the wheel, not yet a notch
-	smoothing  bool    // a script's scrolling takes its time
-	moveX      float32 // how far the pointer's last move went
-	moveY      float32
-	presses    presses            // those one soon after another
-	dblOn      *dom.Node          // a control whose next click is a double click's second
-	behind     bool               // the link being followed opens behind the page
-	menuTaken  bool               // the page took the right click: no menu of ours
-	menuImage  string             // the picture the menu was opened on
-	menuApps   []MenuItem         // and the app\'s items in it
-	tellsMove  bool               // that's what the page is being told of
-	still      bool               // the pointer's told of again where it was
-	scrollTold map[*dom.Node]bool // scroll is on its way to them
-	snapGen    int
-	snapDue    atomic.Int64
-	px, py     float32   // the pointer, in the view
-	tl         *Timeline // nil: no timings kept
-	held       int       // the buttons held down, as MouseEvent.buttons has them
-	bar        *barHold  // the scrollbar the pointer holds
-	barHot     barHot    // the one it's on
-	hover      string
-	pressed    string
-	hoverEl    *dom.Node // under the pointer (:hover)
-	hoverHit   *dom.Node // hoverEl, or the select's picker that is
-	pick       pickState // the select picker that's open
-	keyDown    bool      // the last key's keydown wasn't cancelled
+	// scrolledWay is the way each container (nil: the viewport) was last
+	// scrolled by so much, snappedTo what each was last seen snapped to
+	// (scroll-state()).
+	scrolledWay map[*dom.Node]uint8
+	snappedTo   map[*dom.Node][2]*dom.Node
+	zoomBy      float32 // Ctrl and the wheel, not yet a notch
+	smoothing   bool    // a script's scrolling takes its time
+	moveX       float32 // how far the pointer's last move went
+	moveY       float32
+	presses     presses            // those one soon after another
+	dblOn       *dom.Node          // a control whose next click is a double click's second
+	behind      bool               // the link being followed opens behind the page
+	menuTaken   bool               // the page took the right click: no menu of ours
+	menuImage   string             // the picture the menu was opened on
+	menuApps    []MenuItem         // and the app\'s items in it
+	tellsMove   bool               // that's what the page is being told of
+	still       bool               // the pointer's told of again where it was
+	scrollTold  map[*dom.Node]bool // scroll is on its way to them
+	snapGen     int
+	snapDue     atomic.Int64
+	px, py      float32   // the pointer, in the view
+	tl          *Timeline // nil: no timings kept
+	held        int       // the buttons held down, as MouseEvent.buttons has them
+	bar         *barHold  // the scrollbar the pointer holds
+	barHot      barHot    // the one it's on
+	hover       string
+	pressed     string
+	hoverEl     *dom.Node // under the pointer (:hover)
+	hoverHit    *dom.Node // hoverEl, or the select's picker that is
+	pick        pickState // the select picker that's open
+	keyDown     bool      // the last key's keydown wasn't cancelled
 	// statusDodge is where the pointer moves the link's status, as it
 	// was last painted (statusDodges).
 	statusDodge [2]float32
@@ -1320,6 +1325,7 @@ func (z *Zero) layoutIn(ts *text.System, w, h float32) {
 	z.placed.view(w, h)
 	z.scriptsFor(d)
 	z.layoutDoc(d, v)
+	z.scrollStates(d, v)
 	if d.pdf != nil {
 		z.layoutPDF(d, v)
 	}
@@ -1501,6 +1507,7 @@ func (z *Zero) turnTo(d *zeroDoc, ts *text.System) {
 		z.scrollY, z.scrollX, z.fromRight = 0, 0, 0
 		z.scrolls = map[*dom.Node][2]float32{}
 		z.glides, z.gesture = nil, nil
+		z.scrolledWay, z.snappedTo = nil, nil
 		z.pending = d.url.EscapedFragment()
 		z.target = textTarget{frag: z.pending, gen: z.target.gen + 1}
 		if t := d.timing; t != nil {

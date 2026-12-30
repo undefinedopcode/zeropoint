@@ -56,7 +56,7 @@ type rule struct {
 	layer     int // index into Styler.layers, or -1
 	order     int
 	media     []css.MediaList
-	container []css.ContainerQuery
+	container [][]css.ContainerQuery
 	scope     *css.Scope
 	implicit  *dom.Node // the scoping root of an @scope that names none
 	starting  bool      // @starting-style's
@@ -643,8 +643,7 @@ func (st *Styler) build(sh *css.Sheet, origin Origin, base *url.URL, layer strin
 			li = layerAt(sr.Layer)
 		}
 		for _, q := range sr.Container {
-			st.cont.rules = true
-			st.cont.style = st.cont.style || q.Style
+			st.asksOf(q)
 		}
 		for _, sel := range sr.Selectors {
 			r := &rule{sel: sel, decls: decls, said: sr, origin: origin, layer: li, order: next(), media: sr.Media,
@@ -1293,7 +1292,8 @@ func (st *Styler) walk(n *dom.Node, parent *Style, parentEl *Computed, force boo
 		}
 		// What it is as a container bears on anything below.
 		if old != nil && st.UsesContainers() && (old.ContainerType != c.ContainerType ||
-			old.SaidValue("container-name") != c.SaidValue("container-name") || st.cont.style && old.Custom != c.Custom) {
+			old.SaidValue("container-name") != c.SaidValue("container-name") || st.cont.style && old.Custom != c.Custom ||
+			st.cont.fonts && c.ContainerType != "" && c.ContainerType != "normal" && (old.LineHeight != c.LineHeight || !inheritedSame(&old.Inherited, &c.Inherited))) {
 			force = true
 		}
 		// The root's font size and line height are what rem and rlh are of,
@@ -1510,8 +1510,7 @@ func attrContent(n *dom.Node, s *Style) bool {
 // pseudoStyle is a pseudo-element's style, nil if no rules make one
 // (before and after need content).
 func (st *Styler) pseudoStyle(n *dom.Node, name string, el *Style) *Style {
-	st.cont.inside = el
-	defer func() { st.cont.inside = nil }()
+	defer st.originIn(el)()
 	es := st.matched(n, name)
 	if len(es) == 0 {
 		return nil
