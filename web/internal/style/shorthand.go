@@ -1116,20 +1116,57 @@ func expandFont(v []css.Token, _ string) []longhand {
 	}
 	ws := words(v)
 	style, caps, weight, stretch := normal(), normal(), normal(), normal()
-	i := 0
+	i, seen := 0, [4]bool{} // (which of the four have been said: each may be once)
+	first := func(n int) bool {
+		was := seen[n]
+		seen[n] = true
+		return !was
+	}
 	for ; i < len(ws); i++ {
 		w := ws[i]
 		k := kw(w)
+		var c computer
+		weigh := func() bool { // (a calc() that's a number, not the size)
+			_, ok := c.u.parseNumber(w)
+			return ok
+		}
 		switch {
+		case i == 4 && k == "normal":
+			return nil
+		case i == 4:
+			goto size
 		case k == "normal":
 		case k == "italic" || k == "oblique":
+			if !first(0) {
+				return nil
+			}
 			style = w
+			if k == "oblique" && i+1 < len(ws) && (ws[i+1][0].Kind == css.Dimension || ws[i+1][0].Kind == css.Function) {
+				// (an angle, or the size)
+				if _, _, ok := c.slope(join(ws[i : i+2])); ok {
+					style = join(ws[i : i+2])
+					i++
+				}
+			}
 		case k == "small-caps":
+			if !first(1) {
+				return nil
+			}
 			caps = w
-		case k == "bold" || k == "bolder" || k == "lighter" || len(w) == 1 && w[0].Kind == css.Number:
+		case k == "bold" || k == "bolder" || k == "lighter" || len(w) == 1 && w[0].Kind == css.Number ||
+			w[0].Kind == css.Function && weigh():
+			if !first(2) {
+				return nil
+			}
 			weight = w
+			if n := w[0]; n.Kind == css.Number && (n.Num < 1 || n.Num > 1000) {
+				return nil
+			}
 		case k == "ultra-condensed" || k == "extra-condensed" || k == "condensed" || k == "semi-condensed" ||
 			k == "semi-expanded" || k == "expanded" || k == "extra-expanded" || k == "ultra-expanded":
+			if !first(3) {
+				return nil
+			}
 			stretch = w
 		default:
 			goto size

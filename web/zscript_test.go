@@ -1746,10 +1746,10 @@ d.style.fontVariant = "tabular-nums no-contextual small-caps slashed-zero";
 		{`d.style.fontVariant = "none"; [cs.fontVariant, cs.fontVariantLigatures, cs.fontVariantNumeric].join("|")`, "none|none|normal"},
 		{`d.style.fontFeatureSettings = '"liga" 0, "tnum", "ss01" on, "kern" off'; d.style.fontVariationSettings = '"wght" 650.5, "wdth" 80';
 [cs.fontFeatureSettings, cs.webkitFontFeatureSettings, cs.fontVariationSettings].join("|")`,
-			`"liga" 0, "tnum", "ss01", "kern" 0|"liga" 0, "tnum", "ss01", "kern" 0|"wght" 650.5, "wdth" 80`},
+			`"liga" 0, "tnum", "ss01", "kern" 0|"liga" 0, "tnum", "ss01", "kern" 0|"wdth" 80, "wght" 650.5`},
 		{`d.style.fontFeatureSettings = '"lig" 1'; d.style.fontVariationSettings = '"wght"'; d.style.fontKerning = "none"; d.style.fontOpticalSizing = "none";
 [cs.fontFeatureSettings, cs.fontVariationSettings, cs.fontKerning, cs.fontOpticalSizing, cs.font].join("|")`,
-			`"liga" 0, "tnum", "ss01", "kern" 0|"wght" 650.5, "wdth" 80|none|none|`},
+			`"liga" 0, "tnum", "ss01", "kern" 0|"wdth" 80, "wght" 650.5|none|none|`},
 		{`d.style.cssText = "font: 12px serif"; [cs.font, cs.fontKerning, cs.fontVariant].join("|")`, "12px serif|auto|normal"},
 	} {
 		if got := eval(t, z, c.src); got != c.want {

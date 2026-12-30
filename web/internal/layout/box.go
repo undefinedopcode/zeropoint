@@ -1438,11 +1438,11 @@ var alike = map[string]string{
 
 // fontStyleWith is fontStyle, with the page's web fonts (web gives the
 // text system's family for a CSS one it has).
-func fontStyleWith(f style.Font, web func(string) string) text.Style {
+func fontStyleWith(f style.Font, web func(style.Font, string) string) text.Style {
 	fams := make([]string, 0, len(f.Families))
 	for _, n := range f.Families {
 		if web != nil {
-			if w := web(n); w != "" {
+			if w := web(f, n); w != "" {
 				fams = append(fams, w)
 			}
 		}
@@ -1479,7 +1479,7 @@ func fontStyleWith(f style.Font, web func(string) string) text.Style {
 
 // FontUnits measures a font with ts (web: the page's web fonts, as in
 // fontStyleWith).
-func FontUnits(ts *text.System, f style.Font, web func(string) string) style.FontUnits {
+func FontUnits(ts *text.System, f style.Font, web func(style.Font, string) string) style.FontUnits {
 	m := ts.Metrics(fontStyleWith(f, web))
 	return style.FontUnits{Ch: m.Zero, Ex: m.XHeight, Cap: m.CapHeight, Ic: f.Size, Normal: round(m.Ascent) + round(m.Descent) + round(m.Gap)}
 }
@@ -1571,7 +1571,7 @@ func svgStyle(x, n *dom.Node, s, up *style.Style) string {
 		if zoom <= 0 {
 			zoom = 1
 		}
-		fmt.Fprintf(&b, ";font-family:%s;font-size:%gpx;font-weight:%d;font-style:%s",
+		fmt.Fprintf(&b, ";font-family:%s;font-size:%gpx;font-weight:%g;font-style:%s",
 			strings.Join(fams, ","), c.Font.Size/zoom, c.Font.Weight, style)
 		if c.LetterSpacing != 0 {
 			fmt.Fprintf(&b, ";letter-spacing:%gpx", c.LetterSpacing/zoom)

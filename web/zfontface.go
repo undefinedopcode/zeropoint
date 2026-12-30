@@ -11,6 +11,7 @@ import (
 
 	"github.com/undefinedopcode/zeropoint/internal/text"
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
 )
 
 // A font face's descriptors, as an @font-face rule or a FontFace gives
@@ -33,7 +34,7 @@ func (f *webFace) desc(name string) string {
 // describe sets a descriptor from its source text; false: it isn't one.
 func (f *webFace) describe(name, v string) bool {
 	ds := css.ParseDescriptors(name + ":" + v)
-	return len(ds) == 1 && ds[0].Name == name && !ds[0].Important && f.set(name, trimWS(ds[0].Value))
+	return len(ds) == 1 && ds[0].Name == name && !ds[0].Important && f.set(name, css.TrimWS(ds[0].Value))
 }
 
 // fontWide are the words no family's name is, unquoted.
@@ -51,9 +52,45 @@ func (f *webFace) setFamily(name string) {
 	f.descs["font-family"] = name
 }
 
-// set sets a descriptor (its value without white space); false: it's
-// none, or that's no value of it.
+// unicodeRanges reads a unicode-range, and how it's written.
+func unicodeRanges(v []css.Token) ([][2]rune, string, bool) {
+	var rs [][2]rune
+	var out []string
+	for i, t := range v {
+		if i%2 == 1 {
+			if t.Kind != css.Comma {
+				return nil, "", false
+			}
+			continue
+		}
+		lo, hi, ok := parseURange(t.Value)
+		if t.Kind != css.URange || !ok {
+			return nil, "", false
+		}
+		rs = append(rs, [2]rune{lo, hi})
+		s := fmt.Sprintf("U+%X", lo)
+		if hi != lo {
+			s += fmt.Sprintf("-%X", hi)
+		}
+		out = append(out, s)
+	}
+	if len(v)%2 == 0 {
+		return nil, "", false
+	}
+	return rs, strings.Join(out, ", "), true
+}
+
+func init() {
+	style.UnicodeRangeText = func(v []css.Token) (string, bool) {
+		_, s, ok := unicodeRanges(trimWS(v))
+		return s, ok
+	}
+}
+
+// set sets a descriptor; false: it's none, or that's no value of it.
 func (f *webFace) set(name string, v []css.Token) bool {
+	whole := v
+	v = trimWS(v)
 	if len(v) == 0 {
 		return false
 	}
@@ -76,87 +113,28 @@ func (f *webFace) set(name string, v []css.Token) bool {
 		f.setFamily(strings.Join(parts, " "))
 		f.descs[name] = strings.Join(parts, " ") // (a rule's: without quotes)
 		return true
-	case "font-weight":
-		var ws []float32
-		for _, t := range v {
-			switch {
-			case t.Kind == css.Number && t.Num >= 1 && t.Num <= 1000:
-				ws = append(ws, float32(t.Num))
-				norm += " " + num(t.Num)
-			case t.IsIdent("bold"):
-				ws = append(ws, 700)
-				norm += " bold"
-			case t.IsIdent("normal"), t.IsIdent("auto") && one:
-				ws = append(ws, 400)
-				norm += " " + strings.ToLower(t.Value)
-			default:
-				return false
-			}
+	case "font-weight", "font-style", "font-stretch", "font-width":
+		if name == "font-width" {
+			name = "font-stretch"
 		}
-		if len(ws) > 2 {
+		r, auto, ok := style.FaceRange(name, whole)
+		if !ok {
 			return false
 		}
-		f.weight = [2]float32{slices.Min(ws), slices.Max(ws)}
-	case "font-style":
-		switch {
-		case one && (word == "normal" || word == "italic" || word == "auto"):
-			norm = word
-		case word == "oblique" && len(v) <= 3:
-			norm = word
-			for _, t := range v[1:] {
-				if t.Kind != css.Dimension || t.Unit != "deg" && t.Unit != "rad" && t.Unit != "grad" && t.Unit != "turn" {
-					return false
-				}
-				norm += " " + num(t.Num) + t.Unit
-			}
+		switch name {
+		case "font-weight":
+			f.weight, f.autoWeight = r, auto
+		case "font-style":
+			f.slope, f.autoSlope = r, auto
 		default:
-			return false
+			f.stretch, f.autoStretch = r, auto
 		}
-		f.italic = word == "italic" || word == "oblique"
-	case "font-stretch", "font-width":
-		name = "font-stretch"
-		if p, ok := stretches[word]; one && (ok || word == "auto") {
-			f.stretch, norm = p, word
-			if !ok {
-				f.stretch = 100
-			}
-			break
-		}
-		if len(v) > 2 {
-			return false
-		}
-		for _, t := range v {
-			if t.Kind != css.Percentage || t.Num < 0 {
-				return false
-			}
-			norm += " " + num(t.Num) + "%"
-		}
-		f.stretch = float32(v[0].Num)
+		norm = style.Normalize(name, whole)
 	case "unicode-range":
-		var rs [][2]rune
-		var out []string
-		for i, t := range v {
-			if i%2 == 1 {
-				if t.Kind != css.Comma {
-					return false
-				}
-				continue
-			}
-			lo, hi, ok := parseURange(t.Value)
-			if t.Kind != css.URange || !ok {
-				return false
-			}
-			rs = append(rs, [2]rune{lo, hi})
-			s := fmt.Sprintf("U+%X", lo)
-			if hi != lo {
-				s += fmt.Sprintf("-%X", hi)
-			}
-			out = append(out, s)
-		}
-		if len(v)%2 == 0 {
+		var ok bool
+		if f.ranges, norm, ok = unicodeRanges(v); !ok {
 			return false
 		}
-		f.ranges, norm = rs, strings.Join(out, ", ")
 	case "font-variant":
 		for _, t := range v {
 			if t.Kind != css.Ident {
@@ -199,13 +177,26 @@ func (f *webFace) set(name string, v []css.Token) bool {
 		}
 		f.display, norm = word, word
 	case "ascent-override", "descent-override", "line-gap-override", "size-adjust":
+		var o text.Override
 		switch {
 		case one && word == "normal" && name != "size-adjust":
 			norm = word
-		case one && v[0].Kind == css.Percentage && v[0].Num >= 0:
-			norm = num(v[0].Num) + "%"
 		default:
-			return false
+			p, ok := style.FacePercent(whole)
+			if !ok {
+				return false
+			}
+			norm, o = style.Normalize(name, whole), text.Override{Set: true, Of: p / 100}
+		}
+		switch name {
+		case "ascent-override":
+			f.ascent = o
+		case "descent-override":
+			f.descent = o
+		case "line-gap-override":
+			f.gap = o
+		default:
+			f.size = o.Of
 		}
 	default:
 		return false
@@ -214,20 +205,27 @@ func (f *webFace) set(name string, v []css.Token) bool {
 	return true
 }
 
+// takes says whether an @font-face rule takes v for descriptor name.
+func (f *webFace) takes(name string, v []css.Token) bool {
+	v = css.TrimWS(v)
+	if name == "src" {
+		srcs, _ := parseFontSrc(v, nil)
+		return len(srcs) > 0
+	}
+	if name == "font-family" && len(v) == 1 && v[0].Kind == css.Ident && fontWide[strings.ToLower(v[0].Value)] {
+		return false
+	}
+	return f.set(name, v)
+}
+
 // fontSource reads a FontFace's source; false: it's none.
 func fontSource(src string, base *url.URL) ([]fontSrc, bool) {
 	ds := css.ParseDescriptors("src:" + src)
 	if len(ds) != 1 || ds[0].Name != "src" || ds[0].Important {
 		return nil, false
 	}
-	parts := css.SplitTop(ds[0].Value, css.Comma)
-	for _, p := range parts {
-		p = css.TrimWS(p)
-		if len(p) == 0 || p[0].Kind != css.URL && !(p[0].Kind == css.Function && (strings.EqualFold(p[0].Value, "url") || strings.EqualFold(p[0].Value, "local"))) {
-			return nil, false
-		}
-	}
-	return parseFontSrc(trimWS(ds[0].Value), base), len(parts) > 0
+	srcs, _ := parseFontSrc(ds[0].Value, base)
+	return srcs, len(srcs) > 0
 }
 
 // readFont parses a font (nil: its tables can't be read).
@@ -243,36 +241,78 @@ func readFont(sfnt []byte) *text.WebFont {
 type fontLook struct {
 	families string // as normalized, a line each
 	weight   float32
-	italic   bool
+	slope    float32 // in degrees
 	stretch  float32
 }
 
 // off is how far face f is from l: the least is what l takes. The
 // stretch counts first, then the style, then the weight.
 func (l fontLook) off(f *webFace) [3]float32 {
+	// far is how far v is from a range: those above it are a step further
+	// for up, those below for down.
+	far := func(v float32, r [2]float32, up, down float32) float32 {
+		switch {
+		case r[0] > v:
+			return r[0] - v + 1000*up
+		case r[1] < v:
+			return v - r[1] + 1000*down
+		}
+		return 0
+	}
 	var d [3]float32
-	if d[0] = abs32(f.stretch - l.stretch); d[0] > 0 && (f.stretch > l.stretch) == (l.stretch <= 100) {
-		d[0] += 1000 // (narrower first, for what's not wide; wider for what is)
+	if l.stretch <= 100 {
+		d[0] = far(l.stretch, f.stretch, 1, 0) // (narrower first, for what's not wide)
+	} else {
+		d[0] = far(l.stretch, f.stretch, 0, 1)
 	}
-	if f.italic != l.italic {
-		d[1] = 1
-	}
-	switch lo, hi, w := f.weight[0], f.weight[1], l.weight; {
-	case lo <= w && w <= hi:
-	case lo > w:
-		d[2] = lo - w
-		if w < 400 || w <= 500 && lo > 500 {
-			d[2] += 1000
+	switch s, r := l.slope, f.slope; {
+	case s >= style.Oblique:
+		d[1] = far(s, r, 0, 1)
+	case s >= 0:
+		d[1] = far(s, r, 1, 0)
+		if r[1] < 0 {
+			d[1] = far(s, r, 0, 2)
+		}
+	case s > -style.Oblique:
+		d[1] = far(s, r, 0, 1)
+		if r[0] >= 0 {
+			d[1] = far(s, r, 2, 0)
 		}
 	default:
-		d[2] = w - hi
-		if w > 500 {
-			d[2] += 1000
-		} else if w >= 400 {
-			d[2] += 500 // (between those up to 500 and those past it)
-		}
+		d[1] = far(s, r, 1, 0)
+	}
+	switch w, r := l.weight, f.weight; {
+	case w < 400:
+		d[2] = far(w, r, 1, 0)
+	case w > 500:
+		d[2] = far(w, r, 0, 1)
+	case r[0] > 500:
+		d[2] = far(w, r, 2, 0)
+	default:
+		d[2] = far(w, r, 0, 1) // (up to 500 first, then those below)
 	}
 	return d
+}
+
+// best are the faces of family fam a font of look l takes, whatever's
+// become of them (fs.mu held).
+func (fs *fontSet) best(fam string, l fontLook) []*webFace {
+	var out []*webFace
+	var least [3]float32
+	for _, f := range fs.faces {
+		if f.family != fam {
+			continue
+		}
+		d := l.off(f)
+		c := slices.Compare(d[:], least[:])
+		if len(out) == 0 || c < 0 {
+			out, least, c = out[:0], d, 0
+		}
+		if c == 0 {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // matching are the faces a font of look l takes for text with runes, of
@@ -280,18 +320,8 @@ func (l fontLook) off(f *webFace) [3]float32 {
 func (fs *fontSet) matching(l fontLook, runes *runeSet) []*webFace {
 	var out []*webFace
 	for fam := range strings.SplitSeq(l.families, "\n") {
-		var best [3]float32
-		found := false
-		for _, f := range fs.faces {
-			if f.family != fam {
-				continue
-			}
-			if d := l.off(f); !found || slices.Compare(d[:], best[:]) < 0 {
-				best, found = d, true
-			}
-		}
-		for _, f := range fs.faces {
-			if found && f.family == fam && l.off(f) == best && f.covers(runes) && !slices.Contains(out, f) {
+		for _, f := range fs.best(fam, l) {
+			if f.covers(runes) && !slices.Contains(out, f) {
 				out = append(out, f)
 			}
 		}

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
@@ -23,9 +24,11 @@ type styleSrc struct {
 	only func(string) bool
 	// plain: none may be !important (an @function's).
 	plain bool
-	text  string
-	blk   *style.Block
-	ok    bool
+	// face: it's an @font-face's, of descriptors.
+	face bool
+	text string
+	blk  *style.Block
+	ok   bool
 }
 
 // inlineSrc is element n's style attribute.
@@ -66,7 +69,21 @@ func (s *styleSrc) parse(e *scriptEnv, t string) *style.Block {
 	if s.plain {
 		t = style.PlainDecls(t)
 	}
-	return style.ParseBlock(t, s.valid(e))
+	b := style.ParseBlock(t, s.valid(e))
+	if s.face {
+		// (font-width is another name for font-stretch: the later one is it)
+		for i := len(b.Decls) - 1; i >= 0; i-- {
+			if b.Decls[i].Name != "font-width" {
+				continue
+			}
+			d := b.Decls[i]
+			d.Name = "font-stretch"
+			b.Decls = slices.DeleteFunc(b.Decls, func(o style.Decl) bool { return o.Name == "font-width" || o.Name == d.Name })
+			b.Decls = append(b.Decls, d)
+			break
+		}
+	}
+	return b
 }
 
 // commit writes the block back as its text.
@@ -121,6 +138,9 @@ func hasDecl(b *style.Block, prop string) bool {
 // a custom one is taken as it is, and so is one Chrome has a name for that
 // the styler doesn't know.
 func (s *styleSrc) valid(e *scriptEnv) style.Valid {
+	if s.face {
+		return func(prop string, v []css.Token) bool { return newWebFace().takes(prop, v) }
+	}
 	only := s.only
 	if !s.check || e.d == nil || e.d.styler == nil {
 		if only != nil {

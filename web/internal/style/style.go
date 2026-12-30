@@ -348,14 +348,18 @@ type Font struct {
 	// sans-serif, monospace, system-ui…) are lower case.
 	Families []string
 	Size     float32 // px
-	Weight   int     // 1 to 1000
+	Weight   float32 // 1 to 1000
 	Style    string  // normal italic oblique
+	Angle    float32 // oblique's, in degrees, if it gives one
 	Stretch  float32 // percent
 	// The font-variant-* longhands' keywords ("" for normal; Ligatures
 	// may be none).
 	Caps, Ligatures, Numeric, EastAsian, Position, Alternates, Emoji string
 	Kerning                                                          string // "" (auto), normal, none
 	NoOpticalSizing                                                  bool
+	// Named are the features Alternates' functions turn on ("tag value"
+	// pairs), as @font-feature-values rules have them.
+	Named string
 	// Features and Variations are font-feature-settings' and
 	// font-variation-settings'.
 	Features, Variations []FontSetting

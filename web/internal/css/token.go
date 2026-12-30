@@ -135,8 +135,14 @@ func escapeIdent(s string) string {
 }
 
 // Tokenize splits s into tokens (comments dropped), ending without EOF.
-func Tokenize(s string) []Token {
-	t := tokenizer{s: preprocess(s)}
+func Tokenize(s string) []Token { return (&tokenizer{s: preprocess(s)}).all() }
+
+// TokenizeRanges splits a unicode-range's value.
+func TokenizeRanges(s string) []Token {
+	return (&tokenizer{s: strings.TrimSpace(preprocess(s)), depth: 1, last: Colon}).all()
+}
+
+func (t *tokenizer) all() []Token {
 	var out []Token
 	for {
 		tok := t.next()

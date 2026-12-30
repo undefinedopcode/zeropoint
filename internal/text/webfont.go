@@ -2,6 +2,7 @@ package text
 
 import (
 	"bytes"
+	"cmp"
 	"slices"
 	"strings"
 
@@ -30,6 +31,75 @@ type FontFace struct {
 	// unicode-range): others it has are as if it hadn't. A static font's
 	// faces all take the first's.
 	Ranges [][2]rune
+	// Size is what it's drawn at of the text's size (0: all of it), as
+	// size-adjust says, and Ascent, Descent and Gap what's taken for the
+	// font's own, in parts of that size.
+	Size                 float32
+	Ascent, Descent, Gap Override
+}
+
+// Override is a metric said of a font in place of its own.
+type Override struct {
+	Set bool
+	Of  float32
+}
+
+// said is what an added face was said to be.
+type said struct {
+	weight  font.Weight
+	italic  bool
+	space   bool    // it's for spaces: a list's metrics are its, if it's first
+	size    float32 // of the text's
+	a, d, g Override
+}
+
+// sizeOf is what of the text's size f is drawn at.
+func (s *System) sizeOf(f *font.Font) float32 {
+	if d, ok := s.said[f]; ok {
+		return d.size
+	}
+	return 1
+}
+
+// extents are f's metrics at a size to the em (its own, sizeOf's in it).
+func (s *System) extents(f *font.Face, size float32) (ascent, descent, gap float32, ok bool) {
+	ext, ok := f.FontHExtents()
+	if ok {
+		k := size / float32(f.Upem())
+		ascent, descent, gap = ext.Ascender*k, -ext.Descender*k, ext.LineGap*k
+	}
+	if d, had := s.said[f.Font]; had {
+		if d.a.Set {
+			ascent, ok = d.a.Of*size, true
+		}
+		if d.d.Set {
+			descent, ok = d.d.Of*size, true
+		}
+		if d.g.Set {
+			gap = d.g.Of * size
+		}
+	}
+	return ascent, descent, gap, ok
+}
+
+// primary is the font a list of families' metrics are of: the first
+// that's for spaces (a page's font needn't have one).
+func (s *System) primary(families string, fm *fontscan.FontMap) *font.Face {
+	if m := s.maps[families]; m != nil {
+		for _, fam := range m.fams {
+			as := s.added[font.NormalizeFamily(fam)]
+			if len(as) == 0 {
+				break
+			}
+			if s.said[as[0].face.Font].space {
+				return as[0].face
+			}
+		}
+	}
+	if f := fm.ResolveFace(' '); f != nil {
+		return f
+	}
+	return fm.ResolveFace('x')
 }
 
 // limit limits a font to ranges (none: all it has).
@@ -198,6 +268,11 @@ func (s *System) addFont(family string, wf *WebFont, faces []FontFace) {
 		if wf.hasTab {
 			s.keepTables(fc.Font, wf.tables)
 		}
+		if s.said == nil {
+			s.said = map[*font.Font]said{}
+		}
+		s.said[fc.Font] = said{weight: font.Weight(f.Weight), italic: f.Italic, size: cmp.Or(f.Size, 1), a: f.Ascent, d: f.Descent, g: f.Gap,
+			space: len(f.Ranges) == 0 || slices.ContainsFunc(f.Ranges, func(r [2]rune) bool { return r[0] <= ' ' && ' ' <= r[1] })}
 		st := font.StyleNormal
 		if f.Italic {
 			st = font.StyleItalic
@@ -226,9 +301,37 @@ func (s *System) RemoveFont(family string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	name := font.NormalizeFamily(family)
-	if _, ok := s.added[name]; !ok {
+	had, ok := s.added[name]
+	if !ok {
 		return
 	}
 	delete(s.added, name)
 	s.forget(name)
+	for _, a := range had {
+		s.forgetFont(a.face.Font)
+	}
+}
+
+// forgetFont drops what's kept by font f, which is gone.
+func (s *System) forgetFont(f *font.Font) {
+	delete(s.said, f)
+	delete(s.instances, f)
+	delete(s.tables, f)
+	delete(s.mono, f)
+	delete(s.locs, f)
+	delete(s.halts, f)
+	for k, face := range s.synth {
+		if k.face.Font == f {
+			delete(s.synth, k)
+			delete(s.synthOf, face)
+		}
+	}
+	for k, face := range s.varied {
+		if k.f == f {
+			delete(s.varied, k)
+			if face.Font != f {
+				s.forgetFont(face.Font)
+			}
+		}
+	}
 }

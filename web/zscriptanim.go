@@ -121,6 +121,7 @@ func (e *scriptEnv) setupAnim() {
 	host.SetOperation("animEaseAt", 2, func(c js.Call) js.Value {
 		return js.Float(animEaseAt(c.Arg(0).String(), argFloat(c.Arg(1))))
 	})
+	host.SetOperation("easingText", 1, func(c js.Call) js.Value { return js.Str(easingText(c.Arg(0).String())) })
 	host.SetOperation("animEasing", 1, func(c js.Call) js.Value { return js.Str(animEasing(c.Arg(0).String())) })
 	e.vm.Global().Set("__host", host.Value())
 	e.vm.MarkBuiltin("anim")

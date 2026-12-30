@@ -206,6 +206,7 @@ func (st *Styler) copySheet(sh *css.Sheet) *css.Sheet {
 	}
 	c.PositionTry = append([]css.PositionTry(nil), sh.PositionTry...)
 	c.CounterStyles = append([]css.CounterStyle(nil), sh.CounterStyles...)
+	c.FeatureValues = append([]css.FeatureValues(nil), sh.FeatureValues...)
 	c.Functions = append([]css.CustomFunction(nil), sh.Functions...)
 	c.Named = append([]css.LayerName(nil), sh.Named...)
 	c.Properties = append([]css.Property(nil), sh.Properties...)
@@ -295,6 +296,9 @@ func (st *Styler) addWithImports(sh *css.Sheet, base *url.URL, media []css.Media
 		}
 		for i := range sh.CounterStyles {
 			under(&sh.CounterStyles[i].Media)
+		}
+		for i := range sh.FeatureValues {
+			under(&sh.FeatureValues[i].Media)
 		}
 		for i := range sh.Functions {
 			under(&sh.Functions[i].Media)

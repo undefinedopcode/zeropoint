@@ -20,11 +20,11 @@ func (z *Zero) svgShape(s string, f svg.Font) svg.TextRun {
 	if ts == nil || f.Size <= 0 {
 		return r
 	}
-	sf := style.Font{Families: f.Families, Size: float32(f.Size), Weight: f.Weight, Style: "normal", Stretch: 100}
+	sf := style.Font{Families: f.Families, Size: float32(f.Size), Weight: float32(f.Weight), Style: "normal", Stretch: 100}
 	if f.Italic {
 		sf.Style = "italic"
 	}
-	var web func(string) string
+	var web func(style.Font, string) string
 	if z.cur != nil && z.cur.fonts != nil {
 		web = z.cur.fonts.webFont
 	}

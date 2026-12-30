@@ -434,7 +434,7 @@ func animEaseAt(v string, x float64) float64 {
 	return x
 }
 
-// animEasing is timing function v as CSS serializes it ("" if it isn't
+// animEasing is timing function v as CSS serializes it, but exact ("" if it isn't
 // one).
 func animEasing(v string) string {
 	ts := css.TrimWS(css.Tokenize(strings.TrimSpace(v)))
@@ -445,5 +445,13 @@ func animEasing(v string) string {
 	if !ok {
 		return ""
 	}
-	return e.String()
+	return e.Exact()
+}
+
+// easingText is a timing function from animEasing as scripts see it.
+func easingText(v string) string {
+	if e, ok := style.ParseEasing(v); ok {
+		return e.String()
+	}
+	return v
 }

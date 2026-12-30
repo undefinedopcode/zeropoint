@@ -215,6 +215,8 @@
     Object.assign(t, n);
     return t;
   }
+  // shownEasing is an easing as scripts read it (kept to its last digit).
+  function shownEasing(v) { return v.startsWith("cubic-") ? host.easingText(v) : v; }
   function easing(v) {
     v = String(v);
     var c = host.animEasing(v);
@@ -443,7 +445,7 @@
       var e = slot(this, $$e), t = e.timing;
       if (e.anim) slot(e.anim, $$s);
       return { delay: t.delay, endDelay: t.endDelay, fill: t.fill, iterationStart: t.iterationStart, iterations: t.iterations,
-        duration: t.duration, direction: t.direction, easing: t.easing };
+        duration: t.duration, direction: t.direction, easing: shownEasing(t.easing) };
     }
     getComputedTiming() {
       var e = slot(this, $$e), a = e.anim;
@@ -491,7 +493,7 @@
       if (e.anim) slot(e.anim, $$s);
       var frames = e.frames, offs = computedOffsets(frames, e.anim && rangeOffset(e.anim));
       return frames.map(function (f, i) {
-        var css = e.anim && e.anim[$$s].css, o = { offset: f.offset, easing: f.easing, composite: f.composite };
+        var css = e.anim && e.anim[$$s].css, o = { offset: f.offset, easing: shownEasing(f.easing), composite: f.composite };
         if (!css) o.computedOffset = offs[i];
         for (var p in f.props) o[p] = f.props[p];
         if (css) o.computedOffset = offs[i];

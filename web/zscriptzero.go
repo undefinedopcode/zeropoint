@@ -70,7 +70,7 @@ func (z *Zero) newStyler(d *zeroDoc, w, h float32, dark bool, get style.Fetch) *
 		if z.viewed.ts == nil {
 			return style.FontUnits{}, false
 		}
-		var web func(string) string
+		var web func(style.Font, string) string
 		if d.fonts != nil {
 			web = d.fonts.webFont
 		}

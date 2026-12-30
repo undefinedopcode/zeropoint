@@ -38,7 +38,7 @@ type Layout struct {
 	LineQuirks bool
 	// WebFont, if set, is the text system's family for a CSS family the
 	// page has fonts of (web fonts), or "".
-	WebFont func(family string) string
+	WebFont func(style.Font, string) string
 	// Memo, if set, keeps measures from layout to layout of the
 	// document.
 	Memo *Memo
@@ -95,8 +95,8 @@ type Layout struct {
 
 // Page is a laid-out document.
 type Page struct {
-	webFont    func(string) string // (Layout.WebFont)
-	unlettered bool                // it has no ::first-letter nor ::first-line
+	webFont    func(style.Font, string) string // (Layout.WebFont)
+	unlettered bool                            // it has no ::first-letter nor ::first-line
 	Root       *Box
 	caret      *Caret  // (SetCaret)
 	scale      float32 // the device pixels to one of its, as last painted

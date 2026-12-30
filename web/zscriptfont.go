@@ -148,6 +148,9 @@ func (e *scriptEnv) setupFonts(host *js.Object) {
 			return nil
 		}
 		news := fs.news
+		for _, f := range news {
+			f.told = f.told || f.status() == 2
+		}
 		fs.news = nil
 		return list(news)
 	})

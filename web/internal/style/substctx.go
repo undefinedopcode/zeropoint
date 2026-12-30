@@ -5,6 +5,7 @@ package style
 // functions sibling-index() and sibling-count().
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -89,6 +90,7 @@ type substCtx struct {
 type guard struct {
 	stack  []string
 	cyclic map[string]bool
+	low    map[string]string // for what's in a cycle, the first resolved of those it's in
 }
 
 func (g *guard) push(name string) { g.stack = append(g.stack, name) }
@@ -102,14 +104,25 @@ func (g *guard) cycle(name string) bool {
 			continue
 		}
 		if g.cyclic == nil {
-			g.cyclic = map[string]bool{}
+			g.cyclic, g.low = map[string]bool{}, map[string]string{}
 		}
-		for _, k := range g.stack[i:] {
+		for j, k := range g.stack[i:] {
 			g.cyclic[k] = true
+			if l, ok := g.low[k]; !ok || slices.Index(g.stack[:i+j+1], l) > i {
+				g.low[k] = name
+			}
 		}
 		return true
 	}
 	return false
+}
+
+// again is name, resolved and in a cycle, come upon again: if what the
+// cycle began with is still being resolved, all from there on is in it.
+func (g *guard) again(name string) {
+	for g.cyclic[name] && !g.cycle(name) && g.low[name] != name {
+		name = g.low[name]
+	}
 }
 
 func tainted(v []css.Token) bool {

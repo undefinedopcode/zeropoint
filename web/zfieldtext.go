@@ -23,7 +23,7 @@ func (fm *zform) typeset(f *zfield, e *zp.El, dots bool) {
 		return
 	}
 	w, lang, k := fm.built[f.n].CW-abs32(fm.spinOf(f).shape), layout.LangOf(f.n), fm.zoomed()
-	var web func(string) string
+	var web func(style.Font, string) string
 	fonts := 0
 	if fs := fm.doc.fonts; fs != nil {
 		web, fonts = fs.webFont, fs.count()
@@ -72,16 +72,16 @@ func (fm *zform) typeset(f *zfield, e *zp.El, dots bool) {
 
 // webFont is the page's fonts' names in the text system (nil: it has
 // none).
-func (fm *zform) webFont() func(string) string {
+func (fm *zform) webFont() func(style.Font, string) string {
 	if fs := fm.doc.fonts; fs != nil {
 		return fs.webFont
 	}
 	return nil
 }
 
-// count is how many families of the page's fonts the text system has.
+// count changes as faces of the page's fonts come in or go.
 func (fs *fontSet) count() int {
 	fs.mu.Lock()
 	defer fs.unlock()
-	return len(fs.added)
+	return fs.gen
 }

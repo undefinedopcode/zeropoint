@@ -75,3 +75,40 @@ func TestAddFontRanges(t *testing.T) {
 		t.Errorf("iterated %q", string(got))
 	}
 }
+
+// TestFontOverrides: an @font-face rule's size-adjust and metrics are
+// taken for the font's.
+func TestFontOverrides(t *testing.T) {
+	s, wf := overridden(t)
+	s.AddFont("Plain", wf, []FontFace{{Weight: 400}})
+	s.AddFont("Half", wf, []FontFace{{Weight: 400, Size: 0.5, Ascent: Override{true, 2}, Gap: Override{true, 1}}})
+	at := func(fam string) (Metrics, float32) {
+		st := Style{Family: fam, Size: 40, Weight: 400, Exact: true}
+		return s.Metrics(st), s.Shape("Hello", st).Lines[0].Width
+	}
+	m, w := at("Plain")
+	h, hw := at("Half")
+	if d := hw - w/2; d < -0.3 || d > 0.3 {
+		t.Errorf("at half its size it's %v wide, not half of %v", hw, w)
+	}
+	if h.Ascent != 40 || h.Gap != 20 || h.Descent != m.Descent/2 || h.XHeight != m.XHeight/2 {
+		t.Errorf("metrics %+v, of %+v", h, m)
+	}
+	s.RemoveFont("Half")
+	s.RemoveFont("Plain")
+	if len(s.said) != 0 || len(s.instances) != 0 {
+		t.Errorf("%d fonts kept once they're gone", len(s.said))
+	}
+}
+
+func overridden(t *testing.T) (*System, *WebFont) {
+	data, err := os.ReadFile("../../web/internal/woff/testdata/roboto.woff")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wf, err := ParseFont(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return New(1024, nil), wf
+}

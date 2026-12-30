@@ -46,4 +46,6 @@ func canvasDim(n *dom.Node, attr string, def int) int {
 
 // TextStyle is the text system's style for a CSS font, with the page's
 // web fonts (web maps a CSS family to the text system's; nil: none).
-func TextStyle(f style.Font, web func(string) string) text.Style { return fontStyleWith(f, web) }
+func TextStyle(f style.Font, web func(style.Font, string) string) text.Style {
+	return fontStyleWith(f, web)
+}

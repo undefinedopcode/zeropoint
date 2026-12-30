@@ -42,7 +42,7 @@ func (st *Styler) CanvasFont(v string, parentSize float32) (Font, bool) {
 func (f Font) CanvasString() string {
 	var parts []string
 	if f.Style != "" && f.Style != "normal" {
-		parts = append(parts, f.Style)
+		parts = append(parts, f.StyleText())
 	}
 	if f.Caps == "small-caps" {
 		parts = append(parts, "small-caps")
@@ -52,7 +52,7 @@ func (f Font) CanvasString() string {
 	case 700:
 		parts = append(parts, "bold")
 	default:
-		parts = append(parts, strconv.Itoa(f.Weight))
+		parts = append(parts, fmtF(f.Weight))
 	}
 	parts = append(parts, strconv.FormatFloat(float64(f.Size), 'f', -1, 32)+"px")
 	fams := make([]string, len(f.Families))

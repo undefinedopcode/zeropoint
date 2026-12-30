@@ -11,7 +11,7 @@ import (
 
 // SizeAdjust is font-size-adjust's: the font is sized so its metric
 // (ex-height, cap-height, ch-width, ic-width or ic-height) is Value
-// times the font size (none if Value is 0; FromFont: the first
+// times the font size (none if Metric is ""; FromFont: the first
 // available font's own).
 type SizeAdjust struct {
 	Metric   string
@@ -24,10 +24,9 @@ const (
 	NoSynthWeight uint8 = 1 << iota
 	NoSynthStyle
 	NoSynthSmallCaps
-	NoSynthPosition
 )
 
-var synthLonghands = []string{"font-synthesis-weight", "font-synthesis-style", "font-synthesis-small-caps", "font-synthesis-position"}
+var synthLonghands = []string{"font-synthesis-weight", "font-synthesis-style", "font-synthesis-small-caps"}
 
 func init() {
 	reg("image-rendering", true, "auto", keywords(func(s *Style) *string { return &s.ImageRendering },
@@ -84,22 +83,33 @@ func init() {
 		}, nil)
 	}
 	shorthands["font-synthesis"] = shorthand{fixed(synthLonghands...), func(v []css.Token, _ string) []longhand {
-		vals := []string{"none", "none", "none", "none"}
+		vals := []string{"none", "none", "none"}
 		if kw(v) != "none" {
 			for _, w := range words(v) {
-				i := map[string]int{"weight": 0, "style": 1, "small-caps": 2, "position": 3}[kw(w)]
-				if k := kw(w); k != "weight" && k != "style" && k != "small-caps" && k != "position" || vals[i] == "auto" {
+				i := map[string]int{"weight": 0, "style": 1, "small-caps": 2}[kw(w)]
+				if k := kw(w); k != "weight" && k != "style" && k != "small-caps" || vals[i] == "auto" {
 					return nil
 				}
 				vals[i] = "auto"
 			}
 		}
-		out := make([]longhand, 4)
+		out := make([]longhand, 3)
 		for i, n := range synthLonghands {
 			out[i] = longhand{n, css.Tokenize(vals[i])}
 		}
 		return out
 	}}
+	canonical["font-synthesis"] = func(v []css.Token) (string, bool) {
+		ls := shorthands["font-synthesis"].expand(v, "")
+		if ls == nil {
+			return "", false
+		}
+		vals := make([]string, len(ls))
+		for i, l := range ls {
+			vals[i] = kw(l.value)
+		}
+		return synthesisValue(vals), true
+	}
 }
 
 // renderingValue is these properties' computed values.
@@ -113,7 +123,7 @@ func renderingValue(s *Style, p string) (string, bool) {
 		return orDefault(s.SkipInk, "auto"), true
 	case "font-size-adjust":
 		a := s.Font.SizeAdjust
-		if a.Value == 0 && !a.FromFont {
+		if a.Metric == "" {
 			return "none", true
 		}
 		v := Num(float64(a.Value))

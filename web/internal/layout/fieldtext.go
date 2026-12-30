@@ -29,7 +29,7 @@ type FieldText struct {
 // NewFieldText is s's text in a field w wide, of one line (an <input>'s)
 // or more. fonts changes when the page's fonts do, which web gives (as
 // Layout.WebFont).
-func NewFieldText(ts *text.System, s *style.Style, lang string, w float32, oneLine, dots bool, web func(string) string, fonts int) *FieldText {
+func NewFieldText(ts *text.System, s *style.Style, lang string, w float32, oneLine, dots bool, web func(style.Font, string) string, fonts int) *FieldText {
 	f := &FieldText{root: *s, lang: lang, w: w, fams: map[string]string{}, dots: dots}
 	r := &f.root
 	if !s.TextDecoration.None() {
@@ -43,8 +43,8 @@ func NewFieldText(ts *text.System, s *style.Style, lang string, w float32, oneLi
 		r.WhiteSpaceCollapse, r.TextWrap = "preserve", "nowrap"
 	}
 	if web != nil {
-		fontStyleWith(r.Font, func(fam string) string {
-			f.fams[fam] = web(fam)
+		fontStyleWith(r.Font, func(of style.Font, fam string) string {
+			f.fams[fam] = web(of, fam)
 			return f.fams[fam]
 		})
 	}
@@ -68,7 +68,7 @@ func NewFieldText(ts *text.System, s *style.Style, lang string, w float32, oneLi
 func (f *FieldText) Key() uint64 { return f.key }
 
 func (f *FieldText) layout(ts *text.System) *Layout {
-	return &Layout{Text: ts, WebFont: func(fam string) string { return f.fams[fam] }}
+	return &Layout{Text: ts, WebFont: func(_ style.Font, fam string) string { return f.fams[fam] }}
 }
 
 // Rows lays out a line of the field's text (what's between two new

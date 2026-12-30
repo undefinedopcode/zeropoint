@@ -62,9 +62,9 @@ func valueIn(s *Style, p string, w, h float32, sized bool) (string, bool) {
 	case "font-size":
 		return px(s.Font.Size), true
 	case "font-weight":
-		return strconv.Itoa(s.Font.Weight), true
+		return fmtF(s.Font.Weight), true
 	case "font-style":
-		return s.Font.Style, true
+		return s.Font.StyleText(), true
 	case "line-height":
 		if s.LineHeight.Kind == LineNormal {
 			return "normal", true

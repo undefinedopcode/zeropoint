@@ -447,7 +447,7 @@
     CSSLayerStatementRule = ruleKind("CSSLayerStatementRule", 0), CSSContainerRule = ruleKind("CSSContainerRule", 0, CSSConditionRule),
     CSSNestedDeclarations = ruleKind("CSSNestedDeclarations", 0),
     CSSViewTransitionRule = ruleKind("CSSViewTransitionRule", 0), CSSPositionTryRule = ruleKind("CSSPositionTryRule", 0),
-    CSSFontPaletteValuesRule = ruleKind("CSSFontPaletteValuesRule", 0), CSSCounterStyleRule = ruleKind("CSSCounterStyleRule", 11),
+    CSSFontPaletteValuesRule = ruleKind("CSSFontPaletteValuesRule", 0), CSSFontFeatureValuesRule = ruleKind("CSSFontFeatureValuesRule", 14), CSSCounterStyleRule = ruleKind("CSSCounterStyleRule", 11),
     CSSFunctionRule = ruleKind("CSSFunctionRule", 0, CSSGroupingRule), CSSFunctionDeclarations = ruleKind("CSSFunctionDeclarations", 0),
     CSSScopeRule = ruleKind("CSSScopeRule", 0, CSSGroupingRule), CSSPropertyRule = ruleKind("CSSPropertyRule", 0), CSSStartingStyleRule = ruleKind("CSSStartingStyleRule", 0, CSSGroupingRule);
   // descriptors is an at-rule's body's descriptors, by name, their values
@@ -535,7 +535,9 @@
     if (r instanceof CSSKeyframeRule) return f.keyText + " " + block(f.style.cssText);
     if (r instanceof CSSPageRule) return "@page " + (f.selectorText ? f.selectorText + " " : "") + block(f.style.cssText);
     if (r instanceof CSSFontFaceRule) return "@font-face " + block(f.style.cssText);
+    if (r instanceof CSSFontPaletteValuesRule) return "@font-palette-values " + g.CSS.escape(f.name) + " " + block([["font-family", f.fontFamily], ["base-palette", f.basePalette], ["override-colors", f.overrideColors]].map(function (d) { return d[1] && d[0] + ": " + d[1] + ";"; }).filter(Boolean).join(" "));
     if (r instanceof CSSCounterStyleRule) return counterText(f);
+    if (r instanceof CSSFontFeatureValuesRule) return featuresText(f);
     if (r instanceof CSSImportRule) return importText(f);
     if (r instanceof CSSFunctionRule) return ruleText0(r, true);
     if (r instanceof CSSGroupingRule) {
@@ -556,7 +558,7 @@
     var style = r instanceof CSSStyleRule, head = style ? f.selectorText : r instanceof CSSMediaRule ? "@media " + mediaText(f.media) : r[$$head];
     if (r instanceof CSSFunctionRule) return head + " { " + f.rules.map(function (k) { return (shown ? cssText(k) : ruleText(k)) + " "; }).join("") + "}";
     if (r instanceof CSSPositionTryRule) return "@position-try " + f.name + " " + block(decls);
-    if (r instanceof CSSKeyframesRule || r instanceof CSSPageRule || r instanceof CSSFontFaceRule || r instanceof CSSCounterStyleRule || r instanceof CSSImportRule) return cssText(r);
+    if (r instanceof CSSKeyframesRule || r instanceof CSSPageRule || r instanceof CSSFontFaceRule || r instanceof CSSCounterStyleRule || r instanceof CSSFontFeatureValuesRule || r instanceof CSSFontPaletteValuesRule || r instanceof CSSImportRule) return cssText(r);
     if (!(f.rules && f.rules.length)) return style ? head + " " + block(decls) : head + " {\n}";
     if (decls) lines.push(decls);
     f.rules.forEach(function (k) { lines.push(shown ? cssText(k) : ruleText(k)); });
@@ -807,6 +809,55 @@
     }
     return null;
   }
+  // @font-feature-values: a map from names to numbers for each kind.
+  var featureKinds = ["annotation", "ornaments", "stylistic", "swash", "character-variant", "styleset"], featuresOf = new WeakMap();
+  function featuresText(f) {
+    return "@font-feature-values " + f.fontFamily + " { " + featureKinds.map(function (k) {
+      var m = featuresOf.get(f.maps[k]).m, t = "";
+      m.forEach(function (v, n) { t += host.keyframesName(n, false) + ": " + v.join(" ") + "; "; });
+      return t && "@" + k + " { " + t + "} ";
+    }).join("") + "}";
+  }
+  function featureState(o) {
+    var s = featuresOf.get(o);
+    if (!s) throw new TypeError("Illegal invocation");
+    return s;
+  }
+  var FeatureMap = {
+    get size() { return featureState(this).m.size; },
+    entries() { return featureState(this).m.entries(); },
+    forEach(callback) {
+      var self = this, m = featureState(this).m;
+      if (typeof callback !== "function") throw new TypeError("Failed to execute 'forEach' on 'CSSFontFeatureValuesMap': parameter 1 is not of type 'Function'.");
+      m.forEach(function (v, k) { callback.call(this, v, k, self); }, arguments[1]);
+    },
+    get(key) { return featureState(this).m.get(String(key)); },
+    has(key) { return featureState(this).m.has(String(key)); },
+    keys() { return featureState(this).m.keys(); },
+    values() { return featureState(this).m.values(); },
+    clear() { var s = featureState(this); s.m.clear(); ruleChanged(s.r); },
+    delete(key) { var s = featureState(this), had = s.m.delete(String(key)); if (had) ruleChanged(s.r); return had; },
+    set(name, values) {
+      var s = featureState(this);
+      if (arguments.length < 2) throw new TypeError("Failed to execute 'set' on 'CSSFontFeatureValuesMap': 2 arguments required, but only " + arguments.length + " present.");
+      s.m.set(String(name), (values !== null && typeof values === "object" && values[Symbol.iterator] ? Array.from(values) : [values]).map(function (v) { return v >>> 0; }));
+      ruleChanged(s.r);
+    }
+  };
+  Object.defineProperty(FeatureMap, Symbol.iterator, { value: FeatureMap.entries, writable: true, configurable: true });
+  Object.defineProperty(FeatureMap, Symbol.toStringTag, { value: "CSSFontFeatureValuesMap", configurable: true });
+  function featureMap(r, list) {
+    var o = Object.create(FeatureMap);
+    featuresOf.set(o, { r: r, m: new Map(list) });
+    return o;
+  }
+  omAttr(CSSFontFeatureValuesRule, "fontFamily", null, function (f, v, r) {
+    f.fontFamily = host.featureFamilies(String(v).split(",").map(function (s) { return s.trim(); }).filter(Boolean));
+    ruleChanged(r);
+  });
+  featureKinds.forEach(function (k) {
+    omAttr(CSSFontFeatureValuesRule, k.replace(/-(\w)/g, function (_, c) { return c.toUpperCase(); }), function (f) { return f.maps[k]; });
+  });
   counterKeys.forEach(function (k) {
     omAttr(CSSCounterStyleRule, k.replace(/-(\w)/g, function (_, c) { return c.toUpperCase(); }), function (f) { return f.desc.get(k) || ""; }, function (f, v, r) {
       v = counterValue(k, v);
@@ -853,6 +904,10 @@
     sh[$$f].load = function () { return sheetRules(im[4], sh); };
     return sh;
   }
+  function inScope(r) {
+    while (r && r instanceof CSSGroupingRule && !(r instanceof CSSScopeRule)) r = r[$$f].parentRule;
+    return !!r && r instanceof CSSScopeRule;
+  }
   function makeRule(text, sheet, parent) {
     text = noComments(text).trim();
     var at = /^@([-\w]+)\s*/.exec(text), open = at && at[1].toLowerCase() === "import" ? -1 : blockAt(text), r, f = { parentRule: parent || null, sheet: sheet };
@@ -866,7 +921,7 @@
     var nested = function (decls) { f.nest = decls ? false : nest; f.decls = decls || inDecls; if (up && up.fn) f.fn = true; childRules(r, body, sheet, decls || inDecls, false); };
     switch (name) {
       case "": {
-        if (host.ruleSelector && !host.ruleSelector(prelude, nest)) return null;
+        if (host.ruleSelector && !host.ruleSelector(prelude, nest || inScope(parent))) return null;
         make(CSSStyleRule); prelude = norm(prelude, null, spaced.has(sheet)); f.selectorText = nest ? nestSel(prelude) : prelude; f.nest = nest;
         var ps = splitBody(body);
         f.style = ruleStyle(ps.length && ps[0].decls !== undefined ? ps[0].decls : "", r);
@@ -920,7 +975,7 @@
         f.styleSheet = im[4] === null ? null : importedSheet(r, sheet, im);
         break;
       }
-      case "font-face": make(CSSFontFaceRule); f.style = ruleStyle(body, r, false); break;
+      case "font-face": make(CSSFontFaceRule); f.style = ruleStyle(body, r, "font-face"); break;
       case "page": make(CSSPageRule); f.selectorText = prelude; f.rules = []; f.style = ruleStyle(body, r, false); break;
       case "keyframes":
         var kn = host.keyframesName(prelude, true);
@@ -951,8 +1006,24 @@
         break;
       case "font-palette-values": {
         make(CSSFontPaletteValuesRule); f.name = prelude;
-        var pd = descriptors(body);
-        f.fontFamily = pd["font-family"] || ""; f.basePalette = pd["base-palette"] || ""; f.overrideColors = pd["override-colors"] || "";
+        if (!/^--\S*$/.test(prelude) || open < 0) return null;
+        f.name = cssUnescape(prelude);
+        var pv = function (n) { // (the last that's one)
+          var got = "";
+          body.split(";").forEach(function (d) {
+            var i = d.indexOf(":");
+            if (i > 0 && d.slice(0, i).trim().toLowerCase() === n) got = host.paletteDescriptor(n, d.slice(i + 1)) || got;
+          });
+          return got;
+        };
+        f.fontFamily = pv("font-family"); f.basePalette = pv("base-palette"); f.overrideColors = pv("override-colors");
+        break;
+      }
+      case "font-feature-values": {
+        var fv = open < 0 || !host.featureValues ? null : host.featureValues(text);
+        if (!fv) return null;
+        make(CSSFontFeatureValuesRule); f.fontFamily = fv[0]; f.maps = {};
+        featureKinds.forEach(function (k, i) { f.maps[k] = featureMap(r, fv[1][i]); });
         break;
       }
       case "counter-style": {

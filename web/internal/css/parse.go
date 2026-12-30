@@ -23,6 +23,8 @@ type Sheet struct {
 	PositionTry []PositionTry
 	// CounterStyles are the @counter-style rules, in order.
 	CounterStyles []CounterStyle
+	// FeatureValues are the @font-feature-values rules, in order.
+	FeatureValues []FeatureValues
 	// Layers are layer names in the order they were first named, which
 	// orders them in the cascade.
 	Layers []string
@@ -617,6 +619,13 @@ func (p *parser) atRule(ts []Token, i int, c ctx) int {
 			decls, _ := p.block(body, ctx{layer: -1}, nil)
 			p.sheet.CounterStyles = append(p.sheet.CounterStyles, CounterStyle{Name: pre[0].Value, Decls: decls, Media: c.media, Layer: c.layer})
 		}
+	case "font-feature-values":
+		if isBlock {
+			if f, ok := featureValues(pre, body); ok {
+				f.Media, f.Layer = c.media, c.layer
+				p.sheet.FeatureValues = append(p.sheet.FeatureValues, f)
+			}
+		}
 	case "keyframes", "-webkit-keyframes", "-moz-keyframes":
 		if isBlock && keyframesName(TrimWS(pre)) {
 			k := p.keyframes(pre[0].Value, body)
@@ -861,7 +870,7 @@ func (p *parser) supportsCond(ts []Token) bool {
 		switch strings.ToLower(inner[0].Value) {
 		case "media", "supports", "container", "layer", "scope", "starting-style", "import", "font-face",
 			"keyframes", "-webkit-keyframes", "namespace", "page", "property", "counter-style", "font-palette-values",
-			"position-try", "view-transition", "function":
+			"font-feature-values", "position-try", "view-transition", "function":
 			return true
 		}
 		return false

@@ -101,6 +101,9 @@ func (s *System) vary(face *font.Face, spec string, opsz float32) *font.Face {
 		out = face
 	} else {
 		s.locs[&cp] = fontscan.Location{}
+		if d, ok := s.said[face.Font]; ok {
+			s.said[&cp] = d
+		}
 	}
 	s.varied[k] = out
 	return out

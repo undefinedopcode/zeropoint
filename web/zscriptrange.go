@@ -1,6 +1,7 @@
 package web
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
@@ -115,6 +116,9 @@ func (e *scriptEnv) rangeOps(host *js.Object) {
 			})
 			st.src.only = css.KeyframeProp
 		}
+		if c.Arg(1).String() == "font-face" {
+			st.src.face = true
+		}
 		if c.Arg(1).String() == "position-try" {
 			st.src.only = css.PositionTryProp
 		}
@@ -123,6 +127,38 @@ func (e *scriptEnv) rangeOps(host *js.Object) {
 			st.src.only = func(p string) bool { return p == "result" || strings.HasPrefix(p, "--") }
 		}
 		return e.branded(vm.NewDynamicObject(st, nil), "CSSStyleDeclaration").Value()
+	})
+	// featureValues(text): an @font-feature-values rule's families and
+	// [name, numbers] lists, by kind; null for none.
+	host.SetOperation("featureValues", 1, func(c js.Call) js.Value {
+		f, ok := css.ParseFeatureValues(c.Arg(0).String())
+		if !ok {
+			return js.Null
+		}
+		kinds := make([]any, len(css.FeatureKinds))
+		for i, k := range css.FeatureKinds {
+			list := []any{}
+			for _, v := range f.Blocks[k.Name] {
+				nums := make([]any, len(v.Nums))
+				for j, n := range v.Nums {
+					nums[j] = n
+				}
+				list = append(list, []any{v.Name, nums})
+			}
+			kinds[i] = list
+		}
+		return vm.ToValue([]any{style.FamiliesText(f.Families), kinds})
+	})
+	host.SetOperation("paletteDescriptor", 2, func(c js.Call) js.Value {
+		return js.Str(style.PaletteDescriptor(c.Arg(0).String(), css.Tokenize(c.Arg(1).String())))
+	})
+	host.SetOperation("featureFamilies", 1, func(c js.Call) js.Value {
+		var fams []string
+		o := c.Arg(0).Object()
+		for i := range int(o.Get("length").ToInteger()) {
+			fams = append(fams, o.Get(strconv.Itoa(i)).String())
+		}
+		return vm.ToValue(style.FamiliesText(fams))
 	})
 	// keyframesName(text, prelude): the name an @keyframes' prelude gives,
 	// null if it's none; or a name as such a rule writes it.

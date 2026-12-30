@@ -680,7 +680,7 @@ func (z *Zero) placeCaret(now time.Time) {
 	if c.Shape != "bar" {
 		w = h / 2
 		if s != nil && z.viewed.ts != nil {
-			var web func(string) string
+			var web func(style.Font, string) string
 			if d := z.cur; d != nil && d.fonts != nil {
 				web = d.fonts.webFont
 			}

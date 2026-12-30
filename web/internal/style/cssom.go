@@ -329,6 +329,9 @@ func (b *Block) set(name, raw string, important bool, valid Valid) bool {
 		return true
 	}
 	ts := css.TrimWS(css.Tokenize(raw))
+	if name == "unicode-range" {
+		ts = css.TrimWS(css.TokenizeRanges(raw))
+	}
 	pending := hasVar(ts) // (kept as written, until substituted)
 	if len(ts) == 0 || valid != nil && !valid(name, ts) {
 		return false

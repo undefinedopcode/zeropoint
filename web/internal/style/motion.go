@@ -778,33 +778,57 @@ func (e Easing) At(t float64) float64 {
 	if t <= 0 || t >= 1 {
 		return t
 	}
-	// Solve x(u) = t for u, then y(u).
-	bez := func(u, a, b float64) float64 { return 3*a*u*(1-u)*(1-u) + 3*b*u*u*(1-u) + u*u*u }
-	lo, hi := 0.0, 1.0
-	u := t
-	for range 8 { // Newton's method, falling back to bisection
-		x := bez(u, e.x1, e.x2) - t
-		if math.Abs(x) < 1e-6 {
-			return bez(u, e.y1, e.y2)
+	// Solve x(u) = t for u, then y(u): with the steps and sums Chrome does
+	// it by, so what comes of it is the same to the last digit.
+	coef := func(p1, p2 float64) (a, b, c float64) {
+		c = 3 * p1
+		b = 3*(p2-p1) - c
+		return 1 - c - b, b, c
+	}
+	ax, bx, cx := coef(e.x1, e.x2)
+	ay, by, cy := coef(e.y1, e.y2)
+	x := func(u float64) float64 { return ((ax*u+bx)*u + cx) * u }
+	y := func(u float64) float64 { return ((ay*u+by)*u + cy) * u }
+	const pieces, near = 10, 1e-7
+	lo, hi, u := 0.0, 1.0, t
+	was := 0.0
+	for i := 1; i <= pieces; i++ {
+		at := x(float64(i) / pieces)
+		if t <= at {
+			hi = float64(i) / pieces
+			lo = hi - 1.0/pieces
+			u = lo + (hi-lo)*(t-was)/(at-was)
+			break
 		}
-		d := 3*e.x1*(1-u)*(1-u) + 6*(e.x2-e.x1)*u*(1-u) + 3*(1-e.x2)*u*u
+		was = at
+	}
+	for range 4 { // Newton's method, falling back to bisection
+		off := x(u) - t
+		if math.Abs(off) < near {
+			return y(u)
+		}
+		d := (3*ax*u+2*bx)*u + cx
 		if math.Abs(d) < 1e-6 {
 			break
 		}
-		u -= x / d
-		if u < 0 || u > 1 {
+		u -= off / d
+	}
+	if math.Abs(x(u)-t) < near {
+		return y(u)
+	}
+	for range 60 {
+		u = (lo + hi) / 2
+		off := x(u) - t
+		if math.Abs(off) < near {
 			break
 		}
-	}
-	for range 40 {
-		u = (lo + hi) / 2
-		if bez(u, e.x1, e.x2) < t {
+		if off < 0 {
 			lo = u
 		} else {
 			hi = u
 		}
 	}
-	return bez(u, e.y1, e.y2)
+	return y(u)
 }
 
 // ------------------------------------------------------- interpolation --
@@ -1109,7 +1133,7 @@ func init() {
 	blenders["flex-shrink"] = float(func(s *Style) *float32 { return &s.FlexShrink }, 0)
 	blenders["font-size"] = float(func(s *Style) *float32 { return &s.Font.Size }, 0)
 	blenders["font-weight"] = blender{func(s *Style) any { return s.Font.Weight }, func(dst, a, b *Style, t float64) bool {
-		dst.Font.Weight = min(1000, max(1, int(math.Round(mix(float64(a.Font.Weight), float64(b.Font.Weight), t)))))
+		dst.Font.Weight = quarters(min(1000, max(1, mixed(a.Font.Weight, b.Font.Weight, t))))
 		return true
 	}}
 	blenders["z-index"] = blender{func(s *Style) any { return [2]any{s.ZIndex, s.ZAuto} }, func(dst, a, b *Style, t float64) bool {
@@ -1653,4 +1677,14 @@ func (e Easing) String() string {
 		}
 	}
 	return "cubic-bezier(" + Num(e.x1) + ", " + Num(e.y1) + ", " + Num(e.x2) + ", " + Num(e.y2) + ")"
+}
+
+// Exact is e's text with all the digits its curve has (String has six).
+func (e Easing) Exact() string {
+	t := e.String()
+	if !strings.HasPrefix(t, "cubic-bezier(") {
+		return t
+	}
+	f := func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
+	return "cubic-bezier(" + f(e.x1) + ", " + f(e.y1) + ", " + f(e.x2) + ", " + f(e.y2) + ")"
 }

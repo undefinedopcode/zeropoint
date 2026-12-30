@@ -46,16 +46,18 @@ var fontDocs atomic.Uint64 // names fonts per document
 type fontSet struct {
 	id uint64
 
-	mu     sync.Mutex
-	faces  []*webFace        // the sheets' rules', then those scripts added
-	from   []*css.Decl       // the rules read, by their first declaration (see rules)
-	names  map[string]string // CSS family (normalized) → the text system's, once a face is in (a list)
-	added  []string          // the text system's families added
-	groups map[string]int    // family and unicode ranges → the text system's family for them
-	files  int               // fetched for the page
-	news   []*webFace        // whose state changed since scripts were told
-	tell   func()            // tells them there's news (unlock does it)
-	told   bool              // it has
+	mu    sync.Mutex
+	faces []*webFace          // the sheets' rules', then those scripts added
+	from  []*css.Decl         // the rules read, by their first declaration (see rules)
+	shown map[string]bool     // the families (normalized) some face of is in
+	names map[fontLook]string // what's drawn in for a family (families) and look: the text system's families
+	added []string            // the text system's families added, one for each way a face is drawn
+	gen   int                 // goes up when faces come in or go
+	ts    *text.System        // where they are
+	files map[string]bool     // fetched for the page
+	news  []*webFace          // whose state changed since scripts were told
+	tell  func()              // tells them there's news (unlock does it)
+	told  bool                // it has
 
 	// needs is the document's: dueFonts is a face come, or one in use has gone or changed: the page is
 	// to be laid out for it. stale: the text system's are to be added
@@ -69,9 +71,10 @@ type fontSet struct {
 }
 
 type fontSrc struct {
-	url    string
-	local  string // an installed font's name, in place of url
-	format string
+	url     string
+	local   string // an installed font's name, in place of url
+	format  string
+	undrawn bool // of a kind of font whose colours the engine doesn't draw
 }
 
 const (
@@ -88,10 +91,16 @@ type webFace struct {
 	family  string // normalized
 	srcs    []fontSrc
 	weight  [2]float32
-	italic  bool
-	stretch float32
-	ranges  [][2]rune
-	display string
+	slope   [2]float32 // in degrees
+	stretch [2]float32
+	// Those that aren't said, which a variable font's own ranges are for.
+	autoWeight, autoSlope, autoStretch bool
+	// size-adjust (1: as it is) and the metrics' overrides.
+	size                 float32
+	ascent, descent, gap text.Override
+	insts                map[string]string // the text system's family for each way it's drawn
+	ranges               [][2]rune
+	display              string
 
 	descs  map[string]string // the descriptors given, as a FontFace shows them
 	key    string            // the rule, as written
@@ -104,12 +113,13 @@ type webFace struct {
 	axes      []woff.Axis
 	began, at time.Time // when it was asked for, and came
 	put       bool      // a script put it in the set, its font come: it shows at once
+	told      bool      // scripts have been told it's come: so it shows
 }
 
 // newFontSet reads a document's @font-face rules (those whose media
 // match).
 func newFontSet(n *needs, rules []style.FontFaceRule, env css.Env) *fontSet {
-	fs := &fontSet{told: true, needs: n, id: fontDocs.Add(1), names: map[string]string{}}
+	fs := &fontSet{told: true, needs: n, id: fontDocs.Add(1)}
 	fs.rules(rules, env)
 	return fs
 }
@@ -161,7 +171,7 @@ func (fs *fontSet) rules(rules []style.FontFaceRule, env css.Env) {
 	last := map[string]bool{}
 	for i := len(fs.faces) - 1; i >= 0; i-- {
 		f := fs.faces[i]
-		k := fmt.Sprint(f.family, "\x00", f.weight, f.italic, f.stretch, f.rangeKey())
+		k := fmt.Sprint(f.family, "\x00", f.weight, f.slope, f.stretch, f.rangeKey())
 		if under := last[k]; under != f.under {
 			f.under = under
 			if f.state == faceAdded {
@@ -188,7 +198,7 @@ func (fs *fontSet) gone(f *webFace) {
 }
 
 func newWebFace() *webFace {
-	return &webFace{weight: [2]float32{400, 400}, stretch: 100, display: "auto", descs: map[string]string{}}
+	return &webFace{weight: [2]float32{400, 400}, stretch: [2]float32{100, 100}, autoWeight: true, autoSlope: true, autoStretch: true, size: 1, display: "auto", descs: map[string]string{}}
 }
 
 // parseFontFace reads an @font-face rule's descriptors (nil: no family or
@@ -198,10 +208,16 @@ func parseFontFace(r style.FontFaceRule) *webFace {
 	src := false
 	var key strings.Builder
 	for _, d := range r.Decls {
-		v := trimWS(d.Value)
+		v := css.TrimWS(d.Value)
 		key.WriteString(d.Name + ":" + css.Serialize(v) + ";")
 		if d.Name == "src" {
-			f.srcs, src = parseFontSrc(v, r.Base), len(v) > 0
+			srcs, _ := parseFontSrc(v, r.Base)
+			if drawn := slices.DeleteFunc(slices.Clone(srcs), func(s fontSrc) bool { return s.undrawn }); len(drawn) > 0 {
+				srcs = drawn // (one it does draw, if there is one)
+			}
+			if len(srcs) > 0 {
+				f.srcs, src = srcs, true
+			}
 		} else {
 			f.set(d.Name, v)
 		}
@@ -213,10 +229,6 @@ func parseFontFace(r style.FontFaceRule) *webFace {
 	return f
 }
 
-var stretches = map[string]float32{"ultra-condensed": 50, "extra-condensed": 62.5, "condensed": 75,
-	"semi-condensed": 87.5, "normal": 100, "semi-expanded": 112.5, "expanded": 125, "extra-expanded": 150,
-	"ultra-expanded": 200}
-
 func trimWS(ts []css.Token) []css.Token {
 	var out []css.Token
 	for _, t := range ts {
@@ -227,59 +239,121 @@ func trimWS(ts []css.Token) []css.Token {
 	return out
 }
 
-// parseFontSrc reads src: url(…) format(…), local(…), …; formats the
-// engine can't read are left out.
-func parseFontSrc(ts []css.Token, base *url.URL) []fontSrc {
-	var out []fontSrc
-	var cur fontSrc
-	inFormat, inURL, inLocal, skip := false, false, false, false
-	flush := func() {
-		if cur.local != "" {
-			out = append(out, fontSrc{local: cur.local})
+// parseFontSrc reads src: url(…) format(…) tech(…), local(…), …, each on
+// its own: one that's wrong, or asks for what the engine hasn't, is left
+// out. text is what's left as Chrome writes it.
+func parseFontSrc(ts []css.Token, base *url.URL) (srcs []fontSrc, text string) {
+	var texts []string
+	for _, p := range css.SplitTop(ts, css.Comma) {
+		s, t, ok := oneFontSrc(css.TrimWS(p))
+		if !ok {
+			continue
 		}
-		if cur.url != "" && !skip && readableFont(cur) {
-			if base != nil {
-				if u, err := refURL(base, cur.url); err == nil {
-					cur.url = u.String()
-				}
+		if s.url != "" && base != nil {
+			if u, err := refURL(base, s.url); err == nil {
+				s.url = u.String()
 			}
-			out = append(out, cur)
 		}
-		cur, skip = fontSrc{}, false
+		srcs, texts = append(srcs, s), append(texts, t)
 	}
-	for _, t := range ts {
-		switch {
-		case t.Kind == css.Comma && !inFormat && !inURL:
-			flush()
-		case t.Kind == css.URL:
-			cur.url = t.Value
-		case t.Kind == css.Function && strings.EqualFold(t.Value, "url"):
-			inURL = true
-		case t.Kind == css.Function && strings.EqualFold(t.Value, "format"):
-			inFormat = true
-		case t.Kind == css.Function && strings.EqualFold(t.Value, "local"):
-			inLocal = true
-		case inLocal && (t.Kind == css.String || t.Kind == css.Ident):
-			// (a name that isn't quoted is its words)
-			cur.local = strings.TrimSpace(cur.local + " " + t.Value)
-		case t.Kind == css.Function && strings.EqualFold(t.Value, "tech"):
-			skip = true // color fonts and the like: not yet
-		case t.Kind == css.RParen:
-			inFormat, inURL, inLocal = false, false, false
-		case t.Kind == css.String && inURL:
-			cur.url = t.Value
-		case (t.Kind == css.String || t.Kind == css.Ident) && inFormat && cur.format == "":
-			cur.format = strings.ToLower(t.Value)
-		}
-	}
-	flush()
-	return out
+	return srcs, strings.Join(texts, ", ")
 }
 
-// readableFont says whether a source is a font the engine reads.
+func init() {
+	style.FontSrcText = func(v []css.Token) (string, bool) {
+		srcs, t := parseFontSrc(v, nil)
+		return t, len(srcs) > 0
+	}
+}
+
+func oneFontSrc(p []css.Token) (s fontSrc, text string, ok bool) {
+	str := func(v string) string { return css.Serialize([]css.Token{{Kind: css.String, Value: v}}) }
+	if len(p) == 0 {
+		return s, "", false
+	}
+	// next is the function p starts with, its arguments, and takes it off.
+	next := func() (string, []css.Token) {
+		if len(p) == 0 || p[0].Kind != css.Function {
+			return "", nil
+		}
+		name := strings.ToLower(p[0].Value)
+		in, end := css.Block(p, 0)
+		p = css.TrimWS(p[end:])
+		return name, css.TrimWS(in)
+	}
+	if p[0].Kind == css.URL {
+		s.url, p = p[0].Value, css.TrimWS(p[1:])
+	} else {
+		name, in := next()
+		switch {
+		case name == "local" && len(p) == 0 && len(in) == 1 && in[0].Kind == css.String:
+			s.local = in[0].Value
+		case name == "local" && len(p) == 0 && len(in) > 0:
+			var ws []string
+			for _, t := range in {
+				if t.Kind == css.Ident {
+					ws = append(ws, t.Value)
+				} else if t.Kind != css.Whitespace {
+					return s, "", false
+				}
+			}
+			if len(ws) == 1 && fontWide[strings.ToLower(ws[0])] && !style.Generic(strings.ToLower(ws[0])) {
+				return s, "", false
+			}
+			s.local = strings.Join(ws, " ")
+		case name == "url" && len(in) == 1 && in[0].Kind == css.String:
+			s.url = in[0].Value
+		default:
+			return s, "", false
+		}
+		if s.local != "" {
+			return s, "local(" + str(s.local) + ")", true
+		}
+	}
+	text = "url(" + str(s.url) + ")"
+	if len(p) == 0 {
+		return s, text, readableFont(s)
+	}
+	name, in := next()
+	if name == "format" {
+		if len(in) != 1 || in[0].Kind != css.String && in[0].Kind != css.Ident {
+			return s, "", false
+		}
+		s.format = strings.ToLower(in[0].Value)
+		if !readableFont(s) || in[0].Kind == css.Ident && strings.HasSuffix(s.format, "-variations") {
+			return s, "", false
+		}
+		text += " format(" + str(in[0].Value) + ")"
+		if len(p) == 0 {
+			return s, text, true
+		}
+		name, in = next()
+	}
+	if name != "tech" || len(p) > 0 {
+		return s, "", false
+	}
+	var techs []string
+	for _, t := range css.SplitTop(in, css.Comma) {
+		t = css.TrimWS(t)
+		if len(t) != 1 || t[0].Kind != css.Ident || !fontTechs[strings.ToLower(t[0].Value)] {
+			return s, "", false
+		}
+		k := strings.ToLower(t[0].Value)
+		s.undrawn = s.undrawn || strings.HasPrefix(k, "color-colr")
+		techs = append(techs, k)
+	}
+	return s, text + " tech(" + strings.Join(techs, ", ") + ")", true
+}
+
+// fontTechs are what a source may say its font needs that the engine has.
+var fontTechs = map[string]bool{"features-opentype": true, "features-aat": true, "color-colrv0": true, "color-colrv1": true,
+	"color-sbix": true, "color-cbdt": true, "variations": true, "palettes": true, "variations-avarv2": true}
+
+// readableFont says whether a source's format, or its address, is a font
+// the engine reads.
 func readableFont(s fontSrc) bool {
 	switch strings.TrimSuffix(s.format, "-variations") {
-	case "woff2", "woff", "truetype", "opentype":
+	case "woff2", "woff", "truetype", "opentype", "collection":
 		return true
 	case "":
 		p := strings.ToLower(s.url)
@@ -453,7 +527,7 @@ const asciiText = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ012345678
 
 // lookOf is what faces are matched by of a font.
 func lookOf(f style.Font) fontLook {
-	l := fontLook{weight: float32(cmp.Or(f.Weight, 400)), italic: f.Style == "italic" || strings.HasPrefix(f.Style, "oblique"), stretch: cmp.Or(f.Stretch, 100)}
+	l := fontLook{weight: cmp.Or(f.Weight, 400), slope: f.Slope(), stretch: cmp.Or(f.Stretch, 100)}
 	fams := make([]string, 0, len(f.Families))
 	for _, n := range f.Families {
 		if !style.Generic(n) {
@@ -489,10 +563,13 @@ func (fs *fontSet) load(z *Zero, ref *url.URL, faces []*webFace, asked bool) {
 		key := f.srcKey()
 		i, ok := at[key]
 		if !ok {
-			if fs.files >= fontFilesMax && !asked {
+			if len(fs.files) >= fontFilesMax && !asked && !fs.files[key] {
 				continue
 			}
-			fs.files++
+			if fs.files == nil {
+				fs.files = map[string]bool{}
+			}
+			fs.files[key] = true
 			i = len(files)
 			at[key] = i
 			files = append(files, nil)
@@ -661,7 +738,7 @@ func (z *Zero) addFonts(d *zeroDoc, ts *text.System) bool {
 		if f.state != faceReady || f.under {
 			continue
 		}
-		if since != 0 && !f.put && f.at.UnixNano() > since {
+		if since != 0 && !f.put && !f.told && f.at.UnixNano() > since {
 			fs.needs.add(dueFonts)
 			continue
 		}
@@ -670,89 +747,109 @@ func (z *Zero) addFonts(d *zeroDoc, ts *text.System) bool {
 			f.state = faceLate // to swap in
 			continue
 		}
-		// The text system takes one face of a family for a weight and
-		// style, whatever its characters: so faces of a family that split
-		// it by unicode-range (latin, cyrillic, …) are a family each.
-		key := f.family + "\x00" + f.rangeKey()
-		g, ok := fs.groups[key]
-		if !ok {
-			if fs.groups == nil {
-				fs.groups = map[string]int{}
-			}
-			g = len(fs.groups)
-			fs.groups[key] = g
-		}
-		name := "zpwf" + strconv.FormatUint(fs.id, 10) + "-" + strconv.Itoa(g) + "-" + f.family
-		ts.AddFont(name, f.font, f.textFaces())
 		f.state = faceAdded
-		if !slices.Contains(fs.added, name) {
-			fs.added = append(fs.added, name)
-			if n := fs.names[f.family]; n != "" {
-				fs.names[f.family] = n + "," + name
-			} else {
-				fs.names[f.family] = name
-			}
+		if fs.shown == nil {
+			fs.shown = map[string]bool{}
 		}
+		fs.shown[f.family], fs.ts = true, ts
+		clear(fs.names)
+		fs.gen++
 		added = true
 	}
 	return added
 }
 
-// textFaces are the faces the text system gets for an @font-face rule.
-func (f *webFace) textFaces() []text.FontFace {
-	base := text.FontFace{Weight: f.weight[0], Italic: f.italic, Stretch: f.stretch, Ranges: f.ranges}
-	// A variable font's axes are set as the rule says: Google Fonts gives
-	// one file for every weight, in a rule each.
-	var wght, wdth *woff.Axis
-	var order []string
-	var defs []float32
-	for i, a := range f.axes {
-		order = append(order, a.Tag)
-		defs = append(defs, a.Default)
-		switch a.Tag {
-		case "wght":
-			wght = &f.axes[i]
-		case "wdth":
-			wdth = &f.axes[i]
-		}
-	}
-	face := func(w float32) text.FontFace {
-		ff := base
-		ff.Weight = w
-		at := map[string]float32{}
-		if wght != nil {
-			at["wght"] = min(max(w, wght.Min), wght.Max)
-		}
-		if wdth != nil {
-			at["wdth"] = min(max(cmp.Or(f.stretch, 100), wdth.Min), wdth.Max)
-		}
-		if len(at) > 0 {
-			ff.Axes, ff.AxisOrder, ff.Defaults = at, order, defs
-		}
-		return ff
-	}
-	if f.weight[0] == f.weight[1] {
-		return []text.FontFace{face(f.weight[0])}
-	}
-	var out []text.FontFace
-	for w := float32(math.Ceil(float64(f.weight[0])/100) * 100); w <= f.weight[1]; w += 100 {
-		out = append(out, face(w))
-	}
-	if len(out) == 0 {
-		out = []text.FontFace{face(f.weight[0])}
-	}
-	return out
-}
-
-// webFont is the text system's family for a CSS one, if the page has
-// fonts of it in (layout.Layout.WebFont).
-func (fs *fontSet) webFont(family string) string {
+// webFont is the text system's families a CSS one of font f is drawn in,
+// if the page has a face for it in (layout.Layout.WebFont). As in Chrome,
+// one that's still to come isn't stood in for by the family's others.
+func (fs *fontSet) webFont(f style.Font, family string) string {
 	if fs == nil || style.Generic(family) {
 		return ""
 	}
 	fs.mu.Lock()
 	defer fs.unlock()
-	return fs.names[font.NormalizeFamily(strings.Trim(family, `"`))]
+	if len(fs.shown) == 0 {
+		return ""
+	}
+	fam := font.NormalizeFamily(strings.Trim(family, `"`))
+	if !fs.shown[fam] {
+		return ""
+	}
+	l := fontLook{families: fam, weight: cmp.Or(f.Weight, 400), slope: f.Slope(), stretch: cmp.Or(f.Stretch, 100)}
+	if n, ok := fs.names[l]; ok {
+		return n
+	}
+	var names []string
+	for _, f := range slices.Backward(fs.best(fam, l)) { // (of two with a character, the later rule's)
+		if f.state == faceAdded && !f.under {
+			names = append(names, fs.instance(f, l))
+		}
+	}
+	if fs.names == nil {
+		fs.names = map[fontLook]string{}
+	}
+	fs.names[l] = strings.Join(names, ",")
+	return fs.names[l]
+}
+
+// instancesMost is how many ways one variable font is drawn exactly as
+// asked: past them (a weight that's animated) it's in steps.
+const instancesMost = 100
+
+// instance is the text system's family for face f as a font of look l
+// has it: a variable font's axes are set for it (fs.mu held).
+func (fs *fontSet) instance(f *webFace, l fontLook) string {
+	ff := text.FontFace{Weight: f.weight[1], Italic: f.slope[1] != 0, Stretch: f.stretch[1], Ranges: f.ranges,
+		Size: max(f.size, 1e-4), Ascent: f.ascent, Descent: f.descent, Gap: f.gap}
+	at := map[string]float32{}
+	key := ""
+	for _, a := range f.axes {
+		ff.AxisOrder = append(ff.AxisOrder, a.Tag)
+		ff.Defaults = append(ff.Defaults, a.Default)
+		var v, step float32
+		var r [2]float32
+		auto := false
+		switch a.Tag {
+		case "wght":
+			v, r, auto, step = l.weight, f.weight, f.autoWeight, 25
+			if auto {
+				ff.Weight = a.Max
+			}
+		case "wdth":
+			v, r, auto, step = l.stretch, f.stretch, f.autoStretch, 5
+		case "slnt":
+			v, r, auto, step = -l.slope, [2]float32{-f.slope[1], -f.slope[0]}, f.autoSlope, 2
+			if auto {
+				ff.Italic = a.Min < 0
+			}
+		default:
+			continue
+		}
+		if len(f.insts) >= instancesMost {
+			v = float32(math.Round(float64(v/step))) * step
+		}
+		if !auto {
+			v = min(max(v, r[0]), r[1])
+		}
+		at[a.Tag] = min(max(v, a.Min), a.Max)
+		key += fmt.Sprint(a.Tag, at[a.Tag], " ")
+	}
+	if n, ok := f.insts[key]; ok {
+		return n
+	}
+	if len(at) > 0 {
+		ff.Axes = at
+	} else {
+		ff.AxisOrder, ff.Defaults = nil, nil
+	}
+	name := "zpwf" + strconv.FormatUint(fs.id, 10) + "-" + strconv.Itoa(len(fs.added)) + "-" + strconv.Itoa(fs.gen) + "-" + strings.ReplaceAll(f.family, ",", " ")
+	fs.ts.AddFont(name, f.font, []text.FontFace{ff})
+	if f.insts == nil {
+		f.insts = map[string]string{}
+	}
+	f.insts[key] = name
+	fs.added = append(fs.added, name)
+	return name
 }
 
 // dropFonts takes a document's fonts out of the text system (it's no
@@ -774,8 +871,11 @@ func (fs *fontSet) drop(ts *text.System) {
 		ts.RemoveFont(n)
 	}
 	fs.added = nil
+	fs.gen++
 	clear(fs.names)
+	clear(fs.shown)
 	for _, f := range fs.faces {
+		clear(f.insts)
 		if f.state == faceAdded {
 			f.state, f.at = faceReady, f.began
 			fs.needs.add(dueFonts)

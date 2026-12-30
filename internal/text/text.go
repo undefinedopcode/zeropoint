@@ -250,6 +250,7 @@ type System struct {
 	instances map[*font.Font][]font.Variation  // added variable faces' axes
 	metrics   map[Style]Metrics
 	tables    map[*font.Font]fontTables // fonttables.go
+	said      map[*font.Font]said       // webfont.go
 	halts     map[*font.Font]bool       // punct.go
 	lang      language.Language
 
@@ -601,8 +602,8 @@ func (s *System) shapeRuns(runes []rune, styles []Run, w Wrap, linesLeft int, mo
 				turns, above = make([]uint8, len(runes)), make([]float32, len(runes))
 			}
 			var centre float32
-			if own := tfm.ResolveFace('x'); own != nil {
-				centre = s.centre(own, rs.Size)
+			if own := s.primary(rs.Family, tfm); own != nil {
+				centre = s.centre(own, rs.Size*s.sizeOf(own.Font))
 			}
 			for _, r := range runs {
 				t := turnSide
@@ -615,6 +616,11 @@ func (s *System) shapeRuns(runes []rune, styles []Run, w Wrap, linesLeft int, mo
 			}
 		}
 		for i := range runs {
+			if f := runs[i].Face; f != nil {
+				if k := s.sizeOf(f.Font); k != 1 {
+					runs[i].Size = fixed.Int26_6(rs.Size*k*64 + 0.5)
+				}
+			}
 			runs[i].FontFeatures = cjkFeatures(runs[i].Script, runs[i].FontFeatures)
 		}
 		if rs.Variations != "" || rs.OpticalSize > 0 {
@@ -1231,12 +1237,15 @@ func (s *System) Metrics(st Style) Metrics {
 		return m
 	}
 	var m Metrics
+	own := false
 	fm, err := s.fontMap(st.Family, st.Weight, st.Italic)
 	if err == nil {
-		if face := fm.ResolveFace('x'); face != nil {
-			scale := st.Size / float32(face.Upem())
-			if ext, ok := face.FontHExtents(); ok {
-				m.Ascent, m.Descent, m.Gap = ext.Ascender*scale, -ext.Descender*scale, ext.LineGap*scale
+		if face := s.primary(st.Family, fm); face != nil {
+			size := st.Size * s.sizeOf(face.Font)
+			scale := size / float32(face.Upem())
+			if a, d, g, ok := s.extents(face, size); ok {
+				m.Ascent, m.Descent, m.Gap = a, d, g
+				own = true
 			}
 			m.XHeight = face.LineMetric(font.XHeight) * scale
 			m.CapHeight = face.LineMetric(font.CapHeight) * scale
@@ -1257,7 +1266,7 @@ func (s *System) Metrics(st Style) Metrics {
 			// (0 may be in another face: one with only some characters)
 			if zero := cmp.Or(fm.ResolveFace('0'), face); zero != nil {
 				if g, ok := zero.NominalGlyph('0'); ok {
-					m.Zero = zero.HorizontalAdvance(g) * st.Size / float32(zero.Upem())
+					m.Zero = zero.HorizontalAdvance(g) * st.Size * s.sizeOf(zero.Font) / float32(zero.Upem())
 				}
 			}
 			if g, ok := face.NominalGlyph(' '); ok {
@@ -1266,7 +1275,7 @@ func (s *System) Metrics(st Style) Metrics {
 			if t, ok := s.fontTables(face.Font, fm.FontLocation(face.Font)); ok {
 				m.Avg, m.Max = t.avg*scale, t.width*scale
 				if h := t.ascent + t.descent; t.ascent > 0 && t.descent >= 0 {
-					m.EmAscent, m.EmDescent = t.ascent*st.Size/h, t.descent*st.Size/h
+					m.EmAscent, m.EmDescent = t.ascent*size/h, t.descent*size/h
 				}
 			}
 			m.UnderlinePos = -face.LineMetric(font.UnderlinePosition) * scale
@@ -1275,7 +1284,7 @@ func (s *System) Metrics(st Style) Metrics {
 			m.StrikeThickness = face.LineMetric(font.StrikethroughThickness) * scale
 		}
 	}
-	if m.Ascent == 0 && m.Descent == 0 {
+	if !own && m.Ascent == 0 && m.Descent == 0 {
 		m.Ascent, m.Descent = st.Size*0.9, st.Size*0.25
 	}
 	if h := m.Ascent + m.Descent; m.EmAscent == 0 && h > 0 {
@@ -1306,9 +1315,8 @@ func (s *System) Metrics(st Style) Metrics {
 // FaceBox is what a face has above and below the baseline at size pixels
 // to the em, and between lines, as Metrics has them of a style's first.
 func (s *System) FaceBox(f *font.Face, size float32) (ascent, descent, gap float32) {
-	k := size / float32(f.Upem())
-	if ext, ok := f.FontHExtents(); ok {
-		return ext.Ascender * k, -ext.Descender * k, ext.LineGap * k
+	if a, d, g, ok := s.extents(f, size); ok {
+		return a, d, g
 	}
 	return size * 0.9, size * 0.25, 0
 }

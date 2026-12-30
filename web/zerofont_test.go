@@ -22,8 +22,13 @@ func fixture(t *testing.T, name string) string {
 }
 
 // width is how wide an element is laid out.
+// webNamed is the text system's families for a CSS one in a plain font.
+func webNamed(z *Zero, fam string) string {
+	return z.cur.fonts.webFont(style.Font{Weight: 400, Style: "normal", Stretch: 100}, fam)
+}
+
 func fontStyleFor(z *Zero, fam string) text.Style {
-	return text.Style{Family: z.cur.fonts.webFont(fam) + ",sans-serif", Size: 40, Weight: 400}
+	return text.Style{Family: webNamed(z, fam) + ",sans-serif", Size: 40, Weight: 400}
 }
 
 func width(t *testing.T, z *Zero, id string) float32 {
@@ -62,7 +67,7 @@ span { display: inline-block; font-size: 40px }
 	z.relayout()
 	before := width(t, z, "a")
 	deadline := time.Now().Add(3 * time.Second)
-	for z.cur.fonts.webFont("Page Sans") == "" || z.cur.fonts.webFont("Var") == "" || z.cur.fonts.webFont("One") == "" {
+	for webNamed(z, "Page Sans") == "" || webNamed(z, "Var") == "" || webNamed(z, "One") == "" {
 		if time.Now().After(deadline) {
 			t.Fatal("the fonts weren't added")
 		}
@@ -99,11 +104,11 @@ span { display: inline-block; font-size: 40px }
 	s.mu.Unlock()
 	// The document's fonts go with it.
 	z.dropFonts(z.cur, testText)
-	if z.cur.fonts.webFont("Page Sans") != "" {
+	if webNamed(z, "Page Sans") != "" {
 		t.Error("not dropped")
 	}
 	z.relayout() // and come back when it's shown
-	if z.cur.fonts.webFont("Page Sans") == "" {
+	if webNamed(z, "Page Sans") == "" {
 		t.Error("not added again")
 	}
 }
@@ -129,9 +134,9 @@ span { display: inline-block; font: 40px P, sans-serif }
 	}
 	z.relayout()
 	deadline := time.Now().Add(3 * time.Second)
-	for strings.Count(z.cur.fonts.webFont("P"), ",") < 1 {
+	for strings.Count(webNamed(z, "P"), ",") < 1 {
 		if time.Now().After(deadline) {
-			t.Fatalf("the fonts weren't added: %q", z.cur.fonts.webFont("P"))
+			t.Fatalf("the fonts weren't added: %q", webNamed(z, "P"))
 		}
 		time.Sleep(10 * time.Millisecond)
 		z.relayout()
@@ -173,7 +178,7 @@ func TestFontFaceRules(t *testing.T) {
 		t.Fatal("no face")
 	}
 	if f.family != "ab" || len(f.srcs) != 2 || f.srcs[0].local != "A" || f.srcs[1].url != "https://e.com/css/a.ttf" || f.weight != [2]float32{700, 700} ||
-		!f.italic || f.stretch != 75 || f.display != "swap" || len(f.ranges) != 2 || f.ranges[1] != [2]rune{0x400, 0x4ff} {
+		f.slope[1] == 0 || f.stretch[0] != 75 || f.display != "swap" || len(f.ranges) != 2 || f.ranges[1] != [2]rune{0x400, 0x4ff} {
 		t.Errorf("%+v", f)
 	}
 }
@@ -198,7 +203,7 @@ span { display: inline-block; font: 40px Var }
 		t.Fatal("not loaded")
 	}
 	deadline := time.Now().Add(3 * time.Second)
-	for z.relayout(); z.cur.fonts.webFont("Var") == ""; z.relayout() {
+	for z.relayout(); webNamed(z, "Var") == ""; z.relayout() {
 		if time.Now().After(deadline) {
 			t.Fatal("the font wasn't added")
 		}
@@ -211,5 +216,41 @@ span { display: inline-block; font: 40px Var }
 	}
 	if w1, w2 := width(t, z, "w1"), width(t, z, "w2"); w2 <= w1 {
 		t.Errorf("wght: default %v, 800 %v", w1, w2)
+	}
+}
+
+// TestFaceMatching: which of a family's faces a font takes, each list's
+// first over the next (CSS Fonts' order, as Chrome has it).
+func TestFaceMatching(t *testing.T) {
+	face := func(name, v string) *webFace {
+		f := newWebFace()
+		if !f.describe(name, v) {
+			t.Fatalf("%s: %s isn't one", name, v)
+		}
+		f.family = "f"
+		return f
+	}
+	for _, c := range []struct {
+		name  string
+		l     fontLook
+		order []string
+	}{
+		{"font-weight", fontLook{weight: 400, stretch: 100}, []string{"400", "450 460", "500", "350 399", "351 398", "501 550", "502 560"}},
+		{"font-weight", fontLook{weight: 430, stretch: 100}, []string{"420 440", "450 460", "500", "400 425", "350 399", "340 398", "501 550"}},
+		{"font-weight", fontLook{weight: 501, stretch: 100}, []string{"501", "502 510", "503 520", "500", "450 460", "390 410", "300 350"}},
+		{"font-weight", fontLook{weight: 399, stretch: 100}, []string{"350 399", "340 360", "200 300", "400", "450 460", "500 501"}},
+		{"font-stretch", fontLook{weight: 400, stretch: 110}, []string{"110% 120%", "115% 116%", "105%", "100%", "50% 80%", "60% 70%"}},
+		{"font-stretch", fontLook{weight: 400, stretch: 90}, []string{"90% 100%", "50% 80%", "60% 70%", "110% 140%", "120% 130%"}},
+		{"font-style", fontLook{weight: 400, stretch: 100}, []string{"normal", "oblique 10deg 40deg", "oblique 20deg 30deg", "oblique -50deg -20deg"}},
+		{"font-style", fontLook{weight: 400, stretch: 100, slope: 20}, []string{"oblique 20deg", "oblique 30deg 60deg", "oblique 40deg 50deg", "oblique 10deg", "oblique 0deg", "oblique -50deg -20deg"}},
+		{"font-style", fontLook{weight: 400, stretch: 100, slope: 10}, []string{"oblique 10deg", "oblique 5deg", "oblique 15deg 20deg", "oblique 30deg 60deg"}},
+	} {
+		for i := range len(c.order) - 1 {
+			a, b := face(c.name, c.order[i]), face(c.name, c.order[i+1])
+			fs := &fontSet{faces: []*webFace{b, a}}
+			if got := fs.best("f", c.l); len(got) != 1 || got[0] != a {
+				t.Errorf("%s of %+v: %s doesn't come before %s", c.name, c.l, c.order[i], c.order[i+1])
+			}
+		}
 	}
 }

@@ -131,7 +131,7 @@ func (l *Layout) font(s *style.Style) text.Style {
 		return f
 	}
 	f := fontStyleWith(s.Font, l.WebFont)
-	if a := s.Font.SizeAdjust; a.Value > 0 && l.Text != nil && f.Size > 0 {
+	if a := s.Font.SizeAdjust; a.Metric != "" && !a.FromFont && l.Text != nil && f.Size > 0 {
 		// font-size-adjust: sized so its metric is Value times the size.
 		m := l.Text.Metrics(f)
 		metric := map[string]float32{"ex-height": m.XHeight, "cap-height": m.CapHeight, "ch-width": m.Zero}[a.Metric]
@@ -168,7 +168,7 @@ func (m lm) lineHeight(s *style.Style) float32 {
 	return m.normal
 }
 
-func fontWeight(w int) font.Weight { return font.Weight(w) }
+func fontWeight(w float32) font.Weight { return font.Weight(w) }
 
 // measure is the width of s in st's font, on one line.
 func (l *Layout) measure(s string, st *style.Style) float32 {

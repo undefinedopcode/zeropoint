@@ -56,7 +56,7 @@ func (l *Layout) labelWidth(b *Box, text string) float32 {
 }
 
 // OptionRow is how high a list box styled s has its options.
-func OptionRow(ts *text.System, s *style.Style, web func(string) string) float32 {
+func OptionRow(ts *text.System, s *style.Style, web func(style.Font, string) string) float32 {
 	if ts == nil {
 		return 1.2*s.Font.Size + 1
 	}

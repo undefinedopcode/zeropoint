@@ -150,6 +150,9 @@ type Styler struct {
 	// and font loading.
 	Keyframes map[string]css.Keyframes
 	FontFaces []FontFaceRule
+	// featureValues are the @font-feature-values rules' names, by family
+	// (in lower case) and kind.
+	featureValues map[string]map[string][]css.FeatureValue
 	// Pages are the @page rules, for printing.
 	Pages []css.PageRule
 	// tries are the @position-try rules by name (the one that wins: the
@@ -736,6 +739,11 @@ func (st *Styler) build(sh *css.Sheet, origin Origin, base *url.URL, layer strin
 				}
 				st.docFrames[k.Name] = k
 			}
+		}
+	}
+	for _, f := range sh.FeatureValues {
+		if holds(f.Media) {
+			st.addFeatureValues(f)
 		}
 	}
 	for i := range sh.CounterStyles {
@@ -2005,6 +2013,9 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 		ownDisplay(n, s)
 	}
 	st.fixup(s, root || n != nil && n.State&dom.Fullscreen != 0 && s.Display.Kind == DisplayContents)
+	if s.Font.Named = ""; strings.Contains(s.Font.Alternates, "(") {
+		s.Font.Named = st.namedFeatures(&s.Font)
+	}
 	s.Grid = c.grid()
 	c.paintValues()
 	st.countersIn(c, n, s, parent)
@@ -2352,6 +2363,7 @@ func (st *Styler) customs(own map[string][]css.Token, parent *Customs, env *cust
 			g.cycle(name)
 			return nil, false
 		case 2:
+			g.again(name)
 			return get(name)
 		}
 		state[name] = 1

@@ -2,6 +2,7 @@ package style
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -43,6 +44,9 @@ var variantGroups = map[string]struct {
 // variantValue reads a font-variant-* longhand's value: its keywords in
 // their canonical order ("" for normal).
 func variantValue(name string, v []css.Token) (string, bool) {
+	if name == "font-variant-alternates" {
+		return alternatesValue(v)
+	}
 	g := variantGroups[name]
 	ws := words(v)
 	if len(ws) == 0 {
@@ -134,12 +138,23 @@ func fontSettings(v []css.Token, features bool, u *units) ([]FontSetting, bool) 
 			if features && len(ws[1]) > 1 {
 				n = math.Floor(n + 0.5)
 			}
-			if !ok || features && (n < 0 || n != math.Trunc(n) || len(ws[1]) == 1 && !ws[1][0].Int) {
+			if !ok || features && (n != math.Trunc(n) || len(ws[1]) == 1 && !ws[1][0].Int) {
 				return nil, false
 			}
 			s.Value = float32(n)
 		}
 		out = append(out, s)
+	}
+	if !features {
+		// (an axis is at the last value said for it; in their order)
+		slices.SortStableFunc(out, func(a, b FontSetting) int { return strings.Compare(a.Tag, b.Tag) })
+		last := out[:0]
+		for i, s := range out {
+			if i+1 == len(out) || out[i+1].Tag != s.Tag {
+				last = append(last, s)
+			}
+		}
+		out = last
 	}
 	return out, true
 }
@@ -235,7 +250,12 @@ func init() {
 			return out
 		}
 		kws := make([][]string, len(variantLonghands))
+		const alternates = 2 // (their place among the longhands)
 		for _, w := range words(v) {
+			if w[0].Kind == css.Function {
+				kws[alternates] = append(kws[alternates], css.Serialize(w))
+				continue
+			}
 			k := kw(w)
 			i := variantOwner(k)
 			if i < 0 || k == "normal" || k == "none" {
@@ -255,6 +275,24 @@ func init() {
 		}
 		return out
 	}}
+}
+
+func init() {
+	canonical["font-variant-alternates"] = func(v []css.Token) (string, bool) {
+		s, ok := alternatesValue(v)
+		return s, ok && s != ""
+	}
+	canonical["font-variant"] = func(v []css.Token) (string, bool) {
+		ls := shorthands["font-variant"].expand(v, "")
+		if ls == nil {
+			return "", false
+		}
+		vals := make([]string, len(ls))
+		for i, l := range ls {
+			vals[i] = Normalize(l.name, l.value)
+		}
+		return variantShorthandValue(vals), true
+	}
 }
 
 // variantLonghands are font-variant's longhands, in Chrome's order.
@@ -381,6 +419,9 @@ func (f *Font) features(spaced bool) string {
 			}
 		}
 	}
+	if f.Named != "" {
+		out = append(out, f.Named)
+	}
 	switch f.Kerning {
 	case "none":
 		add("kern", false)
@@ -412,12 +453,14 @@ func (f *Font) OpenTypeVariations() (string, float32) {
 // besides those it sets.
 var fontResets = []string{"font-variant-ligatures", "font-variant-alternates", "font-variant-numeric",
 	"font-variant-east-asian", "font-variant-position", "font-variant-emoji", "font-kerning", "font-optical-sizing",
-	"font-feature-settings", "font-variation-settings"}
+	"font-feature-settings", "font-variation-settings", "font-size-adjust", "font-language-override"}
 
 func fontResetInitial(n string) string {
 	switch n {
 	case "font-kerning", "font-optical-sizing":
 		return "auto"
+	case "font-size-adjust":
+		return "none"
 	}
 	return "normal"
 }

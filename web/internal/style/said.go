@@ -16,7 +16,7 @@ import (
 // nSaid and nSaidInh are how many slots Style.Said and SaidInh have.
 const (
 	nSaid    = 93
-	nSaidInh = 28
+	nSaidInh = 29
 )
 
 // saidSlot is each said property's slot: in Said, or in SaidInh if
@@ -286,19 +286,6 @@ func init() {
 		}
 		if len(v) == 1 && v[0].Kind == css.String {
 			return css.Serialize(v), true
-		}
-		return "", false
-	})
-	saidProp("font-palette", "normal", true, func(c *computer, v []css.Token) (string, bool) {
-		switch k := kw(v); k {
-		case "normal", "light", "dark":
-			return k, true
-		}
-		if s, ok := dashedIdent(v); ok {
-			return s, true
-		}
-		if len(v) > 0 && v[0].Kind == css.Function && strings.EqualFold(v[0].Value, "palette-mix") {
-			return serial(v), true
 		}
 		return "", false
 	})

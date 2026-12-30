@@ -41,7 +41,8 @@ func (s *System) synthesized(face *font.Face, st Style) *font.Face {
 	}
 	var kind uint8
 	weight, italic := s.aspect(face)
-	varied := len(face.Coords()) > 0 && len(s.instances[face.Font]) == 0 // (at an instance we can't read the weight of)
+	_, told := s.said[face.Font]
+	varied := !told && len(face.Coords()) > 0 && len(s.instances[face.Font]) == 0 // (at an instance we can't read the weight of)
 	if st.NoSynth&NoSynthWeight == 0 && st.Weight >= 600 && weight < 600 && !varied {
 		kind |= synthBold
 	}
@@ -66,6 +67,9 @@ func (s *System) synthesized(face *font.Face, st Style) *font.Face {
 // aspect is the weight face draws at and whether it's italic (or
 // oblique), counting a variable face's axes.
 func (s *System) aspect(face *font.Face) (font.Weight, bool) {
+	if d, ok := s.said[face.Font]; ok {
+		return d.weight, d.italic // (a page's: as it says)
+	}
 	a := face.Describe().Aspect
 	weight, italic := a.Weight, a.Style != font.StyleNormal
 	for _, v := range s.instances[face.Font] {

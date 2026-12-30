@@ -537,25 +537,32 @@ func init() {
 			}
 		default:
 			n, ok := c.u.parseNumber(v)
+			if ok && v[0].Kind == css.Function {
+				n = min(max(n, 1), 1000)
+			}
 			if !ok || n < 1 || n > 1000 {
 				return false
 			}
-			c.s.Font.Weight = int(n)
+			c.s.Font.Weight = quarters(n)
 		}
 		return true
 	}, nil)
 	reg("font-style", true, "normal", func(c *computer, v []css.Token) bool {
 		v = css.TrimWS(v)
-		if len(v) == 0 || v[0].Kind != css.Ident {
-			return false
+		k, a, ok := c.slope(v)
+		if ok {
+			c.s.Font.Style, c.s.Font.Angle = k, a
 		}
-		switch k := strings.ToLower(v[0].Value); k {
-		case "normal", "italic", "oblique":
-			c.s.Font.Style = k
-			return true
-		}
-		return false
+		return ok
 	}, nil)
+	canonical["font-style"] = func(v []css.Token) (string, bool) {
+		// (oblique 0deg is normal)
+		v = css.TrimWS(v)
+		if len(v) > 1 && v[len(v)-1].Kind == css.Dimension && v[len(v)-1].Num == 0 && v[0].IsIdent("oblique") {
+			return "normal", true
+		}
+		return "", false
+	}
 	reg("font-stretch", true, "normal", func(c *computer, v []css.Token) bool {
 		named := map[string]float32{"ultra-condensed": 50, "extra-condensed": 62.5, "condensed": 75, "semi-condensed": 87.5,
 			"normal": 100, "semi-expanded": 112.5, "expanded": 125, "extra-expanded": 150, "ultra-expanded": 200}
@@ -565,8 +572,14 @@ func init() {
 		}
 		v = css.TrimWS(v)
 		if len(v) == 1 && v[0].Kind == css.Percentage && v[0].Num >= 0 {
-			c.s.Font.Stretch = float32(v[0].Num)
+			c.s.Font.Stretch = quarters(v[0].Num)
 			return true
+		}
+		if len(v) > 0 && v[0].Kind == css.Function {
+			if l, ok := c.u.parseLength(v, allowPct); ok && l.HasPct() {
+				c.s.Font.Stretch = quarters(max(0, float64(l.Resolve(100))))
+				return true
+			}
 		}
 		return false
 	}, nil)
