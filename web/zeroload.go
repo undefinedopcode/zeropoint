@@ -571,6 +571,7 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 	ctx, cancel := context.WithCancel(context.Background())
 	z.gen++
 	gen := z.gen
+	z.certErr = nil
 	if o.post != nil {
 		z.postNav, z.postURL = gen, u.String()
 	}

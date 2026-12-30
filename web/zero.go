@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"github.com/undefinedopcode/zeropoint/audio"
 	"html"
@@ -262,6 +263,7 @@ type Zero struct {
 	seenDoc               *zeroDoc    // (the timeline's: the last document painted with something in it)
 	ownScriptsOff         atomic.Bool // (a frame sandboxed without allow-scripts: its own scripts don't run, but its window's there for its parent's)
 	sessMu                sync.Mutex
+	certErr               *CertError                          // why what was asked for isn't shown, if it's that
 	postNav               int                                 // the last navigation that sent a form
 	postURL               string                              // and to where
 	sessions              map[string]*webStorage              // sessionStorage by storage key (the top level's)
@@ -884,6 +886,8 @@ func (z *Zero) showInstead(gen int, u *url.URL, src string, err error) {
 		d.boxes = &boxes{"allow-scripts allow-forms allow-popups allow-top-navigation"} // (of no origin the page knows)
 	}
 	z.setDoc(d)
+	z.certErr = nil
+	errors.As(err, &z.certErr)
 	z.pdfsDone()
 	z.hist.Arrive()
 	if e, ok := z.hist.Current(); ok {

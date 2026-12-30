@@ -210,7 +210,7 @@ func chromeDial(ctx context.Context, network, addr string, alpn []string, roots 
 		return nil, err
 	}
 	conf := &utls.Config{ServerName: host, InsecureSkipVerify: true, VerifyConnection: func(s utls.ConnectionState) error {
-		return verifyChain(ctx, host, s.PeerCertificates, roots) // (instead)
+		return checkCert(ctx, addr, host, s.PeerCertificates, roots) // (instead)
 	}}
 	uc := utls.UClient(raw, conf, utls.HelloCustom)
 	if err := uc.ApplyPreset(spec); err != nil {

@@ -144,9 +144,12 @@ func fetchCert(ctx context.Context, u string) *x509.Certificate {
 	return c
 }
 
+// certCheck checks what the server for host, at addr, sent.
+type certCheck func(ctx context.Context, addr, host string, sent []*x509.Certificate, roots *x509.CertPool) error
+
 // dialTLS dials addr and makes a TLS connection over it by conf, checked
-// by verifyChain (on resumed ones too).
-func dialTLS(ctx context.Context, network, addr string, conf *tls.Config) (net.Conn, error) {
+// by check (on resumed ones too): checkCert, mostly.
+func dialTLS(ctx context.Context, network, addr string, conf *tls.Config, check certCheck) (net.Conn, error) {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
 		return nil, err
@@ -159,7 +162,7 @@ func dialTLS(ctx context.Context, network, addr string, conf *tls.Config) (net.C
 	conf.ServerName = host
 	conf.InsecureSkipVerify = true // (VerifyConnection does it)
 	// (host, not the state's ServerName, which is empty for an address)
-	conf.VerifyConnection = func(s tls.ConnectionState) error { return verifyChain(ctx, host, s.PeerCertificates, conf.RootCAs) }
+	conf.VerifyConnection = func(s tls.ConnectionState) error { return check(ctx, addr, host, s.PeerCertificates, conf.RootCAs) }
 	ctx, cancel := context.WithTimeout(ctx, tlsTimeout)
 	defer cancel()
 	tr := httptrace.ContextClientTrace(ctx)

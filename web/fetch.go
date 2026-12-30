@@ -202,6 +202,9 @@ type NetFetcher struct {
 	// site's answer is shown.
 	Login  func(context.Context, LoginAsk) (user, pass string, ok bool)
 	Logins *Logins
+	// Sites is what's known of the sites' connections: those to be reached
+	// securely alone, and bad certificates gone past (nil: nothing's kept).
+	Sites *SiteSecurity
 
 	mu    sync.Mutex
 	hosts map[string]*hostGate
@@ -341,6 +344,9 @@ func (s *switchTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		t = s.gt
 	}
 	s.mu.Unlock()
+	if x := transportFor(req); x != nil {
+		t = x
+	}
 	resp, err := t.RoundTrip(chromeCase(req))
 	if err == nil {
 		if err = readAsChrome(req, resp); err != nil {
@@ -398,13 +404,16 @@ func (s *switchTransport) closeIdle() {
 // with TLS sessions kept, so connections to a server resume their
 // sessions as browsers' do. roots are the certificates trusted (nil: the
 // system's).
-func goTransport(roots *x509.CertPool) http.RoundTripper {
+func goTransport(roots *x509.CertPool) http.RoundTripper { return goTransportBy(roots, checkCert) }
+
+// goTransportBy is goTransport with certificates checked by check.
+func goTransportBy(roots *x509.CertPool, check certCheck) http.RoundTripper {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.TLSClientConfig = &tls.Config{RootCAs: roots, ClientSessionCache: tls.NewLRUClientSessionCache(512)}
 	direct := t.TLSClientConfig.Clone()
 	direct.NextProtos = []string{"h2", "http/1.1"}
 	t.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) { // (not through proxies)
-		c, err := dialTLS(ctx, network, addr, direct)
+		c, err := dialTLS(ctx, network, addr, direct, check)
 		if err != nil {
 			return nil, err
 		}
@@ -468,6 +477,14 @@ const h1PerHost = 6
 
 // Fetch gets r.URL.
 func (f *NetFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
+	if f.Sites != nil {
+		ctx = context.WithValue(ctx, sitesKey{}, f.Sites)
+		if u := f.Sites.upgraded(r.URL); u != nil {
+			at := *r
+			at.URL = u
+			r = &at
+		}
+	}
 	body := r.again()
 	resp, err := f.fetchOnce(ctx, r)
 	// (failed of the network: again, if it's safe to)
@@ -608,6 +625,12 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 		}
 		cc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 			req.URL = wurl.Tidy(req.URL) // (a Location with spaces in it, say)
+			if len(via) > 0 && req.Response != nil {
+				f.Sites.heard(via[len(via)-1].URL, req.Response.Header)
+			}
+			if u := f.Sites.upgraded(req.URL); u != nil {
+				req.URL = u
+			}
 			if r.Redirect == "manual" || r.Redirect == "error" || r.StopAt != nil && r.StopAt(req.URL) {
 				return http.ErrUseLastResponse
 			}
@@ -646,12 +669,13 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 	// The TLS handshake says whether the host speaks HTTP/2 (ALPN), before
 	// its first answer: those waiting for a turn may go then. (The first
 	// connection only: a redirect's is another host's.)
-	first := true
+	first, at := true, ""
 	// When the request went and its answer began: an HTTP round trip, for
 	// the network's quality (navigator.connection).
 	var wrote, firstByte time.Time
 	sampled := sampledHost(r.URL.Hostname())
 	req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+		GetConn: func(addr string) { at = addr },
 		WroteRequest: func(httptrace.WroteRequestInfo) {
 			if wrote.IsZero() {
 				wrote = time.Now()
@@ -668,6 +692,9 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 		GotConn: func(info httptrace.GotConnInfo) {
 			if c, ok := info.Conn.(interface{ expectHead() }); ok {
 				c.expectHead()
+			}
+			if tc, ok := info.Conn.(interface{ ConnectionState() tls.ConnectionState }); ok && f.Sites != nil {
+				f.Sites.connected(at, tc.ConnectionState())
 			}
 			if !first {
 				return
@@ -736,6 +763,7 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 	}
 	out.retryHints = f.hints.learnHints(r, resp.Request.URL, resp.Header, resp.Request.Header)
 	r.net.head(resp.Request.Header, resp.Header)
+	f.Sites.heard(resp.Request.URL, resp.Header)
 	if resp.StatusCode == http.StatusNotModified && cached != nil {
 		r.net.cached()
 		resp.Body.Close()
