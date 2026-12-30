@@ -44,6 +44,7 @@ func (z *Zero) scrollToX(x float32) bool {
 		return false
 	}
 	z.scrollX = x
+	z.scrollGen++
 	z.fromRight = m - x
 	z.page.SX = x
 	z.scrolled()

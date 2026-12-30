@@ -59,3 +59,17 @@ func TestLegendControls(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// A click a button's child gets submits its form, though the page takes the
+// child out as it hears of it.
+func TestSubmitWithoutItsChild(t *testing.T) {
+	z := scripted(t, &site{pages: map[string]string{
+		"https://e.com/": `<iframe name=w id=fr></iframe><form target=w action="/to"><button id=b><span id=out><i id=in>s</i></span></button></form>
+<script>var log = []; onload = () => { fr.addEventListener("load", () => log.push(fr.contentDocument.body.textContent));
+var c = document.getElementById("b"); c.addEventListener("click", () => document.getElementById("out").remove()); document.getElementById("in").click() }</script>`,
+		"https://e.com/to?": `there`, "https://e.com/to": `there`,
+	}}, "https://e.com/")
+	if got := till(t, z, `log.join()`); got != "there" {
+		t.Error(got)
+	}
+}

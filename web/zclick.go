@@ -257,7 +257,9 @@ func (z *Zero) activate(c clickPath, user bool, follow func(a *dom.Node)) bool {
 	if len(c.path) == 0 {
 		return false
 	}
-	z.formFresh(c.path[0])
+	for _, x := range c.path { // (the page may have taken out what was clicked)
+		z.formFresh(x)
+	}
 	own := false     // (something with a click of its own: a label around it isn't clicked)
 	control := false // (a control, whose click doesn't open a summary around it)
 	took := false

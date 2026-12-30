@@ -51,9 +51,25 @@ func (z *Zero) scrollBack(key string, to [2]float32) {
 	e, ok := z.hist.Current()
 	there := ok && e.Key == key && !e.OwnScroll
 	z.mu.Unlock()
-	if !there {
-		return
+	if there {
+		z.scrollAsLeft(to)
 	}
+}
+
+// scrollBackTo is scrollBack for a page that took the traversal as its own
+// and is done with it (or asks): scrollRestoration has no say, but a page
+// scrolled since (gen: as often as it had been) stays as it is.
+func (z *Zero) scrollBackTo(key string, to [2]float32, gen int) {
+	z.mu.Lock()
+	e, ok := z.hist.Current()
+	there := ok && e.Key == key && z.scrollGen == gen
+	z.mu.Unlock()
+	if there {
+		z.scrollAsLeft(to)
+	}
+}
+
+func (z *Zero) scrollAsLeft(to [2]float32) {
 	if z.scriptsOn() != nil {
 		z.scriptLayout()
 	}

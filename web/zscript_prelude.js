@@ -3884,7 +3884,7 @@
     });
     def(NavigateEvent.prototype, "scroll", function scroll() {
       var x = S(this);
-      if (!x.intercepted || x.scrolled) throw new DOMException("Failed to execute 'scroll' on 'NavigateEvent': scroll() may only be called once, on an intercepted navigation that has committed.", "InvalidStateError");
+      if (!x.intercepted || x.scrolled || !x.committed) throw new DOMException("Failed to execute 'scroll' on 'NavigateEvent': scroll() may only be called once, on an intercepted navigation that has committed.", "InvalidStateError");
       doScroll(x);
     });
     function option(opts, name) {
@@ -4033,7 +4033,7 @@
     function equalExceptFragment(a, b) { return a.href.split("#")[0] === b.href.split("#")[0]; }
     function doScroll(x) {
       x.scrolled = true;
-      if (x.kind === "traverse") return; // (restored as the entry was)
+      if (x.kind === "traverse") { host.navDo("scroll", "", false, undefined, false); return; }
       var u = new URL(location.href);
       if (u.hash.length > 1) {
         var el = g.document.getElementById(decodeURIComponent(u.hash.slice(1)));
@@ -4120,7 +4120,7 @@
       if (st && st.tracker && st.hasState && st.kind !== "traverse" && kind !== "traverse") host.navSetState(st.state);
       var from = lastCurrent;
       lastCurrent = cur();
-      if (st) st.committed = true;
+      if (st) st.committed = st.ev.committed = true;
       if (from !== lastCurrent || kind === "reload") nav.dispatchEvent(new NavigationCurrentEntryChangeEvent("currententrychange", { navigationType: kind, from: from }));
       if (st && ongoing === st) runAfterCommit(st);
     }

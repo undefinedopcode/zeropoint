@@ -851,9 +851,9 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 		return d, err
 	}
 	html := r.ContentType == "" || strings.Contains(r.ContentType, "html") && !xmlType(r.ContentType)
-	// A server's own error page is shown, as browsers do; without one,
-	// ours.
-	if r.Status >= 400 && !strings.Contains(r.ContentType, "html") {
+	// A server's own error page is shown, as browsers do, whatever it's
+	// written in; without one, ours (a frame's is blank).
+	if r.Status >= 400 && (!html && downloadable(r) || dest == "document" && bodiless(r)) {
 		return nil, fmt.Errorf("the server said %d", r.Status)
 	}
 	z.mu.Lock()
@@ -1017,3 +1017,17 @@ func (l *sheetLoader) arrived() *sheetLoader {
 }
 
 // ------------------------------------------------------- meta refresh --
+
+// bodiless says whether nothing comes of r's body.
+func bodiless(r *Response) bool {
+	var b [1]byte
+	n, err := io.ReadFull(r.Body, b[:])
+	if n == 0 && err == io.EOF {
+		return true
+	}
+	r.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(b[:n]), r.Body), r.Body}
+	return false
+}

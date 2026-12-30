@@ -1310,25 +1310,24 @@ func (e *scriptEnv) historyState() js.Value {
 // sameDocMoved tells the page it moved to another of its own session
 // history entries (to u): popstate with the entry's state, then (a task
 // later) hashchange if the fragment changed.
-func (z *Zero) sameDocMoved(u *url.URL, state, stateOf any, hash bool, oldURL, newURL, kind string) {
+func (z *Zero) sameDocMoved(u *url.URL, state, stateOf any, hash bool, oldURL, newURL, kind string) (taken bool) {
 	z.cur.movedTo(u)
-	if z.navCommitted(kind) {
-		hash = false // (the page's own doing: as Chrome, no hashchange)
-	}
+	taken = z.navCommitted(kind)
 	e := z.scriptsOn()
 	if e == nil {
-		return
+		return taken
 	}
 	var st any = js.Null
 	if v, ok := state.(js.Value); ok && stateOf == e.d {
 		st = v
 	}
 	e.fire(windowKey{}, &jsEvent{typ: "popstate", kind: "PopStateEvent", trusted: true, init: map[string]any{"state": st, "hasUAVisualTransition": false}})
-	if hash {
+	if hash && !taken { // (none of the page's own doing, as in Chrome)
 		e.post(func() {
 			e.fire(windowKey{}, &jsEvent{typ: "hashchange", kind: "HashChangeEvent", trusted: true, init: map[string]any{"oldURL": oldURL, "newURL": newURL}})
 		})
 	}
+	return taken
 }
 
 // docURL is the URL the shown document has now (pushState changes it).

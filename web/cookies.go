@@ -149,7 +149,7 @@ func (j *CookieJar) set(u *url.URL, cookies []setCookie, cx cookieContext) (refu
 		}
 		c.Path = hc.path
 		if c.Path == "" || c.Path[0] != '/' {
-			c.Path = defaultPath(u.Path)
+			c.Path = defaultPath(u.EscapedPath())
 		}
 		if c.Secure && !trustworthy(u) {
 			continue
@@ -228,7 +228,7 @@ func (c *jarCookie) seenAt(u *url.URL, cx cookieContext, now time.Time) bool {
 	if u.Scheme != "http" && u.Scheme != "https" || c.Secure && !trustworthy(u) {
 		return false
 	}
-	host, path := canonicalHost(u.Host), u.Path
+	host, path := canonicalHost(u.Host), u.EscapedPath() // (a path's as it's written: "%20" and " " are two)
 	if path == "" {
 		path = "/"
 	}

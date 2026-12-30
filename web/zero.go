@@ -107,6 +107,8 @@ type Zero struct {
 	yieldFn             func()
 	later               []func()
 	scrollQueued        bool
+	scrollGen           int    // how often the page has been scrolled
+	scrollKeep          func() // scrolls it as the entry a page has taken going back to had it
 	yields              int
 	yieldTime           time.Duration
 	paintLog            []time.Time // (LogPaints; under mu)
@@ -670,6 +672,7 @@ func (z *Zero) goNav(delta, fromStep int, user, quiet bool) (went, left bool) {
 	}
 	z.hist.fromStep = fromStep
 	to, at, doc, dir, key := e.URL, [2]float32{e.ScrollX, e.ScrollY}, e.Doc, e.Directive, e.Key
+	leftAt := at
 	if e.OwnScroll {
 		at = [2]float32{}
 	}
@@ -686,9 +689,13 @@ func (z *Zero) goNav(delta, fromStep int, user, quiet bool) (went, left bool) {
 		z.hist.Arrive()
 		z.mu.Unlock()
 		f, _ := url.Parse(from)
-		z.sameDocMoved(u, state, stateOf, f != nil && f.Fragment != u.Fragment, from, to, "traverse")
+		gen := z.scrollGen
+		z.scrollKeep = func() { z.scrollBackTo(key, leftAt, gen) }
+		taken := z.sameDocMoved(u, state, stateOf, f != nil && f.Fragment != u.Fragment, from, to, "traverse")
 		z.backToFragment(u.EscapedFragment(), dir)
-		z.scrollBack(key, at)
+		if !taken { // (else as it says: navigation.go)
+			z.scrollBack(key, at)
+		}
 		return true, false
 	}
 	o := navOpts{directive: dir, restore: at, restoreSet: true, user: user}
@@ -2263,6 +2270,7 @@ func (z *Zero) scrollTo(y float32) bool {
 		return false
 	}
 	z.scrollY = y
+	z.scrollGen++
 	z.scrolled()
 	z.mu.Lock()
 	wake := z.wake
