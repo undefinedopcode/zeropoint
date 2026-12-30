@@ -688,13 +688,10 @@ func (z *Zero) scriptNavigate(link string, replace bool) {
 	}
 	if e := z.js; e != nil && z.onFirst() {
 		e.callOff() // (what was coming may be there already, seen by no script)
-	}
-	if h := z.host; h != nil && h.parent != nil {
-		if f := h.parent.frames[h.el]; f != nil && f.child == z && !f.loaded { // (its iframe's told of where it's going)
-			f.loadDue = false
-			z.mu.Lock()
-			z.dropLoads()
-			z.mu.Unlock()
+		if h := z.host; h != nil && h.parent != nil {
+			if f := h.parent.frames[h.el]; f != nil && f.child == z {
+				f.loadDue = false
+			}
 		}
 	}
 	if replace {

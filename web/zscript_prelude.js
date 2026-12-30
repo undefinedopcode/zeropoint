@@ -4733,13 +4733,13 @@
       if (!t || !cmd) return false;
       if (!b.isConnected) return true;
       if (cmd.slice(0, 2) !== "--") {
-        // (a built-in command its target doesn't take does nothing)
-        var pop = cmd.indexOf("popover") > 0, dl = !pop;
-        if (pop && popType(t) === null || dl && !isDialog(t)) return true;
-        if (cmd === "show-modal" && t.hasAttribute("open") || (cmd === "close" || cmd === "request-close") && !t.hasAttribute("open")) return true;
-        if (cmd === "show-popover" && showing(t) || cmd === "hide-popover" && !showing(t)) return true;
+        // (a dialog's command to anything else does nothing)
+        var pop = cmd.indexOf("popover") > 0;
+        if (!pop && !isDialog(t) || !(t instanceof g.HTMLElement)) return true;
       }
       if (!t.dispatchEvent(new g.CommandEvent("command", { composed: true, cancelable: true, command: cmd, source: b }))) return true;
+      if (pop && (popType(t) === null || cmd === "show-popover" && showing(t) || cmd === "hide-popover" && !showing(t))) return true;
+      if (cmd === "show-modal" && (t.hasAttribute("open") || showing(t))) return true;
       switch (cmd) {
         case "show-modal": openDialog(t, true, "showModal", b); break;
         case "close": closeDialog(t, said(b), b); break;
@@ -4882,6 +4882,7 @@
     // and closes the last dialog opened, if it isn't in it and that says so.
     function popButton(b) { // the popover it shows or hides, if it does
       if (b.matches(":disabled") || b.form && b.type !== "button") return null;
+      if (b.localName === "button" && b.hasAttribute("commandfor") && b.form && (b.getAttribute("type") || "").toLowerCase() !== "button") return null;
       if (b.localName === "button" && b.hasAttribute("commandfor")) return /popover$/.test(commandOf(b)) ? commandForOf(b) : null;
       return b.localName === "button" || /^(button|submit|reset|image)$/.test(b.type) ? targetOf(b) : null;
     }

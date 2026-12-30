@@ -262,18 +262,13 @@ func (z *Zero) go_(delta int) {
 	}
 }
 
-// traversing says whether the page or a frame in it is on its way to
-// another document of its history.
+// traversing says whether the page is on its way to another document of its
+// history. (Where a frame's going, more steps are taken from there.)
 func (z *Zero) traversing() bool {
-	for _, x := range z.topEngine().windows(nil) {
-		x.mu.Lock()
-		on := x.hist.from > 0
-		x.mu.Unlock()
-		if on {
-			return true
-		}
-	}
-	return false
+	top := z.topEngine()
+	top.mu.Lock()
+	defer top.mu.Unlock()
+	return top.hist.from > 0
 }
 
 // mayStep says whether z's scripts may go to step: a frame sandboxed from

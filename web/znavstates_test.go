@@ -149,3 +149,20 @@ func TestSandboxedFrameBack(t *testing.T) {
 		t.Errorf("got %v", got)
 	}
 }
+
+// TestCommandButtons: commands are told of whether or not their target can
+// do them, buttons that send their form or say nothing in one have none, and
+// a button's value is its attribute's as it is now. (All as Chrome.)
+func TestCommandButtons(t *testing.T) {
+	z := scripted(t, onePage(`<!DOCTYPE html><body><form id=f><button id=a command="--x" commandfor=d></button><button id=b type=button command="--x" commandfor=d></button>
+	  <button id=c type=submit command="--x" commandfor=d></button><input type=submit id=i></form><dialog id=d></dialog>`), "https://e.com/")
+	const js = `var log = [], v = []; d.oncommand = function (e) { log.push(e.command + (e.composed ? " composed" : "") + (e.bubbles ? " bubbles" : "")); };
+	  f.onsubmit = function (e) { e.preventDefault(); log.push("submit"); };
+	  [a, b, c].forEach(function (x) { log.push(x.type); x.click(); }); b.command = "show-popover"; b.click(); b.command = "close"; b.click();
+	  [a, i].forEach(function (x) { v.push(x.value); x.setAttribute("value", "foo"); v.push(x.value); x.value = "bar"; v.push(x.getAttribute("value")); });
+	  c.type = "reset"; c.removeAttribute("command"); c.removeAttribute("commandfor"); f.onreset = function () { log.push("reset"); }; c.click();
+	  log.join("|") + " " + v.join()`
+	if got, want := eval(t, z, js), "button|button|--x composed|submit|submit|show-popover composed|close composed|reset ,foo,bar,,foo,bar"; got != want {
+		t.Errorf("got  %v\nwant %v", got, want)
+	}
+}

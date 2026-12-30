@@ -477,7 +477,20 @@ func (e *scriptEnv) setupForms() {
 		fm.gen++
 		z.restyled()
 	}
+	// a button's is its attribute's, always
+	button := func(n *dom.Node) bool {
+		if n.Is(atom.Input) {
+			switch inputType(n) {
+			case "submit", "reset", "button", "image":
+				return true
+			}
+		}
+		return n.Is(atom.Button)
+	}
 	value := func(n *dom.Node) any {
+		if button(n) {
+			return n.Attr("value")
+		}
 		v := e.rawValue(n)
 		if s, ok := v.(string); ok && n.Is(atom.Input) {
 			if t := inputType(n); valueSanitized(t) {
@@ -505,6 +518,9 @@ func (e *scriptEnv) setupForms() {
 			if at, ok := e.valueSets[n]; ok {
 				e.valueSets[n] = at + 1
 			}
+		}
+		if button(n) {
+			n.SetAttr("value", s)
 		}
 		fm, f := e.field(n)
 		if f == nil {

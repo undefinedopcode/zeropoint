@@ -189,6 +189,18 @@ func (e *scriptEnv) fire(target any, ev *jsEvent) bool {
 			}
 		}
 	}
+	if ev.kind == "CommandEvent" && ev.composed {
+		// (nor is one out of the tree its source is in too)
+		if src := e.initNode(ev, "source"); src != nil {
+			for i := 1; i < len(path); i++ {
+				in, _ := path[i-1].(*dom.Node)
+				if x, ok := path[i].(*dom.Node); ok && in != nil && in.IsShadowRoot() && retarget(src, x) == x {
+					path = path[:i]
+					break
+				}
+			}
+		}
+	}
 	ev.target, ev.dispatching, ev.path = target, true, path
 	if _, ok := target.(windowKey); ok && ev.trusted && e.d != nil && e.d.dom != nil {
 		switch ev.typ {
