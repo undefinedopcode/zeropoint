@@ -175,18 +175,7 @@ func (e *scriptEnv) fire(target any, ev *jsEvent) bool {
 	default:
 		path = append([]any{target}, ev.parents...)
 	}
-	if ev.kind == "CommandEvent" && ev.composed {
-		// (nor is one out of the tree its source is in too)
-		if src := e.initNode(ev, "source"); src != nil {
-			for i := 1; i < len(path); i++ {
-				in, _ := path[i-1].(*dom.Node)
-				if x, ok := path[i].(*dom.Node); ok && in != nil && in.IsShadowRoot() && retarget(src, x) == x {
-					path, steps = path[:i], steps[:i]
-					break
-				}
-			}
-		}
-	}
+
 	ev.target, ev.dispatching, ev.path, ev.steps, ev.at = target, true, path, steps, 0
 	if _, ok := target.(windowKey); ok && ev.trusted && e.d != nil && e.d.dom != nil {
 		switch ev.typ {
@@ -302,14 +291,21 @@ type evStep struct {
 // goes nowhere, being about something t stands for (moving about inside a
 // shadow tree isn't seen outside it).
 func (e *scriptEnv) eventPath(t *dom.Node, ev *jsEvent) (path []any, steps []evStep) {
-	rel := e.relatedNode(ev)
+	rel, about := e.relatedNode(ev), true
+	if rel == nil { // (what's done for something is its tree's business)
+		if ev.kind == "SubmitEvent" {
+			rel, about = e.initNode(ev, "submitter"), false
+		} else if sourced[ev.kind] {
+			rel, about = e.initNode(ev, "source"), false
+		}
+	}
 	see := func(x *dom.Node) *dom.Node {
 		if rel == nil {
 			return nil
 		}
 		return retarget(rel, x)
 	}
-	if rel != nil && rel != t && see(t) == t {
+	if about && rel != nil && rel != t && see(t) == t {
 		return nil, nil
 	}
 	shut := func(x *dom.Node) bool { return x.IsShadowRoot() && x.ShadowInfo().Mode == "closed" }

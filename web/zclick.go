@@ -261,6 +261,9 @@ func (z *Zero) activate(c clickPath, user bool, follow func(a *dom.Node)) bool {
 			z.chooseFiles(x) // (in the document or not)
 			return true
 		case x.Is(atom.Button) || x.Is(atom.Input):
+			if f != nil && (f.kind == fieldSubmit || f.kind == fieldReset) {
+				z.form.owned()
+			}
 			if f != nil && f.form != nil && (f.kind == fieldSubmit || f.kind == fieldReset) {
 				if f.kind == fieldSubmit {
 					z.submit(f, f)

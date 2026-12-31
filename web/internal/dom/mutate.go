@@ -283,6 +283,9 @@ func (o *shadowOpts) root(sb *strings.Builder, n *Node) {
 	if r.sr.Clonable {
 		sb.WriteString(` shadowrootclonable=""`)
 	}
+	if t := r.sr.RefTarget; t != nil {
+		sb.WriteString(` shadowrootreferencetarget="` + attrEsc.Replace(*t) + `"`)
+	}
 	if n.doc != nil && !(n.doc.Reg == nil && r.Registry() == nil) && !(n.doc.global() != nil && globalOf(r.Registry()) != nil) {
 		sb.WriteString(` shadowrootcustomelementregistry=""`)
 	}

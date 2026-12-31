@@ -838,6 +838,7 @@ func (e *scriptEnv) setupShadow(el *js.Object) {
 			panic(e.domErr("NotSupportedError", "This element does not support attachShadow"))
 		}
 		mode, focus, manual, ser, clon := "", false, false, false, false
+		var ref *string
 		reg := e.docOf(n).Reg
 		if o := c.Arg(0).Object(); o != nil {
 			if r, given := e.registryArg(o, true); given {
@@ -849,6 +850,10 @@ func (e *scriptEnv) setupShadow(el *js.Object) {
 			}
 			if f := o.Get("delegatesFocus"); !f.IsUndefined() {
 				focus = f.Truthy()
+			}
+			if t := o.Get("referenceTarget"); !t.IsUndefined() && !t.IsNull() {
+				s := vm.ToString(t)
+				ref = &s
 			}
 			if a := o.Get("slotAssignment"); !a.IsUndefined() {
 				switch vm.ToString(a) {
@@ -877,6 +882,7 @@ func (e *scriptEnv) setupShadow(el *js.Object) {
 			return r
 		}
 		r := n.AttachShadow(mode, focus)
+		r.SetRefTarget(ref)
 		r.SetRegistry(reg)
 		si := r.ShadowInfo()
 		si.Manual, si.Serializable, si.Clonable = manual, ser, clon
@@ -993,6 +999,23 @@ func (e *scriptEnv) setupShadow(el *js.Object) {
 	}
 	e.method(el, "getHTML", getHTML)
 	e.method(sr, "getHTML", getHTML)
+	e.acc(sr, "referenceTarget", func(n *dom.Node) any {
+		if t := n.ShadowInfo().RefTarget; t != nil {
+			return *t
+		}
+		return nil
+	}, func(n *dom.Node, v js.Value) {
+		defer e.react()()
+		if v.IsNull() || v.IsUndefined() {
+			n.SetRefTarget(nil)
+		} else {
+			s := vm.ToString(v)
+			n.SetRefTarget(&s)
+		}
+		if e.faceOn {
+			e.faceNudge(nil)
+		}
+	})
 	e.acc(sr, "slotAssignment", func(n *dom.Node) any {
 		if n.ShadowInfo().Manual {
 			return "manual"
@@ -1193,9 +1216,12 @@ func (e *scriptEnv) slotCheck(root, parent *dom.Node, signal bool) {
 	// (one taken out, which lost its nodes, first)
 	for s := range in.Seen {
 		if !slices.Contains(slots, s) {
-			if check(s); s.RootOf() != root {
-				delete(in.Seen, s) // (another tree's now)
+			if s.RootOf() == root {
+				slots = append(slots, s) // (emptied)
+				continue
 			}
+			check(s)
+			delete(in.Seen, s) // (another tree's now)
 		}
 	}
 	if len(slots) > 1 { // (in the tree's order)

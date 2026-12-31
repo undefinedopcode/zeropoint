@@ -87,10 +87,20 @@ func labelControl(l *dom.Node) *dom.Node {
 			root = root.Parent
 		}
 		el := root.Find(func(x *dom.Node) bool { return x.Type == dom.ElementNode && x.ID() == f })
-		if el != nil && labelable(el) {
+		if el = el.RefTarget(); el != nil && labelable(el) {
 			return el
 		}
 		return nil
 	}
-	return l.Find(func(c *dom.Node) bool { return c != l && c.Type == dom.ElementNode && labelable(c) })
+	var ctl *dom.Node
+	l.Find(func(c *dom.Node) bool {
+		if c != l && c.Type == dom.ElementNode {
+			// (what stands for one in it only in the page, unlike for's)
+			if r := c.RefTarget(); r != nil && labelable(r) && (r == c || l.Connected()) {
+				ctl = r
+			}
+		}
+		return ctl != nil
+	})
+	return ctl
 }

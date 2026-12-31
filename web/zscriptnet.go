@@ -780,6 +780,13 @@ func (e *scriptEnv) setupNet() {
 	host.SetOperation("holds", 2, func(c js.Call) js.Value {
 		return js.Bool(inShadowIncluding(e.nodeOf(c.Arg(0)), e.nodeOf(c.Arg(1))))
 	})
+	// refTarget(el) is what a reference to el is to.
+	host.SetOperation("refTarget", 1, func(c js.Call) js.Value {
+		if n := e.nodeOf(c.Arg(0)).RefTarget(); n != nil {
+			return e.wrap(n)
+		}
+		return js.Null
+	})
 	host.SetOperation("faceLabels", 1, func(c js.Call) js.Value {
 		return e.live(e.nodeOf(c.Arg(0)), "NodeList", "labels", false, labelsOf)
 	})

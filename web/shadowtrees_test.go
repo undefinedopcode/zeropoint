@@ -32,6 +32,18 @@ const s = $("#h").attachShadow({mode: "open"}); s.innerHTML = "<div id=in tabind
 	}
 }
 
+// Slots emptied by another's being given what they had hear of it in order.
+func TestEmptiedSlots(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body><script>
+const h = document.createElement("div"), r = h.attachShadow({mode: "open", slotAssignment: "manual"}); var sl = [];
+const S = [1, 2, 3, 4, 5, 6].map(i => { const s = document.createElement("slot"), k = document.createElement("i"); s.id = i; r.append(s); h.append(k); s.assign(k); return s });
+</script>`), "https://e.com/")
+	eval(t, z, `r.addEventListener("slotchange", e => sl.push(e.target.id)); S[5].assign(...[...h.children].reverse()); 1`)
+	if got := eval(t, z, `sl.join("")`); got != "123456" {
+		t.Error(got)
+	}
+}
+
 // Elements the parser makes are constructed bare, given their attributes,
 // and only then put in the page.
 func TestParserMakesCustomElements(t *testing.T) {
@@ -80,5 +92,27 @@ const T = f => { try { return String(f()) } catch (e) { return e.name } }, v = c
 	z.Settle(testText, 400, 300, time.Second)
 	if got := eval(t, z, `r.join()`); !strings.HasPrefix(got, "clicked,reset") {
 		t.Errorf("a reset button: %s", got)
+	}
+}
+
+// A shadow root's reference target stands for its host where others refer
+// to that by its id.
+func TestReferenceTarget(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body><label id=lb for=h>L</label><button id=rs form=fh type=reset>r</button><button id=pb popovertarget=ph>p</button><button id=cb commandfor=ph command="--go">c</button>
+<div id=h><template shadowrootmode=open shadowrootreferencetarget=in><label id=l2 for=in></label><input id=in></template></div>
+<div id=fh><template shadowrootmode=open shadowrootreferencetarget=f><form id=f><input id=fi value=was></form></template></div>
+<div id=ph><template shadowrootmode=open shadowrootreferencetarget=pop><div id=pop popover>P</div></template></div>
+<script>const $ = s => document.querySelector(s), S = s => $(s).shadowRoot, inp = S("#h").querySelector("input"), ids = l => [...l].map(x => x.id).join("+");</script>`), "https://e.com/")
+	for _, c := range []struct{ name, js, want string }{
+		{"labels", `[ids(inp.labels), lb.control.id, S("#h").querySelector("label").control.id].join()`, "lb+l2,h,in"},
+		{"forms", `(() => { const f = S("#fh").querySelector("form"), i = f.firstChild; i.value = "x"; const a = ids(f.elements); rs.click(); return [a, rs.form.id, i.form.id, i.value].join() })()`, "rs+fi,fh,f,was"},
+		{"form said since", `(() => { const b = document.body.appendChild(document.createElement("button")), i = S("#fh").querySelector("input"); b.type = "reset"; document.body.offsetTop; i.value = "y"; b.setAttribute("form", "fh"); b.click(); b.remove(); return i.value })()`, "was"},
+		{"popovers", `(() => { const p = S("#ph").querySelector("div"); pb.click(); return [p.matches(":popover-open"), pb.popoverTargetElement.id].join() })()`, "true,ph"},
+		{"commands", `(() => { let r = []; S("#ph").querySelector("div").addEventListener("command", e => r.push(e.target.id, e.source.id, e.composedPath().length)); $("#ph").addEventListener("command", e => r.push(e.target.id)); cb.click(); return r.join() })()`, "pop,cb,7,ph"},
+		{"said", `(() => { const r = S("#h"), t = document.createElement("template"), out = [r.referenceTarget, S("#fh").referenceTarget, t.shadowRootReferenceTarget]; r.referenceTarget = null; out.push(r.referenceTarget, lb.control); r.referenceTarget = "no"; out.push(lb.control, $("#h").getHTML({shadowRoots: [r]}).includes(' shadowrootreferencetarget="no"')); return out.join() })()`, "in,f,,,,,true"},
+	} {
+		if got := eval(t, z, c.js); got != c.want {
+			t.Errorf("%s: %s, want %s", c.name, got, c.want)
+		}
 	}
 }

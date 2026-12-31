@@ -21,7 +21,7 @@ func (n *Node) FormOwner() *Node {
 			} else {
 				f = d.ByID(id)
 			}
-			if f != nil && f.Is(atom.Form) {
+			if f = f.RefTarget(); f != nil && f.Is(atom.Form) {
 				return f
 			}
 		}

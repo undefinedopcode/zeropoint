@@ -144,7 +144,13 @@ func ariaTrue(n *dom.Node, name string) bool { return strings.EqualFold(ariaAttr
 func ariaRefs(n *dom.Node, name string) []*dom.Node {
 	if n.HasAttr("aria-"+name) || n.AriaElements(name) != nil {
 		if xs := n.AriaElements(name); xs != nil && n.Attr("aria-"+name) == "" {
-			return xs
+			out := make([]*dom.Node, 0, len(xs))
+			for _, x := range xs {
+				if x = x.RefTarget(); x != nil {
+					out = append(out, x)
+				}
+			}
+			return out
 		}
 		var out []*dom.Node
 		for _, id := range dom.ASCIIFields(n.Attr("aria-" + name)) {
@@ -163,7 +169,7 @@ func byIDNear(n *dom.Node, id string) *dom.Node {
 	for root.Parent != nil {
 		root = root.Parent
 	}
-	return root.Find(func(x *dom.Node) bool { return x.Type == dom.ElementNode && x.ID() == id })
+	return root.Find(func(x *dom.Node) bool { return x.Type == dom.ElementNode && x.ID() == id }).RefTarget()
 }
 
 // gone says whether x itself isn't rendered or is kept from assistive

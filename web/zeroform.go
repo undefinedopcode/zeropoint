@@ -290,10 +290,19 @@ func (z *Zero) valueMoved(n *dom.Node) {
 
 // reset puts form's fields back as the page has them.
 func (fm *zform) reset(form *dom.Node) {
+	fm.owned()
 	for _, f := range fm.fields {
 		if f.form == form {
 			delete(fm.vals, f)
 		}
+	}
+}
+
+// owned looks again at which form each field is of: attributes say so, and
+// scripts may have set them since.
+func (fm *zform) owned() {
+	for _, f := range fm.fields {
+		f.form = f.n.FormOwner()
 	}
 }
 
@@ -1471,7 +1480,7 @@ func (z *Zero) labelClick(l *dom.Node) bool {
 	}
 	var f *zfield
 	if id := l.Attr("for"); id != "" {
-		f = fm.byNode[z.cur.dom.ByID(id)]
+		f = fm.byNode[z.cur.dom.ByID(id).RefTarget()]
 	} else {
 		l.Walk(func(x *dom.Node) bool {
 			if f == nil {
@@ -1860,13 +1869,11 @@ func formListed(n *dom.Node) []*dom.Node {
 	if !n.Is(atom.Form) { // (a fieldset's: those in it)
 		return descendants(n, listed)
 	}
-	root := n.RootOf()
 	out := []*dom.Node{}
-	root.Walk(func(x *dom.Node) bool {
+	n.WalkRefs(func(x *dom.Node) {
 		if x != n && listed(x) && ownerForm(x) == n {
 			out = append(out, x)
 		}
-		return true
 	})
 	return out
 }

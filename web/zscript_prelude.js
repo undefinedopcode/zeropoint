@@ -4288,8 +4288,9 @@
       return true;
     }
     function toggleEvent(type, oldS, newS, cancelable, source) {
-      return new g.ToggleEvent(type, { oldState: oldS, newState: newS, cancelable: cancelable, source: source || null });
+      return new g.ToggleEvent(type, { oldState: oldS, newState: newS, cancelable: cancelable, composed: !!source, source: source || null });
     }
+    function aim(t) { return t && host.refTarget(t); } // what t stands for, referred to
     // the toggle event: one a task later, with the state before the
     // first of the changes it reports
     // (a dialog's toggles are coalesced apart from its popover's: m)
@@ -4708,7 +4709,7 @@
     }
     function said(b) { return b.hasAttribute("value") ? b.value : undefined; }
     function runCommand(b) {
-      var t = commandForOf(b), cmd = commandOf(b);
+      var t = aim(commandForOf(b)), cmd = commandOf(b);
       if (!t || !cmd) return false;
       if (!b.isConnected) return true;
       if (cmd.slice(0, 2) !== "--") {
@@ -4745,7 +4746,7 @@
         return runCommand(b);
       }
       if (b.localName === "input" && b.type !== "button" && b.form) return false;
-      var t = targetOf(b);
+      var t = aim(targetOf(b));
       if (!t || popType(t) === null) return false;
       var on = showing(t), a = actionOf(b);
       if (on && a !== "show") hide(t, true, true, b);
@@ -4769,7 +4770,7 @@
       return r && typeof r.getElementById === "function" ? r.getElementById(id) : null;
     }
     // interestIn is what b can have interest in now.
-    function interestIn(b) { var t = mayInterest(b) && b.isConnected ? interestForOf(b) : null; return t && t.isConnected ? t : null; }
+    function interestIn(b) { var t = mayInterest(b) && b.isConnected ? aim(interestForOf(b)) : null; return t && t.isConnected ? t : null; }
     ["HTMLButtonElement", "HTMLAnchorElement", "HTMLAreaElement", "SVGAElement"].forEach(function (c) {
       if (!g[c]) return;
       Object.defineProperty(g[c].prototype, "interestForElement", { configurable: true, enumerable: true,
@@ -4862,8 +4863,8 @@
     function popButton(b) { // the popover it shows or hides, if it does
       if (b.matches(":disabled") || b.form && b.type !== "button") return null;
       if (b.localName === "button" && b.hasAttribute("commandfor") && b.form && (b.getAttribute("type") || "").toLowerCase() !== "button") return null;
-      if (b.localName === "button" && b.hasAttribute("commandfor")) return /popover$/.test(commandOf(b)) ? commandForOf(b) : null;
-      return b.localName === "button" || /^(button|submit|reset|image)$/.test(b.type) ? targetOf(b) : null;
+      if (b.localName === "button" && b.hasAttribute("commandfor")) return /popover$/.test(commandOf(b)) ? aim(commandForOf(b)) : null;
+      return b.localName === "button" || /^(button|submit|reset|image)$/.test(b.type) ? aim(targetOf(b)) : null;
     }
     function clickedPopover(t) {
       var all = live(autos).concat(live(hints)), a = popAncestor(t, all), best = a ? all.indexOf(a) : -1;

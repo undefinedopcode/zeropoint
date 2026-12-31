@@ -655,6 +655,12 @@ func (e *scriptEnv) setupForms() {
 		}
 		return 0
 	}, nil)
+	formSeen := func(c, n *dom.Node) any { // c's form, as n may know of it
+		if f := ownerForm(c); f != nil {
+			return retarget(f, n)
+		}
+		return nil
+	}
 	e.acc(html, "form", func(n *dom.Node) any {
 		if n.Is(atom.Label) || n.Is(atom.Legend) || n.Is(atom.Option) {
 			// (a label's is its control's; a legend's its fieldset's;
@@ -673,12 +679,12 @@ func (e *scriptEnv) setupForms() {
 			if c == nil {
 				return nil
 			}
-			return ownerForm(c)
+			return formSeen(c, n)
 		}
 		if !listed(n) && !n.Is(atom.Img) {
 			return js.Undefined
 		}
-		return ownerForm(n)
+		return formSeen(n, n)
 	}, nil)
 	e.acc(html, "elements", func(n *dom.Node) any {
 		kind := "HTMLFormControlsCollection"

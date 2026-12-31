@@ -386,6 +386,7 @@ func (e *scriptEnv) setupInput() {
 	e.acc(html, "accessKeyLabel", func(n *dom.Node) any { return accessKeyLabel(n) }, nil)
 	e.acc(e.protos["HTMLLabelElement"], "control", func(n *dom.Node) any {
 		if c := labelControl(n); c != nil {
+			c = retarget(c, n)
 			return e.wrap(c)
 		}
 		return nil
@@ -427,8 +428,8 @@ func (e *scriptEnv) setupInput() {
 		if id == "" {
 			return nil
 		}
-		if d := n.RootOf().Find(func(x *dom.Node) bool { return x.ID() == id }); d != nil && d.Is(atom.Datalist) {
-			return e.wrap(d)
+		if d := n.RootOf().Find(func(x *dom.Node) bool { return x.ID() == id }).RefTarget(); d != nil && d.Is(atom.Datalist) {
+			return e.wrap(retarget(d, n))
 		}
 		return nil
 	}, nil)
@@ -633,22 +634,14 @@ func pad2(i int) string {
 // labelsOf are the <label>s for n: those naming its id, and the one it's
 // in (the first labelable element in it), in document order.
 func labelsOf(n *dom.Node) []*dom.Node {
-	id := n.ID()
 	var out []*dom.Node
 	if !labelable(n) {
 		return out
 	}
-	n.RootOf().Walk(func(x *dom.Node) bool {
-		if !x.Is(atom.Label) {
-			return true
-		}
-		if f, ok := attrValue(x, "for"); ok && (id == "" || f != id) {
-			return true
-		}
-		if labelControl(x) == n {
+	n.WalkRefs(func(x *dom.Node) {
+		if x.Is(atom.Label) && labelControl(x) == n {
 			out = append(out, x)
 		}
-		return true
 	})
 	return out
 }

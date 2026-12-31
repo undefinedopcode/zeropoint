@@ -701,7 +701,7 @@ func (b *Builder) shadow(parent, n *Node) bool {
 		return false
 	}
 	r := &Node{Type: FragmentNode, doc: parent.doc, host: parent,
-		sr: &ShadowRoot{Mode: mode, Manual: LowerASCII(n.Attr("shadowrootslotassignment")) == "manual", DelegatesFocus: n.HasAttr("shadowrootdelegatesfocus"),
+		sr: &ShadowRoot{Mode: mode, Manual: LowerASCII(n.Attr("shadowrootslotassignment")) == "manual", RefTarget: refTargetOf(n), DelegatesFocus: n.HasAttr("shadowrootdelegatesfocus"),
 			Serializable: n.HasAttr("shadowrootserializable"), Clonable: n.HasAttr("shadowrootclonable"), Internals: true, Declarative: true}}
 	parent.shadow = r
 	parent.Dirty |= ChildStyleDirty | ChildLayoutDirty

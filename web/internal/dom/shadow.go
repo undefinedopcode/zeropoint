@@ -26,6 +26,9 @@ type ShadowRoot struct {
 	// Manual is slotAssignment "manual": slots have what slot.assign gave
 	// them.
 	Manual bool
+	// RefTarget is referenceTarget: the id, in it, of what stands for its
+	// host where others refer to that by its id (nil: the host itself).
+	RefTarget *string
 	// Seen is what each slot had assigned, as last looked at for slotchange.
 	Seen map[*Node][]*Node
 	// Adopted are adoptedStyleSheets' texts, in order.
@@ -33,6 +36,61 @@ type ShadowRoot struct {
 
 	ver   uint64
 	slots map[string]*Node // the first slot of each name ("" the default)
+}
+
+// RefTarget is what a reference to n by its id is to: n, or what its shadow
+// root has stand for it (nil: it has nothing by that id).
+func (n *Node) RefTarget() *Node {
+	for n != nil && n.shadow != nil && n.shadow.sr.RefTarget != nil {
+		id, r := *n.shadow.sr.RefTarget, n.shadow
+		if n = nil; id != "" {
+			n = r.Find(func(x *Node) bool { return x.ID() == id })
+		}
+	}
+	return n
+}
+
+// SetRefTarget sets shadow root r's reference target (nil: none).
+func (r *Node) SetRefTarget(id *string) {
+	r.sr.RefTarget = id
+	if d := r.doc; d != nil { // (forms' controls and labels may be others)
+		d.Version++
+		d.Shape++
+		d.Names++
+	}
+}
+
+// refTargetOf is what template t has for its shadow root's reference
+// target.
+func refTargetOf(t *Node) *string {
+	if !t.HasAttr("shadowrootreferencetarget") {
+		return nil
+	}
+	s := t.Attr("shadowrootreferencetarget")
+	return &s
+}
+
+// WalkRefs walks what may refer to n by an id: its tree, and,
+// while that's a shadow root with a reference target, the tree its host's in, in one
+// order (what's in a host's shadow tree before its children).
+func (n *Node) WalkRefs(f func(*Node)) {
+	root := n.RootOf()
+	in := map[*Node]bool{}
+	for root.IsShadowRoot() && root.sr.RefTarget != nil {
+		in[root.host] = true
+		root = root.host.RootOf()
+	}
+	var walk func(x *Node)
+	walk = func(x *Node) {
+		f(x)
+		if in[x] {
+			walk(x.shadow)
+		}
+		for k := x.FirstChild; k != nil; k = k.Next {
+			walk(k)
+		}
+	}
+	walk(root)
 }
 
 // shadowHosts are the elements that may have a shadow root, besides
@@ -412,7 +470,7 @@ func (d *Document) declarative(n *Node, not map[*Node]bool) {
 			if c.Tag == "template" && c.Namespace == "" && ShadowHostOK(n) && n.shadow == nil && !not[c] {
 				if mode := strings.ToLower(c.Attr("shadowrootmode")); (mode == "open" || mode == "closed") && (d.NoShadow == nil || !d.NoShadow(n)) {
 					r := &Node{Type: FragmentNode, doc: d, host: n,
-						sr: &ShadowRoot{Mode: mode, Manual: LowerASCII(c.Attr("shadowrootslotassignment")) == "manual", DelegatesFocus: c.HasAttr("shadowrootdelegatesfocus"),
+						sr: &ShadowRoot{Mode: mode, Manual: LowerASCII(c.Attr("shadowrootslotassignment")) == "manual", RefTarget: refTargetOf(c), DelegatesFocus: c.HasAttr("shadowrootdelegatesfocus"),
 							Serializable: c.HasAttr("shadowrootserializable"), Clonable: c.HasAttr("shadowrootclonable"), Internals: true, Declarative: true}}
 					n.shadow = r
 					if in := c.Content(); in != nil {
