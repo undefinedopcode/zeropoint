@@ -9,6 +9,7 @@ package web
 // every window of its origin.
 
 import (
+	"errors"
 	"strconv"
 	"sync"
 
@@ -179,6 +180,26 @@ type packet struct {
 	data  *js.Serialized
 	ports []*msgPort // the transfer list's, in order (the event's ports)
 	moved []*msgPort // all it takes along
+	// cluster is whose it is, if there's something in it that only the
+	// agents of one cluster share (a video frame, a compiled module):
+	// elsewhere the message can't be read.
+	cluster any
+}
+
+// clusterOnly are the kits' kinds that don't leave their agent cluster.
+var clusterOnly = map[string]string{"VideoFrame": "A VideoFrame", "AudioData": "AudioData",
+	"EncodedVideoChunk": "Encoded chunks", "EncodedAudioChunk": "Encoded chunks"}
+
+// cluster is e's agent cluster: its page's windows of one origin, with the
+// dedicated workers those have. A shared or service worker's its own.
+func (e *scriptEnv) cluster() any {
+	for w := e.worker; w != nil; w = e.worker {
+		if w.shared || w.service || w.owner == nil {
+			return w
+		}
+		e = w.owner
+	}
+	return e.agent
 }
 
 // bound has pk's ports be dst's, for one packed before it was known.
@@ -197,6 +218,19 @@ func (e *scriptEnv) lost(pk *packet) {
 	for _, p := range pk.moved {
 		e.closePort(p)
 	}
+}
+
+var errCluster = errors.New("it has something of another agent cluster's")
+
+// clusters says whether v, as hostOut gives it, stays in its cluster.
+func clusters(v any) bool {
+	switch v := v.(type) {
+	case *wasm.Module:
+		return true
+	case kitRef:
+		return clusterOnly[v.kind] != ""
+	}
+	return false
 }
 
 // packed is pack, its errors thrown by the binding running.
@@ -234,6 +268,8 @@ type blobRef struct {
 func (e *scriptEnv) pack(dst *scriptEnv, data js.Value, t *transfer) (*packet, error) {
 	moved := map[*msgPort]bool{}
 	movedObj := map[*js.Object]*msgPort{} // their objects here, by which the data has them
+	pk := &packet{}
+	in := pk // (what's being serialized: it, or one waiting at a port)
 	var host func(o *js.Object) (any, bool, error)
 	var move func(p *msgPort)
 	move = func(p *msgPort) {
@@ -263,9 +299,12 @@ func (e *scriptEnv) pack(dst *scriptEnv, data js.Value, t *transfer) (*packet, e
 							}
 						}
 					}
+					was := in
+					in = pk
 					if s, err := e.vm.Serialize(m.Get("0"), host); err == nil {
 						pk.data = s
 					}
+					in = was
 					held = append(held, pk)
 				}
 			}
@@ -280,12 +319,25 @@ func (e *scriptEnv) pack(dst *scriptEnv, data js.Value, t *transfer) (*packet, e
 	}
 	host = func(o *js.Object) (any, bool, error) {
 		if r := t.refs[o]; r != nil {
+			// (a locked stream's refused as it's met, one locked since when
+			// they're moved)
+			if ids, ok := assertFunction(t.ids); ok {
+				if v, err := ids(js.Undefined, o.Value()); err != nil {
+					return nil, false, err
+				} else if v.IsString() {
+					return nil, false, &js.CloneError{What: v.String(), Why: "could not be cloned because it was locked"}
+				}
+			}
 			return r, true, nil
 		}
 		if p := movedObj[o]; p != nil {
 			return portRef{p}, true, nil // a waiting message's, moving with it
 		}
-		return e.hostOut(o, t.store)
+		v, ok, err := e.hostOut(o, t.store)
+		if ok && clusters(v) {
+			in.cluster = e.cluster()
+		}
+		return v, ok, err
 	}
 	s, err := e.vm.Serialize(data, host, t.buffers...)
 	if err != nil {
@@ -295,7 +347,12 @@ func (e *scriptEnv) pack(dst *scriptEnv, data js.Value, t *transfer) (*packet, e
 		return nil, err
 	}
 	s.Take()
-	pk := &packet{data: s, ports: t.order}
+	for _, r := range t.refs {
+		if clusters(r.val) {
+			pk.cluster = e.cluster()
+		}
+	}
+	pk.data, pk.ports = s, t.order
 	for _, p := range t.order {
 		move(p)
 	}
@@ -342,6 +399,9 @@ func (e *scriptEnv) hostOut(o *js.Object, store bool) (any, bool, error) {
 		return bitmapRef{img: b.img, foreign: b.foreign}, true, nil
 	}
 	if r, ok, err := e.kitOut(o); ok || err != nil {
+		if what := clusterOnly[r.kind]; ok && store && what != "" {
+			return nil, false, &js.CloneError{What: what, Why: "cannot be serialized for storage."}
+		}
 		return r, ok, err
 	}
 	if e.nodeOf(o.Value()) != nil {
@@ -466,6 +526,9 @@ func (e *scriptEnv) excIn(r excRef) js.Value {
 func (e *scriptEnv) unpack(pk *packet) (js.Value, js.Value, error) {
 	vm := e.vm
 	var data js.Value = js.Undefined
+	if pk.cluster != nil && pk.cluster != e.cluster() {
+		return js.Undefined, js.Undefined, errCluster
+	}
 	if pk.data != nil {
 		v, err := vm.Deserialize(pk.data, e.hostIn)
 		if err != nil {
@@ -545,9 +608,8 @@ func (e *scriptEnv) portHere(p *msgPort) js.Value {
 	}
 	var waiting []any
 	for _, pk := range held {
-		if d, ps, err := e.unpack(pk); err == nil {
-			waiting = append(waiting, e.vm.NewArray(d, ps))
-		}
+		d, ps, err := e.unpack(pk)
+		waiting = append(waiting, e.vm.NewArray(d, ps, js.Bool(err != nil)))
 	}
 	v := e.call(e.portMakeFn, js.Undefined, e.vm.ToValue(p.id), e.vm.ToValue(waiting))
 	o := v.Object()
@@ -564,6 +626,9 @@ func (e *scriptEnv) portHere(p *msgPort) js.Value {
 func portDeliver(p *msgPort, pk *packet) {
 	msgReg.Lock()
 	pe := p.env
+	if pe == nil && !p.closed {
+		p.held = append(p.held, pk) // (on its way somewhere: with it when it comes)
+	}
 	msgReg.Unlock()
 	if pe == nil {
 		return
@@ -583,9 +648,8 @@ func portDeliver(p *msgPort, pk *packet) {
 			data, ports, err := pe.unpack(pk)
 			if err != nil {
 				pe.log("error", "a message couldn't be read: "+err.Error())
-				return
 			}
-			pe.call(pe.portMsgFn, js.Undefined, obj.Value(), data, ports)
+			pe.call(pe.portMsgFn, js.Undefined, obj.Value(), data, ports, js.Bool(err != nil))
 		}
 	})
 }
@@ -603,10 +667,12 @@ func (e *scriptEnv) setupPorts(host *js.Object) {
 		e.streamInFn = c.Arg(0)
 		return js.Undefined
 	})
-	// cloneTransfer(data, transferObjs, transferIds): structuredClone with
-	// a transfer list, as a message to here.
+	// cloneTransfer(data, transferObjs, transferIds, store): structuredClone
+	// with a transfer list, as a message to here (store: it's to be kept).
 	host.SetOperation("cloneTransfer", 0, func(c js.Call) js.Value {
-		v, _, err := e.unpack(e.packed(e, c.Arg(0), e.transferOf(c.Arg(1), c.Arg(2))))
+		t := e.transferOf(c.Arg(1), c.Arg(2))
+		t.store = c.Arg(3).Truthy()
+		v, _, err := e.unpack(e.packed(e, c.Arg(0), t))
 		if err != nil {
 			panic(e.cloneErr(err))
 		}
@@ -717,10 +783,13 @@ func (e *scriptEnv) setupPorts(host *js.Object) {
 				if b.env.bcMsgFn.IsUndefined() {
 					return
 				}
-				data, _, err := b.env.unpack(pk)
-				if err != nil {
-					b.env.log("error", "a message couldn't be read: "+err.Error())
-					return
+				data := js.Null // (what stays in its cluster, as Chrome has it: even here)
+				if pk.cluster == nil {
+					var err error
+					if data, _, err = b.env.unpack(pk); err != nil {
+						b.env.log("error", "a message couldn't be read: "+err.Error())
+						return
+					}
 				}
 				b.env.call(b.env.bcMsgFn, js.Undefined, b.obj.Value(), data, b.env.vm.ToValue(from))
 			})

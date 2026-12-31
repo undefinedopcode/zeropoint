@@ -818,9 +818,9 @@
     databases: function () {
       try { st(this, "factory"); } catch (e) { return Promise.reject(e); }
       return new Promise(function (resolve, reject) {
-        var l;
-        try { l = host.idb("databases"); } catch (e) { reject(e); return; }
-        host.task(function () {
+        host.task(function () { // (once what's being done with them now is)
+          var l;
+          try { l = host.idb("databases"); } catch (e) { reject(e); return; }
           resolve((l || []).map(function (x) { return { name: x[0], version: x[1] }; }));
         });
       });
@@ -928,7 +928,7 @@
   function clone(t, v) {
     var was = t.state;
     t.state = "inactive";
-    try { return host.cloneTransfer(v, [], []); } finally { t.state = was; }
+    try { return host.cloneTransfer(v, [], [], true); } finally { t.state = was; }
   }
   // putOp is a put's or an add's work: the record stored, its key given.
   function putOp(t, h, key, value, noOverwrite) {

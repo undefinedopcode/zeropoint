@@ -608,6 +608,22 @@ func jsType(ct string) bool {
 	return strings.HasPrefix(t, "text/javascript")
 }
 
+// unfit is why the module at u can't be run: it, or one it needs,
+// doesn't parse, or they don't fit together.
+func (l *modLoader) unfit(u string) (out error) {
+	if x, err := l.firstBroken(u); x != nil {
+		return err
+	}
+	l.e.guardFor(l.e.runLimit, u, func() error {
+		var mod *js.Module
+		if mod, out = l.compiled(u); out == nil {
+			out = l.e.vm.LinkModule(mod)
+		}
+		return nil
+	})
+	return out
+}
+
 // run links and evaluates the module at u (already fetched), on the UI
 // thread. The page hears what's wrong with it, or what it throws, as of
 // other scripts; the error is that (broken: it didn't get to run).

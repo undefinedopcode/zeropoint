@@ -247,7 +247,6 @@
   def(WP, "postMessage", function postMessage(message, transfer) {
     var s = self(this, ServiceWorker);
     var m = host.messaging, tl = m.transferList(m.transferArg(transfer), null, m.transferOf(transfer));
-    if (s.state === "redundant") throw new DOMException("Failed to execute 'postMessage' on 'ServiceWorker': The ServiceWorker is redundant.", "InvalidStateError");
     if (host.swGone()) throw new DOMException("Failed to execute 'postMessage' on 'ServiceWorker': Failed to post message to ServiceWorker: the context is detached.", "InvalidStateError");
     host.swPost("worker", String(s.id), message, tl.objs, tl.ids);
     m.transferred(tl);

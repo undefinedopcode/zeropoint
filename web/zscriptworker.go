@@ -61,7 +61,9 @@ type worker struct {
 	clients sharedClients
 	// service: a service worker's (serviceworker.go): no owner at all.
 	service bool
-	pol     *pagePolicy // its owner's, which its own script (and what that imports) loads under
+	// starting: it's running its script (its own thread).
+	starting bool
+	pol      *pagePolicy // its owner's, which its own script (and what that imports) loads under
 	// worklet: a context's AudioWorklet's (audioworklet.go).
 	worklet *audioWorklet
 	// killed says its owner terminated it (or is gone): what it sent
@@ -198,6 +200,9 @@ func (w *worker) run() {
 			e.toOwner(func(o *scriptEnv) {
 				o.call(o.workerErrFn, js.Undefined, w.obj.Value(), js.Null)
 			})
+			if w.shared {
+				w.end() // (asked for again, it's made again)
+			}
 		}
 		return
 	}
@@ -233,7 +238,13 @@ func (e *scriptEnv) workerMain() error {
 		}
 		e.d.setPol(e.csp, e)
 		e.mods.pol = nil // (import(): its own policy's to say)
+		if err := e.mods.unfit(u); err != nil {
+			return err // (its Worker's told of an error, not of what it is)
+		}
+		w := e.worker
+		w.starting = true
 		e.mods.run(u)
+		w.starting = false
 		return nil
 	}
 	src, reply, _, err := e.workerFetch(u, false)
@@ -256,7 +267,20 @@ func (e *scriptEnv) workerMain() error {
 			e.call(m.Value(), js.Undefined, js.Str(u))
 		}
 	}
-	e.runParsed(u, src, [2]int{}, nil, &scriptRef{base: u})
+	w := e.worker
+	if w.shared {
+		p, err := e.vm.Compile(u, src)
+		if err != nil {
+			return err // (as a module's)
+		}
+		p.SetHost(&scriptRef{base: u})
+		w.starting = true
+		e.guardFor(e.runLimit, u, func() error { _, err := e.vm.RunProgram(p); return err })
+	} else {
+		w.starting = true
+		e.runParsed(u, src, [2]int{}, nil, &scriptRef{base: u})
+	}
+	w.starting = false
 	return nil
 }
 
@@ -378,8 +402,8 @@ func (e *scriptEnv) workerTell(msg, file string, line, col int, thrown js.Value)
 	e.reporting(func() {
 		handled = e.call(e.selfErrFn, js.Undefined, e.vm.ToValue(msg), e.vm.ToValue(file), e.vm.ToValue(line), e.vm.ToValue(col), thrown).Truthy()
 	})
-	if handled || e.worker.shared || e.worker.service {
-		return // (a shared worker's go to the console only)
+	if handled || e.worker.shared && !e.worker.starting || e.worker.service {
+		return // (a shared worker's go to the console only, once it's started)
 	}
 	w := e.worker
 	e.toOwner(func(o *scriptEnv) {
@@ -501,10 +525,9 @@ func (e *scriptEnv) setupWorkers(host *js.Object) {
 			data, ports, err := we.unpack(pk)
 			if err != nil {
 				we.log("error", "a message couldn't be read: "+err.Error())
-				return
 			}
 			if !we.selfMsgFn.IsUndefined() {
-				we.call(we.selfMsgFn, js.Undefined, data, ports)
+				we.call(we.selfMsgFn, js.Undefined, data, ports, js.Bool(err != nil))
 			}
 		})
 		return js.Undefined
@@ -543,13 +566,12 @@ func (e *scriptEnv) setupWorkers(host *js.Object) {
 			data, ports, err := o.unpack(pk)
 			if err != nil {
 				o.log("error", "a message from a worker couldn't be read: "+err.Error())
-				return
 			}
 			if w.worklet != nil {
 				o.audioTell(w.worklet.ctx, 0, "registered", data)
 				return
 			}
-			o.call(o.workerMsgFn, js.Undefined, w.obj.Value(), data, ports)
+			o.call(o.workerMsgFn, js.Undefined, w.obj.Value(), data, ports, js.Bool(err != nil))
 		})
 		return js.Undefined
 	})

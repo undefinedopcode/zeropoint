@@ -386,19 +386,25 @@ func (e *scriptEnv) postTo(snd *scriptEnv, x *Zero, data js.Value, targetOrigin 
 		if xe != nil && snd.trace {
 			snd.log("trace", "a message for "+want+" not delivered to "+x.docOrigin())
 		}
-		snd.lost(snd.packed(snd, data, t)) // (the ports it carried with it)
+		pk, err := snd.pack(snd, data, t)
+		if err != nil {
+			panic(e.cloneErr(err))
+		}
+		snd.lost(pk) // (the ports it carried with it)
 		return
 	}
-	pk := snd.packed(xe, data, t)
+	pk, err := snd.pack(xe, data, t)
+	if err != nil {
+		panic(e.cloneErr(err)) // (its realm's, whose postMessage it is)
+	}
 	from, src := snd.z.docOrigin(), snd.z.winHandle()
 	xe.post(func() {
 		copy, ports, err := xe.unpack(pk)
 		if err != nil {
 			xe.log("error", "a message couldn't be read: "+err.Error())
-			return
 		}
 		if !xe.winMessageFn.IsUndefined() {
-			xe.call(xe.winMessageFn, js.Undefined, copy, xe.vm.ToValue(from), xe.vm.ToValue(src), ports)
+			xe.call(xe.winMessageFn, js.Undefined, copy, xe.vm.ToValue(from), xe.vm.ToValue(src), ports, js.Bool(err != nil))
 		}
 	})
 }

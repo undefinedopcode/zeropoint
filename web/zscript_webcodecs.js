@@ -140,6 +140,16 @@
   }
   var EncodedVideoChunk = chunkClass("EncodedVideoChunk");
   var EncodedAudioChunk = chunkClass("EncodedAudioChunk");
+  [["EncodedVideoChunk", EncodedVideoChunk], ["EncodedAudioChunk", EncodedAudioChunk]].forEach(function (c) {
+    host.cloneKit(c[0], c[1], function (x) {
+      var s = st(x, "chunk");
+      return [s.type, s.timestamp, s.duration, bufferOf(s.data)];
+    }, function (type, ts, dur, data) {
+      var o = Object.create(c[1].prototype);
+      o[$] = { chunk: true, type: type, timestamp: ts, duration: dur, data: new U8(data) };
+      return o;
+    });
+  });
 
   // ------------------------------------------------- VideoColorSpace --
   var primariesE = ["bt709", "bt470bg", "smpte170m", "bt2020", "smpte432"];

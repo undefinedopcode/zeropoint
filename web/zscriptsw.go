@@ -72,14 +72,8 @@ func (e *scriptEnv) setupSW() {
 			return // (once its document is)
 		}
 		dst, extra, v := e.swPostTarget(kind, id)
-		if dst == nil && v != nil {
-			// (one that isn't running: started first)
-			go func() {
-				if v.start() != nil {
-					return
-				}
-				e.post(func() { swPost(kind, id, pk) })
-			}()
+		if v != nil {
+			v.post(swMail{from: e, extra: extra, pk: pk})
 			return
 		}
 		if dst == nil {
@@ -87,7 +81,7 @@ func (e *scriptEnv) setupSW() {
 			return
 		}
 		pk.bound(dst)
-		swDeliver(dst, extra, v, pk)
+		dst.swEmit("message", extra, nil, pk)
 	}
 	host.SetOperation("swPost", 0, func(c js.Call) js.Value {
 		swPost(c.Arg(0).String(), c.Arg(1).String(), e.packed(nil, c.Arg(2), e.transferOf(c.Arg(3), c.Arg(4))))

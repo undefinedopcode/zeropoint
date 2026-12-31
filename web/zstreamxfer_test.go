@@ -33,7 +33,7 @@ log.push("untransferred:" + threw(function () { structuredClone(new ReadableStre
 </script>`), "https://e.com/")
 	waitJS(t, z, `done === 3`)
 	got := eval(t, z, `log.sort().join(" | ")`)
-	want := "buf:0:true:123 | cloned:true:true:true | locked:TypeError | read:ab | sink:xy | ts:true:Q | untransferred:DataCloneError | url:DataCloneError"
+	want := "buf:0:true:123 | cloned:true:true:true | locked:DataCloneError | read:ab | sink:xy | ts:true:Q | untransferred:DataCloneError | url:DataCloneError"
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}

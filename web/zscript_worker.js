@@ -40,6 +40,9 @@
     "WebAssembly", "atob", "btoa", "clearInterval", "clearTimeout", "console", "crypto", "fetch", "isSecureContext", "navigator",
     "origin", "crossOriginIsolated", "performance", "queueMicrotask", "reportError", "setInterval", "setTimeout", "structuredClone"
   ]));
+  // (WebCodecs is a window's and its dedicated workers')
+  if (info.shared || info.service) ["AudioData", "AudioDecoder", "AudioEncoder", "EncodedAudioChunk", "EncodedVideoChunk", "VideoColorSpace",
+    "VideoDecoder", "VideoEncoder", "VideoFrame", "ImageDecoder", "ImageTrack", "ImageTrackList"].forEach(function (k) { keep.delete(k); });
   var Navigator = g.Navigator;
   var fonts = g.document && g.document.fonts;
   var winProto = Object.getPrototypeOf(g);
@@ -166,9 +169,9 @@
     for (var i = 0; i < arguments.length; i++) host.importScript(host.trustedText("TrustedScriptURL", arguments[i], "WorkerGlobalScope importScripts", "execute 'importScripts' on 'WorkerGlobalScope'"));
   });
   host.selfHooks(
-    function (data, ports) {
+    function (data, ports, failed) {
       if (info.shared) g.dispatchEvent(new MessageEvent("connect", { data: "", source: ports[0], ports: Object.freeze(ports || []) }));
-      else g.dispatchEvent(m.messageEvent({ data: data, ports: Object.freeze(ports || []) }));
+      else g.dispatchEvent(m.messageEvent({ data: data, ports: Object.freeze(ports || []) }, failed));
     },
     function (message, filename, lineno, colno, error) {
       var ev = new ErrorEvent("error", { message: message, filename: filename, lineno: lineno, colno: colno, error: error, cancelable: true });

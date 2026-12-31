@@ -116,7 +116,51 @@ type swVersion struct {
 	ran      chan error
 	waits    map[uint64]chan swAnswer
 	inflight int
-	idle     *time.Timer
+	// mail is the messages on their way to it, in the order posted (they
+	// may wait for it to start); posting says a goroutine's sending them.
+	mail    []swMail
+	posting bool
+	idle    *time.Timer
+}
+
+// swMail is a message for a service worker: its event's data, what was
+// sent, and its sender.
+type swMail struct {
+	from  *scriptEnv
+	extra map[string]any
+	pk    *packet
+}
+
+// post sends v a message, after those before it (from any goroutine).
+func (v *swVersion) post(m swMail) {
+	swState.Lock()
+	defer swState.Unlock()
+	if v.run != nil && !v.run.isGone() {
+		m.pk.bound(v.run.env) // (what's sent to its ports waits there)
+	}
+	v.mail = append(v.mail, m)
+	if v.posting {
+		return
+	}
+	v.posting = true
+	go func() {
+		for {
+			swState.Lock()
+			if len(v.mail) == 0 {
+				v.posting = false
+				swState.Unlock()
+				return
+			}
+			m := v.mail[0]
+			v.mail = v.mail[1:]
+			swState.Unlock()
+			if wait, err := v.send("message", m.extra, nil, m.pk); err != nil {
+				m.from.lost(m.pk)
+			} else {
+				go wait(context.Background())
+			}
+		}
+	}()
 }
 
 // swBase is what a service worker's runtime is made with: the engine
@@ -1006,13 +1050,23 @@ func (v *swVersion) event(kind string, data map[string]any) swAnswer {
 }
 
 func (v *swVersion) eventCtx(ctx context.Context, kind string, data map[string]any, body []byte, pk *packet) swAnswer {
+	wait, err := v.send(kind, data, body, pk)
+	if err != nil {
+		return swAnswer{err: err.Error()}
+	}
+	return wait(ctx)
+}
+
+// send sends v an event, started if it isn't running: wait gives its
+// answer.
+func (v *swVersion) send(kind string, data map[string]any, body []byte, pk *packet) (wait func(context.Context) swAnswer, err error) {
 	if err := v.start(); err != nil {
-		return swAnswer{err: "the service worker didn't start: " + err.Error()}
+		return nil, fmt.Errorf("the service worker didn't start: %w", err)
 	}
 	swState.Lock()
 	if v.run == nil || v.run.isGone() {
 		swState.Unlock()
-		return swAnswer{err: "the service worker stopped"}
+		return nil, errors.New("the service worker stopped")
 	}
 	id := swNextID()
 	ch := make(chan swAnswer, 1)
@@ -1031,21 +1085,26 @@ func (v *swVersion) eventCtx(ctx context.Context, kind string, data map[string]a
 		data = map[string]any{}
 	}
 	data["id"] = id
-	env.swEmit(kind, data, body, pk)
-	var a swAnswer
-	select {
-	case a = <-ch:
-	case <-ctx.Done():
-		a = swAnswer{err: ctx.Err().Error()}
-	case <-time.After(swWait):
-		a = swAnswer{err: "the service worker took too long"}
+	if pk != nil {
+		pk.bound(env)
 	}
-	swState.Lock()
-	delete(v.waits, id)
-	v.inflight--
-	v.idleLater()
-	swState.Unlock()
-	return a
+	env.swEmit(kind, data, body, pk)
+	return func(ctx context.Context) swAnswer {
+		var a swAnswer
+		select {
+		case a = <-ch:
+		case <-ctx.Done():
+			a = swAnswer{err: ctx.Err().Error()}
+		case <-time.After(swWait):
+			a = swAnswer{err: "the service worker took too long"}
+		}
+		swState.Lock()
+		delete(v.waits, id)
+		v.inflight--
+		v.idleLater()
+		swState.Unlock()
+		return a
+	}, nil
 }
 
 // answered is v's answer to event id (from its runtime).
@@ -1852,15 +1911,7 @@ func (e *scriptEnv) swPostTarget(kind string, id string) (*scriptEnv, map[string
 		}
 		swState.Unlock()
 		extra := map[string]any{"source": src, "origin": origin(e.d.url)}
-		if v == nil {
-			return nil, nil, nil
-		}
-		swState.Lock()
-		defer swState.Unlock()
-		if v.run == nil || v.run.isGone() {
-			return nil, extra, v // (to be started first)
-		}
-		return v.run.env, extra, v
+		return nil, extra, v // (which may be to be started first)
 	case "client":
 		swState.Lock()
 		defer swState.Unlock()
@@ -1871,17 +1922,6 @@ func (e *scriptEnv) swPostTarget(kind string, id string) (*scriptEnv, map[string
 		return c.env, map[string]any{"source": e.swVer.desc(), "reg": e.swVer.reg.desc(), "origin": origin(e.swVer.scriptURL)}, nil
 	}
 	return nil, nil, nil
-}
-
-// swDeliver is a message (pk, packed for dst) going to where
-// swPostTarget said: a service worker's a message event (it runs till
-// that's handled), a client's to its container.
-func swDeliver(dst *scriptEnv, extra map[string]any, v *swVersion, pk *packet) {
-	if v != nil {
-		go v.eventCtx(context.Background(), "message", extra, nil, pk)
-		return
-	}
-	dst.swEmit("message", extra, nil, pk)
 }
 
 // ----------------------------------------- a navigation passed through --

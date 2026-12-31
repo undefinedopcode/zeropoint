@@ -257,6 +257,13 @@
     Object.defineProperty(c, $, { value: { cert: true, id: r[0], expires: r[1], fps: r[2] || [] } });
     return c;
   }
+  host.cloneKit("RTCCertificate", RTCCertificate, function (c) {
+    var s = st(c, "cert"), name = s.fps.length ? s.fps[0][1] : "";
+    call("certOut", s.id, name);
+    return [name, s.expires, JSON.stringify(s.fps)];
+  }, function (name, expires, fps) {
+    return newCert([call("certIn", name), expires, JSON.parse(fps)]);
+  });
   function generateCertificate(alg) {
     if (arguments.length === 0) return Promise.reject(new TypeError("Failed to execute 'generateCertificate' on 'RTCPeerConnection': 1 argument required, but only 0 present."));
     return new Promise(function (resolve) {

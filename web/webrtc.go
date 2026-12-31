@@ -430,6 +430,19 @@ func (e *scriptEnv) rtcOp(op string, a audioArgs) any {
 		}
 		b, _ := json.Marshal(p.pc.GetStats())
 		return string(b)
+	case "certOut": // certOut(id, name): it's cloned, by its fingerprint
+		if c := e.rtc.certs[a.int(0)]; c != nil {
+			rtcCerts.Store(a.str(1), c)
+		}
+		return nil
+	case "certIn": // certIn(name): one cloned's id here (0: from before this run)
+		c, ok := rtcCerts.Load(a.str(0))
+		if !ok {
+			return float64(0)
+		}
+		id := e.rtcNext()
+		e.rtc.certs[id] = c.(*webrtc.Certificate)
+		return float64(id)
 	case "cert":
 		// cert(name, namedCurve, modulusLength, expires (ms; 0: 30 days)):
 		// [certificate, expires (ms since the epoch), [[algorithm, value]...]]
@@ -473,6 +486,10 @@ func (e *scriptEnv) rtcOp(op string, a audioArgs) any {
 	}
 	return nil
 }
+
+// rtcCerts are the certificates that have been cloned (kept in a database,
+// say), by fingerprint: their keys don't leave this process.
+var rtcCerts sync.Map
 
 // pionRollback rolls back a connection's pending local (or remote)
 // description, to stable: pion has no rollback (its signaling states

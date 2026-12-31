@@ -5496,8 +5496,8 @@
     var stream = !!(opts && opts.stream);
     var bytes;
     if (b === undefined || b === null) bytes = new Uint8Array(0);
-    else if (isArrayBuffer(b) || (typeof SharedArrayBuffer === "function" && b instanceof SharedArrayBuffer)) bytes = new Uint8Array(b);
-    else if (ArrayBuffer.isView(b)) bytes = new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
+    else if (isArrayBuffer(b) || (typeof SharedArrayBuffer === "function" && b instanceof SharedArrayBuffer)) bytes = b.byteLength ? new Uint8Array(b) : new Uint8Array(0);
+    else if (ArrayBuffer.isView(b)) bytes = b.byteLength ? new Uint8Array(b.buffer, b.byteOffset, b.byteLength) : new Uint8Array(0); // (its buffer may be detached)
     else throw new TypeError("Failed to execute 'decode' on 'TextDecoder': parameter 1 is not of type 'ArrayBuffer'.");
     var pend = this[$$buf];
     if (pend && pend.length) {
@@ -7678,7 +7678,9 @@
       }
       function pipeStep() {
         if (shuttingDown) return resolvedWith(true);
-        return transformP(writer.ready.promise, function () {
+        // (with room there now the read's made now, as Chrome does)
+        return dest.state === "writable" && writerDesiredSize(writer) > 0 ? step() : transformP(writer.ready.promise, step);
+        function step() {
           return new P(function (resolveRead, rejectRead) {
             defaultReaderRead(reader, {
               chunk: function (chunk) {
@@ -7692,7 +7694,7 @@
               error: rejectRead
             });
           });
-        });
+        }
       }
       function pipeLoop() {
         return new P(function (resolveLoop, rejectLoop) {
@@ -10509,8 +10511,10 @@
   });
   // messageEvent is a message's event: undefined, if that's what came
   // (a dictionary's undefined is its default, null).
-  function messageEvent(init) {
-    var ev = new MessageEvent("message", init);
+  // (failed: it couldn't be read here)
+  function messageEvent(init, failed) {
+    if (failed) { init.data = null; init.ports = []; }
+    var ev = new MessageEvent(failed ? "messageerror" : "message", init);
     if (init.data === undefined) host.eventSaid(ev, "data", undefined);
     return ev;
   }
@@ -10521,7 +10525,7 @@
   // canvas as ["c", link, width, height], a buffer or what a kit has go
   // as something else.
   function transferList(t, self, of) {
-    var out = { objs: [], kinds: [], streamPorts: [], ids: function () { return transferIDs(out, self); } };
+    var out = { objs: [], kinds: [], streamPorts: [], ids: function (x) { return x === undefined ? transferIDs(out) : isStream(x) && streamLocked(x) ? "A " + out.kinds[out.objs.indexOf(x)] : undefined; } };
     if (t === undefined || t === null) return out;
     of = of ? "Failed to read the 'transfer' property from '" + of + "': " : "";
     if (typeof t !== "object" && typeof t !== "function") throw new TypeError(of + "The provided value cannot be converted to a sequence.");
@@ -10543,7 +10547,7 @@
     });
     return out;
   }
-  function transferIDs(tl, self) {
+  function transferIDs(tl) {
     tl.objs.forEach(function (x, i) {
       var k = tl.kinds[i], gone = false;
       if (k === "Message port") {
@@ -10624,7 +10628,7 @@
       host.task(function () {
         self[$$scheduled] = false;
         var m = self[$$queue].shift();
-        if (m && !self[$$closed] && !self[$$dead]) self.dispatchEvent(messageEvent({ data: m[0], ports: Object.freeze(m[1] || []) }));
+        if (m && !self[$$closed] && !self[$$dead]) self.dispatchEvent(messageEvent({ data: m[0], ports: Object.freeze(m[1] || []) }, m[2]));
         self[$$flush]();
       });
     }
@@ -10641,7 +10645,7 @@
   });
   def(g, "MessagePort", MessagePort);
   host.portHooks(
-    function (port, data, ports) { port[$$queue].push([data, ports]); port[$$flush](); },
+    function (port, data, ports, failed) { port[$$queue].push([data, ports, failed]); port[$$flush](); },
     function (id, waiting) {
       var p = new MessagePort($$make);
       p[$$pid] = id;
@@ -10984,10 +10988,10 @@
       });
   }
   host.workerHooks(
-    function (w, data, ports) { w.dispatchEvent(messageEvent({ data: data, ports: Object.freeze(ports || []) })); },
+    function (w, data, ports, failed) { w.dispatchEvent(messageEvent({ data: data, ports: Object.freeze(ports || []) }, failed)); },
     function (w, message, filename, lineno, colno) {
       // message null: its script didn't load (a plain error event).
-      var ev = message === null ? new Event("error") :
+      var ev = message === null ? new Event("error", { cancelable: true }) :
         new ErrorEvent("error", { message: message, filename: filename, lineno: lineno, colno: colno, error: null, cancelable: true });
       w.dispatchEvent(ev);
     });
@@ -11380,8 +11384,8 @@
   // Its sender's Origin (Origin.from(event)): an opaque sender's the same
   // one for each of its messages.
   var senderOrigins = new Map();
-  host.onWinMessage(function (data, origin, src, ports) {
-    var ev = messageEvent({ data: data, origin: origin, source: winProxy(src), ports: Object.freeze(ports || []) });
+  host.onWinMessage(function (data, origin, src, ports, failed) {
+    var ev = messageEvent({ data: data, origin: origin, source: winProxy(src), ports: Object.freeze(ports || []) }, failed);
     var o;
     if (origin === "null") { o = senderOrigins.get(src); if (!o) { o = opaqueOrigin(); senderOrigins.set(src, o); } }
     else o = tupleOf(origin);
