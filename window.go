@@ -34,6 +34,10 @@ type WindowOptions struct {
 	// Maximized opens the window maximized (Width and Height are then the
 	// size it restores to): with WindowState, to open it as it was.
 	Maximized bool
+	// Place names the window among the app's, for App.RememberWindows: it
+	// opens where, and as, the one of this name was left, Width and
+	// Height being for the first time. ("": it isn't remembered.)
+	Place string
 	// Fullscreen opens it filling the screen (SetFullscreen).
 	Fullscreen bool
 }
@@ -71,6 +75,7 @@ type Window struct {
 	dropOver      *node       // the element a drag from another app is over
 	lastState     WindowState // as last sent
 	stateSent     bool
+	normal        [2]int     // width and height when last neither maximized, tiled nor fullscreen
 	dropX, dropY  float32    // where, physical px
 	dropWeb       WebDropper // the page it's over
 	dropFiles     []string   // what's dragged, as far as it's known
@@ -193,6 +198,7 @@ type Window struct {
 	tabsChanged bool      // a new tree: check tab strips' active tabs
 	tip         tooltipState
 	hover       hoverCardState
+	rest        restState
 	fling       flingState // the touchpad gesture in progress
 	flung       *node      // the scroll container moving kinetically
 	primary     string     // what this window last made the primary selection
@@ -365,12 +371,13 @@ func (w *Window) emit(e Event) {
 
 func (w *Window) open() error {
 	disp := w.app.disp
-	nw, err := disp.NewWindow(int(w.opts.Width), int(w.opts.Height), w.opts.AppID)
+	nw, err := w.openNative()
 	if err != nil {
 		return err
 	}
 	w.native = nw
 	w.width, w.height = int(w.opts.Width), int(w.opts.Height)
+	w.normal = [2]int{w.width, w.height}
 	w.intScale = !disp.FractionalScaling()
 	w.mu.Lock()
 	w.serverDeco, w.nativeButtons, w.decoDirty = w.opts.ServerDecorations, w.opts.NativeButtons, false
@@ -440,6 +447,7 @@ func (w *Window) sync() bool {
 	}
 	if closing {
 		w.closeMenu()
+		w.leave()
 		w.native.Destroy()
 		w.closed = true
 		close(w.events)

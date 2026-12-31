@@ -134,6 +134,13 @@ void cp_window_present(cp_window *w);
 // Where a window's geometry is (top left, in global coordinates that grow
 // down from the primary screen's top), and its screen's usable area.
 void cp_window_geometry(cp_window *w, int *x, int *y);
+// cp_monitor_at is monitor i's frame (or, with usable, the part of it
+// windows may use): x, y, w, h from the first's top left; 0 past the last.
+int cp_monitor_at(int i, int usable, int *out, char *name, int namelen);
+// cp_window_frame is the window's, title bar and all, in the same terms;
+// cp_window_put moves its top left.
+void cp_window_frame(cp_window *w, int *out);
+void cp_window_put(cp_window *w, int x, int y);
 void cp_window_screen(cp_window *w, int *x, int *y, int *width, int *height);
 
 // A window's menu bar, shown while it's the key window, after the app

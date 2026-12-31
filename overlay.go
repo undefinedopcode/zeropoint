@@ -253,6 +253,7 @@ func (w *Window) contentBounds(scale float32) render.Rect {
 // popovers add to it as they paint), then the tooltip.
 func (w *Window) paintOverlays(l *render.List, c *frameCtx, now time.Time) {
 	w.updateHoverCard(now) // one due opens or closes next frame
+	w.updateRest(now)
 	w.updateSubmenus(now)
 	bounds := w.contentBounds(c.scale)
 	w.overlays = w.overlays[:0]

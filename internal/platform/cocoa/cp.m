@@ -1185,6 +1185,27 @@ void cp_window_geometry(cp_window *w, int *x, int *y) {
 	*y = (int)(primary_h() - (r.origin.y + r.size.height));
 }
 
+static void from_top(NSRect r, int *out) {
+	out[0] = (int)r.origin.x;
+	out[1] = (int)(primary_h() - NSMaxY(r));
+	out[2] = (int)r.size.width;
+	out[3] = (int)r.size.height;
+}
+
+int cp_monitor_at(int i, int usable, int *out, char *name, int namelen) {
+	@autoreleasepool {
+		if (i >= (int)NSScreen.screens.count) return 0;
+		NSScreen *s = NSScreen.screens[i];
+		from_top(usable ? s.visibleFrame : s.frame, out);
+		snprintf(name, namelen, "%s", s.localizedName.UTF8String);
+		return 1;
+	}
+}
+
+void cp_window_frame(cp_window *w, int *out) { from_top(w->win.frame, out); }
+
+void cp_window_put(cp_window *w, int x, int y) { [w->win setFrameTopLeftPoint:NSMakePoint(x, primary_h() - y)]; }
+
 void cp_window_screen(cp_window *w, int *x, int *y, int *width, int *height) {
 	cp_window *top = w;
 	while (top->parent) top = top->parent;

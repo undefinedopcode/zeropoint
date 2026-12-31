@@ -34,3 +34,19 @@ func TestPlacePopup(t *testing.T) {
 		t.Errorf("offset screen: %d,%d", x, y)
 	}
 }
+
+func TestOntoMonitors(t *testing.T) {
+	ms := []Monitor{{W: 1000, H: 800}, {X: 1000, W: 500, H: 400}}
+	for _, c := range [][6]int{ // x, y, w, h: where it goes
+		{100, 100, 300, 200, 100, 100},
+		{1100, 50, 300, 200, 1100, 50},
+		{900, 700, 300, 200, 700, 600},   // half off a corner
+		{1300, 300, 300, 200, 1200, 200}, // off the second's
+		{5000, 5000, 300, 200, 700, 600}, // where a screen was
+		{-90, -90, 2000, 2000, 0, 0},     // too big: its top left shows
+	} {
+		if x, y := OntoMonitors(c[0], c[1], c[2], c[3], ms); x != c[4] || y != c[5] {
+			t.Errorf("%v: %d,%d", c[:4], x, y)
+		}
+	}
+}

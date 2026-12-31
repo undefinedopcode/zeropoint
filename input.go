@@ -222,6 +222,7 @@ func (w *Window) stateChanged() {
 	st.Fullscreen = w.state&platform.StateFullscreen != 0
 	if w.state&(platform.StateMaximized|platform.StateFullscreen|platform.StateTiled) == 0 {
 		st.W, st.H = w.contentSize()
+		w.normal = [2]int{w.width, w.height}
 	} else if st.W == 0 {
 		st.W, st.H = w.opts.Width, w.opts.Height // opened maximized
 	}
@@ -259,6 +260,7 @@ func (w *Window) setHover(path []*node) {
 	w.styleDirty = true
 	w.updateTooltip()
 	w.updateHoverCard(time.Now())
+	w.updateRest(time.Now())
 }
 
 func interactive(n *node) bool {

@@ -417,10 +417,59 @@ var (
 // NewWindow creates a toplevel of about w x h logical pixels; it is shown
 // on the first Present after its first ConfigureEvent.
 func (d *Display) NewWindow(w, h int, appID string) (platform.Window, error) {
+	return d.NewWindowAt(w, h, appID, platform.Spot{})
+}
+
+var _ platform.PlaceKeeper = (*Display)(nil)
+
+// OpenSession has the compositor keep the windows' places
+// (platform.PlaceKeeper).
+func (d *Display) OpenSession(id string) {
+	cs := C.CString(id)
+	defer C.free(unsafe.Pointer(cs))
+	C.gp_session_open(d.d, cs)
+}
+
+// SessionID is the session's, to go on with next time.
+func (d *Display) SessionID() string {
+	if p := C.gp_session_id(d.d); p != nil {
+		return C.GoString(p)
+	}
+	return ""
+}
+
+// Monitors are the monitors there are.
+func (d *Display) Monitors() []platform.Monitor {
+	var l []platform.Monitor
+	for i := 0; ; i++ {
+		var x, y, w, h C.int
+		var name *C.char
+		if C.gp_output_at(d.d, C.int(i), &x, &y, &w, &h, &name) == 0 {
+			return l
+		}
+		l = append(l, platform.Monitor{Name: C.GoString(name), X: int(x), Y: int(y), W: int(w), H: int(h)})
+	}
+}
+
+// Leave has the compositor keep where w is as name's; only it knows where
+// that is.
+func (w *Window) Leave(name string) (platform.Spot, bool) {
+	if w.w != nil {
+		cs := C.CString(name)
+		defer C.free(unsafe.Pointer(cs))
+		C.gp_window_leave(w.w, cs)
+	}
+	return platform.Spot{}, false
+}
+
+// NewWindowAt is NewWindow, where the window called at.Name was left.
+func (d *Display) NewWindowAt(w, h int, appID string, at platform.Spot) (platform.Window, error) {
 	d.nextID++
 	buf, n := errBuf()
 	defer C.free(unsafe.Pointer(buf))
-	cw := C.gp_window_create(d.d, C.uintptr_t(d.nextID), C.int(w), C.int(h), buf, n)
+	place := C.CString(at.Name)
+	defer C.free(unsafe.Pointer(place))
+	cw := C.gp_window_create(d.d, C.uintptr_t(d.nextID), C.int(w), C.int(h), place, buf, n)
 	if cw == nil {
 		return nil, errors.New("wayland: " + C.GoString(buf))
 	}

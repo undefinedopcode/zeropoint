@@ -11,26 +11,37 @@ const tabListIcon = 36 // a compact TabList's tabs' width and height
 // they have no close button, but a middle click closes one, and Tab.Menu
 // can. It fills its parent, whose width it's to have.
 func TabList(t *Theme, id string, tabs []Tab, active string, compact bool, bg Color) *El {
+	return tabList(t, id, tabs, active, compact, 32, bg)
+}
+
+// TabRail is a compact TabList that opens out: open, it's the whole list,
+// with titles and close buttons, its tabs and their icons where the
+// icons alone are. (See OnRest, to open it as the pointer rests on it.)
+func TabRail(t *Theme, id string, tabs []Tab, active string, open bool, bg Color) *El {
+	return tabList(t, id, tabs, active, !open, tabListIcon, bg)
+}
+
+func tabList(t *Theme, id string, tabs []Tab, active string, compact bool, row float32, bg Color) *El {
 	col := Col().ID(id).Gap(2).Reorderable()
 	for _, tb := range tabs {
-		col.Kids(listTab(t, id, tb, tb.Key == active, compact))
+		col.Kids(listTab(t, id, tb, tb.Key == active, compact, row))
 	}
 	sc := Scroll(col).EdgeFade(20, bg).Shrink(1).MinH(Px(0)).W(Pct(100))
-	add := Row(Icon(IconPlus, 14).Shrink(0)).ID(id + ".new").Gap(9).Align(Center).H(Px(32)).Shrink(0).Radius(8).
+	add := Row(Icon(IconPlus, 14).Shrink(0)).ID(id + ".new").Gap(9).Align(Center).H(Px(row)).Shrink(0).Radius(8).
 		Fg(t.TextDim).Cursor(CursorPointer).Transition(t.Transition).Label("New tab").
 		Hover(func(s *Style) { s.Background, s.Foreground = t.Hover, t.Text }).Role(RoleButton)
 	if compact {
 		col.Align(Center)
 		add.W(Px(tabListIcon)).H(Px(tabListIcon)).Self(Center).Justify(Center).Tooltip("New tab").TooltipSide(SideRight)
 	} else {
-		add.Padding(0, 10).Kids(Text("New tab"))
+		add.Padding(0, 11).Kids(Text("New tab"))
 	}
 	list := Col(sc, add).Gap(4).MinH(Px(0)).Grow(1)
 	list.role, list.optValue, list.optOf = roleTabs, active, id
 	return list.widget("tab-list")
 }
 
-func listTab(t *Theme, strip string, tb Tab, active, compact bool) *El {
+func listTab(t *Theme, strip string, tb Tab, active, compact bool, row float32) *El {
 	fg := t.TextDim
 	if active {
 		fg = t.Text
@@ -68,7 +79,7 @@ func listTab(t *Theme, strip string, tb Tab, active, compact bool) *El {
 		x.Opacity(0).GroupHover(func(s *Style) { s.Opacity = 1 })
 	}
 	x.role, x.optOf, x.optValue = roleTabClose, strip, tb.Key
-	e.H(Px(32)).Gap(9).Padding(0, 6, 0, 9).
+	e.H(Px(row)).Gap(9).Padding(0, 6, 0, 9).
 		Kids(dimTab(tb, pic), dimTab(tb, Text(tb.Title).Fg(fg).Ellipsis().Grow(1).Shrink(1).MinW(Px(0))))
 	if snd := tabSound(t, tb, fg); snd != nil {
 		e.Kids(snd)

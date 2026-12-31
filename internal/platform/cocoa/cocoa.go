@@ -364,6 +364,51 @@ func (d *Display) NewWindow(w, h int, appID string) (platform.Window, error) {
 	return win, nil
 }
 
+var _ platform.PlaceKeeper = (*Display)(nil)
+
+// OpenSession does nothing: the app can say where its windows go.
+func (d *Display) OpenSession(id string) {}
+func (d *Display) SessionID() string     { return "" }
+
+// Monitors are the monitors there are.
+func (d *Display) Monitors() []platform.Monitor { return monitors(false) }
+
+func monitors(usable bool) []platform.Monitor {
+	var l []platform.Monitor
+	var name [128]C.char
+	for i := 0; ; i++ {
+		var r [4]C.int
+		if C.cp_monitor_at(C.int(i), cbool(usable), &r[0], &name[0], C.int(len(name))) == 0 {
+			return l
+		}
+		l = append(l, platform.Monitor{Name: C.GoString(&name[0]), X: int(r[0]), Y: int(r[1]), W: int(r[2]), H: int(r[3])})
+	}
+}
+
+// NewWindowAt is NewWindow, at a place, or as near it as is on a screen.
+func (d *Display) NewWindowAt(w, h int, appID string, at platform.Spot) (platform.Window, error) {
+	nw, err := d.NewWindow(w, h, appID)
+	if err != nil || !at.Known {
+		return nw, err
+	}
+	win := nw.(*Window)
+	var r [4]C.int
+	C.cp_window_frame(win.w, &r[0])
+	x, y := platform.OntoMonitors(at.X, at.Y, int(r[2]), int(r[3]), monitors(true))
+	C.cp_window_put(win.w, C.int(x), C.int(y))
+	return win, nil
+}
+
+// Leave says where w is.
+func (w *Window) Leave(string) (platform.Spot, bool) {
+	if w.w == nil {
+		return platform.Spot{}, false
+	}
+	var r [4]C.int
+	C.cp_window_frame(w.w, &r[0])
+	return platform.Spot{X: int(r[0]), Y: int(r[1]), Known: true}, true
+}
+
 // Window is an NSWindow drawn with the display's OpenGL context: a
 // toplevel, or a popup (with an owner, the toplevel its events go to,
 // and a parent, the window or popup it's placed against).

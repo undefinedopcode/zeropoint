@@ -58,122 +58,123 @@ type El struct {
 	animateLayout time.Duration
 	kids          []*El
 
-	role           role
-	ratio          float32      // Split
-	value          string       // TextInput
-	placeholder    string       // TextInput
-	typeset        *Typesetting // TextInput: Typeset
-	atRest         bool         // TextInput: AtRest
-	edition        uint64       // TextInput: Edition
-	limit          func(before, put, after string) string
-	restDots       bool   // and its ellipsis
-	selBg, selFg   *Color // a text field's selection's (SelectionColors)
-	caretCol       *Color // and its caret's (CaretColor)
-	multiline      bool
-	readOnly       bool          // an input that can't be edited
-	code           *codeOpts     // CodeEditor
-	syntax         Syntax        // CodeEditor, TextArea
-	syntaxColors   *SyntaxColors // with syntax
-	focusable      bool
-	draggable      bool
-	dragOut        func() DragData // DragOut: dragged to other apps
-	dragItem       *dragItem       // DragItem: carried to a DropTarget here
-	dropItems      []string        // DropTarget: the item kinds it takes
-	dragStep       [2]float32      // DragStep
-	block          bool            // clicks inside don't reach ancestors
-	trap           bool            // keyboard focus stays inside
-	inView         bool            // scrolled to when it appears
-	autofocus      bool            // focused when its focus trap opens
-	cancel         string          // a focus trap: Escape inside sends Click with this ID
-	clickAs        string          // clicks report this ID in place of the element's
-	listFor        string          // a Palette's field: its list; the list: its field
-	titlebar       *El             // on a window's root: content for the title bar
-	ownTitlebar    bool            // on a window's root: the app draws its title bar (chrome.go)
-	dragsWindow    bool            // its empty space moves the window
-	winctl         *winControls    // WindowControls: the window's buttons go in it
-	frameTheme     *Theme          // on a window's root: the frame's colors (FrameTheme)
-	popover        *El             // floats beside this element (see Popover)
-	popOpen        bool
-	menuLabel      string // a MenuItem's label and shortcut, for a native menu
-	menuKeys       string
-	popSide        Side
-	tipSide        Side
-	popAt          bool // PopoverAt: placed at (popX, popY) in the element
-	popX, popY     float32
-	ctxMenu        func() *El                   // ContextMenu, or DropdownMenu
-	ctxOnClick     bool                         // DropdownMenu: a click opens it, below
-	subMenu        *El                          // a SubMenu's menu
-	rich           *richSpec                    // RichText's spans
-	anchor         string                       // Anchor's name
-	linkURL        string                       // LinkURL's
-	copyText       string                       // CopyOnClick's
-	selScope       bool                         // SelectableText
-	foldBox        bool                         // Details: it keeps whether it's open
-	foldStart      bool                         // Details: open at first
-	foldHead       bool                         // Details' header: a click toggles it
-	foldShow       int8                         // in a Details: 1 shown only open, -1 only closed
-	tokens         *tokenSpec                   // a TokenInput's field, or a token's remove button
-	hoverCard      func() *El                   // HoverCard
-	table          *tableSpec                   // a DataTable, its body, or a row
-	cal            *calSpec                     // a calendar's days
-	clock          *timeSpec                    // a TimeInput's part
-	tree           *treeInfo                    // a TreeView's row
-	treeMove       func(item, onto string) bool // a TreeView's Tree.Move
-	treeShow       string                       // and its Tree.Show
-	combo          *comboSpec                   // a Combobox's suggestions
-	comboOf        string                       // a Combobox's suggestions' list: its field
-	comboBtn       string                       // a Combobox's ▾: its field
-	tooltip        string
-	icon           *IconImage
-	image          *ImageData
-	fit            ImageFit
-	canvas         func(*Painter)
-	term           TermEngine
-	web            WebContent  // WebView
-	webPlace       *[4]float32 // a WebView's control: x, y, w, h in its page (logical)
-	webKey         string      // and what the page calls it (WebControlPlace)
-	masked         bool        // a password field
-	termPreview    TermEngine  // TerminalPreview
-	previewTail    int         // PreviewTail
-	dropKinds      DropKinds
-	termNoDrop     bool
-	termBar        TermBar
-	termBlink      TermBlink
-	termFlash      bool // VisualBell
-	termNoClip     bool // ClipboardWrite(false)
-	termScheme     *ColorScheme
-	termBoldBright bool
-	termTyping     bool // ReportTyping
-	captureKeys    bool // CaptureKeys
-	playKeys       bool // PlayKeys
-	termNoItalic   bool // Italic(false)
-	reportSize     bool // ReportSize
-	termShape      TermCursorStyle
-	termShapeSet   bool          // CursorShape
-	termSilence    time.Duration // ReportSilence
-	termGrid       [2]int        // Grid: a fixed size (0: as many as fit)
-	termContrast   float64
-	termOpacity    float32
-	termFiles      bool              // FileLinks
-	termFileExists func(string) bool // and which bare names are files
-	termOpacitySet bool
-	termSpacing    float32
-	termNoMargin   bool
-	termPasteTrim  bool
-	termPasteAsk   bool
-	submitAs       [2]string // Enter (and Shift+Enter) in a field: Click these
-	scrollX        bool      // Scroll: which ways it scrolls
-	scrollY        bool
-	followEnd      bool    // FollowEnd: kept at the end as content grows
-	scrollKey      string  // ScrollStart: the key it last jumped for
-	scrollStart    float32 // and where to (logical pixels down)
-	reorder        bool    // Reorderable
-	color          Color   // ColorPicker's value; a swatch's
-	swatches       []Color // ColorPicker
-	hexOf          string  // a ColorPicker's hex field: the picker's ID
-	selectAs       string  // a Select: the ID its Selected events carry
-	fadePx         float32 // Scroll: edge fades this wide (logical px)
-	fadeColor      Color
+	role                 role
+	ratio                float32      // Split
+	value                string       // TextInput
+	placeholder          string       // TextInput
+	typeset              *Typesetting // TextInput: Typeset
+	atRest               bool         // TextInput: AtRest
+	edition              uint64       // TextInput: Edition
+	limit                func(before, put, after string) string
+	restDots             bool   // and its ellipsis
+	selBg, selFg         *Color // a text field's selection's (SelectionColors)
+	caretCol             *Color // and its caret's (CaretColor)
+	multiline            bool
+	readOnly             bool          // an input that can't be edited
+	code                 *codeOpts     // CodeEditor
+	syntax               Syntax        // CodeEditor, TextArea
+	syntaxColors         *SyntaxColors // with syntax
+	focusable            bool
+	draggable            bool
+	dragOut              func() DragData // DragOut: dragged to other apps
+	dragItem             *dragItem       // DragItem: carried to a DropTarget here
+	dropItems            []string        // DropTarget: the item kinds it takes
+	dragStep             [2]float32      // DragStep
+	block                bool            // clicks inside don't reach ancestors
+	trap                 bool            // keyboard focus stays inside
+	inView               bool            // scrolled to when it appears
+	autofocus            bool            // focused when its focus trap opens
+	cancel               string          // a focus trap: Escape inside sends Click with this ID
+	clickAs              string          // clicks report this ID in place of the element's
+	listFor              string          // a Palette's field: its list; the list: its field
+	titlebar             *El             // on a window's root: content for the title bar
+	ownTitlebar          bool            // on a window's root: the app draws its title bar (chrome.go)
+	dragsWindow          bool            // its empty space moves the window
+	winctl               *winControls    // WindowControls: the window's buttons go in it
+	frameTheme           *Theme          // on a window's root: the frame's colors (FrameTheme)
+	popover              *El             // floats beside this element (see Popover)
+	popOpen              bool
+	menuLabel            string // a MenuItem's label and shortcut, for a native menu
+	menuKeys             string
+	popSide              Side
+	tipSide              Side
+	popAt                bool // PopoverAt: placed at (popX, popY) in the element
+	popX, popY           float32
+	ctxMenu              func() *El                   // ContextMenu, or DropdownMenu
+	ctxOnClick           bool                         // DropdownMenu: a click opens it, below
+	subMenu              *El                          // a SubMenu's menu
+	rich                 *richSpec                    // RichText's spans
+	anchor               string                       // Anchor's name
+	linkURL              string                       // LinkURL's
+	copyText             string                       // CopyOnClick's
+	selScope             bool                         // SelectableText
+	foldBox              bool                         // Details: it keeps whether it's open
+	foldStart            bool                         // Details: open at first
+	foldHead             bool                         // Details' header: a click toggles it
+	foldShow             int8                         // in a Details: 1 shown only open, -1 only closed
+	tokens               *tokenSpec                   // a TokenInput's field, or a token's remove button
+	restAfter, restGrace time.Duration                // OnRest
+	hoverCard            func() *El                   // HoverCard
+	table                *tableSpec                   // a DataTable, its body, or a row
+	cal                  *calSpec                     // a calendar's days
+	clock                *timeSpec                    // a TimeInput's part
+	tree                 *treeInfo                    // a TreeView's row
+	treeMove             func(item, onto string) bool // a TreeView's Tree.Move
+	treeShow             string                       // and its Tree.Show
+	combo                *comboSpec                   // a Combobox's suggestions
+	comboOf              string                       // a Combobox's suggestions' list: its field
+	comboBtn             string                       // a Combobox's ▾: its field
+	tooltip              string
+	icon                 *IconImage
+	image                *ImageData
+	fit                  ImageFit
+	canvas               func(*Painter)
+	term                 TermEngine
+	web                  WebContent  // WebView
+	webPlace             *[4]float32 // a WebView's control: x, y, w, h in its page (logical)
+	webKey               string      // and what the page calls it (WebControlPlace)
+	masked               bool        // a password field
+	termPreview          TermEngine  // TerminalPreview
+	previewTail          int         // PreviewTail
+	dropKinds            DropKinds
+	termNoDrop           bool
+	termBar              TermBar
+	termBlink            TermBlink
+	termFlash            bool // VisualBell
+	termNoClip           bool // ClipboardWrite(false)
+	termScheme           *ColorScheme
+	termBoldBright       bool
+	termTyping           bool // ReportTyping
+	captureKeys          bool // CaptureKeys
+	playKeys             bool // PlayKeys
+	termNoItalic         bool // Italic(false)
+	reportSize           bool // ReportSize
+	termShape            TermCursorStyle
+	termShapeSet         bool          // CursorShape
+	termSilence          time.Duration // ReportSilence
+	termGrid             [2]int        // Grid: a fixed size (0: as many as fit)
+	termContrast         float64
+	termOpacity          float32
+	termFiles            bool              // FileLinks
+	termFileExists       func(string) bool // and which bare names are files
+	termOpacitySet       bool
+	termSpacing          float32
+	termNoMargin         bool
+	termPasteTrim        bool
+	termPasteAsk         bool
+	submitAs             [2]string // Enter (and Shift+Enter) in a field: Click these
+	scrollX              bool      // Scroll: which ways it scrolls
+	scrollY              bool
+	followEnd            bool    // FollowEnd: kept at the end as content grows
+	scrollKey            string  // ScrollStart: the key it last jumped for
+	scrollStart          float32 // and where to (logical pixels down)
+	reorder              bool    // Reorderable
+	color                Color   // ColorPicker's value; a swatch's
+	swatches             []Color // ColorPicker
+	hexOf                string  // a ColorPicker's hex field: the picker's ID
+	selectAs             string  // a Select: the ID its Selected events carry
+	fadePx               float32 // Scroll: edge fades this wide (logical px)
+	fadeColor            Color
 	// Controls (controls.go).
 	on       bool      // Checkbox, Switch, a chosen radio option
 	options  []Option  // Select

@@ -61,6 +61,7 @@ type App struct {
 	injected  []injectedEvent // (Window.InjectScroll)
 	newWins   []*Window
 	quit      bool
+	places    *windowPlaces // RememberWindows (the event loop's)
 	windows   []*Window
 	hadWindow bool
 	// keepRunning: Run carries on with no windows (SetKeepRunning).
@@ -184,6 +185,11 @@ func (a *App) Quit() {
 // Run processes events until Quit is called or the last window closes.
 func (a *App) Run() error {
 	defer a.disp.Close()
+	defer func() {
+		for _, w := range a.windows {
+			w.leave()
+		}
+	}()
 	if ld, ok := a.disp.(platform.LiveDisplay); ok {
 		ld.SetLive(a.live)
 		defer ld.SetLive(nil)

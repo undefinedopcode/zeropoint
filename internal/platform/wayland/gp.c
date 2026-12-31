@@ -32,6 +32,7 @@
 #include "proto_ext-idle-notify-v1.h"
 #include "proto_xdg-shell.h"
 #include "proto_xdg-output-unstable-v1.h"
+#include "proto_xdg-session-management-v1.h"
 
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 
@@ -45,6 +46,8 @@ typedef struct gp_output {
 	uint32_t name;
 	int px_w, px_h, scale, transform;
 	int lw, lh; // logical (xdg-output); 0: not known
+	int x, y;
+	char label[64]; // "DP-1"
 } gp_output;
 
 struct gp_window {
@@ -54,6 +57,8 @@ struct gp_window {
 	struct wl_surface *surface;
 	struct xdg_surface *xdg_surface;
 	struct xdg_toplevel *toplevel;
+	struct xdg_toplevel_session_v1 *kept; // what the compositor keeps of it (gp_session_open)
+	char *place;                          // its name there
 	struct zxdg_toplevel_decoration_v1 *decoration;
 	struct zwp_idle_inhibitor_v1 *inhibitor;
 	// The compositor's blur behind the surface (gp_window_set_glass),
@@ -90,6 +95,9 @@ struct gp_display {
 	gp_output outputs[GP_MAX_OUTPUTS];
 	int noutputs;
 	struct zxdg_output_manager_v1 *xdg_output_manager;
+	struct xdg_session_manager_v1 *session_manager;
+	struct xdg_session_v1 *session;
+	char *session_id;
 	struct wl_display *display;
 	struct wl_registry *registry;
 	struct wl_compositor *compositor;
@@ -1261,7 +1269,12 @@ static gp_output *output_of(gp_display *d, struct wl_output *o) {
 static void output_geometry(void *data, struct wl_output *o, int32_t x, int32_t y, int32_t pw, int32_t ph,
                             int32_t subpixel, const char *make, const char *model, int32_t transform) {
 	gp_output *out = output_of(data, o);
-	if (out) out->transform = transform;
+	if (!out) return;
+	out->transform = transform;
+	if (!out->xo) {
+		out->x = x;
+		out->y = y;
+	}
 }
 static void output_mode(void *data, struct wl_output *o, uint32_t flags, int32_t w, int32_t h, int32_t refresh) {
 	gp_output *out = output_of(data, o);
@@ -1278,7 +1291,15 @@ static void output_scale(void *data, struct wl_output *o, int32_t factor) {
 static const struct wl_output_listener output_listener = {
     .geometry = output_geometry, .mode = output_mode, .done = output_done, .scale = output_scale};
 
-static void xdg_output_position(void *data, struct zxdg_output_v1 *xo, int32_t x, int32_t y) {}
+static void xdg_output_position(void *data, struct zxdg_output_v1 *xo, int32_t x, int32_t y) {
+	gp_display *d = data;
+	for (int i = 0; i < d->noutputs; i++) {
+		if (d->outputs[i].xo == xo) {
+			d->outputs[i].x = x;
+			d->outputs[i].y = y;
+		}
+	}
+}
 static void xdg_output_size(void *data, struct zxdg_output_v1 *xo, int32_t w, int32_t h) {
 	gp_display *d = data;
 	for (int i = 0; i < d->noutputs; i++) {
@@ -1289,7 +1310,12 @@ static void xdg_output_size(void *data, struct zxdg_output_v1 *xo, int32_t w, in
 	}
 }
 static void xdg_output_done(void *data, struct zxdg_output_v1 *xo) {}
-static void xdg_output_name(void *data, struct zxdg_output_v1 *xo, const char *name) {}
+static void xdg_output_name(void *data, struct zxdg_output_v1 *xo, const char *name) {
+	gp_display *d = data;
+	for (int i = 0; i < d->noutputs; i++) {
+		if (d->outputs[i].xo == xo) snprintf(d->outputs[i].label, sizeof(d->outputs[i].label), "%s", name);
+	}
+}
 static void xdg_output_description(void *data, struct zxdg_output_v1 *xo, const char *desc) {}
 static const struct zxdg_output_v1_listener xdg_output_listener = {
     .logical_position = xdg_output_position, .logical_size = xdg_output_size, .done = xdg_output_done,
@@ -1301,6 +1327,31 @@ static void output_watch_logical(gp_display *d, gp_output *out) {
 	zxdg_output_v1_add_listener(out->xo, &xdg_output_listener, d);
 }
 
+static int output_size(gp_output *out, int *sw, int *sh) {
+	if (out->lw > 0 && out->lh > 0) {
+		*sw = out->lw;
+		*sh = out->lh;
+		return 1;
+	}
+	if (out->px_w <= 0 || out->px_h <= 0) return 0;
+	int s = out->scale > 0 ? out->scale : 1;
+	int turned = out->transform & 1; // (90 or 270: the mode's sideways)
+	*sw = (turned ? out->px_h : out->px_w) / s;
+	*sh = (turned ? out->px_w : out->px_h) / s;
+	return 1;
+}
+
+int gp_output_at(gp_display *d, int i, int *x, int *y, int *w, int *h, const char **name) {
+	if (i >= d->noutputs) return 0;
+	gp_output *out = &d->outputs[i];
+	*x = out->x;
+	*y = out->y;
+	*w = *h = 0;
+	output_size(out, w, h);
+	*name = out->label;
+	return 1;
+}
+
 // gp_window_screen gives the size, in logical pixels, of the monitor w is
 // on (or the first, before it's entered one), and how many there are. It
 // reports 0 when there's none known yet.
@@ -1310,22 +1361,7 @@ int gp_window_screen(gp_window *w, int *sw, int *sh, int *count) {
 	gp_output *out = w->on ? output_of(d, w->on) : NULL;
 	if (!out && d->noutputs > 0) out = &d->outputs[0];
 	if (!out) return 0;
-	if (out->lw > 0 && out->lh > 0) {
-		*sw = out->lw;
-		*sh = out->lh;
-		return 1;
-	}
-	if (out->px_w <= 0 || out->px_h <= 0) return 0;
-	int s = out->scale > 0 ? out->scale : 1;
-	int pw = out->px_w, ph = out->px_h;
-	if (out->transform & 1) { // (90 or 270: the mode's sideways)
-		int t = pw;
-		pw = ph;
-		ph = t;
-	}
-	*sw = pw / s;
-	*sh = ph / s;
-	return 1;
+	return output_size(out, sw, sh);
 }
 
 static void registry_global(void *data, struct wl_registry *r, uint32_t name, const char *iface, uint32_t version) {
@@ -1373,6 +1409,8 @@ static void registry_global(void *data, struct wl_registry *r, uint32_t name, co
 		d->data_manager = wl_registry_bind(r, name, &wl_data_device_manager_interface, MIN(version, 3));
 	} else if (strcmp(iface, wp_cursor_shape_manager_v1_interface.name) == 0) {
 		d->cursor_manager = wl_registry_bind(r, name, &wp_cursor_shape_manager_v1_interface, 1);
+	} else if (strcmp(iface, xdg_session_manager_v1_interface.name) == 0) {
+		d->session_manager = wl_registry_bind(r, name, &xdg_session_manager_v1_interface, 1);
 	} else if (strcmp(iface, xdg_activation_v1_interface.name) == 0) {
 		d->activation = wl_registry_bind(r, name, &xdg_activation_v1_interface, 1);
 	} else if (strcmp(iface, ext_background_effect_manager_v1_interface.name) == 0) {
@@ -1479,6 +1517,9 @@ void gp_close(gp_display *d) {
 	while (d->windows) {
 		gp_window_destroy(d->windows);
 	}
+	if (d->session) xdg_session_v1_destroy(d->session);
+	if (d->session_manager) xdg_session_manager_v1_destroy(d->session_manager);
+	free(d->session_id);
 	if (d->egl != EGL_NO_DISPLAY && d->egl) {
 		eglMakeCurrent(d->egl, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
 		if (d->egl_context) {
@@ -1521,7 +1562,10 @@ void gp_close(gp_display *d) {
 	if (d->xkb_state) xkb_state_unref(d->xkb_state);
 	if (d->keymap) xkb_keymap_unref(d->keymap);
 	if (d->xkb) xkb_context_unref(d->xkb);
-	if (d->display) wl_display_disconnect(d->display);
+	if (d->display) {
+		wl_display_flush(d->display);
+		wl_display_disconnect(d->display);
+	}
 	if (d->wake_fd >= 0) close(d->wake_fd);
 	free(d->queue);
 	free(d);
@@ -1581,7 +1625,66 @@ int gp_wait(gp_display *d, int timeout_ms) {
 
 // ---------------------------------------------------------------- window --
 
-gp_window *gp_window_create(gp_display *d, uintptr_t id, int width, int height, char *err, int errlen) {
+// A session another program took over is no use: its objects go.
+static void session_drop(gp_display *d) {
+	for (gp_window *w = d->windows; w; w = w->next) {
+		if (w->kept) xdg_toplevel_session_v1_destroy(w->kept);
+		w->kept = NULL;
+	}
+	if (d->session) xdg_session_v1_destroy(d->session);
+	d->session = NULL;
+}
+static void session_created(void *data, struct xdg_session_v1 *s, const char *id) {
+	gp_display *d = data;
+	free(d->session_id);
+	d->session_id = strdup(id);
+}
+static void session_restored(void *data, struct xdg_session_v1 *s) {}
+static void session_replaced(void *data, struct xdg_session_v1 *s) { session_drop(data); }
+static const struct xdg_session_v1_listener session_listener = {
+    .created = session_created, .restored = session_restored, .replaced = session_replaced};
+
+static void kept_restored(void *data, struct xdg_toplevel_session_v1 *k) {}
+static const struct xdg_toplevel_session_v1_listener kept_listener = {.restored = kept_restored};
+
+int gp_session_open(gp_display *d, const char *id) {
+	if (!d->session_manager) return 0;
+	if (d->session) return 1;
+	if (id && !*id) id = NULL;
+	d->session = xdg_session_manager_v1_get_session(d->session_manager, XDG_SESSION_MANAGER_V1_REASON_LAUNCH, id);
+	xdg_session_v1_add_listener(d->session, &session_listener, d);
+	free(d->session_id);
+	d->session_id = id ? strdup(id) : NULL;
+	return 1;
+}
+
+const char *gp_session_id(gp_display *d) { return d->session_id; }
+
+void gp_window_leave(gp_window *w, const char *place) {
+	gp_display *d = w->d;
+	if (!w->kept || !d->session) return;
+	if (w->pending_states & GP_STATE_SUSPENDED) {
+		// Minimized, likely: it would come back so. What was kept of it
+		// before stands.
+		xdg_toplevel_session_v1_destroy(w->kept);
+		w->kept = NULL;
+		return;
+	}
+	if (strcmp(place, w->place) != 0) {
+		xdg_toplevel_session_v1_destroy(w->kept);
+		xdg_session_v1_remove_toplevel(d->session, place); // (a name known already can't be added)
+		w->kept = xdg_session_v1_add_toplevel(d->session, w->toplevel, place);
+		xdg_toplevel_session_v1_add_listener(w->kept, &kept_listener, w);
+		free(w->place);
+		w->place = strdup(place);
+	}
+	// What's kept is where it is when it goes: where it would be restored
+	// to, not the whole screen.
+	if (w->pending_states & GP_STATE_FULLSCREEN) xdg_toplevel_unset_fullscreen(w->toplevel);
+	if (w->pending_states & GP_STATE_MAXIMIZED) xdg_toplevel_unset_maximized(w->toplevel);
+}
+
+gp_window *gp_window_create(gp_display *d, uintptr_t id, int width, int height, const char *place, char *err, int errlen) {
 	gp_window *w = calloc(1, sizeof(*w));
 	w->d = d;
 	w->id = id;
@@ -1593,6 +1696,11 @@ gp_window *gp_window_create(gp_display *d, uintptr_t id, int width, int height, 
 	xdg_surface_add_listener(w->xdg_surface, &xdg_surface_listener, w);
 	w->toplevel = xdg_surface_get_toplevel(w->xdg_surface);
 	xdg_toplevel_add_listener(w->toplevel, &toplevel_listener, w);
+	if (d->session && place && *place) {
+		w->place = strdup(place);
+		w->kept = xdg_session_v1_restore_toplevel(d->session, w->toplevel, place);
+		xdg_toplevel_session_v1_add_listener(w->kept, &kept_listener, w);
+	}
 	if (d->deco_manager) {
 		w->decoration = zxdg_decoration_manager_v1_get_toplevel_decoration(d->deco_manager, w->toplevel);
 		zxdg_toplevel_decoration_v1_add_listener(w->decoration, &deco_listener, w);
@@ -1646,6 +1754,8 @@ void gp_window_destroy(gp_window *w) {
 	if (w->decoration) zxdg_toplevel_decoration_v1_destroy(w->decoration);
 	if (w->appmenu) org_kde_kwin_appmenu_release(w->appmenu);
 	if (w->toplevel) xdg_toplevel_destroy(w->toplevel);
+	if (w->kept) xdg_toplevel_session_v1_destroy(w->kept); // (after it: that's when it's kept)
+	free(w->place);
 	if (w->popup) xdg_popup_destroy(w->popup);
 	if (w->xdg_surface) xdg_surface_destroy(w->xdg_surface);
 	if (w->surface) wl_surface_destroy(w->surface);

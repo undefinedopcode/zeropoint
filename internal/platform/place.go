@@ -56,3 +56,51 @@ func slide(pos, size, lo, span int) int {
 	}
 	return max(pos, lo)
 }
+
+// Monitor is a monitor's place and size among them all, in logical pixels
+// (the part windows may use, where the system says).
+type Monitor struct {
+	Name       string
+	X, Y, W, H int
+}
+
+// Spot is where a window's to open: where the one called Name was left,
+// for a compositor that keeps that itself, or at X, Y (with Known).
+type Spot struct {
+	Name  string
+	X, Y  int
+	Known bool
+}
+
+// PlaceKeeper is a Display whose windows can open where they were left.
+type PlaceKeeper interface {
+	Monitors() []Monitor
+	// OpenSession goes on with the session id ("": a new one), before the
+	// first window; SessionID is what to pass next time. They do nothing
+	// where the system doesn't keep windows' places.
+	OpenSession(id string)
+	SessionID() string
+	NewWindowAt(w, h int, appID string, at Spot) (Window, error)
+}
+
+// PlacedWindow is a PlaceKeeper's. Leave, just before Destroy, says where
+// the window is (false: the system keeps that itself, as name's).
+type PlacedWindow interface {
+	Leave(name string) (Spot, bool)
+}
+
+// OntoMonitors is x, y for a window w x h so that it's on a monitor: moved
+// no further than it needs to be into the one it's most on, or the first.
+func OntoMonitors(x, y, w, h int, ms []Monitor) (int, int) {
+	if len(ms) == 0 {
+		return x, y
+	}
+	best, most := ms[0], 0
+	for _, m := range ms {
+		ow, oh := min(x+w, m.X+m.W)-max(x, m.X), min(y+h, m.Y+m.H)-max(y, m.Y)
+		if ow > 0 && oh > 0 && ow*oh > most {
+			best, most = m, ow*oh
+		}
+	}
+	return slide(x, w, best.X, best.W), slide(y, h, best.Y, best.H)
+}

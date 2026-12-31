@@ -123,8 +123,24 @@ void gp_text_input_set(gp_window *w, int enabled, const char *text, int cursor, 
                        int hint, int purpose, int x, int y, int cw, int ch);
 int gp_has_text_input(gp_display *d);
 
+// Sessions (xdg-session-management-v1): the compositor keeps where the
+// app's windows are, by name. gp_session_open goes on with the session id
+// (NULL: a new one), and returns 0 where the compositor can't;
+// gp_session_id is what to go on with next time (NULL: not known yet).
+int gp_session_open(gp_display *d, const char *id);
+const char *gp_session_id(gp_display *d);
+
+// gp_output_at is monitor i's place and size in logical pixels, and its
+// name; it returns 0 past the last.
+int gp_output_at(gp_display *d, int i, int *x, int *y, int *w, int *h, const char **name);
+
 // Windows. Sizes are logical (surface) pixels.
-gp_window *gp_window_create(gp_display *d, uintptr_t id, int w, int h, char *err, int errlen);
+// With a session open and place given, the compositor puts the window back
+// where the one of that name was.
+gp_window *gp_window_create(gp_display *d, uintptr_t id, int w, int h, const char *place, char *err, int errlen);
+// gp_window_leave has the compositor keep where w, about to be destroyed,
+// is as place's.
+void gp_window_leave(gp_window *w, const char *place);
 void gp_window_destroy(gp_window *w);
 void gp_window_set_title(gp_window *w, const char *title);
 int gp_window_screen(gp_window *w, int *sw, int *sh, int *count);
