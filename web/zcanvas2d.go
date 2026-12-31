@@ -955,6 +955,9 @@ func (e *scriptEnv) canvasText(ce *canvasEl, s string) textRun {
 	var web func(style.Font, string) string
 	if e.d != nil && e.d.fonts != nil {
 		web = e.d.fonts.webFont
+		if e.worker == nil && e.z.cur == e.d {
+			e.z.addFontsEarly(e.d, ts)
+		}
 		e.d.fonts.drawn(e.z, e.d.url, f, s)
 	}
 	st := layout.TextStyle(f, web)

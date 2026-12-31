@@ -44,6 +44,8 @@ var fontDocs atomic.Uint64 // names fonts per document
 
 // fontSet is a document's web fonts (or a worker's): document.fonts.
 type fontSet struct {
+	// early: some have been added for a canvas since the page was laid out.
+	early bool
 	id uint64
 
 	mu    sync.Mutex
@@ -727,13 +729,15 @@ func (z *Zero) addFonts(d *zeroDoc, ts *text.System) bool {
 	if !fs.needs.take(dueFonts) {
 		return false
 	}
+	early := fs.early
+	fs.early = false
 	// A font that's come while a script runs waits till it's done: what
 	// it measures doesn't change under it.
 	since := int64(0)
 	if z.js != nil {
 		since = z.js.agent.since.Load()
 	}
-	added := false
+	added := early
 	if fs.stale {
 		fs.stale, added = false, true
 		fs.drop(ts)
@@ -761,6 +765,23 @@ func (z *Zero) addFonts(d *zeroDoc, ts *text.System) bool {
 		added = true
 	}
 	return added
+}
+
+// addFontsEarly is addFonts for what a canvas draws or measures, before the
+// page is laid out with them.
+func (z *Zero) addFontsEarly(d *zeroDoc, ts *text.System) {
+	fs := d.fonts
+	fs.mu.Lock()
+	ready := fs.needs.has(dueFonts) && slices.ContainsFunc(fs.faces, func(f *webFace) bool { return f.state == faceReady })
+	fs.unlock()
+	if !ready || !z.addFonts(d, ts) {
+		return
+	}
+	fs.mu.Lock()
+	fs.early = true
+	fs.needs.add(dueFonts)
+	fs.unlock()
+	z.restyled()
 }
 
 // webFont is the text system's families a CSS one of font f is drawn in,
