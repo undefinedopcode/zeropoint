@@ -525,7 +525,16 @@ func (e *scriptEnv) deaf(ev *jsEvent, fn js.Value) bool {
 	if e.z.host != nil && e.gone() {
 		return true
 	}
+	return e.lapsed(fn)
+}
+
+// lapsed says whether fn is another window's that's gone (a frame that
+// was taken out): no browser runs it any more.
+func (e *scriptEnv) lapsed(fn js.Value) bool {
 	if o := fn.Object(); o != nil {
+		if e.vm.RealmOver(o) {
+			return true
+		}
 		if r, ok := e.vm.RealmOf(o); ok && r != e.vm {
 			x := e.agent.envs[r.Realm()]
 			return x == nil || x.worker == nil && x.z.host != nil && x.gone()

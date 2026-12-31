@@ -3649,6 +3649,7 @@
     if (!((1 << (n.nodeType - 1)) & w[$$wShow])) return 3;
     var f = w[$$wFilter];
     if (!f) return 1;
+    runnable(f);
     var r = typeof f === "function" ? f.call(undefined, n) : f.acceptNode(n);
     return Number(r) || 3;
   }
@@ -4056,6 +4057,7 @@
       var n = fs.length;
       if (!n) { g.queueMicrotask(done); return; }
       fs.map(function (f) {
+        if (host.lapsed(f)) return Promise.reject(host.lapsedError());
         try { return Promise.resolve(arg ? f(arg) : f()); } catch (e) { return Promise.reject(e); }
       }).forEach(function (p) { p.then(function () { if (!--n) done(); }, no); });
     }
@@ -5178,6 +5180,11 @@
   }
   // exception: a DOMException with a message as it is (new DOMException in
   // a binding gets what failed before it).
+  // runnable throws, as browsers do, if f is a callback of a window that's
+  // gone. (The error says which operation of the page's was to run it.)
+  function runnable(f) {
+    if (host.lapsed && host.lapsed(f)) throw new Error("The provided callback is no longer runnable.");
+  }
   function exception(message, name, stack) {
     var o = Object.create(DOMException.prototype);
     excs.set(o, { message: message, name: name });
@@ -5640,7 +5647,7 @@
     },
     forEach: function forEach(f, t) {
       if (typeof f !== "function") throw new TypeError("Failed to execute 'forEach' on 'URLSearchParams': The callback provided as parameter 1 is not a function.");
-      for (var i = 0; i < this[$$list].length; i++) { var p = this[$$list][i]; f.call(t, p[1], p[0], this); }
+      for (var i = 0; i < this[$$list].length; i++) { var p = this[$$list][i]; runnable(f); f.call(t, p[1], p[0], this); }
     },
     keys: function keys() { return listIter(this, function (p) { return p[0]; }); },
     values: function values() { return listIter(this, function (p) { return p[1]; }); },
@@ -6854,6 +6861,7 @@
       for (var i = 0; ; i++) {
         var pairs = sortCombine(this[$$map]);
         if (i >= pairs.length) break;
+        runnable(f);
         f.call(t, pairs[i][1], pairs[i][0], this);
       }
     },
@@ -9580,7 +9588,7 @@
     else if (t.cont || p === "user-blocking") host.task(turn, 1);
     else host.task(turn);
   }
-  function taskPost(run, opts, cont, what) {
+  function taskPost(run, opts, cont, what, callback) {
     return new Promise(function (resolve, reject) {
       var sig = opts && opts.signal, fixed = opts && opts.priority !== undefined ? checkPriority(String(opts.priority), what) : null;
       if (sig != null && !signalOf(sig)) throw new TypeError("Failed to execute '" + what + "' on 'Scheduler': member signal is not of type AbortSignal.");
@@ -9596,6 +9604,7 @@
       t.run = function () {
         if (t.done) return;
         t.done = true;
+        if (callback && host.lapsed && host.lapsed(callback)) return; // (nor is it told of)
         try { resolve(run()); } catch (e) { reject(e); }
       };
       if (sig) {
@@ -9614,7 +9623,7 @@
   function Scheduler() { throw new TypeError("Illegal constructor"); }
   Scheduler.prototype.postTask = function postTask(callback, options) {
     if (typeof callback !== "function") return Promise.reject(new TypeError("Failed to execute 'postTask' on 'Scheduler': parameter 1 is not of type 'SchedulerPostTaskCallback'."));
-    try { return taskPost(function () { return callback(); }, options || {}, false, "postTask"); } catch (e) { return Promise.reject(e); }
+    try { return taskPost(function () { return callback(); }, options || {}, false, "postTask", callback); } catch (e) { return Promise.reject(e); }
   };
   Scheduler.prototype.yield = function yield_() {
     return taskPost(function () { return undefined; }, {}, true, "yield");

@@ -86,3 +86,44 @@ func TestInterceptedTargetStays(t *testing.T) {
 		t.Error("the old target is marked again")
 	}
 }
+
+// A callback of a frame that's been taken out isn't run: what was to run
+// it fails instead, as in Chrome.
+func TestCallbacksOfGoneFrames(t *testing.T) {
+	s := &site{pages: map[string]string{"https://e.com/f": `<p>f`, "https://e.com/": `<!doctype html><body><script>
+var r = [], ran = 0;
+async function gone() {
+  const f = document.createElement("iframe"); f.src = "/f"; document.body.append(f);
+  await new Promise(q => f.onload = q);
+  const F = new f.contentWindow.Function("top.ran++; return Promise.resolve()");
+  f.remove();
+  return F;
+}
+const why = e => e instanceof Error ? e.message : "not an Error of this window's";
+async function go() {
+  for (const k of ["handler", "precommitHandler", "add"]) {
+    const F = await gone();
+    navigation.addEventListener("navigate", e => e.intercept(k == "add" ? {precommitHandler: c => { c.addHandler(F) }} : {[k]: F}), {once: true});
+    const n = navigation.navigate("#" + k);
+    await n.committed.then(() => r.push(k + " committed"), e => r.push(k + " " + why(e)));
+    await n.finished.then(() => r.push(k + " finished"), e => r.push(k + " " + why(e)));
+  }
+  const F = await gone();
+  for (const f of [() => document.createTreeWalker(document.body, -1, F).nextNode(), () => new Headers([["a", "b"]]).forEach(F)])
+    try { f(); r.push("ran"); } catch (e) { r.push(why(e)); }
+  scheduler.postTask(F).then(() => r.push("task ran"), e => r.push("task failed"));
+  await scheduler.postTask(() => 0);
+  await new Promise(q => setTimeout(q, 20));
+  r.push(ran);
+}
+</script>`}}
+	z := scripted(t, s, "https://e.com/")
+	eval(t, z, `go().then(() => done = true, e => { r.push("" + e); done = true }); var done = false; 0`)
+	turnTill(t, z, `done`)
+	const no = "The provided callback is no longer runnable."
+	want := "handler committed\nhandler " + no + "\nprecommitHandler " + no + "\nprecommitHandler " + no + "\nadd committed\nadd " + no +
+		"\nFailed to execute 'nextNode' on 'TreeWalker': " + no + "\nFailed to execute 'forEach' on 'Headers': " + no + "\n0"
+	if got := eval(t, z, `r.join("\n")`); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}

@@ -966,6 +966,25 @@ func (e *scriptEnv) setupNet() {
 		return e.vm.ToValue([]any{at, 0, 0})
 	})
 	host.SetOperation("gone", 0, func(js.Call) js.Value { return js.Bool(e.gone()) })
+	// lapsed(f): f, a callback, is of a window that's gone (this one, or
+	// another), and isn't to be run.
+	host.SetOperation("lapsed", 1, func(c js.Call) js.Value {
+		if e.worker != nil {
+			return js.False
+		}
+		f := c.Arg(0)
+		if o := f.Object(); o != nil && e.z.host != nil {
+			if r, ok := vm.RealmOf(o); ok && r == vm {
+				return js.Bool(e.gone())
+			}
+		}
+		return js.Bool(e.lapsed(f))
+	})
+	// lapsedError(): what such a callback fails with where no operation
+	// of the page's is running it.
+	host.SetOperation("lapsedError", 0, func(js.Call) js.Value {
+		return vm.NewError("Error", "The provided callback is no longer runnable.").Value()
+	})
 	host.SetOperation("navLoading", 0, func(js.Call) js.Value { return vm.ToValue(e.z.stillLoading()) })
 	host.SetOperation("navDo", 5, func(c js.Call) js.Value {
 		z, to, replace := e.z, c.Arg(1).String(), c.Arg(2).Truthy()

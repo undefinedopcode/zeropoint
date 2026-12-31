@@ -141,6 +141,15 @@ func (r *Runtime) RealmOf(o *Object) (*Runtime, bool) {
 	return r.sh.views[id], true
 }
 
+// RealmOver says whether o is a function of a realm that's been let go.
+func (r *Runtime) RealmOver(o *Object) bool {
+	if o == nil {
+		return false
+	}
+	id, ok := r.rt.ObjectRealm(o.raw())
+	return ok && (id >= len(r.sh.views) || r.sh.views[id] == nil)
+}
+
 // enter makes r's realm current, and gives what makes the one before
 // current again: "defer r.enter()()" at the start of a method.
 func (r *Runtime) enter() func() {
