@@ -126,3 +126,35 @@ func TestClosedForgotten(t *testing.T) {
 	}
 	t.Errorf("%d of %d closed tabs are still there", left, len(was))
 }
+
+// A popup that's closed as its opener goes, to another page or for good,
+// is closed all the same, and forgotten.
+func TestClosingPopupsForgotten(t *testing.T) {
+	for _, how := range []string{"closed", "navigated"} {
+		s := &site{pages: map[string]string{"https://e.com/": `<p>o`, "https://e.com/p": `<p>x`, "https://e.com/next": `<p>n<script>1</script>`}}
+		z := NewZero(ZeroOptions{Fetcher: s, Scripts: true})
+		z.Load("https://e.com/")
+		z.WaitLoaded(2 * time.Second)
+		z.Settle(testText, 400, 300, 100*time.Millisecond)
+		eval(t, z, `var w = open("/p"); 0`)
+		z.Settle(testText, 400, 300, 200*time.Millisecond)
+		if len(z.popups) != 1 {
+			t.Fatalf("%s: %d popups", how, len(z.popups))
+		}
+		p := z.popups[0]
+		e := z.js
+		z.EvalScript(`w.close()`)
+		if how == "closed" {
+			z.Close()
+		} else {
+			e.queue = nil // (as when it's left before its next task)
+			z.Load("https://e.com/next")
+			z.WaitLoaded(2 * time.Second)
+			z.Settle(testText, 400, 300, 200*time.Millisecond)
+			defer z.Close()
+		}
+		if !p.gone {
+			t.Errorf("%s: its popup wasn't closed", how)
+		}
+	}
+}

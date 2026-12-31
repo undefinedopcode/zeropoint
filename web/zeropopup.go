@@ -28,6 +28,7 @@ type popup struct {
 	bcName   string               // its browsing context's name (window.name)
 	opened   bool                 // a script opened it: a script may close it
 	closing  bool                 // closed, or closing
+	shutIn   *scriptEnv           // closing: whose task is to close it (its opener's)
 	bare     bool                 // it's a pop-up window, with no bars
 	alone    bool                 // a thread's page with no opener: it never takes turns with who opened it
 	seen     laidFor              // the size it's run at till it's shown
@@ -184,8 +185,14 @@ func (z *Zero) blankReferrer(policy string) string {
 // drivePopups lays out and runs the popups z runs (no view shows them
 // yet), at z's size.
 func (z *Zero) drivePopups(ts *text.System, w, h float32) {
-	z.popups = slices.DeleteFunc(z.popups, func(p *Zero) bool { return p.drivenBy.Load() != z || p.closing })
+	z.popups = slices.DeleteFunc(z.popups, func(p *Zero) bool { return p.drivenBy.Load() != z || p.closing && (p.alone || p.gone) })
 	for _, p := range slices.Clone(z.popups) {
+		if p.closing {
+			if e := p.shutIn; e == nil || e.closed {
+				p.closeHere() // (the page that was to has been left)
+			}
+			continue
+		}
 		if p.th == nil {
 			if p.seen.w > 0 && p.seen.h > 0 {
 				p.layoutIn(ts, p.seen.w, p.seen.h)
@@ -248,6 +255,7 @@ func (z *Zero) closeWindow(by *Zero) {
 		z.restyled()
 	}
 	if d := z.drivenBy.Load(); d != nil && !z.alone {
+		z.shutIn = d.js
 		d.inTask(shut) // (the opener's task: not one of the closing window's own)
 		d.restyled()
 		return

@@ -34,7 +34,10 @@ import (
 	"os/signal"
 	"path"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
+	"runtime/metrics"
+	"runtime/pprof"
 	"slices"
 	"sort"
 	"strconv"
@@ -84,8 +87,11 @@ type Result struct {
 	Status   string    `json:"status"`
 	Message  string    `json:"message,omitempty"`
 	Subtests []Subtest `json:"subtests,omitempty"`
-	Log      []string  `json:"log,omitempty"` // the page's last errors
-	Took     float64   `json:"took"`          // seconds
+	Log      []string  `json:"log,omitempty"`    // the page's last errors
+	Took     float64   `json:"took"`             // seconds
+	Peak     int       `json:"peak,omitempty"`   // the most memory the engine had while running it, MB (Linux)
+	Live     int       `json:"live,omitempty"`   // what its heap held at the last collection, MB
+	Engine   int       `json:"engine,omitempty"` // the process that ran it
 }
 
 // Subtest is one test() in a test file.
@@ -940,12 +946,60 @@ func runChild() {
 		if err == nil {
 			fetch.Cache = web.NewHTTPCache(dir)
 		}
-		enc.Encode(runOne(ts, fetch, url, isLong == "true"))
+		os.WriteFile("/proc/self/clear_refs", []byte("5"), 0) // (the peak from here)
+		r := runOne(ts, fetch, url, isLong == "true")
+		r.Peak, r.Live, r.Engine = peakMemory(), liveMemory(), os.Getpid()
+		if dir := os.Getenv("WPTRUN_HEAPS"); dir != "" && r.Live > 700 && heaps < 4 {
+			saveHeap(dir, &r)
+		}
+		enc.Encode(r)
 		if err == nil {
 			fetch.Cache.Flush()
 			os.RemoveAll(dir)
 		}
 	}
+}
+
+// peakMemory is the most memory the process has had resident since its
+// peak was last reset, in MB; 0 where that isn't known.
+func peakMemory() int {
+	b, _ := os.ReadFile("/proc/self/status")
+	_, s, _ := strings.Cut(string(b), "VmHWM:")
+	kb := 0
+	fmt.Sscan(s, &kb)
+	return kb >> 10
+}
+
+// liveMemory is what the last collection found in use, in MB.
+func liveMemory() int {
+	v := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
+	metrics.Read(v)
+	return int(v[0].Value.Uint64() >> 20)
+}
+
+// heaps counts the profiles saveHeap wrote.
+var heaps int
+
+// saveHeap collects garbage and, if that leaves over 700 MB, writes what
+// holds it and what's running to files in dir, named for the test before.
+func saveHeap(dir string, r *Result) {
+	runtime.GC()
+	runtime.GC()
+	if r.Live = liveMemory(); r.Live < 700 {
+		return
+	}
+	heaps++
+	name := filepath.Join(dir, fmt.Sprintf("%d-%d-%dMB", r.Engine, heaps, r.Live))
+	for _, p := range []struct {
+		name  string
+		debug int
+	}{{"heap", 0}, {"goroutine", 2}} {
+		if f, err := os.Create(name + "." + p.name); err == nil {
+			pprof.Lookup(p.name).WriteTo(f, p.debug)
+			f.Close()
+		}
+	}
+	os.WriteFile(name+".test", []byte(r.Test+"\n"), 0o644)
 }
 
 func runOne(ts *text.System, fetch web.Fetcher, u string, isLong bool) Result {
