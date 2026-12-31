@@ -386,7 +386,7 @@ func (z *Zero) carryMove(c *carrying, e zp.WebPointer) {
 		cur = zp.CursorMove
 	}
 	z.mu.Lock()
-	z.cursor = cur
+	z.cursor, z.curAt = cur, curAt{}
 	z.mu.Unlock()
 	z.redraw()
 }

@@ -169,6 +169,27 @@ const (
 	CursorResizeSW
 	CursorResizeCol
 	CursorResizeRow
+	CursorContextMenu
+	CursorHelp
+	CursorProgress
+	CursorWait
+	CursorCell
+	CursorCrosshair
+	CursorVerticalText
+	CursorAlias
+	CursorCopy
+	CursorNoDrop
+	CursorNotAllowed
+	CursorGrab
+	CursorGrabbing
+	CursorAllScroll
+	CursorZoomIn
+	CursorZoomOut
+	CursorResizeEW
+	CursorResizeNS
+	CursorResizeNWSE
+	CursorResizeNESW
+	CursorNone // not to be seen
 )
 
 // Frame is what Present needs to show a frame.
@@ -434,6 +455,23 @@ type DragOutEvent struct{ Done bool }
 func (DragOutEvent) isEvent()        {}
 func (TextInputFocusEvent) isEvent() {}
 func (IMEEvent) isEvent()            {}
+
+// CursorPicture is a picture for the pointer: W×H premultiplied RGBA
+// pixels, top row first, shown ShownW×ShownH logical pixels big with the
+// pointer's place at (HotX, HotY) of those. ID tells them apart.
+type CursorPicture struct {
+	ID             uint32
+	Pix            []byte
+	W, H           int
+	ShownW, ShownH int
+	HotX, HotY     int
+}
+
+// CursorPicturer is a window or popup whose pointer may be a picture, till
+// SetCursor's next called.
+type CursorPicturer interface {
+	SetCursorPicture(CursorPicture)
+}
 
 // Popup is a surface placed by the compositor relative to its window: for
 // menus and popovers that may extend past the window.

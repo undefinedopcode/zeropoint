@@ -152,7 +152,12 @@ void gp_window_resize(gp_window *w, int edges); // xdg_toplevel resize_edge valu
 void gp_window_set_maximized(gp_window *w, int on);
 void gp_window_set_fullscreen(gp_window *w, int on);
 void gp_window_set_minimized(gp_window *w);
-void gp_window_set_cursor(gp_window *w, int shape); // wp_cursor_shape_device_v1 shape values
+void gp_window_set_cursor(gp_window *w, int shape); // wp_cursor_shape_device_v1 shape values; 0: hidden
+// The pointer over w is a picture (RGBA, premultiplied, top row first), w×h
+// pixels shown lw×lh logical ones big, its place at (hx, hy) of those; the
+// same id is the same picture. Until gp_window_set_cursor's next.
+void gp_window_set_cursor_picture(gp_window *w, unsigned id, const unsigned char *pix, int pw, int ph, int lw, int lh,
+                                  int hx, int hy);
 // gp_window_lock_pointer keeps the pointer where it is, hidden, its
 // moves coming as GP_EV_POINTER_RELATIVE (pointer-constraints-v1 and
 // relative-pointer-v1), or lets it go; 0: the compositor can't.

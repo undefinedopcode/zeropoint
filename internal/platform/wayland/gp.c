@@ -82,6 +82,12 @@ struct gp_window {
 	int gx, gy, gw, gh, ix, iy, iw, ih;
 
 	int cursor_shape;
+	// The pointer as a picture (cursor_pic its id, 0: a shape).
+	unsigned cursor_pic;
+	struct wl_surface *cursor_surface;
+	struct wp_viewport *cursor_vp;
+	struct wl_buffer *cursor_buf;
+	int cursor_hx, cursor_hy;
 	struct gp_window *next;
 
 	// Popups: the xdg_popup and where the compositor put it, relative to
@@ -339,6 +345,15 @@ static gp_window *window_of(gp_display *d, struct wl_surface *s) {
 static void apply_cursor(gp_display *d) {
 	if (d->pointer && d->pointer_focus && d->lock_window == d->pointer_focus) {
 		wl_pointer_set_cursor(d->pointer, d->pointer_serial, NULL, 0, 0); // hidden
+		return;
+	}
+	gp_window *w = d->pointer_focus;
+	if (d->pointer && w && w->cursor_pic) {
+		wl_pointer_set_cursor(d->pointer, d->pointer_serial, w->cursor_surface, w->cursor_hx, w->cursor_hy);
+		return;
+	}
+	if (d->pointer && w && !w->cursor_shape) {
+		wl_pointer_set_cursor(d->pointer, d->pointer_serial, NULL, 0, 0);
 		return;
 	}
 	if (d->cursor_device && d->pointer_focus) {
@@ -918,22 +933,20 @@ int gp_start_drag(gp_window *w, const char *uris, int ulen, const char *text, in
 	return 1;
 }
 
-// gp_set_drag_icon shows pix (RGBA, premultiplied, top row first), w×h
-// physical pixels at scale, as the drag's picture, the pointer at hx, hy
-// in it.
-int gp_set_drag_icon(gp_display *d, const unsigned char *pix, int w, int h, int hx, int hy, double scale) {
-	if (!d->drag_icon || d->drag_icon_buf || w <= 0 || h <= 0) return 0;
+// shm_picture is a buffer of pix (RGBA, premultiplied, top row first), or
+// NULL.
+static struct wl_buffer *shm_picture(gp_display *d, const unsigned char *pix, int w, int h) {
 	int stride = w * 4, size = stride * h;
-	int fd = memfd_create("zeropoint-drag", MFD_CLOEXEC);
-	if (fd < 0) return 0;
+	int fd = memfd_create("zeropoint-picture", MFD_CLOEXEC);
+	if (fd < 0) return NULL;
 	if (ftruncate(fd, size) < 0) {
 		close(fd);
-		return 0;
+		return NULL;
 	}
 	unsigned char *m = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
 	if (m == MAP_FAILED) {
 		close(fd);
-		return 0;
+		return NULL;
 	}
 	for (int i = 0; i < w * h; i++) { // ARGB8888, as bytes B, G, R, A
 		m[i * 4 + 0] = pix[i * 4 + 2];
@@ -943,9 +956,18 @@ int gp_set_drag_icon(gp_display *d, const unsigned char *pix, int w, int h, int 
 	}
 	munmap(m, size);
 	struct wl_shm_pool *pool = wl_shm_create_pool(d->shm, fd, size);
-	d->drag_icon_buf = wl_shm_pool_create_buffer(pool, 0, w, h, stride, WL_SHM_FORMAT_ARGB8888);
+	struct wl_buffer *b = wl_shm_pool_create_buffer(pool, 0, w, h, stride, WL_SHM_FORMAT_ARGB8888);
 	wl_shm_pool_destroy(pool);
 	close(fd);
+	return b;
+}
+
+// gp_set_drag_icon shows pix (RGBA, premultiplied, top row first), w×h
+// physical pixels at scale, as the drag's picture, the pointer at hx, hy
+// in it.
+int gp_set_drag_icon(gp_display *d, const unsigned char *pix, int w, int h, int hx, int hy, double scale) {
+	if (!d->drag_icon || d->drag_icon_buf || w <= 0 || h <= 0) return 0;
+	if (!(d->drag_icon_buf = shm_picture(d, pix, w, h))) return 0;
 	if (scale < 1) scale = 1;
 	int lw = (int)(w / scale + 0.5), lh = (int)(h / scale + 0.5);
 	int lx = (int)(hx / scale + 0.5), ly = (int)(hy / scale + 0.5);
@@ -1746,6 +1768,9 @@ void gp_window_destroy(gp_window *w) {
 		}
 		eglDestroySurface(d->egl, w->egl_surface);
 	}
+	if (w->cursor_vp) wp_viewport_destroy(w->cursor_vp);
+	if (w->cursor_surface) wl_surface_destroy(w->cursor_surface);
+	if (w->cursor_buf) wl_buffer_destroy(w->cursor_buf);
 	if (w->egl_window) wl_egl_window_destroy(w->egl_window);
 	if (w->frame_cb) wl_callback_destroy(w->frame_cb);
 	if (w->fractional) wp_fractional_scale_v1_destroy(w->fractional);
@@ -1914,9 +1939,38 @@ void gp_window_set_cursor(gp_window *w, int shape) {
 		return;
 	}
 	w->cursor_shape = shape;
+	w->cursor_pic = 0;
 	if (w->d->pointer_focus == w) {
 		apply_cursor(w->d);
 	}
+}
+
+void gp_window_set_cursor_picture(gp_window *w, unsigned id, const unsigned char *pix, int pw, int ph, int lw, int lh,
+                                  int hx, int hy) {
+	gp_display *d = w->d;
+	if (w->cursor_pic == id) return;
+	struct wl_buffer *b = d->shm && pw > 0 && ph > 0 ? shm_picture(d, pix, pw, ph) : NULL;
+	if (!b) {
+		gp_window_set_cursor(w, WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
+		return;
+	}
+	if (!w->cursor_surface) {
+		w->cursor_surface = wl_compositor_create_surface(d->compositor);
+		if (d->viewporter) w->cursor_vp = wp_viewporter_get_viewport(d->viewporter, w->cursor_surface);
+	}
+	if (w->cursor_vp) wp_viewport_set_destination(w->cursor_vp, lw, lh);
+	wl_surface_attach(w->cursor_surface, b, 0, 0);
+	wl_surface_damage(w->cursor_surface, 0, 0, INT32_MAX, INT32_MAX);
+	if (d->pointer_focus == w) { // (its role first)
+		wl_pointer_set_cursor(d->pointer, d->pointer_serial, w->cursor_surface, hx, hy);
+	}
+	wl_surface_commit(w->cursor_surface);
+	if (w->cursor_buf) wl_buffer_destroy(w->cursor_buf);
+	w->cursor_buf = b;
+	w->cursor_pic = id;
+	w->cursor_shape = -1;
+	w->cursor_hx = hx, w->cursor_hy = hy;
+	if (d->pointer_focus == w) apply_cursor(d);
 }
 
 int gp_window_make_current(gp_window *w) {

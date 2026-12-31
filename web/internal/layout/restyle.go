@@ -503,7 +503,7 @@ func paintOnly(a, b *style.Style) bool {
 		if !shuts(s) {
 			s.Visibility = ""
 		}
-		s.Cursor, s.PointerEvents = "", ""
+		s.Cursor, s.CursorImages, s.CursorPics, s.PointerEvents = "", "", nil, ""
 		s.AccentColor, s.CaretColor = nil, nil
 		s.Background, s.BoxShadow, s.Outline, s.OutlineOffset = style.Background{}, nil, style.BorderSide{}, 0
 		s.TextDecoration = style.TextDecoration{}

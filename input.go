@@ -310,32 +310,33 @@ func (w *Window) updateCursor() {
 	if w.drag.kind == dragDivider || w.drag.kind == dragSelect || w.drag.kind == dragTerm || w.drag.kind == dragWeb {
 		return // keep the cursor the drag started with
 	}
-	set := w.native.SetCursor
+	var to interface{ SetCursor(platform.Cursor) } = w.native
 	if ps := w.ptrPopup; ps != nil {
-		set = ps.native.SetCursor
+		to = ps.native
 	} else if e := w.edgeAt(w.ptrX, w.ptrY); e != 0 {
-		set(edgeCursors[e])
+		to.SetCursor(edgeCursors[e])
 		return
 	}
+	set := func(c Cursor) { showCursor(to, c) }
 	if t := w.target(); t != nil && t.term != nil && t.term.link.url != "" {
-		set(platform.CursorPointer)
+		set(CursorPointer)
 		return
 	}
 	if w.richHover() {
-		set(platform.CursorPointer)
+		set(CursorPointer)
 		return
 	}
 	if t := w.target(); t != nil && t.web != nil {
-		set(cursors[t.web.state.Cursor])
+		set(t.web.state.Cursor)
 		return
 	}
 	for i := len(w.hoverPath) - 1; i >= 0; i-- {
 		if s := w.hoverPath[i].style; s.CursorOn {
-			set(cursors[s.Cursor])
+			set(s.Cursor)
 			return
 		}
 	}
-	set(platform.CursorDefault)
+	set(CursorDefault)
 }
 
 func (w *Window) rehover() {

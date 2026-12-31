@@ -82,6 +82,11 @@ func (b *builder) wants(s *style.Style) {
 			b.l.Wants(pictureURL(s, im))
 		}
 	}
+	for i := range s.CursorPics {
+		if u := s.CursorPics[i].Image.URL; u != "" {
+			b.l.Wants(u)
+		}
+	}
 	if s.Outside != nil && s.Outside.Image != nil && s.Outside.Image.URL != "" {
 		b.l.Wants(s.Outside.Image.URL)
 	}

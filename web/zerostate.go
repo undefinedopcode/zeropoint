@@ -8,7 +8,6 @@ import (
 
 	"golang.org/x/net/html/atom"
 
-	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
@@ -172,44 +171,8 @@ func (z *Zero) hoverAt(x, y float32, leave bool) {
 		}
 		z.pointerOut = false
 	}
-	c := z.barHot.cursor()
-	if n != nil && !z.barHot.on { // a scrollbar's the arrow
-		c = cursorOf(style.Of(n), b)
-		if part != nil && b != nil {
-			c = cursorOf(&style.Computed{Style: b.Style}, b)
-		}
-	}
-	z.mu.Lock()
-	z.cursor = c
-	z.mu.Unlock()
-}
-
-// cursorOf is the cursor CSS asks for over box b.
-func cursorOf(c *style.Computed, b *layout.Box) zp.Cursor {
-	if c == nil {
-		return zp.CursorDefault
-	}
-	switch c.Cursor {
-	case "pointer":
-		return zp.CursorPointer
-	case "text", "vertical-text":
-		return zp.CursorText
-	case "move", "grab", "grabbing", "all-scroll":
-		return zp.CursorMove
-	case "col-resize", "ew-resize", "e-resize", "w-resize":
-		return zp.CursorResizeCol
-	case "row-resize", "ns-resize", "n-resize", "s-resize":
-		return zp.CursorResizeRow
-	case "nwse-resize", "nw-resize", "se-resize":
-		return zp.CursorResizeNWSE
-	case "nesw-resize", "ne-resize", "sw-resize":
-		return zp.CursorResizeNESW
-	case "", "auto":
-		if b != nil && b.Kind == layout.Text {
-			return zp.CursorText
-		}
-	}
-	return zp.CursorDefault
+	z.curAt = curAt{on: !leave, n: n, b: b, x: x, y: y}
+	z.setCursor()
 }
 
 // restyled asks for a frame after a state change.

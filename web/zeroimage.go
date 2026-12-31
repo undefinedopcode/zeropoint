@@ -12,6 +12,7 @@ import (
 
 	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/ico"
 	"github.com/undefinedopcode/zeropoint/web/internal/jxl"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/pics"
@@ -69,6 +70,8 @@ type zeroImage struct {
 	waiters []func(w, h int, ok bool)
 	// used is the frame (z.frames0) it was last asked for in.
 	used uint64
+	// hot is a .cur's hot spot.
+	hot [2]int
 	// orient is how it was turned to be shown (EXIF's: 0 or 1, not).
 	orient int
 	// waiting: an SVG's drawn without an image of its that hadn't
@@ -403,6 +406,9 @@ func (z *Zero) fetchImage(s string, im *zeroImage, ref *url.URL, pol *pagePolicy
 			im.raw = data
 		}
 		im.orient = pics.Orientation(data)
+		if x, y, ok := ico.HotSpot(data); ok {
+			im.hot = [2]int{x, y}
+		}
 		im.w, im.h = b.Dx(), b.Dy()
 	})
 }

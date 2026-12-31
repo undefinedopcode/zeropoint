@@ -106,6 +106,9 @@ void cp_window_activate(cp_window *w);
 // the window, from the last press; it reports whether it started.
 int cp_window_start_drag(cp_window *w, int n, const char **paths, const char *text);
 void cp_window_set_cursor(cp_window *w, int cursor);
+// The pointer over w is a picture, as gp_window_set_cursor_picture's.
+void cp_window_set_cursor_picture(cp_window *w, unsigned id, const unsigned char *pix, int pw, int ph, int lw, int lh,
+                                  int hx, int hy);
 // Whether zeropoint draws the title bar (its content under a hidden,
 // transparent one; the system still drawing the border, shadow and
 // corners), or the system does. The content keeps its size. A window

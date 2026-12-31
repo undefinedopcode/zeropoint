@@ -817,13 +817,10 @@ func property(prop, v string, t *Theme) (func(*Style), error) {
 		}
 		return func(s *Style) { s.Shadows = sh }, nil
 	case "cursor":
-		c, ok := map[string]Cursor{
-			"default": CursorDefault, "auto": CursorDefault, "pointer": CursorPointer, "text": CursorText,
-			"move": CursorMove, "col-resize": CursorResizeCol, "ew-resize": CursorResizeCol,
-			"row-resize": CursorResizeRow, "ns-resize": CursorResizeRow,
-			"nwse-resize": CursorResizeNWSE, "se-resize": CursorResizeNWSE, "nw-resize": CursorResizeNWSE,
-			"nesw-resize": CursorResizeNESW, "sw-resize": CursorResizeNESW, "ne-resize": CursorResizeNESW,
-		}[lv]
+		c, ok := CSSCursor(lv)
+		if lv == "auto" {
+			ok = true
+		}
 		if ok {
 			return func(s *Style) { s.Cursor, s.CursorOn = c, true }, nil
 		}

@@ -5,7 +5,6 @@ import (
 	"image"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/avif"
-	_ "github.com/undefinedopcode/zeropoint/web/internal/ico" // .ico and .cur, as image.Decode formats
 	"github.com/undefinedopcode/zeropoint/web/internal/jxl"
 	"github.com/undefinedopcode/zeropoint/web/internal/pics"
 )

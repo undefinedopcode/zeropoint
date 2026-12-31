@@ -370,6 +370,7 @@ type Zero struct {
 	menuID    string    // its items' IDs' prefix
 	menuOnce  sync.Once
 	cursor    zp.Cursor
+	curAt     curAt  // what the pointer's over, for its shape (zcursor.go)
 	pending   string // a #fragment to scroll to once laid out
 	// target is what its address points at in it (textfragment.go).
 	target textTarget
@@ -1256,6 +1257,7 @@ func (z *Zero) Update(s *zp.WebState) {
 		z.threadUpdate(s)
 		return
 	}
+	z.recursor()
 	z.mu.Lock()
 	defer z.mu.Unlock()
 	if u := z.hist.Asked(); u != "" {

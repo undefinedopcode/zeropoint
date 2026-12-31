@@ -23,7 +23,7 @@ var errFormat = errors.New("ico: not a valid icon")
 
 type entry struct {
 	w, h         int
-	bits         int
+	bits, planes int
 	size, offset uint32
 }
 
@@ -39,7 +39,7 @@ func entries(b []byte) ([]entry, error) {
 	out := make([]entry, 0, n)
 	for i := range n {
 		d := b[6+16*i:]
-		e := entry{w: int(d[0]), h: int(d[1]), bits: int(binary.LittleEndian.Uint16(d[6:])),
+		e := entry{w: int(d[0]), h: int(d[1]), planes: int(binary.LittleEndian.Uint16(d[4:])), bits: int(binary.LittleEndian.Uint16(d[6:])),
 			size: binary.LittleEndian.Uint32(d[8:]), offset: binary.LittleEndian.Uint32(d[12:])}
 		if e.w == 0 {
 			e.w = 256
@@ -86,6 +86,17 @@ func DecodeBytes(b []byte) (image.Image, error) {
 	}
 	e := best(es)
 	return picture(b[e.offset : e.offset+e.size])
+}
+
+// HotSpot is where a cursor's (.cur) largest picture has the pointer's
+// place; false if it isn't one.
+func HotSpot(b []byte) (x, y int, ok bool) {
+	es, err := entries(b)
+	if err != nil || b[2] != 2 {
+		return 0, 0, false
+	}
+	e := best(es)
+	return e.planes, e.bits, true // (where an icon has those)
 }
 
 // DecodeConfig is the largest picture's size.

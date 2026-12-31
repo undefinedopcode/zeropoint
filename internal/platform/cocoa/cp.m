@@ -159,6 +159,7 @@ struct cp_window {
 	uint32_t serial;
 	int buf_w, buf_h;
 	NSCursor *cursor;
+	unsigned cursor_pic; // the picture it is (0: none)
 	// A popup: its parent (a window or popup), and where its geometry's
 	// top left goes, in global top-left coordinates.
 	cp_window *parent;
@@ -238,14 +239,49 @@ static void configure(cp_window *w) {
 	ev->u2 = w->own_titlebar;
 }
 
+// The cursor AppKit has under a name of its own (help, a diagonal arrow:
+// not in its headers), or other.
+static NSCursor *named_cursor(NSString *name, NSCursor *other) {
+	SEL s = NSSelectorFromString(name);
+	if (![NSCursor respondsToSelector:s]) return other;
+	id c = [NSCursor performSelector:s];
+	return [c isKindOfClass:[NSCursor class]] ? c : other;
+}
+
+static NSCursor *no_cursor(void) {
+	static NSCursor *none;
+	if (!none) {
+		NSImage *img = [[[NSImage alloc] initWithSize:NSMakeSize(1, 1)] autorelease];
+		none = [[NSCursor alloc] initWithImage:img hotSpot:NSZeroPoint];
+	}
+	return none;
+}
+
+// cursor_of is platform.go's Cursor c.
 static NSCursor *cursor_of(int c) {
+	NSCursor *arrow = [NSCursor arrowCursor];
 	switch (c) {
 	case 1: return [NSCursor pointingHandCursor];
 	case 2: return [NSCursor IBeamCursor];
-	case 3: return [NSCursor openHandCursor];
-	case 4: case 5: case 13: return [NSCursor resizeUpDownCursor];
-	case 6: case 7: case 12: return [NSCursor resizeLeftRightCursor];
-	default: return [NSCursor arrowCursor];
+	case 3: case 27: return named_cursor(@"_moveCursor", [NSCursor openHandCursor]);
+	case 25: return [NSCursor openHandCursor];
+	case 26: return [NSCursor closedHandCursor];
+	case 4: case 5: case 13: case 31: return [NSCursor resizeUpDownCursor];
+	case 6: case 7: case 12: case 30: return [NSCursor resizeLeftRightCursor];
+	case 9: case 10: case 32: return named_cursor(@"_windowResizeNorthWestSouthEastCursor", arrow);
+	case 8: case 11: case 33: return named_cursor(@"_windowResizeNorthEastSouthWestCursor", arrow);
+	case 14: return [NSCursor contextualMenuCursor];
+	case 15: return named_cursor(@"_helpCursor", arrow);
+	case 16: case 17: return named_cursor(@"busyButClickableCursor", arrow);
+	case 18: case 19: return [NSCursor crosshairCursor];
+	case 20: return [NSCursor IBeamCursorForVerticalLayout];
+	case 21: return [NSCursor dragLinkCursor];
+	case 22: return [NSCursor dragCopyCursor];
+	case 23: case 24: return [NSCursor operationNotAllowedCursor];
+	case 28: return named_cursor(@"zoomInCursor", named_cursor(@"_zoomInCursor", arrow));
+	case 29: return named_cursor(@"zoomOutCursor", named_cursor(@"_zoomOutCursor", arrow));
+	case 34: return no_cursor();
+	default: return arrow;
 	}
 }
 
@@ -1361,13 +1397,39 @@ void cp_window_activate(cp_window *w) {
 	[w->win makeKeyAndOrderFront:nil];
 }
 
-void cp_window_set_cursor(cp_window *w, int cursor) {
-	NSCursor *c = cursor_of(cursor);
+static void use_cursor(cp_window *w, NSCursor *c) {
 	if (c == w->cursor) return;
 	[w->cursor release];
 	w->cursor = [c retain];
 	NSPoint p = [w->view convertPoint:[w->win mouseLocationOutsideOfEventStream] fromView:nil];
 	if (NSPointInRect(p, [w->view bounds])) [c set];
+}
+
+void cp_window_set_cursor(cp_window *w, int cursor) {
+	w->cursor_pic = 0;
+	use_cursor(w, cursor_of(cursor));
+}
+
+void cp_window_set_cursor_picture(cp_window *w, unsigned id, const unsigned char *pix, int pw, int ph, int lw, int lh,
+                                  int hx, int hy) {
+	if (w->cursor_pic == id) return;
+	NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+	                                                                 pixelsWide:pw
+	                                                                 pixelsHigh:ph
+	                                                              bitsPerSample:8
+	                                                            samplesPerPixel:4
+	                                                                   hasAlpha:YES
+	                                                                   isPlanar:NO
+	                                                             colorSpaceName:NSDeviceRGBColorSpace
+	                                                                bytesPerRow:pw * 4
+	                                                               bitsPerPixel:32] autorelease];
+	if (!rep) return;
+	memcpy(rep.bitmapData, pix, (size_t)pw * ph * 4);
+	rep.size = NSMakeSize(lw, lh);
+	NSImage *img = [[[NSImage alloc] initWithSize:NSMakeSize(lw, lh)] autorelease];
+	[img addRepresentation:rep];
+	w->cursor_pic = id;
+	use_cursor(w, [[[NSCursor alloc] initWithImage:img hotSpot:NSMakePoint(hx, hy)] autorelease]);
 }
 
 // cp_window_prepare readies the shared context to draw w: a surface of

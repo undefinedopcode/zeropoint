@@ -683,6 +683,16 @@ var _ platform.PopupMenuer = (*Window)(nil)
 
 func (w *Window) SetCursor(c platform.Cursor) { C.cp_window_set_cursor(w.w, C.int(c)) }
 
+func (w *Window) SetCursorPicture(p platform.CursorPicture) {
+	if len(p.Pix) < p.W*p.H*4 || p.W <= 0 || p.H <= 0 {
+		return
+	}
+	C.cp_window_set_cursor_picture(w.w, C.uint(p.ID), (*C.uchar)(unsafe.Pointer(&p.Pix[0])), C.int(p.W), C.int(p.H),
+		C.int(p.ShownW), C.int(p.ShownH), C.int(p.HotX), C.int(p.HotY))
+}
+
+var _ platform.CursorPicturer = (*Window)(nil)
+
 // SetTextInput describes the focused text field to the input method.
 func (w *Window) SetTextInput(st platform.TextInputState) {
 	if !st.Enabled {

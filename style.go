@@ -142,7 +142,7 @@ const (
 )
 
 // Cursor is a pointer shape.
-type Cursor uint8
+type Cursor uint32
 
 const (
 	CursorDefault Cursor = iota
@@ -153,6 +153,33 @@ const (
 	CursorResizeRow
 	CursorResizeNWSE // a corner's: top left to bottom right
 	CursorResizeNESW // top right to bottom left
+	CursorContextMenu
+	CursorHelp
+	CursorProgress
+	CursorWait
+	CursorCell
+	CursorCrosshair
+	CursorVerticalText
+	CursorAlias
+	CursorCopy
+	CursorNoDrop
+	CursorNotAllowed
+	CursorGrab
+	CursorGrabbing
+	CursorAllScroll
+	CursorZoomIn
+	CursorZoomOut
+	CursorResizeEW
+	CursorResizeNS
+	CursorResizeN
+	CursorResizeS
+	CursorResizeE
+	CursorResizeW
+	CursorResizeNE
+	CursorResizeNW
+	CursorResizeSE
+	CursorResizeSW
+	CursorNone // hidden
 )
 
 // Style is an element's appearance and layout. Elements are styled with

@@ -386,6 +386,7 @@ func init() {
 			return false
 		}
 		var images strings.Builder
+		var pics []CursorPic
 		for _, p := range parts[:len(parts)-1] {
 			ws := words(css.TrimWS(p))
 			if len(ws) != 1 && len(ws) != 3 {
@@ -400,16 +401,19 @@ func init() {
 			} else {
 				images.WriteString("url(" + quote(im.URL) + ")")
 			}
-			for _, w := range ws[1:] { // (its hot spot)
+			pic := CursorPic{Image: *im, Said: len(ws) > 1}
+			for i, w := range ws[1:] { // (its hot spot)
 				n, ok := c.u.parseNumber(w)
 				if !ok {
 					return false
 				}
+				*[]*float32{&pic.X, &pic.Y}[i] = float32(n)
 				images.WriteString(" " + Num(n))
 			}
+			pics = append(pics, pic)
 			images.WriteString(", ")
 		}
-		c.s.Cursor, c.s.CursorImages = k, images.String()
+		c.s.Cursor, c.s.CursorImages, c.s.CursorPics = k, images.String(), pics
 		return true
 	}, nil)
 	reg("pointer-events", true, "auto", func(c *computer, v []css.Token) bool {

@@ -648,20 +648,41 @@ func (w *Window) KeepAwake(on bool) bool {
 }
 
 var cursorShapes = [...]C.int{
-	platform.CursorDefault:   C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT,
-	platform.CursorPointer:   C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER,
-	platform.CursorText:      C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_TEXT,
-	platform.CursorMove:      C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_MOVE,
-	platform.CursorResizeN:   C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_N_RESIZE,
-	platform.CursorResizeS:   C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_S_RESIZE,
-	platform.CursorResizeE:   C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_E_RESIZE,
-	platform.CursorResizeW:   C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_W_RESIZE,
-	platform.CursorResizeNE:  C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NE_RESIZE,
-	platform.CursorResizeNW:  C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NW_RESIZE,
-	platform.CursorResizeSE:  C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SE_RESIZE,
-	platform.CursorResizeSW:  C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SW_RESIZE,
-	platform.CursorResizeCol: C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_COL_RESIZE,
-	platform.CursorResizeRow: C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_ROW_RESIZE,
+	platform.CursorDefault:      C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT,
+	platform.CursorPointer:      C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER,
+	platform.CursorText:         C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_TEXT,
+	platform.CursorMove:         C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_MOVE,
+	platform.CursorResizeN:      C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_N_RESIZE,
+	platform.CursorResizeS:      C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_S_RESIZE,
+	platform.CursorResizeE:      C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_E_RESIZE,
+	platform.CursorResizeW:      C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_W_RESIZE,
+	platform.CursorResizeNE:     C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NE_RESIZE,
+	platform.CursorResizeNW:     C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NW_RESIZE,
+	platform.CursorResizeSE:     C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SE_RESIZE,
+	platform.CursorResizeSW:     C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SW_RESIZE,
+	platform.CursorResizeCol:    C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_COL_RESIZE,
+	platform.CursorResizeRow:    C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_ROW_RESIZE,
+	platform.CursorContextMenu:  C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_CONTEXT_MENU,
+	platform.CursorHelp:         C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_HELP,
+	platform.CursorProgress:     C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_PROGRESS,
+	platform.CursorWait:         C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_WAIT,
+	platform.CursorCell:         C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_CELL,
+	platform.CursorCrosshair:    C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_CROSSHAIR,
+	platform.CursorVerticalText: C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_VERTICAL_TEXT,
+	platform.CursorAlias:        C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_ALIAS,
+	platform.CursorCopy:         C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_COPY,
+	platform.CursorNoDrop:       C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NO_DROP,
+	platform.CursorNotAllowed:   C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NOT_ALLOWED,
+	platform.CursorGrab:         C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRAB,
+	platform.CursorGrabbing:     C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRABBING,
+	platform.CursorAllScroll:    C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_ALL_SCROLL,
+	platform.CursorZoomIn:       C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_ZOOM_IN,
+	platform.CursorZoomOut:      C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_ZOOM_OUT,
+	platform.CursorResizeEW:     C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_EW_RESIZE,
+	platform.CursorResizeNS:     C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NS_RESIZE,
+	platform.CursorResizeNWSE:   C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NWSE_RESIZE,
+	platform.CursorResizeNESW:   C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NESW_RESIZE,
+	platform.CursorNone:         0, // (gp_window_set_cursor's: hidden)
 }
 
 func (w *Window) SetTextInput(st platform.TextInputState) {
@@ -680,6 +701,16 @@ func (w *Window) SetCursor(c platform.Cursor) {
 		C.gp_window_set_cursor(w.w, cursorShapes[c])
 	}
 }
+
+func (w *Window) SetCursorPicture(p platform.CursorPicture) {
+	if len(p.Pix) < p.W*p.H*4 || p.W <= 0 || p.H <= 0 {
+		return
+	}
+	C.gp_window_set_cursor_picture(w.w, C.uint(p.ID), (*C.uchar)(unsafe.Pointer(&p.Pix[0])), C.int(p.W), C.int(p.H),
+		C.int(p.ShownW), C.int(p.ShownH), C.int(p.HotX), C.int(p.HotY))
+}
+
+var _ platform.CursorPicturer = (*Window)(nil)
 
 func (w *Window) Prepare(f platform.Frame) error {
 	if C.gp_window_make_current(w.w) == 0 {

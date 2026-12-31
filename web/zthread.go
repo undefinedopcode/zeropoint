@@ -402,6 +402,7 @@ func (z *Zero) parseDue() bool {
 // (recorded: one was, and woke it).
 func (z *Zero) tellWindow(recorded bool) {
 	th := z.th
+	z.recursor()
 	cursor := z.cursor
 	if fo := z.frameOver; fo != nil {
 		cursor = fo.cursor
@@ -662,6 +663,7 @@ func (z *Zero) threadFrame(ts *text.System) bool {
 	}
 	th.gave = time.Now()
 	// What the window's told.
+	z.recursor()
 	cursor := z.cursor
 	if fo := z.frameOver; fo != nil {
 		cursor = fo.cursor

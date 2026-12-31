@@ -103,7 +103,9 @@ type Inherited struct {
 	AccentColor *Color
 	// CursorImages is what comes before cursor's keyword, computed.
 	CursorImages string
-	CaretColor   *Color
+	// CursorPics are those pictures, the first that can be shown is.
+	CursorPics []CursorPic
+	CaretColor *Color
 	// FillColor is -webkit-text-fill-color, when set.
 	FillColor *Color
 	// TextStroke and TextStrokeColor (nil: currentcolor) are
@@ -464,6 +466,13 @@ type Image struct {
 	Ref      string    // the id of a url(#id): an element of the page (a <mask>), and URL isn't given
 	Density  float32   // its pixels to a CSS px, as an image-set() says (0: 1)
 	text     string    // as computed, for one that isn't just its URL
+}
+
+// CursorPic is one of cursor's pictures, and its hot spot, if it's Said.
+type CursorPic struct {
+	Image Image
+	X, Y  float32
+	Said  bool
 }
 
 // Background is the background properties.
