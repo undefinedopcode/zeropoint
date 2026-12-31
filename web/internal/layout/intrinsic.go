@@ -222,6 +222,7 @@ func (l *Layout) contribution(b *Box) (mn, mx float32) {
 	if set {
 		mn = max(s.Width.Resolve(0)+hz, full)
 		if !limited && (!isTable(b) || fixedLayout(b)) {
+			mn = max(mn, l.captionsNeed(b))
 			return mn + margins, mn + margins
 		}
 		mn, mx = mn-full, mn-full
@@ -266,6 +267,8 @@ func (l *Layout) contribution(b *Box) (mn, mx float32) {
 	if isTable(b) && !fixedLayout(b) { // (never narrower than its columns)
 		m, _ := l.preferred(b)
 		mn, mx = max(mn, m+full), max(mx, m+full)
+	} else if need := l.captionsNeed(b); need > 0 {
+		mn, mx = max(mn, need), max(mx, need)
 	}
 	mn, mx = max(mn, full), max(mx, full)
 	return mn + margins, mx + margins

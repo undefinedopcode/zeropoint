@@ -2476,6 +2476,7 @@ window.queueMicrotask 1
 window.reportError 1
 window.requestAnimationFrame 1
 window.requestIdleCallback 1
+window.requestResize 0
 window.moveBy 2
 window.moveTo 2
 window.releaseEvents 0

@@ -196,6 +196,16 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 	}
 	dim(html, "offsetWidth", func(n *dom.Node, _ [4]float32) float32 { w, _, _ := e.size(n); return w })
 	dim(html, "offsetHeight", func(n *dom.Node, _ [4]float32) float32 { _, h, _ := e.size(n); return h })
+	box := func(n *dom.Node) *layout.Box {
+		pg := e.layoutOf(n)
+		if pg == nil {
+			return nil
+		}
+		if b := pg.BoxOf(n); b != nil && b.Kind != layout.Inline {
+			return b
+		}
+		return nil
+	}
 	// offsetLeft and offsetTop are from the offsetParent's padding edge
 	// (the page's, when that's body or there's none).
 	offset := func(n *dom.Node, r [4]float32, i int) float32 {
@@ -225,6 +235,9 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 		border := float32(0)
 		if c := style.Of(p); c != nil && c.Display.Kind != style.DisplayInline { // (an inline's isn't left out)
 			border = c.Border[3-3*i].Width // left (i 0) or top (i 1)
+			if b := box(p); b != nil && c.BorderCollapse && (c.Display.Kind == style.DisplayTable || c.Display.Kind == style.DisplayInlineTable) {
+				border = layout.Borders(b)[3-3*i] // (half of the widest there)
+			}
 		}
 		return r[i] - pr[i] - border
 	}
@@ -232,22 +245,15 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 	dim(html, "offsetTop", func(n *dom.Node, r [4]float32) float32 { return offset(n, r, 1) })
 	// The client box is the padding box (scrollbars aside); the scroll
 	// size is at least that, and as much more as the content reaches.
-	box := func(n *dom.Node) *layout.Box {
-		pg := e.layoutOf(n)
-		if pg == nil {
-			return nil
-		}
-		if b := pg.BoxOf(n); b != nil && b.Kind != layout.Inline {
-			return b
-		}
-		return nil
-	}
 	client := func(n *dom.Node, r [4]float32, i int) float32 {
 		b := box(n)
 		if b == nil {
 			return 0 // an inline box, or none: 0, as in browsers
 		}
 		w, h := layout.Client(b)
+		if k := b.Style.Display.Kind; b.Replaced == nil && (k == style.DisplayTable || k == style.DisplayInlineTable) {
+			w, h, _, _ = layout.Sizes(b) // (a table's borders are its grid's, in it)
+		}
 		if i == inputAxis(b) {
 			// (an input clips its text to its content box along its line)
 			w, h = layout.ContentSize(b)
@@ -1573,7 +1579,7 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 	for _, a := range screenAttrs {
 		get := a.get
 		gv := vm.ToValue(func(js.Call) js.Value {
-			if s := z.screen(); !e.closed {
+			if s := z.screen(); !e.closed && !z.windowLeft() {
 				return e.value(get(s))
 			}
 			return e.value(get(screenGeom{})) // (its frame's gone)
@@ -1790,6 +1796,13 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 		o.SetSlot(mediaSym, &mediaRef{q: css.MediaText(q), n: e.mqlN, matches: func() bool { return ml.Matches(z.env(z.viewed.w, z.viewed.h, z.dark)) }, obj: o.Value()})
 		e.mqlN++
 		return o.Value()
+	})
+	g.SetOperation("requestResize", 0, func(js.Call) js.Value {
+		if !z.maySizeHost(e.d) {
+			panic(e.domErr("NotAllowedError", "Failed to execute 'requestResize' on 'Window': Requesting resize is allowed only from HTML documents with `responsive-embedded-sizing` meta tags."))
+		}
+		z.sizeHost()
+		return js.Undefined
 	})
 	g.Set("getSelection", vm.ToValue(func(js.Call) js.Value {
 		o := vm.NewObject()

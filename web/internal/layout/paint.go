@@ -111,7 +111,10 @@ func (r vrect) and(o vrect) vrect {
 
 // hitState is a hit test's point and what's topmost there so far.
 type hitState struct {
-	x, y float32
+	// neg is the last hit in negIn's layers under its content, if one was.
+	neg   *dom.Node
+	negIn *Box
+	x, y  float32
 	// vx, vy is the point in the view (x, y may be it in what's turned).
 	vx, vy float32
 	node   *dom.Node
@@ -945,8 +948,15 @@ func (pt *painter) stackingIn(b *Box) {
 		pt.own(b)
 		pt.heldLegend(b)
 	})
+	var was *dom.Node
+	if pt.hit != nil {
+		was = pt.hit.node
+	}
 	for _, c := range ls.neg {
 		pt.stacking(c)
+	}
+	if h := pt.hit; h != nil && h.node != was {
+		h.neg, h.negIn = h.node, b
 	}
 	pt.frame(b, func() {
 		pt.inside(b, func() { pt.flow(b) })
@@ -1369,10 +1379,50 @@ func (pt *painter) blockBackgrounds(b *Box) {
 		pt.heldLegend(c)
 		pt.inside(c, func() { pt.blockBackgrounds(c) })
 	})
+	if pt.hit != nil {
+		pt.recordLines(b)
+	}
 	if b.tg != nil && b.tg.hz != nil {
 		pt.collapsed(b, 0, len(b.tg.rows), 0, b.tg.ncols)
 	} else if k := dk(b); (b.coll != nil || k == style.DisplayTableRow || isRowGroup(k)) && layer(b) {
 		pt.collapsedOver(b)
+	}
+}
+
+// recordLines notes block b where it has lines, across all of its content
+// box: over the blocks in it (one that has them on it by a negative
+// margin), if not over what comes after it. What's on them is over it all.
+func (pt *painter) recordLines(b *Box) {
+	h := pt.hit
+	if h.every || h.all || h.texts || len(b.Lines) == 0 || pt.tail != nil || skips(b) || b.Style.Hidden() {
+		return
+	}
+	hy := h.y - pt.dy
+	i := slices.IndexFunc(b.Lines, func(ln *Line) bool { return !ln.Empty && hy >= round(ln.Y) && hy < round(ln.Y+ln.H) })
+	if i < 0 {
+		return
+	}
+	// (Its own are under what's under it, z-index below 0, but for one
+	// its ::first-line draws.)
+	if h.negIn == b && h.node == h.neg && !slices.ContainsFunc(b.Lines[i].Frags, func(f Frag) bool { return f.Kind == FragBox && f.Box.Pseudo == "first-line" }) {
+		return
+	}
+	of := b
+	for of != nil && hitFor(of) == nil {
+		of = of.Parent
+	}
+	if of == nil {
+		return
+	}
+	ln := b.Lines[i]
+	x, _, w, _ := b.ContentBox()
+	if hx := h.x - pt.dx; !(vrect{round(x), 0, round(x+w) - round(x), 1}).has(hx, 0) {
+		return
+	}
+	if (vrect{b.X, b.Y, b.W, b.H}).has(h.x-pt.dx, hy) {
+		pt.record(b.X, b.Y, b.W, b.H, hitFor(of), b) // (inside its corners)
+	} else {
+		pt.record(x, ln.Y, w, ln.H, hitFor(of), b)
 	}
 }
 
@@ -1826,7 +1876,9 @@ func (pt *painter) line(ln *Line, in *Box, faded bool) {
 						n = f.Box.Element()
 					}
 					y0, y1 := min(f.Y, ln.Y), max(f.Y+f.H, ln.Y+ln.H)
-					pt.record(f.X, f.Y, f.W, f.H, n, f.Box)
+					if !pt.hit.every { // (what's listed is elements' boxes: text sticking out of one isn't)
+						pt.record(f.X, f.Y, f.W, f.H, n, f.Box)
+					}
 					if pt.hit.texts && (pt.hit.all || len(pt.hclips) == 0 || pt.hclips[len(pt.hclips)-1].has(pt.hit.x, pt.hit.y)) {
 						pt.hit.frags = append(pt.hit.frags, hitFrag{f, f.X + pt.dx, y0 + pt.dy, y1 + pt.dy})
 					}

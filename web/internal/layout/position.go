@@ -530,7 +530,7 @@ func (l *Layout) absoluteIn(b *Box, cx, cy, cw, ch float32) {
 			}
 			w = ratioLimits(b, l.fitWidth(b, cw, room), ch)
 		}
-		w = l.clampW(b, w, cw, room)
+		w = max(l.clampW(b, w, cw, room), l.tableNeeds(b))
 	}
 	w = max(0, w)
 	if lok && rok {

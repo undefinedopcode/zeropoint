@@ -46,6 +46,9 @@ type zframe struct {
 	telling bool       // its iframe's being told of its load
 	loadDue bool       // its document loaded; the iframe's load waits for its window's
 	fresh   bool       // it's yet to be given a source
+	lock    [2]float32 // its size before it had one by what's in it
+	sizedBy *zeroDoc   // the document that's from
+	sizedAt string     // and its origin
 	again   bool       // about:blank is loaded anew
 	later   func()     // loads its source once it's near what shows (loading=lazy), if that waits
 }
@@ -99,7 +102,8 @@ func (z *Zero) syncFrames(ts *text.System) {
 			}
 			f = z.newFrame(n, depth)
 		}
-		w, h, zoom := float32(300), float32(150), float32(1)
+		// (One that isn't shown is as large as it was; no size, if it never was.)
+		w, h, zoom := f.w, f.h, f.zoomOr1()
 		if b := z.page.BoxOf(n); b != nil {
 			var x, y float32
 			x, y, w, h = b.ContentBox()
@@ -116,7 +120,8 @@ func (z *Zero) syncFrames(ts *text.System) {
 			zoom = b.Style.EffectiveZoom()
 			w, h = w/zoom, h/zoom
 		}
-		if w != f.w || h != f.h || zoom != f.zoomOr1() {
+		w, h = z.frameUnsized(f, w, h)
+		if w != f.w || h != f.h || zoom != f.zoomOr1() || f.zoom == 0 {
 			f.w, f.h, f.zoom = w, h, zoom
 			f.child.Resize(w, h, z.pixelRatio()*zoom)
 		}
@@ -124,6 +129,7 @@ func (z *Zero) syncFrames(ts *text.System) {
 		// (one with no size runs all the same: widgets start so)
 		f.child.layoutIn(ts, w, h)
 		z.frameState(f)
+		z.frameNatural(f)
 	}
 	z.framesChanged()
 	z.nearFrames()
@@ -338,6 +344,7 @@ func (e *scriptEnv) loadWhenFramesLoaded() {
 	e.fire(windowKey{}, newEvent("load", false, false))
 	e.z.mark("load event")
 	e.milestone("loadEventEnd")
+	e.z.sizeHost()
 	e.tellFrame()
 	e.fire(windowKey{}, transitionEvent("pageshow"))
 	e.shownFrame()
@@ -841,6 +848,9 @@ func (z *Zero) frameState(f *zframe) {
 				}
 			}
 			z.frameShape(f)
+			if x == nil || f.child.jsDue == f.child.cur { // (no scripts' load to wait for)
+				f.child.sizeDue.Store(true)
+			}
 		case zp.WebLinkHovered, zp.WebOpenRequested, zp.WebCopied:
 			up = append(up, ef)
 		}

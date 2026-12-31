@@ -16,7 +16,7 @@ import (
 
 // nSaid and nSaidInh are how many slots Style.Said and SaidInh have.
 const (
-	nSaid    = 95
+	nSaid    = 96
 	nSaidInh = 31
 )
 
@@ -236,6 +236,7 @@ func init() {
 		more          []string
 	}{
 		{"field-sizing", "fixed", false, []string{"content"}},
+		{"frame-sizing", "auto", false, []string{"content-width", "content-height", "content-inline-size", "content-block-size"}},
 		{"math-style", "normal", true, []string{"compact"}},
 		{"text-combine-upright", "none", true, []string{"all"}},
 		{"box-decoration-break", "slice", false, []string{"clone"}},

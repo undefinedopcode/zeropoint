@@ -298,6 +298,9 @@ type Replaced struct {
 	Ratio float32
 	// NoRatio: its default size says nothing of its shape (an iframe's).
 	NoRatio bool
+	// ByHeight: its height is its own all the same, and any ratio it's given
+	// makes its width of that (an iframe sized by what's in it).
+	ByHeight bool
 	// Said: its attributes say its natural size (an <svg>'s).
 	Said bool
 	// Shapeless: its picture has come, and has neither a size nor a shape.
@@ -1005,6 +1008,27 @@ func (r *Replaced) shaped(w, h, ratio float32) {
 	}
 }
 
+// FrameSizing is which of an <iframe>'s sizes are what's in it's, by its
+// frame-sizing: 0 for its width, 1 for its height, -1 for neither.
+func FrameSizing(s *style.Style) int {
+	way := 0
+	switch s.SaidValue("frame-sizing") {
+	case "content-width":
+		return 0
+	case "content-height":
+		return 1
+	case "content-inline-size":
+	case "content-block-size":
+		way = 1
+	default:
+		return -1
+	}
+	if turn(s.WritingMode) != 0 {
+		way = 1 - way
+	}
+	return way
+}
+
 // replaced is what a replaced element shows, or nil if n isn't one.
 func (b *builder) replaced(n *dom.Node, s *style.Style) *Replaced {
 	if n.Pseudo != nil {
@@ -1099,6 +1123,13 @@ func (b *builder) replaced(n *dom.Node, s *style.Style) *Replaced {
 		if b.doc != nil && n.Embeds() != dom.EmbedsNone {
 			if f, ok := b.doc.Shapes[n]; ok {
 				r.shaped(f[0], f[1], f[2])
+			}
+		}
+		if way := FrameSizing(s); way >= 0 && b.doc != nil {
+			if f, ok := b.doc.Naturals[n]; ok && way == 0 {
+				r.DefaultW = f[0]
+			} else if ok {
+				r.DefaultH, r.ByHeight = f[1], true
 			}
 		}
 		return r

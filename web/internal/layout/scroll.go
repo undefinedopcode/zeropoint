@@ -645,8 +645,22 @@ func (p *Page) atEdge(b *Box) bool {
 
 // overflow is where what's in the page is, but for what can't be scrolled
 // to: what's all above it, or before where it starts.
-func (p *Page) overflow() extents {
-	all := extents{0, 0, p.W, p.H}
+func (p *Page) overflow() extents { return p.overflowOf(extents{0, 0, p.W, p.H}) }
+
+// NaturalSize is how large what's in the page is, whatever its viewport.
+func (p *Page) NaturalSize() (w, h float32) {
+	if p.Root == nil {
+		return 0, 0
+	}
+	var from extents
+	if p.Rtl() || p.RightOrigin() {
+		from.l, from.r = p.W, p.W
+	}
+	a, r := p.overflowOf(from), p.Root
+	return round(max(a.r, r.X+r.W+r.M[1]) - min(a.l, r.X-r.M[3])), round(max(a.b, r.Y+r.H+r.M[2]) - a.t)
+}
+
+func (p *Page) overflowOf(all extents) extents {
 	back := p.Rtl() || p.RightOrigin()
 	add := func(a extents) {
 		if a.empty() || a.b <= 0 || !back && a.r <= 0 || back && a.l >= p.W {

@@ -115,3 +115,24 @@ func TestTablePercentColumnsWiden(t *testing.T) {
 		}
 	}
 }
+
+// A table's never narrower than its captions, whatever width it's given,
+// and it's placed as wide as that. Chrome's.
+func TestTableAsWideAsCaption(t *testing.T) {
+	const cap = `<caption id="c" style="width:40px;height:20px"></caption><tr><td id="d"></td></tr></table>`
+	const css = `<style>` + cell + `</style>`
+	for _, c := range []struct {
+		src  string
+		want []box
+	}{
+		{`<table id="t" style="width:20px">` + cap, []box{{"t", 0, 0, 40, 30}, {"c", 0, 0, 40, 20}, {"d", 0, 20, 40, 10}}},
+		{`<table id="t" style="width:20px;margin-left:auto">` + cap, []box{{"t", 460, 0, 40, 30}, {"c", 460, 0, 40, 20}}},
+		{`<table id="t" style="width:20px;table-layout:fixed;margin:0 auto">` + cap, []box{{"t", 230, 0, 40, 30}, {"d", 230, 20, 40, 10}}},
+		{`<table id="t" style="width:20px;float:right">` + cap, []box{{"t", 460, 0, 40, 30}}},
+		{`<div style="display:flex"><table id="t" style="width:20px">` + cap + `<div id="n" style="width:8px;height:5px"></div></div>`, []box{{"t", 0, 0, 40, 30}, {"n", 40, 0, 8, 5}}},
+		// (nor than its columns)
+		{`<table id="t" style="width:20px;margin-left:auto"><tr><td style="min-width:50px"></td></tr></table>`, []box{{"t", 450, 0, 50, 10}}},
+	} {
+		checkBoxes(t, css+c.src, 500, c.want)
+	}
+}

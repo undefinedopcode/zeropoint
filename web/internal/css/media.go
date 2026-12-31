@@ -513,7 +513,7 @@ func plainFeature(name string, value []Token, env Env) (bool, bool) {
 	case "pointer", "any-pointer":
 		return kw == "fine", kw != ""
 	case "orientation":
-		land := env.Width >= env.Height
+		land := env.Width > env.Height
 		return (kw == "landscape") == land && (kw == "landscape" || kw == "portrait"), kw != ""
 	case "scripting":
 		return kw == "enabled" && env.Scripting || kw == "none" && !env.Scripting, kw != ""

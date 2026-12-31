@@ -455,7 +455,9 @@ func (l *Layout) itemStyle(c *Box, cw, ew, ch float32, flex bool) zl.Style {
 		if isTable(c) {
 			// A table's never narrower than its columns, and its height is
 			// without its captions.
-			if st.MinSize[0].Kind != zl.DimAuto {
+			if need := l.captionsNeed(c); st.MinSize[0].Kind == zl.DimAuto && need > 0 {
+				st.MinSize[0] = zl.Length(need)
+			} else if st.MinSize[0].Kind != zl.DimAuto {
 				mn, _ := l.preferred(c)
 				edges(c, max(ew, 0))
 				st.MinSize[0] = zl.Length(max(ws[1].Resolve(max(cw, 0))+ah, mn+hz))

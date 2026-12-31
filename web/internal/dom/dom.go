@@ -283,6 +283,9 @@ type Document struct {
 	// Shapes are the natural sizes of the <object>s and <embed>s showing an
 	// SVG file: its width and height, and its ratio (0: none).
 	Shapes map[*Node][3]float32
+	// Naturals are the sizes of what's in the <iframe>s whose documents let
+	// them be sized by it (frame-sizing).
+	Naturals map[*Node][2]float32
 	// Fallback are the <object>s and <embed>s whose resource couldn't be
 	// had, and what it was (EmbedKey).
 	Fallback map[*Node]string
@@ -761,7 +764,7 @@ func (n *Node) Walk(f func(*Node) bool) {
 
 // Body is the <body> element, or nil.
 func (d *Document) Body() *Node {
-	if h := d.DocumentElement(); h != nil {
+	if h := d.DocumentElement(); h != nil && h.Is(atom.Html) {
 		for c := h.FirstChild; c != nil; c = c.Next {
 			if c.Is(atom.Body) {
 				return c
@@ -773,7 +776,7 @@ func (d *Document) Body() *Node {
 
 // Head is the <head> element, or nil.
 func (d *Document) Head() *Node {
-	if h := d.DocumentElement(); h != nil {
+	if h := d.DocumentElement(); h != nil && h.Is(atom.Html) {
 		for c := h.FirstChild; c != nil; c = c.Next {
 			if c.Is(atom.Head) {
 				return c

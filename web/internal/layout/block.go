@@ -580,7 +580,7 @@ func (l *Layout) widthOf(b *Box, cbW, cbH float32) float32 {
 		w = ratioLimits(b, w, cbH)
 	}
 	if b.Replaced == nil {
-		w = l.clampW(b, w, cbW, avail)
+		w = max(l.clampW(b, w, cbW, avail), l.tableNeeds(b))
 	}
 	shareMargins(b, just, cbW, w+hz)
 	return w
@@ -1638,6 +1638,8 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 		if ratioW > 0 {
 			w = wide(h)
 		}
+	case r.ByHeight && ratioW > 0 && !ch:
+		w, h = wide(nh), nh
 	case r.Ratio > 0 && !cw, noRatio && ratio > 0 && !cw && r.Control == "":
 		// No natural size: as wide as there's room for (and of itself, 0).
 		if w = 0; cbW >= 0 {

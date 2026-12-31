@@ -173,6 +173,32 @@ func spacing(b *Box) (h, v float32) {
 	return b.Style.BorderSpacing[0], b.Style.BorderSpacing[1]
 }
 
+// captionsNeed is how wide table b's border box must be at least for its
+// captions: whatever width it's given, it's no narrower. 0 if b has none.
+func (l *Layout) captionsNeed(b *Box) (w float32) {
+	if !isTable(b) {
+		return 0
+	}
+	for _, c := range tableGrid(b).caps {
+		mn, _ := l.contribution(c)
+		w = max(w, mn)
+	}
+	return w
+}
+
+// tableNeeds is the least content width table b has, whatever it's given:
+// its columns' and its captions'. 0 for what isn't a table.
+func (l *Layout) tableNeeds(b *Box) float32 {
+	switch {
+	case !isTable(b):
+		return 0
+	case fixedLayout(b):
+		return max(0, l.captionsNeed(b)-(b.B[1]+b.B[3]+b.P[1]+b.P[3]))
+	}
+	mn, _ := l.preferred(b)
+	return mn
+}
+
 // tablePreferred is a table's min- and max-content widths (its grid's,
 // or its captions' min if wider).
 func (l *Layout) tablePreferred(b *Box) (mn, mx float32) {
@@ -221,10 +247,7 @@ func (l *Layout) tablePreferred(b *Box) (mn, mx float32) {
 	}
 	around := gaps(cols, hs)
 	mn, mx = mn+around, mx+around
-	for _, c := range tg.caps {
-		cmn, _ := l.contribution(c)
-		mn = max(mn, cmn-(b.B[1]+b.B[3]+b.P[1]+b.P[3]))
-	}
+	mn = max(mn, l.captionsNeed(b)-(b.B[1]+b.B[3]+b.P[1]+b.P[3]))
 	return mn, max(mn, mx)
 }
 
@@ -391,7 +414,8 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 	hz := b.B[1] + b.B[3] + b.P[1] + b.P[3]
 	vt := b.B[0] + b.B[2] + b.P[0] + b.P[2]
 
-	// The grid is at least as wide as its columns need.
+	// The grid is at least as wide as its columns and its captions need.
+	w = max(w, l.captionsNeed(b)-hz)
 	var cw []float32
 	shut := make([]bool, tg.ncols) // the columns that are no width, nor spacing
 	if fixedLayout(b) {

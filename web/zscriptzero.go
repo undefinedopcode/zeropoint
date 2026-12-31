@@ -42,6 +42,7 @@ type zscript struct {
 	// script to reach into it (reached), and since when: most frames go
 	// on to a page of their own with nobody having looked.
 	jsDue   *zeroDoc
+	sizeDue atomic.Bool // its document's to be measured, for its iframe (zframesize.go)
 	jsDueAt time.Time
 	// muteLoad: its iframe is being told the first blank has loaded; a
 	// document opened and written then has no load told of.

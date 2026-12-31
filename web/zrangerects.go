@@ -259,7 +259,10 @@ func (e *scriptEnv) rangeRects(r *dom.Range) [][4]float32 {
 			}
 		case dom.ElementNode:
 			if (whole == nil || !in(n)) && !holds(n) {
-				whole = n
+				// (one with no box of its own leaves it to those in it)
+				if c := style.Of(n); c == nil || c.Display.Kind != style.DisplayContents {
+					whole = n
+				}
 				out = append(out, e.clientRects(n)...)
 			}
 		}

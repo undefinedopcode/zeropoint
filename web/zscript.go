@@ -319,6 +319,7 @@ type scriptEnv struct {
 	rtc           rtcState              // WebRTC's connections (webrtc.go)
 	rtcHookFn     js.Value              // hears about them
 	deviceEvents  map[string]*js.Object // DeviceMotionEvent and DeviceOrientationEvent, in secure pages
+	sizingSeen    bool                  // the <meta>s its document came with have been looked at (maySizeHost)
 	metasWait     bool                  // a script's putting nodes in: the <meta>s wait for their turn (metaTurn)
 	comingIn      []*dom.Node           // what's been put in after what's being seen to (inserted)
 	unframed      map[*dom.Node]bool    // iframes whose windows aren't made yet (unmade)

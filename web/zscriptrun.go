@@ -77,6 +77,10 @@ func (e *scriptEnv) asyncScript(s *scriptSource) {
 // for it.
 func (e *scriptEnv) runScripts() {
 	start := time.Now()
+	if !e.sizingSeen { // (before a script takes the <meta> out)
+		e.sizingSeen = true
+		e.z.maySizeHost(e.d)
+	}
 	met := false // the parser's just come to the next script
 	for {
 		if e.abandoned {
@@ -153,6 +157,7 @@ func (e *scriptEnv) runScripts() {
 	e.milestone("domContentLoadedEventStart")
 	e.fire(e.d.dom.Root, newEvent("DOMContentLoaded", true, false))
 	e.milestone("domContentLoadedEventEnd")
+	e.z.sizeHost()
 	e.post(e.loadWhenFramesLoaded)
 }
 

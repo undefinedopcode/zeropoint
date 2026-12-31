@@ -63,6 +63,9 @@ func (z *Zero) leaveAll() {
 
 // dropFrame takes f out of z's frames.
 func (z *Zero) dropFrame(f *zframe) {
+	if d := f.el.Doc(); d != nil {
+		delete(d.Naturals, f.el)
+	}
 	if z.frameOver == f {
 		z.frameOver = nil
 	}

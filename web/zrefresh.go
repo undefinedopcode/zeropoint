@@ -182,6 +182,7 @@ func (e *scriptEnv) sheetSet(x *dom.Node) {
 // langSaid takes in a <meta http-equiv=content-language>'s, met, put in or
 // changed.
 func (e *scriptEnv) langSaid(n *dom.Node) {
+	e.sizingSaid(n)
 	if n.Doc() == e.d.dom && n.LangSaid() {
 		e.z.restyled()
 	}

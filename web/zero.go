@@ -543,6 +543,8 @@ func NewZero(o ZeroOptions) *Zero {
 var _ Engine = (*Zero)(nil)
 
 type zeroDoc struct {
+	sizesHost   bool                       // its iframe may be sized by it (zframesize.go)
+	notSizing   map[*dom.Node]bool         // the <meta>s that came too late to say so
 	refresh     *docRefresh                // where it asked to go, once it's loaded (zrefresh.go)
 	modified    string                     // its Last-Modified header
 	refreshHead string                     // its Refresh header

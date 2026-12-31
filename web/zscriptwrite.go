@@ -277,6 +277,7 @@ func (e *scriptEnv) writeOn(wr *docWriting) {
 		e.milestone("domContentLoadedEventStart") // (if it had none)
 		e.fire(d.Root, newEvent("DOMContentLoaded", true, false))
 		e.milestone("domContentLoadedEventEnd")
+		e.z.sizeHost()
 		e.loadWhenFramesLoaded()
 	}
 	if e.loadsNow {
