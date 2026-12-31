@@ -203,14 +203,18 @@ func (e *scriptEnv) imgIsHere(n *dom.Node, s dom.ShownImage) {
 // another's on its way, none, once that's asked for.
 func (e *scriptEnv) imgNow(n *dom.Node) (string, float64) {
 	if _, loading := e.imgLoads[n]; loading && !n.IsSVG("image") && !e.imgHere[n] {
-		if _, begun := e.imgAt[n]; begun || n.Shown == nil {
+		at, begun := e.imgAt[n]
+		if begun && strings.HasPrefix(at.URL, "data:") {
+			return at.URL, at.Density // (as good as here)
+		}
+		if begun || n.Shown == nil {
 			return "", 1
 		}
 	}
-	if n.Shown != nil {
+	if n.Shown != nil && (n.Connected() || !n.HasAttr("srcset") && (n.Parent == nil || !n.Parent.Is(atom.Picture))) {
 		return n.Shown.URL, n.Shown.Density
 	}
-	return e.imgSource(n)
+	return e.imgSource(n) // (choiceImages doesn't look after those in no page)
 }
 
 // reselect shows n's other source, u, once it's come.
@@ -230,11 +234,10 @@ func (e *scriptEnv) reselect(n *dom.Node, u string) {
 			}
 			delete(e.imgLoads, n)
 			delete(e.imgAt, n)
-			e.showImage(n, got)
-			if ok {
+			if ok { // (else it stays as it is, and nothing's said)
+				e.showImage(n, got)
+				e.decodeEnds(n, true)
 				e.fireOn(n, "load", false)
-			} else {
-				e.fireOn(n, "error", false)
 			}
 		})
 	})

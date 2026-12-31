@@ -96,7 +96,8 @@ func ImageTypeShown(t string) bool {
 	t, _, _ = strings.Cut(strings.ToLower(strings.TrimSpace(t)), ";")
 	switch strings.TrimSpace(t) {
 	case "image/jpeg", "image/jpg", "image/pjpeg", "image/png", "image/apng", "image/gif",
-		"image/webp", "image/avif", "image/jxl", "image/heic", "image/heif", "image/bmp", "image/svg+xml":
+		"image/webp", "image/avif", "image/jxl", "image/heic", "image/heif", "image/bmp", "image/svg+xml",
+		"image/x-icon", "image/vnd.microsoft.icon":
 		return true
 	}
 	return false
