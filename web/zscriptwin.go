@@ -209,6 +209,11 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 				}
 			}
 		}
+		if pg := e.layoutOf(n); pg != nil {
+			if x, y, ok := pg.FirstOf(n); ok {
+				r[0], r[1] = x, y // (its first line's)
+			}
+		}
 		p := offsetParent(n)
 		if p == nil || p.Is(atom.Body) {
 			return r[i]

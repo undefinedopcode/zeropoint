@@ -1,7 +1,9 @@
 package web
 
 import (
+	"context"
 	zp "github.com/undefinedopcode/zeropoint"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -150,5 +152,73 @@ a::after { content: ""; position: absolute; inset: 0 } a:hover { color: red } #f
 	z.Pointer(zp.WebPointer{Action: zp.WebRelease, Button: zp.ButtonLeft, X: 150, Y: 80})
 	if got := eval(t, z, `location.hash`); got != "#there" {
 		t.Errorf("a click there led to %q", got)
+	}
+}
+
+// Blocks in an inline element make a line of it as wide as what they're
+// in: that's its rect, and the pointer finds it there; empty pieces of it
+// aren't in the box round it.
+func TestInlineRoundBlocks(t *testing.T) {
+	z := scripted(t, onePage(`<!DOCTYPE html><style>body { margin: 0 } #s { width: 300px; padding: 5px 7px } p { height: 30px; width: 80px; margin: 10px 0 }</style>
+<div id=s></div>`), "https://e.com/")
+	rects := `[...a.getClientRects()].map(r => [r.x, r.y, r.width, r.height].join()).join(" ") + "|" + (r => [r.x, r.y, r.width, r.height].join())(a.getBoundingClientRect()) + "|" + [a.offsetLeft, a.offsetTop, a.offsetWidth, a.offsetHeight]`
+	for _, c := range [][2]string{
+		{`<a id=a><p></p></a>`, "7,5,0,0 7,15,300,30 7,55,0,0|7,15,300,30|7,5,300,30"},
+		{`<a id=a><p></p><p></p></a>`, "7,5,0,0 7,15,300,70 7,95,0,0|7,15,300,70|7,5,300,70"},
+		{`<a id=a style="position: relative; left: 20px"><p style="position: relative; left: 5px"></p></a>`, "27,5,0,0 27,15,300,30 27,55,0,0|27,15,300,30|27,5,300,30"},
+		{`<a id=a><p style="margin: 0"></p><i style="float: right"></i><p style="margin: 0"></p></a>`, "7,5,0,0 7,5,300,30 7,35,0,0 7,35,300,30 7,65,0,0|7,5,300,60|7,5,300,60"},
+		{`<div style="columns: 2; column-gap: 20px; height: 20px"><a id=a><p style="margin: 0"></p></a></div>`, "7,5,0,0 7,5,140,15 167,5,140,15 167,20,0,0|7,5,300,15|7,5,300,15"},
+	} {
+		if got := eval(t, z, `s.innerHTML = `+strconv.Quote(c[0])+`; `+rects); got != c[1] {
+			t.Errorf("%s\n got %s\nwant %s", c[0], got, c[1])
+		}
+	}
+	if got := eval(t, z, `s.innerHTML = "<a id=a><p></p></a>"; [[200, 30], [20, 30], [200, 10], [310, 30]].map(p => document.elementsFromPoint(p[0], p[1]).map(e => e.id || e.localName).join(" ")).join("|")`); got != "a s body html|p a s body html|s body html|s body html" {
+		t.Errorf("hit: %s", got)
+	}
+}
+
+// The load event waits for the pictures of styles, also of what's come
+// since the page was laid out.
+func TestLoadWaitsForStylePictures(t *testing.T) {
+	s := onePage(`<!DOCTYPE html><style>.m { list-style-image: url(m.png) }</style><script>document.body.offsetHeight</script><ul><li id=a>x<li id=b class=m>y</ul>
+<script>var log = []; onload = () => { log.push(a.offsetHeight < 60 && b.offsetHeight >= 60) }</script>`)
+	s.pages["https://e.com/m.png"] = pngOfSize(60, 60)
+	slow := func(o *ZeroOptions) {
+		f := o.Fetcher
+		o.Fetcher = FetcherFunc(func(ctx context.Context, r *Request) (*Response, error) {
+			if r.URL.Path == "/m.png" {
+				time.Sleep(150 * time.Millisecond)
+			}
+			return f.Fetch(ctx, r)
+		})
+	}
+	z := scripted(t, s, "https://e.com/", slow)
+	waitJS(t, z, `log.length == 1`)
+	if got := eval(t, z, `log.join()`); got != "true" {
+		t.Errorf("at load, the marker's picture there: %s", got)
+	}
+}
+
+// What's cut to rounded corners isn't there outside them.
+func TestRoundedClipHits(t *testing.T) {
+	z := scripted(t, onePage(`<!DOCTYPE html><style>body { margin: 0 } #p { width: 100px; height: 100px; overflow: hidden; border-radius: 50% }
+#c { height: 100px }</style><div id=w><div id=p><div id=c></div></div></div>`), "https://e.com/")
+	at := `[[27, 95], [32, 90], [2, 2], [50, 0]].map(p => document.elementFromPoint(p[0], p[1]).id).join()`
+	for _, css := range []string{"", "will-change: transform", "height: 1000px; transform: translate(0, -500px)", "position: relative; top: -10px; height: 120px; overflow: scroll"} {
+		if got := eval(t, z, `c.style = `+strconv.Quote(css)+`; `+at); got != "w,c,w,c" {
+			t.Errorf("%s: %s", css, got)
+		}
+	}
+	// (round corners outside a transform are where they are, not where it takes them)
+	if got := eval(t, z, `p.style.borderRadius = "20px"; c.style = "width: 100px; height: 100px; transform: scale(3); transform-origin: 0 0"; `+at); got != "c,c,w,c" {
+		t.Errorf("scaled: %s", got)
+	}
+	// (nor is what's scaled down cut where it would be if it weren't)
+	if got := eval(t, z, `p.style.borderRadius = "0"; c.style = "width: 400px; height: 400px; transform: scale(0.25); transform-origin: 0 0"; `+at); got != "c,c,c,c" {
+		t.Errorf("scaled down: %s", got)
+	}
+	if got := eval(t, z, `c.style = "width: 400px; height: 100px; transform: scale(0.5); transform-origin: 0 0"; [[90, 40], [120, 40], [40, 60]].map(p => document.elementFromPoint(p[0], p[1]).id).join()`); got != "c,w,p" {
+		t.Errorf("wide: %s", got)
 	}
 }

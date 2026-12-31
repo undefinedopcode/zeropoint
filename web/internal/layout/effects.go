@@ -629,15 +629,20 @@ func (pt *painter) hitTurned(b *Box) func() {
 		return func() {}
 	}
 	var fdx, fdy float32
-	pt.frame(b, func() { fdx, fdy = pt.dx, pt.dy })
+	in := false // (in one of the columns b's in, if it's in any)
+	pt.frame(b, func() {
+		fdx, fdy = pt.dx, pt.dy
+		n := len(pt.hclips)
+		in = in || (n == 0 || pt.hclips[n-1].has(pt.hit.x, pt.hit.y)) && pt.inShaped()
+	})
 	t := homog{1, 0, float64(fdx), 0, 1, float64(fdy), 0, 0, 1}
 	ti := homog{1, 0, -float64(fdx), 0, 1, -float64(fdy), 0, 0, 1}
 	h := t.mul(m).mul(ti)
 	x, y, ok := h.inv().apply(float64(pt.hit.x), float64(pt.hit.y))
-	ox, oy, clips := pt.hit.x, pt.hit.y, pt.hclips
-	if !ok || h.det() == 0 || math.IsNaN(x) || math.IsNaN(y) || len(clips) > 0 && !clips[len(clips)-1].has(ox, oy) {
+	ox, oy, clips, shaped, apart := pt.hit.x, pt.hit.y, pt.hclips, pt.cclips, pt.apart
+	if !ok || h.det() == 0 || math.IsNaN(x) || math.IsNaN(y) || !in {
 		x, y = math.Inf(1), math.Inf(1) // (nothing in it is hit)
 	}
-	pt.hit.x, pt.hit.y, pt.hclips = float32(x), float32(y), nil
-	return func() { pt.hit.x, pt.hit.y, pt.hclips = ox, oy, clips }
+	pt.hit.x, pt.hit.y, pt.hclips, pt.cclips, pt.apart = float32(x), float32(y), nil, nil, b
+	return func() { pt.hit.x, pt.hit.y, pt.hclips, pt.cclips, pt.apart = ox, oy, clips, shaped, apart }
 }

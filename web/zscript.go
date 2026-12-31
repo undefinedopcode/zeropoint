@@ -73,6 +73,7 @@ type scriptEnv struct {
 	// loadAsked is when the window's load was first due; loadWait says it
 	// waits for frames (loadWhenFramesLoaded).
 	loadAsked    time.Time
+	loadLaid     bool // it's been laid out, up to date, for that
 	moving       bool // moveBefore's at work
 	sheetsComing int  // sheets on their way, which hold it back
 	// sheetsBlocking are those of them the parser's scripts wait for, till

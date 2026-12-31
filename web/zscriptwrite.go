@@ -268,7 +268,7 @@ func (e *scriptEnv) writeOn(wr *docWriting) {
 		return // (its load's still to come)
 	}
 	// What was written loads, as a page of its own does.
-	e.ready, e.loadAsked = "interactive", time.Time{}
+	e.ready, e.loadAsked, e.loadLaid = "interactive", time.Time{}, false
 	e.fireOn(d.Root, "readystatechange", false)
 	load := func() {
 		if e.writeBufs[d] != nil {

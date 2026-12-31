@@ -215,6 +215,7 @@ func (pg *Page) styledAll() map[*dom.Node][]*Box {
 type part struct {
 	b          *Box
 	inside     bool
+	run        bool // a splitRun's, in b: it goes on from column to column
 	x, y, w, h float32
 	f          *Frag
 	on         *Box // the inline box it's of, or in
@@ -299,9 +300,6 @@ func (w *walker) walk(b *Box) {
 	if !other {
 		itself(b, w.put)
 	}
-	for _, n := range b.inInline { // (the inline elements it splits)
-		w.put(n, part{b: b, x: b.X - b.M[3], y: b.Y, w: b.W + b.M[1] + b.M[3], h: b.H})
-	}
 	if other {
 		return
 	}
@@ -325,10 +323,91 @@ func (w *walker) walk(b *Box) {
 	w.kids(b)
 }
 
+// splitRun is a run of blocks in an inline element, with nothing between
+// them: one line of it, as wide as what they're all in.
+type splitRun struct {
+	n          *dom.Node
+	on         *Box // its box, a piece of it
+	from       int  // the first of them, of the box's children
+	x, y, w, h float32
+}
+
+// between says whether b's child i is only what's left, nothing, between
+// two blocks an inline element holds.
+func between(b *Box, i int) bool {
+	return i > 0 && i+1 < len(b.Children) && len(b.Children[i-1].inInline) > 0 && len(b.Children[i+1].inInline) > 0 &&
+		collapsible(b.Children[i].Children) && !holdsBox(b.Children[i])
+}
+
+// holdsBox says whether there's a box out of the flow in b's lines.
+func holdsBox(b *Box) bool {
+	return slices.ContainsFunc(b.Children, func(c *Box) bool { return c.Kind == Block || holdsBox(c) })
+}
+
+// splitRuns are the runs in b, in order, an outer element's before those
+// in it.
+func splitRuns(b *Box) (out []splitRun) {
+	for i, c := range b.Children {
+		if len(c.inInline) == 0 {
+			continue
+		}
+		x, _, w, h := b.ContentBox()
+		if b.vwrap {
+			w = h // (as it lies on its side)
+		} else if b.cols != nil {
+			w = b.cols.w
+		}
+		for _, in := range c.inPieces {
+			dx, _ := relOffset(in, w, -1)
+			x += dx
+		}
+		_, dy := relOffset(c, w, inlineH(b))
+		y0, y1 := c.Y-dy, c.Y-dy+c.H
+		for k := len(c.inInline) - 1; k >= 0; k-- {
+			n, had := c.inInline[k], false
+			for j := len(out) - 1; j >= 0 && !had; j-- {
+				if r := &out[j]; r.n == n {
+					if p := b.Children[i-1]; slices.Contains(p.inInline, n) || i > 1 && between(b, i-1) && slices.Contains(b.Children[i-2].inInline, n) {
+						r.h, had = max(r.h, y1-r.y), true
+					}
+					break
+				}
+			}
+			if !had {
+				var on *Box
+				for _, in := range c.inPieces {
+					if in.Node == n {
+						on = in
+					}
+				}
+				out = append(out, splitRun{n, on, i, x, y0, w, y1 - y0})
+			}
+		}
+	}
+	return out
+}
+
 func (w *walker) kids(b *Box) {
-	for _, c := range b.Children {
+	runs := splitRuns(b)
+	for i, c := range b.Children {
+		for len(runs) > 0 && runs[0].from == i {
+			r := &runs[0]
+			w.put(r.n, part{b: b, inside: true, run: true, x: r.x, y: r.y, w: r.w, h: r.h, on: r.on})
+			runs = runs[1:]
+		}
 		switch c.Kind {
 		case Block:
+			if c.Anonymous && c.H == 0 && between(b, i) {
+				put, over, on := w.put, b.Children[i-1].inInline, b.Children[i+1].inInline
+				w.put = func(n *dom.Node, p part) {
+					if !slices.Contains(over, n) || !slices.Contains(on, n) {
+						put(n, p)
+					}
+				}
+				w.walk(c)
+				w.put = put
+				continue
+			}
 			w.walk(c)
 		case Inline:
 			if w.from != nil {
@@ -356,6 +435,23 @@ func (pg *Page) Rects() map[*dom.Node][4]float32 {
 // RectOf is element n's border box in the document, as in Rects.
 func (pg *Page) RectOf(n *dom.Node) (r [4]float32, ok bool) {
 	return pg.document().round(pg.piecesOf(n))
+}
+
+// FirstOf is where an inline element's first piece is in the document, as
+// RectOf is all of them (ok false: n's box is no inline one).
+func (pg *Page) FirstOf(n *dom.Node) (x, y float32, ok bool) {
+	if b := pg.BoxOf(n); b == nil || b.Kind != Inline {
+		return 0, 0, false
+	}
+	v := pg.document()
+	ps := parted(pg.piecesOf(n))
+	for i := range ps {
+		if ps[i].f == nil {
+			r := v.at(&ps[i])
+			return r[0], r[1], true
+		}
+	}
+	return 0, 0, false
 }
 
 // PlaceOf is where n's box (its first part) is laid out, before any
@@ -510,8 +606,10 @@ func (v *View) round(ps []part) (r [4]float32, ok bool) {
 			continue
 		}
 		o := v.at(&ps[i])
-		if !ok {
+		if !ok || r[2] <= 0 || r[3] <= 0 { // (what's empty isn't in it, if anything else is; else it's the last)
 			r, ok = o, true
+			continue
+		} else if o[2] <= 0 || o[3] <= 0 {
 			continue
 		}
 		x0, y0 := min(r[0], o[0]), min(r[1], o[1])

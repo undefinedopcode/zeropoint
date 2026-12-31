@@ -511,16 +511,16 @@ func (pt *painter) record(x, y, w, h float32, n *dom.Node, b *Box) {
 		return
 	}
 	hx, hy := pt.hit.x-pt.dx, pt.hit.y-pt.dy
-	if !(vrect{x, y, w, h}).has(hx, hy) {
+	x0, y0 := round(x), round(y) // (in whole pixels, as it's drawn)
+	if !(vrect{x0, y0, round(x+w) - x0, round(y+h) - y0}).has(hx, hy) {
 		return
 	}
-	if b != nil && b.Kind != Inline && b.Style != nil && b.Node == n && x == b.X && y == b.Y && !inCorners(b, hx-x, hy-y, w, h) {
-		return // (outside its rounded corner)
+	if b != nil && b.Kind != Inline && b.Style != nil && b.Node == n && x == b.X && y == b.Y &&
+		!inCorners(b, hx-x, hy-y, w, h) && !inCorners(b, hx+1-x, hy-y, w, h) && !inCorners(b, hx-x, hy+1-y, w, h) && !inCorners(b, hx+1-x, hy+1-y, w, h) {
+		return // (outside its rounded corner: all of the pixel is)
 	}
-	for _, c := range pt.cclips {
-		if c != nil && !c.has(pt.hit.x, pt.hit.y) {
-			return
-		}
+	if !pt.inShaped() {
+		return
 	}
 	if len(pt.hclips) > 0 && !pt.hclips[len(pt.hclips)-1].has(pt.hit.x, pt.hit.y) {
 		return
@@ -534,6 +534,16 @@ func (pt *painter) record(x, y, w, h float32, n *dom.Node, b *Box) {
 		}
 		pt.hit.stack = append(pt.hit.stack, at)
 	}
+}
+
+// inShaped says whether the point's in the clips with shaped corners.
+func (pt *painter) inShaped() bool {
+	for _, c := range pt.cclips {
+		if c != nil && !c.has(pt.hit.x, pt.hit.y) {
+			return false
+		}
+	}
+	return true
 }
 
 // recordSVG is record for what's in the <svg> whose box b is, if it is
@@ -686,7 +696,24 @@ func (pt *painter) pushClipR(x, y, w, h float32, c corners) {
 	}
 	pt.hclips = append(pt.hclips, r)
 	pt.cclips = append(pt.cclips, nil)
+	if pt.hit != nil && !c.zero() {
+		pt.cclips[len(pt.cclips)-1] = &roundClip{x + pt.dx, y + pt.dy, w, h, c}
+	}
 }
+
+// roundClip is a rounded rectangle what's pointed at is cut to (shown
+// so by the list itself): a pixel's in it if any of it is.
+type roundClip struct {
+	x, y, w, h float32
+	c          corners
+}
+
+func (cc *roundClip) has(x, y float32) bool {
+	x, y = x-cc.x, y-cc.y
+	return cc.c.has(x, y, cc.w, cc.h) || cc.c.has(x+1, y, cc.w, cc.h) || cc.c.has(x, y+1, cc.w, cc.h) || cc.c.has(x+1, y+1, cc.w, cc.h)
+}
+
+func (cc *roundClip) done() {}
 
 func (pt *painter) popClip() {
 	pt.hclips = pt.hclips[:len(pt.hclips)-1]
@@ -1240,7 +1267,7 @@ func (pt *painter) frame(b *Box, f func()) {
 			pt.dx, pt.dy = pt.dx+sx+tx, pt.dy+sy+ty
 			pt.tx, pt.ty = pt.tx+tx, pt.ty+ty
 			if pt.clips(a) && !(i > 0 && chain[i-1].legend || i == 0 && b.legend) { // (a legend's on its border)
-				if (pt.cap == nil || within(a, pt.cap)) && (pt.apart == nil || pt.hit != nil || within(a, pt.apart)) {
+				if (pt.cap == nil || within(a, pt.cap)) && (pt.apart == nil || within(a, pt.apart)) {
 					pt.clipTo(a)
 					defer pt.popClip()
 				}
@@ -1312,6 +1339,13 @@ func (pt *painter) flow(b *Box) {
 }
 
 func (pt *painter) blockBackgrounds(b *Box) {
+	if pt.hit != nil {
+		for _, r := range splitRuns(b) { // (a line of the inline element's, across all of b)
+			if s := style.Of(r.n); s != nil && !s.Hidden() && s.PointerEvents != "none" {
+				pt.record(r.x, r.y, r.w, r.h, r.n, nil)
+			}
+		}
+	}
 	eachBlock(b, func(c *Box) {
 		if c.legend && pt.pg.heldLegend(b) == c {
 			return // (painted already)

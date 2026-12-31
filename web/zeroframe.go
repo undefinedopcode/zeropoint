@@ -298,9 +298,10 @@ func (e *scriptEnv) loadWhenFramesLoaded() {
 	}
 	if e.loadAsked.IsZero() {
 		e.loadAsked = time.Now()
-		if e.z.page == nil && !e.waitsToLoad() {
-			e.z.scriptLayout() // (its styles' pictures are waited for too)
-		}
+	}
+	if !e.loadLaid && !e.waitsToLoad() { // (now, or once all it waited for has come)
+		e.loadLaid = true
+		e.z.scriptLayout() // (what it's laid out with, pictures of its styles, is waited for too)
 	}
 	if time.Since(e.loadAsked) < frameLoadWait && e.waitsToLoad() {
 		// (images, scripts, sheets and fonts on their way hold it back too)

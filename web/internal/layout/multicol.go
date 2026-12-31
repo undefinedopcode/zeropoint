@@ -1180,7 +1180,7 @@ func (t *tail) long(b *Box) *Box {
 func parted(ps []part) []part {
 	var out []part
 	for i, p := range ps {
-		if p.f != nil || p.inside || p.b == nil {
+		if p.f != nil || p.inside && !p.run || p.b == nil {
 			if out != nil {
 				out = append(out, p)
 			}
@@ -1204,6 +1204,9 @@ func parted(ps []part) []part {
 // columns are p's parts in the columns it's in.
 func (p part) columns() []part {
 	out := []part{p}
+	if p.run && p.b.cols != nil {
+		out = p.b.cols.cut(p.b, p)
+	}
 	for b := p.b; b != nil; {
 		up := Holder(b)
 		if up == nil {
