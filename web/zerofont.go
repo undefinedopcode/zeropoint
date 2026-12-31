@@ -46,7 +46,7 @@ var fontDocs atomic.Uint64 // names fonts per document
 type fontSet struct {
 	// early: some have been added for a canvas since the page was laid out.
 	early bool
-	id uint64
+	id    uint64
 
 	mu    sync.Mutex
 	faces []*webFace          // the sheets' rules', then those scripts added

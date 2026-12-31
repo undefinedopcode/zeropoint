@@ -1,0 +1,960 @@
+en auto version |2.|[8]
+en auto 2.|[8]
+en auto 2.|(a)
+en auto end.|[a]
+en auto f(x)
+en auto a[0]
+en auto a=|(b)
+en auto a)|(b
+en auto a |( |b
+en auto a |(b
+en auto a |! |b
+en auto ( |b
+en auto "a" |(b)
+en auto 字 |（ |字
+en auto 字 |！|字
+en auto a | b
+en auto a |́b
+en auto a |⁠b
+en auto a/|é
+en auto é/a
+en auto é/|é
+en auto é.|[a]
+en auto é.|(é)
+en auto é-|é
+en auto é-|a
+en auto a-|é
+en auto -é
+en auto é |-é
+en auto é?|é
+en auto é!|é
+en auto é%é
+en auto é$é
+en auto 1/|é
+en auto é&é
+en auto é+é
+en auto a|—|b
+en auto a–|b
+en auto a…|b
+en auto a·b
+en auto a |• |b
+en auto a•b
+en auto 50 |%
+en auto é:é
+en auto a​|b
+en auto a |b
+en auto a　|b
+en auto 字　|字
+en auto 字|a|字
+en auto 字|1|字
+en auto 字|(字)|字
+en auto 字-|字
+en auto 字/|字
+en auto 字.|字
+en auto 字!|字
+en auto 字"字"字
+en auto 字'字'字
+en auto 字|“字”|字
+en auto 字|‘字’|字
+en auto a“b”c
+en auto a‘b’c
+en auto a |“b” |c
+en auto é“é”é
+en auto 1“1”1
+en auto 字%|字
+en auto 字|$1|字
+en auto $1|字
+en auto é$1
+en auto é(1)
+en auto 1é(é)
+en auto אב-|גד
+en auto אב/גד
+en auto א"ב
+en auto 한|국|(어)|는
+en auto 한|국|어
+en auto €1
+en auto 1€
+en auto é«é»é
+en auto 字|«字»|字
+en auto é:/|é
+en auto http://|é.com/|é/|é?|é=é&é#é
+en auto a_é
+en auto é_é
+en auto é@é
+en auto é*é
+en auto é=é
+en auto é<é
+en auto é>é
+en auto é[é]é
+en auto é{é}|é
+en auto 1,é
+en auto 1.é
+en auto é,1
+en auto é\é
+ja auto version |2.|[8]
+ja auto 2.|[8]
+ja auto 2.|(a)
+ja auto end.|[a]
+ja auto f(x)
+ja auto a[0]
+ja auto a=|(b)
+ja auto a)|(b
+ja auto a |( |b
+ja auto a |(b
+ja auto a |! |b
+ja auto ( |b
+ja auto "a" |(b)
+ja auto 字 |（ |字
+ja auto 字 |！|字
+ja auto a | b
+ja auto a |́b
+ja auto a |⁠b
+ja auto a/|é
+ja auto é/a
+ja auto é/|é
+ja auto é.|[a]
+ja auto é.|(é)
+ja auto é-|é
+ja auto é-|a
+ja auto a-|é
+ja auto -é
+ja auto é |-é
+ja auto é?|é
+ja auto é!|é
+ja auto é%é
+ja auto é$é
+ja auto 1/|é
+ja auto é&é
+ja auto é+é
+ja auto a|—|b
+ja auto a–|b
+ja auto a…|b
+ja auto a·b
+ja auto a |• |b
+ja auto a•b
+ja auto 50 |%
+ja auto é:é
+ja auto a​|b
+ja auto a |b
+ja auto a　|b
+ja auto 字　|字
+ja auto 字|a|字
+ja auto 字|1|字
+ja auto 字|(字)|字
+ja auto 字-|字
+ja auto 字/|字
+ja auto 字.|字
+ja auto 字!|字
+ja auto 字"字"字
+ja auto 字'字'字
+ja auto 字|“字”|字
+ja auto 字|‘字’|字
+ja auto a“b”c
+ja auto a‘b’c
+ja auto a |“b” |c
+ja auto é“é”é
+ja auto 1“1”1
+ja auto 字%|字
+ja auto 字|$1|字
+ja auto $1|字
+ja auto é$1
+ja auto é(1)
+ja auto 1é(é)
+ja auto אב-|גד
+ja auto אב/גד
+ja auto א"ב
+ja auto 한|국|(어)|는
+ja auto 한|국|어
+ja auto €1
+ja auto 1€
+ja auto é«é»é
+ja auto 字|«字»|字
+ja auto é:/|é
+ja auto http://|é.com/|é/|é?|é=é&é#é
+ja auto a_é
+ja auto é_é
+ja auto é@é
+ja auto é*é
+ja auto é=é
+ja auto é<é
+ja auto é>é
+ja auto é[é]é
+ja auto é{é}|é
+ja auto 1,é
+ja auto 1.é
+ja auto é,1
+ja auto é\é
+zh auto version |2.|[8]
+zh auto 2.|[8]
+zh auto 2.|(a)
+zh auto end.|[a]
+zh auto f(x)
+zh auto a[0]
+zh auto a=|(b)
+zh auto a)|(b
+zh auto a |( |b
+zh auto a |(b
+zh auto a |! |b
+zh auto ( |b
+zh auto "a" |(b)
+zh auto 字 |（ |字
+zh auto 字 |！|字
+zh auto a | b
+zh auto a |́b
+zh auto a |⁠b
+zh auto a/|é
+zh auto é/a
+zh auto é/|é
+zh auto é.|[a]
+zh auto é.|(é)
+zh auto é-|é
+zh auto é-|a
+zh auto a-|é
+zh auto -é
+zh auto é |-é
+zh auto é?|é
+zh auto é!|é
+zh auto é%é
+zh auto é$é
+zh auto 1/|é
+zh auto é&é
+zh auto é+é
+zh auto a|—|b
+zh auto a–|b
+zh auto a…|b
+zh auto a·b
+zh auto a |• |b
+zh auto a•b
+zh auto 50 |%
+zh auto é:é
+zh auto a​|b
+zh auto a |b
+zh auto a　|b
+zh auto 字　|字
+zh auto 字|a|字
+zh auto 字|1|字
+zh auto 字|(字)|字
+zh auto 字-|字
+zh auto 字/|字
+zh auto 字.|字
+zh auto 字!|字
+zh auto 字"字"字
+zh auto 字'字'字
+zh auto 字|“字”|字
+zh auto 字|‘字’|字
+zh auto a“b”|c
+zh auto a‘b’c
+zh auto a |“b” |c
+zh auto é“é”|é
+zh auto 1“1”|1
+zh auto 字%|字
+zh auto 字|$1|字
+zh auto $1|字
+zh auto é$1
+zh auto é(1)
+zh auto 1é(é)
+zh auto אב-|גד
+zh auto אב/גד
+zh auto א"ב
+zh auto 한|국|(어)|는
+zh auto 한|국|어
+zh auto €1
+zh auto 1€
+zh auto é«é»é
+zh auto 字|«字»|字
+zh auto é:/|é
+zh auto http://|é.com/|é/|é?|é=é&é#é
+zh auto a_é
+zh auto é_é
+zh auto é@é
+zh auto é*é
+zh auto é=é
+zh auto é<é
+zh auto é>é
+zh auto é[é]é
+zh auto é{é}|é
+zh auto 1,é
+zh auto 1.é
+zh auto é,1
+zh auto é\é
+ja normal version |2.|[8]
+ja normal 2.|[8]
+ja normal 2.|(a)
+ja normal end.|[a]
+ja normal f(x)
+ja normal a[0]
+ja normal a=|(b)
+ja normal a)|(b
+ja normal a |( |b
+ja normal a |(b
+ja normal a |! |b
+ja normal ( |b
+ja normal "a" |(b)
+ja normal 字 |（ |字
+ja normal 字 |！|字
+ja normal a | b
+ja normal a |́b
+ja normal a |⁠b
+ja normal a/|é
+ja normal é/a
+ja normal é/|é
+ja normal é.|[a]
+ja normal é.|(é)
+ja normal é-|é
+ja normal é-|a
+ja normal a-|é
+ja normal -é
+ja normal é |-é
+ja normal é?|é
+ja normal é!|é
+ja normal é%é
+ja normal é$é
+ja normal 1/|é
+ja normal é&é
+ja normal é+é
+ja normal a|—|b
+ja normal a–|b
+ja normal a…|b
+ja normal a·b
+ja normal a |• |b
+ja normal a•b
+ja normal 50 |%
+ja normal é:é
+ja normal a​|b
+ja normal a |b
+ja normal a　|b
+ja normal 字　|字
+ja normal 字|a|字
+ja normal 字|1|字
+ja normal 字|(字)|字
+ja normal 字-|字
+ja normal 字/|字
+ja normal 字.|字
+ja normal 字!|字
+ja normal 字"字"字
+ja normal 字'字'字
+ja normal 字|“字”|字
+ja normal 字|‘字’|字
+ja normal a“b”|c
+ja normal a‘b’c
+ja normal a |“b” |c
+ja normal é“é”|é
+ja normal 1“1”|1
+ja normal 字%|字
+ja normal 字|$1|字
+ja normal $1|字
+ja normal é$1
+ja normal é(1)
+ja normal 1é(é)
+ja normal אב-|גד
+ja normal אב/גד
+ja normal א"ב
+ja normal 한|국|(어)|는
+ja normal 한|국|어
+ja normal €1
+ja normal 1€
+ja normal é«é»é
+ja normal 字|«字»|字
+ja normal é:/|é
+ja normal http://|é.com/|é/|é?|é=é&é#é
+ja normal a_é
+ja normal é_é
+ja normal é@é
+ja normal é*é
+ja normal é=é
+ja normal é<é
+ja normal é>é
+ja normal é[é]é
+ja normal é{é}|é
+ja normal 1,é
+ja normal 1.é
+ja normal é,1
+ja normal é\é
+ja loose version |2.|[8]
+ja loose 2.|[8]
+ja loose 2.|(a)
+ja loose end.|[a]
+ja loose f(x)
+ja loose a[0]
+ja loose a=|(b)
+ja loose a)|(b
+ja loose a |( |b
+ja loose a |(b
+ja loose a |! |b
+ja loose ( |b
+ja loose "a" |(b)
+ja loose 字 |（ |字
+ja loose 字 |！|字
+ja loose a | b
+ja loose a |́b
+ja loose a |⁠b
+ja loose a/|é
+ja loose é/a
+ja loose é/|é
+ja loose é.|[a]
+ja loose é.|(é)
+ja loose é-|é
+ja loose é-|a
+ja loose a-|é
+ja loose -é
+ja loose é |-é
+ja loose é?|é
+ja loose é!|é
+ja loose é%é
+ja loose é$é
+ja loose 1/|é
+ja loose é&é
+ja loose é+é
+ja loose a|—|b
+ja loose a–|b
+ja loose a…|b
+ja loose a·b
+ja loose a |• |b
+ja loose a•b
+ja loose 50 |%
+ja loose é:é
+ja loose a​|b
+ja loose a |b
+ja loose a　|b
+ja loose 字　|字
+ja loose 字|a|字
+ja loose 字|1|字
+ja loose 字|(字)|字
+ja loose 字-|字
+ja loose 字/|字
+ja loose 字.|字
+ja loose 字!|字
+ja loose 字"字"字
+ja loose 字'字'字
+ja loose 字|“字”|字
+ja loose 字|‘字’|字
+ja loose a“b”|c
+ja loose a‘b’c
+ja loose a |“b” |c
+ja loose é“é”|é
+ja loose 1“1”|1
+ja loose 字%|字
+ja loose 字|$1|字
+ja loose $1|字
+ja loose é$1
+ja loose é(1)
+ja loose 1é(é)
+ja loose אב-|גד
+ja loose אב/גד
+ja loose א"ב
+ja loose 한|국|(어)|는
+ja loose 한|국|어
+ja loose €|1
+ja loose 1€
+ja loose é«é»é
+ja loose 字|«字»|字
+ja loose é:/|é
+ja loose http://|é.com/|é/|é?|é=é&é#é
+ja loose a_é
+ja loose é_é
+ja loose é@é
+ja loose é*é
+ja loose é=é
+ja loose é<é
+ja loose é>é
+ja loose é[é]é
+ja loose é{é}|é
+ja loose 1,é
+ja loose 1.é
+ja loose é,1
+ja loose é\é
+en loose version |2.|[8]
+en loose 2.|[8]
+en loose 2.|(a)
+en loose end.|[a]
+en loose f(x)
+en loose a[0]
+en loose a=|(b)
+en loose a)|(b
+en loose a |( |b
+en loose a |(b
+en loose a |! |b
+en loose ( |b
+en loose "a" |(b)
+en loose 字 |（ |字
+en loose 字 |！|字
+en loose a | b
+en loose a |́b
+en loose a |⁠b
+en loose a/|é
+en loose é/a
+en loose é/|é
+en loose é.|[a]
+en loose é.|(é)
+en loose é-|é
+en loose é-|a
+en loose a-|é
+en loose -é
+en loose é |-é
+en loose é?|é
+en loose é!|é
+en loose é%é
+en loose é$é
+en loose 1/|é
+en loose é&é
+en loose é+é
+en loose a|—|b
+en loose a–|b
+en loose a…|b
+en loose a·b
+en loose a |• |b
+en loose a•b
+en loose 50 |%
+en loose é:é
+en loose a​|b
+en loose a |b
+en loose a　|b
+en loose 字　|字
+en loose 字|a|字
+en loose 字|1|字
+en loose 字|(字)|字
+en loose 字-|字
+en loose 字/|字
+en loose 字.|字
+en loose 字!|字
+en loose 字"字"字
+en loose 字'字'字
+en loose 字|“字”|字
+en loose 字|‘字’|字
+en loose a“b”c
+en loose a‘b’c
+en loose a |“b” |c
+en loose é“é”é
+en loose 1“1”1
+en loose 字%|字
+en loose 字|$1|字
+en loose $1|字
+en loose é$1
+en loose é(1)
+en loose 1é(é)
+en loose אב-|גד
+en loose אב/גד
+en loose א"ב
+en loose 한|국|(어)|는
+en loose 한|국|어
+en loose €1
+en loose 1€
+en loose é«é»é
+en loose 字|«字»|字
+en loose é:/|é
+en loose http://|é.com/|é/|é?|é=é&é#é
+en loose a_é
+en loose é_é
+en loose é@é
+en loose é*é
+en loose é=é
+en loose é<é
+en loose é>é
+en loose é[é]é
+en loose é{é}|é
+en loose 1,é
+en loose 1.é
+en loose é,1
+en loose é\é
+ko auto version |2.|[8]
+ko auto 2.|[8]
+ko auto 2.|(a)
+ko auto end.|[a]
+ko auto f(x)
+ko auto a[0]
+ko auto a=|(b)
+ko auto a)|(b
+ko auto a |( |b
+ko auto a |(b
+ko auto a |! |b
+ko auto ( |b
+ko auto "a" |(b)
+ko auto 字 |（ |字
+ko auto 字 |！|字
+ko auto a | b
+ko auto a |́b
+ko auto a |⁠b
+ko auto a/|é
+ko auto é/a
+ko auto é/|é
+ko auto é.|[a]
+ko auto é.|(é)
+ko auto é-|é
+ko auto é-|a
+ko auto a-|é
+ko auto -é
+ko auto é |-é
+ko auto é?|é
+ko auto é!|é
+ko auto é%é
+ko auto é$é
+ko auto 1/|é
+ko auto é&é
+ko auto é+é
+ko auto a|—|b
+ko auto a–|b
+ko auto a…|b
+ko auto a·b
+ko auto a |• |b
+ko auto a•b
+ko auto 50 |%
+ko auto é:é
+ko auto a​|b
+ko auto a |b
+ko auto a　|b
+ko auto 字　|字
+ko auto 字|a|字
+ko auto 字|1|字
+ko auto 字|(字)|字
+ko auto 字-|字
+ko auto 字/|字
+ko auto 字.|字
+ko auto 字!|字
+ko auto 字"字"字
+ko auto 字'字'字
+ko auto 字|“字”|字
+ko auto 字|‘字’|字
+ko auto a“b”c
+ko auto a‘b’c
+ko auto a |“b” |c
+ko auto é“é”é
+ko auto 1“1”1
+ko auto 字%|字
+ko auto 字|$1|字
+ko auto $1|字
+ko auto é$1
+ko auto é(1)
+ko auto 1é(é)
+ko auto אב-|גד
+ko auto אב/גד
+ko auto א"ב
+ko auto 한|국|(어)|는
+ko auto 한|국|어
+ko auto €1
+ko auto 1€
+ko auto é«é»é
+ko auto 字|«字»|字
+ko auto é:/|é
+ko auto http://|é.com/|é/|é?|é=é&é#é
+ko auto a_é
+ko auto é_é
+ko auto é@é
+ko auto é*é
+ko auto é=é
+ko auto é<é
+ko auto é>é
+ko auto é[é]é
+ko auto é{é}|é
+ko auto 1,é
+ko auto 1.é
+ko auto é,1
+ko auto é\é
+ja strict version |2.|[8]
+ja strict 2.|[8]
+ja strict 2.|(a)
+ja strict end.|[a]
+ja strict f(x)
+ja strict a[0]
+ja strict a=|(b)
+ja strict a)|(b
+ja strict a |( |b
+ja strict a |(b
+ja strict a |! |b
+ja strict ( |b
+ja strict "a" |(b)
+ja strict 字 |（ |字
+ja strict 字 |！|字
+ja strict a | b
+ja strict a |́b
+ja strict a |⁠b
+ja strict a/|é
+ja strict é/a
+ja strict é/|é
+ja strict é.|[a]
+ja strict é.|(é)
+ja strict é-|é
+ja strict é-|a
+ja strict a-|é
+ja strict -é
+ja strict é |-é
+ja strict é?|é
+ja strict é!|é
+ja strict é%é
+ja strict é$é
+ja strict 1/|é
+ja strict é&é
+ja strict é+é
+ja strict a|—|b
+ja strict a–|b
+ja strict a…|b
+ja strict a·b
+ja strict a |• |b
+ja strict a•b
+ja strict 50 |%
+ja strict é:é
+ja strict a​|b
+ja strict a |b
+ja strict a　|b
+ja strict 字　|字
+ja strict 字|a|字
+ja strict 字|1|字
+ja strict 字|(字)|字
+ja strict 字-|字
+ja strict 字/|字
+ja strict 字.|字
+ja strict 字!|字
+ja strict 字"字"字
+ja strict 字'字'字
+ja strict 字|“字”|字
+ja strict 字|‘字’|字
+ja strict a“b”c
+ja strict a‘b’c
+ja strict a |“b” |c
+ja strict é“é”é
+ja strict 1“1”1
+ja strict 字%|字
+ja strict 字|$1|字
+ja strict $1|字
+ja strict é$1
+ja strict é(1)
+ja strict 1é(é)
+ja strict אב-|גד
+ja strict אב/גד
+ja strict א"ב
+ja strict 한|국|(어)|는
+ja strict 한|국|어
+ja strict €1
+ja strict 1€
+ja strict é«é»é
+ja strict 字|«字»|字
+ja strict é:/|é
+ja strict http://|é.com/|é/|é?|é=é&é#é
+ja strict a_é
+ja strict é_é
+ja strict é@é
+ja strict é*é
+ja strict é=é
+ja strict é<é
+ja strict é>é
+ja strict é[é]é
+ja strict é{é}|é
+ja strict 1,é
+ja strict 1.é
+ja strict é,1
+ja strict é\é
+en auto a |€|€ |b
+en auto 字|€|°|字
+en auto 字°|€字
+en auto 字°|°a
+en auto 1°|°1
+en auto 1€|€1
+en auto 1‰|‰1
+en auto 字–|1
+en auto a |–|1
+en auto 字‒–|字
+en auto 字–）|字
+en auto 字）–|字
+en auto （–|a
+en auto 字–。
+en auto –a
+en auto –|1
+en auto –é
+en auto a　–|b
+en auto é |–é
+en auto  –|字
+en auto 字|€。
+en auto （€字
+en auto （°|字
+en auto 字°）
+en auto 字…|€字
+en auto 字|€…|字
+en auto 字–…|字
+ja auto a |€|€ |b
+ja auto 字|€|°|字
+ja auto 字°|€字
+ja auto 字°|°a
+ja auto 1°|°1
+ja auto 1€|€1
+ja auto 1‰|‰1
+ja auto 字–|1
+ja auto a |–|1
+ja auto 字‒–|字
+ja auto 字–）|字
+ja auto 字）–|字
+ja auto （–|a
+ja auto 字–。
+ja auto –a
+ja auto –|1
+ja auto –é
+ja auto a　–|b
+ja auto é |–é
+ja auto  –|字
+ja auto 字|€。
+ja auto （€字
+ja auto （°|字
+ja auto 字°）
+ja auto 字…|€字
+ja auto 字|€…|字
+ja auto 字–…|字
+zh auto a |€|€ |b
+zh auto 字|€|°|字
+zh auto 字°|€字
+zh auto 字°|°a
+zh auto 1°|°1
+zh auto 1€|€1
+zh auto 1‰|‰1
+zh auto 字–|1
+zh auto a |–|1
+zh auto 字‒–|字
+zh auto 字–）|字
+zh auto 字）–|字
+zh auto （–|a
+zh auto 字–。
+zh auto –a
+zh auto –|1
+zh auto –é
+zh auto a　–|b
+zh auto é |–é
+zh auto  –|字
+zh auto 字|€。
+zh auto （€字
+zh auto （°|字
+zh auto 字°）
+zh auto 字…|€字
+zh auto 字|€…|字
+zh auto 字–…|字
+ja normal a |€|€ |b
+ja normal 字|€|°|字
+ja normal 字°|€字
+ja normal 字°|°a
+ja normal 1°|°1
+ja normal 1€|€1
+ja normal 1‰|‰1
+ja normal 字–|1
+ja normal a |–|1
+ja normal 字‒–|字
+ja normal 字–）|字
+ja normal 字）–|字
+ja normal （–|a
+ja normal 字–。
+ja normal –a
+ja normal –|1
+ja normal –é
+ja normal a　–|b
+ja normal é |–é
+ja normal  –|字
+ja normal 字|€。
+ja normal （€字
+ja normal （°|字
+ja normal 字°）
+ja normal 字…|€字
+ja normal 字|€…|字
+ja normal 字–…|字
+ja loose a |€|€ |b
+ja loose 字|€|°|字
+ja loose 字|°|€|字
+ja loose 字|°|°a
+ja loose 1°|°1
+ja loose 1€|€|1
+ja loose 1|‰|‰1
+ja loose 字|–|1
+ja loose a |–|1
+ja loose 字|‒–|字
+ja loose 字|–）|字
+ja loose 字）–|字
+ja loose （–|a
+ja loose 字|–。
+ja loose –a
+ja loose –|1
+ja loose –é
+ja loose a　–|b
+ja loose é |–é
+ja loose  –|字
+ja loose 字|€。
+ja loose （€|字
+ja loose （°|字
+ja loose 字|°）
+ja loose 字…|€|字
+ja loose 字|€…|字
+ja loose 字|–…|字
+en loose a |€|€ |b
+en loose 字|€|°|字
+en loose 字°|€字
+en loose 字°|°a
+en loose 1°|°1
+en loose 1€|€1
+en loose 1‰|‰1
+en loose 字–|1
+en loose a |–|1
+en loose 字‒–|字
+en loose 字–）|字
+en loose 字）–|字
+en loose （–|a
+en loose 字–。
+en loose –a
+en loose –|1
+en loose –é
+en loose a　–|b
+en loose é |–é
+en loose  –|字
+en loose 字|€。
+en loose （€字
+en loose （°|字
+en loose 字°）
+en loose 字…|€字
+en loose 字|€…|字
+en loose 字–…|字
+ko auto a |€|€ |b
+ko auto 字|€|°|字
+ko auto 字°|€字
+ko auto 字°|°a
+ko auto 1°|°1
+ko auto 1€|€1
+ko auto 1‰|‰1
+ko auto 字–|1
+ko auto a |–|1
+ko auto 字‒–|字
+ko auto 字–）|字
+ko auto 字）–|字
+ko auto （–|a
+ko auto 字–。
+ko auto –a
+ko auto –|1
+ko auto –é
+ko auto a　–|b
+ko auto é |–é
+ko auto  –|字
+ko auto 字|€。
+ko auto （€字
+ko auto （°|字
+ko auto 字°）
+ko auto 字…|€字
+ko auto 字|€…|字
+ko auto 字–…|字
+ja strict a |€|€ |b
+ja strict 字|€|°|字
+ja strict 字°|€字
+ja strict 字°|°a
+ja strict 1°|°1
+ja strict 1€|€1
+ja strict 1‰|‰1
+ja strict 字–|1
+ja strict a |–|1
+ja strict 字‒–|字
+ja strict 字–）|字
+ja strict 字）–|字
+ja strict （–|a
+ja strict 字–。
+ja strict –a
+ja strict –|1
+ja strict –é
+ja strict a　–|b
+ja strict é |–é
+ja strict  –|字
+ja strict 字|€。
+ja strict （€字
+ja strict （°|字
+ja strict 字°）
+ja strict 字…|€字
+ja strict 字|€…|字
+ja strict 字–…|字

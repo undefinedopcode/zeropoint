@@ -574,6 +574,17 @@ func held(ps []part, o int32) int32 {
 	return o
 }
 
+// astral says whether s's rune i takes two in UTF-16.
+func astral(s string, i int) bool {
+	for _, r := range s {
+		if i == 0 {
+			return r > 0xffff
+		}
+		i--
+	}
+	return false
+}
+
 // Text are where the text of node n from UTF-16 offset a to b shows: a
 // rectangle for each piece of it on a line, as high as its font. If a is
 // b, one with no width there (a caret's).
@@ -602,7 +613,7 @@ func (v *View) Text(n *dom.Node, a, b int) [][4]float32 {
 		}
 		// (from inside a surrogate pair, from its start)
 		k := runeOf(f, from)
-		if k > 0 && (k == len(f.Src) || f.Src[k] > from) && f.Src[k-1] == from-1 {
+		if k > 0 && (k == len(f.Src) || f.Src[k] > from) && f.Src[k-1] == from-1 && astral(f.Text, k-1) {
 			k--
 		}
 		x0, x1 := runeX(f, k), runeX(f, letterStart(f.Text, runeOf(f, to), true))

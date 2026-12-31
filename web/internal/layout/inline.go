@@ -525,6 +525,18 @@ func (l *Layout) addText(it *ifc, b *Box, prevSpace *bool, last *rune) {
 			if *prevSpace {
 				continue
 			}
+			// A new line beside a zero-width space is nothing, with the
+			// white space around it.
+			j, line := i, false
+			for ; j < len(src) && isSpace(src[j]); j++ {
+				line = line || src[j] == '\n' || src[j] == '\r'
+			}
+			if line && (j < len(src) && src[j] == '\u200b' || len(cur) > 0 && cur[len(cur)-1] == '\u200b' ||
+				len(cur) == 0 && len(it.runes) > 0 && it.runes[len(it.runes)-1] == '\u200b') {
+				at += int32(j - i - 1)
+				i = j - 1
+				continue
+			}
 			cur = append(cur, ' ')
 			curSrc = append(curSrc, at)
 			*prevSpace = true
@@ -693,44 +705,11 @@ func abs(v float32) float32 {
 	return v
 }
 
-// smallKana is it's text with ideographs for small kana and the long vowel
-// mark, which lines may start with but where line-break: strict says not
-// (Unicode's class CJ).
-func (it *ifc) smallKana() []rune {
-	rs := it.runes
-	own := true
-	for i, r := range it.runes {
-		if r < 0x3041 || r > 0xff70 || !strings.ContainsRune("ぁぃぅぇぉっゃゅょゎゕゖァィゥェォッャュョヮヵヶーｧｨｩｪｫｬｭｮｯｰ", r) && (r < 0x31f0 || r > 0x31ff) {
-			continue
-		}
-		if it.items[it.ritem[i]].s.SaidValue("line-break") == "strict" {
-			continue
-		}
-		if own {
-			rs, own = slices.Clone(rs), false
-		}
-		rs[i] = '一'
-	}
-	return rs
-}
-
 // findBreaks finds where lines may break (UAX #14).
 func (it *ifc) findBreaks() {
 	n := len(it.runes)
-	it.brk = make([]bool, n+1)
-	if n == 0 {
-		return
-	}
+	it.brk = it.broken()
 	var seg segmenter.Segmenter
-	seg.Init(it.smallKana())
-	li := seg.LineIterator()
-	for li.Next() {
-		ln := li.Line()
-		end := ln.Offset + len(ln.Text)
-		if end > 0 && end < n {
-			it.brk[end] = true
-		}
-	}
 	for i := range it.items {
 		if in := &it.items[i]; in.kind == itText && (in.each || in.all) && in.to > in.from {
 			// (between characters as they're seen)
@@ -818,8 +797,18 @@ func (it *ifc) canBreak(i int) bool {
 	if a.box.wbr && !it.inCol(i) {
 		return !isSpace(it.runes[i])
 	}
-	if !a.wrap || it.inCol(i) || a == b && a.whole {
+	if it.inCol(i) || a == b && a.whole {
 		return false
+	}
+	if !a.wrap {
+		s := it.closing(i)
+		if s == nil {
+			return false
+		}
+		if it.brk[i] {
+			return true
+		}
+		return !isSpace(it.runes[i]) && !unicode.Is(unicode.Mn, it.runes[i]) && (s.WordBreak == "break-all" || s.SaidValue("line-break") == "anywhere")
 	}
 	if r := it.runes[i-1]; (r == ' ' || r == '\t' || r == '\u3000') && a.s.WhiteSpaceCollapse == "break-spaces" {
 		return true
@@ -841,19 +830,50 @@ func (it *ifc) canBreak(i int) bool {
 	if a.all && b.all && it.runes[i-1] != ' ' && strings.ContainsRune(staysBefore, it.runes[i-1]) {
 		return false
 	}
-	if it.brk[i] {
-		// Chrome keeps a slash with what follows it (paths and URLs).
-		if it.runes[i-1] == '/' && (unicode.IsLetter(it.runes[i]) || unicode.IsDigit(it.runes[i])) {
-			return false
-		}
-		// Nor does it break between punctuation and an opening bracket
-		// ("version 2.[8]": a footnote stays with its sentence).
-		if strings.ContainsRune(".,:;", it.runes[i-1]) && strings.ContainsRune("([{", it.runes[i]) {
-			return false
-		}
-		return true
+	return it.brk[i]
+}
+
+// closing is the style lines may break by before rune i, where one box's
+// text ends that doesn't wrap: that of the box around it that does, if
+// what's closed there leaves it in one. (A space that ends it doesn't.)
+func (it *ifc) closing(i int) *style.Style {
+	a, b := it.ritem[i-1], it.ritem[i]
+	if a == b || isSpace(it.runes[i-1]) {
+		return nil
 	}
-	return false
+	to := it.items[b].box
+	for p := it.items[a].box.Parent; p != nil; p = p.Parent {
+		if p.Style.Wraps() {
+			return p.Style
+		}
+		if p == it.root {
+			break
+		}
+		for q := to; q != nil; q = q.Parent {
+			if q == p {
+				return nil
+			}
+			if q == it.root {
+				break
+			}
+		}
+	}
+	return nil
+}
+
+// anywhere says whether a line that has no better place may break before
+// rune i (min: for the least width).
+func (it *ifc) anywhere(i int, min bool) bool {
+	in := &it.items[it.ritem[i]]
+	if i > 0 && it.ritem[i-1] != it.ritem[i] {
+		if a := &it.items[it.ritem[i-1]]; !a.wrap && a.kind == itText {
+			s := it.closing(i)
+			return s != nil && (s.OverflowWrap == "anywhere" || s.WordBreak == "break-word" || !min && s.OverflowWrap == "break-word")
+		} else if a.wrap && !in.wrap {
+			in = a
+		}
+	}
+	return in.any && !min || in.anyMC && min
 }
 
 // breakPoint is where a break before rune unit u goes: before the boxes
@@ -958,6 +978,7 @@ func (it *ifc) breakLine(start int, avail, indent float32, minContent bool) line
 		_, x := it.again(start)
 		x += indent
 		lastOpp, end, forced := -1, -1, false
+		anyAt := -1 // where it may break for want of a better place
 		var trail float32
 		content, first := false, true
 		cut, lastCut := float32(0), float32(0) // off the mark it ends with; and if it's at lastOpp
@@ -1013,10 +1034,17 @@ func (it *ifc) breakLine(start int, avail, indent float32, minContent bool) line
 					w += it.atStart(int(un.r))
 				}
 				first = first && it.isHangSpace(u)
-				if (in.any && !minContent || in.anyMC && minContent) && !it.inCol(int(un.r)) && lastOpp <= start && content &&
-					x+w > avail+slack && !it.isHangSpace(u) {
-					end = u
-					break
+				if content && lastOpp <= start {
+					hangs := it.isHangSpace(u)
+					if it.anywhere(int(un.r), minContent) && !it.inCol(int(un.r)) && (!hangs || !in.wrap) {
+						if bp := it.breakPoint(u); bp > start {
+							anyAt = bp
+						}
+					}
+					if anyAt > start && x+w > avail+slack && !hangs {
+						end = anyAt
+						break
+					}
 				}
 				if it.isHangSpace(u) {
 					trail += w

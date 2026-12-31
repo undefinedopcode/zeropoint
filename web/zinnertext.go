@@ -56,12 +56,19 @@ type textItem struct {
 // is one space, and none at a line's start or end.
 const collapsible = '\x00'
 
+// collapsibleLine is a new line collapsed so: by a zero-width space (or a
+// <wbr>, wordBreak) it's nothing, with the white space around it.
+const (
+	collapsibleLine = '\x06'
+	wordBreak       = "\x07"
+)
+
 // innerText is n's rendered text (its styles up to date).
 func innerText(n *dom.Node) string {
 	if n.Type != dom.ElementNode || !rendered(n) {
 		return n.TextContent()
 	}
-	var w textWalk
+	w := textWalk{last: lastBefore(n)}
 	switch {
 	case n.Is(atom.Select):
 		w.options(n)
@@ -69,6 +76,35 @@ func innerText(n *dom.Node) string {
 		w.children(n)
 	}
 	return joinText(w.items, false)
+}
+
+// lastBefore is the character before n in its line, 0 if it starts one.
+func lastBefore(n *dom.Node) rune {
+	for x := n; x != nil; x = x.ParentElement() {
+		if c := style.Of(x); c == nil || c.Display.Kind != style.DisplayInline && c.Display.Kind != style.DisplayContents {
+			return 0
+		}
+		for p := x.Prev; p != nil; p = p.Prev {
+			switch p.Type {
+			case dom.TextNode:
+				if r := casing.Last([]rune(p.Data), 0); r != 0 {
+					return r
+				}
+			case dom.ElementNode:
+				c := style.Of(p)
+				if c == nil || c.Display.Kind == style.DisplayNone || aside(c) {
+					continue
+				}
+				if c.Display.Kind != style.DisplayInline && c.Display.Kind != style.DisplayContents || p.Is(atom.Br) || textless(p) {
+					return 0
+				}
+				if r := casing.Last([]rune(p.TextContent()), 0); r != 0 {
+					return r
+				}
+			}
+		}
+	}
+	return 0
 }
 
 // embeds says whether n's an object showing what it's of, not the content
@@ -107,11 +143,11 @@ func joinText(items []textItem, ranged bool) string {
 		}
 		if pending > 0 || !started {
 			switch it.text {
-			case boxed, boxStart, boxEnd:
+			case boxed, boxStart, boxEnd, wordBreak:
 				held += it.text
 				continue
 			}
-			if strings.Trim(it.text, string(collapsible)) == "" {
+			if strings.Trim(it.text, string(collapsible)+string(collapsibleLine)) == "" {
 				if held != "" {
 					held += it.text
 				}
@@ -140,17 +176,25 @@ func joinText(items []textItem, ranged bool) string {
 // collapseSpaces makes each run of collapsible white space one space,
 // and drops those at a line's start or end.
 func collapseSpaces(s string) string {
-	if !strings.ContainsAny(s, string(collapsible)+boxed+boxStart+boxEnd) {
+	if !strings.ContainsAny(s, string(collapsible)+string(collapsibleLine)+wordBreak+boxed+boxStart+boxEnd) {
 		return s
 	}
 	var sb strings.Builder
 	space := false // a collapsible run waits
 	held := ""     // the range's ends after it
 	lineStart := true
+	zero, line, by := false, false, false // after a zero-width space; the run has a new line; and is after one
 	for _, r := range s {
 		switch {
-		case r == collapsible:
+		case r == collapsible || r == collapsibleLine:
+			if !space {
+				line, by = false, zero
+			}
+			line = line || r == collapsibleLine
 			space = true
+			continue
+		case r == rune(wordBreak[0]):
+			zero = zero || !space
 			continue
 		case r == rune(rangeStart[0]) || r == rune(rangeEnd[0]):
 			if space {
@@ -178,7 +222,8 @@ func collapseSpaces(s string) string {
 			space, held, lineStart = false, "", r == rune(boxStart[0])
 			continue
 		}
-		if space && !lineStart && r != ' ' {
+		zero = r == '\u200b'
+		if space && !lineStart && r != ' ' && !(line && (by || zero)) {
 			sb.WriteByte(' ')
 		}
 		sb.WriteString(held)
@@ -377,6 +422,7 @@ func (w *textWalk) node(n *dom.Node) {
 		w.ends(n, 0)
 		return
 	case n.Is(atom.Wbr) && n.Namespace == "": // (nothing, whatever its display)
+		w.add(textItem{text: wordBreak})
 		w.ends(n, 0)
 		return
 	case textless(n), w.r == nil && embeds(n):
@@ -610,7 +656,7 @@ func whiteSpaced(s, collapse string) string {
 				sb.WriteRune('\n')
 				continue
 			}
-			sb.WriteRune(collapsible)
+			sb.WriteRune(collapsibleLine)
 		case ' ', '\t', '\r', '\f':
 			sb.WriteRune(collapsible)
 		default:
@@ -628,8 +674,9 @@ func transformText(s string, n *dom.Node, t string, before rune) string {
 		out, _ := casing.Transform([]rune(s), t, layout.LangOf(n), before)
 		return string(out)
 	case "math-auto":
-		if rs := []rune(s); len(rs) == 1 {
-			return string(casing.Math(rs[0]))
+		rs := []rune(strings.Trim(s, rangeStart+rangeEnd))
+		if len(rs) == 1 {
+			return strings.Replace(s, string(rs[0]), string(casing.Math(rs[0])), 1)
 		}
 	}
 	return s
