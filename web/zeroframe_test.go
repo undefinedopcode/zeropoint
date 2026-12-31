@@ -516,11 +516,11 @@ addEventListener("message", function (e) {
 	if len(want) > 0 {
 		t.Errorf("a's log %q lacks %v", got, want)
 	}
-	// Closing a's end: b's hears close.
+	// Closing a's end: b's isn't told (Chrome has no close event).
 	eval(t, z, `ch.port1.close()`)
 	z.Settle(testText, 800, 600, time.Second)
-	if got := eval(t, b, `got[got.length-1]`); got != "closed" {
-		t.Errorf("after close: %q", got)
+	if got := eval(t, b, `got.indexOf("closed")`); got != "-1" {
+		t.Errorf("after close: %q", eval(t, b, `got.join()`))
 	}
 }
 

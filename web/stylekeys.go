@@ -11,7 +11,7 @@ import (
 // styleDescriptors are the descriptors of the at-rules the engine takes
 // (@font-face's) that aren't properties too: a CSSStyleDeclaration has
 // attributes for them, as Blink's does, though a style ignores them.
-var styleDescriptors = []string{"font-display", "src", "unicode-range"}
+var styleDescriptors = []string{"all", "font-display", "page-orientation", "size", "src", "unicode-range"}
 
 // styleNames are the CSS names a CSSStyleDeclaration has attributes for
 // (sorted): the styler's properties, and those descriptors.

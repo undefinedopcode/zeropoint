@@ -125,9 +125,7 @@ func (e *scriptEnv) secureContext() bool {
 		u = inner
 	}
 	if u.Scheme == "http" {
-		// (loopback: this machine's own; not another *.localhost name)
-		h := u.Hostname()
-		return h == "localhost" || h == "127.0.0.1" || h == "::1"
+		return trustworthy(u) // (loopback: this machine's own)
 	}
 	return u.Scheme == "https" || u.Scheme == "file"
 }

@@ -248,6 +248,9 @@ type Document struct {
 	// changed styles with, till the one it asks for now has come ("": none
 	// yet).
 	LinkSheet map[*Node]string
+	// LinksOn are the links whose disabled attribute was taken away: their
+	// sheets apply even if they're alternate ones.
+	LinksOn map[*Node]bool
 	// Clearing, while Removed runs: the rest of the children are going too.
 	Clearing bool
 	// StyleData is called as the text of a style element's child is set.

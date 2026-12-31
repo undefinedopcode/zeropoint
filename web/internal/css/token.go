@@ -44,7 +44,7 @@ const (
 // Token is a CSS token.
 type Token struct {
 	Kind  Kind
-	Value string  // ident, function and at-keyword names, strings, hashes, delims
+	Value string  // ident, function and at-keyword names, strings, hashes, delims; a number's text if it's a very long one
 	Num   float64 // numbers, percentages and dimensions
 	Int   bool    // the number was written as an integer
 	Sign  bool    // a number written with a +
@@ -79,6 +79,9 @@ func (t Token) String() string {
 	case Delim:
 		return t.Value
 	case Number:
+		if t.Value != "" {
+			return t.Value
+		}
 		return fmtNum(t.Num)
 	case Percentage:
 		return fmtNum(t.Num) + "%"
@@ -315,6 +318,7 @@ func (t *tokenizer) number() (float64, bool) {
 
 func (t *tokenizer) numeric() Token {
 	sign := t.peek(0) == '+'
+	from := t.i
 	f, isInt := t.number()
 	if t.startsIdent(0) {
 		return Token{Kind: Dimension, Num: f, Int: isInt, Sign: sign, Unit: strings.ToLower(t.name())}
@@ -323,7 +327,11 @@ func (t *tokenizer) numeric() Token {
 		t.read()
 		return Token{Kind: Percentage, Num: f, Int: isInt, Sign: sign}
 	}
-	return Token{Kind: Number, Num: f, Int: isInt, Sign: sign}
+	n := Token{Kind: Number, Num: f, Int: isInt, Sign: sign}
+	if isInt && t.i-from > 17 {
+		n.Value = strings.TrimPrefix(t.s[from:t.i], "+") // (more digits than Num holds)
+	}
+	return n
 }
 
 func (t *tokenizer) str(quote rune) Token {

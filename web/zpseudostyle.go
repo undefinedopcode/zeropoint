@@ -32,7 +32,7 @@ func pseudoArg(s string) string {
 
 func parsePseudo(s string) (string, bool) {
 	cs, err := css.ParseSelectorString(s)
-	if err != nil || len(cs) != 1 {
+	if err != nil || len(cs) != 1 || strings.TrimRight(s, " \t\r\n\f") != s && strings.Count(s, "(") <= strings.Count(s, ")") {
 		return "", false
 	}
 	c := cs[0]
@@ -50,6 +50,9 @@ func parsePseudo(s string) (string, bool) {
 	}
 	if c.Pseudo == "highlight" {
 		return "highlight(" + c.PT.Name + ")", true
+	}
+	if c.Pseudo == "part" || c.Pseudo == "slotted" {
+		return "", false // (elements, of a shadow tree)
 	}
 	if c.Pseudo == "picker" {
 		return "picker(select)", true
@@ -84,9 +87,14 @@ func (cs *computedStyle) pseudoStyle() (*style.Style, *layout.Box) {
 			}
 			return c.Backdrop, z.page.Backdrop(cs.n)
 		}
-		if b := z.page.BoxOf(cs.n); b != nil {
+		b := z.page.BoxOf(cs.n)
+		for p := cs.n; b == nil && p != nil && style.Of(p) != nil && style.Of(p).Display.Kind == style.DisplayContents; {
+			p = dom.FlatParentElement(p) // (its boxes are in what it's in)
+			b = z.page.BoxOf(p)
+		}
+		if b != nil {
 			for _, k := range b.Children {
-				if k.Pseudo == name && (k.Kind == layout.Block || k.Kind == layout.Atomic) {
+				if k.Pseudo == name && (k.Node == nil || k.Node == cs.n) && (k.Kind == layout.Block || k.Kind == layout.Atomic) {
 					return s, k
 				}
 			}

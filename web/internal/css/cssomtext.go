@@ -1,6 +1,7 @@
 package css
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -8,13 +9,57 @@ import (
 // Selectors and conditions as CSSOM writes them: from their tokens, so
 // that what the engine makes nothing of is still written as it was.
 
-// SelectorText is a selector list as CSSOM has it.
-func SelectorText(s string, ns bool) string {
+// SelectorText is a selector list as CSSOM has it: ns says whether its
+// sheet has a default namespace, and same are the prefixes that are that
+// one's too.
+func SelectorText(s string, ns bool, same []string) string {
 	ts := TrimWS(Tokenize(s))
 	if !ns {
 		ts = anyNamespace(ts)
 	}
-	return selectorText(ts)
+	return selectorText(plainTypes(ts, same))
+}
+
+// plainTypes leaves out of ts what says nothing: a prefix that's one of
+// same, and a * with more of the compound after it (*.a is .a, but |*.a is
+// itself).
+func plainTypes(ts []Token, same []string) []Token {
+	var out []Token
+	bare := false // (a prefix was left out: the * after it goes too)
+	in := 0       // (how deep in an attribute selector's brackets)
+	for i := 0; i < len(ts); i++ {
+		t := ts[i]
+		switch t.Kind {
+		case LBracket:
+			in++
+		case RBracket:
+			in--
+		}
+		if in == 0 && t.Kind == Ident && i+2 < len(ts) && ts[i+1].Is('|') && (ts[i+2].Kind == Ident || ts[i+2].Is('*')) && slices.Contains(same, t.Value) {
+			i++
+			bare = true
+			continue
+		}
+		if in == 0 && t.Is('*') && (bare || !(i > 0 && ts[i-1].Is('|'))) && i+1 < len(ts) {
+			if n := ts[i+1]; n.Kind == Colon || n.Kind == Hash || n.Kind == LBracket || n.Is('.') {
+				bare = false
+				continue
+			}
+		}
+		bare = false
+		out = append(out, t)
+	}
+	return out
+}
+
+// lowerASCII is s with its ASCII letters in lower case.
+func lowerASCII(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			return r + 'a' - 'A'
+		}
+		return r
+	}, s)
 }
 
 // anyNamespace leaves out of ts the *| of a sheet with no default
@@ -69,18 +114,37 @@ func selectorText(ts []Token) string {
 			i = next - 1
 		case t.Kind == Function:
 			inner, next := Block(ts, i)
-			name := strings.ToLower(t.Value)
+			name := lowerASCII(t.Value)
 			put(name + "(" + pseudoArgs(name, TrimWS(inner)) + ")")
 			i = next - 1
 		case t.Kind == Ident && i > 0 && ts[i-1].Kind == Colon:
-			put(Token{Kind: Ident, Value: strings.ToLower(t.Value)}.String())
+			name := lowerASCII(t.Value)
+			switch name {
+			case "before", "after", "first-line", "first-letter":
+				if i < 2 || ts[i-2].Kind != Colon {
+					name = ":" + name // (pseudo-elements, whichever way they're said)
+					sb.WriteString(name)
+					continue
+				}
+			}
+			put(Token{Kind: Ident, Value: name}.String())
 		case t.Kind == Ident && (i == 0 || ts[i-1].Kind != Colon && !ts[i-1].Is('.')):
-			put(Token{Kind: Ident, Value: strings.ToLower(t.Value)}.String()) // (a type)
+			put(Token{Kind: Ident, Value: lowerASCII(t.Value)}.String()) // (a type)
 		default:
 			put(t.String())
 		}
 	}
 	return sb.String()
+}
+
+// namesText is a pseudo-class or element's arguments that are names, or
+// a list of them, as they're written.
+func namesText(ts []Token) string {
+	var out []string
+	for _, p := range SplitTop(ts, Comma) {
+		out = append(out, Serialize(TrimWS(p)))
+	}
+	return strings.Join(out, ", ")
 }
 
 func pseudoArgs(name string, ts []Token) string {
@@ -95,8 +159,10 @@ func pseudoArgs(name string, ts []Token) string {
 		}
 		return strings.Join(good, ", ")
 	}
-	if name == "state" {
-		return Serialize(ts) // (as it's written: case tells)
+	switch name {
+	case "state", "part", "highlight", "lang", "active-view-transition-type",
+		"view-transition-group", "view-transition-image-pair", "view-transition-old", "view-transition-new", "view-transition-group-children":
+		return namesText(ts) // (as they're written: case tells)
 	}
 	if !strings.HasPrefix(name, "nth-") {
 		return selectorText(ts)

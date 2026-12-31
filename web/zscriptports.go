@@ -710,7 +710,7 @@ func (e *scriptEnv) setupPorts(host *js.Object) {
 		return js.Undefined
 	})
 	host.SetOperation("portHooks", 0, func(c js.Call) js.Value {
-		e.portMsgFn, e.portMakeFn, e.portTakeFn, e.portCloseFn = c.Arg(0), c.Arg(1), c.Arg(2), c.Arg(3)
+		e.portMsgFn, e.portMakeFn, e.portTakeFn = c.Arg(0), c.Arg(1), c.Arg(2)
 		return js.Undefined
 	})
 	// portPost(id, data, transferObjs, transferPortIds)
@@ -739,6 +739,9 @@ func (e *scriptEnv) setupPorts(host *js.Object) {
 	})
 
 	host.SetOperation("bcOpen", 0, func(c js.Call) js.Value {
+		if e.gone() {
+			return js.Undefined // (a removed frame's hears nothing, and isn't heard)
+		}
 		b := &bcast{key: e.bcKey(c.Arg(1).String()), env: e, obj: vm.ToObject(c.Arg(0))}
 		msgReg.Lock()
 		if msgReg.channels == nil {
@@ -768,6 +771,9 @@ func (e *scriptEnv) setupPorts(host *js.Object) {
 	})
 	// bcPost(obj, name, data): to the others of the name and origin.
 	host.SetOperation("bcPost", 0, func(c js.Call) js.Value {
+		if e.gone() {
+			return js.Undefined
+		}
 		o := vm.ToObject(c.Arg(0))
 		key := e.bcKey(c.Arg(1).String())
 		msgReg.Lock()
@@ -780,7 +786,7 @@ func (e *scriptEnv) setupPorts(host *js.Object) {
 				continue
 			}
 			b.env.post(func() {
-				if b.env.bcMsgFn.IsUndefined() {
+				if b.env.bcMsgFn.IsUndefined() || b.env.gone() {
 					return
 				}
 				data := js.Null // (what stays in its cluster, as Chrome has it: even here)
@@ -798,7 +804,8 @@ func (e *scriptEnv) setupPorts(host *js.Object) {
 	})
 }
 
-// closePort closes p: its other end hears close, and both are done.
+// closePort closes p: it and its other end are done (which isn't told, as
+// in Chrome).
 func (e *scriptEnv) closePort(p *msgPort) {
 	msgReg.Lock()
 	if p.closed {
@@ -813,25 +820,10 @@ func (e *scriptEnv) closePort(p *msgPort) {
 		o.other = nil
 	}
 	msgReg.Unlock()
-	if o != nil && !o.closed {
-		msgReg.Lock()
-		oe := o.env
-		msgReg.Unlock()
-		if oe != nil {
-			oe.post(func() {
-				msgReg.Lock()
-				obj, here := o.obj, o.env == oe
-				msgReg.Unlock()
-				if !oe.portCloseFn.IsUndefined() && obj != nil && here {
-					oe.call(oe.portCloseFn, js.Undefined, obj.Value())
-				}
-			})
-		}
-	}
 }
 
 // dropMessaging forgets e's ports and channels (its document's gone):
-// the other ends of its ports hear close.
+// its ports are closed.
 func (e *scriptEnv) dropMessaging() {
 	msgReg.Lock()
 	var mine []*msgPort
@@ -859,12 +851,21 @@ func (e *scriptEnv) dropMessaging() {
 	}
 }
 
+// opaqueID tells e's opaque origin from others: its window's, or the
+// window's that made the blob: URL a worker is of.
+func (e *scriptEnv) opaqueID() uint64 {
+	if e.worker != nil && e.worker.opaque != 0 {
+		return e.worker.opaque
+	}
+	return e.z.winHandle()
+}
+
 // bcKey is the channel a BroadcastChannel of this name in e is on: its
 // origin's (an opaque origin is its window's alone).
 func (e *scriptEnv) bcKey(name string) string {
 	o := e.z.docOrigin()
 	if o == "null" {
-		o = "null:" + strconv.FormatUint(e.z.winHandle(), 10)
+		o = "null:" + strconv.FormatUint(e.opaqueID(), 10)
 	} else {
 		o = e.z.storageKey(e.z.pageURL()) // partitioned, as storage is
 	}

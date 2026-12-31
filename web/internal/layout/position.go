@@ -29,6 +29,7 @@ func relOffset(b *Box, cbW, cbH float32) (dx, dy float32) {
 	if s.Position != "relative" {
 		return 0, 0
 	}
+	b.relIn = [2]float32{cbW, cbH}
 	in := s.Inset
 	switch {
 	case !in[3].IsAuto() && !in[1].IsAuto() && rtlIn(b): // (right wins)
@@ -642,6 +643,35 @@ func alignIn(free, at float32, unsafe bool, before, after float32, rev bool) flo
 		return min(max(d, lo), hi)
 	}
 	return max(min(d, hi), lo)
+}
+
+// PctBase is the width and height that percentages of positioned box b's
+// insets are of, as its own style has the sides (h < 0: it has none).
+func (pg *Page) PctBase(b *Box) (w, h float32) {
+	if isSticky(b) {
+		size := [2]float32{}
+		for axis := range size {
+			at := [4]float32{0, 0, pg.W, pg.H}
+			if sc, _ := pg.stickyScroller(b, axis); sc != nil {
+				x, y, w, h := sc.ContentBox()
+				at = [4]float32{x, y, w, h}
+				at = turnedInto(b, sc, at)
+			} else {
+				at = turnedInto(b, nil, at)
+			}
+			size[axis] = at[2+axis]
+		}
+		w, h = size[0], size[1]
+	} else if isAbs(b) {
+		_, _, w, h = cbRect(b, pg.W, pg.H)
+		w, h = w-b.areaIn[1]-b.areaIn[3], h-b.areaIn[0]-b.areaIn[2]
+	} else {
+		w, h = b.relIn[0], b.relIn[1]
+	}
+	if way, _ := turnedIn(b); way != 0 {
+		w, h = h, w
+	}
+	return w, h
 }
 
 // UsedInsets are absolutely positioned box b's insets as laid out (top,

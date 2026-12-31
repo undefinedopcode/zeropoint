@@ -281,8 +281,16 @@ func ImportText(prelude string) (p ImportParts, ok bool) {
 		}
 		p.Supports, ts = &s, TrimWS(ts[n:])
 	}
-	if p.Media = ConditionText(Serialize(ts), true); len(ts) > 0 && !mediaOK(ts) {
-		p.Media = "not all"
+	if len(ts) > 0 {
+		var qs []string
+		for _, q := range SplitTop(ts, Comma) {
+			if mediaOK(q) {
+				qs = append(qs, ConditionText(Serialize(TrimWS(q)), true))
+			} else {
+				qs = append(qs, "not all")
+			}
+		}
+		p.Media = strings.Join(qs, ", ")
 	}
 	return p, true
 }

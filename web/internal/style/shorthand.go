@@ -920,6 +920,9 @@ func splitPosition(ws [][]css.Token) (x, y []css.Token, ok bool) {
 	case 2:
 		a, b := kw(ws[0]), kw(ws[1])
 		if isY(a) || isX(b) {
+			if !isY(a) && a != "center" || !isX(b) && b != "center" {
+				return nil, nil, false // (only words may go down first)
+			}
 			return ws[1], ws[0], true
 		}
 		return ws[0], ws[1], true

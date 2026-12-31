@@ -235,13 +235,20 @@ func ParseSelectorString(s string) ([]*Complex, error) {
 }
 
 // ValidRuleSelector says whether s can be a style rule's selector (in a
-// nested rule, if nested): whether CSSOM's insertRule takes it.
-func ValidRuleSelector(s string, nested bool) bool {
+// nested rule, if nested) of a sheet with namespace prefixes (nil: any):
+// whether CSSOM's insertRule takes it.
+func ValidRuleSelector(s string, nested bool, prefixes []string) bool {
 	ts := TrimWS(Tokenize(s))
 	if tooDeep(ts) {
 		return false
 	}
-	env := &selEnv{anyNS: true}
+	env := &selEnv{anyNS: prefixes == nil}
+	if prefixes != nil {
+		env.ns = map[string]string{}
+		for _, p := range prefixes {
+			env.ns[p] = p
+		}
+	}
 	if nested {
 		env.parent = []*Complex{{Compounds: []Compound{{Any: true}}}}
 	}

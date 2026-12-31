@@ -31,7 +31,7 @@ func (st *Styler) Supports(prop string, value []css.Token) bool {
 		if !fnsOK(value) {
 			return false
 		}
-		return expand(prop, css.Tokenize("initial"), "ltr") != nil
+		return prop == "all" || expand(prop, css.Tokenize("initial"), "ltr") != nil
 	}
 	_, ok := st.check(st.scratch(), prop, value, "ltr")
 	return ok
@@ -255,6 +255,9 @@ func NamesSet(n *dom.Node) string {
 // a shadow tree (scope) that says nothing.
 func sheetWanted(n *dom.Node, alternate bool, scope *dom.Node) bool {
 	title := n.Attr("title")
+	if n.Doc() != nil && n.Doc().LinksOn[n] {
+		return true
+	}
 	if title == "" || scope != nil || n.Doc() == nil {
 		return !alternate
 	}

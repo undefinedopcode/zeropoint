@@ -227,6 +227,7 @@ type scriptEnv struct {
 	types        map[string]int // listeners by event type (to skip dispatching)
 	timers       map[int]*jsTimer
 	timerID      int
+	ownTimerID   int // the builtin scripts' timers': below 0
 	timerNest    int // how many timers deep what runs was set
 	rafs         []rafCall
 	events       eventTiming
@@ -268,16 +269,16 @@ type scriptEnv struct {
 	// The prelude's hooks for ports (a message for one, a new one, the
 	// messages waiting at one, one's other end closed), broadcast
 	// channels' messages, and a Blob's contents.
-	fileHooks                                                                                                *js.Object
-	localFiles                                                                                               *localStore // (local)
-	portMsgFn, portMakeFn, portTakeFn, portCloseFn, bcMsgFn, blobBytesFn, streamInFn, excFn, fsOutFn, fsInFn js.Value
-	cloneKits                                                                                                map[string]*cloneKit
-	kitProtos                                                                                                map[*js.Object]string // their prototypes
-	blobs                                                                                                    blobHooks
-	wasmIn                                                                                                   func(*wasm.Module) (js.Value, error)
-	excCtor                                                                                                  *js.Object
-	canvasInFn                                                                                               js.Value      // (zscriptoffscreen.go)
-	offscreen                                                                                                []*canvasLink // OffscreenCanvases here drawing for placeholders
+	fileHooks                                                                                   *js.Object
+	localFiles                                                                                  *localStore // (local)
+	portMsgFn, portMakeFn, portTakeFn, bcMsgFn, blobBytesFn, streamInFn, excFn, fsOutFn, fsInFn js.Value
+	cloneKits                                                                                   map[string]*cloneKit
+	kitProtos                                                                                   map[*js.Object]string // their prototypes
+	blobs                                                                                       blobHooks
+	wasmIn                                                                                      func(*wasm.Module) (js.Value, error)
+	excCtor                                                                                     *js.Object
+	canvasInFn                                                                                  js.Value      // (zscriptoffscreen.go)
+	offscreen                                                                                   []*canvasLink // OffscreenCanvases here drawing for placeholders
 	// IndexedDB's: the key its databases are kept under ("" an opaque
 	// origin), the hook its events come to the scripts by, and the
 	// transactions' deactivation once a task's done (armed: due).
@@ -864,7 +865,7 @@ func (e *scriptEnv) guardFor(limit time.Duration, what string, f func() error) {
 			// (the jobs run once it's been told of, as in browsers)
 			defer e.guardFor(limit, "a microtask", e.vm.RunJobs)
 		}
-		if e.worker != nil && e.worker.isGone() {
+		if e.worker != nil && e.worker.killed.Load() {
 			return // stopped by terminate(), not by the script
 		}
 		if ex, ok := err.(*js.Exception); ok && ex.Interrupted() {
@@ -1901,8 +1902,13 @@ func (e *scriptEnv) setTimer(fn js.Value, ms float64, args []js.Value, repeat bo
 	if o := fn.Object(); (o == nil || !o.IsFunction()) && !fn.IsString() {
 		fn = js.Str(e.vm.ToString(fn)) // (code: a TrustedScript, say)
 	}
-	e.timerID++
-	id := e.timerID
+	id := e.timerID + 1
+	if e.vm.CalledByBuiltin() { // (scripts' own are counted from 1)
+		e.ownTimerID--
+		id = e.ownTimerID
+	} else {
+		e.timerID = id
+	}
 	d := time.Duration(max(ms, 0) * float64(time.Millisecond))
 	if repeat || e.timerNest >= clampNest {
 		d = max(d, 4*time.Millisecond)

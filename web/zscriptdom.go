@@ -2214,6 +2214,8 @@ type computedStyle struct {
 	// typed: computedStyleMap's, which reads computed values (an auto
 	// inset is auto), not resolved ones
 	typed bool
+	// loose: the editing commands', which tells of elements in no page too
+	loose bool
 	extra styleExtra
 	// all are its names (with customs' in them)
 	all     []string
@@ -2223,6 +2225,9 @@ type computedStyle struct {
 func (cs *computedStyle) value(prop string) string {
 	if cs.pseudo != "" {
 		return cs.pseudoValue(prop)
+	}
+	if !cs.loose && !cs.n.Connected() {
+		return "" // (what isn't in a page has no style)
 	}
 	cs.e.envOf(cs.n).z.scriptStyled()
 	c := style.Of(cs.n)
@@ -2260,11 +2265,11 @@ func (cs *computedStyle) value(prop string) string {
 		// The used size: the box's (its transforms left out), less its
 		// padding and borders unless its box-sizing says they're in it.
 		w, h, ok := cs.e.size(cs.n)
-		if ok && (c.Display.Kind == style.DisplayInline || c.Display.Kind == style.DisplayRuby) {
+		if ok && (c.Display.Kind == style.DisplayInline || c.Display.Kind == style.DisplayRuby || c.Display.Kind == style.DisplayRubyText) {
 			// (an inline box's lines have the size they have, whatever it says)
 			if pg := cs.e.layoutOf(cs.n); pg != nil {
 				b := pg.BoxOf(cs.n)
-				ok = b == nil || b.Kind != layout.Inline
+				ok = b == nil || b.Kind != layout.Inline && c.Display.Kind != style.DisplayRubyText
 			}
 		}
 		ok = ok && !cs.e.envOf(cs.n).z.unshown()
@@ -2320,6 +2325,19 @@ func (cs *computedStyle) value(prop string) string {
 			l = c.Padding
 		}
 		if i := map[byte]int{'t': 0, 'r': 1, 'b': 2, 'l': 3}[prop[strings.IndexByte(prop, '-')+1]]; l[i].HasPct() {
+			cs.e.rect(cs.n) // (laid out)
+			var b *layout.Box
+			pg := cs.e.layoutOf(cs.n)
+			if pg != nil {
+				b = pg.BoxOf(cs.n)
+			}
+			if b == nil || b.Kind == layout.Inline {
+				return v
+			}
+			if c.Position == "absolute" || c.Position == "fixed" {
+				w, _ := pg.PctBase(b)
+				return zpx(l[i].Resolve(w))
+			}
 			if cw, ok := cs.cbWidth(); ok {
 				return zpx(l[i].Resolve(cw))
 			}
@@ -2336,10 +2354,13 @@ func (cs *computedStyle) value(prop string) string {
 			}
 		}
 		return v
-	case "margin", "padding":
+	case "margin", "padding", "inset":
 		var vs [4]string
 		for i, side := range [4]string{"top", "right", "bottom", "left"} {
-			vs[i] = cs.value(prop + "-" + side)
+			if prop != "inset" {
+				side = prop + "-" + side
+			}
+			vs[i] = cs.value(side)
 		}
 		return sides4(vs[0], vs[1], vs[2], vs[3])
 	}
@@ -2377,6 +2398,11 @@ func flexOrGridItem(n *dom.Node) bool {
 	if c == nil {
 		return false
 	}
+	for a := p; a != nil; a = dom.FlatParentElement(a) {
+		if s := style.Of(a); s != nil && s.Display.Kind == style.DisplayNone {
+			return false // (nothing's laid out there)
+		}
+	}
 	switch c.Display.Kind {
 	case style.DisplayFlex, style.DisplayInlineFlex, style.DisplayGrid, style.DisplayInlineGrid:
 		return true
@@ -2406,7 +2432,7 @@ func px32(f float32) string { return style.Num(float64(f)) + "px" }
 // names are the properties it lists: every one with a name, and the
 // custom properties the element has.
 func (cs *computedStyle) names() []string {
-	if cs.pseudo == noPseudo {
+	if cs.pseudo == noPseudo || !cs.loose && !cs.n.Connected() {
 		return nil
 	}
 	all := style.ComputedNames()
@@ -2618,12 +2644,14 @@ func (cs *computedStyle) minAuto(prop, v string) string {
 	return v
 }
 
-// insetValue is an absolutely positioned box's inset prop (top, right,
-// bottom, left) as laid out: the value of the style it was laid out with
-// (a position fallback's), its used length where that's auto.
+// insetValue is a positioned box's inset prop (top, right, bottom, left)
+// as laid out: the value of the style it was laid out with (a position
+// fallback's), in px. An auto one of an absolutely positioned box is its
+// used length, and a relatively positioned one's the other side's, turned
+// round; a sticky one's stays auto.
 func (cs *computedStyle) insetValue(c *style.Computed, prop string) (string, bool) {
 	i, ok := map[string]int{"top": 0, "right": 1, "bottom": 2, "left": 3}[prop]
-	if !ok || cs.typed || (c.Position != "absolute" && c.Position != "fixed") {
+	if !ok || cs.typed || !c.Positioned() {
 		return "", false
 	}
 	cs.e.rect(cs.n) // (laid out)
@@ -2639,18 +2667,36 @@ func (cs *computedStyle) insetValue(c *style.Computed, prop string) (string, boo
 	if a := b.AnchorStyle(); a != nil {
 		s = a
 	}
-	if !s.Inset[i].IsAuto() {
-		if s == c.Style {
+	zpx := func(f float32) string { return px32(f / c.EffectiveZoom()) }
+	abs := c.Position == "absolute" || c.Position == "fixed"
+	if abs && s.Inset[i].IsAuto() {
+		used, ok := pg.UsedInsets(b)
+		if !ok {
 			return "", false
 		}
-		v, _ := style.Value(s, prop)
-		return v, true
+		return zpx(used[i]), true
 	}
-	used, ok := pg.UsedInsets(b)
+	w, h := pg.PctBase(b)
+	// used is side i's length, if it has one.
+	used := func(i int) (float32, bool) {
+		l, of := s.Inset[i], w
+		if i%2 == 0 {
+			of = h
+		}
+		if l.IsAuto() || l.HasPct() && of < 0 {
+			return 0, false
+		}
+		return l.Resolve(of), true
+	}
+	v, ok := used(i)
+	if !ok && c.Position == "relative" {
+		v, _ = used((i + 2) % 4)
+		v, ok = 0-v, true
+	}
 	if !ok {
 		return "", false
 	}
-	return px32(used[i] / c.EffectiveZoom()), true
+	return zpx(v), true
 }
 
 // takeOut removes n from its parent, for a script. What's told as it goes (a

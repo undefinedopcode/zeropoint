@@ -138,7 +138,7 @@ func newModLoader(e *scriptEnv) *modLoader {
 		o := fetchOpts{imported: true}
 		base := l.e.resolve("")
 		if r, ok := host.(*scriptRef); ok {
-			o.nonce, o.credentials, o.policy = r.o.nonce, r.o.credentials, r.o.policy
+			o.nonce, o.credentials, o.omit, o.policy = r.o.nonce, r.o.credentials, r.o.omit, r.o.policy
 			if r.base != "" {
 				base = r.base
 			}
@@ -395,7 +395,10 @@ func (l *modLoader) request(req, base string) (string, error) {
 // its integrity's.
 type fetchOpts struct {
 	cors, credentials bool
-	imported          bool // by a module, or import(): not a <script>'s own
+	omit              bool     // no credentials, even for its own origin's
+	outside           *url.URL // a worker's module and what it imports are fetched as its owner's page would (nil: as its own)
+	stays             bool     // it mustn't be redirected to another origin (a worker's own)
+	imported          bool     // by a module, or import(): not a <script>'s own
 	policy, integrity string
 	charset           string // the attribute's: a classic one's encoding, if its response doesn't say
 	nonce             string
@@ -446,7 +449,7 @@ func (l *modLoader) graph(u string, o fetchOpts) error {
 			return m.err
 		}
 		// Start them all, then wait for each.
-		o.integrity, o.imported, o.policy = "", true, cmp.Or(m.policy, o.policy)
+		o.integrity, o.imported, o.stays, o.policy = "", true, false, cmp.Or(m.policy, o.policy)
 		o.from, _ = url.Parse(m.url)
 		for _, d := range m.deps {
 			l.start(d, o)
@@ -564,7 +567,12 @@ func (l *modLoader) fetch(us, typ string, o fetchOpts) (src, at, policy string, 
 	if o.imported && !pol.script(kind, u, o.nonce) {
 		return "", us, "", fmt.Errorf("%s: %w", us, errPolicy)
 	}
-	page := origin(l.e.d.url)
+	hop := pol.hop(kind, u)
+	if o.stays {
+		hop = staysAt(u, hop)
+	}
+	by := cmp.Or(o.outside, l.e.d.url)
+	page := origin(by)
 	cross := origin(u) != page && u.Scheme != "blob"
 	h := http.Header{"Accept": {cmp.Or(map[string]string{"json": "application/json,*/*;q=0.5", "css": "text/css,*/*;q=0.1", "text": "text/plain,*/*;q=0.5"}[typ], "*/*")}}
 	if cross {
@@ -572,7 +580,7 @@ func (l *modLoader) fetch(us, typ string, o fetchOpts) (src, at, policy string, 
 	}
 	ctx, cancel := context.WithTimeout(l.e.ctx, loadLimit)
 	defer cancel()
-	r, err := fetchVia(ctx, l.e.z.fetch, &Request{URL: u, Header: h, Referrer: cmp.Or(o.from, l.e.d.url), Initiator: l.e.d.url, ReferrerPolicy: o.policy, Anonymous: cross && !o.credentials, Dest: cmp.Or(map[string]string{"css": "style"}[typ], typ, "script"), Mode: "cors", integrity: o.integrity, refuse: pol.hop(kind, u)})
+	r, err := fetchVia(ctx, l.e.z.fetch, &Request{URL: u, Header: h, Referrer: cmp.Or(o.from, by), Initiator: by, ReferrerPolicy: o.policy, Anonymous: o.omit || cross && !o.credentials, Dest: cmp.Or(map[string]string{"css": "style"}[typ], typ, "script"), Mode: "cors", integrity: o.integrity, refuse: hop})
 	if err != nil {
 		return "", us, "", err
 	}
@@ -633,10 +641,8 @@ func jsType(ct string) bool {
 	if ct == "" {
 		return true
 	}
-	t, _, err := mime.ParseMediaType(ct)
-	if err != nil {
-		return false
-	}
+	t, _, _ := strings.Cut(ct, ";") // (its parameters don't matter, however they're written)
+	t = strings.ToLower(strings.TrimSpace(t))
 	switch t {
 	case "application/ecmascript", "application/javascript", "application/x-ecmascript", "application/x-javascript",
 		"text/ecmascript", "text/jscript", "text/livescript", "text/x-ecmascript", "text/x-javascript":

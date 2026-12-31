@@ -1674,7 +1674,7 @@ func parseFamilies(v []css.Token) ([]string, bool) {
 			}
 		}
 		name := strings.Join(words, " ")
-		if g := strings.ToLower(name); genericFamilies[g] && len(words) == 1 {
+		if g := strings.ToLower(name); genericFamilies[g] && len(words) == 1 && g != "blinkmacsystemfont" { // (a name, said as written)
 			name = g
 		}
 		out = append(out, name)

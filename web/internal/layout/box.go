@@ -226,6 +226,7 @@ type Box struct {
 	// (quirks mode's): nothing else in it is to go by that height.
 	passes bool
 	rel    [2]float32 // a relatively positioned box's offset
+	relIn  [2]float32 // (relatively positioned) what its insets' percentages are of
 	// inInline are the inline elements a block was split out of.
 	inInline []*dom.Node
 	// inPieces are the pieces of inline boxes it was split out of, those

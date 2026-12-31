@@ -2292,8 +2292,8 @@ func (z *Zero) followNav(link string, newWindow, quiet bool) {
 		}
 		z.mu.Lock()
 	}
-	here := u.Scheme == sourceScheme || u.Scheme == "http" || u.Scheme == "https" || u.Scheme == "file" || u.Scheme == "blob" || blankURL(link)
-	if z.followFn != nil && u.Scheme != "blob" && !blankURL(link) { // (the engine's own)
+	here := u.Scheme == sourceScheme || u.Scheme == "http" || u.Scheme == "https" || u.Scheme == "file" || u.Scheme == "blob" || blankURL(link) || u.Scheme == "data" && z.host != nil
+	if z.followFn != nil && u.Scheme != "blob" && u.Scheme != "data" && !blankURL(link) { // (the engine's own)
 		here = z.followFn(link)
 	}
 	if newWindow || !here {

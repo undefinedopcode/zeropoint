@@ -776,7 +776,41 @@ func SupportsCondition(cond string, o Options) bool {
 
 // supports evaluates an @supports condition.
 func (p *parser) supports(ts []Token) bool {
-	return p.supportsCond(TrimWS(ts))
+	return wellSaid(TrimWS(ts)) && p.supportsCond(ts)
+}
+
+// ConditionOK says whether cond can be an @supports rule's condition,
+// whatever its answer.
+func ConditionOK(cond string) bool { return wellSaid(TrimWS(Tokenize(cond))) }
+
+// wellSaid says whether ts has a condition's form at its top: one thing in
+// parentheses (or a function), or not and one, or several joined by and,
+// or by or.
+func wellSaid(ts []Token) bool {
+	if len(ts) > 0 && ts[0].IsIdent("not") {
+		ts = TrimWS(ts[1:])
+		return len(ts) > 0 && !ts[0].IsIdent("not") && wellSaid(ts) && oneThing(ts)
+	}
+	op := ""
+	for first := true; ; first = false {
+		if len(ts) == 0 || ts[0].Kind != LParen && ts[0].Kind != Function {
+			return false
+		}
+		_, next := Block(ts, 0)
+		if ts = TrimWS(ts[next:]); len(ts) == 0 {
+			return true
+		}
+		o := strings.ToLower(ts[0].Value)
+		if ts[0].Kind != Ident || o != "and" && o != "or" || !first && o != op {
+			return false
+		}
+		op, ts = o, TrimWS(ts[1:])
+	}
+}
+
+func oneThing(ts []Token) bool {
+	_, next := Block(ts, 0)
+	return len(TrimWS(ts[next:])) == 0
 }
 
 func (p *parser) supportsCond(ts []Token) bool {

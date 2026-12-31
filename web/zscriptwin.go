@@ -1665,13 +1665,28 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 		if n == nil || n.Type != dom.ElementNode {
 			panic(vm.TypeError("parameter 1 is not of type 'Element'."))
 		}
+		// (the declaration is of the realm of the window it's asked of)
+		proto := e.protos["CSSStyleDeclaration"]
+		if js.IsWindow(c.This) {
+			if x := e.homeOf(c.This.Object()); x != e {
+				proto = x.protos["CSSStyleDeclaration"]
+			} else if x := c.This.Object().Get("CSSStyleDeclaration").Object(); x != nil { // (one that's gone)
+				if p := x.Get("prototype").Object(); p != nil {
+					proto = p
+				}
+			}
+		}
 		// (Typed OM's computedStyleMap: computed values, not resolved ones)
 		typed := c.Arg(2).String() == "\x00typed"
 		pseudo := ""
 		if a := c.Arg(1); !a.IsUndefined() && !a.IsNull() {
 			pseudo = pseudoArg(a.String())
 		}
-		return e.branded(vm.NewDynamicObject(&computedStyle{e: e, n: n, typed: typed, pseudo: pseudo}, nil), "CSSStyleDeclaration").Value()
+		o := vm.NewDynamicObject(&computedStyle{e: e, n: n, typed: typed, loose: c.Arg(2).String() == "\x00anywhere", pseudo: pseudo}, nil)
+		if proto != nil {
+			o.SetProto(proto)
+		}
+		return o.Value()
 	})
 	g.SetOperation("matchMedia", 0, func(c js.Call) js.Value {
 		q := c.Arg(0).String()

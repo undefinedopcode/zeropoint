@@ -4,6 +4,8 @@ import (
 	"strconv"
 	"strings"
 
+	"golang.org/x/net/html/atom"
+
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
@@ -36,7 +38,7 @@ func (e *scriptEnv) rangeOps(host *js.Object) {
 		z := e.envOf(n).z
 		z.scriptLayout()
 		x, y := float32(c.Arg(1).ToNumber()), float32(c.Arg(2).ToNumber())
-		if z.page == nil || !(x >= 0 && y >= 0 && x <= z.viewed.w && y <= z.viewed.h) {
+		if z.page == nil || z.cur == nil || z.cur.dom.Root != n || !(x >= 0 && y >= 0 && x <= z.viewed.w && y <= z.viewed.h) {
 			return js.Null
 		}
 		at := func(n *dom.Node, off int) js.Value {
@@ -48,6 +50,17 @@ func (e *scriptEnv) rangeOps(host *js.Object) {
 			}
 		}
 		if hit, _ := z.hitAt(x, y); hit != nil {
+			if hit.Parent != nil && (hit.Is(atom.Img) || hit.Is(atom.Video) || hit.Is(atom.Audio)) {
+				// (before it, or after it)
+				i := 0
+				for s := hit.Prev; s != nil; s = s.Prev {
+					i++
+				}
+				if r, ok := e.rect(hit); ok && x > r[0]+r[2]/2 {
+					i++
+				}
+				return at(hit.Parent, i)
+			}
 			return at(hit, 0)
 		}
 		return js.Null

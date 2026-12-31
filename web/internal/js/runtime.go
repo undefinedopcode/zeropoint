@@ -901,7 +901,7 @@ func (r *Runtime) caught(x any) *interp.Throw {
 		if e.interrupted {
 			return interp.Uncatchable()
 		}
-		return &interp.Throw{Value: e.val}
+		return &interp.Throw{Value: e.val, From: e.src}
 	}
 	switch v := x.(type) {
 	case *Object:

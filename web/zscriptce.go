@@ -197,6 +197,12 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 		if n.Is(atom.Link) && (name == "href" || name == "rel" || name == "sizes" || name == "type") {
 			e.z.iconLinksChanged(e.d)
 		}
+		if name == "disabled" && had && n.Is(atom.Link) && !n.HasAttr(name) && n.Doc() != nil {
+			if n.Doc().LinksOn == nil {
+				n.Doc().LinksOn = map[*dom.Node]bool{}
+			}
+			n.Doc().LinksOn[n] = true
+		}
 		if n.Is(atom.Link) && (name == "href" || name == "rel" || name == "as" || name == "type" || name == "disabled" ||
 			name == "media" || name == "imagesrcset" || name == "imagesizes" || name == "blocking") {
 			e.linkSheet(n)
@@ -1157,7 +1163,7 @@ func (e *scriptEnv) linkSource(n *dom.Node) (string, int) {
 	if err != nil {
 		return "", sheetNone
 	}
-	if u.Scheme != "data" && u.Scheme != "blob" && !n.HasAttr("crossorigin") && (e.d.url == nil || !sameOrigin(u, e.d.url)) {
+	if u.Scheme != "data" && u.Scheme != "blob" && !n.HasAttr("crossorigin") && (e.d.url == nil || !sameOrigin(u, e.d.url) || e.d.sheets.opaque(s)) {
 		return "", sheetOpaque
 	}
 	return src, sheetRead

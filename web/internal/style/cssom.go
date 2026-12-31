@@ -50,6 +50,30 @@ func ParseBlockIn(text string, valid Valid, quirks bool) *Block {
 	b := &Block{quirks: quirks}
 	for _, d := range splitDecls(text) {
 		name := CSSOMName(d.name)
+		if name == "all" {
+			// (it takes the place of what's before it that it's of, but for
+			// what's important)
+			if a, ok := b.all(); ok && a.Important && !d.important {
+				continue
+			}
+			was := b.Decls
+			b.Decls = nil
+			var kept []Decl
+			for _, o := range was {
+				if o.Name != "all" && (!allOf(o.Name) || o.Important && !d.important) {
+					kept = append(kept, o)
+				}
+			}
+			if b.set(name, d.value, d.important, valid) {
+				b.Decls = append(kept, b.Decls...)
+			} else {
+				b.Decls = was
+			}
+			continue
+		}
+		if a, ok := b.all(); ok && a.Important && !d.important && allOf(name) {
+			continue
+		}
 		if !d.important {
 			if i := b.index(name); i >= 0 && b.Decls[i].Important {
 				continue
@@ -146,7 +170,9 @@ func splitDecls(s string) []rawDecl {
 		case c == '(' || c == '[' || c == '{':
 			depth++
 		case (c == ')' || c == ']' || c == '}') && depth > 0:
-			depth--
+			if depth--; depth == 0 && c == '}' && strings.HasPrefix(strings.TrimSpace(stripComments(s[start:i], false)), "@") {
+				start = i + 1 // (an at-rule: nothing here)
+			}
 		case c == ';' && depth == 0:
 			flush(i)
 			start = i + 1
@@ -307,6 +333,78 @@ func (b *Block) index(name string) int {
 	return -1
 }
 
+// allOf says whether the all shorthand sets name.
+func allOf(name string) bool {
+	return !strings.HasPrefix(name, "--") && name != "direction" && name != "unicode-bidi"
+}
+
+// all is b's all declaration, which is of what isn't declared on its own.
+func (b *Block) all() (Decl, bool) {
+	if i := b.index("all"); i >= 0 {
+		return b.Decls[i], true
+	}
+	return Decl{}, false
+}
+
+// decl is longhand name's declaration: its own, or all's.
+func (b *Block) decl(name string) (Decl, bool) {
+	if i := b.index(name); i >= 0 {
+		return b.Decls[i], true
+	}
+	if a, ok := b.all(); ok && allOf(name) {
+		return Decl{Name: name, Value: a.Value, Important: a.Important}, true
+	}
+	return Decl{}, false
+}
+
+// sidesOf is the group of logical and physical properties name is in
+// ("": none), and which it is: one set after another of its group but the
+// other kind goes after it, as they may be the same side.
+func sidesOf(name string) (group string, logical bool) {
+	switch name {
+	case "width", "height", "min-width", "min-height", "max-width", "max-height":
+		return strings.TrimSuffix(strings.TrimSuffix(name, "width"), "height") + "size", false
+	case "inline-size", "block-size", "min-inline-size", "min-block-size", "max-inline-size", "max-block-size":
+		return strings.TrimSuffix(strings.TrimSuffix(name, "inline-size"), "block-size") + "size", true
+	case "top", "right", "bottom", "left":
+		return "inset", false
+	}
+	if strings.HasPrefix(name, "border-") && strings.HasSuffix(name, "-radius") {
+		return "radius", strings.Contains(name, "start") || strings.Contains(name, "end")
+	}
+	for _, side := range [...]string{"-block-start", "-block-end", "-inline-start", "-inline-end"} {
+		if a, b, ok := strings.Cut(name, side); ok {
+			return a + b, true
+		}
+	}
+	for _, pre := range [...]string{"border-", "margin-", "padding-", "scroll-margin-", "scroll-padding-"} {
+		if rest, ok := strings.CutPrefix(name, pre); ok {
+			for _, side := range sideNames {
+				if after, ok := strings.CutPrefix(rest, side); ok {
+					return pre[:len(pre)-1] + after, false
+				}
+			}
+		}
+	}
+	return "", false
+}
+
+// loosen takes out of b those of names with one of their group but the
+// other kind after them (to be put again, last).
+func (b *Block) loosen(names []string) {
+	var kept []Decl
+	for i, d := range b.Decls {
+		g, l := sidesOf(d.Name)
+		if g == "" || !slices.Contains(names, d.Name) || !slices.ContainsFunc(b.Decls[i+1:], func(o Decl) bool {
+			og, ol := sidesOf(o.Name)
+			return og == g && ol != l
+		}) {
+			kept = append(kept, d)
+		}
+	}
+	b.Decls = kept
+}
+
 func (b *Block) put(d Decl) {
 	if i := b.index(d.Name); i >= 0 {
 		b.Decls[i] = d
@@ -327,7 +425,51 @@ func (b *Block) Set(name, value string, important bool, valid Valid) bool {
 	if b.quirks && quirkColors[name] && name != "border-color" && (len(value) == 3 || len(value) == 6) && allHex(value) {
 		value = "#" + value // (set alone, any digits do)
 	}
+	if name == "all" {
+		was := slices.Clone(b.Decls)
+		b.Decls = slices.DeleteFunc(b.Decls, func(d Decl) bool { return allOf(d.Name) })
+		if !b.set(name, value, important, valid) {
+			b.Decls = was
+			return false
+		}
+		return true
+	}
+	names := CSSOMLonghands(name)
+	if names == nil {
+		names = []string{name}
+	}
+	if g, _ := sidesOf(names[0]); g != "" && b.mixed(names) {
+		was := slices.Clone(b.Decls)
+		b.loosen(names)
+		if !b.set(name, value, important, valid) {
+			b.Decls = was
+			return false
+		}
+		return true
+	}
 	return b.set(name, value, important, valid)
+}
+
+// mixed says whether b has a declaration of one of names, and one of the
+// same group of the other kind.
+func (b *Block) mixed(names []string) bool {
+	has := false
+	for _, d := range b.Decls {
+		has = has || slices.Contains(names, d.Name)
+	}
+	if !has {
+		return false
+	}
+	for _, d := range b.Decls {
+		if g, l := sidesOf(d.Name); g != "" {
+			for _, n := range names {
+				if ng, nl := sidesOf(n); ng == g && nl != l {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // set sets name to raw (its value as written, trimmed).
@@ -346,6 +488,10 @@ func (b *Block) set(name, raw string, important bool, valid Valid) bool {
 	pending := hasVar(ts) // (kept as written, until substituted)
 	if len(ts) == 0 || valid != nil && !valid(name, ts) {
 		return false
+	}
+	if a, ok := b.all(); ok && a.Important == important && name != "all" && allOf(name) && len(ts) == 1 && isWide(a.Value) && strings.EqualFold(ts[0].Value, a.Value) {
+		b.Remove(name) // (all says so already)
+		return true
 	}
 	lh := CSSOMLonghands(name)
 	if lh == nil {
@@ -434,6 +580,10 @@ func hasVar(ts []css.Token) bool {
 func (b *Block) Remove(name string) string {
 	name = CSSOMName(name)
 	old := b.Get(name)
+	if name == "all" {
+		b.Decls = slices.DeleteFunc(b.Decls, func(d Decl) bool { return allOf(d.Name) })
+		return old
+	}
 	names := []string{name} // (a shorthand's, and it if kept whole)
 	if lh := CSSOMLonghands(name); lh != nil {
 		names = append(names, lh...)
@@ -446,6 +596,13 @@ func (b *Block) Remove(name string) string {
 // all its longhands are, and they make one).
 func (b *Block) Get(name string) string {
 	name = CSSOMName(name)
+	if name == "all" {
+		a, ok := b.all()
+		if !ok || slices.ContainsFunc(b.Decls, func(d Decl) bool { return d.Name != "all" && allOf(d.Name) }) {
+			return ""
+		}
+		return a.Value
+	}
 	if lh := CSSOMLonghands(name); lh != nil {
 		if i := b.index(name); i >= 0 {
 			return b.Decls[i].Value // (kept whole)
@@ -463,7 +620,8 @@ func (b *Block) Get(name string) string {
 			}
 		}
 	}
-	return ""
+	d, _ := b.decl(name)
+	return d.Value
 }
 
 // ShorthandOne is a legacy one-longhand name's value from its
@@ -487,8 +645,7 @@ func (b *Block) Priority(name string) string {
 		names = lh
 	}
 	for _, n := range names {
-		i := b.index(n)
-		if i < 0 || !b.Decls[i].Important {
+		if d, ok := b.decl(n); !ok || !d.Important {
 			return ""
 		}
 	}
@@ -501,11 +658,11 @@ func (b *Block) Priority(name string) string {
 func (b *Block) shorthand(name string, lh []string, exact bool) (string, bool) {
 	ds := make([]Decl, len(lh))
 	for i, l := range lh {
-		j := b.index(l)
-		if j < 0 {
+		d, ok := b.decl(l)
+		if !ok {
 			return "", false
 		}
-		ds[i] = b.Decls[j]
+		ds[i] = d
 		if ds[i].Important != ds[0].Important {
 			return "", false
 		}
@@ -770,6 +927,17 @@ func Normalize(name string, ts []css.Token) string {
 			ts = join(ws)
 		}
 	}
+	switch name {
+	case "z-index", "order":
+		if len(ts) == 1 && ts[0].Kind == css.Number { // (as far as whole numbers go)
+			return strconv.Itoa(int(max(math.MinInt32, min(math.MaxInt32, ts[0].Num))))
+		}
+	case "size": // (@page's: the paper, then which way up)
+		if ws := words(ts); len(ws) == 2 && (kw(ws[0]) == "portrait" || kw(ws[0]) == "landscape") {
+			ws[0], ws[1] = ws[1], ws[0]
+			ts = join(ws)
+		}
+	}
 	n := normalizer{keepCase: caseKept[name], zero: zeroUnit(name)}
 	n.tokens(ts)
 	return strings.TrimSpace(n.sb.String())
@@ -811,7 +979,7 @@ func zeroUnit(name string) bool {
 	}
 	return !numberProps[name] && !caseKept[name] && !strings.HasPrefix(name, "border-image") && !strings.HasPrefix(name, "mask-border") &&
 		!strings.HasPrefix(name, "-webkit-mask-box") && !strings.HasPrefix(name, "-webkit-border-image") && props[name] != nil || shorthandLength[name] ||
-		name == "grid-template-columns" || name == "grid-template-rows"
+		name == "grid-template-columns" || name == "grid-template-rows" || name == "size"
 }
 
 // shorthandLength are the shorthands whose plain zeros are lengths.

@@ -231,12 +231,34 @@
   // sheetRules is a sheet's rules, from its text (an @import after any
   // but @charset and @layer isn't one).
   function sheetRules(text, sh) {
-    var started = false;
+    var started = false, begun = false; // (what can't come before an @import, or a @namespace, has)
+    names.delete(sh);
     return splitRules(text).filter(function (r) {
       if (/^@import\b/i.test(r)) return !started;
-      if (!/^@(?:charset\b|layer\b[^{]*$)/i.test(r)) started = true;
+      if (/^@namespace\b/i.test(r)) { started = true; return !begun; }
+      if (!/^@(?:charset\b|layer\b[^{]*$)/i.test(r)) started = begun = true;
       return !/^@charset\b/i.test(r);
-    }).map(function (r) { return makeRule(r, sh); }).filter(isRule);
+    }).map(function (r) {
+      var made = makeRule(r, sh);
+      if (made instanceof CSSNamespaceRule) named(sh, made);
+      return made;
+    }).filter(isRule);
+  }
+  // names are the namespaces sheets with any declare: prefix ("": the
+  // default) → URL.
+  var names = new WeakMap();
+  function named(sh, r) {
+    if (!names.has(sh)) names.set(sh, new Map());
+    names.get(sh).set(r[$$f].prefix, r[$$f].namespaceURI);
+  }
+  function renamed(sh, rules) {
+    names.delete(sh);
+    rules.forEach(function (r) { if (r instanceof CSSNamespaceRule) named(sh, r); });
+  }
+  // selOK says whether t can be the selector of one of sh's style rules.
+  function selOK(t, inRule, sh) {
+    var m = sh && names.get(sh);
+    return !host.ruleSelector || host.ruleSelector(t, inRule, m ? Array.from(m.keys()).join("|") : "");
   }
   function splitRules(text) {
     text = noComments(text);
@@ -280,8 +302,15 @@
     } : { get [k]() { var f = parts(this, C); return get ? get(f, this) : f[k]; } }, k);
     Object.defineProperty(C.prototype, k, d);
   }
-  function omMethod(C, name, length, fn) {
-    var m = { [name]() {
+  // promise: it answers with one (what it throws rejects it).
+  function omMethod(C, name, length, fn, promise) {
+    var m = promise ? { [name]() {
+      try {
+        var f = parts(this, C);
+        if (arguments.length < length) throw new TypeError("Failed to execute '" + name + "' on '" + C.name + "': " + length + " argument" + (length > 1 ? "s" : "") + " required, but only " + arguments.length + " present.");
+        return fn.apply(this, [f].concat(Array.prototype.slice.call(arguments)));
+      } catch (e) { return Promise.reject(e); }
+    } }[name] : { [name]() {
       var f = parts(this, C);
       if (arguments.length < length) throw new TypeError("Failed to execute '" + name + "' on '" + C.name + "': " + length + " argument" + (length > 1 ? "s" : "") + " required, but only " + arguments.length + " present.");
       return fn.apply(this, [f].concat(Array.prototype.slice.call(arguments)));
@@ -323,7 +352,7 @@
       else if (c === "," && depth === 0) { out.push(text.slice(start, i)); start = i + 1; }
     }
     out.push(text.slice(start));
-    return out.map(function (q) { return host.mediaOK && !host.mediaOK(q) ? "not all" : norm(q.trim(), "media") || "not all"; });
+    return out.map(function (q) { return host.mediaOK && !host.mediaOK(q) ? "not all" : (norm(q.trim(), "media") || "not all").replace(/^all and /, ""); });
   }
   function mediaList(text, change) {
     var m = makeList(MediaList, mediaQueries(text));
@@ -468,7 +497,8 @@
     if (r instanceof CSSNestedDeclarations || r instanceof CSSFunctionDeclarations) return f.style.cssText;
     if (r instanceof CSSKeyframesRule) return (f.webkit ? "@-webkit-keyframes " : "@keyframes ") + host.keyframesName(f.name, false) + " { \n" + f.rules.map(function (k) { return "  " + cssText(k) + "\n"; }).join("") + "}";
     if (r instanceof CSSKeyframeRule) return f.keyText + " " + block(f.style.cssText);
-    if (r instanceof CSSPageRule) return "@page " + (f.selectorText ? f.selectorText + " " : "") + block(f.style.cssText);
+    if (r instanceof CSSPageRule) return "@page " + (f.selectorText ? f.selectorText + " " : "") + block([f.style.cssText].concat(f.rules.map(cssText)).filter(Boolean).join(" "));
+    if (r instanceof CSSMarginRule) return "@" + f.name + " " + block(f.style.cssText);
     if (r instanceof CSSFontFaceRule) return "@font-face " + block(f.style.cssText);
     if (r instanceof CSSFontPaletteValuesRule) return "@font-palette-values " + g.CSS.escape(f.name) + " " + block([["font-family", f.fontFamily], ["base-palette", f.basePalette], ["override-colors", f.overrideColors]].map(function (d) { return d[1] && d[0] + ": " + d[1] + ";"; }).filter(Boolean).join(" "));
     if (r instanceof CSSCounterStyleRule) return counterText(f);
@@ -507,11 +537,11 @@
   }
   // checkSelector throws if style rule t (a rule put in a sheet, or in
   // another rule) has a selector that isn't one.
-  function checkSelector(t, inRule) {
+  function checkSelector(t, inRule, sh) {
     t = t.replace(/\/\*[\s\S]*?\*\//g, "").trim();
     var open = t.indexOf("{"), head = t.slice(0, open);
     if (t.charAt(0) === "@" || open < 0 || !host.ruleSelector || head.split('"').length % 2 === 0 || head.split("'").length % 2 === 0) return;
-    if (!host.ruleSelector(head, inRule)) throw new DOMException("Failed to execute 'insertRule' on '" + (inRule ? "CSSGroupingRule': the rule '" + t + "' is invalid and cannot be parsed." : "CSSStyleSheet': Failed to parse the rule '" + t + "'."), "SyntaxError");
+    if (!selOK(head, inRule, sh)) throw new DOMException("Failed to execute 'insertRule' on '" + (inRule ? "CSSGroupingRule': the rule '" + t + "' is invalid and cannot be parsed." : "CSSStyleSheet': Failed to parse the rule '" + t + "'."), "SyntaxError");
   }
   // oneRule says t is no more than a rule.
   function oneRule(t) {
@@ -535,12 +565,14 @@
   }
   // norm is a selector's, or (kind "media", "query") a condition's text
   // as CSSOM has it.
-  // ns: its sheet has a default namespace.
-  function norm(t, kind, ns) {
+  // sh: its sheet.
+  function norm(t, kind, sh) {
     if (!host.selectorText || !t) return t;
-    return kind ? host.queryText(t, kind === "media") : host.selectorText(t, !!ns);
+    if (kind) return host.queryText(t, kind === "media");
+    var m = sh && names.get(sh), all = m && m.has(""), same = [];
+    if (all) m.forEach(function (u, p) { if (p && u === m.get("")) same.push(p); });
+    return host.selectorText(t, !!all, same.length ? same.join("|") : undefined);
   }
-  var spaced = new WeakSet(); // the sheets with a default namespace
   // blockAt is where a rule's block starts (not a { in a string), or -1.
   function blockAt(text) {
     for (var i = 0, q = null, open = 0; i < text.length; i++) {
@@ -574,13 +606,15 @@
   omAttr(CSSPageRule, "selectorText", null, function (f, v, r) {
     v = String(v).trim();
     if (v && !/^(?:[-\w]*(?::(?:first|left|right|blank))*)(?:\s*,\s*[-\w]*(?::(?:first|left|right|blank))*)*$/i.test(v)) return;
-    f.selectorText = v;
+    f.selectorText = pageSel(v);
     ruleChanged(r);
   });
+  function pageSel(t) { return t.replace(/:[-\w]+/g, function (p) { return p.toLowerCase(); }); }
   omAttr(CSSStyleRule, "selectorText", null, function (f, v, r) {
     v = String(v).trim();
-    if (!v || host.ruleSelector && !host.ruleSelector(v, f.nest || !!f.parentRule)) return; // (kept as it is)
-    v = norm(v, null, spaced.has(f.sheet));
+    var sh = sheetOfRule(r);
+    if (!v || !selOK(v, f.nest || !!f.parentRule, sh)) return; // (kept as it is)
+    v = norm(v, null, sh);
     f.selectorText = f.nest ? nestSel(v) : v;
     ruleChanged(r);
   });
@@ -589,8 +623,10 @@
   // always the same one, made when a script first asks.
   function rulesOf(f, o) {
     if (f.load) { // (a sheet's, made when first asked for)
-      f.rules = f.load(o);
+      var got = f.load(o);
+      if (!got) return f.rules; // (an imported one still to come)
       f.load = null;
+      if (f.list) { Array.prototype.push.apply(f.rules, got); indexed(f.list, f.rules, 0); } else f.rules = got;
     }
     return f.rules;
   }
@@ -598,7 +634,11 @@
   // splice puts rules put in place of f's n at at.
   function splice(f, at, n, put) {
     var gone = f.rules.splice.apply(f.rules, [at, n].concat(put));
-    gone.forEach(function (r) { r[$$f].parentRule = r[$$f].sheet = null; });
+    gone.forEach(function (r) {
+      var rf = r[$$f];
+      rf.parentRule = rf.sheet = null;
+      if (rf.styleSheet) rf.styleSheet[$$f].parentStyleSheet = null;
+    });
     if (f.list) indexed(f.list, f.rules, at);
   }
   function whereRule(what, C, i, max) {
@@ -619,7 +659,7 @@
       if (t.indexOf("{") < 0 && !/^@(import|namespace|layer)\b/i.test(t)) throw new DOMException(bad, "SyntaxError");
       if (/^@(import|namespace)\b/i.test(t)) throw new DOMException("Failed to execute 'insertRule' on '" + C.name + "': '" + /^@\w+/.exec(t)[0] + "' rules cannot be inserted inside a group rule.", "HierarchyRequestError");
       if (!oneRule(t)) throw new DOMException(bad, "SyntaxError");
-      checkSelector(t, true);
+      checkSelector(t, true, sheet);
       var made = makeRule(t, sheet, rule);
       if (!made) throw new DOMException(bad, "SyntaxError");
       splice(f, i, 0, [made]);
@@ -650,7 +690,8 @@
     return -1;
   }
   omMethod(CSSKeyframesRule, "appendRule", 1, function (f, rule) {
-    var k = frameRule(noComments(String(rule)).trim(), this);
+    rule = noComments(String(rule)).trim();
+    var k = oneRule(rule) ? frameRule(rule, this) : null;
     if (!k) return;
     splice(f, f.rules.length, 0, [k]);
     indexed(this, f.rules, f.rules.length - 1);
@@ -836,7 +877,10 @@
   // importedSheet is an @import's sheet.
   function importedSheet(rule, parent, im) {
     var sh = newSheet({ ownerRule: rule, parentStyleSheet: parent, href: im[5], media: rule[$$f].media });
-    sh[$$f].load = function () { return sheetRules(im[4], sh); };
+    sh[$$f].load = function () {
+      var t = im[4] !== null ? im[4] : host.importedText(im[5]);
+      return t === null ? null : sheetRules(t, sh);
+    };
     return sh;
   }
   function inScope(r) {
@@ -852,19 +896,25 @@
     var up = parent ? parent[$$f] : null, nest = !!up && (parent instanceof CSSStyleRule || !!up.nest);
     var inDecls = nest || !!up && !!up.decls;
     var ok = function (kind, a, b) { return !host.ruleOK || host.ruleOK(kind, prelude, a, b); };
+    if (parent instanceof CSSPageRule) {
+      if (!at || open < 0 || !marginNames.test(at[1]) || prelude) return null;
+      r = Object.create(CSSMarginRule.prototype); r[$$f] = f;
+      f.name = at[1].toLowerCase(); f.style = ruleStyle(body, r); r[$$src] = null; r[$$head] = "@" + f.name;
+      return r;
+    }
     var make = function (C) { r = Object.create(C.prototype); r[$$f] = f; };
     var nested = function (decls) { f.nest = decls ? false : nest; f.decls = decls || inDecls; if (up && up.fn) f.fn = true; childRules(r, body, sheet, decls || inDecls, false); };
     switch (name) {
       case "": {
-        if (host.ruleSelector && !host.ruleSelector(prelude, nest || inScope(parent))) return null;
-        make(CSSStyleRule); prelude = norm(prelude, null, spaced.has(sheet)); f.selectorText = nest ? nestSel(prelude) : prelude; f.nest = nest;
+        if (!selOK(prelude, nest || inScope(parent), sheet)) return null;
+        make(CSSStyleRule); prelude = norm(prelude, null, sheet); f.selectorText = nest ? nestSel(prelude) : prelude; f.nest = nest;
         var ps = splitBody(body);
         f.style = ruleStyle(ps.length && ps[0].decls !== undefined ? ps[0].decls : "", r);
         childRules(r, body, sheet, true, true);
         break;
       }
       case "media": make(CSSMediaRule); f.media = mediaList(prelude, function () { ruleChanged(r); }); nested(); break;
-      case "supports": make(CSSSupportsRule); f.conditionText = prelude; nested(); break;
+      case "supports": if (!host.supportsOK(prelude)) return null; make(CSSSupportsRule); f.conditionText = prelude; nested(); break;
       case "container": {
         var cq = host.containerText(prelude), cs = [];
         if (!cq || open < 0) return null;
@@ -887,7 +937,7 @@
         make(CSSScopeRule);
         // [(start)] [to (end)]
         var sm = /^(?:\(([^]*?)\)\s*)?(?:to\s*\(([^]*)\))?$/i.exec(prelude) || [];
-        f.start = sm[1] ? norm(sm[1].trim()) : null; f.end = sm[2] ? norm(sm[2].trim()) : null;
+        f.start = sm[1] ? norm(sm[1].trim(), null, sheet) : null; f.end = sm[2] ? norm(sm[2].trim(), null, sheet) : null;
         head = "@scope" + (f.start !== null ? " (" + f.start + ")" : "") + (f.end !== null ? " to (" + f.end + ")" : "");
         nested(true); break;
       }
@@ -907,11 +957,15 @@
         make(CSSImportRule); f.href = im[0]; f.layerName = im[1]; f.supportsText = im[2];
         f.media = mediaList(im[3], function () { ruleChanged(r); });
         text = importText(f);
-        f.styleSheet = im[4] === null ? null : importedSheet(r, sheet, im);
+        f.styleSheet = im[5] ? importedSheet(r, sheet, im) : null;
         break;
       }
       case "font-face": make(CSSFontFaceRule); f.style = ruleStyle(body, r, "font-face"); break;
-      case "page": make(CSSPageRule); f.selectorText = prelude; f.rules = []; f.style = ruleStyle(body, r, false); break;
+      case "page": make(CSSPageRule); f.selectorText = pageSel(prelude);
+        var pp = splitBody(body);
+        f.style = ruleStyle(pp.map(function (p) { return p.decls || ""; }).join(" "), r, "page");
+        f.rules = pp.filter(function (p) { return p.rule !== undefined; }).map(function (p) { return makeRule(p.rule, sheet, r); }).filter(isRule);
+        break;
       case "keyframes":
         var kn = host.keyframesName(prelude, true);
         if (kn === null || open < 0) return null;
@@ -969,19 +1023,21 @@
         break;
       }
       case "namespace": {
+        // ([prefix] and a string or url())
+        var np = /^(?:((?:[-\w\u0080-\uffff]|\\[^])+)\s*)?(?:url\(\s*(?:"((?:[^"\\]|\\[^])*)"|'((?:[^'\\]|\\[^])*)'|((?:[^"'()\s\\]|\\[^])*))\s*\)|"((?:[^"\\]|\\[^])*)"|'((?:[^'\\]|\\[^])*)')$/i.exec(prelude);
+        if (!np || parent) return null;
         make(CSSNamespaceRule);
-        var np = /^([-\w\u0080-\uffff]*(?!\()(?=\s|["']))?\s*(?:url\(\s*)?(["']?)([^]*?)\2\s*\)?$/i.exec(prelude) || [];
-        f.prefix = np[1] || ""; f.namespaceURI = np[2] ? cssUnescape(np[3]) : np[3] || "";
-        if (!f.prefix && sheet) spaced.add(sheet);
+        f.prefix = cssUnescape(np[1] || ""); f.namespaceURI = cssUnescape(np[2] || np[3] || np[4] || np[5] || np[6] || "");
         text = "@namespace " + (f.prefix ? f.prefix + " " : "") + "url(" + JSON.stringify(f.namespaceURI) + ");";
         break;
       }
-      default: make(CSSRule);
+      default: return null; // (one that isn't known isn't there)
     }
     r[$$src] = nest && f.rules || r instanceof CSSStyleRule || r instanceof CSSPositionTryRule ? null : text;
     r[$$head] = head;
     return r;
   }
+  var marginNames = /^(?:(?:top|bottom)-(?:left-corner|left|center|right|right-corner)|(?:left|right)-(?:top|middle|bottom))$/i;
   function isRule(r) { return r !== null; }
   var owners = new WeakMap(); // sheet → Set of owners (document, shadow roots)
   var adoptedOf = new WeakMap(); // owner → its adoptedStyleSheets (a Proxy)
@@ -992,16 +1048,47 @@
   function rulesText(sh, added) {
     var f = sh[$$f], rules = rulesOf(f, sh), t;
     if (added && f.joinedOf === rules && f.joinedN === rules.length - 1 && f.joinedN > 0) t = f.joined + "\n" + ruleText(added);
+    else if (rules.some(function (r) { return r instanceof CSSImportRule && edited(r[$$f].styleSheet); })) t = rules.map(putIn).join("\n");
     else t = rules.map(ruleText).join("\n");
     f.joinedOf = rules; f.joinedN = rules.length;
     return f.joined = t;
+  }
+  // An imported sheet a script has changed is styled with as the rules it
+  // has now, in the @import's place (as its fellow imports then must be,
+  // which can come after no rule).
+  function edited(sh) {
+    return !!sh && (!!sh[$$f].edited || !sh[$$f].load && sh[$$f].rules.some(function (r) { return r instanceof CSSImportRule && edited(r[$$f].styleSheet); }));
+  }
+  function putIn(r) {
+    var f = r[$$f];
+    if (!(r instanceof CSSImportRule)) return ruleText(r);
+    if (!f.styleSheet) return "";
+    var t = inBase(rulesOf(f.styleSheet[$$f], f.styleSheet).map(putIn).join("\n"), f.styleSheet[$$f].href), m = mediaText(f.media);
+    if (f.layerName !== null) t = "@layer " + f.layerName + " {\n" + t + "\n}";
+    if (f.supportsText !== null) t = "@supports " + (/^(?:not\b|\(|[-\w]+\()/i.test(f.supportsText) ? f.supportsText : "(" + f.supportsText + ")") + " {\n" + t + "\n}";
+    return m ? "@media " + m + " {\n" + t + "\n}" : t;
+  }
+  // inBase is a sheet's text with its url()s in full.
+  function inBase(t, base) {
+    return t.replace(/\burl\(\s*(?:"((?:[^"\\]|\\[^])*)"|'((?:[^'\\]|\\[^])*)'|((?:[^"'()\s\\]|\\[^])*))\s*\)/gi, function (all, a, b, c) {
+      var u = cssUnescape(a || b || c || "");
+      if (!u || u[0] === "#" || !base) return all;
+      try { return "url(" + JSON.stringify(new g.URL(u, base).href) + ")"; } catch (e) { return all; }
+    });
   }
   function sync(owner) {
     var list = adoptedOf.get(owner) || [];
     host.adopt(owner, list.filter(function (s) { return s && !s[$$f].disabled; }).map(function (s) { var f = s[$$f]; return inMedia(s, f.joinedOf === rulesOf(f, s) && f.joinedN === f.rules.length ? f.joined : rulesText(s)); }), list.map(function (s) { return s && !s[$$f].disabled ? s[$$f].base || "" : null; }).filter(function (b) { return b !== null; }));
   }
   function changed(sh, added) {
-    var f = sh[$$f], text = rulesText(sh, added);
+    var f = sh[$$f];
+    if (f.opaque) return;
+    var text = rulesText(sh, added);
+    if (f.ownerRule) { // (an imported one)
+      f.edited = true;
+      if (f.parentStyleSheet) changed(f.parentStyleSheet);
+      return;
+    }
     if (f.owner) { // a <style>'s (whose media attribute is the engine's to see to)
       host.styleSheet(f.owner, f.base, f.disabled ? "" : f.mediaSet ? inMedia(sh, text) : text);
       return;
@@ -1014,7 +1101,7 @@
   var StyleSheet = omClass("StyleSheet");
   omAttr(StyleSheet, "type", function () { return "text/css"; });
   omAttr(StyleSheet, "href", function (f) { return f.href; });
-  omAttr(StyleSheet, "ownerNode", function (f, sh) { return f.ownerNode && f.ownerNode.isConnected && elSheets.get(f.ownerNode) === sh ? f.ownerNode : null; });
+  omAttr(StyleSheet, "ownerNode", function (f, sh) { return f.ownerNode && f.ownerNode.isConnected && sheetOf(f.ownerNode) === sh ? f.ownerNode : null; });
   omAttr(StyleSheet, "parentStyleSheet", function (f) { return f.parentStyleSheet; });
   omAttr(StyleSheet, "title", function (f) { return f.ownerNode ? f.ownerNode.getAttribute("title") || null : f.title; });
   omAttr(StyleSheet, "media", function (f) {
@@ -1030,7 +1117,7 @@
   function CSSStyleSheet(options) {
     if (!new.target) throw new TypeError("Failed to construct 'CSSStyleSheet': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
     var o = options === undefined || options === null ? {} : options, m = o.media;
-    var sh = newSheet({ media: m instanceof MediaList ? mediaText(m) : m === undefined ? "" : String(m), disabled: !!o.disabled, made: true });
+    var sh = newSheet({ media: m instanceof MediaList ? mediaText(m) : m === undefined ? "" : String(m), disabled: !!o.disabled, made: true, doc: g.document });
     if (new.target !== CSSStyleSheet) Object.setPrototypeOf(sh, new.target.prototype);
     return sh;
   }
@@ -1060,7 +1147,7 @@
     if (index > n) throw new DOMException(bad + "The index provided (" + index + ") is larger than the maximum index (" + n + ").", "IndexSizeError");
     rule = String(rule).trim();
     if (!oneRule(rule)) throw new DOMException(bad + "Failed to parse the rule '" + rule + "'.", "SyntaxError");
-    checkSelector(rule, false);
+    checkSelector(rule, false, sh);
     var made = makeRule(rule, sh);
     if (!made) throw new DOMException(bad + "Failed to parse the rule '" + rule + "'.", "SyntaxError");
     // (@imports are first, then @namespaces; an @layer may be among them)
@@ -1075,6 +1162,7 @@
     if (ns && lead < n) throw new DOMException(bad + "Failed to insert the rule", "InvalidStateError");
     if (late || imp && index > lead) throw new DOMException(bad + "Failed to insert the rule.", "HierarchyRequestError");
     splice(f, index, 0, [made]);
+    if (ns) renamed(sh, f.rules);
     changed(sh, index === n ? made : undefined);
     return index;
   }
@@ -1082,7 +1170,11 @@
   function deleteRule(sh, f, what, i) {
     var n = rulesOf(f, sh).length;
     if (i >= n) throw new DOMException("Failed to execute '" + what + "' on 'CSSStyleSheet': The index provided (" + i + ") is larger than the maximum index (" + (n - 1) + ").", "IndexSizeError");
+    var ns = f.rules[i] instanceof CSSNamespaceRule;
+    if (ns && f.rules.some(function (r) { return !(r instanceof CSSNamespaceRule || r instanceof CSSImportRule || r instanceof CSSLayerStatementRule); }))
+      throw new DOMException("Failed to execute '" + what + "' on 'CSSStyleSheet': Failed to delete rule", "InvalidStateError");
     splice(f, i, 1, []);
+    if (ns) renamed(sh, f.rules);
     changed(sh);
   }
   omMethod(CSSStyleSheet, "deleteRule", 1, function (f, index) { deleteRule(this, f, "deleteRule", Number(index) >>> 0); });
@@ -1092,7 +1184,7 @@
   });
   omMethod(CSSStyleSheet, "removeRule", 0, function (f, index) { deleteRule(this, f, "removeRule", index === undefined ? 0 : Number(index) >>> 0); });
   function replaceRules(sh, f, text) {
-    var rules = splitRules(String(text)).filter(function (r) { return !/^@import/i.test(r); }).map(function (r) { return makeRule(r, sh); }).filter(isRule);
+    var rules = sheetRules(String(text), sh).filter(function (r) { return !(r instanceof CSSImportRule); });
     splice(f, 0, rulesOf(f, sh).length, rules);
     changed(sh);
   }
@@ -1101,36 +1193,83 @@
     replaceRules(this, f, text);
   });
   omMethod(CSSStyleSheet, "replace", 1, function (f, text) {
-    if (!f.made) return Promise.reject(new DOMException("Failed to execute 'replace' on 'CSSStyleSheet': Can't call replace on non-constructed CSSStyleSheets.", "NotAllowedError"));
-    try { replaceRules(this, f, text); return Promise.resolve(this); } catch (e) { return Promise.reject(e); }
-  });
+    if (!f.made) throw new DOMException("Failed to execute 'replace' on 'CSSStyleSheet': Can't call replace on non-constructed CSSStyleSheets.", "NotAllowedError");
+    replaceRules(this, f, text);
+    return Promise.resolve(this);
+  }, true);
   // adoptedStyleSheets: an array that tells the engine when it changes
   // (assigned anew, or pushed to as ObservableArray allows).
+  var adoptedSet = new WeakMap(), adoptedIn = new WeakMap(); // (a list → what sets it; an owner → the document it was in)
   function adoptedList(owner) {
     var list = adoptedOf.get(owner);
+    if (list && owner.nodeType !== 9 && adoptedIn.get(owner) !== owner.ownerDocument) {
+      // (moved to another document, its sheets stay behind)
+      var was = adoptedIn.get(owner);
+      adoptedIn.set(owner, owner.ownerDocument);
+      if (!host.templatesOf(was, owner.ownerDocument)) adoptedSet.get(list)([]);
+    }
     if (list) return list;
+    adoptedIn.set(owner, owner.ownerDocument);
     var arr = [];
+    function fit(s) {
+      var f = s !== null && typeof s === "object" ? s[$$f] : undefined, doc = owner.nodeType === 9 ? owner : owner.ownerDocument;
+      if (!f || !f.media || !f.rules) throw new TypeError("Failed to convert value to 'CSSStyleSheet'.");
+      if (!f.made) throw new DOMException("Can't adopt non-constructed stylesheets.", "NotAllowedError");
+      if (f.doc !== doc && !host.templatesOf(f.doc, doc)) throw new DOMException("Sharing constructed stylesheets in multiple documents is not allowed", "NotAllowedError");
+      return s;
+    }
     function track(old) {
       old.forEach(function (s) { var o = owners.get(s); if (o) o.delete(owner); });
-      arr.forEach(function (s) {
-        if (!(s instanceof CSSStyleSheet)) throw new TypeError("Failed to set 'adoptedStyleSheets': not a CSSStyleSheet");
-        var o = owners.get(s); if (!o) owners.set(s, o = new Set()); o.add(owner);
-      });
+      arr.forEach(function (s) { var o = owners.get(s); if (!o) owners.set(s, o = new Set()); o.add(owner); });
       sync(owner);
     }
+    function put(i, s) { Object.defineProperty(arr, i, { value: s, writable: true, enumerable: true, configurable: true }); }
+    // (an observable array's own ways: WebIDL's)
+    function index(k) { return typeof k === "string" && /^(?:0|[1-9]\d{0,9})$/.test(k) && Number(k) < 4294967295 ? Number(k) : -1; }
+    function setAt(i, v) {
+      if (i > arr.length) return false;
+      fit(v);
+      var old = arr.slice();
+      put(i, v); track(old);
+      return true;
+    }
+    function setLength(v) {
+      var n = v >>> 0, old = arr.slice();
+      if (n !== Number(v)) throw new RangeError("Invalid array length");
+      if (n > arr.length) return false;
+      if (n < arr.length) { arr.length = n; track(old); }
+      return true;
+    }
     list = new Proxy(arr, {
-      set: function (t, k, v) { var old = t.slice(); t[k] = v; if (k !== "length" || v < old.length) track(old); return true; },
-      deleteProperty: function (t, k) { var old = t.slice(); delete t[k]; track(old); return true; },
+      set: function (t, k, v) { var i = index(k); return k === "length" ? setLength(v) : i >= 0 ? setAt(i, v) : Reflect.set(t, k, v); },
+      defineProperty: function (t, k, d) {
+        var i = index(k), at = k === "length";
+        if (!at && i < 0) return Reflect.defineProperty(t, k, d);
+        var own = function (x) { return Object.prototype.hasOwnProperty.call(d, x); };
+        if (own("get") || own("set") || d.configurable === at || d.enumerable === at || d.writable === false) return false;
+        return own("value") ? at ? setLength(d.value) : setAt(i, d.value) : true;
+      },
+      deleteProperty: function (t, k) {
+        var i = index(k);
+        if (k === "length") return false;
+        if (i < 0) return Reflect.deleteProperty(t, k);
+        if (i !== arr.length - 1) return i >= arr.length;
+        return setLength(i);
+      },
     });
-    list[$$replace] = function (v) { var old = arr.slice(); arr.length = 0; Array.prototype.push.apply(arr, Array.prototype.slice.call(v)); track(old); };
-    Object.defineProperty(list, $$replace, { enumerable: false });
+    adoptedSet.set(list, function (v) {
+      var all = Array.from(v), old = arr.slice();
+      all.forEach(fit);
+      arr.length = 0; all.forEach(function (s, i) { put(i, s); });
+      track(old);
+    });
     adoptedOf.set(owner, list);
     return list;
   }
   var adoptedProp = {
     configurable: true, enumerable: true,
     get: function () { return adoptedList(this); },
-    set: function (v) { adoptedList(this)[$$replace](v); },
+    set: function (v) { adoptedSet.get(adoptedList(this))(v); },
   };
   if (g.ShadowRoot && g.ShadowRoot.prototype) Object.defineProperty(g.ShadowRoot.prototype, "adoptedStyleSheets", adoptedProp);
   // On Document.prototype, where feature checks look (Lit's).
@@ -1179,6 +1318,7 @@
         return sheetRules(src, sh);
       });
       if (src === false || !host.sheetSrc) c[$$f].owner = null;
+      c[$$f].opaque = src === false;
       c[$$f].href = href;
     }
     c[$$f].id = id;
@@ -1198,21 +1338,30 @@
   });
   if (g.HTMLLinkElement) Object.defineProperty(g.HTMLLinkElement.prototype, "sheet", sheetProp);
   var sheetLists = new WeakMap(); // document or shadow root → its styleSheets
+  function freshList(list) {
+    var f = list[$$f], out = [];
+    if (!f.of) return;
+    Array.prototype.forEach.call(f.of.querySelectorAll("style, link"), function (el) {
+      var sh = sheetOf(el);
+      if (sh) out.push(sh);
+    });
+    if (out.length !== f.items.length || out.some(function (x, i) { return x !== f.items[i]; })) {
+      f.items = out;
+      indexed(list, out, 0);
+    }
+  }
+  omAttr(StyleSheetList, "length", function (f, l) { freshList(l); return f.items.length; });
+  omMethod(StyleSheetList, "item", 1, function (f, i) { freshList(this); var x = f.items[i >>> 0]; return x === undefined ? null : x; });
   var styleSheetsProp = {
     configurable: true, enumerable: true,
     get: function () {
-      var out = [];
-      Array.prototype.forEach.call(this.querySelectorAll("style, link"), function (el) {
-        var sh = sheetOf(el);
-        if (sh) out.push(sh);
-      });
       // (always the same list, brought up to date)
       var list = sheetLists.get(this);
-      if (!list) sheetLists.set(this, list = makeList(StyleSheetList, out));
-      else if (out.length !== list[$$f].items.length || out.some(function (x, i) { return x !== list[$$f].items[i]; })) {
-        list[$$f].items = out;
-        indexed(list, out, 0);
+      if (!list) {
+        sheetLists.set(this, list = makeList(StyleSheetList, []));
+        list[$$f].of = this;
       }
+      freshList(list);
       return list;
     },
   };
@@ -3595,7 +3744,7 @@
         watch(e, 200);
       });
     })();
-    def(perf, "toJSON", function toJSON() { return { timeOrigin: perf.timeOrigin, timing: timing, navigation: perf.navigation }; });
+    def(perf, "toJSON", function toJSON() { return host.inWorker ? { timeOrigin: perf.timeOrigin } : { timeOrigin: perf.timeOrigin, timing: timing, navigation: perf.navigation }; });
     // (Performance's, not to be called on anything else.)
     ["mark", "measure", "clearMarks", "clearMeasures", "clearResourceTimings", "setResourceTimingBufferSize", "getEntries", "getEntriesByType",
       "getEntriesByName", "toJSON"].forEach(function (k) {
@@ -10526,7 +10675,7 @@
   // as something else.
   function transferList(t, self, of) {
     var out = { objs: [], kinds: [], streamPorts: [], ids: function (x) { return x === undefined ? transferIDs(out) : isStream(x) && streamLocked(x) ? "A " + out.kinds[out.objs.indexOf(x)] : undefined; } };
-    if (t === undefined || t === null) return out;
+    if (t === undefined) return out;
     of = of ? "Failed to read the 'transfer' property from '" + of + "': " : "";
     if (typeof t !== "object" && typeof t !== "function") throw new TypeError(of + "The provided value cannot be converted to a sequence.");
     if (typeof t[Symbol.iterator] !== "function") throw new TypeError(of + "The object must have a callable @@iterator property.");
@@ -10589,6 +10738,7 @@
   }
   // postMessage's arguments: (data, transfer) or (data, {transfer}).
   function transferArg(a) {
+    if (a === null) return undefined;
     if (a && typeof a === "object" && typeof a[Symbol.iterator] !== "function") return a.transfer;
     return a;
   }
@@ -10598,13 +10748,7 @@
     constructor(token) {
       if (token !== $$make) throw new TypeError("Illegal constructor");
       super();
-      this[$$pid] = 0; this[$$queue] = []; this[$$started] = false; this[$$closed] = false; this[$$dead] = false; this[$$onmessage] = null;
-    }
-    get onmessage() { return this[$$onmessage]; }
-    set onmessage(f) {
-      if (this[$$onmessage]) this.removeEventListener("message", this[$$onmessage]);
-      this[$$onmessage] = typeof f === "function" ? f : null;
-      if (this[$$onmessage]) { this.addEventListener("message", this[$$onmessage]); this.start(); }
+      this[$$pid] = 0; this[$$queue] = []; this[$$started] = false; this[$$closed] = false; this[$$dead] = false;
     }
     postMessage(data, t) {
       var tl = transferList(transferArg(t), this, transferOf(t));
@@ -10633,16 +10777,13 @@
       });
     }
   }
-  ["onmessageerror", "onclose"].forEach(function (k) {
-    var typ = k.slice(2), $$h = host.priv(k);
-    Object.defineProperty(MessagePort.prototype, k, { configurable: true, enumerable: true,
-      get: function () { return this[$$h] || null; },
-      set: function (f) {
-        if (this[$$h]) this.removeEventListener(typ, this[$$h]);
-        this[$$h] = typeof f === "function" ? f : null;
-        if (this[$$h]) this.addEventListener(typ, this[$$h]);
-      } });
-  });
+  host.handlerProps(MessagePort.prototype, "message messageerror");
+  (function (P, start) { // (a handler for messages starts it)
+    var d = Object.getOwnPropertyDescriptor(P, "onmessage"), set = d.set;
+    d.set = { set onmessage(f) { set.call(this, f); start.call(this); } };
+    d.set = Object.getOwnPropertyDescriptor(d.set, "onmessage").set;
+    Object.defineProperty(P, "onmessage", d);
+  })(MessagePort.prototype, MessagePort.prototype.start);
   def(g, "MessagePort", MessagePort);
   host.portHooks(
     function (port, data, ports, failed) { port[$$queue].push([data, ports, failed]); port[$$flush](); },
@@ -10652,8 +10793,7 @@
       if (Array.isArray(waiting)) p[$$queue] = waiting;
       return p;
     },
-    function (port) { var q = port[$$queue]; port[$$queue] = []; return q; },
-    function (port) { if (!port[$$dead]) port.dispatchEvent(new Event("close")); });
+    function (port) { var q = port[$$queue]; port[$$queue] = []; return q; });
   function MessageChannel() {
     if (!new.target) throw new TypeError("Failed to construct 'MessageChannel': Please use the 'new' operator.");
     var a = new MessagePort($$make), b = new MessagePort($$make), ids = host.portPair(a, b);
@@ -10688,15 +10828,22 @@
   // A dedicated worker (web/zscriptworker.go): its own runtime, on its
   // own thread; messages to it and from it are cloned across.
   var $$wid = host.priv("wid");
+  // credentialsOf is a worker's option.
+  function credentialsOf(opts, of) {
+    var c = opts && typeof opts === "object" && opts.credentials !== undefined ? String(opts.credentials) : "same-origin";
+    if (c !== "omit" && c !== "same-origin" && c !== "include") throw new TypeError("Failed to construct '" + of + "': Failed to read the 'credentials' property from 'WorkerOptions': The provided value '" + c + "' is not a valid enum value of type RequestCredentials.");
+    return c;
+  }
   class Worker extends EventTarget {
     constructor(url, opts) {
       super();
       if (arguments.length < 1) throw new TypeError("Failed to construct 'Worker': 1 argument required, but only 0 present.");
       if (opts !== undefined && opts !== null && typeof opts !== "object") throw new TypeError("Failed to construct 'Worker': The provided value is not of type 'WorkerOptions'.");
       url = host.trustedText("TrustedScriptURL", url, "Worker constructor", "construct 'Worker'");
+      var creds = credentialsOf(opts, "Worker");
       var type = opts && opts.type !== undefined ? String(opts.type) : "classic";
       if (type !== "classic" && type !== "module") throw new TypeError("Failed to construct 'Worker': The provided value '" + type + "' is not a valid enum value of type WorkerType.");
-      this[$$wid] = host.workerNew(this, url, type, opts && opts.name !== undefined ? String(opts.name) : "");
+      this[$$wid] = host.workerNew(this, url, type, opts && opts.name !== undefined ? String(opts.name) : "", creds);
     }
     postMessage(data, t) {
       var tl = transferList(transferArg(t), null, transferOf(t));
@@ -10716,18 +10863,18 @@
       super();
       if (arguments.length < 1) throw new TypeError("Failed to construct 'SharedWorker': 1 argument required, but only 0 present.");
       url = host.trustedText("TrustedScriptURL", url, "SharedWorker constructor", "construct 'SharedWorker'");
-      var name = "", type = "classic";
+      var name = "", type = "classic", creds = credentialsOf(opts, "SharedWorker");
       if (opts !== undefined && opts !== null && typeof opts === "object") {
         if (opts.name !== undefined) name = String(opts.name);
         if (opts.type !== undefined) type = String(opts.type);
         if (type !== "classic" && type !== "module") throw new TypeError("Failed to construct 'SharedWorker': The provided value '" + type + "' is not a valid enum value of type WorkerType.");
-      } else if (opts !== undefined) {
+      } else if (opts !== undefined && opts !== null) {
         name = String(opts);
       }
       var ch = new MessageChannel();
       this[$$swport] = ch.port1;
       var tl = transferList([ch.port2], null);
-      host.sharedWorkerNew(this, url, type, name, tl.objs, tl.ids);
+      host.sharedWorkerNew(this, url, type, name, tl.objs, tl.ids, creds + (opts && opts.extendedLifetime ? " extended" : ""));
       transferred(tl);
     }
     get port() { return this[$$swport]; }
@@ -10994,6 +11141,7 @@
       var ev = message === null ? new Event("error", { cancelable: true }) :
         new ErrorEvent("error", { message: message, filename: filename, lineno: lineno, colno: colno, error: null, cancelable: true });
       w.dispatchEvent(ev);
+      return ev.defaultPrevented;
     });
   // targetOrigin, from postMessage's second argument.
   function targetOrigin(o) {
@@ -11882,7 +12030,9 @@
   };
   def(g, "ResizeObserver", ResizeObserver);
 
-  def(g, "CSS", { supports: function supports(a, b) { return arguments.length > 1 ? host.cssSupports(String(a), String(b)) : host.cssSupports(String(a)); }, escape: function escape(s) {
+  def(g, "CSS", { supports: function supports(a, b) {
+    if (!arguments.length) throw new TypeError("Failed to execute 'supports' on 'CSS': 1 argument required, but only 0 present.");
+    return arguments.length > 1 ? host.cssSupports(String(a), String(b)) : host.cssSupports(String(a)); }, escape: function escape(s) {
     if (!arguments.length) throw new TypeError("Failed to execute 'escape' on 'CSS': 1 argument required, but only 0 present.");
     s = String(s);
     return s.replace(/[^]/g, function (c, i) {
@@ -11943,14 +12093,7 @@
       if (arguments.length < 1) throw new TypeError("Failed to construct 'BroadcastChannel': 1 argument required, but only 0 present.");
       this[$$bName] = String(name);
       this[$$closed] = false;
-      this[$$onmessage] = null;
       host.bcOpen(this, this[$$bName]);
-    }
-    get onmessage() { return this[$$onmessage]; }
-    set onmessage(f) {
-      if (this[$$onmessage]) this.removeEventListener("message", this[$$onmessage]);
-      this[$$onmessage] = typeof f === "function" ? f : null;
-      if (this[$$onmessage]) this.addEventListener("message", this[$$onmessage]);
     }
     postMessage(data) {
       if (this[$$closed]) throw new DOMException("Failed to execute 'postMessage' on 'BroadcastChannel': Channel is closed", "InvalidStateError");
@@ -11966,7 +12109,7 @@
     if (!c[$$closed]) c.dispatchEvent(messageEvent({ data: data, origin: origin }));
   });
   slotAcc(BroadcastChannel.prototype, "name", $$bName);
-  host.handlerProps(BroadcastChannel.prototype, "messageerror");
+  host.handlerProps(BroadcastChannel.prototype, "message messageerror");
   def(g, "BroadcastChannel", BroadcastChannel);
 
   // ------------------------------------- screen.orientation, visualViewport --

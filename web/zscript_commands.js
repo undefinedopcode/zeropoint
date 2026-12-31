@@ -6,7 +6,7 @@
 // Changes: isBefore takes null as the place after the document's end
 // (where the range's end is in the document's last node); an element
 // that's contenteditable=plaintext-only is an editing host (as HTML
-// has it now).
+// has it now); getComputedStyle is one that knows elements not in the page.
 //
 // # The 3-Clause BSD License
 //
@@ -25,6 +25,9 @@
 var box = g.__host;
 delete g.__host;
 var getSelection = box.getSelection;
+// (what isn't in the page has a style here, though pages see none)
+var styleFrom = g.getComputedStyle;
+function getComputedStyle(node) { return styleFrom.call(g, node, null, "\u0000anywhere"); }
 
 var htmlNamespace = "http://www.w3.org/1999/xhtml";
 

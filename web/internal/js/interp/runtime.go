@@ -29,6 +29,9 @@ type Throw struct {
 	uncatchable bool         // an interrupt: no handler catches it
 	told        bool         // the throw hook has been told of it
 	at          []StackFrame // an interrupt's: where the script was
+	// From is where it was thrown, for one that came through native code
+	// from another run (or is of a script that didn't parse).
+	From func() (file string, line, col int)
 }
 
 // interruptThrow is the uncatchable throw that stops a script Interrupt
@@ -438,6 +441,11 @@ func (rt *Runtime) ThrownBy(th *Throw) func() (file string, line, col int) {
 }
 
 func (t thrownAt) place() (file string, line, col int) {
+	if t.th != nil && t.th.From != nil {
+		if file, line, col = t.th.From(); line > 0 {
+			return
+		}
+	}
 	f := t.f
 	if f == nil || f.File == nil {
 		return "", 0, 0

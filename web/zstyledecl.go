@@ -131,13 +131,20 @@ func (s *styleSrc) set(e *scriptEnv, prop, value, prio string) {
 	if s.plain && prio == "important" {
 		return
 	}
+	var few [8]style.Decl
+	was := append(few[:0], b.Decls...)
 	if strings.TrimSpace(value) == "" {
-		if b.Get(prop) == "" && b.Priority(prop) == "" && !hasDecl(b, prop) {
+		if !strings.EqualFold(prop, "all") && b.Get(prop) == "" && b.Priority(prop) == "" && !hasDecl(b, prop) {
 			return
 		}
 		b.Remove(prop)
 	} else if !b.Set(prop, value, prio == "important", s.valid(e)) {
 		return
+	}
+	if slices.EqualFunc(was, b.Decls, func(a, b style.Decl) bool {
+		return a.Name == b.Name && a.Value == b.Value && a.Important == b.Important
+	}) {
+		return // (it's as it was: the attribute isn't written)
 	}
 	s.commit()
 }
@@ -174,6 +181,9 @@ func (s *styleSrc) valid(e *scriptEnv) style.Valid {
 	}
 	sty := e.d.styler
 	return func(prop string, v []css.Token) bool {
+		if prop == "size" || prop == "page-orientation" { // (no properties, but an @page's descriptors)
+			return css.PageDescriptorOK(prop, v)
+		}
 		if only != nil && !only(prop) {
 			return false
 		}

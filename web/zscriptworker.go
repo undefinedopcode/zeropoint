@@ -13,6 +13,7 @@ package web
 
 import (
 	_ "embed"
+	"errors"
 	"fmt"
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
@@ -63,6 +64,9 @@ type worker struct {
 	service bool
 	// starting: it's running its script (its own thread).
 	starting bool
+	from     *url.URL    // its owner's page's address
+	opaque   uint64      // for one of its owner's opaque origin: that origin's
+	creds    string      // a module's: how it's fetched ("": "same-origin")
 	pol      *pagePolicy // its owner's, which its own script (and what that imports) loads under
 	// worklet: a context's AudioWorklet's (audioworklet.go).
 	worklet *audioWorklet
@@ -110,8 +114,9 @@ func (w *worker) end() {
 
 // newWorker makes a worker of e's, for its script at u, and starts it
 // (e's thread). What its goroutine needs of e's engine is read here.
-func (e *scriptEnv) newWorker(obj *js.Object, u *url.URL, module bool, name string) *worker {
+func (e *scriptEnv) newWorker(obj *js.Object, u *url.URL, module bool, name, creds string, shared bool) *worker {
 	w := e.makeWorker(obj, u, module, name)
+	w.creds, w.shared = creds, shared
 	go w.run()
 	return w
 }
@@ -144,6 +149,10 @@ func (e *scriptEnv) makeWorker(obj *js.Object, u *url.URL, module bool, name str
 		w.env.csp = slices.Clone(e.csp) // (else its script's response's: workerMain)
 	}
 	w.pol = e.polOf().away()
+	w.from = e.d.hereURL()
+	if u.Scheme == "blob" {
+		w.opaque = e.opaqueID()
+	}
 	wz.setPolicy(e.z.docPolicy()) // (till its script's response says)
 	w.env.ownerOrigin, w.env.ownerTop = e.captureOrigin(), e.sameOriginAsTop()
 	if e.z.notifier != nil {
@@ -227,16 +236,21 @@ func (w *worker) run() {
 // workerMain fetches the worker's script and runs it (or, a module, its
 // graph); an error is its not loading (what it throws is the script's).
 func (e *scriptEnv) workerMain() error {
-	u := e.d.url.String()
+	at := *e.d.url
+	at.Fragment, at.RawFragment = "", ""
+	u := at.String()
 	if e.worker.module {
 		e.mods.pol, e.mods.kind = e.worker.pol, "worker-src"
-		if err := e.mods.graph(u, fetchOpts{}); err != nil {
+		if err := e.mods.graph(u, fetchOpts{outside: e.worker.from, stays: true, credentials: strings.HasPrefix(e.worker.creds, "include"), omit: strings.HasPrefix(e.worker.creds, "omit")}); err != nil {
 			return err
 		}
 		if h := e.mods.head.Load(); h != nil {
 			e.csp = headerCSP(*h)
 		}
 		e.d.setPol(e.csp, e)
+		if m, _ := e.mods.entry(u); m != nil {
+			e.workerAt(u, m.url)
+		}
 		e.mods.pol = nil // (import(): its own policy's to say)
 		if err := e.mods.unfit(u); err != nil {
 			return err // (its Worker's told of an error, not of what it is)
@@ -260,13 +274,7 @@ func (e *scriptEnv) workerMain() error {
 		e.z.setPolicy(parseReferrerPolicy(h.Values("Referrer-Policy")))
 	}
 	e.d.setPol(e.csp, e)
-	if at, err := url.Parse(reply.URL); err == nil && strings.HasPrefix(u, "http") && at.Host != "" && reply.URL != u {
-		// (it was redirected there: that's where it is)
-		e.d.url, u = at, reply.URL
-		if m := e.worker.move; m != nil {
-			e.call(m.Value(), js.Undefined, js.Str(u))
-		}
-	}
+	u = e.workerAt(u, reply.URL)
 	w := e.worker
 	if w.shared {
 		p, err := e.vm.Compile(u, src)
@@ -284,6 +292,21 @@ func (e *scriptEnv) workerMain() error {
 	return nil
 }
 
+// workerAt has the worker, whose script was at u, where it was redirected
+// to: to is where it is (u, if it wasn't), as it gives.
+func (e *scriptEnv) workerAt(u, to string) string {
+	at, err := url.Parse(to)
+	if err != nil || at.Host == "" || to == u || !strings.HasPrefix(u, "http") {
+		return u
+	}
+	e.d.url, e.d.base = at, at
+	clear(e.bases)
+	if m := e.worker.move; m != nil {
+		e.call(m.Value(), js.Undefined, js.Str(to))
+	}
+	return to
+}
+
 // workerFetch fetches a worker's classic script (its own, or one it
 // imports), logged as the page's requests are. An imported one can be
 // another origin's without its leave (no-cors): muted says it was, and
@@ -295,7 +318,7 @@ func (e *scriptEnv) workerFetch(u string, imported bool) (src string, reply *hos
 	}
 	if at, err := url.Parse(u); err == nil {
 		if !imported {
-			req.refuse = e.worker.pol.hop("worker-src", at)
+			req.refuse = staysAt(at, e.worker.pol.hop("worker-src", at))
 		} else if p := e.polOf(); p != nil { // (importScripts)
 			if !p.script("script-src-elem", at, "") {
 				return "", nil, false, errPolicy
@@ -329,7 +352,17 @@ func (e *scriptEnv) workerFetch(u string, imported bool) (src string, reply *hos
 	if status < 200 || status >= 300 {
 		return "", nil, false, fmt.Errorf("status %d", status)
 	}
-	return string(b), reply, muted, nil
+	if !muted && strings.HasPrefix(u, "http") {
+		h := http.Header{}
+		for _, kv := range reply.Headers {
+			h.Add(kv[0], kv[1])
+		}
+		if t := h.Get("Content-Type"); (imported || noSniff(h)) && !jsType(t) {
+			return "", nil, false, fmt.Errorf("its type (%q) isn't a script's", t)
+		}
+	}
+	// (always UTF-8, whatever it says it is)
+	return strings.ToValidUTF8(strings.TrimPrefix(string(b), "\ufeff"), "\ufffd"), reply, muted, nil
 }
 
 // workerScope makes e's global scope a worker's (zscript_worker.js).
@@ -354,6 +387,20 @@ func (e *scriptEnv) workerScope() {
 	})
 	e.vm.FinishScope()
 	e.applyIDL(true)
+}
+
+// staysAt is refuse (nil: none), for what mustn't be redirected from u's
+// origin to another.
+func staysAt(u *url.URL, refuse func(*url.URL) error) func(*url.URL) error {
+	return func(to *url.URL) error {
+		if origin(to) != origin(u) {
+			return errors.New("it was redirected to another origin")
+		}
+		if refuse != nil {
+			return refuse(to)
+		}
+		return nil
+	}
 }
 
 // toOwner runs f as a task in the worker's owner (with its runtime),
@@ -388,7 +435,7 @@ func (e *scriptEnv) workerUncaughtAt(ex *js.Exception, file string, line, col in
 }
 
 func (e *scriptEnv) workerTell(msg, file string, line, col int, thrown js.Value) {
-	if e.inUncaught || e.selfErrFn.IsUndefined() {
+	if e.selfErrFn.IsUndefined() {
 		return
 	}
 	if i := strings.IndexByte(msg, '\n'); i >= 0 {
@@ -397,17 +444,31 @@ func (e *scriptEnv) workerTell(msg, file string, line, col int, thrown js.Value)
 	if k, rest, ok := strings.Cut(msg, ": "); ok && strings.HasPrefix(rest, k+": ") {
 		msg = rest // a compile error says its kind twice
 	}
-	msg = "Uncaught " + msg
+	if !strings.HasPrefix(msg, "Uncaught ") { // (a worker's of its own)
+		msg = "Uncaught " + msg
+	}
 	handled := false
-	e.reporting(func() {
-		handled = e.call(e.selfErrFn, js.Undefined, e.vm.ToValue(msg), e.vm.ToValue(file), e.vm.ToValue(line), e.vm.ToValue(col), thrown).Truthy()
-	})
+	if !e.inUncaught { // (one its error handler threw goes to its Worker only)
+		e.reporting(func() {
+			handled = e.call(e.selfErrFn, js.Undefined, e.vm.ToValue(msg), e.vm.ToValue(file), e.vm.ToValue(line), e.vm.ToValue(col), thrown).Truthy()
+		})
+	}
 	if handled || e.worker.shared && !e.worker.starting || e.worker.service {
 		return // (a shared worker's go to the console only, once it's started)
 	}
 	w := e.worker
 	e.toOwner(func(o *scriptEnv) {
-		o.call(o.workerErrFn, js.Undefined, w.obj.Value(), o.vm.ToValue(msg), o.vm.ToValue(file), o.vm.ToValue(line), o.vm.ToValue(col))
+		if o.call(o.workerErrFn, js.Undefined, w.obj.Value(), o.vm.ToValue(msg), o.vm.ToValue(file), o.vm.ToValue(line), o.vm.ToValue(col)).Truthy() || w.shared {
+			return
+		}
+		// (what its Worker doesn't handle is its owner's)
+		if o.worker != nil {
+			o.workerTell(msg, file, line, col, js.Null)
+		} else if !o.inUncaught && !o.winErrFn.IsUndefined() && !o.gone() {
+			o.reporting(func() {
+				o.call(o.winErrFn, js.Undefined, o.vm.ToValue(msg), o.vm.ToValue(file), o.vm.ToValue(line), o.vm.ToValue(col), js.Null)
+			})
+		}
 	})
 }
 
@@ -415,7 +476,7 @@ func (e *scriptEnv) workerTell(msg, file string, line, col int, thrown js.Value)
 // workers) and, in a worker, its global scope's host functions.
 func (e *scriptEnv) setupWorkers(host *js.Object) {
 	vm := e.vm
-	// workerNew(obj, url, type, name): a new worker's id.
+	// workerNew(obj, url, type, name, credentials): a new worker's id.
 	host.SetOperation("workerNew", 0, func(c js.Call) js.Value {
 		obj := vm.ToObject(c.Arg(0))
 		raw := c.Arg(1).String()
@@ -423,7 +484,6 @@ func (e *scriptEnv) setupWorkers(host *js.Object) {
 		if err != nil || u.Scheme == "" {
 			panic(e.domErr("SyntaxError", "Failed to construct 'Worker': The URL '"+raw+"' is invalid."))
 		}
-		u.Fragment, u.RawFragment = "", ""
 		here := e.z.docOrigin()
 		switch u.Scheme {
 		case "data":
@@ -451,11 +511,11 @@ func (e *scriptEnv) setupWorkers(host *js.Object) {
 			e.post(func() { e.call(e.workerErrFn, js.Undefined, obj.Value(), js.Null) })
 			return vm.ToValue(0)
 		}
-		w := e.newWorker(obj, u, c.Arg(2).String() == "module", c.Arg(3).String())
+		w := e.newWorker(obj, u, c.Arg(2).String() == "module", c.Arg(3).String(), c.Arg(4).String(), false)
 		return vm.ToValue(w.id)
 	})
-	// sharedWorkerNew(obj, url, type, name, transferObjs, transferPortIds):
-	// connects SharedWorker obj to its worker (started if it isn't
+	// sharedWorkerNew(obj, url, type, name, transferObjs, transferPortIds,
+	// credentials): connects SharedWorker obj to its worker (started if it isn't
 	// running), the port transferred coming to it in a connect event.
 	host.SetOperation("sharedWorkerNew", 0, func(c js.Call) js.Value {
 		obj := vm.ToObject(c.Arg(0))
@@ -464,7 +524,6 @@ func (e *scriptEnv) setupWorkers(host *js.Object) {
 		if err != nil || u.Scheme == "" {
 			panic(e.domErr("SyntaxError", "Failed to construct 'SharedWorker': The URL '"+raw+"' is invalid."))
 		}
-		u.Fragment, u.RawFragment = "", ""
 		here := e.z.docOrigin()
 		switch u.Scheme {
 		case "data":
@@ -479,22 +538,22 @@ func (e *scriptEnv) setupWorkers(host *js.Object) {
 			e.post(func() { e.call(e.workerErrFn, js.Undefined, obj.Value(), js.Null) })
 			return js.Undefined
 		}
-		module, name := c.Arg(2).String() == "module", c.Arg(3).String()
+		module, name, creds := c.Arg(2).String() == "module", c.Arg(3).String(), c.Arg(6).String()
 		t := e.transferOf(c.Arg(4), c.Arg(5))
-		key := e.z.storageDir + "\x00" + here + "\x00" + u.String() + "\x00" + name
-		if u.Scheme == "data" {
-			key += "\x00" + strconv.FormatUint(workerSeq.Load(), 10) // (an opaque origin's: its own)
+		part := e.z.storageKey(e.z.pageURL()) // (partitioned, as storage is)
+		if here == "null" {
+			part = "null:" + strconv.FormatUint(e.opaqueID(), 10)
 		}
+		key := e.z.storageDir + "\x00" + part + "\x00" + u.String() + "\x00" + name
 		w := sharedWorkerFor(key)
-		if w != nil && w.module != module {
-			// (the same worker, asked for as another type)
+		if w != nil && (w.module != module || w.creds != creds) {
+			// (the same worker, asked for with other options)
 			e.post(func() { e.call(e.workerErrFn, js.Undefined, obj.Value(), js.Null) })
 			e.lost(e.packed(e, js.Null, t))
 			return js.Undefined
 		}
 		if w == nil {
-			w = e.newWorker(obj, u, module, name)
-			w.shared = true
+			w = e.newWorker(obj, u, module, name, creds, true)
 			delete(e.workers, w.id) // (not ended with e: with the last of its clients)
 		}
 		e.sharedJoin(key, w)
@@ -605,7 +664,22 @@ func (e *scriptEnv) setupWorkers(host *js.Object) {
 		})
 		return js.Undefined
 	})
-	// importScript(url): fetched and run now, in the global scope; what
+	// importCheck(url) says where a script to be imported is: a blob: URL
+	// revoked by one imported before it is good still ("": it isn't).
+	host.SetOperation("importCheck", 0, func(c js.Call) js.Value {
+		raw := c.Arg(0).String()
+		u, err := url.Parse(e.resolve(raw))
+		if err != nil || u.Scheme == "" {
+			panic(e.domErr("SyntaxError", "Failed to execute 'importScripts' on 'WorkerGlobalScope': The URL '"+raw+"' is invalid."))
+		}
+		if u.Scheme == "blob" {
+			if b, ok := blobAt(u); !ok || !b.alive() {
+				return js.Str("")
+			}
+		}
+		return js.Str(u.String())
+	})
+	// importScript(url, gone): fetched and run now, in the global scope; what
 	// it throws is thrown.
 	host.SetOperation("importScript", 0, func(c js.Call) js.Value {
 		raw := c.Arg(0).String()
@@ -613,9 +687,14 @@ func (e *scriptEnv) setupWorkers(host *js.Object) {
 		if err != nil || u.Scheme == "" {
 			panic(e.domErr("SyntaxError", "Failed to execute 'importScripts' on 'WorkerGlobalScope': The URL '"+raw+"' is invalid."))
 		}
-		e.waiting.Add(1)
-		src, reply, muted, err := e.workerFetch(u.String(), true)
-		e.waiting.Add(-1)
+		var src string
+		var reply *hostReply
+		var muted bool
+		if err = errors.New("the blob: URL has been revoked"); !c.Arg(1).Truthy() {
+			e.waiting.Add(1)
+			src, reply, muted, err = e.workerFetch(u.String(), true)
+			e.waiting.Add(-1)
+		}
 		if err != nil {
 			panic(e.domErr("NetworkError", "Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '"+u.String()+"' failed to load."))
 		}

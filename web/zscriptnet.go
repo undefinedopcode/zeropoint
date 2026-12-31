@@ -683,12 +683,15 @@ func (e *scriptEnv) setupNet() {
 	host.SetOperation("vtAnimate", 0, func(c js.Call) js.Value { e.vtAnimate(); return js.Undefined })
 	host.SetOperation("vtGone", 0, func(c js.Call) js.Value { return js.Bool(e.z.vtGone()) })
 	host.SetOperation("ruleSelector", 2, func(c js.Call) js.Value {
-		return js.Bool(css.ValidRuleSelector(c.Arg(0).String(), c.Arg(1).Truthy()))
+		return js.Bool(css.ValidRuleSelector(c.Arg(0).String(), c.Arg(1).Truthy(), prefixList(c.Arg(2))))
 	})
 	// selectorText and queryText: a selector's and a condition's text as
 	// CSSOM has it.
-	host.SetOperation("selectorText", 1, func(c js.Call) js.Value { return js.Str(css.SelectorText(c.Arg(0).String(), c.Arg(1).Truthy())) })
+	host.SetOperation("selectorText", 1, func(c js.Call) js.Value {
+		return js.Str(css.SelectorText(c.Arg(0).String(), c.Arg(1).Truthy(), prefixList(c.Arg(2))))
+	})
 	host.SetOperation("mediaOK", 1, func(c js.Call) js.Value { return js.Bool(css.MediaQueryOK(css.Tokenize(c.Arg(0).String()))) })
+	host.SetOperation("supportsOK", 1, func(c js.Call) js.Value { return js.Bool(css.ConditionOK(c.Arg(0).String())) })
 	host.SetOperation("queryText", 2, func(c js.Call) js.Value {
 		return js.Str(css.ConditionText(c.Arg(0).String(), c.Arg(1).Truthy()))
 	})
@@ -1252,14 +1255,29 @@ func (e *scriptEnv) setupNet() {
 			base = b
 		}
 		if u, err := refURL(base, p.URL); err == nil {
-			out[5] = u.String()
 			if e.d.sheets != nil && (p.Supports == nil || css.SupportsCondition(*p.Supports, css.Options{Supports: e.d.styler.Supports})) {
+				out[5] = u.String()
 				if src, ok := e.d.sheets.has(u.String()); ok {
 					out[4] = src
 				}
 			}
 		}
 		return vm.ToValue(out)
+	})
+	// templatesOf(a, b): one of the documents is where the other's
+	// templates' contents are.
+	host.SetOperation("templatesOf", 2, func(c js.Call) js.Value {
+		a, b := e.nodeOf(c.Arg(0)), e.nodeOf(c.Arg(1))
+		return js.Bool(a != nil && b != nil && a.Doc().Inert() == b.Doc().Inert())
+	})
+	// importedText is an imported sheet's text (null: it hasn't come).
+	host.SetOperation("importedText", 1, func(c js.Call) js.Value {
+		if e.d.sheets != nil {
+			if src, ok := e.d.sheets.has(c.Arg(0).String()); ok {
+				return js.Str(src)
+			}
+		}
+		return js.Null
 	})
 	// cssSupports(prop, value) or cssSupports(condition): CSS.supports,
 	// by what the document's styler takes (as @supports is answered).
@@ -1269,7 +1287,7 @@ func (e *scriptEnv) setupNet() {
 		}
 		st := e.d.styler
 		if len(c.Args) >= 2 {
-			prop := strings.TrimSpace(c.Arg(0).String())
+			prop := c.Arg(0).String()
 			if !strings.HasPrefix(prop, "--") {
 				prop = strings.ToLower(prop)
 			}
@@ -2211,4 +2229,13 @@ func (e *scriptEnv) faceNudge(n *dom.Node) {
 		_, err := f(js.Undefined, arg)
 		return err
 	})
+}
+
+// prefixList is a list of namespace prefixes a script gives, joined by |
+// (nil: it gives none).
+func prefixList(v js.Value) []string {
+	if !v.IsString() {
+		return nil
+	}
+	return strings.Split(v.String(), "|")
 }

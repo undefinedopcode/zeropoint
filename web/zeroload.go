@@ -70,6 +70,11 @@ type sheetFetch struct {
 	done chan struct{}
 	src  string
 	err  error
+	// crossed: it isn't of the document's origin, its request went by way of
+	// another, or it had no answer: the page can't read it.
+	crossed bool
+	// empty: what came is no style sheet.
+	empty bool
 	// parsed is src parsed, as soon as it came.
 	parsed *style.Ahead
 }
@@ -173,7 +178,7 @@ func (l *sheetLoader) startAs(u, by string, blocking bool, prio priority) *sheet
 		if pu.Scheme == "data" {
 			mt, b, err := processDataURL(u)
 			if mt, _, _ = strings.Cut(mt, ";"); err == nil && !strings.EqualFold(strings.TrimSpace(mt), "text/css") {
-				err = fmt.Errorf("a style sheet of type %s", mt)
+				b, f.empty = nil, true // (as below)
 			}
 			if f.err = err; err == nil {
 				f.src = string(b)
@@ -184,7 +189,19 @@ func (l *sheetLoader) startAs(u, by string, blocking bool, prio priority) *sheet
 		// loaded, and sheets scripts add come after.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(l.ctx), loadLimit)
 		defer cancel()
-		r, err := l.fetch.Fetch(ctx, &Request{URL: pu, Referrer: l.ref, Dest: "style", by: by, blocking: blocking, prio: prio, Header: http.Header{"Accept": {"text/css,*/*;q=0.1"}}})
+		var crossed atomic.Bool
+		see := func(to *url.URL) error {
+			if l.ref == nil || !sameOrigin(to, l.ref) {
+				crossed.Store(true)
+			}
+			return nil
+		}
+		see(pu)
+		r, err := l.fetch.Fetch(ctx, &Request{URL: pu, Referrer: l.ref, Dest: "style", by: by, blocking: blocking, prio: prio, Header: http.Header{"Accept": {"text/css,*/*;q=0.1"}}, refuse: see})
+		if err == nil && r.URL != nil {
+			see(r.URL)
+		}
+		f.crossed = err != nil || crossed.Load()
 		if err != nil {
 			f.err = err
 			return
@@ -198,7 +215,10 @@ func (l *sheetLoader) startAs(u, by string, blocking bool, prio priority) *sheet
 		quirks := l.quirks
 		l.mu.Unlock()
 		if pu.Scheme == "http" || pu.Scheme == "https" {
-			if f.err = styleType(r.Header, quirks && l.ref != nil && sameOrigin(cmp.Or(r.URL, pu), l.ref)); f.err != nil {
+			if f.err = styleType(r.Header, quirks && !f.crossed); f.err != nil {
+				if t, _ := headerType(r.Header); !noSniff(r.Header) && !(f.crossed && (strings.HasSuffix(t, "html") || strings.HasSuffix(t, "xml") || strings.HasSuffix(t, "json"))) {
+					f.err, f.empty = nil, true // (it has loaded, as Chrome sees it, with nothing in it)
+				}
 				return
 			}
 		}
@@ -297,6 +317,23 @@ func (l *sheetLoader) get(u string) (string, error) {
 		return "", errLate
 	case <-l.ctx.Done():
 		return "", l.ctx.Err()
+	}
+}
+
+// opaque says whether the sheet that came from u isn't for its page to
+// read: another origin's, or one there was no answer for.
+func (l *sheetLoader) opaque(u string) bool {
+	l.mu.Lock()
+	f := l.sheets[u]
+	l.mu.Unlock()
+	if f == nil {
+		return false
+	}
+	select {
+	case <-f.done:
+		return f.crossed
+	default:
+		return false
 	}
 }
 

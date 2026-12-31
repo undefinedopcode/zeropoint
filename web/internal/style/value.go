@@ -428,7 +428,7 @@ func (u *units) parseInteger(ts []css.Token) (int, bool) {
 	if !ok || len(ts) == 1 && !ts[0].Int {
 		return 0, false
 	}
-	return int(math.Floor(n + 0.5)), true
+	return int(max(math.MinInt32, min(math.MaxInt32, math.Floor(n+0.5)))), true
 }
 
 // parseAngle reads an angle, in degrees.

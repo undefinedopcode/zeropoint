@@ -40,6 +40,8 @@
     "WebAssembly", "atob", "btoa", "clearInterval", "clearTimeout", "console", "crypto", "fetch", "isSecureContext", "navigator",
     "origin", "crossOriginIsolated", "performance", "queueMicrotask", "reportError", "setInterval", "setTimeout", "structuredClone"
   ]));
+  // (a page's loading isn't a worker's)
+  ["timing", "navigation"].forEach(function (k) { delete g.Performance.prototype[k]; delete g.performance[k]; });
   // (WebCodecs is a window's and its dedicated workers')
   if (info.shared || info.service) ["AudioData", "AudioDecoder", "AudioEncoder", "EncodedAudioChunk", "EncodedVideoChunk", "VideoColorSpace",
     "VideoDecoder", "VideoEncoder", "VideoFrame", "ImageDecoder", "ImageTrack", "ImageTrackList"].forEach(function (k) { keep.delete(k); });
@@ -157,7 +159,7 @@
   if (fonts) Object.defineProperty(WGS.prototype, "fonts", { get: { "get fonts": function () { return fonts; } }["get fonts"], enumerable: true, configurable: true });
 
   // ---------------------------------------------------------- messages --
-  var m = host.messaging;
+  var m = host.messaging, ConnectEvent = g.MessageEvent;
   if (!info.shared && !info.service) def(g, "postMessage", function postMessage(data, t) {
     var tl = m.transferList(m.transferArg(t), null, m.transferOf(t));
     host.selfPost(data, tl.objs, tl.ids);
@@ -166,11 +168,14 @@
   if (!info.service) def(g, "close", function close() { host.selfClose(); });
   def(g, "importScripts", function importScripts() {
     if (info.module) throw new TypeError("Failed to execute 'importScripts' on 'WorkerGlobalScope': Module scripts don't support importScripts().");
-    for (var i = 0; i < arguments.length; i++) host.importScript(host.trustedText("TrustedScriptURL", arguments[i], "WorkerGlobalScope importScripts", "execute 'importScripts' on 'WorkerGlobalScope'"));
+    // (all looked up before the first is run)
+    var all = Array.prototype.map.call(arguments, function (a) { return host.trustedText("TrustedScriptURL", a, "WorkerGlobalScope importScripts", "execute 'importScripts' on 'WorkerGlobalScope'"); });
+    var at = all.map(function (a) { return host.importCheck(a); });
+    for (var i = 0; i < all.length; i++) host.importScript(at[i] || all[i], !at[i]);
   });
   host.selfHooks(
     function (data, ports, failed) {
-      if (info.shared) g.dispatchEvent(new MessageEvent("connect", { data: "", source: ports[0], ports: Object.freeze(ports || []) }));
+      if (info.shared) g.dispatchEvent(new ConnectEvent("connect", { data: "", source: ports[0], ports: Object.freeze(ports || []) }));
       else g.dispatchEvent(m.messageEvent({ data: data, ports: Object.freeze(ports || []) }, failed));
     },
     function (message, filename, lineno, colno, error) {
