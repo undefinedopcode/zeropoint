@@ -187,14 +187,25 @@ func (j *jointHistory) size() int {
 	return len(j.steps)
 }
 
-// by is the step delta steps from the current one (ok: there is one).
-func (j *jointHistory) by(delta int) (step int, ok bool) {
+// from is the step delta steps from step (ok: there is one).
+func (j *jointHistory) from(step, delta int) (to int, ok bool) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	if i := j.at + delta; i >= 0 && i < len(j.steps) {
+	at := slices.Index(j.steps, step)
+	if at < 0 {
+		at = j.at
+	}
+	if i := at + delta; i >= 0 && i < len(j.steps) {
 		return j.steps[i], true
 	}
 	return 0, false
+}
+
+// has says whether step is there still.
+func (j *jointHistory) has(step int) bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return slices.Contains(j.steps, step)
 }
 
 // forUser is the step the browser's Back (dir -1) or Forward (1) goes to:
@@ -296,11 +307,11 @@ func (j *jointHistory) stepsOf(h *History) []int {
 	return nil
 }
 
-// go_ goes delta steps through the history of the page and its frames, as
-// a script asks (history.go).
-func (z *Zero) go_(delta int) {
+// goTo goes to a step of the history of the page and its frames, as a script
+// asked (history.go), if it's still there.
+func (z *Zero) goTo(step int) {
 	top := z.topEngine()
-	if step, ok := top.hist.joint.by(delta); ok && z.mayStep(step) {
+	if top.hist.joint.has(step) && z.mayStep(step) {
 		top.goStep(step, false)
 	}
 }

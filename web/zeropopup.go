@@ -26,6 +26,7 @@ type popup struct {
 	left     []*zframe            // frames whose iframes were taken out, to be closed
 	group    *ctxGroup            // its browsing context group (a top level's)
 	bcName   string               // its browsing context's name (window.name)
+	nowhere  bool                 // it began with nowhere to go: the page it goes to gets a window of its own (firstWindow)
 	opened   bool                 // a script opened it: a script may close it
 	closing  bool                 // closed, or closing
 	shutIn   *scriptEnv           // closing: whose task is to close it (its opener's)
@@ -99,7 +100,7 @@ func (z *Zero) openPopup(link string, how popupOpts) *Zero {
 	}
 	p := NewZero(o)
 	p.alone, p.bare = alone, how.popup && !how.noopener
-	p.opened = true
+	p.opened, p.nowhere = true, link == "" || link == "about:blank"
 	if b := z.boxed(); !b.allows("allow-popups-to-escape-sandbox") {
 		p.openerBoxes = b
 	}

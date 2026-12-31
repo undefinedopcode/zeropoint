@@ -417,6 +417,9 @@ func (z *Zero) frameSource(f *zframe) {
 	}
 	first := f.fresh
 	f.fresh = false
+	if first && src == "about:blank" {
+		f.child.nowhere = true
+	}
 	if src == f.source {
 		return
 	}

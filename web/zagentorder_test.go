@@ -239,3 +239,22 @@ func TestFrameSendsPage(t *testing.T) {
 		}
 	}
 }
+
+// Where history.go goes is settled as it's called: what's pushed right
+// after doesn't change it, nor does it go to what a push took away.
+func TestGoThenPush(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><body><p>x`), "https://e.com/")
+	z.Settle(testText, 400, 300, 200*time.Millisecond)
+	for _, c := range [][3]string{
+		{`for (const h of ["#a", "#b", "#c"]) location.hash = h; history.go(-1); history.pushState("p", "", "#p")`, "#b", "2"},
+		{`history.go(-1); history.replaceState("q", "", "#q")`, "#a", "1"},
+		{`history.go(1); history.pushState("s", "", "#s"); history.pushState("t", "", "#t")`, "#t", "3"},
+		{`history.go(-1); history.go(-1)`, "#a", "1"},
+	} {
+		eval(t, z, c[0]+`; var told = 0; setTimeout(() => setTimeout(() => told = 1, 30), 30); 0`)
+		turnTill(t, z, `told == 1`)
+		if got := eval(t, z, `location.hash + " " + navigation.currentEntry.index`); got != c[1]+" "+c[2] {
+			t.Errorf("%s: at %s, not %s %s", c[0], got, c[1], c[2])
+		}
+	}
+}

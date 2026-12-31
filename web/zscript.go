@@ -112,6 +112,7 @@ type scriptEnv struct {
 	z                      *Zero
 	d                      *zeroDoc
 	winProxyFn             js.Value                      // the prelude's proxy for a window, by handle
+	goes, goesTo           int                           // history.go calls yet to be carried out, and the step the last goes to
 	opened                 bool                          // its document was opened, to be written
 	beaconBody             callable                      // the prelude's: a beacon's body and its type
 	beacons                atomic.Int64                  // bytes of beacons on their way

@@ -3,7 +3,8 @@ package web
 // A window begins with a blank page, which others may reach into at once:
 // w = open(url), or an iframe's contentWindow, then w.onload = f. The
 // page it goes to has the same window if it's of the same origin, so what
-// was put on it stays.
+// was put on it stays. (Not one that began with nowhere to go: Chrome has
+// the blank page it's at be a page like any other.)
 
 import (
 	"slices"
@@ -33,7 +34,7 @@ type keptListener struct {
 // firstWindow is e's, if d's page is to have the same window: nil if not.
 // (Its document.open()ed one is a page like any other.)
 func (e *scriptEnv) firstWindow(d *zeroDoc) *firstWindow {
-	if e.closed || !e.d.initial || e.opened || d.initial || !scriptable(d) ||
+	if e.closed || e.z.nowhere || !e.d.initial || e.opened || d.initial || !scriptable(d) ||
 		d.timing != nil && d.timing.kind == "reload" { // (reloaded, it's another's)
 		return nil
 	}

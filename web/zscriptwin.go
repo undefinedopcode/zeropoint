@@ -1928,14 +1928,30 @@ func (e *scriptEnv) setupLocation(g *js.Object) {
 			if o.leaving || !o.z.mayMove() {
 				return js.Undefined // (it's on its way: beforeunload)
 			}
+			// Where to is settled now, from where the ones asked for before
+			// this go: what the page adds meanwhile doesn't change it.
+			step, ok := 0, true
+			if d != 0 {
+				j := o.z.topEngine().hist.joint
+				from := j.now()
+				if o.goes > 0 {
+					from = o.goesTo
+				}
+				if step, ok = j.from(from, d); !ok {
+					return js.Undefined
+				}
+				o.goesTo = step
+			}
+			o.goes++
 			o.post(func() {
+				o.goes--
 				if o.z.traversing() {
 					return // (as it was asked to before: that one stands)
 				}
 				if d == 0 {
 					o.z.pageReload()
 				} else {
-					o.z.navPost(func() { o.z.go_(d) })
+					o.z.navPost(func() { o.z.goTo(step) })
 				}
 			})
 			return js.Undefined
