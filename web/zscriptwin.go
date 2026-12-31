@@ -1792,6 +1792,7 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 	g.SetOperation("matchMedia", 0, func(c js.Call) js.Value {
 		q := c.Arg(0).String()
 		ml := css.ParseMediaList(css.Tokenize(q))
+		z.frameSized()
 		o := vm.NewObjectWithProto(e.protos["MediaQueryList"])
 		o.SetSlot(mediaSym, &mediaRef{q: css.MediaText(q), n: e.mqlN, matches: func() bool { return ml.Matches(z.env(z.viewed.w, z.viewed.h, z.dark)) }, obj: o.Value()})
 		e.mqlN++

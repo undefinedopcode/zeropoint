@@ -3187,11 +3187,16 @@
 
   // Layout hooks: what wants to know the page was laid out (for the
   // screen): ResizeObservers, and paint timing. host.onLayout takes one.
-  var layoutHooks = new Set();
-  function runLayoutHooks() { layoutHooks.forEach(function (f) { f(); }); }
-  function layoutHook(f, on) {
+  // It's called again (depth: how deep the last told of were) till the
+  // ResizeObservers have no more to tell: what checkResizes gives.
+  var layoutHooks = new Set(), checkSizes = null;
+  function runLayoutHooks(depth) {
+    if (!depth) layoutHooks.forEach(function (f) { if (f !== checkSizes) f(); });
+    return checkSizes && layoutHooks.has(checkSizes) ? checkSizes(depth) : -1;
+  }
+  function layoutHook(f, on, due) {
     if (on) layoutHooks.add(f); else layoutHooks.delete(f);
-    if (host.onLayout) host.onLayout(layoutHooks.size ? runLayoutHooks : null);
+    if (host.onLayout) host.onLayout(layoutHooks.size ? runLayoutHooks : null, due);
   }
 
   // ------------------------------------------------------ User Timing --
@@ -11984,26 +11989,40 @@
       devicePixelContentBoxSize: size(Math.round(cw * dpr), Math.round(ch * dpr)),
     });
   }
-  function checkResizes() {
+  function depthOf(n) {
+    for (var d = 0; n; d++) n = n.assignedSlot || n.parentNode || n.host;
+    return d;
+  }
+  // checkResizes tells of the targets deeper than depth whose size has
+  // changed: all are found first, then each observer's told of its own. It
+  // gives how deep the shallowest of them is; -1 if there were none, -2 if
+  // there are others, not so deep.
+  function checkResizes(depth) {
+    var told = [], least = -1, left = false;
     resizeObservers.forEach(function (ro) {
-      var entries = [];
+      var active = [];
       ro[$$targets].forEach(function (t, el) {
         var s = host.boxSizes(el) || [0, 0, 0, 0, 0, 0];
         var w = t.box === "border-box" ? s[2] : s[0], h = t.box === "border-box" ? s[3] : s[1];
         if (w === t.last[0] && h === t.last[1]) return;
-        t.last = [w, h];
-        entries.push(sizeEntry(el, s));
+        var d = depthOf(el);
+        if (d <= depth) { left = true; return; }
+        if (least < 0 || d < least) least = d;
+        active.push([el, t, s, w, h]);
       });
-      if (entries.length) {
-        try { ro[$$cb].call(ro, entries, ro); } catch (err) { g.reportError(err); }
-        host.checkpoint();
-      }
+      if (active.length) told.push([ro, active]);
     });
+    if (!told.length) return left ? -2 : -1;
+    told.forEach(function (x) {
+      var ro = x[0];
+      var entries = x[1].map(function (a) { a[1].last = [a[3], a[4]]; return sizeEntry(a[0], a[2]); });
+      try { ro[$$cb].call(ro, entries, ro); } catch (err) { g.reportError(err); }
+      host.checkpoint();
+    });
+    return least;
   }
-  function watchResizes() {
-    layoutHook(checkResizes, resizeObservers.size > 0);
-    if (resizeObservers.size) g.setTimeout(checkResizes, 0);
-  }
+  checkSizes = checkResizes;
+  function watchResizes(due) { layoutHook(checkResizes, resizeObservers.size > 0, due); }
   function ResizeObserver(cb) {
     if (!(this instanceof ResizeObserver)) throw new TypeError("Failed to construct 'ResizeObserver': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
     if (typeof cb !== "function") throw new TypeError("Failed to construct 'ResizeObserver': parameter 1 is not of type 'Function'.");
@@ -12018,7 +12037,7 @@
     }
     this[$$targets].set(el, { box: box, last: [-1, -1] }); // as the spec has it: the first size is reported, 0x0 too
     resizeObservers.add(this);
-    watchResizes();
+    watchResizes(true);
   };
   ResizeObserver.prototype.unobserve = function (el) {
     this[$$targets].delete(el);

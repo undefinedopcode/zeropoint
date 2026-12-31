@@ -215,10 +215,18 @@ func (l *Layout) byRatio(b *Box, cbH float32) (float32, bool) {
 	return l.ratioFloor(b, ratioWidth(b, l.clampH(b, contentSize(b, hl, cbH, false), cbH))), true
 }
 
+// unscrolled says whether what's too big for a box of style s isn't scrolled
+// to in an axis (0: across): it has an automatic minimum size there. (One
+// that clips it in one axis may scroll in the other.)
+func unscrolled(s *style.Style, axis int) bool {
+	o := [2]string{s.OverflowX, s.OverflowY}[axis]
+	return o == "visible" || o == "clip" || s.OverflowClip>>axis&1 != 0
+}
+
 // ratioFloor is width w, which b has by its aspect-ratio, or what's in
 // it takes if that's more (its automatic minimum).
 func (l *Layout) ratioFloor(b *Box, w float32) float32 {
-	if s := b.Style; s.MinWidth.Kind == style.Auto && s.OverflowX == "visible" {
+	if s := b.Style; s.MinWidth.Kind == style.Auto && unscrolled(s, 0) {
 		mn, _ := l.contentWidths(b)
 		if m := s.MaxWidth; m.Kind == style.Fixed && !m.HasPct() {
 			mn = min(mn, contentSize(b, m, 0, true))

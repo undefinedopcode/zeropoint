@@ -298,6 +298,8 @@ type Replaced struct {
 	Ratio float32
 	// NoRatio: its default size says nothing of its shape (an iframe's).
 	NoRatio bool
+	// Sized: the file it shows says how big it is (shaped).
+	Sized bool
 	// ByHeight: its height is its own all the same, and any ratio it's given
 	// makes its width of that (an iframe sized by what's in it).
 	ByHeight bool
@@ -992,18 +994,19 @@ func (r *Replaced) shaped(w, h, ratio float32) {
 	}
 	r.NoRatio = ratio <= 0
 	switch {
-	case w <= 0 && h <= 0:
+	case w < 0 && h < 0:
 		r.Ratio = max(0, ratio) // (as wide as there's room for)
 		return
-	case ratio > 0 && h <= 0:
-		h = w / ratio
-	case ratio > 0 && w <= 0:
+	case ratio > 0 && h <= 0 && w >= 0:
+		h = w / ratio // (one that says 0 too, as Chrome has it; not a width)
+	case ratio > 0 && w < 0:
 		w = h * ratio
 	}
-	if w > 0 {
+	r.Sized = true
+	if w >= 0 {
 		r.DefaultW = w
 	}
-	if h > 0 {
+	if h >= 0 {
 		r.DefaultH = h
 	}
 }

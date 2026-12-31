@@ -192,11 +192,11 @@ type scriptEnv struct {
 	capture, captured *dom.Node
 	waits             waits
 	mouseHeld         bool
-	// onLayout is called, as a task, after the page is laid out, while
-	// ResizeObservers watch (host.onLayout); layoutQueued says it's
-	// waiting to be.
-	onLayout     callable
-	layoutQueued bool
+	// onLayout is called in the frame after the page is laid out, while
+	// ResizeObservers watch (host.onLayout, afterLayout); layoutDue says
+	// it's to be.
+	onLayout  callable
+	layoutDue bool
 	// sized are the elements whose last sizes are kept (rememberSizes).
 	sized       map[*dom.Node]bool
 	contentPuts int // (contentful)

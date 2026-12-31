@@ -498,9 +498,11 @@ func (z *Zero) frameSource(f *zframe) {
 			e.post(func() { e.fireOn(n, "load", false) })
 		}
 		f.again = false
-		if d := z.cur; d != nil && d.dom.Shapes[n] != [3]float32{} {
-			delete(d.dom.Shapes, n) // (what it showed was as big as it said)
-			z.embedAnew(n)
+		if d := z.cur; d != nil {
+			if _, ok := d.dom.Shapes[n]; ok {
+				delete(d.dom.Shapes, n) // (what it showed was as big as it said)
+				z.embedAnew(n)
+			}
 		}
 	default:
 		f.label = src
@@ -786,7 +788,8 @@ func (z *Zero) frameShape(f *zframe) {
 		if r := c.dom.DocumentElement(); r != nil && r.Namespace == "svg" && r.Tag == "svg" {
 			is = true
 			for i, a := range []string{"width", "height"} {
-				if v, err := strconv.ParseFloat(strings.TrimSuffix(strings.TrimSpace(r.Attr(a)), "px"), 32); err == nil && v > 0 {
+				shape[i] = -1 // (it doesn't say)
+				if v, err := strconv.ParseFloat(strings.TrimSuffix(strings.TrimSpace(r.Attr(a)), "px"), 32); err == nil && v >= 0 {
 					shape[i] = float32(v)
 				}
 			}

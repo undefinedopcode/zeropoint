@@ -452,7 +452,7 @@ func blendText(p string, a, b []css.Token, t float64, whole bool) ([]css.Token, 
 		}
 		x, ok1 := ratioOf(a)
 		y, ok2 := ratioOf(b)
-		if !ok1 || !ok2 || t == adding {
+		if !ok1 || !ok2 {
 			return nil, false
 		}
 		return css.Tokenize(auto + Num(math.Exp(mix(math.Log(x), math.Log(y), t))) + " / 1"), true

@@ -453,6 +453,9 @@ func (z *Zero) pumpScripts(d *zeroDoc, v laidFor) {
 	e.pump(due)
 	e.motionEvents(d)
 	z.layoutDoc(d, v)
+	if e.layoutDue && (due || !z.top().frameNow.IsZero() && len(e.rafs) == 0) {
+		e.afterLayout(d, v)
+	}
 	z.dropFocus()
 	if e.lookDue(ran) {
 		e.look()

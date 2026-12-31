@@ -766,7 +766,7 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 		b.selfCollapse = false
 	case isFlex(b) || isGrid(b):
 		contentH = l.flexGrid(b, w, ownH, pct, cbH)
-		if ratioH && s.OverflowY == "visible" && s.MinHeight.IsAuto() && !(isFlex(b) && flexColumn(b) && wraps(b)) &&
+		if ratioH && unscrolled(s, 1) && s.MinHeight.IsAuto() && !(isFlex(b) && flexColumn(b) && wraps(b)) &&
 			(isFlex(b) && flexColumn(b) || overruns(b, vt+ownH)) {
 			// Its automatic minimum is what its items take.
 			h := l.rowsH
@@ -851,7 +851,7 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 	free := contentH // (whatever min-height and the like say)
 	if b.Replaced == nil && !isTable(b) {
 		nat := contentH
-		if ratioH && s.OverflowY == "visible" && s.MinHeight.IsAuto() && !isFieldset(b) {
+		if ratioH && unscrolled(s, 1) && s.MinHeight.IsAuto() && !isFieldset(b) {
 			// Its automatic minimum: what's in it, which can make it
 			// taller than its ratio.
 			contentH = l.clampUnder(b, max(ownH, contentH), cbH, under)
@@ -1640,7 +1640,7 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 		}
 	case r.ByHeight && ratioW > 0 && !ch:
 		w, h = wide(nh), nh
-	case r.Ratio > 0 && !cw, noRatio && ratio > 0 && !cw && r.Control == "":
+	case r.Ratio > 0 && !cw, noRatio && !r.Sized && ratio > 0 && !cw && r.Control == "":
 		// No natural size: as wide as there's room for (and of itself, 0).
 		if w = 0; cbW >= 0 {
 			w = max(0, cbW-b.M[1]-b.M[3]-b.B[1]-b.B[3]-b.P[1]-b.P[3])
@@ -1682,6 +1682,26 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 	}
 	// (a keyword's its own size: what its height, or width, makes of it)
 	most, least := float32(math.Inf(1)), float32(0)
+	// natural is its natural size within the other axis's limits by its ratio.
+	natural := func(across bool) float32 {
+		own, other, lo, hi, cb := nw, nh, usedHeight(b, s.MinHeight, cbH), usedHeight(b, s.MaxHeight, cbH), cbH
+		by, k := wide, ratioW
+		if !across {
+			own, other, lo, hi, cb = nh, nw, limit(s.MinWidth), limit(s.MaxWidth), cbW
+			by, k = tall, ratio
+		}
+		is := other
+		if hi.Kind == style.Fixed && definite(hi, cb) {
+			is = min(is, contentSize(b, hi, cb, !across))
+		}
+		if lo.Kind == style.Fixed && definite(lo, cb) {
+			is = max(is, contentSize(b, lo, cb, !across))
+		}
+		if k > 0 && is != other {
+			return by(is)
+		}
+		return own
+	}
 	inner := func(m style.Length, cb float32, across bool) (float32, bool) {
 		switch {
 		case m.Kind == style.Fixed && (across || definite(m, cb)):
@@ -1691,11 +1711,11 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 		case across && hSet && ratioW > 0:
 			return wide(h), true
 		case across:
-			return nw, true
+			return natural(true), true
 		case wSet && ratio > 0:
 			return tall(w), true
 		}
-		return nh, true
+		return natural(false), true
 	}
 	if mw, ok := inner(limit(s.MaxWidth), cbW, true); ok && (cbW >= 0 || s.MaxWidth.Kind != style.Fixed) {
 		if most = mw; w > mw {

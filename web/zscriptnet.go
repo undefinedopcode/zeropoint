@@ -609,9 +609,14 @@ func (e *scriptEnv) setupNet() {
 		}
 		return vm.ToValue([]float32{cw, ch, bw, bh, pl, pt})
 	})
-	// onLayout(fn): fn is called after each layout (null: no more).
+	// onLayout(fn, due): fn is called after each layout (null: no more),
+	// and in the next frame, if due (afterLayout).
 	host.SetOperation("onLayout", 0, func(c js.Call) js.Value {
 		e.onLayout, _ = assertFunction(c.Arg(0))
+		if c.Arg(1).Truthy() {
+			e.layoutDue = true
+			e.z.frameWanted()
+		}
 		return js.Undefined
 	})
 	// contentful(first): the biggest (or first) thing in view with content,
@@ -2173,21 +2178,53 @@ func (e *scriptEnv) logRequest(req hostRequest, reply *hostReply, n int, took ti
 func (e *scriptEnv) laidOut() {
 	e.laidTimes++
 	e.forgetSizes(false)
-	if e.onLayout == nil && !style.IntrinsicSaid.Load() || e.layoutQueued {
+	if e.onLayout == nil && !style.IntrinsicSaid.Load() || e.layoutDue {
 		return
 	}
-	e.layoutQueued = true
-	e.post(func() {
-		e.layoutQueued = false
-		e.rememberSizes()
-		if f := e.onLayout; f != nil {
-			e.guard("a layout hook", func() error {
-				_, err := f(js.Undefined)
-				return err
-			})
-		}
-	})
+	e.layoutDue = true
+	e.z.frameWanted()
 }
+
+// afterLayout tells the page's ResizeObservers of what d's layout changed,
+// in the frame it was in (after its animation frame callbacks, before it's
+// painted), and lays out what they change, till there's no more to tell.
+// Each time only those deeper in the page than the last are told of, so it
+// ends; what's left, an error says, is for the next frame.
+func (e *scriptEnv) afterLayout(d *zeroDoc, v laidFor) {
+	z := e.z
+	e.layoutDue = false
+	e.rememberSizes()
+	for depth := 0; e.onLayout != nil && !e.closed && z.cur == d; {
+		next := -1
+		e.guard("resize observers", func() error {
+			r, err := e.onLayout(js.Undefined, e.vm.ToValue(depth))
+			if err == nil {
+				next = int(r.ToInteger())
+			}
+			return err
+		})
+		if e.closed || z.cur != d {
+			return
+		}
+		z.layoutDoc(d, v)
+		if next == resizesLeft {
+			e.fire(windowKey{}, &jsEvent{typ: "error", kind: "ErrorEvent", trusted: true, init: map[string]any{
+				"message": "ResizeObserver loop completed with undelivered notifications.", "filename": z.pageURL().String()}})
+			e.layoutDue = true
+			z.frameWanted()
+			return
+		}
+		if next < 0 {
+			break
+		}
+		depth = next
+	}
+	e.layoutDue = false // (its own layouts have been told of)
+}
+
+// resizesLeft is what the ResizeObservers give when only those too near the
+// root to be told of again have changed.
+const resizesLeft = -2
 
 // rememberSizes notes how big the elements with contain-intrinsic-size:
 // auto are now, for when what's in them is skipped, and forgets it of those

@@ -370,6 +370,11 @@ func (l *Layout) itemStyle(c *Box, cw, ew, ch float32, flex bool) zl.Style {
 		}
 	}
 	st.Overflow = [2]zl.Overflow{overflowOf(s.OverflowX), overflowOf(s.OverflowY)}
+	for i := range st.Overflow {
+		if flex && unscrolled(s, i) { // (a grid's item that scrolls either way has no automatic minimum)
+			st.Overflow[i] = zl.Visible
+		}
+	}
 	st.AlignSelf, st.SafeSelf = alignOf(s.AlignSelf), safely(s.AlignSelf)
 	justify := s.JustifySelf
 	if ps := c.Parent.Style; !flex && turn(ps.WritingMode) == 0 {
@@ -445,6 +450,9 @@ func (l *Layout) itemStyle(c *Box, cw, ew, ch float32, flex bool) zl.Style {
 	if !flex {
 		st.WidthOfHeight = l.hangs(c) || c.Replaced != nil && (pctHigh(c) || st.AlignSelf == zl.AlignStretch ||
 			st.AlignSelf == zl.AlignNormal && alignOf(c.Parent.Style.AlignItems) == zl.AlignStretch)
+		if c.Replaced != nil && c.Replaced.Control == "" {
+			l.keywordHeights(c, &st, cw, ch, room, av)
+		}
 		st.Synth = pctHigh(c) && (c.Replaced != nil || turn(s.WritingMode) != turn(c.Parent.Style.WritingMode))
 	}
 	if lastWord(s.AlignSelf) == "baseline" && !gridTurned(c.Parent) {
@@ -1590,6 +1598,13 @@ func (l *Layout) ownHeight(c *Box, cw, ch, room float32) float32 {
 	return h
 }
 
+// keepsBasis says whether a row's item is as wide as what's in it, neither
+// shrunk nor grown.
+func keepsBasis(c *Box) bool {
+	grow, shrink := c.Style.FlexIn(c.Parent.Style)
+	return grow == 0 && shrink == 0 && c.Style.Width.IsAuto() && (c.Style.FlexBasis.IsAuto() || keyword(c.Style.FlexBasis))
+}
+
 // heightsDown says what lengths and keywords come to, of the height of
 // a column's item c.
 func (l *Layout) heightsDown(c *Box, cw, ch, room float32) func(style.Length) float32 {
@@ -1598,6 +1613,8 @@ func (l *Layout) heightsDown(c *Box, cw, ch, room float32) func(style.Length) fl
 	switch v := l.usedWidth(c, s.Width, cw, room, true); {
 	case !v.IsAuto() && definite(v, cw):
 		w = v.Resolve(cw) - boxAdd(c, true)
+	case isFlex(c.Parent) && !flexColumn(c.Parent) && keepsBasis(c):
+		_, w = l.preferred(c) // (as wide as it is, whatever room there is)
 	case cw < 0 || !stretchedIn(c.Parent, c, 1, 3):
 		w = l.fitWidth(c, cw, room)
 	}
