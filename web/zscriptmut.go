@@ -313,7 +313,7 @@ func (e *scriptEnv) mutationsLeave() {
 	}
 	a.mutQueued = false
 	for _, x := range a.envs {
-		if len(a.mutPending) > 0 || len(x.slotSignals) > 0 {
+		if len(a.mutPending) > 0 || len(x.slotSignals) > 0 || len(x.slotsDue) > 0 {
 			x.queueMutations()
 			return
 		}
@@ -491,6 +491,9 @@ func (e *scriptEnv) notifyMutations() {
 	a := e.agent
 	if !a.mutQueued {
 		return
+	}
+	for _, x := range a.envs {
+		x.slotSettle()
 	}
 	a.mutQueued = false
 	os := a.mutPending

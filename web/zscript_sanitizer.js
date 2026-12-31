@@ -399,7 +399,7 @@
       var runs = sink === "Range createContextualFragment", r = f.call(undefined, shownTo({ run: runs }), THPO, sink);
       if (r === undefined || r === null) {
         if (!host.optionsMismatch(g.document, sink)) throw new TypeError(what + failed);
-        return runs ? "run" : "";
+        return null;
       }
       var o = unsafeOptions(r, what);
       return (o.run ? "run" : "") + "\t" + (o.conf ? told(o.conf) : "");

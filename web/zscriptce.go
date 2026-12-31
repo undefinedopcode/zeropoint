@@ -1083,10 +1083,9 @@ func (e *scriptEnv) linkSource(n *dom.Node) (string, int) {
 	return src, sheetRead
 }
 
-type slotSeen struct {
-	root  *dom.Node
-	nodes []*dom.Node
-}
+// slotDue is a shadow tree whose slots, or their host's children, changed
+// (parent's children did) with nobody listening for slotchange yet.
+type slotDue struct{ root, parent *dom.Node }
 
 // slotWatch is called as parent's children (or a slot or slottable's
 // name) change: the slots whose assigned nodes changed by it are
@@ -1101,43 +1100,84 @@ func (e *scriptEnv) slotWatch(parent *dom.Node) {
 	if root == nil {
 		root = dom.ShadowRootOf(parent) // slots, in a shadow tree
 	}
-	// (Only then whether anyone listens: that can mean looking through the
-	// page for on<type> attributes, every time its shape changes.)
-	if root == nil || !e.wants("slotchange") {
+	if root == nil {
 		return
 	}
-	if e.slotSeen == nil {
-		e.slotSeen = map[*dom.Node]slotSeen{}
+	if e.types["slotchange"] > 0 || e.guestsWant("slotchange") {
+		e.slotSettle()
+		e.slotCheck(root, parent, true)
+		return
 	}
+	// (Scripts often listen just after what changes them: who does is asked
+	// when it would be told.)
+	if d := (slotDue{root, parent}); !slices.Contains(e.slotsDue, d) {
+		e.slotsDue = append(e.slotsDue, d)
+		e.queueMutations()
+	}
+}
+
+// slotSettle looks at what slotWatch put off.
+func (e *scriptEnv) slotSettle() {
+	due := e.slotsDue
+	if len(due) == 0 {
+		return
+	}
+	e.slotsDue = nil
+	want := e.wants("slotchange")
+	for _, d := range due {
+		e.slotCheck(d.root, d.parent, want)
+	}
+}
+
+// slotCheck finds the slots of root's whose assigned nodes changed, as
+// parent's children did, and signals them, if signal.
+func (e *scriptEnv) slotCheck(root, parent *dom.Node, signal bool) {
+	in := root.ShadowInfo()
 	check := func(s *dom.Node) {
 		now := dom.Assigned(s)
-		was := e.slotSeen[s]
-		if sameNodes(now, was.nodes) {
+		if sameNodes(now, in.Seen[s]) {
 			return
 		}
 		if len(now) == 0 {
-			delete(e.slotSeen, s)
+			delete(in.Seen, s)
 		} else {
-			e.slotSeen[s] = slotSeen{root, now}
+			if in.Seen == nil {
+				in.Seen = map[*dom.Node][]*dom.Node{}
+			}
+			in.Seen[s] = now
 		}
-		e.signalSlot(s)
+		if signal {
+			e.signalSlot(s)
+		}
 	}
 	slots := dom.Slots(root)
-	for s := range root.ShadowInfo().Given {
+	for s := range in.Given {
 		if !slices.Contains(slots, s) {
 			slots = append(slots, s)
 		}
 	}
 	// (one taken out, which lost its nodes, first)
-	for s, was := range e.slotSeen {
-		if was.root == root && !slices.Contains(slots, s) {
-			check(s)
+	for s := range in.Seen {
+		if !slices.Contains(slots, s) {
+			if check(s); s.RootOf() != root {
+				delete(in.Seen, s) // (another tree's now)
+			}
 		}
+	}
+	if len(slots) > 1 { // (in the tree's order)
+		at, i := map[*dom.Node]int{}, 0
+		root.Walk(func(n *dom.Node) bool {
+			if i++; n.Tag == "slot" {
+				at[n] = i
+			}
+			return true
+		})
+		slices.SortFunc(slots, func(a, b *dom.Node) int { return at[a] - at[b] })
 	}
 	for _, s := range slots {
 		check(s)
 	}
-	if dom.IsSlot(parent) && len(dom.Assigned(parent)) == 0 {
+	if signal && dom.IsSlot(parent) && len(dom.Assigned(parent)) == 0 {
 		e.signalSlot(parent)
 	}
 }

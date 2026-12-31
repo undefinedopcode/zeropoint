@@ -243,6 +243,9 @@ func javascriptURL(s string) bool {
 // or by it ("before", "after", "replace"), without what conf (JSON, ""
 // for none) refuses. Its scripts don't run unless run.
 func (e *scriptEnv) htmlInto(n *dom.Node, where, markup, conf string, run bool) {
+	if e.agent.ceOn {
+		defer e.react()() // (custom elements hear of it once all of it's done)
+	}
 	d := e.docOf(n)
 	at, _, ctx, name, _ := e.streamPlace(n, where)
 	if name != "" && name != "NotSupportedError" {

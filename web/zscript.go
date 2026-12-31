@@ -360,11 +360,10 @@ type scriptEnv struct {
 	// (notifyQueued), unless they're caught before it runs.
 	toNotify     map[*js.Object]bool
 	notifyQueued bool
-	// slotSeen is what's assigned to each slot that has something (and
-	// the root it was in), as last looked; slotSignals the slots to fire
-	// slotchange at, in the order their assignees changed ("signal a slot
-	// change"), with the mutation observers.
-	slotSeen    map[*dom.Node]slotSeen
+	// slotSignals are the slots to fire slotchange at, in the order their
+	// assignees changed ("signal a slot change"), with the mutation
+	// observers; slotsDue what slotSettle's to look at by then.
+	slotsDue    []slotDue
 	slotSignals []*dom.Node
 	storage     *webStorage
 	storageObjs []storageObj // and the objects they are to scripts

@@ -27,6 +27,8 @@ type ShadowRoot struct {
 	// them (Given).
 	Manual bool
 	Given  map[*Node][]*Node
+	// Seen is what each slot had assigned, as last looked at for slotchange.
+	Seen map[*Node][]*Node
 	// Adopted are adoptedStyleSheets' texts, in order.
 	Adopted []string
 

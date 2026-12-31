@@ -179,7 +179,7 @@ document.addEventListener("custom2", ev => got.push("never"));
 		{`getComputedStyle(document.getElementById("light")).fontWeight`, "700"},
 		{`(() => { try { document.createElement("a").attachShadow({mode: "open"}); return "no" } catch (e) { return e.name } })()`, "NotSupportedError"},
 		{`(() => { try { h.attachShadow({mode: "open"}); return "no" } catch (e) { return e.name } })()`, "NotSupportedError"},
-		{`got.join(";")`, ""},
+		{`got.splice(0).join(";")`, "slotchange s1 1"}, // (listened for just after it was slotted)
 	} {
 		if got := eval(t, z, c.expr); got != c.want {
 			t.Errorf("%s = %q, want %q (console %q)", c.expr, got, c.want, z.Console())

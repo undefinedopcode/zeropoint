@@ -94,8 +94,8 @@ func (e *scriptEnv) trustMarkup(n *dom.Node, v js.Value, sink, what string) stri
 
 // vetted has o's default policy say how what's given to sink is parsed, if
 // it does that: the markup itself is let by then, and what's to be refused
-// in it is kept for markup.
-func (e *scriptEnv) vetted(o *scriptEnv, sink, what string) bool {
+// in it is kept for markup. ok false: the markup is still to be checked.
+func (e *scriptEnv) vetted(o *scriptEnv, sink, what string) (ok bool) {
 	e.ttConf, e.ttRun, e.ttRan = "", false, nil
 	if _, ok := assertFunction(o.ttOptions); !ok || !o.wantsTrusted() {
 		return false
@@ -107,6 +107,9 @@ func (e *scriptEnv) vetted(o *scriptEnv, sink, what string) bool {
 	v, err := f(js.Undefined, o.ttOptions, js.Str(sink), js.Str("Failed to "+what+": "))
 	if err != nil {
 		panic(err)
+	}
+	if v.IsNull() {
+		return false // (it said nothing, and that's let by: the markup's still to be checked)
 	}
 	run := ""
 	run, e.ttConf, _ = strings.Cut(v.String(), "\t")
