@@ -17,15 +17,21 @@ type CloneError = interp.CloneError
 // asked about each platform object: what stands for it (given to
 // Deserialize's host), or ok false to copy it as a plain object. Errors
 // are a *CloneError, an *Exception from a getter, or host's.
-func (r *Runtime) Serialize(v Value, host func(o *Object) (x any, ok bool, err error)) (*Serialized, error) {
+// The ArrayBuffers moving go as they are, once the Serialized's Take is
+// called.
+func (r *Runtime) Serialize(v Value, host func(o *Object) (x any, ok bool, err error), moving ...*Object) (*Serialized, error) {
 	if r.foreign() {
-		return inRealm2(r, func() (*Serialized, error) { return r.Serialize(v, host) })
+		return inRealm2(r, func() (*Serialized, error) { return r.Serialize(v, host, moving...) })
 	}
 	var h func(*object.Object) (any, bool, error)
 	if host != nil {
 		h = func(o *object.Object) (any, bool, error) { return host((*Object)(o)) }
 	}
-	s, err := r.rt.Serialize(v.raw(), h)
+	bufs := make([]*object.Object, len(moving))
+	for i, o := range moving {
+		bufs[i] = o.raw()
+	}
+	s, err := r.rt.Serialize(v.raw(), h, bufs...)
 	if err != nil {
 		return nil, r.exception(err)
 	}
@@ -51,6 +57,18 @@ func (r *Runtime) Deserialize(s *Serialized, host func(x any) (Value, error)) (V
 	}
 	return Value(v), nil
 }
+
+// What Object.BufferState says.
+const (
+	NoBuffer       = interp.NoBuffer
+	BufferOK       = interp.BufferOK
+	BufferDetached = interp.BufferDetached
+	BufferHeld     = interp.BufferHeld
+)
+
+// BufferState says whether o is an ArrayBuffer, and one that can be
+// detached.
+func (o *Object) BufferState() int { return interp.BufferState(o.raw()) }
 
 // StructuredClone copies v in r; host gives a platform object's copy
 // (ok false: copy it as a plain object).

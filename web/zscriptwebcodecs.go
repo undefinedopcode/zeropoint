@@ -65,6 +65,21 @@ func (e *scriptEnv) setupWebCodecs() {
 		o.SetSlot(frameSym, &frameRef{f: f, vx: n(2), vy: n(3), vw: n(4), vh: n(5), dw: n(6), dh: n(7), rotation: n(8), flip: c.Arg(9).Truthy()})
 		return js.Undefined
 	})
+	// frameOut(frame): its pixels, to go elsewhere; frameIn(them): their
+	// number here.
+	host.SetOperation("frameOut", 1, func(c js.Call) js.Value {
+		if r := frameOf(c.Arg(0)); r != nil && r.f != nil {
+			return vm.ToValue(r.f)
+		}
+		return js.Null
+	})
+	host.SetOperation("frameIn", 1, func(c js.Call) js.Value {
+		f, ok := c.Arg(0).Export().(*vframe)
+		if !ok {
+			panic(vm.TypeError("No such frame."))
+		}
+		return js.Int(e.newFrame(f))
+	})
 	host.SetOperation("codecHook", 1, func(c js.Call) js.Value {
 		e.codecHookFn = c.Arg(0)
 		return js.Undefined

@@ -66,9 +66,9 @@ func (e *scriptEnv) setupSW() {
 	})
 	// swPost(kind, id, data, transferObjs, transferPortIds): a message to
 	// a service worker ("worker", by its id) or a client ("client").
-	var swPost func(kind, id string, data js.Value, t *transfer)
-	swPost = func(kind, id string, data js.Value, t *transfer) {
-		if kind == "client" && e.swClientLater(id, func() { swPost(kind, id, data, t) }) {
+	var swPost func(kind, id string, pk *packet)
+	swPost = func(kind, id string, pk *packet) {
+		if kind == "client" && e.swClientLater(id, func() { swPost(kind, id, pk) }) {
 			return // (once its document is)
 		}
 		dst, extra, v := e.swPostTarget(kind, id)
@@ -78,24 +78,19 @@ func (e *scriptEnv) setupSW() {
 				if v.start() != nil {
 					return
 				}
-				e.post(func() { swPost(kind, id, data, t) })
+				e.post(func() { swPost(kind, id, pk) })
 			}()
 			return
 		}
 		if dst == nil {
-			for _, p := range t.order {
-				e.closePort(p)
-			}
+			e.lost(pk)
 			return
 		}
-		pk, err := e.pack(dst, data, t)
-		if err != nil {
-			panic(e.domErr("DataCloneError", "Failed to execute 'postMessage' on '"+map[string]string{"worker": "ServiceWorker", "client": "Client"}[kind]+"': "+err.Error()))
-		}
+		pk.bound(dst)
 		swDeliver(dst, extra, v, pk)
 	}
 	host.SetOperation("swPost", 0, func(c js.Call) js.Value {
-		swPost(c.Arg(0).String(), c.Arg(1).String(), c.Arg(2), e.transferOf(c.Arg(3), c.Arg(4)))
+		swPost(c.Arg(0).String(), c.Arg(1).String(), e.packed(nil, c.Arg(2), e.transferOf(c.Arg(3), c.Arg(4))))
 		return js.Undefined
 	})
 	if kind == "window" {

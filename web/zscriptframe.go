@@ -308,7 +308,10 @@ func (e *scriptEnv) setupWindows(host *js.Object) {
 		return js.Undefined
 	})
 	host.SetOperation("blobHook", 0, func(c js.Call) js.Value {
+		proto := func(i int) *js.Object { return c.Arg(i).Object().Get("prototype").Object() }
 		e.blobBytesFn = c.Arg(0)
+		e.blobs = blobHooks{newBlob: c.Arg(1), blob: proto(1), newFile: c.Arg(2), file: proto(2),
+			list: c.Arg(3).Object(), files: c.Arg(4), newList: c.Arg(5)}
 		return js.Undefined
 	})
 	host.SetOperation("winNavigate", 0, func(c js.Call) js.Value {
@@ -383,15 +386,10 @@ func (e *scriptEnv) postTo(snd *scriptEnv, x *Zero, data js.Value, targetOrigin 
 		if xe != nil && snd.trace {
 			snd.log("trace", "a message for "+want+" not delivered to "+x.docOrigin())
 		}
-		for _, p := range t.order { // the ports it carried are lost with it
-			snd.closePort(p)
-		}
+		snd.lost(snd.packed(snd, data, t)) // (the ports it carried with it)
 		return
 	}
-	pk, err := snd.pack(xe, data, t)
-	if err != nil {
-		panic(e.domErr("DataCloneError", "Failed to execute 'postMessage' on 'Window': "+err.Error()))
-	}
+	pk := snd.packed(xe, data, t)
 	from, src := snd.z.docOrigin(), snd.z.winHandle()
 	xe.post(func() {
 		copy, ports, err := xe.unpack(pk)

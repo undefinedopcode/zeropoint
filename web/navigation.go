@@ -220,12 +220,7 @@ func (e *scriptEnv) keepStates() {
 	if len(ks) == 0 {
 		return
 	}
-	host := func(o *js.Object) (any, bool, error) {
-		if name := e.unclonable(o); name != "" {
-			return nil, false, &js.CloneError{What: name + " object"}
-		}
-		return e.blobOut(o)
-	}
+	host := func(o *js.Object) (any, bool, error) { return e.hostOut(o, true) }
 	save := func(v any) (s *js.Serialized) {
 		if v, ok := v.(js.Value); ok && !v.IsUndefined() && v != js.Null {
 			e.guard("a history entry's state", func() (err error) {

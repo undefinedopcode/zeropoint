@@ -156,7 +156,7 @@
   // ---------------------------------------------------------- messages --
   var m = host.messaging;
   if (!info.shared && !info.service) def(g, "postMessage", function postMessage(data, t) {
-    var tl = m.transferList(m.transferArg(t), null, "DedicatedWorkerGlobalScope");
+    var tl = m.transferList(m.transferArg(t), null, m.transferOf(t));
     host.selfPost(data, tl.objs, tl.ids);
     m.transferred(tl);
   });

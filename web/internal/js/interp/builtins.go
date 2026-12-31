@@ -848,7 +848,7 @@ func (rt *Runtime) setupFunction() {
 		if len(args) > 1 {
 			pre = append(pre, args[1:]...)
 		}
-		f := &Function{alt: &fnAlt{bound: &bound{target: target, this: arg(args, 0), args: pre}}}
+		f := &Function{alt: &fnAlt{src: "function () { [native code] }", bound: &bound{target: target, this: arg(args, 0), args: pre}}}
 		f.Init(rt.Realm, target.Proto())
 		f.SetCallable()
 		n := 0.0

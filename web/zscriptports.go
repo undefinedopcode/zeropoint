@@ -12,7 +12,9 @@ import (
 	"strconv"
 	"sync"
 
+	"github.com/undefinedopcode/zeropoint/web/internal/canvas2d"
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
+	"github.com/undefinedopcode/zeropoint/web/internal/wasm"
 )
 
 // msgPort is one end of a MessageChannel.
@@ -60,18 +62,25 @@ func (e *scriptEnv) newPort(o *js.Object) *msgPort {
 	return p
 }
 
-// transfer is a message's transfer list: its ports (by their objects
-// in the sending runtime) and array buffers.
+// transfer is a message's transfer list. What it lists is looked at again
+// once the message's data has been read (whose getters may do anything),
+// and moves then: settle.
 type transfer struct {
-	ports map[*js.Object]*msgPort
-	order []*msgPort
-	// streams: the streams it transfers, each going as its ports (the
-	// prelude piped them there); moving, those ports.
-	streams map[*js.Object]streamRef
-	moving  []*msgPort
-	// canvases: the OffscreenCanvases it transfers.
-	canvases map[*js.Object]canvasRef
+	// refs are what stands for its objects in the data, but for its array
+	// buffers.
+	refs    map[*js.Object]*movedRef
+	objs    []*js.Object
+	buffers []*js.Object
+	// ids is the prelude's: checks them all, and says how each goes.
+	ids js.Value
+	// ports, in order; moving, the ports its streams go as.
+	order, moving []*msgPort
+	store         bool // it's not a message: what's to be kept
 }
+
+// A movedRef is a transferred object in a packet's data: what makes it
+// again, once that's known.
+type movedRef struct{ val any }
 
 // A streamRef stands for a stream in a packet's data: its kind ("r"
 // readable, "w" writable, "t" transform) and the port (two for a
@@ -81,42 +90,84 @@ type streamRef struct {
 	p1, p2 *msgPort
 }
 
-// transferOf reads a transfer list (the ids the prelude found for its
-// ports, beside the objects).
+// transferOf reads a transfer list the prelude made: its objects, and what
+// settles them.
 func (e *scriptEnv) transferOf(objs, ids js.Value) *transfer {
-	t := &transfer{ports: map[*js.Object]*msgPort{}, streams: map[*js.Object]streamRef{}, canvases: map[*js.Object]canvasRef{}}
-	o := objs.Object()
-	io := ids.Object()
-	if o == nil || io == nil {
+	t := &transfer{refs: map[*js.Object]*movedRef{}, ids: ids}
+	l := objs.Object()
+	if l == nil {
 		return t
 	}
-	n := int(o.Get("length").ToInteger())
-	for i := range n {
-		po := o.Get(itoa(i)).Object()
-		if sr := io.Get(itoa(i)).Object(); sr != nil && po != nil && sr.Get("0").String() == "c" {
-			t.canvases[po] = e.canvasOut(uint64(sr.Get("1").ToInteger()), int(sr.Get("2").ToInteger()), int(sr.Get("3").ToInteger()))
+	for i := range l.Len() {
+		o := l.GetIndex(i).Object()
+		if o == nil {
 			continue
 		}
-		if sr := io.Get(itoa(i)).Object(); sr != nil && po != nil {
-			r := streamRef{kind: sr.Get("0").String(), p1: portByID(uint64(sr.Get("1").ToInteger())), p2: portByID(uint64(sr.Get("2").ToInteger()))}
-			if r.p1 == nil || r.p1.env != e || r.kind == "t" && (r.p2 == nil || r.p2.env != e) {
-				continue
-			}
-			t.streams[po] = r
-			t.moving = append(t.moving, r.p1)
-			if r.kind == "t" {
-				t.moving = append(t.moving, r.p2)
-			}
-			continue
+		t.objs = append(t.objs, o)
+		if o.BufferState() != js.NoBuffer {
+			t.buffers = append(t.buffers, o)
+		} else {
+			t.refs[o] = &movedRef{}
 		}
-		p := portByID(uint64(io.Get(itoa(i)).ToInteger()))
-		if po == nil || p == nil || p.env != e {
-			continue
-		}
-		t.ports[po] = p
-		t.order = append(t.order, p)
 	}
 	return t
+}
+
+// settle has t's objects checked, the data read, and finds how each goes.
+// (An error's the prelude's.)
+func (e *scriptEnv) settle(t *transfer) error {
+	if len(t.objs) == 0 {
+		return nil
+	}
+	f, ok := assertFunction(t.ids)
+	if !ok {
+		return nil
+	}
+	v, err := f(js.Undefined)
+	if err != nil {
+		return err
+	}
+	ids := v.Object()
+	port := func(v js.Value) *msgPort {
+		if p := portByID(uint64(v.ToInteger())); p != nil && p.env == e {
+			return p
+		}
+		return nil
+	}
+	for i, o := range t.objs {
+		r := t.refs[o]
+		if r == nil {
+			continue // (a buffer)
+		}
+		id := ids.GetIndex(i)
+		l := id.Object()
+		if l == nil {
+			if p := port(id); p != nil {
+				r.val = portRef{p}
+				t.order = append(t.order, p)
+			}
+			continue
+		}
+		switch kind := l.GetIndex(0).String(); kind {
+		case "c":
+			r.val = e.canvasOut(uint64(l.GetIndex(1).ToInteger()), int(l.GetIndex(2).ToInteger()), int(l.GetIndex(3).ToInteger()))
+		case "k": // an object of a kit's, or a bitmap
+			if k, ok := e.kitMove(o); ok {
+				r.val = k
+			}
+		default:
+			s := streamRef{kind: kind, p1: port(l.GetIndex(1)), p2: port(l.GetIndex(2))}
+			if s.p1 == nil || kind == "t" && s.p2 == nil {
+				continue
+			}
+			r.val = s
+			t.moving = append(t.moving, s.p1)
+			if kind == "t" {
+				t.moving = append(t.moving, s.p2)
+			}
+		}
+	}
+	return nil
 }
 
 // A packet is a message on its way to another runtime, which may be on
@@ -127,6 +178,43 @@ func (e *scriptEnv) transferOf(objs, ids js.Value) *transfer {
 type packet struct {
 	data  *js.Serialized
 	ports []*msgPort // the transfer list's, in order (the event's ports)
+	moved []*msgPort // all it takes along
+}
+
+// bound has pk's ports be dst's, for one packed before it was known.
+func (pk *packet) bound(dst *scriptEnv) {
+	msgReg.Lock()
+	defer msgReg.Unlock()
+	for _, p := range pk.moved {
+		if p.env == nil {
+			p.env = dst
+		}
+	}
+}
+
+// lost is for a message with nowhere to go: its ports are closed.
+func (e *scriptEnv) lost(pk *packet) {
+	for _, p := range pk.moved {
+		e.closePort(p)
+	}
+}
+
+// packed is pack, its errors thrown by the binding running.
+func (e *scriptEnv) packed(dst *scriptEnv, data js.Value, t *transfer) *packet {
+	pk, err := e.pack(dst, data, t)
+	if err != nil {
+		panic(e.cloneErr(err))
+	}
+	return pk
+}
+
+// cloneErr is what a binding throws for a clone that failed: a getter's
+// own error as it is, a DataCloneError for the rest.
+func (e *scriptEnv) cloneErr(err error) any {
+	if ex, ok := err.(*js.Exception); ok {
+		return ex
+	}
+	return e.domErr("DataCloneError", err.Error())
 }
 
 // portRef and blobRef stand for a port and a Blob in a packet's data.
@@ -191,36 +279,31 @@ func (e *scriptEnv) pack(dst *scriptEnv, data js.Value, t *transfer) (*packet, e
 		msgReg.Unlock()
 	}
 	host = func(o *js.Object) (any, bool, error) {
-		if r, ok := t.streams[o]; ok {
+		if r := t.refs[o]; r != nil {
 			return r, true, nil
 		}
-		if r, ok := t.canvases[o]; ok {
-			return r, true, nil
+		if p := movedObj[o]; p != nil {
+			return portRef{p}, true, nil // a waiting message's, moving with it
 		}
-		if p := t.ports[o]; p != nil {
-			return portRef{p}, true, nil
-		}
-		if port := e.vm.Global().Get("MessagePort").Object(); port != nil && e.vm.InstanceOf(o.Value(), port) {
-			if p := movedObj[o]; p != nil {
-				return portRef{p}, true, nil // a waiting message's, moving with it
-			}
-			return nil, false, &js.CloneError{What: "A MessagePort not in the transfer list"}
-		}
-		if name := e.unclonable(o); name != "" {
-			return nil, false, uncloned(name)
-		}
-		return e.blobOut(o)
+		return e.hostOut(o, t.store)
 	}
-	s, err := e.vm.Serialize(data, host)
+	s, err := e.vm.Serialize(data, host, t.buffers...)
 	if err != nil {
 		return nil, err
 	}
+	if err := e.settle(t); err != nil {
+		return nil, err
+	}
+	s.Take()
 	pk := &packet{data: s, ports: t.order}
 	for _, p := range t.order {
 		move(p)
 	}
 	for _, p := range t.moving {
 		move(p)
+	}
+	for p := range moved {
+		pk.moved = append(pk.moved, p)
 	}
 	return pk, nil
 }
@@ -237,14 +320,32 @@ func (e *scriptEnv) portOf(o *js.Object) *msgPort {
 	return nil
 }
 
-// blobOut is a Blob or File in a message, as a packet holds it; nodes
-// can't go.
-func (e *scriptEnv) blobOut(o *js.Object) (any, bool, error) {
-	if e.nodeOf(o.Value()) != nil {
-		return nil, false, nodeUncloned(o)
+// hostOut is what stands for platform object o, wherever it goes: ok
+// false for one that can't (the engine says so). store: it's to be kept.
+func (e *scriptEnv) hostOut(o *js.Object, store bool) (any, bool, error) {
+	if len(e.agent.envs) > 1 {
+		e = e.homeOf(o) // (what its interfaces are is that window's to say)
 	}
-	if r, ok := e.kitOut(o); ok {
-		return r, true, nil
+	if o.Slot(wasmSlot) != nil {
+		if m, ok := o.Slot(wasmSlot).(*wasm.Module); ok {
+			if store {
+				return nil, false, &js.CloneError{What: "A WebAssembly.Module", Why: "can not be serialized for storage."}
+			}
+			return m, true, nil
+		}
+		return nil, false, nil
+	}
+	if b := bitmapOf(o.Value()); b != nil {
+		if b.closed {
+			return nil, false, &js.CloneError{What: "An ImageBitmap", Why: "is detached and could not be cloned."}
+		}
+		return bitmapRef{img: b.img, foreign: b.foreign}, true, nil
+	}
+	if r, ok, err := e.kitOut(o); ok || err != nil {
+		return r, ok, err
+	}
+	if e.nodeOf(o.Value()) != nil {
+		return nil, false, nil
 	}
 	if r, ok := e.excOut(o); ok {
 		return r, true, nil
@@ -252,18 +353,96 @@ func (e *scriptEnv) blobOut(o *js.Object) (any, bool, error) {
 	if r, ok := e.fsOut(o); ok {
 		return r, true, nil
 	}
-	blob := e.vm.Global().Get("Blob").Object()
-	if blob == nil || !e.vm.InstanceOf(o.Value(), blob) {
-		return nil, false, nil
+	if r, ok := e.blobOut(o); ok {
+		return r, true, nil
 	}
-	if e.blobBytesFn.IsUndefined() {
-		return nil, false, &js.CloneError{What: "A Blob"}
+	return e.filesOut(o)
+}
+
+// bitmapRef is an ImageBitmap on its way.
+type bitmapRef struct {
+	img     canvas2d.Image
+	foreign bool
+}
+
+// kitMove is how a transferred o goes: a bitmap or an object of a kit's,
+// closed or not.
+func (e *scriptEnv) kitMove(o *js.Object) (any, bool) {
+	if b := bitmapOf(o.Value()); b != nil {
+		return bitmapRef{img: b.img, foreign: b.foreign}, true
+	}
+	r, ok, err := e.homeOf(o).kitGoes(o, true)
+	return r, ok && err == nil
+}
+
+// is says whether o is an object of the interface whose prototype is p.
+func (e *scriptEnv) is(o, p *js.Object) bool {
+	for x := o.Proto(); x != nil && p != nil; x = x.Proto() {
+		if x == p {
+			return true
+		}
+	}
+	return false
+}
+
+// blobOut is o, if it's a Blob or File, as a packet holds it.
+func (e *scriptEnv) blobOut(o *js.Object) (blobRef, bool) {
+	h := &e.blobs
+	if h.blob == nil || !e.is(o, h.blob) {
+		return blobRef{}, false
 	}
 	r := blobRef{data: bufferBytes(e.call(e.blobBytesFn, js.Undefined, o.Value())), ctype: o.Get("type").String()}
-	if file := e.vm.Global().Get("File").Object(); file != nil && e.vm.InstanceOf(o.Value(), file) {
+	if e.is(o, h.file) {
 		r.file, r.name, r.lastModified = true, o.Get("name").String(), o.Get("lastModified").ToInteger()
 	}
+	return r, true
+}
+
+// blobHooks are the prelude's Blob, File and FileList: their prototypes,
+// and what makes and reads them, whatever the page's globals are now.
+type blobHooks struct {
+	blob, file, list *js.Object
+	newBlob, newFile js.Value
+	files, newList   js.Value
+}
+
+// filesRef is a FileList on its way.
+type filesRef []blobRef
+
+func (e *scriptEnv) filesOut(o *js.Object) (any, bool, error) {
+	h := &e.blobs
+	if h.list == nil || !e.is(o, h.list) {
+		return nil, false, nil
+	}
+	r := filesRef{}
+	if l := e.call(h.files, js.Undefined, o.Value()).Object(); l != nil {
+		for i := range l.Len() {
+			if f := l.GetIndex(i).Object(); f != nil {
+				if b, ok := e.blobOut(f); ok {
+					r = append(r, b)
+				}
+			}
+		}
+	}
 	return r, true, nil
+}
+
+// blobIn makes a Blob or File that's come.
+func (e *scriptEnv) blobIn(r blobRef) (js.Value, error) {
+	vm := e.vm
+	if e.blobs.blob == nil {
+		return js.Undefined, &js.CloneError{What: "A Blob"}
+	}
+	opts := vm.NewObject()
+	opts.Set("type", js.Str(r.ctype))
+	parts := vm.NewArray(vm.NewArrayBuffer(append([]byte(nil), r.data...)).Value())
+	if r.file {
+		opts.Set("lastModified", js.Float(float64(r.lastModified)))
+		o, err := vm.Construct(e.blobs.newFile, parts.Value(), vm.ToValue(r.name), opts.Value())
+		return o.Value(), err
+	}
+	o, err := vm.Construct(e.blobs.newBlob, parts.Value(), opts.Value())
+	return o.Value(), err
 }
 
 // excRef is a DOMException on its way.
@@ -272,8 +451,7 @@ type excRef struct{ name, msg, stack string }
 // excOut is o, if it's a DOMException, as a packet holds it; excIn makes
 // it here.
 func (e *scriptEnv) excOut(o *js.Object) (excRef, bool) {
-	c := e.vm.Global().Get("DOMException").Object()
-	if e.excFn.IsUndefined() || c == nil || !e.vm.InstanceOf(o.Value(), c) {
+	if e.excCtor == nil || !e.is(o, e.excCtor.Get("prototype").Object()) {
 		return excRef{}, false
 	}
 	return excRef{o.Get("name").String(), o.Get("message").String(), o.Get("stack").String()}, true
@@ -326,24 +504,26 @@ func (e *scriptEnv) hostIn(x any) (js.Value, error) {
 	case fsRef:
 		return e.fsIn(r)
 	case blobRef:
-		opts := vm.NewObject()
-		opts.Set("type", js.Str(r.ctype))
-		parts := vm.NewArray(vm.NewArrayBuffer(append([]byte(nil), r.data...)).Value())
-		if r.file {
-			f := vm.Global().Get("File").Object()
-			if f == nil {
-				return js.Undefined, &js.CloneError{What: "A File"}
+		return e.blobIn(r)
+	case filesRef:
+		var l []any
+		for _, f := range r {
+			v, err := e.blobIn(f)
+			if err != nil {
+				return js.Undefined, err
 			}
-			opts.Set("lastModified", js.Float(float64(r.lastModified)))
-			o, err := vm.Construct(f.Value(), parts.Value(), vm.ToValue(r.name), opts.Value())
-			return o.Value(), err
+			l = append(l, v)
 		}
-		b := vm.Global().Get("Blob").Object()
-		if b == nil {
-			return js.Undefined, &js.CloneError{What: "A Blob"}
+		if e.blobs.list == nil {
+			return js.Undefined, &js.CloneError{What: "A FileList"}
 		}
-		o, err := vm.Construct(b.Value(), parts.Value(), opts.Value())
-		return o.Value(), err
+		return e.call(e.blobs.newList, js.Undefined, vm.ToValue(l)), nil
+	case *movedRef:
+		return e.hostIn(r.val)
+	case bitmapRef:
+		return e.newBitmap(&imageBitmap{img: r.img, foreign: r.foreign}).Value(), nil
+	case *wasm.Module:
+		return e.moduleIn(r)
 	}
 	return js.Undefined, &js.CloneError{What: "A platform object"}
 }
@@ -426,17 +606,42 @@ func (e *scriptEnv) setupPorts(host *js.Object) {
 	// cloneTransfer(data, transferObjs, transferIds): structuredClone with
 	// a transfer list, as a message to here.
 	host.SetOperation("cloneTransfer", 0, func(c js.Call) js.Value {
-		pk, err := e.pack(e, c.Arg(0), e.transferOf(c.Arg(1), c.Arg(2)))
-		if err == nil {
-			var v js.Value
-			if v, _, err = e.unpack(pk); err == nil {
-				return v
-			}
+		v, _, err := e.unpack(e.packed(e, c.Arg(0), e.transferOf(c.Arg(1), c.Arg(2))))
+		if err != nil {
+			panic(e.cloneErr(err))
 		}
-		if ex, ok := err.(*js.Exception); ok {
-			panic(ex.Value()) // (a getter's throwing: thrown as it is)
+		return v
+	})
+	// bufferState(x): 0 it's no ArrayBuffer, 1 one that can move, 2 a
+	// detached one, 3 one that can't.
+	host.SetOperation("bufferState", 0, func(c js.Call) js.Value {
+		if o := c.Arg(0).Object(); o != nil {
+			return js.Int(o.BufferState())
 		}
-		panic(e.domErr("DataCloneError", err.Error()))
+		return js.Int(js.NoBuffer)
+	})
+	host.SetOperation("bufferDetach", 0, func(c js.Call) js.Value {
+		if o := c.Arg(0).Object(); o != nil && o.BufferState() == js.BufferOK {
+			o.DetachArrayBuffer()
+		}
+		return js.Undefined
+	})
+	// bitmapState(x): 0 it's no ImageBitmap, 1 one, 2 a detached one;
+	// bitmapClose detaches one.
+	host.SetOperation("bitmapState", 0, func(c js.Call) js.Value {
+		switch b := bitmapOf(c.Arg(0)); {
+		case b == nil:
+			return js.Int(0)
+		case b.closed:
+			return js.Int(2)
+		}
+		return js.Int(1)
+	})
+	host.SetOperation("bitmapClose", 0, func(c js.Call) js.Value {
+		if b := bitmapOf(c.Arg(0)); b != nil {
+			b.closed, b.img = true, canvas2d.Image{}
+		}
+		return js.Undefined
 	})
 	host.SetOperation("portHooks", 0, func(c js.Call) js.Value {
 		e.portMsgFn, e.portMakeFn, e.portTakeFn, e.portCloseFn = c.Arg(0), c.Arg(1), c.Arg(2), c.Arg(3)
@@ -453,16 +658,10 @@ func (e *scriptEnv) setupPorts(host *js.Object) {
 		to := p.other
 		msgReg.Unlock()
 		if to == nil || p.closed || to.closed {
-			// Nowhere to go: the ports in it are lost with it.
-			for _, x := range append(t.order, t.moving...) {
-				e.closePort(x)
-			}
+			e.lost(e.packed(e, c.Arg(1), t)) // nowhere to go
 			return js.Undefined
 		}
-		pk, err := e.pack(to.env, c.Arg(1), t)
-		if err != nil {
-			panic(e.domErr("DataCloneError", err.Error()))
-		}
+		pk := e.packed(to.env, c.Arg(1), t)
 		portDeliver(to, pk)
 		return js.Undefined
 	})
@@ -509,10 +708,7 @@ func (e *scriptEnv) setupPorts(host *js.Object) {
 		to := append([]*bcast(nil), msgReg.channels[key]...)
 		msgReg.Unlock()
 		from := e.z.docOrigin()
-		pk, err := e.pack(nil, c.Arg(2), &transfer{})
-		if err != nil {
-			panic(e.domErr("DataCloneError", err.Error()))
-		}
+		pk := e.packed(nil, c.Arg(2), &transfer{})
 		for _, b := range to {
 			if b.obj == o && b.env == e {
 				continue
@@ -604,15 +800,4 @@ func (e *scriptEnv) bcKey(name string) string {
 		o = e.z.storageKey(e.z.pageURL()) // partitioned, as storage is
 	}
 	return e.z.storageDir + "\x00" + o + "\x00" + name
-}
-
-// unclonable names the platform interface o is one of that a message
-// can't carry ("" when it isn't).
-func (e *scriptEnv) unclonable(o *js.Object) string {
-	for _, name := range unserializable {
-		if c := e.vm.Global().Get(name).Object(); c != nil && e.vm.InstanceOf(o.Value(), c) {
-			return name
-		}
-	}
-	return ""
 }

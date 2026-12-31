@@ -50,6 +50,9 @@ func (o *Object) SlotValue(k any) any {
 	return nil
 }
 
+// HasSlots says whether a host keeps something with o.
+func (o *Object) HasSlots() bool { return o.ext != nil && len(o.ext.slots) > 0 }
+
 // SetSlot sets o's value for key k.
 func (o *Object) SetSlot(k, v any) {
 	x := o.extra()

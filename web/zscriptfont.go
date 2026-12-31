@@ -70,7 +70,7 @@ func (e *scriptEnv) setupFonts(host *js.Object) {
 	})
 	// excMaker(fn): fn(message, name, stack) is a DOMException just so.
 	host.SetOperation("excMaker", 0, func(c js.Call) js.Value {
-		e.excFn = c.Arg(0)
+		e.excFn, e.excCtor = c.Arg(0), c.Arg(1).Object()
 		return js.Undefined
 	})
 	// fontNew(family, source, bytes): a FontFace's face: [number, whether

@@ -158,12 +158,6 @@ func resolveInW(base *wurl.URL, s string, enc *wurl.Encoding) string {
 // refURL is address s of a page's, against base, to fetch.
 func refURL(base *url.URL, s string) (*url.URL, error) { return wurl.Ref(base, s) }
 
-// unserializable are the platform's interfaces (made in script, so
-// structured clone would copy them as plain objects) that HTML doesn't
-// make serializable: cloning one is a DataCloneError.
-var unserializable = []string{"URL", "URLSearchParams", "Headers", "Request", "Response", "FormData", "EventTarget",
-	"Event", "AbortController", "TextEncoder", "TextDecoder", "ReadableStream", "WritableStream", "TransformStream"}
-
 // parses says s parses as a URL against the document's base.
 func (e *scriptEnv) parses(s string) bool {
 	base := e.baseOf(e.d.dom)

@@ -17,6 +17,7 @@ import (
 
 	"github.com/undefinedopcode/zeropoint/web/internal/canvas2d"
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
+	"github.com/undefinedopcode/zeropoint/web/internal/wasm"
 	"golang.org/x/net/html/atom"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
@@ -271,6 +272,10 @@ type scriptEnv struct {
 	localFiles                                                                                               *localStore // (local)
 	portMsgFn, portMakeFn, portTakeFn, portCloseFn, bcMsgFn, blobBytesFn, streamInFn, excFn, fsOutFn, fsInFn js.Value
 	cloneKits                                                                                                map[string]*cloneKit
+	kitProtos                                                                                                map[*js.Object]string // their prototypes
+	blobs                                                                                                    blobHooks
+	wasmIn                                                                                                   func(*wasm.Module) (js.Value, error)
+	excCtor                                                                                                  *js.Object
 	canvasInFn                                                                                               js.Value      // (zscriptoffscreen.go)
 	offscreen                                                                                                []*canvasLink // OffscreenCanvases here drawing for placeholders
 	// IndexedDB's: the key its databases are kept under ("" an opaque
@@ -2254,12 +2259,6 @@ func (e *scriptEnv) linkSheet(x *dom.Node) {
 		e.d.dom.LinkSheet[x] = u
 		e.sheetNew(x)
 	}
-	if _, ok := e.d.dom.LinkSheet[x]; e.meeting {
-		shown()
-	} else if !ok {
-		shown()
-		e.d.dom.LinkSheet[x] = ""
-	}
 	if governsStyle(e.csp) && !e.cspSheetOK(x, u) {
 		noStyle(e.d.dom, x, []styleCheck{{val: x.Attr("href"), elem: true}})
 		e.d.needs.add(dueSheets)
@@ -2269,10 +2268,21 @@ func (e *scriptEnv) linkSheet(x *dom.Node) {
 	delete(e.d.dom.NoStyle, dom.StyleOf{Node: x})
 	f := e.d.sheets.start(u)
 	late := false
+	if strings.HasPrefix(u, "data:") {
+		<-f.done // (nothing's fetched)
+	}
 	select {
 	case <-f.done:
 	default:
 		late = true
+	}
+	_, had := e.d.dom.LinkSheet[x]
+	met := e.meeting || !late // (here already: at once)
+	if met {
+		shown()
+	} else if !had {
+		shown()
+		e.d.dom.LinkSheet[x] = ""
 	}
 	allow := allowsImport(e.csp, e.d.url)
 	e.sheetsComing++
@@ -2280,7 +2290,7 @@ func (e *scriptEnv) linkSheet(x *dom.Node) {
 		e.sheetBlocks(load, x)
 	}
 	load.coming = true
-	met, imported := e.meeting, true
+	imported := true
 	go func() {
 		select {
 		case <-f.done:

@@ -146,7 +146,9 @@ func (e *Trap) Error() string { return e.Msg }
 // Module is a compiled module.
 type Module struct {
 	Info *Info
-	cm   wazero.CompiledModule
+	// Source is what it was compiled from, for another realm to.
+	Source []byte
+	cm     wazero.CompiledModule
 }
 
 // Validate says whether b is a module that compiles (if not, why).
@@ -160,6 +162,7 @@ func (s *Store) Validate(b []byte) error {
 
 // Compile compiles b, from any goroutine.
 func (s *Store) Compile(b []byte) (m *Module, err error) {
+	src := b
 	in, err := Parse(b)
 	if err != nil {
 		return nil, &CompileError{Msg: err.Error()}
@@ -179,7 +182,7 @@ func (s *Store) Compile(b []byte) (m *Module, err error) {
 	if err != nil {
 		return nil, &CompileError{Msg: err.Error()}
 	}
-	return &Module{Info: in, cm: cm}, nil
+	return &Module{Info: in, Source: src, cm: cm}, nil
 }
 
 // Close frees a module no longer needed (its instances go on).

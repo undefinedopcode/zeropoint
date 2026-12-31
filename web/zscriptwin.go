@@ -2138,7 +2138,14 @@ func (e *scriptEnv) cloneFor(v js.Value, what string) js.Value {
 	if what != "" {
 		clone = e.vm.CloneStored
 	}
-	out, err := clone(v, e.cloneHost)
+	out, err := clone(v, func(o *js.Object) (js.Value, bool, error) {
+		x, ok, err := e.hostOut(o, what != "")
+		if !ok || err != nil {
+			return js.Undefined, false, err
+		}
+		c, err := e.hostIn(x)
+		return c, true, err
+	})
 	if err != nil {
 		if ex, ok := err.(*js.Exception); ok { // (a getter's own)
 			panic(ex)
@@ -2150,87 +2157,6 @@ func (e *scriptEnv) cloneFor(v js.Value, what string) js.Value {
 		panic(e.domErr("DataCloneError", msg)) // (the binding says which failed)
 	}
 	return out
-}
-
-// nodeUncloned and uncloned say a node, and an object of the interface
-// name, can't be cloned.
-func nodeUncloned(o *js.Object) error {
-	name := "Node"
-	if p := o.Proto(); p != nil {
-		if c := p.Get("constructor").Object(); c != nil {
-			name = c.Get("name").String()
-		}
-	}
-	return uncloned(name)
-}
-
-func uncloned(name string) error {
-	switch name {
-	case "ReadableStream", "WritableStream", "TransformStream":
-		return &js.CloneError{What: "A " + name, Why: "could not be cloned because it was not transferred."}
-	}
-	return &js.CloneError{What: name + " object"}
-}
-
-// cloneHost clones the platform objects structured clone knows: Blobs,
-// Files and DOMExceptions (copied); nodes can't be.
-func (e *scriptEnv) cloneHost(o *js.Object) (js.Value, bool, error) {
-	if e.nodeOf(o.Value()) != nil {
-		return js.Undefined, false, nodeUncloned(o)
-	}
-	if r, ok := e.kitOut(o); ok {
-		v, err := e.kitIn(r)
-		return v, true, err
-	}
-	if r, ok := e.excOut(o); ok {
-		return e.excIn(r), true, nil
-	}
-	if r, ok := e.fsOut(o); ok {
-		v, err := e.fsIn(r)
-		return v, true, err
-	}
-	vm := e.vm
-	// is says o is of the interface name, this window's or that o's from.
-	from, _ := vm.RealmOf(o)
-	is := func(name string) bool {
-		for _, r := range []*js.Runtime{vm, from} {
-			if r == nil {
-				continue
-			}
-			if c := r.Global().Get(name).Object(); c != nil && vm.InstanceOf(o.Value(), c) {
-				return true
-			}
-			if from == vm {
-				break
-			}
-		}
-		return false
-	}
-	for _, name := range unserializable {
-		if is(name) {
-			return js.Undefined, false, uncloned(name)
-		}
-	}
-	blob := vm.Global().Get("Blob").Object()
-	if blob == nil || !is("Blob") {
-		return js.Undefined, false, nil
-	}
-	opts := vm.NewObject()
-	opts.Set("type", o.Get("type"))
-	parts := vm.NewArray(o.Value())
-	if file := vm.Global().Get("File").Object(); file != nil && is("File") {
-		opts.Set("lastModified", o.Get("lastModified"))
-		f, err := vm.Construct(file.Value(), parts.Value(), o.Get("name"), opts.Value())
-		if err != nil {
-			return js.Undefined, false, err
-		}
-		return f.Value(), true, nil
-	}
-	b, err := vm.Construct(blob.Value(), parts.Value(), opts.Value())
-	if err != nil {
-		return js.Undefined, false, err
-	}
-	return b.Value(), true, nil
 }
 
 // measured answers a geometry query without laying the page out again

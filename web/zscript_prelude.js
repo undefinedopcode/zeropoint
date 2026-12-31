@@ -5171,7 +5171,7 @@
     Object.defineProperty(o, "stack", { value: stack === undefined ? name + ": " + message : stack, writable: true, configurable: true });
     return o;
   }
-  if (host.excMaker) host.excMaker(exception);
+  if (host.excMaker) host.excMaker(exception, DOMException);
   host.bareException = exception;
   function excOf(o) { var x = excs.get(o); if (!x) throw new TypeError("Illegal invocation"); return x; }
   DOMException.prototype = Object.create(Error.prototype, { constructor: { value: DOMException, writable: true, configurable: true } });
@@ -5865,7 +5865,6 @@
   };
   slots(Blob, ["size", "type"]);
   def(g, "Blob", Blob);
-  host.blobHook(function (b) { return blobBuffer(b); }); // a Blob to another runtime
   function File(parts, name, opts) { Blob.call(this, parts, opts); this[$$slot].name = String(name); this[$$slot].lastModified = opts && opts.lastModified !== undefined ? Number(opts.lastModified) : Date.now(); this[$$slot].webkitRelativePath = ""; }
   File.prototype = Object.create(Blob.prototype);
   slots(File, ["name", "lastModified", "webkitRelativePath"]);
@@ -5989,6 +5988,7 @@
   Object.defineProperty(FileList.prototype, "length", { get: function length() { return filesOf(this).length; }, enumerable: true, configurable: true });
   FileList.prototype[Symbol.iterator] = Array.prototype.values;
   def(g, "FileList", FileList);
+  host.blobHook(function (b) { return blobBuffer(b); }, Blob, File, FileList.prototype, filesOf, fileList);
 
   // DataTransfer: what's dragged, pasted or copied, as pages make one
   // (new DataTransfer()) or are given one: its strings by type, and files.
@@ -10501,63 +10501,82 @@
     if (kind === "w") return crossWritable(p1);
     return SX.transformFrom(crossReadable(p1), crossWritable(p2));
   });
-  // A transfer list, checked: the ports (and their ids), buffers and
-  // streams (each then on its way: its id an array, [kind, port ids]).
-  function transferList(t, self, what) {
-    var out = { objs: [], ids: [], bufs: [], streams: [], streamPorts: [], extra: [] };
+  // transferList is a transfer list (t; self is the port it's posted at),
+  // its objects known for what they are. How each goes (ids) is found once
+  // the message's data has been read, whose getters may have done
+  // anything: a port as its number, a stream as [kind, ports' numbers], a
+  // canvas as ["c", link, width, height], a buffer or what a kit has go
+  // as something else.
+  function transferList(t, self, of) {
+    var out = { objs: [], kinds: [], streamPorts: [], ids: function () { return transferIDs(out, self); } };
     if (t === undefined || t === null) return out;
-    if (typeof t !== "object" || typeof t[Symbol.iterator] !== "function")
-      throw new TypeError("Failed to execute 'postMessage' on '" + what + "': The provided value cannot be converted to a sequence.");
-    var seen = new Set(), i = 0;
+    of = of ? "Failed to read the 'transfer' property from '" + of + "': " : "";
+    if (typeof t !== "object" && typeof t !== "function") throw new TypeError(of + "The provided value cannot be converted to a sequence.");
+    if (typeof t[Symbol.iterator] !== "function") throw new TypeError(of + "The object must have a callable @@iterator property.");
     for (var x of t) {
-      if (seen.has(x)) throw dataCloneError("Failed to execute 'postMessage' on '" + what + "': " + (isPort(x) ? "Message port" : "ArrayBuffer") + " at index " + i + " is a duplicate of an earlier port.");
-      seen.add(x);
-      if (isPort(x)) {
-        if (x === self) throw dataCloneError("Failed to execute 'postMessage' on '" + what + "': Port at index " + i + " contains the source port.");
-        if (x[$$dead]) throw dataCloneError("Failed to execute 'postMessage' on '" + what + "': Port at index " + i + " is already neutered.");
-        out.objs.push(x); out.ids.push(x[$$pid]);
-      } else if (isArrayBuffer(x)) {
-        if (x.detached) throw dataCloneError("Failed to execute 'postMessage' on '" + what + "': ArrayBuffer at index " + i + " is already detached.");
-        out.bufs.push(x);
-      } else if (isStream(x)) {
-        if (streamLocked(x)) throw dataCloneError("Failed to execute 'postMessage' on '" + what + "': Value at index " + i + " is a locked stream.");
-        out.streams.push(x);
-      } else if (host.transferExtra && host.transferExtra(x, what, i)) {
-        // (another script's transferable, an OffscreenCanvas: its id
-        // when it goes)
-        out.extra.push(x);
-      } else {
-        throw dataCloneError("Failed to execute 'postMessage' on '" + what + "': Value at index " + i + " does not have a transferable type.");
-      }
-      i++;
+      if (x === null || typeof x !== "object" && typeof x !== "function") throw new TypeError(of + "Failed to convert value to 'object'.");
+      out.objs.push(x);
     }
-    out.extra.forEach(function (x) {
-      out.objs.push(x);
-      out.ids.push(host.transferExtraID(x));
-    });
-    out.streams.forEach(function (x) {
-      // (one sent before may have locked this: a transform stream's side)
-      if (streamLocked(x)) throw dataCloneError("Failed to execute 'postMessage' on '" + what + "': A stream in the transfer list is locked.");
-      var r = streamOut(x);
-      out.objs.push(x);
-      out.ids.push([r[0], r[1][$$pid], r[2] ? r[2][$$pid] : 0]);
-      out.streamPorts.push(r[1]);
-      if (r[2]) out.streamPorts.push(r[2]);
+    var seen = new Set();
+    out.objs.forEach(function (x, i) {
+      var k = isPort(x) ? "Message port" : host.bufferState(x) ? "ArrayBuffer" : host.bitmapState(x) ? "ImageBitmap" :
+        isStream(x) ? (x instanceof TransformStream ? "TransformStream" : x instanceof WritableStream ? "WritableStream" : "ReadableStream") :
+        host.transferExtra ? host.transferExtra(x) : "";
+      if (!k) throw dataCloneError("Value at index " + i + " does not have a transferable type.");
+      if (seen.has(x)) throw dataCloneError(k + " at index " + i + " is a duplicate of an earlier " + (k === "Message port" ? "port" : k) + ".");
+      if (x === self) throw dataCloneError("Port at index " + i + " contains the source port.");
+      seen.add(x);
+      out.kinds.push(k);
     });
     return out;
   }
+  function transferIDs(tl, self) {
+    tl.objs.forEach(function (x, i) {
+      var k = tl.kinds[i], gone = false;
+      if (k === "Message port") {
+        if (x[$$dead]) throw dataCloneError("Port at index " + i + " is already neutered.");
+      } else if (k === "ArrayBuffer") {
+        var s = host.bufferState(x);
+        gone = s === 2;
+        if (s === 3) throw dataCloneError("ArrayBuffer is not detachable and could not be cloned.");
+      } else if (k === "ImageBitmap") gone = host.bitmapState(x) === 2;
+      else if (isStream(x)) {
+        if (streamLocked(x)) throw new TypeError("Cannot transfer a locked stream");
+      } else gone = host.transferExtraGone(x);
+      if (gone) throw dataCloneError(k + " at index " + i + " is already detached.");
+    });
+    return tl.objs.map(function (x, i) {
+      var k = tl.kinds[i];
+      if (k === "Message port") return x[$$pid];
+      if (k === "ArrayBuffer") return 0;
+      if (k === "ImageBitmap") return ["k"];
+      if (!isStream(x)) return host.transferExtraID(x);
+      // (one sent before may have locked this: a transform stream's side)
+      if (streamLocked(x)) throw dataCloneError("A stream in the transfer list is locked.");
+      var r = streamOut(x);
+      tl.streamPorts.push(r[1]);
+      if (r[2]) tl.streamPorts.push(r[2]);
+      return [r[0], r[1][$$pid], r[2] ? r[2][$$pid] : 0];
+    });
+  }
   // After a message went: what it transferred is gone from here.
   function transferred(tl) {
-    tl.objs.forEach(function (p) { if (isPort(p)) { p[$$dead] = true; p[$$queue] = []; } });
     tl.streamPorts.forEach(function (p) { p[$$dead] = true; p[$$queue] = []; });
-    tl.bufs.forEach(function (b) { if (!b.detached) b.transfer(); });
-    tl.extra.forEach(function (x) { host.transferExtraDone(x); });
+    tl.objs.forEach(function (x, i) {
+      var k = tl.kinds[i];
+      if (k === "Message port") { x[$$dead] = true; x[$$queue] = []; }
+      else if (k === "ArrayBuffer") host.bufferDetach(x); // (one that wasn't in the data)
+      else if (k === "ImageBitmap") host.bitmapClose(x);
+      else if (!isStream(x)) host.transferExtraDone(x);
+    });
   }
   // postMessage's arguments: (data, transfer) or (data, {transfer}).
   function transferArg(a) {
     if (a && typeof a === "object" && typeof a[Symbol.iterator] !== "function") return a.transfer;
     return a;
   }
+  // (what an error in it says it's of)
+  function transferOf(a) { return a && typeof a === "object" && typeof a[Symbol.iterator] !== "function" ? "StructuredSerializeOptions" : ""; }
   class MessagePort extends EventTarget {
     constructor(token) {
       if (token !== $$make) throw new TypeError("Illegal constructor");
@@ -10571,7 +10590,7 @@
       if (this[$$onmessage]) { this.addEventListener("message", this[$$onmessage]); this.start(); }
     }
     postMessage(data, t) {
-      var tl = transferList(transferArg(t), this, "MessagePort");
+      var tl = transferList(transferArg(t), this, transferOf(t));
       if (this[$$dead]) return;
       host.portPost(this[$$pid], data, tl.objs, tl.ids);
       transferred(tl);
@@ -10630,7 +10649,7 @@
   Object.defineProperty(MessageChannel.prototype, "port2", Object.assign(Object.getOwnPropertyDescriptor({ get port2() { return portOf(this, 1); } }, "port2")));
   def(g, "MessageChannel", MessageChannel);
   // What a worker's global scope's postMessage needs (zscript_worker.js).
-  host.messaging = { transferList: transferList, transferArg: transferArg, transferred: transferred };
+  host.messaging = { transferList: transferList, transferArg: transferArg, transferOf: transferOf, transferred: transferred };
   // structuredClone(value, {transfer}): with a transfer list, as a
   // message to here (ports and streams moved, buffers detached).
   var cloneCopy = g.structuredClone;
@@ -10641,8 +10660,8 @@
       throw new TypeError("Failed to execute 'structuredClone' on '" + scopeName() + "': The provided value is not of type 'StructuredSerializeOptions'.");
     var t = opts === undefined || opts === null ? undefined : opts.transfer;
     if (t === undefined) return cloneCopy(value);
-    var tl = transferList(t, null, "Window");
-    if (!tl.objs.length && !tl.bufs.length) return cloneCopy(value);
+    var tl = transferList(t, null, "StructuredSerializeOptions");
+    if (!tl.objs.length) return cloneCopy(value);
     var out = host.cloneTransfer(value, tl.objs, tl.ids);
     transferred(tl);
     return out;
@@ -10663,7 +10682,7 @@
       this[$$wid] = host.workerNew(this, url, type, opts && opts.name !== undefined ? String(opts.name) : "");
     }
     postMessage(data, t) {
-      var tl = transferList(transferArg(t), null, "Worker");
+      var tl = transferList(transferArg(t), null, transferOf(t));
       host.workerPostTo(this[$$wid], data, tl.objs, tl.ids);
       transferred(tl);
     }
@@ -10690,7 +10709,7 @@
       }
       var ch = new MessageChannel();
       this[$$swport] = ch.port1;
-      var tl = transferList([ch.port2], null, "SharedWorker");
+      var tl = transferList([ch.port2], null);
       host.sharedWorkerNew(this, url, type, name, tl.objs, tl.ids);
       transferred(tl);
     }
@@ -10968,7 +10987,7 @@
   // window.postMessage: to this window, through the engine as to any
   // other (origin checked, data cloned, ports moved).
   def(g, "postMessage", function postMessage(data, a, b) {
-    var tl = transferList(a && typeof a === "object" ? a.transfer : b, null, "Window");
+    var tl = transferList(a && typeof a === "object" ? a.transfer : b, null, a && typeof a === "object" ? "WindowPostMessageOptions" : "");
     host.winPost(winSelf, data, targetOrigin(a), tl.objs, tl.ids);
     transferred(tl);
   });
@@ -11058,7 +11077,7 @@
     var t = {
       postMessage: function postMessage(data) {
         if (!arguments.length) throw new TypeError("Failed to execute 'postMessage' on 'Window': 1 argument required, but only 0 present.");
-        var a = arguments[1], b = arguments[2], tl = transferList(a && typeof a === "object" ? a.transfer : b, null, "Window");
+        var a = arguments[1], b = arguments[2], tl = transferList(a && typeof a === "object" ? a.transfer : b, null, a && typeof a === "object" ? "WindowPostMessageOptions" : "");
         host.winPost(h, data, targetOrigin(a), tl.objs, tl.ids);
         transferred(tl);
       },

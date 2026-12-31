@@ -1306,7 +1306,7 @@
       s.map[$] = { map: m };
       var ch = new MessageChannel_();
       s.port = ch.port1;
-      var tl = host.messaging.transferList([ch.port2], null, "AudioWorkletNode");
+      var tl = host.messaging.transferList([ch.port2], null);
       host.workerPostTo(call("worklet", c.id), { id: s.id, name: name, options: opts, frame: Math.round(call("time", c.id) * c.rate) }, tl.objs, tl.ids);
       host.messaging.transferred(tl);
       c.nodes.set(s.id, self); // (its processor may have something to say)

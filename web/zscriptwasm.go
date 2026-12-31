@@ -164,6 +164,15 @@ func (e *scriptEnv) setupWasm() {
 		o.SetSlot(wasmSlot, m)
 		w.types = append(w.types, m.Info.Types...)
 	}
+	e.wasmIn = func(m *wasm.Module) (js.Value, error) {
+		m, err := store().Compile(m.Source)
+		if err != nil {
+			return js.Undefined, err
+		}
+		o := vm.NewObjectWithProto(w.moduleProto)
+		adopt(o, m)
+		return o.Value(), nil
+	}
 	// wasmCompile(obj, bytes, what): compiles into obj (a Module), or
 	// throws a CompileError.
 	host.SetOperation("wasmCompile", 3, func(c js.Call) js.Value {
@@ -1153,4 +1162,16 @@ func (e *scriptEnv) wasmHostFunc(w *wasmState, fn *js.Object, t wasm.FuncType) w
 			e.wasmThrown(w, ex)
 		}
 	}
+}
+
+// moduleIn is a module that's come from another realm, compiled for this
+// one (from the cache, as a rule).
+func (e *scriptEnv) moduleIn(m *wasm.Module) (js.Value, error) {
+	if e.wasmIn == nil {
+		e.vm.Global().Get("WebAssembly") // (made when it's first asked for)
+	}
+	if e.wasmIn == nil {
+		return js.Undefined, &js.CloneError{What: "A WebAssembly.Module"}
+	}
+	return e.wasmIn(m)
 }

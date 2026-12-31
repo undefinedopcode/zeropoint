@@ -465,9 +465,7 @@ func (e *scriptEnv) setupWorkers(host *js.Object) {
 		if w != nil && w.module != module {
 			// (the same worker, asked for as another type)
 			e.post(func() { e.call(e.workerErrFn, js.Undefined, obj.Value(), js.Null) })
-			for _, p := range t.order {
-				e.closePort(p)
-			}
+			e.lost(e.packed(e, js.Null, t))
 			return js.Undefined
 		}
 		if w == nil {
@@ -476,10 +474,7 @@ func (e *scriptEnv) setupWorkers(host *js.Object) {
 			delete(e.workers, w.id) // (not ended with e: with the last of its clients)
 		}
 		e.sharedJoin(key, w)
-		pk, err := e.pack(w.env, js.Null, t)
-		if err != nil {
-			panic(e.domErr("DataCloneError", "Failed to construct 'SharedWorker': "+err.Error()))
-		}
+		pk := e.packed(w.env, js.Null, t)
 		we := w.env
 		we.post(func() {
 			data, ports, err := we.unpack(pk)
@@ -497,15 +492,10 @@ func (e *scriptEnv) setupWorkers(host *js.Object) {
 		w := e.workers[uint64(c.Arg(0).ToInteger())]
 		t := e.transferOf(c.Arg(2), c.Arg(3))
 		if w == nil || w.isGone() {
-			for _, p := range t.order {
-				e.closePort(p)
-			}
+			e.lost(e.packed(e, c.Arg(1), t))
 			return js.Undefined
 		}
-		pk, err := e.pack(w.env, c.Arg(1), t)
-		if err != nil {
-			panic(e.domErr("DataCloneError", "Failed to execute 'postMessage' on 'Worker': "+err.Error()))
-		}
+		pk := e.packed(w.env, c.Arg(1), t)
 		we := w.env
 		we.post(func() {
 			data, ports, err := we.unpack(pk)
@@ -548,10 +538,7 @@ func (e *scriptEnv) setupWorkers(host *js.Object) {
 	// selfPost(data, transferObjs, transferPortIds): to the Worker object.
 	host.SetOperation("selfPost", 0, func(c js.Call) js.Value {
 		w := e.worker
-		pk, err := e.pack(w.owner, c.Arg(0), e.transferOf(c.Arg(1), c.Arg(2)))
-		if err != nil {
-			panic(e.domErr("DataCloneError", "Failed to execute 'postMessage' on 'DedicatedWorkerGlobalScope': "+err.Error()))
-		}
+		pk := e.packed(w.owner, c.Arg(0), e.transferOf(c.Arg(1), c.Arg(2)))
 		e.toOwner(func(o *scriptEnv) {
 			data, ports, err := o.unpack(pk)
 			if err != nil {

@@ -451,6 +451,47 @@
     call("fclose", this);
   });
 
+  // What's transferable of what's here: each kind's name, whether an
+  // object is one, whether it's gone already, how it goes, and what's done
+  // once it has.
+  var movable = [
+    { name: "VideoFrame", is: function (s) { return s.frame; }, gone: function () { return false; }, id: function () { return ["k"]; },
+      done: function (s, x) { if (!s.closed) { s.closed = true; call("fclose", x); } } },
+    { name: "AudioData", is: function (s) { return s.audio; }, gone: function () { return false; }, id: function () { return ["k"]; },
+      done: function (s) { s.closed = true; s.data = new U8(0); } }
+  ];
+  function moves(x) {
+    var s = x[$];
+    return s ? movable.find(function (m) { return m.is(s, x); }) : undefined;
+  }
+  host.transferExtra = function (x) { var m = moves(x); return m ? m.name : ""; };
+  host.transferExtraGone = function (x) { return moves(x).gone(x[$]); };
+  host.transferExtraID = function (x) { return moves(x).id(x[$]); };
+  host.transferExtraDone = function (x) { moves(x).done(x[$], x); };
+  // (a frame goes as its pixels, which nothing changes, and what's said
+  // of it)
+  host.cloneKit("VideoFrame", VideoFrame, function (f, moving) {
+    var s = frameState(f);
+    if (s.closed && !moving) throw err("DataCloneError", "A VideoFrame could not be cloned because it was closed.");
+    var m = Object.assign({}, s, { cs: s.cs.toJSON ? s.cs.toJSON() : s.cs });
+    return [s.closed ? null : host.frameOut(f), JSON.stringify(m)];
+  }, function (pix, m) {
+    m = JSON.parse(m);
+    var f = Object.create(VF);
+    if (pix) return bind(f, host.frameIn(pix), m);
+    f[$] = m;
+    return f;
+  });
+  host.cloneKit("AudioData", AudioData, function (a, moving) {
+    var s = audioState(a);
+    if (s.closed && !moving) throw err("DataCloneError", "AudioData could not be cloned because it was closed.");
+    return [bufferOf(s.data), JSON.stringify(Object.assign({}, s, { data: null }))];
+  }, function (data, m) {
+    var a = Object.create(AD);
+    a[$] = Object.assign(JSON.parse(m), { data: new U8(data) });
+    return a;
+  });
+
   // -------------------------------------------------------- AudioData --
   var sampleFormats = ["u8", "s16", "s32", "f32", "u8-planar", "s16-planar", "s32-planar", "f32-planar"];
   function sampleBytes(f) { return f.indexOf("u8") === 0 ? 1 : f.indexOf("s16") === 0 ? 2 : 4; }
@@ -731,22 +772,13 @@
       host.canvasHooks(made);
       // An OffscreenCanvas is transferable (without a context): it goes
       // as its link and size.
-      host.transferExtra = function (x, what, i) {
-        var s = x !== null && typeof x === "object" ? x[$] : undefined;
-        if (!s || !s.offscreen || s.self !== x) return false;
-        if (s.detached) throw err("DataCloneError", "Failed to execute 'postMessage' on '" + what + "': An OffscreenCanvas could not be transferred because it was detached.");
-        if (s.kind !== null) throw err("InvalidStateError", "Failed to execute 'postMessage' on '" + what + "': An OffscreenCanvas could not be transferred because it had a rendering context.");
-        return true;
-      };
-      host.transferExtraID = function (x) {
-        var s = x[$];
-        return ["c", s.link || 0, widthOf.get.call(s.el), heightOf.get.call(s.el)];
-      };
-      host.transferExtraDone = function (x) {
-        var s = x[$];
-        s.detached = true;
-        s.link = 0;
-      };
+      movable.push({ name: "OffscreenCanvas", is: function (s, x) { return s.offscreen && s.self === x; },
+        gone: function (s) {
+          if (!s.detached && s.kind !== null) throw err("InvalidStateError", "An OffscreenCanvas could not be transferred because it had a rendering context.");
+          return !!s.detached;
+        },
+        id: function (s) { return ["c", s.link || 0, widthOf.get.call(s.el), heightOf.get.call(s.el)]; },
+        done: function (s) { s.detached = true; s.link = 0; } });
       if (g.HTMLCanvasElement) (function () {
         var CP = g.HTMLCanvasElement.prototype;
         var placeholders = new WeakSet(), withContext = new WeakSet();

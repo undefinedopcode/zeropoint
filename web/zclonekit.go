@@ -12,10 +12,7 @@ import (
 // and come back, in whatever window or worker, as in(...it).
 
 // cloneKit is one interface's.
-type cloneKit struct {
-	proto   *js.Object
-	out, in js.Value
-}
+type cloneKit struct{ out, in js.Value }
 
 // kitRef is such an object on its way.
 type kitRef struct {
@@ -27,36 +24,45 @@ func (e *scriptEnv) setupCloneKits(host *js.Object) {
 	host.Set("cloneKit", e.vm.ToValue(func(c js.Call) js.Value {
 		if e.cloneKits == nil {
 			e.cloneKits = map[string]*cloneKit{}
+			e.kitProtos = map[*js.Object]string{}
 		}
 		if o := c.Arg(1).Object(); o != nil {
-			e.cloneKits[c.Arg(0).String()] = &cloneKit{proto: o.Get("prototype").Object(), out: c.Arg(2), in: c.Arg(3)}
+			kind, p := c.Arg(0).String(), o.Get("prototype").Object()
+			e.cloneKits[kind], e.kitProtos[p] = &cloneKit{out: c.Arg(2), in: c.Arg(3)}, kind
 		}
 		return js.Undefined
 	}))
 }
 
-// kitOut is o as a kit has it go.
-func (e *scriptEnv) kitOut(o *js.Object) (kitRef, bool) {
+// kitOut is o as a kit has it go; kitGoes is that, closed or not if it's
+// moving.
+func (e *scriptEnv) kitOut(o *js.Object) (kitRef, bool, error) { return e.kitGoes(o, false) }
+
+func (e *scriptEnv) kitGoes(o *js.Object, moving bool) (kitRef, bool, error) {
 	if d := imageDataOf(o); d != nil {
-		return kitRef{kind: "ImageData", vals: []any{slices.Clone(e.imageBytes(d)), d.w, d.h, d.p3}}, true
+		return kitRef{kind: "ImageData", vals: []any{slices.Clone(e.imageBytes(d)), d.w, d.h, d.p3}}, true, nil
 	}
 	for p := o.Proto(); p != nil; p = p.Proto() {
-		for kind, k := range e.cloneKits {
-			if k.proto != p {
-				continue
-			}
-			l := e.call(k.out, js.Undefined, o.Value()).Object()
-			if l == nil {
-				return kitRef{}, false
-			}
-			r := kitRef{kind: kind}
-			for i := range l.Len() {
-				r.vals = append(r.vals, l.GetIndex(i).Export())
-			}
-			return r, true
+		kind, ok := e.kitProtos[p]
+		if !ok {
+			continue
 		}
+		f, ok := assertFunction(e.cloneKits[kind].out)
+		if !ok {
+			break
+		}
+		v, err := f(js.Undefined, o.Value(), js.Bool(moving))
+		l := v.Object()
+		if err != nil || l == nil {
+			return kitRef{}, false, err
+		}
+		r := kitRef{kind: kind}
+		for i := range l.Len() {
+			r.vals = append(r.vals, l.GetIndex(i).Export())
+		}
+		return r, true, nil
 	}
-	return kitRef{}, false
+	return kitRef{}, false, nil
 }
 
 func (e *scriptEnv) kitIn(r kitRef) (js.Value, error) {

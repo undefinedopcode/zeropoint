@@ -133,11 +133,7 @@ func (e *scriptEnv) setupIDB() {
 		args := idbArgs(rest)
 		var val *packet
 		if op == "put" {
-			pk, err := e.pack(nil, c.Arg(6), &transfer{})
-			if err != nil {
-				panic(e.domErr("DataCloneError", err.Error()))
-			}
-			val = pk
+			val = e.packed(nil, c.Arg(6), &transfer{store: true})
 		}
 		out, name, msg := idbCall(e, op, args, val)
 		if name != "" {

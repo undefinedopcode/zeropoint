@@ -2,6 +2,7 @@ package interp
 
 import (
 	"math"
+	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/object"
@@ -27,7 +28,10 @@ func (rt *Runtime) cloneProtosOf() *cloneProtos {
 
 // A Serialized is a value copied out of a runtime, to be made again in
 // any runtime (once or more), on that runtime's goroutine.
-type Serialized struct{ root *snode }
+type Serialized struct {
+	root   *snode
+	moving []*snode // buffers whose bytes are still where they were
+}
 
 // CloneError is a DataCloneError: what couldn't be cloned.
 // (why: the rest of the sentence, "could not be cloned." if "").
@@ -65,10 +69,13 @@ type snode struct {
 	prim  value.Value // sPrim, sBoxed: the primitive (strings, numbers and BigInts belong to no runtime)
 	t     float64     // sDate's time value
 	src   *atom.String
-	flags string // sRegExp's
-	data  []byte // sBuffer
-	ta    taKind // sTyped
-	buf   *snode // sTyped, sView
+	flags string       // sRegExp's
+	data  []byte       // sBuffer
+	max   int          // sBuffer: a resizable one's maxByteLength, else -1
+	from  *arrayBuffer // sBuffer: one that's moved, till Take
+	moved bool         // sBuffer: data is for the first to make it
+	ta    taKind       // sTyped
+	buf   *snode       // sTyped, sView
 	off   int
 	n     int // sTyped's length (-1: tracks the buffer); sView's byte length; sArray's length
 	keys  []*atom.String
@@ -84,20 +91,110 @@ type snode struct {
 // platform object (any object structured clone doesn't know): it
 // returns what stands for it (given to Deserialize's host), or ok false
 // to copy it as a plain object, or an error. Getters run (their throws
-// are returned).
-func (rt *Runtime) Serialize(v value.Value, host func(o *object.Object) (x any, ok bool, err error)) (*Serialized, error) {
+// are returned). The ArrayBuffers moving aren't copied, wherever they are
+// in v: Take takes their bytes.
+func (rt *Runtime) Serialize(v value.Value, host func(o *object.Object) (x any, ok bool, err error), moving ...*object.Object) (*Serialized, error) {
 	c := &serializer{rt: rt, memo: map[*object.Object]*snode{}, host: host}
+	for _, o := range moving {
+		if b, ok := o.Host().(*arrayBuffer); ok {
+			c.memo[o] = &snode{kind: sBuffer, from: b, max: b.max}
+			c.moving = append(c.moving, c.memo[o])
+		}
+	}
 	root, err := c.ser(v)
 	if err != nil {
 		return nil, err
 	}
-	return &Serialized{root}, nil
+	return &Serialized{root, c.moving}, nil
+}
+
+// Take moves the bytes of the buffers Serialize was told are moving into
+// s, and detaches them. (That they can be is for the caller to see to
+// first: BufferState.)
+func (s *Serialized) Take() {
+	for _, n := range s.moving {
+		b := n.from
+		n.from, n.data, n.max, n.moved = nil, b.data, b.max, true
+		b.detach()
+	}
+	s.moving = nil
+}
+
+// What BufferState says of an ArrayBuffer.
+const (
+	NoBuffer = iota // it isn't one
+	BufferOK
+	BufferDetached
+	BufferHeld // it can't be detached (a WebAssembly.Memory's)
+)
+
+// BufferState says whether o is an ArrayBuffer that can be detached.
+func BufferState(o *object.Object) int {
+	b, ok := o.Host().(*arrayBuffer)
+	switch {
+	case !ok || b.shared:
+		return NoBuffer
+	case b.detached:
+		return BufferDetached
+	case b.held:
+		return BufferHeld
+	}
+	return BufferOK
+}
+
+// InterfaceOf is the name of the platform's interface o is an object of:
+// the nearest of its prototypes that has a name of its own and a
+// constructor no script of the page's made ("": a plain object, or of a
+// class of the page's).
+func (rt *Runtime) InterfaceOf(o *object.Object) string {
+	for p, n := o.Proto(), 0; p != nil && n < 1000; p, n = p.Proto(), n+1 {
+		if p.Proto() == nil || proxyOf(p) != nil {
+			break // (Object.prototype)
+		}
+		c, ok := p.OrdinaryGetOwnProperty(rt.atoms.constructor)
+		if !ok || c.IsAccessor() {
+			continue
+		}
+		f := fnOf(object.Of(c.Value))
+		if f == nil || f.code != nil && (f.code.File == nil || !rt.builtinFiles[f.code.File.Name()]) {
+			continue
+		}
+		if t, ok := p.OrdinaryGetOwnProperty(rt.sym.toStringTag.Atom()); ok && !t.IsAccessor() {
+			if s := atom.StringOf(t.Value); s != nil {
+				return s.String()
+			}
+		}
+	}
+	return ""
+}
+
+// ownUncloned are the language's own that can't be.
+var ownUncloned = map[string]bool{"WeakMap": true, "WeakSet": true, "WeakRef": true, "Promise": true, "FinalizationRegistry": true,
+	"DisposableStack": true, "AsyncDisposableStack": true, "SharedArrayBuffer": true}
+
+// uncloned is the error for o, of the interface name (InterfaceOf).
+func (rt *Runtime) uncloned(o *object.Object, name string) error {
+	switch name {
+	case "":
+		return &CloneError{What: rt.shown(o.Value())}
+	case "Window", "HTMLAllCollection":
+		return &CloneError{What: "#<" + name + ">"}
+	case "ReadableStream", "WritableStream", "TransformStream", "MessagePort":
+		return &CloneError{"A " + name, "could not be cloned because it was not transferred."}
+	case "OffscreenCanvas":
+		return &CloneError{"An " + name, "could not be cloned because it was not transferred."}
+	}
+	if ownUncloned[name] || strings.Contains(name, ".") { // (the language's own, or WebAssembly's)
+		return &CloneError{What: rt.shown(o.Value())}
+	}
+	return &CloneError{What: name + " object"}
 }
 
 type serializer struct {
-	rt   *Runtime
-	memo map[*object.Object]*snode
-	host func(o *object.Object) (any, bool, error)
+	rt     *Runtime
+	memo   map[*object.Object]*snode
+	host   func(o *object.Object) (any, bool, error)
+	moving []*snode
 }
 
 func (c *serializer) keep(o *object.Object, n *snode) *snode {
@@ -118,7 +215,13 @@ func (c *serializer) ser(v value.Value) (*snode, error) {
 		return m, nil
 	}
 	if o.IsProxy() {
-		return nil, &CloneError{What: "#<Object>"}
+		for o.IsProxy() && ProxyTarget(o) != nil {
+			o = ProxyTarget(o)
+		}
+		if o.IsArray() {
+			return nil, &CloneError{What: "[object Object]"} // (V8's word for it)
+		}
+		return nil, rt.uncloned(o, rt.InterfaceOf(o))
 	}
 	switch h := o.Host().(type) {
 	case *primitiveBox:
@@ -132,18 +235,24 @@ func (c *serializer) ser(v value.Value) (*snode, error) {
 		return c.keep(o, &snode{kind: sRegExp, src: h.source, flags: h.flags}), nil
 	case *arrayBuffer:
 		if h.detached {
-			return nil, &CloneError{What: "A detached ArrayBuffer"}
+			return nil, &CloneError{"An ArrayBuffer", "is detached and could not be cloned."}
 		}
 		if h.shared && rt.Storing {
 			return nil, &CloneError{"A SharedArrayBuffer", "can not be serialized for storage."}
 		}
-		return c.keep(o, &snode{kind: sBuffer, data: append([]byte(nil), h.data...)}), nil
+		return c.keep(o, &snode{kind: sBuffer, data: append([]byte(nil), h.data...), max: h.max}), nil
 	case *typedArray:
+		if _, out := h.length(); out && !h.buf.detached {
+			return nil, &CloneError{What: rt.shown(v)}
+		}
 		n := c.keep(o, &snode{kind: sTyped, ta: h.kind, off: h.offset, n: h.fixed})
 		var err error
 		n.buf, err = c.ser(h.bufObj.Value())
 		return n, err
 	case *dataView:
+		if _, out := h.length(); out && !h.buf.detached {
+			return nil, &CloneError{What: rt.shown(v)}
+		}
 		n := c.keep(o, &snode{kind: sView, off: h.offset, n: h.fixed})
 		var err error
 		n.buf, err = c.ser(h.bufObj.Value())
@@ -210,7 +319,8 @@ func (c *serializer) ser(v value.Value) (*snode, error) {
 		n := c.keep(o, &snode{kind: sArray, n: int(o.Length())})
 		return n, c.props(o, n)
 	}
-	if c.host != nil {
+	name := rt.InterfaceOf(o)
+	if c.host != nil && (name != "" || o.HasSlots()) {
 		x, ok, err := c.host(o)
 		if err != nil {
 			return nil, err
@@ -222,15 +332,18 @@ func (c *serializer) ser(v value.Value) (*snode, error) {
 	if o.IsCallable() {
 		return nil, &CloneError{What: rt.shown(v)} // (as V8 shows it: its source)
 	}
+	if name != "" || o.IsArguments() {
+		return nil, rt.uncloned(o, name)
+	}
 	switch o.Host().(type) {
-	case nil, *mappedArgs:
+	case nil:
 		n := c.keep(o, &snode{kind: sObject})
 		return n, c.props(o, n)
 	}
 	if t, ok := TemporalInfoOf(v); ok {
 		return nil, &CloneError{What: "[object Temporal." + t.Kind + "]"}
 	}
-	return nil, &CloneError{What: "#<" + rt.classOf(v) + ">"}
+	return nil, &CloneError{What: rt.shown(v)}
 }
 
 // props copies o's own enumerable string-keyed properties into n.
@@ -308,7 +421,17 @@ func (d *deserializer) make(n *snode) (value.Value, error) {
 		}
 		out = object.Of(v)
 	case sBuffer:
-		out = rt.NewArrayBuffer(append([]byte(nil), n.data...))
+		data := n.data
+		switch {
+		case n.moved:
+			n.data = nil // (it's here now, and goes nowhere else)
+			out = rt.NewArrayBuffer(data)
+		case n.max >= 0:
+			out = rt.NewArrayBuffer(append(make([]byte, 0, len(data)), data...))
+		default:
+			out = rt.NewArrayBuffer(append([]byte(nil), data...))
+		}
+		out.Host().(*arrayBuffer).max = n.max
 	case sTyped:
 		bv, err := d.make(n.buf)
 		if err != nil {
