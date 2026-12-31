@@ -130,7 +130,8 @@ type Zero struct {
 	// frames0 counts frames painted, forgot is the one SVGs were last
 	// forgotten in, and svgDrawn are the SVGs drawn lately (zinlinesvg.go).
 	frames0, forgot uint64
-	imagesDone      uint64 // images loaded (or not), counted
+	marks           markState // its scroll markers (ztargets.go)
+	imagesDone      uint64    // images loaded (or not), counted
 	// (zimagekeep.go) docFrame is the frame the document shown was first
 	// laid out in: images not used since are the page before's, to be
 	// dropped (oldImages); imagesTidy is imagesDone when they were last
@@ -1673,6 +1674,9 @@ func (z *Zero) laidOut(d *zeroDoc, v laidFor) {
 	z.placeScroll(d, v.h)
 	z.startAt()
 	z.resnap(d, snaps)
+	if z.scriptsOn() == nil {
+		z.nearTargets()
+	}
 }
 
 // placeScroll scrolls the page to where it's to be, now that it's laid

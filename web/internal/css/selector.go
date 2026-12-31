@@ -776,11 +776,12 @@ var knownPseudo = map[string]bool{
 	"in-range": true, "out-of-range": true, "autofill": true, "-webkit-autofill": true, "popover-open": true, "interest-source": true, "interest-target": true,
 	"modal": true, "fullscreen": true, "picture-in-picture": true, "playing": true, "paused": true, "open": true,
 	"user-invalid": true, "user-valid": true, "-webkit-any-link": true, "host": true, "active-view-transition": true,
+	"target-current": true, "target-before": true, "target-after": true,
 	"seeking": true, "buffering": true, "stalled": true, "muted": true, "volume-locked": true,
 	// Those that never match here: they're of things we haven't.
 	"-webkit-full-screen": true, "current": true, "past": true, "future": true, "horizontal": true, "vertical": true,
 	"decrement": true, "increment": true, "start": true, "end": true, "double-button": true, "single-button": true, "no-button": true,
-	"corner-present": true, "window-inactive": true, "target-current": true, "target-before": true, "target-after": true,
+	"corner-present": true, "window-inactive": true,
 	"xr-overlay": true, "-webkit-drag": true, "-webkit-autofill-selected": true,
 	// (the user agent's sheet's: a select, or its picker, with
 	// appearance: base-select, and what's in one)
@@ -1606,6 +1607,12 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 		return found
 	case "target":
 		return e.State&dom.Target != 0
+	case "target-current":
+		return e.State&dom.TargetCurrent != 0
+	case "target-before":
+		return e.State&dom.TargetBefore != 0
+	case "target-after":
+		return e.State&dom.TargetAfter != 0
 	case "target-within":
 		found := false
 		e.Walk(func(x *dom.Node) bool {
@@ -1978,7 +1985,7 @@ func (c *Complex) UsesState() bool {
 		for _, s := range cp.Simple {
 			if s.Kind == SelPseudo {
 				switch s.Name {
-				case "hover", "active", "focus", "focus-visible", "focus-within", "checked", "indeterminate", "target", "has", "fullscreen", "picture-in-picture", "popover-open", "interest-source", "interest-target", "modal", "open", "active-view-transition", "active-view-transition-type":
+				case "hover", "active", "focus", "focus-visible", "focus-within", "checked", "indeterminate", "target", "target-current", "target-before", "target-after", "has", "fullscreen", "picture-in-picture", "popover-open", "interest-source", "interest-target", "modal", "open", "active-view-transition", "active-view-transition-type":
 					return true
 				}
 				for _, a := range s.Args {

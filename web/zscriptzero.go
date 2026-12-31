@@ -523,6 +523,7 @@ func (e *scriptEnv) lookDue(frame bool) bool {
 // videos that have or are far, and the intersection observers.
 func (e *scriptEnv) look() {
 	e.viewEvents()
+	e.z.nearTargets()
 	e.nearImages()
 	e.z.nearFrames()
 	e.farVideos()

@@ -34,7 +34,8 @@ func (st *Styler) FocusWithin() (up, all bool) {
 var stateNames = map[string]dom.State{"hover": dom.Hover, "active": dom.Active, "focus": dom.Focus,
 	"focus-visible": dom.FocusVisible, "checked": dom.Checked, "indeterminate": dom.Indeterminate, "open": dom.PickerOpen,
 	"target": dom.Target, "defined": dom.Custom, "playing": dom.Playing, "paused": dom.Playing, "seeking": dom.Seeking,
-	"buffering": dom.Buffering, "muted": dom.Muted}
+	"buffering": dom.Buffering, "muted": dom.Muted,
+	"target-current": dom.TargetCurrent, "target-before": dom.TargetBefore, "target-after": dom.TargetAfter}
 
 func (w *within) note(c *css.Complex) {
 	last := len(c.Compounds) - 1

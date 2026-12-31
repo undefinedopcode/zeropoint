@@ -23,6 +23,9 @@ type SnapType struct {
 // not be at its start then.
 var SnapSaid, AimSaid atomic.Bool
 
+// TargetsSaid says whether any page has scroll markers (scroll-target-group).
+var TargetsSaid atomic.Bool
+
 func init() {
 	for i, side := range sideNames {
 		reg("scroll-margin-"+side, false, "0px", func(c *computer, v []css.Token) bool {

@@ -448,6 +448,12 @@ func init() {
 	saidProp("contain-intrinsic-width", "none", false, intrinsic)
 	saidProp("contain-intrinsic-height", "none", false, intrinsic)
 	saidProp("scroll-axis-lock", "auto", false, oneOf("auto", "none"))
+	saidProp("scroll-target-group", "none", false, func(c *computer, v []css.Token) (string, bool) {
+		if kw(v) == "auto" {
+			TargetsSaid.Store(true)
+		}
+		return oneOf("none", "auto")(c, v)
+	})
 	saidProp("scroll-initial-target", "none", false, func(c *computer, v []css.Token) (string, bool) {
 		if kw(v) == "nearest" {
 			AimSaid.Store(true)

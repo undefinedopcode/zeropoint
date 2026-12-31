@@ -219,6 +219,11 @@ const (
 	// CheckDirty says an input's checkedness was set (or cloned so): its
 	// checked attribute no longer changes it.
 	CheckDirty
+	// TargetCurrent is the scroll marker of what's shown, among those of its
+	// group, and TargetBefore and TargetAfter those before and after it.
+	TargetCurrent
+	TargetBefore
+	TargetAfter
 )
 
 // InTop are the states of what's in the top layer.
