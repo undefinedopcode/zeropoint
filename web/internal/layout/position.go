@@ -435,6 +435,10 @@ func (l *Layout) absoluteIn(b *Box, cx, cy, cw, ch float32) {
 		room = left + b.staticSpace[0] - b.M[1] - b.M[3] - hz
 	}
 	roomH := max(0, ch-top-bottom-b.M[0]-b.M[2]-vt)
+	if staticV && b.staticAlign[1] == 1 && b.staticSafe[1] == 0 {
+		// (it goes up from there: a vertical-lr flow's)
+		roomH = max(0, top+b.staticSpace[1]-b.M[0]-b.M[2]-vt)
+	}
 	// Centred on where it'd be, it has room as far as the nearer edge, and as
 	// far the other way.
 	about := func(axis int, start, size float32) (float32, bool) {

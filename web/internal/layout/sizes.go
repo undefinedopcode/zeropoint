@@ -95,7 +95,15 @@ func usedHeight(b *Box, v style.Length, cbH float32) style.Length {
 	case b.roomH != nil:
 		room = *b.roomH
 	case b.Kind == Block && !isFloat(b) && !isAbs(b) && !isItem(b):
-		// (its margins may collapse with what it's in: they don't count)
+		// (those of its margins that may collapse with what it's in don't
+		// count)
+		top, bottom := keepsMargins(b)
+		if top {
+			room -= b.M[0]
+		}
+		if bottom {
+			room -= b.M[2]
+		}
 	default:
 		room -= b.M[0] + b.M[2]
 	}
@@ -104,6 +112,19 @@ func usedHeight(b *Box, v style.Length, cbH float32) style.Length {
 		h = c
 	}
 	return style.Px(h)
+}
+
+// keepsMargins says whether the block b is in keeps the margins of what's
+// in it from getting out of it: at its top, and at its bottom.
+func keepsMargins(b *Box) (top, bottom bool) {
+	p := b.Parent
+	for p != nil && (p.Kind == Inline || p.Anonymous && !p.vwrap && p.Kind == Block && p.Parent != nil && !bfcRoot(p, false)) {
+		p = p.Parent
+	}
+	if p == nil || p.Style == nil || p.vwrap || bfcRoot(p, p.Parent == nil) {
+		return true, true
+	}
+	return p.B[0]+p.P[0] > 0, p.B[2]+p.P[2] > 0
 }
 
 // realH is cbH, the height b's percentages are of, if it's its container's

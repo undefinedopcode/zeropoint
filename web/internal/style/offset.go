@@ -47,6 +47,12 @@ type Ray struct {
 // HasPath says whether o has a path to move along.
 func (o *Offset) HasPath() bool { return o != nil && (o.Shape != nil || o.URL != "" || o.Ray != nil) }
 
+// Upright says whether where o puts a box doesn't go by the box it's in: a
+// path's its own coordinates.
+func (o *Offset) Upright() bool {
+	return !o.HasPath() || o.URL != "" || o.Shape != nil && o.Shape.Kind == "path"
+}
+
 var raySizes = []string{"closest-side", "closest-corner", "farthest-side", "farthest-corner", "sides"}
 
 func (c *computer) ray(w []css.Token) (*Ray, bool) {

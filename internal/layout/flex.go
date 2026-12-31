@@ -45,7 +45,7 @@ func (it *flexItem) scrollContainer() bool {
 }
 
 func (it *flexItem) stretched(cross int) bool {
-	return it.alignSelf == AlignStretch && !it.node.Style.NoStretch && it.sizeStyle[cross].Kind == DimAuto &&
+	return it.alignSelf == AlignStretch && !it.node.Style.NoStretch && (it.sizeStyle[cross].Kind == DimAuto || it.node.Style.Lined) &&
 		!it.auto[2*cross] && !it.auto[2*cross+1]
 }
 
@@ -915,10 +915,20 @@ func usedCrossSize(lines []*flexLine, c *flexConsts) {
 	cross := c.cross
 	for _, l := range lines {
 		for _, it := range l.items {
-			if it.stretched(cross) {
-				maxCross := resolve2(it.node.Style.MaxSize, c.nodeInner)[cross]
-				it.target[cross] = mClamp(fmax(l.crossSize-it.margin.axisSum(cross), 0), it.minSize[cross], maxCross)
-			} else {
+			st, room := it.node.Style, fmax(l.crossSize-it.margin.axisSum(cross), 0)
+			least, most := it.minSize[cross], resolve2(st.MaxSize, c.nodeInner)[cross]
+			if st.LinedMin {
+				least = room
+			}
+			if st.LinedMax {
+				most = room
+			}
+			switch {
+			case it.stretched(cross):
+				it.target[cross] = mClamp(room, least, most)
+			case st.LinedMin || st.LinedMax:
+				it.target[cross] = mClamp(or(it.size[cross], it.hypoInner[cross]), least, most)
+			default:
 				it.target[cross] = it.hypoInner[cross]
 			}
 			it.outerTarget[cross] = it.target[cross] + it.margin.axisSum(cross)

@@ -284,6 +284,12 @@ type Style struct {
 	SafeJustifySelf, SafeJustifyItems bool
 	// NoStretch: the item isn't stretched, for all that its size is auto.
 	NoStretch bool
+	// Lined: the item's stretched across its line though its size isn't
+	// auto: that's only what its line is sized by.
+	Lined bool
+	// LinedMin and LinedMax: the least and the most it is across its line
+	// is what the line has for it, once that's sized.
+	LinedMin, LinedMax bool
 	// ByContent: the item's flex-basis has it go by what's in it, whatever
 	// its size along the main axis.
 	ByContent    bool

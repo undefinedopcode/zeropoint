@@ -86,24 +86,23 @@ func Reach(b *Box) (x, y float32) {
 		// lines, and across, how far they go on.
 		wr := b.Children[0]
 		top, right, bottom, left := reach(b, wr)
-		if rtl(b) {
+		fromRight, fromBottom := originIn(b)
+		if fromRight {
 			right = -left
+		}
+		if fromBottom {
+			bottom = -top
 		}
 		switch wm := flowOf(b); {
 		case turn(wm) == 0: // (horizontal, in a turned flow)
 			return right, bottom
-		case wm == "vertical-lr":
-			return top, right
 		case turn(wm) < 0:
 			return bottom, -right
 		}
 		return -bottom, right
 	}
 	top, right, bottom, left := reach(b, b)
-	fromRight, fromBottom := startsAt(b)
-	if _, lr := turnedIn(b); lr {
-		fromBottom = !fromBottom // (it's been turned over)
-	}
+	fromRight, fromBottom := originIn(b)
 	if fromRight {
 		right = -left
 	}
@@ -177,6 +176,46 @@ func startsAt(b *Box) (right, bottom bool) {
 		return right != wrev, rev
 	}
 	return right != rev, wrev
+}
+
+// originIn is startsAt in the directions b's content is laid out in: a
+// vertical-lr flow's is turned over, and starts at the bottom.
+func originIn(b *Box) (right, bottom bool) {
+	right = rtl(b)
+	if orthogonal(b) {
+		bottom = flowOf(b) == "vertical-lr"
+	} else if _, bottom = turnedIn(b); b.Style != nil && turn(b.Style.WritingMode) != 0 && (isFlex(b) || isGrid(b)) {
+		// (laid out as the page is, its lines vertical)
+		wm := b.Style.WritingMode
+		right, bottom = turn(wm) > 0 && wm != "vertical-lr", right != (turn(wm) < 0)
+	}
+	if b.Style == nil || !isFlex(b) {
+		return right, bottom
+	}
+	dir, wrap := b.Style.FlexFlow()
+	rev, wrev := strings.HasSuffix(dir, "-reverse"), strings.HasPrefix(wrap, "wrap-reverse")
+	if flexColumn(b) { // (as the page has it)
+		return right != wrev, bottom != rev
+	}
+	return right != rev, bottom != wrev
+}
+
+// innerPadding is b's padding in the directions its content is laid out
+// in.
+func innerPadding(b *Box) [4]float32 {
+	p := b.P
+	if !orthogonal(b) {
+		return p
+	}
+	way := turn(flowOf(b))
+	if way == 0 { // (turned back)
+		way, _ = turnedIn(b)
+		way = -way
+	}
+	if way > 0 {
+		return [4]float32{p[1], p[2], p[3], p[0]}
+	}
+	return [4]float32{p[3], p[0], p[1], p[2]}
 }
 
 // rtl says whether b's content starts at the right.
@@ -277,15 +316,16 @@ type escaped struct {
 // bottom, left.
 func reach(b, from *Box) (top, right, bottom, left float32) {
 	x0, y0, w, h := paddingBox(b)
+	pad := innerPadding(b)
 	if from != b {
 		// The turned block is b's content box, its lines b's height long.
-		x0, y0, w, h = from.X, from.Y, from.H, from.W
+		x0, y0, w, h = from.X-pad[3], from.Y-pad[0], from.H+pad[1]+pad[3], from.W+pad[0]+pad[2]
 	}
 	in := extents{x0, y0, x0 + w, y0 + h}
 	all := in
 	scroller := scrolls(b) && !viewports(b)
 	own := scroller || b.Style != nil && apartFrom(b.Style) // (layout containment's counted as a scroll container's)
-	fromRight, fromBottom := startsAt(b)
+	fromRight, fromBottom := originIn(b)
 	var o overflow
 	add := func(a extents) {
 		if a.empty() || scroller && (!fromBottom && a.b <= in.t || fromBottom && a.t >= in.b || fromRight && a.l >= in.r || !fromRight && a.r <= in.l) {
@@ -303,10 +343,10 @@ func reach(b, from *Box) (top, right, bottom, left float32) {
 	}
 	if own {
 		if a, ok := inflow(from); ok {
-			if from == b {
-				a = extents{a.l - b.P[3], a.t - b.P[0], a.r + b.P[1], a.b + b.P[2]}
-			}
-			if a.b > a.t {
+			a = extents{a.l - pad[3], a.t - pad[0], a.r + pad[1], a.b + pad[2]}
+			if (a.b > a.t || a.r > a.l) && (!in.empty() || in == (extents{in.l, in.t, in.l, in.t}) ||
+				max(in.r, a.r) > min(in.l, a.l) && max(in.b, a.b) > min(in.t, a.t)) {
+				// (where there's room neither way, there's nothing to see)
 				all = extents{min(all.l, a.l), min(all.t, a.t), max(all.r, a.r), max(all.b, a.b)}
 			}
 		}
@@ -339,6 +379,12 @@ func inflow(b *Box) (a extents, ok bool) {
 		return a, ok
 	}
 	flex := isFlex(b)
+	_, over := turnedIn(b) // (turned over once it was laid out: its margins' ends are above)
+	if b.vwrap {
+		over = b.Parent != nil && b.Parent.Style != nil && flowOf(b.Parent) == "vertical-lr"
+	}
+	var end mstrut // the margins below the last box with a height, whose bottom is at base
+	base, some := float32(0), false
 	for _, c := range b.Children {
 		if c.Kind != Block || isAbs(c) || hollow(c) {
 			continue
@@ -348,14 +394,31 @@ func inflow(b *Box) (a extents, ok bool) {
 		if !flex && !isFloat(c) {
 			if under = c.bottom.v(); c.selfCollapse {
 				under = max(0, c.top.v()-c.topAlone.v()) // (it's below its margins already, but its own bottom one)
+				if some {
+					end = end.join(c.top).join(c.bottom)
+					if under = base + end.v() - y - c.H; over {
+						under = end.v() - base + y
+					}
+				}
+			} else if end, base, some = c.bottom, y+c.H, true; over {
+				base = y
 			}
+		} else if flex {
+			under = max(under, -c.H)
 		}
 		l, r := x-c.M[3], x+c.W+c.M[1]
 		if rtl(b) && c.Style != nil && !flex {
 			_, _, w, _ := contentRect(b)
 			l = x - c.Style.Margin[3].Resolve(w) // (the margin it's given, not what's left over)
 		}
-		add(l, y-max(0, c.M[0]), r, y+c.H+under)
+		switch {
+		case flex:
+			add(l, y-max(-c.H, c.M[0]), r, y+c.H+under)
+		case over:
+			add(l, y-under, r, y+c.H+max(0, c.M[0]))
+		default:
+			add(l, y-max(0, c.M[0]), r, y+c.H+under)
+		}
 	}
 	return a, ok
 }
@@ -380,7 +443,7 @@ func (ln *Line) span() (l, r float32, ok bool) {
 		fl, fr := f.X-dx, f.X-dx+f.W
 		switch f.Kind {
 		case FragAtomic:
-			fl, fr = fl-f.Box.M[3]-f.Box.rel[0], fr+f.Box.M[1]-f.Box.rel[0]
+			fl, fr = fl-f.Box.M[3], fr+f.Box.M[1]
 		case FragBox:
 			if f.Start {
 				fl -= f.Box.Style.Margin[3].Resolve(ln.W)

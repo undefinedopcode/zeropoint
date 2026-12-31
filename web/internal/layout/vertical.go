@@ -285,8 +285,8 @@ func (l *Layout) orthogonal(b *Box, cbW, cbH float32) {
 	hz := b.B[1] + b.B[3] + b.P[1] + b.P[3]
 	vt := b.B[0] + b.B[2] + b.P[0] + b.P[2]
 	inl := float32(-1)
-	if definite(s.Height, cbH) {
-		inl = l.clampH(b, contentSize(b, s.Height, cbH, false), cbH)
+	if v := usedHeight(b, s.Height, cbH); definite(v, cbH) {
+		inl = l.clampH(b, contentSize(b, v, cbH, false), cbH)
 	}
 	if b.forced != nil && b.forced[1] >= 0 {
 		inl = b.forced[1]

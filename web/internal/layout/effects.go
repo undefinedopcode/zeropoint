@@ -61,18 +61,40 @@ func space3DAs(b *Box, seen bool) (style.Mat4, bool) {
 		// The reference box: the border box (view-box, for HTML), or the
 		// content box.
 		x, y, w, h := b.X, b.Y, b.W, b.H
+		e := [4]float32{b.B[0] + b.P[0], b.B[1] + b.P[1], b.B[2] + b.P[2], b.B[3] + b.P[3]}
+		way := 0
+		if s.Offset == nil || s.Offset.Upright() {
+			way = turnedStyle(b)
+		}
+		if way != 0 {
+			// As it's on the page, from its own corner.
+			x, y, w, h = 0, 0, h, w
+			if way > 0 {
+				e = [4]float32{e[3], e[0], e[1], e[2]}
+			} else {
+				e = [4]float32{e[1], e[2], e[3], e[0]}
+			}
+		}
 		if s.TransformBox == "content-box" || s.TransformBox == "fill-box" {
-			x, y = x+b.B[3]+b.P[3], y+b.B[0]+b.P[0]
-			w, h = w-b.B[1]-b.B[3]-b.P[1]-b.P[3], h-b.B[0]-b.B[2]-b.P[0]-b.P[2]
+			x, y = x+e[3], y+e[0]
+			w, h = w-e[1]-e[3], h-e[0]-e[2]
 		}
 		ox := float64(x + s.TransformOriginX.Resolve(w))
 		oy := float64(y + s.TransformOriginY.Resolve(h))
 		oz := float64(s.TransformOriginZ)
 		fs := s.Transforms
 		if s.Offset != nil {
-			fs = offsetTransforms(b, float32(ox)-b.X, float32(oy)-b.Y, x-b.X, y-b.Y, w, h)
+			bx, by := b.X, b.Y
+			if way != 0 {
+				bx, by = 0, 0
+			}
+			fs = offsetTransforms(b, float32(ox)-bx, float32(oy)-by, x-bx, y-by, w, h)
 		}
 		m4 = style.Translate4(ox, oy, oz).Mul(style.Matrix4(fs, w, h)).Mul(style.Translate4(-ox, -oy, -oz))
+		if way != 0 {
+			to, back := turnedFrame(b, way)
+			m4 = back.Mul(m4).Mul(to)
+		}
 		ok = true
 	}
 	p := parentElement(b)
@@ -84,6 +106,12 @@ func space3DAs(b *Box, seen bool) (style.Mat4, bool) {
 		px, py := float64(p.X+p.W/2), float64(p.Y+p.H/2)
 		if o := p.Style.PerspectiveOrigin; o != nil {
 			px, py = float64(p.X+o[0].Resolve(p.W)), float64(p.Y+o[1].Resolve(p.H))
+			switch x, y := o[0].Resolve(p.H), o[1].Resolve(p.W); turnedStyle(p) {
+			case 1:
+				px, py = float64(p.X+y), float64(p.Y+p.H-x)
+			case -1:
+				px, py = float64(p.X+p.W-y), float64(p.Y+x)
+			}
 		}
 		if seen {
 			px, py = px+float64(p.eye[0]), py+float64(p.eye[1])
@@ -98,6 +126,31 @@ func space3DAs(b *Box, seen bool) (style.Mat4, bool) {
 		}
 	}
 	return m4, ok
+}
+
+// turnedStyle says how the flow b is in is turned (turn), if b's style has
+// been for it: what it says of transforms is still as the page is.
+func turnedStyle(b *Box) int {
+	if b.vstyle == nil || b.Style != b.vstyle {
+		return 0
+	}
+	way, _ := turnedIn(b)
+	return way
+}
+
+// turnedFrame is the map from where things are in the turned flow b's in
+// to where they are on the page from b's corner, and the way back.
+func turnedFrame(b *Box, way int) (to, back style.Mat4) {
+	x, y, w, h := float64(b.X), float64(b.Y), float64(b.W), float64(b.H)
+	turn := func(a float64) style.Mat4 {
+		return style.Matrix4([]style.TransformFn{{Name: "rotate", N: [16]float64{a}}}, 0, 0)
+	}
+	if way > 0 {
+		return style.Translate4(h, 0, 0).Mul(turn(math.Pi / 2)).Mul(style.Translate4(-x, -y, 0)),
+			style.Translate4(x, y, 0).Mul(turn(-math.Pi / 2)).Mul(style.Translate4(-h, 0, 0))
+	}
+	return style.Translate4(0, w, 0).Mul(turn(-math.Pi / 2)).Mul(style.Translate4(-x, -y, 0)),
+		style.Translate4(x, y, 0).Mul(turn(math.Pi / 2)).Mul(style.Translate4(0, -w, 0))
 }
 
 // Eyes has the scrolled boxes with a perspective look at what's in them

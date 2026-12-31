@@ -298,6 +298,9 @@ func (l *Layout) itemStyle(c *Box, cw, ew, ch float32, flex bool) zl.Style {
 	height := usedHeight(c, s.Height, ch)
 	st.Size = [2]zl.Dimension{dim(ws[0], cw, ah), dim(height, ch, av)}
 	st.MinSize = [2]zl.Dimension{dim(ws[1], cw, ah), dim(usedHeight(c, s.MinHeight, ch), ch, av)}
+	if s.MinHeight.Kind == style.Stretch && !s.MinHeight.IsCalcSize() && ch < 0 && flex {
+		st.MinSize[1] = zl.Length(av) // (nothing, not its automatic minimum)
+	}
 	st.MaxSize = [2]zl.Dimension{dim(ws[2], cw, ah), dim(usedHeight(c, s.MaxHeight, ch), ch, av)}
 	if s.Width.IsAuto() && !s.Width.IsCalcSize() && s.AspectRatio > 0 && c.Replaced == nil {
 		// Its width by its ratio, if its height is known (a row's item
@@ -378,6 +381,25 @@ func (l *Layout) itemStyle(c *Box, cw, ew, ch float32, flex bool) zl.Style {
 		}
 	}
 	st.JustifySelf, st.SafeJustifySelf = alignOf(justify), safely(justify)
+	lined := false
+	if p := c.Parent; flex && c.Replaced == nil {
+		// Stretched across, it's as its line is.
+		i, v, room, m := 1, s.Height, ch, [2]style.Length{s.Margin[0], s.Margin[2]}
+		least, most := s.MinHeight, s.MaxHeight
+		if flexColumn(p) {
+			i, v, room, m = 0, s.Width, cw, [2]style.Length{s.Margin[1], s.Margin[3]}
+			least, most = s.MinWidth, s.MaxWidth
+		}
+		if room < 0 || wraps(p) {
+			st.LinedMin = least.Kind == style.Stretch && !least.IsCalcSize()
+			st.LinedMax = most.Kind == style.Stretch && !most.IsCalcSize()
+		}
+		if v.Kind == style.Stretch && !v.IsCalcSize() && (room < 0 || wraps(p)) && !m[0].IsAuto() && !m[1].IsAuto() {
+			if st.AlignSelf, lined, st.Lined = zl.AlignStretch, true, true; room < 0 {
+				st.Size[i] = zl.Auto
+			}
+		}
+	}
 	for _, a := range []struct {
 		self *zl.Align
 		says string
@@ -449,9 +471,9 @@ func (l *Layout) itemStyle(c *Box, cw, ew, ch float32, flex bool) zl.Style {
 		st.Grow, st.Shrink = min(st.Grow, 1e15), min(st.Shrink, 1e15) // (calc(infinity))
 		// A percentage of what isn't known is auto, but not stretched.
 		if flexColumn(c.Parent) {
-			st.NoStretch = !s.Width.IsAuto()
+			st.NoStretch = !s.Width.IsAuto() && !lined
 		} else {
-			st.NoStretch = !s.Height.IsAuto()
+			st.NoStretch = !s.Height.IsAuto() && !lined
 		}
 		if c.Parent.Style.Display.WebkitBox && !(c.Node != nil && c.Node.Is(atom.Fieldset)) { // (no automatic minimum in an old box, but a fieldset's)
 			if i := flexAxis(c.Parent); st.MinSize[i].Kind == zl.DimAuto {
