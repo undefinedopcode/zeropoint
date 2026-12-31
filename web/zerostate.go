@@ -556,6 +556,8 @@ func (z *Zero) restyle(d *zeroDoc) bool {
 	ok := z.page.Restyle(st.Changes)
 	if !ok {
 		z.steadyNote(st.Changes)
+	} else {
+		z.snapRestyled(d, st.Changes)
 	}
 	clear(st.Changes)
 	st.Changes = st.Changes[:0]

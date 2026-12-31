@@ -101,7 +101,9 @@ type Inherited struct {
 	ColorScheme string // normal, light, dark, "light dark"
 	Dark        bool   // the scheme it's in is the dark one
 	AccentColor *Color
-	CaretColor  *Color
+	// CursorImages is what comes before cursor's keyword, computed.
+	CursorImages string
+	CaretColor   *Color
 	// FillColor is -webkit-text-fill-color, when set.
 	FillColor *Color
 	// TextStroke and TextStrokeColor (nil: currentcolor) are
@@ -563,6 +565,14 @@ func (d Display) String() string {
 		}
 		return "-webkit-box"
 	}
+	if d.ListItem {
+		switch d.Kind {
+		case DisplayInline, DisplayFlowRoot:
+			return displayNames[d.Kind] + " list-item"
+		case DisplayInlineBlock:
+			return "inline flow-root list-item"
+		}
+	}
 	return displayNames[d.Kind]
 }
 
@@ -589,6 +599,10 @@ func (d Display) TableInternal() bool {
 // blockify is d as a block-level box: for floats, absolute positioning,
 // flex and grid items, and the root.
 func (d Display) blockify() Display {
+	if d.ListItem && (d.Kind == DisplayInline || d.Kind == DisplayInlineBlock) {
+		d.Kind = DisplayListItem
+		return d
+	}
 	switch d.Kind {
 	case DisplayInline, DisplayRuby, DisplayRubyText:
 		d.Kind = DisplayBlock

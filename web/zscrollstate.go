@@ -57,7 +57,7 @@ func (z *Zero) scrollStatesNow() map[*dom.Node]style.ScrollState {
 	z.snappedTo = nil
 	for _, c := range z.page.Snappers() {
 		at := z.offsetOf(c)
-		to := z.page.SnapTargets(c, at, was[c])
+		to := z.page.SnapTargets(c, at, was[c], z.focusEl, z.target.el)
 		if z.snappedTo == nil {
 			z.snappedTo = map[*dom.Node][2]*dom.Node{}
 		}

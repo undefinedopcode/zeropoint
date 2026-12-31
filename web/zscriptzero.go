@@ -386,6 +386,7 @@ func (z *Zero) scriptLayout() {
 	if n == 0 && (z.page == nil || z.page.Restyle(d.styler.Changes)) {
 		if len(d.styler.Changes) > 0 {
 			z.changed() // (in the page now, and still to be shown)
+			z.snapRestyled(d, d.styler.Changes)
 		}
 		clear(d.styler.Changes)
 		d.styler.Changes = d.styler.Changes[:0]

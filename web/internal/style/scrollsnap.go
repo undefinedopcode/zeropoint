@@ -1,6 +1,10 @@
 package style
 
-import "github.com/undefinedopcode/zeropoint/web/internal/css"
+import (
+	"sync/atomic"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/css"
+)
 
 // Scroll snapping and scroll offsets: scroll-snap-type (a scroll
 // container's), scroll-snap-align and scroll-snap-stop (its descendants'),
@@ -10,23 +14,14 @@ import "github.com/undefinedopcode/zeropoint/web/internal/css"
 
 // SnapType is a scroll container's scroll-snap-type.
 type SnapType struct {
-	Axis      string // "" (none), x, y, block, inline or both
+	Axis      string // "" (none), x, y, block, inline, both or pair
 	Mandatory bool   // mandatory, else proximity
 }
 
-// Snaps says which ways a container of this type snaps (for horizontal
-// writing).
-func (t SnapType) Snaps() (x, y bool) {
-	switch t.Axis {
-	case "x", "inline":
-		return true, false
-	case "y", "block":
-		return false, true
-	case "both":
-		return true, true
-	}
-	return false, false
-}
+// SnapSaid and AimSaid say whether any page has said anything of
+// scroll-snap-type, and of scroll-initial-target: what's not scrolled may
+// not be at its start then.
+var SnapSaid, AimSaid atomic.Bool
 
 func init() {
 	for i, side := range sideNames {
@@ -52,7 +47,7 @@ func init() {
 				return false
 			}
 			t.Axis = ""
-		case "x", "y", "block", "inline", "both":
+		case "x", "y", "block", "inline", "both", "pair":
 		default:
 			return false
 		}
@@ -66,8 +61,18 @@ func init() {
 			}
 		}
 		c.s.SnapType = t
+		if t.Axis != "" {
+			SnapSaid.Store(true)
+		}
 		return true
 	}, field(func(s *Style) *SnapType { return &s.SnapType }))
+	canonical["scroll-snap-type"] = func(v []css.Token) (string, bool) {
+		ws := words(v)
+		if len(ws) != 2 || kw(ws[1]) != "proximity" {
+			return "", false
+		}
+		return kw(ws[0]), true
+	}
 	reg("scroll-snap-align", false, "none", func(c *computer, v []css.Token) bool {
 		ws := words(v)
 		if len(ws) == 0 || len(ws) > 2 {
@@ -93,6 +98,13 @@ func init() {
 		c.s.SnapAlign = a
 		return true
 	}, field(func(s *Style) *[2]string { return &s.SnapAlign }))
+	canonical["scroll-snap-align"] = func(v []css.Token) (string, bool) {
+		ws := words(v)
+		if len(ws) != 2 || kw(ws[0]) != kw(ws[1]) {
+			return "", false
+		}
+		return kw(ws[0]), true
+	}
 	reg("scroll-snap-stop", false, "normal", func(c *computer, v []css.Token) bool {
 		switch kw(v) {
 		case "normal":
@@ -167,4 +179,11 @@ func scrollSnapValue(s *Style, p string) (string, bool) {
 		return "normal", true
 	}
 	return "", false
+}
+
+// SnapMoved says whether a and b may differ in where containers snap,
+// though nothing's laid out again for it (what's positioned is only moved).
+func SnapMoved(a, b *Computed) bool {
+	return a.SnapType != b.SnapType || a.SnapAlign != b.SnapAlign || a.SnapStop != b.SnapStop ||
+		a.ScrollMargin != b.ScrollMargin || a.ScrollPadding != b.ScrollPadding || MovedBy(a, b)
 }

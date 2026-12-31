@@ -6,6 +6,7 @@ package style
 // timelines. Each has a slot in Style.Said.
 
 import (
+	"cmp"
 	"strconv"
 	"strings"
 	"sync"
@@ -245,11 +246,9 @@ func init() {
 		{"ruby-position", "over", true, []string{"under"}},
 		{"caret-shape", "auto", true, []string{"bar", "block", "underscore"}},
 		{"caret-animation", "auto", true, []string{"manual"}},
-		{"scroll-marker-group", "none", false, []string{"before", "after"}},
 		{"print-color-adjust", "economy", true, []string{"exact"}},
-		{"scroll-initial-target", "none", false, []string{"nearest"}},
 		{"interactivity", "auto", true, []string{"inert"}},
-		{"line-break", "auto", true, []string{"loose", "normal", "strict", "anywhere", "after-white-space"}},
+		{"line-break", "auto", true, []string{"loose", "normal", "strict", "anywhere"}},
 		{"-webkit-text-security", "none", true, []string{"disc", "circle", "square"}},
 		{"-webkit-user-drag", "auto", false, []string{"none", "element"}},
 		{"-webkit-user-modify", "read-only", true, []string{"read-write", "read-write-plaintext-only"}},
@@ -447,6 +446,29 @@ func init() {
 	}
 	saidProp("contain-intrinsic-width", "none", false, intrinsic)
 	saidProp("contain-intrinsic-height", "none", false, intrinsic)
+	saidProp("scroll-initial-target", "none", false, func(c *computer, v []css.Token) (string, bool) {
+		if kw(v) == "nearest" {
+			AimSaid.Store(true)
+		}
+		return oneOf("none", "nearest")(c, v)
+	})
+	saidProp("scroll-marker-group", "none", false, func(_ *computer, v []css.Token) (string, bool) {
+		if kw(v) == "none" {
+			return "none", true
+		}
+		where, what := "", ""
+		for _, w := range words(v) {
+			switch k := kw(w); {
+			case (k == "before" || k == "after") && where == "":
+				where = k
+			case (k == "links" || k == "tabs") && what == "" && where != "":
+				what = k
+			default:
+				return "", false
+			}
+		}
+		return where + " " + cmp.Or(what, "links"), where != ""
+	})
 	saidProp("text-box-trim", "none", false, oneOf("none", "trim-start", "trim-end", "trim-both"))
 	saidProp("text-box-edge", "auto", true, func(c *computer, v []css.Token) (string, bool) {
 		return textBoxEdge(words(v))
@@ -484,6 +506,24 @@ func init() {
 		}
 		return box + " " + length, true
 	})
+	canonical["overflow-clip-margin"] = func(v []css.Token) (string, bool) {
+		box, length := "", ""
+		for _, w := range words(v) {
+			switch k := kw(w); k {
+			case "content-box", "border-box":
+				box = k
+			case "padding-box":
+			default:
+				if len(w) == 1 && w[0].Num == 0 {
+					continue
+				}
+				n := normalizer{zero: true}
+				n.tokens(w)
+				length = strings.TrimSpace(n.sb.String())
+			}
+		}
+		return cmp.Or(strings.TrimSpace(box+" "+length), "0px"), true
+	}
 	saidProp("object-view-box", "none", false, func(c *computer, v []css.Token) (string, bool) {
 		c.s.viewBox = nil
 		if kw(v) == "none" {

@@ -124,7 +124,11 @@ func (l Length) String() string {
 }
 
 func fmtF(f float32) string {
-	return css.Token{Kind: css.Number, Num: math.Round(float64(f)*1000) / 1000}.String()
+	if f < 1e-5 && f > -1e-5 {
+		f = 0 // (what stands for nothing, but isn't)
+	}
+	v, _ := strconv.ParseFloat(strconv.FormatFloat(float64(f), 'g', 6, 32), 64) // (six digits, as Chrome has it)
+	return css.Token{Kind: css.Number, Num: v}.String()
 }
 
 // ----------------------------------------------------------- context --

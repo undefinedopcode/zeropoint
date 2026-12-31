@@ -1996,8 +1996,18 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 	}
 	c.cc.dark = st.dark(s.ColorScheme)
 	s.Dark = c.cc.dark
+	c.cc.accent = parent.AccentColor
+	first := win["color"] != nil && win["accent-color"] != nil && strings.HasPrefix(kw(win["color"].value), "accentcolor")
+	if first {
+		apply("accent-color") // (the colour's by it)
+		c.cc.accent = s.AccentColor
+	}
 	apply("color")
 	c.cc.current = s.Color
+	if !first {
+		apply("accent-color")
+		c.cc.accent = s.AccentColor
+	}
 	st.lines(&c.u, s.LineHeight, s.Font.Size, root)
 	c.u.fu = st.fontUnits(&s.Font, root)
 
@@ -2075,7 +2085,7 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 
 var early = map[string]bool{"zoom": true, "direction": true, "writing-mode": true, "color-scheme": true, "font-family": true,
 	"font-size": true, "font-weight": true, "font-style": true, "font-stretch": true, "font-variant-caps": true,
-	"line-height": true, "color": true}
+	"line-height": true, "color": true, "accent-color": true}
 
 var currentColorProps = []string{"border-top-color", "border-right-color", "border-bottom-color", "border-left-color",
 	"outline-color", "text-decoration-color"}

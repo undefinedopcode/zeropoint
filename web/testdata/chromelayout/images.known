@@ -1,2 +1,1 @@
-sheet url("https://w.test/b.png") url("https://w.test/c.png") url("https://w.test/d.cur"), auto
 paint(x)

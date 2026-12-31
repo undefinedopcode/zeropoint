@@ -36,10 +36,14 @@ func (z *Zero) scrolledTo(n *dom.Node) [2]float32 {
 }
 
 // scrolledNow is scrolledTo for scripts: the page laid out first, as that may
-// move it. (Not if it's at its start: nothing does then.)
+// move it. (Not if it's at its start: nothing
+// does then, but what snaps, or has something to start at.)
 func (z *Zero) scrolledNow(n *dom.Node) [2]float32 {
-	if at := z.scrolledTo(n); at != [2]float32{} || n == nil && z.rightOrigin() {
+	if at := z.scrolledTo(n); at != [2]float32{} || n == nil && z.rightOrigin() || n != nil && z.page == nil || style.SnapSaid.Load() || style.AimSaid.Load() {
 		z.scriptLayout()
+		if n != nil && z.page != nil && z.page.BoxOf(n) != nil && !z.page.Scrolls(n) && z.form.byNode[n] == nil {
+			return [2]float32{} // (it keeps where it was, for when it scrolls again)
+		}
 		return z.scrolledTo(n)
 	}
 	return [2]float32{}

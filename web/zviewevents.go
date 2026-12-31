@@ -26,6 +26,7 @@ type viewState struct {
 	snap map[*dom.Node]*snapState
 	// what they were last worked out for
 	laid    int
+	snapped int
 	y       float32
 	scrolls map[*dom.Node][2]float32
 	moving  bool
@@ -64,10 +65,10 @@ func (e *scriptEnv) viewEvents() {
 		return
 	}
 	moving := z.snapping != nil || len(z.glides) > 0
-	if v.laid == e.laidTimes && v.y == z.scrollY && v.moving == moving && maps.Equal(v.scrolls, z.scrolls) {
+	if v.laid == e.laidTimes && v.snapped == z.resnaps && v.y == z.scrollY && v.moving == moving && maps.Equal(v.scrolls, z.scrolls) {
 		return
 	}
-	v.laid, v.y, v.moving, v.scrolls = e.laidTimes, z.scrollY, moving, maps.Clone(z.scrolls)
+	v.laid, v.snapped, v.y, v.moving, v.scrolls = e.laidTimes, z.resnaps, z.scrollY, moving, maps.Clone(z.scrolls)
 	if cv {
 		now := e.cvStates()
 		if e.wants(cvAutoEvent) {
@@ -111,9 +112,12 @@ func (e *scriptEnv) viewEvents() {
 				e.fireSnap(n, snapChangeEvent, at)
 			}
 		}
-		for n := range v.snap {
+		for n, s := range v.snap {
 			if _, ok := now[n]; !ok {
 				delete(v.snap, n)
+				if s.at != [2]*dom.Node{} && (n == nil || n.Connected()) { // (it doesn't snap any more)
+					e.fireSnap(n, snapChangeEvent, [2]*dom.Node{})
+				}
 			}
 		}
 	}
@@ -174,7 +178,7 @@ func (e *scriptEnv) snapStates() map[*dom.Node][2]*dom.Node {
 		if n == nil {
 			at = [2]float32{z.scrollX, z.scrollY}
 		}
-		out[n] = z.page.SnapTargets(n, at, cur)
+		out[n] = z.page.SnapTargets(n, at, cur, z.focusEl, z.target.el)
 	}
 	return out
 }

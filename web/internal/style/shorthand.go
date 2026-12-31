@@ -199,9 +199,17 @@ func expand(name string, v []css.Token, dir string) []longhand {
 			}
 			return out
 		}
+		for _, w := range words(v) {
+			if k := kw(w); k != "" && isWide(k) && !strings.HasPrefix(name, "font") { // (its family may be named so)
+				return nil // (they stand alone)
+			}
+		}
 		return sh.expand(v, dir)
 	}
 	// Logical longhands.
+	if ws := words(v); len(ws) > 1 && !strings.HasPrefix(name, "font") && slices.ContainsFunc(ws, func(w []css.Token) bool { return isWide(kw(w)) }) {
+		return nil
+	}
 	for _, base := range []string{"margin-", "padding-", "inset-", "border-", "scroll-margin-", "scroll-padding-"} {
 		rest, ok := strings.CutPrefix(name, base)
 		if !ok {

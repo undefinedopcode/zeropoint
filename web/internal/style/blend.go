@@ -446,12 +446,16 @@ func blendText(p string, a, b []css.Token, t float64, whole bool) ([]css.Token, 
 	switch p {
 	case "aspect-ratio":
 		// By the ratios' logarithms.
+		auto := ""
+		if len(a) > 0 && len(b) > 0 && a[0].IsIdent("auto") && b[0].IsIdent("auto") {
+			auto, a, b = "auto ", a[1:], b[1:]
+		}
 		x, ok1 := ratioOf(a)
 		y, ok2 := ratioOf(b)
 		if !ok1 || !ok2 || t == adding {
 			return nil, false
 		}
-		return css.Tokenize(Num(math.Exp(mix(math.Log(x), math.Log(y), t))) + " / 1"), true
+		return css.Tokenize(auto + Num(math.Exp(mix(math.Log(x), math.Log(y), t))) + " / 1"), true
 	case "d":
 		return blendPaths(a, b, t)
 	case "clip":
@@ -477,7 +481,7 @@ func blendText(p string, a, b []css.Token, t float64, whole bool) ([]css.Token, 
 		return v, ok
 	}
 	v, ok := blendLists(x, y, t, whole, false)
-	if p == "font-stretch" && ok {
+	if ok && (p == "font-stretch" || p == "tab-size" || strings.HasPrefix(p, "contain-intrinsic-")) {
 		for i := range v {
 			v[i].Num = max(0, v[i].Num)
 		}

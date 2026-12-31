@@ -382,10 +382,34 @@ func init() {
 		// The last keyword, after any url() fallbacks.
 		parts := css.SplitTop(v, css.Comma)
 		k := kw(parts[len(parts)-1])
-		if k == "" {
+		if !cursors[k] {
 			return false
 		}
-		c.s.Cursor = k
+		var images strings.Builder
+		for _, p := range parts[:len(parts)-1] {
+			ws := words(css.TrimWS(p))
+			if len(ws) != 1 && len(ws) != 3 {
+				return false
+			}
+			im, ok := c.image(ws[0])
+			if !ok || im == nil || im.Grad != nil || im.Gradient != nil {
+				return false
+			}
+			if im.text != "" {
+				images.WriteString(im.text)
+			} else {
+				images.WriteString("url(" + quote(im.URL) + ")")
+			}
+			for _, w := range ws[1:] { // (its hot spot)
+				n, ok := c.u.parseNumber(w)
+				if !ok {
+					return false
+				}
+				images.WriteString(" " + Num(n))
+			}
+			images.WriteString(", ")
+		}
+		c.s.Cursor, c.s.CursorImages = k, images.String()
 		return true
 	}, nil)
 	reg("pointer-events", true, "auto", func(c *computer, v []css.Token) bool {
@@ -1014,10 +1038,6 @@ func init() {
 		return ok
 	}, field(func(s *Style) *float32 { return &s.Outline.Width }))
 	reg("outline-color", false, "currentcolor", func(c *computer, v []css.Token) bool {
-		if kw(v) == "invert" {
-			c.s.Outline.Color = c.s.Color
-			return true
-		}
 		if kw(v) == "-webkit-focus-ring-color" { // (only here)
 			c.s.Outline.Color = RGB8(16, 16, 16)
 			if c.cc.dark {
@@ -1305,12 +1325,18 @@ func init() {
 	canonical["display"] = func(v []css.Token) (string, bool) { // (math, whose words may be any way round)
 		switch ws := words(v); {
 		case len(ws) == 1:
+			if kw(ws[0]) == "flow" {
+				return "block", true
+			}
 			return "math", kw(ws[0]) == "math"
 		case len(ws) == 2 && (kw(ws[0]) == "math" || kw(ws[1]) == "math"):
 			if kw(ws[0]) == "block" || kw(ws[1]) == "block" {
 				return "block math", true
 			}
 			return "math", true
+		}
+		if d, ok := parseDisplay(v); ok {
+			return d.String(), true
 		}
 		return "", false
 	}
@@ -1423,15 +1449,8 @@ func init() {
 	refs("backdrop-filter", func(s *Style) *[]css.Token { return &s.BackdropFilter })
 	refs("clip-path", func(s *Style) *[]css.Token { return &s.ClipPath })
 	tok("clip", "auto", func(s *Style) *[]css.Token { return &s.Clip })
-	anyKw := func(name, init string, get func(*Style) *string) {
-		reg(name, false, init, func(c *computer, v []css.Token) bool {
-			k := kw(v)
-			if k == "" {
-				return false
-			}
-			*get(c.s) = k
-			return true
-		}, field(get))
+	kws := func(name, init string, get func(*Style) *string, others ...string) {
+		reg(name, false, init, keywords(get, append(others, init)...), field(get))
 	}
 	mixBlend := field(func(s *Style) *string { return &s.MixBlendMode })
 	reg("mix-blend-mode", false, "normal", func(c *computer, v []css.Token) bool {
@@ -1450,7 +1469,7 @@ func init() {
 		k := kw(v)
 		return k == "auto" || k == "none" // (as good as !important in the UA's sheet: inTop)
 	}, func(dst, src *Style) { dst.Overlay = src.Overlay })
-	anyKw("isolation", "auto", func(s *Style) *string { return &s.Isolation })
+	kws("isolation", "auto", func(s *Style) *string { return &s.Isolation }, "isolate")
 	reg("user-select", true, "auto", func(c *computer, v []css.Token) bool {
 		switch k := kw(v); k {
 		case "auto", "none", "text", "all":
@@ -1467,8 +1486,8 @@ func init() {
 		c.s.Appearance = k
 		return true
 	}, field(func(s *Style) *string { return &s.Appearance }))
-	anyKw("resize", "none", func(s *Style) *string { return &s.Resize })
-	anyKw("content-visibility", "visible", func(s *Style) *string { return &s.ContentVisibility })
+	kws("resize", "none", func(s *Style) *string { return &s.Resize }, "both", "horizontal", "vertical", "block", "inline", "auto")
+	kws("content-visibility", "visible", func(s *Style) *string { return &s.ContentVisibility }, "auto", "hidden")
 	canonical["container-type"] = func(v []css.Token) (string, bool) {
 		ws := strings.Fields(strings.ToLower(css.Serialize(v)))
 		slices.SortStableFunc(ws, func(a, b string) int {
@@ -1519,7 +1538,7 @@ func init() {
 		c.s.TouchAction, ok = touchAction(v)
 		return ok
 	}, field(func(s *Style) *string { return &s.TouchAction }))
-	anyKw("scroll-behavior", "auto", func(s *Style) *string { return &s.ScrollBehavior })
+	kws("scroll-behavior", "auto", func(s *Style) *string { return &s.ScrollBehavior }, "smooth")
 	reg("will-change", false, "auto", func(c *computer, v []css.Token) bool {
 		c.s.WillChange = kw(v) != "auto"
 		c.s.WillChangeText = strings.ToLower(css.Serialize(css.TrimWS(v)))
@@ -1766,6 +1785,14 @@ func (c *computer) fontSize(v []css.Token) bool {
 	f.kw, f.Size = 0, l.Resolve(p.Size)
 	return true
 }
+
+// cursors are cursor's keywords.
+var cursors = map[string]bool{"auto": true, "default": true, "none": true, "context-menu": true, "help": true, "pointer": true,
+	"progress": true, "wait": true, "cell": true, "crosshair": true, "text": true, "vertical-text": true, "alias": true, "copy": true,
+	"move": true, "no-drop": true, "not-allowed": true, "grab": true, "grabbing": true, "e-resize": true, "n-resize": true,
+	"ne-resize": true, "nw-resize": true, "s-resize": true, "se-resize": true, "sw-resize": true, "w-resize": true, "ew-resize": true,
+	"ns-resize": true, "nesw-resize": true, "nwse-resize": true, "col-resize": true, "row-resize": true, "all-scroll": true,
+	"zoom-in": true, "zoom-out": true, "-webkit-grab": true, "-webkit-grabbing": true, "-webkit-zoom-in": true, "-webkit-zoom-out": true}
 
 // display parsing.
 func parseDisplay(v []css.Token) (Display, bool) {

@@ -24,27 +24,48 @@ type snapGesture struct {
 	from [2]float32
 }
 
-// scrollPageTo scrolls the viewport to y, snapped if it snaps
-// (directional: to the next snap position the way it went, as a key
-// goes).
-func (z *Zero) scrollPageTo(y float32, directional bool) bool {
+// both is every axis.
+var both = [2]bool{true, true}
+
+// scrollPageTo scrolls the viewport to to, across and down (on: the axes
+// it's sent on), snapped if it snaps (by: to the next snap position the
+// way it went).
+func (z *Zero) scrollPageTo(to [2]float32, on [2]bool, by bool) bool {
+	z.leftStart(nil)
 	if !z.smoothing {
 		z.stopGlide(nil)
 	}
+	at := z.offsetOf(nil)
+	if z.smoothing {
+		at = z.bound(nil)
+	}
+	for i := range to {
+		if !on[i] {
+			to[i] = at[i]
+		}
+	}
 	if z.page != nil {
-		most := max(0, z.page.Height-z.laid.h)
-		if s, ok := z.page.SnapViewport(z.scrollY, max(0, min(y, most)), most, directional); ok {
-			y = s
+		if s := z.page.SnapOf(nil); s != nil {
+			to, _ = s.To(at, to, by, on)
 		}
 	}
 	if z.smoothing {
-		return z.glideTo(nil, [2]float32{z.bound(nil)[0], y}, smoothTime)
+		return z.glideTo(nil, to, smoothTime)
 	}
-	if !z.scrollTo(y) {
+	x := on[0] && z.scrollToX(to[0])
+	if !(on[1] && z.scrollTo(to[1])) && !x {
 		return false
 	}
 	z.scrollEnded(nil)
 	return true
+}
+
+// fromView is x, an offset across as pages see it, from the left.
+func (z *Zero) fromView(x float32) float32 {
+	if z.rightOrigin() {
+		return x + z.maxX()
+	}
+	return x
 }
 
 // scrollEnd is further than the page can be scrolled.
@@ -64,23 +85,22 @@ func (z *Zero) keyScroll(dx, dy float32) {
 	if dx, dy = z.unpinned(dx, dy); dx == 0 && dy == 0 {
 		return
 	}
-	to := z.bound(nil)
-	from := to[1]
+	from := z.bound(nil)
+	to := from
 	to = z.inReach(nil, [2]float32{to[0] + dx, to[1] + dy}, false)
-	if dy != 0 {
-		if s, ok := z.page.SnapViewport(from, to[1], max(0, z.page.Height-z.laid.h), true); ok {
-			to[1] = s
-		}
+	if s := z.page.SnapOf(nil); s != nil {
+		to, _ = s.To(from, to, true, [2]bool{dx != 0, dy != 0})
 	}
 	z.glideTo(nil, to, glideTime)
 }
 
 // scrollElTo scrolls element n's box to (x, y), as a script does,
-// snapped if it snaps.
-func (z *Zero) scrollElTo(n *dom.Node, x, y float32, directional bool) {
+// snapped if it snaps, on the axes on (by: sent so far, not to a place).
+func (z *Zero) scrollElTo(n *dom.Node, x, y float32, on [2]bool, by bool) {
 	if z.scrolls == nil {
 		return
 	}
+	z.leftStart(n)
 	if !z.smoothing {
 		z.stopGlide(n)
 	}
@@ -99,10 +119,13 @@ func (z *Zero) scrollElTo(n *dom.Node, x, y float32, directional bool) {
 			x, y = layout.Within(x, mx), layout.Within(y, my)
 		}
 	}
-	z.scrolls[n] = [2]float32{x, y}
-	if z.page != nil && z.page.SnapType(n).Axis != "" {
-		z.page.SnapScroll(n, from, directional)
+	if z.page != nil {
+		if s := z.page.SnapOf(n); s != nil {
+			to, _ := s.To(from, [2]float32{x, y}, by, on)
+			x, y = to[0], to[1]
+		}
 	}
+	z.scrolls[n] = [2]float32{x, y}
 	if to := z.scrolls[n]; z.smoothing {
 		z.scrolls[n] = from
 		z.glideTo(n, to, smoothTime)
@@ -159,11 +182,13 @@ func (z *Zero) toShow(aim layout.Aim, show func(at [2]float32) ([2]float32, [4]f
 		return false
 	}
 	to[0] = max(-z.page.Left, min(to[0], z.maxX()))
+	z.leftStart(nil)
 	if !aim.Nearest {
 		defer z.frameToShow(to, area, aim)
 	}
 	for c, to := range z.scrolls {
 		if from := was[c]; from != to {
+			z.leftStart(c)
 			if z.smoothing {
 				z.scrolls[c] = from
 				z.glideTo(c, to, smoothTime)
@@ -266,18 +291,157 @@ func (z *Zero) endSnap(gen int) {
 		return
 	}
 	z.snapping = nil
-	if g.n == nil {
-		most := max(0, z.page.Height-z.laid.h)
-		if y, ok := z.page.SnapViewport(g.from[1], z.scrollY, most, true); ok {
-			z.glideTo(nil, [2]float32{z.scrollX, y}, glideTime)
-		}
+	snap := z.page.SnapOf(g.n)
+	if snap == nil {
 		return
 	}
-	was := z.offsetOf(g.n)
-	if z.page.SnapScroll(g.n, g.from, true) {
-		to := z.offsetOf(g.n)
-		z.page.ScrollPut(g.n, was, false)
+	at := z.offsetOf(g.n)
+	if to, ok := snap.To(g.from, at, true, both); ok && to != at {
 		z.glideTo(g.n, to, glideTime)
+	}
+}
+
+// snapped is what a container snapped by as last laid out.
+type snapped struct {
+	by *layout.Snap
+	// al is what it was aligned to, across and down.
+	al [2][]layout.SnapTarget
+}
+
+// snapsWere is what each container that snaps is aligned to, before the
+// page is laid out again and they're scrolled by that.
+func (z *Zero) snapsWere(d *zeroDoc) map[*dom.Node]snapped {
+	if z.snapsOf != d {
+		z.snaps, z.snapsOf = nil, d
+	}
+	if len(z.snaps) == 0 {
+		return nil
+	}
+	was := make(map[*dom.Node]snapped, len(z.snaps))
+	for n, s := range z.snaps {
+		was[n] = snapped{s, s.Aligned(z.scrolledTo2(n))}
+	}
+	return was
+}
+
+// scrolledTo2 is where container n is scrolled to, from the left.
+func (z *Zero) scrolledTo2(n *dom.Node) [2]float32 {
+	if n == nil {
+		return [2]float32{z.scrollX, z.scrollY}
+	}
+	return z.scrolls[n]
+}
+
+// resnap snaps each container that does again, now the page is laid out
+// afresh: to what it was snapped to, wherever that is now, or to what's
+// nearest.
+func (z *Zero) resnap(d *zeroDoc, was map[*dom.Node]snapped) {
+	if !style.SnapSaid.Load() || z.page == nil {
+		z.snaps = nil
+		return
+	}
+	now := map[*dom.Node]*layout.Snap{}
+	for _, n := range z.page.Snappers() {
+		s, old := z.page.SnapOf(n), was[n]
+		if s == nil {
+			continue
+		}
+		if old.by.Same(s) {
+			now[n] = s
+			continue
+		}
+		if z.glideOf(n) != nil || z.snapping != nil && z.snapping.n == n || z.barHot.grip != 0 || z.gesture != nil && z.gesture.n == n {
+			if old.by != nil {
+				now[n] = old.by // (when it's come to rest)
+			}
+			continue
+		}
+		now[n] = s
+		z.resnaps++
+		at := z.offsetOf(n)
+		to, kept := s.Follow(at, old.al, z.focusEl, z.target.el)
+		if to == at {
+			continue
+		}
+		el := n
+		if el == nil {
+			el = d.dom.DocumentElement()
+		}
+		if st := style.Of(el); !kept && old.by != nil && st != nil && st.ScrollBehavior == "smooth" && z.eases() {
+			z.post(func() {
+				if z.cur != d || !el.Connected() || z.glideOf(n) != nil {
+					return
+				}
+				ease := z.smoothing
+				z.smoothing = true
+				z.glideTo(n, to, smoothTime)
+				z.smoothing = ease
+			})
+			continue
+		}
+		if n == nil {
+			x := z.scrollToX(to[0])
+			if z.scrollTo(to[1]) || x {
+				z.shifted(nil)
+			}
+			continue
+		}
+		z.scrolls[n] = to
+		z.page.Scroll = z.scrolls
+		z.scrolledIn(n)
+		z.shifted(n)
+	}
+	if len(now) < len(z.snaps) {
+		z.resnaps++
+	}
+	z.snaps = now
+}
+
+// leftStart notes that container n (nil: the viewport) has been scrolled, for
+// good.
+func (z *Zero) leftStart(n *dom.Node) {
+	if !style.AimSaid.Load() || z.moved[n] {
+		return
+	}
+	if z.moved == nil {
+		z.moved = map[*dom.Node]bool{}
+	}
+	z.moved[n] = true
+}
+
+// startAt puts containers that haven't been scrolled yet at their
+// scroll-initial-targets.
+func (z *Zero) startAt() {
+	if !style.AimSaid.Load() || z.page == nil {
+		return
+	}
+	for _, s := range z.page.Starts() {
+		n, to := s.In, s.At
+		if z.moved[n] || z.glideOf(n) != nil || n == nil && (z.restoreSet || z.pending != "" || z.target.from != nil) || z.offsetOf(n) == to {
+			continue
+		}
+		if n == nil {
+			z.scrollToX(to[0])
+			z.scrollTo(to[1])
+			continue
+		}
+		z.scrolls[n] = to
+		z.page.Scroll = z.scrolls
+		z.scrolledIn(n)
+	}
+}
+
+// snapRestyled is resnap for changes of style that laid nothing out.
+func (z *Zero) snapRestyled(d *zeroDoc, changes []style.Change) {
+	if !style.SnapSaid.Load() && !style.AimSaid.Load() {
+		return
+	}
+	for _, c := range changes {
+		if c.Old != nil && c.New != nil && c.Props == nil && style.SnapMoved(c.Old, c.New) {
+			z.startAt()
+			z.resnap(d, z.snapsWere(d))
+			return
+		}
 	}
 }
 

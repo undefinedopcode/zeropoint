@@ -188,7 +188,7 @@ func valueIn(s *Style, p string, w, h float32, sized bool) (string, bool) {
 		}
 		return strconv.Itoa(s.ZIndex), true
 	case "cursor":
-		return s.Cursor, true
+		return s.CursorImages + s.Cursor, true
 	}
 	return more(s, p, w, h, sized)
 }

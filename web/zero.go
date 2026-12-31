@@ -206,6 +206,14 @@ type Zero struct {
 	// counts its turns; snapDue is the turn a timer found it stopped at,
 	// for the UI thread to snap without a page thread).
 	snapping *snapGesture
+	// snaps is how containers snapped (nil: the viewport) when snapsOf
+	// was last laid out.
+	snaps   map[*dom.Node]*layout.Snap
+	snapsOf *zeroDoc
+	resnaps int // how often any has changed how it snaps
+	// moved are the containers scrolled since the page came, by its reader
+	// or its scripts: they don't start at scroll-initial-targets any more.
+	moved map[*dom.Node]bool
 	// The wheel's gesture and what's scrolling on its way (zwheel.go,
 	// zglide.go).
 	gesture    *gesture
@@ -1560,7 +1568,7 @@ func (z *Zero) turnTo(d *zeroDoc, ts *text.System) {
 		z.scrolls = map[*dom.Node][2]float32{}
 		z.steadies = nil
 		z.glides, z.gesture = nil, nil
-		z.scrolledWay, z.snappedTo = nil, nil
+		z.scrolledWay, z.snappedTo, z.moved = nil, nil, nil
 		z.pending = d.url.EscapedFragment()
 		z.target = textTarget{frag: z.pending, gen: z.target.gen + 1}
 		if t := d.timing; t != nil {
@@ -1632,6 +1640,7 @@ func (z *Zero) styleDoc(d *zeroDoc, v laidFor) *layout.Page {
 // laidOut brings what goes by where things are up to date with d's page,
 // just laid out: scripts, timelines, controls, and where it's scrolled.
 func (z *Zero) laidOut(d *zeroDoc, v laidFor) {
+	snaps := z.snapsWere(d)
 	d.dom.Root.ClearLayout() // laid out: changes from here on are new
 	if e := z.scriptsOn(); e != nil && e.d == d {
 		e.flow, e.flowOver, e.measure = nil, false, nil
@@ -1662,6 +1671,8 @@ func (z *Zero) laidOut(d *zeroDoc, v laidFor) {
 		z.findMarks()
 	}
 	z.placeScroll(d, v.h)
+	z.startAt()
+	z.resnap(d, snaps)
 }
 
 // placeScroll scrolls the page to where it's to be, now that it's laid

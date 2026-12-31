@@ -1092,18 +1092,30 @@ func init() {
 		"min-height": func(s *Style) *Length { return &s.MinHeight }, "max-width": func(s *Style) *Length { return &s.MaxWidth },
 		"max-height": func(s *Style) *Length { return &s.MaxHeight }, "flex-basis": func(s *Style) *Length { return &s.FlexBasis },
 		"row-gap": func(s *Style) *Length { return &s.RowGap }, "column-gap": func(s *Style) *Length { return &s.ColumnGap },
-		"text-indent":           func(s *Style) *Length { return &s.TextIndent },
 		"text-underline-offset": func(s *Style) *Length { return &s.TextUnderlineOffset },
 	} {
 		blenders[name] = length(get)
 		if name == "flex-basis" || strings.HasSuffix(name, "width") || strings.HasSuffix(name, "height") {
 			blenders[name] = blender{func(s *Style) any { return *get(s) }, func(dst, a, b *Style, t float64) bool {
 				l, ok := blendSize(*get(a), *get(b), t, dst.InterpolateSize == "allow-keywords")
+				if l.Kind == Fixed && l.expr == nil && !l.HasPct() && l.Px < 0 {
+					l.Px = 0
+				}
 				*get(dst) = l
 				return ok
 			}}
 		}
 	}
+	blenders["text-indent"] = blender{func(s *Style) any { return [3]any{s.TextIndent, s.IndentHangs, s.IndentEach} }, func(dst, a, b *Style, t float64) bool {
+		if a.IndentHangs != b.IndentHangs || a.IndentEach != b.IndentEach {
+			return false
+		}
+		l, ok := blendLength(a.TextIndent, b.TextIndent, t)
+		if ok {
+			dst.TextIndent, dst.IndentHangs, dst.IndentEach = l, a.IndentHangs, a.IndentEach
+		}
+		return ok
+	}}
 	blenders["color"] = color(func(s *Style) *Color { return &s.Color })
 	blenders["background-color"] = color(func(s *Style) *Color { return &s.Background.Color })
 	blenders["outline-color"] = color(func(s *Style) *Color { return &s.Outline.Color })

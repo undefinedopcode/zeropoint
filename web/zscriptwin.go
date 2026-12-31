@@ -288,10 +288,10 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 			y *= zoomOf(n)
 		}
 		if view(n) {
-			zn(n).scrolling(nil, "", func() { zn(n).scrollPageTo(y, false) })
+			zn(n).scrolling(nil, "", func() { zn(n).scrollPageTo([2]float32{0, y}, [2]bool{false, true}, false) })
 			return
 		}
-		zn(n).scrolling(n, "", func() { zn(n).scrollElTo(n, zn(n).sent(n)[0], y, false) })
+		zn(n).scrolling(n, "", func() { zn(n).scrollElTo(n, zn(n).sent(n)[0], y, [2]bool{false, true}, false) })
 	})
 	e.acc(el, "scrollLeft", func(n *dom.Node) any {
 		if view(n) {
@@ -301,12 +301,12 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 		return zn(n).scrolledNow(n)[0] / zoomOf(n)
 	}, func(n *dom.Node, v js.Value) {
 		if view(n) {
-			zn(n).scrolling(nil, "", func() { zn(n).scrollViewX(float32(v.ToNumber())) })
+			zn(n).scrolling(nil, "", func() { zn(n).scrollPageTo([2]float32{zn(n).fromView(float32(v.ToNumber()))}, [2]bool{true}, false) })
 			return
 		}
 		if zn(n).scrolls != nil {
 			x := float32(v.ToNumber()) * zoomOf(n)
-			zn(n).scrolling(n, "", func() { zn(n).scrollElTo(n, x, zn(n).sent(n)[1], false) })
+			zn(n).scrolling(n, "", func() { zn(n).scrollElTo(n, x, zn(n).sent(n)[1], [2]bool{true}, false) })
 		}
 	})
 	e.method(el, "scrollIntoView", func(n *dom.Node, c js.Call) any {
@@ -335,8 +335,7 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 					z.wentBy(nil, z.offsetOf(nil), z.inReach(nil, [2]float32{z.scrollX + x - z.viewX(), y}, true))
 				}
 				return e.scrollPromise(z, nil, scrollBehavior(c), func() {
-					z.scrollViewX(x)
-					z.scrollPageTo(y, by)
+					z.scrollPageTo([2]float32{z.fromView(x), y}, [2]bool{hx || by, hy || by}, by)
 				})
 			}
 			if zn(n).scrolls != nil {
@@ -358,7 +357,7 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 					z.scriptLayout()
 					z.wentBy(n, s, z.inReach(n, [2]float32{x, y}, true))
 				}
-				return e.scrollPromise(z, n, scrollBehavior(c), func() { z.scrollElTo(n, x, y, by) })
+				return e.scrollPromise(z, n, scrollBehavior(c), func() { z.scrollElTo(n, x, y, [2]bool{hx || by, hy || by}, by) })
 			}
 			return e.scrollPromise(zn(n), n, "instant", func() {})
 		})
@@ -1666,8 +1665,7 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 				z.wentBy(nil, z.offsetOf(nil), z.inReach(nil, [2]float32{z.scrollX + x - z.viewX(), y}, true))
 			}
 			return e.scrollPromise(z, nil, scrollBehavior(c), func() {
-				z.scrollViewX(x)
-				z.scrollPageTo(y, by)
+				z.scrollPageTo([2]float32{z.fromView(x), y}, [2]bool{hx || by, hy || by}, by)
 			})
 		}))
 	}

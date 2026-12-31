@@ -78,6 +78,7 @@ type colorCtx struct {
 	raw     bool   // to be mixed, or relative to: hsl() and hwb() as they are
 	current Color
 	dark    bool
+	accent  *Color // what AccentColor is (nil: the system's)
 }
 
 // SystemColors are CSS system colours, light then dark.
@@ -129,6 +130,20 @@ var systemColors = map[string][2]Color{
 	"-moz-default-background-color": {RGB8(255, 255, 255), RGB8(18, 18, 18)},
 }
 
+// inkOn is black or white, whichever is read better on c.
+func inkOn(c Color) Color {
+	lin := func(v float32) float64 {
+		if v <= 0.03928 {
+			return float64(v) / 12.92
+		}
+		return math.Pow((float64(v)+0.055)/1.055, 2.4)
+	}
+	if l := 0.2126*lin(c.R) + 0.7152*lin(c.G) + 0.0722*lin(c.B); 1.05/(l+0.05) >= 3 {
+		return RGB8(255, 255, 255)
+	}
+	return RGB8(0, 0, 0)
+}
+
 // ParseColor parses a CSS colour (system colours as in a light scheme;
 // currentcolor as black).
 func ParseColor(s string) (Color, bool) {
@@ -151,6 +166,14 @@ func parseColor(ts []css.Token, cc colorCtx) (Color, bool) {
 			}
 			if kw == "currentcolor" {
 				return cc.current, true
+			}
+			if cc.accent != nil {
+				switch kw {
+				case "accentcolor":
+					return *cc.accent, true
+				case "accentcolortext":
+					return inkOn(*cc.accent), true
+				}
 			}
 			if sc, ok := systemColors[kw]; ok {
 				if cc.dark {

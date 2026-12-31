@@ -1,6 +1,10 @@
 package layout
 
-import "github.com/undefinedopcode/zeropoint/web/internal/dom"
+import (
+	"slices"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+)
 
 // eachBox calls f for each box, in the tree's order, till it says not to
 // go into one.
@@ -58,35 +62,18 @@ func (pg *Page) Snappers() []*dom.Node {
 // to at, is snapped to or would come to rest at from there: its block and
 // inline axes', nil on one it isn't on. One of cur is kept while it's
 // still as good.
-func (pg *Page) SnapTargets(n *dom.Node, at [2]float32, cur [2]*dom.Node) (out [2]*dom.Node) {
-	var c *Box
-	t := pg.SnapType(n)
-	mx, my := max(0, pg.Width-pg.W), max(0, pg.Height-pg.H)
-	if n != nil {
-		if c = pg.BoxOf(n); c == nil {
-			return out
-		}
-		mx, my = Reach(c)
+func (pg *Page) SnapTargets(n *dom.Node, at [2]float32, cur [2]*dom.Node, first ...*dom.Node) (out [2]*dom.Node) {
+	s := pg.SnapOf(n)
+	if s == nil {
+		return out
 	}
-	xs, ys := pg.snapPoints(c, t)
-	p := pg.portOf(c)
-	pick := func(pts []snapPoint, at, most, near float32, was *dom.Node) (best *dom.Node) {
-		at = Within(at, most)
-		to, ok := choose(pts, at, at, most, near, false, t.Mandatory)
-		if !ok {
-			return nil
+	at, _ = s.To(at, at, false, [2]bool{true, true})
+	al := s.Aligned(at)
+	is := Pick(al, first...)
+	for i := range is {
+		if c := cur[1-i]; c != nil && slices.ContainsFunc(al[i], func(t SnapTarget) bool { return t.El == c }) {
+			is[i].El = c
 		}
-		for _, p := range pts {
-			if abs(Within(p.at, most)-to) < 1 || p.covers && to >= p.lo-0.5 && to <= p.hi+0.5 {
-				if p.node == was {
-					return was
-				}
-				if best == nil {
-					best = p.node
-				}
-			}
-		}
-		return best
 	}
-	return [2]*dom.Node{pick(ys, at[1], my, p.h/3, cur[0]), pick(xs, at[0], mx, p.w/3, cur[1])}
+	return [2]*dom.Node{is[1].El, is[0].El}
 }

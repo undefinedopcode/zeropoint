@@ -287,12 +287,20 @@ func reach(b, from *Box) (top, right, bottom, left float32) {
 	own := scroller || b.Style != nil && apartFrom(b.Style) // (layout containment's counted as a scroll container's)
 	fromRight, fromBottom := startsAt(b)
 	var o overflow
-	o.each(from, func(a extents) {
+	add := func(a extents) {
 		if a.empty() || scroller && (!fromBottom && a.b <= in.t || fromBottom && a.t >= in.b || fromRight && a.l >= in.r || !fromRight && a.r <= in.l) {
 			return // (scrolled to by nothing)
 		}
 		all = extents{min(all.l, a.l), min(all.t, a.t), max(all.r, a.r), max(all.b, a.b)} // (in may be empty)
-	})
+	}
+	o.each(from, add)
+	if from != b {
+		for _, e := range o.out {
+			if e.cb == b { // (placed by b, turned with the rest)
+				add(e.a)
+			}
+		}
+	}
 	if own {
 		if a, ok := inflow(from); ok {
 			if from == b {

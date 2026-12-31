@@ -49,6 +49,9 @@ func init() {
 		}
 		return true
 	}, field(func(s *Style) *string { return &s.ScrollbarGutter }))
+	canonical["scrollbar-gutter"] = func(v []css.Token) (string, bool) {
+		return "stable both-edges", len(words(v)) == 2
+	}
 	for i, axis := range []string{"x", "y"} {
 		reg("overscroll-behavior-"+axis, false, "auto", keywords(func(s *Style) *string { return &s.Overscroll[i] }, "auto", "contain", "none", "chain"),
 			func(dst, src *Style) { dst.Overscroll[i] = src.Overscroll[i] })
