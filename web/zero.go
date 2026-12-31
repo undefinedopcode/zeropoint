@@ -126,7 +126,7 @@ type Zero struct {
 	// it), and whether with credentials: got as CORS requests.
 	corsImages map[string]bool
 	shapeAsked map[string]bool // (those askShape has asked for)
-	shapesDue  map[string]bool // those on their way for shapes (shapesComing)
+	stylesDue  map[string]bool // those on their way for styles (stylesComing)
 	// frames0 counts frames painted, forgot is the one SVGs were last
 	// forgotten in, and svgDrawn are the SVGs drawn lately (zinlinesvg.go).
 	frames0, forgot uint64
@@ -2573,7 +2573,7 @@ func (z *Zero) newLayout(d *zeroDoc, ts *text.System) *layout.Layout {
 	if d.memo == nil {
 		d.memo = layout.NewMemo()
 	}
-	l := &layout.Layout{Text: ts, Images: z.image, Unsized: z.unsizedImage, Broken: z.brokenImage, ShapeImage: z.shapeImage, Quirks: d.dom.Quirks, LineQuirks: d.dom.LimitedQuirks(), Memo: d.memo, FloatDown: z.floatDown}
+	l := &layout.Layout{Text: ts, Images: z.image, Unsized: z.unsizedImage, Broken: z.brokenImage, Wants: z.wantsPicture, ShapeImage: z.shapeImage, Quirks: d.dom.Quirks, LineQuirks: d.dom.LimitedQuirks(), Memo: d.memo, FloatDown: z.floatDown}
 	if d.fonts != nil {
 		l.WebFont = d.fonts.webFont
 	}

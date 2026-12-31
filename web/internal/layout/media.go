@@ -62,6 +62,31 @@ func (pt *painter) media(b *Box, x, y, w, h float32) {
 	}
 }
 
+// wants tells the page of the pictures a box styled s is painted with.
+func (b *builder) wants(s *style.Style) {
+	if b.l == nil || b.l.Wants == nil {
+		return
+	}
+	for i := range s.Background.Layers {
+		if u := pictureURL(s, &s.Background.Layers[i].Image); u != "" {
+			b.l.Wants(u)
+		}
+	}
+	for i := range s.Mask {
+		if u := pictureURL(s, &s.Mask[i].Image); u != "" && !strings.Contains(u, "#") { // (not a <mask> in a file)
+			b.l.Wants(u)
+		}
+	}
+	for _, im := range []*style.Image{s.BorderImage, s.ListStyleImage} {
+		if im != nil && im.URL != "" {
+			b.l.Wants(pictureURL(s, im))
+		}
+	}
+	if s.Outside != nil && s.Outside.Image != nil && s.Outside.Image.URL != "" {
+		b.l.Wants(s.Outside.Image.URL)
+	}
+}
+
 // pictureURL is the URL of im, one of the pictures of a box styled s.
 func pictureURL(s *style.Style, im *style.Image) string {
 	if im.URL == "" || s.ImageOrientation != "none" || strings.HasPrefix(im.URL, "data:image/svg") {

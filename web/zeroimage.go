@@ -16,6 +16,7 @@ import (
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/pics"
 	"github.com/undefinedopcode/zeropoint/web/internal/svg"
+	"github.com/undefinedopcode/zeropoint/web/internal/wurl"
 )
 
 // zeroImage is an image a page shows: a bitmap (or an animation's
@@ -639,6 +640,14 @@ func (p zeroPaint) Pixels(u string, w, h int) *zp.ImageData {
 		return nil
 	}
 	return p.z.painted(u, w, h)
+}
+
+// pageEncoding is what the queries of the page's addresses are in.
+func (z *Zero) pageEncoding() *wurl.Encoding {
+	if z.cur == nil {
+		return nil
+	}
+	return docEncoding(z.cur.dom)
 }
 
 // pageBase is what the page's addresses are relative to.

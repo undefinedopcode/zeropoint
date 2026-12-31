@@ -51,6 +51,9 @@ func (b *builder) sized(url string) shownImage {
 func (b *builder) imageNow(url string) shownImage {
 	im := shownImage{url: url}
 	if b.l != nil && b.l.Images != nil {
+		if b.l.Wants != nil {
+			b.l.Wants(url)
+		}
 		im.w, im.h, im.ok = b.l.Images(url)
 	}
 	return im

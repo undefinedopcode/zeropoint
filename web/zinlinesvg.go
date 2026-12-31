@@ -2,11 +2,13 @@ package web
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/svg"
+	"github.com/undefinedopcode/zeropoint/web/internal/wurl"
 )
 
 // SVGs in the page (zeropoint): an <svg> is drawn as an image whose URL
@@ -49,7 +51,10 @@ func (z *Zero) newImage(u string) *zeroImage {
 	if doc, err := svg.Parse(data); err == nil {
 		drawn := strings.HasPrefix(u, layout.DrawnSVG)
 		doc.Whole = !drawn
-		im.setSVG(doc, z.svgShape, z.svgPictures(im, drawn))
+		pics := z.svgPictures(im, drawn)
+		if im.setSVG(doc, z.svgShape, pics); drawn {
+			doc.Use = z.svgUses(pics)
+		}
 	}
 	return im
 }
@@ -139,7 +144,7 @@ func (z *Zero) svgPictures(im *zeroImage, fetch bool) func(string) *svg.Picture 
 		}
 		u := href
 		if !strings.HasPrefix(href, "data:") {
-			ref, err := refURL(z.pageBase(), href)
+			ref, err := wurl.RefIn(z.pageBase(), href, z.pageEncoding())
 			if err != nil {
 				return nil
 			}
@@ -163,6 +168,26 @@ func (z *Zero) svgPictures(im *zeroImage, fetch bool) func(string) *svg.Picture 
 		w, h, pix := pic.data.Pixels()
 		return &svg.Picture{W: w, H: h, Pix: pix, Key: fmt.Sprintf("%p", pic.data)}
 	}
+}
+
+// svgUses is svgPictures for <use>s: the document at an address, of the
+// page's origin only, as in browsers.
+func (z *Zero) svgUses(pics func(string) *svg.Picture) func(string) *svg.Doc {
+	return func(href string) *svg.Doc {
+		if u, err := refURL(z.pageBase(), href); err != nil || !z.usable(u) {
+			return nil
+		}
+		if p := pics(href); p != nil {
+			return p.Doc
+		}
+		return nil
+	}
+}
+
+// usable says whether the page may use parts of the document at u.
+func (z *Zero) usable(u *url.URL) bool {
+	page := z.pageURL()
+	return page != nil && u.Scheme != "data" && sameOrigin(u, page)
 }
 
 // Apart: see layout.PaintDocs.

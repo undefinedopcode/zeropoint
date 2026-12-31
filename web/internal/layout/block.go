@@ -22,6 +22,10 @@ type Layout struct {
 	// its own (an SVG with at most a viewBox: what Images gives is what
 	// it's taken to be), and its ratio, if it has one.
 	Unsized func(url string) (ratio float32, ok bool)
+	// Wants, if set, is told of each picture a box's style has (its
+	// backgrounds, masks, border image...), to be fetched before it's
+	// painted.
+	Wants func(url string)
 	// Broken, if set, says whether the image at url couldn't be loaded,
 	// without asking for it (else Images is asked).
 	Broken func(url string) bool

@@ -489,6 +489,7 @@ func (b *builder) make(n *dom.Node, c *style.Computed, deco []Deco) []*Box {
 	if n.Is(atom.Input) && dom.IsPushButton(n) {
 		s = labelled(s)
 	}
+	b.wants(s)
 	box := &Box{Node: n, Style: s}
 	rep := b.replaced(n, s)
 	if rep != nil && (n.Is(atom.Img) || n.Is(atom.Input) && rep.Control == "") {
@@ -781,6 +782,7 @@ func (b *builder) generated(n *dom.Node, s *style.Style, pseudo string, deco []D
 		}
 		return out
 	}
+	b.wants(s)
 	box := &Box{Node: nil, Style: s, Pseudo: pseudo, Alt: alt, Anonymous: true}
 	switch {
 	case s.Display.Kind == style.DisplayInline || s.Display.Kind == style.DisplayRuby || s.Display.Kind == style.DisplayRubyText:

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"math"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -235,5 +236,25 @@ func TestInlineSVGSprite(t *testing.T) {
 		if got := hex.EncodeToString(pix[o : o+4]); got != want[w] {
 			t.Errorf("%d: got %s, want %s", w, got, want[w])
 		}
+	}
+}
+
+// A <use> of another file's: its page is told once it's here (load, though
+// it hasn't what's asked for), and may only use its own origin's.
+func TestUseOtherFile(t *testing.T) {
+	z := scripted(t, &site{pages: map[string]string{
+		"https://e.com/": `<!doctype html><script>var got = [];</script>
+<svg><use href="i.svg#a" onload="got.push('a')" onerror="got.push('no a')"/></svg>
+<svg><use href="i.svg#none" onload="got.push('none')"/></svg>
+<svg><use href="https://o.com/i.svg#a" onload="got.push('other')" onerror="got.push('no other')"/></svg>
+<svg><use href="#here" onload="got.push('here')"/></svg><svg><use id=u onload="got.push('later')"/></svg>`,
+		"https://e.com/i.svg": `<svg xmlns="http://www.w3.org/2000/svg" width="5" height="5"><rect id="a" width="5" height="5"/></svg>`,
+		"https://o.com/i.svg": `<svg xmlns="http://www.w3.org/2000/svg" width="5" height="5"><rect id="a" width="5" height="5"/></svg>`,
+	}, heads: map[string]http.Header{"https://e.com/i.svg": {"Content-Type": {"image/svg+xml"}}, "https://o.com/i.svg": {"Content-Type": {"image/svg+xml"}}}}, "https://e.com/")
+	till(t, z, `document.readyState == "complete" ? "x" : ""`)
+	z.EvalScript(`u.setAttribute("href", "i.svg#a")`)
+	till(t, z, `got.includes("later") ? "x" : ""`)
+	if got := eval(t, z, "got.sort().join()"); got != "a,later,no other,none" {
+		t.Errorf("told %s", got)
 	}
 }

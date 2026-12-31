@@ -2437,11 +2437,53 @@ func imgAsks(n *dom.Node) bool {
 	return false
 }
 
+// useLoad has a <use> of another file's (a sprite's icon) told once that's
+// here, or if it can't be: load, though it hasn't what's asked for, or
+// error.
+func (e *scriptEnv) useLoad(n *dom.Node) {
+	href, _ := n.SVGHref()
+	href, _, _ = strings.Cut(strings.TrimSpace(href), "#")
+	delete(e.imgLoads, n)
+	if href == "" {
+		return // (this document's, or none)
+	}
+	if e.imgLoads == nil {
+		e.imgLoads = map[*dom.Node]int{}
+	}
+	n.Started = true
+	e.imgSeq++
+	seq := e.imgSeq
+	e.imgLoads[n] = seq
+	e.imgsComing++
+	end := func(ok bool) {
+		if e.imgsComing--; e.imgLoads[n] != seq {
+			return
+		}
+		delete(e.imgLoads, n)
+		if ok {
+			e.fireOn(n, "load", false)
+		} else {
+			e.fireOn(n, "error", false)
+		}
+	}
+	link := e.resolve(href)
+	if u, err := url.Parse(link); err != nil || !e.z.usable(u) {
+		e.post(func() { end(false) })
+		return
+	}
+	e.z.imageThen(link, func(_, _ int, ok bool) {
+		e.post(func() { end(ok) })
+	})
+}
+
 // imgStart loads the images in n that haven't been, for their load
 // events: the page's, once it's parsed, and those in markup scripts give
 // (as it's parsed, wherever it goes).
 func (e *scriptEnv) imgStart(n *dom.Node) {
 	e.walkShadow(n, func(x *dom.Node) bool {
+		if x.IsSVG("use") && !x.Started {
+			e.useLoad(x)
+		}
 		if isImg(x) && !x.Started && imgAsks(x) {
 			e.imgLoad(x)
 		}

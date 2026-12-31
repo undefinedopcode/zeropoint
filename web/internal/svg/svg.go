@@ -58,6 +58,9 @@ type Doc struct {
 	// Image, if not nil, is the picture an <image>'s href names, or nil
 	// (none, or not yet). Without it, images aren't drawn.
 	Image func(href string) *Picture
+	// Use, if not nil, is the document a <use>'s href names (without its
+	// fragment), or nil. Without it, only what's in this one is used.
+	Use func(href string) *Doc
 	// room is how many pixels round the document are drawn too: top,
 	// right, bottom, left (Spilling).
 	room [4]int
@@ -720,12 +723,14 @@ func (r *renderer) draw(n *node, m icon.Affine, st state) {
 		r.vp = vp
 	case "use":
 		d, ref := r.d, r.d.ids[strings.TrimPrefix(p["href"], "#")]
-		if f, id, ok := strings.Cut(p["href"], "#"); ok && f != "" && r.d.Image != nil {
+		if f, id, part := strings.Cut(p["href"], "#"); f != "" && r.d.Use != nil {
 			// Another file's (a sprite's icon): drawn with its
 			// document's ids and style rules.
 			ref = nil
-			if pic := r.d.Image(f); pic != nil && pic.Doc != nil {
-				d, ref = pic.Doc, pic.Doc.ids[id]
+			if o := r.d.Use(f); o != nil {
+				if d, ref = o, o.ids[id]; !part {
+					ref = o.root
+				}
 			}
 		}
 		if ref == nil || r.used[ref] {

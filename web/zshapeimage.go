@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 )
 
 // The pictures shape-outside goes by: a page may only see the shape of one
@@ -16,12 +17,6 @@ func (z *Zero) shapeImage(u string, w, h int) (pw, ph int, pix []byte) {
 	z.mu.Lock()
 	defer z.mu.Unlock()
 	im := z.images[u]
-	if im != nil && !im.done {
-		if z.shapesDue == nil {
-			z.shapesDue = map[string]bool{}
-		}
-		z.shapesDue[u] = true
-	}
 	if im == nil || !im.done || im.w <= 0 || im.pdf != nil {
 		return 0, 0, nil
 	}
@@ -49,16 +44,35 @@ func (z *Zero) shapeImage(u string, w, h int) (pw, ph int, pix []byte) {
 	return im.data.Pixels()
 }
 
-// shapesComing says whether pictures floats have their shapes by are on
-// their way: the window's load waits for them.
-func (z *Zero) shapesComing() bool {
+// wantsPicture fetches the picture at u, which a style of a box laid out
+// has, if it hasn't been: before it's painted, as browsers do, so what's
+// scrolled to is there. The window's load waits for it.
+func (z *Zero) wantsPicture(u string) {
 	z.mu.Lock()
 	defer z.mu.Unlock()
-	for u := range z.shapesDue {
+	im := z.images[u]
+	if im == nil {
+		im = z.newImage(u)
+		im.used = z.frames0
+	}
+	if im.done || z.cur != nil && z.cur.loadOver || strings.HasPrefix(u, "data:") {
+		return
+	}
+	if z.stylesDue == nil {
+		z.stylesDue = map[string]bool{}
+	}
+	z.stylesDue[u] = true
+}
+
+// stylesComing says whether pictures styles have are on their way.
+func (z *Zero) stylesComing() bool {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	for u := range z.stylesDue {
 		if im := z.images[u]; im != nil && !im.done {
 			return true
 		}
-		delete(z.shapesDue, u)
+		delete(z.stylesDue, u)
 	}
 	return false
 }

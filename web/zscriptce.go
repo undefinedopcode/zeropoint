@@ -210,6 +210,9 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 		if n.IsSVG("image") && (name == "href" || name == "xlink:href" && !n.HasAttr("href")) {
 			e.imgLoad(n)
 		}
+		if n.IsSVG("use") && (name == "href" || name == "xlink:href" && !n.HasAttr("href")) && n.Connected() {
+			e.useLoad(n)
+		}
 		if name == "src" && n.IsFrame() {
 			if f := e.z.frames[n]; f != nil {
 				f.goes = "" // (by the base as it is now)

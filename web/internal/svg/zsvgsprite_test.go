@@ -16,12 +16,12 @@ func TestUseOtherFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	var asked []string
-	d.Image = func(href string) *Picture {
+	d.Use = func(href string) *Doc {
 		asked = append(asked, href)
 		if href != "/i/icons.svg" {
 			return nil
 		}
-		return &Picture{Doc: sprite, Key: "sprite"}
+		return sprite
 	}
 	pix := d.Render(20, 10)
 	if p := pixel(pix, 20, 4, 5); p != [4]byte{255, 0, 0, 255} {
@@ -33,7 +33,7 @@ func TestUseOtherFile(t *testing.T) {
 	if len(asked) != 1 || asked[0] != "/i/icons.svg" {
 		t.Errorf("asked for %q", asked)
 	}
-	d.Image = func(string) *Picture { return nil }
+	d.Use = func(string) *Doc { return nil }
 	if p := pixel(d.Render(20, 10), 20, 4, 5); p[3] != 0 {
 		t.Errorf("not here yet, drawn: %v", p)
 	}

@@ -1703,6 +1703,9 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 		if isImg(x) && !x.Started && imgAsks(x) && e.docOf(x) == e.d.dom {
 			e.imgLoad(x)
 		}
+		if x.IsSVG("use") && !x.Started && e.docOf(x) == e.d.dom && x.Connected() {
+			e.useLoad(x)
+		}
 		if blankIframe(x) && x.Connected() {
 			blank = append(blank, x)
 		}

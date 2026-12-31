@@ -93,7 +93,7 @@ func (z *Zero) stoppedLoading() {
 // waitsToLoad says whether the window's load waits for something the page
 // is fetching (but for its frames).
 func (e *scriptEnv) waitsToLoad() bool {
-	return e.scriptsComing > 0 || e.sheetsComing > 0 || e.imgsComing > 0 || e.z.shapesComing() || e.z.embedsComing() || e.d.fonts != nil && e.d.fonts.loading()
+	return e.scriptsComing > 0 || e.sheetsComing > 0 || e.imgsComing > 0 || e.z.stylesComing() || e.z.embedsComing() || e.d.fonts != nil && e.d.fonts.loading()
 }
 
 // tellFrame tells e's window's iframe of its load, as the window is: after
