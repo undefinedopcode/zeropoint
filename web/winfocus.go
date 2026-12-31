@@ -40,8 +40,8 @@ func (z *Zero) activeSync() {
 		}
 		top.asleep = true
 		if n := in.focusEl; n != nil {
-			in.setState(n, dom.Focus, false)
-			in.setState(n, dom.FocusVisible, false)
+			in.setState(in.focusHolder(), dom.Focus, false)
+			in.setState(in.focusHolder(), dom.FocusVisible, false)
 			in.restyled()
 			if e != nil {
 				e.edgeOf(n, nil)
@@ -63,8 +63,8 @@ func (z *Zero) activeSync() {
 	if top.asleep || top.toldFocus != in || n == nil {
 		return
 	}
-	in.setState(n, dom.Focus, true)
-	in.setState(n, dom.FocusVisible, in.focusSeen || n.State&dom.FocusVisible != 0)
+	in.setState(in.focusHolder(), dom.Focus, true)
+	in.setState(in.focusHolder(), dom.FocusVisible, in.focusSeen || in.focusHolder().State&dom.FocusVisible != 0)
 	in.restyled()
 	if e := in.scriptsOn(); e != nil {
 		e.edgeOf(nil, n)

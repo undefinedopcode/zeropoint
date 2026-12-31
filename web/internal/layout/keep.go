@@ -38,10 +38,12 @@ type era struct{ _ byte }
 
 // origin is what a kept box was made of, besides its element.
 type origin struct {
-	era    *era
-	round  int // the last Lay that made or used it
-	styles [8]*style.Style
-	deco   []Deco
+	marks   int  // (note)
+	grouped bool // they were in a group
+	era     *era
+	round   int // the last Lay that made or used it
+	styles  [8]*style.Style
+	deco    []Deco
 	// in is the counters it was made among (hashed), and out what it left
 	// them as, if that's otherwise (left).
 	in   uint64
@@ -415,6 +417,10 @@ func (b *builder) kept(n *dom.Node, c *style.Computed, deco []Deco) *Box {
 	if o.made.in != b.counts() {
 		return nil
 	}
+	if o.made.marks > 0 && (b.group != nil || o.made.grouped) {
+		return nil // (its ::scroll-markers are for the group to have)
+	}
+	b.marks += o.made.marks
 	if o.made.left {
 		clear(b.counters)
 		for _, s := range o.made.out {
@@ -437,8 +443,9 @@ func stylesOf(c *style.Computed) [8]*style.Style {
 
 // note keeps what n's made of for the next layout; in is what the
 // counters were (counts) before it; lettered says it was made with a
-// first letter or line to find for what it's in.
-func (b *builder) note(n *dom.Node, c *style.Computed, deco []Deco, in uint64, lettered bool, out []*Box) {
+// first letter or line to find for what it's in; marks is how many
+// ::scroll-markers in it went to a group outside it (or had none).
+func (b *builder) note(n *dom.Node, c *style.Computed, deco []Deco, in uint64, lettered bool, marks int, out []*Box) {
 	if o, _ := n.Box.(*Box); o != nil {
 		b.keep.olds = append(b.keep.olds, o)
 		n.Box = nil
@@ -450,7 +457,7 @@ func (b *builder) note(n *dom.Node, c *style.Computed, deco []Deco, in uint64, l
 	if o.Node != n || o.Pseudo != "" || o.Kind != Block && o.Kind != Atomic {
 		return
 	}
-	o.made = &origin{era: b.keep.era, round: b.keep.round, styles: stylesOf(c), deco: deco, in: in}
+	o.made = &origin{era: b.keep.era, round: b.keep.round, styles: stylesOf(c), deco: deco, in: in, marks: marks, grouped: b.group != nil}
 	if b.counts() != in {
 		o.made.left, o.made.quot = true, b.quotes
 		for name, st := range b.counters {

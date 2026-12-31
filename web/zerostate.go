@@ -52,6 +52,9 @@ func (z *Zero) setChain(old, n *dom.Node, s dom.State) {
 func (z *Zero) setActive() {
 	z.setChain(z.activeHit, z.hoverHit, dom.Active)
 	z.activeEl, z.activeHit = z.hoverEl, z.hoverHit
+	if z.activePart = z.pressable(z.hoverPart); z.activePart != nil {
+		z.setState(z.activePart, dom.Active, true)
+	}
 }
 
 // element is the element a hit node is (or is in), in the flat tree: a
@@ -147,6 +150,13 @@ func (z *Zero) hoverAt(x, y float32, leave bool) {
 		n = element(n)
 	}
 	z.keepHits(false) // (scripts may run now)
+	part := layout.PartAt(b)
+	if part != z.hoverPart {
+		z.setPartHover(z.hoverPart, false)
+		z.setPartHover(part, true)
+		z.hoverPart = part
+		z.restyled()
+	}
 	if n != z.hoverHit {
 		old := z.hoverEl
 		z.setChain(z.hoverHit, n, dom.Hover)
@@ -165,6 +175,9 @@ func (z *Zero) hoverAt(x, y float32, leave bool) {
 	c := z.barHot.cursor()
 	if n != nil && !z.barHot.on { // a scrollbar's the arrow
 		c = cursorOf(style.Of(n), b)
+		if part != nil && b != nil {
+			c = cursorOf(&style.Computed{Style: b.Style}, b)
+		}
 	}
 	z.mu.Lock()
 	z.cursor = c
@@ -287,9 +300,11 @@ func (z *Zero) setFocus(n *dom.Node, visible bool) {
 	if n != nil && (n.Is(atom.Textarea) || (n.Is(atom.Input) && textual(n.Attr("type")))) {
 		visible = true
 	}
-	if n == z.focusEl {
-		if n != nil && visible != (n.State&dom.FocusVisible != 0) {
-			z.setState(n, dom.FocusVisible, visible)
+	part := z.focusGive
+	z.focusGive = nil
+	if n == z.focusEl && part == z.focusPart {
+		if h := z.focusHolder(); h != nil && visible != (h.State&dom.FocusVisible != 0) {
+			z.setState(h, dom.FocusVisible, visible)
 			z.restyled()
 		}
 		return
@@ -301,19 +316,20 @@ func (z *Zero) setFocus(n *dom.Node, visible bool) {
 	if fm := z.form; fm != nil && fm.focusBack {
 		fm.focusBack, fm.focusReq = false, "" // (it's not to go back, then)
 	}
-	old := z.focusEl
+	old, was := z.focusEl, z.focusPart
 	z.focusMoves++
-	if old != nil {
-		z.setState(old, dom.Focus, false)
-		z.setState(old, dom.FocusVisible, false)
+	if h := z.focusHolder(); h != nil {
+		z.setState(h, dom.Focus, false)
+		z.setState(h, dom.FocusVisible, false)
 	}
-	z.focusEl = n
-	if n != nil && z.active() {
-		z.setState(n, dom.Focus, true)
-		z.setState(n, dom.FocusVisible, visible)
+	z.focusEl, z.focusPart = n, part
+	if h := z.focusHolder(); h != nil && z.active() {
+		z.setState(h, dom.Focus, true)
+		z.setState(h, dom.FocusVisible, visible)
 	}
+	z.holdFocus(part)
 	z.restyled()
-	z.focusMoved(old, n)
+	z.focusMoved(old, n, was, part)
 }
 
 // setFocusShow is setFocus with n scrolled into view: as :focus has it, and
@@ -367,6 +383,9 @@ func (z *Zero) tabOrder() []*dom.Node {
 		}
 		if c := style.Of(at); c != nil && c.Display.Kind == style.DisplayNone {
 			return false
+		}
+		for _, p := range z.partStops(x) {
+			zero = append(zero, ent{p, 0})
 		}
 		ok, i := focusable(x)
 		if f := z.frames[x]; f != nil && f.child != nil && !ok {
@@ -451,7 +470,7 @@ func (z *Zero) popoversTabbed(order []*dom.Node) []*dom.Node {
 
 // tab moves the focus to the next (or previous) element in tab order;
 // it reports false when it would leave the page (past either end).
-func (z *Zero) tab(back bool) bool { return z.tabOn(z.focusEl, back) }
+func (z *Zero) tab(back bool) bool { return z.tabOn(z.focusHolder(), back) }
 
 // tabInto is tab for a frame Tab goes into: to its first or last stop. It
 // has the focus itself if it has none.
@@ -505,6 +524,10 @@ func (z *Zero) tabOn(from *dom.Node, back bool) bool {
 	}
 	if f := z.frames[order[at]]; f != nil && f.child != nil {
 		z.tabInto(f, back)
+		return true
+	}
+	if dom.IsCarousel(order[at]) {
+		z.setPartFocus(order[at], true)
 		return true
 	}
 	z.setFocusShow(order[at], true)

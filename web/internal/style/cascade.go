@@ -211,6 +211,7 @@ type Styler struct {
 	shared     map[shareKey][]shareItem
 	ebuf       []entry
 	pt         *dom.PseudoElement // what matched matches for, if it has a node
+	ptn        *dom.Node          // that node, if its states matter (matchedPseudo)
 	depth      int                // the walk's
 	// OnStyle, if set, is told of each element styled: its style before
 	// (nil the first time) and after (for transitions and animations).
@@ -265,9 +266,11 @@ type Computed struct {
 	Letter, Line *Style
 	// Backdrop is that of the ::backdrop under it, in the top layer.
 	Backdrop *Style
-	el       *dom.Node
-	st       *Styler
-	lazy     map[string]*Style
+	// Extras are its scroll markers' and buttons' (nil: none).
+	Extras *Extras
+	el     *dom.Node
+	st     *Styler
+	lazy   map[string]*Style
 }
 
 // generated are the styles of the boxes c's element generates (nil for
@@ -278,7 +281,7 @@ func (c *Computed) generated() [8]*Style {
 
 // With is a Computed of style s with c's generated boxes.
 func (c *Computed) With(s *Style) *Computed {
-	return &Computed{Style: s, Before: c.Before, After: c.After, Marker: c.Marker, Check: c.Check, Icon: c.Icon, Letter: c.Letter, Line: c.Line, Backdrop: c.Backdrop, el: c.el, st: c.st}
+	return &Computed{Style: s, Before: c.Before, After: c.After, Marker: c.Marker, Check: c.Check, Icon: c.Icon, Letter: c.Letter, Line: c.Line, Backdrop: c.Backdrop, Extras: c.Extras, el: c.el, st: c.st}
 }
 
 // New is a Styler with the UA style sheet.
@@ -687,6 +690,9 @@ func (st *Styler) build(sh *css.Sheet, origin Origin, base *url.URL, layer strin
 			}
 			m := set.byKey
 			if sel.Pseudo != "" {
+				if strings.HasPrefix(sel.Pseudo, "scroll-") && origin != UA {
+					CarouselSaid.Store(true)
+				}
 				if m = set.pseudo[sel.Pseudo]; m == nil {
 					m = map[string][]*rule{}
 					set.pseudo[sel.Pseudo] = m
@@ -1014,12 +1020,12 @@ func (st *Styler) matched(n *dom.Node, pseudo string) []entry {
 		return st.matched(n.Pseudo.Of, n.Pseudo.Name+"::"+pseudo)
 	}
 	if n.Pseudo != nil {
-		return st.matchedPseudo(n.Pseudo)
+		return st.matchedPseudo(n)
 	}
 	out := st.ebuf[:0]
 	defer func() { st.ebuf = out[:0] }()
 	emit := func(r *rule, ctx, base, hops int) {
-		if r.starting && !st.starting || r.sel.PT.Given() && !r.sel.PT.Matches(st.pt) || r.container != nil && !st.inContainer(n, r.container) {
+		if r.starting && !st.starting || r.sel.PT.Given() && !r.sel.PT.Matches(st.pt) || r.sel.PartState != nil && r.sel.Pseudo == pseudo && (st.ptn == nil || !r.sel.PartState.Matches(st.ptn)) || r.container != nil && !st.inContainer(n, r.container) {
 			return
 		}
 		if st.onRule != nil && len(r.decls) > 0 {
@@ -1501,11 +1507,17 @@ func (st *Styler) computeElement(n *dom.Node, parent *Style, parentEl *Computed)
 		if n.State&dom.InTop != 0 {
 			c.Backdrop = st.pseudoStyle(n, "backdrop", s)
 		}
+		if CarouselSaid.Load() {
+			c.Extras = st.extras(n, s, root)
+		}
 	}
 	for _, p := range c.generated() {
 		if p != nil {
 			s.refs = s.refs.with(p.refs)
 		}
+	}
+	for _, p := range c.Extras.Made() {
+		s.refs = s.refs.with(p.refs)
 	}
 	if n.Parent != nil && n.Parent.Type == dom.DocumentNode {
 		st.rootFS, st.rootFont, st.rootLH = s.Font.Size, s.Font, s.LineHeight

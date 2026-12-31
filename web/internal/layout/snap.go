@@ -41,6 +41,9 @@ func (pg *Page) portOf(c *Box) port {
 		p, s = port{0, 0, pg.W, pg.H}, pg.rootStyle()
 	} else {
 		p.x, p.y, p.w, p.h = paddingBox(c)
+		if d := legendLead(c); d > 0 { // (it's under a fieldset's legend)
+			p.y, p.h = p.y+d, max(0, p.h-d)
+		}
 		s = c.Style
 	}
 	if s == nil {
@@ -65,7 +68,7 @@ func (pg *Page) scroller(b *Box) (*Box, bool) {
 		if c == nil || c == pg.Root {
 			return nil, true
 		}
-		if _, _, scrolls := Clips(c); scrolls && c.Node != nil && !c.Anonymous && c.Replaced == nil && pg.cutsOff(c) {
+		if _, _, scrolls := Clips(c); scrolls && !noScroller(c) && pg.cutsOff(c) {
 			return c, true
 		}
 	}
@@ -104,6 +107,8 @@ func align(at, size, p, pw float32, mode string, cur float32) float32 {
 type Aim struct {
 	Block, Inline string
 	Nearest       bool
+	Here          bool      // nor what the page is in
+	Upto          *dom.Node // what's outside this scroll container stays where it is (nil: nothing does)
 }
 
 // physical is the aim across and down for an element styled s: block and
@@ -207,19 +212,19 @@ func (pg *Page) areaIntoView(b, c *Box, n *dom.Node, aim Aim, at [2]float32, rec
 	ax, ay := aim.physical(s)
 	fixed := viewFixed(b)
 	for ; c != nil && c != pg.Root; c = Holder(c) {
-		if c.Style != nil && c.Kind != Inline && !c.Anonymous && c.Node != nil && c.Replaced == nil {
+		if c.Style != nil && c.Kind != Inline && !noScroller(c) {
 			if _, _, scrolls := Clips(c); scrolls && pg.cutsOff(c) {
 				p := pg.portOf(c)
 				o := v.pt.where(c, false, c.Y).rect(p.x, p.y, p.w, p.h)
 				dx, dy := align(r[0], r[2], o[0], o[2], ax, 0), align(r[1], r[3], o[1], o[3], ay, 0)
 				cx, cy := pg.scrollOf(c)
 				put := [2]float32{cx + dx, cy + dy}
-				if s := pg.SnapOf(c.Node); s != nil {
+				if s := pg.SnapOf(c.scrollNode()); s != nil {
 					put, _ = s.To(put, put, false, [2]bool{true, true})
 				}
-				pg.ScrollPut(c.Node, put, true)
+				pg.ScrollPut(c.scrollNode(), put, true)
 				r, _ = rect(v)
-				if aim.Nearest {
+				if aim.Nearest || aim.Upto != nil && aim.Upto == c.Node {
 					return at, inDoc(), true
 				}
 			}

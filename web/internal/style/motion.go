@@ -1634,6 +1634,9 @@ func (st *Styler) Pseudos(n *dom.Node, c *Computed, s *Style) {
 	if c.Backdrop != nil {
 		c.Backdrop = st.pseudoStyle(n, "backdrop", s)
 	}
+	if c.Extras != nil {
+		c.Extras = st.extras(n, s, n.Parent != nil && n.Parent.Type == dom.DocumentNode)
+	}
 	if c.Letter != nil {
 		c.Letter = st.pseudoStyle(n, "first-letter", s)
 	}

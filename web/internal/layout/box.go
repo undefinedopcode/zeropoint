@@ -372,6 +372,9 @@ type builder struct {
 	lineIn   *Box            // the block container it's come to
 	lone     *Box            // a first letter of only punctuation, with no text after it yet
 	loneText *Box            // (what it was made of)
+	group    *markers        // whose ::scroll-marker-group markers go in
+	marks    int             // the elements with ::scroll-markers come to
+	holders  [2]*markers     // group, for what's absolutely positioned and what's fixed
 }
 
 type counter struct {
@@ -437,11 +440,11 @@ func (b *builder) element(n *dom.Node, deco []Deco) []*Box {
 	if o := b.kept(n, c, deco); o != nil {
 		return []*Box{o}
 	}
-	in, lettered := b.counts(), b.letter != nil || b.line != nil
+	in, lettered, marks := b.counts(), b.letter != nil || b.line != nil, b.marks
 	shown := b.pictures
 	b.pictures = nil
 	out := b.make(n, c, deco)
-	b.note(n, c, deco, in, lettered, out)
+	b.note(n, c, deco, in, lettered, b.marks-marks, out)
 	if n.Box != nil {
 		b.pictures = shown
 	} else { // (it's made again when what it's in is)
@@ -452,6 +455,26 @@ func (b *builder) element(n *dom.Node, deco []Deco) []*Box {
 
 // make is element, made afresh.
 func (b *builder) make(n *dom.Node, c *style.Computed, deco []Deco) []*Box {
+	if !style.CarouselSaid.Load() {
+		return b.makes(n, c, deco)
+	}
+	// (What's placed in something further out than a scroll container isn't
+	// scrolled by it, so its marker's not in its group.)
+	was, holders := b.group, b.holders
+	switch c.Style.Position {
+	case "absolute":
+		b.group = holders[0]
+	case "fixed":
+		b.group = holders[1]
+	}
+	defer func() { b.group, b.holders = was, holders }()
+	if c.Extras == nil {
+		return b.makes(n, c, deco)
+	}
+	return b.carousel(n, c, deco)
+}
+
+func (b *builder) makes(n *dom.Node, c *style.Computed, deco []Deco) []*Box {
 	s := c.Style
 	if c.Display.Kind == style.DisplayContents {
 		// (No box: its counter properties do nothing, and what's in it
@@ -478,6 +501,18 @@ func (b *builder) make(n *dom.Node, c *style.Computed, deco []Deco) []*Box {
 	defer func() { b.depth-- }()
 	b.countersFor(n, s)
 	defer b.leave()
+	if c.Extras != nil && c.Extras.Mark != nil {
+		b.mark(n, c.Extras.Mark)
+	}
+	if c.Extras != nil && c.Extras.Group != nil && !toViewport(n, s) {
+		b.group = &markers{} // (its own marker's in the one it's in)
+	}
+	if s.Positioned() || n.Parent != nil && n.Parent.Type == dom.DocumentNode {
+		b.holders[0] = b.group
+	}
+	if holding(s) > 0 {
+		b.holders = [2]*markers{b.group, b.group}
+	}
 	if s.HoldsCounters() {
 		scope, quotes := b.scope, b.quotes
 		b.scope = b.depth

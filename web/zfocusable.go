@@ -44,6 +44,9 @@ func (z *Zero) dropFocus() {
 		if dom.Inert(n) || !showsFor(n) {
 			return true
 		}
+		if p := z.focusPart; p != nil {
+			return z.page != nil && z.page.PartBox(p) == nil || p.Pseudo.Off
+		}
 		if n.IsFrame() || n.Is(atom.Object) || n.Is(atom.Embed) || dom.IsPicker(n) || dom.PickerIn(n) != nil {
 			return false
 		}
@@ -72,9 +75,10 @@ func (z *Zero) focusRemoved(prev, from *dom.Node) {
 	if n == nil || n.Connected() && n.Doc() == z.cur.dom {
 		return
 	}
-	z.setState(n, dom.Focus, false)
-	z.setState(n, dom.FocusVisible, false)
-	z.focusEl = nil
+	z.setState(z.focusHolder(), dom.Focus, false)
+	z.setState(z.focusHolder(), dom.FocusVisible, false)
+	z.focusEl, z.focusPart = nil, nil
+	z.holdFocus(nil)
 	for prev != nil && prev.LastChild != nil {
 		prev = prev.LastChild
 	}

@@ -204,7 +204,7 @@ func (s *steadier) walk(b *Box, turned bool) steadyStep {
 		return st
 	}
 	if b != s.c && b != s.pg.Root && b.Node != nil && scrolls(b) {
-		if o := b.Style; o.OverflowX != "hidden" || o.OverflowY != "hidden" || s.pg.Scroll[b.Node] != [2]float32{} {
+		if o := b.Style; o.OverflowX != "hidden" || o.OverflowY != "hidden" || s.pg.Scroll[b.scrollNode()] != [2]float32{} {
 			return st // (what's in it, it keeps itself)
 		}
 		if turned = turned || turnsIn(b); !turned {

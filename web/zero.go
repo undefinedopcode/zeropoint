@@ -130,8 +130,9 @@ type Zero struct {
 	// frames0 counts frames painted, forgot is the one SVGs were last
 	// forgotten in, and svgDrawn are the SVGs drawn lately (zinlinesvg.go).
 	frames0, forgot uint64
-	marks           markState // its scroll markers (ztargets.go)
-	imagesDone      uint64    // images loaded (or not), counted
+	marks           markState             // its scroll markers (ztargets.go)
+	pins            map[*dom.Node]markPin // by the containers of the groups
+	imagesDone      uint64                // images loaded (or not), counted
 	// (zimagekeep.go) docFrame is the frame the document shown was first
 	// laid out in: images not used since are the page before's, to be
 	// dropped (oldImages); imagesTidy is imagesDone when they were last
@@ -258,7 +259,11 @@ type Zero struct {
 	statusDodge [2]float32
 	activeEl    *dom.Node // pressed (:active)
 	activeHit   *dom.Node // activeEl, as hoverHit is hoverEl
-	focusEl     *dom.Node // with the focus
+	// The scroll markers and buttons (dom.Carousel's nodes, of hoverEl,
+	// activeEl and focusEl) that are hovered, pressed and focused.
+	hoverPart, activePart, focusPart *dom.Node
+	focusGive                        *dom.Node // what setPartFocus has setFocus make focusPart
+	focusEl                          *dom.Node // with the focus
 	// frames are the document's iframes' (zeroframe.go): the one the
 	// pointer's over, the one a button was pressed in, the one with the
 	// keyboard. host is the engine this one is a frame of, or nil.
@@ -1545,6 +1550,7 @@ func (z *Zero) turnTo(d *zeroDoc, ts *text.System) {
 	d.memo.Reset()
 	z.reader = d.readerOf != nil
 	z.hoverEl, z.hoverHit, z.activeEl, z.activeHit, z.focusEl = nil, nil, nil, nil, nil
+	z.hoverPart, z.activePart, z.focusPart = nil, nil, nil
 	z.pick = pickState{}
 	if z.cur != d {
 		if z.host == nil {
@@ -1567,7 +1573,7 @@ func (z *Zero) turnTo(d *zeroDoc, ts *text.System) {
 		z.docFrame, z.oldImages = z.frames0, z.cur != nil
 		z.scrollY, z.scrollX, z.fromRight = 0, 0, 0
 		z.scrolls = map[*dom.Node][2]float32{}
-		z.steadies = nil
+		z.steadies, z.pins = nil, nil
 		z.glides, z.gesture = nil, nil
 		z.scrolledWay, z.snappedTo, z.moved = nil, nil, nil
 		z.pending = d.url.EscapedFragment()
@@ -1643,6 +1649,7 @@ func (z *Zero) styleDoc(d *zeroDoc, v laidFor) *layout.Page {
 func (z *Zero) laidOut(d *zeroDoc, v laidFor) {
 	snaps := z.snapsWere(d)
 	d.dom.Root.ClearLayout() // laid out: changes from here on are new
+	d.dom.FreshCarousels(func(m *dom.Node) bool { return z.page.PartBox(m) != nil })
 	if e := z.scriptsOn(); e != nil && e.d == d {
 		e.flow, e.flowOver, e.measure = nil, false, nil
 		e.laidOut()
@@ -1898,7 +1905,10 @@ func (z *Zero) linkAt(x, y float32) string {
 	if z.page == nil || z.cur == nil {
 		return ""
 	}
-	n, _ := z.hitAt(x, y)
+	n, b := z.hitAt(x, y)
+	if z.pressable(layout.PartAt(b)) != nil {
+		return ""
+	}
 	for n = element(n); n != nil; n = dom.FlatParentElement(n) {
 		if href, ok := n.Link(); ok {
 			z.linkEl = n
@@ -2090,7 +2100,7 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 			z.fsTop().menuTaken = true // (the page's own menu, or none)
 		}
 		z.grip = nil
-		if ok && e.Button == zp.ButtonLeft {
+		if ok && e.Button == zp.ButtonLeft && z.activePart == nil {
 			z.grip = z.gripAt(e.X, e.Y, on)
 		}
 		if f := focusIn(z.hoverHit); ok && e.Button == zp.ButtonLeft && f != nil {
@@ -2103,7 +2113,9 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 			return // the page took it: no selecting or focusing (or the control does it)
 		}
 		if e.Button == zp.ButtonLeft {
-			if z.grip != nil && z.grip.sel {
+			if z.activePart != nil {
+				z.dropSelection()
+			} else if z.grip != nil && z.grip.sel {
 				// (what's selected stays so, till it's let go)
 			} else if link == "" && (z.grip == nil || z.grip.n.Is(atom.Img)) {
 				if z.pressSelects(e.X, e.Y) {
@@ -2118,6 +2130,12 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 			}
 			f := focusIn(z.hoverHit)
 			z.takeFocus()
+			if p := z.activePart; p != nil {
+				if !p.Pseudo.Off {
+					z.setPartFocus(p, false)
+				}
+				break
+			}
 			if f != nil || dom.PickerIn(z.hoverHit) == nil { // (a picker keeps it)
 				z.setFocus(f, false)
 			}
@@ -2135,7 +2153,11 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 				z.sel.dragging = false
 			}
 		}
-		pressed := z.activeEl
+		pressed, part := z.activeEl, z.activePart
+		if part != nil {
+			z.setState(part, dom.Active, false)
+			z.activePart = nil
+		}
 		if pressed != nil {
 			z.setChain(z.activeHit, nil, dom.Active)
 			z.activeEl, z.activeHit = nil, nil
@@ -2150,7 +2172,7 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 			z.takeCapture()
 			defer z.hoverAt(e.X, e.Y, false) // (after its click)
 		}
-		clicked := pressed != nil && pressed == upOn
+		clicked := pressed != nil && pressed == upOn && part == z.pressable(z.hoverPart)
 		if pressed != nil && !clicked {
 			z.traceNote("pressed " + describeNode(pressed) + ", released on " + describeNode(upOn) + ": no click")
 		}
@@ -2177,6 +2199,11 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 			if ok, done = z.clickThen(pathOf(pressed), func() bool { return z.mouse(pressed, "click", e.X, e.Y, e.Button, e.Mods) }); !ok {
 				z.pressed = ""
 				return // the page handled it
+			}
+			if part != nil {
+				z.pressed = ""
+				z.partClicked(part)
+				return
 			}
 		}
 		if clicked && e.Button != zp.ButtonLeft && !z.mouse(pressed, "auxclick", e.X, e.Y, e.Button, e.Mods) {
@@ -2477,6 +2504,9 @@ func (z *Zero) doKey(e zp.WebKey) bool {
 	}
 	if e.Mods&(zp.ModCtrl|zp.ModAlt|zp.ModSuper) != 0 {
 		return false
+	}
+	if z.partKey(e) {
+		return true
 	}
 	switch e.Key {
 	case zp.KeyTab:

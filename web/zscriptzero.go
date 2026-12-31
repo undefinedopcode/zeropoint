@@ -822,6 +822,9 @@ func (z *Zero) mouse(n *dom.Node, typ string, x, y float32, button zp.MouseButto
 		detail = max(z.presses.n, 1)
 	}
 	init := z.mouseInit(x, y, button, mods, detail)
+	if p := z.hoverPart; p != nil && detail > 0 && p.Pseudo.Of == n {
+		init["pseudoTarget"] = e.partObj(p)
+	}
 	if ptyp, ok := pointerTypes[typ]; ok && z.mousePass != mouseOnly && !(z.pointerOut && (typ == "mouseout" || typ == "mouseleave")) {
 		// The pointer event first; a cancelled pointerdown keeps the
 		// mouse events that follow from the page, up to the pointerup
@@ -1079,6 +1082,9 @@ func (z *Zero) keyEvent(k zp.WebKey) bool {
 	init := map[string]any{"key": key, "code": code, "keyCode": kc, "which": kc, "charCode": 0,
 		"ctrlKey": k.Mods&zp.ModCtrl != 0, "shiftKey": k.Mods&zp.ModShift != 0, "altKey": k.Mods&zp.ModAlt != 0,
 		"metaKey": k.Mods&zp.ModSuper != 0, "repeat": false, "location": 0, "isComposing": e.ed.composing}
+	if z.focusPart != nil {
+		init["pseudoTarget"] = e.partObj(z.focusPart)
+	}
 	if !k.Pressed {
 		return e.uiEvent(target, "KeyboardEvent", "keyup", true, true, init)
 	}
@@ -1130,8 +1136,9 @@ func (z *Zero) fieldChanged(f *zfield) {
 }
 
 // focusMoved dispatches blur and focusout, then focus and focusin, as the
-// focus moves (and change, for a text field edited).
-func (z *Zero) focusMoved(old, n *dom.Node) {
+// focus moves (and change, for a text field edited); was and part are the
+// scroll markers or buttons of theirs that had it and have it.
+func (z *Zero) focusMoved(old, n, was, part *dom.Node) {
 	e := z.scriptsOn()
 	if e == nil {
 		return
@@ -1160,8 +1167,8 @@ func (z *Zero) focusMoved(old, n *dom.Node) {
 			return
 		}
 		z.focusEl = nil // (nothing has it as they're told)
-		e.uiEvent(old, "FocusEvent", "blur", false, false, map[string]any{"relatedTarget": nodeOrNil(n)})
-		e.uiEvent(old, "FocusEvent", "focusout", true, false, map[string]any{"relatedTarget": nodeOrNil(n)})
+		e.uiEvent(old, "FocusEvent", "blur", false, false, map[string]any{"relatedTarget": nodeOrNil(n), "pseudoTarget": e.partObj(was)})
+		e.uiEvent(old, "FocusEvent", "focusout", true, false, map[string]any{"relatedTarget": nodeOrNil(n), "pseudoTarget": e.partObj(was)})
 		e.endComposing(true)
 		if z.focusEl != nil || z.scriptsOn() != e || n != nil && (!n.Connected() || n.Doc() != old.Doc()) {
 			z.missedFocus(n)
@@ -1172,8 +1179,8 @@ func (z *Zero) focusMoved(old, n *dom.Node) {
 	if n != nil {
 		e.focusEditable(n)
 		z.showFocused()
-		e.uiEvent(n, "FocusEvent", "focus", false, false, map[string]any{"relatedTarget": nodeOrNil(old)})
-		e.uiEvent(n, "FocusEvent", "focusin", true, false, map[string]any{"relatedTarget": nodeOrNil(old)})
+		e.uiEvent(n, "FocusEvent", "focus", false, false, map[string]any{"relatedTarget": nodeOrNil(old), "pseudoTarget": e.partObj(part)})
+		e.uiEvent(n, "FocusEvent", "focusin", true, false, map[string]any{"relatedTarget": nodeOrNil(old), "pseudoTarget": e.partObj(part)})
 	}
 	if z.scriptsOn() == e && z.focusEl == n {
 		e.interestFocus(n)

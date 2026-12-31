@@ -98,7 +98,7 @@ func containingBlock(b *Box) *Box {
 	}
 	fixed := b.Style.Position == "fixed"
 	for a := b.Parent; a != nil; a = a.Parent {
-		if a.Style == nil || a.Anonymous && !skips(a) {
+		if a.Style == nil || a.Anonymous && a.Pseudo != "scroll-marker-group" && !skips(a) {
 			continue
 		}
 		if !fixed && a.Style.Positioned() || holdsFixed(a) && !(a.Parent == nil && len(a.Style.Transforms) == 0 && !apartFrom(a.Style)) {

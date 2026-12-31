@@ -450,6 +450,7 @@ type scriptEnv struct {
 	interests  int                         // how many have it
 	popGone    callable                    // the prelude's: a showing popover has left the document
 	popSaid    callable                    // the prelude's: a button's popovertarget or commandfor was said
+	partHook   callable                    // the prelude's: an element's CSSPseudoElement
 	closeHook  callable                    // the prelude's: Escape closes what's open
 	popHook    callable                    // the prelude's popover invoker activation
 	faceBad    map[*dom.Node]validityFlags // form-associated custom elements setValidity made invalid

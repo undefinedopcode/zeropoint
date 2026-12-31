@@ -199,7 +199,7 @@ func (ix *invIndex) note(c *css.Complex, ctx reach, flat bool) {
 	for _, a := range c.PseudoArgs {
 		ix.note(a, ctx, flat) // ::slotted()'s: the slotted element's own
 	}
-	if c.PartState != nil {
+	if c.PartState != nil && c.Pseudo == "part" {
 		q := ix.quiet
 		if !q {
 			ix.state(c.PartState, dep{cp: c.PartState, r: ctx}) // (the part's own)
@@ -613,6 +613,15 @@ func attrFlips(cp *css.Compound, n *dom.Node, name, old, value string) bool {
 // Focus, FocusVisible, Checked, Indeterminate), and marks what that can
 // restyle.
 func (st *Styler) SetState(n *dom.Node, s dom.State, on bool) {
+	if dom.IsCarousel(n) {
+		if on == (n.State&s != 0) {
+			return
+		}
+		n.State ^= s
+		n.Pseudo.Of.MarkStyle(false)
+		n.Doc().Version++
+		return
+	}
 	was := n.State
 	var up, all bool
 	if s == dom.Focus {

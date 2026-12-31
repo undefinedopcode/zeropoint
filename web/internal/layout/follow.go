@@ -132,7 +132,7 @@ func (l *Layout) scrollNow(b *Box) (x, y float32) {
 	if b.Node == nil || len(l.Scroll) == 0 || viewports(b) || b.Parent == nil || !scrolls(b) {
 		return 0, 0
 	}
-	if o := l.Scroll[b.Node]; o != [2]float32{} {
+	if o := l.Scroll[b.scrollNode()]; o != [2]float32{} {
 		return ofFlow(b, o[0], o[1])
 	}
 	return 0, 0

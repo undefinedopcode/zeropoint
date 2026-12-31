@@ -13,11 +13,12 @@ import (
 // Pseudo-elements with nodes of their own (dom.PseudoElement): a view
 // transition's.
 
-// matchedPseudo is matched for p.
-func (st *Styler) matchedPseudo(p *dom.PseudoElement) []entry {
-	st.pt = p
+// matchedPseudo is matched for n, a pseudo-element's node.
+func (st *Styler) matchedPseudo(n *dom.Node) []entry {
+	p := n.Pseudo
+	st.pt, st.ptn = p, n
 	es := st.matched(p.Of, p.Name)
-	st.pt = nil
+	st.pt, st.ptn = nil, nil
 	if p.UA == "" {
 		return es
 	}
@@ -95,6 +96,9 @@ func (c *Computed) GeneratedStyle(name string) *Style {
 		}
 		p := dom.NewPseudo(c.el, &dom.PseudoElement{Of: c.el, Name: "picker", Arg: "select"})
 		return c.st.compute(p, c.st.matched(p, ""), c.Style, false)
+	}
+	if strings.HasPrefix(name, "scroll-") {
+		return c.st.carouselStyle(c.el, name, c.Style)
 	}
 	if highlightPseudo(name) {
 		h := c.Highlight(name, c.Style.Color, nil)

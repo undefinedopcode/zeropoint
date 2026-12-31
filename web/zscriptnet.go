@@ -766,6 +766,11 @@ func (e *scriptEnv) setupNet() {
 		e.closeHook, _ = assertFunction(c.Arg(0))
 		return js.Undefined
 	})
+	// partHook(fn): fn(el, type) is the CSSPseudoElement of el's.
+	host.SetOperation("partHook", 1, func(c js.Call) js.Value {
+		e.partHook, _ = assertFunction(c.Arg(0))
+		return js.Undefined
+	})
 	host.SetOperation("activations", 0, func(c js.Call) js.Value { return js.Int(e.d.acts) })
 	// popGone(fn): fn(el) is told of a showing popover that left the
 	// document.

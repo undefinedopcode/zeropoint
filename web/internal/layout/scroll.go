@@ -25,7 +25,7 @@ func (pg *Page) scrollOf(b *Box) (x, y float32) {
 	if pg.Scroll == nil || b.Node == nil {
 		return 0, 0
 	}
-	o, ok := pg.Scroll[b.Node]
+	o, ok := pg.Scroll[b.scrollNode()]
 	if !ok || o == [2]float32{} {
 		return 0, 0
 	}
@@ -733,7 +733,7 @@ func (pg *Page) ScrollFor(b *Box, dx, dy float32) *dom.Node {
 		x, y := pg.scrollOf(b)
 		if Within(x+dx, mx) != x || Within(y+dy, my) != y ||
 			dy != 0 && my != 0 && seenStyle(b).Contains(1) || dx != 0 && mx != 0 && seenStyle(b).Contains(0) {
-			return b.Node
+			return b.scrollNode()
 		}
 	}
 	return nil

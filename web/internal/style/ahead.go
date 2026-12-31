@@ -69,6 +69,11 @@ func (c *Computed) measured() bool {
 			return true
 		}
 	}
+	for _, s := range c.Extras.Made() {
+		if s.measured {
+			return true
+		}
+	}
 	if p := dom.Inner(c.el); p != nil && Of(p) != nil && Of(p).measured() {
 		return true
 	}

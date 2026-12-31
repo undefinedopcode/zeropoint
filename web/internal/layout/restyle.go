@@ -57,7 +57,7 @@ func (pg *Page) Restyle(changes []style.Change) bool {
 			deco = deco || d
 			continue
 		}
-		if !paintOnly(c.Old.Style, c.New.Style) {
+		if !paintOnly(c.Old.Style, c.New.Style) || !c.New.Extras.Same(c.Old.Extras) {
 			return false
 		}
 		swap[swapKey{c.Node, c.Old.Style}] = c.New.Style

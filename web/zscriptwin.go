@@ -1104,6 +1104,11 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 	}, nil)
 	e.acc(doc, "activeElement", func(n *dom.Node) any {
 		if z := own(n).z; z.focusEl != nil && z.focusEl.Doc() == of(n) {
+			if p := z.focusPart; p != nil && z.page != nil && p.Pseudo.Name == "scroll-marker" {
+				if c := z.page.GroupOf(p); c != nil {
+					return retarget(c, nil)
+				}
+			}
 			return retarget(z.focusEl, nil) // a host, for what's in its shadow tree
 		}
 		if z := own(n).z; z.frameFocus != nil && z.frameFocus.el.Doc() == of(n) {

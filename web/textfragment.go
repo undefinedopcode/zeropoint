@@ -556,6 +556,9 @@ func (z *Zero) tabFrom(order []*dom.Node, back bool) int {
 		return -1
 	}
 	for i, n := range order {
+		if dom.IsCarousel(n) {
+			n = n.Pseudo.Of
+		}
 		if from.Precedes(n) {
 			if back {
 				return i

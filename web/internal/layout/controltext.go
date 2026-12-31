@@ -124,6 +124,9 @@ func (pt *painter) selectFace(b *Box, x, y, w, h float32) {
 // look: the page has given it neither a background nor a border.
 func nativeButton(b *Box) bool {
 	s := b.Style
+	if b.Node != nil && strings.HasPrefix(b.Pseudo, "scroll-button(") {
+		return !s.AuthorBox && s.Appearance != "none"
+	}
 	if b.Node == nil || b.Anonymous || b.Pseudo != "" || s.AuthorBox || s.Appearance == "none" {
 		return false
 	}
@@ -137,7 +140,7 @@ func (pt *painter) drawButton(b *Box, x, y, w, h float32) {
 	if luma := 0.3*s.Color.R + 0.6*s.Color.G + 0.1*s.Color.B; luma > 0.6 { // (dark)
 		line = style.RGB8(107, 107, 107)
 	}
-	if b.Node.HasAttr("disabled") {
+	if p := b.Node.PartNamed(b.Pseudo); p != nil && p.Pseudo.Off || p == nil && b.Node.HasAttr("disabled") {
 		line.A = 0.3
 	}
 	pt.p.Box(x+pt.dx, y+pt.dy, w, h, zp.BoxStyle{Fill: zc(bg), Border: zc(line), BorderWidth: 1, Radius: [4]float32{3, 3, 3, 3}})

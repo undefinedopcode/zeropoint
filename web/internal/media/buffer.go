@@ -138,6 +138,10 @@ func (r *Reader) ReadAt(p []byte, off int64) (int, error) {
 		return 0, io.EOF
 	}
 	r.b.mu.Lock()
+	if r.b.closed { // (since)
+		r.b.mu.Unlock()
+		return 0, ErrClosed
+	}
 	n := copy(p, r.b.data[off:have])
 	r.b.mu.Unlock()
 	if n < len(p) {

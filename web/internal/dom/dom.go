@@ -236,8 +236,12 @@ type Document struct {
 	FrameEl *Node
 	// animations are the SVG animation elements made for it (smil.go);
 	// AnimationsGen changes when there's another.
-	animations    []weak.Pointer[Node]
-	AnimationsGen int
+	animations []weak.Pointer[Node]
+	carousels  map[*Node]*Carousel // (carousel.go)
+	// FocusPart is the scroll marker or button that has the focus, and
+	// FocusPartIn the scroll container it's of.
+	FocusPart, FocusPartIn *Node
+	AnimationsGen          int
 	// Reg is the document's custom element registry (nil: none).
 	Reg *Registry
 	// ceAttrs: markup parsed had customelementregistry attributes.

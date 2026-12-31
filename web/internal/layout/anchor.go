@@ -36,7 +36,7 @@ func (l *Layout) anchorIndex() *anchorIndex {
 			return
 		}
 		ix.order[b] = len(ix.order)
-		if (!b.Anonymous || b.Pseudo == "before" || b.Pseudo == "after") && (b.Kind == Block || b.Kind == Atomic || b.Kind == Inline) {
+		if (!b.Anonymous || b.Pseudo == "before" || b.Pseudo == "after" || strings.HasPrefix(b.Pseudo, "scroll-")) && (b.Kind == Block || b.Kind == Atomic || b.Kind == Inline) {
 			if _, ok := ix.boxOf[b.Node]; !ok && b.Node != nil && b.Pseudo == "" {
 				ix.boxOf[b.Node] = b
 			}

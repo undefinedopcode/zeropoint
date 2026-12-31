@@ -38,6 +38,7 @@ type containers struct {
 	// inside is, while a pseudo-element of an element is styled, the
 	// element's style: the element may be its container.
 	inside *Style
+	beside bool // inside is what the pseudo-element is beside, not in
 }
 
 // UsesContainers says whether any style depends on a container's size.
@@ -277,7 +278,11 @@ func (st *Styler) containerQuery(n *dom.Node, q *css.ContainerQuery) bool {
 	if q.Bad {
 		return false
 	}
+	beside := st.cont.beside && (q.Width || q.Height || q.Inline || q.Block)
 	c, s := st.containerOf(n, func(s *Style) bool {
+		if beside && s == st.cont.inside {
+			return false // (it isn't in the element)
+		}
 		if q.Name != "" {
 			named := false
 			for _, w := range strings.Fields(s.SaidValue("container-name")) {

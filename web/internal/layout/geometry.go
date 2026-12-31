@@ -87,6 +87,9 @@ func (pg *Page) BoxOf(n *dom.Node) *Box {
 	if n == nil || pg.Root == nil {
 		return nil
 	}
+	if dom.IsCarousel(n) {
+		return pg.PartBox(n)
+	}
 	if !pg.direct() {
 		return pg.boxesAll()[n]
 	}

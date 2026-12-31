@@ -58,7 +58,8 @@ type Complex struct {
 	PseudoArgs []*Complex
 	Parts      []string
 	// PartState is what pseudo-classes follow ::part() (::part(x):hover),
-	// for the part element to match; nil without any.
+	// for the part element to match, or a pseudo-element with states of its
+	// own (dom.IsCarousel), for its node to; nil without any.
 	PartState *Compound
 	// Sub is the pseudo-element of what ::part() or ::slotted() selects
 	// (::part(x)::before), or "".
@@ -78,6 +79,9 @@ type PTArg struct {
 	Current bool // ::search-text:current (never there)
 }
 
+// buttonSides are what ::scroll-button() takes, but for *.
+var buttonSides = []string{"up", "down", "left", "right", "block-start", "block-end", "inline-start", "inline-end"}
+
 // Given says whether there's an argument.
 func (a *PTArg) Given() bool { return a.Any || a.Name != "" }
 
@@ -86,7 +90,7 @@ func (a *PTArg) Matches(p *dom.PseudoElement) bool {
 	if !a.Given() {
 		return true // (::view-transition, which has none)
 	}
-	if p == nil || !a.Any && a.Name != p.Arg || a.Only && !p.Only {
+	if p == nil || !a.Any && a.Name != p.Arg && a.Name != p.Also || a.Only && !p.Only {
 		return false
 	}
 	for _, c := range a.Classes {
@@ -322,7 +326,7 @@ func knownPseudoElement(name string) bool {
 // a user's doings with it.
 func pseudoStates(name string) bool {
 	switch name {
-	case "file-selector-button", "details-content", "scroll-marker", "scroll-button", "picker", "selection":
+	case "file-selector-button", "details-content", "scroll-marker", "scroll-marker-group", "scroll-button", "picker", "selection":
 		return true
 	}
 	return strings.HasPrefix(name, "-webkit-")
@@ -452,6 +456,17 @@ func parseComplex(ts []Token, relative bool, env *selEnv) (*Complex, error) {
 					return nil, errSel // (no other pseudo-class, nor anything after it)
 				}
 			}
+			if pseudo == "scroll-button" {
+				a := TrimWS(p.pseudoArgs)
+				if !p.pseudoFn || len(a) != 1 {
+					return nil, errSel
+				}
+				if c.PT.Any = a[0].Is('*'); !c.PT.Any {
+					if c.PT.Name = strings.ToLower(a[0].Value); a[0].Kind != Ident || !slices.Contains(buttonSides, c.PT.Name) {
+						return nil, errSel
+					}
+				}
+			}
 			if pseudo == "highlight" {
 				a := TrimWS(p.pseudoArgs)
 				if !p.pseudoFn || len(a) != 1 {
@@ -537,11 +552,17 @@ func parseComplex(ts []Token, relative bool, env *selEnv) (*Complex, error) {
 					return nil, errSel
 				}
 				last := &c.Compounds[len(c.Compounds)-1]
+				own := strings.HasPrefix(pseudo, "scroll-") // (it has states of its own)
 				for _, sm := range list[0].Compounds[0].Simple {
 					if sm.Kind != SelPseudo || structural(sm.Name) {
 						return nil, errSel
 					}
-					last.Simple = append(last.Simple, sm)
+					if !own {
+						last.Simple = append(last.Simple, sm)
+					}
+				}
+				if own {
+					c.PartState = &list[0].Compounds[0]
 				}
 				p.i = len(p.ts)
 			}
@@ -1046,6 +1067,11 @@ func (c *Complex) specificity() Specificity {
 	}
 	if c.PT.Only {
 		sp[1]++
+	}
+	if c.PartState != nil && c.Pseudo != "part" {
+		for _, s := range c.PartState.Simple {
+			sp = sp.add(s.specificity())
+		}
 	}
 	return sp
 }
@@ -1597,6 +1623,16 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 		return e.State&dom.FocusVisible != 0
 	case "focus-within":
 		found := false
+		if d := e.Doc(); d != nil && d.FocusPart != nil {
+			if e.Pseudo != nil && e.Pseudo.Name == "scroll-marker-group" {
+				return e.Pseudo.Of == d.FocusPartIn && d.FocusPart.Pseudo.Name == "scroll-marker"
+			}
+			for x := d.FocusPartIn; x != nil; x = dom.FlatParentElement(x) {
+				if x == e {
+					return true
+				}
+			}
+		}
 		e.WalkShadow(func(x *dom.Node) bool {
 			if found || x != e && x.State&dom.InTop != 0 {
 				return false // (what's in the top layer isn't in what's under it)
@@ -1654,9 +1690,9 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 		}
 		return false
 	case "disabled":
-		return dom.Disabled(e)
+		return dom.Disabled(e) || e.Pseudo != nil && e.Pseudo.Off
 	case "enabled":
-		return dom.IsFormControl(e) && !dom.Disabled(e)
+		return e.Pseudo != nil && e.Pseudo.Name == "scroll-button" && !e.Pseudo.Off || dom.IsFormControl(e) && !dom.Disabled(e)
 	case "required":
 		return (e.Is(atom.Input) || e.Is(atom.Select) || e.Is(atom.Textarea)) && e.HasAttr("required")
 	case "optional":

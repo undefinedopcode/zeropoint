@@ -26,6 +26,10 @@ var SnapSaid, AimSaid atomic.Bool
 // TargetsSaid says whether any page has scroll markers (scroll-target-group).
 var TargetsSaid atomic.Bool
 
+// CarouselSaid says whether any page's sheets have rules for scroll markers
+// or scroll buttons.
+var CarouselSaid atomic.Bool
+
 func init() {
 	for i, side := range sideNames {
 		reg("scroll-margin-"+side, false, "0px", func(c *computer, v []css.Token) bool {

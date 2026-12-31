@@ -106,6 +106,7 @@ type Page struct {
 	webFont    func(style.Font, string) string // (Layout.WebFont)
 	unlettered bool                            // it has no ::first-letter nor ::first-line
 	Root       *Box
+	parts      *parts  // (partsOf)
 	caret      *Caret  // (SetCaret)
 	scale      float32 // the device pixels to one of its, as last painted
 	// W, H are the viewport's size; Height is how tall the content is

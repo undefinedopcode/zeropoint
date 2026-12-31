@@ -42,7 +42,7 @@ func parsePseudo(s string) (string, bool) {
 	if cp := c.Compounds[0]; cp.Tag != "" || cp.Any || len(cp.Simple) > 0 {
 		return "", false
 	}
-	if a := c.PT; a.Any || len(a.Classes) > 0 || a.Only {
+	if a := c.PT; a.Any && c.Pseudo != "scroll-button" || len(a.Classes) > 0 || a.Only {
 		return "", false // (a script names one)
 	}
 	if strings.HasPrefix(c.Pseudo, "view-transition") {
@@ -56,6 +56,12 @@ func parsePseudo(s string) (string, bool) {
 	}
 	if c.Pseudo == "picker" {
 		return "picker(select)", true
+	}
+	if c.PartState != nil {
+		return "", false
+	}
+	if c.Pseudo == "scroll-button" {
+		return "scroll-button(" + c.PT.Name + ")", true
 	}
 	return c.Pseudo, true
 }
@@ -71,7 +77,23 @@ func (cs *computedStyle) pseudoStyle() (*style.Style, *layout.Box) {
 	}
 	name, vt := strings.CutPrefix(cs.pseudo, "::")
 	if !vt {
+		if name == "scroll-button()" { // (*: the first there is)
+			name = "scroll-button(up)"
+		}
 		s := c.GeneratedStyle(name)
+		if strings.HasPrefix(name, "scroll-") {
+			if z.page == nil {
+				return s, nil
+			}
+			if name == "scroll-marker" && !z.grouped(cs.n) {
+				return nil, nil
+			}
+			b := z.page.PartBox(partNode(cs.n, name))
+			if b != nil && b.Kind == layout.Inline {
+				b = nil
+			}
+			return s, b
+		}
 		if !slices.Contains(generatedNames[:], name) && name != "picker(select)" && name != "details-content" || name == "marker" || z.page == nil {
 			return s, nil
 		}
@@ -127,7 +149,7 @@ func (cs *computedStyle) pseudoStyle() (*style.Style, *layout.Box) {
 func (cs *computedStyle) pseudoValue(prop string) string {
 	switch prop {
 	case "width", "height", "inline-size", "block-size", "min-width", "min-height", "margin-left", "margin-right", "top", "right", "bottom", "left":
-		if slices.Contains(generatedNames[:], cs.pseudo) || cs.pseudo == "picker(select)" || cs.pseudo == "details-content" {
+		if slices.Contains(generatedNames[:], cs.pseudo) || strings.HasPrefix(cs.pseudo, "scroll-") || cs.pseudo == "picker(select)" || cs.pseudo == "details-content" {
 			cs.e.rect(cs.n) // (laid out)
 		}
 	}

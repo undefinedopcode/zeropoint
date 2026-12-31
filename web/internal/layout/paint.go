@@ -166,7 +166,10 @@ func (pg *Page) canvasBox() *Box {
 // hasContain says whether b has containment of any kind: a root's or a
 // body's then keeps the body's overflow, background and writing mode from
 // the viewport.
-func hasContain(b *Box) bool { return b.Style.Contain != "" && b.Style.Contain != "none" }
+func hasContain(b *Box) bool {
+	s := b.Style
+	return s.Contain != "" && s.Contain != "none" || skippable(s) || strings.Contains(s.ContainerType, "size")
+}
 
 // Base is the colour under everything the page paints.
 func (pg *Page) Base() style.Color {
@@ -488,7 +491,7 @@ func (pt *painter) visible(x, y, w, h float32) bool {
 // the link); nil for none.
 func hitFor(b *Box) *dom.Node {
 	switch {
-	case b.Pseudo == "before" || b.Pseudo == "after":
+	case b.Pseudo == "before" || b.Pseudo == "after" || strings.HasPrefix(b.Pseudo, "scroll-"):
 		return b.Element()
 	case b.Node != nil && !b.Anonymous && (b.Kind != Inline || b.Pseudo == ""):
 		return b.Node
@@ -797,9 +800,12 @@ func holdsLayout(s *style.Style) bool {
 func holdsPaint(s *style.Style) bool { return containsAny(s, "paint") }
 
 func containsAny(s *style.Style, what string) bool {
-	c := s.Contain
-	if c == "" || c == "none" || rowish(s.Display.Kind) || s.Display.Kind == style.DisplayRubyText {
+	c, cv := s.Contain, skippable(s)
+	if !cv && (c == "" || c == "none") || rowish(s.Display.Kind) || s.Display.Kind == style.DisplayRubyText {
 		return false
+	}
+	if cv && (what == "layout" || what == "paint" || what == "style") {
+		return true
 	}
 	for f := range strings.FieldsSeq(c) {
 		if f == what || f == "strict" || f == "content" {
@@ -807,6 +813,12 @@ func containsAny(s *style.Style, what string) bool {
 		}
 	}
 	return false
+}
+
+// skippable says whether content-visibility has layout, paint and style
+// containment for a box styled s, whether or not it's skipped.
+func skippable(s *style.Style) bool {
+	return s.ContentVisibility == "auto" || s.ContentVisibility == "hidden"
 }
 
 // makesContext says whether a box starts a stacking context.

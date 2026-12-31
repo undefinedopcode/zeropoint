@@ -180,6 +180,7 @@
     }
     attrs(P.P, { pseudo(type) { return pseudo(this, P.st(this).element, type); } });
     attrs(EP, { pseudo(type) { if (!(this instanceof g.Element)) illegal(); return pseudo(this, this, type); } });
+    host.partHook(function (el, type) { return pseudo(el, el, type); });
     // An animation's or a transition's event's: that it says the name of.
     ["AnimationEvent", "TransitionEvent"].forEach(function (n) {
       var EvP = proto(n), was = EvP && gopd(EvP, "pseudoTarget");

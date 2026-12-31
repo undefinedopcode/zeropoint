@@ -170,6 +170,7 @@ func (z *Zero) intoView(n *dom.Node, aim layout.Aim) {
 	z.toShow(aim, func(at [2]float32) ([2]float32, [4]float32, bool) {
 		return z.page.IntoView(n, aim, at)
 	})
+	z.pinMarks(n)
 }
 
 // toShow scrolls the page, and what's in it, to where show (layout's
@@ -183,7 +184,7 @@ func (z *Zero) toShow(aim layout.Aim, show func(at [2]float32) ([2]float32, [4]f
 	}
 	to[0] = max(-z.page.Left, min(to[0], z.maxX()))
 	z.leftStart(nil)
-	if !aim.Nearest {
+	if !aim.Nearest && !aim.Here {
 		defer z.frameToShow(to, area, aim)
 	}
 	for c, to := range z.scrolls {

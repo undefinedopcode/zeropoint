@@ -12,8 +12,9 @@ import (
 )
 
 // Scroll markers (CSS Overflow 5): the links of an element with
-// scroll-target-group: auto, one of them :target-current, by what of what
-// they go to shows.
+// scroll-target-group: auto and the ::scroll-markers in a
+// ::scroll-marker-group, one of them :target-current, by what of what
+// they go to shows. (What pressing the markers does is in zcarousel.go.)
 
 // markState is what's been worked out of a page's scroll markers, and what
 // it was from.
@@ -32,7 +33,7 @@ const targetStates = dom.TargetCurrent | dom.TargetBefore | dom.TargetAfter
 // are and are scrolled to: once a frame.
 func (z *Zero) nearTargets() {
 	d, m := z.cur, &z.marks
-	if !style.TargetsSaid.Load() || d == nil || z.page == nil || d.needs.has(dueTree|dueLayout) {
+	if !style.TargetsSaid.Load() && !style.CarouselSaid.Load() || d == nil || z.page == nil || d.needs.has(dueTree|dueLayout) {
 		return
 	}
 	if m.d != d {
@@ -46,8 +47,17 @@ func (z *Zero) nearTargets() {
 	if m.laid == z.page && m.version == d.dom.Version && m.view == view && maps.Equal(m.scrolls, at) {
 		return
 	}
+	changed := z.buttonsOff()
+	var show []*dom.Node
 	now := map[*dom.Node]dom.State{}
-	for _, g := range z.targetGroups() {
+	groups := z.page.MarkGroups()
+	if style.TargetsSaid.Load() {
+		groups = append(groups, z.targetGroups()...)
+	}
+	for _, g := range groups {
+		if len(g) == 0 {
+			continue
+		}
 		var all, links, targets []*dom.Node // (all: those of what isn't shown too)
 		for _, l := range g {
 			if n := z.markedBy(l); n != nil {
@@ -57,7 +67,13 @@ func (z *Zero) nearTargets() {
 				}
 			}
 		}
-		is := z.currentOf(targets)
+		is := -1
+		if dom.IsCarousel(g[0]) {
+			is = z.heldMark(z.page.GroupOf(g[0]), links)
+		}
+		if is < 0 {
+			is = z.currentOf(targets)
+		}
 		if is < 0 {
 			continue
 		}
@@ -73,21 +89,26 @@ func (z *Zero) nearTargets() {
 			now[n] = 0
 		}
 	}
-	changed := false
 	for n, s := range now {
 		if n.State&targetStates == s {
 			continue
 		}
-		changed = true
+		if changed = true; s == dom.TargetCurrent && dom.IsCarousel(n) {
+			show = append(show, n)
+		}
 		for _, x := range [...]dom.State{dom.TargetCurrent, dom.TargetBefore, dom.TargetAfter} {
 			d.styler.SetState(n, x, x == s)
 		}
 	}
+	z.focusFollows(m.marked, now)
 	maps.DeleteFunc(now, func(_ *dom.Node, s dom.State) bool { return s == 0 })
 	m.marked = now
 	m.laid, m.version, m.view, m.scrolls = z.page, d.dom.Version, view, at
 	if changed {
 		z.restyled()
+	}
+	for _, n := range show {
+		z.showCurrent(n)
 	}
 }
 
@@ -115,8 +136,11 @@ func (z *Zero) targetGroups() (out [][]*dom.Node) {
 	return out
 }
 
-// markedBy is the element link l goes to, in its own document.
+// markedBy is the element link (or scroll marker) l goes to, in its own document.
 func (z *Zero) markedBy(l *dom.Node) *dom.Node {
+	if dom.IsCarousel(l) {
+		return l.Pseudo.Of
+	}
 	href, _ := l.Link()
 	href = strings.TrimSpace(href)
 	to, frag, ok := strings.Cut(href, "#")

@@ -475,6 +475,9 @@ func (z *Zero) fireScroll(n *dom.Node, typ string) {
 	if e == nil || !e.wants(typ) {
 		return
 	}
+	if typ == "scrollend" {
+		z.nearTargets() // (what's current is so by then)
+	}
 	if n == nil {
 		e.fire(e.d.dom.Root, &jsEvent{typ: typ, kind: "Event", bubbles: true, trusted: true})
 	} else if n.Connected() {

@@ -12,6 +12,8 @@ type PseudoElement struct {
 	Arg     string   // its argument: ::view-transition-group(Arg); "" for none
 	Classes []string // what a class selector in its argument matches
 	Only    bool     // it's its parent's only child
+	Also    string   // another name for Arg: ::scroll-button(inline-end) is (right)…
+	Off     bool     // it's :disabled (a ::scroll-button() that can't scroll)
 	// UA are declarations the engine gives it, as if from a rule of the
 	// user agent's sheet for it alone.
 	UA string

@@ -104,6 +104,15 @@ func (z *Zero) setSelection(r layout.TextRange) {
 	z.userSelectedText(r)
 }
 
+// dropSelection has nothing selected, nor a caret anywhere.
+func (z *Zero) dropSelection() {
+	if z.page != nil {
+		z.page.Selected = layout.TextRange{}
+		z.restyled()
+		z.userSelectedText(layout.TextRange{})
+	}
+}
+
 // SelectedText is the text selected in the page ("" for none).
 func (z *Zero) SelectedText() string {
 	if z.page == nil || z.page.Selected.Empty() {
