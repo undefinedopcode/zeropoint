@@ -3,7 +3,6 @@ package web
 import (
 	"cmp"
 	"net/url"
-	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/wurl"
@@ -226,13 +225,13 @@ type baseMemo struct {
 // parse; else the fallback. It follows the tree as scripts change it.
 func (e *scriptEnv) baseOf(d *dom.Document) *wurl.URL {
 	var fallback *wurl.URL
-	if u := cmp.Or(e.openedAt, e.d.hereURL()); u != nil {
+	if u := cmp.Or(e.openedAt, e.d.ownBase()); u != nil {
 		fallback, _ = wurl.Parse(u.String(), nil)
 	}
 	if d == nil || d.Root == nil {
 		return fallback
 	}
-	if d != e.d.dom && strings.HasPrefix(d.URL, "http") { // (an XMLHttpRequest's, say)
+	if d != e.d.dom && d.URL != "" { // (one no window shows: a DOMParser's, say)
 		if u, err := wurl.Parse(d.URL, nil); err == nil {
 			fallback = u
 		}

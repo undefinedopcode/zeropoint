@@ -61,7 +61,8 @@ type sheetLoader struct {
 	inline map[string]*sheetFetch
 	// live: the page's scripts are to run as it's parsed (docFeed).
 	live   bool
-	srcdoc bool // the page is an iframe's srcdoc: never in quirks mode
+	srcdoc bool     // the page is an iframe's srcdoc: never in quirks mode
+	outer  *url.URL // zeroDoc's
 }
 
 type sheetFetch struct {
@@ -422,7 +423,8 @@ func (l *sheetLoader) come(ctx context.Context, limit time.Duration) bool {
 
 // navOpts are how a navigation goes.
 type navOpts struct {
-	srcdoc     bool // an iframe's srcdoc
+	srcdoc     bool     // an iframe's srcdoc
+	outer      *url.URL // its base, then: the page's it's in
 	post       *formPost
 	reload     bool       // ask the server again, past the cache's fresh copies
 	hard       bool       // ReloadPastCache
@@ -701,7 +703,7 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 		var final *zeroDoc
 		if given || u.Scheme == "about" {
 			// (text, not bytes: UTF-8, whatever a meta says)
-			sheets.srcdoc, sheets.live, sheets.csp = o.srcdoc, true, o.csp
+			sheets.srcdoc, sheets.outer, sheets.live, sheets.csp = o.srcdoc, o.outer, true, o.csp
 			d, err := z.parseWith(ctx, strings.NewReader(src), u, "text/html", "utf-8", w, h, dark, sheets)
 			if err != nil {
 				fail(err)

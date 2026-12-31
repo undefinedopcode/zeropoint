@@ -275,6 +275,9 @@ func (z *Zero) blankNow(base string, csp []*cspPolicy) {
 	}
 	d.csp = csp
 	d.setPol(csp, nil)
+	if d.outer = z.makerBase(); d.outer != nil {
+		d.base = d.outer
+	}
 	z.mu.Lock()
 	z.setDoc(d)
 	d.initial, d.blank = !z.hadPage, true
@@ -293,6 +296,18 @@ func (z *Zero) blankNow(base string, csp []*cspPolicy) {
 	}
 	z.mu.Unlock()
 	z.scriptsFor(d)
+}
+
+// makerBase is the base address of the page that made z's window: the one
+// it's a frame of, or that opened it.
+func (z *Zero) makerBase() *url.URL {
+	if z.host != nil && z.host.parent != nil {
+		return z.host.parent.baseNow()
+	}
+	if p := z.opener; p != nil {
+		return p.baseNow()
+	}
+	return nil
 }
 
 // blankURL says whether a window begun at link has it at once: it's

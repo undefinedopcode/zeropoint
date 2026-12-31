@@ -82,7 +82,7 @@ func (c *IC) getMiss(o *Object, key atom.Atom) (value.Value, bool) {
 		c.put(icEntry{shape: o.shape, slot: -1})
 		return value.Number(float64(o.elems.length)), true
 	}
-	if o.flags&classed != 0 || o.shape.array && key == o.shape.realm.Length {
+	if o.flags&classed != 0 && !o.ext.class.Last || o.shape.array && key == o.shape.realm.Length {
 		return o.Get(key)
 	}
 	if _, idx := o.isIndex(key); idx {
@@ -94,7 +94,7 @@ func (c *IC) getMiss(o *Object, key atom.Atom) (value.Value, bool) {
 		dver = o.shape.dict.ver
 	}
 	for h := o; h != nil; h = h.shape.proto {
-		if h.flags&classed != 0 || h.shape.array && key == h.shape.realm.Length {
+		if h != o && h.flags&classed != 0 || h.shape.array && key == h.shape.realm.Length {
 			return o.Get(key) // (an inherited array length isn't in a shape)
 		}
 		if _, ok := h.isIndex(key); ok {
@@ -112,6 +112,9 @@ func (c *IC) getMiss(o *Object, key atom.Atom) (value.Value, bool) {
 		}
 		c.put(e)
 		return h.slot(p.slot), true
+	}
+	if o.flags&classed != 0 {
+		return o.Get(key)
 	}
 	c.put(icEntry{shape: o.shape, absent: true, epoch: o.shape.realm.epoch, dict: isDict, dver: dver})
 	return value.Undefined, false

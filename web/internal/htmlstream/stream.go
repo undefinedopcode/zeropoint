@@ -77,6 +77,7 @@ const (
 
 // stream is what a parser has for telling its steps.
 type stream struct {
+	eager bool // Parser.Eager
 	batch Batch
 	emit  func(Batch)
 	// Where the tokens read so far end, and whether that's after a \r.
@@ -195,8 +196,12 @@ func (w *waits) Read(b []byte) (int, error) {
 func (p *parser) tell() {
 	if t := p.top(); t.Namespace == "" && !p.fragment {
 		switch t.DataAtom {
-		case atom.Script, atom.Style, atom.Title, atom.Textarea:
+		case atom.Script:
 			return
+		case atom.Style, atom.Title, atom.Textarea:
+			if !p.eager {
+				return
+			}
 		}
 	}
 	p.flush()

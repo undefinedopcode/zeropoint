@@ -192,6 +192,11 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 		if n.IsSVG("image") && (name == "href" || name == "xlink:href" && !n.HasAttr("href")) {
 			e.imgLoad(n)
 		}
+		if name == "src" && n.IsFrame() {
+			if f := e.z.frames[n]; f != nil {
+				f.goes = "" // (by the base as it is now)
+			}
+		}
 		if name == "src" && had && n.IsFrame() && old == n.Attr("src") && !n.HasAttr("srcdoc") {
 			if f := e.z.frames[n]; f != nil && f.source != "about:blank" {
 				f.source = "" // (set to what it was, it's loaded again)
@@ -497,6 +502,9 @@ func (e *scriptEnv) toUpgrade(n *dom.Node) {
 // upgrade runs def's constructor for n, then its callbacks for the
 // attributes it has and being in the document.
 func (e *scriptEnv) upgrade(n *dom.Node, def *ceDef) {
+	if a := e.agent; a.mutHeld && a.depth == 0 {
+		e.notifyMutations() // (the parser's made it: observers are told what's before it first)
+	}
 	if def == nil || n.CEState() != dom.CEUndefined {
 		return
 	}
@@ -1114,22 +1122,20 @@ func (e *scriptEnv) slotWatch(parent *dom.Node) {
 		}
 		e.signalSlot(s)
 	}
-	// (those that had nodes first: a removed slot, say, lost them)
-	for s, was := range e.slotSeen {
-		if was.root == root {
-			check(s)
-		}
-	}
 	slots := dom.Slots(root)
 	for s := range root.ShadowInfo().Given {
 		if !slices.Contains(slots, s) {
 			slots = append(slots, s)
 		}
 	}
-	for _, s := range slots {
-		if _, had := e.slotSeen[s]; !had {
+	// (one taken out, which lost its nodes, first)
+	for s, was := range e.slotSeen {
+		if was.root == root && !slices.Contains(slots, s) {
 			check(s)
 		}
+	}
+	for _, s := range slots {
+		check(s)
 	}
 	if dom.IsSlot(parent) && len(dom.Assigned(parent)) == 0 {
 		e.signalSlot(parent)

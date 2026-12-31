@@ -526,8 +526,6 @@ func (e *scriptEnv) setupForms() {
 		fm, f := e.field(n)
 		if f == nil {
 			switch {
-			case n.Is(atom.Textarea):
-				setText(n, s)
 			case n.Is(atom.Select):
 				var pick *dom.Node
 				for _, o := range options(n) {
@@ -537,7 +535,7 @@ func (e *scriptEnv) setupForms() {
 					}
 				}
 				dom.PickOption(n, pick)
-			case n.Is(atom.Input) && valueMode(inputType(n)) == "value":
+			case n.Is(atom.Textarea), n.Is(atom.Input) && valueMode(inputType(n)) == "value":
 				// (its value, dirty: not its default)
 				if e.dirtyVals == nil {
 					e.dirtyVals = map[*dom.Node]string{}
@@ -566,7 +564,7 @@ func (e *scriptEnv) setupForms() {
 	e.setFieldText = func(n *dom.Node, s string) { setValue(n, js.Str(s)) }
 	e.acc(html, "defaultValue", func(n *dom.Node) any {
 		if n.Is(atom.Textarea) {
-			return n.TextContent()
+			return n.ChildText()
 		}
 		v, _ := attrValue(n, "value")
 		return v
@@ -752,9 +750,9 @@ func (e *scriptEnv) setupForms() {
 		return js.Undefined
 	})
 	e.method(html, "reset", func(n *dom.Node, _ js.Call) any {
-		if fm := z.form; fm != nil && e.fire(n, newEvent("reset", true, true)) {
-			e.z.resetFields(n)
-			changed(fm)
+		if z.form != nil && e.fire(n, newEvent("reset", true, true)) {
+			z.resetFields(n)
+			changed(z.form)
 		}
 		return js.Undefined
 	})
@@ -1117,7 +1115,10 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		default:
 			panic(vm.TypeError("Failed to execute 'parseFromString' on 'DOMParser': The provided value '" + t + "' is not a valid enum value of type SupportedType."))
 		}
-		return e.wrap(madeBy(inertScripts(parse(src, c.Arg(1).String())), e.thisEnv(c)))
+		x := e.thisEnv(c)
+		root := madeBy(inertScripts(parse(src, c.Arg(1).String())), x)
+		of(root).URL = x.docHref()
+		return e.wrap(root)
 	}), js.Default)
 	parser := ctorFunc(vm, func(c js.Call) *js.Object { return nil }).Object()
 	e.ifaceObject("DOMParser", parser, parserProto)
@@ -1323,6 +1324,9 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		x := e.argNode(c, 0)
 		if x.Type == dom.DocumentNode {
 			panic(e.domErr("NotSupportedError", "Failed to execute 'adoptNode' on 'Document': The node provided is of type '#document', which may not be adopted."))
+		}
+		if x.IsShadowRoot() {
+			panic(e.domErr("HierarchyRequestError", "Failed to execute 'adoptNode' on 'Document': The node provided is a shadow root, which may not be adopted."))
 		}
 		if el := e.attrOwner(x); el != nil { // (off its element)
 			e.removeAttr(el, e.attrStateOf(x).index())
@@ -2656,7 +2660,10 @@ func (e *scriptEnv) rawValue(n *dom.Node) any {
 	case n.Is(atom.Select):
 		return selectValue(n)
 	case f == nil && n.Is(atom.Textarea):
-		return crlf(n.TextContent())
+		if dv, ok := e.dirtyVals[n]; ok {
+			return crlf(dv)
+		}
+		return crlf(n.ChildText())
 	case f == nil && n.Is(atom.Input):
 		if dv, ok := e.dirtyVals[n]; ok && valueMode(inputType(n)) == "value" {
 			return dv

@@ -339,6 +339,13 @@ func (r *Runtime) indexedClass() *object.Class {
 	}
 	return &object.Class{
 		Name: "Object",
+		Last: true,
+		GetIndex: func(o *object.Object, i uint32) (value.Value, bool) {
+			if x := o.Host().(*indexed); int(i) < x.len() {
+				return x.get(int(i)), true
+			}
+			return value.Undefined, false
+		},
 		GetOwnProperty: func(o *object.Object, k atom.Atom) (object.Property, bool) {
 			x, i, ok := idx(o, k)
 			if !ok {

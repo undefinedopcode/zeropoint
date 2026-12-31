@@ -30,6 +30,10 @@ func NewParser(o Options, emit func(Batch)) *Parser {
 	return &Parser{p: newParser(o, emit), o: o}
 }
 
+// Eager has it tell of text in a <style>, <title> or <textarea> at the end
+// of each piece, not only once that's all come.
+func (x *Parser) Eager() { x.p.eager = true }
+
 // chunk is a piece being read; over says more was asked for than it has.
 type chunk struct {
 	s    string
@@ -88,13 +92,18 @@ func (x *Parser) Write(s string, written, last bool) (rest string, err error) {
 			if tt == TextToken && (p.raw == "" || p.raw == "plaintext") && !strings.HasPrefix(text, "<!") && !p.inTable() {
 				k = sure(text, p.raw == "")
 			}
+			refs := p.raw == "" // (with character references)
+			if p.eager && tt == TextToken && (p.raw == "title" || p.raw == "textarea" || p.raw == "style") {
+				refs = p.raw != "style"
+				k = sureRaw(text, p.raw, refs)
+			}
 			t := strings.ReplaceAll(strings.ReplaceAll(text[:k], "\r\n", "\n"), "\r", "\n")
-			if p.raw == "" {
+			if refs {
 				t = html.UnescapeString(t)
 			} else {
 				t = strings.ReplaceAll(t, "\x00", "\ufffd")
 			}
-			if t == "\n" && (p.top().DataAtom == atom.Pre || p.top().DataAtom == atom.Listing) {
+			if t == "\n" && (p.top().DataAtom == atom.Pre || p.top().DataAtom == atom.Listing || p.raw == "textarea") {
 				k = 0 // (which newline's the first is still to be seen)
 			}
 			if k > 0 {
@@ -164,6 +173,17 @@ func sure(text string, refs bool) int {
 		}
 	}
 	return sureRefs(text)
+}
+
+// sureRaw is sure of text in a raw element, which only its end tag ends.
+func sureRaw(text, raw string, refs bool) int {
+	if i := strings.LastIndexByte(text, '<'); i >= 0 {
+		end, tail := "</"+raw, text[i:]
+		if n := min(len(end), len(tail)); strings.EqualFold(end[:n], tail[:n]) {
+			text = text[:i]
+		}
+	}
+	return sure(text, refs)
 }
 
 // State is where a parser is in a document: what it makes of what follows

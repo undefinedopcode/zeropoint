@@ -32,6 +32,8 @@ const (
 type zframe struct {
 	el      *dom.Node
 	child   *Zero
+	given   string // its src, and what that was resolved to then
+	goes    string
 	source  string     // what was loaded: "srcdoc:" and the markup, or the src URL
 	w, h    float32    // the content box, as laid out (over its zoom: in the frame's CSS px)
 	zoom    float32    // the iframe's effective zoom (0: 1)
@@ -409,7 +411,12 @@ func (z *Zero) frameSource(f *zframe) {
 		src = "srcdoc:" + n.Attr("srcdoc")
 	} else if s := strings.TrimSpace(n.Attr("src")); s != "" {
 		if src = frameJSURL(n); src == "" {
-			src = z.resolve(s)
+			// (what its base was when it was given it: one that's changed
+			// since, by pushState say, isn't to load it again)
+			if s != f.given || f.goes == "" {
+				f.given, f.goes = s, z.resolve(s)
+			}
+			src = f.goes
 		}
 	}
 	if src == "" {

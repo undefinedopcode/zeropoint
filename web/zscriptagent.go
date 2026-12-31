@@ -18,6 +18,13 @@ type agent struct {
 	// depth is how many guarded calls are running, of any of its
 	// windows: one window's guard can run inside another's script.
 	depth int
+	// Mutation observers may watch any of its documents: how many have been
+	// made, the registrations there are, those with something to be told
+	// (mutQueued: which is asked for).
+	mutIDs, mutRegs int
+	mutPending      []*mutObs
+	mutQueued       bool
+	mutHeld         bool // the page's parser is putting things in: they're told of together
 	// entry is the window whose script or callback the browser began last:
 	// what addresses given to location and window.open are relative to.
 	entry *scriptEnv
@@ -145,6 +152,7 @@ func (e *scriptEnv) leaveAgent() {
 	}
 	delete(e.agent.envs, e.vm.Realm())
 	e.handOver()
+	e.mutationsLeave()
 	for _, x := range e.agent.envs {
 		x.guests = slices.DeleteFunc(x.guests, func(g *scriptEnv) bool { return g == e })
 	}

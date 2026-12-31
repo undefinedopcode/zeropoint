@@ -6,6 +6,7 @@ package web
 // the order they were made.
 
 import (
+	"cmp"
 	"slices"
 	"strconv"
 
@@ -21,6 +22,7 @@ var (
 // mutObs is a MutationObserver.
 type mutObs struct {
 	id      int
+	e       *scriptEnv // its window's
 	obj     *js.Object
 	cb      js.Value
 	records []*mutRec
@@ -28,7 +30,7 @@ type mutObs struct {
 	// transient are the nodes given registrations of it when taken out
 	// of a subtree it watched; they go at the next delivery.
 	transient []*dom.Node
-	pending   bool // in e.mutPending
+	pending   bool // in the agent's mutPending
 }
 
 // mutOpts are a registration's options.
@@ -55,7 +57,8 @@ type mutRec struct {
 	name, ns       string
 	old            string
 	hasOld         bool
-	op             int // the script call that made it (merging)
+	op             int        // the script call that made it (merging)
+	by             *scriptEnv // whose document's
 	js             *js.Object
 }
 
@@ -81,8 +84,8 @@ func (e *scriptEnv) setupMutations() {
 		if _, ok := assertFunction(cb); !ok {
 			panic(vm.TypeError("Failed to construct 'MutationObserver': parameter 1 is not of type 'Function'."))
 		}
-		e.mutIDs++
-		o := &mutObs{id: e.mutIDs, obj: c.This.Object(), cb: cb}
+		e.agent.mutIDs++
+		o := &mutObs{id: e.agent.mutIDs, e: e, obj: c.This.Object(), cb: cb}
 		c.This.Object().SetSlot(mobsSym, o)
 		return nil
 	}).Object()
@@ -288,7 +291,33 @@ func (e *scriptEnv) observe(o *mutObs, n *dom.Node, opts mutOpts) {
 	}
 	n.Observers = append(regs, &mutReg{o: o, opts: opts})
 	o.nodes = append(o.nodes, n)
-	e.mutRegs++
+	o.regs(1)
+}
+
+// regs notes n more registrations of o (fewer, if negative).
+func (o *mutObs) regs(n int) {
+	if !o.e.closed {
+		o.e.mutRegs += n
+		o.e.agent.mutRegs += n
+	}
+}
+
+// mutationsLeave is e's window gone: its observers are told of nothing more,
+// and what others have been waiting for is asked for again, if e was to.
+func (e *scriptEnv) mutationsLeave() {
+	a := e.agent
+	a.mutRegs, e.mutRegs = a.mutRegs-e.mutRegs, 0
+	a.mutPending = slices.DeleteFunc(a.mutPending, func(o *mutObs) bool { return o.e == e })
+	if !a.mutQueued {
+		return
+	}
+	a.mutQueued = false
+	for _, x := range a.envs {
+		if len(a.mutPending) > 0 || len(x.slotSignals) > 0 {
+			x.queueMutations()
+			return
+		}
+	}
 }
 
 // unregister takes o's registrations off n.
@@ -296,7 +325,7 @@ func (e *scriptEnv) unregister(n *dom.Node, o *mutObs) {
 	regs := regsOf(n)
 	k := len(regs)
 	regs = slices.DeleteFunc(regs, func(r *mutReg) bool { return r.o == o })
-	e.mutRegs -= k - len(regs)
+	o.regs(len(regs) - k)
 	if len(regs) == 0 {
 		n.Observers = nil
 	} else {
@@ -306,7 +335,7 @@ func (e *scriptEnv) unregister(n *dom.Node, o *mutObs) {
 
 // mutation queues m's records for the observers interested in it.
 func (e *scriptEnv) mutation(m dom.Mutation) {
-	if e.mutRegs == 0 {
+	if e.agent.mutRegs == 0 {
 		return
 	}
 	// Who's interested, and whether each wants the old value.
@@ -318,7 +347,7 @@ func (e *scriptEnv) mutation(m dom.Mutation) {
 	for x := m.Target; x != nil; x = x.Parent {
 		for _, r := range regsOf(x) {
 			op := r.opts
-			if x != m.Target && !op.subtree {
+			if x != m.Target && !op.subtree || r.o.e.closed {
 				continue
 			}
 			wantsOld := false
@@ -351,10 +380,10 @@ func (e *scriptEnv) mutation(m dom.Mutation) {
 	if m.Kind == dom.MutChildren && !m.Added {
 		for x := m.Target; x != nil; x = x.Parent {
 			for _, r := range regsOf(x) {
-				if r.opts.subtree {
-					m.Node.Observers = append(regsOf(m.Node), &mutReg{o: r.o, opts: r.opts, source: r})
+				if r.opts.subtree && !r.o.e.closed {
+					m.Node.Observers = append(regsOf(m.Node), &mutReg{o: r.o, opts: r.opts, source: cmp.Or(r.source, r)})
 					r.o.transient = append(r.o.transient, m.Node)
-					e.mutRegs++
+					r.o.regs(1)
 					e.pend(r.o)
 				}
 			}
@@ -371,7 +400,7 @@ func (e *scriptEnv) mutation(m dom.Mutation) {
 func (e *scriptEnv) record(o *mutObs, m dom.Mutation, old bool) {
 	if m.Kind == dom.MutChildren && len(o.records) > 0 {
 		r := o.records[len(o.records)-1]
-		if r.kind == dom.MutChildren && r.target == m.Target && r.op == e.mutOp && r.js == nil {
+		if r.kind == dom.MutChildren && r.target == m.Target && r.op == e.mutOp && r.by == e && r.js == nil && !m.Apart {
 			switch {
 			case m.Added && len(r.added) > 0 && m.Prev == r.added[len(r.added)-1],
 				m.Added && len(r.added) == 0 && m.Prev == r.prev:
@@ -385,7 +414,7 @@ func (e *scriptEnv) record(o *mutObs, m dom.Mutation, old bool) {
 			}
 		}
 	}
-	r := &mutRec{kind: m.Kind, target: m.Target, op: e.mutOp}
+	r := &mutRec{kind: m.Kind, target: m.Target, op: e.mutOp, by: e}
 	switch m.Kind {
 	case dom.MutChildren:
 		r.prev, r.next = m.Prev, m.Next
@@ -408,7 +437,7 @@ func (e *scriptEnv) record(o *mutObs, m dom.Mutation, old bool) {
 func (e *scriptEnv) pend(o *mutObs) {
 	if !o.pending {
 		o.pending = true
-		e.mutPending = append(e.mutPending, o)
+		e.agent.mutPending = append(e.agent.mutPending, o)
 	}
 	e.queueMutations()
 }
@@ -426,10 +455,13 @@ func (e *scriptEnv) inMicrotask(f func()) {
 // (a task too, when no script's running: a change from the engine's side
 // would wait for the next script otherwise).
 func (e *scriptEnv) queueMutations() {
-	if e.mutQueued {
+	if e.agent.mutQueued {
 		return
 	}
-	e.mutQueued = true
+	e.agent.mutQueued = true
+	if e.agent.mutHeld {
+		return
+	}
 	deliver := e.vm.ToValue(func(js.Call) js.Value { e.notifyMutations(); return js.Undefined })
 	if e.microtask != nil {
 		e.microtask(js.Undefined, deliver)
@@ -439,15 +471,37 @@ func (e *scriptEnv) queueMutations() {
 	}
 }
 
+// together does what f does to the document, no script running, and then has
+// observers told of all of it.
+func (e *scriptEnv) together(f func()) {
+	a := e.agent
+	if a.depth > 0 || a.mutHeld {
+		f()
+		return
+	}
+	a.mutHeld = true
+	f()
+	a.mutHeld = false
+	e.notifyMutations()
+}
+
 // notifyMutations delivers the records: each observer's, in the order
 // the observers were made.
 func (e *scriptEnv) notifyMutations() {
-	if !e.mutQueued {
+	a := e.agent
+	if !a.mutQueued {
 		return
 	}
-	e.mutQueued = false
-	os := e.mutPending
-	e.mutPending = nil
+	a.mutQueued = false
+	os := a.mutPending
+	a.mutPending = nil
+	var slots []*scriptEnv
+	for _, x := range a.envs {
+		if len(x.slotSignals) > 0 {
+			slots = append(slots, x)
+		}
+	}
+	slices.SortFunc(slots, func(x, y *scriptEnv) int { return x.vm.Realm() - y.vm.Realm() })
 	slices.SortFunc(os, func(a, b *mutObs) int { return a.id - b.id })
 	for _, o := range os {
 		o.pending = false
@@ -456,15 +510,17 @@ func (e *scriptEnv) notifyMutations() {
 		for _, n := range o.transient {
 			k := len(regsOf(n))
 			n.Observers = slices.DeleteFunc(regsOf(n), func(r *mutReg) bool { return r.o == o && r.source != nil })
-			e.mutRegs -= k - len(regsOf(n))
+			o.regs(len(regsOf(n)) - k)
 			if len(regsOf(n)) == 0 {
 				n.Observers = nil
 			}
 		}
 		o.transient = nil
-		if len(rs) > 0 {
+		if e := o.e; len(rs) > 0 && !e.closed && (e.worker != nil || !e.adrift()) && !e.lapsed(o.cb) {
 			e.call(o.cb, o.obj.Value(), e.recordList(rs).Value(), o.obj.Value())
 		}
 	}
-	e.slotChanges() // (after the observers, as the standard has it)
+	for _, x := range slots { // (after the observers, as the standard has it)
+		x.slotChanges()
+	}
 }

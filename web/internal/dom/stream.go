@@ -185,6 +185,8 @@ type Builder struct {
 	// roots are the shadow roots <template shadowrootmode>s made, by them:
 	// what's parsed in one goes there.
 	roots map[*Node]*Node
+	// plain has <template shadowrootmode>s stay templates.
+	plain bool
 	root  bool // the root element, or a doctype, has come
 	// moved: some have gone in before others that were there, or been put
 	// elsewhere; dups: some have the same id.
@@ -249,9 +251,9 @@ func (b *Builder) Add(p *Parsed) {
 	b.Made = b.Made[:0]
 	b.order = append(b.order, p.made...)
 	b.End = max(b.End, p.end)
-	b.d.parsing = true
+	b.d.parsing, b.d.apart = true, b.frag == nil
 	defer func() {
-		b.d.parsing = false
+		b.d.parsing, b.d.apart = false, false
 		if !b.Live {
 			parsedSelects(b.selects)
 			b.selects = b.selects[:0]
@@ -556,6 +558,17 @@ func (b *Builder) put1(parent, ref, n *Node) {
 	}
 	d := parent.doc
 	fresh := n.doc == nil
+	if b.Live && n.Parent != nil {
+		// Taken out first: what that tells (a frame in it that's going) may
+		// move things about, so that it's not to go in after all.
+		n.Parent.RemoveChild(n)
+		if n.Parent != nil || n.holds(parent) {
+			return
+		}
+		if ref != nil && ref.Parent != parent {
+			ref = nil
+		}
+	}
 	if b.Live {
 		if fresh && n.Type == ElementNode {
 			b.registry(parent, n)
@@ -640,7 +653,7 @@ func (b *Builder) registry(parent, n *Node) {
 // shadow makes n's parent a shadow root if n's a <template> that says so:
 // what's in it goes there then, and it nowhere.
 func (b *Builder) shadow(parent, n *Node) bool {
-	if n.Tag != "template" || n.Namespace != "" || b.loose || b.frag != nil && b.frag.o.Plain || !ShadowHostOK(parent) || parent.shadow != nil {
+	if n.Tag != "template" || n.Namespace != "" || b.loose || b.plain || b.frag != nil && b.frag.o.Plain || !ShadowHostOK(parent) || parent.shadow != nil {
 		return false
 	}
 	mode := LowerASCII(n.Attr("shadowrootmode"))

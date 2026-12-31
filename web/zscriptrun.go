@@ -225,6 +225,9 @@ func (e *scriptEnv) runScript(s *scriptSource) {
 	if e.ran[s.n] {
 		return
 	}
+	if !s.link && !s.blank && scriptKind(s.n) == scriptClassic && !givesSrc(s.n) && s.n.ChildText() == "" && s.src == "" && s.n.Doc() == e.d.dom {
+		return // (nothing in it: it may be given something yet)
+	}
 	e.ran[s.n], s.n.Started = true, true
 	if s.n.Doc() != e.d.dom {
 		return // (moved to another document: it runs in neither)

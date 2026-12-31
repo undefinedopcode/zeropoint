@@ -91,7 +91,9 @@ func (z *Zero) newStyler(d *zeroDoc, w, h float32, dark bool, get style.Fetch) *
 		old = nil
 	}
 	st.Ahead = d.sheets.parsedAhead
-	st.LoadDocument(d.dom, d.base, get)
+	own := d.ownBase()
+	d.base = style.DocumentBase(d.dom, own) // (a script may have changed it)
+	st.LoadDocument(d.dom, own, get)
 	st.Restyles(old, d.dom) // only what the sheets that changed reach
 	d.dom.Styles = st       // changes restyle what its rules say they reach
 	return st
@@ -192,7 +194,7 @@ func (z *Zero) startEnv(d *zeroDoc, first *firstWindow) {
 // (No unload: Chrome's stopped sending it.)
 func (z *Zero) leavePage() {
 	e := z.js
-	if e == nil || e.left || e.closed {
+	if e == nil || e.left || e.closed || e.unloading { // (unloading: a script it's telling takes its frame out again)
 		return
 	}
 	e.agent.unloading++
@@ -327,6 +329,9 @@ func (z *Zero) reform(d *zeroDoc) {
 				f.id = of.id
 				nf.byID[f.id] = f
 				if v, ok := old.vals[of]; ok {
+					if f.kind == fieldTextArea {
+						v = old.value(of) // (its text as it is now)
+					}
 					nf.vals[f] = v
 				}
 				if old.focused == of {
@@ -350,7 +355,7 @@ func (z *Zero) reform(d *zeroDoc) {
 		}
 		if old != nil {
 			for _, of := range old.fields {
-				if nf.byNode[of.n] == nil && of.n.Is(atom.Input) {
+				if nf.byNode[of.n] == nil && (of.n.Is(atom.Input) || of.n.Is(atom.Textarea)) {
 					if s, dirty := old.dirtyValue(of); dirty {
 						e.setDirty(of.n, s)
 					}

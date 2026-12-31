@@ -52,7 +52,7 @@ func (e *scriptEnv) docOpen(d *dom.Document) {
 		o.writeBufs = map[*dom.Document]*docWriting{}
 	}
 	if d != o.d.dom {
-		o.writeBufs[d] = &docWriting{w: d.NewWriter()}
+		o.writeBufs[d] = &docWriting{w: d.NewWriter(false, d.Shadows)}
 		return
 	}
 	// It's rid of what listens to it, and of who waited for it to load.
@@ -60,7 +60,7 @@ func (e *scriptEnv) docOpen(d *dom.Document) {
 	o.stay()
 	o.takeURL(from.entry())
 	o.pageGone()
-	o.writeBufs[d] = &docWriting{w: d.NewWriter()} // (emptied)
+	o.writeBufs[d] = &docWriting{w: d.NewWriter(!o.z.ownScriptsOff.Load(), true)} // (emptied)
 	o.z.framesUpdate(true)
 	o.d.needs.add(dueSheets | dueTree)
 	o.z.restyled()
@@ -238,22 +238,12 @@ func (e *scriptEnv) writeOn(wr *docWriting) {
 	d := e.d.dom
 	live := func() bool { return !e.closed && e.writeBufs[d] == wr }
 	for live() && !wr.waiting && wr.rest != "" {
-		n := scriptEnd(wr.rest)
-		piece := wr.rest
-		if n > 0 {
-			piece = piece[:n]
-		} else if !wr.closing {
-			piece = piece[:whole(piece)]
-		}
-		if piece == "" {
-			break
-		}
-		wr.rest = wr.rest[len(piece):]
-		e.writtenIn(wr.w.Write(piece))
-		if n > 0 && live() {
-			if x := unrun(e, d.Root); x != nil {
-				e.runWritten(wr, x)
-			}
+		var made []*dom.Node
+		var x *dom.Node
+		made, x, wr.rest = wr.w.Next(wr.rest, false)
+		e.writtenIn(made)
+		if x != nil && live() && x.Doc() == d && !e.ran[x] && !x.Started && runnable(x) && !e.z.ownScriptsOff.Load() {
+			e.runWritten(wr, x)
 		}
 	}
 	if !live() || wr.waiting || wr.running || wr.nested > 0 || !wr.closing || wr.rest != "" {
@@ -365,41 +355,6 @@ func unrun(e *scriptEnv, n *dom.Node) *dom.Node {
 		return nil
 	}
 	return n.Find(func(x *dom.Node) bool { return x.IsScript() && runnable(x) && !e.ran[x] && !x.Started })
-}
-
-// whole is how much of s, which has no script's end tag in it, is to be
-// parsed before more's written: as far as a script that has none yet, or a
-// tag that's begun (it may be one's).
-func whole(s string) int {
-	const tag = "<script"
-	for i := 0; i+len(tag) <= len(s); i++ {
-		if s[i] == '<' && strings.EqualFold(s[i:i+len(tag)], tag) && (i+len(tag) == len(s) || strings.IndexByte(" \t\n\f\r/>", s[i+len(tag)]) >= 0) {
-			return i
-		}
-	}
-	if lt := strings.LastIndexByte(s, '<'); lt >= 0 && strings.IndexByte(s[lt:], '>') < 0 {
-		return lt
-	}
-	return len(s)
-}
-
-// scriptEnd is where the first script end tag in s ends, 0 for none.
-func scriptEnd(s string) int {
-	const tag = "</script"
-	for at := 0; ; {
-		i := strings.IndexByte(s[at:], '<')
-		if i < 0 || at+i+len(tag) >= len(s) {
-			return 0
-		}
-		at += i
-		if strings.EqualFold(s[at:at+len(tag)], tag) && strings.IndexByte(" \t\n\f\r/>", s[at+len(tag)]) >= 0 {
-			if j := strings.IndexByte(s[at:], '>'); j >= 0 {
-				return at + j + 1
-			}
-			return 0
-		}
-		at++
-	}
 }
 
 // pageWriting is what the page's scripts write in it as it's parsed: it's

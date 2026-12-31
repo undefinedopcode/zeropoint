@@ -296,7 +296,7 @@ func (e *scriptEnv) scriptsAhead() {
 func (e *scriptEnv) parseOn(p *dom.Parsed) {
 	f := e.d.feed
 	f.build.Live = true
-	f.build.Add(p)
+	e.together(func() { f.build.Add(p) })
 	for _, n := range f.build.Made {
 		if n.Doc() == e.d.dom && n.Connected() && !n.IsScript() {
 			e.met(n, true)
@@ -362,7 +362,7 @@ func (e *scriptEnv) headMet(n *dom.Node) {
 	}
 	switch n.Atom {
 	case atom.Base:
-		e.d.base = style.DocumentBase(e.d.dom, e.d.url)
+		e.d.base = style.DocumentBase(e.d.dom, e.d.ownBase())
 	case atom.Meta:
 		e.z.metaMet(e.d, n)
 		e.schemeSaid(n)

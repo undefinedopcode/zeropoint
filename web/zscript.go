@@ -320,10 +320,8 @@ type scriptEnv struct {
 	// in place, the script call DOM changes come from (records merge
 	// within one), observers with records, and whether a delivery's
 	// asked for.
-	mutIDs, mutRegs, mutOp int
-	mutPending             []*mutObs
-	mutQueued              bool
-	microtask              callable
+	mutRegs, mutOp int // registrations of its observers; the script call that's changing things
+	microtask      callable
 	// depth counts the guarded script calls running.
 	depth int
 	agent *agent // its engine's windows (zscriptagent.go)

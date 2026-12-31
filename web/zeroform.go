@@ -2,6 +2,7 @@ package web
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"net/url"
 	"strconv"
@@ -73,6 +74,7 @@ type zfield struct {
 // zvalue is a field's value as the user has left it.
 type zvalue struct {
 	text    string
+	given   bool       // a script gave a text area its text: its default no longer counts
 	comp    *fieldComp // what an input method's composing in it
 	edition uint64     // counts the texts it was given but by typing (setText)
 	checked bool
@@ -128,7 +130,7 @@ func parseForm(d *zeroDoc) *zform {
 		case atom.Button:
 			fl = &zfield{kind: buttonKind(n), value: n.Attr("value")}
 		case atom.Textarea:
-			fl = &zfield{kind: fieldTextArea, value: strings.TrimPrefix(n.TextContent(), "\n"), placeholder: n.Attr("placeholder")}
+			fl = &zfield{kind: fieldTextArea, value: n.ChildText(), placeholder: n.Attr("placeholder")}
 		case atom.Select:
 			fl = &zfield{kind: fieldSelect, multiple: n.HasAttr("multiple"), rows: layout.ListRows(n)}
 			fl.options = optionList(n)
@@ -245,6 +247,16 @@ func (f *zfield) fresh() *zvalue {
 // value is field f's value.
 func (fm *zform) value(f *zfield) *zvalue {
 	v, ok := fm.vals[f]
+	if f.kind == fieldTextArea {
+		// Its text in the document may have been changed: that's its
+		// default, which it goes by till it's typed in or given a value.
+		if now := f.n.ChildText(); now != f.value {
+			if ok && !v.given && v.text == f.value && v.comp == nil {
+				v.setText(now)
+			}
+			f.value = now
+		}
+	}
 	if !ok {
 		v = f.fresh()
 		fm.vals[f] = v
@@ -318,6 +330,13 @@ func (z *Zero) formReset(form *dom.Node) {
 // resetFields puts form's fields back as the page has them, and takes its
 // files.
 func (z *Zero) resetFields(form *dom.Node) {
+	if e := z.scriptsOn(); e != nil && form != nil {
+		if z.form.doc == e.d && z.form.shape != e.d.dom.Shape {
+			z.reform(e.d) // (some may have been moved since)
+		}
+		// (those out of the document)
+		maps.DeleteFunc(e.dirtyVals, func(n *dom.Node, _ string) bool { return n.FormOwner() == form })
+	}
 	z.form.reset(form)
 	for _, f := range z.form.fields {
 		if f.form == form && f.kind == fieldFile {
@@ -1934,15 +1953,13 @@ func (e *scriptEnv) cloneValues(n, y *dom.Node) {
 						} else {
 							b.RemoveAttr("checked")
 						}
-					case fieldTextArea:
-						setText(b, v.text)
 					default:
-						if s, dirty := fm.dirtyValue(f); dirty && b.Is(atom.Input) {
+						if s, dirty := fm.dirtyValue(f); dirty && (b.Is(atom.Input) || b.Is(atom.Textarea)) {
 							e.setDirty(b, s)
 						}
 					}
 				}
-			} else if dv, ok := e.dirtyVals[a]; ok && b.Is(atom.Input) {
+			} else if dv, ok := e.dirtyVals[a]; ok && (b.Is(atom.Input) || b.Is(atom.Textarea)) {
 				e.setDirty(b, dv)
 			}
 		}
@@ -1998,6 +2015,7 @@ func setFieldValue(fm *zform, f *zfield, s string) {
 	case fieldColor:
 		v.color = zp.Hex(s)
 	default:
+		v.given = true
 		v.setText(s)
 		if v.date != nil {
 			v.date.from = "\x00" // its parts are s's, and no longer what was being typed
@@ -2028,6 +2046,8 @@ func (fm *zform) dirtyValue(f *zfield) (string, bool) {
 		return v.color.Hex(), v.color != fr.color
 	case fieldText, fieldPassword:
 		return v.text, v.text != fr.text
+	case fieldTextArea:
+		return v.text, v.given || v.text != fr.text
 	}
 	return "", false
 }

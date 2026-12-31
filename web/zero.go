@@ -557,6 +557,7 @@ type zeroDoc struct {
 	memo        *layout.Memo               // what its layouts measured, for the next
 	url         *url.URL
 	here        *url.URL // what history.pushState made its URL (nil: url)
+	outer       *url.URL // the base of the page that made it, if it's a frame's or pop-up's blank or srcdoc (nil: not one)
 	base        *url.URL
 	title       string
 	dom         *dom.Document
@@ -631,13 +632,14 @@ func (z *Zero) doLoadHTML(src, base string) {
 // loadSrcdoc shows an iframe's srcdoc: its URL about:srcdoc, its origin
 // and base URL base's (the parent's).
 func (z *Zero) loadSrcdoc(src, base string) {
+	outer := z.makerBase()
 	z.navPost(func() {
 		u, err := url.Parse(base)
 		if err != nil || base == "" {
 			u = &url.URL{Scheme: "about", Opaque: "srcdoc"}
 		}
 		z.planFor("about:srcdoc", z.nowAt("about:srcdoc") || z.stillLoading())
-		z.navigate(u, src, true, navOpts{srcdoc: true, csp: z.hostPolicies()})
+		z.navigate(u, src, true, navOpts{srcdoc: true, outer: outer, csp: z.hostPolicies()})
 	})
 }
 
@@ -720,6 +722,10 @@ func (z *Zero) goNav(delta, fromStep int, user, quiet bool) (went, left bool) {
 func (z *Zero) navigateAgain(u *url.URL, o navOpts) {
 	src, given := "", false
 	if h := z.host; h != nil && h.parent != nil && u.Scheme == "about" {
+		o.outer = z.makerBase()
+		if d := z.docHere(); d != nil && d.outer != nil && o.reload {
+			o.outer = d.outer // (as it was)
+		}
 		if from, err := url.Parse(h.parent.docURL()); err == nil {
 			if o.from == nil || u.Opaque == "srcdoc" { // (reloading itself, it's as it was)
 				o.from = from
@@ -1041,7 +1047,7 @@ func (z *Zero) parseWith(ctx context.Context, body io.Reader, u *url.URL, ctype,
 
 // newDoc is the document doc, what's to come in its feed (nil: nothing).
 func (z *Zero) newDoc(doc *dom.Document, feed *docFeed, u *url.URL, w, h float32, dark bool, l *sheetLoader) *zeroDoc {
-	d := &zeroDoc{url: u, dom: doc, feed: feed, csp: l.csp}
+	d := &zeroDoc{url: u, dom: doc, feed: feed, csp: l.csp, outer: l.outer}
 	if z.host != nil {
 		doc.FrameEl = z.host.el
 	}
@@ -1051,7 +1057,7 @@ func (z *Zero) newDoc(doc *dom.Document, feed *docFeed, u *url.URL, w, h float32
 		doc.HideNoncesIn(doc.Root)
 	}
 	d.letBase(l.csp)
-	d.base = style.DocumentBase(doc, u)
+	d.base = style.DocumentBase(doc, d.ownBase())
 	d.title = cmp.Or(doc.Title(), feed.titleAhead())
 	if d.title == "" {
 		d.title = pathBase(u)
@@ -1892,8 +1898,27 @@ func (d *zeroDoc) movedTo(u *url.URL) {
 	}
 	d.here = u
 	if d.dom != nil {
-		d.base = style.DocumentBase(d.dom, u)
+		d.base = style.DocumentBase(d.dom, d.ownBase())
 	}
+}
+
+// ownBase is what d's relative addresses go by but for a <base> of its own.
+func (d *zeroDoc) ownBase() *url.URL { return cmp.Or(d.outer, d.hereURL()) }
+
+// baseNow is what the shown page's relative addresses go by, for a blank
+// or srcdoc document it makes (nil: not known).
+func (z *Zero) baseNow() *url.URL {
+	if e := z.liveScripts(); e != nil {
+		if b := e.baseOf(e.d.dom); b != nil {
+			if u, err := url.Parse(b.String()); err == nil {
+				return u
+			}
+		}
+	}
+	if d := z.docHere(); d != nil {
+		return d.base
+	}
+	return nil
 }
 
 // hereURL is d's URL now.

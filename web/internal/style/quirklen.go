@@ -108,8 +108,10 @@ const bodyInherit = "-internal-quirk-inherit"
 func (st *Styler) bodyColor(n *dom.Node) *Color {
 	c := &st.initial.Color
 	if d := n.Doc(); d != nil {
-		if b := Of(d.Body()); b != nil {
-			c = &b.Color
+		if body := d.Body(); body != nil { // (a script may have taken it out)
+			if b := Of(body); b != nil {
+				c = &b.Color
+			}
 		}
 	}
 	return c

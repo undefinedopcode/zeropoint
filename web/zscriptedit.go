@@ -85,7 +85,9 @@ func (e *scriptEnv) setupEditing() {
 	e.streamOps(host)
 	e.optionOps(host)
 	host.SetOperation("sanitizeDoc", 2, func(c js.Call) js.Value {
-		e.sanitizeDoc(e.nodeOf(c.Arg(0)), c.Arg(1).String())
+		root := e.nodeOf(c.Arg(0))
+		root.Doc().Shadows = true
+		e.sanitizeDoc(root, c.Arg(1).String())
 		return js.Undefined
 	})
 	host.SetOperation("selAdopt", 1, func(c js.Call) js.Value {

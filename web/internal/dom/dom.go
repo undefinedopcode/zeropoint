@@ -325,6 +325,9 @@ type Document struct {
 	// Quirks is set for documents without a doctype (or an old one),
 	// which browsers lay out in quirks mode.
 	Quirks bool
+	// Shadows: what's written to it may have shadow roots (one with a
+	// window, or cloned from such).
+	Shadows bool
 	// Gone: its window's closed. Nothing in it hears events.
 	Gone bool
 	// FieldText, if set, is what a text control holds (false: what its
@@ -370,6 +373,7 @@ type Document struct {
 	// Observe, if set, is told of each change as MutationObserver sees
 	// it, before the hooks above.
 	Observe func(m Mutation)
+	apart   bool // a parser is putting things in: each is a change of its own
 	// Left is called for a node (and what's in it) that another document
 	// has taken, once it's where it's going.
 	Left func(n *Node, to *Document)
@@ -420,10 +424,13 @@ type Mutation struct {
 	Had          bool
 	// NS is an attribute's namespace ("" none); Name its qualified name.
 	NS string
+	// Apart: it's a change of its own, whatever came before (a parser's).
+	Apart bool
 }
 
 func (n *Node) observe(m Mutation) {
 	if d := n.doc; d != nil && d.Observe != nil {
+		m.Apart = d.apart
 		d.Observe(m)
 	}
 }
@@ -767,7 +774,7 @@ func (d *Document) Title() string {
 	if t == nil {
 		return ""
 	}
-	return strings.Join(ASCIIFields(t.TextContent()), " ")
+	return strings.Join(ASCIIFields(t.ChildText()), " ")
 }
 
 // TitleElement is the element whose text is the document's title, or nil:
@@ -1247,14 +1254,15 @@ func (n *Node) InsertBefore(c, ref *Node) {
 	}
 }
 
-// RemoveChild takes c out of n.
-func (n *Node) RemoveChild(c *Node) {
+// RemoveChild takes c out of n. It says false if what Removing did had c
+// moved first (it's left where that put it).
+func (n *Node) RemoveChild(c *Node) bool {
 	if c.Parent != n {
-		return
+		return true
 	}
 	if d := n.doc; d != nil && d.Removing != nil {
 		if d.Removing(c); c.Parent != n {
-			return
+			return false
 		}
 	}
 	sel := n.selectInserting(c)
@@ -1286,6 +1294,7 @@ func (n *Node) RemoveChild(c *Node) {
 	if sel != nil {
 		sel.selectRemoved()
 	}
+	return true
 }
 
 // Shapes says whether an attribute's change may change boxes (beyond

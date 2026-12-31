@@ -49,7 +49,7 @@ func (n *Node) clone(d *Document, deep bool, fallback *Registry) *Node {
 	if n.Type == DocumentNode && n.doc != nil {
 		// A document's is a document, without a window.
 		o := n.doc
-		d = &Document{ids: map[string]*Node{}, IsXML: o.IsXML, ContentType: o.ContentType, URL: o.URL, Quirks: o.Quirks, Plain: o.Plain}
+		d = &Document{ids: map[string]*Node{}, IsXML: o.IsXML, ContentType: o.ContentType, URL: o.URL, Quirks: o.Quirks, Plain: o.Plain, Shadows: o.Shadows}
 		if o.Reg != nil && o.Reg.Scoped {
 			d.Reg = o.Reg
 		}

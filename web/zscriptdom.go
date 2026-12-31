@@ -320,6 +320,14 @@ func (e *scriptEnv) argNode(c js.Call, i int) *dom.Node {
 	return n
 }
 
+// argNodeOrNull is argNode, or nil for null and undefined.
+func (e *scriptEnv) argNodeOrNull(c js.Call, i int) *dom.Node {
+	if v := c.Arg(i); v.IsNull() || v.IsUndefined() {
+		return nil
+	}
+	return e.argNode(c, i)
+}
+
 func elements(n *dom.Node) []*dom.Node {
 	var out []*dom.Node
 	for k := n.FirstChild; k != nil; k = k.Next {
@@ -428,6 +436,7 @@ func (e *scriptEnv) insert(n, c, ref *dom.Node) {
 		added = children(c)
 	}
 	n.InsertBefore(c, ref)
+	e.scriptGiven(n) // (before those among them)
 	for i, a := range added {
 		if i+1 < len(added) {
 			e.comingIn = added[i+1:]
@@ -435,7 +444,6 @@ func (e *scriptEnv) insert(n, c, ref *dom.Node) {
 		e.inserted(a)
 		e.comingIn = nil
 	}
-	e.scriptGiven(n)
 }
 
 // scriptGiven starts a <script> in the document that hasn't been, now
@@ -623,7 +631,7 @@ func (e *scriptEnv) ctor(name string, parent *js.Object) *js.Object {
 			// new Document(): an empty XML document, of the page's URL.
 			d := dom.NewXMLDocument("application/xml")
 			if e.d.url != nil {
-				d.URL = e.d.url.String()
+				d.URL = "about:blank"
 			}
 			d.Plain = true
 			return e.wrap(madeBy(d.Root, e)).Object()
@@ -963,6 +971,11 @@ func (e *scriptEnv) setupNode(node, chars *js.Object) {
 	})
 	e.acc(node, "baseURI", func(n *dom.Node) any {
 		b := e.resolveFor(e.inTree(n), "")
+		if b == "" {
+			if u := e.baseOf(e.inTree(n).Doc()); u != nil {
+				return u.String() // (about:blank)
+			}
+		}
 		if x := e.envOf(n); x.d != nil && n.Doc() == x.d.dom && !x.gone() && b == x.docURL().String() {
 			return x.docHref()
 		}
@@ -975,8 +988,8 @@ func (e *scriptEnv) setupNode(node, chars *js.Object) {
 		return k
 	})
 	e.method(node, "insertBefore", func(n *dom.Node, c js.Call) any {
-		k := e.argNode(c, 0)
-		e.insert(n, k, e.nodeOf(c.Arg(1)))
+		k, at := e.argNode(c, 0), e.argNodeOrNull(c, 1)
+		e.insert(n, k, at)
 		return k
 	})
 	e.method(node, "removeChild", func(n *dom.Node, c js.Call) any {
@@ -987,7 +1000,7 @@ func (e *scriptEnv) setupNode(node, chars *js.Object) {
 		if k.Parent != n {
 			panic(e.domErr("NotFoundError", "The node to be removed is not a child of this node."))
 		}
-		n.RemoveChild(k)
+		e.takeOut(k, "Failed to execute 'removeChild' on 'Node': ")
 		return k
 	})
 	e.method(node, "replaceChild", func(n *dom.Node, c js.Call) any {
@@ -1020,7 +1033,12 @@ func (e *scriptEnv) setupNode(node, chars *js.Object) {
 		}
 		y := n.Clone(c.Arg(0).Truthy())
 		if y.Type == dom.DocumentNode {
-			madeBy(y, e.realmFor(n))
+			x := e.realmFor(n)
+			madeBy(y, x)
+			if d := y.Doc(); d.URL == "" {
+				d.Shadows = true
+				d.URL = x.docHref() // (a window's: it goes by that alone)
+			}
 		}
 		e.cloneValues(n, y)
 		e.stylesCloned(n, y)
@@ -1030,10 +1048,10 @@ func (e *scriptEnv) setupNode(node, chars *js.Object) {
 		e.upgradeAll(y)
 		return y
 	})
-	e.method(node, "contains", func(n *dom.Node, c js.Call) any { return n.Contains(e.nodeOf(c.Arg(0))) })
-	e.method(node, "isSameNode", func(n *dom.Node, c js.Call) any { return n == e.nodeOf(c.Arg(0)) })
+	e.method(node, "contains", func(n *dom.Node, c js.Call) any { return n.Contains(e.argNodeOrNull(c, 0)) })
+	e.method(node, "isSameNode", func(n *dom.Node, c js.Call) any { return n == e.argNodeOrNull(c, 0) })
 	e.method(node, "isEqualNode", func(n *dom.Node, c js.Call) any {
-		o := e.nodeOf(c.Arg(0))
+		o := e.argNodeOrNull(c, 0)
 		if o != nil && n.Type == dom.AttributeNode && o.Type == n.Type {
 			a, b := e.attrStateOf(n), e.attrStateOf(o)
 			return a.ns == b.ns && a.local() == b.local() && a.get() == b.get()
@@ -1349,8 +1367,8 @@ func (e *scriptEnv) setupParent(p *js.Object) {
 	e.method(p, "getElementsByTagName", func(n *dom.Node, c js.Call) any {
 		q := c.Arg(0).String()
 		lq := asciiLower(q)
-		return e.live(n, "HTMLCollection", "t:"+q, true, func(n *dom.Node) []*dom.Node {
-			htmlDoc := n.IsHTMLDoc()
+		htmlDoc := n.IsHTMLDoc() // (then, wherever it's moved)
+		return e.live(n, "HTMLCollection", "t:"+strconv.FormatBool(htmlDoc)+q, true, func(n *dom.Node) []*dom.Node {
 			return descendants(n, func(x *dom.Node) bool {
 				if q == "*" {
 					return true
@@ -1375,11 +1393,11 @@ func (e *scriptEnv) setupParent(p *js.Object) {
 	})
 	e.method(p, "getElementsByClassName", func(n *dom.Node, c js.Call) any {
 		arg := c.Arg(0).String()
-		want := dom.ASCIIFields(arg)
+		want, d := dom.ASCIIFields(arg), n.Doc()
 		return e.live(n, "HTMLCollection", "c:"+arg, false, func(n *dom.Node) []*dom.Node {
 			return descendants(n, func(x *dom.Node) bool {
 				for _, w := range want {
-					if !x.HasClass(w) {
+					if !x.HasClass(w) && !(d.Quirks && slices.ContainsFunc(x.Classes(), func(c string) bool { return dom.LowerASCII(c) == dom.LowerASCII(w) })) {
 						return false
 					}
 				}
@@ -1488,7 +1506,7 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 	})
 	e.method(el, "remove", func(n *dom.Node, _ js.Call) any {
 		if n.Parent != nil {
-			n.Parent.RemoveChild(n)
+			e.takeOut(n, "Failed to execute 'remove' on 'Element': ")
 		}
 		return js.Undefined
 	})
@@ -2598,4 +2616,12 @@ func (cs *computedStyle) insetValue(c *style.Computed, prop string) (string, boo
 		return "", false
 	}
 	return px32(used[i] / c.EffectiveZoom()), true
+}
+
+// takeOut removes n from its parent, for a script. What's told as it goes (a
+// frame in it that's going) may have moved it elsewhere meanwhile.
+func (e *scriptEnv) takeOut(n *dom.Node, failed string) {
+	if !n.Parent.RemoveChild(n) {
+		panic(e.domErr("NotFoundError", failed+"The node to be removed is no longer a child of this node. Perhaps it was moved in response to a mutation?"))
+	}
 }

@@ -23,6 +23,11 @@ type Class struct {
 	// (false: ask GetOwnProperty).
 	GetIndex func(o *Object, i uint32) (value.Value, bool)
 
+	// Last says that but for elements, GetOwnProperty finds more than an
+	// ordinary object's only where nothing's found on o nor along its
+	// prototypes: what is found may be cached (IC).
+	Last bool
+
 	// OwnsKey reports that o alone answers for key: [[Get]], [[Set]]
 	// and [[HasProperty]] don't look along the prototype chain for it
 	// (a typed array's numeric keys). Get finds undefined for such a
