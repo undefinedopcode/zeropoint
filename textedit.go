@@ -33,6 +33,14 @@ type textEdit struct {
 	tabWidth int
 	scrollX  float32 // physical pixels the text is scrolled left by
 	scrollY  float32 // and up by (multi-line)
+	// The El's ScrolledTo last taken; put: it's to be gone to when next
+	// painted; held: it stays there, the caret (and focus) as they were in
+	// heldAt; told is where the page it's of last heard it was.
+	scrollEd uint64
+	put      bool
+	held     bool
+	heldAt   [3]int
+	toldAt   [2]float32
 	viewH    float32 // the visible height when last painted
 	viewW    float32 // and width (a code editor's, less its gutter)
 	wentLine int     // the GoTo line last gone to (-1: go again)

@@ -31,8 +31,7 @@ func (pg *Page) scrollOf(b *Box) (x, y float32) {
 	}
 	mx, my := pg.ScrollRange(b)
 	// (What's hidden isn't scrolled by the user, but is by scripts.)
-	s := seenStyle(b)
-	hx, hy := o[0] != Within(o[0], mx) && s.OverflowX == "hidden", o[1] != Within(o[1], my) && s.OverflowY == "hidden"
+	hx, hy := o[0] != Within(o[0], mx) && byScript(b, true), o[1] != Within(o[1], my) && byScript(b, false)
 	if (hx || hy) && b.Kind != Inline && b.Replaced == nil {
 		r, ok := pg.reaches[b]
 		if !ok {
@@ -50,6 +49,16 @@ func (pg *Page) scrollOf(b *Box) (x, y float32) {
 		}
 	}
 	return Within(o[0], mx), Within(o[1], my)
+}
+
+// byScript says whether b's scrolled across, or down, by scripts alone: it's
+// hidden (not clipped) there.
+func byScript(b *Box, across bool) bool {
+	s := seenStyle(b)
+	if across {
+		return s.OverflowX == "hidden" && s.OverflowClip&1 == 0
+	}
+	return s.OverflowY == "hidden" && s.OverflowClip&2 == 0
 }
 
 // ScrollRange is how far a box's content can scroll across and down: how
@@ -777,7 +786,7 @@ func (pg *Page) ScrollIn(n *dom.Node, o [2]float32, script bool) [2]float32 {
 		return [2]float32{}
 	}
 	mx, my := pg.ScrollRange(b)
-	hx, hy := seenStyle(b).OverflowX == "hidden", seenStyle(b).OverflowY == "hidden"
+	hx, hy := byScript(b, true), byScript(b, false)
 	if (hx || hy) && b.Kind != Inline && b.Replaced == nil {
 		if !script {
 			at := pg.ScrollAt(n)

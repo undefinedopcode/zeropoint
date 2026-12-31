@@ -11981,7 +11981,7 @@
   var newSize = sizeIface("ResizeObserverSize", ["inlineSize", "blockSize"]);
   var newEntry = sizeIface("ResizeObserverEntry", ["target", "contentRect", "borderBoxSize", "contentBoxSize", "devicePixelContentBoxSize"]);
   function sizeEntry(el, s) {
-    var cw = s[0], ch = s[1], dpr = g.devicePixelRatio || 1;
+    var cw = s[0], ch = s[1], dpr = (g.devicePixelRatio || 1) * (s[6] || 1);
     function size(w, h) { return Object.freeze([newSize({ inlineSize: w, blockSize: h })]); }
     return newEntry({
       target: el, contentRect: new g.DOMRectReadOnly(s[4], s[5], cw, ch),

@@ -971,13 +971,13 @@ func (l *Layout) flexGrid(b *Box, w, ownH, pct, cbH float32) float32 {
 		m := c.M
 		c.forced = &[2]float32{max(0, n.W-hz), max(0, n.H-vt)}
 		// Its height is definite if it says, or it's stretched across a
-		// row's line or a grid area (once they're sized: Blink's, as
+		// row's line or a grid area, or by its ratio (once they're sized: Blink's, as
 		// css-flexbox 9.8.11), or the container's is and the item's
 		// flexed down a column.
 		if col {
 			c.indefH = pctH < 0 && !basisKnown(c) && !(c.Style.AspectRatio > 0 && c.Replaced == nil && c.Style.Height.IsAuto())
 		} else {
-			c.indefH = !definite(c.Style.Height, pctH) && !stretched(b, c) && !(isGrid(b) && c.Style.AspectRatio > 0 && c.Replaced == nil)
+			c.indefH = !definite(c.Style.Height, pctH) && !stretched(b, c) && !(c.Style.AspectRatio > 0 && c.Replaced == nil)
 		}
 		if rn := root.Children[i]; len(rn.Children) == 0 {
 			c.subLines = [2]int{}

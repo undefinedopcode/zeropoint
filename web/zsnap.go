@@ -100,6 +100,11 @@ func (z *Zero) scrollElTo(n *dom.Node, x, y float32, on [2]bool, by bool) {
 	if z.scrolls == nil {
 		return
 	}
+	if f := z.fieldAt(n); f.typedIn() {
+		z.scriptLayout()
+		z.scrollField(f, [2]float32{x, y}, true)
+		return
+	}
 	z.leftStart(n)
 	if !z.smoothing {
 		z.stopGlide(n)
@@ -117,6 +122,8 @@ func (z *Zero) scrollElTo(n *dom.Node, x, y float32, on [2]bool, by bool) {
 				my = 0
 			}
 			x, y = layout.Within(x, mx), layout.Within(y, my)
+		} else {
+			return // (it doesn't scroll)
 		}
 	}
 	if z.page != nil {

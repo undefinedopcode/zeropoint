@@ -65,6 +65,8 @@ type El struct {
 	typeset              *Typesetting // TextInput: Typeset
 	atRest               bool         // TextInput: AtRest
 	edition              uint64       // TextInput: Edition
+	scrolledEd           uint64       // TextInput: ScrolledTo
+	scrolledTo           [2]float32
 	limit                func(before, put, after string) string
 	restDots             bool   // and its ellipsis
 	selBg, selFg         *Color // a text field's selection's (SelectionColors)

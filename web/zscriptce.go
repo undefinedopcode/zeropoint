@@ -105,6 +105,9 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 			e.fsRemoved(n)
 			e.lockRemoved()
 			e.popRemoved(n)
+			if e.d == e.z.cur {
+				e.z.scrollsGone(n)
+			}
 		}
 		if e.interests > 0 {
 			e.interested("gone", nil, nil)

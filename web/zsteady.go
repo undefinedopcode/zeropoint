@@ -41,8 +41,11 @@ func (z *Zero) scrolledTo(n *dom.Node) [2]float32 {
 func (z *Zero) scrolledNow(n *dom.Node) [2]float32 {
 	if at := z.scrolledTo(n); at != [2]float32{} || n == nil && z.rightOrigin() || n != nil && z.page == nil || style.SnapSaid.Load() || style.AimSaid.Load() {
 		z.scriptLayout()
-		if n != nil && z.page != nil && z.page.BoxOf(n) != nil && !z.page.Scrolls(n) && z.form.byNode[n] == nil {
+		if n != nil && z.page != nil && !z.page.Scrolls(n) && !z.fieldAt(n).typedIn() {
 			return [2]float32{} // (it keeps where it was, for when it scrolls again)
+		}
+		if f := z.fieldAt(n); n != nil && f.typedIn() {
+			return z.fieldScrolledTo(f)
 		}
 		return z.scrolledTo(n)
 	}
@@ -193,7 +196,31 @@ func (z *Zero) steadyAfter(d *zeroDoc) {
 			s.at = z.scrolledTo(c)
 		}
 	}
+	z.holdScrolls()
+}
+
+// scrollsGone forgets where what's in n, which was taken out of the page,
+// is scrolled to: it's at its start if it's put back.
+func (z *Zero) scrollsGone(n *dom.Node) {
+	for c := range z.scrolls {
+		x := c
+		for x != nil && x != n {
+			x = x.HostParent()
+		}
+		if x == n {
+			z.stopGlide(c)
+			delete(z.scrolls, c)
+			delete(z.steadies, c)
+		}
+	}
+}
+
+// holdScrolls keeps what's scrolled in the page within what it has now.
+func (z *Zero) holdScrolls() {
 	for c, at := range z.scrolls {
+		if at == [2]float32{} {
+			continue
+		}
 		// (what's shorter now is scrolled back to its end, for good)
 		if !z.page.Scrolls(c) {
 			continue // (a field's is its own; one that doesn't scroll for now keeps it)

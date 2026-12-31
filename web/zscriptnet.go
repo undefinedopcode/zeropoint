@@ -588,7 +588,8 @@ func (e *scriptEnv) setupNet() {
 	})
 	e.setupCrypto(host)
 	// boxSizes(el): [content width, height, border-box width, height,
-	// padding-left, padding-top], or null with no box (ResizeObserver).
+	// padding-left, padding-top, zoom], or null with no box, in the
+	// element's own px (ResizeObserver).
 	host.SetOperation("boxSizes", 0, func(c js.Call) js.Value {
 		n := e.nodeOf(c.Arg(0))
 		if n == nil {
@@ -607,7 +608,8 @@ func (e *scriptEnv) setupNet() {
 				pl, pt = b.P[3], b.P[0]
 			}
 		}
-		return vm.ToValue([]float32{cw, ch, bw, bh, pl, pt})
+		k := zoomOf(n)
+		return vm.ToValue([]float32{cw / k, ch / k, bw / k, bh / k, pl / k, pt / k, k})
 	})
 	// onLayout(fn, due): fn is called after each layout (null: no more),
 	// and in the next frame, if due (afterLayout).

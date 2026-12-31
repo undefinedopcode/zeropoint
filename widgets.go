@@ -432,6 +432,14 @@ func (e *El) Placeholder(s string) *El { e.placeholder = s; return e }
 // that refuse edits by giving the old value back.
 func (e *El) Edition(n uint64) *El { e.edition = n; return e }
 
+// ScrolledTo scrolls a TextInput's text to x and y (logical pixels from
+// its start) when edition changes, and leaves it there until the caret
+// moves or the text changes. (A web page's scripts scroll its fields.)
+func (e *El) ScrolledTo(edition uint64, x, y float32) *El {
+	e.scrolledEd, e.scrolledTo = edition, [2]float32{x, y}
+	return e
+}
+
 // Limit has f say what of a text put into a TextInput (typed, pasted) goes
 // in, between the text before and after it: "" for none.
 func (e *El) Limit(f func(before, put, after string) string) *El { e.limit = f; return e }

@@ -134,6 +134,9 @@ type Window struct {
 	// webSelNode and webSelSeen the focused web control's caret as its
 	// page last heard (anchor, caret, length).
 	webSelReq map[string]SelectionChanged
+	// webScrolled are the pages' text controls scrolled in this frame, for
+	// the pages to hear of after it.
+	webScrolled []InputScrolled
 	// webActive is the page the focus is in, webLast the last it was in.
 	webActive, webLast WebContent
 	webSelNode         *node
@@ -791,6 +794,7 @@ func (w *Window) paintFrame(now time.Time) platform.Frame {
 	w.dirty = a.text.Overflowed()
 	w.animating = w.animating || ctx.wantFrame
 
+	w.webInputsScrolled()
 	w.revealTabs()
 	next := w.revealNext
 	w.revealNext = nil

@@ -545,6 +545,9 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 		n.edit.shapeWrap = func(s string, w float32) *text.Block { return ts.ShapeWrap(s, st, text.Wrap{MaxWidth: w}) }
 		n.edit.limit = n.el.limit
 		n.edit.adoptEdition(n.el.value, n.el.edition)
+		if n.el.scrolledEd != n.edit.scrollEd {
+			n.edit.scrollEd, n.edit.put = n.el.scrolledEd, true
+		}
 		if c.win != nil && c.win.webSelReq != nil {
 			n.applyWebSelect(c.win)
 		}
@@ -1347,7 +1350,17 @@ func (n *node) paintInput(l *render.List, c *frameCtx, content render.Rect, op f
 	caretLine, caretX, _ := e.caretPos()
 	resting := n.el.atRest && !n.focused
 	moved := e.caret != e.seenCaret || e.version != e.seenVersion
+	now := [3]int{e.caret, e.version, 0}
+	if n.focused {
+		now[2] = 1
+	}
+	if e.put {
+		e.scrollX, e.scrollY = n.el.scrolledTo[0]*sc, n.el.scrolledTo[1]*sc
+		e.held, e.heldAt, e.seenCaret, e.seenVersion, moved = true, now, e.caret, e.version, false
+	}
+	e.held = e.held && now == e.heldAt
 	switch {
+	case e.held: // (where the app scrolled it)
 	case resting && !(e.typeset() && e.multiline):
 		e.scrollX = 0
 	case e.typeset() && e.multiline && (resting || !moved): // (where the wheel put it)
@@ -1386,6 +1399,9 @@ func (n *node) paintInput(l *render.List, c *frameCtx, content render.Rect, op f
 		ty = content.Y + (content.H-lh)/2
 	}
 	n.textY = ty
+	if c.win != nil {
+		c.win.webInputAt(n, [2]float32{e.scrollX / sc, e.scrollY / sc})
+	}
 
 	// The lines in view.
 	first, last := 0, 0

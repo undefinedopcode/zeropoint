@@ -76,6 +76,7 @@ type zvalue struct {
 	given   bool       // a script gave a text area its text: its default no longer counts
 	comp    *fieldComp // what an input method's composing in it
 	edition uint64     // counts the texts it was given but by typing (setText)
+	scrolls uint64     // counts where scripts scrolled its text to (fieldscroll.go)
 	num     float64
 	color   zp.Color
 	date    *dateState // a date or time field's (dateOf)
@@ -92,6 +93,9 @@ type zform struct {
 	byNode map[*dom.Node]*zfield
 	byID   map[string]*zfield
 	vals   map[*zfield]*zvalue
+	// scrolled is where its text fields' text is scrolled to (the page's
+	// Zero.scrolls).
+	scrolled map[*dom.Node][2]float32
 	// gen counts changes to the controls (values, places); built is the
 	// places they were last built at.
 	gen       uint64
@@ -785,6 +789,9 @@ func (fm *zform) control(t *zp.Theme, pg *layout.Page, f *zfield, mode layout.Co
 			dots = c.TextOverflow != "" && c.TextOverflow != "clip" && f.n.State&dom.Focus == 0
 		}
 		e.AtRest(dots).Edition(v.edition).Limit(f.limit())
+		if at := fm.scrolled[f.n]; v.scrolls > 0 {
+			e.ScrolledTo(v.scrolls, at[0]*fm.zoomed(), at[1]*fm.zoomed())
+		}
 		if c := style.Of(f.n); c != nil {
 			col := layout.CaretColor(c.Style, layout.CaretShape(c.Style))
 			e.CaretColor(zp.Color{R: col.R, G: col.G, B: col.B, A: col.A})
@@ -1098,6 +1105,10 @@ func (z *Zero) fieldEvent(e zp.Event) {
 				js.userSelected(f.n, s.Anchor, s.Caret)
 			}
 		}
+		return
+	}
+	if s, ok := e.(zp.InputScrolled); ok {
+		z.userScrolledField(s)
 		return
 	}
 	if e, ok := e.(zp.FocusMoved); ok {

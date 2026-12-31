@@ -329,6 +329,7 @@ func (z *Zero) setFocus(n *dom.Node, visible bool) {
 	}
 	z.holdFocus(part)
 	z.restyled()
+	z.leftField(old)
 	z.focusMoved(old, n, was, part)
 }
 

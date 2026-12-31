@@ -72,12 +72,17 @@ func (f *FieldText) layout(ts *text.System) *Layout {
 	return &Layout{Text: ts, WebFont: func(_ style.Font, fam string) string { return f.fams[fam] }}
 }
 
-// Extent is how wide and how tall the field's text comes to be.
+// Extent is how wide and how tall the field's text comes to be, from where
+// it starts: its right, right to left (past there it isn't scrolled to).
 func (f *FieldText) Extent(ts *text.System, value string) (w, h float32) {
 	for i, line := range strings.Split(value, "\n") {
 		for _, r := range f.Rows(ts, line, i == 0, 1) {
 			h += r.Height
-			w = max(w, r.Line.Width)
+			if f.root.Direction == "rtl" {
+				w = max(w, f.w-r.Line.Left())
+			} else {
+				w = max(w, r.Line.Width)
+			}
 		}
 	}
 	return w, h

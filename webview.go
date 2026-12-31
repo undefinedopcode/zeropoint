@@ -684,6 +684,41 @@ type SelectionChanged struct {
 
 func (SelectionChanged) isEvent() {}
 
+// InputScrolled reports that the text in a page's text control is scrolled
+// to X and Y (logical pixels), by its user. Only the page (WebControls)
+// hears it. Edition is the last El.ScrolledTo's the control has taken.
+type InputScrolled struct {
+	ID      string
+	X, Y    float32
+	Edition uint64
+}
+
+func (InputScrolled) isEvent() {}
+
+// webInputAt notes that n, a text control just painted, is scrolled to at.
+func (w *Window) webInputAt(n *node, at [2]float32) {
+	e := n.edit
+	if e.put { // (the page knows)
+		e.put, e.toldAt = false, at
+		return
+	}
+	if at == e.toldAt || n.el.id == "" || w.webCtls[n.el.id] == nil {
+		return
+	}
+	e.toldAt = at
+	w.webScrolled = append(w.webScrolled, InputScrolled{ID: n.el.id, X: at[0], Y: at[1], Edition: e.scrollEd})
+}
+
+// webInputsScrolled tells pages which of their text controls the frame just
+// painted has scrolled.
+func (w *Window) webInputsScrolled() {
+	told := w.webScrolled
+	w.webScrolled = nil
+	for _, s := range told {
+		w.webControlEvent(s)
+	}
+}
+
 // webSelection tells the page where the caret is in its focused text
 // control, if that moved since it last heard.
 func (w *Window) webSelection() {

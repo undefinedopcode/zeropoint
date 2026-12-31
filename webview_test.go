@@ -2,6 +2,7 @@ package zeropoint
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -150,11 +151,13 @@ type fakeControls struct {
 	checked bool
 	focus   string
 	sel     *SelectionChanged
+	at      float32 // where its text's scrolled to
+	atEd    uint64
 }
 
 func (f *fakeControls) Controls(t *Theme) ([]WebControl, uint64) {
 	return []WebControl{
-		{El: TextInput(t, "\x00f\x00q", f.text), X: 10, Y: 50, W: 120, H: 24},
+		{El: TextInput(t, "\x00f\x00q", f.text).AtRest(false).ScrolledTo(f.atEd, f.at, 0), X: 10, Y: 50, W: 120, H: 24},
 		{El: Checkbox(t, "\x00f\x00c", "", f.checked), X: 10, Y: 400, W: 20, H: 20},
 	}, f.gen
 }
@@ -305,6 +308,45 @@ func TestWebControlSelection(t *testing.T) {
 	h.typeText("X")
 	if string(q.edit.text) != "hXlo" {
 		t.Fatalf("typed over the page's selection: %q", string(q.edit.text))
+	}
+}
+
+// A page scrolls its field's text, which stays there; it hears when the
+// field's user moves it, and not of its own.
+func TestWebInputScrolled(t *testing.T) {
+	th := LightTheme
+	f := &fakeControls{text: strings.Repeat("long ", 40)}
+	h := newHarness(t, Col(WebView(&th, "web", f).W(Px(400)).H(Px(300))).Padding(20))
+	q := h.node("\x00f\x00q")
+	told := func() (n int, last InputScrolled) {
+		for _, e := range f.got {
+			if s, ok := e.(InputScrolled); ok {
+				n, last = n+1, s
+			}
+		}
+		return
+	}
+	f.at, f.atEd, f.gen = 50, 1, f.gen+1
+	h.w.dirty = true
+	h.frame()
+	h.frame()
+	if at := q.edit.scrollX / h.w.scale; at != 50 {
+		t.Fatalf("scrolled to %v; want 50", at)
+	}
+	if n, s := told(); n != 0 {
+		t.Fatalf("the page heard of its own scrolling: %+v", s)
+	}
+	h.click(q)
+	h.key(KeyEnd, "", 0)
+	h.frame()
+	n, s := told()
+	if n == 0 || s.X <= 50 || s.Edition != 1 {
+		t.Fatalf("End: told %d times, last %+v", n, s)
+	}
+	h.w.dirty = true
+	h.frame()
+	if again, _ := told(); again != n {
+		t.Fatal("told again of the same")
 	}
 }
 

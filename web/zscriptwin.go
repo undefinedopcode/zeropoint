@@ -643,7 +643,10 @@ func (e *scriptEnv) setupForms() {
 		z.valueMoved(n)
 		changed(fm)
 	}
-	e.acc(html, "value", value, setValue)
+	e.acc(html, "value", value, func(n *dom.Node, v js.Value) {
+		setValue(n, v)
+		e.envOf(n).z.holdField(n)
+	})
 	// (as the engine reads and sets it, whatever the page has put in its
 	// place on the element: React does)
 	e.fieldValue = func(n *dom.Node) string {

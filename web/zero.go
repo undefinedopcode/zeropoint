@@ -1537,6 +1537,7 @@ func (z *Zero) restyleDoc(d *zeroDoc) bool {
 			z.scrollTo(most)
 		}
 		z.syncX()
+		z.holdScrolls()
 	}
 	z.motionWants()
 	return true
