@@ -435,7 +435,11 @@ func (e *scriptEnv) insert(n, c, ref *dom.Node) {
 	if c.Type == dom.FragmentNode {
 		added = children(c)
 	}
+	o := e.envOf(n)
+	o.metasWait = true
 	n.InsertBefore(c, ref)
+	o.metasWait = false
+	defer clear(o.d.dom.MetasDue)
 	e.scriptGiven(n) // (before those among them)
 	for i, a := range added {
 		if i+1 < len(added) {

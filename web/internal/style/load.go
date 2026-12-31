@@ -125,7 +125,7 @@ func (st *Styler) loadTree(root *dom.Node, base *url.URL, fetch Fetch, scope *do
 		}
 		switch {
 		case n.Tag == "style":
-			if t := strings.ToLower(strings.TrimSpace(n.Attr("type"))); t != "" && t != "text/css" {
+			if !sheetType(n) || !sheetWanted(n, false, scope) {
 				return false
 			}
 			var sh *css.Sheet
@@ -156,10 +156,10 @@ func (st *Styler) loadTree(root *dom.Node, base *url.URL, fetch Fetch, scope *do
 			return false
 		case n.Is(atom.Link):
 			rels := strings.Fields(strings.ToLower(n.Attr("rel")))
-			if !contains(rels, "stylesheet") || contains(rels, "alternate") || n.HasAttr("disabled") || fetch == nil {
+			if !contains(rels, "stylesheet") || n.HasAttr("disabled") || fetch == nil {
 				return false
 			}
-			if t := strings.ToLower(strings.TrimSpace(n.Attr("type"))); t != "" && t != "text/css" {
+			if !sheetType(n) || !sheetWanted(n, contains(rels, "alternate"), scope) {
 				return false
 			}
 			href := strings.TrimSpace(n.Attr("href"))
@@ -197,6 +197,54 @@ func (st *Styler) loadTree(root *dom.Node, base *url.URL, fetch Fetch, scope *do
 		}
 		return true
 	})
+}
+
+// sheetType says whether a style element or link n is of CSS.
+func sheetType(n *dom.Node) bool {
+	t := strings.ToLower(strings.TrimSpace(n.Attr("type")))
+	return t == "" || t == "text/css"
+}
+
+// SheetSet is the title of doc's style sheets that apply, of those that have
+// one: what a <meta http-equiv=default-style> says or the first such sheet
+// has, whichever's first. Once there's one it stays, whatever goes or comes.
+func SheetSet(doc *dom.Document) string {
+	if doc.SheetSet != "" {
+		return doc.SheetSet
+	}
+	doc.Root.Find(func(n *dom.Node) bool {
+		if !doc.MetasDue[n] {
+			doc.SheetSet = NamesSet(n)
+		}
+		return doc.SheetSet != ""
+	})
+	return doc.SheetSet
+}
+
+// NamesSet is the title n has the sheets that apply be of, if none did
+// before ("": n says nothing of it).
+func NamesSet(n *dom.Node) string {
+	switch {
+	case n.IsStyle() && sheetType(n):
+		return n.Attr("title")
+	case n.Is(atom.Link) && sheetType(n) && !n.HasAttr("disabled"):
+		if rels := strings.Fields(strings.ToLower(n.Attr("rel"))); contains(rels, "stylesheet") && !contains(rels, "alternate") {
+			return n.Attr("title")
+		}
+	case n.Is(atom.Meta) && n.Namespace == "" && strings.EqualFold(n.Attr("http-equiv"), "default-style"):
+		return n.Attr("content")
+	}
+	return ""
+}
+
+// sheetWanted says whether sheet n is of those that apply, by its title: in
+// a shadow tree (scope) that says nothing.
+func sheetWanted(n *dom.Node, alternate bool, scope *dom.Node) bool {
+	title := n.Attr("title")
+	if title == "" || scope != nil || n.Doc() == nil {
+		return !alternate
+	}
+	return title == SheetSet(n.Doc())
 }
 
 // copySheet is a shallow copy of a cached sheet whose rules can take

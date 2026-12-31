@@ -9,6 +9,7 @@ import (
 	"golang.org/x/net/html/atom"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/style"
 )
 
 // A page may ask to be left for another after a time, or loaded again: by
@@ -111,6 +112,8 @@ func (e *scriptEnv) metaPut(n *dom.Node) {
 	n.Walk(func(x *dom.Node) bool {
 		if x.Is(atom.Meta) && x.Namespace == "" && e.d.dom.Root.Contains(x) { // (not in a shadow tree)
 			ms = append(ms, x)
+		} else if e.d.dom.SheetSet == "" && (x.IsStyle() || x.Is(atom.Link)) && x.HasAttr("title") && e.d.dom.Root.Contains(x) {
+			e.sheetSet(x) // (the first put in, wherever that is)
 		}
 		return true
 	})
@@ -119,7 +122,14 @@ func (e *scriptEnv) metaPut(n *dom.Node) {
 	}
 	z := e.z
 	for _, x := range ms {
-		e.referrerSaid(x)
+		if !e.metasWait {
+			e.referrerSaid(x)
+			continue
+		}
+		if e.d.dom.MetasDue == nil {
+			e.d.dom.MetasDue = map[*dom.Node]bool{}
+		}
+		e.d.dom.MetasDue[x] = true
 	}
 	if e.d.coming.Load() {
 		return
@@ -134,6 +144,35 @@ func (e *scriptEnv) metaPut(n *dom.Node) {
 	}
 	if e.loadTold && e.d.refresh != was {
 		z.startRefresh(e.d)
+	}
+}
+
+// metaTurn has <meta> x, that a script put in with others, act: those before
+// it have, those after it haven't.
+func (e *scriptEnv) metaTurn(x *dom.Node) {
+	if e.d.dom.SheetSet == "" && style.NamesSet(x) != "" {
+		e.sheetSet(x)
+		e.d.needs.add(dueSheets)
+		e.z.restyled()
+	}
+	delete(e.d.dom.MetasDue, x)
+	e.referrerSaid(x)
+}
+
+// sheetSet has x, just put in, say which style sheets with titles apply, if
+// none there before does.
+func (e *scriptEnv) sheetSet(x *dom.Node) {
+	d := e.d.dom
+	if d.MetasDue == nil {
+		d.MetasDue = map[*dom.Node]bool{}
+	}
+	due := d.MetasDue[x]
+	d.MetasDue[x] = true
+	if style.SheetSet(d) == "" {
+		d.SheetSet = style.NamesSet(x)
+	}
+	if !due {
+		delete(d.MetasDue, x)
 	}
 }
 

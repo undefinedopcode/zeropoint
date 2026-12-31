@@ -296,6 +296,7 @@ type scriptEnv struct {
 	rtc           rtcState              // WebRTC's connections (webrtc.go)
 	rtcHookFn     js.Value              // hears about them
 	deviceEvents  map[string]*js.Object // DeviceMotionEvent and DeviceOrientationEvent, in secure pages
+	metasWait     bool                  // a script's putting nodes in: the <meta>s wait for their turn (metaTurn)
 	comingIn      []*dom.Node           // what's been put in after what's being seen to (inserted)
 	unframed      map[*dom.Node]bool    // iframes whose windows aren't made yet (unmade)
 	setAttrValue  func(a *attrState, v js.Value, how string)
@@ -1655,6 +1656,9 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 		}
 		if x.Connected() {
 			e.cspMeta(x)
+			if e.d.dom.MetasDue[x] {
+				e.metaTurn(x)
+			}
 		}
 		if (x.Is(atom.Link) || x.IsStyle()) && x.Connected() {
 			e.linkSheet(x)

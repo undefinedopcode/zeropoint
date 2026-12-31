@@ -328,6 +328,12 @@ type Document struct {
 	// Shadows: what's written to it may have shadow roots (one with a
 	// window, or cloned from such).
 	Shadows bool
+	// SheetSet is the title of the style sheets that apply, of those with
+	// one: the first to be found's, for good ("": none yet).
+	SheetSet string
+	// MetasDue are <meta>s (and titled style sheets) in it that aren't to
+	// act yet: a script's putting them in with others, each in its turn.
+	MetasDue map[*Node]bool
 	// Gone: its window's closed. Nothing in it hears events.
 	Gone bool
 	// FieldText, if set, is what a text control holds (false: what its
