@@ -184,6 +184,9 @@ func (e *scriptEnv) startHint(rel string, attr func(string) string, given func(s
 	}
 	req.Dest = d.dest
 	if as == "style" && e.d.sheets != nil {
+		if cors {
+			e.d.sheets.asksCORS(u.String(), attr("crossorigin"))
+		}
 		f := e.d.sheets.start(u.String())
 		return &hinted{f.done, func() bool {
 			return blind || f.err != nil && !errors.Is(f.err, errSheetType) || !sriOK(integrity, []byte(f.src))

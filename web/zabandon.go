@@ -111,6 +111,7 @@ func (e *scriptEnv) tellFrame() {
 	}
 	e.frameTold, e.toldClose = true, false
 	f.loadDue, f.loaded = false, true
+	z.toldLoaded()
 	p.fireOn(h.el, "load", false)
 	p.z.sentOn(f)
 	if p.loadWait {

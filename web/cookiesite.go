@@ -167,7 +167,9 @@ func cacheKey(r *Request) string {
 	if r.Anonymous { // (what's sent without cookies may differ)
 		k += "anonymous "
 	}
-	return k + r.URL.String()
+	u := *r.URL
+	u.Fragment, u.RawFragment = "", ""
+	return k + u.String()
 }
 
 // requestJar is the jar as a request sees it, hop by hop through its

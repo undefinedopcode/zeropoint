@@ -412,9 +412,20 @@ type workerFetcher struct {
 	asked atomic.Bool
 }
 
+// isMain says whether r is for the worker's own script.
+func (wf *workerFetcher) isMain(r *Request) bool {
+	a, b := *r.URL, *wf.w.url
+	a.Fragment, a.RawFragment, b.Fragment, b.RawFragment = "", "", "", ""
+	return a.String() == b.String()
+}
+
 func (wf *workerFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
-	if r.URL.String() == wf.w.url.String() && !wf.asked.Swap(true) {
-		r.by = "other"
+	if wf.isMain(r) && !wf.asked.Swap(true) {
+		u := *wf.w.url // (with its fragment)
+		r.URL = &u
+		if r.by = "other"; wf.w.shared {
+			r.by = "-" // (no one page's)
+		}
 		return wf.fetch(ctx, r)
 	}
 	l, rec := wf.w.env.z.timed(r)
@@ -436,7 +447,7 @@ func (wf *workerFetcher) fetch(ctx context.Context, r *Request) (*Response, erro
 		return wf.f.Fetch(ctx, r)
 	}
 	main := false
-	if r.URL.String() == wf.w.url.String() {
+	if wf.isMain(r) {
 		wf.once.Do(func() { main = true })
 	}
 	net := func(q *Request) (*Response, error) {

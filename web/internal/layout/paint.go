@@ -483,6 +483,19 @@ func (pt *painter) visible(x, y, w, h float32) bool {
 	return y+h >= -1 && y <= pt.vh+1 && x+w >= -1 && x <= pt.vw+1
 }
 
+// hitFor is the element that's hit where b is: its own, or a ::before's or
+// ::after's originating one (a link's that covers a card makes all of it
+// the link); nil for none.
+func hitFor(b *Box) *dom.Node {
+	switch {
+	case b.Pseudo == "before" || b.Pseudo == "after":
+		return b.Element()
+	case b.Node != nil && !b.Anonymous && (b.Kind != Inline || b.Pseudo == ""):
+		return b.Node
+	}
+	return nil
+}
+
 // record notes a rectangle (in the document) a hit test may land on.
 func (pt *painter) record(x, y, w, h float32, n *dom.Node, b *Box) {
 	if pt.hit == nil || n == nil {
@@ -1381,8 +1394,8 @@ func (pt *painter) own(b *Box) {
 			return
 		}
 	}
-	if b.Node != nil && !b.Anonymous {
-		pt.record(b.X, b.Y, b.W, b.H, b.Node, b)
+	if n := hitFor(b); n != nil {
+		pt.record(b.X, b.Y, b.W, b.H, n, b)
 		pt.recordSVG(b)
 	}
 	if pt.hit != nil || pt.ink || pt.offSheet(b.Y, b.H) {
@@ -1739,8 +1752,8 @@ func (pt *painter) line(ln *Line, in *Box, faded bool) {
 			continue
 		}
 		if f.Kind == FragBox && !f.Box.Style.Hidden() {
-			if f.Box.Node != nil && !f.Box.Anonymous && f.Box.Pseudo == "" {
-				pt.record(f.X, f.Y, f.W, f.H, f.Box.Node, f.Box)
+			if n := hitFor(f.Box); n != nil {
+				pt.record(f.X, f.Y, f.W, f.H, n, f.Box)
 			}
 			if pt.hit == nil && !pt.ink && !after {
 				pt.inlineBox(ln, f)

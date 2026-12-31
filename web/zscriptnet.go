@@ -266,6 +266,9 @@ func (e *scriptEnv) setupNet() {
 		e.fetches[id] = cancel
 		say := func(args ...js.Value) { e.call(cb, js.Undefined, args...) }
 		// (resolved here, on the script's thread: the base URL may change)
+		if e.trackFetch {
+			req.By = "track" // (a text track's)
+		}
 		keep := saveDir != "" && wantSave(e.resolve(req.URL))
 		e.netBusy.Add(1)
 		go func() {
@@ -1334,7 +1337,7 @@ func (e *scriptEnv) setupNet() {
 					if askers == nil {
 						askers = e.imageAskers()
 					}
-					if by := askers[r.url]; by != "" {
+					if by := askers[strings.SplitN(r.url, "#", 2)[0]]; by != "" {
 						o["initiatorType"] = by
 					}
 				}
@@ -1623,11 +1626,7 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 	if policy == "" && e.worker != nil {
 		policy = e.z.docPolicy() // (a worker's: its script's response's)
 	}
-	by := req.By
-	if e.trackFetch {
-		by = "track"
-	}
-	out := Request{Referrer: e.d.hereURL(), ReferrerPolicy: policy, by: by, opaque: page == "null", unreferred: req.Referrer == "no-referrer"}
+	out := Request{Referrer: e.d.hereURL(), ReferrerPolicy: policy, by: req.By, opaque: page == "null", unreferred: req.Referrer == "no-referrer"}
 	if req.Keepalive {
 		out.life = e.ctx
 	}

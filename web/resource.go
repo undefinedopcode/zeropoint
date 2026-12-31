@@ -26,7 +26,7 @@ const resourceMax = 1000
 // resource is one request's timing. Its fetch fills it in, on what
 // goroutines it has.
 type resource struct {
-	url, by  string // as asked for (no fragment), and what for: initiatorType
+	url, by  string // as asked for, and what for: initiatorType
 	blocking bool
 	page     *url.URL
 	cors     bool
@@ -43,7 +43,11 @@ type resource struct {
 	final      time.Time // the answer's own head
 	head, end  time.Time
 	hops       []hop
-	untold     bool // a redirect of another origin's didn't say it may be told of
+	tainted    bool         // one of another origin's led to a third's
+	held       *resourceLog // a frame's page that's told of once it's loaded, no sooner
+	loaded     time.Time    // when that was
+	dropped    bool         // a file to save, not a page
+	untold     bool         // a redirect of another origin's didn't say it may be told of
 	status     int
 	image      bool
 	ctype      string
@@ -144,13 +148,11 @@ func (z *Zero) timed(r *Request) (*resourceLog, *resource) {
 	default:
 		return nil, nil
 	}
-	u := *r.URL
-	u.Fragment, u.RawFragment = "", ""
 	page := r.Initiator
 	if page == nil {
 		page = r.Referrer
 	}
-	r.rec = &resource{life: r.life, url: u.String(), by: by, image: r.Dest == "image", blocking: r.blocking, page: page, start: time.Now(),
+	r.rec = &resource{life: r.life, url: r.URL.String(), by: by, image: r.Dest == "image", blocking: r.blocking, page: page, start: time.Now(),
 		nav: r.Mode == "navigate", creds: !r.Anonymous, cors: r.Mode != "" && r.Mode != "no-cors" && r.Mode != "navigate"}
 	return &to.resources, r.rec
 }
@@ -169,9 +171,11 @@ func (l *resourceLog) timing(rec *resource, resp *Response, err error) {
 	}
 	rec.status, rec.ctype, rec.sw = resp.Status, strings.ToLower(resp.ContentType), resp.fromSW
 	cross := resp.URL != nil && rec.page != nil && !sameOrigin(resp.URL, rec.page) || rec.untold
-	rec.told = !cross || !rec.untold && timingAllowed(resp.Header, rec.page)
+	rec.told = !cross && !rec.crossed || !rec.untold && timingAllowed(resp.Header, rec.page, rec.tainted)
 	if rec.by != "" && rec.nav && (rec.status == http.StatusNoContent || rec.status == http.StatusResetContent) {
 		rec.told = false // (a frame's that came to no page)
+	} else if rec.nav && rec.by != "" && !rec.told && (rec.status < 400 || rec.by == "iframe" || rec.by == "frame") {
+		rec.held = l // (how long its answer took isn't the page's to know: only when it's loaded, as any page can)
 	}
 	rec.opaque = (cross || rec.crossed) && !rec.cors || resp.swType == "opaque"
 	if cross && rec.cors && !resp.fromSW && resp.URL.Scheme != "data" && resp.URL.Scheme != "blob" &&
@@ -196,18 +200,46 @@ func (r *resource) done(l *resourceLog, err error) {
 	if first {
 		r.end, r.failed = time.Now(), err != nil || r.refused
 	}
+	wait := r.dropped || r.held != nil && r.loaded.IsZero() && err == nil
 	r.mu.Unlock()
-	if first {
+	if first && !wait {
+		l.add(r)
+	}
+}
+
+// drop has r not be told of: it's come to a file to save.
+func (r *resource) drop() {
+	if r != nil {
+		r.mu.Lock()
+		r.dropped = true
+		r.mu.Unlock()
+	}
+}
+
+// frameLoaded says that the frame whose page r was has loaded.
+func (r *resource) frameLoaded() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	l := r.held
+	due := l != nil && r.loaded.IsZero() && !r.dropped && !r.end.IsZero()
+	if r.loaded.IsZero() {
+		r.loaded = time.Now()
+	}
+	r.mu.Unlock()
+	if due {
 		l.add(r)
 	}
 }
 
 // timingAllowed says whether a response's Timing-Allow-Origin lets page
-// know its timing.
-func timingAllowed(h http.Header, page *url.URL) bool {
+// know its timing; tainted, its redirects went round by way of others' and
+// page isn't who's asking any more, but "null".
+func timingAllowed(h http.Header, page *url.URL, tainted bool) bool {
 	for _, v := range h.Values("Timing-Allow-Origin") {
 		for _, s := range strings.Split(v, ",") {
-			if s = strings.TrimSpace(s); s == "*" || page != nil && s == origin(page) && s != "null" {
+			if s = strings.TrimSpace(s); s == "*" || tainted && s == "null" || !tainted && page != nil && s == origin(page) && s != "null" {
 				return true
 			}
 		}
@@ -276,9 +308,12 @@ func (r *resource) redirect(req *http.Request, via []*http.Request) {
 	r.hops = append(r.hops, h)
 	r.redirected = time.Now()
 	r.dns0, r.dns1, r.conn0, r.tls0, r.conn1, r.sent, r.interim, r.head = time.Time{}, time.Time{}, time.Time{}, time.Time{}, time.Time{}, time.Time{}, time.Time{}, time.Time{}
-	if r.page != nil && !sameOrigin(h.from, r.page) {
-		r.crossed = true
-		r.untold = r.untold || !timingAllowed(h.head, r.page)
+	if r.page != nil {
+		far := !sameOrigin(h.from, r.page)
+		if r.crossed = r.crossed || far; r.crossed {
+			r.untold = r.untold || !timingAllowed(h.head, r.page, r.tainted)
+		}
+		r.tainted = r.tainted || far && !sameOrigin(h.from, req.URL)
 	}
 }
 
@@ -301,6 +336,9 @@ func (r *resource) entry(at func(time.Time) float64) map[string]any {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	start, end := at(r.start), at(r.end)
+	if r.held != nil && !r.loaded.IsZero() {
+		end = at(r.loaded)
+	}
 	o := map[string]any{"name": r.url, "startTime": start, "duration": end - start, "initiatorType": r.by, "responseEnd": end,
 		"fetchStart": start, "renderBlockingStatus": "non-blocking"}
 	if r.blocking {
@@ -348,6 +386,8 @@ func (e *scriptEnv) imageAskers() map[string]string {
 			add(n.Attr("src"), "embed")
 		case "video":
 			add(n.Attr("poster"), "video")
+		case "use":
+			add(cmp.Or(n.Attr("href"), n.Attr("xlink:href")), "other")
 		case "image":
 			add(cmp.Or(n.Attr("href"), n.Attr("xlink:href")), "image")
 		}
@@ -487,7 +527,7 @@ func (r *resource) navigation(o map[string]any, page *url.URL, at func(time.Time
 	defer r.mu.Unlock()
 	told := len(r.hops) > 0
 	for _, h := range r.hops {
-		told = told && (sameOrigin(h.from, page) || timingAllowed(h.head, page))
+		told = told && (sameOrigin(h.from, page) || timingAllowed(h.head, page, false))
 	}
 	o["fetchStart"] = at(r.start)
 	r.parts(o, at, told)

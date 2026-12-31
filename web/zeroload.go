@@ -49,11 +49,12 @@ type sheetLoader struct {
 	deadline time.Time
 
 	mu      sync.Mutex
-	csp     []*cspPolicy  // the response's policies
-	links   []string      // its Link headers
-	charset string        // its encoding, once it's known: its sheets' that don't say
-	known   chan struct{} // closed once it is
-	quirks  bool          // the document's in quirks mode (see styleType)
+	csp     []*cspPolicy    // the response's policies
+	links   []string        // its Link headers
+	charset string          // its encoding, once it's known: its sheets' that don't say
+	known   chan struct{}   // closed once it is
+	cors    map[string]bool // the sheets links ask for with CORS; whether with cookies
+	quirks  bool            // the document's in quirks mode (see styleType)
 	sheets  map[string]*sheetFetch
 	from    *sheetLoader // what fetches the sheets that haven't come (arrived's)
 	ahead   *preloads    // what the preload scan's asked for
@@ -153,10 +154,28 @@ func (l *sheetLoader) startBy(u, by string, blocking bool) *sheetFetch {
 	return l.startAs(u, by, blocking, prioAuto)
 }
 
+// asksCORS notes that a link asks for the sheet at u by a crossorigin
+// attribute, attr: as it's first asked for it counts.
+func (l *sheetLoader) asksCORS(u, attr string) {
+	if l.from != nil {
+		l.from.asksCORS(u, attr)
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.cors == nil {
+		l.cors = map[string]bool{}
+	}
+	if _, ok := l.cors[u]; !ok {
+		l.cors[u] = strings.EqualFold(strings.TrimSpace(attr), "use-credentials")
+	}
+}
+
 // startLink is startBy for a link's sheet, by its priority: one for another
-// medium holds nothing up.
-func (l *sheetLoader) startLink(u string, prio priority) *sheetFetch {
-	return l.startAs(u, "link", prio != prioLowest, prio)
+// medium holds nothing up
+// (whatever its blocking attribute says), nor does one in the body.
+func (l *sheetLoader) startLink(u string, prio priority, inBody bool, attr string) *sheetFetch {
+	return l.startAs(u, "link", prio != prioLowest && (!inBody || has(dom.Keywords(attr), "render")), prio)
 }
 
 // startAs is startBy with the request's priority.
@@ -173,6 +192,7 @@ func (l *sheetLoader) startAs(u, by string, blocking bool, prio priority) *sheet
 	}
 	f := &sheetFetch{done: make(chan struct{})}
 	l.sheets[u] = f
+	cred, cors := l.cors[u]
 	go func() {
 		defer close(f.done)
 		defer f.parse()
@@ -203,7 +223,16 @@ func (l *sheetLoader) startAs(u, by string, blocking bool, prio priority) *sheet
 			return nil
 		}
 		see(pu)
-		r, err := l.fetch.Fetch(ctx, &Request{URL: pu, Referrer: l.ref, Dest: "style", by: by, blocking: blocking, prio: prio, Header: http.Header{"Accept": {"text/css,*/*;q=0.1"}}, refuse: see})
+		q := &Request{URL: pu, Referrer: l.ref, Dest: "style", by: by, blocking: blocking, prio: prio, Header: http.Header{"Accept": {"text/css,*/*;q=0.1"}}, refuse: see}
+		if cors = cors && l.ref != nil && !sameOrigin(pu, l.ref) && (pu.Scheme == "http" || pu.Scheme == "https"); cors {
+			q.Mode, q.Anonymous = "cors", !cred
+			q.Header.Set("Origin", origin(l.ref))
+		}
+		r, err := l.fetch.Fetch(ctx, q)
+		if err == nil && cors && r.swType == "" && !corsAllowed(r.Header, origin(l.ref), cred) {
+			r.Body.Close()
+			err = errors.New("the server didn't allow it (CORS)")
+		}
 		if err == nil && r.URL != nil {
 			see(r.URL)
 		}
@@ -403,7 +432,10 @@ func (l *sheetLoader) prefetch(doc *dom.Document, base *url.URL, env css.Env) {
 			rels := dom.Keywords(n.Attr("rel"))
 			if has(rels, "stylesheet") && !has(rels, "alternate") && !n.HasAttr("disabled") && !doc.Refused(n, false, n.Attr("href")) {
 				if u, err := wurl.RefIn(base, strings.TrimSpace(n.Attr("href")), docEncoding(doc)); err == nil && n.Attr("href") != "" {
-					l.startLink(u.String(), l.sheetPriority(n.Attr("media"), n.Attr("fetchpriority"), down, env))
+					if n.HasAttr("crossorigin") {
+						l.asksCORS(u.String(), n.Attr("crossorigin"))
+					}
+					l.startLink(u.String(), l.sheetPriority(n.Attr("media"), n.Attr("fetchpriority"), down, env), !n.Parent.Is(atom.Head), n.Attr("blocking"))
 				}
 			}
 		}
@@ -857,6 +889,7 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 		return nil, errDownloaded // (nothing to show: the page there stays)
 	}
 	if o.saves && z.downloadFn != nil && r.Status < 400 && downloadable(r) {
+		req.rec.drop()
 		if o.noSaves {
 			return nil, errDownloaded
 		}

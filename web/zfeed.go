@@ -227,7 +227,10 @@ func (fd *docFeed) asks(l *sheetLoader, d *zeroDoc, env css.Env) {
 					return
 				}
 			}
-			l.startLink(u.String(), l.sheetPriority(n.Attr("media"), n.Attr("fetchpriority"), false, env))
+			if n.HasAttr("crossorigin") {
+				l.asksCORS(u.String(), n.Attr("crossorigin"))
+			}
+			l.startLink(u.String(), l.sheetPriority(n.Attr("media"), n.Attr("fetchpriority"), false, env), n.Parent == nil || !n.Parent.Is(atom.Head), n.Attr("blocking"))
 		}
 	})
 	l.mu.Lock()

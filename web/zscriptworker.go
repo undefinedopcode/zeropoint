@@ -315,8 +315,6 @@ func (e *scriptEnv) workerFetch(u string, imported bool) (src string, reply *hos
 	req := hostRequest{URL: u, Method: "GET", By: "other"}
 	if imported {
 		req.Mode = "no-cors"
-	} else if e.worker != nil && e.worker.shared {
-		req.By = "-" // (no one page's)
 	}
 	if at, err := url.Parse(u); err == nil {
 		if !imported {

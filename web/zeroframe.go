@@ -855,6 +855,7 @@ func (z *Zero) frameState(f *zframe) {
 		if x := f.child.js; x != nil {
 			x.toldClose = false
 		}
+		f.child.toldLoaded()
 		if e := z.scriptsOn(); e != nil {
 			f.telling = true
 			e.fireOn(f.el, "load", false)
@@ -1102,4 +1103,12 @@ func controlID(e zp.Event) string {
 		return e.ID
 	}
 	return ""
+}
+
+// toldLoaded says that the page z's element is in is about to hear that
+// its page has loaded.
+func (z *Zero) toldLoaded() {
+	if d := z.cur; d != nil && d.timing != nil {
+		d.timing.rec.frameLoaded()
+	}
 }

@@ -2294,6 +2294,9 @@ func (e *scriptEnv) linkSheet(x *dom.Node) {
 		return
 	}
 	delete(e.d.dom.NoStyle, dom.StyleOf{Node: x})
+	if x.HasAttr("crossorigin") {
+		e.d.sheets.asksCORS(u, x.Attr("crossorigin"))
+	}
 	f := e.d.sheets.start(u)
 	late := false
 	if strings.HasPrefix(u, "data:") {

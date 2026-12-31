@@ -1,6 +1,7 @@
 package web
 
 import (
+	zp "github.com/undefinedopcode/zeropoint"
 	"testing"
 	"time"
 )
@@ -128,5 +129,26 @@ func TestElementsAtPoint(t *testing.T) {
 		if got := eval(t, z, c[0]); got != c[1] {
 			t.Errorf("%s is %q, not %q", c[0], got, c[1])
 		}
+	}
+}
+
+// A link's ::after stretched over a card makes all of the card the link:
+// under the pointer, hovered, clicked.
+func TestStretchedLink(t *testing.T) {
+	z := scripted(t, onePage(`<!DOCTYPE html><style>body { margin: 0 } #card { position: relative; width: 200px; height: 100px }
+a::after { content: ""; position: absolute; inset: 0 } a:hover { color: red } #f::before { content: ""; float: left; width: 50px; height: 50px }</style>
+<div id=card><a id=a href="#there">link</a></div><div id=f>x</div>`), "https://e.com/")
+	if got, want := eval(t, z, `[document.elementsFromPoint(150, 80).map(e => e.id || e.localName), document.elementFromPoint(10, 130).id].join()`), "a,card,body,html,f"; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+	z.Pointer(zp.WebPointer{Action: zp.WebMove, X: 150, Y: 80})
+	z.relayout()
+	if got := eval(t, z, `getComputedStyle(a).color`); got != "rgb(255, 0, 0)" {
+		t.Errorf("hovered at its ::after, it's %s", got)
+	}
+	z.Pointer(zp.WebPointer{Action: zp.WebPress, Button: zp.ButtonLeft, X: 150, Y: 80})
+	z.Pointer(zp.WebPointer{Action: zp.WebRelease, Button: zp.ButtonLeft, X: 150, Y: 80})
+	if got := eval(t, z, `location.hash`); got != "#there" {
+		t.Errorf("a click there led to %q", got)
 	}
 }

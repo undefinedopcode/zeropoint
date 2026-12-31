@@ -193,7 +193,10 @@ func (s *pageScan) link(a map[string]string, has1 func(string) bool) {
 	if u == nil || !s.allowed("style-src-elem", func(l []string) bool { return styleURLOK(l, u, s.page, a["nonce"]) }) {
 		return
 	}
-	s.sheets.startLink(u.String(), s.sheets.sheetPriority(a["media"], a["fetchpriority"], s.body && s.images > 0, s.env))
+	if has1("crossorigin") {
+		s.sheets.asksCORS(u.String(), a["crossorigin"])
+	}
+	s.sheets.startLink(u.String(), s.sheets.sheetPriority(a["media"], a["fetchpriority"], s.body && s.images > 0, s.env), s.body, a["blocking"])
 }
 
 // hint sees a preload or modulepreload (as startHint asks for them, once
@@ -271,7 +274,7 @@ func (s *pageScan) script(a map[string]string, has1 func(string) bool) {
 	}
 	later := has1("async") || has1("defer")
 	r := &Request{URL: u, Dest: "script", integrity: a["integrity"], Header: http.Header{"Accept": {"*/*"}},
-		blocking: !s.body && !later && !module, prio: scriptPriority(later && !module, s.body && s.images > 0, a["fetchpriority"])}
+		blocking: !s.body && !later && !module || has(dom.Keywords(a["blocking"]), "render"), prio: scriptPriority(later && !module, s.body && s.images > 0, a["fetchpriority"])}
 	if has1("crossorigin") || module {
 		s.cors(r, strings.EqualFold(strings.TrimSpace(a["crossorigin"]), "use-credentials"))
 	}
