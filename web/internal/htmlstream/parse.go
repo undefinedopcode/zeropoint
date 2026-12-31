@@ -160,6 +160,9 @@ func (p *parser) elementInScope(s scope, matchTags ...a.Atom) bool {
 func (p *parser) clearStackToContext(s scope) {
 	for i := len(p.oe) - 1; i >= 0; i-- {
 		tagAtom := p.oe[i].DataAtom
+		if p.oe[i].Namespace != "" {
+			continue
+		}
 		switch s {
 		case tableScope:
 			if tagAtom == a.Html || tagAtom == a.Table || tagAtom == a.Template {
@@ -271,7 +274,7 @@ func (p *parser) fosterParent(n *Node) {
 	var table, parent, prev, template *Node
 	var i int
 	for i = len(p.oe) - 1; i >= 0; i-- {
-		if p.oe[i].DataAtom == a.Table {
+		if p.oe[i].DataAtom == a.Table && p.oe[i].Namespace == "" {
 			table = p.oe[i]
 			break
 		}
@@ -279,7 +282,7 @@ func (p *parser) fosterParent(n *Node) {
 
 	var j int
 	for j = len(p.oe) - 1; j >= 0; j-- {
-		if p.oe[j].DataAtom == a.Template {
+		if p.oe[j].DataAtom == a.Template && p.oe[j].Namespace == "" {
 			template = p.oe[j]
 			break
 		}
@@ -462,8 +465,12 @@ func (p *parser) resetInsertionMode() {
 		if last && p.context != nil {
 			n = p.context
 		}
+		tag := n.DataAtom
+		if n.Namespace != "" {
+			tag = 0 // (none of these)
+		}
 
-		switch n.DataAtom {
+		switch tag {
 		case a.Td, a.Th:
 			// TODO: remove this divergence from the HTML5 spec.
 			//
@@ -480,10 +487,6 @@ func (p *parser) resetInsertionMode() {
 		case a.Table:
 			p.im = inTableIM
 		case a.Template:
-			// TODO: remove this divergence from the HTML5 spec.
-			if n.Namespace != "" {
-				continue
-			}
 			p.im = p.templateStack.top()
 		case a.Head:
 			// TODO: remove this divergence from the HTML5 spec.
@@ -667,24 +670,6 @@ func inHeadIM(p *parser) bool {
 			// Ignore the token.
 			return true
 		case a.Template:
-			// TODO: remove this divergence from the HTML5 spec.
-			//
-			// We don't handle all of the corner cases when mixing foreign
-			// content (i.e. <math> or <svg>) with <template>. Without this
-			// early return, we can get into an infinite loop, possibly because
-			// of the "TODO... further divergence" a little below.
-			//
-			// As a workaround, if we are mixing foreign content and templates,
-			// just ignore the rest of the HTML. Foreign content is rare and a
-			// relatively old HTML feature. Templates are also rare and a
-			// relatively new HTML feature. Their combination is very rare.
-			for _, e := range p.oe {
-				if e.Namespace != "" {
-					p.im = ignoreTheRemainingTokens
-					return true
-				}
-			}
-
 			p.addElement()
 			p.afe = append(p.afe, &scopeMarker)
 			p.framesetOK = false
@@ -708,16 +693,7 @@ func inHeadIM(p *parser) bool {
 			// TODO: remove this further divergence from the HTML5 spec.
 			//
 			// See https://bugs.chromium.org/p/chromium/issues/detail?id=829668
-			p.generateImpliedEndTags()
-			for i := len(p.oe) - 1; i >= 0; i-- {
-				if n := p.oe[i]; n.Namespace == "" && n.DataAtom == a.Template {
-					p.oe = p.oe[:i]
-					break
-				}
-			}
-			p.clearActiveFormattingElements()
-			p.templateStack.pop()
-			p.resetInsertionMode()
+			p.endTemplate()
 			return true
 		default:
 			// Ignore the token.
@@ -1861,16 +1837,7 @@ func inTemplateIM(p *parser) bool {
 		// TODO: remove this divergence from the HTML5 spec.
 		//
 		// See https://bugs.chromium.org/p/chromium/issues/detail?id=829668
-		p.generateImpliedEndTags()
-		for i := len(p.oe) - 1; i >= 0; i-- {
-			if n := p.oe[i]; n.Namespace == "" && n.DataAtom == a.Template {
-				p.oe = p.oe[:i]
-				break
-			}
-		}
-		p.clearActiveFormattingElements()
-		p.templateStack.pop()
-		p.resetInsertionMode()
+		p.endTemplate()
 		return false
 	}
 	return false
@@ -2065,10 +2032,6 @@ func afterAfterFramesetIM(p *parser) bool {
 	default:
 		// Ignore the token.
 	}
-	return true
-}
-
-func ignoreTheRemainingTokens(p *parser) bool {
 	return true
 }
 

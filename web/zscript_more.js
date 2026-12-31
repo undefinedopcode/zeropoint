@@ -196,18 +196,9 @@
   // as a tag's.
   (function (P, dataOf) {
     if (!P || !dataOf) return;
-    var ents = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
     function read(pi) {
       if (!(pi instanceof g.ProcessingInstruction)) illegal();
-      var s = dataOf.get.call(pi), re = /\s*([^\s=<>"'\/]+)\s*=\s*(?:"([^"<]*)"|'([^'<]*)')(?=\s|$)/y, out = new Map(), m, at = 0;
-      while ((m = re.exec(s))) {
-        at = re.lastIndex;
-        if (out.has(m[1])) return new Map();
-        out.set(m[1], (m[2] === undefined ? m[3] : m[2]).replace(/&(?:#x([0-9a-f]+)|#(\d+)|(\w+));/gi, function (t, x, d, n) {
-          return x ? String.fromCodePoint(parseInt(x, 16)) : d ? String.fromCodePoint(+d) : own.call(ents, n) ? ents[n] : t;
-        }));
-      }
-      return /\S/.test(s.slice(at)) ? new Map() : out;
+      return new Map(host.instructionAttrs(pi));
     }
     function write(pi, map) {
       dataOf.set.call(pi, Array.from(map, function (a) {

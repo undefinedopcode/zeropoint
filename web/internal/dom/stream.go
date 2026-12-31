@@ -213,6 +213,13 @@ type Builder struct {
 	// frag is what a fragment's being parsed into, instead of all of a
 	// document.
 	frag *FragmentStream
+	// patches are the <template for>s being parsed whose contents go
+	// elsewhere, by them; marks where such may, once looked for.
+	patches map[*Node]*patch
+	marks   *marks
+	// atEnd: what's being put with nothing to go before is for its
+	// parent's very end, not where frag's place is.
+	atEnd bool
 	// loose: what's being put is straight in the fragment, or in an
 	// element its sanitizer unwrapped: a <template> there is one.
 	loose bool
@@ -274,6 +281,7 @@ func (b *Builder) Add(p *Parsed) {
 		}
 	}()
 	if b.Live {
+		b.marks = nil // (scripts may have been at them)
 		b.fresh = map[*Node]bool{}
 		defer func() {
 			b.fresh = nil
@@ -298,17 +306,15 @@ func (b *Builder) Add(p *Parsed) {
 					i++
 				}
 			}
-			var ref *Node
-			if b.frag != nil {
-				ref = b.frag.at(s.parent)
-			}
-			b.put(b.in(s.parent), ref, s.n)
+			b.putIn(s.parent, s.n)
 		case htmlstream.Foster:
 			if t := s.table; t != nil && t.Parent != nil {
 				b.put(t.Parent, t, s.n)
 			} else {
-				b.put(b.in(s.parent), nil, s.n)
+				b.putIn(s.parent, s.n)
 			}
+		case htmlstream.Ended:
+			b.patched(s.n)
 		case htmlstream.Move:
 			if b.frag != nil && b.frag.open[s.n] {
 				continue // (it's unwrapped: what was in it is where it was)
@@ -380,9 +386,19 @@ func (b *Builder) stands(n *Node) *Node {
 	return n
 }
 
+// putIn puts n where what's parsed at the end of parent goes.
+func (b *Builder) putIn(parent, n *Node) {
+	to, ref, at := b.place(parent)
+	b.atEnd = at && ref == nil
+	b.put(to, ref, n)
+	b.atEnd = false
+}
+
 // in is what what's parsed in n goes in.
 func (b *Builder) in(n *Node) *Node {
 	switch {
+	case b.patches[n] != nil:
+		return b.patches[n].to
 	case n.Type == DocumentNode:
 		return b.d.Root // (the parser's own stands for it)
 	case b.roots[n] != nil:
@@ -462,6 +478,7 @@ func (b *Builder) putLive(parent, ref, n *Node, made bool) {
 	}
 	if strings.Contains(n.Tag, "-") || n.HasAttr("is") {
 		clear(b.fresh) // (its constructor may have looked at any)
+		b.marks = nil
 	} else {
 		b.fresh[n] = true
 	}
@@ -505,13 +522,21 @@ func (b *Builder) put(parent, ref, n *Node) {
 				b.subs = map[*Node]*Node{}
 			}
 			b.subs[n], b.made = x, x
+			b.marks = nil
 			n = x
 			if ref != nil && ref.Parent != parent {
 				ref = nil
 			}
 		}
 	}
+	if (n.doc == nil || n == b.made) && b.patching(parent, n) {
+		b.made = nil
+		return
+	}
 	b.put1(parent, ref, n)
+	if b.marks != nil {
+		b.marks.add(n)
+	}
 	b.made = nil
 	if b.frag != nil && b.frag.o.Made != nil && n.Type == ElementNode {
 		b.frag.o.Made(n)
@@ -690,9 +715,9 @@ func (b *Builder) registry(parent, n *Node) {
 	}
 }
 
-// shadow makes n's parent a shadow root if n's a <template> that says so:
-// what's in it goes there then, and it nowhere.
-func (b *Builder) shadow(parent, n *Node) bool {
+// willHost says whether n, in parent, is a <template> that makes it a
+// shadow root.
+func (b *Builder) willHost(parent, n *Node) bool {
 	if n.Tag != "template" || n.Namespace != "" || b.loose || b.plain || b.frag != nil && b.frag.o.Plain || !ShadowHostOK(parent) || parent.shadow != nil {
 		return false
 	}
@@ -700,6 +725,16 @@ func (b *Builder) shadow(parent, n *Node) bool {
 	if mode != "open" && mode != "closed" || parent.doc.NoShadow != nil && parent.doc.NoShadow(parent) {
 		return false
 	}
+	return true
+}
+
+// shadow makes n's parent a shadow root if n's a <template> that says so:
+// what's in it goes there then, and it nowhere.
+func (b *Builder) shadow(parent, n *Node) bool {
+	if !b.willHost(parent, n) {
+		return false
+	}
+	mode := LowerASCII(n.Attr("shadowrootmode"))
 	r := &Node{Type: FragmentNode, doc: parent.doc, host: parent,
 		sr: &ShadowRoot{Mode: mode, Manual: LowerASCII(n.Attr("shadowrootslotassignment")) == "manual", RefTarget: refTargetOf(n), DelegatesFocus: n.HasAttr("shadowrootdelegatesfocus"),
 			Serializable: n.HasAttr("shadowrootserializable"), Clonable: n.HasAttr("shadowrootclonable"), Internals: true, Declarative: true}}

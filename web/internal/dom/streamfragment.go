@@ -116,6 +116,7 @@ func (f *FragmentStream) Aside(do func()) {
 	do()
 	d.parsing = was
 	clear(f.b.fresh) // (they may have looked at any)
+	f.b.marks = nil
 }
 
 // goes is before what in parent n goes, if anywhere: where the stream's
@@ -126,7 +127,7 @@ func (f *FragmentStream) goes(parent, ref, n *Node) (*Node, bool) {
 	if parent.doc == nil && !inert {
 		parent.doc = f.into.doc // (a clone, not put anywhere yet)
 	}
-	if parent == f.into && ref == nil {
+	if parent == f.into && ref == nil && !f.b.atEnd {
 		if f.Lost() {
 			f.lost = true
 			f.drop(n)

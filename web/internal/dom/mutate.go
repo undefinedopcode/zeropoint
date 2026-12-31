@@ -138,8 +138,9 @@ func (d *Document) ParseFragment(ctx *Node, s string, root *Node) *Node {
 			hctx = &html.Node{Type: html.ElementNode, Data: ctx.Tag, DataAtom: atom.Lookup([]byte(ctx.Tag)), Namespace: ns}
 		}
 	}
-	if d.Quirks && strings.Contains(LowerASCII(s), "<table") {
-		return d.SanitizedFragment(ctx, s, root, nil) // (a table in a <p> stays there)
+	if low := LowerASCII(s); d.Quirks && strings.Contains(low, "<table") || // (a table in a <p> stays there)
+		strings.Contains(low, "<template") && (strings.Contains(low, "<?") || strings.Contains(low, "<svg") || strings.Contains(low, "<math")) { // (patches, or what html's parser leaves off at)
+		return d.SanitizedFragment(ctx, s, root, nil)
 	}
 	f := d.NewFragment()
 	nodes, err := html.ParseFragment(bytes.NewReader(markPIs([]byte(s))), hctx)

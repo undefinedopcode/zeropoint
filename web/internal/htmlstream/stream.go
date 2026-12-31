@@ -35,6 +35,8 @@ const (
 	Remove
 	// Attrs gives Node those of Attr it hasn't.
 	Attrs
+	// Ended is the end of Node, a <template for>.
+	Ended
 )
 
 // Step is one thing the parser does to the document.
@@ -144,6 +146,26 @@ func (p *parser) ended(n *Node) {
 		p.flush()
 		p.stopped = true
 	}
+}
+
+// endTemplate closes the last <template>, with what's open in it.
+func (p *parser) endTemplate() {
+	p.generateImpliedEndTags()
+	for i := len(p.oe) - 1; i >= 0; i-- {
+		if n := p.oe[i]; n.Namespace == "" && n.DataAtom == atom.Template {
+			p.oe = p.oe[:i]
+			for _, a := range n.Attr {
+				if a.Key == "for" && a.Namespace == "" {
+					p.step(Step{Kind: Ended, Node: n})
+					break
+				}
+			}
+			break
+		}
+	}
+	p.clearActiveFormattingElements()
+	p.templateStack.pop()
+	p.resetInsertionMode()
 }
 
 // notRaw says the tag just read has markup in it after all.

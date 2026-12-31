@@ -24,8 +24,8 @@ import (
 )
 
 const (
-	maxFrameDepth = 10 // frames in frames in ...
-	maxFrames     = 64 // live frames in one document
+	maxFrameDepth = 10  // frames in frames in ...
+	maxFrames     = 128 // live frames in one document
 )
 
 // zframe is an iframe's browsing context.

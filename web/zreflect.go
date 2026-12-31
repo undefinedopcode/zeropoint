@@ -132,7 +132,7 @@ var reflSpecs = map[string]string{
 	"HTMLPreElement":       `width:l(0)`,
 	"HTMLProgressElement":  `value:progress max:dp(1)`,
 	"HTMLQuoteElement":     `cite:u`,
-	"HTMLTemplateElement": `shadowRootMode:e(open|closed;) shadowRootSlotAssignment:e(named|manual;named) shadowRootDelegatesFocus:b shadowRootClonable:b shadowRootSerializable:b shadowRootReferenceTarget:sn
+	"HTMLTemplateElement": `htmlFor=for shadowRootMode:e(open|closed;) shadowRootSlotAssignment:e(named|manual;named) shadowRootDelegatesFocus:b shadowRootClonable:b shadowRootSerializable:b shadowRootReferenceTarget:sn
 		shadowRootCustomElementRegistry`,
 	"HTMLScriptElement":       `blocking:tl src:u type noModule:b charset defer:b crossOrigin:$CORS integrity event htmlFor=for referrerPolicy:$RP fetchPriority:e(high|low|auto;auto)`,
 	"HTMLSelectElement":       `autocomplete:c disabled:b multiple:b name required:b size:ul(0)`,

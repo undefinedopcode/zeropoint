@@ -391,6 +391,16 @@ func (e *scriptEnv) setupNet() {
 		d.URL = c.Arg(2).String()
 		return e.wrap(madeBy(inertScripts(d.Root), e))
 	})
+	// instructionAttrs(pi): a processing instruction's attributes, pairs.
+	host.SetOperation("instructionAttrs", 1, func(c js.Call) js.Value {
+		var out []any
+		if n := e.nodeOf(c.Arg(0)); n != nil {
+			for _, a := range n.InstructionAttrs() {
+				out = append(out, []any{a.Name, a.Value})
+			}
+		}
+		return e.vm.ToValue(out)
+	})
 	// parseUnsafe(html): Document.parseHTMLUnsafe's.
 	host.SetOperation("parseUnsafe", 0, func(c js.Call) js.Value {
 		d, err := dom.ParseString(c.Arg(0).String())

@@ -258,6 +258,9 @@ func (e *scriptEnv) htmlInto(n *dom.Node, where, markup, conf string, run bool) 
 	var f *dom.Node
 	if conf != "" {
 		f = d.SanitizedFragment(asElement(ctx), markup, root, e.keeping(conf))
+	} else if strings.Contains(markup, "<?") && strings.Contains(dom.LowerASCII(markup), "shadowrootmode") {
+		// (with shadow roots made as it goes: such isn't a patch)
+		f = d.SanitizedFragment(asElement(ctx), markup, root, func(*dom.Node) (keep, unwrap bool) { return true, false })
 	} else {
 		f = d.ParseFragment(asElement(ctx), markup, root)
 		d.Declarative(f, nil)

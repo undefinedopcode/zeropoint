@@ -20,6 +20,9 @@ import (
 // parseWhole is the parser before it was a stream: golang.org/x/net/html's,
 // its tree made ours when it's all there.
 func parseWhole(src string) (*Document, error) {
+	if low := LowerASCII(src); strings.Contains(low, "<template") && (strings.Contains(low, "<svg") || strings.Contains(low, "<math")) {
+		return ParseScripting(strings.NewReader(src), true) // (html's stops at a <template> in those)
+	}
 	root, err := html.ParseWithOptions(bytes.NewReader(markPIs([]byte(src))), html.ParseOptionEnableScripting(true))
 	if err != nil {
 		return nil, err
