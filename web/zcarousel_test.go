@@ -1,6 +1,7 @@
 package web
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -101,5 +102,17 @@ func TestColumnMarkers(t *testing.T) {
 	z.Settle(testText, 800, 600, time.Second)
 	if n := len(z.page.MarkGroups()); n != 0 {
 		t.Errorf("%d groups, want none", n)
+	}
+}
+
+// A multi-column box scrolls to the end of its last column, whichever way
+// its lines go (as Chrome has it).
+func TestColumnReach(t *testing.T) {
+	for wm, want := range map[string]string{"horizontal-tb": "1500 90", "vertical-rl": "300 150", "vertical-lr": "300 150"} {
+		z := scripted(t, onePage(`<!doctype html><style>.m { overflow: auto; width: 300px; height: 90px; columns: 3; gap: 0; column-fill: auto; writing-mode: `+wm+` }
+.m p { margin: 0; inline-size: 20px; block-size: 90px }</style><div class=m id=m>`+strings.Repeat("<p></p>", 15)+`</div>`), "https://e.com/")
+		if got := eval(t, z, `m.scrollWidth + " " + m.scrollHeight`); got != want {
+			t.Errorf("%s: %s, want %s", wm, got, want)
+		}
 	}
 }

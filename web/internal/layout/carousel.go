@@ -3,6 +3,7 @@ package layout
 import (
 	"golang.org/x/net/html/atom"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -162,13 +163,20 @@ func columnsOf(b *Box) (out [][4]float32) {
 		if p.span != nil {
 			continue
 		}
-		h := cs.h
+		top, h := p.out, cs.h
 		for _, s := range cs.sets {
 			if i >= s.first && i < s.first+s.n {
-				h = s.h
+				top, h = s.top, s.h // (a piece turned over isn't put by its own top)
 			}
 		}
-		out = append(out, [4]float32{b.B[3] + b.P[3] + p.x, p.out, cs.w, h})
+		out = append(out, [4]float32{b.B[3] + b.P[3] + p.x, top, cs.w, h})
+	}
+	_, over := turnedIn(b)
+	if b.vwrap {
+		over = b.Parent != nil && b.Parent.Style != nil && flowOf(b.Parent) == "vertical-lr"
+	}
+	if over { // (the last's the first: flip)
+		slices.Reverse(out)
 	}
 	return out
 }
