@@ -817,8 +817,8 @@ func (e *scriptEnv) setupForms() {
 		if !n.Is(atom.Img) {
 			return js.Undefined
 		}
-		u, _ := e.imgSource(n)
-		if !n.Near && e.d.dom.HoldLazy && layout.Lazy(n) {
+		u, _ := e.imgNow(n)
+		if !n.Near && n.Shown == nil && e.d.dom.HoldLazy && layout.Lazy(n) {
 			return "" // (none yet)
 		}
 		return u
@@ -2358,8 +2358,8 @@ func absElement(n *dom.Node) *dom.Node {
 // error on it when that's done.
 func (e *scriptEnv) imgLoad(n *dom.Node) {
 	was, busy := e.imgAt[n]
-	u, _ := e.imgSource(n)
-	if !busy || was != u {
+	u, density := e.imgSource(n)
+	if !busy || was.URL != u {
 		e.decodeEnds(n, false) // (what's fetched already goes on)
 	}
 	delete(e.imgAt, n)
@@ -2377,6 +2377,9 @@ func (e *scriptEnv) imgLoad(n *dom.Node) {
 			e.autoSized = map[*dom.Node]bool{}
 		}
 		e.autoSized[n] = true
+	}
+	if u == "" {
+		e.showImage(n, dom.ShownImage{})
 	}
 	if !imgAsks(n) {
 		delete(e.imgLoads, n) // taken away: no load
@@ -2397,9 +2400,11 @@ func (e *scriptEnv) imgLoad(n *dom.Node) {
 		if e.imgLoads[n] != seq {
 			return // its src changed since
 		}
+		got := e.imgAt[n]
 		delete(e.imgLoads, n)
 		delete(e.imgAt, n)
 		delete(e.imgHere, n)
+		e.showImage(n, got)
 		e.decodeEnds(n, ok)
 		if ok {
 			e.fireOn(n, "load", false)
@@ -2426,10 +2431,7 @@ func (e *scriptEnv) imgLoad(n *dom.Node) {
 	// (what a script says of it next still counts, unless it's here)
 	known, here := e.z.imageKnown(u)
 	if here {
-		if e.imgHere == nil {
-			e.imgHere = map[*dom.Node]bool{}
-		}
-		e.imgHere[n] = true
+		e.imgIsHere(n, dom.ShownImage{URL: u, Density: density})
 	}
 	if (e.agent.depth > 0 || e.vm.Running()) && e.microtask != nil && !known {
 		e.inMicrotask(begin)
@@ -2441,11 +2443,8 @@ func (e *scriptEnv) imgLoad(n *dom.Node) {
 // imgBegin fetches n's image, then calls end.
 func (e *scriptEnv) imgBegin(n *dom.Node, lazy bool, end func(ok bool)) {
 	then := e.z.imageThen
-	u, _ := e.imgSource(n)
-	if e.imgAt == nil {
-		e.imgAt = map[*dom.Node]string{}
-	}
-	e.imgAt[n] = u
+	u, density := e.imgSource(n)
+	e.imgBegun(n, dom.ShownImage{URL: u, Density: density})
 	if n.HasAttr("srcset") || n.Parent != nil && n.Parent.Is(atom.Picture) {
 		if e.choices == nil {
 			e.choices = map[*dom.Node]string{}
@@ -2466,12 +2465,18 @@ func (e *scriptEnv) imgBegin(n *dom.Node, lazy bool, end func(ok bool)) {
 		return
 	}
 	start := func() {
-		u, _ := e.imgSource(n) // (by its size, now, for sizes=auto)
+		u, density := e.imgSource(n) // (by its size, now, for sizes=auto)
+		if _, ours := e.imgLoads[n]; ours {
+			e.imgBegun(n, dom.ShownImage{URL: u, Density: density})
+		}
 		cred, asks := imgCORS(n)
 		if !asks || !e.crossOrigin(u) {
 			then(u, func(_, _ int, ok bool) {
 				e.post(func() { end(ok) })
 			})
+			if _, here := e.z.imageKnown(u); here && !e.imgHere[n] && e.imgLoads[n] != 0 {
+				e.imgIsHere(n, dom.ShownImage{URL: u, Density: density}) // (a data: one)
+			}
 			return
 		}
 		// With crossorigin, it loads only if the server lets the page have it.
@@ -2678,7 +2683,7 @@ func (e *scriptEnv) imgArrived(n *dom.Node) bool {
 	return im != nil && im.done
 }
 
-// imgSource is the image an <img> shows (as its srcset picks it), made
+// imgSource is the image an <img> asks for (as its srcset picks it), made
 // absolute ("" if none), and that image's pixels per CSS pixel.
 func (e *scriptEnv) imgSource(n *dom.Node) (string, float64) {
 	if n.IsSVG("image") {
@@ -2687,7 +2692,7 @@ func (e *scriptEnv) imgSource(n *dom.Node) (string, float64) {
 		}
 		return "", 1
 	}
-	src, density := layout.ImageSource(n, e.z.imageEnv(e.d))
+	src, density := layout.ChooseSource(n, e.z.imageEnv(e.d))
 	if src == "" {
 		return "", 1
 	}
@@ -2711,7 +2716,7 @@ func (e *scriptEnv) imgBox(n *dom.Node) (w, h float32, ok bool) {
 
 // imgNatural is an <img>'s natural size, in CSS px (0×0 until loaded).
 func (e *scriptEnv) imgNatural(n *dom.Node) (w, h int) {
-	u, density := e.imgSource(n)
+	u, density := e.imgNow(n)
 	if n.Is(atom.Input) {
 		if s := strings.TrimSpace(n.Attr("src")); s != "" {
 			u, density = e.resolve(s), 1

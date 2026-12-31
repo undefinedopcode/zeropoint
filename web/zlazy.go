@@ -112,7 +112,7 @@ func (e *scriptEnv) autoImages() {
 func (e *scriptEnv) imagesLeft(n *dom.Node) {
 	n.WalkShadow(func(x *dom.Node) bool {
 		if x.Started && isImg(x) {
-			x.Started, x.Near, x.AutoLaid = false, false, false
+			x.Started, x.Near, x.AutoLaid, x.Shown = false, false, false, nil
 			e.decodeEnds(x, false)
 			delete(e.imgLoads, x)
 			delete(e.imgAt, x)
@@ -156,11 +156,71 @@ func (e *scriptEnv) choiceImages() {
 	}
 }
 
+// imgBegun notes that the image n's to show next, s, is being fetched.
+func (e *scriptEnv) imgBegun(n *dom.Node, s dom.ShownImage) {
+	if e.imgAt == nil {
+		e.imgAt = map[*dom.Node]dom.ShownImage{}
+	}
+	e.imgAt[n] = s
+}
+
+// showImage has n show s from now on, and not what it did.
+func (e *scriptEnv) showImage(n *dom.Node, s dom.ShownImage) {
+	if n.IsSVG("image") || n.Shown != nil && *n.Shown == s || n.Shown == nil && s.URL == "" {
+		return
+	}
+	was := n.Shown
+	if n.Shown = &s; s.URL == "" {
+		n.Shown = nil
+	}
+	if was == nil {
+		if u, d := e.imgSource(n); (dom.ShownImage{URL: u, Density: d}) == s {
+			return // (as it's laid out)
+		}
+	}
+	n.MarkStyle(false)
+	if d := n.Doc(); d != nil {
+		d.Shape++
+		d.Version++ // (what's been measured isn't so now)
+	}
+	if e.d != nil {
+		e.d.needs.add(dueTree | dueLayout) // (its style's the same)
+	}
+	e.z.restyled()
+}
+
+// imgIsHere has n show s, which was here when it was asked for, at once.
+func (e *scriptEnv) imgIsHere(n *dom.Node, s dom.ShownImage) {
+	if e.imgHere == nil {
+		e.imgHere = map[*dom.Node]bool{}
+	}
+	e.imgHere[n] = true
+	e.z.imagesCome()
+	e.showImage(n, s)
+}
+
+// imgNow is the image n has as scripts are told, and its density: while
+// another's on its way, none, once that's asked for.
+func (e *scriptEnv) imgNow(n *dom.Node) (string, float64) {
+	if _, loading := e.imgLoads[n]; loading && !n.IsSVG("image") && !e.imgHere[n] {
+		if _, begun := e.imgAt[n]; begun || n.Shown == nil {
+			return "", 1
+		}
+	}
+	if n.Shown != nil {
+		return n.Shown.URL, n.Shown.Density
+	}
+	return e.imgSource(n)
+}
+
 // reselect shows n's other source, u, once it's come.
 func (e *scriptEnv) reselect(n *dom.Node, u string) {
 	e.imgSeq++
 	seq := e.imgSeq
 	e.imgLoads[n] = seq
+	_, density := e.imgSource(n)
+	got := dom.ShownImage{URL: u, Density: density}
+	e.imgBegun(n, got)
 	e.z.wantImage(u)
 	e.z.imageThen(u, func(_, _ int, ok bool) {
 		e.post(func() {
@@ -169,6 +229,8 @@ func (e *scriptEnv) reselect(n *dom.Node, u string) {
 				return
 			}
 			delete(e.imgLoads, n)
+			delete(e.imgAt, n)
+			e.showImage(n, got)
 			if ok {
 				e.fireOn(n, "load", false)
 			} else {

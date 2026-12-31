@@ -10,13 +10,22 @@ import (
 	"golang.org/x/net/html/atom"
 )
 
-// ImageSource is the image an <img> shows, as HTML's source selection
+// ImageSource is the image an <img> shows: the one that's come (n.Shown),
+// or else what ChooseSource picks.
+func ImageSource(n *dom.Node, env css.Env) (src string, density float64) {
+	if n.Shown != nil {
+		return n.Shown.URL, n.Shown.Density
+	}
+	return ChooseSource(n, env)
+}
+
+// ChooseSource is the image an <img> asks for, as HTML's source selection
 // picks it in env: from its <picture>'s <source>s (the first whose media
 // matches and whose type can be shown), else its own srcset and src, the
 // candidate whose density is the least at or above the device's. density
 // is the chosen image's pixels per CSS pixel, which its natural size is
 // divided by. With no viewport in env, it's src (or srcset's first).
-func ImageSource(n *dom.Node, env css.Env) (src string, density float64) {
+func ChooseSource(n *dom.Node, env css.Env) (src string, density float64) {
 	src = strings.TrimSpace(n.Attr("src"))
 	if env.Width <= 0 {
 		if src == "" {

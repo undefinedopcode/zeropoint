@@ -135,6 +135,10 @@ type Node struct {
 	// inner is a <select>'s ::picker(select), or a <details>'
 	// ::details-content (inner.go).
 	inner *Node
+	// Shown is the image an <img> or image button shows, once one's come
+	// (or couldn't): it stays while another that its attributes ask for by
+	// now is on its way. (Copies have none.)
+	Shown *ShownImage
 	// AutoW is an <img sizes=auto>'s width in the layout, once AutoLaid.
 	AutoW    float32
 	AutoLaid bool
@@ -943,6 +947,13 @@ func markUp(n *Node, bits, extra Dirty) {
 		up.Dirty |= bits | extra
 		p = up
 	}
+}
+
+// ShownImage is an image an element shows: its address, and its pixels
+// per CSS pixel.
+type ShownImage struct {
+	URL     string
+	Density float64
 }
 
 // MarkLayout marks n's box for laying out again.

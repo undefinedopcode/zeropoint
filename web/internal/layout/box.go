@@ -981,7 +981,7 @@ func (b *builder) replaced(n *dom.Node, s *style.Style) *Replaced {
 				r.Density = float32(density)
 			}
 			if d := b.doc; d != nil && d.HoldLazy && !n.Near && Lazy(n) {
-				if r.Held = true; d.Held == nil {
+				if r.Held = n.Shown == nil; d.Held == nil {
 					d.Held = map[*dom.Node]bool{}
 				}
 				d.Held[n] = true
@@ -1035,6 +1035,9 @@ func (b *builder) replaced(n *dom.Node, s *style.Style) *Replaced {
 		case "submit", "button", "reset":
 			return nil // (as a <button> with its label in it)
 		case "image":
+			if n.Shown != nil {
+				return &Replaced{URL: n.Shown.URL}
+			}
 			return &Replaced{URL: b.resolve(n.Attr("src"))}
 		case "range":
 			return &Replaced{Control: t, DefaultW: 129, DefaultH: 16}

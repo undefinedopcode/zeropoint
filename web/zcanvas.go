@@ -392,6 +392,9 @@ func (e *scriptEnv) imageSource(v js.Value, what string) (img canvas2d.Image, fo
 			return img, false, false
 		}
 		u := e.z.resolve(src)
+		if n.Is(atom.Img) {
+			u, _ = e.imgNow(n)
+		}
 		z := e.z
 		z.mu.Lock()
 		im := z.images[u]

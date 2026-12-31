@@ -154,7 +154,7 @@ type scriptEnv struct {
 	imgLoads map[*dom.Node]int
 	// imgAt are the addresses those being fetched are of, imgHere the ones
 	// that were here when they were asked for.
-	imgAt   map[*dom.Node]string
+	imgAt   map[*dom.Node]dom.ShownImage
 	imgHere map[*dom.Node]bool
 	// decodes are what wait for images to be decoded (decode()).
 	decodes map[*dom.Node][]func(ok bool)

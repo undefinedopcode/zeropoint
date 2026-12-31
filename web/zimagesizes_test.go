@@ -1,6 +1,9 @@
 package web
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 // SVG pictures' natural sizes, as Chrome says them: one given as 0 is 0,
 // and a pixel density has no say in the default ones.
@@ -94,4 +97,37 @@ func TestImageMovedWindow(t *testing.T) {
 	waitJS(t, z, `n === 1 && pic.naturalWidth === 4`)
 	eval(t, z, `document.body.append(pic); ""`)
 	waitJS(t, z, `n === 2`)
+}
+
+// A picture stays, as big as it was, until the one its src was set to has
+// come; scripts are told of neither meanwhile.
+func TestImageStaysTillNext(t *testing.T) {
+	s := onePage(`<!doctype html><body style="margin:0"><img id=i src="1.png">`)
+	s.pages["https://e.com/1.png"], s.pages["https://e.com/2.png"] = pngOfSize(40, 30), pngOfSize(4, 4)
+	hold := make(chan bool)
+	z := scripted(t, s, "https://e.com/", func(o *ZeroOptions) {
+		f := o.Fetcher
+		o.Fetcher = FetcherFunc(func(ctx context.Context, r *Request) (*Response, error) {
+			if r.URL.Path == "/2.png" {
+				<-hold
+			}
+			return f.Fetch(ctx, r)
+		})
+	})
+	waitJS(t, z, `i.complete && i.naturalWidth === 40`)
+	const say = `[i.offsetWidth, i.naturalWidth, i.complete, i.currentSrc.slice(-5)].join(" ")`
+	if got, want := eval(t, z, `var ev = ""; i.onload = function () { ev = "load"; }; i.src = "2.png"; `+say), "40 40 false 1.png"; got != want {
+		t.Errorf("at once: %s, not %s", got, want)
+	}
+	if got, want := eval(t, z, say), "40 0 false "; got != want {
+		t.Errorf("waiting: %s, not %s", got, want)
+	}
+	close(hold)
+	waitJS(t, z, `ev !== ""`)
+	if got, want := eval(t, z, say), "4 4 true 2.png"; got != want {
+		t.Errorf("come: %s, not %s", got, want)
+	}
+	if got := eval(t, z, `i.removeAttribute("src"); `+say); got != "0 0 true " {
+		t.Errorf("taken away: %s", got)
+	}
 }
