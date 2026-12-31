@@ -14,6 +14,7 @@ function rules(t) { s.textContent = t; return Array.from(s.sheet.cssRules).map(f
 	for _, c := range [][2]string{
 		{`*.c,*#i,*::BEFORE{}`, `.c, #i, ::before { }`},
 		{`a:before:hover{}`, ``},
+		{`::view-transition-group(*.a):only-child{}`, `::view-transition-group(*.a):only-child { }`},
 		{`a:Nth-Child(2N+1 of *.b){}`, `a:nth-child(2n+1 of .b) { }`},
 		{`svg|a{}`, ``},
 		{`@namespace svg url(x); svg|a, *|b, svg|*.k{}`, `@namespace svg url("x"); / svg|a, b, svg|*.k { }`},

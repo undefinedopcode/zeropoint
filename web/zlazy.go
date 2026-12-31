@@ -177,6 +177,15 @@ func (z *Zero) imageHere(u string) bool {
 	return im != nil && im.done
 }
 
+// imageKnown says whether the image at u is asked for already (and hasn't
+// failed), and whether it's here.
+func (z *Zero) imageKnown(u string) (known, here bool) {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	im := z.images[u]
+	return im != nil && (!im.done || im.w > 0), im != nil && im.done && im.w > 0
+}
+
 // wantImage has the image at u fetched for the layout, which was held
 // back from it.
 func (z *Zero) wantImage(u string) {

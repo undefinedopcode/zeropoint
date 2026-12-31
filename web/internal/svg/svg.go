@@ -51,7 +51,9 @@ type Doc struct {
 	// from its view box).
 	W, H    float64
 	ViewBox [4]float64 // zero: none
-	rules   []rule
+	// zeroW and zeroH: its width or height is said to be 0.
+	zeroW, zeroH bool
+	rules        []rule
 	// Shape, if not nil, shapes text: <text> is drawn as its glyphs'
 	// outlines (zsvgtext.go). Without it, text isn't drawn.
 	Shape func(s string, f Font) TextRun
@@ -188,9 +190,41 @@ func Parse(src []byte) (*Doc, error) {
 	if vb := numbers(d.root.attr["viewBox"]); len(vb) == 4 && vb[2] > 0 && vb[3] > 0 {
 		copy(d.ViewBox[:], vb)
 	}
-	d.W = absLength(d.root.attr["width"])
-	d.H = absLength(d.root.attr["height"])
+	d.W, d.H = max(0, absLength(d.root.attr["width"])), max(0, absLength(d.root.attr["height"]))
+	d.zeroW, d.zeroH = zeroLength(d.root.attr["width"]), zeroLength(d.root.attr["height"])
 	return d, nil
+}
+
+// zeroLength says whether s is a length of 0 (not a percentage).
+func zeroLength(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" || strings.HasSuffix(s, "%") || !strings.ContainsAny(s[:1], "+-.0123456789") {
+		return false
+	}
+	return absLength(s) == 0
+}
+
+// Said is the natural size the image gives itself, its width or height
+// from the other's and its view box's ratio if need be; false for what's
+// left to the default (300 across, 150 down). It may give 0.
+func (d *Doc) Said() (w, h float64, okW, okH bool) {
+	okW, okH = d.W > 0 || d.zeroW, d.H > 0 || d.zeroH
+	w, h, ratio := d.Natural()
+	switch {
+	case ratio > 0 && (okW || okH):
+		return w, h, true, true
+	case okW && okH:
+	case okW:
+		h = 150
+	case okH:
+		w = 300
+	case ratio > 0:
+		w = min(300, 150*ratio)
+		h = w / ratio
+	default:
+		w, h = 300, 150
+	}
+	return w, h, okW, okH
 }
 
 // Size is the image's natural size in px, and whether it has one: its

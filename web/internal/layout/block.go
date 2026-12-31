@@ -22,6 +22,10 @@ type Layout struct {
 	// its own (an SVG with at most a viewBox: what Images gives is what
 	// it's taken to be), and its ratio, if it has one.
 	Unsized func(url string) (ratio float32, ok bool)
+	// Defaulted, if set, says which of an image's natural sizes, across and
+	// down, are only the default ones (300 by 150), which its density has
+	// no say in.
+	Defaulted func(url string) (w, h bool)
 	// Wants, if set, is told of each picture a box's style has (its
 	// backgrounds, masks, border image...), to be fetched before it's
 	// painted.
@@ -1499,7 +1503,16 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 		} else if loaded {
 			nw, nh, ok, noRatio = float32(iw), float32(ih), true, false
 			if r.Density > 0 {
-				nw, nh = nw/r.Density, nh/r.Density
+				var noW, noH bool
+				if l.Defaulted != nil {
+					noW, noH = l.Defaulted(r.URL)
+				}
+				if !noW {
+					nw /= r.Density
+				}
+				if !noH {
+					nh /= r.Density
+				}
 			}
 			r.Loaded = true
 			if l.Unsized != nil {

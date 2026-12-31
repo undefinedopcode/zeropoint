@@ -799,6 +799,9 @@ func (e *scriptEnv) setupForms() {
 		if u, _ := e.imgSource(n); u == "" && n.Is(atom.Img) {
 			return !imgAsks(n) || n.Attr("srcset") == ""
 		}
+		if e.imgHere[n] {
+			return true // (it was here already, though load's to come)
+		}
 		return !loading && (!e.parsing || n.Started || !n.Is(atom.Img) || e.imgArrived(n))
 	}, nil)
 	for i, k := range []string{"naturalWidth", "naturalHeight"} {
@@ -1338,6 +1341,14 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 			e.removeAttr(el, e.attrStateOf(x).index())
 		}
 		x.Adopt(of(n))
+		if o := own(n); o.d != nil && o.d.dom == of(n) {
+			x.Walk(func(k *dom.Node) bool { // (what a document without a window left)
+				if k.Is(atom.Img) && !k.Started && imgAsks(k) {
+					o.imgLoad(k)
+				}
+				return true
+			})
+		}
 		return x
 	})
 	e.method(doc, "hasFocus", func(n *dom.Node, _ js.Call) any {
@@ -2346,6 +2357,13 @@ func absElement(n *dom.Node) *dom.Node {
 // imgLoad loads the image a script set an <img>'s src to, firing load or
 // error on it when that's done.
 func (e *scriptEnv) imgLoad(n *dom.Node) {
+	was, busy := e.imgAt[n]
+	u, _ := e.imgSource(n)
+	if !busy || was != u {
+		e.decodeEnds(n, false) // (what's fetched already goes on)
+	}
+	delete(e.imgAt, n)
+	delete(e.imgHere, n)
 	if e.imgLoads == nil {
 		e.imgLoads = map[*dom.Node]int{}
 	}
@@ -2367,7 +2385,6 @@ func (e *scriptEnv) imgLoad(n *dom.Node) {
 	e.imgSeq++
 	seq := e.imgSeq
 	e.imgLoads[n] = seq
-	then := e.z.imageThen
 	lazy := layout.Lazy(n) // (the page's load doesn't wait for it)
 	if !lazy {
 		e.imgsComing++
@@ -2381,13 +2398,54 @@ func (e *scriptEnv) imgLoad(n *dom.Node) {
 			return // its src changed since
 		}
 		delete(e.imgLoads, n)
+		delete(e.imgAt, n)
+		delete(e.imgHere, n)
+		e.decodeEnds(n, ok)
 		if ok {
 			e.fireOn(n, "load", false)
 		} else {
 			e.fireOn(n, "error", false)
 		}
 	}
+	begin := func() {
+		if e.imgLoads[n] != seq {
+			if !lazy {
+				e.imgsComing--
+			}
+			return
+		}
+		if now := layout.Lazy(n); now != lazy {
+			if lazy = now; lazy {
+				e.imgsComing--
+			} else {
+				e.imgsComing++
+			}
+		}
+		e.imgBegin(n, lazy, end)
+	}
+	// (what a script says of it next still counts, unless it's here)
+	known, here := e.z.imageKnown(u)
+	if here {
+		if e.imgHere == nil {
+			e.imgHere = map[*dom.Node]bool{}
+		}
+		e.imgHere[n] = true
+	}
+	if (e.agent.depth > 0 || e.vm.Running()) && e.microtask != nil && !known {
+		e.inMicrotask(begin)
+		return
+	}
+	begin()
+}
+
+// imgBegin fetches n's image, then calls end.
+func (e *scriptEnv) imgBegin(n *dom.Node, lazy bool, end func(ok bool)) {
+	then := e.z.imageThen
 	u, _ := e.imgSource(n)
+	if e.imgAt == nil {
+		e.imgAt = map[*dom.Node]string{}
+	}
+	e.imgAt[n] = u
 	if u == "" {
 		if !n.HasAttr("src") && strings.TrimSpace(n.Attr("srcset")) == "" && !n.IsSVG("image") {
 			delete(e.imgLoads, n) // (none to load: no error either)
@@ -2424,6 +2482,33 @@ func (e *scriptEnv) imgLoad(n *dom.Node) {
 	}
 	n.Near = true
 	start()
+}
+
+// decodeEnds answers what waits for n's image to be decoded.
+func (e *scriptEnv) decodeEnds(n *dom.Node, ok bool) {
+	if fs := e.decodes[n]; len(fs) > 0 {
+		delete(e.decodes, n)
+		e.post(func() {
+			for _, f := range fs {
+				f(ok)
+			}
+		})
+	}
+}
+
+// decodeWait calls f once n's image, as it is now, can be shown; with
+// false if it can't be, or another's asked for first.
+func (e *scriptEnv) decodeWait(n *dom.Node, f func(ok bool)) {
+	_, loading := e.imgLoads[n]
+	if u, _ := e.imgSource(n); u == "" || !loading || e.imgArrived(n) {
+		_, _, ok := e.z.natural(u)
+		f(ok)
+		return
+	}
+	if e.decodes == nil {
+		e.decodes = map[*dom.Node][]func(bool){}
+	}
+	e.decodes[n] = append(e.decodes[n], f)
 }
 
 // isImg says whether n is an element that shows an image and tells of its
@@ -2628,8 +2713,14 @@ func (e *scriptEnv) imgNatural(n *dom.Node) (w, h int) {
 		return 0, 0
 	}
 	w, h, _ = e.z.natural(u)
-	if density > 0 && density != 1 && !e.z.sizeless(u) {
-		w, h = int(float64(w)/density), int(float64(h)/density)
+	if density > 0 && density != 1 {
+		noW, noH := e.z.defaulted(u)
+		if !noW {
+			w = int(float64(w) / density)
+		}
+		if !noH {
+			h = int(float64(h) / density)
+		}
 	}
 	return w, h
 }

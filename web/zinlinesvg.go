@@ -65,6 +65,10 @@ func (im *zeroImage) setSVG(doc *svg.Doc, shape func(string, svg.Font) svg.TextR
 	doc.Shape, doc.Image = shape, pics
 	im.svg = doc
 	w, h, ok := doc.Size()
+	if nw, nh, okW, okH := doc.Said(); (okW || okH) && (nw == 0 || nh == 0) {
+		im.zero = [2]bool{nw == 0, nh == 0} // (drawn as the smallest there is)
+		w, h, ok = nw, nh, true
+	}
 	if !ok {
 		// No size, maybe a ratio: the default object size's width.
 		w, h = 300, 150

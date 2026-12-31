@@ -60,7 +60,9 @@ type zeroImage struct {
 	// sizeless: it has no size of its own (an SVG with at most a view
 	// box), and w×h is the default; ratio is its ratio, if any.
 	sizeless bool
-	ratio    float32
+	// zero: its width, or height, is 0 (w and h are what it's drawn at).
+	zero  [2]bool
+	ratio float32
 
 	// waiters are told when it's loaded (or couldn't be): scripts'
 	// images, for their load events.
@@ -104,7 +106,26 @@ func (z *Zero) image(u string) (w, h int, ok bool) {
 	if im.done && im.w <= 0 {
 		return -1, 0, false // couldn't be loaded
 	}
-	return im.w, im.h, im.done && im.w > 0
+	w, h = im.w, im.h
+	if im.zero[0] {
+		w = 0
+	}
+	if im.zero[1] {
+		h = 0
+	}
+	return w, h, im.done && im.w > 0
+}
+
+// defaulted says which of the image at u's natural sizes, across and down,
+// are only the default ones: a pixel density has no say in them.
+func (z *Zero) defaulted(u string) (w, h bool) {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	if im := z.images[u]; im != nil && im.done && im.svg != nil {
+		_, _, w, h = im.svg.Said()
+		return !w, !h
+	}
+	return false, false
 }
 
 // brokenImage says whether the image at u couldn't be loaded.
@@ -170,14 +191,6 @@ func (z *Zero) imagesCome() {
 	z.mu.Unlock()
 }
 
-// sizeless says whether the image at u has no natural size of its own.
-func (z *Zero) sizeless(u string) bool {
-	z.mu.Lock()
-	defer z.mu.Unlock()
-	im := z.images[u]
-	return im != nil && im.done && im.sizeless
-}
-
 // asIsImage has im be the image at u, once it's come, not turned as its
 // EXIF says (z.mu held). One from another origin is as it's always
 // shown: it isn't said that it's turned.
@@ -233,6 +246,10 @@ func (z *Zero) natural(u string) (w, h int, ok bool) {
 	z.mu.Lock()
 	defer z.mu.Unlock()
 	if im := z.images[u]; im != nil && im.done && im.w > 0 {
+		if im.svg != nil {
+			w, h, _, _ := im.svg.Said()
+			return int(w + 0.5), int(h + 0.5), true
+		}
 		return im.w, im.h, true
 	}
 	return 0, 0, false

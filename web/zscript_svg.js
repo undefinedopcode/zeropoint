@@ -1085,14 +1085,15 @@
   member(proto("SVGImageElement"), "preserveAspectRatio", function () { return aPAR(this, "preserveAspectRatio"); });
   strs(proto("SVGAElement"), { target: "target" });
   hrefed(proto("SVGAElement"));
-  // decode: its picture, by an <img> of it.
+  // decode: its picture.
   action(proto("SVGImageElement"), "decode", function decode() {
-    var href = attr(this, "href"), doc = this.ownerDocument;
-    if (!href) return Promise.reject(new DOMException("The source image cannot be decoded.", "EncodingError"));
-    var img = doc.createElementNS("http://www.w3.org/1999/xhtml", "img");
-    if (this.crossOrigin !== null) img.crossOrigin = this.crossOrigin;
-    img.src = new g.URL(href, this.baseURI).href;
-    return img.decode();
+    var el = this;
+    return new Promise(function (resolve, reject) {
+      host.imgDecode(el, function (ok) {
+        if (ok) resolve();
+        else reject(new DOMException("The source image cannot be decoded.", "EncodingError"));
+      });
+    });
   });
   viewBoxed(proto("SVGSymbolElement"));
   viewBoxed(proto("SVGViewElement"));

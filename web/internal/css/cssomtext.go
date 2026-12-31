@@ -29,6 +29,12 @@ func plainTypes(ts []Token, same []string) []Token {
 	in := 0       // (how deep in an attribute selector's brackets)
 	for i := 0; i < len(ts); i++ {
 		t := ts[i]
+		if t.Kind == Function && strings.HasPrefix(lowerASCII(t.Value), "view-transition-") {
+			_, next := Block(ts, i) // (names and classes: a * there is any name)
+			out = append(out, ts[i:next]...)
+			i = next - 1
+			continue
+		}
 		switch t.Kind {
 		case LBracket:
 			in++

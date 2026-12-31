@@ -1270,6 +1270,16 @@ func (e *scriptEnv) setupNet() {
 		a, b := e.nodeOf(c.Arg(0)), e.nodeOf(c.Arg(1))
 		return js.Bool(a != nil && b != nil && a.Doc().Inert() == b.Doc().Inert())
 	})
+	// imgDecode(img, done): done(true) once its image can be shown.
+	host.SetOperation("imgDecode", 2, func(c js.Call) js.Value {
+		n := e.nodeOf(c.Arg(0))
+		f, ok := assertFunction(c.Arg(1))
+		if n == nil || !ok {
+			panic(vm.TypeError("Illegal invocation"))
+		}
+		e.envOf(n).decodeWait(n, func(ok bool) { f(js.Undefined, js.Bool(ok)) })
+		return js.Undefined
+	})
 	// importedText is an imported sheet's text (null: it hasn't come).
 	host.SetOperation("importedText", 1, func(c js.Call) js.Value {
 		if e.d.sheets != nil {

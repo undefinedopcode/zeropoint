@@ -1542,10 +1542,10 @@
   if (g.HTMLImageElement) def(g.HTMLImageElement.prototype, "decode", function decode() {
     var img = this;
     return new Promise(function (resolve, reject) {
-      var fail = function () { reject(new DOMException("The source image cannot be decoded.", "EncodingError")); };
-      if (img.complete) return img.naturalWidth > 0 ? resolve() : fail();
-      img.addEventListener("load", function () { resolve(); }, { once: true });
-      img.addEventListener("error", fail, { once: true });
+      host.imgDecode(img, function (ok) {
+        if (ok) resolve();
+        else reject(new DOMException("The source image cannot be decoded.", "EncodingError"));
+      });
     });
   });
 

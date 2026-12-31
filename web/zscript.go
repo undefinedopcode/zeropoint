@@ -152,6 +152,12 @@ type scriptEnv struct {
 	// imgLoads are the images loading for scripts (src set), each with
 	// its latest load's number: an earlier one's end is no event.
 	imgLoads map[*dom.Node]int
+	// imgAt are the addresses those being fetched are of, imgHere the ones
+	// that were here when they were asked for.
+	imgAt   map[*dom.Node]string
+	imgHere map[*dom.Node]bool
+	// decodes are what wait for images to be decoded (decode()).
+	decodes map[*dom.Node][]func(ok bool)
 	// lazyStart begin the loads that wait till their images are near what
 	// shows (zlazy.go).
 	lazyStart map[*dom.Node]func()

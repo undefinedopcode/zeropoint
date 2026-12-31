@@ -447,7 +447,7 @@ func (e *scriptEnv) pend(o *mutObs) {
 
 // inMicrotask runs f in a microtask (a task, when no script's running).
 func (e *scriptEnv) inMicrotask(f func()) {
-	if e.agent.depth == 0 || e.microtask == nil {
+	if e.agent.depth == 0 && !e.vm.Running() || e.microtask == nil {
 		e.post(f)
 		return
 	}
