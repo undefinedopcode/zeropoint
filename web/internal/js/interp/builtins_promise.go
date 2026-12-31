@@ -104,6 +104,8 @@ func (rt *Runtime) RunJobs() error {
 }
 
 func (rt *Runtime) runJobs() *Throw {
+	defer func(was bool) { rt.inJobs = was }(rt.inJobs)
+	rt.inJobs = true
 	for {
 		for rt.jobHead < len(rt.jobs) {
 			// Stopped (interrupted): the jobs not yet run stay queued,
@@ -128,6 +130,20 @@ func (rt *Runtime) runJobs() *Throw {
 			return nil
 		}
 	}
+}
+
+// InJobs says whether a queued job is being run.
+func (rt *Runtime) InJobs() bool { return rt.inJobs }
+
+// OnlyBuiltins says whether all the script running, if any, is that of
+// files MarkBuiltin marked.
+func (rt *Runtime) OnlyBuiltins() bool {
+	for i := range rt.frames {
+		if f := rt.frames[i].f; f != nil && (f.File == nil || !rt.builtinFiles[f.File.Name()]) {
+			return false
+		}
+	}
+	return true
 }
 
 // PendingJobs is how many jobs are queued (left by a stop).

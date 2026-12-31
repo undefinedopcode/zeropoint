@@ -27,9 +27,10 @@ import (
 type ModuleResolver func(referrer *Module, specifier string) (*Module, error)
 
 // DynamicImporter is the host's half of import(): it loads specifier
-// (imported by referrer, nil for a script) and calls done with the
+// (imported by referrer, nil for a script; host is what the host keeps
+// with the code: file.File's) and calls done with the
 // module, later, on the runtime's goroutine (then running its jobs).
-type DynamicImporter func(referrer *Module, specifier string, done func(*Module, error))
+type DynamicImporter func(referrer *Module, host any, specifier string, done func(*Module, error))
 
 type modStatus uint8
 
@@ -110,6 +111,37 @@ func (rt *Runtime) CompileParsedModule(name string, prg *ast.Program) (*Module, 
 	m.requested = make([]*Module, len(f.Mod.Requests))
 	f.Mod.Rec = m
 	return m, nil
+}
+
+// SetHost sets what the host keeps with m's code (given its importer).
+func (m *Module) SetHost(h any) {
+	if m.f.File != nil {
+		m.f.File.Host = h
+	}
+}
+
+// SetStart says m's source starts at line and col of another's.
+func (m *Module) SetStart(line, col int) {
+	if m.f.File != nil {
+		m.f.File.SetStart(line, col)
+	}
+}
+
+// ActiveHost is what the host keeps with the code running.
+func (rt *Runtime) ActiveHost() any {
+	if n := len(rt.frames); n > 0 {
+		if f := rt.frames[n-1].f; f != nil && f.File != nil {
+			return f.File.Host
+		}
+	}
+	return nil
+}
+
+// OnSettled has f told, as a job, once promise p is settled (its rejection
+// is handled, then).
+func (rt *Runtime) OnSettled(p value.Value, f func(v value.Value, rejected bool)) {
+	o := object.Of(p)
+	rt.performThen(o, promiseOf(p), value.Undefined, value.Undefined, nil, func(_ *Runtime, v value.Value, rejected bool) { f(v, rejected) })
 }
 
 // Realm is the id of the realm the module is of.
@@ -682,13 +714,17 @@ func (rt *Runtime) asyncRejected(m *Module, err value.Value) {
 
 // ---- import()
 
-// importModule settles the promise o of import(spec) in code of module
-// from (nil: a script's) with the module's namespace, once loaded,
+// importModule settles the promise o of import(spec) in from's
+// code with the module's namespace, once loaded,
 // linked and evaluated.
-func (rt *Runtime) importModule(from *compiler.ModuleInfo, spec string, o *object.Object, p *promise) {
+func (rt *Runtime) importModule(from *compiler.Func, spec string, o *object.Object, p *promise) {
 	var ref *Module
-	if from != nil {
-		ref, _ = from.Rec.(*Module)
+	if from.Mod != nil {
+		ref, _ = from.Mod.Rec.(*Module)
+	}
+	var host any
+	if from.File != nil {
+		host = from.File.Host
 	}
 	id := rt.realmID
 	done := func(m *Module, err error) {
@@ -714,7 +750,7 @@ func (rt *Runtime) importModule(from *compiler.ModuleInfo, spec string, o *objec
 		})
 	}
 	if rt.modImporter != nil {
-		rt.modImporter(ref, spec, done)
+		rt.modImporter(ref, host, spec, done)
 		return
 	}
 	rt.enqueue(func() {

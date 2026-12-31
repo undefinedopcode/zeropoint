@@ -950,6 +950,7 @@ func (rt *Runtime) newFunction(args []value.Value, kind int, newTarget *object.O
 	}
 	if f.File != nil {
 		f.File.SetOrigin(origin)
+		f.File.Host = rt.ActiveHost()
 	}
 	v, th := rt.callFn(rt.newClosure(f, nil), rt.Global.Value(), nil)
 	if th != nil || newTarget == nil {

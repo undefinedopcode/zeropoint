@@ -498,6 +498,7 @@ func (e *scriptEnv) invoke(t any, ev *jsEvent, obj *js.Object, capture bool) {
 		defer func() { x.curEvent = prev }()
 		var out js.Value
 		x.timeScript("event-listener", func() string { return x.listenerName(t, on) }, fn, func() { out = x.call(fn, this, args...) })
+		e.vm.Checkpoint()
 		return out
 	}
 	// (the listeners as they were when the event got here: a handler

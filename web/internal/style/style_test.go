@@ -1018,8 +1018,8 @@ func TestSharedShadowSheets(t *testing.T) {
 	}
 	host := func(id string) *dom.Node { return doc.Root.Find(func(n *dom.Node) bool { return n.ID() == id }) }
 	red, blue := `p { color: rgb(255, 0, 0) }`, `p { color: rgb(0, 0, 255) }`
-	host("a").Shadow().ShadowInfo().Adopted = []string{red, blue}
-	host("b").Shadow().ShadowInfo().Adopted = []string{blue, red}
+	host("a").Shadow().ShadowInfo().Adopted = []dom.AdoptedSheet{{Text: red}, {Text: blue}}
+	host("b").Shadow().ShadowInfo().Adopted = []dom.AdoptedSheet{{Text: blue}, {Text: red}}
 	st := New(testEnv)
 	st.LoadDocument(doc, nil, nil)
 	st.Compute(doc)

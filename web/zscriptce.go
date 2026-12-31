@@ -65,6 +65,9 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 		e.metaPut(n)
 		if n.Is(atom.Link) {
 			e.z.iconLinksChanged(e.d)
+			if rel := hintOf(strings.Fields(strings.ToLower(n.Attr("rel")))); rel != "" && n.Connected() && e.docOf(n) == e.d.dom {
+				e.linkHint(n, rel, false) // (at once: before what it's for)
+			}
 		}
 		e.pictureMoved(n, n.Parent)
 		if d.Autofocus && !e.autoDone() && n.Type == dom.ElementNode && n.Connected() {
@@ -194,7 +197,7 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 			name == "media" || name == "imagesrcset" || name == "imagesizes" || name == "blocking") {
 			e.linkSheet(n)
 		}
-		if (name == "src" || strings.HasSuffix(name, "href")) && !had && n.IsScript() {
+		if (name == "src" || strings.HasSuffix(name, "href")) && n.IsScript() && givesSrc(n) {
 			e.scriptGiven(n)
 		}
 		if n.IsSVG("image") && (name == "href" || name == "xlink:href" && !n.HasAttr("href")) {
@@ -716,7 +719,7 @@ func (e *scriptEnv) createElement(d *dom.Document, ns, prefix, local string, is 
 		if is != nil {
 			n.SetIsValue(*is)
 		}
-		n.ForceAsync = n.Is(atom.Script) && n.Namespace == ""
+		n.ForceAsync = n.IsScript()
 		return n
 	}
 	r := e.registryOf(reg)
@@ -1083,16 +1086,16 @@ func (e *scriptEnv) setupShadow(el *js.Object) {
 	})
 }
 
-// adopt sets a document's or shadow root's adoptedStyleSheets (their
-// texts), restyling with them.
-func (e *scriptEnv) adopt(owner *dom.Node, texts []string) {
+// adopt sets a document's or shadow root's adoptedStyleSheets,
+// restyling with them.
+func (e *scriptEnv) adopt(owner *dom.Node, sheets []dom.AdoptedSheet) {
 	switch {
 	case owner == nil:
 		return
 	case owner.Type == dom.DocumentNode:
-		e.d.dom.Adopted = texts
+		e.d.dom.Adopted = sheets
 	case owner.IsShadowRoot():
-		owner.ShadowInfo().Adopted = texts
+		owner.ShadowInfo().Adopted = sheets
 	default:
 		return
 	}

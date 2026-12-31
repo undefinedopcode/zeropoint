@@ -214,7 +214,7 @@ func (n *Node) InstructionAttrs() []Attr {
 		}
 		name := s[:i]
 		for j, r := range name {
-			if !(unicode.IsLetter(r) || r == '_' || r == ':' || j > 0 && (unicode.IsDigit(r) || unicode.IsMark(r) || r == '-' || r == '.' || r == '·')) {
+			if !nameStart(r) && (j == 0 || !unicode.Is(nameMore, r)) {
 				return nil
 			}
 		}
@@ -248,7 +248,7 @@ func (n *Node) InstructionAttrs() []Attr {
 
 // xmlValue is an attribute's value as XML writes it.
 func xmlValue(s string) (string, bool) {
-	if strings.IndexByte(s, '<') >= 0 {
+	if strings.IndexFunc(s, func(r rune) bool { return r == '<' || !xmlChar(r) }) >= 0 {
 		return "", false
 	}
 	s = strings.NewReplacer("\r\n", " ", "\t", " ", "\n", " ", "\r", " ").Replace(s)
@@ -283,9 +283,26 @@ func xmlValue(s string) (string, bool) {
 			num, b = h, 16
 		}
 		c, err := strconv.ParseUint(num, b, 32)
-		if err != nil || c > unicode.MaxRune || c == 0 {
+		if err != nil || c > unicode.MaxRune || !xmlChar(rune(c)) {
 			return "", false
 		}
 		sb.WriteRune(rune(c))
 	}
+}
+
+// nameStart says whether r can begin a name in XML, and nameMore is what
+// else can be in one.
+func nameStart(r rune) bool {
+	return r == ':' || r == '_' || r|0x20 >= 'a' && r|0x20 <= 'z' || r >= 0xC0 && r <= 0x2FF && r != 0xD7 && r != 0xF7 ||
+		r >= 0x370 && r <= 0x1FFF && r != 0x37E || r == 0x200C || r == 0x200D || r >= 0x2070 && r <= 0x218F ||
+		r >= 0x2C00 && r <= 0x2FEF || r >= 0x3001 && r <= 0xD7FF || r >= 0xF900 && r <= 0xFDCF || r >= 0xFDF0 && r <= 0xFFFD ||
+		r >= 0x10000 && r <= 0xEFFFF
+}
+
+var nameMore = &unicode.RangeTable{R16: []unicode.Range16{{Lo: '-', Hi: '.', Stride: 1}, {Lo: '0', Hi: '9', Stride: 1}, {Lo: 0xB7, Hi: 0xB7, Stride: 1},
+	{Lo: 0x300, Hi: 0x36F, Stride: 1}, {Lo: 0x203F, Hi: 0x2040, Stride: 1}}, LatinOffset: 3}
+
+// xmlChar says whether r can be in an XML document.
+func xmlChar(r rune) bool {
+	return r == '\t' || r == '\n' || r == '\r' || r >= 0x20 && r < 0xD800 || r >= 0xE000 && r <= 0xFFFD || r >= 0x10000 && r <= unicode.MaxRune
 }

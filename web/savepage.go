@@ -396,7 +396,7 @@ func (w *pageWriter) node(n *dom.Node) {
 		w.sb.WriteString(`<template shadowrootmode="` + mode + `">`)
 		for _, a := range r.ShadowInfo().Adopted {
 			w.sb.WriteString("<style>")
-			w.sheet(a)
+			w.sheet(a.Text)
 			w.sb.WriteString("</style>")
 		}
 		w.kids(r)
@@ -408,7 +408,7 @@ func (w *pageWriter) node(n *dom.Node) {
 	if plain && n.Tag == "body" && n.Parent != nil && n.Parent.Parent == w.d.dom.Root {
 		for _, a := range w.d.dom.Adopted {
 			w.sb.WriteString("<style>")
-			w.sheet(a)
+			w.sheet(a.Text)
 			w.sb.WriteString("</style>")
 		}
 	}

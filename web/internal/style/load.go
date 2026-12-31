@@ -81,11 +81,19 @@ func (st *Styler) LoadDocument(doc *dom.Document, docURL *url.URL, fetch Fetch) 
 		st.AddSheet(quirksOnce(), UA, nil, "")
 	}
 	st.loadTree(doc.Root, base, fetch, nil)
-	for _, src := range doc.Adopted {
-		sh := st.parseCached(src)
-		st.loaded = append(st.loaded, loadedSheet{sheetText{"adopted", "", "", src}, sh})
+	baseOf := func(a dom.AdoptedSheet) *url.URL {
+		if a.Base != "" {
+			if u, err := url.Parse(a.Base); err == nil {
+				return u
+			}
+		}
+		return base
+	}
+	for _, a := range doc.Adopted {
+		sh := st.parseCached(a.Text)
+		st.loaded = append(st.loaded, loadedSheet{sheetText{"adopted", a.Base, "", a.Text}, sh})
 		st.owner = doc.Root
-		st.AddSheet(sh, Author, base, "")
+		st.AddSheet(sh, Author, baseOf(a), "")
 	}
 	slices.SortStableFunc(st.FontFaces, func(a, b FontFaceRule) int {
 		return st.layerRank(a.rank, false, false) - st.layerRank(b.rank, false, false)
@@ -95,9 +103,9 @@ func (st *Styler) LoadDocument(doc *dom.Document, docURL *url.URL, fetch Fetch) 
 	}
 	for _, r := range doc.Root.ShadowRoots() {
 		st.loadTree(r, base, fetch, r)
-		for _, src := range r.ShadowInfo().Adopted {
+		for _, a := range r.ShadowInfo().Adopted {
 			st.owner = r
-			st.AddScopedSheet(st.parseCached(src), base, r)
+			st.AddScopedSheet(st.parseCached(a.Text), baseOf(a), r)
 		}
 	}
 }

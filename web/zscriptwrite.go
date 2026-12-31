@@ -341,7 +341,7 @@ func (e *scriptEnv) runWritten(wr *docWriting, x *dom.Node) {
 					return
 				}
 				e.mute(s)
-				e.runParsed(s.url, s.src, [2]int{}, s.parsed)
+				e.runParsed(s.url, s.src, [2]int{}, s.parsed, s.ref())
 				e.fireOn(x, "load", false)
 			})
 			e.writeOn(wr)

@@ -998,7 +998,7 @@
   }
   function sync(owner) {
     var list = adoptedOf.get(owner) || [];
-    host.adopt(owner, list.filter(function (s) { return s && !s[$$f].disabled; }).map(function (s) { var f = s[$$f]; return inMedia(s, f.joinedOf === rulesOf(f, s) && f.joinedN === f.rules.length ? f.joined : rulesText(s)); }));
+    host.adopt(owner, list.filter(function (s) { return s && !s[$$f].disabled; }).map(function (s) { var f = s[$$f]; return inMedia(s, f.joinedOf === rulesOf(f, s) && f.joinedN === f.rules.length ? f.joined : rulesText(s)); }), list.map(function (s) { return s && !s[$$f].disabled ? s[$$f].base || "" : null; }).filter(function (b) { return b !== null; }));
   }
   function changed(sh, added) {
     var f = sh[$$f], text = rulesText(sh, added);
@@ -1034,6 +1034,8 @@
     if (new.target !== CSSStyleSheet) Object.setPrototypeOf(sh, new.target.prototype);
     return sh;
   }
+  // (a CSS module's sheet: its addresses are relative to it)
+  host.sheetBase = function (sh, base) { sh[$$f].base = base; };
   Object.defineProperty(CSSStyleSheet, "length", { value: 0, configurable: true });
   CSSStyleSheet.prototype = Object.create(StyleSheet.prototype, { constructor: { value: CSSStyleSheet, writable: true, configurable: true } });
   Object.setPrototypeOf(CSSStyleSheet, StyleSheet);
@@ -11755,6 +11757,7 @@
           var q = st.queue;
           st.queue = [];
           try { st.cb.call(st.o, q, st.o); } catch (err) { g.reportError(err); }
+          host.checkpoint();
         });
       });
     }
@@ -11805,7 +11808,8 @@
         entries.push(sizeEntry(el, s));
       });
       if (entries.length) {
-        try { ro[$$cb].call(ro, entries, ro); } catch (err) { g.setTimeout(function () { throw err; }, 0); }
+        try { ro[$$cb].call(ro, entries, ro); } catch (err) { g.reportError(err); }
+        host.checkpoint();
       }
     });
   }

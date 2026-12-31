@@ -31,8 +31,8 @@ type ShadowRoot struct {
 	RefTarget *string
 	// Seen is what each slot had assigned, as last looked at for slotchange.
 	Seen map[*Node][]*Node
-	// Adopted are adoptedStyleSheets' texts, in order.
-	Adopted []string
+	// Adopted are adoptedStyleSheets, in order.
+	Adopted []AdoptedSheet
 
 	ver   uint64
 	slots map[string]*Node // the first slot of each name ("" the default)

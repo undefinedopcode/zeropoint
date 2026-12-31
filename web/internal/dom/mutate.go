@@ -2,6 +2,7 @@ package dom
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -94,7 +95,7 @@ func (n *Node) clone(d *Document, deep bool, fallback *Registry) *Node {
 	// A clonable shadow root comes too, with its tree (deep or not).
 	if r := n.shadow; r != nil && r.sr.Clonable {
 		sr := *r.sr
-		sr.ver, sr.slots, sr.Adopted = 0, nil, append([]string(nil), r.sr.Adopted...)
+		sr.ver, sr.slots, sr.Adopted = 0, nil, slices.Clone(r.sr.Adopted)
 		cr := &Node{Type: FragmentNode, doc: d, host: c, sr: &sr}
 		r.cloneRegistry(cr, d, nil)
 		for k := r.FirstChild; k != nil; k = k.Next {
@@ -139,7 +140,8 @@ func (d *Document) ParseFragment(ctx *Node, s string, root *Node) *Node {
 		}
 	}
 	if low := LowerASCII(s); d.Quirks && strings.Contains(low, "<table") || // (a table in a <p> stays there)
-		strings.Contains(low, "<template") && (strings.Contains(low, "<?") || strings.Contains(low, "<svg") || strings.Contains(low, "<math")) { // (patches, or what html's parser leaves off at)
+		strings.Contains(low, "<template") && (strings.Contains(low, "<?") || strings.Contains(low, "<svg") || strings.Contains(low, "<math")) ||
+		strings.Contains(low, "<![cdata[") && strings.Contains(low, "&") { // (patches, or what html's parser leaves off at)
 		return d.SanitizedFragment(ctx, s, root, nil)
 	}
 	f := d.NewFragment()

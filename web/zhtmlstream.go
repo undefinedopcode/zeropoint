@@ -298,7 +298,7 @@ func (h *htmlStream) wait(n *dom.Node, src string) {
 				was, noWrite := e.running, e.noWrite
 				e.running, e.noWrite = n, true
 				e.mute(s)
-				e.runParsed(s.url, s.src, [2]int{}, s.parsed)
+				e.runParsed(s.url, s.src, [2]int{}, s.parsed, s.ref())
 				e.running, e.noWrite = was, noWrite
 				e.fireOn(n, "load", false)
 			}

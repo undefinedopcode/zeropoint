@@ -280,8 +280,8 @@ type Document struct {
 	iters     []weak.Pointer[Iterator]
 	itersLive int
 	Root      *Node // the document node
-	// Adopted are document.adoptedStyleSheets' texts, in order.
-	Adopted []string
+	// Adopted are document.adoptedStyleSheets, in order.
+	Adopted []AdoptedSheet
 	// Registered are the custom properties CSS.registerProperty
 	// registered.
 	Registered []Property
@@ -458,6 +458,10 @@ func (n *Node) observe(m Mutation) {
 		d.Observe(m)
 	}
 }
+
+// AdoptedSheet is one of adoptedStyleSheets: its text, and what its
+// addresses are relative to ("": the document's base).
+type AdoptedSheet struct{ Text, Base string }
 
 // Doc is the document n belongs to.
 func (n *Node) Doc() *Document { return n.doc }

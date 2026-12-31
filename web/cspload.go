@@ -128,7 +128,8 @@ func (d *zeroDoc) letBase(header []*cspPolicy) {
 		ok, vs := checkCSP(ps, func(l []string) bool { return sourceMatches(l, u, d.url) }, "base-uri", reportedURL(u), "")
 		if p := d.pol.Load(); p != nil && p.e != nil && len(vs) > 0 && !told[u.String()] {
 			told[u.String()] = true
-			p.e.cspReport(vs, nil, "set the document's base URI to '"+u.String()+"'")
+			// (told of as a task: whoever asked comes first)
+			p.e.post(func() { p.e.cspReport(vs, nil, "set the document's base URI to '"+u.String()+"'") })
 		}
 		return ok
 	}

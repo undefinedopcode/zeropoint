@@ -502,13 +502,13 @@ func (e *scriptEnv) setupNet() {
 	host.Set("parses", vm.ToValue(func(s string) bool { return e.parses(s) }))
 	host.Set("origin", js.Str(e.ownOrigin()))
 	host.SetOperation("adopt", 0, func(c js.Call) js.Value {
-		var texts []string
-		if o := c.Arg(1).Object(); o != nil {
+		var sheets []dom.AdoptedSheet
+		if o, bases := c.Arg(1).Object(), c.Arg(2).Object(); o != nil {
 			for _, k := range o.Keys() {
-				texts = append(texts, o.Get(k).String())
+				sheets = append(sheets, dom.AdoptedSheet{Text: o.Get(k).String(), Base: bases.Get(k).String()})
 			}
 		}
-		e.adopt(e.nodeOf(c.Arg(0)), texts)
+		e.adopt(e.nodeOf(c.Arg(0)), sheets)
 		return js.Undefined
 	})
 	// styleSheet: a <style>'s sheet as a script changed it, made when the

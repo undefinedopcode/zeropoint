@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -11,7 +12,9 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -73,17 +76,34 @@ func (l *modLoader) mapMet(all bool) {
 }
 
 type modEntry struct {
-	url     string // (where it came from, after redirects)
-	inline  bool
-	typ     string           // what it was imported as, if not a script ("json", "css", "text")
-	src     string           // (then) its text
-	parsed  *js.ParsedModule // (parsed off the UI thread)
-	mod     *js.Module       // compiled, on the UI thread, when first linked
-	deps    []string         // what it imports, resolved
-	err     error
-	missing bool // (the error: it couldn't be fetched)
-	done    chan struct{}
+	url    string // (where it came from, after redirects; an inline one's document's base)
+	name   string // what errors call its source
+	at     [2]int // where an inline one starts in its page
+	inline bool
+	o      fetchOpts
+	policy string           // the referrer policy it came with
+	typ    string           // what it was imported as, if not a script ("json", "css", "text")
+	src    string           // (then) its text
+	parsed *js.ParsedModule // (parsed off the UI thread)
+	mod    *js.Module       // compiled, on the UI thread, when first linked
+	deps   []string         // what it imports, resolved
+	err    error            // it couldn't be fetched
+	bad    error            // it was, but it isn't one: its source is wrong, or asks for what can't be
+	thrown *js.Exception    // that as an exception, the same one each time
+	done   chan struct{}
 }
+
+// scriptRef is what's kept with a script's code for its import()s, and
+// those of what it evals: what they're relative to ("" its document's
+// base, whatever that is then), and how they're fetched.
+type scriptRef struct {
+	base string
+	o    fetchOpts
+}
+
+// noBase is a scriptRef's base for one of another origin's that didn't
+// allow it: nothing's relative to it.
+const noBase = "about:blank"
 
 func newModLoader(e *scriptEnv) *modLoader {
 	l := &modLoader{e: e, mods: map[string]*modEntry{}}
@@ -94,19 +114,18 @@ func newModLoader(e *scriptEnv) *modLoader {
 			meta.Set("value", v)
 			return
 		}
-		u := m.Name
-		shown, _, _ := strings.Cut(u, "#module-") // an inline one's is the page's
-		meta.Set("url", js.Str(shown))
-		meta.Set("resolve", vm.ToValue(func(c js.Call) js.Value {
+		u := l.baseOf(m)
+		meta.Set("url", js.Str(u))
+		meta.SetOperation("resolve", 1, func(c js.Call) js.Value {
 			r, err := l.resolve(c.Arg(0).String(), u)
 			if err != nil {
 				panic(vm.TypeError("%s", err.Error()))
 			}
 			return js.Str(r)
-		}))
+		})
 	})
 	vm.SetModuleResolver(l.resolveHost)
-	vm.SetDynamicImporter(func(ref *js.Module, spec string, done func(*js.Module, error)) {
+	vm.SetDynamicImporter(func(ref *js.Module, host any, spec string, done func(*js.Module, error)) {
 		if e.worker != nil && e.worker.service {
 			e.post(func() {
 				e.guard("import()", func() error {
@@ -116,14 +135,23 @@ func newModLoader(e *scriptEnv) *modLoader {
 			})
 			return
 		}
-		base := l.baseOf(ref)
-		var from *url.URL
-		if ref != nil && !strings.Contains(ref.Name, "#module-") {
-			from, _ = url.Parse(ref.Name)
+		o := fetchOpts{imported: true}
+		base := l.e.resolve("")
+		if r, ok := host.(*scriptRef); ok {
+			o.nonce, o.credentials, o.policy = r.o.nonce, r.o.credentials, r.o.policy
+			if r.base != "" {
+				base = r.base
+			}
+			if r.base != "" && r.base != noBase {
+				o.from, _ = url.Parse(r.base)
+			}
 		}
 		u, err := l.request(spec, base)
 		finish := func(err error) {
 			e.guard("import()", func() error {
+				if err == nil {
+					err = l.broken(u)
+				}
 				if err != nil {
 					done(nil, err)
 				} else {
@@ -133,14 +161,25 @@ func newModLoader(e *scriptEnv) *modLoader {
 			})
 		}
 		if err != nil {
-			// Settled as a task, as a fetch failing would be.
-			e.post(func() { finish(err) })
+			if _, ok := err.(*unresolved); ok {
+				err = fmt.Errorf("Failed to resolve module specifier '%s'", spec)
+			}
+			done(nil, err)
 			return
 		}
+		if at := mustParse(u); at != nil && at.Scheme == "blob" {
+			// (one revoked just now isn't one, though what was under way has it)
+			if _, err := l.entry(u); err != nil {
+				if b, ok := blobAt(at); !ok || !b.alive() {
+					done(nil, fmt.Errorf("Failed to fetch dynamically imported module: %s", u))
+					return
+				}
+			}
+		}
 		go func() {
-			err := l.graph(u, fetchOpts{from: from, imported: true})
+			err := l.graph(u, o)
 			e.post(func() {
-				if err != nil && !js.IsSyntaxError(err) {
+				if err != nil {
 					e.log("error", err.Error())
 					shown, _ := js.SplitRequest(u)
 					err = fmt.Errorf("Failed to fetch dynamically imported module: %s", shown)
@@ -155,8 +194,10 @@ func newModLoader(e *scriptEnv) *modLoader {
 // baseOf is what a script or module's imports are relative to: a
 // module's URL, or the document's base.
 func (l *modLoader) baseOf(ref *js.Module) string {
-	if ref != nil && ref.Name != "" {
-		return ref.Name
+	if ref != nil {
+		if r, ok := ref.HostData.(*scriptRef); ok {
+			return r.base
+		}
 	}
 	return l.e.resolve("")
 }
@@ -181,6 +222,37 @@ func (l *modLoader) entry(u string) (*modEntry, error) {
 	return m, nil
 }
 
+// broken is what's wrong with the first of the module at u and all it
+// imports (fetched, all) that isn't one after all (UI thread).
+func (l *modLoader) broken(u string) error {
+	_, err := l.firstBroken(u)
+	return err
+}
+
+func (l *modLoader) firstBroken(u string) (at *modEntry, err error) {
+	seen := map[string]bool{}
+	var walk func(u string) error
+	walk = func(u string) error {
+		if seen[u] {
+			return nil
+		}
+		seen[u] = true
+		if _, err := l.compiled(u); err != nil {
+			at, _ = l.entry(u)
+			return err
+		}
+		m, _ := l.entry(u)
+		for _, d := range m.deps {
+			if err := walk(d); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	err = walk(u)
+	return at, err
+}
+
 // compiled is the module at u, compiled in e's runtime (on the UI
 // thread), once.
 func (l *modLoader) compiled(u string) (*js.Module, error) {
@@ -188,15 +260,31 @@ func (l *modLoader) compiled(u string) (*js.Module, error) {
 	if err != nil {
 		return nil, err
 	}
+	if m.bad != nil {
+		if m.thrown == nil {
+			m.thrown = l.e.vm.ModuleError(m.bad, m.at[0], m.at[1])
+		}
+		return nil, m.thrown
+	}
 	if m.mod == nil {
 		var mod *js.Module
 		if m.typ != "" {
 			mod, err = l.valueModule(m)
 		} else {
-			mod, err = l.e.vm.CompileParsed(m.parsed)
+			if mod, err = l.e.vm.CompileParsed(m.parsed); err == nil {
+				o := m.o
+				o.policy = cmp.Or(m.policy, o.policy)
+				r := &scriptRef{base: m.url, o: o}
+				mod.HostData = r
+				mod.SetHost(r)
+				if m.at[0] > 0 {
+					mod.SetStart(m.at[0], m.at[1])
+				}
+			}
 		}
 		if err != nil {
-			return nil, err
+			m.bad = err
+			return l.compiled(u)
 		}
 		m.mod = mod
 	}
@@ -224,9 +312,12 @@ func (l *modLoader) valueModule(m *modEntry) (*js.Module, error) {
 		if _, err := vm.Call(o.Get("replaceSync"), o.Value(), v); err != nil {
 			return nil, err
 		}
+		if _, err := vm.Call(l.e.hostObj.Get("sheetBase"), js.Undefined, o.Value(), js.Str(m.url)); err != nil {
+			return nil, err
+		}
 		v = o.Value()
 	}
-	mod, err := vm.CompileModule(m.url, "export default import.meta.value;")
+	mod, err := vm.CompileModule(m.name, "export default import.meta.value;")
 	if err == nil {
 		mod.HostData = v
 	}
@@ -259,7 +350,7 @@ func (l *modLoader) request(req, base string) (string, error) {
 	case "json", "css", "text":
 		return u + req[len(spec):], nil
 	}
-	return "", fmt.Errorf("%q is not a valid module type.", typ)
+	return "", fmt.Errorf(`"%s" is not a valid module type.`, strings.Trim(typ, "\x01"))
 }
 
 // fetchOpts is how a script or module graph is fetched: a crossorigin attribute's
@@ -278,7 +369,11 @@ type fetchOpts struct {
 // scriptOpts are <script> n's.
 func scriptOpts(n *dom.Node) fetchOpts {
 	cred, cors := imgCORS(n)
-	return fetchOpts{cors: cors, credentials: cred, policy: parseReferrerPolicy([]string{n.Attr("referrerpolicy")}), integrity: n.Attr("integrity"), nonce: policyNonce(n), charset: n.Attr("charset")}
+	sum := n.Attr("integrity")
+	if sum == "" && n.HasAttr("integrity") {
+		sum = " " // (it says there's none: an import map's isn't used)
+	}
+	return fetchOpts{cors: cors, credentials: cred, policy: parseReferrerPolicy([]string{n.Attr("referrerpolicy")}), integrity: sum, nonce: policyNonce(n), charset: n.Attr("charset")}
 }
 
 // moduleDirective is the directive a module of type typ loads under.
@@ -293,7 +388,8 @@ func moduleDirective(typ string) string {
 }
 
 // graph fetches the module at u and all it imports (from any goroutine),
-// and says whether any failed.
+// and says whether any couldn't be fetched. (What's wrong with those that
+// were is broken's to say.)
 func (l *modLoader) graph(u string, o fetchOpts) error {
 	defer l.e.z.tl.span("modules", u, time.Now())
 	seen := map[string]bool{}
@@ -303,7 +399,7 @@ func (l *modLoader) graph(u string, o fetchOpts) error {
 			return nil
 		}
 		seen[u] = true
-		m := l.start(u, "", o)
+		m := l.start(u, o)
 		select {
 		case <-m.done:
 		case <-l.e.ctx.Done():
@@ -313,12 +409,10 @@ func (l *modLoader) graph(u string, o fetchOpts) error {
 			return m.err
 		}
 		// Start them all, then wait for each.
-		o.integrity, o.imported = "", true
-		if !m.inline {
-			o.from, _ = url.Parse(m.url)
-		}
+		o.integrity, o.imported, o.policy = "", true, cmp.Or(m.policy, o.policy)
+		o.from, _ = url.Parse(m.url)
 		for _, d := range m.deps {
-			l.start(d, "", o)
+			l.start(d, o)
 		}
 		for _, d := range m.deps {
 			if err := walk(d, o); err != nil {
@@ -332,29 +426,32 @@ func (l *modLoader) graph(u string, o fetchOpts) error {
 }
 
 // inline parses an inline module and fetches what it imports, from any
-// goroutine: base is the document's then.
-func (l *modLoader) inline(src, base string, o fetchOpts) (string, error) {
+// goroutine: base is the document's then, name what it's called and at
+// where it starts in that.
+func (l *modLoader) inline(src, base, name string, at [2]int, o fetchOpts) (string, error) {
 	l.mu.Lock()
 	l.n++
-	u := base + fmt.Sprintf("#module-%d", l.n)
+	u := fmt.Sprintf("inline module %d", l.n)
 	l.mu.Unlock()
-	m := l.start(u, src, o)
-	<-m.done
-	if m.err != nil {
-		return u, m.err
-	}
+	l.begin(u, &modEntry{inline: true, url: base, name: name, at: at, src: src}, o)
 	return u, l.graph(u, o)
 }
 
-// start begins fetching (or parsing, src given) a module, once.
-func (l *modLoader) start(u, src string, o fetchOpts) *modEntry {
+// start begins fetching a module, once.
+func (l *modLoader) start(u string, o fetchOpts) *modEntry {
+	m := &modEntry{}
+	m.url, m.typ = js.SplitRequest(u)
+	return l.begin(u, m, o)
+}
+
+// begin is start of m, or of what's u's already.
+func (l *modLoader) begin(u string, m *modEntry, o fetchOpts) *modEntry {
 	l.mu.Lock()
 	if m := l.mods[u]; m != nil {
 		l.mu.Unlock()
 		return m
 	}
-	m := &modEntry{done: make(chan struct{}), inline: src != ""}
-	m.url, m.typ = js.SplitRequest(u)
+	m.done, m.o = make(chan struct{}), o
 	l.mods[u] = m
 	tooMany := len(l.mods) > moduleCount
 	l.mu.Unlock()
@@ -364,9 +461,15 @@ func (l *modLoader) start(u, src string, o fetchOpts) *modEntry {
 			m.err = errors.New("too many modules")
 			return
 		}
-		if src == "" {
-			src, m.url, m.err = l.fetch(m.url, m.typ, o)
-			if m.missing = m.err != nil; m.missing {
+		src := m.src
+		if !m.inline {
+			if o.integrity == "" {
+				l.mu.Lock()
+				o.integrity = l.imap.integrity[m.url]
+				l.mu.Unlock()
+			}
+			src, m.url, m.policy, m.err = l.fetch(m.url, m.typ, o)
+			if m.name = m.url; m.err != nil {
 				// (asked for again, it's fetched again)
 				l.mu.Lock()
 				delete(l.mods, u)
@@ -378,9 +481,10 @@ func (l *modLoader) start(u, src string, o fetchOpts) *modEntry {
 			m.src = strings.TrimPrefix(src, "\ufeff")
 			return
 		}
-		pm, err := js.ParseModule(m.url, src)
+		m.src = ""
+		pm, err := js.ParseModule(m.name, src)
 		if err != nil {
-			m.err = err
+			m.bad = err
 			return
 		}
 		if o.maps != nil && len(pm.Requests()) > 0 {
@@ -394,7 +498,7 @@ func (l *modLoader) start(u, src string, o fetchOpts) *modEntry {
 		for _, spec := range pm.Requests() {
 			d, err := l.request(spec, m.url)
 			if err != nil {
-				m.err = err
+				m.bad, m.deps = err, nil
 				return
 			}
 			m.deps = append(m.deps, d)
@@ -406,25 +510,26 @@ func (l *modLoader) start(u, src string, o fetchOpts) *modEntry {
 	return m
 }
 
-// fetch fetches a module's text.
-func (l *modLoader) fetch(us, typ string, o fetchOpts) (src, at string, err error) {
+// fetch fetches a module's text: at is where from in the end, and policy
+// the referrer policy it came with, if any.
+func (l *modLoader) fetch(us, typ string, o fetchOpts) (src, at, policy string, err error) {
 	u, err := url.Parse(us)
 	if err != nil {
-		return "", us, err
+		return "", us, "", err
 	}
 	if u.Scheme == "file" && (l.e.d.url == nil || l.e.d.url.Scheme != "file") {
-		return "", us, errors.New("pages can't load files")
+		return "", us, "", errors.New("pages can't load files")
 	}
 	pol, kind := l.pol, l.kind
 	if pol == nil {
 		pol, kind = l.e.d.pol.Load(), moduleDirective(typ)
 	}
 	if o.imported && !pol.script(kind, u, o.nonce) {
-		return "", us, fmt.Errorf("%s: %w", us, errPolicy)
+		return "", us, "", fmt.Errorf("%s: %w", us, errPolicy)
 	}
 	page := origin(l.e.d.url)
 	cross := origin(u) != page && u.Scheme != "blob"
-	h := http.Header{"Accept": {cmp.Or(map[string]string{"json": "application/json,*/*;q=0.5", "css": "text/css,*/*;q=0.1"}[typ], "*/*")}}
+	h := http.Header{"Accept": {cmp.Or(map[string]string{"json": "application/json,*/*;q=0.5", "css": "text/css,*/*;q=0.1", "text": "text/plain,*/*;q=0.5"}[typ], "*/*")}}
 	if cross {
 		h.Set("Origin", page)
 	}
@@ -432,28 +537,29 @@ func (l *modLoader) fetch(us, typ string, o fetchOpts) (src, at string, err erro
 	defer cancel()
 	r, err := fetchVia(ctx, l.e.z.fetch, &Request{URL: u, Header: h, Referrer: cmp.Or(o.from, l.e.d.url), Initiator: l.e.d.url, ReferrerPolicy: o.policy, Anonymous: cross && !o.credentials, Dest: cmp.Or(map[string]string{"css": "style"}[typ], typ, "script"), Mode: "cors", integrity: o.integrity, refuse: pol.hop(kind, u)})
 	if err != nil {
-		return "", us, err
+		return "", us, "", err
 	}
 	defer r.Body.Close()
 	if r.Status < 200 || r.Status >= 300 {
-		return "", us, fmt.Errorf("%s: status %d", us, r.Status)
+		return "", us, "", fmt.Errorf("%s: status %d", us, r.Status)
 	}
 	if cross && u.Scheme != "data" && !corsAllowed(r.Header, page, o.credentials) {
-		return "", us, fmt.Errorf("%s: the server didn't allow it (CORS)", us)
+		return "", us, "", fmt.Errorf("%s: the server didn't allow it (CORS)", us)
 	}
-	if !moduleType(typ, r.ContentType) {
-		return "", us, fmt.Errorf("Failed to load module script: Expected a %s module script but the server responded with a MIME type of %q. Strict MIME type checking is enforced for module scripts per HTML spec. (%s)",
+	web := map[string]bool{"http": true, "https": true, "blob": true, "data": true}[u.Scheme]
+	if !moduleType(typ, r.ContentType) || web && typ == "" && r.ContentType == "" {
+		return "", us, "", fmt.Errorf("Failed to load module script: Expected a %s module script but the server responded with a MIME type of %q. Strict MIME type checking is enforced for module scripts per HTML spec. (%s)",
 			map[string]string{"": "JavaScript", "json": "JSON", "css": "CSS"}[typ], r.ContentType, us)
 	}
 	b, err := io.ReadAll(io.LimitReader(r.Body, moduleMax+1))
 	if err != nil {
-		return "", us, err
+		return "", us, "", err
 	}
 	if len(b) > moduleMax {
-		return "", us, fmt.Errorf("%s: too big", us)
+		return "", us, "", fmt.Errorf("%s: too big", us)
 	}
 	if !sriOK(o.integrity, b) {
-		return "", us, errIntegrity
+		return "", us, "", errIntegrity
 	}
 	if w := l.e.worker; w != nil && w.url != nil && us == w.url.String() && strings.HasPrefix(us, "http") {
 		l.head.Store(&r.Header)
@@ -464,7 +570,8 @@ func (l *modLoader) fetch(us, typ string, o fetchOpts) (src, at string, err erro
 		x.Fragment, x.RawFragment = u.Fragment, u.RawFragment
 		at = x.String()
 	}
-	return string(b), at, nil
+	src, _, _, _ = decodeText("utf-8", bytes.TrimPrefix(b, []byte("\xef\xbb\xbf")), false, 0) // (whatever it says it is)
+	return src, at, parseReferrerPolicy(r.Header.Values("Referrer-Policy")), nil
 }
 
 var jsonMIME = regexp.MustCompile("^\\s*[-!#$%&'*+.^_`|~0-9a-z]+/[-!#$%&'*+.^_`|~0-9a-z]*\\+json\\s*(;|$)")
@@ -502,31 +609,53 @@ func jsType(ct string) bool {
 }
 
 // run links and evaluates the module at u (already fetched), on the UI
-// thread.
-func (l *modLoader) run(u string) error {
-	var out error
-	l.e.guardFor(l.e.runLimit, u, func() error {
+// thread. The page hears what's wrong with it, or what it throws, as of
+// other scripts; the error is that (broken: it didn't get to run).
+func (l *modLoader) run(u string) (out error, broken bool) {
+	e := l.e
+	name := u
+	if m, _ := l.entry(u); m != nil {
+		name = m.name
+	}
+	x, out := l.firstBroken(u)
+	if x != nil {
+		name = x.name // (it's told of as that one's)
+	}
+	e.guardFor(e.runLimit, name, func() error {
+		broken = true
+		if ex, ok := out.(*js.Exception); ok {
+			file, line, col := thrownAt(ex)
+			e.reportEx(ex, name, cmp.Or(file, name), line, col)
+			return nil
+		}
 		mod, err := l.compiled(u)
-		if err != nil {
-			out = err
+		if err == nil {
+			err = e.vm.LinkModule(mod)
+		}
+		if out = err; err != nil {
 			return err
 		}
-		if err := l.e.vm.LinkModule(mod); err != nil {
-			out = err
+		broken = false
+		p, err := e.vm.EvaluateModule(mod)
+		if out = err; err != nil {
 			return err
 		}
-		p, err := l.e.vm.EvaluateModule(mod)
-		if err != nil {
-			out = err
-			return err
+		if st, v := e.vm.PromiseState(p); st == "rejected" {
+			out = e.vm.ExceptionOf(v)
 		}
-		if st, v := l.e.vm.PromiseState(p); st == "rejected" {
-			out = errors.New("threw")
-			return promiseError(v)
-		}
+		e.vm.OnSettled(p, func(v js.Value, rejected bool) {
+			if rejected {
+				ex := e.vm.ExceptionOf(v)
+				file, line, col := thrownAt(ex)
+				e.reportEx(ex, name, file, line, col)
+			}
+		})
 		return nil
 	})
-	return out
+	if !e.vm.Running() {
+		e.guardFor(e.runLimit, "a microtask", e.vm.RunJobs)
+	}
+	return out, broken
 }
 
 // promiseError is what a rejected promise was rejected with (v), as an
@@ -547,61 +676,129 @@ func promiseError(v js.Value) error {
 type importMap struct {
 	imports map[string]string            // specifier (or prefix ending /) → URL
 	scopes  map[string]map[string]string // scope URL prefix → its imports
+	// integrity is what the module at a URL is to be, as integrity="" has it
+	integrity map[string]string
+	used      map[moduleRef]bool // what's been resolved so far
 }
 
 // addImportMap adds an import map's JSON, resolved against base.
 func (l *modLoader) addImportMap(src, base string) error {
-	var raw struct {
-		Imports map[string]string            `json:"imports"`
-		Scopes  map[string]map[string]string `json:"scopes"`
+	fail := func(kind, why string) error { return l.e.vm.Error(kind, "%s", "Failed to parse import map: "+why) }
+	var top any
+	if err := json.Unmarshal([]byte(src), &top); err != nil {
+		return fail("SyntaxError", "invalid JSON")
 	}
-	if err := json.Unmarshal([]byte(src), &raw); err != nil {
-		return err
+	raw, ok := top.(map[string]any)
+	if !ok {
+		return fail("TypeError", "not an object")
 	}
-	norm := func(m map[string]string) map[string]string {
+	part := func(m map[string]any, k, name string) (map[string]any, error) {
+		v, ok := m[k]
+		if !ok {
+			return nil, nil
+		}
+		o, ok := v.(map[string]any)
+		if !ok {
+			return nil, fail("TypeError", strconv.Quote(name)+" top-level key must be a JSON object.")
+		}
+		return o, nil
+	}
+	norm := func(m map[string]any) map[string]string { // ("": it's to resolve to nothing)
 		out := map[string]string{}
 		for k, v := range m {
-			r, err := resolveURL(v, base)
-			if err != nil {
+			if k == "" {
 				continue
 			}
-			if strings.HasSuffix(k, "/") && !strings.HasSuffix(r, "/") {
-				continue
-			}
+			to, _ := v.(string)
 			if key, err := resolveURL(k, base); err == nil && urlLike(k) {
 				k = key
+			}
+			r, err := "", error(nil)
+			if urlLike(to) {
+				r, err = resolveURL(to, base)
+			}
+			if err != nil || strings.HasSuffix(k, "/") && !strings.HasSuffix(r, "/") {
+				r = ""
 			}
 			out[k] = r
 		}
 		return out
 	}
+	imports, err := part(raw, "imports", "imports")
+	if err != nil {
+		return err
+	}
+	in, err := part(raw, "scopes", "scopes")
+	if err != nil {
+		return err
+	}
+	scopes := map[string]map[string]string{}
+	for s := range in {
+		m, err := part(in, s, s)
+		if err != nil {
+			return err
+		}
+		if su, err := resolveURL(s, base); err == nil {
+			scopes[su] = norm(m)
+		}
+	}
+	sums, err := part(raw, "integrity", "integrity")
+	if err != nil {
+		return err
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.imap.imports == nil {
-		l.imap.imports = map[string]string{}
-		l.imap.scopes = map[string]map[string]string{}
+		l.imap.imports, l.imap.scopes, l.imap.integrity = map[string]string{}, map[string]map[string]string{}, map[string]string{}
 	}
-	// Rules already there win (as merging import maps does).
-	for k, v := range norm(raw.Imports) {
-		if _, ok := l.imap.imports[k]; !ok {
-			l.imap.imports[k] = v
+	// Rules already there win, and so does what's been resolved without.
+	merge := func(to, from map[string]string, scope string) {
+		for k, v := range from {
+			_, had := to[k]
+			for r := range l.imap.used {
+				if (scope == "" || r.base == scope || strings.HasSuffix(scope, "/") && strings.HasPrefix(r.base, scope)) &&
+					(r.key == k || strings.HasSuffix(k, "/") && strings.HasPrefix(r.key, k) && (r.bare || specialURL(r.key))) {
+					had = true
+				}
+			}
+			if !had {
+				to[k] = v
+			}
 		}
 	}
-	for s, m := range raw.Scopes {
-		su, err := resolveURL(s, base)
-		if err != nil {
+	for s, m := range scopes {
+		if l.imap.scopes[s] == nil {
+			l.imap.scopes[s] = map[string]string{}
+		}
+		merge(l.imap.scopes[s], m, s)
+	}
+	merge(l.imap.imports, norm(imports), "")
+	for k, v := range sums {
+		v, ok := v.(string)
+		if !ok || !urlLike(k) {
 			continue
 		}
-		if l.imap.scopes[su] == nil {
-			l.imap.scopes[su] = map[string]string{}
-		}
-		for k, v := range norm(m) {
-			if _, ok := l.imap.scopes[su][k]; !ok {
-				l.imap.scopes[su][k] = v
+		if u, err := resolveURL(k, base); err == nil {
+			if _, had := l.imap.integrity[u]; !had {
+				l.imap.integrity[u] = v
 			}
 		}
 	}
 	return nil
+}
+
+// moduleRef is a specifier that's been resolved: key is it (as a URL, if
+// it isn't bare), from base.
+type moduleRef struct {
+	base, key string
+	bare      bool
+}
+
+// specialURL says whether u's scheme is one of the URL standard's special
+// ones.
+func specialURL(u string) bool {
+	s, _, _ := strings.Cut(u, ":")
+	return slices.Contains([]string{"http", "https", "ws", "wss", "ftp", "file"}, s)
 }
 
 // urlLike says whether a specifier is a URL or a path (not bare).
@@ -618,11 +815,23 @@ func resolveURL(s, base string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if b.Opaque != "" && !strings.HasPrefix(s, "#") {
+		if u, err := url.Parse(s); err != nil || u.Scheme == "" {
+			return "", errors.New("nothing's relative to " + b.Scheme + ": addresses")
+		}
+	}
 	u, err := refURL(b, s)
 	if err != nil {
 		return "", err
 	}
 	return u.String(), nil
+}
+
+// unresolved is a specifier that names no module, and why.
+type unresolved struct{ spec, why string }
+
+func (x *unresolved) Error() string {
+	return `Failed to resolve module specifier "` + x.spec + `". ` + x.why
 }
 
 // resolve resolves a module specifier imported by the module (or
@@ -632,7 +841,7 @@ func (l *modLoader) resolve(spec, base string) (string, error) {
 	if urlLike(spec) {
 		r, err := resolveURL(spec, base)
 		if err != nil {
-			return "", err
+			return "", &unresolved{spec, "Invalid relative url or base scheme isn't hierarchical."}
 		}
 		asURL = r
 	}
@@ -643,43 +852,53 @@ func (l *modLoader) resolve(spec, base string) (string, error) {
 	l.mu.Lock()
 	var scopes []string
 	for s := range l.imap.scopes {
-		if strings.HasPrefix(base, s) || base == s {
+		if strings.HasSuffix(s, "/") && strings.HasPrefix(base, s) || base == s {
 			scopes = append(scopes, s)
 		}
 	}
 	// The most specific scope first.
 	sort.Slice(scopes, func(i, j int) bool { return len(scopes[i]) > len(scopes[j]) })
 	maps := make([]map[string]string, 0, len(scopes)+1)
+	if l.imap.used == nil {
+		l.imap.used = map[moduleRef]bool{}
+	}
+	l.imap.used[moduleRef{base, key, asURL == ""}] = true
 	for _, s := range scopes {
 		maps = append(maps, l.imap.scopes[s])
 	}
 	maps = append(maps, l.imap.imports)
 	l.mu.Unlock()
 	for _, m := range maps {
-		if r, ok := mapLookup(m, key); ok {
+		if r, as, ok := mapLookup(m, key); ok {
+			if r == "" {
+				return "", &unresolved{spec, fmt.Sprintf(`Import Map: "%s" matches with "%s" but is blocked by a null value`, key, as)}
+			}
 			return r, nil
 		}
 	}
 	if asURL == "" {
-		return "", fmt.Errorf("Failed to resolve module specifier '%s'", spec)
+		return "", &unresolved{spec, `Relative references must start with either "/", "./", or "../".`}
 	}
 	return asURL, nil
 }
 
 // mapLookup finds a specifier in imports: exactly, or by its longest
-// prefix ending in /.
-func mapLookup(m map[string]string, key string) (string, bool) {
+// prefix ending in / (as: "" is what's blocked).
+func mapLookup(m map[string]string, key string) (to, as string, ok bool) {
 	if r, ok := m[key]; ok {
-		return r, true
+		return r, key, true
 	}
 	best := ""
 	for k := range m {
-		if strings.HasSuffix(k, "/") && strings.HasPrefix(key, k) && len(k) > len(best) {
+		if strings.HasSuffix(k, "/") && strings.HasPrefix(key, k) && len(k) > len(best) && (specialURL(key) || !strings.Contains(key, ":")) {
 			best = k
 		}
 	}
 	if best == "" {
-		return "", false
+		return "", "", false
 	}
-	return m[best] + key[len(best):], true
+	if m[best] == "" {
+		return "", best, true
+	}
+	return m[best] + key[len(best):], best, true
 }

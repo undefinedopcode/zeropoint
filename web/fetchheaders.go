@@ -403,7 +403,7 @@ func referrerFor(from, to *url.URL, policy string) string {
 	if len(full) > 4096 {
 		full = orig
 	}
-	downgrade := from.Scheme == "https" && !trustworthy(to)
+	downgrade := from.Scheme == "https" && to.Scheme != "https" && to.Scheme != "wss" // (the local host's no exception)
 	same := sameOrigin(from, to)
 	switch policy {
 	case "no-referrer":

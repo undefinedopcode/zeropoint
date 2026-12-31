@@ -13,6 +13,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"strings"
 
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
@@ -259,6 +260,10 @@ func newParser(o Options, emit func(Batch)) *parser {
 	return p
 }
 
+// Plain is a comment's markup with its &s written as references: x/net's
+// tokenizer reads those in comments, where HTML has none.
+func Plain(comment string) string { return strings.ReplaceAll(comment, "&", "&amp;") }
+
 // next reads a token.
 func (p *parser) next() TokenType {
 	// CDATA sections are allowed only in foreign content.
@@ -283,7 +288,15 @@ func (p *parser) take(tt TokenType, o Options) (err error) {
 			return nil
 		}
 	}
-	p.tok = p.tokenizer.Token()
+	plain := ""
+	if tt == CommentToken && bytes.IndexByte(raw, '&') >= 0 {
+		plain = Plain(string(raw))
+	}
+	if p.tok = p.tokenizer.Token(); plain != "" {
+		z := html.NewTokenizer(strings.NewReader(plain))
+		z.Next()
+		p.tok = z.Token()
+	}
 	switch p.tok.Type {
 	case ErrorToken:
 		if err = p.tokenizer.Err(); err != nil && err != io.EOF {

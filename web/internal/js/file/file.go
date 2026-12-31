@@ -119,6 +119,9 @@ type File struct {
 	origin string
 	// sourceURL is the name a "//# sourceURL=" comment gives it.
 	sourceURL string
+	// Host is what the host keeps with a script or module, for its
+	// import()s; code eval or Function makes has its maker's.
+	Host any
 }
 
 // SourceURL is the name the source gives itself ("" if none).

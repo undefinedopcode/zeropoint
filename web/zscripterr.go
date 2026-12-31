@@ -102,6 +102,11 @@ func (e *scriptEnv) setupErrors(host *js.Object) {
 		e.call(c.Arg(0), js.Undefined)
 		return js.Undefined
 	})
+	// checkpoint(): one of several callbacks a task calls has returned.
+	host.SetOperation("checkpoint", 0, func(js.Call) js.Value {
+		e.vm.Checkpoint()
+		return js.Undefined
+	})
 }
 
 // reportEx tells of an exception nothing caught: the window (or the

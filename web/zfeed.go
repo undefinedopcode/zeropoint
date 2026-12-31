@@ -261,6 +261,9 @@ func (e *scriptEnv) scriptsAhead() {
 				e.mods.mapsDone = make(chan struct{})
 			}
 		}
+		if k != scriptNone && givesSrc(n) && strings.TrimSpace(scriptSrc(n)) == "" {
+			return // (there's nothing to fetch)
+		}
 		if k == scriptModule && givesSrc(n) && !e.z.ownScriptsOff.Load() {
 			if ok, _ := e.cspScript(n, e.resolveIf(scriptSrc(n)), "", true); ok {
 				o := scriptOpts(n)

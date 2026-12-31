@@ -1,6 +1,7 @@
 package js
 
 import (
+	"errors"
 	"fmt"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/ast"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/compiler"
@@ -100,9 +101,9 @@ func (r *Runtime) moduleRealm(ref *Module) int {
 // SetDynamicImporter sets how import() loads.
 func (r *Runtime) SetDynamicImporter(f DynamicImporter) {
 	r.hooks().importer = f
-	r.rt.SetDynamicImporter(func(ref *Module, spec string, done func(*Module, error)) {
+	r.rt.SetDynamicImporter(func(ref *Module, host any, spec string, done func(*Module, error)) {
 		if h := r.sh.pick(r.moduleRealm(ref), func(h *realmHooks) bool { return h.importer != nil }); h != nil {
-			h.importer(ref, spec, done)
+			h.importer(ref, host, spec, done)
 			return
 		}
 		done(nil, fmt.Errorf("Cannot find module '%s'", spec))
@@ -154,6 +155,41 @@ func (r *Runtime) RunModule(m *Module) error {
 		return r.exception(err)
 	}
 	return nil
+}
+
+// OnSettled has f told, as a job, once p is settled: how, it's handled.
+func (r *Runtime) OnSettled(p *Object, f func(v Value, rejected bool)) {
+	r.rt.OnSettled(p.raw().Value(), func(v value.Value, rejected bool) { f(Value(v), rejected) })
+}
+
+// ActiveHost is what the host keeps with the code running (SetHost's).
+func (r *Runtime) ActiveHost() any { return r.rt.ActiveHost() }
+
+// SetHost sets what the host keeps with p's code, given to import() in it
+// and in what it makes (eval, Function).
+func (p *Program) SetHost(h any) {
+	if p.f.File != nil {
+		p.f.File.Host = h
+	}
+}
+
+// ModuleError is err, why a module couldn't be made, as an exception: a
+// SyntaxError if it's its source's (which starts at line and col of
+// another, if line isn't 0), else a TypeError.
+func (r *Runtime) ModuleError(err error, line, col int) *Exception {
+	if r.foreign() {
+		return inRealm(r, func() *Exception { return r.ModuleError(err, line, col) })
+	}
+	var ex *Exception
+	switch {
+	case errors.As(err, &ex):
+		return ex
+	case IsSyntaxError(err):
+		_, err = r.placed(nil, err, line, col)
+		errors.As(err, &ex)
+		return ex
+	}
+	return r.Error("TypeError", "%s", err.Error())
 }
 
 // Namespace is a module's namespace object.

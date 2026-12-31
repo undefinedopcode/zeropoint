@@ -90,6 +90,10 @@ func treeText(d *Document, marks Dirty) string {
 			fmt.Fprintf(&sb, "%s%d %q %q %v %q %x\n", in, CommentNode, "", "", []Attr{}, strings.TrimSuffix(n.Data, "?")+"?", n.Dirty&marks)
 			return
 		}
+		if n.Type == CommentNode { // (as with those: markPIs didn't see all of them)
+			fmt.Fprintf(&sb, "%s%d %q %x\n", in, n.Type, html.UnescapeString(n.Data), n.Dirty&marks)
+			return
+		}
 		dirty := n.Dirty & marks
 		if n.FirstChild == nil && n.shadow == nil {
 			dirty &^= ChildStyleDirty | ChildLayoutDirty // (it may have had children)

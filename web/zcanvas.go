@@ -459,7 +459,7 @@ func imgCORS(n *dom.Node) (cred, asks bool) {
 	if !n.HasAttr("crossorigin") {
 		return false, false
 	}
-	return strings.EqualFold(strings.TrimSpace(n.Attr("crossorigin")), "use-credentials"), true
+	return dom.LowerASCII(n.Attr("crossorigin")) == "use-credentials", true
 }
 
 // corsImage is a CORS check of an image: a request in cors mode, as

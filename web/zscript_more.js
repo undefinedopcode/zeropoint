@@ -198,12 +198,18 @@
     if (!P || !dataOf) return;
     function read(pi) {
       if (!(pi instanceof g.ProcessingInstruction)) illegal();
-      return new Map(host.instructionAttrs(pi));
+      var w = written.get(pi), data = dataOf.get.call(pi);
+      return w && w.data === data ? w.map : new Map(host.instructionAttrs(pi));
     }
+    var written = new WeakMap(); // (what a script set stays so, however its text would be read)
+    var docOf = Object.getOwnPropertyDescriptor(g.Node.prototype, "ownerDocument").get;
     function write(pi, map) {
+      var html = docOf.call(pi).contentType === "text/html";
       dataOf.set.call(pi, Array.from(map, function (a) {
-        return a[0] + '="' + a[1].replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;") + '"';
+        var v = a[1].replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        return a[0] + '="' + (html ? v.replace(/\xa0/g, "&nbsp;") : v.replace(/[\t\n\r]/g, function (c) { return "&#" + c.charCodeAt(0) + ";"; })) + '"';
       }).join(" "));
+      written.set(pi, { data: dataOf.get.call(pi), map: map });
     }
     function good(op, name) {
       name = String(name);

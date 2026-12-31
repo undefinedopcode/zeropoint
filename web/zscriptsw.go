@@ -185,7 +185,8 @@ func (e *scriptEnv) swRunMain() error {
 		if err := e.mods.graph(u, fetchOpts{}); err != nil {
 			return err
 		}
-		return e.mods.run(u)
+		err, _ := e.mods.run(u)
+		return err
 	}
 	var runErr error
 	e.guardFor(e.runLimit, u, func() error {
@@ -193,6 +194,7 @@ func (e *scriptEnv) swRunMain() error {
 		p, err := e.vm.Compile(u, string(v.src))
 		e.z.tl.span("compile", u, t)
 		if err == nil {
+			p.SetHost(&scriptRef{base: u})
 			_, err = e.vm.RunProgram(p)
 		}
 		runErr = err

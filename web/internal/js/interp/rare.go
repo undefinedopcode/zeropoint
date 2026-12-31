@@ -154,7 +154,7 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 		_, lex := rt.glexNames[key]
 		return value.Bool(lex || hasProperty(rt.Global, key)), -1, nil
 	case compiler.OpImport:
-		return rt.dynamicImport(f.Mod, ld(ops[0]), ld(ops[1])), -1, nil
+		return rt.dynamicImport(f, ld(ops[0]), ld(ops[1])), -1, nil
 	case compiler.OpGetImport:
 		return rt.getImport(f.Mod, int(ops[0]))
 	case compiler.OpImportMeta:
@@ -798,6 +798,7 @@ func (rt *Runtime) eval(src value.Value, site *compiler.EvalSite, ctx *Context, 
 		compiler.SetModule(f, site)
 		if f.File != nil {
 			f.File.SetOrigin(rt.evalOrigin())
+			f.File.Host = rt.ActiveHost()
 		}
 	}
 	if err != nil {

@@ -70,15 +70,16 @@ func (aw *audioWorklet) addModule(req int, u string, credentials bool) {
 			err := mods.graph(u, fetchOpts{credentials: credentials, imported: true})
 			e.post(func() {
 				if err == nil {
-					if err = mods.run(u); err != nil && !js.IsSyntaxError(err) {
-						err = nil // (what it threw is the console's)
+					var broken bool
+					if err, broken = mods.run(u); err != nil && broken {
+						tell("SyntaxError", err.Error())
+						return
 					}
+					err = nil // (what it threw is the console's)
 				}
 				switch {
 				case err == nil:
 					tell("", "")
-				case js.IsSyntaxError(err):
-					tell("SyntaxError", err.Error())
 				default:
 					e.log("error", err.Error())
 					tell("AbortError", "Failed to load worklet module script: "+u)

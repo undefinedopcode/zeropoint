@@ -156,6 +156,7 @@ type Response struct {
 	fromSW     bool        // a service worker made it (a navigation's: serviceworker.go)
 	swNoURL    bool        // one a service worker made has no URL (a relative redirect from it goes nowhere)
 	login      *httpLogin  // what it was asked for with
+	crossed    bool        // a hop on the way was to another origin than its page's
 	swType     string      // a service worker's answer's type (opaque taints; cors doesn't)
 }
 
@@ -774,6 +775,13 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 		f.spokeH2(host)
 	}
 	out := &Response{URL: resp.Request.URL, Status: resp.StatusCode, Header: resp.Header, Proto: resp.Proto, sent: resp.Request.Header}
+	for q := resp.Request; q != nil && r.Referrer != nil && !out.crossed; {
+		out.crossed = !sameOrigin(q.URL, r.Referrer)
+		if q.Response == nil {
+			break
+		}
+		q = q.Response.Request
+	}
 	if logins != nil {
 		out.login = logins.sent
 	}

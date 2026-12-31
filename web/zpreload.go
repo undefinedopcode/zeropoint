@@ -168,9 +168,12 @@ func (e *scriptEnv) startHint(rel string, attr func(string) string, given func(s
 			return refusedHint
 		}
 		o := fetchOpts{cors: true, credentials: cred, policy: policy, integrity: attr("integrity")}
-		m := e.mods.start(key, "", o)
+		if o.integrity == "" && given("integrity") {
+			o.integrity = " " // (scriptOpts)
+		}
+		m := e.mods.start(key, o)
 		// (what it imports is fetched when it runs)
-		return &hinted{m.done, func() bool { return m.missing }}
+		return &hinted{m.done, func() bool { return m.err != nil }}
 	}
 	d, ok := preloadDest[as]
 	if !ok || given("type") && attr("type") != "" && !preloadType(as, attr("type")) {

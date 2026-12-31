@@ -527,6 +527,15 @@ func (r *Runtime) JobsHeld(f func()) {
 	f()
 }
 
+// Checkpoint runs the jobs queued if no script of the page's is running,
+// only the embedder's (which has just called one of the page's
+// functions, as a browser itself does).
+func (r *Runtime) Checkpoint() {
+	if r.rt.PendingJobs() > 0 && !r.rt.InJobs() && !r.sh.holdAll && r.rt.Running() && r.rt.OnlyBuiltins() {
+		r.rt.RunJobs() // (an interruption stops what's running, too)
+	}
+}
+
 // Running says whether script is.
 func (r *Runtime) Running() bool { return r.rt.Running() }
 
@@ -695,6 +704,15 @@ func (r *Runtime) exception(err error) error {
 		return &Exception{val: ie.Value, interrupted: ie.Interrupted(), at: ie.At(), src: ie.Thrown, r: r}
 	}
 	return err
+}
+
+// As has the engine find what e is of, given it back by a module loader.
+func (e *Exception) As(target any) bool {
+	if t, ok := target.(**interp.Error); ok {
+		*t = &interp.Error{Value: e.val}
+		return true
+	}
+	return false
 }
 
 func (r *Runtime) exceptionOf(th *interp.Throw) *Exception {

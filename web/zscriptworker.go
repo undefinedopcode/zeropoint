@@ -256,7 +256,7 @@ func (e *scriptEnv) workerMain() error {
 			e.call(m.Value(), js.Undefined, js.Str(u))
 		}
 	}
-	e.run(u, src)
+	e.runParsed(u, src, [2]int{}, nil, &scriptRef{base: u})
 	return nil
 }
 
@@ -605,12 +605,23 @@ func (e *scriptEnv) setupWorkers(host *js.Object) {
 			panic(e.domErr("SyntaxError", "Failed to execute 'importScripts' on 'WorkerGlobalScope': The URL '"+raw+"' is invalid."))
 		}
 		e.waiting.Add(1)
-		src, _, muted, err := e.workerFetch(u.String(), true)
+		src, reply, muted, err := e.workerFetch(u.String(), true)
 		e.waiting.Add(-1)
 		if err != nil {
 			panic(e.domErr("NetworkError", "Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '"+u.String()+"' failed to load."))
 		}
-		if _, err := vm.RunScript(u.String(), src); err != nil {
+		r := &scriptRef{base: u.String()}
+		if muted {
+			r.base = noBase
+		} else if at, err := url.Parse(reply.URL); err == nil && at.Scheme != "" {
+			r.base = reply.URL // (where it was redirected to)
+		}
+		p, err := vm.Compile(u.String(), src)
+		if err == nil {
+			p.SetHost(r)
+			_, err = vm.RunProgram(p)
+		}
+		if err != nil {
 			if muted {
 				panic(e.domErr("NetworkError", "Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '"+u.String()+"' threw, and isn't this origin's to read."))
 			}

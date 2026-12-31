@@ -57,7 +57,9 @@ type zscript struct {
 	workerSrc string
 }
 
-var noscriptOnce = sync.OnceValue(func() *css.Sheet { return css.Parse("noscript { display: none !important; }", css.Options{}) })
+var noscriptOnce = sync.OnceValue(func() *css.Sheet {
+	return css.Parse("@namespace \"http://www.w3.org/1999/xhtml\"; noscript { display: none !important; }", css.Options{})
+})
 
 // newStyler is a document's styler: the UA sheets (hiding <noscript> when
 // scripts run) and the page's.

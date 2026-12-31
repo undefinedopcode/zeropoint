@@ -196,6 +196,7 @@ type Runtime struct {
 	sym          wellKnown
 	jobs         []func() // the job queue (promise reactions)
 	jobHead      int
+	inJobs       bool                    // runJobs is going
 	pendingThrow *Throw                  // an interrupt that came in a job
 	newTarget    *object.Object          // the next [[Construct]]'s new.target (nil: the callee)
 	symRegistry  map[string]*atom.Symbol // Symbol.for's

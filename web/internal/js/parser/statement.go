@@ -1489,7 +1489,9 @@ func (self *_parser) parseImportAttributes() (typ string) {
 			self.error(idx, "Invalid attribute key \"%s\".", key)
 		}
 		seen[key] = true
-		typ = val
+		if typ = val; val == "" {
+			typ = "\x01" // (compiler.NoType)
+		}
 		if self.token != token.COMMA {
 			break
 		}

@@ -289,6 +289,9 @@ func (e *scriptEnv) observe(o *mutObs, n *dom.Node, opts mutOpts) {
 			return
 		}
 	}
+	if d := n.Doc(); d != nil && d.Observe == nil {
+		d.Observe = e.mutation // (a document a script made)
+	}
 	n.Observers = append(regs, &mutReg{o: o, opts: opts})
 	o.nodes = append(o.nodes, n)
 	o.regs(1)

@@ -475,6 +475,7 @@ type listener struct {
 
 type jsTimer struct {
 	fn       js.Value
+	ref      *scriptRef // what code (fn a string)'s import()s go by
 	args     []js.Value
 	interval time.Duration
 	repeat   bool
@@ -1132,10 +1133,11 @@ func (e *scriptEnv) run(name, src string) { e.runAt(name, src, [2]int{}) }
 
 // runAt is run of a script whose source starts at line at[0], column
 // at[1] of the page's (0: its own).
-func (e *scriptEnv) runAt(name, src string, at [2]int) { e.runParsed(name, src, at, nil) }
+func (e *scriptEnv) runAt(name, src string, at [2]int) { e.runParsed(name, src, at, nil, nil) }
 
-// runParsed is runAt for a script that may have been parsed.
-func (e *scriptEnv) runParsed(name, src string, at [2]int, parsed *js.ParsedScript) {
+// runParsed is runAt for a script that may have been parsed, ref what its
+// import()s go by (nil: the document).
+func (e *scriptEnv) runParsed(name, src string, at [2]int, parsed *js.ParsedScript, ref *scriptRef) {
 	e.guardFor(e.runLimit, name, func() error {
 		t := time.Now()
 		var p *js.Program
@@ -1150,6 +1152,9 @@ func (e *scriptEnv) runParsed(name, src string, at [2]int, parsed *js.ParsedScri
 		e.z.tl.span("compile", name, t)
 		if err != nil {
 			return err
+		}
+		if ref != nil {
+			p.SetHost(ref)
 		}
 		t = time.Now()
 		_, err = e.vm.RunProgram(p)
@@ -1285,6 +1290,16 @@ type scriptSource struct {
 	blocks          bool // the parser waits for it, in the head
 	fetchOpts
 	prio priority
+	from string // where an external one came from, in the end
+}
+
+// ref is what s's import()s go by.
+func (s *scriptSource) ref() *scriptRef {
+	r := &scriptRef{base: cmp.Or(s.from, s.base), o: s.fetchOpts}
+	if s.muted {
+		r.base = noBase
+	}
+	return r
 }
 
 // Kinds of <script>.
@@ -1313,6 +1328,9 @@ func scriptKind(n *dom.Node) int {
 		return scriptNone
 	}
 	t := n.Attr("type")
+	if dom.LowerASCII(t) == "module" {
+		return scriptModule
+	}
 	if t == "" {
 		// (none, or empty; without one, what language says)
 		if l := n.Attr("language"); l != "" && !n.HasAttr("type") && n.Namespace == "" {
@@ -1325,7 +1343,7 @@ func scriptKind(n *dom.Node) int {
 	}
 	t = strings.ToLower(t)
 	switch t {
-	case "module", "importmap":
+	case "importmap":
 	default:
 		// (just the type: with parameters it's another)
 		if !jsEssence[t] {
@@ -1334,10 +1352,14 @@ func scriptKind(n *dom.Node) int {
 		if n.HasAttr("nomodule") && n.Namespace == "" {
 			return scriptNone // for browsers without modules
 		}
+		if n.Namespace == "" && n.HasAttr("for") && n.HasAttr("event") {
+			// (IE's way of handling events: only the window's load does)
+			of, ev := strings.Trim(n.Attr("for"), " \t\r\n\f"), strings.Trim(n.Attr("event"), " \t\r\n\f")
+			if dom.LowerASCII(of) != "window" || dom.LowerASCII(ev) != "onload" && dom.LowerASCII(ev) != "onload()" {
+				return scriptNone
+			}
+		}
 		return scriptClassic
-	}
-	if t == "module" {
-		return scriptModule
 	}
 	return scriptImportMap
 }
@@ -1435,6 +1457,9 @@ func (e *scriptEnv) met(n *dom.Node, live bool) {
 // scriptMet is met for a <script> (or none).
 func (e *scriptEnv) scriptMet(n *dom.Node) {
 	k := scriptKind(n)
+	if n.IsScript() && !n.Started && (k == scriptNone || !givesSrc(n) && n.ChildText() == "") {
+		n.ForceAsync = !n.HasAttr("async") // (it's a script's to set going, now)
+	}
 	if k == scriptNone || n.Started || e.z.ownScriptsOff.Load() { // (a sandbox without allow-scripts)
 		return
 	}
@@ -1443,7 +1468,7 @@ func (e *scriptEnv) scriptMet(n *dom.Node) {
 	case scriptImportMap:
 		e.ran[n] = true
 		if err := e.mods.addImportMap(n.ChildText(), e.resolve("")); err != nil {
-			e.log("error", "import map: "+err.Error())
+			e.guardFor(e.runLimit, e.d.url.String(), func() error { return err })
 		}
 		e.mods.mapMet(false)
 	case scriptModule:
@@ -1453,10 +1478,10 @@ func (e *scriptEnv) scriptMet(n *dom.Node) {
 			return
 		}
 		s := &scriptSource{n: n, fetchOpts: scriptOpts(n), module: true, later: true, async: n.HasAttr("async"), done: make(chan struct{}), report: report}
-		if src != "" {
-			s.url = e.resolve(src)
+		if givesSrc(n) {
+			e.srcFor(s)
 		} else {
-			s.src, s.base = n.ChildText(), e.resolve("")
+			s.src, s.base, s.at = n.ChildText(), e.resolve(""), e.d.dom.ScriptPos[n]
 		}
 		go e.fetchModule(s)
 		e.queue1(s)
@@ -1467,8 +1492,8 @@ func (e *scriptEnv) scriptMet(n *dom.Node) {
 			return
 		}
 		s := e.soonFor(n, src)
-		if src != "" {
-			if s == nil || s.url != e.resolve(src) {
+		if givesSrc(n) {
+			if s == nil || src == "" || s.url != e.resolve(src) {
 				s = e.classicSource(n)
 			}
 			n.Started = true // (its fetch, wherever it's moved)
@@ -1478,7 +1503,9 @@ func (e *scriptEnv) scriptMet(n *dom.Node) {
 				e.parseInlineAside(s)
 			}
 		}
-		s.report = report
+		if s.report = report; !givesSrc(n) {
+			s.base = e.resolve("")
+		}
 		e.queue1(s)
 	}
 }
@@ -1511,9 +1538,20 @@ func (e *scriptEnv) soonFor(n *dom.Node, src string) *scriptSource {
 	return s
 }
 
+// srcFor sets s's address to what its script's src gives; an empty one
+// is an error, and nothing's fetched.
+func (e *scriptEnv) srcFor(s *scriptSource) {
+	if src := strings.TrimSpace(scriptSrc(s.n)); src != "" {
+		s.url = e.resolve(src)
+	} else {
+		s.err = fmt.Errorf("its src is empty")
+	}
+}
+
 // classicSource is n, a script with a src, being fetched.
 func (e *scriptEnv) classicSource(n *dom.Node) *scriptSource {
-	s := &scriptSource{n: n, fetchOpts: scriptOpts(n), url: e.resolve(strings.TrimSpace(scriptSrc(n))), done: make(chan struct{}), async: n.HasAttr("async")}
+	s := &scriptSource{n: n, fetchOpts: scriptOpts(n), done: make(chan struct{}), async: n.HasAttr("async")}
+	e.srcFor(s)
 	s.later = n.HasAttr("defer") || s.async
 	s.blocks = !s.later && n.Parent != nil && n.Parent.Is(atom.Head)
 	s.prio = scriptPriority(s.later, e.seenImg, n.Attr("fetchpriority"))
@@ -1543,6 +1581,9 @@ func (e *scriptEnv) mute(s *scriptSource) {
 // fetchScript fetches an external script's text.
 func (e *scriptEnv) fetchScript(s *scriptSource) {
 	defer close(s.done)
+	if s.err != nil {
+		return
+	}
 	u, err := url.Parse(s.url)
 	if err != nil {
 		s.err = err
@@ -1573,8 +1614,9 @@ func (e *scriptEnv) fetchScript(s *scriptSource) {
 		s.err = fmt.Errorf("Access to script at '%s' from origin '%s' has been blocked by CORS policy", s.url, page)
 		return
 	}
+	s.from = cmp.Or(r.URL, u).String()
 	if ru := cmp.Or(r.URL, u); ru.Scheme != "data" && ru.Scheme != "blob" {
-		s.muted = r.swType == "opaque" || !s.cors && r.swType == "" && origin(ru) != page
+		s.muted = r.swType == "opaque" || !s.cors && r.swType == "" && (r.crossed || origin(ru) != page)
 	}
 	if s.err = scriptTypeOK(r); s.err != nil {
 		return
@@ -1593,13 +1635,16 @@ func (e *scriptEnv) fetchScript(s *scriptSource) {
 // fetchModule fetches a module script's graph.
 func (e *scriptEnv) fetchModule(s *scriptSource) {
 	defer close(s.done)
+	if s.err != nil {
+		return
+	}
 	o := s.fetchOpts
 	if s.url != "" {
 		s.modURL = s.url
 		s.err = e.mods.graph(s.url, o)
 		return
 	}
-	s.modURL, s.err = e.mods.inline(s.src, s.base, o)
+	s.modURL, s.err = e.mods.inline(s.src, s.base, e.scriptName(s), s.at, o)
 }
 
 // blankLoaded tells iframe n its first, blank document has loaded.
@@ -1671,7 +1716,10 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 		if !givesSrc(x) && x.ChildText() == "" && !e.scriptChanged(x) {
 			return true // (nothing yet: scriptGiven)
 		}
-		text, ok := "", true
+		if e.docOf(x) != e.d.dom {
+			return true // (one with no window)
+		}
+		text, ok, base := "", true, e.resolve("")
 		if !givesSrc(x) {
 			if text, ok = e.scriptText(x); ok && text == "" || e.ran[x] || !x.Connected() {
 				return true
@@ -1698,8 +1746,8 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 		}
 		if scriptKind(x) == scriptModule {
 			s := &scriptSource{n: x, fetchOpts: scriptOpts(x), module: true, done: make(chan struct{})}
-			if src := strings.TrimSpace(scriptSrc(x)); src != "" {
-				s.url = e.resolve(src)
+			if givesSrc(x) {
+				e.srcFor(s)
 			} else {
 				s.src, s.base = text, e.resolve("")
 			}
@@ -1723,8 +1771,9 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 			}()
 			return true
 		}
-		if src := strings.TrimSpace(scriptSrc(x)); src != "" {
-			s := &scriptSource{n: x, fetchOpts: scriptOpts(x), url: e.resolve(src), done: make(chan struct{}), prio: scriptPriority(true, false, x.Attr("fetchpriority"))}
+		if givesSrc(x) {
+			s := &scriptSource{n: x, fetchOpts: scriptOpts(x), done: make(chan struct{}), prio: scriptPriority(true, false, x.Attr("fetchpriority"))}
+			e.srcFor(s)
 			e.scriptsComing++
 			go func() {
 				e.fetchScript(s)
@@ -1737,7 +1786,7 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 						}
 						e.running, e.noWrite = x, true
 						e.mute(s)
-						e.runParsed(s.url, s.src, [2]int{}, s.parsed)
+						e.runParsed(s.url, s.src, [2]int{}, s.parsed, s.ref())
 						e.running, e.noWrite = nil, false
 						e.fireOn(x, "load", false)
 					})
@@ -1748,7 +1797,7 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 		prev := e.running
 		e.running = x
 		defer e.unmade(n, x, e.comingIn)()
-		e.run(e.d.url.String()+" (inserted)", text)
+		e.runParsed(e.d.url.String()+" (inserted)", text, [2]int{}, nil, &scriptRef{base: base, o: scriptOpts(x)})
 		e.running = prev
 		return true
 	})
@@ -1842,6 +1891,7 @@ func (e *scriptEnv) setTimer(fn js.Value, ms float64, args []js.Value, repeat bo
 	}
 	t := &jsTimer{fn: fn, args: args, interval: d, repeat: repeat, id: id, nest: e.timerNest + 1}
 	if s, ok := fn.Export().(string); ok {
+		t.ref, _ = e.vm.ActiveHost().(*scriptRef)
 		if e.cspUnsafeEval(s) != nil {
 			return 0
 		}
@@ -1982,7 +2032,7 @@ func (e *scriptEnv) runTimer(t *jsTimer) {
 	was := e.timerNest
 	e.timerNest = t.nest
 	if s, ok := t.fn.Export().(string); ok {
-		e.run("a timer", s)
+		e.runParsed("a timer", s, [2]int{}, nil, t.ref)
 	} else {
 		e.timeScript("user-callback", func() string {
 			if t.repeat {

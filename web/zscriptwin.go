@@ -644,6 +644,9 @@ func (e *scriptEnv) setupForms() {
 		if n.Is(atom.Option) {
 			return optionText(n)
 		}
+		if n.IsScript() {
+			return n.ChildText()
+		}
 		return n.TextContent()
 	}, func(n *dom.Node, v js.Value) { setText(n, v.String()) })
 	e.acc(e.protos["HTMLOptionElement"], "label", func(n *dom.Node) any {

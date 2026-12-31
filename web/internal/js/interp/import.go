@@ -1,16 +1,17 @@
 package interp
 
 import (
+	"cmp"
+
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/compiler"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/object"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/value"
 )
 
-// dynamicImport is import(specifier, options) in code of the module from
-// (nil: a script's): a new %Promise%, rejected with what the specifier
+// dynamicImport is import(specifier, options) in from's code: a new %Promise%, rejected with what the specifier
 // and options checks throw, else settled by importModule.
-func (rt *Runtime) dynamicImport(from *compiler.ModuleInfo, spec, opts value.Value) value.Value {
+func (rt *Runtime) dynamicImport(from *compiler.Func, spec, opts value.Value) value.Value {
 	o, p := rt.newPromise(rt.promiseProto)
 	reject := func(th *Throw) value.Value {
 		rt.settle(p, pRejected, th.Value)
@@ -51,7 +52,7 @@ func (rt *Runtime) dynamicImport(from *compiler.ModuleInfo, spec, opts value.Val
 				if n := rt.keyString(k).String(); n != "type" {
 					other = n
 				} else {
-					typ = atom.StringOf(v).String()
+					typ = cmp.Or(atom.StringOf(v).String(), compiler.NoType)
 				}
 			}
 			if other != "" {

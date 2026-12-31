@@ -282,7 +282,7 @@ func (e *scriptEnv) runScript(s *scriptSource) {
 	e.running = s.n
 	e.mute(s)
 	e.timeScript("classic-script", func() string { return cmp.Or(s.url, e.d.url.String()) }, js.Undefined, func() {
-		e.runParsed(e.scriptName(s), s.src, s.at, s.parsed)
+		e.runParsed(e.scriptName(s), s.src, s.at, s.parsed, s.ref())
 	})
 	s.parsed = nil
 	e.running = nil

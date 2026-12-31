@@ -90,6 +90,9 @@ func Request(spec, typ string) string {
 	return spec + "\x00" + typ
 }
 
+// NoType is the type of with {type: ""}: one, though of no name.
+const NoType = "\x01"
+
 func SplitRequest(req string) (spec, typ string) {
 	if i := strings.LastIndexByte(req, 0); i >= 0 {
 		return req[:i], req[i+1:]

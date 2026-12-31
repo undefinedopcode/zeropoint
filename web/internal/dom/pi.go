@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"golang.org/x/net/html"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/htmlstream"
 )
 
 // Processing instructions in HTML: <?target data?> is one, as browsers
@@ -14,9 +16,10 @@ import (
 
 const piMark = "\x00\x01pi "
 
-// markPIs marks the processing instructions in data.
+// markPIs marks the processing instructions in data, and has the parser
+// leave the &s in its comments be.
 func markPIs(data []byte) []byte {
-	if !bytes.Contains(data, []byte("<?")) {
+	if !bytes.Contains(data, []byte("<?")) && (!bytes.Contains(data, []byte("&")) || !bytes.Contains(data, []byte("<!")) && !bytes.Contains(data, []byte("</"))) {
 		return data
 	}
 	var out bytes.Buffer
@@ -37,10 +40,15 @@ func markPIs(data []byte) []byte {
 			}
 		} else if tt == html.CommentToken && bytes.HasPrefix(raw, []byte("<?")) {
 			if t, d, ok := splitPI(string(raw[2 : len(raw)-1])); ok {
-				out.WriteString("<?" + piMark + t + " " + d + ">")
+				out.WriteString("<?" + piMark + t + " " + htmlstream.Plain(d) + ">")
 				marked = true
 				continue
 			}
+		}
+		if tt == html.CommentToken && bytes.IndexByte(raw, '&') >= 0 {
+			out.WriteString(htmlstream.Plain(string(raw)))
+			marked = true
+			continue
 		}
 		out.Write(raw)
 	}
