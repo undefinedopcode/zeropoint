@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
@@ -235,13 +236,16 @@ func (e *scriptEnv) fire(target any, ev *jsEvent) bool {
 			ev.phase = 1
 		case !ev.bubbles:
 			return
+		case (ev.typ == "submit" || ev.typ == "reset") && isForm(t):
+			ev.stop = true // (another form's stays inside it, as Blink has it)
+			return
 		default:
 			ev.phase = 3
 		}
 		ev.hide = shaded[t]
 		e.invoke(t, ev, obj, capture)
 		if !ev.stopNow {
-			e.invokeGuests(t, ev, capture)
+			e.invokeGuests(t, ev, obj, capture)
 		}
 	}
 	// (one whose tree is a shadow one's, that the event stays in, is no
@@ -279,6 +283,11 @@ func (e *scriptEnv) fire(target any, ev *jsEvent) bool {
 		}
 	}
 	return !ev.prevented
+}
+
+func isForm(t any) bool {
+	n, ok := t.(*dom.Node)
+	return ok && n.Is(atom.Form) && n.Namespace == ""
 }
 
 // sourced are the kinds of event whose source is an element, given to each
@@ -449,7 +458,7 @@ func (e *scriptEnv) invoke(t any, ev *jsEvent, obj *js.Object, capture bool) {
 	handle := func() {
 		due = false
 		h := e.handler(t, on)
-		if !h.IsFunction() || e.deaf(ev, h) {
+		if !h.IsFunction() || e.deaf(t, ev, h) {
 			return
 		}
 		if _, isWin := t.(windowKey); isWin && ev.typ == "error" && ev.kind == "ErrorEvent" {
@@ -464,6 +473,10 @@ func (e *scriptEnv) invoke(t any, ev *jsEvent, obj *js.Object, capture bool) {
 		// (a handler returning false cancels; not Export: what it returns
 		// may be a window, whose graph Export would walk)
 		if _, isWin := t.(windowKey); isWin && ev.kind == "BeforeUnloadEvent" && ev.typ == "beforeunload" {
+			x := e.ownerOf(h)
+			prev := x.curEvent
+			x.curEvent = cur // (still, as what it gave is made words)
+			defer func() { x.curEvent = prev }()
 			e.unloadSaid(ev, obj, r)
 			return
 		}
@@ -482,7 +495,7 @@ func (e *scriptEnv) invoke(t any, ev *jsEvent, obj *js.Object, capture bool) {
 					return
 				}
 			}
-			if l.removed || e.deaf(ev, l.fn) {
+			if l.removed || e.deaf(t, ev, l.fn) {
 				continue
 			}
 			if l.once {
@@ -510,9 +523,10 @@ var (
 		"webkitAnimationIteration": "webkitanimationiteration", "webkitTransitionEnd": "webkittransitionend"}
 )
 
-// deaf says whether fn, listening for ev, isn't to hear it: its window,
-// or this one, has gone (a frame that was taken out).
-func (e *scriptEnv) deaf(ev *jsEvent, fn js.Value) bool {
+// deaf says whether fn, listening at t for ev, isn't to hear it: its
+// window, or that of the document t's in, has gone (a frame that was taken
+// out, or is at another page). Listeners before it may have moved t.
+func (e *scriptEnv) deaf(t any, ev *jsEvent, fn js.Value) bool {
 	if e.worker != nil {
 		return false
 	}
@@ -522,7 +536,7 @@ func (e *scriptEnv) deaf(ev *jsEvent, fn js.Value) bool {
 			return false // (its going)
 		}
 	}
-	if e.z.host != nil && e.gone() {
+	if n, ok := t.(*dom.Node); ok && e.docGone(n.Doc()) || !ok && e.adrift() {
 		return true
 	}
 	return e.lapsed(fn)
@@ -541,6 +555,86 @@ func (e *scriptEnv) lapsed(fn js.Value) bool {
 		}
 	}
 	return false
+}
+
+// adrift says whether e's window is a frame's that's gone, or is about to
+// be: one it's in is at another page (whose layout has it closed).
+func (e *scriptEnv) adrift() bool {
+	if e.z.host == nil {
+		return false
+	}
+	for z := e.z; z.host != nil; z = z.host.parent {
+		if d := z.host.el.Doc(); d != nil && d.Gone {
+			return true
+		}
+	}
+	return e.gone()
+}
+
+// docGone says whether d had a window that's gone.
+func (e *scriptEnv) docGone(d *dom.Document) bool {
+	if d == nil || d.Gone {
+		return d != nil
+	}
+	if d == e.d.dom {
+		return e.adrift()
+	}
+	for _, x := range e.agent.envs {
+		if x.d != nil && x.d.dom == d {
+			return x.adrift()
+		}
+	}
+	return false
+}
+
+// listensIn is where what's heard at t through e's window is kept: e, or
+// once that's gone the window of the document t's in.
+func (e *scriptEnv) listensIn(t any) *scriptEnv {
+	if n, ok := t.(*dom.Node); ok && e.closed && e.worker == nil {
+		if o := e.docOwner(n.Doc()); o != nil {
+			return o
+		}
+	}
+	return e
+}
+
+// handOver gives what listens through e's window, which is gone, at nodes
+// in other windows' documents to those: it goes on hearing.
+func (e *scriptEnv) handOver() {
+	for _, o := range e.agent.envs {
+		if o == e || o.d == nil || !slices.Contains(o.guests, e) {
+			continue
+		}
+		for t, all := range e.listeners {
+			if n, ok := t.(*dom.Node); !ok || n.Doc() != o.d.dom {
+				continue
+			}
+			if o.listeners[t] == nil {
+				o.listeners[t] = map[string][]*listener{}
+			}
+			for typ, ls := range all {
+				for _, l := range ls {
+					l.seq = o.nextSeq()
+					o.types[typ]++
+				}
+				o.listeners[t][typ] = append(o.listeners[t][typ], ls...)
+				o.viewWatch(typ)
+			}
+			o.noteTarget(t)
+			delete(e.listeners, t)
+		}
+		for t, all := range e.handlers {
+			if n, ok := t.(*dom.Node); !ok || n.Doc() != o.d.dom {
+				continue
+			}
+			for typ, h := range all {
+				if _, had := o.handlers[t][typ]; !had {
+					o.setHandler(t, typ, h)
+				}
+			}
+			delete(e.handlers, t)
+		}
+	}
 }
 
 // windowGone says whether n is in a document whose window is gone: a
@@ -1105,7 +1199,7 @@ func (e *scriptEnv) setupEvents(target *js.Object) {
 					}
 					if !fn.IsNull() && !fn.IsUndefined() {
 						// (aborted, it's taken out)
-						e.call(e.onAbortFn, js.Undefined, sv, vm.ToValue(func() { e.removeListener(t, typ, fn, capture) }))
+						e.call(e.onAbortFn, js.Undefined, sv, vm.ToValue(func() { e.listensIn(t).removeListener(t, typ, fn, capture) }))
 					}
 				}
 			}
@@ -1115,14 +1209,14 @@ func (e *scriptEnv) setupEvents(target *js.Object) {
 					passive = p.Truthy()
 				}
 			}
-			e.addListener(t, typ, fn, capture, once, passive)
+			e.listensIn(t).addListener(t, typ, fn, capture, once, passive)
 		}
 		return js.Undefined
 	})
 	target.SetOperation("removeEventListener", 0, func(c js.Call) js.Value {
 		capture, _ := listenerOpts(c.Arg(2))
 		if t := e.targetOf(c.This); t != nil {
-			e.removeListener(t, c.Arg(0).String(), c.Arg(1), capture)
+			e.listensIn(t).removeListener(t, c.Arg(0).String(), c.Arg(1), capture)
 		}
 		return js.Undefined
 	})
@@ -1142,7 +1236,7 @@ func (e *scriptEnv) setupEvents(target *js.Object) {
 		// engine's scripts: those are trusted)
 		x.trusted = vm.CalledByBuiltin()
 		n, ok := t.(*dom.Node)
-		if ok && x.typ == "click" && (x.kind == "MouseEvent" || x.kind == "PointerEvent") && n.Type == dom.ElementNode && (x.bubbles || activates(n)) {
+		if ok && x.typ == "click" && (x.kind == "MouseEvent" || x.kind == "PointerEvent") && (x.bubbles && n.Type != dom.DocumentNode || n.Type == dom.ElementNode && activates(n)) {
 			// (a script's own click does what a click does)
 			if o := e.winOf(n); o != nil && !o.gone() {
 				on := pathOf(n)
@@ -1235,7 +1329,7 @@ func (e *scriptEnv) handlerProps(proto *js.Object, types ...string) {
 				if t == nil {
 					return js.Null
 				}
-				if h := e.handler(t, typ); !h.IsUndefined() {
+				if h := e.listensIn(t).handler(t, typ); !h.IsUndefined() {
 					return h
 				}
 				return js.Null
@@ -1244,7 +1338,7 @@ func (e *scriptEnv) handlerProps(proto *js.Object, types ...string) {
 					return js.Undefined
 				}
 				if t, e := e.handlerTarget(c.This, typ); t != nil {
-					e.setHandler(t, typ, c.Arg(0))
+					e.listensIn(t).setHandler(t, typ, c.Arg(0))
 				}
 				return js.Undefined
 			})

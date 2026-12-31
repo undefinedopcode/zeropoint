@@ -189,7 +189,7 @@ func (e *scriptEnv) mediaChanges() {
 
 // invokeGuests runs the listeners and handlers other windows' runtimes
 // have at t (a node of e's document) for ev.
-func (e *scriptEnv) invokeGuests(t any, ev *jsEvent, capture bool) {
+func (e *scriptEnv) invokeGuests(t any, ev *jsEvent, obj *js.Object, capture bool) {
 	n, ok := t.(*dom.Node)
 	if !ok || len(e.guests) == 0 {
 		return
@@ -210,23 +210,33 @@ func (e *scriptEnv) invokeGuests(t any, ev *jsEvent, capture bool) {
 		if len(ls) == 0 && (!hasH || capture) {
 			continue
 		}
-		this, obj := g.wrap(n), g.eventObj(ev)
+		this := g.wrap(n)
+		call := func(fn js.Value) js.Value {
+			x := g.ownerOf(fn)
+			prev := x.curEvent
+			if x.curEvent = obj.Value(); ev.hide {
+				x.curEvent = js.Undefined
+			}
+			defer func() { x.curEvent = prev }()
+			x.calls++
+			return x.call(fn, this, obj.Value())
+		}
 		for _, l := range append([]*listener(nil), ls...) {
-			if l.removed || l.capture != capture {
+			if l.removed || l.capture != capture || e.deaf(t, ev, l.fn) {
 				continue
 			}
 			if l.once {
 				g.removeListener(t, ev.typ, l.fn, l.capture)
 			}
-			g.calls++
-			g.call(l.fn, this, obj.Value())
+			ev.passive = l.passive
+			call(l.fn)
+			ev.passive = false
 			if ev.stopNow {
 				return
 			}
 		}
-		if !capture && hasH && h.IsFunction() {
-			g.calls++
-			r := g.call(h, this, obj.Value())
+		if !capture && hasH && h.IsFunction() && !e.deaf(t, ev, h) {
+			r := call(h)
 			if b, ok := r.AsBool(); ok && !b && ev.cancelable {
 				ev.prevented = true
 			}

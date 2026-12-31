@@ -200,7 +200,16 @@ func (z *Zero) steadyAfter(d *zeroDoc) {
 				s.at = to
 			}
 			z.scrolledIn(c)
+			z.shifted(c)
 		}
+	}
+}
+
+// shifted has scrollend told at container c (nil: the viewport), which a
+// layout scrolled, unless it's on its way somewhere: that's to end yet.
+func (z *Zero) shifted(c *dom.Node) {
+	if z.glideOf(c) == nil {
+		z.scrollEnded(c)
 	}
 }
 
@@ -243,6 +252,7 @@ func (z *Zero) steadyMove(c *dom.Node, by float32) {
 		}
 		z.scrolls[c] = to
 		z.scrolledIn(c)
+		z.shifted(c)
 	}
 	if g := z.glideOf(c); g != nil {
 		by := to[i] - was[i]

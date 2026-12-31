@@ -1664,6 +1664,7 @@ func (z *Zero) placeScroll(d *zeroDoc, h float32) {
 					// (what's put back by now hasn't moved, for the page)
 					if z.scriptLayout(); math.Abs(larger(sub2(z.scrolledTo(nil), z.scrollSaid))) > 1.0/64 {
 						z.scrolled()
+						z.shifted(nil)
 					}
 				})
 			}

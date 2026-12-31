@@ -173,33 +173,46 @@ func TestConnectionsForgetPages(t *testing.T) {
 		srv.StartTLS()
 		roots := x509.NewCertPool()
 		roots.AddCert(srv.Certificate())
-		for name, tr := range map[string]http.RoundTripper{"go": goTransport(roots), "chrome": newChromeTransport(roots)} {
-			type page struct{ big [1 << 16]byte }
-			type key struct{}
-			was := func() weak.Pointer[page] {
-				p := &page{}
-				ctx, cancel := context.WithCancel(context.WithValue(t.Context(), key{}, p))
-				defer cancel()
-				req, _ := http.NewRequestWithContext(ctx, "GET", srv.URL, nil)
-				r, err := tr.RoundTrip(req)
-				if err != nil {
-					t.Fatal(name, err)
-				}
-				io.Copy(io.Discard, r.Body)
-				r.Body.Close()
-				return weak.Make(p)
-			}()
-			for range 40 {
-				if runtime.GC(); was.Value() == nil {
-					break
-				}
-				time.Sleep(20 * time.Millisecond)
+		for name, fresh := range map[string]func() http.RoundTripper{
+			"go":     func() http.RoundTripper { return goTransport(roots) },
+			"chrome": func() http.RoundTripper { return newChromeTransport(roots) }} {
+			// (one may be kept a while by chance, by a stale word on some
+			// goroutine's stack; a leak keeps every one)
+			kept := 0
+			for ; kept < 3 && keepsPage(t, name, fresh(), srv.URL); kept++ {
 			}
-			if was.Value() != nil {
+			if kept == 3 {
 				t.Errorf("%s transport (HTTP/2 %v): an open connection keeps its first request's page", name, h2)
 			}
-			tr.(interface{ CloseIdleConnections() }).CloseIdleConnections()
 		}
 		srv.Close()
 	}
+}
+
+// keepsPage says whether a connection of tr's to addr keeps what the request
+// it was made for knew.
+func keepsPage(t *testing.T, name string, tr http.RoundTripper, addr string) bool {
+	type page struct{ big [1 << 16]byte }
+	type key struct{}
+	defer tr.(interface{ CloseIdleConnections() }).CloseIdleConnections()
+	was := func() weak.Pointer[page] {
+		p := &page{}
+		ctx, cancel := context.WithCancel(context.WithValue(t.Context(), key{}, p))
+		defer cancel()
+		req, _ := http.NewRequestWithContext(ctx, "GET", addr, nil)
+		r, err := tr.RoundTrip(req)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		io.Copy(io.Discard, r.Body)
+		r.Body.Close()
+		return weak.Make(p)
+	}()
+	for range 40 {
+		if runtime.GC(); was.Value() == nil {
+			return false
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return true
 }

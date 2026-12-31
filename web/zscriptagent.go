@@ -144,6 +144,7 @@ func (e *scriptEnv) leaveAgent() {
 		return
 	}
 	delete(e.agent.envs, e.vm.Realm())
+	e.handOver()
 	for _, x := range e.agent.envs {
 		x.guests = slices.DeleteFunc(x.guests, func(g *scriptEnv) bool { return g == e })
 	}
