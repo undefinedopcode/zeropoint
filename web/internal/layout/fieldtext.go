@@ -2,6 +2,7 @@ package layout
 
 import (
 	"reflect"
+	"strings"
 	"time"
 	"unicode/utf16"
 
@@ -69,6 +70,17 @@ func (f *FieldText) Key() uint64 { return f.key }
 
 func (f *FieldText) layout(ts *text.System) *Layout {
 	return &Layout{Text: ts, WebFont: func(_ style.Font, fam string) string { return f.fams[fam] }}
+}
+
+// Extent is how wide and how tall the field's text comes to be.
+func (f *FieldText) Extent(ts *text.System, value string) (w, h float32) {
+	for i, line := range strings.Split(value, "\n") {
+		for _, r := range f.Rows(ts, line, i == 0, 1) {
+			h += r.Height
+			w = max(w, r.Line.Width)
+		}
+	}
+	return w, h
 }
 
 // Rows lays out a line of the field's text (what's between two new

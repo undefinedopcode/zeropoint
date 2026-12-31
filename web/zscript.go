@@ -196,7 +196,9 @@ type scriptEnv struct {
 	// waiting to be.
 	onLayout     callable
 	layoutQueued bool
-	contentPuts  int // (contentful)
+	// sized are the elements whose last sizes are kept (rememberSizes).
+	sized       map[*dom.Node]bool
+	contentPuts int // (contentful)
 	// onSeen is called each frame the page is laid out for, while
 	// IntersectionObservers watch (host.onSeen).
 	onSeen callable
@@ -244,7 +246,8 @@ type scriptEnv struct {
 	longFn       js.Value    // told of long tasks
 	frame        frameNote   // the frame under way (zlongframe.go)
 	printLate    bool        // window.print waits for the page to have loaded
-	mqls         []*mediaRef // the MediaQueryLists with change listeners
+	mqls         []*mediaRef // the MediaQueryLists with change listeners, as they were made
+	mqlN         int
 	rafID        int
 	svgUsing     int         // how many <use>s deep a bounding box is being worked out
 	svgText      svgTextKept // the last <text> laid out for a script
@@ -1615,7 +1618,7 @@ func (e *scriptEnv) fetchScript(s *scriptSource) {
 		s.err = err
 		return
 	}
-	req := &Request{URL: u, Referrer: e.d.hereURL(), ReferrerPolicy: s.policy, Dest: "script", blocking: s.blocks, prio: s.prio, integrity: s.integrity, Header: http.Header{"Accept": {"*/*"}}}
+	req := &Request{URL: u, Referrer: e.d.hereURL(), ReferrerPolicy: s.policy, Dest: "script", blocking: s.blocks || s.blocking, prio: s.prio, integrity: s.integrity, Header: http.Header{"Accept": {"*/*"}}}
 	page := origin(e.d.url)
 	foreign := u.Scheme != "data" && u.Scheme != "blob" && origin(u) != page
 	if s.cors {

@@ -15,6 +15,7 @@ import (
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/wurl"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -690,6 +691,19 @@ func (e *scriptEnv) setupNet() {
 	host.SetOperation("selectorText", 1, func(c js.Call) js.Value {
 		return js.Str(css.SelectorText(c.Arg(0).String(), c.Arg(1).Truthy(), prefixList(c.Arg(2))))
 	})
+	// unslotted says that an element of the page's isn't shown for want of a
+	// slot, its own or of what it's in.
+	host.SetOperation("unslotted", 1, func(c js.Call) js.Value {
+		n := e.nodeOf(c.Arg(0))
+		for n != nil && n.Type == dom.ElementNode {
+			p := dom.FlatParent(n)
+			if p == nil && n.Parent != nil && n.Parent.Type != dom.DocumentNode {
+				return js.True
+			}
+			n = p
+		}
+		return js.False
+	})
 	host.SetOperation("mediaOK", 1, func(c js.Call) js.Value { return js.Bool(css.MediaQueryOK(css.Tokenize(c.Arg(0).String()))) })
 	host.SetOperation("supportsOK", 1, func(c js.Call) js.Value { return js.Bool(css.ConditionOK(c.Arg(0).String())) })
 	host.SetOperation("queryText", 2, func(c js.Call) js.Value {
@@ -1312,9 +1326,19 @@ func (e *scriptEnv) setupNet() {
 	// once there are more than n.
 	host.SetOperation("resources", 0, func(js.Call) js.Value {
 		out := []any{}
+		var askers map[string]string
 		for _, r := range e.z.resources.take() {
 			if !r.start.Before(e.z.scriptStart) { // (not the last page's)
-				out = append(out, r.entry(e.since))
+				o := r.entry(e.since)
+				if r.image && e.worker == nil && e.d != nil && e.d.dom != nil {
+					if askers == nil {
+						askers = e.imageAskers()
+					}
+					if by := askers[r.url]; by != "" {
+						o["initiatorType"] = by
+					}
+				}
+				out = append(out, o)
 			}
 		}
 		return e.value(out)
@@ -1599,7 +1623,11 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 	if policy == "" && e.worker != nil {
 		policy = e.z.docPolicy() // (a worker's: its script's response's)
 	}
-	out := Request{Referrer: e.d.hereURL(), ReferrerPolicy: policy, by: req.By, opaque: page == "null", unreferred: req.Referrer == "no-referrer"}
+	by := req.By
+	if e.trackFetch {
+		by = "track"
+	}
+	out := Request{Referrer: e.d.hereURL(), ReferrerPolicy: policy, by: by, opaque: page == "null", unreferred: req.Referrer == "no-referrer"}
 	if req.Keepalive {
 		out.life = e.ctx
 	}
@@ -2140,12 +2168,14 @@ func (e *scriptEnv) logRequest(req hostRequest, reply *hostReply, n int, took ti
 // laidOut tells the page it was laid out (its ResizeObservers, paint timing).
 func (e *scriptEnv) laidOut() {
 	e.laidTimes++
-	if e.onLayout == nil || e.layoutQueued {
+	e.forgetSizes(false)
+	if e.onLayout == nil && !style.IntrinsicSaid.Load() || e.layoutQueued {
 		return
 	}
 	e.layoutQueued = true
 	e.post(func() {
 		e.layoutQueued = false
+		e.rememberSizes()
 		if f := e.onLayout; f != nil {
 			e.guard("a layout hook", func() error {
 				_, err := f(js.Undefined)
@@ -2153,6 +2183,60 @@ func (e *scriptEnv) laidOut() {
 			})
 		}
 	})
+}
+
+// rememberSizes notes how big the elements with contain-intrinsic-size:
+// auto are now, for when what's in them is skipped, and forgets it of those
+// without it any more, or gone from the page.
+func (e *scriptEnv) rememberSizes() {
+	z := e.z
+	if !style.IntrinsicSaid.Load() || z.page == nil || z.cur == nil || z.cur != e.d || e.d.needs.has(dueTree|dueLayout) {
+		return // (a layout to come tells)
+	}
+	if e.sized == nil {
+		e.sized = map[*dom.Node]bool{}
+	}
+	for _, n := range z.page.Remember() {
+		e.sized[n] = true
+	}
+	e.forgetSizes(true)
+}
+
+// forgetSizes forgets the sizes of those that no longer have
+// contain-intrinsic-size: auto, as laid out, and if gone, of those no longer
+// in the page.
+func (e *scriptEnv) forgetSizes(gone bool) {
+	for n := range e.sized {
+		c := style.Of(n)
+		switch {
+		case !n.Connected() || n.Doc() != e.d.dom:
+			if !gone {
+				continue // (it may be put back before that matters)
+			}
+			n.Was = nil
+		case c == nil || n.Was == nil || e.z.page.BoxOf(n) == nil:
+			continue
+		default:
+			// (each axis by itself)
+			was := *n.Was
+			w, h := c.IntrinsicAuto(false), c.IntrinsicAuto(true)
+			if c.WritingMode != "" && c.WritingMode != "horizontal-tb" {
+				w, h = h, w
+			}
+			if !w {
+				was[0] = float32(math.NaN())
+			}
+			if !h {
+				was[1] = float32(math.NaN())
+			}
+			if n.Was = &was; !w && !h {
+				n.Was = nil
+			}
+		}
+		if n.Was == nil {
+			delete(e.sized, n)
+		}
+	}
 }
 
 // popInvoke hands a click's activation of button b to the prelude,

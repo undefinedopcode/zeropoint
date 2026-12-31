@@ -217,7 +217,7 @@ func TestFormToggleSwitch(t *testing.T) {
 	click(x, y)
 	check("clicked", true)
 	lp := z.page.Places()[z.cur.dom.ByID("l")]
-	click(lp.X+lp.W-5, y) // the label's text
+	click(lp.X+lp.W-5, y+4) // the label's text (its centre is under the switch's)
 	check("its label clicked", false)
 	z.setFocus(tg, true)
 	z.Key(zp.WebKey{Key: zp.Key(' '), Pressed: true})

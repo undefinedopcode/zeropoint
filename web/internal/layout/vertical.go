@@ -299,6 +299,14 @@ func (l *Layout) orthogonal(b *Box, cbW, cbH float32) {
 		blk = b.forced[0]
 	}
 	ratio := s.AspectRatio > 0 && b.Replaced == nil
+	if cw, ch := contained(b); (cw || ch) && b.Parent != nil {
+		if blk < 0 && cw {
+			blk = l.clampW(b, l.intrinsicSize(b, false), max(cbW, 0), max(cbW, 0))
+		}
+		if inl < 0 && ch && !(ratio && blk >= 0) {
+			inl = l.clampH(b, l.intrinsicSize(b, true), cbH)
+		}
+	}
 	if inl < 0 && blk >= 0 && ratio {
 		inl = ratioHeight(b, blk)
 		if s.MinHeight.IsAuto() && s.OverflowY == "visible" {

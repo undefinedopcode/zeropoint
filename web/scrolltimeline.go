@@ -154,7 +154,7 @@ func scrollingElement(d *dom.Document) *dom.Node {
 			return nil
 		}
 		if own := style.Of(b); own != nil && ownOverflow(own.Style) {
-			if up := style.Of(d.DocumentElement()); up != nil && ownOverflow(up.Style) {
+			if up := style.Of(d.DocumentElement()); up != nil && (up.OverflowX != "visible" || up.OverflowY != "visible") {
 				return nil
 			}
 		}

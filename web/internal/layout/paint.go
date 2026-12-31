@@ -122,12 +122,18 @@ type hitState struct {
 	texts, all bool
 	// every asks for every node hit, in stack (painted order)
 	every bool
-	stack []*dom.Node
+	stack []hitNode
 	frags []hitFrag
 	// bars asks for the scrollbar at the point, in bar (none, if what's
 	// painted after it is there).
 	bars bool
 	bar  *Bar
+}
+
+// hitNode is a node hit, or a pseudo-element of it.
+type hitNode struct {
+	n      *dom.Node
+	pseudo string
 }
 
 // Canvas is the colour behind everything: the root's background, or the
@@ -397,11 +403,11 @@ func (pg *Page) HitAll(x, y, sy float32) []*dom.Node {
 		return []*dom.Node{pg.Root.Node} // (the canvas: as Hit)
 	}
 	out := make([]*dom.Node, 0, len(h.stack))
-	seen := map[*dom.Node]bool{}
+	seen := map[hitNode]bool{}
 	for i := len(h.stack) - 1; i >= 0; i-- {
-		for n := h.stack[i]; n != nil && !seen[n]; n = pg.inlineRound(n) {
-			seen[n] = true
-			out = append(out, n)
+		for at := h.stack[i]; at.n != nil && !seen[at]; at = (hitNode{n: pg.inlineRound(at.n)}) {
+			seen[at] = true
+			out = append(out, at.n)
 		}
 	}
 	return out
@@ -482,6 +488,9 @@ func (pt *painter) record(x, y, w, h float32, n *dom.Node, b *Box) {
 	if pt.hit == nil || n == nil {
 		return
 	}
+	if b != nil && b.Style != nil && rowish(b.Style.Display.Kind) && b.Kind != Inline {
+		return // (a table's rows aren't there, only its cells)
+	}
 	if b != nil && b.Style != nil && b.Style.PointerEvents == "none" {
 		return // clicks go through it, to what's under
 	}
@@ -506,7 +515,11 @@ func (pt *painter) record(x, y, w, h float32, n *dom.Node, b *Box) {
 	pt.hit.node, pt.hit.box, pt.hit.at = n, b, [2]float32{hx - x, hy - y}
 	pt.hit.bar = nil
 	if pt.hit.every {
-		pt.hit.stack = append(pt.hit.stack, n)
+		at := hitNode{n: n}
+		if b != nil {
+			at.pseudo = b.Pseudo
+		}
+		pt.hit.stack = append(pt.hit.stack, at)
 	}
 }
 
@@ -524,10 +537,19 @@ func (pt *painter) recordSVG(b *Box) {
 		return
 	}
 	x, y, w, h := b.ContentBox()
+	round := map[*dom.Node]bool{}
 	for _, n := range pt.pg.HitSVG(b, b.Replaced.URL, hx-x, hy-y, w, h) {
 		pt.hit.node, pt.hit.box, pt.hit.bar = n, b, nil
 		if pt.hit.every {
-			pt.hit.stack = append(pt.hit.stack, n)
+			// (what it's in is hit with it, under all that is)
+			var in []hitNode
+			for p := n.Parent; p != nil && p != b.Node && !round[p]; p = p.Parent {
+				if round[p] = true; p.Tag == "g" || p.Tag == "svg" || p.Tag == "a" {
+					in = append(in, hitNode{n: p})
+				}
+			}
+			slices.Reverse(in)
+			pt.hit.stack = append(append(pt.hit.stack, in...), hitNode{n: n})
 		}
 	}
 }
@@ -1004,7 +1026,7 @@ func (pt *painter) root() {
 				pt.hit.node, pt.hit.box = pt.pg.Root.Node, pt.pg.Root
 			}
 			if pt.hit.every {
-				pt.hit.stack = append(pt.hit.stack[:0], pt.hit.node)
+				pt.hit.stack = append(pt.hit.stack[:0], hitNode{n: pt.hit.node})
 			}
 		}
 		if back := pt.pg.Backdrop(n); back != nil && !pt.gone(b) {
@@ -1745,7 +1767,7 @@ func (pt *painter) line(ln *Line, in *Box, faded bool) {
 						n = f.Box.Element()
 					}
 					y0, y1 := min(f.Y, ln.Y), max(f.Y+f.H, ln.Y+ln.H)
-					pt.record(f.X, y0, f.W, y1-y0, n, f.Box)
+					pt.record(f.X, f.Y, f.W, f.H, n, f.Box)
 					if pt.hit.texts && (pt.hit.all || len(pt.hclips) == 0 || pt.hclips[len(pt.hclips)-1].has(pt.hit.x, pt.hit.y)) {
 						pt.hit.frags = append(pt.hit.frags, hitFrag{f, f.X + pt.dx, y0 + pt.dy, y1 + pt.dy})
 					}

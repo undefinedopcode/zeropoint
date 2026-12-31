@@ -297,6 +297,8 @@ type Replaced struct {
 	Ratio float32
 	// NoRatio: its default size says nothing of its shape (an iframe's).
 	NoRatio bool
+	// Said: its attributes say its natural size (an <svg>'s).
+	Said bool
 	// Shapeless: its picture has come, and has neither a size nor a shape.
 	Shapeless bool
 	// Failed: the image couldn't be loaded; its alt text is shown
@@ -908,6 +910,24 @@ func markerStyle(s, ms *style.Style) *style.Style {
 // Lazy says whether <img> n's image waits till it's near what shows.
 func Lazy(n *dom.Node) bool { return strings.EqualFold(n.Attr("loading"), "lazy") }
 
+// naturalLength is an SVG width or height attribute in px, if it's a
+// number or an absolute length, 0 or more.
+func naturalLength(v string) (float32, bool) {
+	t := css.TrimWS(css.Tokenize(v))
+	if len(t) != 1 || t[0].Num < 0 {
+		return 0, false
+	}
+	switch t[0].Kind {
+	case css.Number:
+		return float32(t[0].Num), true
+	case css.Dimension:
+		if px, ok := map[string]float64{"px": 1, "in": 96, "cm": 96 / 2.54, "mm": 96 / 25.4, "q": 96 / 101.6, "pt": 96. / 72, "pc": 16}[strings.ToLower(t[0].Unit)]; ok {
+			return float32(t[0].Num * px), true
+		}
+	}
+	return 0, false
+}
+
 // ViewBoxRatio is an SVG viewBox's width over its height (0: it has none).
 func ViewBoxRatio(v string) float32 {
 	f := strings.FieldsFunc(v, func(r rune) bool { return r == ' ' || r == ',' || r == '\t' || r == '\n' })
@@ -963,6 +983,27 @@ func (b *builder) replaced(n *dom.Node, s *style.Style) *Replaced {
 		// The viewBox gives it an aspect ratio, if not a size.
 		r.Ratio = ViewBoxRatio(n.Attr("viewBox"))
 		r.NoRatio = r.Ratio == 0
+		// Its attributes are its natural size, where the page's style has
+		// it go by that.
+		w, wok := naturalLength(n.Attr("width"))
+		h, hok := naturalLength(n.Attr("height"))
+		r.Said = wok || hok
+		switch {
+		case wok && hok && (w == 0 || h == 0) && r.Ratio > 0: // (too thin to have a ratio of their own: the view box's)
+			r.DefaultW, r.DefaultH = w, w/r.Ratio
+			r.Ratio, r.NoRatio = 0, w == 0
+		case wok && hok:
+			r.DefaultW, r.DefaultH = w, h
+			r.Ratio, r.NoRatio = 0, w == 0 || h == 0
+		case wok && r.Ratio > 0:
+			r.DefaultW, r.DefaultH, r.Ratio = w, w/r.Ratio, 0
+		case hok && r.Ratio > 0:
+			r.DefaultW, r.DefaultH, r.Ratio = h*r.Ratio, h, 0
+		case wok:
+			r.DefaultW = w
+		case hok:
+			r.DefaultH = h
+		}
 		return r
 	}
 	if n.Namespace != "" {

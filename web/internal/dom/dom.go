@@ -142,6 +142,10 @@ type Node struct {
 	// AutoW is an <img sizes=auto>'s width in the layout, once AutoLaid.
 	AutoW    float32
 	AutoLaid bool
+	// Was is the size an element with contain-intrinsic-size: auto last had
+	// with what's in it showing (nil: none known): along its lines and
+	// across them, each NaN if it isn't known.
+	Was *[2]float32
 
 	classes []string // cached split of the class attribute
 	clsSrc  string

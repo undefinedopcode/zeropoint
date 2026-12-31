@@ -261,6 +261,17 @@ func Borders(b *Box) [4]float32 {
 	return b.B
 }
 
+// Paddings are b's, as Borders has its borders.
+func Paddings(b *Box) [4]float32 {
+	switch in, _ := turnedIn(b); in {
+	case 1:
+		return [4]float32{b.P[3], b.P[0], b.P[1], b.P[2]}
+	case -1:
+		return [4]float32{b.P[1], b.P[2], b.P[3], b.P[0]}
+	}
+	return b.P
+}
+
 // turnedIn says how the flow b is in is turned (turn: 0, it isn't), and
 // whether it was turned over, for vertical-lr.
 func turnedIn(b *Box) (way int, lr bool) {

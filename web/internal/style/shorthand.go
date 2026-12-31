@@ -647,6 +647,16 @@ func init() {
 	place("place-content", "align-content", "justify-content")
 	place("place-items", "align-items", "justify-items")
 	place("place-self", "align-self", "justify-self")
+	canonical["contain-intrinsic-size"] = func(v []css.Token) (string, bool) {
+		var out []string
+		for _, l := range shorthands["contain-intrinsic-size"].expand(v, "") {
+			out = append(out, Normalize(l.name, l.value))
+		}
+		if len(out) == 2 && out[0] == out[1] {
+			out = out[:1]
+		}
+		return strings.Join(out, " "), len(out) > 0
+	}
 
 	// Grid placement: grid-row: a / b, grid-area: a / b / c / d.
 	slashParts := func(v []css.Token) [][]css.Token {

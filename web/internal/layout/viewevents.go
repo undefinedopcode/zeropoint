@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"math"
 	"slices"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
@@ -26,6 +27,42 @@ func (pg *Page) eachBox(f func(*Box) bool) {
 		}
 	}
 	walk(pg.Root)
+}
+
+// Remember notes how big the elements with contain-intrinsic-size: auto
+// are, but those whose contents are skipped, and returns those it has
+// noted that of. One in several pieces is as big as they come to, as
+// Chrome has it.
+func (pg *Page) Remember() []*dom.Node {
+	var out []*dom.Node
+	pg.eachBox(func(b *Box) bool {
+		s := b.Style
+		if b.Node == nil || s == nil || b.Anonymous || b.Pseudo != "" || b.Kind == Inline || b.Kind == Text || s.ContentVisibility == "hidden" {
+			return true
+		}
+		turned := s == b.vstyle && b.vstyle != nil
+		w, h := s.IntrinsicAuto(turned), s.IntrinsicAuto(!turned)
+		if !w && !h {
+			return true
+		}
+		nan := float32(math.NaN())
+		was := [2]float32{nan, nan}
+		if w {
+			was[0] = max(0, b.W-b.B[1]-b.B[3]-b.P[1]-b.P[3])
+		}
+		if h {
+			was[1] = max(0, b.H-b.B[0]-b.B[2]-b.P[0]-b.P[2])
+		}
+		if vertical(b) {
+			was[0], was[1] = was[1], was[0]
+		}
+		if b.Node.Was == nil || *b.Node.Was != was {
+			b.Node.Was = &was
+		}
+		out = append(out, b.Node)
+		return true
+	})
+	return out
 }
 
 // AutoVisible are the elements that show whose content-visibility is

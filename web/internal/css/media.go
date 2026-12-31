@@ -134,6 +134,23 @@ func mediaQuery(q []Token, env Env) bool {
 	return ok == True
 }
 
+// MediaText is a media query list as CSSOM writes it.
+func MediaText(s string) string {
+	ts := TrimWS(Tokenize(s))
+	if len(ts) == 0 {
+		return ""
+	}
+	var out []string
+	for _, q := range SplitTop(ts, Comma) {
+		t := "not all"
+		if MediaQueryOK(q) {
+			t = ConditionText(Serialize(TrimWS(q)), true)
+		}
+		out = append(out, strings.TrimPrefix(t, "all and "))
+	}
+	return strings.Join(out, ", ")
+}
+
 // MediaQueryOK says whether q is a media query, not one that's read as
 // "not all" (of types and features unknown or not).
 func MediaQueryOK(q []Token) bool {

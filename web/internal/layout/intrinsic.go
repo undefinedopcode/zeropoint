@@ -247,13 +247,21 @@ func (l *Layout) contribution(b *Box) (mn, mx float32) {
 	if v, ok := gives(b, true); ok {
 		mn = max(full, v+hz)
 	}
+	// (fit-content is what there's room for: none, at its least)
+	least := func(v style.Length, m float32) float32 {
+		if v.Kind == style.FitContent && !v.IsCalcSize() && b.Replaced == nil {
+			w, _ := l.preferred(b)
+			return w + full
+		}
+		return m
+	}
 	if v := l.usedWidth(b, s.MaxWidth, -1, 0, false); v.Kind == style.Fixed && !v.HasPct() {
 		m := v.Resolve(0) + hz
-		mn, mx = min(mn, m), min(mx, m)
+		mn, mx = min(mn, least(s.MaxWidth, m)), min(mx, m)
 	}
 	if v := l.usedWidth(b, s.MinWidth, -1, 0, false); v.Kind == style.Fixed && !v.HasPct() {
 		m := v.Resolve(0) + hz
-		mn, mx = max(mn, m), max(mx, m)
+		mn, mx = max(mn, least(s.MinWidth, m)), max(mx, m)
 	}
 	if isTable(b) && !fixedLayout(b) { // (never narrower than its columns)
 		m, _ := l.preferred(b)

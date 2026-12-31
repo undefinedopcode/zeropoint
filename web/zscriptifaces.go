@@ -532,6 +532,7 @@ var mediaSym = js.NewSlotKey("media")
 
 type mediaRef struct {
 	q       string
+	n       int // (which of the window's it is, as they were made)
 	matches func() bool
 	// watched: it has a change listener, and is checked each frame
 	// (mediaChanges); last is whether it matched when last checked.

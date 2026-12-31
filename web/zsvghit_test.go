@@ -18,7 +18,7 @@ func TestSVGHit(t *testing.T) {
 		var e = document.elementFromPoint(p[0], p[1]); return e.id }).join(" ")`), "r s c t u s s s w q s"; got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
-	if got := eval(t, z, `document.elementsFromPoint(40, 40).map(e => e.id || e.tagName).join(" ")`); got != "r s BODY HTML" {
+	if got := eval(t, z, `document.elementsFromPoint(40, 40).map(e => e.id || e.tagName).join(" ")`); got != "r g s BODY HTML" {
 		t.Error("all:", got)
 	}
 	// A click on the link's text goes where it leads.

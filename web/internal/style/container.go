@@ -2,6 +2,7 @@ package style
 
 import (
 	"strings"
+	"sync/atomic"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
@@ -178,6 +179,19 @@ func (s *Style) IntrinsicNone(height bool) bool {
 	}
 	v := strings.TrimPrefix(s.SaidValue(p), "auto ")
 	return v == "" || v == "none"
+}
+
+// IntrinsicSaid says whether any page has said contain-intrinsic-size: auto.
+var IntrinsicSaid atomic.Bool
+
+// IntrinsicAuto says whether contain-intrinsic-width, or -height, has auto:
+// what's skipped in it is then as big as it last was.
+func (s *Style) IntrinsicAuto(height bool) bool {
+	p := "contain-intrinsic-width"
+	if height {
+		p = "contain-intrinsic-height"
+	}
+	return strings.HasPrefix(s.SaidValue(p), "auto ")
 }
 
 // IntrinsicSize is the size a size-contained box is taken to have by what

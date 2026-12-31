@@ -211,6 +211,8 @@ func (d *Doc) Said() (w, h float64, okW, okH bool) {
 	okW, okH = d.W > 0 || d.zeroW, d.H > 0 || d.zeroH
 	w, h, ratio := d.Natural()
 	switch {
+	case d.zeroW && ratio > 0:
+		return 0, 0, true, true // (as high as its view box says)
 	case ratio > 0 && (okW || okH):
 		return w, h, true, true
 	case okW && okH:

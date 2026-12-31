@@ -345,6 +345,9 @@ func (l *Layout) sign(b *Box, parentStyle uint64) uint64 {
 		}
 	}
 	if n := b.Node; n != nil && n.Type == dom.ElementNode {
+		if n.Was != nil && b.Style != nil && b.Style.ContentVisibility == "hidden" {
+			h = mix(mix(h, uint64(math.Float32bits(n.Was[0]))), uint64(math.Float32bits(n.Was[1])))
+		}
 		for _, a := range n.Attrs {
 			if layoutAttrs[a.Name] {
 				h = mixStr(mixStr(h, a.Name), a.Value)

@@ -433,6 +433,15 @@ func vertical(b *Box) bool {
 func (l *Layout) intrinsicSize(b *Box, height bool) float32 {
 	s := b.Style
 	turned := b.vstyle != nil && s == b.vstyle
+	if s.ContentVisibility == "hidden" && b.Node != nil && b.Node.Was != nil && b.Pseudo == "" && !b.Anonymous && s.IntrinsicAuto(height != turned) {
+		i := 0
+		if height != vertical(b) {
+			i = 1
+		}
+		if v := b.Node.Was[i]; v == v {
+			return v
+		}
+	}
 	if v := s.IntrinsicSize(height != turned); v > 0 || b.Replaced != nil || !s.IntrinsicNone(height != turned) {
 		return v
 	}
@@ -1498,7 +1507,7 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 		// (a video's frames size it, not its poster)
 	} else if r.URL != "" && !r.Held && l.Images != nil && !(wSet && hSet && !anyKeyword(s.MinWidth, s.MaxWidth, s.MinHeight, s.MaxHeight)) && !IsCanvasURL(r.URL) {
 		iw, ih, loaded := l.Images(r.URL)
-		if loaded && r.NoRatio && b.Node.Namespace == "svg" {
+		if loaded && (r.NoRatio || r.Said) && b.Node.Namespace == "svg" {
 			r.Loaded = true // (its size is what the page says, in the page)
 		} else if loaded {
 			nw, nh, ok, noRatio = float32(iw), float32(ih), true, false
@@ -1535,6 +1544,21 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 	}
 	if ch {
 		nh = l.intrinsicSize(b, true)
+	}
+	if r.Control == "select" && (cw || ch) {
+		// (one with nothing in it still has its arrow, and its rows)
+		own := *r
+		r.Label = ""
+		ew, eh := l.controlSize(b)
+		if *r = own; ListRows(b.Node) > 1 {
+			ew = scrollbarW
+		}
+		if cw && s.IntrinsicNone(turn(s.WritingMode) != 0) {
+			nw = ew
+		}
+		if ch && s.IntrinsicNone(turn(s.WritingMode) == 0) {
+			nh = eh
+		}
 	}
 	if z := s.EffectiveZoom(); z != 1 && !cw {
 		nw, nh = nw*z, nh*z // (natural sizes are in unzoomed px)

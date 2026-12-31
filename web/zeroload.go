@@ -153,6 +153,12 @@ func (l *sheetLoader) startBy(u, by string, blocking bool) *sheetFetch {
 	return l.startAs(u, by, blocking, prioAuto)
 }
 
+// startLink is startBy for a link's sheet, by its priority: one for another
+// medium holds nothing up.
+func (l *sheetLoader) startLink(u string, prio priority) *sheetFetch {
+	return l.startAs(u, "link", prio != prioLowest, prio)
+}
+
 // startAs is startBy with the request's priority.
 func (l *sheetLoader) startAs(u, by string, blocking bool, prio priority) *sheetFetch {
 	l.mu.Lock()
@@ -397,7 +403,7 @@ func (l *sheetLoader) prefetch(doc *dom.Document, base *url.URL, env css.Env) {
 			rels := dom.Keywords(n.Attr("rel"))
 			if has(rels, "stylesheet") && !has(rels, "alternate") && !n.HasAttr("disabled") && !doc.Refused(n, false, n.Attr("href")) {
 				if u, err := wurl.RefIn(base, strings.TrimSpace(n.Attr("href")), docEncoding(doc)); err == nil && n.Attr("href") != "" {
-					l.startAs(u.String(), "link", true, l.sheetPriority(n.Attr("media"), n.Attr("fetchpriority"), down, env))
+					l.startLink(u.String(), l.sheetPriority(n.Attr("media"), n.Attr("fetchpriority"), down, env))
 				}
 			}
 		}

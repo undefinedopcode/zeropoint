@@ -167,7 +167,7 @@ func (e *scriptEnv) startHint(rel string, attr func(string) string, given func(s
 		if !allowed(map[bool]string{true: "style-src-elem", false: "script-src-elem"}[as == "style"]) {
 			return refusedHint
 		}
-		o := fetchOpts{cors: true, credentials: cred, policy: policy, integrity: attr("integrity")}
+		o := fetchOpts{hinted: true, cors: true, credentials: cred, policy: policy, integrity: attr("integrity")}
 		if o.integrity == "" && given("integrity") {
 			o.integrity = " " // (scriptOpts)
 		}

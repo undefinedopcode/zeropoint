@@ -89,13 +89,13 @@ func (e *scriptEnv) setupMembers() {
 			for x := n.Parent; x != nil; x = x.Parent {
 				if c := style.Of(x); c != nil && c.Position == "fixed" {
 					r, _ = z.page.View(z.page, z.scrollX, z.scrollY, z.viewed.h).Rect(n)
-					return int(r[i] / zoomOf(n))
+					return int(r[i])
 				}
 				if s, ok := z.scrolls[x]; ok && x.Type == dom.ElementNode {
 					r[i] -= s[i]
 				}
 			}
-			return int((r[i] - [2]float32{z.scrollX, z.scrollY}[i]) / zoomOf(n))
+			return int(r[i] - [2]float32{z.scrollX, z.scrollY}[i])
 		}, nil)
 	}
 	for _, p := range []*js.Object{e.protos["HTMLButtonElement"], e.protos["HTMLSelectElement"]} {

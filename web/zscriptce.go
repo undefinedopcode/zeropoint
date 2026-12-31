@@ -1077,24 +1077,26 @@ func (e *scriptEnv) setupShadow(el *js.Object) {
 		return n.Find(func(x *dom.Node) bool { return x.ID() == id })
 	})
 	e.method(sr, "elementFromPoint", func(n *dom.Node, c js.Call) any {
+		px, py := e.pointArgs(c, "elementFromPoint", "ShadowRoot")
 		z := e.z
 		z.scriptLayout()
-		if z.page == nil {
+		if !z.pointSeen(px, py) {
 			return nil
 		}
-		hit, _ := z.hitAt(float32(c.Arg(0).ToNumber()), float32(c.Arg(1).ToNumber()))
+		hit, _ := z.hitAt(px, py)
 		if x := pointElement(hit); x != nil {
 			return retarget(x, n) // (its host, or what's outside, too)
 		}
 		return nil
 	})
 	e.method(sr, "elementsFromPoint", func(n *dom.Node, c js.Call) any {
+		x, y := e.pointArgs(c, "elementsFromPoint", "ShadowRoot")
 		z := e.z
 		z.scriptLayout()
 		var out []*dom.Node
-		if z.page != nil {
+		if z.pointSeen(x, y) {
 			// (those round it too, as Chrome has them)
-			out = pointElements(z.hitAllAt(float32(c.Arg(0).ToNumber()), float32(c.Arg(1).ToNumber())), n)
+			out = pointElements(z.hitAllAt(x, y), n)
 			if r := n.Doc().DocumentElement(); r != nil && len(out) > 0 && !slices.Contains(out, r) {
 				out = append(out, r)
 			}

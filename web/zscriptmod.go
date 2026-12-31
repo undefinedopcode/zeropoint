@@ -398,6 +398,8 @@ type fetchOpts struct {
 	omit              bool     // no credentials, even for its own origin's
 	outside           *url.URL // a worker's module and what it imports are fetched as its owner's page would (nil: as its own)
 	stays             bool     // it mustn't be redirected to another origin (a worker's own)
+	hinted            bool     // by a <link rel=modulepreload>
+	blocking          bool     // the page isn't shown till it's run
 	imported          bool     // by a module, or import(): not a <script>'s own
 	policy, integrity string
 	charset           string // the attribute's: a classic one's encoding, if its response doesn't say
@@ -413,7 +415,7 @@ func scriptOpts(n *dom.Node) fetchOpts {
 	if sum == "" && n.HasAttr("integrity") {
 		sum = " " // (it says there's none: an import map's isn't used)
 	}
-	return fetchOpts{cors: cors, credentials: cred, policy: parseReferrerPolicy([]string{n.Attr("referrerpolicy")}), integrity: sum, nonce: policyNonce(n), charset: n.Attr("charset")}
+	return fetchOpts{blocking: has(dom.Keywords(n.Attr("blocking")), "render"), cors: cors, credentials: cred, policy: parseReferrerPolicy([]string{n.Attr("referrerpolicy")}), integrity: sum, nonce: policyNonce(n), charset: n.Attr("charset")}
 }
 
 // moduleDirective is the directive a module of type typ loads under.
@@ -580,7 +582,11 @@ func (l *modLoader) fetch(us, typ string, o fetchOpts) (src, at, policy string, 
 	}
 	ctx, cancel := context.WithTimeout(l.e.ctx, loadLimit)
 	defer cancel()
-	r, err := fetchVia(ctx, l.e.z.fetch, &Request{URL: u, Header: h, Referrer: cmp.Or(o.from, by), Initiator: by, ReferrerPolicy: o.policy, Anonymous: o.omit || cross && !o.credentials, Dest: cmp.Or(map[string]string{"css": "style"}[typ], typ, "script"), Mode: "cors", integrity: o.integrity, refuse: hop})
+	what := ""
+	if o.hinted {
+		what = "other"
+	}
+	r, err := fetchVia(ctx, l.e.z.fetch, &Request{URL: u, by: what, blocking: o.blocking, Header: h, Referrer: cmp.Or(o.from, by), Initiator: by, ReferrerPolicy: o.policy, Anonymous: o.omit || cross && !o.credentials, Dest: cmp.Or(map[string]string{"css": "style"}[typ], typ, "script"), Mode: "cors", integrity: o.integrity, refuse: hop})
 	if err != nil {
 		return "", us, "", err
 	}

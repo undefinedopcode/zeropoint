@@ -17,7 +17,11 @@ func more(s *Style, p string, w, h float32, sized bool) (string, bool) {
 		return orInitial(*get(s), p), true
 	}
 	if _, ok := saidSlot[p]; ok && !bgSaid[p] {
-		return orInitial(saidText(*s.slot(p)), p), true
+		v := orInitial(saidText(*s.slot(p)), p)
+		if (p == "contain-intrinsic-width" || p == "contain-intrinsic-height") && s.ContentVisibility == "auto" && !strings.HasPrefix(v, "auto ") {
+			v = "auto " + v // (it adds it)
+		}
+		return v, true
 	}
 	if v, ok := fontValueMore(s, p); ok {
 		return v, true

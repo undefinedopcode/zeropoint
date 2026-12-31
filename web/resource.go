@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"io"
 	"net/http"
@@ -12,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 )
 
 // Resource Timing: when a page's requests' parts happened, kept as they
@@ -42,15 +45,19 @@ type resource struct {
 	hops       []hop
 	untold     bool // a redirect of another origin's didn't say it may be told of
 	status     int
+	image      bool
 	ctype      string
 	coding     string
 	proto      string
 	wire, body int64 // its body's bytes, as they came and decoded
 	cached     bool  // it came from the cache
+	validated  bool  // its server said the cache's is good still
+	crossed    bool  // a redirect of it was another origin's
 	sw         bool
 	server     []string        // Server-Timing
 	told       bool            // its times and sizes may be told (its own origin's, or Timing-Allow-Origin)
 	life       context.Context // its page's, if it may outlive it
+	nav        bool            // a frame's page
 	refused    bool            // its CORS check failed
 	creds      bool            // asked for with cookies
 	opaque     bool            // nothing of it may be: another origin's, asked for with no CORS
@@ -143,8 +150,8 @@ func (z *Zero) timed(r *Request) (*resourceLog, *resource) {
 	if page == nil {
 		page = r.Referrer
 	}
-	r.rec = &resource{life: r.life, url: u.String(), by: by, blocking: r.blocking, page: page, start: time.Now(),
-		creds: !r.Anonymous, cors: r.Mode != "" && r.Mode != "no-cors" && r.Mode != "navigate"}
+	r.rec = &resource{life: r.life, url: u.String(), by: by, image: r.Dest == "image", blocking: r.blocking, page: page, start: time.Now(),
+		nav: r.Mode == "navigate", creds: !r.Anonymous, cors: r.Mode != "" && r.Mode != "no-cors" && r.Mode != "navigate"}
 	return &to.resources, r.rec
 }
 
@@ -163,7 +170,10 @@ func (l *resourceLog) timing(rec *resource, resp *Response, err error) {
 	rec.status, rec.ctype, rec.sw = resp.Status, strings.ToLower(resp.ContentType), resp.fromSW
 	cross := resp.URL != nil && rec.page != nil && !sameOrigin(resp.URL, rec.page) || rec.untold
 	rec.told = !cross || !rec.untold && timingAllowed(resp.Header, rec.page)
-	rec.opaque = cross && !rec.cors || resp.swType == "opaque"
+	if rec.by != "" && rec.nav && (rec.status == http.StatusNoContent || rec.status == http.StatusResetContent) {
+		rec.told = false // (a frame's that came to no page)
+	}
+	rec.opaque = (cross || rec.crossed) && !rec.cors || resp.swType == "opaque"
 	if cross && rec.cors && !resp.fromSW && resp.URL.Scheme != "data" && resp.URL.Scheme != "blob" &&
 		!corsAllowed(resp.Header, origin(rec.page), rec.creds) && (len(rec.hops) == 0 || !corsAllowed(resp.Header, "null", rec.creds)) {
 		rec.refused = true // (a network error, to the page)
@@ -220,7 +230,7 @@ func (b *resourceBody) Read(p []byte) (int, error) {
 	if err == io.EOF {
 		b.r.done(b.l, nil)
 	} else if err != nil {
-		b.r.done(b.l, err)
+		b.r.done(b.l, nil) // (cut short, or its coding's wrong: told of as far as it came)
 	}
 	return n, err
 }
@@ -266,8 +276,9 @@ func (r *resource) redirect(req *http.Request, via []*http.Request) {
 	r.hops = append(r.hops, h)
 	r.redirected = time.Now()
 	r.dns0, r.dns1, r.conn0, r.tls0, r.conn1, r.sent, r.interim, r.head = time.Time{}, time.Time{}, time.Time{}, time.Time{}, time.Time{}, time.Time{}, time.Time{}, time.Time{}
-	if r.page != nil && !sameOrigin(h.from, r.page) && !timingAllowed(h.head, r.page) {
-		r.untold = true
+	if r.page != nil && !sameOrigin(h.from, r.page) {
+		r.crossed = true
+		r.untold = r.untold || !timingAllowed(h.head, r.page)
 	}
 }
 
@@ -299,7 +310,7 @@ func (r *resource) entry(at func(time.Time) float64) map[string]any {
 		return o
 	}
 	if !r.opaque {
-		o["responseStatus"], o["contentType"] = r.status, r.ctype
+		o["responseStatus"], o["contentType"] = r.status, minimalType(r.ctype)
 		if !r.cached {
 			o["contentEncoding"] = contentCoding(r.coding)
 		}
@@ -310,18 +321,95 @@ func (r *resource) entry(at func(time.Time) float64) map[string]any {
 	return o
 }
 
+// imageAskers are the page's images that aren't <img>s' or a style's, each
+// by what its element's called in entries.
+func (e *scriptEnv) imageAskers() map[string]string {
+	m := map[string]string{}
+	add := func(s, by string) {
+		if s = strings.TrimSpace(s); s != "" {
+			u, _, _ := strings.Cut(e.resolve(s), "#")
+			m[u] = by
+		}
+	}
+	e.d.dom.Root.WalkShadow(func(n *dom.Node) bool {
+		if n.Type != dom.ElementNode {
+			return true
+		}
+		switch n.Tag {
+		case "input":
+			if strings.EqualFold(n.Attr("type"), "image") {
+				add(n.Attr("src"), "input")
+			}
+		case "body":
+			add(n.Attr("background"), "body")
+		case "object":
+			add(n.Attr("data"), "object")
+		case "embed":
+			add(n.Attr("src"), "embed")
+		case "video":
+			add(n.Attr("poster"), "video")
+		case "image":
+			add(cmp.Or(n.Attr("href"), n.Attr("xlink:href")), "image")
+		}
+		return true
+	})
+	return m
+}
+
 // contentCoding is a Content-Encoding as an entry tells of it.
 func contentCoding(s string) string {
 	switch s = strings.TrimSpace(s); {
 	case strings.Contains(s, ","):
 		return "multiple"
-	case s == "" || has([]string{"gzip", "br", "zstd", "deflate", "dcb", "dcz", "identity"}, s):
+	case s == "" || has([]string{"gzip", "br", "zstd", "deflate", "dcb", "dcz"}, s):
 		return s
-	case s == "x-gzip":
-		return "gzip"
 	}
 	return "@unknown"
 }
+
+// minimalType is a MIME type as an entry tells of it: one of those the
+// browser knows ("" for the rest), as Chrome has them.
+func minimalType(t string) string {
+	t, _, _ = strings.Cut(strings.ToLower(t), ";")
+	t = strings.TrimSpace(t)
+	kind, sub, _ := strings.Cut(t, "/")
+	switch {
+	case t == "":
+		return ""
+	case jsType(t):
+		return "text/javascript"
+	case sub == "json" && (kind == "application" || kind == "text"), strings.HasSuffix(sub, "+json"):
+		return "application/json"
+	case t == "image/svg+xml":
+		return t
+	case t == "text/xml", t == "application/xml", kind == "application" && strings.HasSuffix(sub, "+xml"):
+		return "application/xml"
+	case kind == "text" && !unshownText[sub], knownTypes[t]:
+		return t
+	}
+	return ""
+}
+
+// unshownText are the text types that are files to save.
+var unshownText = map[string]bool{"calendar": true, "x-calendar": true, "x-vcalendar": true, "vcalendar": true, "vcard": true, "x-vcard": true,
+	"directory": true, "ldif": true, "qif": true, "x-qif": true, "x-csv": true, "x-vcf": true, "rtf": true, "comma-separated-values": true,
+	"csv": true, "tab-separated-values": true, "tsv": true, "ofx": true, "vnd.sun.j2me.app-descriptor": true, "x-ms-iqy": true, "x-ms-odc": true}
+
+// knownTypes are the others minimalType keeps.
+var knownTypes = func() map[string]bool {
+	m := map[string]bool{"application/ogg": true, "application/vnd.apple.mpegurl": true, "application/x-mpegurl": true,
+		"message/rfc822": true, "multipart/related": true, "multipart/x-mixed-replace": true}
+	for kind, subs := range map[string]string{
+		"image": "png jpg jpeg pjpeg gif webp avif apng jxl bmp x-icon vnd.microsoft.icon x-png x-xbitmap",
+		"video": "mp4 webm ogg x-matroska x-m4v 3gpp",
+		"audio": "mpeg mp3 x-mp3 ogg wav x-wav webm flac aac mp4 x-m4a",
+	} {
+		for _, s := range strings.Fields(subs) {
+			m[kind+"/"+s] = true
+		}
+	}
+	return m
+}()
 
 // parts adds to o when the resource's parts happened, how big it was and
 // how it came; redirected, with its redirects.
@@ -368,7 +456,7 @@ func (r *resource) parts(o map[string]any, at func(time.Time) float64, redirecte
 		o["workerStart"] = at(fetched)
 	}
 	wire := r.wire
-	if r.cached || r.coding == "" {
+	if r.cached || r.validated || r.coding == "" {
 		wire = r.body // (kept decoded)
 	}
 	o["encodedBodySize"], o["decodedBodySize"], o["transferSize"] = wire, r.body, wire+300 // (as Chrome counts a head)
@@ -376,6 +464,9 @@ func (r *resource) parts(o map[string]any, at func(time.Time) float64, redirecte
 		o["deliveryType"], o["transferSize"] = "cache", 0
 	} else {
 		o["nextHopProtocol"] = r.proto
+	}
+	if r.validated {
+		o["deliveryType"], o["transferSize"] = "cache", 300
 	}
 	if r.status >= 400 && r.by == "css" { // (a font's error page isn't read)
 		o["encodedBodySize"], o["decodedBodySize"], o["transferSize"] = 0, 0, 300

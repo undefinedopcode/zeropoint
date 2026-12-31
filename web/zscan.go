@@ -193,7 +193,7 @@ func (s *pageScan) link(a map[string]string, has1 func(string) bool) {
 	if u == nil || !s.allowed("style-src-elem", func(l []string) bool { return styleURLOK(l, u, s.page, a["nonce"]) }) {
 		return
 	}
-	s.sheets.startAs(u.String(), "link", true, s.sheets.sheetPriority(a["media"], a["fetchpriority"], s.body && s.images > 0, s.env))
+	s.sheets.startLink(u.String(), s.sheets.sheetPriority(a["media"], a["fetchpriority"], s.body && s.images > 0, s.env))
 }
 
 // hint sees a preload or modulepreload (as startHint asks for them, once

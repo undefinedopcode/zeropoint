@@ -5081,7 +5081,7 @@
     opts = opts || {};
     if (!this.isConnected) return false;
     var cs = getComputedStyle(this);
-    if (cs.display === "none" || cs.display === "contents") return false;
+    if (cs.display === "none" || cs.display === "contents" || host.unslotted(this)) return false;
     var op = opts.opacityProperty || opts.checkOpacity, vis = opts.visibilityProperty || opts.checkVisibilityCSS;
     for (var n = this, first = true; n && n.nodeType === 1; first = false) {
       var s = first ? cs : getComputedStyle(n);

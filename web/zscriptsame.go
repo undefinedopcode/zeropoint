@@ -13,6 +13,7 @@ package web
 import (
 	"context"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
@@ -171,14 +172,15 @@ func (e *scriptEnv) watchMedia(r *mediaRef) {
 		return
 	}
 	r.watched, r.last = true, r.matches()
-	e.mqls = append(e.mqls, r)
+	i, _ := slices.BinarySearchFunc(e.mqls, r.n, func(x *mediaRef, n int) int { return x.n - n })
+	e.mqls = slices.Insert(e.mqls, i, r)
 }
 
 // mediaChanges fires change at the watched MediaQueryLists whose
 // queries now match or no longer do (the view resized, the app went
 // dark), as a rendering step does.
 func (e *scriptEnv) mediaChanges() {
-	for _, r := range e.mqls {
+	for _, r := range slices.Clone(e.mqls) {
 		if m := r.matches(); m != r.last {
 			r.last = m
 			e.fire(e.targetOf(r.obj), &jsEvent{typ: "change", kind: "MediaQueryListEvent", trusted: true,

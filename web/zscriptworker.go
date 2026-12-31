@@ -312,9 +312,11 @@ func (e *scriptEnv) workerAt(u, to string) string {
 // another origin's without its leave (no-cors): muted says it was, and
 // what goes wrong in it isn't the worker's to read.
 func (e *scriptEnv) workerFetch(u string, imported bool) (src string, reply *hostReply, muted bool, err error) {
-	req := hostRequest{URL: u, Method: "GET"}
+	req := hostRequest{URL: u, Method: "GET", By: "other"}
 	if imported {
 		req.Mode = "no-cors"
+	} else if e.worker != nil && e.worker.shared {
+		req.By = "-" // (no one page's)
 	}
 	if at, err := url.Parse(u); err == nil {
 		if !imported {

@@ -793,6 +793,9 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 		resp.Body.Close()
 		release()
 		// Still good: what came is the head to keep now.
+		if r.rec != nil {
+			r.rec.validated = true
+		}
 		now := *cached
 		now.Header = cached.Header.Clone()
 		for k, v := range resp.Header {
@@ -809,7 +812,7 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 		resp.Body = &throughputReader{ReadCloser: resp.Body, from: firstByte, q: &f.net}
 	}
 	if r.rec != nil {
-		r.rec.coding = strings.ToLower(resp.Header.Get("Content-Encoding"))
+		r.rec.coding = strings.ToLower(strings.Join(resp.Header.Values("Content-Encoding"), ","))
 		resp.Body = &wireBody{ReadCloser: resp.Body, r: r.rec}
 	}
 	if r.net != nil {

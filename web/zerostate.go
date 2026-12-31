@@ -1,7 +1,7 @@
 package web
 
 import (
-	"slices"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -10,6 +10,7 @@ import (
 
 	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/js"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 )
@@ -93,12 +94,31 @@ func pointElements(all []*dom.Node, cur *dom.Node) []*dom.Node {
 			}
 		}
 		if x != nil {
-			if x = retarget(x, cur); !slices.Contains(out, x) {
+			if x = retarget(x, cur); len(out) == 0 || out[len(out)-1] != x { // (again, for a pseudo-element apart from it)
 				out = append(out, x)
 			}
 		}
 	}
 	return out
+}
+
+// pointArgs is the point method what of an iface was called with.
+func (e *scriptEnv) pointArgs(c js.Call, what, iface string) (x, y float32) {
+	said := "Failed to execute '" + what + "' on '" + iface + "': "
+	if len(c.Args) < 2 {
+		panic(e.vm.TypeError(fmt.Sprintf("%s2 arguments required, but only %d present.", said, len(c.Args))))
+	}
+	fx, fy := c.Arg(0).ToNumber(), c.Arg(1).ToNumber()
+	if fx-fx != 0 || fy-fy != 0 {
+		panic(e.vm.TypeError(said + "The provided double value is non-finite."))
+	}
+	return float32(fx), float32(fy)
+}
+
+// pointSeen says whether there's a page and (x, y) is in the view of it:
+// nothing's said to be past its edges.
+func (z *Zero) pointSeen(x, y float32) bool {
+	return z.page != nil && x >= 0 && y >= 0 && x <= z.page.W && y <= z.page.H
 }
 
 // commonElement is the nearest element both a and b are in, or nil.

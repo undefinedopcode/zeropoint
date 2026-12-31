@@ -464,7 +464,7 @@ func (l *Layout) itemStyle(c *Box, cw, ew, ch float32, flex bool) zl.Style {
 				st.Size[1] = zl.Auto
 			}
 		}
-		if flexColumn(c.Parent) || c.Replaced != nil && c.Replaced.Control == "" {
+		if flexColumn(c.Parent) || c.Replaced != nil && c.Replaced.Control == "" || !height.IsAuto() {
 			l.keywordHeights(c, &st, cw, ch, room, av)
 		}
 		st.Grow, st.Shrink = s.FlexIn(c.Parent.Style)

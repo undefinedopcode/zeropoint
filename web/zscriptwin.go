@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
 	"golang.org/x/net/html/atom"
@@ -117,6 +118,53 @@ func (e *scriptEnv) scrollingElement(d *dom.Document) *dom.Node {
 	return scrollingElement(d)
 }
 
+// windowless says that n's document isn't shown in a window.
+func (e *scriptEnv) windowless(n *dom.Node) bool {
+	if n == nil || n.Doc() == nil {
+		return false
+	}
+	if n.Doc() == e.d.dom {
+		return e.closed // (its window's gone on: another document's shown)
+	}
+	return e.docOwner(n.Doc()) == nil
+}
+
+func ceil32(v float32) float32 { return float32(math.Ceil(float64(v) - 1./64)) }
+
+// inputAxis is the axis (0: across) b's line runs along, if it's a text
+// <input>, else -1.
+func inputAxis(b *layout.Box) int {
+	n := b.Node
+	if n == nil || !n.Is(atom.Input) || b.Replaced == nil || !textual(inputType(n)) {
+		return -1
+	}
+	if c := style.Of(n); c != nil && c.WritingMode != "" && c.WritingMode != "horizontal-tb" {
+		return 1
+	}
+	return 0
+}
+
+// fieldExtent is how wide and tall the text of field n, whose box b is,
+// comes to be.
+func (e *scriptEnv) fieldExtent(n *dom.Node, b *layout.Box) (w, h float32, ok bool) {
+	z := e.envOf(n).z
+	c := style.Of(n)
+	if z == nil || z.cur == nil || z.laid.ts == nil || c == nil || c.Standing != "" {
+		return 0, 0, false
+	}
+	v := e.wrap(n).Object().Get("value").String()
+	if strings.EqualFold(n.Attr("type"), "password") {
+		v = strings.Repeat("•", utf8.RuneCountInString(v))
+	}
+	var web func(style.Font, string) string
+	if fs := z.cur.fonts; fs != nil {
+		web = fs.webFont
+	}
+	cw, _ := layout.ContentSize(b)
+	w, h = layout.NewFieldText(z.laid.ts, c.Style, layout.LangOf(n), cw, n.Is(atom.Input), false, web, 0).Extent(z.laid.ts, v)
+	return w, h, true
+}
+
 func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 	// what the node's window has (it may be another's: a same-origin frame's)
 	zn := func(n *dom.Node) *Zero { return e.envOf(n).z }
@@ -170,7 +218,7 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 			return r[i]
 		}
 		border := float32(0)
-		if c := style.Of(p); c != nil {
+		if c := style.Of(p); c != nil && c.Display.Kind != style.DisplayInline { // (an inline's isn't left out)
 			border = c.Border[3-3*i].Width // left (i 0) or top (i 1)
 		}
 		return r[i] - pr[i] - border
@@ -195,6 +243,10 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 			return 0 // an inline box, or none: 0, as in browsers
 		}
 		w, h := layout.Client(b)
+		if i == inputAxis(b) {
+			// (an input clips its text to its content box along its line)
+			w, h = layout.ContentSize(b)
+		}
 		if i == 0 {
 			return w
 		}
@@ -214,12 +266,18 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 	})
 	dim(el, "clientLeft", func(n *dom.Node, _ [4]float32) float32 {
 		if b := box(n); b != nil {
+			if inputAxis(b) == 0 {
+				return layout.Borders(b)[3] + layout.Paddings(b)[3]
+			}
 			return layout.Borders(b)[3]
 		}
 		return 0
 	})
 	dim(el, "clientTop", func(n *dom.Node, _ [4]float32) float32 {
 		if b := box(n); b != nil {
+			if inputAxis(b) == 1 {
+				return layout.Borders(b)[0] + layout.Paddings(b)[0]
+			}
 			return layout.Borders(b)[0]
 		}
 		return 0
@@ -240,16 +298,16 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 		}
 		c := client(n, r, i)
 		if b.Replaced != nil {
-			if i == 1 && n.Is(atom.Textarea) {
-				// Its text's lines (by its line breaks: wrapping isn't
-				// measured) and its padding: Google's search box grows
-				// its rows while scrollHeight is over clientHeight.
-				lines := float32(strings.Count(e.wrap(n).Object().Get("value").String(), "\n") + 1)
-				lh := float32(0)
-				if cs := style.Of(n); cs != nil {
-					lh = cs.LineHeightPx()
+			// (a text area's text and its padding, and an input's text)
+			if area := n.Is(atom.Textarea); area && (i == 1 || b.Style.TextWrap == "nowrap") || i == inputAxis(b) {
+				if tw, th, ok := e.fieldExtent(n, b); ok && area {
+					if i == 0 { // (its end padding isn't counted, as in Chrome)
+						return max(c, ceil32(tw+b.P[3]))
+					}
+					return max(c, th+b.P[0]+b.P[2])
+				} else if ok {
+					return max(c, ceil32(tw))
 				}
-				return max(c, lines*lh+b.P[0]+b.P[2])
 			}
 			return c
 		}
@@ -277,9 +335,21 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 		}
 		return scroll(n, r, 1)
 	})
+	// boxless says that n has no box to scroll.
+	boxless := func(n *dom.Node) bool {
+		z := zn(n)
+		if e.windowless(n) || z == nil {
+			return true
+		}
+		z.scriptLayout()
+		return z.page != nil && z.page.BoxOf(n) == nil
+	}
 	e.acc(el, "scrollTop", func(n *dom.Node) any {
 		if view(n) {
 			return zn(n).scrolledNow(nil)[1]
+		}
+		if e.windowless(n) {
+			return 0
 		}
 		return zn(n).scrolledNow(n)[1] / zoomOf(n)
 	}, func(n *dom.Node, v js.Value) {
@@ -291,6 +361,9 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 			zn(n).scrolling(nil, "", func() { zn(n).scrollPageTo([2]float32{0, y}, [2]bool{false, true}, false) })
 			return
 		}
+		if boxless(n) {
+			return
+		}
 		zn(n).scrolling(n, "", func() { zn(n).scrollElTo(n, zn(n).sent(n)[0], y, [2]bool{false, true}, false) })
 	})
 	e.acc(el, "scrollLeft", func(n *dom.Node) any {
@@ -298,13 +371,16 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 			zn(n).scrolledNow(nil)
 			return zn(n).viewX()
 		}
+		if e.windowless(n) {
+			return 0
+		}
 		return zn(n).scrolledNow(n)[0] / zoomOf(n)
 	}, func(n *dom.Node, v js.Value) {
 		if view(n) {
 			zn(n).scrolling(nil, "", func() { zn(n).scrollPageTo([2]float32{zn(n).fromView(float32(v.ToNumber()))}, [2]bool{true}, false) })
 			return
 		}
-		if zn(n).scrolls != nil {
+		if zn(n).scrolls != nil && !boxless(n) {
 			x := float32(v.ToNumber()) * zoomOf(n)
 			zn(n).scrolling(n, "", func() { zn(n).scrollElTo(n, x, zn(n).sent(n)[1], [2]bool{true}, false) })
 		}
@@ -338,7 +414,7 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 					z.scrollPageTo([2]float32{z.fromView(x), y}, [2]bool{hx || by, hy || by}, by)
 				})
 			}
-			if zn(n).scrolls != nil {
+			if zn(n).scrolls != nil && !boxless(n) {
 				s := zn(n).scrolls[n]
 				x, y = x*zoomOf(n), y*zoomOf(n)
 				switch {
@@ -933,15 +1009,8 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 	// after the frame went on to its page). Its location and defaultView
 	// are null, as in browsers, not e's: a page that kept a frame's blank
 	// document and set its location sent the page itself there.
-	windowless := func(n *dom.Node) bool {
-		if n == nil || n.Doc() == nil {
-			return false
-		}
-		if n.Doc() == d {
-			return e.closed // (its window's gone on: another document's shown)
-		}
-		return e.docOwner(n.Doc()) == nil
-	}
+	windowless := e.windowless
+
 	e.acc(doc, "documentElement", func(n *dom.Node) any { return of(n).DocumentElement() }, nil)
 	e.acc(doc, "head", func(n *dom.Node) any { return of(n).Head() }, nil)
 	e.acc(doc, "body", func(n *dom.Node) any { return bodyOf(of(n)) }, nil)
@@ -1356,11 +1425,12 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 	e.method(doc, "elementsFromPoint", func(n *dom.Node, c js.Call) any {
 		// (every element at the point, topmost first, with the root last
 		// as browsers have it)
+		x, y := e.pointArgs(c, "elementsFromPoint", "Document")
 		z := own(n).z
 		z.scriptLayout()
 		var out []*dom.Node
-		if z.page != nil {
-			out = pointElements(z.hitAllAt(float32(c.Arg(0).ToNumber()), float32(c.Arg(1).ToNumber())), nil)
+		if !windowless(n) && z.pointSeen(x, y) {
+			out = pointElements(z.hitAllAt(x, y), nil)
 			if r := of(n).DocumentElement(); r != nil && len(out) > 0 && !slices.Contains(out, r) {
 				out = append(out, r)
 			}
@@ -1368,12 +1438,13 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		return e.nodeArray(out)
 	})
 	e.method(doc, "elementFromPoint", func(n *dom.Node, c js.Call) any {
+		x, y := e.pointArgs(c, "elementFromPoint", "Document")
 		z := own(n).z
 		z.scriptLayout()
-		if z.page == nil {
+		if windowless(n) || !z.pointSeen(x, y) {
 			return nil
 		}
-		hit, _ := z.hitAt(float32(c.Arg(0).ToNumber()), float32(c.Arg(1).ToNumber()))
+		hit, _ := z.hitAt(x, y)
 		if el := pointElement(hit); el != nil {
 			return retarget(el, nil)
 		}
@@ -1491,7 +1562,12 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 	screen := vm.NewObject()
 	for _, a := range screenAttrs {
 		get := a.get
-		gv := vm.ToValue(func(js.Call) js.Value { return e.value(get(z.screen())) })
+		gv := vm.ToValue(func(js.Call) js.Value {
+			if s := z.screen(); !e.closed {
+				return e.value(get(s))
+			}
+			return e.value(get(screenGeom{})) // (its frame's gone)
+		})
 		screen.DefineAccessor(a.name, gv.Object(), nil, js.Enumerable|js.Configurable)
 	}
 	g.Set("screen", screen.Value())
@@ -1701,7 +1777,8 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 		q := c.Arg(0).String()
 		ml := css.ParseMediaList(css.Tokenize(q))
 		o := vm.NewObjectWithProto(e.protos["MediaQueryList"])
-		o.SetSlot(mediaSym, &mediaRef{q: q, matches: func() bool { return ml.Matches(z.env(z.viewed.w, z.viewed.h, z.dark)) }, obj: o.Value()})
+		o.SetSlot(mediaSym, &mediaRef{q: css.MediaText(q), n: e.mqlN, matches: func() bool { return ml.Matches(z.env(z.viewed.w, z.viewed.h, z.dark)) }, obj: o.Value()})
+		e.mqlN++
 		return o.Value()
 	})
 	g.Set("getSelection", vm.ToValue(func(js.Call) js.Value {

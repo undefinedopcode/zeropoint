@@ -227,7 +227,7 @@ func (fd *docFeed) asks(l *sheetLoader, d *zeroDoc, env css.Env) {
 					return
 				}
 			}
-			l.startAs(u.String(), "link", true, l.sheetPriority(n.Attr("media"), n.Attr("fetchpriority"), false, env))
+			l.startLink(u.String(), l.sheetPriority(n.Attr("media"), n.Attr("fetchpriority"), false, env))
 		}
 	})
 	l.mu.Lock()
