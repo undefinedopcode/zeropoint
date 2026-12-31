@@ -461,7 +461,11 @@ func (e *scriptEnv) putIn(p *dom.Parsed) {
 		}
 		e.headMet(n)
 		if !new[n.Parent] {
+			// (its sheets hold up the scripts after them, as the page's own do)
+			meeting := e.meeting
+			e.meeting = true
 			e.inserted(n)
+			e.meeting = meeting
 		}
 	}
 	e.holdScripts = was

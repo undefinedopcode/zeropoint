@@ -176,6 +176,17 @@ func newModLoader(e *scriptEnv) *modLoader {
 				}
 			}
 		}
+		if l.here(u) {
+			// (nothing to wait for: a microtask)
+			e.inMicrotask(func() {
+				if err := l.broken(u); err != nil {
+					done(nil, err)
+				} else {
+					done(l.compiled(u))
+				}
+			})
+			return
+		}
 		go func() {
 			err := l.graph(u, o)
 			e.post(func() {
@@ -189,6 +200,32 @@ func newModLoader(e *scriptEnv) *modLoader {
 		}()
 	})
 	return l
+}
+
+// here says whether the module at u and all it imports have come, and
+// could be fetched.
+func (l *modLoader) here(u string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	seen := map[string]bool{}
+	var all func(u string) bool
+	all = func(u string) bool {
+		if seen[u] {
+			return true
+		}
+		seen[u] = true
+		m := l.mods[u]
+		if m == nil {
+			return false
+		}
+		select {
+		case <-m.done:
+		default:
+			return false
+		}
+		return m.err == nil && !slices.ContainsFunc(m.deps, func(d string) bool { return !all(d) })
+	}
+	return all(u)
 }
 
 // baseOf is what a script or module's imports are relative to: a

@@ -266,6 +266,10 @@ func (e *scriptEnv) runScript(s *scriptSource) {
 	}
 	if err != nil {
 		e.log("error", "can't load "+cmp.Or(s.url, "a module")+": "+err.Error())
+		if s.unasked {
+			e.post(func() { e.fireOn(s.n, "error", false) })
+			return
+		}
 		// (what its onerror writes is parsed here)
 		e.running, e.runFailed = s.n, true
 		e.fireOn(s.n, "error", false)
@@ -285,8 +289,10 @@ func (e *scriptEnv) runScript(s *scriptSource) {
 		e.runParsed(e.scriptName(s), s.src, s.at, s.parsed, s.ref())
 	})
 	s.parsed = nil
-	e.running = nil
-	if s.url != "" {
+	if s.url != "" { // (what its onload writes is parsed here too)
+		e.runFailed = true
 		e.fireOn(s.n, "load", false)
+		e.runFailed = false
 	}
+	e.running = nil
 }

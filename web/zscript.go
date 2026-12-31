@@ -238,7 +238,7 @@ type scriptEnv struct {
 	svgUsing     int         // how many <use>s deep a bounding box is being worked out
 	svgText      svgTextKept // the last <text> laid out for a script
 	running      *dom.Node   // the <script> running (document.currentScript)
-	runFailed    bool        // its error is being told of: there's no currentScript
+	runFailed    bool        // its load or error is being told of: there's no currentScript
 	ran          map[*dom.Node]bool
 	sheetIDs     map[*dom.Node]int // which sheet each style element or link has, for scripts
 	sheetsMade   int
@@ -1274,6 +1274,9 @@ type scriptSource struct {
 	url  string
 	done chan struct{}
 	err  error
+	// unasked: its address isn't one, so nothing's fetched: its error event
+	// is a task of its own, not in the parser's place.
+	unasked bool
 	// module: the module's URL (its key, inline) once fetched; later says
 	// it runs after the page's other scripts (deferred, or a module).
 	module bool
@@ -1552,8 +1555,11 @@ func (e *scriptEnv) soonFor(n *dom.Node, src string) *scriptSource {
 func (e *scriptEnv) srcFor(s *scriptSource) {
 	if src := strings.TrimSpace(scriptSrc(s.n)); src != "" {
 		s.url = e.resolve(src)
+		if _, s.err = url.Parse(s.url); s.err != nil {
+			s.unasked = true
+		}
 	} else {
-		s.err = fmt.Errorf("its src is empty")
+		s.err, s.unasked = fmt.Errorf("its src is empty"), true
 	}
 }
 
