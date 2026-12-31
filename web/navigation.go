@@ -73,6 +73,25 @@ func (z *Zero) navCommitted(kind string) (taken bool) {
 // went, as one was added here, that they're no more.
 func (z *Zero) tellPruned() {
 	top := z.topEngine()
+	if z.hist.joint != nil && z.hist.joint.overflowed() {
+		for _, x := range top.windows(nil) {
+			forget := func() {
+				x.mu.Lock()
+				n := len(x.hist.entries)
+				x.hist.forget()
+				cut := len(x.hist.entries) < n
+				x.mu.Unlock()
+				if e := x.scriptsOn(); cut && e != nil {
+					e.navCall("pruned", navEv{})
+				}
+			}
+			if e := x.scriptsOn(); e != nil {
+				e.post(forget)
+			} else {
+				forget()
+			}
+		}
+	}
 	if top == z && len(z.childFrames()) == 0 {
 		return
 	}

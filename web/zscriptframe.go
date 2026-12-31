@@ -323,7 +323,7 @@ func (e *scriptEnv) setupWindows(host *js.Object) {
 		if x.leavingNow() {
 			return js.Undefined
 		}
-		if !z.mayNavigate(x) || z.boxedFrom(x) {
+		if !z.mayNavigate(x, link) || z.boxedFrom(x) {
 			panic(e.domErr("SecurityError", "Failed to set the 'href' property on 'Location': The current window does not have permission to navigate the target frame to '"+link+"'."))
 		}
 		if isJSURL(link) {
@@ -405,11 +405,11 @@ func (e *scriptEnv) postTo(snd *scriptEnv, x *Zero, data js.Value, targetOrigin 
 	})
 }
 
-// mayNavigate says whether z's page may navigate window x: itself and
+// mayNavigate says whether z's page may send window x to link: itself and
 // its frames, the top-level windows of its group (a popup and its
 // opener, and their frames: the windows it's familiar with), and the
 // windows it's in when the user's just acted.
-func (z *Zero) mayNavigate(x *Zero) bool {
+func (z *Zero) mayNavigate(x *Zero, link string) bool {
 	for c := x; c != nil; c = c.parentEngine() {
 		if c == z {
 			return true // x is z, or a frame in it
@@ -422,8 +422,17 @@ func (z *Zero) mayNavigate(x *Zero) bool {
 		if b := z.boxedBy(nil); len(b) > 0 && b.allows("allow-top-navigation") {
 			return true // (its iframe says so)
 		}
+		if u, err := parseLink(link); err == nil && origin(u) != "null" && origin(u) == x.docOrigin() {
+			return true // (to somewhere of the page's own)
+		}
 	}
 	return z.activated()
+}
+
+// busts says whether z is a frame of another site's than the page it's in,
+// x, and mayn't send that to link.
+func (z *Zero) busts(x *Zero, link string) bool {
+	return x != z && x == z.topEngine() && z.docOrigin() != x.docOrigin() && !z.mayNavigate(x, link)
 }
 
 // hearsOf says whether z's page has the navigate event of a navigation to
@@ -541,7 +550,7 @@ func (z *Zero) followTarget(link, target string) {
 		z.follow(link, false)
 		return
 	}
-	if z.boxedFrom(x) {
+	if z.boxedFrom(x) || z.busts(x, link) {
 		return
 	}
 	if isJSURL(link) {

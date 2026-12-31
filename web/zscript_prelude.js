@@ -11359,7 +11359,10 @@
       if (url !== "") {
         var to = host.winOf(w);
         host.winPush(to, true);
-        try { w.location.href = url; } finally { host.winPush(to, false); }
+        try { w.location.href = url; } catch (e) {
+          if (e instanceof DOMException && e.name === "SecurityError") return null; // (it mayn't send it there)
+          throw e;
+        } finally { host.winPush(to, false); }
       }
       return back ? w : null;
     });

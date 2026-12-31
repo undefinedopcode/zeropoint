@@ -179,3 +179,63 @@ function go() {
 		t.Error(v)
 	}
 }
+
+// A tab's history has 50 steps at most, its frames' with its own: the
+// oldest go, at once for history's length and a task later for the
+// Navigation API, as in Chrome.
+func TestHistoryMost(t *testing.T) {
+	s := &site{pages: map[string]string{"https://e.com/": `<!doctype html><body><p>x<script>var r = [], gone = 0; navigation.currentEntry.ondispose = () => gone++</script>`, "https://e.com/f": `<p>f<script>1</script>`}}
+	z := scripted(t, s, "https://e.com/")
+	z.Settle(testText, 400, 300, 200*time.Millisecond)
+	if got := eval(t, z, `for (let i = 0; i < 60; i++) history.pushState(i, "", "#" + i); [history.length, navigation.entries().length, gone] + ""`); got != "50,61,0" {
+		t.Error("just pushed:", got)
+	}
+	turnTill(t, z, `gone == 1`)
+	if got := eval(t, z, `[history.length, navigation.entries().length, navigation.currentEntry.index, new URL(navigation.entries()[0].url).hash] + ""`); got != "50,50,49,#10" {
+		t.Error("a task later:", got)
+	}
+	eval(t, z, `history.go(-49); 0`)
+	turnTill(t, z, `location.hash == "#10"`)
+	eval(t, z, `history.go(3); 0`)
+	turnTill(t, z, `location.hash == "#13"`)
+	if got := eval(t, z, `history.pushState(0, "", "#n"); history.length + ""`); got != "5" {
+		t.Error("pushed from the middle:", got)
+	}
+	eval(t, z, `var f = document.createElement("iframe"), in_ = 0; f.onload = () => in_ = 1; f.src = "/f"; document.body.append(f); 0`)
+	turnTill(t, z, `in_ == 1`)
+	if got := eval(t, z, `for (let i = 0; i < 60; i++) f.contentWindow.history.pushState(i, "", "#f" + i); history.length + ""`); got != "50" {
+		t.Error("with a frame's:", got)
+	}
+	turnTill(t, z, `navigation.entries().length == 1`)
+	eval(t, z, `history.go(-49); 0`)
+	turnTill(t, z, `f.contentWindow.location.hash == "#f10"`)
+	if got := eval(t, z, `location.hash`); got != "#n" {
+		t.Error("the page went too:", got)
+	}
+}
+
+// A frame of another site may send the page it's in only to the page's
+// own site, while the person's done nothing in it, as in Chrome.
+func TestFrameSendsPage(t *testing.T) {
+	for _, c := range [][2]string{
+		{`top.location.replace("https://e.com/2")`, "gone"},
+		{`top.location.href = "https://e.com/2"`, "gone"},
+		{`top.location.replace("https://o.com/x")`, "SecurityError"},
+		{`top.location.href = "javascript:1"`, "SecurityError"},
+		{`parent.postMessage(open("https://o.com/x", "_top") === null ? "null" : "opened", "*")`, "null"},
+		{`document.write("<a id=a target=_top href=https://e.com/2>"); a.click()`, "gone"},
+		{`document.write("<a id=a target=_top href=https://o.com/x>"); a.click(); setTimeout(() => parent.postMessage("stays", "*"), 300)`, "stays"},
+		{`document.write("<form id=a target=_top action=https://o.com/x>"); a.submit(); setTimeout(() => parent.postMessage("stays", "*"), 300)`, "stays"},
+	} {
+		s := &site{pages: map[string]string{"https://e.com/": `<!doctype html><script>var r = ""; onmessage = e => r = e.data</script><iframe src="https://o.com/f"></iframe>`,
+			"https://e.com/2": `<p>2<script>var r = "gone"</script>`, "https://o.com/x": `<p>x<script>var r = "elsewhere"</script>`,
+			"https://o.com/f": `<script>try { ` + c[0] + ` } catch (e) { parent.postMessage(e.name, "*") }</script>`}}
+		z := scripted(t, s, "https://e.com/")
+		for end := time.Now().Add(3 * time.Second); time.Now().Before(end) && eval(t, z, `r`) == ""; {
+			z.Settle(testText, 400, 300, 50*time.Millisecond)
+		}
+		if got := eval(t, z, `r`); got != c[1] {
+			t.Errorf("%s: %q, not %q", c[0], got, c[1])
+		}
+	}
+}

@@ -119,6 +119,7 @@ func (h *History) Arrive() {
 		h.user = n.user
 		h.Push(n.url)
 		h.user = false
+		h.forget()
 	}
 }
 

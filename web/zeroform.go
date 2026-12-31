@@ -1306,7 +1306,7 @@ func (z *Zero) submitGo(u *url.URL, post *formPost, link, target string, opener 
 			z.submitNew(u, post, link, target, true, hop) // no window of that name: a new one
 			return
 		}
-		if z.boxedFrom(x) {
+		if z.boxedFrom(x) || z.busts(x, link) {
 			return
 		}
 		if isJSURL(link) {

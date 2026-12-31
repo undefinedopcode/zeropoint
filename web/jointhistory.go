@@ -23,7 +23,44 @@ type jointHistory struct {
 	// page can't hold anyone by adding entries), its scripts' doesn't.
 	passed  map[int]bool
 	touched bool // the person has done something in the page
+	over    bool // steps went for there being too many: windows have entries to forget
 	plain   bool // no scripts run: what's gone to is the person's doing
+}
+
+// mostSteps is how many steps a history has: with more, the oldest goes
+// (Chrome's, and every browser's, limit).
+const mostSteps = 50
+
+// overflowed says, once, whether steps have gone for there being too many.
+func (j *jointHistory) overflowed() bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	over := j.over
+	j.over = false
+	return over
+}
+
+// forget drops h's entries from before the oldest step there still is.
+// (Chrome's pages have them a moment longer: a task later than the step.)
+func (h *History) forget() {
+	j := h.joint
+	if j == nil || h.from > 0 {
+		return // (on its way through them)
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	t := j.tracks[h]
+	if t == nil || len(j.steps) == 0 || t.at != h.at {
+		return
+	}
+	n := 0
+	for n < t.at && t.steps[n+1] <= j.steps[0] {
+		n++
+	}
+	if n > 0 {
+		t.steps, t.at = slices.Delete(t.steps, 0, n), t.at-n
+		h.entries, h.at = slices.Delete(h.entries, 0, n), h.at-n
+	}
 }
 
 // jointTrack is the step each entry of a window's is of.
@@ -92,6 +129,12 @@ func (j *jointHistory) pushed(h *History, at int, user, fresh bool) {
 		j.last++
 		j.steps = append(j.steps[:j.at+1], j.last)
 		j.at++
+		if n := len(j.steps) - mostSteps; n > 0 {
+			for _, s := range j.steps[:n] {
+				delete(j.passed, s)
+			}
+			j.steps, j.at, j.over = slices.Delete(j.steps, 0, n), j.at-n, true
+		}
 	}
 	if fresh && h.top {
 		j.touched = false
@@ -190,7 +233,7 @@ func (j *jointHistory) stepOf(h *History, i int) (step int, ok bool) {
 			}
 		}
 	}
-	return step, true
+	return step, slices.Contains(j.steps, step)
 }
 
 // goTo makes step the current one, and gives the one that was.
