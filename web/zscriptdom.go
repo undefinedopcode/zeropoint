@@ -1041,6 +1041,9 @@ func (e *scriptEnv) setupNode(node, chars *js.Object) {
 		if n.Type == dom.AttributeNode {
 			return e.attrCopy(n, e.docOf(e.inTree(n)))
 		}
+		if n.IsShadowRoot() {
+			panic(e.domErr("NotSupportedError", "Failed to execute 'cloneNode' on 'Node': ShadowRoot nodes are not clonable."))
+		}
 		y := n.Clone(c.Arg(0).Truthy())
 		if y.Type == dom.DocumentNode {
 			x := e.realmFor(n)
@@ -1914,7 +1917,7 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 		if f := z.frameFocus; f != nil && f.el == n {
 			z.setFrameFocus(nil)
 		}
-		if z.focusEl == n {
+		if f := z.focusEl; f != nil && retarget(f, n) == n { // (it, or what's in its shadow tree)
 			z.scriptFocus(nil)
 		}
 		return js.Undefined

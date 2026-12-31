@@ -619,8 +619,19 @@ func (st *Styler) SetState(n *dom.Node, s dom.State, on bool) {
 		up, all = st.FocusWithin()
 	}
 	n.SetStateReach(s, on, false, false, false, up, all)
-	if n.State != was && !all {
+	if n.State == was {
+		return
+	}
+	if s == dom.Focus && on {
+		n.SetFocused()
+	}
+	if !all {
 		st.StateChanged(n, s)
+	}
+	if s == dom.Focus { // (the hosts of the trees it's in are :focus with it)
+		for r := dom.ShadowRootOf(n); r != nil; r = dom.ShadowRootOf(r.Host()) {
+			st.StateChanged(r.Host(), s)
+		}
 	}
 }
 

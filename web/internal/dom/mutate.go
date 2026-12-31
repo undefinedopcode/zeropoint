@@ -134,7 +134,9 @@ func (d *Document) ParseFragment(ctx *Node, s string, root *Node) *Node {
 			// in HTML's)
 			ctx = &Node{Type: ElementNode, Namespace: ns, Tag: "g", Atom: atom.Lookup([]byte("g"))}
 		}
-		hctx = &html.Node{Type: html.ElementNode, Data: ctx.Tag, DataAtom: atom.Lookup([]byte(ctx.Tag)), Namespace: ns}
+		if ns != "" || ctx.Tag != "head" { // (in a head, as in a body)
+			hctx = &html.Node{Type: html.ElementNode, Data: ctx.Tag, DataAtom: atom.Lookup([]byte(ctx.Tag)), Namespace: ns}
+		}
 	}
 	if d.Quirks && strings.Contains(LowerASCII(s), "<table") {
 		return d.SanitizedFragment(ctx, s, root, nil) // (a table in a <p> stays there)
@@ -274,6 +276,9 @@ func (o *shadowOpts) root(sb *strings.Builder, n *Node) {
 	}
 	if r.sr.Serializable {
 		sb.WriteString(` shadowrootserializable=""`)
+	}
+	if r.sr.Manual {
+		sb.WriteString(` shadowrootslotassignment="manual"`)
 	}
 	if r.sr.Clonable {
 		sb.WriteString(` shadowrootclonable=""`)

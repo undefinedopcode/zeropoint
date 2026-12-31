@@ -29,10 +29,12 @@ type jsEvent struct {
 	prevented            bool
 	stop, stopNow        bool
 	dispatching, trusted bool
-	passive              bool  // in a passive listener
-	composed             bool  // crosses shadow roots
-	path                 []any // while dispatching: composedPath()
-	parents              []any // an IndexedDB request's: its transaction, its connection
+	passive              bool     // in a passive listener
+	composed             bool     // crosses shadow roots
+	path                 []any    // while dispatching: what it goes to
+	steps                []evStep // and how it's seen there, a node's
+	at                   int      // where on it it is
+	parents              []any    // an IndexedDB request's: its transaction, its connection
 	ts                   float64
 	init                 map[string]any   // its other fields: clientX, key, detail…
 	coalesced            []map[string]any // a pointermove's moves (getCoalescedEvents), or
@@ -164,31 +166,14 @@ func (e *scriptEnv) fire(target any, ev *jsEvent) bool {
 		}
 	}
 	var path []any
+	var steps []evStep
 	switch t := target.(type) {
 	case *dom.Node:
-		root := t.RootOf()
-		for x := t; x != nil; x = eventParent(x, root, ev.composed) {
-			path = append(path, x)
-		}
-		if last, _ := path[len(path)-1].(*dom.Node); last != nil && last.Type == dom.DocumentNode && ev.typ != "load" {
-			path = append(path, windowKey{})
+		if path, steps = e.eventPath(t, ev); path == nil {
+			return !ev.prevented // (its relatedTarget's in the same place, seen from there)
 		}
 	default:
 		path = append([]any{target}, ev.parents...)
-	}
-	if rel := e.relatedNode(ev); rel != nil && rel != target {
-		// (moving about inside a shadow tree isn't seen outside it)
-		if n, ok := target.(*dom.Node); ok {
-			for i, p := range path {
-				if x, ok := p.(*dom.Node); ok && retarget(rel, x) == retarget(n, x) {
-					path = path[:i]
-					break
-				}
-			}
-			if len(path) == 0 {
-				return !ev.prevented
-			}
-		}
 	}
 	if ev.kind == "CommandEvent" && ev.composed {
 		// (nor is one out of the tree its source is in too)
@@ -196,13 +181,13 @@ func (e *scriptEnv) fire(target any, ev *jsEvent) bool {
 			for i := 1; i < len(path); i++ {
 				in, _ := path[i-1].(*dom.Node)
 				if x, ok := path[i].(*dom.Node); ok && in != nil && in.IsShadowRoot() && retarget(src, x) == x {
-					path = path[:i]
+					path, steps = path[:i], steps[:i]
 					break
 				}
 			}
 		}
 	}
-	ev.target, ev.dispatching, ev.path = target, true, path
+	ev.target, ev.dispatching, ev.path, ev.steps, ev.at = target, true, path, steps, 0
 	if _, ok := target.(windowKey); ok && ev.trusted && e.d != nil && e.d.dom != nil {
 		switch ev.typ {
 		case "load", "pageshow", "pagehide", "beforeunload", "unload":
@@ -213,10 +198,6 @@ func (e *scriptEnv) fire(target any, ev *jsEvent) bool {
 		e.smilHeard(n, ev.typ)
 	}
 	obj := e.eventObj(ev)
-	var relOut *dom.Node // relatedTarget as it's seen from outside, before listeners move it
-	if rel := e.relatedNode(ev); rel != nil {
-		relOut = retarget(rel, nil)
-	}
 	// (what was in a shadow tree when it set out, wherever listeners put it)
 	var shaded map[any]bool
 	for _, p := range path {
@@ -229,8 +210,9 @@ func (e *scriptEnv) fire(target any, ev *jsEvent) bool {
 	}
 	at := func(i int, capture bool) {
 		t := path[i]
+		ev.at = i
 		switch {
-		case i == 0 || atHost(target, t):
+		case i == 0 || i < len(steps) && steps[i].target != steps[i-1].target:
 			ev.phase = 2
 		case capture:
 			ev.phase = 1
@@ -248,11 +230,11 @@ func (e *scriptEnv) fire(target any, ev *jsEvent) bool {
 			e.invokeGuests(t, ev, obj, capture)
 		}
 	}
-	// (one whose tree is a shadow one's, that the event stays in, is no
-	// longer the event's afterwards)
+	// (one that ends in a shadow tree says nothing of what was in it
+	// afterwards)
 	hidden := false
-	if n, ok := target.(*dom.Node); ok && !ev.composed {
-		hidden = n.RootOf().IsShadowRoot()
+	if k := len(steps) - 1; k >= 0 {
+		hidden = steps[k].target.RootOf().IsShadowRoot() || steps[k].related != nil && steps[k].related.RootOf().IsShadowRoot()
 	}
 	for i := len(path) - 1; i >= 0 && !ev.stop; i-- {
 		at(i, true)
@@ -262,21 +244,21 @@ func (e *scriptEnv) fire(target any, ev *jsEvent) bool {
 	}
 	ev.phase, ev.current, ev.dispatching, ev.path = 0, nil, false, nil
 	ev.stop, ev.stopNow = false, false
-	// Seen from outside afterwards: retargeted to the outermost host.
-	if n, ok := target.(*dom.Node); ok {
-		ev.target = retarget(n, nil)
-		if hidden {
+	// Afterwards they're as the last to be told saw them.
+	if k := len(steps) - 1; k >= 0 {
+		_, rel := ev.init["relatedTarget"]
+		if ev.target = steps[k].target; hidden {
 			ev.target = nil
 		}
-	}
-	if rel := e.relatedNode(ev); rel != nil {
-		// (as the target's: nothing in a shadow tree is let out)
-		if ev.init["relatedTarget"] = any(relOut); hidden {
+		switch {
+		case !rel:
+		case hidden:
 			ev.init["relatedTarget"] = nil
+		case steps[k].related != nil:
+			ev.init["relatedTarget"] = any(steps[k].related)
 		}
-	} else if hidden && ev.init["relatedTarget"] != nil {
-		ev.init["relatedTarget"] = nil
 	}
+	ev.steps = nil
 	if sourced[ev.kind] {
 		if n := e.initNode(ev, "source"); n != nil {
 			ev.init["source"] = any(retarget(n, nil))
@@ -308,12 +290,96 @@ func (e *scriptEnv) initNode(ev *jsEvent, name string) *dom.Node {
 	return nil
 }
 
-// atHost says whether t, on the path of an event at target, is a shadow
-// host target's in the tree of: the event's at its target there too.
-func atHost(target, t any) bool {
-	n, ok := target.(*dom.Node)
-	h, ok2 := t.(*dom.Node)
-	return ok && ok2 && h.Type == dom.ElementNode && n.RootOf().IsShadowRoot() && retarget(n, h) == h
+// evStep is a step of an event's path: what its target and relatedTarget
+// are there, and whether it's a closed shadow root, or a slot in a tree of
+// one that what's before it is assigned to.
+type evStep struct {
+	target, related  *dom.Node
+	closed, slotShut bool
+}
+
+// eventPath is what an event at node t goes to, in order from t; nil if it
+// goes nowhere, being about something t stands for (moving about inside a
+// shadow tree isn't seen outside it).
+func (e *scriptEnv) eventPath(t *dom.Node, ev *jsEvent) (path []any, steps []evStep) {
+	rel := e.relatedNode(ev)
+	see := func(x *dom.Node) *dom.Node {
+		if rel == nil {
+			return nil
+		}
+		return retarget(rel, x)
+	}
+	if rel != nil && rel != t && see(t) == t {
+		return nil, nil
+	}
+	shut := func(x *dom.Node) bool { return x.IsShadowRoot() && x.ShadowInfo().Mode == "closed" }
+	root, seen := t.RootOf(), t
+	add := func(x *dom.Node, slotted bool) {
+		path = append(path, x)
+		steps = append(steps, evStep{target: seen, related: see(x), closed: shut(x), slotShut: slotted && shut(x.RootOf())})
+	}
+	add(t, false)
+	for x := t; ; {
+		slot := dom.AssignedSlot(x)
+		if x = eventParent(x, root, ev.composed); x == nil {
+			break
+		}
+		if !inShadowIncluding(seen.RootOf(), x) {
+			if x == see(x) {
+				break
+			}
+			seen = x
+		}
+		add(x, slot != nil)
+	}
+	if last := path[len(path)-1].(*dom.Node); last.Type == dom.DocumentNode && ev.typ != "load" {
+		path = append(path, windowKey{})
+		steps = append(steps, evStep{target: seen, related: see(last)})
+	}
+	return path, steps
+}
+
+// composedPath is the part of its path what's hearing it now may know of: not
+// what's in closed shadow trees that isn't in.
+func (x *jsEvent) composedPath() []any {
+	if len(x.steps) == 0 {
+		return x.path
+	}
+	from, to := x.at, x.at+1
+	take := map[int]bool{x.at: true}
+	level, most := 0, 0
+	for i := x.at - 1; i >= 0; i-- { // (levels from where it is now)
+		if x.steps[i].closed {
+			level++
+		}
+		if level <= most {
+			take[i], from = true, i
+		}
+		if x.steps[i].slotShut {
+			level--
+			most = min(most, level)
+		}
+	}
+	level, most = 0, 0
+	for i := x.at + 1; i < len(x.path); i++ {
+		if x.steps[i].slotShut {
+			level++
+		}
+		if level <= most {
+			take[i], to = true, i+1
+		}
+		if x.steps[i].closed {
+			level--
+			most = min(most, level)
+		}
+	}
+	var out []any
+	for i := from; i < to; i++ {
+		if take[i] {
+			out = append(out, x.path[i])
+		}
+	}
+	return out
 }
 
 // reinit is what initEvent and its kin do besides.
@@ -377,12 +443,8 @@ func seenTarget(ev *jsEvent) any {
 	if !ok {
 		return ev.target
 	}
-	cur, _ := ev.current.(*dom.Node)
-	if ev.dispatching && cur != nil {
-		return retarget(t, cur)
-	}
-	if ev.dispatching {
-		return retarget(t, nil)
+	if ev.dispatching && ev.at < len(ev.steps) {
+		return ev.steps[ev.at].target
 	}
 	return t
 }
@@ -1067,16 +1129,8 @@ func (e *scriptEnv) setupEvents(target *js.Object) {
 		return js.Undefined
 	})
 	method(ev, "composedPath", func(x *jsEvent, _ js.Call) js.Value {
-		// While dispatching: the path, less what's in closed shadow trees
-		// the current target isn't in.
 		var out []any
-		cur, _ := x.current.(*dom.Node)
-		for _, p := range x.path {
-			if n, ok := p.(*dom.Node); ok {
-				if r := dom.ShadowRootOf(n); r != nil && r.ShadowInfo().Mode == "closed" && (cur == nil || !inShadowIncluding(r, cur)) {
-					continue
-				}
-			}
+		for _, p := range x.composedPath() {
 			if o, ok := p.(*js.Object); ok {
 				out = append(out, o)
 			} else {

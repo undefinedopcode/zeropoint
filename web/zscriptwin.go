@@ -545,7 +545,7 @@ func (e *scriptEnv) setupForms() {
 				}
 				e.dirtyVals[n] = s
 				z.valueMoved(n)
-			default:
+			case !button(n):
 				n.SetAttr("value", s)
 			}
 			return
@@ -741,13 +741,13 @@ func (e *scriptEnv) setupForms() {
 	})
 	e.method(html, "reset", func(n *dom.Node, _ js.Call) any {
 		if !e.fire(n, newEvent("reset", true, true)) {
-			return false
+			return js.Undefined
 		}
 		z.resetFields(n)
 		if z.form != nil {
 			changed(z.form)
 		}
-		return true // (the prelude's reset does the rest)
+		return js.Undefined
 	})
 	// Validity: an invalid control (one a constraint fails for) gets an
 	// invalid event.
@@ -1087,9 +1087,9 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 	parse := func(src, typ string) *dom.Node {
 		typ = strings.ToLower(strings.TrimSpace(typ))
 		if typ == "text/html" || typ == "" {
-			nd, err := dom.ParseString(src)
+			nd, err := dom.ParsePlain(src)
 			if err != nil {
-				nd, _ = dom.ParseString("")
+				nd, _ = dom.ParsePlain("")
 			}
 			return nd.Root
 		}
@@ -1341,16 +1341,8 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 		z.scriptLayout()
 		var out []*dom.Node
 		if z.page != nil {
-			seen := map[*dom.Node]bool{}
-			for _, h := range z.hitAllAt(float32(c.Arg(0).ToNumber()), float32(c.Arg(1).ToNumber())) {
-				if el := element(h); el != nil {
-					if el = retarget(el, nil); !seen[el] {
-						seen[el] = true
-						out = append(out, el)
-					}
-				}
-			}
-			if r := of(n).DocumentElement(); r != nil && len(out) > 0 && !seen[r] {
+			out = pointElements(z.hitAllAt(float32(c.Arg(0).ToNumber()), float32(c.Arg(1).ToNumber())), nil)
+			if r := of(n).DocumentElement(); r != nil && len(out) > 0 && !slices.Contains(out, r) {
 				out = append(out, r)
 			}
 		}
@@ -1363,12 +1355,15 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 			return nil
 		}
 		hit, _ := z.hitAt(float32(c.Arg(0).ToNumber()), float32(c.Arg(1).ToNumber()))
-		if el := element(hit); el != nil {
+		if el := pointElement(hit); el != nil {
 			return retarget(el, nil)
 		}
 		return nil
 	})
-	notXML := func(n *dom.Node, what string) {
+	notXML := func(n *dom.Node, what, by string) {
+		if of(n).Making > 0 {
+			panic(e.domErr("InvalidStateError", "Failed to execute '"+by+"' on 'Document': Custom Element constructor should not use "+what+"()."))
+		}
 		if of(n).IsXML {
 			panic(e.domErr("InvalidStateError", "Failed to execute '"+what+"' on 'Document': Only HTML documents support "+what+"()."))
 		}
@@ -1395,20 +1390,31 @@ func (e *scriptEnv) setupDocument(doc *js.Object) {
 			if nl {
 				s += "\n"
 			}
-			notXML(n, "write")
+			notXML(n, "write", name)
 			e.docWrite(of(n), s)
 			return js.Undefined
 		}
 	}
 	e.method(doc, "write", write(false))
 	e.method(doc, "writeln", write(true))
-	e.method(doc, "open", func(n *dom.Node, _ js.Call) any {
-		notXML(n, "open")
+	e.method(doc, "open", func(n *dom.Node, c js.Call) any {
+		if len(c.Args) > 2 { // (it's window.open)
+			f, ok := assertFunction(own(n).window.Get("open"))
+			if !ok {
+				return nil
+			}
+			v, err := f(own(n).window.Value(), c.Args...)
+			if err != nil {
+				panic(err)
+			}
+			return v
+		}
+		notXML(n, "open", "open")
 		e.docOpen(of(n))
 		return e.wrap(of(n).Root)
 	})
 	e.method(doc, "close", func(n *dom.Node, _ js.Call) any {
-		notXML(n, "close")
+		notXML(n, "close", "close")
 		e.docClose(of(n))
 		return js.Undefined
 	})

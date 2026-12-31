@@ -399,12 +399,36 @@ func (pg *Page) HitAll(x, y, sy float32) []*dom.Node {
 	out := make([]*dom.Node, 0, len(h.stack))
 	seen := map[*dom.Node]bool{}
 	for i := len(h.stack) - 1; i >= 0; i-- {
-		if n := h.stack[i]; !seen[n] {
+		for n := h.stack[i]; n != nil && !seen[n]; n = pg.inlineRound(n) {
 			seen[n] = true
 			out = append(out, n)
 		}
 	}
 	return out
+}
+
+// inlineRound is the inline element block n is in, if it is in one: that's
+// at every point n is, though no line of its own is.
+func (pg *Page) inlineRound(n *dom.Node) *dom.Node {
+	if n.Type != dom.ElementNode {
+		return nil
+	}
+	p := dom.FlatParentElement(n)
+	if p == nil {
+		return nil
+	}
+	in := style.Of(p)
+	if in == nil || in.Display.Kind != style.DisplayInline || in.PointerEvents == "none" {
+		return nil
+	}
+	c := style.Of(n)
+	if c == nil || c.Display.InlineLevel() && c.Display.Kind != style.DisplayInline || c.Position == "absolute" || c.Position == "fixed" || c.Float != "" && c.Float != "none" {
+		return nil
+	}
+	if b := pg.BoxOf(n); b == nil || b.Kind == Inline && c.Display.Kind != style.DisplayInline {
+		return nil
+	}
+	return p
 }
 
 // BarGrab is how far in from a scrolled view's right edge a press takes

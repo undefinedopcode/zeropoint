@@ -318,7 +318,11 @@ func (e *scriptEnv) fieldGetter(fl evField) js.Value {
 				v = later()
 				x.init[fl.name] = v
 			}
-			if x.dispatching && (fl.name == "relatedTarget" || fl.name == "source" && sourced[x.kind]) {
+			if x.dispatching && fl.name == "relatedTarget" && x.at < len(x.steps) {
+				if n := x.steps[x.at].related; n != nil {
+					return e.value(n)
+				}
+			} else if x.dispatching && (fl.name == "relatedTarget" || fl.name == "source" && sourced[x.kind]) {
 				if n := e.initNode(x, fl.name); n != nil {
 					cur, _ := x.current.(*dom.Node)
 					return e.value(retarget(n, cur))

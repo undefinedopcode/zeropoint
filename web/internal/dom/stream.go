@@ -196,6 +196,10 @@ type Builder struct {
 	Live bool
 	// Made are the elements the last Add put in, in order.
 	Made []*Node
+	// subs are the custom elements made for those parsed, which they stand
+	// for; made is the one being put in.
+	subs map[*Node]*Node
+	made *Node
 	// fresh are what's been put in since scripts could last run: nothing
 	// has been styled in them.
 	fresh map[*Node]bool
@@ -281,6 +285,9 @@ func (b *Builder) Add(p *Parsed) {
 	for i := 0; i < len(p.steps); i++ {
 		s := &p.steps[i]
 		b.loose = b.frag != nil && b.frag.open[s.parent]
+		if b.subs != nil {
+			s.n, s.parent, s.table, s.form = b.stands(s.n), b.stands(s.parent), b.stands(s.table), b.stands(s.form)
+		}
 		switch s.kind {
 		case htmlstream.Append:
 			if i+1 < len(p.steps) && b.Live && wholeText(s.n) {
@@ -350,11 +357,12 @@ func (b *Builder) Add(p *Parsed) {
 			}
 		}
 		if s.form != nil && b.frag == nil {
-			s.n.parserOwned(s.form)
+			b.stands(s.n).parserOwned(s.form)
 		}
 	}
+	p.Script = b.stands(p.Script)
 	for _, n := range p.cut {
-		n.Started = true
+		b.stands(n).Started = true
 	}
 	if p.Script != nil && p.at[0] != 0 {
 		if b.d.ScriptPos == nil {
@@ -362,6 +370,14 @@ func (b *Builder) Add(p *Parsed) {
 		}
 		b.d.ScriptPos[p.Script] = p.at
 	}
+}
+
+// stands is what's in the document for n, as it was parsed.
+func (b *Builder) stands(n *Node) *Node {
+	if x := b.subs[n]; x != nil {
+		return x
+	}
+	return n
 }
 
 // in is what what's parsed in n goes in.
@@ -401,6 +417,9 @@ func wholeText(n *Node) bool {
 // before ref or at its end.
 func (b *Builder) putLive(parent, ref, n *Node, made bool) {
 	d := parent.doc
+	was := d.Placing
+	d.Placing = n
+	defer func() { d.Placing = was }()
 	id := ""
 	if n.Type == ElementNode {
 		id = n.Attr("id")
@@ -478,7 +497,22 @@ func (b *Builder) put(parent, ref, n *Node) {
 			}
 		}
 	}
+	if d := parent.doc; b.Live && b.frag == nil && n.doc == nil && d != nil && d.Make != nil && n.Type == ElementNode &&
+		n.Namespace == "" && (strings.Contains(n.Tag, "-") || n.HasAttr("is")) {
+		b.registry(parent, n)
+		if x := d.Make(parent, n); x != nil {
+			if b.subs == nil {
+				b.subs = map[*Node]*Node{}
+			}
+			b.subs[n], b.made = x, x
+			n = x
+			if ref != nil && ref.Parent != parent {
+				ref = nil
+			}
+		}
+	}
 	b.put1(parent, ref, n)
+	b.made = nil
 	if b.frag != nil && b.frag.o.Made != nil && n.Type == ElementNode {
 		b.frag.o.Made(n)
 	}
@@ -561,7 +595,7 @@ func (b *Builder) put1(parent, ref, n *Node) {
 		parent.doc = n.doc // (a clone, given what's in the one it's of)
 	}
 	d := parent.doc
-	fresh := n.doc == nil
+	fresh := n.doc == nil || n == b.made
 	if b.Live && n.Parent != nil {
 		// Taken out first: what that tells (a frame in it that's going) may
 		// move things about, so that it's not to go in after all.
@@ -575,7 +609,9 @@ func (b *Builder) put1(parent, ref, n *Node) {
 	}
 	if b.Live {
 		if fresh && n.Type == ElementNode {
-			b.registry(parent, n)
+			if n != b.made {
+				b.registry(parent, n)
+			}
 			if b.shadow(parent, n) {
 				return
 			}
@@ -661,7 +697,7 @@ func (b *Builder) shadow(parent, n *Node) bool {
 		return false
 	}
 	mode := LowerASCII(n.Attr("shadowrootmode"))
-	if mode != "open" && mode != "closed" {
+	if mode != "open" && mode != "closed" || parent.doc.NoShadow != nil && parent.doc.NoShadow(parent) {
 		return false
 	}
 	r := &Node{Type: FragmentNode, doc: parent.doc, host: parent,

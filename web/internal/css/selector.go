@@ -1584,13 +1584,7 @@ func pseudoMatches(e *dom.Node, s *Simple, scope *dom.Node) bool {
 	case "active":
 		return e.State&dom.Active != 0
 	case "focus", "-moz-focusring":
-		if r := e.Shadow(); r != nil && r.ShadowInfo().DelegatesFocus && e.State&dom.Focus == 0 {
-			// (a host that delegates it has the focus what's in it does)
-			in := false
-			r.WalkShadow(func(x *dom.Node) bool { in = in || x.State&dom.Focus != 0; return !in })
-			return in
-		}
-		return e.State&dom.Focus != 0
+		return e.State&dom.Focus != 0 || e.HostsFocus()
 	case "focus-visible":
 		return e.State&dom.FocusVisible != 0
 	case "focus-within":

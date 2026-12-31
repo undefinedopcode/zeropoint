@@ -342,6 +342,32 @@ type validityFlags struct {
 
 func (f validityFlags) valid() bool { return f == validityFlags{} }
 
+// set sets the flag named k.
+func (f *validityFlags) set(k string) {
+	switch k {
+	case "valueMissing":
+		f.valueMissing = true
+	case "typeMismatch":
+		f.typeMismatch = true
+	case "patternMismatch":
+		f.patternMismatch = true
+	case "tooLong":
+		f.tooLong = true
+	case "tooShort":
+		f.tooShort = true
+	case "rangeUnderflow":
+		f.rangeUnderflow = true
+	case "rangeOverflow":
+		f.rangeOverflow = true
+	case "stepMismatch":
+		f.stepMismatch = true
+	case "badInput":
+		f.badInput = true
+	case "customError":
+		f.customError = true
+	}
+}
+
 func (f validityFlags) get(k string) bool {
 	switch k {
 	case "valueMissing":
@@ -488,7 +514,7 @@ func validationMessage(n *dom.Node, f validityFlags, custom string) string {
 // checkedness), running none of the page's script.
 func (e *scriptEnv) selectorValidity(n *dom.Node) (candidate, valid bool, rng int) {
 	if n.State&dom.FormAssociated != 0 && n.Type == dom.ElementNode {
-		return willValidate(n), !e.faceBad[n], 0
+		return willValidate(n), e.faceBad[n].valid(), 0
 	}
 	if n.Type != dom.ElementNode || n.Namespace != "" ||
 		!(n.Is(atom.Input) || n.Is(atom.Select) || n.Is(atom.Textarea) || n.Is(atom.Button)) || !willValidate(n) {

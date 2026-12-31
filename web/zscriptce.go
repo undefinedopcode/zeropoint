@@ -52,6 +52,8 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 		}
 		return
 	}
+	d.Make = func(_, n *dom.Node) *dom.Node { return e.parserMakes(d, n) }
+	d.NoShadow = func(n *dom.Node) bool { def := e.defOf(n); return def != nil && def.noShadow }
 	d.Left = func(n *dom.Node, to *dom.Document) {
 		e.scriptsLeft(n)
 		e.listenersLeft(n, to)
@@ -70,7 +72,7 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 		}
 		e.flowNote(n.Parent, n)
 		e.slotWatch(n.Parent)
-		if e.agent.ceOn && e.agent.reacting == nil {
+		if e.agent.ceOn && (e.agent.reacting == nil || d.Placing == n) {
 			defer e.react()()
 		}
 		e.elementsInserted(n)
@@ -780,6 +782,45 @@ func (e *scriptEnv) createElement(d *dom.Document, ns, prefix, local string, is 
 	return made
 }
 
+// parserMakes makes the custom element the parser met as n, if it's one:
+// constructed with nothing in it, then given its attributes, before it's
+// put in the page.
+func (e *scriptEnv) parserMakes(d *dom.Document, n *dom.Node) *dom.Node {
+	a := e.agent
+	if !a.ceOn {
+		return nil
+	}
+	var is *string
+	if n.HasAttr("is") {
+		s := n.Attr("is")
+		is = &s
+	}
+	reg := n.RegistryIn(d) // (n's in no document yet)
+	r := e.registryOf(reg)
+	if r == nil || r.find(n.Tag, n.Attr("is")) == nil {
+		return nil
+	}
+	if a.depth == 0 { // (who waits is told what's come so far)
+		e.notifyMutations()
+		if !e.vm.Running() {
+			e.guardFor(e.taskLimit, "a microtask", e.vm.RunJobs)
+		}
+	}
+	d.Making++
+	defer func() { d.Making-- }()
+	defer e.react()()
+	x := e.createElement(d, dom.NSHTML, "", n.Tag, is, reg)
+	x.ForceAsync = n.ForceAsync
+	for _, at := range n.Attrs {
+		x.SetAttr(at.Name, at.Value)
+	}
+	for k := n.FirstChild; k != nil; k = n.FirstChild { // (a script's text)
+		n.RemoveChild(k)
+		x.AppendChild(k)
+	}
+	return x
+}
+
 // connected says whether n is in the document, through shadow roots'
 // hosts.
 func (e *scriptEnv) connected(n *dom.Node) bool { return n.Connected() }
@@ -903,9 +944,10 @@ func (e *scriptEnv) setupShadow(el *js.Object) {
 					ns = append(ns, x)
 				}
 			}
-			dom.Assign(n, ns)
-			if r := dom.ShadowRootOf(n); r != nil {
-				e.slotWatch(r.Host())
+			for _, s := range append(dom.Assign(n, ns), n) {
+				if r := dom.ShadowRootOf(s); r != nil {
+					e.slotWatch(r.Host())
+				}
 			}
 			return js.Undefined
 		})
@@ -998,30 +1040,19 @@ func (e *scriptEnv) setupShadow(el *js.Object) {
 			return nil
 		}
 		hit, _ := z.hitAt(float32(c.Arg(0).ToNumber()), float32(c.Arg(1).ToNumber()))
-		x := element(hit)
-		if x == nil {
-			return nil
+		if x := pointElement(hit); x != nil {
+			return retarget(x, n) // (its host, or what's outside, too)
 		}
-		t := retarget(x, n)
-		if dom.ShadowRootOf(t) != n {
-			return nil
-		}
-		return t
+		return nil
 	})
 	e.method(sr, "elementsFromPoint", func(n *dom.Node, c js.Call) any {
 		z := e.z
 		z.scriptLayout()
 		var out []*dom.Node
 		if z.page != nil {
-			for _, h := range z.hitAllAt(float32(c.Arg(0).ToNumber()), float32(c.Arg(1).ToNumber())) {
-				if x := element(h); x != nil {
-					if t := retarget(x, n); !slices.Contains(out, t) {
-						out = append(out, t)
-					}
-				}
-			}
 			// (those round it too, as Chrome has them)
-			if r := n.Doc().DocumentElement(); r != nil && !slices.Contains(out, r) {
+			out = pointElements(z.hitAllAt(float32(c.Arg(0).ToNumber()), float32(c.Arg(1).ToNumber())), n)
+			if r := n.Doc().DocumentElement(); r != nil && len(out) > 0 && !slices.Contains(out, r) {
 				out = append(out, r)
 			}
 		}
@@ -1159,11 +1190,6 @@ func (e *scriptEnv) slotCheck(root, parent *dom.Node, signal bool) {
 		}
 	}
 	slots := dom.Slots(root)
-	for s := range in.Given {
-		if !slices.Contains(slots, s) {
-			slots = append(slots, s)
-		}
-	}
 	// (one taken out, which lost its nodes, first)
 	for s := range in.Seen {
 		if !slices.Contains(slots, s) {
@@ -1200,10 +1226,8 @@ func (e *scriptEnv) signalSlot(s *dom.Node) {
 	e.queueMutations()
 }
 
-// slotChanges fires slotchange at the signalled slots, in order.
-func (e *scriptEnv) slotChanges() {
-	ss := e.slotSignals
-	e.slotSignals = nil
+// slotChanges fires slotchange at the signalled slots ss, in order.
+func (e *scriptEnv) slotChanges(ss []*dom.Node) {
 	for _, s := range ss {
 		e.fire(s, newEvent("slotchange", true, false))
 	}

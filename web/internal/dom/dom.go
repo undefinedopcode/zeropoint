@@ -396,6 +396,17 @@ type Document struct {
 	formAttrs  bool    // something has had a form attribute
 	inputs     []*Node // the page's inputs, as of inputsAt (inputsOf)
 	inputsAt   uint64
+	focused    *Node // what last had State Focus
+	// Make makes a custom element the parser's to put in parent, in place
+	// of n, as it was parsed (nil: n isn't one); Making counts those being
+	// made, while scripts can't write in the document.
+	Make    func(parent, n *Node) *Node
+	Making  int
+	Placing *Node // what the parser's putting in, a DOM operation of its own
+	// Outputs are the default values of <output>s given values by scripts.
+	Outputs map[*Node]string
+	// NoShadow says an element's class refuses shadow roots (nil: none does).
+	NoShadow func(*Node) bool
 	// Moving: moveBefore is at work.
 	Moving bool
 	owned  bool // some control's a form's by the parser's doing
@@ -462,6 +473,16 @@ func Parse(r io.Reader) (*Document, error) { return ParseScripting(r, false) }
 func ParseScripting(r io.Reader, scripting bool) (*Document, error) {
 	d, b := NewBuilder()
 	if err := ParseStream(r, scripting, b.Add); err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+// ParsePlain is ParseString with <template shadowrootmode>s left templates.
+func ParsePlain(s string) (*Document, error) {
+	d, b := NewBuilder()
+	b.plain = true
+	if err := ParseStream(strings.NewReader(s), false, b.Add); err != nil {
 		return nil, err
 	}
 	return d, nil

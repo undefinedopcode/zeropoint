@@ -598,7 +598,7 @@
       sp.timing.fill = "both"; // (its value now, if it doesn't fill: as browsers commit it)
       var vs = JSON.parse(host.animCommit(t, JSON.stringify(sp)) || "null");
       if (!vs || !t.style) return;
-      for (var p in vs) t.style.setProperty(p, vs[p]);
+      host.styleAll(t.style, function () { for (var p in vs) t.style.setProperty(p, vs[p]); });
     }
   }
   accessors(Animation, {

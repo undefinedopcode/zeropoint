@@ -381,7 +381,7 @@ func (e *scriptEnv) setupNet() {
 		src, typ := c.Arg(0).String(), c.Arg(1).String()
 		var d *dom.Document
 		if typ == "text/html" {
-			d, _ = dom.ParseString(src)
+			d, _ = dom.ParsePlain(src)
 		} else if x, err := dom.ParseXMLText(strings.NewReader(src), typ); err == nil {
 			d = x
 		}
@@ -389,6 +389,15 @@ func (e *scriptEnv) setupNet() {
 			return js.Null
 		}
 		d.URL = c.Arg(2).String()
+		return e.wrap(madeBy(inertScripts(d.Root), e))
+	})
+	// parseUnsafe(html): Document.parseHTMLUnsafe's.
+	host.SetOperation("parseUnsafe", 0, func(c js.Call) js.Value {
+		d, err := dom.ParseString(c.Arg(0).String())
+		if err != nil {
+			d, _ = dom.ParseString("")
+		}
+		d.URL = e.docHref()
 		return e.wrap(madeBy(inertScripts(d.Root), e))
 	})
 	host.SetOperation("utf8", 0, func(c js.Call) js.Value {
@@ -758,11 +767,35 @@ func (e *scriptEnv) setupNet() {
 	})
 	// ceCall(el, fn, args) runs a callback of a custom element's as its
 	// reactions run; ceShadow(el) is its shadow root, closed or not;
-	// ceValid(el, ok) whether setValidity left it valid.
+	// ceValid(el, flags) the flags setValidity gave it.
 	host.SetOperation("ceCall", 3, func(c js.Call) js.Value {
 		if n := e.nodeOf(c.Arg(0)); n != nil {
 			fn, args := c.Arg(1), e.vm.IDLSequence(c.Arg(2))
 			e.agent.reaction(n, func() { e.homeOf(fn.Object()).call(fn, e.wrap(n), args...) })
+		}
+		return js.Undefined
+	})
+	host.SetOperation("faceValidity", 1, func(c js.Call) js.Value { return e.validityOf(e.nodeOf(c.Arg(0))).Value() })
+	// holds(a, b): b is a or in it, through shadow trees.
+	host.SetOperation("holds", 2, func(c js.Call) js.Value {
+		return js.Bool(inShadowIncluding(e.nodeOf(c.Arg(0)), e.nodeOf(c.Arg(1))))
+	})
+	host.SetOperation("faceLabels", 1, func(c js.Call) js.Value {
+		return e.live(e.nodeOf(c.Arg(0)), "NodeList", "labels", false, labelsOf)
+	})
+	// outputDefault(el) is an <output>'s default value, undefined if no
+	// script's set its value; (el, s) sets it.
+	host.SetOperation("outputDefault", 1, func(c js.Call) js.Value {
+		n := e.nodeOf(c.Arg(0))
+		d := n.Doc()
+		if len(c.Args) > 1 {
+			if d.Outputs == nil {
+				d.Outputs = map[*dom.Node]string{}
+			}
+			d.Outputs[n] = c.Arg(1).String()
+		}
+		if s, ok := d.Outputs[n]; ok {
+			return js.Str(s)
 		}
 		return js.Undefined
 	})
@@ -777,13 +810,17 @@ func (e *scriptEnv) setupNet() {
 		if n == nil {
 			return js.Undefined
 		}
-		if c.Arg(1).Truthy() {
+		var f validityFlags
+		for _, k := range e.vm.IDLSequence(c.Arg(1)) {
+			f.set(k.String())
+		}
+		if f.valid() {
 			delete(e.faceBad, n)
 		} else {
 			if e.faceBad == nil {
-				e.faceBad = map[*dom.Node]bool{}
+				e.faceBad = map[*dom.Node]validityFlags{}
 			}
-			e.faceBad[n] = true
+			e.faceBad[n] = f
 		}
 		validityChanged(n)
 		return js.Undefined

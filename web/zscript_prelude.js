@@ -154,13 +154,13 @@
   def(g, "CustomStateSet", CustomStateSet);
   function ElementInternals() { throw new TypeError("Illegal constructor"); }
   var intData = new WeakMap();
-  function idata(i, what) {
+  function idata(i, what, read) {
     var d = intData.get(i);
     if (!d) throw new TypeError("Illegal invocation");
-    if (what && !isFace(d.el)) throw new DOMException("Failed to execute '" + what + "' on 'ElementInternals': The target element is not a form-associated custom element.", "NotSupportedError");
+    if (what && !isFace(d.el)) throw new DOMException("Failed to " + (read ? "read the '" + what + "' property from" : "execute '" + what + "' on") + " 'ElementInternals': The target element is not a form-associated custom element.", "NotSupportedError");
     return d;
   }
-  var noFlags = { valueMissing: false, typeMismatch: false, patternMismatch: false, tooLong: false, tooShort: false, rangeUnderflow: false, rangeOverflow: false, stepMismatch: false, badInput: false, customError: false };
+  var flagNames = ["badInput", "customError", "patternMismatch", "rangeOverflow", "rangeUnderflow", "stepMismatch", "tooLong", "tooShort", "typeMismatch", "valueMissing"];
   function faceWillValidate(el) { return !faceDisabled(el) && !el.hasAttribute("readonly") && !el.closest("datalist"); }
   function faceValid(el) { var d = intData.get(internalsOf.get(el)); return !d || d.valid; }
   function faceCheck(el, report) {
@@ -169,7 +169,13 @@
     return false;
   }
   ElementInternals.prototype = {
-    constructor: ElementInternals,
+    get form() { return faceOwner(idata(this, "form", true).el); },
+    get willValidate() { return faceWillValidate(idata(this, "willValidate", true).el); },
+    get validity() { return host.faceValidity(idata(this, "validity", true).el); },
+    get validationMessage() { return idata(this, "validationMessage", true).message; },
+    get labels() { return host.faceLabels(idata(this, "labels", true).el); },
+    get states() { return idata(this).states; },
+    get shadowRoot() { return host.ceShadow(idata(this).el); },
     setFormValue: function setFormValue(value, state) {
       var d = idata(this, "setFormValue");
       if (value instanceof FormData) { var c = new FormData(); c[$$list] = value[$$list].slice(); value = c; }
@@ -178,34 +184,19 @@
       faceValues.set(d.el, value);
     },
     setValidity: function setValidity(flags, message, anchor) {
-      var d = idata(this, "setValidity"), f = {}, any = false;
-      flags = flags === undefined ? {} : Object(flags);
-      for (var k in noFlags) { f[k] = !!flags[k]; if (f[k]) any = true; }
-      if (any && (message === undefined || String(message) === "")) throw new TypeError("Failed to execute 'setValidity' on 'ElementInternals': The second argument should not be empty if one or more flags in the first argument are true.");
-      d.flags = f; d.valid = !any; d.message = any ? String(message).replace(/\r\n?/g, "\n") : "";
-      host.ceValid(d.el, !any);
+      var d = idata(this, "setValidity"), on = [], failed = "Failed to execute 'setValidity' on 'ElementInternals': ";
+      if (flags !== undefined && flags !== null && typeof flags !== "object" && typeof flags !== "function") throw new TypeError(failed + "The provided value is not of type 'ValidityStateFlags'.");
+      if (flags) for (var k of flagNames) if (flags[k]) on.push(k);
+      if (message !== undefined) message = String(message);
+      if (anchor !== undefined && !(anchor instanceof g.HTMLElement)) throw new TypeError(failed + "parameter 3 is not of type 'HTMLElement'.");
+      if (on.length && !message) throw new TypeError(failed + "The second argument should not be empty if one or more flags in the first argument are true.");
+      if (anchor && !host.holds(d.el, anchor)) throw new DOMException(failed + "The Element argument should be a shadow-including inclusive descendant of the target element.", "NotFoundError");
+      d.valid = !on.length; d.message = on.length ? message.replace(/\r\n?/g, "\n") : "";
+      host.ceValid(d.el, on);
     },
     checkValidity: function checkValidity() { return faceCheck(idata(this, "checkValidity").el, false); },
     reportValidity: function reportValidity() { return faceCheck(idata(this, "reportValidity").el, true); },
-    get form() { var d = idata(this, "form"); return faceOwner(d.el); },
-    get labels() {
-      var el = idata(this, "labels").el, out = [], ls = el.ownerDocument.querySelectorAll("label");
-      for (var i = 0; i < ls.length; i++) {
-        var l = ls[i], f = l.getAttribute("for");
-        if (f !== null ? f !== "" && el.id === f && el.ownerDocument.getElementById(f) === el : l.contains(el)) out.push(l);
-      }
-      return out;
-    },
-    get willValidate() { return faceWillValidate(idata(this, "willValidate").el); },
-    get validity() {
-      var d = idata(this, "validity"), f = d.flags || noFlags, v = {};
-      for (var k in noFlags) v[k] = f[k];
-      v.valid = d.valid !== false;
-      return v;
-    },
-    get validationMessage() { var d = idata(this, "validationMessage"); return d.message || ""; },
-    get states() { return intData.get(this) ? intData.get(this).states : idata(this); },
-    get shadowRoot() { var d = idata(this); return host.ceShadow(d.el); }
+    constructor: ElementInternals
   };
   def(g, "ElementInternals", ElementInternals);
   def(g.HTMLElement.prototype, "attachInternals", function attachInternals() {
@@ -213,19 +204,9 @@
     if (why) throw new DOMException("Failed to execute 'attachInternals' on 'HTMLElement': " + why, "NotSupportedError");
     if (internalsOf.has(this)) throw new DOMException("Failed to execute 'attachInternals' on 'HTMLElement': ElementInternals for the specified element was already attached.", "NotSupportedError");
     var i = Object.create(ElementInternals.prototype);
-    intData.set(i, { el: this, states: stateSet(this), valid: true, flags: null, message: "" });
+    intData.set(i, { el: this, states: stateSet(this), valid: true, message: "" });
     internalsOf.set(this, i);
     return i;
-  });
-  // A form's validity is its form-associated custom elements' too.
-  if (g.HTMLFormElement) ["checkValidity", "reportValidity"].forEach(function (m) {
-    var orig = g.HTMLFormElement.prototype[m];
-    if (typeof orig !== "function") return;
-    def(g.HTMLFormElement.prototype, m, { [m]: function () {
-      var ok = orig.call(this), els = formElements.call(this);
-      for (var i = 0; i < els.length; i++) if (faceElements.has(els[i]) && !faceCheck(els[i], m === "reportValidity")) ok = false;
-      return ok;
-    } }[m]);
   });
 
   // ------------------------------------------------- XMLSerializer --
@@ -3801,7 +3782,7 @@
   // declarative shadow roots attached and its scripts inert.
   if (g.Document) def(g.Document, "parseHTMLUnsafe", function parseHTMLUnsafe(h) {
     if (!arguments.length) throw new TypeError("Failed to execute 'parseHTMLUnsafe' on 'Document': 1 argument required, but only 0 present.");
-    return new g.DOMParser().parseFromString(host.trustedText("TrustedHTML", h, "Document parseHTMLUnsafe", "execute 'parseHTMLUnsafe' on 'Document'"), "text/html");
+    return host.parseUnsafe(host.trustedText("TrustedHTML", h, "Document parseHTMLUnsafe", "execute 'parseHTMLUnsafe' on 'Document'"));
   });
 
   // --------------------------------------------------- Navigation API --
@@ -6496,28 +6477,12 @@
   // <output>: its value is its text; its default value what it had before
   // a script set one (what reset gives back).
   if (g.HTMLOutputElement) {
-    var outDefault = new WeakMap();
     Object.defineProperty(g.HTMLOutputElement.prototype, "value", { enumerable: true, configurable: true,
       get: function value() { return this.textContent; },
-      set: function value(v) { if (!outDefault.has(this)) outDefault.set(this, this.textContent); this.textContent = String(v); } });
+      set: function value(v) { v = String(v); if (host.outputDefault(this) === undefined) host.outputDefault(this, this.textContent); this.textContent = v; } });
     Object.defineProperty(g.HTMLOutputElement.prototype, "defaultValue", { enumerable: true, configurable: true,
-      get: function defaultValue() { return outDefault.has(this) ? outDefault.get(this) : this.textContent; },
-      set: function defaultValue(v) { if (outDefault.has(this)) outDefault.set(this, String(v)); else this.textContent = String(v); } });
-  }
-  // form.reset(): outputs back to their defaults, form-associated custom
-  // elements told (formResetCallback), once the reset event isn't
-  // cancelled.
-  if (g.HTMLFormElement) {
-    var formReset0 = g.HTMLFormElement.prototype.reset;
-    def(g.HTMLFormElement.prototype, "reset", function reset() {
-      if (!formReset0.call(this)) return;
-      var els = formElements.call(this);
-      for (var i = 0; i < els.length; i++) {
-        var el = els[i];
-        if (el.localName === "output" && outDefault.has(el)) { el.textContent = outDefault.get(el); outDefault.delete(el); }
-        else if (faceValues.has(el) || faceElements.has(el)) faceCall(el, "formResetCallback", []);
-      }
-    });
+      get: function defaultValue() { var d = host.outputDefault(this); return d === undefined ? this.textContent : d; },
+      set: function defaultValue(v) { v = String(v); if (host.outputDefault(this) !== undefined) host.outputDefault(this, v); else this.textContent = v; } });
   }
 
   // --------------------------------------------------------- FormData --
@@ -10410,7 +10375,14 @@
       }
     }
     def(g.Document.prototype, "caretPositionFromPoint", { caretPositionFromPoint(x, y) {
-      var o = arguments[2], at = place.call(this, "caretPositionFromPoint", arguments, o && o.shadowRoots ? Array.from(o.shadowRoots) : []);
+      var o = arguments[2], said = "Failed to execute 'caretPositionFromPoint' on 'Document': ";
+      if (o !== undefined && o !== null && typeof o !== "object" && typeof o !== "function")
+        throw new TypeError(said + "The provided value is not of type 'CaretPositionFromPointOptions'.");
+      var roots = o && o.shadowRoots !== undefined ? Array.from(o.shadowRoots) : [];
+      roots.forEach(function (s) {
+        if (!(s instanceof g.ShadowRoot)) throw new TypeError(said + "Failed to read the 'shadowRoots' property from 'CaretPositionFromPointOptions': Failed to convert value to 'ShadowRoot'.");
+      });
+      var at = place.call(this, "caretPositionFromPoint", arguments, roots);
       return at && new CaretPosition(made, at[0], at[1]);
     } }.caretPositionFromPoint);
     def(g.Document.prototype, "caretRangeFromPoint", { caretRangeFromPoint() {

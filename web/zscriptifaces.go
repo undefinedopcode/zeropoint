@@ -478,11 +478,17 @@ func (e *scriptEnv) setupValidity(html *js.Object) {
 			return vm.ToValue(flags(c).get(k))
 		}).Object(), nil, js.Enumerable|js.Configurable)
 	}
-	e.acc(html, "validity", func(n *dom.Node) any {
+	e.validityOf = func(n *dom.Node) *js.Object {
+		w := e.wrap(n).Object()
+		if o, ok := w.Slot(validitySym).(*js.Object); ok {
+			return o
+		}
 		o := vm.NewObjectWithProto(p)
 		o.SetSlot(validitySym, n)
+		w.SetSlot(validitySym, o)
 		return o
-	}, nil)
+	}
+	e.acc(html, "validity", func(n *dom.Node) any { return e.validityOf(n) }, nil)
 }
 
 // valueMissing says whether n is required and has no value (a box not
@@ -567,6 +573,9 @@ func (e *scriptEnv) setupMediaQueryList() {
 
 // validity is n's ValidityState.
 func (e *scriptEnv) validity(n *dom.Node) validityFlags {
+	if n.State&dom.FormAssociated != 0 {
+		return e.faceBad[n]
+	}
 	var f validityFlags
 	f.valueMissing = e.valueMissing(n)
 	f.customError = e.custom[n] != ""

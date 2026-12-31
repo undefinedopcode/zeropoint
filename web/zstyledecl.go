@@ -31,6 +31,8 @@ type styleSrc struct {
 	text   string
 	blk    *style.Block
 	ok     bool
+	// held: what's set isn't written yet (due: something was).
+	held, due bool
 }
 
 // inlineSrc is element n's style attribute.
@@ -62,6 +64,9 @@ func memSrc(text string, check bool, changed func(string)) styleSrc {
 }
 
 func (s *styleSrc) block(e *scriptEnv) *style.Block {
+	if s.held && s.ok {
+		return s.blk
+	}
 	if t := s.read(); !s.ok || t != s.text {
 		s.text, s.blk, s.ok = t, s.parse(e, t), true
 	}
@@ -91,8 +96,24 @@ func (s *styleSrc) parse(e *scriptEnv, t string) *style.Block {
 
 // commit writes the block back as its text.
 func (s *styleSrc) commit() {
+	if s.held {
+		s.due = true
+		return
+	}
 	s.text = s.blk.Text()
 	s.write(s.text)
+}
+
+// together has what f sets written once, if anything was.
+func (s *styleSrc) together(e *scriptEnv, f func()) {
+	s.block(e)
+	s.held, s.due = true, false
+	defer func() {
+		if s.held = false; s.due {
+			s.commit()
+		}
+	}()
+	f()
 }
 
 // setText replaces the declarations (cssText).

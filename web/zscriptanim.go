@@ -118,6 +118,16 @@ func (e *scriptEnv) setupAnim() {
 		b, _ := json.Marshal(z.animCommit(e.d, e.nodeOf(c.Arg(0)), c.Arg(1).String()))
 		return js.Str(string(b))
 	})
+	// styleAll(style, f): what f sets in style is written once.
+	host.SetOperation("styleAll", 2, func(c js.Call) js.Value {
+		if o := c.Arg(0).Object(); o != nil {
+			if st, ok := o.Dynamic().(*inlineStyle); ok {
+				defer e.react()()
+				st.src.together(e, func() { e.call(c.Arg(1), js.Undefined) })
+			}
+		}
+		return js.Undefined
+	})
 	host.SetOperation("animEaseAt", 2, func(c js.Call) js.Value {
 		return js.Float(animEaseAt(c.Arg(0).String(), argFloat(c.Arg(1))))
 	})

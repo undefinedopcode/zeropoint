@@ -489,7 +489,9 @@ func (p *parser) resetInsertionMode() {
 			// TODO: remove this divergence from the HTML5 spec.
 			//
 			// See https://bugs.chromium.org/p/chromium/issues/detail?id=829668
-			p.im = inHeadIM
+			if p.im = inHeadIM; last {
+				p.im = inBodyIM // (as Chrome, and the standard)
+			}
 		case a.Body:
 			p.im = inBodyIM
 		case a.Frameset:

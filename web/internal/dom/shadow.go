@@ -24,9 +24,8 @@ type ShadowRoot struct {
 	Declarative bool
 	Clonable    bool // cloneNode copies it with its host
 	// Manual is slotAssignment "manual": slots have what slot.assign gave
-	// them (Given).
+	// them.
 	Manual bool
-	Given  map[*Node][]*Node
 	// Seen is what each slot had assigned, as last looked at for slotchange.
 	Seen map[*Node][]*Node
 	// Adopted are adoptedStyleSheets' texts, in order.
@@ -170,6 +169,16 @@ func Slots(root *Node) []*Node {
 	if root == nil || root.sr == nil {
 		return nil
 	}
+	if root.sr.Manual {
+		var out []*Node
+		root.Walk(func(n *Node) bool {
+			if isSlotEl(n) && len(given(n)) > 0 {
+				out = append(out, n)
+			}
+			return true
+		})
+		return out
+	}
 	m := slotsOf(root)
 	out := make([]*Node, 0, len(m))
 	for _, s := range m {
@@ -185,10 +194,8 @@ func AssignedSlot(n *Node) *Node {
 		return nil
 	}
 	if p.shadow.sr.Manual {
-		for s, ns := range p.shadow.sr.Given {
-			if slices.Contains(ns, n) && s.RootOf() == p.shadow {
-				return s
-			}
+		if n.ce != nil && n.ce.slot != nil && n.ce.slot.RootOf() == p.shadow {
+			return n.ce.slot
 		}
 		return nil
 	}
@@ -196,26 +203,48 @@ func AssignedSlot(n *Node) *Node {
 }
 
 // Assign gives slot s the nodes ns, taken from slots that had them
-// (slot.assign): shown if it's in a shadow root with manual slots, and
-// they're its host's children.
-func Assign(s *Node, ns []*Node) {
-	r := ShadowRootOf(s)
-	if r == nil {
-		return
+// (slot.assign): shown while s is in a shadow root with manual slots, and
+// they're its host's children. It gives the slots that lost some.
+func Assign(s *Node, ns []*Node) (lost []*Node) {
+	for _, n := range given(s) {
+		n.info().slot = nil
 	}
-	if r.sr.Given == nil {
-		r.sr.Given = map[*Node][]*Node{}
+	for _, n := range ns {
+		if x := n.info().slot; x != nil && x != s {
+			x.info().given = slices.DeleteFunc(slices.Clone(x.ce.given), func(y *Node) bool { return y == n })
+			if !slices.Contains(lost, x) {
+				lost = append(lost, x)
+			}
+		}
+		n.info().slot = s
 	}
-	for x, had := range r.sr.Given {
-		r.sr.Given[x] = slices.DeleteFunc(slices.Clone(had), func(n *Node) bool { return slices.Contains(ns, n) })
+	s.info().given = ns
+	for _, x := range append([]*Node{s}, lost...) {
+		r := ShadowRootOf(x)
+		if r == nil || !r.sr.Manual {
+			continue
+		}
+		x.MarkStyle(true)
+		x.MarkLayout()
+		r.host.MarkStyle(true)
+		r.host.MarkLayout()
+		if d := x.doc; d != nil {
+			d.Version++
+			d.Shape++
+			if d.Changed != nil {
+				d.Changed(r.host)
+			}
+		}
 	}
-	r.sr.Given[s] = ns
-	r.host.MarkStyle(true)
-	r.host.MarkLayout()
-	if d := s.doc; d != nil {
-		d.Version++
-		d.Shape++
+	return lost
+}
+
+// given are what slot.assign gave s.
+func given(s *Node) []*Node {
+	if s.ce == nil {
+		return nil
 	}
+	return s.ce.given
 }
 
 // IsSlot says whether n is a <slot> in a shadow tree.
@@ -230,7 +259,7 @@ func Assigned(s *Node) []*Node {
 	}
 	var out []*Node
 	if r.sr.Manual {
-		for _, n := range r.sr.Given[s] {
+		for _, n := range given(s) {
 			if n.Parent == r.host && slottable(n) {
 				out = append(out, n)
 			}
@@ -381,7 +410,7 @@ func (d *Document) declarative(n *Node, not map[*Node]bool) {
 				c.content.doc.declarative(c.content, not)
 			}
 			if c.Tag == "template" && c.Namespace == "" && ShadowHostOK(n) && n.shadow == nil && !not[c] {
-				if mode := strings.ToLower(c.Attr("shadowrootmode")); mode == "open" || mode == "closed" {
+				if mode := strings.ToLower(c.Attr("shadowrootmode")); (mode == "open" || mode == "closed") && (d.NoShadow == nil || !d.NoShadow(n)) {
 					r := &Node{Type: FragmentNode, doc: d, host: n,
 						sr: &ShadowRoot{Mode: mode, Manual: LowerASCII(c.Attr("shadowrootslotassignment")) == "manual", DelegatesFocus: c.HasAttr("shadowrootdelegatesfocus"),
 							Serializable: c.HasAttr("shadowrootserializable"), Clonable: c.HasAttr("shadowrootclonable"), Internals: true, Declarative: true}}
@@ -476,4 +505,29 @@ func (n *Node) SetCustomState(s string, on bool) {
 		d.Root.MarkStyle(true) // (:state() in any selector)
 	}
 	d.Version++
+}
+
+// SetFocused notes that n is what has the focus in its document.
+func (n *Node) SetFocused() {
+	if n.doc != nil {
+		n.doc.focused = n
+	}
+}
+
+// HostsFocus says whether what has the focus is in n's shadow tree, or in
+// one in that.
+func (n *Node) HostsFocus() bool {
+	if n.Shadow() == nil || n.doc == nil {
+		return false
+	}
+	f := n.doc.focused
+	if f == nil || f.State&Focus == 0 {
+		return false
+	}
+	for r := ShadowRootOf(f); r != nil; r = ShadowRootOf(r.Host()) {
+		if r.Host() == n {
+			return true
+		}
+	}
+	return false
 }

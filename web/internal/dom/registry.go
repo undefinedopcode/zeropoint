@@ -41,6 +41,10 @@ type ceInfo struct {
 	// owned those a form was given (see FormOwner).
 	form  *Node
 	owned []*Node
+	// given are what slot.assign gave a slot, slot the slot that was given
+	// a node so.
+	given []*Node
+	slot  *Node
 }
 
 // DropIsValue takes n's is value back (markup being sanitized).
@@ -106,6 +110,14 @@ func (n *Node) Registry() *Registry {
 		return n.doc.global()
 	}
 	return nil
+}
+
+// RegistryIn is what n's Registry will be once it's in d.
+func (n *Node) RegistryIn(d *Document) *Registry {
+	if n.ce != nil && n.ce.own {
+		return n.ce.reg
+	}
+	return d.global()
 }
 
 // SetRegistry makes r (nil: none) n's registry.

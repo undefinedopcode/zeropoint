@@ -1,6 +1,7 @@
 package web
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -65,6 +66,39 @@ func element(n *dom.Node) *dom.Node {
 		}
 	}
 	return n
+}
+
+// pointElement is the element a page's told is at a point where n was hit:
+// text's is the one it's a child of, its host if that's a shadow tree, not
+// the slot it's shown in.
+func pointElement(n *dom.Node) *dom.Node {
+	if n != nil && n.Type == dom.TextNode && n.Parent != nil {
+		if n = n.Parent; n.IsShadowRoot() {
+			n = n.Host()
+		}
+	}
+	return element(n)
+}
+
+// pointElements are the elements a page's told are at a point where all
+// were hit, as cur sees them (nil: the document): text's is that whose box
+// it's in, but a slot's own.
+func pointElements(all []*dom.Node, cur *dom.Node) []*dom.Node {
+	var out []*dom.Node
+	for _, h := range all {
+		x := element(h)
+		if h.Type == dom.TextNode && !h.Parent.Is(atom.Slot) {
+			for x != nil && x.Is(atom.Slot) && (style.Of(x) == nil || style.Of(x).Display.Kind == style.DisplayContents) {
+				x = dom.FlatParentElement(x)
+			}
+		}
+		if x != nil {
+			if x = retarget(x, cur); !slices.Contains(out, x) {
+				out = append(out, x)
+			}
+		}
+	}
+	return out
 }
 
 // commonElement is the nearest element both a and b are in, or nil.
@@ -257,17 +291,6 @@ func (z *Zero) setFocus(n *dom.Node, visible bool) {
 	if n != nil && z.active() {
 		z.setState(n, dom.Focus, true)
 		z.setState(n, dom.FocusVisible, visible)
-	}
-	for _, x := range []*dom.Node{old, n} {
-		for x != nil {
-			r := dom.ShadowRootOf(x)
-			if r == nil {
-				break
-			}
-			if x = r.Host(); r.ShadowInfo().DelegatesFocus {
-				x.MarkStyle(true) // (:focus)
-			}
-		}
 	}
 	z.restyled()
 	z.focusMoved(old, n)

@@ -498,13 +498,18 @@ func (e *scriptEnv) notifyMutations() {
 	a.mutQueued = false
 	os := a.mutPending
 	a.mutPending = nil
-	var slots []*scriptEnv
+	type signals struct {
+		e *scriptEnv
+		s []*dom.Node
+	}
+	var slots []signals // (those so far: what observers do is told of next time)
 	for _, x := range a.envs {
 		if len(x.slotSignals) > 0 {
-			slots = append(slots, x)
+			slots = append(slots, signals{x, x.slotSignals})
+			x.slotSignals = nil
 		}
 	}
-	slices.SortFunc(slots, func(x, y *scriptEnv) int { return x.vm.Realm() - y.vm.Realm() })
+	slices.SortFunc(slots, func(x, y signals) int { return x.e.vm.Realm() - y.e.vm.Realm() })
 	slices.SortFunc(os, func(a, b *mutObs) int { return a.id - b.id })
 	for _, o := range os {
 		o.pending = false
@@ -524,6 +529,6 @@ func (e *scriptEnv) notifyMutations() {
 		}
 	}
 	for _, x := range slots { // (after the observers, as the standard has it)
-		x.slotChanges()
+		x.e.slotChanges(x.s)
 	}
 }

@@ -167,6 +167,9 @@
     var doc = g.document, at = doc.elementFromPoint(x, y), out = [], i = 0;
     if (!at) return out;
     var roots = opts && opts.shadowRoots ? Array.from(opts.shadowRoots) : [];
+    roots.forEach(function (s) {
+      if (!(s instanceof g.ShadowRoot)) throw new TypeError("Failed to execute 'highlightsFromPoint' on 'HighlightRegistry': Failed to read the 'shadowRoots' property from 'HighlightsFromPointOptions': Failed to convert value to 'ShadowRoot'.");
+    });
     while (at.shadowRoot && roots.indexOf(at.shadowRoot) >= 0) {
       var inner = at.shadowRoot.elementFromPoint(x, y);
       if (!inner || inner === at) break;

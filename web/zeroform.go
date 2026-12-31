@@ -300,6 +300,11 @@ func (fm *zform) reset(form *dom.Node) {
 // formReset is a reset button's click: the form's reset event, and, if
 // that's not cancelled, its fields as the page has them.
 func (z *Zero) formReset(form *dom.Node) {
+	if e := z.scriptsOn(); e != nil { // (its own operation's not click()'s)
+		was := e.agent.reacting
+		e.agent.reacting = nil
+		defer func() { e.agent.reacting = was }()
+	}
 	if e := z.scriptsOn(); e != nil && form != nil {
 		if !e.uiEvent(form, "Event", "reset", true, true, nil) {
 			return
@@ -307,6 +312,22 @@ func (z *Zero) formReset(form *dom.Node) {
 	}
 	if z.form != nil {
 		z.resetFields(form)
+	}
+}
+
+// resetCustom tells the custom elements in ns that their form was reset:
+// when the DOM operation running ends, or in a microtask if none is.
+func (e *scriptEnv) resetCustom(ns []*dom.Node) {
+	for _, n := range ns {
+		def := ceOf(n)
+		if def == nil || def.form == nil {
+			continue
+		}
+		if f := def.form["formResetCallback"]; e.agent.reacting != nil {
+			def.call(f, n)
+		} else {
+			e.inMicrotask(func() { def.call(f, n) })
+		}
 	}
 }
 
@@ -328,7 +349,15 @@ func (z *Zero) resetFields(form *dom.Node) {
 				n.ResetChecked()
 			case n.Is(atom.Select):
 				dom.ResetSelect(n)
+			case n.Is(atom.Output):
+				if s, ok := n.Doc().Outputs[n]; ok {
+					setText(n, s)
+					delete(n.Doc().Outputs, n)
+				}
 			}
+		}
+		if e := z.scriptsOn(); e != nil {
+			e.resetCustom(formListed(form))
 		}
 	}
 	for _, f := range z.form.fields {
@@ -2143,7 +2172,7 @@ func inputTypeOf(s string) string {
 func (e *scriptEnv) formValid(form *dom.Node) bool {
 	ok := true
 	for _, x := range formListed(form) {
-		if (x.Is(atom.Input) || x.Is(atom.Textarea) || x.Is(atom.Select)) && willValidate(x) && !e.validity(x).valid() {
+		if willValidate(x) && !e.validity(x).valid() {
 			ok = false
 			e.fire(x, newEvent("invalid", false, true))
 		}

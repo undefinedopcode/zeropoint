@@ -276,7 +276,7 @@ func (e *scriptEnv) rangeRects(r *dom.Range) [][4]float32 {
 }
 
 // paddingEdge is the left and top of n's padding box in its window's
-// view.
+// view, for offsetX.
 func (e *scriptEnv) paddingEdge(n *dom.Node) (at [2]float64, ok bool) {
 	r, ok := e.viewRect(n)
 	if !ok {
@@ -285,6 +285,17 @@ func (e *scriptEnv) paddingEdge(n *dom.Node) (at [2]float64, ok bool) {
 	at = [2]float64{float64(r[0]), float64(r[1])}
 	if pg := e.envOf(n).layoutOf(n); pg != nil {
 		if b := pg.BoxOf(n); b != nil {
+			if b.Kind == layout.Inline {
+				// (text's is from the block it's in, as Chrome has it)
+				for p := dom.FlatParentElement(n); p != nil; p = dom.FlatParentElement(p) {
+					if pb := pg.BoxOf(p); pb != nil && pb.Kind != layout.Inline {
+						if r, ok := e.viewRect(p); ok {
+							at = [2]float64{float64(r[0]), float64(r[1])}
+						}
+						break
+					}
+				}
+			}
 			w := layout.Borders(b)
 			at[0], at[1] = at[0]+float64(w[3]), at[1]+float64(w[0])
 		}

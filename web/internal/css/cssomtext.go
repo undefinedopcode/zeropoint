@@ -95,6 +95,9 @@ func pseudoArgs(name string, ts []Token) string {
 		}
 		return strings.Join(good, ", ")
 	}
+	if name == "state" {
+		return Serialize(ts) // (as it's written: case tells)
+	}
 	if !strings.HasPrefix(name, "nth-") {
 		return selectorText(ts)
 	}
