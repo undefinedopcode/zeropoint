@@ -138,7 +138,7 @@ func (st *Styler) loadTree(root *dom.Node, base *url.URL, fetch Fetch, scope *do
 			}
 			var sh *css.Sheet
 			media := mediaAttr(n)
-			text := n.TextContent()
+			text := n.ChildText()
 			if n.Doc().Refused(n, false, text) {
 				return false
 			}
@@ -163,7 +163,7 @@ func (st *Styler) loadTree(root *dom.Node, base *url.URL, fetch Fetch, scope *do
 			st.addWithImports(sh, base, media, "", fetch, 0, map[string]bool{}, scope)
 			return false
 		case n.Is(atom.Link):
-			rels := strings.Fields(strings.ToLower(n.Attr("rel")))
+			rels := dom.Keywords(n.Attr("rel"))
 			if !contains(rels, "stylesheet") || n.HasAttr("disabled") || fetch == nil {
 				return false
 			}
@@ -175,6 +175,13 @@ func (st *Styler) loadTree(root *dom.Node, base *url.URL, fetch Fetch, scope *do
 				return false
 			}
 			u, err := wurl.Ref(base, href)
+			if d := n.Doc(); d != nil {
+				if s, ok := d.LinkSheet[n]; ok && s == "" {
+					return false // (its first hasn't come)
+				} else if ok {
+					u, err = url.Parse(s)
+				}
+			}
 			if err != nil {
 				return false
 			}
@@ -209,8 +216,7 @@ func (st *Styler) loadTree(root *dom.Node, base *url.URL, fetch Fetch, scope *do
 
 // sheetType says whether a style element or link n is of CSS.
 func sheetType(n *dom.Node) bool {
-	t := strings.ToLower(strings.TrimSpace(n.Attr("type")))
-	return t == "" || t == "text/css"
+	return n.CSSType()
 }
 
 // SheetSet is the title of doc's style sheets that apply, of those that have
@@ -236,10 +242,10 @@ func NamesSet(n *dom.Node) string {
 	case n.IsStyle() && sheetType(n):
 		return n.Attr("title")
 	case n.Is(atom.Link) && sheetType(n) && !n.HasAttr("disabled"):
-		if rels := strings.Fields(strings.ToLower(n.Attr("rel"))); contains(rels, "stylesheet") && !contains(rels, "alternate") {
+		if rels := dom.Keywords(n.Attr("rel")); contains(rels, "stylesheet") && !contains(rels, "alternate") {
 			return n.Attr("title")
 		}
-	case n.Is(atom.Meta) && n.Namespace == "" && strings.EqualFold(n.Attr("http-equiv"), "default-style"):
+	case n.Pragma("default-style"):
 		return n.Attr("content")
 	}
 	return ""

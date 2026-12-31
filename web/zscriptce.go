@@ -62,10 +62,11 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 	d.Inserted = func(n *dom.Node) {
 		e.stylesIn(n)
 		e.sheetsMoved(n)
+		e.styleKids(n.Parent)
 		e.metaPut(n)
 		if n.Is(atom.Link) {
 			e.z.iconLinksChanged(e.d)
-			if rel := hintOf(strings.Fields(strings.ToLower(n.Attr("rel")))); rel != "" && n.Connected() && e.docOf(n) == e.d.dom {
+			if rel := hintOf(dom.Keywords(n.Attr("rel"))); rel != "" && n.Connected() && e.docOf(n) == e.d.dom {
 				e.linkHint(n, rel, false) // (at once: before what it's for)
 			}
 		}
@@ -121,6 +122,9 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 			e.z.iconLinksChanged(e.d)
 		}
 		e.sheetsMoved(n)
+		if !d.Clearing {
+			e.styleKids(from)
+		}
 		e.linksGone(n)
 		for _, m := range mediaIn(n) {
 			e.mediaNudge(m, "remove")
@@ -196,6 +200,9 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 		if n.Is(atom.Link) && (name == "href" || name == "rel" || name == "as" || name == "type" || name == "disabled" ||
 			name == "media" || name == "imagesrcset" || name == "imagesizes" || name == "blocking") {
 			e.linkSheet(n)
+		}
+		if name == "type" && n.IsStyle() && n.Connected() && (n.Attr("type") != old || !had) {
+			e.styleSheetLoad(n, true)
 		}
 		if (name == "src" || strings.HasSuffix(name, "href")) && n.IsScript() && givesSrc(n) {
 			e.scriptGiven(n)
@@ -1127,13 +1134,18 @@ const (
 // linkSource is the text of the sheet link n has loaded.
 func (e *scriptEnv) linkSource(n *dom.Node) (string, int) {
 	href := ""
-	if n != nil && e.d.sheets != nil && !n.HasAttr("disabled") {
+	if n != nil && e.d.sheets != nil && !n.HasAttr("disabled") && n.CSSType() {
 		href = strings.TrimSpace(n.Attr("href"))
 	}
 	if href == "" {
 		return "", sheetNone
 	}
-	s := e.resolve(href)
+	s, ok := e.d.dom.LinkSheet[n]
+	if !ok {
+		s = e.resolve(href)
+	} else if s == "" {
+		return "", sheetNone
+	}
 	src, ok := e.d.sheets.has(s)
 	if !ok {
 		return "", sheetNone

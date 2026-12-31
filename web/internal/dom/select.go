@@ -458,7 +458,11 @@ func (n *Node) RemoveChildren() {
 			sel.selectRemoved()
 		}()
 	}
+	d := n.doc
 	for n.FirstChild != nil {
+		if d != nil {
+			d.Clearing = n.FirstChild.Next != nil
+		}
 		n.RemoveChild(n.FirstChild)
 	}
 }

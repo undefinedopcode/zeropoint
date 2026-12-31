@@ -25,7 +25,7 @@ type docRefresh struct {
 
 // isRefresh says whether n is a <meta> that asks for one.
 func isRefresh(n *dom.Node) bool {
-	return n.Is(atom.Meta) && n.Namespace == "" && strings.EqualFold(strings.TrimSpace(n.Attr("http-equiv")), "refresh")
+	return n.Pragma("refresh")
 }
 
 // scheduleRefresh notes what d, all here, asks for; without scripts there's
@@ -124,6 +124,7 @@ func (e *scriptEnv) metaPut(n *dom.Node) {
 	for _, x := range ms {
 		if !e.metasWait {
 			e.referrerSaid(x)
+			e.langSaid(x)
 			continue
 		}
 		if e.d.dom.MetasDue == nil {
@@ -157,6 +158,7 @@ func (e *scriptEnv) metaTurn(x *dom.Node) {
 	}
 	delete(e.d.dom.MetasDue, x)
 	e.referrerSaid(x)
+	e.langSaid(x)
 }
 
 // sheetSet has x, just put in, say which style sheets with titles apply, if
@@ -177,6 +179,14 @@ func (e *scriptEnv) sheetSet(x *dom.Node) {
 }
 
 // referrerSaid takes the page's referrer policy from <meta name=referrer> n.
+// langSaid takes in a <meta http-equiv=content-language>'s, met, put in or
+// changed.
+func (e *scriptEnv) langSaid(n *dom.Node) {
+	if n.Doc() == e.d.dom && n.LangSaid() {
+		e.z.restyled()
+	}
+}
+
 func (e *scriptEnv) referrerSaid(n *dom.Node) {
 	if n.Is(atom.Meta) && n.Namespace == "" && strings.EqualFold(n.Attr("name"), "referrer") && e.d.dom.Root.Contains(n) && e.z.cur == e.d {
 		if p := parseReferrerPolicy([]string{n.Attr("content")}); p != "" {

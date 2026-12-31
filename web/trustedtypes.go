@@ -118,8 +118,15 @@ func (e *scriptEnv) vetted(o *scriptEnv, sink, what string) (ok bool) {
 }
 
 // runPlaced runs the scripts of what markup last made, now it's in, if a
-// policy said they're to.
+// policy said they're to, and loads its style sheets.
 func (e *scriptEnv) runPlaced() {
+	put := e.sheetsPut
+	e.sheetsPut = nil
+	for _, x := range put {
+		if x.Connected() {
+			e.envOf(x).linkSheet(x)
+		}
+	}
 	ran := e.ttRan
 	e.ttRan = nil
 	for _, n := range ran {

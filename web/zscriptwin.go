@@ -644,7 +644,7 @@ func (e *scriptEnv) setupForms() {
 		if n.Is(atom.Option) {
 			return optionText(n)
 		}
-		if n.IsScript() {
+		if n.IsScript() || n.Is(atom.Title) {
 			return n.ChildText()
 		}
 		return n.TextContent()
@@ -2555,6 +2555,13 @@ func (e *scriptEnv) markup(n, ctx *dom.Node, s, what string) *dom.Node {
 	if o := e.envOf(n); o.docOf(n) == o.d.dom && !n.Is(atom.Template) && !o.inTemplate(n) {
 		o.imgStart(f)
 	}
+	e.sheetsPut = nil
+	f.Walk(func(x *dom.Node) bool {
+		if x.Is(atom.Link) || x.IsStyle() {
+			e.sheetsPut = append(e.sheetsPut, x)
+		}
+		return !x.Is(atom.Template)
+	})
 	if a := e.agent; a.ceOn && a.reacting != nil && !n.Is(atom.Template) {
 		// (once it's in, wherever that is)
 		e.walkShadow(f, func(x *dom.Node) bool {

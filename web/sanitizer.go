@@ -299,6 +299,15 @@ func (e *scriptEnv) htmlInto(n *dom.Node, where, markup, conf string, run bool) 
 		for _, k := range kids {
 			e.inserted(k)
 		}
+	} else {
+		for _, k := range kids {
+			k.WalkShadow(func(x *dom.Node) bool {
+				if (x.Is(atom.Link) || x.IsStyle()) && x.Connected() {
+					e.envOf(x).linkSheet(x)
+				}
+				return !x.Is(atom.Template)
+			})
+		}
 	}
 	if d == e.d.dom {
 		for _, k := range kids {

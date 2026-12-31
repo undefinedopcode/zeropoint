@@ -52,7 +52,7 @@ func iconLinks(d *zeroDoc) []string {
 		if !n.Is(atom.Link) {
 			return true
 		}
-		rels := strings.Fields(strings.ToLower(n.Attr("rel")))
+		rels := dom.Keywords(n.Attr("rel"))
 		href := strings.TrimSpace(n.Attr("href"))
 		if !has(rels, "icon") || href == "" {
 			return true

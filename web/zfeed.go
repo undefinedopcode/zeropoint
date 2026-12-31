@@ -170,7 +170,7 @@ func (st *aheadState) ahead(parts []*dom.Parsed, f func(p *dom.Parsed, n *dom.No
 				st.inert[n] = true
 				return
 			}
-			st.stop = st.stop || n.Is(atom.Base) || n.Is(atom.Meta) && strings.EqualFold(strings.TrimSpace(n.Attr("http-equiv")), "content-security-policy")
+			st.stop = st.stop || n.Is(atom.Base) || n.Pragma("content-security-policy")
 			if !st.stop {
 				f(p, n)
 			}
@@ -251,7 +251,7 @@ func (e *scriptEnv) scriptsAhead() {
 	f.looked = len(parts)
 	f.ahead(parts[from:], func(p *dom.Parsed, n *dom.Node) {
 		if n.Is(atom.Link) {
-			if rel := hintOf(strings.Fields(strings.ToLower(n.Attr("rel")))); rel != "" {
+			if rel := hintOf(dom.Keywords(n.Attr("rel"))); rel != "" {
 				e.linkHint(n, rel, true) // (before the scripts that may be what it's for)
 			}
 		}
@@ -369,6 +369,7 @@ func (e *scriptEnv) headMet(n *dom.Node) {
 	case atom.Meta:
 		e.z.metaMet(e.d, n)
 		e.schemeSaid(n)
+		e.langSaid(n)
 	case atom.Title:
 		if t := e.d.dom.Title(); t != "" && t != e.d.title {
 			e.z.scriptTitle(t)
@@ -404,7 +405,7 @@ func (e *scriptEnv) sheetBlocks(load *linkLoad, n *dom.Node) {
 		!css.ParseMediaList(css.Tokenize(m)).Matches(e.z.env(e.z.viewed.w, e.z.viewed.h, e.z.dark)) {
 		return
 	}
-	if has(strings.Fields(strings.ToLower(n.Attr("rel"))), "alternate") {
+	if has(dom.Keywords(n.Attr("rel")), "alternate") {
 		return
 	}
 	load.blocks = true

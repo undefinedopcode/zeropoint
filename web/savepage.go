@@ -234,7 +234,7 @@ func (w *pageWriter) node(n *dom.Node) {
 				return
 			}
 		case "link":
-			rel := strings.Fields(strings.ToLower(n.Attr("rel")))
+			rel := dom.Keywords(n.Attr("rel"))
 			for _, r := range rel {
 				switch r {
 				case "stylesheet":
@@ -262,7 +262,7 @@ func (w *pageWriter) node(n *dom.Node) {
 				return // (the picture it chose is the img's)
 			}
 		case "style":
-			text := n.TextContent()
+			text := n.ChildText()
 			if o, ok := w.d.dom.CSSOM[n]; ok && o[0] == text {
 				text = o[1]
 			}

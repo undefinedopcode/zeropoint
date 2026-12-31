@@ -240,6 +240,19 @@ type Document struct {
 	AttrForeign bool
 	inert       *Document // see Inert
 
+	// lang is what its <meta http-equiv=content-language>s say (langKnown:
+	// they were looked at).
+	lang      string
+	langKnown bool
+	// LinkSheet is the address of the sheet each <link> a script put in or
+	// changed styles with, till the one it asks for now has come ("": none
+	// yet).
+	LinkSheet map[*Node]string
+	// Clearing, while Removed runs: the rest of the children are going too.
+	Clearing bool
+	// StyleData is called as the text of a style element's child is set.
+	StyleData func(style *Node)
+
 	// RemovedNext is, while Removed runs, what came after the node.
 	RemovedNext *Node
 
@@ -1215,6 +1228,9 @@ func (n *Node) setData(s string, off, count, add int) {
 	n.rangesReplaced(off, count, add)
 	old := n.Data
 	n.observe(Mutation{Kind: MutData, Target: n, Old: old, Had: true}) // even when the same
+	if p := n.Parent; p != nil && p.doc != nil && p.doc.StyleData != nil && p.IsStyle() {
+		defer p.doc.StyleData(p)
+	}
 	if old == s {
 		return
 	}

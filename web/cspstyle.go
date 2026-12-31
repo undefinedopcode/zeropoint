@@ -42,7 +42,7 @@ func isSheetLink(n *dom.Node) bool {
 	if !n.Is(atom.Link) || n.HasAttr("disabled") || strings.TrimSpace(n.Attr("href")) == "" {
 		return false
 	}
-	rels := strings.Fields(strings.ToLower(n.Attr("rel")))
+	rels := dom.Keywords(n.Attr("rel"))
 	return has(rels, "stylesheet") && !has(rels, "alternate")
 }
 
@@ -58,10 +58,10 @@ func checkStyles(ps []*cspPolicy, n *dom.Node, self, base *url.URL) []styleCheck
 	nonce := policyNonce(n)
 	switch {
 	case n.Tag == "style" && n.Type == dom.ElementNode:
-		if t := strings.TrimSpace(n.Attr("type")); t != "" && !strings.EqualFold(t, "text/css") {
+		if !n.CSSType() {
 			break
 		}
-		text := n.TextContent()
+		text := n.ChildText()
 		c := styleCheck{what: "apply inline style", val: text, elem: true}
 		c.ok, c.vs = checkCSP(ps, func(l []string) bool {
 			return nonceOK(l, nonce) || hashOK(l, text) || hasKeyword(l, "'unsafe-inline'") && !hasNonceOrHash(l)

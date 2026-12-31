@@ -146,7 +146,7 @@ func (z *Zero) linkPolicy(link string) string {
 	if n == nil || z.resolve(linkHref(n)) != link {
 		return ""
 	}
-	for _, t := range strings.Fields(strings.ToLower(n.Attr("rel"))) {
+	for _, t := range dom.Keywords(n.Attr("rel")) {
 		if t == "noreferrer" {
 			return "no-referrer"
 		}

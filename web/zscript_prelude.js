@@ -1016,7 +1016,7 @@
   omAttr(StyleSheet, "href", function (f) { return f.href; });
   omAttr(StyleSheet, "ownerNode", function (f, sh) { return f.ownerNode && f.ownerNode.isConnected && elSheets.get(f.ownerNode) === sh ? f.ownerNode : null; });
   omAttr(StyleSheet, "parentStyleSheet", function (f) { return f.parentStyleSheet; });
-  omAttr(StyleSheet, "title", function (f) { return f.title; });
+  omAttr(StyleSheet, "title", function (f) { return f.ownerNode ? f.ownerNode.getAttribute("title") || null : f.title; });
   omAttr(StyleSheet, "media", function (f) {
     var a = f.ownerNode ? f.ownerNode.getAttribute("media") || "" : f.mediaAttr;
     if (a !== f.mediaAttr && !f.mediaSet) { // (the attribute has changed)
@@ -1158,10 +1158,11 @@
   });
   function sheetOf(el) {
     if (!el.isConnected || host.sheetRefused && host.sheetRefused(el)) return null;
-    var c = elSheets.get(el);
+    var c = elSheets.get(el), id = host.sheetID(el);
+    if (c && id && c[$$f].id === id) return c;
     if (el.localName === "style") {
-      var text = el.textContent;
-      if (c && c[$$f].base === text) return c;
+      var text = host.sheetText(el);
+      if (c && !id && c[$$f].base === text) return c;
       c = ownSheet(el, text, function (sh) {
         return sheetRules(text, sh);
       });
@@ -1170,16 +1171,17 @@
       if (rel.indexOf(" stylesheet ") < 0) return null;
       // (none till it has come; one that couldn't be loaded has no rules;
       // another origin's aren't for the page to see)
-      var src = host.sheetSrc ? host.sheetSrc(el) : "";
+      var src = host.sheetSrc ? host.sheetSrc(el) : "", href = host.sheetURL(el);
       if (src === null) return null;
-      if (c && c[$$f].href === el.href) return c;
+      if (c && !id && c[$$f].href === href) return c;
       c = ownSheet(el, src === false ? null : src, function (sh) {
         if (src === false) throw new DOMException("Failed to read the 'cssRules' property from 'CSSStyleSheet': Cannot access rules", "SecurityError");
         return sheetRules(src, sh);
       });
       if (src === false || !host.sheetSrc) c[$$f].owner = null;
-      c[$$f].href = el.href;
+      c[$$f].href = href;
     }
+    c[$$f].id = id;
     elSheets.set(el, c);
     return c;
   }

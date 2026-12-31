@@ -103,6 +103,7 @@ type scriptEnv struct {
 	ttConf                 string                 // what it said to refuse in the markup about to be parsed
 	docLocation            [2]*js.Object          // document.location's getter and setter
 	ttRun                  bool                   // and whether its scripts run
+	sheetsPut              []*dom.Node            // the links and style elements of it
 	ttRan                  []*dom.Node            // what's of that, to be told of once it's in (runPlaced)
 	ttPass                 *string                // markup execCommand has had checked
 	trustedText            map[*dom.Node]string   // what <script>s were given through sinks, where that's asked for
@@ -238,6 +239,8 @@ type scriptEnv struct {
 	running      *dom.Node   // the <script> running (document.currentScript)
 	runFailed    bool        // its error is being told of: there's no currentScript
 	ran          map[*dom.Node]bool
+	sheetIDs     map[*dom.Node]int // which sheet each style element or link has, for scripts
+	sheetsMade   int
 	linkURLs     map[*dom.Node]*linkLoad              // the sheet each stylesheet <link> last loaded
 	handlersSeen map[*dom.Node]map[string]handlerSeen // what its policy said of event handler attributes
 	trackFetch   bool                                 // a text track is being fetched
@@ -542,6 +545,7 @@ func (e *scriptEnv) begin(d *zeroDoc) {
 	e.storage = z.storageFor(d.url)
 	e.session = z.sessionFor(d.url)
 	e.shape = d.dom.Shape
+	d.dom.StyleData = e.styleKids
 	d.dom.Changed = func(n *dom.Node) { e.changed(n) }
 	d.dom.Validity = e.selectorValidity
 	d.dom.FieldText = func(n *dom.Node) (string, bool) { s, ok := e.rawValue(n).(string); return s, ok }
@@ -1199,6 +1203,7 @@ func (e *scriptEnv) changed(n *dom.Node) {
 	}
 	e.schemeSaid(n)
 	e.referrerSaid(n)
+	e.langSaid(n)
 	// A style element's text or attributes, or a link's: the sheets.
 	// (Elements put in or taken out are inserted's and removed's to
 	// say: here n is their parent, and a <head> taking a script, as
@@ -1212,7 +1217,6 @@ func (e *scriptEnv) changed(n *dom.Node) {
 		for x := n; x != nil && !e.d.needs.has(dueSheets); x = x.Parent {
 			if x.IsStyle() {
 				e.d.needs.add(dueSheets)
-				e.linkSheet(x)
 			}
 		}
 	}
@@ -1245,7 +1249,7 @@ func sheetish(n *dom.Node) bool {
 	case n.IsStyle(), n.Is(atom.Base), n.Is(atom.Meta):
 		return true
 	case n.Is(atom.Link):
-		for _, r := range strings.Fields(strings.ToLower(n.Attr("rel"))) {
+		for _, r := range dom.Keywords(n.Attr("rel")) {
 			if r == "stylesheet" {
 				return true
 			}
@@ -1439,7 +1443,7 @@ func (e *scriptEnv) met(n *dom.Node, live bool) {
 	e.holdFor(n)
 	switch {
 	case n.Is(atom.Link):
-		if rel := hintOf(strings.Fields(strings.ToLower(n.Attr("rel")))); rel != "" {
+		if rel := hintOf(dom.Keywords(n.Attr("rel"))); rel != "" {
 			e.linkHint(n, rel, true)
 		}
 		// (its load event, not before the scripts above it have run)
@@ -2105,6 +2109,48 @@ type linkLoad struct {
 	coming bool
 }
 
+// sheetNew notes that x, a style element or a link, has another sheet: what
+// scripts did to the one before is gone with it.
+func (e *scriptEnv) sheetNew(x *dom.Node) {
+	delete(e.sheetIDs, x)
+	e.sheetID(x)
+	delete(e.d.dom.CSSOM, x)
+	e.d.needs.add(dueSheets | dueTree)
+	e.z.restyled()
+}
+
+// sheetID is the number of the sheet x has.
+func (e *scriptEnv) sheetID(x *dom.Node) int {
+	if e.sheetIDs[x] == 0 {
+		if e.sheetIDs == nil {
+			e.sheetIDs = map[*dom.Node]int{}
+		}
+		e.sheetsMade++
+		e.sheetIDs[x] = e.sheetsMade
+	}
+	return e.sheetIDs[x]
+}
+
+// sheetGone notes that x has none.
+func (e *scriptEnv) sheetGone(x *dom.Node) {
+	delete(e.linkURLs, x)
+	delete(e.d.dom.LinkSheet, x)
+	if e.sheetIDs[x] != 0 {
+		delete(e.sheetIDs, x)
+		delete(e.d.dom.CSSOM, x)
+		e.d.needs.add(dueSheets | dueTree)
+		e.z.restyled()
+	}
+}
+
+// styleKids makes style element x's sheet anew, its children having
+// changed. (The parser's still at it if it has none.)
+func (e *scriptEnv) styleKids(x *dom.Node) {
+	if x != nil && x.IsStyle() && e.linkURLs[x] != nil && x.Connected() {
+		e.styleSheetLoad(x, true)
+	}
+}
+
 // linksGone forgets what the links in n, taken out, had loaded: they tell
 // of no load, and put in again they load again.
 func (e *scriptEnv) linksGone(n *dom.Node) {
@@ -2112,8 +2158,8 @@ func (e *scriptEnv) linksGone(n *dom.Node) {
 		return
 	}
 	n.Walk(func(x *dom.Node) bool {
-		if x.Is(atom.Link) || x.IsStyle() {
-			delete(e.linkURLs, x)
+		if x.Is(atom.Link) && !e.moving || x.IsStyle() { // (a link that's moved keeps its)
+			e.sheetGone(x)
 		}
 		return true
 	})
@@ -2121,16 +2167,20 @@ func (e *scriptEnv) linksGone(n *dom.Node) {
 
 // styleSheetLoad fires a connected <style>'s load once what it imports
 // has come (error if some couldn't).
-func (e *scriptEnv) styleSheetLoad(x *dom.Node) {
-	if t := strings.TrimSpace(x.Attr("type")); t != "" && !strings.EqualFold(t, "text/css") {
+func (e *scriptEnv) styleSheetLoad(x *dom.Node, again bool) {
+	if !x.CSSType() {
+		e.sheetGone(x)
 		return
 	}
-	src := x.TextContent()
-	if l := e.linkURLs[x]; l != nil && l.key == src {
+	src := x.ChildText()
+	if l := e.linkURLs[x]; l != nil && l.key == src && !again {
 		return
 	}
 	load := &linkLoad{key: src}
 	e.linkURLs[x] = load
+	if !e.meeting || e.sheetIDs[x] == 0 { // (scripts may have asked for it)
+		e.sheetNew(x)
+	}
 	if e.d.dom.Refused(x, false, src) {
 		return // (cspstyle.go tells of it)
 	}
@@ -2139,7 +2189,7 @@ func (e *scriptEnv) styleSheetLoad(x *dom.Node) {
 			e.d.needs.add(dueSheets | dueTree)
 			e.z.restyled()
 		}
-		if e.linkURLs[x] != load {
+		if waited && e.linkURLs[x] != load {
 			return
 		}
 		if ok {
@@ -2176,26 +2226,40 @@ func (e *scriptEnv) linkSheet(x *dom.Node) {
 		return
 	}
 	if x.IsStyle() {
-		e.styleSheetLoad(x)
+		e.styleSheetLoad(x, false)
 		return
 	}
 	e.holdFor(x)
-	rels := strings.Fields(strings.ToLower(x.Attr("rel")))
+	rels := dom.Keywords(x.Attr("rel"))
 	href := strings.TrimSpace(x.Attr("href"))
 	if rel := hintOf(rels); rel != "" {
 		e.linkHint(x, rel, false)
 		return
 	}
-	if !has(rels, "stylesheet") || href == "" || x.HasAttr("disabled") {
-		delete(e.linkURLs, x) // (made one again, it loads again)
+	if !has(rels, "stylesheet") || href == "" || x.HasAttr("disabled") || !x.CSSType() {
+		e.sheetGone(x) // (made one again, it loads again)
 		return
 	}
 	u := e.resolve(href)
-	if l := e.linkURLs[x]; l != nil && l.key == u {
+	key := u + " " + x.Attr("type")
+	if l := e.linkURLs[x]; l != nil && l.key == key {
 		return
 	}
-	load := &linkLoad{key: u}
+	load := &linkLoad{key: key}
 	e.linkURLs[x] = load
+	shown := func() { // (what it had is there till this one's come)
+		if e.d.dom.LinkSheet == nil {
+			e.d.dom.LinkSheet = map[*dom.Node]string{}
+		}
+		e.d.dom.LinkSheet[x] = u
+		e.sheetNew(x)
+	}
+	if _, ok := e.d.dom.LinkSheet[x]; e.meeting {
+		shown()
+	} else if !ok {
+		shown()
+		e.d.dom.LinkSheet[x] = ""
+	}
 	if governsStyle(e.csp) && !e.cspSheetOK(x, u) {
 		noStyle(e.d.dom, x, []styleCheck{{val: x.Attr("href"), elem: true}})
 		e.d.needs.add(dueSheets)
@@ -2216,6 +2280,7 @@ func (e *scriptEnv) linkSheet(x *dom.Node) {
 		e.sheetBlocks(load, x)
 	}
 	load.coming = true
+	met, imported := e.meeting, true
 	go func() {
 		select {
 		case <-f.done:
@@ -2224,10 +2289,15 @@ func (e *scriptEnv) linkSheet(x *dom.Node) {
 		}
 		pu, err := url.Parse(u)
 		if err == nil && f.err == nil {
-			_, w := e.d.sheets.imports(e.ctx, f.src, pu, allow, 0)
+			var w bool
+			imported, w = e.d.sheets.imports(e.ctx, f.src, pu, allow, 0)
 			late = late || w
 		}
 		e.postAs(func() {
+			if e.linkURLs[x] == load && !met {
+				shown()
+				late = true
+			}
 			if late { // (styled without it till now)
 				e.d.needs.add(dueSheets | dueTree)
 				e.z.restyled()
@@ -2244,7 +2314,7 @@ func (e *scriptEnv) linkSheet(x *dom.Node) {
 			if f.err == nil && !sheetIntact(x, e.d.url, pu, f.src) {
 				e.log("error", u+": "+errIntegrity.Error())
 				e.fireOn(x, "error", false)
-			} else if f.err != nil {
+			} else if f.err != nil || !imported {
 				e.fireOn(x, "error", false)
 			} else {
 				e.fireOn(x, "load", false)

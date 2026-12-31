@@ -30,28 +30,48 @@ func (n *Node) Lang(flat bool) string {
 	return d.metaLang()
 }
 
-// metaLang is the language d's <meta http-equiv=content-language> says, in
-// lower case.
+// metaLang is the language d's <meta http-equiv=content-language>s say, in lower
+// case: the last to have come or changed, wherever it's gone since.
 func (d *Document) metaLang() string {
 	if d == nil {
 		return ""
 	}
-	h := d.Head()
-	if h == nil {
+	if !d.langKnown {
+		d.langKnown = true
+		d.Root.Walk(func(n *Node) bool {
+			if n.Pragma("content-language") && n.HasAttr("content") {
+				d.lang = pragmaLang(n.Attr("content"))
+			}
+			return true
+		})
+	}
+	return d.lang
+}
+
+// LangSaid takes in what n, a <meta> its document met or that changed,
+// says its language is; whether that's news.
+func (n *Node) LangSaid() bool {
+	d := n.doc
+	if d == nil || !n.Pragma("content-language") || !n.HasAttr("content") || !d.Root.Contains(n) {
+		return false
+	}
+	was, l := d.lang, pragmaLang(n.Attr("content"))
+	known := d.langKnown
+	d.lang, d.langKnown = l, true
+	if known && was == l {
+		return false
+	}
+	d.Root.MarkStyle(true)
+	return true
+}
+
+// pragmaLang is the language content gives (a list gives none).
+func pragmaLang(content string) string {
+	if strings.ContainsRune(content, ',') {
 		return ""
 	}
-	for m := h.LastChild; m != nil; m = m.Prev {
-		if m.Tag != "meta" || !strings.EqualFold(m.Attr("http-equiv"), "content-language") {
-			continue
-		}
-		l := strings.TrimSpace(m.Attr("content"))
-		if strings.ContainsRune(l, ',') {
-			return ""
-		}
-		if f := strings.Fields(l); len(f) > 0 {
-			return strings.ToLower(f[0])
-		}
-		return ""
+	if f := strings.Fields(content); len(f) == 1 {
+		return strings.ToLower(f[0])
 	}
 	return ""
 }

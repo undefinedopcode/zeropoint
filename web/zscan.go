@@ -12,6 +12,7 @@ import (
 	"golang.org/x/net/html/atom"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/wurl"
 )
@@ -167,7 +168,7 @@ func (s *pageScan) tag(tag atom.Atom, a map[string]string) {
 				s.policy = p
 			}
 		}
-		if strings.EqualFold(strings.TrimSpace(a["http-equiv"]), "content-security-policy") && !s.body {
+		if dom.Keyword(a["http-equiv"]) == "content-security-policy" && !s.body {
 			s.csp = append(s.csp[:len(s.csp):len(s.csp)], parseCSP(a["content"], false, true)...)
 		}
 	case atom.Link:
@@ -180,7 +181,7 @@ func (s *pageScan) tag(tag atom.Atom, a map[string]string) {
 }
 
 func (s *pageScan) link(a map[string]string, has1 func(string) bool) {
-	rels := strings.Fields(strings.ToLower(a["rel"]))
+	rels := dom.Keywords(a["rel"])
 	if rel := hintOf(rels); rel == "preload" || rel == "modulepreload" {
 		s.hint(rel, a, has1)
 		return

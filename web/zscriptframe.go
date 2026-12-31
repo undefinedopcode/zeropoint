@@ -585,8 +585,8 @@ func (z *Zero) sentOpts(o navOpts) navOpts {
 // targetOf is the target of n, a link or a form: its own, or the page's
 // <base>'s.
 func (z *Zero) targetOf(n *dom.Node) string {
-	if n.HasAttr("target") {
-		return n.Attr("target")
+	if t := n.Attr("target"); t != "" {
+		return t
 	}
 	target, found := "", false
 	if d := n.Doc(); d != nil {
@@ -617,7 +617,7 @@ func (z *Zero) linkRel(link string) (noopener, noreferrer bool) {
 		return false, false
 	}
 	opener := false
-	for _, t := range strings.Fields(strings.ToLower(n.Attr("rel"))) {
+	for _, t := range dom.Keywords(n.Attr("rel")) {
 		switch t {
 		case "noopener":
 			noopener = true

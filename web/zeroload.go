@@ -248,8 +248,9 @@ func (l *sheetLoader) imports(ctx context.Context, src string, base *url.URL, al
 			ok = false
 			continue
 		}
-		o, w := l.imports(ctx, f.src, u, allow, depth+1)
-		ok, waited = ok && o, waited || w
+		// (what those import may fail)
+		_, w := l.imports(ctx, f.src, u, allow, depth+1)
+		waited = waited || w
 	}
 	return
 }
@@ -355,7 +356,7 @@ func (l *sheetLoader) prefetch(doc *dom.Document, base *url.URL, env css.Env) {
 	doc.Root.WalkShadow(func(n *dom.Node) bool {
 		down = down || n.Is(atom.Img)
 		if n.Is(atom.Link) {
-			rels := strings.Fields(strings.ToLower(n.Attr("rel")))
+			rels := dom.Keywords(n.Attr("rel"))
 			if has(rels, "stylesheet") && !has(rels, "alternate") && !n.HasAttr("disabled") && !doc.Refused(n, false, n.Attr("href")) {
 				if u, err := refURL(base, strings.TrimSpace(n.Attr("href"))); err == nil && n.Attr("href") != "" {
 					l.startAs(u.String(), "link", true, l.sheetPriority(n.Attr("media"), n.Attr("fetchpriority"), down, env))

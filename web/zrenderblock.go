@@ -23,7 +23,7 @@ var renderWait = 15 * time.Second
 // holdFor has rendering wait for n, if it says so and still can.
 func (e *scriptEnv) holdFor(n *dom.Node) {
 	if e.pictured || n.Namespace != "" || !(n.Is(atom.Link) || n.IsStyle() || n.IsScript()) || n.Doc() != e.d.dom ||
-		!has(strings.Fields(strings.ToLower(n.Attr("blocking"))), "render") || !n.Connected() || e.d.dom.Body() != nil {
+		!has(dom.Keywords(n.Attr("blocking")), "render") || !n.Connected() || e.d.dom.Body() != nil {
 		return
 	}
 	if n.IsScript() {
@@ -33,7 +33,7 @@ func (e *scriptEnv) holdFor(n *dom.Node) {
 	}
 	expect := false
 	if n.Is(atom.Link) {
-		rels := strings.Fields(strings.ToLower(n.Attr("rel")))
+		rels := dom.Keywords(n.Attr("rel"))
 		if expect = has(rels, "expect"); !expect && !has(rels, "stylesheet") {
 			return
 		}
@@ -90,8 +90,8 @@ func (e *scriptEnv) holds(n *dom.Node, expect bool) bool {
 // expects says whether what link, a rel=expect, points at hasn't been
 // parsed: it's not there, or the parser's in it still.
 func (e *scriptEnv) expects(link *dom.Node) bool {
-	if !e.d.coming.Load() || !has(strings.Fields(strings.ToLower(link.Attr("blocking"))), "render") ||
-		!has(strings.Fields(strings.ToLower(link.Attr("rel"))), "expect") {
+	if !e.d.coming.Load() || !has(dom.Keywords(link.Attr("blocking")), "render") ||
+		!has(dom.Keywords(link.Attr("rel")), "expect") {
 		return false
 	}
 	if m := strings.TrimSpace(link.Attr("media")); m != "" &&

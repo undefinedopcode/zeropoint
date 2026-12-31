@@ -232,7 +232,7 @@ func (e *scriptEnv) linkHint(x *dom.Node, rel string, early bool) {
 // headerHints starts what the page's Link headers ask for.
 func (e *scriptEnv) headerHints() {
 	for _, l := range parseLinks(e.d.links) {
-		if rel := hintOf(strings.Fields(strings.ToLower(l["rel"]))); rel != "" {
+		if rel := hintOf(dom.Keywords(l["rel"])); rel != "" {
 			e.startHint(rel, func(k string) string { return l[k] }, func(k string) bool { _, ok := l[k]; return ok }, nil, e.d.url)
 		}
 	}

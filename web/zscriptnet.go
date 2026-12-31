@@ -197,6 +197,7 @@ func (e *scriptEnv) setupNet() {
 		run := e.ttRun
 		e.ttRun = false
 		f := e.markup(n, n, c.Arg(1).String(), "execute 'createContextualFragment' on 'Range'")
+		e.sheetsPut = nil // (it's not in yet)
 		for k := f.FirstChild; k != nil; {
 			// (as XML there may be these: what's in them is what's meant)
 			if k.Is(atom.Html) || k.Is(atom.Head) || k.Is(atom.Body) {
@@ -529,11 +530,41 @@ func (e *scriptEnv) setupNet() {
 		n := e.nodeOf(c.Arg(0))
 		v := ""
 		if n != nil && n.Tag == "style" {
-			v = n.TextContent()
+			v = n.ChildText()
+			if !n.CSSType() {
+				return js.True
+			}
 		} else if n != nil {
 			v = n.Attr("href")
 		}
 		return js.Bool(n != nil && n.Doc().Refused(n, false, v))
+	})
+	// sheetID(el): which sheet a style element or link has, of all it has had
+	// (0: not known).
+	host.SetOperation("sheetID", 0, func(c js.Call) js.Value {
+		n := e.nodeOf(c.Arg(0))
+		if n == nil || n.Doc() != e.d.dom {
+			return js.Int(0)
+		}
+		return js.Int(e.sheetID(n))
+	})
+	// sheetText(style), sheetURL(link): what it's of.
+	host.SetOperation("sheetText", 0, func(c js.Call) js.Value {
+		n := e.nodeOf(c.Arg(0))
+		if n == nil {
+			return js.Str("")
+		}
+		return js.Str(n.ChildText())
+	})
+	host.SetOperation("sheetURL", 0, func(c js.Call) js.Value {
+		n := e.nodeOf(c.Arg(0))
+		if n == nil {
+			return js.Str("")
+		}
+		if u := e.d.dom.LinkSheet[n]; u != "" {
+			return js.Str(u)
+		}
+		return js.Str(e.resolve(strings.TrimSpace(n.Attr("href"))))
 	})
 	// sheetSrc(link): its sheet's text; null with none come, false if it's
 	// another origin's (and not asked for with CORS).

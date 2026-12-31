@@ -607,7 +607,7 @@ func (e *scriptEnv) cspMeta(n *dom.Node) {
 
 // metaCSP is the policy a <meta> gives, if it's one that does.
 func metaCSP(n *dom.Node) (string, bool) {
-	if !n.Is(atom.Meta) || n.Namespace != "" || !strings.EqualFold(strings.TrimSpace(n.Attr("http-equiv")), "content-security-policy") {
+	if !n.Pragma("content-security-policy") {
 		return "", false
 	}
 	in := false

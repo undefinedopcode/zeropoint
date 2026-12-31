@@ -1451,6 +1451,14 @@ func (e *scriptEnv) setupParent(p *js.Object) {
 		}
 		e.mutOp++
 		n.InsertBefore(node, child)
+		if e.moving { // (a style element's sheet is made anew)
+			node.WalkShadow(func(x *dom.Node) bool {
+				if x.IsStyle() {
+					e.styleSheetLoad(x, true)
+				}
+				return true
+			})
+		}
 		return js.Undefined
 	})
 	// replaceChildren is the DOM's "replace all": checked first; the node
@@ -1573,6 +1581,9 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 	e.acc(e.protos["HTMLBaseElement"], "href", func(n *dom.Node) any {
 		v, ok := attrValue(n, "href")
 		if !ok {
+			if u := e.d.ownBase(); u != nil && e.docOf(n) == e.d.dom {
+				return u.String()
+			}
 			return ""
 		}
 		return e.resolveFor(n, v)
@@ -1806,7 +1817,7 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 			return true
 		})
 		adjacent(n, where, f)
-		e.ttRan = nil // (they've been told of)
+		e.ttRan, e.sheetsPut = nil, nil // (they've been told of)
 		return js.Undefined
 	})
 	e.method(el, "insertAdjacentElement", func(n *dom.Node, c js.Call) any {

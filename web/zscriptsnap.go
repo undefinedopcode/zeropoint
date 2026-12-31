@@ -107,7 +107,7 @@ func (z *Zero) snapshotHTML(d *zeroDoc, secrets bool) string {
 			sb.WriteString(` data-zp="` + xmlAttr(snapInfo(n, rects)) + `"`)
 			sb.WriteString(">")
 			if n.Tag == "style" {
-				if o, ok := d.dom.CSSOM[n]; ok && o[0] == n.TextContent() {
+				if o, ok := d.dom.CSSOM[n]; ok && o[0] == n.ChildText() {
 					sb.WriteString("/* the rules scripts gave it */\n" + o[1])
 					sb.WriteString("</style>")
 					return
