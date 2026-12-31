@@ -38,16 +38,16 @@ func TestNavigationKeepsStates(t *testing.T) {
 		t.Errorf("first: %v, want %v", got, want)
 	}
 	eval(t, z, `var w = f.contentWindow; w.history.replaceState({h: 1}, ""); w.navigation.updateCurrentEntry({state: {a: 2}}); w.old = 1; w.location.reload()`)
-	if got, want := till(t, z, `!f.contentWindow.old && f.contentWindow.n && `+said), `reload,true,0,1,0,{"a":2},{"h":1}`; got != want {
+	if got, want := till(t, z, `!f.contentWindow.old && f.contentWindow.n ? `+said+` : ""`), `reload,true,0,1,0,{"a":2},{"h":1}`; got != want {
 		t.Errorf("reloaded: %v, want %v", got, want)
 	}
 	// (a state given for another document isn't kept)
 	eval(t, z, `f.contentWindow.navigation.navigate("/b?1", {state: 5}); 1`)
-	if got, want := till(t, z, `/1$/.test(f.contentWindow.location.href) && f.contentDocument.readyState === "complete" && `+said), `push,true,0,2,1,undefined,null`; got != want {
+	if got, want := till(t, z, `/1$/.test(f.contentWindow.location.href) && f.contentDocument.readyState === "complete" ? `+said+` : ""`), `push,true,0,2,1,undefined,null`; got != want {
 		t.Errorf("gone on: %v, want %v", got, want)
 	}
 	eval(t, z, `f.contentWindow.navigation.back(); 1`)
-	if got, want := till(t, z, `/b$/.test(f.contentWindow.location.href) && f.contentWindow.n && `+said), `traverse,true,1,2,0,{"a":2},{"h":1}`; got != want {
+	if got, want := till(t, z, `/b$/.test(f.contentWindow.location.href) && f.contentWindow.n ? `+said+` : ""`), `traverse,true,1,2,0,{"a":2},{"h":1}`; got != want {
 		t.Errorf("back: %v, want %v", got, want)
 	}
 }

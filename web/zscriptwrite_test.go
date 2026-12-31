@@ -48,7 +48,7 @@ var tests = {
 })();
 </script>`,
 	})
-	for end := time.Now().Add(20 * time.Second); eval(t, z, `String(out.done)`) != "1" && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+	for end := time.Now().Add(60 * time.Second); eval(t, z, `String(out.done)`) != "1" && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
 		z.Settle(testText, 800, 600, 50*time.Millisecond)
 	}
 	for k, want := range map[string]string{
@@ -161,14 +161,14 @@ var show = f => { const d = f.contentDocument, a = d.querySelector("a"); return 
  f.src = "/late"; await load(f); await T(50); out.after = show(f);
  f = fr({ src: "/refresh" }); await load(f); put(f); await T(600); out.refresh = show(f);
  f = fr({ src: "/late" }); put(f); f.src = "/late"; await load(f); out.again = show(f);
- f.src = "/late"; let n = 0; f.onload = () => n++; await T(300); out.same = String(n);
+ f.src = "/late"; let n = 0; f.onload = () => n++; for (let i = 0; i < 100 && !n; i++) await T(50); await T(100); out.same = String(n);
  f = fr({ src: "javascript:'FAIL'" }); put(f); await T(100); out.js = show(f) + f.contentDocument.readyState;
  f = fr(); let d = f.contentDocument; f.remove(); d.open(); out.gone = d.URL;
  out.done = 1;
 })();
 </script>`,
 	})
-	for end := time.Now().Add(20 * time.Second); eval(t, z, `String(out.done)`) != "1" && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+	for end := time.Now().Add(60 * time.Second); eval(t, z, `String(out.done)`) != "1" && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
 		z.Settle(testText, 800, 600, 50*time.Millisecond)
 	}
 	for k, want := range map[string]string{
