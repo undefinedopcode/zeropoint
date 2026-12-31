@@ -1925,7 +1925,7 @@ func (e *scriptEnv) setupLocation(g *js.Object) {
 				active("execute '" + what + "' on")
 			}
 			d := delta(c)
-			if o.leaving {
+			if o.leaving || !o.z.mayMove() {
 				return js.Undefined // (it's on its way: beforeunload)
 			}
 			o.post(func() {
@@ -2059,7 +2059,9 @@ func (e *scriptEnv) navigateNav(s string, replace, quiet bool) {
 		e.z.mu.Lock()
 		gen, stays := e.z.gen, e.z.stays
 		e.z.mu.Unlock()
+		e.jsURLs++      // (holding back the load of the page it's in)
 		e.post(func() { // (a task later, as HTML has it, unless it's gone elsewhere since)
+			defer e.jsURLOver()
 			e.z.mu.Lock()
 			same := e.z.gen == gen && e.z.stays == stays
 			e.z.mu.Unlock()
@@ -2156,19 +2158,35 @@ func (e *scriptEnv) cloneHost(o *js.Object) (js.Value, bool, error) {
 		return v, true, err
 	}
 	vm := e.vm
+	// is says o is of the interface name, this window's or that o's from.
+	from, _ := vm.RealmOf(o)
+	is := func(name string) bool {
+		for _, r := range []*js.Runtime{vm, from} {
+			if r == nil {
+				continue
+			}
+			if c := r.Global().Get(name).Object(); c != nil && vm.InstanceOf(o.Value(), c) {
+				return true
+			}
+			if from == vm {
+				break
+			}
+		}
+		return false
+	}
 	for _, name := range unserializable {
-		if c := vm.Global().Get(name).Object(); c != nil && vm.InstanceOf(o.Value(), c) {
+		if is(name) {
 			return js.Undefined, false, uncloned(name)
 		}
 	}
 	blob := vm.Global().Get("Blob").Object()
-	if blob == nil || !vm.InstanceOf(o.Value(), blob) {
+	if blob == nil || !is("Blob") {
 		return js.Undefined, false, nil
 	}
 	opts := vm.NewObject()
 	opts.Set("type", o.Get("type"))
 	parts := vm.NewArray(o.Value())
-	if file := vm.Global().Get("File").Object(); file != nil && vm.InstanceOf(o.Value(), file) {
+	if file := vm.Global().Get("File").Object(); file != nil && is("File") {
 		opts.Set("lastModified", o.Get("lastModified"))
 		f, err := vm.Construct(file.Value(), parts.Value(), o.Get("name"), opts.Value())
 		if err != nil {

@@ -1411,8 +1411,12 @@ func (e *scriptEnv) docHref() string {
 }
 
 // mayMove says whether the page's scripts may change its address or its
-// history's state again: 200 times in ten seconds, as Chrome.
+// history's state again, or step through it: 200 times in ten seconds,
+// the page and its frames together, as Chrome.
 func (z *Zero) mayMove() bool {
+	if top := z.topEngine(); top != z && z.js != nil && top.js != nil && top.js.agent == z.js.agent {
+		return top.mayMove()
+	}
 	const most, span = 200, 10 * time.Second
 	if now := time.Now(); now.Sub(z.movesSince) > span {
 		z.movesSince, z.moves = now, 0

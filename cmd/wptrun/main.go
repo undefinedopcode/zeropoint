@@ -496,9 +496,35 @@ func (c *childProc) run(t test) (Result, bool) {
 		}
 		return r, c.runs < 200 // a fresh child now and then, for anything a page leaks
 	case <-time.After(lim + grace + 20*time.Second):
+		c.dumpStacks(t.url)
 		c.cmd.Process.Kill()
 		c.cmd.Wait()
 		return Result{Test: t.url, Status: "HANG", Message: "the engine stopped answering", Took: time.Since(start).Seconds()}, false
+	}
+}
+
+// dumpStacks has a child that's stuck write its goroutines' stacks to a
+// file in the directory WPTRUN_HANGS names, if it does.
+func (c *childProc) dumpStacks(url string) {
+	dir := os.Getenv("WPTRUN_HANGS")
+	if dir == "" {
+		return
+	}
+	c.errs.mu.Lock()
+	c.errs.buf, c.errs.n = nil, 4<<20
+	c.errs.mu.Unlock()
+	c.cmd.Process.Signal(syscall.SIGQUIT)
+	time.Sleep(3 * time.Second)
+	c.errs.mu.Lock()
+	defer c.errs.mu.Unlock()
+	name := strings.Map(func(r rune) rune {
+		if strings.ContainsRune("/?&=", r) {
+			return '_'
+		}
+		return r
+	}, url)
+	if err := os.WriteFile(filepath.Join(dir, name+".txt"), c.errs.buf, 0o644); err != nil {
+		log.Print(err)
 	}
 }
 

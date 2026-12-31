@@ -150,9 +150,9 @@ func (e *scriptEnv) runScripts() {
 		return
 	}
 	e.z.mark("DOMContentLoaded")
-	e.milestones["domContentLoadedEventStart"] = e.now()
+	e.milestone("domContentLoadedEventStart")
 	e.fire(e.d.dom.Root, newEvent("DOMContentLoaded", true, false))
-	e.milestones["domContentLoadedEventEnd"] = e.now()
+	e.milestone("domContentLoadedEventEnd")
 	e.post(e.loadWhenFramesLoaded)
 }
 
@@ -193,7 +193,7 @@ func (e *scriptEnv) parsed() {
 	e.imgStart(e.d.dom.Root)
 	e.mediaParsed()
 	e.ready = "interactive"
-	e.milestones["domInteractive"] = e.now()
+	e.milestone("domInteractive")
 	e.fireOn(e.d.dom.Root, "readystatechange", false)
 }
 

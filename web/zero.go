@@ -662,7 +662,7 @@ func (z *Zero) goNav(delta, fromStep int, user, quiet bool) (went, left bool) {
 		}
 		z.mu.Lock()
 	}
-	if to := z.hist.Peek(delta); to != nil && !quiet {
+	if to := z.hist.Peek(delta); to != nil && !quiet && (!fresh(to) || z.doc == nil || to.originHere() == z.doc.entryOrigin()) { // (another origin's isn't told of)
 		ev := navEv{kind: "traverse", url: to.URL, user: user, key: to.Key, id: to.ID,
 			sameDoc: z.doc != nil && z.doc.histDoc == to.Doc && z.settledIn()}
 		z.mu.Unlock()

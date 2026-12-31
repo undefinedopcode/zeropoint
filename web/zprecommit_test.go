@@ -79,7 +79,7 @@ func TestInterceptedTargetStays(t *testing.T) {
 		t.Fatal("not the target:", v)
 	}
 	eval(t, z, `var done; navigation.addEventListener("navigate", e => e.intercept({handler: async () => {}}), {once: true}); navigation.navigate("#none").finished.then(() => done = 1); 0`)
-	till(t, z, `done == 1`)
+	turnTill(t, z, `done == 1`)
 	eval(t, z, `document.body.append("more"); document.body.offsetHeight`)
 	z.Settle(testText, 400, 300, 100*time.Millisecond)
 	if v := eval(t, z, `a.matches(":target")`); v != "false" {

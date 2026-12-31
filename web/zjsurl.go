@@ -57,8 +57,21 @@ func (e *scriptEnv) runJSURL(link string) bool {
 	e.docOpen(d)
 	e.keepWindow = false
 	e.docWrite(d, html)
+	e.loadsNow = true // (in the same task, as Chrome)
 	e.docClose(d)
+	e.loadsNow = false
 	return true
+}
+
+// jsURLOver notes that one of the javascript: URLs e was to run has been:
+// the page it's a frame of may have waited to load for it.
+func (e *scriptEnv) jsURLOver() {
+	e.jsURLs--
+	if h := e.z.host; h != nil && h.parent != nil {
+		if p := h.parent.scriptsOn(); p != nil && p.loadWait {
+			p.post(p.loadWhenFramesLoaded)
+		}
+	}
 }
 
 // frameJS runs the javascript: URL f's iframe says to load; first: it's
@@ -75,6 +88,9 @@ func (e *scriptEnv) frameJS(f *zframe, link string, first bool) {
 	}
 	if e.z.frames[f.el] != f || !f.el.Connected() {
 		return // (it took itself out)
+	}
+	if went && !f.loaded {
+		return // (what came of it is yet to load, and holds the page's load)
 	}
 	f.loaded = true
 	if first && !went {

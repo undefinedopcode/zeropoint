@@ -4183,7 +4183,10 @@
       }
       if (phase === "abort") { abortOngoing(abortErr()); return ""; }
       if (phase === "gone") { // (left for what it was going to: nothing's told)
-        if (ongoing && ongoing.going) ongoing = null; else abortOngoing(abortErr());
+        if (ongoing && ongoing.going) { ongoing = null; return ""; }
+        abortOngoing(abortErr());
+        coming.forEach(function (t) { fail(t, abortErr()); }); // (a removed frame's: asked for, and not begun)
+        coming.clear();
         return "";
       }
       if (phase === "pruned") { refresh(); return ""; }

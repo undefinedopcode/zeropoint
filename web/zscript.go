@@ -198,9 +198,9 @@ type scriptEnv struct {
 	cancel  context.CancelFunc
 
 	mu        sync.Mutex
-	queue     []func() // tasks, in order
-	urgent    int      // how many of queue's first go before others (postAs)
-	idleTasks []func() // run once queue is empty (postAs)
+	queue     []queuedTask // tasks, in order
+	urgent    int          // how many of queue's first go before others (postAs)
+	idleTasks []func()     // run once queue is empty (postAs)
 	closed    bool
 
 	// UI thread only.
@@ -210,6 +210,7 @@ type scriptEnv struct {
 	window       *js.Object
 	listeners    map[any]map[string][]*listener
 	preflights   preflightCache
+	loadsNow     bool                        // a javascript: URL's page is being closed: it loads at once
 	keepWindow   bool                        // the document opened keeps what listens to its window
 	fetchStopped map[int64]bool              // of fetches: window.stop has ended them
 	handlers     map[any]map[string]js.Value // onclick=… properties
@@ -439,6 +440,7 @@ type scriptEnv struct {
 	laidTimes int       // how often it's been laid out
 	revealed  bool      // it's had its pagereveal
 
+	jsURLs         int                     // javascript: URLs it's to run
 	navHook        callable                // the prelude's navigate events (navigation.go)
 	parked         func(string, bool)      // the pushState or replaceState whose precommit handlers are at work: where to, and whether it replaces
 	notes          notesState              // notification.go
@@ -624,7 +626,7 @@ func (e *scriptEnv) post(f func()) {
 		e.mu.Unlock()
 		return
 	}
-	e.queue = append(e.queue, f)
+	e.queue = append(e.queue, newTask(f))
 	e.mu.Unlock()
 	e.z.wakeForWork()
 }
@@ -638,7 +640,7 @@ func (e *scriptEnv) postAs(f func(), urgent bool) {
 		return
 	}
 	if urgent {
-		e.queue = slices.Insert(e.queue, e.urgent, f)
+		e.queue = slices.Insert(e.queue, e.urgent, newTask(f))
 		e.urgent++
 	} else {
 		e.idleTasks = append(e.idleTasks, f)
@@ -658,7 +660,7 @@ func (e *scriptEnv) postTurn(f func()) {
 		e.mu.Unlock()
 		return
 	}
-	e.queue = slices.Insert(e.queue, min(e.urgent+turnsGiven, len(e.queue)), f)
+	e.queue = slices.Insert(e.queue, min(e.urgent+turnsGiven, len(e.queue)), newTask(f))
 	e.mu.Unlock()
 	e.z.wakeForWork()
 }
@@ -670,15 +672,17 @@ func (e *scriptEnv) take() func() {
 	if e.closed {
 		return nil
 	}
-	q := &e.queue
-	if len(*q) == 0 {
-		q = &e.idleTasks
+	if len(e.queue) == 0 {
+		if len(e.idleTasks) == 0 {
+			return nil
+		}
+		f := e.idleTasks[0]
+		e.idleTasks = e.idleTasks[1:]
+		return f
 	}
-	if len(*q) == 0 {
-		return nil
-	}
-	f := (*q)[0]
-	*q = (*q)[1:]
+	f := e.queue[0].f
+	e.queue[0].f = nil
+	e.queue = e.queue[1:]
 	e.urgent = max(e.urgent-1, 0)
 	return f
 }
@@ -699,22 +703,15 @@ func (e *scriptEnv) pump(frame bool) {
 		frame, e.frameHeld = false, true // (renderFreed)
 	}
 	for time.Since(start) < scriptFrameBudget {
-		f := e.take()
+		x := e.older()
+		if x == nil {
+			x = e
+		}
+		f := x.take()
 		if f == nil {
 			break
 		}
-		t := time.Now()
-		had := e.z.turnNow
-		e.z.turnNow = t
-		e.frame.inTask = true
-		f()
-		e.frame.inTask = false
-		e.rejections()
-		e.afterTask()
-		e.z.turnNow = had
-		e.longTask(t)
-		e.frameTask(t)
-		e.z.tl.span("task", e.z.frameName(), t)
+		x.runTask(f)
 	}
 	if e.pending() {
 		e.z.tl.overBudget()
@@ -1944,7 +1941,7 @@ func (t *stopTimer) Stop() bool {
 func (e *scriptEnv) runNow(t *jsTimer) {
 	if n := e.nextTimer(); n != nil && n.due.Before(t.due) {
 		e.mu.Lock()
-		e.queue = append([]func(){func() { e.runNow(t) }}, e.queue...)
+		e.queue = slices.Insert(e.queue, 0, newTask(func() { e.runNow(t) }))
 		e.urgent++
 		e.mu.Unlock()
 		e.runTimer(n)

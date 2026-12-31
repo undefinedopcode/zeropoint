@@ -273,8 +273,19 @@ func (z *Zero) framesLoaded() bool {
 		if !f.loaded && f.source != "about:blank" && f.later == nil { // (blank: at once)
 			return false
 		}
+		if x := f.child.js; x != nil && !x.closed && x.jsURLs > 0 {
+			return false
+		}
 	}
 	return true
+}
+
+// milestone notes when the document's loading came to the point name, the
+// first time (one opened again to be written keeps its times).
+func (e *scriptEnv) milestone(name string) {
+	if _, been := e.milestones[name]; !been {
+		e.milestones[name] = e.now()
+	}
 }
 
 // loadWhenFramesLoaded fires the window's load (it's complete) once its
@@ -307,20 +318,20 @@ func (e *scriptEnv) loadWhenFramesLoaded() {
 		e.z.restyled() // (they start now)
 	}
 	e.z.imagesCome()
-	e.milestones["domComplete"] = e.now()
+	e.milestone("domComplete")
 	e.fireOn(e.d.dom.Root, "readystatechange", false)
-	e.milestones["loadEventStart"] = e.now()
+	e.milestone("loadEventStart")
 	e.z.pastCache.Store(false) // (a hard reload's over)
 	e.z.ahead.Store(nil)       // (what nothing's asked for by now)
 	if u := e.d.url; !e.opened && !e.z.hadPage && (e.d.initial || u != nil && u.Scheme == "about" && u.Opaque == "blank") {
 		// (the blank a window begins with isn't told; its iframe is)
-		e.milestones["loadEventEnd"] = e.now()
+		e.milestone("loadEventEnd")
 		e.loadOver()
 		return
 	}
 	e.fire(windowKey{}, newEvent("load", false, false))
 	e.z.mark("load event")
-	e.milestones["loadEventEnd"] = e.now()
+	e.milestone("loadEventEnd")
 	e.tellFrame()
 	e.fire(windowKey{}, transitionEvent("pageshow"))
 	e.shownFrame()
@@ -834,7 +845,7 @@ func (z *Zero) frameState(f *zframe) {
 			z.sentOn(f)
 			f.telling = false
 			if e.loadWait {
-				e.post(e.loadWhenFramesLoaded) // (the window's waited for it)
+				e.postAs(e.loadWhenFramesLoaded, true) // (the window's waited for it)
 			}
 		}
 	}

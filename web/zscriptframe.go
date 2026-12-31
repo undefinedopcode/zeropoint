@@ -377,7 +377,7 @@ func (e *scriptEnv) postTo(snd *scriptEnv, x *Zero, data js.Value, targetOrigin 
 	}
 	var xe *scriptEnv
 	if x != nil {
-		xe = x.scriptsOn()
+		xe = x.liveScripts() // (it may not have been laid out yet)
 	}
 	if xe == nil || want != "" && want != x.docOrigin() {
 		if xe != nil && snd.trace {

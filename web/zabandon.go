@@ -102,19 +102,19 @@ func (e *scriptEnv) waitsToLoad() bool {
 func (e *scriptEnv) tellFrame() {
 	z := e.z
 	h := z.host
-	if e.opened || h == nil || h.parent == nil || !h.el.Is(atom.Iframe) {
+	if e.opened && !e.loadsNow || h == nil || h.parent == nil || !h.el.Is(atom.Iframe) {
 		return
 	}
 	f, p := h.parent.frames[h.el], h.parent.scriptsOn()
 	if f == nil || f.child != z || p == nil || p.agent != e.agent {
 		return
 	}
-	e.frameTold = true
+	e.frameTold, e.toldClose = true, false
 	f.loadDue, f.loaded = false, true
 	p.fireOn(h.el, "load", false)
 	p.z.sentOn(f)
 	if p.loadWait {
-		p.post(p.loadWhenFramesLoaded)
+		p.postAs(p.loadWhenFramesLoaded, true) // (before what the frame sent it)
 	}
 }
 

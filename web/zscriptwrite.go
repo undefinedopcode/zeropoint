@@ -280,13 +280,20 @@ func (e *scriptEnv) writeOn(wr *docWriting) {
 	// What was written loads, as a page of its own does.
 	e.ready, e.loadAsked = "interactive", time.Time{}
 	e.fireOn(d.Root, "readystatechange", false)
-	e.post(func() {
+	load := func() {
 		if e.writeBufs[d] != nil {
 			return // (opened again)
 		}
+		e.milestone("domContentLoadedEventStart") // (if it had none)
 		e.fire(d.Root, newEvent("DOMContentLoaded", true, false))
+		e.milestone("domContentLoadedEventEnd")
 		e.loadWhenFramesLoaded()
-	})
+	}
+	if e.loadsNow {
+		load()
+		return
+	}
+	e.post(load)
 }
 
 // writtenIn takes in what the writer made, but for its scripts.
