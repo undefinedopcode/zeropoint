@@ -1,6 +1,11 @@
 package web
 
 import (
+	"context"
+	"crypto/x509"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"runtime"
 	"testing"
 	"time"
@@ -156,5 +161,45 @@ func TestClosingPopupsForgotten(t *testing.T) {
 		if !p.gone {
 			t.Errorf("%s: its popup wasn't closed", how)
 		}
+	}
+}
+
+// A connection that's kept open doesn't keep what the request it was made
+// for knew: a page, mostly.
+func TestConnectionsForgetPages(t *testing.T) {
+	for _, h2 := range []bool{false, true} {
+		srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "x") }))
+		srv.EnableHTTP2 = h2
+		srv.StartTLS()
+		roots := x509.NewCertPool()
+		roots.AddCert(srv.Certificate())
+		for name, tr := range map[string]http.RoundTripper{"go": goTransport(roots), "chrome": newChromeTransport(roots)} {
+			type page struct{ big [1 << 16]byte }
+			type key struct{}
+			was := func() weak.Pointer[page] {
+				p := &page{}
+				ctx, cancel := context.WithCancel(context.WithValue(t.Context(), key{}, p))
+				defer cancel()
+				req, _ := http.NewRequestWithContext(ctx, "GET", srv.URL, nil)
+				r, err := tr.RoundTrip(req)
+				if err != nil {
+					t.Fatal(name, err)
+				}
+				io.Copy(io.Discard, r.Body)
+				r.Body.Close()
+				return weak.Make(p)
+			}()
+			for range 40 {
+				if runtime.GC(); was.Value() == nil {
+					break
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			if was.Value() != nil {
+				t.Errorf("%s transport (HTTP/2 %v): an open connection keeps its first request's page", name, h2)
+			}
+			tr.(interface{ CloseIdleConnections() }).CloseIdleConnections()
+		}
+		srv.Close()
 	}
 }

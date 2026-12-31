@@ -162,7 +162,13 @@ func dialTLS(ctx context.Context, network, addr string, conf *tls.Config, check 
 	conf.ServerName = host
 	conf.InsecureSkipVerify = true // (VerifyConnection does it)
 	// (host, not the state's ServerName, which is empty for an address)
-	conf.VerifyConnection = func(s tls.ConnectionState) error { return check(ctx, addr, host, s.PeerCertificates, conf.RootCAs) }
+	// (the connection keeps conf, and so this: not the request's context
+	// with it, which knows its page, once it's been used)
+	during := ctx
+	defer func() { during = nil }()
+	conf.VerifyConnection = func(s tls.ConnectionState) error {
+		return check(during, addr, host, s.PeerCertificates, conf.RootCAs)
+	}
 	ctx, cancel := context.WithTimeout(ctx, tlsTimeout)
 	defer cancel()
 	tr := httptrace.ContextClientTrace(ctx)
