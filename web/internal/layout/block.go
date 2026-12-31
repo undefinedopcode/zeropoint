@@ -1779,7 +1779,7 @@ func (l *Layout) placeMarker(b *Box, beside func(y float32) (l, r float32)) (dow
 	if !rtl { // (its line's right edge is its start: no more than that)
 		room += 0.01
 	}
-	lines := l.lines(it, room, -1, nil, 0, 0)
+	lines := l.fitLines(it, room, -1, nil, 0, 0)
 	if len(lines) == 0 {
 		return 0
 	}

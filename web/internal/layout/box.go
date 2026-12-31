@@ -276,6 +276,7 @@ type Deco struct {
 	Style                            string
 	Thickness                        float32         // px
 	FromFont                         bool            // it's the font's
+	OfSize                           bool            // it goes by the font's size
 	Inset                            [2]style.Length // how much shorter lines are, at the start and end of all its text
 }
 
@@ -1580,7 +1581,7 @@ func decoOf(s *style.Style, size float32) Deco {
 		th = round(td.Thickness.Resolve(size))
 	}
 	return Deco{Underline: td.Underline, Overline: td.Overline, LineThrough: td.LineThrough,
-		Color: s.LineColor(), Style: td.Style, Thickness: th, FromFont: td.FromFont, Inset: td.Inset}
+		Color: s.LineColor(), Style: td.Style, Thickness: th, FromFont: td.FromFont, OfSize: td.Thickness.IsAuto() || td.Thickness.HasPct(), Inset: td.Inset}
 }
 
 // FontFamily is the family list text in style s is drawn in.

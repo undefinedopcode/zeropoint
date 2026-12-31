@@ -51,6 +51,7 @@ type Line struct {
 	// clearTo is where the floats that clears end (as Y is).
 	clearTo float32
 	room    lineRoom
+	scale   float32 // what its text is scaled by (text-fit), 0 for nothing
 }
 
 // FragKind is what a fragment shows.
@@ -92,9 +93,10 @@ type Frag struct {
 	Ascent  float32 // text: its font's, and the decorations' metrics
 	Metrics text.Metrics
 	mark    *emphasisMark
-	hidden  bool // cut off its line (cutLine): measured, not painted
-	extra   bool // painted in the place of what's hidden, not measured
-	look    *Box // on a ::first-line, Box as it is there (or nil)
+	hidden  bool    // cut off its line (cutLine): measured, not painted
+	extra   bool    // painted in the place of what's hidden, not measured
+	look    *Box    // on a ::first-line, Box as it is there (or nil)
+	scale   float32 // text-fit: how much larger its font is than its style's (0: it isn't)
 
 	rx, ry, rb float32 // X, Y and Baseline on the line, once it's placed
 }
@@ -102,8 +104,10 @@ type Frag struct {
 // lm are a font's line metrics as browsers round them.
 type lm struct {
 	a, d, normal float32
-	tm           text.Metrics
+	tm           textMetrics
 }
+
+type textMetrics = text.Metrics
 
 func (l *Layout) metrics(s *style.Style) lm {
 	if m, ok := l.lms[s]; ok {
@@ -309,7 +313,7 @@ func neverDrawn(r rune) bool {
 // in a line lh high: the leading's split as Blink does, the half above
 // the text rounded down to whole pixels.
 func leaded(a, d, lh float32) (up, down float32) {
-	up = a + float32(math.Floor(float64((lh-(a+d))/2)))
+	up = a + float32(math.Floor(float64((lh-(a+d))/2)+1e-3)) // (text-fit's aren't whole)
 	return up, lh - up
 }
 
@@ -357,7 +361,9 @@ type ifc struct {
 	tree         map[*Box]*Box // that's: the boxes its own are of
 	spread       filled        // what fills its columns, or it, an annotation
 	onlySpaces   bool
-	clones       []cloned // its boxes whose edges are on each of their lines
+	clones       []cloned        // its boxes whose edges are on each of their lines
+	tabs         map[int]float32 // how wide its tabs are, by rune, where they're not to go by where they are (textfit.go)
+	whole        *ifc            // what it's some items of, as they're shaped again
 }
 
 // cloned is an inline box with box-decoration-break: clone: its items, and
@@ -896,6 +902,9 @@ func (it *ifc) width(u int, x float32) float32 {
 		}
 		i := int(un.r) - in.from
 		if it.runes[un.r] == '\t' && in.pre {
+			if w, ok := it.tabs[int(un.r)]; ok {
+				return w
+			}
 			if in.tab <= 0 {
 				return 0
 			}
@@ -1122,7 +1131,7 @@ func (l *Layout) inline(b *Box, w, ownH float32, fc *floats, cx, cy float32) flo
 	}
 	keep = keep && b.line == nil
 	it := l.ifcOf(b, false)
-	lines := l.lines(it, w, ownH, fc, cx, cy)
+	lines := l.fitLines(it, w, ownH, fc, cx, cy)
 	var y float32
 	for _, ln := range lines {
 		y = max(y, ln.Y+ln.H+ln.clear)
@@ -1240,6 +1249,11 @@ func (l *Layout) atomic(b *Box, w, cbH float32) {
 // box at cx, cy among them. A float in the content goes on the line it's
 // met on if it fits there, and below it if not.
 func (l *Layout) lines(it *ifc, w, ownH float32, fc *floats, cx, cy float32) []*Line {
+	return l.linesFit(it, w, ownH, fc, cx, cy, nil)
+}
+
+// linesFit is lines, their text fitted to them as ft says (nil: not).
+func (l *Layout) linesFit(it *ifc, w, ownH float32, fc *floats, cx, cy float32, ft *fitting) []*Line {
 	l.atomics(it, w, ownH, false)
 	root := it.root
 	indent := root.Style.TextIndent.Resolve(w)
@@ -1301,7 +1315,12 @@ func (l *Layout) lines(it *ifc, w, ownH float32, fc *floats, cx, cy float32) []*
 		}
 		left, right := fc.lineBand(cy+y, max(strut, tall), cx, cx+w)
 		avail := right - left
-		lr := it.breakLine(start, avail, ind, false)
+		var lr lineRange
+		if ft != nil && ft.scale > 0 {
+			lr = ft.ranges[len(out)] // (as they were found)
+		} else {
+			lr = it.breakLine(start, avail, ind, false)
+		}
 		if fc != nil && len(fc.list) > 0 {
 			narrowed := left > cx+eps || right < cx+w-eps
 			if narrowed && it.root.Style.Wraps() && it.rangeWidth(lr, ind, false) > max(0, avail)+eps { // (beside a float wider than b, what has no width stays)
@@ -1333,7 +1352,14 @@ func (l *Layout) lines(it *ifc, w, ownH float32, fc *floats, cx, cy float32) []*
 		if again {
 			continue
 		}
-		ln, st := l.buildLine(it, lr, stack, avail, ind, lr.to >= n)
+		of, flr, scale := l.ofLine(ft, it, lr, stack, avail, ind)
+		ln, st := l.buildLine(of, flr, stack, avail, ind, lr.to >= n)
+		if scale != 1 {
+			ln.scale = scale
+			for i := range ln.Frags {
+				ln.Frags[i].scale = scale
+			}
+		}
 		if fc != nil && ln.H > max(strut, tall)+eps {
 			if x0, x1 := fc.lineBand(cy+y, ln.H, cx, cx+w); x0 > left+eps || x1 < right-eps {
 				tall = ln.H // (as tall as it is, others are beside it)
@@ -2175,7 +2201,7 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 			}
 			ma, md := bx.m.a, bx.m.d
 			if t := trimsOf(s); t != 0 {
-				over, under := l.edgeMetrics(s)
+				over, under := l.edgeMetrics(bx.s)
 				if startsUnder(f.Box) {
 					t = t&trimStart<<1 | t&trimEnd>>1
 				}
@@ -2217,7 +2243,7 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 	if lr.forced && brk >= 0 {
 		un := it.units[brk]
 		b, bx := it.items[un.it].box, &boxes[brkBox]
-		m, at := l.metrics(b.Style), brkX+shift+extra
+		m, at := l.metrics(it.items[un.it].s), brkX+shift+extra
 		if rtl {
 			at = shift - (width - used)
 		}

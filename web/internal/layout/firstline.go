@@ -132,8 +132,19 @@ func (l *Layout) lookFirst(f *ifc, ln *Line) {
 		return
 	}
 	m := l.metrics(s)
+	if ln.scale > 0 {
+		m = m.times(ln.scale, m.tm)
+	}
 	bg := &Box{Kind: Inline, Anonymous: true, Pseudo: "first-line", Style: s, Parent: f.root}
 	ln.Frags = append([]Frag{{Kind: FragBox, Box: bg, X: x0, W: x1 - x0, Y: ln.Baseline - m.a, H: m.a + m.d, Start: true, End: true}}, ln.Frags...)
+}
+
+// size is how large the font f's in is, which is s's.
+func (f *Frag) size(s *style.Style) float32 {
+	if f.scale > 0 {
+		return s.Font.Size * f.scale
+	}
+	return s.Font.Size
 }
 
 // drawn is f's box as it's drawn.

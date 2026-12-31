@@ -2154,6 +2154,9 @@ func (pt *painter) decorations(f *Frag, over bool, sh *shadowOf) {
 		}
 		// (from here to lines' drawing, in device pixels)
 		th := float64(d.Thickness) * k
+		if d.OfSize && f.scale > 0 {
+			th *= float64(f.scale)
+		}
 		if d.FromFont {
 			th = float64(f.Metrics.UnderlineThickness) * k
 		}
@@ -2179,12 +2182,12 @@ func (pt *painter) decorations(f *Frag, over bool, sh *shadowOf) {
 		if d.Underline {
 			y := max(1, math.Ceil(th/2))
 			if l := s.TextUnderlineOffset; !l.IsAuto() {
-				y = math.Round(float64(l.Resolve(s.Font.Size)) * k)
+				y = math.Round(float64(l.Resolve(f.size(s))) * k)
 			} else if s.TextUnderlinePosition == "from-font" {
 				y = float64(f.Metrics.UnderlinePos) * k
 			}
 			if underPosition(s) {
-				y = math.Floor(float64(f.Metrics.EmDescent+1+offsetOf(s)) * k)
+				y = math.Floor(float64(f.Metrics.EmDescent+1+offsetOf(f, s)) * k)
 			}
 			draw(y, th+1)
 		}
@@ -2286,10 +2289,10 @@ func underPosition(s *style.Style) bool {
 	return strings.Contains(s.TextUnderlinePosition, "under")
 }
 
-// offsetOf is s's text-underline-offset (auto: 0).
-func offsetOf(s *style.Style) float32 {
+// offsetOf is f's, styled s, text-underline-offset (auto: 0).
+func offsetOf(f *Frag, s *style.Style) float32 {
 	if o := s.TextUnderlineOffset; !o.IsAuto() {
-		return o.Resolve(s.Font.Size)
+		return o.Resolve(f.size(s))
 	}
 	return 0
 }
@@ -2322,10 +2325,10 @@ func (pt *painter) sideLines(f *Frag, d Deco, over bool, th, k float64, col styl
 		lang, _, _ := strings.Cut(langOf(f.Box), "-")
 		right = lang == "ja" || lang == "ko"
 	}
-	em := float64(s.Font.Size)/2 + 1
+	em := float64(f.size(s))/2 + 1
 	left := func(off float64) { draw(math.Floor((em+off)*k-mid), th+1) }
 	if d.Underline {
-		off := float64(offsetOf(s))
+		off := float64(offsetOf(f, s))
 		if right {
 			draw(math.Floor(-(em+off)*k-mid-thick), -(th + 1))
 		} else {

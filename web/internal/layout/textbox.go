@@ -233,6 +233,9 @@ func (l *Layout) trimOff(b *Box, ln *Line, side uint8) float32 {
 		s = b.line.Line
 	}
 	over, under := l.edgeMetrics(s)
+	if ln.scale > 0 {
+		over, under = over*ln.scale, under*ln.scale
+	}
 	if (side == trimStart) != startsUnder(b) { // (vertical-lr is turned over yet: its lines start at their undersides)
 		return ln.Baseline - over
 	}

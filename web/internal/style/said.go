@@ -17,7 +17,7 @@ import (
 // nSaid and nSaidInh are how many slots Style.Said and SaidInh have.
 const (
 	nSaid    = 95
-	nSaidInh = 30
+	nSaidInh = 31
 )
 
 // saidSlot is each said property's slot: in Said, or in SaidInh if
@@ -315,6 +315,37 @@ func init() {
 		return "", false
 	})
 	saidProp("overflow-anchor", "auto", false, oneOf("auto", "none"))
+	saidProp("text-fit", "none", true, func(c *computer, v []css.Token) (string, bool) {
+		ws := words(v)
+		if len(ws) == 0 {
+			return "", false
+		}
+		out := kw(ws[0])
+		if out == "none" && len(ws) == 1 {
+			return out, true
+		}
+		if out != "grow" && out != "shrink" {
+			return "", false
+		}
+		ws = ws[1:]
+		if len(ws) > 0 {
+			switch k := kw(ws[0]); k {
+			case "per-line", "per-line-all":
+				out += " " + k
+				ws = ws[1:]
+			case "consistent": // (what it is anyway)
+				ws = ws[1:]
+			}
+		}
+		if len(ws) == 1 {
+			l, ok := c.u.parseLength(ws[0], allowPct)
+			if !ok || !l.HasPct() {
+				return "", false
+			}
+			out, ws = out+" "+l.String(), nil
+		}
+		return out, len(ws) == 0
+	})
 	saidProp("math-shift", "normal", true, oneOf("normal", "compact"))
 	saidProp("initial-letter", "normal", false, func(c *computer, v []css.Token) (string, bool) {
 		if kw(v) == "normal" {

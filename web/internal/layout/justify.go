@@ -81,6 +81,9 @@ func ideograph(r rune) bool {
 // meets says whether an ideograph and a letter or number of another script
 // are either side of the end of rune i (text-autospace).
 func (it *ifc) meets(i int) bool {
+	if it.whole != nil {
+		it = it.whole
+	}
 	j := i + 1
 	for j < len(it.runes) && unicode.Is(unicode.M, it.runes[j]) {
 		j++
