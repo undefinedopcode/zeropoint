@@ -175,7 +175,14 @@ func (t *Table) indexEntry(s *String) entry {
 }
 
 // InternString is the atom of Go string s.
-func (t *Table) InternString(s string) Atom { return t.Intern(New(s)) }
+func (t *Table) InternString(s string) Atom {
+	if isASCII(s) { // (as its characters are kept: no String to make, for one t has)
+		if a, ok := t.lookup(false, s); ok {
+			return a
+		}
+	}
+	return t.Intern(New(s))
+}
 
 // IndexAtom is the atom of array index i (any index up to 2^32-2).
 func (t *Table) IndexAtom(i uint32) Atom {

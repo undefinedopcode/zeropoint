@@ -84,6 +84,14 @@ func (e *scriptEnv) setupEditing() {
 	})
 	e.streamOps(host)
 	e.optionOps(host)
+	host.SetOperation("formOwner", 1, func(c js.Call) js.Value {
+		if n := e.nodeOf(c.Arg(0)); n != nil {
+			if f := n.FormOwner(); f != nil {
+				return e.wrap(f)
+			}
+		}
+		return js.Null
+	})
 	host.SetOperation("sanitizeDoc", 2, func(c js.Call) js.Value {
 		root := e.nodeOf(c.Arg(0))
 		root.Doc().Shadows = true

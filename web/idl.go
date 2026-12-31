@@ -23,9 +23,11 @@ var idlLengthsText string
 type idlMember struct {
 	name    string
 	n       int
-	promise bool // it returns a promise
-	illegal bool // a constructor that only throws
-	length  bool // only its length's told (its errors are its own: a promise's, made later)
+	promise bool   // it returns a promise
+	illegal bool   // a constructor that only throws
+	length  bool   // only its length's told (its errors are its own: a promise's, made later)
+	failed  string // what its errors say first
+	refused string // (a constructor's) what a call without new says
 }
 
 // idlTable is idllengths.txt by interface ("window" for the window's
@@ -54,6 +56,18 @@ var idlTable = sync.OnceValue(func() map[string][]idlMember {
 		m.n, m.promise = n, len(rest) > 1 && rest[1] == "promise"
 		m.length = len(rest) > 1 && rest[1] == "length"
 		m.illegal = len(rest) > 1 && rest[1] == "illegal"
+		switch {
+		case iface == "window":
+			m.failed = "Failed to execute '" + m.name + "' on 'Window': "
+		case m.name == "":
+			m.failed = "Failed to construct '" + iface + "': "
+			m.refused = m.failed + "Please use the 'new' operator, this DOM object constructor cannot be called as a function."
+			if m.illegal {
+				m.refused = "Illegal constructor"
+			}
+		default:
+			m.failed = "Failed to execute '" + m.name + "' on '" + iface + "': "
+		}
 		t[iface] = append(t[iface], m)
 	}
 	return t
@@ -66,22 +80,20 @@ var idlTable = sync.OnceValue(func() map[string][]idlMember {
 func (e *scriptEnv) applyIDL(scope bool) {
 	g := e.vm.Global()
 	type site struct {
-		fn      *js.Object
-		method  string
-		ctor    string
-		n       int
-		promise bool
-		illegal bool
-		holder  *js.Object // where it is (nil: a constructor)
-		key     string
+		fn     *js.Object
+		holder *js.Object // where it is (nil: a constructor)
+		m      *idlMember
 	}
-	var sites []site
-	uses := map[*js.Object]int{}
-	add := func(holder *js.Object, fn *js.Object, method, ctor string, m idlMember) {
+	most := 2048
+	if scope {
+		most = 32
+	}
+	sites, uses := make([]site, 0, most), make(map[*js.Object]int, most)
+	add := func(holder *js.Object, fn *js.Object, m *idlMember) {
 		if fn == nil || !fn.IsFunction() {
 			return
 		}
-		sites = append(sites, site{fn, method, ctor, m.n, m.promise, m.illegal, holder, m.name})
+		sites = append(sites, site{fn, holder, m})
 		uses[fn]++
 	}
 	for iface, list := range idlTable() {
@@ -89,9 +101,10 @@ func (e *scriptEnv) applyIDL(scope bool) {
 			continue
 		}
 		if iface == "window" {
-			for _, m := range list {
+			for i := range list {
+				m := &list[i]
 				if v, ok := g.OwnData(m.name); ok {
-					add(g, v.Object(), "Failed to execute '"+m.name+"' on 'Window': ", "", m)
+					add(g, v.Object(), m)
 				}
 			}
 			continue
@@ -109,9 +122,10 @@ func (e *scriptEnv) applyIDL(scope bool) {
 		if p != nil {
 			c.Define("prototype", pv, 0)
 		}
-		for _, m := range list {
+		for i := range list {
+			m := &list[i]
 			if m.name == "" {
-				add(nil, c, "", "Failed to construct '"+iface+"': ", m)
+				add(nil, c, m)
 			} else if p != nil && m.length {
 				if v, ok := p.OwnData(m.name); ok && v.Object() != nil {
 					v.Object().Define("length", e.vm.ToValue(m.n), js.Configurable)
@@ -124,7 +138,7 @@ func (e *scriptEnv) applyIDL(scope bool) {
 					v, ok = g.OwnData(m.name)
 				}
 				if ok {
-					add(h, v.Object(), "Failed to execute '"+m.name+"' on '"+iface+"': ", "", m)
+					add(h, v.Object(), m)
 				}
 			}
 		}
@@ -149,7 +163,7 @@ func (e *scriptEnv) applyIDL(scope bool) {
 		if uses[fn] > 1 {
 			// (one two interfaces share, or two names: each its own,
 			// as Chrome's are)
-			if s.holder == nil && s.ctor != "Failed to construct '"+fn.Get("name").String()+"': " {
+			if s.holder == nil && s.m.failed != "Failed to construct '"+fn.Get("name").String()+"': " {
 				continue // (FeaturePolicy is PermissionsPolicy)
 			}
 		}
@@ -157,7 +171,7 @@ func (e *scriptEnv) applyIDL(scope bool) {
 			if fn = e.vm.CloneFunction(fn); fn == nil {
 				continue
 			}
-			s.holder.Define(s.key, fn.Value(), js.Writable|js.Enumerable|js.Configurable)
+			s.holder.Define(s.m.name, fn.Value(), js.Writable|js.Enumerable|js.Configurable)
 		}
 		recv := js.PlatformReceiver
 		switch {
@@ -168,13 +182,11 @@ func (e *scriptEnv) applyIDL(scope bool) {
 		case s.holder == target:
 			recv = js.TargetReceiver
 		}
-		e.vm.SetIDL(fn, s.method, s.ctor, s.n, s.promise, recv)
 		if s.holder == nil {
-			msg := s.ctor + "Please use the 'new' operator, this DOM object constructor cannot be called as a function."
-			if s.illegal {
-				msg = "Illegal constructor"
-			}
-			e.vm.OnlyNew(fn, msg)
+			e.vm.SetIDL(fn, "", s.m.failed, s.m.n, s.m.promise, recv)
+			e.vm.OnlyNew(fn, s.m.refused)
+		} else {
+			e.vm.SetIDL(fn, s.m.failed, "", s.m.n, s.m.promise, recv)
 		}
 	}
 }

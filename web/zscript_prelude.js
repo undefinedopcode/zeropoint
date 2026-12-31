@@ -103,14 +103,7 @@
     host.ceCall(el, f, args);
   }
   function isFace(el) { return faceElements.has(el) || !!(el.constructor && el.constructor.formAssociated === true); }
-  function faceOwner(el) {
-    if (el.hasAttribute("form") && el.isConnected) {
-      var f = el.ownerDocument.getElementById(el.getAttribute("form"));
-      return f && f.localName === "form" ? f : null;
-    }
-    for (var p = el.parentNode; p; p = p.parentNode) if (p.nodeType === 1 && p.localName === "form") return p;
-    return null;
-  }
+  function faceOwner(el) { return host.formOwner(el); }
   function faceDisabled(el) {
     if (el.hasAttribute("disabled")) return true;
     for (var c = el, p = el.parentElement; p; c = p, p = p.parentElement) {

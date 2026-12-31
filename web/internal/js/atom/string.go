@@ -49,17 +49,19 @@ func FromLatin1(s string) *String {
 
 // New is the string of Go string s (UTF-8; invalid bytes become U+FFFD).
 func New(s string) *String {
-	ascii := true
-	for i := 0; i < len(s); i++ {
-		if s[i] >= 0x80 {
-			ascii = false
-			break
-		}
-	}
-	if ascii {
+	if isASCII(s) {
 		return FromLatin1(s)
 	}
 	return FromUTF16(utf16.Encode([]rune(s)))
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
 }
 
 // FromUTF16 is the string of code units u, kept narrow when it can be.
