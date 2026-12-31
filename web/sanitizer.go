@@ -263,7 +263,7 @@ func (e *scriptEnv) htmlInto(n *dom.Node, where, markup, conf string, run bool) 
 		e.imgStart(f)
 	}
 	if run {
-		f.Unstart()
+		f.Unstart(markup)
 		e.envOf(n).trustWritten([]*dom.Node{f})
 	}
 	var kids []*dom.Node

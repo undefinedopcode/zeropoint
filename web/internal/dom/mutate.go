@@ -126,7 +126,7 @@ func (d *Document) ParseFragment(ctx *Node, s string, root *Node) *Node {
 			ns = ""
 			ctx = &Node{Type: ElementNode, Tag: "div", Atom: atom.Div, Parent: ctx.Parent}
 		}
-		if ns != "" && (ctx.Tag == "script" || ctx.Tag == "style") {
+		if ns != "" && (ctx.Tag == "script" || ctx.Tag == "style" || ctx.Tag == "template") {
 			// (markup in it is markup, as in any of theirs, not text as
 			// in HTML's)
 			ctx = &Node{Type: ElementNode, Namespace: ns, Tag: "g", Atom: atom.Lookup([]byte("g"))}
@@ -191,10 +191,21 @@ func (d *Document) fragmentParsed(f, ctx, root *Node) {
 
 // Unstart clears "already started" on the scripts in n's subtree, for
 // fragments whose scripts do run (createContextualFragment,
-// *HTMLUnsafe's runScripts).
-func (n *Node) Unstart() {
+// *HTMLUnsafe's runScripts). src is the markup they came from: one it
+// ends in, with no end tag, still doesn't.
+func (n *Node) Unstart(src string) {
+	open := n
+	for open.LastChild != nil {
+		open = open.LastChild
+	}
+	if open.Type == TextNode {
+		open = open.Parent
+	}
+	if src = LowerASCII(src); strings.Contains(src[max(strings.LastIndex(src, "<script"), 0):], "</script") {
+		open = nil
+	}
 	n.walkAll(func(x *Node) bool {
-		if x.Type == ElementNode && x.Tag == "script" {
+		if x.Type == ElementNode && x.Tag == "script" && x != open {
 			x.Started, x.ForceAsync = false, true
 		}
 		return true

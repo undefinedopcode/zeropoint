@@ -66,3 +66,15 @@ func TestTransformParse(t *testing.T) {
 		t.Errorf("%v", p)
 	}
 }
+
+// What a drawing program keeps in entities of its DOCTYPE is used.
+func TestOwnEntities(t *testing.T) {
+	d, err := Parse([]byte(`<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.0//EN" "svg10.dtd" [<!ENTITY ns "http://www.w3.org/2000/svg"><!ENTITY st0 "fill:#f00;">]>
+<svg xmlns="&ns;" width="10" height="10"><rect style="&st0;" width="10" height="10"/></svg>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := pixel(d.Render(10, 10), 10, 5, 5); p != [4]byte{255, 0, 0, 255} {
+		t.Error("drawn", p)
+	}
+}

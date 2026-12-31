@@ -213,7 +213,7 @@ func (e *scriptEnv) setupNet() {
 			k = k.Next
 		}
 		if run {
-			f.Unstart()
+			f.Unstart(c.Arg(1).String())
 			e.trustWritten([]*dom.Node{f})
 		}
 		e.upgradeAll(f)

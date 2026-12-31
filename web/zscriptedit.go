@@ -77,7 +77,7 @@ func (e *scriptEnv) setupEditing() {
 		if in = n; n != nil && (c.Arg(1).String() == "before" || c.Arg(1).String() == "after" || c.Arg(1).String() == "replace") {
 			in = n.Parent
 		}
-		if n != nil && !(c.Arg(5).Truthy() && in != nil && in.Type == dom.ElementNode && in.Tag == "script") {
+		if n != nil && !(c.Arg(5).Truthy() && in != nil && in.Type == dom.ElementNode && in.Tag == "script" && (in.Namespace == "" || in.Namespace == "svg")) {
 			e.htmlInto(n, c.Arg(1).String(), c.Arg(2).String(), c.Arg(3).String(), c.Arg(4).Truthy())
 		}
 		return js.Undefined

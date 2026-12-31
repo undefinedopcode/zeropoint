@@ -2534,7 +2534,7 @@ func (e *scriptEnv) markup(n, ctx *dom.Node, s, what string) *dom.Node {
 	}
 	if e.ttRun {
 		e.ttRun = false
-		f.Unstart()
+		f.Unstart(s)
 		e.envOf(n).trustWritten([]*dom.Node{f})
 		for k := f.FirstChild; k != nil; k = k.Next {
 			e.ttRan = append(e.ttRan, k)

@@ -8,11 +8,14 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"maps"
 	"regexp"
 	"strings"
 	"sync"
 
 	"golang.org/x/net/html/charset"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/xmlent"
 )
 
 // ParseXML reads an XML document (XHTML, SVG or any other XML) with
@@ -283,6 +286,14 @@ func (d *Document) parseXML(r io.Reader, charsetReader func(string, io.Reader) (
 			if xhtmlDoctypes[dt.Attr("public")] {
 				dec.Entity = xhtmlEntities()
 			}
+			if own := xmlent.Declared(string(t)); own != nil {
+				all := maps.Clone(dec.Entity)
+				if all == nil {
+					all = own
+				}
+				maps.Copy(all, own)
+				dec.Entity = all
+			}
 		}
 	}
 	if depth != base || frag == nil && d.DocumentElement() == nil {
@@ -348,6 +359,9 @@ func doctype(dir string, d *Document) *Node {
 	m := doctypeRE.FindStringSubmatch(dir)
 	if m == nil {
 		return nil
+	}
+	if rest := strings.TrimLeft(dir[len(m[0]):], " \t\r\n"); rest != "" && rest[0] != '[' {
+		return nil // (PUBLIC with no system identifier, say)
 	}
 	return d.NewDoctype(m[1], m[2]+m[3], m[4]+m[5]+m[6]+m[7])
 }

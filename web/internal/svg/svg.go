@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/undefinedopcode/zeropoint/internal/icon"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
+	"github.com/undefinedopcode/zeropoint/web/internal/xmlent"
 )
 
 // node is an element of the document.
@@ -123,6 +125,11 @@ func Parse(src []byte) (*Doc, error) {
 			return nil, err
 		}
 		switch t := tok.(type) {
+		case xml.Directive:
+			if own := xmlent.Declared(string(t)); own != nil {
+				dec.Entity = maps.Clone(xml.HTMLEntity)
+				maps.Copy(dec.Entity, own)
+			}
 		case xml.StartElement:
 			n := &node{name: t.Name.Local, attr: map[string]string{}, idx: count}
 			count++

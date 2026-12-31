@@ -49,7 +49,7 @@ func StreamFragment(ctx, into, ref *Node, o FragmentOptions) *FragmentStream {
 	switch c.Namespace {
 	case "":
 	case "svg", "math":
-		if c.Tag == "script" || c.Tag == "style" {
+		if c.Tag == "script" || c.Tag == "style" || c.Tag == "template" {
 			c.Tag = "g" // (markup in it is markup, as in any of theirs)
 		}
 	default:
