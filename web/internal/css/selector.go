@@ -1773,13 +1773,10 @@ func langMatches(lang, want string) bool {
 
 // checked says whether a box is checked, or an option selected.
 func checked(e *dom.Node) bool {
-	if e.State&dom.CheckedSet != 0 {
-		return e.State&dom.Checked != 0
-	}
 	switch {
 	case e.Is(atom.Input):
 		t := inputType(e)
-		return (t == "checkbox" || t == "radio") && e.HasAttr("checked")
+		return (t == "checkbox" || t == "radio") && e.IsChecked()
 	case e.Is(atom.Option):
 		return dom.Selected(e)
 	}

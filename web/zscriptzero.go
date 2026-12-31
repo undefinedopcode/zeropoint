@@ -625,6 +625,9 @@ func focusDelegate(n *dom.Node) *dom.Node {
 // requestSubmit() (as a submit button would).
 func (z *Zero) scriptSubmit(form *dom.Node, request bool, submitter *dom.Node) {
 	z.traceNote("submit " + describeNode(form))
+	if !form.Connected() {
+		return
+	}
 	// The script may have built the form, or changed its fields, in this
 	// same task (sign-in pages post that way): find the fields again.
 	if e := z.scriptsOn(); e != nil && z.cur.needs.has(dueTree) {

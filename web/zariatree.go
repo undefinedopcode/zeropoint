@@ -490,7 +490,7 @@ func (p *ariaPage) states(n *dom.Node, r string, focus bool, e *zp.WebElement) {
 	case "checkbox", "radio", "switch", "menuitemcheckbox", "menuitemradio":
 		x := dom.LowerASCII(ariaAttr(n, "checked"))
 		if f := p.z.fieldAt(n); f != nil && n.Is(atom.Input) {
-			set(p.z.form.value(f).checked, platform.A11yChecked)
+			set(n.IsChecked(), platform.A11yChecked)
 			set(n.State&dom.Indeterminate != 0, platform.A11yMixed)
 			break
 		}

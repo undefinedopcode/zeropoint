@@ -401,7 +401,7 @@ func (z *Zero) printField(n *dom.Node) (text string, on, ok bool) {
 	case fieldText, fieldTextArea:
 		return v.text, false, true
 	}
-	return "", v.checked, true
+	return "", f.n.IsChecked(), true
 }
 
 // ------------------------------------------------------------- @page --

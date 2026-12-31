@@ -349,6 +349,8 @@ func (d *Document) noteAttr(name string) {
 	switch name {
 	case "autofocus":
 		d.Autofocus = true
+	case "form":
+		d.formAttrs = true
 	case "inert":
 		d.Inerts = true
 	case "interestfor":

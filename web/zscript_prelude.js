@@ -6099,7 +6099,9 @@
     }, enumerable: true, configurable: true },
     files: { get: function files() {
       var dt = dtOf(this);
-      return fileList(shut(dt) ? [] : dt.items.filter(function (it) { return it.kind === "file"; }).map(function (it) { return it.data; }));
+      var out = shut(dt) ? [] : dt.items.filter(function (it) { return it.kind === "file"; }).map(function (it) { return it.data; });
+      var was = dt.files && filesOf(dt.files); // (the same list, till they change)
+      return was && was.length === out.length && out.every(function (x, i) { return x === was[i]; }) ? dt.files : dt.files = fileList(out);
     }, enumerable: true, configurable: true },
   });
   DataTransfer.prototype.getData = function getData(format) {
@@ -6323,7 +6325,7 @@
       },
       set: function value(v) {
         if (String(this.type) === "file") {
-          if (String(v) !== "") throw new DOMException("Failed to set the 'value' property on 'HTMLInputElement': This input element accepts a filename, which may only be programmatically set to the empty string.", "InvalidStateError");
+          if (v !== null && String(v) !== "") throw new DOMException("Failed to set the 'value' property on 'HTMLInputElement': This input element accepts a filename, which may only be programmatically set to the empty string.", "InvalidStateError");
           setFiles(this, fileList([])); return;
         }
         inValue.set.call(this, v);
@@ -6360,6 +6362,8 @@
     // what browsers check.
     var picker = function (I) {
       return function showPicker() {
+        if (host.framedElsewhere() && (I !== "HTMLInputElement" || this.type !== "file" && this.type !== "color"))
+          throw new DOMException("Failed to execute 'showPicker' on '" + I + "': " + I + "::showPicker() called from cross-origin iframe.", "SecurityError");
         if (this.disabled || this.readOnly && I === "HTMLInputElement")
           throw new DOMException("Failed to execute 'showPicker' on '" + I + "': HTMLInputElement::showPicker() cannot be used on immutable controls.", "InvalidStateError");
         if (!host.userActive(true))
@@ -6506,11 +6510,7 @@
   if (g.HTMLFormElement) {
     var formReset0 = g.HTMLFormElement.prototype.reset;
     def(g.HTMLFormElement.prototype, "reset", function reset() {
-      var ev = null, f = this;
-      var note = function (e) { if (e.target === f) ev = e; };
-      g.addEventListener("reset", note, true);
-      try { formReset0.call(this); } finally { g.removeEventListener("reset", note, true); }
-      if (!ev || ev.defaultPrevented) return;
+      if (!formReset0.call(this)) return;
       var els = formElements.call(this);
       for (var i = 0; i < els.length; i++) {
         var el = els[i];
@@ -6529,11 +6529,14 @@
     }
   })();
   var buildingEntries = new WeakSet();
+  var dirNamed = new Set(["hidden", "text", "search", "tel", "url", "email", "password", "submit"]); // (the types dirname's for)
+  var toWell = String.prototype.toWellFormed;
+  function wellFormed(s) { return toWell.call(s); }
   function FormData(form, submitter) {
     this[$$list] = [];
     var F = g.HTMLFormElement; // (none in a worker)
     if (form === undefined) return;
-    if (!F || !(form instanceof F)) throw new TypeError("Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.");
+    if (!F || !(form instanceof F) && !(host.isNode(form) && form.localName === "form")) throw new TypeError("Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.");
     if (submitter !== undefined && submitter !== null) {
       var st = submitter.localName === "button" ? (submitter.getAttribute("type") || "submit").toLowerCase() : submitter.localName === "input" ? submitter.type : "";
       if (!(submitter instanceof g.HTMLElement) || !(st === "submit" || st === "image" || submitter.localName === "button" && st !== "reset" && st !== "button"))
@@ -6541,7 +6544,9 @@
       if (submitter.form !== form) throw new DOMException("Failed to construct 'FormData': The specified element is not owned by this form element.", "NotFoundError");
     } else submitter = null;
     if (buildingEntries.has(form)) throw new DOMException("Failed to construct 'FormData': The form is constructing its entry list.", "InvalidStateError");
-    var list = this[$$list], els = formElements.call(form);
+    // (its controls' names and values, whole characters)
+    var list = this[$$list], add = function (k, v) { list.push([wellFormed(k), typeof v === "string" ? wellFormed(v) : v]); };
+    var els = host.formControls(form);
     for (var i = 0; i < els.length; i++) {
       var el = els[i];
       if (el.closest("datalist") || (faceElements.has(el) ? faceDisabled(el) : el.matches(":disabled"))) continue;
@@ -6549,31 +6554,32 @@
       if (faceValues.has(el)) {
         var fv = faceValues.get(el);
         if (fv instanceof FormData) { var fl = fv[$$list]; for (var j = 0; j < fl.length; j++) list.push([fl[j][0], fl[j][1]]); }
-        else if (fv !== null && el.getAttribute("name")) list.push([el.getAttribute("name"), fv]);
+        else if (fv !== null && el.getAttribute("name")) add(el.getAttribute("name"), fv);
         continue;
       }
       var name = el.name;
       if (el.localName === "button" || t === "submit" || t === "button" || t === "reset" || t === "image") {
         if (el !== submitter) continue;
-        if (t === "image") { var pre = name ? name + "." : ""; list.push([pre + "x", "0"], [pre + "y", "0"]); continue; }
+        if (t === "image") { var pre = name ? name + "." : ""; add(pre + "x", "0"); add(pre + "y", "0"); continue; }
       }
       if (!name || el.localName === "fieldset" || el.localName === "output" || el.localName === "object") continue;
       if ((t === "checkbox" || t === "radio") && !el.checked) continue;
       if (el.localName === "select") {
         var so = el.selectedOptions;
-        for (var k = 0; k < so.length; k++) if (!so[k].disabled) list.push([name, so[k].value]);
+        for (var k = 0; k < so.length; k++) if (!so[k].disabled) add(name, so[k].value);
         continue;
       }
       if (t === "file") {
         var fs = el.files;
-        if (!fs || !fs.length) list.push([name, new File([], "", { type: "application/octet-stream" })]);
-        else for (var m = 0; m < fs.length; m++) list.push([name, fs[m]]);
+        if (!fs || !fs.length) add(name, new File([], "", { type: "application/octet-stream" }));
+        else for (var m = 0; m < fs.length; m++) add(name, fs[m]);
         continue;
       }
-      if (t === "hidden" && name.toLowerCase() === "_charset_") { list.push([name, "UTF-8"]); continue; }
-      list.push([name, String(el.value)]);
-      var dn = el.getAttribute && (el.localName === "textarea" || el.localName === "input") ? el.getAttribute("dirname") : null;
-      if (dn) list.push([dn, "ltr"]);
+      if (t === "hidden" && name.toLowerCase() === "_charset_") { add(name, "UTF-8"); continue; }
+      var ta = el.localName === "textarea";
+      add(name, ta ? host.wrappedValue(el) : String(el.value));
+      var dn = ta || el.localName === "input" && dirNamed.has(t) ? el.getAttribute("dirname") : null;
+      if (dn) add(dn, el.matches(":dir(rtl)") ? "rtl" : "ltr");
     }
     buildingEntries.add(form);
     var told = Object.create(FormData.prototype); // (another object, of the same entries)

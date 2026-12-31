@@ -9,8 +9,15 @@ import (
 // what fetches it: as the URL standard has it (spaces, quotes and other
 // letters of a query escaped, backslashes, stray %s), where net/url's own
 // Parse would send them as they are, or refuse.
-func Ref(base *url.URL, s string) (*url.URL, error) {
-	if plain(s) || !ours(base, s) {
+func Ref(base *url.URL, s string) (*url.URL, error) { return RefIn(base, s, nil) }
+
+// RefIn is Ref for a page in encoding enc (nil: UTF-8): its queries are too.
+func RefIn(base *url.URL, s string, enc *Encoding) (*url.URL, error) {
+	if p := plain(s); p || !ours(base, s) {
+		if !p { // (what the standard takes out of any address)
+			s = strings.TrimFunc(s, func(r rune) bool { return r <= ' ' })
+			s = strings.NewReplacer("\t", "", "\n", "", "\r", "").Replace(s)
+		}
 		if base == nil {
 			return url.Parse(s)
 		}
@@ -29,7 +36,7 @@ func Ref(base *url.URL, s string) (*url.URL, error) {
 			return base.Parse(s)
 		}
 	}
-	u, err := Parse(s, b)
+	u, err := ParseIn(s, b, enc)
 	if err != nil {
 		return nil, err
 	}

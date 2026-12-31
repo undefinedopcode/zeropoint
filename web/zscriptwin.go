@@ -510,6 +510,9 @@ func (e *scriptEnv) setupForms() {
 				s = sanitizeValue(n, t, s)
 			}
 		}
+		if n.Is(atom.Textarea) {
+			s = crlf(s)
+		}
 		validityChanged(n)
 		if old, ok := value(n).(string); !ok || old != s {
 			if e.textSels == nil {
@@ -575,33 +578,7 @@ func (e *scriptEnv) setupForms() {
 			n.SetAttr("value", v.String())
 		}
 	})
-	e.acc(html, "checked", func(n *dom.Node) any {
-		fm, f := e.field(n)
-		if f == nil {
-			_, ok := attrValue(n, "checked")
-			return ok
-		}
-		return fm.value(f).checked
-	}, func(n *dom.Node, v js.Value) {
-		fm, f := e.field(n)
-		if f == nil {
-			if v.Truthy() {
-				n.SetAttr("checked", "")
-			} else {
-				n.RemoveAttr("checked")
-			}
-			return
-		}
-		if f.kind == fieldRadio && v.Truthy() {
-			fm.pick(f)
-		} else {
-			fm.value(f).checked = v.Truthy()
-		}
-		if fm == z.form && z.cur != nil {
-			z.checkedStates(z.cur) // :checked at once (matches(), querySelector)
-		}
-		changed(fm)
-	})
+	e.acc(html, "checked", func(n *dom.Node) any { return n.IsChecked() }, func(n *dom.Node, v js.Value) { n.SetChecked(v.Truthy()) })
 	e.acc(html, "type", func(n *dom.Node) any {
 		t := strings.ToLower(strings.TrimSpace(n.Attr("type")))
 		switch {
@@ -619,6 +596,9 @@ func (e *scriptEnv) setupForms() {
 		}
 		return t
 	}, func(n *dom.Node, v js.Value) { n.SetAttr("type", v.String()) })
+	for k, t := range map[string]string{"HTMLFieldSetElement": "fieldset", "HTMLOutputElement": "output"} {
+		e.acc(e.protos[k], "type", func(*dom.Node) any { return t }, nil)
+	}
 	e.acc(html, "options", func(n *dom.Node) any {
 		if n.Is(atom.Datalist) {
 			return e.live(n, "HTMLCollection", "options", true, options)
@@ -626,13 +606,15 @@ func (e *scriptEnv) setupForms() {
 		return e.live(n, "HTMLOptionsCollection", "options", true, options)
 	}, nil)
 	e.acc(html, "selectedOptions", func(n *dom.Node) any {
-		on := []*dom.Node{}
-		for _, o := range options(n) {
-			if dom.Selected(o) {
-				on = append(on, o)
+		return e.live(n, "HTMLCollection", "selectedOptions", false, func(n *dom.Node) []*dom.Node {
+			on := []*dom.Node{}
+			for _, o := range options(n) {
+				if dom.Selected(o) {
+					on = append(on, o)
+				}
 			}
-		}
-		return htmlColl(on)
+			return on
+		})
 	}, nil)
 	e.acc(html, "selectedIndex", func(n *dom.Node) any {
 		sel := dom.SelectedOption(n)
@@ -699,7 +681,11 @@ func (e *scriptEnv) setupForms() {
 		return ownerForm(n)
 	}, nil)
 	e.acc(html, "elements", func(n *dom.Node) any {
-		return e.live(n, "HTMLFormControlsCollection", "elements", false, formControls)
+		kind := "HTMLFormControlsCollection"
+		if !n.Is(atom.Form) {
+			kind = "HTMLCollection"
+		}
+		return e.live(n, kind, "elements", false, formControls)
 	}, nil)
 	e.acc(html, "length", func(n *dom.Node) any {
 		if n.Is(atom.Select) {
@@ -713,10 +699,10 @@ func (e *scriptEnv) setupForms() {
 		switch {
 		case n.Is(atom.Select): // options added (empty) or taken off the end
 			want := int(uint32(v.ToInteger()))
-			if want > 100000 {
+			os := options(n)
+			if want > len(os) && want > maxOptions {
 				return
 			}
-			os := options(n)
 			for i := len(os) - 1; i >= want; i-- {
 				if p := os[i].Parent; p != nil {
 					p.RemoveChild(os[i])
@@ -732,7 +718,9 @@ func (e *scriptEnv) setupForms() {
 		}
 	})
 	e.method(html, "submit", func(n *dom.Node, _ js.Call) any {
-		z.scriptSubmit(n, false, nil)
+		if x := e.envOf(n); n.Doc() == x.d.dom { // (its window's; one in no window goes nowhere)
+			x.z.scriptSubmit(n, false, nil)
+		}
 		return js.Undefined
 	})
 	e.method(html, "requestSubmit", func(n *dom.Node, c js.Call) any {
@@ -746,15 +734,20 @@ func (e *scriptEnv) setupForms() {
 				panic(e.domErr("NotFoundError", "Failed to execute 'requestSubmit' on 'HTMLFormElement': The specified element is not owned by this form element."))
 			}
 		}
-		z.scriptSubmit(n, true, sub)
+		if x := e.envOf(n); n.Doc() == x.d.dom {
+			x.z.scriptSubmit(n, true, sub)
+		}
 		return js.Undefined
 	})
 	e.method(html, "reset", func(n *dom.Node, _ js.Call) any {
-		if z.form != nil && e.fire(n, newEvent("reset", true, true)) {
-			z.resetFields(n)
+		if !e.fire(n, newEvent("reset", true, true)) {
+			return false
+		}
+		z.resetFields(n)
+		if z.form != nil {
 			changed(z.form)
 		}
-		return js.Undefined
+		return true // (the prelude's reset does the rest)
 	})
 	// Validity: an invalid control (one a constraint fails for) gets an
 	// invalid event.
@@ -776,7 +769,7 @@ func (e *scriptEnv) setupForms() {
 	e.method(html, "checkValidity", func(n *dom.Node, _ js.Call) any { return valid(n) })
 	e.method(html, "reportValidity", func(n *dom.Node, _ js.Call) any { return valid(n) })
 	e.method(html, "setCustomValidity", func(n *dom.Node, c js.Call) any {
-		if m := c.Arg(0).String(); m != "" {
+		if m := crlf(c.Arg(0).String()); m != "" {
 			if e.custom == nil {
 				e.custom = map[*dom.Node]string{}
 			}
@@ -821,7 +814,11 @@ func (e *scriptEnv) setupForms() {
 	for _, k := range []string{"width", "height"} {
 		k := k
 		e.acc(html, k, func(n *dom.Node) any {
-			if n.Is(atom.Img) {
+			button := n.Is(atom.Input)
+			if button && inputType(n) != "image" {
+				return 0
+			}
+			if n.Is(atom.Img) || button {
 				// (as it's laid out, whatever its attributes say)
 				if _, ok := e.rect(n); ok {
 					if w, h, ok := e.imgBox(n); ok {
@@ -835,7 +832,7 @@ func (e *scriptEnv) setupForms() {
 				}
 			}
 			r, ok := e.rect(n)
-			if !ok && n.Is(atom.Img) { // not shown: its own size
+			if !ok && (n.Is(atom.Img) || button) { // not shown: its own size
 				w, h := e.imgNatural(n)
 				r[2], r[3] = float32(w), float32(h)
 			}
@@ -2617,6 +2614,11 @@ func (e *scriptEnv) imgBox(n *dom.Node) (w, h float32, ok bool) {
 // imgNatural is an <img>'s natural size, in CSS px (0×0 until loaded).
 func (e *scriptEnv) imgNatural(n *dom.Node) (w, h int) {
 	u, density := e.imgSource(n)
+	if n.Is(atom.Input) {
+		if s := strings.TrimSpace(n.Attr("src")); s != "" {
+			u, density = e.resolve(s), 1
+		}
+	}
 	if u == "" {
 		return 0, 0
 	}

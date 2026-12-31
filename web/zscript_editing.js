@@ -456,7 +456,7 @@
     return true;
     function type(text, inputType, data) {
       var s = host.fieldState(f), max = get(f, "maxLength");
-      if (max >= 0 && get(f, "type") !== "number") text = text.slice(0, Math.max(0, max - (s[0].length - (s[2] - s[1]))));
+      if (max >= 0 && get(f, "type") !== "number") text = text.slice(0, Math.max(0, max - (s[0].length - (s[2] - s[1])))).replace(/[\ud800-\udbff]$/, "");
       edit(f, s[1], s[2], text, "type", inputType, data ? text : null);
     }
   }

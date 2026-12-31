@@ -5,6 +5,7 @@ package web
 // prototypes of the style declarations, dataset and media query lists.
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
@@ -485,33 +486,30 @@ func (e *scriptEnv) setupValidity(html *js.Object) {
 }
 
 // valueMissing says whether n is required and has no value (a box not
-// ticked, a radio group with none chosen).
+// ticked, a radio group with none chosen; only a field that takes text has
+// to be one that can be changed).
 func (e *scriptEnv) valueMissing(n *dom.Node) bool {
-	if !n.HasAttr("required") || !willValidate(n) || !(n.Is(atom.Input) || n.Is(atom.Textarea) || n.Is(atom.Select)) {
-		return false
-	}
-	o := e.wrap(n).Object()
-	if n.Is(atom.Input) {
-		switch inputType(n) {
+	if n.Is(atom.Input) && n.Namespace == "" {
+		switch t := inputType(n); t {
 		case "checkbox":
-			return !o.Get("checked").Truthy()
+			return n.HasAttr("required") && !n.IsChecked()
 		case "radio":
-			name := n.Attr("name")
-			root := n
-			for root.Parent != nil {
-				root = root.Parent
-			}
-			ticked := root.Find(func(x *dom.Node) bool {
-				return x.Is(atom.Input) && inputType(x) == "radio" && (x == n || name != "" && x.Attr("name") == name) &&
-					e.wrap(x).Object().Get("checked").Truthy()
-			})
-			return ticked == nil
+			group := n.RadioGroup()
+			return n.Attr("name") != "" && !n.IsChecked() && !slices.ContainsFunc(group, (*dom.Node).IsChecked) &&
+				(n.HasAttr("required") || slices.ContainsFunc(group, func(x *dom.Node) bool { return x.HasAttr("required") }))
+		case "file":
+			return n.HasAttr("required") && e.fieldValue(n) == ""
+		case "hidden", "range", "color", "submit", "image", "reset", "button":
+			return false
 		}
+	}
+	if !n.HasAttr("required") {
+		return false
 	}
 	if n.Is(atom.Select) {
 		return nothingChosen(n)
 	}
-	return o.Get("value").String() == ""
+	return (n.Is(atom.Input) || n.Is(atom.Textarea)) && !dom.Disabled(n) && !n.HasAttr("readonly") && e.fieldValue(n) == ""
 }
 
 // branded is a host object (a dynamic one, or a plain one) with kind's

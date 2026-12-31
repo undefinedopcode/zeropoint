@@ -1469,7 +1469,6 @@ func (z *Zero) takeNeeds(d *zeroDoc, ts *text.System) (afresh bool) {
 		}
 		d.memo.Reset()
 	}
-	z.checkedStates(d)
 	if d.fonts != nil && d.fonts.scan && !d.partial {
 		z.startFonts(d, false)
 	}
@@ -1595,7 +1594,6 @@ func (z *Zero) styleDoc(d *zeroDoc, v laidFor) *layout.Page {
 		d.styler.SetEnv(env)
 	}
 	z.motionOf(d)
-	z.checkedStates(d)
 	z.targetStyled(d)
 	d.styler.Compute(d.dom)
 	z.vtStyle(d)

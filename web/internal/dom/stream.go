@@ -489,6 +489,10 @@ func (b *Builder) put(parent, ref, n *Node) {
 		b.put(n, nil, k)
 	}
 	b.d.selectMade(n)
+	if n.Atom == atom.Input {
+		b.d.inputs = nil // (a document nobody's told of doesn't count what's put in)
+		n.radiosIn()
+	}
 	b.d.animationMade(n)
 	var sel *Node
 	switch {

@@ -37,15 +37,21 @@ func (e *scriptEnv) wrap(n *dom.Node) js.Value {
 	if x := e.realmFor(n); x != e {
 		return x.wrap(n) // another window's node: its realm's object
 	}
-	o := e.vm.NewObjectWithProto(e.protoFor(n))
+	var o *js.Object
+	switch {
+	case n.Is(atom.Form) && n.Namespace == "":
+		o = e.formObject(n)
+	case n.Is(atom.Select) && n.Namespace == "":
+		o = e.selectObject(n)
+	default:
+		o = e.vm.NewObjectWithProto(e.protoFor(n))
+	}
 	e.bindNode(o, n)
 	if n.Type == dom.DocumentNode {
 		e.ownLocation(o)
 	}
 	// (A proxy's node is its target's: nodeOf looks through it.)
 	switch {
-	case n.Is(atom.Form) && n.Namespace == "":
-		o = e.formProxy(o, n)
 	case n == e.d.dom.Root:
 		o = e.lastNamed(o, func(k string) js.Value { return e.documentNamed(e, k) }, func() []string { return e.namedIdx().names })
 	case n.Type == dom.DocumentNode && n.Doc() != nil && n == n.Doc().Root && e.docOwner(n.Doc()) != e && e.docOwner(n.Doc()) != nil:
@@ -1588,6 +1594,9 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 	form := e.protos["HTMLFormElement"]
 	e.acc(form, "action", func(n *dom.Node) any {
 		v, _ := attrValue(n, "action")
+		if v == "" {
+			return e.wrap(n).Object().Get("ownerDocument").Object().Get("URL")
+		}
 		return e.resolveFor(n, v)
 	}, func(n *dom.Node, v js.Value) { n.SetAttr("action", v.String()) })
 	e.acc(html, "nonce", func(n *dom.Node) any { return n.Nonce() }, func(n *dom.Node, v js.Value) { n.SetNonce(v.String()) })
@@ -1887,6 +1896,14 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 			still = o.Get("preventScroll").Truthy()
 			if v := o.Get("focusVisible"); !v.IsUndefined() {
 				visible = v.Truthy()
+			}
+		}
+		if n.Is(atom.Label) && n.Namespace == "" {
+			e.z.scriptStyled()
+			if ok, _ := focusable(n); !ok || !showsFor(n) {
+				if n = labelControl(n); n == nil {
+					return js.Undefined // (one that can't have it gives it to its control)
+				}
 			}
 		}
 		e.envOf(n).z.focusOn(n, !still, visible)

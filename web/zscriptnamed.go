@@ -14,6 +14,7 @@ package web
 // Several of a name are a RadioNodeList (a form's) or an HTMLCollection.
 
 import (
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -32,31 +33,105 @@ type namedIndex struct {
 	names []string
 }
 
-// formControls are the controls form n has (form.elements).
-func formControls(n *dom.Node) []*dom.Node { return formListed(n) }
+// formControls are the controls form.elements has: all but image buttons
+// (a fieldset's elements has those too).
+func formControls(n *dom.Node) []*dom.Node {
+	all := formListed(n)
+	if !n.Is(atom.Form) {
+		return all
+	}
+	return slices.DeleteFunc(all, imageButton)
+}
 
-// formNamed are form n's controls with this id or name (image buttons
-// aside), or else its images with it.
-func formNamed(n *dom.Node, name string) []*dom.Node {
-	if name == "" {
+func imageButton(x *dom.Node) bool { return x.Is(atom.Input) && inputType(x) == "image" }
+
+// formIndex is a form's controls and what they, and its images, are
+// called, as of its document's Shape and Names.
+type formIndex struct {
+	at       [2]uint64
+	controls []*dom.Node
+	byName   map[string][]*dom.Node
+	names    []string // in order
+	images   map[string][]*dom.Node
+	// past are the names something was got by: it's still found by them
+	// while it's the form's, whatever it's called now.
+	past map[string]*dom.Node
+}
+
+// formSym holds a form's index, on its wrapper.
+var formSym = js.NewSlotKey("form")
+
+// formIdx is form n's index, made again when it may have changed.
+func (e *scriptEnv) formIdx(n *dom.Node) *formIndex {
+	o := e.wrap(n).Object()
+	x, _ := o.Slot(formSym).(*formIndex)
+	if x == nil {
+		x = &formIndex{past: map[string]*dom.Node{}}
+		o.SetSlot(formSym, x)
+	}
+	d := n.Doc()
+	at := [2]uint64{d.Shape, d.Names}
+	if x.byName != nil && x.at == at {
+		return x
+	}
+	x.at, x.controls = at, formControls(n)
+	x.byName, x.images, x.names = map[string][]*dom.Node{}, map[string][]*dom.Node{}, nil
+	add := func(m map[string][]*dom.Node, c *dom.Node) {
+		id, name := c.ID(), c.Attr("name")
+		if id == name {
+			name = ""
+		}
+		for _, k := range []string{id, name} {
+			if k == "" {
+				continue
+			}
+			if x.byName[k] == nil && x.images[k] == nil {
+				x.names = append(x.names, k)
+			}
+			m[k] = append(m[k], c)
+		}
+	}
+	for _, c := range x.controls {
+		add(x.byName, c)
+	}
+	seen := map[*dom.Node]bool{}
+	img := func(c *dom.Node) {
+		if c.Is(atom.Img) && !seen[c] && c.FormOwner() == n {
+			seen[c] = true
+			add(x.images, c)
+		}
+	}
+	n.Walk(func(c *dom.Node) bool { img(c); return true })
+	for _, c := range n.FormOwns() { // (the parser's doing)
+		img(c)
+	}
+	for k, c := range x.past {
+		if c.FormOwner() != n {
+			delete(x.past, k)
+		}
+	}
+	return x
+}
+
+// named are the form's controls with this id or name, or else its images
+// with it, or else what was once found by it.
+func (x *formIndex) named(k string) []*dom.Node {
+	if k == "" {
 		return nil
 	}
-	is := func(x *dom.Node) bool { return x.ID() == name || x.Attr("name") == name }
-	var out []*dom.Node
-	for _, c := range formControls(n) {
-		if is(c) && !(c.Is(atom.Input) && inputType(c) == "image") {
-			out = append(out, c)
-		}
+	ns := x.byName[k]
+	if len(ns) == 0 {
+		ns = x.images[k]
 	}
-	if len(out) == 0 {
-		out = descendants(n, func(x *dom.Node) bool { return x.Is(atom.Img) && is(x) })
-		for _, x := range n.FormOwns() { // (the parser's doing)
-			if x.Is(atom.Img) && is(x) {
-				out = append(out, x)
-			}
+	switch len(ns) {
+	case 0:
+		if c := x.past[k]; c != nil {
+			return []*dom.Node{c}
 		}
+	case 1:
+		x.past[k] = ns[0]
 	}
-	return out
+	return ns
 }
 
 // named is what a name gives: the one element (an iframe's window), or
@@ -74,26 +149,84 @@ func (e *scriptEnv) named(ns []*dom.Node, kind string) js.Value {
 	return e.listObj(kind, ns).Value()
 }
 
-// formProxy is form n's wrapper o with its named and indexed controls.
-func (e *scriptEnv) formProxy(o *js.Object, n *dom.Node) *js.Object {
-	get := func(_ *js.Object, k string) (js.Value, bool) {
-		if i, err := strconv.Atoi(k); err == nil && strconv.Itoa(i) == k {
-			if cs := formControls(n); i >= 0 && i < len(cs) {
-				return e.wrap(cs[i]), true
+// formObject is form n's wrapper: its controls by index and by name.
+func (e *scriptEnv) formObject(n *dom.Node) *js.Object {
+	return e.vm.NewIndexedHost(e.protoFor(n), js.Indexed{
+		Length: func() int { return len(e.formIdx(n).controls) },
+		Item:   func(i int) js.Value { return e.wrap(e.formIdx(n).controls[i]) },
+		Named: func(k string) (js.Value, bool) {
+			ns := e.formIdx(n).named(k)
+			if len(ns) > 1 {
+				return e.controlsNamed(n, k), true
 			}
-			return js.Undefined, false
-		}
-		v := e.named(formNamed(n, k), "RadioNodeList")
-		return v, !v.IsUndefined()
-	}
-	has := func(_ *js.Object, k string) (bool, bool) {
-		if i, err := strconv.Atoi(k); err == nil && strconv.Itoa(i) == k {
-			return true, i >= 0 && i < len(formControls(n))
-		}
-		return true, len(formNamed(n, k)) > 0
-	}
-	return e.hostProxy(o, get, has)
+			v := e.named(ns, "RadioNodeList")
+			return v, !v.IsUndefined()
+		},
+		Names: func() []string {
+			x := e.formIdx(n)
+			out := slices.Clone(x.names)
+			for _, k := range slices.Sorted(maps.Keys(x.past)) {
+				if !slices.Contains(out, k) {
+					out = append(out, k)
+				}
+			}
+			return out
+		},
+		Override: true,
+	})
 }
+
+// controlsNamed are form n's controls called name, live: the same list
+// each time.
+func (e *scriptEnv) controlsNamed(n *dom.Node, name string) js.Value {
+	return e.live(n, "RadioNodeList", name, false, func(n *dom.Node) []*dom.Node { return e.formIdx(n).named(name) })
+}
+
+// selectObject is select n's wrapper: its options by index, settable.
+func (e *scriptEnv) selectObject(n *dom.Node) *js.Object {
+	l := &liveList{root: n, find: options, tree: true}
+	return e.vm.NewIndexedHost(e.protoFor(n), js.Indexed{
+		Length: func() int { return len(l.nodes()) },
+		Item:   func(i int) js.Value { return e.wrap(l.nodes()[i]) },
+		Set:    func(i int, v js.Value) { e.setOption(n, i, v, "HTMLSelectElement") },
+	})
+}
+
+// setOption makes v select n's option i: in place of the one there, or
+// after as many blank ones as it takes (null: it's taken out).
+func (e *scriptEnv) setOption(n *dom.Node, i int, v js.Value, iface string) {
+	os := options(n)
+	if v.IsNullish() {
+		if i < len(os) && os[i].Parent != nil {
+			os[i].Parent.RemoveChild(os[i])
+		}
+		return
+	}
+	o := e.nodeOf(v)
+	if o == nil || !o.Is(atom.Option) || o.Namespace != "" {
+		panic(e.vm.TypeError("Failed to set an indexed property [" + strconv.Itoa(i) + "] on '" + iface + "': Failed to convert value to 'HTMLOptionElement'."))
+	}
+	if i < len(os) {
+		if old := os[i]; old != o {
+			old.Parent.InsertBefore(o, old)
+			if old.Parent != nil {
+				old.Parent.RemoveChild(old)
+			}
+		}
+		return
+	}
+	if i >= maxOptions {
+		return
+	}
+	for range i - len(os) {
+		n.AppendChild(n.Doc().NewElement("option"))
+	}
+	n.AppendChild(o)
+}
+
+// maxOptions is how many options setting a length or an index gives a
+// select at most.
+const maxOptions = 100000
 
 // lastNamed is a proxy for o that, for a name o doesn't have, gives what
 // look finds (the document's named elements, after its own members).
@@ -179,7 +312,7 @@ func (e *scriptEnv) elementScope(n *dom.Node) js.Value {
 	o := e.wrap(n).Object()
 	shared := e.protos["HTMLElement"]
 	has := func(t *js.Object, k string) bool {
-		if n.Is(atom.Form) && len(formNamed(n, k)) > 0 {
+		if n.Is(atom.Form) && len(e.formIdx(n).named(k)) > 0 {
 			return true
 		}
 		for p := t; p != nil; p = p.Proto() {

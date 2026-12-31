@@ -165,9 +165,8 @@ const (
 	Target
 	// Custom marks a custom element that's been upgraded (defined).
 	Custom
-	// CheckedSet says the engine has the element's checkedness (a
-	// checkbox or radio a form has), and Checked is it: it's no longer
-	// its checked attribute.
+	// CheckedSet says Checked is the input's checkedness: it's no longer
+	// just whether it has a checked attribute (see checked.go).
 	CheckedSet
 	// Fullscreen is the Fullscreen API's fullscreen flag (:fullscreen).
 	Fullscreen
@@ -209,6 +208,9 @@ const (
 	Buffering
 	Muted
 	MediaTold
+	// CheckDirty says an input's checkedness was set (or cloned so): its
+	// checked attribute no longer changes it.
+	CheckDirty
 )
 
 // InTop are the states of what's in the top layer.
@@ -389,6 +391,11 @@ type Document struct {
 	// changes; QueueSelect runs f in a microtask (nil: at once).
 	SelectChanged func(sel *Node)
 	QueueSelect   func(f func())
+	// CheckMoved, if set, is told of an input's checkedness changing.
+	CheckMoved func(n *Node)
+	formAttrs  bool    // something has had a form attribute
+	inputs     []*Node // the page's inputs, as of inputsAt (inputsOf)
+	inputsAt   uint64
 	// Moving: moveBefore is at work.
 	Moving bool
 	owned  bool // some control's a form's by the parser's doing
@@ -945,6 +952,10 @@ func (n *Node) attrHook(name, ns, old string, had bool) {
 	foreign := (&Attr{Name: name, NS: ns}).foreign()
 	if !foreign {
 		defer n.selectAttr(name, had)
+		defer n.checkAttr(name, had)
+		if name == "id" && n.doc != nil && n.doc.formAttrs && n.Is(atom.Form) {
+			defer n.RootOf().radiosOwned(old, n.ID())
+		}
 	}
 	if name == "form" && !foreign && !n.Is(atom.Img) {
 		n.disown()
@@ -1258,6 +1269,7 @@ func (n *Node) InsertBefore(c, ref *Node) {
 	if sel == nil || c.Parent != nil && c.selectAbove0() == sel {
 		c.selectInserted(sel)
 	}
+	c.radiosIn()
 }
 
 // RemoveChild takes c out of n. It says false if what Removing did had c
@@ -1300,6 +1312,7 @@ func (n *Node) RemoveChild(c *Node) bool {
 	if sel != nil {
 		sel.selectRemoved()
 	}
+	c.radiosOwned()
 	return true
 }
 

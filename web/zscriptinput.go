@@ -11,6 +11,7 @@ package web
 import (
 	"math"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -118,7 +119,11 @@ func selectable(n *dom.Node) bool {
 	if !n.Is(atom.Input) {
 		return false
 	}
-	switch inputType(n) {
+	return selectableType(inputType(n))
+}
+
+func selectableType(t string) bool {
+	switch t {
 	case "text", "search", "url", "tel", "password":
 		return true
 	}
@@ -139,6 +144,45 @@ func inputType(n *dom.Node) string {
 // noDirection is the direction of a selection that has none: Chrome's are
 // all forward or backward but on a Mac.
 var noDirection = map[bool]string{true: "none", false: "forward"}[runtime.GOOS == "darwin"]
+
+// wrappedText is textarea n's value as its form sends it: broken into
+// lines no longer than its cols, if it wraps hard.
+func wrappedText(n *dom.Node, v string) string {
+	if dom.LowerASCII(n.Attr("wrap")) != "hard" {
+		return v
+	}
+	cols := 20
+	if i, ok := parseHTMLInt(n.Attr("cols")); ok && i > 0 {
+		cols = int(i)
+	}
+	lines := strings.Split(v, "\n")
+	for i, l := range lines {
+		var out []string
+		rest := []rune(l)
+		for {
+			at, end := 0, 0 // where it may break, and does
+			for k, r := range rest {
+				if r == ' ' {
+					at = k + 1 // (after the spaces, which may hang over)
+				} else if k >= cols {
+					if end = at; end == 0 {
+						end = cols // (a word longer than the line)
+					}
+					break
+				}
+			}
+			if end == 0 {
+				break
+			}
+			out, rest = append(out, string(rest[:end])), rest[end:]
+		}
+		lines[i] = strings.Join(append(out, string(rest)), "\n")
+	}
+	return strings.Join(lines, "\n")
+}
+
+// ulong is v as WebIDL's unsigned long (-1 is the largest).
+func ulong(v js.Value) int { return int(uint32(toInt32(v.ToNumber()))) }
 
 func u16len(s string) int { return len(utf16.Encode([]rune(s))) }
 
@@ -163,12 +207,13 @@ func (e *scriptEnv) setupInput() {
 		if s.runes {
 			return &textSel{min(runesToU16(v, s.start), l), min(runesToU16(v, s.end), l), s.dir, false}
 		}
-		return &textSel{min(s.start, l), min(s.end, l), s.dir, false}
+		s.start, s.end = min(s.start, l), min(s.end, l) // (for good: it's shorter now, if it gets longer again)
+		return &textSel{s.start, s.end, s.dir, false}
 	}
 	notSel := func(n *dom.Node, what string) {
 		panic(e.domErr("InvalidStateError", "Failed to "+what+" on 'HTMLInputElement': The input element's type ('"+inputType(n)+"') does not support selection."))
 	}
-	setSel := func(n *dom.Node, start, end int, dir string) {
+	setSel := func(n *dom.Node, start, end int, dir string, typed bool) {
 		v := value(n)
 		l := u16len(v)
 		end = max(0, min(end, l))
@@ -184,7 +229,7 @@ func (e *scriptEnv) setupInput() {
 		if old.start == start && old.end == end && old.dir == dir {
 			return
 		}
-		e.selEvents(n, start != end)
+		e.selEvents(n, start != end || !typed)
 		// The control's caret goes there too: the end, or the start for
 		// a backward selection.
 		if f := e.z.fieldAt(n); f != nil && e.z.form != nil {
@@ -207,7 +252,7 @@ func (e *scriptEnv) setupInput() {
 			}
 			e.edited[n] = true // (its change comes as it loses the focus)
 		}
-		setSel(n, start, end, noDirection)
+		setSel(n, start, end, noDirection, true)
 	}
 	for _, p := range []*js.Object{in, ta} {
 		for _, k := range []string{"selectionStart", "selectionEnd", "selectionDirection"} {
@@ -231,12 +276,12 @@ func (e *scriptEnv) setupInput() {
 				s := sel(n)
 				switch k {
 				case "selectionStart":
-					x := int(v.ToInteger())
-					setSel(n, x, max(x, s.end), s.dir)
+					x := ulong(v)
+					setSel(n, x, max(x, s.end), s.dir, false)
 				case "selectionEnd":
-					setSel(n, s.start, int(v.ToInteger()), s.dir)
+					setSel(n, s.start, ulong(v), s.dir, false)
 				default:
-					setSel(n, s.start, s.end, v.String())
+					setSel(n, s.start, s.end, v.String(), false)
 				}
 			})
 		}
@@ -248,12 +293,12 @@ func (e *scriptEnv) setupInput() {
 			if !c.Arg(2).IsUndefined() {
 				dir = c.Arg(2).String()
 			}
-			setSel(n, int(c.Arg(0).ToInteger()), int(c.Arg(1).ToInteger()), dir)
+			setSel(n, ulong(c.Arg(0)), ulong(c.Arg(1)), dir, false)
 			return js.Undefined
 		})
 		e.method(p, "select", func(n *dom.Node, _ js.Call) any {
 			if selectable(n) {
-				setSel(n, 0, u16len(value(n)), noDirection)
+				setSel(n, 0, u16len(value(n)), noDirection, false)
 				if ok, _ := focusable(n); ok && n.Connected() { // (browsers focus it too)
 					e.envOf(n).z.scriptFocus(n)
 				}
@@ -269,7 +314,7 @@ func (e *scriptEnv) setupInput() {
 			s := sel(n)
 			start, end, mode := s.start, s.end, "preserve"
 			if len(c.Args) >= 3 {
-				start, end = int(c.Arg(1).ToInteger()), int(c.Arg(2).ToInteger())
+				start, end = ulong(c.Arg(1)), ulong(c.Arg(2))
 				if start > end {
 					panic(e.domErr("IndexSizeError", "Failed to execute 'setRangeText' on 'HTMLInputElement': The provided start value ("+
 						strconv.Itoa(start)+") is larger than the provided end value ("+strconv.Itoa(end)+")."))
@@ -293,18 +338,18 @@ func (e *scriptEnv) setupInput() {
 				ss, se = newEnd, newEnd
 			default: // preserve
 				delta := len(repl) - (end - start)
-				fix := func(x int) int {
+				fix := func(x, at int) int {
 					switch {
 					case x > end:
 						return x + delta
 					case x > start:
-						return start
+						return at
 					}
 					return x
 				}
-				ss, se = fix(ss), fix(se)
+				ss, se = fix(ss, start), fix(se, newEnd)
 			}
-			setSel(n, ss, se, s.dir)
+			setSel(n, ss, se, s.dir, false)
 			return js.Undefined
 		})
 		e.acc(p, "labels", func(n *dom.Node) any {
@@ -345,11 +390,11 @@ func (e *scriptEnv) setupInput() {
 		}
 		return nil
 	}, nil)
-	for _, k := range [][2]string{{"autocomplete", "autocomplete"}, {"dirName", "dirname"}} {
-		k := k
-		e.acc(ta, k[0], func(n *dom.Node) any { v, _ := attrValue(n, k[1]); return v },
-			func(n *dom.Node, v js.Value) { n.SetAttr(k[1], v.String()) })
+	for _, p := range []*js.Object{in, ta, e.protos["HTMLSelectElement"]} {
+		e.acc(p, "autocomplete", func(n *dom.Node) any { return autofill(n) }, func(n *dom.Node, v js.Value) { n.SetAttr("autocomplete", v.String()) })
 	}
+	e.acc(ta, "dirName", func(n *dom.Node) any { v, _ := attrValue(n, "dirname"); return v },
+		func(n *dom.Node, v js.Value) { n.SetAttr("dirname", v.String()) })
 	e.acc(ta, "textLength", func(n *dom.Node) any { return u16len(value(n)) }, nil)
 
 	reflect := func(prop, attr string) {
@@ -375,14 +420,14 @@ func (e *scriptEnv) setupInput() {
 	}
 	// indeterminate is a state of the element's own, not an attribute.
 	e.acc(in, "indeterminate", func(n *dom.Node) any { return n.State&dom.Indeterminate != 0 }, func(n *dom.Node, v js.Value) {
-		e.z.setState(n, dom.Indeterminate, v.Truthy())
+		n.SetIndeterminate(v.Truthy())
 	})
 	e.acc(in, "list", func(n *dom.Node) any {
 		id := n.Attr("list")
 		if id == "" {
 			return nil
 		}
-		if d := e.d.dom.Root.Find(func(x *dom.Node) bool { return x.ID() == id }); d != nil && d.Is(atom.Datalist) {
+		if d := n.RootOf().Find(func(x *dom.Node) bool { return x.ID() == id }); d != nil && d.Is(atom.Datalist) {
 			return e.wrap(d)
 		}
 		return nil
@@ -395,11 +440,14 @@ func (e *scriptEnv) setupInput() {
 		return x
 	}, func(n *dom.Node, v js.Value) {
 		t := inputType(n)
+		if math.IsInf(v.ToNumber(), 0) {
+			panic(vm.TypeError("Failed to set the 'valueAsNumber' property on 'HTMLInputElement': The value provided is infinite."))
+		}
 		if _, ok := numericTypes[t]; !ok {
 			panic(e.domErr("InvalidStateError", "Failed to set the 'valueAsNumber' property on 'HTMLInputElement': This input element does not support Number values."))
 		}
 		f := v.ToNumber()
-		if math.IsNaN(f) || math.IsInf(f, 0) {
+		if math.IsNaN(f) {
 			setValue(n, "")
 			return
 		}
@@ -425,17 +473,16 @@ func (e *scriptEnv) setupInput() {
 		return d
 	}, func(n *dom.Node, v js.Value) {
 		t := inputType(n)
+		o := v.Object()
+		if !v.IsNull() && (o == nil || o.Class() != "Date") {
+			panic(vm.TypeError("Failed to set the 'valueAsDate' property on 'HTMLInputElement': The provided value is not a Date."))
+		}
 		if t != "date" && t != "month" && t != "week" && t != "time" {
 			panic(e.domErr("InvalidStateError", "Failed to set the 'valueAsDate' property on 'HTMLInputElement': This input element does not support Date values."))
 		}
 		if v.IsNull() {
 			setValue(n, "")
 			return
-		}
-		o := v.Object()
-		ok := o != nil
-		if !ok {
-			panic(vm.TypeError("Failed to set the 'valueAsDate' property on 'HTMLInputElement': The provided value is not a Date."))
 		}
 		ms := math.NaN()
 		if f, ok := assertFunction(o.Get("getTime")); ok {
@@ -485,12 +532,11 @@ var stepScale = map[string]float64{"number": 1, "range": 1, "date": 86400000, "m
 // month, milliseconds since midnight for a time.
 func valueNumber(t, v string) (float64, bool) {
 	v = strings.TrimSpace(v)
-	parse := func(layout string) (float64, bool) {
-		d, err := time.Parse(layout, v)
-		if err != nil {
-			return math.NaN(), false
-		}
-		return float64(d.UnixMilli()), true
+	date := func(y, m, d string) float64 {
+		return float64(time.Date(atoi(y), time.Month(atoi(m)), atoi(d), 0, 0, 0, 0, time.UTC).UnixMilli())
+	}
+	clock := func(m []string) float64 { // (reTime's)
+		return float64(atoi(m[1])*3600000 + atoi(m[2])*60000 + atoi(m[3])*1000 + atoi((m[4] + "000")[:3]))
 	}
 	switch t {
 	case "number", "range":
@@ -500,53 +546,37 @@ func valueNumber(t, v string) (float64, bool) {
 		}
 		return x, true
 	case "date":
-		return parse("2006-01-02")
+		if validDate(v) {
+			m := reDate.FindStringSubmatch(v)
+			return date(m[1], m[2], m[3]), true
+		}
 	case "datetime-local":
-		for _, l := range []string{"2006-01-02T15:04", "2006-01-02T15:04:05", "2006-01-02T15:04:05.999", "2006-01-02 15:04"} {
-			if x, ok := parse(l); ok {
-				return x, true
+		if i := strings.IndexAny(v, "T "); i > 0 && validDate(v[:i]) {
+			if _, ok := normTime(v[i+1:]); ok {
+				m := reDate.FindStringSubmatch(v[:i])
+				return date(m[1], m[2], m[3]) + clock(reTime.FindStringSubmatch(v[i+1:])), true
 			}
 		}
-		return math.NaN(), false
 	case "month":
-		d, err := time.Parse("2006-01", v)
-		if err != nil {
-			return math.NaN(), false
+		if validMonth(v) {
+			m := reMonth.FindStringSubmatch(v)
+			return float64((atoi(m[1])-1970)*12 + atoi(m[2]) - 1), true
 		}
-		return float64((d.Year()-1970)*12 + int(d.Month()) - 1), true
 	case "week":
-		var y, w int
-		if _, err := fmtSscan(v, &y, &w); err != nil || w < 1 || w > 53 {
-			return math.NaN(), false
+		if !validWeek(v) {
+			break
 		}
 		// Monday of ISO week 1 is the Monday of the week with 4 January.
-		jan4 := time.Date(y, 1, 4, 0, 0, 0, 0, time.UTC)
+		m := reWeek.FindStringSubmatch(v)
+		jan4 := time.Date(atoi(m[1]), 1, 4, 0, 0, 0, 0, time.UTC)
 		mon := jan4.AddDate(0, 0, -((int(jan4.Weekday()) + 6) % 7))
-		return float64(mon.AddDate(0, 0, 7*(w-1)).UnixMilli()), true
+		return float64(mon.AddDate(0, 0, 7*(atoi(m[2])-1)).UnixMilli()), true
 	case "time":
-		for _, l := range []string{"15:04", "15:04:05", "15:04:05.999"} {
-			if d, err := time.Parse(l, v); err == nil {
-				return float64(d.Hour()*3600000 + d.Minute()*60000 + d.Second()*1000 + d.Nanosecond()/1e6), true
-			}
+		if _, ok := normTime(v); ok {
+			return clock(reTime.FindStringSubmatch(v)), true
 		}
 	}
 	return math.NaN(), false
-}
-
-// fmtSscan reads a week value, "2026-W49".
-func fmtSscan(v string, y, w *int) (int, error) {
-	i := strings.Index(v, "-W")
-	if i != 4 {
-		return 0, strconv.ErrSyntax
-	}
-	var err error
-	if *y, err = strconv.Atoi(v[:4]); err != nil {
-		return 0, err
-	}
-	if *w, err = strconv.Atoi(v[6:]); err != nil {
-		return 1, err
-	}
-	return 2, nil
 }
 
 // numberValue is the value for x in type t's terms (valueNumber's inverse).
@@ -573,6 +603,7 @@ func dateValue(t string, ms float64) string {
 		y, w := d.ISOWeek()
 		return strconv.Itoa(y) + "-W" + pad2(w)
 	case "time":
+		d = time.UnixMilli(int64(math.Mod(ms, 86400000))).UTC() // (however many days it's said to be)
 		if d.Nanosecond() != 0 {
 			return d.Format("15:04:05.000")
 		}
@@ -581,7 +612,10 @@ func dateValue(t string, ms float64) string {
 		}
 		return d.Format("15:04")
 	case "datetime-local":
-		if d.Second() != 0 || d.Nanosecond() != 0 {
+		if d.Nanosecond() != 0 {
+			return d.Format("2006-01-02T15:04:05.000")
+		}
+		if d.Second() != 0 {
 			return d.Format("2006-01-02T15:04:05")
 		}
 		return d.Format("2006-01-02T15:04")
@@ -601,27 +635,81 @@ func pad2(i int) string {
 func labelsOf(n *dom.Node) []*dom.Node {
 	id := n.ID()
 	var out []*dom.Node
-	root := n
-	for root.Parent != nil {
-		root = root.Parent
+	if !labelable(n) {
+		return out
 	}
-	root.Walk(func(x *dom.Node) bool {
+	n.RootOf().Walk(func(x *dom.Node) bool {
 		if !x.Is(atom.Label) {
 			return true
 		}
-		if f, ok := attrValue(x, "for"); ok {
-			if id != "" && f == id {
-				out = append(out, x)
-			}
+		if f, ok := attrValue(x, "for"); ok && (id == "" || f != id) {
 			return true
 		}
-		if first := x.Find(func(c *dom.Node) bool { return c != x && labelable(c) }); first == n {
+		if labelControl(x) == n {
 			out = append(out, x)
 		}
 		return true
 	})
 	return out
 }
+
+// autofill is n's autocomplete property: its attribute if that's what the
+// Standard has it say, tidied, or nothing.
+func autofill(n *dom.Node) string {
+	ts := strings.Fields(dom.LowerASCII(n.Attr("autocomplete")))
+	i := len(ts) - 1
+	if i < 0 {
+		return ""
+	}
+	f := ts[i]
+	if f == "on" || f == "off" {
+		if i > 0 || n.Is(atom.Input) && inputType(n) == "hidden" {
+			return ""
+		}
+		return f
+	}
+	most := map[string]int{"webauthn": 5}
+	for _, k := range autofillNames {
+		most[k] = 3
+	}
+	for _, k := range autofillContact {
+		most[k] = 4
+	}
+	if most[f] == 0 || len(ts) > most[f] {
+		return ""
+	}
+	out := f
+	take := func(k string) { out, i = k+" "+out, i-1 }
+	i--
+	if f == "webauthn" && i >= 0 {
+		if f = ts[i]; most[f] != 3 && most[f] != 4 {
+			return ""
+		}
+		take(f)
+	}
+	if i >= 0 && most[f] == 4 && slices.Contains([]string{"home", "work", "mobile", "fax", "pager"}, ts[i]) {
+		take(ts[i])
+	}
+	if i >= 0 && (ts[i] == "shipping" || ts[i] == "billing") {
+		take(ts[i])
+	}
+	if i >= 0 && strings.HasPrefix(ts[i], "section-") {
+		take(ts[i])
+	}
+	if i >= 0 {
+		return ""
+	}
+	return out
+}
+
+var autofillNames = strings.Fields(`name honorific-prefix given-name additional-name family-name honorific-suffix nickname
+	username new-password current-password one-time-code organization-title organization street-address address-line1
+	address-line2 address-line3 address-level4 address-level3 address-level2 address-level1 country country-name postal-code
+	cc-name cc-given-name cc-additional-name cc-family-name cc-number cc-exp cc-exp-month cc-exp-year cc-csc cc-type
+	transaction-currency transaction-amount language bday bday-day bday-month bday-year sex url photo`)
+
+var autofillContact = strings.Fields(`tel tel-country-code tel-national tel-area-code tel-local tel-local-prefix
+	tel-local-suffix tel-extension email impp`)
 
 func labelable(n *dom.Node) bool {
 	switch {

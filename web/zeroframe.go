@@ -457,8 +457,11 @@ func (z *Zero) frameSource(f *zframe) {
 			f.child.blankNow(z.docURL(), f.child.hostPolicies())
 		}
 		if e := z.liveScripts(); e != nil {
-			stays := f.child.stays
+			stays, turn := f.child.stays, f.child.formTurn
 			e.post(func() {
+				if f.child.formTurn != turn {
+					return // (a form was sent there since: that's what it loads)
+				}
 				if f.child.stays == stays {
 					e.frameJS(f, src, first)
 					return

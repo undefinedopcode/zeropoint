@@ -39,6 +39,7 @@ type shared struct {
 	onInterrupt []func()      // AddInterruptHook's
 	dynamic     *object.Class // NewDynamicObject's
 	indexed     *object.Class // NewIndexed's
+	overriding  *object.Class // indexed whose names hide the prototypes' (a <form>)
 	views       []*Runtime    // each realm's Runtime, by realm id
 	hooks       []*realmHooks // each realm's, by realm id
 }

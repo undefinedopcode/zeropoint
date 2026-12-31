@@ -14,12 +14,11 @@ import (
 
 // preClick is a checkbox or radio button a click has changed already.
 type preClick struct {
-	loose *dom.Node // one that's in no page: its attribute says (as .checked has it), and had said wasOn
-	wasOn bool
-	fm    *zform
-	f     *zfield
-	was   map[*zfield]bool // it, or its group: what was checked
-	state dom.State        // n's (indeterminate)
+	n     *dom.Node
+	f     *zfield   // its field, if it's in the page
+	was   bool      // whether it was checked
+	other *dom.Node // the radio button of its group that was
+	state dom.State // n's (indeterminate)
 	moved bool
 }
 
@@ -29,41 +28,44 @@ func (z *Zero) preClick(n *dom.Node) *preClick {
 	if n == nil || !n.Is(atom.Input) {
 		return nil
 	}
-	fm, f := z.form, z.fieldAt(n)
-	if e := z.js; f == nil && e != nil && !e.closed {
-		fm, f = e.field(n) // (one that's not in the page)
+	p := &preClick{n: n, f: z.fieldAt(n), was: n.IsChecked(), state: n.State & dom.Indeterminate}
+	if e := z.js; p.f == nil && e != nil && !e.closed {
+		_, p.f = e.field(n)
 	}
-	if f == nil {
-		switch strings.ToLower(n.Attr("type")) {
-		case "checkbox", "radio":
-			p := &preClick{loose: n, wasOn: n.HasAttr("checked")}
-			looseCheck(n, !p.wasOn || strings.EqualFold(n.Attr("type"), "radio"))
-			return p
-		}
-		return nil
-	}
-	if f.kind != fieldCheck && f.kind != fieldRadio {
-		return nil
-	}
-	p := &preClick{fm: fm, f: f, was: map[*zfield]bool{}, state: n.State & dom.Indeterminate}
-	v := fm.value(f)
-	if f.kind == fieldCheck {
-		p.was[f] = v.checked
-		v.checked, p.moved = !v.checked, true
-		n.State &^= dom.Indeterminate
-	} else {
-		p.was[f] = v.checked
-		for _, o := range fm.fields {
-			if o.kind == fieldRadio {
-				p.was[o] = fm.value(o).checked
+	switch inputType(n) {
+	case "checkbox":
+		p.moved = true
+		n.SetIndeterminate(false)
+		n.SetChecked(!p.was)
+	case "radio":
+		p.moved = !p.was
+		for _, x := range n.RadioGroup() {
+			if x.IsChecked() {
+				p.other = x
 			}
 		}
-		p.moved = !v.checked
-		fm.pick(f)
-		v.checked = true
+		n.SetChecked(true)
+	default:
+		return nil
 	}
-	z.checksMoved(fm)
 	return p
+}
+
+// undo puts back what preClick did: the click was cancelled.
+func (p *preClick) undo() {
+	switch {
+	case inputType(p.n) == "checkbox":
+		p.n.SetChecked(p.was)
+		p.n.SetIndeterminate(p.state != 0)
+	case p.other != nil && p.other.IsRadio() && p.other.RootOf() == p.n.RootOf() &&
+		p.other.FormOwner() == p.n.FormOwner() && p.other.Attr("name") == p.n.Attr("name"):
+		p.other.SetChecked(true)
+		if !p.n.IsRadio() { // (it's another control now: that didn't untick it)
+			p.n.SetChecked(false)
+		}
+	default:
+		p.n.SetChecked(p.was)
+	}
 }
 
 // linkGoes says whether n's in a link to another page: not to a place in
@@ -93,24 +95,6 @@ func (z *Zero) linkGoes(n *dom.Node) bool {
 		return a.String() != b.String()
 	}
 	return false
-}
-
-func looseCheck(n *dom.Node, on bool) {
-	if on {
-		n.SetAttr("checked", "")
-	} else {
-		n.RemoveAttr("checked")
-	}
-}
-
-// checksMoved has the page show fm's checkboxes and radio buttons, which
-// changed, and :checked match them.
-func (z *Zero) checksMoved(fm *zform) {
-	if fm == z.form && z.cur != nil {
-		z.checkedStates(z.cur)
-	}
-	fm.gen++
-	z.restyled()
 }
 
 // target is the element the click is for: the nearest that does something
@@ -171,21 +155,11 @@ func (z *Zero) clickThen(on clickPath, fire func() bool) (ok, done bool) {
 	if t := strings.ToLower(n.Attr("type")); ok && t != "checkbox" && t != "radio" {
 		return ok, false // (it's another control now, with a click of its own)
 	}
-	if p.loose != nil {
-		if !ok {
-			looseCheck(n, p.wasOn)
-		}
-		return ok, true
-	}
 	if !ok {
-		for f, on := range p.was {
-			p.fm.value(f).checked = on
-		}
-		n.State |= p.state
-		z.checksMoved(p.fm)
+		p.undo()
 		return false, true
 	}
-	if p.moved && n.Connected() {
+	if p.moved && p.f != nil && n.Connected() {
 		z.fieldChanged(p.f)
 	}
 	return true, true
@@ -304,13 +278,10 @@ func (z *Zero) activate(c clickPath, user bool, follow func(a *dom.Node)) bool {
 				if z.page != nil && z.page.Controls[x] != 0 {
 					return false // its control has the click
 				}
-				if f.kind == fieldCheck {
-					v := z.form.value(f)
-					v.checked = !v.checked
-				} else if z.form.value(f).checked {
+				if on := x.IsChecked(); on && f.kind == fieldRadio {
 					return true // (a checked radio button stays so: no input, no change)
 				} else {
-					z.form.pick(f)
+					x.SetChecked(!on)
 				}
 				z.fieldChanged(f)
 				z.form.gen++
@@ -385,7 +356,7 @@ func interactive(n *dom.Node) bool {
 		return n.IsLink()
 	case "audio", "video":
 		return n.HasAttr("controls")
-	case "img", "object":
+	case "img":
 		return n.HasAttr("usemap")
 	case "input":
 		return !strings.EqualFold(n.Attr("type"), "hidden")

@@ -57,7 +57,6 @@ type zfield struct {
 	// value is the page's value (a text field's initial text, a check
 	// box's value when ticked); label a button's text.
 	value, label, placeholder string
-	checked                   bool
 	options                   []zp.Option // a <select>'s, by index
 	optionsAt                 uint64      // the document's Shape when they were
 	disabled, readOnly        bool
@@ -77,7 +76,6 @@ type zvalue struct {
 	given   bool       // a script gave a text area its text: its default no longer counts
 	comp    *fieldComp // what an input method's composing in it
 	edition uint64     // counts the texts it was given but by typing (setText)
-	checked bool
 	num     float64
 	color   zp.Color
 	date    *dateState // a date or time field's (dateOf)
@@ -214,7 +212,6 @@ func inputField(n *dom.Node) *zfield {
 		}
 	}
 	if f.kind == fieldCheck || f.kind == fieldRadio {
-		f.checked = n.HasAttr("checked")
 		if !n.HasAttr("value") {
 			f.value = "on"
 		}
@@ -231,11 +228,10 @@ func num(s string, def float64) float64 {
 
 // fresh is a field's value as the page sets it.
 func (f *zfield) fresh() *zvalue {
-	v := &zvalue{text: f.value, checked: f.checked}
+	v := &zvalue{text: f.value}
 	switch f.kind {
 	case fieldRange:
-		def := f.lo + (f.hi-f.lo)/2 // the default is halfway
-		v.num = max(f.lo, min(f.hi, num(f.value, def)))
+		v.num, _ = strconv.ParseFloat(rangeValue(f.n, f.value), 64)
 	case fieldColor:
 		if c, ok := zp.ParseHex(f.value); ok {
 			v.color = c
@@ -292,24 +288,11 @@ func (z *Zero) valueMoved(n *dom.Node) {
 	}
 }
 
-// pick picks a radio button, unpicking the others of its group.
-func (fm *zform) pick(f *zfield) {
-	for _, o := range fm.fields {
-		if o.kind == fieldRadio && o.form == f.form && o.name == f.name && (f.name != "" || o == f) &&
-			(o == f || o.n.RootOf() == f.n.RootOf()) { // (a shadow tree's are its own)
-			fm.value(o).checked = o == f
-		}
-	}
-}
-
 // reset puts form's fields back as the page has them.
 func (fm *zform) reset(form *dom.Node) {
 	for _, f := range fm.fields {
 		if f.form == form {
 			delete(fm.vals, f)
-			if f.kind == fieldSelect {
-				dom.ResetSelect(f.n)
-			}
 		}
 	}
 }
@@ -338,6 +321,16 @@ func (z *Zero) resetFields(form *dom.Node) {
 		maps.DeleteFunc(e.dirtyVals, func(n *dom.Node, _ string) bool { return n.FormOwner() == form })
 	}
 	z.form.reset(form)
+	if form != nil {
+		for _, n := range formListed(form) {
+			switch {
+			case n.Is(atom.Input):
+				n.ResetChecked()
+			case n.Is(atom.Select):
+				dom.ResetSelect(n)
+			}
+		}
+	}
 	for _, f := range z.form.fields {
 		if f.form == form && f.kind == fieldFile {
 			z.clearFiles(z.form.doc, f.n)
@@ -402,10 +395,14 @@ func (fm *zform) submissionBy(f, submitter *zfield, e *scriptEnv) (*url.URL, *fo
 		base = fm.doc.url
 	}
 	target := base
+	if here := fm.doc.url; here != nil && here.Scheme != "about" {
+		target = here // (with no action, where the page is, whatever its base)
+	}
+	enc := formEncoding(form, fm.doc.dom)
 	if action := strings.TrimSpace(formAttr("action")); isJSURL(action) {
 		return &url.URL{Scheme: "javascript"}, nil, true // (a script to run: the caller has it)
 	} else if action != "" {
-		u, err := refURL(base, action)
+		u, err := wurl.RefIn(base, action, docEncoding(fm.doc.dom))
 		if err != nil {
 			return nil, nil, false
 		}
@@ -418,7 +415,6 @@ func (fm *zform) submissionBy(f, submitter *zfield, e *scriptEnv) (*url.URL, *fo
 	if strings.TrimSpace(formAttr("action")) == "" {
 		u.Fragment, u.RawFragment = "", ""
 	}
-	enc := formEncoding(form, fm.doc.dom)
 	for k, x := range entries {
 		if x.name == "_charset_" && (x.value == "" || x.value == "UTF-8" && said) && !x.file {
 			entries[k].value = "UTF-8"
@@ -438,7 +434,7 @@ func (fm *zform) submissionBy(f, submitter *zfield, e *scriptEnv) (*url.URL, *fo
 	case "text/plain":
 		var sb strings.Builder
 		for _, x := range entries {
-			sb.WriteString(x.name + "=" + x.value + "\r\n")
+			sb.WriteString(x.name + "=" + x.said() + "\r\n")
 		}
 		p.body, p.ctype = []byte(encodeIn(enc, sb.String())), "text/plain"
 	default:
@@ -465,7 +461,7 @@ func (fm *zform) entries(form *dom.Node, submitter *zfield, bodies bool) []formE
 		case fieldHidden:
 			add(o.name, o.value)
 		case fieldCheck, fieldRadio:
-			if v.checked {
+			if o.n.IsChecked() {
 				add(o.name, o.value)
 			}
 		case fieldSelect:
@@ -509,6 +505,15 @@ func (fm *zform) entries(form *dom.Node, submitter *zfield, bodies bool) []formE
 	return out
 }
 
+// said is x's value where only text can be sent: a file's name, its line
+// breaks as a text's.
+func (x formEntry) said() string {
+	if !x.file {
+		return x.value
+	}
+	return strings.ReplaceAll(crlf(x.value), "\n", "\r\n")
+}
+
 // urlEncode encodes fields in order (url.Values would sort them), as
 // application/x-www-form-urlencoded in enc (nil: UTF-8).
 func urlEncode(entries []formEntry, enc *wurl.Encoding) string {
@@ -521,7 +526,7 @@ func urlEncode(entries []formEntry, enc *wurl.Encoding) string {
 		if k > 0 {
 			sb.WriteByte('&')
 		}
-		sb.WriteString(esc(x.name) + "=" + esc(x.value))
+		sb.WriteString(esc(x.name) + "=" + esc(x.said()))
 	}
 	return sb.String()
 }
@@ -624,24 +629,6 @@ func (fm *zform) moved(placed map[*dom.Node]layout.Placed) bool {
 		}
 	}
 	return false
-}
-
-// checkedStates gives d's checkboxes and radios that have been asked
-// their checkedness (shown, ticked, set by a script) :checked as it is:
-// the field's, not the checked attribute's.
-func (z *Zero) checkedStates(d *zeroDoc) {
-	fm := z.form
-	if fm == nil {
-		return
-	}
-	for _, f := range fm.fields {
-		if f.kind != fieldCheck && f.kind != fieldRadio || f.n.Doc() != d.dom {
-			continue
-		}
-		if v, ok := fm.vals[f]; ok {
-			z.setChecked(f.n, v.checked)
-		}
-	}
 }
 
 // controls are the fields' controls, where painting last placed them.
@@ -799,10 +786,10 @@ func (fm *zform) control(t *zp.Theme, pg *layout.Page, f *zfield, mode layout.Co
 		fm.typeset(f, e, dots)
 		fm.loginMenu(t, f, e)
 	case fieldCheck:
-		e = centred(zp.Checkbox(t, f.id, "", v.checked))
+		e = centred(zp.Checkbox(t, f.id, "", f.n.IsChecked()))
 	case fieldRadio:
 		val := ""
-		if v.checked {
+		if f.n.IsChecked() {
 			val = "on"
 		}
 		e = centred(zp.RadioGroup(t, f.id, []zp.Option{{Value: "on"}}, val))
@@ -1192,6 +1179,11 @@ func (z *Zero) submit(f, submitter *zfield) {
 	if z.firingSubmit[f.form] {
 		return // (requestSubmit in its own submit event)
 	}
+	if z.firingSubmit == nil {
+		z.firingSubmit = map[*dom.Node]bool{}
+	}
+	z.firingSubmit[f.form] = true
+	defer delete(z.firingSubmit, f.form)
 	// Interactive validation: an invalid control (an invalid event to
 	// each) stops it, unless the form or its submitter says not to.
 	if e := z.scriptsOn(); e != nil && f.form != nil && !f.form.HasAttr("novalidate") &&
@@ -1199,10 +1191,6 @@ func (z *Zero) submit(f, submitter *zfield) {
 		return
 	}
 	z.loginSent(f.form, true) // (before the page hears of it: it may empty them)
-	if z.firingSubmit == nil {
-		z.firingSubmit = map[*dom.Node]bool{}
-	}
-	z.firingSubmit[f.form] = true
 	ok := z.submitting(f.form, submitter)
 	delete(z.firingSubmit, f.form)
 	pend, had := z.plannedSubmit[f.form]
@@ -1217,7 +1205,7 @@ func (z *Zero) submit(f, submitter *zfield) {
 
 // submitNow submits without asking the page (form.submit()).
 func (z *Zero) submitNow(f, submitter *zfield) {
-	if z.form == nil || z.sandboxed("allow-forms") {
+	if z.form == nil || z.sandboxed("allow-forms") || f.form != nil && !f.form.Connected() {
 		return
 	}
 	// (the fields as they are now: a script may have changed the form
@@ -1277,7 +1265,9 @@ func (z *Zero) submitNow(f, submitter *zfield) {
 	if submitter != nil && submitter.n != nil && submitter.n.HasAttr("formtarget") {
 		target = submitter.n.Attr("formtarget")
 	}
-	opener := hasToken(f.form.Attr("rel"), "opener")
+	rel := formRel{ref: hasToken(f.form.Attr("rel"), "noreferrer")}
+	rel.cut = rel.ref || hasToken(f.form.Attr("rel"), "noopener")
+	rel.keep = !rel.cut && hasToken(f.form.Attr("rel"), "opener")
 	if z.firingSubmit[f.form] || z.inClick > 0 {
 		// (form.submit() in the form's submit event: planned, with the
 		// form's data now, and the submission the event is for replaces
@@ -1285,15 +1275,28 @@ func (z *Zero) submitNow(f, submitter *zfield) {
 		if z.plannedSubmit == nil {
 			z.plannedSubmit = map[*dom.Node]func(){}
 		}
-		z.plannedSubmit[f.form] = func() { z.submitGo(u, post, link, target, opener, sent) }
+		z.plannedSubmit[f.form] = func() { z.submitGo(u, post, link, target, rel, sent) }
 		return
 	}
-	z.submitGo(u, post, link, target, opener, sent)
+	z.submitGo(u, post, link, target, rel, sent)
+}
+
+// formRel is what a form's rel says of where it's sent: a window opened for
+// it is to have no opener (cut) or to have one (keep: a _blank one has none
+// else), and isn't told who sent it (ref).
+type formRel struct{ cut, keep, ref bool }
+
+// policy is the referrer policy it goes by ("": its page's).
+func (r formRel) policy() string {
+	if r.ref {
+		return "no-referrer"
+	}
+	return ""
 }
 
 // submitGo navigates (the target it names) to a form's submission; sent
 // is what the navigate event says of it.
-func (z *Zero) submitGo(u *url.URL, post *formPost, link, target string, opener bool, sent navEv) {
+func (z *Zero) submitGo(u *url.URL, post *formPost, link, target string, rel formRel, sent navEv) {
 	if z.pdfForm(u, post) {
 		return
 	}
@@ -1314,7 +1317,7 @@ func (z *Zero) submitGo(u *url.URL, post *formPost, link, target string, opener 
 	switch t := strings.ToLower(strings.TrimSpace(target)); t {
 	case "", "_self":
 	case "_blank":
-		z.submitNew(u, post, link, "", opener, hop)
+		z.submitNew(u, post, link, "", !rel.keep, rel, hop)
 		return
 	default:
 		x := z.targetEngine(target)
@@ -1322,7 +1325,7 @@ func (z *Zero) submitGo(u *url.URL, post *formPost, link, target string, opener 
 			x = z.findWindow(target) // (one of its group's)
 		}
 		if x == nil {
-			z.submitNew(u, post, link, target, true, hop) // no window of that name: a new one
+			z.submitNew(u, post, link, target, rel.cut, rel, hop) // no window of that name: a new one
 			return
 		}
 		if z.boxedFrom(x) || z.busts(x, link) {
@@ -1340,7 +1343,7 @@ func (z *Zero) submitGo(u *url.URL, post *formPost, link, target string, opener 
 				if x.formTurn != turn || x.leavingNow() || x.hearsOf(link, from) && !x.asksFirst(sent, quick) {
 					return
 				}
-				x.submitFrom(u, post, by, from, sent.user, hop)
+				x.submitFrom(u, post, by, from, sent.user, rel.policy(), hop)
 			})
 			return
 		}
@@ -1359,7 +1362,7 @@ func (z *Zero) submitGo(u *url.URL, post *formPost, link, target string, opener 
 			return
 		}
 		z.planFor(link, quick)
-		z.navigate(u, "", false, navOpts{post: post, from: z.refURL(), user: sent.user, refuse: hop})
+		z.navigate(u, "", false, navOpts{post: post, from: z.refURL(), policy: rel.policy(), user: sent.user, refuse: hop})
 	})
 }
 
@@ -1387,27 +1390,27 @@ func (z *Zero) formSoon(f func()) {
 
 // submitNew sends a form to a window of its own, named name. One that
 // needs no body nor its opener is a link the app opens.
-func (z *Zero) submitNew(u *url.URL, post *formPost, link, name string, opener bool, hop func(*url.URL) error) {
+func (z *Zero) submitNew(u *url.URL, post *formPost, link, name string, alone bool, rel formRel, hop func(*url.URL) error) {
 	if z.sandboxed("allow-popups") || z.popupBlocked(link) {
 		return
 	}
-	if z.noWindows || isJSURL(link) || z.scriptsOn() == nil && post == nil && !opener {
+	if z.noWindows || isJSURL(link) || z.scriptsOn() == nil && post == nil && alone {
 		z.follow(link, true)
 		return
 	}
 	from, user := z.refURL(), z.activated()
-	p := z.openPopup("", popupOpts{name: name, noopener: !opener})
-	p.inTaskHere(func() { p.submitFrom(u, post, z, from, user, hop) })
+	p := z.openPopup("", popupOpts{name: name, noopener: alone, noreferrer: rel.ref})
+	p.inTaskHere(func() { p.submitFrom(u, post, z, from, user, rel.policy(), hop) })
 }
 
 // submitFrom takes another window's form submission (its target is this
 // frame).
-func (z *Zero) submitFrom(u *url.URL, post *formPost, by *Zero, from *url.URL, user bool, hop func(*url.URL) error) {
+func (z *Zero) submitFrom(u *url.URL, post *formPost, by *Zero, from *url.URL, user bool, policy string, hop func(*url.URL) error) {
 	if z.leavingNow() || !z.mayLeave(false) {
 		return
 	}
 	z.planFor(u.String(), false)
-	z.navigate(u, "", false, navOpts{post: post, from: from, policy: by.sentPolicy(""), user: user, refuse: hop})
+	z.navigate(u, "", false, navOpts{post: post, from: from, policy: by.sentPolicy(policy), user: user, refuse: hop})
 }
 
 // pageClick handles a click on the page that a control doesn't take: a
@@ -1453,10 +1456,10 @@ func (z *Zero) labelClick(l *dom.Node) bool {
 	}
 	switch f.kind {
 	case fieldCheck:
-		v := fm.value(f)
-		v.checked = !v.checked
+		n := f.n
+		n.SetChecked(!n.IsChecked())
 	case fieldRadio:
-		fm.pick(f)
+		f.n.SetChecked(true)
 	case fieldSubmit:
 		z.submit(f, f)
 		return true
@@ -1917,6 +1920,12 @@ func (z *Zero) watchSelects(d *zeroDoc) {
 		z.valueMoved(sel)
 		z.restyled()
 	}
+	d.dom.CheckMoved = func(*dom.Node) {
+		if fm := z.form; fm != nil && fm.doc == d {
+			fm.gen++
+		}
+		z.restyled()
+	}
 }
 
 // submitButton says whether n is a submit button: a button whose type
@@ -1934,8 +1943,7 @@ func submitButton(n *dom.Node) bool {
 	return false
 }
 
-// cloneValues gives the controls in clone y the values (and checkedness)
-// those in n, which it's a clone of, have now: as browsers' cloning
+// cloneValues gives the controls in clone y the values those in n, which it's a clone of, have now: as browsers' cloning
 // steps copy them.
 func (e *scriptEnv) cloneValues(n, y *dom.Node) {
 	if n == nil || y == nil {
@@ -1945,18 +1953,9 @@ func (e *scriptEnv) cloneValues(n, y *dom.Node) {
 	walk = func(a, b *dom.Node) {
 		if a.Type == dom.ElementNode && a.Namespace == "" && (a.Is(atom.Input) || a.Is(atom.Textarea)) {
 			if fm, f := e.field(a); f != nil {
-				if v, has := fm.vals[f]; has {
-					switch f.kind {
-					case fieldCheck, fieldRadio:
-						if v.checked {
-							b.SetAttr("checked", "")
-						} else {
-							b.RemoveAttr("checked")
-						}
-					default:
-						if s, dirty := fm.dirtyValue(f); dirty && (b.Is(atom.Input) || b.Is(atom.Textarea)) {
-							e.setDirty(b, s)
-						}
+				if _, has := fm.vals[f]; has {
+					if s, dirty := fm.dirtyValue(f); dirty && (b.Is(atom.Input) || b.Is(atom.Textarea)) {
+						e.setDirty(b, s)
 					}
 				}
 			} else if dv, ok := e.dirtyVals[a]; ok && (b.Is(atom.Input) || b.Is(atom.Textarea)) {
@@ -1995,6 +1994,7 @@ func valueMode(t string) string {
 // setFieldValue sets field f's value to s, as a script does.
 func setFieldValue(fm *zform, f *zfield, s string) {
 	v := fm.value(f)
+	v.given = true
 	switch f.kind {
 	case fieldCheck, fieldRadio, fieldSubmit, fieldReset, fieldButton, fieldHidden:
 		f.n.SetAttr("value", s)
@@ -2015,7 +2015,6 @@ func setFieldValue(fm *zform, f *zfield, s string) {
 	case fieldColor:
 		v.color = zp.Hex(s)
 	default:
-		v.given = true
 		v.setText(s)
 		if v.date != nil {
 			v.date.from = "\x00" // its parts are s's, and no longer what was being typed
@@ -2041,15 +2040,39 @@ func (fm *zform) dirtyValue(f *zfield) (string, bool) {
 	fr := f.fresh()
 	switch f.kind {
 	case fieldRange:
-		return strconv.FormatFloat(v.num, 'f', -1, 64), v.num != fr.num
+		return strconv.FormatFloat(v.num, 'f', -1, 64), v.given || v.num != fr.num
 	case fieldColor:
-		return v.color.Hex(), v.color != fr.color
+		return v.color.Hex(), v.given || v.color != fr.color
 	case fieldText, fieldPassword:
-		return v.text, v.text != fr.text
+		return v.text, v.given || v.text != fr.text
 	case fieldTextArea:
 		return v.text, v.given || v.text != fr.text
 	}
 	return "", false
+}
+
+// defaultChanged: input n's value attribute did, which is what it holds
+// till it's typed in or given a value.
+func (e *scriptEnv) defaultChanged(n *dom.Node) {
+	fm := e.z.form
+	if fm == nil {
+		return
+	}
+	f := fm.byNode[n]
+	if f == nil {
+		return
+	}
+	if v := fm.vals[f]; v != nil {
+		if _, dirty := fm.dirtyValue(f); dirty || v.comp != nil {
+			return
+		}
+		delete(fm.vals, f)
+	}
+	f.value = n.Attr("value")
+	if (f.kind == fieldCheck || f.kind == fieldRadio) && !n.HasAttr("value") {
+		f.value = "on"
+	}
+	fm.gen++
 }
 
 // inputTypeChanged: input n's type changed (from old, none if !had): its
@@ -2062,6 +2085,9 @@ func (e *scriptEnv) inputTypeChanged(n *dom.Node, old string, had bool) {
 	}
 	nt := inputType(n)
 	om, nm := valueMode(ot), valueMode(nt)
+	if selectable(n) && !selectableType(ot) {
+		delete(e.textSels, n) // (at its start)
+	}
 	if om == "filename" && nm != om && e.d != nil {
 		e.z.clearFiles(e.d, n)
 	}
@@ -2076,7 +2102,7 @@ func (e *scriptEnv) inputTypeChanged(n *dom.Node, old string, had bool) {
 		switch {
 		case om == "value" && nm != "value":
 			delete(fm.vals, f2)
-			if dirty && cur != "" {
+			if dirty && cur != "" && nm != "filename" {
 				n.SetAttr("value", cur)
 				f2.value = cur
 			}
@@ -2095,7 +2121,7 @@ func (e *scriptEnv) inputTypeChanged(n *dom.Node, old string, had bool) {
 	dv, dirty := e.dirtyVals[n]
 	if om == "value" && nm != "value" {
 		delete(e.dirtyVals, n)
-		if dirty && dv != "" {
+		if dirty && dv != "" && nm != "filename" {
 			n.SetAttr("value", dv)
 		}
 	}

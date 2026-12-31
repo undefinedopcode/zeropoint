@@ -26,20 +26,6 @@ func (z *Zero) setState(n *dom.Node, s dom.State, on bool) {
 	z.cur.styler.SetState(n, s, on)
 }
 
-// setChecked gives n's :checked from its field (not its attribute, from
-// now on).
-func (z *Zero) setChecked(n *dom.Node, on bool) {
-	if z.cur == nil {
-		return
-	}
-	was := n.State
-	n.SetStateReach(dom.CheckedSet, true, false, false, false, false, false)
-	z.cur.styler.SetState(n, dom.Checked, on)
-	if n.State != was {
-		z.cur.styler.StateChanged(n, dom.Checked) // (it may be the same, by its field now)
-	}
-}
-
 // setChain sets s on n and its ancestors, clearing it from those of old
 // that aren't among them. (What's in a select's picker is over the page:
 // its chain ends there.)

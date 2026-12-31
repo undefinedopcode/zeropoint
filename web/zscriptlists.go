@@ -94,7 +94,7 @@ func (e *scriptEnv) live(root *dom.Node, kind, key string, tree bool, find func(
 	}
 	length := func() int { return len(l.nodes()) }
 	var o *js.Object
-	if kind == "NodeList" {
+	if kind == "NodeList" || kind == "RadioNodeList" {
 		o = e.vm.NewLiveIndexed(e.protos[kind], listRef{live: l}, length, item)
 	} else {
 		named := func(name string) (js.Value, bool) {
@@ -107,7 +107,7 @@ func (e *scriptEnv) live(root *dom.Node, kind, key string, tree bool, find func(
 					}
 				}
 				if len(same) > 1 {
-					return e.listObj("RadioNodeList", same).Value(), true
+					return e.controlsNamed(root, name), true
 				}
 			}
 			if n := namedIn(ns, name); n != nil {
@@ -128,7 +128,11 @@ func (e *scriptEnv) live(root *dom.Node, kind, key string, tree bool, find func(
 			}
 			return out
 		}
-		o = e.vm.NewLiveCollection(e.protos[kind], listRef{live: l}, length, item, named, names)
+		var set func(i int, v js.Value)
+		if kind == "HTMLOptionsCollection" {
+			set = func(i int, v js.Value) { e.setOption(root, i, v, kind) }
+		}
+		o = e.vm.NewSettableCollection(e.protos[kind], listRef{live: l}, length, item, named, names, set)
 	}
 	if w != nil {
 		if m == nil {

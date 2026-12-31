@@ -184,6 +184,26 @@ func (e *scriptEnv) rangeOps(host *js.Object) {
 		}
 		return js.Int(r.EO)
 	})
+	host.SetOperation("formControls", 1, func(c js.Call) js.Value {
+		n := e.nodeOf(c.Arg(0))
+		if n == nil || n.Tag != "form" {
+			return js.Undefined
+		}
+		out := []js.Value{}
+		for _, x := range formListed(n) {
+			out = append(out, e.wrap(x))
+		}
+		return e.vm.ToValue(out)
+	})
+	host.SetOperation("wrappedValue", 1, func(c js.Call) js.Value {
+		n := e.nodeOf(c.Arg(0))
+		return js.Str(wrappedText(n, e.fieldValue(n)))
+	})
+	// framedElsewhere: the page is in one of another origin.
+	host.SetOperation("framedElsewhere", 0, func(js.Call) js.Value {
+		top := e.z.top()
+		return js.Bool(top != e.z && !e.sameOrigin(top))
+	})
 	host.SetOperation("isNode", 1, func(c js.Call) js.Value { return js.Bool(e.nodeOf(c.Arg(0)) != nil) })
 	host.SetOperation("isRange", 1, func(c js.Call) js.Value {
 		if o := c.Arg(0).Object(); o != nil {

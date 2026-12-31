@@ -235,6 +235,10 @@ type indexed struct {
 	// it has them
 	named func(name string) (Value, bool)
 	names func() []string
+	// set sets an index, there or not (nil: none can be)
+	set func(i int, v Value)
+	// over: the names hide what the prototypes have
+	over bool
 }
 
 // len is how many items x has.
@@ -264,7 +268,7 @@ func (r *Runtime) NewLiveIndexed(proto *Object, v any, length func() int, item f
 		return inRealm(r, func() *Object { return r.NewLiveIndexed(proto, v, length, item) })
 	}
 	if r.sh.indexed == nil {
-		r.sh.indexed = r.indexedClass()
+		r.sh.indexed = r.indexedClass(false)
 	}
 	o := object.NewWithClass(r.rt.Realm, (*object.Object)(proto), r.sh.indexed)
 	o.SetHost(&indexed{item: item, length: length})
@@ -281,9 +285,16 @@ func (r *Runtime) NewLiveIndexed(proto *Object, v any, length func() int, item f
 // same name and by the object's own.
 func (r *Runtime) NewLiveCollection(proto *Object, v any, length func() int, item func(i int) Value,
 	named func(name string) (Value, bool), names func() []string) *Object {
+	return r.NewSettableCollection(proto, v, length, item, named, names, nil)
+}
+
+// NewSettableCollection is NewLiveCollection whose indexes set sets (an
+// HTMLOptionsCollection), past its end too; nil: none can be.
+func (r *Runtime) NewSettableCollection(proto *Object, v any, length func() int, item func(i int) Value,
+	named func(name string) (Value, bool), names func() []string, set func(i int, v Value)) *Object {
 	o := r.NewLiveIndexed(proto, v, length, item)
 	x := o.raw().Host().(*indexed)
-	x.named, x.names = named, names
+	x.named, x.names, x.set = named, names, set
 	return o
 }
 
@@ -295,7 +306,7 @@ func (r *Runtime) NewIndexed(proto *Object, n int, item func(i int) Value) *Obje
 		return inRealm(r, func() *Object { return r.NewIndexed(proto, n, item) })
 	}
 	if r.sh.indexed == nil {
-		r.sh.indexed = r.indexedClass()
+		r.sh.indexed = r.indexedClass(false)
 	}
 	items := make([]value.Value, n)
 	for i := range items {
@@ -306,7 +317,38 @@ func (r *Runtime) NewIndexed(proto *Object, n int, item func(i int) Value) *Obje
 	return (*Object)(o)
 }
 
-func (r *Runtime) indexedClass() *object.Class {
+// Indexed is what an element with indexed properties has besides its
+// interface's members (a <form>'s controls, a <select>'s options).
+type Indexed struct {
+	Length func() int
+	Item   func(i int) Value
+	Set    func(i int, v Value) // nil: they're read-only
+	// Named and Names are as NewLiveCollection's; Override says the named
+	// ones hide the prototypes' members (LegacyOverrideBuiltIns).
+	Named    func(name string) (Value, bool)
+	Names    func() []string
+	Override bool
+}
+
+// NewIndexedHost is an object of prototype proto with x's properties, and
+// otherwise as any other.
+func (r *Runtime) NewIndexedHost(proto *Object, x Indexed) *Object {
+	if r.foreign() {
+		return inRealm(r, func() *Object { return r.NewIndexedHost(proto, x) })
+	}
+	c := &r.sh.indexed
+	if x.Override {
+		c = &r.sh.overriding
+	}
+	if *c == nil {
+		*c = r.indexedClass(x.Override)
+	}
+	o := object.NewWithClass(r.rt.Realm, (*object.Object)(proto), *c)
+	o.SetHost(&indexed{length: x.Length, item: x.Item, set: x.Set, named: x.Named, names: x.Names, over: x.Override})
+	return (*Object)(o)
+}
+
+func (r *Runtime) indexedClass(over bool) *object.Class {
 	tab := r.rt.Atoms
 	idx := func(o *object.Object, k atom.Atom) (*indexed, int, bool) {
 		x := o.Host().(*indexed)
@@ -329,7 +371,7 @@ func (r *Runtime) indexedClass() *object.Class {
 		if _, ok := o.OrdinaryGetOwnProperty(k); ok {
 			return value.Undefined, false
 		}
-		if p := o.Proto(); p != nil {
+		if p := o.Proto(); p != nil && !x.over {
 			if _, ok := p.Get(k); ok {
 				return value.Undefined, false
 			}
@@ -339,7 +381,7 @@ func (r *Runtime) indexedClass() *object.Class {
 	}
 	return &object.Class{
 		Name: "Object",
-		Last: true,
+		Last: !over,
 		GetIndex: func(o *object.Object, i uint32) (value.Value, bool) {
 			if x := o.Host().(*indexed); int(i) < x.len() {
 				return x.get(int(i)), true
@@ -354,13 +396,24 @@ func (r *Runtime) indexedClass() *object.Class {
 				}
 				return o.OrdinaryGetOwnProperty(k)
 			}
-			return object.Property{Value: x.get(i), Flags: object.Enumerable | object.Configurable}, true
+			f := object.Enumerable | object.Configurable
+			if x.set != nil {
+				f |= object.Writable
+			}
+			return object.Property{Value: x.get(i), Flags: f}, true
 		},
-		DefineOwnProperty: func(o *object.Object, k atom.Atom, p object.Property) bool {
+		DefineOwnProperty: func(o *object.Object, k atom.Atom, p object.Property) (ok bool) {
 			// (no indexed setter: no index can be defined, in range or not)
-			if _, ok := tab.ArrayIndex(k); ok {
-				return false
-			} else if _, ok := named(o, o.Host().(*indexed), k); ok {
+			if i, is := tab.ArrayIndex(k); is {
+				x := o.Host().(*indexed)
+				if x.set == nil || p.IsAccessor() {
+					return false
+				}
+				defer r.hostRecover(&ok)
+				x.set(int(i), Value(p.Value))
+				return true
+			}
+			if _, ok := named(o, o.Host().(*indexed), k); ok {
 				return false // (no named setter)
 			}
 			return o.OrdinaryDefineOwnProperty(k, p)

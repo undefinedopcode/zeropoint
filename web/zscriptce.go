@@ -85,6 +85,9 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 	}
 	d.Removing = e.framesLeaving
 	d.Removed = func(n, from *dom.Node) {
+		if from.Is(atom.Textarea) && e.textSels[from] != nil {
+			e.fieldState(from) // (what's selected in it can't be past its end)
+		}
 		if m := e.d.motion; m != nil && len(m.els) > 0 && !e.moving && n.Type == dom.ElementNode {
 			if m.out == nil {
 				m.out = map[*dom.Node]bool{}
@@ -175,6 +178,9 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 		}
 		if name == "type" && n.Is(atom.Input) {
 			e.inputTypeChanged(n, old, had)
+		}
+		if name == "value" && n.Is(atom.Input) {
+			e.defaultChanged(n)
 		}
 		if e.faceOn && (name == "disabled" || name == "form" || name == "id") {
 			e.faceNudge(nil)
@@ -548,6 +554,7 @@ func (e *scriptEnv) upgrade(n *dom.Node, def *ceDef) {
 	n.SetDefinition(dom.CECustom, def)
 	if def.formAssoc {
 		n.SetState(dom.FormAssociated, true)
+		n.Doc().Names++ // (one of its form's controls now)
 		e.faceNudge(n)
 	}
 }
@@ -661,6 +668,7 @@ func (e *scriptEnv) construct(c js.Call, iface string) *js.Object {
 	n.SetDefinition(dom.CECustom, def)
 	if def.formAssoc {
 		n.SetState(dom.FormAssociated, true)
+		n.Doc().Names++ // (one of its form's controls now)
 		e.faceNudge(n)
 	}
 	return o

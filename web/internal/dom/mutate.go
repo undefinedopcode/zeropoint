@@ -56,6 +56,9 @@ func (n *Node) clone(d *Document, deep bool, fallback *Registry) *Node {
 	}
 	c := &Node{Type: n.Type, Atom: n.Atom, Tag: n.Tag, Namespace: n.Namespace, Prefix: n.Prefix, Data: n.Data, CDATA: n.CDATA,
 		Attrs: append([]Attr(nil), n.Attrs...), doc: d, Dirty: StyleDirty | LayoutDirty, Started: n.Started && n.Tag == "script"}
+	if n.Type == ElementNode && n.Atom == atom.Input {
+		c.State = n.State & (Checked | CheckedSet | CheckDirty | Indeterminate)
+	}
 	if n.Type == DocumentNode {
 		d.Root = c
 	}

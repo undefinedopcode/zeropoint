@@ -1108,6 +1108,16 @@ func (e *scriptEnv) setupEvents(target *js.Object) {
 				panic(vm.TypeError("Failed to construct '" + kind + "': 1 argument required, but only 0 present."))
 			}
 			x := &jsEvent{typ: c.Arg(0).String(), kind: kind, ts: e.now()}
+			if k := neededFields[kind]; k != "" {
+				if len(c.Args) < 2 {
+					panic(vm.TypeError("Failed to construct '" + kind + "': 2 arguments required, but only 1 present."))
+				}
+				if o := c.Arg(1).Object(); o == nil || o.Get(k).IsUndefined() {
+					panic(vm.TypeError("Failed to construct '" + kind + "': Failed to read the '" + k + "' property from '" + kind + "Init': Required member is undefined."))
+				} else if o.Get(k).Object() == nil {
+					panic(vm.TypeError("Failed to construct '" + kind + "': Failed to read the '" + k + "' property from '" + kind + "Init': Failed to convert value to 'FormData'."))
+				}
+			}
 			// The dictionary's members the kind has (WebIDL reads each,
 			// inherited ones too, and ignores the rest).
 			if init := c.Arg(1).Object(); init != nil {
@@ -1368,7 +1378,7 @@ func (e *scriptEnv) uiEvent(n *dom.Node, kind, typ string, bubbles, cancelable b
 		}
 		init["view"] = e.window.Value()
 	}
-	ev := &jsEvent{typ: typ, kind: kind, bubbles: bubbles, cancelable: cancelable, trusted: true, init: init}
+	ev := &jsEvent{typ: typ, kind: kind, bubbles: bubbles, cancelable: cancelable, composed: kind == "SubmitEvent", trusted: true, init: init}
 	if ms, ok := init[coalescedKey].([]map[string]any); ok {
 		ev.coalesced = ms
 		delete(init, coalescedKey)

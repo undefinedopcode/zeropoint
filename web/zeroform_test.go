@@ -67,8 +67,8 @@ func TestFormGet(t *testing.T) {
 	// Changed values; Enter's default button is the first.
 	v := fm.value(field(fm, "q"))
 	v.text = "a&b"
-	fm.value(field(fm, "c2")).checked = true
-	fm.pick(fm.fields[5]) // radio b
+	field(fm, "c2").n.SetChecked(true)
+	fm.fields[5].n.SetChecked(true) // radio b
 	dom.PickOption(field(fm, "s").n, options(field(fm, "s").n)[0])
 	u, _, _ = fm.submission(field(fm, "q"), nil)
 	q := u.Query()
@@ -227,7 +227,7 @@ func TestFormToggleSwitch(t *testing.T) {
 	}
 	// The plain checkbox, unticked by its control, isn't :checked though
 	// it has the attribute.
-	z.form.value(z.form.byNode[plain]).checked = false
+	plain.SetChecked(false)
 	z.relayout()
 	if style.Of(plain).Color.String() == "rgb(255, 0, 0)" {
 		t.Error("an unticked checkbox with the checked attribute matches :checked")
@@ -260,7 +260,7 @@ func TestFormHiddenCheckbox(t *testing.T) {
 		z.relayout()
 	}
 	click(centre(t, z, "l"))
-	if !z.form.value(z.form.byNode[s]).checked {
+	if !s.IsChecked() {
 		t.Error("its label didn't tick the clipped checkbox")
 	}
 	click(centre(t, z, "m"))

@@ -217,14 +217,14 @@ func TestZeroLabelsAndButtons(t *testing.T) {
 	z.Pointer(zp.WebPointer{Action: zp.WebMove, X: x, Y: y})
 	z.Pointer(zp.WebPointer{Action: zp.WebPress, Button: zp.ButtonLeft, X: x, Y: y})
 	z.Pointer(zp.WebPointer{Action: zp.WebRelease, Button: zp.ButtonLeft, X: x, Y: y})
-	if !fm.value(field(fm, "c")).checked {
+	if !field(fm, "c").n.IsChecked() {
 		t.Error("clicking a label for a check box")
 	}
 	x, y = centre(t, z, "l2")
 	z.Pointer(zp.WebPointer{Action: zp.WebMove, X: x - 10, Y: y})
 	z.Pointer(zp.WebPointer{Action: zp.WebPress, Button: zp.ButtonLeft, X: x - 10, Y: y})
 	z.Pointer(zp.WebPointer{Action: zp.WebRelease, Button: zp.ButtonLeft, X: x - 10, Y: y})
-	if !fm.value(field(fm, "r")).checked {
+	if !field(fm, "r").n.IsChecked() {
 		t.Error("clicking a label round a radio button")
 	}
 	// The <button> submits.

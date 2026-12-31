@@ -389,7 +389,7 @@ document.getElementById("q").addEventListener("input", function () { inputs++; }
 	if v := fm.value(fm.byNode[z.cur.dom.ByID("q")]); v.text != "set" {
 		t.Errorf("the field has %q", v.text)
 	}
-	if v := fm.value(fm.byNode[z.cur.dom.ByID("c")]); !v.checked {
+	if !z.cur.dom.ByID("c").IsChecked() {
 		t.Error("not checked")
 	}
 	// Typing fires input; submitting fires submit, which the page stops.
@@ -1358,7 +1358,7 @@ func TestScriptPlatformGaps(t *testing.T) {
 		`var q = new Request("/a", {method: "POST", body: "hi"}); [q.method, q.url, q.headers.get("content-type"), q.bodyUsed, q.signal instanceof AbortSignal, typeof q.text, q.body].join()`:                                                                                                                                                                                                           "POST,https://e.com/a,text/plain;charset=UTF-8,false,true,function,[object ReadableStream]",
 		`try { new Request("/a", {body: "x"}) } catch (e) { e.name }`:                                         "TypeError",
 		`var b = new Blob(["héllo"], {type: "t/x"}); [b.size, b.type, new File(["ab"], "n.txt").name].join()`: "6,t/x,n.txt",
-		`var i = document.createElement("input"); i.value = "hello"; [i.selectionStart, (i.setSelectionRange(1, 3), i.selectionStart + "-" + i.selectionEnd), (i.setRangeText("XY"), i.value + ":" + i.selectionStart + "-" + i.selectionEnd), (i.select(), i.selectionEnd), (i.value = "z", i.selectionStart)].join()`: "5,1-3,hXYlo:1-1,5,1",
+		`var i = document.createElement("input"); i.value = "hello"; [i.selectionStart, (i.setSelectionRange(1, 3), i.selectionStart + "-" + i.selectionEnd), (i.setRangeText("XY"), i.value + ":" + i.selectionStart + "-" + i.selectionEnd), (i.select(), i.selectionEnd), (i.value = "z", i.selectionStart)].join()`: "5,1-3,hXYlo:1-3,5,1",
 		`var i = document.getElementById("i"); i.value = "v"; [i.labels.length, i.willValidate, i.validationMessage, (i.value = "", i.validationMessage), i.checkValidity()].join("|")`:                                                                                                                                 "2|true||Please fill out this field.|false",
 		`var n = document.getElementById("n"); [n.valueAsNumber, (n.stepUp(), n.value), (n.stepUp(5), n.value), n.selectionStart, (n.valueAsNumber = 3, n.value)].join()`:                                                                                                                                               "4,6,10,,3",
 		`var d = document.getElementById("d"); [d.valueAsDate.toISOString(), (d.stepUp(), d.value)].join()`:                                                                                                                                                                                                             "2026-12-04T00:00:00.000Z,2026-12-05",

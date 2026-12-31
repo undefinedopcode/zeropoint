@@ -266,8 +266,8 @@ func stepped(n *dom.Node, now string, dir, by float64) (string, bool) {
 			s = x * stepScale[t]
 		}
 	}
-	x, ok := valueNumber(t, now)
-	if !ok {
+	x, held := valueNumber(t, now)
+	if !held {
 		x = 0
 	}
 	lo, hasLo := valueNumber(t, n.Attr("min"))
@@ -277,7 +277,7 @@ func stepped(n *dom.Node, now string, dir, by float64) (string, bool) {
 	}
 	// The step base: min, or the value attribute, or 0 (a week's
 	// is a Monday).
-	base := 0.0
+	base, was := 0.0, x
 	if t == "week" {
 		base = -259200000
 	}
@@ -303,6 +303,9 @@ func stepped(n *dom.Node, now string, dir, by float64) (string, bool) {
 	}
 	if hasHi && x > hi {
 		x = base + math.Floor((hi-base)/s+1e-9)*s
+	}
+	if held && (dir < 0 && x > was || dir > 0 && x < was) {
+		return "", false // (past the limit on that side already: it stays)
 	}
 	if t == "number" || t == "range" { // (0.1 and 0.2 are 0.3)
 		x = roundTo(x, max(decimals(n.Attr("step")), decimals(strconv.FormatFloat(base, 'f', -1, 64))))

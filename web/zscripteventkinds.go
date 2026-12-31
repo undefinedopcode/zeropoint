@@ -217,6 +217,9 @@ var dictOrders sync.Map // dictFields' answers
 var typedFields = map[string]string{"view": "Window", "relatedTarget": "EventTarget", "sourceCapabilities": "InputDeviceCapabilities",
 	"submitter": "HTMLElement"}
 
+// neededFields are the fields a kind's dictionary must have.
+var neededFields = map[string]string{"FormDataEvent": "formData"}
+
 // takes says whether v, a script's, is of the interface name.
 func (e *scriptEnv) takes(name string, v js.Value) bool {
 	o := v.Object()

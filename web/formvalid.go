@@ -8,6 +8,7 @@ package web
 import (
 	"fmt"
 	"math"
+	"math/big"
 	"regexp"
 	"strconv"
 	"strings"
@@ -31,6 +32,9 @@ var (
 	reEmail = regexp.MustCompile("^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$")
 )
 
+// maxYear is the last year a date can be in.
+const maxYear = 275760
+
 func atoi(s string) int { i, _ := strconv.Atoi(s); return i }
 
 // validDate says whether s is a valid date string ("2026-12-15").
@@ -40,15 +44,16 @@ func validDate(s string) bool {
 }
 
 func dayOK(y, m, d int) bool {
-	if y < 1 || m < 1 || m > 12 || d < 1 {
-		return false
+	if y < 1 || m < 1 || m > 12 || d < 1 || y > maxYear || y == maxYear && (m > 9 || m == 9 && d > 13) {
+		return false // (the last a script's Date can be: 13 September 275760)
 	}
 	return d <= time.Date(y, time.Month(m)+1, 0, 0, 0, 0, 0, time.UTC).Day()
 }
 
 func validMonth(s string) bool {
 	m := reMonth.FindStringSubmatch(s)
-	return m != nil && atoi(m[1]) > 0 && atoi(m[2]) >= 1 && atoi(m[2]) <= 12
+	return m != nil && atoi(m[1]) > 0 && atoi(m[2]) >= 1 && atoi(m[2]) <= 12 &&
+		(atoi(m[1]) < maxYear || atoi(m[1]) == maxYear && atoi(m[2]) <= 9)
 }
 
 func validWeek(s string) bool {
@@ -59,7 +64,7 @@ func validWeek(s string) bool {
 	y, w := atoi(m[1]), atoi(m[2])
 	// (28 December is always in a year's last week)
 	_, last := time.Date(y, 12, 28, 0, 0, 0, 0, time.UTC).ISOWeek()
-	return y > 0 && w >= 1 && w <= last
+	return y > 0 && w >= 1 && w <= last && (y < maxYear || y == maxYear && w <= 37)
 }
 
 // normTime is a valid time string's shortest form ("10:00", "10:00:01",
@@ -136,11 +141,11 @@ func sanitizeValue(n *dom.Node, t, v string) string {
 	case "email":
 		v = stripNewlines(v)
 		if !n.HasAttr("multiple") {
-			return trimASCIISpace(v)
+			return asciiEmail(trimASCIISpace(v))
 		}
 		parts := strings.Split(v, ",")
 		for i, p := range parts {
-			parts[i] = trimASCIISpace(p)
+			parts[i] = asciiEmail(trimASCIISpace(p))
 		}
 		return strings.Join(parts, ",")
 	case "number":
@@ -184,6 +189,19 @@ func sanitizeValue(n *dom.Node, t, v string) string {
 		return "#000000"
 	}
 	return v
+}
+
+// asciiEmail is email address s with its domain in ASCII (Punycode), as
+// scripts and servers have it.
+func asciiEmail(s string) string {
+	who, at, ok := strings.Cut(s, "@")
+	if !ok || strings.IndexFunc(at, func(r rune) bool { return r >= 0x80 }) < 0 {
+		return s
+	}
+	if a, ok := wurl.DomainToASCII(at); ok {
+		return who + "@" + a
+	}
+	return s
 }
 
 // floatAttr is n's attribute a as a number, if it's a valid one.
@@ -402,9 +420,23 @@ func inputConstraints(f *validityFlags, n *dom.Node, t, v string, matches func(p
 		f.rangeOverflow = hasHi && x > hi
 	}
 	if step, ok := allowedStep(n, t); ok {
-		q := (x - stepBase(n, t)) / step
-		f.stepMismatch = math.Abs(q-math.Round(q)) > 1e-9*max(1, math.Abs(q))
+		f.stepMismatch = offStep(x-stepBase(n, t), step)
 	}
+}
+
+// offStep says whether x isn't a whole number of steps, but for what
+// fractions can't say exactly (in decimal, as they're written).
+func offStep(x, step float64) bool {
+	dec := func(f float64) *big.Rat {
+		r, _ := new(big.Rat).SetString(strconv.FormatFloat(f, 'g', -1, 64))
+		return r
+	}
+	s := dec(step)
+	q := new(big.Rat).Quo(dec(math.Abs(x)), s)
+	whole := new(big.Int).Quo(q.Num(), q.Denom())
+	part, _ := new(big.Rat).Sub(q, new(big.Rat).SetInt(whole)).Float64()
+	const slack = 1.0 / (1 << 24) // (a float's precision, as Chrome allows)
+	return part > slack && part < 1-slack
 }
 
 // validationMessage is what a control that's invalid for f says why.
@@ -472,25 +504,7 @@ func (e *scriptEnv) selectorValidity(n *dom.Node) (candidate, valid bool, rng in
 			v = sanitizeValue(n, t, v)
 		}
 	}
-	if n.HasAttr("required") && !n.Is(atom.Button) {
-		switch t {
-		case "checkbox":
-			f.valueMissing = !nodeChecked(n)
-		case "radio":
-			name, root := n.Attr("name"), n
-			for root.Parent != nil {
-				root = root.Parent
-			}
-			f.valueMissing = root.Find(func(x *dom.Node) bool {
-				return x.Is(atom.Input) && inputType(x) == "radio" && (x == n || name != "" && x.Attr("name") == name) && nodeChecked(x)
-			}) == nil
-		default:
-			f.valueMissing = v == ""
-			if n.Is(atom.Select) {
-				f.valueMissing = nothingChosen(n)
-			}
-		}
-	}
+	f.valueMissing = e.valueMissing(n)
 	if n.Is(atom.Input) {
 		inputConstraints(&f, n, t, v, e.patternMatches)
 		f.badInput = v == "" && e.z.dateBad(n)
@@ -517,14 +531,6 @@ func (e *scriptEnv) selectorValidity(n *dom.Node) (candidate, valid bool, rng in
 func nothingChosen(n *dom.Node) bool {
 	o := dom.SelectedOption(n)
 	return o == nil || !dom.ListBox(n) && optionValue(o) == "" && dom.OptionGroup(o) == nil && options(n)[0] == o
-}
-
-// nodeChecked is a checkbox's or radio button's checkedness.
-func nodeChecked(n *dom.Node) bool {
-	if n.State&dom.CheckedSet != 0 {
-		return n.State&dom.Checked != 0
-	}
-	return n.HasAttr("checked")
 }
 
 // validityChanged restyles what a control's validity reaches: it, the
