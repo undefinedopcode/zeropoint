@@ -218,7 +218,7 @@ func (fd *docFeed) asks(l *sheetLoader, d *zeroDoc, env css.Env) {
 				}()
 			}
 		case isSheetLink(n) && d.base != nil:
-			u, err := refURL(d.base, strings.TrimSpace(n.Attr("href")))
+			u, err := d.ref(strings.TrimSpace(n.Attr("href")))
 			if err != nil {
 				return
 			}

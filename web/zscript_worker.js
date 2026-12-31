@@ -168,7 +168,7 @@
   host.selfHooks(
     function (data, ports) {
       if (info.shared) g.dispatchEvent(new MessageEvent("connect", { data: "", source: ports[0], ports: Object.freeze(ports || []) }));
-      else g.dispatchEvent(new MessageEvent("message", { data: data, ports: Object.freeze(ports || []) }));
+      else g.dispatchEvent(m.messageEvent({ data: data, ports: Object.freeze(ports || []) }));
     },
     function (message, filename, lineno, colno, error) {
       var ev = new ErrorEvent("error", { message: message, filename: filename, lineno: lineno, colno: colno, error: error, cancelable: true });

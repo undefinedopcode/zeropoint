@@ -648,7 +648,7 @@ func (z *Zero) embedOK(d *zeroDoc, n *dom.Node) bool {
 	if len(ps) == 0 || d.base == nil {
 		return true
 	}
-	u, err := refURL(d.base, lineEnds.Replace(n.EmbedURL()))
+	u, err := d.ref(lineEnds.Replace(n.EmbedURL()))
 	if err != nil {
 		return true // (it'll fail)
 	}

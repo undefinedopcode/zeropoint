@@ -1145,6 +1145,16 @@ func (e *scriptEnv) setupNet() {
 		return js.Undefined
 	})
 	// markDDA(o): o gets [[IsHTMLDDA]] (document.all).
+	// eventSaid(ev, member, v): what ev has, as it is (undefined, say).
+	host.SetOperation("eventSaid", 3, func(c js.Call) js.Value {
+		if x := eventOf(c.Arg(0)); x != nil {
+			if x.init == nil {
+				x.init = map[string]any{}
+			}
+			x.init[c.Arg(1).String()] = c.Arg(2)
+		}
+		return js.Undefined
+	})
 	host.SetOperation("markDDA", 1, func(c js.Call) js.Value {
 		if o := c.Arg(0).Object(); o != nil {
 			o.SetHTMLDDA()

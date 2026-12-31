@@ -1372,8 +1372,9 @@
   // no index is the element's).
   if (g.HTMLSelectElement) {
     var selAdd = function add(el, before) {
+      if (!(el instanceof HTMLOptionElement || el instanceof HTMLOptGroupElement)) throw new TypeError("The provided value is not of type '(HTMLOptGroupElement or HTMLOptionElement)'.");
       if (before === null || before === undefined) { this.appendChild(el); return; }
-      if (typeof before === "number") before = this.options[before];
+      if (!(before instanceof HTMLElement)) before = this.options[before | 0];
       else if (!this.contains(before)) throw new DOMException("The node before which the new node is to be inserted is not a child of this node.", "NotFoundError");
       if (!before) { this.appendChild(el); return; }
       before.parentNode.insertBefore(el, before);
@@ -4967,6 +4968,7 @@
     function list(c) { return c[$$list]; }
     function byName(els, k) {
       var out = [];
+      if (k === "") return out;
       for (var i = 0; i < els.length; i++) {
         var e = els[i];
         if (e.id === k || named[e.localName] && e.getAttribute("name") === k) out.push(e);
@@ -4974,16 +4976,20 @@
       return out;
     }
     function find(c, k) {
-      if (k === undefined || k === null) return null;
+      if (k === undefined) return null;
       k = String(k);
       var els = list(c);
-      if (/^(0|[1-9][0-9]*)$/.test(k)) return els[k] || null;
+      if (/^(0|[1-9][0-9]*)$/.test(k) && Number(k) < 4294967295) return els[k] || null;
       var m = byName(els, k);
       return m.length === 0 ? null : m.length === 1 ? m[0] : m;
     }
     Object.defineProperty(P, "length", { configurable: true, enumerable: true, get: function () { return list(this).length; } });
     P.item = function item() { return arguments.length ? find(this, arguments[0]) : null; };
-    P.namedItem = function namedItem(k) { var m = byName(list(this), String(k)); return m.length === 0 ? null : m.length === 1 ? m[0] : m; };
+    P.namedItem = function namedItem(k) {
+      if (!arguments.length) throw new TypeError("1 argument required, but only 0 present.");
+      var m = byName(list(this), String(k));
+      return m.length === 0 ? null : m.length === 1 ? m[0] : m;
+    };
     P[Symbol.iterator] = Array.prototype.values;
     Object.defineProperty(P, Symbol.toStringTag, { value: "HTMLAllCollection", configurable: true });
     def(g, "HTMLAllCollection", HTMLAllCollection);
@@ -10501,6 +10507,13 @@
     if (kind === "w") return crossWritable(p1);
     return SX.transformFrom(crossReadable(p1), crossWritable(p2));
   });
+  // messageEvent is a message's event: undefined, if that's what came
+  // (a dictionary's undefined is its default, null).
+  function messageEvent(init) {
+    var ev = new MessageEvent("message", init);
+    if (init.data === undefined) host.eventSaid(ev, "data", undefined);
+    return ev;
+  }
   // transferList is a transfer list (t; self is the port it's posted at),
   // its objects known for what they are. How each goes (ids) is found once
   // the message's data has been read, whose getters may have done
@@ -10611,7 +10624,7 @@
       host.task(function () {
         self[$$scheduled] = false;
         var m = self[$$queue].shift();
-        if (m && !self[$$closed] && !self[$$dead]) self.dispatchEvent(new MessageEvent("message", { data: m[0], ports: Object.freeze(m[1] || []) }));
+        if (m && !self[$$closed] && !self[$$dead]) self.dispatchEvent(messageEvent({ data: m[0], ports: Object.freeze(m[1] || []) }));
         self[$$flush]();
       });
     }
@@ -10649,7 +10662,7 @@
   Object.defineProperty(MessageChannel.prototype, "port2", Object.assign(Object.getOwnPropertyDescriptor({ get port2() { return portOf(this, 1); } }, "port2")));
   def(g, "MessageChannel", MessageChannel);
   // What a worker's global scope's postMessage needs (zscript_worker.js).
-  host.messaging = { transferList: transferList, transferArg: transferArg, transferOf: transferOf, transferred: transferred };
+  host.messaging = { messageEvent: messageEvent, transferList: transferList, transferArg: transferArg, transferOf: transferOf, transferred: transferred };
   // structuredClone(value, {transfer}): with a transfer list, as a
   // message to here (ports and streams moved, buffers detached).
   var cloneCopy = g.structuredClone;
@@ -10971,7 +10984,7 @@
       });
   }
   host.workerHooks(
-    function (w, data, ports) { w.dispatchEvent(new MessageEvent("message", { data: data, ports: Object.freeze(ports || []) })); },
+    function (w, data, ports) { w.dispatchEvent(messageEvent({ data: data, ports: Object.freeze(ports || []) })); },
     function (w, message, filename, lineno, colno) {
       // message null: its script didn't load (a plain error event).
       var ev = message === null ? new Event("error") :
@@ -11368,7 +11381,7 @@
   // one for each of its messages.
   var senderOrigins = new Map();
   host.onWinMessage(function (data, origin, src, ports) {
-    var ev = new MessageEvent("message", { data: data, origin: origin, source: winProxy(src), ports: Object.freeze(ports || []) });
+    var ev = messageEvent({ data: data, origin: origin, source: winProxy(src), ports: Object.freeze(ports || []) });
     var o;
     if (origin === "null") { o = senderOrigins.get(src); if (!o) { o = opaqueOrigin(); senderOrigins.set(src, o); } }
     else o = tupleOf(origin);
@@ -11946,7 +11959,7 @@
     }
   }
   host.bcHook(function (c, data, origin) {
-    if (!c[$$closed]) c.dispatchEvent(new MessageEvent("message", { data: data, origin: origin }));
+    if (!c[$$closed]) c.dispatchEvent(messageEvent({ data: data, origin: origin }));
   });
   slotAcc(BroadcastChannel.prototype, "name", $$bName);
   host.handlerProps(BroadcastChannel.prototype, "messageerror");

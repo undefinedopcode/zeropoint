@@ -421,7 +421,7 @@
     };
     news.message = function (d, body, data, ports) {
       if (d.reg) registration(d.reg);
-      var ev = new MessageEvent("message", { data: data, origin: d.origin, source: worker(d.source), ports: Object.freeze(ports || []) });
+      var ev = host.messaging.messageEvent({ data: data, origin: d.origin, source: worker(d.source), ports: Object.freeze(ports || []) });
       if (!cs.started && g.document && g.document.readyState !== "loading") cs.started = true; // (once the document's parsed)
       if (cs.started) container.dispatchEvent(ev);
       else cs.queue.push(ev);

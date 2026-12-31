@@ -120,6 +120,20 @@ func (e *Encoding) Encode(s string) []byte {
 	return out
 }
 
+// InQuery is s, an address not resolved yet, with what's not ASCII in its
+// query in e (nil: as it is).
+func (e *Encoding) InQuery(s string) string {
+	i := strings.IndexByte(s, '?')
+	if e == nil || i < 0 {
+		return s
+	}
+	q, frag := s[i:], ""
+	if j := strings.IndexByte(q, '#'); j >= 0 {
+		q, frag = q[:j], q[j:]
+	}
+	return s[:i] + e.percentEncode(q, func(r rune) bool { return r >= 0x80 }, false) + frag
+}
+
 // ParseIn is Parse for a document in encoding enc (nil: UTF-8): its
 // URLs' queries are encoded in enc (a special URL's, not ws: or wss:).
 func ParseIn(s string, base *URL, enc *Encoding) (*URL, error) {

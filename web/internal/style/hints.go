@@ -11,6 +11,7 @@ import (
 	zcss "github.com/undefinedopcode/zeropoint/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/wurl"
 )
 
 // hints are the declarations HTML's presentational attributes make
@@ -102,6 +103,9 @@ func hints(n *dom.Node, env css.Env) []css.Decl {
 			switch a {
 			case atom.Body, atom.Table, atom.Thead, atom.Tbody, atom.Tfoot, atom.Tr, atom.Td, atom.Th:
 				if v = strings.TrimSpace(v); v != "" {
+					if d := n.Doc(); d != nil && d.Charset != "" && d.Charset != "utf-8" {
+						v = wurl.LookupEncoding(d.Charset).InQuery(v)
+					}
 					add("background-image", "url("+strconv.Quote(v)+")")
 				}
 			}

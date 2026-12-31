@@ -1955,7 +1955,7 @@ func (z *Zero) resolve(href string) string {
 	if d == nil || d.base == nil {
 		return href
 	}
-	if u, err := refURL(d.base, href); err == nil {
+	if u, err := d.ref(href); err == nil {
 		s := u.String()
 		if u.Fragment == "" && strings.HasSuffix(href, "#") && !strings.Contains(s, "#") {
 			s += "#" // (href="#" is the page's top, not the page again; net/url drops it)
@@ -2550,10 +2550,16 @@ func (d *zeroDoc) resolveSrc(s string) string {
 	if d.base == nil {
 		return s
 	}
-	if r, err := refURL(d.base, s); err == nil {
+	if r, err := d.ref(s); err == nil {
 		return r.String()
 	}
 	return s
+}
+
+// ref is s, an address in d's markup, against its base, any query in d's
+// encoding.
+func (d *zeroDoc) ref(s string) (*url.URL, error) {
+	return wurl.RefIn(d.base, s, docEncoding(d.dom))
 }
 
 // newLayout is a layout of d's boxes with ts.

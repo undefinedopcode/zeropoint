@@ -22,6 +22,7 @@ import (
 	"github.com/undefinedopcode/zeropoint/web/internal/css"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
+	"github.com/undefinedopcode/zeropoint/web/internal/wurl"
 )
 
 // Loading, as browsers do it: the page shows as soon as some of its HTML
@@ -358,7 +359,7 @@ func (l *sheetLoader) prefetch(doc *dom.Document, base *url.URL, env css.Env) {
 		if n.Is(atom.Link) {
 			rels := dom.Keywords(n.Attr("rel"))
 			if has(rels, "stylesheet") && !has(rels, "alternate") && !n.HasAttr("disabled") && !doc.Refused(n, false, n.Attr("href")) {
-				if u, err := refURL(base, strings.TrimSpace(n.Attr("href"))); err == nil && n.Attr("href") != "" {
+				if u, err := wurl.RefIn(base, strings.TrimSpace(n.Attr("href")), docEncoding(doc)); err == nil && n.Attr("href") != "" {
 					l.startAs(u.String(), "link", true, l.sheetPriority(n.Attr("media"), n.Attr("fetchpriority"), down, env))
 				}
 			}
