@@ -252,6 +252,18 @@ func (z *Zero) focusFollows(was, now map[*dom.Node]dom.State) {
 	}
 }
 
+// columnsCount notes how many columns those with scroll markers for them
+// have, as page has them: true if any has others than it was styled with.
+func (z *Zero) columnsCount(page *layout.Page) (changed bool) {
+	for n, k := range page.ColumnCounts() {
+		if c := n.Carousel(true); c != nil && c.Columns != k {
+			c.Columns, changed = k, true
+			n.MarkStyle(false)
+		}
+	}
+	return changed
+}
+
 // markPin is a scroll marker that's current for what it's of (or what's in
 // that, or after it) having been scrolled into view, till its container is
 // scrolled elsewhere.
@@ -265,7 +277,7 @@ func (z *Zero) pinMarks(n *dom.Node) {
 	if !style.CarouselSaid.Load() || z.page == nil || dom.IsCarousel(n) {
 		return
 	}
-	cs, ok := z.page.ScrollersOf(n)
+	cs, ok := z.page.ScrollersOf(layout.Mark{El: n})
 	if !ok {
 		return
 	}
@@ -280,8 +292,16 @@ func (z *Zero) pinMarks(n *dom.Node) {
 		}
 		delete(z.pins, g)
 		z.marks.laid = nil // (even if nothing moved)
+		var last *dom.Node // (of what's come to, the last to begin: a column does before what's in it)
 		for _, m := range ms {
-			if of := m.Pseudo.Of; of == n || of.Precedes(n) {
+			of := m.Pseudo.Of
+			is := of == n || of.Precedes(n)
+			if k := m.Pseudo.Col; k > 0 {
+				is = of != n && k == z.page.ColumnOf(of, n) && (last == nil || z.page.ColumnOf(of, last) < k)
+			} else if is {
+				last = of
+			}
+			if is {
 				if z.pins == nil {
 					z.pins = map[*dom.Node]markPin{}
 				}
@@ -370,6 +390,27 @@ func (z *Zero) partClicked(p *dom.Node) {
 		in = nil
 	}
 	aim := layout.Aim{Block: "start", Inline: "start", Here: true, Upto: in}
+	if k := p.Pseudo.Col; k > 0 {
+		if c := style.Of(n); c != nil && c.Extras != nil && c.Extras.Column != nil {
+			snapAim(&aim, c.Extras.Column)
+		}
+		z.scrolling(behave, "", func() {
+			z.toShow(aim, func(at [2]float32) ([2]float32, [4]float32, bool) { return z.page.ColumnIntoView(n, k, aim, at) })
+		})
+		if z.pins == nil {
+			z.pins = map[*dom.Node]markPin{}
+		}
+		z.pins[behave] = markPin{p, z.bound(in)}
+		z.marks.laid = nil
+		z.nearTargets()
+		if !z.tabbed(behave) {
+			if z.focusPart == p {
+				z.setFocus(nil, false)
+			}
+			z.target.from = z.beforeColumn(n, k)
+		}
+		return
+	}
 	if c := style.Of(n); c != nil {
 		snapAim(&aim, c.Style)
 	}
@@ -381,6 +422,23 @@ func (z *Zero) partClicked(p *dom.Node) {
 		}
 		z.target.from = n
 	}
+}
+
+// beforeColumn is the last of what's in n that begins before its column k:
+// Tab goes on from there.
+func (z *Zero) beforeColumn(n *dom.Node, k int) *dom.Node {
+	last := n
+	if k > 1 && z.page != nil {
+		n.Walk(func(x *dom.Node) bool {
+			if x != n && x.Type == dom.ElementNode && z.page.BoxOf(x) != nil {
+				if c := z.page.ColumnOf(n, x); c > 0 && c < k {
+					last = x
+				}
+			}
+			return true
+		})
+	}
+	return last
 }
 
 // pageBy scrolls ::scroll-button() p's container its way, by most of what
@@ -462,7 +520,7 @@ func (z *Zero) buttonsOff() (changed bool) {
 // partObj is the CSSPseudoElement events on scroll marker p tell of (null
 // for a button).
 func (e *scriptEnv) partObj(p *dom.Node) any {
-	if p == nil || p.Pseudo.Name != "scroll-marker" || e.partHook == nil {
+	if p == nil || p.Pseudo.Name != "scroll-marker" || p.Pseudo.Col > 0 || e.partHook == nil {
 		return nil
 	}
 	v := js.Null
@@ -475,7 +533,7 @@ func (e *scriptEnv) partObj(p *dom.Node) any {
 
 // grouped says whether n's ::scroll-marker has a group to be in.
 func (z *Zero) grouped(n *dom.Node) bool {
-	for p := n; p != nil; p = dom.FlatParentElement(p) {
+	for p := dom.FlatParentElement(n); p != nil; p = dom.FlatParentElement(p) {
 		if c := style.Of(p); c != nil && c.Extras != nil && c.Extras.Group != nil {
 			return true
 		}

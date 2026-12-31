@@ -1,6 +1,9 @@
 package dom
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+)
 
 // Carousel is the nodes of an element's scroll markers and buttons (CSS
 // Overflow 5), which have states of their own: hovered, focused, disabled…
@@ -8,6 +11,8 @@ import "strings"
 type Carousel struct {
 	Group   *Node    // the ::scroll-marker-group of a scroll container
 	Mark    *Node    // the element's ::scroll-marker
+	Cols    []*Node  // the ::scroll-markers of its columns
+	Columns int      // how many columns it had when last laid out
 	Buttons [4]*Node // a scroll container's ::scroll-button()s, as ButtonSides
 }
 
@@ -50,6 +55,13 @@ func (n *Node) PartNamed(name string) *Node {
 	case "scroll-marker-group":
 		return c.Group
 	}
+	if k, ok := strings.CutPrefix(name, "scroll-marker("); ok { // (a column's)
+		i, _ := strconv.Atoi(strings.TrimSuffix(k, ")"))
+		if i < 1 || i > len(c.Cols) {
+			return nil
+		}
+		return c.Cols[i-1]
+	}
 	for i, s := range ButtonSides {
 		if name == "scroll-button("+s+")" {
 			return c.Buttons[i]
@@ -64,8 +76,15 @@ func (d *Document) FreshCarousels(shown func(mark *Node) bool) {
 	for n, c := range d.carousels {
 		if !n.Connected() {
 			delete(d.carousels, n)
-		} else if m := c.Mark; m != nil && m.State != 0 && !shown(m) {
+			continue
+		}
+		if m := c.Mark; m != nil && m.State != 0 && !shown(m) {
 			m.State = 0
+		}
+		for _, m := range c.Cols {
+			if m != nil && m.State != 0 && !shown(m) {
+				m.State = 0
+			}
 		}
 	}
 }

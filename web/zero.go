@@ -1764,7 +1764,7 @@ const containerRounds = 8
 // was last laid out (nil: no style asks about containers).
 func (z *Zero) settleContainers(d *zeroDoc, v laidFor) *layout.Page {
 	st := d.styler
-	if !st.UsesContainers() {
+	if !st.UsesContainers() && !style.ColumnsSaid.Load() {
 		return nil
 	}
 	defer z.tl.span(z.forced("containers"), "", time.Now())
@@ -1774,7 +1774,11 @@ func (z *Zero) settleContainers(d *zeroDoc, v laidFor) *layout.Page {
 	}
 	for i := 0; ; i++ {
 		page := z.lay(d, v.ts, v.w, v.h)
-		if i == containerRounds || !st.ContainersLaid(page.Containers(), page.Tried()) {
+		again := style.ColumnsSaid.Load() && z.columnsCount(page)
+		if st.UsesContainers() && st.ContainersLaid(page.Containers(), page.Tried()) {
+			again = true
+		}
+		if i == containerRounds || !again {
 			st.ContainersSettled()
 			if d.motion != nil && i > 0 && pend < len(d.motion.pending) {
 				d.motion.joinPending()

@@ -12,14 +12,25 @@ import (
 // of is the one a scroll container shows. The rules are Chrome's, measured:
 // they differ from the specification's example.
 
-// ScrollersOf are the scroll containers element n is in, the nearest first
+// Mark is what a scroll marker is for: an element, or (Col, from 1) one of
+// its columns.
+type Mark struct {
+	El  *dom.Node
+	Col int
+}
+
+// ScrollersOf are the scroll containers m is in, the nearest first
 // and the viewport (nil) last; ok is false if it has no box.
-func (pg *Page) ScrollersOf(n *dom.Node) (cs []*dom.Node, ok bool) {
-	b := pg.BoxOf(n)
+func (pg *Page) ScrollersOf(m Mark) (cs []*dom.Node, ok bool) {
+	b := pg.BoxOf(m.El)
 	if b == nil {
 		return nil, false
 	}
-	for c := Holder(b); c != nil && c != pg.Root; c = Holder(c) {
+	from := Holder(b)
+	if m.Col > 0 {
+		from = b // (it's in that)
+	}
+	for c := from; c != nil && c != pg.Root; c = Holder(c) {
 		if c.Node == nil || c.Anonymous || c.Replaced != nil {
 			continue
 		}
@@ -28,6 +39,14 @@ func (pg *Page) ScrollersOf(n *dom.Node) (cs []*dom.Node, ok bool) {
 		}
 	}
 	return append(cs, nil), true
+}
+
+// mark is where what m is shows.
+func (v *View) mark(m Mark) ([4]float32, bool) {
+	if m.Col > 0 {
+		return v.column(m.El, m.Col)
+	}
+	return v.Rect(m.El)
 }
 
 // Scroller is a scroll container as what's current in it goes by: where
@@ -40,7 +59,7 @@ type Scroller struct {
 
 // CurrentIn is which of ns, all in s, is the one it shows; -1 if none has a
 // box.
-func (pg *Page) CurrentIn(s Scroller, ns []*dom.Node) int {
+func (pg *Page) CurrentIn(s Scroller, ns []Mark) int {
 	view, whole, now := pg.portOf(nil), [2]float32{pg.W, pg.H}, s.View
 	st := pg.rootStyle()
 	v := pg.View(pg, s.View[0], s.View[1], pg.H)
@@ -70,17 +89,20 @@ func (pg *Page) CurrentIn(s Scroller, ns []*dom.Node) int {
 	var in []int
 	starts := make([][2]float32, len(ns)) // where it'd be scrolled to show each at its start
 	for i, n := range ns {
-		b := pg.BoxOf(n)
+		b := pg.BoxOf(n.El)
 		if b == nil {
 			continue
 		}
-		r, ok := v.Rect(n)
+		r, ok := v.mark(n)
 		if !ok {
 			continue
 		}
 		m := b.Style.ScrollMargin // (twice over, as Chrome has it)
 		if b.vorig != nil {
 			m = b.vorig.ScrollMargin
+		}
+		if n.Col > 0 {
+			m = [4]float32{}
 		}
 		from := [2]float32{r[0] - 2*m[3] - view.x, r[1] - 2*m[0] - view.y}
 		to := [2]float32{r[0] + r[2] + 2*m[1] - view.x - view.w, r[1] + r[3] + 2*m[2] - view.y - view.h}

@@ -2,6 +2,9 @@ package layout
 
 import (
 	"golang.org/x/net/html/atom"
+	"math"
+	"strconv"
+	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
@@ -13,7 +16,10 @@ import (
 // has them: the specification says before).
 
 // markers are the ::scroll-marker boxes made for a group.
-type markers struct{ boxes []*Box }
+type markers struct {
+	boxes []*Box
+	cols  []*Box // the container's columns', which go after the others
+}
 
 // carousel is make for an element with scroll markers or buttons.
 func (b *builder) carousel(n *dom.Node, c *style.Computed, deco []Deco) []*Box {
@@ -50,7 +56,7 @@ func (b *builder) carousel(n *dom.Node, c *style.Computed, deco []Deco) []*Box {
 		if g.Style.Display.InlineLevel() {
 			g.Kind = Atomic
 		}
-		for _, k := range own.boxes {
+		for _, k := range append(own.boxes, own.cols...) {
 			if k.Style = style.Blockified(k.Style, g.Style); !k.Style.Display.InlineLevel() {
 				k.Kind = Block
 			}
@@ -106,6 +112,125 @@ func (b *Box) scrollNode() *dom.Node {
 // container by its style.
 func noScroller(b *Box) bool {
 	return b.Node == nil || b.Anonymous && b.Pseudo != "scroll-marker-group" || b.Replaced != nil
+}
+
+// columnMarks makes the ::scroll-markers of n's columns. (They count, for
+// counters, before what's in it, but show after that's.)
+func (b *builder) columnMarks(n *dom.Node, x *style.Extras) {
+	letter, line := b.letter, b.line
+	b.letter, b.line = nil, nil
+	for i, s := range x.Cols {
+		if b.marks++; b.group != nil {
+			b.group.cols = append(b.group.cols, b.generated(n, s, "scroll-marker("+strconv.Itoa(i+1)+")", nil)...)
+		}
+	}
+	b.letter, b.line = letter, line
+}
+
+// ColumnCounts are the elements whose columns are wanted, for their
+// markers, with how many there are.
+func (pg *Page) ColumnCounts() map[*dom.Node]int {
+	out := map[*dom.Node]int{}
+	pg.eachBox(func(b *Box) bool {
+		if b.Node == nil || b.Anonymous || b.Pseudo != "" || b.Kind == Text {
+			return true
+		}
+		if c := style.Of(b.Node); c != nil && c.Extras != nil && c.Extras.Counted && out[b.Node] == 0 {
+			out[b.Node] = max(1, len(columnsOf(b)))
+		}
+		return true
+	})
+	return out
+}
+
+// colsBox is the box whose columns multicol box b's are: b, or what turns
+// its text.
+func colsBox(b *Box) *Box {
+	if b.cols == nil && len(b.Children) == 1 && b.Children[0].vwrap {
+		return b.Children[0]
+	}
+	return b
+}
+
+// columnsOf are b's columns, as it lays them out: from its corner.
+func columnsOf(b *Box) (out [][4]float32) {
+	if b = colsBox(b); b.cols == nil {
+		return nil
+	}
+	cs := b.cols
+	for i, p := range cs.pieces {
+		if p.span != nil {
+			continue
+		}
+		h := cs.h
+		for _, s := range cs.sets {
+			if i >= s.first && i < s.first+s.n {
+				h = s.h
+			}
+		}
+		out = append(out, [4]float32{b.B[3] + b.P[3] + p.x, p.out, cs.w, h})
+	}
+	return out
+}
+
+// column is where column k (from 1) of element n shows.
+func (v *View) column(n *dom.Node, k int) (r [4]float32, ok bool) {
+	b := v.on.BoxOf(n)
+	if b == nil {
+		return r, false
+	}
+	cols := columnsOf(b)
+	if len(cols) == 0 && k == 1 { // (it's all one)
+		x, y, w, h := b.ContentBox()
+		cols = [][4]float32{{x - b.X, y - b.Y, w, h}}
+	}
+	if k > len(cols) {
+		return r, false
+	}
+	c, in := cols[k-1], colsBox(b)
+	var ox, oy float32
+	if !v.pt.unscrolled {
+		ox, oy = v.pt.pg.movedBy(b)
+	}
+	if in != b { // (turned)
+		at := v.pt.where(in, false, in.Y).rect(in.X+c[0], in.Y+c[1], c[2], c[3])
+		return at, true
+	}
+	return v.pt.where(b, false, b.Y).rect(b.X+c[0]-ox, b.Y+c[1]-oy, c[2], c[3]), true
+}
+
+// ColumnOf is which of element n's columns, from 1, what's in it, x,
+// begins in (0: none).
+func (pg *Page) ColumnOf(n, x *dom.Node) int {
+	v := pg.document()
+	r, ok := v.Rect(x)
+	b := pg.BoxOf(n)
+	if !ok || b == nil {
+		return 0
+	}
+	rs := v.Boxes(x)
+	if len(rs) > 0 {
+		r = rs[0]
+	}
+	is, near := 0, float32(math.Inf(1))
+	for k := range columnsOf(b) {
+		c, _ := v.column(n, k+1)
+		dx := max(0, c[0]-r[0]-0.5, r[0]-(c[0]+c[2])+0.5)
+		dy := max(0, c[1]-r[1]-0.5, r[1]-(c[1]+c[3])+0.5)
+		if d := dx + dy; d < near {
+			is, near = k+1, d
+		}
+	}
+	return is
+}
+
+// ColumnIntoView is IntoView for column k of element n.
+func (pg *Page) ColumnIntoView(n *dom.Node, k int, aim Aim, at [2]float32) (to [2]float32, shown [4]float32, ok bool) {
+	b := pg.BoxOf(n)
+	if b == nil {
+		return at, shown, false
+	}
+	return pg.areaIntoView(b, b, n, aim, at, func(v *View) ([4]float32, bool) { return v.column(n, k) })
 }
 
 func groupBefore(s *style.Style) bool {
@@ -184,7 +309,7 @@ func (pg *Page) MarkGroups() (out [][]*dom.Node) {
 		var in []*dom.Node
 		var walk func(b *Box)
 		walk = func(b *Box) {
-			if b.Pseudo == "scroll-marker" {
+			if strings.HasPrefix(b.Pseudo, "scroll-marker") {
 				in = append(in, b.Node.PartNamed(b.Pseudo))
 				return
 			}

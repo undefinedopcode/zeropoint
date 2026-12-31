@@ -383,7 +383,7 @@ func alignsBlock(b *Box) bool {
 	}
 	switch b.Style.Display.Kind {
 	case style.DisplayBlock, style.DisplayFlowRoot, style.DisplayListItem, style.DisplayInlineBlock:
-		return b.Kind != Inline && b.Kind != Text && b.Replaced == nil && !b.Anonymous && !dom.IsPushButton(b.Node)
+		return b.Kind != Inline && b.Kind != Text && b.Replaced == nil && (!b.Anonymous || b.Pseudo != "") && !dom.IsPushButton(b.Node)
 	}
 	return false
 }

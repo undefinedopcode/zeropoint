@@ -541,6 +541,11 @@ func parseComplex(ts []Token, relative bool, env *selEnv) (*Complex, error) {
 				c.Pseudo += "::marker"
 				p.i = len(p.ts)
 			}
+			if r := p.ts[p.i:]; pseudo == "column" && len(r) > 2 && r[0].Kind == Colon && r[1].Kind == Colon && r[2].IsIdent("scroll-marker") {
+				p.i += 3
+				pseudo = "scroll-marker"
+				c.Pseudo = "column::scroll-marker"
+			}
 			if p.i < len(p.ts) {
 				// Some have pseudo-classes, of the user's doings with
 				// them: taken as those of the element they're of.

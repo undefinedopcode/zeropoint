@@ -2,8 +2,10 @@ package web
 
 import (
 	"testing"
+	"time"
 
 	zp "github.com/undefinedopcode/zeropoint"
+	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 )
 
 const carouselPage = `<!doctype html><style>body { margin: 0; font: 16px/20px sans-serif }
@@ -56,5 +58,48 @@ func TestScrollButtonSelectors(t *testing.T) {
 		if got := eval(t, z, `CSS.supports("selector(`+sel+`)")`); got != want {
 			t.Errorf("%s: %s, want %s", sel, got, want)
 		}
+	}
+}
+
+func TestColumnMarkers(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><style>body { margin: 0 } .m { overflow: auto; width: 300px; height: 100px; columns: 3; gap: 0; column-fill: auto; scroll-marker-group: before }
+.m::scroll-marker-group { display: flex; height: 30px } .m::column { scroll-snap-align: start } .m::column::scroll-marker { content: ""; width: 20px; height: 20px }
+.m::column::scroll-marker:target-current { color: green } .m p { margin: 0; height: 100px }</style>
+<div class=m id=m><p id=a><p id=b tabindex=0><p id=c tabindex=0><p id=d><p id=e></div>`), "https://e.com/")
+	marks := func(want int, current int) {
+		t.Helper()
+		z.nearTargets()
+		ms := z.page.MarkGroups()[0]
+		if len(ms) != want {
+			t.Fatalf("%d markers, want %d", len(ms), want)
+		}
+		for i, m := range ms {
+			if on := m.State&targetStates == dom.TargetCurrent; on != (i+1 == current) {
+				t.Errorf("marker %d is current: %v, want %d", i+1, on, current)
+			}
+		}
+	}
+	is := func(js, want string) {
+		t.Helper()
+		if got := eval(t, z, js); got != want {
+			t.Errorf("%s: %s, want %s", js, got, want)
+		}
+	}
+	marks(5, 1)
+	press(z, 45, 10)
+	is(`m.scrollLeft + ""`, "200")
+	marks(5, 3)
+	z.Key(zp.WebKey{Key: zp.KeyTab, Pressed: true}) // (on from the column's start)
+	is(`document.activeElement.id`, "c")
+	z.EvalScript(`m.scrollLeft = 0; b.scrollIntoView({inline: "start"})`)
+	is(`m.scrollLeft + ""`, "100")
+	marks(5, 2)
+	z.EvalScript(`m.append(document.createElement("p"), document.createElement("p"))`)
+	z.Settle(testText, 800, 600, time.Second)
+	marks(7, 2)
+	z.EvalScript(`m.style.columns = "auto"; m.style.scrollMarkerGroup = "none"`)
+	z.Settle(testText, 800, 600, time.Second)
+	if n := len(z.page.MarkGroups()); n != 0 {
+		t.Errorf("%d groups, want none", n)
 	}
 }

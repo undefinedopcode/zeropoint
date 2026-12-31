@@ -30,6 +30,9 @@ var TargetsSaid atomic.Bool
 // or scroll buttons.
 var CarouselSaid atomic.Bool
 
+// ColumnsSaid says whether any page has had scroll markers for columns.
+var ColumnsSaid atomic.Bool
+
 func init() {
 	for i, side := range sideNames {
 		reg("scroll-margin-"+side, false, "0px", func(c *computer, v []css.Token) bool {

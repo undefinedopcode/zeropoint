@@ -80,6 +80,9 @@ func (cs *computedStyle) pseudoStyle() (*style.Style, *layout.Box) {
 		if name == "scroll-button()" { // (*: the first there is)
 			name = "scroll-button(up)"
 		}
+		if name == "column::scroll-marker" {
+			return nil, nil // (there's one for each column)
+		}
 		s := c.GeneratedStyle(name)
 		if strings.HasPrefix(name, "scroll-") {
 			if z.page == nil {

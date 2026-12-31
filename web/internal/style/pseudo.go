@@ -17,7 +17,11 @@ import (
 func (st *Styler) matchedPseudo(n *dom.Node) []entry {
 	p := n.Pseudo
 	st.pt, st.ptn = p, n
-	es := st.matched(p.Of, p.Name)
+	name := p.Name
+	if p.Col > 0 {
+		name = "column::" + name
+	}
+	es := st.matched(p.Of, name)
 	st.pt, st.ptn = nil, nil
 	if p.UA == "" {
 		return es

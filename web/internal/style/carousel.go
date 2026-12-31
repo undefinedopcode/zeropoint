@@ -3,6 +3,7 @@ package style
 import (
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
@@ -22,13 +23,19 @@ type Extras struct {
 	Mark *Style
 	// Buttons are the ::scroll-button()s', as dom.ButtonSides.
 	Buttons [4]*Style
+	// Cols are those of its columns' ::scroll-markers, as many as it had
+	// when last laid out; Counted says whether they're wanted. Column is
+	// its columns' own, if it says anything.
+	Cols    []*Style
+	Counted bool
+	Column  *Style
 }
 
-func (x *Extras) all() [6]*Style {
+func (x *Extras) all() []*Style {
 	if x == nil {
-		return [6]*Style{}
+		return make([]*Style, 7)
 	}
-	return [...]*Style{x.Group, x.Mark, x.Buttons[0], x.Buttons[1], x.Buttons[2], x.Buttons[3]}
+	return append([]*Style{x.Group, x.Mark, x.Buttons[0], x.Buttons[1], x.Buttons[2], x.Buttons[3], x.Column}, x.Cols...)
 }
 
 // Made are those that make boxes.
@@ -46,8 +53,11 @@ func (x *Extras) Made() (out []*Style) {
 
 // Same says whether x's boxes are as o's.
 func (x *Extras) Same(o *Extras) bool {
-	was := o.all()
-	for i, s := range x.all() {
+	was, is := o.all(), x.all()
+	if len(was) != len(is) || (x != nil && x.Counted) != (o != nil && o.Counted) {
+		return false
+	}
+	for i, s := range is {
 		if (s == nil) != (was[i] == nil) || s != nil && s != was[i] && !reflect.DeepEqual(s, was[i]) {
 			return false
 		}
@@ -75,6 +85,25 @@ func (st *Styler) extras(n *dom.Node, s *Style, root bool) *Extras {
 	x.Mark = box("scroll-marker")
 	for i, side := range dom.ButtonSides {
 		x.Buttons[i] = box("scroll-button(" + side + ")")
+	}
+	if s.ColumnCount > 0 || s.ColumnWidth.Kind == Fixed || s.ColumnHeight.Kind == Fixed {
+		if st.rulesFor("column") {
+			x.Column = made(st.columnStyle(n, s))
+		}
+		if c := n.Carousel(false); st.rulesFor("column::scroll-marker") && s.Display.Kind != DisplayContents {
+			count := 1
+			if c != nil {
+				count = max(1, c.Columns)
+			}
+			for k := range count {
+				p := st.carouselBox(n, "scroll-marker("+strconv.Itoa(k+1)+")", s)
+				if p == nil {
+					break
+				}
+				x.Cols, x.Counted = append(x.Cols, made(p)), true
+				ColumnsSaid.Store(true)
+			}
+		}
 	}
 	if !any {
 		return nil
@@ -125,6 +154,12 @@ func (st *Styler) carouselBox(n *dom.Node, name string, s *Style) *Style {
 	return p
 }
 
+// columnStyle is the style of n's ::columns.
+func (st *Styler) columnStyle(n *dom.Node, s *Style) *Style {
+	defer st.originIn(s)()
+	return st.compute(n, st.matched(n, "column"), s, false)
+}
+
 // carouselStyle is the style of n's scroll marker, group or button name.
 func (st *Styler) carouselStyle(n *dom.Node, name string, s *Style) *Style {
 	c := n.Carousel(true)
@@ -133,7 +168,17 @@ func (st *Styler) carouselStyle(n *dom.Node, name string, s *Style) *Style {
 	}
 	base, arg, _ := strings.Cut(strings.TrimSuffix(name, ")"), "(")
 	at := &c.Mark
+	col := 0
 	switch base {
+	case "scroll-marker":
+		if arg != "" {
+			col, _ = strconv.Atoi(arg)
+			arg = ""
+			for len(c.Cols) < col {
+				c.Cols = append(c.Cols, nil)
+			}
+			at = &c.Cols[col-1]
+		}
 	case "scroll-marker-group":
 		at = &c.Group
 	case "scroll-button":
@@ -145,7 +190,7 @@ func (st *Styler) carouselStyle(n *dom.Node, name string, s *Style) *Style {
 		}
 	}
 	if *at == nil {
-		*at = dom.NewPseudo(n, &dom.PseudoElement{Of: n, Name: base, Arg: arg})
+		*at = dom.NewPseudo(n, &dom.PseudoElement{Of: n, Name: base, Arg: arg, Col: col})
 	}
 	node := *at
 	if arg != "" {

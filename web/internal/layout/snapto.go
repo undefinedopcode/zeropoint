@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"math"
 	"slices"
+	"strconv"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
@@ -202,9 +203,34 @@ func (pg *Page) snapBy(n *dom.Node, t style.SnapType, only *Box) *Snap {
 		add(only)
 		return s
 	}
+	columns := func(b *Box) { // (those of what's in b, but not itself)
+		if b.Node == nil || b.Anonymous || b.Pseudo != "" || !style.CarouselSaid.Load() {
+			return
+		}
+		e := style.Of(b.Node)
+		if e == nil || e.Extras == nil || e.Extras.Column == nil || e.Extras.Column.SnapAlign == [2]string{} {
+			return
+		}
+		cs := e.Extras.Column
+		for k := range columnsOf(b) {
+			r, _ := view.column(b.Node, k+1)
+			a := SnapArea{of: SnapTarget{b.Node, "column(" + strconv.Itoa(k+1) + ")"}, stop: cs.SnapStop,
+				at:   [2]float32{tidy((r[0]-origin[0])/scale[0] - left), tidy((r[1]-origin[1])/scale[1] - top)},
+				size: [2]float32{tidy(r[2] / scale[0]), tidy(r[3] / scale[1])}}
+			a.align[0], a.align[1] = Aim{Block: cs.SnapAlign[0], Inline: cs.SnapAlign[1]}.physical(st)
+			if !s.pair || a.align[0] != "" && a.align[1] != "" {
+				s.areas = append(s.areas, a)
+			}
+		}
+	}
 	var walk func(b *Box)
 	walk = func(b *Box) {
 		add(b)
+		if _, _, scrolls := Clips(b); !scrolls {
+			if in, ok := pg.scroller(b); ok && in == c {
+				columns(b)
+			}
+		}
 		for _, ln := range b.Lines {
 			for i := range ln.Frags {
 				if f := &ln.Frags[i]; f.Kind == FragAtomic {
@@ -219,6 +245,7 @@ func (pg *Page) snapBy(n *dom.Node, t style.SnapType, only *Box) *Snap {
 	if c == nil {
 		walk(pg.Root)
 	} else {
+		columns(c)
 		for _, ln := range c.Lines {
 			for i := range ln.Frags {
 				if f := &ln.Frags[i]; f.Kind == FragAtomic {

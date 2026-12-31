@@ -58,9 +58,10 @@ func (z *Zero) nearTargets() {
 		if len(g) == 0 {
 			continue
 		}
-		var all, links, targets []*dom.Node // (all: those of what isn't shown too)
+		var all, links []*dom.Node // (all: those of what isn't shown too)
+		var targets []layout.Mark
 		for _, l := range g {
-			if n := z.markedBy(l); n != nil {
+			if n := z.markedBy(l); n.El != nil {
 				all = append(all, l)
 				if _, ok := z.page.ScrollersOf(n); ok {
 					links, targets = append(links, l), append(targets, n)
@@ -137,28 +138,28 @@ func (z *Zero) targetGroups() (out [][]*dom.Node) {
 }
 
 // markedBy is the element link (or scroll marker) l goes to, in its own document.
-func (z *Zero) markedBy(l *dom.Node) *dom.Node {
+func (z *Zero) markedBy(l *dom.Node) layout.Mark {
 	if dom.IsCarousel(l) {
-		return l.Pseudo.Of
+		return layout.Mark{El: l.Pseudo.Of, Col: l.Pseudo.Col}
 	}
 	href, _ := l.Link()
 	href = strings.TrimSpace(href)
 	to, frag, ok := strings.Cut(href, "#")
 	if !ok || frag == "" {
-		return nil
+		return layout.Mark{}
 	}
 	if to != "" || z.cur.base != nil && z.cur.url != nil && noFragment(z.cur.base) != noFragment(z.cur.url) {
 		u, err := z.cur.ref(href)
 		if err != nil || z.cur.url == nil || noFragment(u) != noFragment(z.cur.url) {
-			return nil
+			return layout.Mark{}
 		}
 	}
-	return fragmentElement(z.cur, frag)
+	return layout.Mark{El: fragmentElement(z.cur, frag)}
 }
 
 // currentOf is which of ns is the one that shows, in the scroll containers
 // they're in: from the innermost that has them all inwards. (-1: none.)
-func (z *Zero) currentOf(ns []*dom.Node) int {
+func (z *Zero) currentOf(ns []layout.Mark) int {
 	if len(ns) == 0 {
 		return -1
 	}
@@ -178,12 +179,12 @@ func (z *Zero) currentOf(ns []*dom.Node) int {
 	}
 	for {
 		s := in[left[0]][k]
-		var items []*dom.Node
+		var items []layout.Mark
 		var of [][]int
 		for _, i := range left {
 			x := ns[i]
 			if len(in[i]) > k+1 {
-				x = in[i][k+1] // (what it's in, in turn)
+				x = layout.Mark{El: in[i][k+1]} // (what it's in, in turn)
 				if j := slices.Index(items, x); j >= 0 {
 					of[j] = append(of[j], i)
 					continue

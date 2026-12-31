@@ -150,7 +150,7 @@ func (l *Layout) contentWidths(b *Box) (mn, mx float32) {
 				continue
 			}
 			cmn, cmx := l.contribution(c)
-			if multi && spanner(c) {
+			if multi && (spanner(c) || c.legend) {
 				smn, smx = max(smn, cmn), max(smx, cmx)
 				continue
 			}
@@ -173,7 +173,7 @@ func (l *Layout) contentWidths(b *Box) (mn, mx float32) {
 			}
 		}
 	}
-	if c := legendOf(b); c != nil && !cw {
+	if c := legendOf(b); c != nil && !cw && !isMulticol(b) {
 		smn, smx = l.contribution(c)
 		mn, mx = max(mn, smn), max(mx, smx)
 	}

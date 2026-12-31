@@ -375,13 +375,16 @@ func inflow(b *Box) (a extents, ok bool) {
 		}
 		a = extents{min(a.l, l), min(a.t, t), max(a.r, r), max(a.b, bt)}
 	}
+	if b.cols != nil { // (its columns, whole)
+		for _, c := range columnsOf(b) {
+			add(b.X+c[0], b.Y+c[1], b.X+c[0]+c[2], b.Y+c[1]+c[3])
+		}
+		return a, ok
+	}
 	for _, ln := range b.Lines {
 		if l, r, some := ln.span(); some {
 			add(l, ln.Y, r, ln.Y+ln.H)
 		}
-	}
-	if b.cols != nil {
-		return a, ok
 	}
 	if isGrid(b) && len(b.Tracks[0]) > 0 && len(b.Tracks[1]) > 0 {
 		// (its tracks, not what's in them)
@@ -487,6 +490,9 @@ func (ln *Line) held(x float32) float32 {
 func (o *overflow) each(x *Box, add func(extents)) {
 	if x.cols != nil {
 		put := add
+		for _, c := range columnsOf(x) {
+			put(extents{x.X + c[0], x.Y + c[1], x.X + c[0] + c[2], x.Y + c[1] + c[3]})
+		}
 		add = func(a extents) { x.cols.place(x, a, put) }
 	}
 	for _, ln := range x.Lines {

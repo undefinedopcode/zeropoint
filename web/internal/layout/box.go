@@ -507,6 +507,9 @@ func (b *builder) makes(n *dom.Node, c *style.Computed, deco []Deco) []*Box {
 	if c.Extras != nil && c.Extras.Group != nil && !toViewport(n, s) {
 		b.group = &markers{} // (its own marker's in the one it's in)
 	}
+	if c.Extras != nil && c.Extras.Cols != nil {
+		b.columnMarks(n, c.Extras)
+	}
 	if s.Positioned() || n.Parent != nil && n.Parent.Type == dom.DocumentNode {
 		b.holders[0] = b.group
 	}

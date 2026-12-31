@@ -690,7 +690,7 @@ func (st *Styler) build(sh *css.Sheet, origin Origin, base *url.URL, layer strin
 			}
 			m := set.byKey
 			if sel.Pseudo != "" {
-				if strings.HasPrefix(sel.Pseudo, "scroll-") && origin != UA {
+				if (strings.HasPrefix(sel.Pseudo, "scroll-") || strings.HasPrefix(sel.Pseudo, "column")) && origin != UA {
 					CarouselSaid.Store(true)
 				}
 				if m = set.pseudo[sel.Pseudo]; m == nil {

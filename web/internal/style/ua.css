@@ -170,14 +170,14 @@ input::placeholder, textarea::placeholder { color: #757575; }
 input::placeholder { white-space: pre; }
 input::-webkit-inner-spin-button { appearance: auto; }
 /* Scroll markers and buttons (CSS Overflow 5), as Chrome's. */
-::scroll-marker { color: -webkit-link; text-decoration: underline; cursor: pointer; }
+::scroll-marker, ::column::scroll-marker { color: -webkit-link; text-decoration: underline; cursor: pointer; }
 ::scroll-button(*) { display: inline-block; appearance: auto; box-sizing: border-box; border: 2px outset buttonborder;
   background-color: buttonface; color: buttontext; padding: 1px 6px; font: -webkit-small-control; font-size: 13.3333px; font-family: Arial;
   text-align: center; align-items: flow-start; cursor: default; letter-spacing: initial; word-spacing: initial; line-height: initial;
   text-transform: initial; text-indent: initial; text-shadow: initial; }
 ::scroll-button(*):disabled { background-color: light-dark(rgba(239, 239, 239, 0.3), rgba(19, 1, 1, 0.3));
   border-color: light-dark(rgba(118, 118, 118, 0.3), rgba(195, 195, 195, 0.3)); color: light-dark(rgba(16, 16, 16, 0.3), rgba(255, 255, 255, 0.3)); }
-::scroll-marker:focus-visible, ::scroll-button(*):focus-visible { outline: auto 1px -webkit-focus-ring-color; }
+::scroll-marker:focus-visible, ::column::scroll-marker:focus-visible, ::scroll-button(*):focus-visible { outline: auto 1px -webkit-focus-ring-color; }
 fieldset { margin-inline: 2px; border: 2px groove threedface; padding-block: 0.35em 0.625em; padding-inline: 0.75em; min-inline-size: min-content; }
 legend { padding-inline: 2px; }
 [draggable="true" i] { -webkit-user-drag: element; user-select: none; }

@@ -599,7 +599,16 @@ func (v *View) Affine(n *dom.Node) (m [6]float64, ok bool) {
 }
 
 // Rect is where element n shows (getBoundingClientRect).
-func (v *View) Rect(n *dom.Node) ([4]float32, bool) { return v.round(v.on.piecesOf(n)) }
+func (v *View) Rect(n *dom.Node) ([4]float32, bool) {
+	if dom.IsCarousel(n) {
+		b := v.on.PartBox(n)
+		if b == nil {
+			return [4]float32{}, false
+		}
+		return v.pt.where(b, false, b.Y).rect(b.X, b.Y, b.W, b.H), true
+	}
+	return v.round(v.on.piecesOf(n))
+}
 
 // round is the box round pieces of an element where they show.
 func (v *View) round(ps []part) (r [4]float32, ok bool) {
