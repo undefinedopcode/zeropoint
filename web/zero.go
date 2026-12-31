@@ -956,6 +956,7 @@ func (z *Zero) parseWith(ctx context.Context, body io.Reader, u *url.URL, ctype,
 	defer z.tl.span("parse", u.String(), time.Now())
 	var doc *dom.Document
 	var feed *docFeed
+	xmlName := "" // (an XML document's encoding)
 	if xmlType(ctype) {
 		// XML: its own parser; one that's not well-formed is shown as
 		// before (XHTML as HTML, other XML as text).
@@ -963,6 +964,7 @@ func (z *Zero) parseWith(ctx context.Context, body io.Reader, u *url.URL, ctype,
 		if err != nil {
 			return nil, err
 		}
+		xmlName = cmp.Or(bomEncoding(data), xmlCharset(cs))
 		var rd io.Reader = bytes.NewReader(data)
 		parse := dom.ParseXML
 		if n := xmlCharset(cs); wenc.Multi(n) {
@@ -1000,7 +1002,7 @@ func (z *Zero) parseWith(ctx context.Context, body io.Reader, u *url.URL, ctype,
 		if err != nil {
 			return nil, err
 		}
-		name := z.documentEncoding(data, cs, u)
+		name := cmp.Or(xmlName, z.documentEncoding(data, cs, u))
 		enc, err := htmlindex.Get(name)
 		if err != nil {
 			enc, name = unicode.UTF8, "utf-8"
@@ -1034,7 +1036,7 @@ func (z *Zero) parseWith(ctx context.Context, body io.Reader, u *url.URL, ctype,
 		}
 		doc.Charset = name
 	} else if doc.Charset == "" {
-		doc.Charset = xmlCharset(cs)
+		doc.Charset = cmp.Or(xmlName, xmlCharset(cs))
 	}
 	if doc.ContentType == "" && ctype != "" && ctype != "text/html" {
 		doc.ContentType = ctype // (an image or text, shown in a page)
@@ -1080,7 +1082,7 @@ func (z *Zero) newDoc(doc *dom.Document, feed *docFeed, u *url.URL, w, h float32
 
 // metaRE finds a <meta> declaring a charset, as far as the prescan for
 // one looks (the first 1024 bytes).
-var metaRE = regexp.MustCompile(`(?i)<meta\b[^>]*?charset\s*=\s*["']?\s*([^"'\s;>/]+)`)
+var metaRE = regexp.MustCompile(`(?i)<meta\b[^>]*?charset\s*=\s*(?:"([^">]*)"|'([^'>]*)'|["']?\s*([^"'\s;>/]+))`)
 
 // encodingName is the name of label's encoding (htmlindex's), or "".
 func encodingName(label string) string {
@@ -1100,19 +1102,14 @@ func encodingName(label string) string {
 // detection does; on the web, browsers don't guess UTF-8, so pages
 // don't come to rely on it).
 func (z *Zero) documentEncoding(data []byte, cs string, u *url.URL) string {
-	switch {
-	case bytes.HasPrefix(data, []byte("\xef\xbb\xbf")):
-		return "utf-8"
-	case bytes.HasPrefix(data, []byte("\xfe\xff")):
-		return "utf-16be"
-	case bytes.HasPrefix(data, []byte("\xff\xfe")):
-		return "utf-16le"
+	if n := bomEncoding(data); n != "" {
+		return n
 	}
 	if n := encodingName(cs); n != "" {
 		return n
 	}
 	for _, m := range metaRE.FindAllSubmatch(data[:min(len(data), 1024)], -1) {
-		switch n := encodingName(string(m[1])); n {
+		switch n := encodingName(string(m[1]) + string(m[2]) + string(m[3])); n {
 		case "":
 			continue
 		case "utf-16le", "utf-16be":
@@ -1134,6 +1131,19 @@ func (z *Zero) documentEncoding(data []byte, cs string, u *url.URL) string {
 		return "utf-8"
 	}
 	return "windows-1252"
+}
+
+// bomEncoding is the encoding data's byte order mark says, or "".
+func bomEncoding(data []byte) string {
+	switch {
+	case bytes.HasPrefix(data, []byte("\xef\xbb\xbf")):
+		return "utf-8"
+	case bytes.HasPrefix(data, []byte("\xfe\xff")):
+		return "utf-16be"
+	case bytes.HasPrefix(data, []byte("\xff\xfe")):
+		return "utf-16le"
+	}
+	return ""
 }
 
 // xmlCharset is an XML document's encoding's name: the one its type

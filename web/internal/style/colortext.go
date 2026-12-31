@@ -325,7 +325,11 @@ func gradientText(ts []css.Token, c *computer) (string, bool) {
 				switch k := kw(w); k {
 				case "circle", "ellipse", "farthest-corner", "":
 					if k == "" {
-						sizes = append(sizes, length(w))
+						size := length(w)
+						if c != nil && strings.HasPrefix(size, "-") {
+							size = "0px" // (a calc()'s)
+						}
+						sizes = append(sizes, size)
 					}
 				default:
 					sizes = append(sizes, k)

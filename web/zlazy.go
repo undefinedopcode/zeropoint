@@ -24,6 +24,7 @@ func (e *scriptEnv) nearImages() {
 	if len(e.autoSized) > 0 && e.z.page != nil && !e.closed {
 		e.autoImages()
 	}
+	e.choiceImages()
 	held := e.d.dom.Held
 	if len(held) == 0 || e.z.page == nil || e.closed {
 		return
@@ -88,7 +89,9 @@ func (e *scriptEnv) autoImages() {
 	for n := range e.autoSized {
 		if !n.Connected() || !layout.AutoSized(n) {
 			delete(e.autoSized, n)
-			n.AutoLaid = false
+			if n.Connected() { // (one taken away stays as it was)
+				n.AutoLaid = false
+			}
 			continue
 		}
 		w, _, ok := e.imgBox(n)
@@ -100,6 +103,55 @@ func (e *scriptEnv) autoImages() {
 		n.AutoW, n.AutoLaid = w, true
 		if u, _ := e.imgSource(n); laid && n.Near && u != was {
 			e.reselect(n, u)
+		}
+	}
+}
+
+// imagesLeft forgets the images in n, gone to another document: they're
+// loaded anew there.
+func (e *scriptEnv) imagesLeft(n *dom.Node) {
+	n.WalkShadow(func(x *dom.Node) bool {
+		if x.Started && isImg(x) {
+			x.Started, x.Near, x.AutoLaid = false, false, false
+			e.decodeEnds(x, false)
+			delete(e.imgLoads, x)
+			delete(e.imgAt, x)
+			delete(e.imgHere, x)
+			delete(e.lazyStart, x)
+			delete(e.autoSized, x)
+			delete(e.choices, x)
+		}
+		return true
+	})
+}
+
+// choiceImages has the images with others to choose from choose again,
+// when the view has changed: their load events tell of it.
+func (e *scriptEnv) choiceImages() {
+	if len(e.choices) == 0 || e.z.page == nil || e.closed {
+		return
+	}
+	env := e.z.imageEnv(e.d)
+	if at := [3]float64{env.Width, env.Height, env.Scale}; at != e.choseAt {
+		first := e.choseAt == [3]float64{}
+		if e.choseAt = at; first {
+			return
+		}
+	} else {
+		return
+	}
+	for n, was := range e.choices {
+		if !n.Connected() || n.Doc() != e.d.dom {
+			delete(e.choices, n) // (put in again, it's chosen for again)
+			continue
+		}
+		if u, _ := e.imgSource(n); u != was && u != "" && (n.Near || !layout.Lazy(n)) {
+			e.choices[n] = u
+			if _, busy := e.imgLoads[n]; busy {
+				e.imgLoad(n)
+			} else {
+				e.reselect(n, u)
+			}
 		}
 	}
 }

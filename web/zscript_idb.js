@@ -625,6 +625,7 @@
       var sm = db.meta.get(h.m.id);
       h.deleted = !sm;
       if (sm) h.name = sm.name;
+      if (sm) h.m = sm;
       else h.m.indexes = h.m.backend = new Map(); // (made in the upgrade: it has none)
       h.indexes.forEach(function (ih) {
         var im = sm && sm.indexes.get(ih.m.id);
@@ -720,6 +721,7 @@
       if (h) {
         h.deleted = true;
         h.indexes.forEach(function (ih) { ih.deleted = true; });
+        h.m = Object.assign({}, h.m, { indexes: new Map() }); // (it says it has none; a revert finds them)
         t.stores.delete(name);
       }
     }

@@ -56,6 +56,7 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 	d.NoShadow = func(n *dom.Node) bool { def := e.defOf(n); return def != nil && def.noShadow }
 	d.Left = func(n *dom.Node, to *dom.Document) {
 		e.scriptsLeft(n)
+		e.imagesLeft(n)
 		e.listenersLeft(n, to)
 		e.elementsLeft(d, n, to)
 	}

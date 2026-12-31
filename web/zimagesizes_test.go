@@ -43,7 +43,7 @@ Promise.all([one, a.decode().then(() => "ok", e => e.name)]).then(function (r) {
 });
 </script>`)
 	for _, n := range []string{"1", "2", "3"} {
-		s.pages["https://e.com/"+n+".png"] = string(pngOfSize(4, 4))
+		s.pages["https://e.com/"+n+".png"] = pngOfSize(4, 4)
 	}
 	z := scripted(t, s, "https://e.com/")
 	waitJS(t, z, `log.length === 5`)
@@ -66,6 +66,32 @@ var got, d = new DOMParser().parseFromString("<img src='/1.png'>", "text/html"),
 i.onload = function () { got = i.naturalWidth; };
 document.adoptNode(i);
 </script>`)
-	s.pages["https://e.com/1.png"] = string(pngOfSize(4, 4))
+	s.pages["https://e.com/1.png"] = pngOfSize(4, 4)
 	waitJS(t, scripted(t, s, "https://e.com/"), `got === 4`)
+}
+
+// An image with others to choose from chooses again when its view's
+// resized, and tells of it.
+func TestSrcsetResized(t *testing.T) {
+	s := onePage(`<!doctype html><iframe id=f style="width:100px" src="in.html"></iframe>`)
+	s.pages["https://e.com/in.html"] = `<!doctype html><img srcset="1.png 200w, 2.png 800w" sizes="100vw">`
+	for _, n := range []string{"1", "2"} {
+		s.pages["https://e.com/"+n+".png"] = pngOfSize(4, 4)
+	}
+	z := scripted(t, s, "https://e.com/")
+	waitJS(t, z, `f.contentDocument.images[0] && f.contentDocument.images[0].naturalWidth > 0`)
+	eval(t, z, `var got = "", i = f.contentDocument.images[0]; got += i.currentSrc.slice(-5) + " "; i.onload = function () { got += i.currentSrc.slice(-5); }; f.style.width = "1000px"; ""`)
+	waitJS(t, z, `got === "1.png 2.png"`)
+}
+
+// An image moved to another window's document loads again there.
+func TestImageMovedWindow(t *testing.T) {
+	s := onePage(`<!doctype html><img id=i src="1.png"><iframe id=f srcdoc="x"></iframe>`)
+	s.pages["https://e.com/1.png"] = pngOfSize(4, 4)
+	z := scripted(t, s, "https://e.com/")
+	waitJS(t, z, `i.naturalWidth === 4 && f.contentDocument.body && f.contentDocument.body.textContent === "x"`)
+	eval(t, z, `var n = 0, pic = i; pic.onload = function () { n++; }; f.contentDocument.body.append(pic); ""`)
+	waitJS(t, z, `n === 1 && pic.naturalWidth === 4`)
+	eval(t, z, `document.body.append(pic); ""`)
+	waitJS(t, z, `n === 2`)
 }

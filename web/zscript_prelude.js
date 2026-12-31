@@ -5668,9 +5668,10 @@
       this[$$started] = false;
       throw new TypeError("Failed to execute 'decode' on 'TextDecoder': The encoded data was not valid.");
     }
+    var some = s.length > 0; // (a mark's been read, too)
     if (!this[$$started] && !this.ignoreBOM && s.charCodeAt(0) === 0xfeff &&
         (this.encoding === "utf-8" || this.encoding === "utf-16le" || this.encoding === "utf-16be")) s = s.slice(1);
-    this[$$started] = stream && (this[$$started] || s.length > 0);
+    this[$$started] = stream && (this[$$started] || some);
     return s;
   });
   [TextEncoder, TextDecoder].forEach(function (C) {

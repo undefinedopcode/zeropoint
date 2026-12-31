@@ -162,6 +162,10 @@ type scriptEnv struct {
 	// shows (zlazy.go).
 	lazyStart map[*dom.Node]func()
 	autoSized map[*dom.Node]bool // images with sizes=auto
+	// choices are the images with a srcset or in a <picture>, and what
+	// each has chosen, for a view of choseAt.
+	choices map[*dom.Node]string
+	choseAt [3]float64
 	// lookedAt is when what shows was last looked at (look), and
 	// lookWaits that the page is to be woken to look again.
 	lookedAt  time.Time

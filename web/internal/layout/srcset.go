@@ -53,7 +53,7 @@ func pictureSource(n *dom.Node, env css.Env) (*dom.Node, []srcCandidate) {
 		if m := strings.TrimSpace(c.Attr("media")); m != "" && !css.ParseMediaList(css.Tokenize(m)).Matches(env) {
 			continue
 		}
-		if t := c.Attr("type"); t != "" && !ImageTypeShown(t) {
+		if t := strings.TrimSpace(c.Attr("type")); t != "" && !ImageTypeShown(t) {
 			continue
 		}
 		if cs := candidates(parseSrcset(c.Attr("srcset")), sourceSizes(c, n), "", autoSize(n), env); len(cs) > 0 {
@@ -253,14 +253,14 @@ func candidates(cs []srcCandidate, sizes, src string, auto float64, env css.Env)
 // sizes whose media condition matches (100vw if none does). auto is what
 // "auto" is: the image's width as it's laid out (< 0: it means nothing).
 func sourceSize(sizes string, auto float64, env css.Env) float64 {
-	for i, part := range css.SplitTop(css.Tokenize(sizes), css.Comma) {
+	for _, part := range css.SplitTop(css.Tokenize(sizes), css.Comma) {
 		// The size is the last value; what's before it is the condition.
 		ws := style.Words(part)
 		if len(ws) == 0 {
 			continue
 		}
 		v := ws[len(ws)-1]
-		if len(ws) == 1 && i == 0 && auto >= 0 && len(v) == 1 && v[0].IsIdent("auto") {
+		if len(ws) == 1 && auto >= 0 && len(v) == 1 && v[0].IsIdent("auto") {
 			return auto
 		}
 		px, ok := style.SourceSize(v, env)

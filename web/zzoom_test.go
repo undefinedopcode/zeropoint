@@ -17,6 +17,7 @@ func TestPageZoom(t *testing.T) {
 	<div id=b onclick="document.title='hit '+innerWidth+' '+devicePixelRatio"></div><input>
 	<script>onresize=()=>{document.title='w '+innerWidth+' '+devicePixelRatio}; document.title='w '+innerWidth+' '+devicePixelRatio</script>`)
 	w.until(t, 5*time.Second, "at 400px", func() bool { return w.state.Title == "w 400 1" })
+	w.until(t, 5*time.Second, "laid out", func() bool { ctls, _ := w.z.Controls(&zp.LightTheme); return len(ctls) == 1 })
 	ctl := func() zp.WebControl {
 		ctls, _ := w.z.Controls(&zp.LightTheme)
 		if len(ctls) != 1 {

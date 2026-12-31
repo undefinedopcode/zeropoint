@@ -2446,6 +2446,14 @@ func (e *scriptEnv) imgBegin(n *dom.Node, lazy bool, end func(ok bool)) {
 		e.imgAt = map[*dom.Node]string{}
 	}
 	e.imgAt[n] = u
+	if n.HasAttr("srcset") || n.Parent != nil && n.Parent.Is(atom.Picture) {
+		if e.choices == nil {
+			e.choices = map[*dom.Node]string{}
+		}
+		e.choices[n] = u
+	} else {
+		delete(e.choices, n)
+	}
 	if u == "" {
 		if !n.HasAttr("src") && strings.TrimSpace(n.Attr("srcset")) == "" && !n.IsSVG("image") {
 			delete(e.imgLoads, n) // (none to load: no error either)
