@@ -7,23 +7,30 @@ import (
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 )
 
-// eachBox calls f for each box, in the tree's order, till it says not to
-// go into one.
+// eachBox calls f for each box, once, in the tree's order, till it says not
+// to go into one.
 func (pg *Page) eachBox(f func(*Box) bool) {
 	var walk func(b *Box)
+	var inLines map[*Box]bool // come to in their lines, and not again as children
 	walk = func(b *Box) {
 		if b == nil || !f(b) {
 			return
 		}
 		for _, ln := range b.Lines {
 			for i := range ln.Frags {
-				if fr := &ln.Frags[i]; fr.Kind == FragAtomic {
+				if fr := &ln.Frags[i]; fr.Kind == FragAtomic && !inLines[fr.Box] {
+					if inLines == nil {
+						inLines = map[*Box]bool{}
+					}
+					inLines[fr.Box] = true
 					walk(fr.Box)
 				}
 			}
 		}
 		for _, k := range b.Children {
-			walk(k)
+			if !inLines[k] {
+				walk(k)
+			}
 		}
 	}
 	walk(pg.Root)

@@ -223,8 +223,13 @@ func (pg *Page) snapBy(n *dom.Node, t style.SnapType, only *Box) *Snap {
 			}
 		}
 	}
+	been := map[*Box]bool{} // (an atomic inline's in its line, and its parent's children)
 	var walk func(b *Box)
 	walk = func(b *Box) {
+		if been[b] {
+			return
+		}
+		been[b] = true
 		add(b)
 		if _, _, scrolls := Clips(b); !scrolls {
 			if in, ok := pg.scroller(b); ok && in == c {
