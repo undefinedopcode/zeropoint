@@ -170,3 +170,58 @@ func TestBlobUploadAndDownload(t *testing.T) {
 		t.Errorf("uploaded %d bytes", len(data))
 	}
 }
+
+// Blobs and files made and read, as Chrome 159 does.
+func TestBlobRules(t *testing.T) {
+	z := scripted(t, onePage(`<script>
+var b = new Blob(["abcdef"]), R = {};
+function T(f) { try { return f() } catch (e) { return e.name + ": " + e.message } }
+function read(bytes, enc) { return new Promise(k => { var f = new FileReader(); f.onload = () => k(f.result); enc ? f.readAsText(new Blob([new Uint8Array(bytes)]), enc) : f.readAsText(new Blob([new Uint8Array(bytes)])) }) }
+var gone = new ArrayBuffer(4), view = new Uint8Array(gone); structuredClone(gone, { transfer: [gone] });
+(async () => {
+	R.native = JSON.stringify(await new Blob(["\r\n\r", new Blob(["\r"]), "\n"], { endings: "native" }).text());
+	R.plain = JSON.stringify(await new Blob(["\r\n\r"]).text());
+	R.sjis = await read([0x83, 0x65], "shift_jis");
+	R.latin = await read([0x80, 0xe9], "latin1");
+	R.badlabel = await read([0xc3, 0xa9], "nonsense");
+	R.bom = await read([0xfe, 0xff, 0, 65], "utf-8");
+	var fd = new FormData(); fd.append("a\nb", "x"); fd.append("f", new File(["q"], "n\na"));
+	R.form = JSON.stringify((await new Response(fd).text()).match(/name="[^"]*"/g));
+	R.done = 1;
+})();
+var f = new FileReader(), ev = []; ["abort", "loadend"].forEach(n => f["on" + n] = e => ev.push(n + e.lengthComputable)); f.readAsText(b); f.abort();
+R.abort = [f.readyState, f.result, f.error.name, f.error.message, ev].join();
+</script>`), "https://e.com/")
+	waitEval(t, z, `R.done ? "1" : ""`)
+	for src, want := range map[string]string{
+		`R.native`:   `"\n\n\r\n"`,
+		`R.plain`:    `"\r\n\r"`,
+		`R.sjis`:     "テ",
+		`R.latin`:    "€é",
+		`R.badlabel`: "é",
+		`R.bom`:      "A",
+		`R.form`:     `["name=\"a%0D%0Ab\"","name=\"f\"","name=\"n%0Aa\""]`,
+		`R.abort`:    "2,,AbortError,An ongoing operation was aborted, typically with a call to abort().,abortfalse,loadendfalse",
+		`[.5, 1.5, 2.5, 3.5, -1.5, NaN, -Infinity].map(v => b.slice(v).size).join()`: "6,4,4,2,2,6,6",
+		`T(() => new Blob(null))`:                 "TypeError: Failed to construct 'Blob': The provided value cannot be converted to a sequence.",
+		`T(() => new File({}, "a"))`:              "TypeError: Failed to construct 'File': The object must have a callable @@iterator property.",
+		`T(() => new Blob([], 1))`:                "TypeError: Failed to construct 'Blob': The provided value is not of type 'BlobPropertyBag'.",
+		`T(() => new Blob([], { endings: "x" }))`: "TypeError: Failed to construct 'Blob': Failed to read the 'endings' property from 'BlobPropertyBag': The provided value 'x' is not a valid enum value of type EndingType.",
+		`new Blob([gone, view, "hello"]).size`:    "5",
+		`[1.9, -1.5, "x", Infinity].map(v => new File([], "a", { lastModified: v }).lastModified).join()`: "1,-1,0,0",
+		`new File([], "\ud800").name.charCodeAt(0)`:                                                       "65533",
+		`Object.getOwnPropertyNames(File.prototype).join()`:                                               "name,lastModified,lastModifiedDate,webkitRelativePath,constructor",
+	} {
+		if got := eval(t, z, src); got != want {
+			t.Errorf("%s: %s, want %s", src, got, want)
+		}
+	}
+}
+
+// A form's fields as FormData, lone surrogates and all.
+func TestFormDataOfForm(t *testing.T) {
+	z := scripted(t, onePage("<form id=f><input name=a value=1><input type=hidden name=b><textarea name=c>x\ny</textarea></form>"), "https://e.com/")
+	if got, want := eval(t, z, `f.b.value = "\ud800z"; JSON.stringify([...new FormData(f)])`), `[["a","1"],["b","�z"],["c","x\ny"]]`; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}

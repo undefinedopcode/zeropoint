@@ -1038,6 +1038,21 @@ func (z *Zero) framesBusy() bool {
 	return false
 }
 
+// framesWaiting says whether a frame in z has a document that's come and
+// that no layout has taken up yet.
+func (z *Zero) framesWaiting() bool {
+	for _, f := range z.frames {
+		c := f.child
+		c.mu.Lock()
+		waits := c.doc != nil && c.doc != c.cur
+		c.mu.Unlock()
+		if waits || c.framesWaiting() {
+			return true
+		}
+	}
+	return false
+}
+
 // ownsControl says whether control id is one of z's own (not its frames').
 func (z *Zero) ownsControl(id string) bool {
 	field, _ := fieldID(id)

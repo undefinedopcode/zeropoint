@@ -1353,7 +1353,7 @@ func (z *Zero) Settle(ts *text.System, w, h float32, d time.Duration) {
 	end := time.Now().Add(d)
 	z.settling = true
 	defer func() { z.settling = false }()
-	for time.Now().Before(end) {
+	for again := 3; time.Now().Before(end); {
 		z.layoutIn(ts, w, h)
 		e := z.scriptsOn()
 		if e == nil {
@@ -1361,7 +1361,11 @@ func (z *Zero) Settle(ts *text.System, w, h float32, d time.Duration) {
 		}
 		if !e.d.coming.Load() && !e.pending() && len(e.rafs) == 0 && !e.fsBusy() && !e.loading() && !z.framesBusy() && !z.popupsBusy() && e.encoding.Load() == 0 && e.netBusy.Load() == 0 && e.glReads.Load() == 0 {
 			if !e.timersSoon(50 * time.Millisecond) {
-				return
+				// A frame's document may have come since that layout: the
+				// next takes it up (not if the frame isn't shown).
+				if again--; again < 0 || !z.framesWaiting() {
+					return
+				}
 			}
 		}
 		time.Sleep(10 * time.Millisecond)
