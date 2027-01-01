@@ -26,6 +26,9 @@ func TestFormattingCommands(t *testing.T) {
 			t.Fatal(err)
 		}
 		z := scripted(t, onePage(string(page)), "https://e.com/")
+		if strings.Contains(string(page), `title="done"`) { // (a few edits to a task: all in one may be too long)
+			waitJS(t, z, `document.title === "done"`)
+		}
 		got := strings.Split(eval(t, z, `L.join("\n")`), "\n")
 		want := strings.Split(strings.TrimRight(string(rec), "\n"), "\n")
 		if len(got) != len(want) {
