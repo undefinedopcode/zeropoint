@@ -56,3 +56,33 @@ func TestFieldScrollsSmoothly(t *testing.T) {
 		t.Errorf("there: %s", got)
 	}
 }
+
+// Tab selects what's in a field of one line, before the page hears of the
+// focus, and leaves its start in sight; a <textarea> keeps its caret.
+func TestTabSelectsField(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><button id=b>b</button><input id=i style="width:60px" value="the quick brown fox jumps over the lazy dog"><input id=e><input id=n type=number value="123"><input id=w type=password value="abc"><input id=r readonly value="ro"><textarea id=t>abc</textarea><input id=h value="hello" onfocus="L.push('on ' + this.selectionStart + '-' + this.selectionEnd); this.setSelectionRange(1, 2)"><script>var L = []; document.addEventListener("select", e => L.push(e.target.id), true)</script>`), "https://e.com/")
+	tab := func(mods zp.Mods) string {
+		k := zp.WebKey{Key: zp.KeyTab, Pressed: true, Mods: mods}
+		if f := z.FocusedField(); f != "" {
+			z.ControlKey(f, k)
+		} else {
+			z.Key(k)
+		}
+		return eval(t, z, `var a = document.activeElement; a.id + " " + a.scrollLeft + " " + a.selectionStart + "-" + a.selectionEnd`)
+	}
+	for _, want := range []string{"b 0 undefined-undefined", "i 0 0-43", "e 0 0-0", "n 0 null-null", "w 0 0-3", "r 0 0-2", "t 0 0-0", "h 0 1-2"} {
+		if got := tab(0); got != want {
+			t.Errorf("Tab: %s, want %s", got, want)
+		}
+		if f := z.fieldAt(z.focusEl); f != nil && want == "n 0 null-null" && z.form.value(f).sel != [2]int{0, 3} {
+			t.Errorf("the number's selection: %v", z.form.value(f).sel)
+		}
+	}
+	if got := tab(zp.ModShift); got != "t 0 0-0" {
+		t.Errorf("back: %s", got)
+	}
+	waitJS(t, z, `L.length >= 7`)
+	if got := eval(t, z, `L.join()`); got != "on 0-5,i,n,w,r,h,h" {
+		t.Errorf("events: %s", got)
+	}
+}

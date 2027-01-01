@@ -353,6 +353,43 @@ func PartAt(b *Box) *dom.Node {
 	return nil
 }
 
+// inertAt says whether n, hit at box b, is inert there. A scroll marker,
+// group or button goes by what it's in on the page: a marker by its group
+// and the container, not the element it's for.
+func inertAt(b *Box, n *dom.Node) bool {
+	p := PartAt(b)
+	if p == nil {
+		return dom.Inert(n)
+	}
+	for b.Pseudo == "" || b.Node == nil || b.Node.PartNamed(b.Pseudo) != p {
+		b = b.Parent
+	}
+	return inertPart(b)
+}
+
+func inertPart(b *Box) bool {
+	said := func(s *style.Style) bool { return s != nil && s.SaidValue("interactivity") == "inert" }
+	if !strings.HasPrefix(b.Pseudo, "scroll-marker") || b.Pseudo == "scroll-marker-group" {
+		return said(b.Style) || dom.Inert(b.Node)
+	}
+	// (What it inherits from its element doesn't count.)
+	if said(b.Style) && !dom.StyledInert(b.Node) {
+		return true
+	}
+	for g := b.Parent; g != nil; g = g.Parent {
+		if g.Pseudo == "scroll-marker-group" {
+			return inertPart(g)
+		}
+	}
+	return false
+}
+
+// PartInert says whether scroll marker or button n is inert.
+func (pg *Page) PartInert(n *dom.Node) bool {
+	b := pg.PartBox(n)
+	return b != nil && inertPart(b)
+}
+
 // MarksOf are the scroll markers in container n's group, in order.
 func (pg *Page) MarksOf(n *dom.Node) []*dom.Node {
 	for i, g := range pg.partsOf().groups {

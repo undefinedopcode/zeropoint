@@ -90,12 +90,18 @@ func (pg *Page) ScrollRange(b *Box) (x, y float32) {
 // (below 0: to the left, for one whose content starts at the right) and
 // down (below 0: up), whatever its overflow, as it's seen on the page.
 func Reach(b *Box) (x, y float32) {
+	right, bottom := originIn(b)
+	return reachFrom(b, right, bottom)
+}
+
+// reachFrom is Reach for content that starts at the right, or the bottom,
+// of b in the directions it's laid out in.
+func reachFrom(b *Box, fromRight, fromBottom bool) (x, y float32) {
 	if orthogonal(b) {
 		// Its content is turned: how far it reaches down is along its
 		// lines, and across, how far they go on.
 		wr := b.Children[0]
 		top, right, bottom, left := reach(b, wr)
-		fromRight, fromBottom := originIn(b)
 		if fromRight {
 			right = -left
 		}
@@ -111,7 +117,6 @@ func Reach(b *Box) (x, y float32) {
 		return -bottom, right
 	}
 	top, right, bottom, left := reach(b, b)
-	fromRight, fromBottom := originIn(b)
 	if fromRight {
 		right = -left
 	}
@@ -126,11 +131,37 @@ func Reach(b *Box) (x, y float32) {
 // clientHeight.
 func Extent(b *Box) (w, h float32) {
 	w, h = Client(b)
-	x, y := Reach(b)
+	right, bottom := originIn(b)
+	if !scrolls(b) {
+		right, bottom = seenOrigin(b)
+	}
+	x, y := reachFrom(b, right, bottom)
 	if turn(flowOf(b)) == 0 && scrolls(b) {
 		h = max(0, h-legendLead(b)) // (what's under its legend scrolls)
 	}
 	return w + max(x, -x), h + max(y, -y)
+}
+
+// seenOrigin is originIn for a box that doesn't scroll: what overflows it
+// counts down the page whichever way its lines run, and a flex container's
+// reversed directions don't matter, as in Chrome.
+func seenOrigin(b *Box) (right, bottom bool) {
+	way, lr := turnedIn(b)
+	if orthogonal(b) {
+		if wm := flowOf(b); turn(wm) != 0 {
+			way, lr = turn(wm), wm == "vertical-lr"
+		} else { // (horizontal, in a turned flow)
+			way, lr = 0, false
+		}
+	}
+	if way != 0 { // (its right is down the page, or up it)
+		return way < 0, lr
+	}
+	if b.Style != nil && turn(b.Style.WritingMode) != 0 { // (laid out as the page is)
+		wm := b.Style.WritingMode
+		return turn(wm) > 0 && wm != "vertical-lr", false
+	}
+	return rtl(b), false
 }
 
 // asSeen is the offset (x, y) in the flow b is in as it is on the page,
@@ -654,7 +685,7 @@ func (p *Page) measure() {
 // atEdge says whether where b is says how big the page is, or may.
 func (p *Page) atEdge(b *Box) bool {
 	for a := b.Parent; a != nil; a = a.Parent {
-		if a.Style != nil && len(a.Style.Transforms) > 0 || a.vwrap {
+		if a.Style != nil && len(a.Style.Transforms) > 0 || a.vwrap || a.cols != nil {
 			return true // (it's elsewhere)
 		}
 	}

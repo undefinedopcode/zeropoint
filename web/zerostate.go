@@ -498,6 +498,7 @@ func (z *Zero) tabOn(from *dom.Node, back bool) bool {
 		z.setPartFocus(order[at], true)
 		return true
 	}
+	z.selectField(z.fieldAt(order[at]))
 	z.setFocusShow(order[at], true)
 	if z.focusEl != order[at] {
 		return true // (a handler moved it on)

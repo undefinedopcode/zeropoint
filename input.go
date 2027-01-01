@@ -1233,7 +1233,10 @@ func (w *Window) focusNext(back bool) {
 	w.setFocus(fs[i])
 	w.reveal(fs[i])
 	if n := fs[i]; n.el.role == roleInput {
-		n.edit.selectAll()
+		if !n.edit.multiline { // (it's its caret that's gone back to there)
+			n.edit.selectAll()
+			n.edit.scrollX, n.edit.still = 0, true // (what it starts with is shown)
+		}
 	}
 }
 

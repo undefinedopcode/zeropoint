@@ -22,6 +22,12 @@ func TestHeights(t *testing.T) {
 // what's in a box: margins, padding, what's transformed, placed or clipped.
 func TestScrollSizes(t *testing.T) { sizesAsChrome(t, "scrollsizes.html", "scrollsizes.txt", false) }
 
+// TestUnscrolledSizes has the scroll sizes of boxes in each writing mode and
+// direction as in Chrome, those that don't scroll too.
+func TestUnscrolledSizes(t *testing.T) {
+	sizesAsChrome(t, "unscrolledsizes.html", "unscrolledsizes.txt", false)
+}
+
 // TestPageSizes has a page as big, and scrolled as far, as in Chrome, by
 // what's in it and its overflow.
 func TestPageSizes(t *testing.T) { sizesAsChrome(t, "pagesizes.html", "pagesizes.txt", false) }

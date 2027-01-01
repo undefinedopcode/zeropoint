@@ -68,7 +68,7 @@ func (z *Zero) partStops(x *dom.Node) (out []*dom.Node) {
 	}
 	shown := func(p *dom.Node) bool {
 		b := z.page.PartBox(p)
-		return b != nil && !b.Style.Hidden()
+		return b != nil && !b.Style.Hidden() && !z.page.PartInert(p)
 	}
 	if c.Group != nil && z.page.PartBox(c.Group) != nil {
 		ms := slices.DeleteFunc(z.page.MarksOf(x), func(p *dom.Node) bool { return !shown(p) })

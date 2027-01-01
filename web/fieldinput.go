@@ -3,6 +3,7 @@ package web
 import (
 	"strings"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
@@ -39,6 +40,20 @@ func (z *Zero) selectIn(f *zfield, anchor, caret int, show bool) {
 	v.sels++
 	z.form.gen++
 	z.restyled()
+}
+
+// selectField selects all that's in f, which Tab is about to give the
+// focus, if it's of one line: a <textarea> keeps its caret. It isn't
+// scrolled to the end of it.
+func (z *Zero) selectField(f *zfield) {
+	if !f.typedIn() || f.kind == fieldTextArea {
+		return
+	}
+	n := utf8.RuneCountInString(z.form.value(f).text)
+	z.selectIn(f, 0, n, false)
+	if e := z.scriptsOn(); e != nil {
+		e.userSelected(f.n, 0, n)
+	}
 }
 
 // refuse has the control of f show f's value again, its caret as before.

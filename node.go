@@ -1350,7 +1350,7 @@ func (n *node) paintInput(l *render.List, c *frameCtx, content render.Rect, op f
 	caretLine, caretX, _ := e.caretPos()
 	resting := n.el.atRest && !n.focused
 	moved := e.caret != e.seenCaret || e.version != e.seenVersion
-	now := [3]int{e.caret, e.version, 0}
+	now := [4]int{e.caret, e.version, 0, e.anchor}
 	if n.focused {
 		now[2] = 1
 	}
@@ -1362,7 +1362,7 @@ func (n *node) paintInput(l *render.List, c *frameCtx, content render.Rect, op f
 		e.held, e.heldAt, e.seenCaret, e.seenVersion, moved, e.still = true, now, e.caret, e.version, false, false
 	}
 	// (getting the focus doesn't move it: who gave it says what's shown)
-	e.held = e.held && (now == e.heldAt || now == [3]int{e.heldAt[0], e.heldAt[1], 1})
+	e.held = e.held && (now == e.heldAt || now == [4]int{e.heldAt[0], e.heldAt[1], 1, e.heldAt[3]})
 	switch {
 	case e.held: // (where the app scrolled it)
 	case resting && !(e.typeset() && e.multiline):

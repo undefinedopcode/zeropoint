@@ -518,7 +518,7 @@ func (pt *painter) record(x, y, w, h float32, n *dom.Node, b *Box) {
 	if !(vrect{x0, y0, round(x+w) - x0, round(y+h) - y0}).has(hx, hy) {
 		return
 	}
-	if d := n.Doc(); d != nil && (d.Inerts || style.InertSaid.Load()) && dom.Inert(n) {
+	if d := n.Doc(); d != nil && (d.Inerts || style.InertSaid.Load()) && inertAt(b, n) {
 		return
 	}
 	if b != nil && b.Kind != Inline && b.Style != nil && b.Node == n && x == b.X && y == b.Y &&

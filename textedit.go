@@ -39,7 +39,7 @@ type textEdit struct {
 	scrollEd uint64
 	put      bool
 	held     bool
-	heldAt   [3]int
+	heldAt   [4]int
 	toldAt   [2]float32
 	// The El's SelectedAt last taken; still: its caret's not to be gone to.
 	selEd    uint64
