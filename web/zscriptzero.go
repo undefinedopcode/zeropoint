@@ -591,6 +591,10 @@ func (z *Zero) focusOn(n *dom.Node, show, visible bool) {
 	}
 	if f := z.fieldAt(n); f != nil && z.page != nil && z.page.Controls[n] != 0 {
 		z.form.focusReq = f.id
+		if f.typedIn() { // (its control's caret and scrolling are the page's)
+			z.tellSelection(n, false)
+			z.tellField(f)
+		}
 	}
 }
 

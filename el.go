@@ -66,6 +66,9 @@ type El struct {
 	atRest               bool         // TextInput: AtRest
 	edition              uint64       // TextInput: Edition
 	scrolledEd           uint64       // TextInput: ScrolledTo
+	selectedEd           uint64       // TextInput: SelectedAt
+	selectedAt           [2]int       // (anchor and caret)
+	selectedShow         bool
 	scrolledTo           [2]float32
 	limit                func(before, put, after string) string
 	restDots             bool   // and its ellipsis

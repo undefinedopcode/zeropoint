@@ -48,7 +48,7 @@ func TestFieldsScrolled(t *testing.T) {
 <div id=h></div><div id=s style="height:50px;overflow:auto"><p style="height:500px;margin:0"></p></div><script>
 a.value = Array(20).fill("x").join("\n"); i.value = r.value = "X".repeat(100); var log = []; for (let e of [a, i]) e.onscroll = () => log.push(e.id)</script>`), "https://e.com/")
 	for _, c := range [][2]string{
-		{`a.scrollTop = a.scrollHeight; String(a.scrollTop)`, "340"},
+		{`a.scrollTop = a.scrollHeight; String(a.scrollTop)`, "341"},
 		{`i.scrollLeft = 1e6; String(i.scrollLeft == i.scrollWidth - 100 && i.scrollLeft > 500)`, "true"},
 		{`r.scrollLeft = 50; String(r.scrollLeft)`, "0"},
 		{`r.scrollLeft = -50; String(r.scrollLeft)`, "-50"},

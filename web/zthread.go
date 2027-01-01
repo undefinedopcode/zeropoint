@@ -126,7 +126,6 @@ type threadState struct {
 	seq       uint64 // the frame it was handed over with
 	cursor    zp.Cursor
 	input     zp.WebTextInput
-	selReq    *zp.SelectionChanged
 	focusReq  string
 	committed bool
 }
@@ -407,11 +406,7 @@ func (z *Zero) tellWindow(recorded bool) {
 	if fo := z.frameOver; fo != nil {
 		cursor = fo.cursor
 	}
-	var sel *zp.SelectionChanged
 	focus := ""
-	if z.form != nil && z.form.selReq != nil {
-		sel, z.form.selReq = z.form.selReq, nil
-	}
 	if z.form != nil && z.form.focusReq != "" {
 		focus, z.form.focusReq = z.form.focusReq, ""
 	} else if z.frameFocusReq != "" {
@@ -429,16 +424,13 @@ func (z *Zero) tellWindow(recorded bool) {
 	}
 	effects := len(z.effects) > 0
 	z.mu.Unlock()
-	if recorded || now == th.told && !effects && sel == nil && focus == "" {
+	if recorded || now == th.told && !effects && focus == "" {
 		th.told = now
 		return
 	}
 	th.told = now
 	th.mu.Lock()
 	th.state.cursor, th.state.input = cursor, input
-	if sel != nil {
-		th.state.selReq = sel
-	}
 	if focus != "" {
 		th.state.focusReq = focus
 	}
@@ -668,11 +660,7 @@ func (z *Zero) threadFrame(ts *text.System) bool {
 	if fo := z.frameOver; fo != nil {
 		cursor = fo.cursor
 	}
-	var sel *zp.SelectionChanged
 	focus := ""
-	if z.form != nil && z.form.selReq != nil {
-		sel, z.form.selReq = z.form.selReq, nil
-	}
 	if z.form != nil && z.form.focusReq != "" {
 		focus, z.form.focusReq = z.form.focusReq, ""
 	} else if z.frameFocusReq != "" {
@@ -688,9 +676,6 @@ func (z *Zero) threadFrame(ts *text.System) bool {
 	th.mu.Lock()
 	th.state.cursor, th.state.committed, th.state.seq = cursor, true, tf.seq
 	th.state.input = z.textInput()
-	if sel != nil {
-		th.state.selReq = sel
-	}
 	if focus != "" {
 		th.state.focusReq = focus
 	}
@@ -787,9 +772,6 @@ func (z *Zero) threadUpdate(s *zp.WebState) {
 	th.mu.Lock()
 	s.Cursor, s.Editing = th.state.cursor, th.state.input
 	due := th.state.seq <= seq
-	if due && th.state.selReq != nil {
-		s.SelectControl, th.state.selReq = th.state.selReq, nil
-	}
 	if due && th.state.focusReq != "" {
 		s.FocusControl, th.state.focusReq = th.state.focusReq, ""
 	}

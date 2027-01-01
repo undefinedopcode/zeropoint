@@ -77,6 +77,12 @@ type zvalue struct {
 	comp    *fieldComp // what an input method's composing in it
 	edition uint64     // counts the texts it was given but by typing (setText)
 	scrolls uint64     // counts where scripts scrolled its text to (fieldscroll.go)
+	// sel is its control's selection (anchor and caret, in runes), and sels
+	// counts where the page put it: what the control says of it from before
+	// that no longer goes. selShow: the caret's scrolled to.
+	sel     [2]int
+	sels    uint64
+	selShow bool
 	num     float64
 	color   zp.Color
 	date    *dateState // a date or time field's (dateOf)
@@ -101,15 +107,14 @@ type zform struct {
 	gen       uint64
 	built     map[*dom.Node]layout.Placed
 	colorOpen *zfield
-	focused   *zfield              // whose control has the focus
-	focusReq  string               // a control to give the focus to (WebState.FocusControl)
-	selReq    *zp.SelectionChanged // a caret for a control (WebState.SelectControl)
-	focusBack bool                 // focusReq is for the page being active again
-	typed     zp.WebKey            // the key down in a text field
-	refused   *zfield              // the page refused that key, and what the field's control did by it is to be undone
-	spin      spinning             // the pointer on a number field's buttons (numberfield.go)
-	shape     uint64               // the document's Shape when its fields were found
-	parsed    [2]uint64            // formShape then
+	focused   *zfield   // whose control has the focus
+	focusReq  string    // a control to give the focus to (WebState.FocusControl)
+	focusBack bool      // focusReq is for the page being active again
+	typed     zp.WebKey // the key down in a text field
+	refused   *zfield   // the page refused that key, and what the field's control did by it is to be undone
+	spin      spinning  // the pointer on a number field's buttons (numberfield.go)
+	shape     uint64    // the document's Shape when its fields were found
+	parsed    [2]uint64 // formShape then
 }
 
 var formInstances atomic.Uint64
@@ -789,6 +794,9 @@ func (fm *zform) control(t *zp.Theme, pg *layout.Page, f *zfield, mode layout.Co
 			dots = c.TextOverflow != "" && c.TextOverflow != "clip" && f.n.State&dom.Focus == 0
 		}
 		e.AtRest(dots).Edition(v.edition).Limit(f.limit())
+		if v.sels > 0 {
+			e.SelectedAt(v.sels, v.sel[0], v.sel[1], v.selShow)
+		}
 		if at := fm.scrolled[f.n]; v.scrolls > 0 {
 			e.ScrolledTo(v.scrolls, at[0]*fm.zoomed(), at[1]*fm.zoomed())
 		}
@@ -1100,7 +1108,8 @@ func (z *Zero) fieldEvent(e zp.Event) {
 		return
 	}
 	if s, ok := e.(zp.SelectionChanged); ok {
-		if f := fm.byID[s.ID]; f != nil {
+		if f := fm.byID[s.ID]; f != nil && fm.value(f).sels == s.Edition {
+			fm.value(f).sel = [2]int{s.Anchor, s.Caret}
 			if js := z.scriptsOn(); js != nil {
 				js.userSelected(f.n, s.Anchor, s.Caret)
 			}

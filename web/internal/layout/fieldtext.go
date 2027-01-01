@@ -74,9 +74,11 @@ func (f *FieldText) layout(ts *text.System) *Layout {
 
 // Extent is how wide and how tall the field's text comes to be, from where
 // it starts: its right, right to left (past there it isn't scrolled to).
-func (f *FieldText) Extent(ts *text.System, value string) (w, h float32) {
+// ink is how far down its letters go, which may be out of their lines.
+func (f *FieldText) Extent(ts *text.System, value string) (w, h, ink float32) {
 	for i, line := range strings.Split(value, "\n") {
 		for _, r := range f.Rows(ts, line, i == 0, 1) {
+			ink = max(ink, h+r.CaretTop+r.CaretHeight)
 			h += r.Height
 			if f.root.Direction == "rtl" {
 				w = max(w, f.w-r.Line.Left())
@@ -85,7 +87,26 @@ func (f *FieldText) Extent(ts *text.System, value string) (w, h float32) {
 			}
 		}
 	}
-	return w, h
+	return w, h, ink
+}
+
+// Caret is where the caret before rune i of the field's text is, from where
+// the text starts, and how tall it is.
+func (f *FieldText) Caret(ts *text.System, value string, i int) (x, y, h float32) {
+	var top float32
+	for k, line := range strings.Split(value, "\n") {
+		rows := f.Rows(ts, line, k == 0, 1)
+		for j, r := range rows {
+			// (at the end of a row that's broken, it's on the next)
+			if i < r.Line.Runes || i == r.Line.Runes && j == len(rows)-1 {
+				return r.Line.CaretX(i), top + r.CaretTop, r.CaretHeight
+			}
+			i -= r.Line.Runes
+			top += r.Height
+		}
+		i-- // (the new line)
+	}
+	return 0, top, 0
 }
 
 // Rows lays out a line of the field's text (what's between two new

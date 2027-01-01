@@ -5,7 +5,7 @@ package web
 // of the value, stepping, labels, validation's answers, and the
 // attributes they reflect. The selection is shared with the toolkit's
 // control: where the user's caret is (SelectionChanged), or where a
-// script put it (which moves the control's caret: SelectControl), else
+// script put it (which moves the control's caret: selectIn), else
 // the end of the value.
 
 import (
@@ -17,7 +17,6 @@ import (
 	"time"
 	"unicode/utf16"
 
-	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
 	"golang.org/x/net/html/atom"
@@ -232,13 +231,15 @@ func (e *scriptEnv) setupInput() {
 		e.selEvents(n, start != end || !typed)
 		// The control's caret goes there too: the end, or the start for
 		// a backward selection.
-		if f := e.z.fieldAt(n); f != nil && e.z.form != nil {
-			a, c := u16ToRunes(v, start), u16ToRunes(v, end)
-			if dir == "backward" {
-				a, c = c, a
-			}
-			e.z.form.selReq = &zp.SelectionChanged{ID: f.id, Anchor: a, Caret: c}
+		e.envOf(n).z.tellSelection(n, typed)
+	}
+	e.fieldSel = func(n *dom.Node) (anchor, caret int) {
+		v, s := value(n), sel(n)
+		anchor, caret = u16ToRunes(v, s.start), u16ToRunes(v, s.end)
+		if s.dir == "backward" {
+			anchor, caret = caret, anchor
 		}
+		return anchor, caret
 	}
 	e.fieldState = func(n *dom.Node) (string, int, int) {
 		s := sel(n)
@@ -327,6 +328,7 @@ func (e *scriptEnv) setupInput() {
 			out := append(append(append([]uint16{}, v[:start]...), repl...), v[end:]...)
 			setValue(n, string(utf16.Decode(out)))
 			e.textSels[n] = &textSel{s.start, s.end, s.dir, false} // (where it was: what's told of is a change from that)
+			e.envOf(n).z.tellSelection(n, false)
 			newEnd := start + len(repl)
 			ss, se := s.start, s.end
 			switch mode {

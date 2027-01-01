@@ -309,6 +309,10 @@ func (z *Zero) setFocusShow(n *dom.Node, visible bool) {
 func (z *Zero) showFocused() {
 	if n := z.focusShow; n != nil && n == z.focusEl {
 		z.scriptStyled()
+		if f := z.fieldAt(n); f.typedIn() {
+			z.scriptLayout()
+			z.showCaret(f)
+		}
 		z.reveal(n)
 	}
 	z.focusShow = nil
@@ -534,8 +538,11 @@ func (z *Zero) caretArea(n *dom.Node) (r [4]float32, ok bool) {
 	}
 	x, y, w, h := b.ContentBox()
 	if f := z.fieldAt(n); f != nil && f.kind == fieldTextArea {
+		if _, cy, ch, ok := z.caretIn(f); ok {
+			return [4]float32{0, max(0, cy-z.fieldScrolledTo(f)[1]), w, min(h, ch)}, true
+		}
 		if s := style.Of(n); s != nil {
-			h = min(h, s.LineHeight.Px(s.Font.Size)) // (its first line: it's nowhere else yet)
+			h = min(h, s.LineHeight.Px(s.Font.Size)) // (its first line)
 		}
 		return [4]float32{0, 0, w, h}, true
 	}

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
+	"github.com/undefinedopcode/zeropoint/web/internal/layout"
 )
 
 // Scrolling that takes time. A wheel's notch, a key or a script's smooth
@@ -146,7 +147,7 @@ func (z *Zero) offsetOf(n *dom.Node) [2]float32 {
 	if n == nil {
 		return [2]float32{z.scrollX, z.scrollY}
 	}
-	if z.page != nil {
+	if z.page != nil && !z.fieldAt(n).typedIn() {
 		return z.page.ScrollAt(n)
 	}
 	return z.scrolls[n]
@@ -156,6 +157,10 @@ func (z *Zero) offsetOf(n *dom.Node) [2]float32 {
 func (z *Zero) inReach(n *dom.Node, o [2]float32, script bool) [2]float32 {
 	if z.page == nil {
 		return o
+	}
+	if f := z.fieldAt(n); n != nil && f.typedIn() {
+		mx, my := z.fieldReach(f)
+		return [2]float32{layout.Within(o[0], mx), layout.Within(o[1], my)}
 	}
 	if n != nil {
 		return z.page.ScrollIn(n, o, script)
@@ -172,6 +177,9 @@ func (z *Zero) putAt(n *dom.Node, o [2]float32, script bool) bool {
 	if n == nil {
 		x := z.scrollToX(o[0])
 		return z.scrollTo(o[1]) || x
+	}
+	if f := z.fieldAt(n); f.typedIn() {
+		return z.easeField(f, o)
 	}
 	if z.page == nil || !z.page.ScrollPut(n, o, script) {
 		return false

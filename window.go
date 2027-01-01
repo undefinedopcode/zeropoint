@@ -130,19 +130,17 @@ type Window struct {
 	focusWanted    bool                // under mu
 	focusTo        string              // the Focus to apply after the next reconcile
 	focusPending   bool
-	// webSelReq are the carets pages' scripts asked for, by control ID;
-	// webSelNode and webSelSeen the focused web control's caret as its
-	// page last heard (anchor, caret, length).
-	webSelReq map[string]SelectionChanged
 	// webScrolled are the pages' text controls scrolled in this frame, for
 	// the pages to hear of after it.
 	webScrolled []InputScrolled
 	// webActive is the page the focus is in, webLast the last it was in.
 	webActive, webLast WebContent
-	webSelNode         *node
-	webSelSeen         [3]int
-	revealNext         []*node // to scroll into view after the next layout
-	closing            bool
+	// webSelNode and webSelSeen are the focused web control's caret as its
+	// page last heard (anchor, caret, length).
+	webSelNode *node
+	webSelSeen [3]int
+	revealNext []*node // to scroll into view after the next layout
+	closing    bool
 	// The elements of its web pages that assistive technology's been told
 	// of, and their IDs (a11yweb.go).
 	a11yPages map[uint32]a11yInPage

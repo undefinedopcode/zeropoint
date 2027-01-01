@@ -56,7 +56,7 @@ for (const t of ["beforeinput", "textInput", "input", "blur", "change", "composi
 			}
 			now := string(was[:x]) + in + string(was[y:])
 			at := x + len([]rune(in))
-			z.ControlEvent(zp.SelectionChanged{ID: f.id, Anchor: at, Caret: at})
+			z.ControlEvent(zp.SelectionChanged{ID: f.id, Anchor: at, Caret: at, Edition: v.sels})
 			z.ControlEvent(zp.TextChanged{ID: f.id, Text: now, Edit: &zp.TextEdit{Was: string(was), Anchor: x, Caret: y, Compose: &by}})
 		}
 		if got := eval(t, z, `L.join("~")`); got != c.want {

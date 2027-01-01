@@ -150,14 +150,15 @@ type fakeControls struct {
 	text    string
 	checked bool
 	focus   string
-	sel     *SelectionChanged
+	sel     [2]int // its selection, as the page put it
+	selEd   uint64
 	at      float32 // where its text's scrolled to
 	atEd    uint64
 }
 
 func (f *fakeControls) Controls(t *Theme) ([]WebControl, uint64) {
 	return []WebControl{
-		{El: TextInput(t, "\x00f\x00q", f.text).AtRest(false).ScrolledTo(f.atEd, f.at, 0), X: 10, Y: 50, W: 120, H: 24},
+		{El: TextInput(t, "\x00f\x00q", f.text).AtRest(false).ScrolledTo(f.atEd, f.at, 0).SelectedAt(f.selEd, f.sel[0], f.sel[1], true), X: 10, Y: 50, W: 120, H: 24},
 		{El: Checkbox(t, "\x00f\x00c", "", f.checked), X: 10, Y: 400, W: 20, H: 20},
 	}, f.gen
 }
@@ -177,7 +178,6 @@ func (f *fakeControls) ControlKey(id string, e WebKey) bool {
 func (f *fakeControls) Update(s *WebState) {
 	f.fakeWeb.Update(s)
 	s.FocusControl, f.focus = f.focus, ""
-	s.SelectControl, f.sel = f.sel, nil
 }
 
 func TestWebControls(t *testing.T) {
@@ -253,7 +253,7 @@ func TestWebControls(t *testing.T) {
 
 // The page hears where the caret is in its text control: before each
 // key it's offered and each TextChanged, and when the caret moves; its
-// script can put the caret somewhere (SelectControl).
+// script can put the caret somewhere (SelectedAt).
 func TestWebControlSelection(t *testing.T) {
 	th := LightTheme
 	f := &fakeControls{}
@@ -295,12 +295,13 @@ func TestWebControlSelection(t *testing.T) {
 		t.Fatal("the same selection was reported again")
 	}
 	// The page's script selects "él".
-	f.sel = &SelectionChanged{ID: "\x00f\x00q", Anchor: 1, Caret: 3}
+	f.text, f.sel, f.selEd = "héllo", [2]int{1, 3}, 1
+	f.gen++
 	h.w.dirty = true
 	h.frame()
 	h.frame()
 	if ed := q.edit; ed.anchor != 1 || ed.caret != 3 {
-		t.Fatalf("SelectControl: anchor %d caret %d", ed.anchor, ed.caret)
+		t.Fatalf("SelectedAt: anchor %d caret %d", ed.anchor, ed.caret)
 	}
 	if _, j := last(); j != i {
 		t.Fatal("the page's own selection was echoed back")

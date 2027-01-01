@@ -432,6 +432,15 @@ func (e *El) Placeholder(s string) *El { e.placeholder = s; return e }
 // that refuse edits by giving the old value back.
 func (e *El) Edition(n uint64) *El { e.edition = n; return e }
 
+// SelectedAt puts a TextInput's caret, and the other end of its selection
+// (anchor, the same for none), at these runes when edition changes; show
+// scrolls the caret into view, else the text stays where it is. (A web
+// page's scripts select in its fields.)
+func (e *El) SelectedAt(edition uint64, anchor, caret int, show bool) *El {
+	e.selectedEd, e.selectedAt, e.selectedShow = edition, [2]int{anchor, caret}, show
+	return e
+}
+
 // ScrolledTo scrolls a TextInput's text to x and y (logical pixels from
 // its start) when edition changes, and leaves it there until the caret
 // moves or the text changes. (A web page's scripts scroll its fields.)

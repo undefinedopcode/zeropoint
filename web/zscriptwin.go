@@ -152,6 +152,16 @@ func (e *scriptEnv) fieldExtent(n *dom.Node, b *layout.Box) (w, h float32, ok bo
 	if z == nil || z.cur == nil || z.laid.ts == nil || c == nil || c.Standing != "" {
 		return 0, 0, false
 	}
+	ft, v := e.fieldText(z, n, b)
+	w, h, ink := ft.Extent(z.laid.ts, v)
+	if n.Is(atom.Textarea) {
+		h = max(h, ceil32(ink)-b.P[2])
+	}
+	return w, h, true
+}
+
+// fieldText is field n's text as it's shown, and laid out in its box b.
+func (e *scriptEnv) fieldText(z *Zero, n *dom.Node, b *layout.Box) (*layout.FieldText, string) {
 	v := e.wrap(n).Object().Get("value").String()
 	if strings.EqualFold(n.Attr("type"), "password") {
 		v = strings.Repeat("•", utf8.RuneCountInString(v))
@@ -161,8 +171,7 @@ func (e *scriptEnv) fieldExtent(n *dom.Node, b *layout.Box) (w, h float32, ok bo
 		web = fs.webFont
 	}
 	cw, _ := layout.ContentSize(b)
-	w, h = layout.NewFieldText(z.laid.ts, c.Style, layout.LangOf(n), cw, n.Is(atom.Input), false, web, 0).Extent(z.laid.ts, v)
-	return w, h, true
+	return layout.NewFieldText(z.laid.ts, style.Of(n).Style, layout.LangOf(n), cw, n.Is(atom.Input), false, web, 0), v
 }
 
 func (e *scriptEnv) setupGeometry(el, html *js.Object) {
@@ -639,6 +648,9 @@ func (e *scriptEnv) setupForms() {
 		setFieldValue(fm, f, s)
 		if v := fm.value(f); v.comp != nil && !v.composing() {
 			v.comp, e.ed.composing = nil, false // (it's gone, and the page isn't told)
+		}
+		if s := e.textSels[n]; s != nil && s.start == 1<<30 {
+			z.tellSelection(n, false)
 		}
 		z.valueMoved(n)
 		changed(fm)

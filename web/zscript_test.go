@@ -1449,13 +1449,18 @@ q.addEventListener("selectionchange", function () { log.push("change " + q.selec
 	// A script's selection goes to the control, in runes: "bc" is runes 2-4.
 	zupdate(z)
 	eval(t, z, `q.setSelectionRange(3, 5)`)
-	s := zupdate(z)
-	if s.SelectControl == nil || *s.SelectControl != (zp.SelectionChanged{ID: q.id, Anchor: 2, Caret: 4}) {
-		t.Errorf("SelectControl: %+v", s.SelectControl)
+	v := z.form.value(q)
+	if v.sel != [2]int{2, 4} || v.sels != 1 {
+		t.Errorf("selected: %v, %d", v.sel, v.sels)
 	}
 	eval(t, z, `q.setSelectionRange(0, 1, "backward")`)
-	if s := zupdate(z); s.SelectControl == nil || *s.SelectControl != (zp.SelectionChanged{ID: q.id, Anchor: 1, Caret: 0}) {
-		t.Errorf("backward: %+v", s.SelectControl)
+	if v.sel != [2]int{1, 0} || v.sels != 2 {
+		t.Errorf("backward: %v, %d", v.sel, v.sels)
+	}
+	// What the control says from before that is late.
+	z.ControlEvent(zp.SelectionChanged{ID: q.id, Anchor: 3, Caret: 3, Edition: 1})
+	if got := eval(t, z, `q.selectionStart + " " + q.selectionEnd`); got != "0 1" {
+		t.Errorf("after a late caret: %s", got)
 	}
 	if got := eval(t, z, `q.value = "new"; q.selectionStart`); got != "3" {
 		t.Errorf("new value: %s", got)

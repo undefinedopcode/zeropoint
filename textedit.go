@@ -41,6 +41,9 @@ type textEdit struct {
 	held     bool
 	heldAt   [3]int
 	toldAt   [2]float32
+	// The El's SelectedAt last taken; still: its caret's not to be gone to.
+	selEd    uint64
+	still    bool
 	viewH    float32 // the visible height when last painted
 	viewW    float32 // and width (a code editor's, less its gutter)
 	wentLine int     // the GoTo line last gone to (-1: go again)

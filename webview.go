@@ -204,10 +204,6 @@ type WebState struct {
 	// this ID (WebControls), or WebFocusView for the view; the toolkit
 	// empties it.
 	FocusControl string
-	// SelectControl asks for the caret and selection of the page's text
-	// control with its ID to be put there (a script's setSelectionRange);
-	// the toolkit empties it.
-	SelectControl *SelectionChanged
 	// Editing is the text of the page's own being edited (contenteditable,
 	// EditContext), for input methods.
 	Editing WebTextInput
@@ -676,10 +672,12 @@ func (w *Window) webFocusLeaving(old, n *node) {
 // SelectionChanged reports where the caret (Caret) and the other end of
 // the selection (Anchor; the caret's place when nothing is selected) are
 // in a page's text control, in runes. Only the page (WebControls) hears
-// it: when they move, and before the TextChanged of an edit.
+// it: when they move, and before the TextChanged of an edit. Edition is
+// the last El.SelectedAt's the control has taken.
 type SelectionChanged struct {
 	ID            string
 	Anchor, Caret int
+	Edition       uint64
 }
 
 func (SelectionChanged) isEvent() {}
@@ -732,7 +730,7 @@ func (w *Window) webSelection() {
 		return
 	}
 	w.webSelNode, w.webSelSeen = f, seen
-	w.webControlEvent(SelectionChanged{ID: f.el.id, Anchor: ed.anchor, Caret: ed.caret})
+	w.webControlEvent(SelectionChanged{ID: f.el.id, Anchor: ed.anchor, Caret: ed.caret, Edition: ed.selEd})
 }
 
 // webEdit is c with what a page's control was before (TextChanged.Edit).
@@ -755,18 +753,20 @@ func (w *Window) webEdit(c TextChanged) TextChanged {
 	return c
 }
 
-// applyWebSelect puts a page's text control's caret where its script
-// asked (after the control took the page's value).
-func (n *node) applyWebSelect(w *Window) {
-	s, ok := w.webSelReq[n.el.id]
-	if !ok || n.edit == nil {
+// selectAt puts n's caret where its El's SelectedAt says (once it has the
+// El's value).
+func (n *node) selectAt(w *Window) {
+	ed := n.edit
+	ed.selEd = n.el.selectedEd
+	if ed.selEd == 0 {
+		return // (the app says nothing of it any more)
+	}
+	l := len(ed.text)
+	ed.anchor, ed.caret = max(0, min(n.el.selectedAt[0], l)), max(0, min(n.el.selectedAt[1], l))
+	ed.hasGoal, ed.still = false, !n.el.selectedShow
+	if w == nil {
 		return
 	}
-	delete(w.webSelReq, n.el.id)
-	ed := n.edit
-	l := len(ed.text)
-	ed.anchor, ed.caret = max(0, min(s.Anchor, l)), max(0, min(s.Caret, l))
-	ed.hasGoal = false
 	if w.focus == n {
 		w.webSelNode, w.webSelSeen = n, [3]int{ed.anchor, ed.caret, l} // the page knows
 		w.blinkStart = time.Now()
@@ -888,15 +888,6 @@ func (n *node) paintWeb(l *render.List, c *frameCtx, content, padBox render.Rect
 		}
 	}
 	ws.state.Effects = ws.state.Effects[:0]
-	if s := ws.state.SelectControl; s != nil && c.win != nil {
-		ws.state.SelectControl = nil
-		if c.win.webSelReq == nil {
-			c.win.webSelReq = map[string]SelectionChanged{}
-		}
-		c.win.webSelReq[s.ID] = *s
-		c.win.styleDirty = true // applied as the field takes its value
-		c.wantFrame = true
-	}
 	if id := ws.state.FocusControl; id != "" && c.win != nil {
 		ws.state.FocusControl = ""
 		if id == WebFocusView {

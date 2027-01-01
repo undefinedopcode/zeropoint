@@ -279,7 +279,9 @@ type scriptEnv struct {
 	fieldValue   func(*dom.Node) string
 	setFieldText func(*dom.Node, string)
 	fieldState   func(*dom.Node) (string, int, int)
-	editField    func(n *dom.Node, v string, start, end int)
+	// fieldSel is a text field's selection, in runes.
+	fieldSel  func(n *dom.Node) (anchor, caret int)
+	editField func(n *dom.Node, v string, start, end int)
 	// The prelude's hooks for ports (a message for one, a new one, the
 	// messages waiting at one, one's other end closed), broadcast
 	// channels' messages, and a Blob's contents.

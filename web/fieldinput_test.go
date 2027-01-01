@@ -109,7 +109,9 @@ func TestFieldRefusedThreaded(t *testing.T) {
 		k.Pressed = true
 		w.z.ControlKey(id, k)
 		n, m := len(was), len(now)
-		w.z.ControlEvent(zp.SelectionChanged{ID: id, Anchor: m, Caret: m})
+		var sels uint64
+		look(func() { sels = w.z.form.value(w.z.form.byID[id]).sels })
+		w.z.ControlEvent(zp.SelectionChanged{ID: id, Anchor: m, Caret: m, Edition: sels})
 		w.z.ControlEvent(zp.TextChanged{ID: id, Text: now, Edit: &zp.TextEdit{Was: was, Anchor: n, Caret: n}})
 	}
 	edition := func() (n uint64) {

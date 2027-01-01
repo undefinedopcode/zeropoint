@@ -78,6 +78,11 @@ func (z *Zero) scrollField(f *zfield, o [2]float32, tell bool) {
 	mx, my := z.fieldReach(f)
 	whole := func(v float32) float32 { return float32(math.Round(float64(v))) }
 	o = [2]float32{layout.Within(whole(o[0]), mx), layout.Within(whole(o[1]), my)}
+	if z.smoothing && tell {
+		z.glideTo(f.n, o, smoothTime)
+		return
+	}
+	z.stopGlide(f.n)
 	if o == from || z.scrolls == nil {
 		return
 	}
@@ -87,6 +92,85 @@ func (z *Zero) scrollField(f *zfield, o [2]float32, tell bool) {
 	}
 	z.scrolledIn(f.n)
 	z.scrollEnded(f.n)
+}
+
+// easeField is putAt for field f, which is on its way to o.
+func (z *Zero) easeField(f *zfield, o [2]float32) bool {
+	if z.scrolls == nil || z.scrolls[f.n] == o {
+		return false
+	}
+	z.scrolls[f.n] = o
+	z.tellField(f)
+	z.scrolledIn(f.n)
+	return true
+}
+
+// tellSelection has text field n's control select what the page has
+// selected in it (show: and scroll to its caret).
+func (z *Zero) tellSelection(n *dom.Node, show bool) {
+	if z == nil || z.js == nil || z.js.fieldSel == nil {
+		return
+	}
+	if f := z.fieldAt(n); f.typedIn() {
+		a, c := z.js.fieldSel(n)
+		z.selectIn(f, a, c, show)
+	}
+}
+
+// caretIn is where the caret is in the text of field f, from where the text
+// starts, if it has one (nothing's selected) and is laid out.
+func (z *Zero) caretIn(f *zfield) (x, y, h float32, ok bool) {
+	e := z.scriptsOn()
+	if e == nil || e.fieldSel == nil || z.page == nil || z.laid.ts == nil {
+		return 0, 0, 0, false
+	}
+	a, c := e.fieldSel(f.n)
+	b, s := z.page.BoxOf(f.n), style.Of(f.n)
+	if a != c || b == nil || s == nil || s.Standing != "" {
+		return 0, 0, 0, false
+	}
+	ft, v := e.fieldText(z, f.n, b)
+	x, y, h = ft.Caret(z.laid.ts, v, c)
+	return x, y, h, true
+}
+
+// showCaret scrolls text field f, just given the focus, to its caret if
+// that's out of sight, to have it in the middle. (Not to a selection.)
+func (z *Zero) showCaret(f *zfield) {
+	if mx, my := z.fieldReach(f); mx == 0 && my == 0 {
+		return
+	}
+	x, y, h, ok := z.caretIn(f)
+	if !ok {
+		return
+	}
+	b := z.page.BoxOf(f.n)
+	cw, ch := layout.ContentSize(b)
+	at := z.fieldScrolledTo(f)
+	need := func(at, port, from, to float32) float32 {
+		switch {
+		case to <= at || from >= at+port:
+			return (from+to)/2 - port/2
+		case from < at:
+			return from
+		case to > at+port:
+			return to - port
+		}
+		return at
+	}
+	to := at
+	switch {
+	case inputAxis(b) == 1:
+		to[1] = need(at[1], ch, x, x+1)
+	case f.n.Is(atom.Input):
+		to[0] = need(at[0], cw, x, x+1)
+	default:
+		to[0] = need(at[0], cw+b.P[1]+b.P[3], x+b.P[3], x+b.P[3]+1)
+		to[1] = need(at[1], ch+b.P[0]+b.P[2], y+b.P[0], y+b.P[0]+h)
+	}
+	if to != at {
+		z.scrolling(f.n, "", func() { z.scrollField(f, to, true) })
+	}
 }
 
 // tellField has field f's control scrolled to where the page has it.

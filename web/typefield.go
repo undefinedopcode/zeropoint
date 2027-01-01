@@ -70,7 +70,7 @@ func (z *Zero) typeInto(f *zfield, k zp.WebKey) bool {
 		}
 	}
 	at := a + len([]rune(put))
-	in.fieldEvent(zp.SelectionChanged{ID: f.id, Anchor: at, Caret: at})
+	in.fieldEvent(zp.SelectionChanged{ID: f.id, Anchor: at, Caret: at, Edition: fm.value(f).sels})
 	in.fieldEvent(zp.TextChanged{ID: f.id, Text: string(text[:a]) + put + string(text[b:]), Edit: edit})
 	return true
 }

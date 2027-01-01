@@ -548,8 +548,8 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 		if n.el.scrolledEd != n.edit.scrollEd {
 			n.edit.scrollEd, n.edit.put = n.el.scrolledEd, true
 		}
-		if c.win != nil && c.win.webSelReq != nil {
-			n.applyWebSelect(c.win)
+		if n.el.selectedEd != n.edit.selEd {
+			n.selectAt(c.win)
 		}
 		if co := n.el.code; co != nil && co.goLine != n.edit.wentLine {
 			n.edit.wentLine, n.edit.goLine, n.edit.markLine = co.goLine, co.goLine, co.goLine
@@ -1358,7 +1358,11 @@ func (n *node) paintInput(l *render.List, c *frameCtx, content render.Rect, op f
 		e.scrollX, e.scrollY = n.el.scrolledTo[0]*sc, n.el.scrolledTo[1]*sc
 		e.held, e.heldAt, e.seenCaret, e.seenVersion, moved = true, now, e.caret, e.version, false
 	}
-	e.held = e.held && now == e.heldAt
+	if e.still {
+		e.held, e.heldAt, e.seenCaret, e.seenVersion, moved, e.still = true, now, e.caret, e.version, false, false
+	}
+	// (getting the focus doesn't move it: who gave it says what's shown)
+	e.held = e.held && (now == e.heldAt || now == [3]int{e.heldAt[0], e.heldAt[1], 1})
 	switch {
 	case e.held: // (where the app scrolled it)
 	case resting && !(e.typeset() && e.multiline):

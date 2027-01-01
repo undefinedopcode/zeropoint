@@ -31,13 +31,23 @@ func (v *zvalue) setText(s string) {
 	}
 }
 
+// selectIn puts the selection in f's control at these runes (show: its
+// caret's scrolled to). The page's own idea of it (textSels) is the caller's.
+func (z *Zero) selectIn(f *zfield, anchor, caret int, show bool) {
+	v := z.form.value(f)
+	v.sel, v.selShow = [2]int{anchor, caret}, show
+	v.sels++
+	z.form.gen++
+	z.restyled()
+}
+
 // refuse has the control of f show f's value again, its caret as before.
 func (z *Zero) refuse(f *zfield, was *zp.TextEdit) {
 	fm := z.form
 	fm.value(f).edition++
 	fm.gen++
 	if was != nil && was.Was == fm.value(f).text {
-		fm.selReq = &zp.SelectionChanged{ID: f.id, Anchor: was.Anchor, Caret: was.Caret}
+		z.selectIn(f, was.Anchor, was.Caret, true)
 		if e := z.scriptsOn(); e != nil {
 			e.userSelected(f.n, was.Anchor, was.Caret)
 		}
@@ -71,7 +81,7 @@ func (z *Zero) movedKey(from *dom.Node, k zp.WebKey) bool {
 	fm.gen++
 	if e := z.scriptsOn(); e != nil && z.focusEl == g.n {
 		_, a, b := e.fieldState(g.n)
-		fm.selReq = &zp.SelectionChanged{ID: g.id, Anchor: u16ToRunes(v.text, a), Caret: u16ToRunes(v.text, b)}
+		z.selectIn(g, u16ToRunes(v.text, a), u16ToRunes(v.text, b), true)
 	}
 	z.restyled()
 	return true
@@ -236,7 +246,11 @@ func (z *Zero) fieldTyped(f *zfield, c zp.TextChanged) {
 	}
 	validityChanged(f.n)
 	js.edited[f.n] = true
+	sels := v.sels
 	say("input", false)
+	if v.sels != sels && !v.selShow { // (the caret's shown after typing, wherever the page put it)
+		v.selShow = true
+	}
 }
 
 // putTyped puts what was typed in place of runes a to b of now, f's text,
@@ -251,7 +265,7 @@ func (z *Zero) putTyped(f *zfield, now []rune, a, b int, put []rune) {
 	v.edition++
 	z.form.gen++
 	at := a + len([]rune(in))
-	z.form.selReq = &zp.SelectionChanged{ID: f.id, Anchor: at, Caret: at}
+	z.selectIn(f, at, at, true)
 	if e := z.scriptsOn(); e != nil {
 		e.userSelected(f.n, at, at)
 	}
