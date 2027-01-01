@@ -68,6 +68,9 @@ func (z *Zero) dropFrame(f *zframe) {
 	}
 	if z.frameOver == f {
 		z.frameOver = nil
+		if e := z.js; e != nil { // (the pointer comes to what's there as from nowhere)
+			e.over = [2]pointed{}
+		}
 	}
 	if z.frameHeld == f {
 		z.frameHeld = nil

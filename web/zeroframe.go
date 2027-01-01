@@ -954,7 +954,7 @@ func (z *Zero) frameAt(x, y float32) *zframe {
 // it.
 func (z *Zero) framePointer(e zp.WebPointer) bool {
 	f := z.frameHeld
-	if f == nil && e.Action != zp.WebLeave {
+	if f == nil && e.Action != zp.WebLeave && !z.pointerTied() {
 		f = z.frameAt(e.X, e.Y)
 	}
 	if o := z.frameOver; o != nil && o != f {
@@ -965,15 +965,25 @@ func (z *Zero) framePointer(e zp.WebPointer) bool {
 	if f == nil {
 		return false
 	}
-	if z.frameOver == nil {
-		z.hoverAt(e.X, e.Y, true) // the page's hover leaves, as for leaving the view
+	if z.frameOver == nil || z.hoverHit != f.el {
+		z.edgeMods = e.Mods
+		z.takeCapture()
+		z.hoverOn(f.el) // (to the page it's over the frame, wherever in it)
 	}
 	z.frameOver = f
 	switch e.Action {
 	case zp.WebPress:
 		z.frameHeld = f
+		z.setChain(z.activeHit, f.el, dom.Active)
+		z.activeEl, z.activeHit = nil, f.el
+		z.restyled()
 	case zp.WebRelease:
 		z.frameHeld = nil
+		if z.activeHit != nil {
+			z.setChain(z.activeHit, nil, dom.Active)
+			z.activeEl, z.activeHit = nil, nil
+			z.restyled()
+		}
 	}
 	ce := e
 	ce.X, ce.Y = (e.X-f.vx)/f.zoomOr1(), (e.Y-f.vy)/f.zoomOr1()

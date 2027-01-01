@@ -1185,6 +1185,14 @@ func (e *scriptEnv) setupEvents(target *js.Object) {
 				if list != nil {
 					x.init = map[string]any{targetsKey: list}
 				}
+				if kind == "PointerEvent" {
+					x.init = map[string]any{}
+					for k, name := range map[string]string{coalescedKey: "coalescedEvents", predictedKey: "predictedEvents"} {
+						if l := e.listInit(kind, name, kind, init); l != nil {
+							x.init[k] = l
+						}
+					}
+				}
 				for _, fl := range dictFields(kind) {
 					k := fl.name
 					if v := init.Get(k); !v.IsUndefined() {
@@ -1210,10 +1218,7 @@ func (e *scriptEnv) setupEvents(target *js.Object) {
 						}
 						x.init[k] = coerce(fl, v)
 						if f, ok := x.init[k].(float64); ok && fl.of == "MouseEvent" && kind != "PointerEvent" {
-							switch k { // (whole pixels, but for pointers)
-							case "screenX", "screenY", "clientX", "clientY":
-								x.init[k] = math.Floor(f)
-							case "button":
+							if k == "button" {
 								x.init[k] = max(f, 0)
 							}
 						}
@@ -1224,6 +1229,9 @@ func (e *scriptEnv) setupEvents(target *js.Object) {
 						}
 					}
 				}
+			}
+			if kind == "PointerEvent" {
+				tiltPen(x.init)
 			}
 			o := e.eventObj(x)
 			// class X extends Event: X's prototype.
@@ -1369,6 +1377,9 @@ func (e *scriptEnv) handlerProps(proto *js.Object, types ...string) {
 	defer func() { vm.TakeAnyReceiver(anyone...) }()
 	for _, list := range types {
 		for _, typ := range strings.Fields(list) {
+			if typ == "pointerrawupdate" && !e.secureContext() {
+				continue
+			}
 			typ := typ
 			// ([LegacyLenientThis]: these do nothing for another's receiver,
 			// where the others throw)

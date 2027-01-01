@@ -28,6 +28,14 @@ func TestUnscrolledSizes(t *testing.T) {
 	sizesAsChrome(t, "unscrolledsizes.html", "unscrolledsizes.txt", false)
 }
 
+// TestEventPlaces has mouse and pointer events where Chrome has them: in
+// whole pixels or not, in their targets and layers, transformed ones too;
+// and pens lean as they do there.
+func TestEventPlaces(t *testing.T) {
+	sizesAsChrome(t, "eventplaces.html", "eventplaces.txt", false)
+	sizesAsChrome(t, "eventlayers.html", "eventlayers.txt", false)
+}
+
 // TestPageSizes has a page as big, and scrolled as far, as in Chrome, by
 // what's in it and its overflow.
 func TestPageSizes(t *testing.T) { sizesAsChrome(t, "pagesizes.html", "pagesizes.txt", false) }

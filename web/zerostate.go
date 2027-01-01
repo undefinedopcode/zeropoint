@@ -140,6 +140,24 @@ func commonElement(a, b *dom.Node) *dom.Node {
 	return nil
 }
 
+// hoverOn is hoverAt for the pointer being over frame element n, whose own
+// page has the cursor.
+func (z *Zero) hoverOn(n *dom.Node) {
+	z.keepHits(false)
+	if z.hoverPart != nil {
+		z.setPartHover(z.hoverPart, false)
+		z.hoverPart = nil
+		z.restyled()
+	}
+	if n != z.hoverHit {
+		z.setChain(z.hoverHit, n, dom.Hover)
+		z.hoverHit, z.hoverEl = n, n
+		z.wakeForWork()
+	}
+	z.hovered(n, 0)
+	z.curAt = curAt{}
+}
+
 // hoverAt moves :hover to what's at (x, y), and the cursor with it.
 func (z *Zero) hoverAt(x, y float32, leave bool) {
 	var n *dom.Node
@@ -147,6 +165,16 @@ func (z *Zero) hoverAt(x, y float32, leave bool) {
 	if !leave && z.page != nil && z.cur != nil {
 		n, b = z.hitAt(x, y)
 		n = element(n)
+	}
+	if n == nil && !leave && (z.held != 0 || z.edging) && z.cur != nil {
+		n = z.cur.dom.DocumentElement() // (dragged out of the view)
+	}
+	if had := z.capturing(); had != nil {
+		n = had // (wherever it is)
+	}
+	z.hoverFor = n
+	if n != nil && dom.IsPicker(n) {
+		z.hoverFor = n.Pseudo.Of
 	}
 	z.keepHits(false) // (scripts may run now)
 	part := layout.PartAt(b)
@@ -157,7 +185,6 @@ func (z *Zero) hoverAt(x, y float32, leave bool) {
 		z.restyled()
 	}
 	if n != z.hoverHit {
-		old := z.hoverEl
 		z.setChain(z.hoverHit, n, dom.Hover)
 		z.hoverHit = n
 		if n != nil && dom.IsPicker(n) {
@@ -166,11 +193,8 @@ func (z *Zero) hoverAt(x, y float32, leave bool) {
 		z.hoverEl = n
 		// (restyled where a :hover rule reaches, which says so)
 		z.wakeForWork()
-		if e := z.scriptsOn(); e == nil || e.captured == nil || !e.captured.Connected() {
-			z.hovered(old, n) // (else it's in what has it)
-		}
-		z.pointerOut = false
 	}
+	z.hovered(z.hoverEl, 0)
 	z.curAt = curAt{on: !leave, n: n, b: b, x: x, y: y}
 	z.setCursor()
 }

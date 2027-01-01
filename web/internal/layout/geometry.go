@@ -598,6 +598,50 @@ func (v *View) Affine(n *dom.Node) (m [6]float64, ok bool) {
 	return [6]float64{h[0], h[3], h[1], h[4], h[0]*fx + h[1]*fy + h[2], h[3]*fx + h[4]*fy + h[5]}, true
 }
 
+// Local is where (x, y) in the view is in n's padding box, before any
+// transform it's in (an inline element's: in that of the block it's in, but
+// for n's borders). ok is false if nothing round it is transformed.
+func (v *View) Local(n *dom.Node, x, y float64) (lx, ly float64, ok bool) {
+	b := v.on.BoxOf(n)
+	if b == nil {
+		return 0, 0, false
+	}
+	own := b
+	for b.Kind == Inline && b.Parent != nil {
+		b = b.Parent
+	}
+	if way, _ := turnedIn(b); way != 0 {
+		return 0, 0, false
+	}
+	at := v.pt.where(b, false, b.Y)
+	if !at.turned {
+		return 0, 0, false
+	}
+	m := at.m.inv()
+	w := m[6]*x + m[7]*y + m[8]
+	if w == 0 || math.IsNaN(w) || math.IsInf(w, 0) {
+		return 0, 0, false
+	}
+	return (m[0]*x+m[1]*y+m[2])/w - float64(b.X+own.B[3]), (m[3]*x+m[4]*y+m[5])/w - float64(b.Y+own.B[0]), true
+}
+
+// BoxOf is n's box on the page the view is of.
+func (v *View) BoxOf(n *dom.Node) *Box { return v.on.BoxOf(n) }
+
+// LayerOf is what n is, or is in, that has a layer as Chrome's layerX has
+// it: placed, or painted as one (nil: the page's).
+func (v *View) LayerOf(n *dom.Node) *dom.Node {
+	for b := v.on.BoxOf(n); b != nil && b.Parent != nil; b = b.Parent {
+		if b.Style == nil || b.Node == nil || b.Anonymous {
+			continue
+		}
+		if _, context := layered(b); context || b.Style.Positioned() {
+			return b.Node
+		}
+	}
+	return nil
+}
+
 // Rect is where element n shows (getBoundingClientRect).
 func (v *View) Rect(n *dom.Node) ([4]float32, bool) {
 	if dom.IsCarousel(n) {

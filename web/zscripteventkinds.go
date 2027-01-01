@@ -64,8 +64,24 @@ func evNum(x *jsEvent, k string) float64 {
 	return 0
 }
 
-func sameAs(k string) func(*scriptEnv, *jsEvent) any {
-	return func(_ *scriptEnv, x *jsEvent) any { return evNum(x, k) }
+// placeFields are where a mouse event was. Scripts see whole pixels, but
+// for a pointer event's that isn't of a click.
+var placeFields = map[string]bool{"clientX": true, "clientY": true, "screenX": true, "screenY": true, "pageX": true, "pageY": true, "x": true, "y": true}
+
+// wholePlaces says whether x's places are in whole pixels.
+func wholePlaces(x *jsEvent) bool {
+	return x.kind != "PointerEvent" || x.typ == "click" || x.typ == "auxclick" || x.typ == "contextmenu"
+}
+
+// placed is field k of placeFields as scripts see it.
+func placed(k string) func(*scriptEnv, *jsEvent) any {
+	return func(_ *scriptEnv, x *jsEvent) any {
+		if f := evNum(x, k); wholePlaces(x) {
+			return math.Floor(f)
+		} else {
+			return f
+		}
+	}
 }
 
 // eventKinds are the event interfaces, parents first.
@@ -86,16 +102,22 @@ var eventKinds = []evKind{
 		})}, methods: []string{"initUIEvent"}},
 	{name: "MouseEvent", parent: "UIEvent", fields: withMods(ef("screenX", 0.0), ef("screenY", 0.0), ef("clientX", 0.0), ef("clientY", 0.0),
 		ef("button", 0.0), ef("buttons", 0.0), ef("relatedTarget", nil), ef("movementX", 0.0), ef("movementY", 0.0),
-		derived("pageX", sameAs("clientX")), derived("pageY", sameAs("clientY")), derived("x", sameAs("clientX")),
-		derived("y", sameAs("clientY")), derived("offsetX", inTarget(0)), derived("offsetY", inTarget(1)),
-		derived("layerX", sameAs("clientX")), derived("layerY", sameAs("clientY")),
+		derived("pageX", placed("clientX")), derived("pageY", placed("clientY")), derived("x", placed("clientX")),
+		derived("y", placed("clientY")), derived("offsetX", inTarget(0)), derived("offsetY", inTarget(1)),
+		derived("layerX", inLayer(0)), derived("layerY", inLayer(1)),
 		derived("fromElement", func(e *scriptEnv, x *jsEvent) any {
+			if x.kind == "PointerEvent" {
+				return nil
+			}
 			if x.typ == "mouseover" || x.typ == "mouseenter" {
 				return x.init["relatedTarget"]
 			}
 			return e.targetValue(seenTarget(x))
 		}),
 		derived("toElement", func(e *scriptEnv, x *jsEvent) any {
+			if x.kind == "PointerEvent" {
+				return nil
+			}
 			if x.typ == "mouseout" || x.typ == "mouseleave" {
 				return x.init["relatedTarget"]
 			}
@@ -318,6 +340,9 @@ func (e *scriptEnv) fieldGetter(fl evField) js.Value {
 				v = later()
 				x.init[fl.name] = v
 			}
+			if placeFields[fl.name] {
+				return e.value(placed(fl.name)(e, x))
+			}
 			if x.dispatching && fl.name == "relatedTarget" && x.at < len(x.steps) {
 				if n := x.steps[x.at].related; n != nil {
 					return e.value(n)
@@ -360,6 +385,9 @@ func (e *scriptEnv) setupEventKinds(ctor func(kind string, parent *js.Object)) {
 			ctorObj.Define(c.name, vm.ToValue(c.v), js.Enumerable)
 		}
 		for _, m := range k.methods {
+			if m == "getCoalescedEvents" && !e.secureContext() {
+				continue
+			}
 			p.Set(m, vm.ToValue(e.eventMethod(k.name, m)))
 		}
 	}
@@ -391,6 +419,9 @@ func (e *scriptEnv) eventMethod(kind, name string) func(js.Call) js.Value {
 			for i, k := range fields {
 				if fl, ok := fs[k]; ok && i+3 < len(c.Args) {
 					x.init[k] = coerce(fl, c.Arg(i+3))
+					if f, ok := x.init[k].(float64); ok && placeFields[k] {
+						x.init[k] = inBits(f, -32)
+					}
 				}
 			}
 			return js.Undefined
@@ -410,6 +441,9 @@ func (e *scriptEnv) eventMethod(kind, name string) func(js.Call) js.Value {
 	case "getCoalescedEvents":
 		return func(c js.Call) js.Value {
 			x := this(c)
+			if l, ok := x.init[coalescedKey].([]js.Value); ok { // (a script's own)
+				return vm.NewArray(l...).Value()
+			}
 			if x.coalescedEvs == nil {
 				for _, in := range x.coalesced {
 					x.coalescedEvs = append(x.coalescedEvs, &jsEvent{typ: x.typ, kind: x.kind, trusted: x.trusted, target: x.target, ts: x.ts, init: in})
@@ -422,7 +456,10 @@ func (e *scriptEnv) eventMethod(kind, name string) func(js.Call) js.Value {
 			return vm.NewArray(out...).Value()
 		}
 	case "getPredictedEvents":
-		return func(c js.Call) js.Value { this(c); return vm.NewArray().Value() }
+		return func(c js.Call) js.Value {
+			l, _ := this(c).init[predictedKey].([]js.Value)
+			return vm.NewArray(l...).Value()
+		}
 	case "getTargetRanges", "getTextFormats":
 		return func(c js.Call) js.Value {
 			x := this(c)

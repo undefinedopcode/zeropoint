@@ -3,6 +3,8 @@ package web
 import (
 	"cmp"
 	"fmt"
+	"maps"
+	"math"
 	"net/url"
 	"slices"
 	"strings"
@@ -458,6 +460,7 @@ func (z *Zero) pumpScripts(d *zeroDoc, v laidFor) {
 	}
 	z.dropFocus()
 	if e.lookDue(ran) {
+		z.repoint()
 		e.look()
 	}
 }
@@ -745,13 +748,23 @@ func (z *Zero) mouseInit(x, y float32, button zp.MouseButton, mods zp.Mods, deta
 		"metaKey": mods&zp.ModSuper != 0, "relatedTarget": nodeOrNil(z.related)}
 	if z.tellsMove {
 		m["movementX"], m["movementY"] = z.moveX, z.moveY
+		if len(z.lockMoves) == 0 {
+			m["movementX"], m["movementY"] = wholeMove(x-z.moveX, x), wholeMove(y-z.moveY, y)
+		}
 	}
 	return m
 }
 
+// wholeMove is how far it is from a to b in whole pixels, as movementX
+// has it.
+func wholeMove(a, b float32) float64 { return math.Floor(float64(b)) - math.Floor(float64(a)) }
+
 // coalescedKey is where a pointermove's init has the moves it's of (not a
 // name a script can ask for).
 const coalescedKey = "(coalesced)"
+
+// predictedKey is where a script's pointer event has its predictedEvents.
+const predictedKey = "(predicted)"
 
 // coalesced are the fields of the moves a pointermove at (x, y) is of
 // (getCoalescedEvents): the last is it.
@@ -790,7 +803,7 @@ func (z *Zero) coalesced(init map[string]any, x, y float32) []map[string]any {
 		mx, my := x+(m.X-end.X)/k, y+(m.Y-end.Y)/k
 		in["clientX"], in["clientY"], in["x"], in["y"], in["screenX"], in["screenY"] = mx, my, mx, my, mx, my
 		in["pageX"], in["pageY"] = mx+z.viewX(), my+z.scrollY
-		in["movementX"], in["movementY"] = mx-px, my-py
+		in["movementX"], in["movementY"] = wholeMove(px, mx), wholeMove(py, my)
 		px, py = mx, my
 		out[i] = in
 	}
@@ -836,7 +849,7 @@ func (z *Zero) mouse(n *dom.Node, typ string, x, y float32, button zp.MouseButto
 	if p := z.hoverPart; p != nil && detail > 0 && p.Pseudo.Of == n {
 		init["pseudoTarget"] = e.partObj(p)
 	}
-	if ptyp, ok := pointerTypes[typ]; ok && z.mousePass != mouseOnly && !(z.pointerOut && (typ == "mouseout" || typ == "mouseleave")) {
+	if ptyp, ok := pointerTypes[typ]; ok && z.mousePass != mouseOnly {
 		// The pointer event first; a cancelled pointerdown keeps the
 		// mouse events that follow from the page, up to the pointerup
 		// (not click).
@@ -852,14 +865,24 @@ func (z *Zero) mouse(n *dom.Node, typ string, x, y float32, button zp.MouseButto
 		if z.held != 0 {
 			pinit["pressure"] = 0.5
 		}
-		if typ != "mousedown" && typ != "mouseup" {
+		if typ != "mousedown" && typ != "mouseup" && !(z.edging && typ != "mousemove") {
 			pinit["button"], pinit["which"] = -1, 0
 		}
 		if ptyp == "pointermove" && z.tellsMove {
 			pinit[coalescedKey] = z.coalesced(pinit, x, y)
 		}
 		cancelable := ptyp != "pointerenter" && ptyp != "pointerleave"
+		aimed := e.aimed
+		e.aimed = n
+		if ptyp == "pointermove" && e.wants("pointerrawupdate") && e.secureContext() {
+			e.rawUpdates(n, pinit)
+			n = e.aimed
+		}
 		ok := e.uiEvent(n, "PointerEvent", ptyp, bubbles, cancelable, pinit)
+		if z.mousePass == 0 {
+			n = e.aimed // (the mouse's goes to what that was in, if it's been taken out)
+		}
+		e.aimed = aimed
 		switch typ {
 		case "mousedown":
 			if ptyp == "pointerdown" {
@@ -880,9 +903,20 @@ func (z *Zero) mouse(n *dom.Node, typ string, x, y float32, button zp.MouseButto
 	if z.mousePass == pointerOnly {
 		return true
 	}
+	switch typ {
+	case "mousedown", "mouseup", "click", "auxclick", "dblclick":
+		for x := n; x != nil; x = dom.FlatParentElement(x) {
+			if dom.Disabled(x) {
+				return true // (a disabled control's, or of something in it)
+			}
+		}
+	}
 	kind := "MouseEvent"
 	switch typ {
 	case "mousemove", "mouseover", "mouseout", "mouseenter", "mouseleave":
+		if z.edging {
+			break
+		}
 		init["which"] = 0
 		for i, bit := range []int{1, 4, 2} {
 			if z.held&bit != 0 {
@@ -896,19 +930,33 @@ func (z *Zero) mouse(n *dom.Node, typ string, x, y float32, button zp.MouseButto
 	return e.uiEvent(n, kind, typ, bubbles, bubbles, init)
 }
 
+// capturing is the element that has the pointer, wherever it is, or nil.
+func (z *Zero) capturing() *dom.Node {
+	if e := z.scriptsOn(); e != nil && e.captured != nil && e.captured.Connected() {
+		return e.captured
+	}
+	return nil
+}
+
+// pointerTied says whether an element has, or has asked for, the pointer.
+func (z *Zero) pointerTied() bool {
+	e := z.scriptsOn()
+	return e != nil && e.capture != nil && e.capture.Connected()
+}
+
 // pointerOn is the element the pointer's events go to: the one that
 // captured it, else the one it's over.
 func (z *Zero) pointerOn() *dom.Node {
-	if e := z.scriptsOn(); e != nil && e.captured != nil && e.captured.Connected() {
-		return e.captured
+	if n := z.capturing(); n != nil {
+		return n
 	}
 	return z.hoverEl
 }
 
 // takeCapture gives the pointer to what's asked for it since the last
-// event, and has what had it lose it. For events the pointer's in what
-// has it, wherever it is: it leaves for what it's over after that (the
-// hoverAt that's to follow).
+// event, and has what had it lose it. For events, and :hover, the pointer's
+// in what has it, wherever it is: it leaves for what it's over after that
+// (the hoverAt that's to follow).
 func (z *Zero) takeCapture() {
 	e := z.scriptsOn()
 	if e == nil {
@@ -924,21 +972,49 @@ func (z *Zero) takeCapture() {
 	z.keepHits(false) // (scripts may run)
 	e.captured = n
 	tell := func(n *dom.Node, typ string) {
-		init := z.mouseInit(z.px, z.py, 0, 0, 0)
+		if !n.Connected() {
+			n = e.d.dom.Root // (it's been taken out)
+		}
+		init := z.mouseInit(z.px, z.py, z.edgeButton(), z.edgeMods, 0)
 		init["pointerId"], init["pointerType"], init["isPrimary"], init["width"], init["height"] = 1, "mouse", true, 1, 1
 		if z.held != 0 {
-			init["button"], init["which"], init["pressure"] = -1, 0, 0.5
+			init["pressure"] = 0.5
+		}
+		if !z.edging {
+			init["button"], init["which"] = -1, 0
 		}
 		e.uiEvent(n, "PointerEvent", typ, true, false, init)
 	}
-	if old != nil && old.Connected() {
+	if old != nil {
 		tell(old, "lostpointercapture")
-		z.setChain(z.hoverHit, old, dom.Hover)
-		z.hoverHit, z.hoverEl = old, old
 	}
-	if n != nil && n.Connected() {
-		tell(n, "gotpointercapture")
-		z.hovered(z.hoverEl, n)
+	if n == nil {
+		return
+	}
+	z.setChain(z.hoverHit, n, dom.Hover)
+	z.hoverHit, z.hoverEl = n, n
+	z.hovered(n, pointerOnly)
+	tell(n, "gotpointercapture")
+	if !n.Connected() && e.capture == n {
+		e.capture, e.captured = nil, nil
+		tell(n, "lostpointercapture")
+		z.hovered(n, pointerOnly)
+	}
+	z.hovered(n, mouseOnly)
+}
+
+// rawUpdates fires pointerrawupdate at n for each of the moves the
+// pointermove of fields init, to be fired next, is of.
+func (e *scriptEnv) rawUpdates(n *dom.Node, init map[string]any) {
+	ms, _ := init[coalescedKey].([]map[string]any)
+	if len(ms) == 0 {
+		ms = []map[string]any{init}
+	}
+	for _, m := range ms {
+		one := maps.Clone(m)
+		delete(one, coalescedKey)
+		one[coalescedKey] = []map[string]any{maps.Clone(one)}
+		e.uiEvent(n, "PointerEvent", "pointerrawupdate", true, false, one)
 	}
 }
 
@@ -948,57 +1024,6 @@ var pointerTypes = map[string]string{"mousemove": "pointermove", "mousedown": "p
 
 // wantsMouse is wants for a mouse event or the pointer event before it.
 func (e *scriptEnv) wantsMouse(typ string) bool { return e.wants(typ) || e.wants(pointerTypes[typ]) }
-
-// hovered dispatches mouseout and mouseover (and leave and enter) as the
-// pointer moves from one element to another.
-func (z *Zero) hovered(old, n *dom.Node) {
-	e := z.scriptsOn()
-	if e == nil || old == n {
-		return
-	}
-	leaves := e.wantsMouse("mouseenter") || e.wantsMouse("mouseleave")
-	in, was := map[*dom.Node]bool{}, map[*dom.Node]bool{}
-	var leave, enter []*dom.Node
-	if leaves {
-		for x := n; x != nil && x.Type == dom.ElementNode; x = x.Parent {
-			in[x] = true
-		}
-		for x := old; x != nil && x.Type == dom.ElementNode; x = x.Parent {
-			if was[x] = true; !in[x] {
-				leave = append(leave, x)
-			}
-		}
-		for x := n; x != nil && x.Type == dom.ElementNode; x = x.Parent {
-			if !was[x] {
-				enter = append(enter, x)
-			}
-		}
-		slices.Reverse(enter)
-	}
-	// The pointer's events go before the mouse's, all of them.
-	for _, only := range []int{pointerOnly, mouseOnly} {
-		tell := func(at, related *dom.Node, typ string) {
-			z.related, z.mousePass = related, only
-			z.mouse(at, typ, z.px, z.py, 0, 0)
-			z.related, z.mousePass = nil, 0
-		}
-		if old != nil && old.Connected() {
-			tell(old, n, "mouseout")
-		}
-		for _, x := range leave {
-			tell(x, n, "mouseleave")
-		}
-		if n != nil {
-			tell(n, old, "mouseover")
-		}
-		for _, x := range enter {
-			tell(x, old, "mouseenter")
-		}
-	}
-	if z.scriptsOn() == e {
-		e.interested("hover", old, n)
-	}
-}
 
 // What mouse is to fire (z.mousePass), if not both the pointer event and
 // the mouse's.

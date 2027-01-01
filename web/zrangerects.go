@@ -310,7 +310,63 @@ func (e *scriptEnv) paddingEdge(n *dom.Node) (at [2]float64, ok bool) {
 // to: set in init, or it'd be a cycle).
 var edgeOf func(*scriptEnv, *dom.Node) ([2]float64, bool)
 
-func init() { edgeOf = (*scriptEnv).paddingEdge }
+// localOf is a place in the view as it is in n's padding box, if n is (in)
+// something transformed; layerAt is where n's layer (in Chrome's sense: that
+// of what's round it that is placed, or drawn apart) is in the page.
+var (
+	localOf func(e *scriptEnv, n *dom.Node, x, y float64) ([2]float64, bool)
+	layerAt func(*scriptEnv, *dom.Node) ([2]float64, bool)
+)
+
+func init() {
+	edgeOf = (*scriptEnv).paddingEdge
+	localOf = func(e *scriptEnv, n *dom.Node, x, y float64) (at [2]float64, ok bool) {
+		e = e.envOf(n)
+		if e.z.page == nil {
+			return at, false
+		}
+		at[0], at[1], ok = e.inView(n).Local(n, x, y)
+		return at, ok
+	}
+	layerAt = func(e *scriptEnv, n *dom.Node) (at [2]float64, ok bool) {
+		e = e.envOf(n)
+		if _, ok := e.viewRect(n); !ok {
+			return at, false
+		}
+		l := e.inView(n).LayerOf(n)
+		if l == nil {
+			return at, true
+		}
+		if b := e.inView(n).BoxOf(l); b != nil && b.Kind == layout.Inline { // (the block's it's in)
+			for l = dom.FlatParentElement(l); l != nil; l = dom.FlatParentElement(l) {
+				if b := e.inView(n).BoxOf(l); b != nil && b.Kind != layout.Inline {
+					break
+				}
+			}
+		}
+		if l == nil {
+			return at, true
+		}
+		r, ok := e.viewRect(l)
+		return [2]float64{float64(r[0] + e.z.viewX()), float64(r[1] + e.z.scrollY)}, ok
+	}
+}
+
+// inLayer is a mouse event's layerX (axis 0) or layerY.
+func inLayer(axis int) func(*scriptEnv, *jsEvent) any {
+	return func(e *scriptEnv, x *jsEvent) any {
+		at := evNum(x, [2]string{"clientX", "clientY"}[axis])
+		if k := [2]string{"pageX", "pageY"}[axis]; x.init[k] != nil {
+			at = evNum(x, k)
+		}
+		if n, ok := seenTarget(x).(*dom.Node); ok && n != nil && n.Type == dom.ElementNode {
+			if l, ok := layerAt(e, n); ok {
+				at -= l[axis]
+			}
+		}
+		return max(math.MinInt32, min(math.Floor(at), math.MaxInt32))
+	}
+}
 
 // inTarget is a mouse event's offsetX (axis 0) or offsetY: where it is in
 // its target's padding box.
@@ -318,9 +374,14 @@ func inTarget(axis int) func(*scriptEnv, *jsEvent) any {
 	return func(e *scriptEnv, x *jsEvent) any {
 		at := evNum(x, [2]string{"clientX", "clientY"}[axis])
 		if n, ok := seenTarget(x).(*dom.Node); ok && n != nil && n.Type == dom.ElementNode {
-			if edge, ok := edgeOf(e, n); ok {
-				return math.Round(at - edge[axis])
+			if in, ok := localOf(e, n, evNum(x, "clientX"), evNum(x, "clientY")); ok {
+				at = float64(float32(in[axis]))
+			} else if edge, ok := edgeOf(e, n); ok {
+				at = float64(float32(at) - float32(edge[axis]))
 			}
+		}
+		if wholePlaces(x) {
+			return math.Round(at)
 		}
 		return at
 	}

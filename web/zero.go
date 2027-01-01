@@ -267,11 +267,20 @@ type Zero struct {
 	// frames are the document's iframes' (zeroframe.go): the one the
 	// pointer's over, the one a button was pressed in, the one with the
 	// keyboard. host is the engine this one is a frame of, or nil.
-	drag                             pageDrag // over the page (pagedrag.go)
-	topDrag                          topDrag
-	grip, carry                      *carrying // a press that may be a drag; one under way (the top page's)
-	mousePass                        int       // which of an event's two mouse fires (0: both)
-	pointerOut                       bool      // a drag had the pointer: only the mouse is to leave what it was on
+	drag        pageDrag // over the page (pagedrag.go)
+	topDrag     topDrag
+	grip, carry *carrying // a press that may be a drag; one under way (the top page's)
+	mousePass   int       // which of an event's two mouse fires (0: both)
+	// A press or release is being told of, of button edgeBy and with
+	// edgeMods: what's left and come over by it is so by that (hovered).
+	edging   bool
+	edgeBy   zp.MouseButton
+	edgeMods zp.Mods
+	// inside says the pointer's over the view (repoint); hoverFor is what
+	// the event it last sent is for, as it was before the page heard of it
+	// coming there.
+	inside                           bool
+	hoverFor                         *dom.Node
 	frames                           map[*dom.Node]*zframe
 	printing                         bool                  // laid out for paper (Print)
 	vector                           bool                  // painted as outlines, in a page that's printed
@@ -1599,7 +1608,7 @@ func (z *Zero) forget(d *zeroDoc) {
 	if z.readChecked != d {
 		z.readChecked = nil
 	}
-	z.dblOn, z.linkEl, z.menuVideo, z.related, z.grip = nil, nil, nil, nil, nil
+	z.dblOn, z.linkEl, z.menuVideo, z.related, z.grip, z.hoverFor = nil, nil, nil, nil, nil, nil
 	z.top().ins.forgetOf(z) // (made again soon, if it's wanted)
 	z.forgetAria()
 	z.logins.open, z.logins.used, z.logins.typed, z.logins.want = nil, nil, nil, nil
@@ -2022,7 +2031,7 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 	k := z.zoomed()
 	z.mu.Unlock()
 	e.X, e.Y = e.X/k, e.Y/k // into the page's pixels
-	if z.host == nil && e.Action != zp.WebLeave {
+	if z.host == nil && e.Action != zp.WebLeave && !z.still {
 		defer z.tl.span("event", map[zp.WebPointerAction]string{zp.WebMove: "pointer moved", zp.WebPress: "press", zp.WebRelease: "release"}[e.Action], time.Now())
 	}
 	if z.hover != "" && z.statusDodges(z.px, z.py) != z.statusDodges(e.X, e.Y) {
@@ -2037,6 +2046,7 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 	}
 	z.moveX, z.moveY = e.X-z.px, e.Y-z.py
 	z.px, z.py = e.X, e.Y
+	z.inside = e.Action != zp.WebLeave
 	if e.Action == zp.WebPress || e.Action == zp.WebRelease {
 		z.userActivated()
 	}
@@ -2065,6 +2075,16 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 	if e.Action != zp.WebLeave {
 		link = z.linkAt(e.X, e.Y)
 	}
+	z.edgeMods = e.Mods
+	switch e.Action {
+	case zp.WebPress:
+		z.held |= buttonBit(e.Button)
+		z.edging, z.edgeBy = true, e.Button
+	case zp.WebRelease:
+		z.held &^= buttonBit(e.Button)
+		z.edging, z.edgeBy = true, e.Button
+	}
+	defer func() { z.edging = false }()
 	z.takeCapture()
 	z.hoverAt(e.X, e.Y, e.Action == zp.WebLeave)
 	z.spinHover(e.Action == zp.WebLeave)
@@ -2084,16 +2104,15 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 	}
 	switch e.Action {
 	case zp.WebMove:
-		if js := z.scriptsOn(); js != nil && js.wantsMouse("mousemove") && !z.top().still {
+		if js := z.scriptsOn(); js != nil && js.wantsMouse("mousemove") && !z.top().still && z.hoverFor != nil && z.hoverFor.Connected() {
 			z.tellsMove = true
-			z.mouse(z.pointerOn(), "mousemove", e.X, e.Y, zp.ButtonLeft, e.Mods) // (a move's button is 0)
+			z.mouse(z.hoverFor, "mousemove", e.X, e.Y, zp.ButtonLeft, e.Mods) // (a move's button is 0)
 			z.tellsMove = false
 		}
 		if e.Held && e.Button == zp.ButtonLeft && !z.gripMoved(e) {
 			z.selectDrag(e.X, e.Y)
 		}
 	case zp.WebPress:
-		z.held |= buttonBit(e.Button)
 		z.pressed = link
 		z.pickerDismiss(z.hoverHit)
 		z.setActive()
@@ -2104,6 +2123,10 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 		ok := z.mouse(z.pointerOn(), "mousedown", e.X, e.Y, e.Button, e.Mods)
 		if e.Button == zp.ButtonRight && !z.mouse(z.hoverEl, "contextmenu", e.X, e.Y, e.Button, e.Mods) {
 			z.fsTop().menuTaken = true // (the page's own menu, or none)
+		}
+		if js, r := z.scriptsOn(), z.hoverHit; ok && js != nil && e.Button == zp.ButtonLeft && r.Is(atom.Input) &&
+			strings.EqualFold(r.Attr("type"), "range") && js.capture == nil && r.Connected() && !dom.Disabled(r) {
+			js.capture = r // (a slider's dragged from anywhere)
 		}
 		z.grip = nil
 		if ok && e.Button == zp.ButtonLeft && z.activePart == nil {
@@ -2150,7 +2173,6 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 			}
 		}
 	case zp.WebRelease:
-		z.held &^= buttonBit(e.Button)
 		z.sel.dragging = false
 		if g := z.grip; g != nil {
 			if z.grip = nil; g.sel && e.Button == zp.ButtonLeft { // a click on what's selected
@@ -2164,12 +2186,13 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 			z.setState(part, dom.Active, false)
 			z.activePart = nil
 		}
-		if pressed != nil {
+		if z.activeHit != nil {
 			z.setChain(z.activeHit, nil, dom.Active)
 			z.activeEl, z.activeHit = nil, nil
 			z.restyled()
 		}
 		on, upOn := z.hoverHit, z.pointerOn()
+		had := z.capturing()
 		if up := z.mouse(upOn, "mouseup", e.X, e.Y, e.Button, e.Mods); up && e.Button == zp.ButtonLeft {
 			z.pickerRelease(on, pressed)
 		}
@@ -2177,6 +2200,12 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 		if js := z.scriptsOn(); js != nil && js.captured != nil && js.capture == nil {
 			z.takeCapture()
 			defer z.hoverAt(e.X, e.Y, false) // (after its click)
+		}
+		if pressed != nil && !pressed.Connected() {
+			pressed = nil // (taken out as it was let go)
+		}
+		if had != nil && pressed != nil && pressed != had {
+			link = "" // (what had the pointer has the click)
 		}
 		clicked := pressed != nil && pressed == upOn && part == z.pressable(z.hoverPart)
 		if pressed != nil && !clicked {
@@ -2212,14 +2241,26 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 				return
 			}
 		}
-		if clicked && e.Button != zp.ButtonLeft && !z.mouse(pressed, "auxclick", e.X, e.Y, e.Button, e.Mods) {
-			z.pressed = ""
-			return // (the page handled it)
+		if e.Button != zp.ButtonLeft && pressed != nil {
+			in := pressed
+			if had != nil && had.Connected() {
+				in = had
+			} else if !clicked {
+				in = commonElement(pressed, upOn)
+			}
+			if !z.mouse(in, "auxclick", e.X, e.Y, e.Button, e.Mods) {
+				z.pressed = ""
+				return // (the page handled it)
+			}
 		}
 		if !clicked && e.Button == zp.ButtonLeft && pressed != nil {
 			// Pressed on one element and let go on another: it's a click on
 			// what they're both in.
-			if in := commonElement(pressed, upOn); in != nil {
+			in := commonElement(pressed, upOn)
+			if had != nil && had.Connected() {
+				in = had
+			}
+			if in != nil {
 				if ok, _ := z.clickThen(pathOf(in), func() bool { return z.mouse(in, "click", e.X, e.Y, e.Button, e.Mods) }); !ok {
 					z.pressed = ""
 					return

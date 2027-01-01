@@ -303,14 +303,8 @@ func (z *Zero) pointerTaken() {
 	e.uiEvent(n, "PointerEvent", "pointercancel", true, false, init())
 	e.capture = nil
 	z.takeCapture()
-	e.uiEvent(n, "PointerEvent", "pointerout", true, true, init())
-	if e.wants("pointerleave") {
-		for p := n; p != nil; p = dom.FlatParentElement(p) {
-			e.uiEvent(p, "PointerEvent", "pointerleave", false, false, init())
-		}
-	}
+	z.hovered(nil, pointerOnly) // (the mouse's leaving isn't the pointer's again)
 	z.held = held
-	z.pointerOut = true // (the mouse's leaving isn't the pointer's again)
 }
 
 // dragSource fires typ (drag, dragend) at the drag's source; x, y in its

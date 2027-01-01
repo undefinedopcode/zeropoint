@@ -190,8 +190,13 @@ type scriptEnv struct {
 	// makes them the same (takeCapture). mouseHeld says the page cancelled the
 	// pointerdown, so the mouse events till the pointerup are withheld.
 	capture, captured *dom.Node
-	waits             waits
-	mouseHeld         bool
+	// over is what the pointer's events and the mouse's last said they were
+	// over; aimed what one being told is at, or what that was in if it's
+	// been taken out since (overRemoved).
+	over      [2]pointed
+	aimed     *dom.Node
+	waits     waits
+	mouseHeld bool
 	// onLayout is called in the frame after the page is laid out, while
 	// ResizeObservers watch (host.onLayout, afterLayout); layoutDue says
 	// it's to be.

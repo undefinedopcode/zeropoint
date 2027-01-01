@@ -1,0 +1,17 @@
+<!doctype html><body style="margin:0"><pre id=o></pre><div id=t style="position:absolute;left:10.5px;top:20.25px;width:100px;height:50px;border:2px solid"></div><script>
+var r=[],o=document.getElementById("o");
+const P=["screenX","screenY","clientX","clientY","pageX","pageY","offsetX","offsetY","x","y","movementX","movementY","layerX","layerY"];
+function show(l,e){r.push(l+" "+P.map(p=>p+"="+e[p]).join(" "))}
+for(const [c,n] of [[MouseEvent,"click"],[MouseEvent,"mousemove"],[MouseEvent,"foo"],[PointerEvent,"click"],[PointerEvent,"auxclick"],[PointerEvent,"contextmenu"],[PointerEvent,"pointermove"],[PointerEvent,"foo"],[WheelEvent,"wheel"],[DragEvent,"drag"]])
+ for(const k of [0.3,0.7,-0.3,-1.2,-1.5,1e10]){const d={screenX:k,screenY:k+5,clientX:k,clientY:k+7,movementX:k,movementY:k};show(c.name+" "+n+" "+k,new c(n,d));const e=new c(n,Object.assign({bubbles:true},d));t.addEventListener(n,x=>show("  at t",x),{once:true});t.dispatchEvent(e)}
+for(const z of ["initMouseEvent"]){const e=document.createEvent("MouseEvent");e.initMouseEvent("click",true,true,window,0,1.7,2.7,3.7,4.7,false,false,false,false,0,null);show(z,e)}
+const H=Math.PI;
+for(const a of [[0,0],[0,90],[0,-90],[90,0],[90,90],[90,-90],[-90,0],[-90,90],[0,45],[0,-45],[45,0],[-45,0],[30,20],[-30,20],[-30,-20],[30,-20],[10,80]]){const e=new PointerEvent("x",{tiltX:a[0],tiltY:a[1]});r.push("tilt "+a+" "+e.tiltX+" "+e.tiltY+" "+e.azimuthAngle+" "+e.altitudeAngle)}
+for(const a of [[0,0],[0,H/4],[0,H/2],[H/2,0],[H/2,H/4],[H,0],[H,H/4],[3*H/2,0],[3*H/2,H/4],[1,1],[2,.5],[4,.2],[6,1.2],[7,1],[-1,1],[1,2],[2*H,1],[1,0]]){const e=new PointerEvent("x",{azimuthAngle:a[0],altitudeAngle:a[1]});r.push("az "+a+" "+e.tiltX+" "+e.tiltY+" "+e.azimuthAngle+" "+e.altitudeAngle)}
+for(const d of [{tiltX:45},{tiltY:45},{azimuthAngle:1},{altitudeAngle:1},{tiltX:10,azimuthAngle:1},{tiltX:10,tiltY:20,azimuthAngle:1,altitudeAngle:1},{tiltX:10,altitudeAngle:1},{}]){const e=new PointerEvent("x",d);r.push("mix "+JSON.stringify(d)+" "+e.tiltX+" "+e.tiltY+" "+e.azimuthAngle+" "+e.altitudeAngle)}
+const a=new PointerEvent("pointermove",{pointerId:5,clientX:320,bubbles:true,cancelable:true}),b=new PointerEvent("pointermove",{clientX:330});
+const e=new PointerEvent("pointermove",{clientX:300,coalescedEvents:[a],predictedEvents:[a,b]});
+r.push("has "+("getCoalescedEvents" in e)+" "+e.getPredictedEvents().length+" "+(e.getPredictedEvents()[0]===a)+" "+e.getPredictedEvents()[1].clientX+" "+(e.getPredictedEvents()===e.getPredictedEvents())+" "+isSecureContext);
+if(e.getCoalescedEvents)r.push("co "+e.getCoalescedEvents().length+" "+(e.getCoalescedEvents()[0]===a));
+t.addEventListener("pointermove",x=>{const p=x.getPredictedEvents();r.push("disp "+p.map(q=>[q.target&&q.target.id,q.offsetX,q.offsetY,q.bubbles,q.cancelable,q.pointerId,q.isTrusted,q.type]).join("|"))},{once:true});t.dispatchEvent(e);r.push("after "+a.target);
+t.remove();o.textContent=r.join("\n")</script>

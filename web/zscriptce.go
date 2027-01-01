@@ -105,6 +105,7 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 			e.fsRemoved(n)
 			e.lockRemoved()
 			e.popRemoved(n)
+			e.overRemoved(n, from)
 			if e.d == e.z.cur {
 				e.z.scrollsGone(n)
 			}

@@ -1,0 +1,769 @@
+== none|m:20,20 m:120,20 m:120,80 m:30,80 m:300,300
+  pointerover a rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerenter doc rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter HTML rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter BODY rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter a rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  mouseover a rel=null from=null to=a b0 bs0 d0 w0 truetrue
+  mouseenter doc rel=null from=null to=doc b0 bs0 d0 w0 falsefalse
+  mouseenter HTML rel=null from=null to=HTML b0 bs0 d0 w0 falsefalse
+  mouseenter BODY rel=null from=null to=BODY b0 bs0 d0 w0 falsefalse
+  mouseenter a rel=null from=null to=a b0 bs0 d0 w0 falsefalse
+> m:20,20 hover:HTML.BODY.a active: r=50
+  pointerout a rel=b from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerleave a rel=b from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerover b rel=a from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerenter b rel=a from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  mouseout a rel=b from=a to=b b0 bs0 d0 w0 truetrue
+  mouseleave a rel=b from=a to=b b0 bs0 d0 w0 falsefalse
+  mouseover b rel=a from=a to=b b0 bs0 d0 w0 truetrue
+  mouseenter b rel=a from=a to=b b0 bs0 d0 w0 falsefalse
+> m:120,20 hover:HTML.BODY.b active: r=50
+  pointerout b rel=d from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerleave b rel=d from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerover d rel=b from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerenter d rel=b from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  mouseout b rel=d from=b to=d b0 bs0 d0 w0 truetrue
+  mouseleave b rel=d from=b to=d b0 bs0 d0 w0 falsefalse
+  mouseover d rel=b from=b to=d b0 bs0 d0 w0 truetrue
+  mouseenter d rel=b from=b to=d b0 bs0 d0 w0 falsefalse
+> m:120,80 hover:HTML.BODY.d active: r=50
+  pointerout d rel=ci from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerleave d rel=ci from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerover ci rel=d from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerenter c rel=d from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter ci rel=d from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  mouseout d rel=ci from=d to=ci b0 bs0 d0 w0 truetrue
+  mouseleave d rel=ci from=d to=ci b0 bs0 d0 w0 falsefalse
+  mouseover ci rel=d from=d to=ci b0 bs0 d0 w0 truetrue
+  mouseenter c rel=d from=d to=c b0 bs0 d0 w0 falsefalse
+  mouseenter ci rel=d from=d to=ci b0 bs0 d0 w0 falsefalse
+> m:30,80 hover:HTML.BODY.c.ci active: r=50
+  pointerout ci rel=HTML from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerleave ci rel=HTML from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerleave c rel=HTML from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerleave BODY rel=HTML from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerover HTML rel=ci from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  mouseout ci rel=HTML from=ci to=HTML b0 bs0 d0 w0 truetrue
+  mouseleave ci rel=HTML from=ci to=HTML b0 bs0 d0 w0 falsefalse
+  mouseleave c rel=HTML from=c to=HTML b0 bs0 d0 w0 falsefalse
+  mouseleave BODY rel=HTML from=BODY to=HTML b0 bs0 d0 w0 falsefalse
+  mouseover HTML rel=ci from=ci to=HTML b0 bs0 d0 w0 truetrue
+> m:300,300 hover:HTML active: r=50
+== none|m:20,20 c:20,20 c:20,20
+  pointerover a rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerenter doc rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter HTML rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter BODY rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter a rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  mouseover a rel=null from=null to=a b0 bs0 d0 w0 truetrue
+  mouseenter doc rel=null from=null to=doc b0 bs0 d0 w0 falsefalse
+  mouseenter HTML rel=null from=null to=HTML b0 bs0 d0 w0 falsefalse
+  mouseenter BODY rel=null from=null to=BODY b0 bs0 d0 w0 falsefalse
+  mouseenter a rel=null from=null to=a b0 bs0 d0 w0 falsefalse
+> m:20,20 hover:HTML.BODY.a active: r=50
+  pointerdown a b0 bs1 d0 w1 p0.5 id1mousetrue truetrue
+  mousedown a b0 bs1 d1 w1 truetrue
+  pointerup a b0 bs0 d0 w1 p0 id1mousetrue truetrue
+  mouseup a b0 bs0 d1 w1 truetrue
+  click a b0 bs0 d1 w1 p0 id1mousefalse truetrue
+> c:20,20 hover:HTML.BODY.a active: r=50
+  pointerdown a b0 bs1 d0 w1 p0.5 id1mousetrue truetrue
+  mousedown a b0 bs1 d2 w1 truetrue
+  pointerup a b0 bs0 d0 w1 p0 id1mousetrue truetrue
+  mouseup a b0 bs0 d2 w1 truetrue
+  click a b0 bs0 d2 w1 p0 id1mousefalse truetrue
+  dblclick a b0 bs0 d2 w1 truetrue
+> c:20,20 hover:HTML.BODY.a active: r=50
+== cap|m:20,20 d:20,20 m:30,20 m:120,20 m:30,80 u:30,80 m:31,80
+  pointerover a rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerenter doc rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter HTML rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter BODY rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter a rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  mouseover a rel=null from=null to=a b0 bs0 d0 w0 truetrue
+  mouseenter doc rel=null from=null to=doc b0 bs0 d0 w0 falsefalse
+  mouseenter HTML rel=null from=null to=HTML b0 bs0 d0 w0 falsefalse
+  mouseenter BODY rel=null from=null to=BODY b0 bs0 d0 w0 falsefalse
+  mouseenter a rel=null from=null to=a b0 bs0 d0 w0 falsefalse
+> m:20,20 hover:HTML.BODY.a active: r=50
+  pointerdown a b0 bs1 d0 w1 p0.5 id1mousetrue truetrue
+  mousedown a b0 bs1 d1 w1 truetrue
+> d:20,20 hover:HTML.BODY.a active:HTML.BODY.a r=50
+  pointerout a rel=b from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue truetrue
+  pointerleave a rel=b from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue falsefalse
+  pointerover b rel=a from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue truetrue
+  pointerenter b rel=a from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue falsefalse
+  gotpointercapture b b-1 bs1 d0 w0 p0.5 id1mousetrue falsetrue
+  mouseout a rel=b from=a to=b b0 bs1 d0 w1 truetrue
+  mouseleave a rel=b from=a to=b b0 bs1 d0 w1 falsefalse
+  mouseover b rel=a from=a to=b b0 bs1 d0 w1 truetrue
+  mouseenter b rel=a from=a to=b b0 bs1 d0 w1 falsefalse
+> m:30,20 hover:HTML.BODY.b active:HTML.BODY.a r=50
+> m:120,20 hover:HTML.BODY.b active:HTML.BODY.a r=50
+> m:30,80 hover:HTML.BODY.b active:HTML.BODY.a r=50
+  pointerup b b0 bs0 d0 w1 p0 id1mousetrue truetrue
+  mouseup b b0 bs0 d1 w1 truetrue
+  lostpointercapture b b0 bs0 d0 w1 p0 id1mousetrue falsetrue
+  click b b0 bs0 d1 w1 p0 id1mousefalse truetrue
+  pointerout b rel=ci from=null to=null b0 bs0 d0 w1 p0 id1mousetrue truetrue
+  pointerleave b rel=ci from=null to=null b0 bs0 d0 w1 p0 id1mousetrue falsefalse
+  pointerover ci rel=b from=null to=null b0 bs0 d0 w1 p0 id1mousetrue truetrue
+  pointerenter c rel=b from=null to=null b0 bs0 d0 w1 p0 id1mousetrue falsefalse
+  pointerenter ci rel=b from=null to=null b0 bs0 d0 w1 p0 id1mousetrue falsefalse
+  mouseout b rel=ci from=b to=ci b0 bs0 d0 w1 truetrue
+  mouseleave b rel=ci from=b to=ci b0 bs0 d0 w1 falsefalse
+  mouseover ci rel=b from=b to=ci b0 bs0 d0 w1 truetrue
+  mouseenter c rel=b from=b to=c b0 bs0 d0 w1 falsefalse
+  mouseenter ci rel=b from=b to=ci b0 bs0 d0 w1 falsefalse
+> u:30,80 hover:HTML.BODY.c.ci active: r=50
+> m:31,80 hover:HTML.BODY.c.ci active: r=50
+== capself|m:20,20 d:20,20 m:120,20 u:120,20 m:121,20
+  pointerover a rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerenter doc rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter HTML rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter BODY rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter a rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  mouseover a rel=null from=null to=a b0 bs0 d0 w0 truetrue
+  mouseenter doc rel=null from=null to=doc b0 bs0 d0 w0 falsefalse
+  mouseenter HTML rel=null from=null to=HTML b0 bs0 d0 w0 falsefalse
+  mouseenter BODY rel=null from=null to=BODY b0 bs0 d0 w0 falsefalse
+  mouseenter a rel=null from=null to=a b0 bs0 d0 w0 falsefalse
+> m:20,20 hover:HTML.BODY.a active: r=50
+  pointerdown a b0 bs1 d0 w1 p0.5 id1mousetrue truetrue
+  mousedown a b0 bs1 d1 w1 truetrue
+> d:20,20 hover:HTML.BODY.a active:HTML.BODY.a r=50
+  gotpointercapture a b-1 bs1 d0 w0 p0.5 id1mousetrue falsetrue
+> m:120,20 hover:HTML.BODY.a active:HTML.BODY.a r=50
+  pointerup a b0 bs0 d0 w1 p0 id1mousetrue truetrue
+  mouseup a b0 bs0 d1 w1 truetrue
+  lostpointercapture a b0 bs0 d0 w1 p0 id1mousetrue falsetrue
+  click a b0 bs0 d1 w1 p0 id1mousefalse truetrue
+  pointerout a rel=b from=null to=null b0 bs0 d0 w1 p0 id1mousetrue truetrue
+  pointerleave a rel=b from=null to=null b0 bs0 d0 w1 p0 id1mousetrue falsefalse
+  pointerover b rel=a from=null to=null b0 bs0 d0 w1 p0 id1mousetrue truetrue
+  pointerenter b rel=a from=null to=null b0 bs0 d0 w1 p0 id1mousetrue falsefalse
+  mouseout a rel=b from=a to=b b0 bs0 d0 w1 truetrue
+  mouseleave a rel=b from=a to=b b0 bs0 d0 w1 falsefalse
+  mouseover b rel=a from=a to=b b0 bs0 d0 w1 truetrue
+  mouseenter b rel=a from=a to=b b0 bs0 d0 w1 falsefalse
+> u:120,20 hover:HTML.BODY.b active: r=50
+> m:121,20 hover:HTML.BODY.b active: r=50
+== caprel,move|m:20,20 d:20,20 m:30,20 m:35,20 u:35,20
+  pointerover a rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerenter doc rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter HTML rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter BODY rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter a rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  mouseover a rel=null from=null to=a b0 bs0 d0 w0 truetrue
+  mouseenter doc rel=null from=null to=doc b0 bs0 d0 w0 falsefalse
+  mouseenter HTML rel=null from=null to=HTML b0 bs0 d0 w0 falsefalse
+  mouseenter BODY rel=null from=null to=BODY b0 bs0 d0 w0 falsefalse
+  mouseenter a rel=null from=null to=a b0 bs0 d0 w0 falsefalse
+  pointermove a b-1 bs0 p0
+  mousemove a b0 bs0 w0
+> m:20,20 hover:HTML.BODY.a active: r=50
+  pointerdown a b0 bs1 d0 w1 p0.5 id1mousetrue truetrue
+  mousedown a b0 bs1 d1 w1 truetrue
+> d:20,20 hover:HTML.BODY.a active:HTML.BODY.a r=50
+  pointerout a rel=b from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue truetrue
+  pointerleave a rel=b from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue falsefalse
+  pointerover b rel=a from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue truetrue
+  pointerenter b rel=a from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue falsefalse
+  gotpointercapture b b-1 bs1 d0 w0 p0.5 id1mousetrue falsetrue
+  mouseout a rel=b from=a to=b b0 bs1 d0 w1 truetrue
+  mouseleave a rel=b from=a to=b b0 bs1 d0 w1 falsefalse
+  mouseover b rel=a from=a to=b b0 bs1 d0 w1 truetrue
+  mouseenter b rel=a from=a to=b b0 bs1 d0 w1 falsefalse
+  pointermove b b-1 bs1 p0.5
+  mousemove b b0 bs1 w1
+> m:30,20 hover:HTML.BODY.b active:HTML.BODY.a r=50
+  lostpointercapture b b-1 bs1 d0 w0 p0.5 id1mousetrue falsetrue
+  pointerout b rel=a from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue truetrue
+  pointerleave b rel=a from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue falsefalse
+  pointerover a rel=b from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue truetrue
+  pointerenter a rel=b from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue falsefalse
+  mouseout b rel=a from=b to=a b0 bs1 d0 w1 truetrue
+  mouseleave b rel=a from=b to=a b0 bs1 d0 w1 falsefalse
+  mouseover a rel=b from=b to=a b0 bs1 d0 w1 truetrue
+  mouseenter a rel=b from=b to=a b0 bs1 d0 w1 falsefalse
+  pointermove a b-1 bs1 p0.5
+  mousemove a b0 bs1 w1
+> m:35,20 hover:HTML.BODY.a active:HTML.BODY.a r=50
+  pointerup a b0 bs0 d0 w1 p0 id1mousetrue truetrue
+  mouseup a b0 bs0 d1 w1 truetrue
+  click a b0 bs0 d1 w1 p0 id1mousefalse truetrue
+> u:35,20 hover:HTML.BODY.a active: r=50
+== cap|m:20,20 d:20,20 u:20,20
+  pointerover a rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerenter doc rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter HTML rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter BODY rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter a rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  mouseover a rel=null from=null to=a b0 bs0 d0 w0 truetrue
+  mouseenter doc rel=null from=null to=doc b0 bs0 d0 w0 falsefalse
+  mouseenter HTML rel=null from=null to=HTML b0 bs0 d0 w0 falsefalse
+  mouseenter BODY rel=null from=null to=BODY b0 bs0 d0 w0 falsefalse
+  mouseenter a rel=null from=null to=a b0 bs0 d0 w0 falsefalse
+> m:20,20 hover:HTML.BODY.a active: r=50
+  pointerdown a b0 bs1 d0 w1 p0.5 id1mousetrue truetrue
+  mousedown a b0 bs1 d1 w1 truetrue
+> d:20,20 hover:HTML.BODY.a active:HTML.BODY.a r=50
+  pointerout a rel=b from=null to=null b0 bs0 d0 w1 p0 id1mousetrue truetrue
+  pointerleave a rel=b from=null to=null b0 bs0 d0 w1 p0 id1mousetrue falsefalse
+  pointerover b rel=a from=null to=null b0 bs0 d0 w1 p0 id1mousetrue truetrue
+  pointerenter b rel=a from=null to=null b0 bs0 d0 w1 p0 id1mousetrue falsefalse
+  gotpointercapture b b0 bs0 d0 w1 p0 id1mousetrue falsetrue
+  mouseout a rel=b from=a to=b b0 bs0 d0 w1 truetrue
+  mouseleave a rel=b from=a to=b b0 bs0 d0 w1 falsefalse
+  mouseover b rel=a from=a to=b b0 bs0 d0 w1 truetrue
+  mouseenter b rel=a from=a to=b b0 bs0 d0 w1 falsefalse
+  pointerup b b0 bs0 d0 w1 p0 id1mousetrue truetrue
+  mouseup b b0 bs0 d1 w1 truetrue
+  lostpointercapture b b0 bs0 d0 w1 p0 id1mousetrue falsetrue
+  click b b0 bs0 d1 w1 p0 id1mousefalse truetrue
+  pointerout b rel=a from=null to=null b0 bs0 d0 w1 p0 id1mousetrue truetrue
+  pointerleave b rel=a from=null to=null b0 bs0 d0 w1 p0 id1mousetrue falsefalse
+  pointerover a rel=b from=null to=null b0 bs0 d0 w1 p0 id1mousetrue truetrue
+  pointerenter a rel=b from=null to=null b0 bs0 d0 w1 p0 id1mousetrue falsefalse
+  mouseout b rel=a from=b to=a b0 bs0 d0 w1 truetrue
+  mouseleave b rel=a from=b to=a b0 bs0 d0 w1 falsefalse
+  mouseover a rel=b from=b to=a b0 bs0 d0 w1 truetrue
+  mouseenter a rel=b from=b to=a b0 bs0 d0 w1 falsefalse
+> u:20,20 hover:HTML.BODY.a active: r=50
+== rmdown|m:30,80 d:30,80 u:30,80 m:31,80
+  pointerover ci rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerenter doc rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter HTML rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter BODY rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter c rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter ci rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  mouseover ci rel=null from=null to=ci b0 bs0 d0 w0 truetrue
+  mouseenter doc rel=null from=null to=doc b0 bs0 d0 w0 falsefalse
+  mouseenter HTML rel=null from=null to=HTML b0 bs0 d0 w0 falsefalse
+  mouseenter BODY rel=null from=null to=BODY b0 bs0 d0 w0 falsefalse
+  mouseenter c rel=null from=null to=c b0 bs0 d0 w0 falsefalse
+  mouseenter ci rel=null from=null to=ci b0 bs0 d0 w0 falsefalse
+> m:30,80 hover:HTML.BODY.c.ci active: r=50
+  pointerdown ci b0 bs1 d0 w1 p0.5 id1mousetrue truetrue
+  mousedown c b0 bs1 d1 w1 truetrue
+> d:30,80 hover:HTML.BODY.c active:HTML.BODY.c r=50
+  pointerover c rel=c from=null to=null b0 bs0 d0 w1 p0 id1mousetrue truetrue
+  mouseover c rel=c from=c to=c b0 bs0 d0 w1 truetrue
+  pointerup c b0 bs0 d0 w1 p0 id1mousetrue truetrue
+  mouseup c b0 bs0 d1 w1 truetrue
+> u:30,80 hover:HTML.BODY.c active: r=50
+> m:31,80 hover:HTML.BODY.c active: r=50
+== rmover|m:30,80 m:31,80
+  pointerover ci rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerenter doc rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter HTML rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter BODY rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter c rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+> m:30,80 hover:HTML.BODY.c active: r=50
+  pointerover c rel=c from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  mouseover c rel=ci from=ci to=c b0 bs0 d0 w0 truetrue
+  mouseenter doc rel=ci from=ci to=doc b0 bs0 d0 w0 falsefalse
+  mouseenter HTML rel=ci from=ci to=HTML b0 bs0 d0 w0 falsefalse
+  mouseenter BODY rel=ci from=ci to=BODY b0 bs0 d0 w0 falsefalse
+  mouseenter c rel=ci from=ci to=c b0 bs0 d0 w0 falsefalse
+> m:31,80 hover:HTML.BODY.c active: r=50
+== rmmove|m:30,80 m:31,80 m:32,80
+  pointerover ci rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerenter doc rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter HTML rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter BODY rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter c rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter ci rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  mouseover ci rel=null from=null to=ci b0 bs0 d0 w0 truetrue
+  mouseenter doc rel=null from=null to=doc b0 bs0 d0 w0 falsefalse
+  mouseenter HTML rel=null from=null to=HTML b0 bs0 d0 w0 falsefalse
+  mouseenter BODY rel=null from=null to=BODY b0 bs0 d0 w0 falsefalse
+  mouseenter c rel=null from=null to=c b0 bs0 d0 w0 falsefalse
+  mouseenter ci rel=null from=null to=ci b0 bs0 d0 w0 falsefalse
+> m:30,80 hover:HTML.BODY.c active: r=50
+  pointerover c rel=c from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  mouseover c rel=c from=c to=c b0 bs0 d0 w0 truetrue
+> m:31,80 hover:HTML.BODY.c active: r=50
+> m:32,80 hover:HTML.BODY.c active: r=50
+== rmcap|m:20,20 d:20,20 m:21,20 u:21,20
+  pointerover a rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerenter doc rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter HTML rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter BODY rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter a rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  mouseover a rel=null from=null to=a b0 bs0 d0 w0 truetrue
+  mouseenter doc rel=null from=null to=doc b0 bs0 d0 w0 falsefalse
+  mouseenter HTML rel=null from=null to=HTML b0 bs0 d0 w0 falsefalse
+  mouseenter BODY rel=null from=null to=BODY b0 bs0 d0 w0 falsefalse
+  mouseenter a rel=null from=null to=a b0 bs0 d0 w0 falsefalse
+> m:20,20 hover:HTML.BODY.a active: r=50
+  pointerdown a b0 bs1 d0 w1 p0.5 id1mousetrue truetrue
+  mousedown a b0 bs1 d1 w1 truetrue
+> d:20,20 hover:HTML.BODY.a active:HTML.BODY.a r=50
+  pointerout a rel=b from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue truetrue
+  pointerleave a rel=b from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue falsefalse
+  pointerover b rel=a from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue truetrue
+  pointerenter b rel=a from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue falsefalse
+  gotpointercapture b b-1 bs1 d0 w0 p0.5 id1mousetrue falsetrue
+  lostpointercapture doc b-1 bs1 d0 w0 p0.5 id1mousetrue falsetrue
+  pointerleave BODY rel=b from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue falsefalse
+  pointerleave HTML rel=b from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue falsefalse
+  pointerleave doc rel=b from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue falsefalse
+  mouseout a rel=b from=a to=b b0 bs1 d0 w1 truetrue
+  mouseleave a rel=b from=a to=b b0 bs1 d0 w1 falsefalse
+  mouseleave BODY rel=b from=BODY to=b b0 bs1 d0 w1 falsefalse
+  mouseleave HTML rel=b from=HTML to=b b0 bs1 d0 w1 falsefalse
+  mouseleave doc rel=b from=doc to=b b0 bs1 d0 w1 falsefalse
+  pointerover a rel=b from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue truetrue
+  pointerenter doc rel=b from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue falsefalse
+  pointerenter HTML rel=b from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue falsefalse
+  pointerenter BODY rel=b from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue falsefalse
+  pointerenter a rel=b from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue falsefalse
+  mouseover a rel=b from=b to=a b0 bs1 d0 w1 truetrue
+  mouseenter doc rel=b from=b to=doc b0 bs1 d0 w1 falsefalse
+  mouseenter HTML rel=b from=b to=HTML b0 bs1 d0 w1 falsefalse
+  mouseenter BODY rel=b from=b to=BODY b0 bs1 d0 w1 falsefalse
+  mouseenter a rel=b from=b to=a b0 bs1 d0 w1 falsefalse
+> m:21,20 hover:HTML.BODY.a active:HTML.BODY.a r=50
+  pointerup a b0 bs0 d0 w1 p0 id1mousetrue truetrue
+  mouseup a b0 bs0 d1 w1 truetrue
+  click a b0 bs0 d1 w1 p0 id1mousefalse truetrue
+> u:21,20 hover:HTML.BODY.a active: r=50
+== mvdown|m:30,80 d:30,80 u:30,80 m:31,80
+  pointerover ci rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerenter doc rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter HTML rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter BODY rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter c rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter ci rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  mouseover ci rel=null from=null to=ci b0 bs0 d0 w0 truetrue
+  mouseenter doc rel=null from=null to=doc b0 bs0 d0 w0 falsefalse
+  mouseenter HTML rel=null from=null to=HTML b0 bs0 d0 w0 falsefalse
+  mouseenter BODY rel=null from=null to=BODY b0 bs0 d0 w0 falsefalse
+  mouseenter c rel=null from=null to=c b0 bs0 d0 w0 falsefalse
+  mouseenter ci rel=null from=null to=ci b0 bs0 d0 w0 falsefalse
+> m:30,80 hover:HTML.BODY.c.ci active: r=50
+  pointerdown ci b0 bs1 d0 w1 p0.5 id1mousetrue truetrue
+  mousedown c b0 bs1 d1 w1 truetrue
+> d:30,80 hover:HTML.BODY.c active:HTML.BODY.c r=50
+  pointerover c rel=c from=null to=null b0 bs0 d0 w1 p0 id1mousetrue truetrue
+  mouseover c rel=c from=c to=c b0 bs0 d0 w1 truetrue
+  pointerup c b0 bs0 d0 w1 p0 id1mousetrue truetrue
+  mouseup c b0 bs0 d1 w1 truetrue
+> u:30,80 hover:HTML.BODY.c active: r=50
+> m:31,80 hover:HTML.BODY.c active: r=50
+== readd|m:30,80 d:30,80 u:30,80 m:31,80
+  pointerover ci rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerenter doc rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter HTML rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter BODY rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter c rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter ci rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  mouseover ci rel=null from=null to=ci b0 bs0 d0 w0 truetrue
+  mouseenter doc rel=null from=null to=doc b0 bs0 d0 w0 falsefalse
+  mouseenter HTML rel=null from=null to=HTML b0 bs0 d0 w0 falsefalse
+  mouseenter BODY rel=null from=null to=BODY b0 bs0 d0 w0 falsefalse
+  mouseenter c rel=null from=null to=c b0 bs0 d0 w0 falsefalse
+  mouseenter ci rel=null from=null to=ci b0 bs0 d0 w0 falsefalse
+> m:30,80 hover:HTML.BODY.c.ci active: r=50
+  pointerdown ci b0 bs1 d0 w1 p0.5 id1mousetrue truetrue
+  mousedown c b0 bs1 d1 w1 truetrue
+> d:30,80 hover:HTML.BODY.c active:HTML.BODY.c r=50
+  pointerover ci rel=c from=null to=null b0 bs0 d0 w1 p0 id1mousetrue truetrue
+  pointerenter ci rel=c from=null to=null b0 bs0 d0 w1 p0 id1mousetrue falsefalse
+  mouseover ci rel=c from=c to=ci b0 bs0 d0 w1 truetrue
+  mouseenter ci rel=c from=c to=ci b0 bs0 d0 w1 falsefalse
+  pointerup ci b0 bs0 d0 w1 p0 id1mousetrue truetrue
+  mouseup ci b0 bs0 d1 w1 truetrue
+> u:30,80 hover:HTML.BODY.c.ci active: r=50
+> m:31,80 hover:HTML.BODY.c.ci active: r=50
+== none|m:10,130 d:10,130 u:10,130 m:30,130 c:30,130
+  pointerover eb rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerenter doc rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter HTML rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter BODY rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter e rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter eb rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  mouseover eb rel=null from=null to=eb b0 bs0 d0 w0 truetrue
+  mouseenter doc rel=null from=null to=doc b0 bs0 d0 w0 falsefalse
+  mouseenter HTML rel=null from=null to=HTML b0 bs0 d0 w0 falsefalse
+  mouseenter BODY rel=null from=null to=BODY b0 bs0 d0 w0 falsefalse
+  mouseenter e rel=null from=null to=e b0 bs0 d0 w0 falsefalse
+  mouseenter eb rel=null from=null to=eb b0 bs0 d0 w0 falsefalse
+> m:10,130 hover:HTML.BODY.e.eb active: r=50
+  pointerdown eb b0 bs1 d0 w1 p0.5 id1mousetrue truetrue
+> d:10,130 hover:HTML.BODY.e.eb active:HTML.BODY.e.eb r=50
+  pointerup eb b0 bs0 d0 w1 p0 id1mousetrue truetrue
+> u:10,130 hover:HTML.BODY.e.eb active: r=50
+  pointerout eb rel=ei from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerover ei rel=eb from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerenter ei rel=eb from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  mouseout eb rel=ei from=eb to=ei b0 bs0 d0 w0 truetrue
+  mouseover ei rel=eb from=eb to=ei b0 bs0 d0 w0 truetrue
+  mouseenter ei rel=eb from=eb to=ei b0 bs0 d0 w0 falsefalse
+> m:30,130 hover:HTML.BODY.e.eb.ei active: r=50
+  pointerdown ei b0 bs1 d0 w1 p0.5 id1mousetrue truetrue
+  pointerup ei b0 bs0 d0 w1 p0 id1mousetrue truetrue
+> c:30,130 hover:HTML.BODY.e.eb.ei active: r=50
+== none|m:110,130 d:110,130 m:130,130 u:130,130
+  pointerover fb rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerenter doc rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter HTML rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter BODY rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter f rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter fb rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  mouseover fb rel=null from=null to=fb b0 bs0 d0 w0 truetrue
+  mouseenter doc rel=null from=null to=doc b0 bs0 d0 w0 falsefalse
+  mouseenter HTML rel=null from=null to=HTML b0 bs0 d0 w0 falsefalse
+  mouseenter BODY rel=null from=null to=BODY b0 bs0 d0 w0 falsefalse
+  mouseenter f rel=null from=null to=f b0 bs0 d0 w0 falsefalse
+  mouseenter fb rel=null from=null to=fb b0 bs0 d0 w0 falsefalse
+> m:110,130 hover:HTML.BODY.f.fb active: r=50
+  pointerdown fb b0 bs1 d0 w1 p0.5 id1mousetrue truetrue
+  mousedown fb b0 bs1 d1 w1 truetrue
+> d:110,130 hover:HTML.BODY.f.fb active:HTML.BODY.f.fb r=50
+  pointerout fb rel=fi from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue truetrue
+  pointerover fi rel=fb from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue truetrue
+  pointerenter fi rel=fb from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue falsefalse
+  mouseout fb rel=fi from=fb to=fi b0 bs1 d0 w1 truetrue
+  mouseover fi rel=fb from=fb to=fi b0 bs1 d0 w1 truetrue
+  mouseenter fi rel=fb from=fb to=fi b0 bs1 d0 w1 falsefalse
+> m:130,130 hover:HTML.BODY.f.fb.fi active:HTML.BODY.f.fb r=50
+  pointerup fi b0 bs0 d0 w1 p0 id1mousetrue truetrue
+  mouseup fi b0 bs0 d1 w1 truetrue
+  click fb b0 bs0 d1 w1 p0 id1mousefalse truetrue
+> u:130,130 hover:HTML.BODY.f.fb.fi active: r=50
+== move|m:20,20 m:25,20 d:25,20 m:28,20 u:28,20
+  pointerover a rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerenter doc rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter HTML rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter BODY rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter a rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  mouseover a rel=null from=null to=a b0 bs0 d0 w0 truetrue
+  mouseenter doc rel=null from=null to=doc b0 bs0 d0 w0 falsefalse
+  mouseenter HTML rel=null from=null to=HTML b0 bs0 d0 w0 falsefalse
+  mouseenter BODY rel=null from=null to=BODY b0 bs0 d0 w0 falsefalse
+  mouseenter a rel=null from=null to=a b0 bs0 d0 w0 falsefalse
+  pointermove a b-1 bs0 p0
+  mousemove a b0 bs0 w0
+> m:20,20 hover:HTML.BODY.a active: r=50
+  pointermove a b-1 bs0 p0
+  mousemove a b0 bs0 w0
+> m:25,20 hover:HTML.BODY.a active: r=50
+  pointerdown a b0 bs1 d0 w1 p0.5 id1mousetrue truetrue
+  mousedown a b0 bs1 d1 w1 truetrue
+> d:25,20 hover:HTML.BODY.a active:HTML.BODY.a r=50
+  pointermove a b-1 bs1 p0.5
+  mousemove a b0 bs1 w1
+> m:28,20 hover:HTML.BODY.a active:HTML.BODY.a r=50
+  pointerup a b0 bs0 d0 w1 p0 id1mousetrue truetrue
+  mouseup a b0 bs0 d1 w1 truetrue
+  click a b0 bs0 d1 w1 p0 id1mousefalse truetrue
+> u:28,20 hover:HTML.BODY.a active: r=50
+== none|m:20,20 d:20,20 m:120,20 u:120,20
+  pointerover a rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerenter doc rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter HTML rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter BODY rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter a rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  mouseover a rel=null from=null to=a b0 bs0 d0 w0 truetrue
+  mouseenter doc rel=null from=null to=doc b0 bs0 d0 w0 falsefalse
+  mouseenter HTML rel=null from=null to=HTML b0 bs0 d0 w0 falsefalse
+  mouseenter BODY rel=null from=null to=BODY b0 bs0 d0 w0 falsefalse
+  mouseenter a rel=null from=null to=a b0 bs0 d0 w0 falsefalse
+> m:20,20 hover:HTML.BODY.a active: r=50
+  pointerdown a b0 bs1 d0 w1 p0.5 id1mousetrue truetrue
+  mousedown a b0 bs1 d1 w1 truetrue
+> d:20,20 hover:HTML.BODY.a active:HTML.BODY.a r=50
+  pointerout a rel=b from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue truetrue
+  pointerleave a rel=b from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue falsefalse
+  pointerover b rel=a from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue truetrue
+  pointerenter b rel=a from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue falsefalse
+  mouseout a rel=b from=a to=b b0 bs1 d0 w1 truetrue
+  mouseleave a rel=b from=a to=b b0 bs1 d0 w1 falsefalse
+  mouseover b rel=a from=a to=b b0 bs1 d0 w1 truetrue
+  mouseenter b rel=a from=a to=b b0 bs1 d0 w1 falsefalse
+> m:120,20 hover:HTML.BODY.b active:HTML.BODY.a r=50
+  pointerup b b0 bs0 d0 w1 p0 id1mousetrue truetrue
+  mouseup b b0 bs0 d1 w1 truetrue
+  click BODY b0 bs0 d1 w1 p0 id1mousefalse truetrue
+> u:120,20 hover:HTML.BODY.b active: r=50
+== none|m:30,80 d:30,80 m:60,80 u:60,80
+  pointerover ci rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerenter doc rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter HTML rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter BODY rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter c rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter ci rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  mouseover ci rel=null from=null to=ci b0 bs0 d0 w0 truetrue
+  mouseenter doc rel=null from=null to=doc b0 bs0 d0 w0 falsefalse
+  mouseenter HTML rel=null from=null to=HTML b0 bs0 d0 w0 falsefalse
+  mouseenter BODY rel=null from=null to=BODY b0 bs0 d0 w0 falsefalse
+  mouseenter c rel=null from=null to=c b0 bs0 d0 w0 falsefalse
+  mouseenter ci rel=null from=null to=ci b0 bs0 d0 w0 falsefalse
+> m:30,80 hover:HTML.BODY.c.ci active: r=50
+  pointerdown ci b0 bs1 d0 w1 p0.5 id1mousetrue truetrue
+  mousedown ci b0 bs1 d1 w1 truetrue
+> d:30,80 hover:HTML.BODY.c.ci active:HTML.BODY.c.ci r=50
+  pointerout ci rel=c from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue truetrue
+  pointerleave ci rel=c from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue falsefalse
+  pointerover c rel=ci from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue truetrue
+  mouseout ci rel=c from=ci to=c b0 bs1 d0 w1 truetrue
+  mouseleave ci rel=c from=ci to=c b0 bs1 d0 w1 falsefalse
+  mouseover c rel=ci from=ci to=c b0 bs1 d0 w1 truetrue
+> m:60,80 hover:HTML.BODY.c active:HTML.BODY.c.ci r=50
+  pointerup c b0 bs0 d0 w1 p0 id1mousetrue truetrue
+  mouseup c b0 bs0 d1 w1 truetrue
+  click c b0 bs0 d1 w1 p0 id1mousefalse truetrue
+> u:60,80 hover:HTML.BODY.c active: r=50
+== none|m:10,130 c:10,130 c:10,130
+  pointerover eb rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerenter doc rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter HTML rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter BODY rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter e rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter eb rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  mouseover eb rel=null from=null to=eb b0 bs0 d0 w0 truetrue
+  mouseenter doc rel=null from=null to=doc b0 bs0 d0 w0 falsefalse
+  mouseenter HTML rel=null from=null to=HTML b0 bs0 d0 w0 falsefalse
+  mouseenter BODY rel=null from=null to=BODY b0 bs0 d0 w0 falsefalse
+  mouseenter e rel=null from=null to=e b0 bs0 d0 w0 falsefalse
+  mouseenter eb rel=null from=null to=eb b0 bs0 d0 w0 falsefalse
+> m:10,130 hover:HTML.BODY.e.eb active: r=50
+  pointerdown eb b0 bs1 d0 w1 p0.5 id1mousetrue truetrue
+  pointerup eb b0 bs0 d0 w1 p0 id1mousetrue truetrue
+> c:10,130 hover:HTML.BODY.e.eb active: r=50
+  pointerdown eb b0 bs1 d0 w1 p0.5 id1mousetrue truetrue
+  pointerup eb b0 bs0 d0 w1 p0 id1mousetrue truetrue
+> c:10,130 hover:HTML.BODY.e.eb active: r=50
+== none|m:205,5 m:230,30 m:235,30 m:205,5 m:230,30 m:20,20
+  pointerover h rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerenter doc rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter HTML rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter BODY rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter h rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  mouseover h rel=null from=null to=h b0 bs0 d0 w0 truetrue
+  mouseenter doc rel=null from=null to=doc b0 bs0 d0 w0 falsefalse
+  mouseenter HTML rel=null from=null to=HTML b0 bs0 d0 w0 falsefalse
+  mouseenter BODY rel=null from=null to=BODY b0 bs0 d0 w0 falsefalse
+  mouseenter h rel=null from=null to=h b0 bs0 d0 w0 falsefalse
+> m:205,5 hover:HTML.BODY.h active: r=50
+  pointerout h rel=fr from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerover fr rel=h from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerenter fr rel=h from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  mouseout h rel=fr from=h to=fr b0 bs0 d0 w0 truetrue
+  mouseover fr rel=h from=h to=fr b0 bs0 d0 w0 truetrue
+  mouseenter fr rel=h from=h to=fr b0 bs0 d0 w0 falsefalse
+> m:230,30 hover:HTML.BODY.h.fr active: r=50
+> m:235,30 hover:HTML.BODY.h.fr active: r=50
+  pointerout fr rel=h from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerleave fr rel=h from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerover h rel=fr from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  mouseout fr rel=h from=fr to=h b0 bs0 d0 w0 truetrue
+  mouseleave fr rel=h from=fr to=h b0 bs0 d0 w0 falsefalse
+  mouseover h rel=fr from=fr to=h b0 bs0 d0 w0 truetrue
+> m:205,5 hover:HTML.BODY.h active: r=50
+  pointerout h rel=fr from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerover fr rel=h from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerenter fr rel=h from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  mouseout h rel=fr from=h to=fr b0 bs0 d0 w0 truetrue
+  mouseover fr rel=h from=h to=fr b0 bs0 d0 w0 truetrue
+  mouseenter fr rel=h from=h to=fr b0 bs0 d0 w0 falsefalse
+> m:230,30 hover:HTML.BODY.h.fr active: r=50
+  pointerout fr rel=a from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerleave fr rel=a from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerleave h rel=a from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerover a rel=fr from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerenter a rel=fr from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  mouseout fr rel=a from=fr to=a b0 bs0 d0 w0 truetrue
+  mouseleave fr rel=a from=fr to=a b0 bs0 d0 w0 falsefalse
+  mouseleave h rel=a from=h to=a b0 bs0 d0 w0 falsefalse
+  mouseover a rel=fr from=fr to=a b0 bs0 d0 w0 truetrue
+  mouseenter a rel=fr from=fr to=a b0 bs0 d0 w0 falsefalse
+> m:20,20 hover:HTML.BODY.a active: r=50
+== none|m:205,5 d:205,5 m:230,30 m:235,30 m:205,5 u:205,5
+  pointerover h rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerenter doc rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter HTML rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter BODY rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter h rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  mouseover h rel=null from=null to=h b0 bs0 d0 w0 truetrue
+  mouseenter doc rel=null from=null to=doc b0 bs0 d0 w0 falsefalse
+  mouseenter HTML rel=null from=null to=HTML b0 bs0 d0 w0 falsefalse
+  mouseenter BODY rel=null from=null to=BODY b0 bs0 d0 w0 falsefalse
+  mouseenter h rel=null from=null to=h b0 bs0 d0 w0 falsefalse
+> m:205,5 hover:HTML.BODY.h active: r=50
+  pointerdown h b0 bs1 d0 w1 p0.5 id1mousetrue truetrue
+  mousedown h b0 bs1 d1 w1 truetrue
+> d:205,5 hover:HTML.BODY.h active:HTML.BODY.h r=50
+  pointerout h rel=fr from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue truetrue
+  pointerover fr rel=h from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue truetrue
+  pointerenter fr rel=h from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue falsefalse
+  mouseout h rel=fr from=h to=fr b0 bs1 d0 w1 truetrue
+  mouseover fr rel=h from=h to=fr b0 bs1 d0 w1 truetrue
+  mouseenter fr rel=h from=h to=fr b0 bs1 d0 w1 falsefalse
+> m:230,30 hover:HTML.BODY.h.fr active:HTML.BODY.h r=50
+> m:235,30 hover:HTML.BODY.h.fr active:HTML.BODY.h r=50
+  pointerout fr rel=h from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue truetrue
+  pointerleave fr rel=h from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue falsefalse
+  pointerover h rel=fr from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue truetrue
+  mouseout fr rel=h from=fr to=h b0 bs1 d0 w1 truetrue
+  mouseleave fr rel=h from=fr to=h b0 bs1 d0 w1 falsefalse
+  mouseover h rel=fr from=fr to=h b0 bs1 d0 w1 truetrue
+> m:205,5 hover:HTML.BODY.h active:HTML.BODY.h r=50
+  pointerup h b0 bs0 d0 w1 p0 id1mousetrue truetrue
+  mouseup h b0 bs0 d1 w1 truetrue
+  click h b0 bs0 d1 w1 p0 id1mousefalse truetrue
+> u:205,5 hover:HTML.BODY.h active: r=50
+== cap2|m:20,20 d:20,20 m:230,30 u:230,30 m:20,20
+  pointerover a rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerenter doc rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter HTML rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter BODY rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter a rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  mouseover a rel=null from=null to=a b0 bs0 d0 w0 truetrue
+  mouseenter doc rel=null from=null to=doc b0 bs0 d0 w0 falsefalse
+  mouseenter HTML rel=null from=null to=HTML b0 bs0 d0 w0 falsefalse
+  mouseenter BODY rel=null from=null to=BODY b0 bs0 d0 w0 falsefalse
+  mouseenter a rel=null from=null to=a b0 bs0 d0 w0 falsefalse
+> m:20,20 hover:HTML.BODY.a active: r=50
+  pointerdown a b0 bs1 d0 w1 p0.5 id1mousetrue truetrue
+  mousedown a b0 bs1 d1 w1 truetrue
+> d:20,20 hover:HTML.BODY.a active:HTML.BODY.a r=50
+  gotpointercapture a b-1 bs1 d0 w0 p0.5 id1mousetrue falsetrue
+> m:230,30 hover:HTML.BODY.a active:HTML.BODY.a r=50
+  pointerup a b0 bs0 d0 w1 p0 id1mousetrue truetrue
+  mouseup a b0 bs0 d1 w1 truetrue
+  lostpointercapture a b0 bs0 d0 w1 p0 id1mousetrue falsetrue
+  click a b0 bs0 d1 w1 p0 id1mousefalse truetrue
+  pointerout a rel=fr from=null to=null b0 bs0 d0 w1 p0 id1mousetrue truetrue
+  pointerleave a rel=fr from=null to=null b0 bs0 d0 w1 p0 id1mousetrue falsefalse
+  pointerover fr rel=a from=null to=null b0 bs0 d0 w1 p0 id1mousetrue truetrue
+  pointerenter h rel=a from=null to=null b0 bs0 d0 w1 p0 id1mousetrue falsefalse
+  pointerenter fr rel=a from=null to=null b0 bs0 d0 w1 p0 id1mousetrue falsefalse
+  mouseout a rel=fr from=a to=fr b0 bs0 d0 w1 truetrue
+  mouseleave a rel=fr from=a to=fr b0 bs0 d0 w1 falsefalse
+  mouseover fr rel=a from=a to=fr b0 bs0 d0 w1 truetrue
+  mouseenter h rel=a from=a to=h b0 bs0 d0 w1 falsefalse
+  mouseenter fr rel=a from=a to=fr b0 bs0 d0 w1 falsefalse
+> u:230,30 hover:HTML.BODY.h.fr active: r=50
+  pointerout fr rel=a from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerleave fr rel=a from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerleave h rel=a from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerover a rel=fr from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerenter a rel=fr from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  mouseout fr rel=a from=fr to=a b0 bs0 d0 w0 truetrue
+  mouseleave fr rel=a from=fr to=a b0 bs0 d0 w0 falsefalse
+  mouseleave h rel=a from=h to=a b0 bs0 d0 w0 falsefalse
+  mouseover a rel=fr from=fr to=a b0 bs0 d0 w0 truetrue
+  mouseenter a rel=fr from=fr to=a b0 bs0 d0 w0 falsefalse
+> m:20,20 hover:HTML.BODY.a active: r=50
+== none|m:230,30 d:230,30 m:20,20 u:20,20 m:25,20
+  pointerover fr rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerenter doc rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter HTML rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter BODY rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter h rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter fr rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  mouseover fr rel=null from=null to=fr b0 bs0 d0 w0 truetrue
+  mouseenter doc rel=null from=null to=doc b0 bs0 d0 w0 falsefalse
+  mouseenter HTML rel=null from=null to=HTML b0 bs0 d0 w0 falsefalse
+  mouseenter BODY rel=null from=null to=BODY b0 bs0 d0 w0 falsefalse
+  mouseenter h rel=null from=null to=h b0 bs0 d0 w0 falsefalse
+  mouseenter fr rel=null from=null to=fr b0 bs0 d0 w0 falsefalse
+> m:230,30 hover:HTML.BODY.h.fr active: r=50
+> d:230,30 hover:HTML.BODY.h.fr active:HTML.BODY.h.fr r=50
+> m:20,20 hover:HTML.BODY.h.fr active:HTML.BODY.h.fr r=50
+> u:20,20 hover:HTML.BODY.h.fr active: r=50
+  pointerout fr rel=a from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerleave fr rel=a from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerleave h rel=a from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerover a rel=fr from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerenter a rel=fr from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  mouseout fr rel=a from=fr to=a b0 bs0 d0 w0 truetrue
+  mouseleave fr rel=a from=fr to=a b0 bs0 d0 w0 falsefalse
+  mouseleave h rel=a from=h to=a b0 bs0 d0 w0 falsefalse
+  mouseover a rel=fr from=fr to=a b0 bs0 d0 w0 truetrue
+  mouseenter a rel=fr from=fr to=a b0 bs0 d0 w0 falsefalse
+> m:25,20 hover:HTML.BODY.a active: r=50
+== none|m:20,20 d:20,20 m:120,80 m:20,20 u:20,20
+  pointerover a rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerenter doc rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter HTML rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter BODY rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter a rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  mouseover a rel=null from=null to=a b0 bs0 d0 w0 truetrue
+  mouseenter doc rel=null from=null to=doc b0 bs0 d0 w0 falsefalse
+  mouseenter HTML rel=null from=null to=HTML b0 bs0 d0 w0 falsefalse
+  mouseenter BODY rel=null from=null to=BODY b0 bs0 d0 w0 falsefalse
+  mouseenter a rel=null from=null to=a b0 bs0 d0 w0 falsefalse
+> m:20,20 hover:HTML.BODY.a active: r=50
+  pointerdown a b0 bs1 d0 w1 p0.5 id1mousetrue truetrue
+  mousedown a b0 bs1 d1 w1 truetrue
+> d:20,20 hover:HTML.BODY.a active:HTML.BODY.a r=50
+  pointerout a rel=d from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue truetrue
+  pointerleave a rel=d from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue falsefalse
+  pointerover d rel=a from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue truetrue
+  pointerenter d rel=a from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue falsefalse
+  mouseout a rel=d from=a to=d b0 bs1 d0 w1 truetrue
+  mouseleave a rel=d from=a to=d b0 bs1 d0 w1 falsefalse
+  mouseover d rel=a from=a to=d b0 bs1 d0 w1 truetrue
+  mouseenter d rel=a from=a to=d b0 bs1 d0 w1 falsefalse
+> m:120,80 hover:HTML.BODY.d active:HTML.BODY.a r=50
+  pointerout d rel=a from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue truetrue
+  pointerleave d rel=a from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue falsefalse
+  pointerover a rel=d from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue truetrue
+  pointerenter a rel=d from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue falsefalse
+  mouseout d rel=a from=d to=a b0 bs1 d0 w1 truetrue
+  mouseleave d rel=a from=d to=a b0 bs1 d0 w1 falsefalse
+  mouseover a rel=d from=d to=a b0 bs1 d0 w1 truetrue
+  mouseenter a rel=d from=d to=a b0 bs1 d0 w1 falsefalse
+> m:20,20 hover:HTML.BODY.a active:HTML.BODY.a r=50
+  pointerup a b0 bs0 d0 w1 p0 id1mousetrue truetrue
+  mouseup a b0 bs0 d1 w1 truetrue
+  click a b0 bs0 d1 w1 p0 id1mousefalse truetrue
+> u:20,20 hover:HTML.BODY.a active: r=50
+== none,move|m:20,20 d:20,20 m:-30,-40 u:-30,-40 m:20,20
+  pointerover a rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerenter doc rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter HTML rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter BODY rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter a rel=null from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  mouseover a rel=null from=null to=a b0 bs0 d0 w0 truetrue
+  mouseenter doc rel=null from=null to=doc b0 bs0 d0 w0 falsefalse
+  mouseenter HTML rel=null from=null to=HTML b0 bs0 d0 w0 falsefalse
+  mouseenter BODY rel=null from=null to=BODY b0 bs0 d0 w0 falsefalse
+  mouseenter a rel=null from=null to=a b0 bs0 d0 w0 falsefalse
+  pointermove a b-1 bs0 p0
+  mousemove a b0 bs0 w0
+> m:20,20 hover:HTML.BODY.a active: r=50
+  pointerdown a b0 bs1 d0 w1 p0.5 id1mousetrue truetrue
+  mousedown a b0 bs1 d1 w1 truetrue
+> d:20,20 hover:HTML.BODY.a active:HTML.BODY.a r=50
+  pointerout a rel=HTML from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue truetrue
+  pointerleave a rel=HTML from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue falsefalse
+  pointerleave BODY rel=HTML from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue falsefalse
+  pointerover HTML rel=a from=null to=null b-1 bs1 d0 w0 p0.5 id1mousetrue truetrue
+  mouseout a rel=HTML from=a to=HTML b0 bs1 d0 w1 truetrue
+  mouseleave a rel=HTML from=a to=HTML b0 bs1 d0 w1 falsefalse
+  mouseleave BODY rel=HTML from=BODY to=HTML b0 bs1 d0 w1 falsefalse
+  mouseover HTML rel=a from=a to=HTML b0 bs1 d0 w1 truetrue
+  pointermove HTML b-1 bs1 p0.5
+  mousemove HTML b0 bs1 w1
+> m:-30,-40 hover:HTML active:HTML.BODY.a r=50
+  pointerup HTML b0 bs0 d0 w1 p0 id1mousetrue truetrue
+  mouseup HTML b0 bs0 d1 w1 truetrue
+  click HTML b0 bs0 d1 w1 p0 id1mousefalse truetrue
+> u:-30,-40 hover:HTML active: r=50
+  pointerout HTML rel=a from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerover a rel=HTML from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue truetrue
+  pointerenter BODY rel=HTML from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  pointerenter a rel=HTML from=null to=null b-1 bs0 d0 w0 p0 id1mousetrue falsefalse
+  mouseout HTML rel=a from=HTML to=a b0 bs0 d0 w0 truetrue
+  mouseover a rel=HTML from=HTML to=a b0 bs0 d0 w0 truetrue
+  mouseenter BODY rel=HTML from=HTML to=BODY b0 bs0 d0 w0 falsefalse
+  mouseenter a rel=HTML from=HTML to=a b0 bs0 d0 w0 falsefalse
+  pointermove a b-1 bs0 p0
+  mousemove a b0 bs0 w0
+> m:20,20 hover:HTML.BODY.a active: r=50

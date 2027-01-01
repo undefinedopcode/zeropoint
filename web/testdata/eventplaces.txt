@@ -1,0 +1,168 @@
+MouseEvent click 0.3 screenX=0 screenY=5 clientX=0 clientY=7 pageX=0 pageY=7 offsetX=0 offsetY=7 x=0 y=7 movementX=0 movementY=0 layerX=0 layerY=7
+  at t screenX=0 screenY=5 clientX=0 clientY=7 pageX=0 pageY=7 offsetX=-12 offsetY=-15 x=0 y=7 movementX=0 movementY=0 layerX=-11 layerY=-13
+MouseEvent click 0.7 screenX=0 screenY=5 clientX=0 clientY=7 pageX=0 pageY=7 offsetX=1 offsetY=8 x=0 y=7 movementX=0 movementY=0 layerX=0 layerY=7
+  at t screenX=0 screenY=5 clientX=0 clientY=7 pageX=0 pageY=7 offsetX=-12 offsetY=-15 x=0 y=7 movementX=0 movementY=0 layerX=-10 layerY=-13
+MouseEvent click -0.3 screenX=-1 screenY=4 clientX=-1 clientY=6 pageX=-1 pageY=6 offsetX=0 offsetY=7 x=-1 y=6 movementX=0 movementY=0 layerX=-1 layerY=6
+  at t screenX=-1 screenY=4 clientX=-1 clientY=6 pageX=-1 pageY=6 offsetX=-13 offsetY=-16 x=-1 y=6 movementX=0 movementY=0 layerX=-11 layerY=-14
+MouseEvent click -1.2 screenX=-2 screenY=3 clientX=-2 clientY=5 pageX=-2 pageY=5 offsetX=-1 offsetY=6 x=-2 y=5 movementX=-1 movementY=-1 layerX=-2 layerY=5
+  at t screenX=-2 screenY=3 clientX=-2 clientY=5 pageX=-2 pageY=5 offsetX=-14 offsetY=-16 x=-2 y=5 movementX=-1 movementY=-1 layerX=-12 layerY=-15
+MouseEvent click -1.5 screenX=-2 screenY=3 clientX=-2 clientY=5 pageX=-2 pageY=5 offsetX=-2 offsetY=6 x=-2 y=5 movementX=-1 movementY=-1 layerX=-2 layerY=5
+  at t screenX=-2 screenY=3 clientX=-2 clientY=5 pageX=-2 pageY=5 offsetX=-14 offsetY=-17 x=-2 y=5 movementX=-1 movementY=-1 layerX=-12 layerY=-15
+MouseEvent click 10000000000 screenX=10000000000 screenY=10000000005 clientX=10000000000 clientY=10000000007 pageX=10000000000 pageY=10000000007 offsetX=10000000000 offsetY=10000000007 x=10000000000 y=10000000007 movementX=1410065408 movementY=1410065408 layerX=2147483647 layerY=2147483647
+  at t screenX=10000000000 screenY=10000000005 clientX=10000000000 clientY=10000000007 pageX=10000000000 pageY=10000000007 offsetX=10000000000 offsetY=10000000000 x=10000000000 y=10000000007 movementX=1410065408 movementY=1410065408 layerX=2147483647 layerY=2147483647
+MouseEvent mousemove 0.3 screenX=0 screenY=5 clientX=0 clientY=7 pageX=0 pageY=7 offsetX=0 offsetY=7 x=0 y=7 movementX=0 movementY=0 layerX=0 layerY=7
+  at t screenX=0 screenY=5 clientX=0 clientY=7 pageX=0 pageY=7 offsetX=-12 offsetY=-15 x=0 y=7 movementX=0 movementY=0 layerX=-11 layerY=-13
+MouseEvent mousemove 0.7 screenX=0 screenY=5 clientX=0 clientY=7 pageX=0 pageY=7 offsetX=1 offsetY=8 x=0 y=7 movementX=0 movementY=0 layerX=0 layerY=7
+  at t screenX=0 screenY=5 clientX=0 clientY=7 pageX=0 pageY=7 offsetX=-12 offsetY=-15 x=0 y=7 movementX=0 movementY=0 layerX=-10 layerY=-13
+MouseEvent mousemove -0.3 screenX=-1 screenY=4 clientX=-1 clientY=6 pageX=-1 pageY=6 offsetX=0 offsetY=7 x=-1 y=6 movementX=0 movementY=0 layerX=-1 layerY=6
+  at t screenX=-1 screenY=4 clientX=-1 clientY=6 pageX=-1 pageY=6 offsetX=-13 offsetY=-16 x=-1 y=6 movementX=0 movementY=0 layerX=-11 layerY=-14
+MouseEvent mousemove -1.2 screenX=-2 screenY=3 clientX=-2 clientY=5 pageX=-2 pageY=5 offsetX=-1 offsetY=6 x=-2 y=5 movementX=-1 movementY=-1 layerX=-2 layerY=5
+  at t screenX=-2 screenY=3 clientX=-2 clientY=5 pageX=-2 pageY=5 offsetX=-14 offsetY=-16 x=-2 y=5 movementX=-1 movementY=-1 layerX=-12 layerY=-15
+MouseEvent mousemove -1.5 screenX=-2 screenY=3 clientX=-2 clientY=5 pageX=-2 pageY=5 offsetX=-2 offsetY=6 x=-2 y=5 movementX=-1 movementY=-1 layerX=-2 layerY=5
+  at t screenX=-2 screenY=3 clientX=-2 clientY=5 pageX=-2 pageY=5 offsetX=-14 offsetY=-17 x=-2 y=5 movementX=-1 movementY=-1 layerX=-12 layerY=-15
+MouseEvent mousemove 10000000000 screenX=10000000000 screenY=10000000005 clientX=10000000000 clientY=10000000007 pageX=10000000000 pageY=10000000007 offsetX=10000000000 offsetY=10000000007 x=10000000000 y=10000000007 movementX=1410065408 movementY=1410065408 layerX=2147483647 layerY=2147483647
+  at t screenX=10000000000 screenY=10000000005 clientX=10000000000 clientY=10000000007 pageX=10000000000 pageY=10000000007 offsetX=10000000000 offsetY=10000000000 x=10000000000 y=10000000007 movementX=1410065408 movementY=1410065408 layerX=2147483647 layerY=2147483647
+MouseEvent foo 0.3 screenX=0 screenY=5 clientX=0 clientY=7 pageX=0 pageY=7 offsetX=0 offsetY=7 x=0 y=7 movementX=0 movementY=0 layerX=0 layerY=7
+  at t screenX=0 screenY=5 clientX=0 clientY=7 pageX=0 pageY=7 offsetX=-12 offsetY=-15 x=0 y=7 movementX=0 movementY=0 layerX=-11 layerY=-13
+MouseEvent foo 0.7 screenX=0 screenY=5 clientX=0 clientY=7 pageX=0 pageY=7 offsetX=1 offsetY=8 x=0 y=7 movementX=0 movementY=0 layerX=0 layerY=7
+  at t screenX=0 screenY=5 clientX=0 clientY=7 pageX=0 pageY=7 offsetX=-12 offsetY=-15 x=0 y=7 movementX=0 movementY=0 layerX=-10 layerY=-13
+MouseEvent foo -0.3 screenX=-1 screenY=4 clientX=-1 clientY=6 pageX=-1 pageY=6 offsetX=0 offsetY=7 x=-1 y=6 movementX=0 movementY=0 layerX=-1 layerY=6
+  at t screenX=-1 screenY=4 clientX=-1 clientY=6 pageX=-1 pageY=6 offsetX=-13 offsetY=-16 x=-1 y=6 movementX=0 movementY=0 layerX=-11 layerY=-14
+MouseEvent foo -1.2 screenX=-2 screenY=3 clientX=-2 clientY=5 pageX=-2 pageY=5 offsetX=-1 offsetY=6 x=-2 y=5 movementX=-1 movementY=-1 layerX=-2 layerY=5
+  at t screenX=-2 screenY=3 clientX=-2 clientY=5 pageX=-2 pageY=5 offsetX=-14 offsetY=-16 x=-2 y=5 movementX=-1 movementY=-1 layerX=-12 layerY=-15
+MouseEvent foo -1.5 screenX=-2 screenY=3 clientX=-2 clientY=5 pageX=-2 pageY=5 offsetX=-2 offsetY=6 x=-2 y=5 movementX=-1 movementY=-1 layerX=-2 layerY=5
+  at t screenX=-2 screenY=3 clientX=-2 clientY=5 pageX=-2 pageY=5 offsetX=-14 offsetY=-17 x=-2 y=5 movementX=-1 movementY=-1 layerX=-12 layerY=-15
+MouseEvent foo 10000000000 screenX=10000000000 screenY=10000000005 clientX=10000000000 clientY=10000000007 pageX=10000000000 pageY=10000000007 offsetX=10000000000 offsetY=10000000007 x=10000000000 y=10000000007 movementX=1410065408 movementY=1410065408 layerX=2147483647 layerY=2147483647
+  at t screenX=10000000000 screenY=10000000005 clientX=10000000000 clientY=10000000007 pageX=10000000000 pageY=10000000007 offsetX=10000000000 offsetY=10000000000 x=10000000000 y=10000000007 movementX=1410065408 movementY=1410065408 layerX=2147483647 layerY=2147483647
+PointerEvent click 0.3 screenX=0 screenY=5 clientX=0 clientY=7 pageX=0 pageY=7 offsetX=0 offsetY=7 x=0 y=7 movementX=0 movementY=0 layerX=0 layerY=7
+  at t screenX=0 screenY=5 clientX=0 clientY=7 pageX=0 pageY=7 offsetX=-12 offsetY=-15 x=0 y=7 movementX=0 movementY=0 layerX=-11 layerY=-13
+PointerEvent click 0.7 screenX=0 screenY=5 clientX=0 clientY=7 pageX=0 pageY=7 offsetX=1 offsetY=8 x=0 y=7 movementX=0 movementY=0 layerX=0 layerY=7
+  at t screenX=0 screenY=5 clientX=0 clientY=7 pageX=0 pageY=7 offsetX=-12 offsetY=-15 x=0 y=7 movementX=0 movementY=0 layerX=-10 layerY=-13
+PointerEvent click -0.3 screenX=-1 screenY=4 clientX=-1 clientY=6 pageX=-1 pageY=6 offsetX=0 offsetY=7 x=-1 y=6 movementX=0 movementY=0 layerX=-1 layerY=6
+  at t screenX=-1 screenY=4 clientX=-1 clientY=6 pageX=-1 pageY=6 offsetX=-13 offsetY=-16 x=-1 y=6 movementX=0 movementY=0 layerX=-11 layerY=-14
+PointerEvent click -1.2 screenX=-2 screenY=3 clientX=-2 clientY=5 pageX=-2 pageY=5 offsetX=-1 offsetY=6 x=-2 y=5 movementX=-1 movementY=-1 layerX=-2 layerY=5
+  at t screenX=-2 screenY=3 clientX=-2 clientY=5 pageX=-2 pageY=5 offsetX=-14 offsetY=-16 x=-2 y=5 movementX=-1 movementY=-1 layerX=-12 layerY=-15
+PointerEvent click -1.5 screenX=-2 screenY=3 clientX=-2 clientY=5 pageX=-2 pageY=5 offsetX=-2 offsetY=6 x=-2 y=5 movementX=-1 movementY=-1 layerX=-2 layerY=5
+  at t screenX=-2 screenY=3 clientX=-2 clientY=5 pageX=-2 pageY=5 offsetX=-14 offsetY=-17 x=-2 y=5 movementX=-1 movementY=-1 layerX=-12 layerY=-15
+PointerEvent click 10000000000 screenX=10000000000 screenY=10000000005 clientX=10000000000 clientY=10000000007 pageX=10000000000 pageY=10000000007 offsetX=10000000000 offsetY=10000000007 x=10000000000 y=10000000007 movementX=1410065408 movementY=1410065408 layerX=2147483647 layerY=2147483647
+  at t screenX=10000000000 screenY=10000000005 clientX=10000000000 clientY=10000000007 pageX=10000000000 pageY=10000000007 offsetX=10000000000 offsetY=10000000000 x=10000000000 y=10000000007 movementX=1410065408 movementY=1410065408 layerX=2147483647 layerY=2147483647
+PointerEvent auxclick 0.3 screenX=0 screenY=5 clientX=0 clientY=7 pageX=0 pageY=7 offsetX=0 offsetY=7 x=0 y=7 movementX=0 movementY=0 layerX=0 layerY=7
+  at t screenX=0 screenY=5 clientX=0 clientY=7 pageX=0 pageY=7 offsetX=-12 offsetY=-15 x=0 y=7 movementX=0 movementY=0 layerX=-11 layerY=-13
+PointerEvent auxclick 0.7 screenX=0 screenY=5 clientX=0 clientY=7 pageX=0 pageY=7 offsetX=1 offsetY=8 x=0 y=7 movementX=0 movementY=0 layerX=0 layerY=7
+  at t screenX=0 screenY=5 clientX=0 clientY=7 pageX=0 pageY=7 offsetX=-12 offsetY=-15 x=0 y=7 movementX=0 movementY=0 layerX=-10 layerY=-13
+PointerEvent auxclick -0.3 screenX=-1 screenY=4 clientX=-1 clientY=6 pageX=-1 pageY=6 offsetX=0 offsetY=7 x=-1 y=6 movementX=0 movementY=0 layerX=-1 layerY=6
+  at t screenX=-1 screenY=4 clientX=-1 clientY=6 pageX=-1 pageY=6 offsetX=-13 offsetY=-16 x=-1 y=6 movementX=0 movementY=0 layerX=-11 layerY=-14
+PointerEvent auxclick -1.2 screenX=-2 screenY=3 clientX=-2 clientY=5 pageX=-2 pageY=5 offsetX=-1 offsetY=6 x=-2 y=5 movementX=-1 movementY=-1 layerX=-2 layerY=5
+  at t screenX=-2 screenY=3 clientX=-2 clientY=5 pageX=-2 pageY=5 offsetX=-14 offsetY=-16 x=-2 y=5 movementX=-1 movementY=-1 layerX=-12 layerY=-15
+PointerEvent auxclick -1.5 screenX=-2 screenY=3 clientX=-2 clientY=5 pageX=-2 pageY=5 offsetX=-2 offsetY=6 x=-2 y=5 movementX=-1 movementY=-1 layerX=-2 layerY=5
+  at t screenX=-2 screenY=3 clientX=-2 clientY=5 pageX=-2 pageY=5 offsetX=-14 offsetY=-17 x=-2 y=5 movementX=-1 movementY=-1 layerX=-12 layerY=-15
+PointerEvent auxclick 10000000000 screenX=10000000000 screenY=10000000005 clientX=10000000000 clientY=10000000007 pageX=10000000000 pageY=10000000007 offsetX=10000000000 offsetY=10000000007 x=10000000000 y=10000000007 movementX=1410065408 movementY=1410065408 layerX=2147483647 layerY=2147483647
+  at t screenX=10000000000 screenY=10000000005 clientX=10000000000 clientY=10000000007 pageX=10000000000 pageY=10000000007 offsetX=10000000000 offsetY=10000000000 x=10000000000 y=10000000007 movementX=1410065408 movementY=1410065408 layerX=2147483647 layerY=2147483647
+PointerEvent contextmenu 0.3 screenX=0 screenY=5 clientX=0 clientY=7 pageX=0 pageY=7 offsetX=0 offsetY=7 x=0 y=7 movementX=0 movementY=0 layerX=0 layerY=7
+  at t screenX=0 screenY=5 clientX=0 clientY=7 pageX=0 pageY=7 offsetX=-12 offsetY=-15 x=0 y=7 movementX=0 movementY=0 layerX=-11 layerY=-13
+PointerEvent contextmenu 0.7 screenX=0 screenY=5 clientX=0 clientY=7 pageX=0 pageY=7 offsetX=1 offsetY=8 x=0 y=7 movementX=0 movementY=0 layerX=0 layerY=7
+  at t screenX=0 screenY=5 clientX=0 clientY=7 pageX=0 pageY=7 offsetX=-12 offsetY=-15 x=0 y=7 movementX=0 movementY=0 layerX=-10 layerY=-13
+PointerEvent contextmenu -0.3 screenX=-1 screenY=4 clientX=-1 clientY=6 pageX=-1 pageY=6 offsetX=0 offsetY=7 x=-1 y=6 movementX=0 movementY=0 layerX=-1 layerY=6
+  at t screenX=-1 screenY=4 clientX=-1 clientY=6 pageX=-1 pageY=6 offsetX=-13 offsetY=-16 x=-1 y=6 movementX=0 movementY=0 layerX=-11 layerY=-14
+PointerEvent contextmenu -1.2 screenX=-2 screenY=3 clientX=-2 clientY=5 pageX=-2 pageY=5 offsetX=-1 offsetY=6 x=-2 y=5 movementX=-1 movementY=-1 layerX=-2 layerY=5
+  at t screenX=-2 screenY=3 clientX=-2 clientY=5 pageX=-2 pageY=5 offsetX=-14 offsetY=-16 x=-2 y=5 movementX=-1 movementY=-1 layerX=-12 layerY=-15
+PointerEvent contextmenu -1.5 screenX=-2 screenY=3 clientX=-2 clientY=5 pageX=-2 pageY=5 offsetX=-2 offsetY=6 x=-2 y=5 movementX=-1 movementY=-1 layerX=-2 layerY=5
+  at t screenX=-2 screenY=3 clientX=-2 clientY=5 pageX=-2 pageY=5 offsetX=-14 offsetY=-17 x=-2 y=5 movementX=-1 movementY=-1 layerX=-12 layerY=-15
+PointerEvent contextmenu 10000000000 screenX=10000000000 screenY=10000000005 clientX=10000000000 clientY=10000000007 pageX=10000000000 pageY=10000000007 offsetX=10000000000 offsetY=10000000007 x=10000000000 y=10000000007 movementX=1410065408 movementY=1410065408 layerX=2147483647 layerY=2147483647
+  at t screenX=10000000000 screenY=10000000005 clientX=10000000000 clientY=10000000007 pageX=10000000000 pageY=10000000007 offsetX=10000000000 offsetY=10000000000 x=10000000000 y=10000000007 movementX=1410065408 movementY=1410065408 layerX=2147483647 layerY=2147483647
+PointerEvent pointermove 0.3 screenX=0.3 screenY=5.3 clientX=0.3 clientY=7.3 pageX=0.3 pageY=7.3 offsetX=0.3 offsetY=7.3 x=0.3 y=7.3 movementX=0 movementY=0 layerX=0 layerY=7
+  at t screenX=0.3 screenY=5.3 clientX=0.3 clientY=7.3 pageX=0.3 pageY=7.3 offsetX=-12.199999809265137 offsetY=-14.949999809265137 x=0.3 y=7.3 movementX=0 movementY=0 layerX=-11 layerY=-13
+PointerEvent pointermove 0.7 screenX=0.7 screenY=5.7 clientX=0.7 clientY=7.7 pageX=0.7 pageY=7.7 offsetX=0.7 offsetY=7.7 x=0.7 y=7.7 movementX=0 movementY=0 layerX=0 layerY=7
+  at t screenX=0.7 screenY=5.7 clientX=0.7 clientY=7.7 pageX=0.7 pageY=7.7 offsetX=-11.800000190734863 offsetY=-14.550000190734863 x=0.7 y=7.7 movementX=0 movementY=0 layerX=-10 layerY=-13
+PointerEvent pointermove -0.3 screenX=-0.3 screenY=4.7 clientX=-0.3 clientY=6.7 pageX=-0.3 pageY=6.7 offsetX=-0.3 offsetY=6.7 x=-0.3 y=6.7 movementX=0 movementY=0 layerX=-1 layerY=6
+  at t screenX=-0.3 screenY=4.7 clientX=-0.3 clientY=6.7 pageX=-0.3 pageY=6.7 offsetX=-12.800000190734863 offsetY=-15.550000190734863 x=-0.3 y=6.7 movementX=0 movementY=0 layerX=-11 layerY=-14
+PointerEvent pointermove -1.2 screenX=-1.2 screenY=3.8 clientX=-1.2 clientY=5.8 pageX=-1.2 pageY=5.8 offsetX=-1.2 offsetY=5.8 x=-1.2 y=5.8 movementX=-1 movementY=-1 layerX=-2 layerY=5
+  at t screenX=-1.2 screenY=3.8 clientX=-1.2 clientY=5.8 pageX=-1.2 pageY=5.8 offsetX=-13.699999809265137 offsetY=-16.450000762939453 x=-1.2 y=5.8 movementX=-1 movementY=-1 layerX=-12 layerY=-15
+PointerEvent pointermove -1.5 screenX=-1.5 screenY=3.5 clientX=-1.5 clientY=5.5 pageX=-1.5 pageY=5.5 offsetX=-1.5 offsetY=5.5 x=-1.5 y=5.5 movementX=-1 movementY=-1 layerX=-2 layerY=5
+  at t screenX=-1.5 screenY=3.5 clientX=-1.5 clientY=5.5 pageX=-1.5 pageY=5.5 offsetX=-14 offsetY=-16.75 x=-1.5 y=5.5 movementX=-1 movementY=-1 layerX=-12 layerY=-15
+PointerEvent pointermove 10000000000 screenX=10000000000 screenY=10000000005 clientX=10000000000 clientY=10000000007 pageX=10000000000 pageY=10000000007 offsetX=10000000000 offsetY=10000000007 x=10000000000 y=10000000007 movementX=1410065408 movementY=1410065408 layerX=2147483647 layerY=2147483647
+  at t screenX=10000000000 screenY=10000000005 clientX=10000000000 clientY=10000000007 pageX=10000000000 pageY=10000000007 offsetX=10000000000 offsetY=10000000000 x=10000000000 y=10000000007 movementX=1410065408 movementY=1410065408 layerX=2147483647 layerY=2147483647
+PointerEvent foo 0.3 screenX=0.3 screenY=5.3 clientX=0.3 clientY=7.3 pageX=0.3 pageY=7.3 offsetX=0.3 offsetY=7.3 x=0.3 y=7.3 movementX=0 movementY=0 layerX=0 layerY=7
+  at t screenX=0.3 screenY=5.3 clientX=0.3 clientY=7.3 pageX=0.3 pageY=7.3 offsetX=-12.199999809265137 offsetY=-14.949999809265137 x=0.3 y=7.3 movementX=0 movementY=0 layerX=-11 layerY=-13
+PointerEvent foo 0.7 screenX=0.7 screenY=5.7 clientX=0.7 clientY=7.7 pageX=0.7 pageY=7.7 offsetX=0.7 offsetY=7.7 x=0.7 y=7.7 movementX=0 movementY=0 layerX=0 layerY=7
+  at t screenX=0.7 screenY=5.7 clientX=0.7 clientY=7.7 pageX=0.7 pageY=7.7 offsetX=-11.800000190734863 offsetY=-14.550000190734863 x=0.7 y=7.7 movementX=0 movementY=0 layerX=-10 layerY=-13
+PointerEvent foo -0.3 screenX=-0.3 screenY=4.7 clientX=-0.3 clientY=6.7 pageX=-0.3 pageY=6.7 offsetX=-0.3 offsetY=6.7 x=-0.3 y=6.7 movementX=0 movementY=0 layerX=-1 layerY=6
+  at t screenX=-0.3 screenY=4.7 clientX=-0.3 clientY=6.7 pageX=-0.3 pageY=6.7 offsetX=-12.800000190734863 offsetY=-15.550000190734863 x=-0.3 y=6.7 movementX=0 movementY=0 layerX=-11 layerY=-14
+PointerEvent foo -1.2 screenX=-1.2 screenY=3.8 clientX=-1.2 clientY=5.8 pageX=-1.2 pageY=5.8 offsetX=-1.2 offsetY=5.8 x=-1.2 y=5.8 movementX=-1 movementY=-1 layerX=-2 layerY=5
+  at t screenX=-1.2 screenY=3.8 clientX=-1.2 clientY=5.8 pageX=-1.2 pageY=5.8 offsetX=-13.699999809265137 offsetY=-16.450000762939453 x=-1.2 y=5.8 movementX=-1 movementY=-1 layerX=-12 layerY=-15
+PointerEvent foo -1.5 screenX=-1.5 screenY=3.5 clientX=-1.5 clientY=5.5 pageX=-1.5 pageY=5.5 offsetX=-1.5 offsetY=5.5 x=-1.5 y=5.5 movementX=-1 movementY=-1 layerX=-2 layerY=5
+  at t screenX=-1.5 screenY=3.5 clientX=-1.5 clientY=5.5 pageX=-1.5 pageY=5.5 offsetX=-14 offsetY=-16.75 x=-1.5 y=5.5 movementX=-1 movementY=-1 layerX=-12 layerY=-15
+PointerEvent foo 10000000000 screenX=10000000000 screenY=10000000005 clientX=10000000000 clientY=10000000007 pageX=10000000000 pageY=10000000007 offsetX=10000000000 offsetY=10000000007 x=10000000000 y=10000000007 movementX=1410065408 movementY=1410065408 layerX=2147483647 layerY=2147483647
+  at t screenX=10000000000 screenY=10000000005 clientX=10000000000 clientY=10000000007 pageX=10000000000 pageY=10000000007 offsetX=10000000000 offsetY=10000000000 x=10000000000 y=10000000007 movementX=1410065408 movementY=1410065408 layerX=2147483647 layerY=2147483647
+WheelEvent wheel 0.3 screenX=0 screenY=5 clientX=0 clientY=7 pageX=0 pageY=7 offsetX=0 offsetY=7 x=0 y=7 movementX=0 movementY=0 layerX=0 layerY=7
+  at t screenX=0 screenY=5 clientX=0 clientY=7 pageX=0 pageY=7 offsetX=-12 offsetY=-15 x=0 y=7 movementX=0 movementY=0 layerX=-11 layerY=-13
+WheelEvent wheel 0.7 screenX=0 screenY=5 clientX=0 clientY=7 pageX=0 pageY=7 offsetX=1 offsetY=8 x=0 y=7 movementX=0 movementY=0 layerX=0 layerY=7
+  at t screenX=0 screenY=5 clientX=0 clientY=7 pageX=0 pageY=7 offsetX=-12 offsetY=-15 x=0 y=7 movementX=0 movementY=0 layerX=-10 layerY=-13
+WheelEvent wheel -0.3 screenX=-1 screenY=4 clientX=-1 clientY=6 pageX=-1 pageY=6 offsetX=0 offsetY=7 x=-1 y=6 movementX=0 movementY=0 layerX=-1 layerY=6
+  at t screenX=-1 screenY=4 clientX=-1 clientY=6 pageX=-1 pageY=6 offsetX=-13 offsetY=-16 x=-1 y=6 movementX=0 movementY=0 layerX=-11 layerY=-14
+WheelEvent wheel -1.2 screenX=-2 screenY=3 clientX=-2 clientY=5 pageX=-2 pageY=5 offsetX=-1 offsetY=6 x=-2 y=5 movementX=-1 movementY=-1 layerX=-2 layerY=5
+  at t screenX=-2 screenY=3 clientX=-2 clientY=5 pageX=-2 pageY=5 offsetX=-14 offsetY=-16 x=-2 y=5 movementX=-1 movementY=-1 layerX=-12 layerY=-15
+WheelEvent wheel -1.5 screenX=-2 screenY=3 clientX=-2 clientY=5 pageX=-2 pageY=5 offsetX=-2 offsetY=6 x=-2 y=5 movementX=-1 movementY=-1 layerX=-2 layerY=5
+  at t screenX=-2 screenY=3 clientX=-2 clientY=5 pageX=-2 pageY=5 offsetX=-14 offsetY=-17 x=-2 y=5 movementX=-1 movementY=-1 layerX=-12 layerY=-15
+WheelEvent wheel 10000000000 screenX=10000000000 screenY=10000000005 clientX=10000000000 clientY=10000000007 pageX=10000000000 pageY=10000000007 offsetX=10000000000 offsetY=10000000007 x=10000000000 y=10000000007 movementX=1410065408 movementY=1410065408 layerX=2147483647 layerY=2147483647
+  at t screenX=10000000000 screenY=10000000005 clientX=10000000000 clientY=10000000007 pageX=10000000000 pageY=10000000007 offsetX=10000000000 offsetY=10000000000 x=10000000000 y=10000000007 movementX=1410065408 movementY=1410065408 layerX=2147483647 layerY=2147483647
+DragEvent drag 0.3 screenX=0 screenY=5 clientX=0 clientY=7 pageX=0 pageY=7 offsetX=0 offsetY=7 x=0 y=7 movementX=0 movementY=0 layerX=0 layerY=7
+  at t screenX=0 screenY=5 clientX=0 clientY=7 pageX=0 pageY=7 offsetX=-12 offsetY=-15 x=0 y=7 movementX=0 movementY=0 layerX=-11 layerY=-13
+DragEvent drag 0.7 screenX=0 screenY=5 clientX=0 clientY=7 pageX=0 pageY=7 offsetX=1 offsetY=8 x=0 y=7 movementX=0 movementY=0 layerX=0 layerY=7
+  at t screenX=0 screenY=5 clientX=0 clientY=7 pageX=0 pageY=7 offsetX=-12 offsetY=-15 x=0 y=7 movementX=0 movementY=0 layerX=-10 layerY=-13
+DragEvent drag -0.3 screenX=-1 screenY=4 clientX=-1 clientY=6 pageX=-1 pageY=6 offsetX=0 offsetY=7 x=-1 y=6 movementX=0 movementY=0 layerX=-1 layerY=6
+  at t screenX=-1 screenY=4 clientX=-1 clientY=6 pageX=-1 pageY=6 offsetX=-13 offsetY=-16 x=-1 y=6 movementX=0 movementY=0 layerX=-11 layerY=-14
+DragEvent drag -1.2 screenX=-2 screenY=3 clientX=-2 clientY=5 pageX=-2 pageY=5 offsetX=-1 offsetY=6 x=-2 y=5 movementX=-1 movementY=-1 layerX=-2 layerY=5
+  at t screenX=-2 screenY=3 clientX=-2 clientY=5 pageX=-2 pageY=5 offsetX=-14 offsetY=-16 x=-2 y=5 movementX=-1 movementY=-1 layerX=-12 layerY=-15
+DragEvent drag -1.5 screenX=-2 screenY=3 clientX=-2 clientY=5 pageX=-2 pageY=5 offsetX=-2 offsetY=6 x=-2 y=5 movementX=-1 movementY=-1 layerX=-2 layerY=5
+  at t screenX=-2 screenY=3 clientX=-2 clientY=5 pageX=-2 pageY=5 offsetX=-14 offsetY=-17 x=-2 y=5 movementX=-1 movementY=-1 layerX=-12 layerY=-15
+DragEvent drag 10000000000 screenX=10000000000 screenY=10000000005 clientX=10000000000 clientY=10000000007 pageX=10000000000 pageY=10000000007 offsetX=10000000000 offsetY=10000000007 x=10000000000 y=10000000007 movementX=1410065408 movementY=1410065408 layerX=2147483647 layerY=2147483647
+  at t screenX=10000000000 screenY=10000000005 clientX=10000000000 clientY=10000000007 pageX=10000000000 pageY=10000000007 offsetX=10000000000 offsetY=10000000000 x=10000000000 y=10000000007 movementX=1410065408 movementY=1410065408 layerX=2147483647 layerY=2147483647
+initMouseEvent screenX=1 screenY=2 clientX=3 clientY=4 pageX=3 pageY=4 offsetX=3 offsetY=4 x=3 y=4 movementX=0 movementY=0 layerX=3 layerY=4
+tilt 0,0 0 0 0 1.5707963267948966
+tilt 0,90 0 90 1.5707963267948966 0
+tilt 0,-90 0 -90 4.71238898038469 0
+tilt 90,0 90 0 0 0
+tilt 90,90 90 90 0 0
+tilt 90,-90 90 -90 0 0
+tilt -90,0 -90 0 3.141592653589793 0
+tilt -90,90 -90 90 0 0
+tilt 0,45 0 45 1.5707963267948966 0.7853981633974483
+tilt 0,-45 0 -45 4.71238898038469 0.7853981633974483
+tilt 45,0 45 0 0 0.7853981633974483
+tilt -45,0 -45 0 3.141592653589793 0.7853981633974483
+tilt 30,20 30 20 0.5624837304731802 0.9719114296335162
+tilt -30,20 -30 20 2.579108923116613 0.9719114296335162
+tilt -30,-20 -30 -20 3.704076384062973 0.9719114296335162
+tilt 30,-20 30 -20 5.720701576706406 0.9719114296335162
+tilt 10,80 10 80 1.539715135101201 0.1744503293205839
+az 0,0 90 0 0 0
+az 0,0.7853981633974483 45 0 0 0.7853981633974483
+az 0,1.5707963267948966 0 0 0 1.5707963267948966
+az 1.5707963267948966,0 0 90 1.5707963267948966 0
+az 1.5707963267948966,0.7853981633974483 0 45 1.5707963267948966 0.7853981633974483
+az 3.141592653589793,0 -90 0 3.141592653589793 0
+az 3.141592653589793,0.7853981633974483 -45 0 3.141592653589793 0.7853981633974483
+az 4.71238898038469,0 0 -90 4.71238898038469 0
+az 4.71238898038469,0.7853981633974483 0 -45 4.71238898038469 0.7853981633974483
+az 1,1 19 28 1 1
+az 2,0.5 -37 59 2 0.5
+az 4,0.2 -73 -75 4 0.2
+az 6,1.2 20 -6 6 1.2
+az 7,1 26 23 7 1
+az -1,1 19 -28 -1 1
+az 1,2 50 61 1 2
+az 6.283185307179586,1 33 0 6.283185307179586 1
+az 1,0 90 90 1 0
+mix {"tiltX":45} 45 0 0 0.7853981633974483
+mix {"tiltY":45} 0 45 1.5707963267948966 0.7853981633974483
+mix {"azimuthAngle":1} 0 0 1 1.5707963267948966
+mix {"altitudeAngle":1} 33 0 0 1
+mix {"tiltX":10,"azimuthAngle":1} 10 0 1 1.5707963267948966
+mix {"tiltX":10,"tiltY":20,"azimuthAngle":1,"altitudeAngle":1} 10 20 1 1
+mix {"tiltX":10,"altitudeAngle":1} 10 0 0 1
+mix {} 0 0 0 1.5707963267948966
+has true 2 true 330 false true
+co 1 true
+disp ,320,0,true,true,5,false,pointermove|,330,0,false,false,0,false,pointermove
+after null
