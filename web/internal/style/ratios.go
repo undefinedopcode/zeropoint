@@ -57,9 +57,7 @@ func scales(v []css.Token) []css.Token {
 // plainTracks is a track list with its lengths worked out. (Zoomed,
 // they're left: they're worked out again to be laid out.)
 func (c *computer) plainTracks(v []css.Token) []css.Token {
-	if c.u.z(1) != 1 {
-		return v
-	}
+	zoomed := c.u.z(1) != 1
 	var out []css.Token
 	for i := 0; i < len(v); {
 		t, end := v[i], i+1
@@ -67,7 +65,14 @@ func (c *computer) plainTracks(v []css.Token) []css.Token {
 		if calc {
 			_, end = css.Block(v, i)
 		}
-		if calc || t.Kind == css.Dimension && !strings.EqualFold(t.Unit, "fr") {
+		if calc && len(out) > 0 && out[len(out)-1].Kind == css.Function && strings.EqualFold(out[len(out)-1].Value, "repeat") {
+			if n, ok := c.u.integerFrom(v[i:end], 1); ok {
+				out = append(out, numToks(float64(n), "")...)
+				i = end
+				continue
+			}
+		}
+		if !zoomed && (calc || t.Kind == css.Dimension && !strings.EqualFold(t.Unit, "fr")) {
 			if l, ok := c.u.parseLength(v[i:end], allowPct); ok && l.Kind == Fixed && l.expr == nil {
 				out = append(out, css.Tokenize(l.String())...)
 				i = end

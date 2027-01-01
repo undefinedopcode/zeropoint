@@ -66,6 +66,9 @@ type gridTrack struct {
 	basePlanned   f32
 	growthPlanned f32
 	infGrowable   bool
+	// accommodates: an item's growth limits were spread over it, even if
+	// there was nothing for it.
+	accommodates bool
 	// fit is a fit-content() track's limit (NaN: none): it grows as a
 	// max-content one, but no further than this.
 	fit f32
@@ -167,9 +170,10 @@ type gridItem struct {
 
 	crossesFlex      [2]bool
 	crossesIntrinsic [2]bool
-	// shim is what's kept above and below it, past its margins, for its
-	// baseline to be where its row's others' are (gridBaselines).
-	shim [2]f32
+	// shim is what's kept at its start and end in each axis, past its
+	// margins, for its baseline to be where its track's others' are
+	// (gridBaselines).
+	shim [2][2]f32
 	// virtual: a subgrid's item, sizing its parent's tracks.
 	virtual bool
 
@@ -224,49 +228,59 @@ func (it *gridItem) margins() [2]f32 { return it.margin.sum() }
 
 // outside is what it takes of its area besides its border box, in axis.
 func (it *gridItem) outside(axis int) f32 {
-	m := it.margins()[axis]
-	if axis == 1 {
-		m += it.shim[0] + it.shim[1]
-	}
-	return m
+	return it.margins()[axis] + it.shim[axis][0] + it.shim[axis][1]
 }
 
 // gridBaselines finds how far items aligned by their baselines are moved
-// for them to line up: a row's by their first, those that end in a row by
-// their last. sized says that the rows have been.
-func gridBaselines(items []*gridItem, columns, rows []gridTrack, inner [2]f32, sized bool) {
+// for them to line up, in axis (tracks are its, other the other's): those
+// that start in a track by one, those pressed to its end by another. sized
+// says that the tracks have been. It says whether any moves otherwise than
+// it did.
+func gridBaselines(axis int, items []*gridItem, tracks, other []gridTrack, inner [2]f32, estimate func(*gridTrack, f32) f32, sized bool) bool {
 	type group struct {
-		row  int
-		last bool
+		track int
+		end   bool
 	}
 	type reach struct{ above, below f32 }
 	var groups map[group]reach
 	var asc, below map[*gridItem]f32
+	moved := false
+	was := map[*gridItem][2]f32{}
 	for _, it := range items {
-		if it.shim = [2]f32{}; it.node.Shimmed {
-			it.shim = it.node.Shim
+		align := it.alignSelf
+		if axis == 0 {
+			align = it.justifySelf
+		}
+		if it.shim[axis] != ([2]f32{}) {
+			was[it] = it.shim[axis]
+		}
+		it.shim[axis] = [2]f32{}
+		if axis == 1 && it.node.Shimmed {
+			it.shim[1] = it.node.Shim
 			continue
 		}
 		if it.virtual {
+			if axis == 0 {
+				continue
+			}
 			it.node.Shim = [2]f32{}
 		}
-		last := it.alignSelf == AlignLastBaseline
+		end := align == AlignLastBaseline
 		auto := it.node.Style.MarginAuto
-		if !last && it.alignSelf != AlignBaseline || auto[2] || auto[3] {
+		if !end && align != AlignBaseline || auto[2*axis] || auto[2*axis+1] {
 			continue
 		}
-		if it.node.Style.Synth && (it.crossesIntrinsic[1] || it.crossesFlex[1]) {
-			continue
-		}
-		area := it.areaSize(1, rows, columns, inner, func(t *gridTrack, _ f32) f32 { return t.base })
+		area := it.areaSize(axis, tracks, other, inner, estimate)
 		if sized {
-			area[1] = sumBase(it.spanned(1, rows))
+			area[axis] = sumBase(it.spanned(axis, tracks))
 		}
 		known := it.knownDims(area)
 		avail := it.availMinusMargins(area)
 		space := [2]AvailableSpace{MaxContent, MaxContent}
-		if some(avail[0]) {
-			space[0] = Definite(avail[0])
+		for i := range 2 {
+			if some(avail[i]) {
+				space[i] = Definite(avail[i])
+			}
 		}
 		size := known
 		for axis := range 2 {
@@ -274,41 +288,54 @@ func gridBaselines(items []*gridItem, columns, rows []gridTrack, inner [2]f32, s
 				size[axis] = measureSize(it.node, [2]f32{size[0], known[1]}, area, space, inherentSize, axis)
 			}
 		}
-		at := size[1]
-		if f := it.node.Baseline; f != nil {
-			at = f(size[0], size[1], last)
+		at := size[axis]
+		if f := it.node.BaseAt; f != nil {
+			v, loose := f(axis, size[0], size[1], end)
+			if at = v; loose && (it.crossesIntrinsic[axis] || it.crossesFlex[axis]) {
+				it.safe[axis] = true
+				continue
+			}
 		}
 		if groups == nil {
 			groups, asc, below = map[group]reach{}, map[*gridItem]f32{}, map[*gridItem]f32{}
 		}
-		asc[it], below[it] = it.margin.Top+at, size[1]-at+it.margin.Bottom
-		k := it.baseGroup(last)
-		r, ok := groups[group{k, last}]
+		ms, me := startEnd(it.margin, axis)
+		asc[it], below[it] = ms+at, size[axis]-at+me
+		k := group{it.baseGroup(axis, end), end}
+		r, ok := groups[k]
 		if !ok {
 			r = reach{asc[it], below[it]}
 		}
-		groups[group{k, last}] = reach{fmax(r.above, asc[it]), fmax(r.below, below[it])}
+		groups[k] = reach{fmax(r.above, asc[it]), fmax(r.below, below[it])}
 	}
-	for it, a := range asc {
-		last := it.alignSelf == AlignLastBaseline
-		if r := groups[group{it.baseGroup(last), last}]; last {
-			it.shim[1] = r.below - below[it]
-		} else {
-			it.shim[0] = r.above - a
+	for _, it := range items {
+		if a, ok := asc[it]; ok {
+			end := it.alignSelf == AlignLastBaseline
+			if axis == 0 {
+				end = it.justifySelf == AlignLastBaseline
+			}
+			if r := groups[group{it.baseGroup(axis, end), end}]; end {
+				it.shim[axis][1] = r.below - below[it]
+			} else {
+				it.shim[axis][0] = r.above - a
+			}
+			if it.virtual {
+				it.node.Shim = it.shim[1]
+			}
 		}
-		if it.virtual {
-			it.node.Shim = it.shim
-		}
+		moved = moved || it.shim[axis] != was[it]
 	}
+	return moved
 }
 
-// baseGroup is the row whose items it's aligned with by its first or last
-// baseline.
-func (it *gridItem) baseGroup(last bool) int {
-	if last {
-		return it.row[1] - 1
+// baseGroup is the track whose items it's aligned with by a baseline, at
+// its start or its end.
+func (it *gridItem) baseGroup(axis int, end bool) int {
+	p := it.placement(axis)
+	if end {
+		return p[1] - 1
 	}
-	return it.row[0]
+	return p[0]
 }
 
 func stretchAligned(a Align) bool { return a == AlignStretch || a == AlignNormal }
@@ -450,10 +477,10 @@ func (it *gridItem) minimumContribution(axis int, tracks []gridTrack, area, inne
 		return mClamp(size, it.minSize[axis].resolve(area[axis]), it.maxSize[axis].resolve(area[axis]))
 	}
 	if m := it.minSize[axis].resolve(or(area[axis], 0)); some(m) {
-		return m
+		return fmax(m, pb[axis])
 	}
 	if it.overflow[axis].scrollContainer() {
-		return 0
+		return pb[axis]
 	}
 	sp := it.spanned(axis, tracks)
 	autoMin, anyFr := false, false
@@ -462,11 +489,11 @@ func (it *gridItem) minimumContribution(axis int, tracks []gridTrack, area, inne
 		anyFr = anyFr || t.maxFn.kind == fnFr
 	}
 	if !(autoMin && (len(sp) == 1 || !anyFr)) {
-		return 0
+		return pb[axis]
 	}
 	c := it.minContentCached(axis, area, area)
 	if limit := it.fixedLimit(axis, tracks, inner[axis]); some(limit) {
-		c = mMin(c, fmax(limit, pb[axis]))
+		c = mMin(c, fmax(limit-it.outside(axis), pb[axis]))
 	}
 	return c
 }
@@ -622,17 +649,17 @@ func flushBase(tracks []gridTrack) {
 func flushGrowth(tracks []gridTrack, setInf bool) {
 	for i := range tracks {
 		t := &tracks[i]
-		if t.growthPlanned > 0 {
+		if inf := t.growth == inff; t.growthPlanned > 0 || t.accommodates {
 			if t.growth == inff {
 				t.growth = t.base + t.growthPlanned
 			} else {
 				t.growth += t.growthPlanned
 			}
-			t.infGrowable = setInf
+			t.infGrowable = setInf && inf
 		} else {
 			t.infGrowable = false
 		}
-		t.growthPlanned = 0
+		t.growthPlanned, t.accommodates = 0, false
 	}
 }
 
@@ -689,16 +716,7 @@ func resolveIntrinsicTrackSizes(axis int, tracks, other []gridTrack, items []*gr
 				case t.minFn.kind == fnMaxContent:
 					newBase = fmax(t.base, s.maxContent(it, tracks))
 				case t.minFn.behavesAsAuto(axisInner):
-					var space f32
-					if !avail.IsDefinite() && !it.overflow[axis].scrollContainer() {
-						minimum := s.minimum(it, tracks)
-						minc := s.minContent(it, tracks)
-						limit := t.maxFn.definite(axisInner)
-						space = fmax(mMin(minc, limit), minimum)
-					} else {
-						space = s.minimum(it, tracks)
-					}
-					newBase = fmax(t.base, space)
+					newBase = fmax(t.base, s.minimum(it, tracks))
 				}
 				tracks[ti].base = newBase
 				t = &tracks[ti]
@@ -743,29 +761,7 @@ func resolveIntrinsicTrackSizes(axis int, tracks, other []gridTrack, items []*gr
 			if !it.crossesIntrinsic[axis] {
 				continue
 			}
-			var space f32
-			if !avail.IsDefinite() && !it.overflow[axis].scrollContainer() {
-				minimum := s.minimum(it, tracks)
-				minc := s.minContent(it, tracks)
-				limit := it.fixedLimit(axis, tracks, axisInner)
-				limited := fmax(mMin(minc, limit), minimum)
-				if isFlex {
-					sp := it.spanned(axis, tracks)
-					inflexible := f32(0)
-					for i := range sp {
-						if !sp[i].flexible() {
-							inflexible += sp[i].base
-						}
-					}
-					scale := fmin(crossedFlexSum(sp), 1)
-					excess := fmax(limited-inflexible, 0)
-					space = fmax(minimum, inflexible+excess*scale)
-				} else {
-					space = limited
-				}
-			} else {
-				space = s.minimum(it, tracks)
-			}
+			space := s.minimum(it, tracks)
 			sp := it.spanned(axis, tracks)
 			if space > 0 {
 				intrinsicMin := func(t *gridTrack) bool { return !some(t.minFn.definite(axisInner)) }
@@ -787,39 +783,6 @@ func resolveIntrinsicTrackSizes(axis int, tracks, other []gridTrack, items []*gr
 		flushBase(tracks)
 
 		maxContentMin := func(t *gridTrack) bool { return t.minFn.kind == fnMaxContent }
-		if avail.kind == maxContent {
-			autoMin := func(t *gridTrack) bool { return t.minFn.kind == fnAuto && t.maxFn.kind != fnMinContent }
-			for _, it := range batch {
-				if !it.spansMatching(axis, tracks, func(t *gridTrack) bool { return autoMin(t) || maxContentMin(t) }) {
-					continue
-				}
-				space := mMin(s.maxContent(it, tracks), it.fixedLimit(axis, tracks, axisInner))
-				sp := it.spanned(axis, tracks)
-				if isFlex {
-					inflexible := f32(0)
-					for i := range sp {
-						if !sp[i].flexible() {
-							inflexible += sp[i].base
-						}
-					}
-					scale := fmin(crossedFlexSum(sp), 1)
-					space = inflexible + fmax(space-inflexible, 0)*scale
-				}
-				if space > 0 {
-					anyMax := false
-					for i := range sp {
-						anyMax = anyMax || maxContentMin(&sp[i])
-					}
-					if anyMax {
-						distributeToBase(isFlex, space, sp, maxContentMin, func(*gridTrack) f32 { return inff }, true)
-					} else {
-						distributeToBase(isFlex, space, sp, autoMin, growthLimit, true)
-					}
-				}
-			}
-			flushBase(tracks)
-		}
-
 		for _, it := range batch {
 			if !it.spansMatching(axis, tracks, maxContentMin) {
 				continue
@@ -843,9 +806,7 @@ func resolveIntrinsicTrackSizes(axis int, tracks, other []gridTrack, items []*gr
 					continue
 				}
 				space := s.minContent(it, tracks)
-				if space > 0 {
-					distributeToGrowth(space, it.spanned(axis, tracks), intrinsicMax)
-				}
+				distributeToGrowth(space, it.spanned(axis, tracks), intrinsicMax)
 			}
 			flushGrowth(tracks, true)
 			maxContentMax := func(t *gridTrack) bool {
@@ -856,9 +817,7 @@ func resolveIntrinsicTrackSizes(axis int, tracks, other []gridTrack, items []*gr
 					continue
 				}
 				space := s.maxContent(it, tracks)
-				if space > 0 {
-					distributeToGrowth(space, it.spanned(axis, tracks), maxContentMax)
-				}
+				distributeToGrowth(space, it.spanned(axis, tracks), maxContentMax)
 			}
 			flushGrowth(tracks, false)
 		}
@@ -870,6 +829,10 @@ func resolveIntrinsicTrackSizes(axis int, tracks, other []gridTrack, items []*gr
 	}
 }
 
+// distributeToBase has the affected tracks make up space: up to their
+// limits, then past them those whose maximum is their contents', or all of
+// them if there are none. (Nothing goes to the other tracks it spans, as
+// Chrome: css-grid-2 has them take some between the two.)
 func distributeToBase(isFlex bool, space f32, tracks []gridTrack, affected func(*gridTrack) bool, limit func(*gridTrack) f32, maximum bool) {
 	prop := func(*gridTrack) f32 { return 1 }
 	if isFlex {
@@ -924,10 +887,13 @@ func distributeToBase(isFlex bool, space f32, tracks []gridTrack, affected func(
 	}
 }
 
+// distributeToGrowth has the tracks' growth limits make up space:
+// fit-content() ones only as far as their limits.
 func distributeToGrowth(space f32, tracks []gridTrack, affected func(*gridTrack) bool) {
 	n := 0
 	for i := range tracks {
 		if affected(&tracks[i]) {
+			tracks[i].accommodates = true
 			n++
 		}
 	}
@@ -945,7 +911,12 @@ func distributeToGrowth(space f32, tracks []gridTrack, affected func(*gridTrack)
 		sizes += glOrBase(&tracks[i])
 	}
 	one := func(*gridTrack) f32 { return 1 }
-	noLimit := func(*gridTrack) f32 { return inff }
+	noLimit := func(t *gridTrack) f32 {
+		if some(t.fit) {
+			return fmax(t.fit, glOrBase(t))
+		}
+		return inff
+	}
 	extra := distributeUpToLimits(fmax(0, space-sizes), tracks,
 		func(t *gridTrack) bool { return affected(t) && (t.infGrowable || t.growth == inff) }, one, glOrBase, noLimit)
 	if extra > 0 {
@@ -955,9 +926,6 @@ func distributeToGrowth(space f32, tracks []gridTrack, affected func(*gridTrack)
 		t := &tracks[i]
 		if t.itemIncurred > t.growthPlanned {
 			t.growthPlanned = t.itemIncurred
-		}
-		if some(t.fit) {
-			t.growthPlanned = fmin(t.growthPlanned, fmax(t.fit, t.base))
 		}
 		t.itemIncurred = 0
 	}

@@ -320,7 +320,9 @@ func (l *Layout) orthogonal(b *Box, cbW, cbH float32) {
 		if avail < 0 {
 			avail = l.vh
 		}
-		avail = max(0, avail-vt-b.M[0]-b.M[2])
+		if avail = max(0, avail-vt-b.M[0]-b.M[2]); b.room > 0 {
+			avail = b.room - 1
+		}
 		if b.Parent == nil {
 			// The root: the initial containing block has its writing mode
 			// (it isn't an orthogonal flow), so it fills the viewport.
@@ -368,6 +370,7 @@ func (l *Layout) orthogonal(b *Box, cbW, cbH float32) {
 	}
 	wr.Style.TransformOriginX, wr.Style.TransformOriginY = style.Px(o), style.Px(o)
 	b.Baseline, b.LastBaseline = -1, -1
+	b.across = l.linesAcross(b, wr)
 	b.Lines = nil
 	b.top, b.bottom = b.strut(0), b.strut(2)
 	b.selfCollapse = false

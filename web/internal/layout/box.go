@@ -80,6 +80,14 @@ type Box struct {
 	foreign *Box
 	// Tracks are a grid container's column and row sizes as laid out.
 	Tracks [2][]float32
+	// room is, of a vertical flow in a grid being measured, how long its
+	// lines may be, and 1 more (0: not known).
+	room float32
+	// inArea is the width a flex or grid item's percentages are of: its
+	// container's, or its area's in a grid.
+	inArea float32
+	// tracksBefore is how many of those come before the template's own.
+	tracksBefore [2]int
 	// tracksAt is where they are from its border box: from and to, across
 	// and down.
 	tracksAt [2][2]float32
@@ -174,6 +182,10 @@ type Box struct {
 	// Baseline is the first line's baseline from the border box's top,
 	// and LastBaseline the last's; -1 when there are no lines.
 	Baseline, LastBaseline float32
+	// across are, of a vertical flow's box, how far its first and last
+	// lines' baselines are from its border box's left; -1
+	// when there are none.
+	across [2]float32
 	// lineUp is how much higher than its last an inline-block's own is, if
 	// what it has last is a flex or grid container (whose first it is), a
 	// scroller or a table (its bottom).

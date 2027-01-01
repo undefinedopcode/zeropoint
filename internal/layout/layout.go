@@ -325,10 +325,6 @@ type Style struct {
 	// WidthOfHeight says a grid item's width can depend on its height some
 	// other way (an image in it as tall as it is).
 	WidthOfHeight bool
-	// Synth says a grid item has no baseline of its own: one whose height
-	// goes by its row's isn't aligned by one, then, if the row's goes by
-	// it.
-	Synth bool
 	// RowGapOf, if set, is a grid's gap between rows from its height, not
 	// known before it's laid out (Gap is what it is till then).
 	RowGapOf func(h float32) float32
@@ -430,6 +426,12 @@ type Node struct {
 	// Baseline, if set, is how far below its top the leaf's first (or
 	// last) baseline is when it's w by h, for AlignBaseline.
 	Baseline func(w, h float32, last bool) float32
+	// BaseAt, if set, is how far a grid item's baseline is from its left
+	// (axis 0) or its top (1) when it's w by h: the one it's aligned by
+	// with the others at the start of their tracks, or (end) at their end.
+	// loose says it can't be, if the tracks are sized by what's in them: it
+	// has no baseline of its own, and its size goes by theirs.
+	BaseAt func(axis int, w, h float32, end bool) (at float32, loose bool)
 	// InArea, if set, makes Style a grid item's in an area w wide (< 0:
 	// not known), for one whose margins or padding are percentages of it.
 	InArea func(w float32)
@@ -487,7 +489,7 @@ type Layout struct {
 	// Line is which of its flex container's lines the node's on; of a
 	// grid's item, its first row, LastLine its last and Col its first
 	// column (from the grid's first explicit ones, 0).
-	Line, LastLine, Col int
+	Line, LastLine, Col, LastCol int
 	// AreaW and AreaH are the size of a grid item's area.
 	AreaW, AreaH f32
 }

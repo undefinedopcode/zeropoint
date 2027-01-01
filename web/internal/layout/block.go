@@ -76,7 +76,8 @@ type Layout struct {
 	intrinsic map[widthKey][2]float32
 	hung      map[*Box]bool    // (hangs)
 	tallAs    map[*Box]float32 // the heights of grid items being asked how wide they are
-	bases     map[baseKey][2]float32
+	bases     map[baseKey]basesAt
+	acrossed  map[acrossKey][2]float32
 	heights   map[hkey]float32
 	fonts     map[*style.Style]text.Style
 	// measuring > 0: laying out only to measure (in heightAt); what's
@@ -233,7 +234,7 @@ func (l *Layout) holdImages() func() {
 
 // Run lays out root in a viewport w by h.
 func (l *Layout) Run(root *Box, w, h float32) *Page {
-	l.intrinsic, l.hung, l.bases = map[widthKey][2]float32{}, nil, nil
+	l.intrinsic, l.hung, l.bases, l.acrossed = map[widthKey][2]float32{}, nil, nil, nil
 	l.heights = map[hkey]float32{}
 	l.fonts, l.lms, l.marks = nil, nil, nil // styles may have changed in place
 	p := &Page{Root: root, W: w, H: h, Height: h, Width: w, Current: -1, webFont: l.WebFont}
@@ -456,10 +457,10 @@ func (l *Layout) intrinsicSize(b *Box, height bool) float32 {
 			return w
 		}
 		w := b.W - b.B[1] - b.B[3] - b.P[1] - b.P[3]
-		tracks, lines, gaps, at, rows := b.Tracks, b.lines, b.gaps, b.tracksAt, l.rowsH
+		tracks, before, lines, gaps, at, rows := b.Tracks, b.tracksBefore, b.lines, b.gaps, b.tracksAt, l.rowsH
 		base, last := b.Baseline, b.LastBaseline
 		h := l.flexGrid(b, w, -1, -1, -1)
-		b.Tracks, b.lines, b.gaps, b.tracksAt, l.rowsH = tracks, lines, gaps, at, rows
+		b.Tracks, b.tracksBefore, b.lines, b.gaps, b.tracksAt, l.rowsH = tracks, before, lines, gaps, at, rows
 		b.Baseline, b.LastBaseline = base, last
 		return h
 	case isMulticol(b) && !height:
@@ -529,7 +530,7 @@ func shrinks(b *Box) bool {
 		return true
 	}
 	// (its width is how far its lines go down the page's way)
-	return isFlex(b) && turn(s.WritingMode) != 0
+	return (isFlex(b) || isGrid(b)) && turn(s.WritingMode) != 0
 }
 
 // boxSizing is what a specified width or height is of: the border box
@@ -687,7 +688,7 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 	if isMulticol(b) {
 		ncols, lw, colGap = columnsIn(s, w)
 	}
-	b.Baseline, b.LastBaseline, b.lineUp = -1, -1, 0
+	b.Baseline, b.LastBaseline, b.lineUp, b.across = -1, -1, 0, [2]float32{-1, -1}
 	b.Lines = nil
 	b.spanned, b.spans = false, 0
 	b.trims = b.given | trimsOf(s)
@@ -907,7 +908,7 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 	}
 	if holdsLayout(s) ||
 		s.ContentVisibility != "" && s.ContentVisibility != "visible" {
-		b.Baseline, b.LastBaseline, b.lineUp = -1, -1, 0
+		b.Baseline, b.LastBaseline, b.lineUp, b.across = -1, -1, 0, [2]float32{-1, -1}
 	} else if b.Replaced == nil && scrolls(b) {
 		for _, v := range []*float32{&b.Baseline, &b.LastBaseline} { // (however far it's scrolled)
 			if *v = min(*v, b.H); *v < 0 && *v != -1 {

@@ -458,6 +458,8 @@ func blendText(p string, a, b []css.Token, t float64, whole bool) ([]css.Token, 
 		return css.Tokenize(auto + Num(math.Exp(mix(math.Log(x), math.Log(y), t))) + " / 1"), true
 	case "d":
 		return blendPaths(a, b, t)
+	case "grid-template-columns", "grid-template-rows":
+		return blendTracks(a, b, t)
 	case "clip":
 		return blendClip(a, b, t)
 	case "stroke-dasharray":

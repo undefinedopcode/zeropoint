@@ -906,6 +906,7 @@ func gridLayout(n *Node, in input) output {
 	maxDefinite := func(t *gridTrack, parent f32) f32 { return t.maxFn.definite(parent) }
 	inAreas(items, nil)
 	baseSize := func(t *gridTrack, _ f32) f32 { return t.base }
+	gridBaselines(0, axisItems[0], columns, rows, inner, maxDefinite, false)
 	trackSizing(0, innerMin[0], innerMax[0], justifyContent, alignContent, availGrid, inner,
 		columns, rows, axisItems[0], maxDefinite)
 	giveTracks(0)
@@ -930,7 +931,7 @@ func gridLayout(n *Node, in input) output {
 			it.areaCached = false
 		}
 	}
-	gridBaselines(axisItems[1], columns, rows, inner, false)
+	gridBaselines(1, axisItems[1], rows, columns, inner, baseSize, false)
 	trackSizing(1, innerMin[1], innerMax[1], alignContent, justifyContent, availGrid, inner,
 		rows, columns, axisItems[1], baseSize)
 	giveTracks(1)
@@ -955,7 +956,8 @@ func gridLayout(n *Node, in input) output {
 		hasPctRow = hasPctRow || rows[i].usesPercentage()
 	}
 	inAreas(items, nil) // (what they take of their columns, percentages of these aside)
-	rerunCols := !some(outer[0]) && hasPctCol
+	moved := gridBaselines(0, axisItems[0], columns, rows, inner, baseSize, false)
+	rerunCols := !some(outer[0]) && hasPctCol || moved
 	colChanged := false
 	if !rerunCols {
 		for _, it := range axisItems[0] {
@@ -1027,7 +1029,7 @@ func gridLayout(n *Node, in input) output {
 		inAreas(items, columns)
 	}
 	if rerunRows {
-		gridBaselines(axisItems[1], columns, rows, inner, false)
+		gridBaselines(1, axisItems[1], rows, columns, inner, baseSize, false)
 		trackSizing(1, innerMin[1], innerMax[1], alignContent, justifyContent, availGrid, inner,
 			rows, columns, axisItems[1], baseSize)
 		giveTracks(1)
@@ -1038,7 +1040,8 @@ func gridLayout(n *Node, in input) output {
 	}
 	// (Chrome keeps the height the first rows made it.)
 
-	gridBaselines(axisItems[1], columns, rows, inner, true)
+	gridBaselines(0, axisItems[0], columns, rows, inner, baseSize, true)
+	gridBaselines(1, axisItems[1], rows, columns, inner, baseSize, true)
 	alignTracks(content[0], pad.Left, columns, justifyContent)
 	alignTracks(content[1], pad.Top, rows, alignContent)
 
@@ -1188,10 +1191,10 @@ func positionItem(it *gridItem, area Rect, parentScrolls bool) Rect {
 			align[i] = AlignStart
 		}
 	}
-	x := alignInArea(area.Left, area.Right, align[0], final[0], m.Left, m.Right)
-	y := alignInArea(area.Top, area.Bottom, align[1], final[1], m.Top+it.shim[0], m.Bottom+it.shim[1])
+	x := alignInArea(area.Left, area.Right, align[0], final[0], m.Left+it.shim[0][0], m.Right+it.shim[0][1])
+	y := alignInArea(area.Top, area.Bottom, align[1], final[1], m.Top+it.shim[1][0], m.Bottom+it.shim[1][1])
 	sb := scrollbarSize(cs)
-	it.node.unrounded = Layout{X: x, Y: y, W: final[0], H: final[1], Line: it.row[0], LastLine: it.row[1] - 1, Col: it.col[0],
+	it.node.unrounded = Layout{X: x, Y: y, W: final[0], H: final[1], Line: it.row[0], LastLine: it.row[1] - 1, Col: it.col[0], LastCol: it.col[1] - 1,
 		AreaW: cb[0], AreaH: cb[1], ScrollbarW: sb[0], ScrollbarH: sb[1], Overflow: out.overflow}
 	return overflowContribution([2]f32{x, y}, final, out.overflow, cs.Overflow, parentScrolls)
 }

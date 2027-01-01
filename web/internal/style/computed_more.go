@@ -841,11 +841,11 @@ func transformValue(s *Style, w, h float32, sized bool) string {
 }
 
 func isIdent(v string) bool {
-	if v == "" || v == "auto" || strings.ContainsAny(v, " /") {
+	if v == "" || v == "auto" {
 		return false
 	}
-	_, err := strconv.Atoi(v)
-	return err != nil
+	t := css.Tokenize(v)
+	return len(t) == 1 && t[0].Kind == css.Ident
 }
 
 // gridLinesText is grid-row's or grid-column's value (start, end), or

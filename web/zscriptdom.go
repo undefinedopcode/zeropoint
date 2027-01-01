@@ -2307,6 +2307,9 @@ func (cs *computedStyle) value(prop string) string {
 					if v := b.TrackText(prop == "grid-template-rows", zpx); v != "" {
 						return v
 					}
+					if g := c.Grid; g != nil && (prop == "grid-template-rows" && g.Rows.Subgrid || prop != "grid-template-rows" && g.Columns.Subgrid) {
+						return "none" // (not in a grid, it's no subgrid)
+					}
 				}
 			}
 		}
@@ -2413,6 +2416,13 @@ func flexOrGridItem(n *dom.Node) bool {
 // cbWidth is the width of the box n's percentages of width are of: its
 // parent's content box (its containing block, for what's in flow).
 func (cs *computedStyle) cbWidth() (float32, bool) {
+	if pg := cs.e.layoutOf(cs.n); pg != nil {
+		if b := pg.BoxOf(cs.n); b != nil {
+			if w, ok := b.AreaWidth(); ok {
+				return w, true
+			}
+		}
+	}
 	p := dom.FlatParentElement(cs.n)
 	if p == nil {
 		return 0, false

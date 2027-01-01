@@ -1222,7 +1222,7 @@ func init() {
 	line := func(name string, get func(*Style) *[]css.Token) {
 		set := tokens(get, true)
 		reg(name, false, "auto", func(c *computer, v []css.Token) bool {
-			return gridLineOK(v) && set(c, v)
+			return gridLineOK(v) && set(c, c.gridLineOf(v))
 		}, field(get))
 	}
 	line("grid-column-start", func(s *Style) *[]css.Token { return &s.GridColumnStart })
@@ -1230,17 +1230,11 @@ func init() {
 	line("grid-row-start", func(s *Style) *[]css.Token { return &s.GridRowStart })
 	line("grid-row-end", func(s *Style) *[]css.Token { return &s.GridRowEnd })
 	reg("grid-auto-flow", false, "row", func(c *computer, v []css.Token) bool {
-		var ks []string
-		for _, t := range v {
-			if t.Kind == css.Ident {
-				ks = append(ks, strings.ToLower(t.Value))
-			}
+		flow, ok := autoFlow(v)
+		if ok {
+			c.s.GridAutoFlow = flow
 		}
-		if len(ks) == 0 {
-			return false
-		}
-		c.s.GridAutoFlow = strings.Join(ks, " ")
-		return true
+		return ok
 	}, field(func(s *Style) *string { return &s.GridAutoFlow }))
 	reg("column-count", false, "auto", func(c *computer, v []css.Token) bool {
 		if kw(v) == "auto" {

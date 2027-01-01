@@ -1,9 +1,11 @@
 package layout
 
 import (
+	"math"
 	"slices"
 	"strings"
 
+	zl "github.com/undefinedopcode/zeropoint/internal/layout"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/style"
 )
@@ -551,6 +553,13 @@ func (l *Layout) absoluteIn(b *Box, cx, cy, cw, ch float32) {
 			w = ratioLimits(b, room, ch)
 		case ratio && fh >= 0:
 			w = l.ratioFloor(b, ratioWidth(b, fh))
+		case orthogonal(b) && !isTable(b) && s.Width.Kind == style.Auto:
+			// (what its lines take, as long as its height or the room)
+			h := fh
+			if h < 0 {
+				h = float32(math.NaN())
+			}
+			w = l.measureAcross(b, float32(math.NaN()), h, cw, zl.Definite(roomH))[0]
 		default:
 			if isTable(b) {
 				room = min(room, cw-hz) // (no wider than what it's placed in, wherever that starts)

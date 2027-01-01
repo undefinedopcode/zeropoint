@@ -190,15 +190,14 @@ func alignOf(s string) zl.Align {
 }
 
 // sided is v, an alignment along a container's lines, with left and right
-// (the lines going from the right, if rtl), and self-start and self-end
-// where the item's own go the other way (apart), as its start and end.
-func sided(v string, rtl, apart bool) string {
+// (the lines going from the right, if rtl) as its start and end.
+func sided(v string, rtl bool) string {
 	w := lastWord(v)
 	was := v[:len(v)-len(w)]
 	switch {
-	case w == "left" && !rtl, w == "right" && rtl, w == "self-end" && apart:
+	case w == "left" && !rtl, w == "right" && rtl:
 		return was + "start"
-	case w == "left", w == "right", w == "self-start" && apart:
+	case w == "left", w == "right":
 		return was + "end"
 	}
 	return v
@@ -375,13 +374,30 @@ func (l *Layout) itemStyle(c *Box, cw, ew, ch float32, flex bool) zl.Style {
 			st.Overflow[i] = zl.Visible
 		}
 	}
-	st.AlignSelf, st.SafeSelf = alignOf(s.AlignSelf), safely(s.AlignSelf)
+	self := s.AlignSelf
+	if self == "auto" || self == "" {
+		// (by the item's own direction)
+		if v := itemsAlign(c.Parent); strings.HasPrefix(lastWord(v), "self-") {
+			self = v
+		}
+	}
+	down := !flex && turn(c.Parent.Style.WritingMode) == 0 || flex && !flexColumn(c.Parent)
+	self = selfSided(self, c.Parent, s, down)
+	st.AlignSelf, st.SafeSelf = alignOf(self), safely(self)
 	justify := s.JustifySelf
+	if !flex {
+		if justify == "auto" || justify == "" {
+			if v := c.Parent.Style.JustifyItems; strings.HasPrefix(lastWord(v), "self-") {
+				justify = v
+			}
+		}
+		justify = selfSided(justify, c.Parent, s, !down)
+	}
 	if ps := c.Parent.Style; !flex && turn(ps.WritingMode) == 0 {
 		if justify == "auto" || justify == "" {
 			justify = ps.JustifyItems // (by the item's own direction)
 		}
-		if justify = sided(justify, ps.Direction == "rtl", turn(s.WritingMode) == 0 && s.Direction != ps.Direction); lastWord(justify) == "legacy" {
+		if justify = sided(justify, ps.Direction == "rtl"); lastWord(justify) == "legacy" {
 			justify = "auto"
 		}
 	}
@@ -453,10 +469,24 @@ func (l *Layout) itemStyle(c *Box, cw, ew, ch float32, flex bool) zl.Style {
 		if c.Replaced != nil && c.Replaced.Control == "" {
 			l.keywordHeights(c, &st, cw, ch, room, av)
 		}
-		st.Synth = pctHigh(c) && (c.Replaced != nil || turn(s.WritingMode) != turn(c.Parent.Style.WritingMode))
 	}
-	if lastWord(s.AlignSelf) == "baseline" && !gridTurned(c.Parent) {
+	if flex && lastWord(s.AlignSelf) == "baseline" {
 		st.AlignSelf = flexAlign(s.AlignSelf)
+	}
+	if p := c.Parent; !flex && (gridTurned(p) || turn(p.Style.WritingMode) == 0) {
+		along := turn(p.Style.WritingMode) == 0 // (its rows go across)
+		for _, a := range []struct {
+			to         *zl.Align
+			own, items string
+			across     bool
+		}{{&st.AlignSelf, s.AlignSelf, p.Style.AlignItems, !along}, {&st.JustifySelf, s.JustifySelf, p.Style.JustifyItems, along}} {
+			if a.own == "auto" || a.own == "" {
+				a.own = a.items
+			}
+			if v, ok := baseAlign(p, c, a.own, a.across); ok {
+				*a.to = v
+			}
+		}
 	}
 	if flex {
 		st.ByContent = contentBased(c, ch)
@@ -568,11 +598,11 @@ func containerStyle(b *Box, w, h, cbH float32) zl.Style {
 	if isFlex(b) {
 		justify, align = s.FlexAlign()
 	}
-	if st.AlignItems = alignOf(align); !gridTurned(b) {
+	if st.AlignItems = alignOf(align); isFlex(b) {
 		st.AlignItems = flexAlign(align)
 	}
 	if isGrid(b) && turn(s.WritingMode) == 0 {
-		justify = sided(justify, s.Direction == "rtl", false)
+		justify = sided(justify, s.Direction == "rtl")
 	}
 	st.JustifyItems = alignOf(s.JustifyItems)
 	st.AlignContent = contentOf(s.AlignContent)
@@ -664,6 +694,9 @@ func (l *Layout) measureItem(c *Box, cb *float32, ch float32) zl.MeasureFunc {
 				return [2]float32{kh * ratio, kh}
 			}
 			return [2]float32{w, h}
+		}
+		if isGrid(c.Parent) && orthogonal(c) {
+			return l.measureAcross(c, kw, kh, cw, avail[1])
 		}
 		if s := c.Style; isTable(c) && s.MinHeight.Kind == style.Fixed {
 			// (its container's to see to)
@@ -766,7 +799,7 @@ func (l *Layout) itemSize(c *Box, cw, ch float32, avail zl.AvailableSpace, ask b
 // measureWidth is measureItem's width alone (no laying out for a height).
 func (l *Layout) measureWidth(c *Box, cw *float32, ch float32) func(known [2]float32, avail [2]zl.AvailableSpace) float32 {
 	return func(known [2]float32, avail [2]zl.AvailableSpace) float32 {
-		if c.Replaced != nil {
+		if c.Replaced != nil || isGrid(c.Parent) && orthogonal(c) {
 			return l.measureItem(c, cw, ch)(known, avail)[0]
 		}
 		hz := c.B[1] + c.B[3] + c.P[1] + c.P[3]
@@ -944,9 +977,10 @@ func (l *Layout) flexGrid(b *Box, w, ownH, pct, cbH float32) float32 {
 		}
 	}
 	if l.measuring == 0 && !isFlex(b) {
-		b.Tracks = root.Tracks
+		b.Tracks, b.tracksBefore = root.Tracks, root.Before
 		if gridTurned(b) {
 			b.Tracks[0], b.Tracks[1] = b.Tracks[1], b.Tracks[0]
+			b.tracksBefore[0], b.tracksBefore[1] = b.tracksBefore[1], b.tracksBefore[0]
 		}
 		b.lines = linesOf(b, root, gs, w)
 		b.tracksAt = tracksAt(b, root, w)
@@ -965,6 +999,7 @@ func (l *Layout) flexGrid(b *Box, w, ownH, pct, cbH float32) float32 {
 				w = n.AreaW
 			}
 		}
+		c.inArea = w
 		edges(c, max(w, 0)) // (measuring it may have made something of its auto margins)
 		hz := c.B[1] + c.B[3] + c.P[1] + c.P[3]
 		vt := c.B[0] + c.B[2] + c.P[0] + c.P[2]
@@ -1192,6 +1227,23 @@ func goesBack(s *style.Style) (x, y bool) {
 	return rtl, false
 }
 
+// selfSided is v, how flex or grid container b's item styled s is aligned
+// down the page (or across it), with self-start and self-end as the
+// container's start or end: the item's own starts where its flow does.
+func selfSided(v string, b *Box, s *style.Style, down bool) string {
+	w := lastWord(v)
+	if w != "self-start" && w != "self-end" {
+		return v
+	}
+	ix, iy := goesBack(s)
+	bx, by := goesBack(b.Style)
+	if was := v[:len(v)-len(w)]; (w == "self-start") == (down && iy == by || !down && ix == bx) {
+		return was + "start"
+	} else {
+		return was + "end"
+	}
+}
+
 // flexAlign is alignOf for a flex container's items, which may be aligned
 // by their baselines.
 func flexAlign(s string) zl.Align {
@@ -1204,10 +1256,14 @@ func flexAlign(s string) zl.Align {
 	return zl.AlignBaseline
 }
 
-// based says whether item c of flex or grid container b is aligned by a baseline,
-// and whether that's its last.
-func based(b, c *Box) (yes, last bool) {
-	if isFlex(b) && flexColumn(b) || isGrid(b) && gridTurned(b) || c.Style.Margin[0].IsAuto() || c.Style.Margin[2].IsAuto() {
+// based says whether item c of flex or grid container b is aligned by a
+// baseline down the page (or across it), and whether that's its last.
+func based(b, c *Box, across bool) (yes, last bool) {
+	m := c.Style.Margin
+	if across {
+		m[0], m[2] = m[1], m[3]
+	}
+	if isFlex(b) && flexColumn(b) != across || isGrid(b) && gridTurned(b) != across || m[0].IsAuto() || m[2].IsAuto() {
 		return false, false
 	}
 	a := c.Style.AlignSelf
@@ -1230,6 +1286,16 @@ func itemBaseline(c *Box, last bool) float32 {
 	return b
 }
 
+// baseIn is how far below the top of b (or, across, from its left) item
+// c's first or last baseline is.
+func baseIn(b, c *Box, last, across bool) float32 {
+	if across {
+		at, _ := acrossAt(b, c, last)
+		return c.X + at
+	}
+	return c.Y + itemBaseline(c, last)
+}
+
 type baseKey struct {
 	c            *Box
 	w, h, cw, ch float32
@@ -1237,7 +1303,19 @@ type baseKey struct {
 
 // baselineAt is itemBaseline of c, once it's w by h.
 func (l *Layout) baselineAt(c *Box, cb *float32, ch float32) func(w, h float32, last bool) float32 {
+	f := l.laidAt(c, cb, ch)
 	return func(w, h float32, last bool) float32 {
+		v := f(w, h)
+		if last {
+			return v.down[1]
+		}
+		return v.down[0]
+	}
+}
+
+// laidAt is where c's baselines are, once it's w by h.
+func (l *Layout) laidAt(c *Box, cb *float32, ch float32) func(w, h float32) basesAt {
+	return func(w, h float32) basesAt {
 		cw := *cb
 		k := baseKey{c, w, h, cw, ch}
 		v, ok := l.bases[k]
@@ -1254,16 +1332,17 @@ func (l *Layout) baselineAt(c *Box, cb *float32, ch float32) func(w, h float32, 
 			c.M = m
 			l.measuring--
 			c.forced, c.indefH = nil, false
-			v = [2]float32{itemBaseline(c, false), itemBaseline(c, true)}
+			for i := range 2 {
+				v.down[i] = itemBaseline(c, i == 1)
+				v.ownDown[i] = turn(c.Style.WritingMode) == 0 && [2]float32{c.Baseline, c.LastBaseline}[i] >= 0
+				v.across[i], v.ownAcross[i] = acrossAt(c.Parent, c, i == 1)
+			}
 			if l.bases == nil {
-				l.bases = map[baseKey][2]float32{}
+				l.bases = map[baseKey]basesAt{}
 			}
 			l.bases[k] = v
 		}
-		if last {
-			return v[1]
-		}
-		return v[0]
+		return v
 	}
 }
 
@@ -1272,13 +1351,26 @@ func (l *Layout) baselineAt(c *Box, cb *float32, ch float32) func(w, h float32, 
 // they're seen, an item's aligned by one if there is one, or its first's
 // and its last's.
 func (b *Box) baselines(kids []*Box, place func(i int) *zl.Layout) {
-	b.Baseline, b.LastBaseline = -1, -1
+	b.across = [2]float32{-1, -1}
+	b.baselinesIn(kids, place, false)
+	if turn(b.Style.WritingMode) != 0 {
+		b.baselinesIn(kids, place, true)
+	}
+}
+
+// baselinesIn is baselines down the page, or a vertical flow's across it.
+func (b *Box) baselinesIn(kids []*Box, place func(i int) *zl.Layout, across bool) {
+	first, final := &b.Baseline, &b.LastBaseline
+	if across {
+		first, final = &b.across[0], &b.across[1]
+	}
+	*first, *final = -1, -1
 	n := len(kids)
 	if n == 0 {
 		return
 	}
 	if isGrid(b) {
-		b.gridBaselines(kids, place)
+		b.gridBaselines(kids, place, across)
 		return
 	}
 	lines := func(i int) int { return place(i).Line }
@@ -1300,28 +1392,37 @@ func (b *Box) baselines(kids []*Box, place func(i int) *zl.Layout) {
 				if at == nil {
 					at = c
 				}
-				if yes, end := based(b, c); yes {
-					return c.Y + itemBaseline(c, end)
+				if yes, end := based(b, c, across); yes {
+					return baseIn(b, c, end, across)
 				}
 			}
 		}
 		if at == nil {
 			return -1
 		}
-		return at.Y + itemBaseline(at, last)
+		return baseIn(b, at, last, across)
 	}
-	b.Baseline, b.LastBaseline = find(lo, false), find(hi, true)
+	*first, *final = find(lo, false), find(hi, true)
 }
 
 // gridBaselines is baselines for a grid: its first and last rows with
 // anything in them.
-func (b *Box) gridBaselines(kids []*Box, place func(i int) *zl.Layout) {
+func (b *Box) gridBaselines(kids []*Box, place func(i int) *zl.Layout, across bool) {
+	// (turned, its rows are the engine's columns)
+	lines := func(i int) (line, lastLine, col int) {
+		if p := place(i); !across {
+			return p.Line, p.LastLine, p.Col
+		} else {
+			return p.Col, p.LastCol, p.Line
+		}
+	}
 	find := func(last bool) float32 {
 		row := func(i int) int {
+			line, lastLine, _ := lines(i)
 			if last {
-				return -place(i).LastLine
+				return -lastLine
 			}
-			return place(i).Line
+			return line
 		}
 		first := row(0)
 		for i := range kids {
@@ -1334,15 +1435,15 @@ func (b *Box) gridBaselines(kids []*Box, place func(i int) *zl.Layout) {
 			if row(i) != first {
 				continue
 			}
-			col := place(i).Col
+			line, lastLine, col := lines(i)
 			if last {
 				col = -col
 			}
 			if at == nil || col < atCol {
 				at, atCol = c, col
 			}
-			yes, e := based(b, c)
-			if own := place(i); e != last && own.Line != own.LastLine {
+			yes, e := based(b, c, across)
+			if e != last && line != lastLine {
 				yes = false // (it's aligned with another row's)
 			}
 			if yes && (by == nil || end != last && e == last || col < byCol && (e == last || end != last)) {
@@ -1350,11 +1451,15 @@ func (b *Box) gridBaselines(kids []*Box, place func(i int) *zl.Layout) {
 			}
 		}
 		if by != nil {
-			return by.Y + itemBaseline(by, end)
+			return baseIn(b, by, end, across)
 		}
-		return at.Y + itemBaseline(at, last)
+		return baseIn(b, at, last, across)
 	}
-	b.Baseline, b.LastBaseline = find(false), find(true)
+	if across {
+		b.across = [2]float32{find(false), find(true)}
+	} else {
+		b.Baseline, b.LastBaseline = find(false), find(true)
+	}
 }
 
 // lineBase is the baseline b, an atomic inline, sits on its line by: its
@@ -1422,6 +1527,7 @@ func (l *Layout) engineTree(b *Box, w, ownH, pct, cbH float32) (*zl.Node, []*Box
 		}
 		n := &zl.Node{Style: st, Measure: l.measureItem(c, cb, pct), MeasureWidth: l.measureWidth(c, cb, pct),
 			Baseline:  l.baselineAt(c, cb, pct),
+			BaseAt:    l.baseAt(b, c, cb, pct),
 			WidthFree: c.Replaced == nil} // (a replaced item's width can come of its height: its ratio)
 		if byArea {
 			n.InArea = func(aw float32) {
@@ -1479,7 +1585,7 @@ func (l *Layout) subgridNode(c *Box, n *zl.Node, in *gridSetup, w, pct float32) 
 		cst := l.itemStyle(cc, w, w, pct, false)
 		cg.place(cc, &cst)
 		cn := &zl.Node{Style: cst, Measure: l.measureItem(cc, &w, pct), MeasureWidth: l.measureWidth(cc, &w, pct),
-			Baseline: l.baselineAt(cc, &w, pct), WidthFree: cc.Replaced == nil}
+			BaseAt: l.baseAt(c, cc, &w, pct), WidthFree: cc.Replaced == nil}
 		if isSubgrid(cc) {
 			l.subgridNode(cc, cn, cg, w, pct)
 		}

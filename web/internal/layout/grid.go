@@ -49,6 +49,12 @@ func gridTrack(t style.TrackSize, base float32) zl.Track {
 		return zl.TrackAuto, 0
 	}
 	if t.Max.Kind == style.TrackFitContent {
+		if t.Max.Len.HasPct() && base < 0 {
+			return zl.Track{Kind: zl.TrackFitContent, MaxValue: float32(math.Inf(1))}
+		}
+		if t.Max.Len.HasPct() {
+			return zl.Track{Kind: zl.TrackFitContent, MaxValue: max(0, t.Max.Len.Resolve(base))}
+		}
 		_, v := fn(style.TrackFn{Kind: style.TrackLen, Len: t.Max.Len})
 		return zl.Track{Kind: zl.TrackFitContent, MaxValue: v}
 	}
@@ -539,9 +545,9 @@ func (g *gridLines) span(c *Box, axis int, org, at, size float32) (float32, floa
 // TrackText is grid container b's grid-template-columns (or -rows) as laid
 // out: its tracks' sizes, with their lines' names ("" if it has none).
 func (b *Box) TrackText(rows bool, px func(float32) string) string {
-	ts, g := b.Tracks[0], b.Style.Grid
+	ts, g, before := b.Tracks[0], b.Style.Grid, b.tracksBefore[0]
 	if rows {
-		ts = b.Tracks[1]
+		ts, before = b.Tracks[1], b.tracksBefore[1]
 	}
 	if g == nil {
 		g = &style.Grid{Columns: style.TrackList{AutoAt: -1}, Rows: style.TrackList{AutoAt: -1}}
@@ -573,12 +579,12 @@ func (b *Box) TrackText(rows bool, px func(float32) string) string {
 	}
 	avail, least := repeatRoom(b, size, across)
 	_, names, _ := expand(tl, size, avail, least, gapOf(gap, size))
-	if len(ts) < len(names)-1 {
+	if len(ts) < len(names)-1+before {
 		names = nil // (not the tracks it says)
 	}
 	var out []string
 	line := func(i int) {
-		if i < len(names) && len(names[i]) > 0 {
+		if i -= before; i >= 0 && i < len(names) && len(names[i]) > 0 {
 			out = append(out, "["+strings.Join(names[i], " ")+"]")
 		}
 	}
@@ -598,4 +604,13 @@ func boxEdges(b *Box, across bool) float32 {
 		return b.B[1] + b.B[3] + b.P[1] + b.P[3]
 	}
 	return b.B[0] + b.B[2] + b.P[0] + b.P[2]
+}
+
+// AreaWidth is the width of the area b, an item of a grid, is in, which
+// its percentages are of (ok: it's one, laid out).
+func (b *Box) AreaWidth() (float32, bool) {
+	if p := b.Parent; p == nil || p.Style == nil || !isGrid(p) || isAbs(b) {
+		return 0, false
+	}
+	return b.inArea, b.inArea > 0
 }

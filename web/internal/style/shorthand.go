@@ -734,6 +734,8 @@ func init() {
 		cols := none
 		if len(p) == 2 {
 			cols = p[1]
+		} else if !slices.ContainsFunc(v, func(t css.Token) bool { return t.Kind == css.String }) {
+			return nil // (rows alone aren't one)
 		}
 		// Rows with area strings: "a a" 100px "b b" auto → areas and rows.
 		if !slices.ContainsFunc(p[0], func(t css.Token) bool { return t.Kind == css.String }) {

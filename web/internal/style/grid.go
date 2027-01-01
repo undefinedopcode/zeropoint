@@ -498,3 +498,97 @@ func gridLine(ts []css.Token) GridLine {
 	}
 	return l
 }
+
+// gridLineParts are what a grid-column-start and the like are made of: its
+// number ("" if it has none), its name, and whether it's a span.
+func gridLineParts(v []css.Token) (num, name []css.Token, span bool) {
+	for _, w := range words(css.TrimWS(v)) {
+		switch {
+		case w[0].IsIdent("span"):
+			span = true
+		case w[0].Kind == css.Ident:
+			name = w
+		default:
+			num = w
+		}
+	}
+	return num, name, span
+}
+
+// gridLineText is a grid-column-start and the like as it's read back:
+// span, its number, then its name, a span of one left out if it's named.
+func gridLineText(v []css.Token) (string, bool) {
+	if kw(v) == "auto" {
+		return "auto", true
+	}
+	num, name, span := gridLineParts(v)
+	var out []string
+	if span {
+		out = append(out, "span")
+	}
+	if num != nil && !(span && name != nil && len(num) == 1 && num[0].Num == 1) {
+		n := normalizer{}
+		n.tokens(num)
+		out = append(out, strings.TrimSpace(n.sb.String()))
+	}
+	if name != nil {
+		out = append(out, css.Serialize(name))
+	}
+	return strings.Join(out, " "), len(out) > 0
+}
+
+// gridLineOf is v computed: its number worked out (a span's no less than
+// one), its parts in order.
+func (c *computer) gridLineOf(v []css.Token) []css.Token {
+	num, name, span := gridLineParts(v)
+	if num != nil {
+		if n, ok := c.u.parseInteger(num); ok {
+			if span {
+				n = max(1, n)
+			}
+			num = numToks(float64(n), "")
+		}
+	}
+	var out [][]css.Token
+	if span {
+		out = append(out, css.Tokenize("span"))
+	}
+	if num != nil && !(span && name != nil && num[0].Kind == css.Number && num[0].Num == 1) {
+		out = append(out, num)
+	}
+	if name != nil {
+		out = append(out, name)
+	}
+	return join(out)
+}
+
+// autoFlow reads a grid-auto-flow: row or column, and dense.
+func autoFlow(v []css.Token) (string, bool) {
+	way, dense := "", false
+	for _, w := range words(v) {
+		switch k := kw(w); {
+		case (k == "row" || k == "column") && way == "":
+			way = k
+		case k == "dense" && !dense:
+			dense = true
+		default:
+			return "", false
+		}
+	}
+	switch {
+	case way == "" && !dense:
+		return "", false
+	case dense && way == "column":
+		return "column dense", true
+	case dense:
+		return "dense", true
+	}
+	return way, true
+}
+
+func init() {
+	for _, p := range []string{"grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end"} {
+		canonical[p] = gridLineText
+	}
+	canonical["grid-auto-flow"] = autoFlow
+}

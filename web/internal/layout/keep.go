@@ -84,6 +84,7 @@ type layKey struct {
 type layOut struct {
 	w, h, base, last float32
 	up               float32
+	across           [2]float32
 	m, b, p          [4]float32
 	rel              [2]float32
 	top, bottom      mstrut
@@ -110,11 +111,11 @@ type kept struct {
 const keptSizes = 6
 
 func (b *Box) layOut() layOut {
-	return layOut{b.W, b.H, b.Baseline, b.LastBaseline, b.lineUp, b.M, b.B, b.P, b.rel, b.top, b.bottom, b.topAlone, b.selfCollapse}
+	return layOut{b.W, b.H, b.Baseline, b.LastBaseline, b.lineUp, b.across, b.M, b.B, b.P, b.rel, b.top, b.bottom, b.topAlone, b.selfCollapse}
 }
 
 func (b *Box) setOut(o *layOut) {
-	b.W, b.H, b.Baseline, b.LastBaseline, b.lineUp, b.M, b.B, b.P, b.rel = o.w, o.h, o.base, o.last, o.up, o.m, o.b, o.p, o.rel
+	b.W, b.H, b.Baseline, b.LastBaseline, b.lineUp, b.across, b.M, b.B, b.P, b.rel = o.w, o.h, o.base, o.last, o.up, o.across, o.m, o.b, o.p, o.rel
 	b.top, b.bottom, b.topAlone, b.selfCollapse = o.top, o.bottom, o.alone, o.through
 }
 
