@@ -37,6 +37,7 @@ import "C"
 import (
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 	"unsafe"
@@ -327,14 +328,66 @@ var pasteboardTypes = map[string]string{
 	"text/plain": "public.utf8-plain-text",
 }
 
-func (d *Display) SetClipboardData(mime string, data []byte) {
+// SetClipboardData puts what's in items, one thing in several types, on
+// the clipboard (a type macOS has no name for goes by its MIME type).
+func (d *Display) SetClipboardData(items []platform.ClipData) {
+	C.cp_clipboard_clear()
+	for _, it := range items {
+		t, ok := pasteboardTypes[it.MIME]
+		if !ok {
+			t = it.MIME
+		}
+		ct := C.CString(t)
+		var p unsafe.Pointer
+		if len(it.Data) > 0 {
+			p = unsafe.Pointer(&it.Data[0])
+		}
+		C.cp_clipboard_add(ct, p, C.int(len(it.Data)))
+		C.free(unsafe.Pointer(ct))
+	}
+}
+
+// ClipboardTypes are the clipboard's MIME types.
+func (d *Display) ClipboardTypes() []string {
+	cs := C.cp_clipboard_types()
+	if cs == nil {
+		return nil
+	}
+	defer C.free(unsafe.Pointer(cs))
+	var out []string
+	for _, t := range strings.Split(C.GoString(cs), "\n") {
+		for m, name := range pasteboardTypes {
+			if t == name {
+				t = m
+				break
+			}
+		}
+		if strings.Contains(t, "/") && !slices.Contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	// (a picture is given as PNG whichever it is)
+	if slices.Contains(out, "image/tiff") && !slices.Contains(out, "image/png") {
+		out = append(out, "image/png")
+	}
+	return out
+}
+
+// ClipboardData is the clipboard's data of type mime.
+func (d *Display) ClipboardData(mime string) ([]byte, bool) {
 	t, ok := pasteboardTypes[mime]
-	if !ok || len(data) == 0 {
-		return
+	if !ok {
+		t = mime
 	}
 	ct := C.CString(t)
 	defer C.free(unsafe.Pointer(ct))
-	C.cp_set_clipboard_data(ct, unsafe.Pointer(&data[0]), C.int(len(data)))
+	var n C.int
+	p := C.cp_clipboard_data(ct, &n)
+	if p == nil {
+		return nil, false
+	}
+	defer C.free(p)
+	return C.GoBytes(p, n), true
 }
 
 func (d *Display) Clipboard(primary bool) (string, bool) {

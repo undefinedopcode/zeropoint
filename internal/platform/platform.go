@@ -227,6 +227,12 @@ type GlassWindow interface {
 	GlassSupported() bool
 }
 
+// ClipData is what's on the clipboard, in one of its types.
+type ClipData struct {
+	MIME string
+	Data []byte
+}
+
 // Display is a connection to the windowing system: it makes windows,
 // waits for their events, and holds what's shared between them (the
 // clipboard, the keyboard's modifiers). It's driven from one OS thread.
@@ -242,7 +248,13 @@ type Display interface {
 	// Mods is the keyboard's modifiers now (zeropoint's Mod flags).
 	Mods() uint32
 	SetClipboard(text string, primary bool)
-	SetClipboardData(mime string, data []byte)
+	// SetClipboardData puts one thing on the clipboard, in each of the
+	// types given.
+	SetClipboardData(items []ClipData)
+	// ClipboardTypes are the MIME types of what's on the clipboard, and
+	// ClipboardData what it is in one of them.
+	ClipboardTypes() []string
+	ClipboardData(mime string) ([]byte, bool)
 	// Clipboard is the clipboard's (or primary selection's) text.
 	Clipboard(primary bool) (string, bool)
 	// FractionalScaling reports whether windows may have non-integer

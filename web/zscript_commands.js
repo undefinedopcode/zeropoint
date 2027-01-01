@@ -7384,77 +7384,289 @@ commands.inserthorizontalrule = {
 //@}
 ///// The insertHTML command /////
 //@{
+// (Not the specification's, which puts the nodes in as they are: pasted
+// paragraphs join the ones they're put in, as Chrome's. The first's words
+// go on from what's before the caret, the last's are gone on from by what's
+// after it, what's between stays as it is.)
 commands.inserthtml = {
     preservesOverrides: true,
     action: function(value) {
-        // "Delete the selection."
+        var over = !getActiveRange().collapsed;
         deleteSelection();
-
-        // "If the active range's start node is neither editable nor an editing
-        // host, return true."
         if (!isEditable(getActiveRange().startContainer)
         && !isEditingHost(getActiveRange().startContainer)) {
             return true;
         }
-
-        // "Let frag be the result of calling createContextualFragment(value)
-        // on the active range."
         var frag = getActiveRange().createContextualFragment(value);
-
-        // "Let last child be the lastChild of frag."
-        var lastChild = frag.lastChild;
-
-        // "If last child is null, return true."
-        if (!lastChild) {
+        if (!frag.lastChild) {
             return true;
         }
-
-        // "Let descendants be all descendants of frag."
-        var descendants = getDescendants(frag);
-
-        // "If the active range's start node is a block node:"
-        if (isBlockNode(getActiveRange().startContainer)) {
-            // "Let collapsed block props be all editable collapsed block prop
-            // children of the active range's start node that have index
-            // greater than or equal to the active range's start offset."
-            //
-            // "For each node in collapsed block props, remove node from its
-            // parent."
-            [].filter.call(getActiveRange().startContainer.childNodes, function(node) {
-                return isEditable(node)
-                    && isCollapsedBlockProp(node)
-                    && getNodeIndex(node) >= getActiveRange().startOffset;
-            }).forEach(function(node) {
-                node.parentNode.removeChild(node);
-            });
-        }
-
-        // "Call insertNode(frag) on the active range."
-        getActiveRange().insertNode(frag);
-
-        // "If the active range's start node is a block node with no visible
-        // children, call createElement("br") on the context object and append
-        // the result as the last child of the active range's start node."
-        if (isBlockNode(getActiveRange().startContainer)
-        && ![].some.call(getActiveRange().startContainer.childNodes, isVisible)) {
-            getActiveRange().startContainer.appendChild(document.createElement("br"));
-        }
-
-        // "Call collapse() on the context object's Selection, with last
-        // child's parent as the first argument and one plus its index as the
-        // second."
-        getActiveRange().setStart(lastChild.parentNode, 1 + getNodeIndex(lastChild));
-        getActiveRange().setEnd(lastChild.parentNode, 1 + getNodeIndex(lastChild));
-
-        // "Fix disallowed ancestors of each member of descendants."
-        for (var i = 0; i < descendants.length; i++) {
-            fixDisallowedAncestors(descendants[i]);
-        }
-
-        // "Return true."
+        var nodes = getDescendants(frag);
+        var styled = nodes.filter(function(n) { return n.nodeType == Node.ELEMENT_NODE && n.hasAttribute("style"); });
+        putIn(frag, styled, over);
+        nodes.forEach(function(n) { if (n.parentNode) fixDisallowedAncestors(n); });
+        dropStyles(styled);
         return true;
     }
 };
+
+// joins says whether pasted block el gives its words to the paragraph it's
+// put in, block, rather than staying a block.
+function joins(el, block) {
+    return (isHtmlElement(el, ["p", "div", "section", "article", "aside", "header", "footer", "nav", "main", "form", "address", "center"]) || isHtmlElement(el, ["pre"]) && el.textContent.indexOf("\n") < 0
+        || isHtmlElement(el, ["h1", "h2", "h3", "h4", "h5", "h6"]) && el.localName == block.localName)
+        && ![].some.call(el.children, isProhibitedParagraphChild);
+}
+
+// blank says whether nothing's to be seen of node.
+function blank(node) {
+    if (node.nodeType == Node.TEXT_NODE) return !/[^ \t\r\n\f]/.test(node.data) && !/^(pre|break-spaces)/.test(getComputedStyle(node.parentNode).whiteSpace);
+    return node.nodeType != Node.ELEMENT_NODE || node.localName != "br" && !node.firstChild && namesOfElementsWithInlineContents.indexOf(node.localName) >= 0;
+}
+
+// putIn puts frag where the caret is, and the caret at its end. styled
+// gains the elements made to keep a joined paragraph's style. (over: in
+// place of something.)
+function putIn(frag, styled, over) {
+    var range = getActiveRange(), node = range.startContainer, offset = range.startOffset;
+    var host = getEditingHostOf(node) || node;
+    // (a wrapper of paragraphs that's no block of its own, Google Docs' <b>)
+    for (var w = frag.firstElementChild; w; w = w.nextElementSibling) {
+        if (!isProhibitedParagraphChild(w) && isHtmlElement(w, ["b", "span"]) && [].some.call(w.children, isProhibitedParagraphChild)) {
+            var first = w.firstChild;
+            w.replaceWith.apply(w, w.childNodes);
+            w = first.nodeType == Node.ELEMENT_NODE ? first : first.nextElementSibling;
+            if (!w) break;
+        }
+    }
+    // What's put in, paragraph by paragraph: a block, or a run of the rest.
+    var items = [], run = null;
+    [].slice.call(frag.childNodes).forEach(function(n) {
+        if (isProhibitedParagraphChild(n)) {
+            items.push({block: n});
+            run = null;
+        } else if (run) run.nodes.push(n);
+        else if (!(n.nodeType == Node.TEXT_NODE && !/[^ \t\r\n\f]/.test(n.data) && frag.childNodes.length > 1 && (!n.previousSibling || isProhibitedParagraphChild(n.previousSibling)) && (!n.nextSibling || isProhibitedParagraphChild(n.nextSibling)))) {
+            items.push(run = {nodes: [n]});
+        }
+    });
+    if (!items.length) return;
+
+    // Where: between two nodes of block, the caret's paragraph or what its
+    // lines are straight in (an editor, a list item, a cell), out of the
+    // elements there that are only style.
+    var block = node;
+    while (block != host && !isBlockNode(block)) block = block.parentNode;
+    if (node.nodeType == Node.TEXT_NODE && node != block) {
+        var at = node;
+        if (offset > 0) at = offset < node.length ? node.splitText(offset) : null;
+        offset = at ? getNodeIndex(at) : getNodeIndex(node) + 1;
+        node = node.parentNode;
+    }
+    var unstyled = items.length == 1 && !items[0].block && items[0].nodes.every(function(n) { return n.nodeType == Node.TEXT_NODE || n.localName == "br"; });
+    for (var up = node; up != block && !unstyled; up = up.parentNode) { // (plain words look as those around them)
+        if (!onlyStyle(up) && items.length == 1 && !items[0].block) continue;
+        while (node != up.parentNode) { // (split it there)
+            var parent = node.parentNode, index = getNodeIndex(node);
+            if (offset > 0 && offset < node.childNodes.length) {
+                var rest = node.cloneNode(false);
+                rest.removeAttribute("id");
+                while (node.childNodes[offset]) rest.appendChild(node.childNodes[offset]);
+                parent.insertBefore(rest, node.nextSibling);
+            }
+            if (offset > 0) index++;
+            if (!node.firstChild) {
+                index = getNodeIndex(node);
+                node.remove();
+            }
+            node = parent;
+            offset = index;
+        }
+    }
+    var ref = node.childNodes[offset] || null, last = null; // what's after the caret; what's been put in last
+    function put(n, where, before) { where.insertBefore(n, before); last = n; }
+    if (items.length == 1 && !items[0].block && (node != block || ref)) {
+        // (words, in the line)
+        items[0].nodes.forEach(function(n) { put(n, node, ref); });
+        if (ref && ref.localName == "br" && !ref.nextSibling && last.localName != "br") ref.remove();
+        caretAfter();
+        return;
+    }
+    function inLine(n, back) { // the next thing seen from n on, if it's in the same line
+        while (n && blank(n)) n = back ? n.previousSibling : n.nextSibling;
+        return n && !isBlockNode(n) && n.localName != "br" ? n : null;
+    }
+    var before = inLine(ref ? ref.previousSibling : block.lastChild, true), after = inLine(ref, false);
+    var single = items.length == 1, start = items[0], end = items[items.length - 1];
+    var splits = block != host && isHtmlElement(block, ["p", "div", "pre", "h1", "h2", "h3", "h4", "h5", "h6"]);
+    var empty = ![].some.call(block.childNodes, function(n) { return !blank(n) && !(n.localName == "br" && !n.nextSibling); });
+    if (empty) { // (but what keeps its line open)
+        [].slice.call(block.childNodes).forEach(function(n) { if (n.nodeType != Node.COMMENT_NODE) n.remove(); });
+        ref = null;
+    }
+
+    // A list in a list item: its items, in that list.
+    var li = block.closest("li");
+    if (li && single && start.block && isHtmlElement(start.block, ["ul", "ol"]) && getEditingHostOf(li) == host && li != host && block == li) {
+        var next = li.nextSibling;
+        if (after) {
+            var tail = li.cloneNode(false);
+            tail.removeAttribute("id");
+            while (ref) { var n = ref.nextSibling; tail.appendChild(ref); ref = n; }
+            li.parentNode.insertBefore(tail, next);
+            next = tail;
+        }
+        [].slice.call(start.block.childNodes).forEach(function(n) { if (!blank(n)) put(n, li.parentNode, next); });
+        if (!before) li.remove();
+        caretAfter();
+        return;
+    }
+
+    // words are an item's, out of its block if that joins (in a span, if
+    // the block had a style).
+    function words(item) {
+        if (!item.block) return item.nodes;
+        var style = item.block.getAttribute("style"), kids = [].slice.call(item.block.childNodes);
+        if (kids.length && kids[kids.length - 1].localName == "br") kids.pop();
+        if (!style || !kids.length) return kids;
+        var span = document.createElement("span");
+        span.setAttribute("style", style);
+        kids.forEach(function(k) { span.appendChild(k); });
+        styled.push(span);
+        return [span];
+    }
+    var joinStart = !!before && (!start.block || joins(start.block, block));
+    var joinEnd = !!after && !(single && joinStart) && (!end.block || joins(end.block, block));
+
+    if (over && isHtmlElement(block, ["div"]) && !joinStart && !joinEnd) splits = false; // (as Chrome: a <div> takes a block in the place of its words)
+    if (splits && !empty) {
+        var home = block.parentNode;
+        if (single && (joinStart || joinEnd)) {
+            words(start).forEach(function(n) { put(n, block, ref); });
+            caretAfter();
+            return;
+        }
+        var head = block, rear = null, keep = ref; // the paragraph's two halves
+        if (!before) {
+            rear = block;
+            head = null;
+        } else if (after) {
+            rear = block.cloneNode(false);
+            rear.removeAttribute("id");
+            while (ref) { var n = ref.nextSibling; rear.appendChild(ref); ref = n; }
+            home.insertBefore(rear, block.nextSibling);
+            keep = rear.firstChild;
+        }
+        var stop = rear || head.nextSibling;
+        if (joinStart) words(start).forEach(function(n) { put(n, head, head == block && !rear ? keep : null); });
+        items.slice(joinStart ? 1 : 0, joinEnd ? -1 : undefined).forEach(function(item) {
+            var b = item.block;
+            if (!b) {
+                b = block.cloneNode(false);
+                b.removeAttribute("id");
+                item.nodes.forEach(function(n) { b.appendChild(n); });
+            }
+            put(b, home, stop);
+        });
+        if (joinEnd) {
+            var w = words(end);
+            w.forEach(function(n) { put(n, rear, keep); });
+            if (!w.length) return caretAt(rear, getNodeIndex(keep));
+        }
+        caretAfter();
+        return;
+    }
+
+    // Straight in an editor, an item, a cell: lines are broken where no
+    // block does it.
+    var open = before; // whether what's before is a line that hasn't ended
+    items.forEach(function(item, i) {
+        var joined = i == 0 && joinStart || item == end && joinEnd;
+        if (item.block && !joined) {
+            put(item.block, node, ref);
+            open = false;
+            return;
+        }
+        if (open && i > 0) put(document.createElement("br"), node, ref);
+        words(item).forEach(function(n) { put(n, node, ref); });
+        open = true;
+    });
+    if (!open && ref && ref.localName == "br") ref.remove();
+    if (empty && splits && items.some(function(i) { return i.block; })) { // (a paragraph with nothing in it gives way)
+        if (isHtmlElement(block, ["div"])) return caretAfter();
+        while (block.firstChild) block.parentNode.insertBefore(block.firstChild, block);
+        block.remove();
+    }
+    caretAfter();
+
+    function caretAt(n, i) { moveCaret(n, i); }
+    function caretAfter() { // at the end of what's been put in last
+        var n = last;
+        if (!n) return;
+        while (n.lastChild && isEditable(n) && !(n.lastChild.localName == "br" && !n.lastChild.nextSibling)) n = n.lastChild;
+        if (n.nodeType == Node.TEXT_NODE) caretAt(n, n.length);
+        else if (n.lastChild && n.lastChild.localName == "br") caretAt(n, n.childNodes.length - 1);
+        else if (!n.firstChild && (isProhibitedParagraphChild(n) && n.localName != "hr" || n.localName == "span")) caretAt(n, 0);
+        else caretAt(n.parentNode, getNodeIndex(n) + 1);
+    }
+}
+
+// moveCaret puts the caret, and the active range, at (node, offset). (The
+// selection may have another range by now than the one commands began with.)
+function moveCaret(node, offset) {
+    getSelection().collapse(node, offset);
+    globalRange = getSelection().getRangeAt(0);
+}
+
+// onlyStyle says whether el is there only for how its words look.
+function onlyStyle(el) {
+    return isHtmlElement(el, ["b", "strong", "i", "em", "u", "s", "strike", "del", "sub", "sup", "font", "small", "code"])
+        || isHtmlElement(el, ["span"]) && [].every.call(el.attributes, function(a) { return a.name == "style"; });
+}
+
+// dropStyles takes from what's been pasted the styles it would have where
+// it is anyway (what's copied says all it had where it came from).
+var droppable = ["color", "font-family", "font-size", "font-style", "font-variant-ligatures", "font-variant-caps", "font-weight", "letter-spacing", "orphans",
+    "text-align", "text-indent", "text-transform", "widows", "word-spacing", "-webkit-text-stroke-width", "white-space", "text-decoration-thickness",
+    "text-decoration-style", "text-decoration-color", "display", "float"];
+function dropStyles(els) {
+    els = els.filter(function(el) { return el.isConnected && el.style; });
+    if (!els.length) return;
+    var took = els.map(function(el) {
+        var c = getComputedStyle(el), list = [];
+        droppable.forEach(function(p) {
+            var v = el.style.getPropertyValue(p);
+            if (v != "" && (p != "display" && p != "float" || el.localName == "span")) list.push([p, v, el.style.getPropertyPriority(p), c.getPropertyValue(p)]);
+        });
+        return list;
+    });
+    els.forEach(function(el, i) { took[i].forEach(function(t) { el.style.removeProperty(t[0]); }); });
+    // (what made a difference is put back, and what that changes again)
+    for (var again = true; again;) {
+        again = false;
+        var back = [];
+        els.forEach(function(el, i) {
+            var c = getComputedStyle(el);
+            took[i] = took[i].filter(function(t) {
+                if (c.getPropertyValue(t[0]) == t[3]) return true;
+                back.push([el, t]);
+                return false;
+            });
+        });
+        back.forEach(function(b) { b[0].style.setProperty(b[1][0], b[1][1], b[1][2]); again = true; });
+    }
+    els.forEach(function(el) {
+        if (el.style.length) return;
+        el.removeAttribute("style");
+        if (el.localName == "span" && !el.attributes.length) { // (the caret stays where it is)
+            var range = getActiveRange(), sc = range.startContainer, so = range.startOffset, parent = el.parentNode, index = getNodeIndex(el);
+            while (el.firstChild) parent.insertBefore(el.firstChild, el);
+            el.remove();
+            if (sc == el) moveCaret(parent, index + so);
+            else if (sc.parentNode == parent || parent.contains(sc)) moveCaret(sc, so);
+        }
+    });
+}
 
 //@}
 ///// The insertImage command /////

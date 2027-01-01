@@ -24,7 +24,7 @@ note(navigator.clipboard.writeText("early"));
 note(navigator.clipboard.readText());
 note(navigator.clipboard.write([new ClipboardItem({"text/plain": new Blob(["item text"]), "text/html": "<b>x</b>"})]));`)
 	waitFor(t, z, "log.length >= 3")
-	if got := eval(t, z, "log.join('|')"); got != "ok|NotAllowedError: Read permission denied.|ok" {
+	if got := eval(t, z, "log.sort().join('|')"); got != "NotAllowedError: Read permission denied.|ok|ok" {
 		t.Fatalf("with a press: %s", got)
 	}
 	var copied []string

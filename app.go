@@ -34,9 +34,11 @@
 package zeropoint
 
 import (
+	"bytes"
 	"log"
 	"os"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -80,7 +82,9 @@ type system interface {
 	Wake()
 	Mods() uint32
 	SetClipboard(text string, primary bool)
-	SetClipboardData(mime string, data []byte)
+	SetClipboardData(items []platform.ClipData)
+	ClipboardTypes() []string
+	ClipboardData(mime string) ([]byte, bool)
 	Clipboard(primary bool) (string, bool)
 }
 
@@ -92,8 +96,21 @@ func (a *App) SetClipboard(text string) {
 // SetClipboardData puts data of a MIME type on the clipboard: an image as
 // "image/png", say (safe from any goroutine).
 func (a *App) SetClipboardData(mime string, data []byte) {
-	data = append([]byte(nil), data...)
-	a.Post(func() { a.sys.SetClipboardData(mime, data) })
+	a.SetClipboardItems(ClipData{MIME: mime, Data: data})
+}
+
+// ClipData is something on the clipboard, in one of its MIME types.
+type ClipData = platform.ClipData
+
+// SetClipboardItems puts one thing on the clipboard, in each of the types
+// given, from which whoever pastes it takes what it can use: formatted
+// text as "text/html" and "text/plain", say (safe from any goroutine).
+func (a *App) SetClipboardItems(items ...ClipData) {
+	items = slices.Clone(items)
+	for i := range items {
+		items[i].Data = bytes.Clone(items[i].Data)
+	}
+	a.Post(func() { a.sys.SetClipboardData(items) })
 }
 
 // Clipboard is the clipboard's text, if it has any. It waits for the event
@@ -111,6 +128,30 @@ func (a *App) Clipboard() (string, bool) {
 	})
 	r := <-ch
 	return r.s, r.ok
+}
+
+// ClipboardTypes are the MIME types of what's on the clipboard. (As
+// Clipboard, it's for the app's own goroutines.)
+func (a *App) ClipboardTypes() []string {
+	ch := make(chan []string, 1)
+	a.Post(func() { ch <- a.sys.ClipboardTypes() })
+	return <-ch
+}
+
+// ClipboardData is what's on the clipboard, in one of its types. (As
+// Clipboard, it's for the app's own goroutines.)
+func (a *App) ClipboardData(mime string) ([]byte, bool) {
+	type res struct {
+		b  []byte
+		ok bool
+	}
+	ch := make(chan res, 1)
+	a.Post(func() {
+		b, ok := a.sys.ClipboardData(mime)
+		ch <- res{b, ok}
+	})
+	r := <-ch
+	return r.b, r.ok
 }
 
 // NewApp connects to the windowing system. Call it, and Run, from the

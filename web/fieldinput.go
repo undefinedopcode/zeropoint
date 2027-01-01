@@ -324,25 +324,30 @@ func (z *Zero) fieldKey(f *zfield, k zp.WebKey) bool {
 	if kind != "paste" && f.kind == fieldPassword {
 		return true
 	}
-	canceled, put, hasPut := js.fieldClip(kind, k.Paste, f.n)
-	if canceled && hasPut {
-		z.copyText(put)
+	canceled, put := js.fieldClip(kind, k, f.n)
+	if canceled && put != nil {
+		z.copyPairs(put)
 	}
 	return !canceled && z.form == fm
 }
 
 // fieldClip has the page hear of the clipboard used in field n: canceled,
 // it's done with it itself, and put is what it put there.
-func (e *scriptEnv) fieldClip(kind, text string, n *dom.Node) (canceled bool, put string, hasPut bool) {
+func (e *scriptEnv) fieldClip(kind string, k zp.WebKey, n *dom.Node) (canceled bool, put [][2]string) {
 	if e.clipFn.IsUndefined() {
-		return false, "", false
+		return false, nil
 	}
-	o := e.call(e.clipFn, js.Undefined, js.Str("field"+kind), js.Str(text), e.wrap(n)).Object()
+	t := js.Undefined
+	if kind == "paste" {
+		var done func()
+		t, done = e.pasteTransfer(pasteOf(k))
+		defer done()
+	}
+	o := e.call(e.clipFn, js.Undefined, js.Str("field"+kind), js.Str(k.Paste), e.wrap(n), js.Undefined, t).Object()
 	if o == nil {
-		return false, "", false
+		return false, nil
 	}
-	p := o.Get("1")
-	return o.Get("0").Truthy(), p.String(), p.IsString()
+	return o.Get("0").Truthy(), pairs(o.Get("1"))
 }
 
 // limit is what may be typed in f (zp.El.Limit), nil for anything: no more

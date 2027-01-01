@@ -1136,11 +1136,42 @@ void cp_set_clipboard(const char *text) {
 	}
 }
 
-void cp_set_clipboard_data(const char *type, const void *data, int len) {
+void cp_clipboard_clear(void) {
+	@autoreleasepool {
+		[[NSPasteboard generalPasteboard] clearContents];
+	}
+}
+
+void cp_clipboard_add(const char *type, const void *data, int len) {
+	@autoreleasepool {
+		NSData *b = len > 0 ? [NSData dataWithBytes:data length:len] : [NSData data];
+		[[NSPasteboard generalPasteboard] setData:b forType:[NSString stringWithUTF8String:type]];
+	}
+}
+
+char *cp_clipboard_types(void) {
+	@autoreleasepool {
+		NSArray *types = [[NSPasteboard generalPasteboard] types];
+		return types ? strdup([types componentsJoinedByString:@"\n"].UTF8String) : NULL;
+	}
+}
+
+void *cp_clipboard_data(const char *type, int *len) {
 	@autoreleasepool {
 		NSPasteboard *pb = [NSPasteboard generalPasteboard];
-		[pb clearContents];
-		[pb setData:[NSData dataWithBytes:data length:len] forType:[NSString stringWithUTF8String:type]];
+		NSString *t = [NSString stringWithUTF8String:type];
+		NSData *b = [pb dataForType:t];
+		if (!b && [t isEqualToString:NSPasteboardTypePNG]) {
+			// (screenshots and many apps give a TIFF)
+			NSData *tiff = [pb dataForType:NSPasteboardTypeTIFF];
+			NSBitmapImageRep *rep = tiff ? [NSBitmapImageRep imageRepWithData:tiff] : nil;
+			b = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+		}
+		if (!b) return NULL;
+		void *out = malloc(b.length + 1);
+		memcpy(out, b.bytes, b.length);
+		*len = (int)b.length;
+		return out;
 	}
 }
 

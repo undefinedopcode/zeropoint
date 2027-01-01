@@ -151,9 +151,11 @@ func (z *Zero) copySelection() bool {
 }
 
 // copyText puts t on the clipboard (the toolkit does, for WebCopied).
-func (z *Zero) copyText(t string) {
+func (z *Zero) copyText(t string) { z.copied(zp.WebCopied{Text: t}) }
+
+func (z *Zero) copied(c zp.WebCopied) {
 	z.mu.Lock()
-	z.effects = append(z.effects, zp.WebCopied{Text: t})
+	z.effects = append(z.effects, c)
 	z.mu.Unlock()
 	z.restyled()
 }

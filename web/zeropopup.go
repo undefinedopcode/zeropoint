@@ -87,7 +87,7 @@ func (z *Zero) openPopup(link string, how popupOpts) *Zero {
 	top := z.top()
 	o := ZeroOptions{Fetcher: z.baseFetcher(), Dark: z.dark, Theme: z.uiTheme, Follow: z.followFn,
 		Scripts: z.scripts, StorageDir: z.storageDir, Timeline: z.tl.given(), Console: z.consoleFn, Audio: z.audioOut, Autoplay: z.autoplay, AutoplayPolicy: z.Autoplay(),
-		Capture: z.capture, Permissions: z.perms, Notifier: z.notifier, Gamepads: z.gamepads, Speech: z.speech, Recognizer: z.recognizer, Credentials: z.credStore, CredentialPrompt: z.credPrompt, ProtocolHandlers: z.protoHandlers, RTCLoopbackOnly: z.rtcLoopback, NoWebRTC: z.noRTC, NoWindows: z.noWindows, Thread: top.th != nil, Blocker: z.blocker, Download: z.downloadFn}
+		Capture: z.capture, Permissions: z.perms, Clipboard: z.clipboard, Notifier: z.notifier, Gamepads: z.gamepads, Speech: z.speech, Recognizer: z.recognizer, Credentials: z.credStore, CredentialPrompt: z.credPrompt, ProtocolHandlers: z.protoHandlers, RTCLoopbackOnly: z.rtcLoopback, NoWebRTC: z.noRTC, NoWindows: z.noWindows, Thread: top.th != nil, Blocker: z.blocker, Download: z.downloadFn}
 	alone := how.noopener && top.th != nil
 	if alone {
 		// (they can't reach each other: it doesn't wait for this page,

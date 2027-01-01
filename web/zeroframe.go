@@ -374,7 +374,7 @@ func (z *Zero) newFrame(n *dom.Node, depth int) *zframe {
 	f := &zframe{el: n, label: "about:blank", fresh: true}
 	o := ZeroOptions{Fetcher: z.baseFetcher(), Dark: z.dark, Theme: z.uiTheme, Follow: z.followFn,
 		Scripts: z.scripts, StorageDir: z.storageDir, Timeline: z.tl, Audio: z.audioOut, Autoplay: z.autoplay,
-		Capture: z.capture, Permissions: z.perms, Notifier: z.notifier, Gamepads: z.gamepads, Speech: z.speech, Recognizer: z.recognizer, Credentials: z.credStore, CredentialPrompt: z.credPrompt, ProtocolHandlers: z.protoHandlers, RTCLoopbackOnly: z.rtcLoopback, NoWebRTC: z.noRTC, NoWindows: z.noWindows, Blocker: z.blocker, Download: z.downloadFn}
+		Capture: z.capture, Permissions: z.perms, Clipboard: z.clipboard, Notifier: z.notifier, Gamepads: z.gamepads, Speech: z.speech, Recognizer: z.recognizer, Credentials: z.credStore, CredentialPrompt: z.credPrompt, ProtocolHandlers: z.protoHandlers, RTCLoopbackOnly: z.rtcLoopback, NoWebRTC: z.noRTC, NoWindows: z.noWindows, Blocker: z.blocker, Download: z.downloadFn}
 	if c := z.consoleFn; c != nil {
 		o.Console = func(level, msg string) { c(level, "[frame "+f.label+"] "+msg) }
 	}

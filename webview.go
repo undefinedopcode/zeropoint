@@ -284,6 +284,28 @@ type WebKey struct {
 	// clipboard may have no text).
 	Paste   string
 	Pasting bool
+	// PasteItems is what else is on the clipboard then, of the types
+	// pages take: formatted text (text/html), a picture (image/png),
+	// files (text/uri-list), and pages' own types as browsers keep them.
+	PasteItems []ClipData
+}
+
+// pasteTypes are the types PasteItems has.
+var pasteTypes = []string{"text/html", "image/png", "text/uri-list", "chromium/x-web-custom-data"}
+
+// pasting gives ev what's on the clipboard (on the event loop: the
+// system's own calls).
+func (w *Window) pasting(ev *WebKey) {
+	ev.Pasting = true
+	ev.Paste, _ = w.app.sys.Clipboard(false)
+	has := w.app.sys.ClipboardTypes()
+	for _, t := range pasteTypes {
+		if slices.Contains(has, t) {
+			if b, ok := w.app.sys.ClipboardData(t); ok && len(b) > 0 {
+				ev.PasteItems = append(ev.PasteItems, ClipData{MIME: t, Data: b})
+			}
+		}
+	}
 }
 
 // WebEffect is one of the Web* events below, without its ID.
@@ -359,11 +381,13 @@ type WebCloseRequested struct {
 }
 
 // WebCopied reports the page copying Text (Copy, from its context menu
-// or Ctrl+C), or a picture, Image (Copy Image): the toolkit has put it on
-// the clipboard.
+// or Ctrl+C), or a picture, Image (Copy Image), or Items, one thing in
+// several types (formatted text, what a page's script copies; Text is its
+// plain text): the toolkit has put it on the clipboard.
 type WebCopied struct {
 	ID, Text string
 	Image    image.Image
+	Items    []ClipData
 }
 
 // WebFullscreen reports the page asking for the window to fill the
@@ -788,8 +812,7 @@ func (w *Window) webControlKey(k Key, text string, mods Mods, pressed, repeat bo
 	wc, ok := n.el.web.(WebControls)
 	ev := WebKey{Key: k, Text: text, Mods: mods, Pressed: pressed, Repeat: repeat}
 	if ok && pressed && isPasteKey(k, mods) && w.app != nil {
-		ev.Pasting = true
-		ev.Paste, _ = w.app.sys.Clipboard(false)
+		w.pasting(&ev)
 	}
 	if !ok || !wc.ControlKey(f.el.id, ev) {
 		return false
@@ -867,6 +890,8 @@ func (n *node) paintWeb(l *render.List, c *frameCtx, content, padBox render.Rect
 							app.SetClipboardData("image/png", buf.Bytes())
 						}
 					}()
+				} else if len(cp.Items) > 0 {
+					app.SetClipboardItems(cp.Items...)
 				} else {
 					app.SetClipboard(cp.Text)
 				}
@@ -1092,8 +1117,7 @@ func (w *Window) webKey(k Key, text string, mods Mods, pressed, repeat bool) boo
 	w.imeCaused = false
 	ev := WebKey{Key: k, Text: text, Mods: mods, Pressed: pressed, Repeat: repeat}
 	if pressed && isPasteKey(k, mods) && w.app != nil {
-		ev.Pasting = true
-		ev.Paste, _ = w.app.sys.Clipboard(false) // (on the event loop: the system's own call)
+		w.pasting(&ev)
 	}
 	if !ws.content.Key(ev) {
 		return false

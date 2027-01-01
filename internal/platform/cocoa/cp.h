@@ -76,7 +76,10 @@ int cp_next_event(cp_event *ev);
 void cp_wake(void); // safe from any thread
 uint32_t cp_mods(void);
 void cp_set_clipboard(const char *text);
-void cp_set_clipboard_data(const char *type, const void *data, int len);
+void cp_clipboard_clear(void);
+void cp_clipboard_add(const char *type, const void *data, int len); // (after a clear)
+char *cp_clipboard_types(void); // malloc'd, a line each, or NULL
+void *cp_clipboard_data(const char *type, int *len); // malloc'd, or NULL
 char *cp_clipboard(void); // malloc'd, or NULL
 
 // Windows.

@@ -770,7 +770,7 @@ func (z *Zero) editKey(k zp.WebKey) bool {
 		return true
 	case k.Pasting:
 		z.noteWrote(h)
-		e.clipEvent("paste", k.Paste)
+		e.pasted(k)
 		return true
 	case cutKey(k):
 		z.clipCopy(e, "cut")
@@ -834,14 +834,14 @@ func editKind(k zp.WebKey, plain bool) (typ, data string) {
 // lets it (its copy or cut event): what it put on the clipboard instead,
 // or the selection's text. It reports whether anything was copied.
 func (z *Zero) clipCopy(e *scriptEnv, kind string) bool {
-	canceled, put, hasPut, sel := e.clipEvent(kind, "")
+	canceled, put, sel := e.clipEvent(kind)
 	switch {
-	case canceled && hasPut:
-		z.copyText(put)
+	case canceled && put != nil:
+		z.copyPairs(put)
 	case canceled:
 		return false
-	case sel != "":
-		z.copyText(sel)
+	case sel != nil:
+		z.copyPairs(sel)
 	default:
 		return z.copySelection()
 	}

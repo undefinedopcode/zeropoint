@@ -1,6 +1,7 @@
 package web
 
 import (
+	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
 )
@@ -147,7 +148,10 @@ func (e *scriptEnv) setupEditing() {
 		return js.Undefined
 	})
 	host.SetOperation("clipAllowed", 0, func(c js.Call) js.Value { return js.Bool(e.clipAllowed()) })
-	host.SetOperation("clipWrite", 1, func(c js.Call) js.Value { return js.Bool(e.clipWrite(c.Arg(0).String())) })
+	// clipPut(pairs): what's copied, [type, string] each.
+	host.SetOperation("clipPut", 1, func(c js.Call) js.Value { return js.Bool(e.clipWrite(pairs(c.Arg(0)))) })
+	// cleanHTML(html): html as it's pasted, without what could run.
+	host.SetOperation("cleanHTML", 1, func(c js.Call) js.Value { return vm.ToValue(e.cleanHTML(c.Arg(0).String())) })
 	host.SetOperation("designMode", 2, func(c js.Call) js.Value {
 		n := e.nodeOf(c.Arg(0))
 		if n == nil || n.Doc() == nil {
@@ -278,21 +282,37 @@ func orNull(v js.Value) js.Value {
 	return v
 }
 
-// clipEvent fires the clipboard's event of kind (copy, cut, paste: text
-// is what's pasted) and does what it does unless the page cancels it;
-// put is what the page put on the clipboard instead (if any), sel what
-// was selected.
-func (e *scriptEnv) clipEvent(kind, text string) (canceled bool, put string, hasPut bool, sel string) {
+// clipEvent fires the clipboard's event of kind (copy, cut) and does what
+// it does unless the page cancels it; put is what the page put on the
+// clipboard instead (if any), sel what was selected.
+func (e *scriptEnv) clipEvent(kind string) (canceled bool, put, sel [][2]string) {
 	if e.clipFn.IsUndefined() {
-		return false, "", false, ""
+		return false, nil, nil
 	}
-	v := e.call(e.clipFn, js.Undefined, js.Str(kind), js.Str(text))
-	o := v.Object()
+	o := e.call(e.clipFn, js.Undefined, js.Str(kind), js.Str("")).Object()
 	if o == nil {
-		return false, "", false, ""
+		return false, nil, nil
 	}
-	p := o.Get("1")
-	return o.Get("0").Truthy(), p.String(), p.IsString(), o.Get("2").String()
+	text, html := o.Get("2").String(), o.Get("3").String()
+	if text != "" || html != "" {
+		sel = append(sel, [2]string{"text/plain", text})
+	}
+	if html != "" {
+		sel = append(sel, [2]string{"text/html", html})
+	}
+	return o.Get("0").Truthy(), pairs(o.Get("1")), sel
+}
+
+// pasted fires paste with what k pastes, and pastes it where the caret is
+// unless the page cancels it.
+func (e *scriptEnv) pasted(k zp.WebKey) {
+	if e.clipFn.IsUndefined() {
+		return
+	}
+	w := pasteOf(k)
+	t, done := e.pasteTransfer(w)
+	defer done()
+	e.call(e.clipFn, js.Undefined, js.Str("paste"), e.vm.ToValue(w.text()), js.Undefined, e.vm.ToValue(w.str("text/html")), t)
 }
 
 // editInput edits what's selected as the user does (inputType and data

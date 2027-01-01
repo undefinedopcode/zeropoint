@@ -344,12 +344,13 @@ type Zero struct {
 	nowEnv         atomic.Pointer[scriptEnv]               // the document that's playing it
 	noWindows      bool                                    // (ZeroOptions.NoWindows)
 	perms          Permissions                             // (ZeroOptions.Permissions)
-	notifier       Notifier                                // (ZeroOptions.Notifier)
-	gamepads       Gamepads                                // (ZeroOptions.Gamepads)
-	speech         SpeechSynthesizer                       // (ZeroOptions.Speech)
-	recognizer     SpeechRecognizer                        // (ZeroOptions.Recognizer)
-	credStore      CredentialStore                         // (ZeroOptions.Credentials)
-	credPrompt     CredentialPrompt                        // (ZeroOptions.CredentialPrompt)
+	clipboard      ClipboardReader
+	notifier       Notifier          // (ZeroOptions.Notifier)
+	gamepads       Gamepads          // (ZeroOptions.Gamepads)
+	speech         SpeechSynthesizer // (ZeroOptions.Speech)
+	recognizer     SpeechRecognizer  // (ZeroOptions.Recognizer)
+	credStore      CredentialStore   // (ZeroOptions.Credentials)
+	credPrompt     CredentialPrompt  // (ZeroOptions.CredentialPrompt)
 	logins         loginState
 	autoplay       bool                     // (ZeroOptions.Autoplay, for frames)
 	autoplayPolicy atomic.Int32             // an AutoplayPolicy (SetAutoplay)
@@ -439,6 +440,10 @@ type ZeroOptions struct {
 	// Permissions decide what pages may use (camera, microphone); nil:
 	// nothing that needs asking.
 	Permissions Permissions
+	// Clipboard is what pages may read of the clipboard (a zeropoint App
+	// is one), with Permissions' say ("clipboard-read"); nil: they may not.
+	// (What the user pastes they're given anyway.)
+	Clipboard ClipboardReader
 	// Notifier shows pages' notifications (the Notifications API), with
 	// Permissions' say ("notifications"); nil: pages may not.
 	Notifier Notifier
@@ -535,7 +540,7 @@ func NewZero(o ZeroOptions) *Zero {
 	}
 	z := &Zero{dark: o.Dark, followFn: o.Follow, hist: NewHistory(), images: map[string]*zeroImage{},
 		scripts: o.Scripts, consoleFn: o.Console, storageDir: o.StorageDir, tl: cmp.Or(o.Timeline, idleTimeline()), audioOut: o.Audio, autoplay: o.Autoplay,
-		capture: o.Capture, perms: o.Permissions, notifier: o.Notifier, gamepads: o.Gamepads, speech: o.Speech, recognizer: o.Recognizer, credStore: o.Credentials, credPrompt: o.CredentialPrompt, protoHandlers: o.ProtocolHandlers, rtcLoopback: o.RTCLoopbackOnly, noRTC: o.NoWebRTC, noWindows: o.NoWindows, downloadFn: o.Download, menuItems: o.MenuItems, iconsOn: o.Icons, nowPlaying: o.NowPlaying, dialogs: dialogs{fn: o.Dialogs}, pipOpen: o.PictureInPicture, chooseFn: o.ChooseFiles, blockerState: blockerState{blocker: o.Blocker}}
+		capture: o.Capture, perms: o.Permissions, clipboard: o.Clipboard, notifier: o.Notifier, gamepads: o.Gamepads, speech: o.Speech, recognizer: o.Recognizer, credStore: o.Credentials, credPrompt: o.CredentialPrompt, protoHandlers: o.ProtocolHandlers, rtcLoopback: o.RTCLoopbackOnly, noRTC: o.NoWebRTC, noWindows: o.NoWindows, downloadFn: o.Download, menuItems: o.MenuItems, iconsOn: o.Icons, nowPlaying: o.NowPlaying, dialogs: dialogs{fn: o.Dialogs}, pipOpen: o.PictureInPicture, chooseFn: o.ChooseFiles, blockerState: blockerState{blocker: o.Blocker}}
 	z.hist.top = true
 	z.hist.join(newJointHistory())
 	z.hist.joint.plain = !o.Scripts
@@ -2497,7 +2502,7 @@ func (z *Zero) doKey(e zp.WebKey) bool {
 	}
 	if e.Pasting { // (not in an editing host: the page may still take it)
 		if js := z.scriptsOn(); js != nil {
-			js.clipEvent("paste", e.Paste)
+			js.pasted(e)
 			return true
 		}
 	}

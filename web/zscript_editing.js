@@ -478,12 +478,14 @@
     }
     var dt = DT ? new DT() : null;
     if (!host.fireClipboard(target, kind, dt)) {
-      var own = dt ? dt.getData("text/plain") : "";
-      if (own !== "") host.clipWrite(own);
+      var own = given(dt);
+      if (own) host.clipPut(own);
       return true;
     }
-    if (text === "") return true;
-    host.clipWrite(text);
+    if (text === "" && !(x && !x.collapsed && !f)) return true;
+    var styled = f ? "" : copyHTML(x);
+    if (text === "" && !styled) return true;
+    host.clipPut(styled ? [["text/plain", text], ["text/html", styled]] : [["text/plain", text]]);
     if (kind === "copy") return true;
     if (f) {
       if (!get(f, "readOnly")) { s = host.fieldState(f); edit(f, s[1], s[2], "", "cut", "deleteByCut", null); }
@@ -493,6 +495,116 @@
       if (ok) host.fireInput(outer(h), "input", "deleteByCut", null, false);
     }
     return true;
+  }
+  // given is the strings a page put in dt, [type, string] each (null:
+  // none).
+  function given(dt) {
+    var out = [];
+    if (dt) dt.types.forEach(function (t) { if (t !== "Files") out.push([t, dt.getData(t)]); });
+    return out.length ? out : null;
+  }
+  // copyHTML is what's in range x as HTML for other pages and programs,
+  // as Chrome's: what's shown of it, addresses whole, with the styles it
+  // has from where it is written on it.
+  var carried1 = ["color", "font-family", "font-size", "font-style", "font-variant-ligatures", "font-variant-caps", "font-weight", "letter-spacing",
+    "orphans", "text-align", "text-indent", "text-transform", "widows", "word-spacing", "-webkit-text-stroke-width", "white-space"];
+  var noLines = "text-decoration-thickness: initial; text-decoration-style: initial; text-decoration-color: initial;";
+  var clear = "rgba(0, 0, 0, 0)";
+  function tagged(l) { var o = Object.create(null); l.split(" ").forEach(function (k) { o[k] = true; }); return o; }
+  var unsaid = tagged("script style noscript template title meta link base head"), inputs = tagged("input button select textarea");
+  var wrapsIn = tagged("b strong i em u s strike del ins code kbd samp tt var cite a sub sup small font mark h1 h2 h3 h4 h5 h6 pre");
+  var wrapsAll = tagged("ul ol dl table tbody thead tfoot tr");
+  // plainly says whether tag k gives itself p, v by itself.
+  function plainly(k, p, v) {
+    switch (p) {
+    case "font-weight": return v === "700" && /^(b|strong|th|h[1-6])$/.test(k);
+    case "font-style": return v === "italic" && /^(i|em|cite|var|dfn|address)$/.test(k);
+    case "font-family": return v === "monospace" && /^(pre|code|kbd|samp|tt)$/.test(k);
+    case "font-size": return /^(small|sub|sup|pre|code|kbd|samp|tt)$/.test(k);
+    case "white-space": return v === "pre" && k === "pre";
+    case "text-indent": return k === "table";
+    case "color": return k === "a" && (v === "rgb(0, 0, 238)" || v === "rgb(85, 26, 139)");
+    }
+    return false;
+  }
+  function copyHTML(x) {
+    if (!x || x.collapsed) return "";
+    var inert = document.implementation.createHTMLDocument(""), box = inert.createElement("div"), count = 0;
+    var n = x.commonAncestorContainer;
+    if (n.nodeType !== 1) n = n.parentElement;
+    if (!n) return "";
+    var top = null, edge = host.editingHost(n);
+    for (var a = n; a && a !== edge && a !== document.body && a !== document.documentElement; a = a.parentElement)
+      if (wrapsIn[a.localName] || wrapsAll[a.localName] && (a === n || top && wrapsAll[top.localName] && top.parentElement === a)) top = a;
+    function style(el) { return g.getComputedStyle(el); }
+    function ground(el) { // what's painted behind it
+      for (; el; el = el.parentElement) { var c = style(el).backgroundColor; if (c !== clear) return c; }
+      return "";
+    }
+    function whole(from, skip) { // all it has, from where it is
+      var s = style(from), b = ground(from), out = "";
+      carried1.forEach(function (p) { var v = s.getPropertyValue(p); if (v !== "" && !(skip && plainly(skip, p, v))) out += p + ": " + v + "; "; });
+      if (b) out += "background-color: " + b + "; ";
+      return out + (skip === "a" ? "" : noLines);
+    }
+    function blocky(e) { return e && e.nodeType === 1 && !/^(inline|none|contents)/.test(style(e).display); }
+    var startIn = x.startContainer, endIn = x.endContainer;
+    // kids calls f(child, lo, hi) for p's children in the range: lo says
+    // the range starts in p (then in the child), hi that it ends there.
+    function kids(p, lo, hi, f) {
+      function holder(c) { while (c.parentNode !== p) c = c.parentNode; return c; }
+      var c = !lo ? p.firstChild : startIn === p ? p.childNodes[x.startOffset] : holder(startIn);
+      var last = !hi ? p.lastChild : endIn === p ? p.childNodes[x.endOffset - 1] : holder(endIn);
+      if (!c || !last) return;
+      lo = lo && startIn !== p;
+      hi = hi && endIn !== p;
+      for (; c; c = c.nextSibling, lo = false) {
+        f(c, lo, hi && c === last);
+        if (c === last) break;
+      }
+    }
+    function copy(src, outer, lo, hi) {
+      if (src.nodeType === 3) {
+        var t = src.data;
+        t = t.slice(lo ? x.startOffset : 0, hi ? x.endOffset : t.length);
+        if (t === "" || !/[^ \t\r\n\f]/.test(t) && (blocky(src.previousSibling) || blocky(src.nextSibling) || /^(table|flex|grid|inline-flex|inline-grid)/.test(style(src.parentElement).display)) && !/^(pre|break-spaces)/.test(style(src.parentElement).whiteSpace)) return null;
+        t = inert.createTextNode(t);
+        if (!outer) return t;
+        var span = inert.createElement("span");
+        span.setAttribute("style", whole(src.parentElement, "") + " display: inline !important; float: none;");
+        span.append(t);
+        return span;
+      }
+      if (src.nodeType !== 1 || unsaid[src.localName]) return null;
+      var s = style(src), k = src.localName;
+      if (s.display === "none") return null;
+      var el = inert.importNode(src, false);
+      count++;
+      ["href", "src"].forEach(function (p) {
+        if (src.hasAttribute(p) && typeof src[p] === "string" && src[p] !== "" && g.location.protocol !== "file:") el.setAttribute(p, src[p]);
+      });
+      if (!inputs[k] && src.namespaceURI === "http://www.w3.org/1999/xhtml") {
+        var add = "";
+        if (outer) add = whole(src, k);
+        else if (count < 3000 && src.parentElement) {
+          var up = style(src.parentElement);
+          carried1.concat("background-color").forEach(function (p) {
+            var v = s.getPropertyValue(p);
+            if (v !== up.getPropertyValue(p) && !(p === "background-color" && v === clear) && !plainly(k, p, v) && src.style.getPropertyValue(p) === "") add += (add ? " " : "") + p + ": " + v + ";";
+          });
+        }
+        var had = src.getAttribute("style");
+        if (add) el.setAttribute("style", had ? had.replace(/;?\s*$/, "; ") + add : add);
+      }
+      kids(src, lo, hi, function (c, lo, hi) { var d = copy(c, false, lo, hi); if (d) el.append(d); });
+      if (!el.firstChild && src.firstChild && (lo || hi)) return null;
+      return el;
+    }
+    function add(c, lo, hi) { var d = copy(c, true, lo, hi); if (d) box.append(d); }
+    if (top) add(top, true, true);
+    else if (startIn.nodeType !== 1 && startIn === endIn) add(startIn, true, true);
+    else kids(n, true, true, add);
+    return box.innerHTML;
   }
   var executing = 0;
   docMethod("execCommand", function execCommand(command, showUI, value) {
@@ -578,7 +690,29 @@
       return [new StaticRange({ startContainer: r[0], startOffset: r[1], endContainer: r[2], endOffset: r[3] })];
     };
   }
-  function editFn(inputType, data, html) {
+  // lined is text as it's pasted in an editor, when it has more than one
+  // line, or spaces that wouldn't show: HTML, its lines each a paragraph of
+  // the caret's kind ("": it's just typed).
+  function lined(text) {
+    text = text.replace(/\r\n?/g, "\n");
+    var x = range0(), at = x && x.startContainer;
+    if (!at || !/[\n\t]|  |^ | $/.test(text)) return "";
+    var el = at.nodeType === 1 ? at : at.parentElement, kept = /^(pre|break-spaces)/.test(g.getComputedStyle(el).whiteSpace);
+    function esc(s) {
+      s = s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+      if (kept) return s;
+      return s.replace(/^ | $/g, "&nbsp;").replace(/  /g, "&nbsp; ").replace(/\t+/g, '<span style="white-space: pre;">$&</span>');
+    }
+    if (text.indexOf("\n") < 0) return kept ? "" : esc(text);
+    var edge = host.editingHost(el), block = el, styled = false;
+    for (; block !== edge && /^inline/.test(g.getComputedStyle(block).display); block = block.parentElement) styled = true;
+    var lines = text.split("\n").map(esc), k = block === edge ? "div" : block.localName;
+    if (styled || kept && k === "pre") return lines.join(kept && k === "pre" ? "\n" : "<br>");
+    if (!/^(p|li|h[1-6])$/.test(k)) k = "div";
+    lines = lines.map(function (l) { return "<" + k + ">" + (l || "<br>") + "</" + k + ">"; }).join("");
+    return k === "li" ? "<ul>" + lines + "</ul>" : lines;
+  }
+  function editFn(inputType, data, html, from) {
     var h = affected();
     if (!h) return;
     var t = outer(h), sel0 = range0();
@@ -593,7 +727,10 @@
     // (What's put in an editor may be more than text: the event has it as
     // a DataTransfer.)
     var dt = null;
-    if (DT && inputType.startsWith("insertFrom") && !plain(h)) { dt = new DT(); dt.setData("text/plain", data); if (html) dt.setData("text/html", html); }
+    if (DT && inputType.startsWith("insertFrom") && !plain(h)) {
+      dt = from;
+      if (!dt) { dt = new DT(); dt.setData("text/plain", data); if (html) dt.setData("text/html", html); }
+    }
     var told = hasData && !dt ? data : null;
     if (!host.fireInput(t, "beforeinput", inputType, told, true, dt, targets(inputType))) return;
     if (/^insert(Text|Paragraph|LineBreak|FromPaste)$/.test(inputType) && !host.fireText(t, hasData ? told || "" : "\n")) return;
@@ -601,6 +738,12 @@
     var c = commands(), cmd = userCommands[inputType];
     if (!cmd) return;
     var ok, before = selNow();
+    if (inputType === "insertFromPaste") { // (formatted, without its scripts; nothing if it's only files)
+      var clean = html && !plain(h) ? host.cleanHTML(html) : "";
+      if (clean) { cmd = "inserthtml"; data = clean; }
+      else if (data === "") return;
+      else if (!plain(h) && (clean = lined(data))) { cmd = "inserthtml"; data = clean; }
+    }
     executing++;
     try {
       ok = recorded(h, function () {
@@ -611,6 +754,7 @@
           x = range0();
           if (!x || c.blockOf(x.startContainer) !== c.blockOf(x.endContainer)) document.getSelection().collapse(before[0], before[1]);
         }
+        if (cmd === "inserthtml") host.trustPass(data);
         return c.exec(cmd, false, hasData ? data : "");
       });
     } finally { executing--; }
@@ -689,23 +833,21 @@
   // cut or paste is fired (with a DataTransfer: what's pasted, or for the
   // page to put what's copied in); unless the page cancels it, a cut
   // deletes what's selected and a paste inserts the text. It answers
-  // [canceled, what the page put in (or null), the selection's text].
+  // [canceled, what the page put in (or null), the selection's text, and
+  // as HTML]. (pasted is a paste's DataTransfer, html what it has of it.)
   var DT = g.DataTransfer;
   // carried is the selected text being dragged, a live range.
   var carried = null;
-  host.setClipFn(function (kind, text, into, html) {
+  host.setClipFn(function (kind, text, into, html, pasted) {
     if (kind === "dragged") { var from = range0(); carried = from && from.cloneRange(); return null; }
     if (kind === "html") { // the selection, as HTML
-      var r = range0(), box = document.createElement("div");
-      if (r) box.append(r.cloneContents());
-      return box.innerHTML;
+      return copyHTML(range0());
     }
     if (kind.slice(0, 5) === "field") { // in a form's field, into, whose control does it
-      var data = DT ? new DT() : null, does = kind.slice(5);
-      if (data && does === "paste") data.setData("text/plain", text);
+      var data = pasted || (DT ? new DT() : null), does = kind.slice(5);
+      if (data && does === "paste" && !pasted) data.setData("text/plain", text);
       if (host.fireClipboard(into, does, data)) return [false, null];
-      var given = data && does !== "paste" ? data.getData("text/plain") : "";
-      return [true, given === "" ? null : given];
+      return [true, does !== "paste" ? given(data) : null];
     }
     if (kind === "moved") { // it's been dropped elsewhere: it goes from here. false: dropped on itself.
       var out = carried, to = range0();
@@ -744,12 +886,10 @@
     }
     var ec = host.ecNow(), was = field();
     if (ec && !ec.contains(target)) target = ec;
-    var dt = DT ? new DT() : null;
-    if (dt && kind === "paste") dt.setData("text/plain", text);
-    if (!host.fireClipboard(target, kind, dt)) {
-      var put = dt && kind !== "paste" ? dt.getData("text/plain") : "";
-      return [true, put === "" ? null : put, selText];
-    }
+    var dt = pasted || (DT ? new DT() : null), styled = "";
+    if (dt && kind === "paste" && !pasted) dt.setData("text/plain", text);
+    if (!host.fireClipboard(target, kind, dt)) return [true, kind !== "paste" ? given(dt) : null, selText, ""];
+    if (kind !== "paste") styled = copyHTML(x);
     ec = host.ecNow(); // (as its handler leaves things)
     if (ec) {
       if (kind === "paste") host.ecTell("insertFromPaste", dt);
@@ -758,8 +898,8 @@
       was = field();
       var fs = host.fieldState(was);
       if (!get(was, "readOnly")) edit(was, fs[1], fs[2], text, "type", "insertFromPaste", text);
-    } else if (kind === "paste" && affected()) editFn("insertFromPaste", text);
+    } else if (kind === "paste" && affected()) editFn("insertFromPaste", text, html, pasted);
     else if (kind === "cut" && affected() && x && !x.collapsed) editFn("deleteByCut", "");
-    return [false, null, selText];
+    return [false, null, selText, styled];
   });
 })(globalThis);

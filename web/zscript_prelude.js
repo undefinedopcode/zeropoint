@@ -6458,6 +6458,7 @@
   // each. transfer is a DataTransfer of it for an event, and transferred
   // says what the page made of that, and empties it.
   var dragHooks = {
+    picture: function (buf) { return new File([buf], "image.png", { type: "image/png" }); }, // (one pasted)
     transfer: function (store, mode, allowed, drop) {
       var t = new DataTransfer(), dt = t[$$slot];
       store.forEach(function (s) {
@@ -6528,7 +6529,7 @@
     Object.defineProperty(g.HTMLInputElement.prototype, "webkitEntries", { enumerable: true, configurable: true,
       get: function webkitEntries() { return String(this.type) === "file" && inputEntries.get(this) || noEntries; } });
     host.fileHooks({
-      transfer: dragHooks.transfer, effect: dragHooks.effect, taken: dragHooks.taken, transferred: dragHooks.transferred,
+      transfer: dragHooks.transfer, picture: dragHooks.picture, effect: dragHooks.effect, taken: dragHooks.taken, transferred: dragHooks.transferred,
       isTransfer: function (v) { return Object.prototype.toString.call(v) === "[object DataTransfer]"; }, // (a frame's too)
       // what was dropped on el, a file input, as entries
       dropped: function (el, entries) { inputEntries.set(el, Object.freeze(entriesOf(entries.map(function (e) { return { kind: "file", e: e }; })))); },
@@ -11682,6 +11683,7 @@
         // (notifications: as Notification.permission, "default" asking)
         if (name === "notifications" && host.notePermission) state = host.notePermission().replace("default", "prompt");
         if (name === "screen-wake-lock" && host.wakeState) state = host.wakeState();
+        if (name === "clipboard-read" && host.clipReadState) state = host.clipReadState();
         st[$$pName] = name;
         st[$$pState] = state;
         resolve(st);

@@ -97,6 +97,13 @@ struct gp_window {
 	uint32_t reposition_token;
 };
 
+// A type of what's on the clipboard, and its bytes.
+#define CLIP_MAX 16
+typedef struct {
+	char *mime, *data;
+	int len;
+} clip_item;
+
 struct gp_display {
 	gp_output outputs[GP_MAX_OUTPUTS];
 	int noutputs;
@@ -171,9 +178,8 @@ struct gp_display {
 	char *ti_preedit, *ti_commit;
 	int ti_pre_begin, ti_pre_end;
 	uint32_t ti_del_before, ti_del_after;
-	char *source_text;
-	char *source_mime; // set: the clipboard is data of this type, not text
-	int source_len;
+	clip_item clips[CLIP_MAX]; // what source gives, by type
+	int nclips;
 
 	struct xkb_context *xkb;
 	struct xkb_keymap *keymap;
@@ -675,7 +681,21 @@ static const struct wl_seat_listener seat_listener = {.capabilities = seat_capab
 
 typedef struct {
 	int utf8, plain, uris;
+	char *types; // all, a line each
 } offer_info;
+
+static void free_info(offer_info *info) {
+	if (info) free(info->types);
+	free(info);
+}
+static void add_line(char **to, const char *s) {
+	size_t had = *to ? strlen(*to) : 0, n = strlen(s);
+	if (had + n > 1 << 16) return; // (a great many types)
+	*to = realloc(*to, had + n + 2);
+	memcpy(*to + had, s, n);
+	(*to)[had + n] = '\n';
+	(*to)[had + n + 1] = 0;
+}
 
 static char *read_all(gp_display *d, int fd, int *len, int wait);
 
@@ -683,6 +703,7 @@ static const char *text_mimes[] = {"text/plain;charset=utf-8", "UTF8_STRING", "t
 
 static void offer_offer(void *data, struct wl_data_offer *o, const char *mime) {
 	offer_info *info = data;
+	add_line(&info->types, mime);
 	if (strcmp(mime, "text/plain;charset=utf-8") == 0 || strcmp(mime, "UTF8_STRING") == 0) {
 		info->utf8 = 1;
 	} else if (strcmp(mime, "text/plain") == 0 || strcmp(mime, "TEXT") == 0 || strcmp(mime, "STRING") == 0) {
@@ -698,7 +719,7 @@ static const struct wl_data_offer_listener offer_listener = {
 
 static void destroy_offer(struct wl_data_offer *o) {
 	if (o) {
-		free(wl_data_offer_get_user_data(o));
+		free_info(wl_data_offer_get_user_data(o));
 		wl_data_offer_destroy(o);
 	}
 }
@@ -829,19 +850,33 @@ static void write_all(int fd, const char *text, int len) {
 	close(fd);
 }
 
+// is_text says whether mime is one of text's names.
+static int is_text(const char *mime) {
+	for (size_t i = 0; i < sizeof(text_mimes) / sizeof(text_mimes[0]); i++) {
+		if (strcmp(mime, text_mimes[i]) == 0) return 1;
+	}
+	return 0;
+}
+static clip_item *find_clip(gp_display *d, const char *mime) {
+	for (int i = 0; i < d->nclips; i++) {
+		if (strcmp(d->clips[i].mime, mime) == 0 || (is_text(mime) && is_text(d->clips[i].mime))) return &d->clips[i];
+	}
+	return NULL;
+}
 static void source_target(void *data, struct wl_data_source *s, const char *mime) {}
 static void source_send(void *data, struct wl_data_source *s, const char *mime, int32_t fd) {
-	gp_display *d = data;
-	write_all(fd, d->source_text, d->source_len);
+	clip_item *it = find_clip(data, mime);
+	if (it) {
+		write_all(fd, it->data, it->len);
+	} else {
+		close(fd);
+	}
 }
 static void clear_source(gp_display *d) {
 	if (d->source) wl_data_source_destroy(d->source);
 	d->source = NULL;
-	free(d->source_text);
-	d->source_text = NULL;
-	d->source_len = 0;
-	free(d->source_mime);
-	d->source_mime = NULL;
+	for (int i = 0; i < d->nclips; i++) free(d->clips[i].mime), free(d->clips[i].data);
+	d->nclips = 0;
 }
 static void source_cancelled(void *data, struct wl_data_source *s) {
 	gp_display *d = data;
@@ -1006,7 +1041,7 @@ static const struct zwp_primary_selection_offer_v1_listener poffer_listener = {.
 
 static void destroy_poffer(struct zwp_primary_selection_offer_v1 *o) {
 	if (o) {
-		free(zwp_primary_selection_offer_v1_get_user_data(o));
+		free_info(zwp_primary_selection_offer_v1_get_user_data(o));
 		zwp_primary_selection_offer_v1_destroy(o);
 	}
 }
@@ -1072,34 +1107,39 @@ void gp_set_clipboard(gp_display *d, int primary, const char *text, int len) {
 		wl_display_flush(d->display);
 		return;
 	}
-	if (!d->data_device) {
-		return;
-	}
-	clear_source(d);
-	d->source_text = malloc(len > 0 ? len : 1);
-	memcpy(d->source_text, text, len);
-	d->source_len = len;
-	d->source = wl_data_device_manager_create_data_source(d->data_manager);
-	wl_data_source_add_listener(d->source, &source_listener, d);
-	for (size_t i = 0; i < sizeof(text_mimes) / sizeof(text_mimes[0]); i++) {
-		wl_data_source_offer(d->source, text_mimes[i]);
-	}
-	wl_data_device_set_selection(d->data_device, d->source, d->select_serial);
-	wl_display_flush(d->display);
+	gp_set_clipboard_data(d, "text/plain", text, len);
 }
 
 // gp_set_clipboard_data puts len bytes of type mime (an image/png, say)
 // on the clipboard.
 void gp_set_clipboard_data(gp_display *d, const char *mime, const char *data, int len) {
+	gp_clipboard_begin(d);
+	gp_clipboard_add(d, mime, data, len);
+	gp_clipboard_commit(d);
+}
+
+void gp_clipboard_begin(gp_display *d) {
+	if (d->data_device) clear_source(d);
+}
+void gp_clipboard_add(gp_display *d, const char *mime, const char *data, int len) {
+	if (!d->data_device || d->nclips == CLIP_MAX) return;
+	clip_item *it = &d->clips[d->nclips++];
+	it->mime = strdup(mime);
+	it->data = malloc(len > 0 ? len : 1);
+	if (len > 0) memcpy(it->data, data, len);
+	it->len = len;
+}
+void gp_clipboard_commit(gp_display *d) {
 	if (!d->data_device) return;
-	clear_source(d);
-	d->source_text = malloc(len > 0 ? len : 1);
-	memcpy(d->source_text, data, len);
-	d->source_len = len;
-	d->source_mime = strdup(mime);
 	d->source = wl_data_device_manager_create_data_source(d->data_manager);
 	wl_data_source_add_listener(d->source, &source_listener, d);
-	wl_data_source_offer(d->source, mime);
+	for (int i = 0; i < d->nclips; i++) {
+		if (is_text(d->clips[i].mime)) {
+			for (size_t j = 0; j < sizeof(text_mimes) / sizeof(text_mimes[0]); j++) wl_data_source_offer(d->source, text_mimes[j]);
+		} else {
+			wl_data_source_offer(d->source, d->clips[i].mime);
+		}
+	}
 	wl_data_device_set_selection(d->data_device, d->source, d->select_serial);
 	wl_display_flush(d->display);
 }
@@ -1145,8 +1185,8 @@ char *gp_get_clipboard(gp_display *d, int primary, int *len) {
 	// Ours: no need to ask the compositor.
 	if (primary && d->primary_source) return copy_text(d->primary_text, d->primary_len, len);
 	if (!primary && d->source) {
-		if (d->source_mime) return NULL; // ours, but not text
-		return copy_text(d->source_text, d->source_len, len);
+		clip_item *it = find_clip(d, "text/plain");
+		return it ? copy_text(it->data, it->len, len) : NULL;
 	}
 	offer_info *info = NULL;
 	if (primary && d->primary_offer) {
@@ -1172,6 +1212,30 @@ char *gp_get_clipboard(gp_display *d, int primary, int *len) {
 	}
 	close(fds[1]);
 	return read_all(d, fds[0], len, 1000);
+}
+
+char *gp_clipboard_types(gp_display *d) {
+	char *out = NULL;
+	if (d->source) {
+		for (int i = 0; i < d->nclips; i++) add_line(&out, d->clips[i].mime);
+	} else if (d->selection_offer) {
+		offer_info *info = wl_data_offer_get_user_data(d->selection_offer);
+		if (info && info->types) out = strdup(info->types);
+	}
+	return out;
+}
+
+char *gp_clipboard_get(gp_display *d, const char *mime, int *len) {
+	*len = 0;
+	if (d->source) {
+		clip_item *it = find_clip(d, mime);
+		return it ? copy_text(it->data, it->len, len) : NULL;
+	}
+	int fds[2];
+	if (!d->selection_offer || pipe2(fds, O_CLOEXEC) < 0) return NULL;
+	wl_data_offer_receive(d->selection_offer, mime, fds[1]);
+	close(fds[1]);
+	return read_all(d, fds[0], len, 2000); // (a picture may be made as it's asked for)
 }
 
 int gp_has_primary_selection(gp_display *d) { return d->primary_device != NULL; }

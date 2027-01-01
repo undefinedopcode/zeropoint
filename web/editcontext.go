@@ -111,11 +111,11 @@ func (z *Zero) contextKey(e *scriptEnv, h *dom.Node, k zp.WebKey) bool {
 		}
 		return k.Pasting || cutKey(k)
 	case k.Pasting:
-		e.clipEvent("paste", k.Paste)
+		e.pasted(k)
 		return true
 	case cutKey(k):
-		if canceled, put, has, _ := e.clipEvent("cut", ""); canceled && has {
-			z.copyText(put)
+		if canceled, put, _ := e.clipEvent("cut"); canceled && put != nil {
+			z.copyPairs(put)
 		}
 		return true
 	case mods == zp.ModCtrl && (k.Key == zp.Key('a') || k.Key == zp.Key('A')):

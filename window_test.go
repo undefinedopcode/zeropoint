@@ -21,8 +21,7 @@ type fakeSys struct {
 	mods      uint32
 	clipboard string
 	primary   string
-	dataMime  string
-	data      []byte
+	items     []platform.ClipData
 }
 
 func (f *fakeSys) Wake()        {}
@@ -34,8 +33,20 @@ func (f *fakeSys) SetClipboard(s string, primary bool) {
 		f.clipboard = s
 	}
 }
-func (f *fakeSys) SetClipboardData(mime string, data []byte) {
-	f.dataMime, f.data = mime, data
+func (f *fakeSys) SetClipboardData(items []platform.ClipData) { f.items = items }
+func (f *fakeSys) ClipboardTypes() (out []string) {
+	for _, it := range f.items {
+		out = append(out, it.MIME)
+	}
+	return out
+}
+func (f *fakeSys) ClipboardData(mime string) ([]byte, bool) {
+	for _, it := range f.items {
+		if it.MIME == mime {
+			return it.Data, true
+		}
+	}
+	return nil, false
 }
 func (f *fakeSys) Clipboard(primary bool) (string, bool) {
 	if primary {
@@ -1464,8 +1475,8 @@ func TestCapture(t *testing.T) {
 	for _, f := range h.w.app.posted {
 		f()
 	}
-	if h.sys.dataMime != "image/png" || len(h.sys.data) != 2 {
-		t.Fatalf("clipboard %q %v", h.sys.dataMime, h.sys.data)
+	if its := h.sys.items; len(its) != 1 || its[0].MIME != "image/png" || len(its[0].Data) != 2 {
+		t.Fatalf("clipboard %v", its)
 	}
 }
 

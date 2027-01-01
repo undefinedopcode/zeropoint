@@ -1,7 +1,7 @@
 // The Async Clipboard API: Clipboard (navigator.clipboard) and
-// ClipboardItem, as Chrome's are. Writing text is host.clipWrite(text),
+// ClipboardItem, as Chrome's are. Writing is host.clipWrite(pairs, png),
 // which writes only when the user's just pressed something in the page
-// (clipboard.go); reading is refused (clipboard-read is denied). Run
+// (clipboard.go); reading, host.clipRead, when they let it. Run
 // after the interfaces, in windows; [SecureContext], so only there.
 (function (g) {
   "use strict";
@@ -69,11 +69,9 @@
   });
   // supports: the types Chrome writes (and web custom formats)
   var supported = ["text/plain", "text/html", "image/png", "image/svg+xml"];
-  def(ClipboardItem, "supports", function supports(type) {
-    type = String(type);
-    if (supported.indexOf(type) >= 0) return true;
-    return /^web [^\s\/;]+\/[^\s\/;]+$/.test(type);
-  });
+  var custom = /^web [^\s\/;]+\/[^\s\/;]+$/;
+  function takes(type) { return supported.indexOf(type) >= 0 || custom.test(type); }
+  def(ClipboardItem, "supports", function supports(type) { return takes(String(type)); });
 
   // ----------------------------------------------------------- Clipboard --
   function Clipboard() { throw new TypeError("Illegal constructor"); }
@@ -93,11 +91,29 @@
   // (each settles in a promise: what goes wrong is its rejection)
   def(CP, "read", function read() {
     var self = this;
-    return new Promise(function () { check(self, "read"); throw notAllowed("Read permission denied."); });
+    return new Promise(function (resolve, reject) {
+      check(self, "read");
+      var denied = notAllowed("Read permission denied.");
+      host.clipRead(false, function (strs, picture) {
+        if (!strs) return reject(denied);
+        var data = {}, any = false;
+        strs.forEach(function (s) { if (takes(s[0])) { data[s[0]] = new Blob([s[1]], { type: s[0] }); any = true; } });
+        if (picture) { data["image/png"] = new Blob([picture], { type: "image/png" }); any = true; }
+        resolve(any ? [new ClipboardItem(data)] : []);
+      });
+    });
   });
   def(CP, "readText", function readText() {
     var self = this;
-    return new Promise(function () { check(self, "readText"); throw notAllowed("Read permission denied."); });
+    return new Promise(function (resolve, reject) {
+      check(self, "readText");
+      var denied = notAllowed("Read permission denied.");
+      host.clipRead(true, function (strs) {
+        if (!strs) return reject(denied);
+        var t = strs.find(function (s) { return s[0] === "text/plain"; });
+        resolve(t ? t[1] : "");
+      });
+    });
   });
   def(CP, "write", function write(data) {
     var self = this, n = arguments.length;
@@ -110,14 +126,24 @@
       if (list.length > 1) throw notAllowed("Support for multiple ClipboardItems is not implemented.");
       if (!list.length) return resolve(null);
       var s = items.get(list[0]);
-      // (what's not text can't be written here: the toolkit's clipboard
-      // takes text)
-      var bad = s.types.filter(function (t) { return t !== "text/plain"; })[0];
-      var denied = notAllowed("Write permission denied."), unsupported = bad && notAllowed("Type " + bad + " not supported on write.");
+      var bad = s.types.filter(function (t) { return !takes(t); })[0];
+      var denied = notAllowed("Write permission denied."), undecoded = host.failMsg("Failed to decode Blob for clipboard item type image/png.");
       if (!host.clipAllowed()) throw denied; // (as Chrome: permission first)
-      if (!("text/plain" in s.data)) throw unsupported;
-      resolve(list[0].getType("text/plain").then(function (b) { return b.text(); }).then(function (t) {
-        if (!host.clipWrite(t)) throw denied;
+      if (s.types.filter(function (t) { return custom.test(t); }).length > 100) throw notAllowed("Number of custom formats exceeds the max limit which is set to 100.");
+      if (bad) throw notAllowed("Type " + bad + " not supported on write.");
+      // (what it's given may be promises: they're waited for)
+      resolve(Promise.all(s.types.map(function (t) {
+        return list[0].getType(t).then(function (b) {
+          if (b.type !== "" && b.type !== t && "web " + b.type !== t) throw notAllowed("Type " + t + " does not match the blob's type " + b.type);
+          return t === "image/png" ? b.arrayBuffer() : b.text();
+        });
+      })).then(function (all) {
+        var strs = [], picture;
+        s.types.forEach(function (t, i) {
+          if (t === "image/png") { if (!host.pngOK(picture = all[i])) throw new DOMException(undecoded, "DataError"); }
+          else strs.push([t, t === "text/html" ? host.cleanHTML(all[i]) : all[i]]);
+        });
+        if (!host.clipWrite(strs, picture)) throw denied;
       }));
     });
     return p.then(function () {});
@@ -127,7 +153,7 @@
     return new Promise(function (resolve) {
       check(self, "writeText");
       need(n, "writeText", "Clipboard");
-      if (!host.clipWrite(String(data))) throw notAllowed("Write permission denied.");
+      if (!host.clipWrite([["text/plain", String(data)]])) throw notAllowed("Write permission denied.");
       resolve();
     });
   });

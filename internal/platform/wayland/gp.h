@@ -110,6 +110,15 @@ int gp_start_drag(gp_window *w, const char *uris, int ulen, const char *text, in
 void gp_answer_drop(gp_display *d, int ok);
 int gp_set_drag_icon(gp_display *d, const unsigned char *pix, int w, int h, int hx, int hy, double scale);
 void gp_set_clipboard_data(gp_display *d, const char *mime, const char *data, int len);
+// Several types at once: begin, add each (one of "text/plain" is offered
+// under all of text's names), commit.
+void gp_clipboard_begin(gp_display *d);
+void gp_clipboard_add(gp_display *d, const char *mime, const char *data, int len);
+void gp_clipboard_commit(gp_display *d);
+// gp_clipboard_types is the clipboard's types, a line each (malloc'd;
+// NULL: none); gp_clipboard_get its data of one of them.
+char *gp_clipboard_types(gp_display *d);
+char *gp_clipboard_get(gp_display *d, const char *mime, int *len);
 int gp_has_primary_selection(gp_display *d);
 
 // Text input (IME). gp_text_input_set enables the input method for a

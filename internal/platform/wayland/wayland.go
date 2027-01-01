@@ -109,16 +109,45 @@ func (d *Display) SetClipboard(text string, primary bool) {
 	C.free(unsafe.Pointer(cs))
 }
 
-// SetClipboardData puts data of type mime on the clipboard.
-func (d *Display) SetClipboardData(mime string, data []byte) {
+// SetClipboardData puts what's in items, one thing in several types, on
+// the clipboard.
+func (d *Display) SetClipboardData(items []platform.ClipData) {
+	C.gp_clipboard_begin(d.d)
+	for _, it := range items {
+		cm := C.CString(it.MIME)
+		var p *C.char
+		if len(it.Data) > 0 {
+			p = (*C.char)(C.CBytes(it.Data))
+		}
+		C.gp_clipboard_add(d.d, cm, p, C.int(len(it.Data)))
+		C.free(unsafe.Pointer(p))
+		C.free(unsafe.Pointer(cm))
+	}
+	C.gp_clipboard_commit(d.d)
+}
+
+// ClipboardTypes are the clipboard's MIME types.
+func (d *Display) ClipboardTypes() []string {
+	p := C.gp_clipboard_types(d.d)
+	if p == nil {
+		return nil
+	}
+	defer C.free(unsafe.Pointer(p))
+	return strings.Split(strings.TrimSpace(C.GoString(p)), "\n")
+}
+
+// ClipboardData is the clipboard's data of type mime. It may block
+// briefly while another application sends it.
+func (d *Display) ClipboardData(mime string) ([]byte, bool) {
 	cm := C.CString(mime)
 	defer C.free(unsafe.Pointer(cm))
-	var p *C.char
-	if len(data) > 0 {
-		p = (*C.char)(C.CBytes(data))
-		defer C.free(unsafe.Pointer(p))
+	var n C.int
+	p := C.gp_clipboard_get(d.d, cm, &n)
+	if p == nil {
+		return nil, false
 	}
-	C.gp_set_clipboard_data(d.d, cm, p, C.int(len(data)))
+	defer C.free(unsafe.Pointer(p))
+	return C.GoBytes(unsafe.Pointer(p), n), true
 }
 
 // Clipboard is the clipboard's (or primary selection's) text, if any. It
