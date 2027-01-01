@@ -103,6 +103,9 @@ type Styler struct {
 	// ImportOK, if set, says whether an @import may load (a page's
 	// policies').
 	ImportOK func(u string) bool
+	// SheetFrom, if set, is where the sheet asked for at u came from in the
+	// end (redirected): what's in it is by that.
+	SheetFrom func(u *url.URL) *url.URL
 
 	env    css.Env
 	envSet bool

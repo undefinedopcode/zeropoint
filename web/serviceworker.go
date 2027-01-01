@@ -15,6 +15,7 @@ package web
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	_ "embed"
@@ -87,6 +88,8 @@ type swRegistration struct {
 	preload       bool
 	preloadHeader string
 	jobs          sync.Mutex // its jobs, one at a time
+	checked       time.Time  // when its scripts were last asked for
+	checks        bool       // they're to be, soon (checkSoon)
 	// what it's asked to hear of the cookies (cookiestore.go), and the
 	// changes its worker's yet to be told of
 	cookieSubs []cookieSub
@@ -99,9 +102,11 @@ type swRegistration struct {
 type swVersion struct {
 	id        uint64
 	reg       *swRegistration
+	active    chan struct{} // closed once it's activated (made as it begins to)
 	scriptURL *url.URL
 	module    bool
 	src       []byte
+	imports   *swImports   // the scripts it imports, as it got them
 	routes    []swRoute    // its static routes (swrouter.go)
 	policy    string       // its referrer policy (its script's response's)
 	csp       []*cspPolicy // its Content Security Policies (the same)
@@ -172,6 +177,7 @@ type swBase struct {
 	perms      Permissions
 	console    *Zero // where it logs
 	idbKey     string
+	from       *url.URL      // the page that registered it
 	cookies    cookieContext // which cookies it sees
 }
 
@@ -186,7 +192,12 @@ type swClient struct {
 	url    *url.URL
 	key    string
 	nested bool
-	ctl    *swRegistration // what controls it (its active worker's the controller)
+	// whether it or a frame in it has the focus, and when it last had it
+	// itself (a seq; 0: it hasn't); top is the page it's in
+	focused bool
+	focusAt uint64
+	top     *Zero
+	ctl     *swRegistration // what controls it (its active worker's the controller)
 	// pending are messages to it from service workers, from before it
 	// had a runtime (a navigation's client): sent once it has (each a
 	// task in its sender's runtime, in order).
@@ -221,6 +232,7 @@ type swAnswer struct {
 	meta   *swResponseMeta
 	hidden *hiddenBody // an opaque one's
 	body   []byte
+	stream *swStream // its body, if that's coming still
 }
 
 type swResponseMeta struct {
@@ -230,6 +242,7 @@ type swResponseMeta struct {
 	URL        string      `json:"url"`
 	Type       string      `json:"type"`
 	Redirected bool        `json:"redirected"`
+	Stream     uint64      `json:"stream,omitempty"` // (swStream's, its body)
 	// (an opaque redirect's)
 	Location       string `json:"location,omitempty"`
 	RedirectStatus int    `json:"redirectStatus,omitempty"`
@@ -348,7 +361,36 @@ func (c *swClient) desc() swClientDesc {
 	if c.nested {
 		ft = "nested"
 	}
-	return swClientDesc{ID: c.id, URL: c.url.String(), Type: "window", FrameType: ft, VisibilityState: "visible", Focused: !c.nested}
+	return swClientDesc{ID: c.id, URL: c.url.String(), Type: "window", FrameType: ft, VisibilityState: "visible", Focused: c.focused}
+}
+
+// swFocused has the page's clients know which of them the focus is in now.
+func (z *Zero) swFocused() {
+	top := z.top()
+	swState.Lock()
+	defer swState.Unlock()
+	if len(swState.clients) == 0 {
+		return
+	}
+	in := map[*Zero]bool{}
+	at := top.focusedPage()
+	if !top.asleep {
+		for f := top; ; f = f.frameFocus.child {
+			in[f] = true
+			if f.frameFocus == nil {
+				break
+			}
+		}
+	}
+	for _, c := range swState.clients {
+		if c.w != nil || c.top != top {
+			continue
+		}
+		c.focused = in[c.z]
+		if c.focused && c.z == at {
+			c.focusAt = swNextID()
+		}
+	}
 }
 
 // swAddClient adds c to the clients (swState's lock).
@@ -544,6 +586,12 @@ func (z *Zero) swNavigating(ctx context.Context, r *Request, hop bool, fetch fun
 	if r.URL.Scheme != "http" && r.URL.Scheme != "https" {
 		return nil, false, nil
 	}
+	if h := z.host; h != nil && (h.el.Tag == "embed" || h.el.Tag == "object") || !z.boxedBy(nil).allows("allow-same-origin") {
+		if old := z.swNav.Swap(nil); old != nil {
+			swDrop(old)
+		}
+		return nil, false, nil // (a plug-in's content, or of no origin: no worker's)
+	}
 	key := z.swKey(r.URL)
 	swState.Lock()
 	reg := swMatch(key, r.URL)
@@ -560,7 +608,7 @@ func (z *Zero) swNavigating(ctx context.Context, r *Request, hop bool, fetch fun
 			go was.unused()
 		}
 	} else {
-		c = &swClient{id: swNewClientID(), z: z, url: r.URL, key: key, nested: z.host != nil, ctl: reg}
+		c = &swClient{id: swNewClientID(), z: z, url: r.URL, key: key, nested: z.host != nil, top: z.top(), ctl: reg}
 		swAddClient(c)
 		swState.Unlock()
 		if old := z.swNav.Swap(c); old != nil {
@@ -595,7 +643,7 @@ func (z *Zero) swCommit(final *url.URL, answered bool) {
 // controlling it, if one does; ok says it answered.
 func (z *Zero) swIntercept(ctx context.Context, r *Request, fetch func(*Request) (*Response, error)) (*Response, bool, error) {
 	c := z.swDoc.Load()
-	if c == nil || r.Upgrade || r.URL.Scheme != "http" && r.URL.Scheme != "https" {
+	if c == nil || r.Upgrade || r.Dest == "embed" || r.Dest == "object" || r.by == "embed" || r.by == "object" || r.URL.Scheme != "http" && r.URL.Scheme != "https" {
 		return nil, false, nil
 	}
 	swState.Lock()
@@ -619,13 +667,16 @@ func (e *scriptEnv) swAttach() *swClient {
 	defer swState.Unlock()
 	c := z.swDoc.Load()
 	if c == nil || c.env != nil || noFragment(c.url) != noFragment(e.d.url) {
-		c = &swClient{id: swNewClientID(), z: z, url: e.d.url, key: z.swKey(e.d.url), nested: z.host != nil}
+		c = &swClient{id: swNewClientID(), z: z, url: e.d.url, key: z.swKey(e.d.url), nested: z.host != nil, top: z.top()}
 		swAddClient(c)
 		if old := z.swDoc.Swap(c); old != nil && old.env == nil {
 			delete(swState.clients, old.id)
 		}
 	}
-	c.env = e
+	c.env, c.focused = e, z.hasFocus()
+	if c.ctl != nil && z.sandboxed("allow-same-origin") {
+		c.ctl = nil // (its policy's sandbox leaves it no origin)
+	}
 	c.url = e.d.url // (with its fragment)
 	e.swClient = c
 	for _, p := range c.pending {
@@ -703,16 +754,7 @@ func (r *swRegistration) clear() []func() {
 // swScriptType says whether a service worker's script may be of media
 // type ct (JavaScript's, only).
 func swScriptType(ct string) bool {
-	t, _, err := mime.ParseMediaType(ct)
-	if err != nil {
-		return false
-	}
-	switch t {
-	case "text/javascript", "application/javascript", "application/x-javascript", "text/ecmascript",
-		"application/ecmascript", "text/jscript":
-		return true
-	}
-	return false
+	return ct != "" && jsType(ct)
 }
 
 // swRegister is register(): the registration for scope (made if there's
@@ -741,15 +783,15 @@ func swRegister(b *swBase, key string, script, scope *url.URL, module bool, uvc 
 		r = &swRegistration{id: swNextID(), key: key, scope: scope, preloadHeader: "true"}
 		swState.regs[rk] = r
 	}
-	r.updateViaCache = uvc
 	swState.Unlock()
-	go r.update(b, script, module, reply)
+	go r.update(b, script, module, uvc, reply)
 }
 
 // update is the Update job: the script fetched, and if it's new, a new
 // version installed (and maybe activated). reply hears the job's result
-// (nil: its registration).
-func (r *swRegistration) update(b *swBase, script *url.URL, module bool, reply func(*swRegistration, error)) {
+// (nil: its registration). uvc is its updateViaCache from here on, once the
+// script has come ("": as it was).
+func (r *swRegistration) update(b *swBase, script *url.URL, module bool, uvc string, reply func(*swRegistration, error)) {
 	r.jobs.Lock()
 	defer r.jobs.Unlock()
 	fail := func(err error) {
@@ -763,20 +805,45 @@ func (r *swRegistration) update(b *swBase, script *url.URL, module bool, reply f
 			reply(nil, err)
 		}
 	}
-	src, head, err := r.getScript(b, script)
+	swState.Lock()
+	n := r.newest()
+	via := cmp.Or(uvc, r.updateViaCache)
+	stale := time.Since(r.checked) > swStale // (or never looked at)
+	fresh, freshLibs := stale || via != "all", stale || via == "none"
+	r.checked = time.Now()
+	swState.Unlock()
+	src, head, err := r.getScript(b, script, fresh)
 	if err != nil {
+		if se, ok := err.(*swErr); ok && n != nil && se.name == "SecurityError" {
+			name := se.name
+			if strings.Contains(se.msg, "behind a redirect") {
+				name = "TypeError"
+			}
+			err = swError(name, strings.Replace(se.msg, "Failed to register", "Failed to update", 1))
+		}
 		fail(err)
 		return
 	}
-	swState.Lock()
-	if n := r.newest(); n != nil && n.scriptURL.String() == script.String() && bytes.Equal(n.src, src) {
+	settled := func() {
+		swState.Lock()
+		var fs []func()
+		if r.updateViaCache != via {
+			r.updateViaCache = via
+			fs = swTell(r, "changed", nil)
+		}
 		swState.Unlock()
+		swDo(fs)
+	}
+	libs := &swImports{fresh: freshLibs}
+	if n != nil && n.scriptURL.String() == script.String() && n.module == module && bytes.Equal(n.src, src) && !n.imports.changed(b, script, freshLibs) {
+		settled()
 		if reply != nil {
 			reply(r, nil) // (no change)
 		}
 		return
 	}
-	v := &swVersion{id: swNextID(), reg: r, scriptURL: script, module: module, src: src, state: "parsed", base: b,
+	swState.Lock()
+	v := &swVersion{id: swNextID(), reg: r, scriptURL: script, module: module, src: src, imports: libs, state: "parsed", base: b,
 		policy: parseReferrerPolicy(head.Values("Referrer-Policy")), csp: headerCSP(head)}
 	swState.Unlock()
 	// It's run (evaluated) first: one that throws isn't installed.
@@ -785,28 +852,29 @@ func (r *swRegistration) update(b *swBase, script *url.URL, module bool, reply f
 		fail(swError("TypeError", "ServiceWorker script evaluation failed"))
 		return
 	}
+	settled()
 	r.install(v, reply)
 }
 
 // getScript gets a version's script and its response's headers: by
 // default (updateViaCache "imports" or "none"), from the network, not the
 // HTTP cache.
-func (r *swRegistration) getScript(b *swBase, script *url.URL) ([]byte, http.Header, error) {
+func (r *swRegistration) getScript(b *swBase, script *url.URL, fresh bool) ([]byte, http.Header, error) {
 	h := http.Header{"Service-Worker": {"script"}}
-	swState.Lock()
-	cached := r.updateViaCache == "all"
-	swState.Unlock()
-	if !cached {
-		h.Set("Cache-Control", "no-cache")
+	if fresh {
+		h.Set("Cache-Control", "max-age=0")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	resp, err := b.fetch.Fetch(ctx, &Request{URL: script, Header: h, Dest: "serviceworker", Mode: "same-origin", Initiator: r.scope})
+	resp, err := b.fetch.Fetch(ctx, &Request{URL: script, Header: h, Dest: "serviceworker", Mode: "same-origin", Redirect: "manual", Initiator: r.scope, Referrer: b.from, bare: true})
 	if err != nil {
 		return nil, nil, swError("TypeError", "Failed to register a ServiceWorker for scope ('"+r.scope.String()+"') with script ('"+script.String()+"'): An unknown error occurred when fetching the script.")
 	}
 	defer resp.Body.Close()
 	what := "Failed to register a ServiceWorker for scope ('" + r.scope.String() + "') with script ('" + script.String() + "'): "
+	if resp.Status/100 == 3 && resp.Header.Get("Location") != "" {
+		return nil, nil, swError("SecurityError", what+"The script resource is behind a redirect, which is disallowed.")
+	}
 	if resp.Status < 200 || resp.Status > 299 {
 		return nil, nil, swError("TypeError", what+fmt.Sprintf("A bad HTTP response code (%d) was received when fetching the script.", resp.Status))
 	}
@@ -827,9 +895,11 @@ func (r *swRegistration) getScript(b *swBase, script *url.URL) ([]byte, http.Hea
 	max.RawQuery, max.Fragment = "", ""
 	max.Path = max.Path[:strings.LastIndexByte(max.Path, '/')+1]
 	if a := resp.Header.Get("Service-Worker-Allowed"); a != "" {
-		if au, err := refURL(script, a); err == nil {
-			max.Path = au.Path
+		au, err := refURL(script, a)
+		if err != nil || origin(au) != origin(script) {
+			return nil, nil, swError("SecurityError", what+"The Service-Worker-Allowed header is another origin's, or no address.")
 		}
+		max.Path = au.Path
 	}
 	if !strings.HasPrefix(r.scope.Path, max.Path) {
 		return nil, nil, swError("SecurityError", what+"The path of the provided scope ('"+r.scope.Path+"') is not under the max scope allowed ('"+max.Path+
@@ -857,6 +927,7 @@ func (r *swRegistration) install(v *swVersion, reply func(*swRegistration, error
 	swState.Unlock()
 	swDo(fs)
 	a := v.event("install", nil)
+	v.imports.settle()
 	swState.Lock()
 	if r.installing != v {
 		swState.Unlock()
@@ -901,6 +972,7 @@ func (r *swRegistration) tryActivate() {
 		old.stop()
 	}
 	r.waiting, r.live = nil, w
+	w.active = make(chan struct{})
 	fs = append(fs, w.setState("activating")...)
 	// Its clients' controller is the new one.
 	for _, c := range swState.clients {
@@ -912,6 +984,7 @@ func (r *swRegistration) tryActivate() {
 	swState.Unlock()
 	swDo(fs)
 	a := w.event("activate", nil)
+	defer close(w.active)
 	_ = a // (an activate event's failing doesn't stop it)
 	swState.Lock()
 	if r.live == w && w.state == "activating" {
@@ -1040,7 +1113,11 @@ func (v *swVersion) evaluated(w *worker, err error) {
 // stop ends v's runtime (swState's lock, or v's no longer reachable).
 func (v *swVersion) stop() {
 	if v.run != nil {
-		v.run.terminate()
+		if v.run.streams > 0 {
+			v.run.leaving = true // (once what it's answering with has come)
+		} else {
+			v.run.terminate()
+		}
 		v.run = nil
 	}
 	if v.idle != nil {
@@ -1125,6 +1202,8 @@ func (v *swVersion) answered(id uint64, a swAnswer) {
 	if ch := v.waits[id]; ch != nil {
 		delete(v.waits, id)
 		ch <- a
+	} else if a.stream != nil {
+		go a.stream.Close() // (nobody's waiting for it)
 	}
 }
 
@@ -1161,6 +1240,10 @@ type swRequestMeta struct {
 	Referrer       string      `json:"referrer"`
 	ReferrerPolicy string      `json:"referrerPolicy"`
 	Destination    string      `json:"destination"`
+	Cache          string      `json:"cache,omitempty"`
+	Integrity      string      `json:"integrity,omitempty"`
+	Keepalive      bool        `json:"keepalive,omitempty"`
+	History        bool        `json:"history,omitempty"` // (Back or Forward)
 	Reload         bool        `json:"reload"`
 	Nav            string      `json:"nav,omitempty"` // (a navigation's: see openNav)
 }
@@ -1176,6 +1259,15 @@ func (r *swRegistration) fetchEvent(ctx context.Context, q *Request, client, res
 	if v == nil {
 		return nil, false, nil
 	}
+	if v.active != nil {
+		// (it hears of fetches once it's activated)
+		select {
+		case <-v.active:
+		case <-ctx.Done():
+			return nil, true, ctx.Err()
+		}
+	}
+	r.checkSoon(resulting != "" && (q.Dest == "document" || q.Dest == "iframe" || q.Dest == "frame"))
 	var body []byte
 	if q.Body != nil {
 		b, err := io.ReadAll(io.LimitReader(q.Body, MaxBody))
@@ -1186,7 +1278,8 @@ func (r *swRegistration) fetchEvent(ctx context.Context, q *Request, client, res
 		q.Body = bytes.NewReader(b)
 	}
 	m := swRequestMeta{URL: q.URL.String(), Method: q.Method, Mode: q.Mode, Destination: q.Dest, Redirect: q.Redirect,
-		ReferrerPolicy: q.ReferrerPolicy, Credentials: "include"}
+		ReferrerPolicy: cmp.Or(q.ReferrerPolicy, "strict-origin-when-cross-origin"), Credentials: cmp.Or(q.creds, "include"),
+		Cache: q.CacheMode, Integrity: q.integrity, Keepalive: q.life != nil, History: q.past}
 	if m.Method == "" {
 		m.Method = "GET"
 	}
@@ -1202,19 +1295,34 @@ func (r *swRegistration) fetchEvent(ctx context.Context, q *Request, client, res
 	if m.Redirect == "" {
 		m.Redirect = "follow"
 	}
-	if q.Anonymous {
+	m.Reload = m.Mode == "navigate" && q.CacheMode == "no-cache"
+	if q.creds == "" && (q.Anonymous || m.Mode == "cors") {
 		m.Credentials = "same-origin"
 	}
 	if m.Destination == "empty" {
 		m.Destination = ""
 	}
-	if q.Referrer != nil {
-		m.Referrer = q.Referrer.String()
+	if ref := cmp.Or(q.refer, q.Referrer); ref != nil && !q.unreferred {
+		m.Referrer = referrerFor(ref, q.URL, m.ReferrerPolicy)
 	}
+	accept := true
 	for k, vs := range q.Header {
+		switch k {
+		case "Origin":
+			continue // (the network's to add)
+		case "Cache-Control", "Pragma":
+			if q.CacheMode != "" && q.CacheMode != "default" {
+				continue // (its cache mode's)
+			}
+		case "Accept":
+			accept = false
+		}
 		for _, x := range vs {
 			m.Headers = append(m.Headers, [2]string{strings.ToLower(k), byteString(x)})
 		}
+	}
+	if accept {
+		m.Headers = append(m.Headers, [2]string{"accept", acceptFor(q.Dest)})
 	}
 	sort.Slice(m.Headers, func(i, j int) bool { return m.Headers[i][0] < m.Headers[j][0] })
 	if rt := v.route(q, &m); rt != nil {
@@ -1257,7 +1365,7 @@ func (e *scriptEnv) swReply(r *Response, mode string) (*hostReply, io.ReadCloser
 	if typ == "default" {
 		typ = "basic"
 	}
-	reply := &hostReply{Status: r.Status, StatusText: http.StatusText(r.Status), URL: r.URL.String(), Type: typ}
+	reply := &hostReply{Status: r.Status, StatusText: r.statusText(), URL: r.URL.String(), Type: typ, Redirected: r.swMoved}
 	for k, vs := range r.Header {
 		for _, v := range vs {
 			reply.Headers = append(reply.Headers, []string{strings.ToLower(k), v})
@@ -1338,7 +1446,11 @@ func (r *swRegistration) dispatchFetch(ctx context.Context, v *swVersion, q *Req
 		}
 		return nil, false, nil
 	}
-	resp := &Response{URL: q.URL, Status: rm.Status, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(a.body)), swNoURL: rm.URL == "", swType: rm.Type}
+	resp := &Response{URL: q.URL, Status: rm.Status, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(a.body)), swNoURL: rm.URL == "", swType: rm.Type, swMoved: rm.Redirected}
+	resp.wire.Reason = &rm.StatusText
+	if a.stream != nil {
+		resp.Body = a.stream.until(ctx)
+	}
 	if rm.URL != "" {
 		if u, err := url.Parse(rm.URL); err == nil {
 			resp.URL = u
@@ -1658,13 +1770,18 @@ func (e *scriptEnv) swOp(name string, arg []byte, body []byte, reply func(res an
 		}
 		swState.Lock()
 		n := r.newest()
+		early := e.swVer != nil && (e.swVer.state == "parsed" || e.swVer.state == "installing")
 		swState.Unlock()
+		if early {
+			reply(nil, nil, swError("InvalidStateError", "Failed to update a ServiceWorker: Can't update a service worker that's installing."))
+			return
+		}
 		if n == nil {
 			reply(nil, nil, swError("InvalidStateError", "Failed to update a ServiceWorker: The registration is not active."))
 			return
 		}
 		b := e.swBase()
-		go r.update(b, n.scriptURL, n.module, func(reg *swRegistration, err error) {
+		go r.update(b, n.scriptURL, n.module, "", func(reg *swRegistration, err error) {
 			if err != nil {
 				reply(nil, nil, toSwErr(err))
 				return
@@ -1680,6 +1797,7 @@ func (e *scriptEnv) swOp(name string, arg []byte, body []byte, reply func(res an
 		an := swAnswer{ok: a.OK, err: a.Err, meta: a.Meta, body: body}
 		if a.Meta != nil {
 			an.hidden = hiddenByID(a.Meta.Hidden)
+			an.stream = e.swOut.by[a.Meta.Stream]
 		}
 		e.swVer.answered(a.ID, an)
 	case "skipWaiting":
@@ -1780,8 +1898,13 @@ func (e *scriptEnv) swOp(name string, arg []byte, body []byte, reply func(res an
 				found = append(found, c)
 			}
 		}
-		// (in the order they were made)
-		sort.Slice(found, func(i, j int) bool { return found[i].seq < found[j].seq })
+		// (the last to have had the focus first, then in the order made)
+		sort.Slice(found, func(i, j int) bool {
+			if a, b := found[i].focusAt, found[j].focusAt; a != b {
+				return a > b
+			}
+			return found[i].seq < found[j].seq
+		})
 		out := []swClientDesc{}
 		for _, c := range found {
 			out = append(out, c.desc())
@@ -1824,7 +1947,7 @@ func swRegByID(id uint64) *swRegistration {
 func (e *scriptEnv) swBase() *swBase {
 	key, _ := e.idbOrigin()
 	_, cx := e.cookiePlace()
-	return &swBase{cookies: cx, fetch: e.z.workerNet(), viewTS: e.z.viewed.ts, storageDir: e.z.storageDir, perms: e.z.perms, console: e.z, idbKey: key}
+	return &swBase{from: e.d.hereURL(), cookies: cx, fetch: e.z.workerNet(), viewTS: e.z.viewed.ts, storageDir: e.z.storageDir, perms: e.z.perms, console: e.z, idbKey: key}
 }
 
 // swRegisterOp checks register()'s arguments and runs its job.

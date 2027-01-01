@@ -78,6 +78,9 @@
     if (kit.isRequest(x)) return x;
     return new Request(x);
   }
+  function need(what, of, n) {
+    if (!n) throw new TypeError("Failed to execute '" + what + "' on '" + of + "': 1 argument required, but only 0 present.");
+  }
   function query(o) {
     o = o || {};
     return { ignoreSearch: !!o.ignoreSearch, ignoreMethod: !!o.ignoreMethod, ignoreVary: !!o.ignoreVary };
@@ -110,7 +113,7 @@
   var CP = Cache.prototype;
   def(CP, "match", function match(request, options) {
     var s;
-    try { s = self(this, Cache); request = toRequest(request); } catch (e) { return Promise.reject(e); }
+    try { s = self(this, Cache); need("match", "Cache", arguments.length); request = toRequest(request); } catch (e) { return Promise.reject(e); }
     return op("cache.match", { name: s.name, request: kit.requestMeta(request), options: query(options) }).then(function (r) {
       return r[0] ? respond(r[0], r[1]) : undefined;
     });
@@ -163,7 +166,7 @@
   });
   def(CP, "delete", { "delete": function (request, options) {
     var s;
-    try { s = self(this, Cache); request = toRequest(request); } catch (e) { return Promise.reject(e); }
+    try { s = self(this, Cache); need("delete", "Cache", arguments.length); request = toRequest(request); } catch (e) { return Promise.reject(e); }
     return op("cache.delete", { name: s.name, request: kit.requestMeta(request), options: query(options) }).then(function (r) { return !!r[0]; });
   } }["delete"]);
   def(CP, "keys", function keys(request, options) {
@@ -177,16 +180,15 @@
   var SP = CacheStorage.prototype, caches = Object.create(SP);
   caches[$$] = {};
   def(SP, "open", function open(name) {
-    try { self(this, CacheStorage); } catch (e) { return Promise.reject(e); }
-    name = String(name);
+    try { self(this, CacheStorage); need("open", "CacheStorage", arguments.length); name = String(name); } catch (e) { return Promise.reject(e); }
     return op("cache.open", { name: name }).then(function () { return cacheOf(name); });
   });
   def(SP, "has", function has(name) {
-    try { self(this, CacheStorage); } catch (e) { return Promise.reject(e); }
+    try { self(this, CacheStorage); need("has", "CacheStorage", arguments.length); } catch (e) { return Promise.reject(e); }
     return op("cache.has", { name: String(name) }).then(function (r) { return !!r[0]; });
   });
   def(SP, "delete", { "delete": function (name) {
-    try { self(this, CacheStorage); } catch (e) { return Promise.reject(e); }
+    try { self(this, CacheStorage); need("delete", "CacheStorage", arguments.length); } catch (e) { return Promise.reject(e); }
     return op("cache.drop", { name: String(name) }).then(function (r) { return !!r[0]; });
   } }["delete"]);
   def(SP, "keys", function keys() {
@@ -336,6 +338,7 @@
 
   // news: what's happened to registrations and workers (every realm).
   var news = {
+    changed: function (d) { if (regs.get(d.reg.id)) registration(d.reg); },
     state: function (d) {
       var r = regs.get(d.reg.id);
       if (r) registration(d.reg);
@@ -423,7 +426,10 @@
       var ev = host.messaging.messageEvent({ data: data, origin: d.origin, source: worker(d.source), ports: Object.freeze(ports || []) });
       if (!cs.started && g.document && g.document.readyState !== "loading") cs.started = true; // (once the document's parsed)
       if (cs.started) container.dispatchEvent(ev);
-      else cs.queue.push(ev);
+      else {
+        if (!cs.queue.length) g.document.addEventListener("DOMContentLoaded", function () { setTimeout(flush, 0); }, { once: true });
+        cs.queue.push(ev);
+      }
     };
     news.messageerror = function (d) {
       container.dispatchEvent(new MessageEvent("messageerror", { origin: d.origin, source: worker(d.source) }));
@@ -485,7 +491,8 @@
         var x = extend(this);
         if (!x.dispatching && x.pending === 0) throw new DOMException("Failed to execute 'waitUntil' on 'ExtendableEvent': The event handler is already finished and no extend lifetime promises are outstanding.", "InvalidStateError");
         x.pending++;
-        x.all.push(Promise.resolve(p).then(function () { x.pending--; }, function () { x.failed = true; x.pending--; }));
+        function less() { x.pending--; }
+        x.all.push(Promise.resolve(p).then(function () { Promise.resolve().then(less); }, function () { x.failed = true; Promise.resolve().then(less); }).then(function () {}));
       }
     }
     // Static routes (InstallEvent.addRoutes): checked here, kept and
@@ -753,6 +760,29 @@
     events.messageerror = function (d) {
       dispatch(new ExtendableMessageEvent("messageerror", { origin: d.origin, source: d.source ? client(d.source) : null }), function () { finish(d.id, true); });
     };
+    // pump gives the page the stream of an answer's body as it comes.
+    var flows = new Map();
+    function pump(stream, id) {
+      var reader = stream.getReader();
+      flows.set(id, reader);
+      function end(why) { flows.delete(id); host.streamEnd(id, why); }
+      (function next() {
+        reader.read().then(function (r) {
+          if (r.done) { end(""); return; }
+          var v = r.value;
+          if (v instanceof ArrayBuffer) v = new Uint8Array(v);
+          if (!(v instanceof Uint8Array)) { end("TypeError: a chunk that isn't a Uint8Array"); reader.cancel().catch(function () {}); return; }
+          host.streamGive(id, v.slice().buffer, next);
+        }, function (e) { end(String(e && e.message || e || "failed")); });
+      })();
+    }
+    events.unwanted = function (d) {
+      var r = flows.get(d.stream);
+      if (!r) return;
+      flows.delete(d.stream);
+      r.cancel(new DOMException("The user aborted a request.", "AbortError")).catch(function () {});
+      host.streamEnd(d.stream, "");
+    };
     events.fetch = function (d, body) {
       var q = kit.request(d.request, body);
       var ev = new FetchEvent("fetch", { request: q, clientId: d.clientId, resultingClientId: d.resultingClientId, cancelable: true,
@@ -781,6 +811,14 @@
         if (m.type === "opaqueredirect" && d.request.redirect !== "manual") throw new TypeError("a response whose \"type\" is \"opaqueredirect\" was used for a request whose redirect mode is not \"manual\"");
         if (m.type === "cors" && d.request.mode === "same-origin") throw new TypeError("a \"cors\" type response was used for a request whose mode is \"same-origin\"");
         if (m.redirected && d.request.redirect !== "follow") throw new TypeError("a redirected response was used for a request whose redirect mode is not \"follow\"");
+        var st = kit.flow(r);
+        if (st) {
+          m.stream = host.streamOpen();
+          pump(st, m.stream);
+          f.done.res(undefined);
+          answer({ id: d.id, ok: true, meta: m });
+          return;
+        }
         return kit.take(r).then(function (buf) {
           f.done.res(undefined);
           answer({ id: d.id, ok: true, meta: m }, buf);

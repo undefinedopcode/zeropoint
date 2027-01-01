@@ -143,7 +143,7 @@ func (e *scriptEnv) cacheOp(name string, arg, body []byte, reply func(res any, b
 			reply(found[0].resp, found[0].body, nil)
 		case "cache.matchAll":
 			// (the bodies one after another; lengths, -1 for none)
-			var all []byte
+			all := []byte{}
 			metas, lens := []swResponseMeta{}, []int{}
 			for _, en := range found {
 				metas = append(metas, en.resp)

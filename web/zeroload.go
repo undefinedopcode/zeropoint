@@ -74,6 +74,9 @@ type sheetFetch struct {
 	// crossed: it isn't of the document's origin, its request went by way of
 	// another, or it had no answer: the page can't read it.
 	crossed bool
+	// at is where it came from, after redirects, if not where it was asked
+	// for: what's in it is by that.
+	at *url.URL
 	// empty: what came is no style sheet.
 	empty bool
 	// parsed is src parsed, as soon as it came.
@@ -224,8 +227,13 @@ func (l *sheetLoader) startAs(u, by string, blocking bool, prio priority) *sheet
 		}
 		see(pu)
 		q := &Request{URL: pu, Referrer: l.ref, Dest: "style", by: by, blocking: blocking, prio: prio, Header: http.Header{"Accept": {"text/css,*/*;q=0.1"}}, refuse: see}
+		if cors && l.ref != nil {
+			if q.Mode = "cors"; cred {
+				q.creds = "include"
+			}
+		}
 		if cors = cors && l.ref != nil && !sameOrigin(pu, l.ref) && (pu.Scheme == "http" || pu.Scheme == "https"); cors {
-			q.Mode, q.Anonymous = "cors", !cred
+			q.Anonymous = !cred
 			q.Header.Set("Origin", origin(l.ref))
 		}
 		r, err := l.fetch.Fetch(ctx, q)
@@ -237,6 +245,14 @@ func (l *sheetLoader) startAs(u, by string, blocking bool, prio priority) *sheet
 			see(r.URL)
 		}
 		f.crossed = err != nil || crossed.Load()
+		if err == nil {
+			if r.swType != "" {
+				f.crossed = r.swType == "opaque" // (a service worker's answer's as it says)
+			}
+			if r.URL != nil && r.URL.String() != pu.String() {
+				f.at = r.URL
+			}
+		}
 		if err != nil {
 			f.err = err
 			return
@@ -305,6 +321,9 @@ func (l *sheetLoader) imports(ctx context.Context, src string, base *url.URL, al
 			continue
 		}
 		// (what those import may fail)
+		if f.at != nil {
+			u = f.at
+		}
 		_, w := l.imports(ctx, f.src, u, allow, depth+1)
 		waited = waited || w
 	}
@@ -370,6 +389,29 @@ func (l *sheetLoader) opaque(u string) bool {
 	default:
 		return false
 	}
+}
+
+// cameFrom is where the sheet asked for at u came from: what its addresses are
+// by.
+func (l *sheetLoader) cameFrom(u *url.URL) *url.URL {
+	if l == nil || u == nil {
+		return u
+	}
+	l.mu.Lock()
+	f := l.sheets[u.String()]
+	l.mu.Unlock()
+	if f != nil {
+		select {
+		case <-f.done:
+			if f.at != nil {
+				return f.at
+			}
+		default:
+		}
+	} else if l.from != nil {
+		return l.from.cameFrom(u)
+	}
+	return u
 }
 
 // has is a sheet's text, if it has come ("" if it couldn't be loaded).
@@ -530,6 +572,8 @@ type navOpts struct {
 	directive string
 	// csp are the policies a data: page has: those of the page it's from.
 	csp []*cspPolicy
+	// past: it's back or forward to it.
+	past bool
 	// by is the element that asked for it, a frame's own ("iframe"): it's
 	// in its page's resource timeline.
 	by string
@@ -834,7 +878,7 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 			dest = "frame"
 		}
 	}
-	req := &Request{URL: u, Dest: dest, Mode: "navigate", Referrer: o.from, User: o.user, Frames: o.ancestors, ReferrerPolicy: o.policy, by: o.by, refuse: o.refuse}
+	req := &Request{URL: u, Dest: dest, Mode: "navigate", Referrer: o.from, User: o.user, Frames: o.ancestors, ReferrerPolicy: o.policy, by: o.by, refuse: o.refuse, past: o.past}
 	if o.post != nil {
 		req.Method, req.Body = "POST", bytes.NewReader(o.post.body)
 		req.Header = http.Header{"Content-Type": {o.post.ctype}, "Cache-Control": {"max-age=0"}}

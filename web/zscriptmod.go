@@ -555,6 +555,16 @@ func (l *modLoader) begin(u string, m *modEntry, o fetchOpts) *modEntry {
 // fetch fetches a module's text: at is where from in the end, and policy
 // the referrer policy it came with, if any.
 func (l *modLoader) fetch(us, typ string, o fetchOpts) (src, at, policy string, err error) {
+	if v := l.e.swVer; v != nil && !strings.HasPrefix(us, "blob:") && !strings.HasPrefix(us, "data:") {
+		if us == v.scriptURL.String() {
+			return strings.ToValidUTF8(strings.TrimPrefix(string(v.src), "\ufeff"), "\ufffd"), us, v.policy, nil
+		}
+		return v.imports.module(us, func() (string, string, string, error) { return l.fetchNow(us, typ, o) })
+	}
+	return l.fetchNow(us, typ, o)
+}
+
+func (l *modLoader) fetchNow(us, typ string, o fetchOpts) (src, at, policy string, err error) {
 	u, err := url.Parse(us)
 	if err != nil {
 		return "", us, "", err
@@ -586,7 +596,18 @@ func (l *modLoader) fetch(us, typ string, o fetchOpts) (src, at, policy string, 
 	if o.hinted {
 		what = "other"
 	}
-	r, err := fetchVia(ctx, l.e.z.fetch, &Request{URL: u, by: what, blocking: o.blocking, Header: h, Referrer: cmp.Or(o.from, by), Initiator: by, ReferrerPolicy: o.policy, Anonymous: o.omit || cross && !o.credentials, Dest: cmp.Or(map[string]string{"css": "style"}[typ], typ, "script"), Mode: "cors", integrity: o.integrity, refuse: hop})
+	creds := ""
+	if o.credentials {
+		creds = "include"
+	}
+	dest, bare := cmp.Or(map[string]string{"css": "style"}[typ], typ, "script"), false
+	if v := l.e.swVer; v != nil {
+		if dest, bare = "serviceworker", true; v.imports.fresh {
+			h.Set("Cache-Control", "max-age=0")
+		}
+		h.Set("Origin", page)
+	}
+	r, err := fetchVia(ctx, l.e.z.fetch, &Request{URL: u, bare: bare, creds: creds, by: what, blocking: o.blocking, Header: h, Referrer: cmp.Or(o.from, by), Initiator: by, ReferrerPolicy: o.policy, Anonymous: o.omit || cross && !o.credentials, Dest: dest, Mode: "cors", integrity: o.integrity, refuse: hop})
 	if err != nil {
 		return "", us, "", err
 	}
@@ -594,7 +615,7 @@ func (l *modLoader) fetch(us, typ string, o fetchOpts) (src, at, policy string, 
 	if r.Status < 200 || r.Status >= 300 {
 		return "", us, "", fmt.Errorf("%s: status %d", us, r.Status)
 	}
-	if cross && u.Scheme != "data" && !corsAllowed(r.Header, page, o.credentials) {
+	if cross && u.Scheme != "data" && r.swType == "" && !corsAllowed(r.Header, page, o.credentials) {
 		return "", us, "", fmt.Errorf("%s: the server didn't allow it (CORS)", us)
 	}
 	web := map[string]bool{"http": true, "https": true, "blob": true, "data": true}[u.Scheme]

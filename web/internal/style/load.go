@@ -205,7 +205,7 @@ func (st *Styler) loadTree(root *dom.Node, base *url.URL, fetch Fetch, scope *do
 				st.loaded = append(st.loaded, loadedSheet{sheetText{"link", u.String(), n.Attr("media"), src}, sh})
 			}
 			st.owner = n
-			st.addWithImports(sh, u, mediaAttr(n), "", fetch, 0, map[string]bool{u.String(): true}, scope)
+			st.addWithImports(sh, st.sheetFrom(u), mediaAttr(n), "", fetch, 0, map[string]bool{u.String(): true}, scope)
 			return false
 		case n.Is(atom.Template), n.Is(atom.Noscript):
 			return false
@@ -262,6 +262,14 @@ func sheetWanted(n *dom.Node, alternate bool, scope *dom.Node) bool {
 		return !alternate
 	}
 	return title == SheetSet(n.Doc())
+}
+
+// sheetFrom is where the sheet asked for at u came from.
+func (st *Styler) sheetFrom(u *url.URL) *url.URL {
+	if st.SheetFrom != nil {
+		return st.SheetFrom(u)
+	}
+	return u
 }
 
 // copySheet is a shallow copy of a cached sheet whose rules can take
@@ -352,7 +360,7 @@ func (st *Styler) addWithImports(sh *css.Sheet, base *url.URL, media []css.Media
 		if len(m) > 0 {
 			ish = st.copySheet(ish) // takes the media
 		}
-		st.addWithImports(ish, u, m, l, fetch, depth+1, seen, scope)
+		st.addWithImports(ish, st.sheetFrom(u), m, l, fetch, depth+1, seen, scope)
 		delete(seen, u.String())
 	}
 	if len(media) > 0 {

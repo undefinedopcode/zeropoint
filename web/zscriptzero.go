@@ -66,7 +66,7 @@ var noscriptOnce = sync.OnceValue(func() *css.Sheet {
 
 // newStyler is a document's styler: the UA sheets (hiding <noscript> when
 // scripts run) and the page's.
-func (z *Zero) newStyler(d *zeroDoc, w, h float32, dark bool, get style.Fetch) *style.Styler {
+func (z *Zero) newStyler(d *zeroDoc, w, h float32, dark bool, l *sheetLoader) *style.Styler {
 	st := style.New(z.env(w, h, dark))
 	st.Metrics = func(f *style.Font) (style.FontUnits, bool) {
 		if d.fonts != nil {
@@ -88,6 +88,7 @@ func (z *Zero) newStyler(d *zeroDoc, w, h float32, dark bool, get style.Fetch) *
 	if ps := z.stylePolicies(d); governsStyle(ps) {
 		st.ImportOK = func(u string) bool { return d.importOK(ps, u) }
 	}
+	st.SheetFrom = l.cameFrom
 	old := d.styler
 	if old != nil && d.dom.Styles == old {
 		st.Reuse(old) // (the same document's, its sheets changed)
@@ -98,7 +99,7 @@ func (z *Zero) newStyler(d *zeroDoc, w, h float32, dark bool, get style.Fetch) *
 	st.Ahead = d.sheets.parsedAhead
 	own := d.ownBase()
 	d.base = style.DocumentBase(d.dom, own) // (a script may have changed it)
-	st.LoadDocument(d.dom, own, get)
+	st.LoadDocument(d.dom, own, l.get)
 	st.Restyles(old, d.dom) // only what the sheets that changed reach
 	d.dom.Styles = st       // changes restyle what its rules say they reach
 	return st
@@ -294,7 +295,7 @@ func (z *Zero) scriptSheets(d *zeroDoc) {
 	defer e.spend(&e.cost.sheets, time.Now())
 	e.measure = nil // (by the sheets there were)
 	d.sheets.prefetch(d.dom, d.base, z.env(z.viewed.w, z.viewed.h, z.dark))
-	d.styler = z.newStyler(d, z.viewed.w, z.viewed.h, z.dark, d.sheets.arrived().get)
+	d.styler = z.newStyler(d, z.viewed.w, z.viewed.h, z.dark, d.sheets.arrived())
 	if m := d.motion; m != nil {
 		was := m.quiet
 		z.motionOf(d) // (told of what it styles)

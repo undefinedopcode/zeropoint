@@ -1170,7 +1170,7 @@ func (e *scriptEnv) linkSource(n *dom.Node) (string, int) {
 	if err != nil {
 		return "", sheetNone
 	}
-	if u.Scheme != "data" && u.Scheme != "blob" && !n.HasAttr("crossorigin") && (e.d.url == nil || !sameOrigin(u, e.d.url) || e.d.sheets.opaque(s)) {
+	if u.Scheme != "data" && u.Scheme != "blob" && !n.HasAttr("crossorigin") && (e.d.url == nil || e.d.sheets.opaque(s)) {
 		return "", sheetOpaque
 	}
 	return src, sheetRead

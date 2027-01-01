@@ -9295,7 +9295,7 @@
       var st = { url: m.url, method: m.method || "GET", mode: m.mode || "cors", credentials: m.credentials || "same-origin",
         cache: m.cache || "default", redirect: m.redirect || "follow", referrer: m.referrer === undefined ? "about:client" : m.referrer,
         referrerPolicy: m.referrerPolicy || "", integrity: m.integrity || "", keepalive: !!m.keepalive, priority: "auto",
-        destination: m.destination || "", isHistoryNavigation: false, duplex: "half", targetAddressSpace: "unknown",
+        destination: m.destination || "", isHistoryNavigation: !!m.history, duplex: "half", targetAddressSpace: "unknown",
         isReloadNavigation: !!m.reload, nav: m.nav || "" };
       st.headers = makeHeaders("immutable");
       st.headers[$$map] = (m.headers || []).map(function (p) { return [String(p[0]).toLowerCase(), String(p[1])]; });
@@ -9321,7 +9321,7 @@
       var s = q[$$slot];
       return { url: s.url, method: s.method, headers: pairs(s.headers), mode: s.mode, credentials: s.credentials, cache: s.cache,
         redirect: s.redirect, referrer: s.referrer, referrerPolicy: s.referrerPolicy, destination: s.destination,
-        integrity: s.integrity, keepalive: s.keepalive };
+        integrity: s.integrity, keepalive: s.keepalive, reload: s.isReloadNavigation, history: s.isHistoryNavigation };
     },
     responseMeta: function (r) {
       var s = r[$$slot];
@@ -9330,6 +9330,8 @@
     },
     // used: whether its body's been read (or is being); take: all of it
     // (null for none, or one scripts can't see: an opaque response's).
+    // flow: its body's stream, if it has one (not its bytes).
+    flow: function (x) { return x[$$none] ? null : x[$$stream] || null; },
     used: function (x) { return x.bodyUsed || !!(x[$$stream] && x[$$stream].locked); },
     take: function (x) {
       if (x[$$none] || (x[$$buf] === null || x[$$buf] === undefined) && !x[$$stream]) { x[$$used] = true; return Promise.resolve(null); }

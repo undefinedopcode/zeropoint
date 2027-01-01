@@ -420,6 +420,7 @@ type scriptEnv struct {
 	cookieStop    func() // ends its cookieStore's hearing of changes (cookiestore.go)
 	swVer         *swVersion
 	swEmitFn      js.Value
+	swOut         swStreams
 	seq           int // listeners' and handlers' order
 	handlerSeq    map[any]map[string]int
 	winAttrs      map[string]*dom.Node // the body whose attribute, set since it was parsed, is the window's handler
@@ -1632,7 +1633,9 @@ func (e *scriptEnv) fetchScript(s *scriptSource) {
 	page := origin(e.d.url)
 	foreign := u.Scheme != "data" && u.Scheme != "blob" && origin(u) != page
 	if s.cors {
-		req.Mode = "cors"
+		if req.Mode = "cors"; s.credentials {
+			req.creds = "include"
+		}
 		if foreign {
 			req.Header.Set("Origin", page)
 			req.Anonymous = !s.credentials
@@ -1649,7 +1652,7 @@ func (e *scriptEnv) fetchScript(s *scriptSource) {
 		s.err = fmt.Errorf("status %d", r.Status)
 		return
 	}
-	if s.cors && foreign && !r.fromSW && !corsAllowed(r.Header, page, s.credentials) {
+	if s.cors && foreign && r.swType == "" && !corsAllowed(r.Header, page, s.credentials) {
 		s.err = fmt.Errorf("Access to script at '%s' from origin '%s' has been blocked by CORS policy", s.url, page)
 		return
 	}

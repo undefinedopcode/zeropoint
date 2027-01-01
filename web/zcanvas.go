@@ -506,12 +506,18 @@ func (e *scriptEnv) corsImage(u string, cred bool, then func(bool)) {
 			ctx, cancel := context.WithTimeout(e.ctx, loadLimit)
 			defer cancel()
 			h := http.Header{"Origin": {page}}
-			r, err := fetchVia(ctx, e.z.fetch, &Request{URL: x, Header: h, Referrer: pu, Anonymous: !cred, Dest: "image", Mode: "cors"})
+			q := &Request{URL: x, Header: h, Referrer: pu, Anonymous: !cred, Dest: "image", Mode: "cors"}
+			if cred {
+				q.creds = "include"
+			}
+			r, err := fetchVia(ctx, e.z.fetch, q)
 			if err == nil {
 				io.Copy(io.Discard, io.LimitReader(r.Body, MaxBody))
 				r.Body.Close()
 				ok = r.Status >= 200 && r.Status < 300 && corsOK(r.Header, page)
-				if ok && cred {
+				if r.swType != "" {
+					ok = r.Status < 400 && r.swType != "opaque" // (a service worker's answer: the page's to have)
+				} else if ok && cred {
 					ok = strings.TrimSpace(r.Header.Get("Access-Control-Allow-Origin")) == page &&
 						strings.TrimSpace(r.Header.Get("Access-Control-Allow-Credentials")) == "true"
 				}

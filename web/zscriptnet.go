@@ -96,6 +96,8 @@ type hostRequest struct {
 	// refused: the page's policy doesn't let it be sent; refuse says
 	// whether it lets it be redirected to a URL.
 	refused bool
+	dest    string // (its destination, if not a script's own)
+	bare    bool   // (Request.bare)
 	refuse  func(*url.URL) error
 	// Progress: how much of its body has gone is to be told (sent), so
 	// another origin's asked first.
@@ -1281,7 +1283,7 @@ func (e *scriptEnv) setupNet() {
 		out := []any{p.URL, at(p.Layer), at(p.Supports), p.Media, nil, ""}
 		base := e.fontBase()
 		if b, err := url.Parse(c.Arg(1).String()); err == nil && b.IsAbs() {
-			base = b
+			base = e.d.sheets.cameFrom(b)
 		}
 		if u, err := refURL(base, p.URL); err == nil {
 			if e.d.sheets != nil && (p.Supports == nil || css.SupportsCondition(*p.Supports, css.Options{Supports: e.d.styler.Supports})) {
@@ -1706,13 +1708,15 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 	q := out
 	q.URL, q.Method, q.Header, q.Body = u, method, h, rd
 	q.Anonymous, q.Mode, q.Redirect, q.CacheMode = !creds, mode, req.Redirect, req.Cache
+	q.Dest, q.bare = req.dest, req.bare
+	q.creds = cmp.Or(req.Credentials, "same-origin")
 	q.preflight, q.refuse, q.names, q.sent = again, req.refuse, names, req.sent
 	r, err := e.z.fetch.Fetch(ctx, &q)
 	if err != nil {
 		e.preflights.drop(u) // (what it allowed may not hold)
 		return nil, nil, errors.New("TypeError: Failed to fetch (" + err.Error() + ")")
 	}
-	if r.swType == "opaque" || r.swType != "" && cross {
+	if r.swType == "opaque" || r.swType == "cors" || r.swType != "" && cross {
 		return e.swReply(r, req.Mode)
 	}
 	if req.Mode == "no-cors" && (cross || r.URL != nil && origin(r.URL) != page && (req.Redirect == "" || req.Redirect == "follow")) {
@@ -1746,6 +1750,9 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 	}
 	reply := &hostReply{Status: r.Status, StatusText: r.statusText(), URL: r.URL.String(), Type: "basic",
 		Redirected: r.URL.String() != u.String()}
+	if r.swType != "" {
+		reply.Redirected = r.swMoved
+	}
 	if cross {
 		reply.Type = "cors"
 	}

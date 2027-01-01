@@ -45,17 +45,21 @@ var workerTaskLimit = 60 * time.Second
 // worker is a dedicated worker.
 type worker struct {
 	id     uint64
-	owner  *scriptEnv    // whose Worker object it is (that object's thread)
-	obj    *js.Object    // the Worker object, in owner's runtime
-	env    *scriptEnv    // its own runtime (its goroutine's, once begun)
-	url    *url.URL      // its script
-	module bool          // a module worker
-	move   *js.Object    // move(href) says where its location is
-	name   string        // its name (self.name)
-	wake   chan struct{} // a task's been posted
-	quit   chan struct{} // closed when it's terminated or closes itself
-	stop   sync.Once     // closes quit
-	vm     atomic.Pointer[js.Runtime]
+	owner  *scriptEnv // whose Worker object it is (that object's thread)
+	obj    *js.Object // the Worker object, in owner's runtime
+	env    *scriptEnv // its own runtime (its goroutine's, once begun)
+	url    *url.URL   // its script
+	module bool       // a module worker
+	// streams is how many answers a service worker's giving; leaving: it
+	// ends when they have (swState's lock)
+	streams int
+	leaving bool
+	move    *js.Object    // move(href) says where its location is
+	name    string        // its name (self.name)
+	wake    chan struct{} // a task's been posted
+	quit    chan struct{} // closed when it's terminated or closes itself
+	stop    sync.Once     // closes quit
+	vm      atomic.Pointer[js.Runtime]
 	// shared: a shared worker, used by clients (no owner of its own:
 	// owner is the runtime that started it, told if it doesn't load).
 	shared  bool
@@ -314,7 +318,12 @@ func (e *scriptEnv) workerAt(u, to string) string {
 func (e *scriptEnv) workerFetch(u string, imported bool) (src string, reply *hostReply, muted bool, err error) {
 	req := hostRequest{URL: u, Method: "GET", By: "other"}
 	if imported {
-		req.Mode = "no-cors"
+		req.Mode, req.dest = "no-cors", "script"
+	}
+	if v := e.swVer; v != nil {
+		if req.bare = true; v.imports.fresh {
+			req.Cache = "no-cache"
+		}
 	}
 	if at, err := url.Parse(u); err == nil {
 		if !imported {
@@ -357,7 +366,7 @@ func (e *scriptEnv) workerFetch(u string, imported bool) (src string, reply *hos
 		for _, kv := range reply.Headers {
 			h.Add(kv[0], kv[1])
 		}
-		if t := h.Get("Content-Type"); (imported || noSniff(h)) && !jsType(t) {
+		if t := h.Get("Content-Type"); (imported || noSniff(h)) && !jsType(t) || t == "" && e.swVer != nil {
 			return "", nil, false, fmt.Errorf("its type (%q) isn't a script's", t)
 		}
 	}
@@ -692,7 +701,11 @@ func (e *scriptEnv) setupWorkers(host *js.Object) {
 		var muted bool
 		if err = errors.New("the blob: URL has been revoked"); !c.Arg(1).Truthy() {
 			e.waiting.Add(1)
-			src, reply, muted, err = e.workerFetch(u.String(), true)
+			if v := e.swVer; v != nil && u.Scheme != "blob" && u.Scheme != "data" {
+				src, reply, muted, err = v.imports.get(u.String(), func() (string, *hostReply, bool, error) { return e.workerFetch(u.String(), true) })
+			} else {
+				src, reply, muted, err = e.workerFetch(u.String(), true)
+			}
 			e.waiting.Add(-1)
 		}
 		if err != nil {

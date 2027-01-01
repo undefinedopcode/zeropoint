@@ -23,6 +23,9 @@ func (e *scriptEnv) setupSW() {
 		kind = "worker"
 	}
 	host.Set("swKind", js.Str(kind))
+	if kind == "service" {
+		e.setupSWStreams(host)
+	}
 	// swOp(name, json, body, cb(errName, errMsg, json, body))
 	host.SetOperation("swOp", 0, func(c js.Call) js.Value {
 		name, arg := c.Arg(0).String(), []byte(c.Arg(1).String())

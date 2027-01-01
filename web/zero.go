@@ -738,7 +738,7 @@ func (z *Zero) goNav(delta, fromStep int, user, quiet bool) (went, left bool) {
 		}
 		return true, false
 	}
-	o := navOpts{directive: dir, restore: at, restoreSet: true, user: user}
+	o := navOpts{directive: dir, restore: at, restoreSet: true, user: user, past: true}
 	z.navigateAgain(u, o)
 	return true, true
 }
@@ -1101,7 +1101,7 @@ func (z *Zero) newDoc(doc *dom.Document, feed *docFeed, u *url.URL, w, h float32
 	l.parseInline(doc)
 	l.prefetch(doc, d.base, z.env(w, h, dark))
 	feed.asks(l, d, z.env(w, h, dark))
-	d.styler, d.sheets = z.newStyler(d, w, h, dark, l.get), l
+	d.styler, d.sheets = z.newStyler(d, w, h, dark, l), l
 	d.fonts = newFontSet(&d.needs, d.styler.FontFaces, z.env(w, h, dark))
 	return d
 }
@@ -1387,7 +1387,7 @@ func (z *Zero) layoutIn(ts *text.System, w, h float32) {
 	v := laidFor{ts, w, h, imgGen}
 	if late {
 		// The sheets that came late: style it again with all of them.
-		d.styler = z.newStyler(d, w, h, dark, d.sheets.arrived().get)
+		d.styler = z.newStyler(d, w, h, dark, d.sheets.arrived())
 		z.mergeFonts(d, z.env(w, h, dark))
 		d.needs.add(dueLayout)
 	} else if w == z.laid.w && h == z.laid.h {
@@ -1624,7 +1624,7 @@ func (z *Zero) styleDoc(d *zeroDoc, v laidFor) *layout.Page {
 	dark := z.dark
 	z.mu.Unlock()
 	if env := z.env(v.w, v.h, dark); d.styler.EnvMoves(env) {
-		d.styler = z.newStyler(d, v.w, v.h, dark, d.sheets.arrived().get)
+		d.styler = z.newStyler(d, v.w, v.h, dark, d.sheets.arrived())
 		z.mergeFonts(d, env)
 	} else {
 		d.styler.SetEnv(env)

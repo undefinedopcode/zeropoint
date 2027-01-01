@@ -39,6 +39,7 @@ func (z *Zero) activeSync() {
 			e.endComposing(false)
 		}
 		top.asleep = true
+		top.swFocused()
 		if n := in.focusEl; n != nil {
 			in.setState(in.focusHolder(), dom.Focus, false)
 			in.setState(in.focusHolder(), dom.FocusVisible, false)
@@ -58,6 +59,7 @@ func (z *Zero) activeSync() {
 	}
 	top.asleep = false
 	top.toldFocus = in
+	top.swFocused()
 	in.windowEvent("focus")
 	n := in.focusEl
 	if top.asleep || top.toldFocus != in || n == nil {
@@ -167,6 +169,7 @@ func (z *Zero) focusSettle() {
 		return
 	}
 	top.toldFocus = in
+	top.swFocused()
 	old.windowEvent("blur")
 	if top.toldFocus == in && !top.asleep {
 		in.windowEvent("focus")

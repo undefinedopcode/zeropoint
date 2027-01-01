@@ -258,7 +258,7 @@ func (z *Zero) printNow(o PrintOptions) (*Printed, error) {
 	}
 	m := o.Margins
 	d.styler = nil
-	d.styler = z.newStyler(d, was.w, was.h, false, d.sheets.arrived().get)
+	d.styler = z.newStyler(d, was.w, was.h, false, d.sheets.arrived())
 	if !o.IgnorePage {
 		p.ownPage(d.styler.Pages, &m)
 	}

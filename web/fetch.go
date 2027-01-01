@@ -111,6 +111,12 @@ type Request struct {
 	// preflight, if set, asks whether a redirect to another origin may be
 	// sent (its URL, method, headers and Origin).
 	preflight func(*url.URL, string, http.Header, string) bool
+	// creds is its credentials mode, if it's one of its own ("": what its
+	// mode has it be); past says it's a navigation back or forward.
+	creds string
+	past  bool
+	// bare: it's a service worker's script's, sent without client hints.
+	bare bool
 	// integrity is what it's to be (an element's integrity): what was
 	// preloaded without being held to the same isn't used for it.
 	integrity string
@@ -157,6 +163,7 @@ type Response struct {
 	swNoURL    bool        // one a service worker made has no URL (a relative redirect from it goes nowhere)
 	login      *httpLogin  // what it was asked for with
 	crossed    bool        // a hop on the way was to another origin than its page's
+	swMoved    bool        // one a service worker made had been redirected
 	swType     string      // a service worker's answer's type (opaque taints; cors doesn't)
 }
 

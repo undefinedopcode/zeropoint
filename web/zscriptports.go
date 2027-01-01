@@ -130,7 +130,7 @@ func (e *scriptEnv) settle(t *transfer) error {
 	}
 	ids := v.Object()
 	port := func(v js.Value) *msgPort {
-		if p := portByID(uint64(v.ToInteger())); p != nil && p.env == e {
+		if p := portByID(uint64(v.ToInteger())); p != nil && e.near(p.env) {
 			return p
 		}
 		return nil
@@ -365,12 +365,16 @@ func (e *scriptEnv) pack(dst *scriptEnv, data js.Value, t *transfer) (*packet, e
 	return pk, nil
 }
 
-// portOf is the port whose object in e's runtime o is.
+// near says whether o's scripts may have e's objects, and e's o's: they're
+// of windows of one agent (a page's port may be sent by its frame).
+func (e *scriptEnv) near(o *scriptEnv) bool { return o == e || o != nil && o.agent == e.agent }
+
+// portOf is the port whose object in e's runtime, or one near it, o is.
 func (e *scriptEnv) portOf(o *js.Object) *msgPort {
 	msgReg.Lock()
 	defer msgReg.Unlock()
 	for _, p := range msgReg.ports {
-		if p.obj == o && p.env == e {
+		if p.obj == o && e.near(p.env) {
 			return p
 		}
 	}
@@ -716,7 +720,7 @@ func (e *scriptEnv) setupPorts(host *js.Object) {
 	// portPost(id, data, transferObjs, transferPortIds)
 	host.SetOperation("portPost", 0, func(c js.Call) js.Value {
 		p := portByID(uint64(c.Arg(0).ToInteger()))
-		if p == nil || p.env != e {
+		if p == nil || !e.near(p.env) {
 			return js.Undefined
 		}
 		t := e.transferOf(c.Arg(2), c.Arg(3))
@@ -732,7 +736,7 @@ func (e *scriptEnv) setupPorts(host *js.Object) {
 		return js.Undefined
 	})
 	host.SetOperation("portClose", 0, func(c js.Call) js.Value {
-		if p := portByID(uint64(c.Arg(0).ToInteger())); p != nil && p.env == e {
+		if p := portByID(uint64(c.Arg(0).ToInteger())); p != nil && e.near(p.env) {
 			e.closePort(p)
 		}
 		return js.Undefined

@@ -313,6 +313,9 @@ func (z *Zero) fetchImage(s string, im *zeroImage, ref *url.URL, pol *pagePolicy
 			z.mu.Unlock()
 			if cors && ref != nil {
 				q.Mode, q.Anonymous, q.Header = "cors", !cred, http.Header{"Origin": {origin(ref)}}
+				if cred {
+					q.creds = "include"
+				}
 			}
 			if noJXL {
 				if q.Header == nil {

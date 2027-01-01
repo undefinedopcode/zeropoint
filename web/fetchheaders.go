@@ -264,6 +264,9 @@ func (s *headerState) hop(h http.Header, u *url.URL) {
 	if s.mode() == "navigate" && s.r.User {
 		h.Set("Sec-Fetch-User", "?1")
 	}
+	if s.r.bare {
+		return
+	}
 	h.Set("Sec-CH-UA", secCHUA())
 	h.Set("Sec-CH-UA-Mobile", "?0")
 	h.Set("Sec-CH-UA-Platform", `"`+chPlatform()+`"`)

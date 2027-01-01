@@ -396,3 +396,22 @@ Promise.all(["/scope/net1", "/scope/cached", "/scope/other"].map(u => fetch(u).t
 		t.Errorf("rules: %s", got)
 	}
 }
+
+// A port the page made, sent to the worker by its frame's ServiceWorker
+// object (another window of the same agent).
+func TestServiceWorkerPortThroughFrame(t *testing.T) {
+	s := &site{pages: map[string]string{
+		"https://swp.test/f/a": `<!doctype html><p>frame</p>`,
+		"https://swp.test/": `<!doctype html><script>var log = [];
+navigator.serviceWorker.register("sw.js",{scope:"/f/"}).then(r => new Promise(ok=>{var w=r.installing||r.waiting||r.active;if(w.state=="activated")ok();w.onstatechange=()=>{log.push(w.state);if(w.state=="activated")ok()}}))
+.then(()=>new Promise(ok=>{var f=document.createElement("iframe");f.onload=()=>ok(f);f.src="/f/a";document.body.appendChild(f)}))
+.then(f=>{log.push("frame "+!!f.contentWindow.navigator.serviceWorker.controller);var c=new MessageChannel();c.port1.onmessage=e=>log.push("got "+e.data);
+ try{f.contentWindow.navigator.serviceWorker.controller.postMessage({port:c.port2},[c.port2]);log.push("sent")}catch(e){log.push("threw "+e)}}).catch(e=>log.push("error "+e));</script>`,
+		"https://swp.test/sw.js": `self.onmessage=e=>{e.data.port.postMessage("hi")}`,
+	}}
+	z := scripted(t, s, "https://swp.test/")
+	waitJS(t, z, `log.some(x=>/got|threw|error/.test(x))`)
+	if got := eval(t, z, `log.join()`); got != "installed,activating,activated,frame true,sent,got hi" {
+		t.Errorf("got %s", got)
+	}
+}
