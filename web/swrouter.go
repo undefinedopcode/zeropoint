@@ -230,7 +230,7 @@ func (en *cacheItem) response(m *swRequestMeta) *Response {
 	for _, h := range rm.Headers {
 		resp.Header.Add(h[0], h[1])
 	}
-	resp.ContentType, resp.Charset = mediaType(resp.Header.Get("Content-Type"))
+	resp.ContentType, resp.Charset = headerType(resp.Header)
 	return resp
 }
 

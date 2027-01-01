@@ -179,6 +179,9 @@ func (z *Zero) corsLet(u string, cred bool) {
 	if z.corsImages == nil {
 		z.corsImages = map[string]bool{}
 	}
+	if had, ok := z.corsImages[u]; ok && had == cred {
+		return
+	}
 	z.corsImages[u] = cred
 	if im := z.images[u]; im != nil && im.done && im.w <= 0 {
 		delete(z.images, u)
@@ -312,7 +315,10 @@ func (z *Zero) fetchImage(s string, im *zeroImage, ref *url.URL, pol *pagePolicy
 			cred, cors := z.corsImages[s]
 			z.mu.Unlock()
 			if cors && ref != nil {
-				q.Mode, q.Anonymous, q.Header = "cors", !cred, http.Header{"Origin": {origin(ref)}}
+				q.Mode = "cors"
+				if origin(ref) != origin(u) {
+					q.Anonymous, q.Header = !cred, http.Header{"Origin": {origin(ref)}}
+				}
 				if cred {
 					q.creds = "include"
 				}

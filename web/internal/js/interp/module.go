@@ -790,3 +790,6 @@ func (rt *Runtime) PromiseState(v value.Value) (string, value.Value) {
 	}
 	return [...]string{pPending: "pending", pFulfilled: "fulfilled", pRejected: "rejected"}[p.state], p.result
 }
+
+// Awaits says whether the module's own code has a top-level await.
+func (m *Module) Awaits() bool { return m.info != nil && m.info.HasTLA }

@@ -132,6 +132,7 @@ func (e *scriptEnv) runScripts() {
 			e.awaitSheets()
 			return
 		}
+		e.heldUp = e.heldUp || e.parsing && s.done != nil
 		if s.done != nil && !s.waited {
 			select {
 			case <-s.done:
@@ -158,7 +159,17 @@ func (e *scriptEnv) runScripts() {
 	e.fire(e.d.dom.Root, newEvent("DOMContentLoaded", true, false))
 	e.milestone("domContentLoadedEventEnd")
 	e.z.sizeHost()
-	e.post(e.loadWhenFramesLoaded)
+	if e.abandoned {
+		return
+	}
+	// With nothing more to come it's loaded now, before the tasks its
+	// scripts queued: what a frame posts as it's parsed comes to a parent
+	// that only listens once the frame's loaded.
+	if e.heldUp {
+		e.post(e.loadWhenFramesLoaded) // (after a script of its own file, it's a task of its own)
+		return
+	}
+	e.loadWhenFramesLoaded()
 }
 
 // awaitScript has runScripts go on once s has come (or taken too long).

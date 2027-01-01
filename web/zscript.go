@@ -270,6 +270,7 @@ type scriptEnv struct {
 	bases        map[*dom.Document]baseMemo           // documents' base URLs, while their trees are unchanged
 	inOrder      []*orderedRun                        // inserted scripts that run in order (async false), waiting
 	parsing      bool                                 // the page's own scripts are running (document.write works)
+	heldUp       bool                                 // one of them had a file of its own
 	ready        string
 	// milestones are when the document's loading reached each point
 	// (Navigation Timing's dom* and loadEvent*), in page time.

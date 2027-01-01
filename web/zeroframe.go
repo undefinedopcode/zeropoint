@@ -269,6 +269,9 @@ func (z *Zero) framesLoaded() bool {
 	if d == nil || z.page == nil || z.reader {
 		return true
 	}
+	if len(z.plannedSubmit) > 0 {
+		return false // (a form's about to be sent, to a frame maybe)
+	}
 	if z.frameScan.doc != d || z.frameScan.shape != d.dom.Elements() {
 		has := false
 		d.dom.Root.WalkShadow(func(n *dom.Node) bool {

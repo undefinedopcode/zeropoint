@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
@@ -178,6 +179,9 @@ func (e *scriptEnv) swRunMain() error {
 			return err
 		}
 		err, _ := e.mods.run(u)
+		if err == nil && e.mods.awaits(u) {
+			err = errors.New("Top-level await is disallowed in service workers.")
+		}
 		return err
 	}
 	var runErr error

@@ -62,6 +62,7 @@ func (e *scriptEnv) swStreamNew() *swStream {
 		} else if v.run == run {
 			v.idleLater()
 		}
+		v.rested()
 		swState.Unlock()
 	})
 	return s

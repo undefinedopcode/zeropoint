@@ -744,6 +744,22 @@ func (l *modLoader) run(u string) (out error, broken bool) {
 	return out, broken
 }
 
+// awaits says whether the module at u (linked), or one it imports, has a
+// top-level await.
+func (l *modLoader) awaits(u string) bool {
+	seen := map[string]bool{}
+	var walk func(u string) bool
+	walk = func(u string) bool {
+		if seen[u] {
+			return false
+		}
+		seen[u] = true
+		m, _ := l.entry(u)
+		return m != nil && (m.mod != nil && m.mod.Awaits() || slices.ContainsFunc(m.deps, walk))
+	}
+	return walk(u)
+}
+
 // promiseError is what a rejected promise was rejected with (v), as an
 // error.
 func promiseError(v js.Value) error {

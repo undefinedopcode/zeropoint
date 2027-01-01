@@ -97,8 +97,7 @@ func (e *scriptEnv) waitsToLoad() bool {
 }
 
 // tellFrame tells e's window's iframe of its load, as the window is: after
-// it, before pageshow. (One in another runtime's page is told in a turn of
-// its own: frameUpdate.)
+// it, before pageshow.
 func (e *scriptEnv) tellFrame() {
 	z := e.z
 	h := z.host
@@ -106,7 +105,24 @@ func (e *scriptEnv) tellFrame() {
 		return
 	}
 	f, p := h.parent.frames[h.el], h.parent.scriptsOn()
-	if f == nil || f.child != z || p == nil || p.agent != e.agent {
+	if f == nil || f.child != z || p == nil {
+		return
+	}
+	if p.agent != e.agent {
+		// (in its runtime's own task: before what the frame has sent it)
+		e.frameTold, e.toldClose, f.loadDue = true, false, false
+		p.postAs(func() {
+			if h.parent.frames[h.el] != f || f.child != z || z.js != e || e.closed {
+				return
+			}
+			f.loaded = true
+			z.toldLoaded()
+			p.fireOn(h.el, "load", false)
+			p.z.sentOn(f)
+			if p.loadWait {
+				p.postAs(p.loadWhenFramesLoaded, true)
+			}
+		}, true)
 		return
 	}
 	e.frameTold, e.toldClose = true, false

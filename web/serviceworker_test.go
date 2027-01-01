@@ -195,7 +195,10 @@ navigator.serviceWorker.register("sw.js", {scope: "frame.html"}).then(r => new P
   t0 = Date.now();
   const f = document.createElement("iframe");
   f.src = "frame.html";
-  f.onload = () => log.push("loaded " + (Date.now() - t0 < 1500) + " " + f.contentWindow.messageData);
+  f.onload = () => { // (its message may be a task later)
+    const loaded = Date.now() - t0 < 1500;
+    (function look() { f.contentWindow.messageData ? log.push("loaded " + loaded + " " + f.contentWindow.messageData) : setTimeout(look, 10); })();
+  };
   document.body.appendChild(f);
 }, e => log.push("error " + e));
 </script>`,

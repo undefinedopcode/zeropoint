@@ -2591,6 +2591,9 @@ func (e *scriptEnv) imgBegin(n *dom.Node, lazy bool, end func(ok bool)) {
 		}
 		cred, asks := imgCORS(n)
 		if !asks || !e.crossOrigin(u) {
+			if asks && !strings.HasPrefix(u, "data:") {
+				e.z.corsLet(u, cred) // (its own origin's: only asked for as one that needs leave)
+			}
 			then(u, func(_, _ int, ok bool) {
 				e.post(func() { end(ok) })
 			})

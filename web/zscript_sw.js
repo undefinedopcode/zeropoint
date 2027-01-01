@@ -372,7 +372,7 @@
     var cs = container[$$] = { controller: worker(init.controller), ready: null, queue: [], started: false };
     if (init.reg) registration(init.reg);
     getters(CP2, {
-      controller: function () { return self(this, ServiceWorkerContainer).controller; },
+      controller: function () { var s = self(this, ServiceWorkerContainer); return host.swGone() ? null : s.controller; },
       ready: function () {
         var s = self(this, ServiceWorkerContainer);
         if (!s.ready) s.ready = op("ready").then(function (r) { return registration(r[0]); });
@@ -398,13 +398,14 @@
       if (host.swGone()) return Promise.reject(new DOMException("Failed to get ServiceWorkerRegistration objects: The document is in an invalid state.", "InvalidStateError"));
       return op("getRegistrations").then(function (r) { return Object.freeze(r[0].map(registration)); });
     });
+    var later = g.setTimeout;
     function flush() {
       cs.started = true;
       var q = cs.queue;
       cs.queue = [];
       q.forEach(function (ev) { container.dispatchEvent(ev); });
     }
-    def(CP2, "startMessages", function startMessages() { self(this, ServiceWorkerContainer); if (!cs.started) Promise.resolve().then(flush); });
+    def(CP2, "startMessages", function startMessages() { self(this, ServiceWorkerContainer); if (!cs.started) later(flush, 0); });
     onattr(CP2, "controllerchange");
     onattr(CP2, "messageerror");
     var $$onmessage = priv("onmessage");
@@ -414,7 +415,7 @@
         if (this[$$onmessage]) this.removeEventListener("message", this[$$onmessage]);
         this[$$onmessage] = typeof f === "function" ? f : null;
         if (this[$$onmessage]) this.addEventListener("message", this[$$onmessage]);
-        if (this === container && !cs.started) Promise.resolve().then(flush); // (setting it starts them)
+        if (this === container && !cs.started) later(flush, 0); // (setting it starts them)
       } });
     news.controller = function (d) {
       if (d.reg) registration(d.reg);
@@ -445,6 +446,8 @@
 
   // ----------------------------------------- a service worker's scope --
   host.swScope = function (g, SWGS) {
+    delete g.URL.createObjectURL; // (windows' and other workers')
+    delete g.URL.revokeObjectURL;
     var me = parse(host.swSelf);
     var reg = registration(me.reg), sw = worker(me.ver);
     expose(g, ServiceWorker);
@@ -631,14 +634,28 @@
         f.answer = Promise.resolve(r);
       }
     }
-    var $$m = priv("message");
+    var $$m = priv("message"), isPort = host.messaging.isPort;
+    // (who a message is from: a client, or a service worker)
+    function sender(d) { return d.source ? client(d.source) : worker(d.worker); }
     class ExtendableMessageEvent extends ExtendableEvent {
       constructor(type, init) {
         super(type, init);
         init = init || {};
-        this[$$m] = { data: init.data === undefined ? null : init.data, origin: init.origin === undefined ? "" : String(init.origin),
-          lastEventId: init.lastEventId === undefined ? "" : String(init.lastEventId), source: init.source === undefined ? null : init.source,
-          ports: Object.freeze(Array.from(init.ports || [])) };
+        var $ = { data: init.data === undefined ? null : init.data, lastEventId: init.lastEventId === undefined ? "" : String(init.lastEventId),
+          origin: init.origin === undefined ? "" : String(init.origin) };
+        function bad(k, why) { return new TypeError("Failed to construct 'ExtendableMessageEvent': Failed to read the '" + k + "' property from 'ExtendableMessageEventInit': " + why); }
+        var ps = init.ports, src = init.source;
+        if (ps === undefined) ps = [];
+        else {
+          if (ps === null || typeof ps !== "object" && typeof ps !== "function" || typeof ps[Symbol.iterator] !== "function") throw bad("ports", "The object must have a callable @@iterator property.");
+          ps = Array.from(ps);
+          if (!ps.every(isPort)) throw bad("ports", "Failed to convert value to 'MessagePort'.");
+        }
+        if (src === undefined || src === null) src = null;
+        else if (!(src instanceof Client || src instanceof ServiceWorker || isPort(src))) throw bad("source", "The provided value is not of type '(Client or MessagePort or ServiceWorker)'.");
+        $.ports = Object.freeze(ps);
+        $.source = src;
+        this[$$m] = $;
       }
       get data() { return this[$$m].data; }
       get origin() { return this[$$m].origin; }
@@ -754,11 +771,11 @@
       dispatch(new ExtendableCookieChangeEvent("cookiechange", { changed: d.changed, deleted: d.deleted }), function (failed) { finish(d.id, !failed); });
     };
     events.message = function (d, body, data, ports) {
-      var ev = new ExtendableMessageEvent("message", { data: data, origin: d.origin, source: d.source ? client(d.source) : null, ports: ports || [] });
+      var ev = new ExtendableMessageEvent("message", { data: data, origin: d.origin, source: sender(d), ports: ports || [] });
       dispatch(ev, function () { finish(d.id, true); });
     };
     events.messageerror = function (d) {
-      dispatch(new ExtendableMessageEvent("messageerror", { origin: d.origin, source: d.source ? client(d.source) : null }), function () { finish(d.id, true); });
+      dispatch(new ExtendableMessageEvent("messageerror", { origin: d.origin, source: sender(d) }), function () { finish(d.id, true); });
     };
     // pump gives the page the stream of an answer's body as it comes.
     var flows = new Map();

@@ -9394,7 +9394,7 @@
         host.fetchCancel(id);
         fail(req.signal.reason === undefined ? abortError() : req.signal.reason);
       });
-      id = host.fetch({ method: req.method, url: req[$$slot].gone ? "blob:null/gone" : req.url, headers: req.headers[$$map], mode: req.mode, referrer: req[$$slot].referrer === "" ? "no-referrer" : req[$$slot].referrer, keepalive: req[$$slot].keepalive, referrerPolicy: req.referrerPolicy, credentials: req.credentials, redirect: req.redirect, cache: req.cache, nav: req.mode === "navigate" && req[$$slot].nav || "" }, body,
+      id = host.fetch({ method: req.method, url: req[$$slot].gone ? "blob:null/gone" : req.url, headers: req.headers[$$map], mode: req.mode, referrer: req[$$slot].referrer === "" ? "no-referrer" : req[$$slot].referrer, keepalive: req[$$slot].keepalive, referrerPolicy: req.referrerPolicy, credentials: req.credentials, redirect: req.redirect, cache: req.cache, integrity: req.integrity, nav: req.mode === "navigate" && req[$$slot].nav || "" }, body,
         function (kind, a, hidden) {
           if (state === "done") return;
           switch (kind) {
@@ -10814,7 +10814,7 @@
   Object.defineProperty(MessageChannel.prototype, "port2", Object.assign(Object.getOwnPropertyDescriptor({ get port2() { return portOf(this, 1); } }, "port2")));
   def(g, "MessageChannel", MessageChannel);
   // What a worker's global scope's postMessage needs (zscript_worker.js).
-  host.messaging = { messageEvent: messageEvent, transferList: transferList, transferArg: transferArg, transferOf: transferOf, transferred: transferred };
+  host.messaging = { isPort: isPort, messageEvent: messageEvent, transferList: transferList, transferArg: transferArg, transferOf: transferOf, transferred: transferred };
   // structuredClone(value, {transfer}): with a transfer list, as a
   // message to here (ports and streams moved, buffers detached).
   var cloneCopy = g.structuredClone;

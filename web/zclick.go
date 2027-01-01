@@ -147,6 +147,9 @@ func (z *Zero) clickThen(on clickPath, fire func() bool) (ok, done bool) {
 				delete(z.plannedSubmit, f)
 				run()
 			}
+			if e.loadWait {
+				e.post(e.loadWhenFramesLoaded) // (held back: it may be a frame that's gone somewhere)
+			}
 		})
 	}
 	if p == nil {

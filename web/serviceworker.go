@@ -73,6 +73,7 @@ var swState struct {
 	regs    map[string]*swRegistration // by storage key and scope
 	clients map[string]*swClient       // by id
 	ready   []*swReadyWait
+	leaving map[*swRegistration]bool // those unregistered, not yet gone
 	seq     uint64
 }
 
@@ -114,6 +115,7 @@ type swVersion struct {
 	fetches   bool         // its script listened for fetch events
 	state     string       // parsed, installing, installed, activating, activated, redundant
 	skip      bool         // skipWaiting() was called
+	skipped   []func()     // answers to that, for when it's activating
 	base      *swBase
 	// Its runtime, while it runs: started, it's evaluated (ok's sent
 	// once it has been); what it's sent and is waiting for an answer to,
@@ -185,7 +187,7 @@ type swBase struct {
 // swClient is a window (a document) as service workers see it.
 type swClient struct {
 	w      *worker   // (a worker's: nil, a window's)
-	parent *swClient // (a blob: or data: worker's: its owner's, whose controller is its)
+	parent *swClient // (a blob: worker's: its owner's, whose controller is its)
 	seq    uint64    // its place in the order clients were made
 	id     string
 	z      *Zero
@@ -416,8 +418,8 @@ func (c *swClient) kind() string {
 
 // ------------------------------------------------------ worker clients --
 
-// swWorkerClient makes w (a worker of e's) a client: one a blob: or
-// data: worker's of e's controller (it's e's, inherited); another's of
+// swWorkerClient makes w (a worker of e's) a client: a blob: worker's of
+// e's controller (it's e's, inherited; a data: one's of none); another's of
 // the registration its script's in the scope of, once its script's asked
 // for (see workerFetcher). Its requests go to that.
 func (e *scriptEnv) swWorkerClient(w *worker) {
@@ -432,7 +434,7 @@ func (e *scriptEnv) swWorkerClient(w *worker) {
 	defer swState.Unlock()
 	if owner != nil {
 		c.key = owner.key
-		if w.url.Scheme == "blob" || w.url.Scheme == "data" {
+		if w.url.Scheme == "blob" {
 			c.ctl, c.parent = owner.ctl, owner
 		}
 	} else {
@@ -525,8 +527,39 @@ func (wf *workerFetcher) fetch(ctx context.Context, r *Request) (*Response, erro
 		q, resulting = &x, c.id
 	}
 	resp, ok, err := reg.fetchEvent(ctx, q, from, resulting, net)
+	for hop := 0; main && ok && err == nil; hop++ {
+		// (its script's elsewhere, says the service worker: the one whose
+		// scope that's in is asked next, and controls it; with none there it
+		// keeps the one it had, and the network has the script)
+		to, bad := redirectTo(resp, q.URL)
+		if to == nil && !bad {
+			break
+		}
+		resp.Body.Close()
+		if bad || hop >= 20 {
+			return nil, errors.New("the worker's script was redirected to nowhere")
+		}
+		x := *q
+		x.URL = to
+		q = &x
+		swState.Lock()
+		next := swMatch(c.key, to)
+		if next != nil && next.live != nil && origin(to) == origin(wf.w.url) {
+			c.ctl, c.url = next, to
+		} else {
+			next = nil
+		}
+		swState.Unlock()
+		if next == nil {
+			ok = false
+			break
+		}
+		resp, ok, err = next.fetchEvent(ctx, q, from, resulting, net)
+	}
 	if !ok {
-		return net(r)
+		y := *r
+		y.URL = q.URL
+		return net(&y)
 	}
 	return resp, err
 }
@@ -665,21 +698,43 @@ func (e *scriptEnv) swAttach() *swClient {
 	if e.d == nil || e.d.url == nil {
 		return nil
 	}
+	shown := z.shownURL()
+	z.mu.Lock()
+	before := e.d.initial || z.doc != e.d
+	z.mu.Unlock()
 	swState.Lock()
 	defer swState.Unlock()
 	c := z.swDoc.Load()
 	if c == nil || c.env != nil || noFragment(c.url) != noFragment(e.d.url) {
 		c = &swClient{id: swNewClientID(), z: z, url: e.d.url, key: z.swKey(e.d.url), nested: z.host != nil, top: z.top()}
 		swAddClient(c)
-		if old := z.swDoc.Swap(c); old != nil && old.env == nil {
-			delete(swState.clients, old.id)
+		// (a frame's blank page's may be made, for a script that's reached
+		// it, when the client of the page it's going to is there already:
+		// that's left for that page)
+		if old := z.swDoc.Load(); old == nil || old.env != nil || !before {
+			if z.swDoc.Store(c); old != nil && old.env == nil {
+				delete(swState.clients, old.id)
+			}
+		}
+	}
+	if h := z.host; c.ctl == nil && h != nil && h.parent != nil && shown == "about:srcdoc" {
+		// (a srcdoc's: its page's controller. A blob:'s or blank one's has
+		// none, in Chrome)
+		if p := h.parent.js; p != nil && p.swClient != nil {
+			c.ctl, c.key = p.swClient.ctl, p.swClient.key
 		}
 	}
 	c.env, c.focused = e, z.hasFocus()
-	if c.ctl != nil && z.sandboxed("allow-same-origin") {
-		c.ctl = nil // (its policy's sandbox leaves it no origin)
+	if z.sandboxed("allow-same-origin") {
+		// (its policy's sandbox leaves it no origin: it's no client of its
+		// navigation's, nor are there others to hear of it)
+		delete(swState.clients, c.id)
+		c.ctl, c.pending = nil, nil
 	}
 	c.url = e.d.url // (with its fragment)
+	if u, err := url.Parse(shown); err == nil && u.Scheme == "about" {
+		c.url = u
+	}
 	e.swClient = c
 	for _, p := range c.pending {
 		p.env.post(p.f) // (post only queues: safe with the lock)
@@ -724,18 +779,32 @@ func (r *swRegistration) controls() bool {
 // or, unregistered, it goes.
 func (r *swRegistration) unused() {
 	swState.Lock()
-	if r.controls() {
+	if r.controls() && (r.uninstalling || r.waiting == nil || !r.waiting.skip) {
 		swState.Unlock()
 		return
 	}
 	if r.uninstalling {
-		fs := r.clear()
+		var fs []func()
+		if !r.busy() {
+			fs = r.clear()
+		}
 		swState.Unlock()
 		swDo(fs)
 		return
 	}
 	swState.Unlock()
 	r.tryActivate()
+}
+
+// busy says whether any of r's versions has events it's yet to be done
+// with (swState's lock).
+func (r *swRegistration) busy() bool {
+	for _, v := range []*swVersion{r.installing, r.waiting, r.live} {
+		if v != nil && v.inflight > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // clear ends r's versions (swState's lock).
@@ -749,13 +818,15 @@ func (r *swRegistration) clear() []func() {
 		default:
 		}
 	}
-	for _, v := range []*swVersion{r.installing, r.waiting, r.live} {
+	all := []*swVersion{r.installing, r.waiting, r.live}
+	r.installing, r.waiting, r.live = nil, nil, nil // (they're none of its when that's told)
+	delete(swState.leaving, r)
+	for _, v := range all {
 		if v != nil {
 			fs = append(fs, v.setState("redundant")...)
 			v.stop()
 		}
 	}
-	r.installing, r.waiting, r.live = nil, nil, nil
 	return fs
 }
 
@@ -981,8 +1052,7 @@ func (r *swRegistration) install(v *swVersion, reply func(*swRegistration, error
 func (r *swRegistration) tryActivate() {
 	swState.Lock()
 	w := r.waiting
-	if w == nil || r.live != nil && r.live.state == "activating" ||
-		r.live != nil && !w.skip && r.controls() {
+	if w == nil || r.live != nil && (r.live.state == "activating" || r.live.inflight > 0 || !w.skip && r.controls()) {
 		swState.Unlock()
 		return
 	}
@@ -1003,9 +1073,16 @@ func (r *swRegistration) tryActivate() {
 	}
 	swState.Unlock()
 	swDo(fs)
-	a := w.event("activate", nil)
 	defer close(w.active)
-	_ = a // (an activate event's failing doesn't stop it)
+	wait, err := w.send("activate", nil, nil, nil)
+	swState.Lock()
+	fs = w.skipped
+	w.skipped = nil
+	swState.Unlock()
+	swDo(fs)
+	if err == nil {
+		wait(context.Background()) // (an activate event's failing doesn't stop it)
+	}
 	swState.Lock()
 	if r.live == w && w.state == "activating" {
 		fs = w.setState("activated")
@@ -1046,8 +1123,12 @@ func (r *swRegistration) unregister() bool {
 	delete(swState.regs, rk)
 	r.uninstalling = true
 	r.unsubscribeAll()
+	if swState.leaving == nil {
+		swState.leaving = map[*swRegistration]bool{}
+	}
+	swState.leaving[r] = true
 	var fs []func()
-	if !r.controls() {
+	if !r.controls() && !r.busy() {
 		fs = r.clear()
 	}
 	swState.Unlock()
@@ -1210,9 +1291,19 @@ func (v *swVersion) send(kind string, data map[string]any, body []byte, pk *pack
 		delete(v.waits, id)
 		v.inflight--
 		v.idleLater()
+		v.rested()
 		swState.Unlock()
 		return a
 	}, nil
+}
+
+// rested has what waits for v to have nothing to do (its replacement's
+// activating, its registration's going) go on, if that's so (swState's
+// lock).
+func (v *swVersion) rested() {
+	if r := v.reg; v.inflight == 0 && (r.uninstalling || r.live == v && r.waiting != nil) {
+		go r.unused()
+	}
 }
 
 // answered is v's answer to event id (from its runtime).
@@ -1484,7 +1575,7 @@ func (r *swRegistration) dispatchFetch(ctx context.Context, v *swVersion, q *Req
 	for _, h := range rm.Headers {
 		resp.Header.Add(h[0], h[1])
 	}
-	resp.ContentType, resp.Charset = mediaType(resp.Header.Get("Content-Type"))
+	resp.ContentType, resp.Charset = headerType(resp.Header)
 	return resp, true, nil
 }
 
@@ -1786,6 +1877,18 @@ func (e *scriptEnv) swOp(name string, arg []byte, body []byte, reply func(res an
 				reply(false, nil, nil)
 				return
 			}
+			swState.Lock()
+			var gone *swRegistration
+			for x := range swState.leaving {
+				if x.id == a.ID {
+					gone = x
+				}
+			}
+			swState.Unlock()
+			if gone != nil {
+				reply(nil, nil, swError("TypeError", "Failed to update a ServiceWorker for scope ('"+gone.scope.String()+"'): The registration is being unregistered."))
+				return
+			}
 			reply(nil, nil, swError("InvalidStateError", "Failed to update a ServiceWorker: The object is no longer usable."))
 			return
 		}
@@ -1830,11 +1933,16 @@ func (e *scriptEnv) swOp(name string, arg []byte, body []byte, reply func(res an
 		swState.Lock()
 		v.skip = true
 		r := v.reg
+		waits := r.waiting == v
+		if waits {
+			v.skipped = append(v.skipped, func() { reply(nil, nil, nil) }) // (once it's been sent its activate event)
+		}
 		swState.Unlock()
-		go func() {
-			r.tryActivate()
+		if !waits {
 			reply(nil, nil, nil)
-		}()
+			return
+		}
+		go r.tryActivate()
 	case "addRoutes":
 		if err := e.swVer.addRoutes(arg); err != nil {
 			reply(nil, nil, err)
@@ -1919,7 +2027,7 @@ func (e *scriptEnv) swOp(name string, arg []byte, body []byte, reply func(res an
 			if c.env == nil || a.Type != "all" && c.kind() != a.Type {
 				continue
 			}
-			if c.ctl == v.reg || a.IncludeUncontrolled {
+			if c.ctl == v.reg && v.reg.live == v || a.IncludeUncontrolled {
 				found = append(found, c)
 			}
 		}
@@ -1963,6 +2071,30 @@ func swRegByID(id uint64) *swRegistration {
 	for _, r := range swState.regs {
 		if r.id == id {
 			return r
+		}
+	}
+	return nil
+}
+
+// swVersionByID is the version of id, of a registration there is or one
+// unregistered that still has clients or something to do (swState's lock).
+func swVersionByID(id string) *swVersion {
+	of := func(r *swRegistration) *swVersion {
+		for _, x := range []*swVersion{r.parsing, r.installing, r.waiting, r.live} {
+			if x != nil && fmt.Sprint(x.id) == id {
+				return x
+			}
+		}
+		return nil
+	}
+	for _, r := range swState.regs {
+		if v := of(r); v != nil {
+			return v
+		}
+	}
+	for r := range swState.leaving {
+		if v := of(r); v != nil {
+			return v
 		}
 	}
 	return nil
@@ -2055,21 +2187,16 @@ func (e *scriptEnv) swPostTarget(kind string, id string) (*scriptEnv, map[string
 	switch kind {
 	case "worker":
 		// (from a client: its source is that client)
-		var v *swVersion
+		// (or from a service worker, itself maybe)
 		swState.Lock()
-		for _, r := range swState.regs {
-			for _, x := range []*swVersion{r.installing, r.waiting, r.live} {
-				if x != nil && fmt.Sprint(x.id) == id {
-					v = x
-				}
-			}
-		}
-		var src any
+		v := swVersionByID(id)
+		extra := map[string]any{"origin": origin(e.d.url)}
 		if c := e.swClient; c != nil {
-			src = c.desc()
+			extra["source"] = c.desc()
+		} else if e.swVer != nil {
+			extra["worker"] = e.swVer.desc()
 		}
 		swState.Unlock()
-		extra := map[string]any{"source": src, "origin": origin(e.d.url)}
 		return nil, extra, v // (which may be to be started first)
 	case "client":
 		swState.Lock()

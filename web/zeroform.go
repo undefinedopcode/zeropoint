@@ -1442,7 +1442,14 @@ func (z *Zero) formSoon(by *Zero, f func()) {
 	}
 	// (a new window's first load, still to begin, was asked for before)
 	stops, opening := z.stops, z.opening
+	x := z.js
+	if x != nil {
+		x.jsURLs++ // (the page it's in hasn't loaded till it's gone)
+	}
 	e.post(func() {
+		if x != nil {
+			defer x.jsURLOver()
+		}
 		z.mu.Lock()
 		same := z.gen == gen || opening
 		z.mu.Unlock()

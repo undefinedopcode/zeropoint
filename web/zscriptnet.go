@@ -87,6 +87,9 @@ type hostRequest struct {
 	// the headers that say so added after CORS's check (they're the
 	// browser's, not the page's).
 	Cache string `json:"cache"`
+	// Integrity is what its answer's to be (the prelude sees to it: a
+	// service worker's told).
+	Integrity string `json:"integrity"`
 	// LastEventID is an EventSource's reconnection's Last-Event-ID (the
 	// browser's header, so no preflight for it).
 	LastEventID string `json:"lastEventID"`
@@ -1640,7 +1643,7 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 	if policy == "" && e.worker != nil {
 		policy = e.z.docPolicy() // (a worker's: its script's response's)
 	}
-	out := Request{Referrer: e.d.hereURL(), ReferrerPolicy: policy, by: req.By, opaque: page == "null", unreferred: req.Referrer == "no-referrer"}
+	out := Request{Referrer: e.d.hereURL(), ReferrerPolicy: policy, by: req.By, integrity: req.Integrity, opaque: page == "null", unreferred: req.Referrer == "no-referrer"}
 	if req.Keepalive {
 		out.life = e.ctx
 	}
