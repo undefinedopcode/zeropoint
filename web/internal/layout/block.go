@@ -1644,6 +1644,9 @@ func (l *Layout) replacedSize(b *Box, cbW, cbH float32) (w, h float32) {
 		// No natural size: as wide as there's room for (and of itself, 0).
 		if w = 0; cbW >= 0 {
 			w = max(0, cbW-b.M[1]-b.M[3]-b.B[1]-b.B[3]-b.P[1]-b.P[3])
+			if b.roomW != nil {
+				w = max(0, *b.roomW)
+			}
 		} else if sw.HasPct() {
 			w = 300 // (a share of a width that's to come from it)
 		}

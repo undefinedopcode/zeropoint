@@ -198,7 +198,9 @@ type Box struct {
 	lineAlign                float32  // on a line: staticAlign[0], if it doesn't say
 	// roomH is the content height an absolutely positioned box's insets
 	// leave it, while it's laid out.
-	roomH  *float32
+	roomH *float32
+	// roomW is the content width they leave, for a picture of no size.
+	roomW  *float32
 	note   bool        // it's a ruby annotation (ruby.go)
 	forced *[2]float32 // content width and height set by positioning (-1: not)
 	meets  uint8       // floats before it that go where it does (metLeft, metRight), its margins and its parents' meeting

@@ -248,7 +248,7 @@ func paddingBox(b *Box) (x, y, w, h float32) {
 	for blk != nil && blk.Kind == Inline {
 		blk = blk.Parent
 	}
-	first := true
+	first, lr := true, inLR(b) // (lr: its lines go up, turned)
 	rtl := blk != nil && blk.Style != nil && blk.Style.Direction == "rtl"
 	var x0, y0, x1, y1 float32
 	var top *Line
@@ -276,10 +276,17 @@ func paddingBox(b *Box) (x, y, w, h float32) {
 				case ln.Empty: // (what's left of it after a block)
 				case ln == top: // (its pieces on one line, bidi's)
 					x0, y0, x1, y1 = min(x0, f.X), min(y0, f.Y), max(x1, f.X+f.W), max(y1, f.Y+f.H)
-				case rtl:
-					x0, y1 = f.X, f.Y+f.H
 				default:
-					x1, y1 = f.X+f.W, f.Y+f.H
+					if rtl {
+						x0 = f.X
+					} else {
+						x1 = f.X + f.W
+					}
+					if lr {
+						y0 = f.Y
+					} else {
+						y1 = f.Y + f.H
+					}
 				}
 			}
 		}
@@ -288,7 +295,11 @@ func paddingBox(b *Box) (x, y, w, h float32) {
 		return blk.X, blk.Y, 0, 0
 	}
 	s := b.Style
-	x, y, w, h = x0+sideW(s, 3), y0+sideW(s, 0), x1-x0-sideW(s, 1)-sideW(s, 3), y1-y0-sideW(s, 0)-sideW(s, 2)
+	above, below := sideW(s, 0), sideW(s, 2)
+	if lr {
+		above, below = below, above
+	}
+	x, y, w, h = x0+sideW(s, 3), y0+above, x1-x0-sideW(s, 1)-sideW(s, 3), y1-y0-above-below
 	if w < 0 && rtl {
 		x += w
 	}
@@ -420,6 +431,21 @@ func (l *Layout) absoluteIn(b *Box, cx, cy, cw, ch float32) {
 		cbRTL = cb.Style.Direction == "rtl"
 	}
 	lr := inLR(b)
+	// Insets that cross leave no room, where the start one is.
+	if lok && rok && left+right > cw {
+		if cbRTL {
+			left = cw - right
+		} else {
+			right = cw - left
+		}
+	}
+	if tok && bok && top+bottom > ch {
+		if lr {
+			top = ch - bottom
+		} else {
+			bottom = ch - top
+		}
+	}
 	var at [2]float32
 	var says, unsafe [2]bool
 	if lok && rok {
@@ -509,6 +535,8 @@ func (l *Layout) absoluteIn(b *Box, cx, cy, cw, ch float32) {
 	// The width, and the horizontal margins left auto.
 	var w float32
 	if b.Replaced != nil {
+		r := room
+		b.roomW = &r // (for a picture that's no size of its own)
 		w, _ = l.replacedSize(b, cw, ch)
 	} else {
 		v := l.usedWidth(b, s.Width, cw, room, true)
@@ -536,13 +564,6 @@ func (l *Layout) absoluteIn(b *Box, cx, cy, cw, ch float32) {
 	if lok && rok {
 		free := cw - left - right - w - hz - b.M[1] - b.M[3]
 		la, ra := s.Margin[3].IsAuto(), s.Margin[1].IsAuto()
-		if la || ra {
-			// (insets that cross leave no room, where the start one is)
-			free = max(0, cw-left-right) - w - hz - b.M[1] - b.M[3]
-			if cbRTL {
-				left += min(0, cw-left-right)
-			}
-		}
 		switch {
 		case la && ra:
 			if free >= 0 {
@@ -581,7 +602,7 @@ func (l *Layout) absoluteIn(b *Box, cx, cy, cw, ch float32) {
 	}
 	m := b.M
 	l.block(b, cw, ch, false, nil, 0, 0)
-	b.forced = nil
+	b.forced, b.roomW = nil, nil
 	b.M = m // as worked out above, auto ones included
 	if b.lr {
 		b.flipped = true
@@ -592,9 +613,6 @@ func (l *Layout) absoluteIn(b *Box, cx, cy, cw, ch float32) {
 	if tok && bok {
 		free := ch - top - bottom - b.H - b.M[0] - b.M[2]
 		ta, ba := s.Margin[0].IsAuto(), s.Margin[2].IsAuto()
-		if ta || ba {
-			free = max(0, ch-top-bottom) - b.H - b.M[0] - b.M[2]
-		}
 		switch {
 		case ta && ba:
 			b.M[0], b.M[2] = free/2, free/2 // (below 0 too)

@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
@@ -116,6 +117,9 @@ func (l *Layout) contentWidths(b *Box) (mn, mx float32) {
 	case l.inlineContent(b):
 		it := l.ifcOf(b, false)
 		indent := b.Style.TextIndent.Resolve(0)
+		if !slices.ContainsFunc(it.items, func(in item) bool { return in.kind != itOOF }) {
+			indent = 0 // (no line to indent)
+		}
 		l.atomics(it, -1, -1, true)
 		for _, lr := range it.breakLines(0, indent, true) {
 			mn = max(mn, it.rangeWidth(lr, it.indentAt(lr.from, indent), false))
