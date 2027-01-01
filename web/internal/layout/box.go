@@ -124,6 +124,10 @@ type Box struct {
 	// flipped: turned over since it was laid out (flipBlock), so its
 	// style's top border is at its bottom.
 	flipped bool
+	// stirred: it, or something in it, was placed since the page's last
+	// frame (shift.go).
+	stirred bool
+	slid    bool // it was moved since, and what's in it with it
 	// lr: in a vertical-lr flow (which will be turned over).
 	lr bool
 	// vown, vprin: the root's own style and its used one with the

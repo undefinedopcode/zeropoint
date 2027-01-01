@@ -1914,6 +1914,7 @@ func place(b *Box, ox, oy float32) bool {
 	if again && b.px == b.X && b.py == b.Y {
 		same := b.pw == b.W && b.ph == b.H
 		if !same { // (a table's cell, taller with its row)
+			b.stirred = true
 			b.pw, b.ph, b.inked, b.farOK = b.W, b.H, false, false
 			b.kidsAt = nil
 		}
@@ -1921,6 +1922,11 @@ func place(b *Box, ox, oy float32) bool {
 	}
 	if !again || b.pw != b.W || b.ph != b.H {
 		b.inked, b.farOK, b.kidsAt = false, false, nil // (only moved, it's all as it was in it)
+	}
+	if again && b.pw == b.W && b.ph == b.H {
+		b.slid = true
+	} else {
+		b.stirred = true
 	}
 	b.placed, b.px, b.py, b.pw, b.ph = true, b.X, b.Y, b.W, b.H
 	cbW := b.W - b.B[1] - b.B[3] - b.P[1] - b.P[3]

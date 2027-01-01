@@ -1,0 +1,25 @@
+nobg invisible kid: 1000000 DIV 0,10,200,50 > 0,60,200,50
+nobg rel kid: 1000000 DIV 0,10,200,50 > 0,60,200,50
+nobg abs kid: 1100000 DIV 0,10,200,50 > 0,60,200,50; DIV 0,90,100,20 > 0,140,100,20
+nobg rel kid over: 2100000 DIV 0,10,300,90 > 0,60,300,90
+bg rel kid over: 2100000 DIV 0,10,300,90 > 0,60,300,90
+bg opacity kid over: 2100000 DIV 0,10,300,90 > 0,60,300,90
+bg hidden-overflow kid over: 2100000 DIV 0,10,300,90 > 0,60,300,90
+bg transform kid over: 1000000 DIV 0,10,200,50 > 0,60,200,50
+bg float kid over: 2100000 DIV 0,10,300,90 > 0,60,300,90
+nobg grandkid rel: 1000000 DIV 0,10,200,50 > 0,60,200,50
+nobg hidden kid: 1000000 DIV 0,10,200,50 > 0,60,200,50
+nobg opacity0 kid: 1000000 DIV 0,10,200,50 > 0,60,200,50
+nobg text hidden: 1010000 DIV 0,9,200,51 > 0,59,200,51
+nobg spaces: 
+nobg br: 1000000 DIV 0,10,200,50 > 0,60,200,50
+nobg img: 1000000 DIV 0,10,200,50 > 0,60,200,50
+nobg svg: 1000000 DIV 0,10,200,50 > 0,60,200,50
+nobg empty span: 1000000 DIV 0,10,200,50 > 0,60,200,50
+nobg overflow: 1000000 DIV 0,10,200,50 > 0,60,200,50
+nobg flex: 1000000 DIV 0,10,200,50 > 0,60,200,50
+grid empty: 
+bg image: 1000000 DIV 0,10,200,50 > 0,60,200,50
+rel self: 1000000 DIV 0,10,200,50 > 0,60,200,50
+nobg button: 1000000 DIV 0,10,200,50 > 0,60,200,50
+end

@@ -167,7 +167,7 @@ func isControl(b *Box) bool {
 // unseen forgets what's kept of how b, and all it's in, is painted.
 func unseen(b *Box) {
 	for ; b != nil; b = b.Parent {
-		b.inked, b.farOK, b.kidsAt = false, false, nil
+		b.inked, b.farOK, b.kidsAt, b.stirred = false, false, nil, true
 	}
 }
 

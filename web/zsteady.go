@@ -263,6 +263,9 @@ func (z *Zero) steadyMove(c *dom.Node, by float32) {
 		i = 0
 	}
 	to[i] += by
+	if z.js != nil {
+		z.js.shifts.hold(c, i, by)
+	}
 	if c == nil {
 		if i == 1 {
 			to[1] = max(0, min(to[1], z.page.Height-z.laid.h))

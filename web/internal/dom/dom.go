@@ -100,6 +100,9 @@ type Node struct {
 	// node; dom doesn't look inside them.
 	Style any
 	Box   any
+	// Spot is where it was when its page was last painted, if that's
+	// watched (layout shifts; copies have none).
+	Spot *Spot
 	// Anim is what SVG's animations make of it for now (smil.go).
 	Anim *Anim
 	// Redraw is that Anim has changed since n was last drawn.
@@ -1591,4 +1594,21 @@ type Property struct {
 	Name, Syntax string
 	Inherits     bool
 	Initial      *string
+}
+
+// Spot is where a node was in the document when a frame was painted: its
+// box or text, and where that starts.
+type Spot struct {
+	// Seen is the last frame it was there, and Looked the last it was gone
+	// into: since then nothing in it has moved.
+	Seen, Looked uint32
+	Counts       bool  // At is one to compare with
+	Fixed        bool  // to the view
+	In           *Node // its parent then
+	At, Ext      [4]float32
+	Start, Slid  [2]float32       // Slid: how far what's in it has gone with it since Looked
+	Corner       [2]float32       // its box's own
+	Loose        bool             // something in it may be seen past Ext
+	Moved        [2]float32       // Moved: by a transform, or sticking
+	Parts        map[string]*Spot // its pseudo-elements' and what they say
 }

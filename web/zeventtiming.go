@@ -84,6 +84,7 @@ func (e *scriptEnv) timeEvent(n *dom.Node, typ string, cancelable bool) func() {
 		t.counts = map[string]int{}
 	}
 	t.counts[typ]++
+	e.shifts.input(e, typ)
 	id, start, began := t.interaction(typ), e.now(), time.Now()
 	if e.frame.uiEvent == 0 {
 		e.frame.uiEvent = start
@@ -134,6 +135,7 @@ func (e *scriptEnv) eventsPainted(painted bool) {
 func (z *Zero) eventsPainted() {
 	if z.js != nil {
 		z.js.eventsPainted(true)
+		z.js.lookForShifts()
 	}
 }
 
@@ -153,9 +155,21 @@ func (e *scriptEnv) setupEventTiming(host *js.Object) {
 	host.SetOperation("longFrames", 0, func(c js.Call) js.Value { e.frame.fn = c.Arg(0); return js.Undefined })
 	host.SetOperation("eventCount", 0, func(c js.Call) js.Value { return js.Int(e.events.counts[c.Arg(0).String()]) })
 	host.SetOperation("interactionCount", 0, func(js.Call) js.Value { return js.Int(e.events.count) })
+	host.SetOperation("layoutShifts", 0, func(c js.Call) js.Value { e.shifts.fn = c.Arg(0); return js.Undefined })
 	names := []any{}
 	for _, t := range eventCountOrder {
 		names = append(names, t)
 	}
 	host.Set("timedEvents", e.value(names))
+}
+
+// allPainted is eventsPainted for a page that's only laid out (Settle),
+// and the frames in it: a frame's over.
+func (z *Zero) allPainted() {
+	z.eventsPainted()
+	for _, f := range z.frames {
+		if f.child != nil {
+			f.child.allPainted()
+		}
+	}
 }

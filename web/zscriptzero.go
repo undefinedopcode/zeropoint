@@ -1322,6 +1322,7 @@ func (z *Zero) Settle(ts *text.System, w, h float32, d time.Duration) {
 	defer func() { z.settling = false }()
 	for again := 3; time.Now().Before(end); {
 		z.layoutIn(ts, w, h)
+		z.allPainted()
 		e := z.scriptsOn()
 		if e == nil {
 			return

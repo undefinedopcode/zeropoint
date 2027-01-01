@@ -1,0 +1,41 @@
+<!DOCTYPE html><meta charset=utf-8><style>body{margin:0;font:20px/25px monospace}#h{position:relative}</style><body><div id=h></div><script>
+var L=[],got=[];new PerformanceObserver(l=>got.push(...l.getEntries())).observe({type:"layout-shift"});
+var F=n=>new Promise(r=>{var k=()=>n--?requestAnimationFrame(k):setTimeout(r,20);k()});
+var C=[
+["text",'<div id=g style="height:10px"></div><div style="width:200px">aaa bbb<br>ccc</div>',"g.style.height='60px'"],
+["text bare wide",'<div id=g style="height:10px"></div><div>aaa bbb</div>',"g.style.height='60px'"],
+["text inline",'<div style="width:200px"><span id=g style="display:inline-block;width:0"></span>aaa<br>ccc</div>',"g.style.width='50px'"],
+["text in span",'<div id=g style="height:10px"></div><div style="width:200px">aaa <span style="background:red">bbb</span> ccc</div>',"g.style.height='60px'"],
+["empty div",'<div id=g style="height:10px"></div><div style="width:200px;height:50px"></div>',"g.style.height='60px'"],
+["div bg",'<div id=g style="height:10px"></div><div style="width:200px;height:50px;background:red">aaa</div>',"g.style.height='60px'"],
+["div bg kid over",'<div id=g style="height:10px"></div><div style="width:200px;height:50px;background:red"><div style="width:300px;height:90px"></div></div>',"g.style.height='60px'"],
+["div nobg kid bg",'<div id=g style="height:10px"></div><div style="width:200px;height:50px"><div style="width:100px;height:20px;background:red"></div></div>',"g.style.height='60px'"],
+["border transparent",'<div id=g style="height:10px"></div><div style="width:200px;height:50px;border:1px solid transparent"></div>',"g.style.height='60px'"],
+["shadow",'<div id=g style="height:10px"></div><div style="width:200px;height:50px;box-shadow:0 0 0 5px red"></div>',"g.style.height='60px'"],
+["outline",'<div id=g style="height:10px"></div><div style="width:200px;height:50px;outline:5px solid red"></div>',"g.style.height='60px'"],
+["img",'<div id=g style="height:10px"></div><img width=40 height=40 src="data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=">',"g.style.height='60px'"],
+["input",'<div id=g style="height:10px"></div><input style="width:100px">',"g.style.height='60px'"],
+["svg",'<div id=g style="height:10px"></div><svg width=50 height=50><rect width=20 height=20 /></svg>',"g.style.height='60px'"],
+["2px",'<div id=g style="height:10px"></div><div style="width:200px;height:50px;background:red"></div>',"g.style.height='12px'"],
+["3px",'<div id=g style="height:10px"></div><div style="width:200px;height:50px;background:red"></div>',"g.style.height='13px'"],
+["grow",'<div id=g style="width:200px;height:50px;background:red"></div>',"g.style.height='150px'"],
+["sliding left",'<div id=g style="position:relative;width:200px;height:50px;background:red"></div>',"g.style.left='-500px'"],
+["node moved",'<div id=a></div><div id=b style="height:60px"></div><div id=c></div><div id=g style="width:200px;height:50px;background:red"></div>',"a.append(g)"],
+["rebuilt",'<div id=g style="height:10px"></div><p id=q style="margin:0">abc</p>',"g.style.height='60px';q.style.display='grid'"],
+["text changed",'<div id=g style="height:10px"></div><p id=q style="margin:0;width:200px">abc</p>',"g.style.height='60px';q.firstChild.data='abcdef'"],
+["text replaced",'<div id=g style="height:10px"></div><p id=q style="margin:0;width:200px">abc</p>',"g.style.height='60px';q.textContent='abc'"],
+["ul marker",'<div id=g style="height:10px"></div><ul style="margin:0;width:200px"><li>a</ul>',"g.style.height='60px'"],
+["fade",'<div id=g style="height:10px"></div><div style="width:200px;height:50px;background:red;opacity:.5"></div>',"g.style.height='60px'"],
+["rtl text",'<div id=g style="height:10px"></div><div dir=rtl style="width:200px">aaa</div>',"g.style.height='60px'"],
+["center text",'<div id=g style="height:10px"></div><div style="width:200px;text-align:center">aaa</div>',"g.style.height='60px'"],
+["wrap two lines",'<div id=g style="height:10px"></div><div style="width:100px">aaa bbb ccc ddd</div>',"g.style.height='60px'"],
+["second line text",'<div style="width:200px">aaa<br><span id=g style="display:inline-block;height:10px"></span><br>ccc ddd<br>eee</div>',"g.style.height='90px'"],
+["scroll frame",'<div style="overflow:auto;width:100px;height:100px"><div id=g style="height:10px"></div><div style="width:200px;height:200px;background:red"></div></div>',"g.style.height='60px'"],
+["hidden then",'<div id=g style="height:10px"></div><div id=q style="width:200px;height:50px;background:red;visibility:hidden"></div>',"g.style.height='60px';q.style.visibility='visible'"],
+];
+document.documentElement.style.overflow="hidden";
+var r=x=>[x.x,x.y,x.width,x.height].map(v=>+v.toFixed(1)).join(",");
+(async()=>{await F(5);for(var c of C){h.innerHTML=c[1];await F(3);got=[];eval(c[2]);await F(3);await new Promise(r=>setTimeout(r,20));
+L.push(c[0]+": "+got.map(e=>(e.value*innerWidth*innerHeight*Math.max(innerWidth,innerHeight)).toFixed(0)+" "+e.sources.map(s=>(s.node?s.node.nodeName:"null")+" "+r(s.previousRect)+" > "+r(s.currentRect)).join("; ")).join(" || "))}
+L.push("end");document.title="done"})();
+</script>

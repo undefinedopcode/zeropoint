@@ -3356,7 +3356,7 @@
     // they're added, in a task; with buffered, those there already.
     var observers = new Set();
     // (a worker's timeline has no navigation, paints or LCP)
-    var supported = Object.freeze(g.document && !host.inWorker ? host.resources ? ["event", "first-input", "largest-contentful-paint", "long-animation-frame", "longtask", "mark", "measure", "navigation", "paint", "resource", "visibility-state"]
+    var supported = Object.freeze(g.document && !host.inWorker ? host.resources ? ["event", "first-input", "largest-contentful-paint", "layout-shift", "long-animation-frame", "longtask", "mark", "measure", "navigation", "paint", "resource", "visibility-state"]
       : ["largest-contentful-paint", "mark", "measure", "navigation", "paint"] : host.resources ? ["mark", "measure", "resource"] : ["mark", "measure"]);
     function add(e) {
       if (e.entryType !== "largest-contentful-paint") entries.push(e); // (only observers see those)
@@ -3367,7 +3367,7 @@
     }
     if (host.resources) watchResources();
     // What only observers are told of, kept for those with buffered.
-    var watched = { event: [], "first-input": [], longtask: [], "long-animation-frame": [] };
+    var watched = { event: [], "first-input": [], longtask: [], "long-animation-frame": [], "layout-shift": [] };
     function watch(e, most) {
       if (watched[e.entryType].length < most) watched[e.entryType].push(e);
       tell(e);
@@ -3711,6 +3711,39 @@
         a[$$slot] = { name: "unknown", entryType: "taskattribution", startTime: 0, duration: 0, containerType: "window", containerSrc: "", containerId: "", containerName: "" };
         e[$$slot] = { name: "self", entryType: "longtask", startTime: start, duration: dur, attribution: Object.freeze([a]) };
         watch(e, 200);
+      });
+      // Layout shifts: what moved by itself between two frames.
+      function LayoutShift() { throw new TypeError("Illegal constructor"); }
+      function LayoutShiftAttribution() { throw new TypeError("Illegal constructor"); }
+      sub(LayoutShift, PerformanceEntry, "LayoutShift");
+      def(g, "LayoutShiftAttribution", LayoutShiftAttribution);
+      slots(LayoutShift, ["value", "hadRecentInput", "lastInputTime", "sources"]);
+      slots(LayoutShiftAttribution, ["previousRect", "currentRect"]);
+      // (a node that's gone, or in a shadow tree, isn't told of)
+      Object.defineProperty(LayoutShiftAttribution.prototype, "node", { get: {get node() {
+        if (!this || !this[$$slot]) throw new TypeError("Illegal invocation");
+        var n = this[$$slot].node;
+        return n && n.isConnected && n.getRootNode() === n.ownerDocument ? n : null;
+      }}.__lookupGetter__("node"), configurable: true, enumerable: true });
+      tag(LayoutShift); tag(LayoutShiftAttribution);
+      LayoutShift.prototype.toJSON = function toJSON() {
+        var o = PerformanceEntry.prototype.toJSON.call(this), self = this;
+        ["value", "hadRecentInput", "lastInputTime"].forEach(function (k) { o[k] = self[k]; });
+        o.sources = this.sources.map(function (s) { return s.toJSON(); });
+        return o;
+      };
+      LayoutShiftAttribution.prototype.toJSON = function toJSON() { return { previousRect: this.previousRect, currentRect: this.currentRect }; };
+      var ShiftRect = null;
+      host.layoutShifts(function (t, value, recent, input, sources) {
+        ShiftRect = ShiftRect || g.DOMRectReadOnly;
+        var e = Object.create(LayoutShift.prototype);
+        e[$$slot] = { name: "", entryType: "layout-shift", startTime: t, duration: 0, value: value, hadRecentInput: recent, lastInputTime: input,
+          sources: Object.freeze(sources.map(function (s) {
+            var a = Object.create(LayoutShiftAttribution.prototype);
+            a[$$slot] = { node: s[0], previousRect: new ShiftRect(s[1], s[2], s[3], s[4]), currentRect: new ShiftRect(s[5], s[6], s[7], s[8]) };
+            return a;
+          })) };
+        watch(e, 150);
       });
       // Long animation frames, and the scripts that took their time.
       function PerformanceLongAnimationFrameTiming() { throw new TypeError("Illegal constructor"); }

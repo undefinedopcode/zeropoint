@@ -249,6 +249,7 @@ type scriptEnv struct {
 	timerNest    int // how many timers deep what runs was set
 	rafs         []rafCall
 	events       eventTiming
+	shifts       shiftWatch  // what moves by itself (zlayoutshift.go)
 	longFn       js.Value    // told of long tasks
 	frame        frameNote   // the frame under way (zlongframe.go)
 	printLate    bool        // window.print waits for the page to have loaded
