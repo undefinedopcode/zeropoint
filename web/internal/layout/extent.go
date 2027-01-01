@@ -3,6 +3,7 @@ package layout
 import (
 	"fmt"
 	"math"
+	"slices"
 
 	"golang.org/x/net/html/atom"
 
@@ -21,6 +22,9 @@ import (
 type inkBox struct {
 	x0, y0, x1, y1 float32
 	all, any       bool
+	// ctl: there's a control in it, which the toolkit draws: painting has to
+	// come to it, out of view or not (extentOf), though the pointer needn't.
+	ctl bool
 }
 
 func (e *inkBox) add(x, y, w, h, by float32) {
@@ -28,6 +32,8 @@ func (e *inkBox) add(x, y, w, h, by float32) {
 }
 
 func (e *inkBox) join(o inkBox) {
+	ctl := e.ctl || o.ctl
+	defer func() { e.ctl = ctl }()
 	switch {
 	case o.all:
 		*e = o
@@ -79,7 +85,7 @@ func (e inkBox) turned(b *Box) inkBox {
 		}
 		x0, y0, x1, y1 = math.Min(x0, x), math.Min(y0, y), math.Max(x1, x), math.Max(y1, y)
 	}
-	return inkBox{x0: float32(x0), y0: float32(y0), x1: float32(x1), y1: float32(y1), any: true}
+	return inkBox{x0: float32(x0), y0: float32(y0), x1: float32(x1), y1: float32(y1), any: true, ctl: e.ctl}
 }
 
 // inkRoom is how far past its box a box styled s paints.
@@ -111,16 +117,37 @@ func filterRoom(s *style.Style) float32 {
 	return by
 }
 
-// extentOf is b's extent, its own transform and sticking left out (kept
-// till b, or what's in it, is restyled).
+// extentOf is how far painting b goes: inkOf, without bounds where there's
+// a control in it.
 func (pg *Page) extentOf(b *Box) inkBox {
-	if b.inked {
-		return b.ink
+	e := pg.inkOf(b)
+	if e.ctl {
+		return inkBox{all: true}
 	}
-	b.ink = pg.measureExtent(b)
+	return e
+}
+
+// extent is how far what pt wants of b goes.
+func (pt *painter) extent(b *Box) inkBox {
+	if pt.hit != nil {
+		e := pt.pg.inkOf(b)
+		e.ctl = false
+		return e
+	}
+	return pt.pg.extentOf(b)
+}
+
+// inkOf is b's extent, its own transform and sticking left out (kept
+// till b, or what's in it, is restyled).
+func (pg *Page) inkOf(b *Box) inkBox {
+	if b.inked {
+		return b.ink.moved(b.X, b.Y)
+	}
+	e := pg.measureExtent(b)
+	b.ink = e.moved(-b.X, -b.Y)
 	// (what clips the body goes by the root; an inline box isn't placed)
 	b.inked = b != pg.Root && b.Parent != pg.Root && b.Kind != Inline
-	return b.ink
+	return e
 }
 
 // isControl says whether b may be a form control the toolkit draws (as
@@ -140,7 +167,7 @@ func isControl(b *Box) bool {
 // unseen forgets what's kept of how b, and all it's in, is painted.
 func unseen(b *Box) {
 	for ; b != nil; b = b.Parent {
-		b.inked, b.farOK = false, false
+		b.inked, b.farOK, b.kidsAt = false, false, nil
 	}
 }
 
@@ -165,13 +192,17 @@ func hasLayers(b *Box) bool {
 
 func (pg *Page) measureExtent(b *Box) inkBox {
 	s := b.Style
-	if s == nil || b.cols != nil || b.foreign != nil || b.vwrap || b.vstyle != nil || s.BorderImage != nil ||
-		isControl(b) || spills(b) || urlFilters(s) {
+	if s == nil || b.cols != nil && !b.colsBounded() || b.foreign != nil || b.vwrap || b.vstyle != nil || s.BorderImage != nil ||
+		spills(b) || urlFilters(s) {
 		return inkBox{all: true}
 	}
-	var e inkBox
+	e := inkBox{ctl: isControl(b)}
 	if !s.Hidden() && b.Kind != Inline && b.Kind != Text {
-		e.add(b.X, b.Y, b.W, b.H, max(inkRoom(s), ringRoom(b)))
+		by := max(inkRoom(s), ringRoom(b))
+		if b.Replaced != nil && b.Replaced.Symbol != "" {
+			by = max(by, s.Font.Size) // (a marker's shape, round its box)
+		}
+		e.add(b.X, b.Y, b.W, b.H, by)
 	}
 	if skips(b) {
 		if b.Marker != nil { // (it's painted)
@@ -185,11 +216,17 @@ func (pg *Page) measureExtent(b *Box) inkBox {
 		pg.extentLines(b.Marker, &in)
 	}
 	pg.extentKids(b, b, &in)
+	if b.cols != nil && in.any && !in.all {
+		ctl := in.ctl
+		in = in.inColumns(b)
+		in.ctl = ctl
+	}
 	if b.Kind != Inline && pg.clips(b) && tight(b) && !in.all && (s.Positioned() || HoldsFixed(s)) {
 		// Nothing in it gets out, however it's scrolled.
 		if in.any && !e.any {
 			e.add(b.X, b.Y, b.W, b.H, 1) // (hidden, what's in it not)
 		}
+		e.ctl = e.ctl || in.ctl
 	} else {
 		// (Clipped and not positioned, what's placed by a box further
 		// out isn't clipped, or scrolled; the rest is inside.)
@@ -199,6 +236,17 @@ func (pg *Page) measureExtent(b *Box) inkBox {
 		e.join(in)
 	}
 	return e.grown(filterRoom(s))
+}
+
+// colsBounded says whether what b, which has columns, paints is what's in
+// it, put in them: nothing's drawn between them or goes on after it ends,
+// or is placed (which may be by what b is in, or take more columns).
+func (b *Box) colsBounded() bool {
+	n := len(b.cols.pieces)
+	if b.Style.HasRules() && (b.Style.RuleLines(false, n) != nil || b.Style.RuleLines(true, n) != nil) {
+		return false
+	}
+	return b.sig != 0 && !b.abs && !slices.ContainsFunc(b.cols.pieces, func(p piece) bool { return p.tailed() })
 }
 
 func (pg *Page) extentLines(b *Box, e *inkBox) {
@@ -254,7 +302,7 @@ func (pg *Page) extentIn(b, c *Box, e *inkBox) {
 		e.all = true // (wherever the view is)
 		return
 	}
-	k := pg.extentOf(c).turned(c)
+	k := pg.inkOf(c).turned(c)
 	if c.Style.Position == "sticky" && k.any {
 		// (as far as what it's in lets it)
 		if in := stickyIn(c); in != nil {
@@ -293,13 +341,13 @@ func (pg *Page) stale() string {
 		}
 		what := ""
 		if w.inked {
-			if e, o := pg.extentOf(w.b), w.ink; e.all != o.all || !e.all && e.any != o.any ||
+			if e, o := pg.inkOf(w.b), w.ink.moved(w.b.X, w.b.Y); e.all != o.all || e.ctl != o.ctl || !e.all && e.any != o.any ||
 				!e.all && e.any && (off(e.x0, o.x0) || off(e.y0, o.y0) || off(e.x1, o.x1) || off(e.y1, o.y1)) {
 				what = fmt.Sprintf("paints in %+v, kept %+v", e, o)
 			}
 		}
 		if w.farOK {
-			if r, o := new(overflow).whole(w.b), w.reach; off(r.l, o.l) || off(r.t, o.t) || off(r.r, o.r) || off(r.b, o.b) {
+			if r, o := new(overflow).whole(w.b), w.reach.moved(w.b.X, w.b.Y); off(r.l, o.l) || off(r.t, o.t) || off(r.r, o.r) || off(r.b, o.b) {
 				what = fmt.Sprintf("reaches %+v, kept %+v", r, o)
 			}
 		}
@@ -328,7 +376,7 @@ func (pg *Page) restyled(b *Box) {
 // extent moved, scrolled and clipped by what it's in, as frame has it.
 func (pt *painter) inReach(b *Box) bool {
 	const by = reachBy
-	e := pt.pg.extentOf(b)
+	e := pt.extent(b)
 	if e.all {
 		return true
 	}

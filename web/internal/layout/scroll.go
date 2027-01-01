@@ -314,6 +314,13 @@ func (a extents) with(o extents) extents {
 	return extents{min(a.l, o.l), min(a.t, o.t), max(a.r, o.r), max(a.b, o.b)}
 }
 
+func (a extents) moved(dx, dy float32) extents {
+	if a.empty() {
+		return a // (nowhere)
+	}
+	return extents{a.l + dx, a.t + dy, a.r + dx, a.b + dy}
+}
+
 func boxExtents(b *Box) extents { return extents{b.X, b.Y, b.X + b.W, b.Y + b.H} }
 
 // overflow works out how far what's in a box reaches, as browsers have
@@ -590,9 +597,9 @@ func clipRoom(s *style.Style) bool {
 // is laid out or restyled).
 func (o *overflow) whole(c *Box) extents {
 	if c.farOK {
-		return c.reach
+		return c.reach.moved(c.X, c.Y)
 	}
-	a := boxExtents(c)
+	a, out := boxExtents(c), len(o.out)
 	if a.empty() {
 		a = nowhere
 	}
@@ -609,7 +616,10 @@ func (o *overflow) whole(c *Box) extents {
 		// margin's room shows what's in it)
 		if in := nowhere; !ox || !oy || roomy || (c.sig == 0 || c.abs) && !s.Positioned() && !HoldsFixed(s) {
 			o.each(c, func(k extents) { in = in.with(k) })
-			x, y, w, h, _ := clipArea(c)
+			var x, y, w, h float32
+			if ox || oy {
+				x, y, w, h, _ = clipArea(c)
+			}
 			if ox {
 				in.l, in.r = max(in.l, x), min(in.r, x+w)
 			}
@@ -619,8 +629,9 @@ func (o *overflow) whole(c *Box) extents {
 			a = a.with(in)
 		}
 	}
-	// (what's placed out of it goes by more than c)
-	c.reach, c.farOK = a, c.sig != 0 && !c.abs && c.Kind != Inline && !viewports(c)
+	// (what's placed out of it goes by more than c; what's placed in it has
+	// it forgotten when it moves: absoluteIn)
+	c.reach, c.farOK = a.moved(-c.X, -c.Y), c.sig != 0 && len(o.out) == out && c.Kind != Inline && !viewports(c)
 	return a
 }
 

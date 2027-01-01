@@ -629,8 +629,9 @@ func marginArea(b *Box, m string) (x, y, w, h float32, c corners) {
 // content box: with overflow: visible all of it, else as far as its
 // overflow-clip-margin.
 func spills(b *Box) bool {
-	if b.Replaced == nil || b.Style == nil {
-		return false
+	r := b.Replaced
+	if r == nil || b.Style == nil || r.Control != "" || r.Symbol != "" || r.Grad != nil || b.Node != nil && b.Node.Framed() {
+		return false // (not a picture: a list marker, a field)
 	}
 	switch b.Style.OverflowX {
 	case "visible":
@@ -1361,14 +1362,14 @@ func (pt *painter) flow(b *Box) {
 }
 
 func (pt *painter) blockBackgrounds(b *Box) {
-	if pt.hit != nil {
+	if pt.hit != nil && !(pt.culls && b.spansOf(pt.pg).plain()) {
 		for _, r := range splitRuns(b) { // (a line of the inline element's, across all of b)
 			if s := style.Of(r.n); s != nil && !s.Hidden() && s.PointerEvents != "none" {
 				pt.record(r.x, r.y, r.w, r.h, r.n, nil)
 			}
 		}
 	}
-	eachBlock(b, func(c *Box) {
+	pt.nearKids(b, func(c *Box) {
 		if c.legend && pt.pg.heldLegend(b) == c {
 			return // (painted already)
 		}
@@ -1427,7 +1428,7 @@ func (pt *painter) recordLines(b *Box) {
 }
 
 func (pt *painter) floats(b *Box) {
-	eachBlock(b, func(c *Box) {
+	pt.nearKids(b, func(c *Box) {
 		switch {
 		case layer(c), isItem(c), c.legend && pt.pg.heldLegend(b) == c:
 		case isFloat(c):
@@ -1445,7 +1446,7 @@ func (pt *painter) content(b *Box) {
 		pt.lines(b.Marker)
 	}
 	pt.lines(b)
-	eachBlock(b, func(c *Box) {
+	pt.nearKids(b, func(c *Box) {
 		if layer(c) || isFloat(c) || !pt.near(c) || c.legend && pt.pg.heldLegend(b) == c {
 			return
 		}
@@ -1471,7 +1472,7 @@ func (pt *painter) near(c *Box) bool {
 	if !pt.culls {
 		return true
 	}
-	e := pt.pg.extentOf(c)
+	e := pt.extent(c)
 	return e.all || e.any && pt.visible(e.x0, e.y0, e.x1-e.x0, e.y1-e.y0)
 }
 
@@ -2590,7 +2591,7 @@ func bestGap(w, on, gap float32) float32 {
 // replaced paints an image or a control.
 func (pt *painter) replaced(b *Box) {
 	x, y, w, h := b.ContentBox()
-	if !spills(b) && !pt.visible(x, y, w, h) || w <= 0 || h <= 0 || b.Style.ContentVisibility == "hidden" {
+	if !spills(b) && b.Replaced.Control == "" && !pt.visible(x, y, w, h) || w <= 0 || h <= 0 || b.Style.ContentVisibility == "hidden" {
 		return
 	}
 	fw, fh := w, h // (a frame's page is laid out this size)

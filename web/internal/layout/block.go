@@ -1903,16 +1903,19 @@ func place(b *Box, ox, oy float32) bool {
 		same := b.pw == b.W && b.ph == b.H
 		if !same { // (a table's cell, taller with its row)
 			b.pw, b.ph, b.inked, b.farOK = b.W, b.H, false, false
+			b.kidsAt = nil
 		}
 		return !same
 	}
+	if !again || b.pw != b.W || b.ph != b.H {
+		b.inked, b.farOK, b.kidsAt = false, false, nil // (only moved, it's all as it was in it)
+	}
 	b.placed, b.px, b.py, b.pw, b.ph = true, b.X, b.Y, b.W, b.H
-	b.inked, b.farOK = false, false
 	cbW := b.W - b.B[1] - b.B[3] - b.P[1] - b.P[3]
 	lines := func(ls []*Line, own bool) {
 		for _, ln := range ls {
 			if !again {
-				ln.rx, ln.ry = ln.X, ln.Y
+				ln.rx, ln.ry, ln.shifts = ln.X, ln.Y, false
 			}
 			for i := range ln.Frags {
 				f := &ln.Frags[i]
@@ -1927,12 +1930,15 @@ func place(b *Box, ox, oy float32) bool {
 						place(f.Box, b.X, b.Y)
 					}
 				case f.Kind == FragAtomic:
-					dx, dy = inlineShift(f.Box.Parent, cbW)
+					if !again || ln.shifts {
+						dx, dy = inlineShift(f.Box.Parent, cbW)
+					}
 					f.Box.X, f.Box.Y = ln.rx+f.rx, ln.ry+f.ry
 					place(f.Box, b.X+dx, b.Y+dy)
-				default:
+				case !again || ln.shifts:
 					dx, dy = inlineShift(f.Box, cbW)
 				}
+				ln.shifts = ln.shifts || dx != 0 || dy != 0
 				f.X = f.rx + (ln.rx + b.X + dx)
 				f.Y = f.ry + (ln.ry + b.Y + dy)
 				f.Baseline = f.rb + (ln.ry + b.Y + dy)

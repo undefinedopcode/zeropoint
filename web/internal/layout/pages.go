@@ -527,12 +527,12 @@ func (p *pager) markers(m *Box, d float32) {
 // moved moves b's own box down.
 func (p *pager) moved(b *Box, d float32) {
 	b.Y += d
-	b.inked, b.farOK, b.viewOf = false, false, 0
+	b.inked, b.farOK, b.kidsAt, b.viewOf = false, false, nil, 0
 }
 
 // note says there's something as far down as b goes.
 func (p *pager) note(b *Box) {
-	b.inked, b.farOK = false, false
+	b.inked, b.farOK, b.kidsAt = false, false, nil
 	if b.Node != nil && (b.Node.Tag == "html" || b.Node.Tag == "body") || b.Style != nil && b.Style.Hidden() {
 		return
 	}

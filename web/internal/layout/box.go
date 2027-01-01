@@ -252,12 +252,17 @@ type Box struct {
 	px, py, pw, ph, rx, ry float32
 	// Kept till it, or something in it, moves or is restyled (unseen):
 	// how far it paints (extentOf), how far its content reaches (far),
-	// whether there are layers in it (hasLayers).
+	// whether there are layers in it (hasLayers). Where they are is from its
+	// own corner: they're good when it's moved with all that's in it.
 	ink          inkBox
 	inked, farOK bool
 	reach        extents
 	layers       uint8
-	on           []*Line // an inline layer's lines (onLines)
+	kidsAt       *kidSpans // (the same: nearKids)
+	// offs is where an absolutely positioned box was, from its parent and
+	// from what it's placed in, when they were last forgotten for it.
+	offs [4]float32
+	on   []*Line // an inline layer's lines (onLines)
 	// view is the part of what's in it that may be in view, in painting
 	// viewOf (viewIn).
 	view   inkBox

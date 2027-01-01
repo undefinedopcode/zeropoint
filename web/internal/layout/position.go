@@ -60,14 +60,13 @@ func relOffset(b *Box, cbW, cbH float32) (dx, dy float32) {
 // inlineShift is how far the relatively positioned inline boxes x is in
 // (itself included, if it's one) move it, up to its block.
 func inlineShift(x *Box, cbW float32) (dx, dy float32) {
-	in := x // (what it's in, whose height percentages are of)
-	for in != nil && in.Kind != Block && in.Kind != Atomic {
-		in = in.Parent
-	}
-	cbH := inlineH(in)
 	for ; x != nil && x.Kind != Block && x.Kind != Atomic; x = x.Parent {
 		if x.Kind == Inline && x.Style.Position == "relative" {
-			a, b := relOffset(x, cbW, cbH)
+			in := x.Parent // (what it's in, whose height percentages are of)
+			for in != nil && in.Kind != Block && in.Kind != Atomic {
+				in = in.Parent
+			}
+			a, b := relOffset(x, cbW, inlineH(in))
 			dx, dy = dx+a, dy+b
 		}
 	}
@@ -634,9 +633,43 @@ func (l *Layout) absoluteIn(b *Box, cx, cy, cw, ch float32) {
 		}
 	}
 	b.X, b.Y = cx+left+b.M[3], cy+top+b.M[0]
-	if place(b, 0, 0) {
+	// (Moved with what it's in, and what it's placed in, it's as it was to
+	// them.)
+	same := b.placed && b.pw == b.W && b.ph == b.H && !b.lr
+	moved := place(b, 0, 0)
+	if at := b.placedAt(); moved && !same || !near4(at, b.offs) { // (they may have moved, and not it)
+		b.offs = at
 		unseen(b)
 	}
+}
+
+// placedAt is where b is from its parent, and from what it's placed in.
+func (b *Box) placedAt() (at [4]float32) {
+	at = [4]float32{b.X, b.Y, b.X, b.Y}
+	p := b.Parent
+	for p != nil && p.Kind == Inline {
+		p = p.Parent
+	}
+	if p != nil {
+		at[0], at[1] = b.X-p.X, b.Y-p.Y
+	}
+	cb := containingBlock(b)
+	for cb != nil && cb.Kind == Inline {
+		cb = cb.Parent
+	}
+	if cb != nil {
+		at[2], at[3] = b.X-cb.X, b.Y-cb.Y
+	}
+	return at
+}
+
+func near4(a, b [4]float32) bool {
+	for i := range a {
+		if abs32(a[i]-b[i]) > 0.01 {
+			return false
+		}
+	}
+	return true
 }
 
 // inLR says whether absolutely positioned b is in a vertical-lr flow

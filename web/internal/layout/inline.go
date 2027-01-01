@@ -42,6 +42,7 @@ type Line struct {
 	lo, hi float32
 
 	rx, ry float32    // X and Y in the block, once it's placed
+	shifts bool       // something on it is moved by a relatively positioned inline box
 	notes  []rubySpot // the ruby annotations on it
 	clear  float32    // the room below it to clear floats (a <br>'s clear)
 	// pushed is how far down what's over it (ruby) put it, the first.
