@@ -19,6 +19,20 @@ type Identity struct {
 	// NoUserAgent has navigator.userAgent be "". (The User-Agent header's
 	// sent as ever.)
 	NoUserAgent bool
+	// NoAppVersion has navigator.appVersion, which is most of the user
+	// agent, be "".
+	NoAppVersion bool
+	// Plain has the user agent be PlainUserAgent, which doesn't say Chrome,
+	// in the header and for scripts, unless the fetcher was given another.
+	Plain bool
+}
+
+// ownUserAgent is the user agent where none was given.
+func ownUserAgent() string {
+	if CurrentIdentity().Plain {
+		return PlainUserAgent
+	}
+	return DefaultUserAgent
 }
 
 var identity atomic.Pointer[Identity]

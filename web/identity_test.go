@@ -48,6 +48,20 @@ func TestIdentity(t *testing.T) {
 		t.Errorf("no user agent: the header is %q", h)
 	}
 
+	const said = `navigator.userAgent + "|" + navigator.appVersion`
+	SetIdentity(Identity{NoAppVersion: true})
+	if got := eval(t, scripted(t, onePage(`<!doctype html><p>x`), "https://e.com/"), said); got != DefaultUserAgent+"|" {
+		t.Errorf("no appVersion: %s", got)
+	}
+	SetIdentity(Identity{Plain: true})
+	if got := eval(t, scripted(t, onePage(`<!doctype html><p>x`), "https://e.com/"), said); got != PlainUserAgent+"|"+strings.TrimPrefix(PlainUserAgent, "Mozilla/") || strings.Contains(got, "Chrome") {
+		t.Errorf("plain: %s", got)
+	}
+	head("https://a.test/first")
+	if h := seen("a.test/first").Get("User-Agent"); h != PlainUserAgent {
+		t.Errorf("plain: the header is %q", h)
+	}
+
 	SetIdentity(Identity{NoClientHints: true})
 	if h := head("https://a.test/first"); h != "" {
 		t.Errorf("no hints: sent %q", h)

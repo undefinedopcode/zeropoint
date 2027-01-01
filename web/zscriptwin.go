@@ -1603,7 +1603,7 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 	}
 	g.Set("screen", screen.Value())
 	nav := vm.NewObject()
-	ua := DefaultUserAgent
+	ua := ownUserAgent()
 	if nf := z.netFetcher(); nf != nil {
 		ua = nf.userAgent()
 	}
@@ -1613,6 +1613,9 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 	}
 	nav.Set("appName", js.Str("Netscape"))
 	nav.Set("appVersion", js.Str(strings.TrimPrefix(ua, "Mozilla/")))
+	if CurrentIdentity().NoAppVersion {
+		nav.Set("appVersion", js.Str(""))
+	}
 	nav.Set("platform", js.Str(navPlatform()))
 	nav.Set("vendor", js.Str("Google Inc.")) // as every Chromium browser says, with the UA
 	nav.Set("vendorSub", js.Str(""))

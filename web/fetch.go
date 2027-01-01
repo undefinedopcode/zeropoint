@@ -226,7 +226,7 @@ func (f *NetFetcher) userAgent() string {
 	if f.UserAgent != "" {
 		return f.UserAgent
 	}
-	return DefaultUserAgent
+	return ownUserAgent()
 }
 
 // NewBrowserFetcher is a NetFetcher that keeps what a browser does
