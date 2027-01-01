@@ -9312,7 +9312,7 @@
       s.headers[$$map] = (m.headers || []).map(function (p) { return [String(p[0]).toLowerCase(), String(p[1])]; });
       s.url = m.url || ""; s.type = m.type || "default"; s.redirected = !!m.redirected;
       if (s.type === "opaqueredirect") { s.location = m.location || ""; s.redirectStatus = m.redirectStatus || 0; s.redirectPolicy = m.redirectPolicy || ""; }
-      if (s.type === "opaque" && m.hidden && host.hiddenHold) s.hidden = host.hiddenHold(String(m.hidden));
+      if ((s.type === "opaque" || s.type === "opaqueredirect") && m.hidden && host.hiddenHold) s.hidden = host.hiddenHold(String(m.hidden));
       r[$$none] = buf === null || buf === undefined || s.type === "opaque" || s.type === "opaqueredirect";
       r[$$buf] = r[$$none] ? null : buf;
       return r;

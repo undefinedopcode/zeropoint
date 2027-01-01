@@ -270,6 +270,7 @@ type scriptEnv struct {
 	bases        map[*dom.Document]baseMemo           // documents' base URLs, while their trees are unchanged
 	inOrder      []*orderedRun                        // inserted scripts that run in order (async false), waiting
 	parsing      bool                                 // the page's own scripts are running (document.write works)
+	dataScript   chan struct{}                        // closed when the last data: script put in is queued to run
 	heldUp       bool                                 // one of them had a file of its own
 	ready        string
 	// milestones are when the document's loading reached each point
@@ -1821,8 +1822,21 @@ func (e *scriptEnv) inserted(n *dom.Node) {
 			s := &scriptSource{n: x, fetchOpts: scriptOpts(x), done: make(chan struct{}), prio: scriptPriority(true, false, x.Attr("fetchpriority"))}
 			e.srcFor(s)
 			e.scriptsComing++
+			// (those of data: URLs are there at once: they run in the order
+			// they were put in)
+			var before, sent chan struct{}
+			if strings.HasPrefix(s.url, "data:") {
+				before, sent = e.dataScript, make(chan struct{})
+				e.dataScript = sent
+			}
 			go func() {
 				e.fetchScript(s)
+				if sent != nil {
+					defer close(sent)
+				}
+				if before != nil {
+					<-before
+				}
 				e.post(func() {
 					e.whenTurn(turn, func() {
 						defer func() { e.scriptsComing--; e.holdOver(x) }()

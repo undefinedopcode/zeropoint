@@ -33,3 +33,16 @@ func TestLoadBeforeTasks(t *testing.T) {
 		}
 	}
 }
+
+// Scripts of data: URLs run in the order they're put in, async or not.
+func TestDataScriptOrder(t *testing.T) {
+	for range 40 {
+		z := scripted(t, onePage(`<!doctype html><script>var log = [];
+			onload = () => { for (let i = 0; i < 4; i++) { let s = document.createElement("script"); s.src = "data:text/javascript,log.push(" + i + ")"; document.head.append(s); if (i % 2) s.remove(); } };</script>`), "https://e.com/")
+		waitJS(t, z, `log.length == 4`)
+		if g := eval(t, z, `log.join()`); g != "0,1,2,3" {
+			t.Fatalf("ran in the order %s", g)
+		}
+		z.Close()
+	}
+}

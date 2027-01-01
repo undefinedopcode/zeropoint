@@ -435,7 +435,11 @@
     news.messageerror = function (d) {
       container.dispatchEvent(new MessageEvent("messageerror", { origin: d.origin, source: worker(d.source) }));
     };
-    Object.defineProperty(g.navigator, "serviceWorker", { value: container, configurable: true, enumerable: true });
+    Object.defineProperty(g.navigator, "serviceWorker", { get: function serviceWorker() {
+      if (this !== g.navigator) throw new TypeError("Illegal invocation");
+      if (host.swBoxed()) throw new DOMException("Failed to read the 'serviceWorker' property from 'Navigator': Service worker is disabled because the context is sandboxed and lacks the 'allow-same-origin' flag.", "SecurityError");
+      return container;
+    }, configurable: true, enumerable: true });
     expose(g, ServiceWorkerContainer);
     expose(g, ServiceWorker);
     expose(g, ServiceWorkerRegistration);

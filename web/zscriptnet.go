@@ -1744,8 +1744,8 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 	// (no status, headers or body).
 	if req.Redirect == "manual" || req.Redirect == "error" {
 		if s := r.Status; s == 301 || s == 302 || s == 303 || s == 307 || s == 308 {
-			r.Body.Close()
 			if req.Redirect == "error" {
+				r.Body.Close()
 				return nil, nil, errors.New("TypeError: Failed to fetch (a redirect, in error mode)")
 			}
 			return opaqueRedirect(u, r), none, nil

@@ -62,6 +62,10 @@ func (e *scriptEnv) setupSW() {
 		return js.Bool(st != "")
 	})
 	host.SetOperation("isTarget", 0, func(c js.Call) js.Value { return js.Bool(e.targetOf(c.Arg(0)) != nil) })
+	// swBoxed: whether its window's in a sandbox that leaves it no origin
+	host.SetOperation("swBoxed", 0, func(c js.Call) js.Value {
+		return js.Bool(e.worker == nil && e.z.sandboxed("allow-same-origin"))
+	})
 	// swGone: whether its window's gone (its frame removed)
 	host.SetOperation("swGone", 0, func(c js.Call) js.Value { return js.Bool(e.worker == nil && e.gone()) })
 	host.SetOperation("swHooks", 0, func(c js.Call) js.Value {

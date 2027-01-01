@@ -1534,6 +1534,13 @@ func (r *swRegistration) dispatchFetch(ctx context.Context, v *swVersion, q *Req
 	case "error":
 		return nil, true, errors.New("the service worker answered with a network error")
 	case "opaqueredirect":
+		if rm.Location == "" && a.hidden != nil {
+			resp, err := a.hidden.response() // (it goes nowhere: shown as it is)
+			if err == nil {
+				resp.swType = ""
+			}
+			return resp, true, err
+		}
 		// (the redirect it is: followed, or not, as the request says)
 		resp := &Response{URL: q.URL, Status: rm.RedirectStatus, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(nil))}
 		if resp.Status < 300 || resp.Status > 399 {
@@ -2223,8 +2230,9 @@ var swNavs struct {
 }
 
 type swNav struct {
-	q    Request
-	body []byte
+	q      Request
+	body   []byte
+	hidden *hiddenBody // its preload's, if that's a redirect that goes nowhere
 }
 
 func swNavKeep(q *Request, body []byte) string {
@@ -2257,15 +2265,22 @@ func (e *scriptEnv) swNavRequest(tok string) *swNav {
 }
 
 // opaqueRedirect is redirect r to a request for u, as an opaque
-// redirect (where it goes kept from scripts).
+// redirect (where it goes kept from scripts; what one that doesn't say
+// has to show, a navigation's answered with it, too). It has r's body, or
+// closes it.
 func opaqueRedirect(u *url.URL, r *Response) *hostReply {
 	h := &hostReply{Status: 0, URL: u.String(), Type: "opaqueredirect", RedirectStatus: r.Status}
 	at := u
 	if r.URL != nil {
 		at = r.URL
 	}
-	if l, err := refURL(at, r.Header.Get("Location")); err == nil {
-		h.Location = l.String()
+	if to := r.Header.Get("Location"); to == "" {
+		h.hidden = hide(r)
+	} else {
+		r.Body.Close()
+		if l, err := refURL(at, to); err == nil {
+			h.Location = l.String()
+		}
 	}
 	h.RedirectPolicy = parseReferrerPolicy(r.Header.Values("Referrer-Policy"))
 	return h
@@ -2304,7 +2319,6 @@ func (e *scriptEnv) openNav(ctx context.Context, n *swNav, u *url.URL, method st
 		return nil, nil, errors.New("TypeError: Failed to fetch (" + err.Error() + ")")
 	}
 	if s := r.Status; (s == 301 || s == 302 || s == 303 || s == 307 || s == 308) && r.Header.Get("Location") != "" {
-		r.Body.Close()
 		return opaqueRedirect(u, r), io.NopCloser(bytes.NewReader(nil)), nil
 	}
 	reply := &hostReply{Status: r.Status, StatusText: r.statusText(), URL: r.URL.String(), Type: "basic"}
@@ -2358,6 +2372,15 @@ func (v *swVersion) preload(ctx context.Context, q *Request, body []byte, val, t
 					if u, err := refURL(resp.URL, l); err == nil {
 						m.Location = u.String()
 					}
+				} else {
+					h := hide(&Response{URL: resp.URL, Status: s, Header: resp.Header, ContentType: resp.ContentType, Body: io.NopCloser(bytes.NewReader(b))})
+					h.fill()
+					m.Hidden = h.id
+					swNavs.Lock()
+					if n := swNavs.m[tok]; n != nil {
+						n.hidden = h
+					}
+					swNavs.Unlock()
 				}
 				b = nil
 			}
