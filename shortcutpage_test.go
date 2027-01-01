@@ -137,3 +137,44 @@ func TestSideButton(t *testing.T) {
 		}
 	}
 }
+
+// tabPage is a page Tab goes through.
+type tabPage struct {
+	radioPage
+	in []bool
+}
+
+func (p *tabPage) TabIn(back bool) { p.in = append(p.in, back) }
+
+// TestTabThroughPage: Tab goes to the page, not to the controls in it, and
+// on from it once the page is done.
+func TestTabThroughPage(t *testing.T) {
+	p := &tabPage{}
+	p.useKeys = true
+	h := newHarness(t, Col(Button(&DarkTheme, "a", "A"), WebView(&DarkTheme, "web", p).W(Px(300)).H(Px(200)), Button(&DarkTheme, "b", "B")))
+	at := func(want string) {
+		t.Helper()
+		if got := h.w.focus.el.id; got != want {
+			t.Errorf("the focus is at %q, want %q", got, want)
+		}
+	}
+	h.w.setFocus(h.node("a"))
+	h.key(KeyTab, "", 0)
+	at("web")
+	p.effects = append(p.effects, WebTabbedOut{})
+	h.frame()
+	at("b")
+	h.key(KeyTab, "", ModShift)
+	at("web")
+	h.w.focusTo, h.w.focusPending = "r", true
+	h.w.applyFocus()
+	p.effects = append(p.effects, WebTabbedOut{Back: true})
+	h.frame()
+	at("a")
+	p.effects = append(p.effects, WebTabbedOut{}) // (the focus has gone elsewhere since)
+	h.frame()
+	at("a")
+	if !reflect.DeepEqual(p.in, []bool{false, true}) {
+		t.Errorf("come to: %v", p.in)
+	}
+}

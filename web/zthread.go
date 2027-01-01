@@ -2,6 +2,7 @@ package web
 
 import (
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -878,7 +879,11 @@ func (z *Zero) Key(e zp.WebKey) bool {
 	if z.th == nil {
 		return z.doKey(e)
 	}
-	z.post(func() { z.doKey(e) })
+	z.post(func() {
+		if !z.doKey(e) {
+			z.tabbedOut(e)
+		}
+	})
 	return true
 }
 
@@ -894,8 +899,13 @@ func (z *Zero) ControlKey(id string, e zp.WebKey) bool {
 	if _, sub := fieldID(id); sub != "" {
 		return false // a picker's: the toolkit's own
 	}
-	z.post(func() { z.doControlKey(id, e) })
-	return e.Key == zp.KeyTab && e.Mods&(zp.ModCtrl|zp.ModAlt|zp.ModSuper) == 0
+	find := strings.HasPrefix(id, z.menuPrefix()) // (the find bar's buttons are the window's to go through)
+	z.post(func() {
+		if !z.doControlKey(id, e) && !find {
+			z.tabbedOut(e)
+		}
+	})
+	return !find && e.Key == zp.KeyTab && e.Mods&(zp.ModCtrl|zp.ModAlt|zp.ModSuper) == 0
 }
 
 // ContextMenu, threaded, waits a little for the page (it needs to know

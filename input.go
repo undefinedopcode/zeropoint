@@ -2,6 +2,7 @@ package zeropoint
 
 import (
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -1289,6 +1290,10 @@ func (w *Window) focusables(scope *node) []*node {
 
 func (w *Window) focusNext(back bool) {
 	fs := w.focusables(w.focusScope())
+	if w.focus == nil || w.webCtls[w.webCtlID(w.focus)] == nil {
+		// (a page's controls are the page's to go through)
+		fs = slices.DeleteFunc(fs, func(n *node) bool { return w.webCtls[w.webCtlID(n)] != nil })
+	}
 	if len(fs) == 0 {
 		return
 	}
@@ -1310,6 +1315,9 @@ func (w *Window) focusNext(back bool) {
 	}
 	w.setFocus(fs[i])
 	w.reveal(fs[i])
+	if t, ok := fs[i].el.web.(WebTabbed); ok {
+		t.TabIn(back)
+	}
 	if n := fs[i]; n.el.role == roleInput {
 		if !n.edit.multiline { // (it's its caret that's gone back to there)
 			n.edit.selectAll()

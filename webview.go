@@ -508,6 +508,21 @@ func WebView(t *Theme, id string, content WebContent) *El {
 	return e.widget("web-view")
 }
 
+// WebTabbed is a WebContent Tab goes through: TabIn is Tab (back:
+// Shift+Tab) having come to it, for its first stop (its last). It tells of
+// Tab at its end with a WebTabbedOut effect.
+type WebTabbed interface{ TabIn(back bool) }
+
+// WebTabbedOut is Tab (Back: Shift+Tab) at the end of a page: the window
+// moves the focus on from it. (The app doesn't hear of it.)
+type WebTabbedOut struct {
+	ID   string
+	Back bool
+}
+
+func (WebTabbedOut) isEvent()                    {}
+func (e WebTabbedOut) withWebID(id string) Event { e.ID = id; return e }
+
 // KeysToPage has the keys typed at a control of a page's (WebControls) be
 // the page's alone: the control does nothing with them itself.
 func (e *El) KeysToPage() *El { e.keysToPage = true; return e }
@@ -929,6 +944,13 @@ func (n *node) paintWeb(l *render.List, c *frameCtx, content, padBox render.Rect
 			}
 			if su, ok := e.(WebShortcutUnused); ok {
 				c.win.shortcut(su.Key, su.Mods, nil)
+				continue
+			}
+			if to, ok := e.(WebTabbedOut); ok {
+				if f := c.win.focus; f != nil && contains(n, f) {
+					c.win.setFocus(n)
+					c.win.focusNext(to.Back)
+				}
 				continue
 			}
 			if n.el.id != "" {

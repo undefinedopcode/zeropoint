@@ -8,7 +8,6 @@ import (
 
 	"golang.org/x/net/html/atom"
 
-	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
@@ -521,9 +520,6 @@ func (z *Zero) tabOn(from *dom.Node, back bool) bool {
 	}
 	if at < 0 || at >= len(order) {
 		z.setFocus(nil, false)
-		if fm := z.form; fm != nil && fm.focused != nil {
-			fm.focusReq = zp.WebFocusView // (nor does its control keep it)
-		}
 		return false
 	}
 	if f := z.frames[order[at]]; f != nil && f.child != nil {
