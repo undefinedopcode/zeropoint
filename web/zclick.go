@@ -190,6 +190,9 @@ func (z *Zero) clickOn(n *dom.Node, trusted bool) {
 	}
 	e.clicking[n] = true
 	defer delete(e.clicking, n)
+	if trusted {
+		defer e.timeEvent(n, "click", true, e.now(), nil)()
+	}
 	ev := &jsEvent{typ: "click", kind: "PointerEvent", bubbles: true, cancelable: true, composed: true, trusted: trusted,
 		init: map[string]any{"button": 0, "detail": 0, "pointerId": -1, placelessKey: true}}
 	on := pathOf(n)

@@ -3,6 +3,8 @@ package web
 import (
 	"time"
 
+	"golang.org/x/net/html/atom"
+
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
 )
@@ -44,6 +46,10 @@ type eventTiming struct {
 	// are down of which.
 	id, pointer, count int
 	keys               int
+	// clicks: what the last press or key that may click is the interaction
+	// of: a click it makes is that's, but not one that click passes on (a
+	// label's, to its control).
+	clicks int
 }
 
 // interaction is the id of the interaction an event's of (0: none): a
@@ -60,13 +66,19 @@ func (t *eventTiming) interaction(typ string) int {
 	switch typ {
 	case "pointerdown":
 		t.pointer = next()
+		t.clicks = t.pointer
 		return t.pointer
-	case "pointerup", "click", "contextmenu":
+	case "click":
+		id := t.clicks
+		t.clicks = 0
+		return id
+	case "pointerup", "contextmenu":
 		return t.pointer
 	case "pointercancel":
 		t.pointer = 0
 	case "keydown":
 		t.keys = next()
+		t.clicks = t.keys
 		return t.keys
 	case "keypress", "keyup":
 		return t.keys
@@ -74,8 +86,11 @@ func (t *eventTiming) interaction(typ string) int {
 	return 0
 }
 
-// timeEvent starts timing an event at n; the func ends it.
-func (e *scriptEnv) timeEvent(n *dom.Node, typ string, cancelable bool) func() {
+// timeEvent starts timing an event at n, that came at start; the func ends it.
+func (e *scriptEnv) timeEvent(n *dom.Node, typ string, cancelable bool, start float64, init map[string]any) func() {
+	if e.frame.uiEvent == 0 && n != nil && e.worker == nil {
+		e.frame.uiEvent = start
+	}
 	if !timedEvents[typ] || n == nil || e.worker != nil {
 		return func() {}
 	}
@@ -86,9 +101,13 @@ func (e *scriptEnv) timeEvent(n *dom.Node, typ string, cancelable bool) func() {
 	t.counts[typ]++
 	e.shifts.input(e, typ)
 	e.paints.used(typ)
-	id, start, began := t.interaction(typ), e.now(), time.Now()
-	if e.frame.uiEvent == 0 {
-		e.frame.uiEvent = start
+	id, began := t.interaction(typ), time.Now()
+	// (what the page sees it was at: nothing, if it stayed in a shadow tree)
+	if host := retarget(n, nil); host != n {
+		if rel, ok := init["relatedTarget"].(*dom.Node); ok && rel != nil && retarget(rel, nil) == host {
+			host = nil
+		}
+		n = host
 	}
 	return func() {
 		if !e.frame.inTask {
@@ -141,12 +160,71 @@ func (z *Zero) eventsPainted() {
 	}
 }
 
-// longTask tells the page of a task that began at start, if it was long.
+// longTask tells the page of a task of this window's that began at start, if
+// it was long, and the other windows of the page's that wait for it too.
 func (e *scriptEnv) longTask(start time.Time) {
-	if d := time.Since(start); d > 50*time.Millisecond && e.longFn.IsObject() && !e.closed {
-		at := e.since(start)
-		e.post(func() { e.call(e.longFn, js.Undefined, e.value(at), e.value(float64(d.Milliseconds()))) })
+	d := time.Since(start)
+	if d <= 50*time.Millisecond || e.closed {
+		return
 	}
+	var all func(z *Zero)
+	all = func(z *Zero) {
+		if o := z.js; o != nil && !o.closed && o.longFn.IsObject() {
+			args := append([]any{o.since(start), float64(d.Milliseconds())}, o.longTaskOf(e)...)
+			o.post(func() {
+				vs := make([]js.Value, len(args))
+				for i, a := range args {
+					vs[i] = o.value(a)
+				}
+				o.call(o.longFn, js.Undefined, vs...)
+			})
+		}
+		for _, f := range z.frames {
+			if f.child != nil {
+				all(f.child)
+			}
+		}
+	}
+	all(e.z.top())
+}
+
+// longTaskOf is what e's page is told of a long task of o's: whose it was,
+// and the frame that's in, if it may know: its kind, address, id and name.
+func (e *scriptEnv) longTaskOf(o *scriptEnv) []any {
+	same := "cross-origin"
+	if e.sameOrigin(o.z) {
+		same = "same-origin"
+	}
+	frame := func(el *dom.Node) []any {
+		src := el.Attr("src")
+		if el.Is(atom.Object) {
+			src = el.Attr("data")
+		}
+		return []any{el.Tag, src, el.Attr("id"), el.Attr("name")}
+	}
+	window := []any{"window", "", "", ""}
+	if o == e {
+		if h := e.z.host; h != nil && h.el != nil && e.sameOrigin(h.parent) {
+			window = frame(h.el)
+		}
+		return append([]any{"self"}, window...)
+	}
+	for z := o.z; z.host != nil; z = z.host.parent {
+		if z.host.parent == e.z && z.host.el != nil {
+			return append([]any{same + "-descendant"}, frame(z.host.el)...)
+		}
+	}
+	for z := e.z; z.host != nil; z = z.host.parent {
+		if z.host.parent == o.z {
+			return append([]any{same + "-ancestor"}, window...)
+		}
+	}
+	if same == "cross-origin" {
+		same += "-unreachable"
+	} else if h := o.z.host; h != nil && h.el != nil {
+		window = frame(h.el)
+	}
+	return append([]any{same}, window...)
 }
 
 // setupEventTiming gives the prelude eventTimings(f), longTasks(f),

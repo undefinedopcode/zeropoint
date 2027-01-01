@@ -1431,7 +1431,8 @@ func (e *scriptEnv) handlerProps(proto *js.Object, types ...string) {
 // uiEvent fires an event the user made (a click, a key) at a node, with
 // its fields; it reports whether the default action may go ahead.
 func (e *scriptEnv) uiEvent(n *dom.Node, kind, typ string, bubbles, cancelable bool, init map[string]any) bool {
-	defer e.timeEvent(n, typ, cancelable)()
+	at := e.now()
+	defer e.timeEvent(n, typ, cancelable, at, init)()
 	traced := e.trace && n != nil && tracedEvents[typ]
 	if n == nil || !e.wants(typ) {
 		if traced {
@@ -1446,7 +1447,7 @@ func (e *scriptEnv) uiEvent(n *dom.Node, kind, typ string, bubbles, cancelable b
 		}
 		init["view"] = e.window.Value()
 	}
-	ev := &jsEvent{typ: typ, kind: kind, bubbles: bubbles, cancelable: cancelable, composed: kind == "SubmitEvent", trusted: true, init: init}
+	ev := &jsEvent{typ: typ, kind: kind, bubbles: bubbles, cancelable: cancelable, composed: kind == "SubmitEvent", trusted: true, init: init, ts: at}
 	if ms, ok := init[coalescedKey].([]map[string]any); ok {
 		ev.coalesced = ms
 		delete(init, coalescedKey)

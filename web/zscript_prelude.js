@@ -3369,7 +3369,11 @@
     // What only observers are told of, kept for those with buffered.
     var watched = { event: [], "first-input": [], longtask: [], "long-animation-frame": [], "layout-shift": [] };
     function watch(e, most) {
-      if (watched[e.entryType].length < most) watched[e.entryType].push(e);
+      if (watched[e.entryType].length < most) {
+        watched[e.entryType].push(e);
+        // (these are in the timeline too)
+        if (e.entryType === "first-input" || e.entryType === "long-animation-frame") entries.push(e);
+      }
       tell(e);
     }
     function deliver(o) {
@@ -3653,7 +3657,7 @@
             if (n[0] === "pointerdown") press = n;
             else if (n[0] === "pointercancel") press = null;
             else if (n[0] === "pointerup") f = press;
-            else if (n[0] === "click" || n[0] === "keydown" || n[0] === "mousedown") f = n;
+            else if (n[0] === "click" || n[0] === "keydown") f = n;
             if (f) { first = true; watch(timed(f, "first-input"), 1); }
           }
           var e = timed(n, "event");
@@ -3666,9 +3670,20 @@
       function own(o) { if (o !== counts) throw new TypeError("Illegal invocation"); }
       function asMap() { return new Map(types.map(function (t) { return [t, host.eventCount(t)]; })); }
       Object.defineProperty(EC, "size", { get: { "get size": function () { own(this); return types.length; } }["get size"], enumerable: true, configurable: true });
-      var ops = { entries() { own(this); return asMap().entries(); }, forEach(callback) { own(this); var self = this, to = arguments[1]; asMap().forEach(function (v, k) { callback.call(to, v, k, self); }); },
+      // (each count is what it is when it's come to)
+      var IT = Object.getPrototypeOf(new Map().entries());
+      function live(kind) {
+        var ks = types.values(), it = Object.create(Object.getPrototypeOf(IT));
+        var kn = ks.next;
+        Object.defineProperty(it, "next", { value: function next() {
+          var k = kn.call(ks);
+          return k.done ? { value: undefined, done: true } : { value: kind ? host.eventCount(k.value) : [k.value, host.eventCount(k.value)], done: false };
+        }, writable: true, configurable: true });
+        return it;
+      }
+      var ops = { entries() { own(this); return live(false); }, forEach(callback) { own(this); var self = this, to = arguments[1]; asMap().forEach(function (v, k) { callback.call(to, v, k, self); }); },
         get(key) { own(this); return types.indexOf(String(key)) < 0 ? undefined : host.eventCount(String(key)); }, has(key) { own(this); return types.indexOf(String(key)) >= 0; },
-        keys() { own(this); return asMap().keys(); }, values() { own(this); return asMap().values(); } };
+        keys() { own(this); return asMap().keys(); }, values() { own(this); return live(true); } };
       Object.keys(ops).forEach(function (k) { Object.defineProperty(EC, k, { value: ops[k], writable: true, enumerable: true, configurable: true }); });
       Object.defineProperty(EC, Symbol.iterator, { value: EC.entries, writable: true, configurable: true });
       tag(EventCounts);
@@ -3689,10 +3704,10 @@
         ["containerType", "containerSrc", "containerId", "containerName"].forEach(function (k) { o[k] = self[k]; });
         return o;
       };
-      host.longTasks(function (start, dur) {
+      host.longTasks(function (start, dur, whose, type, src, id, name) {
         var a = Object.create(TaskAttributionTiming.prototype), e = Object.create(PerformanceLongTaskTiming.prototype);
-        a[$$slot] = { name: "unknown", entryType: "taskattribution", startTime: 0, duration: 0, containerType: "window", containerSrc: "", containerId: "", containerName: "" };
-        e[$$slot] = { name: "self", entryType: "longtask", startTime: start, duration: dur, attribution: Object.freeze([a]) };
+        a[$$slot] = { name: "unknown", entryType: "taskattribution", startTime: 0, duration: 0, containerType: type, containerSrc: src, containerId: id, containerName: name };
+        e[$$slot] = { name: whose, entryType: "longtask", startTime: start, duration: dur, attribution: Object.freeze([a]) };
         watch(e, 200);
       });
       // Layout shifts: what moved by itself between two frames.
@@ -3754,7 +3769,7 @@
       host.longFrames(function (f) {
         var e = Object.create(LF);
         e[$$slot] = { name: "long-animation-frame", entryType: "long-animation-frame", startTime: f[0], duration: f[1], renderStart: f[2], styleAndLayoutStart: f[3],
-          firstUIEventTimestamp: f[4], blockingDuration: f[5], paintTime: f[6], presentationTime: f[6], styleDuration: 0, layoutDuration: 0,
+          firstUIEventTimestamp: f[4], blockingDuration: f[5], paintTime: f[6] && f[0] + f[1], presentationTime: f[6] && f[0] + f[1] + 0.1, styleDuration: 0, layoutDuration: 0,
           scripts: Object.freeze((f[7] || []).map(function (s) {
             var x = Object.create(ST);
             x[$$slot] = { name: "script", entryType: "script", startTime: s[0], duration: s[1], invokerType: s[2], invoker: s[3], executionStart: s[0],
