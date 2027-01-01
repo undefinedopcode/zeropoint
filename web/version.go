@@ -10,7 +10,7 @@ import (
 // client hints' brands. It's the day of the release, and from a day's
 // second on which of them it is (2026.12.28.2), so that what can do more
 // than the last doesn't pass for it. scripts/version.sh sets it.
-const Version = "2027.1.2.5"
+const Version = "2027.1.2.6"
 
 // brandVersion is a brand of the engine, for Sec-CH-UA and
 // navigator.userAgentData.
