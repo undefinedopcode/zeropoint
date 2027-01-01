@@ -67,7 +67,7 @@ func (aw *audioWorklet) addModule(req int, u string, credentials bool) {
 		mods := e.mods
 		mods.pol, mods.kind = aw.pol, "script-src-elem"
 		go func() { // (as it plays on)
-			err := mods.graph(u, fetchOpts{credentials: credentials, imported: true})
+			err := mods.graph(u, fetchOpts{credentials: credentials, imported: true, dest: "audioworklet"})
 			e.post(func() {
 				if err == nil {
 					var broken bool

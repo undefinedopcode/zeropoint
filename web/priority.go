@@ -26,8 +26,11 @@ func (r *Request) urgency() priority {
 	if r.prio != prioAuto {
 		return r.prio
 	}
+	if r.Mode == "navigate" {
+		return prioHighest
+	}
 	switch r.Dest {
-	case "document", "iframe", "style":
+	case "document", "iframe", "frame", "object", "embed", "style":
 		return prioHighest
 	case "font":
 		if r.preload {

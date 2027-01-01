@@ -272,7 +272,7 @@ func (e *scriptEnv) setupNet() {
 		say := func(args ...js.Value) { e.call(cb, js.Undefined, args...) }
 		// (resolved here, on the script's thread: the base URL may change)
 		if e.trackFetch {
-			req.By = "track" // (a text track's)
+			req.By, req.dest = "track", "track" // (a text track's)
 		}
 		keep := saveDir != "" && wantSave(e.resolve(req.URL))
 		e.netBusy.Add(1)
@@ -1712,6 +1712,9 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 	q.URL, q.Method, q.Header, q.Body = u, method, h, rd
 	q.Anonymous, q.Mode, q.Redirect, q.CacheMode = !creds, mode, req.Redirect, req.Cache
 	q.Dest, q.bare, q.clearStorage = req.dest, req.bare, e.z.clearStorage
+	if q.Dest == "worker" || q.Dest == "sharedworker" {
+		q.Mode = "same-origin" // (where it is has been seen to: staysAt)
+	}
 	q.creds = cmp.Or(req.Credentials, "same-origin")
 	q.preflight, q.refuse, q.names, q.sent = again, req.refuse, names, req.sent
 	r, err := e.z.fetch.Fetch(ctx, &q)

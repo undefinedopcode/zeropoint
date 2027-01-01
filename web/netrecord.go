@@ -244,9 +244,10 @@ func (l *netLog) forget(r *netRecord) {
 
 // netType is what r is for.
 func netType(z *Zero, r *Request) string {
-	switch r.Dest {
-	case "document":
+	if r.forPage() {
 		return "document"
+	}
+	switch r.Dest {
 	case "iframe", "frame", "object", "embed":
 		return "frame"
 	case "style", "script", "image", "font", "websocket":

@@ -528,7 +528,7 @@ func (f *NetFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
 	// (failed of the network: again, if it's safe to)
 	safe := r.Body == nil && !r.Upgrade && (r.Method == "" || r.Method == http.MethodGet || r.Method == http.MethodHead)
 	wait := retryWait
-	for try := 0; safe && try < fetchRetries && retryable(ctx, err) && (r.Dest == "document" || !unreached(err)); try++ {
+	for try := 0; safe && try < fetchRetries && retryable(ctx, err) && (r.forPage() || !unreached(err)); try++ {
 		select {
 		case <-time.After(wait):
 		case <-ctx.Done():

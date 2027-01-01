@@ -559,6 +559,9 @@ func (z *Zero) loadFrom(loc string, from *url.URL, policy, by string) {
 	}
 	z.planFor(u.String(), z.stillLoading() || z.nowAt(u.String()) && origin(from) == z.docOrigin())
 	o := navOpts{from: from, policy: policy, by: by}
+	if h := z.host; h != nil && h.parent != nil {
+		o.user = h.parent.activated()
+	}
 	if d := z.hostDoc(); d != nil {
 		o.csp = pinSelf(z.host.parent.policies(d), d.url)
 	}

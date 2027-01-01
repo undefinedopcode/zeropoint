@@ -12,6 +12,7 @@ import (
 	"errors"
 	"io"
 	"math"
+	"net/http"
 	"net/url"
 	"sync"
 	"sync/atomic"
@@ -102,9 +103,10 @@ type mediaPlayer struct {
 	// nothing's decoded, buffered or sought; liveHeld is the picture
 	// it's showing.
 	live    *liveFeed
-	refused bool // the page's policy doesn't let it load
-	pip     bool // they show in a window of their own (PiP)
-	unseen  bool // the page isn't: its pictures aren't decoded
+	refused bool                 // the page's policy doesn't let it load
+	allowed func(*Response) bool // whether its answer is the page's to have, by CORS (nil: it is)
+	pip     bool                 // they show in a window of their own (PiP)
+	unseen  bool                 // the page isn't: its pictures aren't decoded
 	// far says it's a long way from what shows: its pictures aren't
 	// decoded either, unless they've been asked for (at asked). behind:
 	// they weren't for a while, and frames are of before that.
@@ -138,8 +140,12 @@ type mediaChunk struct {
 	off    int // frames played
 }
 
+// mediaCORS is a media element's crossorigin: asks says it has one, cred
+// that it's with cookies.
+type mediaCORS struct{ asks, cred bool }
+
 // openMedia starts loading u for an element.
-func (z *Zero) openMedia(u *url.URL, ref *url.URL, dest string, pol *pagePolicy, notify func(string, float64)) *mediaPlayer {
+func (z *Zero) openMedia(u *url.URL, ref *url.URL, dest string, cors mediaCORS, pol *pagePolicy, notify func(string, float64)) *mediaPlayer {
 	mixer := z.audioOut
 	if mixer == nil {
 		mixer = silentMixer()
@@ -149,6 +155,17 @@ func (z *Zero) openMedia(u *url.URL, ref *url.URL, dest string, pol *pagePolicy,
 		dur: math.NaN(), video: dest == "video"}
 	p.cond = sync.NewCond(&p.mu)
 	req := &Request{URL: u, Referrer: ref, Dest: dest, refuse: pol.hop("media-src", u)}
+	if cors.asks && ref != nil {
+		if req.Mode = "cors"; cors.cred {
+			req.creds = "include"
+		}
+		if !sameOrigin(u, ref) && (u.Scheme == "http" || u.Scheme == "https") {
+			req.Header, req.Anonymous = http.Header{"Origin": {origin(ref)}}, !cors.cred
+			p.allowed = func(r *Response) bool {
+				return r.swType != "" || corsAllowed(r.Header, origin(ref), cors.cred)
+			}
+		}
+	}
 	p.refused = !pol.lets("media-src", u)
 	go p.download(ctx, z.fetch, req)
 	go p.decode()
@@ -175,7 +192,7 @@ func (p *mediaPlayer) download(ctx context.Context, f Fetcher, req *Request) {
 	if !p.refused {
 		r, err = fetchVia(ctx, f, req)
 	}
-	if err == nil && (r.Status < 200 || r.Status > 299) {
+	if err == nil && (r.Status < 200 || r.Status > 299 || p.allowed != nil && !p.allowed(r)) {
 		r.Body.Close()
 		err = io.ErrUnexpectedEOF
 	}

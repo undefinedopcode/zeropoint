@@ -572,6 +572,9 @@ type navOpts struct {
 	directive string
 	// csp are the policies a data: page has: those of the page it's from.
 	csp []*cspPolicy
+	// again: it's to a page the history has, reloaded or gone back to, from
+	// the page that first sent it there.
+	again bool
 	// past: it's back or forward to it.
 	past bool
 	// by is the element that asked for it, a frame's own ("iframe"): it's
@@ -671,7 +674,7 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 		}
 		z.mu.Unlock()
 	}
-	o.timing = &navTiming{start: time.Now(), kind: "navigate", directive: dir, may: z.mayPointAtText(u, o.from, o.user)}
+	o.timing = &navTiming{start: time.Now(), kind: "navigate", directive: dir, may: o.again || z.mayPointAtText(u, o.from, o.user)}
 	switch {
 	case o.reload:
 		o.timing.kind = "reload"
@@ -751,6 +754,9 @@ func (z *Zero) navigate(u *url.URL, src string, given bool, o navOpts) {
 			}
 			if !shown {
 				z.hist.Arrive()
+				if e, ok := z.hist.Current(); ok {
+					e.from, e.policy = o.from, o.policy
+				}
 				if d.url.String() != u.String() {
 					z.hist.Replace(d.url.String())
 				}
@@ -873,10 +879,7 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 	}
 	dest := "document"
 	if z.host != nil {
-		dest = "iframe"
-		if o.by == "frame" {
-			dest = "frame"
-		}
+		dest = z.host.el.Tag // iframe, frame, object or embed
 	}
 	req := &Request{URL: u, Dest: dest, Mode: "navigate", Referrer: o.from, User: o.user, Frames: o.ancestors, ReferrerPolicy: o.policy, by: o.by, refuse: o.refuse, past: o.past}
 	if o.post != nil {
@@ -909,7 +912,7 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 		default:
 			t.directive = ""
 		}
-		t.may = t.may && (o.from == nil || r.URL.Host == u.Host || z.host == nil && z.opener == nil)
+		t.may = t.may && (o.from == nil || o.again || r.URL.Host == u.Host || z.host == nil && z.opener == nil)
 	}
 	z.swCommit(r.URL, r.fromSW)
 	z.blockFor(r.URL)

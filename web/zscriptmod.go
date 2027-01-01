@@ -398,6 +398,7 @@ type fetchOpts struct {
 	omit              bool     // no credentials, even for its own origin's
 	outside           *url.URL // a worker's module and what it imports are fetched as its owner's page would (nil: as its own)
 	stays             bool     // it mustn't be redirected to another origin (a worker's own)
+	dest              string   // what it's for, with what it imports ("": a page's script)
 	hinted            bool     // by a <link rel=modulepreload>
 	blocking          bool     // the page isn't shown till it's run
 	imported          bool     // by a module, or import(): not a <script>'s own
@@ -600,14 +601,18 @@ func (l *modLoader) fetchNow(us, typ string, o fetchOpts) (src, at, policy strin
 	if o.credentials {
 		creds = "include"
 	}
-	dest, bare := cmp.Or(map[string]string{"css": "style"}[typ], typ, "script"), false
+	dest, bare := cmp.Or(map[string]string{"css": "style"}[typ], typ, o.dest, "script"), false
+	mode := "cors"
+	if o.stays {
+		mode = "same-origin"
+	}
 	if v := l.e.swVer; v != nil {
 		if dest, bare = "serviceworker", true; v.imports.fresh {
 			h.Set("Cache-Control", "max-age=0")
 		}
 		h.Set("Origin", page)
 	}
-	r, err := fetchVia(ctx, l.e.z.fetch, &Request{URL: u, bare: bare, creds: creds, by: what, blocking: o.blocking, Header: h, Referrer: cmp.Or(o.from, by), Initiator: by, ReferrerPolicy: o.policy, Anonymous: o.omit || cross && !o.credentials, Dest: dest, Mode: "cors", integrity: o.integrity, refuse: hop})
+	r, err := fetchVia(ctx, l.e.z.fetch, &Request{URL: u, bare: bare, creds: creds, by: what, blocking: o.blocking, Header: h, Referrer: cmp.Or(o.from, by), Initiator: by, ReferrerPolicy: o.policy, Anonymous: o.omit || cross && !o.credentials, Dest: dest, Mode: mode, integrity: o.integrity, refuse: hop})
 	if err != nil {
 		return "", us, "", err
 	}

@@ -171,6 +171,7 @@ func (z *Zero) openPopup(link string, how popupOpts) *Zero {
 	top.effects = append(top.effects, zp.WebOpenRequested{URL: shown, NewWindow: true, Page: p})
 	top.mu.Unlock()
 	top.restyled()
+	z.consumeActivation() // (a click opens one)
 	return p
 }
 

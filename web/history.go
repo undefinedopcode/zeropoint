@@ -3,6 +3,7 @@ package web
 import (
 	"net/url"
 	"slices"
+	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
 )
@@ -201,6 +202,20 @@ type HistoryEntry struct {
 	Origin string
 	hidden bool
 	first  bool // it's the blank page's a window begins with
+	// from is the page that sent the window there (nil: the person did),
+	// and policy the referrer policy it went by: gone back to or reloaded,
+	// it's asked for as it was.
+	from   *url.URL
+	policy string
+}
+
+// sentBy is from and policy, for an address that's fetched (the rest have
+// their page's origin from it: navigate).
+func (e *HistoryEntry) sentBy() (s sender) {
+	if strings.HasPrefix(e.URL, "http") {
+		s.from, s.policy = e.from, e.policy
+	}
+	return s
 }
 
 func (e *HistoryEntry) setState(v, of any) { e.State, e.StateOf, e.StateKept = v, of, nil }
@@ -263,7 +278,7 @@ func (h *History) PushSame(url string) *HistoryEntry {
 	}
 	url, dir := cutDirective(url)
 	h.entries = append(h.entries[:h.at+1], HistoryEntry{URL: url, Directive: dir, Doc: was.Doc, OwnScroll: was.OwnScroll, Key: navKey(), ID: navKey(),
-		Origin: was.Origin, NavState: was.NavState, NavStateOf: was.NavStateOf, NavStateKept: was.NavStateKept}) // (as Chrome: a fragment has the page's)
+		Origin: was.Origin, from: was.from, policy: was.policy, NavState: was.NavState, NavStateOf: was.NavStateOf, NavStateKept: was.NavStateKept}) // (as Chrome: a fragment has the page's)
 	h.at = len(h.entries) - 1
 	return &h.entries[h.at]
 }

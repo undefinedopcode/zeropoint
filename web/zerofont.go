@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
@@ -695,7 +694,7 @@ func fetchFontFile(ctx context.Context, f Fetcher, src string, ref *url.URL, pol
 	if u.Scheme == "data" {
 		return dataURL(src)
 	}
-	r, err := f.Fetch(ctx, &Request{URL: u, Referrer: ref, Dest: "font", Mode: "cors", Anonymous: ref != nil && !sameOrigin(u, ref), Header: http.Header{"Accept": {"font/woff2,font/woff,*/*;q=0.5"}}, refuse: pol.hop("font-src", u)})
+	r, err := f.Fetch(ctx, &Request{URL: u, Referrer: ref, Dest: "font", Mode: "cors", Anonymous: ref != nil && !sameOrigin(u, ref), refuse: pol.hop("font-src", u)})
 	if err != nil {
 		return nil, err
 	}

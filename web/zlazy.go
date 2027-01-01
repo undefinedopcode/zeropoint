@@ -225,22 +225,43 @@ func (e *scriptEnv) reselect(n *dom.Node, u string) {
 	_, density := e.imgSource(n)
 	got := dom.ShownImage{URL: u, Density: density}
 	e.imgBegun(n, got)
-	e.z.wantImage(u)
-	e.z.imageThen(u, func(_, _ int, ok bool) {
-		e.post(func() {
-			e.z.imagesCome()
-			if e.imgLoads[n] != seq {
+	end := func(ok bool) {
+		if e.imgLoads[n] != seq {
+			return
+		}
+		delete(e.imgLoads, n)
+		delete(e.imgAt, n)
+		if ok { // (else it stays as it is, and nothing's said)
+			e.showImage(n, got)
+			e.decodeEnds(n, true)
+			e.fireOn(n, "load", false)
+		}
+	}
+	load := func() {
+		e.z.wantImage(u)
+		e.z.imageThen(u, func(_, _ int, ok bool) {
+			e.post(func() {
+				e.z.imagesCome()
+				end(ok)
+			})
+		})
+	}
+	// (with crossorigin, it's asked for as the first was)
+	cred, asks := imgCORS(n)
+	if asks && e.crossOrigin(u) {
+		e.corsImage(u, cred, func(allowed bool) {
+			if !allowed {
+				end(false)
 				return
 			}
-			delete(e.imgLoads, n)
-			delete(e.imgAt, n)
-			if ok { // (else it stays as it is, and nothing's said)
-				e.showImage(n, got)
-				e.decodeEnds(n, true)
-				e.fireOn(n, "load", false)
-			}
+			load()
 		})
-	})
+		return
+	}
+	if asks && !strings.HasPrefix(u, "data:") {
+		e.z.corsLet(u, cred)
+	}
+	load()
 }
 
 // corsState is a crossorigin attribute's: none, anonymous or

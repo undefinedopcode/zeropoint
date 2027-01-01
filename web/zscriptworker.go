@@ -168,6 +168,14 @@ func (e *scriptEnv) makeWorker(obj *js.Object, u *url.URL, module bool, name str
 	return w
 }
 
+// dest is its script's request's destination, and its static imports'.
+func (w *worker) dest() string {
+	if w.shared {
+		return "sharedworker"
+	}
+	return "worker"
+}
+
 // run is the worker's goroutine: its runtime made, its script run, then
 // its tasks as they come, till it's terminated or closes itself.
 func (w *worker) run() {
@@ -246,7 +254,7 @@ func (e *scriptEnv) workerMain() error {
 	u := at.String()
 	if e.worker.module {
 		e.mods.pol, e.mods.kind = e.worker.pol, "worker-src"
-		if err := e.mods.graph(u, fetchOpts{outside: e.worker.from, stays: true, credentials: strings.HasPrefix(e.worker.creds, "include"), omit: strings.HasPrefix(e.worker.creds, "omit")}); err != nil {
+		if err := e.mods.graph(u, fetchOpts{outside: e.worker.from, stays: true, dest: e.worker.dest(), credentials: strings.HasPrefix(e.worker.creds, "include"), omit: strings.HasPrefix(e.worker.creds, "omit")}); err != nil {
 			return err
 		}
 		if h := e.mods.head.Load(); h != nil {
@@ -319,7 +327,9 @@ func (e *scriptEnv) workerAt(u, to string) string {
 func (e *scriptEnv) workerFetch(u string, imported bool) (src string, reply *hostReply, muted bool, err error) {
 	req := hostRequest{URL: u, Method: "GET", By: "other"}
 	if imported {
-		req.Mode, req.dest = "no-cors", "script"
+		req.Mode, req.dest, req.Credentials = "no-cors", "script", "include"
+	} else {
+		req.dest = e.worker.dest()
 	}
 	if v := e.swVer; v != nil {
 		if req.bare = true; v.imports.fresh {

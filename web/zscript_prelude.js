@@ -2208,7 +2208,7 @@
     }
     function open(el, s, url) {
       s.deferred = null;
-      var id = host.mediaOpen(url, el instanceof V);
+      var id = host.mediaOpen(url, el instanceof V, el.crossOrigin);
       if (!id) { later(el, function () { failed(el, s, 4); }); return; }
       s.id = id;
       byId.set(id, el);

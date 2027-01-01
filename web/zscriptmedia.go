@@ -48,7 +48,7 @@ func (e *scriptEnv) setupMedia() {
 		e.mediaHookFn = c.Arg(0)
 		return js.Undefined
 	})
-	// mediaOpen(url, video): a player loading url; its id (0: none).
+	// mediaOpen(url, video, crossOrigin): a player loading url; its id (0: none).
 	host.SetOperation("mediaOpen", 0, func(c js.Call) js.Value {
 		u, err := url.Parse(c.Arg(0).String())
 		if err != nil || !u.IsAbs() {
@@ -58,8 +58,9 @@ func (e *scriptEnv) setupMedia() {
 		if c.Arg(1).Truthy() {
 			dest = "video"
 		}
+		cors := mediaCORS{asks: c.Arg(2).Truthy(), cred: c.Arg(2).String() == "use-credentials"}
 		return vm.ToValue(float64(e.newPlayer(func(notify func(string, float64)) *mediaPlayer {
-			return e.z.openMedia(u, e.z.pageURL(), dest, e.polOf(), notify)
+			return e.z.openMedia(u, e.z.pageURL(), dest, cors, e.polOf(), notify)
 		})))
 	})
 	for name, op := range e.mediaSourceOps(func(src *media.Source, video bool) uint64 {

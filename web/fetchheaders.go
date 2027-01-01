@@ -20,16 +20,14 @@ import (
 // show.
 func acceptFor(dest string) string {
 	switch dest {
-	case "document", "iframe", "frame":
+	case "document", "iframe", "frame", "object", "embed":
 		// (Chrome's, but for signed exchanges, which we don't read; an
 		// APNG's first frame shows, as a PNG)
 		return "text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8"
 	case "image":
-		return "image/avif,image/jxl,image/webp,image/svg+xml,image/*,*/*;q=0.8"
+		return "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"
 	case "style":
 		return "text/css,*/*;q=0.1"
-	case "font":
-		return "font/woff2,font/woff,*/*;q=0.5"
 	}
 	return "*/*"
 }
@@ -147,7 +145,8 @@ func (s *headerState) mode() string {
 	if s.r.Mode != "" {
 		return s.r.Mode
 	}
-	if s.dest() == "document" || s.dest() == "iframe" || s.dest() == "frame" {
+	switch s.dest() {
+	case "document", "iframe", "frame", "object", "embed":
 		return "navigate"
 	}
 	return "no-cors"
@@ -168,7 +167,13 @@ func (s *headerState) first(h http.Header, acceptLang string) {
 		}
 	}
 	s.cors = h.Get("Origin") != ""
-	set("Accept", acceptFor(s.dest()))
+	switch {
+	case s.r.saves(): // (a link's download: none, as Chrome's)
+	case s.r.by == "link" && h.Get("Sec-Purpose") == "prefetch":
+		set("Accept", acceptFor("document")) // (it's likely the next page)
+	default:
+		set("Accept", acceptFor(s.dest()))
+	}
 	set("Accept-Language", acceptLang)
 	if h["Range"] != nil || s.dest() == "audio" || s.dest() == "video" {
 		h.Set("Accept-Encoding", "identity") // (a range of the bytes themselves, as Chrome asks)
@@ -266,6 +271,9 @@ func (s *headerState) hop(h http.Header, u *url.URL) {
 	if s.mode() == "navigate" && s.r.User {
 		h.Set("Sec-Fetch-User", "?1")
 	}
+	if s.embedded(u) {
+		h.Set("Sec-Fetch-Storage-Access", "active")
+	}
 	if s.r.bare {
 		return
 	}
@@ -281,6 +289,50 @@ func (s *headerState) hop(h http.Header, u *url.URL) {
 	if CurrentIdentity().NoClientHints {
 		dropUAHints(h)
 	}
+}
+
+// embedded says whether a hop to u goes with cookies from under a page of
+// another site: Sec-Fetch-Storage-Access then says it has them, as the
+// jar lets it (cookieContext: third parties' aren't held back).
+func (s *headerState) embedded(u *url.URL) bool {
+	m := s.mode()
+	if s.r.creds != "include" && (s.r.creds != "" || s.r.Anonymous || m != "no-cors" && m != "navigate") {
+		return false
+	}
+	frames := s.r.Frames
+	if len(frames) == 0 {
+		if m == "navigate" || s.from == nil {
+			return false // (the top level's)
+		}
+		frames = []*url.URL{s.from}
+	}
+	top, cross := chainSites(frames)
+	return top != "" && (cross || cookieSite(u) != top)
+}
+
+// saves says whether r is a download link's: a navigation that shows
+// nothing.
+func (r *Request) saves() bool { return r.Mode == "navigate" && r.Dest == "" }
+
+// forPage says whether r is for a page the person goes to, or a file
+// they save.
+func (r *Request) forPage() bool { return r.Dest == "document" || r.saves() }
+
+// says says whether r, by CORS, names its page (Origin) to the page's own
+// origin too: what elements with crossorigin, modules and fonts ask for
+// does; a script's fetch() and media don't.
+func (r *Request) says() bool {
+	switch {
+	case r.Mode != "cors":
+		return false
+	case r.by == "link":
+		return true // (a preload)
+	}
+	switch r.Dest {
+	case "script", "style", "image", "font", "track", "json", "text", "worker", "sharedworker", "audioworklet":
+		return true
+	}
+	return false
 }
 
 // rank orders Sec-Fetch-Site's values, nearest first.
@@ -300,7 +352,7 @@ func rank(site string) int {
 // request's (its caller sets it), and every request's but a GET's or a
 // HEAD's, as the referrer policy lets it be told; "null" once tainted.
 func (s *headerState) setOrigin(h http.Header, u *url.URL) {
-	cors := s.cors || s.mode() == "websocket"
+	cors := s.cors || s.r.says() || s.mode() == "websocket"
 	if !cors && (s.method == http.MethodGet || s.method == http.MethodHead) {
 		h.Del("Origin")
 		return
@@ -341,6 +393,11 @@ func fetchSite(from, to *url.URL) string {
 	}
 	if sameOrigin(from, to) {
 		return "same-origin"
+	}
+	if from.Scheme == "blob" { // (its page's)
+		if in, err := url.Parse(from.Opaque); err == nil && in.Host != "" {
+			from = in
+		}
 	}
 	if from.Scheme == to.Scheme && siteOf(from.Hostname()) == siteOf(to.Hostname()) {
 		return "same-site"

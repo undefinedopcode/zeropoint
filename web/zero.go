@@ -721,6 +721,7 @@ func (z *Zero) goNav(delta, fromStep int, user, quiet bool) (went, left bool) {
 	}
 	z.hist.fromStep = fromStep
 	to, at, doc, dir, key := e.URL, [2]float32{e.ScrollX, e.ScrollY}, e.Doc, e.Directive, e.Key
+	sent := e.sentBy()
 	leftAt := at
 	if e.OwnScroll {
 		at = [2]float32{}
@@ -748,7 +749,7 @@ func (z *Zero) goNav(delta, fromStep int, user, quiet bool) (went, left bool) {
 		}
 		return true, false
 	}
-	o := navOpts{directive: dir, restore: at, restoreSet: true, user: user, past: true}
+	o := navOpts{directive: dir, restore: at, restoreSet: true, user: user, past: true, again: true, from: sent.from, policy: sent.policy}
 	z.navigateAgain(u, o)
 	return true, true
 }
@@ -854,6 +855,10 @@ func (z *Zero) reloadNav(quiet, hard bool) {
 		z.hist.Stay() // (the page asks: it's itself it means, not what was asked for)
 	}
 	at := z.hist.Asked()
+	var sent sender
+	if e, ok := z.hist.Current(); ok && e.URL == at {
+		sent = e.sentBy()
+	}
 	z.mu.Unlock()
 	if at == "" {
 		return
@@ -870,6 +875,7 @@ func (z *Zero) reloadNav(quiet, hard bool) {
 			o.from = z.refURL() // the page's own (location.reload)
 		} else {
 			o.user = true // (Sec-Fetch-User, as Chrome's reload button)
+			o.from, o.policy, o.again = sent.from, sent.policy, true
 		}
 		z.navigateAgain(u, o)
 	}

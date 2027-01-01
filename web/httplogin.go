@@ -428,7 +428,7 @@ func (f *NetFetcher) findLogin(ctx context.Context, r *Request, resp *Response, 
 		l.mu.Unlock()
 		return true
 	}
-	if a.refused.After(began) || r.Dest != "document" && time.Since(a.refused) < time.Minute {
+	if a.refused.After(began) || !r.forPage() && time.Since(a.refused) < time.Minute {
 		l.mu.Unlock()
 		return false
 	}
@@ -458,7 +458,7 @@ func (r *Request) mayAskLogin(u *url.URL) bool {
 	if r.preload || r.life != nil {
 		return false
 	}
-	if r.Dest == "document" {
+	if r.forPage() {
 		return true
 	}
 	page := r.Initiator
