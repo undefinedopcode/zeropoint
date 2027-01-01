@@ -46,3 +46,20 @@ func TestDataScriptOrder(t *testing.T) {
 		z.Close()
 	}
 }
+
+// What waits for a promise the engine settles itself, as
+// createImageBitmap's, is run when that task's over, not when the next
+// has something to call: a worker with nothing else to do hung.
+func TestWorkerPromiseJobs(t *testing.T) {
+	_, z := swPage(t, "https://jobs.test/", swClaims, map[string]string{"https://jobs.test/w.js": `(async () => {
+		let c = new OffscreenCanvas(4, 4), x = c.getContext("2d");
+		x.fillRect(0, 0, 4, 4);
+		let b = await c.convertToBlob(), m = await createImageBitmap(b);
+		try { await createImageBitmap(new Blob(["junk"])) } catch (e) { postMessage(m.width + " " + e.name) }
+	})()`})
+	eval(t, z, `var w = new Worker("/w.js"); w.onmessage = e => log.push(e.data); 1`)
+	waitJS(t, z, `log.length >= 2`)
+	if g := eval(t, z, `log[1]`); g != "4 InvalidStateError" {
+		t.Errorf("got %s", g)
+	}
+}

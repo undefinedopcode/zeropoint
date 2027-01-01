@@ -231,6 +231,7 @@ func (w *worker) run() {
 				break
 			}
 			f()
+			e.jobsLeft()
 			e.rejections()
 			e.afterTask()
 		}

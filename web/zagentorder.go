@@ -59,6 +59,15 @@ func (e *scriptEnv) next() (n uint64, urgent, ok bool) {
 	return e.queue[0].n, e.urgent > 0, true
 }
 
+// jobsLeft runs the promise jobs a task that's over left: those of
+// promises the engine itself settled, no script having run since (a
+// worker with nothing else to do would never have got to them).
+func (e *scriptEnv) jobsLeft() {
+	if !e.closed && e.vm != nil && e.depth == 0 && e.agent.depth == 0 && !e.vm.Running() && e.vm.PendingJobs() > 0 {
+		e.guardFor(e.taskLimit, "a microtask", e.vm.RunJobs)
+	}
+}
+
 // runTask runs f, one of e's tasks.
 func (e *scriptEnv) runTask(f func()) {
 	t := time.Now()
@@ -66,6 +75,7 @@ func (e *scriptEnv) runTask(f func()) {
 	e.z.turnNow = t
 	e.frame.inTask = true
 	f()
+	e.jobsLeft()
 	e.frame.inTask = false
 	e.rejections()
 	e.afterTask()
