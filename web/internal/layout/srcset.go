@@ -90,6 +90,35 @@ func PreloadSource(srcset, sizes, src string, env css.Env) string {
 	return u
 }
 
+// PreloadWidth is how wide such an image is to be, in CSS px, as its
+// sizes, or else its width attribute, say; 0 if nothing does.
+func PreloadWidth(srcset, sizes, width string, env css.Env) float64 {
+	return widthSaid(srcset, sizes, width, -1, env)
+}
+
+func widthSaid(srcset, sizes, width string, auto float64, env css.Env) float64 {
+	wide := strings.TrimSpace(sizes) != ""
+	for _, c := range parseSrcset(srcset) {
+		wide = wide || c.w > 0
+	}
+	if wide && env.Width <= 0 {
+		return 0 // (not known yet)
+	} else if wide {
+		return sourceSize(sizes, auto, env)
+	}
+	w, _ := strconv.Atoi(strings.TrimSpace(width))
+	return float64(max(w, 0))
+}
+
+// SourceWidth is how wide the image an <img> asks for is to be (as
+// PreloadWidth).
+func SourceWidth(n *dom.Node, env css.Env) float64 {
+	if c, _ := pictureSource(n, env); c != nil {
+		return widthSaid(c.Attr("srcset"), sourceSizes(c, n), "", autoSize(n), env)
+	}
+	return widthSaid(n.Attr("srcset"), n.Attr("sizes"), n.Attr("width"), autoSize(n), env)
+}
+
 // ImageTypeShown says whether a <source>'s type is one images are
 // decoded from here.
 func ImageTypeShown(t string) bool {

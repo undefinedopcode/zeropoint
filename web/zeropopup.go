@@ -161,7 +161,11 @@ func (z *Zero) openPopup(link string, how popupOpts) *Zero {
 	} else if link != "" {
 		shown = link
 		user, policy := z.activated(), z.sentPolicy(how.policy)
-		p.inTaskHere(func() { p.followBy(link, true, navOpts{from: from, user: user, policy: policy}) })
+		p.opening = true
+		p.inTaskHere(func() {
+			p.opening = false
+			p.followBy(link, true, navOpts{from: from, user: user, policy: policy})
+		})
 	}
 	top.mu.Lock()
 	top.effects = append(top.effects, zp.WebOpenRequested{URL: shown, NewWindow: true, Page: p})

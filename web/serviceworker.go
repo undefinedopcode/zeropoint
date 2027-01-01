@@ -463,6 +463,7 @@ func (wf *workerFetcher) isMain(r *Request) bool {
 }
 
 func (wf *workerFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
+	r.page = &hintPrefs{} // (workers ask for no client hints)
 	if wf.isMain(r) && !wf.asked.Swap(true) {
 		u := *wf.w.url // (with its fragment)
 		r.URL = &u
@@ -1342,6 +1343,11 @@ func (r *swRegistration) fetchEvent(ctx context.Context, q *Request, client, res
 	}
 	if accept {
 		m.Headers = append(m.Headers, [2]string{"accept", acceptFor(q.Dest)})
+	}
+	if q.asked != nil && trustworthy(q.URL) {
+		for k, vs := range q.asked.hintsFor(q, q.URL) {
+			m.Headers = append(m.Headers, [2]string{strings.ToLower(k), vs[0]})
+		}
 	}
 	sort.Slice(m.Headers, func(i, j int) bool { return m.Headers[i][0] < m.Headers[j][0] })
 	if rt := v.route(q, &m); rt != nil {

@@ -279,7 +279,10 @@ type Document struct {
 	// HoldLazy: layout holds back images with loading=lazy, but for those
 	// that are Near; Held are those it did.
 	HoldLazy bool
-	Held     map[*Node]bool
+	// ImageWidth, if set, is told how wide the image at url, of an <img>
+	// being laid out, is to be (0: not said).
+	ImageWidth func(url string, w float64)
+	Held       map[*Node]bool
 	// Shapes are the natural sizes of the <object>s and <embed>s showing an
 	// SVG file: its width and height, and its ratio (0: none).
 	Shapes map[*Node][3]float32

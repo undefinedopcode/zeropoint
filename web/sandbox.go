@@ -65,6 +65,15 @@ func (z *Zero) box(d *zeroDoc) {
 // sandboxed says z's document is in a sandbox without the keyword allow.
 func (z *Zero) sandboxed(allow string) bool { return !z.boxed().allows(allow) }
 
+// opaqueFor says whether r, for z, is a request from a sandbox whose pages
+// have no origin, or for a page that's to be in one.
+func (z *Zero) opaqueFor(r *Request) bool {
+	if r.Mode == "navigate" && z.host == nil {
+		return !z.openerBoxes.allows("allow-same-origin")
+	}
+	return z.sandboxed("allow-same-origin")
+}
+
 // boxedFrom says whether z's sandbox keeps it from navigating window x:
 // any but itself, those in it, those it opened, and, with leave, the top.
 func (z *Zero) boxedFrom(x *Zero) bool {

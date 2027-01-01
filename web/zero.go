@@ -125,8 +125,10 @@ type Zero struct {
 	// corsImages are the images a crossorigin <img> may have (its server let
 	// it), and whether with credentials: got as CORS requests.
 	corsImages map[string]bool
-	shapeAsked map[string]bool // (those askShape has asked for)
-	stylesDue  map[string]bool // those on their way for styles (stylesComing)
+	// imageWidths are how wide images are to be (the Width hints), by URL.
+	imageWidths map[string]float64
+	shapeAsked  map[string]bool // (those askShape has asked for)
+	stylesDue   map[string]bool // those on their way for styles (stylesComing)
 	// frames0 counts frames painted, forgot is the one SVGs were last
 	// forgotten in, and svgDrawn are the SVGs drawn lately (zinlinesvg.go).
 	frames0, forgot uint64
@@ -295,6 +297,7 @@ type Zero struct {
 	focusSeen             bool      // focusEl shows that it has the focus
 	focusShow             *dom.Node // to be scrolled to once it has the focus
 	host                  *frameHost
+	opening               bool                  // a popup whose first load is still to begin
 	openerBoxes           boxes                 // a popup's: those it was opened from
 	boxNow                atomic.Pointer[boxes] // its document's
 	waits                 waits
@@ -312,6 +315,8 @@ type Zero struct {
 	focusMoves            int                                 // how many times the focus has moved
 	refPolicy             atomic.Pointer[string]              // its page's referrer policy ("" the default)
 	featPolicy            atomic.Pointer[map[string][]string] // its page's Permissions-Policy (capture.go's features')
+	pageHints             atomic.Pointer[hintPrefs]           // the top page's client hints
+	viewNow               atomic.Pointer[hintView]            // what they say of its window
 	prefDark, prefReduced atomic.Bool                         // dark and reduced motion, for client hints
 	pastCache             atomic.Bool                         // a hard reload is loading (ReloadPastCache)
 	linkEl                *dom.Node                           // the link last found under the pointer (its rel and referrerpolicy)
@@ -1397,6 +1402,7 @@ func (z *Zero) layoutIn(ts *text.System, w, h float32) {
 		}
 	}
 	z.viewed = v
+	z.viewNow.Store(&hintView{w: float64(w), h: float64(h), scale: float64(z.pixelRatio())})
 	z.laidOnce.Store(true)
 	z.placed.view(w, h)
 	z.scriptsFor(d)
@@ -2676,6 +2682,9 @@ func (z *Zero) newLayout(d *zeroDoc, ts *text.System) *layout.Layout {
 		d.memo = layout.NewMemo()
 	}
 	l := &layout.Layout{Text: ts, Images: z.image, Unsized: z.unsizedImage, Defaulted: z.defaulted, Broken: z.brokenImage, Wants: z.wantsPicture, ShapeImage: z.shapeImage, Quirks: d.dom.Quirks, LineQuirks: d.dom.LimitedQuirks(), Memo: d.memo, FloatDown: z.floatDown}
+	if d.dom.ImageWidth = nil; z.widthWanted() {
+		d.dom.ImageWidth = z.noteWidth
+	}
 	if d.fonts != nil {
 		l.WebFont = d.fonts.webFont
 	}

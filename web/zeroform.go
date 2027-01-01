@@ -1397,7 +1397,7 @@ func (z *Zero) submitGo(u *url.URL, post *formPost, link, target string, rel for
 			sent.url, sent.user = link, z.activated()
 			x.formTurn++
 			turn, from, by, quick := x.formTurn, z.refURL(), z, x.stillLoading()
-			x.formSoon(func() {
+			x.formSoon(z, func() {
 				if x.formTurn != turn || x.leavingNow() || x.hearsOf(link, from) && !x.asksFirst(sent, quick) {
 					return
 				}
@@ -1412,7 +1412,7 @@ func (z *Zero) submitGo(u *url.URL, post *formPost, link, target string, rel for
 	sent.url, sent.user = link, z.activated()
 	z.formTurn++
 	turn, quick := z.formTurn, z.stillLoading()
-	z.formSoon(func() {
+	z.formSoon(z, func() {
 		if z.formTurn != turn || z.leavingNow() || !z.asksFirst(sent, quick) {
 			return // (cancelled, or the page took it)
 		}
@@ -1425,20 +1425,26 @@ func (z *Zero) submitGo(u *url.URL, post *formPost, link, target string, rel for
 }
 
 // formSoon has z go where a form's sent: a task from now where scripts
-// run, unless z's gone elsewhere by then.
-func (z *Zero) formSoon(f func()) {
+// run, unless z's gone elsewhere by then. by is the window that sends it:
+// its task while z's loading, whose page's tasks go with it when the next
+// comes.
+func (z *Zero) formSoon(by *Zero, f func()) {
 	e := z.scriptsOn()
 	if e == nil || (e.parsing || e.ready == "loading") && e.d == z.cur { // (its script's being parsed: no more is)
 		f()
 		return
 	}
 	z.mu.Lock()
-	gen := z.gen
+	gen, loading := z.gen, z.loading || z.doc != z.cur
 	z.mu.Unlock()
-	stops := z.stops
+	if b := by.scriptsOn(); b != nil && loading {
+		e = b
+	}
+	// (a new window's first load, still to begin, was asked for before)
+	stops, opening := z.stops, z.opening
 	e.post(func() {
 		z.mu.Lock()
-		same := z.gen == gen
+		same := z.gen == gen || opening
 		z.mu.Unlock()
 		if same && z.stops == stops {
 			f()

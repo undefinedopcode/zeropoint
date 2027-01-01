@@ -71,6 +71,7 @@ type headerState struct {
 	tainted bool
 	cors    bool                         // its caller gave it an Origin (a CORS request's)
 	hints   func(u *url.URL) http.Header // the client hints a hop asked for (nil: none)
+	hinted  map[string]bool              // those the last hop was sent with
 }
 
 func newHeaderState(r *Request, hints func(*url.URL) http.Header) *headerState {
@@ -243,10 +244,11 @@ func (s *headerState) hop(h http.Header, u *url.URL) {
 	}
 	s.setOrigin(h, u)
 	for k := range h {
-		if strings.HasPrefix(k, "Sec-Fetch-") || strings.HasPrefix(k, "Sec-Ch-") {
-			delete(h, k)
+		if strings.HasPrefix(k, "Sec-Fetch-") || strings.HasPrefix(k, "Sec-Ch-") && (s.hinted != nil || !trustworthy(u)) || s.hinted[k] {
+			delete(h, k) // (a service worker's own, of the page's request, stay)
 		}
 	}
+	s.hinted = map[string]bool{}
 	// Fetch Metadata and client hints go to secure origins only.
 	if !trustworthy(u) {
 		return
@@ -273,6 +275,7 @@ func (s *headerState) hop(h http.Header, u *url.URL) {
 	if s.hints != nil {
 		for k, v := range s.hints(u) {
 			h[k] = v
+			s.hinted[k] = true
 		}
 	}
 	if CurrentIdentity().NoClientHints {

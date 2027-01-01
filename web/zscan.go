@@ -28,13 +28,15 @@ const scanImages = 10
 
 // pageScan scans one page's HTML.
 type pageScan struct {
-	z      *Zero
-	ctx    context.Context
-	page   *url.URL
-	env    css.Env
-	sheets *sheetLoader
-	ahead  *preloads
-	seen   map[string]bool
+	z    *Zero
+	ctx  context.Context
+	page *url.URL
+	env  css.Env
+	// unsized: the page is asked for before its window has a size.
+	unsized bool
+	sheets  *sheetLoader
+	ahead   *preloads
+	seen    map[string]bool
 
 	at int // what's before it is scanned
 	scanState
@@ -168,6 +170,7 @@ func (s *pageScan) tag(tag atom.Atom, a map[string]string) {
 				s.policy = p
 			}
 		}
+		s.hints(a)
 		if dom.Keyword(a["http-equiv"]) == "content-security-policy" && !s.body {
 			s.csp = append(s.csp[:len(s.csp):len(s.csp)], parseCSP(a["content"], false, true)...)
 		}
@@ -199,6 +202,21 @@ func (s *pageScan) link(a map[string]string, has1 func(string) bool) {
 	s.sheets.startLink(u.String(), s.sheets.sheetPriority(a["media"], a["fetchpriority"], s.body && s.images > 0, s.env), s.body, a["blocking"])
 }
 
+// hints hears a <meta http-equiv=accept-ch> or delegate-ch: what the top
+// page's requests are to carry of client hints (from a secure origin).
+func (s *pageScan) hints(a map[string]string) {
+	if s.z.host != nil || s.page == nil || !trustworthy(s.page) {
+		return
+	}
+	of := &s.z.pageHints
+	switch strings.ToLower(a["http-equiv"]) {
+	case "accept-ch":
+		of.Store(of.Load().with(hintTokens([]string{a["content"]}), nil))
+	case "delegate-ch":
+		of.Store(of.Load().with(delegated(a["content"]), parseDelegateCH(a["content"])))
+	}
+}
+
 // hint sees a preload or modulepreload (as startHint asks for them, once
 // the page's scripts begin).
 func (s *pageScan) hint(rel string, a map[string]string, has1 func(string) bool) {
@@ -207,6 +225,9 @@ func (s *pageScan) hint(rel string, a map[string]string, has1 func(string) bool)
 		return
 	}
 	href := a["href"]
+	if as == "image" && s.unsized && (has1("imagesrcset") || has1("imagesizes")) {
+		return
+	}
 	if as == "image" {
 		href = layout.PreloadSource(a["imagesrcset"], a["imagesizes"], href, s.env)
 	}
@@ -233,7 +254,9 @@ func (s *pageScan) hint(rel string, a map[string]string, has1 func(string) bool)
 		return
 	}
 	r := &Request{URL: u, Dest: d.dest, by: "link", Header: http.Header{}, preload: true}
-	if as != "image" {
+	if as == "image" {
+		r.view.width = layout.PreloadWidth(a["imagesrcset"], a["imagesizes"], "", s.env)
+	} else {
 		r.integrity = a["integrity"]
 	}
 	if as == "script" || rel == "modulepreload" {
@@ -292,6 +315,9 @@ func (s *pageScan) cors(r *Request, cred bool) {
 
 func (s *pageScan) img(a map[string]string, has1 func(string) bool) {
 	s.images++
+	if s.unsized && (has1("srcset") || has1("sizes")) {
+		return // (which it's to be isn't known)
+	}
 	if s.picture || s.images > scanImages || strings.EqualFold(strings.TrimSpace(a["loading"]), "lazy") || has1("crossorigin") {
 		return
 	}
@@ -299,7 +325,8 @@ func (s *pageScan) img(a map[string]string, has1 func(string) bool) {
 	if u == nil || !s.allowed("img-src", func(l []string) bool { return sourceMatches(l, u, s.page) }) {
 		return
 	}
-	s.ask(&Request{URL: u, Dest: "image", by: "img", prio: fetchPriority(a["fetchpriority"], prioLow)}, a["referrerpolicy"])
+	s.ask(&Request{URL: u, Dest: "image", by: "img", prio: fetchPriority(a["fetchpriority"], prioLow),
+		view: hintView{width: layout.PreloadWidth(a["srcset"], a["sizes"], a["width"], s.env)}}, a["referrerpolicy"])
 }
 
 // ask asks for r, once.

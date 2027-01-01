@@ -58,6 +58,30 @@ func (ff *frameFetcher) fetch(ctx context.Context, r *Request) (*Response, error
 		r.clearStorage = z.clearStorage
 	}
 	r.ReducedMotion = r.ReducedMotion || z.prefReduced.Load()
+	if r.page == nil && !z.opaqueFor(r) {
+		r.page = z.topEngine().pageHints.Load()
+	}
+	if r.page == nil {
+		r.page = &hintPrefs{}
+	}
+	r.boxed = z.workerOf == nil && z.opaqueFor(r)
+	if nf := z.netFetcher(); nf != nil && z.workerOf == nil {
+		r.asked = &nf.hints
+	}
+	if r.view.w == 0 {
+		of := z
+		if r.Mode == "navigate" && z.host != nil {
+			of = z.host.parent // (a frame's document: as its page has them)
+		}
+		if v := of.viewNow.Load(); v != nil {
+			r.view.w, r.view.h, r.view.scale = v.w, v.h, v.scale
+		} else {
+			r.view.scale = float64(of.pixelRatio())
+		}
+	}
+	if r.view.width == 0 && r.Dest == "image" {
+		r.view.width = z.imageWidth(r.URL.String())
+	}
 	if r.Frames == nil && r.Mode != "navigate" {
 		if anc := ff.z.frameAncestors(); len(anc) > 0 {
 			page := r.Initiator
@@ -167,8 +191,8 @@ func frameRefPolicy(el *dom.Node, def string) string {
 }
 
 // docMeta takes what d's metas say of its requests: <meta name=referrer>
-// its referrer policy; at the top level over https, <meta http-equiv=
-// accept-ch> and delegate-ch the client hints its requests carry.
+// its referrer policy. (Those asking for client hints are heard only in
+// the page's own markup, as it's scanned: pageScan.)
 func (z *Zero) docMeta(d *zeroDoc) {
 	if d.dom == nil || d.dom.Root == nil {
 		return
@@ -183,19 +207,9 @@ func (z *Zero) docMeta(d *zeroDoc) {
 
 // metaMet takes in what <meta> n says of what d asks for.
 func (z *Zero) metaMet(d *zeroDoc, n *dom.Node) {
-	nf := z.netFetcher()
 	if strings.EqualFold(n.Attr("name"), "referrer") {
 		if p := parseReferrerPolicy([]string{n.Attr("content")}); p != "" {
 			z.setPolicy(p)
 		}
-	}
-	if nf == nil || z.host != nil || d.url == nil || !trustworthy(d.url) {
-		return
-	}
-	switch strings.ToLower(n.Attr("http-equiv")) {
-	case "accept-ch":
-		nf.hints.update(origin(d.url), hintTokens([]string{n.Attr("content")}), true, nil)
-	case "delegate-ch":
-		nf.hints.update(origin(d.url), nil, true, parseDelegateCH(n.Attr("content")))
 	}
 }

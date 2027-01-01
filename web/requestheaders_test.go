@@ -192,7 +192,7 @@ func TestRequestHeadersByHop(t *testing.T) {
 // origin, and to others only as its Permissions-Policy passes them on.
 // A Critical-CH hint not sent has the page asked for again, with it.
 func TestClientHints(t *testing.T) {
-	_, do, seen, hits := headerSites(t)
+	f, do, seen, hits := headerSites(t)
 	a := "https://a.test"
 	do(&Request{URL: mustURL(a + "/first"), Dest: "document"})
 	if h := seen("a.test/first"); h.Get("Sec-CH-UA-Arch") != "" || h.Get("Sec-CH-UA") == "" {
@@ -206,11 +206,12 @@ func TestClientHints(t *testing.T) {
 		t.Errorf("after Accept-CH: %v", h)
 	}
 	page := mustURL(a + "/page")
-	do(&Request{URL: mustURL("https://cdn.test/lib.js"), Referrer: page, Dest: "script", ColorScheme: "dark"})
+	prefs := f.hints.pagePrefs(page, http.Header{"Permissions-Policy": {`ch-ua-arch=(self "https://cdn.test"), geolocation=()`}})
+	do(&Request{URL: mustURL("https://cdn.test/lib.js"), Referrer: page, Dest: "script", ColorScheme: "dark", page: prefs})
 	if h := seen("cdn.test/lib.js"); h.Get("Sec-CH-UA-Arch") == "" || h.Get("Sec-CH-Prefers-Color-Scheme") != "" {
 		t.Errorf("to cdn.test (arch delegated, not the scheme): %v", h)
 	}
-	do(&Request{URL: mustURL("https://other.test/x.js"), Referrer: page, Dest: "script"})
+	do(&Request{URL: mustURL("https://other.test/x.js"), Referrer: page, Dest: "script", page: prefs})
 	if h := seen("other.test/x.js"); h.Get("Sec-CH-UA-Arch") != "" {
 		t.Errorf("to other.test: arch %q", h.Get("Sec-CH-UA-Arch"))
 	}
@@ -288,5 +289,48 @@ func TestUserAgentPlatform(t *testing.T) {
 	}
 	if PlainUserAgent != "Mozilla/5.0 "+want+" zeropoint/"+Version {
 		t.Errorf("plain UA: %s", PlainUserAgent)
+	}
+}
+
+// A page asked for before its window has a size has the images its srcset
+// and sizes pick by that asked for once it has, as wide as they then are
+// (the Width hint a <meta> asks for).
+func TestWidthHint(t *testing.T) {
+	var mu sync.Mutex
+	got := map[string][]string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		got[r.URL.Path] = append(got[r.URL.Path], r.Header.Get("Sec-CH-Width")+"/"+r.Header.Get("Sec-CH-Viewport-Width"))
+		mu.Unlock()
+		if r.URL.Path == "/" {
+			w.Header().Set("Content-Type", "text/html")
+			w.Write([]byte(`<!DOCTYPE html><meta http-equiv="Delegate-CH" content="Sec-CH-Width; Sec-CH-Viewport-Width">
+				<img src="/plain" width=70><img src="/sized" sizes="10.01vw"><img srcset="/small 100w, /big 800w">
+				<picture><source srcset="/source 300w" sizes="77.4px"><img></picture>`))
+		}
+	}))
+	defer srv.Close()
+	z := NewZero(ZeroOptions{Fetcher: &NetFetcher{}, Scripts: true})
+	defer z.Close()
+	z.Load(srv.URL + "/")
+	z.WaitLoaded(3 * time.Second)
+	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); {
+		z.Settle(testText, 800, 600, 50*time.Millisecond)
+		mu.Lock()
+		n := len(got)
+		mu.Unlock()
+		if n >= 5 {
+			break
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for path, want := range map[string]string{"/plain": "70/", "/sized": "81/800", "/big": "800/800", "/source": "78/800"} {
+		if g := strings.Join(got[path], " "); path == "/plain" && !strings.HasPrefix(g, want) || path != "/plain" && g != want {
+			t.Errorf("%s: %q, want %q", path, g, want)
+		}
+	}
+	if got["/small"] != nil {
+		t.Error("the small one was asked for")
 	}
 }

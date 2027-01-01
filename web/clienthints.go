@@ -9,9 +9,13 @@ package web
 // one it didn't get says so (Critical-CH), and is asked for again.
 
 import (
+	"maps"
+	"math"
 	"net/http"
 	"net/url"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -31,6 +35,45 @@ type hintPrefs struct {
 	allow map[string][]string
 }
 
+// hintView is what client hints say of a page's window, in CSS px: its
+// viewport, the device's pixels per px, and for an image how wide it's to
+// be (0: not known).
+type hintView struct{ w, h, scale, width, rtt, kbps float64 }
+
+// pagePrefs are the hints a page at u that a response of head h made has:
+// what its origin asked for, by now, passed on as its policy says.
+func (hs *hintStore) pagePrefs(u *url.URL, h http.Header) *hintPrefs {
+	p := &hintPrefs{hints: map[string]bool{}, allow: map[string][]string{}}
+	if u == nil || !trustworthy(u) {
+		return p
+	}
+	hs.mu.Lock()
+	if of := hs.m[origin(u)]; of != nil {
+		maps.Copy(p.hints, of.hints)
+	}
+	hs.mu.Unlock()
+	maps.Copy(p.allow, parsePermissionsPolicy(h.Values("Permissions-Policy")))
+	return p
+}
+
+// with is p with a <meta>'s hints and delegation.
+func (p *hintPrefs) with(hints []string, allow map[string][]string) *hintPrefs {
+	n := &hintPrefs{hints: map[string]bool{}, allow: map[string][]string{}}
+	if p != nil {
+		maps.Copy(n.hints, p.hints)
+		maps.Copy(n.allow, p.allow)
+	}
+	for _, h := range hints {
+		if _, ok := hintValue(h, nil); ok {
+			n.hints[h] = true
+		}
+	}
+	for k, v := range allow {
+		n.allow[k] = append(slices.Clip(n.allow[k]), v...)
+	}
+	return n
+}
+
 func (hs *hintStore) get(origin string) *hintPrefs {
 	hs.mu.Lock()
 	defer hs.mu.Unlock()
@@ -38,8 +81,8 @@ func (hs *hintStore) get(origin string) *hintPrefs {
 }
 
 // update sets what origin asks for: hints (an Accept-CH, nil to keep
-// what it had), adding to them (a meta's), and its delegation.
-func (hs *hintStore) update(origin string, hints []string, add bool, allow map[string][]string) {
+// what it had), and its delegation.
+func (hs *hintStore) update(origin string, hints []string, allow map[string][]string) {
 	hs.mu.Lock()
 	defer hs.mu.Unlock()
 	if hs.m == nil {
@@ -50,7 +93,7 @@ func (hs *hintStore) update(origin string, hints []string, add bool, allow map[s
 		p = &hintPrefs{hints: map[string]bool{}, allow: map[string][]string{}}
 		hs.m[origin] = p
 	}
-	if hints != nil && !add {
+	if hints != nil {
 		p.hints = map[string]bool{}
 	}
 	for _, h := range hints {
@@ -59,19 +102,14 @@ func (hs *hintStore) update(origin string, hints []string, add bool, allow map[s
 		}
 	}
 	if allow != nil {
-		if !add {
-			p.allow = map[string][]string{}
-		}
-		for k, v := range allow {
-			p.allow[k] = append(p.allow[k], v...)
-		}
+		p.allow = allow
 	}
 }
 
 // hintTokens are the hint names a header's values list (Accept-CH,
 // Critical-CH), lower-case.
 func hintTokens(values []string) []string {
-	var out []string
+	out := []string{}
 	for _, v := range values {
 		for _, t := range strings.Split(v, ",") {
 			if t = strings.ToLower(strings.TrimSpace(t)); t != "" {
@@ -114,6 +152,43 @@ func parsePolicy(values []string, keep func(string) bool) map[string][]string {
 		}
 	}
 	return out
+}
+
+// delegated are the hints a delegate-ch's content names, lower-case: it
+// asks for them as it passes them on.
+func delegated(content string) []string {
+	var out []string
+	for _, part := range strings.Split(content, ";") {
+		if f := strings.Fields(part); len(f) > 0 {
+			out = append(out, strings.ToLower(f[0]))
+		}
+	}
+	return out
+}
+
+// widthWanted says whether z's page asked how wide its images are to be.
+func (z *Zero) widthWanted() bool {
+	p := z.topEngine().pageHints.Load()
+	return p != nil && (p.hints["sec-ch-width"] || p.hints["width"])
+}
+
+// noteWidth keeps how wide the image at u is to be, for the hint.
+func (z *Zero) noteWidth(u string, w float64) {
+	if w <= 0 {
+		return
+	}
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	if z.imageWidths == nil {
+		z.imageWidths = map[string]float64{}
+	}
+	z.imageWidths[u] = w
+}
+
+func (z *Zero) imageWidth(u string) float64 {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	return z.imageWidths[u]
 }
 
 // parseDelegateCH is a <meta http-equiv=delegate-ch>'s content:
@@ -191,7 +266,12 @@ func topOrigin(r *Request, u *url.URL) string {
 // hintsFor are the hints a request's hop to u carries.
 func (hs *hintStore) hintsFor(r *Request, u *url.URL) http.Header {
 	top := topOrigin(r, u)
-	p := hs.get(top)
+	p := r.page // (what no page's engine asks for carries none)
+	if r.Mode == "navigate" && r.Dest != "iframe" && len(r.Frames) == 0 || r.Mode == "" && r.Dest == "document" {
+		if p = hs.get(top); r.boxed {
+			p = nil
+		}
+	}
 	if p == nil {
 		return nil
 	}
@@ -232,6 +312,37 @@ func hintValue(name string, r *Request) (string, bool) {
 		return "?0", true
 	case "sec-ch-ua-form-factors":
 		return q("Desktop"), true
+	case "sec-ch-device-memory", "device-memory":
+		m := deviceMemory()
+		return hintNumber(m), m > 0
+	case "sec-ch-dpr", "dpr", "sec-ch-viewport-width", "viewport-width", "sec-ch-viewport-height", "sec-ch-width", "width":
+		if r == nil {
+			return "", true
+		}
+		v := r.view
+		switch {
+		case strings.HasSuffix(name, "dpr"):
+			return hintNumber(v.scale), v.scale > 0
+		case strings.HasSuffix(name, "viewport-width"):
+			return hintNumber(math.Ceil(v.w)), v.w > 0
+		case strings.HasSuffix(name, "viewport-height"):
+			return hintNumber(math.Ceil(v.h)), v.h > 0
+		}
+		return hintNumber(math.Ceil(v.width * max(v.scale, 1))), v.width > 0
+	case "rtt", "downlink", "ect":
+		if r == nil {
+			return "", true
+		}
+		rtt, down, kind := connection(r.view.rtt, r.view.kbps)
+		switch name {
+		case "rtt":
+			return hintNumber(math.Round(rtt/50) * 50), true // (coarser than navigator.connection's)
+		case "downlink":
+			return hintNumber(down), true
+		}
+		return kind, true
+	case "sec-ch-prefers-reduced-transparency":
+		return "no-preference", true
 	case "sec-ch-prefers-color-scheme":
 		if r == nil {
 			return "", true
@@ -248,6 +359,8 @@ func hintValue(name string, r *Request) (string, bool) {
 	}
 	return "", false
 }
+
+func hintNumber(v float64) string { return strconv.FormatFloat(v, 'g', -1, 64) }
 
 // archBits is the CPU's architecture and bitness, as client hints and
 // navigator.userAgentData name them.
@@ -281,7 +394,7 @@ func (hs *hintStore) learnHints(r *Request, u *url.URL, h http.Header, sent http
 	if hints == nil && len(allow) == 0 {
 		return false
 	}
-	hs.update(origin(u), hints, false, allow)
+	hs.update(origin(u), hints, allow)
 	had := map[string]bool{} // (their names as sent aren't canonical: sec-ch-ua)
 	for k, v := range sent {
 		had[strings.ToLower(k)] = len(v) > 0 && v[0] != ""

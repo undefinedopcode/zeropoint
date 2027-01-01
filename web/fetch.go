@@ -117,6 +117,17 @@ type Request struct {
 	past  bool
 	// bare: it's a service worker's script's, sent without client hints.
 	bare bool
+	// page is what its page (the top one it's in) has of client hints; nil
+	// for what's asked for by no page's engine, which goes by what the
+	// page's origin asked for. view is what the hints say of its window.
+	page  *hintPrefs
+	asked *hintStore // (what origins asked for, for service workers)
+	view  hintView
+	// boxed: a sandbox without an origin is its, so it carries none.
+	boxed bool
+	// restarted are the origins its navigation was begun again for
+	// (Critical-CH), once each.
+	restarted map[string]bool
 	// clearStorage, if set, forgets what an origin has stored
 	// (Clear-Site-Data).
 	clearStorage func(u *url.URL, above []*url.URL)
@@ -544,13 +555,14 @@ func (f *NetFetcher) Fetch(ctx context.Context, r *Request) (*Response, error) {
 			return f.fetchOnce(ctx, &rr)
 		})
 	}
-	if err == nil && resp.retryHints && r.Body == nil && (r.Method == "" || r.Method == http.MethodGet || r.Method == http.MethodHead) {
+	for err == nil && resp.retryHints && !r.restarted[origin(resp.URL)] && r.Body == nil && (r.Method == "" || r.Method == http.MethodGet || r.Method == http.MethodHead) {
 		// Critical-CH: once more, with the hints it's just asked for
 		resp.Body.Close()
-		resp, err = f.fetchOnce(ctx, r)
-		if err == nil {
-			resp.retryHints = false
+		if r.restarted == nil {
+			r.restarted = map[string]bool{}
 		}
+		r.restarted[origin(resp.URL)] = true
+		resp, err = f.fetchOnce(ctx, r)
 	}
 	if err == nil {
 		if cerr := corpCheck(r, resp.URL, resp.Header); cerr != nil {
@@ -589,6 +601,7 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 	if req.Header.Get("User-Agent") == "" {
 		req.Header.Set("User-Agent", f.userAgent())
 	}
+	r.view.rtt, r.view.kbps = f.NetQuality()
 	hs := newHeaderState(r, func(u *url.URL) http.Header { return f.hints.hintsFor(r, u) })
 	hs.first(req.Header, acceptLanguage(f.languages()))
 	hs.save()
@@ -654,6 +667,7 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 			req.URL = wurl.Tidy(req.URL) // (a Location with spaces in it, say)
 			if len(via) > 0 && req.Response != nil {
 				f.Sites.heard(via[len(via)-1].URL, req.Response.Header)
+				f.hints.learnHints(r, via[len(via)-1].URL, req.Response.Header, via[len(via)-1].Header)
 				f.clears(r, rj, via[len(via)-1].URL, req.Response.Header)
 			}
 			if u := f.Sites.upgraded(req.URL); u != nil {
@@ -796,9 +810,10 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 	if logins != nil {
 		out.login = logins.sent
 	}
-	out.retryHints = f.hints.learnHints(r, resp.Request.URL, resp.Header, resp.Request.Header)
 	r.net.head(resp.Request.Header, resp.Header)
 	f.Sites.heard(resp.Request.URL, resp.Header)
+	// (what it asks for and clears both, it's not sent)
+	out.retryHints = f.hints.learnHints(r, resp.Request.URL, resp.Header, resp.Request.Header)
 	f.clears(r, rj, resp.Request.URL, resp.Header)
 	if resp.StatusCode == http.StatusNotModified && cached != nil {
 		r.net.cached()

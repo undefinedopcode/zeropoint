@@ -1088,6 +1088,9 @@ func (b *builder) replaced(n *dom.Node, s *style.Style) *Replaced {
 		r := &Replaced{}
 		if src != "" {
 			r.URL = b.resolve(src)
+			if d := b.doc; d != nil && d.ImageWidth != nil {
+				d.ImageWidth(r.URL, SourceWidth(n, b.env))
+			}
 			if s.ImageOrientation == "none" {
 				r.URL = AsIs + r.URL
 			}

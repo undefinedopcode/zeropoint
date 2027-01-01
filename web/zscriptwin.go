@@ -1679,7 +1679,7 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 		known := map[string]any{"architecture": arch, "bitness": bits, "model": "", "platformVersion": platformVersion(),
 			"uaFullVersion": Version, "fullVersionList": brands(true), "wow64": false, "formFactors": []any{"Desktop"}}
 		o := low()
-		if h, ok := c.Arg(0).Export().([]any); ok {
+		if h, ok := c.Arg(0).Export().([]any); ok && z.featureAllowed("ch-ua-high-entropy-values", true) {
 			for _, k := range h {
 				if ks, ok := k.(string); ok {
 					if v, ok := known[ks]; ok {
@@ -2812,11 +2812,25 @@ func (e *scriptEnv) imgSource(n *dom.Node) (string, float64) {
 		}
 		return "", 1
 	}
-	src, density := layout.ChooseSource(n, e.z.imageEnv(e.d))
+	env := e.z.imageEnv(e.d)
+	src, density := layout.ChooseSource(n, env)
 	if src == "" {
 		return "", 1
 	}
-	return e.resolve(src), density
+	u := e.resolve(src)
+	if e.z.widthWanted() {
+		e.z.noteWidth(u, e.widthOf(n, env))
+	}
+	return u, density
+}
+
+// widthOf is how wide the image <img> n asks for is to be, as the Width
+// hints say it: its width attribute has no say while it's in no page.
+func (e *scriptEnv) widthOf(n *dom.Node, env css.Env) float64 {
+	if !n.Connected() && !n.HasAttr("sizes") && !n.HasAttr("srcset") {
+		return 0
+	}
+	return layout.SourceWidth(n, env)
 }
 
 // imgBox is the size of an <img>'s content box, in its own CSS px.

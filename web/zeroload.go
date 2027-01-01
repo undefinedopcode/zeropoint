@@ -958,6 +958,12 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 	}
 	z.setPolicy(parseReferrerPolicy(r.Header.Values("Referrer-Policy")))
 	z.setFeaturePolicy(r.Header.Values("Permissions-Policy"))
+	if nf := z.netFetcher(); nf != nil && z.host == nil {
+		z.pageHints.Store(nf.hints.pagePrefs(r.URL, r.Header))
+		z.mu.Lock()
+		z.imageWidths = nil
+		z.mu.Unlock()
+	}
 	sheets.csp = headerCSP(r.Header)
 	if u.Scheme == "blob" {
 		if b, ok := blobAt(u); ok {
@@ -993,6 +999,9 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 	var scan *pageScan
 	if html {
 		scan = z.newPageScan(ctx, r.URL, z.scanEnv(w, h, dark), r.Charset, sheets)
+		if scan != nil {
+			scan.unsized = w <= 0
+		}
 	}
 	most := MaxBody
 	if isPDF(r.ContentType) {

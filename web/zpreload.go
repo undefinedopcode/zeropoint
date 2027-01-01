@@ -124,6 +124,9 @@ func (e *scriptEnv) startHint(rel string, attr func(string) string, given func(s
 		return ok
 	}
 	req := &Request{URL: u, Referrer: e.d.hereURL(), ReferrerPolicy: policy, by: "link", Header: http.Header{}}
+	if as == "image" {
+		req.view.width = layout.PreloadWidth(attr("imagesrcset"), attr("imagesizes"), "", env)
+	}
 	if cors {
 		req.Mode = "cors"
 		if origin(u) != origin(e.d.url) && u.Scheme != "data" {
