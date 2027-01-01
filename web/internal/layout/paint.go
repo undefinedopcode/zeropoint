@@ -513,12 +513,12 @@ func (pt *painter) record(x, y, w, h float32, n *dom.Node, b *Box) {
 	if b != nil && b.Style != nil && b.Style.PointerEvents == "none" {
 		return // clicks go through it, to what's under
 	}
-	if d := n.Doc(); d != nil && d.Inerts && dom.Inert(n) {
-		return
-	}
 	hx, hy := pt.hit.x-pt.dx, pt.hit.y-pt.dy
 	x0, y0 := round(x), round(y) // (in whole pixels, as it's drawn)
 	if !(vrect{x0, y0, round(x+w) - x0, round(y+h) - y0}).has(hx, hy) {
+		return
+	}
+	if d := n.Doc(); d != nil && (d.Inerts || style.InertSaid.Load()) && dom.Inert(n) {
 		return
 	}
 	if b != nil && b.Kind != Inline && b.Style != nil && b.Node == n && x == b.X && y == b.Y &&

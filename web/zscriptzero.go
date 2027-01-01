@@ -558,6 +558,9 @@ func (z *Zero) scriptFocus(n *dom.Node) { z.focusOn(n, false, true) }
 // does; show: it's scrolled into view; visible: it shows that it has it.
 func (z *Zero) focusOn(n *dom.Node, show, visible bool) {
 	if n != nil {
+		if style.InertSaid.Load() {
+			z.scriptStyled() // (it may have stopped being inert just now)
+		}
 		if r := n.Shadow(); r != nil && r.ShadowInfo().DelegatesFocus {
 			for x := z.focusEl; x != nil; x = dom.FlatParentElement(x) {
 				if x == n && z.focusEl != n {
@@ -571,7 +574,7 @@ func (z *Zero) focusOn(n *dom.Node, show, visible bool) {
 			return
 		}
 		z.scriptStyled()
-		if !showsFor(n) || !n.Connected() {
+		if !showsFor(n) || !n.Connected() || dom.Inert(n) {
 			return
 		}
 	}

@@ -207,7 +207,7 @@ func (t *ariaTree) within(n *dom.Node) bool {
 	if h, ok := t.hid[n]; ok {
 		return h
 	}
-	h := gone(n) || n.HasAttr("inert")
+	h := gone(n) || n.InertSelf()
 	if o := t.owner[n]; !h && o != nil {
 		h = t.within(o)
 	} else if p := dom.FlatParent(n); !h && p != nil {
@@ -910,7 +910,7 @@ func (t *ariaTree) gather(b *strings.Builder, n *dom.Node, c naming) {
 			if x.IsScript() || x.IsStyle() || x.Is(atom.Template) || x.Is(atom.Noscript) {
 				return
 			}
-			if !c.all && (gone(x) || x.HasAttr("inert")) {
+			if !c.all && (gone(x) || x.InertSelf()) {
 				return
 			}
 			if x.Is(atom.Br) {

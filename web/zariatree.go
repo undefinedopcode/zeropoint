@@ -332,7 +332,7 @@ var webLeaves = roleSet(`button checkbox image link menuitem menuitemcheckbox me
 	separator slider spinbutton switch tab textbox searchbox math`)
 
 func (p *ariaPage) element(n *dom.Node, parent int) {
-	if n.IsScript() || n.IsStyle() || n.Is(atom.Template) || n.Is(atom.Head) || gone(n) || n.HasAttr("inert") {
+	if n.IsScript() || n.IsStyle() || n.Is(atom.Template) || n.Is(atom.Head) || gone(n) || n.InertSelf() {
 		return
 	}
 	if n.Is(atom.Br) {

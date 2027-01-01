@@ -248,7 +248,6 @@ func init() {
 		{"caret-shape", "auto", true, []string{"bar", "block", "underscore"}},
 		{"caret-animation", "auto", true, []string{"manual"}},
 		{"print-color-adjust", "economy", true, []string{"exact"}},
-		{"interactivity", "auto", true, []string{"inert"}},
 		{"line-break", "auto", true, []string{"loose", "normal", "strict", "anywhere"}},
 		{"-webkit-text-security", "none", true, []string{"disc", "circle", "square"}},
 		{"-webkit-user-drag", "auto", false, []string{"none", "element"}},

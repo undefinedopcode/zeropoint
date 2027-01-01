@@ -515,15 +515,26 @@ func (n *Node) unlink(c *Node) {
 	c.Parent, c.Prev, c.Next = nil, nil, nil
 }
 
-// Inert says whether n is inert: in an element with the inert
-// attribute, or (a modal dialog open) outside the topmost one.
+// StyledInert says whether n's style has it inert (interactivity), as the
+// style package, which sets it, has it.
+var StyledInert = func(n *Node) bool { return false }
+
+// InertSelf says whether n is itself what's inert, by its attribute or its
+// style.
+func (n *Node) InertSelf() bool {
+	return n.Type == ElementNode && (n.Namespace == "" && n.HasAttr("inert") || StyledInert(n))
+}
+
+// Inert says whether n is inert: in an element that is (whatever the
+// interactivity of what's between, as Chrome has it), or (a modal dialog
+// open) outside the topmost one.
 func Inert(n *Node) bool {
 	var d *Document
 	if n != nil {
 		d = n.doc
 	}
 	for x := n; x != nil; x = FlatParentElement(x) {
-		if x.Type == ElementNode && x.Namespace == "" && x.HasAttr("inert") {
+		if x.InertSelf() {
 			return true
 		}
 		if d != nil && x == d.Modal {
