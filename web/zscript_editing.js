@@ -265,7 +265,7 @@
   var cmds = null;
   function commands() {
     if (!cmds) {
-      var box = { getSelection: getSelection };
+      var box = { getSelection: getSelection, charUnits: host.charUnits };
       g.__host = box;
       try { host.loadCommands(); } finally { delete g.__host; }
       cmds = box.api;
@@ -276,12 +276,11 @@
   var inputTypes = { bold: "formatBold", italic: "formatItalic", underline: "formatUnderline", strikethrough: "formatStrikeThrough",
     superscript: "formatSuperscript", subscript: "formatSubscript", justifycenter: "formatJustifyCenter",
     justifyfull: "formatJustifyFull", justifyleft: "formatJustifyLeft", justifyright: "formatJustifyRight",
-    indent: "formatIndent", outdent: "formatOutdent", removeformat: "formatRemove", backcolor: "formatBackColor",
-    hilitecolor: "formatBackColor", forecolor: "formatFontColor", fontname: "formatFontName", createlink: "insertLink",
+    indent: "formatIndent", outdent: "formatOutdent", removeformat: "formatRemove", createlink: "insertLink",
     "delete": "deleteContentBackward", forwarddelete: "deleteContentForward", inserttext: "insertText",
     insertparagraph: "insertParagraph", insertlinebreak: "insertLineBreak", insertorderedlist: "insertOrderedList",
     insertunorderedlist: "insertUnorderedList", inserthorizontalrule: "insertHorizontalRule", undo: "historyUndo", redo: "historyRedo" };
-  var dataOf = { inserttext: true, backcolor: true, hilitecolor: true, forecolor: true, fontname: true, createlink: false };
+  var dataOf = { inserttext: true, createlink: true }; // (colours and fonts are told of with no type and no data, as in Chrome)
   var misc = { copy: true, cut: true, paste: true, defaultparagraphseparator: true, selectall: true, stylewithcss: true, usecss: true, redo: true, undo: true };
 
   // The undo history: each edit's mutations, and the selection before
@@ -430,11 +429,11 @@
         host.editField(f, v, 0, v.length);
         return true;
       case "delete":
-        if (a === b && a > 0) a -= /[\ud800-\udbff][\udc00-\udfff]$/.test(v.slice(0, a)) ? 2 : 1;
+        if (a === b && a > 0) a -= host.charUnits(v, a, false);
         edit(f, a, b, "", "delete", inputTypes[x], null);
         return true;
       case "forwarddelete":
-        if (a === b && b < v.length) b += /^[\ud800-\udbff][\udc00-\udfff]/.test(v.slice(b)) ? 2 : 1;
+        if (a === b && b < v.length) b += host.charUnits(v, b, true);
         edit(f, a, b, "", "forward", inputTypes[x], null);
         return true;
       case "insertparagraph": case "insertlinebreak":
@@ -628,22 +627,27 @@
       if (done) host.fireInput(outer(h0), "input", inputTypes[command], null, false);
       return done;
     }
-    if (!c.supported(command) || !c.enabled(command)) return false;
+    if (!c.supported(command) || !able(c, command)) return false;
     if (command === "selectall" && !host.selectStart(affected() || document.body || document.documentElement)) return true;
     var h = misc[command] ? null : affected();
     if (plain(affected())) {
       if (!plainOK[command]) return false;
       if (command === "inserthtml") { command = "inserttext"; value = textOf(value); }
     }
-    var ok;
+    var ok, quiet = bare() && /^(bold|italic|underline|strikethrough|subscript|superscript|(fore|back|hilite)color|font(name|size))$/.test(command); // (what's typed next will have it)
     executing++;
     if (command === "inserthtml") host.trustPass(value);
     try {
       ok = h ? recorded(h, function () { return c.exec(command, !!showUI, value); }) : c.exec(command, !!showUI, value);
     } finally { executing--; host.trustPass(); }
+    if (quiet) return ok;
     if (ok && h) host.fireInput(outer(h), "input", inputTypes[command] || "", dataOf[command] ? value : null, false);
     return ok;
   });
+  function bare() { var x = range0(); return !x || x.collapsed; }
+  // able is a command's being enabled: with a caret there's no formatting or
+  // link to take off.
+  function able(c, x) { return c.enabled(x) && !((x === "removeformat" || x === "unlink") && bare()); }
   var setting = { stylewithcss: true, usecss: true, defaultparagraphseparator: true }; // (what's no edit)
   function query(name, f, none) {
     docMethod(name, { [name]: function (command) {
@@ -667,11 +671,13 @@
       return f(commands(), command);
     } }[name]);
   }
-  query("queryCommandEnabled", function (c, x) { return c.supported(x) && c.enabled(x) && (plainOK[x] || !plain(affected())); }, false);
-  query("queryCommandIndeterm", function (c, x) { return c.supported(x) && c.indeterm(x); }, false);
+  query("queryCommandEnabled", function (c, x) { return c.supported(x) && able(c, x) && (plainOK[x] || !plain(affected())); }, false);
+  query("queryCommandIndeterm", function (c, x) { return c.supported(x) && !/color$|^font/.test(x) && c.indeterm(x); }, false);
   query("queryCommandState", function (c, x) { return c.supported(x) && c.state(x); }, false);
   query("queryCommandSupported", function (c, x) { return c.supported(x); }, false);
-  query("queryCommandValue", function (c, x) { return c.supported(x) ? String(c.value(x)) : ""; }, "");
+  var toggles = { bold: true, italic: true, underline: true, strikethrough: true, subscript: true, superscript: true };
+  query("queryCommandValue", function (c, x) { if (!c.supported(x)) return "";
+    return toggles[x] ? String(c.state(x)) : String(c.value(x)); }, "");
 
   // -------------------------------------------- the user's own editing --
   var userCommands = { insertFromPaste: "inserttext", insertFromDrop: "inserttext", deleteByCut: "delete", deleteByDrag: "delete", insertText: "inserttext", insertParagraph: "insertparagraph", insertLineBreak: "insertlinebreak",
@@ -681,12 +687,27 @@
   // targets is what gives an edit's target ranges, asked for: what's
   // selected, or what a deletion takes.
   var StaticRange = g.StaticRange;
+  // inText moves a range's ends, where they're between nodes, to the text
+  // that's first and last in it.
+  function inText(r) {
+    function first(n) { while (n && n.nodeType === 1 && n.firstChild) n = n.firstChild; return n; }
+    function last(n) { while (n && n.nodeType === 1 && n.lastChild) n = n.lastChild; return n; }
+    var a = r[0].nodeType === 1 && first(r[0].childNodes[r[1]]), b = r[2].nodeType === 1 && r[3] > 0 && last(r[2].childNodes[r[3] - 1]);
+    r = r.slice();
+    if (a && a.nodeType === 3) { r[0] = a; r[1] = 0; }
+    if (b && b.nodeType === 3) { r[2] = b; r[3] = b.data.length; }
+    return r;
+  }
   function targets(inputType) {
     var x = range0();
     if (!x) return null;
-    var at = [x.startContainer, x.startOffset, x.endContainer, x.endOffset], m = x.collapsed && /^delete(Content|Word)(Backward|Forward)$/.exec(inputType);
+    var x0 = x.collapsed, at = [x.startContainer, x.startOffset, x.endContainer, x.endOffset], m = x.collapsed && /^delete(Content|Word)(Backward|Forward)$/.exec(inputType);
     return function () {
       var r = m && host.selAhead(m[1] === "Word" ? "word" : "character", m[2] === "Forward", at[0], at[1]) || at;
+      if (m && m[1] === "Content" && m[2] === "Backward" && r[2].nodeType === 3 && r[0] === r[2]) {
+        r[1] = Math.max(r[1], r[3] - host.charUnits(r[2].data, r[3], false));
+      }
+      if (!x0) r = inText(r);
       return [new StaticRange({ startContainer: r[0], startOffset: r[1], endContainer: r[2], endOffset: r[3] })];
     };
   }
@@ -719,9 +740,10 @@
     if (sel0 && !sel0.collapsed) inputType = inputType.replace(/^deleteWord/, "deleteContent");
     var hasData = inputType === "insertText" || inputType === "insertFromPaste" || inputType === "insertFromDrop";
     if (inputType === "historyUndo" || inputType === "historyRedo") {
-      if (!(inputType === "historyUndo" ? undos : redos).length) return;
       if (!host.fireInput(t, "beforeinput", inputType, null, true)) return;
-      if (inputType === "historyUndo" ? undo() : redo()) host.fireInput(t, "input", inputType, null, false);
+      // (told of even when there's nothing to undo)
+      if (inputType === "historyUndo") undo(); else redo();
+      host.fireInput(t, "input", inputType, null, false);
       return;
     }
     // (What's put in an editor may be more than text: the event has it as
@@ -737,7 +759,7 @@
     if (!h.isConnected || host.editingHost(h) !== h && !h.isContentEditable) return;
     var c = commands(), cmd = userCommands[inputType];
     if (!cmd) return;
-    var ok, before = selNow();
+    var ok, before = selNow(), undoable = undos[undos.length - 1];
     if (inputType === "insertFromPaste") { // (formatted, without its scripts; nothing if it's only files)
       var clean = html && !plain(h) ? host.cleanHTML(html) : "";
       if (clean) { cmd = "inserthtml"; data = clean; }
@@ -758,6 +780,7 @@
         return c.exec(cmd, false, hasData ? data : "");
       });
     } finally { executing--; }
+    if (ok && /^delete/.test(inputType) && h.textContent && undos[undos.length - 1] === undoable) return; // (nothing to delete)
     if (ok) host.fireInput(t, "input", inputType, told, false, dt);
   }
 

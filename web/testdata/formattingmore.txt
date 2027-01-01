@@ -1,0 +1,399 @@
+bold foo[bar]baz => foo<b>bar</b>baz true formatBold=null | bar:0 bar:3 | true true false
+italic foo[bar]baz => foo<i>bar</i>baz true formatItalic=null | bar:0 bar:3 | true true false
+underline foo[bar]baz => foo<u>bar</u>baz true formatUnderline=null | bar:0 bar:3 | true true false
+strikeThrough foo[bar]baz => foo<strike>bar</strike>baz true formatStrikeThrough=null | bar:0 bar:3 | true true false
+subscript foo[bar]baz => foo<sub>bar</sub>baz true formatSubscript=null | bar:0 bar:3 | true true false
+superscript foo[bar]baz => foo<sup>bar</sup>baz true formatSuperscript=null | bar:0 bar:3 | true true false
+foreColor foo[bar]baz => foo<font color="#00ff00">bar</font>baz true =null | bar:0 bar:3 | false rgb(0, 255, 0) false
+backColor foo[bar]baz => foo<span style="background-color: rgb(255, 0, 0);">bar</span>baz true =null | bar:0 bar:3 | false rgb(255, 0, 0) false
+fontSize foo[bar]baz => foo<font size="5">bar</font>baz true =null | bar:0 bar:3 | false 5 false
+fontName foo[bar]baz => foo<font face="serif">bar</font>baz true =null | bar:0 bar:3 | false serif false
+removeFormat foo[bar]baz => foobarbaz true formatRemove=null | bar:0 bar:3 | false  false
+createLink foo[bar]baz => foo<a href="http://e/">bar</a>baz true insertLink=http://e/ | bar:0 bar:3 | false  false
+unlink foo[bar]baz => foobarbaz true =null | bar:0 bar:3 | false  false
+bold foo<sub>[bar]</sub>baz => foo<sub><b>bar</b></sub>baz true formatBold=null | bar:0 bar:3 | true true false
+italic foo<sub>[bar]</sub>baz => foo<sub><i>bar</i></sub>baz true formatItalic=null | bar:0 bar:3 | true true false
+underline foo<sub>[bar]</sub>baz => foo<sub><u>bar</u></sub>baz true formatUnderline=null | bar:0 bar:3 | true true false
+strikeThrough foo<sub>[bar]</sub>baz => foo<sub><strike>bar</strike></sub>baz true formatStrikeThrough=null | bar:0 bar:3 | true true false
+subscript foo<sub>[bar]</sub>baz => foobarbaz true formatSubscript=null | bar:0 bar:3 | false false false
+superscript foo<sub>[bar]</sub>baz => foo<sup>bar</sup>baz true formatSuperscript=null | bar:0 bar:3 | true true false
+foreColor foo<sub>[bar]</sub>baz => foo<sub><font color="#00ff00">bar</font></sub>baz true =null | bar:0 bar:3 | false rgb(0, 255, 0) false
+backColor foo<sub>[bar]</sub>baz => foo<sub style="background-color: rgb(255, 0, 0);">bar</sub>baz true =null | bar:0 bar:3 | false rgb(255, 0, 0) false
+fontSize foo<sub>[bar]</sub>baz => foo<sub><font size="5">bar</font></sub>baz true =null | bar:0 bar:3 | false 5 false
+fontName foo<sub>[bar]</sub>baz => foo<sub><font face="serif">bar</font></sub>baz true =null | bar:0 bar:3 | false serif false
+removeFormat foo<sub>[bar]</sub>baz => foobarbaz true formatRemove=null | bar:0 bar:3 | false  false
+createLink foo<sub>[bar]</sub>baz => foo<sub><a href="http://e/">bar</a></sub>baz true insertLink=http://e/ | bar:0 bar:3 | false  false
+unlink foo<sub>[bar]</sub>baz => foo<sub>bar</sub>baz true =null | bar:0 bar:3 | false  false
+bold foo<sub>b<sub>[a]</sub>r</sub>baz => foo<sub>b<sub><b>a</b></sub>r</sub>baz true formatBold=null | a:0 a:1 | true true false
+italic foo<sub>b<sub>[a]</sub>r</sub>baz => foo<sub>b<sub><i>a</i></sub>r</sub>baz true formatItalic=null | a:0 a:1 | true true false
+underline foo<sub>b<sub>[a]</sub>r</sub>baz => foo<sub>b<sub><u>a</u></sub>r</sub>baz true formatUnderline=null | a:0 a:1 | true true false
+strikeThrough foo<sub>b<sub>[a]</sub>r</sub>baz => foo<sub>b<sub><strike>a</strike></sub>r</sub>baz true formatStrikeThrough=null | a:0 a:1 | true true false
+subscript foo<sub>b<sub>[a]</sub>r</sub>baz => foo<sub style="vertical-align: sub;">b</sub>a<sub>r</sub>baz true formatSubscript=null | a:0 a:1 | false false false
+superscript foo<sub>b<sub>[a]</sub>r</sub>baz => foo<sub style="vertical-align: sub;">b</sub><sup>a</sup><sub>r</sub>baz true formatSuperscript=null | a:0 a:1 | true true false
+foreColor foo<sub>b<sub>[a]</sub>r</sub>baz => foo<sub>b<sub><font color="#00ff00">a</font></sub>r</sub>baz true =null | a:0 a:1 | false rgb(0, 255, 0) false
+backColor foo<sub>b<sub>[a]</sub>r</sub>baz => foo<sub>b<sub style="background-color: rgb(255, 0, 0);">a</sub>r</sub>baz true =null | a:0 a:1 | false rgb(255, 0, 0) false
+fontSize foo<sub>b<sub>[a]</sub>r</sub>baz => foo<sub>b<sub><font size="5">a</font></sub>r</sub>baz true =null | a:0 a:1 | false 5 false
+fontName foo<sub>b<sub>[a]</sub>r</sub>baz => foo<sub>b<sub><font face="serif">a</font></sub>r</sub>baz true =null | a:0 a:1 | false serif false
+removeFormat foo<sub>b<sub>[a]</sub>r</sub>baz => foo<sub>b</sub>a<sub>r</sub>baz true formatRemove=null | a:0 a:1 | false  false
+createLink foo<sub>b<sub>[a]</sub>r</sub>baz => foo<sub>b<sub><a href="http://e/">a</a></sub>r</sub>baz true insertLink=http://e/ | a:0 a:1 | false  false
+unlink foo<sub>b<sub>[a]</sub>r</sub>baz => foo<sub>b<sub>a</sub>r</sub>baz true =null | a:0 a:1 | false  false
+bold foo<sup>b[a]r</sup>baz => foo<sup>b<b>a</b>r</sup>baz true formatBold=null | a:0 a:1 | true true false
+italic foo<sup>b[a]r</sup>baz => foo<sup>b<i>a</i>r</sup>baz true formatItalic=null | a:0 a:1 | true true false
+underline foo<sup>b[a]r</sup>baz => foo<sup>b<u>a</u>r</sup>baz true formatUnderline=null | a:0 a:1 | true true false
+strikeThrough foo<sup>b[a]r</sup>baz => foo<sup>b<strike>a</strike>r</sup>baz true formatStrikeThrough=null | a:0 a:1 | true true false
+subscript foo<sup>b[a]r</sup>baz => foo<sup>b</sup><sub>a</sub><sup>r</sup>baz true formatSubscript=null | a:0 a:1 | true true false
+superscript foo<sup>b[a]r</sup>baz => foo<sup>b</sup>a<sup>r</sup>baz true formatSuperscript=null | a:0 a:1 | false false false
+foreColor foo<sup>b[a]r</sup>baz => foo<sup>b<font color="#00ff00">a</font>r</sup>baz true =null | a:0 a:1 | false rgb(0, 255, 0) false
+backColor foo<sup>b[a]r</sup>baz => foo<sup>b<span style="background-color: rgb(255, 0, 0);">a</span>r</sup>baz true =null | a:0 a:1 | false rgb(255, 0, 0) false
+fontSize foo<sup>b[a]r</sup>baz => foo<sup>b<font size="5">a</font>r</sup>baz true =null | a:0 a:1 | false 5 false
+fontName foo<sup>b[a]r</sup>baz => foo<sup>b<font face="serif">a</font>r</sup>baz true =null | a:0 a:1 | false serif false
+removeFormat foo<sup>b[a]r</sup>baz => foo<sup>b</sup>a<sup>r</sup>baz true formatRemove=null | a:0 a:1 | false  false
+createLink foo<sup>b[a]r</sup>baz => foo<sup>b<a href="http://e/">a</a>r</sup>baz true insertLink=http://e/ | a:0 a:1 | false  false
+unlink foo<sup>b[a]r</sup>baz => foo<sup>bar</sup>baz true =null | a:0 a:1 | false  false
+bold <p style="background-color:red">foo<span style="background-color:tan">b[ar]</span>baz</p> => <p style="background-color:red">foo<span style="background-color:tan">b<b>ar</b></span>baz</p> true formatBold=null | ar:0 ar:2 | true true false
+italic <p style="background-color:red">foo<span style="background-color:tan">b[ar]</span>baz</p> => <p style="background-color:red">foo<span style="background-color:tan">b<i>ar</i></span>baz</p> true formatItalic=null | ar:0 ar:2 | true true false
+underline <p style="background-color:red">foo<span style="background-color:tan">b[ar]</span>baz</p> => <p style="background-color:red">foo<span style="background-color:tan">b<u>ar</u></span>baz</p> true formatUnderline=null | ar:0 ar:2 | true true false
+strikeThrough <p style="background-color:red">foo<span style="background-color:tan">b[ar]</span>baz</p> => <p style="background-color:red">foo<span style="background-color:tan">b<strike>ar</strike></span>baz</p> true formatStrikeThrough=null | ar:0 ar:2 | true true false
+subscript <p style="background-color:red">foo<span style="background-color:tan">b[ar]</span>baz</p> => <p style="background-color:red">foo<span style="background-color:tan">b<sub>ar</sub></span>baz</p> true formatSubscript=null | ar:0 ar:2 | true true false
+superscript <p style="background-color:red">foo<span style="background-color:tan">b[ar]</span>baz</p> => <p style="background-color:red">foo<span style="background-color:tan">b<sup>ar</sup></span>baz</p> true formatSuperscript=null | ar:0 ar:2 | true true false
+foreColor <p style="background-color:red">foo<span style="background-color:tan">b[ar]</span>baz</p> => <p style="background-color:red">foo<span style="background-color:tan">b<font color="#00ff00">ar</font></span>baz</p> true =null | ar:0 ar:2 | false rgb(0, 255, 0) false
+backColor <p style="background-color:red">foo<span style="background-color:tan">b[ar]</span>baz</p> => <p style="background-color:red">foo<span style="background-color:tan">b</span>arbaz</p> true =null | ar:0 ar:2 | false rgb(255, 0, 0) false
+fontSize <p style="background-color:red">foo<span style="background-color:tan">b[ar]</span>baz</p> => <p style="background-color:red">foo<span style="background-color:tan">b<font size="5">ar</font></span>baz</p> true =null | ar:0 ar:2 | false 5 false
+fontName <p style="background-color:red">foo<span style="background-color:tan">b[ar]</span>baz</p> => <p style="background-color:red">foo<span style="background-color:tan">b<font face="serif">ar</font></span>baz</p> true =null | ar:0 ar:2 | false serif false
+removeFormat <p style="background-color:red">foo<span style="background-color:tan">b[ar]</span>baz</p> => <p style="background-color:red">foo<span style="background-color:tan">b</span>arbaz</p> true formatRemove=null | ar:0 ar:2 | false  false
+createLink <p style="background-color:red">foo<span style="background-color:tan">b[ar]</span>baz</p> => <p style="background-color:red">foo<span style="background-color:tan">b<a href="http://e/">ar</a></span>baz</p> true insertLink=http://e/ | ar:0 ar:2 | false  false
+unlink <p style="background-color:red">foo<span style="background-color:tan">b[ar]</span>baz</p> => <p style="background-color:red">foo<span style="background-color:tan">bar</span>baz</p> true =null | ar:0 ar:2 | false  false
+bold <p style="background-color:red">foo[bar]baz</p> => <p style="background-color:red">foo<b>bar</b>baz</p> true formatBold=null | bar:0 bar:3 | true true false
+italic <p style="background-color:red">foo[bar]baz</p> => <p style="background-color:red">foo<i>bar</i>baz</p> true formatItalic=null | bar:0 bar:3 | true true false
+underline <p style="background-color:red">foo[bar]baz</p> => <p style="background-color:red">foo<u>bar</u>baz</p> true formatUnderline=null | bar:0 bar:3 | true true false
+strikeThrough <p style="background-color:red">foo[bar]baz</p> => <p style="background-color:red">foo<strike>bar</strike>baz</p> true formatStrikeThrough=null | bar:0 bar:3 | true true false
+subscript <p style="background-color:red">foo[bar]baz</p> => <p style="background-color:red">foo<sub>bar</sub>baz</p> true formatSubscript=null | bar:0 bar:3 | true true false
+superscript <p style="background-color:red">foo[bar]baz</p> => <p style="background-color:red">foo<sup>bar</sup>baz</p> true formatSuperscript=null | bar:0 bar:3 | true true false
+foreColor <p style="background-color:red">foo[bar]baz</p> => <p style="background-color:red">foo<font color="#00ff00">bar</font>baz</p> true =null | bar:0 bar:3 | false rgb(0, 255, 0) false
+backColor <p style="background-color:red">foo[bar]baz</p> => <p style="background-color:red">foo<span style="background-color: rgb(255, 0, 0);">bar</span>baz</p> true =null | bar:0 bar:3 | false rgb(255, 0, 0) false
+fontSize <p style="background-color:red">foo[bar]baz</p> => <p style="background-color:red">foo<font size="5">bar</font>baz</p> true =null | bar:0 bar:3 | false 5 false
+fontName <p style="background-color:red">foo[bar]baz</p> => <p style="background-color:red">foo<font face="serif">bar</font>baz</p> true =null | bar:0 bar:3 | false serif false
+removeFormat <p style="background-color:red">foo[bar]baz</p> => <p style="background-color:red">foobarbaz</p> true formatRemove=null | bar:0 bar:3 | false  false
+createLink <p style="background-color:red">foo[bar]baz</p> => <p style="background-color:red">foo<a href="http://e/">bar</a>baz</p> true insertLink=http://e/ | bar:0 bar:3 | false  false
+unlink <p style="background-color:red">foo[bar]baz</p> => <p style="background-color:red">foobarbaz</p> true =null | bar:0 bar:3 | false  false
+bold <font color="#00ff00">[foo]</font> => <font color="#00ff00"><b>foo</b></font> true formatBold=null | foo:0 foo:3 | true true false
+italic <font color="#00ff00">[foo]</font> => <font color="#00ff00"><i>foo</i></font> true formatItalic=null | foo:0 foo:3 | true true false
+underline <font color="#00ff00">[foo]</font> => <font color="#00ff00"><u>foo</u></font> true formatUnderline=null | foo:0 foo:3 | true true false
+strikeThrough <font color="#00ff00">[foo]</font> => <font color="#00ff00"><strike>foo</strike></font> true formatStrikeThrough=null | foo:0 foo:3 | true true false
+subscript <font color="#00ff00">[foo]</font> => <font color="#00ff00"><sub>foo</sub></font> true formatSubscript=null | foo:0 foo:3 | true true false
+superscript <font color="#00ff00">[foo]</font> => <font color="#00ff00"><sup>foo</sup></font> true formatSuperscript=null | foo:0 foo:3 | true true false
+foreColor <font color="#00ff00">[foo]</font> => <font color="#00ff00">foo</font> true =null | foo:0 foo:3 | false rgb(0, 255, 0) false
+backColor <font color="#00ff00">[foo]</font> => <font color="#00ff00" style="background-color: rgb(255, 0, 0);">foo</font> true =null | foo:0 foo:3 | false rgb(255, 0, 0) false
+fontSize <font color="#00ff00">[foo]</font> => <font color="#00ff00" size="5">foo</font> true =null | foo:0 foo:3 | false 5 false
+fontName <font color="#00ff00">[foo]</font> => <font color="#00ff00" face="serif">foo</font> true =null | foo:0 foo:3 | false serif false
+removeFormat <font color="#00ff00">[foo]</font> => foo true formatRemove=null | foo:0 foo:3 | false  false
+createLink <font color="#00ff00">[foo]</font> => <font color="#00ff00"><a href="http://e/">foo</a></font> true insertLink=http://e/ | foo:0 foo:3 | false  false
+unlink <font color="#00ff00">[foo]</font> => <font color="#00ff00">foo</font> true =null | foo:0 foo:3 | false  false
+bold <font color="lime">[foo]</font> => <font color="lime"><b>foo</b></font> true formatBold=null | foo:0 foo:3 | true true false
+italic <font color="lime">[foo]</font> => <font color="lime"><i>foo</i></font> true formatItalic=null | foo:0 foo:3 | true true false
+underline <font color="lime">[foo]</font> => <font color="lime"><u>foo</u></font> true formatUnderline=null | foo:0 foo:3 | true true false
+strikeThrough <font color="lime">[foo]</font> => <font color="lime"><strike>foo</strike></font> true formatStrikeThrough=null | foo:0 foo:3 | true true false
+subscript <font color="lime">[foo]</font> => <font color="lime"><sub>foo</sub></font> true formatSubscript=null | foo:0 foo:3 | true true false
+superscript <font color="lime">[foo]</font> => <font color="lime"><sup>foo</sup></font> true formatSuperscript=null | foo:0 foo:3 | true true false
+foreColor <font color="lime">[foo]</font> => <font color="#00ff00">foo</font> true =null | foo:0 foo:3 | false rgb(0, 255, 0) false
+backColor <font color="lime">[foo]</font> => <font color="lime" style="background-color: rgb(255, 0, 0);">foo</font> true =null | foo:0 foo:3 | false rgb(255, 0, 0) false
+fontSize <font color="lime">[foo]</font> => <font color="lime" size="5">foo</font> true =null | foo:0 foo:3 | false 5 false
+fontName <font color="lime">[foo]</font> => <font color="lime" face="serif">foo</font> true =null | foo:0 foo:3 | false serif false
+removeFormat <font color="lime">[foo]</font> => foo true formatRemove=null | foo:0 foo:3 | false  false
+createLink <font color="lime">[foo]</font> => <font color="lime"><a href="http://e/">foo</a></font> true insertLink=http://e/ | foo:0 foo:3 | false  false
+unlink <font color="lime">[foo]</font> => <font color="lime">foo</font> true =null | foo:0 foo:3 | false  false
+bold <font color="lime">f[o]o</font> => <font color="lime">f<b>o</b>o</font> true formatBold=null | o:0 o:1 | true true false
+italic <font color="lime">f[o]o</font> => <font color="lime">f<i>o</i>o</font> true formatItalic=null | o:0 o:1 | true true false
+underline <font color="lime">f[o]o</font> => <font color="lime">f<u>o</u>o</font> true formatUnderline=null | o:0 o:1 | true true false
+strikeThrough <font color="lime">f[o]o</font> => <font color="lime">f<strike>o</strike>o</font> true formatStrikeThrough=null | o:0 o:1 | true true false
+subscript <font color="lime">f[o]o</font> => <font color="lime">f<sub>o</sub>o</font> true formatSubscript=null | o:0 o:1 | true true false
+superscript <font color="lime">f[o]o</font> => <font color="lime">f<sup>o</sup>o</font> true formatSuperscript=null | o:0 o:1 | true true false
+foreColor <font color="lime">f[o]o</font> => <font color="lime">f</font><font color="#00ff00">o</font><font color="lime">o</font> true =null | o:0 o:1 | false rgb(0, 255, 0) false
+backColor <font color="lime">f[o]o</font> => <font color="lime">f<span style="background-color: rgb(255, 0, 0);">o</span>o</font> true =null | o:0 o:1 | false rgb(255, 0, 0) false
+fontSize <font color="lime">f[o]o</font> => <font color="lime">f<font size="5">o</font>o</font> true =null | o:0 o:1 | false 5 false
+fontName <font color="lime">f[o]o</font> => <font color="lime">f<font face="serif">o</font>o</font> true =null | o:0 o:1 | false serif false
+removeFormat <font color="lime">f[o]o</font> => <font color="lime">f</font>o<font color="lime">o</font> true formatRemove=null | o:0 o:1 | false  false
+createLink <font color="lime">f[o]o</font> => <font color="lime">f<a href="http://e/">o</a>o</font> true insertLink=http://e/ | o:0 o:1 | false  false
+unlink <font color="lime">f[o]o</font> => <font color="lime">foo</font> true =null | o:0 o:1 | false  false
+bold <font color="#00ff00">f[o]o</font> => <font color="#00ff00">f<b>o</b>o</font> true formatBold=null | o:0 o:1 | true true false
+italic <font color="#00ff00">f[o]o</font> => <font color="#00ff00">f<i>o</i>o</font> true formatItalic=null | o:0 o:1 | true true false
+underline <font color="#00ff00">f[o]o</font> => <font color="#00ff00">f<u>o</u>o</font> true formatUnderline=null | o:0 o:1 | true true false
+strikeThrough <font color="#00ff00">f[o]o</font> => <font color="#00ff00">f<strike>o</strike>o</font> true formatStrikeThrough=null | o:0 o:1 | true true false
+subscript <font color="#00ff00">f[o]o</font> => <font color="#00ff00">f<sub>o</sub>o</font> true formatSubscript=null | o:0 o:1 | true true false
+superscript <font color="#00ff00">f[o]o</font> => <font color="#00ff00">f<sup>o</sup>o</font> true formatSuperscript=null | o:0 o:1 | true true false
+foreColor <font color="#00ff00">f[o]o</font> => <font color="#00ff00">foo</font> true =null | o:0 o:1 | false rgb(0, 255, 0) false
+backColor <font color="#00ff00">f[o]o</font> => <font color="#00ff00">f<span style="background-color: rgb(255, 0, 0);">o</span>o</font> true =null | o:0 o:1 | false rgb(255, 0, 0) false
+fontSize <font color="#00ff00">f[o]o</font> => <font color="#00ff00">f<font size="5">o</font>o</font> true =null | o:0 o:1 | false 5 false
+fontName <font color="#00ff00">f[o]o</font> => <font color="#00ff00">f<font face="serif">o</font>o</font> true =null | o:0 o:1 | false serif false
+removeFormat <font color="#00ff00">f[o]o</font> => <font color="#00ff00">f</font>o<font color="#00ff00">o</font> true formatRemove=null | o:0 o:1 | false  false
+createLink <font color="#00ff00">f[o]o</font> => <font color="#00ff00">f<a href="http://e/">o</a>o</font> true insertLink=http://e/ | o:0 o:1 | false  false
+unlink <font color="#00ff00">f[o]o</font> => <font color="#00ff00">foo</font> true =null | o:0 o:1 | false  false
+bold <span style="color:lime">f[o]o</span> => <span style="color:lime">f<b>o</b>o</span> true formatBold=null | o:0 o:1 | true true false
+italic <span style="color:lime">f[o]o</span> => <span style="color:lime">f<i>o</i>o</span> true formatItalic=null | o:0 o:1 | true true false
+underline <span style="color:lime">f[o]o</span> => <span style="color:lime">f<u>o</u>o</span> true formatUnderline=null | o:0 o:1 | true true false
+strikeThrough <span style="color:lime">f[o]o</span> => <span style="color:lime">f<strike>o</strike>o</span> true formatStrikeThrough=null | o:0 o:1 | true true false
+subscript <span style="color:lime">f[o]o</span> => <span style="color:lime">f<sub>o</sub>o</span> true formatSubscript=null | o:0 o:1 | true true false
+superscript <span style="color:lime">f[o]o</span> => <span style="color:lime">f<sup>o</sup>o</span> true formatSuperscript=null | o:0 o:1 | true true false
+foreColor <span style="color:lime">f[o]o</span> => <span style="color:lime">f</span><font color="#00ff00">o</font><span style="color:lime">o</span> true =null | o:0 o:1 | false rgb(0, 255, 0) false
+backColor <span style="color:lime">f[o]o</span> => <span style="color:lime">f<span style="background-color: rgb(255, 0, 0);">o</span>o</span> true =null | o:0 o:1 | false rgb(255, 0, 0) false
+fontSize <span style="color:lime">f[o]o</span> => <span style="color:lime">f<font size="5">o</font>o</span> true =null | o:0 o:1 | false 5 false
+fontName <span style="color:lime">f[o]o</span> => <span style="color:lime">f<font face="serif">o</font>o</span> true =null | o:0 o:1 | false serif false
+removeFormat <span style="color:lime">f[o]o</span> => <span style="color:lime">f</span>o<span style="color:lime">o</span> true formatRemove=null | o:0 o:1 | false  false
+createLink <span style="color:lime">f[o]o</span> => <span style="color:lime">f<a href="http://e/">o</a>o</span> true insertLink=http://e/ | o:0 o:1 | false  false
+unlink <span style="color:lime">f[o]o</span> => <span style="color:lime">foo</span> true =null | o:0 o:1 | false  false
+bold <span style="color:#00ff00">[foo]</span> => <span style="color:#00ff00"><b>foo</b></span> true formatBold=null | foo:0 foo:3 | true true false
+italic <span style="color:#00ff00">[foo]</span> => <span style="color:#00ff00"><i>foo</i></span> true formatItalic=null | foo:0 foo:3 | true true false
+underline <span style="color:#00ff00">[foo]</span> => <span style="color:#00ff00"><u>foo</u></span> true formatUnderline=null | foo:0 foo:3 | true true false
+strikeThrough <span style="color:#00ff00">[foo]</span> => <span style="color:#00ff00"><strike>foo</strike></span> true formatStrikeThrough=null | foo:0 foo:3 | true true false
+subscript <span style="color:#00ff00">[foo]</span> => <span style="color:#00ff00"><sub>foo</sub></span> true formatSubscript=null | foo:0 foo:3 | true true false
+superscript <span style="color:#00ff00">[foo]</span> => <span style="color:#00ff00"><sup>foo</sup></span> true formatSuperscript=null | foo:0 foo:3 | true true false
+foreColor <span style="color:#00ff00">[foo]</span> => <font color="#00ff00">foo</font> true =null | foo:0 foo:3 | false rgb(0, 255, 0) false
+backColor <span style="color:#00ff00">[foo]</span> => <span style="color: rgb(0, 255, 0); background-color: rgb(255, 0, 0);">foo</span> true =null | foo:0 foo:3 | false rgb(255, 0, 0) false
+fontSize <span style="color:#00ff00">[foo]</span> => <span style="color:#00ff00"><font size="5">foo</font></span> true =null | foo:0 foo:3 | false 5 false
+fontName <span style="color:#00ff00">[foo]</span> => <span style="color:#00ff00"><font face="serif">foo</font></span> true =null | foo:0 foo:3 | false serif false
+removeFormat <span style="color:#00ff00">[foo]</span> => foo true formatRemove=null | foo:0 foo:3 | false  false
+createLink <span style="color:#00ff00">[foo]</span> => <span style="color:#00ff00"><a href="http://e/">foo</a></span> true insertLink=http://e/ | foo:0 foo:3 | false  false
+unlink <span style="color:#00ff00">[foo]</span> => <span style="color:#00ff00">foo</span> true =null | foo:0 foo:3 | false  false
+bold <p style="color:lime">f[o]o</p> => <p style="color:lime">f<b>o</b>o</p> true formatBold=null | o:0 o:1 | true true false
+italic <p style="color:lime">f[o]o</p> => <p style="color:lime">f<i>o</i>o</p> true formatItalic=null | o:0 o:1 | true true false
+underline <p style="color:lime">f[o]o</p> => <p style="color:lime">f<u>o</u>o</p> true formatUnderline=null | o:0 o:1 | true true false
+strikeThrough <p style="color:lime">f[o]o</p> => <p style="color:lime">f<strike>o</strike>o</p> true formatStrikeThrough=null | o:0 o:1 | true true false
+subscript <p style="color:lime">f[o]o</p> => <p style="color:lime">f<sub>o</sub>o</p> true formatSubscript=null | o:0 o:1 | true true false
+superscript <p style="color:lime">f[o]o</p> => <p style="color:lime">f<sup>o</sup>o</p> true formatSuperscript=null | o:0 o:1 | true true false
+foreColor <p style="color:lime">f[o]o</p> => <p><span style="color: lime;">f</span><font color="#00ff00">oo</font></p> true =null | o:0 o:1 | false rgb(0, 255, 0) false
+backColor <p style="color:lime">f[o]o</p> => <p style="color:lime">f<span style="background-color: rgb(255, 0, 0);">o</span>o</p> true =null | o:0 o:1 | false rgb(255, 0, 0) false
+fontSize <p style="color:lime">f[o]o</p> => <p style="color:lime">f<font size="5">o</font>o</p> true =null | o:0 o:1 | false 5 false
+fontName <p style="color:lime">f[o]o</p> => <p style="color:lime">f<font face="serif">o</font>o</p> true =null | o:0 o:1 | false serif false
+removeFormat <p style="color:lime">f[o]o</p> => <p><span style="color: lime;">f</span>o<font color="#00ff00">o</font></p> true formatRemove=null | o:0 o:1 | false  false
+createLink <p style="color:lime">f[o]o</p> => <p style="color:lime">f<a href="http://e/">o</a>o</p> true insertLink=http://e/ | o:0 o:1 | false  false
+unlink <p style="color:lime">f[o]o</p> => <p style="color:lime">foo</p> true =null | o:0 o:1 | false  false
+bold <p style="color:lime"><font color="red">f[o]o</font></p> => <p style="color:lime"><font color="red">f<b>o</b>o</font></p> true formatBold=null | o:0 o:1 | true true false
+italic <p style="color:lime"><font color="red">f[o]o</font></p> => <p style="color:lime"><font color="red">f<i>o</i>o</font></p> true formatItalic=null | o:0 o:1 | true true false
+underline <p style="color:lime"><font color="red">f[o]o</font></p> => <p style="color:lime"><font color="red">f<u>o</u>o</font></p> true formatUnderline=null | o:0 o:1 | true true false
+strikeThrough <p style="color:lime"><font color="red">f[o]o</font></p> => <p style="color:lime"><font color="red">f<strike>o</strike>o</font></p> true formatStrikeThrough=null | o:0 o:1 | true true false
+subscript <p style="color:lime"><font color="red">f[o]o</font></p> => <p style="color:lime"><font color="red">f<sub>o</sub>o</font></p> true formatSubscript=null | o:0 o:1 | true true false
+superscript <p style="color:lime"><font color="red">f[o]o</font></p> => <p style="color:lime"><font color="red">f<sup>o</sup>o</font></p> true formatSuperscript=null | o:0 o:1 | true true false
+foreColor <p style="color:lime"><font color="red">f[o]o</font></p> => <p><font color="red" style="color: lime;">f</font><font color="#00ff00">o</font><font color="red" style="color: lime;">o</font></p> true =null | o:0 o:1 | false rgb(0, 255, 0) false
+backColor <p style="color:lime"><font color="red">f[o]o</font></p> => <p style="color:lime"><font color="red">f<span style="background-color: rgb(255, 0, 0);">o</span>o</font></p> true =null | o:0 o:1 | false rgb(255, 0, 0) false
+fontSize <p style="color:lime"><font color="red">f[o]o</font></p> => <p style="color:lime"><font color="red">f<font size="5">o</font>o</font></p> true =null | o:0 o:1 | false 5 false
+fontName <p style="color:lime"><font color="red">f[o]o</font></p> => <p style="color:lime"><font color="red">f<font face="serif">o</font>o</font></p> true =null | o:0 o:1 | false serif false
+removeFormat <p style="color:lime"><font color="red">f[o]o</font></p> => <p><font color="red" style="color: lime;">f</font>o<font color="red" style="color: lime;">o</font></p> true formatRemove=null | o:0 o:1 | false  false
+createLink <p style="color:lime"><font color="red">f[o]o</font></p> => <p style="color:lime"><font color="red">f<a href="http://e/">o</a>o</font></p> true insertLink=http://e/ | o:0 o:1 | false  false
+unlink <p style="color:lime"><font color="red">f[o]o</font></p> => <p style="color:lime"><font color="red">foo</font></p> true =null | o:0 o:1 | false  false
+bold <b style="font-weight:bold">[foo]</b> => foo true formatBold=null | foo:0 foo:3 | false false false
+italic <b style="font-weight:bold">[foo]</b> => <b style="font-weight:bold"><i>foo</i></b> true formatItalic=null | foo:0 foo:3 | true true false
+underline <b style="font-weight:bold">[foo]</b> => <b style="font-weight:bold"><u>foo</u></b> true formatUnderline=null | foo:0 foo:3 | true true false
+strikeThrough <b style="font-weight:bold">[foo]</b> => <b style="font-weight:bold"><strike>foo</strike></b> true formatStrikeThrough=null | foo:0 foo:3 | true true false
+subscript <b style="font-weight:bold">[foo]</b> => <b style="font-weight:bold"><sub>foo</sub></b> true formatSubscript=null | foo:0 foo:3 | true true false
+superscript <b style="font-weight:bold">[foo]</b> => <b style="font-weight:bold"><sup>foo</sup></b> true formatSuperscript=null | foo:0 foo:3 | true true false
+foreColor <b style="font-weight:bold">[foo]</b> => <b style="font-weight:bold"><font color="#00ff00">foo</font></b> true =null | foo:0 foo:3 | false rgb(0, 255, 0) false
+backColor <b style="font-weight:bold">[foo]</b> => <b style="font-weight: bold; background-color: rgb(255, 0, 0);">foo</b> true =null | foo:0 foo:3 | false rgb(255, 0, 0) false
+fontSize <b style="font-weight:bold">[foo]</b> => <b style="font-weight:bold"><font size="5">foo</font></b> true =null | foo:0 foo:3 | false 5 false
+fontName <b style="font-weight:bold">[foo]</b> => <b style="font-weight:bold"><font face="serif">foo</font></b> true =null | foo:0 foo:3 | false serif false
+removeFormat <b style="font-weight:bold">[foo]</b> => foo true formatRemove=null | foo:0 foo:3 | false  false
+createLink <b style="font-weight:bold">[foo]</b> => <b style="font-weight:bold"><a href="http://e/">foo</a></b> true insertLink=http://e/ | foo:0 foo:3 | false  false
+unlink <b style="font-weight:bold">[foo]</b> => <b style="font-weight:bold">foo</b> true =null | foo:0 foo:3 | false  false
+bold <div style="font-weight:bold"><span style="font-weight:normal">f[o]o</span></div> => <div><span style="font-weight: normal;">f</span><b>o</b><span style="font-weight: normal;">o</span></div> true formatBold=null | o:0 o:1 | true true false
+italic <div style="font-weight:bold"><span style="font-weight:normal">f[o]o</span></div> => <div style="font-weight:bold"><span style="font-weight:normal">f<i>o</i>o</span></div> true formatItalic=null | o:0 o:1 | true true false
+underline <div style="font-weight:bold"><span style="font-weight:normal">f[o]o</span></div> => <div style="font-weight:bold"><span style="font-weight:normal">f<u>o</u>o</span></div> true formatUnderline=null | o:0 o:1 | true true false
+strikeThrough <div style="font-weight:bold"><span style="font-weight:normal">f[o]o</span></div> => <div style="font-weight:bold"><span style="font-weight:normal">f<strike>o</strike>o</span></div> true formatStrikeThrough=null | o:0 o:1 | true true false
+subscript <div style="font-weight:bold"><span style="font-weight:normal">f[o]o</span></div> => <div style="font-weight:bold"><span style="font-weight:normal">f<sub>o</sub>o</span></div> true formatSubscript=null | o:0 o:1 | true true false
+superscript <div style="font-weight:bold"><span style="font-weight:normal">f[o]o</span></div> => <div style="font-weight:bold"><span style="font-weight:normal">f<sup>o</sup>o</span></div> true formatSuperscript=null | o:0 o:1 | true true false
+foreColor <div style="font-weight:bold"><span style="font-weight:normal">f[o]o</span></div> => <div style="font-weight:bold"><span style="font-weight:normal">f<font color="#00ff00">o</font>o</span></div> true =null | o:0 o:1 | false rgb(0, 255, 0) false
+backColor <div style="font-weight:bold"><span style="font-weight:normal">f[o]o</span></div> => <div style="font-weight:bold"><span style="font-weight:normal">f<span style="background-color: rgb(255, 0, 0);">o</span>o</span></div> true =null | o:0 o:1 | false rgb(255, 0, 0) false
+fontSize <div style="font-weight:bold"><span style="font-weight:normal">f[o]o</span></div> => <div style="font-weight:bold"><span style="font-weight:normal">f<font size="5">o</font>o</span></div> true =null | o:0 o:1 | false 5 false
+fontName <div style="font-weight:bold"><span style="font-weight:normal">f[o]o</span></div> => <div style="font-weight:bold"><span style="font-weight:normal">f<font face="serif">o</font>o</span></div> true =null | o:0 o:1 | false serif false
+removeFormat <div style="font-weight:bold"><span style="font-weight:normal">f[o]o</span></div> => <div><span style="font-weight: normal;">f</span>o<span style="font-weight: normal;">o</span></div> true formatRemove=null | o:0 o:1 | false  false
+createLink <div style="font-weight:bold"><span style="font-weight:normal">f[o]o</span></div> => <div style="font-weight:bold"><span style="font-weight:normal">f<a href="http://e/">o</a>o</span></div> true insertLink=http://e/ | o:0 o:1 | false  false
+unlink <div style="font-weight:bold"><span style="font-weight:normal">f[o]o</span></div> => <div style="font-weight:bold"><span style="font-weight:normal">foo</span></div> true =null | o:0 o:1 | false  false
+bold [foo<code>bar</code>baz] => <b>foo<code>bar</code>baz</b> true formatBold=null | foo:0 baz:3 | true true false
+italic [foo<code>bar</code>baz] => <i>foo<code>bar</code>baz</i> true formatItalic=null | foo:0 baz:3 | true true false
+underline [foo<code>bar</code>baz] => <u>foo<code>bar</code>baz</u> true formatUnderline=null | foo:0 baz:3 | true true false
+strikeThrough [foo<code>bar</code>baz] => <strike>foo<code>bar</code>baz</strike> true formatStrikeThrough=null | foo:0 baz:3 | true true false
+subscript [foo<code>bar</code>baz] => <sub>foo<code>bar</code>baz</sub> true formatSubscript=null | foo:0 baz:3 | true true false
+superscript [foo<code>bar</code>baz] => <sup>foo<code>bar</code>baz</sup> true formatSuperscript=null | foo:0 baz:3 | true true false
+foreColor [foo<code>bar</code>baz] => <font color="#00ff00">foo<code>bar</code>baz</font> true =null | foo:0 baz:3 | false rgb(0, 255, 0) false
+backColor [foo<code>bar</code>baz] => <span style="background-color: rgb(255, 0, 0);">foo<code>bar</code>baz</span> true =null | foo:0 baz:3 | false rgb(255, 0, 0) false
+fontSize [foo<code>bar</code>baz] => <font size="5">foo<code>bar</code>baz</font> true =null | foo:0 baz:3 | false 5 false
+fontName [foo<code>bar</code>baz] => <font face="serif">foo<code>bar</code>baz</font> true =null | foo:0 baz:3 | false serif false
+removeFormat [foo<code>bar</code>baz] => foobarbaz true formatRemove=null | foo:0 baz:3 | false  false
+createLink [foo<code>bar</code>baz] => <a href="http://e/">foo<code>bar</code>baz</a> true insertLink=http://e/ | foo:0 baz:3 | false  false
+unlink [foo<code>bar</code>baz] => foo<code>bar</code>baz true =null | foo:0 baz:3 | false  false
+bold <font size="5">f[o]o</font> => <font size="5">f<b>o</b>o</font> true formatBold=null | o:0 o:1 | true true false
+italic <font size="5">f[o]o</font> => <font size="5">f<i>o</i>o</font> true formatItalic=null | o:0 o:1 | true true false
+underline <font size="5">f[o]o</font> => <font size="5">f<u>o</u>o</font> true formatUnderline=null | o:0 o:1 | true true false
+strikeThrough <font size="5">f[o]o</font> => <font size="5">f<strike>o</strike>o</font> true formatStrikeThrough=null | o:0 o:1 | true true false
+subscript <font size="5">f[o]o</font> => <font size="5">f<sub>o</sub>o</font> true formatSubscript=null | o:0 o:1 | true true false
+superscript <font size="5">f[o]o</font> => <font size="5">f<sup>o</sup>o</font> true formatSuperscript=null | o:0 o:1 | true true false
+foreColor <font size="5">f[o]o</font> => <font size="5">f<font color="#00ff00">o</font>o</font> true =null | o:0 o:1 | false rgb(0, 255, 0) false
+backColor <font size="5">f[o]o</font> => <font size="5">f<span style="background-color: rgb(255, 0, 0);">o</span>o</font> true =null | o:0 o:1 | false rgb(255, 0, 0) false
+fontSize <font size="5">f[o]o</font> => <font size="5">foo</font> true =null | o:0 o:1 | false 5 false
+fontName <font size="5">f[o]o</font> => <font size="5">f<font face="serif">o</font>o</font> true =null | o:0 o:1 | false serif false
+removeFormat <font size="5">f[o]o</font> => <font size="5">f</font>o<font size="5">o</font> true formatRemove=null | o:0 o:1 | false  false
+createLink <font size="5">f[o]o</font> => <font size="5">f<a href="http://e/">o</a>o</font> true insertLink=http://e/ | o:0 o:1 | false  false
+unlink <font size="5">f[o]o</font> => <font size="5">foo</font> true =null | o:0 o:1 | false  false
+bold <font face="serif">f[o]o</font> => <font face="serif">f<b>o</b>o</font> true formatBold=null | o:0 o:1 | true true false
+italic <font face="serif">f[o]o</font> => <font face="serif">f<i>o</i>o</font> true formatItalic=null | o:0 o:1 | true true false
+underline <font face="serif">f[o]o</font> => <font face="serif">f<u>o</u>o</font> true formatUnderline=null | o:0 o:1 | true true false
+strikeThrough <font face="serif">f[o]o</font> => <font face="serif">f<strike>o</strike>o</font> true formatStrikeThrough=null | o:0 o:1 | true true false
+subscript <font face="serif">f[o]o</font> => <font face="serif">f<sub>o</sub>o</font> true formatSubscript=null | o:0 o:1 | true true false
+superscript <font face="serif">f[o]o</font> => <font face="serif">f<sup>o</sup>o</font> true formatSuperscript=null | o:0 o:1 | true true false
+foreColor <font face="serif">f[o]o</font> => <font face="serif">f<font color="#00ff00">o</font>o</font> true =null | o:0 o:1 | false rgb(0, 255, 0) false
+backColor <font face="serif">f[o]o</font> => <font face="serif">f<span style="background-color: rgb(255, 0, 0);">o</span>o</font> true =null | o:0 o:1 | false rgb(255, 0, 0) false
+fontSize <font face="serif">f[o]o</font> => <font face="serif">f<font size="5">o</font>o</font> true =null | o:0 o:1 | false 5 false
+fontName <font face="serif">f[o]o</font> => <font face="serif">foo</font> true =null | o:0 o:1 | false serif false
+removeFormat <font face="serif">f[o]o</font> => <font face="serif">f</font>o<font face="serif">o</font> true formatRemove=null | o:0 o:1 | false  false
+createLink <font face="serif">f[o]o</font> => <font face="serif">f<a href="http://e/">o</a>o</font> true insertLink=http://e/ | o:0 o:1 | false  false
+unlink <font face="serif">f[o]o</font> => <font face="serif">foo</font> true =null | o:0 o:1 | false  false
+css bold foo[bar]baz => foo<span style="font-weight: bold;">bar</span>baz true formatBold=null | bar:0 bar:3 | true true false
+css italic foo[bar]baz => foo<span style="font-style: italic;">bar</span>baz true formatItalic=null | bar:0 bar:3 | true true false
+css underline foo[bar]baz => foo<span style="text-decoration-line: underline;">bar</span>baz true formatUnderline=null | bar:0 bar:3 | true true false
+css strikeThrough foo[bar]baz => foo<span style="text-decoration-line: line-through;">bar</span>baz true formatStrikeThrough=null | bar:0 bar:3 | true true false
+css subscript foo[bar]baz => foo<span style="vertical-align: sub;">bar</span>baz true formatSubscript=null | bar:0 bar:3 | true true false
+css superscript foo[bar]baz => foo<span style="vertical-align: super;">bar</span>baz true formatSuperscript=null | bar:0 bar:3 | true true false
+css foreColor foo[bar]baz => foo<span style="color: rgb(0, 255, 0);">bar</span>baz true =null | bar:0 bar:3 | false rgb(0, 255, 0) false
+css backColor foo[bar]baz => foo<span style="background-color: rgb(255, 0, 0);">bar</span>baz true =null | bar:0 bar:3 | false rgb(255, 0, 0) false
+css bold foo<sub>[bar]</sub>baz => foo<sub style="font-weight: bold;">bar</sub>baz true formatBold=null | bar:0 bar:3 | true true false
+css italic foo<sub>[bar]</sub>baz => foo<sub style="font-style: italic;">bar</sub>baz true formatItalic=null | bar:0 bar:3 | true true false
+css underline foo<sub>[bar]</sub>baz => foo<sub style="text-decoration-line: underline;">bar</sub>baz true formatUnderline=null | bar:0 bar:3 | true true false
+css strikeThrough foo<sub>[bar]</sub>baz => foo<sub style="text-decoration-line: line-through;">bar</sub>baz true formatStrikeThrough=null | bar:0 bar:3 | true true false
+css subscript foo<sub>[bar]</sub>baz => foobarbaz true formatSubscript=null | bar:0 bar:3 | false false false
+css superscript foo<sub>[bar]</sub>baz => foo<span style="vertical-align: super;">bar</span>baz true formatSuperscript=null | bar:0 bar:3 | true true false
+css foreColor foo<sub>[bar]</sub>baz => foo<sub style="color: rgb(0, 255, 0);">bar</sub>baz true =null | bar:0 bar:3 | false rgb(0, 255, 0) false
+css backColor foo<sub>[bar]</sub>baz => foo<sub style="background-color: rgb(255, 0, 0);">bar</sub>baz true =null | bar:0 bar:3 | false rgb(255, 0, 0) false
+css bold foo<sub>b<sub>[a]</sub>r</sub>baz => foo<sub>b<sub style="font-weight: bold;">a</sub>r</sub>baz true formatBold=null | a:0 a:1 | true true false
+css italic foo<sub>b<sub>[a]</sub>r</sub>baz => foo<sub>b<sub style="font-style: italic;">a</sub>r</sub>baz true formatItalic=null | a:0 a:1 | true true false
+css underline foo<sub>b<sub>[a]</sub>r</sub>baz => foo<sub>b<sub style="text-decoration-line: underline;">a</sub>r</sub>baz true formatUnderline=null | a:0 a:1 | true true false
+css strikeThrough foo<sub>b<sub>[a]</sub>r</sub>baz => foo<sub>b<sub style="text-decoration-line: line-through;">a</sub>r</sub>baz true formatStrikeThrough=null | a:0 a:1 | true true false
+css subscript foo<sub>b<sub>[a]</sub>r</sub>baz => foo<span style="vertical-align: sub;">b</span>a<span style="vertical-align: sub;">r</span>baz true formatSubscript=null | a:0 a:1 | false false false
+css superscript foo<sub>b<sub>[a]</sub>r</sub>baz => foo<span style="vertical-align: sub;">b</span><span style="vertical-align: super;">a</span><span style="vertical-align: sub;">r</span>baz true formatSuperscript=null | a:0 a:1 | true true false
+css foreColor foo<sub>b<sub>[a]</sub>r</sub>baz => foo<sub>b<sub style="color: rgb(0, 255, 0);">a</sub>r</sub>baz true =null | a:0 a:1 | false rgb(0, 255, 0) false
+css backColor foo<sub>b<sub>[a]</sub>r</sub>baz => foo<sub>b<sub style="background-color: rgb(255, 0, 0);">a</sub>r</sub>baz true =null | a:0 a:1 | false rgb(255, 0, 0) false
+css bold foo<sup>b[a]r</sup>baz => foo<sup>b<span style="font-weight: bold;">a</span>r</sup>baz true formatBold=null | a:0 a:1 | true true false
+css italic foo<sup>b[a]r</sup>baz => foo<sup>b<span style="font-style: italic;">a</span>r</sup>baz true formatItalic=null | a:0 a:1 | true true false
+css underline foo<sup>b[a]r</sup>baz => foo<sup>b<span style="text-decoration-line: underline;">a</span>r</sup>baz true formatUnderline=null | a:0 a:1 | true true false
+css strikeThrough foo<sup>b[a]r</sup>baz => foo<sup>b<span style="text-decoration-line: line-through;">a</span>r</sup>baz true formatStrikeThrough=null | a:0 a:1 | true true false
+css subscript foo<sup>b[a]r</sup>baz => foo<sup>b</sup><span style="vertical-align: sub;">a</span><sup>r</sup>baz true formatSubscript=null | a:0 a:1 | true true false
+css superscript foo<sup>b[a]r</sup>baz => foo<sup>b</sup>a<sup>r</sup>baz true formatSuperscript=null | a:0 a:1 | false false false
+css foreColor foo<sup>b[a]r</sup>baz => foo<sup>b<span style="color: rgb(0, 255, 0);">a</span>r</sup>baz true =null | a:0 a:1 | false rgb(0, 255, 0) false
+css backColor foo<sup>b[a]r</sup>baz => foo<sup>b<span style="background-color: rgb(255, 0, 0);">a</span>r</sup>baz true =null | a:0 a:1 | false rgb(255, 0, 0) false
+css bold <p style="background-color:red">foo<span style="background-color:tan">b[ar]</span>baz</p> => <p style="background-color:red">foo<span style="background-color:tan">b<span style="font-weight: bold;">ar</span></span>baz</p> true formatBold=null | ar:0 ar:2 | true true false
+css italic <p style="background-color:red">foo<span style="background-color:tan">b[ar]</span>baz</p> => <p style="background-color:red">foo<span style="background-color:tan">b<span style="font-style: italic;">ar</span></span>baz</p> true formatItalic=null | ar:0 ar:2 | true true false
+css underline <p style="background-color:red">foo<span style="background-color:tan">b[ar]</span>baz</p> => <p style="background-color:red">foo<span style="background-color:tan">b<span style="text-decoration-line: underline;">ar</span></span>baz</p> true formatUnderline=null | ar:0 ar:2 | true true false
+css strikeThrough <p style="background-color:red">foo<span style="background-color:tan">b[ar]</span>baz</p> => <p style="background-color:red">foo<span style="background-color:tan">b<span style="text-decoration-line: line-through;">ar</span></span>baz</p> true formatStrikeThrough=null | ar:0 ar:2 | true true false
+css subscript <p style="background-color:red">foo<span style="background-color:tan">b[ar]</span>baz</p> => <p style="background-color:red">foo<span style="background-color:tan">b<span style="vertical-align: sub;">ar</span></span>baz</p> true formatSubscript=null | ar:0 ar:2 | true true false
+css superscript <p style="background-color:red">foo<span style="background-color:tan">b[ar]</span>baz</p> => <p style="background-color:red">foo<span style="background-color:tan">b<span style="vertical-align: super;">ar</span></span>baz</p> true formatSuperscript=null | ar:0 ar:2 | true true false
+css foreColor <p style="background-color:red">foo<span style="background-color:tan">b[ar]</span>baz</p> => <p style="background-color:red">foo<span style="background-color:tan">b<span style="color: rgb(0, 255, 0);">ar</span></span>baz</p> true =null | ar:0 ar:2 | false rgb(0, 255, 0) false
+css backColor <p style="background-color:red">foo<span style="background-color:tan">b[ar]</span>baz</p> => <p style="background-color:red">foo<span style="background-color:tan">b</span>arbaz</p> true =null | ar:0 ar:2 | false rgb(255, 0, 0) false
+css bold <p style="background-color:red">foo[bar]baz</p> => <p style="background-color:red">foo<span style="font-weight: bold;">bar</span>baz</p> true formatBold=null | bar:0 bar:3 | true true false
+css italic <p style="background-color:red">foo[bar]baz</p> => <p style="background-color:red">foo<span style="font-style: italic;">bar</span>baz</p> true formatItalic=null | bar:0 bar:3 | true true false
+css underline <p style="background-color:red">foo[bar]baz</p> => <p style="background-color:red">foo<span style="text-decoration-line: underline;">bar</span>baz</p> true formatUnderline=null | bar:0 bar:3 | true true false
+css strikeThrough <p style="background-color:red">foo[bar]baz</p> => <p style="background-color:red">foo<span style="text-decoration-line: line-through;">bar</span>baz</p> true formatStrikeThrough=null | bar:0 bar:3 | true true false
+css subscript <p style="background-color:red">foo[bar]baz</p> => <p style="background-color:red">foo<span style="vertical-align: sub;">bar</span>baz</p> true formatSubscript=null | bar:0 bar:3 | true true false
+css superscript <p style="background-color:red">foo[bar]baz</p> => <p style="background-color:red">foo<span style="vertical-align: super;">bar</span>baz</p> true formatSuperscript=null | bar:0 bar:3 | true true false
+css foreColor <p style="background-color:red">foo[bar]baz</p> => <p style="background-color:red">foo<span style="color: rgb(0, 255, 0);">bar</span>baz</p> true =null | bar:0 bar:3 | false rgb(0, 255, 0) false
+css backColor <p style="background-color:red">foo[bar]baz</p> => <p style="background-color:red">foo<span style="background-color: rgb(255, 0, 0);">bar</span>baz</p> true =null | bar:0 bar:3 | false rgb(255, 0, 0) false
+css bold <font color="#00ff00">[foo]</font> => <font color="#00ff00" style="font-weight: bold;">foo</font> true formatBold=null | foo:0 foo:3 | true true false
+css italic <font color="#00ff00">[foo]</font> => <font color="#00ff00" style="font-style: italic;">foo</font> true formatItalic=null | foo:0 foo:3 | true true false
+css underline <font color="#00ff00">[foo]</font> => <font color="#00ff00" style="text-decoration-line: underline;">foo</font> true formatUnderline=null | foo:0 foo:3 | true true false
+css strikeThrough <font color="#00ff00">[foo]</font> => <font color="#00ff00" style="text-decoration-line: line-through;">foo</font> true formatStrikeThrough=null | foo:0 foo:3 | true true false
+css subscript <font color="#00ff00">[foo]</font> => <font color="#00ff00" style="vertical-align: sub;">foo</font> true formatSubscript=null | foo:0 foo:3 | true true false
+css superscript <font color="#00ff00">[foo]</font> => <font color="#00ff00" style="vertical-align: super;">foo</font> true formatSuperscript=null | foo:0 foo:3 | true true false
+css foreColor <font color="#00ff00">[foo]</font> => <font color="#00ff00">foo</font> true =null | foo:0 foo:3 | false rgb(0, 255, 0) false
+css backColor <font color="#00ff00">[foo]</font> => <font color="#00ff00" style="background-color: rgb(255, 0, 0);">foo</font> true =null | foo:0 foo:3 | false rgb(255, 0, 0) false
+css bold <font color="lime">[foo]</font> => <font color="lime" style="font-weight: bold;">foo</font> true formatBold=null | foo:0 foo:3 | true true false
+css italic <font color="lime">[foo]</font> => <font color="lime" style="font-style: italic;">foo</font> true formatItalic=null | foo:0 foo:3 | true true false
+css underline <font color="lime">[foo]</font> => <font color="lime" style="text-decoration-line: underline;">foo</font> true formatUnderline=null | foo:0 foo:3 | true true false
+css strikeThrough <font color="lime">[foo]</font> => <font color="lime" style="text-decoration-line: line-through;">foo</font> true formatStrikeThrough=null | foo:0 foo:3 | true true false
+css subscript <font color="lime">[foo]</font> => <font color="lime" style="vertical-align: sub;">foo</font> true formatSubscript=null | foo:0 foo:3 | true true false
+css superscript <font color="lime">[foo]</font> => <font color="lime" style="vertical-align: super;">foo</font> true formatSuperscript=null | foo:0 foo:3 | true true false
+css foreColor <font color="lime">[foo]</font> => <span style="color: rgb(0, 255, 0);">foo</span> true =null | foo:0 foo:3 | false rgb(0, 255, 0) false
+css backColor <font color="lime">[foo]</font> => <font color="lime" style="background-color: rgb(255, 0, 0);">foo</font> true =null | foo:0 foo:3 | false rgb(255, 0, 0) false
+css bold <font color="lime">f[o]o</font> => <font color="lime">f<span style="font-weight: bold;">o</span>o</font> true formatBold=null | o:0 o:1 | true true false
+css italic <font color="lime">f[o]o</font> => <font color="lime">f<span style="font-style: italic;">o</span>o</font> true formatItalic=null | o:0 o:1 | true true false
+css underline <font color="lime">f[o]o</font> => <font color="lime">f<span style="text-decoration-line: underline;">o</span>o</font> true formatUnderline=null | o:0 o:1 | true true false
+css strikeThrough <font color="lime">f[o]o</font> => <font color="lime">f<span style="text-decoration-line: line-through;">o</span>o</font> true formatStrikeThrough=null | o:0 o:1 | true true false
+css subscript <font color="lime">f[o]o</font> => <font color="lime">f<span style="vertical-align: sub;">o</span>o</font> true formatSubscript=null | o:0 o:1 | true true false
+css superscript <font color="lime">f[o]o</font> => <font color="lime">f<span style="vertical-align: super;">o</span>o</font> true formatSuperscript=null | o:0 o:1 | true true false
+css foreColor <font color="lime">f[o]o</font> => <font color="lime">f</font><span style="color: rgb(0, 255, 0);">o</span><font color="lime">o</font> true =null | o:0 o:1 | false rgb(0, 255, 0) false
+css backColor <font color="lime">f[o]o</font> => <font color="lime">f<span style="background-color: rgb(255, 0, 0);">o</span>o</font> true =null | o:0 o:1 | false rgb(255, 0, 0) false
+css bold <font color="#00ff00">f[o]o</font> => <font color="#00ff00">f<span style="font-weight: bold;">o</span>o</font> true formatBold=null | o:0 o:1 | true true false
+css italic <font color="#00ff00">f[o]o</font> => <font color="#00ff00">f<span style="font-style: italic;">o</span>o</font> true formatItalic=null | o:0 o:1 | true true false
+css underline <font color="#00ff00">f[o]o</font> => <font color="#00ff00">f<span style="text-decoration-line: underline;">o</span>o</font> true formatUnderline=null | o:0 o:1 | true true false
+css strikeThrough <font color="#00ff00">f[o]o</font> => <font color="#00ff00">f<span style="text-decoration-line: line-through;">o</span>o</font> true formatStrikeThrough=null | o:0 o:1 | true true false
+css subscript <font color="#00ff00">f[o]o</font> => <font color="#00ff00">f<span style="vertical-align: sub;">o</span>o</font> true formatSubscript=null | o:0 o:1 | true true false
+css superscript <font color="#00ff00">f[o]o</font> => <font color="#00ff00">f<span style="vertical-align: super;">o</span>o</font> true formatSuperscript=null | o:0 o:1 | true true false
+css foreColor <font color="#00ff00">f[o]o</font> => <font color="#00ff00">foo</font> true =null | o:0 o:1 | false rgb(0, 255, 0) false
+css backColor <font color="#00ff00">f[o]o</font> => <font color="#00ff00">f<span style="background-color: rgb(255, 0, 0);">o</span>o</font> true =null | o:0 o:1 | false rgb(255, 0, 0) false
+css bold <span style="color:lime">f[o]o</span> => <span style="color:lime">f<span style="font-weight: bold;">o</span>o</span> true formatBold=null | o:0 o:1 | true true false
+css italic <span style="color:lime">f[o]o</span> => <span style="color:lime">f<span style="font-style: italic;">o</span>o</span> true formatItalic=null | o:0 o:1 | true true false
+css underline <span style="color:lime">f[o]o</span> => <span style="color:lime">f<span style="text-decoration-line: underline;">o</span>o</span> true formatUnderline=null | o:0 o:1 | true true false
+css strikeThrough <span style="color:lime">f[o]o</span> => <span style="color:lime">f<span style="text-decoration-line: line-through;">o</span>o</span> true formatStrikeThrough=null | o:0 o:1 | true true false
+css subscript <span style="color:lime">f[o]o</span> => <span style="color:lime">f<span style="vertical-align: sub;">o</span>o</span> true formatSubscript=null | o:0 o:1 | true true false
+css superscript <span style="color:lime">f[o]o</span> => <span style="color:lime">f<span style="vertical-align: super;">o</span>o</span> true formatSuperscript=null | o:0 o:1 | true true false
+css foreColor <span style="color:lime">f[o]o</span> => <span style="color:lime">f</span><span style="color: rgb(0, 255, 0);">o</span><span style="color:lime">o</span> true =null | o:0 o:1 | false rgb(0, 255, 0) false
+css backColor <span style="color:lime">f[o]o</span> => <span style="color:lime">f<span style="background-color: rgb(255, 0, 0);">o</span>o</span> true =null | o:0 o:1 | false rgb(255, 0, 0) false
+css bold <span style="color:#00ff00">[foo]</span> => <span style="color: rgb(0, 255, 0); font-weight: bold;">foo</span> true formatBold=null | foo:0 foo:3 | true true false
+css italic <span style="color:#00ff00">[foo]</span> => <span style="color: rgb(0, 255, 0); font-style: italic;">foo</span> true formatItalic=null | foo:0 foo:3 | true true false
+css underline <span style="color:#00ff00">[foo]</span> => <span style="color: rgb(0, 255, 0); text-decoration-line: underline;">foo</span> true formatUnderline=null | foo:0 foo:3 | true true false
+css strikeThrough <span style="color:#00ff00">[foo]</span> => <span style="color: rgb(0, 255, 0); text-decoration-line: line-through;">foo</span> true formatStrikeThrough=null | foo:0 foo:3 | true true false
+css subscript <span style="color:#00ff00">[foo]</span> => <span style="color: rgb(0, 255, 0); vertical-align: sub;">foo</span> true formatSubscript=null | foo:0 foo:3 | true true false
+css superscript <span style="color:#00ff00">[foo]</span> => <span style="color: rgb(0, 255, 0); vertical-align: super;">foo</span> true formatSuperscript=null | foo:0 foo:3 | true true false
+css foreColor <span style="color:#00ff00">[foo]</span> => <span style="color: rgb(0, 255, 0);">foo</span> true =null | foo:0 foo:3 | false rgb(0, 255, 0) false
+css backColor <span style="color:#00ff00">[foo]</span> => <span style="color: rgb(0, 255, 0); background-color: rgb(255, 0, 0);">foo</span> true =null | foo:0 foo:3 | false rgb(255, 0, 0) false
+css bold <p style="color:lime">f[o]o</p> => <p style="color:lime">f<span style="font-weight: bold;">o</span>o</p> true formatBold=null | o:0 o:1 | true true false
+css italic <p style="color:lime">f[o]o</p> => <p style="color:lime">f<span style="font-style: italic;">o</span>o</p> true formatItalic=null | o:0 o:1 | true true false
+css underline <p style="color:lime">f[o]o</p> => <p style="color:lime">f<span style="text-decoration-line: underline;">o</span>o</p> true formatUnderline=null | o:0 o:1 | true true false
+css strikeThrough <p style="color:lime">f[o]o</p> => <p style="color:lime">f<span style="text-decoration-line: line-through;">o</span>o</p> true formatStrikeThrough=null | o:0 o:1 | true true false
+css subscript <p style="color:lime">f[o]o</p> => <p style="color:lime">f<span style="vertical-align: sub;">o</span>o</p> true formatSubscript=null | o:0 o:1 | true true false
+css superscript <p style="color:lime">f[o]o</p> => <p style="color:lime">f<span style="vertical-align: super;">o</span>o</p> true formatSuperscript=null | o:0 o:1 | true true false
+css foreColor <p style="color:lime">f[o]o</p> => <p><span style="color: lime;">f</span><span style="color: rgb(0, 255, 0);">o</span><span style="color: lime;">o</span></p> true =null | o:0 o:1 | false rgb(0, 255, 0) false
+css backColor <p style="color:lime">f[o]o</p> => <p style="color:lime">f<span style="background-color: rgb(255, 0, 0);">o</span>o</p> true =null | o:0 o:1 | false rgb(255, 0, 0) false
+css bold <p style="color:lime"><font color="red">f[o]o</font></p> => <p style="color:lime"><font color="red">f<span style="font-weight: bold;">o</span>o</font></p> true formatBold=null | o:0 o:1 | true true false
+css italic <p style="color:lime"><font color="red">f[o]o</font></p> => <p style="color:lime"><font color="red">f<span style="font-style: italic;">o</span>o</font></p> true formatItalic=null | o:0 o:1 | true true false
+css underline <p style="color:lime"><font color="red">f[o]o</font></p> => <p style="color:lime"><font color="red">f<span style="text-decoration-line: underline;">o</span>o</font></p> true formatUnderline=null | o:0 o:1 | true true false
+css strikeThrough <p style="color:lime"><font color="red">f[o]o</font></p> => <p style="color:lime"><font color="red">f<span style="text-decoration-line: line-through;">o</span>o</font></p> true formatStrikeThrough=null | o:0 o:1 | true true false
+css subscript <p style="color:lime"><font color="red">f[o]o</font></p> => <p style="color:lime"><font color="red">f<span style="vertical-align: sub;">o</span>o</font></p> true formatSubscript=null | o:0 o:1 | true true false
+css superscript <p style="color:lime"><font color="red">f[o]o</font></p> => <p style="color:lime"><font color="red">f<span style="vertical-align: super;">o</span>o</font></p> true formatSuperscript=null | o:0 o:1 | true true false
+css foreColor <p style="color:lime"><font color="red">f[o]o</font></p> => <p><font color="red" style="color: lime;">f</font><font style="color: rgb(0, 255, 0);">o</font><font color="red" style="color: lime;">o</font></p> true =null | o:0 o:1 | false rgb(0, 255, 0) false
+css backColor <p style="color:lime"><font color="red">f[o]o</font></p> => <p style="color:lime"><font color="red">f<span style="background-color: rgb(255, 0, 0);">o</span>o</font></p> true =null | o:0 o:1 | false rgb(255, 0, 0) false
+css bold <b style="font-weight:bold">[foo]</b> => foo true formatBold=null | foo:0 foo:3 | false false false
+css italic <b style="font-weight:bold">[foo]</b> => <b style="font-weight: bold; font-style: italic;">foo</b> true formatItalic=null | foo:0 foo:3 | true true false
+css underline <b style="font-weight:bold">[foo]</b> => <b style="font-weight: bold; text-decoration-line: underline;">foo</b> true formatUnderline=null | foo:0 foo:3 | true true false
+css strikeThrough <b style="font-weight:bold">[foo]</b> => <b style="font-weight: bold; text-decoration-line: line-through;">foo</b> true formatStrikeThrough=null | foo:0 foo:3 | true true false
+css subscript <b style="font-weight:bold">[foo]</b> => <b style="font-weight: bold; vertical-align: sub;">foo</b> true formatSubscript=null | foo:0 foo:3 | true true false
+css superscript <b style="font-weight:bold">[foo]</b> => <b style="font-weight: bold; vertical-align: super;">foo</b> true formatSuperscript=null | foo:0 foo:3 | true true false
+css foreColor <b style="font-weight:bold">[foo]</b> => <b style="font-weight: bold; color: rgb(0, 255, 0);">foo</b> true =null | foo:0 foo:3 | false rgb(0, 255, 0) false
+css backColor <b style="font-weight:bold">[foo]</b> => <b style="font-weight: bold; background-color: rgb(255, 0, 0);">foo</b> true =null | foo:0 foo:3 | false rgb(255, 0, 0) false
+css bold <div style="font-weight:bold"><span style="font-weight:normal">f[o]o</span></div> => <div><span style="font-weight: normal;">f</span><span style="font-weight: bold;">o</span><span style="font-weight: normal;">o</span></div> true formatBold=null | o:0 o:1 | true true false
+css italic <div style="font-weight:bold"><span style="font-weight:normal">f[o]o</span></div> => <div style="font-weight:bold"><span style="font-weight:normal">f<span style="font-style: italic;">o</span>o</span></div> true formatItalic=null | o:0 o:1 | true true false
+css underline <div style="font-weight:bold"><span style="font-weight:normal">f[o]o</span></div> => <div style="font-weight:bold"><span style="font-weight:normal">f<span style="text-decoration-line: underline;">o</span>o</span></div> true formatUnderline=null | o:0 o:1 | true true false
+css strikeThrough <div style="font-weight:bold"><span style="font-weight:normal">f[o]o</span></div> => <div style="font-weight:bold"><span style="font-weight:normal">f<span style="text-decoration-line: line-through;">o</span>o</span></div> true formatStrikeThrough=null | o:0 o:1 | true true false
+css subscript <div style="font-weight:bold"><span style="font-weight:normal">f[o]o</span></div> => <div style="font-weight:bold"><span style="font-weight:normal">f<span style="vertical-align: sub;">o</span>o</span></div> true formatSubscript=null | o:0 o:1 | true true false
+css superscript <div style="font-weight:bold"><span style="font-weight:normal">f[o]o</span></div> => <div style="font-weight:bold"><span style="font-weight:normal">f<span style="vertical-align: super;">o</span>o</span></div> true formatSuperscript=null | o:0 o:1 | true true false
+css foreColor <div style="font-weight:bold"><span style="font-weight:normal">f[o]o</span></div> => <div style="font-weight:bold"><span style="font-weight:normal">f<span style="color: rgb(0, 255, 0);">o</span>o</span></div> true =null | o:0 o:1 | false rgb(0, 255, 0) false
+css backColor <div style="font-weight:bold"><span style="font-weight:normal">f[o]o</span></div> => <div style="font-weight:bold"><span style="font-weight:normal">f<span style="background-color: rgb(255, 0, 0);">o</span>o</span></div> true =null | o:0 o:1 | false rgb(255, 0, 0) false
+css bold [foo<code>bar</code>baz] => <span style="font-weight: bold;">foo<code>bar</code>baz</span> true formatBold=null | foo:0 baz:3 | true true false
+css italic [foo<code>bar</code>baz] => <span style="font-style: italic;">foo<code>bar</code>baz</span> true formatItalic=null | foo:0 baz:3 | true true false
+css underline [foo<code>bar</code>baz] => <span style="text-decoration-line: underline;">foo<code>bar</code>baz</span> true formatUnderline=null | foo:0 baz:3 | true true false
+css strikeThrough [foo<code>bar</code>baz] => <span style="text-decoration-line: line-through;">foo<code>bar</code>baz</span> true formatStrikeThrough=null | foo:0 baz:3 | true true false
+css subscript [foo<code>bar</code>baz] => <span style="vertical-align: sub;">foo<code>bar</code>baz</span> true formatSubscript=null | foo:0 baz:3 | true true false
+css superscript [foo<code>bar</code>baz] => <span style="vertical-align: super;">foo<code>bar</code>baz</span> true formatSuperscript=null | foo:0 baz:3 | true true false
+css foreColor [foo<code>bar</code>baz] => <span style="color: rgb(0, 255, 0);">foo<code>bar</code>baz</span> true =null | foo:0 baz:3 | false rgb(0, 255, 0) false
+css backColor [foo<code>bar</code>baz] => <span style="background-color: rgb(255, 0, 0);">foo<code>bar</code>baz</span> true =null | foo:0 baz:3 | false rgb(255, 0, 0) false
+css bold <font size="5">f[o]o</font> => <font size="5">f<span style="font-weight: bold;">o</span>o</font> true formatBold=null | o:0 o:1 | true true false
+css italic <font size="5">f[o]o</font> => <font size="5">f<span style="font-style: italic;">o</span>o</font> true formatItalic=null | o:0 o:1 | true true false
+css underline <font size="5">f[o]o</font> => <font size="5">f<span style="text-decoration-line: underline;">o</span>o</font> true formatUnderline=null | o:0 o:1 | true true false
+css strikeThrough <font size="5">f[o]o</font> => <font size="5">f<span style="text-decoration-line: line-through;">o</span>o</font> true formatStrikeThrough=null | o:0 o:1 | true true false
+css subscript <font size="5">f[o]o</font> => <font size="5">f<span style="vertical-align: sub;">o</span>o</font> true formatSubscript=null | o:0 o:1 | true true false
+css superscript <font size="5">f[o]o</font> => <font size="5">f<span style="vertical-align: super;">o</span>o</font> true formatSuperscript=null | o:0 o:1 | true true false
+css foreColor <font size="5">f[o]o</font> => <font size="5">f<span style="color: rgb(0, 255, 0);">o</span>o</font> true =null | o:0 o:1 | false rgb(0, 255, 0) false
+css backColor <font size="5">f[o]o</font> => <font size="5">f<span style="background-color: rgb(255, 0, 0);">o</span>o</font> true =null | o:0 o:1 | false rgb(255, 0, 0) false
+css bold <font face="serif">f[o]o</font> => <font face="serif">f<span style="font-weight: bold;">o</span>o</font> true formatBold=null | o:0 o:1 | true true false
+css italic <font face="serif">f[o]o</font> => <font face="serif">f<span style="font-style: italic;">o</span>o</font> true formatItalic=null | o:0 o:1 | true true false
+css underline <font face="serif">f[o]o</font> => <font face="serif">f<span style="text-decoration-line: underline;">o</span>o</font> true formatUnderline=null | o:0 o:1 | true true false
+css strikeThrough <font face="serif">f[o]o</font> => <font face="serif">f<span style="text-decoration-line: line-through;">o</span>o</font> true formatStrikeThrough=null | o:0 o:1 | true true false
+css subscript <font face="serif">f[o]o</font> => <font face="serif">f<span style="vertical-align: sub;">o</span>o</font> true formatSubscript=null | o:0 o:1 | true true false
+css superscript <font face="serif">f[o]o</font> => <font face="serif">f<span style="vertical-align: super;">o</span>o</font> true formatSuperscript=null | o:0 o:1 | true true false
+css foreColor <font face="serif">f[o]o</font> => <font face="serif">f<span style="color: rgb(0, 255, 0);">o</span>o</font> true =null | o:0 o:1 | false rgb(0, 255, 0) false
+css backColor <font face="serif">f[o]o</font> => <font face="serif">f<span style="background-color: rgb(255, 0, 0);">o</span>o</font> true =null | o:0 o:1 | false rgb(255, 0, 0) false

@@ -905,6 +905,7 @@ func (e *textEdit) backspace(word bool) bool {
 	}
 	e.checkpoint(deleteGroup(word))
 	from := e.prevBoundary(e.caret)
+	from = e.caret - text.BackspaceRunes(e.text[from:e.caret])
 	if word {
 		from = e.wordLeft(e.caret)
 	}

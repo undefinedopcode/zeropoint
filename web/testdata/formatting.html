@@ -1,0 +1,19 @@
+<!DOCTYPE html><meta charset=utf-8><body><div id=h contenteditable></div><script>
+var L=[];
+// [ and ] mark the selection: in text, or as {} between nodes
+var H=["[abc]","{abc}","a[b]c","<b>[abc]</b>","{<b>abc</b>}","<b>a[b]c</b>","[a<b>b</b>c]","a[b<b>c</b>d]e","<b>[a</b>c]","[a<b>c]</b>","<b><i>[abc]</i></b>","<i>[a</i><u>b]</u>",
+"<p>[a</p><p>b]</p>","<p>x[a</p><p><b>b</b>c]y</p>","<span style=\"color:red\">[abc]</span>","<a href=\"#\">[abc]</a>","<a href=\"#\">x[ab]c</a>","[a<br>b]","<b>a<i>[b]</i>c</b>","<u>a[b<i>c</i>d]e</u>","<strong>[abc]</strong>","<em>a[b]c</em>","<span style=\"font-weight:bold\">a[b]c</span>","<ul><li>[a</li><li>b]</li></ul>","<h1>a[b]c</h1>","<b><i>a[b]c</i></b>","<i><b>a[b]c</b></i>","[a <img> b]","<font color=\"red\">a[b]c</font>","<span>[abc]</span>","<sub>[abc]</sub>","<div>[a<div>b]</div></div>","<b><i>a</i><u>[b]</u></b>","<b><i>a</i>b<u>c[d]</u></b>","<b class=\"x\">[a]</b>","<b class=\"x\">a[b]c</b>","<b style=\"color:red\">a[b]c</b>","<b style=\"color:red\">[abc]</b>","a<b>b</b>[c]","[a]<b>b</b>","<b>a[b</b>c]","<b>a</b>[b]<b>c</b>","<p><b>a[b</b></p><p>c]d</p>","<font color=\"red\" size=\"3\">[abc]</font>","<font color=\"red\" size=\"3\">a[b]c</font>","<ul><li><b>a[b</b></li><li><i>c]d</i></li></ul>","a[b <i>c</i> ]d","<span style=\"text-decoration:underline line-through\">a[b]c</span>","<s><u>a[b]c</u></s>","<sup>a[b]c</sup>","<u>[a</u>b]","<div style=\"font-weight:bold\">a[b]c</div>","<p style=\"color:red\">[abc]</p>","<b>a</b><b>[b]</b>","<font face=\"arial\">[abc]</font>","<span style=\"font-size:30px\">a[b]c</span>","<p>[abc</p><p>}def</p>","<table><tbody><tr><td>[a</td><td>b]</td></tr></tbody></table>","<i>a<a href=\"#\">[b]</a>c</i>","x<a href=\"#\">[a<b>b</b>]</a>y","<a href=\"#\"><b>a[b]c</b></a>"];
+var C=[["bold"],["italic"],["underline"],["strikeThrough"],["subscript"],["superscript"],["foreColor","#00ff00"],["backColor","#ff0000"],["fontSize","5"],["fontName","serif"],["removeFormat"],["createLink","http://e/"],["unlink"]];
+function put(s){h.innerHTML=s;var w=document.createTreeWalker(h,4),n,a,b,ts=[];while(n=w.nextNode())ts.push(n);
+ ts.forEach(function(n){var i;
+  if((i=n.data.search(/[\[{]/))>=0){var o=n.data[i]=="{"; n.data=n.data.slice(0,i)+n.data.slice(i+1); a=o?[n.parentNode,[].indexOf.call(n.parentNode.childNodes,n)]:[n,i]; if(o&&!n.data&&0)n.remove();}
+  if((i=n.data.search(/[\]}]/))>=0){var o=n.data[i]=="}"; n.data=n.data.slice(0,i)+n.data.slice(i+1); b=o?[n.parentNode,[].indexOf.call(n.parentNode.childNodes,n)+(n.data?1:0)]:[n,i];}});
+ ts.forEach(function(n){if(!n.data){var p=n.parentNode,k=[].indexOf.call(p.childNodes,n);n.remove();[a,b].forEach(function(q){if(q[0]===p&&q[1]>k)q[1]--})}});
+ getSelection().setBaseAndExtent(a[0],a[1],b[0],b[1]);}
+function at(n,o){return n.nodeType==3?n.data+":"+o:n.nodeName+":"+o}
+var data=null;h.addEventListener("input",function(e){data=e.inputType+"="+e.data});
+[false,true].forEach(function(css){H.forEach(function(s){C.forEach(function(c){if(css&&!/Color|bold|italic|under|strike/.test(c[0]))return;
+ try{h.focus();put(s);document.execCommand("styleWithCSS",false,css);data="-";var r=document.execCommand(c[0],false,c[1]||null),g=getSelection();
+ L.push((css?"css ":"")+c[0]+" "+s+" => "+h.innerHTML+" "+r+" "+data+" | "+at(g.anchorNode,g.anchorOffset)+" "+at(g.focusNode,g.focusOffset)+" | "+document.queryCommandState(c[0])+" "+document.queryCommandValue(c[0]))}catch(e){L.push(c[0]+" "+s+" threw "+e)}})})});
+h.innerHTML="";
+</script>

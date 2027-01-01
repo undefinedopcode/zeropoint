@@ -1,0 +1,12 @@
+<!DOCTYPE html><meta charset=utf-8><body><div id=h contenteditable></div><script>
+var L=[],data;h.addEventListener("input",e=>data+=e.inputType+"="+e.data+";");
+function at(n,o){return n.nodeType==3?n.data+":"+o:n.nodeName+":"+o}
+
+var V={foreColor:"#f00",fontSize:"5",fontName:"serif",backColor:"#0f0",insertText:"Z"},Cs=["bold","italic","underline","strikeThrough","subscript","superscript","foreColor","fontSize","fontName","backColor"];
+function go(s,l,css){h.innerHTML=s;h.focus();var w=document.createTreeWalker(h,4),n;while(n=w.nextNode()){var k=n.data.indexOf("|");if(k>=0){n.data=n.data.replace("|","");if(n.data)getSelection().collapse(n,k);else{var p=n.parentNode,q=[].indexOf.call(p.childNodes,n);n.remove();getSelection().collapse(p,q)}break}}
+document.execCommand("styleWithCSS",false,css);l.forEach(c=>document.execCommand(c,false,V[c]||null));L.push([css,s,l.join(),h.innerHTML].join(" | "))}
+[false,true].forEach(css=>{Cs.forEach(a=>Cs.forEach(b=>{if(a!=b)go("a|c",[a,b,"insertText"],css)}));go("a|c",Cs.slice().reverse().concat("insertText"),css);
+["<div><b>abc|<br></b></div>","<div><b>ab|c</b></div>","<p>|<br></p>","<p><b><i>a|</i></b></p>","<u>a|b</u>","<sub>a|</sub>","<font color=red>a|b</font>"].forEach(s=>["bold","foreColor","underline","subscript"].forEach(c=>go(s,[c,"insertText"],css)))});
+function del(s,css){h.innerHTML=s;var w=document.createTreeWalker(h,4),n,a,b;while(n=w.nextNode()){var k=n.data.indexOf("[");if(k>=0){n.data=n.data.replace("[","");a=[n,k]}k=n.data.indexOf("]");if(k>=0){n.data=n.data.replace("]","");b=[n,k]}}h.focus();getSelection().setBaseAndExtent(a[0],a[1],b[0],b[1]);document.execCommand("styleWithCSS",false,css);document.execCommand("delete");document.execCommand("insertText",false,"a");L.push([css,s,h.innerHTML].join(" | "))}
+[false,true].forEach(css=>["foo<sub>[bar]</sub>baz","foo<sub>[bar</sub>baz]","foo<b>[bar]</b>baz","foo<b><i>[bar]</i></b>baz","foo<font color=red size=5>[bar]</font>baz","foo<span style='color:red;font-weight:bold'>[bar]</span>baz","foo<a href=#>[bar]</a>baz","<p><u>[a]</u></p>"].forEach(s=>del(s,css)));
+</script>

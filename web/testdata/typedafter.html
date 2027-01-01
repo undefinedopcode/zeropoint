@@ -1,0 +1,5 @@
+<!DOCTYPE html><meta charset=utf-8><body><div id=h contenteditable></div><script>
+var L=[];
+["<p>x<i>ab|</i>cde</p>","<p>x<i>ab</i>|cde</p>","<p>x|<i>ab</i>cde</p>","<p><b>ab</b>c|de</p>","<p>ab<b>c|d</b>e</p>"].forEach(s=>["delete","forwardDelete"].forEach(c=>[1,2].forEach(k=>{h.innerHTML=s;h.focus();var w=document.createTreeWalker(h,4),n;while(n=w.nextNode()){var i=n.data.indexOf("|");if(i>=0){n.data=n.data.replace("|","");getSelection().collapse(n,i);break}}
+while(k--)document.execCommand(c);document.execCommand("insertText",false,"Z");L.push(s+" "+c+" "+h.innerHTML)})));
+</script>

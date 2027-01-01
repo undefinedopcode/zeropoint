@@ -1,0 +1,8 @@
+<!DOCTYPE html><meta charset=utf-8><body><div id=h contenteditable></div><script>
+var L=[],data;h.addEventListener("input",e=>data+=e.inputType+"="+e.data+";");
+function at(n,o){return n.nodeType==3?n.data+":"+o:n.nodeName+":"+o}
+["abc","<b>abc</b>","<a href='#'>abc</a>","<p>abc</p>"].forEach(s=>["bold","italic","foreColor","fontSize","createLink","unlink","removeFormat"].forEach(c=>{h.innerHTML=s;h.focus();var w=document.createTreeWalker(h,4),t=w.nextNode();getSelection().collapse(t,1);data="";
+var en=document.queryCommandEnabled(c),r=document.execCommand(c,false,{foreColor:"#f00",fontSize:"5",createLink:"http://e/"}[c]||null),h1=h.innerHTML,d1=data,st=document.queryCommandState(c);if(c!="createLink")document.execCommand("insertText",false,"Z");var g=getSelection();L.push([s,c,en,r,h1,d1,st,h.innerHTML,at(g.anchorNode,g.anchorOffset),at(g.focusNode,g.focusOffset)].join(" | "))}));
+// backwards, twice, undone
+h.innerHTML="abc";getSelection().setBaseAndExtent(h.firstChild,2,h.firstChild,1);document.execCommand("bold");var g=getSelection();L.push(h.innerHTML+at(g.anchorNode,g.anchorOffset)+at(g.focusNode,g.focusOffset));document.execCommand("bold");L.push(h.innerHTML);document.execCommand("undo");L.push(h.innerHTML);document.execCommand("undo");L.push(h.innerHTML);
+</script>

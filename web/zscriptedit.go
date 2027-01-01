@@ -1,6 +1,8 @@
 package web
 
 import (
+	"strconv"
+
 	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
@@ -207,6 +209,11 @@ func (e *scriptEnv) setupEditing() {
 		e.ed, e.z.sel = was, sel
 		return vm.ToValue([]any{e.wrap(r.SC), r.SO, e.wrap(r.EC), r.EO})
 	})
+	// charUnits(text, offset, fwd): how many of text's units Delete (fwd) or
+	// Backspace takes at offset.
+	host.SetOperation("charUnits", 3, func(c js.Call) js.Value {
+		return js.Int(charUnits(c.Arg(0).String(), int(c.Arg(1).ToInteger()), c.Arg(2).Truthy()))
+	})
 	host.SetOperation("setClipFn", 1, func(c js.Call) js.Value {
 		e.clipFn = c.Arg(0)
 		return js.Undefined
@@ -272,6 +279,61 @@ func (e *scriptEnv) listInit(kind, name, iface string, o *js.Object) []js.Value 
 		return true
 	})
 	return out
+}
+
+// rangesOf is the live ranges of StaticRanges, as an event a page makes
+// keeps them: one that's outside its nodes throws.
+func (e *scriptEnv) rangesOf(list []js.Value) []*dom.Range {
+	rs := []*dom.Range{}
+	for _, v := range list {
+		o := v.Object()
+		sc, ec := e.nodeOf(o.Get("startContainer")), e.nodeOf(o.Get("endContainer"))
+		if sc == nil || ec == nil {
+			continue
+		}
+		so, eo := int(o.Get("startOffset").ToInteger()), int(o.Get("endOffset").ToInteger())
+		for _, at := range []struct {
+			n   *dom.Node
+			off int
+		}{{sc, so}, {ec, eo}} {
+			if at.off > dom.Length(at.n) {
+				panic(e.domErr("IndexSizeError", "Failed to construct 'InputEvent': The offset "+strconv.Itoa(at.off)+" is larger than the node's length ("+strconv.Itoa(dom.Length(at.n))+")."))
+			}
+		}
+		r := dom.NewRange(sc)
+		r.Set(sc, so, ec, eo)
+		rs = append(rs, r)
+	}
+	return rs
+}
+
+// targetRanges is rs as x's listener sees them, each a new StaticRange.
+func (e *scriptEnv) targetRanges(rs []*dom.Range, x *jsEvent) []js.Value {
+	var out []js.Value
+	for _, r := range rs {
+		if x.dispatching && !seesNode(x, r.SC) {
+			continue
+		}
+		init := e.vm.NewObject()
+		init.Set("startContainer", e.wrap(r.SC))
+		init.Set("startOffset", js.Int(r.SO))
+		init.Set("endContainer", e.wrap(r.EC))
+		init.Set("endOffset", js.Int(r.EO))
+		if o, err := e.vm.Construct(e.vm.Global().Get("StaticRange"), init.Value()); err == nil {
+			out = append(out, o.Value())
+		}
+	}
+	return out
+}
+
+// seesNode says whether where x is now may be shown n: not what's in a
+// shadow tree it isn't in.
+func seesNode(x *jsEvent, n *dom.Node) bool {
+	if n == nil {
+		return true
+	}
+	cur, _ := x.current.(*dom.Node)
+	return retarget(n, cur) == n
 }
 
 // orNull is v, or null for undefined.

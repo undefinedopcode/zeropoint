@@ -1,0 +1,60 @@
+61 62 63 | delete | 61 62 | 61 62
+61 62 63 | forwardDelete | 62 63 | 62 63
+65 301 | delete | 65 | 65
+65 301 | forwardDelete |  | 
+78 65 301 323 | delete | 78 65 301 | 78 65 301
+78 65 301 323 | forwardDelete | 65 301 323 | 65 301 323
+e17 e35 e48 | delete | e17 e35 | e17 e35
+e17 e35 e48 | forwardDelete |  | 
+e01 e47 | delete | e01 | e01
+e01 e47 | forwardDelete |  | 
+928 93f | delete | 928 | 928
+928 93f | forwardDelete |  | 
+915 94d 937 93f | delete | 915 94d 937 | 915 94d 937
+915 94d 937 93f | forwardDelete |  | 
+d55c | delete |  | 
+d55c | forwardDelete |  | 
+1112 1161 11ab | delete | 1112 1161 | 1112 1161
+1112 1161 11ab | forwardDelete |  | 
+1f600 | delete |  | 
+1f600 | forwardDelete |  | 
+61 1f600 | delete | 61 | 61
+61 1f600 | forwardDelete | 1f600 | 1f600
+1f44d 1f3fd | delete |  | 
+1f44d 1f3fd | forwardDelete |  | 
+1f1e6 1f1fa 1f1f3 1f1ff | delete | 1f1e6 1f1fa | 1f1e6 1f1fa
+1f1e6 1f1fa 1f1f3 1f1ff | forwardDelete | 1f1f3 1f1ff | 1f1f3 1f1ff
+1f1e6 1f1fa 1f1f3 | delete | 1f1e6 1f1fa | 1f1e6 1f1fa
+1f1e6 1f1fa 1f1f3 | forwardDelete | 1f1f3 | 1f1f3
+31 fe0f 20e3 | delete |  | 
+31 fe0f 20e3 | forwardDelete |  | 
+23 20e3 | delete |  | 
+23 20e3 | forwardDelete |  | 
+2764 fe0f | delete |  | 
+2764 fe0f | forwardDelete |  | 
+1f468 200d 1f469 200d 1f467 | delete |  | 
+1f468 200d 1f469 200d 1f467 | forwardDelete |  | 
+1f469 1f3fd 200d 1f680 | delete |  | 
+1f469 1f3fd 200d 1f680 | forwardDelete |  | 
+1f3f3 fe0f 200d 1f308 | delete |  | 
+1f3f3 fe0f 200d 1f308 | forwardDelete |  | 
+2764 fe0f 200d 1f525 | delete |  | 
+2764 fe0f 200d 1f525 | forwardDelete |  | 
+1f3f4 e0067 e0062 e0073 e0063 e0074 e007f | delete |  | 
+1f3f4 e0067 e0062 e0073 e0063 e0074 e007f | forwardDelete |  | 
+845b e0100 | delete |  | 
+845b e0100 | forwardDelete |  | 
+645 64f | delete | 645 | 645
+645 64f | forwardDelete |  | 
+5e9 5b8 5c1 | delete | 5e9 5b8 | 5e9 5b8
+5e9 5b8 5c1 | forwardDelete |  | 
+915 94d 200d | delete | 915 94d | 915 94d
+915 94d 200d | forwardDelete |  | 
+b95 bcd bb7 | delete | b95 bcd | b95 bcd
+b95 bcd bb7 | forwardDelete | bb7 | bb7
+61 200d | delete | 61 | 61
+61 200d | forwardDelete |  | 
+263a fe0f 263a fe0f | delete | 263a fe0f | 263a fe0f
+263a fe0f 263a fe0f | forwardDelete | 263a fe0f | 263a fe0f
+78 300 1f600 | delete | 78 300 | 78 300
+78 300 1f600 | forwardDelete | 1f600 | 1f600

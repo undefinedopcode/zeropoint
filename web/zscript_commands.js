@@ -691,6 +691,9 @@ function myQueryCommandValue(command, range) {
 
         // "If the value override for command is set, return it."
         if (typeof getValueOverride(command) != "undefined") {
+            if (/color$/.test(command)) { // (as it computes, as in Chrome)
+                return normalizeColor(getValueOverride(command)) || getValueOverride(command);
+            }
             return getValueOverride(command);
         }
 
@@ -1170,6 +1173,7 @@ var getStateOverride, setStateOverride, unsetStateOverride,
     setStateOverride = function(command, newState) {
         resetOverrides();
         stateOverrides[command] = newState;
+        overrideTold(command);
     };
 
     unsetStateOverride = function(command) {
@@ -1188,6 +1192,7 @@ var getStateOverride, setStateOverride, unsetStateOverride,
     setValueOverride = function(command, newValue) {
         resetOverrides();
         valueOverrides[command] = newValue;
+        overrideTold(command == "backcolor" ? "hilitecolor" : command);
         if (command == "backcolor") {
             valueOverrides.hilitecolor = newValue;
         } else if (command == "hilitecolor") {
@@ -2171,11 +2176,11 @@ function getEffectiveCommandValue(node, command) {
             var verticalAlign = getComputedStyle(node).verticalAlign;
 
             // "If node is a sub, set affected by subscript to true."
-            if (isHtmlElement(node, "sub")) {
+            if (isHtmlElement(node, "sub") || node.style && node.style.verticalAlign == "sub") {
                 affectedBySubscript = true;
             // "Otherwise, if node is a sup, set affected by superscript to
             // true."
-            } else if (isHtmlElement(node, "sup")) {
+            } else if (isHtmlElement(node, "sup") || node.style && node.style.verticalAlign == "super") {
                 affectedBySuperscript = true;
             }
 
@@ -2999,6 +3004,358 @@ function forceValue(node, command, newValue) {
 
 
 //@}
+///// Styles put on a selection as Chrome does /////
+//@{
+
+// What makes inline elements have a style of their own: for each command,
+// the CSS property, its tags, and <font>'s attribute.
+var chromeStyles = {
+    bold: {prop: "font-weight", tags: {bold: "b"}, same: ["B", "STRONG"]},
+    italic: {prop: "font-style", tags: {italic: "i"}, same: ["I", "EM"]},
+    underline: {prop: "text-decoration-line", line: "underline", tags: {underline: "u"}, same: ["U"]},
+    strikethrough: {prop: "text-decoration-line", line: "line-through", tags: {"line-through": "strike"}, same: ["S", "STRIKE"]},
+    subscript: {prop: "vertical-align", tags: {subscript: "sub", superscript: "sup"}, css: {subscript: "sub", superscript: "super"}, same: ["SUB", "SUP"]},
+    superscript: {prop: "vertical-align", tags: {subscript: "sub", superscript: "sup"}, css: {subscript: "sub", superscript: "super"}, same: ["SUB", "SUP"]},
+    forecolor: {prop: "color", font: "color", same: []},
+    fontname: {prop: "font-family", font: "face", same: []},
+    fontsize: {prop: "font-size", font: "size", same: []},
+    backcolor: {prop: "background-color", same: []},
+    hilitecolor: {prop: "background-color", same: []},
+    createlink: {same: ["A"], link: true},
+    unlink: {same: ["A"], link: true},
+};
+
+// chromeStyle gives the selection value of command (null: none of its own),
+// as Blink's ApplyStyleCommand does: what's selected whole of an element is
+// styled with it, siblings as one, the new element as far in as it goes;
+// elements that say otherwise are taken out, and split where they're partly
+// selected.
+function chromeStyle(command, value) {
+    var w = chromeStyles[command], css = cssStylingFlag;
+    var at = textEnds(getActiveRange()), sel = getSelection();
+    if (!at) {
+        return;
+    }
+    var back = sel.anchorNode && (sel.anchorNode == sel.focusNode ? sel.anchorOffset > sel.focusOffset
+        : !!(sel.anchorNode.compareDocumentPosition(sel.focusNode) & Node.DOCUMENT_POSITION_PRECEDING));
+    var start = at[0], so = at[1], end = at[2], eo = at[3];
+
+    var onlyBreaks = all0().every(function(n) { return n.nodeType != Node.TEXT_NODE || isCollapsedWhitespaceNode(n) });
+    function all0() {
+        for (var out = [], n = start, to = skip(end); n && n != to; n = nextNode(n)) out.push(n);
+        return out;
+    }
+    function styledBy(el) { // whether el itself has a style of command's
+        if (!isHtmlElement(el) || !isEditable(el)) return false;
+        if (w.same.indexOf(el.tagName) >= 0) return !w.link || el.hasAttribute("href");
+        if (w.link) return false;
+        return !!w.font && el.tagName == "FONT" && el.hasAttribute(w.font) || said(el) != "";
+    }
+    function said(el) { // what its style attribute says of it
+        if (!w.prop || !el.hasAttribute("style")) return "";
+        var v = el.style.getPropertyValue(w.prop);
+        return w.line && v.split(" ").indexOf(w.line) < 0 ? "" : v;
+    }
+    // (el's agrees with what's wanted)
+    function agrees(el) {
+        if (el.tagName == "FONT" && command == "forecolor" && el.hasAttribute("color") && el.getAttribute("color").toLowerCase() != parseSimpleColor(value || "red")) return false;
+        if (w.prop == "background-color" && isBlock(el) && value && said(el) != "") return normalizeColor(said(el)) == normalizeColor(value);
+        return said(el) == "" && !w.link && value !== null && has(el);
+    }
+    function has(n) { // whether n's shown as wanted
+        if (w.link) return false;
+        if (value === null) return true;
+        var el = n.nodeType == Node.ELEMENT_NODE ? n : n.parentNode;
+        if (command == "fontname") {
+            // (not the page's own: its name isn't Chrome's here)
+            for (var x = el; x && isEditable(x); x = x.parentNode) {
+                if (styledBy(x)) return getComputedStyle(el).fontFamily == value;
+            }
+            return false;
+        }
+        if (w.line && value != w.line) return true; // (a line under all of a block isn't to be taken off a part of it)
+        return areLooselyEquivalentValues(command, getEffectiveCommandValue(n, command), value);
+    }
+    function isBlock(n) {
+        return n.nodeType == Node.ELEMENT_NODE && isBlockNode(n) && n.tagName != "BR";
+    }
+    function skip(n) { // what follows n and all in it
+        while (n && !n.nextSibling) n = n.parentNode;
+        return n && n.nextSibling;
+    }
+    function atomic(n) { // (nothing in it is the page's text)
+        return /^(IMG|BR|HR|INPUT|BUTTON|SELECT|TEXTAREA|VIDEO|AUDIO|CANVAS|IFRAME|OBJECT|EMBED|METER|PROGRESS|svg|math)$/.test(n.nodeName);
+    }
+
+    // unwrap takes el, whose children stay, out of the page.
+    function unwrap(el) {
+        while (el.firstChild) el.parentNode.insertBefore(el.firstChild, el);
+        el.remove();
+    }
+    // strip takes command's style off el: what it was, for what's in it that
+    // isn't selected (null: it had none).
+    function strip(el) {
+        if (!styledBy(el)) return null;
+        var was = {tag: el.cloneNode(false)};
+        if (w.link) {
+            unwrap(el);
+            return was;
+        }
+        var v = said(el);
+        was.value = w.line || getSpecifiedCommandValue(el, command);
+        if (w.css) {
+            was.value = el.tagName == "SUB" || v == "sub" ? "subscript" : el.tagName == "SUP" || v == "super" ? "superscript" : v;
+        }
+        was.css = pushed.indexOf(el) < 0 ? v : "";
+        if (v != "") {
+            var left = w.line ? v.split(" ").filter(function(x) { return x != w.line && x != "none" }).join(" ") : "";
+            if (left) el.style.setProperty(w.prop, left);
+            else if (w.line) el.style.removeProperty("text-decoration");
+            else el.style.removeProperty(w.prop);
+            if (!el.getAttribute("style")) el.removeAttribute("style");
+        }
+        if (w.font && el.tagName == "FONT") el.removeAttribute(w.font);
+        if (w.same.indexOf(el.tagName) >= 0) {
+            if (el.attributes.length) setTagName(el, "span"); else unwrap(el);
+        } else if ((el.tagName == "SPAN" || el.tagName == "FONT") && !el.attributes.length) {
+            unwrap(el);
+        }
+        return was;
+    }
+    // surround puts what's from a to b, siblings, in el, as one with what's
+    // the same either side.
+    function surround(a, b, el) {
+        a.parentNode.insertBefore(el, a);
+        for (var n = a, next; n; n = next) {
+            next = n == b ? null : n.nextSibling;
+            el.appendChild(n);
+        }
+        var x = el.nextSibling;
+        if (x && !holdsEnds(x) && alike(el, x)) {
+            while (x.firstChild) el.appendChild(x.firstChild);
+            x.remove();
+        }
+        x = el.previousSibling;
+        if (x && !holdsEnds(x) && alike(x, el)) {
+            while (x.lastChild) el.insertBefore(x.lastChild, el.firstChild);
+            x.remove();
+        }
+    }
+    var pushed = []; // (elements given their parent's style)
+    var wrapped = false; // (once there's styling, what's selected may join what's beside it)
+    function holdsEnds(x) {
+        return !wrapped && (x.contains(start) || x.contains(end));
+    }
+    function alike(a, b) {
+        return b.nodeType == Node.ELEMENT_NODE && isEditable(b) && a.cloneNode(false).isEqualNode(b.cloneNode(false));
+    }
+    // wrapIn styles what's from a to b with val.
+    function wrapIn(a, b, val, tag) {
+        var font = null, holder = null;
+        for (var c = a; c && a == b; c = c.firstChild) {
+            if (c.nodeName == "FONT") font = c;
+            if (isHtmlElement(c) && !atomic(c) && (c.tagName == "SPAN" || (!holder || holder.tagName != "SPAN") && c.firstChild)) holder = c;
+            if (!c.firstChild || atomic(c)) break;
+            a = c.firstChild;
+            b = c.lastChild;
+        }
+        if (w.link) {
+            surround(a, b, tag || linkTo(val));
+            return;
+        }
+        if ((!css || w.css && subTags) && w.tags && w.tags[val == "700" ? "bold" : val]) {
+            surround(a, b, document.createElement(w.tags[val == "700" ? "bold" : val]));
+            return;
+        }
+        var said = val;
+        if (w.css) said = w.css[val] || "baseline";
+        if (!css && w.font) {
+            if (command == "forecolor") said = parseSimpleColor(val);
+            if (command == "fontsize") said = cssSizeToLegacy(val);
+            if (said) {
+                if (command == "fontname") said = said.replace(/"/g, "");
+                if (!font) surround(a, b, font = document.createElement("font"));
+                font.setAttribute(w.font, said);
+                return;
+            }
+            said = val;
+        }
+        if (holder && !(typing && !css && holder.tagName == "FONT")) {
+            holder.style.setProperty(w.prop, lines(holder, said));
+            return;
+        }
+        var span = document.createElement("span");
+        span.style.setProperty(w.prop, said);
+        surround(a, b, span);
+    }
+    function lines(el, v) { // (with the lines el has already)
+        var had = w.line ? el.style.getPropertyValue(w.prop) : "";
+        return had && had != "none" ? had + " " + v : v;
+    }
+    function linkTo(href) {
+        var a = document.createElement("a");
+        a.setAttribute("href", href);
+        return a;
+    }
+    // splitAt parts el, that text's in, before its child n.
+    function splitAt(el, n) {
+        var first = el.cloneNode(false);
+        first.removeAttribute("id");
+        while (el.firstChild != n) first.appendChild(el.firstChild);
+        el.parentNode.insertBefore(first, el);
+    }
+
+    // The text selected in part is parted, and the element it's in, if the
+    // style is that element's.
+    if (start.nodeType == Node.TEXT_NODE && so > 0 && so < start.length) {
+        var rest = start.splitText(so);
+        if (end == start) { end = rest; eo -= so; }
+        start = rest;
+        so = 0;
+    }
+    if (end.nodeType == Node.TEXT_NODE && eo > 0 && eo < end.length) {
+        end.splitText(eo);
+    }
+    [[start, start], [end, end.nextSibling]].forEach(function(x) {
+        var p = x[0].parentNode, n = x[1];
+        if (n && n.previousSibling && x[0].nodeType == Node.TEXT_NODE && styledBy(p) && !agrees(p) && !isBlock(p)) {
+            splitAt(p, n);
+            if (n.nodeName == "BR" && p.childNodes.length == 1) unwrap(p);
+        }
+    });
+
+    // Styles of elements only partly selected go down to what isn't.
+    [start, end].forEach(function(target) {
+        var top = null;
+        for (var n = target.parentNode; n && isEditable(n); n = n.parentNode) {
+            if (w.prop == "background-color" && isBlock(n)) break; // (it's seen through what's in it)
+            if (styledBy(n) && !agrees(n) && !whole(n)) top = n;
+        }
+        for (var cur = top, link = null; cur && cur != target && cur.nodeType == Node.ELEMENT_NODE; ) {
+            var kids = [].slice.call(cur.childNodes), was = strip(cur), next = null;
+            if (w.link) was = link = was || link; // (a link's goes round all that isn't)
+            kids.forEach(function(k) {
+                if (k == target || k.contains(target)) {
+                    next = k;
+                    if (was && !w.link && k != target && !styledBy(k)) pushTo(k, was);
+                } else if (was) {
+                    pushTo(k, was);
+                }
+            });
+            cur = next;
+        }
+    });
+    function pushTo(k, was) {
+        if (k.nodeType == Node.ELEMENT_NODE && styledBy(k) || k.nodeName == "BR" && !k.nextSibling) return;
+        if (w.link) {
+            if (k.nodeType != Node.TEXT_NODE || !isCollapsedWhitespaceNode(k)) surround(k, k, was.tag.cloneNode(false));
+        } else if (isHtmlElement(k) && k.firstChild) {
+            pushed.push(k);
+            k.style.setProperty(w.prop, lines(k, w.css ? w.css[was.value] || was.value : was.value));
+        } else if (k.nodeType == Node.ELEMENT_NODE || !isCollapsedWhitespaceNode(k)) {
+            if (was.css && !w.line && k.compareDocumentPosition(start) & Node.DOCUMENT_POSITION_FOLLOWING) {
+                var span = document.createElement("span"); // (before what's selected it's as it was said)
+                span.style.setProperty(w.prop, was.css);
+                surround(k, k, span);
+                return;
+            }
+            wrapIn(k, k, was.value);
+        }
+    }
+    function whole(el) { // whether all of el is selected
+        var r = document.createRange(), e = document.createRange();
+        r.setStart(start, so);
+        r.setEnd(end, eo);
+        e.selectNodeContents(el);
+        var a = textEnds(e);
+        return !!a && r.comparePoint(a[0], a[1]) == 0 && r.comparePoint(a[2], a[3]) == 0;
+    }
+
+    // Those wholly selected that say otherwise lose it.
+    var all = [], stop = skip(end);
+    for (var n = start; n && n != stop; n = nextNode(n)) all.push(n);
+    for (var n = start.parentNode; n && isEditable(n); n = n.parentNode) if (whole(n)) all.push(n);
+    all.forEach(function(n) {
+        if (n.parentNode && n.nodeType == Node.ELEMENT_NODE && styledBy(n) && !agrees(n) && whole(n)) strip(n);
+    });
+
+    if (value !== null && command != "unlink") {
+        // The runs of siblings to style, from the outermost element that's
+        // selected whole with what the selection starts in.
+        var first = start;
+        while (first.parentNode && isEditable(first.parentNode) && !isBlock(first.parentNode) && whole(first.parentNode)) first = first.parentNode;
+        var runs = [];
+        wrapped = true;
+        stop = skip(end);
+        for (var n = first, next; n && n != stop; n = next) {
+            next = nextNode(n);
+            if (!isEditable(n)) continue;
+            if (isBlock(n) || n.contains(stop) || n.contains(end) && skip(n) != stop) {
+                if (atomic(n)) next = nextNodeDescendants(n);
+                continue;
+            }
+            if (/^(TABLE|TBODY|THEAD|TFOOT|TR|UL|OL|DL)$/.test(n.parentNode.nodeName)) continue;
+            var last = n;
+            for (var s = n.nextSibling; s && s != stop && !(stop && s.contains(stop)) && isEditable(s) && !isBlock(s) && !(s.querySelector && blocksIn(s)); s = s.nextSibling) last = s;
+            next = nextNodeDescendants(last);
+            if (wants(n, last)) runs.push([n, last]);
+        }
+        runs.forEach(function(r) {
+            // (what's in it that says so for itself goes)
+            var a = r[0], b = r[1], before = a.previousSibling, after = b.nextSibling, p = a.parentNode, els = [];
+            for (var n = a; ; n = n.nextSibling) {
+                if (n.nodeType == Node.ELEMENT_NODE) els.push.apply(els, [n].concat([].slice.call(n.querySelectorAll("*"))));
+                if (n == b) break;
+            }
+            els.forEach(function(el) { if (styledBy(el)) strip(el); });
+            a = before ? before.nextSibling : p.firstChild;
+            b = after ? after.previousSibling : p.lastChild;
+            if (wants(a, b)) wrapIn(a, b, value);
+        });
+    }
+    var r = getActiveRange();
+    if (back) sel.setBaseAndExtent(end, eo, start, so);
+    else sel.setBaseAndExtent(start, so, end, eo);
+    r.setStart(start, so);
+    r.setEnd(end, eo);
+
+    function blocksIn(el) {
+        return [].some.call(el.querySelectorAll("*"), isBlock);
+    }
+    // wants says whether anything from a to b isn't shown as it's to be.
+    function wants(a, b) {
+        for (var n = a, to = skip(b); n && n != to; n = nextNode(n)) {
+            if (!n.firstChild && (n.nodeName != "BR" || !onlyBreaks) && !(n.nodeType == Node.TEXT_NODE && isCollapsedWhitespaceNode(n)) && n.nodeType != Node.COMMENT_NODE && !has(n)) return true;
+        }
+        return false;
+    }
+}
+
+// textEnds is where range r's first thing shown begins and its last ends,
+// as [node, offset, node, offset]: a text's characters, or [node, 0] and
+// [node, 1] for a picture's or a line break's own.
+function textEnds(r) {
+    var a = null, b = null, first = r.startContainer, stop;
+    if (r.endContainer.nodeType == Node.TEXT_NODE || !r.endContainer.childNodes.length) stop = nextNodeDescendants(r.endContainer);
+    else stop = r.endOffset < r.endContainer.childNodes.length ? r.endContainer.childNodes[r.endOffset] : nextNodeDescendants(r.endContainer);
+    if (first.nodeType != Node.TEXT_NODE && first.childNodes.length) {
+        first = r.startOffset < first.childNodes.length ? first.childNodes[r.startOffset] : nextNodeDescendants(first);
+    }
+    for (var n = first; n && n != stop; n = nextNode(n)) {
+        if (n.nodeType == Node.TEXT_NODE) {
+            var lo = n == r.startContainer ? r.startOffset : 0, hi = n == r.endContainer ? r.endOffset : n.length;
+            if (lo >= hi || !isEditable(n) || isCollapsedWhitespaceNode(n)) continue;
+            if (!a) a = [n, lo];
+            b = [n, hi];
+        } else if (!n.firstChild && isEditable(n) && /^(BR|IMG|HR|INPUT|BUTTON|SELECT|TEXTAREA|VIDEO|AUDIO|CANVAS|IFRAME|OBJECT|EMBED)$/.test(n.nodeName)) {
+            if (!a) a = [n, 0];
+            b = [n, 0];
+        }
+    }
+    return a && [a[0], a[1], b[0], b[1]];
+}
+
+//@}
 ///// Setting the selection's value /////
 //@{
 
@@ -3007,6 +3364,9 @@ function setSelectionValue(command, newValue) {
     // range:"
     if (!getAllEffectivelyContainedNodes(getActiveRange())
     .some(isFormattableNode)) {
+        if (!getActiveRange().collapsed && textEnds(getActiveRange())) { // (what's typed next waits for no style then)
+            return;
+        }
         // "If command has inline command activated values, set the state
         // override to true if new value is among them and false if it's not."
         if ("inlineCommandActivatedValues" in commands[command]) {
@@ -3016,6 +3376,7 @@ function setSelectionValue(command, newValue) {
 
         // "If command is "subscript", unset the state override for
         // "superscript"."
+        if (/script$/.test(command)) subTags = false;
         if (command == "subscript") {
             unsetStateOverride("superscript");
         }
@@ -3037,6 +3398,11 @@ function setSelectionValue(command, newValue) {
         }
 
         // "Abort these steps."
+        return;
+    }
+
+    if (chromeStyles[command]) {
+        chromeStyle(command, newValue);
         return;
     }
 
@@ -3190,21 +3556,20 @@ commands.createlink = {
             return false;
         }
 
-        // "For each editable a element that has an href attribute and is an
-        // ancestor of some node effectively contained in the active range, set
-        // that a element's href attribute to value."
-        //
-        // TODO: We don't actually do this in tree order, not that it matters
-        // unless you're spying with mutation events.
-        getAllEffectivelyContainedNodes(getActiveRange()).forEach(function(node) {
-            getAncestors(node).forEach(function(ancestor) {
-                if (isEditable(ancestor)
-                && isHtmlElement(ancestor, "a")
-                && ancestor.hasAttribute("href")) {
-                    ancestor.setAttribute("href", value);
-                }
-            });
-        });
+        if (getActiveRange().collapsed) { // (its address, as text, at the caret)
+            var a = document.createElement("a"), r = getActiveRange(), p = r.startContainer, o = r.startOffset;
+            a.setAttribute("href", value);
+            a.textContent = value;
+            if (p.nodeType == Node.TEXT_NODE) {
+                if (o > 0 && o < p.length) p.splitText(o);
+                p.parentNode.insertBefore(a, o > 0 ? p.nextSibling : p);
+            } else {
+                p.insertBefore(a, p.childNodes[o] || null);
+            }
+            getSelection().setBaseAndExtent(a.firstChild, 0, a.firstChild, value.length);
+            r.selectNodeContents(a);
+            return true;
+        }
 
         // "Set the selection's value to value."
         setSelectionValue("createlink", value);
@@ -3531,7 +3896,8 @@ commands.removeformat = {
                 && isHtmlElement(node, ["abbr", "acronym", "b", "bdi", "bdo",
                 "big", "blink", "cite", "code", "dfn", "em", "font", "i",
                 "ins", "kbd", "mark", "nobr", "q", "s", "samp", "small",
-                "span", "strike", "strong", "sub", "sup", "tt", "u", "var"]);
+                "span", "strike", "strong", "sub", "sup", "tt", "u", "var"])
+                && (node.tagName != "SPAN" || node.hasAttribute("style")); // (a plain span stays, as in Chrome)
         }
 
         // "Let elements to remove be a list of every removeFormat candidate
@@ -3736,6 +4102,10 @@ commands.unlink = {
         //
         // As usual, take care to ensure it's tree order.  The correctness of
         // the following is left as an exercise for the reader.
+        if (!getActiveRange().collapsed && textEnds(getActiveRange())) {
+            chromeStyle("unlink", null);
+            return true;
+        }
         var range = getActiveRange();
         var hyperlinks = [];
         for (
@@ -4393,6 +4763,23 @@ function precedesLineBreak(node) {
 ///// Recording and restoring overrides /////
 //@{
 
+// The overrides' order, as they were set; and the order Chrome's tags go in,
+// outermost first, where it isn't writing CSS.
+var overrideOrder = [], tagOrder = ["createlink", "forecolor", "fontname", "fontsize", "hilitecolor", "bold", "italic",
+    "underline", "strikethrough", "subscript", "superscript"];
+function overrideTold(command) {
+    overrideOrder = overrideOrder.filter(function(c) { return c != command });
+    overrideOrder.push(command);
+}
+function inTagOrder(overrides) {
+    return overrides.sort(function(a, b) { return tagOrder.indexOf(a[0]) - tagOrder.indexOf(b[0]) });
+}
+
+// typing is whether what's typed is being given the styles that waited for it.
+var typing = false;
+// subTags is whether a sub or sup that was deleted is to be made again so, CSS or not.
+var subTags = false;
+
 function recordCurrentOverrides() {
     // "Let overrides be a list of (string, string or boolean) ordered pairs,
     // initially empty."
@@ -4426,10 +4813,17 @@ function recordCurrentOverrides() {
     });
 
     // "Return overrides."
+    if (cssStylingFlag) {
+        var at = function(c) { return overrideOrder.indexOf(c) + (/^(underline|strikethrough)$/.test(c) ? 100 : 0) }; // (lines last)
+        overrides.sort(function(a, b) { return at(a[0]) - at(b[0]) });
+    } else {
+        inTagOrder(overrides);
+    }
+    overrides.pending = true;
     return overrides;
 }
 
-function recordCurrentStatesAndValues() {
+function recordCurrentStatesAndValues(replaced) {
     // "Let overrides be a list of (string, string or boolean) ordered pairs,
     // initially empty."
     var overrides = [];
@@ -4443,6 +4837,7 @@ function recordCurrentStatesAndValues() {
     if (!node) {
         return overrides;
     }
+    subTags = !!(node.nodeType == Node.ELEMENT_NODE ? node : node.parentNode).closest("sub, sup");
 
     // "Add ("createLink", node's effective command value for "createLink") to
     // overrides."
@@ -4474,10 +4869,36 @@ function recordCurrentStatesAndValues() {
     overrides.push(["fontsize", getEffectiveCommandValue(node, "fontsize")]);
 
     // "Return overrides."
-    return overrides;
+    //
+    // (Only what the text has of its own, as in Chrome: not the page's font
+    // or the size a sub has, nor a link.)
+    overrides = overrides.filter(function(o) {
+        if (o[0] == "createlink") return false;
+        if (o[0] == "underline" && o[1] === true) { // (a link's is the link's)
+            for (var n = node.parentNode; n && isEditable(n); n = n.parentNode) {
+                if (getSpecifiedCommandValue(n, "underline") == "underline" && !isHtmlElement(n, "a")) return true;
+            }
+            return false;
+        }
+        if (!/color$|^font/.test(o[0])) return true;
+        for (var n = node.parentNode; n && isEditable(n); n = n.parentNode) {
+            if (isHtmlElement(n, ["sub", "sup"])) continue;
+            if (getSpecifiedCommandValue(n, o[0]) !== null) {
+                if (o[0] == "fontsize" && !replaced) o[1] = getEffectiveCommandValue(n, "fontsize"); // (not a sub's in it)
+                return true;
+            }
+        }
+        return false;
+    });
+    return inTagOrder(overrides);
 }
 
 function restoreStatesAndValues(overrides) {
+    typing = !!overrides.pending;
+    try { restoreThem(overrides); } finally { typing = false; }
+}
+
+function restoreThem(overrides) {
     // "Let node be the first formattable node effectively contained in the
     // active range, or null if there is none."
     var node = getAllEffectivelyContainedNodes(getActiveRange())
@@ -4504,7 +4925,7 @@ function restoreStatesAndValues(overrides) {
             } else if (typeof override == "string"
             && command != "createlink"
             && command != "fontsize"
-            && !areEquivalentValues(command, myQueryCommandValue(command), override)) {
+            && (command == "fontname" && overrides.pending || !areEquivalentValues(command, myQueryCommandValue(command), override))) {
                 commands[command].action(override);
 
             // "Otherwise, if override is a string; and command is
@@ -4755,8 +5176,13 @@ function wholeLastLine(startNode, startOffset, endNode, endOffset) {
 // keepingLine does a delete command's action.
 function keepingLine(action) {
     return function() {
-        lastLineGone = false;
-        var done = action();
+        lastLineGone = leanBack = false;
+        caretDeleting = getActiveRange().collapsed;
+        try {
+            var done = wholeItemsGone() || action();
+        } finally {
+            caretDeleting = false;
+        }
         if (lastLineGone && getActiveRange().collapsed) {
             var node = getActiveRange().startContainer, offset = getActiveRange().startOffset;
             while (isEditable(node) && isInlineNode(node) && offset == getNodeLength(node)) {
@@ -4771,11 +5197,115 @@ function keepingLine(action) {
                 getActiveRange().collapse(true);
             }
         }
+        caretInText();
         return done;
     };
 }
 
+// caretDeleting is whether it's a caret that's deleting; leanBack whether the
+// caret then goes with the text before it.
+var caretDeleting = false, leanBack = false;
+
+// caretInText moves the caret, between nodes, into the text beside it, as
+// Chrome leaves it, without losing what's waiting to style what's typed.
+function caretInText() {
+    var r = getActiveRange(), node = r.startContainer, offset = r.startOffset;
+    if (leanBack && r.collapsed && offset == 0) {
+        while (!node.previousSibling && isInlineNode(node) && !isEditingHost(node.parentNode)) node = node.parentNode;
+        if (node.previousSibling && isInlineNode(node)) {
+            offset = getNodeIndex(node);
+            node = node.parentNode;
+        } else {
+            node = r.startContainer;
+        }
+    }
+    if (!r.collapsed || node.nodeType != Node.ELEMENT_NODE) {
+        return;
+    }
+    function inline(n) { return n && (n.nodeType == Node.TEXT_NODE || isInlineNode(n) && !isFixed(n)); }
+    var n = node.childNodes[offset - 1], at = null;
+    while (inline(n) && n.lastChild) n = n.lastChild;
+    if (inline(n) && n.nodeType == Node.TEXT_NODE && n.length) {
+        at = n.length;
+    } else {
+        n = node.childNodes[offset];
+        if (isHtmlElement(n, "li") && !node.childNodes[offset - 1]) n = n.firstChild;
+        while (inline(n) && n.firstChild) n = n.firstChild;
+        if (inline(n) && n.nodeType == Node.TEXT_NODE && n.length) at = 0;
+    }
+    if (at === null || !isEditable(n) || isCollapsedWhitespaceNode(n)) {
+        return;
+    }
+    var link = n.parentNode.closest("a[href]");
+    if (link && !link.contains(r.startContainer)) {
+        return; // (what's typed beside a link isn't of it)
+    }
+    caretTo(n, at);
+}
+
+// caretTo moves the caret, keeping what's waiting to style what's typed.
+function caretTo(n, at) {
+    var waiting = recordCurrentOverrides(), r = getActiveRange();
+    getSelection().collapse(n, at);
+    r.setStart(n, at);
+    r.collapse(true);
+    waiting.forEach(function(o) {
+        if (typeof o[1] == "boolean") setStateOverride(o[0], o[1]); else setValueOverride(o[0], o[1]);
+    });
+}
+
+// wholeItemsGone deletes a selection from a dt's start into another kind of
+// block: what's selected goes whole, and the other isn't joined to it.
+function wholeItemsGone() {
+    var r = getActiveRange();
+    if (r.collapsed) {
+        return false;
+    }
+    var item = r.startContainer;
+    while (item && isEditable(item) && !isHtmlElement(item, "dt")) item = item.parentNode;
+    if (!item || !isEditable(item) || item.contains(r.endContainer)) {
+        return false;
+    }
+    var head = document.createRange(), block = r.endContainer;
+    head.setStart(item, 0);
+    head.setEnd(r.startContainer, r.startOffset);
+    while (block && !isBlockNode(block)) block = block.parentNode;
+    if (!block || !isEditable(block) || isHtmlElement(block, "dt") || block.contains(item) || String(head).trim() != "") {
+        return false;
+    }
+    var tail = document.createRange(), list = item.parentNode;
+    tail.setStart(r.endContainer, r.endOffset);
+    tail.setEnd(block, getNodeLength(block));
+    if (String(tail) == "") {
+        return false;
+    }
+    r = r.cloneRange();
+    r.setStartBefore(item);
+    r.deleteContents();
+    while (isHtmlElement(list, "dl") && isEditable(list) && !list.firstElementChild) {
+        var gone = list;
+        list = list.parentNode;
+        list.removeChild(gone);
+    }
+    canonicalizeWhitespace(block, 0);
+    getSelection().collapse(block, 0);
+    getActiveRange().setStart(block, 0);
+    getActiveRange().collapse(true);
+    return true;
+}
+
 function deleteSelection(flags) {
+    deleteSelected(flags);
+    // (A link emptied goes too, as in Chrome.)
+    var r = getActiveRange(), a = r && r.collapsed && r.startContainer;
+    while (a && isInlineNode(a) && !isHtmlElement(a, "a")) a = a.parentNode;
+    if (isHtmlElement(a, "a") && isEditable(a) && !(flags && flags.keepLink) && a.textContent == "" && !a.querySelector("img, br, hr, input, video, canvas, object, iframe, svg")) {
+        caretTo(a.parentNode, getNodeIndex(a));
+        a.remove();
+    }
+}
+
+function deleteSelected(flags) {
     if (flags === undefined) {
         flags = {};
     }
@@ -4903,7 +5433,22 @@ function deleteSelection(flags) {
     }
 
     // "Record current states and values, and let overrides be the result."
-    var overrides = recordCurrentStatesAndValues();
+    var overrides = recordCurrentStatesAndValues(flags.keepLink);
+    if (caretDeleting) {
+        // (As in Chrome: from a caret, what's typed next is as what's before
+        // it, unless this empties an element.)
+        var gone = textEnds(getActiveRange()), from = gone && gone[0].parentNode;
+        if (!from || !isInlineNode(from) || from.textContent != String(getActiveRange())) {
+            var block = gone ? gone[0] : getActiveRange().startContainer, before = document.createRange();
+            while (!isBlockNode(block) && block.parentNode) block = block.parentNode;
+            before.setStart(block, 0);
+            if (gone) before.setEnd(gone[0], gone[1]);
+            if (!gone || String(before)) { // (at the block's start it's as what went)
+                overrides = [];
+                leanBack = true;
+            }
+        }
+    }
 
     // "If start node and end node are the same, and start node is an editable
     // Text node:"
@@ -6458,8 +7003,12 @@ commands["delete"] = {
 
             // "Call extend(node, offset − 1) on the context object's
             // Selection."
-            getSelection().extend(node, offset - 1);
-            getActiveRange().setStart(node, offset - 1);
+            //
+            // (As in Chrome, all of an emoji, though of other characters
+            // only the last: an accent alone.)
+            var from = node.nodeType == Node.TEXT_NODE ? offset - box.charUnits(node.data, offset, false) : offset - 1;
+            getSelection().extend(node, from);
+            getActiveRange().setStart(node, from);
 
             // "Delete the selection."
             deleteSelection();
@@ -6483,17 +7032,22 @@ commands["delete"] = {
         })) {
             return true;
         }
-        if (joins && isHtmlElement(node, ["li", "dt", "dd"])
+        if (joins && isHtmlElement(node, "li")
         && node == node.parentNode.firstElementChild
-        && isHtmlElement(node.parentNode, ["ul", "ol", "dl"])
+        && isHtmlElement(node.parentNode, ["ul", "ol"])
         && isHtmlElement(node.parentNode.previousElementSibling, node.parentNode.localName)
         && isEditable(node.parentNode.previousElementSibling)) {
             // (Two lists become one.)
-            var list = node.parentNode;
+            var list = node.parentNode, before = list.previousElementSibling.lastElementChild;
             while (list.hasChildNodes()) {
                 movePreservingRanges(list.firstChild, list.previousElementSibling, -1);
             }
             list.parentNode.removeChild(list);
+            if (before) { // (the caret's left at the end of the one before, as in Chrome)
+                getSelection().collapse(before, getNodeLength(before));
+                getActiveRange().setStart(before, getNodeLength(before));
+                getActiveRange().collapse(true);
+            }
             return true;
         }
 
@@ -7015,20 +7569,13 @@ commands.forwarddelete = {
         if (node.nodeType == Node.TEXT_NODE
         && offset != getNodeLength(node)) {
             // "Let end offset be offset plus one."
-            var endOffset = offset + 1;
-
+            //
             // "While end offset is not node's length and the end offsetth
             // element of node's data has general category M when interpreted
             // as a Unicode code point, add one to end offset."
             //
-            // TODO: Not even going to try handling anything beyond the most
-            // basic combining marks, since I couldn't find a good list.  I
-            // special-case a few Hebrew diacritics too to test basic coverage
-            // of non-Latin stuff.
-            while (endOffset != node.length
-            && /^[\u0300-\u036f\u0591-\u05bd\u05c1\u05c2]$/.test(node.data[endOffset])) {
-                endOffset++;
-            }
+            // (As in Chrome, all of a character and what's on it.)
+            var endOffset = offset + box.charUnits(node.data, offset, true);
 
             // "Call collapse(node, offset) on the context object's Selection."
             getSelection().collapse(node, offset);
@@ -8377,7 +8924,7 @@ commands.insertparagraph = {
 commands.inserttext = {
     action: function(value) {
         // "Delete the selection, with strip wrappers false."
-        deleteSelection({stripWrappers: false});
+        deleteSelection({stripWrappers: false, keepLink: true});
 
         // "If the active range's start node is neither editable nor an editing
         // host, return true."

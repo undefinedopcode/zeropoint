@@ -1,0 +1,18 @@
+<!DOCTYPE html><meta charset=utf-8><body><div id=h contenteditable></div><script>
+var L=[];
+// [ and ] mark the selection: in text, or as {} between nodes
+var H=["foo[bar]baz", "foo<sub>[bar]</sub>baz", "foo<sub>b<sub>[a]</sub>r</sub>baz", "foo<sup>b[a]r</sup>baz", "<p style=\"background-color:red\">foo<span style=\"background-color:tan\">b[ar]</span>baz</p>", "<p style=\"background-color:red\">foo[bar]baz</p>", "<font color=\"#00ff00\">[foo]</font>", "<font color=\"lime\">[foo]</font>", "<font color=\"lime\">f[o]o</font>", "<font color=\"#00ff00\">f[o]o</font>", "<span style=\"color:lime\">f[o]o</span>", "<span style=\"color:#00ff00\">[foo]</span>", "<p style=\"color:lime\">f[o]o</p>", "<p style=\"color:lime\"><font color=\"red\">f[o]o</font></p>", "<b style=\"font-weight:bold\">[foo]</b>", "<div style=\"font-weight:bold\"><span style=\"font-weight:normal\">f[o]o</span></div>", "[foo<code>bar</code>baz]", "<font size=\"5\">f[o]o</font>", "<font face=\"serif\">f[o]o</font>"];
+var C=[["bold"],["italic"],["underline"],["strikeThrough"],["subscript"],["superscript"],["foreColor","#00ff00"],["backColor","#ff0000"],["fontSize","5"],["fontName","serif"],["removeFormat"],["createLink","http://e/"],["unlink"]];
+function put(s){h.innerHTML=s;var w=document.createTreeWalker(h,4),n,a,b,ts=[];while(n=w.nextNode())ts.push(n);
+ ts.forEach(function(n){var i;
+  if((i=n.data.search(/[\[{]/))>=0){var o=n.data[i]=="{"; n.data=n.data.slice(0,i)+n.data.slice(i+1); a=o?[n.parentNode,[].indexOf.call(n.parentNode.childNodes,n)]:[n,i]; if(o&&!n.data&&0)n.remove();}
+  if((i=n.data.search(/[\]}]/))>=0){var o=n.data[i]=="}"; n.data=n.data.slice(0,i)+n.data.slice(i+1); b=o?[n.parentNode,[].indexOf.call(n.parentNode.childNodes,n)+(n.data?1:0)]:[n,i];}});
+ ts.forEach(function(n){if(!n.data){var p=n.parentNode,k=[].indexOf.call(p.childNodes,n);n.remove();[a,b].forEach(function(q){if(q[0]===p&&q[1]>k)q[1]--})}});
+ getSelection().setBaseAndExtent(a[0],a[1],b[0],b[1]);}
+function at(n,o){return n.nodeType==3?n.data+":"+o:n.nodeName+":"+o}
+var data=null;h.addEventListener("input",function(e){data=e.inputType+"="+e.data});
+[false,true].forEach(function(css){H.forEach(function(s){C.forEach(function(c){if(css&&!/Color|bold|italic|under|strike|sub|sup/.test(c[0]))return;
+ try{h.focus();put(s);document.execCommand("styleWithCSS",false,css);data="-";var r=document.execCommand(c[0],false,c[1]||null),g=getSelection();
+ L.push((css?"css ":"")+c[0]+" "+s+" => "+h.innerHTML+" "+r+" "+data+" | "+at(g.anchorNode,g.anchorOffset)+" "+at(g.focusNode,g.focusOffset)+" | "+document.queryCommandState(c[0])+" "+document.queryCommandValue(c[0])+" "+document.queryCommandIndeterm(c[0]))}catch(e){L.push(c[0]+" "+s+" threw "+e)}})})});
+h.innerHTML="";
+</script>

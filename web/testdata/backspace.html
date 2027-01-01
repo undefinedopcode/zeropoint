@@ -1,0 +1,8 @@
+<!DOCTYPE html><meta charset=utf-8><body><div id=h contenteditable></div><textarea id=t></textarea><script>
+var L=[];
+var X=["abc","e\u0301","xe\u0301\u0323","ที่","ก็","नि","क्षि","한","\u1112\u1161\u11ab","😀","a😀","👍🏽","🇦🇺🇳🇿","🇦🇺🇳","1️⃣","#⃣","❤️","👨‍👩‍👧","👩🏽‍🚀","🏳️‍🌈","❤️‍🔥","🏴󠁧󠁢󠁳󠁣󠁴󠁿","葛󠄀","مُ","שָׁ","\u0915\u094d\u200d","க்ஷ","a\u200d","☺️☺️","x\u0300😀"];
+function cp(s){return [...s].map(c=>c.codePointAt(0).toString(16)).join(" ")}
+X.forEach(s=>{["delete","forwardDelete"].forEach(c=>{
+ h.innerHTML="<p>"+s+"</p>";h.focus();getSelection().collapse(h.firstChild.firstChild,c=="delete"?s.length:0);document.execCommand(c);var a=cp(h.textContent);
+ t.value=s;t.focus();t.selectionStart=t.selectionEnd=c=="delete"?s.length:0;document.execCommand(c);L.push([cp(s),c,a,cp(t.value)].join(" | "))})});
+</script>

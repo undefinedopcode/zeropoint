@@ -22,6 +22,7 @@ import (
 
 // jsEvent is an event being dispatched (or made by a script).
 type jsEvent struct {
+	ranges               []*dom.Range // the target ranges a page gave it
 	typ                  string
 	bubbles, cancelable  bool
 	target, current      any // *dom.Node or windowKey
@@ -1178,7 +1179,10 @@ func (e *scriptEnv) setupEvents(target *js.Object) {
 				var list []js.Value
 				switch kind {
 				case "InputEvent":
-					list = e.listInit(kind, "targetRanges", "StaticRange", init)
+					if list = e.listInit(kind, "targetRanges", "StaticRange", init); list != nil {
+						x.ranges = e.rangesOf(list)
+						list = nil
+					}
 				case "TextFormatUpdateEvent":
 					list = e.listInit(kind, "textFormats", "TextFormat", init)
 				}

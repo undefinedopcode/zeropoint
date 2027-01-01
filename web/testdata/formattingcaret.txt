@@ -1,0 +1,32 @@
+abc | bold | true | true | abc |  | true | a<b>Z</b>bc | Z:1 | Z:1
+abc | italic | true | true | abc |  | true | a<i>Z</i>bc | Z:1 | Z:1
+abc | foreColor | true | true | abc |  | false | a<font color="#ff0000">Z</font>bc | Z:1 | Z:1
+abc | fontSize | true | true | abc |  | false | a<font size="5">Z</font>bc | Z:1 | Z:1
+abc | createLink | true | true | a<a href="http://e/">http://e/</a>bc | insertLink=http://e/; | false | a<a href="http://e/">http://e/</a>bc | http://e/:0 | http://e/:9
+abc | unlink | false | false | abc |  | false | aZbc | aZbc:2 | aZbc:2
+abc | removeFormat | false | false | abc |  | false | aZbc | aZbc:2 | aZbc:2
+<b>abc</b> | bold | true | true | <b>abc</b> |  | false | <b>a</b>Z<b>bc</b> | Z:1 | Z:1
+<b>abc</b> | italic | true | true | <b>abc</b> |  | true | <b>a<i>Z</i>bc</b> | Z:1 | Z:1
+<b>abc</b> | foreColor | true | true | <b>abc</b> |  | false | <b>a<font color="#ff0000">Z</font>bc</b> | Z:1 | Z:1
+<b>abc</b> | fontSize | true | true | <b>abc</b> |  | false | <b>a<font size="5">Z</font>bc</b> | Z:1 | Z:1
+<b>abc</b> | createLink | true | true | <b>a<a href="http://e/">http://e/</a>bc</b> | insertLink=http://e/; | false | <b>a<a href="http://e/">http://e/</a>bc</b> | http://e/:0 | http://e/:9
+<b>abc</b> | unlink | false | false | <b>abc</b> |  | false | <b>aZbc</b> | aZbc:2 | aZbc:2
+<b>abc</b> | removeFormat | false | false | <b>abc</b> |  | false | <b>aZbc</b> | aZbc:2 | aZbc:2
+<a href='#'>abc</a> | bold | true | true | <a href="#">abc</a> |  | true | <a href="#">a<b>Z</b>bc</a> | Z:1 | Z:1
+<a href='#'>abc</a> | italic | true | true | <a href="#">abc</a> |  | true | <a href="#">a<i>Z</i>bc</a> | Z:1 | Z:1
+<a href='#'>abc</a> | foreColor | true | true | <a href="#">abc</a> |  | false | <a href="#">a<font color="#ff0000">Z</font>bc</a> | Z:1 | Z:1
+<a href='#'>abc</a> | fontSize | true | true | <a href="#">abc</a> |  | false | <a href="#">a<font size="5">Z</font>bc</a> | Z:1 | Z:1
+<a href='#'>abc</a> | createLink | true | true | <a href="#">a<a href="http://e/">http://e/</a>bc</a> | insertLink=http://e/; | false | <a href="#">a<a href="http://e/">http://e/</a>bc</a> | http://e/:0 | http://e/:9
+<a href='#'>abc</a> | unlink | false | false | <a href="#">abc</a> |  | false | <a href="#">aZbc</a> | aZbc:2 | aZbc:2
+<a href='#'>abc</a> | removeFormat | false | false | <a href="#">abc</a> |  | false | <a href="#">aZbc</a> | aZbc:2 | aZbc:2
+<p>abc</p> | bold | true | true | <p>abc</p> |  | true | <p>a<b>Z</b>bc</p> | Z:1 | Z:1
+<p>abc</p> | italic | true | true | <p>abc</p> |  | true | <p>a<i>Z</i>bc</p> | Z:1 | Z:1
+<p>abc</p> | foreColor | true | true | <p>abc</p> |  | false | <p>a<font color="#ff0000">Z</font>bc</p> | Z:1 | Z:1
+<p>abc</p> | fontSize | true | true | <p>abc</p> |  | false | <p>a<font size="5">Z</font>bc</p> | Z:1 | Z:1
+<p>abc</p> | createLink | true | true | <p>a<a href="http://e/">http://e/</a>bc</p> | insertLink=http://e/; | false | <p>a<a href="http://e/">http://e/</a>bc</p> | http://e/:0 | http://e/:9
+<p>abc</p> | unlink | false | false | <p>abc</p> |  | false | <p>aZbc</p> | aZbc:2 | aZbc:2
+<p>abc</p> | removeFormat | false | false | <p>abc</p> |  | false | <p>aZbc</p> | aZbc:2 | aZbc:2
+a<b>b</b>cb:1b:0
+abc
+a<b>b</b>c
+abc

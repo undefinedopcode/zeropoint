@@ -1,0 +1,59 @@
+delete <p class=a>[a</p><p class=b>}b</p> => <p class="a"><br></p> | P:0
+forwardDelete <p class=a>[a</p><p class=b>}b</p> => <p class="a"><br></p> | P:0
+delete <p class=a>x[a</p><p class=b>}b</p> => <p class="a">x</p> | x:1
+forwardDelete <p class=a>x[a</p><p class=b>}b</p> => <p class="a">x</p> | x:1
+delete <p class=a>[a</p><p class=b>b]c</p> => <p class="a">c</p> | c:0
+forwardDelete <p class=a>[a</p><p class=b>b]c</p> => <p class="a">c</p> | c:0
+delete <h1>[a</h1><p>}b</p> => <h1><br></h1> | H1:0
+forwardDelete <h1>[a</h1><p>}b</p> => <h1><br></h1> | H1:0
+delete <h1>[a</h1><p>b]c</p> => <h1>c</h1> | c:0
+forwardDelete <h1>[a</h1><p>b]c</p> => <h1>c</h1> | c:0
+delete <p>z</p><h1>[a</h1><p>}b</p> => <p>z</p><h1><br></h1> | H1:0
+forwardDelete <p>z</p><h1>[a</h1><p>}b</p> => <p>z</p><h1><br></h1> | H1:0
+delete <div>[a</div>}b => <br> | DIV:0
+forwardDelete <div>[a</div>}b => <br> | DIV:0
+delete <ul><li>a</li><li>[b</li></ul><p>}c</p> => <ul><li>a</li><li><br></li></ul> | LI:0
+forwardDelete <ul><li>a</li><li>[b</li></ul><p>}c</p> => <ul><li>a</li><li><br></li></ul> | LI:0
+delete <ul><li>a</li><li>[b</li></ul><ol><li>}c</li></ol> => <ul><li>a</li><li><br></li></ul> | LI:0
+forwardDelete <ul><li>a</li><li>[b</li></ul><ol><li>}c</li></ol> => <ul><li>a</li><li><br></li></ul> | LI:0
+delete <ul><li>[b</li></ul><ol><li>}c</li></ol> => <ul><li><br></li></ul> | LI:0
+forwardDelete <ul><li>[b</li></ul><ol><li>}c</li></ol> => <ul><li><br></li></ul> | LI:0
+delete <ul><li>a</li><li class=a>[b</li><li class=b>}c</li></ul> => <ul><li>a</li><li class="a"><br></li></ul> | LI:0
+forwardDelete <ul><li>a</li><li class=a>[b</li><li class=b>}c</li></ul> => <ul><li>a</li><li class="a"><br></li></ul> | LI:0
+delete <dl><dt>a</dt><dt>[b</dt></dl><ul><li>}c</li></ul> => <dl><dt>a</dt><dt><br></dt></dl> | DT:0
+forwardDelete <dl><dt>a</dt><dt>[b</dt></dl><ul><li>}c</li></ul> => <dl><dt>a</dt><dt><br></dt></dl> | DT:0
+delete <dl><dt>a</dt><dt>[b</dt></dl><dl><dd>}c</dd></dl> => <dl><dt>a</dt><dt><br></dt></dl> | DT:0
+forwardDelete <dl><dt>a</dt><dt>[b</dt></dl><dl><dd>}c</dd></dl> => <dl><dt>a</dt><dt><br></dt></dl> | DT:0
+delete <dl><dt>[a</dt><dt>b</dt></dl><dl><dd>}c</dd></dl> => <dl><dt><br></dt></dl> | DT:0
+forwardDelete <dl><dt>[a</dt><dt>b</dt></dl><dl><dd>}c</dd></dl> => <dl><dt><br></dt></dl> | DT:0
+delete <dl><dt>a</dt><dt>x[b</dt></dl><dl><dd>}c</dd></dl> => <dl><dt>a</dt><dt>x</dt></dl> | x:1
+forwardDelete <dl><dt>a</dt><dt>x[b</dt></dl><dl><dd>}c</dd></dl> => <dl><dt>a</dt><dt>x</dt></dl> | x:1
+delete <dl><dt>[a</dt></dl><dl><dd>c]d</dd></dl> => <dl><dd>d</dd></dl> | d:0
+forwardDelete <dl><dt>[a</dt></dl><dl><dd>c]d</dd></dl> => <dl><dd>d</dd></dl> | d:0
+delete <dl><dt>a</dt></dl><dl><dt>[]b</dt></dl> => <dl><dt>ab</dt></dl> | ab:1
+delete <dl><dd>a</dd></dl><dl><dt>[]b</dt><dd>c</dd></dl> => <dl><dd>ab</dd></dl><dl><dd>c</dd></dl> | ab:1
+delete <ul><li>a</li></ul><ul><li>[]b</li></ul> => <ul><li>a</li><li>b</li></ul> | a:1
+delete <ul><li>a</li></ul><ul><li>[]b</li><li>c</li></ul> => <ul><li>a</li><li>b</li><li>c</li></ul> | a:1
+delete <ul><li>a</li></ul><ol><li>[]b</li></ol> => <ul><li>ab</li></ul> | ab:1
+delete <ul><li>a</li></ul><p>[]b</p> => <ul><li>ab</li></ul> | ab:1
+delete <p>a</p><ul><li>[]b</li><li>c</li></ul> => <p>ab</p><ul><li>c</li></ul> | ab:1
+delete <p>a</p><dl><dt>[]b</dt><dd>c</dd></dl> => <p>ab</p><dl><dd>c</dd></dl> | ab:1
+delete <dl><dt>[]b</dt><dd>c</dd></dl> => <dl><dt>b</dt><dd>c</dd></dl> | b:0
+delete <ul><li>{a</li><li>b</li>}</ul> => <ul><li><br></li></ul> | LI:0
+forwardDelete <ul><li>{a</li><li>b</li>}</ul> => <ul><li><br></li></ul> | LI:0
+delete <ul>{<li>a</li>}<li>b</li></ul> => <ul><li>b</li></ul> | b:0
+forwardDelete <ul>{<li>a</li>}<li>b</li></ul> => <ul><li>b</li></ul> | b:0
+delete <ul><li>a</li><li>[b]</li></ul> => <ul><li>a</li><li><br></li></ul> | LI:0
+forwardDelete <ul><li>a</li><li>[b]</li></ul> => <ul><li>a</li><li><br></li></ul> | LI:0
+delete <p>[a</p><p>b]</p> => <p><br></p> | P:0
+forwardDelete <p>[a</p><p>b]</p> => <p><br></p> | P:0
+delete <p>x</p><p>[a</p><p>b]</p><p>y</p> => <p>x</p><p><br></p><p>y</p> | P:0
+forwardDelete <p>x</p><p>[a</p><p>b]</p><p>y</p> => <p>x</p><p><br></p><p>y</p> | P:0
+delete <blockquote><p>[a</p></blockquote><p>}b</p> => <blockquote><p><br></p></blockquote> | P:0
+forwardDelete <blockquote><p>[a</p></blockquote><p>}b</p> => <blockquote><p><br></p></blockquote> | P:0
+delete <p>[a</p><blockquote><p>}b</p></blockquote> => <p><br></p> | P:0
+forwardDelete <p>[a</p><blockquote><p>}b</p></blockquote> => <p><br></p> | P:0
+delete <table><tbody><tr><td>[a</td></tr></tbody></table><p>}b</p> => <br> | DIV:0
+forwardDelete <table><tbody><tr><td>[a</td></tr></tbody></table><p>}b</p> => <br> | DIV:0
+delete <p>[a</p><table><tbody><tr><td>}b</td></tr></tbody></table> => <br> | DIV:0
+forwardDelete <p>[a</p><table><tbody><tr><td>}b</td></tr></tbody></table> => <br> | DIV:0

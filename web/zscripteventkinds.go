@@ -479,7 +479,15 @@ func (e *scriptEnv) eventMethod(kind, name string) func(js.Call) js.Value {
 			if f, ok := x.init[targetsKey].(func() any); ok {
 				x.init[targetsKey] = f()
 			}
+			if x.ranges != nil {
+				return vm.NewArray(e.targetRanges(x.ranges, x)...).Value()
+			}
 			l, _ := x.init[targetsKey].([]js.Value)
+			if name == "getTargetRanges" && x.dispatching && len(l) > 0 {
+				if o := l[0].Object(); o != nil && !seesNode(x, e.nodeOf(o.Get("startContainer"))) {
+					l = nil
+				}
+			}
 			return vm.NewArray(l...).Value()
 		}
 	case "initCustomEvent":

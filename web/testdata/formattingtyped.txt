@@ -1,0 +1,254 @@
+false | a|c | bold,italic,insertText | a<b><i>Z</i></b>c
+false | a|c | bold,underline,insertText | a<b><u>Z</u></b>c
+false | a|c | bold,strikeThrough,insertText | a<b><strike>Z</strike></b>c
+false | a|c | bold,subscript,insertText | a<b><sub>Z</sub></b>c
+false | a|c | bold,superscript,insertText | a<b><sup>Z</sup></b>c
+false | a|c | bold,foreColor,insertText | a<font color="#ff0000"><b>Z</b></font>c
+false | a|c | bold,fontSize,insertText | a<font size="5"><b>Z</b></font>c
+false | a|c | bold,fontName,insertText | a<font face="serif"><b>Z</b></font>c
+false | a|c | bold,backColor,insertText | a<span style="background-color: rgb(0, 255, 0);"><b>Z</b></span>c
+false | a|c | italic,bold,insertText | a<b><i>Z</i></b>c
+false | a|c | italic,underline,insertText | a<i><u>Z</u></i>c
+false | a|c | italic,strikeThrough,insertText | a<i><strike>Z</strike></i>c
+false | a|c | italic,subscript,insertText | a<i><sub>Z</sub></i>c
+false | a|c | italic,superscript,insertText | a<i><sup>Z</sup></i>c
+false | a|c | italic,foreColor,insertText | a<font color="#ff0000"><i>Z</i></font>c
+false | a|c | italic,fontSize,insertText | a<font size="5"><i>Z</i></font>c
+false | a|c | italic,fontName,insertText | a<font face="serif"><i>Z</i></font>c
+false | a|c | italic,backColor,insertText | a<span style="background-color: rgb(0, 255, 0);"><i>Z</i></span>c
+false | a|c | underline,bold,insertText | a<b><u>Z</u></b>c
+false | a|c | underline,italic,insertText | a<i><u>Z</u></i>c
+false | a|c | underline,strikeThrough,insertText | a<u><strike>Z</strike></u>c
+false | a|c | underline,subscript,insertText | a<u><sub>Z</sub></u>c
+false | a|c | underline,superscript,insertText | a<u><sup>Z</sup></u>c
+false | a|c | underline,foreColor,insertText | a<font color="#ff0000"><u>Z</u></font>c
+false | a|c | underline,fontSize,insertText | a<font size="5"><u>Z</u></font>c
+false | a|c | underline,fontName,insertText | a<font face="serif"><u>Z</u></font>c
+false | a|c | underline,backColor,insertText | a<span style="background-color: rgb(0, 255, 0);"><u>Z</u></span>c
+false | a|c | strikeThrough,bold,insertText | a<b><strike>Z</strike></b>c
+false | a|c | strikeThrough,italic,insertText | a<i><strike>Z</strike></i>c
+false | a|c | strikeThrough,underline,insertText | a<u><strike>Z</strike></u>c
+false | a|c | strikeThrough,subscript,insertText | a<strike><sub>Z</sub></strike>c
+false | a|c | strikeThrough,superscript,insertText | a<strike><sup>Z</sup></strike>c
+false | a|c | strikeThrough,foreColor,insertText | a<font color="#ff0000"><strike>Z</strike></font>c
+false | a|c | strikeThrough,fontSize,insertText | a<font size="5"><strike>Z</strike></font>c
+false | a|c | strikeThrough,fontName,insertText | a<font face="serif"><strike>Z</strike></font>c
+false | a|c | strikeThrough,backColor,insertText | a<span style="background-color: rgb(0, 255, 0);"><strike>Z</strike></span>c
+false | a|c | subscript,bold,insertText | a<b><sub>Z</sub></b>c
+false | a|c | subscript,italic,insertText | a<i><sub>Z</sub></i>c
+false | a|c | subscript,underline,insertText | a<u><sub>Z</sub></u>c
+false | a|c | subscript,strikeThrough,insertText | a<strike><sub>Z</sub></strike>c
+false | a|c | subscript,superscript,insertText | a<sup>Z</sup>c
+false | a|c | subscript,foreColor,insertText | a<font color="#ff0000"><sub>Z</sub></font>c
+false | a|c | subscript,fontSize,insertText | a<font size="5"><sub>Z</sub></font>c
+false | a|c | subscript,fontName,insertText | a<font face="serif"><sub>Z</sub></font>c
+false | a|c | subscript,backColor,insertText | a<span style="background-color: rgb(0, 255, 0);"><sub>Z</sub></span>c
+false | a|c | superscript,bold,insertText | a<b><sup>Z</sup></b>c
+false | a|c | superscript,italic,insertText | a<i><sup>Z</sup></i>c
+false | a|c | superscript,underline,insertText | a<u><sup>Z</sup></u>c
+false | a|c | superscript,strikeThrough,insertText | a<strike><sup>Z</sup></strike>c
+false | a|c | superscript,subscript,insertText | a<sub>Z</sub>c
+false | a|c | superscript,foreColor,insertText | a<font color="#ff0000"><sup>Z</sup></font>c
+false | a|c | superscript,fontSize,insertText | a<font size="5"><sup>Z</sup></font>c
+false | a|c | superscript,fontName,insertText | a<font face="serif"><sup>Z</sup></font>c
+false | a|c | superscript,backColor,insertText | a<span style="background-color: rgb(0, 255, 0);"><sup>Z</sup></span>c
+false | a|c | foreColor,bold,insertText | a<font color="#ff0000"><b>Z</b></font>c
+false | a|c | foreColor,italic,insertText | a<font color="#ff0000"><i>Z</i></font>c
+false | a|c | foreColor,underline,insertText | a<font color="#ff0000"><u>Z</u></font>c
+false | a|c | foreColor,strikeThrough,insertText | a<font color="#ff0000"><strike>Z</strike></font>c
+false | a|c | foreColor,subscript,insertText | a<font color="#ff0000"><sub>Z</sub></font>c
+false | a|c | foreColor,superscript,insertText | a<font color="#ff0000"><sup>Z</sup></font>c
+false | a|c | foreColor,fontSize,insertText | a<font color="#ff0000" size="5">Z</font>c
+false | a|c | foreColor,fontName,insertText | a<font color="#ff0000" face="serif">Z</font>c
+false | a|c | foreColor,backColor,insertText | a<font color="#ff0000"><span style="background-color: rgb(0, 255, 0);">Z</span></font>c
+false | a|c | fontSize,bold,insertText | a<font size="5"><b>Z</b></font>c
+false | a|c | fontSize,italic,insertText | a<font size="5"><i>Z</i></font>c
+false | a|c | fontSize,underline,insertText | a<font size="5"><u>Z</u></font>c
+false | a|c | fontSize,strikeThrough,insertText | a<font size="5"><strike>Z</strike></font>c
+false | a|c | fontSize,subscript,insertText | a<font size="5"><sub>Z</sub></font>c
+false | a|c | fontSize,superscript,insertText | a<font size="5"><sup>Z</sup></font>c
+false | a|c | fontSize,foreColor,insertText | a<font color="#ff0000" size="5">Z</font>c
+false | a|c | fontSize,fontName,insertText | a<font face="serif" size="5">Z</font>c
+false | a|c | fontSize,backColor,insertText | a<font size="5"><span style="background-color: rgb(0, 255, 0);">Z</span></font>c
+false | a|c | fontName,bold,insertText | a<font face="serif"><b>Z</b></font>c
+false | a|c | fontName,italic,insertText | a<font face="serif"><i>Z</i></font>c
+false | a|c | fontName,underline,insertText | a<font face="serif"><u>Z</u></font>c
+false | a|c | fontName,strikeThrough,insertText | a<font face="serif"><strike>Z</strike></font>c
+false | a|c | fontName,subscript,insertText | a<font face="serif"><sub>Z</sub></font>c
+false | a|c | fontName,superscript,insertText | a<font face="serif"><sup>Z</sup></font>c
+false | a|c | fontName,foreColor,insertText | a<font color="#ff0000" face="serif">Z</font>c
+false | a|c | fontName,fontSize,insertText | a<font face="serif" size="5">Z</font>c
+false | a|c | fontName,backColor,insertText | a<font face="serif"><span style="background-color: rgb(0, 255, 0);">Z</span></font>c
+false | a|c | backColor,bold,insertText | a<span style="background-color: rgb(0, 255, 0);"><b>Z</b></span>c
+false | a|c | backColor,italic,insertText | a<span style="background-color: rgb(0, 255, 0);"><i>Z</i></span>c
+false | a|c | backColor,underline,insertText | a<span style="background-color: rgb(0, 255, 0);"><u>Z</u></span>c
+false | a|c | backColor,strikeThrough,insertText | a<span style="background-color: rgb(0, 255, 0);"><strike>Z</strike></span>c
+false | a|c | backColor,subscript,insertText | a<span style="background-color: rgb(0, 255, 0);"><sub>Z</sub></span>c
+false | a|c | backColor,superscript,insertText | a<span style="background-color: rgb(0, 255, 0);"><sup>Z</sup></span>c
+false | a|c | backColor,foreColor,insertText | a<font color="#ff0000"><span style="background-color: rgb(0, 255, 0);">Z</span></font>c
+false | a|c | backColor,fontSize,insertText | a<font size="5"><span style="background-color: rgb(0, 255, 0);">Z</span></font>c
+false | a|c | backColor,fontName,insertText | a<font face="serif"><span style="background-color: rgb(0, 255, 0);">Z</span></font>c
+false | a|c | backColor,fontName,fontSize,foreColor,superscript,subscript,strikeThrough,underline,italic,bold,insertText | a<font color="#ff0000" face="serif" size="5"><span style="background-color: rgb(0, 255, 0);"><b><i><u><strike><sub>Z</sub></strike></u></i></b></span></font>c
+false | <div><b>abc|<br></b></div> | bold,insertText | <div><b>abc</b>Z<br></div>
+false | <div><b>abc|<br></b></div> | foreColor,insertText | <div><b>abc<font color="#ff0000">Z</font><br></b></div>
+false | <div><b>abc|<br></b></div> | underline,insertText | <div><b>abc<u>Z</u><br></b></div>
+false | <div><b>abc|<br></b></div> | subscript,insertText | <div><b>abc<sub>Z</sub><br></b></div>
+false | <div><b>ab|c</b></div> | bold,insertText | <div><b>ab</b>Z<b>c</b></div>
+false | <div><b>ab|c</b></div> | foreColor,insertText | <div><b>ab<font color="#ff0000">Z</font>c</b></div>
+false | <div><b>ab|c</b></div> | underline,insertText | <div><b>ab<u>Z</u>c</b></div>
+false | <div><b>ab|c</b></div> | subscript,insertText | <div><b>ab<sub>Z</sub>c</b></div>
+false | <p>|<br></p> | bold,insertText | <p><b>Z</b></p>
+false | <p>|<br></p> | foreColor,insertText | <p><font color="#ff0000">Z</font></p>
+false | <p>|<br></p> | underline,insertText | <p><u>Z</u></p>
+false | <p>|<br></p> | subscript,insertText | <p><sub>Z</sub></p>
+false | <p><b><i>a|</i></b></p> | bold,insertText | <p><i><b>a</b>Z</i></p>
+false | <p><b><i>a|</i></b></p> | foreColor,insertText | <p><b><i>a<font color="#ff0000">Z</font></i></b></p>
+false | <p><b><i>a|</i></b></p> | underline,insertText | <p><b><i>a<u>Z</u></i></b></p>
+false | <p><b><i>a|</i></b></p> | subscript,insertText | <p><b><i>a<sub>Z</sub></i></b></p>
+false | <u>a|b</u> | bold,insertText | <u>a<b>Z</b>b</u>
+false | <u>a|b</u> | foreColor,insertText | <u>a<font color="#ff0000">Z</font>b</u>
+false | <u>a|b</u> | underline,insertText | <u>a</u>Z<u>b</u>
+false | <u>a|b</u> | subscript,insertText | <u>a<sub>Z</sub>b</u>
+false | <sub>a|</sub> | bold,insertText | <sub>a<b>Z</b></sub>
+false | <sub>a|</sub> | foreColor,insertText | <sub>a<font color="#ff0000">Z</font></sub>
+false | <sub>a|</sub> | underline,insertText | <sub>a<u>Z</u></sub>
+false | <sub>a|</sub> | subscript,insertText | <sub>a</sub>Z
+false | <font color=red>a|b</font> | bold,insertText | <font color="red">a<b>Z</b>b</font>
+false | <font color=red>a|b</font> | foreColor,insertText | <font color="red">aZb</font>
+false | <font color=red>a|b</font> | underline,insertText | <font color="red">a<u>Z</u>b</font>
+false | <font color=red>a|b</font> | subscript,insertText | <font color="red">a<sub>Z</sub>b</font>
+true | a|c | bold,italic,insertText | a<span style="font-weight: bold; font-style: italic;">Z</span>c
+true | a|c | bold,underline,insertText | a<span style="font-weight: bold; text-decoration-line: underline;">Z</span>c
+true | a|c | bold,strikeThrough,insertText | a<span style="font-weight: bold; text-decoration-line: line-through;">Z</span>c
+true | a|c | bold,subscript,insertText | a<span style="font-weight: bold; vertical-align: sub;">Z</span>c
+true | a|c | bold,superscript,insertText | a<span style="font-weight: bold; vertical-align: super;">Z</span>c
+true | a|c | bold,foreColor,insertText | a<span style="font-weight: bold; color: rgb(255, 0, 0);">Z</span>c
+true | a|c | bold,fontSize,insertText | a<span style="font-weight: bold; font-size: x-large;">Z</span>c
+true | a|c | bold,fontName,insertText | a<span style="font-weight: bold; font-family: serif;">Z</span>c
+true | a|c | bold,backColor,insertText | a<span style="font-weight: bold; background-color: rgb(0, 255, 0);">Z</span>c
+true | a|c | italic,bold,insertText | a<span style="font-style: italic; font-weight: bold;">Z</span>c
+true | a|c | italic,underline,insertText | a<span style="font-style: italic; text-decoration-line: underline;">Z</span>c
+true | a|c | italic,strikeThrough,insertText | a<span style="font-style: italic; text-decoration-line: line-through;">Z</span>c
+true | a|c | italic,subscript,insertText | a<span style="font-style: italic; vertical-align: sub;">Z</span>c
+true | a|c | italic,superscript,insertText | a<span style="font-style: italic; vertical-align: super;">Z</span>c
+true | a|c | italic,foreColor,insertText | a<span style="font-style: italic; color: rgb(255, 0, 0);">Z</span>c
+true | a|c | italic,fontSize,insertText | a<span style="font-style: italic; font-size: x-large;">Z</span>c
+true | a|c | italic,fontName,insertText | a<span style="font-style: italic; font-family: serif;">Z</span>c
+true | a|c | italic,backColor,insertText | a<span style="font-style: italic; background-color: rgb(0, 255, 0);">Z</span>c
+true | a|c | underline,bold,insertText | a<span style="font-weight: bold; text-decoration-line: underline;">Z</span>c
+true | a|c | underline,italic,insertText | a<span style="font-style: italic; text-decoration-line: underline;">Z</span>c
+true | a|c | underline,strikeThrough,insertText | a<span style="text-decoration-line: underline line-through;">Z</span>c
+true | a|c | underline,subscript,insertText | a<span style="vertical-align: sub; text-decoration-line: underline;">Z</span>c
+true | a|c | underline,superscript,insertText | a<span style="vertical-align: super; text-decoration-line: underline;">Z</span>c
+true | a|c | underline,foreColor,insertText | a<span style="color: rgb(255, 0, 0); text-decoration-line: underline;">Z</span>c
+true | a|c | underline,fontSize,insertText | a<span style="font-size: x-large; text-decoration-line: underline;">Z</span>c
+true | a|c | underline,fontName,insertText | a<span style="font-family: serif; text-decoration-line: underline;">Z</span>c
+true | a|c | underline,backColor,insertText | a<span style="background-color: rgb(0, 255, 0); text-decoration-line: underline;">Z</span>c
+true | a|c | strikeThrough,bold,insertText | a<span style="font-weight: bold; text-decoration-line: line-through;">Z</span>c
+true | a|c | strikeThrough,italic,insertText | a<span style="font-style: italic; text-decoration-line: line-through;">Z</span>c
+true | a|c | strikeThrough,underline,insertText | a<span style="text-decoration-line: underline line-through;">Z</span>c
+true | a|c | strikeThrough,subscript,insertText | a<span style="vertical-align: sub; text-decoration-line: line-through;">Z</span>c
+true | a|c | strikeThrough,superscript,insertText | a<span style="vertical-align: super; text-decoration-line: line-through;">Z</span>c
+true | a|c | strikeThrough,foreColor,insertText | a<span style="color: rgb(255, 0, 0); text-decoration-line: line-through;">Z</span>c
+true | a|c | strikeThrough,fontSize,insertText | a<span style="font-size: x-large; text-decoration-line: line-through;">Z</span>c
+true | a|c | strikeThrough,fontName,insertText | a<span style="font-family: serif; text-decoration-line: line-through;">Z</span>c
+true | a|c | strikeThrough,backColor,insertText | a<span style="background-color: rgb(0, 255, 0); text-decoration-line: line-through;">Z</span>c
+true | a|c | subscript,bold,insertText | a<span style="vertical-align: sub; font-weight: bold;">Z</span>c
+true | a|c | subscript,italic,insertText | a<span style="vertical-align: sub; font-style: italic;">Z</span>c
+true | a|c | subscript,underline,insertText | a<span style="vertical-align: sub; text-decoration-line: underline;">Z</span>c
+true | a|c | subscript,strikeThrough,insertText | a<span style="vertical-align: sub; text-decoration-line: line-through;">Z</span>c
+true | a|c | subscript,superscript,insertText | a<span style="vertical-align: super;">Z</span>c
+true | a|c | subscript,foreColor,insertText | a<span style="vertical-align: sub; color: rgb(255, 0, 0);">Z</span>c
+true | a|c | subscript,fontSize,insertText | a<span style="vertical-align: sub; font-size: x-large;">Z</span>c
+true | a|c | subscript,fontName,insertText | a<span style="vertical-align: sub; font-family: serif;">Z</span>c
+true | a|c | subscript,backColor,insertText | a<span style="vertical-align: sub; background-color: rgb(0, 255, 0);">Z</span>c
+true | a|c | superscript,bold,insertText | a<span style="vertical-align: super; font-weight: bold;">Z</span>c
+true | a|c | superscript,italic,insertText | a<span style="vertical-align: super; font-style: italic;">Z</span>c
+true | a|c | superscript,underline,insertText | a<span style="vertical-align: super; text-decoration-line: underline;">Z</span>c
+true | a|c | superscript,strikeThrough,insertText | a<span style="vertical-align: super; text-decoration-line: line-through;">Z</span>c
+true | a|c | superscript,subscript,insertText | a<span style="vertical-align: sub;">Z</span>c
+true | a|c | superscript,foreColor,insertText | a<span style="vertical-align: super; color: rgb(255, 0, 0);">Z</span>c
+true | a|c | superscript,fontSize,insertText | a<span style="vertical-align: super; font-size: x-large;">Z</span>c
+true | a|c | superscript,fontName,insertText | a<span style="vertical-align: super; font-family: serif;">Z</span>c
+true | a|c | superscript,backColor,insertText | a<span style="vertical-align: super; background-color: rgb(0, 255, 0);">Z</span>c
+true | a|c | foreColor,bold,insertText | a<span style="color: rgb(255, 0, 0); font-weight: bold;">Z</span>c
+true | a|c | foreColor,italic,insertText | a<span style="color: rgb(255, 0, 0); font-style: italic;">Z</span>c
+true | a|c | foreColor,underline,insertText | a<span style="color: rgb(255, 0, 0); text-decoration-line: underline;">Z</span>c
+true | a|c | foreColor,strikeThrough,insertText | a<span style="color: rgb(255, 0, 0); text-decoration-line: line-through;">Z</span>c
+true | a|c | foreColor,subscript,insertText | a<span style="color: rgb(255, 0, 0); vertical-align: sub;">Z</span>c
+true | a|c | foreColor,superscript,insertText | a<span style="color: rgb(255, 0, 0); vertical-align: super;">Z</span>c
+true | a|c | foreColor,fontSize,insertText | a<span style="color: rgb(255, 0, 0); font-size: x-large;">Z</span>c
+true | a|c | foreColor,fontName,insertText | a<span style="color: rgb(255, 0, 0); font-family: serif;">Z</span>c
+true | a|c | foreColor,backColor,insertText | a<span style="color: rgb(255, 0, 0); background-color: rgb(0, 255, 0);">Z</span>c
+true | a|c | fontSize,bold,insertText | a<span style="font-size: x-large; font-weight: bold;">Z</span>c
+true | a|c | fontSize,italic,insertText | a<span style="font-size: x-large; font-style: italic;">Z</span>c
+true | a|c | fontSize,underline,insertText | a<span style="font-size: x-large; text-decoration-line: underline;">Z</span>c
+true | a|c | fontSize,strikeThrough,insertText | a<span style="font-size: x-large; text-decoration-line: line-through;">Z</span>c
+true | a|c | fontSize,subscript,insertText | a<span style="font-size: x-large; vertical-align: sub;">Z</span>c
+true | a|c | fontSize,superscript,insertText | a<span style="font-size: x-large; vertical-align: super;">Z</span>c
+true | a|c | fontSize,foreColor,insertText | a<span style="font-size: x-large; color: rgb(255, 0, 0);">Z</span>c
+true | a|c | fontSize,fontName,insertText | a<span style="font-size: x-large; font-family: serif;">Z</span>c
+true | a|c | fontSize,backColor,insertText | a<span style="font-size: x-large; background-color: rgb(0, 255, 0);">Z</span>c
+true | a|c | fontName,bold,insertText | a<span style="font-family: serif; font-weight: bold;">Z</span>c
+true | a|c | fontName,italic,insertText | a<span style="font-family: serif; font-style: italic;">Z</span>c
+true | a|c | fontName,underline,insertText | a<span style="font-family: serif; text-decoration-line: underline;">Z</span>c
+true | a|c | fontName,strikeThrough,insertText | a<span style="font-family: serif; text-decoration-line: line-through;">Z</span>c
+true | a|c | fontName,subscript,insertText | a<span style="font-family: serif; vertical-align: sub;">Z</span>c
+true | a|c | fontName,superscript,insertText | a<span style="font-family: serif; vertical-align: super;">Z</span>c
+true | a|c | fontName,foreColor,insertText | a<span style="font-family: serif; color: rgb(255, 0, 0);">Z</span>c
+true | a|c | fontName,fontSize,insertText | a<span style="font-family: serif; font-size: x-large;">Z</span>c
+true | a|c | fontName,backColor,insertText | a<span style="font-family: serif; background-color: rgb(0, 255, 0);">Z</span>c
+true | a|c | backColor,bold,insertText | a<span style="background-color: rgb(0, 255, 0); font-weight: bold;">Z</span>c
+true | a|c | backColor,italic,insertText | a<span style="background-color: rgb(0, 255, 0); font-style: italic;">Z</span>c
+true | a|c | backColor,underline,insertText | a<span style="background-color: rgb(0, 255, 0); text-decoration-line: underline;">Z</span>c
+true | a|c | backColor,strikeThrough,insertText | a<span style="background-color: rgb(0, 255, 0); text-decoration-line: line-through;">Z</span>c
+true | a|c | backColor,subscript,insertText | a<span style="background-color: rgb(0, 255, 0); vertical-align: sub;">Z</span>c
+true | a|c | backColor,superscript,insertText | a<span style="background-color: rgb(0, 255, 0); vertical-align: super;">Z</span>c
+true | a|c | backColor,foreColor,insertText | a<span style="background-color: rgb(0, 255, 0); color: rgb(255, 0, 0);">Z</span>c
+true | a|c | backColor,fontSize,insertText | a<span style="background-color: rgb(0, 255, 0); font-size: x-large;">Z</span>c
+true | a|c | backColor,fontName,insertText | a<span style="background-color: rgb(0, 255, 0); font-family: serif;">Z</span>c
+true | a|c | backColor,fontName,fontSize,foreColor,superscript,subscript,strikeThrough,underline,italic,bold,insertText | a<span style="background-color: rgb(0, 255, 0); font-family: serif; font-size: x-large; color: rgb(255, 0, 0); vertical-align: sub; font-style: italic; font-weight: bold; text-decoration-line: underline line-through;">Z</span>c
+true | <div><b>abc|<br></b></div> | bold,insertText | <div><b>abc</b>Z<br></div>
+true | <div><b>abc|<br></b></div> | foreColor,insertText | <div><b>abc<span style="color: rgb(255, 0, 0);">Z</span><br></b></div>
+true | <div><b>abc|<br></b></div> | underline,insertText | <div><b>abc<span style="text-decoration-line: underline;">Z</span><br></b></div>
+true | <div><b>abc|<br></b></div> | subscript,insertText | <div><b>abc<span style="vertical-align: sub;">Z</span><br></b></div>
+true | <div><b>ab|c</b></div> | bold,insertText | <div><b>ab</b>Z<b>c</b></div>
+true | <div><b>ab|c</b></div> | foreColor,insertText | <div><b>ab<span style="color: rgb(255, 0, 0);">Z</span>c</b></div>
+true | <div><b>ab|c</b></div> | underline,insertText | <div><b>ab<span style="text-decoration-line: underline;">Z</span>c</b></div>
+true | <div><b>ab|c</b></div> | subscript,insertText | <div><b>ab<span style="vertical-align: sub;">Z</span>c</b></div>
+true | <p>|<br></p> | bold,insertText | <p><span style="font-weight: bold;">Z</span></p>
+true | <p>|<br></p> | foreColor,insertText | <p><span style="color: rgb(255, 0, 0);">Z</span></p>
+true | <p>|<br></p> | underline,insertText | <p><span style="text-decoration-line: underline;">Z</span></p>
+true | <p>|<br></p> | subscript,insertText | <p><span style="vertical-align: sub;">Z</span></p>
+true | <p><b><i>a|</i></b></p> | bold,insertText | <p><i><span style="font-weight: bold;">a</span>Z</i></p>
+true | <p><b><i>a|</i></b></p> | foreColor,insertText | <p><b><i>a<span style="color: rgb(255, 0, 0);">Z</span></i></b></p>
+true | <p><b><i>a|</i></b></p> | underline,insertText | <p><b><i>a<span style="text-decoration-line: underline;">Z</span></i></b></p>
+true | <p><b><i>a|</i></b></p> | subscript,insertText | <p><b><i>a<span style="vertical-align: sub;">Z</span></i></b></p>
+true | <u>a|b</u> | bold,insertText | <u>a<span style="font-weight: bold;">Z</span>b</u>
+true | <u>a|b</u> | foreColor,insertText | <u>a<span style="color: rgb(255, 0, 0);">Z</span>b</u>
+true | <u>a|b</u> | underline,insertText | <u>a</u>Z<u>b</u>
+true | <u>a|b</u> | subscript,insertText | <u>a<span style="vertical-align: sub;">Z</span>b</u>
+true | <sub>a|</sub> | bold,insertText | <sub>a<span style="font-weight: bold;">Z</span></sub>
+true | <sub>a|</sub> | foreColor,insertText | <sub>a<span style="color: rgb(255, 0, 0);">Z</span></sub>
+true | <sub>a|</sub> | underline,insertText | <sub>a<span style="text-decoration-line: underline;">Z</span></sub>
+true | <sub>a|</sub> | subscript,insertText | <sub>a</sub>Z
+true | <font color=red>a|b</font> | bold,insertText | <font color="red">a<span style="font-weight: bold;">Z</span>b</font>
+true | <font color=red>a|b</font> | foreColor,insertText | <font color="red">aZb</font>
+true | <font color=red>a|b</font> | underline,insertText | <font color="red">a<span style="text-decoration-line: underline;">Z</span>b</font>
+true | <font color=red>a|b</font> | subscript,insertText | <font color="red">a<span style="vertical-align: sub;">Z</span>b</font>
+false | foo<sub>[bar]</sub>baz | foo<sub>a</sub>baz
+false | foo<sub>[bar</sub>baz] | foo<sub>a</sub>
+false | foo<b>[bar]</b>baz | foo<b>a</b>baz
+false | foo<b><i>[bar]</i></b>baz | foo<b><i>a</i></b>baz
+false | foo<font color=red size=5>[bar]</font>baz | foo<font color="#ff0000" size="5">a</font>baz
+false | foo<span style='color:red;font-weight:bold'>[bar]</span>baz | foo<font color="#ff0000"><b>a</b></font>baz
+false | foo<a href=#>[bar]</a>baz | fooabaz
+false | <p><u>[a]</u></p> | <p><u>a</u></p>
+true | foo<sub>[bar]</sub>baz | foo<sub>a</sub>baz
+true | foo<sub>[bar</sub>baz] | foo<sub>a</sub>
+true | foo<b>[bar]</b>baz | foo<span style="font-weight: 700;">a</span>baz
+true | foo<b><i>[bar]</i></b>baz | foo<span style="font-style: italic; font-weight: 700;">a</span>baz
+true | foo<font color=red size=5>[bar]</font>baz | foo<span style="color: rgb(255, 0, 0); font-size: x-large;">a</span>baz
+true | foo<span style='color:red;font-weight:bold'>[bar]</span>baz | foo<span style="color: rgb(255, 0, 0); font-weight: 700;">a</span>baz
+true | foo<a href=#>[bar]</a>baz | fooabaz
+true | <p><u>[a]</u></p> | <p><span style="text-decoration-line: underline;">a</span></p>
