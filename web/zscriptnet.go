@@ -626,19 +626,9 @@ func (e *scriptEnv) setupNet() {
 		}
 		return js.Undefined
 	})
-	// contentful(first): the biggest (or first) thing in view with content,
-	// and its area; null if there's none, or it's too soon to say.
 	host.SetOperation("lastModified", 0, func(js.Call) js.Value { return js.Str(e.d.modified) })
-	host.SetOperation("contentful", 1, func(c js.Call) js.Value {
-		n, area, later := e.contentful(c.Arg(0).Truthy())
-		if later {
-			e.z.restyled() // (after the layout that brings)
-		}
-		if n == nil {
-			return js.Null
-		}
-		return e.value([]any{e.wrap(n), float64(area)})
-	})
+	// paints(fn): fn is told what's been painted (lookForPaint).
+	host.SetOperation("paints", 0, func(c js.Call) js.Value { e.paints.fn = c.Arg(0); return js.Undefined })
 	// seen(target, root, margins…): an IntersectionObserver's geometry
 	// (seenList). onSeen(fn): fn is called each frame, once the page is
 	// laid out (null: no more).

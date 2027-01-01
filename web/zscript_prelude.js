@@ -3438,7 +3438,6 @@
       observers.add(this);
       s.fresh = true;
       watchResources();
-      if (s.types.has("largest-contentful-paint")) watchLCP();
     });
     def(PerformanceObserver.prototype, "disconnect", function disconnect() {
       var s = obsOf(this);
@@ -3455,60 +3454,44 @@
     Object.defineProperty(PerformanceObserver, "supportedEntryTypes", { get: function supportedEntryTypes() { return supported; }, configurable: true, enumerable: true });
     def(g, "PerformanceObserver", PerformanceObserver);
 
-    // Paint Timing: first-paint and first-contentful-paint at the
-    // page's first layout for the screen with text or an image in view. Largest Contentful Paint, while something observes it: at
-    // each layout till the first input, the biggest text or image in
-    // view, if it's bigger than the last.
+    // Paint Timing and Largest Contentful Paint, as the engine tells of them.
     function PerformancePaintTiming() { throw new TypeError("Illegal constructor"); }
     PerformancePaintTiming.prototype = Object.create(PerformanceEntry.prototype, { constructor: { value: PerformancePaintTiming, writable: true, configurable: true } });
-    PerformancePaintTiming.prototype.toJSON = function toJSON() { return { name: this.name, entryType: this.entryType, startTime: this.startTime, duration: this.duration }; };
+    slots(PerformancePaintTiming, ["paintTime", "presentationTime"]);
+    PerformancePaintTiming.prototype.toJSON = function toJSON() {
+      return { name: this.name, entryType: this.entryType, startTime: this.startTime, duration: this.duration, paintTime: this.paintTime, presentationTime: this.presentationTime };
+    };
     def(g, "PerformancePaintTiming", PerformancePaintTiming);
     function LargestContentfulPaint() { throw new TypeError("Illegal constructor"); }
     LargestContentfulPaint.prototype = Object.create(PerformanceEntry.prototype, { constructor: { value: LargestContentfulPaint, writable: true, configurable: true } });
-    slots(LargestContentfulPaint, ["renderTime", "loadTime", "size", "id", "url", "element"]);
+    slots(LargestContentfulPaint, ["paintTime", "presentationTime", "renderTime", "loadTime", "size", "id", "url"]);
+    // (an element that's gone, or in a shadow tree, isn't told of)
+    Object.defineProperty(LargestContentfulPaint.prototype, "element", { get: {get element() {
+      if (!this || !this[$$slot]) throw new TypeError("Illegal invocation");
+      var n = this[$$slot].element;
+      return n && n.isConnected && n.getRootNode() === g.document && !g.closed ? n : null;
+    }}.__lookupGetter__("element"), configurable: true, enumerable: true });
     LargestContentfulPaint.prototype.toJSON = function toJSON() {
-      return { name: this.name, entryType: this.entryType, startTime: this.startTime, duration: this.duration,
+      return { name: this.name, entryType: this.entryType, startTime: this.startTime, duration: this.duration, paintTime: this.paintTime, presentationTime: this.presentationTime,
         renderTime: this.renderTime, loadTime: this.loadTime, size: this.size, id: this.id, url: this.url };
     };
     def(g, "LargestContentfulPaint", LargestContentfulPaint);
-    var painted = false, fcp = false, lcpOn = false, lcpDone = false, lcpChecks = 0, lcpSize = 0, lcpEntries = [];
-    function paintHook() {
-      var t = perf.now(), d = g.document;
-      if (!fcp && d && d.body && host.contentful(true)) {
-        fcp = true;
-        // (first-paint with it: a blank page isn't one, as browsers have it)
-        if (!painted) { painted = true; add(entry(PerformancePaintTiming.prototype, "first-paint", "paint", t, 0)); }
-        add(entry(PerformancePaintTiming.prototype, "first-contentful-paint", "paint", t, 0));
+    var lcpEntries = [];
+    if (host.paints) host.paints(function (type, t, size, url, loaded, el) {
+      // (it's seen just after it's painted)
+      var shown = Math.round(t * 10 + 1) / 10;
+      if (type !== "largest-contentful-paint") {
+        var p = entry(PerformancePaintTiming.prototype, type, "paint", shown, 0);
+        p[$$slot].paintTime = t; p[$$slot].presentationTime = shown;
+        add(p);
+        return;
       }
-      if (lcpOn && !lcpDone && fcp) checkLCP(t);
-      if (fcp && (!lcpOn || lcpDone)) layoutHook(paintHook, false);
-    }
-    function checkLCP(t) {
-      var c = host.contentful(false); // [element, area]; null: none, or the page is to be laid out again first
-      if (!c) return;
-      if (++lcpChecks > 30) { lcpDone = true; return; } // (enough: it's a page's start that's wanted)
-      var best = c[0], size = c[1];
-      if (size <= lcpSize) return;
-      lcpSize = size;
-      var img = best.localName === "img" || best.localName === "video";
       var e = Object.create(LargestContentfulPaint.prototype);
-      e[$$slot] = { name: "", entryType: "largest-contentful-paint", startTime: t, duration: 0, renderTime: t, loadTime: img ? t : 0,
-        size: Math.round(size), id: best.id || "", url: img ? (best.currentSrc || best.src || best.poster || "") : "", element: best, detail: null };
-      lcpEntries = [e];
+      e[$$slot] = { name: "", entryType: type, startTime: shown, duration: 0, paintTime: t, presentationTime: shown, renderTime: shown, loadTime: loaded,
+        size: size, id: el.id || "", url: url, element: el, detail: null };
+      if (lcpEntries.length < 150) lcpEntries.push(e);
       add(e);
-    }
-    function stopLCP() {
-      lcpDone = true;
-      ["keydown", "pointerdown", "mousedown", "scroll"].forEach(function (t) { g.removeEventListener(t, stopLCP, true); });
-    }
-    function watchLCP() {
-      if (lcpOn || !g.document) return;
-      lcpOn = true;
-      ["keydown", "pointerdown", "mousedown", "scroll"].forEach(function (t) { g.addEventListener(t, stopLCP, true); });
-      if (fcp) g.setTimeout(function () { if (!lcpDone) checkLCP(perf.now()); }, 0);
-      layoutHook(paintHook, true);
-    }
-    if (g.document && !host.inWorker) layoutHook(paintHook, true);
+    });
     // Navigation Timing: the document's own entry, and the legacy
     // performance.timing and performance.navigation, all read live from
     // when its fetch and loading happened (0 for what hasn't yet).

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -119,7 +120,7 @@ addEventListener("transitionrun", () => log.push("moved"))
 	}()
 	if p2, err := z.Print(o); err != nil || p2.Count != p.Count {
 		t.Error("one sheet:", err)
-	} else if one, _, _ := printedText(t, p2.PDF); len(one) != 1 || one[0] != pages[1] {
+	} else if one, _, _ := printedText(t, p2.PDF); len(one) != 1 || untimed(one[0]) != untimed(pages[1]) {
 		t.Errorf("sheet 2 alone is %q", one)
 	}
 }
@@ -283,3 +284,9 @@ func TestPrintUnseen(t *testing.T) {
 		t.Error("then it's", w)
 	}
 }
+
+// untimed is a sheet's text without the time in its header: the next may be
+// printed in the next minute.
+func untimed(s string) string { return sheetTime.ReplaceAllString(s, "") }
+
+var sheetTime = regexp.MustCompile(`\b\d?\d:\d\d\b`)

@@ -1218,6 +1218,9 @@ func (z *Zero) submitting(form *dom.Node, submitter *zfield) bool {
 func (z *Zero) scrolled() {
 	z.strained()
 	e := z.scriptsOn()
+	if e != nil {
+		e.paints.used("scroll")
+	}
 	if e == nil || !e.wants("scroll") && !e.vm.Running() { // (or it may yet, before it's told)
 		return
 	}

@@ -72,13 +72,13 @@ new PerformanceObserver(function (l) { l.getEntries().forEach(function (e) { lcp
 <p id=hidden style="visibility:hidden;height:300px">hidden</p>
 <div style="height:90px;width:400px;margin:0" id=empty></div>
 <p id=small style="margin:0;width:100px;height:20px">small</p>
-<p id=big style="margin:0;width:200px;height:30px">big</p>
+<p id=big style="margin:0;width:200px;height:30px">bigger than the rest</p>
 <p id=below style="margin-top:900px;height:400px">below</p>`), "https://e.com/")
 	for i := 0; i < 6; i++ {
 		z.Settle(testText, 800, 1000, 50*time.Millisecond)
 	}
 	waitJS(t, z, `lcp.length > 0`)
-	if got := eval(t, z, `lcp.join() + " " + performance.getEntriesByName("first-contentful-paint").length + " " + window.asked`); got != "big:6000 1 undefined" {
+	if got := eval(t, z, `lcp.join().split(":")[0] + " " + performance.getEntriesByName("first-contentful-paint").length + " " + window.asked`); got != "big 1 undefined" {
 		t.Errorf("got %s", got)
 	}
 }

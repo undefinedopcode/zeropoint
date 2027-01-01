@@ -362,13 +362,6 @@
   })(proto("RTCPeerConnection"));
 
   // ------------------------------------------------- others' own members --
-  [["LargestContentfulPaint", "renderTime"], ["PerformancePaintTiming", "startTime"]].forEach(function (x) {
-    var P = proto(x[0]);
-    if (P) attrs(P, {
-      get paintTime() { return this[x[1]]; },
-      get presentationTime() { return this[x[1]]; },
-    });
-  });
   if (proto("Notification")) attrs(g.Notification.prototype, { get vibrate() { if (!(this instanceof g.Notification)) illegal(); return []; } });
   (function (A, S) {
     if (A && S) ["requiredExtensions", "systemLanguage"].forEach(function (k) { var d = gopd(S, k); if (d && !own.call(A, k)) Object.defineProperty(A, k, d); });

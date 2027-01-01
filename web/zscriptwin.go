@@ -2527,6 +2527,12 @@ func (e *scriptEnv) imgLoad(n *dom.Node) {
 		e.showImage(n, got)
 		e.decodeEnds(n, ok)
 		if ok {
+			if n.Spot == nil {
+				n.Spot = &dom.Spot{}
+			}
+			if n.Spot.Loaded = 0; n.Connected() { // (else it's there when it's put in the page)
+				n.Spot.Loaded = e.now()
+			}
 			e.fireOn(n, "load", false)
 		} else {
 			e.fireOn(n, "error", false)

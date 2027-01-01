@@ -1606,9 +1606,14 @@ type Spot struct {
 	Fixed        bool  // to the view
 	In           *Node // its parent then
 	At, Ext      [4]float32
-	Start, Slid  [2]float32       // Slid: how far what's in it has gone with it since Looked
-	Corner       [2]float32       // its box's own
-	Loose        bool             // something in it may be seen past Ext
-	Moved        [2]float32       // Moved: by a transform, or sticking
-	Parts        map[string]*Spot // its pseudo-elements' and what they say
+	Start, Slid  [2]float32 // Slid: how far what's in it has gone with it since Looked
+	Corner       [2]float32 // its box's own
+	Loose        bool       // something in it may be seen past Ext
+	Moved        [2]float32 // Moved: by a transform, or sticking
+	// Read and Drawn are its text, and its picture, told of as content
+	// (largest contentful paint), and Loaded when that came.
+	Read   bool
+	Drawn  string
+	Loaded float64
+	Parts  map[string]*Spot // its pseudo-elements' and what they say
 }

@@ -203,8 +203,7 @@ type scriptEnv struct {
 	onLayout  callable
 	layoutDue bool
 	// sized are the elements whose last sizes are kept (rememberSizes).
-	sized       map[*dom.Node]bool
-	contentPuts int // (contentful)
+	sized map[*dom.Node]bool
 	// onSeen is called each frame the page is laid out for, while
 	// IntersectionObservers watch (host.onSeen).
 	onSeen callable
@@ -249,6 +248,7 @@ type scriptEnv struct {
 	timerNest    int // how many timers deep what runs was set
 	rafs         []rafCall
 	events       eventTiming
+	paints       paintWatch  // (zcontentful.go)
 	shifts       shiftWatch  // what moves by itself (zlayoutshift.go)
 	longFn       js.Value    // told of long tasks
 	frame        frameNote   // the frame under way (zlongframe.go)

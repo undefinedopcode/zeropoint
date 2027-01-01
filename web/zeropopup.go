@@ -202,9 +202,11 @@ func (z *Zero) drivePopups(ts *text.System, w, h float32) {
 		if p.th == nil {
 			if p.seen.w > 0 && p.seen.h > 0 {
 				p.layoutIn(ts, p.seen.w, p.seen.h)
+				p.allPainted()
 				continue
 			}
 			p.layoutIn(ts, w, h)
+			p.allPainted()
 		}
 	}
 }

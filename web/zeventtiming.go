@@ -85,6 +85,7 @@ func (e *scriptEnv) timeEvent(n *dom.Node, typ string, cancelable bool) func() {
 	}
 	t.counts[typ]++
 	e.shifts.input(e, typ)
+	e.paints.used(typ)
 	id, start, began := t.interaction(typ), e.now(), time.Now()
 	if e.frame.uiEvent == 0 {
 		e.frame.uiEvent = start
@@ -135,6 +136,7 @@ func (e *scriptEnv) eventsPainted(painted bool) {
 func (z *Zero) eventsPainted() {
 	if z.js != nil {
 		z.js.eventsPainted(true)
+		z.js.lookForPaint()
 		z.js.lookForShifts()
 	}
 }
