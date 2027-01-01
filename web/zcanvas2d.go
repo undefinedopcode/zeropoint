@@ -130,7 +130,7 @@ func (e *scriptEnv) setupContext2D(fname func(js.Value, string) js.Value, argErr
 		o.Set("alpha", js.Bool(!ce.opaque))
 		o.Set("colorSpace", js.Str(colorSpaceName(ce.p3)))
 		o.Set("colorType", js.Str("unorm8"))
-		o.Set("desynchronized", js.Bool(false))
+		o.Set("desynchronized", js.Bool(ce.desync))
 		tone := vm.NewObject()
 		tone.Set("mode", js.Str("standard"))
 		o.Set("toneMapping", tone.Value())

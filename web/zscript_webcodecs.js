@@ -417,14 +417,11 @@
       to = oneOf(o.format, formats, "VideoPixelFormat");
       if (to !== s.format && !isRGB(to)) throw err("NotSupportedError", "Failed to execute 'copyTo' on 'VideoFrame': Conversion to " + to + " isn't supported.");
     }
-    if (o.colorSpace !== undefined) {
-      var c = oneOf(o.colorSpace, ["srgb", "display-p3"], "PredefinedColorSpace");
-      if (c !== "srgb") throw err("NotSupportedError", "Failed to execute 'copyTo' on 'VideoFrame': Only srgb is supported.");
-    }
+    var p3 = o.colorSpace !== undefined && oneOf(o.colorSpace, ["srgb", "display-p3"], "PredefinedColorSpace") === "display-p3" && isRGB(to);
     var r = s.vr;
     if (o.rect !== undefined) r = rectOf(o.rect, "rect");
     checkRect(r, s.cw, s.ch, s.format, "rect");
-    return { to: to, rect: r, layout: layout(to, r, o.layout) };
+    return { to: to, p3: p3, rect: r, layout: layout(to, r, o.layout) };
   }
   def(VF, "allocationSize", function allocationSize() {
     var s = open(this, "allocationSize");
@@ -439,7 +436,7 @@
       var plan = copyPlan(s, options);
       if (d.length < plan.layout.size) throw new TypeError("Failed to execute 'copyTo' on 'VideoFrame': The destination buffer is not large enough.");
       var r = plan.rect;
-      var data = call("fcopy", self, r.x, r.y, r.width, r.height, plan.to === s.format ? "" : plan.to);
+      var data = call("fcopy", self, r.x, r.y, r.width, r.height, plan.to === s.format && !plan.p3 ? "" : plan.to, plan.p3);
       plan.layout.planes.forEach(function (p, i) {
         var src = new U8(data[i]);
         for (var y = 0; y < p.rows; y++) d.set(src.subarray(y * p.rowBytes, (y + 1) * p.rowBytes), p.offset + y * p.stride);
@@ -682,6 +679,8 @@
     var widthOf = Object.getOwnPropertyDescriptor(g.HTMLCanvasElement.prototype, "width");
     var heightOf = Object.getOwnPropertyDescriptor(g.HTMLCanvasElement.prototype, "height");
     function oc(o) { return st(o, "offscreen"); }
+    var settings = ["alpha", "antialias", "colorSpace", "colorType", "depth", "desynchronized", "failIfMajorPerformanceCaveat", "powerPreference",
+      "premultipliedAlpha", "preserveDrawingBuffer", "stencil", "willReadFrequently", "xrCompatible"];
     offscreenElement = function (x) {
       var s = x !== null && typeof x === "object" ? x[$] : undefined;
       return s && s.offscreen ? s.el : null;
@@ -745,14 +744,25 @@
       if (arguments.length < 1) throw new TypeError("Failed to execute 'getContext' on 'OffscreenCanvas': 1 argument required, but only 0 present.");
       var id = oneOf(contextId, ["2d", "bitmaprenderer", "webgl", "webgl2", "webgpu"], "OffscreenRenderingContextId");
       if (s.detached) throw err("InvalidStateError", "Failed to execute 'getContext' on 'OffscreenCanvas': The canvas has been transferred.");
+      // (the settings are read once, before anything's looked at: a getter
+      // may have made a context, or transferred the canvas)
+      var opts = arguments[1], given = opts;
+      if (opts !== null && (typeof opts === "object" || typeof opts === "function")) {
+        given = {};
+        settings.forEach(function (k) {
+          var v = opts[k];
+          if (v !== undefined) given[k] = k === "colorSpace" || k === "colorType" || k === "powerPreference" ? String(v) : !!v;
+        });
+        if (s.detached) throw err("InvalidStateError", "Failed to execute 'getContext' on 'OffscreenCanvas': The canvas has been transferred.");
+      }
       if (s.kind !== null) return s.kind === id ? s.ctx : null;
       if (id === "webgpu") return null;
       if (id === "bitmaprenderer") {
-        var b = bitmapRenderer(s.el, this, arguments[1]);
+        var b = bitmapRenderer(s.el, this, given);
         if (b) { s.kind = id; s.ctx = b; }
         return b;
       }
-      var real = elGetContext.call(s.el, id, arguments[1]);
+      var real = elGetContext.call(s.el, id, given);
       if (!real) return null;
       s.kind = id;
       if (id !== "2d") {
@@ -850,7 +860,7 @@
     iface("OffscreenCanvasRenderingContext2D", OC2D);
     var Q = OC2D.prototype;
     function realOf(o) { return st(o, "offctx").real; }
-    var skip = { constructor: 1, canvas: 1, drawFocusIfNeeded: 1, scrollPathIntoView: 1, getContextAttributes: 1 };
+    var skip = { constructor: 1, canvas: 1, drawFocusIfNeeded: 1, scrollPathIntoView: 1 };
     Object.getOwnPropertyNames(C2D).forEach(function (k) {
       if (skip[k]) return;
       var d = Object.getOwnPropertyDescriptor(C2D, k);

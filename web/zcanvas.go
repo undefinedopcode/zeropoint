@@ -42,6 +42,7 @@ type canvasEl struct {
 	opaque   bool // getContext's {alpha: false}
 	willRead bool
 	p3       bool // its colorSpace is display-p3
+	desync   bool // it was asked to be desynchronized (only said)
 	// bitmapMode: its context is a bitmap renderer (bitmaprenderer.go).
 	bitmapMode bool
 	asked      bool      // a frame's been asked for since it was last shown
@@ -263,6 +264,7 @@ func (e *scriptEnv) setupCanvas() {
 					ce.opaque = !v.Truthy()
 				}
 				ce.p3, _ = e.colorSpaceOf(c.Arg(1), "Failed to execute 'getContext' on 'HTMLCanvasElement'", "CanvasContextCreationAttributesModule")
+				ce.desync = o.Get("desynchronized").Truthy()
 				if v := o.Get("willReadFrequently"); !v.IsUndefined() {
 					ce.willRead = v.Truthy()
 				}

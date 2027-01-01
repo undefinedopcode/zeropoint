@@ -420,20 +420,4 @@
     Object.defineProperty(g, n, { value: C, writable: true, configurable: true });
   });
   ["Document", "HTMLElement", "SVGElement", "MathMLElement"].forEach(function (n) { if (proto(n)) host.handlerProps(proto(n), "contentvisibilityautostatechange"); });
-  // An offscreen canvas's context says its settings as a canvas's does.
-  (function (P) {
-    if (!P || own.call(P, "getContextAttributes")) return;
-    var asked = new WeakMap(), O = g.OffscreenCanvas && g.OffscreenCanvas.prototype, get = O && O.getContext;
-    if (!get) return;
-    Object.defineProperty(O, "getContext", { value: { getContext(contextId) {
-      var c = get.apply(this, arguments), o = arguments[1];
-      if (c instanceof g.OffscreenCanvasRenderingContext2D && !asked.has(c)) {
-        o = o && typeof o === "object" ? o : {};
-        asked.set(c, { alpha: o.alpha === undefined || !!o.alpha, colorSpace: o.colorSpace === undefined ? "srgb" : String(o.colorSpace), colorType: o.colorType === undefined ? "unorm8" : String(o.colorType),
-          desynchronized: !!o.desynchronized, willReadFrequently: !!o.willReadFrequently });
-      }
-      return c;
-    } }.getContext, writable: true, enumerable: true, configurable: true });
-    attrs(P, { getContextAttributes() { return Object.assign({}, asked.get(this) || illegal()); } });
-  })(proto("OffscreenCanvasRenderingContext2D"));
 })(globalThis);

@@ -380,13 +380,14 @@ func (e *scriptEnv) codecOp(op string, a audioArgs) any {
 		}
 		return []any{r.f.format, float64(r.f.w), float64(r.f.h), r.f.foreign}
 	case "fcopy":
-		// frame, rect x, y, w, h, format ("": its own): the planes
+		// frame, rect x, y, w, h, format ("": its own), whether it's to be
+		// display-p3 (an RGB format): the planes
 		r := frameArg(a, 0)
 		if r == nil || r.f == nil {
 			return &audioErr{"InvalidStateError", "The frame is closed."}
 		}
-		x, y, w, h, to := a.int(1), a.int(2), a.int(3), a.int(4), a.str(5)
-		if to == "" || to == r.f.format {
+		x, y, w, h, to, p3 := a.int(1), a.int(2), a.int(3), a.int(4), a.str(5), a.bool(6)
+		if !p3 && (to == "" || to == r.f.format) {
 			planes := r.f.rect(x, y, w, h)
 			out := make([]any, len(planes))
 			for i, p := range planes {
@@ -395,6 +396,9 @@ func (e *scriptEnv) codecOp(op string, a audioArgs) any {
 			return out
 		}
 		px := r.f.rgba(x, y, w, h)
+		if p3 {
+			convertPixels(px, &toP3)
+		}
 		if to[0] == 'B' {
 			for i := 0; i+3 < len(px); i += 4 {
 				px[i], px[i+2] = px[i+2], px[i]
