@@ -59,6 +59,11 @@ func decodePixels(data []byte) (image.Image, string, error) {
 			return g, "gif", nil
 		}
 	}
+	if err != nil { // (what there is of one that's cut short, or damaged)
+		if m, f, ok := pics.Mend(data); ok {
+			return m, f, nil
+		}
+	}
 	if err != nil || format != "webp" {
 		return img, format, err
 	}
