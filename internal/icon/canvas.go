@@ -485,7 +485,7 @@ func strokeJoined(subs []subpath, hw float64, st StrokeStyle) []polygon {
 		if s.closed && len(pts) > 1 && pts[0].sub(pts[len(pts)-1]).len() <= 1e-9 {
 			pts = pts[:len(pts)-1] // closing back to the start: no segment
 		}
-		closed := s.closed && len(pts) > 2
+		closed := s.closed && len(pts) > 1 // (two: there and back, joined)
 		n := len(pts)
 		if n == 1 {
 			switch st.Cap {

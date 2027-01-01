@@ -104,6 +104,14 @@ func (ce *canvasEl) fresh() {
 	ce.bmp.Dirty = image.Rect(0, 0, ce.bmp.W, ce.bmp.H)
 }
 
+// renew gives it a clear bitmap of its own (the one it had has been handed
+// on), its context's state kept.
+func (ce *canvasEl) renew() {
+	ce.bmp.Pix = make([]byte, len(ce.bmp.Pix))
+	ce.tainted = false
+	ce.fresh()
+}
+
 // canvasDrawn asks for a frame to show what was drawn (once until it's
 // shown).
 func (e *scriptEnv) canvasDrawn(ce *canvasEl) {
@@ -595,14 +603,22 @@ func canvasColor(s string) (style.Color, bool) {
 func premul(c style.Color) canvas2d.Color { return canvas2d.Straight(c.R, c.G, c.B, c.A) }
 
 // matrixOf is a DOMMatrix2DInit's transform (a..f, or m11..m42).
-func matrixOf(o *js.Object) icon.Affine {
+func (e *scriptEnv) matrixOf(o *js.Object, what string) icon.Affine {
 	get := func(a, b string, def float64) float64 {
-		for _, k := range []string{a, b} {
-			if v := o.Get(k); !v.IsUndefined() {
-				return v.ToNumber()
-			}
+		v, w := o.Get(a), o.Get(b)
+		switch {
+		case v.IsUndefined() && w.IsUndefined():
+			return def
+		case v.IsUndefined():
+			return w.ToNumber()
+		case w.IsUndefined():
+			return v.ToNumber()
 		}
-		return def
+		x, y := v.ToNumber(), w.ToNumber()
+		if x != y && !(math.IsNaN(x) && math.IsNaN(y)) {
+			panic(e.vm.TypeError("Failed to execute '%s': Property mismatch on matrix initialization.", what))
+		}
+		return x
 	}
 	return icon.Affine{get("a", "m11", 1), get("b", "m12", 0), get("c", "m21", 0), get("d", "m22", 1), get("e", "m41", 0), get("f", "m42", 0)}
 }

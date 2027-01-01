@@ -242,6 +242,11 @@ func (c *Context) RoundRect(x, y, w, h float64, r [4][2]float64) {
 	if !finite(x, y, w, h) {
 		return
 	}
+	for _, v := range r {
+		if !finite(v[0], v[1]) {
+			return
+		}
+	}
 	if w < 0 { // the spec flips the rectangle and its corners
 		x, w = x+w, -w
 		r[0], r[1], r[2], r[3] = r[1], r[0], r[3], r[2]
@@ -297,10 +302,13 @@ func (c *Context) Ellipse(x, y, rx, ry, rot, a0, a1 float64, ccw bool) bool {
 			sweep = 2 * math.Pi
 		}
 	default:
+		// (one the other way round by whole turns is a full turn, as in
+		// Chrome: arc(x, y, r, 0, 2π, true) is a circle)
+		back := sweep
 		sweep = math.Mod(sweep, 2*math.Pi)
-		if !ccw && sweep < 0 {
+		if !ccw && back < 0 {
 			sweep += 2 * math.Pi
-		} else if ccw && sweep > 0 {
+		} else if ccw && back > 0 {
 			sweep -= 2 * math.Pi
 		}
 	}
@@ -478,9 +486,10 @@ func (c *Context) StrokeRect(x, y, w, h float64) {
 	switch {
 	case w == 0 && h == 0:
 		return
-	case w == 0 || h == 0: // a line
+	case w == 0 || h == 0: // a line there and back: joined, without caps
 		add(icon.MoveTo, x, y)
 		add(icon.LineTo, x+w, y+h)
+		p = append(p, icon.Seg{Op: icon.Close})
 	default:
 		add(icon.MoveTo, x, y)
 		add(icon.LineTo, x+w, y)
@@ -552,7 +561,7 @@ func (c *Context) IsPointInPath(path []icon.Seg, user bool, x, y float64, evenOd
 	} else {
 		path = c.path
 	}
-	return inside(icon.FillPolygons(path, m), x, y, evenOdd)
+	return icon.Inside(icon.FillPolygons(path, m), x, y, evenOdd)
 }
 
 // IsPointInStroke says whether the device point (x, y) is in the
@@ -561,30 +570,7 @@ func (c *Context) IsPointInStroke(path []icon.Seg, user bool, x, y float64) bool
 	if !user {
 		path = toUser(c.path, c.S.M.Invert())
 	}
-	return inside(icon.StrokePolygons(path, c.S.M, c.strokeStyle()), x, y, false)
-}
-
-func inside(polys [][]icon.Point, x, y float64, evenOdd bool) bool {
-	wind := 0
-	for _, p := range polys {
-		for i := range p {
-			a, b := p[i], p[(i+1)%len(p)]
-			if (a.Y <= y) == (b.Y <= y) {
-				continue
-			}
-			if xi := a.X + (y-a.Y)/(b.Y-a.Y)*(b.X-a.X); xi > x {
-				if b.Y > a.Y {
-					wind++
-				} else {
-					wind--
-				}
-			}
-		}
-	}
-	if evenOdd {
-		return wind%2 != 0
-	}
-	return wind != 0
+	return icon.Inside(icon.StrokePolygons(path, c.S.M, c.strokeStyle()), x, y, false)
 }
 
 // AppendPath adds path (in user space) to the current path, transformed

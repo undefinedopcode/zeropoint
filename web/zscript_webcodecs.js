@@ -830,9 +830,9 @@
     def(P, "transferToImageBitmap", function transferToImageBitmap() {
       var s = oc(this);
       if (s.detached || s.kind === null) throw err("InvalidStateError", "Failed to execute 'transferToImageBitmap' on 'OffscreenCanvas': The canvas has no context.");
-      var b = host.canvasBitmap(s.el);
-      // (and a new, clear bitmap the same size)
-      widthOf.set.call(s.el, widthOf.get.call(s.el));
+      var b = host.canvasBitmap(s.el, s.kind === "2d");
+      // (and a new, clear bitmap the same size: a 2D context's state stays)
+      if (s.kind !== "2d") widthOf.set.call(s.el, widthOf.get.call(s.el));
       return b;
     });
     def(P, "convertToBlob", function convertToBlob(options) {

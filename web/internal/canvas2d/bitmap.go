@@ -75,6 +75,7 @@ const (
 	Lighter
 	Copy
 	Xor
+	Clear
 	// Blend modes: the colours mixed, then drawn source-over.
 	Multiply
 	Screen
@@ -97,7 +98,7 @@ const (
 var Ops = map[string]Op{
 	"source-over": SourceOver, "source-in": SourceIn, "source-out": SourceOut, "source-atop": SourceAtop,
 	"destination-over": DestinationOver, "destination-in": DestinationIn, "destination-out": DestinationOut,
-	"destination-atop": DestinationAtop, "lighter": Lighter, "copy": Copy, "xor": Xor,
+	"destination-atop": DestinationAtop, "lighter": Lighter, "copy": Copy, "xor": Xor, "clear": Clear,
 	"multiply": Multiply, "screen": Screen, "overlay": Overlay, "darken": Darken, "lighten": Lighten,
 	"color-dodge": ColorDodge, "color-burn": ColorBurn, "hard-light": HardLight, "soft-light": SoftLight,
 	"difference": Difference, "exclusion": Exclusion, "hue": Hue, "saturation": Saturation,
@@ -135,6 +136,8 @@ func (op Op) factors(sa, da float32) (fa, fb float32) {
 		return 1, 1
 	case Copy:
 		return 1, 0
+	case Clear:
+		return 0, 0
 	case Xor:
 		return 1 - da, 1 - sa
 	}

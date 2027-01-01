@@ -161,7 +161,7 @@ func (e *scriptEnv) setupContext2D(fname func(js.Value, string) js.Value, argErr
 			if !ok {
 				panic(vm.TypeError("Failed to execute 'setTransform' on 'CanvasRenderingContext2D': The provided value is not of type 'DOMMatrix2DInit'."))
 			}
-			t := matrixOf(o)
+			t := e.matrixOf(o, "setTransform' on 'CanvasRenderingContext2D")
 			ce.ctx.SetTransform(t[0], t[1], t[2], t[3], t[4], t[5])
 		}
 		return js.Undefined
@@ -456,7 +456,7 @@ func (e *scriptEnv) setupContext2D(fname func(js.Value, string) js.Value, argErr
 		}
 		t := icon.Identity
 		if o := c.Arg(1).Object(); o != nil {
-			t = matrixOf(o)
+			t = e.matrixOf(o, "addPath' on 'Path2D")
 		}
 		p.AppendPath(q.Path(), t)
 		return js.Undefined
@@ -637,7 +637,7 @@ func (e *scriptEnv) setupContext2D(fname func(js.Value, string) js.Value, argErr
 		}
 		p.M = icon.Identity
 		if o := c.Arg(0).Object(); o != nil {
-			p.M = matrixOf(o)
+			p.M = e.matrixOf(o, "setTransform' on 'CanvasPattern")
 		}
 		return js.Undefined
 	})
@@ -683,6 +683,22 @@ func (e *scriptEnv) setupContext2D(fname func(js.Value, string) js.Value, argErr
 				map[bool]string{true: "width", false: "height"}[sw == 0]+" is 0."))
 		}
 	}
+	// long is an argument that's to be a whole number in range.
+	long := func(c js.Call, i int, what string) float64 {
+		v := num(c, i)
+		why := ""
+		switch {
+		case math.IsNaN(v):
+			why = "Value is not of type 'long'."
+		case math.IsInf(v, 0):
+			why = "Value is infinite and not of type 'long'."
+		case math.Trunc(v) < math.MinInt32 || math.Trunc(v) > math.MaxInt32:
+			why = "Value is outside the 'long' value range."
+		default:
+			return math.Trunc(v)
+		}
+		panic(vm.TypeError("Failed to execute '%s' on 'CanvasRenderingContext2D': %s", what, why))
+	}
 	m("createImageData", 1, false, func(ce *canvasEl, c js.Call) js.Value {
 		if o := c.Arg(0).Object(); o != nil && len(c.Args) == 1 {
 			if d := imageDataOf(o); d != nil {
@@ -690,13 +706,14 @@ func (e *scriptEnv) setupContext2D(fname func(js.Value, string) js.Value, argErr
 			}
 		}
 		need(c, "createImageData", 2)
-		sw, sh := math.Trunc(num(c, 0)), math.Trunc(num(c, 1))
+		sw, sh := long(c, 0, "createImageData"), long(c, 1, "createImageData")
 		area("createImageData", sw, sh)
 		p3, said := e.colorSpaceOf(c.Arg(2), "Failed to execute 'createImageData' on 'CanvasRenderingContext2D'", "ImageDataSettings")
 		return e.newImageData(int(math.Abs(sw)), int(math.Abs(sh)), nil, p3 || !said && ce.p3).Value()
 	})
 	m("getImageData", 4, false, func(ce *canvasEl, c js.Call) js.Value {
-		sx, sy, sw, sh := math.Trunc(num(c, 0)), math.Trunc(num(c, 1)), math.Trunc(num(c, 2)), math.Trunc(num(c, 3))
+		const what = "getImageData"
+		sx, sy, sw, sh := long(c, 0, what), long(c, 1, what), long(c, 2, what), long(c, 3, what)
 		area("getImageData", sw, sh)
 		if ce.tainted {
 			panic(e.domErr("SecurityError", "Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The canvas has been tainted by cross-origin data."))
@@ -735,10 +752,11 @@ func (e *scriptEnv) setupContext2D(fname func(js.Value, string) js.Value, argErr
 		if d.p3 {
 			pix = convertPixels(slices.Clone(pix), &fromP3)
 		}
-		dx, dy := int(math.Trunc(num(c, 1))), int(math.Trunc(num(c, 2)))
+		const what = "putImageData"
+		dx, dy := int(long(c, 1, what)), int(long(c, 2, what))
 		x, y, w, h := 0, 0, d.w, d.h
 		if len(c.Args) >= 7 {
-			x, y, w, h = int(math.Trunc(num(c, 3))), int(math.Trunc(num(c, 4))), int(math.Trunc(num(c, 5))), int(math.Trunc(num(c, 6)))
+			x, y, w, h = int(long(c, 3, what)), int(long(c, 4, what)), int(long(c, 5, what)), int(long(c, 6, what))
 		}
 		ce.bmp.Put(pix, d.w, d.h, dx, dy, x, y, w, h)
 		return js.Undefined
@@ -822,8 +840,14 @@ func (e *scriptEnv) radii(v js.Value, iface string) [4][2]float64 {
 			rx = x.ToNumber()
 			ry = rx
 		}
-		if rx < 0 || ry < 0 {
-			e.rangeError("Failed to execute 'roundRect' on '" + iface + "': Radius value " + strconv.Itoa(i) + " is negative.")
+		if !canvas2d.Finite(rx, ry) {
+			return [4][2]float64{{math.NaN()}} // (nothing's added)
+		}
+		if r := rx; r < 0 || ry < 0 {
+			if r >= 0 {
+				r = ry
+			}
+			e.rangeError("Failed to execute 'roundRect' on '" + iface + "': Radius value " + js.Float(r).String() + " is negative.")
 		}
 		rs[i] = [2]float64{rx, ry}
 	}

@@ -92,7 +92,11 @@ func (e *scriptEnv) setupWebCodecs() {
 		if !ok {
 			panic(e.domErr("InvalidStateError", "Failed to execute 'transferToImageBitmap' on 'OffscreenCanvas': The canvas has no pixels."))
 		}
-		return e.newBitmap(&imageBitmap{img: img, foreign: foreign}).Value()
+		b := e.newBitmap(&imageBitmap{img: img, foreign: foreign}).Value()
+		if n := e.nodeOf(c.Arg(0)); n != nil && c.Arg(1).Truthy() { // (it goes on with a clear one)
+			e.canvas(n, true).renew()
+		}
+		return b
 	})
 	// bitmapRenderer(canvas, alpha), bitmapTransfer(canvas, bitmap or
 	// null): ImageBitmapRenderingContext's (bitmaprenderer.go)
