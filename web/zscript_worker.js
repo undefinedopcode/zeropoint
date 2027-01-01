@@ -24,7 +24,7 @@
     "ProgressEvent", "PromiseRejectionEvent", "ReadableByteStreamController", "ReadableStream",
     "ReadableStreamBYOBReader", "ReadableStreamBYOBRequest", "ReadableStreamDefaultController", "ReadableStreamDefaultReader", "Request",
     "CompressionStream", "DecompressionStream", "Response", "SubtleCrypto", "TextDecoder", "TextDecoderStream", "TextEncoder", "TextEncoderStream",
-    "TransformStream", "TransformStreamDefaultController", "URL", "URLPattern", "URLSearchParams", "WebSocket", "EventSource", "Worker", "WritableStream",
+    "TransformStream", "TransformStreamDefaultController", "URL", "URLPattern", "URLSearchParams", "WebSocket", "WebSocketStream", "WebSocketError", "EventSource", "Worker", "WritableStream",
     "WritableStreamDefaultController", "WritableStreamDefaultWriter", "XMLHttpRequest", "XMLHttpRequestEventTarget",
     "XMLHttpRequestUpload",
     "AudioData", "AudioDecoder", "AudioEncoder", "OffscreenCanvas", "OffscreenCanvasRenderingContext2D", "EncodedAudioChunk", "EncodedVideoChunk", "VideoColorSpace", "VideoDecoder", "VideoEncoder", "VideoFrame",

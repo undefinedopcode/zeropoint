@@ -7071,7 +7071,7 @@
     return d;
   }
   function illegal() { throw new TypeError("Illegal constructor"); }
-  function iterResult(value, done) { return { value: value, done: done }; }
+  function iterResult(value, done) { return { done: done, value: value }; } // (in the order Chrome has them)
   var SX = (function () {
     // The intrinsics, as they were (pages may patch the globals).
     var P = Promise, pThen = Promise.prototype.then, rApply = Reflect.apply;
@@ -7099,7 +7099,8 @@
     // (WebIDL's: a new promise, even of a promise, which takes it ticks)
     function resolvedWith(v) { return new P(function (res) { res(v); }); }
     function rejectedWith(e) { return new P(function (res, rej) { rej(e); }); }
-    function upon(p, f, r) { return pThen.call(p, f, r); }
+    // upon reacts to p; what it isn't told to react to is nobody's to hear of.
+    function upon(p, f, r) { pThen.call(p, f, r || noop); }
     function setHandled(p) { pThen.call(p, undefined, noop); }
     function transformP(p, f, r) { return pThen.call(p, f, r); }
     // A promise of calling f (an exception a rejection).
@@ -7885,11 +7886,13 @@
         // (with room there now the read's made now, as Chrome does)
         return dest.state === "writable" && writerDesiredSize(writer) > 0 ? step() : transformP(writer.ready.promise, step);
         function step() {
+          if (shuttingDown) return resolvedWith(true); // (since it waited)
           return new P(function (resolveRead, rejectRead) {
             defaultReaderRead(reader, {
               chunk: function (chunk) {
                 // (not within enqueue: the sink's write is a microtask on)
                 qmt(function () {
+                  if (!writer.stream) { resolveRead(true); return; } // (the pipe ended meanwhile)
                   currentWrite = transformP(writerWrite(writer, chunk), undefined, noop);
                   resolveRead(false);
                 });
@@ -10979,6 +10982,7 @@
             st.buffered = Math.max(0, st.buffered - a);
             return;
           case "error":
+            st.readyState = 3;
             self.dispatchEvent(new Event("error"));
             return;
           case "close":
@@ -11033,6 +11037,167 @@
   });
   host.handlerProps(WebSocket.prototype, "open message error close");
   def(g, "WebSocket", WebSocket);
+
+  // WebSocketError is the DOMException a WebSocketStream's streams end with,
+  // or are ended with, to say the close's code and reason.
+  // closeInfo is a WebSocketCloseInfo, checked: [code (null: none), reason].
+  function closeInfo(fail, init) {
+    if (init === undefined || init === null) return [null, ""];
+    if (typeof init !== "object" && typeof init !== "function") throw new TypeError(fail + "The provided value is not of type 'WebSocketCloseInfo'.");
+    var code = init.closeCode, reason = init.reason;
+    if (code === undefined) code = null;
+    else { code = Number(code); code = isNaN(code) ? 0 : Math.max(0, Math.min(65535, Math.round(code))); }
+    reason = reason === undefined ? "" : String(reason);
+    if (utf8Length(reason) > 123) throw exception(fail + "The close reason must not be greater than 123 UTF-8 bytes.", "SyntaxError");
+    if (code === null && reason !== "") code = 1000;
+    if (code !== null && code !== 1000 && (code < 3000 || code > 4999)) throw exception(fail + "The close code must be either 1000, or between 3000 and 4999. " + code + " is neither.", "InvalidAccessError");
+    return [code, reason];
+  }
+  function WebSocketError(message, init) {
+    var fail = "Failed to construct 'WebSocketError': ";
+    if (!new.target) throw new TypeError(fail + "Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    message = message === undefined ? "" : String(message);
+    var i = closeInfo(fail, init);
+    excInit(this, message, "WebSocketError");
+    var x = excs.get(this);
+    x.closeCode = i[0];
+    x.reason = i[1];
+  }
+  Object.setPrototypeOf(WebSocketError, DOMException);
+  WebSocketError.prototype = Object.create(DOMException.prototype);
+  ["closeCode", "reason"].forEach(function (k) {
+    var get = { get [k]() { var x = excs.get(this); if (!x || !("closeCode" in x)) throw new TypeError("Illegal invocation"); return x[k]; } };
+    Object.defineProperty(WebSocketError.prototype, k, { get: Object.getOwnPropertyDescriptor(get, k).get, enumerable: true, configurable: true });
+  });
+  Object.defineProperty(WebSocketError.prototype, "constructor", { value: WebSocketError, writable: true, configurable: true });
+  Object.defineProperty(WebSocketError.prototype, Symbol.toStringTag, { value: "WebSocketError", configurable: true });
+  def(g, "WebSocketError", WebSocketError);
+  function socketError(message, code, reason) {
+    var o = exception(message, "WebSocketError"), x = excs.get(o);
+    Object.setPrototypeOf(o, WebSocketError.prototype);
+    x.closeCode = code;
+    x.reason = reason;
+    return o;
+  }
+
+  // A WebSocketStream is a WebSocket read and written as streams: a message
+  // is read from the connection when it's wanted, and a write is done when
+  // it's sent.
+  var $$wss = host.priv("wss");
+  class WebSocketStream {
+    constructor(url, options) {
+      var fail = "Failed to construct 'WebSocketStream': ";
+      if (arguments.length < 1) throw new TypeError(fail + "1 argument required, but only 0 present.");
+      url = String(url);
+      var ps = [], sig;
+      if (options !== undefined && options !== null) {
+        if (typeof options !== "object" && typeof options !== "function") throw new TypeError(fail + "The provided value is not of type 'WebSocketStreamOptions'.");
+        var list = options.protocols;
+        if (list !== undefined) {
+          if (list === null || typeof list !== "object" && typeof list !== "function" || typeof list[Symbol.iterator] !== "function") throw new TypeError(fail + "Failed to read the 'protocols' property from 'WebSocketStreamOptions': The provided value cannot be converted to a sequence.");
+          ps = Array.from(list, String);
+        }
+        sig = options.signal;
+        if (sig !== undefined && !signalOf(sig)) throw new TypeError(fail + "Failed to read the 'signal' property from 'WebSocketStreamOptions': Failed to convert value to 'AbortSignal'.");
+      }
+      var st = { url: "", id: 0, state: 0, rc: null, wc: null, writes: [] };
+      st.opened = new Promise(function (y, n) { st.open = y; st.noOpen = n; });
+      st.closed = new Promise(function (y, n) { st.close = y; st.noClose = n; });
+      st.opened.catch(function () {}); // (marked handled, as the spec has it)
+      st.closed.catch(function () {});
+      this[$$wss] = st;
+      var r = host.wsOpen(url, ps, function (kind, a, b, c) { streamTold(st, kind, a, b, c); }, true);
+      if (r[0] !== "ok") throw exception(r[1], r[0]);
+      st.url = r[1]; st.id = r[3];
+      if (sig) {
+        var stop = function () {
+          if (st.state !== 0) return;
+          st.state = 3;
+          var x = exception("WebSocket handshake was aborted", "AbortError");
+          st.noOpen(x);
+          st.noClose(x);
+          host.wsClose(st.id, 0, "");
+        };
+        if (sig.aborted) stop(); else onAbort(sig, stop);
+      }
+    }
+    get url() { return this[$$wss].url; }
+    get opened() { return streamState(this, "opened").opened; }
+    get closed() { return streamState(this, "closed").closed; }
+    close(closeInfo_) {
+      var st = this[$$wss], i = closeInfo("Failed to execute 'close' on 'WebSocketStream': ", closeInfo_);
+      streamClose(st, i[0], i[1]);
+    }
+  }
+  function streamState(o, what) {
+    var st = o === undefined || o === null ? undefined : o[$$wss];
+    return st || { [what]: Promise.reject(new TypeError("Failed to read the '" + what + "' property from 'WebSocketStream': Illegal invocation")) };
+  }
+  function streamClose(st, code, reason) {
+    if (st.state >= 2) return;
+    st.state = 2;
+    host.wsClose(st.id, code === null ? 0 : code, reason);
+  }
+  // streamEnded closes st as its streams were: a WebSocketError's code and
+  // reason are the close's.
+  function streamEnded(st, why) {
+    var x = why !== null && typeof why === "object" ? excs.get(why) : undefined;
+    if (x && "closeCode" in x) streamClose(st, x.closeCode, x.reason); else streamClose(st, null, "");
+  }
+  function streamTold(st, kind, a, b, clean) {
+    if (st.state === 3) return;
+    switch (kind) {
+      case "open":
+        if (st.state !== 0) return;
+        st.state = 1;
+        var rs = new ReadableStream({
+          start: function (c) { st.rc = c; },
+          pull: function () { return new Promise(function (y) { st.pulled = y; host.wsPull(st.id); }); },
+          cancel: function (why) { st.rc = null; streamEnded(st, why); }
+        });
+        var ws = new WritableStream({
+          start: function (c) { st.wc = c; },
+          write: function (chunk) {
+            var no = "Failed to execute 'write' on 'WritableStreamDefaultWriter': ", data;
+            var view = ArrayBuffer.isView(chunk), buf = view ? chunk.buffer : isArrayBuffer(chunk) ? chunk : null;
+            if (buf) {
+              if (buf.resizable) throw new TypeError(no + "The provided " + (view ? "ArrayBufferView" : "ArrayBuffer") + " value must not be resizable.");
+              data = view ? buf.slice(chunk.byteOffset, chunk.byteOffset + chunk.byteLength) : buf.slice(0);
+            } else {
+              if (typeof chunk === "symbol") throw new TypeError(no + "Cannot convert a Symbol value to a string");
+              data = String(chunk);
+            }
+            if (st.state !== 1) return; // (closing: it goes nowhere)
+            return new Promise(function (y, n) { st.writes.push([y, n]); host.wsSend(st.id, data); });
+          },
+          close: function () { streamClose(st, null, ""); return st.closed.then(function () {}); },
+          abort: function (why) { st.wc = null; streamEnded(st, why); }
+        });
+        st.open({ extensions: b, protocol: a, readable: rs, writable: ws });
+        return;
+      case "message":
+        if (st.rc && st.state === 1) st.rc.enqueue(typeof a === "string" ? a : new Uint8Array(a));
+        if (st.pulled) { st.pulled(); st.pulled = null; }
+        return;
+      case "sent":
+        var w = st.writes.shift();
+        if (w) w[0]();
+        return;
+      case "close":
+        var x = clean && !st.writes.length ? null : socketError("WebSocket was not cleanly closed.", a, b);
+        st.state = 3;
+        if (!st.rc && !st.wc) st.noOpen(socketError("WebSocket closed before handshake complete.", null, ""));
+        // (what wasn't sent, the connection ended properly or not)
+        var late = a === 1006 ? x : exception("Cannot write to a closed WebSocketStream.", "InvalidStateError");
+        st.writes.splice(0).forEach(function (w) { w[1](late); });
+        if (st.wc) st.wc.error(late);
+        if (st.rc) { try { if (x) st.rc.error(x); else st.rc.close(); } catch (e) {} }
+        if (st.pulled) { st.pulled(); st.pulled = null; }
+        if (x) st.noClose(x); else st.close({ closeCode: a, reason: b });
+        return;
+    }
+  }
+  def(g, "WebSocketStream", WebSocketStream);
 
   // ------------------------------------------------------ EventSource --
   // Server-sent events (HTML's EventSource): a fetch of text/event-stream

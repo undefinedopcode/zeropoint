@@ -152,3 +152,29 @@ bad.pipeTo(new WritableStream()).catch(function (e) { log.push("pipe error:" + e
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// A pipe that ends, either way, leaves no rejection nobody heard of (its
+// own reader's and writer's are its own).
+func TestPipeLeavesNoRejections(t *testing.T) {
+	z := scripted(t, onePage(`<!doctype html><script>
+var log = [], over = false;
+addEventListener("unhandledrejection", function (e) { log.push("unhandled " + e.reason); });
+addEventListener("error", function (e) { log.push("error " + e.message); });
+function src(f) { return new ReadableStream({start: f}); }
+(async function () {
+  await src(function (c) { c.enqueue(1); c.close(); }).pipeTo(new WritableStream());
+  await src(function (c) { c.error("a"); }).pipeTo(new WritableStream()).catch(function (e) { log.push("caught " + e); });
+  await src(function (c) { c.enqueue(1); }).pipeTo(new WritableStream({write: function () { throw "b"; }})).catch(function (e) { log.push("caught " + e); });
+  var wc, p = src(function (c) { c.enqueue(1); c.enqueue(2); }).pipeTo(new WritableStream({start: function (c) { wc = c; }}));
+  wc.error("c");
+  await p.catch(function (e) { log.push("caught " + e); });
+  var ac = new AbortController(); p = src(function () {}).pipeTo(new WritableStream(), {signal: ac.signal}); ac.abort("d");
+  await p.catch(function (e) { log.push("caught " + e); });
+  setTimeout(function () { over = true; }, 20);
+})();
+</script>`), "https://e.com/")
+	waitJS(t, z, `over`)
+	if got := eval(t, z, `log.join()`); got != "caught a,caught b,caught c,caught d" {
+		t.Error(got)
+	}
+}

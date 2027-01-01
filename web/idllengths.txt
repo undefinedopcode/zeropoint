@@ -2408,6 +2408,8 @@ WebKitMutationObserver.takeRecords 0
 WebSocket ctor 1
 WebSocket.close 0
 WebSocket.send 1
+WebSocketStream ctor 1
+WebSocketStream.close 0
 WheelEvent ctor 1
 Window ctor 0 illegal
 Worker ctor 1

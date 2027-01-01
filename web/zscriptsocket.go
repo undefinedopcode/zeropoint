@@ -51,6 +51,32 @@ type wsSocket struct {
 	closeSent bool // a close frame is queued, or written
 	done      bool // the connection's gone
 	refused   bool // the page's policy doesn't let it be made
+	blocked   bool // its port's one that's blocked
+	lost      bool // a message couldn't be written
+
+	// A WebSocketStream's (nil: a WebSocket's): pulls has one in it for a
+	// message that's wanted; leaving's closed once it's closing, when what
+	// comes is dropped.
+	pulls, leaving chan struct{}
+}
+
+// wanted waits till the next message is, and says whether it's to be told.
+func (s *wsSocket) wanted() bool {
+	if s.pulls == nil {
+		return true
+	}
+	select {
+	case <-s.leaving:
+		return false
+	default:
+	}
+	select {
+	case <-s.pulls:
+		return true
+	case <-s.leaving:
+	case <-s.ctx.Done():
+	}
+	return false
 }
 
 type wsFrame struct {
@@ -70,30 +96,36 @@ const (
 
 func (e *scriptEnv) setupSockets(host *js.Object) {
 	vm := e.vm
-	// wsOpen(url, protocols, cb): the socket's id, or throws what the
+	// wsOpen(url, protocols, cb, stream): the socket's id, or throws what the
 	// constructor throws ("SyntaxError: …", "SecurityError: …" as an
 	// [name, message] pair). cb gets ("open", protocol, extensions),
 	// ("message", string or ArrayBuffer), ("sent", n), ("error") and
-	// ("close", code, reason, wasClean), each as a task.
+	// ("close", code, reason, wasClean), each as a task. stream: it's a
+	// WebSocketStream's, whose messages come one for each wsPull, and who's
+	// told of every message sent.
 	host.SetOperation("wsOpen", 0, func(c js.Call) js.Value {
 		var protos []string
 		if err := vm.ExportTo(c.Arg(1), &protos); err != nil {
 			protos = nil
 		}
-		u, err := e.wsURL(c.Arg(0).String(), protos)
+		stream := c.Arg(3).Truthy()
+		u, err := e.wsURL(map[bool]string{false: "WebSocket", true: "WebSocketStream"}[stream], c.Arg(0).String(), protos)
 		if err != nil {
 			name, msg, _ := strings.Cut(err.Error(), ": ")
 			return vm.ToValue([]string{name, msg})
 		}
 		ctx, cancel := context.WithCancel(e.ctx)
 		s := &wsSocket{e: e, cb: c.Arg(2), ctx: ctx, cancel: cancel, wake: make(chan struct{}, 1)}
+		if stream {
+			s.pulls, s.leaving = make(chan struct{}, 1), make(chan struct{})
+		}
 		e.wsSeq++
 		id := e.wsSeq
 		if e.sockets == nil {
 			e.sockets = map[int64]*wsSocket{}
 		}
 		e.sockets[id] = s
-		s.refused = !e.connectOK(u)
+		s.refused, s.blocked = !e.connectOK(u), badPort(wsHTTP(u))
 		go s.run(ctx, id, u, protos)
 		return vm.ToValue([]any{"ok", u.String(), wsOrigin(u), id})
 	})
@@ -113,6 +145,16 @@ func (e *scriptEnv) setupSockets(host *js.Object) {
 		}
 		return js.Undefined
 	})
+	// wsPull(id): the next message is wanted (wsOpen's stream).
+	host.SetOperation("wsPull", 0, func(c js.Call) js.Value {
+		if s := e.sockets[c.Arg(0).ToInteger()]; s != nil {
+			select {
+			case s.pulls <- struct{}{}:
+			default:
+			}
+		}
+		return js.Undefined
+	})
 	// wsClose(id, code, reason): start closing (code 0: none given).
 	host.SetOperation("wsClose", 0, func(c js.Call) js.Value {
 		if s := e.sockets[c.Arg(0).ToInteger()]; s != nil {
@@ -124,11 +166,12 @@ func (e *scriptEnv) setupSockets(host *js.Object) {
 
 // wsURL is a WebSocket's URL, checked as its constructor does: resolved,
 // http(s) taken as ws(s), with no fragment, and not insecure from a
-// secure page; with protocols that are tokens, none twice.
-func (e *scriptEnv) wsURL(raw string, protos []string) (*url.URL, error) {
-	u, err := url.Parse(e.resolve(raw))
+// secure page; with protocols that are tokens, none twice. what's the
+// interface whose it is.
+func (e *scriptEnv) wsURL(what, raw string, protos []string) (*url.URL, error) {
+	u, err := url.Parse(resolveInW(e.baseOf(e.d.dom), raw, nil)) // (UTF-8, whatever the page's in)
 	if err != nil || u.Scheme == "" {
-		return nil, fmt.Errorf("SyntaxError: Failed to construct 'WebSocket': The URL '%s' is invalid.", raw)
+		return nil, fmt.Errorf("SyntaxError: Failed to construct '%s': The URL '%s' is invalid.", what, raw)
 	}
 	switch u.Scheme {
 	case "http":
@@ -137,31 +180,38 @@ func (e *scriptEnv) wsURL(raw string, protos []string) (*url.URL, error) {
 		u.Scheme = "wss"
 	case "ws", "wss":
 	default:
-		return nil, fmt.Errorf("SyntaxError: Failed to construct 'WebSocket': The URL's scheme must be either 'http', 'https', 'ws', or 'wss'. '%s' is not allowed.", u.Scheme)
+		return nil, fmt.Errorf("SyntaxError: Failed to construct '%s': The URL's scheme must be either 'http', 'https', 'ws', or 'wss'. '%s' is not allowed.", what, u.Scheme)
 	}
 	if u.Host == "" {
-		return nil, fmt.Errorf("SyntaxError: Failed to construct 'WebSocket': The URL '%s' is invalid.", raw)
+		return nil, fmt.Errorf("SyntaxError: Failed to construct '%s': The URL '%s' is invalid.", what, raw)
 	}
 	if u.Path == "" {
 		u.Path = "/"
 	}
 	if u.Fragment != "" || strings.Contains(raw, "#") {
-		return nil, fmt.Errorf("SyntaxError: Failed to construct 'WebSocket': The URL contains a fragment identifier ('%s'). Fragment identifiers are not allowed in WebSocket URLs.", u.Fragment)
+		return nil, fmt.Errorf("SyntaxError: Failed to construct '%s': The URL contains a fragment identifier ('%s'). Fragment identifiers are not allowed in WebSocket URLs.", what, u.Fragment)
 	}
 	if u.Scheme == "ws" && e.d != nil && e.d.url != nil && e.d.url.Scheme == "https" && !trustworthy(&url.URL{Scheme: "http", Host: u.Host}) {
-		return nil, fmt.Errorf("SecurityError: Failed to construct 'WebSocket': An insecure WebSocket connection may not be initiated from a page loaded over HTTPS.")
+		return nil, fmt.Errorf("SecurityError: Failed to construct '%s': An insecure WebSocket connection may not be initiated from a page loaded over HTTPS.", what)
 	}
 	seen := map[string]bool{}
 	for _, p := range protos {
 		if p == "" || !httpToken(p) {
-			return nil, fmt.Errorf("SyntaxError: Failed to construct 'WebSocket': The subprotocol '%s' is invalid.", p)
+			return nil, fmt.Errorf("SyntaxError: Failed to construct '%s': The subprotocol '%s' is invalid.", what, p)
 		}
 		if seen[p] {
-			return nil, fmt.Errorf("SyntaxError: Failed to construct 'WebSocket': The subprotocol '%s' is duplicated.", p)
+			return nil, fmt.Errorf("SyntaxError: Failed to construct '%s': The subprotocol '%s' is duplicated.", what, p)
 		}
 		seen[p] = true
 	}
 	return u, nil
+}
+
+// wsHTTP is a WebSocket URL as its handshake's asked for.
+func wsHTTP(u *url.URL) *url.URL {
+	h := *u
+	h.Scheme = map[string]string{"ws": "http", "wss": "https"}[u.Scheme]
+	return &h
 }
 
 // wsOrigin is a WebSocket URL's origin, as its messages give it.
@@ -223,7 +273,9 @@ func (s *wsSocket) run(ctx context.Context, id int64, u *url.URL, protos []strin
 	start := time.Now()
 	var proto string
 	err := errors.New("refused by the page's Content Security Policy")
-	if !s.refused {
+	if s.blocked {
+		err = errors.New("its port is blocked")
+	} else if !s.refused {
 		proto, err = s.handshake(ctx, u, protos)
 	}
 	if err != nil {
@@ -270,8 +322,12 @@ func (s *wsSocket) run(ctx context.Context, id int64, u *url.URL, protos []strin
 				code = int(binary.BigEndian.Uint16(data))
 				reason = string(data[2:])
 			}
+			s.unsent()
 			s.close(code, reason) // the reply (unless it's ours being answered)
 			s.drained(wsClosing)
+			s.mu.Lock()
+			clean = !s.lost // (not with messages that never went)
+			s.mu.Unlock()
 			return
 		case wsText, wsBinary, wsCont:
 			if op != wsCont {
@@ -295,6 +351,9 @@ func (s *wsSocket) run(ctx context.Context, id int64, u *url.URL, protos []strin
 			whole, kind := msg, msgOp
 			msg, msgOp = nil, 0
 			s.net.message(false, kind != wsText, whole)
+			if !s.wanted() {
+				continue
+			}
 			if kind == wsText {
 				if !utf8.Valid(whole) {
 					s.fail(1007, "text that isn't UTF-8")
@@ -314,12 +373,16 @@ func (s *wsSocket) run(ctx context.Context, id int64, u *url.URL, protos []strin
 // handshake asks for the connection, and checks the answer.
 func (s *wsSocket) handshake(ctx context.Context, u *url.URL, protos []string) (string, error) {
 	e := s.e
-	hu := *u
-	hu.Scheme = map[string]string{"ws": "http", "wss": "https"}[u.Scheme]
+	hu := wsHTTP(u)
 	var k [16]byte
 	rand.Read(k[:])
 	key := base64.StdEncoding.EncodeToString(k[:])
 	h := http.Header{}
+	if in := hu.User; in != nil {
+		pass, _ := in.Password()
+		h.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(in.Username()+":"+pass)))
+		hu.User = nil
+	}
 	h.Set("Upgrade", "websocket")
 	h.Set("Connection", "Upgrade")
 	h.Set("Sec-WebSocket-Key", key)
@@ -336,7 +399,7 @@ func (s *wsSocket) handshake(ctx context.Context, u *url.URL, protos []string) (
 	}
 	// The handshake has its own time; the connection, the page's.
 	timer := time.AfterFunc(wsHandshake, s.cancel)
-	q := &Request{URL: &hu, Header: h, Initiator: page, Dest: "websocket", Mode: "websocket", Upgrade: true}
+	q := &Request{URL: hu, Header: h, Initiator: page, Dest: "websocket", Mode: "websocket", Upgrade: true}
 	r, err := e.z.fetch.Fetch(ctx, q)
 	s.net = q.net
 	if !timer.Stop() && err == nil {
@@ -450,6 +513,9 @@ func (s *wsSocket) send(f wsFrame) {
 	}
 	if f.op == wsClose {
 		s.closeSent = true
+		if s.leaving != nil {
+			close(s.leaving)
+		}
 	}
 	s.queue = append(s.queue, f)
 	s.mu.Unlock()
@@ -484,6 +550,23 @@ func (s *wsSocket) fail(code int, msg string) {
 	s.say(wsStr("error"))
 	s.close(code, "")
 	s.drained(time.Second)
+}
+
+// unsent is the server's closing: what hasn't gone by now it doesn't read,
+// so it's dropped (but what's being written), and the close isn't a clean
+// one.
+func (s *wsSocket) unsent() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var keep []wsFrame
+	for i, f := range s.queue {
+		data := f.op == wsText || f.op == wsBinary
+		s.lost = s.lost || data
+		if i == 0 || !data {
+			keep = append(keep, f)
+		}
+	}
+	s.queue = keep
 }
 
 // drained waits (at most d) for what's queued to be written.
@@ -523,8 +606,10 @@ func (s *wsSocket) writer() {
 		err := writeFrame(s.rw, f.op, f.data)
 		s.mu.Lock()
 		s.queue = s.queue[1:]
+		s.lost = s.lost || err != nil && f.op != wsClose
+		lost := s.lost
 		s.mu.Unlock()
-		if f.n > 0 {
+		if !lost && (f.n > 0 || s.pulls != nil && (f.op == wsText || f.op == wsBinary)) {
 			s.say(wsStr("sent"), wsNum(f.n))
 		}
 		if err != nil {

@@ -115,7 +115,7 @@ func TestFetchMetaHistory(t *testing.T) {
 		if h.Get("Sec-Fetch-Site") != site || h.Get("Referer") != referer || h.Get("Cookie") != cookie {
 			t.Errorf("%s: Sec-Fetch-Site %q, Referer %q, Cookie %q; want %q, %q, %q", what, h.Get("Sec-Fetch-Site"), h.Get("Referer"), h.Get("Cookie"), site, referer, cookie)
 		}
-		waitEval(t, z, `document.readyState === "complete" && location.pathname === "`+path+`"`)
+		waitJS(t, z, `document.readyState === "complete" && location.pathname === "`+path+`"`)
 		if got := eval(t, z, `document.referrer`); got != referer {
 			t.Errorf("%s: document.referrer %q, want %q", what, got, referer)
 		}

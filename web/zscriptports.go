@@ -412,6 +412,9 @@ func (e *scriptEnv) hostOut(o *js.Object, store bool) (any, bool, error) {
 		return nil, false, nil
 	}
 	if r, ok := e.excOut(o); ok {
+		if r.name == "WebSocketError" && !o.Get("closeCode").IsUndefined() {
+			return nil, false, nil // (not one that goes)
+		}
 		return r, true, nil
 	}
 	if r, ok := e.fsOut(o); ok {
