@@ -256,7 +256,8 @@ func (d *Display) translate(ev *C.cp_event) {
 			Text:      C.GoString(&ev.text[0]),
 			Pressed:   ev.i0 != 0,
 			Repeat:    ev.i1 != 0,
-			Mods:      uint32(ev.mods),
+			Mods:      uint32(ev.mods) &^ C.CP_CAPS,
+			Locks:     map[bool]uint32{true: platform.LockCaps}[ev.mods&C.CP_CAPS != 0],
 		})
 	case C.CP_EV_FOCUS:
 		d.deliver(id, platform.FocusEvent{Focused: ev.i0 != 0})

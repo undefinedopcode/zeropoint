@@ -117,5 +117,7 @@ func (z *Zero) keyClick(n *dom.Node) {
 		z.clickOn(n, true)
 		return
 	}
-	z.pageClick(n)
+	if _, done := z.clickThen(pathOf(n), func() bool { return true }); !done {
+		z.pageClick(n)
+	}
 }

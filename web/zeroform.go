@@ -839,13 +839,13 @@ func (fm *zform) control(t *zp.Theme, pg *layout.Page, f *zfield, mode layout.Co
 		fm.typeset(f, e, dots)
 		fm.loginMenu(t, f, e)
 	case fieldCheck:
-		e = centred(zp.Checkbox(t, f.id, "", f.n.IsChecked()))
+		e = centred(zp.Checkbox(t, f.id, "", f.n.IsChecked()).KeysToPage())
 	case fieldRadio:
 		val := ""
 		if f.n.IsChecked() {
 			val = "on"
 		}
-		e = centred(zp.RadioGroup(t, f.id, []zp.Option{{Value: "on"}}, val))
+		e = centred(zp.RadioGroup(t, f.id, []zp.Option{{Value: "on"}}, val).KeysToPage())
 	case fieldSelect:
 		if s := f.n.Doc().Shape; s != f.optionsAt {
 			f.options, f.optionsAt = optionList(f.n), s
@@ -1133,7 +1133,7 @@ func (z *Zero) fieldEvent(e zp.Event) {
 		}
 		if f != nil {
 			z.setFocus(f.n, true)
-		} else if z.focusEl != nil && fm.byNode[z.focusEl] != nil {
+		} else if z.focusEl != nil && fm.byNode[z.focusEl] != nil && (z.page == nil || z.page.Controls[z.focusEl] != 0) {
 			z.setFocus(nil, false)
 		}
 		return
@@ -1185,6 +1185,8 @@ func (z *Zero) fieldEvent(e zp.Event) {
 	case zp.Submit:
 		if fm.refused == f {
 			fm.refused = nil
+		} else if f.form != nil && f.kind != fieldTextArea {
+			z.implicitSubmit(f.n)
 		} else if f.kind != fieldTextArea {
 			z.submit(f, nil)
 		}
@@ -1760,8 +1762,24 @@ func (z *Zero) doControlKey(id string, e zp.WebKey) bool {
 	// The page hears the key first, at its field (keydown and keypress,
 	// or keyup), and may keep it from the control: a search box's Enter
 	// in a textarea, an autocomplete's arrows, Escape.
+	if at := z.focusEl; at != nil && at != f.n && z.form.focused == f {
+		// (a script has moved it on, and the window hasn't yet)
+		if g := z.fieldAt(at); g != nil && z.page != nil && z.page.Controls[at] != 0 {
+			z.form.focused = nil
+			return z.doControlKey(g.id, e) || e.Pressed && z.movedKey(f.n, e) || e.Key != zp.KeyTab
+		}
+		return z.doKey(e) || e.Key != zp.KeyTab
+	}
 	if z.focusEl != f.n {
 		z.setFocus(f.n, true)
+	}
+	if f.kind == fieldCheck || f.kind == fieldRadio {
+		// Its keys are the page's, as a button's are.
+		took := z.doKey(e)
+		if took && e.Pressed && e.Key == zp.KeyTab {
+			z.viewFocused()
+		}
+		return took || e.Key == zp.Key(' ') || e.Key == zp.KeyEnter
 	}
 	if e.Pressed {
 		z.userActivated()

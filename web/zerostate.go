@@ -8,6 +8,7 @@ import (
 
 	"golang.org/x/net/html/atom"
 
+	zp "github.com/undefinedopcode/zeropoint"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js"
 	"github.com/undefinedopcode/zeropoint/web/internal/layout"
@@ -172,7 +173,7 @@ func (z *Zero) hoverAt(x, y float32, leave bool) {
 	if had := z.capturing(); had != nil {
 		n = had // (wherever it is)
 	}
-	z.hoverFor = n
+	z.hoverFor, z.hoverGone = n, nil
 	if n != nil && dom.IsPicker(n) {
 		z.hoverFor = n.Pseudo.Of
 	}
@@ -303,6 +304,7 @@ func (z *Zero) setFocus(n *dom.Node, visible bool) {
 	if fm := z.form; fm != nil && fm.focusBack {
 		fm.focusBack, fm.focusReq = false, "" // (it's not to go back, then)
 	}
+	z.keyUnheld()
 	old, was := z.focusEl, z.focusPart
 	z.focusMoves++
 	if h := z.focusHolder(); h != nil {
@@ -510,8 +512,18 @@ func (z *Zero) tabOn(from *dom.Node, back bool) bool {
 	default:
 		at++
 	}
+	for at >= 0 && at < len(order) && tabSkips(order[at], from) {
+		if back {
+			at--
+		} else {
+			at++
+		}
+	}
 	if at < 0 || at >= len(order) {
 		z.setFocus(nil, false)
+		if fm := z.form; fm != nil && fm.focused != nil {
+			fm.focusReq = zp.WebFocusView // (nor does its control keep it)
+		}
 		return false
 	}
 	if f := z.frames[order[at]]; f != nil && f.child != nil {

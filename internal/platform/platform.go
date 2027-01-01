@@ -82,6 +82,10 @@ const (
 	ButtonLeft   = 0x110
 	ButtonRight  = 0x111
 	ButtonMiddle = 0x112
+	ButtonSide   = 0x113 // Back, on most mice
+	ButtonExtra  = 0x114 // and Forward
+	ButtonFwd    = 0x115
+	ButtonBack   = 0x116
 )
 
 type PointerEvent struct {
@@ -119,14 +123,23 @@ const (
 	ModSuper
 )
 
+// What's locked, or held besides the modifiers (KeyEvent.Locks).
+const (
+	LockCaps uint32 = 1 << iota
+	LockNum
+	LockAltGr
+)
+
 type KeyEvent struct {
 	Keysym    uint32 // an XKB keysym
 	Unshifted uint32 // the keysym with no modifiers
 	Code      uint32 // the evdev scancode: the physical key
+	Char      rune   // the character Keysym is, if any, where the system says
 	Text      string // the text the key types, if any
 	Pressed   bool
 	Repeat    bool // a synthesized auto-repeat
 	Mods      uint32
+	Locks     uint32 // LockCaps…
 }
 
 type FocusEvent struct{ Focused bool }

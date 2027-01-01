@@ -45,6 +45,7 @@ type Display struct {
 	windows map[uintptr]*Window
 	nextID  uintptr
 	mods    uint32
+	locks   uint32 // platform.LockCaps…
 
 	idle     map[uint32]func(bool) // idle watches, by id
 	idleNext uint32
@@ -352,9 +353,11 @@ func (d *Display) translate(ev *C.gp_event) {
 			Keysym:    uint32(ev.u0),
 			Unshifted: uint32(ev.u2),
 			Code:      uint32(ev.u1) - 8,
+			Char:      rune(ev.i2),
 			Text:      C.GoString(&ev.text[0]),
 			Pressed:   ev.i0 != 0,
 			Mods:      d.mods,
+			Locks:     d.locks,
 		}
 		code := uint32(ev.u1)
 		if k.Pressed && ev.i1 != 0 && d.repeatRate > 0 {
@@ -371,8 +374,8 @@ func (d *Display) translate(ev *C.gp_event) {
 		d.repeating = false
 		d.deliver(id, platform.FocusEvent{Focused: false})
 	case C.GP_EV_MODIFIERS:
-		d.mods = uint32(ev.u0)
-		d.repeatKey.Mods = d.mods
+		d.mods, d.locks = uint32(ev.u0), uint32(ev.u1)
+		d.repeatKey.Mods, d.repeatKey.Locks = d.mods, d.locks
 	case C.GP_EV_REPEAT_INFO:
 		d.repeatRate, d.repeatDelay = int(ev.i0), int(ev.i1)
 		if d.repeatRate <= 0 {

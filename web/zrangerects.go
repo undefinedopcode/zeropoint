@@ -372,6 +372,9 @@ func inLayer(axis int) func(*scriptEnv, *jsEvent) any {
 // its target's padding box.
 func inTarget(axis int) func(*scriptEnv, *jsEvent) any {
 	return func(e *scriptEnv, x *jsEvent) any {
+		if x.init[placelessKey] != nil {
+			return 0.0
+		}
 		at := evNum(x, [2]string{"clientX", "clientY"}[axis])
 		if n, ok := seenTarget(x).(*dom.Node); ok && n != nil && n.Type == dom.ElementNode {
 			if in, ok := localOf(e, n, evNum(x, "clientX"), evNum(x, "clientY")); ok {

@@ -57,7 +57,7 @@ func TestFieldInput(t *testing.T) {
 			t.Errorf("%s:\n got %q\nwant %q", c.js, got, c.want)
 		}
 	}
-	if got := eval(t, z, "S+' '+q.value"); got != "1 12345" {
+	if got := eval(t, z, "S+' '+q.value"); got != "0 12345" { // (two fields and no button: Enter doesn't send it)
 		t.Error(got)
 	}
 	// Keys go where keydown moves the focus; a field hidden has none.

@@ -630,11 +630,14 @@ func (t *testInput) act(z *web.Zero, what, v string, x, y float32) {
 			if t.mods &^= m; down {
 				t.mods |= m
 			}
+			z.TypeKey(zp.WebKey{Key: webdriverModKeys[c], Mods: t.mods, Pressed: down})
 			return
 		}
 		k, txt := zp.Key(c), string(c)
 		if wk, ok := webdriverKeys[c]; ok {
 			k, txt = wk, ""
+		} else if c == '\ue00d' {
+			k, txt = ' ', " "
 		}
 		if !down || t.mods&(zp.ModCtrl|zp.ModAlt|zp.ModSuper) != 0 {
 			txt = ""
@@ -658,6 +661,10 @@ func (t *testInput) act(z *web.Zero, what, v string, x, y float32) {
 		t.btn = zp.ButtonMiddle
 	case "2":
 		t.btn = zp.ButtonRight
+	case "3":
+		t.btn = zp.ButtonBack
+	case "4":
+		t.btn = zp.ButtonForward
 	}
 	do := zp.WebRelease
 	if t.held {
@@ -672,6 +679,9 @@ func (t *testInput) act(z *web.Zero, what, v string, x, y float32) {
 // webdriverMods are WebDriver's codes for modifier keys.
 var webdriverMods = map[rune]zp.Mods{'\ue008': zp.ModShift, '\ue009': zp.ModCtrl, '\ue00a': zp.ModAlt, '\ue03d': zp.ModSuper,
 	'\ue050': zp.ModShift, '\ue051': zp.ModCtrl, '\ue052': zp.ModAlt, '\ue053': zp.ModSuper}
+
+var webdriverModKeys = map[rune]zp.Key{'\ue008': 0xffe1, '\ue009': 0xffe3, '\ue00a': 0xffe9, '\ue03d': 0xffeb,
+	'\ue050': 0xffe2, '\ue051': 0xffe4, '\ue052': 0xffea, '\ue053': 0xffec}
 
 func (t *testInput) zero() *web.Zero {
 	t.mu.Lock()
@@ -766,15 +776,23 @@ func (f reportFetcher) Fetch(ctx context.Context, r *web.Request) (*web.Response
 				status = 503
 			}
 		case r.URL.Path == "/__zp/keys":
-			keys := q.Get("keys")
+			keys, held := q.Get("keys"), []string(nil)
 			if !f.input.do(func(z *web.Zero) {
 				for _, c := range keys {
-					k, txt := zp.Key(c), string(c)
-					if wk, ok := webdriverKeys[c]; ok {
-						k, txt = wk, ""
+					// (a modifier's held to the end, or till it's given again)
+					if m := webdriverMods[c]; m == 0 || f.input.mods&m == 0 {
+						f.input.act(z, "keyDown", string(c), 0, 0)
+						if m != 0 {
+							held = append(held, string(c))
+							continue
+						}
 					}
-					z.TypeKey(zp.WebKey{Key: k, Text: txt, Pressed: true})
-					z.TypeKey(zp.WebKey{Key: k, Pressed: false})
+					f.input.act(z, "keyUp", string(c), 0, 0)
+				}
+				for _, c := range held {
+					if r, _ := utf8.DecodeRuneInString(c); f.input.mods&webdriverMods[r] != 0 {
+						f.input.act(z, "keyUp", c, 0, 0)
+					}
 				}
 			}) {
 				status = 503

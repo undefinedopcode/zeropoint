@@ -12,7 +12,22 @@ const (
 	ButtonLeft MouseButton = iota
 	ButtonRight
 	ButtonMiddle
+	// The buttons at a mouse's side. Nothing is pressed with them: they're
+	// told of by SideButton (and a WebView's page hears them first).
+	ButtonBack
+	ButtonForward
 )
+
+// SideButton is a mouse's Back or Forward button let go, for an app that
+// has somewhere to go. Over a WebView, its page has had it and left it: ID
+// is the view's, "" elsewhere.
+type SideButton struct {
+	ID      string
+	Forward bool
+}
+
+func (SideButton) isEvent()                    {}
+func (e SideButton) withWebID(id string) Event { e.ID = id; return e }
 
 // Click is a press and release on an element with an ID.
 type Click struct {
@@ -35,6 +50,15 @@ const (
 	ModCtrl
 	ModAlt
 	ModSuper
+)
+
+// Locks are what's locked on the keyboard, or held besides the modifiers.
+type Locks uint32
+
+const (
+	LockCaps Locks = 1 << iota
+	LockNum
+	LockAltGr
 )
 
 // Key is an XKB keysym; constants cover the common non-text keys.

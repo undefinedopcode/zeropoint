@@ -43,7 +43,7 @@ func TestWebInputRepaints(t *testing.T) {
 			{"wheel", func() {
 				h.w.handle(platform.PointerEvent{Kind: platform.PointerScroll, ScrollY: 10, Source: platform.SourceWheel})
 			}},
-			{"key", func() { h.w.webKey(Key('a'), "a", 0, true, false) }},
+			{"key", func() { h.w.webKey(WebKey{Key: 'a', Text: "a", Pressed: true}) }},
 		} {
 			h.frame()
 			h.w.dirty = false

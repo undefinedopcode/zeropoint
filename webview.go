@@ -230,6 +230,7 @@ type WebPointer struct {
 	Held   bool        // a move with Button held
 	X, Y   float32
 	Mods   Mods
+	Locks  Locks
 	Time   time.Time
 	// Control is the ID of the page's control (WebControls) the pointer
 	// is on, or was pressed on: the toolkit works the control, and the
@@ -274,11 +275,17 @@ type WebDropper interface {
 
 // WebKey is a key while a WebView has the focus.
 type WebKey struct {
-	Key     Key
-	Text    string // what it types, if anything
-	Mods    Mods
-	Pressed bool // false: released
-	Repeat  bool
+	Key Key
+	// Unshifted is the keysym the key has with no modifiers, 0 unknown;
+	// Code the physical key, as evdev numbers them, 0 unknown.
+	Unshifted Key
+	Code      uint32
+	Char      rune   // the character Key is, 0 none or unknown
+	Text      string // what it types, if anything
+	Mods      Mods
+	Locks     Locks
+	Pressed   bool // false: released
+	Repeat    bool
 	// Paste is the clipboard's text, for a key that pastes (Ctrl+V,
 	// Shift+Insert) as it's pressed; Pasting says it's one (the
 	// clipboard may have no text).
@@ -500,6 +507,10 @@ func WebView(t *Theme, id string, content WebContent) *El {
 	}
 	return e.widget("web-view")
 }
+
+// KeysToPage has the keys typed at a control of a page's (WebControls) be
+// the page's alone: the control does nothing with them itself.
+func (e *El) KeysToPage() *El { e.keysToPage = true; return e }
 
 // syncWebControls makes a WebView's controls its children.
 func (n *node) syncWebControls(e *El, wc WebControls) {
@@ -798,23 +809,39 @@ func (n *node) selectAt(w *Window) {
 	w.dirty = true
 }
 
+// webCtlID is the ID by which a page knows its control at n: a group's, for
+// one of its options.
+func (w *Window) webCtlID(n *node) string {
+	if n.el.role == roleOption && n.el.optOf != "" && w.webCtls[n.el.optOf] != nil {
+		return n.el.optOf
+	}
+	return n.el.id
+}
+
 // webControlKey offers a key to the page whose control has the focus.
-func (w *Window) webControlKey(k Key, text string, mods Mods, pressed, repeat bool) bool {
+func (w *Window) webControlKey(ev WebKey) bool {
 	f := w.focus
 	if f == nil || f.el.id == "" || len(w.webCtls) == 0 {
 		return false
 	}
 	w.webSelection() // the page's key handlers read where the caret is
-	n := w.webCtls[f.el.id]
+	id := w.webCtlID(f)
+	n := w.webCtls[id]
 	if n == nil {
 		return false
 	}
 	wc, ok := n.el.web.(WebControls)
-	ev := WebKey{Key: k, Text: text, Mods: mods, Pressed: pressed, Repeat: repeat}
-	if ok && pressed && isPasteKey(k, mods) && w.app != nil {
+	if ok && ev.Pressed && isPasteKey(ev.Key, ev.Mods) && w.app != nil {
 		w.pasting(&ev)
 	}
-	if !ok || !wc.ControlKey(f.el.id, ev) {
+	if !ok {
+		return false
+	}
+	own := f.el.keysToPage
+	if p := w.byID(f.el.optOf); p != nil && f.el.role == roleOption {
+		own = own || p.el.keysToPage
+	}
+	if !wc.ControlKey(id, ev) && (!own || ev.Key == KeyTab) {
 		return false
 	}
 	w.dirty = true
@@ -900,6 +927,10 @@ func (n *node) paintWeb(l *render.List, c *frameCtx, content, padBox render.Rect
 				c.win.webLock(n, pl)
 				continue
 			}
+			if su, ok := e.(WebShortcutUnused); ok {
+				c.win.shortcut(su.Key, su.Mods, nil)
+				continue
+			}
 			if n.el.id != "" {
 				c.win.emit(e.withWebID(n.el.id))
 			}
@@ -950,7 +981,7 @@ func (w *Window) webPointer(n *node, a WebPointerAction, b MouseButton, held boo
 	x := (w.ptrX*sc-n.abs.X)/sc - s.Padding.Left - s.BorderWidth
 	y := (w.ptrY*sc-n.abs.Y)/sc - s.Padding.Top - s.BorderWidth
 	return WebPointer{Action: a, Button: b, Held: held, X: x, Y: y,
-		Mods: appMods(Mods(w.app.sys.Mods())), Time: time.Now()}
+		Mods: appMods(Mods(w.app.sys.Mods())), Locks: w.locks, Time: time.Now()}
 }
 
 // webPress starts a press on a WebView: it takes the focus, and has the
@@ -1105,7 +1136,7 @@ func (w *Window) webMenuOpen() bool {
 
 // webKey offers a key to the focused WebView; it reports whether the page
 // used it.
-func (w *Window) webKey(k Key, text string, mods Mods, pressed, repeat bool) bool {
+func (w *Window) webKey(ev WebKey) bool {
 	f := w.focus
 	if f == nil || f.el.web == nil {
 		return false
@@ -1115,8 +1146,7 @@ func (w *Window) webKey(k Key, text string, mods Mods, pressed, repeat bool) boo
 		return false
 	}
 	w.imeCaused = false
-	ev := WebKey{Key: k, Text: text, Mods: mods, Pressed: pressed, Repeat: repeat}
-	if pressed && isPasteKey(k, mods) && w.app != nil {
+	if ev.Pressed && isPasteKey(ev.Key, ev.Mods) && w.app != nil {
 		w.pasting(&ev)
 	}
 	if !ws.content.Key(ev) {

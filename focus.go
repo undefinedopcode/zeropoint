@@ -32,4 +32,14 @@ func (w *Window) applyFocus() {
 			return
 		}
 	}
+	// A radio group has it at the option that's chosen, or its first.
+	var opt *node
+	for _, n := range w.focusables(w.focusScope()) {
+		if w.focusTo != "" && n.el.role == roleOption && n.el.optOf == w.focusTo && (opt == nil || n.el.on && !opt.el.on) {
+			opt = n
+		}
+	}
+	if opt != nil {
+		w.setFocus(opt)
+	}
 }

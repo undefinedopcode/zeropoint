@@ -24,7 +24,7 @@ enum {
 	CP_EV_POINTER_BUTTON, // u0 = linux button code; i0 = pressed
 	CP_EV_POINTER_AXIS,   // d0,d1 = x,y distance; u0 = source (platform.ScrollSource); i0 = stop; u1 = time (ms)
 	CP_EV_KEY,            // u0 = keysym; u2 = unshifted keysym; u1 = evdev code; i0 = pressed; i1 = repeat; text = utf8;
-	                      // mods = the modifiers with it (CP_MOD_*)
+	                      // mods = the modifiers with it (CP_MOD_*, CP_CAPS)
 	CP_EV_FOCUS,          // i0 = focused
 	CP_EV_POPUP_DONE,     // the popup is dismissed (a press outside it, or another app came forward)
 	CP_EV_TEXT_INPUT,     // i0 = the input method serves the window (it's key)
@@ -54,6 +54,7 @@ enum {
 	CP_MOD_CTRL = 1 << 1,
 	CP_MOD_ALT = 1 << 2,
 	CP_MOD_SUPER = 1 << 3,
+	CP_CAPS = 1 << 8, // (a key event's only)
 };
 
 typedef struct {

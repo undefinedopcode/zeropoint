@@ -24,9 +24,13 @@ type evField struct {
 	def    any
 	derive func(e *scriptEnv, x *jsEvent) any
 	init   bool
+	hide   bool // a dictionary's, and no attribute of the event
 }
 
 func ef(name string, def any) evField { return evField{name: name, def: def, init: true} }
+
+// modField is a field only getModifierState tells of.
+func modField(name string) evField { return evField{name: name, def: false, init: true, hide: true} }
 
 // derived is a field that follows from others (pageX from clientX…).
 func derived(name string, d func(e *scriptEnv, x *jsEvent) any) evField {
@@ -45,7 +49,8 @@ type evConst struct {
 	v    int
 }
 
-var modifierFields = []evField{ef("ctrlKey", false), ef("shiftKey", false), ef("altKey", false), ef("metaKey", false)}
+var modifierFields = []evField{ef("ctrlKey", false), ef("shiftKey", false), ef("altKey", false), ef("metaKey", false),
+	modField("modifierAltGraph"), modField("modifierCapsLock"), modField("modifierFn"), modField("modifierNumLock"), modField("modifierScrollLock"), modField("modifierSymbol")}
 
 func withMods(fs ...evField) []evField { return append(fs, modifierFields...) }
 
@@ -91,9 +96,6 @@ var eventKinds = []evKind{
 		derived("which", func(_ *scriptEnv, x *jsEvent) any {
 			switch x.kind {
 			case "KeyboardEvent":
-				if x.typ == "keypress" {
-					return evNum(x, "charCode")
-				}
 				return evNum(x, "keyCode")
 			case "MouseEvent", "PointerEvent", "WheelEvent", "DragEvent":
 				return evNum(x, "button") + 1
@@ -377,6 +379,9 @@ func (e *scriptEnv) setupEventKinds(ctor func(kind string, parent *js.Object)) {
 		ctor(k.name, e.protos[k.parent])
 		p := e.protos[k.name]
 		for _, fl := range k.fields {
+			if fl.hide {
+				continue
+			}
 			p.DefineAccessor(fl.name, e.fieldGetter(fl).Object(), nil, js.Enumerable|js.Configurable)
 		}
 		ctorObj := vm.Global().Get(k.name).Object()
@@ -416,6 +421,9 @@ func (e *scriptEnv) eventMethod(kind, name string) func(js.Call) js.Value {
 			x.typ, x.bubbles, x.cancelable = c.Arg(0).String(), c.Arg(1).Truthy(), c.Arg(2).Truthy()
 			x.reinit()
 			fs := kindFields(x.kind)
+			if name == "initTextEvent" || name == "initCompositionEvent" {
+				x.init["data"] = "undefined" // (what Chrome makes of none)
+			}
 			for i, k := range fields {
 				if fl, ok := fs[k]; ok && i+3 < len(c.Args) {
 					x.init[k] = coerce(fl, c.Arg(i+3))
@@ -431,7 +439,9 @@ func (e *scriptEnv) eventMethod(kind, name string) func(js.Call) js.Value {
 	case "getModifierState":
 		return func(c js.Call) js.Value {
 			x := this(c)
-			k := map[string]string{"Control": "ctrlKey", "Shift": "shiftKey", "Alt": "altKey", "Meta": "metaKey"}[c.Arg(0).String()]
+			k := map[string]string{"Control": "ctrlKey", "Shift": "shiftKey", "Alt": "altKey", "Meta": "metaKey",
+				"AltGraph": "modifierAltGraph", "CapsLock": "modifierCapsLock", "Fn": "modifierFn", "NumLock": "modifierNumLock",
+				"ScrollLock": "modifierScrollLock", "Symbol": "modifierSymbol"}[c.Arg(0).String()]
 			b, _ := x.init[k].(bool)
 			if v, ok := x.init[k].(js.Value); ok {
 				b = v.Truthy()

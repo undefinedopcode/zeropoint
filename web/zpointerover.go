@@ -169,6 +169,9 @@ func (e *scriptEnv) overRemoved(n, from *dom.Node) {
 	if z.cur == nil || e.d != z.cur || to.Type != dom.ElementNode {
 		return
 	}
+	if in(z.hoverFor) {
+		z.hoverGone = to // (the move that's under way is there, unless it's put back)
+	}
 	if in(z.hoverHit) {
 		z.setChain(z.hoverHit, to, dom.Hover)
 		z.hoverHit, z.hoverEl = to, to

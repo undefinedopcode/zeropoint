@@ -51,6 +51,7 @@ type El struct {
 	// element (or it) is hovered.
 	groupHover    []func(*Style)
 	hoverGroup    bool
+	keysToPage    bool
 	toast         *toastMark // part of a Toaster's toast
 	effects       []elEffect // Effect
 	crossfade     time.Duration

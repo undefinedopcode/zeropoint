@@ -593,6 +593,7 @@ static void keyboard_key(void *data, struct wl_keyboard *k, uint32_t serial, uin
 	gp_event *ev = push(d, GP_EV_KEY, d->keyboard_focus);
 	ev->u0 = xkb_state_key_get_one_sym(d->xkb_state, code);
 	ev->u1 = code;
+	ev->i2 = xkb_keysym_to_utf32(ev->u0);
 	// The key's symbol with no modifiers (its first level), for terminals'
 	// keyboard protocols.
 	const xkb_keysym_t *syms;
@@ -622,8 +623,16 @@ static void keyboard_modifiers(void *data, struct wl_keyboard *k, uint32_t seria
 		mods |= GP_MOD_ALT;
 	if (xkb_state_mod_name_is_active(d->xkb_state, XKB_MOD_NAME_LOGO, XKB_STATE_MODS_EFFECTIVE) > 0)
 		mods |= GP_MOD_SUPER;
+	uint32_t locks = 0;
+	if (xkb_state_mod_name_is_active(d->xkb_state, XKB_MOD_NAME_CAPS, XKB_STATE_MODS_EFFECTIVE) > 0)
+		locks |= GP_LOCK_CAPS;
+	if (xkb_state_mod_name_is_active(d->xkb_state, XKB_MOD_NAME_NUM, XKB_STATE_MODS_EFFECTIVE) > 0)
+		locks |= GP_LOCK_NUM;
+	if (xkb_state_mod_name_is_active(d->xkb_state, "Mod5", XKB_STATE_MODS_EFFECTIVE) > 0)
+		locks |= GP_LOCK_ALTGR;
 	gp_event *ev = push(d, GP_EV_MODIFIERS, NULL);
 	ev->u0 = mods;
+	ev->u1 = locks;
 }
 static void keyboard_repeat(void *data, struct wl_keyboard *k, int32_t rate, int32_t delay) {
 	gp_display *d = data;

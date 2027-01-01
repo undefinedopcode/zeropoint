@@ -1219,7 +1219,9 @@ func (e *scriptEnv) setupEvents(target *js.Object) {
 						x.init[k] = coerce(fl, v)
 						if f, ok := x.init[k].(float64); ok && fl.of == "MouseEvent" && kind != "PointerEvent" {
 							if k == "button" {
-								x.init[k] = max(f, 0)
+								if f == -1 {
+									x.init[k] = 0.0
+								}
 							}
 						}
 						if f, ok := x.init[k].(float64); ok && finite[k] && (math.IsNaN(f) || math.IsInf(f, 0)) {
@@ -1434,7 +1436,7 @@ func (e *scriptEnv) uiEvent(n *dom.Node, kind, typ string, bubbles, cancelable b
 		return true
 	}
 	switch kind {
-	case "MouseEvent", "PointerEvent", "WheelEvent", "KeyboardEvent", "FocusEvent", "CompositionEvent":
+	case "MouseEvent", "PointerEvent", "WheelEvent", "KeyboardEvent", "FocusEvent", "CompositionEvent", "TextEvent":
 		if init == nil {
 			init = map[string]any{}
 		}

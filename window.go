@@ -180,6 +180,9 @@ type Window struct {
 	ptrIn       bool
 	ptrX, ptrY  float32 // logical surface coordinates
 	mods        Mods    // the modifiers held, as the keys last said
+	locks       Locks   // (and what was locked)
+	sideOver    *node   // the WebView Back or Forward was pressed on, and its control
+	sideCtl     string
 	hoverPath   []*node
 	pressed     *node
 	lastClickAt time.Time

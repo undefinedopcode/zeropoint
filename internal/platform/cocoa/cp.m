@@ -413,10 +413,10 @@ static int dismiss_popups(NSWindow *win) {
 - (void)rightMouseDown:(NSEvent *)e { [self button:0x111 pressed:1 event:e]; }
 - (void)rightMouseUp:(NSEvent *)e { [self button:0x111 pressed:0 event:e]; }
 - (void)otherMouseDown:(NSEvent *)e {
-	if (e.buttonNumber == 2) [self button:0x112 pressed:1 event:e];
+	if (e.buttonNumber >= 2 && e.buttonNumber <= 4) [self button:0x110 + (int)e.buttonNumber pressed:1 event:e];
 }
 - (void)otherMouseUp:(NSEvent *)e {
-	if (e.buttonNumber == 2) [self button:0x112 pressed:0 event:e];
+	if (e.buttonNumber >= 2 && e.buttonNumber <= 4) [self button:0x110 + (int)e.buttonNumber pressed:0 event:e];
 }
 
 - (void)scrollWheel:(NSEvent *)e {
@@ -460,7 +460,7 @@ static int dismiss_popups(NSWindow *win) {
 	}
 	ev->u0 = sym, ev->u2 = unshifted;
 	NSEventModifierFlags f = e.modifierFlags;
-	ev->mods = mods_of(f);
+	ev->mods = mods_of(f) | (f & NSEventModifierFlagCapsLock ? CP_CAPS : 0);
 	if (typed) {
 		const char *u = typed.UTF8String;
 		if (u && strlen(u) < sizeof ev->text) strcpy(ev->text, u);

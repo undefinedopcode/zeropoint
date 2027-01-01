@@ -71,6 +71,9 @@ enum {
 	GP_MOD_CTRL = 1 << 1,
 	GP_MOD_ALT = 1 << 2,
 	GP_MOD_SUPER = 1 << 3,
+	GP_LOCK_CAPS = 1 << 0, // (with the modifiers, in u1)
+	GP_LOCK_NUM = 1 << 1,
+	GP_LOCK_ALTGR = 1 << 2,
 };
 
 enum {
@@ -82,7 +85,7 @@ enum {
 typedef struct {
 	int type;
 	uintptr_t window; // the id given to gp_window_create, 0 for seat-wide events
-	int32_t i0, i1;
+	int32_t i0, i1, i2;
 	uint32_t u0, u1, u2;
 	double d0, d1, d2, d3;
 	char text[32];

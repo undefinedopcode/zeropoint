@@ -602,6 +602,8 @@ func (z *Zero) focusOn(n *dom.Node, show, visible bool) {
 			z.tellSelection(n, false)
 			z.tellField(f)
 		}
+	} else if fm := z.form; fm != nil && fm.focused != nil && (f != nil || n == nil || !n.Is(atom.Input) && !n.Is(atom.Select) && !n.Is(atom.Textarea)) {
+		fm.focusReq = zp.WebFocusView // (from a control: what the page draws has the keys by the view)
 	}
 }
 
@@ -742,11 +744,15 @@ func (z *Zero) mouseInit(x, y float32, button zp.MouseButton, mods zp.Mods, deta
 		b = 1
 	case zp.ButtonRight:
 		b = 2
+	case zp.ButtonBack:
+		b = 3
+	case zp.ButtonForward:
+		b = 4
 	}
 	m := map[string]any{"clientX": x, "clientY": y, "x": x, "y": y, "pageX": x + z.viewX(), "pageY": y + z.scrollY,
 		"screenX": x, "screenY": y, "button": b, "buttons": z.held, "which": b + 1, "detail": detail,
-		"ctrlKey": mods&zp.ModCtrl != 0, "shiftKey": mods&zp.ModShift != 0, "altKey": mods&zp.ModAlt != 0,
-		"metaKey": mods&zp.ModSuper != 0, "relatedTarget": nodeOrNil(z.related)}
+		"relatedTarget": nodeOrNil(z.related)}
+	modInit(m, mods, z.locks)
 	if z.tellsMove {
 		m["movementX"], m["movementY"] = z.moveX, z.moveY
 		if len(z.lockMoves) == 0 {
@@ -826,6 +832,10 @@ func buttonBit(b zp.MouseButton) int {
 		return 4
 	case zp.ButtonRight:
 		return 2
+	case zp.ButtonBack:
+		return 8
+	case zp.ButtonForward:
+		return 16
 	}
 	return 1
 }
@@ -1033,63 +1043,6 @@ const (
 	mouseOnly
 )
 
-// domKey is a key as the DOM names it: key, code and the old keyCode.
-func domKey(k zp.Key, txt string) (key, code string, keyCode int) {
-	switch k {
-	case zp.KeyBackspace:
-		return "Backspace", "Backspace", 8
-	case zp.KeyTab:
-		return "Tab", "Tab", 9
-	case zp.KeyEnter:
-		return "Enter", "Enter", 13
-	case zp.KeyEscape:
-		return "Escape", "Escape", 27
-	case zp.KeyPageUp:
-		return "PageUp", "PageUp", 33
-	case zp.KeyPageDown:
-		return "PageDown", "PageDown", 34
-	case zp.KeyEnd:
-		return "End", "End", 35
-	case zp.KeyHome:
-		return "Home", "Home", 36
-	case zp.KeyLeft:
-		return "ArrowLeft", "ArrowLeft", 37
-	case zp.KeyUp:
-		return "ArrowUp", "ArrowUp", 38
-	case zp.KeyRight:
-		return "ArrowRight", "ArrowRight", 39
-	case zp.KeyDown:
-		return "ArrowDown", "ArrowDown", 40
-	case zp.KeyDelete:
-		return "Delete", "Delete", 46
-	case zp.KeyMenu:
-		return "ContextMenu", "ContextMenu", 93
-	}
-	if k >= 0xffbe && k <= 0xffc9 { // F1…F12
-		n := int(k-0xffbe) + 1
-		s := "F" + itoa(n)
-		return s, s, 111 + n
-	}
-	r := rune(k)
-	if txt != "" {
-		r, _ = utf8.DecodeRuneInString(txt)
-	}
-	if k < 0x10000 && r != utf8.RuneError {
-		key = string(r)
-		up := strings.ToUpper(key)
-		switch {
-		case up >= "A" && up <= "Z" && len(up) == 1:
-			return key, "Key" + up, int(up[0])
-		case r >= '0' && r <= '9':
-			return key, "Digit" + key, int(r)
-		case r == ' ':
-			return " ", "Space", 32
-		}
-		return key, "", int(r)
-	}
-	return "Unidentified", "", 0
-}
-
 func itoa(n int) string {
 	if n < 10 {
 		return string(rune('0' + n))
@@ -1115,10 +1068,14 @@ func (z *Zero) keyEvent(k zp.WebKey) bool {
 			target = e.d.dom.DocumentElement()
 		}
 	}
-	key, code, kc := domKey(k.Key, k.Text)
-	init := map[string]any{"key": key, "code": code, "keyCode": kc, "which": kc, "charCode": 0,
-		"ctrlKey": k.Mods&zp.ModCtrl != 0, "shiftKey": k.Mods&zp.ModShift != 0, "altKey": k.Mods&zp.ModAlt != 0,
-		"metaKey": k.Mods&zp.ModSuper != 0, "repeat": false, "location": 0, "isComposing": e.ed.composing}
+	z.locks = k.Locks
+	key, code, kc, loc := domKey(k)
+	init := map[string]any{"key": key, "code": code, "keyCode": kc, "charCode": 0,
+		"repeat": k.Repeat, "location": loc, "isComposing": e.ed.composing}
+	modInit(init, k.Mods, k.Locks)
+	if key == "Meta" && !macKeys {
+		init["metaKey"] = !k.Pressed // (as Chrome has it there)
+	}
 	if z.focusPart != nil {
 		init["pseudoTarget"] = e.partObj(z.focusPart)
 	}
@@ -1140,12 +1097,22 @@ func (z *Zero) keyEvent(k zp.WebKey) bool {
 			return false
 		}
 	}
-	if k.Text != "" && k.Mods&(zp.ModCtrl|zp.ModAlt|zp.ModSuper) == 0 || k.Key == zp.KeyEnter {
+	if key == "Enter" && target == z.focusEl && target.IsLink() {
+		return true // (followed already: nothing's typed)
+	}
+	if k.Text != "" && k.Mods&(zp.ModCtrl|zp.ModAlt|zp.ModSuper) == 0 || key == "Enter" {
 		p := map[string]any{}
 		for a, b := range init {
 			p[a] = b
 		}
-		p["charCode"] = kc
+		c, _ := utf8.DecodeRuneInString(k.Text)
+		if key == "Enter" {
+			c = '\r'
+			if k.Mods&zp.ModCtrl != 0 {
+				c = '\n'
+			}
+		}
+		p["charCode"], p["keyCode"] = int(c), int(c)
 		if z.focusEl != nil {
 			target = z.focusEl // (keydown may have moved it, and the key goes there)
 		}

@@ -108,7 +108,7 @@ func (z *Zero) partKey(k zp.WebKey) bool {
 		if n := p.Pseudo.Of; e != nil && !e.clicking[n] {
 			e.clicking[n] = true
 			ok = e.fire(n, &jsEvent{typ: "click", kind: "PointerEvent", bubbles: true, cancelable: true, composed: true, trusted: true,
-				init: map[string]any{"button": 0, "detail": 0, "pointerId": -1, "pseudoTarget": e.partObj(p)}})
+				init: map[string]any{"button": 0, "detail": 0, "pointerId": -1, placelessKey: true, "pseudoTarget": e.partObj(p)}})
 			delete(e.clicking, n)
 		}
 		if ok {

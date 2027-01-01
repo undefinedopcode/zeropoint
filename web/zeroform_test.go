@@ -221,6 +221,7 @@ func TestFormToggleSwitch(t *testing.T) {
 	check("its label clicked", false)
 	z.setFocus(tg, true)
 	z.Key(zp.WebKey{Key: zp.Key(' '), Pressed: true})
+	z.Key(zp.WebKey{Key: zp.Key(' ')})
 	check("Space", true)
 	if tg.State&dom.FocusVisible == 0 || style.Of(tg).Outline.Width != 2 {
 		t.Error("no :focus-visible from the keyboard")

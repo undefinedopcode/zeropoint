@@ -278,11 +278,13 @@ type Zero struct {
 	edging   bool
 	edgeBy   zp.MouseButton
 	edgeMods zp.Mods
+	locks    zp.Locks // what's locked on the keyboard, as input last said
 	// inside says the pointer's over the view (repoint); hoverFor is what
 	// the event it last sent is for, as it was before the page heard of it
 	// coming there.
 	inside                           bool
-	hoverFor                         *dom.Node
+	hoverFor, hoverGone              *dom.Node // (hoverGone: what it was taken out of)
+	keyHeld                          *dom.Node // what Space is pressing (spaceDown)
 	frames                           map[*dom.Node]*zframe
 	printing                         bool                  // laid out for paper (Print)
 	vector                           bool                  // painted as outlines, in a page that's printed
@@ -1625,7 +1627,7 @@ func (z *Zero) forget(d *zeroDoc) {
 	if z.readChecked != d {
 		z.readChecked = nil
 	}
-	z.dblOn, z.linkEl, z.menuVideo, z.related, z.grip, z.hoverFor = nil, nil, nil, nil, nil, nil
+	z.dblOn, z.linkEl, z.menuVideo, z.related, z.grip, z.hoverFor, z.keyHeld = nil, nil, nil, nil, nil, nil, nil
 	z.top().ins.forgetOf(z) // (made again soon, if it's wanted)
 	z.forgetAria()
 	z.logins.open, z.logins.used, z.logins.typed, z.logins.want = nil, nil, nil, nil
@@ -2033,6 +2035,7 @@ func (z *Zero) resolve(href string) string {
 }
 
 func (z *Zero) doPointer(e zp.WebPointer) {
+	z.locks = e.Locks
 	if z.inYield() {
 		z.afterYield(func() { z.Pointer(e) })
 		return
@@ -2121,6 +2124,13 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 	}
 	switch e.Action {
 	case zp.WebMove:
+		if g := z.hoverGone; g != nil && z.hoverFor != nil && !z.hoverFor.Connected() {
+			z.hoverFor = g
+			was := z.mousePass
+			z.mousePass = mouseOnly // (its pointermove went with what it was for)
+			defer func() { z.mousePass = was }()
+		}
+		z.hoverGone = nil
 		if js := z.scriptsOn(); js != nil && js.wantsMouse("mousemove") && !z.top().still && z.hoverFor != nil && z.hoverFor.Connected() {
 			z.tellsMove = true
 			z.mouse(z.hoverFor, "mousemove", e.X, e.Y, zp.ButtonLeft, e.Mods) // (a move's button is 0)
@@ -2212,6 +2222,8 @@ func (z *Zero) doPointer(e zp.WebPointer) {
 		had := z.capturing()
 		if up := z.mouse(upOn, "mouseup", e.X, e.Y, e.Button, e.Mods); up && e.Button == zp.ButtonLeft {
 			z.pickerRelease(on, pressed)
+		} else if up && (e.Button == zp.ButtonBack || e.Button == zp.ButtonForward) {
+			defer z.top().sideUnused(e.Button)
 		}
 		z.spinRelease()
 		if js := z.scriptsOn(); js != nil && js.captured != nil && js.capture == nil {
@@ -2480,6 +2492,7 @@ func (z *Zero) doKey(e zp.WebKey) bool {
 	if e.Pressed && !(e.Mods == zp.ModAlt && (e.Key == zp.KeyLeft || e.Key == zp.KeyRight)) {
 		z.userActivated() // (not Back and Forward: they're the browser's)
 	}
+	var was *dom.Node // (what had the focus as the key went down)
 	if handled, ok := z.frameKey(e); ok {
 		if handled || !e.Pressed || z.host != nil {
 			return handled
@@ -2491,17 +2504,20 @@ func (z *Zero) doKey(e zp.WebKey) bool {
 	} else {
 		at := z.focusEl
 		if !z.keyEvent(e) {
-			if e.Pressed && z.keyDown {
-				z.pickerKey(e) // (only the keypress was cancelled)
+			if e.Pressed && z.keyDown && !z.pickerKey(e) { // (only the keypress was cancelled)
+				z.spaceDown(e, at)
+			} else if !e.Pressed {
+				z.spaceUp(e, false)
 			}
 			return true // the page took it
 		}
 		if e.Pressed && z.movedKey(at, e) {
 			return true
 		}
+		was = at
 	}
 	if !e.Pressed {
-		return false
+		return z.spaceUp(e, true)
 	}
 	if z.pickerKey(e) || z.editKey(e) {
 		return true
@@ -2576,26 +2592,15 @@ func (z *Zero) doKey(e zp.WebKey) bool {
 	case zp.KeyTab:
 		return z.tab(e.Mods&zp.ModShift != 0)
 	case zp.KeyEnter:
-		if f := z.focusEl; f != nil && f.IsLink() {
-			if link := z.resolve(linkHref(f)); link != "" {
-				z.linkEl = f
-				z.followTarget(link, z.targetOf(f))
-				return true
-			}
-		}
-		if f := z.focusEl; f != nil && z.fieldAt(f) != nil && z.pageClick(f) {
-			return true
-		}
-		if f := z.focusEl; f != nil && summaryDetails(f) != nil {
-			z.keyClick(f)
+		if z.enterOn(was) {
 			return true
 		}
 	case zp.Key(' '):
-		if f := z.focusEl; f != nil && z.fieldAt(f) != nil && z.pageClick(f) {
+		if z.spaceDown(e, was) || spaced(z.focusEl) {
 			return true
 		}
-		if f := z.focusEl; f != nil && summaryDetails(f) != nil {
-			z.keyClick(f)
+	case zp.KeyLeft, zp.KeyRight, zp.KeyUp, zp.KeyDown:
+		if z.radioKey(z.focusEl, e.Key) {
 			return true
 		}
 	case zp.KeyEscape:

@@ -89,6 +89,19 @@ func (n *Node) radioAlone() {
 // RadioGroup are the other radio buttons of radio button n's group: those
 // in the same tree and form, by the same name.
 func (n *Node) RadioGroup() []*Node {
+	set := n.RadioSet()
+	var out []*Node
+	for _, x := range set {
+		if x != n {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// RadioSet is n's group with n, in order (nil: it has no name, and is by
+// itself).
+func (n *Node) RadioSet() []*Node {
 	if !n.IsRadio() {
 		return nil
 	}
@@ -99,7 +112,7 @@ func (n *Node) RadioGroup() []*Node {
 	var out []*Node
 	form := n.FormOwner()
 	for _, x := range n.doc.inputsOf(n.RootOf()) {
-		if x != n && x.IsRadio() && x.Attr("name") == name && x.FormOwner() == form {
+		if x.IsRadio() && x.Attr("name") == name && x.FormOwner() == form {
 			out = append(out, x)
 		}
 	}

@@ -64,8 +64,14 @@ func (w *Window) handle(e platform.Event) {
 		if w.captureKey(e) || w.playKey(e) {
 			return
 		}
-		if e.Pressed && w.shortcut(Key(e.Keysym), appMods(Mods(e.Mods))) {
-			w.swallowed = e.Code // its release isn't anyone's
+		asked := false
+		if e.Pressed && w.shortcut(Key(e.Keysym), appMods(Mods(e.Mods)), func() bool {
+			asked = !w.webMenuOpen() && w.askPage(w.pageKey(e))
+			return asked
+		}) {
+			if !asked {
+				w.swallowed = e.Code // its release isn't anyone's
+			}
 			return
 		}
 		if !e.Pressed && w.swallowed != 0 && e.Code == w.swallowed {
@@ -83,12 +89,11 @@ func (w *Window) handle(e platform.Event) {
 		}
 		if e.Pressed && w.webMenuOpen() {
 			w.swallowed = e.Code // (nor is its release the page's)
-		} else if w.webKey(Key(e.Keysym), e.Text, appMods(Mods(e.Mods)), e.Pressed, e.Repeat) ||
-			w.webControlKey(Key(e.Keysym), e.Text, appMods(Mods(e.Mods)), e.Pressed, e.Repeat) {
+		} else if k := w.pageKey(e); w.webKey(k) || w.webControlKey(k) {
 			return
 		}
 		if e.Pressed {
-			w.key(Key(e.Keysym), e.Text, appMods(Mods(e.Mods)), e.Repeat)
+			w.key(plainKey(Key(e.Keysym)), e.Text, appMods(Mods(e.Mods)), e.Repeat)
 		}
 	case platform.PointerEvent:
 		w.pointer(e)
@@ -369,6 +374,10 @@ func button(b uint32) MouseButton {
 		return ButtonRight
 	case platform.ButtonMiddle:
 		return ButtonMiddle
+	case platform.ButtonSide, platform.ButtonBack:
+		return ButtonBack
+	case platform.ButtonExtra, platform.ButtonFwd:
+		return ButtonForward
 	}
 	return ButtonLeft
 }
@@ -549,10 +558,34 @@ func (w *Window) emitDragEnd(d *dragState, target string, cancelled bool) {
 	w.emit(e)
 }
 
+// plainKey is a key of the number pad's that moves, Num Lock being off, as
+// the key elsewhere that does the same; other keys are themselves.
+func plainKey(k Key) Key {
+	if k >= 0xff95 && k <= 0xff9f {
+		return [...]Key{KeyHome, KeyLeft, KeyUp, KeyRight, KeyDown, KeyPageUp, KeyPageDown, KeyEnd, k, KeyInsert, KeyDelete}[k-0xff95]
+	}
+	return k
+}
+
+// pageKey is a key event for a page. A modifier key's own modifier is
+// held from its press on, and not from its release.
+func (w *Window) pageKey(e platform.KeyEvent) WebKey {
+	k := plainKey(Key(e.Keysym))
+	switch k {
+	case keyKPEnter:
+		k = KeyEnter
+	case keyLeftTab:
+		k = KeyTab
+	}
+	return WebKey{Key: k, Unshifted: Key(e.Unshifted), Code: e.Code, Char: e.Char, Text: e.Text, Mods: w.mods,
+		Locks: Locks(e.Locks), Pressed: e.Pressed, Repeat: e.Repeat}
+}
+
 // modsFrom keeps the modifiers held up to date from a key event: its
 // Mods are as they were before it, so a modifier key itself counts too.
 // A drag under way hears of a change (Shift to select freely).
 func (w *Window) modsFrom(e platform.KeyEvent) {
+	w.locks = Locks(e.Locks)
 	m := Mods(e.Mods)
 	bit := map[Key]Mods{keyShiftL: ModShift, keyShiftR: ModShift, keyControlL: ModCtrl, keyControlR: ModCtrl,
 		keyAltL: ModAlt, keyAltR: ModAlt, keySuperL: ModSuper, keySuperR: ModSuper}[Key(e.Keysym)]
@@ -666,12 +699,57 @@ func (w *Window) pointer(e platform.PointerEvent) {
 			w.webHover() // left it
 		}
 	case platform.PointerPress:
-		w.press(e.Button)
+		if b := button(e.Button); b == ButtonBack || b == ButtonForward {
+			w.sidePress(b)
+		} else {
+			w.press(e.Button)
+		}
 	case platform.PointerRelease:
-		w.release(e.Button)
+		if b := button(e.Button); b == ButtonBack || b == ButtonForward {
+			w.sideRelease(b)
+		} else {
+			w.release(e.Button)
+		}
 	case platform.PointerScroll:
 		w.scroll(e)
 	}
+}
+
+// sidePress is Back or Forward pressed: a page under the pointer hears it.
+func (w *Window) sidePress(b MouseButton) {
+	w.sideOver = nil
+	n, ctl := w.webCtlAt()
+	if n == nil {
+		n = w.target()
+	}
+	if w.ptrPopup != nil || n == nil || n.el.web == nil || n.webOf(w) == nil || w.drag.kind != dragNone {
+		return
+	}
+	if _, ok := n.el.web.(WebShortcuts); !ok {
+		return // (it couldn't say it had no use for it)
+	}
+	w.sideOver, w.sideCtl = n, ctl
+	w.sideSend(WebPress, b)
+}
+
+func (w *Window) sideSend(a WebPointerAction, b MouseButton) {
+	p := w.webPointer(w.sideOver, a, b, false)
+	p.Control = w.sideCtl
+	ws := w.sideOver.webOf(w)
+	ws.content.Pointer(p)
+	w.inputDirty(ws.content)
+}
+
+// sideRelease is it let go: the page's, which tells of it with a
+// SideButton unless it has a use for it, or the app's.
+func (w *Window) sideRelease(b MouseButton) {
+	if n := w.sideOver; n != nil && n.webOf(w) != nil {
+		w.sideSend(WebRelease, b)
+		w.sideOver = nil
+		return
+	}
+	w.sideOver = nil
+	w.emit(SideButton{Forward: b == ButtonForward})
 }
 
 func (w *Window) press(b uint32) {
@@ -1175,7 +1253,7 @@ func (w *Window) setFocus(n *node) {
 	w.styleDirty = true
 	id := ""
 	if n != nil {
-		id = n.el.id
+		id = w.webCtlID(n)
 	}
 	w.emit(FocusMoved{ID: id})
 }

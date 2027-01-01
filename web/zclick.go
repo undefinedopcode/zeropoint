@@ -171,6 +171,10 @@ func (z *Zero) clickThen(on clickPath, fire func() bool) (ok, done bool) {
 // scriptClick is element.click(): the event, then what a click does.
 func (z *Zero) scriptClick(n *dom.Node) { z.clickOn(n, false) }
 
+// placelessKey is in the init of a click no pointer made: it's at its
+// target's corner (offsetX and offsetY 0), wherever that is.
+const placelessKey = "\x00placeless"
+
 // clickOn is a click no pointer made: a script's, or (trusted) one a key
 // or a label made.
 func (z *Zero) clickOn(n *dom.Node, trusted bool) {
@@ -187,7 +191,7 @@ func (z *Zero) clickOn(n *dom.Node, trusted bool) {
 	e.clicking[n] = true
 	defer delete(e.clicking, n)
 	ev := &jsEvent{typ: "click", kind: "PointerEvent", bubbles: true, cancelable: true, composed: true, trusted: trusted,
-		init: map[string]any{"button": 0, "detail": 0, "pointerId": -1}}
+		init: map[string]any{"button": 0, "detail": 0, "pointerId": -1, placelessKey: true}}
 	on := pathOf(n)
 	if ok, done := z.clickThen(pathOf(n), func() bool { return e.fire(n, ev) }); ok && !done {
 		z.activate(on, trusted, nil)

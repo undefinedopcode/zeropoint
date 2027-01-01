@@ -410,12 +410,12 @@
     if (g[x[0]]) Object.defineProperty(g[x[0]], "length", { value: x[1], configurable: true });
   });
   // Events only the browser makes.
-  ["SnapEvent"].forEach(function (n) {
+  ["SnapEvent", "TextEvent"].forEach(function (n) {
     var P = proto(n), C = { [n]: function () { throw new TypeError("Failed to construct '" + n + "': Illegal constructor"); } }[n];
     if (!P) return;
     C.prototype = P;
     Object.defineProperty(C, "prototype", { writable: false });
-    Object.setPrototypeOf(C, g.Event);
+    Object.setPrototypeOf(C, Object.getPrototypeOf(P).constructor);
     Object.defineProperty(P, "constructor", { value: C, writable: true, configurable: true });
     Object.defineProperty(g, n, { value: C, writable: true, configurable: true });
   });
