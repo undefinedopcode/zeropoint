@@ -117,6 +117,9 @@ type Request struct {
 	past  bool
 	// bare: it's a service worker's script's, sent without client hints.
 	bare bool
+	// clearStorage, if set, forgets what an origin has stored
+	// (Clear-Site-Data).
+	clearStorage func(u *url.URL, above []*url.URL)
 	// integrity is what it's to be (an element's integrity): what was
 	// preloaded without being held to the same isn't used for it.
 	integrity string
@@ -636,9 +639,9 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 	if c == nil {
 		c = defaultClient
 	}
+	var rj *requestJar
 	{
 		cc := *c
-		var rj *requestJar
 		if f.Cookies != nil && !r.Anonymous {
 			rj = f.Cookies.requestCookies(r, method)
 			withCookies(&cc, rj)
@@ -651,6 +654,7 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 			req.URL = wurl.Tidy(req.URL) // (a Location with spaces in it, say)
 			if len(via) > 0 && req.Response != nil {
 				f.Sites.heard(via[len(via)-1].URL, req.Response.Header)
+				f.clears(r, rj, via[len(via)-1].URL, req.Response.Header)
 			}
 			if u := f.Sites.upgraded(req.URL); u != nil {
 				req.URL = u
@@ -795,6 +799,7 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 	out.retryHints = f.hints.learnHints(r, resp.Request.URL, resp.Header, resp.Request.Header)
 	r.net.head(resp.Request.Header, resp.Header)
 	f.Sites.heard(resp.Request.URL, resp.Header)
+	f.clears(r, rj, resp.Request.URL, resp.Header)
 	if resp.StatusCode == http.StatusNotModified && cached != nil {
 		r.net.cached()
 		resp.Body.Close()
@@ -840,7 +845,8 @@ func (f *NetFetcher) fetchOnce(ctx context.Context, r *Request) (*Response, erro
 	if cached != nil {
 		f.Cache.drop(key) // changed (kept again below, if it's to be)
 	}
-	if f.Cache != nil && cacheMode != "no-store" && storable(req, resp.StatusCode, resp.Header) && resp.ContentLength <= f.Cache.entryMax() &&
+	_, _, clearsCache, _ := clearing(resp.Header)
+	if f.Cache != nil && !clearsCache && cacheMode != "no-store" && storable(req, resp.StatusCode, resp.Header) && resp.ContentLength <= f.Cache.entryMax() &&
 		resp.Request.URL.String() == r.URL.String() {
 		// Kept as it's read, if it all is.
 		c, head, vary := f.Cache, out.Header.Clone(), varied(asked, resp.Header)

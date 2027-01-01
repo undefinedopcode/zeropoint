@@ -219,17 +219,7 @@ func dropStorage(dir, site string) error {
 	forgetKeys(idbReg.origins, of)
 	idbUnlock()
 
-	var fs []func()
-	swState.Lock()
-	for k, r := range swState.regs {
-		if of(k) {
-			delete(swState.regs, k)
-			r.uninstalling = true
-			fs = append(fs, r.clear()...)
-		}
-	}
-	swState.Unlock()
-	swDo(fs)
+	swForget(of)
 	return failed
 }
 

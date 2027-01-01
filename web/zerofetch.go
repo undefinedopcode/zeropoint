@@ -54,6 +54,9 @@ func (ff *frameFetcher) fetch(ctx context.Context, r *Request) (*Response, error
 			r.ColorScheme = "dark"
 		}
 	}
+	if r.clearStorage == nil {
+		r.clearStorage = z.clearStorage
+	}
 	r.ReducedMotion = r.ReducedMotion || z.prefReduced.Load()
 	if r.Frames == nil && r.Mode != "navigate" {
 		if anc := ff.z.frameAncestors(); len(anc) > 0 {

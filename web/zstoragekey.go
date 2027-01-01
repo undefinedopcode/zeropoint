@@ -9,12 +9,16 @@ import "net/url"
 // others has a store under each, and can't follow the user across them.
 // (A page at the top level, or framed by its own site, keeps its
 // origin's.)
-func (z *Zero) storageKey(u *url.URL) string {
+func (z *Zero) storageKey(u *url.URL) string { return storageKeyIn(u, z.frameAncestors()) }
+
+// storageKeyIn is the storage key of a page at u in frames of above, nearest
+// first.
+func storageKeyIn(u *url.URL, above []*url.URL) string {
 	o := origin(u)
 	if o == "null" {
 		return o
 	}
-	top, cross := chainSites(append([]*url.URL{u}, z.frameAncestors()...))
+	top, cross := chainSites(append([]*url.URL{u}, above...))
 	if !cross {
 		return o
 	}
@@ -24,8 +28,9 @@ func (z *Zero) storageKey(u *url.URL) string {
 // sessionFor is the sessionStorage of a page at u: one for each storage
 // key in the engine's tab (its top-level engine), kept through
 // navigations and reloads while the tab lasts.
-func (z *Zero) sessionFor(u *url.URL) *webStorage {
-	k := z.storageKey(u)
+func (z *Zero) sessionFor(u *url.URL) *webStorage { return z.sessionOf(z.storageKey(u)) }
+
+func (z *Zero) sessionOf(k string) *webStorage {
 	if k == "null" {
 		return newWebStorage("")
 	}

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -45,6 +46,10 @@ type HTTPCache struct {
 	queued  int64 // the bodies' bytes in pending
 	writing bool
 	written sync.Cond // (L is &mu) something was
+
+	// cleared is when origins had theirs cleared, by origin: what's from
+	// before then isn't kept any more (read from its file when needed).
+	cleared map[string]time.Time
 }
 
 // cacheWrite is a change to make on disk: an entry to keep (only its
@@ -162,8 +167,63 @@ func (c *HTTPCache) file(url string) string {
 	return filepath.Join(c.dir, k[:2], k)
 }
 
+// clearOrigin forgets what's kept of origin o, in every partition.
+func (c *HTTPCache) clearOrigin(o string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.readCleared()
+	c.cleared[o] = c.now()
+	for k := range c.mem {
+		if keyOrigin(k) == o {
+			c.unremember(k)
+		}
+	}
+	if c.dir != "" {
+		if b, err := json.Marshal(c.cleared); err == nil && os.MkdirAll(c.dir, 0o700) == nil {
+			writeFileAtomic(c.clearedFile(), b)
+		}
+	}
+}
+
+func (c *HTTPCache) clearedFile() string { return c.dir + "-cleared.json" }
+
+// readCleared has cleared be what its file says, once. c.mu is held.
+func (c *HTTPCache) readCleared() {
+	if c.cleared != nil {
+		return
+	}
+	c.cleared = map[string]time.Time{}
+	if c.dir != "" {
+		if b, err := os.ReadFile(c.clearedFile()); err == nil {
+			json.Unmarshal(b, &c.cleared)
+		}
+	}
+}
+
+// keyOrigin is the origin of what's kept by key (cacheKey).
+func keyOrigin(key string) string {
+	u, err := neturl.Parse(key[strings.LastIndexByte(key, ' ')+1:])
+	if err != nil {
+		return ""
+	}
+	return origin(u)
+}
+
 // get is the entry for url, if there's one.
 func (c *HTTPCache) get(url string) *cacheEntry {
+	e := c.find(url)
+	if e == nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.readCleared(); len(c.cleared) > 0 && !e.Stored.After(c.cleared[keyOrigin(url)]) {
+		return nil
+	}
+	return e
+}
+
+func (c *HTTPCache) find(url string) *cacheEntry {
 	c.mu.Lock()
 	if w := c.pending[url]; w != nil {
 		c.mu.Unlock()

@@ -90,6 +90,7 @@ type swRegistration struct {
 	jobs          sync.Mutex // its jobs, one at a time
 	checked       time.Time  // when its scripts were last asked for
 	checks        bool       // they're to be, soon (checkSoon)
+	parsing       *swVersion // one whose script's being run for the first time
 	// what it's asked to hear of the cookies (cookiestore.go), and the
 	// changes its worker's yet to be told of
 	cookieSubs []cookieSub
@@ -739,6 +740,14 @@ func (r *swRegistration) unused() {
 // clear ends r's versions (swState's lock).
 func (r *swRegistration) clear() []func() {
 	var fs []func()
+	if v := r.parsing; v != nil {
+		r.parsing, v.state = nil, "redundant"
+		v.stop()
+		select {
+		case v.ran <- errors.New("unregistered"):
+		default:
+		}
+	}
 	for _, v := range []*swVersion{r.installing, r.waiting, r.live} {
 		if v != nil {
 			fs = append(fs, v.setState("redundant")...)
@@ -845,9 +854,19 @@ func (r *swRegistration) update(b *swBase, script *url.URL, module bool, uvc str
 	swState.Lock()
 	v := &swVersion{id: swNextID(), reg: r, scriptURL: script, module: module, src: src, imports: libs, state: "parsed", base: b,
 		policy: parseReferrerPolicy(head.Values("Referrer-Policy")), csp: headerCSP(head)}
+	r.parsing = v
 	swState.Unlock()
 	// It's run (evaluated) first: one that throws isn't installed.
-	if err := v.start(); err != nil {
+	err = v.start()
+	swState.Lock()
+	gone := r.parsing != v
+	r.parsing = nil
+	swState.Unlock()
+	if gone {
+		fail(swError("AbortError", "Failed to register a ServiceWorker for scope ('"+r.scope.String()+"') with script ('"+script.String()+"'): ServiceWorker cannot be started"))
+		return
+	}
+	if err != nil {
 		v.stop()
 		fail(swError("TypeError", "ServiceWorker script evaluation failed"))
 		return

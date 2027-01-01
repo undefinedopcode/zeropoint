@@ -1708,7 +1708,7 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 	q := out
 	q.URL, q.Method, q.Header, q.Body = u, method, h, rd
 	q.Anonymous, q.Mode, q.Redirect, q.CacheMode = !creds, mode, req.Redirect, req.Cache
-	q.Dest, q.bare = req.dest, req.bare
+	q.Dest, q.bare, q.clearStorage = req.dest, req.bare, e.z.clearStorage
 	q.creds = cmp.Or(req.Credentials, "same-origin")
 	q.preflight, q.refuse, q.names, q.sent = again, req.refuse, names, req.sent
 	r, err := e.z.fetch.Fetch(ctx, &q)
@@ -1936,8 +1936,9 @@ func newWebStorage(path string) *webStorage {
 // storageFor is the localStorage of a page at u: one per storage key
 // (storageKey) and directory, shared by every engine (as tabs share
 // it).
-func (z *Zero) storageFor(u *url.URL) *webStorage {
-	o := z.storageKey(u)
+func (z *Zero) storageFor(u *url.URL) *webStorage { return z.storageOf(z.storageKey(u)) }
+
+func (z *Zero) storageOf(o string) *webStorage {
 	if o == "null" {
 		return newWebStorage("") // files and the like: for the page's life
 	}
