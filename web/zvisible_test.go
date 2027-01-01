@@ -154,6 +154,7 @@ func TestFarVideo(t *testing.T) {
 		waitUntil(t, func() bool { z.relayout(); p.mu.Lock(); defer p.mu.Unlock(); return p.far == want })
 	}
 	far(true)
+	waitUntil(t, func() bool { return p.frame() != nil }) // (it may still be being decoded)
 	if f := p.frame(); f == nil || f.t > 0.1 {
 		t.Fatalf("no first picture: %v", f)
 	}
