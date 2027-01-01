@@ -272,6 +272,9 @@ func (s *headerState) hop(h http.Header, u *url.URL) {
 			h[k] = v
 		}
 	}
+	if CurrentIdentity().NoClientHints {
+		dropUAHints(h)
+	}
 }
 
 // rank orders Sec-Fetch-Site's values, nearest first.

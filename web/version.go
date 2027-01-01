@@ -1,6 +1,7 @@
 package web
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -44,6 +45,9 @@ func uaBrands(full bool) []brandVersion {
 	o := orders[seed%6]
 	bs := make([]brandVersion, 3)
 	bs[o[0]], bs[o[1]], bs[o[2]] = grease, chromium, own
+	if CurrentIdentity().NoChromium {
+		bs = slices.DeleteFunc(bs, func(b brandVersion) bool { return b == chromium })
+	}
 	return bs
 }
 

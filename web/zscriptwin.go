@@ -1608,6 +1608,9 @@ func (e *scriptEnv) setupWindow(target *js.Object) {
 		ua = nf.userAgent()
 	}
 	nav.Set("userAgent", js.Str(ua))
+	if CurrentIdentity().NoUserAgent {
+		nav.Set("userAgent", js.Str(""))
+	}
 	nav.Set("appName", js.Str("Netscape"))
 	nav.Set("appVersion", js.Str(strings.TrimPrefix(ua, "Mozilla/")))
 	nav.Set("platform", js.Str(navPlatform()))

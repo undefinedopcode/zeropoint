@@ -287,6 +287,9 @@ func (hs *hintStore) learnHints(r *Request, u *url.URL, h http.Header, sent http
 		had[strings.ToLower(k)] = len(v) > 0 && v[0] != ""
 	}
 	for _, c := range hintTokens(h.Values("Critical-CH")) {
+		if CurrentIdentity().NoClientHints && isUAHint(c) {
+			continue // (it's not sent next time either)
+		}
 		if v, ok := hintValue(c, r); ok && v != "" && !had[c] {
 			for _, a := range hints {
 				if a == c {
