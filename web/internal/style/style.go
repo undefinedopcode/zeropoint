@@ -552,6 +552,9 @@ type Display struct {
 	// that a vertical one with -webkit-line-clamp is a block (Kind block
 	// flow, as Blink lays it out) whose lines are clamped.
 	WebkitBox bool
+	// Math marks a formula's part, laid out by its element (MathML): Kind
+	// is block or inline-block.
+	Math bool
 	// Inlined marks a control's inline-block that was said to be inline: it's
 	// decorated as inline text is.
 	Inlined bool
@@ -568,6 +571,12 @@ var displayNames = map[DisplayKind]string{
 }
 
 func (d Display) String() string {
+	if d.Math {
+		if d.InlineLevel() {
+			return "math"
+		}
+		return "block math"
+	}
 	if d.WebkitBox {
 		if d.InlineLevel() {
 			return "-webkit-inline-box"

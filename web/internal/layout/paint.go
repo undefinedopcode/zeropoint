@@ -1459,6 +1459,7 @@ func (pt *painter) content(b *Box) {
 		pt.inside(c, func() { pt.content(c) })
 		pt.scrollbar(c)
 	})
+	pt.maths(b)
 }
 
 // near says whether a box, or what overflows it, may be in view.

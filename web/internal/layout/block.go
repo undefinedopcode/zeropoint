@@ -73,6 +73,8 @@ type Layout struct {
 	anchors *anchorIndex
 	roots   []*Box // what anchors are looked for in, in order
 
+	cores     map[*Box]*Box      // (coreOp)
+	ops       map[*Box]*operator // (op)
 	intrinsic map[widthKey][2]float32
 	hung      map[*Box]bool    // (hangs)
 	tallAs    map[*Box]float32 // the heights of grid items being asked how wide they are
@@ -236,6 +238,7 @@ func (l *Layout) holdImages() func() {
 func (l *Layout) Run(root *Box, w, h float32) *Page {
 	l.intrinsic, l.hung, l.bases, l.acrossed = map[widthKey][2]float32{}, nil, nil, nil
 	l.heights = map[hkey]float32{}
+	l.cores, l.ops = nil, nil
 	l.fonts, l.lms, l.marks = nil, nil, nil // styles may have changed in place
 	p := &Page{Root: root, W: w, H: h, Height: h, Width: w, Current: -1, webFont: l.WebFont}
 	if root == nil {
@@ -355,7 +358,7 @@ func edges(b *Box, cbW float32) {
 // bfcRoot says whether b lays its content out on its own, so its margins
 // don't collapse with its children's.
 func bfcRoot(b *Box, root bool) bool {
-	if root || b.Kind == Atomic || b.legend || orthogonal(b) {
+	if root || b.Kind == Atomic || b.legend || orthogonal(b) || isMath(b) {
 		return true
 	}
 	if n := b.Node; n != nil && (dom.IsPushButton(n) || n.Is(atom.Fieldset)) && b.Pseudo == "" && !b.Anonymous {
@@ -530,7 +533,7 @@ func shrinks(b *Box) bool {
 		return true
 	}
 	// (its width is how far its lines go down the page's way)
-	return (isFlex(b) || isGrid(b)) && turn(s.WritingMode) != 0
+	return (isFlex(b) || isGrid(b)) && turn(s.WritingMode) != 0 || inMath(b) || b.Anonymous && s.Display.Math
 }
 
 // boxSizing is what a specified width or height is of: the border box
@@ -590,7 +593,7 @@ func (l *Layout) widthOf(b *Box, cbW, cbH float32) float32 {
 // shareMargins gives b, a block w wide in cbW, its auto margins of what's
 // left beside it, or puts it where its parent or itself says.
 func shareMargins(b *Box, just justified, cbW, w float32) {
-	if s := b.Style; b.Kind == Block && !s.OutOfFlow() && !isFloat(b) && b.beside == nil {
+	if s := b.Style; b.Kind == Block && !s.OutOfFlow() && !isFloat(b) && b.beside == nil && !inMath(b) {
 		left := cbW - w - b.M[1] - b.M[3]
 		la, ra := s.Margin[3].IsAuto(), s.Margin[1].IsAuto()
 		switch {
@@ -765,6 +768,9 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 		contentH = l.frameset(b, w, ownH)
 		b.top, b.bottom = b.strut(0), b.strut(2)
 		b.selfCollapse = false
+	case isMath(b):
+		contentH, w = l.math(b, w, ownH)
+		b.W = w + hz
 	case isFlex(b) || isGrid(b):
 		contentH = l.flexGrid(b, w, ownH, pct, cbH)
 		if ratioH && unscrolled(s, 1) && s.MinHeight.IsAuto() && !(isFlex(b) && flexColumn(b) && wraps(b)) &&
@@ -887,6 +893,11 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 		contentH += b.spans
 	}
 	b.H = contentH + vt
+	if b.Node != nil && b.Node.Namespace == "math" && b.Node.Tag == "mtable" && isTable(b) {
+		// (its middle's on the axis)
+		b.Baseline = b.H/2 + l.mathFont(b).Consts[text.AxisHeight]
+		b.LastBaseline = b.Baseline
+	}
 	if lead > 0 {
 		defer func() { b.B[0] -= lead }()
 	}

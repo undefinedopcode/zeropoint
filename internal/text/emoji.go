@@ -76,6 +76,9 @@ type emojiFontmap struct {
 	// fonts, whether or not the script changed.
 	scripts map[*fontscan.FontMap]language.Script
 	last    *font.Face // the last one resolved in this text
+	// letters, if set, is the face for a mathematical letter that none of
+	// the families asked for have (math.go).
+	letters func(r rune, f *font.Face) *font.Face
 }
 
 func (m *emojiFontmap) ResolveFace(r rune) *font.Face {
@@ -99,7 +102,11 @@ func (m *emojiFontmap) resolve(r rune) *font.Face {
 			}
 		}
 	}
-	return m.text.ResolveFace(r)
+	f := m.text.ResolveFace(r)
+	if r >= 0x1d400 && r <= 0x1d7ff && m.letters != nil {
+		return m.letters(r, f)
+	}
+	return f
 }
 
 func (m *emojiFontmap) SetScript(s language.Script) {

@@ -110,6 +110,7 @@ func (l *Layout) contentWidths(b *Box) (mn, mx float32) {
 		}
 		w, _ := l.replacedSize(b, -1, cbH)
 		mn, mx = w, w
+	case l.mathSized(b, &mn, &mx):
 	case isFlex(b) || isGrid(b):
 		mn, mx = l.flexGridPreferred(b)
 	case isTable(b):

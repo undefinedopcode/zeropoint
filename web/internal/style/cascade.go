@@ -1490,7 +1490,7 @@ func (st *Styler) computeElement(n *dom.Node, parent *Style, parentEl *Computed)
 	if s.Display.Kind != DisplayNone && (n.Pseudo == nil || dom.IsDetailsContent(n)) {
 		c.Before = st.pseudoStyle(n, "before", s)
 		c.After = st.pseudoStyle(n, "after", s)
-		if hasLetter(s) {
+		if hasLetter(s) && !s.Display.Math {
 			c.Letter, c.Line = st.pseudoStyle(n, "first-letter", s), st.pseudoStyle(n, "first-line", s)
 		}
 		if s.Display.ListItem {
@@ -1630,7 +1630,7 @@ func blockifies(d Display) bool {
 	case DisplayFlex, DisplayInlineFlex, DisplayGrid, DisplayInlineGrid:
 		return !d.WebkitBox
 	}
-	return false
+	return d.Math
 }
 
 // FlexOrGrid says whether what's styled s is a flex or grid container.
@@ -1963,7 +1963,7 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 	// font size is the parent's zoom's, then zoomed by the element's own.
 	pz := parent.EffectiveZoom()
 	c.u.zoom = float64(pz)
-	for _, name := range []string{"zoom", "direction", "writing-mode", "color-scheme", "font-family"} {
+	for _, name := range []string{"zoom", "direction", "writing-mode", "color-scheme", "font-family", "math-depth"} {
 		apply(name)
 	}
 	if win["font-size"] != nil {
@@ -2085,6 +2085,10 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 			s.Display.Kind = DisplayBlock
 		}
 	}
+	if s.Display.Math && (n == nil || n.Namespace != "math" || pseudo != "") {
+		// (only MathML's elements are laid out as formulas)
+		s.Display.Math = false
+	}
 	if n != nil && pseudo == "" {
 		ownDisplay(n, s)
 	}
@@ -2100,7 +2104,7 @@ func (st *Styler) compute(n *dom.Node, es []entry, parent *Style, root bool) *St
 
 var early = map[string]bool{"zoom": true, "direction": true, "writing-mode": true, "color-scheme": true, "font-family": true,
 	"font-size": true, "font-weight": true, "font-style": true, "font-stretch": true, "font-variant-caps": true,
-	"line-height": true, "color": true, "accent-color": true}
+	"line-height": true, "color": true, "accent-color": true, "math-depth": true}
 
 var currentColorProps = []string{"border-top-color", "border-right-color", "border-bottom-color", "border-left-color",
 	"outline-color", "text-decoration-color"}
@@ -2124,7 +2128,12 @@ func (st *Styler) rootSize(root bool) float32 {
 // FontUnits are a font's measures at its size, in px: the advance of
 // "0", its x- and cap-height, the advance of an ideograph, and its normal
 // line height.
-type FontUnits struct{ Ch, Ex, Cap, Ic, Normal float32 }
+type FontUnits struct {
+	Ch, Ex, Cap, Ic, Normal float32
+	// Script and ScriptScript are how much smaller than it scripts in
+	// formulas are, and theirs (0: as MathML Core has them).
+	Script, ScriptScript float32
+}
 
 func (st *Styler) metrics(f *Font) FontUnits {
 	if st.Metrics != nil {

@@ -2190,7 +2190,7 @@ func (cp *Compound) MayMatch(e *dom.Node) bool {
 	if e == nil || e.Type != dom.ElementNode {
 		return false
 	}
-	if !cp.TagMayMatch(e) {
+	if !cp.TagMayMatch(e) || !cp.InNS(e) {
 		return false
 	}
 	for i := range cp.Simple {
@@ -2218,6 +2218,10 @@ func (cp *Compound) MayMatch(e *dom.Node) bool {
 	}
 	return true
 }
+
+// InNS says whether e is in the namespace the compound is for, if it's
+// for one.
+func (cp *Compound) InNS(e *dom.Node) bool { return cp.NS == "" || cp.NS == elementNS(e) }
 
 // TagMayMatch says whether e's type allows the compound to match it.
 func (cp *Compound) TagMayMatch(e *dom.Node) bool {

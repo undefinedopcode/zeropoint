@@ -309,7 +309,7 @@ func (l *Layout) sign(b *Box, parentStyle uint64) uint64 {
 	var st uint64
 	if b.Anonymous && b.Pseudo == "" && b.Kind != Text && b.Style != nil {
 		st = mix(mix(parentStyle, 0xa), uint64(b.Style.Display.Kind)+1)
-		st = mixB(st, skips(b))
+		st = mixB(mixB(st, skips(b)), b.Style.Display.Math)
 	} else {
 		st = l.Memo.styleHash(b.Style)
 	}
@@ -349,7 +349,7 @@ func (l *Layout) sign(b *Box, parentStyle uint64) uint64 {
 			h = mix(mix(h, uint64(math.Float32bits(n.Was[0]))), uint64(math.Float32bits(n.Was[1])))
 		}
 		for _, a := range n.Attrs {
-			if layoutAttrs[a.Name] {
+			if layoutAttrs[a.Name] || n.Namespace == "math" {
 				h = mixStr(mixStr(h, a.Name), a.Value)
 			}
 		}

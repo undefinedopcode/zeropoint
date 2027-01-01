@@ -252,6 +252,7 @@ type System struct {
 	synthOf   map[*font.Face]uint8             // and how
 	instances map[*font.Font][]font.Variation  // added variable faces' axes
 	metrics   map[Style]Metrics
+	maths     map[Style]*MathFont       // (math.go)
 	tables    map[*font.Font]fontTables // fonttables.go
 	said      map[*font.Font]said       // webfont.go
 	ems       map[metricKey]float32     // fonts' metrics (webfont.go)
@@ -576,6 +577,7 @@ func (s *System) shapeRuns(runes []rune, styles []Run, w Wrap, linesLeft int, mo
 			continue
 		}
 		fm.text, fm.last = tfm, nil
+		fm.letters = func(r rune, f *font.Face) *font.Face { return s.letterFace(rs.Family, r, f) }
 		in := shaping.Input{
 			Text: runes, RunStart: from, RunEnd: max(end, from), Direction: di.DirectionLTR,
 			Size: fixed.Int26_6(rs.Size*64 + 0.5), Language: s.lang, FontFeatures: s.features(rs.Features),

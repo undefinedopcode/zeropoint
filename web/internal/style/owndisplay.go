@@ -19,8 +19,22 @@ func ownDisplay(n *dom.Node, s *Style) {
 	switch n.Namespace {
 	case "":
 	case "svg", "math":
-		if (n.Tag == "svg" || n.Tag == "math") && s.Display.Kind == DisplayContents && (n.Parent == nil || n.Parent.Namespace != n.Namespace) {
+		if s.Display.Kind == DisplayContents && (n.Namespace == "math" || n.Tag == "svg" && (n.Parent == nil || n.Parent.Namespace != n.Namespace)) {
 			s.Display.Kind = DisplayNone
+		}
+		if s.Display.Math {
+			switch n.Tag { // (tables are laid out as tables)
+			case "mtable":
+				s.Display = Display{Kind: map[bool]DisplayKind{true: DisplayInlineTable, false: DisplayTable}[s.Display.InlineLevel()]}
+			case "mtr":
+				s.Display = Display{Kind: DisplayTableRow}
+			case "mtd":
+				s.Display = Display{Kind: DisplayTableCell}
+			default:
+				if s.Display.Kind == DisplayInline {
+					s.Display.Kind = DisplayInlineBlock
+				}
+			}
 		}
 		return
 	default:

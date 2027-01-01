@@ -670,9 +670,9 @@ func svgPaintHints(n *dom.Node) []css.Decl {
 }
 
 // mathHints are a MathML element's attributes for its style (MathML
-// Core): mathcolor, mathbackground, mathsize, dir; an <mspace>'s width,
-// height and depth (its box: height+depth tall, depth below the
-// baseline); a one-letter <mi>'s italic.
+// Core): mathcolor, mathbackground, mathsize, displaystyle, scriptlevel,
+// dir; an <mspace>'s width, height and depth (its box: height+depth tall,
+// depth below the baseline), an <mpadded>'s width; an upright <mi>.
 func mathHints(n *dom.Node) []css.Decl {
 	var out []css.Decl
 	add := func(name, value string) {
@@ -680,7 +680,9 @@ func mathHints(n *dom.Node) []css.Decl {
 			out = append(out, css.Decl{Name: name, Value: v})
 		}
 	}
-	// length is a non-negative CSS length (or percentage), or "".
+	// length is a non-negative CSS length (or percentage, for mathsize),
+	// or "".
+	boxed := false
 	length := func(v string) string {
 		ts := css.TrimWS(css.Tokenize(strings.TrimSpace(v)))
 		if len(ts) != 1 {
@@ -692,7 +694,7 @@ func mathHints(n *dom.Node) []css.Decl {
 				return "0px"
 			}
 		case css.Dimension, css.Percentage:
-			if t.Num >= 0 {
+			if t.Num >= 0 && (t.Kind == css.Dimension || !boxed) {
 				return strings.TrimSpace(v)
 			}
 		}
@@ -702,16 +704,25 @@ func mathHints(n *dom.Node) []css.Decl {
 		v := strings.TrimSpace(at.Value)
 		switch at.Name {
 		case "mathcolor":
-			if c := htmlColor(v); c != "" {
-				add("color", c)
-			}
+			add("color", v) // (a CSS colour, or nothing)
 		case "mathbackground":
-			if c := htmlColor(v); c != "" {
-				add("background-color", c)
-			}
+			add("background-color", v)
 		case "mathsize":
 			if l := length(v); l != "" {
 				add("font-size", l)
+			}
+		case "displaystyle":
+			if strings.EqualFold(v, "true") {
+				add("math-style", "normal")
+			} else if strings.EqualFold(v, "false") {
+				add("math-style", "compact")
+			}
+		case "scriptlevel":
+			if _, err := strconv.Atoi(v); err == nil {
+				if v[0] == '+' || v[0] == '-' {
+					v = "add(" + v + ")"
+				}
+				add("math-depth", v)
 			}
 		case "dir":
 			if strings.EqualFold(v, "ltr") || strings.EqualFold(v, "rtl") {
@@ -719,6 +730,7 @@ func mathHints(n *dom.Node) []css.Decl {
 			}
 		}
 	}
+	boxed = true
 	switch n.Tag {
 	case "mspace":
 		if w := length(n.Attr("width")); w != "" {
@@ -733,39 +745,13 @@ func mathHints(n *dom.Node) []css.Decl {
 		case d != "":
 			add("height", d)
 		}
-		if d != "" {
-			add("vertical-align", "calc(-1 * "+d+")")
-		}
-	case "mo":
-		// (the operator dictionary's spacing, for the common operators)
-		sp := ""
-		switch strings.Map(func(r rune) rune {
-			if r >= 0x300 && r <= 0x36f || r >= 0x20d0 && r <= 0x20ff {
-				return -1 // (combining marks: ≠ written =\u0338)
-			}
-			return r
-		}, strings.TrimSpace(n.TextContent())) {
-		case "+", "-", "\u2212", "\u00b1", "\u2213", "\u00d7", "\u00f7", "\u22c5", "\u2217", "\u2218", "\u2229", "\u222a":
-			sp = "0.2222em"
-		case "=", "<", ">", "\u2264", "\u2265", "\u2260", "\u2248", "\u2261", "\u221d", "\u2192", "\u2190", "\u2194", "\u21d2", "\u21d4", "\u2208", "\u2209", "\u2282", "\u2286":
-			sp = "0.2777em"
-		}
-		l, r := sp, sp
-		if v := length(n.Attr("lspace")); v != "" {
-			l = v
-		}
-		if v := length(n.Attr("rspace")); v != "" {
-			r = v
-		}
-		if l != "" {
-			add("padding-left", l)
-		}
-		if r != "" {
-			add("padding-right", r)
+	case "mpadded":
+		if w := length(n.Attr("width")); w != "" {
+			add("width", w)
 		}
 	case "mi":
-		if t := []rune(strings.TrimSpace(n.TextContent())); len(t) == 1 && n.Attr("mathvariant") == "" {
-			add("font-style", "italic")
+		if strings.EqualFold(strings.TrimSpace(n.Attr("mathvariant")), "normal") {
+			add("text-transform", "none")
 		}
 	}
 	return out

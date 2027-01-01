@@ -288,6 +288,7 @@ func init() {
 		}
 		return "", false
 	})
+	// (computed with the size of its font, which goes by it)
 	saidProp("math-depth", "0", true, func(c *computer, v []css.Token) (string, bool) {
 		if kw(v) == "auto-add" {
 			d, _ := strconv.Atoi(c.parent.SaidValue("math-depth"))

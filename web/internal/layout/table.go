@@ -56,6 +56,9 @@ func attrSpan(b *Box, name string, def int) int {
 	if b.Node == nil || b.Anonymous {
 		return def
 	}
+	if name == "colspan" && b.Node.Namespace == "math" {
+		name = "columnspan"
+	}
 	v := strings.TrimSpace(b.Node.Attr(name))
 	if v == "" {
 		return def
@@ -85,8 +88,16 @@ func tableGrid(b *Box) *tgrid {
 			tg.cols = append(tg.cols, colSpec{width: w, box: c})
 		}
 	}
+	apart := map[*Box]bool{} // rows with a caption or columns before them
+	split := false
 	for _, c := range b.Children {
 		k := dk(c)
+		if c.Kind == Block && !outOfFlow(c) {
+			if split && k == style.DisplayTableRow {
+				apart[c] = true
+			}
+			split = k != style.DisplayTableRow
+		}
 		switch {
 		case c.Kind != Block || outOfFlow(c):
 		case k == style.DisplayTableCaption:
@@ -114,11 +125,18 @@ func tableGrid(b *Box) *tgrid {
 	}
 	// Slots taken by row spans from rows above: by row, then column.
 	taken := map[[2]int]bool{}
-	for _, g := range append(append(heads, bodies...), foots...) {
+	parts := append(append(heads, bodies...), foots...)
+	for i := 0; i < len(parts); i++ {
+		g := parts[i]
 		var rows []*Box
 		group := g
 		if dk(g) == style.DisplayTableRow {
+			// Rows in no group: those together are as if in one.
 			rows, group = []*Box{g}, nil
+			for i+1 < len(parts) && dk(parts[i+1]) == style.DisplayTableRow && !apart[parts[i+1]] {
+				i++
+				rows = append(rows, parts[i])
+			}
 		} else {
 			for _, r := range g.Children {
 				if r.Kind == Block && dk(r) == style.DisplayTableRow {

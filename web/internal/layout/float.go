@@ -272,7 +272,7 @@ func (l *Layout) leadStrut(c *Box, cbW float32) mstrut {
 // apply to).
 func flexItem(b *Box) bool {
 	p := b.Parent
-	return p != nil && p.Style != nil && (isFlex(p) || isGrid(p))
+	return p != nil && p.Style != nil && (isFlex(p) || isGrid(p) || isMath(p))
 }
 
 func finite(v float32) bool { return v == v && v < math.MaxFloat32 && v > -math.MaxFloat32 }

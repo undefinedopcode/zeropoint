@@ -297,6 +297,11 @@ func (s *System) forget(name string) {
 			delete(s.metrics, k)
 		}
 	}
+	for k := range s.maths {
+		if uses(k.Family) {
+			delete(s.maths, k)
+		}
+	}
 }
 
 // addFont adds faces of a font as family, leaving the caches be.

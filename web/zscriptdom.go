@@ -1619,7 +1619,7 @@ func (e *scriptEnv) setupElement(el, html *js.Object) {
 			if i, ok := parseHTMLInt(v); ok && i >= math.MinInt32 && i <= maxLong {
 				return int(i)
 			}
-			if n.Namespace == "svg" && n.Tag != "a" {
+			if (n.Namespace == "svg" || n.Namespace == "math") && n.Tag != "a" {
 				return -1
 			}
 		}

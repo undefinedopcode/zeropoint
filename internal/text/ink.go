@@ -123,14 +123,21 @@ func (s *System) Ink(g Glyph, top, bottom float32) (x0, x1 float32, ok bool) {
 // InkBox is the box round glyph g's ink, in whole pixels: from its X and
 // its baseline, y down (false if it has none).
 func (s *System) InkBox(g Glyph) (x0, y0, x1, y1 float32, ok bool) {
-	if g.Face == nil || g.turn == turnUp || g.Face.Upem() == 0 {
+	if g.Face == nil || g.turn == turnUp {
 		return 0, 0, 0, 0, false
 	}
-	ext, ok := g.Face.GlyphExtents(g.ID)
+	return inkBox(g.Face, g.ID, float32(g.size)/64)
+}
+
+func inkBox(f *font.Face, g font.GID, size float32) (x0, y0, x1, y1 float32, ok bool) {
+	if f.Upem() == 0 {
+		return 0, 0, 0, 0, false
+	}
+	ext, ok := f.GlyphExtents(g)
 	if !ok || ext.Width == 0 || ext.Height == 0 {
 		return 0, 0, 0, 0, false
 	}
-	k := float32(g.size) / 64 / float32(g.Face.Upem())
+	k := size / float32(f.Upem())
 	floor := func(v float32) float32 { return float32(math.Floor(float64(v) + 0.02)) }
 	ceil := func(v float32) float32 { return float32(math.Ceil(float64(v) - 0.02)) }
 	top := -ext.YBearing * k

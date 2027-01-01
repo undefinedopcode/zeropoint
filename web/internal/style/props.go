@@ -1752,6 +1752,9 @@ func (c *computer) fontSize(v []css.Token) bool {
 		return true
 	case "math":
 		f.kw, f.Size = p.kw, p.Size
+		if k := c.mathScale(); k != 1 {
+			f.kw, f.Size = f.kw*k, f.Size*k
+		}
 		return true
 	}
 	t := css.TrimWS(v)
@@ -1823,10 +1826,12 @@ func parseDisplay(v []css.Token) (Display, bool) {
 		"block grid": DisplayGrid, "inline grid": DisplayInlineGrid, "block table": DisplayTable, "inline table": DisplayInlineTable,
 		"inline ruby": DisplayRuby, "flow": DisplayBlock,
 		// (what isn't MathML has no other way to lay it out)
-		"math": DisplayInline, "inline math": DisplayInline, "block math": DisplayBlock,
+		"math": DisplayInline, "inline math": DisplayInline, "math inline": DisplayInline,
+		"block math": DisplayBlock, "math block": DisplayBlock,
 	}
 	if d, ok := single[k]; ok {
-		return Display{Kind: d, ListItem: d == DisplayListItem, WebkitBox: k == "-webkit-box" || k == "-webkit-inline-box"}, true
+		return Display{Kind: d, ListItem: d == DisplayListItem, WebkitBox: k == "-webkit-box" || k == "-webkit-inline-box",
+			Math: strings.HasSuffix(k, "math") || strings.HasPrefix(k, "math")}, true
 	}
 	// Its words in any order, list-item among them.
 	var out, in, item string

@@ -781,6 +781,9 @@ func (st *Styler) position(s *dom.Node, ds []posDep, k, kt int, same bool) {
 		if d.limit > 0 && n > d.limit {
 			continue
 		}
+		if d.r == 0 && d.subj != nil && !d.subj.InNS(s) {
+			continue // (the MathML sheet's rules, for an HTML element)
+		}
 		if d.cp.MayMatch(s) {
 			s.MarkStyle(false)
 			if d.r != 0 {

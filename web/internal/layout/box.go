@@ -249,6 +249,10 @@ type Box struct {
 	// tg is a table's grid; coll a cell's collapsed borders.
 	tg   *tgrid
 	coll *cellSides
+	// maths is what a formula's part draws, and stretch how far an
+	// operator in one is to (math.go).
+	maths   *mathMade
+	stretch mathStretch
 	// sig is the box's signature (Memo), as the tree is laid out.
 	sig uint64
 
@@ -658,6 +662,23 @@ func (b *builder) makes(n *dom.Node, c *style.Computed, deco []Deco) []*Box {
 	}
 	if c.Icon != nil {
 		kids = append(kids, b.generated(n, c.Icon, "picker-icon", deco)...)
+	}
+	if n.Namespace == "math" {
+		switch {
+		case n.Tag == "mtd" && s.Display.Kind == style.DisplayTableCell:
+			// (what's in a cell is a row of its own)
+			row := &Box{Kind: Block, Style: style.Anonymous(s, style.DisplayBlock), Anonymous: true}
+			row.Style.Display.Math = true
+			row.Children = mathOnly(kids)
+			for _, k := range row.Children {
+				k.Parent = row
+			}
+			kids = []*Box{row}
+		case s.Display.Math && n.Tag == "mspace":
+			kids = nil
+		case s.Display.Math && !mathToken[n.Tag]:
+			kids = mathOnly(kids)
+		}
 	}
 	box.Children = kids
 	for _, k := range kids {
@@ -1622,8 +1643,14 @@ func fontStyleWith(f style.Font, web func(style.Font, string) string) text.Style
 // FontUnits measures a font with ts (web: the page's web fonts, as in
 // fontStyleWith).
 func FontUnits(ts *text.System, f style.Font, web func(style.Font, string) string) style.FontUnits {
-	m := ts.Metrics(fontStyleWith(f, web))
-	return style.FontUnits{Ch: m.Zero, Ex: m.XHeight, Cap: m.CapHeight, Ic: f.Size, Normal: round(m.Ascent) + round(m.Descent) + round(m.Gap)}
+	st := fontStyleWith(f, web)
+	m := ts.Metrics(st)
+	u := style.FontUnits{Ch: m.Zero, Ex: m.XHeight, Cap: m.CapHeight, Ic: f.Size, Normal: round(m.Ascent) + round(m.Descent) + round(m.Gap)}
+	if f.Size > 0 {
+		mf := ts.Math(st)
+		u.Script, u.ScriptScript = mf.ScriptScale, mf.ScriptScriptScale
+	}
+	return u
 }
 
 func isSpace(r rune) bool { return r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '\f' }

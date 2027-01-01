@@ -13,7 +13,14 @@ import (
 // the average character's width (OS/2's xAvgCharWidth), and the width of
 // the box round every glyph (head's). Browsers size text fields by them.
 // ascent and descent are OS/2's typographic ones (descent positive).
-type fontTables struct{ avg, width, ascent, descent float32 }
+// sub and super are how far down and up its subscripts and superscripts go
+// (OS/2's ySubscriptYOffset and ySuperscriptYOffset); math is its MATH
+// table, if it has one (math.go).
+type fontTables struct {
+	avg, width, ascent, descent float32
+	sub, super                  float32
+	math                        []byte
+}
 
 // readFontTables reads them from a font file's font at index.
 func readFontTables(r ot.Resource, index int) (fontTables, bool) {
@@ -28,6 +35,10 @@ func readFontTables(r ot.Resource, index int) (fontTables, bool) {
 	}
 	i16 := func(b []byte) float32 { return float32(int16(binary.BigEndian.Uint16(b))) }
 	t := fontTables{avg: i16(os2[2:]), width: i16(head[40:]) - i16(head[36:])}
+	if len(os2) >= 26 {
+		t.sub, t.super = i16(os2[16:]), i16(os2[24:])
+	}
+	t.math, _ = lds[index].RawTable(ot.MustNewTag("MATH"))
 	if len(os2) >= 72 {
 		t.ascent, t.descent = i16(os2[68:]), -i16(os2[70:])
 	}

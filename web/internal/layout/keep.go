@@ -90,6 +90,7 @@ type layOut struct {
 	top, bottom      mstrut
 	alone            mstrut
 	through          bool
+	maths            *mathMade
 }
 
 type laid struct {
@@ -111,12 +112,13 @@ type kept struct {
 const keptSizes = 6
 
 func (b *Box) layOut() layOut {
-	return layOut{b.W, b.H, b.Baseline, b.LastBaseline, b.lineUp, b.across, b.M, b.B, b.P, b.rel, b.top, b.bottom, b.topAlone, b.selfCollapse}
+	return layOut{b.W, b.H, b.Baseline, b.LastBaseline, b.lineUp, b.across, b.M, b.B, b.P, b.rel, b.top, b.bottom, b.topAlone, b.selfCollapse, b.maths}
 }
 
 func (b *Box) setOut(o *layOut) {
 	b.W, b.H, b.Baseline, b.LastBaseline, b.lineUp, b.across, b.M, b.B, b.P, b.rel = o.w, o.h, o.base, o.last, o.up, o.across, o.m, o.b, o.p, o.rel
 	b.top, b.bottom, b.topAlone, b.selfCollapse = o.top, o.bottom, o.alone, o.through
+	b.maths = o.maths
 }
 
 // layKeyOf is what laying b out goes by; false if that can't be told.
@@ -140,7 +142,7 @@ func (l *Layout) layKeyOf(b *Box, cbW, cbH float32, root bool, fc *floats, by fl
 	if p := b.Parent; p != nil && p.Style != nil {
 		k.ctx = mix(mixStr(mixStr(mixStr(1, p.Style.TextAlign), p.Style.Direction), p.Style.JustifyItems), uint64(p.Style.Display.Kind))
 	}
-	k.ctx = mixB(tableCtx(b, k.ctx), b.legend)
+	k.ctx = l.mathCtx(b, mixB(tableCtx(b, k.ctx), b.legend))
 	return k, true
 }
 
