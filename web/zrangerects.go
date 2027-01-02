@@ -2,7 +2,6 @@ package web
 
 import (
 	"math"
-	"slices"
 
 	"github.com/undefinedopcode/zeropoint/internal/icon"
 	"github.com/undefinedopcode/zeropoint/web/internal/dom"
@@ -100,7 +99,7 @@ func (e *scriptEnv) clientRects(n *dom.Node) [][4]float32 {
 			if rs := v.Boxes(n); len(rs) > 1 {
 				out = rs
 			}
-			if len(out) <= 64 && culled(n, c.Style) {
+			if len(out) <= 64 && layout.Culled(n, c.Style) {
 				if rs := e.inlineRects(v, n, nil); len(rs) > 0 {
 					out = rs
 				}
@@ -108,50 +107,6 @@ func (e *scriptEnv) clientRects(n *dom.Node) [][4]float32 {
 		}
 	}
 	return out
-}
-
-// culled says whether inline n's box is no box of its own in Blink:
-// nothing of it shows but what's in it, all in its font and on its
-// baseline. Its rectangles are then those of what's in it.
-func culled(n *dom.Node, s *style.Style) bool {
-	if s.Display.Kind != style.DisplayInline && s.Display.Kind != style.DisplayRuby ||
-		s.Position != "" && s.Position != "static" || s.Opacity != 1 || len(s.Filters) > 0 || len(s.ClipPath) > 0 ||
-		len(s.BoxShadow) > 0 || s.Outlined() || !s.Background.Color.Invisible() || len(s.Background.Layers) > 0 || len(s.Mask) > 0 ||
-		s.ViewTransitionName != "" && s.ViewTransitionName != "none" || s.AnchorName != "" && s.AnchorName != "none" {
-		return false
-	}
-	for i := range 4 {
-		if s.Border[i].Width != 0 || s.Padding[i] != (style.Length{}) || s.Margin[i] != (style.Length{}) {
-			return false
-		}
-	}
-	// alike says whether what's in it, inline, leaves it culled.
-	alike := func(in *style.Style) bool {
-		return sameFont(&in.Font, &s.Font) && (in.VerticalAlign == (style.VerticalAlign{}) || in.VerticalAlign.Keyword == "baseline") &&
-			in.Margin[1] == (style.Length{}) && in.Margin[3] == (style.Length{})
-	}
-	if c := style.Of(n); c != nil && c.Style == s {
-		for _, p := range []*style.Style{c.Before, c.After} {
-			if p != nil && p.Display.Kind != style.DisplayNone && !p.OutOfFlow() && (p.Display.Kind != style.DisplayInline || !alike(p)) {
-				return false
-			}
-		}
-	}
-	for c := n.FirstChild; c != nil; c = c.Next {
-		cs := style.Of(c)
-		if c.Type != dom.ElementNode || cs == nil || cs.Display.Kind == style.DisplayNone || cs.OutOfFlow() || cs.Float != "" && cs.Float != "none" || c.Tag == "br" {
-			continue
-		}
-		switch cs.Display.Kind {
-		case style.DisplayInline, style.DisplayRuby, style.DisplayContents:
-			if !alike(cs.Style) || atomicInline(c) {
-				return false
-			}
-		default:
-			return false
-		}
-	}
-	return true
 }
 
 // inlineBounds is where the first of culled inline n's rectangles is, and
@@ -168,14 +123,14 @@ func (e *scriptEnv) inlineBounds(v *layout.View, n *dom.Node) (first, all [4]flo
 			if s == nil || s.Display.Kind == style.DisplayNone || s.OutOfFlow() {
 				continue
 			}
-			if !culled(c, s.Style) || apart(c) {
+			if !layout.Culled(c, s.Style) || apart(c) {
 				return true
 			}
 		}
 		return false
 	}
 	c := style.Of(n)
-	if c == nil || n.FirstElement() == nil && c.Before == nil && c.After == nil || !culled(n, c.Style) || c.Before == nil && c.After == nil && !apart(n) {
+	if c == nil || n.FirstElement() == nil && c.Before == nil && c.After == nil || !layout.Culled(n, c.Style) || c.Before == nil && c.After == nil && !apart(n) {
 		return
 	}
 	rs := e.inlineRects(v, n, nil)
@@ -214,20 +169,6 @@ func (e *scriptEnv) inlineSize(v *layout.View, n *dom.Node) (w, h float32, ok bo
 	return r[2], r[3], true
 }
 
-// sameFont says whether text in a and b sits on a line alike.
-func sameFont(a, b *style.Font) bool {
-	return a.Size == b.Size && slices.Equal(a.Families, b.Families) // (bold and italic too)
-}
-
-// atomicInline says whether n is a thing on a line that text can't be in.
-func atomicInline(n *dom.Node) bool {
-	switch n.Tag {
-	case "img", "svg", "canvas", "video", "audio", "iframe", "object", "embed", "input", "textarea", "select", "button", "meter", "progress", "math":
-		return true
-	}
-	return false
-}
-
 // inlineRects adds to out the rectangles of what's in inline n, which is
 // culled.
 func (e *scriptEnv) inlineRects(v *layout.View, n *dom.Node, out [][4]float32) [][4]float32 {
@@ -243,7 +184,7 @@ func (e *scriptEnv) inlineRects(v *layout.View, n *dom.Node, out [][4]float32) [
 		if c.Type != dom.ElementNode || cs == nil || cs.Display.Kind == style.DisplayNone || cs.OutOfFlow() || cs.Float != "" && cs.Float != "none" || c.Tag == "rt" {
 			continue
 		}
-		if cs.Display.Kind == style.DisplayContents || c.Tag != "br" && c.FirstChild != nil && culled(c, cs.Style) {
+		if cs.Display.Kind == style.DisplayContents || c.Tag != "br" && c.FirstChild != nil && layout.Culled(c, cs.Style) {
 			out = e.inlineRects(v, c, out)
 			continue
 		}
