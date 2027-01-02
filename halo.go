@@ -284,22 +284,30 @@ func haloMark(t *Theme, e *El, on bool) *El {
 	return e
 }
 
-// OnPaper has e (and what's in it) be as on a white page: an empty field
-// or check box stays white there, as a page's are, where Halo's grey, meant
-// for its own cards, would look disabled. For a web page's form controls.
+// OnPaper has e be as on a page of its own, in t's colors, whatever it's
+// put in: its text is t's if it has no color, and an empty field or check
+// box in it stays white on a light one, as a page's are, where Halo's grey,
+// meant for its own cards, would look disabled. For a web page's form
+// controls.
 func OnPaper(t *Theme, e *El) *El {
-	if !t.spec().halo || !t.IsLight() {
-		return e
+	if e.style.Foreground.A == 0 {
+		e.style.Foreground = t.Text
 	}
-	if well := haloWell(t); !e.style.BgGradient && e.style.Background == well {
+	if t.spec().halo && t.IsLight() {
+		onPaper(haloWell(t), e)
+	}
+	return e
+}
+
+func onPaper(well Color, e *El) {
+	if !e.style.BgGradient && e.style.Background == well {
 		e.style.Background = white
 	}
 	for _, k := range e.kids {
 		if k != nil {
-			OnPaper(t, k)
+			onPaper(well, k)
 		}
 	}
-	return e
 }
 
 // haloWashH is how far down a window the wash reaches, in logical pixels.

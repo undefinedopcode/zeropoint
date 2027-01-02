@@ -221,3 +221,16 @@ func TestHaloSelections(t *testing.T) {
 		t.Errorf("classic card: %+v", c.style)
 	}
 }
+
+// A page's control is in its own theme's colors, whatever it's put in.
+func TestOnPaperText(t *testing.T) {
+	for _, th := range []Theme{LightTheme, DarkTheme, LookMac.Theme(true)} {
+		if e := OnPaper(&th, TextInput(&th, "a", "x")); e.style.Foreground != th.Text {
+			t.Errorf("%v: text %v, want %v", th.Look, e.style.Foreground, th.Text)
+		}
+		own := Hex("#ff0000")
+		if e := OnPaper(&th, TextInput(&th, "a", "x").Fg(own)); e.style.Foreground != own {
+			t.Errorf("%v: the page's own color is lost", th.Look)
+		}
+	}
+}

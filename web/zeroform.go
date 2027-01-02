@@ -682,6 +682,7 @@ func (fm *zform) moved(placed map[*dom.Node]layout.Placed) bool {
 func (fm *zform) controls(t *zp.Theme, pg *layout.Page) []zp.WebControl {
 	last := fm.built
 	fm.built = map[*dom.Node]layout.Placed{}
+	themes := [2]*zp.Theme{} // light, dark
 	var out []zp.WebControl
 	for _, f := range fm.fields {
 		p, ok := pg.Placed[f.n]
@@ -709,8 +710,18 @@ func (fm *zform) controls(t *zp.Theme, pg *layout.Page) []zp.WebControl {
 		if (w <= 0 || h <= 0) && (f.kind == fieldCheck || f.kind == fieldRadio) {
 			continue // (nothing of it shows)
 		}
-		if el := fm.control(t, pg, f, mode); el != nil {
-			zp.OnPaper(t, el)
+		ft, i := t, 0
+		if c := style.Of(f.n); c != nil && t != nil {
+			if c.UsedDark() {
+				i = 1
+			}
+			if themes[i] == nil {
+				themes[i] = inScheme(t, i == 1)
+			}
+			ft = themes[i]
+		}
+		if el := fm.control(ft, pg, f, mode); el != nil {
+			zp.OnPaper(ft, el)
 			if k := min(w, h) / 18; k > 1 && (f.kind == fieldCheck || f.kind == fieldRadio) {
 				el.Scale(k) // (one made bigger's drawn bigger; as it comes it's the theme's size)
 			}
@@ -718,6 +729,22 @@ func (fm *zform) controls(t *zp.Theme, pg *layout.Page) []zp.WebControl {
 		}
 	}
 	return out
+}
+
+// inScheme is t for controls in the dark colour scheme, or the light one:
+// t, if it's that, or its look's own dark or light with t's fonts, sizes
+// and accent. What a control's in says, not the app: a page that says
+// nothing is light in a dark app too.
+func inScheme(t *zp.Theme, dark bool) *zp.Theme {
+	if t.IsLight() != dark {
+		return t
+	}
+	s := t.Look.Theme(dark)
+	s.Look, s.Accent, s.Transition = t.Look, t.Accent, t.Transition
+	s.Radius, s.ControlRadius = t.Radius, t.ControlRadius
+	s.Font, s.FontSize = t.Font, t.FontSize
+	s.Mono, s.MonoSize, s.Tabs = t.Mono, t.MonoSize, t.Tabs
+	return &s
 }
 
 // places are where painting last put the controls.
