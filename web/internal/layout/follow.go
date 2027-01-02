@@ -308,6 +308,7 @@ func (pt *painter) follow(b *Box) (dx, dy float32) {
 
 // anchorNow finds where anchors are seen now (shown: if they are).
 func (pt *painter) anchorNow(shown bool) *anchorWalk {
+	pt.pg.settled() // (they may be anywhere)
 	w := &anchorWalk{scrolled: pt.pg.movedBy, sx: pt.sx, sy: pt.sy, stuck: pt.sticky}
 	if shown {
 		w.clips = pt.pg.clips
@@ -372,6 +373,7 @@ func (pt *painter) hiding() map[*Box]bool {
 // they have fallbacks (or are hidden) if they don't fit. They're to be
 // laid out again.
 func (v *View) Strained() (ns []*dom.Node) {
+	v.on.settled()
 	for _, b := range v.on.followers() {
 		f, s := b.follow, b.Style
 		if f == nil || b.Node == nil {

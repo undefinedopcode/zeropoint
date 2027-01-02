@@ -162,6 +162,7 @@ type Named struct {
 // document, or within an element, itself called root), in the document's
 // order, with the page scrolled down by sy; the root's box is the view.
 func (pg *Page) Named(within *dom.Node, sy float32) []Named {
+	pg.settled()
 	var out []Named
 	var walk func(b *Box)
 	walk = func(b *Box) {

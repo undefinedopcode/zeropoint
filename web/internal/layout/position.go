@@ -732,6 +732,7 @@ func alignIn(free, at float32, unsafe bool, before, after float32, rev bool) flo
 // PctBase is the width and height that percentages of positioned box b's
 // insets are of, as its own style has the sides (h < 0: it has none).
 func (pg *Page) PctBase(b *Box) (w, h float32) {
+	pg.settled()
 	if isSticky(b) {
 		size := [2]float32{}
 		for axis := range size {
@@ -763,6 +764,7 @@ func (pg *Page) PctBase(b *Box) (w, h float32) {
 // margin box), for an auto inset's resolved value. Not ok for a box
 // that isn't absolutely positioned.
 func (pg *Page) UsedInsets(b *Box) ([4]float32, bool) {
+	pg.settled()
 	if b == nil || b.Style == nil || !isAbs(b) {
 		return [4]float32{}, false
 	}

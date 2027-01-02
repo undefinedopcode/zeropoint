@@ -583,6 +583,8 @@ func (l *Layout) imageSizes(b *Box) (s [6]int) {
 // Differ says how pages a and b of the same document, laid out apart,
 // differ ("": they don't, by more than by).
 func Differ(a, b *Page, by float32) string {
+	a.settled()
+	b.settled()
 	if s := differ([]float32{a.W, a.H, a.Width, a.Height, a.Left}, []float32{b.W, b.H, b.Width, b.Height, b.Left}, by); s != "" {
 		return "page: " + s
 	}
@@ -689,6 +691,7 @@ func (l *Layout) checkLay(pg *Page, fresh *Box) {
 	if s := Differ(pg, l.Run(fresh, pg.W, pg.H), 0.02); s != "" {
 		mismatch(fmt.Sprintf("page %d (%d boxes kept)", m.round, m.reused), pg.Root, s, "")
 	}
+	pg.settled()
 	if s := pg.stale(); s != "" {
 		mismatch(fmt.Sprintf("page %d, painting (%d boxes kept)", m.round, m.reused), pg.Root, s, "")
 	}

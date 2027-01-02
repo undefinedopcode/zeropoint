@@ -274,6 +274,7 @@ func turnedInto(b, from *Box, r [4]float32) [4]float32 {
 
 // Stuck is how far n's box is moved in the view because it sticks.
 func (v *View) Stuck(n *dom.Node) (dx, dy float32) {
+	v.on.settled()
 	b := v.on.BoxOf(n)
 	if b == nil || !isSticky(b) {
 		return 0, 0

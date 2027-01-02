@@ -15,6 +15,7 @@ import (
 // innermost if it's only partly so; or first, if it's in view. nil: there's
 // none.
 func (pg *Page) Steady(c *dom.Node, at [2]float32, first *dom.Node) *dom.Node {
+	pg.settled()
 	if pg.Root == nil {
 		return nil
 	}
@@ -49,6 +50,7 @@ func (pg *Page) Steady(c *dom.Node, at [2]float32, first *dom.Node) *dom.Node {
 // scroll container c (nil: the viewport), scrolled or not: only how far it
 // moves means something.
 func (pg *Page) SteadyAt(c, n *dom.Node) (at float32, ok bool) {
+	pg.settled()
 	v := pg.document()
 	r, ok := v.bounds(n)
 	if !ok {

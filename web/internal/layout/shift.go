@@ -144,6 +144,7 @@ func (s *Shifts) keep(pg *Page, sx, sy float32) {
 func (w *shiftWalk) box(b *Box, in shiftIn) (e shiftExt) {
 	st := b.Style
 	if st == nil {
+		b.settle()
 		w.inside(b, in, &e)
 		return e
 	}
@@ -186,6 +187,7 @@ func (w *shiftWalk) box(b *Box, in shiftIn) (e shiftExt) {
 	if rec != nil {
 		defer func() { rec.Ext, rec.Loose, rec.Corner = e.r, e.loose, [2]float32{b.X, b.Y} }()
 	}
+	b.settle() // (what's in it is looked at now)
 	b.stirred, b.slid = false, false
 	m, moves, turned := transformOf(b)
 	if rec != nil {

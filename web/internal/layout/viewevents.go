@@ -75,6 +75,7 @@ func (pg *Page) Remember() []*dom.Node {
 // AutoVisible are the elements that show whose content-visibility is
 // auto, in the tree's order.
 func (pg *Page) AutoVisible() []*dom.Node {
+	pg.settled()
 	var out []*dom.Node
 	pg.eachBox(func(b *Box) bool {
 		if b.Node != nil && !b.Anonymous && b.Pseudo == "" && b.Kind != Inline && b.Kind != Text && b.Style.ContentVisibility == "auto" {
@@ -87,6 +88,7 @@ func (pg *Page) AutoVisible() []*dom.Node {
 
 // Snappers are the scroll containers that snap (nil: the viewport).
 func (pg *Page) Snappers() []*dom.Node {
+	pg.settled()
 	var out []*dom.Node
 	root := pg.rootStyle()
 	if root != nil && root.SnapType.Axis != "" {
@@ -107,6 +109,7 @@ func (pg *Page) Snappers() []*dom.Node {
 // inline axes', nil on one it isn't on. One of cur is kept while it's
 // still as good.
 func (pg *Page) SnapTargets(n *dom.Node, at [2]float32, cur [2]*dom.Node, first ...*dom.Node) (out [2]*dom.Node) {
+	pg.settled()
 	s := pg.SnapOf(n)
 	if s == nil {
 		return out

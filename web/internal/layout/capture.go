@@ -64,6 +64,7 @@ func TransitionName(b *Box) string {
 // Paint would paint it with the page scrolled to sy; nil if there's none
 // to be had.
 func (pg *Page) Take(p *zp.Painter, sy float32, images PaintImages, b *Box) *Grabbed {
+	pg.settled()
 	w, h := p.Size()
 	pg.scale = p.Scale()
 	sy = pg.ScrollDrawn(sy)

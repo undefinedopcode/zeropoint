@@ -135,6 +135,7 @@ func glyphX(f *Frag, g int) float32 {
 // Text is the text in r: lines of a paragraph joined by spaces, blocks by
 // new lines.
 func (pg *Page) Text(r TextRange) string {
+	pg.settled()
 	r = r.Ordered()
 	ts := pg.texts()
 	var sb strings.Builder
@@ -196,11 +197,17 @@ func joiner(a, b *textFrag, so string) string {
 // TextAt is the place in the text nearest (x, y) in the view with the
 // page scrolled down by sy: on the text there, or the nearest text on the
 // line, or nearby.
-func (pg *Page) TextAt(x, y, sy float32) (TextPos, bool) { return pg.textAt(x, y, sy, false) }
+func (pg *Page) TextAt(x, y, sy float32) (TextPos, bool) {
+	pg.settled()
+	return pg.textAt(x, y, sy, false)
+}
 
 // CharAt is TextAt for the character under (x, y), not the nearest place
 // between two.
-func (pg *Page) CharAt(x, y, sy float32) (TextPos, bool) { return pg.textAt(x, y, sy, true) }
+func (pg *Page) CharAt(x, y, sy float32) (TextPos, bool) {
+	pg.settled()
+	return pg.textAt(x, y, sy, true)
+}
 
 func (pg *Page) textAt(x, y, sy float32, char bool) (TextPos, bool) {
 	if pg.Root == nil {
@@ -269,6 +276,7 @@ type hitFrag struct {
 // WordAt is the word the character at p is in (for a double click), or
 // what's there between words; at a line's end, the last.
 func (pg *Page) WordAt(p TextPos) TextRange {
+	pg.settled()
 	ts := pg.texts()
 	if p.F < 0 || p.F >= len(ts) {
 		return TextRange{p, p}
@@ -319,6 +327,7 @@ func (pg *Page) WordAt(p TextPos) TextRange {
 
 // All is the whole page's text.
 func (pg *Page) All() TextRange {
+	pg.settled()
 	ts := pg.texts()
 	if len(ts) == 0 {
 		return TextRange{}
@@ -328,6 +337,7 @@ func (pg *Page) All() TextRange {
 
 // Find is where query is in the page's text, ignoring case, in order.
 func (pg *Page) Find(query string) []TextRange {
+	pg.settled()
 	q := []rune(strings.TrimSpace(query))
 	if len(q) == 0 {
 		return nil
@@ -391,6 +401,7 @@ func (pg *Page) Find(query string) []TextRange {
 
 // PosTop is the top of the line a text place is on, in the document.
 func (pg *Page) PosTop(p TextPos) (y float32, ok bool) {
+	pg.settled()
 	ts := pg.texts()
 	if p.F < 0 || p.F >= len(ts) {
 		return 0, false
@@ -400,6 +411,7 @@ func (pg *Page) PosTop(p TextPos) (y float32, ok bool) {
 
 // TextEnds are the text nodes r starts and ends in.
 func (pg *Page) TextEnds(r TextRange) (a, b *dom.Node, ok bool) {
+	pg.settled()
 	r = r.Ordered()
 	ts := pg.texts()
 	if r.Empty() || r.From.F < 0 || r.To.F >= len(ts) {
@@ -412,6 +424,7 @@ func (pg *Page) TextEnds(r TextRange) (a, b *dom.Node, ok bool) {
 // LineOf is the line a text place is on: its top in the document, and its
 // height.
 func (pg *Page) LineOf(p TextPos) (y, h float32, ok bool) {
+	pg.settled()
 	ts := pg.texts()
 	if p.F < 0 || p.F >= len(ts) {
 		return 0, 0, false
@@ -507,6 +520,7 @@ type hlSpan struct {
 
 // SetHighlights sets the custom highlights.
 func (pg *Page) SetHighlights(hs []Highlight) {
+	pg.settled()
 	pg.Highlighted, pg.hlSpans = hs, nil
 	ts := pg.texts()
 	for _, h := range hs {
@@ -808,6 +822,7 @@ func (pt *painter) highlighted(f *Frag, parts []hlPart) {
 
 // BlockAt is the text of the block p is in (for a triple click).
 func (pg *Page) BlockAt(p TextPos) TextRange {
+	pg.settled()
 	ts := pg.texts()
 	if p.F < 0 || p.F >= len(ts) {
 		return TextRange{p, p}

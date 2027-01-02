@@ -119,6 +119,7 @@ const pageEps = 0.05
 // Paginate breaks the page into sheets h tall. It can't be laid out again
 // from what's kept of it after (Memo.Reset).
 func (pg *Page) Paginate(h float32) *Paged {
+	pg.settled()
 	pd := &Paged{W: pg.W, H: h, Count: 1}
 	pg.Paged = pd
 	if pg.Root == nil || h < 1 {
@@ -578,6 +579,7 @@ func (p *pager) shiftLine(ln *Line, d float32) {
 
 // PaintSheet draws sheet k at the top left of p.
 func (pg *Page) PaintSheet(p *zp.Painter, k int, images PaintImages) {
+	pg.settled()
 	pd := pg.Paged
 	pg.Paint(p, float32(k)*pd.H, images)
 	for _, r := range pd.heads {
@@ -610,6 +612,7 @@ type Link struct {
 
 // Links are where ns show on the sheets.
 func (pg *Page) Links(ns []*dom.Node) (out []Link) {
+	pg.settled()
 	h := pg.Paged.H
 	for _, n := range ns {
 		for _, r := range pg.linkRects(n) {

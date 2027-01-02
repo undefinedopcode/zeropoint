@@ -149,6 +149,7 @@ func (a Aim) physical(s *style.Style) (x, y string) {
 // the viewport, scrolled to at now, should be scrolled to, and the area
 // shown, in the document.
 func (pg *Page) IntoView(n *dom.Node, aim Aim, at [2]float32) (to [2]float32, shown [4]float32, ok bool) {
+	pg.settled()
 	b := pg.BoxOf(n)
 	if b == nil {
 		return at, shown, false
@@ -165,6 +166,7 @@ func (pg *Page) IntoView(n *dom.Node, aim Aim, at [2]float32) (to [2]float32, sh
 
 // TextIntoView is IntoView for the first line of text n's from a to b.
 func (pg *Page) TextIntoView(n *dom.Node, a, b int, aim Aim, at [2]float32) (to [2]float32, shown [4]float32, ok bool) {
+	pg.settled()
 	for _, t := range pg.piecesOf(n) {
 		if f := t.f; f != nil && int32(b) > f.Src[0] && int32(a) < f.SrcEnd {
 			return pg.areaIntoView(t.b, t.b, n.Parent, aim, at, func(v *View) (r [4]float32, ok bool) {
@@ -181,6 +183,7 @@ func (pg *Page) TextIntoView(n *dom.Node, a, b int, aim Aim, at [2]float32) (to 
 // InnerIntoView is IntoView for r in element n's content box (what a
 // frame, or an <svg>, shows).
 func (pg *Page) InnerIntoView(n *dom.Node, r [4]float32, aim Aim, at [2]float32) (to [2]float32, shown [4]float32, ok bool) {
+	pg.settled()
 	b := pg.BoxOf(n)
 	if b == nil {
 		return at, shown, false

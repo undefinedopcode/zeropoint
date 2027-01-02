@@ -22,6 +22,7 @@ type Mark struct {
 // ScrollersOf are the scroll containers m is in, the nearest first
 // and the viewport (nil) last; ok is false if it has no box.
 func (pg *Page) ScrollersOf(m Mark) (cs []*dom.Node, ok bool) {
+	pg.settled()
 	b := pg.BoxOf(m.El)
 	if b == nil {
 		return nil, false
@@ -60,6 +61,7 @@ type Scroller struct {
 // CurrentIn is which of ns, all in s, is the one it shows; -1 if none has a
 // box.
 func (pg *Page) CurrentIn(s Scroller, ns []Mark) int {
+	pg.settled()
 	view, whole, now := pg.portOf(nil), [2]float32{pg.W, pg.H}, s.View
 	st := pg.rootStyle()
 	v := pg.View(pg, s.View[0], s.View[1], pg.H)

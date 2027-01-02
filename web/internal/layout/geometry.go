@@ -88,10 +88,10 @@ func (pg *Page) BoxOf(n *dom.Node) *Box {
 		return nil
 	}
 	if dom.IsCarousel(n) {
-		return pg.PartBox(n)
+		return pg.to(pg.PartBox(n))
 	}
 	if !pg.direct() {
-		return pg.boxesAll()[n]
+		return pg.to(pg.boxesAll()[n])
 	}
 	var out *Box
 	if h := pg.holder(n); h != nil && h.Node == n {
@@ -109,7 +109,7 @@ func (pg *Page) BoxOf(n *dom.Node) *Box {
 			mismatch("BoxOf", pg.Root, out, b)
 		}
 	}
-	return out
+	return pg.to(out)
 }
 
 // BoxBefore is BoxOf for a node that may have been moved, or taken out,
@@ -121,7 +121,7 @@ func (pg *Page) BoxBefore(n, p *dom.Node) *Box {
 	}
 	if pg.nodes {
 		if b := pg.own(n); b != nil {
-			return b
+			return pg.to(b)
 		}
 		if p != nil {
 			if h := pg.own(p); h != nil {
@@ -132,11 +132,11 @@ func (pg *Page) BoxBefore(n, p *dom.Node) *Box {
 					}
 					return out != nil
 				})
-				return out
+				return pg.to(out)
 			}
 		}
 	}
-	return pg.boxesAll()[n]
+	return pg.to(pg.boxesAll()[n])
 }
 
 func (pg *Page) boxesAll() map[*dom.Node]*Box {
@@ -234,7 +234,7 @@ func (pg *Page) piecesOf(n *dom.Node) []part {
 		return pg.piecesAll()[n]
 	}
 	var out []part
-	if h := pg.holder(n); h != nil && pg.reached(h) {
+	if h := pg.to(pg.holder(n)); h != nil && pg.reached(h) {
 		put := func(m *dom.Node, p part) {
 			if m == n {
 				out = append(out, p)
@@ -295,6 +295,7 @@ func itself(b *Box, put func(*dom.Node, part)) {
 }
 
 func (w *walker) walk(b *Box) {
+	b.settle()
 	other := false
 	if w.from != nil {
 		w.pg.index.asked++
@@ -426,6 +427,7 @@ func (w *walker) kids(b *Box) {
 // scrolling. An inline element's is the box round its pieces. Elements
 // without boxes are left out.
 func (pg *Page) Rects() map[*dom.Node][4]float32 {
+	pg.settled()
 	out := map[*dom.Node][4]float32{}
 	for n, ps := range pg.piecesAll() {
 		if r, ok := pg.document().round(ps); ok {
@@ -464,7 +466,7 @@ func (pg *Page) PlaceOf(n *dom.Node) (Place, bool) {
 		return Place{}, false
 	}
 	if pg.nodes {
-		if b := pg.own(n); b != nil && pg.reached(b) {
+		if b := pg.to(pg.own(n)); b != nil && pg.reached(b) {
 			p := Place{b.X, b.Y, b.W, b.H}
 			if pg.check && pg.Places()[n] != p {
 				mismatch("PlaceOf", b, p, pg.Places()[n])
@@ -743,6 +745,7 @@ func astral(s string, i int) bool {
 // rectangle for each piece of it on a line, as high as its font. If a is
 // b, one with no width there (a caret's).
 func (v *View) Text(n *dom.Node, a, b int) [][4]float32 {
+	v.on.settled()
 	ps := v.on.piecesOf(n)
 	var out [][4]float32
 	from, to := int32(a), int32(b)

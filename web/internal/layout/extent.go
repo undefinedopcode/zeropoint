@@ -191,6 +191,7 @@ func hasLayers(b *Box) bool {
 }
 
 func (pg *Page) measureExtent(b *Box) inkBox {
+	b.settle()
 	s := b.Style
 	if s == nil || b.cols != nil && !b.colsBounded() || b.foreign != nil || b.vwrap || b.vstyle != nil || s.BorderImage != nil ||
 		spills(b) || urlFilters(s) {
@@ -545,6 +546,7 @@ func (e inkBox) unturned(b *Box) inkBox {
 // with the page scrolled down by sy: it isn't out of view, clipped away,
 // hidden, or in something at opacity 0. (What isn't certain may be.)
 func (pg *Page) Shows(n *dom.Node, sy float32) bool {
+	pg.settled()
 	if pg.Root == nil || pg.Grab != nil || len(pg.TopLayer) > 0 {
 		return true
 	}

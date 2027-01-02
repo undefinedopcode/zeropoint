@@ -2697,7 +2697,7 @@ func (z *Zero) newLayout(d *zeroDoc, ts *text.System) *layout.Layout {
 	if d.memo == nil {
 		d.memo = layout.NewMemo()
 	}
-	l := &layout.Layout{Text: ts, Images: z.image, Unsized: z.unsizedImage, Defaulted: z.defaulted, Broken: z.brokenImage, Wants: z.wantsPicture, ShapeImage: z.shapeImage, Quirks: d.dom.Quirks, LineQuirks: d.dom.LimitedQuirks(), Memo: d.memo, FloatDown: z.floatDown}
+	l := &layout.Layout{Late: true, Text: ts, Images: z.image, Unsized: z.unsizedImage, Defaulted: z.defaulted, Broken: z.brokenImage, Wants: z.wantsPicture, ShapeImage: z.shapeImage, Quirks: d.dom.Quirks, LineQuirks: d.dom.LimitedQuirks(), Memo: d.memo, FloatDown: z.floatDown}
 	if d.dom.ImageWidth = nil; z.widthWanted() {
 		d.dom.ImageWidth = z.noteWidth
 	}

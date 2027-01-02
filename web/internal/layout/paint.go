@@ -230,6 +230,7 @@ var paintings atomic.Uint64
 // ScrollDrawn is where a page scrolled to sy is drawn: to a whole pixel,
 // so that all that's in it moves as one.
 func (pg *Page) ScrollDrawn(sy float32) float32 {
+	pg.settled()
 	k := float64(pg.scale)
 	if k <= 0 {
 		k = 1
@@ -239,6 +240,7 @@ func (pg *Page) ScrollDrawn(sy float32) float32 {
 
 // Paint draws the page with the document's y = sy at the top of p.
 func (pg *Page) Paint(p *zp.Painter, sy float32, images PaintImages) {
+	pg.settled()
 	w, h := p.Size()
 	pg.scale = p.Scale()
 	sy = pg.ScrollDrawn(sy)
@@ -343,6 +345,7 @@ func (pt *painter) rootImages(b *Box) {
 // HitTest is the topmost node at (x, y) in the document, unscrolled:
 // text, an atomic inline or a block.
 func (pg *Page) HitTest(x, y float32) *dom.Node {
+	pg.settled()
 	n, _ := pg.Hit(x, y, 0)
 	return n
 }
@@ -351,12 +354,14 @@ func (pg *Page) HitTest(x, y float32) *dom.Node {
 // page scrolled down by sy (scrolled boxes, fixed and sticky ones where
 // they're shown).
 func (pg *Page) Hit(x, y, sy float32) (*dom.Node, *Box) {
+	pg.settled()
 	n, b, _ := pg.At(x, y, sy)
 	return n, b
 }
 
 // At is Hit, and the scrollbar there, if one is (over all else).
 func (pg *Page) At(x, y, sy float32) (*dom.Node, *Box, *Bar) {
+	pg.settled()
 	if pg.Root == nil {
 		return nil, nil, nil
 	}
@@ -401,6 +406,7 @@ func (pg *Page) inView(x, y float32) bool {
 // HitAll is every node at (x, y) in the view (as Hit has it), topmost
 // first, each once.
 func (pg *Page) HitAll(x, y, sy float32) []*dom.Node {
+	pg.settled()
 	if pg.Root == nil {
 		return nil
 	}
@@ -461,6 +467,7 @@ type Bar struct {
 // BarAt is the scrollbar of a scrolled box at (x, y) in the view, with
 // the page scrolled down by sy, if there's one there on top.
 func (pg *Page) BarAt(x, y, sy float32) (Bar, bool) {
+	pg.settled()
 	if pg.Root == nil {
 		return Bar{}, false
 	}
@@ -2684,6 +2691,7 @@ func (pt *painter) replaced(b *Box) {
 
 // Top is the top of an element's first box in the document.
 func (pg *Page) Top(n *dom.Node) (float32, bool) {
+	pg.settled()
 	var y float32
 	found := false
 	var walk func(b *Box) bool
@@ -2888,6 +2896,7 @@ type Place struct{ X, Y, W, H float32 }
 
 // Places is where each element laid out is (its first box), in one walk.
 func (pg *Page) Places() map[*dom.Node]Place {
+	pg.settled()
 	if pg.index.places != nil {
 		return pg.index.places
 	}

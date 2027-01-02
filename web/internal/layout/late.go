@@ -58,6 +58,21 @@ func (b *Box) settleIn() {
 	}
 }
 
+// settled settles all of pg.
+func (pg *Page) settled() {
+	if pg != nil && pg.Root != nil {
+		pg.Root.settleAll()
+	}
+}
+
+// to settles b, whatever else isn't: it's where it is, and what's in it.
+func (pg *Page) to(b *Box) *Box {
+	if b != nil && pg.Root != nil && (pg.Root.late || pg.Root.lateIn) {
+		b.settleTo()
+	}
+	return b
+}
+
 // noteLate has it known of what b's in that there's something late in it, if
 // there is in b.
 func (b *Box) noteLate() {

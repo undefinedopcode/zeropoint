@@ -118,6 +118,7 @@ func (pg *Page) ScrollParent(b *Box) *Box {
 // ScrollAxisOf is scroller c (nil: the viewport, scrolled to vx, vy) on an
 // axis (block, inline, x or y); false if it doesn't scroll.
 func (pg *Page) ScrollAxisOf(c *Box, axis string, vx, vy float32) (a ScrollAxis, ok bool) {
+	pg.settled()
 	var s *style.Style
 	if c == nil {
 		s = pg.rootStyle()

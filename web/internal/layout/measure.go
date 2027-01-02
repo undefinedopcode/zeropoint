@@ -79,6 +79,9 @@ func (l *Layout) Measure(p *Page, n *dom.Node, resolve func(string) string) (sub
 	l.anchors, l.roots = nil, []*Box{p.Root, b} // (b's anchors after the page's: b's are newer)
 	way, _ := turnedIn(b)
 	l.prepVertical(b, way != 0)
+	if anchored(b.Style) {
+		p.settled() // (what it goes by may be anywhere)
+	}
 	cx, cy, cw, ch := cbRect(b, p.W, p.H)
 	l.absolute(b, cx, cy, max(0, cw), max(0, ch))
 	sub = &Page{Root: b, W: p.W, H: p.H, Current: -1}

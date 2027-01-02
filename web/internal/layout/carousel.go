@@ -210,6 +210,7 @@ func (v *View) column(n *dom.Node, k int) (r [4]float32, ok bool) {
 // ColumnOf is which of element n's columns, from 1, what's in it, x,
 // begins in (0: none).
 func (pg *Page) ColumnOf(n, x *dom.Node) int {
+	pg.settled()
 	v := pg.document()
 	r, ok := v.Rect(x)
 	b := pg.BoxOf(n)
@@ -234,6 +235,7 @@ func (pg *Page) ColumnOf(n, x *dom.Node) int {
 
 // ColumnIntoView is IntoView for column k of element n.
 func (pg *Page) ColumnIntoView(n *dom.Node, k int, aim Aim, at [2]float32) (to [2]float32, shown [4]float32, ok bool) {
+	pg.settled()
 	b := pg.BoxOf(n)
 	if b == nil {
 		return at, shown, false

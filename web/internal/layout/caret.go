@@ -129,6 +129,7 @@ func share(f *Frag, a, b, c int) float32 {
 // document (unscrolled): x, and the line's top and height. ok is false
 // when n's text isn't laid out (none of it shows).
 func (pg *Page) CaretRect(n *dom.Node, off int) (x, y, h float32, ok bool) {
+	pg.settled()
 	hf, i := pg.caretFrag(n, off)
 	if hf == nil {
 		return 0, 0, 0, false
@@ -174,6 +175,7 @@ func (pg *Page) caretFrag(n *dom.Node, off int) (*hitFrag, int) {
 // (unscrolled) among the text nodes in accepts (nil: any): a text node
 // and an offset in it.
 func (pg *Page) PointAt(x, y float32, accepts func(*dom.Node) bool) (*dom.Node, int, bool) {
+	pg.settled()
 	var best *hitFrag
 	var bestD float32
 	hs := pg.allTexts()
@@ -222,6 +224,7 @@ func (pg *Page) PointAt(x, y float32, accepts func(*dom.Node) bool) (*dom.Node, 
 // TextPosOf is the text place (for highlighting) of offset off in text
 // node n.
 func (pg *Page) TextPosOf(n *dom.Node, off int) (TextPos, bool) {
+	pg.settled()
 	ts := pg.texts()
 	o := int32(off)
 	if pg.textOf == nil {
@@ -259,6 +262,7 @@ func (pg *Page) TextPosOf(n *dom.Node, off int) (TextPos, bool) {
 // DOMPointOf is the place in the DOM a text place is: a text node and a
 // UTF-16 offset in it.
 func (pg *Page) DOMPointOf(p TextPos) (*dom.Node, int, bool) {
+	pg.settled()
 	ts := pg.texts()
 	if p.F < 0 || p.F >= len(ts) {
 		return nil, 0, false
@@ -295,6 +299,7 @@ type CaretStop struct {
 // accepts takes, in order (by line, then along it); a place two nodes
 // share (one's end, the next one's start) is one stop.
 func (pg *Page) CaretStops(accepts func(*dom.Node) bool) []CaretStop {
+	pg.settled()
 	var out []CaretStop
 	for _, h := range pg.allTexts() {
 		f := h.f
@@ -352,6 +357,7 @@ func CaretShape(s *style.Style) string {
 // SetCaret has the page painted with the caret at offset off in text node
 // n (nil: none); it says whether that's shown.
 func (pg *Page) SetCaret(n *dom.Node, off int, c Caret) bool {
+	pg.settled()
 	pg.caret = nil
 	if n == nil {
 		return false

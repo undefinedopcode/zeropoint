@@ -15,6 +15,9 @@ import (
 
 // Layout lays a box tree out.
 type Layout struct {
+	// Late has what's only moved left to be put in its place as it's asked
+	// for (late.go): what's in the page is got at by its methods alone.
+	Late   bool
 	tables int // how deep in tables the layout is
 	Text   *text.System
 	Images Images
@@ -277,7 +280,9 @@ func (l *Layout) Run(root *Box, w, h float32) *Page {
 	}
 	place(root, 0, 0)
 	l.positioned(p)
-	root.settleAll()
+	if !l.Late {
+		root.settleAll()
+	}
 	p.measure()
 	return p
 }

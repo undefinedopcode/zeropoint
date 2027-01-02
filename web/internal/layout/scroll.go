@@ -373,6 +373,8 @@ type escaped struct {
 // each side of b's padding box, in from's own directions: top, right,
 // bottom, left.
 func reach(b, from *Box) (top, right, bottom, left float32) {
+	b.settle() // (only what's in it counts, from it)
+	from.settle()
 	x0, y0, w, h := paddingBox(b)
 	pad := innerPadding(b)
 	if from != b {
@@ -535,6 +537,7 @@ func (ln *Line) held(x float32) float32 {
 
 // each gives add where each thing in x is, with what overflows it.
 func (o *overflow) each(x *Box, add func(extents)) {
+	x.settle()
 	if x.cols != nil {
 		put := add
 		for _, c := range columnsOf(x) {
@@ -689,7 +692,7 @@ func (p *Page) atEdge(b *Box) bool {
 			return true // (it's elsewhere)
 		}
 	}
-	a := new(overflow).of(b)
+	a := new(overflow).of(p.to(b))
 	const eps = 0.01
 	return !a.empty() && (a.b > p.H && a.b >= p.Height-eps || a.r > p.W && a.r >= p.Width-eps || p.Rtl() && a.l < 0 && a.l <= -p.Left+eps)
 }
@@ -700,6 +703,7 @@ func (p *Page) overflow() extents { return p.overflowOf(extents{0, 0, p.W, p.H})
 
 // NaturalSize is how large what's in the page is, whatever its viewport.
 func (p *Page) NaturalSize() (w, h float32) {
+	p.settled()
 	if p.Root == nil {
 		return 0, 0
 	}

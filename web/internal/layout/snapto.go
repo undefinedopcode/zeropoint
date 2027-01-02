@@ -51,6 +51,7 @@ func (s *Snap) Same(o *Snap) bool {
 // SnapOf is how element n's box (nil: the viewport) snaps (nil: it
 // doesn't).
 func (pg *Page) SnapOf(n *dom.Node) *Snap {
+	pg.settled()
 	t := pg.SnapType(n)
 	if t.Axis == "" {
 		return nil
@@ -67,6 +68,7 @@ type Start struct {
 // Starts are the containers with scroll-initial-targets, which they start
 // at (their first), in the order of those.
 func (pg *Page) Starts() []Start {
+	pg.settled()
 	var out []Start
 	pg.eachBox(func(b *Box) bool {
 		if b.Node == nil || b.Anonymous || b.Pseudo != "" || b.Style == nil || seenStyle(b).SaidValue("scroll-initial-target") != "nearest" {

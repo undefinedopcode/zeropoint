@@ -31,6 +31,7 @@ type Content struct {
 // there. whole: of what the page can be scrolled to as well (Seen is 0).
 // natural is a picture's size (0: it isn't here).
 func (pg *Page) Contents(sx, sy float32, whole bool, natural func(url string) (w, h int), f func(Content) bool) (painted bool) {
+	pg.settled()
 	if pg.Root == nil {
 		return false
 	}

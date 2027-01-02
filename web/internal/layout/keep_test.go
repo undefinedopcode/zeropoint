@@ -78,9 +78,11 @@ func TestKeptBoxes(t *testing.T) {
 	if n, err := strconv.Atoi(os.Getenv("ZP_KEEP_SEEDS")); err == nil {
 		seeds = n
 	}
-	reused, bad := 0, 0
+	reused, bad, lates := 0, 0, 0
 	for seed := from; seed < from+seeds && bad < 5; seed++ {
 		p := &randPage{r: rand.New(rand.NewPCG(uint64(seed), 2))}
+		ask := rand.New(rand.NewPCG(uint64(seed), 9))
+		late, asked := ask.IntN(2) == 0, false
 		src := p.keepPage()
 		doc, err := dom.ParseString(src)
 		if err != nil {
@@ -145,7 +147,8 @@ func TestKeptBoxes(t *testing.T) {
 					}
 				}
 			}
-			if page != nil { // (as painting it does)
+			if page != nil && !asked { // (as painting it does)
+				page.settled()
 				seen(page.Root, page)
 			}
 			if n != nil {
@@ -171,17 +174,46 @@ func TestKeptBoxes(t *testing.T) {
 				page.Restyle(st.Changes) // (taken in, or not)
 			}
 			st.Changes = nil
-			if page != nil && !sized {
+			if page != nil && !sized && !asked {
 				if s := page.stale(); s != "" {
 					bad++
 					t.Errorf("seed %d, restyled: %s\n%v", seed, s, log)
 					break
 				}
 			}
-			page = (&Layout{Text: sys, Images: images, Memo: memo}).Lay(doc, nil, env, nil, vw, vh)
+			page = (&Layout{Text: sys, Images: images, Memo: memo, Late: late}).Lay(doc, nil, env, nil, vw, vh)
 			fl := &Layout{Text: sys, Images: images}
 			fresh := fl.Run(buildFor(fl, doc, nil, env, nil), vw, vh)
 			reused += memo.reused
+			// Some of the time it's only asked where a few things are, and
+			// what's late is left so for the steps that follow.
+			if asked = late && ask.IntN(2) == 0; asked {
+				s := ""
+				if page.W != fresh.W || abs32(page.Height-fresh.Height) > 0.001 || abs32(page.Width-fresh.Width) > 0.001 {
+					s = fmt.Sprintf("the page is %vx%v, not %vx%v", page.Width, page.Height, fresh.Width, fresh.Height)
+				}
+				doc.Root.Walk(func(n *dom.Node) bool {
+					if n.Type != dom.ElementNode || s != "" || ask.IntN(5) > 0 {
+						return s == ""
+					}
+					sy := float32(ask.IntN(200))
+					a, ok := page.View(page, 0, sy, vh).Rect(n)
+					b, ok2 := fresh.View(fresh, 0, sy, vh).Rect(n)
+					for i := range a {
+						if ok != ok2 || abs32(a[i]-b[i]) > 0.01 {
+							s = fmt.Sprintf("#%s is at %v (%v), not %v (%v)", n.Attr("id"), a, ok, b, ok2)
+						}
+					}
+					return s == ""
+				})
+				if s != "" {
+					bad++
+					t.Errorf("seed %d, asked: %s\n%v", seed, s, log)
+					break
+				}
+				lates++
+				continue
+			}
 			if s := Differ(page, fresh, 0.001); s != "" {
 				bad++
 				t.Errorf("seed %d: %s\n%v", seed, s, log)
@@ -212,7 +244,7 @@ func TestKeptBoxes(t *testing.T) {
 	if reused < seeds*30 {
 		t.Errorf("only %d boxes kept", reused)
 	}
-	t.Logf("%d boxes kept", reused)
+	t.Logf("%d boxes kept, %d pages left late", reused, lates)
 }
 
 // answersApart asks pg about each of doc's nodes, from their own boxes and
