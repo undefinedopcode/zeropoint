@@ -248,14 +248,15 @@ type scriptEnv struct {
 	timerNest    int // how many timers deep what runs was set
 	rafs         []rafCall
 	events       eventTiming
-	paints       paintWatch  // (zcontentful.go)
-	shifts       shiftWatch  // what moves by itself (zlayoutshift.go)
-	longFn       js.Value    // told of long tasks
-	lockFn       js.Value    // told of its locks (zweblocks.go)
-	lockRoom     string      // whose they are, once it's asked for one
-	frame        frameNote   // the frame under way (zlongframe.go)
-	printLate    bool        // window.print waits for the page to have loaded
-	mqls         []*mediaRef // the MediaQueryLists with change listeners, as they were made
+	paints       paintWatch               // (zcontentful.go)
+	shifts       shiftWatch               // what moves by itself (zlayoutshift.go)
+	longFn       js.Value                 // told of long tasks
+	opaque       map[*dom.Node]*opaqueSet // fields with ranges of their values (opaquerange.go)
+	lockFn       js.Value                 // told of its locks (zweblocks.go)
+	lockRoom     string                   // whose they are, once it's asked for one
+	frame        frameNote                // the frame under way (zlongframe.go)
+	printLate    bool                     // window.print waits for the page to have loaded
+	mqls         []*mediaRef              // the MediaQueryLists with change listeners, as they were made
 	mqlN         int
 	rafID        int
 	svgUsing     int         // how many <use>s deep a bounding box is being worked out

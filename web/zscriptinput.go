@@ -246,8 +246,11 @@ func (e *scriptEnv) setupInput() {
 		return value(n), s.start, s.end
 	}
 	e.editField = func(n *dom.Node, v string, start, end int) {
-		if v != value(n) {
+		if was := value(n); v != was {
 			setValue(n, v)
+			if len(e.opaque) > 0 {
+				e.opaqueEdited(n, diffEdit(was, v, u16ToRunes(v, end)))
+			}
 			if e.edited == nil {
 				e.edited = map[*dom.Node]bool{}
 			}
@@ -327,6 +330,7 @@ func (e *scriptEnv) setupInput() {
 			start, end = min(max(start, 0), len(v)), min(max(end, 0), len(v))
 			out := append(append(append([]uint16{}, v[:start]...), repl...), v[end:]...)
 			setValue(n, string(utf16.Decode(out)))
+			e.envOf(n).opaqueEdited(n, &valueEdit{start, end - start, len(repl)})
 			e.textSels[n] = &textSel{s.start, s.end, s.dir, false} // (where it was: what's told of is a change from that)
 			e.envOf(n).z.tellSelection(n, false)
 			newEnd := start + len(repl)

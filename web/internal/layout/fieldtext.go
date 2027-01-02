@@ -259,3 +259,41 @@ func (f *FieldText) adorn(ts *text.System, texts []Frag, ln *Line, scale float32
 		}
 	}
 }
+
+// Pieces are where the field's text from rune a to b is, from where the text
+// starts: each row's, with the spaces that hang at the end of a broken one,
+// and a new line, apart.
+func (f *FieldText) Pieces(ts *text.System, value string, a, b int) (out [][4]float32) {
+	var top float32
+	at := 0
+	for k, line := range strings.Split(value, "\n") {
+		rs := []rune(line)
+		rows := f.Rows(ts, line, k == 0, 1)
+		start := 0
+		for j, r := range rows {
+			n := r.Line.Runes
+			put := func(from, to int) {
+				from, to = max(from, a-at-start), min(to, b-at-start)
+				if from < to {
+					x0, x1 := r.Line.CaretX(from), r.Line.CaretX(to)
+					out = append(out, [4]float32{min(x0, x1), top + r.CaretTop, max(x0, x1) - min(x0, x1), r.CaretHeight})
+				}
+			}
+			end := n
+			if j < len(rows)-1 {
+				for end > 0 && start+end <= len(rs) && rs[start+end-1] == ' ' {
+					end--
+				}
+			}
+			put(0, end)
+			put(end, n)
+			if last := j == len(rows)-1; last && at+start+n >= a && at+start+n < b && at+start+n < len([]rune(value)) {
+				out = append(out, [4]float32{r.Line.CaretX(n), top + r.CaretTop, 0, r.CaretHeight})
+			}
+			start += n
+			top += r.Height
+		}
+		at += len(rs) + 1
+	}
+	return out
+}

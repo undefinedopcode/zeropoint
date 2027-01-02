@@ -259,6 +259,9 @@ func (z *Zero) fieldTyped(f *zfield, c zp.TextChanged) {
 	if js == nil {
 		return
 	}
+	if len(js.opaque) > 0 {
+		js.opaqueEdited(f.n, diffEdit(cur, v.text, -1))
+	}
 	validityChanged(f.n)
 	js.edited[f.n] = true
 	sels := v.sels

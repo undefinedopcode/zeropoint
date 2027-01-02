@@ -29,7 +29,7 @@
   var isRange = un(Object.prototype.isPrototypeOf);
   function range(v, what) {
     var ok = v !== null && typeof v === "object" && isRange(AR.prototype, v);
-    if (ok) try { ends[0](v); } catch (e) { ok = false; }
+    if (ok && !host.opaqueOf(v)) try { ends[0](v); } catch (e) { ok = false; }
     ok = ok || host.isRange(v); // (another window's)
     if (!ok) throw new TypeError(what + " is not of type 'AbstractRange'.");
     return v;
@@ -50,7 +50,8 @@
     var list = [];
     mapOf.forEach(regs, function (h, name) {
       var s = h[$], rs = [];
-      setOf.forEach(s.set, function (r) { push(rs, host.isRange(r) ? r : [ends[0](r), ends[1](r), ends[2](r), ends[3](r)]); });
+      setOf.forEach(s.set, function (r) { if (!host.opaqueOf(r)) push(rs, // (a field's control draws its text: not highlighted yet)
+        host.isRange(r) ? r : [ends[0](r), ends[1](r), ends[2](r), ends[3](r)]); });
       push(list, [name, s.priority, rs]);
     });
     host.hlSet(list);
@@ -175,9 +176,17 @@
       if (!inner || inner === at) break;
       at = inner;
     }
+    function within(rs) {
+      for (var k = 0; k < rs.length; k++) if (x >= rs[k].left && x < rs[k].right && y >= rs[k].top && y < rs[k].bottom) return true;
+      return false;
+    }
     mapOf.forEach(m, function (h) {
       var s = h[$], hit = [];
       setOf.forEach(s.set, function (r) {
+        if (host.opaqueOf(r)) {
+          if (host.opaqueField(r) === at && within(host.opaqueRects(r, true))) push(hit, r);
+          return;
+        }
         var a = ends[0](r), b = ends[2](r), t = r;
         if (a === b && ends[1](r) === ends[3](r)) return;
         if (a.getRootNode() !== at.getRootNode() || b.getRootNode() !== at.getRootNode()) return;
@@ -186,7 +195,7 @@
           if (!t.intersectsNode(at)) return;
           var rs = t.getClientRects();
         } catch (e) { return; }
-        for (var k = 0; k < rs.length; k++) if (x >= rs[k].left && x < rs[k].right && y >= rs[k].top && y < rs[k].bottom) { push(hit, r); return; }
+        if (within(rs)) push(hit, r);
       });
       if (hit.length) push(out, { h: h, p: s.priority, i: i, r: hit });
       i++;

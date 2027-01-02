@@ -846,6 +846,10 @@ func (e *scriptEnv) finishInterfaces(builtins js.Value) {
 	e.vm.MarkBuiltin("interfaces")
 	var made js.Value
 	e.guardFor(scriptRunLimit, "interfaces", func() error {
+		if e.worker == nil && e.hostObj != nil {
+			e.setupOpaque(e.hostObj)
+			e.vm.Global().Set("__host", e.hostObj.Value())
+		}
 		v, err := e.runBuiltin("interfaces", scriptIfaces)
 		made = v
 		return err

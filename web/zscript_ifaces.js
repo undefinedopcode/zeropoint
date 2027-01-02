@@ -7,6 +7,8 @@
 // it makes rects with.
 (function (g) {
   "use strict";
+  var host = g.__host || {};
+  delete g.__host;
   function illegal(name) {
     var C = { [name]: function () { throw new TypeError("Illegal constructor"); } }[name];
     return C;
@@ -679,11 +681,34 @@
     Object.defineProperty((/Container/.test(k) ? NodeRange : AbstractRange).prototype, k, { enumerable: true, configurable: true, get: { ["get " + k]: function () {
       var v = ranges.get(this);
       if (v) return v[b[1]];
+      if (/Offset/.test(k) && host.opaqueOf && host.opaqueOf(this)) return host.opaqueAt(this, k === "endOffset");
       if (live) return live.call(this);
       throw new TypeError("Illegal invocation");
     } }["get " + k] });
   });
   if (g.Range) delete g.Range.prototype.collapsed;
+  // OpaqueRange: a range of a text field's value (opaquerange.go).
+  if (host.opaqueNew && g.HTMLInputElement) {
+    var OpaqueRange = function OpaqueRange() { throw new TypeError("Failed to construct 'OpaqueRange': Illegal constructor"); }, OP = OpaqueRange.prototype;
+    Object.setPrototypeOf(OP, AbstractRange.prototype);
+    Object.setPrototypeOf(OpaqueRange, AbstractRange);
+    var ops = {
+      disconnect() { host.opaqueDrop(this); },
+      getBoundingClientRect() { return host.opaqueRects(this, false); },
+      getClientRects() { return host.opaqueRects(this, true); }
+    };
+    Object.keys(ops).forEach(function (k) { Object.defineProperty(OP, k, { value: ops[k], writable: true, enumerable: true, configurable: true }); });
+    define("OpaqueRange", OpaqueRange);
+    ["Input", "TextArea"].forEach(function (n) {
+      var I = "HTML" + n + "Element", C = g[I];
+      Object.defineProperty(C.prototype, "createValueRange", { value: { createValueRange(start, end) {
+        if (arguments.length < 2) throw new TypeError("Failed to execute 'createValueRange' on '" + I + "': 2 arguments required, but only " + arguments.length + " present.");
+        var r = Object.create(OP);
+        host.opaqueNew(r, this, start >>> 0, end >>> 0);
+        return r;
+      } }.createValueRange, writable: true, enumerable: true, configurable: true });
+    });
+  }
 
   // (Selection is zscript_editing.js's.)
   // Members that are some elements' (a form control's value, a form's

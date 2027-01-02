@@ -92,6 +92,9 @@ func (e *scriptEnv) watchElements(d *dom.Document) {
 	}
 	d.Removing = e.framesLeaving
 	d.Removed = func(n, from *dom.Node) {
+		if len(e.opaque) > 0 {
+			e.opaqueLeft()
+		}
 		if from.Is(atom.Textarea) && e.textSels[from] != nil {
 			e.fieldState(from) // (what's selected in it can't be past its end)
 		}
