@@ -64,15 +64,10 @@ func (e *scriptEnv) size(n *dom.Node) (w, h float32, ok bool) {
 		return 0, 0, false
 	}
 	pg := e.layoutOf(n)
-	if pg != nil {
-		if _, all, ok := e.inlineBounds(pg.Laid(), n); ok {
-			return all[2], all[3], true
-		}
-	}
-	if c := style.Of(n); pg == nil || r[2] == 0 && r[3] == 0 || c == nil || c.Display.Kind == style.DisplayInline || c.Display.Kind == style.DisplayRuby {
+	if c := style.Of(n); pg == nil || c == nil || c.Display.Kind == style.DisplayInline || c.Display.Kind == style.DisplayRuby {
 		if pg != nil {
-			if at, ok := pg.Laid().Rect(n); ok {
-				r = at
+			if w, h, ok := e.inlineSize(pg.Laid(), n); ok {
+				return w, h, true
 			}
 		}
 		return r[2], r[3], true // nothing laid out, or round an inline's fragments
@@ -263,6 +258,11 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 			return r[i]
 		}
 		pr = laid(p, pr)
+		if pg := e.layoutOf(p); pg != nil { // (an inline's, its first piece's)
+			if x, y, ok := pg.FirstOf(p); ok {
+				pr[0], pr[1] = x, y
+			}
+		}
 		border := float32(0)
 		if c := style.Of(p); c != nil && c.Display.Kind != style.DisplayInline { // (an inline's isn't left out)
 			border = c.Border[3-3*i].Width // left (i 0) or top (i 1)

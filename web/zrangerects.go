@@ -182,16 +182,36 @@ func (e *scriptEnv) inlineBounds(v *layout.View, n *dom.Node) (first, all [4]flo
 	if len(rs) == 0 {
 		return
 	}
-	all = rs[0]
+	return rs[0], around(rs, false), true
+}
+
+// around is what's round rs: the empty ones left out, if any isn't; or with
+// them, but for those with neither width nor height.
+func around(rs [][4]float32, empty bool) [4]float32 {
+	all := rs[0]
 	for _, r := range rs[1:] {
-		if all[2] <= 0 || all[3] <= 0 { // (what's empty isn't in it, if anything else is)
+		if !empty && (all[2] <= 0 || all[3] <= 0) || all[2] <= 0 && all[3] <= 0 {
 			all = r
-		} else if r[2] > 0 && r[3] > 0 {
+		} else if empty && (r[2] > 0 || r[3] > 0) || r[2] > 0 && r[3] > 0 {
 			x0, y0 := min(all[0], r[0]), min(all[1], r[1])
 			all = [4]float32{x0, y0, max(all[0]+all[2], r[0]+r[2]) - x0, max(all[1]+all[3], r[1]+r[3]) - y0}
 		}
 	}
-	return rs[0], all, true
+	return all
+}
+
+// inlineSize is how large inline n is, by all its pieces, empty ones too
+// (offsetWidth and offsetHeight).
+func (e *scriptEnv) inlineSize(v *layout.View, n *dom.Node) (w, h float32, ok bool) {
+	rs := v.Boxes(n)
+	if _, _, ok := e.inlineBounds(v, n); ok {
+		rs = e.inlineRects(v, n, nil)
+	}
+	if len(rs) == 0 {
+		return 0, 0, false
+	}
+	r := around(rs, true)
+	return r[2], r[3], true
 }
 
 // sameFont says whether text in a and b sits on a line alike.

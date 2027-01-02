@@ -226,6 +226,8 @@ type span struct{ a, b float32 }
 // it that orphans and widows keep with it; a box that doesn't split),
 // margins between boxes cut off at a break; and where it must.
 type breaks struct {
+	low, end   float32 // where the last thing in it ends, and with the margin after that
+	lead       float32 // where the first thing in it starts, after its margin
 	mono, gaps []span
 	forced     []float32
 	paras      []para
@@ -481,6 +483,9 @@ func (bk *breaks) at(cur, h, end float32) (stop, next float32) {
 	if end-cur <= h+eps {
 		return end, -1
 	}
+	if end == bk.end && bk.low > cur+eps && bk.low-cur <= h+eps {
+		return bk.low, -1 // (the margin after it all needs no room)
+	}
 	y := cur + h
 	for range 64 {
 		moved := false
@@ -518,7 +523,22 @@ func (bk *breaks) at(cur, h, end float32) (stop, next float32) {
 	if y >= end-eps {
 		return end, -1
 	}
+	if cur < bk.lead-eps && y <= bk.lead+eps {
+		bk.bad = true // (a column of nothing but the margin it all starts with)
+	}
 	return bk.cut(y)
+}
+
+// floatsLow is where the lowest margin of a float in b's flow ends.
+func floatsLow(b *Box, oy float32) (low float32) {
+	for _, c := range b.Children {
+		if y := oy + c.Y; isFloat(c) {
+			low = max(low, y+c.H+c.M[2])
+		} else if c.Kind == Block && !outOfFlow(c) && !bfcRoot(c, false) {
+			low = max(low, floatsLow(c, y))
+		}
+	}
+	return low
 }
 
 // cut is a break at y: a margin there is cut off (what's before ends at
@@ -635,11 +655,22 @@ func balance(b *Box, flowH, ownH float32, n int, cw, gap float32, room func(y fl
 		end = max(end, y)
 	}
 	end = max(end, lowest(b, oy, room != nil))
+	low := max(end, floatsLow(b, oy)) // (a float's margin does need room)
 	if end <= top || room == nil {
 		end = max(end, top+flowH) // (with the margin after it)
 	}
 	flowH = end - top
-	bk := breaks{abs: room != nil, trim: trim}
+	bk := breaks{abs: room != nil, trim: trim, low: low, end: end}
+	if room == nil {
+		for _, c := range b.Children {
+			if !outOfFlow(c) {
+				if c.Kind == Block && len(b.Lines) == 0 && !c.Style.Multicol.Span && !c.spanned {
+					bk.lead = c.Y
+				}
+				break
+			}
+		}
+	}
 	bk.add(b, oy)
 	bk.merge()
 	// fill cuts the content from start to end into columns h tall

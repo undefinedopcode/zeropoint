@@ -1311,6 +1311,7 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 		cursor = c.Y - top + c.H
 		pending = c.bottom
 	}
+	startSplits(b)
 	settle()
 	if atTop {
 		place(oy + top)
@@ -1356,6 +1357,33 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 	}
 	b.below = roomUnder(b, below)
 	return max(0, h)
+}
+
+// startSplits puts the empty start of an inline element that holds a block,
+// beside other blocks of b's, where that block starts: in Chrome they're in a
+// box whose place the block's margin decides.
+func startSplits(b *Box) {
+	split := false
+	for i := 0; i+1 < len(b.Children); i++ {
+		c, next := b.Children[i], b.Children[i+1]
+		if len(next.inInline) == 0 || len(c.inInline) > 0 || !c.Anonymous || c.Kind != Block || !c.selfCollapse || c.H != 0 {
+			continue
+		}
+		if i > 0 && len(b.Children[i-1].inInline) > 0 {
+			continue // (it's between two)
+		}
+		if !split {
+			for _, k := range b.Children { // (all of b's, the lines are its own)
+				split = split || !outOfFlow(k) && !k.Anonymous && len(k.inInline) == 0
+			}
+			if !split {
+				return
+			}
+		}
+		if !slices.ContainsFunc(c.Children, isFloat) { // (which are where they're put)
+			c.Y = max(c.Y, next.Y)
+		}
+	}
 }
 
 func abs32(v float32) float32 {
