@@ -121,6 +121,15 @@ func (n *Node) CloneInto(d *Document, deep bool, fallback *Registry) *Node {
 // innerHTML does), returning the nodes made, in a fragment. Their custom
 // element registry is root's (nil: ctx's).
 func (d *Document) ParseFragment(ctx *Node, s string, root *Node) *Node {
+	if f, ok := d.quickFragment(ctx, s); ok {
+		d.fragmentParsed(f, ctx, root)
+		return f
+	}
+	return d.parseFragment(ctx, s, root)
+}
+
+// parseFragment is ParseFragment by the whole parser.
+func (d *Document) parseFragment(ctx *Node, s string, root *Node) *Node {
 	hctx := &html.Node{Type: html.ElementNode, Data: "body", DataAtom: atom.Body}
 	if ctx != nil && ctx.Type == ElementNode {
 		ns := ctx.Namespace
@@ -141,7 +150,8 @@ func (d *Document) ParseFragment(ctx *Node, s string, root *Node) *Node {
 	}
 	if low := LowerASCII(s); d.Quirks && strings.Contains(low, "<table") || // (a table in a <p> stays there)
 		strings.Contains(low, "<template") && (strings.Contains(low, "<?") || strings.Contains(low, "<svg") || strings.Contains(low, "<math")) ||
-		strings.Contains(low, "<![cdata[") && strings.Contains(low, "&") { // (patches, or what html's parser leaves off at)
+		strings.Contains(low, "<![cdata[") && strings.Contains(low, "&") || // (patches, or what html's parser leaves off at)
+		attrsSorted(low) {
 		return d.SanitizedFragment(ctx, s, root, nil)
 	}
 	f := d.NewFragment()
@@ -452,6 +462,48 @@ func (n *Node) Normalize(each func()) {
 			}
 			each()
 			t.Parent.RemoveChild(x)
+		}
+	}
+}
+
+// attrsSorted says whether s, in lower case, may have a formatting element
+// with more than one attribute: html's parser puts theirs in order by name.
+func attrsSorted(s string) bool {
+	for {
+		i := strings.IndexByte(s, '<')
+		if i < 0 {
+			return false
+		}
+		s = s[i+1:]
+		j := 0
+		for j < len(s) && s[j] >= 'a' && s[j] <= 'z' {
+			j++
+		}
+		if t, ok := quickTags[s[:j]]; s[:j] != "nobr" && (!ok || t.kind != tagFormat && t.kind != tagA) {
+			continue
+		}
+		s = s[j:]
+		e := strings.IndexByte(s, '>')
+		if e < 0 {
+			return false
+		}
+		spaces, equals, quotes := 0, 0, 0
+		for _, c := range []byte(s[:e]) {
+			switch c {
+			case ' ', '\n', '\t', '\r', '\f':
+				spaces++
+			case '/': // (between two, not in an address)
+				if quotes == 0 {
+					spaces++
+				}
+			case '=':
+				equals++
+			case '"', '\'':
+				quotes++
+			}
+		}
+		if spaces > 1 || equals > 1 || quotes&1 != 0 {
+			return true
 		}
 	}
 }

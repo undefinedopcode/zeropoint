@@ -5,7 +5,6 @@
 package htmlstream
 
 import (
-	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -337,12 +336,19 @@ func (p *parser) addText(text string) {
 	})
 }
 
-func attrCompare(a, b Attribute) int {
-	return cmp.Or(
-		cmp.Compare(a.Namespace, b.Namespace),
-		cmp.Compare(a.Key, b.Key),
-		cmp.Compare(a.Val, b.Val),
-	)
+// sameAttrs says whether a and b are the same attributes, in any order (an
+// element has one of a name). They're left in the order they're written in:
+// x/net's parser sorts them, for scripts to see.
+func sameAttrs(a, b []Attribute) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for _, x := range a {
+		if !slices.Contains(b, x) {
+			return false
+		}
+	}
+	return true
 }
 
 // addElement adds a child element based on the current token.
@@ -359,10 +365,6 @@ func (p *parser) addElement() {
 func (p *parser) addFormattingElement() {
 	tagAtom, attr := p.tok.DataAtom, p.tok.Attr
 	p.addElement()
-
-	// In order to optimize the search, we need the attributes to be sorted, so we
-	// can just use slices.Equal.
-	slices.SortFunc(attr, attrCompare)
 
 	// Implement the Noah's Ark clause, but with three per family instead of two.
 	identicalElements := 0
@@ -381,7 +383,7 @@ findIdenticalElements:
 		if n.DataAtom != tagAtom {
 			continue
 		}
-		if !slices.Equal(n.Attr, attr) {
+		if !sameAttrs(n.Attr, attr) {
 			continue findIdenticalElements
 		}
 
@@ -391,11 +393,7 @@ findIdenticalElements:
 		}
 	}
 
-	// Sort the attributes to optimize future identical-element searches.
-	top := p.top()
-	slices.SortFunc(top.Attr, attrCompare)
-
-	p.afe = append(p.afe, top)
+	p.afe = append(p.afe, p.top())
 }
 
 // Section 12.2.4.3.
