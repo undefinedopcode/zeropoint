@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 	"testing"
@@ -107,5 +108,44 @@ func TestTextKeptWhilePanelMoves(t *testing.T) {
 	}
 	if n > 0 {
 		t.Errorf("the text of %d blocks kept, still", n)
+	}
+}
+
+// A line's its block's all across the column it's in, and not past it, as in
+// Chrome: nor is it out of reach in a column that overflows.
+func TestHitBesideColumns(t *testing.T) {
+	env := css.Env{Width: 800, Height: 500, Scale: 1}
+	for _, c := range []struct{ style, text, want string }{
+		{"", "one<br>two<br>three<br>four", "0:a 400:body"},
+		{"position:relative", "one<br>two<br>three<br>four", "0:a 400:body"},
+		{"height:40px", "one<br>two<br>three<br>four<br>five<br>six", "0:a 400:body 420:a 610:body"},
+		{"direction:rtl;margin-left:300px", "one<br>two<br>three<br>four", "0:body 300:a 700:body"},
+		{"padding:0 30px", "one<br>two<br>three<br>four", "0:a 460:body"},
+	} {
+		doc, err := dom.ParseString(`<style>body{margin:0;font:16px/20px sans-serif}</style><div id=a style="columns:2;width:400px;column-gap:20px;` + c.style + `">` + c.text + `</div>`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st := style.New(env)
+		st.LoadDocument(doc, nil, nil)
+		doc.Styles = st
+		st.Compute(doc)
+		pg := (&Layout{Text: sys, Memo: NewMemo()}).Lay(doc, nil, env, nil, 800, 500)
+		for _, y := range []float32{5, 25} {
+			var got []string
+			was := ""
+			for x := float32(0); x < 800; x += 2 {
+				n, _, _ := pg.At(x, y, 0)
+				if n.Type == dom.TextNode {
+					n = n.Parent
+				}
+				if is := cmp.Or(n.Attr("id"), n.Tag); is != was {
+					got, was = append(got, fmt.Sprint(x, ":", is)), is
+				}
+			}
+			if s := strings.Join(got, " "); s != c.want {
+				t.Errorf("%s, %v down: %s, want %s", c.style, y, s, c.want)
+			}
+		}
 	}
 }

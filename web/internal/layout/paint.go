@@ -1426,6 +1426,9 @@ func (pt *painter) recordLines(b *Box) {
 	}
 	ln := b.Lines[i]
 	x, _, w, _ := b.ContentBox()
+	if b.cols != nil {
+		w = b.cols.w // (in the column it's in, not all across them)
+	}
 	if hx := h.x - pt.dx; !(vrect{round(x), 0, round(x+w) - round(x), 1}).has(hx, 0) {
 		return
 	}

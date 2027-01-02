@@ -219,6 +219,8 @@ func (pg *Page) measureExtent(b *Box) inkBox {
 	pg.extentKids(b, b, &in)
 	if b.cols != nil && in.any && !in.all {
 		ctl := in.ctl
+		x, _, _, _ := b.ContentBox() // (the pointer's on a line all across its column: recordLines)
+		in.x0, in.x1 = min(in.x0, x), max(in.x1, x+b.cols.w)
 		in = in.inColumns(b)
 		in.ctl = ctl
 	}
