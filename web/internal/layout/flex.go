@@ -1663,10 +1663,15 @@ func (l *Layout) flexGridPreferred(b *Box) (mn, mx float32) {
 	if h >= 0 {
 		edges(b, 0)
 	}
-	if h >= 0 && isGrid(b) && byAreas(items(b)) {
+	if isGrid(b) && (h >= 0 || slices.ContainsFunc(items(b), isSubgrid)) && byAreas(items(b)) {
+		// (a subgrid may say how tall it is where b doesn't)
 		root, kids, _ := l.engineTree(b, -1, h, h, -1)
 		root.Style.Size[0] = zl.Auto
-		zl.ComputeExact(root, zl.MaxContent, zl.Definite(h))
+		down := zl.MaxContent
+		if h >= 0 {
+			down = zl.Definite(h)
+		}
+		zl.ComputeExact(root, zl.MaxContent, down)
 		defer l.inAreas(root, kids)()
 	}
 	for i, a := range []zl.AvailableSpace{zl.MinContent, zl.MaxContent} {

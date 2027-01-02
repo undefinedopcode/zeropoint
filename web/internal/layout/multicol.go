@@ -721,7 +721,8 @@ func balance(b *Box, flowH, ownH float32, n int, cw, gap float32, room func(y fl
 			}
 		}
 		starts, most := fill(start, end, h)
-		if used = most; even || b.Style.Multicol.Fill == "auto" && final {
+		if used = most; even || b.Style.Multicol.Fill == "auto" && final || ownH >= 0 && len(starts) > n {
+			// (or there's more than there's room for: each is filled)
 			used = max(most, h)
 		}
 		if ownH >= 0 && final {

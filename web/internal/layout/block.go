@@ -1030,13 +1030,13 @@ func through(b *Box) bool {
 }
 
 // firstLine says whether there's a line in b, however deep, for its
-// marker to be on.
+// marker to be on: not one that goes down the page beside it.
 func firstLine(b *Box) bool {
 	if anyLine(b) {
 		return true
 	}
 	for _, c := range b.Children {
-		if c.Kind == Block && !outOfFlow(c) && firstLine(c) {
+		if c.Kind == Block && !outOfFlow(c) && !orthogonal(c) && firstLine(c) {
 			return true
 		}
 	}
@@ -1914,7 +1914,7 @@ func (l *Layout) placeMarker(b *Box, beside func(y float32) (l, r float32)) (dow
 			return false
 		}
 		for _, c := range x.Children {
-			if c.Kind == Block && !outOfFlow(c) {
+			if c.Kind == Block && !outOfFlow(c) && !orthogonal(c) {
 				if cx, cy := x.kidAt(c); find(c, ox+cx, oy+cy) {
 					return true
 				}
@@ -1932,7 +1932,7 @@ func (l *Layout) placeMarker(b *Box, beside func(y float32) (l, r float32)) (dow
 		}
 		if len(b.Lines) == 0 {
 			for _, c := range b.Children {
-				if c.Kind == Block && !outOfFlow(c) && firstLine(c) {
+				if c.Kind == Block && !outOfFlow(c) && !orthogonal(c) && firstLine(c) {
 					_, top = b.kidAt(c)
 					break
 				}

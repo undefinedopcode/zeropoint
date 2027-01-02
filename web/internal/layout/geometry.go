@@ -459,6 +459,24 @@ func (pg *Page) FirstOf(n *dom.Node) (x, y float32, ok bool) {
 	return 0, 0, false
 }
 
+// Split are the pieces element n's box is laid out in, if columns part it,
+// before any transform (nil: it's whole, or an inline one).
+func (pg *Page) Split(n *dom.Node) [][4]float32 {
+	b := pg.BoxOf(n)
+	if b == nil || b.Kind == Inline {
+		return nil
+	}
+	for a := b.Parent; a != nil; a = a.Parent {
+		if a.cols != nil && len(a.cols.pieces) > 1 {
+			if ps := pg.Laid().Boxes(n); len(ps) > 1 {
+				return ps
+			}
+			break
+		}
+	}
+	return nil
+}
+
 // PlaceOf is where n's box (its first part) is laid out, before any
 // transform, as in Places.
 func (pg *Page) PlaceOf(n *dom.Node) (Place, bool) {

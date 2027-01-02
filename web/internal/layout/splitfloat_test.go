@@ -63,11 +63,25 @@ func TestVerticalItemsInTracks(t *testing.T) {
 		{`<div id=a style="display:grid;width:min-content;height:160px;grid-template-rows:1fr 1fr">` + item + `</div>`, 40},
 		{`<div id=a style="display:inline-grid;height:160px;grid-template-rows:repeat(4,1fr)">` + item + `</div>`, 80},
 		{`<div id=a style="display:grid;width:min-content;height:160px"><div style="display:grid;grid-template:160px/subgrid"><div style="display:grid;grid-template:repeat(4,1fr)/subgrid">` + item + `</div></div></div>`, 80},
+		{`<div id=a style="display:grid;width:min-content"><div style="display:grid;grid-template:repeat(4,1fr)/subgrid;height:160px">` + item + `</div></div>`, 80},
 		{`<div id=a style="writing-mode:vertical-rl;display:grid;grid-template-columns:1fr 1fr;height:160px"><div style="font-size:0">` + box + ` ` + box + ` ` + box + ` ` + box + `</div><div></div></div>`, 40},
 	} {
 		p, doc := lay(t, `<body style="margin:0">`+c.html, 300)
 		if r, ok := p.View(p, 0, 0, 400).Rect(doc.ByID("a")); !ok || r[2] != c.w {
 			t.Errorf("%s: %v wide, want %v", c.html, r[2], c.w)
+		}
+	}
+}
+
+// A list item's marker isn't on a line of vertical text in it: it has one
+// of its own, at the item's top.
+func TestMarkerBesideVertical(t *testing.T) {
+	for h, want := range map[string]float32{"60px": 60, "10px": 20} {
+		p, doc := lay(t, `<body style="margin:0;font:14px/20px sans-serif"><div id=a style="display:list-item;margin-left:20px"><div id=b style="writing-mode:vertical-rl;height:`+h+`">a</div></div>`, 300)
+		v := p.View(p, 0, 0, 400)
+		a, _ := v.Rect(doc.ByID("a"))
+		if b, ok := v.Rect(doc.ByID("b")); !ok || b[1] != 0 || a[3] != want {
+			t.Errorf("%s: text at %v in %v high, want %v", h, b[1], a[3], want)
 		}
 	}
 }

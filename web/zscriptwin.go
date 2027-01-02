@@ -72,6 +72,10 @@ func (e *scriptEnv) size(n *dom.Node) (w, h float32, ok bool) {
 		}
 		return r[2], r[3], true // nothing laid out, or round an inline's fragments
 	}
+	if ps := pg.Split(n); ps != nil { // (round all its pieces)
+		r := around(ps, false)
+		return r[2], r[3], true
+	}
 	if p, ok := pg.PlaceOf(n); ok {
 		return p.W, p.H, true
 	}
@@ -247,6 +251,8 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 				r[0], r[1] = first[0], first[1]
 			} else if x, y, ok := pg.FirstOf(n); ok {
 				r[0], r[1] = x, y // (its first line's)
+			} else if ps := pg.Split(n); ps != nil {
+				r[0], r[1] = ps[0][0], ps[0][1] // (its first column's)
 			}
 		}
 		p := offsetParent(n)
@@ -261,6 +267,8 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 		if pg := e.layoutOf(p); pg != nil { // (an inline's, its first piece's)
 			if x, y, ok := pg.FirstOf(p); ok {
 				pr[0], pr[1] = x, y
+			} else if ps := pg.Split(p); ps != nil {
+				pr[0], pr[1] = ps[0][0], ps[0][1]
 			}
 		}
 		border := float32(0)
@@ -291,6 +299,14 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 		}
 		if i == 0 {
 			return w
+		}
+		if pg := e.layoutOf(n); pg != nil && !strings.HasPrefix(b.Style.WritingMode, "vertical") && !strings.HasPrefix(b.Style.WritingMode, "sideways") {
+			if ps := pg.Split(n); ps != nil { // (its pieces' together)
+				h -= b.H
+				for _, p := range ps {
+					h += p[3]
+				}
+			}
 		}
 		return h
 	}
@@ -357,7 +373,7 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 		if i == 0 {
 			return w
 		}
-		return h
+		return max(h, c)
 	}
 	dim(el, "scrollWidth", func(n *dom.Node, r [4]float32) float32 {
 		if view(n) {
