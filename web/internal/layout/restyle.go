@@ -72,7 +72,11 @@ func (pg *Page) Restyle(changes []style.Change) bool {
 				if !paintOnly(p[0], p[1]) || !reflect.DeepEqual(p[0].Content, p[1].Content) {
 					return false
 				}
-				swap[swapKey{nil, p[0]}] = p[1]
+				k := swapKey{nil, p[0]}
+				if p[0] == c.Old.Marker {
+					k.n = c.Node // (items' markers share theirs)
+				}
+				swap[k] = p[1]
 			}
 		}
 	}
@@ -478,8 +482,16 @@ type swapKey struct {
 }
 
 // boxKey is whose style a box has: its element's (a text box, that of
-// what it's in, its slot if it has one), or a pseudo-element's (nil: theirs aren't shared).
+// what it's in, its slot if it has one), or a pseudo-element's (nil: theirs aren't
+// shared, but for markers', which are their items').
 func boxKey(b *Box) swapKey {
+	for p := b; p != nil && (p.Node == nil || p.Pseudo != ""); p = p.Parent {
+		if p.Pseudo == "marker" {
+			return swapKey{p.Node, b.Style}
+		} else if p.Pseudo != "" {
+			break
+		}
+	}
 	switch {
 	case b.Pseudo != "" || b.Node == nil:
 		return swapKey{nil, b.Style}
