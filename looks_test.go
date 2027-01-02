@@ -45,8 +45,8 @@ func TestWithLook(t *testing.T) {
 	if b := Button(&ClassicDarkTheme, "b", "OK"); b.style.BorderColor != ClassicDarkTheme.Border || b.style.Padding != edges([]float32{5, 12}) {
 		t.Fatalf("classic button: %+v", b.style)
 	}
-	// Halo's: a raised face on a hairline, lifted.
-	if b := Button(&DarkTheme, "b", "OK"); b.style.Background != haloRaised(&DarkTheme) || b.style.BorderColor != haloEdge(&DarkTheme) ||
+	// Halo's: a raised face with a lit edge, lifted.
+	if b := Button(&DarkTheme, "b", "OK"); b.style.Background != haloRaised(&DarkTheme) || b.style.BorderStopN != 3 || b.style.BorderWidth != 1 ||
 		!b.style.BgGradient || b.style.BackgroundTo != haloRaisedTo(&DarkTheme) || len(b.style.Shadows) != len(haloLift(&DarkTheme)) || b.style.Padding != edges([]float32{8, 14}) {
 		t.Fatalf("halo button: %+v", b.style)
 	}

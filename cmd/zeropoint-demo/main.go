@@ -32,6 +32,7 @@ var (
 	themeName          = "dark"
 	fontFlag, sizeFlag = "", float32(0)
 	look               = zeropoint.LookZeropoint
+	aura               = "off" // the Shell's wash and floating sidebar (auras)
 )
 
 // setTheme makes t zeropoint's dark or light theme, or the desktop's
@@ -62,6 +63,10 @@ func setTheme(name string) {
 	}
 	shown = shown.WithLook(look)
 }
+
+// auras are aura's values: neither, both, or one of ShellOpts' Wash and
+// FloatSidebar.
+var auras = []string{"off", "both", "sidebar", "wash"}
 
 type session struct{ id, title, sub string }
 
@@ -377,6 +382,7 @@ func view(s *state) *zeropoint.El {
 		content := zeropoint.Col(infoBar(s), main, status)
 		shell := zeropoint.Shell(t, nav(s), zeropoint.ShellOpts{
 			Layout: l.shell, State: &s.sb, TabsWhenClosed: l.tabs,
+			Wash: aura == "both" || aura == "wash", FloatSidebar: aura == "both" || aura == "sidebar",
 			Title: "zeropoint demo", Subtitle: fmt.Sprintf("%d sessions", len(s.sessions)), Toolbar: shellToolbar(s),
 			Inspector: inspector(s), InspectorState: &s.sh.ins,
 			Toaster: toasts, Palette: palette(s),
@@ -426,6 +432,7 @@ func main() {
 	cssFile := flag.String("css", "", "a style sheet to restyle the demo with (see zeropoint.StyleSheet)")
 	theme := flag.String("theme", "dark", `"dark", "light", "style-dark" or "style-light" (the look's own colours), or "desktop" (its colours and fonts)`)
 	lookFlag := flag.String("look", "zeropoint", `the controls' and chrome's shapes: "zeropoint" (Halo), "classic", "mac", "tahoe", "windows", "gnome" or "breeze" (the Look button cycles them)`)
+	flag.StringVar(&aura, "aura", aura, `Halo's Shell layouts' accent wash and floating sidebar: "off", "both", "sidebar" or "wash" (the Aura button cycles them)`)
 	layout := flag.Int("layout", 0, "the window layout to start in: 0 the demo's own, 1-4 the Shell's (the Layout button cycles them)")
 	flag.Parse()
 	fontFlag, sizeFlag = *font, float32(*size)
@@ -557,6 +564,8 @@ func main() {
 					look = zeropoint.Looks[(slices.Index(zeropoint.Looks, look)+1)%len(zeropoint.Looks)]
 					setTheme(themeName)
 					win.SetTheme(t)
+				case ev.ID == "aura":
+					aura = auras[(slices.Index(auras, aura)+1)%len(auras)]
 				case ev.ID == "layout":
 					s.layout = (s.layout + 1) % len(layouts)
 				case ev.ID == "corner":

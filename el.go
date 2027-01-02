@@ -35,7 +35,7 @@ type El struct {
 	// base is the style the element's constructor gave it (a widget's
 	// defaults); what the app sets afterwards is told apart by comparing.
 	// The base* counts are how many state functions are the widget's.
-	base                             Style
+	base Style
 	// clipRoom is how far past its edges (across, and up and down) Clip
 	// lets its children paint: for their shadows.
 	clipRoom                         [2]float32
@@ -503,7 +503,7 @@ func (e *El) Invisible(on bool) *El {
 	}
 	return e
 }
-func (e *El) Clip() *El      { e.style.Clip = true; return e }
+func (e *El) Clip() *El { e.style.Clip = true; return e }
 
 // clipShadows is Clip for a row of buttons: it cuts off what overflows
 // at its ends, and leaves room for their shadows.
@@ -580,7 +580,6 @@ func (e *El) Radius(r float32) *El { e.style.Radius = [4]float32{r, r, r, r}; re
 // Radii rounds each corner: top left, top right, bottom right, bottom left.
 func (e *El) Radii(tl, tr, br, bl float32) *El { e.style.Radius = [4]float32{tl, tr, br, bl}; return e }
 
-// Shadow adds a box shadow.
 // BgGradient fills the background with a gradient from top to bottom:
 // a control lit from above. Background is top and BackgroundTo bottom: a
 // state style that changes both keeps the gradient; one that changes only
@@ -630,6 +629,7 @@ func (e *El) CrossfadeOn(trigger string, d time.Duration) *El {
 	return e
 }
 
+// Shadow adds a box shadow.
 func (e *El) Shadow(s Shadow) *El { e.style.Shadows = append(e.style.Shadows, s); return e }
 
 // bare takes away a field's box (its background, border and shadows), for

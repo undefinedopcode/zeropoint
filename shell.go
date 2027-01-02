@@ -208,6 +208,14 @@ type ShellOpts struct {
 	// Transparency, solid.
 	NoTint    bool
 	NoDivider bool // no line between the sidebar and the content
+	// Wash washes the window's top with the accent, fading down into its
+	// color, behind the toolbar, the sidebar and whatever of the content
+	// has no background of its own (see Wash). FloatSidebar has the
+	// sidebar a panel floating a little inside the window, rather than a
+	// column of it. Either goes without the other: an app whose content is
+	// terminals or pages may want only the sidebar. They're Halo's; other
+	// looks have neither (Tahoe's sidebar always floats).
+	Wash, FloatSidebar bool
 	// Crossfade is the fade between arrangements (sidebar and tabs, one
 	// layout and another): default 180ms, negative none.
 	Crossfade time.Duration
@@ -265,8 +273,17 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 		sbFill, sbBg = sbBg, sbBg.WithAlpha(0)
 		o.SidebarGlass = GlassSidebar
 	}
+	wash, float := o.Wash && t.spec().halo, o.FloatSidebar && t.spec().halo
+	sideFill, tabsBg := sbBg, sbBg // the sidebar's as a column, and behind the tabs
+	if wash && o.SidebarBg.A == 0 {
+		sideFill, tabsBg = sbBg.WithAlpha(0.72), haloWash(t)
+	}
+	floatFill := sbBg
+	if o.SidebarBg.A == 0 {
+		floatFill = haloSideFill(t)
+	}
 	barBg := t.Titlebar // (Tahoe's is the window's: tinted, the window's material shows)
-	if tint {
+	if tint || wash || float {
 		barBg = Transparent
 	}
 	// windowBg makes e the window's background: tinted, or solid c.
@@ -315,6 +332,9 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 	// tog), the title and toolbar, the trailing buttons (if trail).
 	bar := func(lead, tog, trail bool) *El {
 		r := ContentToolbar(t)
+		if float {
+			r.H(Px(haloFloatBar))
+		}
 		if lead {
 			r.Kids(WindowControls(t, Leading))
 		}
@@ -357,6 +377,7 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 	// column is the sidebar beside the content: at its width, a rail, or
 	// none (closed: it's there to animate, but inert).
 	column := func(header *El) *El {
+		fill := sbFill
 		c := Col()
 		if header != nil {
 			c.Kids(header)
@@ -366,17 +387,33 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 		case rail:
 			c.Kids(Rail(st, n, o.Rail))
 			w = RailW
+			if float {
+				w += haloFloatGap
+			}
 		case open:
 			c.Kids(items())
 		default:
 			c.Kids(items())
 			w = 0
 		}
-		c.W(Px(w)).Shrink(0).Clip().Bg(sbBg).Glass(o.SidebarGlass).GlassFallback(sbFill).Inert(!open && !rail).Key("sidebar")
+		c.W(Px(w)).Shrink(0).Clip().Bg(sideFill).Glass(o.SidebarGlass).GlassFallback(fill).Inert(!open && !rail).Key("sidebar")
 		if t.spec().tahoe && w > 0 { // macOS 26: a panel floating inside the window, 8px in
 			c.Bg(Transparent).Glass(GlassNone).Padding(8, 0, 8, 8)
 			panel := Col(c.kids...).Grow(1).MinH(Px(0)).Clip().Bg(sbBg).Glass(o.SidebarGlass).GlassFallback(sbFill).Radius(18).
 				Border(0.5, macSeparator(t)).Shadow(Shadow{Y: 4, Blur: 16, Color: black.WithAlpha(0.08)})
+			c.kids = []*El{panel}
+		}
+		if float {
+			top := float32(haloFloatGap)
+			if o.Layout == ShellInset { // (below the toolbar)
+				top = 0
+			}
+			panel := haloFloat(t, floatFill, c.kids...).Glass(o.SidebarGlass).GlassFallback(fill)
+			c.Bg(Transparent).Glass(GlassNone).Clip().Padding(top, 0, haloFloatGap, haloFloatGap)
+			c.clipRoom = [2]float32{16, 0} // for its shadow
+			if w == 0 {
+				c.clipRoom[0] = 0
+			}
 			c.kids = []*El{panel}
 		}
 		if !s.dragging {
@@ -389,20 +426,20 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 			Draggable().Cursor(CursorResizeCol).Transition(t.Transition).
 			Hover(func(st *Style) { st.Background = t.Border.WithAlpha(0.5) }).
 			Tooltip("Drag to size the sidebar; double-click for the default")
-		if !o.NoDivider && !t.spec().tahoe { // Tahoe's sidebar floats: no line
+		if !o.NoDivider && !t.spec().tahoe && !float { // Tahoe's sidebar floats: no line
 			e.Kids(Col().W(Px(1)).Self(Stretch).Bg(t.Border.WithAlpha(0.6)))
 		}
 		return e
 	}
 	tabRow := func(lead, tog, trail bool) *El {
-		r := Row().H(Px(t.TitleHeight()+4)).Padding(0, 6, 0, 6).Gap(4).Align(Center).Shrink(0).Bg(sbBg).DragsWindow()
+		r := Row().H(Px(t.TitleHeight()+4)).Padding(0, 6, 0, 6).Gap(4).Align(Center).Shrink(0).Bg(tabsBg).DragsWindow()
 		if lead {
 			r.Kids(WindowControls(t, Leading))
 		}
 		if tog {
 			r.Kids(toggle(false))
 		}
-		r.Kids(NavTabs(st, n, NavTabsOpts{Leading: o.TabsLeading, Trailing: o.TabsTrailing, Bg: sbBg}).Grow(1))
+		r.Kids(NavTabs(st, n, NavTabsOpts{Leading: o.TabsLeading, Trailing: o.TabsTrailing, Bg: tabsBg}).Grow(1))
 		if trail {
 			r.Kids(WindowControls(t, Trailing))
 		}
@@ -444,6 +481,9 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 		ibg := o.InspectorBg
 		if ibg.A == 0 {
 			ibg = t.Surface
+			if wash && !ins.Narrow() {
+				ibg = ibg.WithAlpha(0.6)
+			}
 		}
 		if ins.Narrow() {
 			return drawerOver(body, Col(o.Inspector).W(Px(ins.W())).Bg(ibg), ins.ID, true, ins.Drawer)
@@ -491,6 +531,8 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 			h := t.TitleHeight()
 			if t.spec().tahoe {
 				h = t.ToolbarHeight() - 16
+			} else if float {
+				h = haloFloatBar - 2*haloFloatGap
 			}
 			header = Row(WindowControls(t, Leading), Spacer(), toggle(true)).
 				H(Px(h)).Padding(0, 6, 0, 6).Gap(4).Align(Center).Shrink(0).DragsWindow()
@@ -530,6 +572,9 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 	root := Col(body.Key(key).Grow(1).MinH(Px(0))).Grow(1).MinH(Px(0))
 	if d > 0 {
 		root.Crossfade(d)
+	}
+	if wash {
+		root = Wash(t, root).MinH(Px(0))
 	}
 	if o.Palette != nil {
 		root = Stack(root, o.Palette).Grow(1).MinH(Px(0))

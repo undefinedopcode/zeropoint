@@ -1,6 +1,9 @@
 package zeropoint
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 // TestStepper: − and + step the value and send it; the arrow keys too;
 // at an end, its button's inert.
@@ -138,5 +141,66 @@ func TestOnPaper(t *testing.T) {
 	}
 	if e := OnPaper(&th, Checkbox(&th, "c", "", true)); !e.kids[0].style.BgGradient {
 		t.Fatal("a ticked box lost its face")
+	}
+}
+
+// TestAura: a Shell's wash and floating sidebar come separately, in Halo
+// only, and words read on them.
+func TestAura(t *testing.T) {
+	shell := func(th *Theme, wash, float bool) *El {
+		n := Nav{ID: "nav", Selected: "a", Items: []NavItem{{ID: "a", Label: "A"}, {ID: "b", Label: "B"}}}
+		return Shell(th, n, ShellOpts{State: &SidebarState{ID: "s", Open: true, Width: 200}, Wash: wash, FloatSidebar: float}, Col())
+	}
+	var has func(e *El, class string) bool
+	has = func(e *El, class string) bool {
+		return e != nil && (slices.Contains(e.classes, class) || slices.ContainsFunc(e.kids, func(k *El) bool { return has(k, class) }))
+	}
+	tahoe := LookTahoe.Theme(true)
+	for _, c := range []struct {
+		th                     *Theme
+		wash, float            bool
+		wantWash, wantFloating bool
+	}{{&DarkTheme, false, false, false, false}, {&DarkTheme, true, false, true, false}, {&LightTheme, false, true, false, true}, {&tahoe, true, true, false, false}} {
+		e := shell(c.th, c.wash, c.float)
+		if w, f := has(e, "wash"), has(e, "sidebar-panel"); w != c.wantWash || f != c.wantFloating {
+			t.Errorf("%v wash %v float %v: washed %v, floating %v", c.th.Look, c.wash, c.float, w, f)
+		}
+	}
+	// The wash isn't in the way of the sidebar's rows.
+	h := newHarness(t, shell(&DarkTheme, true, true))
+	h.click(h.node("b"))
+	if got := only[Selected](h.events()); len(got) != 1 || got[0].Value != "b" {
+		t.Errorf("clicked a row: %+v", got)
+	}
+	if p := h.node("b"); p.abs.X < haloFloatGap+8 {
+		t.Errorf("row at %v, want inside the panel", p.abs.X)
+	}
+	for name, th := range map[string]*Theme{"dark": &DarkTheme, "light": &LightTheme} {
+		top := haloWash(th)
+		for what, c := range map[string][2]Color{"text": {th.Text, top}, "dim": {th.TextDim, top},
+			"dim, sidebar": {th.TextDim, over(haloSideFill(th), top)}} {
+			if got := c[0].Contrast(c[1]); got < 4.5 {
+				t.Errorf("%s: %s on the wash: contrast %.2f", name, what, got)
+			}
+		}
+	}
+}
+
+// TestRimStates: a button's lit edge gives way to a state's own border
+// color, as its focus's.
+func TestRimStates(t *testing.T) {
+	for name, b := range map[string]*El{"plain": Button(&DarkTheme, "b", "B"), "primary": PrimaryButton(&DarkTheme, "b", "B")} {
+		s := b.style
+		if s.BorderStopN != 3 {
+			t.Fatalf("%s: %d border stops", name, s.BorderStopN)
+		}
+		s.apply(func(s *Style) { s.Background = white })
+		if s.BorderStopN != 3 {
+			t.Errorf("%s: the rim went with the background", name)
+		}
+		s.apply(func(s *Style) { s.BorderColor = white })
+		if s.BorderStopN != 0 || s.BorderColor != white {
+			t.Errorf("%s: the rim stays over a state's border", name)
+		}
 	}
 }

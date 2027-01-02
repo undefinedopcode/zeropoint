@@ -68,6 +68,9 @@ func railItem(t *Theme, nav string, it NavItem, selected bool) *El {
 	fg := t.TextDim
 	if selected {
 		fg = t.Text
+		if t.spec().halo {
+			fg = haloOnTint(t)
+		}
 	}
 	var glyph *El
 	if it.Icon != nil {
@@ -91,11 +94,15 @@ func railItem(t *Theme, nav string, it NavItem, selected bool) *El {
 	if it.Tooltip != "" {
 		tip += "\n" + it.Tooltip
 	}
-	e := Stack(layers...).ID(it.ID).W(Px(40)).H(Px(36)).Radius(t.ControlRadius).Cursor(CursorPointer).
+	// (The stack is inside: the item's role is a tab's, not a stack's.)
+	e := Row(Stack(layers...).Grow(1)).ID(it.ID).W(Px(40)).H(Px(36)).Radius(t.ControlRadius).Cursor(CursorPointer).
 		Transition(t.Transition).Tooltip(tip)
-	if selected {
+	switch {
+	case selected && t.spec().halo:
+		haloSelect(t, e)
+	case selected:
 		e.Bg(t.Accent.WithAlpha(0.22))
-	} else {
+	default:
 		e.Hover(func(s *Style) { s.Background = t.Hover })
 	}
 	e.role, e.optOf, e.optValue = roleTab, nav, it.ID

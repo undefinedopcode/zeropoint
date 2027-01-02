@@ -51,7 +51,6 @@ func haloLift(t *Theme) []Shadow {
 	return []Shadow{
 		{Y: 1, Blur: 2, Color: black.WithAlpha(0.35)},
 		{Y: 3, Blur: 7, Spread: -2, Color: black.WithAlpha(0.3)},
-		{Y: 1, Color: white.WithAlpha(0.1), Inset: true},
 	}
 }
 
@@ -207,10 +206,22 @@ func haloGlow(t *Theme) Shadow {
 	return Shadow{Spread: 3, Color: t.Accent.WithAlpha(0.34)}
 }
 
+// haloRim lights e's edge from above: top along its top, going to middle
+// as it comes round the corners and down the sides, and to bottom. One line
+// all the way round, where a highlight inside the edge would stop short at
+// the corners. The colors are solid: nothing of e is under its border.
+func haloRim(e *El, top, middle, bottom Color) *El {
+	return e.BorderGradient(90, top, middle, bottom)
+}
+
 // haloRaise styles e as a raised face that doesn't answer the pointer:
 // the chosen segment, the active tab.
 func haloRaise(t *Theme, e *El) *El {
-	e.BgGradient(haloRaised(t), haloRaisedTo(t)).Border(1, haloEdge(t))
+	top, bottom := haloRaised(t), haloRaisedTo(t)
+	e.BgGradient(top, bottom).Border(1, haloEdge(t))
+	if !t.IsLight() {
+		haloRim(e, top.Mix(white, 0.14), top.Mix(white, 0.03), bottom)
+	}
 	e.style.Shadows = haloLift(t)
 	return e
 }
@@ -228,6 +239,7 @@ func haloFace(t *Theme, e *El) *El {
 		Hover(func(s *Style) { s.Background, s.BackgroundTo = top.Mix(over, a), bottom.Mix(over, a) }).
 		Active(func(s *Style) {
 			s.Background, s.BackgroundTo = bottom.Mix(press, b), bottom.Mix(press, b)
+			s.BorderColor = haloEdge(t)
 			s.Shadows = haloSink(t)
 		})
 }
@@ -236,10 +248,10 @@ func haloFace(t *Theme, e *El) *El {
 // lit from above, casting a little of itself below.
 func haloLit(e *El, c Color) *El {
 	e.BgGradient(c.Mix(white, 0.07), c.Mix(black, 0.07)).Border(1, c.Mix(black, 0.1))
+	haloRim(e, c.Mix(white, 0.3), c.Mix(white, 0.04), c.Mix(black, 0.12))
 	e.style.Shadows = []Shadow{
 		{Y: 1, Blur: 2, Color: black.WithAlpha(0.25)},
 		{Y: 5, Blur: 12, Spread: -3, Color: c.WithAlpha(0.5)},
-		{Y: 1, Color: white.WithAlpha(0.25), Inset: true},
 	}
 	return e
 }
@@ -251,6 +263,7 @@ func haloPress(e *El, c Color) *El {
 		Hover(func(s *Style) { s.Background, s.BackgroundTo = c.Mix(black, 0.05), c.Mix(black, 0.17) }).
 		Active(func(s *Style) {
 			s.Background, s.BackgroundTo = c.Mix(black, 0.22), c.Mix(black, 0.18)
+			s.BorderColor = c.Mix(black, 0.25)
 			s.Shadows = []Shadow{{Y: 1, Blur: 3, Color: black.WithAlpha(0.35), Inset: true}}
 		})
 }
@@ -281,4 +294,57 @@ func OnPaper(t *Theme, e *El) *El {
 		}
 	}
 	return e
+}
+
+// haloWashH is how far down a window the wash reaches, in logical pixels.
+const haloWashH = 300
+
+// haloWash is the wash's color at the window's top: the window's with
+// some of the accent in it (light, a little brighter for it).
+func haloWash(t *Theme) Color {
+	if t.IsLight() {
+		return t.Window.Mix(white, 0.25).Mix(t.Accent, 0.13)
+	}
+	return t.Window.Mix(t.Accent, 0.25)
+}
+
+// Wash lays content over a wash of the accent, coming down from the top
+// of the window and fading into its color: for a settings or welcome
+// window (a Shell has ShellOpts.Wash). What's in content with a
+// background of its own covers it. It's Halo's: in other looks it's
+// content alone.
+func Wash(t *Theme, content *El) *El {
+	if !t.spec().halo {
+		return content
+	}
+	strip := Col(Col().H(Px(haloWashH)).Shrink(0).BgGradient(haloWash(t), t.Window)).Inert(true).Clip().widget("wash")
+	return Stack(strip, content).Grow(1)
+}
+
+// A floating sidebar's: how far in from the window's edges it is, its
+// corners (the window's, less that), and the height of the toolbar beside
+// it, whose middle its header lines up with.
+const (
+	haloFloatGap = 8
+	haloFloatR   = 12
+	haloFloatBar = 52
+)
+
+// haloSideFill is a floating sidebar's color, over the window's (or its
+// wash, which shows through).
+func haloSideFill(t *Theme) Color {
+	if t.IsLight() {
+		return t.Surface.Mix(white, 0.3).WithAlpha(0.72)
+	}
+	return t.Titlebar.WithAlpha(0.7)
+}
+
+// haloFloat is a floating sidebar's panel, holding kids.
+func haloFloat(t *Theme, fill Color, kids ...*El) *El {
+	e := haloCard(t, Col(kids...)).Bg(fill).Radius(haloFloatR)
+	if t.IsLight() { // the light on its top edge, as on no other white
+		e.Border(1, white.WithAlpha(0.7))
+		e.style.Shadows = append(e.style.Shadows, Shadow{Spread: 1, Color: t.Text.WithAlpha(0.05)})
+	}
+	return e.Grow(1).MinH(Px(0)).Clip().widget("sidebar-panel")
 }
