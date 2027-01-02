@@ -83,7 +83,6 @@ func haloPop(t *Theme) []Shadow {
 	return []Shadow{
 		{Y: 2, Blur: 6, Color: black.WithAlpha(0.32)},
 		{Y: 24, Blur: 52, Spread: -12, Color: black.WithAlpha(0.75)},
-		{Y: 1, Color: white.WithAlpha(0.08), Inset: true},
 	}
 }
 
@@ -98,8 +97,17 @@ func haloPanelBg(t *Theme) Color {
 // haloPanel styles e as a floating panel (its radius is its own).
 func haloPanel(t *Theme, e *El) *El {
 	e.Bg(haloPanelBg(t)).BackdropBlur(18).Border(1, haloEdge(t))
+	if !t.IsLight() {
+		haloPanelRim(e, haloPanelBg(t).WithAlpha(1))
+	}
 	e.style.Shadows = haloPop(t)
 	return e
+}
+
+// haloPanelRim lights a dark panel's or card's edge, c its color: fainter
+// than a button's, it being far bigger.
+func haloPanelRim(e *El, c Color) {
+	haloRim(e, c.Mix(white, 0.17), c.Mix(white, 0.08), c.Mix(white, 0.05))
 }
 
 // haloCard styles e as a card set on the window: the surface's color, a
@@ -115,10 +123,10 @@ func haloCard(t *Theme, e *El) *El {
 		return e
 	}
 	e.Border(1, t.Text.WithAlpha(0.05))
+	haloPanelRim(e, t.Surface)
 	e.style.Shadows = []Shadow{
 		{Y: 1, Blur: 2, Color: black.WithAlpha(0.25)},
 		{Y: 10, Blur: 22, Spread: -8, Color: black.WithAlpha(0.4)},
-		{Y: 1, Color: white.WithAlpha(0.05), Inset: true},
 	}
 	return e
 }
@@ -345,6 +353,9 @@ func haloFloat(t *Theme, fill Color, kids ...*El) *El {
 	if t.IsLight() { // the light on its top edge, as on no other white
 		e.Border(1, white.WithAlpha(0.7))
 		e.style.Shadows = append(e.style.Shadows, Shadow{Spread: 1, Color: t.Text.WithAlpha(0.05)})
+	}
+	if !t.IsLight() {
+		haloPanelRim(e, t.Window.Mix(fill.WithAlpha(1), fill.A))
 	}
 	return e.Grow(1).MinH(Px(0)).Clip().widget("sidebar-panel")
 }
