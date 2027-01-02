@@ -442,13 +442,13 @@ func (pg *Page) RectOf(n *dom.Node) (r [4]float32, ok bool) {
 	return pg.document().round(pg.piecesOf(n))
 }
 
-// FirstOf is where an inline element's first piece is in the document, as
-// RectOf is all of them (ok false: n's box is no inline one).
+// FirstOf is where an inline element's first piece is laid out (ok false: n's
+// box is no inline one).
 func (pg *Page) FirstOf(n *dom.Node) (x, y float32, ok bool) {
 	if b := pg.BoxOf(n); b == nil || b.Kind != Inline {
 		return 0, 0, false
 	}
-	v := pg.document()
+	v := pg.Laid()
 	ps := parted(pg.piecesOf(n))
 	for i := range ps {
 		if ps[i].f == nil {
@@ -537,7 +537,7 @@ func (pt *painter) where(b *Box, inside bool, y float32) where {
 				y -= oy
 			}
 		}
-		if m, moves, ok := transformOf(b); ok && moves {
+		if m, moves, ok := pt.turns(b); ok && moves {
 			at.move(float32(m[2]), float32(m[5]))
 			y += float32(m[5])
 		} else if ok {
@@ -553,7 +553,7 @@ func (pt *painter) where(b *Box, inside bool, y float32) where {
 			// (what turns vertical text turns what's placed from further
 			// out too)
 			for a := b.Parent; a != nil && a != up; a = a.Parent {
-				if m, _, ok := transformOf(a); ok {
+				if m, _, ok := pt.turns(a); ok {
 					at.turn(m)
 					y = a.Y
 				}
@@ -567,6 +567,14 @@ func (pt *painter) where(b *Box, inside bool, y float32) where {
 	return at
 }
 
+// turns is transformOf, for where.
+func (pt *painter) turns(b *Box) (homog, bool, bool) {
+	if pt.flat && !b.vwrap {
+		return identityH, false, false
+	}
+	return transformOf(b)
+}
+
 // View is where a page's elements show: in the view, scrolled to
 // somewhere, or in the document.
 type View struct {
@@ -578,6 +586,13 @@ type View struct {
 // pg, or a part of it measured since (Measure).
 func (pg *Page) View(on *Page, sx, sy, vh float32) *View {
 	return &View{on: on, pt: painter{pg: pg, sx: sx, sy: sy, vh: vh}}
+}
+
+// Laid is a view of all the page as it's laid out: nothing in it scrolled,
+// stuck or transformed (but for what turns vertical text), as offsetLeft
+// and its like have it.
+func (pg *Page) Laid() *View {
+	return &View{on: pg, pt: painter{pg: pg, unscrolled: true, flat: true}}
 }
 
 func (pg *Page) document() *View { return &View{on: pg, pt: painter{pg: pg, unscrolled: true}} }
@@ -797,4 +812,26 @@ func (m homog) round(x, y, w, h float32) (float32, float32, float32, float32) {
 		return 0, 0, 0, 0 // (all at w = 0)
 	}
 	return float32(x0), float32(y0), float32(x1 - x0), float32(y1 - y0)
+}
+
+// Generated are where inline element n's ::before or ::after (pseudo) shows,
+// if it's an inline box too: one for each piece.
+func (v *View) Generated(n *dom.Node, pseudo string) (out [][4]float32) {
+	b := v.on.BoxOf(n)
+	if b == nil || b.Kind != Inline {
+		return nil
+	}
+	i := slices.IndexFunc(b.Children, func(c *Box) bool { return c.Pseudo == pseudo && c.Kind == Inline })
+	in := b.block()
+	if i < 0 || in == nil {
+		return nil
+	}
+	for _, ln := range in.Lines {
+		for j := range ln.Frags {
+			if f := &ln.Frags[j]; f.Kind == FragBox && f.Box == b.Children[i] {
+				out = append(out, v.at(&part{b: in, inside: true, x: f.X, y: f.Y, w: f.W, h: f.H, on: f.Box}))
+			}
+		}
+	}
+	return out
 }

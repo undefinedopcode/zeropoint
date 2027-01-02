@@ -38,6 +38,9 @@ func (e *scriptEnv) viewRect(n *dom.Node) ([4]float32, bool) {
 		return r, false
 	}
 	if v := e.inView(n); v != nil {
+		if _, all, ok := e.inlineBounds(v, n); ok {
+			return all, true
+		}
 		if at, ok := v.Rect(n); ok {
 			return at, true
 		}
@@ -122,6 +125,18 @@ func culled(n *dom.Node, s *style.Style) bool {
 			return false
 		}
 	}
+	// alike says whether what's in it, inline, leaves it culled.
+	alike := func(in *style.Style) bool {
+		return sameFont(&in.Font, &s.Font) && (in.VerticalAlign == (style.VerticalAlign{}) || in.VerticalAlign.Keyword == "baseline") &&
+			in.Margin[1] == (style.Length{}) && in.Margin[3] == (style.Length{})
+	}
+	if c := style.Of(n); c != nil && c.Style == s {
+		for _, p := range []*style.Style{c.Before, c.After} {
+			if p != nil && p.Display.Kind != style.DisplayNone && !p.OutOfFlow() && (p.Display.Kind != style.DisplayInline || !alike(p)) {
+				return false
+			}
+		}
+	}
 	for c := n.FirstChild; c != nil; c = c.Next {
 		cs := style.Of(c)
 		if c.Type != dom.ElementNode || cs == nil || cs.Display.Kind == style.DisplayNone || cs.OutOfFlow() || cs.Float != "" && cs.Float != "none" || c.Tag == "br" {
@@ -129,7 +144,7 @@ func culled(n *dom.Node, s *style.Style) bool {
 		}
 		switch cs.Display.Kind {
 		case style.DisplayInline, style.DisplayRuby, style.DisplayContents:
-			if !sameFont(&cs.Font, &s.Font) || cs.VerticalAlign != (style.VerticalAlign{}) && cs.VerticalAlign.Keyword != "baseline" || atomicInline(c) {
+			if !alike(cs.Style) || atomicInline(c) {
 				return false
 			}
 		default:
@@ -137,6 +152,46 @@ func culled(n *dom.Node, s *style.Style) bool {
 		}
 	}
 	return true
+}
+
+// inlineBounds is where the first of culled inline n's rectangles is, and
+// what's round all of them; ok false if it isn't culled, or nothing in it has
+// a box that's otherwise than n's is.
+func (e *scriptEnv) inlineBounds(v *layout.View, n *dom.Node) (first, all [4]float32, ok bool) {
+	var apart func(n *dom.Node) bool // (in n, which may be culled)
+	apart = func(n *dom.Node) bool {
+		for c := n.FirstChild; c != nil; c = c.Next {
+			if c.Type != dom.ElementNode || c.Tag == "br" {
+				continue
+			}
+			s := style.Of(c)
+			if s == nil || s.Display.Kind == style.DisplayNone || s.OutOfFlow() {
+				continue
+			}
+			if !culled(c, s.Style) || apart(c) {
+				return true
+			}
+		}
+		return false
+	}
+	c := style.Of(n)
+	if c == nil || n.FirstElement() == nil && c.Before == nil && c.After == nil || !culled(n, c.Style) || c.Before == nil && c.After == nil && !apart(n) {
+		return
+	}
+	rs := e.inlineRects(v, n, nil)
+	if len(rs) == 0 {
+		return
+	}
+	all = rs[0]
+	for _, r := range rs[1:] {
+		if all[2] <= 0 || all[3] <= 0 { // (what's empty isn't in it, if anything else is)
+			all = r
+		} else if r[2] > 0 && r[3] > 0 {
+			x0, y0 := min(all[0], r[0]), min(all[1], r[1])
+			all = [4]float32{x0, y0, max(all[0]+all[2], r[0]+r[2]) - x0, max(all[1]+all[3], r[1]+r[3]) - y0}
+		}
+	}
+	return rs[0], all, true
 }
 
 // sameFont says whether text in a and b sits on a line alike.
@@ -156,6 +211,9 @@ func atomicInline(n *dom.Node) bool {
 // inlineRects adds to out the rectangles of what's in inline n, which is
 // culled.
 func (e *scriptEnv) inlineRects(v *layout.View, n *dom.Node, out [][4]float32) [][4]float32 {
+	if c := style.Of(n); c != nil && c.Before != nil {
+		out = append(out, v.Generated(n, "before")...)
+	}
 	for c := n.FirstChild; c != nil; c = c.Next {
 		if c.Type == dom.TextNode {
 			out = append(out, v.Text(c, 0, math.MaxInt32)...)
@@ -165,11 +223,14 @@ func (e *scriptEnv) inlineRects(v *layout.View, n *dom.Node, out [][4]float32) [
 		if c.Type != dom.ElementNode || cs == nil || cs.Display.Kind == style.DisplayNone || cs.OutOfFlow() || cs.Float != "" && cs.Float != "none" || c.Tag == "rt" {
 			continue
 		}
-		if c.Tag != "br" && c.FirstChild != nil && culled(c, cs.Style) {
+		if cs.Display.Kind == style.DisplayContents || c.Tag != "br" && c.FirstChild != nil && culled(c, cs.Style) {
 			out = e.inlineRects(v, c, out)
 			continue
 		}
 		out = append(out, v.Boxes(c)...)
+	}
+	if c := style.Of(n); c != nil && c.After != nil {
+		out = append(out, v.Generated(n, "after")...)
 	}
 	return out
 }

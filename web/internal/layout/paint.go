@@ -43,6 +43,7 @@ type painter struct {
 	apart      *Box
 	grouped    []*style.Style // the inline boxes' whose groups this is in (inlineStack)
 	unscrolled bool           // (where: in the document, not the view)
+	flat       bool           // (with it) where things are laid out, whatever transforms do
 	// cull, in a turned layer, is the view's rectangle (x0, y0, x1, y1)
 	// as what's in the layer is before it's turned: what's outside it
 	// isn't painted (nil: the view).

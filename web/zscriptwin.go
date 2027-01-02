@@ -64,7 +64,17 @@ func (e *scriptEnv) size(n *dom.Node) (w, h float32, ok bool) {
 		return 0, 0, false
 	}
 	pg := e.layoutOf(n)
+	if pg != nil {
+		if _, all, ok := e.inlineBounds(pg.Laid(), n); ok {
+			return all[2], all[3], true
+		}
+	}
 	if c := style.Of(n); pg == nil || r[2] == 0 && r[3] == 0 || c == nil || c.Display.Kind == style.DisplayInline || c.Display.Kind == style.DisplayRuby {
+		if pg != nil {
+			if at, ok := pg.Laid().Rect(n); ok {
+				r = at
+			}
+		}
 		return r[2], r[3], true // nothing laid out, or round an inline's fragments
 	}
 	if p, ok := pg.PlaceOf(n); ok {
@@ -217,7 +227,16 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 	}
 	// offsetLeft and offsetTop are from the offsetParent's padding edge
 	// (the page's, when that's body or there's none).
+	laid := func(n *dom.Node, r [4]float32) [4]float32 { // (its transforms, and what it's in's, left out)
+		if pg := e.layoutOf(n); pg != nil {
+			if at, ok := pg.Laid().Rect(n); ok {
+				return at
+			}
+		}
+		return r
+	}
 	offset := func(n *dom.Node, r [4]float32, i int) float32 {
+		r = laid(n, r)
 		if c := style.Of(n); c != nil && c.Position == "sticky" {
 			// (where it's stuck now; what it's in that sticks is its
 			// offsetParent)
@@ -229,7 +248,9 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 			}
 		}
 		if pg := e.layoutOf(n); pg != nil {
-			if x, y, ok := pg.FirstOf(n); ok {
+			if first, _, ok := e.inlineBounds(pg.Laid(), n); ok {
+				r[0], r[1] = first[0], first[1]
+			} else if x, y, ok := pg.FirstOf(n); ok {
 				r[0], r[1] = x, y // (its first line's)
 			}
 		}
@@ -241,6 +262,7 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 		if !ok {
 			return r[i]
 		}
+		pr = laid(p, pr)
 		border := float32(0)
 		if c := style.Of(p); c != nil && c.Display.Kind != style.DisplayInline { // (an inline's isn't left out)
 			border = c.Border[3-3*i].Width // left (i 0) or top (i 1)
