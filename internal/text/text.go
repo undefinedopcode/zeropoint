@@ -719,6 +719,9 @@ func (s *System) shapeRuns(runes []rune, styles []Run, w Wrap, linesLeft int, mo
 			cfg.Truncator = s.truncator(outs[len(outs)-1].Face, size)
 		}
 	}
+	if !wraps && !w.minContent && cfg.TruncateAfterLines == 0 && oneLine(outs, runes) {
+		return []*Line{s.buildLine(outs, runes, 0, len(runes), size, cfg.Truncator, tabs, turns, above, st.Tab, st.Dir, st.Exact)}
+	}
 	s.wrapper.Prepare(cfg, runes, shaping.NewSliceIterator(outs))
 	var lines []*Line
 	start := 0
@@ -739,6 +742,21 @@ func (s *System) shapeRuns(runes []rune, styles []Run, w Wrap, linesLeft int, mo
 		lines = append(lines, &Line{size: size, carets: []float32{0}})
 	}
 	return lines
+}
+
+// oneLine says whether the shaped runs outs are all of runes, in order, with
+// nothing in them that ends a line: unwrapped, they're a line as they are.
+// (The wrapper looks at each place a line may break, and at all before it
+// each time: a long paragraph takes it longer than the shaping.)
+func oneLine(outs []shaping.Output, runes []rune) bool {
+	at := 0
+	for _, o := range outs {
+		if o.Runes.Offset != at || o.Runes.Count == 0 {
+			return false
+		}
+		at += o.Runes.Count
+	}
+	return at == len(runes) && !slices.ContainsFunc(runes, func(r rune) bool { return r == 0x0b || r == 0x0c || r == 0x2028 })
 }
 
 // sizeIn is a size in 64ths of a pixel; exact text's is cut down to one, as
