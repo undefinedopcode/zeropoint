@@ -297,18 +297,23 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 			// (an input clips its text to its content box along its line)
 			w, h = layout.ContentSize(b)
 		}
+		size, down := h, 1 // (down: the way the page goes)
 		if i == 0 {
-			return w
+			size = w
 		}
-		if pg := e.layoutOf(n); pg != nil && !strings.HasPrefix(b.Style.WritingMode, "vertical") && !strings.HasPrefix(b.Style.WritingMode, "sideways") {
+		c := style.Of(n)
+		if c != nil && c.WritingMode != "" && c.WritingMode != "horizontal-tb" {
+			down = 0
+		}
+		if pg := e.layoutOf(n); i == down && c != nil && pg != nil {
 			if ps := pg.Split(n); ps != nil { // (its pieces' together)
-				h -= b.H
+				size = -c.Border[1-i].Width - c.Border[3-i].Width
 				for _, p := range ps {
-					h += p[3]
+					size += p[2+i]
 				}
 			}
 		}
-		return h
+		return size
 	}
 	dim(el, "clientWidth", func(n *dom.Node, r [4]float32) float32 {
 		if view(n) {
@@ -371,7 +376,7 @@ func (e *scriptEnv) setupGeometry(el, html *js.Object) {
 		}
 		w, h := layout.Extent(b)
 		if i == 0 {
-			return w
+			return max(w, c)
 		}
 		return max(h, c)
 	}
