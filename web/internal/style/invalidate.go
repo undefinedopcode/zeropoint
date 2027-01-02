@@ -62,6 +62,9 @@ type posDep struct {
 	// or gone, changes what ~ joins (a page's <style>s and <script>s
 	// coming and going among its content don't).
 	left *css.Compound
+	// par is the siblings' parent's compound (ul > li:first-child), if
+	// there is one: in a parent that can't match it, nothing changes.
+	par *css.Compound
 }
 
 type invIndex struct {
@@ -75,6 +78,7 @@ type invIndex struct {
 	earlier []posDep            // :last-child, :nth-last-child()…: earlier siblings'
 	has     []dep               // :has() anchors (a child added or removed below or beside them)
 	empty   []dep               // :empty (only those reaching more than the element)
+	par     *css.Compound       // (the compound of the parent of what the one being indexed is of)
 	subj    *css.Compound       // (the subject of the rule being indexed)
 }
 
@@ -166,9 +170,22 @@ func combReach(comb byte) reach {
 // :has() or :nth-child(of S), where its compounds' order doesn't place
 // them).
 func (ix *invIndex) note(c *css.Complex, ctx reach, flat bool) {
-	last := len(c.Compounds) - 1
+	last, outer := len(c.Compounds)-1, ix.par
+	defer func() { ix.par = outer }()
 	for i := range c.Compounds {
 		cp := &c.Compounds[i]
+		switch {
+		case flat:
+			ix.par = nil
+		case i == 0:
+			if last > 0 {
+				ix.par = nil // (else it's of the element it's in the :is() or :not() of)
+			}
+		case c.Combinators[i-1] == '>':
+			ix.par = &c.Compounds[i-1]
+		case c.Combinators[i-1] != '+' && c.Combinators[i-1] != '~': // (siblings have the one)
+			ix.par = nil
+		}
 		r := ctx
 		switch {
 		case i == last && c.Pseudo == "part":
@@ -196,6 +213,7 @@ func (ix *invIndex) note(c *css.Complex, ctx reach, flat bool) {
 			ix.later = append(ix.later, pd)
 		}
 	}
+	ix.par = nil
 	for _, a := range c.PseudoArgs {
 		ix.note(a, ctx, flat) // ::slotted()'s: the slotted element's own
 	}
@@ -287,7 +305,7 @@ func (ix *invIndex) compound(cp *css.Compound, r reach) {
 				}
 			}
 			if forward[s.Name] || backward[s.Name] {
-				pd := posDep{cp: cp, r: r, subj: ix.subj, of: strings.HasSuffix(s.Name, "of-type")}
+				pd := posDep{cp: cp, r: r, subj: ix.subj, par: ix.par, of: strings.HasSuffix(s.Name, "of-type")}
 				switch {
 				case !strings.HasPrefix(s.Name, "nth-"):
 					pd.limit = 1 // first, last, only
@@ -732,7 +750,7 @@ func (st *Styler) ChildrenChanged(p, prev, next, c *dom.Node) {
 	} {
 		ds := dir.ds[:0:0]
 		for _, d := range dir.ds {
-			if d.left == nil || d.left.MayMatch(c) {
+			if (d.left == nil || d.left.MayMatch(c)) && (d.par == nil || p.Type != dom.ElementNode || d.par.MayMatch(p)) {
 				ds = append(ds, d)
 			}
 		}

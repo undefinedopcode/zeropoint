@@ -34,8 +34,7 @@ func (l *Layout) ahead(b *Box, w, ownH float32, fc *floats, cx, by float32) {
 		return // (as wide as it was, with little new on the page: there's little to lay out)
 	}
 	b.aheadW = w
-	n := min(aheadThreads, runtime.GOMAXPROCS(0))
-	if n < 2 {
+	if min(aheadThreads, runtime.GOMAXPROCS(0)) < 2 {
 		return
 	}
 	var todo []*Box
@@ -53,44 +52,17 @@ func (l *Layout) ahead(b *Box, w, ownH float32, fc *floats, cx, by float32) {
 	if len(todo) < aheadRun || boxes < aheadBoxes {
 		return
 	}
-	n = min(n, len(todo))
-	for len(l.crew) < n {
-		l.crew = append(l.crew, l.newHelper())
-	}
 	// (what their layouts note of the boxes they're in stops at them)
 	for _, c := range todo {
 		c.meets, c.ahead = 0, true
 	}
 	tall := l.tall(b) // (asked now: it borrows the boxes round it)
-	var next atomic.Int32
-	var wg sync.WaitGroup
-	step := max(1, len(todo)/(n*8))
-	fails := make([]any, n)
-	work := func(i int) {
-		defer wg.Done()
-		defer func() { fails[i] = recover() }()
-		h := l.crew[i]
-		h.ready(l)
+	fail := l.share(len(todo), func(h *Layout) {
 		if h.tallAs == nil {
 			h.tallAs = map[*Box]float32{}
 		}
 		h.tallAs[b] = tall
-		for {
-			to := int(next.Add(int32(step)))
-			if to-step >= len(todo) {
-				return
-			}
-			for _, c := range todo[to-step : min(to, len(todo))] {
-				h.block(c, w, ownH, false, &floats{}, cx, by)
-			}
-		}
-	}
-	wg.Add(n)
-	for i := 1; i < n; i++ {
-		go work(i)
-	}
-	work(0)
-	wg.Wait()
+	}, func(h *Layout, i int) { h.block(todo[i], w, ownH, false, &floats{}, cx, by) })
 	up := false
 	for _, c := range todo {
 		c.ahead = false
@@ -102,14 +74,92 @@ func (l *Layout) ahead(b *Box, w, ownH float32, fc *floats, cx, by float32) {
 			p.marksUp = true
 		}
 	}
-	for _, h := range l.crew[:n] {
+	if fail != nil {
+		panic(fail) // (on the page's thread, where it's seen to)
+	}
+}
+
+// signAhead signs b's children, whose parent's style's hash is st, before
+// sign does, if there are many.
+func (l *Layout) signAhead(b *Box, st uint64) {
+	if l.helper || !l.laying || l.turned || len(b.Children) < aheadRun || min(aheadThreads, runtime.GOMAXPROCS(0)) < 2 {
+		return
+	}
+	var todo []*Box
+	boxes := 0
+	var count func(c *Box)
+	count = func(c *Box) {
+		boxes++
+		for _, c := range c.Children {
+			if boxes < aheadBoxes && c.sig == 0 {
+				count(c)
+			}
+		}
+	}
+	for _, c := range b.Children {
+		if c.sig == 0 {
+			todo = append(todo, c)
+			if boxes < aheadBoxes {
+				count(c)
+			}
+		}
+	}
+	if len(todo) < aheadRun || boxes < aheadBoxes {
+		return
+	}
+	if fail := l.share(len(todo), nil, func(h *Layout, i int) { h.sign(todo[i], st) }); fail != nil {
+		panic(fail)
+	}
+}
+
+// share has each of n things done by a few threads at once, each with a
+// layout of its own (readied by begin), and returns what one of them
+// panicked with, if any did.
+func (l *Layout) share(n int, begin func(h *Layout), each func(h *Layout, i int)) (fail any) {
+	threads := min(aheadThreads, runtime.GOMAXPROCS(0), n)
+	for len(l.crew) < threads {
+		l.crew = append(l.crew, l.newHelper())
+	}
+	if r := l.roots[0].Node; r != nil {
+		r.FindLang()
+	}
+	var next atomic.Int32
+	var wg sync.WaitGroup
+	step := max(1, n/(threads*8))
+	fails := make([]any, threads)
+	work := func(t int) {
+		defer wg.Done()
+		defer func() { fails[t] = recover() }()
+		h := l.crew[t]
+		h.ready(l)
+		if begin != nil {
+			begin(h)
+		}
+		for {
+			to := int(next.Add(int32(step)))
+			if to-step >= n {
+				return
+			}
+			for i := to - step; i < min(to, n); i++ {
+				each(h, i)
+			}
+		}
+	}
+	wg.Add(threads)
+	for t := 1; t < threads; t++ {
+		go work(t)
+	}
+	work(0)
+	wg.Wait()
+	for _, h := range l.crew[:threads] {
 		l.gather(h)
 	}
 	for _, f := range fails {
 		if f != nil {
-			panic(f) // (on the page's thread, where it's seen to)
+			return f
 		}
 	}
+	return nil
 }
 
 // unfull: c, or what's in it, is laid out to measure, so that what it and
@@ -194,6 +244,7 @@ func (l *Layout) gather(h *Layout) {
 	maps.Copy(m.heights, o.heights)
 	maps.Copy(m.widths, o.widths)
 	maps.Copy(m.lines, o.lines)
+	maps.Copy(m.styles, o.styles)
 	m.hits += o.hits
 	m.lineHits += o.lineHits
 	l.again += h.again

@@ -179,8 +179,13 @@ func (m *Memo) styleHash(s *style.Style) uint64 {
 		return h
 	}
 	h, ok := m.oldStyles[s]
+	if o := m.over; !ok && o != nil {
+		if h, ok = o.styles[s]; !ok {
+			h, ok = o.oldStyles[s]
+		}
+	}
 	if !ok {
-		h = hashValue(0x5717e, reflect.ValueOf(s).Elem())
+		h = hashStyle(s)
 	}
 	m.styles[s] = h
 	return h
@@ -396,6 +401,7 @@ func (l *Layout) sign(b *Box, parentStyle uint64) uint64 {
 	if b.Marker != nil {
 		h = mix(h, l.sign(b.Marker, st))
 	}
+	l.signAhead(b, st)
 	for _, c := range b.Children {
 		h = mix(h, l.sign(c, st))
 	}

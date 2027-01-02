@@ -1,11 +1,13 @@
 package style
 
 import (
+	"fmt"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -161,12 +163,42 @@ func TestReachIndex(t *testing.T) {
 	}
 }
 
+var placedSeeds = 120
+
+// placedPage has rules that go by where an element is in its parent, by
+// what the parent is: a few, picked by seed (of many, one covers for another).
+func placedPage(seed uint64) string {
+	rng := rand.New(rand.NewPCG(seed, 5))
+	var b strings.Builder
+	b.WriteString("<!doctype html><style>")
+	sels := []string{".a > :first-child", ".b > .c:last-child", "div > p:nth-child(2)", "section > :not(:first-child)", ".a > :is(.b, .c):nth-child(odd)",
+		".c > b + .a:last-child", ".a > .b ~ :nth-child(3)", ".b > span ~ p + :first-of-type", ":is(.a > .b, .c):only-child", ":where(.b > :last-child) .a", ".a:not(.b > :first-child)",
+		".c > :nth-child(2 of .a)", ".a:has(> :first-child.b)", ".b > :has(.c:last-child)", ".a > .b:first-child > :last-child", "div.b > :nth-last-of-type(2)", ".a > :not(.b > :first-child):nth-child(2)",
+		"body > :first-child .c", ".c > :empty:last-child", ".a > :not(:is(.b + :nth-child(2)))", "details > :first-of-type", ".a .b > :only-of-type",
+		".a > .b :first-child", ".b > .a :nth-child(2)", ".c > :is(.a :last-child)", ".a > .b:not(.c :first-child)", ".c > :nth-child(2 of .b > .a)",
+		".a > :is(.c:first-child .b)", ".b > :not(.a:last-child .c)", ".a > :is(div:first-child .b)", ".a > :nth-child(2 of :is(.b > :first-child, .b:first-child .c))", ".a > :nth-child(1 of div:first-child .b)", ".c > :nth-child(1 of .b:first-child)"}
+	for i := range 3 {
+		sel := sels[rng.IntN(len(sels))]
+		fmt.Fprintf(&b, "%s{%s} ", sel, []string{"color:rgb(%d,0,0)", "margin:%dpx", "padding:%dpx", "width:%dpx"}[i%4])
+	}
+	p := b.String()
+	for i := 1; strings.Contains(p, "%d"); i++ {
+		p = strings.Replace(p, "%d", strconv.Itoa(i), 1)
+	}
+	return p + `</style><div class=a><p class=b>x</p><b class=c>y</b><p class=a></p><section class=b><span>1</span><p class=c>2</p><b>3</b></section></div>` +
+		`<div class=b><span class=a><b class=b>1</b></span><p class=c><b></b><i class=a></i></p></div><details><summary>s</summary><p>t</p></details><section class="a c"><p class=b></p><p></p><p></p></section>` +
+		`<ul><li class=c><div><p></p><div class=a><i class=b></i><i class=b><u></u></i></div></div><div class=a><b class=b></b></div></li><li><div class=b><div class=c><i class=c></i><i class=b></i></div></div></li></ul>`
+}
+
 // TestInvalidationRandom makes random changes to the corpus pages
 // (classes, attributes, children added and removed, text) and checks
 // that restyling what they reach gives what styling the page afresh
 // does.
 func TestInvalidationRandom(t *testing.T) {
 	files, _ := filepath.Glob("../../testdata/corpus/*.html")
+	for i := range placedSeeds {
+		files = append(files, "placed "+strconv.Itoa(i))
+	}
 	classRe := regexp.MustCompile(`\.([a-zA-Z_][\w-]*)`)
 	attrs := []string{"hidden", "disabled", "open", "checked", "selected", "data-x", "lang", "dir", "title", "href", "required", "readonly", "placeholder", "type"}
 	tags := []string{"div", "span", "li", "p", "b", "a", "input", "section", "em"}
@@ -176,13 +208,22 @@ func TestInvalidationRandom(t *testing.T) {
 		if strings.Contains(f, "shadow") {
 			continue // (serializing drops declarative shadow roots)
 		}
-		src, err := os.ReadFile(f)
+		var src []byte
+		var err error
+		seed, rounds := uint64(1), 12
+		if n, ok := strings.CutPrefix(f, "placed "); ok {
+			rounds = 60
+			seed, err = strconv.ParseUint(n, 10, 64)
+			src = []byte(placedPage(seed))
+		} else {
+			src, err = os.ReadFile(f)
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
 		name := filepath.Base(f)
 		t.Run(name, func(t *testing.T) {
-			rng := rand.New(rand.NewPCG(1, uint64(len(src))))
+			rng := rand.New(rand.NewPCG(seed, uint64(len(src))))
 			var classes []string
 			seen := map[string]bool{}
 			for _, m := range classRe.FindAllStringSubmatch(string(src), -1) {
@@ -206,7 +247,7 @@ func TestInvalidationRandom(t *testing.T) {
 				return out
 			}
 			pick := func(ns []*dom.Node) *dom.Node { return ns[rng.IntN(len(ns))] }
-			for round := 0; round < 12; round++ {
+			for round := 0; round < rounds; round++ {
 				var did []string
 				for range 4 {
 					els := elements()

@@ -2950,7 +2950,7 @@
       if (s.status === "loaded") s.res(f);
       return s;
     }
-    function fail(s, why) { s.status = "error"; s.rej(why || new DOMException("A network error occurred.", "NetworkError")); }
+    function fail(s, why) { s.status = "error"; s.rej(why || exception("A network error occurred.", "NetworkError")); }
     class FontFace {
       constructor(family, source, descriptors) {
         if (family === made) { init(this, source, true); return; }

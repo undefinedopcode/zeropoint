@@ -48,6 +48,10 @@ func (d *Document) metaLang() string {
 	return d.lang
 }
 
+// FindLang has what Lang falls back on found now, not when it's first asked
+// for: before a few threads ask.
+func (n *Node) FindLang() { n.doc.metaLang() }
+
 // LangSaid takes in what n, a <meta> its document met or that changed,
 // says its language is; whether that's news.
 func (n *Node) LangSaid() bool {
