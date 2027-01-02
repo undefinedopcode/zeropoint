@@ -202,7 +202,9 @@ func TestJointHistory(t *testing.T) {
 	}, all: `<!doctype html>x`}, "https://e.com/")
 	z.Settle(testText, 800, 600, time.Second)
 	eval(t, z, `var n0 = history.length, mk = s => { const f = document.createElement("iframe"); f.src = s; f.onload = () => log.push("LOAD " + f.contentWindow.location.search); document.body.append(f); return f };
-		var at = () => [a, b].map(f => f.contentWindow.location.search + f.contentWindow.location.hash).join(" ") + " top" + location.hash + " +" + (history.length - n0) + " [" + log.splice(0) + "]"; var a = mk("/x?a1"), b = mk("/x?b1"); 0`)
+		// (two frames loading at once: either may be done first)
+		var told = () => { const l = log.splice(0), loads = l.filter(x => x.startsWith("LOAD")).sort(); return l.map(x => x.startsWith("LOAD") ? loads.shift() : x) };
+		var at = () => [a, b].map(f => f.contentWindow.location.search + f.contentWindow.location.hash).join(" ") + " top" + location.hash + " +" + (history.length - n0) + " [" + told() + "]"; var a = mk("/x?a1"), b = mk("/x?b1"); 0`)
 	rest := func() {
 		for i := 0; i < 5; i++ {
 			z.Settle(testText, 800, 600, 100*time.Millisecond)
