@@ -3,7 +3,6 @@ package interp
 import (
 	"math"
 	"slices"
-	"sort"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/object"
@@ -146,43 +145,80 @@ func (rt *Runtime) sortValues(vals []value.Value, cmp value.Value) ([]value.Valu
 			defined = append(defined, v)
 		}
 	}
-	var err *Throw
-	less := func(x, y value.Value) bool {
-		if err != nil {
-			return false
+	if !cmp.IsUndefined() {
+		if th := rt.sortByAsking(defined, cmp, false, timSort); th != nil {
+			return nil, th
 		}
-		if !cmp.IsUndefined() {
-			r, th := rt.Call(cmp, value.Undefined, []value.Value{x, y})
-			if th != nil {
-				err = th
-				return false
-			}
-			f, th := rt.toFloat(r)
-			if th != nil {
-				err = th
-			}
-			return f < 0
-		}
-		sx, th := rt.ToString(x)
-		if th != nil {
-			err = th
-			return false
-		}
-		sy, th := rt.ToString(y)
-		if th != nil {
-			err = th
-			return false
-		}
-		return atom.Compare(sx, sy) < 0
-	}
-	sort.SliceStable(defined, func(i, j int) bool { return less(defined[i], defined[j]) })
-	if err != nil {
-		return nil, err
+	} else if th := rt.sortByString(defined); th != nil {
+		return nil, th
 	}
 	for ; undefs > 0; undefs-- {
 		defined = append(defined, value.Undefined)
 	}
 	return defined, nil
+}
+
+// sortByAsking sorts vals with sort, which goes by whether cmp, a page's
+// function, says less than none of two (or, more, more than none).
+func (rt *Runtime) sortByAsking(vals []value.Value, cmp value.Value, more bool, sort func([]value.Value, func(x, y value.Value) (bool, bool)) bool) *Throw {
+	var err *Throw
+	args := make([]value.Value, 2)
+	keeps := fnOfValue(cmp).code == nil // (a script's copies them)
+	sort(vals, func(x, y value.Value) (bool, bool) {
+		var r value.Value
+		if keeps {
+			args = make([]value.Value, 2)
+		}
+		args[0], args[1] = x, y
+		if r, err = rt.Call(cmp, value.Undefined, args); err != nil {
+			return false, false
+		}
+		if r.IsInt() {
+			n := r.AsInt()
+			return n < 0 && !more || n > 0 && more, true
+		}
+		var f float64
+		f, err = rt.toFloat(r)
+		return f < 0 && !more || f > 0 && more, err == nil
+	})
+	return err
+}
+
+// sortByString sorts vals by what they are as strings, made once for each,
+// unless there are objects, whose toString pages hear.
+func (rt *Runtime) sortByString(vals []value.Value) *Throw {
+	var err *Throw
+	if slices.ContainsFunc(vals, func(v value.Value) bool { return isObject(v) || v.Kind() == value.KindSymbol }) {
+		timSort(vals, func(x, y value.Value) (bool, bool) {
+			sx, th := rt.ToString(x)
+			if err = th; th != nil {
+				return false, false
+			}
+			sy, th := rt.ToString(y)
+			if err = th; th != nil {
+				return false, false
+			}
+			return atom.Compare(sx, sy) < 0, true
+		})
+		return err
+	}
+	type named struct {
+		s *atom.String
+		v value.Value
+	}
+	ns := make([]named, len(vals))
+	for i, v := range vals {
+		s, th := rt.ToString(v)
+		if th != nil {
+			return th
+		}
+		ns[i] = named{s, v}
+	}
+	slices.SortStableFunc(ns, func(x, y named) int { return atom.Compare(x.s, y.s) })
+	for i := range ns {
+		vals[i] = ns[i].v
+	}
+	return nil
 }
 
 // flatten is FlattenIntoArray: it returns the next target index.

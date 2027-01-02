@@ -4,7 +4,7 @@ import (
 	"encoding/binary"
 	"math"
 	"math/big"
-	"sort"
+	"slices"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/object"
@@ -650,13 +650,24 @@ func (rt *Runtime) taSorted(t *typedArray, n int, cmp value.Value) ([]value.Valu
 	}
 	if cmp.IsUndefined() {
 		if t.kind.big() {
-			sort.SliceStable(vals, func(i, j int) bool { return value.BigIntOf(vals[i]).Cmp(value.BigIntOf(vals[j])) < 0 })
+			slices.SortFunc(vals, func(x, y value.Value) int { return value.BigIntOf(x).Cmp(value.BigIntOf(y)) })
 		} else {
-			sort.SliceStable(vals, func(i, j int) bool { return taLess(vals[i].Float64(), vals[j].Float64()) })
+			slices.SortFunc(vals, func(x, y value.Value) int {
+				switch a, b := x.Float64(), y.Float64(); {
+				case taLess(a, b):
+					return -1
+				case taLess(b, a):
+					return 1
+				}
+				return 0
+			})
 		}
 		return vals, nil
 	}
-	return rt.sortValues(vals, cmp)
+	if th := rt.sortByAsking(vals, cmp, true, mergeSort); th != nil {
+		return nil, th
+	}
+	return vals, nil
 }
 
 func (rt *Runtime) setupTypedArrays() {
