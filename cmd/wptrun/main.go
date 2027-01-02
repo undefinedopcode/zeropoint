@@ -452,6 +452,11 @@ func startChild() *childProc {
 	if *refsOn {
 		// (coloured edges differ with what's beside the text)
 		cmd.Env = append(cmd.Env, "ZEROPOINT_TEXT=gray")
+		if os.Getenv("AMD_DEBUG") == "" {
+			// (its compressed targets have a pixel blended twice now and
+			// then, one frame in 500: enough to fail a test at random)
+			cmd.Env = append(cmd.Env, "AMD_DEBUG=nodcc")
+		}
 	}
 	errs := &tailWriter{n: 64 << 10}
 	cmd.Stderr = errs // (the page's console, kept only for a crash's panic)
