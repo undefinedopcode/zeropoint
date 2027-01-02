@@ -22,6 +22,8 @@ type shareKey struct {
 	cw, ch *dom.Node
 	// tag is an element's whose display is its own to say (ownDisplay).
 	tag string
+	// pseudo is the pseudo-element of it that's styled, parent its own style.
+	pseudo string
 }
 
 type shareItem struct {
@@ -30,7 +32,7 @@ type shareItem struct {
 }
 
 func (st *Styler) shareKeyOf(n *dom.Node, es []entry, parent *Style, root bool) (shareKey, bool) {
-	k := shareKey{parent: parent, root: root, top: n.State&dom.InTop != 0, n: len(es), h: 14695981039346656037}
+	k := shareKey{parent: parent, root: root, pseudo: st.pseudoName, top: n.State&dom.InTop != 0, n: len(es), h: 14695981039346656037}
 	if st.cont.units && len(st.cont.sizes) > 0 {
 		k.cw, k.ch = st.unitContainers(n)
 	}

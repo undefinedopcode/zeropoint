@@ -1576,6 +1576,14 @@ func (st *Styler) pseudoStyle(n *dom.Node, name string, el *Style) *Style {
 	if len(es) == 0 {
 		return nil
 	}
+	if name == "marker" {
+		// (a list's items have mostly the one style, and so have their markers)
+		st.pseudoName = name
+		s := st.sharedStyle(n, es, el, false)
+		if st.pseudoName = ""; s != nil {
+			return s
+		}
+	}
 	s := st.computePseudo(n, name, es, el)
 	itemized(s, el, name)
 	switch name {
@@ -1588,7 +1596,11 @@ func (st *Styler) pseudoStyle(n *dom.Node, name string, el *Style) *Style {
 		}
 		attrContent(n, s)
 	case "marker":
-		st.fixMarker(s, el)
+		if st.fixMarker(s, el); s.Content == nil && len(s.AltItems) == 0 {
+			st.pseudoName = name
+			st.share(n, es, el, false, s)
+			st.pseudoName = ""
+		}
 	case "placeholder": // (these aren't for it to say)
 		s.WritingMode, s.Direction, s.TextOrientation = el.WritingMode, el.Direction, el.TextOrientation
 	}
