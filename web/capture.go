@@ -859,29 +859,25 @@ func (e *scriptEnv) captureOrigin() string {
 	return u.Scheme + "://" + u.Host
 }
 
-// setFeaturePolicy keeps a page's Permissions-Policy header's say over
-// what it and its frames may use.
-func (z *Zero) setFeaturePolicy(values []string) {
-	m := parsePolicy(values, func(string) bool { return true })
-	z.featPolicy.Store(&m)
-}
-
 // policyAllows says whether a page's own Permissions-Policy lets it use
 // feature (with none said, it may: the default's its own origin).
-func (z *Zero) policyAllows(feature string) bool { return z.policyAllowsAt(feature, z.pageURL()) }
+func (z *Zero) policyAllows(feature string) bool { return z.policyAllowsAt(feature, z.featureURL()) }
 
 // policyAllowsAt is policyAllows for a document at at (a frame of z's).
 func (z *Zero) policyAllowsAt(feature string, at *url.URL) bool {
 	p := z.featPolicy.Load()
-	if p == nil {
-		return true
-	}
-	list, ok := (*p)[feature]
+	return p == nil || z.listAllows(p.lists, feature, at)
+}
+
+// listAllows says whether lists, of z's page, let a document at at use
+// feature.
+func (z *Zero) listAllows(lists map[string][]string, feature string, at *url.URL) bool {
+	list, ok := lists[feature]
 	if !ok {
 		return true
 	}
 	for _, m := range list {
-		if m == "*" || m == "self" && sameSiteURL(at, z.pageURL()) || policyMatch(m, at) {
+		if m == "*" || m == "self" && sameSiteURL(at, z.featureURL()) || policyMatch(m, at) {
 			return true
 		}
 	}
@@ -917,7 +913,7 @@ func policyMatch(m string, u *url.URL) bool {
 // for the document f shows: said, whether it names it; ok, whether it
 // may.
 func (f *Zero) frameAllow(allow, feature string) (ok, said bool) {
-	mine, parent := f.pageURL(), f.host.parent
+	mine, parent := f.featureURL(), f.host.parent
 	for _, d := range strings.Split(allow, ";") {
 		w := strings.Fields(d)
 		if len(w) == 0 || w[0] != feature {
@@ -931,7 +927,7 @@ func (f *Zero) frameAllow(allow, feature string) (ok, said bool) {
 			case "*":
 				ok = true
 			case "'self'", "self":
-				ok = ok || sameSiteURL(mine, parent.pageURL())
+				ok = ok || sameSiteURL(mine, parent.featureURL())
 			case "'src'", "src":
 				src, err := url.Parse(parent.resolve(f.host.el.Attr("src")))
 				ok = ok || err != nil || src.Host == "" || f.host.el.HasAttr("srcdoc") || sameSiteURL(mine, src)
@@ -957,17 +953,26 @@ func (z *Zero) featureAllowed(feature string, all bool) bool {
 		return false
 	}
 	for f := z; f.host != nil; f = f.host.parent {
-		if !f.host.parent.policyAllows(feature) || !f.host.parent.policyAllowsAt(feature, f.pageURL()) {
+		if !f.host.parent.policyAllows(feature) || !f.host.parent.policyAllowsAt(feature, f.featureURL()) {
 			return false
 		}
-		mine, theirs := f.pageURL(), f.host.parent.pageURL()
+		mine, theirs := f.featureURL(), f.host.parent.featureURL()
 		same := mine != nil && theirs != nil && mine.Scheme == theirs.Scheme && mine.Host == theirs.Host
-		allow, said := f.frameAllow(f.host.el.Attr("allow"), feature)
+		allow, said := f.frameAllow(f.allowNoted(), feature)
 		if said && !allow || !said && !same && !all {
 			return false
 		}
 	}
 	return true
+}
+
+// allowNoted is frame f's iframe's allow attribute, as it was when f's
+// document was made: changed since, it's for the next.
+func (f *Zero) allowNoted() string {
+	if e := f.js; e != nil && !e.closed && e.fs.noted {
+		return e.fs.allow
+	}
+	return f.host.el.Attr("allow")
 }
 
 // frameFeature is featureAllowed for the document iframe n's src names

@@ -76,7 +76,7 @@ func (e *scriptEnv) setupPointerLock() {
 		}
 		return js.Null
 	})
-	host.SetOperation("wakeAllowed", 0, func(js.Call) js.Value { return js.Str(e.wakeAllowed()) })
+	host.SetOperation("wakeAllowed", 0, func(c js.Call) js.Value { return js.Str(e.wakeAllowed(c.Arg(0).Truthy())) })
 	host.SetOperation("wakeState", 0, func(js.Call) js.Value {
 		if e.z.perms != nil && e.z.perms.State(e.captureOrigin(), "screen-wake-lock") == "denied" || !e.z.featureAllowed("screen-wake-lock", false) {
 			return js.Str("denied")
@@ -355,12 +355,13 @@ func (e *scriptEnv) fullyActive() bool {
 	}
 }
 
-// wakeAllowed is why the document can't have a screen wake lock, or "".
-func (e *scriptEnv) wakeAllowed() string {
+// wakeAllowed is why the document can't have a screen wake lock, or ""
+// (asked: a script asks now, and it's told of).
+func (e *scriptEnv) wakeAllowed(asked bool) string {
 	switch {
 	case !e.fullyActive():
 		return "The document is not active"
-	case !e.z.featureAllowed("screen-wake-lock", false):
+	case asked && !e.useFeature("screen-wake-lock", false) || !asked && !e.z.featureAllowed("screen-wake-lock", false):
 		return "Access to Screen Wake Lock features is disallowed by permissions policy"
 	case e.z.fsTop().unseen:
 		return "The requesting page is not visible"

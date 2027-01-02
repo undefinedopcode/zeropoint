@@ -319,6 +319,9 @@
   var ReportBody = reportClass("ReportBody", null, []);
   var CSPViolationReportBody = reportClass("CSPViolationReportBody", ReportBody, ["documentURL", "referrer", "blockedURL", "effectiveDirective", "originalPolicy",
     "sourceFile", "sample", "disposition", "statusCode", "lineNumber", "columnNumber"]);
+  // (an interface not there to be seen)
+  var PolicyBody = reportClass("PermissionsPolicyViolationReportBody", ReportBody, ["featureId", "sourceFile", "lineNumber", "columnNumber", "disposition", "message", "allowAttribute", "srcAttribute"]);
+  delete g.PermissionsPolicyViolationReportBody;
   reportClass("IntegrityViolationReportBody", ReportBody, ["documentURL", "blockedURL", "destination", "reportOnly"]);
   // Report: an interface whose name isn't there to be seen, as in Chrome.
   function reportKind() { }
@@ -337,8 +340,11 @@
     var body = new CSPViolationReportBody(making);
     priv.set(body, { documentURL: ev.documentURI, referrer: ev.referrer, blockedURL: ev.blockedURI, effectiveDirective: ev.effectiveDirective, originalPolicy: ev.originalPolicy,
       sourceFile: ev.sourceFile || null, sample: ev.sample, disposition: ev.disposition, statusCode: ev.statusCode, lineNumber: ev.lineNumber || null, columnNumber: ev.columnNumber || null });
+    told("csp-violation", body);
+  }
+  function told(type, body) {
     var r = Object.create(Report);
-    priv.set(r, { type: "csp-violation", url: g.document.URL, body: body });
+    priv.set(r, { type: type, url: g.document.URL.split("#")[0], body: body });
     if (kept.length < 100) kept.push(r);
     watching.forEach(function (s) { deliver(s, r); });
   }
@@ -353,13 +359,18 @@
     }, 0);
   }
   if (g.document) g.document.addEventListener("securitypolicyviolation", violated, true);
+  if (g.document && engine.featureTold) engine.featureTold(function (v) {
+    var body = new PolicyBody(making);
+    priv.set(body, v);
+    told("permissions-policy-violation", body);
+  });
   class ReportingObserver {
     constructor(callback, options) {
       need(1, arguments.length, "construct 'ReportingObserver'");
       if (typeof callback !== "function") throw new TypeError("Failed to construct 'ReportingObserver': parameter 1 is not of type 'Function'.");
       priv.set(this, { self: this, callback: callback, queue: [], types: options && options.types !== undefined ? Array.from(options.types, String) : null, buffered: !!(options && options.buffered) });
     }
-    disconnect() { var s = st(this, ReportingObserver); watching.delete(s); s.queue = []; }
+    disconnect() { watching.delete(st(this, ReportingObserver)); } // (it still hears of what came before)
     observe() {
       var s = st(this, ReportingObserver);
       watching.add(s);

@@ -132,14 +132,27 @@ func parsePermissionsPolicy(values []string) map[string][]string {
 // parsePolicy is a Permissions-Policy header's allowlists, of the
 // features keep keeps: camera=(), microphone=(self), geolocation=*.
 func parsePolicy(values []string, keep func(string) bool) map[string][]string {
-	out := map[string][]string{}
+	out, _ := parsePolicyEnds(values, keep)
+	return out
+}
+
+// parsePolicyEnds is parsePolicy, with the names of where each feature's
+// violations are to be told (its report-to), if it says.
+func parsePolicyEnds(values []string, keep func(string) bool) (out map[string][]string, ends map[string]string) {
+	out, ends = map[string][]string{}, map[string]string{}
 	for _, v := range values {
 		for _, item := range splitOutside(v, ',') {
 			k, list, ok := strings.Cut(strings.TrimSpace(item), "=")
 			if !ok || !keep(k) {
 				continue
 			}
-			list = strings.TrimSpace(list)
+			parts := splitOutside(list, ';') // (what's after the list are parameters)
+			list = strings.TrimSpace(parts[0])
+			for _, p := range parts[1:] {
+				if name, v, _ := strings.Cut(strings.TrimSpace(p), "="); name == "report-to" {
+					ends[k] = strings.Trim(v, `"`)
+				}
+			}
 			if list == "*" {
 				out[k] = []string{"*"}
 				continue
@@ -151,7 +164,7 @@ func parsePolicy(values []string, keep func(string) bool) map[string][]string {
 			out[k] = allow
 		}
 	}
-	return out
+	return out, ends
 }
 
 // delegated are the hints a delegate-ch's content names, lower-case: it

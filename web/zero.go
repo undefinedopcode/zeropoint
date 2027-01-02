@@ -314,15 +314,15 @@ type Zero struct {
 	formTurn              int                    // how many forms have been sent to it
 	moves                 int                    // changes of its address by scripts since movesSince (mayMove)
 	movesSince            time.Time
-	focusMoves            int                                 // how many times the focus has moved
-	refPolicy             atomic.Pointer[string]              // its page's referrer policy ("" the default)
-	featPolicy            atomic.Pointer[map[string][]string] // its page's Permissions-Policy (capture.go's features')
-	pageHints             atomic.Pointer[hintPrefs]           // the top page's client hints
-	viewNow               atomic.Pointer[hintView]            // what they say of its window
-	prefDark, prefReduced atomic.Bool                         // dark and reduced motion, for client hints
-	pastCache             atomic.Bool                         // a hard reload is loading (ReloadPastCache)
-	linkEl                *dom.Node                           // the link last found under the pointer (its rel and referrerpolicy)
-	frameAnc              atomic.Pointer[[]*url.URL]          // the pages its frame's in, nearest first (frameFetcher)
+	focusMoves            int                          // how many times the focus has moved
+	refPolicy             atomic.Pointer[string]       // its page's referrer policy ("" the default)
+	featPolicy            atomic.Pointer[featPolicies] // its page's Permissions-Policy (capture.go's features')
+	pageHints             atomic.Pointer[hintPrefs]    // the top page's client hints
+	viewNow               atomic.Pointer[hintView]     // what they say of its window
+	prefDark, prefReduced atomic.Bool                  // dark and reduced motion, for client hints
+	pastCache             atomic.Bool                  // a hard reload is loading (ReloadPastCache)
+	linkEl                *dom.Node                    // the link last found under the pointer (its rel and referrerpolicy)
+	frameAnc              atomic.Pointer[[]*url.URL]   // the pages its frame's in, nearest first (frameFetcher)
 	// gone is its having been closed: painted once more, before the app
 	// takes it from its window, it doesn't start the page's scripts again.
 	gone bool

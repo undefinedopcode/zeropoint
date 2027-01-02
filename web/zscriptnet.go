@@ -372,6 +372,10 @@ func (e *scriptEnv) setupNet() {
 	})
 	// feature(name, all, iframe): whether the document (or an iframe's)
 	// may use it; all: every origin's may, unless told not.
+	// useFeature(name, everyone's): feature, for a script that's about to use
+	// it (useFeature). featureTold(fn): fn's told what's reported.
+	host.SetOperation("useFeature", 2, func(c js.Call) js.Value { return js.Bool(e.useFeature(c.Arg(0).String(), c.Arg(1).Truthy())) })
+	host.SetOperation("featureTold", 1, func(c js.Call) js.Value { e.featureFn = c.Arg(0); return js.Undefined })
 	host.SetOperation("feature", 3, func(c js.Call) js.Value {
 		if n := e.nodeOf(c.Arg(2)); n != nil {
 			return js.Bool(e.frameFeature(n, c.Arg(0).String(), c.Arg(1).Truthy()))
@@ -381,7 +385,7 @@ func (e *scriptEnv) setupNet() {
 	// featureList(name): the origins the page's header gives it to.
 	host.SetOperation("featureList", 1, func(c js.Call) js.Value {
 		if p := e.z.featPolicy.Load(); p != nil {
-			if l, ok := (*p)[c.Arg(0).String()]; ok {
+			if l, ok := p.lists[c.Arg(0).String()]; ok {
 				return js.Str(strings.Join(l, " "))
 			}
 		}

@@ -27,10 +27,11 @@ import (
 type blobEntry struct {
 	data  []byte
 	ctype string
-	env   *scriptEnv   // the runtime that made it
-	csp   []*cspPolicy // its page's, which a page of it has too
-	part  string       // the partition it was made in (blobPart)
-	gone  bool         // revoked: only what was under way has it
+	env   *scriptEnv    // the runtime that made it
+	csp   []*cspPolicy  // its page's, which a page of it has too
+	part  string        // the partition it was made in (blobPart)
+	feat  *featPolicies // and its say over features
+	gone  bool          // revoked: only what was under way has it
 }
 
 // blobGrace is how long a revoked URL's contents are kept, for what was
@@ -55,7 +56,7 @@ func (e *scriptEnv) newBlobURL(data []byte, ctype string) string {
 	if blobURLs.m == nil {
 		blobURLs.m = map[string]*blobEntry{}
 	}
-	blobURLs.m[u] = &blobEntry{data: data, ctype: ctype, env: e, part: e.blobPart(), csp: slices.Clip(e.csp)}
+	blobURLs.m[u] = &blobEntry{data: data, ctype: ctype, env: e, part: e.blobPart(), feat: e.z.featPolicy.Load(), csp: slices.Clip(e.csp)}
 	blobURLs.Unlock()
 	return u
 }

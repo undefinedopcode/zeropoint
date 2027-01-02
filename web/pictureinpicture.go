@@ -246,8 +246,8 @@ func (e *scriptEnv) pipCheck(n *dom.Node, asked bool) string {
 	switch m := e.mediaUIs[n]; {
 	case n == nil || !e.fullyActive():
 		return "InvalidStateError|Document is detached"
-	case !e.z.featureAllowed("picture-in-picture", true):
-		return `SecurityError|Access to the feature "picture-in-picture" is disallowed by Permissions Policy.`
+	case asked && !e.useFeature("picture-in-picture", true) || !asked && !e.z.featureAllowed("picture-in-picture", true):
+		return `SecurityError|Access to the feature "picture-in-picture" is disallowed by permissions policy.`
 	case e.z.top().pipOpen == nil:
 		return "NotSupportedError|Picture-in-Picture is not available."
 	case m == nil || m.ready < 1:

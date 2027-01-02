@@ -88,7 +88,7 @@
     if (this !== wl) return P.reject(new TypeError("Illegal invocation"));
     type = arguments[0] === undefined ? "screen" : String(arguments[0]);
     if (type !== "screen") return P.reject(new TypeError("Failed to execute 'request' on 'WakeLock': The provided value '" + type + "' is not a valid enum value of type WakeLockType."));
-    var bad = host.wakeAllowed();
+    var bad = host.wakeAllowed(true);
     if (bad) return P.reject(new DOMException("Failed to execute 'request' on 'WakeLock': " + bad, bad === inactive ? "InvalidStateError" : "NotAllowedError"));
     return new P(function (res, rej) {
       micro(function () {

@@ -10218,7 +10218,7 @@
       var body = b ? b.body : "";
       if (x.sync) {
         x.told = true;
-        var r = host.feature("sync-xhr", true) ? host.requestSync(req, body, x.timeout) : { error: "not allowed" };
+        var r = host.useFeature("sync-xhr", true) ? host.requestSync(req, body, x.timeout) : { error: "not allowed" };
         x.sending = false;
         if (r.error) {
           xhrStop(x);
@@ -11914,7 +11914,8 @@
     constructor(token) { if (token !== $$make) throw new TypeError("Illegal constructor"); this[$$gen] = 0; }
     getCurrentPosition(success, error) {
       if (typeof success !== "function") throw new TypeError("Failed to execute 'getCurrentPosition' on 'Geolocation': parameter 1 is not of type 'Function'.");
-      if (typeof error === "function") host.task(function () { error(new GeolocationPositionError($$make, 1, "User denied Geolocation")); });
+      var may = host.useFeature("geolocation", false);
+      if (typeof error === "function") host.task(function () { error(new GeolocationPositionError($$make, 1, may ? "User denied Geolocation" : "Geolocation has been disabled in this document by permissions policy.")); });
     }
     watchPosition(success, error) {
       if (typeof success !== "function") throw new TypeError("Failed to execute 'watchPosition' on 'Geolocation': parameter 1 is not of type 'Function'.");

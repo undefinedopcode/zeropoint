@@ -596,6 +596,7 @@
       if (!kinds.length) throw new TypeError("Failed to execute 'getUserMedia' on 'MediaDevices': At least one of audio and video must be requested");
       if (!active()) throw new DOMException("The document is not fully active.", "InvalidStateError");
       var perms = kinds.map(function (k) { return kindPerm[k]; });
+      if (!perms.slice().reverse().every(function (p) { return host.useFeature(p, false); })) { reject(permDenied()); return; } // (the camera's told of first)
       if (perms.some(function (p) { return call("state", p) === "denied"; })) { reject(permDenied()); return; }
       var devs = devices();
       if (kinds.some(function (k) { return !devs.some(function (d) { return d.kind === k; }); })) {

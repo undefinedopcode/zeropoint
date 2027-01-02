@@ -960,7 +960,13 @@ func (z *Zero) fetchPage(ctx context.Context, u *url.URL, o navOpts, sheets *she
 		ref = r.sent.Get("Referer")
 	}
 	z.setPolicy(parseReferrerPolicy(r.Header.Values("Referrer-Policy")))
-	z.setFeaturePolicy(r.Header.Values("Permissions-Policy"))
+	features := headerFeatures(r.Header)
+	if u.Scheme == "blob" {
+		if b, ok := blobAt(u); ok && b.feat != nil {
+			features = b.feat // (its maker's)
+		}
+	}
+	z.featPolicy.Store(features)
 	if nf := z.netFetcher(); nf != nil && z.host == nil {
 		z.pageHints.Store(nf.hints.pagePrefs(r.URL, r.Header))
 		z.mu.Lock()

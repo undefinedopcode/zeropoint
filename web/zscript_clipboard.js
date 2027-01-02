@@ -93,7 +93,7 @@
     var self = this;
     return new Promise(function (resolve, reject) {
       check(self, "read");
-      var denied = notAllowed("Read permission denied.");
+      var denied = notAllowed(host.useFeature("clipboard-read", false) ? "Read permission denied." : "The Clipboard API has been blocked because of a permissions policy applied to the current document. See https://crbug.com/414348233 for more details.");
       host.clipRead(false, function (strs, picture) {
         if (!strs) return reject(denied);
         var data = {}, any = false;
@@ -107,7 +107,7 @@
     var self = this;
     return new Promise(function (resolve, reject) {
       check(self, "readText");
-      var denied = notAllowed("Read permission denied.");
+      var denied = notAllowed(host.useFeature("clipboard-read", false) ? "Read permission denied." : "The Clipboard API has been blocked because of a permissions policy applied to the current document. See https://crbug.com/414348233 for more details.");
       host.clipRead(true, function (strs) {
         if (!strs) return reject(denied);
         var t = strs.find(function (s) { return s[0] === "text/plain"; });

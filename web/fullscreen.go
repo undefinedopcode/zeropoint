@@ -10,6 +10,8 @@ package web
 // and fullscreenerror fire, in the next animation frame (fsTick).
 
 import (
+	"golang.org/x/net/html/atom"
+
 	_ "embed"
 
 	zp "github.com/undefinedopcode/zeropoint"
@@ -97,11 +99,11 @@ func (z *Zero) fsAllowed(allowAttrs string, allowFS bool) bool {
 		return false
 	}
 	for f := z; f.host != nil; f = f.host.parent {
-		if !f.host.parent.policyAllows("fullscreen") || !f.host.parent.policyAllowsAt("fullscreen", f.pageURL()) {
+		if !f.host.parent.policyAllows("fullscreen") || !f.host.parent.policyAllowsAt("fullscreen", f.featureURL()) {
 			return false
 		}
 		el := f.host.el
-		attrs, fs := el.Attr("allow"), el.HasAttr("allowfullscreen")
+		attrs, fs := f.allowNoted(), el.HasAttr("allowfullscreen")
 		if f == z {
 			attrs, fs = allowAttrs, allowFS
 		}
@@ -112,7 +114,7 @@ func (z *Zero) fsAllowed(allowAttrs string, allowFS bool) bool {
 		if said || fs {
 			continue
 		}
-		mine, theirs := f.pageURL(), f.host.parent.pageURL()
+		mine, theirs := f.featureURL(), f.host.parent.featureURL()
 		if mine == nil || theirs == nil || mine.Scheme != theirs.Scheme || mine.Host != theirs.Host {
 			return false
 		}
@@ -136,6 +138,22 @@ func (e *scriptEnv) fsNoteAllowed() {
 	if h := e.z.host; h != nil && h.el != nil {
 		e.fs.allow, e.fs.allowFS = h.el.Attr("allow"), h.el.HasAttr("allowfullscreen")
 	}
+}
+
+// fsWhy is why n can't be fullscreen, as Chrome puts it: "" if it isn't for
+// what it is, nor where.
+func (e *scriptEnv) fsWhy(n *dom.Node) string {
+	switch {
+	case n == nil || e.fsReady(n):
+		return ""
+	case !n.Connected():
+		return "Element is not connected"
+	case n.Is(atom.Dialog):
+		return "Dialog elements are invalid"
+	case !e.fsMay():
+		return "Disallowed by permissions policy"
+	}
+	return "Permissions check failed"
 }
 
 // fsReady is the spec's "fullscreen element ready check".
@@ -204,7 +222,9 @@ func (e *scriptEnv) fsRequest(n *dom.Node, done func(msg string)) string {
 	if o == nil || !o.fsActive() {
 		return "Failed to execute 'requestFullscreen' on 'Element': Document not active"
 	}
-	failed := !o.fsReady(n) || !o.z.activatedHere()
+	o.toldFeature("fullscreen", o.fsMay())
+	why := o.fsWhy(n)
+	failed := why != "" || !o.z.activatedHere()
 	if !failed {
 		o.z.consumeActivation()
 		o.z.fsWindow(true)
@@ -212,7 +232,10 @@ func (e *scriptEnv) fsRequest(n *dom.Node, done func(msg string)) string {
 	o.fsQueue(func() {
 		if failed || !o.fsReady(n) {
 			o.fs.events = append(o.fs.events, fsEvent{"fullscreenerror", n})
-			done("Failed to execute 'requestFullscreen' on 'Element': Permissions check failed")
+			if why == "" {
+				why = "Permissions check failed"
+			}
+			done(why)
 			o.z.fsSyncWindow()
 			return
 		}

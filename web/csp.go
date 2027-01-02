@@ -352,19 +352,7 @@ func (e *scriptEnv) cspTelling(vs []cspViolation, target *dom.Node, what string)
 			status = t.status
 		}
 	}
-	file, line, col := "", 0, 0
-	for _, f := range e.vm.CaptureStack(8) {
-		if f.IsEval && f.Line > 0 && !strings.Contains(f.File, ":") {
-			line, col = f.Line, f.Col // (code that gave itself a name, no URL)
-			break
-		}
-		if strings.Contains(f.File, ":") && f.Line > 0 { // (else one of ours)
-			if file, line, col = e.errorFile(f.File), f.Line, f.Col; strings.HasPrefix(f.File, "eval at ") {
-				file = f.ScriptName
-			}
-			break
-		}
-	}
+	file, line, col := e.scriptPlace()
 	if line == 0 && target != nil && e.d != nil && e.d.dom != nil {
 		// (the page's own script: where it is there)
 		if at := e.d.dom.ScriptPos[target]; at[0] > 0 {

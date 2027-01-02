@@ -251,6 +251,7 @@ type scriptEnv struct {
 	paints       paintWatch               // (zcontentful.go)
 	shifts       shiftWatch               // what moves by itself (zlayoutshift.go)
 	longFn       js.Value                 // told of long tasks
+	featureFn    js.Value                 // told of features used that may not be (policyreport.go)
 	opaque       map[*dom.Node]*opaqueSet // fields with ranges of their values (opaquerange.go)
 	lockFn       js.Value                 // told of its locks (zweblocks.go)
 	lockRoom     string                   // whose they are, once it's asked for one
