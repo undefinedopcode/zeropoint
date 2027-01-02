@@ -49,10 +49,9 @@
   }
 
   // ------------------------------------------------------- Web Locks --
-  // navigator.locks: named locks, exclusive or shared, granted in the
-  // order asked for, each held until its callback's promise settles.
-  // (One manager per agent: same-origin documents and workers don't
-  // share them yet.)
+  // navigator.locks: named locks, exclusive or shared, that the origin's
+  // windows and workers share; who has which is the engine's to say
+  // (zweblocks.go).
   if (g.isSecureContext) {
     var LockManager = illegal("LockManager"), Lock = illegal("Lock");
     var LMP = LockManager.prototype, LP = Lock.prototype;
@@ -63,41 +62,43 @@
     });
     Object.defineProperty(LP, Symbol.toStringTag, { value: "Lock", configurable: true });
     Object.defineProperty(LMP, Symbol.toStringTag, { value: "LockManager", configurable: true });
-    var held = [], queue = []; // requests: {name, mode, cb, resolve, reject, lock, released, signal}
     var clientId = (g.crypto && g.crypto.randomUUID) ? g.crypto.randomUUID() : String(Math.random()).slice(2);
     function err(what, name, msg) { return new DOMException("Failed to execute '" + what + "' on 'LockManager': " + msg, name); }
-    function grantable(r) {
-      for (var i = 0; i < held.length; i++) if (held[i].name === r.name && (r.mode === "exclusive" || held[i].mode === "exclusive")) return false;
-      for (var j = 0; j < queue.length && queue[j] !== r; j++) if (queue[j].name === r.name) return false;
-      return true;
+    // wrong is why locks can't be used here, as a promise rejected (null: they can).
+    function wrong(what) {
+      var s = host.lockState();
+      if (!s) return null;
+      return Promise.reject(s === "SecurityError" ? new DOMException("Access to the Locks API is denied in this context.", s) : err(what, s, "The document is not active."));
     }
-    function release(r) {
-      var i = held.indexOf(r);
-      if (i >= 0) held.splice(i, 1);
-      process();
-    }
-    function grant(r) {
-      var lock = Object.create(LP);
-      lockInfo.set(lock, { name: r.name, mode: r.mode });
-      r.lock = lock;
-      held.push(r);
-      // the callback runs a task later; the lock's held until what it
-      // returns settles
-      g.setTimeout(function () {
-        if (r.stolen) return;
-        var v;
-        try { v = r.cb(lock); } catch (e) { release(r); r.reject(e); return; }
-        Promise.resolve(v).then(function (x) { if (!r.stolen) { release(r); r.resolve(x); } },
-          function (e) { if (!r.stolen) { release(r); r.reject(e); } });
-      }, 0);
-    }
-    function process() {
-      for (var i = 0; i < queue.length; ) {
-        var r = queue[i];
-        if (grantable(r)) { queue.splice(i, 1); grant(r); }
-        else i++;
+    // (a name may be no text, with half a character in it: the engine has
+    // those by their units)
+    function coded(s) { return s.isWellFormed() ? "s" + s : "u" + Array.from({ length: s.length }, function (_, i) { return s.charCodeAt(i).toString(16); }).join(); }
+    function named(s) { return s.charAt(0) === "s" ? s.slice(1) : String.fromCharCode.apply(null, s.slice(1).split(",").map(function (x) { return parseInt(x, 16); })); }
+    var asked = new Map(); // id -> {name, mode, cb, resolve, reject, given}
+    host.lockTold(function (id, what) {
+      var r = asked.get(id);
+      if (!r) return;
+      if (what === "stolen") {
+        asked.delete(id);
+        r.reject(new DOMException("Lock broken by another request with the 'steal' option.", "AbortError"));
+        return;
       }
-    }
+      var lock = null, v;
+      r.given = true;
+      if (what === "given") {
+        lock = Object.create(LP);
+        lockInfo.set(lock, { name: r.name, mode: r.mode });
+      }
+      function over(settle) {
+        return function (x) {
+          if (!asked.delete(id)) return; // (it was stolen)
+          if (lock) host.lockDrop(id);
+          settle(x);
+        };
+      }
+      try { v = r.cb(lock); } catch (e) { over(r.reject)(e); return; }
+      Promise.resolve(v).then(over(r.resolve), over(r.reject));
+    });
     def(LMP, "request", function request(name, options, cb) {
       if (this !== locks) return Promise.reject(new TypeError("Illegal invocation"));
       if (arguments.length < 2) return Promise.reject(new TypeError("Failed to execute 'request' on 'LockManager': 2 arguments required, but only " + arguments.length + " present."));
@@ -107,6 +108,8 @@
       name = String(name);
       var mode = options.mode === undefined ? "exclusive" : String(options.mode);
       if (mode !== "exclusive" && mode !== "shared") return Promise.reject(new TypeError("Failed to execute 'request' on 'LockManager': Failed to read the 'mode' property from 'LockOptions': The provided value '" + mode + "' is not a valid enum value of type LockMode."));
+      var no = wrong("request");
+      if (no) return no;
       var ifAvailable = !!options.ifAvailable, steal = !!options.steal, signal = options.signal;
       if (name.charAt(0) === "-") return Promise.reject(err("request", "NotSupportedError", "Names cannot start with '-'."));
       if (steal && ifAvailable) return Promise.reject(err("request", "NotSupportedError", "The 'steal' and 'ifAvailable' options cannot be used together."));
@@ -115,37 +118,24 @@
       if (signal != null && !host.abort.of(signal)) return Promise.reject(new TypeError("Failed to execute 'request' on 'LockManager': Failed to read the 'signal' property from 'LockOptions': Failed to convert value to 'AbortSignal'."));
       if (signal != null && signal.aborted) return Promise.reject(signal.reason);
       return new Promise(function (resolve, reject) {
-        var r = { name: name, mode: mode, cb: cb, resolve: resolve, reject: reject };
-        if (steal) {
-          held.filter(function (h) { return h.name === name; }).forEach(function (h) {
-            h.stolen = true;
-            held.splice(held.indexOf(h), 1);
-            h.reject(new DOMException("Lock broken by another request with the 'steal' option.", "AbortError"));
-          });
-          grant(r);
-          return;
-        }
-        queue.push(r);
-        if (ifAvailable && !grantable(r)) {
-          queue.splice(queue.indexOf(r), 1);
-          g.setTimeout(function () {
-            var v;
-            try { v = cb(null); } catch (e) { reject(e); return; }
-            Promise.resolve(v).then(resolve, reject);
-          }, 0);
-          return;
-        }
+        var r = { name: name, mode: mode, cb: cb, resolve: resolve, reject: reject, given: false };
+        var id = host.lockAsk(coded(name), mode === "shared", steal ? "steal" : ifAvailable ? "now" : "", clientId);
+        asked.set(id, r);
         if (signal != null) host.abort.on(signal, function () {
-          var i = queue.indexOf(r);
-          if (i >= 0) { queue.splice(i, 1); reject(signal.reason); }
+          if (r.given || !asked.delete(id)) return;
+          host.lockDrop(id);
+          reject(signal.reason);
         });
-        process();
       });
     });
     def(LMP, "query", function query() {
       if (this !== locks) return Promise.reject(new TypeError("Illegal invocation"));
-      function info(r) { return { name: r.name, mode: r.mode, clientId: clientId }; }
-      return Promise.resolve({ held: held.map(info), pending: queue.map(info) });
+      var no = wrong("query");
+      if (no) return no;
+      return new Promise(function (resolve) {
+        function info(l) { return { name: named(l[0]), mode: l[1], clientId: l[2] }; }
+        host.lockList(function (held, pending) { resolve({ held: held.map(info), pending: pending.map(info) }); });
+      });
     });
     def(g, "LockManager", LockManager);
     def(g, "Lock", Lock);

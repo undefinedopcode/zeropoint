@@ -251,6 +251,8 @@ type scriptEnv struct {
 	paints       paintWatch  // (zcontentful.go)
 	shifts       shiftWatch  // what moves by itself (zlayoutshift.go)
 	longFn       js.Value    // told of long tasks
+	lockFn       js.Value    // told of its locks (zweblocks.go)
+	lockRoom     string      // whose they are, once it's asked for one
 	frame        frameNote   // the frame under way (zlongframe.go)
 	printLate    bool        // window.print waits for the page to have loaded
 	mqls         []*mediaRef // the MediaQueryLists with change listeners, as they were made
@@ -617,6 +619,7 @@ func (e *scriptEnv) close() {
 	defer e.leaveAgent()
 	e.sendAllLate()
 	e.lockClosed()
+	e.dropLocks(0)
 	e.pipClosed()
 	e.dropMessaging()
 	e.dropIDB()

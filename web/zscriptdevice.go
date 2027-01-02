@@ -15,6 +15,7 @@ func (e *scriptEnv) setupDevice() {
 		q := e.devStorage()
 		return vm.ToValue([]any{q[0], q[1], q[2]})
 	})
+	e.setupLocks(host)
 	host.SetOperation("devNet", 0, func(c js.Call) js.Value { return vm.ToValue(e.devNet()) })
 	e.vm.Global().Set("__host", host.Value())
 	e.vm.MarkBuiltin("device")

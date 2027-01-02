@@ -640,11 +640,27 @@
   class NodeRange extends AbstractRange {
     constructor() { super(); if (new.target === NodeRange) throw new TypeError("Illegal constructor"); }
   }
+  var nodeType = g.Node && Object.getOwnPropertyDescriptor(g.Node.prototype, "nodeType");
+  function nodeTypeOf(v) { try { return nodeType.get.call(v); } catch (e) { return 0; } }
   class StaticRange extends NodeRange {
     constructor(init) {
       super();
-      if (!init) throw new TypeError("Failed to construct 'StaticRange': 1 argument required, but only 0 present.");
-      var s = { sc: init.startContainer, so: init.startOffset >>> 0, ec: init.endContainer, eo: init.endOffset >>> 0 };
+      if (arguments.length < 1) throw new TypeError("Failed to construct 'StaticRange': 1 argument required, but only 0 present.");
+      var fail = "Failed to construct 'StaticRange': ";
+      if (init !== undefined && init !== null && typeof init !== "object" && typeof init !== "function") throw new TypeError(fail + "The provided value is not of type 'StaticRangeInit'.");
+      function take(k, node) { // (in the order of their names)
+        var v = init === undefined || init === null ? undefined : init[k], at = fail + "Failed to read the '" + k + "' property from 'StaticRangeInit': ";
+        if (v === undefined) throw new TypeError(at + "Required member is undefined.");
+        if (!node) return v >>> 0;
+        if (v === null || typeof v !== "object" || !nodeTypeOf(v)) throw new TypeError(at + "Failed to convert value to 'Node'.");
+        return v;
+      }
+      var ec = take("endContainer", true), eo = take("endOffset"), sc = take("startContainer", true), so = take("startOffset");
+      [sc, ec].forEach(function (n) {
+        var t = nodeTypeOf(n);
+        if (t === 10 || t === 2) throw new DOMException("Neither startContainer nor endContainer can be a DocumentType or Attribute node.", "InvalidNodeTypeError");
+      });
+      var s = { sc: sc, so: so, ec: ec, eo: eo };
       ranges.set(this, s);
     }
   }
