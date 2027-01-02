@@ -73,6 +73,7 @@ type layKey struct {
 	fw, fh     float32 // forced (-1: not)
 	room       float32 // roomH (-1: none)
 	beside     float32 // (-1: none)
+	over       float32 // the room above it its first line's marks may use (-1: it has none)
 	hang       uint64  // hangKey
 	tables     int
 	root, free bool // free: forced to a height that isn't definite
@@ -91,6 +92,7 @@ type layOut struct {
 	alone            mstrut
 	through          bool
 	maths            *mathMade
+	below            float32
 }
 
 type laid struct {
@@ -112,13 +114,13 @@ type kept struct {
 const keptSizes = 6
 
 func (b *Box) layOut() layOut {
-	return layOut{b.W, b.H, b.Baseline, b.LastBaseline, b.lineUp, b.across, b.M, b.B, b.P, b.rel, b.top, b.bottom, b.topAlone, b.selfCollapse, b.maths}
+	return layOut{b.W, b.H, b.Baseline, b.LastBaseline, b.lineUp, b.across, b.M, b.B, b.P, b.rel, b.top, b.bottom, b.topAlone, b.selfCollapse, b.maths, b.below}
 }
 
 func (b *Box) setOut(o *layOut) {
 	b.W, b.H, b.Baseline, b.LastBaseline, b.lineUp, b.across, b.M, b.B, b.P, b.rel = o.w, o.h, o.base, o.last, o.up, o.across, o.m, o.b, o.p, o.rel
 	b.top, b.bottom, b.topAlone, b.selfCollapse = o.top, o.bottom, o.alone, o.through
-	b.maths = o.maths
+	b.maths, b.below = o.maths, o.below
 }
 
 // layKeyOf is what laying b out goes by; false if that can't be told.
@@ -129,12 +131,18 @@ func (l *Layout) layKeyOf(b *Box, cbW, cbH float32, root bool, fc *floats, by fl
 	if fc != nil && !bfcRoot(b, root) && (b.meets != 0 || b.leaks || len(fc.list) > 0 && (b.neg || fc.bottom() > by)) {
 		return layKey{}, false // (floats beside it, or its own reach out)
 	}
-	k := layKey{style: b.Style, cbW: cbW, cbH: cbH, fw: -1, fh: -1, room: -1, beside: -1, root: root, free: b.indefH, sizing: b.sizing || b.Parent != nil && b.Parent.sizing, given: b.given, tables: l.tables, hang: l.hangKey(b)}
+	k := layKey{style: b.Style, cbW: cbW, cbH: cbH, fw: -1, fh: -1, room: -1, beside: -1, over: -1, root: root, free: b.indefH, sizing: b.sizing || b.Parent != nil && b.Parent.sizing, given: b.given, tables: l.tables, hang: l.hangKey(b)}
 	if b.forced != nil {
 		k.fw, k.fh = b.forced[0], b.forced[1]
 	}
 	if b.roomH != nil {
 		k.room = *b.roomH
+	}
+	if b.marksUp {
+		if b.Parent != nil {
+			b.Parent.marksUp = true // (it may be another than it was)
+		}
+		k.over = max(0, b.above) + b.before
 	}
 	if b.beside != nil {
 		k.beside = *b.beside

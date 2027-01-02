@@ -256,6 +256,7 @@ type Box struct {
 	// the leading of the line before it, and below what its own last line
 	// has under its text: room for emphasis marks.
 	above, before, below float32
+	marksUp              bool // some have used the room above it (its, or its first line's further in)
 	// given is what the block it's in asks to be trimmed of its lines, and
 	// trims that with what it asks itself (text-box-trim).
 	given, trims uint8

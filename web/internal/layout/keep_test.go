@@ -457,6 +457,8 @@ func TestKeptBoxesBeside(t *testing.T) {
 			[]func(*dom.Document){set("a", "style", "display:none"), func(d *dom.Document) { d.ByID("b").FirstChild.SetData("Other, longer text") }, set("a", "style", "")}},
 		{"a counter before", `<style>body{counter-reset:c}h2{counter-increment:c}h2::before{content:counter(c) ". "}</style><h2 id=a>One</h2><section><h2>Two</h2></section><section><h2>Three</h2></section>`,
 			[]func(*dom.Document){set("a", "style", "counter-increment:c 9"), set("a", "style", "display:none"), set("a", "style", "")}},
+		{"the room above ruby", `<div id=a>text</div><div>one <ruby>two<rt>three</rt></ruby></div>`,
+			[]func(*dom.Document){set("a", "style", "line-height:60px"), set("a", "style", "line-height:22px"), set("a", "style", "")}},
 		{"a marker's colour", `<ol id=a><li>One</li><li dir=rtl>Two</li><li style="list-style-position:inside">Three</li></ol><div style="height:9px;writing-mode:vertical-rl"></div>`,
 			[]func(*dom.Document){set("a", "style", "color:red"), set("a", "style", "")}},
 		{"the end of a line cut short", `<div id=a style="width:60px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">A line cut short</div>`,

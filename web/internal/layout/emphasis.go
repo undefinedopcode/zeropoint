@@ -135,6 +135,9 @@ func (l *Layout) room(it *ifc, boxes []lbox, top, bot float32) lineRoom {
 
 // roomOver is the room above block b's first line that its marks can use.
 func roomOver(b *Box) float32 {
+	for p := b; p != nil; p = p.Parent { // (they're laid out again when it's otherwise)
+		p.marksUp = true
+	}
 	r := b.P[0]
 	if b.Kind == Block && b.B[0] == 0 && !bfcRoot(b, b.Parent == nil) {
 		r += max(0, b.M[0], b.above) + b.before
