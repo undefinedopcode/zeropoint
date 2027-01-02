@@ -146,6 +146,14 @@ func (z *Zero) copyPairs(strs [][2]string, more ...zp.ClipData) {
 		c.Items = nil // (it's text)
 	}
 	z.copied(c)
+	kinds := make([]string, len(c.Items), len(c.Items)+1)
+	for i, it := range c.Items {
+		kinds[i] = it.MIME
+	}
+	if c.Text != "" {
+		kinds = append(kinds, "text/plain")
+	}
+	clipChanged(kinds)
 }
 
 // packCustom is pages' own types and strings as Chrome keeps them on the

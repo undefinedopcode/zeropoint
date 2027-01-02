@@ -18,6 +18,7 @@ func (e *scriptEnv) setupClipboard() {
 		return
 	}
 	vm, host := e.vm, e.hostObj
+	e.setupClipChange(host)
 	buffer := func(v js.Value) ([]byte, bool) {
 		if o := v.Object(); o != nil {
 			return o.ArrayBufferData()

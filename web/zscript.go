@@ -207,6 +207,11 @@ type scriptEnv struct {
 	// onSeen is called each frame the page is laid out for, while
 	// IntersectionObservers watch (host.onSeen).
 	onSeen callable
+	// clipObj is navigator.clipboard, clipSeen the last change of the
+	// clipboard its page heard of (clipchange.go).
+	clipObj    *js.Object
+	clipSeen   uint64
+	clipFreeze callable
 
 	ctx context.Context
 	// fetches are the streaming fetches under way, to cancel by id.
@@ -621,6 +626,7 @@ func (e *scriptEnv) close() {
 	defer e.leaveAgent()
 	e.sendAllLate()
 	e.lockClosed()
+	e.clipClosed()
 	e.dropLocks(0)
 	e.pipClosed()
 	e.dropMessaging()

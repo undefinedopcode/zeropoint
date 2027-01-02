@@ -168,6 +168,7 @@
   var clip = Object.create(CP);
   EventTarget.call(clip);
   Object.defineProperty(clip, $clip, { value: true });
+  host.clipListen(clip, Object.freeze);
   // (on Navigator.prototype if navigator's one, else on navigator)
   var N = g.navigator instanceof g.Navigator ? g.Navigator.prototype : g.navigator;
   acc(N, "clipboard", function () { return clip; });

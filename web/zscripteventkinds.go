@@ -163,6 +163,7 @@ var eventKinds = []evKind{
 	{name: "BeforeUnloadEvent", parent: "Event"},
 	{name: "CloseEvent", parent: "Event", fields: []evField{ef("wasClean", false), ef("code", 0.0), ef("reason", "")}},
 	{name: "ClipboardEvent", parent: "Event", fields: []evField{ef("clipboardData", nil)}},
+	{name: "ClipboardChangeEvent", parent: "Event", fields: []evField{ef("types", nil), ef("changeId", nil)}},
 	{name: "SecurityPolicyViolationEvent", parent: "Event", fields: []evField{ef("documentURI", ""), ef("referrer", ""), ef("blockedURI", ""),
 		ef("violatedDirective", ""), ef("effectiveDirective", ""), ef("originalPolicy", ""), ef("sourceFile", ""), ef("sample", ""),
 		ef("disposition", "enforce"), ef("statusCode", 0.0), ef("lineNumber", 0.0), ef("columnNumber", 0.0)}},

@@ -105,6 +105,9 @@ func (z *Zero) windowEvent(typ string) {
 	if e := z.scriptsOn(); e != nil && !e.closed && e.wants(typ) {
 		e.fire(windowKey{}, newEvent(typ, false, false))
 	}
+	if e := z.scriptsOn(); e != nil && !e.closed && (typ == "focus" || typ == "blur") {
+		e.clipFocused(typ == "blur")
+	}
 }
 
 // focusedPage is the page, z or one in its frames, that has the focus.
