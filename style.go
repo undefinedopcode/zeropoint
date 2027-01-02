@@ -128,6 +128,30 @@ type Shadow struct {
 	Inset bool
 }
 
+// apply has f, a state's style or a style sheet's, change s. A gradient's
+// Background changed alone is a flat fill of the new color: what set it
+// needn't know there was a gradient. A gradient border's BorderColor, too.
+func (s *Style) apply(f func(*Style)) {
+	bg, to := s.Background, s.BackgroundTo
+	border, stops := s.BorderColor, s.BorderStops
+	f(s)
+	if s.BorderStopN > 0 && s.BorderColor != border && s.BorderStops == stops {
+		s.BorderStopN = 0
+	}
+	if s.BgGradient && s.Background != bg && s.BackgroundTo == to {
+		s.BackgroundTo = s.Background
+	}
+}
+
+// bottom is the background's color at the bottom: BackgroundTo, or with
+// no gradient, Background.
+func (s *Style) bottom() Color {
+	if s.BgGradient {
+		return s.BackgroundTo
+	}
+	return s.Background
+}
+
 // Alignment, as CSS align-items / justify-content.
 type Alignment uint8
 

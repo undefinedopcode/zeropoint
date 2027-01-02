@@ -20,9 +20,21 @@ import (
 // shifted the other way before the window handles them. Focus, hover,
 // clicks and keys then work exactly as for in-window popovers.
 
-// popupMargin is transparent room around a popup's content for its
-// shadow, in logical pixels.
-const popupMargin = 32
+// popupMargin is the least transparent room around a popup's content for
+// its shadow, in logical pixels; popupMarginMax the most.
+const popupMargin, popupMarginMax = 32, 96
+
+// shadowRoom is the room the shadows round a box need, in logical pixels.
+func shadowRoom(shadows []Shadow) int {
+	room := float32(popupMargin)
+	for _, s := range shadows {
+		if !s.Inset && s.Color.A > 0 {
+			off := float32(math.Max(math.Abs(float64(s.X)), math.Abs(float64(s.Y))))
+			room = max(room, off+1.25*s.Blur+s.Spread) // (a blur's tail is long)
+		}
+	}
+	return min(popupMarginMax, int(math.Ceil(float64(room))))
+}
 
 // maxPopup is the largest a popup is laid out (logical pixels): far
 // beyond any screen, but its surface's buffer stays within what GPUs
@@ -40,6 +52,7 @@ type popupSurf struct {
 	serial     uint32 // configure to ack in the next frame
 	x, y       int    // geometry position relative to the window's geometry (logical)
 	w, h       int    // geometry size (logical)
+	room       int    // round the content, for its shadow (shadowRoom)
 	list       render.List
 	painted    bool // list holds a frame for the current configure
 }
@@ -47,7 +60,7 @@ type popupSurf struct {
 // origin is the popup surface's top left in the window's surface
 // coordinates (logical pixels).
 func (p *popupSurf) origin(m int) (float32, float32) {
-	return float32(m + p.x - popupMargin), float32(m + p.y - popupMargin)
+	return float32(m + p.x - p.room), float32(m + p.y - p.room)
 }
 
 // wantPopup records that anchor a's popover should be in a popup placed
@@ -85,13 +98,16 @@ func (w *Window) paintPopup(a *node, c *frameCtx, parent *popupSurf) {
 	if ps == nil || !ps.configured {
 		return
 	}
+	ps.room = shadowRoom(p.style.Shadows)
 	// Whole-pixel shift between the window's space and the popup's, so
 	// glyphs stay on the pixel grid.
 	ox, oy := ps.origin(w.margin())
 	tx, ty := float32(math.Round(float64(ox*sc))), float32(math.Round(float64(oy*sc)))
-	in := float32(math.Round(popupMargin * float64(sc)))
+	in := float32(math.Round(float64(ps.room) * float64(sc)))
 	ps.list.Reset()
+	c.popup = true
 	p.paint(&ps.list, c, tx+in-lay.X, ty+in-lay.Y, 1)
+	c.popup = false
 	ps.list.Translate(-tx, -ty)
 	ps.painted = true
 	w.overlays = append(w.overlays, overlay{anchor: a, root: p, popup: ps})
@@ -142,7 +158,7 @@ func (w *Window) syncPopups() {
 			w.destroyPopups()
 			return
 		}
-		w.popups[a] = &popupSurf{native: native, anchor: a, parent: want.parent, place: want.place}
+		w.popups[a] = &popupSurf{native: native, anchor: a, parent: want.parent, place: want.place, room: popupMargin}
 	}
 	for a, ps := range w.popups {
 		if _, ok := w.popupWant[a]; !ok {
@@ -182,13 +198,13 @@ func (w *Window) renderPopups(scale float32, intScale int) error {
 			continue
 		}
 		ps.painted = false
-		surfW, surfH := ps.w+2*popupMargin, ps.h+2*popupMargin
+		surfW, surfH := ps.w+2*ps.room, ps.h+2*ps.room
 		f := platform.Frame{
 			Serial:   ps.serial,
 			SurfaceW: surfW, SurfaceH: surfH,
 			IntScale: intScale,
-			Geometry: [4]int{popupMargin, popupMargin, ps.w, ps.h},
-			Input:    [4]int{popupMargin, popupMargin, ps.w, ps.h},
+			Geometry: [4]int{ps.room, ps.room, ps.w, ps.h},
+			Input:    [4]int{ps.room, ps.room, ps.w, ps.h},
 		}
 		if w.intScale {
 			f.BufferW, f.BufferH = surfW*intScale, surfH*intScale

@@ -925,7 +925,7 @@ func TestTabStyles(t *testing.T) {
 	if a := active(&b); a.style.Background != haloRaised(&b) {
 		t.Fatalf("halo's pill: %+v", a.style)
 	}
-	if sc := TabStrip(&b, "ts", tabs, "a", b.Window).kids[0]; sc.style.Background != haloTrack(&b) {
+	if sc := TabStrip(&b, "ts", tabs, "a", b.Window).kids[0]; sc.style.Background != haloGrooveBg(&b) {
 		t.Fatalf("pills' track: %+v", sc.style)
 	}
 	// Capsules, Tahoe's own: the active one raised, its hairline and the

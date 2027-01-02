@@ -201,10 +201,18 @@ func DataTable(t *Theme, tb *Table) *El {
 			macTableRow(t, r, i, tb.Selected[k])
 		default:
 			if i%2 == 1 {
-				r.Bg(t.Raise(t.Surface, 0.02).WithAlpha(0.5))
+				if t.spec().halo {
+					r.Bg(t.Text.WithAlpha(0.03))
+				} else {
+					r.Bg(t.Raise(t.Surface, 0.02).WithAlpha(0.5))
+				}
 			}
 			if tb.Selected[k] {
-				r.Bg(t.Accent.WithAlpha(0.22))
+				if t.spec().halo { // (flat: rows chosen together are one)
+					r.Bg(haloTint(t))
+				} else {
+					r.Bg(t.Accent.WithAlpha(0.22))
+				}
 			}
 			if k == tb.Cursor {
 				r.Border(1, t.Accent.WithAlpha(0.55))
@@ -235,6 +243,9 @@ func DataTable(t *Theme, tb *Table) *El {
 	e := Col(head, Row().H(Px(1)).Shrink(0).Bg(under), body).ID(tb.ID).Focusable().MinH(Px(0)).Clip().
 		Radius(t.ControlRadius).Border(1, t.Border).Transition(t.Transition).
 		Focused(func(s *Style) { s.BorderColor = t.Accent.WithAlpha(0.6) })
+	if t.spec().halo {
+		haloCard(t, e)
+	}
 	if mac { // macOS: no box of its own; the selection shows the focus
 		e.Border(0.5, macSeparator(t))
 		e.focus, e.baseFocus = nil, 0

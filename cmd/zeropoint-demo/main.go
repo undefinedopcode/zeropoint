@@ -32,6 +32,7 @@ var (
 	themeName          = "dark"
 	fontFlag, sizeFlag = "", float32(0)
 	look               = zeropoint.LookZeropoint
+	aura               = "off" // the Shell's wash and floating sidebar (auras)
 )
 
 // setTheme makes t zeropoint's dark or light theme, or the desktop's
@@ -61,6 +62,38 @@ func setTheme(name string) {
 		shown.FontSize = sizeFlag
 	}
 	shown = shown.WithLook(look)
+}
+
+// auras are aura's values: neither, both, or one of ShellOpts' Wash and
+// FloatSidebar.
+var auras = []string{"off", "both", "sidebar", "wash"}
+
+// themes are setTheme's, as the Theme menu and the palette have them.
+var themes = []struct{ name, label string }{
+	{"dark", "zeropoint dark"}, {"light", "zeropoint light"},
+	{"style-dark", "Look's own, dark"}, {"style-light", "Look's own, light"},
+	{"desktop", "Desktop's colors and fonts"},
+}
+
+// themeButton shows the theme, its menu the rest: choosing one sends Click
+// with "theme." and its name.
+func themeButton() *zeropoint.El {
+	label := ""
+	for _, th := range themes {
+		if th.name == themeName {
+			label = th.label
+		}
+	}
+	return zeropoint.PullDown(t, "theme", "Theme: "+label, func() *zeropoint.El {
+		var items []*zeropoint.El
+		for _, th := range themes {
+			if th.name == "style-dark" || th.name == "desktop" {
+				items = append(items, zeropoint.MenuSeparator(t))
+			}
+			items = append(items, zeropoint.MenuCheck(t, "theme."+th.name, th.label, "", th.name == themeName))
+		}
+		return zeropoint.Menu(t, items...)
+	}).Tooltip("The colors: zeropoint's, the look's own, or your desktop's color scheme and fonts")
 }
 
 type session struct{ id, title, sub string }
@@ -221,7 +254,7 @@ func toolbarItems(s *state, toggle bool) *zeropoint.El {
 		zeropoint.Button(t, "toast", "Toast").Tooltip("Show a toast"),
 		zeropoint.Button(t, "corner", "Corner").Tooltip("Move the toasts to the next corner"),
 		zeropoint.Button(t, "fx", "Effects").Tooltip("Sweep, flash and pulse the panes"),
-		zeropoint.Button(t, "theme", "Theme: "+themeName).Tooltip("zeropoint's dark or light, the look's own dark or light, or the desktop's colours and fonts"),
+		themeButton(),
 		zeropoint.Button(t, "look", "Look: "+look.Label()).Tooltip("The controls' and window's shapes: Halo (zeropoint's), classic, macOS-, Windows-, GNOME- or Breeze-like"),
 		zeropoint.Button(t, "layout", "Layout: "+layouts[s.layout].name).Tooltip("The demo's own layout, or zeropoint's Shell's"),
 		zeropoint.Col().W(zeropoint.Px(1)).H(zeropoint.Px(18)).Bg(t.Border).Margin(0, 6),
@@ -377,6 +410,7 @@ func view(s *state) *zeropoint.El {
 		content := zeropoint.Col(infoBar(s), main, status)
 		shell := zeropoint.Shell(t, nav(s), zeropoint.ShellOpts{
 			Layout: l.shell, State: &s.sb, TabsWhenClosed: l.tabs,
+			Wash: aura == "both" || aura == "wash", FloatSidebar: aura == "both" || aura == "sidebar",
 			Title: "zeropoint demo", Subtitle: fmt.Sprintf("%d sessions", len(s.sessions)), Toolbar: shellToolbar(s),
 			Inspector: inspector(s), InspectorState: &s.sh.ins,
 			Toaster: toasts, Palette: palette(s),
@@ -426,6 +460,7 @@ func main() {
 	cssFile := flag.String("css", "", "a style sheet to restyle the demo with (see zeropoint.StyleSheet)")
 	theme := flag.String("theme", "dark", `"dark", "light", "style-dark" or "style-light" (the look's own colours), or "desktop" (its colours and fonts)`)
 	lookFlag := flag.String("look", "zeropoint", `the controls' and chrome's shapes: "zeropoint" (Halo), "classic", "mac", "tahoe", "windows", "gnome" or "breeze" (the Look button cycles them)`)
+	flag.StringVar(&aura, "aura", aura, `Halo's Shell layouts' accent wash and floating sidebar: "off", "both", "sidebar" or "wash" (the Aura button cycles them)`)
 	layout := flag.Int("layout", 0, "the window layout to start in: 0 the demo's own, 1-4 the Shell's (the Layout button cycles them)")
 	flag.Parse()
 	fontFlag, sizeFlag = *font, float32(*size)
@@ -460,6 +495,17 @@ func main() {
 	win.SetStyleSheet(ss)
 	win.SetShortcuts([]zeropoint.Shortcut{zeropoint.SidebarShortcut("shell"),
 		{ID: "palette", Key: zeropoint.Key('k'), Mods: zeropoint.ModCtrl}})
+	// The desktop's colors changing, while they're the demo's.
+	if stop, err := desktop.WatchAppearance(func(desktop.Appearance) {
+		posts <- func(*state) {
+			if themeName == "desktop" {
+				setTheme(themeName)
+				win.SetTheme(t)
+			}
+		}
+	}); err == nil {
+		defer stop()
+	}
 	go func() {
 		s := newState()
 		s.layout = min(max(*layout, 0), len(layouts)-1)
@@ -553,10 +599,15 @@ func main() {
 				case ev.ID == "theme":
 					setTheme(map[string]string{"dark": "light", "light": "style-dark", "style-dark": "style-light", "style-light": "desktop", "desktop": "dark"}[themeName])
 					win.SetTheme(t)
+				case strings.HasPrefix(ev.ID, "theme."):
+					setTheme(strings.TrimPrefix(ev.ID, "theme."))
+					win.SetTheme(t)
 				case ev.ID == "look":
 					look = zeropoint.Looks[(slices.Index(zeropoint.Looks, look)+1)%len(zeropoint.Looks)]
 					setTheme(themeName)
 					win.SetTheme(t)
+				case ev.ID == "aura":
+					aura = auras[(slices.Index(auras, aura)+1)%len(auras)]
 				case ev.ID == "layout":
 					s.layout = (s.layout + 1) % len(layouts)
 				case ev.ID == "corner":

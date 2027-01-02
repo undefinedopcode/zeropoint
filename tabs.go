@@ -161,7 +161,7 @@ func tabTrack(t *Theme, sc, row *El) {
 		if row.style.MinW.v > 0 {
 			row.style.MinW.v += 6
 		}
-		sc.Bg(haloTrack(t)).Radius(t.ControlRadius + 2)
+		haloGroove(t, sc).Radius(t.ControlRadius + 2)
 	case TabsCapsules: // tabs edge to edge on a capsule, split by hairlines
 		// The tabs share the track's width evenly, down to their least
 		// widths; then it scrolls.
@@ -174,7 +174,7 @@ func tabTrack(t *Theme, sc, row *El) {
 			least += tab.style.MinW.v
 		}
 		row.MinW(Px(least))
-		sc.Bg(haloTrack(t)).Radius(capsuleH/2 + 2)
+		haloGroove(t, sc).Radius(capsuleH/2 + 2)
 		capsuleDividers(row)
 	}
 }
@@ -204,7 +204,7 @@ func capsuleDividers(row *El) {
 func TabLook(t *Theme, e *El, active bool) *El {
 	if t.spec().halo {
 		if active {
-			return e.Bg(haloRaised(t)).Border(1, haloEdge(t)).Shadow(haloLift(t))
+			return haloRaise(t, e)
 		}
 		return e.Bg(Transparent).Border(1, Transparent).Hover(func(s *Style) { s.Background = t.Hover })
 	}
@@ -233,7 +233,7 @@ func tabEl(t *Theme, strip string, tb Tab, active bool) *El {
 	case TabsPills:
 		e.H(Px(26)).Radius(t.ControlRadius - 1)
 		if active {
-			e.Bg(haloRaised(t)).Border(1, haloEdge(t)).Shadow(haloLift(t))
+			haloRaise(t, e)
 		} else {
 			e.Border(1, Transparent).Hover(func(s *Style) { s.Background = t.Hover })
 		}
@@ -288,7 +288,7 @@ func pinnedTab(t *Theme, strip string, tb Tab, active bool) *El {
 			e.Radius(h / 2)
 		}
 		if active {
-			e.Bg(haloRaised(t)).Border(1, haloEdge(t)).Shadow(haloLift(t))
+			haloRaise(t, e)
 		} else {
 			e.Border(1, Transparent).Hover(func(s *Style) { s.Background = t.Hover })
 		}
@@ -351,7 +351,7 @@ func capsuleTab(t *Theme, strip string, tb Tab, active bool, e *El, fg Color) *E
 	div.role = roleTabDivider
 	if active {
 		div.optValue = "active"
-		e.Bg(haloRaised(t)).Border(1, haloEdge(t)).Shadow(haloLift(t))
+		haloRaise(t, e)
 	} else {
 		e.Hover(func(s *Style) { s.Background = t.Hover })
 	}

@@ -241,7 +241,7 @@ func navRow(t *Theme, nav string, it NavItem, selected bool) *El {
 		}
 	case selected && t.spec().halo: // tinted, the words in the accent
 		fg = haloOnTint(t)
-		e.Bg(haloTint(t))
+		haloSelect(t, e)
 	case selected:
 		fg = t.Text
 		e.Bg(t.Accent.WithAlpha(0.22))

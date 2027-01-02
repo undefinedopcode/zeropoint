@@ -162,6 +162,9 @@ func Toaster(t *Theme, id string, toasts []Toast, spec ToasterSpec) *El {
 	if extra > 0 {
 		more := Row(Text(fmt.Sprintf("+%d more", extra)).Size(t.FontSize-1).Fg(t.TextDim)).Key("zeropoint:more").
 			Padding(4, 10).Radius(99).Bg(t.Surface).Border(1, t.Border).Self(x)
+		if t.spec().halo {
+			haloRaise(t, more)
+		}
 		if top {
 			items = append(items, more)
 		} else {
@@ -223,7 +226,8 @@ func toastEl(t *Theme, id string, ts Toast, seq int, edge float32, top bool) *El
 		Cursor(CursorPointer).Transition(toastMotion).
 		Hover(func(s *Style) { s.Background = t.Surface.Mix(t.Text, 0.04) })
 	if t.spec().halo {
-		el.Radius(16).Padding(14, 14, 14, 12).Border(1, haloEdge(t)).Shadow(haloPop(t))
+		haloPanel(t, el).Radius(16).Padding(14, 14, 14, 12).
+			Hover(func(s *Style) { s.Background = haloPanelBg(t).Mix(t.Text, 0.04) })
 	} else {
 		el.Shadow(Shadow{Y: 6, Blur: 22, Color: Hex("#000000").WithAlpha(0.4)})
 	}
@@ -236,7 +240,7 @@ func snackEl(t *Theme, base, id string, ts Toast, accent Color, edge float32) *E
 	el := Row().Key(ts.Key).ID(base).Gap(10).Align(Center).H(Px(40)).Padding(0, 6, 0, 14).Radius(20).
 		Bg(bg).Fg(fg).Cursor(CursorPointer).Transition(toastMotion).Shrink(0).MaxW(Pct(100))
 	if t.spec().halo {
-		el.Shadow(haloPop(t))
+		el.style.Shadows = haloPop(t)
 	} else {
 		el.Shadow(Shadow{Y: 6, Blur: 22, Color: Hex("#000000").WithAlpha(0.4)})
 	}

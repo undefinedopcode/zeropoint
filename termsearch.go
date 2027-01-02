@@ -29,6 +29,9 @@ func SearchBar(t *Theme, id, query string, st TermSearch, caseSensitive bool) *E
 	toggle := SymbolButton(t, id+".case", "Aa").Tooltip("Match case")
 	if caseSensitive {
 		toggle.Bg(t.Accent.WithAlpha(0.25)).Fg(t.Text)
+		if t.spec().halo {
+			haloSelect(t, toggle).Fg(haloOnTint(t))
+		}
 	}
 	bar := Row(
 		Icon(IconSearch, 15).Fg(t.TextDim).Shrink(0),
@@ -40,6 +43,9 @@ func SearchBar(t *Theme, id, query string, st TermSearch, caseSensitive bool) *E
 		IconButton(t, id+".close", IconClose).Tooltip("Close (Escape)"),
 	).Gap(6).Align(Center).Padding(6, 8, 6, 12).Bg(t.Surface).Border(1, t.Border).Radius(10).
 		Shadow(Shadow{Y: 4, Blur: 16, Color: Hex("#000000").WithAlpha(0.35)})
+	if t.spec().halo {
+		haloPanel(t, bar).Radius(12)
+	}
 	bar.cancel = id + ".close"
 	return bar.widget("search-bar")
 }

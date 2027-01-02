@@ -80,6 +80,9 @@ func FilterField(t *Theme, f *FilterState, placeholder string) *El {
 		IconButton(t, f.ID+".clear", IconClose).Size(11).W(Px(20)).H(Px(20)).Shrink(0).Tooltip("Clear (Escape)"),
 	).Key(f.ID+".box").Gap(4).Align(Center).H(Px(28)).Padding(0, 4, 0, 8).Grow(100).Shrink(1).MinW(Px(0)).
 		Bg(t.Surface).Border(1, t.Border).Radius(t.ControlRadius).FocusWithin(t.focusRing).LayoutTransition(d)
+	if t.spec().halo {
+		haloField(t, box)
+	}
 	if t.spec().mac {
 		box.focusIn = nil // macSearch's, not the ring
 		macSearch(t, box)

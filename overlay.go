@@ -102,9 +102,7 @@ func Menu(t *Theme, items ...*El) *El {
 		return macMenu(t, Col(items...)).widget("menu")
 	}
 	if t.spec().halo {
-		return Col(items...).Padding(5).Gap(1).MinW(Px(180)).
-			Bg(t.Surface).Border(1, haloEdge(t)).Radius(12).Shadow(haloPop(t)).
-			widget("menu")
+		return haloPanel(t, Col(items...).Padding(5).Gap(1).MinW(Px(180))).Radius(12).widget("menu")
 	}
 	return Col(items...).Padding(4).Gap(1).MinW(Px(180)).
 		Bg(t.Surface).Border(1, t.Border).Radius(8).
@@ -137,6 +135,15 @@ func MenuItem(t *Theme, id, label, shortcut string) *El {
 		widget("menu-item")
 }
 
+// tickColor is a menu's tick's color: the accent, as Halo has it on a
+// surface.
+func tickColor(t *Theme) Color {
+	if t.spec().halo {
+		return haloOnTint(t)
+	}
+	return t.Accent
+}
+
 // MenuCheck is a MenuItem with a tick shown while checked: a toggle in a
 // menu (sends Click; the app flips it). Radio-style groups are MenuChecks
 // with one checked.
@@ -147,7 +154,7 @@ func MenuCheck(t *Theme, id, label, shortcut string, checked bool) *El {
 		e.on = checked
 		return e.Gap(3).Padding(0, 9, 0, 6).widget("menu-check")
 	}
-	tick := Icon(IconCheck, 14).Fg(t.Accent)
+	tick := Icon(IconCheck, 14).Fg(tickColor(t))
 	if !checked {
 		tick.Opacity(0)
 	}
@@ -185,6 +192,12 @@ func tooltipEl(t *Theme, s string) *El {
 			Transition(100 * time.Millisecond).
 			Enter(func(s *Style) { s.Opacity = 0 }).
 			widget("tooltip")
+	}
+	if t.spec().halo { // (solid: it's small, and over words)
+		e := Col(Text(s).Size(max(10, t.FontSize-1))).Padding(5, 9).Radius(7).
+			Transition(100 * time.Millisecond).
+			Enter(func(s *Style) { s.Opacity = 0 })
+		return haloRaise(t, e).widget("tooltip")
 	}
 	return Col(Text(s).Size(max(10, t.FontSize-1))).Padding(4, 8).
 		Bg(tipBg(t)).Border(1, t.Border).Radius(5).

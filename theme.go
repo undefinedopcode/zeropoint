@@ -32,15 +32,15 @@ type Theme struct {
 	Tabs TabStyle
 }
 
-// DarkTheme is the default: Halo's dark colors, near-black blue-greys
-// with an indigo accent.
+// DarkTheme is the default: Halo's dark colors, graphite stepping up from
+// the sidebar to the window to cards, with an indigo accent.
 var DarkTheme = Theme{
-	Window:        Hex("#0e0f13"),
-	Surface:       Hex("#17181d"),
-	Titlebar:      Hex("#17181d"),
-	Border:        Hex("#2b2c31"),
-	Text:          Hex("#f0f1f3"),
-	TextDim:       Hex("#a3a8b2"),
+	Window:        Hex("#1f2027"),
+	Surface:       Hex("#2a2c35"),
+	Titlebar:      Hex("#191a20"),
+	Border:        Hex("#3b3d47"),
+	Text:          Hex("#eceef4"),
+	TextDim:       Hex("#abafbd"),
 	Accent:        Hex("#5b5bf7"),
 	Hover:         Hex("#ffffff").WithAlpha(0.09),
 	Pressed:       Hex("#ffffff").WithAlpha(0.15),
@@ -53,20 +53,20 @@ var DarkTheme = Theme{
 	Transition:    150 * time.Millisecond,
 }
 
-// LightTheme is DarkTheme's light counterpart: white surfaces on a cool
-// grey.
+// LightTheme is DarkTheme's light counterpart: cool greys, near white
+// only on what's raised.
 var LightTheme = Theme{
-	Window:        Hex("#f2f3f6"),
-	Surface:       Hex("#ffffff"),
-	Titlebar:      Hex("#ffffff"),
-	Border:        Hex("#d5d6da"),
-	Text:          Hex("#14161b"),
-	TextDim:       Hex("#575d69"),
+	Window:        Hex("#e4e6ee"),
+	Surface:       Hex("#f3f4f9"),
+	Titlebar:      Hex("#d9dce7"),
+	Border:        Hex("#c9ccd7"),
+	Text:          Hex("#1d1f28"),
+	TextDim:       Hex("#545969"),
 	Accent:        Hex("#5b5bf7"),
-	Hover:         Hex("#14161b").WithAlpha(0.08),
-	Pressed:       Hex("#14161b").WithAlpha(0.13),
+	Hover:         Hex("#1d1f28").WithAlpha(0.08),
+	Pressed:       Hex("#1d1f28").WithAlpha(0.13),
 	Danger:        Hex("#d02f35"),
-	Shadow:        Hex("#14161b").WithAlpha(0.24),
+	Shadow:        Hex("#1d1f28").WithAlpha(0.24),
 	Radius:        16,
 	ControlRadius: 10,
 	Font:          "sans-serif",

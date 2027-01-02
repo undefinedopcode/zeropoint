@@ -710,6 +710,7 @@ func (fm *zform) controls(t *zp.Theme, pg *layout.Page) []zp.WebControl {
 			continue // (nothing of it shows)
 		}
 		if el := fm.control(t, pg, f, mode); el != nil {
+			zp.OnPaper(t, el)
 			if k := min(w, h) / 18; k > 1 && (f.kind == fieldCheck || f.kind == fieldRadio) {
 				el.Scale(k) // (one made bigger's drawn bigger; as it comes it's the theme's size)
 			}

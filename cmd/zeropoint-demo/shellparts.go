@@ -73,9 +73,10 @@ func shellToolbar(s *state) *zeropoint.El {
 		zeropoint.ToolbarItem{ID: "toast", El: zeropoint.Button(t, "toast", "Toast").Tooltip("Show a toast"), Label: "Show a Toast", Priority: 20},
 		zeropoint.ToolbarItem{ID: "corner", El: zeropoint.Button(t, "corner", "Corner").Tooltip("Move the toasts to the next corner"), Label: "Next Toast Corner", Priority: 10},
 		zeropoint.ToolbarItem{ID: "fx", El: zeropoint.Button(t, "fx", "Effects").Tooltip("Sweep, flash and pulse the panes"), Label: "Effects", Priority: 10},
-		zeropoint.ToolbarItem{ID: "theme", El: zeropoint.Button(t, "theme", "Theme: "+themeName).Tooltip("zeropoint's dark or light, the look's own dark or light, or the desktop's colours and fonts"), Label: "Next Theme", Priority: 30},
+		zeropoint.ToolbarItem{ID: "theme", El: themeButton(), Label: "Next Theme", Priority: 30},
 		zeropoint.ToolbarItem{ID: "look", El: zeropoint.Button(t, "look", "Look: "+look.Label()).Tooltip("The controls' and window's shapes: Halo (zeropoint's), classic, macOS-, Windows-, GNOME- or Breeze-like"), Label: "Next Look", Priority: 65},
 		zeropoint.ToolbarItem{ID: "layout", El: zeropoint.Button(t, "layout", "Layout: "+layouts[s.layout].name).Tooltip("The demo's own layout, or zeropoint's Shell's"), Label: "Next Layout", Priority: 70},
+		zeropoint.ToolbarItem{ID: "aura", El: zeropoint.Button(t, "aura", "Aura: "+aura).Tooltip("Halo's accent wash and floating sidebar: neither, both, or one"), Label: "Next Aura", Priority: 60},
 		zeropoint.ToolbarItem{El: sep(), Priority: 5},
 		zeropoint.ToolbarItem{El: zeropoint.Text(s.size).Fg(t.TextDim).Size(12), Priority: 5},
 	)
@@ -153,9 +154,14 @@ var commands = []zeropoint.PaletteItem{
 	{Key: "split-v", Label: "Split Vertically"},
 	{Key: "split-h", Label: "Split Horizontally"},
 	{Key: "toast", Label: "Show a Toast"},
-	{Key: "theme", Label: "Next Theme"},
+	{Key: "theme.dark", Label: "Theme: zeropoint dark"},
+	{Key: "theme.light", Label: "Theme: zeropoint light"},
+	{Key: "theme.style-dark", Label: "Theme: the look's own, dark"},
+	{Key: "theme.style-light", Label: "Theme: the look's own, light"},
+	{Key: "theme.desktop", Label: "Theme: the desktop's colors and fonts"},
 	{Key: "look", Label: "Next Look"},
 	{Key: "layout", Label: "Next Layout"},
+	{Key: "aura", Label: "Next Aura"},
 	{Key: "info", Label: "Show the Info Bar"},
 }
 

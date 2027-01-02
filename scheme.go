@@ -38,7 +38,7 @@ func SchemeCard(t *Theme, id string, cs ColorScheme, selected bool) *El {
 		name.Kids(Icon(IconCheck, 14).Fg(t.Accent))
 		ring = t.Accent
 	}
-	return Col(sample, name.Gap(6).Align(Center).Padding(0, 4)).ID(id).Focusable().Gap(8).Padding(6, 6, 8, 6).
+	card := Col(sample, name.Gap(6).Align(Center).Padding(0, 4)).ID(id).Focusable().Gap(8).Padding(6, 6, 8, 6).
 		Radius(11).Bg(t.Surface).Border(2, ring).Cursor(CursorPointer).Transition(t.Transition).
 		Hover(func(s *Style) {
 			if !selected {
@@ -47,6 +47,10 @@ func SchemeCard(t *Theme, id string, cs ColorScheme, selected bool) *El {
 		}).
 		FocusVisible(func(s *Style) { s.BorderColor = t.Accent }).
 		widget("scheme-card")
+	if t.spec().halo { // (its border says which is chosen)
+		card.style.Shadows = haloCard(t, Col()).style.Shadows
+	}
+	return card
 }
 
 // WithMinContrast is cs as a terminal with MinContrast(ratio) shows text

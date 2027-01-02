@@ -133,7 +133,7 @@ func SegmentedToggles(t *Theme, id string, options []Option, on []string) *El {
 		h, r = m.btnH, m.btnR
 		row.Bg(macTrack(t)).Border(0.5, macTrack(t))
 	} else if t.spec().halo {
-		row.Bg(haloTrack(t)).Padding(3).Gap(2)
+		haloGroove(t, row).Padding(3).Gap(2)
 		h, r = 34, t.ControlRadius-1
 	} else {
 		row.Bg(t.Sunken()).Border(1, t.Border).Padding(2).Gap(2)
@@ -162,7 +162,7 @@ func SegmentedToggles(t *Theme, id string, options []Option, on []string) *El {
 		case mac:
 			seg.Active(func(s *Style) { s.Background = macFill(t) })
 		case isOn && t.spec().halo: // raised, as Segmented's choice
-			seg.Bg(haloRaised(t)).Border(1, haloEdge(t)).Shadow(haloLift(t))
+			haloRaise(t, seg)
 		case isOn:
 			seg.Bg(t.Accent).Fg(t.OnAccent())
 		default:

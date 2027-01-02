@@ -166,12 +166,18 @@ func CalendarView(t *Theme, c *Calendar) *El {
 		switch {
 		case !c.Value.IsZero() && sameDay(d, c.Value):
 			cell.Bg(t.Accent).Fg(t.OnAccent()).Bold()
+			if t.spec().halo {
+				haloLit(cell, t.Accent)
+			}
 		case c.Weeks && !c.Value.IsZero() && sameDay(c.weekOf(d), c.weekOf(c.Value)):
 			cell.Bg(t.Accent.WithAlpha(0.3))
+			if t.spec().halo {
+				haloSelect(t, cell)
+			}
 		case other:
 			cell.Fg(t.TextDim.WithAlpha(0.55))
 		}
-		if sameDay(d, today) {
+		if sameDay(d, today) && cell.style.BorderStopN == 0 {
 			cell.Border(1, t.Accent)
 		}
 		if sameDay(d, focus) {
@@ -319,8 +325,14 @@ func DatePicker(t *Theme, c *Calendar, layout, placeholder string) *El {
 		Radius(t.ControlRadius).Bg(t.Surface).Border(1, t.Border).Cursor(CursorPointer).Transition(t.Transition).
 		Hover(func(s *Style) { s.BorderColor = t.Accent.WithAlpha(0.6) }).
 		Focused(func(s *Style) { s.BorderColor = t.Accent }).widget("date-picker")
+	if t.spec().halo {
+		haloFace(t, field).Focused(t.focusRing)
+	}
 	cal := CalendarView(t, c)
 	cal.kids[1].AutoFocus() // the days take the keyboard
+	if t.spec().halo {
+		return field.Popover(c.Open, haloPanel(t, Col(cal).Padding(12)).Radius(12))
+	}
 	return field.Popover(c.Open, Col(cal).Padding(12).Bg(t.Surface).Border(1, t.Border).Radius(10).
 		Shadow(Shadow{Y: 8, Blur: 28, Color: Hex("#000000").WithAlpha(0.45)}))
 }
@@ -386,9 +398,13 @@ func TimeInput(t *Theme, id string, hour, minute, step int) *El {
 		e.role, e.optOf, e.optValue, e.clock = roleTimePart, id, part, sp
 		return e
 	}
-	return Row(Icon(IconClock, 15).Fg(t.TextDim).Margin(0, 6, 0, 0), seg("h", hour), Text(":").Fg(t.TextDim), seg("m", minute)).
+	e := Row(Icon(IconClock, 15).Fg(t.TextDim).Margin(0, 6, 0, 0), seg("h", hour), Text(":").Fg(t.TextDim), seg("m", minute)).
 		ID(id).Align(Center).H(Px(32)).Padding(0, 8).Radius(t.ControlRadius).Bg(t.Surface).Border(1, t.Border).
 		Shrink(0).Self(Start).widget("time-input")
+	if t.spec().halo {
+		haloField(t, e)
+	}
+	return e
 }
 
 // timeKey handles a TimeInput part's keys.

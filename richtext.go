@@ -169,7 +169,7 @@ func (n *node) paintRich(l *render.List, c *frameCtx, b *text.Block, content ren
 			case s.Color.A > 0:
 				return s.Color.r()
 			case s.Link != "":
-				return t.Accent.r()
+				return linkColor(t).r()
 			}
 			return fg.r()
 		}
@@ -180,7 +180,7 @@ func (n *node) paintRich(l *render.List, c *frameCtx, b *text.Block, content ren
 			if s.Color.A > 0 {
 				col = s.Color
 			} else if s.Link != "" {
-				col = t.Accent
+				col = linkColor(t)
 			}
 			for _, x := range xs {
 				if s.Strike {
@@ -615,4 +615,12 @@ func abs32(v float32) float32 {
 		return -v
 	}
 	return v
+}
+
+// linkColor is a link's words' color: the accent, or in Halo what reads.
+func linkColor(t *Theme) Color {
+	if t.spec().halo {
+		return haloOnTint(t)
+	}
+	return t.Accent
 }

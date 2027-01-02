@@ -240,3 +240,12 @@ func TestInfoBarAndEmptyState(t *testing.T) {
 		t.Fatalf("close: %+v", ev)
 	}
 }
+
+// TestRailBadge: a badge lies over its icon's corner, and doesn't push it.
+func TestRailBadge(t *testing.T) {
+	h := newHarness(t, Rail(&DarkTheme, Nav{ID: "n", Items: []NavItem{{ID: "a", Label: "A", Icon: IconFolder}, {ID: "b", Label: "B", Icon: IconFolder, Badge: "3"}}}, RailOpts{}))
+	glyph := func(id string) float32 { return h.node(id).kids[0].kids[0].kids[0].abs.X }
+	if a, b := glyph("a"), glyph("b"); a != b {
+		t.Fatalf("icon at %v, with a badge %v", a, b)
+	}
+}
