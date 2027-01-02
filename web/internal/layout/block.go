@@ -82,9 +82,9 @@ type Layout struct {
 	cores     map[*Box]*Box      // (coreOp)
 	ops       map[*Box]*operator // (op)
 	intrinsic map[widthKey][2]float32
-	hung      map[*Box]bool    // (hangs)
-	wants     map[*Box][]colw  // (columns)
-	tallAs    map[*Box]float32 // the heights of grid items being asked how wide they are
+	hung      map[*Box]bool       // (hangs)
+	wants     map[widthKey][]colw // (columns)
+	tallAs    map[*Box]float32    // the heights of grid items being asked how wide they are
 	bases     map[baseKey]basesAt
 	acrossed  map[acrossKey][2]float32
 	areaRoom  map[*Box]float32 // inAreas

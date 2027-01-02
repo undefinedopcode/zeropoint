@@ -109,6 +109,8 @@ type kept struct {
 	sizes  []laid
 	pref   [2]float32
 	prefOK bool
+	want   colw // what it wants of its column, a cell in wantOf
+	wantOf *style.Style
 }
 
 const keptSizes = 6

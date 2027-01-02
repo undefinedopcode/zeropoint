@@ -39,8 +39,22 @@ func (k *colw) add(c colw) {
 // ofPct is how wide a percentage column is of w.
 func (k *colw) ofPct(w float32) float32 { return max(k.mn, k.pct*w/100) }
 
-// cellWants is what cell c wants of its column (or columns), its border box.
+// cellWants is what cell b wants of its column (or columns), its border box:
+// what it did, if it's as it was.
 func (l *Layout) cellWants(b *Box) colw {
+	keep := l.signed && !l.turned && !b.tabs && b.coll == nil && !isSubgrid(b) && l.hangKey(b) == 0
+	if r := b.kept; keep && r != nil && r.prefOK && r.wantOf == b.Style {
+		return r.want
+	}
+	c := l.cellWidths(b)
+	if r := b.kept; keep && r != nil && r.prefOK {
+		r.want, r.wantOf = c, b.Style
+	}
+	return c
+}
+
+// cellWidths is cellWants, worked out.
+func (l *Layout) cellWidths(b *Box) colw {
 	edges(b, 0)
 	hz := b.B[1] + b.B[3] + b.P[1] + b.P[3]
 	mn, mx := l.preferred(b)
@@ -70,20 +84,17 @@ func (l *Layout) cellWants(b *Box) colw {
 	return c
 }
 
-// columns is what each column of table b wants, worked out once in a layout
-// (it's asked for the table's width, then to lay it out), if it doesn't go
-// by any height.
+// columns is what each column of table b wants, worked out once in a layout:
+// it's asked for the table's width, then to lay it out.
 func (l *Layout) columns(b *Box, tg *tgrid) []colw {
-	if l.hangs(b) {
-		return l.columnsWant(b, tg)
-	}
-	cols, ok := l.wants[b]
+	at := widthKey{b, l.hangKey(b)}
+	cols, ok := l.wants[at]
 	if !ok {
 		cols = l.columnsWant(b, tg)
 		if l.wants == nil {
-			l.wants = map[*Box][]colw{}
+			l.wants = map[widthKey][]colw{}
 		}
-		l.wants[b] = cols
+		l.wants[at] = cols
 	}
 	return slices.Clone(cols)
 }
