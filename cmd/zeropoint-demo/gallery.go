@@ -121,7 +121,7 @@ func galleryIcons(s *state) *zeropoint.El {
 		}
 		return zeropoint.Icon(icon, 44).Fg(t.Accent), names[i]
 	}
-	return zeropoint.IconView(t, g.icons).H(zeropoint.Px(230)).Radius(t.ControlRadius).Border(1, t.Border).Clip()
+	return zeropoint.Card(t, zeropoint.IconView(t, g.icons).H(zeropoint.Px(230))).Clip()
 }
 
 // galleryTable is the process table.
@@ -307,7 +307,7 @@ func galleryPage(s *state) *zeropoint.El {
 				zeropoint.Text(m.body).MaxLines(3),
 			).Gap(6)
 		}
-		cards.Kids(body.W(zeropoint.Px(240)).H(zeropoint.Px(130)).Padding(14).Radius(10).Bg(t.Surface).Border(1, t.Border).Key(messages[i].id))
+		cards.Kids(zeropoint.Card(t, body.W(zeropoint.Px(240)).H(zeropoint.Px(130)).Padding(14)).Key(messages[i].id))
 	}
 	loadLabel := "Load"
 	if !g.loading {
@@ -374,11 +374,11 @@ func galleryPage(s *state) *zeropoint.El {
 				zeropoint.Switch(t, "gal.adv.trace", "Trace frames", false),
 				zeropoint.Switch(t, "gal.adv.gl", "Log GL errors", true),
 			).Gap(8))).W(zeropoint.Px(420)).AnimateLayout(160*time.Millisecond),
-			zeropoint.Accordion(t, "gal.acc", g.acc,
+			zeropoint.Card(t, zeropoint.Accordion(t, "gal.acc", g.acc,
 				zeropoint.AccordionSection{Key: "general", Title: "General", Body: zeropoint.Text("Start-up, updates and language.").Fg(t.TextDim)},
 				zeropoint.AccordionSection{Key: "keys", Title: "Keyboard", Body: zeropoint.Text("Shortcuts, and what the Menu key does.").Fg(t.TextDim)},
 				zeropoint.AccordionSection{Key: "privacy", Title: "Privacy", Body: zeropoint.Text("History kept, and for how long.").Fg(t.TextDim)},
-			).W(zeropoint.Px(420)).Padding(4).Radius(8).Bg(t.Surface).Border(1, t.Border),
+			).W(zeropoint.Px(420)).Padding(4)),
 		),
 		gallerySection("Breadcrumb", "Click a place to go up to it; past four, the middle ones are under …",
 			zeropoint.Breadcrumb(t, "gal.path", g.path, 4),
@@ -403,7 +403,7 @@ func galleryPage(s *state) *zeropoint.El {
 			).Gap(24).Align(zeropoint.Start),
 		),
 		gallerySection("Tree", "→ opens or goes in, ← closes or goes up, typing jumps; vendor loads when opened.",
-			zeropoint.TreeView(t, g.tree).W(zeropoint.Px(360)).H(zeropoint.Px(250)).Bg(t.Surface).Border(1, t.Border),
+			zeropoint.Card(t, zeropoint.Col(zeropoint.TreeView(t, g.tree).Grow(1)).W(zeropoint.Px(360)).H(zeropoint.Px(250)).Padding(4)),
 			zeropoint.Text(g.opened).Fg(t.TextDim),
 		),
 		gallerySection("Context menu", "Right-click a file, or focus one and press Shift+F10 or the Menu key.",
@@ -415,8 +415,8 @@ func galleryPage(s *state) *zeropoint.El {
 			cards,
 		),
 		gallerySection("Markdown", "A document from Markdown (package markdown): select text and copy it; #links scroll.",
-			zeropoint.Col(markdown.View(t, "gal.md", galleryMarkdown, markdown.Options{Syntax: highlight.For})).
-				Padding(16).Radius(t.Radius).Border(1, t.Border).MaxW(zeropoint.Px(680)),
+			zeropoint.Card(t, zeropoint.Col(markdown.View(t, "gal.md", galleryMarkdown, markdown.Options{Syntax: highlight.For})).
+				Padding(16).MaxW(zeropoint.Px(680))),
 		),
 	).Gap(28).Padding(20, 24)).Grow(1)
 }
@@ -435,7 +435,7 @@ var galleryFileNames = []string{"notes.md", "build.log", "main.go"}
 // galleryFiles are rows with a context menu each.
 func galleryFiles(s *state) *zeropoint.El {
 	g := &s.gal
-	col := zeropoint.Col().Gap(2).W(zeropoint.Px(360)).Padding(4).Radius(8).Bg(t.Surface).Border(1, t.Border)
+	col := zeropoint.Card(t, zeropoint.Col().Gap(2).W(zeropoint.Px(360)).Padding(4))
 	for _, f := range galleryFileNames {
 		pin := "Pin"
 		if g.pinned[f] {

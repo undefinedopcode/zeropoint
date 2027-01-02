@@ -19,6 +19,19 @@ func GroupBox(t *Theme, kids ...*El) *El {
 	return e.Bg(t.Sunken()).Border(1, t.Border).Radius(t.Radius)
 }
 
+// Card styles e, the app's own box of content, as the look's cards: in Halo
+// a raised one with a lit edge, on macOS a group box, and otherwise the
+// Surface with a border. Padding and size are e's own. It returns e.
+func Card(t *Theme, e *El) *El {
+	switch {
+	case t.spec().halo:
+		return haloCard(t, e)
+	case t.spec().mac:
+		return e.Bg(macGroupFill(t)).Border(0.5, macGroupEdge(t)).Radius(macM(t).groupR)
+	}
+	return e.Bg(t.Surface).Border(1, t.Border).Radius(t.Radius)
+}
+
 // TabView is pages under a Segmented control, which sits across the top
 // edge of a GroupBox holding the chosen page: choosing a tab sends
 // Selected{ID: id}, and the app passes the page for the new value.

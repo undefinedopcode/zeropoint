@@ -162,6 +162,9 @@ func Toaster(t *Theme, id string, toasts []Toast, spec ToasterSpec) *El {
 	if extra > 0 {
 		more := Row(Text(fmt.Sprintf("+%d more", extra)).Size(t.FontSize-1).Fg(t.TextDim)).Key("zeropoint:more").
 			Padding(4, 10).Radius(99).Bg(t.Surface).Border(1, t.Border).Self(x)
+		if t.spec().halo {
+			haloRaise(t, more)
+		}
 		if top {
 			items = append(items, more)
 		} else {

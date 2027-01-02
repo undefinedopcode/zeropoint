@@ -29,6 +29,9 @@ func SearchBar(t *Theme, id, query string, st TermSearch, caseSensitive bool) *E
 	toggle := SymbolButton(t, id+".case", "Aa").Tooltip("Match case")
 	if caseSensitive {
 		toggle.Bg(t.Accent.WithAlpha(0.25)).Fg(t.Text)
+		if t.spec().halo {
+			haloSelect(t, toggle).Fg(haloOnTint(t))
+		}
 	}
 	bar := Row(
 		Icon(IconSearch, 15).Fg(t.TextDim).Shrink(0),

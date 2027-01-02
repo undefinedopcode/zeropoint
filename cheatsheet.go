@@ -114,7 +114,12 @@ func Kbd(t *Theme, chord string) *El {
 		} else {
 			cap = Text(p).Size(t.FontSize - 2).Mono()
 		}
-		row.Kids(cap.Padding(1, 6).Radius(4).Bg(t.Raise(t.Surface, 0.08)).Border(1, t.Border).widget("keycap"))
+		cap.Padding(1, 6).Radius(4).Bg(t.Raise(t.Surface, 0.08)).Border(1, t.Border)
+		if t.spec().halo {
+			haloRaise(t, cap)
+			cap.style.Shadows = cap.style.Shadows[:1]
+		}
+		row.Kids(cap.widget("keycap"))
 	}
 	if macCommand {
 		rest := []rune(ChordLabel(chord))

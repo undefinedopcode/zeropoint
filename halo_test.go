@@ -204,3 +204,20 @@ func TestRimStates(t *testing.T) {
 		}
 	}
 }
+
+// TestHaloSelections: what's chosen looks the same in a sidebar, a list and
+// a table, and a Card has a lit edge.
+func TestHaloSelections(t *testing.T) {
+	th := &DarkTheme
+	row := ListView(th, "l", "b", Row().Key("a"), Row().Key("b"))
+	h := newHarness(t, row)
+	if s := h.node("l\x00b").el.style; !s.BgGradient || s.Background != haloTint(th) {
+		t.Errorf("a list's selection: %v", s.Background)
+	}
+	if c := Card(th, Col()); c.style.BorderStopN != 3 || c.style.Radius[0] != haloCardR {
+		t.Errorf("card: %+v", c.style)
+	}
+	if c := Card(&ClassicDarkTheme, Col()); c.style.Background != ClassicDarkTheme.Surface || len(c.style.Shadows) != 0 {
+		t.Errorf("classic card: %+v", c.style)
+	}
+}

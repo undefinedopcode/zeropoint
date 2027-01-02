@@ -166,12 +166,18 @@ func CalendarView(t *Theme, c *Calendar) *El {
 		switch {
 		case !c.Value.IsZero() && sameDay(d, c.Value):
 			cell.Bg(t.Accent).Fg(t.OnAccent()).Bold()
+			if t.spec().halo {
+				haloLit(cell, t.Accent)
+			}
 		case c.Weeks && !c.Value.IsZero() && sameDay(c.weekOf(d), c.weekOf(c.Value)):
 			cell.Bg(t.Accent.WithAlpha(0.3))
+			if t.spec().halo {
+				haloSelect(t, cell)
+			}
 		case other:
 			cell.Fg(t.TextDim.WithAlpha(0.55))
 		}
-		if sameDay(d, today) {
+		if sameDay(d, today) && cell.style.BorderStopN == 0 {
 			cell.Border(1, t.Accent)
 		}
 		if sameDay(d, focus) {

@@ -49,6 +49,9 @@ func Coachmark(t *Theme, target *El, c CoachSpec) *El {
 		buttons,
 	).Key(c.ID).ID(c.ID).Gap(10).Padding(14).W(Px(320)).Bg(t.Surface).Border(1, ring.WithAlpha(0.8)).Radius(10).
 		Shadow(Shadow{Y: 8, Blur: 28, Color: Hex("#000000").WithAlpha(0.45)}).widget("coachmark")
+	if t.spec().halo {
+		haloPanel(t, callout).Radius(12)
+	}
 	callout.cancel = c.ID + ".done"
 	side := c.Side
 	if side == 0 {

@@ -43,9 +43,13 @@ func MessageBox(t *Theme, id string, open bool, m Message) *El {
 		body.Kids(Text(m.Text).Fg(t.Text.Mix(t.TextDim, 0.35)))
 	}
 	if m.Detail != "" {
-		body.Kids(Col(Text(m.Detail).Mono().Size(t.FontSize-1)).
+		detail := Col(Text(m.Detail).Mono().Size(t.FontSize-1)).
 			Padding(8, 10).Radius(t.ControlRadius).Bg(t.Sunken()).Border(1, t.Border).
-			widget("message-detail"))
+			widget("message-detail")
+		if t.spec().halo {
+			haloField(t, detail).hover = nil // (nothing to type in)
+		}
+		body.Kids(detail)
 	}
 	buttons := Row(Spacer()).Gap(8).Margin(8, 0, 0, 0)
 	for _, b := range m.Buttons {

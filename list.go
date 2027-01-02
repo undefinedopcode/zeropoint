@@ -39,7 +39,11 @@ func ListView(t *Theme, id, selected string, rows ...*El) *El {
 				}
 			})
 		if r.key == selected {
-			r.Bg(t.Accent.WithAlpha(0.22))
+			if t.spec().halo {
+				haloSelect(t, r)
+			} else {
+				r.Bg(t.Accent.WithAlpha(0.22))
+			}
 		}
 	}
 	e := Col(Scroll(rows...).Grow(1)).ID(id).Focusable().MinH(Px(0)).

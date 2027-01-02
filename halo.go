@@ -191,12 +191,10 @@ func haloTintTo(t *Theme) Color {
 
 // haloSelect styles e as selected: a row, a chip that's on.
 func haloSelect(t *Theme, e *El) *El {
-	hi := float32(0.5)
-	if !t.IsLight() {
-		hi = 0.07
-	}
+	// (No highlight on its top: with no border to carry it round, it would
+	// stop short at the corners.)
 	e.BgGradient(haloTint(t), haloTintTo(t))
-	e.style.Shadows = []Shadow{{Y: 1, Color: white.WithAlpha(hi), Inset: true}}
+	e.style.Shadows = nil
 	return e
 }
 
