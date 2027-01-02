@@ -338,6 +338,11 @@ func (rt *Runtime) getIteratorAs(v value.Value, f *compiler.Func, pc int) (value
 	if fnOfValue(m) == nil {
 		return value.Undefined, value.Undefined, rt.notIterable(v, f, pc)
 	}
+	if isObject(v) && fnOfValue(m) == rt.arrayValues {
+		it := rt.newArrayIter(object.Of(v), 0).Value()
+		next, th := rt.Get(it, rt.atoms.next)
+		return it, next, th
+	}
 	it, th := rt.Call(m, v, nil)
 	if th != nil {
 		return value.Undefined, value.Undefined, th
@@ -345,7 +350,7 @@ func (rt *Runtime) getIteratorAs(v value.Value, f *compiler.Func, pc int) (value
 	if !isObject(it) {
 		return value.Undefined, value.Undefined, rt.typeError("Result of the Symbol.iterator method is not an object")
 	}
-	next, th := rt.Get(it, rt.key("next"))
+	next, th := rt.Get(it, rt.atoms.next)
 	return it, next, th
 }
 
@@ -358,6 +363,12 @@ func (rt *Runtime) iterStep(it, next value.Value) (value.Value, bool, *Throw) {
 			return rt.arrayIterStep(a)
 		}
 	}
+	if f := fnOfValue(next); f != nil && (f == rt.mapIterNext || f == rt.setIterNext) {
+		if m, ok := object.Of(it).Host().(*mapIter); ok && m.set == (f == rt.setIterNext) {
+			v, more := rt.mapIterStep(m)
+			return v, !more, nil
+		}
+	}
 	r, th := rt.Call(next, it, nil)
 	if th != nil {
 		return value.Undefined, false, th
@@ -365,21 +376,21 @@ func (rt *Runtime) iterStep(it, next value.Value) (value.Value, bool, *Throw) {
 	if !isObject(r) {
 		return value.Undefined, false, rt.typeError("Iterator result %s is not an object", rt.describe(r))
 	}
-	d, th := rt.Get(r, rt.key("done"))
+	d, th := rt.Get(r, rt.atoms.done)
 	if th != nil {
 		return value.Undefined, false, th
 	}
 	if truthy(d) {
 		return value.Undefined, true, nil
 	}
-	v, th := rt.Get(r, rt.key("value"))
+	v, th := rt.Get(r, rt.atoms.value)
 	return v, false, th
 }
 
 // iterClose is IteratorClose: quiet for a throw's (its own errors
 // dropped, the throw going on).
 func (rt *Runtime) iterClose(it value.Value, quiet bool) *Throw {
-	m, th := rt.Get(it, rt.key("return"))
+	m, th := rt.Get(it, rt.atoms.ret)
 	if th != nil {
 		if quiet && !th.uncatchable {
 			return nil

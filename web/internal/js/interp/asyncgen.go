@@ -198,7 +198,7 @@ func (rt *Runtime) getAsyncIterator(v value.Value) (value.Value, value.Value, *T
 		}
 		o := object.New(rt.Realm, rt.asyncFromSyncProto)
 		o.SetHost(&syncIterRec{it, next})
-		an, th := rt.Get(o.Value(), rt.key("next"))
+		an, th := rt.Get(o.Value(), rt.atoms.next)
 		return o.Value(), an, th
 	}
 	it, th := rt.Call(m, v, nil)
@@ -208,7 +208,7 @@ func (rt *Runtime) getAsyncIterator(v value.Value) (value.Value, value.Value, *T
 	if !isObject(it) {
 		return value.Undefined, value.Undefined, rt.typeError("Result of the Symbol.asyncIterator method is not an object")
 	}
-	next, th := rt.Get(it, rt.key("next"))
+	next, th := rt.Get(it, rt.atoms.next)
 	return it, next, th
 }
 
@@ -234,7 +234,7 @@ func (rt *Runtime) iterResultOp(r value.Value, itReg uint32, done int32, valueWh
 	if !isObject(r) {
 		return value.Hole, -1, rt.typeError("Iterator result %s is not an object", rt.describe(r))
 	}
-	d, th := rt.Get(r, rt.key("done"))
+	d, th := rt.Get(r, rt.atoms.done)
 	if th != nil {
 		return value.Hole, -1, th
 	}
@@ -243,13 +243,13 @@ func (rt *Runtime) iterResultOp(r value.Value, itReg uint32, done int32, valueWh
 		if !valueWhenDone {
 			return value.Undefined, done, nil
 		}
-		v, th := rt.Get(r, rt.key("value"))
+		v, th := rt.Get(r, rt.atoms.value)
 		if th != nil {
 			return value.Hole, -1, th
 		}
 		return v, done, nil
 	}
-	v, th := rt.Get(r, rt.key("value"))
+	v, th := rt.Get(r, rt.atoms.value)
 	if th != nil {
 		return value.Hole, -1, th
 	}
@@ -360,12 +360,12 @@ func (rt *Runtime) asyncFromSync(this value.Value, mode int32, args []value.Valu
 	if !isObject(r) {
 		return reject(rt.typeError("Iterator result %s is not an object", rt.describe(r)))
 	}
-	d, th := rt.Get(r, rt.key("done"))
+	d, th := rt.Get(r, rt.atoms.done)
 	if th != nil {
 		return reject(th)
 	}
 	done := truthy(d)
-	v, th := rt.Get(r, rt.key("value"))
+	v, th := rt.Get(r, rt.atoms.value)
 	if th != nil {
 		return reject(th)
 	}

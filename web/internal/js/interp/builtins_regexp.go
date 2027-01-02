@@ -283,17 +283,17 @@ func (rt *Runtime) execResult(p *regexp.Pattern, s *atom.String, m []int) value.
 		}
 	}
 	a := rt.NewArray(vals)
-	def := func(name string, v value.Value) {
-		a.DefineOwnProperty(rt.key(name), object.Property{Value: v, Flags: object.Default})
+	def := func(name atom.Atom, v value.Value) {
+		a.DefineOwnProperty(name, object.Property{Value: v, Flags: object.Default})
 	}
-	def("index", value.Int(int32(m[0])))
-	def("input", s.Value())
+	def(rt.atoms.index, value.Int(int32(m[0])))
+	def(rt.atoms.input, s.Value())
 	names, named := p.GroupNames()
 	groups := value.Undefined
 	if named {
 		groups = rt.groupsObject(names, vals)
 	}
-	def("groups", groups)
+	def(rt.atoms.groups, groups)
 	if p.HasIndices {
 		pairs := make([]value.Value, n)
 		for i := range n {
@@ -309,7 +309,7 @@ func (rt *Runtime) execResult(p *regexp.Pattern, s *atom.String, m []int) value.
 			ig = rt.groupsObject(names, pairs)
 		}
 		ind.DefineOwnProperty(rt.key("groups"), object.Property{Value: ig, Flags: object.Default})
-		def("indices", ind.Value())
+		def(rt.key("indices"), ind.Value())
 	}
 	return a.Value()
 }
@@ -334,7 +334,7 @@ func (rt *Runtime) groupsObject(names []string, vals []value.Value) value.Value 
 
 // regexpExec is RegExpExec(r, s): r's exec method if it has one.
 func (rt *Runtime) regexpExec(r value.Value, s *atom.String) (value.Value, *Throw) {
-	exec, th := rt.Get(r, rt.key("exec"))
+	exec, th := rt.Get(r, rt.atoms.exec)
 	if th != nil {
 		return value.Undefined, th
 	}
@@ -472,7 +472,7 @@ func stringIndexOf(s, sub *atom.String, from int) int {
 
 // flagsHas reports whether rx's flags (ToString(rx.flags)) contain c.
 func (rt *Runtime) regexpFlags(rx value.Value) (string, *Throw) {
-	f, th := rt.Get(rx, rt.key("flags"))
+	f, th := rt.Get(rx, rt.atoms.flags)
 	if th != nil {
 		return "", th
 	}
@@ -695,7 +695,7 @@ func (rt *Runtime) setupRegExp() {
 		if r.IsNull() {
 			return value.Int(-1), nil
 		}
-		return rt.Get(r, rt.key("index"))
+		return rt.Get(r, rt.atoms.index)
 	})
 	rt.symMethod(proto, rt.sym.split, 2, func(rt *Runtime, rx value.Value, args []value.Value) (value.Value, *Throw) {
 		if th := thisObject(rt, rx, "[Symbol.split]"); th != nil {
@@ -833,7 +833,7 @@ func (rt *Runtime) regexpConstruct(args []value.Value, nt *object.Object) (value
 			return value.Undefined, th
 		}
 		if flags.IsUndefined() {
-			if f, th = rt.Get(pattern, rt.key("flags")); th != nil {
+			if f, th = rt.Get(pattern, rt.atoms.flags); th != nil {
 				return value.Undefined, th
 			}
 		}
@@ -914,7 +914,7 @@ func (rt *Runtime) regexpReplace(rx, sv, replaceValue value.Value) (value.Value,
 		if th != nil {
 			return value.Undefined, th
 		}
-		pv, th := rt.Get(r, rt.key("index"))
+		pv, th := rt.Get(r, rt.atoms.index)
 		if th != nil {
 			return value.Undefined, th
 		}
@@ -938,7 +938,7 @@ func (rt *Runtime) regexpReplace(rx, sv, replaceValue value.Value) (value.Value,
 			}
 			caps[i-1] = c
 		}
-		named, th := rt.Get(r, rt.key("groups"))
+		named, th := rt.Get(r, rt.atoms.groups)
 		if th != nil {
 			return value.Undefined, th
 		}
@@ -1116,7 +1116,7 @@ func (rt *Runtime) setupStringRegExpMethods() {
 					return value.Undefined, th
 				}
 				if isRE {
-					f, th := rt.Get(re, rt.key("flags"))
+					f, th := rt.Get(re, rt.atoms.flags)
 					if th != nil {
 						return value.Undefined, th
 					}
@@ -1170,7 +1170,7 @@ func (rt *Runtime) setupStringRegExpMethods() {
 					return value.Undefined, th
 				}
 				if isRE {
-					f, th := rt.Get(search, rt.key("flags"))
+					f, th := rt.Get(search, rt.atoms.flags)
 					if th != nil {
 						return value.Undefined, th
 					}

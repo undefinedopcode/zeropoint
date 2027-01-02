@@ -263,6 +263,25 @@ func (it *mapIter) next() (mapEntry, bool) {
 	return mapEntry{}, false
 }
 
+// mapIterStep is it's next value, and whether there was one.
+func (rt *Runtime) mapIterStep(it *mapIter) (value.Value, bool) {
+	e, ok := it.next()
+	if !ok {
+		return value.Undefined, false
+	}
+	second := e.v
+	if it.set {
+		second = e.k
+	}
+	switch it.kind {
+	case 0:
+		return e.k, true
+	case 1:
+		return second, true
+	}
+	return rt.NewArray([]value.Value{e.k, second}).Value(), true
+}
+
 func mapDataOf(v value.Value, set bool) *mapData {
 	if o := object.Of(v); o != nil {
 		if m, ok := o.Host().(*mapData); ok && m.set == set {
@@ -443,7 +462,7 @@ func (rt *Runtime) setupCollection(set bool) {
 
 	// Map Iterator and Set Iterator
 	ip := object.New(rt.Realm, rt.IteratorProto)
-	rt.method(ip, "next", 0, func(rt *Runtime, tv value.Value, _ []value.Value) (value.Value, *Throw) {
+	next := rt.method(ip, "next", 0, func(rt *Runtime, tv value.Value, _ []value.Value) (value.Value, *Throw) {
 		var it *mapIter
 		if o := object.Of(tv); o != nil {
 			it, _ = o.Host().(*mapIter)
@@ -451,28 +470,14 @@ func (rt *Runtime) setupCollection(set bool) {
 		if it == nil || it.set != set {
 			return value.Undefined, rt.typeError("next method called on an incompatible receiver %s", rt.shown(tv))
 		}
-		e, ok := it.next()
-		if !ok {
-			return rt.iterResult(value.Undefined, true).Value(), nil
-		}
-		var v value.Value
-		switch it.kind {
-		case 0:
-			v = e.k
-		case 1:
-			v = e.v
-			if set {
-				v = e.k
-			}
-		default:
-			second := e.v
-			if set {
-				second = e.k
-			}
-			v = rt.NewArray([]value.Value{e.k, second}).Value()
-		}
-		return rt.iterResult(v, false).Value(), nil
+		v, more := rt.mapIterStep(it)
+		return rt.iterResult(v, !more).Value(), nil
 	})
+	if set {
+		rt.setIterNext = next
+	} else {
+		rt.mapIterNext = next
+	}
 	rt.tag(ip, name+" Iterator")
 	iterMethod := func(m string, kind uint8) *Function {
 		return method(m, 0, func(rt *Runtime, d *mapData, _ value.Value, _ []value.Value) (value.Value, *Throw) {
@@ -795,7 +800,7 @@ func (rt *Runtime) eachKey(r setRecord, f func(k value.Value) (stop bool)) *Thro
 	if !isObject(it) {
 		return rt.typeError("keys() result %s is not an object", rt.describe(it))
 	}
-	next, th := rt.Get(it, rt.key("next"))
+	next, th := rt.Get(it, rt.atoms.next)
 	if th != nil {
 		return th
 	}

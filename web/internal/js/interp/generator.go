@@ -253,12 +253,12 @@ func (rt *Runtime) delegate(it, next value.Value, mode int32, v value.Value, don
 	if !isObject(r) {
 		return value.Hole, -1, rt.typeError("Iterator result %s is not an object", rt.describe(r))
 	}
-	d, th := rt.Get(r, rt.key("done"))
+	d, th := rt.Get(r, rt.atoms.done)
 	if th != nil {
 		return value.Hole, -1, th
 	}
 	if truthy(d) {
-		val, th := rt.Get(r, rt.key("value"))
+		val, th := rt.Get(r, rt.atoms.value)
 		if th != nil {
 			return value.Hole, -1, th
 		}

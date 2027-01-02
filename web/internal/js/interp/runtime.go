@@ -209,8 +209,9 @@ type Runtime struct {
 	atoms struct {
 		length, name, prototype, constructor, message, toString, valueOf,
 		callee, caller, arguments, next atom.Atom
-		lastIndex, stack                   atom.Atom
-		stackTraceLimit, prepareStackTrace atom.Atom
+		lastIndex, stack                                    atom.Atom
+		done, value, ret, exec, index, input, groups, flags atom.Atom
+		stackTraceLimit, prepareStackTrace                  atom.Atom
 	}
 	preparing bool // Error.prepareStackTrace is running (errors it makes get V8's stack text)
 	// asyncBottom is the async function resumed (by its await's promise
@@ -295,6 +296,7 @@ type realmState struct {
 	throwerSlot                                  value.Value  // (the strict ones' callee)
 	arrayIterProto                               *object.Object
 	arrayIterNext, arrayValues                   *Function
+	mapIterNext, setIterNext                     *Function
 	fnShape, ctorShape, protoShape, argsShape    *object.Shape
 	objRoot                                      *object.Shape
 
@@ -336,6 +338,10 @@ func NewOver(b *Base) *Runtime {
 	a := &rt.atoms
 	a.length, a.name, a.prototype, a.constructor = tab.InternString("length"), tab.InternString("name"), tab.InternString("prototype"), tab.InternString("constructor")
 	a.lastIndex, a.stack = tab.InternString("lastIndex"), tab.InternString("stack")
+	for name, at := range map[string]*atom.Atom{"done": &a.done, "value": &a.value, "return": &a.ret, "exec": &a.exec, "index": &a.index,
+		"input": &a.input, "groups": &a.groups, "flags": &a.flags} {
+		*at = tab.InternString(name)
+	}
 	a.stackTraceLimit, a.prepareStackTrace = tab.InternString("stackTraceLimit"), tab.InternString("prepareStackTrace")
 	a.message, a.toString, a.valueOf = tab.InternString("message"), tab.InternString("toString"), tab.InternString("valueOf")
 	a.callee, a.caller, a.arguments, a.next = tab.InternString("callee"), tab.InternString("caller"), tab.InternString("arguments"), tab.InternString("next")
