@@ -695,8 +695,21 @@ func (l *Layout) measureItem(c *Box, cb *float32, ch float32) zl.MeasureFunc {
 			}
 			return [2]float32{w, h}
 		}
-		if isGrid(c.Parent) && orthogonal(c) {
-			return l.measureAcross(c, kw, kh, cw, avail[1])
+		if orthogonal(c) && isGrid(c.Parent) {
+			v := l.measureAcross(c, kw, kh, cw, avail[1])
+			if h := l.tall(c.Parent); isNaN(kw) && isNaN(kh) && avail[1].IsMinContent() && h >= 0 {
+				// (but as wide as its lines make it in the grid's height)
+				v[0] = l.measureAcross(c, kw, kh, cw, zl.Definite(max(0, h-vt-c.M[0]-c.M[2])))[0]
+			}
+			return v
+		}
+		if orthogonal(c) && isNaN(kh) && flexColumn(c.Parent) && turn(c.Parent.Style.WritingMode) != 0 {
+			// Along its lines: as short as its words let it be, or on one
+			// line, whatever there's room for.
+			if avail[1].IsMinContent() {
+				return l.measureAcross(c, kw, kh, cw, avail[1])
+			}
+			return l.measureAcross(c, kw, kh, cw, zl.Definite(1e6))
 		}
 		if s := c.Style; isTable(c) && s.MinHeight.Kind == style.Fixed {
 			// (its container's to see to)

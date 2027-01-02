@@ -510,6 +510,12 @@ func (l *Layout) absoluteIn(b *Box, cx, cy, cw, ch float32) {
 	fillW := lok && rok && s.Width.IsAuto() && !s.Width.IsCalcSize() && !says[0] && (!isTable(b) || stretch(s.JustifySelf))
 
 	// The height, if it's known before the content.
+	if !tok || !bok {
+		if h := l.uprightLength(b, cw, ch); h >= 0 {
+			defer l.tallFor(b, h)()
+			s = b.Style
+		}
+	}
 	fh := float32(-1)
 	ratio := b.Replaced == nil && s.AspectRatio > 0
 	switch v := usedHeight(b, s.Height, ch); {

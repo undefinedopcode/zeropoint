@@ -69,9 +69,11 @@ type Layout struct {
 	// (printing: Paged.Down).
 	FloatDown map[*dom.Node]float32
 
-	turned bool    // something in the tree's turned (vertical.go)
-	signed bool    // the tree's boxes have their signatures
-	vh     float32 // the viewport's height (the initial containing block's)
+	// upright are the boxes uprightLength measures.
+	upright map[*Box]bool
+	turned  bool    // something in the tree's turned (vertical.go)
+	signed  bool    // the tree's boxes have their signatures
+	vh      float32 // the viewport's height (the initial containing block's)
 	// anchors are the tree's anchors (anchor.go), found once a layout.
 	anchors *anchorIndex
 	roots   []*Box // what anchors are looked for in, in order
@@ -654,6 +656,9 @@ func (l *Layout) block(b *Box, cbW, cbH float32, root bool, fc *floats, cx, by f
 		l.orthogonal(b, cbW, cbH)
 		return
 	}
+	if h := l.uprightLength(b, cbW, cbH); h >= 0 {
+		defer l.tallFor(b, h)()
+	}
 	b.fullAt = nil // whatever it was laid out as before, it isn't now
 	key, keep := l.layKeyOf(b, cbW, cbH, root, fc, by)
 	if keep && l.recall(b, key) {
@@ -1162,7 +1167,8 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 		cursor = c.Y - top + c.H
 		pending, below = c.strut(2), 0
 	}
-	for _, c := range b.Children {
+	alone := 0 // (splitAlone: 1, or not: 2)
+	for i, c := range b.Children {
 		c.span = nil
 		if c.legend {
 			continue // (laid out already)
@@ -1206,8 +1212,20 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 		// Where c's border box goes, before it's laid out: its margins
 		// collapsed with what's above.
 		rel := top
+		var ahead mstrut // the next one's, if c goes where that does
 		if !atTop {
-			lead := pending.join(said(l.leadStrut(c, cw))).v()
+			if opensSplit(b, i) {
+				if alone == 0 {
+					if alone = 2; splitAlone(b) {
+						alone = 1
+					}
+				}
+				if next := b.Children[i+1]; alone == 2 && (next.Style.Clear == "" || next.Style.Clear == "none") {
+					edges(next, w)
+					ahead = said(l.leadStrut(next, w))
+				}
+			}
+			lead := pending.join(said(l.leadStrut(c, cw))).join(ahead).v()
 			rel = top + cursor + lead
 			c.above, c.before, c.lead = lead, below, lead
 		} else {
@@ -1258,7 +1276,7 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 				if c.selfCollapse && c.inPieces == nil {
 					m = c.topAlone // (as if it had a bottom edge)
 				}
-				got = top + cursor + pending.join(said(m)).v()
+				got = top + cursor + pending.join(said(m)).join(ahead).v()
 			}
 			c.Y = got
 			if try > 0 || abs32(got-rel) <= eps || len(fc.list) == 0 {
@@ -1373,17 +1391,25 @@ func splitAlone(b *Box) bool {
 	return some
 }
 
+// opensSplit says whether the i'th of b's children is the empty start of an
+// inline element, and what's before that in its line, with a block next that's
+// in the element.
+func opensSplit(b *Box, i int) bool {
+	if i+1 >= len(b.Children) || len(b.Children[i+1].inInline) == 0 || i > 0 && len(b.Children[i-1].inInline) > 0 { // (or it's between two)
+		return false
+	}
+	c := b.Children[i]
+	return c.Anonymous && c.Kind == Block && len(c.inInline) == 0 && collapsible(c.Children)
+}
+
 // startSplits puts the empty start of an inline element that holds a block,
 // beside other blocks of b's, where that block starts: in Chrome they're in a
 // box whose place the block's margin decides.
 func startSplits(b *Box) {
 	for i := 0; i+1 < len(b.Children); i++ {
 		c, next := b.Children[i], b.Children[i+1]
-		if len(next.inInline) == 0 || len(c.inInline) > 0 || !c.Anonymous || c.Kind != Block || !c.selfCollapse || c.H != 0 {
+		if !opensSplit(b, i) || !c.selfCollapse || c.H != 0 {
 			continue
-		}
-		if i > 0 && len(b.Children[i-1].inInline) > 0 {
-			continue // (it's between two)
 		}
 		if splitAlone(b) {
 			return // (the lines are b's own)

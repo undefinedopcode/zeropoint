@@ -157,8 +157,12 @@ type basesAt struct {
 // height, kh, if that's known: NaN).
 func (l *Layout) measureAcross(c *Box, kw, kh, cw float32, room zl.AvailableSpace) [2]float32 {
 	r := float32(-1)
-	if isNaN(kh) && room.IsDefinite() && finite(room.Value()) {
+	switch {
+	case !isNaN(kh):
+	case room.IsDefinite() && finite(room.Value()):
 		r = max(0, room.Value())
+	case room.IsMinContent():
+		r = 0 // (as short as its words let it be)
 	}
 	or := func(v float32) float32 {
 		if isNaN(v) {

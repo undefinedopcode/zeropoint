@@ -343,16 +343,7 @@ func (l *Layout) orthogonal(b *Box, cbW, cbH float32) {
 		inl = l.clampH(b, inl, cbH)
 	}
 	if inl < 0 {
-		avail := cbH
-		if avail < 0 {
-			avail = l.vh
-			if p := pctBlock(b); p != nil && p.Style != nil && p.Style.MaxHeight.Kind == style.Fixed {
-				avail = min(avail, contentSize(p, p.Style.MaxHeight, -1, false))
-			}
-		}
-		if avail = max(0, avail-vt-b.M[0]-b.M[2]); b.room > 0 {
-			avail = b.room - 1
-		}
+		avail := l.lengthRoom(b, cbH, vt)
 		if b.Parent == nil {
 			// The root: the initial containing block has its writing mode
 			// (it isn't an orthogonal flow), so it fills the viewport.
@@ -405,6 +396,75 @@ func (l *Layout) orthogonal(b *Box, cbW, cbH float32) {
 	b.top, b.bottom = b.strut(0), b.strut(2)
 	b.selfCollapse = false
 	b.rel[0], b.rel[1] = relOffset(b, cbW, realH(b, cbH))
+}
+
+// lengthRoom is how long the lines of b, a vertical flow in a horizontal one,
+// may be: its containing block's height, or the viewport's, less its edges
+// (vt) and margins, or what its insets leave.
+func (l *Layout) lengthRoom(b *Box, cbH, vt float32) float32 {
+	switch {
+	case b.room > 0:
+		return b.room - 1
+	case b.roomH != nil:
+		return max(0, *b.roomH)
+	case cbH < 0:
+		cbH = l.vh
+		if p := pctBlock(b); p != nil && p.Style != nil && p.Style.MaxHeight.Kind == style.Fixed {
+			cbH = min(cbH, contentSize(p, p.Style.MaxHeight, -1, false))
+		}
+	}
+	return max(0, cbH-vt-b.M[0]-b.M[2])
+}
+
+// uprightLength is the content height of b, a vertical flow's flex or grid
+// container in a horizontal one, if that's not said and what's in it would be
+// longer than there's room for: that, or the least it can be. Else -1.
+func (l *Layout) uprightLength(b *Box, cbW, cbH float32) float32 {
+	if b.Style == nil || b.Parent == nil || b.vstyle != nil || turn(b.Style.WritingMode) == 0 || !(isFlex(b) || isGrid(b)) ||
+		!b.Style.Height.IsAuto() || b.Style.AspectRatio > 0 || b.forced != nil && b.forced[1] >= 0 || l.upright[b] {
+		return -1
+	}
+	l.turned = true
+	if l.upright == nil {
+		l.upright = map[*Box]bool{}
+	}
+	l.upright[b] = true
+	forced := b.forced
+	defer func() {
+		delete(l.upright, b)
+		b.forced = forced
+	}()
+	b.forced = nil
+	l.block(b, cbW, cbH, true, nil, 0, 0)
+	vt := b.B[0] + b.B[2] + b.P[0] + b.P[2]
+	room := l.lengthRoom(b, cbH, vt)
+	if b.H-vt <= room+eps {
+		return -1
+	}
+	need := room
+	for _, c := range b.Children {
+		if o := c.vorig; o != nil && !isAbs(c) && o.Height.Kind == style.Fixed && !o.Height.HasPct() || o == nil && c.Style != nil && !isAbs(c) && c.Style.Height.Kind == style.Fixed && !c.Style.Height.HasPct() {
+			need = max(need, c.H+c.M[0]+c.M[2]) // (it gets no shorter)
+		}
+	}
+	defer l.tallFor(b, need)()
+	l.block(b, cbW, cbH, true, nil, 0, 0)
+	for _, c := range b.Children {
+		if !isAbs(c) {
+			need = max(need, c.Y+c.H+c.M[2]-b.B[0]-b.P[0])
+		}
+	}
+	return need
+}
+
+// tallFor has b's style say its content is h high, till what it gives is
+// called.
+func (l *Layout) tallFor(b *Box, h float32) func() {
+	own := b.Style
+	st := *own
+	st.Height, st.BoxSizing = style.Px(h), "content-box"
+	b.Style = &st
+	return func() { b.Style = own }
 }
 
 // unwrapVertical takes b's turned block away, what it held back in b
