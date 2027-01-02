@@ -658,7 +658,7 @@ func (s *System) shapeRuns(runes []rune, styles []Run, w Wrap, linesLeft int, mo
 		// pixel, which in a line of them adds up.)
 		want := run.Size
 		if st.Exact {
-			run.Size = fixed.I(1024)
+			run.Size = fixed.I(int(run.Face.Upem())) // (so that none's rounded)
 		}
 		out := s.shapeBeside(run, st.Before, st.After)
 		if st.Exact {
@@ -764,7 +764,10 @@ func scaleOutput(o *shaping.Output, to fixed.Int26_6) {
 		g.XAdvance, g.YAdvance, g.Advance = sc(g.XAdvance), sc(g.YAdvance), sc(g.Advance)
 		g.XOffset, g.YOffset = sc(g.XOffset), sc(g.YOffset)
 	}
-	o.Advance = sc(o.Advance)
+	o.Advance = 0 // (shaped large, a long run's may have been too much for it)
+	for i := range o.Glyphs {
+		o.Advance += o.Glyphs[i].Advance
+	}
 	o.LineBounds = shaping.Bounds{Ascent: sc(o.LineBounds.Ascent), Descent: sc(o.LineBounds.Descent), Gap: sc(o.LineBounds.Gap)}
 	o.GlyphBounds = shaping.Bounds{Ascent: sc(o.GlyphBounds.Ascent), Descent: sc(o.GlyphBounds.Descent), Gap: sc(o.GlyphBounds.Gap)}
 	o.Size = to
