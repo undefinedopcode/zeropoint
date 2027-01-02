@@ -17,7 +17,7 @@ func (z *Zero) shapeImage(u string, w, h int) (pw, ph int, pix []byte) {
 	z.mu.Lock()
 	defer z.mu.Unlock()
 	im := z.images[u]
-	if im == nil || !im.done || im.w <= 0 || im.pdf != nil {
+	if im == nil || !z.here(im) || im.w <= 0 || im.pdf != nil {
 		return 0, 0, nil
 	}
 	if page := z.refURL(); im.from != nil && page != nil && !sameOrigin(im.from, page) || im.swType == "opaque" {

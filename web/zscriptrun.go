@@ -228,6 +228,7 @@ func (e *scriptEnv) scriptsLeft(n *dom.Node) {
 // runScript runs one of the page's scripts, or does what's in its place
 // in their order.
 func (e *scriptEnv) runScript(s *scriptSource) {
+	defer e.z.holdArrivals()()
 	if s.note != nil {
 		s.note()
 		return

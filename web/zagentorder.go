@@ -74,6 +74,7 @@ func (e *scriptEnv) runTask(f func()) {
 	had := e.z.turnNow
 	e.z.turnNow = t
 	e.frame.inTask = true
+	defer e.z.holdArrivals()()
 	f()
 	e.jobsLeft()
 	e.frame.inTask = false

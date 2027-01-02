@@ -2831,7 +2831,7 @@ func (e *scriptEnv) imgArrived(n *dom.Node) bool {
 	e.z.mu.Lock()
 	defer e.z.mu.Unlock()
 	im := e.z.images[u]
-	return im != nil && im.done
+	return im != nil && e.z.here(im)
 }
 
 // imgSource is the image an <img> asks for (as its srcset picks it), made

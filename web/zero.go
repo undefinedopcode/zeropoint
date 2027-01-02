@@ -149,8 +149,10 @@ type Zero struct {
 	settling    bool          // Settle's at it: nothing waits
 	painting    bool          // the page is being painted
 	svgDrawn    []svgDrawn
-	svgParts    int // SVGs drawn in parts (for tests)
-	imgGen      int // counts images arriving: they change the layout
+	svgParts    int         // SVGs drawn in parts (for tests)
+	imgGen      int         // counts images arriving: they change the layout
+	arrivals    uint64      // all the images that have come (zarrivals.go)
+	arrived     *arrivedFor // what of them the task that's running knows of
 	// animating says an animated image was painted, at now.
 	animating bool
 	// What the pointer's event found under it (hitThere).
@@ -1488,7 +1490,7 @@ func (z *Zero) layoutDoc(d *zeroDoc, v laidFor) {
 		z.turnTo(d, v.ts)
 	}
 	z.mu.Lock()
-	v.img = z.imgGen // (it's laid out with all that have come)
+	v.img = z.genHere() // (it's laid out with all that have come)
 	z.mu.Unlock()
 	z.steadyBefore(d)
 	z.cur, z.laid, z.viewed.img = d, v, v.img

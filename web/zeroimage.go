@@ -26,6 +26,7 @@ type zeroImage struct {
 	refused bool // the page's policy doesn't let it load
 	w, h    int
 	done    bool
+	came    uint64 // when (z.arrivals)
 	// layout: the layout has asked for its size, so its arriving changes
 	// the layout (a background image's doesn't).
 	layout bool
@@ -106,7 +107,10 @@ func (z *Zero) image(u string) (w, h int, ok bool) {
 	if !im.layout {
 		im.layout = true
 	}
-	if im.done && im.w <= 0 {
+	if !z.here(im) {
+		return 0, 0, false
+	}
+	if im.w <= 0 {
 		return -1, 0, false // couldn't be loaded
 	}
 	w, h = im.w, im.h
@@ -116,7 +120,7 @@ func (z *Zero) image(u string) (w, h int, ok bool) {
 	if im.zero[1] {
 		h = 0
 	}
-	return w, h, im.done && im.w > 0
+	return w, h, true
 }
 
 // defaulted says which of the image at u's natural sizes, across and down,
@@ -124,7 +128,7 @@ func (z *Zero) image(u string) (w, h int, ok bool) {
 func (z *Zero) defaulted(u string) (w, h bool) {
 	z.mu.Lock()
 	defer z.mu.Unlock()
-	if im := z.images[u]; im != nil && im.done && im.svg != nil {
+	if im := z.images[u]; im != nil && z.here(im) && im.svg != nil {
 		_, _, w, h = im.svg.Said()
 		return !w, !h
 	}
@@ -136,7 +140,7 @@ func (z *Zero) brokenImage(u string) bool {
 	z.mu.Lock()
 	defer z.mu.Unlock()
 	im := z.images[u]
-	return im != nil && im.done && im.w <= 0
+	return im != nil && z.here(im) && im.w <= 0
 }
 
 // unsizedImage says whether the image at u has no size of its own, and
@@ -144,7 +148,7 @@ func (z *Zero) brokenImage(u string) bool {
 func (z *Zero) unsizedImage(u string) (ratio float32, ok bool) {
 	z.mu.Lock()
 	defer z.mu.Unlock()
-	if im := z.images[u]; im != nil && im.done && im.sizeless {
+	if im := z.images[u]; im != nil && z.here(im) && im.sizeless {
 		return im.ratio, true
 	}
 	return 0, false
@@ -193,6 +197,9 @@ func (z *Zero) corsLet(u string, cred bool) {
 // frame, for scripts told of one to see its size.
 func (z *Zero) imagesCome() {
 	z.mu.Lock()
+	if a := z.arrived; a != nil {
+		a.n, a.gen = z.arrivals, z.imgGen
+	}
 	z.viewed.img = z.imgGen
 	z.mu.Unlock()
 }
@@ -251,7 +258,7 @@ func unturn(w, h int, pix []byte, orient int) (int, int, []byte) {
 func (z *Zero) natural(u string) (w, h int, ok bool) {
 	z.mu.Lock()
 	defer z.mu.Unlock()
-	if im := z.images[u]; im != nil && im.done && im.w > 0 {
+	if im := z.images[u]; im != nil && z.here(im) && im.w > 0 {
 		if im.svg != nil {
 			w, h, _, _ := im.svg.Said()
 			return int(w + 0.5), int(h + 0.5), true
@@ -265,6 +272,8 @@ func (z *Zero) fetchImage(s string, im *zeroImage, ref *url.URL, pol *pagePolicy
 	finish := func(set func()) {
 		z.mu.Lock()
 		im.done = true
+		z.arrivals++
+		im.came = z.arrivals
 		z.imagesDone++
 		if set != nil {
 			set()
