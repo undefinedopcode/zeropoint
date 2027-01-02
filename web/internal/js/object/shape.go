@@ -87,6 +87,11 @@ type Shape struct {
 	table *propTable // the properties, had when first looked up
 	dict  *dict      // non-nil: a dictionary shape, one object's own
 	forIn *forInKeys // a for-in's keys for objects of this shape (ForInKeys)
+	plain *plainKeys // (PlainKeys)
+	// lacks is a key objects of this shape, and their prototypes, didn't
+	// have when the realm's epoch was lacksAt (Lacks).
+	lacks   atom.Atom
+	lacksAt uint32
 	// root is the root shape this one grew from (nil: it's a root, or
 	// a dictionary's); a root's want is the most slots its objects have
 	// grown to, which new ones are made with room for (in the same

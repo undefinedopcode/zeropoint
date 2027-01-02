@@ -3,6 +3,7 @@ package interp
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"unsafe"
@@ -95,6 +96,8 @@ type jsonParser[T byte | uint16] struct {
 	// rec: what's read is kept as nodes, the last one here.
 	rec  bool
 	node *jsonNode
+
+	vals []value.Value // those of the arrays and objects being read
 }
 
 // jsonNode is a value as it was read: a primitive's source, or what's in
@@ -408,16 +411,46 @@ func (p *jsonParser[T]) mk(s []T) *atom.String {
 	}
 	switch s := any(s).(type) {
 	case []byte:
-		return atom.FromLatin1(string(s))
+		return atom.FromBytes(s)
 	case []uint16:
 		return atom.FromUTF16(append([]uint16(nil), s...))
 	}
 	panic("unreachable")
 }
 
+// key is a property's name (at its opening quote), of an object of shape
+// sh so far.
+func (p *jsonParser[T]) key(sh *object.Shape) (atom.Atom, *Throw) {
+	if s, ok := any(p.s).([]byte); ok {
+		for i := p.i + 1; i < len(s); i++ {
+			c := s[i]
+			if c == '"' {
+				// (most likely what the last like it had next)
+				if a, n := sh.Next(); n != nil && n.IsLatin1() && n.Latin1() == string(s[p.i+1:i]) {
+					p.i = i + 1
+					return a, nil
+				}
+				if a, ok := p.rt.Atoms.InternBytes(s[p.i+1 : i]); ok {
+					p.i = i + 1
+					return a, nil
+				}
+				break
+			}
+			if c == '\\' || c < 0x20 {
+				break
+			}
+		}
+	}
+	k, th := p.str()
+	if th != nil {
+		return 0, th
+	}
+	return p.rt.Atoms.Intern(k), nil
+}
+
 func (p *jsonParser[T]) array() (value.Value, *Throw) {
 	p.i++
-	var vals []value.Value
+	base := len(p.vals)
 	p.ws()
 	if p.i < len(p.s) && p.s[p.i] == ']' {
 		p.i++
@@ -432,7 +465,7 @@ func (p *jsonParser[T]) array() (value.Value, *Throw) {
 		if th != nil {
 			return value.Undefined, th
 		}
-		vals = append(vals, v)
+		p.vals = append(p.vals, v)
 		if p.rec {
 			nodes = append(nodes, p.node)
 		}
@@ -445,7 +478,9 @@ func (p *jsonParser[T]) array() (value.Value, *Throw) {
 			p.i++
 		case ']':
 			p.i++
-			a := object.NewArrayOf(p.rt.Realm, p.rt.ArrayProto, vals).Value()
+			a := object.NewArrayOf(p.rt.Realm, p.rt.ArrayProto, slices.Clone(p.vals[base:])).Value()
+			clear(p.vals[base:])
+			p.vals = p.vals[:base]
 			if p.rec {
 				p.node = &jsonNode{val: a, list: nodes}
 			}
@@ -458,13 +493,18 @@ func (p *jsonParser[T]) array() (value.Value, *Throw) {
 
 func (p *jsonParser[T]) object() (value.Value, *Throw) {
 	p.i++
-	o := p.rt.NewObject()
 	p.ws()
 	if p.i < len(p.s) && p.s[p.i] == '}' {
 		p.i++
+		o := p.rt.NewObject()
 		p.node = &jsonNode{val: o.Value()}
 		return o.Value(), nil
 	}
+	// Its values are kept till they're all read, and its shape followed
+	// as it grows (o is nil); what has a name twice, or an index for one,
+	// or very many, has them put in one at a time.
+	base, sh := len(p.vals), p.rt.Realm.RootShape(p.rt.ObjectProto)
+	var o *object.Object
 	var nodes map[atom.Atom]*jsonNode
 	if p.rec {
 		nodes = map[atom.Atom]*jsonNode{}
@@ -477,7 +517,7 @@ func (p *jsonParser[T]) object() (value.Value, *Throw) {
 			}
 			return value.Undefined, p.expected("Expected double-quoted property name")
 		}
-		k, th := p.str()
+		k, th := p.key(sh)
 		if th != nil {
 			return value.Undefined, th
 		}
@@ -491,9 +531,19 @@ func (p *jsonParser[T]) object() (value.Value, *Throw) {
 		if th != nil {
 			return value.Undefined, th
 		}
-		o.DefineOwnProperty(p.rt.Atoms.Intern(k), object.Property{Value: v, Flags: object.Default})
+		if o == nil {
+			if next := sh.Grow(k); next != nil {
+				sh = next
+				p.vals = append(p.vals, v)
+			} else {
+				o = p.made(sh, base)
+			}
+		}
+		if o != nil {
+			o.DefineOwnProperty(k, object.Property{Value: v, Flags: object.Default})
+		}
 		if p.rec {
-			nodes[p.rt.Atoms.Intern(k)] = p.node
+			nodes[k] = p.node
 		}
 		p.ws()
 		if p.i >= len(p.s) || p.s[p.i] != ',' && p.s[p.i] != '}' {
@@ -504,12 +554,24 @@ func (p *jsonParser[T]) object() (value.Value, *Throw) {
 			p.i++
 		case '}':
 			p.i++
+			if o == nil {
+				o = p.made(sh, base)
+			}
 			if p.rec {
 				p.node = &jsonNode{val: o.Value(), keys: nodes}
 			}
 			return o.Value(), nil
 		}
 	}
+}
+
+// made is an object of shape sh with the values from base on, which it
+// takes off.
+func (p *jsonParser[T]) made(sh *object.Shape, base int) *object.Object {
+	o := object.NewWithShape(sh, p.vals[base:])
+	clear(p.vals[base:])
+	p.vals = p.vals[:base]
+	return o
 }
 
 // jsonRevive is InternalizeJSONProperty: node is what was read there, if
@@ -826,7 +888,7 @@ func (js *jsonStringifier) property(holder value.Value, key atom.Atom, v value.V
 
 func (js *jsonStringifier) property1(holder value.Value, key atom.Atom, v value.Value) (bool, *Throw) {
 	rt := js.rt
-	if isObject(v) || v.HeapKind() == value.KindBigInt {
+	if o := object.Of(v); o != nil && !o.Lacks(js.toJSON) || o == nil && v.HeapKind() == value.KindBigInt {
 		f, th := rt.Get(v, js.toJSON)
 		if th != nil {
 			return false, th
@@ -943,18 +1005,27 @@ func (js *jsonStringifier) object(o *object.Object) *Throw {
 	stepback := js.indent
 	js.indent += js.gap
 	keys := js.props
+	var sh *object.Shape // a plain object's
 	if !js.hasProps {
 		var th *Throw
-		if keys, th = rt.enumerableOwnKeys(o); th != nil {
+		if keys, sh = o.PlainKeys(); sh != nil {
+		} else if keys, th = rt.enumerableOwnKeys(o); th != nil {
 			return th
 		}
 	}
 	js.out.byte('{')
 	any := false
-	for _, k := range keys {
-		v, th := rt.Get(o.Value(), k)
-		if th != nil {
-			return th
+	for i, k := range keys {
+		var v value.Value
+		ok := false
+		if sh != nil {
+			v, ok = o.PlainValue(sh, i) // (false: it's changed meanwhile)
+		}
+		if !ok {
+			var th *Throw
+			if v, th = rt.Get(o.Value(), k); th != nil {
+				return th
+			}
 		}
 		// (written, then taken back if it's left out)
 		mark, markU := len(js.out.b), len(js.out.u)

@@ -2,6 +2,8 @@ package interp
 
 import (
 	"math"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
@@ -29,7 +31,7 @@ func (rt *Runtime) cloneProtosOf() *cloneProtos {
 // A Serialized is a value copied out of a runtime, to be made again in
 // any runtime (once or more), on that runtime's goroutine.
 type Serialized struct {
-	root   *snode
+	root   sval
 	moving []*snode // buffers whose bytes are still where they were
 }
 
@@ -62,11 +64,19 @@ const (
 	sHost
 )
 
-// snode is one value of a Serialized: shared references (and cycles) are
+// sval is a value in a Serialized: a primitive (strings, numbers and
+// BigInts belong to no runtime), or a node.
+type sval struct {
+	prim value.Value
+	node *snode
+}
+
+// snode is one object of a Serialized: shared references (and cycles) are
 // the same node.
 type snode struct {
 	kind  skind
-	prim  value.Value // sPrim, sBoxed: the primitive (strings, numbers and BigInts belong to no runtime)
+	again bool        // it's there more than once (or in itself)
+	prim  value.Value // sBoxed: the primitive
 	t     float64     // sDate's time value
 	src   *atom.String
 	flags string       // sRegExp's
@@ -78,12 +88,16 @@ type snode struct {
 	buf   *snode       // sTyped, sView
 	off   int
 	n     int // sTyped's length (-1: tracks the buffer); sView's byte length; sArray's length
+	// keys are sArray's and sObject's (objects alike share them), vals
+	// their values; sMap's keys then values, sSet's members. elems are an
+	// sArray's first elements, without keys.
 	keys  []*atom.String
-	vals  []*snode // sArray, sObject: the values of keys; sMap: keys then values; sSet: members
-	name  string   // sError
+	vals  []sval
+	elems []sval
+	name  string // sError
 	msg   *atom.String
 	stack value.Value
-	cause *snode
+	cause *sval
 	host  any // sHost
 }
 
@@ -195,6 +209,9 @@ type serializer struct {
 	memo   map[*object.Object]*snode
 	host   func(o *object.Object) (any, bool, error)
 	moving []*snode
+	names  map[*object.Shape][]*atom.String // plain objects' keys
+	lastOf *object.Shape                    // (the last asked for, and its)
+	last   []*atom.String
 }
 
 func (c *serializer) keep(o *object.Object, n *snode) *snode {
@@ -202,18 +219,27 @@ func (c *serializer) keep(o *object.Object, n *snode) *snode {
 	return n
 }
 
-func (c *serializer) ser(v value.Value) (*snode, error) {
-	rt := c.rt
+func (c *serializer) ser(v value.Value) (sval, error) {
 	o := object.Of(v)
 	if o == nil {
-		if sym := atom.SymbolOf(v); sym != nil {
-			return nil, &CloneError{What: rt.shown(v)}
+		if s := atom.StringOf(v); s != nil {
+			s.Flatten() // (it may be read on another goroutine)
+		} else if atom.SymbolOf(v) != nil {
+			return sval{}, &CloneError{What: c.rt.shown(v)}
 		}
-		return &snode{kind: sPrim, prim: v}, nil
+		return sval{prim: v}, nil
 	}
 	if m, ok := c.memo[o]; ok {
-		return m, nil
+		m.again = true
+		return sval{node: m}, nil
 	}
+	n, err := c.object(o, v)
+	return sval{node: n}, err
+}
+
+// object is ser of object o, v, not come by before.
+func (c *serializer) object(o *object.Object, v value.Value) (*snode, error) {
+	rt := c.rt
 	if o.IsProxy() {
 		for o.IsProxy() && ProxyTarget(o) != nil {
 			o = ProxyTarget(o)
@@ -246,16 +272,16 @@ func (c *serializer) ser(v value.Value) (*snode, error) {
 			return nil, &CloneError{What: rt.shown(v)}
 		}
 		n := c.keep(o, &snode{kind: sTyped, ta: h.kind, off: h.offset, n: h.fixed})
-		var err error
-		n.buf, err = c.ser(h.bufObj.Value())
+		b, err := c.ser(h.bufObj.Value())
+		n.buf = b.node
 		return n, err
 	case *dataView:
 		if _, out := h.length(); out && !h.buf.detached {
 			return nil, &CloneError{What: rt.shown(v)}
 		}
 		n := c.keep(o, &snode{kind: sView, off: h.offset, n: h.fixed})
-		var err error
-		n.buf, err = c.ser(h.bufObj.Value())
+		b, err := c.ser(h.bufObj.Value())
+		n.buf = b.node
 		return n, err
 	case *mapData:
 		n := c.keep(o, &snode{kind: sMap})
@@ -311,7 +337,7 @@ func (c *serializer) ser(v value.Value) (*snode, error) {
 			if err != nil {
 				return nil, err
 			}
-			n.cause = cn
+			n.cause = &cn
 		}
 		return n, nil
 	}
@@ -349,10 +375,86 @@ func (c *serializer) ser(v value.Value) (*snode, error) {
 // props copies o's own enumerable string-keyed properties into n.
 func (c *serializer) props(o *object.Object, n *snode) error {
 	rt := c.rt
+	keys, sh := o.PlainKeys()
+	if n.kind == sArray {
+		if keys, sh = o.PlainNames(); sh != nil {
+			if _, ok := o.PackedElement(0); uint32(n.n) != o.Elements() || n.n > 0 && !ok {
+				sh = nil // (with holes, or more than values)
+			}
+		}
+		for i := range uint32(n.n) {
+			if sh == nil {
+				break
+			}
+			if n.elems == nil {
+				n.elems = make([]sval, 0, n.n)
+			}
+			v, ok := o.PackedElement(i)
+			if !ok { // (it's changed meanwhile: the rest are as any properties)
+				rest := make([]atom.Atom, 0, n.n-int(i)+len(keys))
+				for ; i < uint32(n.n); i++ {
+					rest = append(rest, rt.Atoms.IndexAtom(i))
+				}
+				return c.each(o, n, append(rest, keys...))
+			}
+			vn, err := c.ser(v)
+			if err != nil {
+				return err
+			}
+			n.elems = append(n.elems, vn)
+		}
+	}
+	if sh != nil {
+		if len(keys) == 0 {
+			return nil
+		}
+		n.keys = c.namesOf(sh, keys)
+		n.vals = make([]sval, 0, len(keys))
+		for i := range keys {
+			v, ok := o.PlainValue(sh, i)
+			if !ok {
+				n.keys = slices.Clone(n.keys[:i])
+				return c.each(o, n, keys[i:])
+			}
+			vn, err := c.ser(v)
+			if err != nil {
+				return err
+			}
+			n.vals = append(n.vals, vn)
+		}
+		return nil
+	}
 	keys, th := rt.ownKeys(o)
 	if th != nil {
 		return rt.errorOf(th)
 	}
+	return c.each(o, n, keys)
+}
+
+// namesOf are keys, those of objects of shape sh, as strings.
+func (c *serializer) namesOf(sh *object.Shape, keys []atom.Atom) []*atom.String {
+	if sh == c.lastOf {
+		return c.last
+	}
+	s, ok := c.names[sh]
+	if !ok {
+		s = make([]*atom.String, len(keys))
+		for i, k := range keys {
+			s[i] = c.rt.Atoms.Name(k)
+		}
+		if c.names == nil {
+			c.names = map[*object.Shape][]*atom.String{}
+		}
+		c.names[sh] = s
+	}
+	c.lastOf, c.last = sh, s
+	return s
+}
+
+// each copies those of o's properties keys that it has, and are
+// enumerable, into n.
+func (c *serializer) each(o *object.Object, n *snode, keys []atom.Atom) error {
+	rt := c.rt
 	for _, k := range keys {
 		if rt.Atoms.IsSymbol(k) {
 			continue
@@ -381,7 +483,7 @@ func (c *serializer) props(o *object.Object, n *snode) error {
 // Deserialize makes s in rt (the runtime running). host makes, in rt,
 // what Serialize's host gave for a platform object.
 func (rt *Runtime) Deserialize(s *Serialized, host func(x any) (value.Value, error)) (value.Value, error) {
-	if s == nil || s.root == nil {
+	if s == nil {
 		return value.Undefined, nil
 	}
 	d := &deserializer{rt: rt, memo: map[*snode]value.Value{}, host: host}
@@ -392,14 +494,32 @@ type deserializer struct {
 	rt   *Runtime
 	memo map[*snode]value.Value
 	host func(x any) (value.Value, error)
+
+	vals []value.Value // those of the objects being made
+	// shapes are plain objects' by their keys (the first's place: objects
+	// alike share them), nil if they can't be made at once; last is that
+	// of lastOf.
+	shapes map[**atom.String]*object.Shape
+	lastOf **atom.String
+	last   *object.Shape
 }
 
-func (d *deserializer) make(n *snode) (value.Value, error) {
-	if n.kind == sPrim {
-		return n.prim, nil
+// keep remembers what n was made as, if it's asked for again.
+func (d *deserializer) keep(n *snode, v value.Value) {
+	if n.again {
+		d.memo[n] = v
 	}
-	if v, ok := d.memo[n]; ok {
-		return v, nil
+}
+
+func (d *deserializer) make(s sval) (value.Value, error) {
+	n := s.node
+	if n == nil {
+		return s.prim, nil
+	}
+	if n.again {
+		if v, ok := d.memo[n]; ok {
+			return v, nil
+		}
 	}
 	rt := d.rt
 	cp := rt.cloneProtosOf()
@@ -433,7 +553,7 @@ func (d *deserializer) make(n *snode) (value.Value, error) {
 		}
 		out.Host().(*arrayBuffer).max = n.max
 	case sTyped:
-		bv, err := d.make(n.buf)
+		bv, err := d.make(sval{node: n.buf})
 		if err != nil {
 			return value.Undefined, err
 		}
@@ -441,7 +561,7 @@ func (d *deserializer) make(n *snode) (value.Value, error) {
 		out = object.NewWithClass(rt.Realm, rt.taProtos[n.ta], rt.taClass)
 		out.SetHost(&typedArray{kind: n.ta, buf: bo.Host().(*arrayBuffer), bufObj: bo, offset: n.off, fixed: n.n})
 	case sView:
-		bv, err := d.make(n.buf)
+		bv, err := d.make(sval{node: n.buf})
 		if err != nil {
 			return value.Undefined, err
 		}
@@ -456,7 +576,7 @@ func (d *deserializer) make(n *snode) (value.Value, error) {
 		}
 		out = object.New(rt.Realm, proto)
 		out.SetHost(m)
-		d.memo[n] = out.Value()
+		d.keep(n, out.Value())
 		if m.set {
 			for _, k := range n.vals {
 				kv, err := d.make(k)
@@ -483,13 +603,13 @@ func (d *deserializer) make(n *snode) (value.Value, error) {
 	case sError:
 		out = object.New(rt.Realm, rt.errorProtos[n.name])
 		out.SetHost(&errorTag{text: n.stack, made: true})
-		d.memo[n] = out.Value()
+		d.keep(n, out.Value())
 		out.DefineOwnProperty(rt.atoms.stack, object.Property{Getter: rt.stackGet.Value(), Setter: rt.stackSet.Value(), Flags: object.IsAccessor | object.Configurable})
 		if n.msg != nil {
 			out.DefineOwnProperty(rt.atoms.message, object.Property{Value: n.msg.Value(), Flags: object.Writable | object.Configurable})
 		}
 		if n.cause != nil {
-			cv, err := d.make(n.cause)
+			cv, err := d.make(*n.cause)
 			if err != nil {
 				return value.Undefined, err
 			}
@@ -497,13 +617,45 @@ func (d *deserializer) make(n *snode) (value.Value, error) {
 		}
 		return out.Value(), nil
 	case sArray:
+		if !n.again && len(n.elems) == n.n {
+			vals := make([]value.Value, n.n)
+			for i, e := range n.elems {
+				v, err := d.make(e)
+				if err != nil {
+					return value.Undefined, err
+				}
+				vals[i] = v
+			}
+			out = object.NewArrayOf(rt.Realm, rt.ArrayProto, vals)
+			return out.Value(), d.props(n, out)
+		}
 		out = rt.NewArray(nil)
 		out.DefineOwnProperty(rt.atoms.length, object.Property{Value: value.Number(float64(n.n)), Flags: object.Writable})
-		d.memo[n] = out.Value()
+		d.keep(n, out.Value())
+		for i, e := range n.elems {
+			v, err := d.make(e)
+			if err != nil {
+				return value.Undefined, err
+			}
+			out.DefineOwnProperty(rt.Atoms.IndexAtom(uint32(i)), object.Property{Value: v, Flags: object.Default})
+		}
 		return out.Value(), d.props(n, out)
 	case sObject:
+		if sh := d.shapeOf(n); sh != nil {
+			base := len(d.vals)
+			for _, e := range n.vals {
+				v, err := d.make(e)
+				if err != nil {
+					return value.Undefined, err
+				}
+				d.vals = append(d.vals, v)
+			}
+			out = object.NewWithShape(sh, d.vals[base:])
+			d.vals = d.vals[:base]
+			return out.Value(), nil
+		}
 		out = rt.NewObject()
-		d.memo[n] = out.Value()
+		d.keep(n, out.Value())
 		return out.Value(), d.props(n, out)
 	case sHost:
 		if d.host == nil {
@@ -513,10 +665,10 @@ func (d *deserializer) make(n *snode) (value.Value, error) {
 		if err != nil {
 			return value.Undefined, err
 		}
-		d.memo[n] = v
+		d.keep(n, v)
 		return v, nil
 	}
-	d.memo[n] = out.Value()
+	d.keep(n, out.Value())
 	return out.Value(), nil
 }
 
@@ -529,6 +681,33 @@ func (d *deserializer) props(n *snode, to *object.Object) error {
 		to.DefineOwnProperty(d.rt.Atoms.Intern(k), object.Property{Value: v, Flags: object.Writable | object.Enumerable | object.Configurable})
 	}
 	return nil
+}
+
+// shapeOf is the shape plain object n is made with at once, its values
+// made first: nil if it's in itself, or can't be.
+func (d *deserializer) shapeOf(n *snode) *object.Shape {
+	if n.again || len(n.keys) == 0 {
+		return nil
+	}
+	at := &n.keys[0]
+	if at == d.lastOf {
+		return d.last
+	}
+	sh, ok := d.shapes[at]
+	if !ok {
+		sh = d.rt.Realm.RootShape(d.rt.ObjectProto)
+		for _, k := range n.keys {
+			if sh = sh.Grow(d.rt.Atoms.Intern(k)); sh == nil {
+				break
+			}
+		}
+		if d.shapes == nil {
+			d.shapes = map[**atom.String]*object.Shape{}
+		}
+		d.shapes[at] = sh
+	}
+	d.lastOf, d.last = at, sh
+	return sh
 }
 
 // Clone is structured clone in rt: host, when set, gives a platform
@@ -564,13 +743,22 @@ func (s *Serialized) Size() int {
 		}
 		return 8
 	}
+	of := func(v *sval) int {
+		switch {
+		case v == nil:
+			return 0
+		case v.node == nil:
+			return 8 + str(v.prim)
+		}
+		return size(v.node)
+	}
 	size = func(n *snode) int {
 		if n == nil || seen[n] {
 			return 0
 		}
 		seen[n] = true
-		t := 8 + len(n.data) + len(n.flags) + len(n.name) + size(n.buf) + size(n.cause)
-		if n.kind == sPrim || n.kind == sBoxed {
+		t := 8 + len(n.data) + len(n.flags) + len(n.name) + size(n.buf) + of(n.cause)
+		if n.kind == sBoxed {
 			t += str(n.prim)
 		}
 		if n.src != nil {
@@ -583,9 +771,12 @@ func (s *Serialized) Size() int {
 			t += 2 * k.Len()
 		}
 		for _, v := range n.vals {
-			t += size(v)
+			t += of(&v)
+		}
+		for i, v := range n.elems {
+			t += 2*len(strconv.Itoa(i)) + of(&v)
 		}
 		return t
 	}
-	return size(s.root)
+	return of(&s.root)
 }

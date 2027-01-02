@@ -8,6 +8,7 @@
 package atom
 
 import (
+	"slices"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -16,20 +17,77 @@ import (
 	"github.com/undefinedopcode/zeropoint/web/internal/js/value"
 )
 
-// String is a JS string: an immutable sequence of UTF-16 code units.
+// String is a JS string: an immutable sequence of UTF-16 code units. It's
+// kept small (pages have them by the hundred thousand): 40 bytes, and a
+// short one's characters are right after it (short8 and the others), so
+// that making one takes one piece of memory.
 type String struct {
 	value.Header
-	wide  bool   // u16 holds it (some code unit is above 0xff)
-	n     int32  // length in code units
-	latin string // the characters, when narrow and flat
-	u16   []uint16
+	wide bool  // it has UTF-16 code units (some above 0xff), not a byte each
+	n    int32 // length in code units
+	// at is the first of its characters or, until it's flattened, a rope's
+	// left half; right is the other, and nil but in a rope.
+	at    unsafe.Pointer
+	right *String
 
-	left, right *String // a rope's halves, until it is flattened
-
-	atom  Atom   // its atom in tab, once interned
 	tab   *Table // (strings may outlive or be shared beyond one table)
+	atom  Atom   // its atom in tab, once interned
 	hashv uint32 // 0: not yet computed
 }
+
+// Short strings, with room for their characters.
+type (
+	short8 struct {
+		String
+		b [8]byte
+	}
+	short24 struct {
+		String
+		b [24]byte
+	}
+	short40 struct {
+		String
+		b [40]byte
+	}
+)
+
+// inlined is the longest string made with its characters in it.
+const inlined = 40
+
+// short is a string n long (0 < n <= inlined), and its characters, to be
+// written before it's used.
+func short(n int) (*String, []byte) {
+	var s *String
+	var b []byte
+	switch {
+	case n <= 8:
+		v := new(short8)
+		s, b = &v.String, v.b[:n]
+	case n <= 24:
+		v := new(short24)
+		s, b = &v.String, v.b[:n]
+	default:
+		v := new(short40)
+		s, b = &v.String, v.b[:n]
+	}
+	s.Kind, s.n, s.at = value.KindString, int32(n), unsafe.Pointer(&b[0])
+	return s, b
+}
+
+// wideOf is the string of code units u (not none, some above 0xff), which
+// it keeps.
+func wideOf(u []uint16) *String {
+	return &String{Header: value.Header{Kind: value.KindString}, wide: true, n: int32(len(u)), at: unsafe.Pointer(&u[0])}
+}
+
+// latin is the characters of s, narrow and flat.
+func (s *String) latin() string { return unsafe.String((*byte)(s.at), int(s.n)) }
+
+// u16 is those of s, wide and flat.
+func (s *String) u16() []uint16 { return unsafe.Slice((*uint16)(s.at), int(s.n)) }
+
+// left is a rope's left half.
+func (s *String) left() *String { return (*String)(s.at) }
 
 // ropeMin is the shortest concatenation made a rope; shorter ones are
 // copied.
@@ -48,8 +106,24 @@ func FromLatin1(s string) *String {
 	if s == "" {
 		return Empty
 	}
-	return &String{Header: value.Header{Kind: value.KindString}, n: int32(len(s)), latin: s}
+	return &String{Header: value.Header{Kind: value.KindString}, n: int32(len(s)), at: unsafe.Pointer(unsafe.StringData(s))}
 }
+
+// FromBytes is FromLatin1 of b, copied.
+func FromBytes(b []byte) *String {
+	switch {
+	case len(b) == 0:
+		return Empty
+	case len(b) <= inlined:
+		s, to := short(len(b))
+		copy(to, b)
+		return s
+	}
+	return FromLatin1(string(b))
+}
+
+// Flatten makes s flat, as a string more than one goroutine reads must be.
+func (s *String) Flatten() { s.flat() }
 
 // New is the string of Go string s (UTF-8; invalid bytes become U+FFFD).
 func New(s string) *String {
@@ -76,14 +150,21 @@ func FromUTF16(u []uint16) *String {
 	}
 	for _, c := range u {
 		if c > 0xff {
-			return &String{Header: value.Header{Kind: value.KindString}, wide: true, n: int32(len(u)), u16: u}
+			return wideOf(u)
 		}
 	}
-	b := make([]byte, len(u))
+	var s *String
+	var b []byte
+	if len(u) <= inlined {
+		s, b = short(len(u))
+	} else {
+		b = make([]byte, len(u))
+		s = FromLatin1(unsafe.String(&b[0], len(b)))
+	}
 	for i, c := range u {
 		b[i] = byte(c)
 	}
-	return &String{Header: value.Header{Kind: value.KindString}, n: int32(len(b)), latin: unsafe.String(&b[0], len(b))}
+	return s
 }
 
 // Value is s as a value.
@@ -116,31 +197,33 @@ func Concat(a, b *String) *String {
 		panic("atom: string too long") // (the runtime checks lengths before this)
 	}
 	if n >= ropeMin {
-		return &String{Header: value.Header{Kind: value.KindString}, wide: a.wide || b.wide, n: n, left: a, right: b}
+		return &String{Header: value.Header{Kind: value.KindString}, wide: a.wide || b.wide, n: n, at: unsafe.Pointer(a), right: b}
 	}
 	if !a.wide && !b.wide {
-		return FromLatin1(a.flat().latin + b.flat().latin)
+		s, to := short(int(n))
+		copy(to[copy(to, a.flat().latin()):], b.flat().latin())
+		return s
 	}
 	u := make([]uint16, 0, n)
 	u = a.appendUTF16(u)
 	u = b.appendUTF16(u)
-	return &String{Header: value.Header{Kind: value.KindString}, wide: true, n: n, u16: u}
+	return wideOf(u)
 }
 
 // flat flattens s if it is a rope, and returns it.
 func (s *String) flat() *String {
-	if s.left == nil {
+	if s.right == nil {
 		return s
 	}
 	if !s.wide {
 		var b strings.Builder
 		b.Grow(int(s.n))
 		s.appendLatin(&b)
-		s.latin = b.String()
+		s.at = unsafe.Pointer(unsafe.StringData(b.String()))
 	} else {
-		s.u16 = s.appendUTF16(make([]uint16, 0, s.n))
+		s.at = unsafe.Pointer(unsafe.SliceData(s.appendUTF16(make([]uint16, 0, s.n))))
 	}
-	s.left, s.right = nil, nil
+	s.right = nil
 	return s
 }
 
@@ -149,11 +232,11 @@ func (s *String) flat() *String {
 func (s *String) appendLatin(b *strings.Builder) {
 	var rights []*String
 	for {
-		for s.left != nil {
+		for s.right != nil {
 			rights = append(rights, s.right)
-			s = s.left
+			s = s.left()
 		}
-		b.WriteString(s.latin)
+		b.WriteString(s.latin())
 		if len(rights) == 0 {
 			return
 		}
@@ -165,15 +248,15 @@ func (s *String) appendLatin(b *strings.Builder) {
 func (s *String) appendUTF16(u []uint16) []uint16 {
 	var rights []*String
 	for {
-		for s.left != nil {
+		for s.right != nil {
 			rights = append(rights, s.right)
-			s = s.left
+			s = s.left()
 		}
 		if s.wide {
-			u = append(u, s.u16...)
+			u = append(u, s.u16()...)
 		} else {
-			for i := 0; i < len(s.latin); i++ {
-				u = append(u, uint16(s.latin[i]))
+			for l, i := s.latin(), 0; i < len(l); i++ {
+				u = append(u, uint16(l[i]))
 			}
 		}
 		if len(rights) == 0 {
@@ -188,20 +271,25 @@ func (s *String) appendUTF16(u []uint16) []uint16 {
 func (s *String) At(i int) uint16 {
 	s = s.flat()
 	if s.wide {
-		return s.u16[i]
+		return s.u16()[i]
 	}
-	return uint16(s.latin[i])
+	return uint16(s.latin()[i])
 }
 
 // Latin1 is a narrow string's characters, one byte each (meaningless
 // for wide strings).
-func (s *String) Latin1() string { return s.flat().latin }
+func (s *String) Latin1() string {
+	if s.wide {
+		return ""
+	}
+	return s.flat().latin()
+}
 
 // UTF16 is s's code units. The slice must not be changed.
 func (s *String) UTF16() []uint16 {
 	s = s.flat()
 	if s.wide {
-		return s.u16
+		return s.u16()
 	}
 	return s.appendUTF16(make([]uint16, 0, s.n))
 }
@@ -210,18 +298,19 @@ func (s *String) UTF16() []uint16 {
 func (s *String) String() string {
 	s = s.flat()
 	if !s.wide {
-		for i := 0; i < len(s.latin); i++ {
-			if s.latin[i] >= 0x80 {
-				b := make([]byte, 0, len(s.latin)+8)
-				for j := 0; j < len(s.latin); j++ {
-					b = utf8.AppendRune(b, rune(s.latin[j]))
+		l := s.latin()
+		for i := 0; i < len(l); i++ {
+			if l[i] >= 0x80 {
+				b := make([]byte, 0, len(l)+8)
+				for j := 0; j < len(l); j++ {
+					b = utf8.AppendRune(b, rune(l[j]))
 				}
 				return string(b)
 			}
 		}
-		return s.latin
+		return l
 	}
-	return string(utf16.Decode(s.u16))
+	return string(utf16.Decode(s.u16()))
 }
 
 // Slice is s[i:j] in code units.
@@ -234,9 +323,14 @@ func (s *String) Slice(i, j int) *String {
 	}
 	s = s.flat()
 	if !s.wide {
-		return FromLatin1(s.latin[i:j])
+		if j-i <= 8 { // (as little as sharing them takes, and s can go)
+			p, b := short(j - i)
+			copy(b, s.latin()[i:j])
+			return p
+		}
+		return FromLatin1(s.latin()[i:j])
 	}
-	return FromUTF16(s.u16[i:j:j])
+	return FromUTF16(s.u16()[i:j:j])
 }
 
 // Equal reports whether a and b have the same code units.
@@ -255,14 +349,9 @@ func Equal(a, b *String) bool {
 	}
 	a, b = a.flat(), b.flat()
 	if !a.wide {
-		return a.latin == b.latin
+		return a.latin() == b.latin()
 	}
-	for i, c := range a.u16 {
-		if b.u16[i] != c {
-			return false
-		}
-	}
-	return true
+	return slices.Equal(a.u16(), b.u16())
 }
 
 // Compare is -1, 0 or 1 as a is before, equal to or after b, by code
@@ -273,7 +362,7 @@ func Compare(a, b *String) int {
 	}
 	a, b = a.flat(), b.flat()
 	if !a.wide && !b.wide {
-		return strings.Compare(a.latin, b.latin)
+		return strings.Compare(a.latin(), b.latin())
 	}
 	n := min(a.Len(), b.Len())
 	for i := 0; i < n; i++ {
@@ -302,11 +391,11 @@ func (s *String) Hash() uint32 {
 	s = s.flat()
 	h := uint32(2166136261)
 	if !s.wide {
-		for i := 0; i < len(s.latin); i++ {
-			h = (h ^ uint32(s.latin[i])) * 16777619
+		for l, i := s.latin(), 0; i < len(l); i++ {
+			h = (h ^ uint32(l[i])) * 16777619
 		}
 	} else {
-		for _, c := range s.u16 {
+		for _, c := range s.u16() {
 			h = (h ^ uint32(c)) * 16777619
 		}
 	}
@@ -321,11 +410,11 @@ func (s *String) Hash() uint32 {
 func (s *String) ToNumber() value.Value {
 	s = s.flat()
 	if !s.wide {
-		if n := len(s.latin); n > 0 && n <= 9 {
+		if l, n := s.latin(), int(s.n); n > 0 && n <= 9 {
 			// Small decimal integers, the common case, without parsing floats.
 			v := int32(0)
 			for i := 0; i < n; i++ {
-				c := s.latin[i]
+				c := l[i]
 				if c < '0' || c > '9' || (i == 0 && c == '0' && n > 1) {
 					goto general
 				}

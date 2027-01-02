@@ -31,11 +31,11 @@ func TestRopes(t *testing.T) {
 		s = Concat(s, piece)
 		want.WriteString(strings.Repeat("ab", i%5+1))
 	}
-	if s.left == nil {
+	if s.right == nil {
 		t.Fatal("a long concatenation isn't a rope")
 	}
-	if s.Len() != want.Len() || s.At(want.Len()-1) != 'b' || s.left != nil {
-		t.Fatalf("rope: length %d, want %d; flattened %v", s.Len(), want.Len(), s.left == nil)
+	if s.Len() != want.Len() || s.At(want.Len()-1) != 'b' || s.right != nil {
+		t.Fatalf("rope: length %d, want %d; flattened %v", s.Len(), want.Len(), s.right == nil)
 	}
 	if s.String() != want.String() {
 		t.Error("rope's characters")
@@ -44,7 +44,7 @@ func TestRopes(t *testing.T) {
 	if w.IsLatin1() || w.Len() != 81 || w.At(40) != 0x20ac || w.At(80) != 'y' {
 		t.Error("wide rope")
 	}
-	if Concat(New("ab"), New("cd")).left != nil {
+	if Concat(New("ab"), New("cd")).right != nil {
 		t.Error("a short concatenation made a rope")
 	}
 }
@@ -134,7 +134,7 @@ func TestStringOps(t *testing.T) {
 	if New("é").Latin1() != "\xe9" {
 		t.Error("Latin1")
 	}
-	if c := Concat(New("€"), New("x")); c.IsLatin1() || c.String() != "€x" || c.left != nil {
+	if c := Concat(New("€"), New("x")); c.IsLatin1() || c.String() != "€x" || c.right != nil {
 		t.Error("a short wide concatenation")
 	}
 	a, b := New(strings.Repeat("q", 50)), Concat(New(strings.Repeat("q", 25)), New(strings.Repeat("q", 25)))

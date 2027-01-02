@@ -21,13 +21,13 @@ func Repeat(s *String, n int) *String {
 	if int(s.n) < joinMax && n > 1 {
 		k = min(n, joinMax/int(s.n)+1)
 		if s = s.flat(); s.wide {
-			u := make([]uint16, 0, k*len(s.u16))
+			u := make([]uint16, 0, k*len(s.u16()))
 			for range k {
-				u = append(u, s.u16...)
+				u = append(u, s.u16()...)
 			}
-			one = &String{Header: value.Header{Kind: value.KindString}, wide: true, n: int32(len(u)), u16: u}
+			one = wideOf(u)
 		} else {
-			one = FromLatin1(strings.Repeat(s.latin, k))
+			one = FromLatin1(strings.Repeat(s.latin(), k))
 		}
 	}
 	out := Empty
@@ -66,7 +66,7 @@ func Join(vs []value.Value) *String {
 		switch {
 		case s != nil:
 		case wide != nil:
-			s = &String{Header: value.Header{Kind: value.KindString}, wide: true, n: int32(n), u16: wide}
+			s = wideOf(wide)
 		default:
 			s = FromLatin1(string(narrow))
 		}
@@ -120,7 +120,7 @@ func Join(vs []value.Value) *String {
 		s = s.flat()
 		switch {
 		case wide == nil && !s.wide:
-			narrow = append(narrow, s.latin...)
+			narrow = append(narrow, s.latin()...)
 			continue
 		case wide == nil:
 			wide = make([]uint16, 0, n+64)

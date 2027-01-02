@@ -150,12 +150,12 @@ func (t *Table) Intern(s *String) Atom {
 	var a Atom
 	var ok bool
 	if !s.wide {
-		if a, ok = t.lookup(false, s.latin); !ok {
+		if a, ok = t.lookup(false, s.latin()); !ok {
 			a = t.add(t.indexEntry(s))
-			t.narrow[s.latin] = a
+			t.narrow[s.latin()] = a
 		}
 	} else {
-		key := unsafe.String((*byte)(unsafe.Pointer(&s.u16[0])), 2*len(s.u16))
+		key := unsafe.String((*byte)(s.at), 2*len(s.u16()))
 		if a, ok = t.lookup(true, key); !ok {
 			a = t.add(entry{str: s})
 			t.wide[string([]byte(key))] = a
@@ -165,6 +165,18 @@ func (t *Table) Intern(s *String) Atom {
 		s.tab, s.atom = t, a
 	}
 	return a
+}
+
+// InternBytes is the atom of the Latin-1 characters b: false if they may
+// be an array index (what starts with a digit).
+func (t *Table) InternBytes(b []byte) (Atom, bool) {
+	if len(b) > 0 && b[0] >= '0' && b[0] <= '9' {
+		return 0, false
+	}
+	if a, ok := t.narrow[string(b)]; ok {
+		return a, true
+	}
+	return t.Intern(FromBytes(b)), true
 }
 
 func (t *Table) indexEntry(s *String) entry {
@@ -248,7 +260,7 @@ func canonicalIndex(s *String) (uint32, bool) {
 	if s.wide || s.n == 0 || s.n > 10 {
 		return 0, false
 	}
-	l := s.latin
+	l := s.latin()
 	if l[0] == '0' {
 		return 0, len(l) == 1
 	}
