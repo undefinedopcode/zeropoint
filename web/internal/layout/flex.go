@@ -2,6 +2,7 @@ package layout
 
 import (
 	"golang.org/x/net/html/atom"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -701,7 +702,9 @@ func (l *Layout) measureItem(c *Box, cb *float32, ch float32) zl.MeasureFunc {
 				// (but as wide as its lines make it in the grid's height, or
 				// in what room there is)
 				room := zl.MaxContent
-				if h := l.tall(c.Parent); h >= 0 {
+				if h, ok := l.areaRoom[c]; ok {
+					room = zl.Definite(max(0, h-vt))
+				} else if h := l.tall(c.Parent); h >= 0 {
 					room = zl.Definite(max(0, h-vt-c.M[0]-c.M[2]))
 				}
 				v[0] = l.measureAcross(c, kw, kh, cw, room)[0]
@@ -972,6 +975,39 @@ func (l *Layout) measureHeight(c *Box, w, cw, ch float32, k hkey) float32 {
 	return h
 }
 
+// byAreas says whether any of kids, a grid's items (or its subgrids'), is
+// as wide as its lines make it in the height of the tracks it's in.
+func byAreas(kids []*Box) bool {
+	return slices.ContainsFunc(kids, func(c *Box) bool {
+		return orthogonal(c) || isSubgrid(c) && byAreas(items(c))
+	})
+}
+
+// inAreas has those items measured as tall as root's layout has them, until
+// what it gives is called.
+func (l *Layout) inAreas(root *zl.Node, kids []*Box) func() {
+	was := l.areaRoom
+	l.areaRoom = maps.Clone(was)
+	if l.areaRoom == nil {
+		l.areaRoom = map[*Box]float32{}
+	}
+	var note func(n *zl.Node, kids []*Box)
+	note = func(n *zl.Node, kids []*Box) {
+		for i, c := range kids {
+			if i >= len(n.Children) {
+				break
+			}
+			if orthogonal(c) {
+				l.areaRoom[c] = n.Children[i].Layout.H
+			} else if isSubgrid(c) {
+				note(n.Children[i], items(c))
+			}
+		}
+	}
+	note(root, kids)
+	return func() { l.areaRoom = was }
+}
+
 // flexGrid lays out a flex or grid container's items in its content box,
 // w wide and ownH tall (< 0: auto), and returns its content height.
 func (l *Layout) flexGrid(b *Box, w, ownH, pct, cbH float32) float32 {
@@ -982,6 +1018,13 @@ func (l *Layout) flexGrid(b *Box, w, ownH, pct, cbH float32) float32 {
 	}
 	root.NoteGaps = l.measuring == 0 && b.Style.HasRules()
 	zl.ComputeExact(root, zl.Definite(w), hAvail)
+	if ownH >= 0 && len(kids) > 1 && isGrid(b) && turn(b.Style.WritingMode) != 0 && byAreas(kids) {
+		done := l.inAreas(root, kids)
+		root, kids, gs = l.engineTree(b, w, ownH, pct, cbH)
+		root.NoteGaps = l.measuring == 0 && b.Style.HasRules()
+		zl.ComputeExact(root, zl.Definite(w), hAvail)
+		done()
+	}
 	l.rowsH = 0
 	if !isFlex(b) {
 		i := 1
@@ -1619,6 +1662,12 @@ func (l *Layout) flexGridPreferred(b *Box) (mn, mx float32) {
 	h := l.tall(b)
 	if h >= 0 {
 		edges(b, 0)
+	}
+	if h >= 0 && isGrid(b) && byAreas(items(b)) {
+		root, kids, _ := l.engineTree(b, -1, h, h, -1)
+		root.Style.Size[0] = zl.Auto
+		zl.ComputeExact(root, zl.MaxContent, zl.Definite(h))
+		defer l.inAreas(root, kids)()
 	}
 	for i, a := range []zl.AvailableSpace{zl.MinContent, zl.MaxContent} {
 		h := h

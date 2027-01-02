@@ -49,3 +49,25 @@ func TestRoomForVerticalText(t *testing.T) {
 		}
 	}
 }
+
+// A grid's as wide as its vertical items are in the height of the tracks
+// they're in, not of the whole grid.
+func TestVerticalItemsInTracks(t *testing.T) {
+	const box = `<i style="display:inline-block;width:20px;height:40px"></i>`
+	const item = `<div style="writing-mode:vertical-lr;font-size:0">` + box + ` ` + box + ` ` + box + ` ` + box + `</div>`
+	for _, c := range []struct {
+		html string
+		w    float32
+	}{
+		{`<div id=a style="display:grid;width:min-content;height:160px">` + item + `</div>`, 20},
+		{`<div id=a style="display:grid;width:min-content;height:160px;grid-template-rows:1fr 1fr">` + item + `</div>`, 40},
+		{`<div id=a style="display:inline-grid;height:160px;grid-template-rows:repeat(4,1fr)">` + item + `</div>`, 80},
+		{`<div id=a style="display:grid;width:min-content;height:160px"><div style="display:grid;grid-template:160px/subgrid"><div style="display:grid;grid-template:repeat(4,1fr)/subgrid">` + item + `</div></div></div>`, 80},
+		{`<div id=a style="writing-mode:vertical-rl;display:grid;grid-template-columns:1fr 1fr;height:160px"><div style="font-size:0">` + box + ` ` + box + ` ` + box + ` ` + box + `</div><div></div></div>`, 40},
+	} {
+		p, doc := lay(t, `<body style="margin:0">`+c.html, 300)
+		if r, ok := p.View(p, 0, 0, 400).Rect(doc.ByID("a")); !ok || r[2] != c.w {
+			t.Errorf("%s: %v wide, want %v", c.html, r[2], c.w)
+		}
+	}
+}

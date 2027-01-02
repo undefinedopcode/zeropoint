@@ -85,6 +85,7 @@ type Layout struct {
 	tallAs    map[*Box]float32 // the heights of grid items being asked how wide they are
 	bases     map[baseKey]basesAt
 	acrossed  map[acrossKey][2]float32
+	areaRoom  map[*Box]float32 // inAreas
 	heights   map[hkey]float32
 	fonts     map[*style.Style]text.Style
 	// measuring > 0: laying out only to measure (in heightAt); what's
