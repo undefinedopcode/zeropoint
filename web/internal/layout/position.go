@@ -316,24 +316,44 @@ func (l *Layout) positioned(p *Page) {
 		if b.sig != 0 && !b.abs {
 			return // (none in it)
 		}
+		if b.Kind != Inline && b.Kind != Text {
+			if !b.anew && b.placed && l.holdsAbs(b) {
+				return // (they're where they were in it)
+			}
+			b.anew = false
+		}
 		for _, c := range b.Children {
 			if isAbs(c) {
 				abs = append(abs, c)
+				l.inPlace(p, c)
 			}
-			walk(c)
+			walk(c) // (after it: it may have been laid out again)
 		}
 	}
 	walk(p.Root)
-	for _, b := range abs {
-		if b.foreign != nil {
-			placeForeign(b)
-		}
-		cx, cy, cw, ch := cbRect(b, p.W, p.H)
-		l.absolute(b, cx, cy, max(0, cw), max(0, ch))
-	}
 	if len(abs) > 0 {
 		moreColumns(abs)
 	}
+}
+
+// inPlace lays out c, out of the flow, where it's placed.
+func (l *Layout) inPlace(p *Page, c *Box) {
+	if anchored(c.Style) {
+		p.Root.settleAll() // (it goes by where others are)
+	}
+	in := c.block()
+	if in != nil {
+		in.settleTo()
+	}
+	if c.foreign != nil {
+		placeForeign(c)
+	}
+	cx, cy, cw, ch := cbRect(c, p.W, p.H)
+	l.absolute(c, cx, cy, max(0, cw), max(0, ch))
+	if in != nil {
+		c.from = [2]float32{c.X - in.X, c.Y - in.Y}
+	}
+	c.noteLate()
 }
 
 // absolute lays out an absolutely positioned box in a containing block

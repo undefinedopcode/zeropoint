@@ -277,6 +277,7 @@ func (l *Layout) Run(root *Box, w, h float32) *Page {
 	}
 	place(root, 0, 0)
 	l.positioned(p)
+	root.settleAll()
 	p.measure()
 	return p
 }
@@ -1914,7 +1915,7 @@ func place(b *Box, ox, oy float32) bool {
 	if again && b.px == b.X && b.py == b.Y {
 		same := b.pw == b.W && b.ph == b.H
 		if !same { // (a table's cell, taller with its row)
-			b.stirred = true
+			b.stirred, b.anew, b.absHeld = true, true, 0
 			b.pw, b.ph, b.inked, b.farOK = b.W, b.H, false, false
 			b.kidsAt = nil
 		}
@@ -1923,12 +1924,18 @@ func place(b *Box, ox, oy float32) bool {
 	if !again || b.pw != b.W || b.ph != b.H {
 		b.inked, b.farOK, b.kidsAt = false, false, nil // (only moved, it's all as it was in it)
 	}
-	if again && b.pw == b.W && b.ph == b.H {
+	moved := again && b.pw == b.W && b.ph == b.H
+	if moved {
 		b.slid = true
 	} else {
-		b.stirred = true
+		b.stirred, b.anew, b.absHeld = true, true, 0
 	}
 	b.placed, b.px, b.py, b.pw, b.ph = true, b.X, b.Y, b.W, b.H
+	if moved && b.plain {
+		b.late = true // (what's in it: as it's asked for)
+		return true
+	}
+	b.late = false
 	if again && b.plain {
 		slide(b)
 		return true
@@ -1950,6 +1957,7 @@ func place(b *Box, ox, oy float32) bool {
 					if f.Kind == FragAtomic {
 						f.Box.X, f.Box.Y = ln.rx+f.rx, ln.ry+f.ry
 						place(f.Box, b.X, b.Y)
+						b.lateIn = b.lateIn || f.Box.late || f.Box.lateIn
 					}
 				case f.Kind == FragAtomic:
 					if !again || ln.shifts {
@@ -1957,6 +1965,7 @@ func place(b *Box, ox, oy float32) bool {
 					}
 					f.Box.X, f.Box.Y = ln.rx+f.rx, ln.ry+f.ry
 					place(f.Box, b.X+dx, b.Y+dy)
+					b.lateIn = b.lateIn || f.Box.late || f.Box.lateIn
 				case !again || ln.shifts:
 					dx, dy = inlineShift(f.Box, cbW)
 				}
@@ -1979,6 +1988,10 @@ func place(b *Box, ox, oy float32) bool {
 			case isAbs(c):
 				dx, dy := inlineShift(p, cbW)
 				c.sx, c.sy = b.X+c.staticX+dx, b.Y+c.staticY+dy
+				if again {
+					carry(b, c)
+					b.lateIn = b.lateIn || c.late || c.lateIn
+				}
 			case c.Kind == Block:
 				if again {
 					c.X, c.Y = c.rx, c.ry
@@ -1990,6 +2003,7 @@ func place(b *Box, ox, oy float32) bool {
 					dx, dy = dx+x, dy+y
 				}
 				place(c, b.X+dx, b.Y+dy)
+				b.lateIn = b.lateIn || c.late || c.lateIn
 			case c.Kind == Inline:
 				kids(c)
 			}
@@ -2023,8 +2037,8 @@ func plainIn(b *Box) bool {
 	return plain
 }
 
-// slide is place for what's in b, that's placed already and has only moved:
-// as it is for a box that's plain.
+// slide is place for what's in b, that's placed already and has moved: as it
+// is for a box that's plain.
 func slide(b *Box) {
 	x, y := b.X, b.Y
 	for _, ln := range b.Lines {
@@ -2034,6 +2048,7 @@ func slide(b *Box) {
 			if f.Kind == FragAtomic {
 				f.Box.X, f.Box.Y = ln.rx+f.rx, ln.ry+f.ry
 				place(f.Box, x, y)
+				b.lateIn = b.lateIn || f.Box.late || f.Box.lateIn
 			}
 			f.X, f.Y, f.Baseline = f.rx+lx, f.ry+ly, f.rb+ly
 		}
@@ -2047,9 +2062,12 @@ func slideKids(b, p *Box) {
 		switch {
 		case c.outside: // (only noted: it's laid out after)
 			c.sx, c.sy = b.X+c.staticX, b.Y+c.staticY
+			carry(b, c)
+			b.lateIn = b.lateIn || c.late || c.lateIn
 		case c.Kind == Block:
 			c.X, c.Y = c.rx, c.ry
 			place(c, b.X, b.Y)
+			b.lateIn = b.lateIn || c.late || c.lateIn
 		case c.Kind == Inline:
 			slideKids(b, c)
 		}

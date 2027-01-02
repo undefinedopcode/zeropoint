@@ -233,7 +233,7 @@ func (b *Box) unlay() {
 	if !b.placed {
 		return
 	}
-	b.placed = false
+	b.placed, b.late, b.lateIn = false, false, false
 	var kids func(p *Box)
 	kids = func(p *Box) {
 		for _, c := range p.Children {
@@ -263,7 +263,7 @@ func (b *Box) unplace() {
 	if !b.placed {
 		return
 	}
-	b.placed = false
+	b.placed, b.late, b.lateIn = false, false, false
 	lines := func(ls []*Line) {
 		for _, ln := range ls {
 			ln.X, ln.Y = ln.rx, ln.ry

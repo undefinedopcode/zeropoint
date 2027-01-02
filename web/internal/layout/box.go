@@ -74,6 +74,14 @@ type Box struct {
 	// placed. plain: nothing in its lines, nor the blocks in it, is moved by
 	// inline boxes they're in.
 	outside, plain bool
+	// late: it's moved, and what's in it hasn't yet; lateIn: something in it
+	// is late (late.go).
+	late, lateIn bool
+	// anew: it was placed afresh, or changed size, since positioned went
+	// by; absHeld whether what's out of the flow in it is placed in it (1)
+	// or not (2; 0: not known).
+	anew    bool
+	absHeld uint8
 	// stirred: it, or something in it, was placed since the page's last
 	// frame (shift.go); slid: it was moved since, and what's in it with it.
 	stirred, slid bool
@@ -83,6 +91,7 @@ type Box struct {
 	X, Y, W, H             float32
 	px, py, pw, ph, rx, ry float32
 	rel                    [2]float32 // a relatively positioned box's offset
+	from                   [2]float32 // one out of the flow: where it is from the block it's in (carry)
 	Children               []*Box
 	Lines                  []*Line // a block container's line boxes
 	// Marker is a list item's outside marker, laid out beside its first
