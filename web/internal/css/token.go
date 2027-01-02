@@ -43,14 +43,14 @@ const (
 
 // Token is a CSS token.
 type Token struct {
-	Kind  Kind
 	Value string  // ident, function and at-keyword names, strings, hashes, delims; a number's text if it's a very long one
 	Num   float64 // numbers, percentages and dimensions
-	Int   bool    // the number was written as an integer
-	Sign  bool    // a number written with a +
 	Unit  string  // a dimension's unit, lower case
-	ID    bool    // a hash that is a valid identifier (#id, not #123)
-	Taint bool    // from an attribute (attr()): not for a URL to fetch
+	Kind  Kind
+	Int   bool // the number was written as an integer
+	Sign  bool // a number written with a +
+	ID    bool // a hash that is a valid identifier (#id, not #123)
+	Taint bool // from an attribute (attr()): not for a URL to fetch
 }
 
 // Is says whether t is the delim c.
@@ -146,7 +146,22 @@ func TokenizeRanges(s string) []Token {
 }
 
 func (t *tokenizer) all() []Token {
-	var out []Token
+	// (most are a value's or a style attribute's few: gathered here, and
+	// given the room they take)
+	var few [32]Token
+	n := 0
+	for n < len(few) {
+		tok := t.next()
+		if tok.Kind == EOF {
+			if n == 0 {
+				return nil
+			}
+			return append([]Token(nil), few[:n]...)
+		}
+		few[n] = tok
+		n++
+	}
+	out := append(make([]Token, 0, 2*len(few)-1), few[:]...)
 	for {
 		tok := t.next()
 		if tok.Kind == EOF {
@@ -177,6 +192,9 @@ type tokenizer struct {
 
 func (t *tokenizer) peek(k int) rune {
 	j := t.i
+	if (k == 0 || k == 1) && j+k < len(t.s) && t.s[j] < utf8.RuneSelf && t.s[j+k] < utf8.RuneSelf {
+		return rune(t.s[j+k])
+	}
 	for ; k > 0; k-- {
 		if j >= len(t.s) {
 			return -1
@@ -270,6 +288,18 @@ func hexVal(r rune) rune {
 }
 
 func (t *tokenizer) name() string {
+	j := t.i
+	for j < len(t.s) && (t.s[j] >= utf8.RuneSelf || isName(rune(t.s[j]))) {
+		j++
+	}
+	if (j == len(t.s) || t.s[j] != '\\') && utf8.ValidString(t.s[t.i:j]) {
+		// (as it's written; not keeping all of a sheet's text for it)
+		name := t.s[t.i:j]
+		if t.i = j; len(t.s) > 512 {
+			name = known(name)
+		}
+		return name
+	}
 	var sb strings.Builder
 	for {
 		r := t.peek(0)
@@ -283,6 +313,25 @@ func (t *tokenizer) name() string {
 			return sb.String()
 		}
 	}
+}
+
+// known is name in a string of its own.
+func known(name string) string {
+	switch name { // (half of a sheet's)
+	case "px":
+		return "px"
+	case "em":
+		return "em"
+	case "rem":
+		return "rem"
+	case "none":
+		return "none"
+	case "auto":
+		return "auto"
+	case "var":
+		return "var"
+	}
+	return strings.Clone(name)
 }
 
 func (t *tokenizer) number() (float64, bool) {
