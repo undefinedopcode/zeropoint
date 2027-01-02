@@ -956,9 +956,7 @@ func (l *Layout) measureHeight(c *Box, w, cw, ch float32, k hkey) float32 {
 		// and what it's in, were laid out in full at is gone (kept, they'd
 		// be shown so: an outer grid sizing its columns measures what's
 		// deep in an item laid out in full already).
-		for a := c; a != nil; a = a.Parent {
-			a.fullAt = nil
-		}
+		unfull(c)
 	}
 	m := c.M
 	l.block(c, cw, ch, true, nil, 0, 0)
@@ -1385,9 +1383,7 @@ func (l *Layout) laidAt(c *Box, cb *float32, ch float32) func(w, h float32) base
 			vt := c.B[0] + c.B[2] + c.P[0] + c.P[2]
 			c.forced, c.indefH = &[2]float32{max(0, w-hz), max(0, h-vt)}, !definite(c.Style.Height, ch)
 			l.measuring++
-			for a := c; a != nil; a = a.Parent {
-				a.fullAt = nil
-			}
+			unfull(c)
 			m := c.M
 			l.block(c, cw, ch, true, nil, 0, 0)
 			c.M = m

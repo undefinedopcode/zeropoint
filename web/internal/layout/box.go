@@ -311,6 +311,9 @@ type Box struct {
 	// negative margins, floats that reach out of it, tables; how many
 	// boxes (it included).
 	abs, neg, leaks, tabs bool
+	firsts                bool    // and a ::first-line, or it has one
+	ahead                 bool    // being laid out by a helper (ahead.go)
+	aheadW                float32 // how wide what's in it was, as ahead last looked
 	count                 int
 	// svgRefs: an inline <svg> that refers to elements by id.
 	svgRefs bool

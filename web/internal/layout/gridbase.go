@@ -180,9 +180,7 @@ func (l *Layout) measureAcross(c *Box, kw, kh, cw float32, room zl.AvailableSpac
 	st.Width, st.Height = style.Length{Kind: style.Auto}, style.Length{Kind: style.Auto} // (the grid's to see to)
 	c.Style, c.forced, c.room = &st, &[2]float32{k.w, k.h}, r+1
 	l.measuring++
-	for a := c; a != nil; a = a.Parent {
-		a.fullAt = nil
-	}
+	unfull(c)
 	l.orthogonal(c, max(cw, 0), -1)
 	l.measuring--
 	c.Style, c.M, c.forced, c.room = own, m, forced, 0

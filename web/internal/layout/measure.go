@@ -73,7 +73,7 @@ func (l *Layout) Measure(p *Page, n *dom.Node, resolve func(string) string) (sub
 	}
 	l.intrinsic, l.hung, l.bases, l.acrossed = map[widthKey][2]float32{}, nil, nil, nil
 	l.heights = map[hkey]float32{}
-	l.fonts, l.lms, l.marks = nil, nil, nil
+	l.fonts, l.lms, l.marks, l.crew = nil, nil, nil, nil
 	l.signed = false // not this tree's signatures: measured afresh
 	l.vh = p.H
 	l.anchors, l.roots = nil, []*Box{p.Root, b} // (b's anchors after the page's: b's are newer)

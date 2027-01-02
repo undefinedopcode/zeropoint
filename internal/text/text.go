@@ -1343,6 +1343,12 @@ func (s *System) Metrics(st Style) Metrics {
 // FaceBox is what a face has above and below the baseline at size pixels
 // to the em, and between lines, as Metrics has them of a style's first.
 func (s *System) FaceBox(f *font.Face, size float32) (ascent, descent, gap float32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.faceBox(f, size)
+}
+
+func (s *System) faceBox(f *font.Face, size float32) (ascent, descent, gap float32) {
 	if a, d, g, ok := s.extents(f, size); ok {
 		return a, d, g
 	}

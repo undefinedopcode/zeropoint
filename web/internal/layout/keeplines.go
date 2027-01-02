@@ -188,6 +188,13 @@ func (m *Memo) keptLines(k lineKey) *keptLines {
 	if kl == nil {
 		if kl = m.oldLines[k]; kl != nil {
 			m.lines[k] = kl
+		} else if o := m.over; o != nil {
+			if kl = o.lines[k]; kl == nil {
+				kl = o.oldLines[k]
+			}
+			if kl != nil {
+				m.lines[k] = kl
+			}
 		}
 	}
 	return kl

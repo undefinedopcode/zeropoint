@@ -88,7 +88,7 @@ func upright(run shaping.Input) bool {
 
 // centre is how far the middle of face's text is above its baseline.
 func (s *System) centre(face *font.Face, size float32) float32 {
-	a, d, _ := s.FaceBox(face, size)
+	a, d, _ := s.faceBox(face, size)
 	return float32(math.Round(float64(a))-math.Round(float64(d))) / 2
 }
 
@@ -98,7 +98,7 @@ func (s *System) layDown(o *shaping.Output) {
 	size := f26(o.Size)
 	fx := func(v float32) fixed.Int26_6 { return fixed.Int26_6(math.Round(float64(v) * 64)) }
 	own := o.Face.Font.HasVerticalMetrics()
-	a, d, _ := s.FaceBox(o.Face, size)
+	a, d, _ := s.faceBox(o.Face, size)
 	a, d = float32(math.Round(float64(a))), float32(math.Round(float64(d)))
 	var sum fixed.Int26_6
 	for i := range o.Glyphs {

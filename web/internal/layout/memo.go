@@ -50,7 +50,9 @@ type Memo struct {
 	era           *era
 	round, reused int
 	watched, olds []*Box
-	letters       bool // there's been a ::first-letter or a ::first-line
+	held          int   // the boxes in those reused
+	over          *Memo // a helper's: what it reads besides (ahead.go)
+	letters       bool  // there's been a ::first-letter or a ::first-line
 }
 
 type memoKey struct {
@@ -257,6 +259,17 @@ func (m *Memo) height(k memoKey) (float32, bool) {
 		m.hits++
 		return h, true
 	}
+	if o := m.over; o != nil {
+		h, ok := o.heights[k]
+		if !ok {
+			h, ok = o.oldHeights[k]
+		}
+		if ok {
+			m.heights[k] = h
+			m.hits++
+			return h, true
+		}
+	}
 	return 0, false
 }
 
@@ -267,6 +280,16 @@ func (m *Memo) width(sig uint64) ([2]float32, bool) {
 	if v, ok := m.oldWidths[sig]; ok {
 		m.widths[sig] = v
 		return v, true
+	}
+	if o := m.over; o != nil {
+		v, ok := o.widths[sig]
+		if !ok {
+			v, ok = o.oldWidths[sig]
+		}
+		if ok {
+			m.widths[sig] = v
+			return v, true
+		}
 	}
 	return [2]float32{}, false
 }

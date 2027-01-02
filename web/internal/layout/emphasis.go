@@ -137,6 +137,9 @@ func (l *Layout) room(it *ifc, boxes []lbox, top, bot float32) lineRoom {
 func roomOver(b *Box) float32 {
 	for p := b; p != nil; p = p.Parent { // (they're laid out again when it's otherwise)
 		p.marksUp = true
+		if p.ahead {
+			break // (ahead tells the rest)
+		}
 	}
 	r := b.P[0]
 	if b.Kind == Block && b.B[0] == 0 && !bfcRoot(b, b.Parent == nil) {

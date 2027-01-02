@@ -81,7 +81,9 @@ func TestKeptBoxes(t *testing.T) {
 	reused, bad, lates := 0, 0, 0
 	defer func(n int) { resizeAgain = n }(resizeAgain)
 	kept := 0
-	resizeAgain = 1 // (text kept from one layout to the next, too)
+	defer func(n, m int) { aheadBoxes, aheadRun = n, m }(aheadBoxes, aheadRun)
+	aheadBoxes, aheadRun = 2, 2 // (laid out on a few threads wherever it may be)
+	resizeAgain = 1             // (text kept from one layout to the next, too)
 	for seed := from; seed < from+seeds && bad < 5; seed++ {
 		p := &randPage{r: rand.New(rand.NewPCG(uint64(seed), 2))}
 		ask := rand.New(rand.NewPCG(uint64(seed), 9))

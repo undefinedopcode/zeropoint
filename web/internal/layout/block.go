@@ -4,6 +4,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/net/html/atom"
@@ -103,6 +104,11 @@ type Layout struct {
 	lms    map[*style.Style]lm
 	marks  map[markKey]*emphasisMark
 	sizes  map[*Box]int
+	// crew lay blocks out on threads of their own (ahead.go); in one of
+	// them, helper is set. asks and dates are held asking the engine.
+	crew        []*Layout
+	helper      bool
+	asks, dates *sync.Mutex
 	// buildLine's scratch.
 	txRunes   []rune // addText's, kept between texts
 	txSrcs    []int32
@@ -249,7 +255,7 @@ func (l *Layout) holdImages() func() {
 func (l *Layout) Run(root *Box, w, h float32) *Page {
 	l.intrinsic, l.hung, l.bases, l.acrossed = map[widthKey][2]float32{}, nil, nil, nil
 	l.heights = map[hkey]float32{}
-	l.cores, l.ops = nil, nil
+	l.cores, l.ops, l.crew = nil, nil, nil
 	l.fonts, l.lms, l.marks = nil, nil, nil // styles may have changed in place
 	p := &Page{Root: root, W: w, H: h, Height: h, Width: w, Current: -1, webFont: l.WebFont}
 	if root == nil {
@@ -1169,6 +1175,7 @@ func (l *Layout) blocks(b *Box, w, ownH float32, collapseTop, collapseBottom boo
 		pending, below = c.strut(2), 0
 	}
 	alone := 0 // (splitAlone: 1, or not: 2)
+	l.ahead(b, w, ownH, fc, ox+left, oy+top)
 	for i, c := range b.Children {
 		c.span = nil
 		if c.legend {

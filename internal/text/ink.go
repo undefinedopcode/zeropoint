@@ -126,6 +126,8 @@ func (s *System) InkBox(g Glyph) (x0, y0, x1, y1 float32, ok bool) {
 	if g.Face == nil || g.turn == turnUp {
 		return 0, 0, 0, 0, false
 	}
+	s.mu.Lock() // (a face keeps what it's asked)
+	defer s.mu.Unlock()
 	return inkBox(g.Face, g.ID, float32(g.size)/64)
 }
 

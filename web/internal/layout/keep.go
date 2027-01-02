@@ -139,7 +139,7 @@ func (l *Layout) layKeyOf(b *Box, cbW, cbH float32, root bool, fc *floats, by fl
 		k.room = *b.roomH
 	}
 	if b.marksUp {
-		if b.Parent != nil {
+		if b.Parent != nil && !b.ahead {
 			b.Parent.marksUp = true // (it may be another than it was)
 		}
 		k.over = max(0, b.above) + b.before
@@ -225,7 +225,7 @@ func forget(b *Box) {
 }
 
 func forgetUp(b *Box) {
-	for !isAbs(b) { // (what's in one is laid out on its own, after)
+	for !b.ahead && !isAbs(b) { // (what's in one is laid out on its own, after)
 		if b = b.Parent; b == nil {
 			return
 		}
@@ -317,10 +317,12 @@ func (b *Box) lineAt(ln *Line) (x, y float32) {
 // about works out, from b's children, what's said of all that's in it.
 func (b *Box) about() {
 	b.abs, b.neg, b.leaks, b.tabs, b.count = false, false, false, b.Style != nil && isTable(b), 1
+	b.firsts = b.line != nil
 	for _, c := range b.Children {
 		b.count += c.count
 		b.abs = b.abs || c.abs || isAbs(c)
 		b.tabs = b.tabs || c.tabs
+		b.firsts = b.firsts || c.firsts
 		b.neg = b.neg || c.neg || c.Kind == Block && c.Style != nil && negative(c.Style)
 		switch c.Kind {
 		case Inline:
@@ -370,7 +372,7 @@ func (l *Layout) Lay(doc *dom.Document, resolve func(string) string, env css.Env
 			m.era = &era{}
 		}
 		m.round++
-		m.reused = 0
+		m.reused, m.held = 0, 0
 		b := &builder{doc: doc, counters: map[string][]counter{}, resolve: resolve, env: env, valueOf: value, keep: m, l: l}
 		b.refresh()
 		r := b.root(root)
@@ -446,6 +448,7 @@ func (b *builder) kept(n *dom.Node, c *style.Computed, deco []Deco) *Box {
 	o.X, o.Y, o.sub, o.subLines, o.shims = 0, 0, [2]*subgridTracks{}, [2]int{}, nil
 	o.setOut(&layOut{})
 	b.keep.reused++
+	b.keep.held += o.count
 	return o
 }
 
