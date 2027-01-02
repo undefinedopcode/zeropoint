@@ -2,6 +2,7 @@ package layout
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -12,7 +13,7 @@ import (
 
 func aheadPage(t *testing.T) *dom.Document {
 	var b strings.Builder
-	b.WriteString(`<!doctype html><style>body{margin:8px;font:14px sans-serif}.r{display:flex;gap:8px}.g{display:grid;grid-template-columns:1fr 2fr}.c{margin:6px 0}p::first-line{color:red}</style>`)
+	b.WriteString(`<!doctype html><style>body{margin:8px;font:14px sans-serif}.r{display:flex;gap:8px}.g{display:grid;grid-template-columns:1fr 2fr}.c{margin:6px 0}.c:nth-child(9n) p::first-line{color:red}</style>`)
 	for i := range 80 {
 		fmt.Fprintf(&b, `<div class=c id=c%d><p>Card %d has a line or two of text in it, to be broken</p><div class=r><b>one</b><span>two three</span></div><div class=g><i>a b c</i><img src=i.png></div></div>`, i, i)
 	}
@@ -33,6 +34,7 @@ func TestAhead(t *testing.T) {
 	lay := func(threads int, images Images) (*Layout, *Memo, []*Page) {
 		defer func(n int) { aheadThreads = n }(aheadThreads)
 		aheadThreads = threads
+		defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(4))
 		doc, m := aheadPage(t), NewMemo()
 		var l *Layout
 		var ps []*Page
