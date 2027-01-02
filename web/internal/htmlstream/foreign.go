@@ -219,3 +219,13 @@ var svgAttributeAdjustments = map[string]string{
 	"ychannelselector":    "yChannelSelector",
 	"zoomandpan":          "zoomAndPan",
 }
+
+// SVGAttribute is what an attribute called name (in any case) of an SVG
+// element in HTML is called.
+func SVGAttribute(name string) string {
+	name = strings.ToLower(name)
+	if x, ok := svgAttributeAdjustments[name]; ok {
+		return x
+	}
+	return name
+}

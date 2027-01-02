@@ -1,10 +1,13 @@
 package dom
 
 import (
+	"slices"
 	"strings"
 
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
+
+	"github.com/undefinedopcode/zeropoint/web/internal/htmlstream"
 )
 
 // Plain markup (what innerHTML is mostly given) is read straight into
@@ -29,6 +32,11 @@ const (
 	tagButton                 // never in another
 	tagVoid                   // has nothing in it
 	tagRule                   // hr: void, but closes an open <p>
+	tagTable                  // what's in it, down to its cells, is only these four
+	tagSection                // tbody, thead and tfoot
+	tagRow
+	tagCell // as if outside the table: nothing in it closes what's round that
+	tagSVG  // in which only its own are
 )
 
 type quickTag struct {
@@ -57,6 +65,21 @@ var quickTags = func() map[string]quickTag {
 	add(tagButton, true, "button")
 	add(tagVoid, true, "br img input wbr")
 	add(tagRule, true, "hr")
+	add(tagTable, true, "table")
+	add(tagSection, true, "tbody thead tfoot")
+	add(tagRow, true, "tr")
+	add(tagCell, true, "td th")
+	add(tagSVG, false, "svg")
+	return m
+}()
+
+// svgTags are SVG's elements that are read quickly: those that are plain,
+// and named in lower case.
+var svgTags = func() map[string]quickTag {
+	m := map[string]quickTag{}
+	for _, n := range strings.Fields("svg g path circle rect line polyline polygon ellipse use defs symbol text tspan stop mask") {
+		m[n] = quickTag{n, atom.Lookup([]byte(n)), tagSVG, false}
+	}
 	return m
 }()
 
@@ -81,22 +104,29 @@ type quickOpen struct {
 }
 
 type quickParser struct {
-	s     string
-	i     int
-	share bool
-	open  []quickOpen
-	attrs []Attr
+	s      string
+	i      int
+	share  bool
+	open   []quickOpen
+	attrs  []Attr
+	closed bool // the start tag read ended in />
 }
 
 // quickFragment is what ParseFragment makes of s in ctx, if s is plain
 // enough; else false, nothing having changed.
 func (d *Document) quickFragment(ctx *Node, s string) (*Node, bool) {
+	var in quickTag
 	if ctx != nil && ctx.Type == ElementNode {
 		if ctx.Namespace != "" {
 			return nil, false
 		}
-		if _, ok := quickTagOf(ctx.Tag); !ok && ctx.Tag != "body" {
+		t, ok := quickTagOf(ctx.Tag)
+		if !ok && ctx.Tag != "body" {
 			return nil, false
+		}
+		switch t.kind {
+		case tagTable, tagSection, tagRow: // (as if it were open)
+			in = t
 		}
 	}
 	if strings.IndexByte(s, 0) >= 0 || strings.IndexByte(s, '\r') >= 0 {
@@ -104,7 +134,7 @@ func (d *Document) quickFragment(ctx *Node, s string) (*Node, bool) {
 	}
 	f := d.NewFragment()
 	p := quickParser{s: s, share: len(s) <= shareMax, open: make([]quickOpen, 1, 32)}
-	p.open[0].n = f
+	p.open[0] = quickOpen{f, in}
 	for p.i < len(s) {
 		if s[p.i] != '<' {
 			j := strings.IndexByte(s[p.i:], '<')
@@ -118,6 +148,9 @@ func (d *Document) quickFragment(ctx *Node, s string) (*Node, bool) {
 				t = p.keep(t)
 			}
 			p.i += j
+			if p.inTable() && strings.Trim(t, " \n\t\f") != "" {
+				return nil, false // (it'd go before the table)
+			}
 			p.add(&Node{Type: TextNode, Data: t, doc: d, Dirty: StyleDirty | LayoutDirty})
 			continue
 		}
@@ -147,6 +180,26 @@ func (d *Document) quickFragment(ctx *Node, s string) (*Node, bool) {
 		return true
 	})
 	return f, true
+}
+
+// inTable says whether what's next is in a table, and in none of its cells.
+func (p *quickParser) inTable() bool {
+	k := p.open[len(p.open)-1].kind
+	return k == tagTable || k == tagSection || k == tagRow
+}
+
+// toTable closes what's open in the innermost table down to one of the
+// kinds given, if there's such a one.
+func (p *quickParser) toTable(kinds ...tagKind) bool {
+	for i := len(p.open) - 1; i >= 0; i-- {
+		switch k := p.open[i].kind; {
+		case slices.Contains(kinds, k):
+			return i == len(p.open)-1 || p.cut(i+1)
+		case k == tagTable, k == tagSVG:
+			return false
+		}
+	}
+	return false
 }
 
 func (p *quickParser) keep(s string) string {
@@ -200,7 +253,7 @@ func (p *quickParser) closeP() bool {
 		switch p.open[i].kind {
 		case tagP:
 			return p.cut(i)
-		case tagButton:
+		case tagButton, tagCell:
 			return true
 		}
 	}
@@ -240,6 +293,16 @@ func (p *quickParser) end() bool {
 	}
 	switch t.kind {
 	case tagBlock, tagItem, tagTerm, tagButton:
+	case tagTable, tagSection, tagRow, tagCell:
+		// (cells', rows' and sections' can be left out too)
+		for ; at > 0; at-- {
+			if p.open[at].name == name {
+				return p.cut(at)
+			} else if k := p.open[at].kind; k == tagTable || k == tagSVG || k == tagCell && t.kind == tagCell {
+				return false
+			}
+		}
+		return false
 	default:
 		return false
 	}
@@ -255,11 +318,35 @@ func (p *quickParser) end() bool {
 
 // start reads a start tag from its name on.
 func (p *quickParser) start(d *Document) bool {
-	t, ok := quickTagOf(p.name())
-	if !ok || !p.readAttrs() {
+	var t quickTag
+	var ok bool
+	svg := p.open[len(p.open)-1].kind == tagSVG
+	if name := p.name(); svg {
+		t, ok = svgTags[name]
+	} else {
+		t, ok = quickTagOf(name)
+		svg = t.kind == tagSVG
+	}
+	if !ok || !p.readAttrs(svg) {
+		return false
+	}
+	if p.inTable() && (t.kind < tagTable || t.kind > tagCell) {
 		return false
 	}
 	switch t.kind {
+	case tagTable:
+		ok = !p.inTable() && (d.Quirks || p.closeP())
+	case tagSection:
+		ok = p.toTable(tagTable)
+	case tagRow:
+		if ok = p.toTable(tagSection, tagTable); ok && p.open[len(p.open)-1].kind == tagTable {
+			b := quickTags["tbody"]
+			n := &Node{Type: ElementNode, Atom: b.atom, Tag: b.name, doc: d, Dirty: StyleDirty | LayoutDirty, Attrs: []Attr{}}
+			p.add(n)
+			p.open = append(p.open, quickOpen{n, b})
+		}
+	case tagCell:
+		ok = p.toTable(tagRow)
 	case tagBlock, tagP, tagRule:
 		ok = p.closeP()
 	case tagHeading:
@@ -267,8 +354,8 @@ func (p *quickParser) start(d *Document) bool {
 	case tagItem, tagTerm:
 		ok = p.closeItem(t.kind) && p.closeP()
 	case tagA, tagButton:
-		for _, o := range p.open {
-			if o.kind == t.kind && o.n.Type == ElementNode {
+		for i := len(p.open) - 1; i > 0 && p.open[i].kind != tagCell; i-- {
+			if p.open[i].kind == t.kind {
 				return false
 			}
 		}
@@ -282,16 +369,20 @@ func (p *quickParser) start(d *Document) bool {
 	n := &Node{Type: ElementNode, Atom: t.atom, Tag: t.name, doc: d, Dirty: StyleDirty | LayoutDirty}
 	n.Attrs = make([]Attr, len(p.attrs))
 	copy(n.Attrs, p.attrs)
+	if svg {
+		n.Namespace = "svg"
+	}
 	p.add(n)
-	if t.kind != tagVoid && t.kind != tagRule {
+	if t.kind != tagVoid && t.kind != tagRule && !(svg && p.closed) {
 		p.open = append(p.open, quickOpen{n, t})
 	}
 	return true
 }
 
-// readAttrs reads a start tag's attributes, and its end.
-func (p *quickParser) readAttrs() bool {
-	p.attrs = p.attrs[:0]
+// readAttrs reads a start tag's attributes (an SVG element's, if svg), and
+// its end.
+func (p *quickParser) readAttrs(svg bool) bool {
+	p.attrs, p.closed = p.attrs[:0], false
 	s := p.s
 	for {
 		at := p.i
@@ -308,6 +399,7 @@ func (p *quickParser) readAttrs() bool {
 		if s[p.i] == '/' {
 			if p.i+1 < len(s) && s[p.i+1] == '>' {
 				p.i += 2
+				p.closed = true
 				return true
 			}
 			return false
@@ -317,13 +409,20 @@ func (p *quickParser) readAttrs() bool {
 		}
 		at = p.i
 		for p.i < len(s) {
-			if c := s[p.i]; c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == ':' || c == '.' || c == '@' {
+			if c := s[p.i]; c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == ':' || c == '.' || c == '@' || svg && c >= 'A' && c <= 'Z' {
 				p.i++
 			} else {
 				break
 			}
 		}
-		name := s[at:p.i]
+		name, ns := s[at:p.i], ""
+		if svg {
+			if name = htmlstream.SVGAttribute(name); name == "xmlns" {
+				ns = NSXMLNS
+			} else if strings.HasPrefix(name, "x") && strings.Contains(name, ":") {
+				return false // (xlink:href: one with a namespace)
+			}
+		}
 		switch name {
 		case "", "is", "customelementregistry":
 			return false
@@ -333,7 +432,7 @@ func (p *quickParser) readAttrs() bool {
 				return false
 			}
 		}
-		a := Attr{Name: name}
+		a := Attr{Name: name, NS: ns}
 		if p.i < len(s) && s[p.i] == '=' {
 			p.i++
 			if p.i >= len(s) {
