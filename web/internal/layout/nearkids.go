@@ -111,7 +111,7 @@ func (pt *painter) viewDown() (y0, y1 float32, ok bool) {
 	case !pt.culls || pt.hit != nil && pt.hit.all:
 		return 0, 0, false
 	case pt.hit != nil:
-		y0, y1 = pt.hit.y-1, pt.hit.y+1
+		y0, y1 = pt.hit.y-pt.hit.near, pt.hit.y+pt.hit.near
 	case pt.cull != nil:
 		y0, y1 = pt.cull[1], pt.cull[3]
 	default:

@@ -633,16 +633,36 @@ func (pt *painter) hitTurned(b *Box) func() {
 	pt.frame(b, func() {
 		fdx, fdy = pt.dx, pt.dy
 		n := len(pt.hclips)
-		in = in || (n == 0 || pt.hclips[n-1].has(pt.hit.x, pt.hit.y)) && pt.inShaped()
+		in = in || (n == 0 || pt.hit.on(pt.hclips[n-1], pt.hit.x, pt.hit.y)) && pt.inShaped()
 	})
 	t := homog{1, 0, float64(fdx), 0, 1, float64(fdy), 0, 0, 1}
 	ti := homog{1, 0, -float64(fdx), 0, 1, -float64(fdy), 0, 0, 1}
 	h := t.mul(m).mul(ti)
-	x, y, ok := h.inv().apply(float64(pt.hit.x), float64(pt.hit.y))
+	back := h.inv()
+	x, y, ok := back.apply(float64(pt.hit.x), float64(pt.hit.y))
+	was, near := pt.hit.pixel, pt.hit.near
+	fx, fy := float32(math.Floor(float64(pt.hit.x)))-pt.hit.x, float32(math.Floor(float64(pt.hit.y)))-pt.hit.y
+	px, far := &[4][2]float32{}, float32(1)
+	for i := range px {
+		// (the view's pixel the point's in, or what that is in what b's in)
+		c := [2]float32{float32(i/2) + fx, float32((i+1)/2%2) + fy}
+		if was != nil {
+			c = was[i]
+		}
+		cx, cy, cok := back.apply(float64(pt.hit.x+c[0]), float64(pt.hit.y+c[1]))
+		if ok = ok && cok; ok {
+			px[i] = [2]float32{float32(cx - x), float32(cy - y)}
+			far = max(far, 1+abs32(px[i][0]), 1+abs32(px[i][1]))
+		}
+	}
 	ox, oy, clips, shaped, apart := pt.hit.x, pt.hit.y, pt.hclips, pt.cclips, pt.apart
 	if !ok || h.det() == 0 || math.IsNaN(x) || math.IsNaN(y) || !in {
 		x, y = math.Inf(1), math.Inf(1) // (nothing in it is hit)
 	}
 	pt.hit.x, pt.hit.y, pt.hclips, pt.cclips, pt.apart = float32(x), float32(y), nil, nil, b
-	return func() { pt.hit.x, pt.hit.y, pt.hclips, pt.cclips, pt.apart = ox, oy, clips, shaped, apart }
+	pt.hit.pixel, pt.hit.near = px, far
+	return func() {
+		pt.hit.pixel, pt.hit.near = was, near
+		pt.hit.x, pt.hit.y, pt.hclips, pt.cclips, pt.apart = ox, oy, clips, shaped, apart
+	}
 }

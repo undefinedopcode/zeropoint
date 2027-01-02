@@ -118,9 +118,14 @@ type hitState struct {
 	x, y  float32
 	// vx, vy is the point in the view (x, y may be it in what's turned).
 	vx, vy float32
-	node   *dom.Node
-	box    *Box
-	at     [2]float32 // (where in its rectangle)
+	// pixel, in what's turned or scaled, is the point's pixel there, from
+	// (x, y): what any of it touches is hit, as Chrome has it. near is how
+	// far it goes, 1 if there's none.
+	pixel *[4][2]float32
+	near  float32
+	node  *dom.Node
+	box   *Box
+	at    [2]float32 // (where in its rectangle)
 	// texts asks for the text fragments near the point, in frags; all
 	// for every one in the page, wherever it is.
 	texts, all bool
@@ -384,7 +389,7 @@ func (pg *Page) At(x, y, sy float32) (*dom.Node, *Box, *Bar) {
 // (inReach), as painting passes over what's out of view.
 func (pg *Page) hitFor(h *hitState, sy float32) *hitState {
 	run := func(h hitState, culls bool) *hitState {
-		h.vx, h.vy = h.x, h.y
+		h.vx, h.vy, h.near = h.x, h.y, 1
 		pt := &painter{pg: pg, sy: sy, dy: -sy, sx: pg.SX, dx: -pg.SX, vw: pg.W, vh: pg.H, hit: &h, culls: culls}
 		pt.root()
 		return pt.hit
@@ -488,7 +493,7 @@ func (pt *painter) visible(x, y, w, h float32) bool {
 		if pt.hit.all {
 			return true
 		}
-		return pt.hit.x >= x-1 && pt.hit.x <= x+w+1 && pt.hit.y >= y-1 && pt.hit.y <= y+h+1
+		return pt.hit.x >= x-pt.hit.near && pt.hit.x <= x+w+pt.hit.near && pt.hit.y >= y-pt.hit.near && pt.hit.y <= y+h+pt.hit.near
 	}
 	if c := pt.cull; c != nil {
 		return y+h >= c[1] && y <= c[3] && x+w >= c[0] && x <= c[2]
@@ -509,6 +514,46 @@ func hitFor(b *Box) *dom.Node {
 	return nil
 }
 
+// some says whether f has any corner of the point's pixel, from the point.
+func (h *hitState) some(f func(dx, dy float32) bool) bool {
+	px := h.pixel
+	if px == nil {
+		px = &[4][2]float32{{0, 0}, {1, 0}, {1, 1}, {0, 1}}
+	}
+	return slices.ContainsFunc(px[:], func(p [2]float32) bool { return f(p[0], p[1]) })
+}
+
+// on says whether the point, (x, y) where r is, hits r: it's in it, or some
+// of its pixel is if that's turned or scaled.
+func (h *hitState) on(r vrect, x, y float32) bool {
+	if r.has(x, y) || h.pixel == nil {
+		return r.has(x, y)
+	}
+	if r.w <= 0 || r.h <= 0 {
+		return false
+	}
+	// (Apart if they are along the sides of one or the other.)
+	apart := func(nx, ny float32) bool {
+		var lo, hi float32 = float32(math.Inf(1)), float32(math.Inf(-1))
+		for _, p := range h.pixel {
+			d := (x+p[0]-r.x)*nx + (y+p[1]-r.y)*ny
+			lo, hi = min(lo, d), max(hi, d)
+		}
+		a, b := min(0, r.w*nx)+min(0, r.h*ny), max(0, r.w*nx)+max(0, r.h*ny)
+		return !(lo < b-eps && hi > a+eps)
+	}
+	if apart(1, 0) || apart(0, 1) {
+		return false
+	}
+	for i, p := range h.pixel {
+		q := h.pixel[(i+1)%4]
+		if apart(q[1]-p[1], p[0]-q[0]) {
+			return false
+		}
+	}
+	return true
+}
+
 // record notes a rectangle (in the document) a hit test may land on.
 func (pt *painter) record(x, y, w, h float32, n *dom.Node, b *Box) {
 	if pt.hit == nil || n == nil {
@@ -522,20 +567,20 @@ func (pt *painter) record(x, y, w, h float32, n *dom.Node, b *Box) {
 	}
 	hx, hy := pt.hit.x-pt.dx, pt.hit.y-pt.dy
 	x0, y0 := round(x), round(y) // (in whole pixels, as it's drawn)
-	if !(vrect{x0, y0, round(x+w) - x0, round(y+h) - y0}).has(hx, hy) {
+	if !pt.hit.on(vrect{x0, y0, round(x+w) - x0, round(y+h) - y0}, hx, hy) {
 		return
 	}
 	if d := n.Doc(); d != nil && (d.Inerts || style.InertSaid.Load()) && inertAt(b, n) {
 		return
 	}
 	if b != nil && b.Kind != Inline && b.Style != nil && b.Node == n && x == b.X && y == b.Y &&
-		!inCorners(b, hx-x, hy-y, w, h) && !inCorners(b, hx+1-x, hy-y, w, h) && !inCorners(b, hx-x, hy+1-y, w, h) && !inCorners(b, hx+1-x, hy+1-y, w, h) {
+		!pt.hit.some(func(dx, dy float32) bool { return inCorners(b, hx+dx-x, hy+dy-y, w, h) }) {
 		return // (outside its rounded corner: all of the pixel is)
 	}
 	if !pt.inShaped() {
 		return
 	}
-	if len(pt.hclips) > 0 && !pt.hclips[len(pt.hclips)-1].has(pt.hit.x, pt.hit.y) {
+	if len(pt.hclips) > 0 && !pt.hit.on(pt.hclips[len(pt.hclips)-1], pt.hit.x, pt.hit.y) {
 		return
 	}
 	pt.hit.node, pt.hit.box, pt.hit.at = n, b, [2]float32{hx - x, hy - y}
