@@ -89,7 +89,8 @@ func (l *Layout) prepVertical(b *Box, in bool) {
 			b.Style.Standing = ""
 		}
 	} else if b.Style != nil && turn(b.Style.WritingMode) != 0 && (b.Kind == Block || b.Kind == Atomic) &&
-		b.Replaced == nil && !isTable(b) && !isFlex(b) && !isGrid(b) && b.Node != nil {
+		b.Replaced == nil && !isTable(b) && !isFlex(b) && !isGrid(b) && !b.vwrap && !isTablePart(b) {
+		// (round bare text in a flex box, a grid or a table too)
 		l.wrapVertical(b)
 		in = true
 		b = b.Children[0]
@@ -319,6 +320,9 @@ func (l *Layout) orthogonal(b *Box, cbW, cbH float32) {
 		avail := cbH
 		if avail < 0 {
 			avail = l.vh
+			if p := pctBlock(b); p != nil && p.Style != nil && p.Style.MaxHeight.Kind == style.Fixed {
+				avail = min(avail, contentSize(p, p.Style.MaxHeight, -1, false))
+			}
 		}
 		if avail = max(0, avail-vt-b.M[0]-b.M[2]); b.room > 0 {
 			avail = b.room - 1

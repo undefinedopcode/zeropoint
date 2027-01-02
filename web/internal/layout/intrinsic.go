@@ -90,7 +90,7 @@ func (l *Layout) contentWidths(b *Box) (mn, mx float32) {
 		mx = mn
 	case orthogonal(b):
 		// (its width is its block size: what its lines take, laid out
-		// as tall as it can be)
+		// as tall as it can be: as what it's in, if that says)
 		own := b.Style
 		if !own.Width.IsAuto() {
 			// (what's in it takes, whatever width it's given)
@@ -98,7 +98,7 @@ func (l *Layout) contentWidths(b *Box) (mn, mx float32) {
 			st.Width = style.Length{Kind: style.Auto}
 			b.Style = &st
 		}
-		l.orthogonal(b, 0, -1)
+		l.orthogonal(b, 0, l.tall(pctBlock(b)))
 		b.Style = own
 		w := b.W - b.B[1] - b.B[3] - b.P[1] - b.P[3]
 		mn, mx = w, w

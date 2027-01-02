@@ -1460,6 +1460,9 @@ func (st *Styler) computeElement(n *dom.Node, parent *Style, parentEl *Computed)
 		}
 		if parentEl != nil {
 			crossways(s, parentEl.Style)
+			if k := s.Display.Kind; s.Display.TableInternal() && k != DisplayTableCell && k != DisplayTableCaption {
+				s.WritingMode = parentEl.Style.WritingMode // (they have none of their own)
+			}
 		}
 		if s.Display.Kind == DisplayRubyText && (parentEl == nil || parentEl.Display.Kind != DisplayRuby) {
 			s.Display.Kind = DisplayInline

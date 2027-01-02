@@ -97,7 +97,7 @@ func (l *Layout) hangs(b *Box) bool {
 	}
 	v := false
 	for _, c := range b.Children {
-		if pctHigh(c) || c.Style != nil && (c.Style.AspectRatio > 0 || c.Replaced != nil) && isFlex(b) || l.hangs(c) {
+		if pctHigh(c) || orthogonal(c) || c.Style != nil && (c.Style.AspectRatio > 0 || c.Replaced != nil) && isFlex(b) || l.hangs(c) {
 			v = true
 			break
 		}
@@ -118,7 +118,7 @@ func (l *Layout) hangKey(b *Box) uint64 {
 	if v := l.tall(b); v >= 0 && l.hangs(b) {
 		in = v
 	}
-	if pctHigh(b) {
+	if pctHigh(b) || orthogonal(b) {
 		h = l.tall(pctBlock(b))
 	}
 	if h < 0 && in < 0 {
