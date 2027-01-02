@@ -39,10 +39,6 @@ type Rasterizer interface {
 	Subpixel() bool
 }
 
-// fallback is the pure-Go grayscale rasterizer, used when no other is
-// given or the other can't draw a glyph.
-var fallback Rasterizer = &VectorRasterizer{}
-
 // LCD is how subpixel glyphs are drawn: the filter across five subpixels
 // (each of 256) that keeps their colours from showing, and whether the
 // screen's subpixels go blue to red.
@@ -52,7 +48,8 @@ type LCD struct {
 }
 
 // VectorRasterizer draws unhinted glyphs with x/image/vector, in
-// grayscale, or for subpixels as LCD says. It needs no C libraries.
+// grayscale, or for subpixels as LCD says. It needs no C libraries. It's for
+// one System: it draws in buffers of its own, which only that one's lock keeps.
 type VectorRasterizer struct {
 	LCD     *LCD
 	r       *vector.Rasterizer
@@ -62,14 +59,17 @@ type VectorRasterizer struct {
 func (v *VectorRasterizer) Subpixel() bool { return v.LCD != nil }
 
 // fallbackFor draws what r can't (fonts that came with a page, which have
-// no file), as r draws the rest.
+// no file), as r draws the rest: r itself, if it's the built-in one.
 func fallbackFor(r Rasterizer) Rasterizer {
+	if v, ok := r.(*VectorRasterizer); ok {
+		return v
+	}
 	if l, ok := r.(interface{ LCD() *LCD }); ok {
 		if lcd := l.LCD(); lcd != nil {
 			return &VectorRasterizer{LCD: lcd}
 		}
 	}
-	return fallback
+	return &VectorRasterizer{}
 }
 
 func (v *VectorRasterizer) Rasterize(q GlyphRequest) (Bitmap, bool) {

@@ -280,7 +280,7 @@ func (quietLogger) Printf(string, ...any) {}
 // glyphs with r (nil for the built-in grayscale rasterizer).
 func New(size int, r Rasterizer) *System {
 	if r == nil {
-		r = fallback
+		r = &VectorRasterizer{}
 	}
 	s := &System{
 		maps:       map[string]*familyMap{},
@@ -1458,7 +1458,7 @@ func (s *System) bitmap(k glyphKey) (Bitmap, bool) {
 		Face: k.face, Location: s.locs[k.face.Font], ID: k.id,
 		Size: f26(k.size), SubX: float32(k.sub) / subpixelSteps,
 	})
-	if !ok && s.rasterizer != fallback {
+	if !ok && s.rasterizer != s.outlines {
 		bm, ok = s.outlines.Rasterize(GlyphRequest{Face: k.face, ID: k.id, Size: f26(k.size), SubX: float32(k.sub) / subpixelSteps})
 	}
 	if !ok || bm.W <= 0 || bm.H <= 0 {
