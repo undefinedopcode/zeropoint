@@ -712,7 +712,7 @@ func (fm *zform) controls(t *zp.Theme, pg *layout.Page) []zp.WebControl {
 		}
 		ft, i := t, 0
 		if c := style.Of(f.n); c != nil && t != nil {
-			if c.UsedDark() {
+			if darkAt(t, pg, c) {
 				i = 1
 			}
 			if themes[i] == nil {
@@ -729,6 +729,16 @@ func (fm *zform) controls(t *zp.Theme, pg *layout.Page) []zp.WebControl {
 		}
 	}
 	return out
+}
+
+// darkAt says whether a control with style c is dark: as its color-scheme
+// says, or if it says nothing, as the app is (t) where the app's own colour
+// is what's behind the page, and light elsewhere.
+func darkAt(t *zp.Theme, pg *layout.Page, c *style.Computed) bool {
+	if c.ColorScheme == "" || c.ColorScheme == "normal" {
+		return pg.Theme != nil && pg.Canvas() == pg.Theme.Canvas && !t.IsLight()
+	}
+	return c.UsedDark()
 }
 
 // inScheme is t for controls in the dark colour scheme, or the light one:

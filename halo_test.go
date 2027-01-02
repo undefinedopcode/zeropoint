@@ -234,3 +234,21 @@ func TestOnPaperText(t *testing.T) {
 		}
 	}
 }
+
+// A bare control draws no box of its own, in any look: what it's in does.
+func TestBareDrawsNothing(t *testing.T) {
+	for _, look := range Looks {
+		for _, dark := range []bool{false, true} {
+			th := look.Theme(dark)
+			for name, e := range map[string]*El{
+				"field":  TextInput(&th, "a", "x").Bare(),
+				"select": Select(&th, "a", []Option{{Value: "1", Label: "One"}}, "1").SelectFace(false, ""),
+				"list":   ListView(&th, "a", "").Bare(),
+			} {
+				if s := e.style; s.BgGradient || s.Background.A > 0 || s.BorderStopN > 0 || s.BorderWidth > 0 || len(s.Shadows) > 0 || e.hover != nil || e.active != nil {
+					t.Errorf("%v dark %v: a bare %s has a box: %+v", look, dark, name, s)
+				}
+			}
+		}
+	}
+}

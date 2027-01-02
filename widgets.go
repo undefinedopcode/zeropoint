@@ -514,12 +514,12 @@ func (e *El) CaretColor(c Color) *El {
 	return e
 }
 
-// Bare drops a text field's own box: no background, border, padding,
-// rounding or focus ring, for a field drawn inside a box of something
+// Bare drops a field's (or a Select's) own box: no background, border,
+// padding, rounding or focus ring, for one drawn inside a box of something
 // else's (a web page's styled input).
 func (e *El) Bare() *El {
 	e.style.Background, e.style.BorderWidth, e.style.Padding, e.style.Radius = Transparent, 0, Edges{}, [4]float32{}
-	e.style.Shadows = nil
-	e.hover, e.focus = nil, nil
+	e.style.BgGradient, e.style.BorderStopN, e.style.Shadows = false, 0, nil
+	e.hover, e.active, e.focus = nil, nil, nil
 	return e
 }
