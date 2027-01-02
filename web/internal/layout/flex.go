@@ -1109,15 +1109,14 @@ func (l *Layout) flexGrid(b *Box, w, ownH, pct, cbH float32) float32 {
 					continue
 				}
 				c.subLines[a] = n + 1
-				if c.Style.HasRules() { // (drawn in its gaps, though it's empty)
-					at := rn.Layout.Col
-					if a == 1 {
-						at = rn.Layout.Line
-					}
-					sizes, gutters := rn.Given(a)
-					names, areas := gs.inherited(a, at, n)
-					c.sub[a] = &subgridTracks{sizes, gutters, names, areas}
+				// (for what's absolutely positioned in it, or drawn in its gaps)
+				at := rn.Layout.Col
+				if a == 1 {
+					at = rn.Layout.Line
 				}
+				sizes, gutters := rn.Given(a)
+				names, areas := gs.inherited(a, at, n)
+				c.sub[a] = &subgridTracks{sizes, gutters, names, areas}
 			}
 		} else {
 			// A subgrid: laid out on the tracks the grid gave it.
