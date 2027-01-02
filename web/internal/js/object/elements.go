@@ -228,6 +228,32 @@ func (e *Elements) set(i uint32, v value.Value) {
 	}
 }
 
+// roomier is s with room for another element: where the array is longer
+// than what's in it (its length was set, and it's being filled), room
+// for 64 or double at once, as far as its length.
+func roomier[T any](s []T, length uint32) []T {
+	if len(s) < cap(s) || uint32(len(s))+1 >= length {
+		return s
+	}
+	return append(make([]T, 0, min(int(length), max(64, 2*len(s)))), s...)
+}
+
+// Elem is o's own plain element i (of an object with no hooks); false
+// if there's none such.
+func (o *Object) Elem(i uint32) (value.Value, bool) {
+	e := o.elems
+	if o.flags&classed != 0 || e == nil || e.kind >= Sparse || i >= e.Len() {
+		return value.Undefined, false
+	}
+	v, _, ok := e.get(i)
+	return v, ok
+}
+
+// Unindexed reports whether o has no elements, nor what it inherits from.
+func (o *Object) Unindexed() bool {
+	return o.flags&classed == 0 && (o.elems == nil || o.elems.kind < Sparse && o.elems.Len() == 0) && !o.shape.realm.indexedProtos
+}
+
 // add stores a new element at i.
 func (e *Elements) add(i uint32, v value.Value) bool {
 	n := e.Len()
@@ -242,7 +268,7 @@ func (e *Elements) add(i uint32, v value.Value) bool {
 		switch e.kind {
 		case PackedInt:
 			if v.IsInt() {
-				e.setInts(append(e.ints(), v.AsInt()))
+				e.setInts(append(roomier(e.ints(), e.length), v.AsInt()))
 				return true
 			}
 			if v.IsFloat() {
@@ -253,12 +279,12 @@ func (e *Elements) add(i uint32, v value.Value) bool {
 			e.toAny(PackedAny)
 		case PackedFloat:
 			if v.IsNumber() {
-				e.setFloats(append(e.floats(), v.Float64()))
+				e.setFloats(append(roomier(e.floats(), e.length), v.Float64()))
 				return true
 			}
 			e.toAny(PackedAny)
 		}
-		e.setVals(append(e.vals(), v))
+		e.setVals(append(roomier(e.vals(), e.length), v))
 		return true
 	case i-n <= maxGap || i < 2*n:
 		e.toAny(Holey)

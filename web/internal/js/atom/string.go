@@ -35,6 +35,10 @@ type String struct {
 // copied.
 const ropeMin = 32
 
+// MaxLen is how long a string can be, as in V8 (the runtime throws a
+// RangeError for a longer one).
+const MaxLen = 1<<29 - 24
+
 // Empty is the empty string.
 var Empty = &String{Header: value.Header{Kind: value.KindString}}
 

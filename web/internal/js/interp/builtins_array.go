@@ -2,6 +2,7 @@ package interp
 
 import (
 	"math"
+	"slices"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
 	"github.com/undefinedopcode/zeropoint/web/internal/js/object"
@@ -404,15 +405,19 @@ func (rt *Runtime) setupArray() {
 				return value.Undefined, th
 			}
 		}
-		if rt.joining[a.o] {
+		if slices.Contains(rt.joining, a.o) {
 			return atom.Empty.Value(), nil
 		}
-		rt.joining[a.o] = true
-		defer delete(rt.joining, a.o)
+		rt.joining = append(rt.joining, a.o)
+		defer rt.joined()
 		var parts []uint16
 		latin := sep.IsLatin1()
-		var lb []byte
+		var room [256]byte
+		lb := room[:0]
 		for i := 0; i < n; i++ {
+			if len(lb)+len(parts) > atom.MaxLen {
+				return value.Undefined, rt.rangeError("Invalid string length")
+			}
 			if i > 0 {
 				if latin {
 					lb = append(lb, sep.Latin1()...)
@@ -440,6 +445,9 @@ func (rt *Runtime) setupArray() {
 				lb, latin = nil, false
 			}
 			parts = append(parts, s.UTF16()...)
+		}
+		if len(lb)+len(parts) > atom.MaxLen {
+			return value.Undefined, rt.rangeError("Invalid string length")
 		}
 		if latin {
 			return atom.FromLatin1(string(lb)).Value(), nil
@@ -606,16 +614,19 @@ func (rt *Runtime) setupArray() {
 			outN := 0
 			var cargs [3]value.Value
 			for i := 0; i < n; i++ {
-				if kind != itFind && kind != itFindIndex {
-					if h, th := a.has(i); th != nil {
-						return value.Undefined, th
-					} else if !h {
-						continue
+				v, own := a.o.Elem(uint32(i))
+				if !own {
+					if kind != itFind && kind != itFindIndex {
+						if h, th := a.has(i); th != nil {
+							return value.Undefined, th
+						} else if !h {
+							continue
+						}
 					}
-				}
-				v, th := a.get(i)
-				if th != nil {
-					return value.Undefined, th
+					var th *Throw
+					if v, th = a.get(i); th != nil {
+						return value.Undefined, th
+					}
 				}
 				cargs = [3]value.Value{v, value.Number(float64(i)), a.v}
 				r, th := rt.Call(fn, thisArg, cargs[:])
@@ -837,10 +848,12 @@ func (rt *Runtime) arrayFrom(c value.Value, array *Function, args []value.Value)
 		}
 		return object.Of(v), nil
 	}
+	var cargs [2]value.Value
 	put := func(a *object.Object, i int, v value.Value) *Throw {
 		if !mapfn.IsUndefined() {
 			var th *Throw
-			if v, th = rt.Call(mapfn, thisArg, []value.Value{v, value.Number(float64(i))}); th != nil {
+			cargs = [2]value.Value{v, value.Number(float64(i))}
+			if v, th = rt.Call(mapfn, thisArg, cargs[:]); th != nil {
 				return th
 			}
 		}
@@ -909,14 +922,28 @@ func (rt *Runtime) arrayFrom(c value.Value, array *Function, args []value.Value)
 	if th != nil {
 		return value.Undefined, th
 	}
+	if !custom {
+		if n > math.MaxUint32 {
+			return value.Undefined, rt.rangeError("Invalid array length")
+		}
+		a.SetLength(uint32(n))
+	}
 	for i := 0; i < n; i++ {
-		v, th := rt.Get(src.Value(), rt.Atoms.IndexAtom(uint32(i)))
-		if th != nil {
-			return value.Undefined, th
+		v := value.Undefined // (often all there is: {length: n})
+		if !src.Unindexed() {
+			if v, th = (arrayLike{rt, src.Value(), src}).get(i); th != nil {
+				return value.Undefined, th
+			}
 		}
 		if th := put(a, i, v); th != nil {
 			return value.Undefined, th
 		}
 	}
 	return a.Value(), setLength(a, n)
+}
+
+// joined ends the joining of the last array begun.
+func (rt *Runtime) joined() {
+	rt.joining[len(rt.joining)-1] = nil
+	rt.joining = rt.joining[:len(rt.joining)-1]
 }

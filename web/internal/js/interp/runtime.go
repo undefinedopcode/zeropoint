@@ -203,7 +203,7 @@ type Runtime struct {
 	pendingThrow *Throw                  // an interrupt that came in a job
 	newTarget    *object.Object          // the next [[Construct]]'s new.target (nil: the callee)
 	symRegistry  map[string]*atom.Symbol // Symbol.for's
-	joining      map[*object.Object]bool // arrays being joined (a cycle joins as "")
+	joining      []*object.Object        // arrays being joined (a cycle joins as "")
 	hostThrow    *Throw                  // HostThrow's, until the failed set or delete takes it
 
 	atoms struct {
@@ -328,8 +328,7 @@ func NewOver(b *Base) *Runtime {
 	if b != nil {
 		tab = atom.NewTableOver(b.atoms)
 	}
-	rt := &Runtime{Atoms: tab, base: b, Realm: object.NewRealm(tab), stack: make([]value.Value, 1<<12),
-		joining: map[*object.Object]bool{}}
+	rt := &Runtime{Atoms: tab, base: b, Realm: object.NewRealm(tab), stack: make([]value.Value, 1<<12)}
 	rt.cur = new(realmState)
 	rt.realms = []realmSlot{{strong: rt.cur, weak: weak.Make(rt.cur)}}
 	rt.register()

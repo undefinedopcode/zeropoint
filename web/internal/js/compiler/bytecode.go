@@ -102,6 +102,10 @@ const (
 	OpIncLoopLt // B = B + 1; if B < C goto A (a back edge): inc and looplt
 	OpIncLoopLe // B = B + 1; if B <= C goto A
 
+	// A template's pieces, joined at once.
+	OpToPiece // A = ToString(B), but a number is left one
+	OpJoin    // A = the string of the strings and numbers in B..B+C
+
 	// The rare ones, run outside the interpreter's main switch.
 	opRare
 	OpTypeof         // A = typeof B
@@ -126,8 +130,6 @@ const (
 	OpToKey          // A = ToPropertyKey(B)
 	OpToNumeric      // A = ToNumeric(B)
 	OpToObject       // A = ToObject(B) (TypeError for null and undefined)
-	OpToString       // A = ToString(B)
-	OpConcat         // A = B + C, both strings already
 	OpNewTarget      // A = new.target
 	OpDebugger       // debugger
 	OpCallee         // A = the function running (a named function expression's own name)
@@ -211,6 +213,7 @@ var opLen = [opCount]uint8{
 	OpCall: 4, OpNew: 4, OpRet: 1, OpClosure: 2, OpObjLit: 3, OpArrLit: 3,
 	OpThis: 1, OpThrow: 1,
 	OpMulAdd: 4, OpAddMul: 4, OpThisP: 3, OpGetCtxC: 4, OpIncLoopLt: 3, OpIncLoopLe: 3,
+	OpToPiece: 2, OpJoin: 3,
 
 	OpTypeof: 2, OpTypeofG: 2, OpInstanceOf: 3, OpIn: 3,
 	OpDelP: 3, OpDelE: 3, OpDelG: 2,
@@ -218,7 +221,7 @@ var opLen = [opCount]uint8{
 	OpForIn: 2, OpForInNext: 3,
 	OpThrowConst: 2, OpThrowRef: 1,
 	OpDefine: 3, OpDefineE: 3, OpAccessor: 4, OpAccessorE: 4,
-	OpToKey: 2, OpToNumeric: 2, OpToObject: 2, OpToString: 2, OpConcat: 3,
+	OpToKey: 2, OpToNumeric: 2, OpToObject: 2,
 	OpNewTarget: 1, OpDebugger: 1, OpCallee: 1, OpInitGL: 2, OpDeclareG: 3, OpSetProto: 2,
 	OpPushWith: 1, OpDynHas: 4, OpWithBase: 1, OpEval: 7, OpDeclareDyn: 5, OpGetIter: 2, OpIterNext: 3, OpIterClose: 2,
 	OpClass: 7, OpMethod: 4, OpMethodE: 4, OpSuperCall: 3, OpThisD: 1, OpSuperGet: 2, OpSuperGetE: 2, OpDerivedRet: 2, OpToKeyOf: 3, OpImport: 3, OpTailCall: 4, OpCheckG: 2, OpGetImport: 2, OpImportMeta: 1, OpUsing: 3, OpDispose: 3, OpDisposeErr: 2,
@@ -237,10 +240,10 @@ var opNames = [opCount]string{
 	"jmp", "loop", "jf", "jt", "jnlt", "jnle", "jngt", "jnge", "looplt", "loople", "loopgt", "loopge", "jnseq", "jseq", "jnullish", "jnotnullish",
 	"getctx", "setctx", "check", "getg", "setg", "getgl", "setgl", "getp", "setp", "gete", "sete",
 	"call", "new", "ret", "closure", "objlit", "arrlit", "this", "throw",
-	"muladd", "addmul", "thisp", "getctxc", "incloop_lt", "incloop_le", "",
+	"muladd", "addmul", "thisp", "getctxc", "incloop_lt", "incloop_le", "topiece", "join", "",
 	"typeof", "typeofg", "instanceof", "in", "delp", "dele", "delg", "pushctx", "popctx", "copyctx",
 	"args", "forin", "forinnext", "throwconst", "throwref", "define", "definee", "accessor", "accessore",
-	"tokey", "tonumeric", "toobject", "tostring", "concat", "newtarget", "debugger",
+	"tokey", "tonumeric", "toobject", "newtarget", "debugger",
 	"callee", "initgl", "declareg", "setproto", "pushwith", "dynhas", "withbase", "eval", "declaredyn", "getiter", "iternext", "iterclose", "class", "method", "methode", "supercall", "thisd", "superget", "supergete", "iterrest", "objrest", "restargs", "arrappend", "callarr", "supercalla", "copydata", "setname", "supergeta", "inherithome", "privname", "privget", "privset", "privin", "privadd", "deffield", "classinit", "initfields", "getasynciter", "asyncnext", "iterresult", "asyncclose", "checkobj", "delegatea", "typeerror", "template", "supercallarrow", "superset", "regexp", "asyncinit", "geninit", "yield", "resume", "delegate", "derivedret", "tokeyof", "import", "tailcall", "checkg", "getimport", "importmeta", "using", "dispose", "disposeerr",
 }
 

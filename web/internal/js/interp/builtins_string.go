@@ -507,7 +507,11 @@ func (rt *Runtime) setupString() {
 			if th != nil {
 				return value.Undefined, th
 			}
-			s = atom.Concat(s, t)
+			v, th := rt.concat(s, t)
+			if th != nil {
+				return value.Undefined, th
+			}
+			s = atom.StringOf(v)
 		}
 		return s.Value(), nil
 	})
@@ -519,14 +523,13 @@ func (rt *Runtime) setupString() {
 		if n < 0 || math.IsInf(n, 1) {
 			return value.Undefined, rt.rangeError("Invalid count value: %s", rt.shown(value.Number(n)))
 		}
-		if float64(s.Len())*n > 1<<29 {
+		if float64(s.Len())*n > atom.MaxLen {
 			return value.Undefined, rt.rangeError("Invalid string length")
 		}
-		r := atom.Empty
-		for i := 0; i < int(n); i++ {
-			r = atom.Concat(r, s)
+		if s.Len() == 0 {
+			return s.Value(), nil // (n may be past any int)
 		}
-		return r.Value(), nil
+		return atom.Repeat(s, int(n)).Value(), nil
 	})
 	pad := func(name string, start bool) {
 		m(name, 1, func(rt *Runtime, s *atom.String, args []value.Value) (value.Value, *Throw) {
@@ -543,15 +546,14 @@ func (rt *Runtime) setupString() {
 			if l <= float64(s.Len()) || fill.Len() == 0 {
 				return s.Value(), nil
 			}
-			if l > 1<<29 {
+			if l > atom.MaxLen {
 				return value.Undefined, rt.rangeError("Invalid string length")
 			}
 			need := int(l) - s.Len()
-			p := atom.Empty
-			for p.Len() < need {
-				p = atom.Concat(p, fill)
+			p := atom.Repeat(fill, need/fill.Len())
+			if r := need % fill.Len(); r > 0 {
+				p = atom.Concat(p, fill.Slice(0, r))
 			}
-			p = p.Slice(0, need)
 			if start {
 				return atom.Concat(p, s).Value(), nil
 			}

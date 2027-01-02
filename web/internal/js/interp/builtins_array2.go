@@ -2,6 +2,7 @@ package interp
 
 import (
 	"math"
+	"slices"
 	"sort"
 
 	"github.com/undefinedopcode/zeropoint/web/internal/js/atom"
@@ -516,11 +517,11 @@ func (rt *Runtime) setupArrayMore(ctor *Function) {
 		if th != nil {
 			return value.Undefined, th
 		}
-		if rt.joining[a.o] {
+		if slices.Contains(rt.joining, a.o) {
 			return atom.Empty.Value(), nil
 		}
-		rt.joining[a.o] = true
-		defer delete(rt.joining, a.o)
+		rt.joining = append(rt.joining, a.o)
+		defer rt.joined()
 		var out []uint16
 		for i := 0; i < n; i++ {
 			if i > 0 {

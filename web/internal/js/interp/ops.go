@@ -301,10 +301,18 @@ func (rt *Runtime) keyValue(k atom.Atom) value.Value { return rt.Atoms.Key(k) }
 
 // ---- operators
 
+// concat is a + b, if that's not too long.
+func (rt *Runtime) concat(a, b *atom.String) (value.Value, *Throw) {
+	if a.Len()+b.Len() > atom.MaxLen {
+		return value.Undefined, rt.rangeError("Invalid string length")
+	}
+	return atom.Concat(a, b).Value(), nil
+}
+
 // Add is x + y.
 func (rt *Runtime) Add(x, y value.Value) (value.Value, *Throw) {
 	if x.HeapKind() == value.KindString && y.HeapKind() == value.KindString {
-		return atom.Concat(atom.StringOf(x), atom.StringOf(y)).Value(), nil
+		return rt.concat(atom.StringOf(x), atom.StringOf(y))
 	}
 	px, th := rt.ToPrimitive(x, "default")
 	if th != nil {
@@ -323,7 +331,7 @@ func (rt *Runtime) Add(x, y value.Value) (value.Value, *Throw) {
 		if th != nil {
 			return value.Undefined, th
 		}
-		return atom.Concat(sx, sy).Value(), nil
+		return rt.concat(sx, sy)
 	}
 	nx, th := rt.ToNumeric(px)
 	if th != nil {

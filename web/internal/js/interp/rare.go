@@ -190,14 +190,6 @@ func (rt *Runtime) rareOp(fr *frame, op compiler.Op, a int32, ops []uint32, regs
 			return none, -1, th
 		}
 		return o.Value(), -1, nil
-	case compiler.OpToString:
-		s, th := rt.ToString(ld(ops[0]))
-		if th != nil {
-			return none, -1, th
-		}
-		return s.Value(), -1, nil
-	case compiler.OpConcat:
-		return atom.Concat(atom.StringOf(ld(ops[0])), atom.StringOf(ld(ops[1]))).Value(), -1, nil
 	case compiler.OpDebugger:
 		return none, -1, nil
 	case compiler.OpCallee:

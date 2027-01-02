@@ -494,7 +494,7 @@ func (rt *Runtime) setupIteratorHelpers() {
 				}
 				out = atom.Concat(out, s)
 			}
-			if out.Len() > 1<<29 {
+			if out.Len() > atom.MaxLen {
 				return value.Undefined, rt.closeWith(r.it, rt.rangeError("Invalid string length"))
 			}
 		}

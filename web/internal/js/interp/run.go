@@ -720,6 +720,30 @@ outer:
 				ab, n := code[pc+1], code[pc+2]
 				regs[a] = rt.arrayLit(regs[ab : ab+n]).Value()
 				pc += 3
+			case compiler.OpToPiece:
+				v := ld(code[pc+1])
+				pc += 2
+				if v.IsNumber() || v.HeapKind() == value.KindString {
+					regs[a] = v
+					continue
+				}
+				fr.pc = int32(pc)
+				var s *atom.String
+				if s, th = rt.ToString(v); th != nil {
+					goto throw
+				}
+				res, dst = s.Value(), a
+				goto store
+			case compiler.OpJoin:
+				ab, n := code[pc+1], code[pc+2]
+				pc += 3
+				s := atom.Join(regs[ab : ab+n])
+				if s == nil {
+					fr.pc = int32(pc)
+					th = rt.rangeError("Invalid string length")
+					goto throw
+				}
+				regs[a] = s.Value()
 			case compiler.OpThis:
 				regs[a] = fr.this
 				pc++

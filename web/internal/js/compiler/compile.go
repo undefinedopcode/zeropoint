@@ -1999,17 +1999,34 @@ func (c *fc) namedExpr(e ast.Expression, dst int32, nameHint string) {
 			return
 		}
 		d := need()
-		c.emitOp(OpMov, d, c.konst(uniString(e.Elements[0].Parsed).Value()))
-		for i, x := range e.Expressions {
-			t := int32(c.temp())
-			c.expr(x, t)
-			c.emitOp(OpToString, t, t)
-			c.emitOp(OpConcat, d, d, t)
-			if s := e.Elements[i+1].Parsed; s != "" {
-				c.emitOp(OpConcat, d, d, c.konst(uniString(s).Value()))
-			}
-			c.top--
+		if len(e.Expressions) == 0 {
+			c.emitOp(OpMov, d, c.konst(uniString(e.Elements[0].Parsed).Value()))
+			return
 		}
+		// Its pieces go in registers one after another, and are joined
+		// there (those of a long one, some at a time).
+		base := int32(c.top)
+		piece := func() int32 {
+			if n := int32(c.top) - base; n == 24 {
+				c.emitOp(OpJoin, base, base, n)
+				c.top = int(base) + 1
+			}
+			return int32(c.temp())
+		}
+		text := func(i int) {
+			if s := e.Elements[i].Parsed; s != "" {
+				c.emitOp(OpMov, piece(), c.konst(uniString(s).Value()))
+			}
+		}
+		text(0)
+		for i, x := range e.Expressions {
+			t := piece()
+			c.expr(x, t)
+			c.emitOp(OpToPiece, t, t)
+			text(i + 1)
+		}
+		c.emitOp(OpJoin, d, base, int32(c.top)-base)
+		c.top = int(base)
 	default:
 		unsupported(fmt.Sprintf("%T", e))
 	}
