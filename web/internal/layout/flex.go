@@ -697,9 +697,14 @@ func (l *Layout) measureItem(c *Box, cb *float32, ch float32) zl.MeasureFunc {
 		}
 		if orthogonal(c) && isGrid(c.Parent) {
 			v := l.measureAcross(c, kw, kh, cw, avail[1])
-			if h := l.tall(c.Parent); isNaN(kw) && isNaN(kh) && avail[1].IsMinContent() && h >= 0 {
-				// (but as wide as its lines make it in the grid's height)
-				v[0] = l.measureAcross(c, kw, kh, cw, zl.Definite(max(0, h-vt-c.M[0]-c.M[2])))[0]
+			if isNaN(kw) && isNaN(kh) && avail[1].IsMinContent() {
+				// (but as wide as its lines make it in the grid's height, or
+				// in what room there is)
+				room := zl.MaxContent
+				if h := l.tall(c.Parent); h >= 0 {
+					room = zl.Definite(max(0, h-vt-c.M[0]-c.M[2]))
+				}
+				v[0] = l.measureAcross(c, kw, kh, cw, room)[0]
 			}
 			return v
 		}

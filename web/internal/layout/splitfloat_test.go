@@ -1,6 +1,9 @@
 package layout
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // A float before an inline element that starts with a block is where the
 // block's margin puts that, if there are other blocks beside it (Chrome's).
@@ -36,10 +39,13 @@ func TestRoomForVerticalText(t *testing.T) {
 		{`<div id=a style="writing-mode:vertical-rl;position:absolute;top:10px;font-size:0">` + text + `</div>`, 180},
 		{`<div id=a style="writing-mode:vertical-rl;position:absolute;top:150px;font-size:0">` + text + `</div>`, 60},
 		{`<div style="writing-mode:vertical-rl;display:flex;height:150px;font-size:0"><div id=a>` + text + `</div></div>`, 150},
+		{`<div id=a style="writing-mode:vertical-rl;display:inline-grid;font-size:0"><div>` + text + `</div></div>`, 180},
 	} {
 		p, doc := lay(t, `<body style="margin:0"><div style="position:relative;height:200px">`+c.html+`</div>`, 300)
 		if r, ok := p.View(p, 0, 0, 400).Rect(doc.ByID("a")); !ok || r[3] != c.h {
 			t.Errorf("%s: %v high, want %v", c.html, r[3], c.h)
+		} else if strings.Contains(c.html, "inline-grid") && r[2] != 20 {
+			t.Errorf("%s: %v wide, want one line's 20", c.html, r[2])
 		}
 	}
 }
