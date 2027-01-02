@@ -814,7 +814,25 @@ func (st *Styler) build(sh *css.Sheet, origin Origin, base *url.URL, layer strin
 // away.
 func (st *Styler) scratch() *computer {
 	s := *st.initial
-	return &computer{s: &s, parent: st.initial, u: units{em: 16, rem: 16, vw: 8, vh: 6, ch: 8, ex: 8, lh: 19.2, rlh: 19.2}}
+	return st.scratchIn(&s)
+}
+
+func (st *Styler) scratchIn(s *Style) *computer {
+	return &computer{s: s, parent: st.initial, u: units{em: 16, rem: 16, vw: 8, vh: 6, ch: 8, ex: 8, lh: 19.2, rlh: 19.2}}
+}
+
+// scratches are styles for checking values in, used again: a page that moves
+// things checks a few for each at every frame.
+var scratches = sync.Pool{New: func() any { return &Style{} }}
+
+// checker is scratch, in a style that's given back with done.
+func (st *Styler) checker() (c *computer, done func()) {
+	s := scratches.Get().(*Style)
+	*s = *st.initial
+	return st.scratchIn(s), func() {
+		*s = Style{} // (holding on to nothing)
+		scratches.Put(s)
+	}
 }
 
 type declsKey struct {
@@ -859,7 +877,8 @@ func (st *Styler) prepareRule(sr *css.StyleRule) []decl {
 // prepare checks declarations, dropping those that aren't valid.
 func (st *Styler) prepare(in []css.Decl) []decl {
 	var out []decl
-	c := st.scratch()
+	c, done := st.checker()
+	defer done()
 	if st.quirks {
 		c.body = &st.initial.Color
 	}

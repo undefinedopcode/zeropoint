@@ -441,7 +441,7 @@ func unchanged(c style.Change) bool {
 	if c.Props != nil {
 		return len(c.Props) == 0
 	}
-	return reflect.DeepEqual(c.Old.Style, c.New.Style)
+	return style.Alike(c.Old.Style, c.New.Style)
 }
 
 // unlayered forgets whether there are layers in inline box b, and in
@@ -554,7 +554,7 @@ func paintOnlyPlain(a, b *style.Style) bool {
 			s.SquareCorners()
 		}
 	}
-	return reflect.DeepEqual(x, y)
+	return style.Alike(&x, &y)
 }
 
 // paintProps says whether styles a and b, differing only in props, differ

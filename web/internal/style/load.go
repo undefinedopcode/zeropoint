@@ -31,11 +31,18 @@ func (st *Styler) Supports(prop string, value []css.Token) bool {
 		if !fnsOK(value) {
 			return false
 		}
-		return prop == "all" || expand(prop, css.Tokenize("initial"), "ltr") != nil
+		return Known(prop)
 	}
-	_, ok := st.check(st.scratch(), prop, value, "ltr")
+	c, done := st.checker()
+	defer done()
+	_, ok := st.check(c, prop, value, "ltr")
 	return ok
 }
+
+var initialWord = css.Tokenize("initial")
+
+// Known says whether prop is a property the styler knows.
+func Known(prop string) bool { return prop == "all" || expand(prop, initialWord, "ltr") != nil }
 
 // ParseSheet parses CSS with this Styler's @supports answers.
 func (st *Styler) ParseSheet(src string) *css.Sheet {

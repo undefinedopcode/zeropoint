@@ -193,7 +193,7 @@ func (s *styleSrc) valid(e *scriptEnv) style.Valid {
 		if strings.HasPrefix(prop, "--") || prop == "result" && only != nil {
 			return true
 		}
-		if !sty.Supports(prop, css.Tokenize("initial")) {
+		if !style.Known(prop) {
 			styleNames()
 			return only != nil || styleNameSet[prop]
 		}
