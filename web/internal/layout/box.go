@@ -155,7 +155,9 @@ type Box struct {
 	// mode's content, laid out horizontally and turned (vertical.go);
 	// vorig is a box's own style where vertical.go gave it a swapped one
 	// (vstyle).
-	vwrap         bool
+	vwrap bool
+	// vtable marks the anonymous vertical flow a vertical table is put in.
+	vtable        bool
 	vorig, vstyle *style.Style
 	shape         *keptShape // its shape-outside, a float's
 	track         *keptTrack // its offset-path

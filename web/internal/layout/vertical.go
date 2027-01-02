@@ -95,12 +95,38 @@ func (l *Layout) prepVertical(b *Box, in bool) {
 		in = true
 		b = b.Children[0]
 	}
-	for _, c := range b.Children {
+	for i, c := range b.Children {
+		if c.vtable { // (as it was)
+			t := c.Children[0]
+			if t.vwrap {
+				t = t.Children[0]
+			}
+			unswap(t)
+			t.Parent, b.Children[i] = b, t
+			c = t
+		}
+		if !in && c.Kind == Block && c.Style != nil && c.Node != nil && isTable(c) && turn(c.Style.WritingMode) != 0 && !outOfFlow(c) && !isFlex(b) && !isGrid(b) {
+			l.verticalTable(b, i)
+			continue
+		}
 		l.prepVertical(c, in)
 	}
 	if b.Marker != nil {
 		l.prepVertical(b.Marker, in)
 	}
+}
+
+// verticalTable puts b's child i, a vertical table in a horizontal flow, in
+// a vertical flow of its own, which has its margins: it's then laid out as
+// one in vertical text is.
+func (l *Layout) verticalTable(b *Box, i int) {
+	t := b.Children[i]
+	s := style.Anonymous(b.Style, style.DisplayBlock)
+	s.WritingMode, s.TextOrientation, s.Margin, s.Clear = t.Style.WritingMode, t.Style.TextOrientation, t.Style.Margin, t.Style.Clear
+	o := &Box{Kind: Block, Anonymous: true, Parent: b, vtable: true, Style: s, Children: []*Box{t}}
+	t.Parent, b.Children[i] = o, o
+	l.prepVertical(o, false)
+	t.Style.Margin, t.Style.Clear = [4]style.Length{}, "" // (its swapped one's)
 }
 
 // wrapVertical gives vertical flow root b its turned block, holding what
