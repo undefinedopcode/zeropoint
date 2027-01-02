@@ -14,6 +14,7 @@ var lookFields = map[string]bool{
 	"Cursor": true, "CursorImages": true, "CursorPics": true, "PointerEvents": true, "AccentColor": true, "CaretColor": true,
 	"Background": true, "BoxShadow": true, "Outline": true, "OutlineOffset": true, "TextDecoration": true, "Opacity": true,
 	"Border.Color": true, "currentColors": true,
+	"AuthorBox": true, // (but for a control, which Restyle asks of itself)
 }
 
 // restOfStyle are the bytes of a Style, from and to, that its other fields

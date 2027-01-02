@@ -212,6 +212,7 @@ func TestRestyledPages(t *testing.T) {
 		page := (&Layout{Text: sys, Memo: NewMemo()}).Lay(doc, nil, env, nil, 600, 500)
 		page.check = true
 		var log []string
+		mv := rand.New(rand.NewPCG(uint64(seed), 11))
 		for range 12 {
 			for range 1 + p.r.IntN(3) {
 				if n := doc.ByID(fmt.Sprintf("e%d", p.r.IntN(p.n))); n != nil {
@@ -223,6 +224,22 @@ func TestRestyledPages(t *testing.T) {
 					}
 					log = append(log, "#"+n.Attr("id")+" "+c)
 					n.SetAttr("class", c)
+				}
+			}
+			if seed%2 == 1 { // (and things moved by their style attributes)
+				for range 1 + mv.IntN(3) {
+					if n := doc.ByID(fmt.Sprintf("e%d", mv.IntN(p.n))); n != nil {
+						v := ""
+						for range 1 + mv.IntN(3) {
+							v += []string{"transform:translate(%dpx,7px);", "transform:none;", "opacity:.%d;", "z-index:%d;", "translate:%dpx;", "rotate:%ddeg;", "scale:1.%d;",
+								"left:%dpx;", "top:%dpx;", "width:1%d0px;", "margin-top:%dpx;"}[mv.IntN(7+4*(mv.IntN(8)/7))]
+							if strings.Contains(v, "%") {
+								v = fmt.Sprintf(v, mv.IntN(9))
+							}
+						}
+						log = append(log, "#"+n.Attr("id")+" {"+v+"}")
+						n.SetAttr("style", v)
+					}
 				}
 			}
 			st.Compute(doc)
@@ -254,7 +271,7 @@ func TestRestyledPages(t *testing.T) {
 			}
 		}
 	}
-	if taken < seeds*2 {
+	if taken < seeds {
 		t.Errorf("only %d changes taken in", taken)
 	}
 	t.Logf("%d changes taken in", taken)

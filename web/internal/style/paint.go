@@ -638,14 +638,21 @@ func (c *computer) filters(v []css.Token) ([]FilterFn, bool) {
 	return out, true
 }
 
-// paintValues parses the painting effects kept as tokens.
-func (c *computer) paintValues() {
+// transformValues works out transform's functions, and translate's,
+// rotate's and scale's.
+func (c *computer) transformValues() {
 	s := c.s
 	s.Rotate, s.Scale = c.worked(s.Rotate), c.worked(s.Scale)
 	s.Translate = c.absolute(s.Translate)
 	s.Individual = [3]*TransformFn{c.individual("translate", s.Translate), c.individual("rotate", s.Rotate), c.individual("scale", s.Scale)}
 	s.Transform = c.absolute(s.Transform)
 	s.setOwnTransforms(c.transforms(s.Transform))
+}
+
+// paintValues parses the painting effects kept as tokens.
+func (c *computer) paintValues() {
+	s := c.s
+	c.transformValues()
 	s.Filters, _ = c.filters(s.Filter)
 	if len(s.Filters) > 0 {
 		s.Filter = c.unzoomed(filterText(s.Filters, true))

@@ -274,6 +274,9 @@ type Computed struct {
 	el     *dom.Node
 	st     *Styler
 	lazy   map[string]*Style
+	// inlaid, if its style attribute's few values were put over a style
+	// made without (inlined), are that and the style they made.
+	inlaid [2]*Style
 }
 
 // generated are the styles of the boxes c's element generates (nil for
@@ -1470,25 +1473,9 @@ func (st *Styler) computeElement(n *dom.Node, parent *Style, parentEl *Computed)
 	defer st.seesFor(func(saw sight) { c.Style.saw |= saw })()
 	root := n.Parent != nil && n.Parent.Type == dom.DocumentNode
 	es := st.matched(n, "")
-	s := st.sharedStyle(n, es, parent, root)
+	s, base := st.inlined(n, es, parent, parentEl, root)
 	if s == nil {
-		s = st.compute(n, es, parent, root)
-		// Blockify the children of flex and grid containers.
-		if parentEl != nil && blockifies(parentEl.Display) {
-			s.Display = s.Display.blockify()
-		}
-		if parentEl != nil {
-			crossways(s, parentEl.Style)
-			if k := s.Display.Kind; s.Display.TableInternal() && k != DisplayTableCell && k != DisplayTableCaption {
-				s.WritingMode = parentEl.Style.WritingMode // (they have none of their own)
-			}
-		}
-		if s.Display.Kind == DisplayRubyText && (parentEl == nil || parentEl.Display.Kind != DisplayRuby) {
-			s.Display.Kind = DisplayInline
-		}
-		if !attrContent(n, s) { // (its own attribute's text)
-			st.share(n, es, parent, root, s)
-		}
+		s = st.ruled(n, es, parent, parentEl, root)
 	}
 	if s.PositionTryFallbacks != "none" && s.PositionTries == nil && st.tries != nil {
 		back := st.note(false)
@@ -1496,6 +1483,9 @@ func (st *Styler) computeElement(n *dom.Node, parent *Style, parentEl *Computed)
 		back()
 	}
 	c = &Computed{Style: s, el: n, st: st}
+	if base != nil {
+		c.inlaid = [2]*Style{base, s}
+	}
 	if st.based(n, s) || n.State&dom.TopLeaving != 0 && !lingers(n, s) {
 		return st.computeElement(n, parent, parentEl)
 	}
@@ -1539,6 +1529,32 @@ func (st *Styler) computeElement(n *dom.Node, parent *Style, parentEl *Computed)
 		st.rootZoom = s.EffectiveZoom()
 	}
 	return c
+}
+
+// ruled is the style es give n: one made before for another they give the
+// same, if there is.
+func (st *Styler) ruled(n *dom.Node, es []entry, parent *Style, parentEl *Computed, root bool) *Style {
+	s := st.sharedStyle(n, es, parent, root)
+	if s == nil {
+		s = st.compute(n, es, parent, root)
+		// Blockify the children of flex and grid containers.
+		if parentEl != nil && blockifies(parentEl.Display) {
+			s.Display = s.Display.blockify()
+		}
+		if parentEl != nil {
+			crossways(s, parentEl.Style)
+			if k := s.Display.Kind; s.Display.TableInternal() && k != DisplayTableCell && k != DisplayTableCaption {
+				s.WritingMode = parentEl.Style.WritingMode // (they have none of their own)
+			}
+		}
+		if s.Display.Kind == DisplayRubyText && (parentEl == nil || parentEl.Display.Kind != DisplayRuby) {
+			s.Display.Kind = DisplayInline
+		}
+		if !attrContent(n, s) { // (its own attribute's text)
+			st.share(n, es, parent, root, s)
+		}
+	}
+	return s
 }
 
 // lingers says whether n, leaving the top layer, stays there a while,

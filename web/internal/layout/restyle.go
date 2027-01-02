@@ -30,6 +30,19 @@ func (pg *Page) Restyle(changes []style.Change) bool {
 	swap := map[swapKey]*style.Style{}
 	deco := false
 	var svgs map[*dom.Node]bool // those to draw again
+	var inlays style.Inlays
+	type how struct{ painted, deco bool } // whether only painting differs, and how text's decorated
+	pairs := map[[2]*style.Style]how{}    // (many elements share theirs)
+	apart := func(a, b *style.Style) how {
+		h, ok := pairs[[2]*style.Style{a, b}]
+		if !ok {
+			if h.painted = paintOnly(a, b); h.painted {
+				h.deco = !reflect.DeepEqual(a.TextDecoration, b.TextDecoration) || a.Color != b.Color || !reflect.DeepEqual(a.Font, b.Font)
+			}
+			pairs[[2]*style.Style{a, b}] = h
+		}
+		return h
+	}
 	for _, c := range changes {
 		if c.Node.Namespace == "svg" && c.Node.Pseudo == nil && (c.Node.Redraw || !unchanged(c)) {
 			c.Node.Redraw = false
@@ -57,19 +70,28 @@ func (pg *Page) Restyle(changes []style.Change) bool {
 			deco = deco || d
 			continue
 		}
-		if !paintOnly(c.Old.Style, c.New.Style) || !c.New.Extras.Same(c.Old.Extras) {
+		if c.Old.AuthorBox != c.New.AuthorBox && controlled(c.Node) {
 			return false
 		}
+		moved := holding(c.Old.Style) == holding(c.New.Style) && inlays.PaintedApart(c.Old, c.New) // (by a script)
+		if !c.New.Extras.Same(c.Old.Extras) {
+			return false
+		}
+		if !moved {
+			h := apart(c.Old.Style, c.New.Style)
+			if !h.painted {
+				return false
+			}
+			deco = deco || h.deco
+		}
 		swap[swapKey{c.Node, c.Old.Style}] = c.New.Style
-		deco = deco || !reflect.DeepEqual(c.Old.TextDecoration, c.New.TextDecoration) ||
-			c.Old.Color != c.New.Color || !reflect.DeepEqual(c.Old.Font, c.New.Font)
 		for _, p := range [][2]*style.Style{{c.Old.Before, c.New.Before}, {c.Old.After, c.New.After}, {c.Old.Marker, c.New.Marker},
 			{c.Old.Check, c.New.Check}, {c.Old.Icon, c.New.Icon}} {
 			if (p[0] == nil) != (p[1] == nil) {
 				return false
 			}
 			if p[0] != nil {
-				if !paintOnly(p[0], p[1]) || !reflect.DeepEqual(p[0].Content, p[1].Content) {
+				if !apart(p[0], p[1]).painted || !reflect.DeepEqual(p[0].Content, p[1].Content) {
 					return false
 				}
 				k := swapKey{nil, p[0]}
@@ -501,6 +523,12 @@ func boxKey(b *Box) swapKey {
 	return swapKey{b.Node, b.Style}
 }
 
+// controlled says whether n is a control, whose look is the browser's till
+// the page gives it a box of its own.
+func controlled(n *dom.Node) bool {
+	return n.Is(atom.Button) || n.Is(atom.Input) || n.Is(atom.Select) || n.Is(atom.Textarea) || n.Pseudo != nil || isGauge(n)
+}
+
 // paintOnly says whether two styles differ only in what painting reads.
 func paintOnly(a, b *style.Style) bool {
 	return a == b || style.LooksApart(a, b) || paintOnlyPlain(a, b)
@@ -521,7 +549,7 @@ func paintOnlyPlain(a, b *style.Style) bool {
 		s.AccentColor, s.CaretColor = nil, nil
 		s.Background, s.BoxShadow, s.Outline, s.OutlineOffset = style.Background{}, nil, style.BorderSide{}, 0
 		s.TextDecoration = style.TextDecoration{}
-		s.Opacity, s.ZIndex, s.ZAuto, s.Raised = 0, 0, false, false
+		s.Opacity, s.ZIndex, s.ZAuto, s.Raised, s.AuthorBox = 0, 0, false, false, false
 		// Holding what's fixed inside, or not, counts (transforms,
 		// filters).
 		s.ZIndex = holding(s)
