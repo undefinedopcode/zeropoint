@@ -154,7 +154,7 @@ func tableGrid(b *Box) *tgrid {
 				if c.Kind != Block || dk(c) != style.DisplayTableCell {
 					continue
 				}
-				for taken[[2]int{ri, col}] {
+				for len(taken) > 0 && taken[[2]int{ri, col}] {
 					col++
 				}
 				cs := min(max(attrSpan(c, "colspan", 1), 1), 1000)
@@ -164,7 +164,7 @@ func tableGrid(b *Box) *tgrid {
 				}
 				cell := &tcell{b: c, row: ri, col: col, rs: rs, cs: cs}
 				tg.cells = append(tg.cells, cell)
-				for y := range cell.rs {
+				for y := 1; y < cell.rs; y++ { // (this row's are behind it)
 					for x := range cs {
 						taken[[2]int{ri + y, col + x}] = true
 					}
@@ -680,6 +680,7 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 			place(k, c.X, c.Y)
 		}
 	}
+	first := 0 // of the group's rows
 	for i, r := range tg.rows {
 		g := tg.groups[i]
 		r.W, r.H = innerW, rowH[i]
@@ -694,14 +695,12 @@ func (l *Layout) table(b *Box, w, ownH float32) float32 {
 			continue
 		}
 		// The group spans its first row to its last.
-		first, last := i, i
-		for first > 0 && tg.groups[first-1] == g {
-			first--
-		}
-		for last < nr-1 && tg.groups[last+1] == g {
-			last++
-		}
-		if i == first {
+		if i == 0 || tg.groups[i-1] != g {
+			first = i
+			last := i
+			for last < nr-1 && tg.groups[last+1] == g {
+				last++
+			}
 			g.X, g.Y, g.W = gx+hs, gy+rowY[first], innerW
 			g.H = rowE[last] - rowY[first]
 			g.Lines, g.Baseline, g.LastBaseline = nil, -1, -1

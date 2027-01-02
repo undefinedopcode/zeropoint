@@ -1,6 +1,7 @@
 package web
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -23,7 +24,7 @@ func isSection(n *dom.Node) bool {
 // childrenIs are n's element children with tag a.
 func childrenIs(n *dom.Node, a atom.Atom) []*dom.Node {
 	var out []*dom.Node
-	for _, c := range children(n) {
+	for c := n.FirstChild; c != nil; c = c.Next {
 		if c.Is(a) {
 			out = append(out, c)
 		}
@@ -41,7 +42,7 @@ func tableRows(n *dom.Node) []*dom.Node {
 	for _, c := range childrenIs(n, atom.Thead) {
 		out = append(out, childrenIs(c, atom.Tr)...)
 	}
-	for _, c := range children(n) {
+	for c := n.FirstChild; c != nil; c = c.Next {
 		switch {
 		case c.Is(atom.Tr):
 			out = append(out, c)
@@ -55,10 +56,42 @@ func tableRows(n *dom.Node) []*dom.Node {
 	return out
 }
 
+// lastTableRow is the last of tableRows(n), or nil, found from the end: rows
+// are mostly added there, one after another.
+func lastTableRow(n *dom.Node) *dom.Node {
+	last := func(n *dom.Node, is ...atom.Atom) *dom.Node {
+		for c := n.LastChild; c != nil; c = c.Prev {
+			if c.Is(atom.Tr) && slices.Contains(is, atom.Tr) {
+				return c
+			}
+			if isSection(c) && slices.Contains(is, c.Atom) {
+				for r := c.LastChild; r != nil; r = r.Prev {
+					if r.Is(atom.Tr) {
+						return r
+					}
+				}
+			}
+		}
+		return nil
+	}
+	switch {
+	case isSection(n):
+		return last(n, atom.Tr)
+	case !n.Is(atom.Table):
+		return nil
+	}
+	for _, is := range [][]atom.Atom{{atom.Tfoot}, {atom.Tr, atom.Tbody}, {atom.Thead}} {
+		if r := last(n, is...); r != nil {
+			return r
+		}
+	}
+	return nil
+}
+
 // rowCells are a row's cells (td and th).
 func rowCells(n *dom.Node) []*dom.Node {
 	var out []*dom.Node
-	for _, c := range children(n) {
+	for c := n.FirstChild; c != nil; c = c.Next {
 		if c.Is(atom.Td) || c.Is(atom.Th) {
 			out = append(out, c)
 		}
@@ -68,7 +101,7 @@ func rowCells(n *dom.Node) []*dom.Node {
 
 // firstChildIs is n's first element child with tag a, or nil.
 func firstChildIs(n *dom.Node, a atom.Atom) *dom.Node {
-	for _, c := range children(n) {
+	for c := n.FirstChild; c != nil; c = c.Next {
 		if c.Is(a) {
 			return c
 		}

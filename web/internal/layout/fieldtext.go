@@ -113,7 +113,7 @@ func (f *FieldText) Caret(ts *text.System, value string, i int) (x, y, h float32
 // lines; first: its first), scale device pixels to the page's.
 func (f *FieldText) Rows(ts *text.System, line string, first bool, scale float32) []text.Row {
 	l := f.layout(ts)
-	l.intrinsic, l.heights = map[widthKey][2]float32{}, map[hkey]float32{}
+	l.intrinsic, l.heights, l.wants = map[widthKey][2]float32{}, map[hkey]float32{}, nil
 	str := line
 	if str == "" {
 		str = "\u200b" // (where it would be)

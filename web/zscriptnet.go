@@ -508,6 +508,14 @@ func (e *scriptEnv) setupNet() {
 		b, _ := c.Arg(0).Export().([]byte)
 		return js.Str(markupEncoding(b, c.Arg(1).Truthy()))
 	})
+	host.Set("lastRow", vm.ToValue(func(t js.Value) js.Value { // (a table's or a section's)
+		if n := e.nodeOf(t); n != nil {
+			if r := lastTableRow(n); r != nil {
+				return e.wrap(r)
+			}
+		}
+		return js.Undefined
+	}))
 	host.Set("encodingName", vm.ToValue(func(label string) string { return textEncodingName(label) }))
 	host.Set("replacementLabel", vm.ToValue(func(label string) bool { return replacementLabel(label) }))
 	host.SetOperation("decodeText", 0, func(c js.Call) js.Value {

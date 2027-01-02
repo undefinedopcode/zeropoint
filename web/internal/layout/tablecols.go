@@ -70,8 +70,26 @@ func (l *Layout) cellWants(b *Box) colw {
 	return c
 }
 
-// columns works out what each column wants from its cells.
+// columns is what each column of table b wants, worked out once in a layout
+// (it's asked for the table's width, then to lay it out), if it doesn't go
+// by any height.
 func (l *Layout) columns(b *Box, tg *tgrid) []colw {
+	if l.hangs(b) {
+		return l.columnsWant(b, tg)
+	}
+	cols, ok := l.wants[b]
+	if !ok {
+		cols = l.columnsWant(b, tg)
+		if l.wants == nil {
+			l.wants = map[*Box][]colw{}
+		}
+		l.wants[b] = cols
+	}
+	return slices.Clone(cols)
+}
+
+// columnsWant works out what each column wants from its cells.
+func (l *Layout) columnsWant(b *Box, tg *tgrid) []colw {
 	cols := make([]colw, tg.ncols)
 	hs, _ := spacing(b)
 	for i := range cols {

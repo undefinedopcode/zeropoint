@@ -1416,6 +1416,12 @@
     function index(i) { return i === undefined ? -1 : Math.trunc(Number(i)) || 0; }
     function insertRow(i) {
       i = index(i);
+      var last = i === -1 && host.lastRow(this);
+      if (last) { // (no looking through them all)
+        var add = this.ownerDocument.createElement("tr");
+        (this.localName !== "table" ? this : last.parentNode).appendChild(add);
+        return add;
+      }
       var rows = this.rows, n = rows.length;
       if (i < -1 || i > n) throw outOfRange(i);
       var tr = this.ownerDocument.createElement("tr");
@@ -1433,8 +1439,12 @@
     }
     function deleteRow(i) {
       i = index(i);
+      if (i === -1) {
+        var last = host.lastRow(this);
+        if (last) last.remove();
+        return;
+      }
       var rows = this.rows, n = rows.length;
-      if (i === -1) { if (n) rows[n - 1].remove(); return; }
       if (i < 0 || i >= n) throw outOfRange(i);
       rows[i].remove();
     }

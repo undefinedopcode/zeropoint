@@ -83,6 +83,7 @@ type Layout struct {
 	ops       map[*Box]*operator // (op)
 	intrinsic map[widthKey][2]float32
 	hung      map[*Box]bool    // (hangs)
+	wants     map[*Box][]colw  // (columns)
 	tallAs    map[*Box]float32 // the heights of grid items being asked how wide they are
 	bases     map[baseKey]basesAt
 	acrossed  map[acrossKey][2]float32
@@ -253,7 +254,7 @@ func (l *Layout) holdImages() func() {
 
 // Run lays out root in a viewport w by h.
 func (l *Layout) Run(root *Box, w, h float32) *Page {
-	l.intrinsic, l.hung, l.bases, l.acrossed = map[widthKey][2]float32{}, nil, nil, nil
+	l.intrinsic, l.hung, l.bases, l.acrossed, l.wants = map[widthKey][2]float32{}, nil, nil, nil, nil
 	l.heights = map[hkey]float32{}
 	l.cores, l.ops, l.crew = nil, nil, nil
 	l.fonts, l.lms, l.marks = nil, nil, nil // styles may have changed in place
