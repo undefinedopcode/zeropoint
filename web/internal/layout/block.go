@@ -100,6 +100,8 @@ type Layout struct {
 	marks  map[markKey]*emphasisMark
 	sizes  map[*Box]int
 	// buildLine's scratch.
+	txRunes   []rune // addText's, kept between texts
+	txSrcs    []int32
 	lnBoxes   []lbox
 	lnPieces  []linePiece
 	lnFragBox []int

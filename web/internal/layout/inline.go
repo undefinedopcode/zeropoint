@@ -407,11 +407,46 @@ func (it *ifc) again(u int) (end, start float32) {
 }
 
 // ifcOf collects the inline content of b (or, self, b as an inline box).
+// room makes room for what's in b, as much as it may come to (all but what
+// changing its case, or ruby, adds).
+func (it *ifc) room(b *Box, self bool) {
+	runes, items := 0, 0
+	var count func(c *Box)
+	count = func(c *Box) {
+		items++
+		switch c.Kind {
+		case Text:
+			runes += len(c.Text)
+		case Atomic:
+			runes++
+		case Inline:
+			items++
+			for _, k := range c.Children {
+				count(k)
+			}
+		}
+	}
+	if self {
+		count(b)
+	} else {
+		for _, c := range b.Children {
+			count(c)
+		}
+	}
+	if runes > 4096 {
+		return // (its white space may be most of it: as it grows)
+	}
+	at := make([]int32, 3*runes)
+	it.runes, it.src, it.ritem = at[:0:runes], at[runes:runes:2*runes], at[2*runes:2*runes]
+	it.items, it.units = make([]item, 0, items), make([]unit, 0, runes+items)
+}
+
 func (l *Layout) ifcOf(b *Box, self bool) *ifc {
 	if b.ifc != nil && b.ifc.self == self && b.ifc.sig == b.sig {
 		return b.ifc
 	}
 	it := &ifc{root: b, self: self, sig: b.sig, quirks: l.Quirks}
+	it.room(b, self)
 	prevSpace := true
 	last := rune(0) // the character before
 	var add func(c *Box)
@@ -502,14 +537,14 @@ func (l *Layout) addText(it *ifc, b *Box, prevSpace *bool, last *rune) {
 	s := b.Style
 	collapse := !s.PreservesSpaces()
 	breaks := s.PreservesBreaks()
-	var cur []rune
-	var curSrc []int32
+	cur, curSrc := l.txRunes[:0], l.txSrcs[:0] // (textItem copies them)
 	emit := func() {
 		if len(cur) > 0 {
 			l.textItem(it, b, cur, curSrc, last)
 		}
-		cur, curSrc = nil, nil
+		cur, curSrc = cur[:0], curSrc[:0]
 	}
+	defer func() { l.txRunes, l.txSrcs = cur[:0], curSrc[:0] }()
 	src := []rune(b.Text)
 	at := b.at // (src[i]'s UTF-16 offset)
 	for i := 0; i < len(src); i, at = i+1, at+int32(max(1, utf16.RuneLen(src[i]))) {
@@ -653,9 +688,8 @@ func (l *Layout) shapeItem(it *ifc, in *item, ts text.Style, line *text.Line) {
 		}
 	}
 	n := len(rs)
-	in.nat = make([]float32, n)
-	in.adv = make([]float32, n)
-	in.gx0 = make([]float32, n)
+	all := make([]float32, 3*n)
+	in.nat, in.adv, in.gx0 = all[:n:n], all[n:2*n:2*n], all[2*n:]
 	if in.line != nil {
 		for i := range n {
 			in.nat[i] = abs(in.line.CaretX(i+1) - in.line.CaretX(i))
