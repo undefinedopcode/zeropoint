@@ -2,6 +2,7 @@ package web
 
 import (
 	_ "embed"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -155,6 +156,17 @@ func (e *scriptEnv) applyIDL(scope bool) {
 	}
 	target0, _ := g.Get("EventTarget").Object().OwnData("prototype")
 	target := target0.Object()
+	// (Constructors first, the table's order being any: once it's a
+	// binding, webkitURL is seen to be URL, not a method to have its own.)
+	slices.SortStableFunc(sites, func(a, b site) int {
+		switch {
+		case (a.holder == nil) == (b.holder == nil):
+			return 0
+		case a.holder == nil:
+			return -1
+		}
+		return 1
+	})
 	for _, s := range sites {
 		fn := s.fn
 		if es[fn] {
