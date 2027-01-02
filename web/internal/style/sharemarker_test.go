@@ -33,3 +33,26 @@ func TestMarkersShared(t *testing.T) {
 		t.Error("markers didn't follow a change")
 	}
 }
+
+// Elements moved about in a loose fragment are styled as they're put in the
+// page, by where they are in it.
+func TestStyledFromFragment(t *testing.T) {
+	doc, st := styled(t, `<!doctype html><style>#p > :first-child{color:red} #p > :last-child{font-size:30px} b + i{color:blue}</style><div id=p><u id=u>u</u></div>`, testEnv)
+	doc.Styles = st
+	f := doc.NewFragment()
+	for _, tag := range []string{"b", "i", "s"} {
+		n := doc.NewElement(tag)
+		n.SetAttr("id", tag)
+		f.AppendChild(n)
+	}
+	f.RemoveChild(doc.ByID("p").FirstChild)   // (not its child: nothing)
+	f.InsertBefore(f.LastChild, f.FirstChild) // s b i
+	doc.ByID("p").InsertBefore(f, doc.ByID("u"))
+	st.Compute(doc)
+	for id, want := range map[string][2]string{"s": {"rgb(255, 0, 0)", "16px"}, "b": {"rgb(0, 0, 0)", "16px"}, "i": {"rgb(0, 0, 255)", "16px"}, "u": {"rgb(0, 0, 0)", "30px"}} {
+		s := Of(doc.ByID(id)).Style
+		if c, z := describe(s, "color"), describe(s, "font-size"); c != want[0] || z != want[1] {
+			t.Errorf("#%s is %s, %s, want %v", id, c, z, want)
+		}
+	}
+}

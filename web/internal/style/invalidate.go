@@ -681,6 +681,9 @@ func (st *Styler) StateChanged(n *dom.Node, s dom.State) {
 // child's text changing (c nil), can restyle: siblings by position, p
 // by :empty, and :has() anchors.
 func (st *Styler) ChildrenChanged(p, prev, next, c *dom.Node) {
+	if p.Type == dom.FragmentNode && p.Host() == nil {
+		return // (nothing in it's on the page: what's put there from it is styled then)
+	}
 	// What takes its direction from its text (dir=auto) may turn round.
 	auto := p.Doc() != nil && p.Doc().AutoDirs.Load()
 	for a := p; auto && a != nil; a = a.Parent {
