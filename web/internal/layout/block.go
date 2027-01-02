@@ -104,6 +104,8 @@ type Layout struct {
 	txSrcs    []int32
 	lnBoxes   []lbox
 	lnPieces  []linePiece
+	lnWs      []float32 // (linePiece.ws)
+	lnOff     []float32
 	lnFragBox []int
 	lnBoxOf   map[int]int
 	lnKids    []*Box // (inlineKids)

@@ -375,6 +375,15 @@ func (f *Font) OpenTypeFeatures() string { return f.features(false) }
 // font-feature-settings asks for them.
 func (f *Font) SpacedFeatures() string { return f.features(true) }
 
+// featureTags are the OpenType features the font-variant values turn on.
+var featureTags = map[string][]string{"lining-nums": {"lnum"}, "oldstyle-nums": {"onum"}, "proportional-nums": {"pnum"},
+	"tabular-nums": {"tnum"}, "diagonal-fractions": {"frac"}, "stacked-fractions": {"afrc"}, "ordinal": {"ordn"},
+	"slashed-zero": {"zero"}, "jis78": {"jp78"}, "jis83": {"jp83"}, "jis90": {"jp90"}, "jis04": {"jp04"},
+	"simplified": {"smpl"}, "traditional": {"trad"}, "full-width": {"fwid"}, "proportional-width": {"pwid"},
+	"ruby": {"ruby"}, "small-caps": {"smcp"}, "all-small-caps": {"smcp", "c2sc"}, "petite-caps": {"pcap"},
+	"all-petite-caps": {"pcap", "c2pc"}, "unicase": {"unic"}, "titling-caps": {"titl"}, "sub": {"subs"},
+	"super": {"sups"}, "historical-forms": {"hist"}}
+
 func (f *Font) features(spaced bool) string {
 	var out []string
 	add := func(tag string, on bool) {
@@ -405,16 +414,9 @@ func (f *Font) features(spaced bool) string {
 		add("liga", false)
 		add("clig", false)
 	}
-	tags := map[string][]string{"lining-nums": {"lnum"}, "oldstyle-nums": {"onum"}, "proportional-nums": {"pnum"},
-		"tabular-nums": {"tnum"}, "diagonal-fractions": {"frac"}, "stacked-fractions": {"afrc"}, "ordinal": {"ordn"},
-		"slashed-zero": {"zero"}, "jis78": {"jp78"}, "jis83": {"jp83"}, "jis90": {"jp90"}, "jis04": {"jp04"},
-		"simplified": {"smpl"}, "traditional": {"trad"}, "full-width": {"fwid"}, "proportional-width": {"pwid"},
-		"ruby": {"ruby"}, "small-caps": {"smcp"}, "all-small-caps": {"smcp", "c2sc"}, "petite-caps": {"pcap"},
-		"all-petite-caps": {"pcap", "c2pc"}, "unicase": {"unic"}, "titling-caps": {"titl"}, "sub": {"subs"},
-		"super": {"sups"}, "historical-forms": {"hist"}}
 	for _, v := range []string{f.Numeric, f.EastAsian, f.Caps, f.Position, f.Alternates} {
 		for _, k := range strings.Fields(v) {
-			for _, t := range tags[k] {
+			for _, t := range featureTags[k] {
 				add(t, true)
 			}
 		}

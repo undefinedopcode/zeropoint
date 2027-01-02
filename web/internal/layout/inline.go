@@ -1638,7 +1638,7 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 			break
 		}
 	}
-	pieces := l.lnPieces[:0]
+	pieces, ws := l.lnPieces[:0], l.lnWs[:0] // (ws: the text pieces', one after another)
 	x := indent
 	for i := range it.cols { // (those broken before it)
 		if c := &it.cols[i]; c.loose && c.open < lr.from && lr.from < c.close {
@@ -1781,10 +1781,12 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 				!(u == tail && (cont || it.levels != nil && it.levels[un.r] != it.base[lr.from])) {
 				pieces[n-1].b++
 				pieces[n-1].w += w
-				pieces[n-1].ws = append(pieces[n-1].ws, w)
+				ws = append(ws, w)
+				pieces[n-1].ws = ws[len(ws)-len(pieces[n-1].ws)-1:]
 			} else {
+				ws = append(ws, w)
 				pieces = append(pieces, linePiece{kind: FragText, box: cur, item: int(un.it), a: int(un.r), b: int(un.r) + 1,
-					ws: []float32{w}, x: x, w: w, trail: u >= tail})
+					ws: ws[len(ws)-1:], x: x, w: w, trail: u >= tail})
 			}
 			boxes[cur].text = true
 			hasContent = true
@@ -1893,7 +1895,8 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 		case FragText:
 			in := &it.items[p.item]
 			a, b := p.a-in.from, p.b-in.from
-			off := make([]float32, b-a+1) // the shift of each rune's glyphs
+			off := slices.Grow(l.lnOff[:0], b-a+1)[:b-a+1] // the shift of each rune's glyphs
+			l.lnOff, off[b-a] = off[:0], 0
 			var run, w float32
 			for i := a; i < b; i++ {
 				off[i-a] = run
@@ -2295,7 +2298,7 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 	}
 	ln.Frags = frags
 	clear(pieces) // the widths they hold
-	l.lnBoxes, l.lnPieces, l.lnFragBox = boxes[:0], pieces[:0], fragBox[:0]
+	l.lnBoxes, l.lnPieces, l.lnFragBox, l.lnWs = boxes[:0], pieces[:0], fragBox[:0], ws[:0]
 	return ln, stillOpen
 }
 
