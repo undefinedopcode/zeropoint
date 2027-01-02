@@ -641,11 +641,10 @@ func (pt *painter) hitTurned(b *Box) func() {
 	back := h.inv()
 	x, y, ok := back.apply(float64(pt.hit.x), float64(pt.hit.y))
 	was, near := pt.hit.pixel, pt.hit.near
-	fx, fy := float32(math.Floor(float64(pt.hit.x)))-pt.hit.x, float32(math.Floor(float64(pt.hit.y)))-pt.hit.y
 	px, far := &[4][2]float32{}, float32(1)
 	for i := range px {
-		// (the view's pixel the point's in, or what that is in what b's in)
-		c := [2]float32{float32(i/2) + fx, float32((i+1)/2%2) + fy}
+		// (a pixel of the view from the point, or what that is in what b's in)
+		c := [2]float32{float32(i / 2), float32((i + 1) / 2 % 2)}
 		if was != nil {
 			c = was[i]
 		}

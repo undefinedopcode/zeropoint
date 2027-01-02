@@ -554,13 +554,10 @@ func (h *hitState) on(r vrect, x, y float32) bool {
 	return true
 }
 
-// touched is r with all of each pixel any of it is in: it's hit there.
-func touched(r vrect) vrect {
+// touches says whether any of the pixel from (x, y) is in r: it's hit there.
+func (r vrect) touches(x, y float32) bool {
 	const e = 1. / 128 // (what rounding leaves over)
-	down := func(v float32) float32 { return float32(math.Floor(float64(v + e))) }
-	up := func(v float32) float32 { return float32(math.Ceil(float64(v - e))) }
-	x, y := down(r.x), down(r.y)
-	return vrect{x, y, up(r.x+r.w) - x, up(r.y+r.h) - y}
+	return r.w > 0 && r.h > 0 && x+1 > r.x+e && x < r.x+r.w-e && y+1 > r.y+e && y < r.y+r.h-e
 }
 
 // record notes a rectangle (in the document) a hit test may land on.
@@ -576,17 +573,16 @@ func (pt *painter) record(x, y, w, h float32, n *dom.Node, b *Box) {
 	}
 	hx, hy := pt.hit.x-pt.dx, pt.hit.y-pt.dy
 	r := vrect{x, y, w, h}
-	if pt.hit.pixel == nil && !touched(r).has(hx, hy) {
-		return
-	}
-	switch {
-	case pt.hit.pixel != nil:
-	case b != nil && (b.Kind == Inline || b.Kind == Text) && !inCulled(b): // (in whole pixels, as it's drawn)
-		r = vrect{round(x), round(y), round(x+w) - round(x), round(y+h) - round(y)}
-	default:
-		r = touched(r)
-	}
-	if !pt.hit.on(r, hx, hy) {
+	if pt.hit.pixel != nil {
+		if !pt.hit.on(r, hx, hy) {
+			return
+		}
+	} else if b != nil && (b.Kind == Inline || b.Kind == Text) {
+		x0, y0 := round(x), round(y) // (in whole pixels, as it's drawn)
+		if !(vrect{x0, y0, round(x+w) - x0, round(y+h) - y0}).has(hx, hy) && !(r.touches(hx, hy) && inCulled(b)) {
+			return
+		}
+	} else if !r.touches(hx, hy) {
 		return
 	}
 	if d := n.Doc(); d != nil && (d.Inerts || style.InertSaid.Load()) && inertAt(b, n) {

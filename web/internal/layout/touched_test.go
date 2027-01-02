@@ -1,6 +1,9 @@
 package layout
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // A box is hit in every pixel any of it is in; text and inline boxes, in
 // those nearest (Chrome's).
@@ -10,6 +13,7 @@ func TestHitAtFractionsOfPixels(t *testing.T) {
 		x0, x1 float32
 	}{
 		{`<div id=a style="margin-left:10.5px;width:20px;height:20px">`, 10, 30},
+		{`<div id=a style="margin-left:10.5px;width:0;height:20px">`, -1, -1},
 		{`<div id=a style="margin-left:10.75px;width:20.5px;height:20px">`, 10, 31},
 		{`<div id=a style="margin-left:10px;width:20px;height:20px">`, 10, 29},
 		{`<i style="padding-left:10.5px"></i><span id=a><img style="width:20px;height:9px"></span>x`, 10, 30},
@@ -23,6 +27,11 @@ func TestHitAtFractionsOfPixels(t *testing.T) {
 					x0 = x
 				}
 				x1 = x
+			}
+		}
+		if c.x1 == 30 && !strings.Contains(c.html, "<i") && !strings.Contains(c.html, "<span") { // (the pixel is from the point, not a whole one)
+			if n, _ := p.Hit(30.6, 8, 0); n != nil && n.Attr("id") == "a" {
+				t.Errorf("%s: hit at 30.6", c.html)
 			}
 		}
 		if x0 != c.x0 || x1 != c.x1 {
