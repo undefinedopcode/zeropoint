@@ -6209,7 +6209,7 @@
   class FileReaderSync {
     readAsArrayBuffer(b) { blobArg(b, "readAsArrayBuffer", "FileReaderSync"); return readBlob(b, "ArrayBuffer"); }
     readAsBinaryString(b) { blobArg(b, "readAsBinaryString", "FileReaderSync"); return readBlob(b, "BinaryString"); }
-    readAsText(b, enc) { blobArg(b, "readAsText", "FileReaderSync"); return readBlob(b, "Text", enc); }
+    readAsText(b) { blobArg(b, "readAsText", "FileReaderSync"); return readBlob(b, "Text", arguments[1]); }
     readAsDataURL(b) { blobArg(b, "readAsDataURL", "FileReaderSync"); return readBlob(b, "DataURL"); }
   }
   host.FileReaderSync = FileReaderSync;
@@ -6268,6 +6268,12 @@
   function syncIndices(l, dt) {
     for (var i = 0; l.hasOwnProperty(i); i++) delete l[i];
     dt.items.forEach(function (it, i) { Object.defineProperty(l, i, { value: it.obj, enumerable: true, configurable: true }); });
+    if (dt.files) { // (the list of files given out is kept up, as it's the one)
+      var fs = filesOf(dt.files), now = dt.items.filter(function (it) { return it.kind === "file"; }).map(function (it) { return it.data; });
+      fs.forEach(function (_, i) { delete dt.files[i]; });
+      fs.length = 0;
+      now.forEach(function (f, i) { fs.push(f); Object.defineProperty(dt.files, i, { value: f, enumerable: true, configurable: true }); });
+    }
   }
   Object.defineProperty(DataTransferItemList.prototype, "length", { get: function length() { return listItems(this).items.length; }, enumerable: true, configurable: true });
   DataTransferItemList.prototype.add = function add(data, type) {
@@ -9422,7 +9428,7 @@
     }
   };
   // Request reads its body as Response does (Body); both have bytes().
-  Blob.prototype.bytes = function bytes() { return this.arrayBuffer().then(function (b) { return new Uint8Array(b); }); };
+  Blob.prototype.bytes = function bytes() { if (this === null || this === undefined || typeof this.arrayBuffer !== "function") return Promise.reject(new TypeError("Illegal invocation")); return this.arrayBuffer().then(function (b) { return new Uint8Array(b); }); };
   // (their members in the order browsers list them)
   [[Blob, "size type arrayBuffer slice stream text textStream bytes constructor"],
     [File, "name lastModified lastModifiedDate webkitRelativePath constructor"],

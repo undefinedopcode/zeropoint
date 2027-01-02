@@ -153,9 +153,10 @@ func (z *Zero) formOK(u *url.URL, link string) (ok bool, hop func(*url.URL) erro
 	return p.lets("form-action", u), p.hop("form-action", u)
 }
 
-// workerOK says whether e's policies let a worker's script come from u.
+// workerOK says whether e's policies let a worker's script come from u (and,
+// a blob: URL, whether it's of e's partition).
 func (e *scriptEnv) workerOK(u *url.URL) bool {
-	return e.polOf().script("worker-src", u, "")
+	return !e.foreignBlob(u.String()) && e.polOf().script("worker-src", u, "")
 }
 
 // polOf is e's document's policies (e's thread).

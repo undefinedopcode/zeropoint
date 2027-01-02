@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,6 +29,7 @@ type blobEntry struct {
 	ctype string
 	env   *scriptEnv   // the runtime that made it
 	csp   []*cspPolicy // its page's, which a page of it has too
+	part  string       // the partition it was made in (blobPart)
 	gone  bool         // revoked: only what was under way has it
 }
 
@@ -53,9 +55,47 @@ func (e *scriptEnv) newBlobURL(data []byte, ctype string) string {
 	if blobURLs.m == nil {
 		blobURLs.m = map[string]*blobEntry{}
 	}
-	blobURLs.m[u] = &blobEntry{data: data, ctype: ctype, env: e, csp: slices.Clip(e.csp)}
+	blobURLs.m[u] = &blobEntry{data: data, ctype: ctype, env: e, part: e.blobPart(), csp: slices.Clip(e.csp)}
 	blobURLs.Unlock()
 	return u
+}
+
+// blobPart is the partition e's blob: URLs are of: the top level's site, in a
+// frame where it or one it's in is of another site, "" elsewhere. Scripts of
+// other partitions can't use them, nor revoke them.
+func (e *scriptEnv) blobPart() string {
+	chain := e.z.frameAncestors()
+	if own := mustParse(e.z.docOrigin()); own != nil {
+		chain = append([]*url.URL{own}, chain...)
+	}
+	if top, cross := chainSites(chain); cross {
+		return top
+	}
+	return ""
+}
+
+// mayUse says whether scripts of e may use b.
+func (b *blobEntry) mayUse(e *scriptEnv) bool { return b.part == e.blobPart() }
+
+// foreignBlob says whether u is a blob: URL of another partition than e's
+// (e's thread: it goes by what page it has).
+func (e *scriptEnv) foreignBlob(u string) bool {
+	if !strings.HasPrefix(u, "blob:") {
+		return false
+	}
+	at := mustParse(u)
+	if at == nil {
+		return false
+	}
+	b, ok := blobAt(at)
+	return ok && !b.mayUse(e) && !e.isPage(at)
+}
+
+// isPage says whether e's page is u itself, which it may read again wherever
+// it's shown.
+func (e *scriptEnv) isPage(u *url.URL) bool {
+	p := e.z.pageURL()
+	return p != nil && p.Scheme == "blob" && p.Opaque == u.Opaque
 }
 
 // revokeBlobURL forgets u.
@@ -152,7 +192,7 @@ func (e *scriptEnv) setupBlobs(host *js.Object) {
 		blobURLs.Lock()
 		b := blobURLs.m[u]
 		blobURLs.Unlock()
-		if b != nil && !b.gone && origin(mustParse(u)) == e.z.docOrigin() {
+		if b != nil && !b.gone && b.mayUse(e) && origin(mustParse(u)) == e.z.docOrigin() {
 			revokeBlobURL(u)
 		}
 		return js.Undefined
@@ -164,7 +204,7 @@ func (e *scriptEnv) setupBlobs(host *js.Object) {
 			return js.Bool(false)
 		}
 		b, ok := blobAt(u)
-		return js.Bool(ok && b.alive())
+		return js.Bool(ok && b.alive() && (b.mayUse(e) || e.isPage(u)))
 	})
 }
 

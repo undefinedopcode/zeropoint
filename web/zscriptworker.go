@@ -133,6 +133,7 @@ func (e *scriptEnv) makeWorker(obj *js.Object, u *url.URL, module bool, name str
 	wz.scripts = true
 	wz.consoleFn = e.z.consoleFn
 	wz.workerOf, wz.workerSrc = e.z, u.String()
+	wz.frameAnc.Store(e.z.frameAnc.Load()) // (its partition's its page's)
 	// It shares its owner's text (canvas text), storage, permissions,
 	// and, through its owner, notifications.
 	wz.viewed.ts, wz.storageDir, wz.perms = e.z.viewed.ts, e.z.storageDir, e.z.perms
@@ -693,7 +694,7 @@ func (e *scriptEnv) setupWorkers(host *js.Object) {
 			panic(e.domErr("SyntaxError", "Failed to execute 'importScripts' on 'WorkerGlobalScope': The URL '"+raw+"' is invalid."))
 		}
 		if u.Scheme == "blob" {
-			if b, ok := blobAt(u); !ok || !b.alive() {
+			if b, ok := blobAt(u); !ok || !b.alive() || !b.mayUse(e) {
 				return js.Str("")
 			}
 		}

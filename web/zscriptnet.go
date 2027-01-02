@@ -99,6 +99,9 @@ type hostRequest struct {
 	// refused: the page's policy doesn't let it be sent; refuse says
 	// whether it lets it be redirected to a URL.
 	refused bool
+	// foreign: it's of a blob: URL of another partition, which isn't there
+	// for this page (blobPart).
+	foreign bool
 	dest    string // (its destination, if not a script's own)
 	bare    bool   // (Request.bare)
 	refuse  func(*url.URL) error
@@ -146,6 +149,7 @@ func (e *scriptEnv) setupNet() {
 		// Resolved here, on the script's thread: a document's base URL
 		// is its tree's, which the requests' goroutines mustn't read.
 		req.URL, req.origin, req.client = e.resolve(req.URL), e.ownOrigin(), e.swClient
+		req.foreign = e.foreignBlob(req.URL)
 		if len(e.csp) > 0 && req.Mode != "navigate" {
 			if u, err := url.Parse(req.URL); err == nil {
 				req.refused = !e.connectOK(u)
@@ -1552,7 +1556,7 @@ func (e *scriptEnv) open(ctx context.Context, req hostRequest, body []byte) (*ho
 	}
 	if u.Scheme == "blob" {
 		b, ok := blobAt(u)
-		if !ok || method != http.MethodGet {
+		if !ok || method != http.MethodGet || req.foreign {
 			return nil, nil, errors.New("TypeError: Failed to fetch")
 		}
 		for _, kv := range req.Headers {

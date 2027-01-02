@@ -35,14 +35,19 @@
     var SP = StorageManager.prototype;
     def(SP, "estimate", function estimate() {
       if (this !== storage) return Promise.reject(new TypeError("Illegal invocation"));
+      var no = opaque("estimate");
+      if (no) return no;
       var q = host.devStorage(), details = {};
       if (q[1] > 0) details.indexedDB = q[1];
       if (q[2] > 0) details.fileSystem = q[2];
       return Promise.resolve({ quota: q[0], usage: q[1] + q[2], usageDetails: details });
     });
     // (Kept as best effort: what's kept may go if the disk fills.)
-    def(SP, "persisted", function persisted() { return Promise.resolve(false); });
-    if (g.document) def(SP, "persist", function persist() { return Promise.resolve(false); });
+    function opaque(what) { // (an origin of its own has no storage)
+      return host.lockState() === "SecurityError" ? Promise.reject(new TypeError("Failed to execute '" + what + "' on 'StorageManager': The operation is not supported in this context.")) : null;
+    }
+    def(SP, "persisted", function persisted() { return this !== storage ? Promise.reject(new TypeError("Illegal invocation")) : opaque("persisted") || Promise.resolve(false); });
+    if (!host.inWorker) def(SP, "persist", function persist() { return this !== storage ? Promise.reject(new TypeError("Illegal invocation")) : opaque("persist") || Promise.resolve(false); });
     def(g, "StorageManager", StorageManager);
     var storage = Object.create(SP);
     attr("storage", storage);
