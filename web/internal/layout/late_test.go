@@ -149,3 +149,49 @@ func TestHitBesideColumns(t *testing.T) {
 		}
 	}
 }
+
+// A line that overflows its block is only hit as far as what's on it, in all
+// its height; and an inline box's clip-path cuts what's hit of it. As Chrome.
+func TestHitOverflowingLines(t *testing.T) {
+	env := css.Env{Width: 800, Height: 500, Scale: 1}
+	const w = `<i style="display:inline-block;width:30px;height:10px"></i>`
+	for _, c := range []struct {
+		body string
+		y    float32
+		want string
+	}{
+		{`<div id=a style="width:60px;height:30px">` + w + `<br>` + w + `<br>` + w + `</div>`, 25, "0:a 60:body"},
+		{`<div id=a style="width:60px;height:30px">` + w + `<br>` + w + `<br>` + w + `</div>`, 42, "0:a 30:body"},
+		{`<div id=a style="float:left;width:60px;height:30px">` + w + `<br>` + w + `<br>` + w + `</div>`, 42, "0:a 30:body"},
+		{`<b id=a style="clip-path:circle(10px)">` + w + w + `</b>`, 8, "0:body 22:a 40:body"},
+	} {
+		doc, err := dom.ParseString(`<style>body{margin:0;font:16px/20px sans-serif}i{pointer-events:none}</style>` + c.body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st := style.New(env)
+		st.LoadDocument(doc, nil, nil)
+		doc.Styles = st
+		st.Compute(doc)
+		pg := (&Layout{Text: sys, Memo: NewMemo()}).Lay(doc, nil, env, nil, 800, 500)
+		var got []string
+		was := ""
+		for x := float32(0); x < 800; x += 2 {
+			n, _, _ := pg.At(x, c.y, 0)
+			if n.Type == dom.TextNode {
+				n = n.Parent
+			}
+			if is := cmp.Or(n.Attr("id"), n.Tag); is != was {
+				if is == "html" {
+					is = "body" // (the page is no taller than what's in the flow)
+				}
+				if is != was {
+					got, was = append(got, fmt.Sprint(x, ":", is)), is
+				}
+			}
+		}
+		if s := strings.Join(got, " "); s != c.want {
+			t.Errorf("%s, %v down: %s, want %s", c.body, c.y, s, c.want)
+		}
+	}
+}

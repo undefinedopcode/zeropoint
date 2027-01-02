@@ -115,6 +115,8 @@ func (pt *painter) inlineStack(b *Box) {
 			}
 		}
 		defer func() { pt.grouped = was }()
+	} else if !pt.hit.all && pt.cutAway(b) {
+		return
 	}
 	defer pt.began(ls)()
 	if inlineContext(b) {

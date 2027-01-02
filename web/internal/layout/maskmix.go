@@ -232,6 +232,26 @@ func masked(s *style.Style) bool {
 	return s != nil && (len(s.Mask) > 0 || s.ClipShape != nil || len(s.ClipPath) > 0)
 }
 
+// cutAway says whether the point that's hit is outside inline box b's
+// clip-path, whose reference box is its first line's.
+func (pt *painter) cutAway(b *Box) bool {
+	if len(b.Style.ClipPath) == 0 {
+		return false
+	}
+	for _, ln := range b.on {
+		for i := range ln.Frags {
+			if f := &ln.Frags[i]; f.Kind == FragBox && f.Box == b {
+				c := *b
+				c.X, c.Y, c.W, c.H = f.X, f.Y, f.W, f.H
+				var dx, dy float32
+				pt.frame(b, func() { dx, dy = pt.dx, pt.dy })
+				return clippedOff(&c, pt.hit.x-dx-c.X, pt.hit.y-dy-c.Y)
+			}
+		}
+	}
+	return false
+}
+
 // cutInline starts what inline box b's clip-path and mask do to what's
 // drawn till what it returns is called.
 func (pt *painter) cutInline(b *Box) func() {

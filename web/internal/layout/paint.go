@@ -1434,9 +1434,24 @@ func (pt *painter) recordLines(b *Box) {
 	}
 	if (vrect{b.X, b.Y, b.W, b.H}).has(h.x-pt.dx, hy) {
 		pt.record(b.X, b.Y, b.W, b.H, hitFor(of), b) // (inside its corners)
-	} else {
-		pt.record(x, ln.Y, w, ln.H, hitFor(of), b)
+	} else if b.cols != nil {
+		pt.record(x, ln.Y, w, ln.H, hitFor(of), b) // (laid out below it, and shown in a column)
+	} else if x0, x1 := ln.across(); x1 > x0 { // (one that overflows, only as far as what's on it)
+		x0, x1 = float32(math.Floor(float64(x0))), float32(math.Ceil(float64(x1)))
+		pt.record(x0, ln.Y, x1-x0, ln.H, hitFor(of), b)
 	}
+}
+
+// across is from where to where what's on ln goes.
+func (ln *Line) across() (x0, x1 float32) {
+	for i := range ln.Frags {
+		if f := &ln.Frags[i]; i == 0 {
+			x0, x1 = f.X, f.X+f.W
+		} else {
+			x0, x1 = min(x0, f.X), max(x1, f.X+f.W)
+		}
+	}
+	return x0, x1
 }
 
 func (pt *painter) floats(b *Box) {
