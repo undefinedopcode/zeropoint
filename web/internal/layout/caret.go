@@ -357,11 +357,11 @@ func CaretShape(s *style.Style) string {
 // SetCaret has the page painted with the caret at offset off in text node
 // n (nil: none); it says whether that's shown.
 func (pg *Page) SetCaret(n *dom.Node, off int, c Caret) bool {
-	pg.settled()
 	pg.caret = nil
 	if n == nil {
 		return false
 	}
+	pg.settled()
 	hf, i := pg.caretFrag(n, off)
 	if hf == nil {
 		return false

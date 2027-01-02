@@ -230,7 +230,6 @@ var paintings atomic.Uint64
 // ScrollDrawn is where a page scrolled to sy is drawn: to a whole pixel,
 // so that all that's in it moves as one.
 func (pg *Page) ScrollDrawn(sy float32) float32 {
-	pg.settled()
 	k := float64(pg.scale)
 	if k <= 0 {
 		k = 1
@@ -240,7 +239,7 @@ func (pg *Page) ScrollDrawn(sy float32) float32 {
 
 // Paint draws the page with the document's y = sy at the top of p.
 func (pg *Page) Paint(p *zp.Painter, sy float32, images PaintImages) {
-	pg.settled()
+	pg.painted()
 	w, h := p.Size()
 	pg.scale = p.Scale()
 	sy = pg.ScrollDrawn(sy)
@@ -345,7 +344,7 @@ func (pt *painter) rootImages(b *Box) {
 // HitTest is the topmost node at (x, y) in the document, unscrolled:
 // text, an atomic inline or a block.
 func (pg *Page) HitTest(x, y float32) *dom.Node {
-	pg.settled()
+	pg.painted()
 	n, _ := pg.Hit(x, y, 0)
 	return n
 }
@@ -354,14 +353,14 @@ func (pg *Page) HitTest(x, y float32) *dom.Node {
 // page scrolled down by sy (scrolled boxes, fixed and sticky ones where
 // they're shown).
 func (pg *Page) Hit(x, y, sy float32) (*dom.Node, *Box) {
-	pg.settled()
+	pg.painted()
 	n, b, _ := pg.At(x, y, sy)
 	return n, b
 }
 
 // At is Hit, and the scrollbar there, if one is (over all else).
 func (pg *Page) At(x, y, sy float32) (*dom.Node, *Box, *Bar) {
-	pg.settled()
+	pg.painted()
 	if pg.Root == nil {
 		return nil, nil, nil
 	}
@@ -406,7 +405,7 @@ func (pg *Page) inView(x, y float32) bool {
 // HitAll is every node at (x, y) in the view (as Hit has it), topmost
 // first, each once.
 func (pg *Page) HitAll(x, y, sy float32) []*dom.Node {
-	pg.settled()
+	pg.painted()
 	if pg.Root == nil {
 		return nil
 	}
@@ -467,7 +466,7 @@ type Bar struct {
 // BarAt is the scrollbar of a scrolled box at (x, y) in the view, with
 // the page scrolled down by sy, if there's one there on top.
 func (pg *Page) BarAt(x, y, sy float32) (Bar, bool) {
-	pg.settled()
+	pg.painted()
 	if pg.Root == nil {
 		return Bar{}, false
 	}
@@ -873,6 +872,7 @@ func (pg *Page) cutsOff(b *Box) bool {
 
 // stacking paints a stacking context.
 func (pt *painter) stacking(b *Box) {
+	pt.come(b)
 	if b.Kind == Inline {
 		pt.inlineStack(b)
 		return
@@ -1061,6 +1061,7 @@ func (pt *painter) above(ls *layers) {
 }
 
 func (pt *painter) midLayer(ls *layers, i int, c *Box) {
+	pt.come(c)
 	if ls.whole[i] || c.Kind == Inline {
 		pt.stacking(c)
 		return
@@ -1354,6 +1355,7 @@ func (pt *painter) scrolledIn(b *Box, f func()) {
 // atomic paints a box whole: its background, then what's in it (a float,
 // an inline-block, a positioned box with z-index auto).
 func (pt *painter) atomic(b *Box) {
+	pt.enter(b)
 	pt.own(b)
 	pt.heldLegend(b)
 	pt.inside(b, func() { pt.flow(b) })
@@ -1471,17 +1473,17 @@ func (pt *painter) content(b *Box) {
 
 // near says whether a box, or what overflows it, may be in view.
 func (pt *painter) near(c *Box) bool {
-	if pt.visible(c.X, c.Y, c.W, c.H) {
-		return true
+	ok := pt.visible(c.X, c.Y, c.W, c.H)
+	if !ok && overflows(c) {
+		if ok = !pt.culls; !ok {
+			e := pt.extent(c)
+			ok = e.all || e.any && pt.visible(e.x0, e.y0, e.x1-e.x0, e.y1-e.y0)
+		}
 	}
-	if !overflows(c) {
-		return false
+	if ok {
+		pt.enter(c)
 	}
-	if !pt.culls {
-		return true
-	}
-	e := pt.extent(c)
-	return e.all || e.any && pt.visible(e.x0, e.y0, e.x1-e.x0, e.y1-e.y0)
+	return ok
 }
 
 // onCanvas says whether b's background is the canvas's, and not its own.

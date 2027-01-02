@@ -73,6 +73,36 @@ func (pg *Page) to(b *Box) *Box {
 	return b
 }
 
+// enter has b ready to be gone into, as what it's in is: painting and hit
+// testing come to what's near alone, and leave the rest late.
+func (pt *painter) enter(b *Box) {
+	switch {
+	case !b.late && !b.lateIn:
+	case b.cols != nil || b.vwrap || b.vstyle != nil || b.tg != nil:
+		b.settleAll() // (more than one level of it is looked at together)
+	default:
+		b.settle()
+	}
+}
+
+// come has b in its place, come to from elsewhere than what it's in.
+func (pt *painter) come(b *Box) {
+	if r := pt.pg.Root; r != nil && (r.late || r.lateIn) {
+		b.settleTo()
+		pt.enter(b)
+	}
+}
+
+// painted settles what painting pg, or hit testing it, doesn't by itself.
+func (pg *Page) painted() {
+	if noCull || pg.check || pg.Grab != nil || pg.Paged != nil || pg.Root == nil {
+		pg.settled()
+		return
+	}
+	pg.Root.settle()
+	pg.to(pg.body()) // (its background is the page's)
+}
+
 // noteLate has it known of what b's in that there's something late in it, if
 // there is in b.
 func (b *Box) noteLate() {

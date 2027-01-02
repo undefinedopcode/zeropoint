@@ -206,6 +206,23 @@ func TestKeptBoxes(t *testing.T) {
 					}
 					return s == ""
 				})
+				// Painted, and pointed at, with what isn't come to left late.
+				if ask.IntN(2) == 0 {
+					sy := []float32{0, 150, page.Height - 100}[ask.IntN(3)]
+					if s == "" {
+						if s = shownApart(shown(page, sy, false), shown(fresh, sy, true)); s != "" {
+							s = fmt.Sprintf("painted at %v: %s", sy, s)
+						}
+					}
+				}
+				for range 4 {
+					x, y, sy := float32(ask.IntN(600)), float32(ask.IntN(500)), float32(ask.IntN(300))
+					a, _, _ := page.At(x, y, sy)
+					b, _, _ := fresh.At(x, y, sy)
+					if a != b && s == "" {
+						s = fmt.Sprintf("at %v,%v (%v) there's %s, not %s", x, y, sy, nameOf(a), nameOf(b))
+					}
+				}
 				if s != "" {
 					bad++
 					t.Errorf("seed %d, asked: %s\n%v", seed, s, log)
@@ -245,6 +262,13 @@ func TestKeptBoxes(t *testing.T) {
 		t.Errorf("only %d boxes kept", reused)
 	}
 	t.Logf("%d boxes kept, %d pages left late", reused, lates)
+}
+
+func nameOf(n *dom.Node) string {
+	if n == nil {
+		return "nothing"
+	}
+	return n.Tag + "#" + n.Attr("id")
 }
 
 // answersApart asks pg about each of doc's nodes, from their own boxes and

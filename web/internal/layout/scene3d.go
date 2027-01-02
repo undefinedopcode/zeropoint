@@ -101,6 +101,7 @@ type plane struct {
 
 // scene paints b, whose children are placed in the space it's in.
 func (pt *painter) scene(b *Box) {
+	b.settleAll() // (planes are worked out all together)
 	if l := pt.t.List; l != nil {
 		gray := l.Gray
 		l.Gray = true

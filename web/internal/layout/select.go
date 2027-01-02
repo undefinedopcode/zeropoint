@@ -520,8 +520,10 @@ type hlSpan struct {
 
 // SetHighlights sets the custom highlights.
 func (pg *Page) SetHighlights(hs []Highlight) {
-	pg.settled()
 	pg.Highlighted, pg.hlSpans = hs, nil
+	if !slices.ContainsFunc(hs, func(h Highlight) bool { return len(h.Ranges) > 0 }) {
+		return // (the page's texts needn't be gone through)
+	}
 	ts := pg.texts()
 	for _, h := range hs {
 		name := "highlight(" + h.Name + ")"
