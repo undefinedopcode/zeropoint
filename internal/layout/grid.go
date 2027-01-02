@@ -431,11 +431,11 @@ func inAreas(items []*gridItem, columns []gridTrack) {
 			w = sumBase(it.spanned(0, columns))
 		}
 		it.node.InArea(w)
-		cs := it.node.Style
+		cs := &it.node.Style
 		it.size, it.minSize, it.maxSize, it.padding, it.margin = cs.Size, cs.MinSize, cs.MaxSize, cs.Padding, cs.Margin
 		it.areaCached, it.knownValid = false, false
 		it.minContent[1], it.maxContent[1], it.minimum[1] = none, none, none
-		it.node.measures, it.node.perform = nil, nil
+		it.node.measures, it.node.perform = sizes{}, nil
 	}
 }
 
@@ -525,7 +525,7 @@ func setSub(n *Node, axis int, t *subTracks) {
 		return
 	}
 	n.sub[axis] = t
-	n.measures, n.perform = nil, nil
+	n.measures, n.perform = sizes{}, nil
 }
 
 // isSubgrid says whether n is a subgrid in axis (with items to size its
@@ -610,7 +610,7 @@ func estimateCounts(places [][2]ozLine, explicit [2]int) [2]trackCounts {
 // newGridItem is c, the i'th child, as an item of a grid aligning its
 // items so.
 func newGridItem(c *Node, i int, alignItems, justifyItems Align) *gridItem {
-	cs := c.Style
+	cs := &c.Style
 	align, justify := cs.AlignSelf, cs.JustifySelf
 	if align == AlignNormal {
 		align = alignItems
@@ -719,7 +719,7 @@ func emptyItem() *Node {
 }
 
 func gridLayout(n *Node, in input) output {
-	s := n.Style
+	s := &n.Style
 	pad := s.Padding
 	pb := pad.sum()
 	minSize, maxSize := resolve2(s.MinSize, in.parent), resolve2(s.MaxSize, in.parent)
@@ -796,7 +796,7 @@ func gridLayout(n *Node, in input) output {
 		only[axis] = explicit[axis] > 0 && (s.NoMore[axis] || n.sub[axis] != nil && s.Subgrid[axis])
 	}
 	within(places, explicit, only)
-	counts := placeAll(&s, items, places, explicit)
+	counts := placeAll(s, items, places, explicit)
 	for axis := range 2 {
 		if !only[axis] {
 			continue
@@ -1127,7 +1127,7 @@ func alignTracks(size, origin f32, tracks []gridTrack, align Content) {
 }
 
 func positionItem(it *gridItem, area Rect, parentScrolls bool) Rect {
-	cs := it.node.Style
+	cs := &it.node.Style
 	cb := [2]f32{area.Right - area.Left, area.Bottom - area.Top}
 	pb := cs.Padding.sum()
 	inherent := resolve2(cs.Size, cb)

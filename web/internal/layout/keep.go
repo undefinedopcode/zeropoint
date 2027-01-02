@@ -111,6 +111,41 @@ type kept struct {
 	prefOK bool
 	want   colw // what it wants of its column, a cell in wantOf
 	wantOf *style.Style
+	tall   []tallAt // an item's heights, at the last few widths it was asked for
+}
+
+// tallAt is how tall an item of signature sig is, w wide in what cbUsed
+// says.
+type tallAt struct {
+	sig          uint64
+	w, cw, ch, h float32
+}
+
+const keptTalls = 3
+
+// tallWas is how tall b was at at, if it's remembered.
+func (b *Box) tallWas(at tallAt) (float32, bool) {
+	if b.kept != nil {
+		for _, t := range b.kept.tall {
+			if t.sig == at.sig && t.w == at.w && t.cw == at.cw && t.ch == at.ch {
+				return t.h, true
+			}
+		}
+	}
+	return 0, false
+}
+
+// tallIs remembers it.
+func (b *Box) tallIs(at tallAt) {
+	if b.kept == nil {
+		b.kept = &kept{}
+	}
+	r := b.kept
+	if len(r.tall) < keptTalls {
+		r.tall = append(r.tall, tallAt{})
+	}
+	copy(r.tall[1:], r.tall)
+	r.tall[0] = at
 }
 
 const keptSizes = 6

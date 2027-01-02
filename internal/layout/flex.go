@@ -122,7 +122,7 @@ func sumGaps(gap f32, n int) f32 {
 }
 
 func flexLayout(n *Node, in input) output {
-	s := n.Style
+	s := &n.Style
 	pb := s.Padding.sum()
 	minSize, maxSize := resolve2(s.MinSize, in.parent), resolve2(s.MaxSize, in.parent)
 	clamped := [2]f32{none, none}
@@ -167,7 +167,7 @@ func flexConstants(s Style, in input) flexConsts {
 		c.justifyContent = ContentFlexStart
 	}
 	c.safeJustify, c.safeContent = s.SafeJustify, s.SafeContent
-	c.gutter = gutter(s)
+	c.gutter = gutter(&s)
 	c.scrollContainer = s.Overflow[0].scrollContainer() || s.Overflow[1].scrollContainer()
 	c.inset = s.Padding
 	c.inset.Bottom += c.gutter[1]
@@ -1195,7 +1195,7 @@ func flexFinalPass(lines []*flexLine, c *flexConsts) Rect {
 			}
 			var loc [2]f32
 			loc[main], loc[cross] = om, oc
-			sb := scrollbarSize(it.node.Style)
+			sb := scrollbarSize(&it.node.Style)
 			it.node.unrounded = Layout{X: loc[0], Y: loc[1], W: out.size[0], H: out.size[1],
 				ScrollbarW: sb[0], ScrollbarH: sb[1], Overflow: out.overflow, Line: li}
 			offsetMain += it.offsetMain + it.margin.axisSum(main) + out.size[main]

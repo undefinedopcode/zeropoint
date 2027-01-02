@@ -13,15 +13,14 @@ import (
 // takes.
 func (l *Layout) preferred(b *Box) (mn, mx float32) {
 	hang := l.hangKey(b)
+	if r := b.kept; r != nil && r.prefOK && l.signed && hang == 0 && !b.tabs && !l.turned && !isSubgrid(b) {
+		return r.pref[0], r.pref[1]
+	}
 	at := widthKey{b, hang}
 	if v, ok := l.intrinsic[at]; ok {
 		return v[0], v[1]
 	}
 	if l.signed && !isSubgrid(b) && hang == 0 {
-		if r := b.kept; r != nil && r.prefOK && !b.tabs && !l.turned {
-			l.intrinsic[at] = r.pref
-			return r.pref[0], r.pref[1]
-		}
 		sig := tableCtx(b, b.sig)
 		defer func() {
 			if b.kept == nil {

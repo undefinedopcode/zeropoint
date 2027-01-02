@@ -123,3 +123,13 @@ func TestColumnsBreak(t *testing.T) {
 		}
 	}
 }
+
+// Nothing's noted of gaps nothing's drawn in (gap has their rules none).
+func TestGapsUnruled(t *testing.T) {
+	for _, d := range []string{"grid", "flex"} {
+		p, doc := lay(t, `<div id=m style="display:`+d+`;gap:4px"><p>a</p><p>b</p></div>`, 200)
+		if b := boxOf(t, p, doc, "m"); b.gaps != nil {
+			t.Errorf("%s: gaps noted", d)
+		}
+	}
+}

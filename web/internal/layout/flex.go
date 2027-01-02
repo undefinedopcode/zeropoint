@@ -642,6 +642,15 @@ func containerStyle(b *Box, w, h, cbH float32) zl.Style {
 	return st
 }
 
+// byStyle says whether what itemStyle makes of item c goes by c's style
+// (and its container) alone, not by what's in it or what it is.
+func byStyle(c *Box) bool {
+	s := c.Style
+	return c.Replaced == nil && c.Node != nil && c.coll == nil && !isTable(c) && !isTick(c) && !isSubgrid(c) && !orthogonal(c) &&
+		s.AspectRatio == 0 && !c.Parent.Style.Display.WebkitBox && !keyword(s.Width) && !keyword(s.Height) && !keyword(s.FlexBasis) &&
+		!keyword(s.MinWidth) && !keyword(s.MaxWidth) && !keyword(s.MinHeight) && !keyword(s.MaxHeight)
+}
+
 // measureItem is an item's content measure for the engine: its content box
 // at the width asked about (or its intrinsic widths), and its height
 // laid out at that width; cb (its width), ch are its containing block.
@@ -870,20 +879,39 @@ type hkey struct {
 
 // heightAt is an item's content height laid out with a content box w
 // wide.
-func (l *Layout) heightAt(c *Box, w, cw, ch float32) float32 {
+func (l *Layout) heightAt(c *Box, w, cw, ch float32) (tall float32) {
 	cw = max(cw, 0)
 	if !finite(w) {
 		_, w = l.preferred(c) // laid out as wide as it would be
 	}
 	kcw, kch := cbUsed(c, cw, ch)
 	k := hkey{c, w, kcw, kch, 0}
-	if h, ok := l.heights[k]; ok {
-		return h
-	}
 	if !l.signed || isSubgrid(c) {
+		if h, ok := l.heights[k]; ok {
+			return h
+		}
 		return l.measureHeight(c, w, cw, ch, k)
 	}
 	mk := memoKey{tableCtx(c, c.sig), w, kcw, kch, l.hangKey(c)}
+	at := tallAt{sig: mk.sig, w: w, cw: kcw, ch: kch}
+	own := mk.hang == 0 && !c.tabs && !l.turned // (it goes by nothing but the box)
+	if own {
+		if h, ok := c.tallWas(at); ok {
+			if l.Memo.Check {
+				if now := l.measureHeight(c, w, cw, ch, k); abs32(now-h) > 0.01 {
+					mismatch("height", c, h, now)
+				}
+			}
+			return h
+		}
+		defer func() {
+			at.h = tall
+			c.tallIs(at)
+		}()
+	}
+	if h, ok := l.heights[k]; ok {
+		return h
+	}
 	if h, ok := l.Memo.height(mk); ok {
 		if l.Memo.Check {
 			if now := l.measureHeight(c, w, cw, ch, k); abs32(now-h) > 0.01 {
@@ -1571,6 +1599,10 @@ func (l *Layout) engineTree(b *Box, w, ownH, pct, cbH float32) (*zl.Node, []*Box
 	if !flex {
 		pct = -1 // (an item's percentages are of its area)
 	}
+	nodes := make([]zl.Node, len(kids))
+	var like *Box // the last item that's as its style says (byStyle)
+	var alike zl.Style
+	root.Children = make([]*zl.Node, 0, len(kids))
 	for i, c := range kids {
 		cb, ew := &w, w
 		byArea := !flex && !isSubgrid(c) && !gridTurned(b) && pctEdges(c)
@@ -1578,11 +1610,21 @@ func (l *Layout) engineTree(b *Box, w, ownH, pct, cbH float32) (*zl.Node, []*Box
 			cb, ew = new(float32), 0
 			*cb = w
 		}
-		st := l.itemStyle(c, w, ew, pct, flex)
+		var st zl.Style
+		if plain := byStyle(c); plain && like != nil && like.Style == c.Style && !byArea {
+			// (as the one before: most containers' items are alike)
+			c.M, c.B, c.P = like.M, like.B, like.P
+			if st = alike; !flex {
+				st.WidthOfHeight = l.hangs(c)
+			}
+		} else if st = l.itemStyle(c, w, ew, pct, flex); plain && !byArea {
+			like, alike = c, st
+		}
 		if g != nil {
 			g.place(c, &st)
 		}
-		n := &zl.Node{Style: st, Measure: l.measureItem(c, cb, pct), MeasureWidth: l.measureWidth(c, cb, pct),
+		n := &nodes[i]
+		*n = zl.Node{Style: st, Measure: l.measureItem(c, cb, pct), MeasureWidth: l.measureWidth(c, cb, pct),
 			Baseline:  l.baselineAt(c, cb, pct),
 			BaseAt:    l.baseAt(b, c, cb, pct),
 			WidthFree: c.Replaced == nil} // (a replaced item's width can come of its height: its ratio)

@@ -462,7 +462,7 @@ type Node struct {
 	// sub are a subgrid's tracks, from its parent (Style.Subgrid).
 	sub [2]*subTracks
 
-	measures map[cacheKey]output
+	measures sizes
 	perform  *cacheEntry
 }
 
@@ -540,6 +540,43 @@ type cacheEntry struct {
 	out output
 }
 
+// sizes are what a node was measured at: a few, mostly, gone through one
+// by one, and those past fewSizes by their keys' hashes.
+type sizes struct {
+	few  []cacheEntry
+	more map[cacheKey]output
+}
+
+const fewSizes = 12
+
+func (z *sizes) find(k *cacheKey) *output {
+	for i := range z.few {
+		if e := &z.few[i]; e.key == *k {
+			return &e.out
+		}
+	}
+	if z.more != nil {
+		if out, ok := z.more[*k]; ok {
+			return &out
+		}
+	}
+	return nil
+}
+
+func (z *sizes) add(k *cacheKey, out *output) {
+	if len(z.few) < fewSizes {
+		if z.few == nil {
+			z.few = make([]cacheEntry, 0, 3)
+		}
+		z.few = append(z.few, cacheEntry{*k, *out})
+		return
+	}
+	if z.more == nil {
+		z.more = map[cacheKey]output{}
+	}
+	z.more[*k] = *out
+}
+
 func keyOf(in input) cacheKey {
 	k := cacheKey{knownDef: in.knownDef, avail: in.avail, sizing: in.sizing, run: in.run, need: in.need}
 	for i := range 2 {
@@ -570,13 +607,13 @@ func Compute(root *Node, width, height float32) {
 	out := computeChild(root, in)
 	root.unrounded = Layout{
 		X: m.Left, Y: m.Top, W: out.size[0], H: out.size[1],
-		ScrollbarW: scrollbarSize(root.Style)[0], ScrollbarH: scrollbarSize(root.Style)[1],
+		ScrollbarW: scrollbarSize(&root.Style)[0], ScrollbarH: scrollbarSize(&root.Style)[1],
 		Overflow: out.overflow,
 	}
 	roundLayout(root, 0, 0)
 }
 
-func scrollbarSize(s Style) [2]f32 {
+func scrollbarSize(s *Style) [2]f32 {
 	var sz [2]f32
 	if s.Overflow[1] == Scroll {
 		sz[0] = s.ScrollbarWidth
@@ -589,7 +626,7 @@ func scrollbarSize(s Style) [2]f32 {
 
 // gutter is the space reserved for scrollbars: a vertically scrolling
 // node needs horizontal room, and vice versa.
-func gutter(s Style) [2]f32 {
+func gutter(s *Style) [2]f32 {
 	var g [2]f32
 	if s.Overflow[1] == Scroll {
 		g[0] = s.ScrollbarWidth
@@ -674,8 +711,8 @@ func computeChild(n *Node, in input) output {
 		if n.perform != nil && n.perform.key == key {
 			return n.perform.out
 		}
-	} else if out, ok := n.measures[key]; ok {
-		return out
+	} else if out := n.measures.find(&key); out != nil {
+		return *out
 	}
 	var out output
 	switch {
@@ -695,10 +732,7 @@ func computeChild(n *Node, in input) output {
 	if in.run == performLayout {
 		n.perform = &cacheEntry{key, out}
 	} else {
-		if n.measures == nil {
-			n.measures = map[cacheKey]output{}
-		}
-		n.measures[key] = out
+		n.measures.add(&key, &out)
 	}
 	return out
 }
@@ -712,7 +746,7 @@ func computeChild(n *Node, in input) output {
 // window unless each one has min-height: 0. Here the scroll shrinks and
 // scrolls instead.
 func scrollMinContent(n *Node, in input, out *output) {
-	s := n.Style
+	s := &n.Style
 	if !s.ScrolledMinContent {
 		return
 	}
@@ -731,7 +765,7 @@ func scrollMinContent(n *Node, in input, out *output) {
 
 // hide gives a node and everything under it an empty layout.
 func hide(n *Node) {
-	n.measures, n.perform = nil, nil
+	n.measures, n.perform = sizes{}, nil
 	n.unrounded = Layout{}
 	for _, c := range n.Children {
 		hide(c)
@@ -747,7 +781,7 @@ func measureSize(n *Node, known, parent [2]f32, avail [2]AvailableSpace, sizing 
 // ----------------------------------------------------------------- leaf --
 
 func leafLayout(n *Node, in input) output {
-	s := n.Style
+	s := &n.Style
 	pad := s.Padding
 	pb := pad.sum()
 	var size, minSize, maxSize [2]f32

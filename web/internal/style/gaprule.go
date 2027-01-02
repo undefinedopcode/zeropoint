@@ -94,7 +94,20 @@ func (s *Style) setRules() *GapRules {
 
 // HasRules says whether anything's drawn in s's gaps.
 func (s *Style) HasRules() bool {
-	return s.Rules != nil && (s.Rules.Column.Style != nil || s.Rules.Row.Style != nil)
+	return s.Rules != nil && (s.Rules.Column.drawn() || s.Rules.Row.drawn())
+}
+
+// drawn says whether any of r's styles is one that's seen (gap sets them
+// all to none).
+func (r *GapRule) drawn() bool {
+	for _, p := range r.Style {
+		for _, v := range p.V {
+			if v != "none" && v != "hidden" && v != "" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // RuleLines are the rules for n gaps between columns (or rows), in turn:
