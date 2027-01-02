@@ -746,7 +746,7 @@ func (c *columns) place(b *Box, a extents, add func(extents)) {
 		if i+1 < len(c.pieces) {
 			bt = min(bt, b.Y+c.pieces[i+1].start)
 		}
-		if bt > t {
+		if bt > t+eps || bt > t && bt-t == a.b-a.t { // (not a sliver of it that rounding leaves past a break)
 			add(extents{a.l + p.x, t - p.start + p.out, a.r + p.x, bt - p.start + p.out})
 		}
 	}
