@@ -106,6 +106,9 @@ func (e *scriptEnv) seen(target, root *dom.Node, margin, scroll [4]ioMargin) see
 			}
 		}
 		s.root = grow(s.root, margin)
+	case root != nil && e.envOf(root) != o:
+		s.rooted = true
+		return s // (another window's: nothing to compare)
 	case root != nil:
 		s.root, s.rooted = grow(view(e.envOf(root).z), margin), true
 	default:
@@ -165,6 +168,17 @@ func (e *scriptEnv) seen(target, root *dom.Node, margin, scroll [4]ioMargin) see
 				}
 				s.in, s.inter = true, [4]float32{in[0] - dx, in[1] - dy, in[2], in[3]}
 				return s
+			}
+			if b.Style != nil && b.Style.ClipShape != nil {
+				z := o.z
+				if c, ok := z.page.View(z.page, z.scrollX, z.scrollY, z.viewed.h).ClipAround(b); ok {
+					if _, _, scrolls := layout.Clips(b); scrolls {
+						c = grow(c, scroll)
+					}
+					if !clip(c) {
+						return s
+					}
+				}
 			}
 			cx, cy, scrolls := layout.Clips(b)
 			if !cx && !cy || propagated(n, b) {

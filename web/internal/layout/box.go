@@ -1683,6 +1683,15 @@ const DrawnSVG = "data:image/svg+xml;zp=drawn;base64,"
 // page's style sheets made of its paint properties (fill, stroke…) and
 // its color (for currentColor), in its style attribute.
 func inlineSVG(n *dom.Node, s *style.Style) (url string, refs bool) {
+	viewed := false // (something in it goes by the viewport)
+	if d := n.Doc(); d != nil && d.InPx != nil {
+		in := d.InPx
+		d.InPx = func(x *dom.Node, v string) string {
+			viewed = true
+			return in(x, v)
+		}
+		defer func() { d.InPx = in }()
+	}
 	markup := n.XML(func(x *dom.Node) string { return svgStyle(x, n, s, nil) })
 	head, rest, ok := strings.Cut(markup, ">")
 	if !ok {
@@ -1700,7 +1709,7 @@ func inlineSVG(n *dom.Node, s *style.Style) (url string, refs bool) {
 		}
 		rest = strings.TrimSuffix(rest, "</"+n.QName()+">") + "<defs>" + defs + "</defs></" + n.QName() + ">"
 	}
-	return dataSVG(head + ">" + rest), svgRefs.MatchString(markup)
+	return dataSVG(head + ">" + rest), viewed || svgRefs.MatchString(markup)
 }
 
 // dataSVG is SVG markup as a data: URL.

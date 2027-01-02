@@ -455,6 +455,30 @@ func (st *Styler) SVGValue(n *dom.Node, p string) string {
 	return l.String()
 }
 
+// SVGUnits is what lengths in an <svg>'s attributes go by: the element's
+// font and the root's, and the viewport, in px.
+type SVGUnits struct{ Em, Rem, Ch, Ex, Lh, Rlh, W, H float64 }
+
+// SVGInPx is v, a length or a list of them, with what goes by a font or the
+// viewport as px (percentages stay, and what isn't a length).
+func SVGInPx(v string, u SVGUnits) string {
+	of := units{em: u.Em, rem: u.Rem, ch: u.Ch, ex: u.Ex, lh: u.Lh, rlh: u.Rlh, vw: u.W / 100, vh: u.H / 100, zoom: 1}
+	one := func(t string) string {
+		if l, ok := of.parseLength(css.Tokenize(t), allowPct|allowNeg|unitless); ok {
+			return l.String()
+		}
+		return t
+	}
+	if strings.Contains(v, "(") {
+		return one(v)
+	}
+	fs := strings.FieldsFunc(v, func(r rune) bool { return strings.ContainsRune(" ,\t\n\r", r) })
+	for i, t := range fs {
+		fs[i] = one(t)
+	}
+	return strings.Join(fs, " ")
+}
+
 // CalcPx is a computed calc() of a length and a percentage of base, in px.
 func CalcPx(text string, base float64) float64 {
 	u := units{em: 16, rem: 16, ch: 8, ex: 8, lh: 19, rlh: 19, vw: 8, vh: 6, zoom: 1}

@@ -2,6 +2,7 @@ package dom
 
 import (
 	"slices"
+	"strings"
 	"weak"
 )
 
@@ -43,10 +44,34 @@ func (n *Node) Animated(name string) (v string, ok bool) {
 
 // AttrNow is attribute name's value for now: animated, or its own.
 func (n *Node) AttrNow(name string) string {
-	if v, ok := n.Animated(name); ok {
-		return v
+	v, ok := n.Animated(name)
+	if !ok {
+		v = n.Attr(name)
 	}
-	return n.Attr(name)
+	if n.byOthers(name, v) {
+		return n.doc.InPx(n, v)
+	}
+	return v
+}
+
+// svgLengths are the attributes of SVG's elements that are lengths, or
+// lists of them.
+var svgLengths = map[string]bool{"x": true, "y": true, "width": true, "height": true, "cx": true, "cy": true, "r": true, "rx": true, "ry": true,
+	"x1": true, "y1": true, "x2": true, "y2": true, "fx": true, "fy": true, "fr": true, "dx": true, "dy": true, "startOffset": true,
+	"textLength": true, "markerWidth": true, "markerHeight": true, "refX": true, "refY": true}
+
+// byOthers says whether v, attribute name of n, is a length in an <svg>
+// that goes by a font or the viewport (Document.InPx says what it is).
+func (n *Node) byOthers(name, v string) bool {
+	if n.Namespace != "svg" || n.doc == nil || n.doc.InPx == nil || !svgLengths[name] {
+		return false
+	}
+	for _, u := range []string{"(", "em", "ex", "ch", "lh", "ic", "cap", "vw", "vh", "vi", "vb", "vm"} {
+		if strings.Contains(v, u) {
+			return true
+		}
+	}
+	return false
 }
 
 // HasAttrNow says whether it has one.
@@ -57,17 +82,26 @@ func (n *Node) HasAttrNow(name string) bool {
 
 // AttrsNow are n's attributes, as animated.
 func (n *Node) AttrsNow() []Attr {
-	if n.Anim == nil || len(n.Anim.Attrs) == 0 {
-		return n.Attrs
+	out := n.Attrs
+	for i, a := range n.Attrs {
+		if a.NS == "" && n.byOthers(a.Name, a.Value) {
+			if &out[0] == &n.Attrs[0] {
+				out = slices.Clone(out)
+			}
+			out[i].Value = n.doc.InPx(n, a.Value)
+		}
 	}
-	out := slices.Clone(n.Attrs)
+	if n.Anim == nil || len(n.Anim.Attrs) == 0 {
+		return out
+	}
+	out = slices.Clone(out)
 	for _, k := range sortedKeys(n.Anim.Attrs) {
 		i := slices.IndexFunc(out, func(a Attr) bool { return a.Name == k })
 		if i < 0 {
 			out = append(out, Attr{Name: k})
 			i = len(out) - 1
 		}
-		out[i].Value = n.Anim.Attrs[k]
+		out[i].Value = n.AttrNow(k)
 	}
 	return out
 }

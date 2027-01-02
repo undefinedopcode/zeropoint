@@ -634,8 +634,8 @@ func (e *scriptEnv) setupNet() {
 	// laid out (null: no more).
 	host.SetOperation("seen", 0, func(c js.Call) js.Value {
 		n := e.nodeOf(c.Arg(0))
-		if n == nil {
-			return js.Null
+		if r := e.nodeOf(c.Arg(1)); n == nil || r == nil && n.Doc() != nil && n.Doc() != e.envOf(n).d.dom {
+			return js.Null // (one in a document without a window isn't told of)
 		}
 		m := make([]float64, 16)
 		for i := range m {

@@ -342,6 +342,7 @@ func negative(s *style.Style) bool {
 func (l *Layout) Lay(doc *dom.Document, resolve func(string) string, env css.Env, value func(*dom.Node) (string, bool), w, h float32) *Page {
 	m := l.Memo
 	root := doc.DocumentElement()
+	l.viewUnits(doc, root, w, h)
 	if m == nil || root == nil {
 		return l.Run(buildFor(l, doc, resolve, env, value), w, h)
 	}

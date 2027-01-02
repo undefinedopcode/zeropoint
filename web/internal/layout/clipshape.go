@@ -140,6 +140,31 @@ func clipOutline(b *Box) ([]icon.Seg, bool) {
 	return segs, s.EvenOdd
 }
 
+// ClipAround is the rectangle round b's clip-path, where it shows (ok false:
+// it hasn't one, or not a shape's).
+func (v *View) ClipAround(b *Box) (r [4]float32, ok bool) {
+	if b.Style == nil || b.Style.ClipShape == nil || b.Kind == Inline {
+		return r, false
+	}
+	x, y, w, h, _, ok := clipRect(b)
+	if !ok {
+		segs, _ := clipOutline(b)
+		x0, y0, x1, y1 := float32(0), float32(0), float32(0), float32(0)
+		first := true
+		for _, s := range segs {
+			for _, p := range s.P {
+				px, py := float32(p.X), float32(p.Y)
+				if first {
+					x0, y0, x1, y1, first = px, py, px, py, false
+				}
+				x0, y0, x1, y1 = min(x0, px), min(y0, py), max(x1, px), max(y1, py)
+			}
+		}
+		x, y, w, h = x0, y0, x1-x0, y1-y0
+	}
+	return v.pt.where(b, false, b.Y).rect(b.X+x, b.Y+y, w, h), true
+}
+
 // clippedOff says whether b's clip-path or clip cuts off (x, y), from its
 // border box's top left.
 func clippedOff(b *Box, x, y float32) bool {

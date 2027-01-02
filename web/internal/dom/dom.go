@@ -234,6 +234,9 @@ const InTop = Modal | PopoverOpen | Fullscreen | TopLeaving
 
 // Document is a document: its tree, and indexes into it.
 type Document struct {
+	// InPx, set as the page is laid out, is a length in an <svg>'s attribute
+	// that goes by n's font or the viewport, in px.
+	InPx func(n *Node, v string) string
 	// FrameEl is the iframe it's shown in (nil: none), of another
 	// document.
 	FrameEl *Node
