@@ -1263,16 +1263,6 @@ func exported(host *dom.Node, names []string) []string {
 
 // ------------------------------------------------------------- compute --
 
-// inheritedSame says whether two elements' inherited values are the same
-// (what their children inherit), but for their custom properties.
-func inheritedSame(a, b *Inherited) bool {
-	// (without the maps: pages with thousands of custom properties would
-	// have it walk them)
-	ca, cb := *a, *b
-	ca.Custom, cb.Custom = nil, nil
-	return reflect.DeepEqual(&ca, &cb)
-}
-
 // Compute brings the document's computed styles up to date: those of
 // elements whose style is marked dirty, and of what inherits from a
 // style that changed.
