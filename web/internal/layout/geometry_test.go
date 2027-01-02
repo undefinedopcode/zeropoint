@@ -7,6 +7,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -128,7 +129,13 @@ func TestShownWhereDrawn(t *testing.T) {
 				x0, y0, x1, y1 = min(x0, d.X), min(y0, d.Y), max(x1, d.X+d.W), max(y1, d.Y+d.H)
 			}
 			seen++
-			off := func(a, b float32) bool { return math.Abs(float64(a-b)) > 1.6 }
+			half := 0.5 // what's drawn is at whole pixels, before it's scaled
+			for a := n; a != nil; a = a.Parent {
+				if strings.Contains(a.Attr("style"), "scale(1.5)") {
+					half *= 1.5
+				}
+			}
+			off := func(a, b float32) bool { return math.Abs(float64(a-b)) > max(1.6, half+0.1) }
 			if !ok || off(r[0], x0) || off(r[1], y0) || off(r[0]+r[2], x1) || off(r[1]+r[3], y1) {
 				bad++
 				t.Errorf("seed %d, at %v: %s#%s %q is told it's at %v (%v), drawn at [%v %v %v %v] (%d pieces)", seed, sy, n.Tag, n.Attr("id"), n.Attr("style"), r, ok, x0, y0, x1-x0, y1-y0, len(ds))
@@ -143,4 +150,45 @@ func TestShownWhereDrawn(t *testing.T) {
 		t.Errorf("only %d elements seen", seen)
 	}
 	t.Logf("%d elements", seen)
+}
+
+// A float goes with the positioned inline box it's in, and is painted with it:
+// told of, and hit, where it's drawn.
+func TestFloatsInPositionedInlines(t *testing.T) {
+	for _, c := range []struct {
+		style  string
+		scroll float32
+		y      float32 // where Chrome has it
+		to     float32 // its last row that shows
+	}{
+		{"position:sticky;bottom:4px", 0, 48, 69},
+		{"position:relative;top:9px;left:-7px", 0, 69, 69},
+		{"position:relative;top:-29px", 0, 31, 60},
+		{"position:relative;top:-29px;z-index:1", 0, 31, 60},
+	} {
+		doc, err := dom.ParseString(`<style>body{margin:0;font:16px/20px sans-serif}</style><div id=s style="overflow:auto;height:70px;width:300px;position:relative"><div style="height:60px">a</div>x <span style="` + c.style + `">in <span id=f style="float:right;width:40px;height:30px"></span>line</span><div style="height:200px"></div></div>`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		env := css.Env{Width: 600, Height: 500, Scale: 1}
+		st := style.New(env)
+		st.LoadDocument(doc, nil, nil)
+		doc.Styles = st
+		st.Compute(doc)
+		pg := (&Layout{Text: sys, Memo: NewMemo()}).Lay(doc, nil, env, nil, 600, 500)
+		f := doc.ByID("f")
+		r, _ := pg.View(pg, 0, 0, 500).Rect(f)
+		first, last := float32(-1), float32(-1)
+		for y := float32(0); y < 100; y++ {
+			if n, _, _ := pg.At(r[0]+20, y+0.5, 0); n == f {
+				if first < 0 {
+					first = y
+				}
+				last = y
+			}
+		}
+		if abs32(r[1]-c.y) > 1.01 || abs32(first-r[1]) > 1.01 || last != c.to {
+			t.Errorf("%s: told it's at %v, hit from %v to %v; Chrome has it at %v to %v", c.style, r[1], first, last, c.y, c.to)
+		}
+	}
 }

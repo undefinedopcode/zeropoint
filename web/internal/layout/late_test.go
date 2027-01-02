@@ -23,6 +23,8 @@ func TestLateLayers(t *testing.T) {
 		`some <span id=x style="position:relative;z-index:1">text <b>here</b></span>`,
 		`<div style="position:relative"><div><div id=x style="position:absolute;top:3px;left:5px">one</div></div></div>`,
 		`<div style="float:left"><div id=x style="position:relative">one</div></div>`,
+		`some <span style="position:relative;top:9px;left:5px">text <b id=x style="float:left;height:30px">here</b></span>`,
+		`some <span style="position:relative;top:9px"><b id=x style="float:left;height:30px">here</b></span>`,
 		`<div style="perspective:300px"><div id=x style="transform:rotateY(20deg);transform-style:preserve-3d"><p>one</p><p style="transform:translateZ(9px)">two</p></div></div>`,
 		`<div style="columns:2"><p id=x style="position:relative">one</p><p>two</p></div>`,
 		`<div style="writing-mode:vertical-rl"><p id=x style="position:relative">one</p><p>two</p></div>`,

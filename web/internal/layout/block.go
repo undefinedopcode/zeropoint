@@ -2011,7 +2011,7 @@ func place(b *Box, ox, oy float32) bool {
 					c.X, c.Y = c.rx, c.ry
 				}
 				// (one in relatively positioned inline boxes goes with them)
-				var dx, dy float32
+				dx, dy := inlineShift(p, cbW)
 				for _, in := range c.inPieces {
 					x, y := relOffset(in, cbW, inlineH(b))
 					dx, dy = dx+x, dy+y
@@ -2042,6 +2042,10 @@ func plainIn(b *Box) bool {
 		for _, c := range p.Children {
 			c.outside = isAbs(c)
 			plain = plain && !(p != b && c.outside) && (c.outside || c.Kind != Block || c.inPieces == nil)
+			if p != b && c.Kind == Block && !c.outside {
+				dx, dy := inlineShift(p, b.W)
+				plain = plain && dx == 0 && dy == 0 // (a float, moved with the inline box it's in)
+			}
 			if c.Kind == Inline && !c.outside {
 				kids(c)
 			}

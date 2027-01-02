@@ -1441,7 +1441,7 @@ func (pt *painter) floats(b *Box) {
 		switch {
 		case layer(c), isItem(c), c.legend && pt.pg.heldLegend(b) == c:
 		case isFloat(c):
-			if pt.near(c) {
+			if inlineOver(c) == nil && pt.near(c) { // (else painted with that: inlineStack)
 				pt.atomic(c)
 			}
 		case pt.near(c):

@@ -40,6 +40,17 @@ func outerOf(f *Frag, in *Box) (out *Box) {
 	return out
 }
 
+// inlineOver is the innermost inline box b is in that's a layer, up to its
+// block, or nil.
+func inlineOver(b *Box) *Box {
+	for b = b.Parent; b != nil && b.Kind == Inline; b = b.Parent {
+		if inlineLayer(b) {
+			return b
+		}
+	}
+	return nil
+}
+
 // onLines finds the layers among the inline boxes on lines, in box in if
 // it isn't nil: each one's lines are kept in it (on). shown are the atomic
 // boxes on the lines.
@@ -121,6 +132,11 @@ func (pt *painter) inlineStack(b *Box) {
 		pt.stacking(c)
 	}
 	pt.frame(b, func() {
+		eachBlock(b, func(c *Box) {
+			if isFloat(c) && !layer(c) && inlineOver(c) == b && pt.near(c) {
+				pt.atomic(c)
+			}
+		})
 		for _, ln := range b.on {
 			if !ln.Empty && pt.visible(-1e4, ln.Y-200, 2e4, ln.H+400) {
 				pt.line(ln, b, true)
