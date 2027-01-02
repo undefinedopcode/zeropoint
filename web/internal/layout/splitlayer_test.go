@@ -26,3 +26,17 @@ func TestBlocksInInlineLayers(t *testing.T) {
 		}
 	}
 }
+
+// A clip-path on an inline element cuts the blocks in it too, by its first
+// piece's box.
+func TestClipPathOnSplitInline(t *testing.T) {
+	p, _ := lay(t, `<body style="margin:0"><a id=a style="clip-path:circle(30px)"><div id=b style="height:60px"></div></a>`, 300)
+	for _, c := range []struct {
+		x, y float32
+		want string
+	}{{5, 5, "b"}, {5, 28, "b"}, {28, 5, "b"}, {28, 28, ""}, {5, 35, ""}, {100, 5, ""}} {
+		if n, _ := p.Hit(c.x, c.y, 0); n == nil || n.Attr("id") != c.want {
+			t.Errorf("at %v, %v: %v, want %q", c.x, c.y, n, c.want)
+		}
+	}
+}

@@ -101,10 +101,10 @@ func (pt *painter) inlineStack(b *Box, part bool) {
 			pt.backdropLayers(b, b.Style.Opacity, placing{clip: clip})
 		}
 		if masked(b.Style) {
-			defer pt.cutInline(b)()
+			defer pt.cutInline(b, part)()
 		}
 		defer pt.fadeInline(b)()
-	} else if !pt.hit.all && pt.cutAway(b) {
+	} else if !pt.hit.all && !part && pt.cutAway(b) {
 		return
 	}
 	defer pt.began(ls)()
@@ -230,6 +230,9 @@ func (g *splitPaint) add(c *Box, ls *layers) {
 
 // splitStack paints g.
 func (pt *painter) splitStack(g *splitPaint) {
+	if pt.hit != nil && !pt.hit.all && pt.cutAway(g.of) {
+		return
+	}
 	if c := g.parts[0]; pt.hit != nil {
 		if c.Kind == Inline {
 			c = c.block()
@@ -237,6 +240,9 @@ func (pt *painter) splitStack(g *splitPaint) {
 		pt.frame(c, func() { pt.hitRuns(c.Parent, g.of) })
 	}
 	if pt.hit == nil {
+		if s := g.of.Style; s.ClipShape != nil || len(s.ClipPath) > 0 {
+			defer pt.cutInline(g.of, false)()
+		}
 		defer pt.fadeInline(g.of)()
 	}
 	if g.ls != nil {

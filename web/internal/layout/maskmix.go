@@ -232,39 +232,55 @@ func masked(s *style.Style) bool {
 	return s != nil && (len(s.Mask) > 0 || s.ClipShape != nil || len(s.ClipPath) > 0)
 }
 
+// clipRefOf is inline box b with the box its clip-path goes by, its first
+// line's: one without size where it starts if blocks split it and there's
+// nothing before them. nil if it has none.
+func clipRefOf(b *Box) *Box {
+	c := *b
+	for _, ln := range b.on {
+		for i := range ln.Frags {
+			if f := &ln.Frags[i]; f.Kind == FragBox && f.Box == b {
+				if c.X, c.Y, c.W, c.H = f.X, f.Y, f.W, f.H; ln.Empty {
+					c.Y, c.H = ln.Y, 0
+				}
+				return &c
+			}
+		}
+	}
+	if p := b.block(); p != nil && len(b.on) == 0 && b.NoEnd {
+		c.X, c.Y, c.W, c.H = p.X, p.Y, 0, 0
+		return &c
+	}
+	return nil
+}
+
 // cutAway says whether the point that's hit is outside inline box b's
 // clip-path, whose reference box is its first line's.
 func (pt *painter) cutAway(b *Box) bool {
 	if len(b.Style.ClipPath) == 0 {
 		return false
 	}
-	for _, ln := range b.on {
-		for i := range ln.Frags {
-			if f := &ln.Frags[i]; f.Kind == FragBox && f.Box == b {
-				c := *b
-				c.X, c.Y, c.W, c.H = f.X, f.Y, f.W, f.H
-				var dx, dy float32
-				pt.frame(b, func() { dx, dy = pt.dx, pt.dy })
-				return clippedOff(&c, pt.hit.x-dx-c.X, pt.hit.y-dy-c.Y)
-			}
-		}
+	if c := clipRefOf(b); c != nil {
+		var dx, dy float32
+		pt.frame(b, func() { dx, dy = pt.dx, pt.dy })
+		return clippedOff(c, pt.hit.x-dx-c.X, pt.hit.y-dy-c.Y)
 	}
 	return false
 }
 
 // cutInline starts what inline box b's clip-path and mask do to what's
 // drawn till what it returns is called.
-func (pt *painter) cutInline(b *Box) func() {
+// (part: of its piece b, one of those blocks split it in: its mask alone.)
+func (pt *painter) cutInline(b *Box, part bool) func() {
+	if part && len(b.Style.Mask) == 0 {
+		return func() {}
+	}
 	var pieces []maskPiece
-	var first *Frag
 	for _, ln := range b.on {
 		for i := range ln.Frags {
 			f := &ln.Frags[i]
 			if f.Kind != FragBox || f.Box != b {
 				continue
-			}
-			if first == nil {
-				first = f
 			}
 			before, all := joined(f)
 			if all < f.W {
@@ -279,7 +295,7 @@ func (pt *painter) cutInline(b *Box) func() {
 			pieces = append(pieces, maskPiece{x: f.X - before, y: f.Y, w: all, h: f.H, cut: &[4]float32{f.X, f.Y, f.W, f.H}})
 		}
 	}
-	if len(pieces) == 0 {
+	if len(pieces) == 0 && clipRefOf(b) == nil {
 		return func() {}
 	}
 	l, s := pt.t.List, b.Style
@@ -297,20 +313,18 @@ func (pt *painter) cutInline(b *Box) func() {
 	ly := l.BeginLayer(render.Rect{})
 	mark := l.Mark()
 	pt.frame(b, func() {
-		if s.ClipShape != nil || len(s.ClipPath) > 0 {
+		if c := clipRefOf(b); c != nil && !part && (s.ClipShape != nil || len(s.ClipPath) > 0) {
 			// (its reference box is its first line's)
-			c := *b
-			c.X, c.Y, c.W, c.H = first.X, first.Y, first.W, first.H
 			k := pt.t.Scale
 			at := pt.dev(c.X, c.Y, 0, 0)
-			if x, y, w, h, r, ok := clipRect(&c); ok {
+			if x, y, w, h, r, ok := clipRect(c); ok {
 				l.PushClip(render.Clip{Rect: render.Rect{X: at.X + x*k, Y: at.Y + y*k, W: w * k, H: h * k}, Radius: r * k})
 				clips++
-			} else if cl, _ := svgClip(&c); cl != nil || s.ClipShape != nil {
-				push(pt.shapeMask(&c, at.X, at.Y, k))
+			} else if cl, _ := svgClip(c); cl != nil || s.ClipShape != nil {
+				push(pt.shapeMask(c, at.X, at.Y, k))
 			}
 		}
-		if len(s.Mask) > 0 {
+		if len(s.Mask) > 0 && len(pieces) > 0 && (part || !isPiece(b)) {
 			push(pt.mixedMask(b, pieces))
 		}
 	})
