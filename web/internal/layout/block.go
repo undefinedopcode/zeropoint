@@ -1929,6 +1929,10 @@ func place(b *Box, ox, oy float32) bool {
 		b.stirred = true
 	}
 	b.placed, b.px, b.py, b.pw, b.ph = true, b.X, b.Y, b.W, b.H
+	if again && b.plain {
+		slide(b)
+		return true
+	}
 	cbW := b.W - b.B[1] - b.B[3] - b.P[1] - b.P[3]
 	lines := func(ls []*Line, own bool) {
 		for _, ln := range ls {
@@ -1992,7 +1996,64 @@ func place(b *Box, ox, oy float32) bool {
 		}
 	}
 	kids(b)
+	if !again {
+		b.plain = plainIn(b)
+	}
 	return true
+}
+
+// plainIn says whether placing b, moved, needs only slide; and notes what of
+// what's in it is out of the flow.
+func plainIn(b *Box) bool {
+	plain := b.Marker == nil
+	for _, ln := range b.Lines {
+		plain = plain && !ln.shifts
+	}
+	var kids func(p *Box)
+	kids = func(p *Box) {
+		for _, c := range p.Children {
+			c.outside = isAbs(c)
+			plain = plain && !(p != b && c.outside) && (c.outside || c.Kind != Block || c.inPieces == nil)
+			if c.Kind == Inline && !c.outside {
+				kids(c)
+			}
+		}
+	}
+	kids(b)
+	return plain
+}
+
+// slide is place for what's in b, that's placed already and has only moved:
+// as it is for a box that's plain.
+func slide(b *Box) {
+	x, y := b.X, b.Y
+	for _, ln := range b.Lines {
+		lx, ly := ln.rx+x, ln.ry+y
+		for i := range ln.Frags {
+			f := &ln.Frags[i]
+			if f.Kind == FragAtomic {
+				f.Box.X, f.Box.Y = ln.rx+f.rx, ln.ry+f.ry
+				place(f.Box, x, y)
+			}
+			f.X, f.Y, f.Baseline = f.rx+lx, f.ry+ly, f.rb+ly
+		}
+		ln.X, ln.Y = lx, ly
+	}
+	slideKids(b, b)
+}
+
+func slideKids(b, p *Box) {
+	for _, c := range p.Children {
+		switch {
+		case c.outside: // (only noted: it's laid out after)
+			c.sx, c.sy = b.X+c.staticX, b.Y+c.staticY
+		case c.Kind == Block:
+			c.X, c.Y = c.rx, c.ry
+			place(c, b.X, b.Y)
+		case c.Kind == Inline:
+			slideKids(b, c)
+		}
+	}
 }
 
 // skips says whether b's contents are skipped: laid out, but not in its

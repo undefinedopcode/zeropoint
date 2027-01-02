@@ -61,6 +61,38 @@ const (
 
 // Box is a box in the box tree, and, after layout, where it is.
 type Box struct {
+	// What placing goes by comes first, together: moving one thing on a long
+	// page places all that's after it (place), and what's read of each box
+	// is best side by side.
+
+	Kind Kind
+	// placed: what's in it is in the document's coordinates (place), the
+	// box's border box then at px, py. rx, ry are X and Y as they were
+	// before, relative to the parent.
+	placed bool
+	// outside: it's out of the flow (isAbs), as it was when its parent was
+	// placed. plain: nothing in its lines, nor the blocks in it, is moved by
+	// inline boxes they're in.
+	outside, plain bool
+	// stirred: it, or something in it, was placed since the page's last
+	// frame (shift.go); slid: it was moved since, and what's in it with it.
+	stirred, slid bool
+	// X, Y, W, H are the border box, in the document after layout (relative
+	// to the parent's border box during it). Inline boxes have no rectangle
+	// of their own: their fragments are in their block's Lines.
+	X, Y, W, H             float32
+	px, py, pw, ph, rx, ry float32
+	rel                    [2]float32 // a relatively positioned box's offset
+	Children               []*Box
+	Lines                  []*Line // a block container's line boxes
+	// Marker is a list item's outside marker, laid out beside its first
+	// line.
+	Marker *Box
+	span   *spanZone // set if it spans the columns it's in (column-span: all)
+	// inPieces are the pieces of inline boxes it was split out of, those
+	// just before it.
+	inPieces []*Box
+
 	// eye is how far what's in it is scrolled, if it has a perspective:
 	// its origin stays where it is in the view (Eyes).
 	eye [2]float32
@@ -99,10 +131,8 @@ type Box struct {
 	// sub are a subgrid's tracks, columns and rows, from its parent
 	// grid's layout (nil: none given; see subgrid).
 	sub [2]*subgridTracks
-	// span is set if it spans the columns it's in (column-span: all);
-	// spanned, if something in it (not in columns of its own) does, and
-	// spans how much of its height that takes.
-	span    *spanZone
+	// spanned is set if something in it (not in columns of its own) spans
+	// its columns, and spans is how much of its height that takes.
 	spanned bool
 	spans   float32
 	// subLines is how many lines it was given in each (0: none).
@@ -124,10 +154,6 @@ type Box struct {
 	// flipped: turned over since it was laid out (flipBlock), so its
 	// style's top border is at its bottom.
 	flipped bool
-	// stirred: it, or something in it, was placed since the page's last
-	// frame (shift.go).
-	stirred bool
-	slid    bool // it was moved since, and what's in it with it
 	// lr: in a vertical-lr flow (which will be turned over).
 	lr bool
 	// vown, vprin: the root's own style and its used one with the
@@ -144,13 +170,11 @@ type Box struct {
 	// hidden: position-visibility hides it, as it was laid out.
 	hidden bool
 
-	Kind     Kind
-	Node     *dom.Node // the element or text node; nil for anonymous boxes
-	Style    *style.Style
-	Pseudo   string // before, after or marker for generated boxes
-	Alt      string // a generated box's alternative text (its style's ContentAlt)
-	Parent   *Box
-	Children []*Box
+	Node   *dom.Node // the element or text node; nil for anonymous boxes
+	Style  *style.Style
+	Pseudo string // before, after or marker for generated boxes
+	Alt    string // a generated box's alternative text (its style's ContentAlt)
+	Parent *Box
 
 	// Text is a Text box's text, as in the document.
 	Text string
@@ -158,9 +182,6 @@ type Box struct {
 	Replaced *Replaced
 	// Deco are the text decorations a Text box draws, from its ancestors.
 	Deco []Deco
-	// Marker is a list item's outside marker, laid out beside its first
-	// line.
-	Marker *Box
 	// NoStart and NoEnd mark the pieces of an inline box split around a
 	// block: the first has no end edge, the last no start edge.
 	NoStart, NoEnd bool
@@ -176,13 +197,8 @@ type Box struct {
 	// wbr: it's a <wbr>'s: a place to break the line, and nothing else.
 	wbr bool
 
-	// Layout results, in CSS pixels. X, Y, W, H are the border box, in
-	// the document after layout (relative to the parent's border box
-	// during it). Inline boxes have no rectangle of their own: their
-	// fragments are in their block's Lines.
-	X, Y, W, H float32
-	M, B, P    [4]float32 // used margins, borders and padding: top right bottom left
-	Lines      []*Line    // a block container's line boxes
+	// Layout results, in CSS pixels (and X, Y, W, H and Lines).
+	M, B, P [4]float32 // used margins, borders and padding: top right bottom left
 	// Baseline is the first line's baseline from the border box's top,
 	// and LastBaseline the last's; -1 when there are no lines.
 	Baseline, LastBaseline float32
@@ -243,13 +259,9 @@ type Box struct {
 	// passes says it passed on the height it's in to its percentage heights
 	// (quirks mode's): nothing else in it is to go by that height.
 	passes bool
-	rel    [2]float32 // a relatively positioned box's offset
 	relIn  [2]float32 // (relatively positioned) what its insets' percentages are of
 	// inInline are the inline elements a block was split out of.
 	inInline []*dom.Node
-	// inPieces are the pieces of inline boxes it was split out of, those
-	// just before it.
-	inPieces []*Box
 	// tg is a table's grid; coll a cell's collapsed borders.
 	tg   *tgrid
 	coll *cellSides
@@ -265,11 +277,6 @@ type Box struct {
 	made   *origin
 	kept   *kept
 	normal bool
-	// placed: what's in it is in the document's coordinates (place), the
-	// box's border box then at px, py. rx, ry are X and Y as they were
-	// before, relative to the parent.
-	placed                 bool
-	px, py, pw, ph, rx, ry float32
 	// Kept till it, or something in it, moves or is restyled (unseen):
 	// how far it paints (extentOf), how far its content reaches (far),
 	// whether there are layers in it (hasLayers). Where they are is from its

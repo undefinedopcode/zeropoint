@@ -79,6 +79,7 @@ type Frag struct {
 	// line, or an atomic inline's border box.
 	X, Y, W, H float32
 	Baseline   float32
+	rx, ry, rb float32      // X, Y and Baseline on the line, once it's placed
 	Glyphs     []text.Glyph // X relative to the fragment's
 	Text       string
 	// Src is where each rune of Text is in its box's text (UTF-16 units:
@@ -98,8 +99,6 @@ type Frag struct {
 	extra   bool    // painted in the place of what's hidden, not measured
 	look    *Box    // on a ::first-line, Box as it is there (or nil)
 	scale   float32 // text-fit: how much larger its font is than its style's (0: it isn't)
-
-	rx, ry, rb float32 // X, Y and Baseline on the line, once it's placed
 }
 
 // lm are a font's line metrics as browsers round them.
