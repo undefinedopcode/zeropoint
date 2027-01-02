@@ -324,6 +324,11 @@ type textWalk struct {
 	hidden, fixed bool
 	// last is the character before.
 	last rune
+	// from and to are, by what holds them, the nodes the range's start and
+	// end are in (rangeText): what's far from them isn't gone into. whole:
+	// all is all the same (tests).
+	from, to map[*dom.Node]*dom.Node
+	whole    bool
 }
 
 func (w *textWalk) add(it textItem) {
@@ -347,12 +352,89 @@ func (w *textWalk) ends(n *dom.Node, i int) {
 
 func (w *textWalk) children(n *dom.Node) {
 	i := 0
+	first, last := w.near(n)
+	on := first == nil
 	for k := n.FirstChild; k != nil; k = k.Next {
 		w.ends(n, i)
-		w.node(k)
-		i++
+		if on = on || k == first; on {
+			w.node(k)
+		}
+		if i++; k == last {
+			return // (nothing after it says anything of what's in the range)
+		}
 	}
 	w.ends(n, i)
+}
+
+// near is which of n's children a range's text goes by, if its ends are in
+// n: from the last block with text that's before its start to the first
+// that's after its end, as what's beyond a block with text has no say in
+// what of the white space, or the lines, after or before it there is. nil:
+// from the first, or to the last.
+func (w *textWalk) near(n *dom.Node) (first, last *dom.Node) {
+	if w.r == nil || w.whole || w.hidden || w.fixed {
+		return nil, nil
+	}
+	child := func(c *dom.Node, i int) (at, before *dom.Node) { // n's child i, and the one before it
+		for at = c.FirstChild; at != nil && i > 0; at, i = at.Next, i-1 {
+			before = at
+		}
+		return at, before
+	}
+	k := w.from[n]
+	if k != nil {
+		k = k.Prev
+	} else if w.r.SC == n {
+		_, k = child(n, w.r.SO)
+	}
+	for ; k != nil && first == nil; k = k.Prev {
+		if solid(k) {
+			first = k
+		}
+	}
+	if k = w.to[n]; k != nil {
+		k = k.Next
+	} else if w.r.EC == n {
+		if k, _ = child(n, w.r.EO); k != nil && w.r.EO == 0 {
+			k = k.Next // (an end before all there is goes by what's first: flush)
+		}
+	}
+	for ; k != nil && last == nil; k = k.Next {
+		if solid(k) {
+			last = k
+		}
+	}
+	return first, last
+}
+
+// solid says whether n is a block with text of its own that shows, that isn't
+// white space.
+func solid(n *dom.Node) bool {
+	if n.Type != dom.ElementNode || n.Namespace != "" || textless(n) {
+		return false
+	}
+	c := style.Of(n)
+	if c == nil || !blockLevel(c.Display.Kind) || c.Display.Kind == style.DisplayTable {
+		return false
+	}
+	var any func(n *dom.Node) bool
+	any = func(n *dom.Node) bool {
+		c := style.Of(n)
+		if c == nil || c.Display.Kind == style.DisplayNone || c.Display.Kind == style.DisplayContents || c.ContentVisibility == "hidden" || textless(n) || n.Namespace != "" || dom.Inert(n) || c.UserSelect == "none" {
+			return false
+		}
+		for k := n.FirstChild; k != nil; k = k.Next {
+			if k.Type == dom.TextNode {
+				if (c.Visibility == "" || c.Visibility == "visible") && strings.Trim(k.Data, " \t\r\n\f\u200b\u00ad") != "" && !skippedIn(n) {
+					return true
+				}
+			} else if k.Type == dom.ElementNode && any(k) {
+				return true
+			}
+		}
+		return false
+	}
+	return any(n)
 }
 
 // text adds a text node's.
@@ -406,8 +488,13 @@ func (w *textWalk) node(n *dom.Node) {
 		w.text(n)
 		return
 	case dom.ElementNode:
-	default:
-		w.ends(n, 0)
+	default: // (a comment: an end anywhere in it is where it is)
+		if w.r != nil && w.r.SC == n {
+			w.items = append(w.items, textItem{text: rangeStart})
+		}
+		if w.r != nil && w.r.EC == n {
+			w.items = append(w.items, textItem{text: rangeEnd})
+		}
 		return
 	}
 	c := style.Of(n)
@@ -532,7 +619,10 @@ func unselectable(c *style.Computed, was bool) bool {
 
 // rangeText is the text in r as it's rendered (a selection's: its styles
 // up to date).
-func rangeText(r *dom.Range) string {
+func rangeText(r *dom.Range) string { return rangeTextOf(r, false) }
+
+// rangeTextOf is rangeText; whole: found by all the text there is round it.
+func rangeTextOf(r *dom.Range, whole bool) string {
 	if r.SC == r.EC && r.SO == r.EO {
 		return ""
 	}
@@ -550,7 +640,14 @@ func rangeText(r *dom.Range) string {
 	if top == nil {
 		return ""
 	}
-	w := textWalk{r: r}
+	up := func(n *dom.Node) map[*dom.Node]*dom.Node {
+		m := map[*dom.Node]*dom.Node{}
+		for ; n != nil && n != top; n = n.Parent {
+			m[n.Parent] = n
+		}
+		return m
+	}
+	w := textWalk{r: r, whole: whole, from: up(r.SC), to: up(r.EC)}
 	if top.Type == dom.ElementNode {
 		if !rendered(top) {
 			return ""

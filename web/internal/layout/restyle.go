@@ -491,9 +491,11 @@ func boxKey(b *Box) swapKey {
 
 // paintOnly says whether two styles differ only in what painting reads.
 func paintOnly(a, b *style.Style) bool {
-	if a == b {
-		return true
-	}
+	return a == b || style.LooksApart(a, b) || paintOnlyPlain(a, b)
+}
+
+// paintOnlyPlain is paintOnly by comparing all there is to them.
+func paintOnlyPlain(a, b *style.Style) bool {
 	x, y := *a, *b
 	for _, s := range []*style.Style{&x, &y} {
 		s.Custom = nil

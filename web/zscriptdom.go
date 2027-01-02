@@ -1153,20 +1153,7 @@ func (e *scriptEnv) setupNode(node, chars *js.Object) {
 		if e.docOf(n) != e.docOf(o) || n.RootOf() != o.RootOf() {
 			return disconnectedPosition(n, o)
 		}
-		after := false
-		found := false
-		n.RootOf().Walk(func(x *dom.Node) bool {
-			if found {
-				return false
-			}
-			if x == n {
-				after, found = true, true
-			} else if x == o {
-				found = true
-			}
-			return true
-		})
-		if after {
+		if n.Precedes(o) {
 			return 4 // o follows
 		}
 		return 2

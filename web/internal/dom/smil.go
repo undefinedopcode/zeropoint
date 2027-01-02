@@ -203,12 +203,20 @@ func (n *Node) Precedes(m *Node) bool {
 	for a.HostParent() != b.HostParent() {
 		a, b = a.HostParent(), b.HostParent()
 	}
-	for x := a.Next; x != nil; x = x.Next {
-		if x == b {
+	if a.Parent != b.Parent || a == b { // (one's a shadow tree's: it has no siblings)
+		return false
+	}
+	// On from both at once: no further than the nearer end.
+	for x, y := a.Next, b.Next; ; x, y = x.Next, y.Next {
+		switch {
+		case x == b:
+			return true
+		case y == a, x == nil:
+			return false
+		case y == nil:
 			return true
 		}
 	}
-	return false
 }
 
 // Lookup is attribute name's value, and whether n has it.
