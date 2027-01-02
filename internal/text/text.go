@@ -580,7 +580,7 @@ func (s *System) shapeRuns(runes []rune, styles []Run, w Wrap, linesLeft int, mo
 		fm.letters = func(r rune, f *font.Face) *font.Face { return s.letterFace(rs.Family, r, f) }
 		in := shaping.Input{
 			Text: runes, RunStart: from, RunEnd: max(end, from), Direction: di.DirectionLTR,
-			Size: fixed.Int26_6(rs.Size*64 + 0.5), Language: s.lang, FontFeatures: s.features(rs.Features),
+			Size: st.sizeIn(rs.Size), Language: s.lang, FontFeatures: s.features(rs.Features),
 		}
 		if empty {
 			in.RunStart, in.RunEnd = 0, len(runes)
@@ -624,7 +624,7 @@ func (s *System) shapeRuns(runes []rune, styles []Run, w Wrap, linesLeft int, mo
 		for i := range runs {
 			if f := runs[i].Face; f != nil {
 				if k := s.sizeOf(f, rs.Adjust); k != 1 {
-					runs[i].Size = fixed.Int26_6(rs.Size*k*64 + 0.5)
+					runs[i].Size = st.sizeIn(rs.Size * k)
 				}
 			}
 			runs[i].FontFeatures = cjkFeatures(runs[i].Script, runs[i].FontFeatures)
@@ -653,13 +653,15 @@ func (s *System) shapeRuns(runes []rune, styles []Run, w Wrap, linesLeft int, mo
 			s.locs[run.Face.Font] = fm.FontLocation(run.Face.Font)
 		}
 		// go-text shapes at whole pixel sizes (it rounds up): exact text
-		// at a fractional size is shaped large and scaled down.
+		// at a fractional size is shaped large and scaled down. (And at
+		// any: letters' widths are then known to more than a 64th of a
+		// pixel, which in a line of them adds up.)
 		want := run.Size
-		if st.Exact && want&63 != 0 {
+		if st.Exact {
 			run.Size = fixed.I(1024)
 		}
 		out := s.shapeBeside(run, st.Before, st.After)
-		if run.Size != want {
+		if st.Exact {
 			scaleOutput(&out, want)
 		}
 		if upright(run) {
@@ -727,7 +729,7 @@ func (s *System) shapeRuns(runes []rune, styles []Run, w Wrap, linesLeft int, mo
 		}
 		// A cut line holds the runes up to where the cut began.
 		end := min(wl.NextLine-wl.Truncated, len(runes))
-		lines = append(lines, s.buildLine(wl.Line, runes, start, max(end, start), size, cfg.Truncator, tabs, turns, above, st.Tab, st.Dir))
+		lines = append(lines, s.buildLine(wl.Line, runes, start, max(end, start), size, cfg.Truncator, tabs, turns, above, st.Tab, st.Dir, st.Exact))
 		start = wl.NextLine
 		if done || wl.Truncated > 0 {
 			break
@@ -739,14 +741,25 @@ func (s *System) shapeRuns(runes []rune, styles []Run, w Wrap, linesLeft int, mo
 	return lines
 }
 
-// scaleOutput scales a shaped run to another size.
+// sizeIn is a size in 64ths of a pixel; exact text's is cut down to one, as
+// Chrome's is.
+func (st *Style) sizeIn(size float32) fixed.Int26_6 {
+	if st.Exact {
+		return fixed.Int26_6(size*64 + 1e-3)
+	}
+	return fixed.Int26_6(size*64 + 0.5)
+}
+
+// scaleOutput scales a shaped run to another size. Its glyphs' Width, which
+// nothing goes by, is then their advance as it is, not in 64ths: a float32's
+// bits (exactAdvance).
 func scaleOutput(o *shaping.Output, to fixed.Int26_6) {
 	from := float64(o.Size)
 	k := float64(to) / from
 	sc := func(v fixed.Int26_6) fixed.Int26_6 { return fixed.Int26_6(math.Round(float64(v) * k)) }
 	for i := range o.Glyphs {
 		g := &o.Glyphs[i]
-		g.Width, g.Height = sc(g.Width), sc(g.Height)
+		g.Width, g.Height = fixed.Int26_6(math.Float32bits(float32(float64(g.XAdvance)*k/64))), sc(g.Height)
 		g.XBearing, g.YBearing = sc(g.XBearing), sc(g.YBearing)
 		g.XAdvance, g.YAdvance, g.Advance = sc(g.XAdvance), sc(g.YAdvance), sc(g.Advance)
 		g.XOffset, g.YOffset = sc(g.XOffset), sc(g.YOffset)
@@ -756,6 +769,9 @@ func scaleOutput(o *shaping.Output, to fixed.Int26_6) {
 	o.GlyphBounds = shaping.Bounds{Ascent: sc(o.GlyphBounds.Ascent), Descent: sc(o.GlyphBounds.Descent), Gap: sc(o.GlyphBounds.Gap)}
 	o.Size = to
 }
+
+// exactAdvance is the advance of a glyph of a scaled run.
+func exactAdvance(g *shaping.Glyph) float32 { return math.Float32frombits(uint32(g.Width)) }
 
 // truncator is the shaped "…" a cut line ends with.
 func (s *System) truncator(face *font.Face, size fixed.Int26_6) shaping.Output {
@@ -770,7 +786,7 @@ func (s *System) truncator(face *font.Face, size fixed.Int26_6) shaping.Output {
 //
 // tabs marks the runes that were tabs, to be widened to the next stop of
 // tab spaces (the space's advance each).
-func (s *System) buildLine(wl shaping.Line, para []rune, start, end int, size fixed.Int26_6, trunc shaping.Output, tabs []bool, turns []uint8, above []float32, tab int, dir Dir) *Line {
+func (s *System) buildLine(wl shaping.Line, para []rune, start, end int, size fixed.Int26_6, trunc shaping.Output, tabs []bool, turns []uint8, above []float32, tab int, dir Dir, exact bool) *Line {
 	l := &Line{size: size, Runes: end - start}
 	order := visualOrder(wl, para, trunc, dir)
 	var pen float32
@@ -806,6 +822,9 @@ func (s *System) buildLine(wl shaping.Line, para []rune, start, end int, size fi
 				cluster = g.ClusterIndex - start
 			}
 			adv := f26(g.XAdvance)
+			if exact && !isTrunc && turn != turnUp {
+				adv = exactAdvance(&g)
+			}
 			if ci := g.ClusterIndex; inText && ci < len(tabs) && tabs[ci] && adv > 0 {
 				stop := adv * float32(tab) // the space's advance, tab times
 				adv = (float32(math.Floor(float64(pen/stop+1e-3)))+1)*stop - pen

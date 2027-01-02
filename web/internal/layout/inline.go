@@ -972,6 +972,13 @@ func (it *ifc) width(u int, x float32) float32 {
 	return 0
 }
 
+// up64 is a run of text's width as it's laid out: letters' widths aren't
+// rounded, but what they come to is, up to a 64th of a pixel (as Chrome's
+// are: where lines break goes by it).
+func up64(w float32) float32 {
+	return float32(math.Ceil(float64(w)*64-0.02)) / 64
+}
+
 // keptSpace says whether unit u is white space that's kept, though it may
 // hang.
 func (it *ifc) keptSpace(u int) bool {
@@ -1034,12 +1041,19 @@ func (it *ifc) breakLine(start int, avail, indent float32, minContent bool) line
 		content, first := false, true
 		cut, lastCut := float32(0), float32(0) // off the mark it ends with; and if it's at lastOpp
 		u := start
-		// Widths are in 64ths of a pixel, and as many as fit exactly (width:
-		// 4ch) can add up to a little more.
-		slack := float32(eps)
+		// (a 64th over is let by, as in Chrome: width: 4ch holds four)
+		const slack = 1.0/64 + 1e-3
+		in, x0 := int32(-1), x // the text it's in, and where that began
 		for ; u < n && end < 0; u++ {
 			un := it.units[u]
-			slack = max(eps, min(1.0/16, float32(u-start+1)/128))
+			if i := int32(un.it); i != in || un.kind != uRune {
+				if in >= 0 {
+					x = x0 + up64(x-x0)
+				}
+				if in, x0 = i, x; un.kind != uRune || it.items[un.it].kind != itText {
+					in = -1
+				}
+			}
 			if un.kind == uBreak {
 				if off := it.atEnd(start, u); x-trail > avail+slack && lastOpp > start && (trail > 0 || x-off > avail+slack) {
 					end, cut = lastOpp, lastCut
@@ -1137,7 +1151,16 @@ func (it *ifc) rangeWidth(lr lineRange, indent float32, kept bool) float32 {
 	first := true
 	x += indent
 	var trail float32
+	in, x0 := int32(-1), x // the text it's in, and where that began
 	for u := lr.from; u < lr.to; u++ {
+		if un := it.units[u]; int32(un.it) != in || un.kind != uRune {
+			if in >= 0 {
+				x = x0 + up64(x-x0)
+			}
+			if in, x0 = int32(un.it), x; un.kind != uRune || it.items[un.it].kind != itText {
+				in = -1
+			}
+		}
 		w := it.width(u, x)
 		if it.units[u].kind == uRune && it.items[it.units[u].it].box.wbr {
 			continue
@@ -1156,6 +1179,9 @@ func (it *ifc) rangeWidth(lr lineRange, indent float32, kept bool) float32 {
 		}
 	}
 	end, _ := it.again(lr.to)
+	if in >= 0 {
+		x = x0 + up64(x-trail-x0) + trail
+	}
 	return x - trail - lr.cut + it.hangEnd(lr.from, lr.to) + end
 }
 
@@ -1680,9 +1706,21 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 	var trail float32 // what hangs at the end
 	hasContent := lr.forced
 	brk, brkX, brkBox := -1, float32(0), 0 // the forced break: its unit, where it is, what it's in
+	rounded := func() {                    // (the last piece, if it's text, is whole)
+		if n := len(pieces); n > 0 && pieces[n-1].kind == FragText && !pieces[n-1].oof {
+			p := &pieces[n-1]
+			if d := up64(p.w) - p.w; d > 0 {
+				ws[len(ws)-1] += d
+				p.w, x = p.w+d, x+d
+			}
+		}
+	}
 	for u := lr.from; u < lr.to; u++ {
 		un := it.units[u]
 		in := &it.items[un.it]
+		if n := len(pieces); un.kind != uRune || n > 0 && pieces[n-1].item != int(un.it) {
+			rounded()
+		}
 		switch un.kind {
 		case uBreak:
 			brk, brkX, brkBox = u, x, cur
@@ -1792,6 +1830,7 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 				ws = append(ws, w)
 				pieces[n-1].ws = ws[len(ws)-len(pieces[n-1].ws)-1:]
 			} else {
+				rounded()
 				ws = append(ws, w)
 				pieces = append(pieces, linePiece{kind: FragText, box: cur, item: int(un.it), a: int(un.r), b: int(un.r) + 1,
 					ws: ws[len(ws)-1:], x: x, w: w, trail: u >= tail})
@@ -1801,6 +1840,7 @@ func (l *Layout) buildLine(it *ifc, lr lineRange, open []int, avail, indent floa
 			x += w
 		}
 	}
+	rounded()
 	var stillOpen []int
 	for bi := cur; bi > 0; bi = boxes[bi].parent {
 		stillOpen = append([]int{boxes[bi].item}, stillOpen...)
