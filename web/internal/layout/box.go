@@ -225,6 +225,7 @@ type Box struct {
 	topAlone     mstrut // top, without its own bottom margin if that collapses through it
 	selfCollapse bool
 	ifc          *ifc    // inline content, kept between layouts of one tree
+	texted       uint32  // the layout that last had that (Memo.round)
 	staticLine   *Line   // the line a positioned box in inline content was on
 	lineX        float32 // and where on it
 	staticBelow  bool    // or below it (a block after inline content)

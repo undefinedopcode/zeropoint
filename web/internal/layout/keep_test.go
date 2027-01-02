@@ -79,6 +79,9 @@ func TestKeptBoxes(t *testing.T) {
 		seeds = n
 	}
 	reused, bad, lates := 0, 0, 0
+	defer func(n int) { resizeAgain = n }(resizeAgain)
+	kept := 0
+	resizeAgain = 1 // (text kept from one layout to the next, too)
 	for seed := from; seed < from+seeds && bad < 5; seed++ {
 		p := &randPage{r: rand.New(rand.NewPCG(uint64(seed), 2))}
 		ask := rand.New(rand.NewPCG(uint64(seed), 9))
@@ -185,6 +188,9 @@ func TestKeptBoxes(t *testing.T) {
 			fl := &Layout{Text: sys, Images: images}
 			fresh := fl.Run(buildFor(fl, doc, nil, env, nil), vw, vh)
 			reused += memo.reused
+			if len(memo.resizing.text) > 0 {
+				kept++
+			}
 			// Some of the time it's only asked where a few things are, and
 			// what's late is left so for the steps that follow.
 			if asked = late && ask.IntN(2) == 0; asked {
@@ -261,7 +267,10 @@ func TestKeptBoxes(t *testing.T) {
 	if reused < seeds*30 {
 		t.Errorf("only %d boxes kept", reused)
 	}
-	t.Logf("%d boxes kept, %d pages left late", reused, lates)
+	if kept == 0 {
+		t.Error("no text kept")
+	}
+	t.Logf("%d boxes kept, %d pages left late, %d with their text kept", reused, lates, kept)
 }
 
 func nameOf(n *dom.Node) string {

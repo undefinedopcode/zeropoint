@@ -96,6 +96,7 @@ type Layout struct {
 	laying bool
 	whole  int
 	ifcs   []*Box
+	again  int // blocks whose text an earlier layout had too (resizing)
 	lms    map[*style.Style]lm
 	marks  map[markKey]*emphasisMark
 	sizes  map[*Box]int
@@ -262,7 +263,11 @@ func (l *Layout) Run(root *Box, w, h float32) *Page {
 		l.signed = true
 		defer func() { l.signed = false }()
 	}
+	l.again = 0
 	defer func() {
+		if l.laying && l.Memo != nil {
+			l.Memo.resizing.had(l.again)
+		}
 		if l.laying && !l.turned && l.Memo.keepsText(l.ifcs) {
 			l.ifcs = nil
 			return

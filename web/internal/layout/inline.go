@@ -442,6 +442,14 @@ func (it *ifc) room(b *Box, self bool) {
 }
 
 func (l *Layout) ifcOf(b *Box, self bool) *ifc {
+	if m := l.Memo; m != nil && l.laying {
+		if r := uint32(m.round); b.texted != r {
+			if b.texted != 0 {
+				l.again++
+			}
+			b.texted = r
+		}
+	}
 	if b.ifc != nil && b.ifc.self == self && b.ifc.sig == b.sig {
 		return b.ifc
 	}

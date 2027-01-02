@@ -65,3 +65,45 @@ func TestLateLayers(t *testing.T) {
 		}
 	}
 }
+
+// The text of blocks laid out again and again is kept from one layout to the
+// next, and let go of once they aren't.
+func TestTextKeptWhilePanelMoves(t *testing.T) {
+	env := css.Env{Width: 600, Height: 500, Scale: 1}
+	doc, err := dom.ParseString(`<div id=p>` + strings.Repeat("<p>some words that go on for more than a line of it, or may</p>", 80) + `</div><div id=q>x</div>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := style.New(env)
+	st.LoadDocument(doc, nil, nil)
+	doc.Styles = st
+	st.Track = true
+	memo := NewMemo()
+	lay := func(id, s string) int {
+		doc.ByID(id).SetAttr("style", s)
+		st.Compute(doc)
+		page := (&Layout{Text: sys, Memo: memo, Late: true}).Lay(doc, nil, env, nil, 600, 500)
+		fl := &Layout{Text: sys}
+		if s := Differ(page, fl.Run(buildFor(fl, doc, nil, env, nil), 600, 500), 0.001); s != "" {
+			t.Error(s)
+		}
+		return len(memo.resizing.text)
+	}
+	lay("p", "")
+	if n := lay("p", "width:300px"); n > 0 {
+		t.Errorf("the text of %d blocks kept at the first change", n)
+	}
+	n := 0
+	for i := range 6 {
+		n = lay("p", fmt.Sprintf("width:%dpx", 290-7*i))
+	}
+	if n < 80 {
+		t.Errorf("the text of %d blocks kept, moving", n)
+	}
+	for i := range resizeStill + 2 {
+		n = lay("q", fmt.Sprintf("height:%dpx", 20+i))
+	}
+	if n > 0 {
+		t.Errorf("the text of %d blocks kept, still", n)
+	}
+}

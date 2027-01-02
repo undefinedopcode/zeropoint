@@ -77,8 +77,10 @@ func (m *Memo) Reset() {
 // changes from one to the next (a window being dragged): the inline content
 // of blocks (ifc), its text shaped and where it can break found, neither of
 // which goes by the width. It's a lot to keep, so it goes once the width
-// stays.
+// stays. So it is while a page changes how wide part of it is (a panel
+// sliding out): one layout after another has much of the same text again.
 type resizing struct {
+	runs  int // layouts one after another with much of the same text
 	vw    float32
 	moves int // the layouts it changed at, and those since that it didn't
 	still int
@@ -87,10 +89,14 @@ type resizing struct {
 }
 
 const (
+	resizeRuns  = 3
 	resizeMoves = 2       // changes that are a drag, not a window maximized
 	resizeStill = 8       // (a page with containers is laid out some times over)
 	resizeRunes = 400_000 // the most text kept: some 100 bytes each
 )
+
+// resizeAgain is how many blocks' text is much (fewer, in tests).
+var resizeAgain = 64
 
 // lay is told of a layout in a viewport vw wide.
 func (r *resizing) lay(vw float32) {
@@ -100,6 +106,16 @@ func (r *resizing) lay(vw float32) {
 	} else if r.still++; r.still >= resizeStill {
 		r.moves = 0
 		r.drop()
+	}
+}
+
+// had is told how many blocks a layout had the text of that have been laid
+// out before, as they are.
+func (r *resizing) had(n int) {
+	if n < resizeAgain {
+		r.runs = 0
+	} else if r.runs++; r.runs >= resizeRuns {
+		r.still = 0
 	}
 }
 
@@ -113,7 +129,7 @@ func (r *resizing) drop() {
 // keepsText says whether bs, the boxes a layout made inline content of,
 // have it for the next, too.
 func (m *Memo) keepsText(bs []*Box) bool {
-	if m == nil || m.resizing.moves < resizeMoves {
+	if m == nil || m.resizing.moves < resizeMoves && m.resizing.runs < resizeRuns {
 		return false
 	}
 	r := &m.resizing
