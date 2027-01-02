@@ -65,3 +65,78 @@ func TestHaloChip(t *testing.T) {
 		t.Fatal("classic chip changed")
 	}
 }
+
+// over is a drawn on b.
+func over(a, b Color) Color { return b.Mix(a.WithAlpha(1), a.A) }
+
+// TestHaloReads: words read on every surface Halo draws, and each layer
+// stands off the one under it, in its own colors and in others'.
+func TestHaloReads(t *testing.T) {
+	for name, th := range map[string]*Theme{"dark": &DarkTheme, "light": &LightTheme} {
+		panel := over(haloPanelBg(th), th.Window)
+		for what, c := range map[string][2]Color{
+			"text, window": {th.Text, th.Window}, "text, button": {th.Text, haloRaised(th)}, "text, field": {th.Text, haloWell(th)},
+			"text, panel": {th.Text, panel}, "dim, window": {th.TextDim, th.Window}, "dim, card": {th.TextDim, th.Surface},
+			"dim, sidebar": {th.TextDim, th.Titlebar}, "dim, panel": {th.TextDim, panel}, "link, card": {haloOnTint(th), th.Surface},
+			"selected, top": {haloOnTint(th), haloTint(th)}, "selected, bottom": {haloOnTint(th), haloTintTo(th)},
+			"primary": {th.OnAccent(), th.Accent},
+		} {
+			if got := c[0].Contrast(c[1]); got < 4.5 {
+				t.Errorf("%s: %s: contrast %.2f", name, what, got)
+			}
+		}
+	}
+	for name, th := range map[string]Theme{"dark": DarkTheme, "light": LightTheme,
+		"classic dark": ClassicDarkTheme.WithLook(LookZeropoint), "gnome dark": LookGnome.Theme(true).WithLook(LookZeropoint)} {
+		card, face := GroupBox(&th).style.Background, haloRaised(&th)
+		if c := card.Contrast(th.Window); c < 1.05 {
+			t.Errorf("%s: a card on the window: contrast %.3f", name, c)
+		}
+		if face.luminance() <= card.luminance() || haloWell(&th).luminance() >= card.luminance() {
+			t.Errorf("%s: a button isn't lighter than its card, or a field not darker", name)
+		}
+	}
+}
+
+// TestGradientStates: a state style that changes only Background fills
+// flat; one that changes both ends keeps the gradient, and both fade.
+func TestGradientStates(t *testing.T) {
+	th := DarkTheme
+	red := Hex("#ff0000")
+	h := newHarness(t, Col(Button(&th, "a", "A"), Button(&th, "b", "B").Hover(func(s *Style) { s.Background = red }), Button(&th, "c", "C").Bg(red)))
+	if c := h.node("c"); c.style.BgGradient || c.style.Background != red {
+		t.Fatalf("Bg left a gradient: %+v", c.style)
+	}
+	a, b := h.node("a"), h.node("b")
+	h.over(a)
+	h.paint()
+	h.now = h.now.Add(th.Transition / 2)
+	h.paint()
+	rest, to := haloRaisedTo(&th), a.style.BackgroundTo
+	if !a.style.BgGradient || to == rest || a.bgTo.cur == rest || a.bgTo.cur == to {
+		t.Fatalf("half way to hovered: bottom %v, from %v to %v", a.bgTo.cur, rest, to)
+	}
+	h.frame()
+	if a.bgTo.cur != to {
+		t.Fatalf("hovered: bottom %v, want %v", a.bgTo.cur, to)
+	}
+	h.over(b)
+	h.frame()
+	if b.style.Background != red || b.bgTo.to != red {
+		t.Fatalf("an app's hover: %v to %v, want red", b.style.Background, b.bgTo.to)
+	}
+}
+
+// TestOnPaper: on a page, empty fields are white and the rest is as it was.
+func TestOnPaper(t *testing.T) {
+	th := LightTheme
+	if e := OnPaper(&th, TextInput(&th, "i", "")); e.style.Background != white {
+		t.Fatalf("field %v", e.style.Background)
+	}
+	if e := OnPaper(&th, Checkbox(&th, "c", "", false)); e.kids[0].style.Background != white {
+		t.Fatalf("check box %v", e.kids[0].style.Background)
+	}
+	if e := OnPaper(&th, Checkbox(&th, "c", "", true)); !e.kids[0].style.BgGradient {
+		t.Fatal("a ticked box lost its face")
+	}
+}

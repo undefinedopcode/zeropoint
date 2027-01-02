@@ -73,6 +73,9 @@ func Checkbox(t *Theme, id, label string, checked bool) *El {
 	mark := Icon(IconCheck, sp.check-2).Fg(t.OnAccent()).Opacity(markOp).Scale(0.6 + 0.4*markOp).Transition(t.Transition)
 	box := Row(mark).W(Px(sp.check)).H(Px(sp.check)).Shrink(0).Radius(sp.checkRadius).Justify(Center).Align(Center).
 		Bg(boxBg).Border(1, boxBorder).Transition(t.Transition).widget("checkbox-box")
+	if sp.halo {
+		haloMark(t, box, checked)
+	}
 	return toggleRow(t, id, label, checked, box).widget("checkbox")
 }
 
@@ -119,6 +122,13 @@ func switchTrack(t *Theme, on, small bool) *El {
 		Translate(x, 0).Transition(t.Transition).widget("switch-knob")
 	sw := Row(k).W(Px(w)).H(Px(h)).Shrink(0).Radius(h / 2).Padding(pad).Align(Center).
 		Bg(track).Transition(t.Transition).widget("switch-track")
+	if sp.halo {
+		k.style.Shadows = haloKnob(t)
+		if on {
+			haloLit(sw, t.Accent).Border(0, Transparent)
+		}
+		sw.style.Shadows = haloSink(t)
+	}
 	if sp.hollowOff && !on {
 		// Fluent's off: an outline, its knob dark.
 		sw.Bg(Transparent).Border(1, t.TextDim).Padding(pad - 1)
@@ -175,7 +185,9 @@ func RadioGroup(t *Theme, id string, options []Option, value string) *El {
 			W(Px(size)).H(Px(size)).Shrink(0).Radius(size/2).Justify(Center).Align(Center).
 			Bg(t.Sunken()).Border(1, ring).Transition(t.Transition).
 			widget("radio-mark")
-		if on {
+		if t.spec().halo {
+			haloMark(t, mark, on)
+		} else if on {
 			mark.Bg(t.Accent)
 		}
 		label := Col(Text(o.Label))
@@ -252,7 +264,7 @@ func selectMenu(e *El) *El {
 	menu := Menu(t)
 	var rows []*El
 	for _, o := range e.options {
-		tick := Icon(IconCheck, 14).Fg(t.Accent)
+		tick := Icon(IconCheck, 14).Fg(tickColor(t))
 		if o.Value != e.optValue {
 			tick.Opacity(0)
 		}
@@ -327,8 +339,8 @@ func slider(t *Theme, id string, value, lo, hi, step float64, vertical bool) *El
 	if halo { // a white knob on a tinted track
 		rest, track = haloTrack(t), 6
 		k = Col().W(Px(20)).H(Px(20)).Shrink(0).Radius(10).Bg(white).Border(0.5, black.WithAlpha(0.08)).
-			Shadow(Shadow{Y: 1, Blur: 4, Color: black.WithAlpha(0.25)}).
 			Active(func(s *Style) { s.Scale = 1.12 }).Transition(t.Transition).widget("slider-knob")
+		k.style.Shadows = haloKnob(t)
 	}
 	if mac {
 		m := macM(t)
@@ -410,6 +422,9 @@ func NumberInput(t *Theme, id string, value, lo, hi, step float64) *El {
 	steps := Col(btn(1, IconChevronUp), btn(-1, IconChevronDown)).Shrink(0)
 	e := Row(in, steps).Align(Stretch).Shrink(0).Radius(t.ControlRadius).Bg(t.Sunken()).
 		Border(1, t.Border).Transition(t.Transition).FocusWithin(t.focusRing).Clip()
+	if t.spec().halo {
+		haloField(t, e)
+	}
 	e.numField, e.theme = in, t
 	return e.widget("number-input")
 }

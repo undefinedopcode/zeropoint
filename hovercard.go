@@ -111,6 +111,9 @@ func (n *node) syncHoverCard(e *El) {
 // HoverCardPanel is the usual look for a hover card's content: a
 // surface with a border, a shadow and room inside.
 func HoverCardPanel(t *Theme, kids ...*El) *El {
+	if t.spec().halo {
+		return haloPanel(t, Col(kids...).Gap(6).Padding(12).MaxW(Px(360))).Radius(12).widget("hover-card")
+	}
 	return Col(kids...).Gap(6).Padding(12).MaxW(Px(360)).Bg(t.Surface).Border(1, t.Border).Radius(10).
 		Shadow(Shadow{Y: 8, Blur: 28, Color: Hex("#000000").WithAlpha(0.45)}).widget("hover-card")
 }

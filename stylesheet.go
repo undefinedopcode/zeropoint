@@ -910,7 +910,7 @@ func (n *node) cascade(matched []*compiledRule) Style {
 	for _, r := range matched {
 		if !r.state {
 			for _, f := range r.apply {
-				f(&s)
+				s.apply(f)
 			}
 		}
 	}
@@ -926,7 +926,7 @@ func (n *node) cascade(matched []*compiledRule) Style {
 	apply := func(fs []func(*Style), from, to int, on bool) {
 		if on {
 			for _, f := range fs[from:to] {
-				f(&s)
+				s.apply(f)
 			}
 		}
 	}
@@ -937,7 +937,7 @@ func (n *node) cascade(matched []*compiledRule) Style {
 	for _, r := range matched {
 		if r.state && r.sel.parts[len(r.sel.parts)-1].state&states != 0 {
 			for _, f := range r.apply {
-				f(&s)
+				s.apply(f)
 			}
 		}
 	}

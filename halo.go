@@ -1,82 +1,284 @@
 package zeropoint
 
-// Halo, zeropoint's own look (LookZeropoint): controls are faces raised
-// on a hairline edge and a light shadow, set on tinted tracks; the
-// focused one glows in the accent; a selection is tinted with the accent,
-// its words in a deeper (or, dark, lighter) accent.
+// Halo, zeropoint's own look (LookZeropoint), is lit from above. What's
+// raised (a button, a card) is lighter than what it's on, with a bright
+// top edge and a shadow below; what's sunken (a field, a track) is darker,
+// with a shadow inside its top edge; what floats (a menu, a dialog) is
+// translucent over a blur, with a deep shadow. The accent's controls glow
+// faintly in it, and so does whatever has the focus; a selection is tinted
+// with the accent, its words in a deeper (or, dark, lighter) accent.
+//
+// Everything here comes from the theme's own colors, so a desktop's or a
+// color scheme's are lit the same way.
 
-// haloRaised is a raised face's color: a button's, the chosen segment's.
-// Light, the surface (white); dark, a step lighter than it.
+// haloCardR is a card's (GroupBox's) corner radius.
+const haloCardR = 14
+
+// haloRaised is a raised face's color at its top: a button's, the chosen
+// segment's.
 func haloRaised(t *Theme) Color {
 	if t.IsLight() {
-		return t.Surface
+		return t.Surface.Mix(white, 0.9)
 	}
-	return t.Surface.Mix(white, 0.08)
+	return t.Surface.Mix(white, 0.12)
+}
+
+// haloRaisedTo is a raised face's color at its bottom.
+func haloRaisedTo(t *Theme) Color {
+	if t.IsLight() {
+		return t.Surface.Mix(white, 0.45)
+	}
+	return t.Surface.Mix(white, 0.06)
 }
 
 // haloEdge is the hairline round a raised face.
 func haloEdge(t *Theme) Color {
 	if t.IsLight() {
-		return t.Text.WithAlpha(0.1)
+		return t.Text.WithAlpha(0.13)
 	}
 	return t.Text.WithAlpha(0.09)
 }
 
-// haloLift is a raised face's shadow: a pixel's drop.
-func haloLift(t *Theme) Shadow {
+// haloLift are a raised face's shadows: one where it meets what it's on,
+// a softer one below, and (dark) the light on its top edge.
+func haloLift(t *Theme) []Shadow {
 	if t.IsLight() {
-		return Shadow{Y: 1, Blur: 2, Color: t.Text.WithAlpha(0.07)}
+		return []Shadow{
+			{Y: 1, Blur: 2, Color: t.Text.WithAlpha(0.1)},
+			{Y: 3, Blur: 6, Spread: -2, Color: t.Text.WithAlpha(0.12)},
+		}
 	}
-	return Shadow{Y: 1, Blur: 2, Color: black.WithAlpha(0.45)}
+	return []Shadow{
+		{Y: 1, Blur: 2, Color: black.WithAlpha(0.35)},
+		{Y: 3, Blur: 7, Spread: -2, Color: black.WithAlpha(0.3)},
+		{Y: 1, Color: white.WithAlpha(0.1), Inset: true},
+	}
 }
 
-// haloPop is a floating panel's shadow: a menu's, a dialog's.
-func haloPop(t *Theme) Shadow {
+// haloSink are a sunken box's shadows: a field's, a track's, a pressed
+// button's.
+func haloSink(t *Theme) []Shadow {
 	if t.IsLight() {
-		return Shadow{Y: 18, Blur: 40, Spread: -12, Color: t.Text.WithAlpha(0.24)}
+		return []Shadow{{Y: 1, Blur: 3, Color: t.Text.WithAlpha(0.14), Inset: true}}
 	}
-	return Shadow{Y: 20, Blur: 44, Spread: -12, Color: black.WithAlpha(0.7)}
+	return []Shadow{{Y: 1, Blur: 3, Color: black.WithAlpha(0.45), Inset: true}}
+}
+
+// haloKnob are a white knob's shadows: a switch's, a slider's.
+func haloKnob(t *Theme) []Shadow {
+	a := float32(0.2)
+	if !t.IsLight() {
+		a = 0.45
+	}
+	return []Shadow{{Y: 1, Blur: 2, Color: black.WithAlpha(a)}, {Y: 3, Blur: 7, Spread: -1, Color: black.WithAlpha(a)}}
+}
+
+// haloPop are a floating panel's shadows: a menu's, a dialog's.
+func haloPop(t *Theme) []Shadow {
+	if t.IsLight() {
+		return []Shadow{
+			{Y: 2, Blur: 6, Color: t.Text.WithAlpha(0.1)},
+			{Y: 22, Blur: 48, Spread: -12, Color: t.Text.WithAlpha(0.34)},
+		}
+	}
+	return []Shadow{
+		{Y: 2, Blur: 6, Color: black.WithAlpha(0.32)},
+		{Y: 24, Blur: 52, Spread: -12, Color: black.WithAlpha(0.75)},
+		{Y: 1, Color: white.WithAlpha(0.08), Inset: true},
+	}
+}
+
+// haloPanelBg is a floating panel's background: see-through, over a blur.
+func haloPanelBg(t *Theme) Color {
+	if t.IsLight() {
+		return t.Surface.Mix(white, 0.6).WithAlpha(0.86)
+	}
+	return t.Surface.Mix(white, 0.03).WithAlpha(0.86)
+}
+
+// haloPanel styles e as a floating panel (its radius is its own).
+func haloPanel(t *Theme, e *El) *El {
+	e.Bg(haloPanelBg(t)).BackdropBlur(18).Border(1, haloEdge(t))
+	e.style.Shadows = haloPop(t)
+	return e
+}
+
+// haloCard styles e as a card set on the window: the surface's color, a
+// faint edge and a wide soft shadow.
+func haloCard(t *Theme, e *El) *El {
+	e.Bg(t.Surface).Radius(haloCardR)
+	if t.IsLight() {
+		e.Border(1, t.Text.WithAlpha(0.07))
+		e.style.Shadows = []Shadow{
+			{Y: 1, Blur: 2, Color: t.Text.WithAlpha(0.06)},
+			{Y: 6, Blur: 16, Spread: -6, Color: t.Text.WithAlpha(0.13)},
+		}
+		return e
+	}
+	e.Border(1, t.Text.WithAlpha(0.05))
+	e.style.Shadows = []Shadow{
+		{Y: 1, Blur: 2, Color: black.WithAlpha(0.25)},
+		{Y: 10, Blur: 22, Spread: -8, Color: black.WithAlpha(0.4)},
+		{Y: 1, Color: white.WithAlpha(0.05), Inset: true},
+	}
+	return e
+}
+
+// haloWell is a sunken box's color: a field's, an empty check box's.
+func haloWell(t *Theme) Color {
+	if t.IsLight() {
+		return t.Surface.Mix(t.Text, 0.05)
+	}
+	return t.Window.Mix(black, 0.14)
+}
+
+// haloWellEdge is the hairline round a sunken box.
+func haloWellEdge(t *Theme) Color { return t.Text.WithAlpha(0.18) }
+
+// haloField styles e as a sunken box: a text field's, a check box's. Its
+// edge is firmer under the pointer.
+func haloField(t *Theme, e *El) *El {
+	e.Bg(haloWell(t)).Border(1, haloWellEdge(t)).
+		Hover(func(s *Style) { s.BorderColor = t.Text.WithAlpha(0.3) })
+	e.style.Shadows = haloSink(t)
+	return e
 }
 
 // haloTrack is a track's tint, under a slider's or a segmented
 // control's: the text's color, faint.
-func haloTrack(t *Theme) Color {
+func haloTrack(t *Theme) Color { return t.Text.WithAlpha(0.09) }
+
+// haloGrooveBg is the color of a groove raised faces sit in (a segmented
+// control's, tabs'): in the dark, darker than what it's on, so they stand
+// out of it.
+func haloGrooveBg(t *Theme) Color {
 	if t.IsLight() {
-		return t.Text.WithAlpha(0.08)
+		return haloTrack(t)
 	}
-	return t.Text.WithAlpha(0.09)
+	return black.WithAlpha(0.24)
 }
 
-// haloTint is a selection's background: the surface tinted with the
-// accent.
+// haloGroove styles e as such a groove.
+func haloGroove(t *Theme, e *El) *El {
+	e.Bg(haloGrooveBg(t))
+	e.style.Shadows = haloSink(t)
+	return e
+}
+
+// haloTint is a selection's background at its top: the surface tinted
+// with the accent.
 func haloTint(t *Theme) Color {
 	if t.IsLight() {
-		return t.Surface.Mix(t.Accent, 0.11)
+		return t.Surface.Mix(t.Accent, 0.16)
+	}
+	return t.Surface.Mix(t.Accent, 0.27)
+}
+
+// haloTintTo is a selection's background at its bottom.
+func haloTintTo(t *Theme) Color {
+	if t.IsLight() {
+		return t.Surface.Mix(t.Accent, 0.23)
 	}
 	return t.Surface.Mix(t.Accent, 0.2)
 }
 
+// haloSelect styles e as selected: a row, a chip that's on.
+func haloSelect(t *Theme, e *El) *El {
+	hi := float32(0.5)
+	if !t.IsLight() {
+		hi = 0.07
+	}
+	e.BgGradient(haloTint(t), haloTintTo(t))
+	e.style.Shadows = []Shadow{{Y: 1, Color: white.WithAlpha(hi), Inset: true}}
+	return e
+}
+
 // haloOnTint is the color of words on haloTint: the accent, deeper (or,
-// dark, lighter) to read on it.
+// dark, lighter) to read on it. Links are in it too.
 func haloOnTint(t *Theme) Color {
 	if t.IsLight() {
-		return t.Accent.Mix(black, 0.15)
+		return t.Accent.Mix(black, 0.25)
 	}
-	return t.Accent.Mix(white, 0.45)
+	return t.Accent.Mix(white, 0.62)
 }
 
 // haloGlow is the focus glow round a control.
 func haloGlow(t *Theme) Shadow {
-	return Shadow{Spread: 3, Color: t.Accent.WithAlpha(0.3)}
+	return Shadow{Spread: 3, Color: t.Accent.WithAlpha(0.34)}
 }
 
-// haloFace styles e as a raised face (a button, a Select): the raised
-// color on a hairline edge, lifted, darker under the pointer and
-// pressed.
+// haloRaise styles e as a raised face that doesn't answer the pointer:
+// the chosen segment, the active tab.
+func haloRaise(t *Theme, e *El) *El {
+	e.BgGradient(haloRaised(t), haloRaisedTo(t)).Border(1, haloEdge(t))
+	e.style.Shadows = haloLift(t)
+	return e
+}
+
+// haloFace styles e as a raised face to press (a button, a Select):
+// brighter under the pointer (or, light, darker), sunken while pressed.
 func haloFace(t *Theme, e *El) *El {
-	face := haloRaised(t)
-	e.Bg(face).Border(1, haloEdge(t)).Shadow(haloLift(t)).
-		Hover(func(s *Style) { s.Background = face.Mix(t.Text, 0.05) }).
-		Active(func(s *Style) { s.Background = face.Mix(t.Text, 0.1) })
+	top, bottom := haloRaised(t), haloRaisedTo(t)
+	over, press := t.Text, t.Text
+	a, b := float32(0.06), float32(0.09)
+	if !t.IsLight() {
+		press, b = black, 0.18
+	}
+	return haloRaise(t, e).
+		Hover(func(s *Style) { s.Background, s.BackgroundTo = top.Mix(over, a), bottom.Mix(over, a) }).
+		Active(func(s *Style) {
+			s.Background, s.BackgroundTo = bottom.Mix(press, b), bottom.Mix(press, b)
+			s.Shadows = haloSink(t)
+		})
+}
+
+// haloLit styles e as an accent control: c (the accent, a danger's red)
+// lit from above, casting a little of itself below.
+func haloLit(e *El, c Color) *El {
+	e.BgGradient(c.Mix(white, 0.07), c.Mix(black, 0.07)).Border(1, c.Mix(black, 0.1))
+	e.style.Shadows = []Shadow{
+		{Y: 1, Blur: 2, Color: black.WithAlpha(0.25)},
+		{Y: 5, Blur: 12, Spread: -3, Color: c.WithAlpha(0.5)},
+		{Y: 1, Color: white.WithAlpha(0.25), Inset: true},
+	}
+	return e
+}
+
+// haloPress has e, haloLit in c, answer the pointer: deeper under it,
+// sunken while pressed.
+func haloPress(e *El, c Color) *El {
+	return e.
+		Hover(func(s *Style) { s.Background, s.BackgroundTo = c.Mix(black, 0.05), c.Mix(black, 0.17) }).
+		Active(func(s *Style) {
+			s.Background, s.BackgroundTo = c.Mix(black, 0.22), c.Mix(black, 0.18)
+			s.Shadows = []Shadow{{Y: 1, Blur: 3, Color: black.WithAlpha(0.35), Inset: true}}
+		})
+}
+
+// haloMark styles a check box's or radio button's box.
+func haloMark(t *Theme, e *El, on bool) *El {
+	if !on {
+		return haloField(t, e)
+	}
+	haloLit(e, t.Accent)
+	e.style.Shadows = e.style.Shadows[:1] // (too small to glow)
+	return e
+}
+
+// OnPaper has e (and what's in it) be as on a white page: an empty field
+// or check box stays white there, as a page's are, where Halo's grey, meant
+// for its own cards, would look disabled. For a web page's form controls.
+func OnPaper(t *Theme, e *El) *El {
+	if !t.spec().halo || !t.IsLight() {
+		return e
+	}
+	if well := haloWell(t); !e.style.BgGradient && e.style.Background == well {
+		e.style.Background = white
+	}
+	for _, k := range e.kids {
+		if k != nil {
+			OnPaper(t, k)
+		}
+	}
 	return e
 }

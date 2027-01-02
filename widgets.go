@@ -41,10 +41,7 @@ func PrimaryButton(t *Theme, id, label string) *El {
 		return macDefault(t, Button(t, id, label)).widget("primary")
 	}
 	if t.spec().halo { // the accent, deeper under the pointer
-		return Button(t, id, label).Bg(t.Accent).Border(1, t.Accent).Fg(t.OnAccent()).
-			Hover(func(s *Style) { s.Background = t.Accent.Mix(black, 0.12) }).
-			Active(func(s *Style) { s.Background = t.Accent.Mix(black, 0.2) }).
-			widget("primary")
+		return haloPress(haloLit(Button(t, id, label), t.Accent), t.Accent).Fg(t.OnAccent()).widget("primary")
 	}
 	return Button(t, id, label).Bg(t.Accent).Border(1, t.Accent.Mix(Hex("#ffffff"), 0.15)).
 		Fg(t.OnAccent()).
@@ -66,10 +63,7 @@ func DangerButton(t *Theme, id, label string) *El {
 	}
 	if t.spec().halo {
 		red := Hex("#d02f35")
-		return Button(t, id, label).Bg(red).Border(1, red).Fg(white).
-			Hover(func(s *Style) { s.Background = red.Mix(black, 0.12) }).
-			Active(func(s *Style) { s.Background = red.Mix(black, 0.2) }).
-			widget("danger")
+		return haloPress(haloLit(Button(t, id, label), red), red).Fg(white).widget("danger")
 	}
 	return Button(t, id, label).Bg(t.Danger).Border(1, t.Danger.Mix(Hex("#ffffff"), 0.15)).
 		Fg(Hex("#ffffff")).
@@ -86,7 +80,11 @@ func DangerButton(t *Theme, id, label string) *El {
 // Link is clickable text in the accent color, underlined under the
 // pointer; it sends Click{ID: id}.
 func Link(t *Theme, id, text string) *El {
-	return Text(text).ID(id).Fg(t.Accent).Cursor(CursorPointer).
+	fg := t.Accent
+	if t.spec().halo {
+		fg = haloOnTint(t) // (the accent's own is for shapes)
+	}
+	return Text(text).ID(id).Fg(fg).Cursor(CursorPointer).
 		Hover(func(s *Style) { s.Underline = true }).
 		widget("link")
 }
@@ -144,7 +142,7 @@ func SplitPushButton(t *Theme, id, label string, open bool, menu *El) *El {
 	div := Col().W(Px(1)).Bg(line).Margin(7, 0).Shrink(0)
 	e := Row(main, div, arrow).Align(Stretch).Shrink(0).Radius(r).Bg(face).Border(1, t.Border)
 	if sp.halo {
-		e.Border(1, haloEdge(t)).Shadow(haloLift(t))
+		haloRaise(t, e)
 	} else if sp.filled {
 		e.Bg(t.fill(0.1)).Border(1, Transparent)
 	}
@@ -180,7 +178,7 @@ func Stepper(t *Theme, id string, value, lo, hi, step float64) *El {
 		Gap(2).Align(Center).Padding(3).Radius(t.ControlRadius + 1).Shrink(0).Self(Start).
 		Transition(t.Transition).FocusVisible(t.focusRing)
 	if t.spec().halo {
-		e.Bg(haloTrack(t)).Border(1, Transparent)
+		haloGroove(t, e).Border(1, Transparent)
 	} else {
 		e.Bg(t.Sunken()).Border(1, t.Border)
 	}
@@ -302,7 +300,11 @@ func Modal(t *Theme, id string, open bool, dialog *El) *El {
 		box.Bg(fill).Border(1, edge).Radius(22).Padding(20, 16, 16, 16).
 			Shadow(Shadow{Y: 10, Blur: 36, Color: black.WithAlpha(0.25)})
 	case t.spec().halo:
-		box.Border(1, haloEdge(t)).Radius(16).Shadow(haloPop(t))
+		haloPanel(t, box).Radius(16)
+		veil = black.WithAlpha(0.4)
+		if t.IsLight() {
+			veil = t.Text.WithAlpha(0.24)
+		}
 	default:
 		box.Shadow(Shadow{Y: 12, Blur: 40, Color: Hex("#000000").WithAlpha(0.45)})
 	}
@@ -372,6 +374,8 @@ func fieldBox(t *Theme, id string) *El {
 	case sp.filled:
 		e.Bg(t.fill(0.08)).Border(1, Transparent)
 		e.Focused(t.focusRing)
+	case sp.halo:
+		haloField(t, e).Focused(t.focusRing)
 	default:
 		e.Hover(func(s *Style) { s.BorderColor = t.Raise(t.Border, 0.15) })
 		e.Focused(t.focusRing)

@@ -38,6 +38,9 @@ func Chip(t *Theme, c ChipSpec) *El {
 	e := Row().Gap(5).Align(Center).H(Px(24)).Padding(0, 10).Radius(12).Shrink(0).
 		Fg(fg).Bg(bg).Border(1, border).Transition(t.Transition).widget("chip")
 	if halo {
+		if c.On {
+			haloSelect(t, e)
+		}
 		e.Gap(6).H(Px(28)).Padding(0, 12).Radius(14)
 	}
 	if c.On && c.Toggle {
@@ -103,6 +106,9 @@ func TokenInput(t *Theme, id string, tokens []string, text, placeholder string) 
 	spec := &tokenSpec{id: id, tokens: tokens}
 	box := Row().ID(id).Wrap().Gap(4).Align(Center).Padding(3, 4).MinH(Px(32)).
 		Radius(t.ControlRadius).Bg(t.Surface).Border(1, t.Border).Transition(t.Transition).FocusWithin(t.focusRing)
+	if t.spec().halo {
+		haloField(t, box)
+	}
 	for i, tok := range tokens {
 		c := Chip(t, ChipSpec{ID: id + "\x00" + strconv.Itoa(i), Label: tok, Removable: true}).Key("tok." + tok)
 		x := c.kids[len(c.kids)-1]

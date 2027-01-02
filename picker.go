@@ -36,6 +36,9 @@ func ColorPicker(t *Theme, id string, c Color, swatches ...Color) *El {
 func ColorWell(t *Theme, id string, c Color, open bool, swatches ...Color) *El {
 	panel := Col(ColorPicker(t, id, c, swatches...)).Padding(12).Bg(t.Surface).Border(1, t.Border).Radius(10).
 		Shadow(Shadow{Y: 6, Blur: 24, Color: Hex("#000000").WithAlpha(0.4)})
+	if t.spec().halo {
+		haloPanel(t, panel).Radius(12)
+	}
 	if t.spec().mac && macM(t).flatFace { // Tahoe's: a capsule of the color, in the controls' fill
 		return Row(Col().Grow(1).Radius(10).Bg(c)).ID(id).Focusable().W(Px(48)).H(Px(24)).Padding(2).
 			Radius(12).Bg(macControlFill(t)).Cursor(CursorDefault).

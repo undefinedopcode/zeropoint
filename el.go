@@ -36,6 +36,9 @@ type El struct {
 	// defaults); what the app sets afterwards is told apart by comparing.
 	// The base* counts are how many state functions are the widget's.
 	base                             Style
+	// clipRoom is how far past its edges (across, and up and down) Clip
+	// lets its children paint: for their shadows.
+	clipRoom                         [2]float32
 	baseHover, baseActive, baseFocus int
 	classes                          []string
 	hover                            []func(*Style)
@@ -501,7 +504,17 @@ func (e *El) Invisible(on bool) *El {
 	return e
 }
 func (e *El) Clip() *El      { e.style.Clip = true; return e }
-func (e *El) Bg(c Color) *El { e.style.Background = c; return e }
+
+// clipShadows is Clip for a row of buttons: it cuts off what overflows
+// at its ends, and leaves room for their shadows.
+func (e *El) clipShadows() *El {
+	e.clipRoom = [2]float32{4, 16}
+	return e.Clip()
+}
+func (e *El) Bg(c Color) *El {
+	e.style.Background, e.style.BgGradient = c, false
+	return e
+}
 func (e *El) Fg(c Color) *El { e.style.Foreground = c; return e }
 
 // Opacity fades the element. An element with children fades as a group
@@ -569,8 +582,9 @@ func (e *El) Radii(tl, tr, br, bl float32) *El { e.style.Radius = [4]float32{tl,
 
 // Shadow adds a box shadow.
 // BgGradient fills the background with a gradient from top to bottom:
-// a control lit from above. (Background is top; a state style changing
-// Background moves only the top: set both, or BackgroundTo too.)
+// a control lit from above. Background is top and BackgroundTo bottom: a
+// state style that changes both keeps the gradient; one that changes only
+// Background fills with that color alone, as Bg does.
 func (e *El) BgGradient(top, bottom Color) *El {
 	e.style.Background, e.style.BackgroundTo, e.style.BgGradient = top, bottom, true
 	return e

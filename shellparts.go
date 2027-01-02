@@ -231,7 +231,7 @@ func itemKey(it ToolbarItem, i int) string {
 // The row's and items' sizes come back as Sized events for s.Event.
 func OverflowToolbar(t *Theme, s *ToolbarState, items ...ToolbarItem) *El {
 	keep := s.shown(items)
-	row := Row().ID(s.ID).ReportSize().Gap(toolbarGap).Align(Center).Grow(1).Shrink(1).Basis(Px(0)).MinW(Px(0)).Clip()
+	row := Row().ID(s.ID).ReportSize().Gap(toolbarGap).Align(Center).Grow(1).Shrink(1).Basis(Px(0)).MinW(Px(0)).clipShadows()
 	var menu []*El
 	for i, it := range items {
 		if !keep[i] {

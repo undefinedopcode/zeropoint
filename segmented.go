@@ -73,9 +73,8 @@ func Segmented(t *Theme, id string, options []Option, value string) *El {
 	box := Stack(hi, segs).Key(id).Padding(2).Radius(t.ControlRadius+1).
 		Bg(t.Sunken()).Border(1, t.Border).Shrink(0).Self(Start).widget("segmented")
 	if t.spec().halo { // a raised face on a tinted track
-		face.Bg(haloRaised(t)).Border(1, haloEdge(t))
-		face.style.Shadows = []Shadow{haloLift(t)}
-		box.Padding(3).Radius(t.ControlRadius+2).Bg(haloTrack(t)).Border(0, Transparent)
+		haloRaise(t, face)
+		haloGroove(t, box).Padding(3).Radius(t.ControlRadius+2).Border(0, Transparent)
 	}
 	return box
 }

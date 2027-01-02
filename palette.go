@@ -132,6 +132,9 @@ func Palette(t *Theme, id string, open bool, p PaletteSpec) *El {
 		BlockClicks().TrapFocus(open).Translate(0, ty).Scale(k).Transition(d).
 		Enter(func(s *Style) { s.TranslateY, s.Scale = -8, 0.98 }).
 		widget("palette")
+	if t.spec().halo {
+		haloPanel(t, box).Radius(14)
+	}
 	box.cancel = id
 	return Col(box).ID(id+".backdrop").Align(Center).Padding(72, 24, 24, 24).
 		Bg(Hex("#000000").WithAlpha(0.25)).Opacity(op).Inert(!open).Transition(d).

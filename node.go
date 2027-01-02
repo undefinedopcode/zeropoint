@@ -50,6 +50,7 @@ type node struct {
 	abs   render.Rect // physical pixels, from the last paint
 
 	bg, border, fg colorAnim
+	bgTo           colorAnim // the background's bottom (Style.bottom)
 	opacity        floatAnim
 	shadows        shadowAnim
 	bw, dim        floatAnim    // the border's drawn width, Dim
@@ -357,6 +358,9 @@ type frameCtx struct {
 	// into glassList (the window's own list, not a popup's).
 	glass     bool
 	glassList *render.List
+	// popup: painting into a popup's own surface, where there's nothing
+	// behind to blur (El.BackdropBlur).
+	popup bool
 
 	sheet   *compiledSheet // the window's style sheet, if any
 	anc     []*node        // ancestors of the node being restyled, root first
@@ -384,39 +388,39 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 		s = n.el.style
 		if n.hovered {
 			for _, f := range n.el.hover {
-				f(&s)
+				s.apply(f)
 			}
 		}
 		if n.active {
 			for _, f := range n.el.active {
-				f(&s)
+				s.apply(f)
 			}
 		}
 		if n.focused {
 			for _, f := range n.el.focus {
-				f(&s)
+				s.apply(f)
 			}
 		}
 	}
 	if n.focusIn {
 		for _, f := range n.el.focusIn {
-			f(&s)
+			s.apply(f)
 		}
 	}
 	if n.focused && c.focusVisible {
 		for _, f := range n.el.focusVis {
-			f(&s)
+			s.apply(f)
 		}
 	}
 	if c.inactive {
 		for _, f := range n.el.inactive {
-			f(&s)
+			s.apply(f)
 		}
 	}
 	shown := in.shown || n.focused && c.focusVisible
 	if shown {
 		for _, f := range n.el.focusShown {
-			f(&s)
+			s.apply(f)
 		}
 	}
 	group := in.group
@@ -425,7 +429,7 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 	}
 	if group {
 		for _, f := range n.el.groupHover {
-			f(&s)
+			s.apply(f)
 		}
 	}
 	if s.Foreground.A == 0 {
@@ -459,6 +463,7 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 			f(&e)
 		}
 		n.bg.target(e.Background, 0, c.now)
+		n.bgTo.target(e.bottom(), 0, c.now)
 		n.border.target(e.BorderColor, 0, c.now)
 		n.fg.target(e.Foreground, 0, c.now)
 		n.opacity.target(e.Opacity, 0, c.now)
@@ -485,6 +490,7 @@ func (n *node) restyle(c *frameCtx, in inherited) {
 	}
 	n.fresh = false
 	n.bg.target(s.Background, s.Transition, c.now)
+	n.bgTo.target(s.bottom(), s.Transition, c.now)
 	n.shadows.target(s.Shadows, s.Transition, c.now)
 	n.bw.target(s.BorderWidth, s.Transition, c.now)
 	n.dim.target(s.Dim, s.Transition, c.now)
@@ -599,6 +605,7 @@ func (n *node) animate(now time.Time, relayout *bool) bool {
 		}
 	}
 	running = n.bg.step(now) || running
+	running = n.bgTo.step(now) || running
 	running = n.border.step(now) || running
 	running = n.fg.step(now) || running
 	running = n.opacity.step(now) || running
@@ -925,6 +932,9 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 		if s.Glass != GlassNone && s.GlassFallback.A > 0 && !(c.glass && l == c.glassList && !c.ghost) {
 			fill = s.GlassFallback // (no glass: solid)
 		}
+		if c.popup && s.BackdropBlur > 0 && fill.A > 0 && c.win != nil && c.win.theme.spec().halo {
+			fill.A = 1 // what's behind would show through sharp
+		}
 		if n.term != nil && n.el.termOpacitySet {
 			fill.A = 0 // the terminal draws its default background itself, at its opacity (BgOpacity)
 		}
@@ -936,8 +946,8 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 			q.Border, q.Border2, q.Border3 = s.BorderStops[0].r(), s.BorderStops[1].r(), s.BorderStops[2].r()
 			q.BorderStops, q.BorderAngle = s.BorderStopN, s.BorderAngle
 		}
-		if s.BgGradient {
-			q.Fill2, q.FillGrad = s.BackgroundTo.r(), true
+		if s.BgGradient || n.bgTo.cur != n.bg.cur { // (fading to or from one, too)
+			q.Fill2, q.FillGrad = n.bgTo.cur.r(), true
 		}
 		l.AddQuad(q)
 	}
@@ -1043,8 +1053,9 @@ func (n *node) paintBox(l *render.List, c *frameCtx, ox, oy, opacity float32) {
 
 	clip := s.Clip || n.el.role == roleScroll
 	if clip {
+		mx, my := n.el.clipRoom[0]*sc-bw, n.el.clipRoom[1]*sc-bw
 		l.PushClip(render.Clip{
-			Rect:   render.Rect{X: r.X + bw, Y: r.Y + bw, W: r.W - 2*bw, H: r.H - 2*bw},
+			Rect:   render.Rect{X: r.X - mx, Y: r.Y - my, W: r.W + 2*mx, H: r.H + 2*my},
 			Radius: max(0, max(radii[0], radii[1])-bw),
 		})
 	}

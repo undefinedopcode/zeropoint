@@ -13,6 +13,9 @@ func GroupBox(t *Theme, kids ...*El) *El {
 	if t.spec().mac {
 		return e.Bg(macGroupFill(t)).Border(0.5, macGroupEdge(t)).Radius(macM(t).groupR)
 	}
+	if t.spec().halo {
+		return haloCard(t, e)
+	}
 	return e.Bg(t.Sunken()).Border(1, t.Border).Radius(t.Radius)
 }
 

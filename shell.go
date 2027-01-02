@@ -333,7 +333,7 @@ func Shell(t *Theme, n Nav, o ShellOpts, content *El) *El {
 			// app's El is left alone.)
 			tb := *o.Toolbar
 			tb.style.Shrink, tb.style.Grow = 0, 1
-			r.Kids(Row(&tb).Grow(1).Shrink(1).MinW(Px(0)).Clip())
+			r.Kids(Row(&tb).Grow(1).Shrink(1).MinW(Px(0)).clipShadows())
 		default:
 			r.Kids(Spacer())
 		}

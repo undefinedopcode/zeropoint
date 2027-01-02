@@ -48,7 +48,7 @@ func listTab(t *Theme, strip string, tb Tab, active, compact bool, row float32) 
 	}
 	e := Row().Key(tb.Key).ID(tb.Key).Align(Center).Radius(8).Shrink(0).Cursor(CursorPointer).Transition(t.Transition).HoverGroup()
 	if active {
-		e.Bg(haloRaised(t)).Border(1, haloEdge(t)).Shadow(haloLift(t))
+		haloRaise(t, e)
 	} else {
 		e.Border(1, Transparent).Hover(func(s *Style) { s.Background = t.Hover })
 	}

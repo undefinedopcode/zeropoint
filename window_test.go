@@ -1040,17 +1040,27 @@ func TestPopoverInPopup(t *testing.T) {
 	// ...and drawn into the popup's list, inside its shadow margin.
 	panel := false
 	for _, q := range ps.list.Quads {
-		if q.Rect.X == popupMargin*sc && q.Rect.Y == popupMargin*sc && q.Rect.W == root.abs.W {
+		if q.Rect.X == float32(ps.room)*sc && q.Rect.Y == float32(ps.room)*sc && q.Rect.W == root.abs.W {
 			panel = true
 		}
+	}
+	// Its shadows fit in that margin, and its panel's solid: a popup has
+	// nothing behind it to blur.
+	for _, sh := range haloPop(&DarkTheme) {
+		if !sh.Inset && float32(ps.room) < sh.Y+sh.Blur+sh.Spread {
+			t.Fatalf("%d px round the popup, for a shadow %+v", ps.room, sh)
+		}
+	}
+	if q := ps.list.Quads[0]; q.Fill.A != 1 {
+		t.Fatalf("the popup's panel is see-through: %v", q.Fill)
 	}
 	if !panel || len(ps.list.Glyphs) == 0 {
 		t.Fatalf("popup list: panel %v, %d glyphs", panel, len(ps.list.Glyphs))
 	}
 	// Pointer events from the popup hit its items.
 	item := h.node("open")
-	ix := (item.abs.X+item.abs.W/2)/sc - (m + float32(px) - popupMargin)
-	iy := (item.abs.Y+item.abs.H/2)/sc - (m + float32(py) - popupMargin)
+	ix := (item.abs.X+item.abs.W/2)/sc - (m + float32(px) - float32(ps.room))
+	iy := (item.abs.Y+item.abs.H/2)/sc - (m + float32(py) - float32(ps.room))
 	h.w.handle(platform.PopupEvent{Popup: fp, Event: platform.PointerEvent{Kind: platform.PointerLeave}})
 	h.w.handle(platform.PopupEvent{Popup: fp, Event: platform.PointerEvent{Kind: platform.PointerEnter, X: ix, Y: iy}})
 	h.frame()

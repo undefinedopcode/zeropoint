@@ -40,6 +40,9 @@ func SearchBar(t *Theme, id, query string, st TermSearch, caseSensitive bool) *E
 		IconButton(t, id+".close", IconClose).Tooltip("Close (Escape)"),
 	).Gap(6).Align(Center).Padding(6, 8, 6, 12).Bg(t.Surface).Border(1, t.Border).Radius(10).
 		Shadow(Shadow{Y: 4, Blur: 16, Color: Hex("#000000").WithAlpha(0.35)})
+	if t.spec().halo {
+		haloPanel(t, bar).Radius(12)
+	}
 	bar.cancel = id + ".close"
 	return bar.widget("search-bar")
 }
