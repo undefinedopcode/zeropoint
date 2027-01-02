@@ -748,7 +748,7 @@ func (pt *painter) popClip() {
 // its blocks and lines: a positioned box, or one that makes a stacking
 // context.
 func layer(b *Box) bool {
-	return (b.Kind == Block || b.Kind == Atomic) && b.Style.Positioned() || makesContext(b)
+	return (b.Kind == Block || b.Kind == Atomic) && b.Style.Positioned() || makesContext(b) || splitLayer(b) != nil
 }
 
 // zApplies says whether b's z-index counts: a positioned box's, or a
@@ -875,7 +875,7 @@ func (pg *Page) cutsOff(b *Box) bool {
 func (pt *painter) stacking(b *Box) {
 	pt.come(b)
 	if b.Kind == Inline {
-		pt.inlineStack(b)
+		pt.inlineStack(b, false)
 		return
 	}
 	if pt.hit != nil && len(pt.pg.Unhit) > 0 && !b.Anonymous && b != pt.pg.Root {
@@ -962,7 +962,7 @@ func (pt *painter) stackingIn(b *Box) {
 		was = pt.hit.node
 	}
 	for _, c := range ls.neg {
-		pt.stacking(c)
+		pt.layerIn(ls, c)
 	}
 	if h := pt.hit; h != nil && h.node != was {
 		h.neg, h.negIn = h.node, b
@@ -1056,19 +1056,32 @@ func (pt *painter) above(ls *layers) {
 		pt.layerDone(i)
 	}
 	for i, c := range ls.pos {
-		pt.stacking(c)
+		pt.layerIn(ls, c)
 		pt.layerDone(len(ls.mid) + i)
 	}
 }
 
 func (pt *painter) midLayer(ls *layers, i int, c *Box) {
-	pt.come(c)
-	if ls.whole[i] || c.Kind == Inline {
-		pt.stacking(c)
+	if ls.whole[i] || c.Kind == Inline || ls.splits[c] != nil {
+		pt.layerIn(ls, c)
 		return
 	}
-	// Positioned with z-index auto: painted whole, as if it were a
-	// stacking context, but what's positioned in it is this one's.
+	pt.atomicLayer(c)
+}
+
+// layerIn paints layer c of ls whole.
+func (pt *painter) layerIn(ls *layers, c *Box) {
+	if g := ls.splits[c]; g != nil {
+		pt.splitStack(g)
+		return
+	}
+	pt.stacking(c)
+}
+
+// atomicLayer paints c, positioned with z-index auto: whole, as if it were
+// a stacking context, but what's positioned in it is that of what it's in.
+func (pt *painter) atomicLayer(c *Box) {
+	pt.come(c)
 	if pt.culls && !pt.inReach(c) || pt.gone(c) {
 		return
 	}
@@ -1147,7 +1160,8 @@ func (pt *painter) topBox(n *dom.Node) *Box {
 // content, at 0, and above.
 type layers struct {
 	neg, mid, pos []*Box
-	whole         []bool // which of mid make stacking contexts
+	whole         []bool               // which of mid make stacking contexts
+	splits        map[*Box]*splitPaint // (by their first parts)
 }
 
 // layersOf is b's layers, kept till a restyle changes what's a layer, or
@@ -1158,13 +1172,13 @@ func (pt *painter) layersOf(b *Box) *layers {
 		return ls
 	}
 	ls := &layers{}
-	pt.collect(b, &ls.neg, &ls.mid, &ls.pos)
-	for _, l := range [][]*Box{ls.neg, ls.pos} {
-		sort.SliceStable(l, func(i, j int) bool { return zOf(l[i]) < zOf(l[j]) })
-	}
-	ls.whole = make([]bool, len(ls.mid))
-	for i, c := range ls.mid {
-		ls.whole[i] = makesContext(c)
+	c := collector{pt: pt, split: map[*dom.Node]*splitPaint{}}
+	c.collect(b, ls)
+	ls.sort()
+	for _, g := range c.split {
+		if g.ls != nil {
+			g.ls.sort()
+		}
 	}
 	if keep {
 		if pt.pg.orders == nil {
@@ -1175,32 +1189,72 @@ func (pt *painter) layersOf(b *Box) *layers {
 	return ls
 }
 
+func (ls *layers) sort() {
+	for _, l := range [][]*Box{ls.neg, ls.pos} {
+		sort.SliceStable(l, func(i, j int) bool { return ls.zOf(l[i]) < ls.zOf(l[j]) })
+	}
+	ls.whole = make([]bool, len(ls.mid))
+	for i, c := range ls.mid {
+		ls.whole[i] = ls.splits[c] == nil && makesContext(c)
+	}
+}
+
+// zOf is the z-index of layer c, one of ls.
+func (ls *layers) zOf(c *Box) int {
+	if g := ls.splits[c]; g != nil {
+		return zOf(g.of)
+	}
+	return zOf(c)
+}
+
+// put adds c at z.
+func (ls *layers) put(c *Box, z int) {
+	switch {
+	case z < 0:
+		ls.neg = append(ls.neg, c)
+	case z == 0:
+		ls.mid = append(ls.mid, c)
+	default:
+		ls.pos = append(ls.pos, c)
+	}
+}
+
+// collector finds the layers in a stacking context.
+type collector struct {
+	pt    *painter
+	split map[*dom.Node]*splitPaint // the inline layers that blocks split
+}
+
 // collect sorts the layers in a stacking context by z-index: those below
 // its content, those at 0 (in the document's order), those above.
-func (pt *painter) collect(b *Box, neg, mid, pos *[]*Box) {
+func (cl *collector) collect(b *Box, ls *layers) {
+	pt := cl.pt
 	visit := func(c *Box) {
 		if c.Node != nil && pt.topBox(c.Node) == c {
 			return // (painted last: root)
 		}
 		if !layer(c) {
 			if hasLayers(c) || noCull {
-				pt.collect(c, neg, mid, pos)
+				cl.collect(c, ls)
 			}
 			return
 		}
+		ls := ls
+		if in := splitLayer(c); in != nil {
+			var g *splitPaint
+			if g, ls = cl.splitOf(in, ls); !c.Style.Positioned() && !makesContext(c) {
+				g.add(c, ls)
+				cl.collect(c, g.inner(ls))
+				return
+			}
+			ls = g.inner(ls)
+		}
 		if !makesContext(c) {
-			*mid = append(*mid, c)
-			pt.collect(c, neg, mid, pos)
+			ls.mid = append(ls.mid, c)
+			cl.collect(c, ls)
 			return
 		}
-		switch z := zOf(c); {
-		case z < 0:
-			*neg = append(*neg, c)
-		case z == 0:
-			*mid = append(*mid, c)
-		default:
-			*pos = append(*pos, c)
-		}
+		ls.put(c, zOf(c))
 	}
 	lines, in := b.Lines, (*Box)(nil)
 	if b.Kind == Inline {
@@ -1209,10 +1263,13 @@ func (pt *painter) collect(b *Box, neg, mid, pos *[]*Box) {
 	if skips(b) {
 		return
 	}
-	if some, shown := pt.onLines(lines, in); some {
+	if some, shown := pt.onLines(lines, in, b.Anonymous && holdsPiece(b)); some {
 		// In the document's order, with the positioned inline boxes.
-		var walk func(kids []*Box)
-		walk = func(kids []*Box) {
+		var walk func(kids []*Box, ls *layers)
+		walk = func(kids []*Box, to *layers) {
+			was := ls
+			ls = to
+			defer func() { ls = was }()
 			for _, c := range kids {
 				switch c.Kind {
 				case Block:
@@ -1222,24 +1279,25 @@ func (pt *painter) collect(b *Box, neg, mid, pos *[]*Box) {
 						visit(c)
 					}
 				case Inline:
-					if inlineLayer(c) && len(c.on) > 0 {
-						switch z := zOf(c); {
-						case z < 0:
-							*neg = append(*neg, c)
-						case z == 0:
-							*mid = append(*mid, c)
-						default:
-							*pos = append(*pos, c)
+					if inlineLayer(c) && c.Node != nil && (c.NoStart || c.NoEnd) { // (one of those blocks split it in)
+						g, in := cl.splitOf(c, ls)
+						if len(c.on) > 0 {
+							g.add(c, in)
 						}
+						walk(c.Children, g.inner(in))
+						continue
+					}
+					if inlineLayer(c) && len(c.on) > 0 {
+						ls.put(c, zOf(c))
 						if inlineContext(c) {
 							continue // (what's in it is its)
 						}
 					}
-					walk(c.Children)
+					walk(c.Children, ls)
 				}
 			}
 		}
-		walk(b.Children)
+		walk(b.Children, ls)
 		return
 	}
 	eachBlock(b, visit)
@@ -1373,10 +1431,16 @@ func (pt *painter) flow(b *Box) {
 
 func (pt *painter) blockBackgrounds(b *Box) {
 	if pt.hit != nil && !(pt.culls && b.spansOf(pt.pg).plain()) {
-		for _, r := range splitRuns(b) { // (a line of the inline element's, across all of b)
-			if s := style.Of(r.n); s != nil && !s.Hidden() && s.PointerEvents != "none" {
-				pt.record(r.x, r.y, r.w, r.h, r.n, nil)
+		// (Like b's own lines, under what's under it if they are its own.)
+		if h := pt.hit; h.every || h.negIn != b || h.node != h.neg || !splitAlone(b) {
+			if h.negIn == b && h.node == h.neg {
+				for _, r := range splitRuns(b) { // (b's own lines, where an inline layer's under it)
+					if r.on != nil && (inlineLayer(r.on) || inlineOver(r.on) != nil) {
+						pt.record(r.x, r.y, r.w, r.h, hitFor(b), b)
+					}
+				}
 			}
+			pt.hitRuns(b, nil)
 		}
 	}
 	pt.nearKids(b, func(c *Box) {
@@ -1400,6 +1464,21 @@ func (pt *painter) blockBackgrounds(b *Box) {
 	}
 }
 
+// hitRuns notes the runs of blocks in b that inline elements hold, each a
+// line of the element's across all of b: those in inline layer on, or (nil)
+// in none.
+func (pt *painter) hitRuns(b, on *Box) {
+	for _, r := range splitRuns(b) {
+		in := r.on
+		if in != nil && !inlineLayer(in) {
+			in = inlineOver(in)
+		}
+		if s := style.Of(r.n); (in == nil) == (on == nil) && (on == nil || in.Node == on.Node) && s != nil && !s.Hidden() && s.PointerEvents != "none" {
+			pt.record(r.x, r.y, r.w, r.h, r.n, nil)
+		}
+	}
+}
+
 // recordLines notes block b where it has lines, across all of its content
 // box: over the blocks in it (one that has them on it by a negative
 // margin), if not over what comes after it. What's on them is over it all.
@@ -1415,7 +1494,8 @@ func (pt *painter) recordLines(b *Box) {
 	}
 	// (Its own are under what's under it, z-index below 0, but for one
 	// its ::first-line draws.)
-	if h.negIn == b && h.node == h.neg && !slices.ContainsFunc(b.Lines[i].Frags, func(f Frag) bool { return f.Kind == FragBox && f.Box.Pseudo == "first-line" }) {
+	own := h.negIn == b || h.negIn != nil && b.Anonymous && b.Parent == h.negIn && splitAlone(h.negIn)
+	if own && h.node == h.neg && !slices.ContainsFunc(b.Lines[i].Frags, func(f Frag) bool { return f.Kind == FragBox && f.Box.Pseudo == "first-line" }) {
 		return
 	}
 	of := b
@@ -1437,22 +1517,16 @@ func (pt *painter) recordLines(b *Box) {
 		pt.record(b.X, b.Y, b.W, b.H, hitFor(of), b) // (inside its corners)
 	} else if b.cols != nil {
 		pt.record(x, ln.Y, w, ln.H, hitFor(of), b) // (laid out below it, and shown in a column)
-	} else if x0, x1 := ln.across(); x1 > x0 { // (one that overflows, only as far as what's on it)
-		x0, x1 = float32(math.Floor(float64(x0))), float32(math.Ceil(float64(x1)))
-		pt.record(x0, ln.Y, x1-x0, ln.H, hitFor(of), b)
-	}
-}
-
-// across is from where to where what's on ln goes.
-func (ln *Line) across() (x0, x1 float32) {
-	for i := range ln.Frags {
-		if f := &ln.Frags[i]; i == 0 {
-			x0, x1 = f.X, f.X+f.W
-		} else {
-			x0, x1 = min(x0, f.X), max(x1, f.X+f.W)
+	} else if x0, x1, ok := ln.span(); ok {
+		// One that overflows, only as far as what's on it, and as if the
+		// block's border went round it from the line's start: Chrome's way.
+		// (Its text is hit by itself.)
+		px, py := h.x-pt.dx, hy
+		if px >= float32(math.Floor(float64(x0))) && px < float32(math.Ceil(float64(x1))) &&
+			(inCorners(b, px-x, py-ln.Y, b.W, b.H) || inCorners(b, px+1-x, py+1-ln.Y, b.W, b.H)) {
+			pt.record(x, ln.Y, b.W, b.H, hitFor(of), b)
 		}
 	}
-	return x0, x1
 }
 
 func (pt *painter) floats(b *Box) {

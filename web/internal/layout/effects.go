@@ -241,7 +241,7 @@ func fadesOver(b *Box) iter.Seq[*style.Style] {
 				return
 			}
 		}
-		for _, p := range b.inPieces {
+		for _, p := range b.inPieces { // (its group fades: splitPaint)
 			if fades(p.Style) && !yield(p.Style) {
 				return
 			}
@@ -249,13 +249,13 @@ func fadesOver(b *Box) iter.Seq[*style.Style] {
 	}
 }
 
-// faded says whether b's in an inline box that fades it.
+// faded says whether b's in an inline box that fades it (one that blocks
+// split does so to all of it: splitPaint).
 func faded(b *Box) bool {
-	if b.inPieces == nil && (b.Parent == nil || b.Parent.Kind != Inline) {
-		return false
-	}
-	for range fadesOver(b) {
-		return true
+	for p := b.Parent; p != nil && p.Kind == Inline; p = p.Parent {
+		if fades(p.Style) {
+			return true
+		}
 	}
 	return false
 }

@@ -151,8 +151,11 @@ func (pt *painter) planes(b *Box, ps *[]*plane) {
 		}
 		*ps = append(*ps, &plane{b: b, draw: []func(){f}})
 	}
+	ls := pt.layersOf(b)
 	layer := func(c *Box, whole bool) {
 		switch {
+		case ls.splits[c] != nil:
+			own(func() { pt.layerIn(ls, c) })
 		case !whole:
 			own(func() { pt.frame(c, func() { pt.atomic(c) }) })
 		case !inScene(c):
@@ -163,7 +166,6 @@ func (pt *painter) planes(b *Box, ps *[]*plane) {
 			*ps = append(*ps, &plane{b: c, whole: true})
 		}
 	}
-	ls := pt.layersOf(b)
 	defer pt.began(&layers{})()
 	own(func() { pt.frame(b, func() { pt.own(b) }) })
 	for _, c := range ls.neg {
